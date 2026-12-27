@@ -15,12 +15,14 @@ machine windows_filesystem_read_dir_count(
 ) -> |filesystem|::IoResult
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+{
     let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_count(path);
-    transition result {
+    let outcome: |filesystem|::IoResult = match result {
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> (|filesystem|::IoResult::Ok { count: count }),
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> (|filesystem|::IoResult::Error { kind: |errors|::windows_filesystem_error(code) })
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_read_dir_is_empty(
@@ -28,12 +30,14 @@ machine windows_filesystem_read_dir_is_empty(
 ) -> |filesystem|::EmptyResult
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+{
     let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_has_entry(path);
-    transition result {
+    let outcome: |filesystem|::EmptyResult = match result {
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> (|filesystem|::EmptyResult::Error { kind: |errors|::windows_filesystem_error(code) }),
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> from_count(count)
-    }
+    };
+    outcome
 
     machine from_count(
         count: u64
@@ -55,13 +59,15 @@ machine windows_filesystem_read_dir_nth(
 ) -> |filesystem|::DirEntryResult
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
     let result: |win_fs|::WindowsDirectoryEntryResult = blocks? |win_fs|::WindowsFilesystemHost::directory_nth(path, ordinal);
-    transition result {
+    let outcome: |filesystem|::DirEntryResult = match result {
         |win_fs|::WindowsDirectoryEntryResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
         |win_fs|::WindowsDirectoryEntryResult::End -> |filesystem|::DirEntryResult::End,
         |win_fs|::WindowsDirectoryEntryResult::Entry { entry } -> (windows_filesystem_directory_entry(entry))
-    }
+    };
+    outcome
 }
 
 // A native entry becomes a portable value only after its complete name fits.
@@ -94,17 +100,20 @@ machine windows_filesystem_open_dir(
     path: @[u8] in |paths|::Path
 ) -> WindowsDirectoryOpening
     blocks?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
     let handle: u64 = blocks? |win_fs|::WindowsFilesystemHost::create_file(path, 1048577, 7, 3, 34603008);
-    transition handle != 0 {
+    let outcome: WindowsDirectoryOpening = match handle != 0 {
         true -> blocks? first(handle),
         false -> failed(|win_fs|::WindowsFilesystemHost::last_error())
-    }
+    };
+    outcome
 
     machine first(
         handle: u64
     ) -> WindowsDirectoryOpening
-        blocks? {
+        blocks?
+    {
         mutable page: |win_fs|::WindowsDirectoryPage;
         let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(handle, @mutable page);
         transition read {
@@ -129,7 +138,8 @@ machine windows_filesystem_open_dir(
         handle: u64,
         code: u32
     ) -> WindowsDirectoryOpening
-        blocks? {
+        blocks?
+    {
         let released: i32 = blocks? |win_fs|::WindowsFilesystemHost::close_handle(handle);
         failed(code)
     }
@@ -154,7 +164,8 @@ machine windows_directory_u32(
     bytes: @[u8; 1024],
     offset: u64
 ) -> u32
-    requires offset <= 1020 {
+    requires offset <= 1020
+{
     |bytes|::load_u32_le(@bytes[..], offset)
 }
 
@@ -178,7 +189,8 @@ machine windows_directory_row(
         bytes: @[u8; 1024],
         start: u64
     ) -> WindowsDirectoryRow
-        requires start <= 956 {
+        requires start <= 956
+    {
         let step: u64 = windows_directory_u32(bytes, start) as u64;
         let size: u64 = windows_directory_u32(bytes, start + 60) as u64;
         let attributes: u32 = windows_directory_u32(bytes, start + 56);
@@ -194,7 +206,8 @@ machine windows_directory_row(
         size: u64,
         attributes: u32
     ) -> WindowsDirectoryRow
-        requires start <= 956 && size <= 510 {
+        requires start <= 956 && size <= 510
+    {
         transition {
             step == 0 -> (WindowsDirectoryRow::Entry { next: 0, name: start + 68, units: size / 2, attributes: attributes }),
             step >= 68 + size && (step & 7) == 0 && step <= 956 - start ->
@@ -217,7 +230,8 @@ machine windows_filesystem_read_dir_next(
 ) -> |filesystem|::DirEntryResult
     blocks?
     terminates?
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+{
     transition state.finished {
         true -> (|filesystem|::DirEntryResult::End),
         false -> blocks? next(state, records)
@@ -228,7 +242,8 @@ machine windows_filesystem_read_dir_next(
         records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
-        terminates? {
+        terminates?
+    {
         transition state.length == 0 {
             true -> blocks? refill(state, records),
             false -> blocks? row(state, records)
@@ -240,14 +255,21 @@ machine windows_filesystem_read_dir_next(
         records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
-        terminates? {
+        terminates?
+    {
         mutable page: |win_fs|::WindowsDirectoryPage;
         let read: |win_fs|::WindowsDirectoryPageResult = blocks? |win_fs|::WindowsFilesystemHost::directory_page(state.handle, @mutable page);
         transition read {
-            |win_fs|::WindowsDirectoryPageResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
+            |win_fs|::WindowsDirectoryPageResult::Error { code } -> page_error(code),
             |win_fs|::WindowsDirectoryPageResult::End -> end(state),
             |win_fs|::WindowsDirectoryPageResult::Filled -> blocks? filled(state, records, @page)
         }
+    }
+
+    machine page_error(
+        code: u32
+    ) -> |filesystem|::DirEntryResult {
+        |filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }
     }
 
     machine end(
@@ -263,7 +285,8 @@ machine windows_filesystem_read_dir_next(
         page: @|win_fs|::WindowsDirectoryPage
     ) -> |filesystem|::DirEntryResult
         blocks?
-        terminates? {
+        terminates?
+    {
         state.offset = 0;
         state.length = 1024;
         windows_store_directory_page(records, page);
@@ -277,7 +300,8 @@ machine windows_filesystem_read_dir_next(
         records: @mutable [u8; 1024]
     ) -> |filesystem|::DirEntryResult
         blocks?
-        terminates? {
+        terminates?
+    {
         let record: WindowsDirectoryRow = windows_directory_row(records, state.offset);
         transition record {
             WindowsDirectoryRow::Invalid -> invalid(),
@@ -294,7 +318,8 @@ machine windows_filesystem_read_dir_next(
         attributes: u32
     ) -> |filesystem|::DirEntryResult
         blocks?
-        terminates? {
+        terminates?
+    {
         // The page decoder admitted at most 255 UTF-16 units.
         mutable entry: [u16; 255];
         windows_directory_copy_characters(records, name, @mutable entry, 0, units);
@@ -303,7 +328,7 @@ machine windows_filesystem_read_dir_next(
         finish_page(state, next_offset);
         transition dot {
             true -> blocks? next(state, records),
-            false -> decoded(|native_entry|::windows_directory_encode_entry::<255>(@entry, units, attributes))
+            false -> decode_name(@entry, units, attributes)
         }
     }
 
@@ -326,14 +351,23 @@ machine windows_filesystem_read_dir_next(
     machine ready() {
     }
 
+    machine decode_name(
+        entry: @[u16; 255],
+        units: u64,
+        attributes: u32
+    ) -> |filesystem|::DirEntryResult {
+        decoded(|native_entry|::windows_directory_encode_entry::<255>(entry, units, attributes))
+    }
+
     machine decoded(
         result: |win_fs|::WindowsDirectoryEntryResult
     ) -> |filesystem|::DirEntryResult {
-        transition result {
+        let outcome: |filesystem|::DirEntryResult = match result {
             |win_fs|::WindowsDirectoryEntryResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
             |win_fs|::WindowsDirectoryEntryResult::End -> |filesystem|::DirEntryResult::End,
             |win_fs|::WindowsDirectoryEntryResult::Entry { entry } -> (windows_filesystem_directory_entry(entry))
-        }
+        };
+        outcome
     }
 
     machine invalid(
@@ -349,7 +383,8 @@ machine windows_directory_copy_characters(
     at: u64,
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     transition at < 255 && remaining > 0 && start <= 1022 {
         true -> copy(bytes, start, entry, at, remaining),
         false -> complete()
@@ -366,7 +401,8 @@ machine windows_directory_copy_characters(
         remaining: u64
     )
         requires at < 255 && remaining > 0 && start <= 1022
-        terminates by remaining {
+        terminates by remaining
+    {
         entry[at] = (bytes[start] as u16) | ((bytes[start + 1] as u16) << 8);
         transition {
             _ -> windows_directory_copy_characters(bytes, start + 2, entry, at + 1, remaining - 1)

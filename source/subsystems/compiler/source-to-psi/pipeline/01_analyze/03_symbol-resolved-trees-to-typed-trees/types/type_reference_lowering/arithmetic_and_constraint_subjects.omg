@@ -50,26 +50,28 @@ public data ArithmeticCarrierResolution [copy] {
 machine bytes_match_finite(
     name_bytes: @[u8]
 ) -> bool8 {
-    transition name_bytes.length == 6u64 {
+    let outcome: bool8 = match name_bytes.length == 6u64 {
         false -> false,
         true -> {
             name_bytes[0u64] == 70u8 && name_bytes[1u64] == 105u8 && name_bytes[2u64] == 110u8 && name_bytes[3u64] == 105u8 && name_bytes[4u64] == 116u8
                 && name_bytes[5u64] == 101u8
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_match_omega_layout(
     name_bytes: @[u8]
 ) -> bool8 {
-    transition name_bytes.length == 11u64 {
+    let outcome: bool8 = match name_bytes.length == 11u64 {
         false -> false,
         true -> {
             name_bytes[0u64] == 79u8 && name_bytes[1u64] == 109u8 && name_bytes[2u64] == 101u8 && name_bytes[3u64] == 103u8 && name_bytes[4u64] == 97u8
                 && name_bytes[5u64] == 76u8 && name_bytes[6u64] == 97u8 && name_bytes[7u64] == 121u8 && name_bytes[8u64] == 111u8 && name_bytes[9u64] == 117u8
                 && name_bytes[10u64] == 116u8
         }
-    }
+    };
+    outcome
 }
 
 // Classify a lowered domain constraint name + argument count into Value(Finite),
@@ -78,14 +80,15 @@ public machine classify_domain_constraint_subject(
     name_bytes: @[u8],
     argument_count: u32
 ) -> u32 {
-    match argument_count == 0u32 && bytes_match_finite(name_bytes) {
+    let outcome: u32 = match argument_count == 0u32 && bytes_match_finite(name_bytes) {
         true -> CONSTRAINT_SUBJECT_VALUE_FINITE,
         false ->
             match argument_count == 1u32 && bytes_match_omega_layout(name_bytes) {
                 true -> CONSTRAINT_SUBJECT_OMEGA_LAYOUT,
                 false -> CONSTRAINT_SUBJECT_DECLARED
             }
-    }
+    };
+    outcome
 }
 
 machine empty_arithmetic_resolution(
@@ -106,11 +109,12 @@ machine scan_constraints_for_single_policy(
     remaining_count: u64,
     existing_policy: u32
 ) -> u32
-    terminates by remaining_count {
-    transition remaining_count == 0u64 {
+    terminates by remaining_count
+{
+    let outcome: u32 = match remaining_count == 0u64 {
         true -> existing_policy,
         false -> {
-            transition constraint_offset >= constraint_nodes.length {
+            match constraint_offset >= constraint_nodes.length {
                 true -> TYPE_REFERENCE_ABSENT,
                 false -> {
                     let constraint: ArithmeticConstraintNode = constraint_nodes[constraint_offset];
@@ -122,7 +126,8 @@ machine scan_constraints_for_single_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Peels single-policy Constrained wrappers down to a Named numeric carrier in O(D)
@@ -136,7 +141,7 @@ public machine resolve_arithmetic_result_carrier_into(
     visited: @mutable [|epoch|::EpochSlot],
     epoch_state: @mutable |epoch|::EpochTable
 ) -> ArithmeticCarrierResolution {
-    match type_nodes.length <= visited.length {
+    let outcome: ArithmeticCarrierResolution = match type_nodes.length <= visited.length {
         false -> empty_arithmetic_resolution(),
         true -> {
             |epoch|::epoch_table_reset(epoch_state, visited);
@@ -153,7 +158,8 @@ public machine resolve_arithmetic_result_carrier_into(
                 type_nodes.length
             )
         }
-    }
+    };
+    outcome
 
     machine peel_carrier_epoch(
         type_nodes: @[ArithmeticTypeNode],
@@ -167,7 +173,8 @@ public machine resolve_arithmetic_result_carrier_into(
         rem_unvisited: u64
     ) -> ArithmeticCarrierResolution
         requires type_nodes.length <= visited.length
-        terminates by rem_unvisited {
+        terminates by rem_unvisited
+    {
         let current_slot: u64 = current_type_node as u64;
         transition current_slot >= type_nodes.length || rem_unvisited == 0u64 {
             true -> empty_arithmetic_resolution(),
@@ -198,12 +205,13 @@ public machine resolve_arithmetic_result_carrier_into(
         rem_unvisited: u64
     ) -> ArithmeticCarrierResolution
         requires (current_type_node as u64) < type_nodes.length && type_nodes.length <= visited.length && rem_unvisited > 0u64
-        terminates by rem_unvisited {
+        terminates by rem_unvisited
+    {
         let current_slot: u64 = current_type_node as u64;
-        transition |epoch|::epoch_table_get(epoch_state, visited, current_type_node).found {
+        let outcome: ArithmeticCarrierResolution = match |epoch|::epoch_table_get(epoch_state, visited, current_type_node).found {
             true -> empty_arithmetic_resolution(),
             false -> {
-                transition !|epoch|::epoch_table_set(epoch_state, visited, current_type_node, 1u32) {
+                match !|epoch|::epoch_table_set(epoch_state, visited, current_type_node, 1u32) {
                     true -> empty_arithmetic_resolution(),
                     false -> {
                         let node: ArithmeticTypeNode = type_nodes[current_slot];
@@ -257,7 +265,8 @@ public machine resolve_arithmetic_result_carrier_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -303,7 +312,7 @@ public machine classify_fixed_array_extent_symbol_lookup(
     symbol_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
-    match symbol_is_valid {
+    let outcome: u32 = match symbol_is_valid {
         false -> EXTENT_LOOKUP_SKIP,
         true ->
             match symbol_kind {
@@ -311,7 +320,8 @@ public machine classify_fixed_array_extent_symbol_lookup(
                 2u32 -> EXTENT_LOOKUP_CONST_DECLARATION,
                 _ -> EXTENT_LOOKUP_SKIP
             }
-    }
+    };
+    outcome
 }
 
 // Locate the first and last source-backed path members directly without
@@ -320,7 +330,7 @@ public machine find_source_backed_path_bounds(
     source_backed_flags: @[bool8]
 ) -> SourceBackedPathBounds {
     let first_position: u64 = find_first_source_backed(source_backed_flags, 0u64);
-    transition first_position >= source_backed_flags.length {
+    let outcome: SourceBackedPathBounds = match first_position >= source_backed_flags.length {
         true -> SourceBackedPathBounds {
                 has_source_backed_member: false,
                 first_member_index: TYPE_REFERENCE_ABSENT,
@@ -334,12 +344,13 @@ public machine find_source_backed_path_bounds(
                 last_member_index: clamp_index(last_position)
             }
         }
-    }
+    };
+    outcome
 
     machine clamp_index(
         value: u64
     ) -> u32 {
-        match value <= 4294967295u64 {
+        transition value <= 4294967295u64 {
             true -> value as u32,
             false -> 4294967295u32
         }
@@ -350,15 +361,17 @@ public machine find_source_backed_path_bounds(
         member_index: u64
     ) -> u64
         requires member_index <= flags.length
-        terminates by flags.length - member_index {
-        transition member_index >= flags.length {
+        terminates by flags.length - member_index
+    {
+        let outcome: u64 = match member_index >= flags.length {
             true -> flags.length,
             false ->
                 match flags[member_index] {
                     true -> member_index,
                     false -> find_first_source_backed(flags, member_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_last_source_backed(
@@ -367,8 +380,9 @@ public machine find_source_backed_path_bounds(
         fallback_index: u64
     ) -> u64
         requires remaining_count <= flags.length
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: u64 = match remaining_count == 0u64 {
             true -> fallback_index,
             false -> {
                 let candidate_index: u64 = remaining_count - 1u64;
@@ -377,6 +391,7 @@ public machine find_source_backed_path_bounds(
                     false -> find_last_source_backed(flags, candidate_index, fallback_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }

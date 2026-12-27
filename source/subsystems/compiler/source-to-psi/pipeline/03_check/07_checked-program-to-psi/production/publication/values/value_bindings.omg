@@ -49,7 +49,7 @@ public machine is_single_word_value_scalar_code(
 public machine pack_builtin_type_id(
     type_id: u32
 ) -> u16 {
-    match type_id {
+    transition type_id {
         |typed_table|::TYPE_U64 -> 164u16,
         |typed_table|::TYPE_BOOL -> 2u16,
         |typed_table|::TYPE_U32 -> 132u16,
@@ -73,7 +73,7 @@ public machine pack_builtin_type_id(
 public machine pack_scalar_type(
     scalar_type: |scalar_body|::ScalarType
 ) -> u16 {
-    match {
+    let outcome: u16 = match {
         scalar_type.tag == 0u8 || scalar_type.contract_id != 0u64 || scalar_type.qualifications != 0u64 -> 0u16,
         scalar_type.tag == TAG_SCALAR_INTEGER ->
             match {
@@ -90,13 +90,14 @@ public machine pack_scalar_type(
         scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 64u16 -> 5u16,
         scalar_type.tag == TAG_SCALAR_BOOLEAN_BITS && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
         _ -> 0u16
-    }
+    };
+    outcome
 }
 
 public machine unpack_scalar_type(
     code: u16
 ) -> |scalar_body|::ScalarType {
-    match {
+    transition {
         code >= 101u16 && code <= 164u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: code - 100u16, .. },
         code == 2u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_BOOLEAN, .. },
         code >= 201u16 && code <= 264u16 -> |scalar_body|::ScalarType {
@@ -121,16 +122,17 @@ machine lookup_remapped_code(
     value_types: @[u16],
     value_id: u32
 ) -> u16 {
-    transition value_id == |lowered_ir|::VALUE_NONE {
+    let outcome: u16 = match value_id == |lowered_ir|::VALUE_NONE {
         true -> 0u16,
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < value_types.length {
+            match slot < value_types.length {
                 true -> value_types[slot],
                 false -> 0u16
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset_bindings(
@@ -140,8 +142,9 @@ machine reset_bindings(
     index: u64
 )
     requires places.length == remap.length && places.length == value_types.length && index <= places.length
-    terminates by places.length - index {
-    transition index < places.length {
+    terminates by places.length - index
+{
+    match index < places.length {
         true -> {
             let empty: |projection|::Place = |projection|::Place { .. };
             places[index] = empty;
@@ -150,37 +153,39 @@ machine reset_bindings(
             reset_bindings(places, remap, value_types, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine lookup_remapped_value(
     remap: @[u64],
     value_id: u32
 ) -> u64 {
-    transition value_id == |lowered_ir|::VALUE_NONE {
+    let outcome: u64 = match value_id == |lowered_ir|::VALUE_NONE {
         true -> 0u64,
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < remap.length {
+            match slot < remap.length {
                 true -> remap[slot],
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_remapped_type(
     value_types: @[u16],
     value_id: u32
 ) -> |scalar_body|::ScalarType {
-    transition value_id == |lowered_ir|::VALUE_NONE {
+    let outcome: |scalar_body|::ScalarType = match value_id == |lowered_ir|::VALUE_NONE {
         true -> |scalar_body|::unknown_type(),
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < value_types.length {
+            match slot < value_types.length {
                 true -> unpack_scalar_type(value_types[slot]),
                 false -> |scalar_body|::unknown_type()
             }
         }
-    }
+    };
+    outcome
 }

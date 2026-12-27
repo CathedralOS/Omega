@@ -15,7 +15,8 @@ public machine select(
     count: u64,
     requested: @[u8]
 ) -> Selection
-    requires count <= machine_ids.length && count <= starts.length && count <= lengths.length {
+    requires count <= machine_ids.length && count <= starts.length && count <= lengths.length
+{
     transition requested.length == 0u64 {
         true -> Selection::NotFound,
         false -> scan(names, machine_ids, starts, lengths, count, requested, 0u64, Selection::NotFound)
@@ -34,8 +35,9 @@ machine scan(
 ) -> Selection
     requires count <= machine_ids.length && count <= starts.length && count <= lengths.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: Selection = match index == count {
         true -> found,
         false -> {
             let start: u64 = starts[index];
@@ -45,7 +47,7 @@ machine scan(
                 true -> matches_path(@names[start..end], requested),
                 false -> false
             };
-            transition {
+            match {
                 !matches -> scan(names, machine_ids, starts, lengths, count, requested, index + 1u64, found),
                 found in Selection::Found -> Selection::Ambiguous,
                 _ -> {
@@ -54,7 +56,8 @@ machine scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A shorter name must be exactly the leaf after the last separator.
@@ -63,17 +66,18 @@ machine matches_path(
     path: @[u8],
     requested: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         requested.length > path.length -> false,
         requested.length == path.length -> equal_bytes(path, requested, 0u64),
         _ -> {
             let start: u64 = leaf_start(path, path.length);
-            transition start <= path.length && path.length - start == requested.length {
+            match start <= path.length && path.length - start == requested.length {
                 true -> equal_bytes(@path[start..], requested, 0u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine leaf_start(
@@ -82,7 +86,8 @@ machine leaf_start(
 ) -> u64
     requires end <= path.length
     ensures result <= path.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end < 2u64 -> 0u64,
         path[end - 1u64] == 58u8 && path[end - 2u64] == 58u8 -> end,
@@ -96,8 +101,9 @@ machine equal_bytes(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    transition {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match {
         left.length >= 8u64 && index <= left.length - 8u64 ->
             match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
                 true -> equal_bytes(left, right, index + 8u64),
@@ -111,5 +117,6 @@ machine equal_bytes(
         index == left.length -> true,
         left[index] != right[index] -> false,
         _ -> equal_bytes(left, right, index + 1u64)
-    }
+    };
+    outcome
 }

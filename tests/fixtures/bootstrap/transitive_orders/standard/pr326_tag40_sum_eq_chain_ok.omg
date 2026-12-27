@@ -25,7 +25,7 @@ public machine main(
 ) -> u8 {
     mutable buf: [u8; 16];
     let end: u64 = write_eight(@mutable buf[..], 4u64, 20u8, 22u8);
-    match end == 12u64 && buf[4] == 20u8 && buf[8] == 22u8 {
+    transition end == 12u64 && buf[4] == 20u8 && buf[8] == 22u8 {
         true -> 42u8,
         _ -> 1u8
     }

@@ -41,7 +41,16 @@ public machine push_ident_prefix(
         crashes? Abort {
         transition cursor < fragment.length {
             false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
-            true -> {
+            true -> scan_replace_advance(fragment, symbol, alias, cursor, move output)
+        }
+
+        machine scan_replace_advance(fragment: @[u8], symbol: @[u8], alias: @[u8], cursor: u64, output: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor < fragment.length {
                 let fits: bool8 = symbol.length <= fragment.length - cursor;
                 let exact_match: bool8 = match fits {
                     false -> false,
@@ -66,13 +75,22 @@ public machine push_ident_prefix(
                 transition exact_match && left_ok && right_ok && not_case_kw {
                     true -> emit_qualified(fragment, symbol, alias, cursor + symbol.length, move output),
                     false ->
-                        match |buf|::buffer_push_byte(move output, fragment[cursor]) {
+                        scan_replace_step_2(fragment, symbol, alias, cursor, move output, not_case_kw, right_ok, left_ok, exact_match)
+                }
+
+                machine scan_replace_step_2(fragment: @[u8], symbol: @[u8], alias: @[u8], cursor: u64, output: |buf|::ByteBuffer, not_case_kw: bool8, right_ok: bool8, left_ok: bool8, exact_match: bool8) -> |buf|::BufferGrowOutcome
+        requires cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor < fragment.length
+                    requires !(exact_match && left_ok && right_ok && not_case_kw) { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move output, fragment[cursor]);
+                    transition selected_branch {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> scan_replace(fragment, symbol, alias, cursor + 1u64, move b1)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine emit_qualified(
@@ -87,18 +105,35 @@ public machine push_ident_prefix(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_byte(move output, 124u8) {
+        let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move output, 124u8);
+        transition selected_branch {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                match |buf|::buffer_push_two(move b1, alias, "|::") {
+                emit_qualified_finish(fragment, symbol, alias, next_cursor, move b1)
+        }
+
+        machine emit_qualified_finish(fragment: @[u8], symbol: @[u8], alias: @[u8], next_cursor: u64, b1: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires next_cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - next_cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_two(move b1, alias, "|::");
+        transition selected_branch {
                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                        match |buf|::buffer_push_slice(move b2, symbol) {
+                        emit_qualified_step_2(fragment, symbol, alias, next_cursor, move b2)
+                }
+
+        machine emit_qualified_step_2(fragment: @[u8], symbol: @[u8], alias: @[u8], next_cursor: u64, b2: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires next_cursor <= fragment.length && symbol.length > 0u64
+        terminates by fragment.length - next_cursor
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b2, symbol);
+        transition selected_branch {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |buf|::BufferGrowOutcome::Ok { buffer as b3 } -> scan_replace(fragment, symbol, alias, next_cursor, move b3)
-                        }
-                }
-        }
+                        } } }
     }
 }
 
@@ -111,14 +146,15 @@ public machine push_import_types_one(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buf|::buffer_push_slice(move output, "use ") {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_slice(move output, "use ") {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
             match |buf|::buffer_push_two(move b1, alias, ".omg;\n") {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> push_ident_prefix(fragment, symbol, alias, move b2)
             }
-    }
+    };
+    outcome
 }
 
 public machine push_copy_decl(
@@ -129,7 +165,7 @@ public machine push_copy_decl(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buf|::buffer_open(256u64) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_open(256u64) {
         |buf|::BufferOpenOutcome::Failed -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
         |buf|::BufferOpenOutcome::Ok { buffer as h_init } ->
             match |buf|::buffer_push_slice(move h_init, "public data ") {
@@ -150,7 +186,8 @@ public machine push_copy_decl(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine extract_with_hdr(
         definitions: @[u8],
@@ -302,7 +339,7 @@ public machine add_single_refuse_at(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
@@ -316,7 +353,7 @@ public machine add_single_refuse_at(
             };
             mutable enc: |wire|::PacketEncoder = move encoder;
             |wire|::encoder_reset(@mutable enc);
-            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+            match |wire|::encoder_add_package(move enc, "app", 0u32) {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -333,7 +370,8 @@ public machine add_single_refuse_at(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine add_single_refuse_offset(
@@ -346,13 +384,13 @@ public machine add_single_refuse_offset(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
             mutable enc: |wire|::PacketEncoder = move encoder;
             |wire|::encoder_reset(@mutable enc);
-            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+            match |wire|::encoder_add_package(move enc, "app", 0u32) {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -369,7 +407,8 @@ public machine add_single_refuse_offset(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine add_pair_case(
@@ -387,13 +426,13 @@ public machine add_pair_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
             mutable enc: |wire|::PacketEncoder = move encoder;
             |wire|::encoder_reset(@mutable enc);
-            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+            match |wire|::encoder_add_package(move enc, "app", 0u32) {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -427,5 +466,6 @@ public machine add_pair_case(
                     }
             }
         }
-    }
+    };
+    outcome
 }

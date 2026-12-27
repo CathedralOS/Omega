@@ -535,7 +535,7 @@ public machine packed_float_ternary_tag_is_valid(
 public machine packed_int_binary_payload_bytes(
     tag: u8
 ) -> u64 {
-    match tag {
+    transition tag {
         2u8 -> 8u64,
         67u8 -> 1u64,
         148u8 -> 1u64,
@@ -549,21 +549,23 @@ machine shuffle_lanes_are_valid(
     lane_index: u64
 ) -> bool8
     requires lane_index <= lanes.length
-    terminates by lanes.length - lane_index {
-    transition lane_index < lanes.length {
+    terminates by lanes.length - lane_index
+{
+    let outcome: bool8 = match lane_index < lanes.length {
         true ->
             match lanes[lane_index] < 16u8 {
                 true -> shuffle_lanes_are_valid(lanes, lane_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_packed_int_binary(
     operation: PackedIntegerBinaryOp
 ) -> u8 {
-    match operation.tag <= PACKED_INT_BIN_MAX_TAG {
+    let outcome: u8 = match operation.tag <= PACKED_INT_BIN_MAX_TAG {
         false -> PACKED_OP_ERR_INVALID_TAG,
         true ->
             match operation.tag == 2u8 {
@@ -582,7 +584,8 @@ public machine validate_packed_int_binary(
                         false -> PACKED_OP_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Payload immediate upper bound for PackedIntegerUnaryOperation:
@@ -591,7 +594,7 @@ public machine validate_packed_int_binary(
 public machine packed_int_unary_immediate_limit(
     tag: u8
 ) -> u16 {
-    match tag {
+    transition tag {
         0u8 -> 16u16,
         7u8 -> 32u16,
         15u8 -> 32u16,
@@ -620,7 +623,7 @@ public machine packed_int_unary_immediate_limit(
 public machine validate_packed_int_unary(
     operation: PackedIntegerUnaryOp
 ) -> u8 {
-    match operation.tag <= PACKED_INT_UNARY_MAX_TAG {
+    let outcome: u8 = match operation.tag <= PACKED_INT_UNARY_MAX_TAG {
         false -> PACKED_OP_ERR_INVALID_TAG,
         true -> {
             let limit: u16 = packed_int_unary_immediate_limit(operation.tag);
@@ -629,13 +632,14 @@ public machine validate_packed_int_unary(
                 false -> PACKED_OP_ERR_INVALID_IMMEDIATE
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_packed_float_unary(
     operation: PackedFloatUnaryOp
 ) -> u8 {
-    match operation.tag <= PACKED_FLOAT_UNARY_MAX_TAG {
+    transition operation.tag <= PACKED_FLOAT_UNARY_MAX_TAG {
         true -> PACKED_OP_OK,
         false -> PACKED_OP_ERR_INVALID_TAG
     }
@@ -649,8 +653,9 @@ machine write_shuffle_lanes(
     lane_index: u64
 ) -> |cb|::WriteResult
     requires offset <= out.length && lane_index <= lanes.length
-    terminates by lanes.length - lane_index {
-    transition lane_index < lanes.length {
+    terminates by lanes.length - lane_index
+{
+    let outcome: |cb|::WriteResult = match lane_index < lanes.length {
         true -> {
             let written: |cb|::WriteResult = |cb|::write_byte(out, offset, lanes[lane_index]);
             match written.ok && written.next_pos <= out.length {
@@ -659,7 +664,8 @@ machine write_shuffle_lanes(
             }
         },
         false -> |cb|::WriteResult { ok: true, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_int_binary(
@@ -667,8 +673,9 @@ public machine encode_packed_int_binary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match validate_packed_int_binary(operation) == PACKED_OP_OK {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match validate_packed_int_binary(operation) == PACKED_OP_OK {
         false -> |cb|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
@@ -684,16 +691,18 @@ public machine encode_packed_int_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_int_binary(
     bytes: @[u8],
     offset: u64
 ) -> PackedIntegerBinaryDecodeResult
-    requires offset <= bytes.length {
+    requires offset <= bytes.length
+{
     let empty_op: PackedIntegerBinaryOp = packed_int_binary_plain(0u8);
-    match offset < bytes.length {
+    let outcome: PackedIntegerBinaryDecodeResult = match offset < bytes.length {
         false -> PackedIntegerBinaryDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -744,7 +753,8 @@ public machine decode_packed_int_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_shuffle_i16x8_lanes(
         bytes: @[u8],
@@ -754,9 +764,10 @@ public machine decode_packed_int_binary(
         lane_index: u64
     ) -> PackedIntegerBinaryDecodeResult
         requires lanes.length >= 8u64 && start_offset <= bytes.length && cursor <= bytes.length && lane_index <= 8u64
-        terminates by 8u64 - lane_index {
+        terminates by 8u64 - lane_index
+    {
         let empty_op: PackedIntegerBinaryOp = packed_int_binary_plain(0u8);
-        transition lane_index < 8u64 {
+        let outcome: PackedIntegerBinaryDecodeResult = match lane_index < 8u64 {
             true ->
                 match cursor < bytes.length {
                     false -> PackedIntegerBinaryDecodeResult {
@@ -796,7 +807,8 @@ public machine decode_packed_int_binary(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -805,8 +817,9 @@ public machine encode_packed_int_unary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match validate_packed_int_unary(operation) == PACKED_OP_OK {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match validate_packed_int_unary(operation) == PACKED_OP_OK {
         false -> |cb|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
@@ -819,16 +832,18 @@ public machine encode_packed_int_unary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_int_unary(
     bytes: @[u8],
     offset: u64
 ) -> PackedIntegerUnaryDecodeResult
-    requires offset <= bytes.length {
+    requires offset <= bytes.length
+{
     let empty_op: PackedIntegerUnaryOp = packed_int_unary_plain(0u8);
-    match offset < bytes.length {
+    let outcome: PackedIntegerUnaryDecodeResult = match offset < bytes.length {
         false -> PackedIntegerUnaryDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -873,7 +888,8 @@ public machine decode_packed_int_unary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_float_unary(
@@ -881,8 +897,9 @@ public machine encode_packed_float_unary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match validate_packed_float_unary(operation) == PACKED_OP_OK {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match validate_packed_float_unary(operation) == PACKED_OP_OK {
         false -> |cb|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let tag_write: |cb|::WriteResult = |cb|::write_byte(out, offset, operation.tag);
@@ -895,16 +912,18 @@ public machine encode_packed_float_unary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_float_unary(
     bytes: @[u8],
     offset: u64
 ) -> PackedFloatUnaryDecodeResult
-    requires offset <= bytes.length {
+    requires offset <= bytes.length
+{
     let empty_op: PackedFloatUnaryOp = packed_float_unary_plain(0u8);
-    match offset < bytes.length {
+    let outcome: PackedFloatUnaryDecodeResult = match offset < bytes.length {
         false -> PackedFloatUnaryDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -943,7 +962,8 @@ public machine decode_packed_float_unary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_scalar_bit_op(
@@ -951,19 +971,22 @@ public machine encode_scalar_bit_op(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match scalar_bit_op_tag_is_valid(tag) {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match scalar_bit_op_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
         false -> |cb|::WriteResult { ok: false, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 public machine decode_scalar_bit_op(
     bytes: @[u8],
     offset: u64
 ) -> PackedTagDecodeResult
-    requires offset <= bytes.length {
-    match offset < bytes.length {
+    requires offset <= bytes.length
+{
+    let outcome: PackedTagDecodeResult = match offset < bytes.length {
         false -> PackedTagDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -980,7 +1003,8 @@ public machine decode_scalar_bit_op(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_int_ternary(
@@ -988,19 +1012,22 @@ public machine encode_packed_int_ternary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match packed_int_ternary_tag_is_valid(tag) {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match packed_int_ternary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
         false -> |cb|::WriteResult { ok: false, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_int_ternary(
     bytes: @[u8],
     offset: u64
 ) -> PackedTagDecodeResult
-    requires offset <= bytes.length {
-    match offset < bytes.length {
+    requires offset <= bytes.length
+{
+    let outcome: PackedTagDecodeResult = match offset < bytes.length {
         false -> PackedTagDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -1017,7 +1044,8 @@ public machine decode_packed_int_ternary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_float_binary(
@@ -1025,19 +1053,22 @@ public machine encode_packed_float_binary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match packed_float_binary_tag_is_valid(tag) {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match packed_float_binary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
         false -> |cb|::WriteResult { ok: false, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_float_binary(
     bytes: @[u8],
     offset: u64
 ) -> PackedTagDecodeResult
-    requires offset <= bytes.length {
-    match offset < bytes.length {
+    requires offset <= bytes.length
+{
+    let outcome: PackedTagDecodeResult = match offset < bytes.length {
         false -> PackedTagDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -1054,7 +1085,8 @@ public machine decode_packed_float_binary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_float_ternary(
@@ -1062,19 +1094,22 @@ public machine encode_packed_float_ternary(
     out: @mutable [u8],
     offset: u64
 ) -> |cb|::WriteResult
-    requires offset <= out.length {
-    match packed_float_ternary_tag_is_valid(tag) {
+    requires offset <= out.length
+{
+    let outcome: |cb|::WriteResult = match packed_float_ternary_tag_is_valid(tag) {
         true -> |cb|::write_byte(out, offset, tag),
         false -> |cb|::WriteResult { ok: false, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 public machine decode_packed_float_ternary(
     bytes: @[u8],
     offset: u64
 ) -> PackedTagDecodeResult
-    requires offset <= bytes.length {
-    match offset < bytes.length {
+    requires offset <= bytes.length
+{
+    let outcome: PackedTagDecodeResult = match offset < bytes.length {
         false -> PackedTagDecodeResult {
                 status: PACKED_OP_ERR_TRUNCATED,
                 next_offset: offset,
@@ -1091,5 +1126,6 @@ public machine decode_packed_float_ternary(
                     }
             }
         }
-    }
+    };
+    outcome
 }

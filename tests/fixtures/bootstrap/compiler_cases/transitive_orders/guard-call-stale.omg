@@ -14,12 +14,13 @@ machine read(bytes: @[u8], region: Region) -> u8 {
     count = region.count;
     let fits: bool8 = region.count > 0u64 && region.offset == 0u64 && region.offset < bytes.length
         && count < bytes.length - region.offset;
-    match fits {
+    let outcome: u8 = match fits {
         true -> {
             bytes[region.offset + position]
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

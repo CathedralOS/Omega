@@ -15,8 +15,9 @@ machine lower_bound(start: u64, len: u64) -> u64
 }
 
 public machine main() -> u8 {
-    match lower_bound(10u64, 5u64) == 0u64 {
+    let outcome: u8 = match lower_bound(10u64, 5u64) == 0u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

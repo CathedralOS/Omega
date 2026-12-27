@@ -16,7 +16,7 @@ machine decode_suspension_call_target(
     bytes: @[u8]
 ) -> u8 {
     let target_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         target_tag.status != |codec|::CODEC_OK -> target_tag.status,
         target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_MACHINE || target_tag.value == |cat_root|::TAG_SUSPENSION_TARGET_BOUNDARY ->
             |wire|::read_id(reader, bytes).status,
@@ -29,7 +29,8 @@ machine decode_suspension_call_target(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine decode_suspension_call_sites_loop(
@@ -41,8 +42,9 @@ public machine decode_suspension_call_sites_loop(
     previous_crossing: u64
 ) -> u8
     requires site_index <= site_count
-    terminates by site_count - site_index {
-    match site_index == site_count {
+    terminates by site_count - site_index
+{
+    let outcome: u8 = match site_index == site_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let operation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -50,7 +52,7 @@ public machine decode_suspension_call_sites_loop(
                 true -> |wire|::ReadU64Result { status: operation_id.status, value: 0u64 },
                 false -> |wire|::read_id(reader, bytes)
             };
-            transition {
+            match {
                 crossing_id.status != |codec|::CODEC_OK -> crossing_id.status,
                 site_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(operation_id.value, crossing_id.value, previous_operation, previous_crossing) ->
                     |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
@@ -67,7 +69,8 @@ public machine decode_suspension_call_sites_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_suspension_call_plans_loop(
@@ -79,8 +82,9 @@ public machine decode_suspension_call_plans_loop(
     previous_crossing: u64
 ) -> u8
     requires plan_index <= plan_count
-    terminates by plan_count - plan_index {
-    match plan_index == plan_count {
+    terminates by plan_count - plan_index
+{
+    let outcome: u8 = match plan_index == plan_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let operation_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -88,7 +92,7 @@ public machine decode_suspension_call_plans_loop(
                 true -> |wire|::ReadU64Result { status: operation_id.status, value: 0u64 },
                 false -> |wire|::read_id(reader, bytes)
             };
-            transition {
+            match {
                 crossing_id.status != |codec|::CODEC_OK -> crossing_id.status,
                 plan_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(operation_id.value, crossing_id.value, previous_operation, previous_crossing) ->
                     |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
@@ -125,7 +129,8 @@ public machine decode_suspension_call_plans_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_arena_handle(
@@ -213,7 +218,7 @@ machine decode_suspension_live_values(
     bytes: @[u8]
 ) -> |cat_root|::ReadLiveValuesResult {
     let value_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match value_count.status != |codec|::CODEC_OK {
+    transition value_count.status != |codec|::CODEC_OK {
         true -> |cat_root|::ReadLiveValuesResult {
                 status: value_count.status,
                 live_value_count: 0u64,
@@ -233,8 +238,9 @@ machine decode_suspension_live_values_loop(
     max_retained_link_end: u64
 ) -> |cat_root|::ReadLiveValuesResult
     requires value_index <= value_count
-    terminates by value_count - value_index {
-    match value_index == value_count {
+    terminates by value_count - value_index
+{
+    let outcome: |cat_root|::ReadLiveValuesResult = match value_index == value_count {
         true ->
             |cat_root|::ReadLiveValuesResult {
                 status: |codec|::CODEC_OK,
@@ -252,7 +258,7 @@ machine decode_suspension_live_values_loop(
                 true -> |wire|::ReadU8Result { status: value_type_status, value: 0u8 },
                 false -> |wire|::read_u8(reader, bytes)
             };
-            transition {
+            match {
                 storage_tag.status != |codec|::CODEC_OK ->
                     |cat_root|::ReadLiveValuesResult {
                         status: storage_tag.status,
@@ -277,7 +283,7 @@ machine decode_suspension_live_values_loop(
                         true -> |wire|::ReadU8Result { status: claims_status, value: 0u8 },
                         false -> |wire|::read_u8(reader, bytes)
                     };
-                    transition {
+                    match {
                         loans_tag.status != |codec|::CODEC_OK ->
                             |cat_root|::ReadLiveValuesResult {
                                 status: loans_tag.status,
@@ -289,7 +295,7 @@ machine decode_suspension_live_values_loop(
                             decode_suspension_live_values_loop(reader, bytes, value_index + 1u64, value_count, any_retained, max_retained_link_end),
                         loans_tag.value == |cat_root|::TAG_SUSPENSION_VALUE_LOANS_RETAINED -> {
                             let links_span: |cat_root|::ReadSpanHandleResult = read_arena_span(reader, bytes);
-                            transition {
+                            match {
                                 links_span.status != |codec|::CODEC_OK ->
                                     |cat_root|::ReadLiveValuesResult {
                                         status: links_span.status,
@@ -325,7 +331,8 @@ machine decode_suspension_live_values_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_suspension_place(
@@ -333,12 +340,13 @@ machine decode_suspension_place(
     bytes: @[u8]
 ) -> u8 {
     let place_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         place_tag.status != |codec|::CODEC_OK -> place_tag.status,
         place_tag.value == |cat_root|::TAG_SUSPENSION_PLACE_SCALAR -> |wire|::read_id(reader, bytes).status,
         place_tag.value == |cat_root|::TAG_SUSPENSION_PLACE_STRUCTURAL -> |pc_wire|::decode_structural_argument(reader, bytes),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine decode_suspension_value_type(
@@ -346,12 +354,13 @@ machine decode_suspension_value_type(
     bytes: @[u8]
 ) -> u8 {
     let type_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         type_tag.status != |codec|::CODEC_OK -> type_tag.status,
         type_tag.value == |cat_root|::TAG_SUSPENSION_TYPE_SCALAR -> |places|::decode_scalar_type_wire(reader, bytes).status,
         type_tag.value == |cat_root|::TAG_SUSPENSION_TYPE_STRUCTURAL -> |wire|::read_id(reader, bytes).status,
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine decode_strictly_increasing_id_list(
@@ -359,7 +368,7 @@ machine decode_strictly_increasing_id_list(
     bytes: @[u8]
 ) -> u8 {
     let id_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-    match id_count.status != |codec|::CODEC_OK {
+    transition id_count.status != |codec|::CODEC_OK {
         true -> id_count.status,
         false -> decode_strictly_increasing_ids_loop(reader, bytes, 0u64, id_count.value, 0u64)
     }
@@ -373,18 +382,20 @@ machine decode_strictly_increasing_ids_loop(
     previous_id: u64
 ) -> u8
     requires id_index <= id_count
-    terminates by id_count - id_index {
-    match id_index == id_count {
+    terminates by id_count - id_index
+{
+    let outcome: u8 = match id_index == id_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let current: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            transition {
+            match {
                 current.status != |codec|::CODEC_OK -> current.status,
                 id_index > 0u64 && current.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> decode_strictly_increasing_ids_loop(reader, bytes, id_index + 1u64, id_count, current.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_handle_stream(
@@ -394,8 +405,9 @@ public machine decode_handle_stream(
     handle_count: u64
 ) -> u8
     requires handle_index <= handle_count
-    terminates by handle_count - handle_index {
-    match handle_index == handle_count {
+    terminates by handle_count - handle_index
+{
+    let outcome: u8 = match handle_index == handle_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
@@ -404,7 +416,8 @@ public machine decode_handle_stream(
                 false -> decode_handle_stream(reader, bytes, handle_index + 1u64, handle_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_handle_stream_targets(
@@ -425,18 +438,20 @@ machine validate_handle_targets_loop(
     target_arena_length: u64
 ) -> u8
     requires handle_index <= handle_count
-    terminates by handle_count - handle_index {
-    match handle_index == handle_count {
+    terminates by handle_count - handle_index
+{
+    let outcome: u8 = match handle_index == handle_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let handle: |cat_root|::ReadHandleResult = read_arena_handle(reader, bytes);
-            transition {
+            match {
                 handle.status != |codec|::CODEC_OK -> handle.status,
                 !handle.is_valid || (handle.slot as u64) > target_arena_length -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                 _ -> validate_handle_targets_loop(reader, bytes, handle_index + 1u64, handle_count, target_arena_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_suspension_loan_occurrences(
@@ -450,8 +465,9 @@ public machine decode_suspension_loan_occurrences(
     live_value_count: u64
 ) -> u8
     requires loan_index <= loan_count
-    terminates by loan_count - loan_index {
-    match loan_index == loan_count {
+    terminates by loan_count - loan_index
+{
+    let outcome: u8 = match loan_index == loan_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let capture: |cat_root|::ReadLoanCaptureResult = decode_loan_capture(reader, bytes);
@@ -470,7 +486,7 @@ public machine decode_suspension_loan_occurrences(
                 true -> |wire|::ReadU8Result { status: backing.status, value: 0u8 },
                 false -> |wire|::read_u8(reader, bytes)
             };
-            transition {
+            match {
                 resource.status != |codec|::CODEC_OK -> resource.status,
                 resource.value > |cat_root|::TAG_LOAN_RESOURCE_DESCRIPTOR_TRANSFER -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
@@ -501,7 +517,7 @@ public machine decode_suspension_loan_occurrences(
                         true -> |wire|::ReadBoolResult { status: access_status, value: false },
                         false -> |wire|::read_bool(reader, bytes)
                     };
-                    transition {
+                    match {
                         active_at_call.status != |codec|::CODEC_OK -> active_at_call.status,
                         !loan_coordinates_valid(capture, backing, resource.value, parent, suppliers, inputs, active_at_call.value, path_length, supplier_links_length, input_links_length, loan_count, live_value_count) ->
                             |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
@@ -520,7 +536,8 @@ public machine decode_suspension_loan_occurrences(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_loan_capture(
@@ -528,7 +545,7 @@ machine decode_loan_capture(
     bytes: @[u8]
 ) -> |cat_root|::ReadLoanCaptureResult {
     let capture_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: |cat_root|::ReadLoanCaptureResult = match {
         capture_tag.status != |codec|::CODEC_OK ->
             |cat_root|::ReadLoanCaptureResult {
                 status: capture_tag.status,
@@ -655,7 +672,8 @@ machine decode_loan_capture(
                 path_count: 0u32,
                 has_path: false
             }
-    }
+    };
+    outcome
 }
 
 machine decode_loan_backing(
@@ -663,7 +681,7 @@ machine decode_loan_backing(
     bytes: @[u8]
 ) -> |cat_root|::ReadLoanBackingResult {
     let backing_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: |cat_root|::ReadLoanBackingResult = match {
         backing_tag.status != |codec|::CODEC_OK ->
             |cat_root|::ReadLoanBackingResult {
                 status: backing_tag.status,
@@ -718,7 +736,8 @@ machine decode_loan_backing(
                 output_loan_slot: 0u32,
                 output_loan_valid: false
             }
-    }
+    };
+    outcome
 }
 
 machine loan_coordinates_valid(
@@ -790,8 +809,9 @@ public machine decode_scalar_block_arrivals_loop(
     previous_edge: u64
 ) -> u8
     requires arrival_index <= arrival_count
-    terminates by arrival_count - arrival_index {
-    match arrival_index == arrival_count {
+    terminates by arrival_count - arrival_index
+{
+    let outcome: u8 = match arrival_index == arrival_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -799,13 +819,14 @@ public machine decode_scalar_block_arrivals_loop(
                 true -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 },
                 false -> |wire|::read_id(reader, bytes)
             };
-            transition {
+            match {
                 obligation_id.status != |codec|::CODEC_OK -> obligation_id.status,
                 arrival_index > 0u64 && edge_id.value <= previous_edge -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> decode_scalar_block_arrivals_loop(reader, bytes, arrival_index + 1u64, arrival_count, edge_id.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -823,13 +844,14 @@ public machine decode_operation_crash_contracts_rows_loop(
     previous_operation: u64
 ) -> u8
     requires contract_index <= contract_count && (!index_rows || contract_count <= out_rows.length)
-    terminates by contract_count - contract_index {
-    match contract_index == contract_count {
+    terminates by contract_count - contract_index
+{
+    let outcome: u8 = match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
             mutable row: |cat_root|::OperationCrashContractRow;
             let status: u8 = decode_operation_crash_contract_row(reader, bytes, @mutable row);
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 contract_index > 0u64 && !|pc_wire|::pair_u64_strictly_greater(row.machine_id, row.operation_id, previous_machine, previous_operation) ->
                     |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
@@ -853,7 +875,8 @@ public machine decode_operation_crash_contracts_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_operation_crash_contract_row(
@@ -867,12 +890,12 @@ machine decode_operation_crash_contract_row(
         true -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
         false -> |wire|::read_id(reader, bytes)
     };
-    match operation_id.status != |codec|::CODEC_OK {
+    let outcome: u8 = match operation_id.status != |codec|::CODEC_OK {
         true -> operation_id.status,
         false -> {
             // `canonical_order.rs`: published_routes must be non-empty.
             let published: |wire|::ReadU64Result = |routes|::read(reader, bytes);
-            transition {
+            match {
                 published.status != |codec|::CODEC_OK -> published.status,
                 published.value == 0 -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
@@ -892,5 +915,6 @@ machine decode_operation_crash_contract_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }

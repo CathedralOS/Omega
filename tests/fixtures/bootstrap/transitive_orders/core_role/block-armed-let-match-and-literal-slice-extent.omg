@@ -16,7 +16,7 @@ machine run(flag: bool8, s: @mutable State, buf: @[u8], p: u64) -> u8 terminates
         true -> 10,
         _ -> { s.b = 3; 20 }
     };
-    transition p <= buf.length && p <= 2560 && 64 <= buf.length - p {
+    let outcome: u8 = match p <= buf.length && p <= 2560 && 64 <= buf.length - p {
         true -> {
             let b: u8 = check_pair(buf, p);
             let bonus: u8 = match ok {
@@ -26,7 +26,8 @@ machine run(flag: bool8, s: @mutable State, buf: @[u8], p: u64) -> u8 terminates
             match s.a == 3 && s.b == 9 && v == 10 && b == 120 && bonus == 2 { true -> 42, _ -> 7 }
         },
         _ -> 1
-    }
+    };
+    outcome
 }
 machine main() -> u8 terminates? {
     mutable s: State;

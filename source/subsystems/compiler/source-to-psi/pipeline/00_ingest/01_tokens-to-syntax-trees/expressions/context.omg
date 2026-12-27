@@ -37,7 +37,7 @@ public machine ctx_allows_type_expression(
 public machine ctx_boolean(
     context: u8
 ) -> u8 {
-    match context {
+    transition context {
         0u8 -> CTX_GROUPED_PROOF_FACT,
         1u8 -> CTX_TYPE_EXPR_NO_STRUCT_LITERAL,
         3u8 -> CTX_PROOF_FACT,
@@ -55,16 +55,17 @@ public machine ctx_allows_logical_subject(
 public machine ctx_value(
     context: u8
 ) -> u8 {
-    match ctx_allows_logical_subject(context) {
+    let outcome: u8 = match ctx_allows_logical_subject(context) {
         true -> CTX_LOGICAL_VALUE,
         _ -> CTX_DEFAULT
-    }
+    };
+    outcome
 }
 
 public machine ctx_grouped(
     context: u8
 ) -> u8 {
-    match context == CTX_LOGICAL_VALUE {
+    let outcome: u8 = match context == CTX_LOGICAL_VALUE {
         true -> CTX_LOGICAL_VALUE,
         _ ->
             match ctx_allows_logical_subject(context) {
@@ -75,5 +76,6 @@ public machine ctx_grouped(
                         _ -> CTX_DEFAULT
                     }
             }
-    }
+    };
+    outcome
 }

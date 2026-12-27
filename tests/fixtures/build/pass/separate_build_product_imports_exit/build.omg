@@ -3,10 +3,10 @@ use naming/naming.omg;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "separate_build_product_imports_exit" };
-    transition |naming|::enabled() {
+    match |naming|::enabled() {
         true -> bind_entries(builder),
         false -> unexpected_branch(builder)
-    }
+    };
 }
 
 machine bind_entries(builder: @mutable BuildPlan) {

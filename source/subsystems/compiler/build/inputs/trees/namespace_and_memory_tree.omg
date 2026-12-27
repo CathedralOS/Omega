@@ -83,8 +83,9 @@ machine compare_spans_at(
     requires right.len <= pool.length - right.start
     requires offset <= left.len
     requires offset <= right.len
-    terminates by left.len - offset {
-    match offset < left.len && offset < right.len {
+    terminates by left.len - offset
+{
+    let outcome: i8 = match offset < left.len && offset < right.len {
         true -> {
             let ba: u8 = pool[left.start + offset];
             let bb: u8 = pool[right.start + offset];
@@ -106,7 +107,8 @@ machine compare_spans_at(
                         false -> 0i8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_last_slash(
@@ -114,8 +116,9 @@ machine find_last_slash(
     cursor: u64
 ) -> u64
     requires cursor <= bytes.length
-    terminates by cursor {
-    match cursor == 0u64 {
+    terminates by cursor
+{
+    let outcome: u64 = match cursor == 0u64 {
         true -> bytes.length,
         false -> {
             let prev: u64 = cursor - 1u64;
@@ -124,7 +127,8 @@ machine find_last_slash(
                 false -> find_last_slash(bytes, prev)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_namespace(
@@ -138,8 +142,9 @@ machine search_namespace(
     requires target.len <= pool.length - target.start
     requires lo <= rows.length
     requires byte_length <= rows.length - lo
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: SearchResult = match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -171,7 +176,8 @@ machine search_namespace(
                 false -> SearchResult { found: false, index: lo }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_namespace_right(
@@ -181,7 +187,8 @@ machine shift_namespace_right(
 )
     requires insert_at <= cursor
     requires cursor < rows.length
-    terminates by cursor - insert_at {
+    terminates by cursor - insert_at
+{
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -189,7 +196,7 @@ machine shift_namespace_right(
             shift_namespace_right(rows, insert_at, prev)
         },
         false -> {}
-    }
+    };
 }
 
 machine namespace_rows_valid_and_sorted(
@@ -198,8 +205,9 @@ machine namespace_rows_valid_and_sorted(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true -> {
             let current: NamespaceEntry = rows[index];
@@ -222,7 +230,8 @@ machine namespace_rows_valid_and_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_namespace_entry(
@@ -234,8 +243,9 @@ public machine admit_namespace_entry(
 ) -> NamespaceInsertResult
     requires byte_length <= rows.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start {
-    match kind > NS_KIND_SYMLINK || !namespace_rows_valid_and_sorted(pool, @rows[0u64..byte_length], 0u64) {
+    requires path.len <= pool.length - path.start
+{
+    let outcome: NamespaceInsertResult = match kind > NS_KIND_SYMLINK || !namespace_rows_valid_and_sorted(pool, @rows[0u64..byte_length], 0u64) {
         true -> NamespaceInsertResult { status: NS_ERR_INVALID_INPUT, new_len: byte_length },
         false -> {
             let existing: SearchResult = search_namespace(pool, @rows[0u64..byte_length], path, 0u64, byte_length);
@@ -278,7 +288,8 @@ public machine admit_namespace_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Direct-indexed open-addressed digest deduplication (`DistinctContentTable` in `tree_from_entries.rs`).
@@ -293,8 +304,9 @@ machine probe_digest_slot(
     requires byte_length <= rows.length
     requires slots.length > 0u64
     requires slot_idx < slots.length
-    terminates by steps_left {
-    match steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: SearchResult = match steps_left == 0u64 {
         true -> SearchResult { found: false, index: slots.length },
         false -> {
             let slot: u32 = slots[slot_idx];
@@ -321,7 +333,8 @@ machine probe_digest_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_distinct_content(
@@ -331,11 +344,12 @@ public machine insert_distinct_content(
     key: ContentDigestKey
 ) -> DigestInsertResult
     requires byte_length <= rows.length
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let slots_len: u64 = slots.length;
     let start_slot: u64 = key.prefix_lo % slots_len;
     let probe: SearchResult = probe_digest_slot(@rows[..], byte_length, @slots[..], key, start_slot, slots_len);
-    match probe.found {
+    let outcome: DigestInsertResult = match probe.found {
         true -> DigestInsertResult { status: DIGEST_ALREADY_PRESENT, new_len: byte_length },
         false ->
             match byte_length < rows.length && probe.index < slots_len && byte_length < 4294967295u64 {
@@ -346,7 +360,8 @@ public machine insert_distinct_content(
                 },
                 false -> DigestInsertResult { status: DIGEST_ERR_CAPACITY, new_len: byte_length }
             }
-    }
+    };
+    outcome
 }
 
 // Sorted flat `MemoryFilesystemTree` operations mirroring `filesystem_scope/delegated.rs`.
@@ -361,8 +376,9 @@ machine search_dirs(
     requires target.len <= pool.length - target.start
     requires lo <= dirs.length
     requires byte_length <= dirs.length - lo
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: SearchResult = match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -394,7 +410,8 @@ machine search_dirs(
                 false -> SearchResult { found: false, index: lo }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_files(
@@ -408,8 +425,9 @@ machine search_files(
     requires target.len <= pool.length - target.start
     requires lo <= files.length
     requires byte_length <= files.length - lo
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: SearchResult = match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -441,7 +459,8 @@ machine search_files(
                 false -> SearchResult { found: false, index: lo }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_dir(
@@ -450,9 +469,10 @@ machine lookup_dir(
     target: PathSpan
 ) -> SearchResult
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start {
+    requires target.len <= pool.length - target.start
+{
     let count: u64 = dirs.length;
-    match count == 0u64 {
+    let outcome: SearchResult = match count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
         false -> {
             let first: PathSpan = dirs[0u64];
@@ -497,7 +517,8 @@ machine lookup_dir(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_file(
@@ -506,9 +527,10 @@ machine lookup_file(
     target: PathSpan
 ) -> SearchResult
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start {
+    requires target.len <= pool.length - target.start
+{
     let count: u64 = files.length;
-    match count == 0u64 {
+    let outcome: SearchResult = match count == 0u64 {
         true -> SearchResult { found: false, index: 0u64 },
         false -> {
             let first: PathSpan = files[0u64].path;
@@ -553,7 +575,8 @@ machine lookup_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_file_ancestor(
@@ -565,8 +588,9 @@ machine has_file_ancestor(
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires offset <= path.len
-    terminates by path.len - offset {
-    match offset < path.len {
+    terminates by path.len - offset
+{
+    let outcome: bool8 = match offset < path.len {
         true ->
             match pool[path.start + offset] == 47u8 {
                 true -> {
@@ -585,7 +609,8 @@ machine has_file_ancestor(
                 false -> has_file_ancestor(pool, files, path, offset + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine shift_dirs_right(
@@ -595,7 +620,8 @@ machine shift_dirs_right(
 )
     requires insert_at <= cursor
     requires cursor < dirs.length
-    terminates by cursor - insert_at {
+    terminates by cursor - insert_at
+{
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -603,7 +629,7 @@ machine shift_dirs_right(
             shift_dirs_right(dirs, insert_at, prev)
         },
         false -> {}
-    }
+    };
 }
 
 machine shift_files_right(
@@ -613,7 +639,8 @@ machine shift_files_right(
 )
     requires insert_at <= cursor
     requires cursor < files.length
-    terminates by cursor - insert_at {
+    terminates by cursor - insert_at
+{
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -621,7 +648,7 @@ machine shift_files_right(
             shift_files_right(files, insert_at, prev)
         },
         false -> {}
-    }
+    };
 }
 
 data DirInsertOutcome [copy] {
@@ -638,8 +665,9 @@ machine insert_dir_sorted(
     requires dirs_len <= dirs.length
     requires dir_path.start <= pool.length
     requires dir_path.len <= pool.length - dir_path.start
-    ensures result.new_len <= dirs.length {
-    match dirs_len > 0u64 {
+    ensures result.new_len <= dirs.length
+{
+    let outcome: DirInsertOutcome = match dirs_len > 0u64 {
         true -> {
             let last_entry: PathSpan = dirs[dirs_len - 1u64];
             match last_entry.start <= pool.length && last_entry.len <= pool.length - last_entry.start {
@@ -687,7 +715,8 @@ machine insert_dir_sorted(
                 },
                 false -> DirInsertOutcome { inserted_or_present: false, new_len: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine dirs_valid_and_sorted(
@@ -696,8 +725,9 @@ machine dirs_valid_and_sorted(
     index: u64
 ) -> bool8
     requires index <= dirs.length
-    terminates by dirs.length - index {
-    match index < dirs.length {
+    terminates by dirs.length - index
+{
+    let outcome: bool8 = match index < dirs.length {
         false -> true,
         true -> {
             let current: PathSpan = dirs[index];
@@ -720,7 +750,8 @@ machine dirs_valid_and_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine files_valid_and_sorted(
@@ -729,8 +760,9 @@ machine files_valid_and_sorted(
     index: u64
 ) -> bool8
     requires index <= files.length
-    terminates by files.length - index {
-    match index < files.length {
+    terminates by files.length - index
+{
+    let outcome: bool8 = match index < files.length {
         false -> true,
         true -> {
             let current: PathSpan = files[index].path;
@@ -753,7 +785,8 @@ machine files_valid_and_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read-only count of distinct parent directory prefixes of `path` missing from `dirs`.
@@ -769,8 +802,9 @@ machine count_missing_parent_dirs(
     requires path.len <= pool.length - path.start
     requires offset <= path.len
     requires accumulator <= offset
-    terminates by path.len - offset {
-    match offset < path.len {
+    terminates by path.len - offset
+{
+    let outcome: u64 = match offset < path.len {
         false -> accumulator,
         true ->
             match pool[path.start + offset] == 47u8 {
@@ -790,7 +824,8 @@ machine count_missing_parent_dirs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine insert_parent_dirs(
@@ -805,8 +840,9 @@ machine insert_parent_dirs(
     requires path.len <= pool.length - path.start
     requires offset <= path.len
     ensures result.new_len <= dirs.length
-    terminates by path.len - offset {
-    match offset < path.len {
+    terminates by path.len - offset
+{
+    let selected_outcome: DirInsertOutcome = match offset < path.len {
         true ->
             match pool[path.start + offset] == 47u8 {
                 true -> {
@@ -825,7 +861,8 @@ machine insert_parent_dirs(
                 false -> insert_parent_dirs(pool, dirs, dirs_len, path, offset + 1u64)
             },
         false -> DirInsertOutcome { inserted_or_present: true, new_len: dirs_len }
-    }
+    };
+    selected_outcome
 }
 
 public machine memfs_write_file(
@@ -840,8 +877,9 @@ public machine memfs_write_file(
     requires files_len <= files.length
     requires dirs_len <= dirs.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start {
-    match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
+    requires path.len <= pool.length - path.start
+{
+    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
                 new_files: files_len,
@@ -928,7 +966,8 @@ public machine memfs_write_file(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `delegated.rs::MemoryFilesystemTree::create_dir`: rejects existing files
@@ -944,8 +983,13 @@ public machine memfs_create_dir(
     requires files_len <= files.length
     requires dirs_len <= dirs.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start {
-    match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
+    requires path.len <= pool.length - path.start
+{
+    let selected_outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(
+            pool,
+            @files[0u64..files_len],
+            0u64
+        ) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
                 new_files: files_len,
@@ -989,7 +1033,8 @@ public machine memfs_create_dir(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine memfs_read_file(
@@ -1003,8 +1048,9 @@ public machine memfs_read_file(
     requires files_len <= files.length
     requires dirs_len <= dirs.length
     requires path.start <= pool.length
-    requires path.len <= pool.length - path.start {
-    match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
+    requires path.len <= pool.length - path.start
+{
+    let outcome: MemFsResult = match !dirs_valid_and_sorted(pool, @dirs[0u64..dirs_len], 0u64) || !files_valid_and_sorted(pool, @files[0u64..files_len], 0u64) {
         true -> MemFsResult {
                 status: MEMFS_ERR_INVALID_INPUT,
                 new_files: files_len,
@@ -1039,5 +1085,6 @@ public machine memfs_read_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -8,7 +8,8 @@ public trait BackendWasmLowerFunctionAndCoroutineTests {
 public data BackendWasmLowerFunctionAndCoroutineTestFn = machine() crashes? Trap;
 
 public machine run_wasm_lower_function_and_coroutine_test<const Test: BackendWasmLowerFunctionAndCoroutineTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -16,8 +17,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine require_true(
 
 public machine test_function_signature_and_coroutine_layout()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sret_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(
         2u64,
         1u64,
@@ -77,7 +80,8 @@ public machine test_function_signature_and_coroutine_layout()
 
 public machine test_atomic_geometry()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let i16_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_INT, 16u64, true);
     require_true(i16_geom.byte_size == 2u8 && i16_geom.align_log2 == 1u32 && !i16_geom.is_64_bit && i16_geom.is_signed);
 
@@ -96,7 +100,8 @@ public machine test_atomic_geometry()
 
 public machine test_indirect_targets_keep_the_first_slot()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|lower_mod|::IndirectTarget; 24];
     mutable count: u64 = 0u64;
     fill(@mutable entries[..], @mutable count, 0u64);
@@ -116,21 +121,23 @@ public machine test_indirect_targets_keep_the_first_slot()
     )
         crashes? Trap
         requires index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let target: |lower_mod|::IndirectTarget = |lower_mod|::IndirectTarget { machine_id: 100u64 + index, function_index: 500u64 + index };
                 require_true(|lower_mod|::register_indirect_table_target(entries, count, target) == index + 1u64);
                 fill(entries, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_worker_postorder_uses_one_frame_per_worker()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The first worker reaches six others. The first edge starts a chain
     // reaching every worker, so the other five edges revisit finished nodes.
     mutable workers: [|lower_mod|::Worker; 24];
@@ -163,15 +170,16 @@ public machine test_worker_postorder_uses_one_frame_per_worker()
         index: u64
     )
         requires workers.length == 24u64 && targets.length == 29u64 && index <= 23u64
-        terminates by 23u64 - index {
-        transition index < 23u64 {
+        terminates by 23u64 - index
+    {
+        match index < 23u64 {
             false -> {},
             true -> {
                 targets[index + 5u64] = index + 1u64;
                 workers[index] = |lower_mod|::Worker { worker_id: index * 10u64, dependency_end: index + 6u64 };
                 chain(workers, targets, index + 1u64)
             }
-        }
+        };
     }
 
     machine check_chain(
@@ -180,20 +188,22 @@ public machine test_worker_postorder_uses_one_frame_per_worker()
     )
         crashes? Trap
         requires order.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 require_true(order[index] == (23u64 - index) * 10u64);
                 check_chain(order, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_worker_roots_and_input_bounds()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workers: [|lower_mod|::Worker; 3];
     workers[0] = |lower_mod|::Worker { worker_id: 5u64, dependency_end: 1u64 };
     workers[1] = |lower_mod|::Worker { worker_id: 9u64, dependency_end: 2u64 };

@@ -58,15 +58,17 @@ machine find_parameter_slot(
     slot_index: u64
 ) -> u64
     requires slot_index <= parameter_symbols.length
-    terminates by parameter_symbols.length - slot_index {
-    transition slot_index >= parameter_symbols.length {
+    terminates by parameter_symbols.length - slot_index
+{
+    let outcome: u64 = match slot_index >= parameter_symbols.length {
         true -> parameter_symbols.length,
         false ->
             match parameter_symbols[slot_index] == target_symbol {
                 true -> slot_index,
                 false -> find_parameter_slot(parameter_symbols, target_symbol, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Iterative work-stack type unification over formal/actual type trees, binding
@@ -80,13 +82,14 @@ public machine unify_formal_and_actual_types(
     inferred_slots: @mutable [u32],
     work_stack: @mutable [UnifyWorkPair]
 ) -> u32 {
-    transition work_stack.length == 0u64 {
+    let outcome: u32 = match work_stack.length == 0u64 {
         true -> UNIFY_STATUS_CAPACITY_EXCEEDED,
         false -> {
             work_stack[0u64] = UnifyWorkPair { formal_node: formal_root, actual_node: actual_root };
             drain_unify_stack(type_nodes, child_arguments, parameter_symbols, inferred_slots, work_stack, 1u64, 64u32)
         }
-    }
+    };
+    outcome
 
     machine push_generic_argument_pairs(
         child_arguments: @[u32],
@@ -96,11 +99,12 @@ public machine unify_formal_and_actual_types(
         work_stack: @mutable [UnifyWorkPair],
         stack_depth: u64
     ) -> PushPairsOutcome
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: PushPairsOutcome = match remaining_count == 0u64 {
             true -> PushPairsOutcome { ok: true, depth: stack_depth },
             false -> {
-                transition formal_offset >= child_arguments.length || actual_offset >= child_arguments.length || stack_depth >= work_stack.length {
+                match formal_offset >= child_arguments.length || actual_offset >= child_arguments.length || stack_depth >= work_stack.length {
                     true -> PushPairsOutcome { ok: false, depth: stack_depth },
                     false -> {
                         work_stack[stack_depth] = UnifyWorkPair {
@@ -118,7 +122,8 @@ public machine unify_formal_and_actual_types(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_unify_stack(
@@ -130,8 +135,9 @@ public machine unify_formal_and_actual_types(
         stack_depth: u64,
         remaining_steps: u32
     ) -> u32
-        terminates by remaining_steps {
-        transition {
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match {
             stack_depth == 0u64 -> UNIFY_STATUS_OK,
             remaining_steps == 0u32 -> UNIFY_STATUS_CAPACITY_EXCEEDED,
             stack_depth - 1u64 >= work_stack.length -> UNIFY_STATUS_CAPACITY_EXCEEDED,
@@ -140,7 +146,7 @@ public machine unify_formal_and_actual_types(
                 let pair: UnifyWorkPair = work_stack[popped_depth];
                 let formal_slot: u64 = pair.formal_node as u64;
                 let actual_slot: u64 = pair.actual_node as u64;
-                transition formal_slot >= type_nodes.length || actual_slot >= type_nodes.length {
+                match formal_slot >= type_nodes.length || actual_slot >= type_nodes.length {
                     true -> drain_unify_stack(type_nodes, child_arguments, parameter_symbols, inferred_slots, work_stack, popped_depth, remaining_steps - 1u32),
                     false -> {
                         let formal_type: UnifyTypeNode = type_nodes[formal_slot];
@@ -231,7 +237,8 @@ public machine unify_formal_and_actual_types(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -239,7 +246,7 @@ public machine unify_formal_and_actual_types(
 public machine infer_direct_expression_type_node(
     row: InferredExpressionRow
 ) -> u32 {
-    match row.retained_type_node != INFERENCE_ABSENT {
+    let outcome: u32 = match row.retained_type_node != INFERENCE_ABSENT {
         true -> row.retained_type_node,
         false ->
             match row.node_kind {
@@ -254,5 +261,6 @@ public machine infer_direct_expression_type_node(
                 6u32 -> row.direct_type_node,
                 _ -> INFERENCE_ABSENT
             }
-    }
+    };
+    outcome
 }

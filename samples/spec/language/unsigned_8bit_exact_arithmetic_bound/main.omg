@@ -10,7 +10,7 @@ machine compute_sum(
     let headroom: u8 = 180u8 - sum;
     let margin: u8 = sum - 70u8;
     let total: u8 = headroom + margin;
-    match total == 110u8 {
+    transition total == 110u8 {
         true -> 0i32,
         false -> 1i32
     }
@@ -23,10 +23,10 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    transition probe() == 0 {
+    match probe() == 0 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

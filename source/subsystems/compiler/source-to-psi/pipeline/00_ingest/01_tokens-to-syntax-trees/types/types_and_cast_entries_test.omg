@@ -492,7 +492,7 @@ machine check_boolean(
             }
         },
         _ -> assert_true(false)
-    }
+    };
 }
 
 machine check_value(
@@ -511,7 +511,7 @@ machine check_value(
             }
         },
         false -> assert_true(false)
-    }
+    };
 }
 
 public machine test_rejected_type_operand_retries_the_name_as_a_comparison()
@@ -944,7 +944,7 @@ public machine test_requirement_binding_parsing_twins()
                 }
             }
         }
-    }
+    };
 }
 
 public trait AnnotationReuseTests {
@@ -1004,7 +1004,7 @@ public machine test_annotation_stack_survives_incomplete_groups_and_new_files()
         terminates by remaining
         crashes? Trap
     {
-        transition remaining > 0u32 {
+        match remaining > 0u32 {
             false -> {},
             true -> {
                 |trees|::clear(tables);
@@ -1020,6 +1020,6 @@ public machine test_annotation_stack_survives_incomplete_groups_and_new_files()
                 };
                 check_files(stream, tables, stack, remaining - 1u32)
             }
-        }
+        };
     }
 }

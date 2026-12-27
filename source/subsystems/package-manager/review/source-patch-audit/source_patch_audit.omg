@@ -62,7 +62,7 @@ public machine slice_out_push_bytes(
         true -> out.max_bytes,
         false -> buffer.length
     };
-    transition out.len > limit || bytes.length > limit - out.len {
+    let outcome: bool8 = match out.len > limit || bytes.length > limit - out.len {
         true -> false,
         false -> {
             let start: u64 = out.len;
@@ -70,7 +70,8 @@ public machine slice_out_push_bytes(
             out.len = start + bytes.length;
             true
         }
-    }
+    };
+    outcome
 }
 
 public data BoundedOut [copy] {
@@ -101,14 +102,15 @@ machine copy_slice_bytes_loop(
     index: u64
 )
     requires destination.length == source.length, index <= destination.length
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             destination[index] = source[index];
             copy_slice_bytes_loop(destination, source, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine bounded_slice_push_range(
@@ -120,8 +122,9 @@ public machine bounded_slice_push_range(
     count: u64
 ) -> BoundedSliceResult
     requires src_off <= source.length, count <= source.length - src_off
-    ensures result.len <= destination.length || result.err != AUDIT_OK {
-    transition cur_len <= max_bytes && max_bytes <= destination.length && count <= max_bytes - cur_len {
+    ensures result.len <= destination.length || result.err != AUDIT_OK
+{
+    let outcome: BoundedSliceResult = match cur_len <= max_bytes && max_bytes <= destination.length && count <= max_bytes - cur_len {
         true -> {
             let end_dst: u64 = cur_len + count;
             let end_src: u64 = src_off + count;
@@ -129,7 +132,8 @@ public machine bounded_slice_push_range(
             BoundedSliceResult { err: AUDIT_OK, len: end_dst }
         },
         false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len }
-    }
+    };
+    outcome
 }
 
 public machine bounded_out_push_range(
@@ -138,7 +142,8 @@ public machine bounded_out_push_range(
     src_off: u64,
     count: u64
 ) -> u8
-    requires src_off <= source.length, count <= source.length - src_off {
+    requires src_off <= source.length, count <= source.length - src_off
+{
     let outcome: BoundedSliceResult = bounded_slice_push_range(@mutable out.buf[..], out.len, out.max_bytes, source, src_off, count);
     out.len = outcome.len;
     outcome.err
@@ -157,7 +162,8 @@ machine format_u64_rev_loop(
     position: u64
 ) -> u64
     requires position <= 20u64, position > 0u64
-    terminates by position {
+    terminates by position
+{
     let next_pos: u64 = position - 1u64;
     let remaining: u64 = value % 10u64;
     digits[next_pos] = 48u8 + (remaining as u8);
@@ -198,15 +204,17 @@ machine is_clean_printable(
 machine hex_digit(
     count: u8
 ) -> u8
-    requires count < 16u8 {
-    transition count < 10u8 {
+    requires count < 16u8
+{
+    let outcome: u8 = match count < 10u8 {
         true -> {
             48u8 + count
         },
         false -> {
             87u8 + count
         }
-    }
+    };
+    outcome
 }
 
 // Batched clean-ASCII-run escaper matching our backported Rust optimization in `BoundedOutput::push_escaped`.
@@ -219,10 +227,11 @@ machine push_escaped_slice_loop(
     run_start: u64
 ) -> BoundedSliceResult
     requires index <= bytes.length, run_start <= index
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: BoundedSliceResult = match index < bytes.length {
         false -> {
-            transition run_start < bytes.length {
+            match run_start < bytes.length {
                 true -> bounded_slice_push_range(destination, cur_len, max_bytes, bytes, run_start, bytes.length - run_start),
                 false -> BoundedSliceResult { err: AUDIT_OK, len: cur_len }
             }
@@ -259,7 +268,8 @@ machine push_escaped_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escaped_fits_loop(
@@ -268,8 +278,9 @@ machine escaped_fits_loop(
     remaining: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         false -> true,
         true -> {
             let byte: u8 = bytes[index];
@@ -281,12 +292,13 @@ machine escaped_fits_loop(
                         false -> 4u64
                     }
             };
-            transition need <= remaining {
+            match need <= remaining {
                 false -> false,
                 true -> escaped_fits_loop(bytes, index + 1u64, remaining - need)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_slice_push_escaped(
@@ -295,10 +307,11 @@ public machine bounded_slice_push_escaped(
     max_bytes: u64,
     bytes: @[u8]
 ) -> BoundedSliceResult {
-    transition cur_len <= max_bytes && max_bytes <= destination.length && escaped_fits_loop(bytes, 0u64, max_bytes - cur_len) {
+    let outcome: BoundedSliceResult = match cur_len <= max_bytes && max_bytes <= destination.length && escaped_fits_loop(bytes, 0u64, max_bytes - cur_len) {
         false -> BoundedSliceResult { err: ERR_OUTPUT_EXCEEDED, len: cur_len },
         true -> push_escaped_slice_loop(destination, cur_len, max_bytes, bytes, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine bounded_out_push_escaped(
@@ -326,8 +339,9 @@ machine count_lf_loop(
     accumulator: u64
 ) -> u64
     requires index <= bytes.length, accumulator <= index
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: u64 = match index < bytes.length {
         true -> {
             let next_acc: u64 = match bytes[index] == 10u8 {
                 true -> {
@@ -338,19 +352,21 @@ machine count_lf_loop(
             count_lf_loop(bytes, index + 1u64, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine source_line_count(
     bytes: @[u8]
 ) -> u64 {
     let lfs: u64 = count_lf_loop(bytes, 0u64, 0u64);
-    transition bytes.length > 0u64 && bytes[bytes.length - 1u64] != 10u8 && lfs < bytes.length {
+    let outcome: u64 = match bytes.length > 0u64 && bytes[bytes.length - 1u64] != 10u8 && lfs < bytes.length {
         true -> {
             lfs + 1u64
         },
         false -> lfs
-    }
+    };
+    outcome
 }
 
 public data SplitLinesResult [copy] {
@@ -367,12 +383,13 @@ machine split_lines_slice_loop(
 ) -> SplitLinesResult
     requires index <= bytes.length, start <= index, count <= out.length
     ensures result.count <= out.length
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: SplitLinesResult = match index < bytes.length {
         false -> {
-            transition start < bytes.length {
+            match start < bytes.length {
                 true -> {
-                    transition count < out.length {
+                    match count < out.length {
                         true -> {
                             out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
                             SplitLinesResult { count: count + 1u64, capacity_exceeded: false }
@@ -386,7 +403,7 @@ machine split_lines_slice_loop(
         true -> {
             match bytes[index] == 10u8 {
                 true -> {
-                    transition count < out.length {
+                    match count < out.length {
                         true -> {
                             out[count] = SourceLineSpan { start: start, len: index - start, has_lf: true };
                             split_lines_slice_loop(bytes, index + 1u64, index + 1u64, count + 1u64, out)
@@ -397,14 +414,16 @@ machine split_lines_slice_loop(
                 false -> split_lines_slice_loop(bytes, index + 1u64, start, count, out)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine split_lines_into(
     bytes: @[u8],
     out: @mutable [SourceLineSpan]
 ) -> SplitLinesResult
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, out)
 }
 
@@ -413,10 +432,11 @@ public machine is_model_text(
     bytes: @[u8],
     valid_utf8: bool8
 ) -> bool8 {
-    transition !valid_utf8 {
+    let outcome: bool8 = match !valid_utf8 {
         true -> false,
         false -> !has_nul_loop(bytes, 0u64)
-    }
+    };
+    outcome
 }
 
 machine has_nul_loop(
@@ -424,8 +444,9 @@ machine has_nul_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         true -> {
             match bytes[index] == 0u8 {
                 true -> true,
@@ -433,7 +454,8 @@ machine has_nul_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Bit-exact `file_content_commitment` using `"omega-package-source-file-v1\0"`.
@@ -476,8 +498,9 @@ machine merge_snapshots_loop(
 ) -> MergeDiffSummary
     requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
     requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
-    terminates by base_len - bi + (cand_len - ci) {
-    transition bi < base_len && ci < cand_len {
+    terminates by base_len - bi + (cand_len - ci)
+{
+    let outcome: MergeDiffSummary = match bi < base_len && ci < cand_len {
         true -> {
             let right: SnapshotEntrySummary = base[bi];
             let count: SnapshotEntrySummary = cand[ci];
@@ -532,7 +555,7 @@ machine merge_snapshots_loop(
             }
         },
         false -> {
-            transition bi < base_len {
+            match bi < base_len {
                 true -> {
                     let second: SnapshotEntrySummary = base[bi];
                     let changed_ov: bool8 = changed >= 1000000u64;
@@ -552,7 +575,7 @@ machine merge_snapshots_loop(
                     merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, overflowed || changed_ov || inc_ov)
                 },
                 false -> {
-                    transition ci < cand_len {
+                    match ci < cand_len {
                         true -> {
                             let third: SnapshotEntrySummary = cand[ci];
                             let changed_ov: bool8 = changed >= 1000000u64;
@@ -580,7 +603,8 @@ machine merge_snapshots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine snapshots_strictly_ascending_loop(
@@ -589,8 +613,9 @@ machine snapshots_strictly_ascending_loop(
     index: u64
 ) -> bool8
     requires byte_length <= entries.length, index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length > 1u64 && index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length > 1u64 && index < byte_length - 1u64 {
         false -> true,
         true -> {
             match entries[index].path_id < entries[index + 1u64].path_id {
@@ -598,7 +623,8 @@ machine snapshots_strictly_ascending_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge_changed_entries(
@@ -607,19 +633,18 @@ public machine merge_changed_entries(
     cand: @[SnapshotEntrySummary],
     cand_len: u64
 ) -> MergeDiffSummary
-    requires base_len <= base.length, cand_len <= cand.length {
-    transition base_len <= 1000000u64 && cand_len <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_len, 0u64) && snapshots_strictly_ascending_loop(
-            cand,
-            cand_len,
-            0u64
-        ) {
+    requires base_len <= base.length, cand_len <= cand.length
+{
+    let outcome: MergeDiffSummary = match base_len <= 1000000u64 && cand_len <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_len, 0u64)
+            && snapshots_strictly_ascending_loop(cand, cand_len, 0u64) {
         true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, false),
         false -> MergeDiffSummary {
                 changed_count: 0u64,
                 incomplete_count: 1u64,
                 capacity_exceeded: true
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -649,8 +674,9 @@ machine edits_valid_and_fit_slice_loop(
     last_end: u64
 ) -> bool8
     requires edits.length <= 1073741824u64, index <= edits.length, hunk_count <= max_hunks
-    terminates by edits.length - index {
-    transition index < edits.length {
+    terminates by edits.length - index
+{
+    let outcome: bool8 = match index < edits.length {
         false -> true,
         true -> {
             let entry: EditStep = edits[index];
@@ -671,10 +697,10 @@ machine edits_valid_and_fit_slice_loop(
                                 true -> raw_end,
                                 false -> edits.length
                             };
-                            transition hunk_count > 0u64 && start <= last_end {
+                            match hunk_count > 0u64 && start <= last_end {
                                 true -> edits_valid_and_fit_slice_loop(edits, max_hunks, index + 1u64, hunk_count, end),
                                 false -> {
-                                    transition hunk_count < max_hunks {
+                                    match hunk_count < max_hunks {
                                         true -> edits_valid_and_fit_slice_loop(edits, max_hunks, index + 1u64, hunk_count + 1u64, end),
                                         false -> false
                                     }
@@ -684,7 +710,8 @@ machine edits_valid_and_fit_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_hunks_slice_loop(
@@ -695,8 +722,9 @@ machine coalesce_hunks_slice_loop(
 ) -> CoalesceHunksResult
     requires edits.length <= 1073741824u64, index <= edits.length, hunk_count <= hunks.length
     ensures result.count <= hunks.length
-    terminates by edits.length - index {
-    transition index < edits.length {
+    terminates by edits.length - index
+{
+    let outcome: CoalesceHunksResult = match index < edits.length {
         false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: false },
         true -> {
             let entry: EditStep = edits[index];
@@ -714,13 +742,13 @@ machine coalesce_hunks_slice_loop(
                         true -> raw_end,
                         false -> edits.length
                     };
-                    transition hunk_count > 0u64 && start <= hunks[hunk_count - 1u64].end {
+                    match hunk_count > 0u64 && start <= hunks[hunk_count - 1u64].end {
                         true -> {
                             hunks[hunk_count - 1u64].end = end;
                             coalesce_hunks_slice_loop(edits, index + 1u64, hunk_count, hunks)
                         },
                         false -> {
-                            transition hunk_count < hunks.length {
+                            match hunk_count < hunks.length {
                                 true -> {
                                     hunks[hunk_count] = HunkRange { start: start, end: end };
                                     coalesce_hunks_slice_loop(edits, index + 1u64, hunk_count + 1u64, hunks)
@@ -732,18 +760,21 @@ machine coalesce_hunks_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine coalesce_hunk_ranges_into(
     edits: @[EditStep],
     hunks: @mutable [HunkRange]
 ) -> CoalesceHunksResult
-    ensures result.count <= hunks.length {
-    transition edits.length <= 1073741824u64 && edits_valid_and_fit_slice_loop(edits, hunks.length, 0u64, 0u64, 0u64) {
+    ensures result.count <= hunks.length
+{
+    let outcome: CoalesceHunksResult = match edits.length <= 1073741824u64 && edits_valid_and_fit_slice_loop(edits, hunks.length, 0u64, 0u64, 0u64) {
         false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
         true -> coalesce_hunks_slice_loop(edits, 0u64, 0u64, hunks)
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -756,8 +787,9 @@ machine eq_bytes_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length, index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         true -> {
             match left_slice[index] == bytes[index] {
                 true -> eq_bytes_loop(left_slice, bytes, index + 1u64),
@@ -765,7 +797,8 @@ machine eq_bytes_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine eq_bytes(
@@ -781,7 +814,7 @@ machine eq_bytes(
 public machine parse_source_adapter(
     value: @[u8]
 ) -> u8 {
-    transition eq_bytes(value, "local") {
+    let outcome: u8 = match eq_bytes(value, "local") {
         true -> ADAPTER_LOCAL,
         false -> {
             match eq_bytes(value, "git") {
@@ -789,7 +822,8 @@ public machine parse_source_adapter(
                 false -> ADAPTER_INVALID
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_ascii_ws_loop(
@@ -797,8 +831,9 @@ machine all_ascii_ws_loop(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition index < slice.length {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match index < slice.length {
         true -> {
             let byte: u8 = slice[index];
             match byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 {
@@ -807,7 +842,8 @@ machine all_ascii_ws_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine starts_with_loop(
@@ -816,8 +852,9 @@ machine starts_with_loop(
     index: u64
 ) -> bool8
     requires prefix.length <= slice.length, index <= prefix.length
-    terminates by prefix.length - index {
-    transition index < prefix.length {
+    terminates by prefix.length - index
+{
+    let outcome: bool8 = match index < prefix.length {
         true -> {
             match slice[index] == prefix[index] {
                 true -> starts_with_loop(slice, prefix, index + 1u64),
@@ -825,7 +862,8 @@ machine starts_with_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public data LocalRequestParseResult [copy] {
@@ -839,16 +877,16 @@ public machine parse_local_source_request(
     locator: @[u8],
     has_rev: bool8
 ) -> LocalRequestParseResult {
-    transition all_ascii_ws_loop(locator, 0u64) {
+    let outcome: LocalRequestParseResult = match all_ascii_ws_loop(locator, 0u64) {
         true -> LocalRequestParseResult { err: ERR_EMPTY_LOCATOR, path_offset: 0 },
         false -> {
             let is_file_url: bool8 = match locator.length >= 7u64 {
                 true -> starts_with_loop(locator, "file://", 0u64),
                 false -> false
             };
-            transition is_file_url {
+            match is_file_url {
                 true -> {
-                    transition locator.length > 7u64 && locator[7] == 47u8 {
+                    match locator.length > 7u64 && locator[7] == 47u8 {
                         false -> LocalRequestParseResult { err: ERR_UNSUPPORTED_FILE_URL, path_offset: 0 },
                         true -> {
                             match has_rev {
@@ -866,7 +904,8 @@ public machine parse_local_source_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -886,13 +925,14 @@ machine count_path_components_loop(
 ) -> u64
     requires byte_index <= path_bytes.length
     requires component_count <= byte_index
-    terminates by path_bytes.length - byte_index {
-    transition byte_index < path_bytes.length {
+    terminates by path_bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < path_bytes.length {
         false -> component_count,
         true -> {
             let current_byte: u8 = path_bytes[byte_index];
             let is_separator: bool8 = current_byte == 47u8 || current_byte == 92u8;
-            transition is_separator {
+            match is_separator {
                 true -> {
                     count_path_components_loop(path_bytes, byte_index + 1u64, false, component_count)
                 },
@@ -907,7 +947,8 @@ machine count_path_components_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass component count and directory depth computation mirroring
@@ -939,12 +980,13 @@ machine compact_sorted_entries_loop(
     requires read_index <= entry_count
     requires write_index <= read_index
     ensures result <= entry_count
-    terminates by entry_count - read_index {
-    transition read_index < entry_count {
+    terminates by entry_count - read_index
+{
+    let outcome: u64 = match read_index < entry_count {
         false -> write_index,
         true -> {
             let current: SnapshotEntrySummary = entries[read_index];
-            transition write_index > 0u64 && entries[write_index - 1u64].path_id == current.path_id {
+            match write_index > 0u64 && entries[write_index - 1u64].path_id == current.path_id {
                 true -> {
                     entries[write_index - 1u64] = current;
                     compact_sorted_entries_loop(entries, entry_count, read_index + 1u64, write_index)
@@ -955,7 +997,8 @@ machine compact_sorted_entries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine snapshots_non_decreasing_loop(
@@ -964,8 +1007,9 @@ machine snapshots_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires byte_length <= entries.length, index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length > 1u64 && index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length > 1u64 && index < byte_length - 1u64 {
         false -> true,
         true -> {
             match entries[index].path_id <= entries[index + 1u64].path_id {
@@ -973,7 +1017,8 @@ machine snapshots_non_decreasing_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // In-place O(N) compaction over path-sorted snapshot entries keeping the final entry
@@ -983,9 +1028,11 @@ public machine compact_sorted_snapshot_entries_keep_last(
     entry_count: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
-    transition snapshots_non_decreasing_loop(@entries[..], entry_count, 0u64) {
+    ensures result <= entry_count
+{
+    let outcome: u64 = match snapshots_non_decreasing_loop(@entries[..], entry_count, 0u64) {
         false -> 0u64,
         true -> compact_sorted_entries_loop(entries, entry_count, 0u64, 0u64)
-    }
+    };
+    outcome
 }

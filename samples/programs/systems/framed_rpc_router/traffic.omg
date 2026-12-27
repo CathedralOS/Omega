@@ -14,12 +14,17 @@ machine copy_payload(
     requires destination.length == payload.length, index <= payload.length
     terminates by payload.length - index {
     transition index < payload.length {
-        true -> {
-            destination[index] = payload[index];
-            copy_payload(destination, payload, index + 1)
-        },
+        true -> copy_payload_advance(destination, payload, index),
         false -> {}
     }
+
+    machine copy_payload_advance(destination: @mutable [u8], payload: @[u8], index: u64)
+    requires destination.length == payload.length, index <= payload.length
+    terminates by payload.length - index
+        requires index < payload.length {
+            destination[index] = payload[index];
+            copy_payload(destination, payload, index + 1)
+        }
 }
 
 machine append(
@@ -31,7 +36,7 @@ machine append(
 )
     crashes? Trap {
     let start: u64 = output.length;
-    transition start <= 480 && payload.length <= 14 && request_id <= 65535 {
+    match start <= 480 && payload.length <= 14 && request_id <= 65535 {
         true -> {
             let body_end: u64 = start + 6 + payload.length;
             let tag_start: u64 = body_end + 4;
@@ -51,7 +56,7 @@ machine append(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine generate(

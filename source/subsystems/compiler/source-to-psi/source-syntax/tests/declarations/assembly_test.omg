@@ -18,8 +18,9 @@ machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +31,8 @@ machine check(
 machine expressions_of(
     instruction: |ir|::Instruction
 ) -> |spans|::PageHandleSpan
-    crashes? Trap {
+    crashes? Trap
+{
     transition instruction.operands {
         |ir|::AssemblyOperands::Expressions { handles } -> handles,
         _ -> {
@@ -41,7 +43,8 @@ machine expressions_of(
 
 public machine test_jump_targets_share_the_transition_page()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -86,7 +89,8 @@ public machine test_jump_targets_share_the_transition_page()
 
 public machine test_assembly_ranges_and_shared_operands()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -113,7 +117,8 @@ public machine test_assembly_ranges_and_shared_operands()
 
 public machine test_labels_and_block_contracts()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -135,7 +140,8 @@ public machine test_labels_and_block_contracts()
 
 public machine test_rejected_assembly_bodies_leave_previous_operands_intact()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -171,7 +177,8 @@ public machine test_rejected_assembly_bodies_leave_previous_operands_intact()
         source: @[u8],
         file: @mutable |syntax|::ParsedText
     ) -> |sequence|::Result
-        crashes? Trap {
+        crashes? Trap
+    {
         let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
         check(scan.status == |lexer|::OK);
         let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
@@ -181,7 +188,8 @@ public machine test_rejected_assembly_bodies_leave_previous_operands_intact()
 
 public machine test_invalid_assembly_rewinds_file_pages()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -205,7 +213,8 @@ public machine test_invalid_assembly_rewinds_file_pages()
 
 public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -231,7 +240,8 @@ public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
 
 public machine test_assembly_rank_and_nested_block_refusals()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -251,7 +261,8 @@ public machine test_assembly_rank_and_nested_block_refusals()
 
 public machine test_assembly_machine_retains_its_header_and_body_span()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -288,7 +299,8 @@ public machine test_assembly_machine_retains_its_header_and_body_span()
 
 public machine test_assembly_machines_share_the_statement_page()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -314,7 +326,8 @@ public machine test_assembly_machines_share_the_statement_page()
 
 public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -337,7 +350,8 @@ public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
 
 public machine test_assembly_entry_register_ranges_share_expressions()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -367,7 +381,8 @@ public machine test_assembly_entry_register_ranges_share_expressions()
 
 public machine test_assembly_register_refusals_rewind_the_file()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -391,7 +406,8 @@ public machine test_assembly_register_refusals_rewind_the_file()
 
 public machine test_assembly_helpers_have_lexical_scope_and_private_blocks()
     satisfies AssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

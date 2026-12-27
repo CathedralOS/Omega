@@ -39,7 +39,8 @@ public machine layout_fits_at(
     start_index: u64,
     byte_len: u64
 ) -> bool8
-    ensures !result || (start_index <= byte_len && layout_size <= byte_len - start_index) {
+    ensures !result || (start_index <= byte_len && layout_size <= byte_len - start_index)
+{
     transition {
         start_index <= byte_len && layout_size <= byte_len - start_index -> true,
         _ -> false
@@ -57,7 +58,7 @@ public machine read_record_field(
     field: ByteRecordLeaf
 ) -> DecodedField {
     let bad: DecodedField = DecodedField { status: DECODE_MALFORMED, value: 0 };
-    transition {
+    let outcome: DecodedField = match {
         !layout_fits_at(window.size, window.start, window.length) -> DecodedField { status: DECODE_OUT_OF_BOUNDS, value: 0 },
         field.has_field_qualifications -> DecodedField { status: DECODE_UNSUPPORTED_DOMAIN, value: 0 },
         field.byte_width == 0 || field.byte_width > MAX_FIELD_BYTES -> bad,
@@ -72,7 +73,8 @@ public machine read_record_field(
                 false -> raw
             }
         }
-    }
+    };
+    outcome
 
     machine read_bytes(
         input: @[u64],
@@ -80,7 +82,8 @@ public machine read_record_field(
         value: u128
     ) -> DecodedField
         requires input.length <= MAX_FIELD_BYTES && index <= input.length
-        terminates by input.length - index {
+        terminates by input.length - index
+    {
         transition {
             index == input.length -> DecodedField { status: DECODE_OK, value: value },
             input[index] > 255 -> DecodedField { status: DECODE_MALFORMED, value: 0 },
@@ -97,8 +100,9 @@ machine stage_fields(
     index: u64
 ) -> u64
     requires fields.length <= scratch.length && index <= fields.length
-    terminates by fields.length - index {
-    transition {
+    terminates by fields.length - index
+{
+    let outcome: u64 = match {
         index == fields.length -> DECODE_OK,
         _ -> {
             let field: ByteRecordLeaf = fields[index];
@@ -115,7 +119,8 @@ machine stage_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publish tagged rows only after every leaf and declaration succeeds.
@@ -129,7 +134,7 @@ public machine decode_byte_carrier_record(
     scratch: @mutable [|dr|::DecodedFieldRow],
     output: @mutable [|dr|::DecodedFieldRow]
 ) -> DecodedByteRecord {
-    transition {
+    let outcome: DecodedByteRecord = match {
         !is_plain_unrestricted || fields.length > scratch.length || fields.length > output.length ->
             DecodedByteRecord { status: DECODE_MALFORMED, field_count: 0 },
         (window.implicit_zero && bytes.length != 0) || (!window.implicit_zero && window.length > bytes.length) ->
@@ -152,7 +157,8 @@ public machine decode_byte_carrier_record(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine publish(
         staged: @[|dr|::DecodedFieldRow],
@@ -160,13 +166,14 @@ public machine decode_byte_carrier_record(
         index: u64
     )
         requires staged.length <= dest.length && index <= staged.length
-        terminates by staged.length - index {
-        transition index < staged.length {
+        terminates by staged.length - index
+    {
+        match index < staged.length {
             true -> {
                 dest[index] = staged[index];
                 publish(staged, dest, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

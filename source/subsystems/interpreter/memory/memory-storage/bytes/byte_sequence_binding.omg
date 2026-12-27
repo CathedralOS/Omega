@@ -164,8 +164,9 @@ machine bsearch_domain_entries(
     span: u64
 ) -> DomainLookupResult
     requires limit_index <= domains.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: DomainLookupResult = match span == 0u64 {
         true -> DomainLookupResult { found: false, entry_index: 0u64 },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -174,7 +175,7 @@ machine bsearch_domain_entries(
                 true -> {
                     let mid: u64 = low_index + half;
                     let candidate_id: u64 = domains[mid].domain_id;
-                    transition {
+                    match {
                         candidate_id == target_id -> DomainLookupResult { found: true, entry_index: mid },
                         candidate_id < target_id -> bsearch_domain_entries(domains, target_id, limit_index, mid + 1u64, span_minus_one - half),
                         _ -> bsearch_domain_entries(domains, target_id, limit_index, low_index, half)
@@ -183,7 +184,8 @@ machine bsearch_domain_entries(
                 false -> DomainLookupResult { found: false, entry_index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lookup_structural_domain`: O(1) endpoint + 1-based dense probe + O(log N) binary search.
@@ -191,18 +193,18 @@ public machine lookup_structural_domain(
     domains: @[StructuralDomainEntry],
     target_id: u64
 ) -> DomainLookupResult {
-    match domains.length == 0u64 {
+    let outcome: DomainLookupResult = match domains.length == 0u64 {
         true -> DomainLookupResult { found: false, entry_index: 0u64 },
         false -> {
             let first_id: u64 = domains[0u64].domain_id;
-            transition {
+            match {
                 target_id < first_id -> DomainLookupResult { found: false, entry_index: 0u64 },
                 target_id == first_id -> DomainLookupResult { found: true, entry_index: 0u64 },
                 domains.length == 1u64 -> DomainLookupResult { found: false, entry_index: 0u64 },
                 _ -> {
                     let last_index: u64 = domains.length - 1u64;
                     let last_id: u64 = domains[last_index].domain_id;
-                    transition {
+                    match {
                         target_id > last_id -> DomainLookupResult { found: false, entry_index: 0u64 },
                         target_id == last_id -> DomainLookupResult { found: true, entry_index: last_index },
                         last_index <= 1u64 -> DomainLookupResult { found: false, entry_index: 0u64 },
@@ -215,7 +217,8 @@ public machine lookup_structural_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_u64(
@@ -226,8 +229,9 @@ machine bsearch_sorted_u64(
     span: u64
 ) -> bool8
     requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -236,7 +240,7 @@ machine bsearch_sorted_u64(
                 true -> {
                     let mid: u64 = low_index + half;
                     let candidate: u64 = ids[mid];
-                    transition {
+                    match {
                         candidate == target -> true,
                         candidate < target -> bsearch_sorted_u64(ids, target, limit_index, mid + 1u64, span_minus_one - half),
                         _ -> bsearch_sorted_u64(ids, target, limit_index, low_index, half)
@@ -245,7 +249,8 @@ machine bsearch_sorted_u64(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contains_sorted_domain`: O(1) endpoint + dense-offset probe + O(log N) binary search.
@@ -253,18 +258,18 @@ public machine contains_sorted_domain(
     qualifications: @[u64],
     target_id: u64
 ) -> bool8 {
-    match qualifications.length == 0u64 {
+    let outcome: bool8 = match qualifications.length == 0u64 {
         true -> false,
         false -> {
             let first: u64 = qualifications[0u64];
-            transition {
+            match {
                 target_id < first -> false,
                 target_id == first -> true,
                 qualifications.length == 1u64 -> false,
                 _ -> {
                     let last_index: u64 = qualifications.length - 1u64;
                     let last: u64 = qualifications[last_index];
-                    transition {
+                    match {
                         target_id > last -> false,
                         target_id == last -> true,
                         last_index <= 1u64 -> false,
@@ -279,14 +284,15 @@ public machine contains_sorted_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteSequenceBinding::access`.
 public machine binding_access_kind(
     binding: ByteSequenceBinding
 ) -> u32 {
-    match binding {
+    transition binding {
         ByteSequenceBinding::Immutable { .. } -> BSB_ACCESS_SHARED_BORROW,
         ByteSequenceBinding::Representation { access,.. } -> access,
         ByteSequenceBinding::MutableArray { .. } -> BSB_ACCESS_MUTABLE_BORROW,
@@ -313,7 +319,7 @@ machine valid_array_window(
 public machine valid_mutable_referent(
     binding: ByteSequenceBinding
 ) -> bool8 {
-    match binding {
+    let outcome: bool8 = match binding {
         ByteSequenceBinding::Immutable { .. } -> false,
         ByteSequenceBinding::Representation { access, matches_home, unqualified,.. } -> access == BSB_ACCESS_MUTABLE_BORROW && matches_home && unqualified,
         ByteSequenceBinding::MutableArray { window } -> valid_array_window(window),
@@ -327,7 +333,8 @@ public machine valid_mutable_referent(
         ByteSequenceBinding::MutableField { field } ->
             field.value_matches_home_or_referent && field.parent_and_prefix_match && field.has_trailing_field_segment && (field.qualifications_empty
                 || field.bounded_owned_referent) && field.active_field_matches_bounded_owned && field.length <= field.capacity
-    }
+    };
+    outcome
 }
 
 public data DescriptorLength [copy] {
@@ -339,7 +346,7 @@ public machine byte_descriptor_length(
     binding: ByteSequenceBinding
 ) -> DescriptorLength {
     let malformed: DescriptorLength = DescriptorLength { status: BSB_ERR_MALFORMED, length: 0u64 };
-    match binding {
+    let outcome: DescriptorLength = match binding {
         ByteSequenceBinding::Immutable { matches_home, length,.. } ->
             match matches_home {
                 true -> DescriptorLength { status: BSB_OK, length: length },
@@ -365,7 +372,8 @@ public machine byte_descriptor_length(
                 true -> DescriptorLength { status: BSB_OK, length: field.length },
                 false -> malformed
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_exclusive_reborrow(
@@ -377,7 +385,7 @@ public machine classify_exclusive_reborrow(
         true -> ExclusiveReborrowResult { status: BSB_OK, action_kind: BSB_UPGRADE_KEEP_MUTABLE },
         false -> malformed
     };
-    match binding {
+    let outcome: ExclusiveReborrowResult = match binding {
         ByteSequenceBinding::Immutable { length, original,.. } ->
             match original {
                 OriginalBacking::Snapshot -> unsupported,
@@ -401,7 +409,8 @@ public machine classify_exclusive_reborrow(
         ByteSequenceBinding::MutableArray { .. } -> keep,
         ByteSequenceBinding::MutableOwner { .. } -> keep,
         ByteSequenceBinding::MutableField { .. } -> keep
-    }
+    };
+    outcome
 }
 
 machine is_strictly_increasing_loop(
@@ -409,8 +418,9 @@ machine is_strictly_increasing_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -423,7 +433,8 @@ machine is_strictly_increasing_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_descriptor_qualifications_loop(
@@ -434,8 +445,9 @@ machine check_descriptor_qualifications_loop(
     index: u64
 ) -> u32
     requires index <= required_qualifications.length
-    terminates by required_qualifications.length - index {
-    match index == required_qualifications.length {
+    terminates by required_qualifications.length - index
+{
+    let outcome: u32 = match index == required_qualifications.length {
         true -> BSB_OK,
         false -> {
             let req_id: u64 = required_qualifications[index];
@@ -467,7 +479,8 @@ machine check_descriptor_qualifications_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::byte_descriptor_qualifications_hold`.
@@ -477,10 +490,11 @@ public machine validate_byte_descriptor_qualifications(
     value_qualifications: @[u64],
     required_qualifications: @[u64]
 ) -> u32 {
-    match !is_strictly_increasing_loop(required_qualifications, 0u64) {
+    let outcome: u32 = match !is_strictly_increasing_loop(required_qualifications, 0u64) {
         true -> BSB_ERR_QUALIFICATION_FAILED,
         false -> check_descriptor_qualifications_loop(domains, value_structural_type_id, value_qualifications, required_qualifications, 0u64)
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::reborrow_byte_sequence_binding`.
@@ -500,14 +514,14 @@ public machine classify_byte_descriptor_reborrow(
                 false -> ReborrowBindingResult { status: BSB_OK, action_kind: BSB_REBORROW_SNAPSHOT_IMMUTABLE }
             }
     };
-    match binding {
+    let outcome: ReborrowBindingResult = match binding {
         ByteSequenceBinding::Immutable { matches_home,.. } ->
             match shared && matches_home {
                 true -> clone,
                 false -> fail
             },
         ByteSequenceBinding::Representation { access, matches_home,.. } -> {
-            transition {
+            match {
                 !matches_home -> fail,
                 (shared || exclusive) && requested_access == access -> clone,
                 shared && access == BSB_ACCESS_MUTABLE_BORROW -> ReborrowBindingResult {
@@ -524,7 +538,8 @@ public machine classify_byte_descriptor_reborrow(
             },
         ByteSequenceBinding::MutableOwner { .. } -> reborrow,
         ByteSequenceBinding::MutableField { .. } -> reborrow
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::prepare_owned_byte_descriptor_argument`.
@@ -547,7 +562,7 @@ public machine validate_prepare_owned_byte_descriptor_argument(
     };
     let observed: DescriptorLength = byte_descriptor_length(spec.binding);
     let capacity_ok: bool8 = observed.status == BSB_OK && (!spec.has_carrier_capacity || observed.length == spec.carrier_capacity);
-    match structural_shape_ok && permission_ok && capacity_ok {
+    transition structural_shape_ok && permission_ok && capacity_ok {
         true -> BSB_OK,
         false -> BSB_ERR_MALFORMED
     }
@@ -562,7 +577,7 @@ public machine validate_prepare_byte_descriptor_argument(
         true -> spec.storage_ceiling_access,
         false -> spec.parameter_access
     };
-    transition {
+    let outcome: u32 = match {
         (!spec.is_view_descriptor_parameter && !spec.has_storage_ceiling) || spec.argument_access != spec.parameter_access || !spec.parameter_projected_empty || claimed_elsewhere || !spec.source_borrow_valid ->
             BSB_ERR_MALFORMED,
         !spec.reborrow_geometry_matches -> BSB_ERR_REFERENCE_FORMATION,
@@ -579,5 +594,6 @@ public machine validate_prepare_byte_descriptor_argument(
                 false -> BSB_ERR_QUALIFICATION_FAILED
             },
         _ -> BSB_ERR_MALFORMED
-    }
+    };
+    outcome
 }

@@ -62,7 +62,7 @@ public machine read(
     bytes: @[u8]
 ) -> ReadResult {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: ReadResult = match {
         tag.status != |codec|::CODEC_OK -> ReadResult { status: tag.status, .. },
         !valid_tag(tag.value) -> ReadResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
         _ -> {
@@ -70,7 +70,7 @@ public machine read(
                 true -> |wire|::read_u8(reader, bytes),
                 false -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: 0 }
             };
-            transition {
+            match {
                 operation.status != |codec|::CODEC_OK -> ReadResult { status: operation.status, .. },
                 !valid_operation(tag.value, operation.value) -> ReadResult { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
                 _ -> {
@@ -78,7 +78,7 @@ public machine read(
                         true -> |wire|::read_id(reader, bytes),
                         false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 }
                     };
-                    transition {
+                    match {
                         id.status != |codec|::CODEC_OK -> ReadResult { status: id.status, .. },
                         _ -> {
                             let secondary_id: |wire|::ReadU64Result = match has_secondary_identity(tag.value) {
@@ -99,7 +99,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_identity(
@@ -121,7 +122,7 @@ public machine write(
     bytes: @mutable [u8],
     value: Execution
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !valid_tag(value.tag) || !valid_operation(value.tag, value.operation) -> |codec|::CODEC_ERR_INVALID_TAG,
         has_identity(value.tag) && value.id == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_identity(value.tag) && value.id != 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -142,7 +143,8 @@ public machine write(
                 false -> first_id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_alpha_stream(

@@ -10,7 +10,7 @@ machine finish(output: @[u8], position: u64) -> u8
 }
 
 machine write(output: @[u8], optional: bool8) -> u8 {
-    match output.length < 16u64 {
+    let outcome: u8 = match output.length < 16u64 {
         true -> 0u8,
         false -> {
             let first: u64 = advance(0u64);
@@ -22,7 +22,8 @@ machine write(output: @[u8], optional: bool8) -> u8 {
             let end: u64 = advance(third);
             finish(output, end)
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

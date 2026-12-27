@@ -18,7 +18,8 @@ public trait BuildPolicyTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -31,7 +32,7 @@ machine bytes_eq(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length == right_bytes.length {
+    transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> bytes_eq_loop(left_bytes, right_bytes, 0u64)
     }
@@ -44,15 +45,17 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
-    terminates by left_bytes.length - byte_index {
-    transition byte_index < left_bytes.length {
+    terminates by left_bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left_bytes.length {
         false -> true,
         true ->
             match left_bytes[byte_index] == right_bytes[byte_index] {
                 false -> false,
                 true -> bytes_eq_loop(left_bytes, right_bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_ba1_09_exclude_service_physical_authority_and_crash_twins(
@@ -61,7 +64,8 @@ public machine test_ba1_09_exclude_service_physical_authority_and_crash_twins(
     satisfies BuildPolicyTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 25] = "ConsoleNetStackMotorCtrl!";
     mutable existing: [|exclusions|::PublishedBehaviorExclusionSpan; 4];
     mutable incoming: [|exclusions|::PublishedBehaviorExclusionSpan; 3];
@@ -244,7 +248,8 @@ public machine test_aud3_11_audit_service_root_positive_and_dependency_refusal_t
     satisfies BuildPolicyTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5u64, .. };
     let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 1u64, record_type: 2u64 };

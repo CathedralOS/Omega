@@ -19,7 +19,7 @@ public machine read_structural_access(
     bytes: @[u8]
 ) -> |wire|::ReadU8Result {
     let raw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match raw_tag.status != |codec|::CODEC_OK {
+    transition raw_tag.status != |codec|::CODEC_OK {
         true -> raw_tag,
         false -> |tags|::decode_structural_access_tag(raw_tag.value)
     }
@@ -30,7 +30,7 @@ public machine read_multiplicity(
     bytes: @[u8]
 ) -> |wire|::ReadU8Result {
     let raw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match raw_tag.status != |codec|::CODEC_OK {
+    transition raw_tag.status != |codec|::CODEC_OK {
         true -> raw_tag,
         false -> |tags|::decode_multiplicity_tag(raw_tag.value)
     }
@@ -53,14 +53,15 @@ public machine skip_fixed_bytes(
     bytes: @[u8],
     byte_count: u64
 ) -> u8 {
-    match reader.offset <= bytes.length && byte_count <= bytes.length - reader.offset {
+    let outcome: u8 = match reader.offset <= bytes.length && byte_count <= bytes.length - reader.offset {
         false -> |codec|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let start: u64 = reader.offset;
             reader.offset = start + byte_count;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine bytes_range_all_zero(
@@ -82,7 +83,7 @@ public machine bytes_range_all_zero(
         requires position <= view.length
         terminates by view.length - position
     {
-        transition position < view.length {
+        let outcome: bool8 = match position < view.length {
             false -> true,
             true ->
                 match view.length >= 8u64 && position <= view.length - 8u64 {
@@ -97,7 +98,8 @@ public machine bytes_range_all_zero(
                             false -> range_zero_words(view, position + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -125,7 +127,7 @@ public machine bytes_ranges_equal(
         requires left.length == right.length && position <= left.length
         terminates by left.length - position
     {
-        transition position < left.length {
+        let outcome: bool8 = match position < left.length {
             false -> true,
             true ->
                 match left.length >= 8u64 && position <= left.length - 8u64 {
@@ -140,7 +142,8 @@ public machine bytes_ranges_equal(
                             false -> ranges_eq_words(left, right, position + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -151,7 +154,7 @@ public machine skip_booleans(
 ) -> u8
     terminates by remaining_booleans
 {
-    match remaining_booleans == 0u64 {
+    let outcome: u8 = match remaining_booleans == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let flag_status: u8 = |wire|::read_bool(reader, bytes).status;
@@ -160,7 +163,8 @@ public machine skip_booleans(
                 false -> skip_booleans(reader, bytes, remaining_booleans - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_u64_list(
@@ -168,7 +172,7 @@ public machine skip_u64_list(
     bytes: @[u8]
 ) -> u8 {
     let entry_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match entry_count.status != |codec|::CODEC_OK {
+    transition entry_count.status != |codec|::CODEC_OK {
         true -> entry_count.status,
         false -> skip_u64_entries(reader, bytes, entry_count.value)
     }
@@ -181,7 +185,7 @@ machine skip_u64_entries(
 ) -> u8
     terminates by remaining_entries
 {
-    match remaining_entries == 0u64 {
+    let outcome: u8 = match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let entry_status: u8 = |wire|::read_u64(reader, bytes).status;
@@ -190,7 +194,8 @@ machine skip_u64_entries(
                 false -> skip_u64_entries(reader, bytes, remaining_entries - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_non_zero_ids(
@@ -200,7 +205,7 @@ public machine skip_non_zero_ids(
 ) -> u8
     terminates by remaining_ids
 {
-    match remaining_ids == 0u64 {
+    let outcome: u8 = match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let id_status: u8 = |wire|::read_id(reader, bytes).status;
@@ -209,7 +214,8 @@ public machine skip_non_zero_ids(
                 false -> skip_non_zero_ids(reader, bytes, remaining_ids - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ordered_ids(
@@ -235,17 +241,18 @@ machine skip_strictly_increasing_id_entries(
 ) -> u8
     terminates by remaining_ids
 {
-    match remaining_ids == 0u64 {
+    let outcome: u8 = match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let next_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            transition {
+            match {
                 next_id.status != |codec|::CODEC_OK -> next_id.status,
                 has_previous && next_id.value <= previous_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> skip_strictly_increasing_id_entries(reader, bytes, remaining_ids - 1u64, true, next_id.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_text_list(
@@ -253,7 +260,7 @@ public machine skip_text_list(
     bytes: @[u8]
 ) -> u8 {
     let text_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match text_count.status != |codec|::CODEC_OK {
+    transition text_count.status != |codec|::CODEC_OK {
         true -> text_count.status,
         false -> skip_text_entries(reader, bytes, text_count.value)
     }
@@ -266,7 +273,7 @@ public machine skip_text_entries(
 ) -> u8
     terminates by remaining_texts
 {
-    match remaining_texts == 0u64 {
+    let outcome: u8 = match remaining_texts == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let text_status: u8 = |wire|::read_string_span(reader, bytes).status;
@@ -275,7 +282,8 @@ public machine skip_text_entries(
                 false -> skip_text_entries(reader, bytes, remaining_texts - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_canonical_structural_field(
@@ -283,7 +291,7 @@ public machine skip_canonical_structural_field(
     bytes: @[u8]
 ) -> u8 {
     let root_status: u8 = |wire|::read_id(reader, bytes).status;
-    match root_status != |codec|::CODEC_OK {
+    let outcome: u8 = match root_status != |codec|::CODEC_OK {
         true -> root_status,
         false -> {
             let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -292,7 +300,8 @@ public machine skip_canonical_structural_field(
                 false -> skip_canonical_structural_segments(reader, bytes, segment_count.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_canonical_structural_segments(
@@ -302,7 +311,7 @@ machine skip_canonical_structural_segments(
 ) -> u8
     terminates by remaining_segments
 {
-    match remaining_segments == 0u64 {
+    let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let segment_status: u8 = |canonical|::decode_canonical_structural_segment(reader, bytes).status;
@@ -311,7 +320,8 @@ machine skip_canonical_structural_segments(
                 false -> skip_canonical_structural_segments(reader, bytes, remaining_segments - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_structural_path(
@@ -320,7 +330,7 @@ public machine skip_structural_path(
     path_mode: |cat_root|::PathKindMode
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match segment_count.status != |codec|::CODEC_OK {
+    transition segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
         false -> skip_structural_path_segments(reader, bytes, segment_count.value, path_mode)
     }
@@ -334,7 +344,7 @@ machine skip_structural_path_segments(
 ) -> u8
     terminates by remaining_segments
 {
-    match remaining_segments == 0u64 {
+    let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let raw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -362,7 +372,8 @@ machine skip_structural_path_segments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -445,13 +456,14 @@ public machine encode_boundary_machine_with_scalar_requires(
             ),
         false -> s1
     };
-    match s2 == |codec|::CODEC_OK {
+    let outcome: u8 = match s2 == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
             s2
         }
-    }
+    };
+    outcome
 }
 
 machine encode_boundary_declaration(
@@ -461,7 +473,7 @@ machine encode_boundary_declaration(
     declaration: @|cat_root|::BoundarySource,
     parameter_types: @[u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !declaration.present -> |wire|::write_bool(writer, buffer, false),
         header.role != |cat_root|::BOUNDARY_ROLE_CALLABLE || header.owner != declaration.source.machine || header.identity != declaration.source.callable ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -472,7 +484,7 @@ machine encode_boundary_declaration(
                 true -> |wire|::write_bytes(writer, buffer, @declaration.service_declaration[..]),
                 false -> marker
             };
-            transition service == |codec|::CODEC_OK {
+            match service == |codec|::CODEC_OK {
                 false -> service,
                 true -> {
                     let encoded: |declarations|::EncodeResult = |declarations|::encode_machine_declaration(
@@ -481,7 +493,7 @@ machine encode_boundary_declaration(
                         @declaration.source,
                         parameter_types
                     );
-                    transition encoded.status == |declarations|::CALLABLE_OK {
+                    match encoded.status == |declarations|::CALLABLE_OK {
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         true -> {
                             writer.offset = encoded.next_offset;
@@ -499,7 +511,8 @@ machine encode_boundary_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_boundary_header(
@@ -509,7 +522,7 @@ machine encode_boundary_header(
     declaration: @|cat_root|::BoundarySource,
     parameter_types: @[u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         header.role > |cat_root|::BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
         header.requirement_kind > |cat_root|::BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
         header.completion > |cat_root|::BOUNDARY_COMPLETION_PROCESS_EXIT -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -536,7 +549,8 @@ machine encode_boundary_header(
                 false -> s4
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_boundary_header_tail(
@@ -557,7 +571,7 @@ machine encode_boundary_header_tail(
         true -> |wire|::write_bool(writer, buffer, header.unconditional_termination),
         false -> s2
     };
-    match s3 == |codec|::CODEC_OK {
+    transition s3 == |codec|::CODEC_OK {
         true -> |wire|::write_optional_id(writer, buffer, header.has_attachment, header.attachment),
         false -> s3
     }
@@ -592,7 +606,7 @@ machine encode_boundary_signature(
         true -> |wire|::write_u32(writer, buffer, 0u32),
         false -> s4
     };
-    match s5 == |codec|::CODEC_OK {
+    transition s5 == |codec|::CODEC_OK {
         true -> |wire|::write_bool(writer, buffer, false),
         false -> s5
     }
@@ -643,7 +657,7 @@ machine encode_boundary_contracts_and_reach(
         true -> |wire|::write_ids(writer, buffer, published_service_ceiling),
         false -> s4
     };
-    match s5 == |codec|::CODEC_OK {
+    transition s5 == |codec|::CODEC_OK {
         true -> |wire|::write_ids(writer, buffer, published_synchronous_entries),
         false -> s5
     }
@@ -656,7 +670,7 @@ machine write_zero_u32_count(
 ) -> u8
     terminates by remaining
 {
-    match remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let st: u8 = |wire|::write_u32(writer, buffer, 0u32);
@@ -665,7 +679,8 @@ machine write_zero_u32_count(
                 false -> st
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_parameter_kinds(
@@ -674,7 +689,7 @@ machine write_parameter_kinds(
     kinds: @[u8]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(writer, buffer, kinds.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         true -> loop_kinds(writer, buffer, kinds, 0u64),
         false -> s0
     }
@@ -688,7 +703,7 @@ machine write_parameter_kinds(
         requires index <= kinds.length
         terminates by kinds.length - index
     {
-        transition {
+        let outcome: u8 = match {
             index == kinds.length -> |codec|::CODEC_OK,
             kinds[index] > |cat_root|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
             _ -> {
@@ -698,7 +713,8 @@ machine write_parameter_kinds(
                     false -> st
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -708,7 +724,7 @@ machine write_scalar_type_list(
     scalars: @[|places|::ScalarTypeWire]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(writer, buffer, scalars.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         true -> loop_scalars(writer, buffer, scalars, 0u64),
         false -> s0
     }
@@ -722,7 +738,7 @@ machine write_scalar_type_list(
         requires index <= scalars.length
         terminates by scalars.length - index
     {
-        match index == scalars.length {
+        let outcome: u8 = match index == scalars.length {
             true -> |codec|::CODEC_OK,
             false -> {
                 let st: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[index]);
@@ -731,7 +747,8 @@ machine write_scalar_type_list(
                     false -> st
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -742,7 +759,7 @@ public machine write_structural_param_list(
     record: |cat_root|::ParameterRecord
 ) -> u8 {
     let s0: u8 = |wire|::write_len(writer, buffer, params.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         true -> loop_params(writer, buffer, params, record, 0u64),
         false -> s0
     }
@@ -757,7 +774,7 @@ public machine write_structural_param_list(
         requires index <= params.length
         terminates by params.length - index
     {
-        match index == params.length {
+        let outcome: u8 = match index == params.length {
             true -> |codec|::CODEC_OK,
             false -> {
                 let st: u8 = write_one_structural_param(writer, buffer, params[index], record, index);
@@ -766,7 +783,8 @@ public machine write_structural_param_list(
                     false -> st
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_one_structural_param(
@@ -776,7 +794,7 @@ public machine write_structural_param_list(
         record: |cat_root|::ParameterRecord,
         expected_pos: u64
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             (param.position as u64) != expected_pos -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
             |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
             |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -814,7 +832,8 @@ public machine write_structural_param_list(
                     false -> s4
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -823,7 +842,7 @@ machine write_call_result_wire(
     buffer: @mutable [u8],
     result: |cat_root|::BoundaryCallResultWire
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         result.tag == |tags|::CALL_RESULT_UNIT -> |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_UNIT),
         result.tag == |tags|::CALL_RESULT_SCALAR -> {
             let s0: u8 = |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_SCALAR);
@@ -837,7 +856,7 @@ machine write_call_result_wire(
             }
         },
         result.tag == |tags|::CALL_RESULT_STRUCTURAL -> {
-            transition |tags|::decode_multiplicity_tag(result.multiplicity).status != |codec|::CODEC_OK {
+            match |tags|::decode_multiplicity_tag(result.multiplicity).status != |codec|::CODEC_OK {
                 true -> |codec|::CODEC_ERR_INVALID_TAG,
                 false -> {
                     let s0: u8 = |wire|::write_u8(writer, buffer, |tags|::CALL_RESULT_STRUCTURAL);
@@ -857,7 +876,8 @@ machine write_call_result_wire(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine write_domain_req_list(
@@ -866,7 +886,7 @@ public machine write_domain_req_list(
     requires: @[|cat_root|::BoundaryDomainReqWire]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(writer, buffer, requires.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         true -> loop_reqs(writer, buffer, requires, 0u64),
         false -> s0
     }
@@ -882,7 +902,7 @@ public machine write_domain_req_list(
         terminates by
         requires.length - index
     {
-        match index == requires.length {
+        let outcome: u8 = match index == requires.length {
             true -> |codec|::CODEC_OK,
             false -> {
                 let req: |cat_root|::BoundaryDomainReqWire = requires [index];
@@ -900,6 +920,7 @@ public machine write_domain_req_list(
                     false -> s2
                 }
             }
-        }
+        };
+        outcome
     }
 }

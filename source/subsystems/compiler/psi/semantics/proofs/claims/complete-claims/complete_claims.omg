@@ -45,7 +45,7 @@ public machine lookup_decl_slot(
     decls: @[ClaimTypeDecl],
     type_id: u64
 ) -> LookupSlot {
-    match decls.length == 0u64 {
+    let outcome: LookupSlot = match decls.length == 0u64 {
         true -> LookupSlot { found: false, slot: 0u64 },
         false -> {
             let first_type_id: u64 = decls[0u64].type_id;
@@ -65,7 +65,8 @@ public machine lookup_decl_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_decl_loop(
@@ -75,8 +76,9 @@ machine lookup_decl_loop(
     hi: u64
 ) -> LookupSlot
     requires lo <= hi && hi <= decls.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: LookupSlot = match lo >= hi {
         true -> LookupSlot { found: false, slot: lo },
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -99,13 +101,14 @@ machine lookup_decl_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_duplicate_decl_ids(
     decls: @[ClaimTypeDecl]
 ) -> bool8 {
-    match decls.length < 2u64 {
+    transition decls.length < 2u64 {
         true -> false,
         false -> has_duplicate_decl_loop(decls, 1u64)
     }
@@ -116,7 +119,8 @@ machine bounded_index(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
+    ensures result <= limit
+{
     transition start <= limit && offset < limit - start {
         true -> start + offset,
         false -> limit
@@ -128,15 +132,17 @@ machine all_decl_shapes_valid(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index >= decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index >= decls.length {
         true -> true,
         false ->
             match decls[index].shape <= SHAPE_SCALAR {
                 false -> false,
                 true -> all_decl_shapes_valid(decls, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_decl_loop(
@@ -145,15 +151,17 @@ machine has_duplicate_decl_loop(
 ) -> bool8
     requires index <= decls.length
     requires index >= 1u64
-    terminates by decls.length - index {
-    match index >= decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index >= decls.length {
         true -> false,
         false ->
             match decls[index - 1u64].type_id >= decls[index].type_id {
                 true -> true,
                 false -> has_duplicate_decl_loop(decls, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public data RosterFrame [copy] {
@@ -171,8 +179,9 @@ public machine prepare_claim_roster(
     stack: @mutable [RosterFrame]
 ) -> u32
     requires decls.length <= states.length
-    requires decls.length <= stack.length {
-    match has_duplicate_decl_ids(decls) {
+    requires decls.length <= stack.length
+{
+    let outcome: u32 = match has_duplicate_decl_ids(decls) {
         true -> ERR_DUPLICATE_DECL,
         false ->
             match all_decl_shapes_valid(decls, 0u64) {
@@ -185,7 +194,8 @@ public machine prepare_claim_roster(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_states_loop(
@@ -195,14 +205,15 @@ machine clear_states_loop(
 )
     requires byte_length <= states.length
     requires index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index >= byte_length {
         true -> {},
         false -> {
             states[index] = STATE_UNKNOWN;
             clear_states_loop(states, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 data RosterScanOut [copy] {
@@ -227,8 +238,9 @@ machine roster_scan_children(
     found_claim: bool8
 ) -> RosterScanOut
     requires decls.length <= states.length && next_child <= child_count
-    terminates by child_count - next_child {
-    match next_child >= child_count {
+    terminates by child_count - next_child
+{
+    let outcome: RosterScanOut = match next_child >= child_count {
         true -> RosterScanOut {
                 kind: ROSTER_SCAN_DONE,
                 err: ERR_OK,
@@ -296,7 +308,8 @@ machine roster_scan_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare_roster_outer_loop(
@@ -311,8 +324,9 @@ machine prepare_roster_outer_loop(
     requires decls.length <= 1000000u64
     requires stack.length <= 1000000u64
     requires slot <= decls.length
-    terminates by decls.length - slot {
-    match slot >= decls.length {
+    terminates by decls.length - slot
+{
+    let outcome: u32 = match slot >= decls.length {
         true -> ERR_OK,
         false ->
             match states[slot] != STATE_UNKNOWN {
@@ -336,7 +350,8 @@ machine prepare_roster_outer_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine roster_dfs_loop(
@@ -353,8 +368,9 @@ machine roster_dfs_loop(
     requires stack.length <= 1000000u64
     requires sp <= stack.length
     requires unvisited <= 1000000u64
-    terminates by 1000001u64 * unvisited + sp {
-    match sp == 0u64 {
+    terminates by 1000001u64 * unvisited + sp
+{
+    let outcome: u32 = match sp == 0u64 {
         true -> ERR_OK,
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -437,14 +453,15 @@ machine roster_dfs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors sorted flat-slice `held` duplicate check & binary search replacing `BTreeSet`.
 public machine sorted_paths_have_duplicate(
     sorted_keys: @[u64]
 ) -> bool8 {
-    match sorted_keys.length < 2u64 {
+    transition sorted_keys.length < 2u64 {
         true -> false,
         false -> sorted_paths_dup_loop(sorted_keys, 1u64)
     }
@@ -456,15 +473,17 @@ machine sorted_paths_dup_loop(
 ) -> bool8
     requires index <= sorted_keys.length
     requires index >= 1u64
-    terminates by sorted_keys.length - index {
-    match index >= sorted_keys.length {
+    terminates by sorted_keys.length - index
+{
+    let outcome: bool8 = match index >= sorted_keys.length {
         true -> false,
         false ->
             match sorted_keys[index - 1u64] >= sorted_keys[index] {
                 true -> true,
                 false -> sorted_paths_dup_loop(sorted_keys, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine held_contains_key(
@@ -481,13 +500,14 @@ machine lookup_held_slot(
     end: u64
 ) -> LookupSlot
     requires start <= end && end <= sorted_keys.length
-    terminates by end - start {
+    terminates by end - start
+{
     let missing: LookupSlot = LookupSlot { found: false, slot: 0u64 };
-    match start == end {
+    let outcome: LookupSlot = match start == end {
         true -> missing,
         false -> {
             let middle: u64 = start + ((end - start) / 2u64);
-            transition {
+            match {
                 middle < start || middle >= end -> missing,
                 end - (middle + 1u64) >= end - start || middle - start >= end - start -> missing,
                 sorted_keys[middle] == target -> LookupSlot { found: true, slot: middle },
@@ -495,7 +515,8 @@ machine lookup_held_slot(
                 _ -> lookup_held_slot(sorted_keys, target, start, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FrontierValidationResult [copy] {
@@ -506,7 +527,7 @@ public data FrontierValidationResult [copy] {
 machine is_strictly_ascending_u64(
     keys: @[u64]
 ) -> bool8 {
-    match keys.length < 2u64 {
+    transition keys.length < 2u64 {
         true -> true,
         false -> is_strictly_ascending_loop(keys, 1u64)
     }
@@ -517,15 +538,17 @@ machine is_strictly_ascending_loop(
     scan_cursor: u64
 ) -> bool8
     requires scan_cursor >= 1u64 && scan_cursor <= keys.length
-    terminates by keys.length - scan_cursor {
-    match scan_cursor < keys.length {
+    terminates by keys.length - scan_cursor
+{
+    let outcome: bool8 = match scan_cursor < keys.length {
         false -> true,
         true ->
             match keys[scan_cursor - 1u64] < keys[scan_cursor] {
                 false -> false,
                 true -> is_strictly_ascending_loop(keys, scan_cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Strictly ascending leaves use the linear scan without touching scratch.
@@ -535,7 +558,7 @@ public machine validate_frontier_leaves(
     expected_leaf_keys: @[u64],
     matched: @mutable [u64]
 ) -> FrontierValidationResult {
-    transition {
+    let outcome: FrontierValidationResult = match {
         sorted_paths_have_duplicate(sorted_held_keys) -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: 0u64 },
         is_strictly_ascending_u64(sorted_held_keys) && is_strictly_ascending_u64(expected_leaf_keys) ->
             validate_frontier_leaves_sorted(sorted_held_keys, expected_leaf_keys, 0u64, 0u64),
@@ -553,7 +576,8 @@ public machine validate_frontier_leaves(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_matches(
@@ -561,14 +585,15 @@ machine clear_matches(
     words: u64
 )
     requires words <= matched.length
-    terminates by words {
+    terminates by words
+{
     match words == 0u64 {
         true -> {},
         false -> {
             matched[words - 1u64] = 0u64;
             clear_matches(matched, words - 1u64)
         }
-    }
+    };
 }
 
 machine validate_frontier_leaves_sorted(
@@ -579,8 +604,9 @@ machine validate_frontier_leaves_sorted(
 ) -> FrontierValidationResult
     requires held_cursor <= sorted_held_keys.length
     requires expected_cursor <= expected_leaf_keys.length
-    terminates by sorted_held_keys.length - held_cursor {
-    match expected_cursor < expected_leaf_keys.length {
+    terminates by sorted_held_keys.length - held_cursor
+{
+    let outcome: FrontierValidationResult = match expected_cursor < expected_leaf_keys.length {
         false ->
             match expected_leaf_keys.length != sorted_held_keys.length {
                 true -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: expected_leaf_keys.length },
@@ -602,7 +628,8 @@ machine validate_frontier_leaves_sorted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_shuffled_leaves(
@@ -612,15 +639,16 @@ machine validate_shuffled_leaves(
     consumed: u64
 ) -> FrontierValidationResult
     requires consumed <= expected_leaf_keys.length
-    terminates by expected_leaf_keys.length - consumed {
-    transition {
+    terminates by expected_leaf_keys.length - consumed
+{
+    let outcome: FrontierValidationResult = match {
         consumed == expected_leaf_keys.length && consumed == sorted_held_keys.length -> FrontierValidationResult { status: ERR_OK, consumed: consumed },
         consumed == expected_leaf_keys.length -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: consumed },
         _ -> {
             let claim: LookupSlot = lookup_held_slot(sorted_held_keys, expected_leaf_keys[consumed], 0u64, sorted_held_keys.length);
             let word: u64 = claim.slot / 64u64;
             let bit: u64 = 1u64 << (claim.slot % 64u64);
-            transition {
+            match {
                 !claim.found -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: consumed },
                 word >= matched.length -> FrontierValidationResult { status: ERR_SHORT_SCRATCH, consumed: consumed },
                 (matched[word] & bit) != 0u64 -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: consumed },
@@ -630,5 +658,6 @@ machine validate_shuffled_leaves(
                 }
             }
         }
-    }
+    };
+    outcome
 }

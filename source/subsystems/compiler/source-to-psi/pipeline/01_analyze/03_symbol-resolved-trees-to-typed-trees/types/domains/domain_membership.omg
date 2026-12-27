@@ -28,7 +28,7 @@ machine late_membership_domain(
         true -> at + 1,
         false -> at
     };
-    transition {
+    let outcome: u32 = match {
         path.count == 0 || path.count > 2 || at == 0 || at > tables.expressions.path_members.length -> 0u32,
         last == 0 || last > tables.expressions.path_members.length || last >(tables.expressions.path_count as u64) -> 0u32,
         _ -> {
@@ -36,19 +36,20 @@ machine late_membership_domain(
             let member: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, last - 1);
             let leaf: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member);
             let name: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, head);
-            transition {
+            match {
                 head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || leaf == 0 || name == 0 -> 0u32,
                 path.count == 2 -> exact(resolved, leaf, name, resolved.domain_count),
                 _ -> {
                     let direct: u32 = exact(resolved, leaf, 0, resolved.domain_count);
-                    transition direct != 0 {
+                    match direct != 0 {
                         true -> direct,
                         false -> by_carrier(resolved, leaf, subject, arity, member.source_span.span, resolved.domain_count, 0, typed)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine exact(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -56,18 +57,20 @@ machine late_membership_domain(
         owner: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
-        transition remaining > 0 && remaining <= domains.length {
+        let outcome: u32 = match remaining > 0 && remaining <= domains.length {
             false -> 0u32,
             true -> {
                 let item: |rside|::MembershipDomain = domains[remaining - 1];
-                transition item.leaf_name == leaf && ((owner == 0 && item.generic) || (owner != 0 && item.owner_name == owner)) {
+                match item.leaf_name == leaf && ((owner == 0 && item.generic) || (owner != 0 && item.owner_name == owner)) {
                     true -> item.symbol,
                     false -> exact(resolved, leaf, owner, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine by_carrier(
@@ -80,9 +83,10 @@ machine late_membership_domain(
         found: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let domains: @[|rside|::MembershipDomain] = |rside|::domains_slice(resolved);
-        transition remaining > 0 && remaining <= domains.length {
+        let outcome: u32 = match remaining > 0 && remaining <= domains.length {
             false -> found,
             true -> {
                 let item: |rside|::MembershipDomain = domains[remaining - 1];
@@ -95,7 +99,7 @@ machine late_membership_domain(
                     subject_carrier
                 );
                 let applies: bool8 = item.leaf_name == leaf && |tside|::domain_arity_matches(typed, sym, arity) && carrier_ok;
-                transition {
+                match {
                     !applies -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, found, typed),
                     found == 0 -> by_carrier(resolved, leaf, subject, arity, span, remaining - 1, sym, typed),
                     _ -> {
@@ -104,7 +108,8 @@ machine late_membership_domain(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -113,7 +118,7 @@ machine const_parameter(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
         false -> false,
         true -> {
             let id: u64 = (symbol - 1) as u64;
@@ -122,7 +127,8 @@ machine const_parameter(
                 || |decl|::gen_types_get(page, slot).kind in |decl|::TypeParameterKind::Value);
             on_page || (id < resolved.parameter_role.length && |rside|::parameter_role_get(resolved, id) == |rside|::PARAMETER_VALUE)
         }
-    }
+    };
+    outcome
 }
 
 // Scalar width binders (`bool<N>`, `u<N>`, `i<N>`) require an explicit `const`
@@ -132,13 +138,14 @@ machine static_const_parameter(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
         false -> false,
         true -> {
             let slot: u64 = |rside|::symbol_decl_index_get(resolved, (symbol - 1) as u64) as u64;
             slot < (page.type_count as u64) && slot < page.types.length && |decl|::gen_types_get(page, slot).kind in |decl|::TypeParameterKind::Const
         }
-    }
+    };
+    outcome
 }
 
 machine value_parameter(
@@ -146,13 +153,14 @@ machine value_parameter(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= resolved.symbol_decl_index.length && |type_declarations|::lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM {
         false -> false,
         true -> {
             let slot: u64 = |rside|::symbol_decl_index_get(resolved, (symbol - 1) as u64) as u64;
             slot < (page.type_count as u64) && slot < page.types.length && |decl|::gen_types_get(page, slot).kind in |decl|::TypeParameterKind::Value
         }
-    }
+    };
+    outcome
 }
 
 // Pair written indices after overload selection. The carrier is implicit and
@@ -167,13 +175,14 @@ machine check_domain_indices(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= supplied.count
-    terminates by supplied.count - offset {
-    transition offset < supplied.count && |tside|::is_ok(typed) {
+    terminates by supplied.count - offset
+{
+    match offset < supplied.count && |tside|::is_ok(typed) {
         false -> {},
         true -> {
             let parameter: u64 = |type_declarations|::domain_argument(@tables.type_references, declared, offset);
             let argument: u64 = |type_declarations|::domain_argument(@tables.type_references, supplied, offset);
-            transition {
+            match {
                 parameter == 0 || parameter > resolved.type_syms.length || argument == 0 || argument > resolved.type_syms.length || argument > tables.type_references.nodes.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
                 _ -> {
@@ -216,7 +225,7 @@ machine check_domain_indices(
                 }
             }
         }
-    }
+    };
 
     machine retain_index(
         typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -224,18 +233,18 @@ machine check_domain_indices(
         offset: u32,
         binding: |tside|::DomainIndex
     ) {
-        transition first > 0 {
+        match first > 0 {
             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             true -> {
                 let slot: u64 = ((first - 1) as u64) + (offset as u64);
-                transition slot < typed.domain_indices.length {
+                match slot < typed.domain_indices.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     true -> {
                         |tside|::domain_indices_set(typed, slot, binding);
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -252,10 +261,10 @@ machine substitute_domain_carrier(
         true -> span.count as u64,
         false -> arguments.count as u64
     };
-    transition span.domain_symbol == domain_symbol && count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32 {
+    let outcome: u32 = match span.domain_symbol == domain_symbol && count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32 {
         false -> required,
         true -> {
-            transition count <= 32u64 {
+            match count <= 32u64 {
                 true -> {
                     mutable param_syms: [u32; 32];
                     mutable arg_types: [u32; 32];
@@ -265,7 +274,8 @@ machine substitute_domain_carrier(
                 false -> substitute_wide(tables, resolved, domain_symbol, arguments, count, required, typed)
             }
         }
-    }
+    };
+    outcome
 
     machine substitute_wide(
         tables: @|trees|::SyntaxTreeTables,
@@ -276,8 +286,9 @@ machine substitute_domain_carrier(
         required: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
-        requires count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32 {
-        match |dyn|::allocate_zeroed::<u32>(count) {
+        requires count > 0u64 && count <= 4294967295u64 && arguments.start.arena_index > 0u32
+    {
+        let outcome: u32 = match |dyn|::allocate_zeroed::<u32>(count) {
             |dyn|::CreateOutcome::Failed -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, domain_symbol, 0u32);
                 required
@@ -301,7 +312,8 @@ machine substitute_domain_carrier(
                         result
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine gather_bindings(
@@ -316,8 +328,9 @@ machine substitute_domain_carrier(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && count <= 4294967295u64 && count <= param_syms.length && count <= arg_types.length && arguments.start.arena_index > 0u32
-        terminates by count - offset {
-        transition offset < count && |tside|::is_ok(typed) {
+        terminates by count - offset
+    {
+        match offset < count && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 let param_sym: u32 = |tside|::domain_index_param_symbol_at(typed, domain_symbol, offset as u32);
@@ -347,7 +360,7 @@ machine substitute_domain_carrier(
                 arg_types[offset] = arg_ty;
                 gather_bindings(tables, resolved, domain_symbol, arguments, offset + 1u64, count, param_syms, arg_types, typed)
             }
-        }
+        };
     }
 }
 
@@ -371,7 +384,7 @@ machine membership_target(
         false -> candidate
     };
     let expected: u32 = |type_declarations|::get_sym_type(typed, selected);
-    transition {
+    let outcome: u32 = match {
         |tside|::is_variant(typed, selected) ->
             match {
                 arity != 0 -> {
@@ -400,7 +413,7 @@ machine membership_target(
                 required_carrier,
                 subject
             ) || |tside|::generic_carrier_matches(@typed.pool, required_carrier, subject);
-            transition !carrier_ok {
+            match !carrier_ok {
                 true -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CARRIER, span.start as u64, span.end as u64, required_carrier, subject);
                     0u32
@@ -415,5 +428,6 @@ machine membership_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }

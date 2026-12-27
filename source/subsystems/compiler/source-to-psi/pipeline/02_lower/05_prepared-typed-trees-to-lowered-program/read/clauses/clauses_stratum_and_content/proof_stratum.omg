@@ -63,15 +63,17 @@ public machine contains_itself_directly_loop(
 ) -> bool8
     requires current <= end
     requires end <= edges.length
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: bool8 = match current >= end {
         true -> false,
         false ->
             match edges[current].target_decl == self_decl {
                 true -> true,
                 false -> contains_itself_directly_loop(edges, current + 1u64, end, self_decl)
             }
-    }
+    };
+    outcome
 }
 
 public machine contains_itself_directly(
@@ -79,7 +81,7 @@ public machine contains_itself_directly(
     edges: @[FieldEdgeRow],
     decl_idx: u64
 ) -> bool8 {
-    match decl_idx >= decls.length {
+    let outcome: bool8 = match decl_idx >= decls.length {
         true -> false,
         false -> {
             let declaration: DataDeclRow = decls[decl_idx];
@@ -88,26 +90,28 @@ public machine contains_itself_directly(
                 false -> contains_itself_directly_loop(edges, declaration.edge_start, declaration.edge_start + declaration.edge_len, decl_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_template_field(
     spec: TemplateFieldSpec
 ) -> TemplateFieldResult {
-    match spec.is_erased {
+    let outcome: TemplateFieldResult = match spec.is_erased {
         true -> TemplateFieldResult { status: PS_REFUSED, kind: 0u64, param_pos: 0u64 },
         false ->
             match spec.is_param_ref {
                 true -> TemplateFieldResult { status: PS_OK, kind: TF_PARAMETER, param_pos: spec.param_pos },
                 false -> classify_non_param_template_field(spec)
             }
-    }
+    };
+    outcome
 }
 
 machine classify_non_param_template_field(
     spec: TemplateFieldSpec
 ) -> TemplateFieldResult {
-    match spec.names_self {
+    let outcome: TemplateFieldResult = match spec.names_self {
         true ->
             match spec.is_generic_self && spec.args_match_own_params {
                 true -> TemplateFieldResult { status: PS_OK, kind: TF_RECURSIVE, param_pos: 0u64 },
@@ -118,7 +122,8 @@ machine classify_non_param_template_field(
                 true -> TemplateFieldResult { status: PS_REFUSED, kind: 0u64, param_pos: 0u64 },
                 false -> TemplateFieldResult { status: PS_OK, kind: TF_CLOSED, param_pos: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_proof_machine_loop(
@@ -126,8 +131,9 @@ public machine is_proof_machine_loop(
     index: u64,
     steps: u64
 ) -> bool8
-    terminates by steps {
-    match steps == 0u64 || index >= machines.length {
+    terminates by steps
+{
+    let outcome: bool8 = match steps == 0u64 || index >= machines.length {
         true -> false,
         false -> {
             let machine_entry: MachineStratumSpec = machines[index];
@@ -143,7 +149,8 @@ public machine is_proof_machine_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_proof_machine(
@@ -159,14 +166,15 @@ machine clear_visited_flags_loop(
     count: u64
 )
     requires count <= visited.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             visited[index] = false;
             clear_visited_flags_loop(visited, index + 1u64, count)
         }
-    }
+    };
 }
 
 data IndexedPushResult [copy] {
@@ -187,8 +195,9 @@ machine contains_push_edges(
     requires current <= end && end <= edges.length
     requires decls_len <= visited.length && decls_len <= stack.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - current {
-    transition current < end {
+    terminates by end - current
+{
+    let outcome: IndexedPushResult = match current < end {
         false -> IndexedPushResult { hit: false, sp: sp },
         true -> {
             let next_decl: u64 = edges[current].target_decl;
@@ -209,7 +218,8 @@ machine contains_push_edges(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_dfs(
@@ -222,8 +232,9 @@ machine contains_dfs(
     steps_remaining: u64
 ) -> bool8
     requires decls.length <= visited.length && decls.length <= stack.length && sp <= stack.length
-    terminates by steps_remaining {
-    match sp == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match sp == 0u64 {
         true -> false,
         false ->
             match steps_remaining == 0u64 {
@@ -237,7 +248,8 @@ machine contains_dfs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine contains_dfs_node(
@@ -251,8 +263,9 @@ machine contains_dfs_node(
     next_steps: u64
 ) -> bool8
     requires decls.length <= visited.length && decls.length <= stack.length && top <= stack.length
-    terminates by next_steps {
-    match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
+    terminates by next_steps
+{
+    let outcome: bool8 = match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
         false -> true,
         true -> {
             let pushed: IndexedPushResult = contains_push_edges(
@@ -270,7 +283,8 @@ machine contains_dfs_node(
                 false -> contains_dfs(decls, edges, target, visited, stack, pushed.sp, next_steps)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V+E) indexed cycle check lifting the legacy 16-visited / 32-stack /
@@ -283,7 +297,7 @@ public machine contains_itself_with_scratch(
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> bool8 {
-    match decl_idx >= decls.length {
+    let outcome: bool8 = match decl_idx >= decls.length {
         true -> false,
         false ->
             match decls.length <= visited.length && decls.length <= stack.length {
@@ -295,7 +309,8 @@ public machine contains_itself_with_scratch(
                     contains_dfs(decls, edges, decl_idx, visited, stack, 1u64, decls.length)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine math_push_non_erased(
@@ -310,8 +325,9 @@ machine math_push_non_erased(
     requires current <= end && end <= edges.length
     requires decls_len <= visited.length && decls_len <= stack.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - current {
-    transition current < end {
+    terminates by end - current
+{
+    let outcome: IndexedPushResult = match current < end {
         false -> IndexedPushResult { hit: false, sp: sp },
         true -> {
             let edge: FieldEdgeRow = edges[current];
@@ -332,7 +348,8 @@ machine math_push_non_erased(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine math_dfs(
@@ -348,8 +365,9 @@ machine math_dfs(
     requires decls.length <= outer_visited.length && decls.length <= outer_stack.length
     requires decls.length <= cycle_visited.length && decls.length <= cycle_stack.length
     requires sp <= outer_stack.length
-    terminates by steps_remaining {
-    match sp == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match sp == 0u64 {
         true -> false,
         false ->
             match steps_remaining == 0u64 {
@@ -363,7 +381,8 @@ machine math_dfs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine math_dfs_node(
@@ -381,9 +400,10 @@ machine math_dfs_node(
     requires decls.length <= outer_visited.length && decls.length <= outer_stack.length
     requires decls.length <= cycle_visited.length && decls.length <= cycle_stack.length
     requires top < outer_stack.length
-    terminates by next_steps {
+    terminates by next_steps
+{
     let declaration: DataDeclRow = decls[curr];
-    match contains_itself_with_scratch(decls, edges, curr, cycle_visited, cycle_stack) || (declaration.is_checked_shape && declaration.has_machine_binder) {
+    let outcome: bool8 = match contains_itself_with_scratch(decls, edges, curr, cycle_visited, cycle_stack) || (declaration.is_checked_shape && declaration.has_machine_binder) {
         true -> true,
         false ->
             match declaration.quotient_carrier_decl != NO_DECL {
@@ -391,7 +411,8 @@ machine math_dfs_node(
                     math_dfs_quotient(decls, edges, declaration.quotient_carrier_decl, outer_visited, outer_stack, cycle_visited, cycle_stack, top, next_steps),
                 false -> math_dfs_edges(decls, edges, declaration, outer_visited, outer_stack, cycle_visited, cycle_stack, top, next_steps)
             }
-    }
+    };
+    outcome
 }
 
 machine math_dfs_quotient(
@@ -408,15 +429,17 @@ machine math_dfs_quotient(
     requires decls.length <= outer_visited.length && decls.length <= outer_stack.length
     requires decls.length <= cycle_visited.length && decls.length <= cycle_stack.length
     requires top < outer_stack.length
-    terminates by next_steps {
-    match carrier_decl < decls.length && !outer_visited[carrier_decl] {
+    terminates by next_steps
+{
+    let outcome: bool8 = match carrier_decl < decls.length && !outer_visited[carrier_decl] {
         false -> math_dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, top, next_steps),
         true -> {
             outer_visited[carrier_decl] = true;
             outer_stack[top] = carrier_decl;
             math_dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, top + 1u64, next_steps)
         }
-    }
+    };
+    outcome
 }
 
 machine math_dfs_edges(
@@ -433,8 +456,9 @@ machine math_dfs_edges(
     requires decls.length <= outer_visited.length && decls.length <= outer_stack.length
     requires decls.length <= cycle_visited.length && decls.length <= cycle_stack.length
     requires top <= outer_stack.length
-    terminates by next_steps {
-    match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
+    terminates by next_steps
+{
+    let outcome: bool8 = match declaration.edge_start <= edges.length && declaration.edge_len <= edges.length - declaration.edge_start {
         false -> true,
         true -> {
             let pushed: IndexedPushResult = math_push_non_erased(
@@ -451,7 +475,8 @@ machine math_dfs_edges(
                 false -> math_dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, pushed.sp, next_steps)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V+E) indexed mathematical-data check. Reuses caller scratch slices
@@ -465,7 +490,7 @@ public machine is_mathematical_data_with_scratch(
     cycle_visited: @mutable [bool8],
     cycle_stack: @mutable [u64]
 ) -> bool8 {
-    match decl_idx >= decls.length {
+    let outcome: bool8 = match decl_idx >= decls.length {
         true -> false,
         false ->
             match decls.length <= outer_visited.length && decls.length <= outer_stack.length && decls.length <= cycle_visited.length && decls.length <= cycle_stack.length {
@@ -477,5 +502,6 @@ public machine is_mathematical_data_with_scratch(
                     math_dfs(decls, edges, outer_visited, outer_stack, cycle_visited, cycle_stack, 1u64, decls.length)
                 }
             }
-    }
+    };
+    outcome
 }

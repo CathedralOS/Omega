@@ -32,16 +32,17 @@ public machine directory_rva_of(
     directory_rva: u32,
     offset: u64
 ) -> |sec|::OptU32 {
-    transition offset > 4294967295u64 {
+    let outcome: |sec|::OptU32 = match offset > 4294967295u64 {
         true -> |sec|::OptU32 { some: false, value: 0u32 },
         false -> {
             let off32: u32 = offset as u32;
-            transition directory_rva > 4294967295u32 - off32 {
+            match directory_rva > 4294967295u32 - off32 {
                 true -> |sec|::OptU32 { some: false, value: 0u32 },
                 false -> |sec|::OptU32 { some: true, value: directory_rva + off32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `foreign_export_directory_bytes` deterministic ordinal assignment:
@@ -52,29 +53,31 @@ public machine assign_export_ordinals(
     named_order: @[u64],
     out_ordinals: @mutable [u16]
 ) -> OrdinalAssignResult
-    requires explicit_ordinals.length == out_ordinals.length {
+    requires explicit_ordinals.length == out_ordinals.length
+{
     let fail_res: OrdinalAssignResult = OrdinalAssignResult {
         ok: false,
         ordinal_base: 0u16,
         max_ordinal: 0u16,
         function_slots: 0u64
     };
-    transition explicit_ordinals.length == 0u64 {
+    let outcome: OrdinalAssignResult = match explicit_ordinals.length == 0u64 {
         true -> fail_res,
         false -> {
             let copied: CopyExplicitResult = copy_explicit(explicit_ordinals, out_ordinals, 0u64, 0u16);
-            transition copied.ok {
+            match copied.ok {
                 false -> fail_res,
                 true -> {
                     let assigned: bool8 = fill_named(named_order, 0u64, out_ordinals, 1u16, copied.max_explicit);
-                    transition assigned {
+                    match assigned {
                         false -> fail_res,
                         true -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine contains_ord_prefix(
         ords: @[u16],
@@ -83,16 +86,18 @@ public machine assign_export_ordinals(
         needle: u16
     ) -> bool8
         requires ordinal_index <= limit && limit <= ords.length
-        terminates by limit - ordinal_index {
-        transition ordinal_index < limit {
+        terminates by limit - ordinal_index
+    {
+        let outcome: bool8 = match ordinal_index < limit {
             true -> {
-                transition ords[ordinal_index] == needle {
+                match ords[ordinal_index] == needle {
                     true -> true,
                     false -> contains_ord_prefix(ords, ordinal_index + 1u64, limit, needle)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine copy_explicit(
@@ -102,11 +107,12 @@ public machine assign_export_ordinals(
         max_explicit: u16
     ) -> CopyExplicitResult
         requires ordinal_index <= source.length && source.length == destination.length
-        terminates by source.length - ordinal_index {
-        transition ordinal_index < source.length {
+        terminates by source.length - ordinal_index
+    {
+        let outcome: CopyExplicitResult = match ordinal_index < source.length {
             true -> {
                 let value: u16 = source[ordinal_index];
-                transition value != 0u16 && contains_ord_prefix(@destination[..], 0u64, ordinal_index, value) {
+                match value != 0u16 && contains_ord_prefix(@destination[..], 0u64, ordinal_index, value) {
                     true -> CopyExplicitResult { ok: false, max_explicit: 0u16 },
                     false -> {
                         destination[ordinal_index] = value;
@@ -119,7 +125,8 @@ public machine assign_export_ordinals(
                 }
             },
             false -> CopyExplicitResult { ok: true, max_explicit: max_explicit }
-        }
+        };
+        outcome
     }
 
     machine contains_ord(
@@ -128,32 +135,36 @@ public machine assign_export_ordinals(
         needle: u16
     ) -> bool8
         requires ordinal_index <= ords.length
-        terminates by ords.length - ordinal_index {
-        transition ordinal_index < ords.length {
+        terminates by ords.length - ordinal_index
+    {
+        let outcome: bool8 = match ordinal_index < ords.length {
             true -> {
-                transition ords[ordinal_index] == needle {
+                match ords[ordinal_index] == needle {
                     true -> true,
                     false -> contains_ord(ords, ordinal_index + 1u64, needle)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine find_free_ord(
         ords: @[u16],
         candidate: u16
     ) -> u32
-        terminates by 65535u16 - candidate {
-        transition contains_ord(ords, 0u64, candidate) {
+        terminates by 65535u16 - candidate
+    {
+        let outcome: u32 = match contains_ord(ords, 0u64, candidate) {
             false -> candidate as u32,
             true -> {
-                transition candidate == 65535u16 {
+                match candidate == 65535u16 {
                     true -> 65536u32, // exhausted sentinel
                     false -> find_free_ord(ords, candidate + 1u16)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_named(
@@ -164,26 +175,27 @@ public machine assign_export_ordinals(
         max_explicit: u16
     ) -> bool8
         requires order_index <= named_order.length
-        terminates by named_order.length - order_index {
-        transition order_index < named_order.length {
+        terminates by named_order.length - order_index
+    {
+        let outcome: bool8 = match order_index < named_order.length {
             true -> {
                 let target_index: u64 = named_order[order_index];
-                transition target_index >= ords.length {
+                match target_index >= ords.length {
                     true -> false,
                     false -> {
-                        transition ords[target_index] != 0u16 {
+                        match ords[target_index] != 0u16 {
                             true -> fill_named(named_order, order_index + 1u64, ords, next_ord, max_explicit),
                             false -> {
                                 let chosen: u32 = match next_ord <= max_explicit {
                                     true -> find_free_ord(ords, next_ord),
                                     false -> next_ord as u32
                                 };
-                                transition chosen > 65535u32 {
+                                match chosen > 65535u32 {
                                     true -> false,
                                     false -> {
                                         let ord16: u16 = chosen as u16;
                                         ords[target_index] = ord16;
-                                        transition ord16 == 65535u16 {
+                                        match ord16 == 65535u16 {
                                             true -> fill_named(named_order, order_index + 1u64, ords, 65535u16, 65535u16),
                                             false -> fill_named(named_order, order_index + 1u64, ords, ord16 + 1u16, max_explicit)
                                         }
@@ -195,7 +207,8 @@ public machine assign_export_ordinals(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine summarize(
@@ -205,11 +218,12 @@ public machine assign_export_ordinals(
         max_v: u16
     ) -> OrdinalAssignResult
         requires ordinal_index <= ords.length
-        terminates by ords.length - ordinal_index {
-        transition ordinal_index < ords.length {
+        terminates by ords.length - ordinal_index
+    {
+        let outcome: OrdinalAssignResult = match ordinal_index < ords.length {
             true -> {
                 let value: u16 = ords[ordinal_index];
-                transition value == 0u16 {
+                match value == 0u16 {
                     true -> OrdinalAssignResult {
                             ok: false,
                             ordinal_base: 0u16,
@@ -230,7 +244,7 @@ public machine assign_export_ordinals(
                 }
             },
             false -> {
-                transition max_v < min_v {
+                match max_v < min_v {
                     true -> OrdinalAssignResult {
                             ok: false,
                             ordinal_base: 0u16,
@@ -248,7 +262,8 @@ public machine assign_export_ordinals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine done() {
@@ -287,7 +302,8 @@ public machine plan_export_directory_layout(
         directory_rva: u32,
         fail_res: ExportDirectoryLayout
     ) -> ExportDirectoryLayout
-        requires function_slots <= 1000000u64 && named_count <= 1000000u64 {
+        requires function_slots <= 1000000u64 && named_count <= 1000000u64
+    {
         let functions_at: u64 = EXPORT_DIRECTORY_HEADER_SIZE;
         let eat_bytes: u64 = function_slots + function_slots + function_slots + function_slots;
         let names_at: u64 = functions_at + eat_bytes;
@@ -327,7 +343,7 @@ machine write_u32_step(
     prev: |cb|::WriteResult,
     value: u32
 ) -> |cb|::WriteResult {
-    match prev.ok {
+    transition prev.ok {
         false -> prev,
         true -> |cb|::write_u32(buffer, prev.next_pos, value)
     }
@@ -338,7 +354,7 @@ machine write_u16_step(
     prev: |cb|::WriteResult,
     value: u16
 ) -> |cb|::WriteResult {
-    match prev.ok {
+    transition prev.ok {
         false -> prev,
         true -> |cb|::write_u16(buffer, prev.next_pos, value)
     }
@@ -417,16 +433,18 @@ machine bytes_has_nul(
     index: u64
 ) -> bool8
     requires start <= data.length && byte_length <= data.length - start && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true -> {
-            match data [start + index] == 0u8 {
+            match data[start + index] == 0u8 {
                 true -> true,
                 false -> bytes_has_nul(data, start, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_bytes_strictly_lt(
@@ -440,8 +458,9 @@ machine slice_bytes_strictly_lt(
     requires a_off <= pool.length && a_len <= pool.length - a_off
     requires b_off <= pool.length && b_len <= pool.length - b_off
     requires index <= a_len && index <= b_len
-    terminates by a_len - index {
-    transition index < a_len && index < b_len {
+    terminates by a_len - index
+{
+    let outcome: bool8 = match index < a_len && index < b_len {
         false -> a_len < b_len,
         true -> {
             let ca: u8 = pool[a_off + index];
@@ -456,7 +475,8 @@ machine slice_bytes_strictly_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_buf_range(
@@ -465,8 +485,9 @@ machine zero_buf_range(
     index: u64
 )
     requires end <= buffer.length && index <= end
-    terminates by end - index {
-    transition end >= 8u64 && index <= end - 8u64 {
+    terminates by end - index
+{
+    match end >= 8u64 && index <= end - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(buffer, index, 0u64);
             zero_buf_range(buffer, end, index + 8u64)
@@ -479,7 +500,7 @@ machine zero_buf_range(
                     zero_buf_range(buffer, end, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine copy_nul_terminated(
@@ -491,10 +512,11 @@ machine copy_nul_terminated(
     index: u64
 ) -> bool8
     requires src_off <= source.length && byte_length <= source.length - src_off && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> {
-            transition dst_off < destination.length {
+            match dst_off < destination.length {
                 false -> false,
                 true -> {
                     destination[dst_off] = 0u8;
@@ -503,7 +525,7 @@ machine copy_nul_terminated(
             }
         },
         true -> {
-            transition dst_off < destination.length {
+            match dst_off < destination.length {
                 false -> false,
                 true -> {
                     destination[dst_off] = source[src_off + index];
@@ -511,7 +533,8 @@ machine copy_nul_terminated(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data WriteStringsResult [copy] {
@@ -542,9 +565,10 @@ public machine emit_foreign_export_directory(
 ) -> EmitForeignExportResult
     requires scratch_explicit.length == exports.length
     requires scratch_ordinals.length == exports.length
-    requires scratch_name_offsets.length == named_order.length {
+    requires scratch_name_offsets.length == named_order.length
+{
     let invalid_dll_name: bool8 = dll_name.length == 0u64 || bytes_has_nul(dll_name, 0u64, dll_name.length, 0u64);
-    match {
+    let outcome: EmitForeignExportResult = match {
         invalid_dll_name -> make_err(EXPORT_DIR_ERR_DLL_NAME),
         exports.length == 0u64 -> make_err(EXPORT_DIR_ERR_EMPTY),
         _ -> {
@@ -585,7 +609,8 @@ public machine emit_foreign_export_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_foreign_export_tables(
         exports: @[SharedExportSpec],
@@ -603,7 +628,8 @@ public machine emit_foreign_export_directory(
         requires ordinals.length == exports.length
         requires name_offsets.length == named_order.length
         requires ord_res.function_slots <= 4294967295u64
-        requires named_order.length <= 4294967295u64 {
+        requires named_order.length <= 4294967295u64
+    {
         let fn_count: u32 = ord_res.function_slots as u32;
         let nm_count: u32 = named_order.length as u32;
         let hdr_res: |cb|::WriteResult = write_export_directory_header(
@@ -617,7 +643,7 @@ public machine emit_foreign_export_directory(
             layout.names_rva,
             layout.ordinals_rva
         );
-        match !hdr_res.ok {
+        let outcome: EmitForeignExportResult = match !hdr_res.ok {
             true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
             false -> {
                 let eat_res: WriteEatResult = write_eat_entries(exports, ordinals, ord_res.ordinal_base, layout.functions_at, out_buf, out_patches, 0u64, 0u64);
@@ -650,7 +676,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_foreign_export_payload(
@@ -670,10 +697,11 @@ public machine emit_foreign_export_directory(
         requires scratch_name_offsets.length == named_order.length
         requires layout.strings_at <= out_buf.length
         requires ord_res.function_slots <= 4294967295u64
-        requires named_order.length <= 4294967295u64 {
+        requires named_order.length <= 4294967295u64
+    {
         zero_buf_range(out_buf, layout.strings_at, 0u64);
         let str_res: WriteStringsResult = write_named_strings(name_pool, exports, named_order, scratch_name_offsets, out_buf, layout.strings_at, 0u64);
-        match !str_res.ok {
+        let outcome: EmitForeignExportResult = match !str_res.ok {
             true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
             false -> {
                 let dll_name_at: u64 = str_res.next_pos;
@@ -704,7 +732,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine make_err(
@@ -729,8 +758,9 @@ public machine emit_foreign_export_directory(
         named_seen: u64
     ) -> u8
         requires out_exp.length == exps.length && index <= exps.length && named_seen <= index
-        terminates by exps.length - index {
-        transition index < exps.length {
+        terminates by exps.length - index
+    {
+        let outcome: u8 = match index < exps.length {
             false -> {
                 match named_seen == expected_named_count {
                     true -> EXPORT_DIR_OK,
@@ -767,7 +797,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_named_order(
@@ -777,8 +808,9 @@ public machine emit_foreign_export_directory(
         index: u64
     ) -> u8
         requires index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        let outcome: u8 = match index < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
                 let exp_idx: u64 = order[index];
@@ -813,7 +845,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_named_strings(
@@ -826,8 +859,9 @@ public machine emit_foreign_export_directory(
         index: u64
     ) -> WriteStringsResult
         requires out_offsets.length == order.length && index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        let outcome: WriteStringsResult = match index < order.length {
             false -> WriteStringsResult { ok: true, next_pos: position },
             true -> {
                 let exp_idx: u64 = order[index];
@@ -853,7 +887,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_eat_entries(
@@ -867,8 +902,9 @@ public machine emit_foreign_export_directory(
         patch_count: u64
     ) -> WriteEatResult
         requires ords.length == exps.length && index <= exps.length && patch_count <= patches.length
-        terminates by exps.length - index {
-        transition index < exps.length {
+        terminates by exps.length - index
+    {
+        let outcome: WriteEatResult = match index < exps.length {
             false -> WriteEatResult { status: EXPORT_DIR_OK, patch_count: patch_count },
             true -> {
                 let spec: SharedExportSpec = exps[index];
@@ -916,7 +952,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_name_and_ordinal_tables(
@@ -931,8 +968,9 @@ public machine emit_foreign_export_directory(
         index: u64
     ) -> u8
         requires name_offsets.length == order.length && index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        let outcome: u8 = match index < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
                 let exp_idx: u64 = order[index];
@@ -970,7 +1008,8 @@ public machine emit_foreign_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1008,15 +1047,17 @@ machine commitment_is_zero(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match digest[index] != 0u8 {
                 true -> false,
                 false -> commitment_is_zero(digest, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine commitment_strictly_lt(
@@ -1025,8 +1066,9 @@ machine commitment_strictly_lt(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> false,
         true -> {
             let first_byte: u8 = left[index];
@@ -1040,7 +1082,8 @@ machine commitment_strictly_lt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commitment_eq(
@@ -1049,15 +1092,17 @@ machine commitment_eq(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match left[index] != right[index] {
                 true -> false,
                 false -> commitment_eq(left, right, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shared_component.rs::export_directory_bytes` 1:1:
@@ -1073,8 +1118,9 @@ public machine emit_component_export_directory(
     scratch_order: @mutable [u64],
     out_buf: @mutable [u8]
 ) -> EmitComponentExportResult
-    requires scratch_order.length == exports.length {
-    match {
+    requires scratch_order.length == exports.length
+{
+    let outcome: EmitComponentExportResult = match {
         exports.length == 0u64 -> make_comp_err(EXPORT_DIR_ERR_EMPTY),
         exports.length > 65535u64 -> make_comp_err(EXPORT_DIR_ERR_ORDINALS),
         _ -> {
@@ -1101,7 +1147,8 @@ public machine emit_component_export_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_component_export_payload(
         name_pool: @[u8],
@@ -1113,7 +1160,8 @@ public machine emit_component_export_directory(
     ) -> EmitComponentExportResult
         requires order.length == exports.length
         requires exports.length <= 65535u64
-        requires layout.strings_at <= out_buf.length {
+        requires layout.strings_at <= out_buf.length
+    {
         zero_buf_range(out_buf, layout.strings_at, 0u64);
         let entries_res: ComponentEntriesResult = write_component_entries(
             name_pool,
@@ -1127,7 +1175,7 @@ public machine emit_component_export_directory(
             layout.strings_at,
             0u64
         );
-        match entries_res.status != EXPORT_DIR_OK {
+        let outcome: EmitComponentExportResult = match entries_res.status != EXPORT_DIR_OK {
             true -> make_comp_err(entries_res.status),
             false -> {
                 let dll_name_at: u64 = entries_res.next_pos;
@@ -1168,7 +1216,8 @@ public machine emit_component_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine make_comp_err(
@@ -1189,22 +1238,23 @@ public machine emit_component_export_directory(
         index: u64
     ) -> u8
         requires index <= exps.length
-        terminates by exps.length - index {
-        transition index < exps.length {
+        terminates by exps.length - index
+    {
+        let outcome: u8 = match index < exps.length {
             false -> EXPORT_DIR_OK,
             true -> {
                 let entry: ComponentExportSpec = exps[index];
                 let name_ok: bool8 = entry.name_len > 0u64 && entry.name_offset <= pool.length && entry.name_len <= pool.length - entry.name_offset
                     && !bytes_has_nul(pool, entry.name_offset, entry.name_len, 0u64);
-                transition !name_ok {
+                match !name_ok {
                     true -> EXPORT_DIR_ERR_INVALID_NAME,
                     false -> {
-                        transition commitment_is_zero(@entry.slot_commitment, 0u64) {
+                        match commitment_is_zero(@entry.slot_commitment, 0u64) {
                             true -> EXPORT_DIR_ERR_COMMITMENT,
                             false -> {
                                 let sym_ok: bool8 = entry.symbol_valid && entry.symbol_is_text_function && entry.symbol_size > 0u64 && entry.symbol_offset <= t_len
                                     && entry.symbol_size <= t_len - entry.symbol_offset;
-                                transition !sym_ok {
+                                match !sym_ok {
                                     true -> EXPORT_DIR_ERR_SYMBOL,
                                     false -> validate_component_exports(pool, exps, t_len, index + 1u64)
                                 }
@@ -1213,7 +1263,8 @@ public machine emit_component_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_identity_order(
@@ -1221,14 +1272,15 @@ public machine emit_component_export_directory(
         index: u64
     )
         requires index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        match index < order.length {
             false -> {},
             true -> {
                 order[index] = index;
                 fill_identity_order(order, index + 1u64)
             }
-        }
+        };
     }
 
     machine commitments_strictly_ascending_raw(
@@ -1236,15 +1288,17 @@ public machine emit_component_export_directory(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= exps.length
-        terminates by exps.length - index {
-        transition index < exps.length {
+        terminates by exps.length - index
+    {
+        let outcome: bool8 = match index < exps.length {
             false -> true,
             true ->
                 match commitment_strictly_lt(@exps[index - 1u64].slot_commitment, @exps[index].slot_commitment, 0u64) {
                     false -> false,
                     true -> commitments_strictly_ascending_raw(exps, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine commitment_order_lt(
@@ -1262,16 +1316,17 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     )
-        requires order.length == exps.length {
+        requires order.length == exps.length
+    {
         let count: u64 = order.length;
-        transition count <= 1u64 {
+        match count <= 1u64 {
             true -> {},
             false -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
                 build_max_heap_commitment(exps, order, count, last_parent);
                 drain_max_heap_commitment(exps, order, count);
             }
-        }
+        };
 
         machine sift_down_commitment(
             exps: @[ComponentExportSpec],
@@ -1280,7 +1335,8 @@ public machine emit_component_export_directory(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index {
+            terminates by heap_size - root_index
+        {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -1307,7 +1363,7 @@ public machine emit_component_export_directory(
                         false -> {}
                     }
                 }
-            }
+            };
         }
 
         machine build_max_heap_commitment(
@@ -1317,7 +1373,8 @@ public machine emit_component_export_directory(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index {
+            terminates by parent_index
+        {
             sift_down_commitment(exps, heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1331,8 +1388,9 @@ public machine emit_component_export_directory(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size {
-            transition heap_size > 1u64 {
+            terminates by heap_size
+        {
+            match heap_size > 1u64 {
                 false -> {},
                 true -> {
                     let next_size: u64 = heap_size - 1u64;
@@ -1342,7 +1400,7 @@ public machine emit_component_export_directory(
                     sift_down_commitment(exps, heap, next_size, 0u64);
                     drain_max_heap_commitment(exps, heap, next_size)
                 }
-            }
+            };
         }
     }
 
@@ -1352,33 +1410,32 @@ public machine emit_component_export_directory(
         index: u64
     ) -> bool8
         requires order.length == exps.length && index >= 1u64 && index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        let outcome: bool8 = match index < order.length {
             false -> true,
             true -> {
                 let prev_idx: u64 = order[index - 1u64];
                 let cur_idx: u64 = order[index];
-                transition prev_idx < exps.length && cur_idx < exps.length && !commitment_eq(
-                        @exps[prev_idx].slot_commitment,
-                        @exps[cur_idx].slot_commitment,
-                        0u64
-                    ) {
+                match prev_idx < exps.length && cur_idx < exps.length && !commitment_eq(@exps[prev_idx].slot_commitment, @exps[cur_idx].slot_commitment, 0u64) {
                     false -> false,
                     true -> sorted_commitments_distinct(exps, order, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_distinct_commitments(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     ) -> bool8
-        requires order.length == exps.length {
-        transition exps.length <= 1u64 {
+        requires order.length == exps.length
+    {
+        let outcome: bool8 = match exps.length <= 1u64 {
             true -> true,
             false -> {
-                transition commitments_strictly_ascending_raw(exps, 1u64) {
+                match commitments_strictly_ascending_raw(exps, 1u64) {
                     true -> true,
                     false -> {
                         fill_identity_order(order, 0u64);
@@ -1387,7 +1444,8 @@ public machine emit_component_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine export_name_lt(
@@ -1396,7 +1454,8 @@ public machine emit_component_export_directory(
         left_idx: u64,
         right_idx: u64
     ) -> bool8
-        requires left_idx < exps.length && right_idx < exps.length {
+        requires left_idx < exps.length && right_idx < exps.length
+    {
         let left: ComponentExportSpec = exps[left_idx];
         let right: ComponentExportSpec = exps[right_idx];
         transition left.name_offset <= pool.length && left.name_len <= pool.length - left.name_offset && right.name_offset <= pool.length && right.name_len <= pool.length - right.name_offset {
@@ -1422,16 +1481,17 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     )
-        requires order.length == exps.length {
+        requires order.length == exps.length
+    {
         let count: u64 = order.length;
-        transition count <= 1u64 {
+        match count <= 1u64 {
             true -> {},
             false -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
                 build_max_heap_name(pool, exps, order, count, last_parent);
                 drain_max_heap_name(pool, exps, order, count);
             }
-        }
+        };
 
         machine sift_down_name(
             pool: @[u8],
@@ -1441,7 +1501,8 @@ public machine emit_component_export_directory(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index {
+            terminates by heap_size - root_index
+        {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -1468,7 +1529,7 @@ public machine emit_component_export_directory(
                         false -> {}
                     }
                 }
-            }
+            };
         }
 
         machine build_max_heap_name(
@@ -1479,7 +1540,8 @@ public machine emit_component_export_directory(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index {
+            terminates by parent_index
+        {
             sift_down_name(pool, exps, heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1494,8 +1556,9 @@ public machine emit_component_export_directory(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size {
-            transition heap_size > 1u64 {
+            terminates by heap_size
+        {
+            match heap_size > 1u64 {
                 false -> {},
                 true -> {
                     let next_size: u64 = heap_size - 1u64;
@@ -1505,7 +1568,7 @@ public machine emit_component_export_directory(
                     sift_down_name(pool, exps, heap, next_size, 0u64);
                     drain_max_heap_name(pool, exps, heap, next_size)
                 }
-            }
+            };
         }
     }
 
@@ -1516,18 +1579,20 @@ public machine emit_component_export_directory(
         index: u64
     ) -> bool8
         requires order.length == exps.length && index >= 1u64 && index <= order.length
-        terminates by order.length - index {
-        transition index < order.length {
+        terminates by order.length - index
+    {
+        let outcome: bool8 = match index < order.length {
             false -> true,
             true -> {
                 let prev_idx: u64 = order[index - 1u64];
                 let cur_idx: u64 = order[index];
-                transition prev_idx < exps.length && cur_idx < exps.length && export_name_lt(pool, exps, prev_idx, cur_idx) {
+                match prev_idx < exps.length && cur_idx < exps.length && export_name_lt(pool, exps, prev_idx, cur_idx) {
                     false -> false,
                     true -> sorted_names_strictly_ascending(pool, exps, order, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_single_component_entry(
@@ -1541,10 +1606,11 @@ public machine emit_component_export_directory(
         cur_pos: u64,
         sorted_idx: u64
     ) -> ComponentEntriesResult
-        requires sorted_idx <= 65535u64 {
+        requires sorted_idx <= 65535u64
+    {
         let name_off: u64 = entry.name_offset;
         let name_len: u64 = entry.name_len;
-        match {
+        let outcome: ComponentEntriesResult = match {
             name_off > pool.length -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
             name_len > pool.length - name_off -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
             _ -> {
@@ -1571,7 +1637,8 @@ public machine emit_component_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_component_entries(
@@ -1587,8 +1654,9 @@ public machine emit_component_export_directory(
         sorted_idx: u64
     ) -> ComponentEntriesResult
         requires order.length == exps.length && order.length <= 65535u64 && sorted_idx <= order.length
-        terminates by order.length - sorted_idx {
-        transition sorted_idx < order.length {
+        terminates by order.length - sorted_idx
+    {
+        let outcome: ComponentEntriesResult = match sorted_idx < order.length {
             false -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos },
             true -> {
                 let exp_idx: u64 = order[sorted_idx];
@@ -1625,6 +1693,7 @@ public machine emit_component_export_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

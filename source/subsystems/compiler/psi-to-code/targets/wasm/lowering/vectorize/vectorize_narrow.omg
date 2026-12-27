@@ -151,7 +151,8 @@ public machine empty_narrow_op(
 
 machine no_unary_body(
 ) -> UnaryBodyMatch
-    ensures !result.found && result.body_start == 0u64 && result.body_end == 0u64 {
+    ensures !result.found && result.body_start == 0u64 && result.body_end == 0u64
+{
     UnaryBodyMatch {
         found: false,
         param_value_id: 0u64,
@@ -163,7 +164,8 @@ machine no_unary_body(
 
 machine no_bit_view(
 ) -> BitViewMatch
-    ensures !result.found {
+    ensures !result.found
+{
     BitViewMatch { found: false, result_value_id: 0u64 }
 }
 
@@ -175,16 +177,18 @@ machine find_function_loop(
 ) -> u64
     requires fn_count <= functions.length && cursor <= fn_count
     ensures result <= fn_count
-    terminates by fn_count - cursor {
-    transition cursor < fn_count {
+    terminates by fn_count - cursor
+{
+    let outcome: u64 = match cursor < fn_count {
         false -> fn_count,
         true -> {
-            transition functions[cursor].machine_id == callee {
+            match functions[cursor].machine_id == callee {
                 true -> cursor,
                 false -> find_function_loop(functions, fn_count, callee, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_unary_body(
@@ -197,9 +201,10 @@ machine match_unary_body(
     target_type: u8
 ) -> UnaryBodyMatch
     requires fn_count <= functions.length && op_count <= ops.length
-    ensures result.body_start <= result.body_end && result.body_end <= op_count {
+    ensures result.body_start <= result.body_end && result.body_end <= op_count
+{
     let fn_idx: u64 = find_function_loop(functions, fn_count, callee, 0u64);
-    transition fn_idx < fn_count {
+    let outcome: UnaryBodyMatch = match fn_idx < fn_count {
         false -> no_unary_body(),
         true -> {
             let function: NarrowFunctionEntry = functions[fn_idx];
@@ -207,18 +212,18 @@ machine match_unary_body(
                 && function.param_scalar_type == source_type && function.has_scalar_result && function.result_scalar_type == target_type && !function.has_structural_params
                 && !function.has_entry_claims && !function.has_block_entry_claims && !function.has_service_ceiling && !function.block_has_params
                 && !function.block_has_structural_params;
-            transition header_ok {
+            match header_ok {
                 false -> no_unary_body(),
                 true -> {
                     let ops_start: u64 = function.ops_start;
                     let ops_len: u64 = function.ops_len;
-                    transition ops_len > 0u64 {
+                    match ops_len > 0u64 {
                         false -> no_unary_body(),
                         true -> {
-                            transition ops_start <= op_count {
+                            match ops_start <= op_count {
                                 false -> no_unary_body(),
                                 true -> {
-                                    transition ops_len <= op_count - ops_start {
+                                    match ops_len <= op_count - ops_start {
                                         false -> no_unary_body(),
                                         true -> {
                                             let fn_ops: @[NarrowOpEntry] = @ops[ops_start..ops_start + ops_len];
@@ -226,7 +231,7 @@ machine match_unary_body(
                                             let ret: NarrowOpEntry = fn_ops[body_len];
                                             let ret_ok: bool8 = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == function.result_scalar_type
                                                 && ret.result_value_id == function.result_value_id && !ret.has_cleanup_actions;
-                                            transition ret_ok {
+                                            match ret_ok {
                                                 false -> no_unary_body(),
                                                 true ->
                                                     UnaryBodyMatch {
@@ -246,7 +251,8 @@ machine match_unary_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_bit_view(
@@ -259,18 +265,19 @@ machine match_bit_view(
     source_type: u8,
     target_type: u8
 ) -> BitViewMatch
-    requires fn_count <= functions.length && op_count <= ops.length {
+    requires fn_count <= functions.length && op_count <= ops.length
+{
     let call_ok: bool8 = call.kind == |ir|::ADMIT_OP_CALL_MACHINE && !call.has_suspension_crossing && call.arg_count == 1u64 && call.arg0_value_id == argument
         && call.result_scalar_type == target_type && !call.has_requirement_obligations && !call.has_crash_continuations;
-    transition call_ok {
+    let outcome: BitViewMatch = match call_ok {
         false -> no_bit_view(),
         true -> {
             let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, call.callee_machine_id, source_type, target_type);
-            transition ub.found {
+            match ub.found {
                 false -> no_bit_view(),
                 true -> {
                     let body: @[NarrowOpEntry] = @ops[ub.body_start..ub.body_end];
-                    transition body.length == 5u64 {
+                    match body.length == 5u64 {
                         false -> no_bit_view(),
                         true -> {
                             let op_slot: NarrowOpEntry = body[0u64];
@@ -291,7 +298,7 @@ machine match_bit_view(
                                 && op_read.result_value_id == ub.returned_value_id;
                             let rel_ok: bool8 = op_rel.kind == NARROW_OP_RELEASE_REFERENCE && op_rel.source_place == op_ref.result_place && op_rel.path_shape == NARROW_PATH_EMPTY;
 
-                            transition slot_ok && off_ok && ref_ok && read_ok && rel_ok {
+                            match slot_ok && off_ok && ref_ok && read_ok && rel_ok {
                                 false -> no_bit_view(),
                                 true -> BitViewMatch { found: true, result_value_id: call.result_value_id }
                             }
@@ -300,7 +307,8 @@ machine match_bit_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wraps_word_to_halfword(
@@ -310,13 +318,14 @@ public machine wraps_word_to_halfword(
     op_count: u64,
     callee: u64
 ) -> bool8
-    requires fn_count <= functions.length && op_count <= ops.length {
+    requires fn_count <= functions.length && op_count <= ops.length
+{
     let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, callee, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I16);
-    transition ub.found {
+    let outcome: bool8 = match ub.found {
         false -> false,
         true -> {
             let body: @[NarrowOpEntry] = @ops[ub.body_start..ub.body_end];
-            transition body.length == 6u64 {
+            match body.length == 6u64 {
                 false -> false,
                 true -> {
                     let op_widen: NarrowOpEntry = body[0u64];
@@ -333,7 +342,7 @@ public machine wraps_word_to_halfword(
                         && op_mask.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_mask.immediate_unsigned == 0xFFFFu64 && op_and.kind == |ir|::ADMIT_OP_BIT_AND
                         && op_and.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_and.right_value_id == op_mask.result_value_id && op_cast.kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST
                         && op_cast.left_value_id == op_and.result_value_id && op_cast.source_type == |ir|::SCALAR_TYPE_U64 && op_cast.target_type == |ir|::SCALAR_TYPE_U16;
-                    transition local_ok {
+                    match local_ok {
                         false -> false,
                         true -> {
                             let bv_word: BitViewMatch = match_bit_view(
@@ -346,7 +355,7 @@ public machine wraps_word_to_halfword(
                                 |ir|::SCALAR_TYPE_I64,
                                 |ir|::SCALAR_TYPE_U64
                             );
-                            transition bv_word.found && bv_word.result_value_id == op_and.left_value_id {
+                            match bv_word.found && bv_word.result_value_id == op_and.left_value_id {
                                 false -> false,
                                 true -> {
                                     let bv_half: BitViewMatch = match_bit_view(
@@ -367,5 +376,6 @@ public machine wraps_word_to_halfword(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -1,11 +1,12 @@
 
 machine kw(src: @[u8], start: u64, b0: u8, b1: u8) -> u8
 requires start < 1000000000 terminates? {
-    transition b0 {
+    let outcome: u8 = match b0 {
         97 -> match b1 == 115 && start + 3 <= src.length && src[start + 2] == 109 { true -> 1, _ -> 0 },
         100 -> match b1 == 97 && start + 4 <= src.length && src[start + 2] == 116 && src[start + 3] == 97 { true -> 2, _ -> 0 },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine bare_and_strict(src: @[u8], start: u64) -> bool8

@@ -170,8 +170,9 @@ machine binary_search_u64(
     limit: u64
 ) -> bool8
     requires limit <= array.length && lo <= hi && hi <= limit
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -195,7 +196,8 @@ machine binary_search_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_transfer(
@@ -207,8 +209,9 @@ machine binary_search_transfer(
 ) -> TransferLookup
     requires limit <= transfers.length && lo <= hi && hi <= limit
     ensures result.index <= limit
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: TransferLookup = match lo < hi {
         false -> TransferLookup { found: false, index: 0u64 },
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -232,7 +235,8 @@ machine binary_search_transfer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `OmissionTransfers::from`.
@@ -242,7 +246,8 @@ public machine transfer_from(
     operand: u64
 ) -> TransferLookup
     requires transfer_count <= transfers.length
-    ensures result.index <= transfer_count {
+    ensures result.index <= transfer_count
+{
     binary_search_transfer(transfers, operand, 0u64, transfer_count, transfer_count)
 }
 
@@ -253,11 +258,13 @@ public machine transfers_starts(
     transfer_count: u64,
     operation: u64
 ) -> bool8
-    requires transfer_count <= transfers.length {
-    match binary_search_u64(sites, operation, 0u64, sites.length, sites.length) {
+    requires transfer_count <= transfers.length
+{
+    let outcome: bool8 = match binary_search_u64(sites, operation, 0u64, sites.length, sites.length) {
         true -> true,
         false -> transfer_from(transfers, transfer_count, operation).found
-    }
+    };
+    outcome
 }
 
 machine sites_strictly_ascending(
@@ -265,8 +272,9 @@ machine sites_strictly_ascending(
     index: u64
 ) -> bool8
     requires index <= sites.length
-    terminates by sites.length - index {
-    match index < sites.length {
+    terminates by sites.length - index
+{
+    let outcome: bool8 = match index < sites.length {
         false -> true,
         true ->
             match index + 1u64 < sites.length {
@@ -277,7 +285,8 @@ machine sites_strictly_ascending(
                         true -> sites_strictly_ascending(sites, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine stores_strictly_ascending(
@@ -285,8 +294,9 @@ machine stores_strictly_ascending(
     index: u64
 ) -> bool8
     requires index <= stores.length
-    terminates by stores.length - index {
-    match index < stores.length {
+    terminates by stores.length - index
+{
+    let outcome: bool8 = match index < stores.length {
         false -> true,
         true ->
             match index + 1u64 < stores.length {
@@ -300,7 +310,8 @@ machine stores_strictly_ascending(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_sites_are_ctors(
@@ -309,8 +320,9 @@ machine validate_sites_are_ctors(
     index: u64
 ) -> bool8
     requires index <= sites.length
-    terminates by sites.length - index {
-    match index < sites.length {
+    terminates by sites.length - index
+{
+    let outcome: bool8 = match index < sites.length {
         false -> true,
         true -> {
             let op_id: u64 = sites[index];
@@ -319,7 +331,8 @@ machine validate_sites_are_ctors(
                 true -> validate_sites_are_ctors(ops, sites, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_segs(
@@ -332,14 +345,16 @@ machine copy_segs(
     requires src_at <= src_end && src_end <= source.length
     requires dst_at <= destination.length
     ensures result >= dst_at && result <= destination.length
-    terminates by src_end - src_at {
-    match src_at < src_end && dst_at < destination.length {
+    terminates by src_end - src_at
+{
+    let outcome: u64 = match src_at < src_end && dst_at < destination.length {
         false -> dst_at,
         true -> {
             destination[dst_at] = source[src_at];
             copy_segs(source, src_at + 1u64, src_end, destination, dst_at + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine process_store_links(
@@ -358,8 +373,9 @@ machine process_store_links(
     requires s_len <= out_segs.length
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
-    terminates by stores.length - index {
-    match index < stores.length {
+    terminates by stores.length - index
+{
+    let outcome: OmissionBuildResult = match index < stores.length {
         false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
         true -> {
             let link: OmissionStoreLink = stores[index];
@@ -421,7 +437,8 @@ machine process_store_links(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify `child_root` is assigned once in `field_entries[at..end]` with matching `expected_field`, owned, empty path.
@@ -435,8 +452,9 @@ machine check_assigned_once_step(
     match_valid: bool8
 ) -> bool8
     requires at <= end && end <= entries.length
-    terminates by end - at {
-    match at < end {
+    terminates by end - at
+{
+    let outcome: bool8 = match at < end {
         false -> matches_seen == 1u64 && match_valid,
         true -> {
             let entry: FieldInitEntry = entries[at];
@@ -452,7 +470,8 @@ machine check_assigned_once_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_omitted_field_inits(
@@ -470,8 +489,9 @@ machine process_omitted_field_inits(
     requires s_len <= out_segs.length
     ensures result.transfer_count <= transfers.length
     ensures result.seg_count <= out_segs.length
-    terminates by inits.length - index {
-    match index < inits.length {
+    terminates by inits.length - index
+{
+    let outcome: OmissionBuildResult = match index < inits.length {
         false -> OmissionBuildResult { status: STATUS_OK, transfer_count: t_len, seg_count: s_len },
         true -> {
             let item: OmittedFieldInit = inits[index];
@@ -603,7 +623,8 @@ machine process_omitted_field_inits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transfers_is_sorted_loop(
@@ -612,15 +633,17 @@ machine transfers_is_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= count && count <= transfers.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index > 0u64 && transfers[index].operand < transfers[index - 1u64].operand {
                 true -> false,
                 false -> transfers_is_sorted_loop(transfers, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine transfers_sift_down(
@@ -629,9 +652,10 @@ machine transfers_sift_down(
     heap_len: u64
 )
     requires heap_len <= transfers.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -660,7 +684,7 @@ machine transfers_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine transfers_heapify_loop(
@@ -669,15 +693,16 @@ machine transfers_heapify_loop(
     count: u64
 )
     requires count <= transfers.length && index <= count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             transfers_sift_down(transfers, parent, count);
             transfers_heapify_loop(transfers, parent, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine transfers_extract_loop(
@@ -685,8 +710,9 @@ machine transfers_extract_loop(
     end: u64
 )
     requires end <= transfers.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: TransferRow = transfers[0u64];
@@ -696,7 +722,7 @@ machine transfers_extract_loop(
             transfers_extract_loop(transfers, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_transfers_step(
@@ -704,14 +730,15 @@ machine sort_transfers_step(
     _idx: u64,
     count: u64
 )
-    requires _idx <= count && count <= transfers.length {
+    requires _idx <= count && count <= transfers.length
+{
     match count > 1u64 && !transfers_is_sorted_loop(transfers, count, 1u64) {
         true -> {
             transfers_heapify_loop(transfers, count / 2u64, count);
             transfers_extract_loop(transfers, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine has_duplicate_operand(
@@ -720,8 +747,9 @@ machine has_duplicate_operand(
     count: u64
 ) -> bool8
     requires index <= count && count <= transfers.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match index + 1u64 < count {
@@ -732,7 +760,8 @@ machine has_duplicate_operand(
                         false -> has_duplicate_operand(transfers, index + 1u64, count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine transfers_strictly_ascending(
@@ -741,8 +770,9 @@ machine transfers_strictly_ascending(
     count: u64
 ) -> bool8
     requires transfer_index <= count && count <= transfers.length
-    terminates by count - transfer_index {
-    match transfer_index < count {
+    terminates by count - transfer_index
+{
+    let outcome: bool8 = match transfer_index < count {
         false -> true,
         true ->
             match transfer_index + 1u64 < count {
@@ -753,7 +783,8 @@ machine transfers_strictly_ascending(
                         true -> transfers_strictly_ascending(transfers, transfer_index + 1u64, count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_init_parents_start(
@@ -764,15 +795,17 @@ machine verify_init_parents_start(
     index: u64
 ) -> bool8
     requires t_count <= transfers.length && index <= inits.length
-    terminates by inits.length - index {
-    match index < inits.length {
+    terminates by inits.length - index
+{
+    let outcome: bool8 = match index < inits.length {
         false -> true,
         true ->
             match transfers_starts(sites, transfers, t_count, inits[index].parent) {
                 false -> false,
                 true -> verify_init_parents_start(sites, transfers, t_count, inits, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Storage::omission_transfers`.
@@ -787,8 +820,9 @@ public machine verify_omission_transfers(
     out_segs: @mutable [Seg]
 ) -> OmissionBuildResult
     ensures result.transfer_count <= transfers.length
-    ensures result.seg_count <= out_segs.length {
-    match sites.length == 0u64 && stores.length == 0u64 && inits.length == 0u64 {
+    ensures result.seg_count <= out_segs.length
+{
+    let outcome: OmissionBuildResult = match sites.length == 0u64 && stores.length == 0u64 && inits.length == 0u64 {
         true -> OmissionBuildResult { status: STATUS_OK, transfer_count: 0u64, seg_count: 0u64 },
         false ->
             match !sites_strictly_ascending(sites, 0u64) || !stores_strictly_ascending(stores, 0u64) {
@@ -857,7 +891,8 @@ public machine verify_omission_transfers(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Storage::visit_initialization_places`:
@@ -881,8 +916,9 @@ machine collect_init_debts_step(
     requires cur_seg_start <= cur_seg_end && cur_seg_end <= debt_segs.length
     requires d_len <= debts.length
     requires s_len <= debt_segs.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: DebtBuildResult = match remaining == 0u64 {
         true -> DebtBuildResult {
                 status: STATUS_FOREIGN_IDENTITY,
                 debt_count: 0u64,
@@ -966,7 +1002,8 @@ machine collect_init_debts_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_segs_within(
@@ -978,15 +1015,17 @@ machine copy_segs_within(
     requires src_at <= src_end && src_end <= buffer.length
     requires dst_at <= buffer.length
     ensures result >= dst_at && result <= buffer.length
-    terminates by src_end - src_at {
-    match src_at < src_end && dst_at < buffer.length {
+    terminates by src_end - src_at
+{
+    let outcome: u64 = match src_at < src_end && dst_at < buffer.length {
         false -> dst_at,
         true -> {
             let value: Seg = buffer[src_at];
             buffer[dst_at] = value;
             copy_segs_within(buffer, src_at + 1u64, src_end, dst_at + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine visit_initialization_places(
@@ -1000,8 +1039,9 @@ public machine visit_initialization_places(
     debts: @mutable [InitializationDebt],
     debt_segs: @mutable [Seg]
 ) -> DebtBuildResult
-    requires t_count <= transfers.length {
-    match place_segs.length <= debt_segs.length {
+    requires t_count <= transfers.length
+{
+    let outcome: DebtBuildResult = match place_segs.length <= debt_segs.length {
         false -> DebtBuildResult {
                 status: STATUS_BUFFER_TOO_SMALL,
                 debt_count: 0u64,
@@ -1015,7 +1055,8 @@ public machine visit_initialization_places(
             };
             collect_init_debts_step(transfers, t_count, t_segs, opened_by, place_root, 0u64, init_end, is_open, budget, debts, 0u64, debt_segs, init_end)
         }
-    }
+    };
+    outcome
 }
 
 machine paths_may_overlap(
@@ -1028,8 +1069,9 @@ machine paths_may_overlap(
 ) -> bool8
     requires ls <= le && le <= left.length
     requires rs <= re && re <= right.length
-    terminates by le - ls {
-    match ls < le && rs < re {
+    terminates by le - ls
+{
+    let outcome: bool8 = match ls < le && rs < re {
         false -> true,
         true -> {
             let first: Seg = left[ls];
@@ -1048,7 +1090,8 @@ machine paths_may_overlap(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_used_overlaps_hole(
@@ -1062,8 +1105,9 @@ machine any_used_overlaps_hole(
 ) -> bool8
     requires index <= used.length
     requires hs <= he && he <= debt_segs.length
-    terminates by used.length - index {
-    match index < used.length {
+    terminates by used.length - index
+{
+    let outcome: bool8 = match index < used.length {
         false -> false,
         true -> {
             let unit_value: UsedPlace = used[index];
@@ -1080,7 +1124,8 @@ machine any_used_overlaps_hole(
                 false -> any_used_overlaps_hole(used, used_segs, index + 1u64, hole_root, debt_segs, hs, he)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine consumes_hole_step(
@@ -1093,8 +1138,9 @@ machine consumes_hole_step(
     index: u64
 ) -> bool8
     requires index <= hole_count && hole_count <= holes.length
-    terminates by hole_count - index {
-    match index < hole_count {
+    terminates by hole_count - index
+{
+    let outcome: bool8 = match index < hole_count {
         false -> false,
         true -> {
             let hole: InitializationDebt = holes[index];
@@ -1119,7 +1165,8 @@ machine consumes_hole_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Storage::consumes_hole`.
@@ -1131,6 +1178,7 @@ public machine consumes_hole(
     used: @[UsedPlace],
     used_segs: @[Seg]
 ) -> bool8
-    requires hole_count <= holes.length {
+    requires hole_count <= holes.length
+{
     consumes_hole_step(holes, hole_count, debt_segs, touch, used, used_segs, 0u64)
 }

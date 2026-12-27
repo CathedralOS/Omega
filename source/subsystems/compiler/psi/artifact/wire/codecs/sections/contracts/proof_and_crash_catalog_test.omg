@@ -37,14 +37,15 @@ machine write_repeated_byte_loop(
     requires written_index <= byte_count
     terminates by byte_count - written_index
 {
-    match written_index == byte_count {
+    let outcome: bool8 = match written_index == byte_count {
         true -> true,
         false ->
             match |wire|::write_u8(writer, buffer, fill_byte) == |codec|::CODEC_OK {
                 true -> write_repeated_byte_loop(writer, buffer, fill_byte, written_index + 1u64, byte_count),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine write_zero_bytes(
@@ -1165,7 +1166,7 @@ public machine test_crash_predicate_order_uses_typed_atoms_and_root_constructors
         crashes? Trap
     {
         require_true(|wire|::write_u8(writer, bytes, 1) == |codec|::CODEC_OK);
-        match atom == 0 {
+        transition atom == 0 {
             true -> write_truth_proposition(writer, bytes),
             false -> write_atom_proposition(writer, bytes, atom)
         }

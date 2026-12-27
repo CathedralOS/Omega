@@ -211,23 +211,25 @@ public machine coord_slices_eq_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (start_a >= pool_a.length || byte_length > pool_a.length - start_a || start_b >= pool_b.length || byte_length > pool_b.length - start_b) {
+            match (start_a >= pool_a.length || byte_length > pool_a.length - start_a || start_b >= pool_b.length || byte_length > pool_b.length - start_b) {
                 true -> false,
                 false -> {
                     let left: Coordinate = pool_a[start_a + index];
                     let right: Coordinate = pool_b[start_b + index];
-                    transition (left.kind == right.kind && left.value == right.value) {
+                    match (left.kind == right.kind && left.value == right.value) {
                         false -> false,
                         true -> coord_slices_eq_loop(pool_a, start_a, pool_b, start_b, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteAddressRange::overlaps`.
@@ -247,32 +249,36 @@ machine bit_width_loop(
     accumulator: u64
 ) -> u64
     requires accumulator <= 64u64
-    terminates by 64u64 - accumulator {
-    transition (value == 0u64) {
+    terminates by 64u64 - accumulator
+{
+    let outcome: u64 = match (value == 0u64) {
         true -> accumulator,
         false -> {
-            transition (accumulator < 64u64) {
+            match (accumulator < 64u64) {
                 true -> bit_width_loop(value / 2u64, accumulator + 1u64),
                 false -> 64u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shl_checked_loop(
     bits: u64,
     shift: u64
 ) -> EncodeResult
-    terminates by shift {
-    transition (shift == 0u64) {
+    terminates by shift
+{
+    let outcome: EncodeResult = match (shift == 0u64) {
         true -> EncodeResult { ok: true, bits: bits },
         false -> {
-            transition (bits > 9223372036854775807u64) {
+            match (bits > 9223372036854775807u64) {
                 true -> EncodeResult { ok: false, bits: 0u64 },
                 false -> shl_checked_loop(bits * 2u64, shift - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `append_code`: Elias-gamma-style prefix encoding of `value + 1`.
@@ -280,24 +286,25 @@ public machine append_code(
     bits: u64,
     value: u64
 ) -> EncodeResult {
-    transition (value == 18446744073709551615u64) {
+    let outcome: EncodeResult = match (value == 18446744073709551615u64) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
             let entry_value: u64 = value + 1u64;
             let width: u64 = bit_width_loop(entry_value, 0u64);
-            transition (width == 0u64 || width > 32u64) {
+            match (width == 0u64 || width > 32u64) {
                 true -> EncodeResult { ok: false, bits: 0u64 },
                 false -> {
                     let shift: u64 = width * 2u64 - 1u64;
                     let shifted: EncodeResult = shl_checked_loop(bits, shift);
-                    transition (!shifted.ok || shifted.bits > 18446744073709551615u64 - entry_value) {
+                    match (!shifted.ok || shifted.bits > 18446744073709551615u64 - entry_value) {
                         true -> EncodeResult { ok: false, bits: 0u64 },
                         false -> EncodeResult { ok: true, bits: shifted.bits + entry_value }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_path_loop(
@@ -307,24 +314,26 @@ machine encode_path_loop(
     bits: u64
 ) -> EncodeResult
     requires index <= path.length
-    terminates by path.length - index {
-    transition (index >= byte_length || index >= path.length) {
+    terminates by path.length - index
+{
+    let outcome: EncodeResult = match (index >= byte_length || index >= path.length) {
         true -> EncodeResult { ok: true, bits: bits },
         false -> {
             let count: Coordinate = path[index];
             let second_value: EncodeResult = append_code(bits, count.kind);
-            transition (!second_value.ok) {
+            match (!second_value.ok) {
                 true -> second_value,
                 false -> {
                     let r2: EncodeResult = append_code(second_value.bits, count.value);
-                    transition (!r2.ok) {
+                    match (!r2.ok) {
                         true -> r2,
                         false -> encode_path_loop(path, byte_length, index + 1u64, r2.bits)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encode(namespace, root, path)` into an odd non-zero machine word.
@@ -334,23 +343,23 @@ public machine encode_storage_address(
     path: @[Coordinate],
     path_len: u64
 ) -> EncodeResult {
-    transition (path_len > path.length) {
+    let outcome: EncodeResult = match (path_len > path.length) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
             let second_value: EncodeResult = append_code(1u64, namespace);
-            transition (!second_value.ok) {
+            match (!second_value.ok) {
                 true -> second_value,
                 false -> {
                     let r2: EncodeResult = append_code(second_value.bits, root);
-                    transition (!r2.ok) {
+                    match (!r2.ok) {
                         true -> r2,
                         false -> {
                             let r3: EncodeResult = append_code(r2.bits, path_len);
-                            transition (!r3.ok) {
+                            match (!r3.ok) {
                                 true -> r3,
                                 false -> {
                                     let r4: EncodeResult = encode_path_loop(path, path_len, 0u64, r3.bits);
-                                    transition (!r4.ok || r4.bits > 9223372036854775807u64) {
+                                    match (!r4.ok || r4.bits > 9223372036854775807u64) {
                                         true -> EncodeResult { ok: false, bits: 0u64 },
                                         false -> EncodeResult { ok: true, bits: r4.bits * 2u64 + 1u64 }
                                     }
@@ -361,7 +370,8 @@ public machine encode_storage_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -393,7 +403,7 @@ public machine scalar_storage_address_byte_range(
 ) -> ByteRangeResult {
     let path_start: u64 = addr.path_start;
     let path_len: u64 = addr.path_len;
-    match {
+    let outcome: ByteRangeResult = match {
         path_len == 0u64 || path_start >= pool.length || path_len > pool.length - path_start ->
             ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
         _ -> {
@@ -426,7 +436,8 @@ public machine scalar_storage_address_byte_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_coords_loop(
@@ -440,14 +451,15 @@ machine copy_coords_loop(
     requires index <= byte_length
     requires src_start <= source.length && byte_length <= source.length - src_start
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
             destination[dst_start + index] = source[src_start + index];
             copy_coords_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `ScalarStorageAddress::byte_offset`.
@@ -460,7 +472,7 @@ public machine scalar_storage_address_byte_offset(
 ) -> AddressBuildResult {
     let path_start: u64 = addr.path_start;
     let path_len: u64 = addr.path_len;
-    match {
+    let outcome: AddressBuildResult = match {
         path_len == 0u64 || path_start >= src_pool.length || path_len > src_pool.length - path_start -> addr_build_err(ADDR_STATUS_MALFORMED),
         dst_start > dst_pool.length || path_len > dst_pool.length - dst_start -> addr_build_err(ADDR_STATUS_CAPACITY),
         _ -> {
@@ -491,7 +503,8 @@ public machine scalar_storage_address_byte_offset(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_path_coordinates_loop(
@@ -505,8 +518,9 @@ machine push_path_coordinates_loop(
     requires index <= seg_len
     requires seg_start <= segments.length && seg_len <= segments.length - seg_start
     requires out_start <= out_coords.length && seg_len <= out_coords.length - out_start
-    terminates by seg_len - index {
-    transition (index >= seg_len) {
+    terminates by seg_len - index
+{
+    let outcome: PathCoordsResult = match (index >= seg_len) {
         true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: seg_len },
         false -> {
             let seg: PathSegmentInput = segments[seg_start + index];
@@ -526,7 +540,8 @@ machine push_path_coordinates_loop(
                 _ -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: index }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `push_path_coordinates` / `path_coordinates`.
@@ -537,7 +552,7 @@ public machine push_path_coordinates(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> PathCoordsResult {
-    match {
+    transition {
         seg_start > segments.length || seg_len > segments.length - seg_start -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: 0u64 },
         out_start > out_coords.length || seg_len > out_coords.length - out_start -> PathCoordsResult { status: ADDR_STATUS_CAPACITY, written_len: 0u64 },
         _ -> push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, 0u64)
@@ -561,7 +576,7 @@ public machine build_scalar_storage_address(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    transition (has_borrowed_override) {
+    let outcome: AddressBuildResult = match (has_borrowed_override) {
         true -> {
             let b_start: u64 = borrowed_addr.path_start;
             let b_len: u64 = borrowed_addr.path_len;
@@ -595,7 +610,7 @@ public machine build_scalar_storage_address(
                 _ -> {
                     let total_len: u64 = home_seg_len + extra;
                     let pushed: PathCoordsResult = push_path_coordinates(home_segments, home_seg_start, home_seg_len, out_coords, out_start);
-                    transition (pushed.status != ADDR_STATUS_OK) {
+                    match (pushed.status != ADDR_STATUS_OK) {
                         true -> addr_build_err(pushed.status),
                         false -> {
                             match key_kind == ADDRESS_KEY_FIELD && total_len > 0u64 {
@@ -629,7 +644,8 @@ public machine build_scalar_storage_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -640,18 +656,18 @@ public machine build_scalar_storage_address(
 public machine route_storage_location_endpoint(
     input: LocationEndpointRouteInput
 ) -> LocationEndpointRouteResult {
-    transition (!input.has_scalar_type) {
+    let outcome: LocationEndpointRouteResult = match (!input.has_scalar_type) {
         true -> {
             let bad_review_window: bool8 = input.has_aggregate_view && (input.view_byte_offset != 0u64 || !input.has_backing_storage_size || input.backing_storage_size != input.view_byte_length);
-            transition (bad_review_window) {
+            match (bad_review_window) {
                 true -> LocationEndpointRouteResult {
                         status: ADDR_STATUS_AGGREGATE_REVIEW_WINDOW,
                         route: LOCATION_ROUTE_FRAME_HOME
                     },
                 false -> {
-                    transition (input.has_collection_home) {
+                    match (input.has_collection_home) {
                         true -> {
-                            transition (input.owned_array_home_valid) {
+                            match (input.owned_array_home_valid) {
                                 true -> LocationEndpointRouteResult { status: ADDR_STATUS_OK, route: LOCATION_ROUTE_FRAME_HOME },
                                 false -> LocationEndpointRouteResult {
                                         status: ADDR_STATUS_MALFORMED,
@@ -660,7 +676,7 @@ public machine route_storage_location_endpoint(
                             }
                         },
                         false -> {
-                            transition (input.has_collection_value) {
+                            match (input.has_collection_value) {
                                 true -> LocationEndpointRouteResult {
                                         status: ADDR_STATUS_OK,
                                         route: LOCATION_ROUTE_COLLECTION_SCALAR
@@ -676,15 +692,15 @@ public machine route_storage_location_endpoint(
             }
         },
         false -> {
-            transition (input.has_scalar_field_projection) {
+            match (input.has_scalar_field_projection) {
                 true -> {
-                    transition (input.has_live_view) {
+                    match (input.has_live_view) {
                         true -> LocationEndpointRouteResult {
                                 status: ADDR_STATUS_OK,
                                 route: LOCATION_ROUTE_AGGREGATE_VIEW_PRIMITIVE
                             },
                         false -> {
-                            transition (input.has_observed_scalar_field) {
+                            match (input.has_observed_scalar_field) {
                                 true -> {
                                     let chosen: u8 = match input.has_reference_byte_region {
                                         true -> LOCATION_ROUTE_REFERENCE_BYTE_REGION,
@@ -706,7 +722,8 @@ public machine route_storage_location_endpoint(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_array_element_identity(
@@ -716,7 +733,7 @@ machine resolve_array_element_identity(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    match {
+    let outcome: AddressBuildResult = match {
         input.array_home_kind == ARRAY_HOME_COMPONENT ->
             match input.element_index >= input.component_cells_len || !input.has_component_first {
                 true -> addr_build_err(ADDR_STATUS_MALFORMED),
@@ -774,7 +791,8 @@ machine resolve_array_element_identity(
                 }
             },
         _ -> addr_build_err(ADDR_STATUS_MALFORMED)
-    }
+    };
+    outcome
 }
 
 machine resolve_case_tag_byte_endpoint(
@@ -784,7 +802,7 @@ machine resolve_case_tag_byte_endpoint(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    match {
+    let outcome: AddressBuildResult = match {
         input.tag_byte_index >= input.tag_byte_size -> addr_build_err(ADDR_STATUS_MALFORMED),
         input.tag_byte_offset > U64_MAX_VALUE - input.tag_byte_index -> addr_build_err(ADDR_STATUS_EXHAUSTED),
         _ -> {
@@ -825,7 +843,8 @@ machine resolve_case_tag_byte_endpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::endpoint_identity` across all 8 `PrimitiveStorageEndpoint` variants.
@@ -837,7 +856,7 @@ public machine resolve_endpoint_identity(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    match {
+    let outcome: AddressBuildResult = match {
         input.endpoint_kind == PRIM_ENDPOINT_REPRESENTATION_BYTE -> addr_build_err(ADDR_STATUS_UNSUPPORTED_REPRESENTATION_BYTE),
         input.endpoint_kind == PRIM_ENDPOINT_PROJECTION ->
             match {
@@ -936,7 +955,8 @@ public machine resolve_endpoint_identity(
                 }
             },
         _ -> addr_build_err(ADDR_STATUS_MALFORMED)
-    }
+    };
+    outcome
 }
 
 machine lent_array_window_empty(
@@ -953,7 +973,7 @@ public machine resolve_lent_array_window_address(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> LentArrayWindowResult {
-    match {
+    let outcome: LentArrayWindowResult = match {
         input.offset > U64_MAX_VALUE - input.length -> lent_array_window_empty(ADDR_STATUS_MALFORMED),
         input.offset + input.length > input.stored_byte_array_len -> lent_array_window_empty(ADDR_STATUS_MALFORMED),
         input.length == 0u64 -> lent_array_window_empty(ADDR_STATUS_OK),
@@ -1006,7 +1026,8 @@ public machine resolve_lent_array_window_address(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1021,7 +1042,7 @@ machine resolve_scalar_location_alignment(
         true -> input.case_tag_matches_owner && input.case_found,
         false -> true
     };
-    match {
+    transition {
         !input.has_owned_allocation -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
         !input.prefix_stripped -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
         with_field && !input.has_owner_tip -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
@@ -1036,7 +1057,7 @@ machine resolve_scalar_location_alignment(
 public machine resolve_location_alignment(
     input: LocationAlignmentInput
 ) -> LocationAlignmentResult {
-    match {
+    let outcome: LocationAlignmentResult = match {
         input.location_kind == LOCATION_ENDPOINT_FRAME ->
             match input.has_geometry_alignment {
                 true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
@@ -1080,7 +1101,8 @@ public machine resolve_location_alignment(
                 false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
             },
         _ -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::observed_location_alignment`.
@@ -1090,10 +1112,10 @@ public machine compute_observed_location_alignment(
     alignment_limit: u64
 ) -> LocationAlignmentResult {
     let resolved: LocationAlignmentResult = resolve_location_alignment(input);
-    transition (resolved.status != ADDR_STATUS_OK) {
+    let outcome: LocationAlignmentResult = match (resolved.status != ADDR_STATUS_OK) {
         true -> resolved,
         false -> {
-            transition (!has_limit) {
+            match (!has_limit) {
                 true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
                 false -> {
                     let capped: u64 = match resolved.alignment <= alignment_limit {
@@ -1104,7 +1126,8 @@ public machine compute_observed_location_alignment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact admission check for unsigned/signed integer carriers against a non-negative u64 value.
@@ -1117,9 +1140,9 @@ public machine integer_type_admits_u64(
         true -> 64u64,
         false -> bits
     };
-    transition (is_signed) {
+    let outcome: bool8 = match (is_signed) {
         false -> {
-            transition (eff_bits >= 64u64) {
+            match (eff_bits >= 64u64) {
                 true -> true,
                 false -> {
                     let max_u: u64 = (1u64 << eff_bits) - 1u64;
@@ -1128,10 +1151,10 @@ public machine integer_type_admits_u64(
             }
         },
         true -> {
-            transition (eff_bits >= 65u64) {
+            match (eff_bits >= 65u64) {
                 true -> true,
                 false -> {
-                    transition (eff_bits <= 1u64) {
+                    match (eff_bits <= 1u64) {
                         true -> value == 0u64,
                         false -> {
                             let shift: u64 = eff_bits - 1u64;
@@ -1142,7 +1165,8 @@ public machine integer_type_admits_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::execute_machine_address` admission checks.
@@ -1156,20 +1180,21 @@ public machine validate_execute_machine_address(
     has_allocated_addr: bool8,
     allocated_addr: u64
 ) -> u8 {
-    transition (!machine_exists || !result_is_integer || !result_is_address) {
+    let outcome: u8 = match (!machine_exists || !result_is_integer || !result_is_address) {
         true -> ADDR_STATUS_MALFORMED,
         false -> {
-            transition (!has_exposure_namespace || !has_allocated_addr) {
+            match (!has_exposure_namespace || !has_allocated_addr) {
                 true -> ADDR_STATUS_EXHAUSTED,
                 false -> {
-                    transition (integer_type_admits_u64(allocated_addr, result_bits, result_is_signed)) {
+                    match (integer_type_admits_u64(allocated_addr, result_bits, result_is_signed)) {
                         true -> ADDR_STATUS_OK,
                         false -> ADDR_STATUS_EXHAUSTED
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::execute_storage_alignment` admission checks.
@@ -1194,15 +1219,16 @@ public machine validate_execute_storage_address(
     has_exposed_addr: bool8,
     exposed_addr: u64
 ) -> u8 {
-    transition (!result_is_integer || !result_is_address || source_access != ACCESS_SHARED_BORROW) {
+    let outcome: u8 = match (!result_is_integer || !result_is_address || source_access != ACCESS_SHARED_BORROW) {
         true -> ADDR_STATUS_MALFORMED,
         false -> {
-            transition (!has_exposed_addr || !integer_type_admits_u64(exposed_addr, result_bits, result_is_signed)) {
+            match (!has_exposed_addr || !integer_type_admits_u64(exposed_addr, result_bits, result_is_signed)) {
                 true -> ADDR_STATUS_EXHAUSTED,
                 false -> ADDR_STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::borrowed_storage_identity` + `encoded_storage_address`.
@@ -1218,11 +1244,11 @@ public machine encode_borrowed_storage_address(
         true -> ACCESS_SHARED_BORROW,
         false -> source_access
     };
-    transition (eff_access != ACCESS_SHARED_BORROW || endpoint_res.status != ADDR_STATUS_OK) {
+    let outcome: EncodeResult = match (eff_access != ACCESS_SHARED_BORROW || endpoint_res.status != ADDR_STATUS_OK) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
             let has_ns: bool8 = endpoint_res.has_namespace || has_exposure_namespace;
-            transition (!has_ns) {
+            match (!has_ns) {
                 true -> EncodeResult { ok: false, bits: 0u64 },
                 false -> {
                     let ns: u64 = match endpoint_res.has_namespace {
@@ -1231,12 +1257,13 @@ public machine encode_borrowed_storage_address(
                     };
                     let p_start: u64 = endpoint_res.address.path_start;
                     let p_len: u64 = endpoint_res.address.path_len;
-                    transition (p_start != 0u64 || p_len > coords.length) {
+                    match (p_start != 0u64 || p_len > coords.length) {
                         true -> EncodeResult { ok: false, bits: 0u64 },
                         false -> encode_storage_address(ns, endpoint_res.address.root, coords, p_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

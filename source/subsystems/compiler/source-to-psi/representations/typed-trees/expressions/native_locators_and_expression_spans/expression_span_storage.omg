@@ -24,15 +24,17 @@ machine slices_equal_loop(
     requires previous_start <= arena.length
     requires count <= arena.length - previous_start
     requires count <= incoming.length
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true ->
             match arena[previous_start + offset] == incoming[offset] {
                 true -> slices_equal_loop(arena, previous_start, incoming, offset + 1u64, count),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine copy_into_arena_loop(
@@ -46,14 +48,15 @@ machine copy_into_arena_loop(
     requires destination_start <= arena.length
     requires count <= arena.length - destination_start
     requires count <= incoming.length
-    terminates by count - offset {
+    terminates by count - offset
+{
     match offset < count {
         false -> {},
         true -> {
             arena[destination_start + offset] = incoming[offset];
             copy_into_arena_loop(arena, destination_start, incoming, offset + 1u64, count)
         }
-    }
+    };
 }
 
 // Mirrors set_static_machine_application_{arguments,bindings,selected_machines,lifetimes}:
@@ -72,8 +75,9 @@ public machine update_span_in_place_or_alloc(
     requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
-    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len {
-    match previous.len == incoming_len {
+    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
+{
+    let selected_outcome: SpanUpdateResult = match previous.len == incoming_len {
         true -> {
             let same: bool8 = slices_equal_loop(arena, previous.start, incoming, 0u64, incoming_len);
             match same {
@@ -100,7 +104,8 @@ public machine update_span_in_place_or_alloc(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // A snapshot reads only published rows and appends after them. The
@@ -119,8 +124,9 @@ public machine snapshot_span_fast(
     ensures result.arena_len <= arena.length
     ensures result.span.len == source.len
     ensures source.len == 0u64 || result.span.start == arena_len
-    ensures source.len != 0u64 || result.span.start == 0u64 {
-    match source.len == 0u64 {
+    ensures source.len != 0u64 || result.span.start == 0u64
+{
+    let selected_outcome: SpanUpdateResult = match source.len == 0u64 {
         true -> SpanUpdateResult {
                 span: SpanSlice { start: 0u64, len: 0u64 },
                 arena_len: arena_len,
@@ -134,7 +140,8 @@ public machine snapshot_span_fast(
                 outcome: 2u64
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine copy_within_arena_loop(
@@ -149,7 +156,8 @@ machine copy_within_arena_loop(
     requires count <= arena.length - source_start
     requires destination_start <= arena.length
     requires count <= arena.length - destination_start
-    terminates by count - offset {
+    terminates by count - offset
+{
     match offset < count {
         false -> {},
         true -> {
@@ -157,7 +165,7 @@ machine copy_within_arena_loop(
             arena[destination_start + offset] = value;
             copy_within_arena_loop(arena, source_start, destination_start, offset + 1u64, count)
         }
-    }
+    };
 }
 
 public machine find_capture_position_loop(
@@ -168,13 +176,15 @@ public machine find_capture_position_loop(
 ) -> u64
     requires position <= count
     requires count <= captures.length
-    terminates by count - position {
-    match position < count {
+    terminates by count - position
+{
+    let outcome: u64 = match position < count {
         false -> count,
         true ->
             match captures[position] == target {
                 true -> position,
                 false -> find_capture_position_loop(captures, position + 1u64, count, target)
             }
-    }
+    };
+    outcome
 }

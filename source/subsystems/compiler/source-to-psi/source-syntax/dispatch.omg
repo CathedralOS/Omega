@@ -1,0 +1,753 @@
+// Validate the authored syntax before specialization or folding. A machine's
+// bare tail is a synthetic Transition, while the keyword creates a Dispatch.
+// The statement arena also retains synthetic tails from expression blocks.
+// Only handles published in a machine body can complete that machine.
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg as expr;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data Kind [copy] {
+    case Clean;
+    case TerminalMatch;
+    case NestedTransition;
+    case Nonterminal;
+    case Block;
+    case Match;
+    case Subject;
+    case Guard;
+    case Value;
+    case Argument;
+    case Operator;
+    case Storage;
+}
+
+public data Violation [copy] {
+    kind: Kind;
+    start: u64;
+    end: u64;
+}
+
+public machine message(
+    kind: Kind
+) -> @[u8] {
+    transition kind {
+        Kind::TerminalMatch -> "[terminal-match] a match must rejoin local work; use transition for machine completion",
+        Kind::NestedTransition -> "[transition-in-match] a match cannot contain a transition; rejoin locally or use a successor",
+        Kind::Nonterminal -> "[nonterminal-transition] transition must be the final executable statement of a machine",
+        Kind::Block -> "[transition-arm-block] a transition arm cannot contain a statement block; move branch-local work into a successor",
+        Kind::Match -> "[transition-nested-dispatch] a transition cannot contain another dispatch; move branch-local work into a successor",
+        Kind::Subject -> "[transition-subject-call] a transition subject cannot contain a call; bind its result before dispatch",
+        Kind::Guard -> "[transition-guard-call] a transition guard cannot contain a call; preserve conditional evaluation in a successor",
+        Kind::Value -> "[transition-result-call] a transition result cannot contain an intermediate call; forward one entire call or use a successor",
+        Kind::Argument -> "[transition-argument-call] a terminal call cannot contain a call in its callee or arguments; use a successor",
+        Kind::Operator -> "[transition-operator-call] a transition operand cannot call a user-defined operator; move the operation outside dispatch",
+        Kind::Storage -> "cannot validate dispatch syntax storage",
+        Kind::Clean -> ""
+    }
+}
+
+machine at_span(
+    kind: Kind,
+    span: |rel|::SyntaxSourceSpan
+) -> Violation {
+    Violation {
+        kind: kind,
+        start: span.span.start as u64,
+        end: span.span.end as u64
+    }
+}
+
+machine clean(
+) -> Violation {
+    Violation { kind: Kind::Clean, .. }
+}
+
+machine target_handle(
+    table: @|flow|::StatementTable,
+    id: |rel|::PageHandle
+) -> |rel|::PageHandle {
+    let index: u64 = id.arena_index as u64;
+    let result_handle: |rel|::PageHandle = match {
+        index == 0 -> |rel|::PageHandle { .. },
+        index > table.target_count as u64 -> |rel|::PageHandle { arena_index: 4294967295u32, .. },
+        _ -> |flow|::target_expression(|flow|::stmt_targets_get(table, index - 1))
+    };
+    result_handle
+}
+
+machine tail_match(
+    table: @|expr|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    remaining: u64
+) -> Violation
+    terminates by remaining
+{
+    let index: u64 = handle.arena_index as u64;
+    mutable next: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let issue: Violation = match {
+        index == 0 -> clean(),
+        index > table.count || remaining == 0 -> Violation { kind: Kind::Storage, .. },
+        _ ->
+            match |expr|::expr_nodes_get(table, index - 1) {
+                |expr|::ExpressionNode::Block { value } -> {
+                    next = value.tail;
+                    clean()
+                },
+                |expr|::ExpressionNode::Match { .. } -> at_span(Kind::TerminalMatch, |expr|::expr_spans_get(table, index - 1)),
+                _ -> clean()
+            }
+    };
+    transition next.arena_index != 0 && remaining > 0 {
+        true -> tail_match(table, next, remaining - 1),
+        false -> issue
+    }
+}
+
+public machine machine_body(
+    tables: @|trees|::SyntaxTreeTables,
+    body: |rel|::PageHandleSpan,
+    offset: u64
+) -> Violation
+    requires offset <= body.count as u64
+    terminates by ((body.count as u64) - offset)
+{
+    let start: u64 = body.start.arena_index as u64;
+    let index: u64 = start + offset;
+    let statement: u64 = match offset < body.count as u64 && start > 0 && index <= tables.statements.handle_count as u64 {
+        true -> |flow|::stmt_handles_get(@tables.statements, index - 1).arena_index as u64,
+        false -> 0
+    };
+    let issue: Violation = match {
+        offset == body.count as u64 -> clean(),
+        statement == 0 || statement > tables.statements.count as u64 -> Violation { kind: Kind::Storage, .. },
+        _ ->
+            match |flow|::stmt_statements_get(@tables.statements, statement - 1) {
+                |flow|::StatementNode::Dispatch { handle } if offset + 1 < body.count as u64 && handle.arena_index > 0 ->
+                    at_span(Kind::Nonterminal, |flow|::disp_items_get(@tables.statements.dispatches, (handle.arena_index as u64) - 1).source_span),
+                |flow|::StatementNode::Transition { slot } -> {
+                    let row: |flow|::TableTransition = |flow|::stmt_transitions_get(@tables.statements, slot as u64);
+                    let value: |rel|::PageHandle = target_handle(@tables.statements, row.target);
+                    tail_match(@tables.expressions, value, tables.expressions.count)
+                },
+                _ -> clean()
+            }
+    };
+    transition {
+        offset == body.count as u64 -> issue,
+        issue.kind in Kind::Clean -> machine_body(tables, body, offset + 1),
+        _ -> issue
+    }
+}
+
+machine machine_page(
+    tables: @|trees|::SyntaxTreeTables,
+    page: @|machines|::MachinePage,
+    index: u64
+) -> Violation
+    requires index <= page.used as u64
+    terminates by ((page.used as u64) - index)
+{
+    let issue: Violation = match index < page.used as u64 {
+        true -> machine_body(tables, |machines|::mach_items_get(page, index).statements, 0),
+        false -> clean()
+    };
+    transition {
+        index == page.used as u64 -> issue,
+        issue.kind in Kind::Clean -> machine_page(tables, page, index + 1),
+        _ -> issue
+    }
+}
+
+machine conformances(
+    tables: @|trees|::SyntaxTreeTables,
+    members: @|machines|::ConformancePage,
+    index: u64
+) -> Violation
+    requires index <= members.used as u64
+    terminates by ((members.used as u64) - index)
+{
+    let issue: Violation = match index < members.used as u64 {
+        false -> clean(),
+        true ->
+            match |machines|::conf_items_get(members, index) {
+                |machines|::ConformanceMember::Machine { declaration,.. } -> machine_body(tables, declaration.statements, 0),
+                |machines|::ConformanceMember::Selection { .. } -> clean()
+            }
+    };
+    transition {
+        index == members.used as u64 -> issue,
+        issue.kind in Kind::Clean -> conformances(tables, members, index + 1),
+        _ -> issue
+    }
+}
+
+machine nested_dispatch(
+    statements: @|flow|::StatementTable,
+    slot: u64
+) -> Violation
+    requires slot <= statements.block_count as u64
+    terminates by ((statements.block_count as u64) - slot)
+{
+    let index: u64 = match slot < statements.block_count as u64 {
+        true -> |flow|::stmt_block_statements_get(statements, slot).arena_index as u64,
+        false -> 0
+    };
+    let issue: Violation = match {
+        slot == statements.block_count as u64 -> clean(),
+        index == 0 || index > statements.count as u64 -> Violation { kind: Kind::Storage, .. },
+        _ ->
+            match |flow|::stmt_statements_get(statements, index - 1) {
+                |flow|::StatementNode::Dispatch { handle } if handle.arena_index > 0 ->
+                    at_span(Kind::NestedTransition, |flow|::disp_items_get(@statements.dispatches, (handle.arena_index as u64) - 1).source_span),
+                _ -> clean()
+            }
+    };
+    transition {
+        slot == statements.block_count as u64 -> issue,
+        issue.kind in Kind::Clean -> nested_dispatch(statements, slot + 1),
+        _ -> issue
+    }
+}
+
+// Parser operands precede the expression containing them. Fold one handle
+// per node so even a very deep arithmetic tree needs no recursive DFS stack.
+// Zero means the subtree is an ordinary value. A call root records its own
+// handle unless a static operand contains an earlier violation. Check the
+// callee and ordinary arguments separately at a terminal call.
+machine lookup(
+    facts: @[u32],
+    handle: |rel|::PageHandle
+) -> u32 {
+    let index: u64 = handle.arena_index as u64;
+    let result_index: u32 = match {
+        index == 0 -> 0u32,
+        index > facts.length -> 4294967295u32,
+        _ -> facts[index - 1]
+    };
+    result_index
+}
+
+machine first(
+    left: u32,
+    right: u32
+) -> u32 {
+    transition left != 0 {
+        true -> left,
+        false -> right
+    }
+}
+
+machine elements(
+    table: @|expr|::ExpressionTable,
+    facts: @[u32],
+    span: |rel|::PageHandleSpan,
+    fields: bool8,
+    offset: u64
+) -> u32
+    requires offset <= span.count as u64
+    terminates by ((span.count as u64) - offset)
+{
+    let index: u64 = (span.start.arena_index as u64) + offset;
+    let found: u32 = match {
+        offset == span.count as u64 -> 0u32,
+        index == 0 -> 4294967295u32,
+        fields && index > table.field_count as u64 -> 4294967295u32,
+        !fields && index > table.handle_count as u64 -> 4294967295u32,
+        fields -> lookup(facts, |expr|::expr_fields_get(table, index - 1).value),
+        _ -> lookup(facts, |expr|::expr_expression_handles_get(table, index - 1))
+    };
+    transition {
+        offset == span.count as u64 || found != 0 -> found,
+        _ -> elements(table, facts, span, fields, offset + 1)
+    }
+}
+
+// Type and static argument rows can refer to each other. Follow only
+// the rows attached to this operand. ConstExpression points back into
+// already folded expressions, including nested calls and matches.
+data Page [copy] {
+    case Reference;
+    case Argument;
+    case Static;
+    case Constraint;
+}
+
+data Pending [copy] {
+    page: Page;
+    start: u64;
+    count: u32;
+}
+
+data Children [copy] {
+    found: u32;
+    left: Pending;
+    right: Pending;
+}
+
+machine rows(
+    page: Page,
+    span: |rel|::PageHandleSpan
+) -> Pending {
+    Pending {
+        page: page,
+        start: span.start.arena_index as u64,
+        count: span.count
+    }
+}
+
+machine single(
+    page: Page,
+    handle: |rel|::PageHandle
+) -> Pending {
+    let count: u32 = match handle.arena_index == 0 {
+        true -> 0,
+        false -> 1
+    };
+    Pending { page: page, start: handle.arena_index as u64, count: count }
+}
+
+machine application_children(
+    application: |expr|::StaticSymbolApplication
+) -> Children {
+    Children {
+        left: rows(Page::Static, application.arguments),
+        right: single(Page::Static, application.member),
+        ..
+    }
+}
+
+machine type_children(
+    references: @|types|::TypeReferenceTable,
+    facts: @[u32],
+    index: u64
+) -> Children {
+    let result: Children = match {
+        index == 0 || index > references.count || index > references.nodes.length -> Children { found: 4294967295u32, .. },
+        _ ->
+            match |types|::tref_nodes_get(references, index - 1) {
+                |types|::TypeReferenceNode::ConstExpression { expression } -> Children { found: lookup(facts, expression), .. },
+                |types|::TypeReferenceNode::Generic { arguments,.. } -> Children { left: rows(Page::Argument, arguments), .. },
+                |types|::TypeReferenceNode::Reference { referee,.. } -> Children { left: single(Page::Reference, referee), .. },
+                |types|::TypeReferenceNode::Slice { element_type } -> Children { left: single(Page::Reference, element_type), .. },
+                |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                    let size: Pending = match length {
+                        |types|::FixedArrayLength::Expression { type_reference } -> single(Page::Reference, type_reference),
+                        _ -> Pending { .. }
+                    };
+                    Children { left: single(Page::Reference, element_type), right: size, .. }
+                },
+                |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
+                    Children {
+                        left: single(Page::Reference, base_type),
+                        right: rows(Page::Constraint, constraints),
+                        ..
+                    },
+                |types|::TypeReferenceNode::StaticSelection { selection } -> Children { left: single(Page::Static, selection), .. },
+                |types|::TypeReferenceNode::ConstructorCarrier { selection } -> Children { left: single(Page::Static, selection), .. },
+                _ -> Children { .. }
+            }
+    };
+    result
+}
+
+machine static_children(
+    table: @|expr|::ExpressionTable,
+    references: @|types|::TypeReferenceTable,
+    facts: @[u32],
+    item: Pending
+) -> Children {
+    let index: u64 = item.start;
+    let invalid: Children = Children { found: 4294967295u32, .. };
+    let result: Children = match item.page {
+        _ if index == 0 -> invalid,
+        Page::Reference -> type_children(references, facts, index),
+        Page::Argument if index <= references.argument_count && index <= references.arguments.length ->
+            type_children(references, facts, |types|::tref_arguments_get(references, index -| 1).arena_index as u64),
+        Page::Constraint if index <= references.constraint_count && index <= references.constraints.length ->
+            Children {
+                left: rows(Page::Argument, |types|::tref_constraints_get(references, index -| 1).arguments),
+                ..
+            },
+        Page::Static if index <= table.static_count as u64 && index <= table.static_arguments.length ->
+            match |expr|::expr_static_arguments_get(table, index -| 1) {
+                |expr|::StaticMachineArgument::TypeReference { type_reference } -> type_children(references, facts, type_reference.arena_index as u64),
+                |expr|::StaticMachineArgument::Name { application,.. } -> application_children(application),
+                _ -> Children { .. }
+            },
+        _ -> invalid
+    };
+    result
+}
+
+// One frame per pending sibling range, shared across all operand walks.
+// The page-sized fuel also bounds any malformed cyclic links.
+machine walk_static(
+    table: @|expr|::ExpressionTable,
+    references: @|types|::TypeReferenceTable,
+    facts: @[u32],
+    stack: @mutable [Pending],
+    depth: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    mutable next: u64 = depth;
+    let found: u32 = match {
+        depth == 0 -> 0u32,
+        depth > stack.length || remaining == 0 -> 4294967295u32,
+        _ -> {
+            let item: Pending = stack[depth - 1];
+            let children: Children = static_children(table, references, facts, item);
+            match item.count > 1 {
+                true -> {
+                    stack[depth - 1] = Pending {
+                        page: item.page,
+                        start: item.start +| 1,
+                        count: item.count - 1
+                    };
+                },
+                false -> {
+                    next = depth - 1;
+                }
+            };
+            next = push_static(stack, next, children.right);
+            next = push_static(stack, next, children.left);
+            children.found
+        }
+    };
+    transition {
+        next == 0 || found != 0 || remaining == 0 -> found,
+        _ -> walk_static(table, references, facts, stack, next, remaining - 1)
+    }
+}
+
+machine push_static(
+    stack: @mutable [Pending],
+    depth: u64,
+    item: Pending
+) -> u64 {
+    match item.count != 0 && depth < stack.length {
+        true -> {
+            stack[depth] = item;
+        },
+        false -> {}
+    };
+    transition item.count == 0 {
+        true -> depth,
+        false -> depth +| 1
+    }
+}
+
+machine static_operand(
+    table: @|expr|::ExpressionTable,
+    references: @|types|::TypeReferenceTable,
+    facts: @[u32],
+    stack: @mutable [Pending],
+    node: |expr|::ExpressionNode
+) -> u32 {
+    let children: Children = match node {
+        |expr|::ExpressionNode::Call { slot } -> Children {
+                left: rows(Page::Static, |expr|::call_at(table, slot).machine_arguments),
+                ..
+            },
+        |expr|::ExpressionNode::Name { extra,.. } -> application_children(|expr|::name_application(table, extra)),
+        |expr|::ExpressionNode::StructLiteral { slot } -> Children {
+                left: single(Page::Reference, |expr|::struct_literal_at(table, slot).application_type),
+                ..
+            },
+        |expr|::ExpressionNode::Cast { slot } -> {
+            let cast: |expr|::TableCastExpression = |expr|::cast_at(table, slot);
+            Children {
+                left: single(Page::Reference, cast.target_type),
+                right: rows(Page::Argument, cast.semantic_domain.arguments),
+                ..
+            }
+        },
+        |expr|::ExpressionNode::Membership { slot } -> Children {
+                left: rows(Page::Argument, |expr|::membership_at(table, slot).domain_arguments),
+                ..
+            },
+        |expr|::ExpressionNode::RequirementBinding { slot } ->
+            Children {
+                left: rows(Page::Argument, |expr|::requirement_binding_at(table, slot).trait_arguments),
+                ..
+            },
+        |expr|::ExpressionNode::ZeroValue { type_reference } -> Children { left: single(Page::Reference, type_reference), .. },
+        |expr|::ExpressionNode::TypeExpression { type_reference } -> Children { left: single(Page::Reference, type_reference), .. },
+        _ -> Children { .. }
+    };
+    let first_depth: u64 = push_static(stack, 0, children.right);
+    let depth: u64 = push_static(stack, first_depth, children.left);
+    let budget: u64 = stack.length;
+    walk_static(table, references, facts, stack, depth, budget)
+}
+
+machine fold(
+    table: @|expr|::ExpressionTable,
+    references: @|types|::TypeReferenceTable,
+    selected: @[u32],
+    stack: @mutable [Pending],
+    facts: @mutable [u32],
+    slot: u64
+)
+    requires slot <= facts.length
+    terminates by facts.length - slot
+{
+    match slot < facts.length {
+        true -> {
+            let node: |expr|::ExpressionNode = |expr|::expr_nodes_get(table, slot);
+            let handle: u32 = match slot < 4294967295u64 {
+                true -> (slot + 1) as u32,
+                false -> 4294967295u32
+            };
+            let is_operator: bool8 = node in |expr|::ExpressionNode::Binary || node in |expr|::ExpressionNode::Unary || node in |expr|::ExpressionNode::Indexed;
+            let hidden: u32 = static_operand(table, references, facts, stack, node);
+            let found: u32 = match node {
+                _ if hidden != 0 -> hidden,
+                _ if is_operator && slot < selected.length && selected[slot] != 0 -> handle,
+                |expr|::ExpressionNode::Call { .. } -> handle,
+                |expr|::ExpressionNode::Block { .. } -> handle,
+                |expr|::ExpressionNode::Match { .. } -> handle,
+                |expr|::ExpressionNode::Binary { expression } -> first(lookup(facts, expression.left), lookup(facts, expression.right)),
+                |expr|::ExpressionNode::Unary { expression } -> lookup(facts, expression.operand),
+                |expr|::ExpressionNode::Borrow { expression } -> lookup(facts, expression.target),
+                |expr|::ExpressionNode::Indexed { expression } -> first(lookup(facts, expression.collection), lookup(facts, expression.index)),
+                |expr|::ExpressionNode::Range { expression } -> first(lookup(facts, expression.start), lookup(facts, expression.end)),
+                |expr|::ExpressionNode::Cast { slot as id } -> lookup(facts, |expr|::cast_at(table, id).value),
+                |expr|::ExpressionNode::Member { slot as id } -> lookup(facts, |expr|::member_at(table, id).receiver),
+                |expr|::ExpressionNode::RequirementBinding { slot as id } -> lookup(facts, |expr|::requirement_binding_at(table, id).machine_expr),
+                |expr|::ExpressionNode::Membership { slot as id } -> lookup(facts, |expr|::membership_at(table, id).value),
+                |expr|::ExpressionNode::ArrayLiteral { elements as span } -> elements(table, facts, span, false, 0),
+                |expr|::ExpressionNode::StructLiteral { slot as id } -> elements(table, facts, |expr|::struct_literal_at(table, id).fields, true, 0),
+                // Captures are validated through the original dispatch subject.
+                |expr|::ExpressionNode::SavedSubject { .. } -> 0u32,
+                |expr|::ExpressionNode::TypeExpression { .. } -> 0u32,
+                |expr|::ExpressionNode::ZeroValue { .. } -> 0u32,
+                |expr|::ExpressionNode::Float { .. } -> 0u32,
+                |expr|::ExpressionNode::UndeterminedNaN { .. } -> 0u32,
+                |expr|::ExpressionNode::Integer { .. } -> 0u32,
+                |expr|::ExpressionNode::String { .. } -> 0u32,
+                |expr|::ExpressionNode::Name { .. } -> 0u32,
+                |expr|::ExpressionNode::Boolean { .. } -> 0u32
+            };
+            facts[slot] = found;
+        },
+        false -> {}
+    };
+    transition slot < facts.length {
+        true -> fold(table, references, selected, stack, facts, slot + 1),
+        false -> {}
+    }
+}
+
+machine operand(
+    table: @|expr|::ExpressionTable,
+    id: u32,
+    kind: Kind
+) -> Violation {
+    let index: u64 = id as u64;
+    let issue: Violation = match {
+        index == 0 -> clean(),
+        index > table.count -> Violation { kind: Kind::Storage, .. },
+        _ -> {
+            let violation: Kind = match |expr|::expr_nodes_get(table, index - 1) {
+                |expr|::ExpressionNode::Block { .. } -> Kind::Block,
+                |expr|::ExpressionNode::Match { .. } -> Kind::Match,
+                |expr|::ExpressionNode::Binary { .. } -> Kind::Operator,
+                |expr|::ExpressionNode::Unary { .. } -> Kind::Operator,
+                |expr|::ExpressionNode::Indexed { .. } -> Kind::Operator,
+                _ -> kind
+            };
+            at_span(violation, |expr|::expr_spans_get(table, index - 1))
+        }
+    };
+    issue
+}
+
+machine direct_crash(
+    table: @|flow|::StatementTable,
+    block: |expr|::TableBlockExpression
+) -> bool8 {
+    let start: u64 = block.statements.start.arena_index as u64;
+    let valid: bool8 = match {
+        block.tail.arena_index != 0 || block.statements.count != 1 || start == 0 || start > table.block_count as u64 -> false,
+        _ -> {
+            let index: u64 = |flow|::stmt_block_statements_get(table, start - 1).arena_index as u64;
+            match index > 0 && index <= table.count as u64 {
+                false -> false,
+                true ->
+                    match |flow|::stmt_statements_get(table, index - 1) {
+                        |flow|::StatementNode::Transition { slot } -> |flow|::stmt_transitions_get(table, slot as u64).exit in |flow|::TransitionExit::Crash,
+                        _ -> false
+                    }
+            }
+        }
+    };
+    valid
+}
+
+machine exit_value(
+    tables: @|trees|::SyntaxTreeTables,
+    facts: @[u32],
+    handle: |rel|::PageHandle
+) -> Violation {
+    let index: u64 = handle.arena_index as u64;
+    let table: @|expr|::ExpressionTable = @tables.expressions;
+    let issue: Violation = match {
+        index == 0 -> clean(),
+        index > table.count -> Violation { kind: Kind::Storage, .. },
+        _ ->
+            match |expr|::expr_nodes_get(table, index - 1) {
+                |expr|::ExpressionNode::Block { value } if direct_crash(@tables.statements, value) -> clean(),
+                |expr|::ExpressionNode::Call { slot } -> {
+                    let call: |expr|::TableCallExpression = |expr|::call_at(table, slot);
+                    let callee: u32 = first(lookup(facts, call.callee), lookup(facts, call.receiver));
+                    let args: u32 = elements(table, facts, call.arguments, false, 0);
+                    let hidden: u32 = lookup(facts, handle);
+                    match hidden == handle.arena_index {
+                        true -> operand(table, first(callee, args), Kind::Argument),
+                        false -> operand(table, hidden, Kind::Argument)
+                    }
+                },
+                _ -> operand(table, lookup(facts, handle), Kind::Value)
+            }
+    };
+    issue
+}
+
+machine subjects(
+    tables: @|trees|::SyntaxTreeTables,
+    facts: @[u32],
+    index: u64
+) -> Violation
+    requires index <= tables.statements.dispatches.used.subjects as u64
+    terminates by ((tables.statements.dispatches.used.subjects as u64) - index)
+{
+    let node: |rel|::PageHandle = |trees|::subject_at(tables, true, index);
+    let issue: Violation = operand(@tables.expressions, lookup(facts, node), Kind::Subject);
+    transition {
+        index == tables.statements.dispatches.used.subjects as u64 -> patterns(tables, facts, 0),
+        issue.kind in Kind::Clean -> subjects(tables, facts, index + 1),
+        _ -> issue
+    }
+}
+
+machine patterns(
+    tables: @|trees|::SyntaxTreeTables,
+    facts: @[u32],
+    index: u64
+) -> Violation
+    requires index <= tables.statements.dispatches.used.patterns as u64
+    terminates by ((tables.statements.dispatches.used.patterns as u64) - index)
+{
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, true, index);
+    let found: u32 = match entry.pattern {
+        |expr|::MatchPattern::Value { value } -> lookup(facts, value),
+        |expr|::MatchPattern::Destructure { pattern } ->
+            first(lookup(facts, pattern.head), first(lookup(facts, pattern.condition), lookup(facts, pattern.guard))),
+        _ -> 0u32
+    };
+    transition {
+        index == tables.statements.dispatches.used.patterns as u64 -> arms(tables, facts, 0),
+        found == 0 -> patterns(tables, facts, index + 1),
+        _ -> operand(@tables.expressions, found, Kind::Guard)
+    }
+}
+
+machine arms(
+    tables: @|trees|::SyntaxTreeTables,
+    facts: @[u32],
+    index: u64
+) -> Violation
+    requires index <= tables.statements.dispatches.used.arms as u64
+    terminates by ((tables.statements.dispatches.used.arms as u64) - index)
+{
+    let issue: Violation = match index < tables.statements.dispatches.used.arms as u64 {
+        false -> clean(),
+        true -> {
+            let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, index);
+            let condition: Violation = match arm.guard {
+                |flow|::TransitionGuardNode::When { condition as guard } -> operand(@tables.expressions, lookup(facts, guard), Kind::Guard),
+                _ -> clean()
+            };
+            match condition.kind {
+                Kind::Clean -> exit_value(tables, facts, target_handle(@tables.statements, arm.target)),
+                _ -> condition
+            }
+        }
+    };
+    transition {
+        index == tables.statements.dispatches.used.arms as u64 -> nested_dispatch(@tables.statements, 0),
+        issue.kind in Kind::Clean -> arms(tables, facts, index + 1),
+        _ -> issue
+    }
+}
+
+public machine check_page(
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    members: @|machines|::ConformancePage
+) -> Violation
+    reaches |vm|::OsPageMemory
+{
+    let nested: Violation = machine_page(tables, @tables.nested_machines, 0);
+    let defaults: Violation = match nested.kind {
+        Kind::Clean -> machine_page(tables, signatures, 0),
+        _ -> nested
+    };
+    let issue: Violation = match defaults.kind {
+        Kind::Clean -> conformances(tables, members, 0),
+        _ -> defaults
+    };
+    let empty: [u32; 0] = [];
+    transition issue.kind {
+        Kind::Clean -> check_operands(tables, @empty[..]),
+        _ -> issue
+    }
+}
+
+// The type checker supplies its selected call-target column. At parse time
+// that column is empty, leaving built-in operations indistinguishable from
+// operations that will need a user-defined machine.
+public machine check_operands(
+    tables: @|trees|::SyntaxTreeTables,
+    selected: @[u32]
+) -> Violation
+    reaches |vm|::OsPageMemory
+{
+    let checked: Violation = match {
+        tables.statements.dispatches.used.count == 0 -> clean(),
+        _ ->
+            match |dyn|::allocate_zeroed::<u32>(tables.expressions.count) {
+                |dyn|::CreateOutcome::Failed -> Violation { kind: Kind::Storage, .. },
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable facts: |dyn|::DynamicBuffer<u32> = move buffer;
+                    let limit: u64 = tables.type_references.count +| tables.type_references.argument_count +| tables.type_references.constraint_count +| (tables.expressions.static_count as u64) +| 2;
+                    let result_issue: Violation = match |dyn|::allocate_zeroed::<Pending>(limit) {
+                        |dyn|::CreateOutcome::Failed -> Violation { kind: Kind::Storage, .. },
+                        |dyn|::CreateOutcome::Ok { buffer as pending } -> {
+                            mutable stack: |dyn|::DynamicBuffer<Pending> = move pending;
+                            fold(
+                                @tables.expressions,
+                                @tables.type_references,
+                                selected,
+                                |dyn|::as_mut_slice::<Pending>(@mutable stack),
+                                |dyn|::as_mut_slice::<u32>(@mutable facts),
+                                0
+                            );
+                            |dyn|::release::<Pending>(move stack);
+                            subjects(tables, |dyn|::as_slice::<u32>(@facts), 0)
+                        }
+                    };
+                    |dyn|::release::<u32>(move facts);
+                    result_issue
+                }
+            }
+    };
+    checked
+}

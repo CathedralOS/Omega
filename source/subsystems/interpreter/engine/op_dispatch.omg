@@ -30,7 +30,7 @@ machine exec_math_binary_primitive(
     qualifications: u64
 ) -> |eng|::OpOutcome {
     let sign: u8 = sres_ty.sub_tag;
-    transition !|vals|::is_supported_int_carrier(sign, sres_ty.width_bits) {
+    let outcome: |eng|::OpOutcome = match !|vals|::is_supported_int_carrier(sign, sres_ty.width_bits) {
         true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
         false -> {
             let width: u16 = |vals|::effective_width(sign, sres_ty.width_bits);
@@ -44,7 +44,7 @@ machine exec_math_binary_primitive(
                 7u8 -> |vals|::int_shift(left, right, sign, width, true, false),
                 _ -> |vals|::ArithResult { status: |vals|::ARITH_ERR, val: |vals|::zero_val() }
             };
-            transition {
+            match {
                 ar.status == |vals|::ARITH_OK ->
                     match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(ar.val, qualifications)) {
                         true -> |eng|::cont_op(),
@@ -55,7 +55,8 @@ machine exec_math_binary_primitive(
                 _ -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 30u8 })
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_op_payload(
@@ -69,7 +70,8 @@ machine exec_op_payload(
     fidx: u64,
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome
-    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames)
+{
     let tag: u8 = site.tag;
     let sres_id: u64 = site.scalar.identity;
     let has_sres: bool8 = sres_id != 0;
@@ -78,17 +80,17 @@ machine exec_op_payload(
     let has_pres: bool8 = pres_id != 0;
     let pres_ty: u64 = site.structural_type;
     let multiplicity: u8 = site.multiplicity;
-    match tag {
+    let outcome: |eng|::OpOutcome = match tag {
         // 1: IntegerConstant
         1u8 -> {
             let st_r: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            transition {
+            match {
                 st_r.status != |codec|::CODEC_OK || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 10u8 }),
                 !|vals|::is_supported_scalar_type(sres_ty) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 st_r.value != 1u8 && st_r.value != 2u8 -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 _ -> {
                     let raw: |vals|::ScalarVal = |idx|::read_u128_le(reader, semantic);
-                    transition raw.tag == |vals|::VAL_INT {
+                    match raw.tag == |vals|::VAL_INT {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 10u8 }),
                         true -> {
                             let entry_value: |vals|::ScalarVal = |vals|::with_qualifications(
@@ -107,7 +109,7 @@ machine exec_op_payload(
         // 2: BooleanConstant
         2u8 -> {
             let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, semantic);
-            transition flag.status == |codec|::CODEC_OK && has_sres {
+            match flag.status == |codec|::CODEC_OK && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 12u8 }),
                 true ->
                     match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, flag.value)) {
@@ -120,7 +122,7 @@ machine exec_op_payload(
         9u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 14u8 }),
                 true ->
                     match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, got.val.lo == 0u64 && got.val.hi == 0u64)) {
@@ -133,7 +135,7 @@ machine exec_op_payload(
         19u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition {
+            match {
                 aid.status != |codec|::CODEC_OK || !got.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 16u8 }),
                 !|vals|::is_supported_int_carrier(sres_ty.sub_tag, sres_ty.width_bits) -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                 _ -> {
@@ -153,11 +155,11 @@ machine exec_op_payload(
         20u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 18u8 }),
                 true -> {
                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
-                    transition {
+                    match {
                         cv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                         cv.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 19u8 }),
                         _ ->
@@ -172,11 +174,11 @@ machine exec_op_payload(
         21u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 21u8 }),
                 true -> {
                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
-                    transition {
+                    match {
                         cv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                         cv.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 22u8 }),
                         _ ->
@@ -191,18 +193,18 @@ machine exec_op_payload(
         // 91: TrappingInteger
         91u8 -> {
             let prim: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            transition prim.status == |codec|::CODEC_OK && has_sres {
+            match prim.status == |codec|::CODEC_OK && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 24u8 }),
                 true ->
                     match prim.value == 8u8 {
                         true -> {
                             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-                            transition aid.status == |codec|::CODEC_OK && got.found {
+                            match aid.status == |codec|::CODEC_OK && got.found {
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 25u8 }),
                                 true -> {
                                     let cv: |vals|::ArithResult = |vals|::int_convert_exact(got.val, sres_ty.sub_tag, sres_ty.width_bits);
-                                    transition {
+                                    match {
                                         cv.status == |vals|::ARITH_OK ->
                                             match |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(cv.val, site.scalar.qualifications)) {
                                                 true -> |eng|::cont_op(),
@@ -223,7 +225,7 @@ machine exec_op_payload(
                             };
                             let l0: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, first_arg.value);
                             let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, second_arg.value);
-                            transition second_arg.status == |codec|::CODEC_OK && l0.found && l1.found {
+                            match second_arg.status == |codec|::CODEC_OK && l0.found && l1.found {
                                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 28u8 }),
                                 true -> exec_math_binary_primitive(vm, prim.value, l0.val, l1.val, sres_ty, sres_id, site.scalar.qualifications)
                             }
@@ -234,7 +236,7 @@ machine exec_op_payload(
         // 44: IeeeFloatConstant
         44u8 -> {
             let fmt: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            transition fmt.status == |codec|::CODEC_OK && has_sres {
+            match fmt.status == |codec|::CODEC_OK && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 31u8 }),
                 true ->
                     match fmt.value {
@@ -260,11 +262,11 @@ machine exec_op_payload(
         101u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 35u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
-                    transition {
+                    match {
                         rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                         rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
                             |eng|::cont_op(),
@@ -276,11 +278,11 @@ machine exec_op_payload(
         102u8 -> {
             let aid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 37u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::scalar_rep_view(got.val, sres_ty);
-                    transition {
+                    match {
                         rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                         rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
                             |eng|::cont_op(),
@@ -297,11 +299,11 @@ machine exec_op_payload(
                 false -> |wire|::ReadU64Result { status: bop.status, value: 0u64 }
             };
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, aid.value);
-            transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
+            match aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 39u8 }),
                 true -> {
                     let rv: |vals|::ArithResult = |vals|::int_bit_op(bop.value, got.val, sres_ty);
-                    transition {
+                    match {
                         rv.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                         rv.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::with_qualifications(rv.val, site.scalar.qualifications)) ->
                             |eng|::cont_op(),
@@ -326,7 +328,7 @@ machine exec_op_payload(
         // 138: SelectMachine
         138u8 -> {
             let did: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition did.status == |codec|::CODEC_OK && has_sres {
+            match did.status == |codec|::CODEC_OK && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 41u8 }),
                 true ->
                     match |st|::frame_set_scalar(vm, sres_id, |vals|::callable_val(sres_ty.contract_id, did.value)) {
@@ -340,7 +342,7 @@ machine exec_op_payload(
             let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
             let m_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
             let index: u64 = frames_ro[fidx].machine_idx;
-            transition {
+            match {
                 has_sres || has_pres || index >= summary.counts.machine_count || index >= m_rows.length ->
                     |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 _ -> |scalar_ops|::establish_literal(reader, semantic, index, m_rows[index].body, stypes, vm)
@@ -413,7 +415,7 @@ machine exec_op_payload(
         117u8 -> {
             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-            transition vid.status == |codec|::CODEC_OK && got.found && has_pres {
+            match vid.status == |codec|::CODEC_OK && got.found && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 48u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
@@ -440,7 +442,7 @@ machine exec_op_payload(
         62u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            transition {
+            match {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 50u8 }),
                 pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE ->
                     |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, false, site.scalar),
@@ -460,7 +462,7 @@ machine exec_op_payload(
         89u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             mutable pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            transition {
+            match {
                 pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                 pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE ->
                     |struct_ops|::read_scalar_reference(reader, semantic, stypes, vm, pl.binding, true, site.scalar),
@@ -468,7 +470,7 @@ machine exec_op_payload(
                     |struct_ops|::read_storage_loan(reader, semantic, stypes, vm, pl.binding, site.scalar),
                 _ -> {
                     let pr: |paths|::PathRead = |paths|::eval_place_path(reader, semantic, stypes, vm, @mutable pl.binding);
-                    transition pr.status == |codec|::CODEC_OK {
+                    match pr.status == |codec|::CODEC_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 52u8 }),
                         true -> {
                             let path: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
@@ -496,7 +498,7 @@ machine exec_op_payload(
             };
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-            transition vid.status == |codec|::CODEC_OK && pl.found && got.found {
+            match vid.status == |codec|::CODEC_OK && pl.found && got.found {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 54u8 }),
                 true ->
                     match |st|::cell_set(vm, pl.binding.root_id, pl.binding.path, got.val) {
@@ -520,7 +522,7 @@ machine exec_op_payload(
                 true -> |wire|::read_u32(reader, semantic),
                 false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
             };
-            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+            match fcnt.status == |codec|::CODEC_OK && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 56u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
@@ -552,7 +554,7 @@ machine exec_op_payload(
                 true -> |wire|::read_u32(reader, semantic),
                 false -> |wire|::ReadU32Result { status: cid.status, value: 0u32 }
             };
-            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+            match fcnt.status == |codec|::CODEC_OK && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 58u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
@@ -612,7 +614,7 @@ machine exec_op_payload(
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
             };
-            transition cid.status == |codec|::CODEC_OK && pl.found && has_sres {
+            match cid.status == |codec|::CODEC_OK && pl.found && has_sres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 60u8 }),
                 true -> {
                     let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
@@ -627,7 +629,7 @@ machine exec_op_payload(
         // 68: EstablishRecord
         68u8 -> {
             let fcnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-            transition fcnt.status == |codec|::CODEC_OK && has_pres {
+            match fcnt.status == |codec|::CODEC_OK && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 62u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
@@ -654,7 +656,7 @@ machine exec_op_payload(
         // 64: EstablishScalarArray
         64u8 -> {
             let ecnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-            transition ecnt.status == |codec|::CODEC_OK && has_pres {
+            match ecnt.status == |codec|::CODEC_OK && has_pres {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 64u8 }),
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
@@ -741,7 +743,7 @@ machine exec_op_payload(
                 true -> |paths|::eval_byte_sequence_operand(reader, semantic, stypes, vm),
                 false -> |paths|::StructArgRead { status: left.status, binding: |st|::empty_place() }
             };
-            transition right.status == |codec|::CODEC_OK && has_sres && |places|::boolean_width(sres_ty) != 0 {
+            match right.status == |codec|::CODEC_OK && has_sres && |places|::boolean_width(sres_ty) != 0 {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 66u8 }),
                 true -> {
                     let eq: bool8 = |st|::place_bytes_equal(semantic, vm, left.binding, left.binding.len, right.binding, right.binding.len);
@@ -767,7 +769,7 @@ machine exec_op_payload(
             };
             let idx_v: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
             let len_v: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
-            transition len_id.status == |codec|::CODEC_OK && idx_v.found && len_v.found && has_sres && len_v.val.lo == sa.binding.len && idx_v.val.lo < len_v.val.lo {
+            match len_id.status == |codec|::CODEC_OK && idx_v.found && len_v.found && has_sres && len_v.val.lo == sa.binding.len && idx_v.val.lo < len_v.val.lo {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 68u8 }),
                 true -> {
                     let loaded: |st|::ScalarLookupResult = |st|::read_place_le_scalar(semantic, vm, sa.binding, idx_v.val.lo, sres_ty);
@@ -796,7 +798,7 @@ machine exec_op_payload(
             let idx_v: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
             let val_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
             let len_v: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
-            transition !has_sres && !has_pres && len_id.status == |codec|::CODEC_OK && idx_v.found && val_v.found && len_v.found {
+            match !has_sres && !has_pres && len_id.status == |codec|::CODEC_OK && idx_v.found && val_v.found && len_v.found {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 70u8 }),
                 true ->
                     match |st|::write_place_le_scalar(vm, sa.binding, len_v.val.lo, idx_v.val.lo, val_v.val) {
@@ -872,11 +874,11 @@ machine exec_op_payload(
                     };
                     let l0: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, left_arg.value);
                     let l1: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, right_arg.value);
-                    transition right_arg.status == |codec|::CODEC_OK && l0.found && l1.found && has_sres {
+                    match right_arg.status == |codec|::CODEC_OK && l0.found && l1.found && has_sres {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 75u8 }),
                         true -> {
                             let ar: |vals|::ArithResult = |scalar_ops|::exec_scalar_binary_arith(tag, l0.val, l1.val, sres_ty);
-                            transition {
+                            match {
                                 ar.status == |vals|::ARITH_UNAVAILABLE -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
                                 ar.status != |vals|::ARITH_OK -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 76u8 }),
                                 _ ->
@@ -889,5 +891,6 @@ machine exec_op_payload(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

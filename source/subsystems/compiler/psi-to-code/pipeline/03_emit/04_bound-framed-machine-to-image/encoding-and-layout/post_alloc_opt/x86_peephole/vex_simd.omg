@@ -6,7 +6,7 @@ public machine encode_vinsertf128_reg(
     high: u8
 ) -> |codec|::EncodedInsn16 {
     mutable out: [u8; 16];
-    match destination >= 16u8 || low >= 16u8 || high >= 16u8 {
+    let outcome: |codec|::EncodedInsn16 = match destination >= 16u8 || low >= 16u8 || high >= 16u8 {
         true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
         false -> {
             let vex: |codec|::VexPrefix = |codec|::VexPrefix {
@@ -31,7 +31,8 @@ public machine encode_vinsertf128_reg(
                 false -> |codec|::EncodedInsn16 { len: 0u8, bytes: out }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `split_lane_reload` (`#17499`): splits an unaligned 256-bit `VMOVUPS ymm, [base+disp8]`
@@ -45,7 +46,8 @@ machine encode_split_lane_high(
     out_in: [u8; 16],
     p2: u64
 ) -> |codec|::EncodedInsn16
-    requires p2 <= 9u64 {
+    requires p2 <= 9u64
+{
     mutable out: [u8; 16] = out_in;
     let high_vex: |codec|::VexPrefix = |codec|::VexPrefix {
         r: vp.vex.r,
@@ -60,7 +62,7 @@ machine encode_split_lane_high(
         modrm_idx: 4u64
     };
     let p3: u64 = |codec|::emit_vex_prefix_into(high_vex, @mutable out[..], p2);
-    match p3 > 10u64 {
+    let outcome: |codec|::EncodedInsn16 = match p3 > 10u64 {
         true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
         false -> {
             let upper_addr: |codec|::MemAddr = |codec|::MemAddr {
@@ -85,7 +87,8 @@ machine encode_split_lane_high(
                 false -> |codec|::EncodedInsn16 { len: 0u8, bytes: out }
             }
         }
-    }
+    };
+    outcome
 }
 
 // fits in a signed 8-bit displacement.
@@ -94,7 +97,7 @@ public machine encode_split_lane_reload(
 ) -> |codec|::EncodedInsn16 {
     mutable out: [u8; 16];
     let vp: |codec|::VexPrefixResult = |codec|::parse_vex_prefix(bytes);
-    match !vp.valid {
+    let outcome: |codec|::EncodedInsn16 = match !vp.valid {
         true -> |codec|::EncodedInsn16 { len: 0u8, bytes: out },
         false -> {
             let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
@@ -138,7 +141,8 @@ public machine encode_split_lane_reload(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data WideLoadStep [copy] {
@@ -158,7 +162,8 @@ machine apply_wide_load_step(
     may_alias: bool8,
     changed: bool8
 ) -> WideLoadStep
-    requires position < rows.length && rlen <= 16u64 && lanes.length >= 16u64 && count <= 16u64 && vm.offset >= 0i64 {
+    requires position < rows.length && rlen <= 16u64 && lanes.length >= 16u64 && count <= 16u64 && vm.offset >= 0i64
+{
     let stop: WideLoadStep = WideLoadStep {
         keep_scanning: false,
         next_overwritten: overwritten,
@@ -166,7 +171,7 @@ machine apply_wide_load_step(
     };
     let lane: u64 = (vm.offset / 16i64) as u64;
     let next_lane: u64 = lane + 1u64;
-    match lane >= 15u64 || next_lane >= count || next_lane >= 16u64 {
+    let outcome: WideLoadStep = match lane >= 15u64 || next_lane >= count || next_lane >= 16u64 {
         true -> stop,
         false ->
             match may_alias {
@@ -214,7 +219,8 @@ machine apply_wide_load_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine wide_store_is_disjoint(
@@ -224,17 +230,19 @@ machine wide_store_is_disjoint(
     vm_offset: i64
 ) -> bool8
     requires count <= 16u64
-    requires start >= 0i64 && start <= 4611686018427387903i64 {
+    requires start >= 0i64 && start <= 4611686018427387903i64
+{
     let safe_sum: bool8 = (output_offset >= -2305843009213693952i64 && output_offset <= 2305843009213693951i64) && (vm_offset >= -2305843009213693952i64
         && vm_offset <= 2305843009213693951i64);
-    match !safe_sum {
+    let outcome: bool8 = match !safe_sum {
         true -> false,
         false -> {
             let write_addr: i64 = output_offset + vm_offset;
             let src_end: i64 = start + ((count as i64) * 16i64);
             !(write_addr < src_end && (write_addr + 32i64) > start)
         }
-    }
+    };
+    outcome
 }
 
 data PreStoreScanStep [copy] {
@@ -255,14 +263,15 @@ machine eval_pre_store_step(
     output_reg: u8,
     output_offset: i64
 ) -> PreStoreScanStep
-    requires rlen <= 16u64 && position > lea_idx {
+    requires rlen <= 16u64 && position > lea_idx
+{
     let stop: PreStoreScanStep = PreStoreScanStep {
         keep_scanning: false,
         has_output: has_output,
         output_reg: output_reg,
         output_offset: output_offset
     };
-    match count == 0u64 && (position - lea_idx) <= 12u64 {
+    let outcome: PreStoreScanStep = match count == 0u64 && (position - lea_idx) <= 12u64 {
         false -> stop,
         true -> {
             let lea2: |codec|::LeaBaseOffsetResult = |codec|::match_lea64_base_offset(@row.bytes[0u64..rlen]);
@@ -285,7 +294,8 @@ machine eval_pre_store_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_forward_lanes_loop(
@@ -309,8 +319,9 @@ machine scan_forward_lanes_loop(
     requires lanes.length >= 16u64
     requires count <= 16u64
     requires start >= 0i64 && start <= 4611686018427387903i64
-    terminates by rows.length - position {
-    match position >= rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position >= rows.length {
         true -> changed,
         false -> {
             let row: |codec|::PeepholeSpanRow = rows[position];
@@ -440,7 +451,8 @@ machine scan_forward_lanes_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine forward_stack_lanes_rev_loop(
@@ -449,8 +461,9 @@ machine forward_stack_lanes_rev_loop(
     any_changed: bool8
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> any_changed,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -469,7 +482,8 @@ machine forward_stack_lanes_rev_loop(
             };
             forward_stack_lanes_rev_loop(rows, index, any_changed || step_changed)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `x86_peephole.rs::forward_stack_lanes` (`#17400`, `#17461`, `#17499`):
@@ -524,7 +538,7 @@ machine vex_reg_bit(
 machine mem_addr_gpr_reads(
     addr: |codec|::MemAddr
 ) -> u16 {
-    match addr.mod_bits == 0u8 && addr.rm_low == 5u8 {
+    let outcome: u16 = match addr.mod_bits == 0u8 && addr.rm_low == 5u8 {
         true -> 0u16,
         false ->
             match addr.has_sib {
@@ -543,7 +557,8 @@ machine mem_addr_gpr_reads(
                     base_mask | idx_mask
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Whitelist of VEX SIMD memory-operand opcodes whose `reg` and `vvvv` fields are
@@ -554,7 +569,7 @@ public machine vex_simd_mem_op_imm_len(
     pp: u8,
     opcode: u8
 ) -> u8 {
-    match map {
+    let outcome: u8 = match map {
         1u8 -> {
             let is_move: bool8 = opcode == 0x10u8 || opcode == 0x11u8 || opcode == 0x12u8 || opcode == 0x13u8 || opcode == 0x16u8 || opcode == 0x17u8
                 || opcode == 0x28u8 || opcode == 0x29u8 || opcode == 0x6eu8 || opcode == 0x6fu8 || opcode == 0x7eu8 || opcode == 0x7fu8 || opcode == 0xd6u8;
@@ -586,7 +601,8 @@ public machine vex_simd_mem_op_imm_len(
                 false -> VEX_IMM_NONE
             },
         _ -> VEX_IMM_NONE
-    }
+    };
+    outcome
 }
 
 machine is_vex_map1_mem_only_or_gpr_reg(
@@ -607,7 +623,7 @@ machine classify_vex_store_mem(
     let store_other: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_STORE_OTHER, sp_offset: 0i64, sp_size: 0u8 };
     let is_rsp_direct: bool8 = left.rm_low == 4u8 && left.has_sib && (left.sib & 7u8) == 4u8 && ((left.sib >> 3u8) & 7u8) == 4u8 && left.rex_b == 0u8
         && left.rex_x == 0u8;
-    match !is_rsp_direct {
+    let outcome: VexMemEffectResult = match !is_rsp_direct {
         true -> store_other,
         false -> {
             let bo: |codec|::BaseOffsetResult = |codec|::mem_addr_base_and_offset(left);
@@ -626,7 +642,8 @@ machine classify_vex_store_mem(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_vex_mem_operand(
@@ -637,7 +654,7 @@ machine classify_vex_mem_operand(
     let unknown: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_UNKNOWN, sp_offset: 0i64, sp_size: 0u8 };
     let none_or_load: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_NONE_OR_LOAD, sp_offset: 0i64, sp_size: 0u8 };
     let parsed: |codec|::MemAddrResult = |codec|::parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
-    match !parsed.valid || parsed.end_idx > bytes.length || bytes.length - parsed.end_idx != (expected_imm as u64) {
+    let outcome: VexMemEffectResult = match !parsed.valid || parsed.end_idx > bytes.length || bytes.length - parsed.end_idx != (expected_imm as u64) {
         true -> unknown,
         false -> {
             let is_store: bool8 = (vp.vex.map == 1u8 && (vp.vex.opcode == 0x11u8 || vp.vex.opcode == 0x13u8 || vp.vex.opcode == 0x17u8 || vp.vex.opcode == 0x29u8
@@ -648,7 +665,8 @@ machine classify_vex_mem_operand(
                 false -> classify_vex_store_mem(parsed.addr, vp.vex.l)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `x86_peephole.rs::classify_vex_simd_mem` (#18942, #18981).
@@ -658,7 +676,7 @@ public machine classify_vex_simd_mem(
     let unknown: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_UNKNOWN, sp_offset: 0i64, sp_size: 0u8 };
     let none_or_load: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_NONE_OR_LOAD, sp_offset: 0i64, sp_size: 0u8 };
     let vp: |codec|::VexPrefixResult = |codec|::parse_vex_prefix(bytes);
-    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+    let outcome: VexMemEffectResult = match !vp.valid || vp.vex.modrm_idx >= bytes.length {
         true -> unknown,
         false -> {
             let expected_imm: u8 = vex_simd_mem_op_imm_len(vp.vex.map, vp.vex.pp, vp.vex.opcode);
@@ -681,7 +699,8 @@ public machine classify_vex_simd_mem(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Conservatively decode GPR reads for recognized VEX SIMD instructions (which never
@@ -691,7 +710,7 @@ public machine decode_vex_simd_gpr_reads(
 ) -> VexGprReadsResult {
     let invalid: VexGprReadsResult = VexGprReadsResult { valid: false, gpr_reads: 0u16 };
     let vp: |codec|::VexPrefixResult = |codec|::parse_vex_prefix(bytes);
-    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+    let outcome: VexGprReadsResult = match !vp.valid || vp.vex.modrm_idx >= bytes.length {
         true -> invalid,
         false -> {
             let expected_imm: u8 = vex_simd_mem_op_imm_len(vp.vex.map, vp.vex.pp, vp.vex.opcode);
@@ -720,7 +739,8 @@ public machine decode_vex_simd_gpr_reads(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Conservatively decode `(vec_reads_mask, vec_writes_mask)` for VEX SIMD loads,
@@ -732,7 +752,7 @@ public machine decode_vex_vec_use_def(
 ) -> VexVecUseDefResult {
     let invalid: VexVecUseDefResult = VexVecUseDefResult { valid: false, reads: 0u16, writes: 0u16 };
     let vp: |codec|::VexPrefixResult = |codec|::parse_vex_prefix(bytes);
-    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+    let outcome: VexVecUseDefResult = match !vp.valid || vp.vex.modrm_idx >= bytes.length {
         true -> invalid,
         false -> {
             let vex: |codec|::VexPrefix = vp.vex;
@@ -791,7 +811,8 @@ public machine decode_vex_vec_use_def(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_vex_body(
         vex: |codec|::VexPrefix,
@@ -824,7 +845,7 @@ public machine decode_vex_vec_use_def(
             || vex.opcode == 0x0bu8 || vex.opcode == 0x16u8 || vex.opcode == 0x29u8 || vex.opcode == 0x2bu8 || vex.opcode == 0x36u8 || (vex.opcode >= 0x37u8
             && vex.opcode <= 0x40u8))) || (vex.map == 3u8 && (vex.opcode == 0x0eu8 || vex.opcode == 0x0fu8 || vex.opcode == 0x18u8 || vex.opcode == 0x38u8
             || vex.opcode == 0x46u8));
-        transition {
+        let outcome: VexVecUseDefResult = match {
             is_pure_mem_store || is_vmovdq_store -> VexVecUseDefResult { valid: true, reads: vex_reg_bit(register), writes: 0u16 },
             is_vextract128 ->
                 VexVecUseDefResult {
@@ -885,7 +906,8 @@ public machine decode_vex_vec_use_def(
                     writes: vex_reg_bit(register)
                 },
             _ -> invalid
-        }
+        };
+        outcome
     }
 }
 
@@ -918,7 +940,7 @@ machine parse_legacy_66_0f_reg_reg(
         rm: 0u8,
         next_cursor: cursor
     };
-    match cursor >= bytes.length || bytes[cursor] != 0x66u8 {
+    let outcome: Legacy660fRegReg = match cursor >= bytes.length || bytes[cursor] != 0x66u8 {
         true -> invalid,
         false -> {
             let after_66: u64 = cursor + 1u64;
@@ -957,7 +979,8 @@ machine parse_legacy_66_0f_reg_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_packed_imm_shift(
@@ -984,7 +1007,7 @@ public machine try_promote_copied_shift(
     mutable zero_bytes: [u8; 16];
     let rejected: PromotedVexBytes = PromotedVexBytes { promoted: false, length: 0u64, bytes: zero_bytes };
     let copy_inst: Legacy660fRegReg = parse_legacy_66_0f_reg_reg(bytes, 0u64);
-    match !copy_inst.valid || copy_inst.opcode != 0x6fu8 || copy_inst.next_cursor >= bytes.length {
+    let outcome: PromotedVexBytes = match !copy_inst.valid || copy_inst.opcode != 0x6fu8 || copy_inst.next_cursor >= bytes.length {
         true -> rejected,
         false -> {
             let shift_inst: Legacy660fRegReg = parse_legacy_66_0f_reg_reg(bytes, copy_inst.next_cursor);
@@ -1064,5 +1087,6 @@ public machine try_promote_copied_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }

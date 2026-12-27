@@ -71,24 +71,26 @@ public machine valid_source_relative_path(
         cursor: u64
     ) -> bool8
         requires start <= cursor, cursor <= path.length
-        terminates by path.length - cursor {
-        transition {
+        terminates by path.length - cursor
+    {
+        let outcome: bool8 = match {
             cursor == path.length -> component(@path[start..cursor]),
             path[cursor] == 47u8 -> {
-                transition component(@path[start..cursor]) {
+                match component(@path[start..cursor]) {
                     true -> walk(path, cursor + 1, cursor + 1),
                     _ -> false
                 }
             },
             is_portable_path_byte(path[cursor]) -> walk(path, start, cursor + 1),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine component(
         bytes: @[u8]
     ) -> bool8 {
-        match bytes.length {
+        transition bytes.length {
             0 -> false,
             1 -> bytes[0] != 46u8,
             2 -> bytes[0] != 46u8 || bytes[1] != 46u8,
@@ -100,17 +102,19 @@ public machine valid_source_relative_path(
 public machine parse_source_relative_path(
     path: Path64
 ) -> u64 {
-    match path.len <= 64u64 && valid_source_relative_path(@path.bytes[..path.len]) {
+    let outcome: u64 = match path.len <= 64u64 && valid_source_relative_path(@path.bytes[..path.len]) {
         true -> LOCAL_OK,
         _ -> ERR_INVALID_RELATIVE_PATH
-    }
+    };
+    outcome
 }
 
 machine has_nul_slice_loop(
     source: @[u8],
     index: u64
 ) -> bool8
-    requires index <= source.length {
+    requires index <= source.length
+{
     |slice_ops|::find_byte(source, 0u8, index) < source.length
 }
 
@@ -125,52 +129,54 @@ machine validate_canonical_abs_slice_loop(
     requires index <= source.length
     requires seg_len <= index
     requires seg_dots <= seg_len
-    terminates by source.length - index {
-    transition (index >= source.length) {
+    terminates by source.length - index
+{
+    let outcome: bool8 = match (index >= source.length) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
         },
         false -> {
             let byte: u8 = source[index];
-            transition (byte == 47u8) {
+            match (byte == 47u8) {
                 true -> {
-                    transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                    match (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
                         true -> false,
                         false -> validate_canonical_abs_slice_loop(source, index + 1u64, 0u64, 0u64)
                     }
                 },
                 false -> {
-                    transition (byte == 46u8) {
+                    match (byte == 46u8) {
                         true -> validate_canonical_abs_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots + 1u64),
                         false -> validate_canonical_abs_slice_loop(source, index + 1u64, seg_len + 1u64, seg_dots)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_external_canonical_path_slice(
     path: @[u8]
 ) -> CanonicalPathResult {
-    transition (path.length == 0u64) {
+    let outcome: CanonicalPathResult = match (path.length == 0u64) {
         true -> CanonicalPathResult {
                 err: ERR_INVALID_CANONICAL_PATH,
                 norm_allocs: 0u64,
                 component_passes: 0u64
             },
         false -> {
-            transition (has_nul_slice_loop(path, 0u64) || path[0u64] != 47u8) {
+            match (has_nul_slice_loop(path, 0u64) || path[0u64] != 47u8) {
                 true -> CanonicalPathResult {
                         err: ERR_INVALID_CANONICAL_PATH,
                         norm_allocs: 0u64,
                         component_passes: 0u64
                     },
                 false -> {
-                    transition (path.length == 1u64) {
+                    match (path.length == 1u64) {
                         true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
                         false -> {
-                            transition (validate_canonical_abs_slice_loop(path, 1u64, 0u64, 0u64)) {
+                            match (validate_canonical_abs_slice_loop(path, 1u64, 0u64, 0u64)) {
                                 true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
                                 false -> CanonicalPathResult {
                                         err: ERR_INVALID_CANONICAL_PATH,
@@ -183,28 +189,30 @@ public machine validate_external_canonical_path_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine external_local_recovery_owned_bytes(
     path_len: u64
 ) -> u64 {
-    transition (path_len <= 1000000000u64) {
+    let outcome: u64 = match (path_len <= 1000000000u64) {
         true -> {
             path_len * 4u64 + CANONICAL_ERROR_MSG_LEN
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine workspace_identity_from_root(
     root_family: u64,
     canonical_seed: u64
 ) -> WorkspaceIdentityResult {
-    transition (root_family == FAMILY_WORKSPACE) {
+    let outcome: WorkspaceIdentityResult = match (root_family == FAMILY_WORKSPACE) {
         true -> WorkspaceIdentityResult { err: ERR_RECURSIVE_WORKSPACE_LINEAGE, digest: 0u64 },
         false -> {
-            transition (root_family < FAMILY_GIT || root_family > FAMILY_EXTERNAL_LOCAL) {
+            match (root_family < FAMILY_GIT || root_family > FAMILY_EXTERNAL_LOCAL) {
                 true -> WorkspaceIdentityResult { err: ERR_INVALID_FAMILY, digest: 0u64 },
                 false -> WorkspaceIdentityResult {
                         err: LOCAL_OK,
@@ -212,23 +220,24 @@ public machine workspace_identity_from_root(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hex_val(
     byte: u8
 ) -> u8 {
-    transition (byte >= 48u8 && byte <= 57u8) {
+    let outcome: u8 = match (byte >= 48u8 && byte <= 57u8) {
         true -> {
             byte - 48u8
         },
         false -> {
-            transition (byte >= 97u8 && byte <= 102u8) {
+            match (byte >= 97u8 && byte <= 102u8) {
                 true -> {
                     (byte - 97u8) + 10u8
                 },
                 false -> {
-                    transition (byte >= 65u8 && byte <= 70u8) {
+                    match (byte >= 65u8 && byte <= 70u8) {
                         true -> {
                             (byte - 65u8) + 10u8
                         },
@@ -237,7 +246,8 @@ machine hex_val(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_hex32_slice_loop(
@@ -248,15 +258,16 @@ machine decode_hex32_slice_loop(
     requires hex.length == 64u64
     requires out.length >= 32u64
     requires pair_idx <= 32u64
-    terminates by 32 - pair_idx {
-    transition (pair_idx >= 32u64) {
+    terminates by 32 - pair_idx
+{
+    let outcome: bool8 = match (pair_idx >= 32u64) {
         true -> true,
         false -> {
             let hi_pos: u64 = pair_idx * 2u64;
             let lo_pos: u64 = hi_pos + 1u64;
             let hi: u8 = hex_val(hex[hi_pos]);
             let lo: u8 = hex_val(hex[lo_pos]);
-            transition (hi < 16u8 && lo < 16u8) {
+            match (hi < 16u8 && lo < 16u8) {
                 true -> {
                     out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
                     decode_hex32_slice_loop(hex, out, pair_idx + 1u64)
@@ -264,22 +275,24 @@ machine decode_hex32_slice_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_domain_digest_hex_slice(
     hex: @[u8]
 ) -> Digest32Result {
     mutable out: [u8; 32] = zero32();
-    transition (hex.length == 64u64) {
+    let outcome: Digest32Result = match (hex.length == 64u64) {
         true -> {
-            transition (decode_hex32_slice_loop(hex, @mutable out[..], 0u64)) {
+            match (decode_hex32_slice_loop(hex, @mutable out[..], 0u64)) {
                 true -> Digest32Result { err: LOCAL_OK, bytes: out, heap_allocs: 0u64 },
                 false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
             }
         },
         false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
-    }
+    };
+    outcome
 }
 
 const HEX_LOWER: [u8; 16] = "0123456789abcdef";
@@ -292,8 +305,9 @@ machine encode_hex32_slice_loop(
     requires source.length == 32u64
     requires out.length >= 64u64
     requires index <= 32u64
-    terminates by 32 - index {
-    transition (index + 4u64 <= 32u64) {
+    terminates by 32 - index
+{
+    match (index + 4u64 <= 32u64) {
         true -> {
             let b0: u8 = source[index];
             let b1: u8 = source[index + 1u64];
@@ -311,20 +325,21 @@ machine encode_hex32_slice_loop(
             encode_hex32_slice_loop(source, out, index + 4u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine encode_domain_digest_hex_into(
     source: @[u8],
     out: @mutable [u8]
 ) -> bool8 {
-    transition (source.length == 32u64 && out.length >= 64u64) {
+    let outcome: bool8 = match (source.length == 32u64 && out.length >= 64u64) {
         true -> {
             encode_hex32_slice_loop(source, out, 0u64);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine encode_domain_digest_hex(

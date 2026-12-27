@@ -60,19 +60,19 @@ public data PreparedOwnerPlan [copy] {
 public machine classify_activation_transfer(
     operation: u64
 ) -> u64 {
-    transition (operation == ACT_PREPARE) {
+    let outcome: u64 = match (operation == ACT_PREPARE) {
         true -> XFER_PREPARE,
         false -> {
-            transition (operation == ACT_STEP_FIXED || operation == ACT_STEP_FIXED_PROGRESS || operation == ACT_STEP_SPLIT || operation == ACT_STEP_SPLIT_PROGRESS) {
+            match (operation == ACT_STEP_FIXED || operation == ACT_STEP_FIXED_PROGRESS || operation == ACT_STEP_SPLIT || operation == ACT_STEP_SPLIT_PROGRESS) {
                 true -> XFER_STEP,
                 false -> {
-                    transition (operation == ACT_RESUME) {
+                    match (operation == ACT_RESUME) {
                         true -> XFER_RESUME,
                         false -> {
-                            transition (operation == ACT_OPEN_LEASE) {
+                            match (operation == ACT_OPEN_LEASE) {
                                 true -> XFER_OPEN_LEASE,
                                 false -> {
-                                    transition (operation == ACT_RESUME_LEASE) {
+                                    match (operation == ACT_RESUME_LEASE) {
                                         true -> XFER_RESUME_LEASE,
                                         false -> XFER_NONE
                                     }
@@ -83,7 +83,8 @@ public machine classify_activation_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine forward_target_for_arg(
@@ -91,12 +92,12 @@ public machine forward_target_for_arg(
     source_position: u64,
     step_has_rejected: bool8
 ) -> u64 {
-    transition (transfer_kind == XFER_PREPARE) {
+    let outcome: u64 = match (transfer_kind == XFER_PREPARE) {
         true -> {
-            transition (source_position == 0u64) {
+            match (source_position == 0u64) {
                 true -> FWD_PREPARE_ARGS,
                 false -> {
-                    transition (source_position == 1u64) {
+                    match (source_position == 1u64) {
                         true -> FWD_PREPARE_RETAINED,
                         false -> FWD_REJECT
                     }
@@ -104,15 +105,15 @@ public machine forward_target_for_arg(
             }
         },
         false -> {
-            transition (transfer_kind == XFER_RESUME) {
+            match (transfer_kind == XFER_RESUME) {
                 true -> {
-                    transition (source_position == 0u64) {
+                    match (source_position == 0u64) {
                         true -> FWD_RESUME_OWNER,
                         false -> {
-                            transition (source_position == 1u64) {
+                            match (source_position == 1u64) {
                                 true -> FWD_RESUME_PERMIT,
                                 false -> {
-                                    transition (source_position == 2u64) {
+                                    match (source_position == 2u64) {
                                         true -> FWD_RESUME_VALUE,
                                         false -> FWD_REJECT
                                     }
@@ -122,12 +123,12 @@ public machine forward_target_for_arg(
                     }
                 },
                 false -> {
-                    transition (transfer_kind == XFER_OPEN_LEASE) {
+                    match (transfer_kind == XFER_OPEN_LEASE) {
                         true -> {
-                            transition (source_position == 0u64) {
+                            match (source_position == 0u64) {
                                 true -> FWD_OPEN_LEASE_OWNER,
                                 false -> {
-                                    transition (source_position == 1u64) {
+                                    match (source_position == 1u64) {
                                         true -> FWD_OPEN_LEASE_PERMIT,
                                         false -> FWD_REJECT
                                     }
@@ -135,17 +136,17 @@ public machine forward_target_for_arg(
                             }
                         },
                         false -> {
-                            transition (transfer_kind == XFER_STEP) {
+                            match (transfer_kind == XFER_STEP) {
                                 true -> {
-                                    transition (source_position == 0u64) {
+                                    match (source_position == 0u64) {
                                         true -> {
-                                            transition (step_has_rejected) {
+                                            match (step_has_rejected) {
                                                 true -> FWD_STEP_REJECTED_OWNER,
                                                 false -> FWD_SKIP
                                             }
                                         },
                                         false -> {
-                                            transition (source_position == 1u64 && step_has_rejected) {
+                                            match (source_position == 1u64 && step_has_rejected) {
                                                 true -> FWD_SKIP,
                                                 false -> FWD_REJECT
                                             }
@@ -153,7 +154,7 @@ public machine forward_target_for_arg(
                                     }
                                 },
                                 false -> {
-                                    transition (transfer_kind == XFER_RESUME_LEASE && (source_position == 0u64 || source_position == 1u64)) {
+                                    match (transfer_kind == XFER_RESUME_LEASE && (source_position == 0u64 || source_position == 1u64)) {
                                         true -> FWD_SKIP,
                                         false -> FWD_REJECT
                                     }
@@ -164,7 +165,8 @@ public machine forward_target_for_arg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retains_lifetime_debt(
@@ -182,11 +184,12 @@ machine debt_mask_loop(
     accumulator: u64
 ) -> u64
     requires position <= 8u64
-    terminates by 8u64 - position {
-    transition (position < formal_count && position < 8u64) {
+    terminates by 8u64 - position
+{
+    let outcome: u64 = match (position < formal_count && position < 8u64) {
         false -> accumulator,
         true -> {
-            transition (retains_lifetime_debt(transfer_kind, position)) {
+            match (retains_lifetime_debt(transfer_kind, position)) {
                 true -> {
                     debt_mask_loop(transfer_kind, formal_count, position + 1u64, accumulator | (1u64 << position))
                 },
@@ -195,32 +198,34 @@ machine debt_mask_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_access(
     transfer_kind: u64,
     step_has_rejected: bool8
 ) -> u64 {
-    transition (transfer_kind == XFER_PREPARE) {
+    let outcome: u64 = match (transfer_kind == XFER_PREPARE) {
         true -> ACC_PREPARE_COMPOUND_MUT_LAST,
         false -> {
-            transition (transfer_kind == XFER_STEP) {
+            match (transfer_kind == XFER_STEP) {
                 true -> {
-                    transition (step_has_rejected) {
+                    match (step_has_rejected) {
                         true -> ACC_STEP_COMPOUND_MUT_ARG1,
                         false -> ACC_STEP_NO_MUT
                     }
                 },
                 false -> {
-                    transition (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) {
+                    match (transfer_kind == XFER_RESUME || transfer_kind == XFER_OPEN_LEASE) {
                         true -> ACC_RESUME_READ_ANCHOR_ARG1,
                         false -> ACC_RESUME_LEASE_NO_INPUT
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_u64(
@@ -241,7 +246,7 @@ public machine plan_prepared_owner_invocation(
     worker_has_result_inventory: bool8
 ) -> PreparedOwnerPlan {
     let xfer: u64 = classify_activation_transfer(operation);
-    transition (xfer == XFER_NONE) {
+    let outcome: PreparedOwnerPlan = match (xfer == XFER_NONE) {
         true -> {
             PreparedOwnerPlan {
                 valid: false,
@@ -266,5 +271,6 @@ public machine plan_prepared_owner_invocation(
                 retained_debt_mask: debts
             }
         }
-    }
+    };
+    outcome
 }

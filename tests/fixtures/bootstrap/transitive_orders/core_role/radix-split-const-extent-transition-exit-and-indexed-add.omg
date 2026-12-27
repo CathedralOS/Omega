@@ -1,5 +1,5 @@
 machine accum_decimal(acc: u64, byte: u8) -> u64 {
-    match byte < 48u8 || byte > 57u8 {
+    let outcome: u64 = match byte < 48u8 || byte > 57u8 {
         true -> 0u64,
         false -> {
             let digit: u64 = (byte - 48u8) as u64;
@@ -8,7 +8,8 @@ machine accum_decimal(acc: u64, byte: u8) -> u64 {
                 false -> acc * 10u64 + digit
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_window(input: @[u8], offset: u64, idx: u64) -> u8
@@ -43,17 +44,18 @@ machine span_width(pos: u64, end: u64, sink: @mutable [u64]) -> u64
     requires pos <= end
 {
     let w: u64 = end - pos;
-    transition sink.length > 0u64 {
+    let outcome: u64 = match sink.length > 0u64 {
         true -> {
             sink[0u64] = w;
             w
         },
         false -> w
-    }
+    };
+    outcome
 }
 
 machine csr_width(offsets: @[u64], k: u64, sink: @mutable [u64]) -> u64 {
-    match {
+    transition {
         offsets.length == 0u64 -> 0u64,
         k >= offsets.length - 1u64 -> 0u64,
         offsets[k] > offsets[k + 1u64] -> 0u64,
@@ -75,7 +77,7 @@ machine main() -> u8 {
     let offs: [u64; 3] = [2u64, 9u64, 15u64];
     mutable sink: [u64; 1];
     let w: u64 = csr_width(@offs[0u64..3u64], 1u64, @mutable sink[0u64..1u64]);
-    match v1 == 18446744073709551615u64 && v2 == 18446744073709551609u64 &&
+    transition v1 == 18446744073709551615u64 && v2 == 18446744073709551609u64 &&
           v3 == 0u64 && b0 == 88u8 && cu == 27u64 && cs == -5i32 && w == 6u64 && sink[0u64] == 6u64 {
         true -> 42u8,
         false -> 1u8

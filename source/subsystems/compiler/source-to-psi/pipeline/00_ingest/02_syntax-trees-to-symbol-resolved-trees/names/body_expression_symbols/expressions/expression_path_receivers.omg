@@ -45,8 +45,9 @@ machine classify_receiver_dispatch_loop(
     saw_projection: bool8,
     remaining_budget: u32
 ) -> u8
-    terminates by remaining_budget {
-    match remaining_budget == 0u32 {
+    terminates by remaining_budget
+{
+    let outcome: u8 = match remaining_budget == 0u32 {
         true -> DISPATCH_ORDINARY,
         false -> {
             let index: u64 = current as u64;
@@ -82,7 +83,8 @@ machine classify_receiver_dispatch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_receiver_dispatch_single_pass(
@@ -102,8 +104,9 @@ machine resolve_stamp_target_loop(
     symbol: u32,
     remaining_budget: u32
 ) -> StampOutcome
-    terminates by remaining_budget {
-    match remaining_budget == 0u32 {
+    terminates by remaining_budget
+{
+    let outcome: StampOutcome = match remaining_budget == 0u32 {
         true -> StampOutcome {
                 reached_name: false,
                 target_node: 0u32,
@@ -153,7 +156,8 @@ machine resolve_stamp_target_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_receiver_stamp_target(
@@ -174,8 +178,9 @@ machine select_unique_field_loop(
     first_ordinal: u32
 ) -> UniqueFieldResult
     requires index <= field_name_ids.length
-    terminates by field_name_ids.length - index {
-    match index == field_name_ids.length {
+    terminates by field_name_ids.length - index
+{
+    let outcome: UniqueFieldResult = match index == field_name_ids.length {
         true -> UniqueFieldResult {
                 found_unique: match_count == 1u32,
                 field_ordinal: first_ordinal
@@ -189,7 +194,8 @@ machine select_unique_field_loop(
                     },
                 false -> select_unique_field_loop(field_name_ids, target_name_id, index + 1u64, match_count, first_ordinal)
             }
-    }
+    };
+    outcome
 }
 
 public machine select_unique_pattern_field(

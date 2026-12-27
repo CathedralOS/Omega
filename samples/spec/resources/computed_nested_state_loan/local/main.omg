@@ -62,9 +62,7 @@ machine visit(
     requires row == 2, column == 1 {
     let selected_row: u64 = row;
     let selected_column: u64 = column;
-    transition {
-        _ -> apply(@mutable rows[choose_row(cursor, selected_row)].cells[choose_column(cursor, selected_column)], replacement(cursor))
-    }
+    apply(@mutable rows[choose_row(cursor, selected_row)].cells[choose_column(cursor, selected_column)], replacement(cursor))
 
     machine apply(
         value: @mutable i32 in |numeric_policy|::Wrapping,

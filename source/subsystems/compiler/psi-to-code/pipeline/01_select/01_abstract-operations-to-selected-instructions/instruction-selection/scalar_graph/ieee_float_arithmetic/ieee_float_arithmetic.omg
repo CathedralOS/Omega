@@ -97,7 +97,7 @@ public machine target_float_residency_caps(
     object_format: u8
 ) -> FloatResidencyCaps {
     let valid_format: bool8 = object_format == FMT_ELF || object_format == FMT_MACHO || object_format == FMT_COFF;
-    match !valid_format {
+    let outcome: FloatResidencyCaps = match !valid_format {
         true ->
             FloatResidencyCaps {
                 max_pure_vec_live: 0u64,
@@ -152,7 +152,8 @@ public machine target_float_residency_caps(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `is_register_float_placement` (lines 305-315).
@@ -174,7 +175,7 @@ public machine classify_supported_float_op(
     op_kind: u8,
     argument_count: u64
 ) -> u8 {
-    match supports_target {
+    let outcome: u8 = match supports_target {
         false -> SUPPORTED_NONE,
         true ->
             match op_kind == FLOAT_OP_ADD || op_kind == FLOAT_OP_SUBTRACT || op_kind == FLOAT_OP_MULTIPLY || op_kind == FLOAT_OP_DIVIDE || op_kind == FLOAT_OP_MINIMUM
@@ -198,7 +199,8 @@ public machine classify_supported_float_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Step 3 barrier reachability propagation in `ScalarFloatPlan::analyze`
@@ -220,8 +222,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
     requires
     blocks.length <= queued.length
     requires
-    blocks.length <= worklist.length {
-    match cfg_blocks_valid(blocks, succ_pool, 0u64) {
+    blocks.length <= worklist.length
+{
+    let outcome: u64 = match cfg_blocks_valid(blocks, succ_pool, 0u64) {
         false -> {
             mark_all_after_barrier(after_barrier_at_entry, 0u64);
             BARRIER_ERR_INVALID_CFG
@@ -233,7 +236,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
                 false -> walk_worklist(blocks, succ_pool, after_barrier_at_entry, queued, worklist, 0u64, seeded_tail)
             }
         }
-    }
+    };
+    outcome
 
     machine cfg_edges_valid(
         succ_pool: @[u64],
@@ -243,15 +247,17 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         edge_index: u64
     ) -> bool8
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start && edge_index <= succ_count
-        terminates by succ_count - edge_index {
-        transition edge_index < succ_count {
+        terminates by succ_count - edge_index
+    {
+        let outcome: bool8 = match edge_index < succ_count {
             false -> true,
             true ->
                 match succ_pool[succ_start + edge_index] < block_count {
                     false -> false,
                     true -> cfg_edges_valid(succ_pool, block_count, succ_start, succ_count, edge_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine cfg_blocks_valid(
@@ -262,8 +268,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index {
-        transition block_index < blocks.length {
+        blocks.length - block_index
+    {
+        let outcome: bool8 = match block_index < blocks.length {
             false -> true,
             true -> {
                 let span: CfgBlockSuccessors = blocks[block_index];
@@ -276,7 +283,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark_all_after_barrier(
@@ -284,14 +292,15 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         block_index: u64
     )
         requires block_index <= flags.length
-        terminates by flags.length - block_index {
-        transition block_index < flags.length {
+        terminates by flags.length - block_index
+    {
+        match block_index < flags.length {
             false -> {},
             true -> {
                 flags[block_index] = true;
                 mark_all_after_barrier(flags, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine seed_barriers(
@@ -306,8 +315,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         requires flags.length <= queued.length && flags.length <= worklist.length
         requires block_index <= flags.length && tail_index <= block_index
         ensures result <= flags.length
-        terminates by flags.length - block_index {
-        transition (block_index < flags.length) {
+        terminates by flags.length - block_index
+    {
+        let outcome: u64 = match (block_index < flags.length) {
             false -> tail_index,
             true -> {
                 flags[block_index] = false;
@@ -323,7 +333,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_succs(
@@ -340,8 +351,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count && tail_index <= after_barrier.length
         ensures result <= after_barrier.length
-        terminates by succ_count - edge_index {
-        transition (edge_index < succ_count) {
+        terminates by succ_count - edge_index
+    {
+        let outcome: u64 = match (edge_index < succ_count) {
             false -> tail_index,
             true -> {
                 let target_block: u64 = succ_pool[succ_start + edge_index];
@@ -361,7 +373,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
                 };
                 expand_succs(succ_pool, succ_start, succ_count, after_barrier, queued, worklist, edge_index + 1u64, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine walk_worklist(
@@ -381,8 +394,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         requires head_index <= tail_index && tail_index <=
         blocks.length
         terminates by
-        blocks.length - head_index {
-        transition (head_index < tail_index) {
+        blocks.length - head_index
+    {
+        let outcome: u64 = match (head_index < tail_index) {
             false -> head_index,
             true -> {
                 let block_index: u64 = worklist[head_index];
@@ -402,7 +416,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
                     false -> next_head
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -421,8 +436,9 @@ public machine pack_intra_block_float_candidates_with_order(
     requires intervals.length <= order_scratch.length
     requires block_inst_count <= 4294967295u64 && block_inst_count <= pressure_scratch.length
     requires intervals.length <= selected_out.length
-    ensures result <= selected_out.length {
-    match pressure_cap == 0u64 || block_inst_count == 0u64 || intervals.length == 0u64 {
+    ensures result <= selected_out.length
+{
+    let outcome: u64 = match pressure_cap == 0u64 || block_inst_count == 0u64 || intervals.length == 0u64 {
         true -> 0u64,
         false -> {
             let eligible_count: u64 = collect_eligible(intervals, order_scratch, 0u64, 0u64);
@@ -457,7 +473,8 @@ public machine pack_intra_block_float_candidates_with_order(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_eligible(
         intervals: @[IntraBlockFloatInterval],
@@ -468,8 +485,9 @@ public machine pack_intra_block_float_candidates_with_order(
         requires intervals.length <= order_scratch.length
         requires scan_index <= intervals.length && write_count <= scan_index
         ensures result <= intervals.length
-        terminates by intervals.length - scan_index {
-        transition (scan_index < intervals.length) {
+        terminates by intervals.length - scan_index
+    {
+        let outcome: u64 = match (scan_index < intervals.length) {
             false -> write_count,
             true ->
                 match intervals[scan_index].eligible {
@@ -479,7 +497,8 @@ public machine pack_intra_block_float_candidates_with_order(
                     },
                     false -> collect_eligible(intervals, order_scratch, scan_index + 1u64, write_count)
                 }
-        }
+        };
+        outcome
     }
 
     machine index_less_than(
@@ -487,7 +506,8 @@ public machine pack_intra_block_float_candidates_with_order(
         a_idx: u64,
         b_idx: u64
     ) -> bool8
-        requires a_idx < intervals.length && b_idx < intervals.length {
+        requires a_idx < intervals.length && b_idx < intervals.length
+    {
         let a_def: u32 = intervals[a_idx].def_index;
         let b_def: u32 = intervals[b_idx].def_index;
         a_def < b_def || (a_def == b_def && a_idx < b_idx)
@@ -500,12 +520,13 @@ public machine pack_intra_block_float_candidates_with_order(
         position: u64
     ) -> bool8
         requires count <= order.length && position <= count
-        terminates by count - position {
-        transition (position < count) {
+        terminates by count - position
+    {
+        let outcome: bool8 = match (position < count) {
             false -> true,
             true -> {
                 let next_pos: u64 = position + 1u64;
-                transition (next_pos < count) {
+                match (next_pos < count) {
                     false -> true,
                     true -> {
                         let a_idx: u64 = order[position];
@@ -521,7 +542,8 @@ public machine pack_intra_block_float_candidates_with_order(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine order_slot_less(
@@ -539,9 +561,10 @@ public machine pack_intra_block_float_candidates_with_order(
         root_index: u64
     )
         requires heap_size <= order.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -556,7 +579,7 @@ public machine pack_intra_block_float_candidates_with_order(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && order_slot_less(intervals, order[root_index], order[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && order_slot_less(intervals, order[root_index], order[largest_child]) {
                     false -> {},
                     true -> {
                         let saved_order: u64 = order[root_index];
@@ -566,7 +589,7 @@ public machine pack_intra_block_float_candidates_with_order(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify_loop(
@@ -576,15 +599,16 @@ public machine pack_intra_block_float_candidates_with_order(
         remaining: u64
     )
         requires count <= order.length && remaining <= count
-        terminates by remaining {
-        transition (remaining == 0u64) {
+        terminates by remaining
+    {
+        match (remaining == 0u64) {
             true -> {},
             false -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down_order(intervals, order, count, root_index);
                 heapify_loop(intervals, order, count, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap_loop(
@@ -593,8 +617,9 @@ public machine pack_intra_block_float_candidates_with_order(
         heap_size: u64
     )
         requires heap_size <= order.length
-        terminates by heap_size {
-        transition (heap_size <= 1u64) {
+        terminates by heap_size
+    {
+        match (heap_size <= 1u64) {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -604,7 +629,7 @@ public machine pack_intra_block_float_candidates_with_order(
                 sift_down_order(intervals, order, last_index, 0u64);
                 drain_heap_loop(intervals, order, last_index)
             }
-        }
+        };
     }
 
     machine heapsort_order(
@@ -612,14 +637,15 @@ public machine pack_intra_block_float_candidates_with_order(
         order: @mutable [u64],
         count: u64
     )
-        requires count <= order.length {
-        transition (count <= 1u64) {
+        requires count <= order.length
+    {
+        match (count <= 1u64) {
             true -> {},
             false -> {
                 heapify_loop(intervals, order, count, count / 2u64);
                 drain_heap_loop(intervals, order, count)
             }
-        }
+        };
     }
 
     machine zero_pressure_order(
@@ -628,14 +654,15 @@ public machine pack_intra_block_float_candidates_with_order(
         inst_index: u64
     )
         requires count <= pressure.length && inst_index <= count
-        terminates by count - inst_index {
-        transition (inst_index < count) {
+        terminates by count - inst_index
+    {
+        match (inst_index < count) {
             false -> {},
             true -> {
                 pressure[inst_index] = 0u64;
                 zero_pressure_order(pressure, count, inst_index + 1u64)
             }
-        }
+        };
     }
 
     machine range_fits_order(
@@ -645,15 +672,17 @@ public machine pack_intra_block_float_candidates_with_order(
         end_exclusive: u64
     ) -> bool8
         requires cursor <= end_exclusive && end_exclusive <= pressure.length
-        terminates by end_exclusive - cursor {
-        transition (cursor < end_exclusive) {
+        terminates by end_exclusive - cursor
+    {
+        let outcome: bool8 = match (cursor < end_exclusive) {
             false -> true,
             true ->
                 match pressure[cursor] < capacity {
                     false -> false,
                     true -> range_fits_order(pressure, capacity, cursor + 1u64, end_exclusive)
                 }
-        }
+        };
+        outcome
     }
 
     machine bump_range_order(
@@ -662,8 +691,9 @@ public machine pack_intra_block_float_candidates_with_order(
         end_exclusive: u64
     )
         requires cursor <= end_exclusive && end_exclusive <= pressure.length
-        terminates by end_exclusive - cursor {
-        transition (cursor < end_exclusive) {
+        terminates by end_exclusive - cursor
+    {
+        match (cursor < end_exclusive) {
             false -> {},
             true -> {
                 let current: u64 = pressure[cursor];
@@ -674,7 +704,7 @@ public machine pack_intra_block_float_candidates_with_order(
                 pressure[cursor] = next_val;
                 bump_range_order(pressure, cursor + 1u64, end_exclusive)
             }
-        }
+        };
     }
 
     machine emit_all_valid_ordered(
@@ -690,8 +720,9 @@ public machine pack_intra_block_float_candidates_with_order(
         requires eligible_count <= order.length && position <= eligible_count
         requires max_selected == selected_out.length && selected_count <= max_selected
         ensures result <= max_selected
-        terminates by eligible_count - position {
-        transition (position < eligible_count) {
+        terminates by eligible_count - position
+    {
+        let outcome: u64 = match (position < eligible_count) {
             false -> selected_count,
             true -> {
                 let index: u64 = order[position];
@@ -712,7 +743,8 @@ public machine pack_intra_block_float_candidates_with_order(
                 };
                 emit_all_valid_ordered(intervals, order, eligible_count, block_inst_count, selected_out, max_selected, position + 1u64, next_selected)
             }
-        }
+        };
+        outcome
     }
 
     machine pack_ordered_loop(
@@ -731,8 +763,9 @@ public machine pack_intra_block_float_candidates_with_order(
         requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
         requires max_selected == selected_out.length && selected_count <= max_selected
         ensures result <= max_selected
-        terminates by eligible_count - position {
-        transition (position < eligible_count) {
+        terminates by eligible_count - position
+    {
+        let outcome: u64 = match (position < eligible_count) {
             false -> selected_count,
             true -> {
                 let index: u64 = order[position];
@@ -770,7 +803,8 @@ public machine pack_intra_block_float_candidates_with_order(
                     next_selected
                 )
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -789,8 +823,9 @@ public machine propagate_float64_fp_uses_with_scratch(
     requires candidates.length < 18446744073709551615u64
     requires candidates.length <= worklist.length
     requires candidates.length < reverse_offsets.length
-    requires candidates.length <= reverse_cursors.length {
-    match binding_edges.length == 0u64 {
+    requires candidates.length <= reverse_cursors.length
+{
+    let outcome: u64 = match binding_edges.length == 0u64 {
         true -> 0u64,
         false -> {
             let seeded_tail: u64 = seed_fp_candidates(@candidates[..], worklist, 0u64, 0u64);
@@ -818,7 +853,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine seed_fp_candidates(
         candidates: @[Float64CandidateRow],
@@ -828,8 +864,9 @@ public machine propagate_float64_fp_uses_with_scratch(
     ) -> u64
         requires candidates.length <= worklist.length && candidate_index <= candidates.length && tail_index <= candidate_index
         ensures result <= candidates.length
-        terminates by candidates.length - candidate_index {
-        transition (candidate_index < candidates.length) {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u64 = match (candidate_index < candidates.length) {
             false -> tail_index,
             true -> {
                 let row: Float64CandidateRow = candidates[candidate_index];
@@ -841,7 +878,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     false -> seed_fp_candidates(candidates, worklist, candidate_index + 1u64, tail_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine zero_offsets(
@@ -850,14 +888,15 @@ public machine propagate_float64_fp_uses_with_scratch(
         slot_index: u64
     )
         requires limit_count <= offsets.length && slot_index <= limit_count
-        terminates by limit_count - slot_index {
-        transition (slot_index < limit_count) {
+        terminates by limit_count - slot_index
+    {
+        match (slot_index < limit_count) {
             false -> {},
             true -> {
                 offsets[slot_index] = 0u64;
                 zero_offsets(offsets, limit_count, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_valid_reverse_edges(
@@ -870,8 +909,9 @@ public machine propagate_float64_fp_uses_with_scratch(
     ) -> u64
         requires candidates.length < reverse_offsets.length
         requires edge_index <= binding_edges.length && valid_count <= edge_index
-        terminates by binding_edges.length - edge_index {
-        transition (edge_index < binding_edges.length) {
+        terminates by binding_edges.length - edge_index
+    {
+        let outcome: u64 = match (edge_index < binding_edges.length) {
             false -> valid_count,
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
@@ -892,7 +932,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     false -> count_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_offsets, edge_index + 1u64, valid_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_reverse(
@@ -903,8 +944,9 @@ public machine propagate_float64_fp_uses_with_scratch(
         candidate_index: u64
     )
         requires candidate_count < offsets.length && candidate_count <= cursors.length && candidate_index <= candidate_count
-        terminates by candidate_count - candidate_index {
-        transition (candidate_index < candidate_count) {
+        terminates by candidate_count - candidate_index
+    {
+        match (candidate_index < candidate_count) {
             false -> {},
             true -> {
                 let running_total: u64 = offsets[candidate_index];
@@ -920,7 +962,7 @@ public machine propagate_float64_fp_uses_with_scratch(
                 };
                 prefix_sum_reverse(offsets, cursors, candidate_count, edge_cap, candidate_index + 1u64)
             }
-        }
+        };
     }
 
     machine scatter_valid_reverse_edges(
@@ -932,8 +974,9 @@ public machine propagate_float64_fp_uses_with_scratch(
         edge_index: u64
     )
         requires candidates.length <= reverse_cursors.length && edge_cap <= reverse_args.length && edge_index <= binding_edges.length
-        terminates by binding_edges.length - edge_index {
-        transition (edge_index < binding_edges.length) {
+        terminates by binding_edges.length - edge_index
+    {
+        match (edge_index < binding_edges.length) {
             false -> {},
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
@@ -955,7 +998,7 @@ public machine propagate_float64_fp_uses_with_scratch(
                 };
                 scatter_valid_reverse_edges(binding_edges, candidates, edge_cap, reverse_cursors, reverse_args, edge_index + 1u64)
             }
-        }
+        };
     }
 
     machine expand_reverse_args(
@@ -968,8 +1011,9 @@ public machine propagate_float64_fp_uses_with_scratch(
     ) -> u64
         requires candidates.length <= worklist.length && edge_cursor <= edge_end && edge_end <= reverse_args.length && tail_index <= candidates.length
         ensures result <= candidates.length
-        terminates by edge_end - edge_cursor {
-        transition (edge_cursor < edge_end) {
+        terminates by edge_end - edge_cursor
+    {
+        let outcome: u64 = match (edge_cursor < edge_end) {
             false -> tail_index,
             true -> {
                 let arg_slot: u64 = reverse_args[edge_cursor];
@@ -984,7 +1028,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                 };
                 expand_reverse_args(reverse_args, edge_cursor + 1u64, edge_end, candidates, worklist, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_reverse_fp_uses(
@@ -997,8 +1042,9 @@ public machine propagate_float64_fp_uses_with_scratch(
     ) -> u64
         requires candidates.length < reverse_offsets.length && candidates.length <= worklist.length
         requires head_index <= tail_index && tail_index <= candidates.length
-        terminates by candidates.length - head_index {
-        transition (head_index < tail_index) {
+        terminates by candidates.length - head_index
+    {
+        let outcome: u64 = match (head_index < tail_index) {
             false -> head_index,
             true -> {
                 let param_slot: u64 = worklist[head_index];
@@ -1019,7 +1065,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     false -> next_head
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_edges(
@@ -1029,8 +1076,9 @@ public machine propagate_float64_fp_uses_with_scratch(
         changed: bool8
     ) -> bool8
         requires edge_index <= binding_edges.length
-        terminates by binding_edges.length - edge_index {
-        transition (edge_index < binding_edges.length) {
+        terminates by binding_edges.length - edge_index
+    {
+        let outcome: bool8 = match (edge_index < binding_edges.length) {
             false -> changed,
             true -> {
                 let edge: Float64BindingEdge = binding_edges[edge_index];
@@ -1046,7 +1094,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     false -> sweep_edges(binding_edges, candidates, edge_index + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fixpoint(
@@ -1055,8 +1104,9 @@ public machine propagate_float64_fp_uses_with_scratch(
         rounds_done: u64,
         budget: u64
     ) -> u64
-        terminates by budget {
-        transition (budget == 0u64) {
+        terminates by budget
+    {
+        let outcome: u64 = match (budget == 0u64) {
             true -> rounds_done,
             false -> {
                 let changed: bool8 = sweep_edges(binding_edges, candidates, 0u64, false);
@@ -1069,7 +1119,8 @@ public machine propagate_float64_fp_uses_with_scratch(
                     true -> fixpoint(binding_edges, candidates, next_rounds, budget - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1081,9 +1132,10 @@ public machine insert_live_float_with_shadow_cap(
     max_shadows: u64
 ) -> u64
     requires entry_count <= entries.length && entries.length >= 1u64
-    ensures result <= entries.length {
+    ensures result <= entries.length
+{
     let max_capacity: u64 = entries.length;
-    match !new_entry.vec_only && max_shadows == 0u64 {
+    let outcome: u64 = match !new_entry.vec_only && max_shadows == 0u64 {
         true -> entry_count,
         false -> {
             let shadow_count: u64 = match new_entry.vec_only {
@@ -1106,7 +1158,8 @@ public machine insert_live_float_with_shadow_cap(
                 false -> count_after_evict
             }
         }
-    }
+    };
+    outcome
 
     machine count_shadows(
         entries: @[LiveFloatEntry],
@@ -1115,8 +1168,9 @@ public machine insert_live_float_with_shadow_cap(
         accumulator: u64
     ) -> u64
         requires count <= entries.length && entry_index <= count && accumulator <= entry_index
-        terminates by count - entry_index {
-        transition (entry_index < count) {
+        terminates by count - entry_index
+    {
+        let outcome: u64 = match (entry_index < count) {
             false -> accumulator,
             true -> {
                 let next_acc: u64 = match !entries[entry_index].vec_only {
@@ -1125,7 +1179,8 @@ public machine insert_live_float_with_shadow_cap(
                 };
                 count_shadows(entries, count, entry_index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_shadow(
@@ -1134,15 +1189,17 @@ public machine insert_live_float_with_shadow_cap(
         entry_index: u64
     ) -> u64
         requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index {
-        transition (entry_index < count) {
+        terminates by count - entry_index
+    {
+        let outcome: u64 = match (entry_index < count) {
             false -> count,
             true ->
                 match !entries[entry_index].vec_only {
                     true -> entry_index,
                     false -> find_first_shadow(entries, count, entry_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine shift_left(
@@ -1151,14 +1208,15 @@ public machine insert_live_float_with_shadow_cap(
         write_index: u64
     )
         requires count <= entries.length && write_index < count
-        terminates by count - write_index {
-        transition (write_index + 1u64 < count) {
+        terminates by count - write_index
+    {
+        match (write_index + 1u64 < count) {
             false -> {},
             true -> {
                 entries[write_index] = entries[write_index + 1u64];
                 shift_left(entries, count, write_index + 1u64)
             }
-        }
+        };
     }
 
     machine evict_excess_shadows(
@@ -1170,8 +1228,9 @@ public machine insert_live_float_with_shadow_cap(
     ) -> u64
         requires max_capacity == entries.length && entry_count <= max_capacity && max_shadows >= 1u64
         ensures result <= max_capacity
-        terminates by entry_count {
-        transition (shadow_count < max_shadows || entry_count == 0u64) {
+        terminates by entry_count
+    {
+        let outcome: u64 = match (shadow_count < max_shadows || entry_count == 0u64) {
             true -> entry_count,
             false -> {
                 let evict_index: u64 = find_first_shadow(@entries[..], entry_count, 0u64);
@@ -1183,7 +1242,8 @@ public machine insert_live_float_with_shadow_cap(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1193,12 +1253,13 @@ machine entry_floats_sorted(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
-            transition next < entry_count {
+            match next < entry_count {
                 false -> true,
                 true ->
                     match entries[index].value_id <= entries[next].value_id {
@@ -1207,7 +1268,8 @@ machine entry_floats_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_entry_float_span(
@@ -1219,8 +1281,9 @@ machine lower_bound_entry_float_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -1243,7 +1306,8 @@ machine lower_bound_entry_float_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_entry_float_span(
@@ -1255,8 +1319,9 @@ machine upper_bound_entry_float_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -1279,7 +1344,8 @@ machine upper_bound_entry_float_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_entry_floats_right_loop(
@@ -1288,14 +1354,15 @@ machine shift_entry_floats_right_loop(
     cursor_index: u64
 )
     requires cursor_index < entries.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index {
-    transition (cursor_index == insert_index) {
+    terminates by cursor_index - insert_index
+{
+    match (cursor_index == insert_index) {
         true -> {},
         false -> {
             entries[cursor_index] = entries[cursor_index - 1u64];
             shift_entry_floats_right_loop(entries, insert_index, cursor_index - 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `LiveFloatRegisters::insert_entry` sorted by `value_id`.
@@ -1305,8 +1372,9 @@ public machine insert_entry_float_sorted(
     entry: LiveFloatEntry
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
-    match entry_count >= entries.length || !entry_floats_sorted(@entries[..], entry_count, 0u64) {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match entry_count >= entries.length || !entry_floats_sorted(@entries[..], entry_count, 0u64) {
         true -> entry_count,
         false -> {
             match entry_count == 0u64 || entries[entry_count - 1u64].value_id <= entry.value_id {
@@ -1322,7 +1390,8 @@ public machine insert_entry_float_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LiveFloatRegisters::lookup_with_site` binary search on `entry_entries`.
@@ -1332,8 +1401,9 @@ public machine lookup_entry_float_sorted(
     value_id: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
-    match entry_floats_sorted(entries, entry_count, 0u64) {
+    ensures result <= entry_count
+{
+    let outcome: u64 = match entry_floats_sorted(entries, entry_count, 0u64) {
         false -> entry_count,
         true -> {
             let start_index: u64 = lower_bound_entry_float_span(entries, entry_count, value_id, 0u64, entry_count);
@@ -1342,7 +1412,8 @@ public machine lookup_entry_float_sorted(
                 false -> entry_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Cleanup, hosted writes and call terminators always interrupt XMM residency.

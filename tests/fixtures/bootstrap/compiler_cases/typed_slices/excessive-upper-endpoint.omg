@@ -5,4 +5,4 @@ machine first(part:@[u16])->u16 {
         mutable buf:[u16;4]; buf[0]=7; buf[1]=513; buf[2]=1000;
         transition {_->first(@buf[lo..hi])}
     }
-    machine main()->u8 {match choose(1,3)==513 {true->42,_->7}}
+    machine main()->u8 {let outcome: u8 = match choose(1,3)==513 {true->42,_->7}; outcome}

@@ -30,11 +30,12 @@ public machine decode(
     terminates? {
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[1]);
     let count_plain: u64 = count as - |numeric_policy|::Saturating;
-    transition raw.count >= 6 && raw.count <= 9 && count_plain >= 3 && count_plain <= 6 && |float_operations|::F64::from_u64(count_plain) == raw.values[1]
+    let outcome: bool8 = match raw.count >= 6 && raw.count <= 9 && count_plain >= 3 && count_plain <= 6 && |float_operations|::F64::from_u64(count_plain) == raw.values[1]
             && raw.count == 3 + count_plain && raw.values[0] >= 0.5 && raw.values[0] <= 2.5 && raw.values[2] > 0.0 && raw.values[2] <= 1.0 {
         true -> initialize(raw, problem, count_plain),
         false -> bad()
-    }
+    };
+    outcome
 
     machine initialize(
         raw: @|input|::Raw,
@@ -181,7 +182,8 @@ machine inverse_sine(
         terminates?
         requires iteration < 52 {
         let middle: f64 = (low + high) * 0.5;
-        transition sine(middle) < value {
+        let selected_branch: bool8 = sine(middle) < value;
+        transition selected_branch {
             true -> bisect(value, iteration + 1, middle, high),
             false -> bisect(value, iteration + 1, low, middle)
         }
@@ -240,7 +242,8 @@ machine represented(
     ) -> bool8
         terminates?
         requires handle < 5, key < 5, length < 5 {
-        transition handle >= key && key >= length && handle * handle + key * key + length * length == squared && allowed(kind, handle, key, length) {
+        let selected_branch: bool8 = handle >= key && key >= length && handle * handle + key * key + length * length == squared && allowed(kind, handle, key, length);
+        transition selected_branch {
             true -> yes(),
             false -> advance(kind, squared, handle, key, length)
         }
@@ -293,7 +296,8 @@ machine collect(
     )
         terminates?
         requires squared <= 20, count < 8 {
-        transition represented(kind, squared) {
+        let selected_branch: bool8 = represented(kind, squared);
+        transition selected_branch {
             true -> store(problem, kind, squared, count),
             false -> collect(problem, kind, squared + 1, count)
         }
@@ -396,7 +400,8 @@ machine masks(
     )
         terminates?
         requires mask < 256 {
-        transition fit(problem) && problem.hypotheses < 768 {
+        let selected_branch: bool8 = fit(problem) && problem.hypotheses < 768;
+        transition selected_branch {
             true -> emit(problem, kind, mask),
             false -> masks(problem, kind, mask + 1)
         }

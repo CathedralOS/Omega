@@ -84,7 +84,7 @@ machine check_grant(
 )
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(256u64) {
+    match |byte_buffer|::buffer_open(256u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
@@ -102,5 +102,5 @@ machine check_grant(
                     require_true(ok);
                 }
             }
-    }
+    };
 }

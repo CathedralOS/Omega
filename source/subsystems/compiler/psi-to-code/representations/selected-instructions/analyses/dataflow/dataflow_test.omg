@@ -40,7 +40,8 @@ public trait DataflowTests {
 public data DataflowTestFn = machine(bufs: @mutable DataflowTestBufs) crashes? Trap;
 
 public machine with_dataflow_bufs<const Test: DataflowTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: DataflowTestBufs;
     Test(@mutable bufs);
 }
@@ -48,7 +49,8 @@ public machine with_dataflow_bufs<const Test: DataflowTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -61,7 +63,8 @@ public machine test_work_accounting_and_budget_admission(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.tr_early[0u64] = 0u32;
     let budget: |wa|::WorkBudget = |wa|::WorkBudget {
         max_rule_evaluations: 10u64,
@@ -101,7 +104,8 @@ public machine test_tied_registers_union_find_and_early_clobber(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Chain: 1 -> 2 -> 3, plus separate edge 10 -> 11.
     bufs.tr_edges[0u64] = |tr|::TiedEdge { source: 2u32, definition: 3u32 };
     bufs.tr_edges[1u64] = |tr|::TiedEdge { source: 1u32, definition: 2u32 };
@@ -163,7 +167,8 @@ public machine test_register_writes_traversal_and_usage(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.rw_homes[0u64] = |rw|::HomeAssignment { virtual_register: 5u32, class_id: 1u16, view_id: 1u16 };
     bufs.rw_homes[1u64] = |rw|::HomeAssignment { virtual_register: 2u32, class_id: 1u16, view_id: 0u16 };
     bufs.rw_views[0u64] = |rw|::RegisterViewSpec {
@@ -298,7 +303,8 @@ public machine test_register_writes_traversal_and_usage(
         slot_index: u64
     )
         requires slot_index <= 8u64 && homes.length == 8u64
-        terminates by 8u64 - slot_index {
+        terminates by 8u64 - slot_index
+    {
         match slot_index < 8u64 {
             false -> {},
             true -> {
@@ -310,7 +316,7 @@ public machine test_register_writes_traversal_and_usage(
                 };
                 fill_reverse_homes(homes, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_dense_homes(
@@ -319,7 +325,8 @@ public machine test_register_writes_traversal_and_usage(
     )
         requires slot_index <= 8u64 && homes.length == 8u64
         crashes? Trap
-        terminates by 8u64 - slot_index {
+        terminates by 8u64 - slot_index
+    {
         match slot_index < 8u64 {
             false -> {},
             true -> {
@@ -328,7 +335,7 @@ public machine test_register_writes_traversal_and_usage(
                 require_true(found == slot_index && homes[found].view_id == (vreg as u16) + 10u16);
                 verify_dense_homes(homes, slot_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -378,7 +385,8 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG: block 0 -> block 1 (edge substitutes param v2 <- arg v1), block 1 uses v2 and v3 (pass-through).
     // Block 0 kills v1 (defines it), uses v0.
     mutable graph: FlowFixture;
@@ -545,7 +553,8 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
         pair_index: u64
     )
         requires pair_index <= 9u64 && operands.length == 19u64
-        terminates by 9u64 - pair_index {
+        terminates by 9u64 - pair_index
+    {
         match pair_index < 9u64 {
             false -> {},
             true -> {
@@ -575,7 +584,7 @@ public machine test_liveness_fixpoint_with_edge_substitutions_and_constraints(
                 };
                 fill_nine_tied_pairs(operands, pair_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -583,7 +592,8 @@ public machine test_machine_effects_catalog_calls_operands_and_transparency(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Catalog root validation: exact match, target mismatch, constraint mismatch, selected_keys/invoke_no_normal mismatch.
     let ok_roots: |me|::CatalogRootSpec = |me|::CatalogRootSpec {
         target_id: 1u64,
@@ -1078,7 +1088,8 @@ public machine test_liveness_edge_order_and_predecessor_mask(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: FlowFixture;
     graph.shape = |lf|::FlowShape { blocks: 3, edges: 3, virtual_words: 1, unit_words: 0 };
     graph.uses[0] = 8;
@@ -1105,7 +1116,8 @@ public machine test_liveness_uses_the_whole_graph_and_register_domain(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable uses: [u64; 4097];
     mutable kills: [u64; 4097];
     mutable offsets: [u32; 4098];
@@ -1188,7 +1200,8 @@ public machine test_selected_analyses_subpackages(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.tr_early[0u64] = 0u32;
 
     // 1. admission (`selected_analyses_admission`)
@@ -1256,7 +1269,8 @@ public machine test_empty_analysis_inputs_and_tied_register_membership(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. liveness_flow.omg (empty edge list has no edge use)
     require_true(!|lf|::has_edge_use(@bufs.lf_subs[..0], 1u32));
 
@@ -1292,7 +1306,8 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Touch bufs to keep signature uniform.
     bufs.tr_early[0u64] = 0u32;
 
@@ -1415,7 +1430,8 @@ machine fill_tied_early_operands(
     operands: @mutable [|lf|::ConstraintOperand]
 )
     requires index <= pair_count && pair_count + pair_count <= operands.length && pair_count <= 100u64
-    terminates by pair_count - index {
+    terminates by pair_count - index
+{
     match index < pair_count {
         false -> {},
         true -> {
@@ -1450,14 +1466,15 @@ machine fill_tied_early_operands(
             };
             fill_tied_early_operands(index + 1u64, pair_count, operands)
         }
-    }
+    };
 }
 
 public machine test_constraints_unbounded_24_tied_edges_48_regs(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.tr_regs.length == 16u64);
     // 24 disjoint tied early-clobber pairs -> 24 tied edges (> legacy 16), 24 early defs (> 16),
     // and 48 distinct tied virtual registers (> legacy 32).
@@ -1543,7 +1560,8 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.tr_regs.length == 16u64);
 
     let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
@@ -1672,22 +1690,24 @@ machine verify_rw_popcount_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap {
-    transition bit < 64u64 {
+    crashes? Trap
+{
+    match bit < 64u64 {
         false -> {},
         true -> {
             require_true(|rw|::popcount_u64_loop(1u64 << bit, 0u64) == 1u64);
             require_true(|rw|::popcount_u64_loop(18446744073709551615u64 <<% bit, 0u64) == 64u64 - bit);
             verify_rw_popcount_loop(bit + 1u64)
         }
-    }
+    };
 }
 
 public machine test_register_writes_swar_popcount_exact_and_clamped(
     _bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|rw|::popcount_u64_loop(0u64, 0u64) == 0u64);
     require_true(|rw|::popcount_u64_loop(18446744073709551615u64, 0u64) == 64u64);
     require_true(|rw|::popcount_u64_loop(0x5555555555555555u64, 10u64) == 42u64);

@@ -87,7 +87,7 @@ public data ComponentInvokeOutcome [copy] {
 public machine validate_component_binding_new(
     spec: ComponentBindingNewSpec
 ) -> u32 {
-    match !spec.program_identity_matches_provider || !spec.supplies_identity_matches_provider || !spec.resolved_entry_matches_candidate {
+    let outcome: u32 = match !spec.program_identity_matches_provider || !spec.supplies_identity_matches_provider || !spec.resolved_entry_matches_candidate {
         true -> CBIND_ERR_IDENTITY_OR_ENTRY,
         false ->
             match !spec.synchronization_rows_ok {
@@ -106,7 +106,8 @@ public machine validate_component_binding_new(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_boundary_id_interior(
@@ -117,8 +118,9 @@ machine bsearch_boundary_id_interior(
     span: u64
 ) -> bool8
     requires limit_index <= ids.length && low_index <= limit_index && span <= limit_index - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -127,7 +129,7 @@ machine bsearch_boundary_id_interior(
                 true -> {
                     let mid: u64 = low_index + half;
                     let candidate: u64 = ids[mid];
-                    transition {
+                    match {
                         candidate == target -> true,
                         candidate < target -> bsearch_boundary_id_interior(ids, target, limit_index, mid + 1u64, span_minus_one - half),
                         _ -> bsearch_boundary_id_interior(ids, target, limit_index, low_index, half)
@@ -136,7 +138,8 @@ machine bsearch_boundary_id_interior(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalComponentBinding::contains_sorted_boundary_id`:
@@ -145,18 +148,18 @@ public machine contains_sorted_boundary_id(
     ids: @[u64],
     target: u64
 ) -> bool8 {
-    match ids.length == 0u64 {
+    let outcome: bool8 = match ids.length == 0u64 {
         true -> false,
         false -> {
             let first: u64 = ids[0u64];
-            transition {
+            match {
                 target < first -> false,
                 target == first -> true,
                 ids.length == 1u64 -> false,
                 _ -> {
                     let last_index: u64 = ids.length - 1u64;
                     let last: u64 = ids[last_index];
-                    transition {
+                    match {
                         target > last -> false,
                         target == last -> true,
                         last_index <= 1u64 -> false,
@@ -171,7 +174,8 @@ public machine contains_sorted_boundary_id(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_unbound_loop(
@@ -182,8 +186,9 @@ machine count_unbound_loop(
     accumulator: u64
 ) -> u64
     requires index <= required_imports.length && accumulator <= index
-    terminates by required_imports.length - index {
-    match index < required_imports.length {
+    terminates by required_imports.length - index
+{
+    let outcome: u64 = match index < required_imports.length {
         false -> accumulator,
         true -> {
             let boundary: u64 = required_imports[index];
@@ -194,7 +199,8 @@ machine count_unbound_loop(
             };
             count_unbound_loop(required_imports, bound_imports, bound_components, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalComponentBinding::unbound_imports` count over sorted slot tables.
@@ -214,10 +220,11 @@ public machine validate_component_ready(
     bound_components: @[u64],
     all_nested_components_ready: bool8
 ) -> u32 {
-    match has_pending || count_unbound_imports(required_imports, bound_imports, bound_components) != 0u64 || !all_nested_components_ready {
+    let outcome: u32 = match has_pending || count_unbound_imports(required_imports, bound_imports, bound_components) != 0u64 || !all_nested_components_ready {
         true -> CBIND_ERR_NOT_READY,
         false -> CBIND_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalComponentBinding::bind_storage_resolver`.
@@ -225,7 +232,7 @@ public machine validate_bind_storage_resolver(
     has_pending: bool8,
     has_storage_resolver: bool8
 ) -> u32 {
-    match has_pending || has_storage_resolver {
+    transition has_pending || has_storage_resolver {
         true -> CBIND_ERR_ACTIVE_OR_BOUND,
         false -> CBIND_OK
     }
@@ -242,7 +249,7 @@ public machine validate_bind_import(
     supply_kind: u32,
     signature_matches: bool8
 ) -> u32 {
-    match !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists {
+    let outcome: u32 = match !contains_sorted_boundary_id(required_imports, boundary_id) || !declaration_exists {
         true -> CBIND_ERR_SLOT_NOT_DEMANDED,
         false ->
             match has_pending || contains_sorted_boundary_id(bound_imports, boundary_id) || contains_sorted_boundary_id(bound_components, boundary_id) {
@@ -257,7 +264,8 @@ public machine validate_bind_import(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalComponentBinding::bind_component`.
@@ -271,7 +279,7 @@ public machine validate_bind_component(
     supply_matches_child: bool8,
     child_is_ready: bool8
 ) -> u32 {
-    match has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(
+    let outcome: u32 = match has_pending || !contains_sorted_boundary_id(required_imports, receiving_boundary_id) || contains_sorted_boundary_id(
             bound_imports,
             receiving_boundary_id
         ) || contains_sorted_boundary_id(bound_components, receiving_boundary_id) || !receiver_matches_program || !supply_matches_child {
@@ -281,26 +289,28 @@ public machine validate_bind_component(
                 true -> CBIND_ERR_NOT_READY,
                 false -> CBIND_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalComponentBinding::prepare`.
 public machine validate_component_prepare(
     spec: ComponentPrepareSpec
 ) -> u32 {
-    match !spec.binding_ready {
+    let outcome: u32 = match !spec.binding_ready {
         true -> CBIND_ERR_NOT_READY,
         false ->
             match !spec.caller_has_namespace && spec.has_non_owned_structural_operand {
                 true -> CBIND_ERR_LENDING_REQUIRES_CALLER,
                 false -> check_instantiation(spec)
             }
-    }
+    };
+    outcome
 
     machine check_instantiation(
         slice: ComponentPrepareSpec
     ) -> u32 {
-        match !slice.instantiation_ok {
+        let outcome: u32 = match !slice.instantiation_ok {
             true -> CBIND_ERR_INSTANTIATION,
             false ->
                 match !slice.required_imports_match_preflight {
@@ -315,7 +325,8 @@ public machine validate_component_prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -325,7 +336,7 @@ public machine classify_component_invoke(
 ) -> ComponentInvokeOutcome {
     let snapshot_matches: bool8 = spec.caller_matches && spec.operation_matches && spec.arguments_match && spec.structural_operands_match && spec.input_values_count == spec.structural_operand_count
         && (!spec.has_input_source || spec.input_source_values_count == spec.structural_operand_count);
-    transition {
+    let outcome: ComponentInvokeOutcome = match {
         !spec.has_pending -> ComponentInvokeOutcome {
                 outcome_kind: CBIND_INVOKE_REJECTED,
                 status: CBIND_ERR_NOT_PREPARED,
@@ -384,7 +395,8 @@ public machine classify_component_invoke(
                 status: CBIND_ERR_LOST_EXECUTION,
                 retain_instance_on_error: false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24431` `TerminalComponentBinding::is_synchronization_verified`:

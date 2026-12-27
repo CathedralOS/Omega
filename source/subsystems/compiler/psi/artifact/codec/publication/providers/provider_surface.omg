@@ -63,14 +63,14 @@ public machine begin_method(
 ) -> bool8 {
     let index: u64 = work.count;
     let start: u64 = work.used;
-    transition {
+    let outcome: bool8 = match {
         index >= methods.length || owner.length == 0 || label.length == 0 -> false,
         _ -> {
             let prefix: |bytes|::WriteResult = |bytes|::write_bytes(text, start, owner);
             let sep: |bytes|::WriteResult = |bytes|::write_bytes(text, prefix.next_pos, "::");
             let end: |bytes|::WriteResult = |bytes|::write_bytes(text, sep.next_pos, label);
             let output: |bytes|::WriteResult = |bytes|::write_bytes(text, end.next_pos, result);
-            transition prefix.ok && sep.ok && end.ok && output.ok && end.next_pos > start {
+            match prefix.ok && sep.ok && end.ok && output.ok && end.next_pos > start {
                 false -> false,
                 true -> {
                     methods[index] = Method {
@@ -89,7 +89,8 @@ public machine begin_method(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_parameter(
@@ -102,11 +103,11 @@ public machine append_parameter(
     let index: u64 = work.arity;
     let start: u64 = work.used;
     let count: u64 = work.count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 || count > methods.length || index >= parameters.length || spelling.length == 0 -> false,
         _ -> {
             let next: |bytes|::WriteResult = |bytes|::write_bytes(text, start, spelling);
-            transition next.ok {
+            match next.ok {
                 false -> false,
                 true -> {
                     parameters[index] = |commitment|::TextSpan { start: start, len: spelling.length };
@@ -117,7 +118,8 @@ public machine append_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publish_fused(
@@ -133,11 +135,11 @@ public machine publish_fused(
     indices: @mutable [u32],
     encoded: @mutable [u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         work.arity > parameters.length || work.arity > indices.length || work.used > text.length || work.count > methods.length -> false,
         _ -> {
             let used: u64 = encode(encoded, owner, key, @text[..work.used], @parameters[..work.arity], indices, @methods[..work.count]);
-            transition {
+            match {
                 used == 0 || used > encoded.length -> false,
                 _ ->
                     |canon|::append_fused_provider(input, target, owner, @encoded[..used], provider, |owners|::custody_package(key)) && retain_sources(
@@ -149,7 +151,8 @@ public machine publish_fused(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use the same declaration spelling for the service method and the
@@ -164,11 +167,12 @@ machine retain_sources(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == methods.length -> true,
         !retain_source(input, text, parameters, methods[index]) -> false,
         _ -> retain_sources(input, text, parameters, methods, index + 1)
-    }
+    };
+    outcome
 
     machine retain_source(
         input: @mutable |canon|::CanonicalPublishInput,
@@ -177,14 +181,14 @@ machine retain_sources(
         row: Method
     ) -> bool8 {
         let slot: u64 = row.boundary -| 1;
-        transition {
+        let outcome: bool8 = match {
             row.boundary == 0 -> true,
             slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
             _ -> {
                 let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
                 let first: u64 = row.first;
                 let count: u64 = row.count;
-                transition {
+                match {
                     boundary.id != row.boundary || boundary.param_order_count != count -> false,
                     first > parameters.length || count > parameters.length - first -> false,
                     // A fused implementation does not own a core requirement.
@@ -202,7 +206,8 @@ machine retain_sources(
                     _ -> store_source(input, text, row, slot, boundary.source)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine store_source(
@@ -218,7 +223,7 @@ machine retain_sources(
             false -> view(text, row.result)
         };
         let result: |wire|::ByteSpan = save(input, name);
-        transition {
+        let outcome: bool8 = match {
             slot >= input.boundary_machines.length || requirement.len == 0 || result.len == 0 -> false,
             _ -> {
                 input.boundary_machines[slot].source = |canon|::PublishedBoundarySource {
@@ -236,7 +241,8 @@ machine retain_sources(
                 input.boundary_machines[slot].unconditional_termination = input.boundary_machines[slot].unconditional_termination || row.terminates_guarantee;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine save(
@@ -260,12 +266,12 @@ machine retain_sources(
         requires index <= types.length
         terminates by types.length - index
     {
-        transition index == types.length {
+        let outcome: bool8 = match index == types.length {
             true -> true,
             false -> {
                 let coordinate: |wire|::ByteSpan = save(input, view(text, types[index]));
                 let slot: u64 = first +| index;
-                transition {
+                match {
                     coordinate.len == 0 || slot >= input.boundary_param_order_count || slot >= input.boundary_parameter_types.length -> false,
                     _ -> {
                         input.boundary_parameter_types[slot] = coordinate;
@@ -273,7 +279,8 @@ machine retain_sources(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -319,7 +326,7 @@ machine insert(
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
     terminates by index
 {
-    transition {
+    let outcome: bool8 = match {
         index >= order.length || id == 0 -> false,
         index != 0 && order[index - 1] == id -> false,
         index != 0 && |lists|::bytes_less_than(identity(starts, lens, pool, cursors, id), identity(starts, lens, pool, cursors, order[index - 1]), 0) -> {
@@ -330,7 +337,8 @@ machine insert(
             order[index] = id;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -347,19 +355,20 @@ machine collect(
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
     terminates by parameters.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == parameters.length -> true,
         index >= parameter_ids.length -> false,
         _ -> {
             let value: @[u8] = view(text, parameters[index]);
             let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, value);
             parameter_ids[index] = id.raw;
-            transition {
+            match {
                 value.length == 0 || id.raw == 0 -> false,
                 _ -> collect(text, parameters, parameter_ids, starts, lens, pool, cursors, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intern(
@@ -377,7 +386,7 @@ machine intern(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == methods.length -> true,
         cursors.count > starts.length || cursors.count > lens.length || cursors.pool_len > pool.length -> false,
         _ -> {
@@ -386,7 +395,7 @@ machine intern(
             let count: u64 = row.count;
             let requirement: @[u8] = view(text, row.requirement);
             let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, requirement);
-            transition {
+            match {
                 requirement.length == 0 || !insert(@starts[..], @lens[..], @pool[..], $cursors, order, index, id.raw) -> false,
                 start > parameters.length || count > parameters.length - start || count > 4294967295 -> false,
                 start > parameter_ids.length || count > parameter_ids.length - start -> false,
@@ -401,18 +410,18 @@ machine intern(
                         cursors,
                         0
                     );
-                    transition !collected || cursors.count > starts.length || cursors.count > lens.length || cursors.pool_len > pool.length {
+                    match !collected || cursors.count > starts.length || cursors.count > lens.length || cursors.pool_len > pool.length {
                         true -> false,
                         false -> {
                             let result: @[u8] = view(text, row.result);
-                            transition result.length != row.result.len {
+                            match result.length != row.result.len {
                                 true -> false,
                                 false -> {
                                     let result_ok: bool8 = match result.length == 0 {
                                         true -> true,
                                         false -> |ids|::provider_slices_intern(starts, lens, pool, cursors, result).raw != 0
                                     };
-                                    transition result_ok {
+                                    match result_ok {
                                         false -> false,
                                         true -> intern(text, parameters, parameter_ids, methods, starts, lens, pool, cursors, order, index + 1)
                                     }
@@ -423,7 +432,8 @@ machine intern(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_methods(
@@ -443,16 +453,17 @@ machine write_methods(
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= methods.length
     terminates by methods.length - index
 {
-    transition {
+    let outcome: u64 = match {
         index == methods.length -> offset,
         _ -> {
             let next: u64 = write_method(output, offset, root, starts, lens, pool, cursors, text, parameters, parameter_ids, methods[index]);
-            transition next == 0 {
+            match next == 0 {
                 true -> 0,
                 false -> write_methods(output, next, root, starts, lens, pool, cursors, text, parameters, parameter_ids, methods, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the output cursor crosses iterations. Finish borrowing this method's
@@ -476,7 +487,7 @@ machine write_method(
     let count: u64 = row.count;
     let requirement: @[u8] = view(text, row.requirement);
     let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
-    transition {
+    let outcome: u64 = match {
         !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
         !|lists|::bytes_equal(@requirement[..split.owner_end], identity(starts, lens, pool, cursors, root.trait_name), 0) -> 0,
         start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
@@ -515,7 +526,7 @@ machine write_method(
                 @requirement[..split.owner_end],
                 @parameter_ids[start..start + count]
             );
-            transition {
+            match {
                 !signature.ok || head.code != |wire|::OK -> 0,
                 _ -> {
                     let next: |wire|::WireCursor = |body|::encode_declared_fields(
@@ -529,14 +540,15 @@ machine write_method(
                         text,
                         @parameters[row.first_reach..row.first_reach + row.reach_count]
                     );
-                    transition next.code == |wire|::OK {
+                    match next.code == |wire|::OK {
                         false -> 0,
                         true -> next.offset
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode(
@@ -562,7 +574,7 @@ public machine encode(
     mutable order: [u32; |ids|::MAX_PROVIDER_IDENTITIES];
     mutable spans: [|wire|::ByteSpan; |ids|::MAX_PROVIDER_IDENTITIES];
     let total_count: u64 = methods.length;
-    transition {
+    let outcome: u64 = match {
         owner.length == 0 || name.raw == 0 || total_count == 0 || total_count > order.length -> 0,
         !intern(text, parameters, parameter_ids, methods, @mutable id_starts[..], @mutable id_lens[..], @mutable id_pool[..], @mutable cursors, @mutable order[..], 0) ->
             0,
@@ -584,13 +596,13 @@ public machine encode(
                 has_trait_package: present,
                 trait_package: package_key
             };
-            transition {
+            match {
                 first.code != |wire|::OK -> 0,
                 _ -> {
                     let empty: @[u32] = @order[..0];
                     let receiver_end: |wire|::WireCursor = |receiver|::encode(output, first.offset, @root, empty, empty, @order[..total_count]);
                     let entries: |wire|::WireCursor = |wire|::write_u32_le(output, receiver_end.offset, total_count as u32);
-                    transition receiver_end.code == |wire|::OK && entries.code == |wire|::OK {
+                    match receiver_end.code == |wire|::OK && entries.code == |wire|::OK {
                         true ->
                             write_methods(
                                 output,
@@ -611,7 +623,8 @@ public machine encode(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill(
@@ -623,14 +636,15 @@ machine fill(
     requires index <= spans.length
     terminates by spans.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == spans.length -> true,
         index >= starts.length || index >= lens.length -> false,
         _ -> {
             spans[index] = |wire|::ByteSpan { start: starts[index], len: lens[index] };
             fill(starts, lens, spans, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 // A direct native binding requires a schema, but no fused provider selection.
@@ -650,14 +664,14 @@ public machine publish_native(
     let slot: u64 = boundary -| 1;
     let receiver: u64 = service -| 1;
     mutable methods: [Method; MAX_METHODS];
-    transition {
+    let outcome: bool8 = match {
         boundary == 0 || slot >= input.boundary_machine_count || slot >= input.boundary_machines.length -> false,
         service == 0 || receiver >= input.service_count || receiver >= input.services.length -> false,
         index >= input.interfaces.schemas.length || start > input.name_pool.length || roster.length > methods.length -> false,
         _ -> {
             let member: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
             let instance: |canon|::PublishedServiceSpec = input.services[receiver];
-            transition {
+            match {
                 member.id != boundary || !member.has_owning_service || member.owning_service != service || instance.id != service -> false,
                 member.owner_len == 0 || member.owner_start > start || member.owner_len > start - member.owner_start -> false,
                 instance.parent_count != 0 || owner.length == 0 || owner.length > input.name_pool.length - start -> false,
@@ -671,7 +685,7 @@ public machine publish_native(
                         true -> encode(@mutable input.name_pool[body..], owner, embedded, text, spans, @mutable indices[..], @methods[..roster.length]),
                         false -> 0
                     };
-                    transition used > 0 && body <= input.name_pool.length && used <= input.name_pool.length - body {
+                    match used > 0 && body <= input.name_pool.length && used <= input.name_pool.length - body {
                         false -> false,
                         true -> {
                             input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
@@ -691,7 +705,8 @@ public machine publish_native(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_native(
         rows: @[|closed|::Method],
@@ -701,13 +716,13 @@ public machine publish_native(
         requires index <= rows.length && rows.length <= methods.length
         terminates by rows.length - index
     {
-        transition index < rows.length {
+        match index < rows.length {
             true -> {
                 methods[index] = native_method(rows[index], 0);
                 collect_native(rows, methods, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -742,7 +757,7 @@ public machine retain_native_source(
     let method_row: Method = native_method(method, boundary);
     let methods: [Method; 1] = [method_row];
     let slot: u64 = method_row.boundary -| 1;
-    transition method_row.boundary > 0 && slot < input.boundary_machines.length && retain_sources(input, text, parameters, @methods[..], 0) {
+    let outcome: bool8 = match method_row.boundary > 0 && slot < input.boundary_machines.length && retain_sources(input, text, parameters, @methods[..], 0) {
         false -> false,
         true -> {
             let path: |wire|::ByteSpan = input.boundary_machines[slot].source.requirement;
@@ -751,5 +766,6 @@ public machine retain_native_source(
             input.boundary_machines[slot].name_len = path.len;
             true
         }
-    }
+    };
+    outcome
 }

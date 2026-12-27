@@ -69,7 +69,7 @@ public machine is_applied_implementation_target(
     parameter: ParameterSlot,
     argument_ref: TypeRefDescriptor
 ) -> bool8 {
-    match {
+    transition {
         argument_ref.kind != TYPE_REF_GENERIC -> false,
         argument_ref.lifetime_count != 0u64 -> false,
         parameter.kind != PARAMETER_KIND_IMPLEMENTATION && parameter.kind != PARAMETER_KIND_CONST -> false,
@@ -93,8 +93,9 @@ machine collect_header_targets_loop(
 ) -> |output|::OutputCounts
     requires parameter_start <= parameters.length, pair_count <= parameters.length - parameter_start, argument_start <= argument_handles.length, pair_count <= argument_handles.length - argument_start, pair_index <= pair_count, counts.written_count <= targets.length
     ensures result.written_count <= targets.length
-    terminates by pair_count - pair_index {
-    transition pair_index < pair_count {
+    terminates by pair_count - pair_index
+{
+    let outcome: |output|::OutputCounts = match pair_index < pair_count {
         false -> counts,
         true -> {
             let parameter_slot: ParameterSlot = parameters[parameter_start + pair_index];
@@ -134,7 +135,8 @@ machine collect_header_targets_loop(
                 next_written
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_applied_implementation_targets_for_header(
@@ -146,12 +148,13 @@ public machine collect_applied_implementation_targets_for_header(
     counts: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires counts.written_count <= targets.length
-    ensures result.written_count <= targets.length {
+    ensures result.written_count <= targets.length
+{
     let pair_count: u64 = match header.parameter_count <= header.argument_count {
         true -> header.parameter_count,
         false -> header.argument_count
     };
-    match header.parameter_start <= parameters.length && pair_count <= parameters.length - header.parameter_start && header.argument_start <= argument_handles.length
+    transition header.parameter_start <= parameters.length && pair_count <= parameters.length - header.parameter_start && header.argument_start <= argument_handles.length
             && pair_count <= argument_handles.length - header.argument_start {
         false -> counts,
         true ->
@@ -181,8 +184,9 @@ machine collect_all_headers_loop(
 ) -> |output|::OutputCounts
     requires header_index <= headers.length, counts.written_count <= targets.length
     ensures result.written_count <= targets.length
-    terminates by headers.length - header_index {
-    transition header_index < headers.length {
+    terminates by headers.length - header_index
+{
+    let outcome: |output|::OutputCounts = match header_index < headers.length {
         false -> counts,
         true -> {
             let next_written: |output|::OutputCounts = collect_applied_implementation_targets_for_header(
@@ -195,7 +199,8 @@ machine collect_all_headers_loop(
             );
             collect_all_headers_loop(headers, header_index + 1u64, parameters, argument_handles, type_refs, targets, next_written)
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_all_applied_implementation_targets(
@@ -205,7 +210,8 @@ public machine collect_all_applied_implementation_targets(
     type_refs: @[TypeRefDescriptor],
     targets: @mutable [AppliedImplementationTarget]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= targets.length {
+    ensures result.written_count <= targets.length
+{
     collect_all_headers_loop(headers, 0u64, parameters, argument_handles, type_refs, targets, |output|::OutputCounts { .. })
 }
 
@@ -219,8 +225,9 @@ machine find_existing_capture_loop(
     first_match_index: u64
 ) -> CaptureMatchResult
     requires capture_index <= captures.length
-    terminates by captures.length - capture_index {
-    transition capture_index < captures.length {
+    terminates by captures.length - capture_index
+{
+    let outcome: CaptureMatchResult = match capture_index < captures.length {
         false ->
             match found_any {
                 true -> CaptureMatchResult {
@@ -242,7 +249,8 @@ machine find_existing_capture_loop(
                 _ -> find_existing_capture_loop(captures, capture_index + 1u64, declaration_symbol, identity_hash, lexical_owner, found_any, first_match_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_conformance_capture_bodies` unique/ambiguous lookup.
@@ -263,8 +271,9 @@ machine collect_missing_rows_loop(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length, counts.written_count <= output_symbols.length
     ensures result.written_count <= output_symbols.length
-    terminates by rows.length - row_index {
-    transition row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: |output|::OutputCounts = match row_index < rows.length {
         false -> counts,
         true -> {
             let row: ProviderRowEntry = rows[row_index];
@@ -282,7 +291,8 @@ machine collect_missing_rows_loop(
             };
             collect_missing_rows_loop(rows, row_index + 1u64, output_symbols, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_sorted_loop(
@@ -291,15 +301,17 @@ machine is_strictly_sorted_loop(
     last_index: u64
 ) -> bool8
     requires check_index <= last_index, last_index < values.length
-    terminates by last_index - check_index {
-    transition check_index < last_index {
+    terminates by last_index - check_index
+{
+    let outcome: bool8 = match check_index < last_index {
         false -> true,
         true ->
             match values[check_index] < values[check_index + 1u64] {
                 false -> false,
                 true -> is_strictly_sorted_loop(values, check_index + 1u64, last_index)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_values(
@@ -308,9 +320,10 @@ machine sift_down_values(
     root_index: u64
 )
     requires heap_len <= values.length, root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -324,7 +337,7 @@ machine sift_down_values(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
+            match heap_len - largest_child < heap_len - root_index && values[largest_child] > values[root_index] {
                 true -> {
                     let saved_root: u64 = values[root_index];
                     values[root_index] = values[largest_child];
@@ -335,7 +348,7 @@ machine sift_down_values(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_values_heap(
@@ -344,15 +357,16 @@ machine build_values_heap(
     remaining: u64
 )
     requires total_count <= values.length, remaining <= total_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_values(values, total_count, node_index);
             build_values_heap(values, total_count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_values_heap(
@@ -360,8 +374,9 @@ machine extract_values_heap(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_value: u64 = values[0u64];
@@ -371,21 +386,22 @@ machine extract_values_heap(
             extract_values_heap(values, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_values_heapsort(
     values: @mutable [u64],
     total_count: u64
 )
-    requires total_count <= values.length {
+    requires total_count <= values.length
+{
     match total_count <= 1u64 {
         true -> {},
         false -> {
             build_values_heap(values, total_count, total_count / 2u64);
             extract_values_heap(values, total_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_loop(
@@ -396,8 +412,9 @@ machine dedup_sorted_loop(
 ) -> u64
     requires read_index <= total_count, total_count <= values.length, write_count > 0u64, write_count <= read_index
     ensures result <= total_count
-    terminates by total_count - read_index {
-    transition read_index < total_count {
+    terminates by total_count - read_index
+{
+    let outcome: u64 = match read_index < total_count {
         false -> write_count,
         true -> {
             let candidate_value: u64 = values[read_index];
@@ -411,7 +428,8 @@ machine dedup_sorted_loop(
             };
             dedup_sorted_loop(values, read_index + 1u64, total_count, next_write)
         }
-    }
+    };
+    outcome
 }
 
 public data UniqueRows [copy] {
@@ -425,11 +443,12 @@ public machine collect_unique_missing_owned_rows(
     rows: @[ProviderRowEntry],
     output_symbols: @mutable [u64]
 ) -> UniqueRows
-    ensures result.unique_count <= output_symbols.length {
+    ensures result.unique_count <= output_symbols.length
+{
     let scratch: |output|::OutputCounts = collect_missing_rows_loop(rows, 0u64, output_symbols, |output|::OutputCounts { .. });
     let raw_count: u64 = scratch.written_count;
     // Deduplication needs every raw row. A truncated prefix cannot establish uniqueness.
-    match !|output|::complete(scratch) {
+    let outcome: UniqueRows = match !|output|::complete(scratch) {
         true -> UniqueRows { scratch: scratch, unique_count: 0u64 },
         false -> {
             let unique: u64 = match raw_count <= 1u64 {
@@ -447,7 +466,8 @@ public machine collect_unique_missing_owned_rows(
             };
             UniqueRows { scratch: scratch, unique_count: unique }
         }
-    }
+    };
+    outcome
 }
 
 public data ConformanceAritySummary [copy] {
@@ -460,8 +480,9 @@ machine has_lifetime_free_generic_conformance_loop(
     conformance_index: u64
 ) -> bool8
     requires conformance_index <= conformances.length
-    terminates by conformances.length - conformance_index {
-    transition conformance_index < conformances.length {
+    terminates by conformances.length - conformance_index
+{
+    let outcome: bool8 = match conformance_index < conformances.length {
         false -> false,
         true -> {
             let entry: ConformanceAritySummary = conformances[conformance_index];
@@ -470,7 +491,8 @@ machine has_lifetime_free_generic_conformance_loop(
                 false -> has_lifetime_free_generic_conformance_loop(conformances, conformance_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the early-exit gate in `named_conformances::prepare_applied_implementation_arguments`.
@@ -488,11 +510,13 @@ public machine collect_all_applied_implementation_targets_gated(
     type_refs: @[TypeRefDescriptor],
     targets: @mutable [AppliedImplementationTarget]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= targets.length {
-    match has_lifetime_free_generic_conformance(conformances) {
+    ensures result.written_count <= targets.length
+{
+    let outcome: |output|::OutputCounts = match has_lifetime_free_generic_conformance(conformances) {
         false -> |output|::OutputCounts { .. },
         true -> collect_all_applied_implementation_targets(headers, parameters, argument_handles, type_refs, targets)
-    }
+    };
+    outcome
 }
 
 // Mirrors the fast-path row skip in `conformance_headers.rs` when `root.keeps_declared_signatures`

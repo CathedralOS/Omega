@@ -44,10 +44,10 @@ machine witness(
 
 machine main()
     crashes? Trap {
-    transition witness() == 2 {
+    match witness() == 2 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

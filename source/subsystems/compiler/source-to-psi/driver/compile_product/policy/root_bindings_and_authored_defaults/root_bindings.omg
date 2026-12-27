@@ -75,7 +75,8 @@ public machine resolve_authored_root_binding(
     request: RootBindingRequest,
     candidates: @[MachineBindingCandidate]
 ) -> SingleRootBindingResolution
-    reaches none {
+    reaches none
+{
     let start: u64 = request.candidate_start;
     let count: u64 = request.candidate_count;
     transition {
@@ -96,8 +97,9 @@ machine resolve_visible_candidates(
     request: RootBindingRequest,
     candidates: @[MachineBindingCandidate]
 ) -> SingleRootBindingResolution
-    reaches none {
-    match request.has_non_empty_span && !request.occurrence_source_selected {
+    reaches none
+{
+    let outcome: SingleRootBindingResolution = match request.has_non_empty_span && !request.occurrence_source_selected {
         true -> SingleRootBindingResolution {
                 status: ROOT_BIND_SOURCE_UNSELECTED,
                 implementation_symbol_id: 0u64
@@ -132,7 +134,8 @@ machine resolve_visible_candidates(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine count_scoped(
         candidates: @[MachineBindingCandidate],
@@ -142,8 +145,9 @@ machine resolve_visible_candidates(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u64 = match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
                 let row: MachineBindingCandidate = candidates[candidate_index];
@@ -153,7 +157,8 @@ machine resolve_visible_candidates(
                 };
                 count_scoped(candidates, candidate_index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 
     machine pick_single_scoped(
@@ -162,8 +167,9 @@ machine resolve_visible_candidates(
     ) -> SingleRootBindingResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: SingleRootBindingResolution = match candidate_index == candidates.length {
             true -> SingleRootBindingResolution {
                     status: ROOT_BIND_TARGET_NOT_FOUND,
                     implementation_symbol_id: 0u64
@@ -178,7 +184,8 @@ machine resolve_visible_candidates(
                     false -> pick_single_scoped(candidates, candidate_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_exact_scoped(
@@ -190,8 +197,9 @@ machine resolve_visible_candidates(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u64 = match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
                 let row: MachineBindingCandidate = candidates[candidate_index];
@@ -202,7 +210,8 @@ machine resolve_visible_candidates(
                 };
                 count_exact_scoped(candidates, scope_path_id, candidate_index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 
     machine pick_single_exact_scoped(
@@ -212,8 +221,9 @@ machine resolve_visible_candidates(
     ) -> SingleRootBindingResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: SingleRootBindingResolution = match candidate_index == candidates.length {
             true -> SingleRootBindingResolution {
                     status: ROOT_BIND_TARGET_NOT_FOUND,
                     implementation_symbol_id: 0u64
@@ -228,7 +238,8 @@ machine resolve_visible_candidates(
                     false -> pick_single_exact_scoped(candidates, scope_path_id, candidate_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_probe_match(
@@ -238,8 +249,9 @@ machine resolve_visible_candidates(
     ) -> bool8
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        match candidate_index == candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: bool8 = match candidate_index == candidates.length {
             true -> false,
             false -> {
                 let row: MachineBindingCandidate = candidates[candidate_index];
@@ -248,7 +260,8 @@ machine resolve_visible_candidates(
                     false -> any_probe_match(candidates, probe_id, candidate_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -257,7 +270,8 @@ public machine collect_root_bindings_into(
     candidates: @[MachineBindingCandidate],
     rows: @mutable [AdmittedRootBindingRow]
 ) -> RootBindingsOutcome
-    reaches none {
+    reaches none
+{
     walk_requests(requests, candidates, 0u64, rows, 0u64)
 
     machine has_slot_in_slice(
@@ -267,8 +281,9 @@ public machine collect_root_bindings_into(
     ) -> bool8
         reaches none
         requires remaining <= rows.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
                 let row_index: u64 = remaining - 1u64;
@@ -277,7 +292,8 @@ public machine collect_root_bindings_into(
                     false -> has_slot_in_slice(rows, row_index, slot_id)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_requests(
@@ -290,8 +306,9 @@ public machine collect_root_bindings_into(
         reaches none
         requires request_index <= requests.length
         requires count <= rows.length
-        terminates by requests.length - request_index {
-        match request_index == requests.length {
+        terminates by requests.length - request_index
+    {
+        let outcome: RootBindingsOutcome = match request_index == requests.length {
             true -> RootBindingsOutcome { status: ROOT_BIND_OK, count: count },
             false -> {
                 let request: RootBindingRequest = requests[request_index];
@@ -335,6 +352,7 @@ public machine collect_root_bindings_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

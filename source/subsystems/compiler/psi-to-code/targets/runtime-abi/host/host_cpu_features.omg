@@ -47,7 +47,7 @@ public machine capture_host_cpu_features(
     observed_bits: u32
 ) -> CpuFeatureObservation {
     let baseline: CpuFeatureObservation = target_profile_baseline_features(requested_profile);
-    transition {
+    let outcome: CpuFeatureObservation = match {
         requested_profile != host_profile || !|targets|::profile_supports_host_cpu_observations(host_profile) -> CpuFeatureObservation { .. },
         !baseline.available || observed_isa != baseline.isa -> CpuFeatureObservation { .. },
         !feature_bits_satisfy(observed_bits, baseline.bits) -> CpuFeatureObservation { .. },
@@ -63,5 +63,6 @@ public machine capture_host_cpu_features(
                 bits: observed_bits & |catalog|::AARCH64_ALL_BITS
             },
         _ -> CpuFeatureObservation { .. }
-    }
+    };
+    outcome
 }

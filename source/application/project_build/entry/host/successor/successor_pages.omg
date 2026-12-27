@@ -26,9 +26,9 @@ public machine install(
     let count: u64 = prepared.file_count;
     let used: u64 = prepared.byte_count;
     let index: u64 = prepared.import_count;
-    transition selection {
+    let outcome: Result = match selection {
         |libraries|::Selection::Captured { package_key, file, source_id, generation, ordinal,.. } -> {
-            transition {
+            match {
                 prepared.units.status != |prelude|::PRELUDE_OK || count > files.length || used > pool.length || index > prepared.imports.length ->
                     Result::Refused,
                 chosen.kind != |scope|::SEL_EXPLICIT || chosen.flag_len != count || count > chosen.flags.length -> Result::Refused,
@@ -47,10 +47,10 @@ public machine install(
                         chosen,
                         @pool[..used]
                     );
-                    transition existing {
+                    match existing {
                         |libraries|::Binding::Bound { edge } -> commit(edge, count, used, prepared),
                         |libraries|::Binding::Refused -> {
-                            transition {
+                            match {
                                 count >= files.length || count >= chosen.flags.length -> Result::Capacity,
                                 _ -> {
                                     let limit: u64 = write_page(
@@ -63,7 +63,7 @@ public machine install(
                                         pool,
                                         used
                                     );
-                                    transition {
+                                    match {
                                         limit <= used || limit > pool.length -> Result::Capacity,
                                         _ -> {
                                             chosen.flags[count] = true;
@@ -79,7 +79,7 @@ public machine install(
                                                 chosen,
                                                 @pool[..limit]
                                             );
-                                            transition next {
+                                            match next {
                                                 |libraries|::Binding::Bound { edge } -> commit(edge, count + 1, limit, prepared),
                                                 |libraries|::Binding::Refused -> {
                                                     chosen.flag_len = count;
@@ -97,7 +97,8 @@ public machine install(
             }
         },
         _ -> Result::Refused
-    }
+    };
+    outcome
 }
 
 // Write outside the active prefixes. A zero result leaves the caller's
@@ -116,7 +117,7 @@ machine write_page(
     let name: u64 = slash +| 1;
     let start: u64 = name +| path.length;
     let limit: u64 = start +| body.length;
-    transition {
+    let outcome: u64 = match {
         limit > pool.length || slash >= pool.length || start <= used -> 0,
         !|codec|::patch_bytes(pool, used, root) || !|codec|::patch_bytes(pool, slash, "/") || !|codec|::patch_bytes(pool, name, path) || !|codec|::patch_bytes(pool, start, body) ->
             0,
@@ -135,7 +136,8 @@ machine write_page(
             page.source_id.index = id;
             limit
         }
-    }
+    };
+    outcome
 }
 
 machine occupied(
@@ -145,7 +147,8 @@ machine occupied(
     index: u64
 ) -> bool8
     requires index <= bindings.length
-    terminates by bindings.length - index {
+    terminates by bindings.length - index
+{
     transition {
         index == bindings.length -> false,
         bindings[index].importer_source_id == source && bindings[index].import_ordinal == ordinal -> true,
@@ -160,7 +163,7 @@ machine commit(
     prepared: @mutable |prelude|::PreparedSources
 ) -> Result {
     let index: u64 = prepared.import_count;
-    transition index < prepared.imports.length {
+    let outcome: Result = match index < prepared.imports.length {
         true -> {
             prepared.imports[index] = edge;
             prepared.import_count = index + 1;
@@ -169,5 +172,6 @@ machine commit(
             Result::Bound
         },
         false -> Result::Capacity
-    }
+    };
+    outcome
 }

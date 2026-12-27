@@ -11,7 +11,7 @@ public machine main() -> u8 {
     let dlen: u64 = |st|::display_literal_bytes_len(@sample[0..3]);
     mutable buf: [u8; 16];
     let dr: |st|::DisplayLiteralResult = |st|::display_literal_bytes(@sample[0..3], @mutable buf[0..16]);
-    match pos1.line == 2u64 && pos1.column == 3u64 &&
+    transition pos1.line == 2u64 && pos1.column == 3u64 &&
           pos0.line == 1u64 && pos0.column == 1u64 &&
           eq_ok && dlen == 9u64 && dr.ok && dr.out_len == 9u64 &&
           buf[0] == 34u8 && buf[1] == 97u8 && buf[2] == 92u8 && buf[3] == 110u8 &&

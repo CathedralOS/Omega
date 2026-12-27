@@ -13,18 +13,18 @@ public machine forwarded_callback(
     program: @|ir|::LoweredProgram,
     slot: u64
 ) -> u32 {
-    transition slot < program.machines.length && slot < program.machine_meta.length && |ir|::callback_symbol_at(program, slot) != 0 {
+    let outcome: u32 = match slot < program.machines.length && slot < program.machine_meta.length && |ir|::callback_symbol_at(program, slot) != 0 {
         false -> 0,
         true -> {
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = row.block_start as u64;
-            transition row.block_count == 1 && first < program.blocks.length && first + 1 == (row.entry_block as u64) {
+            match row.block_count == 1 && first < program.blocks.length && first + 1 == (row.entry_block as u64) {
                 false -> 0,
                 true -> {
                     let body: |ir|::LoweredBlock = |ir|::blocks_at(program, first);
                     let start: u64 = body.inst_start as u64;
                     let end: u64 = start + (body.inst_count as u64);
-                    transition body.terminator_kind == |ir|::TERM_RETURN && end > start && end == (body.term_val_a as u64) && end <= program.insts.length
+                    match body.terminator_kind == |ir|::TERM_RETURN && end > start && end == (body.term_val_a as u64) && end <= program.insts.length
                             && end <= (program.inst_count as u64) && only_inputs(program, start, end - 1) {
                         false -> 0,
                         true -> {
@@ -43,7 +43,8 @@ public machine forwarded_callback(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine only_inputs(
         program: @|ir|::LoweredProgram,
@@ -52,17 +53,18 @@ public machine forwarded_callback(
     ) -> bool8
         terminates by end
     {
-        transition {
+        let outcome: bool8 = match {
             end == start -> true,
             end == 0 || end > program.insts.length -> false,
             _ -> {
                 let op: u8 = |ir|::insts_at(program, end - 1).op;
-                transition op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM {
+                match op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM {
                     true -> only_inputs(program, start, end - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -71,7 +73,7 @@ machine instruction(
     value: u32
 ) -> |ir|::LoweredInst {
     let position: u64 = value as u64;
-    match position > 0 && position <= program.insts.length && value <= program.inst_count {
+    transition position > 0 && position <= program.insts.length && value <= program.inst_count {
         true -> |ir|::insts_at(program, position - 1),
         false -> |ir|::LoweredInst { .. }
     }
@@ -83,7 +85,7 @@ machine argument(
     index: u32
 ) -> u32 {
     let offset: u64 = (call.arg_b as u64) + (index as u64);
-    match (index as u64) < call.imm_u64 && offset < program.arg_count && offset < program.args.length {
+    transition (index as u64) < call.imm_u64 && offset < program.arg_count && offset < program.args.length {
         true -> |ir|::args_at(program, offset),
         false -> 0
     }
@@ -95,7 +97,7 @@ machine formal(
     position: u32
 ) -> u32 {
     let machine_id: u64 = owner as u64;
-    transition machine_id > 0 && machine_id <= program.machines.length && owner <= program.machine_count {
+    let outcome: u32 = match machine_id > 0 && machine_id <= program.machines.length && owner <= program.machine_count {
         false -> 0,
         true -> {
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_id - 1);
@@ -106,7 +108,8 @@ machine formal(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shared(
@@ -115,13 +118,14 @@ machine shared(
     local: u32
 ) -> bool8 {
     let position: u64 = local as u64;
-    transition position > 0 && position <= program.locals.length {
+    let outcome: bool8 = match position > 0 && position <= program.locals.length {
         false -> false,
         true -> {
             let carrier: u32 = |ir|::locals_at(program, position - 1).type_id as u32;
             |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, carrier) == |types|::REF_ACCESS_SHARED
         }
-    }
+    };
+    outcome
 }
 
 machine word(
@@ -142,7 +146,7 @@ machine matches_edge(
     right: u32
 ) -> bool8 {
     let local: u32 = |bounds|::stable_local(program, left);
-    transition condition {
+    let outcome: bool8 = match condition {
         |ir|::CrashCondition::Word { parameter, literal } -> local != 0 && local == formal(program, owner, parameter) && word(program, right, literal),
         |ir|::CrashCondition::Ordered { parameter } ->
             local != 0 && local == formal(program, owner, parameter) && |bounds|::stable_local(program, right) == local,
@@ -154,7 +158,8 @@ machine matches_edge(
                 && |bounds|::stable_local(program, read.arg_b) == selector && word(program, right, literal)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine covers_site(
@@ -166,10 +171,11 @@ public machine covers_site(
     positive: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool8 {
-    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+    let outcome: bool8 = match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
         true -> scan_indexed(program, facts, owner, cause, branches, positive, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
         false -> scan_linear(program, facts, owner, cause, branches, positive, remaining)
-    }
+    };
+    outcome
 
     machine scan_indexed(
         program: @|ir|::LoweredProgram,
@@ -183,11 +189,11 @@ public machine covers_site(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, slot_one_based - 1u64);
-                transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
+                match route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
                         program,
                         facts,
                         owner,
@@ -210,7 +216,8 @@ public machine covers_site(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -224,11 +231,11 @@ public machine covers_site(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining > 0 && remaining <= program.crash_routes.length {
+        let outcome: bool8 = match remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, remaining - 1);
-                transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
+                match route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
                         program,
                         facts,
                         owner,
@@ -241,7 +248,8 @@ public machine covers_site(
                     false -> scan_linear(program, facts, owner, cause, branches, positive, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dominates(
@@ -255,11 +263,11 @@ public machine covers_site(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining > 0 && remaining <= branches.length {
+        let outcome: bool8 = match remaining > 0 && remaining <= branches.length {
             false -> false,
             true -> {
                 let edge: |bounds|::Branch = branches[remaining - 1];
-                transition edge.op == |ir|::OP_EQ && |bounds|::has_block(positive, remaining - 1) && matches_edge(
+                match edge.op == |ir|::OP_EQ && |bounds|::has_block(positive, remaining - 1) && matches_edge(
                         program,
                         facts,
                         owner,
@@ -271,7 +279,8 @@ public machine covers_site(
                     false -> dominates(program, facts, owner, condition, branches, positive, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -284,7 +293,7 @@ machine excludes_element(
     remaining: u64
 ) -> bool8 {
     let machine_owner: u64 = (owner as u64) -| 1u64;
-    match remaining == program.param_field_bound_count && |ir|::param_field_bound_index_ready(program) {
+    let outcome: bool8 = match remaining == program.param_field_bound_count && |ir|::param_field_bound_index_ready(program) {
         true ->
             scan_indexed(
                 program,
@@ -296,7 +305,8 @@ machine excludes_element(
                 program.param_field_bound_count
             ),
         false -> scan_linear(program, machine_owner, root, selector, literal, remaining)
-    }
+    };
+    outcome
 
     machine scan_indexed(
         program: @|ir|::LoweredProgram,
@@ -309,11 +319,11 @@ machine excludes_element(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> false,
             false -> {
                 let fact: |ir|::ParameterFieldBound = |ir|::param_field_bounds_at(program, slot_one_based - 1u64);
-                transition fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
+                match fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
                         && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
                         || (fact.strict && fact.endpoint == literal)))) {
                     true -> true,
@@ -329,7 +339,8 @@ machine excludes_element(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -342,18 +353,19 @@ machine excludes_element(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining > 0 && remaining <= program.param_field_bounds.length {
+        let outcome: bool8 = match remaining > 0 && remaining <= program.param_field_bounds.length {
             false -> false,
             true -> {
                 let fact: |ir|::ParameterFieldBound = |ir|::param_field_bounds_at(program, remaining - 1);
-                transition fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
+                match fact.owner == machine_owner && fact.has_index && fact.depth == 0 && fact.param_local == root && fact.index_param == selector
                         && ((fact.lower && (fact.endpoint > literal || (fact.strict && fact.endpoint == literal))) || (fact.upper && (fact.endpoint < literal
                         || (fact.strict && fact.endpoint == literal)))) {
                     true -> true,
                     false -> scan_linear(program, machine_owner, root, selector, literal, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -366,10 +378,11 @@ machine forwards_element(
     endpoint: u64,
     remaining: u64
 ) -> bool8 {
-    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+    let outcome: bool8 = match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
         true -> scan_indexed(program, owner, cause, root, selector, endpoint, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
         false -> scan_linear(program, owner, cause, root, selector, endpoint, remaining)
-    }
+    };
+    outcome
 
     machine scan_indexed(
         program: @|ir|::LoweredProgram,
@@ -383,7 +396,7 @@ machine forwards_element(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, slot_one_based - 1u64);
@@ -392,7 +405,7 @@ machine forwards_element(
                         literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
                     _ -> false
                 };
-                transition route.machine_id == owner && route.cause == cause && same {
+                match route.machine_id == owner && route.cause == cause && same {
                     true -> true,
                     false ->
                         scan_indexed(
@@ -407,7 +420,8 @@ machine forwards_element(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -421,7 +435,7 @@ machine forwards_element(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining > 0 && remaining <= program.crash_routes.length {
+        let outcome: bool8 = match remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, remaining - 1);
@@ -430,12 +444,13 @@ machine forwards_element(
                         literal == endpoint && formal(program, owner, collection) == root && formal(program, owner, index) == selector,
                     _ -> false
                 };
-                transition route.machine_id == owner && route.cause == cause && same {
+                match route.machine_id == owner && route.cause == cause && same {
                     true -> true,
                     false -> scan_linear(program, owner, cause, root, selector, endpoint, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,7 +466,7 @@ public machine covered_call(
     remaining: u64,
     found: bool8
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(program, false) ->
             scan_indexed(
                 program,
@@ -481,7 +496,8 @@ public machine covered_call(
                 false
             ),
         _ -> scan_linear(program, facts, verdict, owner, callee, call, cause, block, remaining, found)
-    }
+    };
+    outcome
 
     machine scan_boundary_indexed(
         program: @|ir|::LoweredProgram,
@@ -498,12 +514,12 @@ public machine covered_call(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
             true -> seen,
             false -> {
                 let row: |ir|::BoundaryCrash = |ir|::boundary_crashes_at(program, slot_one_based - 1u64);
                 let applies: bool8 = row.member == callee && row.cause == cause;
-                transition applies && !discharged(program, facts, verdict, owner, call, cause, block, row.condition) {
+                match applies && !discharged(program, facts, verdict, owner, call, cause, block, row.condition) {
                     true -> false,
                     false ->
                         scan_boundary_indexed(
@@ -521,7 +537,8 @@ public machine covered_call(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_indexed(
@@ -539,12 +556,12 @@ public machine covered_call(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> seen,
             false -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, slot_one_based - 1u64);
                 let applies: bool8 = route.machine_id == callee && route.cause == cause;
-                transition applies && (route.unconditional || !discharged(
+                match applies && (route.unconditional || !discharged(
                         program,
                         facts,
                         verdict,
@@ -571,7 +588,8 @@ public machine covered_call(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -588,7 +606,7 @@ public machine covered_call(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> seen,
             remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
             _ -> {
@@ -602,7 +620,7 @@ public machine covered_call(
                     true -> |ir|::boundary_crashes_at(program, remaining - 1).condition,
                     false -> |ir|::crash_conditions_at(program, remaining - 1)
                 };
-                transition applies && ((!boundary && |ir|::crash_routes_at(program, remaining - 1).unconditional) || !discharged(
+                match applies && ((!boundary && |ir|::crash_routes_at(program, remaining - 1).unconditional) || !discharged(
                         program,
                         facts,
                         verdict,
@@ -616,7 +634,8 @@ public machine covered_call(
                     false -> scan_linear(program, facts, verdict, owner, callee, call, cause, block, remaining - 1, seen || applies)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine discharged(
@@ -629,10 +648,10 @@ public machine covered_call(
         block: u32,
         condition: |ir|::CrashCondition
     ) -> bool8 {
-        transition condition {
+        let outcome: bool8 = match condition {
             |ir|::CrashCondition::Word { parameter, literal } -> {
                 let value: u64 = argument(program, call, parameter) as u64;
-                transition value > 0 && value <= |checks|::MAX_CHECKED_VALUES {
+                match value > 0 && value <= |checks|::MAX_CHECKED_VALUES {
                     false -> false,
                     true -> {
                         let range: |checks|::Interval = |checks|::value_range_at(verdict, value - 1);
@@ -674,7 +693,8 @@ public machine covered_call(
                     program.crash_route_count
                 )),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -688,13 +708,14 @@ machine known_nan(
 {
     let value: |ir|::LoweredInst = instruction(program, id);
     let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, id);
-    transition {
+    let outcome: bool8 = match {
         value.type_id != |types|::TYPE_F32 && value.type_id != |types|::TYPE_F64 -> false,
         value.op == |ir|::OP_CONST_FLOAT -> |value_origins|::float_const_is_nan(value),
         value.op == |ir|::OP_DIV -> zero(program, value.arg_a, value.type_id as u32) && zero(program, value.arg_b, value.type_id as u32),
         origin != 0 && origin < id && remaining > 0 -> known_nan(program, block, origin, remaining - 1),
         _ -> false
-    }
+    };
+    outcome
 
     machine zero(
         program: @|ir|::LoweredProgram,
@@ -717,7 +738,7 @@ machine forwards_cpu_feature_crash(
     absent_feature: u8,
     remaining: u64
 ) -> bool8 {
-    match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
+    let outcome: bool8 = match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
         true ->
             scan_indexed(
                 program,
@@ -732,7 +753,8 @@ machine forwards_cpu_feature_crash(
                 program.crash_route_count
             ),
         false -> scan_linear(program, owner, cause, has_required, required_arch, required_feature, absent_arch, absent_feature, remaining)
-    }
+    };
+    outcome
 
     machine covers_cpu_condition(
         caller_cond: |ir|::CrashCondition,
@@ -742,7 +764,7 @@ machine forwards_cpu_feature_crash(
         absent_arch: u8,
         absent_feature: u8
     ) -> bool8 {
-        match caller_cond {
+        let outcome: bool8 = match caller_cond {
             |ir|::CrashCondition::CpuFeatureAbsent { has_required as c_has_req, required_arch as c_req_arch, required_feature as c_req_feat, absent_arch as c_abs_arch, absent_feature as c_abs_feat } ->
                 // Contrapositive: if caller crashes when !c_abs, and c_abs => abs,
                 // then !abs => !c_abs, so every callee crash also fires caller's clause.
@@ -753,7 +775,8 @@ machine forwards_cpu_feature_crash(
                     absent_feature
                 ),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine scan_indexed(
@@ -770,7 +793,7 @@ machine forwards_cpu_feature_crash(
     ) -> bool8
         terminates by budget
     {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
+        let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, slot_one_based - 1u64);
@@ -782,7 +805,7 @@ machine forwards_cpu_feature_crash(
                     absent_arch,
                     absent_feature
                 );
-                transition hit {
+                match hit {
                     true -> true,
                     false ->
                         scan_indexed(
@@ -799,7 +822,8 @@ machine forwards_cpu_feature_crash(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -815,7 +839,7 @@ machine forwards_cpu_feature_crash(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0u64 || remaining > program.crash_routes.length || remaining > program.crash_conditions.length {
+        let outcome: bool8 = match remaining == 0u64 || remaining > program.crash_routes.length || remaining > program.crash_conditions.length {
             true -> false,
             false -> {
                 let route: |ir|::LoweredCrashRoute = |ir|::crash_routes_at(program, remaining - 1u64);
@@ -827,11 +851,12 @@ machine forwards_cpu_feature_crash(
                     absent_arch,
                     absent_feature
                 );
-                transition hit {
+                match hit {
                     true -> true,
                     false -> scan_linear(program, owner, cause, has_required, required_arch, required_feature, absent_arch, absent_feature, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

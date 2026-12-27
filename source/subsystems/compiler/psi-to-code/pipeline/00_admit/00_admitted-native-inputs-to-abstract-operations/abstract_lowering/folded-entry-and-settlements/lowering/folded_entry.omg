@@ -48,7 +48,7 @@ public machine body_binding_lt(
     left: BodyBindingPair,
     right: BodyBindingPair
 ) -> bool8 {
-    match left.boundary_id != right.boundary_id {
+    transition left.boundary_id != right.boundary_id {
         true -> left.boundary_id < right.boundary_id,
         false -> left.machine_id < right.machine_id
     }
@@ -58,7 +58,7 @@ public machine body_binding_lt(
 public machine validate_folded_target_close(
     input: FoldedCloseInput
 ) -> u64 {
-    match input.already_has_folded_target || input.has_optimizations {
+    let outcome: u64 = match input.already_has_folded_target || input.has_optimizations {
         true -> FOLD_ERR_NOT_UNBOUND_PORTABLE,
         false ->
             match !input.folded_closure_valid {
@@ -73,7 +73,8 @@ public machine validate_folded_target_close(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Canonical insertion is shared by entry binding and checked adapter selection.
@@ -83,12 +84,13 @@ public machine insert_body(
     item: BodyBindingPair
 ) -> u64
     requires count < 18446744073709551615u64
-    ensures result <= count + 1 {
-    transition count <= out.length {
+    ensures result <= count + 1
+{
+    let outcome: u64 = match count <= out.length {
         false -> count + 1,
         true -> {
             let position: u64 = find_insert_pos(out, count, item, 0);
-            transition {
+            match {
                 position < count && body_binding_eq(out[position], item) -> count,
                 count >= out.length -> count + 1,
                 _ -> {
@@ -98,7 +100,8 @@ public machine insert_body(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_insert_pos(
         out: @[BodyBindingPair],
@@ -108,15 +111,17 @@ public machine insert_body(
     ) -> u64
         requires byte_length <= out.length && index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u64 = match index < byte_length {
             false -> byte_length,
             true ->
                 match body_binding_lt(out[index], item) {
                     true -> find_insert_pos(out, byte_length, item, index + 1u64),
                     false -> index
                 }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -125,14 +130,15 @@ public machine insert_body(
         cursor: u64
     )
         requires position <= cursor && cursor < out.length
-        terminates by cursor - position {
-        transition cursor > position {
+        terminates by cursor - position
+    {
+        match cursor > position {
             false -> {},
             true -> {
                 out[cursor] = out[cursor - 1u64];
                 shift_right(out, position, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -142,8 +148,9 @@ public machine body_bindings_equal(
     right: @[BodyBindingPair],
     right_len: u64
 ) -> bool8
-    requires left_len <= left.length && right_len <= right.length {
-    match left_len != right_len {
+    requires left_len <= left.length && right_len <= right.length
+{
+    transition left_len != right_len {
         true -> false,
         false -> cmp_loop(left, right, left_len, 0u64)
     }
@@ -155,15 +162,17 @@ public machine body_bindings_equal(
         index: u64
     ) -> bool8
         requires byte_length <= left.length && byte_length <= right.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true ->
                 match body_binding_eq(left[index], right[index]) {
                     false -> false,
                     true -> cmp_loop(left, right, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,13 +193,14 @@ machine count_executable_machines(
 ) -> u64
     requires machine_index <= machines.length
     requires executable_count <= machine_index
-    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending {
-    transition machine_index >= machines.length {
+    terminates by (machines.length - machine_index) -> |nat|::Nat::Descending
+{
+    let outcome: u64 = match machine_index >= machines.length {
         true -> {
             executable_count
         },
         false -> {
-            transition machines[machine_index].block_count > 0u64 {
+            match machines[machine_index].block_count > 0u64 {
                 true -> {
                     count_executable_machines(machines, machine_index + 1u64, executable_count + 1u64)
                 },
@@ -199,7 +209,8 @@ machine count_executable_machines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine capture_folded_entry_roots(
@@ -227,13 +238,14 @@ public machine contains_identifier(
     identifier_index: u64
 ) -> bool8
     requires identifier_index <= identifiers.length
-    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
-    transition identifier_index >= identifiers.length {
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match identifier_index >= identifiers.length {
         true -> {
             false
         },
         false -> {
-            transition identifiers[identifier_index] == needle {
+            match identifiers[identifier_index] == needle {
                 true -> {
                     true
                 },
@@ -242,7 +254,8 @@ public machine contains_identifier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // FoldedEntryReach::bind. The selected bodies and reached boundary IDs
@@ -282,14 +295,14 @@ public machine bind_folded_entry_closure(
     bodies: @mutable [BodyBindingPair],
     output: @mutable [|fc|::FoldedConstantDependencySpec]
 ) -> FoldedClosure {
-    transition {
+    let outcome: FoldedClosure = match {
         program == 0 || program != reach.program || target == 0 || target != reach.target -> FoldedClosure { status: FOLD_ERR_PROGRAM_OR_TARGET_MISMATCH, .. },
         !reach.has_scalar_applications -> FoldedClosure { .. },
         plans.length != independent.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
         _ -> {
             let layout: bool8 = reach.only_layout_observations && reached.length == 0;
             let result: FoldedClosure = collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, 0, FoldedClosure { .. });
-            transition {
+            match {
                 result.status != FOLD_OK -> result,
                 result.body_count > bodies.length || !body_bindings_equal(bodies, result.body_count, selected, selected.length) ->
                     FoldedClosure { status: FOLD_ERR_LOGICAL_BODIES_MISMATCH, .. },
@@ -297,7 +310,8 @@ public machine bind_folded_entry_closure(
                 _ -> result
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -315,15 +329,16 @@ machine collect(
     current: FoldedClosure
 ) -> FoldedClosure
     requires index <= rows.length && plans.length == independent.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: FoldedClosure = match {
         index == rows.length || current.status != FOLD_OK -> current,
         _ -> {
             let row: |sel|::SelectedCheckedInvocationRow = rows[index];
             let position: u64 = row.plan_index;
             let first: u64 = row.candidates_start;
             let count: u64 = row.candidates_len;
-            transition {
+            match {
                 position >= plans.length || first > choices.length || count > choices.length - first -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
                 plans[position].target_id == 0 -> FoldedClosure { status: FOLD_ERR_MISSING_PLAN_TARGET, .. },
                 plans[position].target_id != target -> FoldedClosure { status: FOLD_ERR_WRONG_PLAN_TARGET, .. },
@@ -344,7 +359,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_row(
@@ -360,8 +376,9 @@ machine bind_row(
     current: FoldedClosure
 ) -> FoldedClosure
     requires index <= choices.length
-    terminates by choices.length - index {
-    transition {
+    terminates by choices.length - index
+{
+    let outcome: FoldedClosure = match {
         index == choices.length -> current,
         current.body_count == 18446744073709551615u64 -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
         choices[index].candidate_index >= candidates.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
@@ -404,13 +421,14 @@ machine bind_row(
                     next.dependency_count = insert_dependency(output, current.dependency_count, dep, 0);
                 }
             };
-            transition {
+            match {
                 body.boundary_id == 0 || body.machine_id == 0 -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
                 next.dependency_count > output.length || next.body_count > bodies.length -> FoldedClosure { status: FOLD_ERR_OUTPUT_CAPACITY, .. },
                 _ -> bind_row(plan, independent, layout, reached, choices, candidates, bodies, output, index + 1, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust orders dependencies by deployment, requirement, plan and optional
@@ -419,13 +437,14 @@ machine precedes(
     left: |fc|::FoldedConstantDependencySpec,
     right: |fc|::FoldedConstantDependencySpec
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         left.requirement_id != right.requirement_id -> left.requirement_id < right.requirement_id,
         !|si|::digest_eq(left.plan_digest, right.plan_digest) -> |si|::digest_lt(left.plan_digest, right.plan_digest),
         left.boundary_id != right.boundary_id -> left.boundary_id < right.boundary_id,
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         _ -> left.provider_declaration_id < right.provider_declaration_id
-    }
+    };
+    outcome
 }
 
 // A repeated identical dependency consumes no extra output slot.
@@ -436,8 +455,9 @@ machine insert_dependency(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: u64 = match {
         count > output.length -> count,
         index < count && precedes(output[index], dep) -> insert_dependency(output, count, dep, index + 1),
         index < count && !precedes(dep, output[index]) -> count,
@@ -447,7 +467,8 @@ machine insert_dependency(
             output[index] = dep;
             count + 1
         }
-    }
+    };
+    outcome
 
     machine shift(
         output: @mutable [|fc|::FoldedConstantDependencySpec],
@@ -455,13 +476,14 @@ machine insert_dependency(
         index: u64
     )
         requires start <= index && index < output.length
-        terminates by index - start {
-        transition index > start {
+        terminates by index - start
+    {
+        match index > start {
             false -> {},
             true -> {
                 output[index] = output[index - 1];
                 shift(output, start, index - 1)
             }
-        }
+        };
     }
 }

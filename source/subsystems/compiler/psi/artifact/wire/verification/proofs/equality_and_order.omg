@@ -22,8 +22,9 @@ machine identify(
     index: u64
 ) -> u32
     requires index <= terms.entries.length
-    terminates by terms.entries.length - index {
-    transition {
+    terminates by terms.entries.length - index
+{
+    let outcome: u32 = match {
         start >= end || end > bytes.length || index == terms.entries.length -> 0,
         index == terms.count -> {
             terms.entries[index] = |views|::FieldSpan { offset: start, length: end - start };
@@ -32,7 +33,8 @@ machine identify(
         },
         |views|::view_bytes_equal(bytes, terms.entries[index], @bytes[start..end]) -> (index + 1) as u32,
         _ -> identify(bytes, terms, start, end, index + 1)
-    }
+    };
+    outcome
 }
 
 machine relation(
@@ -51,7 +53,7 @@ machine relation(
         _ -> INVALID
     };
     let pair: |prop|::Operands = statement.operands;
-    transition kind == INVALID {
+    let outcome: |kernel|::BinaryRelation = match kind == INVALID {
         true -> |kernel|::BinaryRelation { kind: INVALID, .. },
         false -> {
             let left: u32 = identify(bytes, terms, pair.left, pair.right, 0);
@@ -68,7 +70,8 @@ machine relation(
                 right: right
             }
         }
-    }
+    };
+    outcome
 }
 
 // An order conclusion can use a different representation. Compare the
@@ -84,7 +87,7 @@ machine order_result(
     result: |kernel|::BinaryRelation,
     weakening: bool8
 ) -> |kernel|::BinaryRelation {
-    transition {
+    let outcome: |kernel|::BinaryRelation = match {
         result.kind == |kernel|::PROP_MATH_LE && first.is_integer_carrier && |normalize|::matches_order(bytes, left, right, conclusion, false) ->
             |kernel|::BinaryRelation {
                 kind: |kernel|::PROP_LE,
@@ -102,7 +105,8 @@ machine order_result(
                 ..
             },
         _ -> result
-    }
+    };
+    outcome
 }
 
 public machine checks(
@@ -121,7 +125,7 @@ public machine conclusions_match(
     conclusion: |prop|::Statement
 ) -> bool8 {
     mutable terms: Terms;
-    transition {
+    let outcome: bool8 = match {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64) ->
             |kernel|::check_reflexive_equality(relation(bytes, @mutable terms, conclusion)) == |kernel|::RULE_CHECK_OK,
         premises.length == 1 -> {
@@ -151,5 +155,6 @@ public machine conclusions_match(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

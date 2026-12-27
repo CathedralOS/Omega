@@ -9,7 +9,8 @@ public machine slice_index<Element [copy]>(
     items: @[Element],
     index: u64
 ) -> Element
-    requires index < items.length {
+    requires index < items.length
+{
     items[index]
 }
 
@@ -19,7 +20,8 @@ public machine slice_range<'backing, Element>(
     end: u64
 ) -> @'backing [Element]
     requires start <= end && end <= items.length
-    ensures result.length == end - start {
+    ensures result.length == end - start
+{
     @items[start..end]
 }
 
@@ -33,14 +35,15 @@ public machine copy_range<Element [copy]>(
     destination: u64,
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         first > input.length || count > input.length - first -> false,
         destination > output.length || count > output.length - destination -> false,
         _ -> {
             copy_elements::<Element>(@input[first..first + count], @mutable output[destination..destination + count], 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_elements<Item [copy]>(
         source: @[Item],
@@ -48,36 +51,77 @@ public machine copy_range<Element [copy]>(
         index: u64
     )
         requires index <= source.length && source.length == target.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition {
-            source.length >= 8u64 && index <= source.length - 8u64 -> {
-                target [index] = source[index];
-                target [index + 1u64] = source[index + 1u64];
-                target [index + 2u64] = source[index + 2u64];
-                target [index + 3u64] = source[index + 3u64];
-                target [index + 4u64] = source[index + 4u64];
-                target [index + 5u64] = source[index + 5u64];
-                target [index + 6u64] = source[index + 6u64];
-                target [index + 7u64] = source[index + 7u64];
-                copy_elements::<Item>(source, target, index + 8u64)
-            },
-            source.length >= 4u64 && index <= source.length - 4u64 -> {
-                target [index] = source[index];
-                target [index + 1u64] = source[index + 1u64];
-                target [index + 2u64] = source[index + 2u64];
-                target [index + 3u64] = source[index + 3u64];
-                copy_elements::<Item>(source, target, index + 4u64)
-            },
-            source.length >= 2u64 && index <= source.length - 2u64 -> {
-                target [index] = source[index];
-                target [index + 1u64] = source[index + 1u64];
-                copy_elements::<Item>(source, target, index + 2u64)
-            },
-            index < source.length -> {
-                target [index] = source[index];
-                copy_elements::<Item>(source, target, index + 1u64)
-            },
+            source.length >= 8u64 && index <= source.length - 8u64 -> copy_elements_advance(source, target, index),
+            source.length >= 4u64 && index <= source.length - 4u64 -> copy_elements_advance_2(source, target, index),
+            source.length >= 2u64 && index <= source.length - 2u64 -> copy_elements_advance_3(source, target, index),
+            index < source.length -> copy_elements_advance_4(source, target, index),
             _ -> {}
+        }
+
+        machine copy_elements_advance(
+            source: @[Item],
+            target: @mutable [Item],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length
+            terminates by source.length - index
+            requires source.length >= 8u64 && index <= source.length - 8u64
+        {
+            target [index] = source[index];
+            target [index + 1u64] = source[index + 1u64];
+            target [index + 2u64] = source[index + 2u64];
+            target [index + 3u64] = source[index + 3u64];
+            target [index + 4u64] = source[index + 4u64];
+            target [index + 5u64] = source[index + 5u64];
+            target [index + 6u64] = source[index + 6u64];
+            target [index + 7u64] = source[index + 7u64];
+            copy_elements::<Item>(source, target, index + 8u64)
+        }
+
+        machine copy_elements_advance_2(
+            source: @[Item],
+            target: @mutable [Item],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length
+            terminates by source.length - index
+            requires source.length >= 4u64 && index <= source.length - 4u64
+        {
+            target [index] = source[index];
+            target [index + 1u64] = source[index + 1u64];
+            target [index + 2u64] = source[index + 2u64];
+            target [index + 3u64] = source[index + 3u64];
+            copy_elements::<Item>(source, target, index + 4u64)
+        }
+
+        machine copy_elements_advance_3(
+            source: @[Item],
+            target: @mutable [Item],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length
+            terminates by source.length - index
+            requires source.length >= 2u64 && index <= source.length - 2u64
+        {
+            target [index] = source[index];
+            target [index + 1u64] = source[index + 1u64];
+            copy_elements::<Item>(source, target, index + 2u64)
+        }
+
+        machine copy_elements_advance_4(
+            source: @[Item],
+            target: @mutable [Item],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length
+            terminates by source.length - index
+            requires index < source.length
+        {
+            target [index] = source[index];
+            copy_elements::<Item>(source, target, index + 1u64)
         }
     }
 }
@@ -91,8 +135,9 @@ public machine copy_bytes_range(
     destination: u64,
     count: u64
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         first > input.length || count > input.length - first -> false,
         destination > output.length || count > output.length - destination -> false,
         count == 0u64 -> true,
@@ -100,16 +145,18 @@ public machine copy_bytes_range(
             copy_exact(@input[first..first + count], @mutable output[destination..destination + count]);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_exact(
         source: @[u8],
         target: @mutable [u8]
     )
         requires source.length == target.length && source.length > 0u64
-        reaches none {
+        reaches none
+    {
         let len: u64 = source.length;
-        transition {
+        match {
             len <= 3u64 -> {
                 target [0u64] = source[0u64];
                 match len >= 2u64 {
@@ -143,7 +190,7 @@ public machine copy_bytes_range(
                 |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
             },
             _ -> copy_large(source, target, 0u64)
-        }
+        };
     }
 
     machine copy_large(
@@ -153,77 +200,122 @@ public machine copy_bytes_range(
     )
         requires index <= source.length && source.length == target.length && source.length > 32u64
         reaches none
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition {
-            source.length >= 128u64 && index <= source.length - 128u64 -> {
-                let word_0: u64 = |byte_obs|::load_u64_le(source, index);
-                let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
-                let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
-                let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
-                |byte_obs|::store_u64_le(target, index, word_0);
-                |byte_obs|::store_u64_le(target, index + 8u64, word_1);
-                |byte_obs|::store_u64_le(target, index + 16u64, word_2);
-                |byte_obs|::store_u64_le(target, index + 24u64, word_3);
-                let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
-                let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
-                let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
-                let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
-                |byte_obs|::store_u64_le(target, index + 32u64, word_4);
-                |byte_obs|::store_u64_le(target, index + 40u64, word_5);
-                |byte_obs|::store_u64_le(target, index + 48u64, word_6);
-                |byte_obs|::store_u64_le(target, index + 56u64, word_7);
-                let word_8: u64 = |byte_obs|::load_u64_le(source, index + 64u64);
-                let word_9: u64 = |byte_obs|::load_u64_le(source, index + 72u64);
-                let word_10: u64 = |byte_obs|::load_u64_le(source, index + 80u64);
-                let word_11: u64 = |byte_obs|::load_u64_le(source, index + 88u64);
-                |byte_obs|::store_u64_le(target, index + 64u64, word_8);
-                |byte_obs|::store_u64_le(target, index + 72u64, word_9);
-                |byte_obs|::store_u64_le(target, index + 80u64, word_10);
-                |byte_obs|::store_u64_le(target, index + 88u64, word_11);
-                let word_12: u64 = |byte_obs|::load_u64_le(source, index + 96u64);
-                let word_13: u64 = |byte_obs|::load_u64_le(source, index + 104u64);
-                let word_14: u64 = |byte_obs|::load_u64_le(source, index + 112u64);
-                let word_15: u64 = |byte_obs|::load_u64_le(source, index + 120u64);
-                |byte_obs|::store_u64_le(target, index + 96u64, word_12);
-                |byte_obs|::store_u64_le(target, index + 104u64, word_13);
-                |byte_obs|::store_u64_le(target, index + 112u64, word_14);
-                |byte_obs|::store_u64_le(target, index + 120u64, word_15);
-                copy_large(source, target, index + 128u64)
-            },
-            source.length >= 64u64 && index <= source.length - 64u64 -> {
-                let word_0: u64 = |byte_obs|::load_u64_le(source, index);
-                let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
-                let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
-                let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
-                |byte_obs|::store_u64_le(target, index, word_0);
-                |byte_obs|::store_u64_le(target, index + 8u64, word_1);
-                |byte_obs|::store_u64_le(target, index + 16u64, word_2);
-                |byte_obs|::store_u64_le(target, index + 24u64, word_3);
-                let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
-                let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
-                let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
-                let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
-                |byte_obs|::store_u64_le(target, index + 32u64, word_4);
-                |byte_obs|::store_u64_le(target, index + 40u64, word_5);
-                |byte_obs|::store_u64_le(target, index + 48u64, word_6);
-                |byte_obs|::store_u64_le(target, index + 56u64, word_7);
-                copy_large(source, target, index + 64u64)
-            },
-            index <= source.length - 32u64 -> {
-                |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
-                |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
-                |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
-                |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
-                copy_large(source, target, index + 32u64)
-            },
-            index < source.length -> {
-                let tail_off: u64 = source.length - 32u64;
-                |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
-                |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
-                |byte_obs|::store_u64_le(target, tail_off + 16u64, |byte_obs|::load_u64_le(source, tail_off + 16u64));
-                |byte_obs|::store_u64_le(target, tail_off + 24u64, |byte_obs|::load_u64_le(source, tail_off + 24u64));
-            },
+            source.length >= 128u64 && index <= source.length - 128u64 -> copy_large_advance(source, target, index),
+            source.length >= 64u64 && index <= source.length - 64u64 -> copy_large_advance_2(source, target, index),
+            index <= source.length - 32u64 -> copy_large_advance_3(source, target, index),
+            index < source.length -> copy_large_finish(source, target, index),
             _ -> {}
+        }
+
+        machine copy_large_advance(
+            source: @[u8],
+            target: @mutable [u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length && source.length > 32u64
+            reaches none
+            terminates by source.length - index
+            requires source.length >= 128u64 && index <= source.length - 128u64
+        {
+            let word_0: u64 = |byte_obs|::load_u64_le(source, index);
+            let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
+            let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
+            let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
+            |byte_obs|::store_u64_le(target, index, word_0);
+            |byte_obs|::store_u64_le(target, index + 8u64, word_1);
+            |byte_obs|::store_u64_le(target, index + 16u64, word_2);
+            |byte_obs|::store_u64_le(target, index + 24u64, word_3);
+            let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
+            let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
+            let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
+            let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
+            |byte_obs|::store_u64_le(target, index + 32u64, word_4);
+            |byte_obs|::store_u64_le(target, index + 40u64, word_5);
+            |byte_obs|::store_u64_le(target, index + 48u64, word_6);
+            |byte_obs|::store_u64_le(target, index + 56u64, word_7);
+            let word_8: u64 = |byte_obs|::load_u64_le(source, index + 64u64);
+            let word_9: u64 = |byte_obs|::load_u64_le(source, index + 72u64);
+            let word_10: u64 = |byte_obs|::load_u64_le(source, index + 80u64);
+            let word_11: u64 = |byte_obs|::load_u64_le(source, index + 88u64);
+            |byte_obs|::store_u64_le(target, index + 64u64, word_8);
+            |byte_obs|::store_u64_le(target, index + 72u64, word_9);
+            |byte_obs|::store_u64_le(target, index + 80u64, word_10);
+            |byte_obs|::store_u64_le(target, index + 88u64, word_11);
+            let word_12: u64 = |byte_obs|::load_u64_le(source, index + 96u64);
+            let word_13: u64 = |byte_obs|::load_u64_le(source, index + 104u64);
+            let word_14: u64 = |byte_obs|::load_u64_le(source, index + 112u64);
+            let word_15: u64 = |byte_obs|::load_u64_le(source, index + 120u64);
+            |byte_obs|::store_u64_le(target, index + 96u64, word_12);
+            |byte_obs|::store_u64_le(target, index + 104u64, word_13);
+            |byte_obs|::store_u64_le(target, index + 112u64, word_14);
+            |byte_obs|::store_u64_le(target, index + 120u64, word_15);
+            copy_large(source, target, index + 128u64)
+        }
+
+        machine copy_large_advance_2(
+            source: @[u8],
+            target: @mutable [u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length && source.length > 32u64
+            reaches none
+            terminates by source.length - index
+            requires source.length >= 64u64 && index <= source.length - 64u64
+        {
+            let word_0: u64 = |byte_obs|::load_u64_le(source, index);
+            let word_1: u64 = |byte_obs|::load_u64_le(source, index + 8u64);
+            let word_2: u64 = |byte_obs|::load_u64_le(source, index + 16u64);
+            let word_3: u64 = |byte_obs|::load_u64_le(source, index + 24u64);
+            |byte_obs|::store_u64_le(target, index, word_0);
+            |byte_obs|::store_u64_le(target, index + 8u64, word_1);
+            |byte_obs|::store_u64_le(target, index + 16u64, word_2);
+            |byte_obs|::store_u64_le(target, index + 24u64, word_3);
+            let word_4: u64 = |byte_obs|::load_u64_le(source, index + 32u64);
+            let word_5: u64 = |byte_obs|::load_u64_le(source, index + 40u64);
+            let word_6: u64 = |byte_obs|::load_u64_le(source, index + 48u64);
+            let word_7: u64 = |byte_obs|::load_u64_le(source, index + 56u64);
+            |byte_obs|::store_u64_le(target, index + 32u64, word_4);
+            |byte_obs|::store_u64_le(target, index + 40u64, word_5);
+            |byte_obs|::store_u64_le(target, index + 48u64, word_6);
+            |byte_obs|::store_u64_le(target, index + 56u64, word_7);
+            copy_large(source, target, index + 64u64)
+        }
+
+        machine copy_large_advance_3(
+            source: @[u8],
+            target: @mutable [u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length && source.length > 32u64
+            reaches none
+            terminates by source.length - index
+            requires index <= source.length - 32u64
+        {
+            |byte_obs|::store_u64_le(target, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(target, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            |byte_obs|::store_u64_le(target, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+            |byte_obs|::store_u64_le(target, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            copy_large(source, target, index + 32u64)
+        }
+
+        machine copy_large_finish(
+            source: @[u8],
+            target: @mutable [u8],
+            index: u64
+        )
+            requires index <= source.length && source.length == target.length && source.length > 32u64
+            reaches none
+            terminates by source.length - index
+            requires index < source.length
+        {
+            let tail_off: u64 = source.length - 32u64;
+            |byte_obs|::store_u64_le(target, tail_off, |byte_obs|::load_u64_le(source, tail_off));
+            |byte_obs|::store_u64_le(target, tail_off + 8u64, |byte_obs|::load_u64_le(source, tail_off + 8u64));
+            |byte_obs|::store_u64_le(target, tail_off + 16u64, |byte_obs|::load_u64_le(source, tail_off + 16u64));
+            |byte_obs|::store_u64_le(target, tail_off + 24u64, |byte_obs|::load_u64_le(source, tail_off + 24u64));
         }
     }
 }
@@ -234,7 +326,8 @@ public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         left.length != right.length -> false,
         left.length == 0u64 -> true,
@@ -246,9 +339,10 @@ public machine bytes_equal(
         right: @[u8]
     ) -> bool8
         requires left.length == right.length && left.length > 0u64
-        reaches none {
+        reaches none
+    {
         let len: u64 = left.length;
-        transition {
+        let outcome: bool8 = match {
             len == 1u64 -> left[0u64] == right[0u64],
             len == 2u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64],
             len == 3u64 -> left[0u64] == right[0u64] && left[1u64] == right[1u64] && left[2u64] == right[2u64],
@@ -273,7 +367,8 @@ public machine bytes_equal(
                 ((d0 | d1) | (d2 | d3)) == 0u64
             },
             _ -> equal_large(left, right, 0u64)
-        }
+        };
+        outcome
     }
 
     machine equal_32(
@@ -282,7 +377,8 @@ public machine bytes_equal(
         offset: u64
     ) -> bool8
         requires left.length == right.length && left.length >= 32u64 && offset <= left.length - 32u64
-        reaches none {
+        reaches none
+    {
         let d0: u64 = |byte_obs|::load_u64_le(left, offset) ^ |byte_obs|::load_u64_le(right, offset);
         let d1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64) ^ |byte_obs|::load_u64_le(right, offset + 8u64);
         let d2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64) ^ |byte_obs|::load_u64_le(right, offset + 16u64);
@@ -297,20 +393,47 @@ public machine bytes_equal(
     ) -> bool8
         requires left.length == right.length && left.length > 32u64 && offset <= left.length
         reaches none
-        terminates by left.length - offset {
+        terminates by left.length - offset
+    {
         transition {
-            left.length >= 64u64 && offset <= left.length - 64u64 ->
-                match equal_32(left, right, offset) && equal_32(left, right, offset + 32u64) {
-                    true -> equal_large(left, right, offset + 64u64),
-                    false -> false
-                },
-            offset <= left.length - 32u64 ->
-                match equal_32(left, right, offset) {
-                    true -> equal_large(left, right, offset + 32u64),
-                    false -> false
-                },
+            left.length >= 64u64 && offset <= left.length - 64u64 -> equal_large_advance(left, right, offset),
+            offset <= left.length - 32u64 -> equal_large_advance_2(left, right, offset),
             offset < left.length -> equal_32(left, right, left.length - 32u64),
             _ -> true
+        }
+
+        machine equal_large_advance(
+            left: @[u8],
+            right: @[u8],
+            offset: u64
+        ) -> bool8
+            requires left.length == right.length && left.length > 32u64 && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires left.length >= 64u64 && offset <= left.length - 64u64
+        {
+            let selected_branch: bool8 = equal_32(left, right, offset) && equal_32(left, right, offset + 32u64);
+            transition selected_branch {
+                true -> equal_large(left, right, offset + 64u64),
+                false -> false
+            }
+        }
+
+        machine equal_large_advance_2(
+            left: @[u8],
+            right: @[u8],
+            offset: u64
+        ) -> bool8
+            requires left.length == right.length && left.length > 32u64 && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires offset <= left.length - 32u64
+        {
+            let selected_branch: bool8 = equal_32(left, right, offset);
+            transition selected_branch {
+                true -> equal_large(left, right, offset + 32u64),
+                false -> false
+            }
         }
     }
 }
@@ -322,7 +445,8 @@ public machine bytes_compare(
     left: @[u8],
     right: @[u8]
 ) -> i8
-    reaches none {
+    reaches none
+{
     let shared_len: u64 = match left.length <= right.length {
         true -> left.length,
         false -> right.length
@@ -338,26 +462,71 @@ public machine bytes_compare(
     ) -> i8
         requires left.length == right.length && offset <= left.length
         reaches none
-        terminates by left.length - offset {
+        terminates by left.length - offset
+    {
         transition offset < left.length {
-            true -> {
-                let left_byte: u8 = left[offset];
-                let right_byte: u8 = right[offset];
-                match left_byte < right_byte {
-                    true -> -1i8,
-                    false ->
-                        match left_byte > right_byte {
-                            true -> 1i8,
-                            false -> compare_tail_bytes(left, right, offset + 1u64, left_total, right_total)
-                        }
+            true -> compare_tail_bytes_advance(left, right, offset, left_total, right_total),
+            false -> compare_tail_bytes_finish(left, right, offset, left_total, right_total)
+        }
+
+        machine compare_tail_bytes_advance(
+            left: @[u8],
+            right: @[u8],
+            offset: u64,
+            left_total: u64,
+            right_total: u64
+        ) -> i8
+            requires left.length == right.length && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires offset < left.length
+        {
+            let left_byte: u8 = left[offset];
+            let right_byte: u8 = right[offset];
+            transition left_byte < right_byte {
+                true -> -1i8,
+                false -> compare_tail_bytes_step_2(left, right, offset, left_total, right_total, left_byte, right_byte)
+            }
+
+            machine compare_tail_bytes_step_2(
+                left: @[u8],
+                right: @[u8],
+                offset: u64,
+                left_total: u64,
+                right_total: u64,
+                left_byte: u8,
+                right_byte: u8
+            ) -> i8
+                requires left.length == right.length && offset <= left.length
+                reaches none
+                terminates by left.length - offset
+                requires offset < left.length
+                requires left_byte >= right_byte
+            {
+                transition left_byte > right_byte {
+                    true -> 1i8,
+                    false -> compare_tail_bytes(left, right, offset + 1u64, left_total, right_total)
                 }
-            },
-            false ->
-                match {
-                    left_total < right_total -> -1i8,
-                    left_total > right_total -> 1i8,
-                    _ -> 0i8
-                }
+            }
+        }
+
+        machine compare_tail_bytes_finish(
+            left: @[u8],
+            right: @[u8],
+            offset: u64,
+            left_total: u64,
+            right_total: u64
+        ) -> i8
+            requires left.length == right.length && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires offset >= left.length
+        {
+            transition {
+                left_total < right_total -> -1i8,
+                left_total > right_total -> 1i8,
+                _ -> 0i8
+            }
         }
     }
 
@@ -365,11 +534,12 @@ public machine bytes_compare(
         left_word: u64,
         right_word: u64
     ) -> i8
-        reaches none {
+        reaches none
+    {
         let shift: u64 = (|int_ops|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
         let left_byte: u64 = (left_word >> shift) & 255u64;
         let right_byte: u64 = (right_word >> shift) & 255u64;
-        match left_byte < right_byte {
+        transition left_byte < right_byte {
             true -> -1i8,
             false -> 1i8
         }
@@ -384,45 +554,107 @@ public machine bytes_compare(
     ) -> i8
         requires left.length == right.length && offset <= left.length
         reaches none
-        terminates by left.length - offset {
+        terminates by left.length - offset
+    {
         transition {
-            left.length >= 32u64 && offset <= left.length - 32u64 -> {
-                let l0: u64 = |byte_obs|::load_u64_le(left, offset);
-                let r0: u64 = |byte_obs|::load_u64_le(right, offset);
-                let l1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64);
-                let r1: u64 = |byte_obs|::load_u64_le(right, offset + 8u64);
-                let l2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64);
-                let r2: u64 = |byte_obs|::load_u64_le(right, offset + 16u64);
-                let l3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64);
-                let r3: u64 = |byte_obs|::load_u64_le(right, offset + 24u64);
-                transition (((l0 ^ r0) | (l1 ^ r1)) | ((l2 ^ r2) | (l3 ^ r3))) == 0u64 {
-                    true -> compare_prefix(left, right, offset + 32u64, left_total, right_total),
-                    false ->
-                        match {
-                            l0 != r0 -> resolve_u64_diff(l0, r0),
-                            l1 != r1 -> resolve_u64_diff(l1, r1),
-                            l2 != r2 -> resolve_u64_diff(l2, r2),
-                            _ -> resolve_u64_diff(l3, r3)
-                        }
-                }
-            },
-            left.length - offset >= 8u64 -> {
-                let left_word: u64 = |byte_obs|::load_u64_le(left, offset);
-                let right_word: u64 = |byte_obs|::load_u64_le(right, offset);
-                transition left_word == right_word {
-                    true -> compare_prefix(left, right, offset + 8u64, left_total, right_total),
-                    false -> resolve_u64_diff(left_word, right_word)
-                }
-            },
-            left.length - offset >= 4u64 -> {
-                let left_word: u64 = |byte_obs|::load_u32_le(left, offset) as u64;
-                let right_word: u64 = |byte_obs|::load_u32_le(right, offset) as u64;
-                transition left_word == right_word {
-                    true -> compare_tail_bytes(left, right, offset + 4u64, left_total, right_total),
-                    false -> resolve_u64_diff(left_word, right_word)
-                }
-            },
+            left.length >= 32u64 && offset <= left.length - 32u64 -> compare_prefix_advance(left, right, offset, left_total, right_total),
+            left.length - offset >= 8u64 -> compare_prefix_advance_2(left, right, offset, left_total, right_total),
+            left.length - offset >= 4u64 -> compare_prefix_finish(left, right, offset, left_total, right_total),
             _ -> compare_tail_bytes(left, right, offset, left_total, right_total)
+        }
+
+        machine compare_prefix_advance(
+            left: @[u8],
+            right: @[u8],
+            offset: u64,
+            left_total: u64,
+            right_total: u64
+        ) -> i8
+            requires left.length == right.length && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires left.length >= 32u64 && offset <= left.length - 32u64
+        {
+            let l0: u64 = |byte_obs|::load_u64_le(left, offset);
+            let r0: u64 = |byte_obs|::load_u64_le(right, offset);
+            let l1: u64 = |byte_obs|::load_u64_le(left, offset + 8u64);
+            let r1: u64 = |byte_obs|::load_u64_le(right, offset + 8u64);
+            let l2: u64 = |byte_obs|::load_u64_le(left, offset + 16u64);
+            let r2: u64 = |byte_obs|::load_u64_le(right, offset + 16u64);
+            let l3: u64 = |byte_obs|::load_u64_le(left, offset + 24u64);
+            let r3: u64 = |byte_obs|::load_u64_le(right, offset + 24u64);
+            transition (((l0 ^ r0) | (l1 ^ r1)) | ((l2 ^ r2) | (l3 ^ r3))) == 0u64 {
+                true -> compare_prefix(left, right, offset + 32u64, left_total, right_total),
+                false -> compare_prefix_step_2(left, right, offset, left_total, right_total, l0, r0, l1, r1, l2, r2, l3, r3)
+            }
+
+            machine compare_prefix_step_2(
+                left: @[u8],
+                right: @[u8],
+                offset: u64,
+                left_total: u64,
+                right_total: u64,
+                l0: u64,
+                r0: u64,
+                l1: u64,
+                r1: u64,
+                l2: u64,
+                r2: u64,
+                l3: u64,
+                r3: u64
+            ) -> i8
+                requires left.length == right.length && offset <= left.length
+                reaches none
+                terminates by left.length - offset
+                requires left.length >= 32u64 && offset <= left.length - 32u64
+            {
+                transition {
+                    l0 != r0 -> resolve_u64_diff(l0, r0),
+                    l1 != r1 -> resolve_u64_diff(l1, r1),
+                    l2 != r2 -> resolve_u64_diff(l2, r2),
+                    _ -> resolve_u64_diff(l3, r3)
+                }
+            }
+        }
+
+        machine compare_prefix_advance_2(
+            left: @[u8],
+            right: @[u8],
+            offset: u64,
+            left_total: u64,
+            right_total: u64
+        ) -> i8
+            requires left.length == right.length && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires left.length - offset >= 8u64
+        {
+            let left_word: u64 = |byte_obs|::load_u64_le(left, offset);
+            let right_word: u64 = |byte_obs|::load_u64_le(right, offset);
+            transition left_word == right_word {
+                true -> compare_prefix(left, right, offset + 8u64, left_total, right_total),
+                false -> resolve_u64_diff(left_word, right_word)
+            }
+        }
+
+        machine compare_prefix_finish(
+            left: @[u8],
+            right: @[u8],
+            offset: u64,
+            left_total: u64,
+            right_total: u64
+        ) -> i8
+            requires left.length == right.length && offset <= left.length
+            reaches none
+            terminates by left.length - offset
+            requires left.length - offset >= 4u64
+        {
+            let left_word: u64 = |byte_obs|::load_u32_le(left, offset) as u64;
+            let right_word: u64 = |byte_obs|::load_u32_le(right, offset) as u64;
+            transition left_word == right_word {
+                true -> compare_tail_bytes(left, right, offset + 4u64, left_total, right_total),
+                false -> resolve_u64_diff(left_word, right_word)
+            }
         }
     }
 }
@@ -431,7 +663,8 @@ public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition haystack.length < prefix.length {
         true -> false,
         false -> bytes_equal(@haystack[0u64..prefix.length], prefix)
@@ -442,7 +675,8 @@ public machine bytes_ends_with(
     haystack: @[u8],
     suffix: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition haystack.length < suffix.length {
         true -> false,
         false -> bytes_equal(@haystack[haystack.length - suffix.length..haystack.length], suffix)
@@ -455,9 +689,10 @@ public machine fill_bytes(
     output: @mutable [u8],
     value: u8
 )
-    reaches none {
+    reaches none
+{
     let len: u64 = output.length;
-    transition {
+    match {
         len == 0u64 -> {},
         len <= 3u64 -> {
             output[0u64] = value;
@@ -476,7 +711,7 @@ public machine fill_bytes(
         },
         _ -> {
             let word64: u64 = (value as u64) *% SWAR_LO_BITS;
-            transition {
+            match {
                 len <= 7u64 -> {
                     let word32: u32 = (word64 & 0xffffffffu64) as u32;
                     |byte_obs|::store_u32_le(output, 0u64, word32);
@@ -496,7 +731,7 @@ public machine fill_bytes(
                 _ -> fill_large(output, word64, 0u64)
             }
         }
-    }
+    };
 
     machine fill_large(
         target: @mutable [u8],
@@ -505,34 +740,68 @@ public machine fill_bytes(
     )
         requires offset <= target.length && target.length > 32u64
         reaches none
-        terminates by target.length - offset {
+        terminates by target.length - offset
+    {
         transition {
-            target.length >= 64u64 && offset <= target.length - 64u64 -> {
-                |byte_obs|::store_u64_le(target, offset, word64);
-                |byte_obs|::store_u64_le(target, offset + 8u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 16u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 24u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 32u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 40u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 48u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 56u64, word64);
-                fill_large(target, word64, offset + 64u64)
-            },
-            offset <= target.length - 32u64 -> {
-                |byte_obs|::store_u64_le(target, offset, word64);
-                |byte_obs|::store_u64_le(target, offset + 8u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 16u64, word64);
-                |byte_obs|::store_u64_le(target, offset + 24u64, word64);
-                fill_large(target, word64, offset + 32u64)
-            },
-            offset < target.length -> {
-                let tail_off: u64 = target.length - 32u64;
-                |byte_obs|::store_u64_le(target, tail_off, word64);
-                |byte_obs|::store_u64_le(target, tail_off + 8u64, word64);
-                |byte_obs|::store_u64_le(target, tail_off + 16u64, word64);
-                |byte_obs|::store_u64_le(target, tail_off + 24u64, word64);
-            },
+            target.length >= 64u64 && offset <= target.length - 64u64 -> fill_large_advance(target, word64, offset),
+            offset <= target.length - 32u64 -> fill_large_advance_2(target, word64, offset),
+            offset < target.length -> fill_large_finish(target, word64, offset),
             _ -> {}
+        }
+
+        machine fill_large_advance(
+            target: @mutable [u8],
+            word64: u64,
+            offset: u64
+        )
+            requires offset <= target.length && target.length > 32u64
+            reaches none
+            terminates by target.length - offset
+            requires target.length >= 64u64 && offset <= target.length - 64u64
+        {
+            |byte_obs|::store_u64_le(target, offset, word64);
+            |byte_obs|::store_u64_le(target, offset + 8u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 16u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 24u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 32u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 40u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 48u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 56u64, word64);
+            fill_large(target, word64, offset + 64u64)
+        }
+
+        machine fill_large_advance_2(
+            target: @mutable [u8],
+            word64: u64,
+            offset: u64
+        )
+            requires offset <= target.length && target.length > 32u64
+            reaches none
+            terminates by target.length - offset
+            requires offset <= target.length - 32u64
+        {
+            |byte_obs|::store_u64_le(target, offset, word64);
+            |byte_obs|::store_u64_le(target, offset + 8u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 16u64, word64);
+            |byte_obs|::store_u64_le(target, offset + 24u64, word64);
+            fill_large(target, word64, offset + 32u64)
+        }
+
+        machine fill_large_finish(
+            target: @mutable [u8],
+            word64: u64,
+            offset: u64
+        )
+            requires offset <= target.length && target.length > 32u64
+            reaches none
+            terminates by target.length - offset
+            requires offset < target.length
+        {
+            let tail_off: u64 = target.length - 32u64;
+            |byte_obs|::store_u64_le(target, tail_off, word64);
+            |byte_obs|::store_u64_le(target, tail_off + 8u64, word64);
+            |byte_obs|::store_u64_le(target, tail_off + 16u64, word64);
+            |byte_obs|::store_u64_le(target, tail_off + 24u64, word64);
         }
     }
 }
@@ -547,7 +816,8 @@ public machine find_byte(
 ) -> u64
     requires start <= bytes.length
     ensures result >= start && result <= bytes.length
-    reaches none {
+    reaches none
+{
     let splat: u64 = (target as u64) *% SWAR_LO_BITS;
     let found: u64 = scan_step(bytes, target, splat, start);
     transition found >= start && found <= bytes.length {
@@ -559,7 +829,8 @@ public machine find_byte(
         word: u64,
         splat: u64
     ) -> u64
-        reaches none {
+        reaches none
+    {
         let diff: u64 = word ^ splat;
         let non_zero: u64 = (((diff & SWAR_LO7_BITS) +% SWAR_LO7_BITS) | diff) & SWAR_HI_BITS;
         non_zero ^ SWAR_HI_BITS
@@ -572,7 +843,8 @@ public machine find_byte(
     ) -> u64
         requires base_offset <= haystack_len
         ensures result <= haystack_len
-        reaches none {
+        reaches none
+    {
         let lane: u64 = (|int_ops|::trailing_zeros_u64(matched) as u64) >> 3u64;
         let position: u64 = base_offset +| lane;
         transition lane < 8u64 && position >= base_offset && position < haystack_len {
@@ -590,37 +862,96 @@ public machine find_byte(
         requires offset <= haystack.length
         ensures result <= haystack.length
         reaches none
-        terminates by haystack.length - offset {
+        terminates by haystack.length - offset
+    {
         transition {
-            haystack.length >= 32u64 && offset <= haystack.length - 32u64 -> {
-                let m0: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
-                let m1: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 8u64), splat);
-                let m2: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 16u64), splat);
-                let m3: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 24u64), splat);
-                transition ((m0 | m1) | (m2 | m3)) == 0u64 {
-                    true -> scan_step(haystack, needle, splat, offset + 32u64),
-                    false ->
-                        match {
-                            m0 != 0u64 -> first_lane_pos(haystack.length, offset, m0),
-                            m1 != 0u64 -> first_lane_pos(haystack.length, offset + 8u64, m1),
-                            m2 != 0u64 -> first_lane_pos(haystack.length, offset + 16u64, m2),
-                            _ -> first_lane_pos(haystack.length, offset + 24u64, m3)
-                        }
-                }
-            },
-            haystack.length - offset >= 8u64 -> {
-                let matched: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
-                transition matched != 0u64 {
-                    true -> first_lane_pos(haystack.length, offset, matched),
-                    false -> scan_step(haystack, needle, splat, offset + 8u64)
-                }
-            },
-            offset < haystack.length ->
-                match haystack[offset] == needle {
-                    true -> offset,
-                    false -> scan_step(haystack, needle, splat, offset + 1u64)
-                },
+            haystack.length >= 32u64 && offset <= haystack.length - 32u64 -> scan_step_advance(haystack, needle, splat, offset),
+            haystack.length - offset >= 8u64 -> scan_step_advance_2(haystack, needle, splat, offset),
+            offset < haystack.length -> scan_step_advance_3(haystack, needle, splat, offset),
             _ -> haystack.length
+        }
+
+        machine scan_step_advance(
+            haystack: @[u8],
+            needle: u8,
+            splat: u64,
+            offset: u64
+        ) -> u64
+            requires offset <= haystack.length
+            ensures result <= haystack.length
+            reaches none
+            terminates by haystack.length - offset
+            requires haystack.length >= 32u64 && offset <= haystack.length - 32u64
+        {
+            let m0: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
+            let m1: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 8u64), splat);
+            let m2: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 16u64), splat);
+            let m3: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset + 24u64), splat);
+            transition ((m0 | m1) | (m2 | m3)) == 0u64 {
+                true -> scan_step(haystack, needle, splat, offset + 32u64),
+                false -> scan_step_step_2(haystack, needle, splat, offset, m0, m1, m2, m3)
+            }
+
+            machine scan_step_step_2(
+                haystack: @[u8],
+                needle: u8,
+                splat: u64,
+                offset: u64,
+                m0: u64,
+                m1: u64,
+                m2: u64,
+                m3: u64
+            ) -> u64
+                requires offset <= haystack.length
+                ensures result <= haystack.length
+                reaches none
+                terminates by haystack.length - offset
+                requires haystack.length >= 32u64 && offset <= haystack.length - 32u64
+            {
+                transition {
+                    m0 != 0u64 -> first_lane_pos(haystack.length, offset, m0),
+                    m1 != 0u64 -> first_lane_pos(haystack.length, offset + 8u64, m1),
+                    m2 != 0u64 -> first_lane_pos(haystack.length, offset + 16u64, m2),
+                    _ -> first_lane_pos(haystack.length, offset + 24u64, m3)
+                }
+            }
+        }
+
+        machine scan_step_advance_2(
+            haystack: @[u8],
+            needle: u8,
+            splat: u64,
+            offset: u64
+        ) -> u64
+            requires offset <= haystack.length
+            ensures result <= haystack.length
+            reaches none
+            terminates by haystack.length - offset
+            requires haystack.length - offset >= 8u64
+        {
+            let matched: u64 = match_mask(|byte_obs|::load_u64_le(haystack, offset), splat);
+            transition matched != 0u64 {
+                true -> first_lane_pos(haystack.length, offset, matched),
+                false -> scan_step(haystack, needle, splat, offset + 8u64)
+            }
+        }
+
+        machine scan_step_advance_3(
+            haystack: @[u8],
+            needle: u8,
+            splat: u64,
+            offset: u64
+        ) -> u64
+            requires offset <= haystack.length
+            ensures result <= haystack.length
+            reaches none
+            terminates by haystack.length - offset
+            requires offset < haystack.length
+        {
+            transition haystack[offset] == needle {
+                true -> offset,
+                false -> scan_step(haystack, needle, splat, offset + 1u64)
+            }
         }
     }
 }

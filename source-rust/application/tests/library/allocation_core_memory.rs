@@ -157,13 +157,13 @@ VecFallibleScope satisfies |resident|::StackRegionScope<72u64, Empty, u64> {
         let { taken as cap48, rest as cap24 } = move parts;
         let cap24_base: address = cap24.base;
         let v_empty: |vec|::Vec<Entry24> = |vec|::with_extent::<Entry24>(move cap48);
-        transition |vec|::pop::<Entry24>(move v_empty) {
+        let outcome: |resident|::StackRegionReturn<base, 72u64, u64> = match |vec|::pop::<Entry24>(move v_empty) {
             |vec|::VecPopOutcome::Empty { vec as v0 } -> {
                 let v1: |vec|::Vec<Entry24> = |vec|::push_within_capacity::<Entry24>(move v0, Entry24 { first: 1u64, second: 2u64, third: 3u64 });
                 let v2: |vec|::Vec<Entry24> = |vec|::push_within_capacity::<Entry24>(move v1, Entry24 { first: 4u64, second: 5u64, third: 6u64 });
-                transition |vec|::push::<Entry24>(move v2, Entry24 { first: 7u64, second: 8u64, third: 9u64 }) {
+                match |vec|::push::<Entry24>(move v2, Entry24 { first: 7u64, second: 8u64, third: 9u64 }) {
                     |vec|::VecPushOutcome::Full { vec as full_v, value as rejected_val } -> {
-                        transition |vec|::try_grow_into::<Entry24>(move full_v, move cap24) {
+                        match |vec|::try_grow_into::<Entry24>(move full_v, move cap24) {
                             |vec|::VecGrowOutcome::TooSmall { vec as kept, rejected_backing } -> {
                                 let ext48: |ext|::Extent = |vec|::retire_plain::<Entry24>(move kept);
                                 let merged: |ext|::Extent = merge_48_24(move ext48, move rejected_backing, runtime_base, cap24_base);
@@ -192,7 +192,8 @@ VecFallibleScope satisfies |resident|::StackRegionScope<72u64, Empty, u64> {
                 let { base as _, length as _, region as returned_region } = move merged;
                 |resident|::StackRegionReturn { region: move returned_region, output: 0u64 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -315,10 +316,10 @@ public machine main()
     let run_sz: u64 = size_of::<|run_mod|::Run<Entry24>>();
     let vec_sz: u64 = size_of::<|vec|::Vec<Entry24>>();
     let alloc_sz: u64 = alloc_size();
-    transition ext_sz == 16u64 && zext_sz == 16u64 && run_sz == 16u64 && vec_sz == 40u64 && alloc_sz == 24u64 {
+    match ext_sz == 16u64 && zext_sz == 16u64 && run_sz == 16u64 && vec_sz == 40u64 && alloc_sz == 24u64 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 
     mutable buf1: [u64; 512];
     let s1: u64 = |resident|::with_stack_region::<512u64, 4096u64, Empty, u64, VecPlainScope>(@mutable buf1, Empty {});

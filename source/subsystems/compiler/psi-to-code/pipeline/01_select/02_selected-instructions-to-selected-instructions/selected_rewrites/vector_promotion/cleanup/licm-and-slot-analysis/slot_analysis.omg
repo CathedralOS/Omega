@@ -52,13 +52,14 @@ public machine packed_bitset_contains(
     let raw_index: u64 = element_id as u64;
     let word_index: u64 = raw_index >> 6u64;
     let bit_offset: u64 = raw_index & 63u64;
-    match word_index < 8u64 {
+    let outcome: bool8 = match word_index < 8u64 {
         false -> false,
         true -> {
             let bit_mask: u64 = 1u64 << bit_offset;
             (bitset.words[word_index] & bit_mask) != 0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine packed_bitset_insert(
@@ -68,7 +69,7 @@ public machine packed_bitset_insert(
     let raw_index: u64 = element_id as u64;
     let word_index: u64 = raw_index >> 6u64;
     let bit_offset: u64 = raw_index & 63u64;
-    match word_index < 8u64 {
+    let outcome: bool8 = match word_index < 8u64 {
         false -> false,
         true -> {
             let bit_mask: u64 = 1u64 << bit_offset;
@@ -81,7 +82,8 @@ public machine packed_bitset_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `slot_analysis.rs::collect_multi_def_vregs` (#19072):
@@ -109,8 +111,9 @@ public machine mark_multi_def_vregs(
         multi_count: u64
     ) -> u64
         requires def_index <= defs.length
-        terminates by defs.length - def_index {
-        transition def_index < defs.length {
+        terminates by defs.length - def_index
+    {
+        let outcome: u64 = match def_index < defs.length {
             false -> multi_count,
             true -> {
                 let value: u64 = defs[def_index] as u64;
@@ -138,7 +141,8 @@ public machine mark_multi_def_vregs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_block_params(
@@ -150,8 +154,9 @@ public machine mark_multi_def_vregs(
         multi_count: u64
     ) -> u64
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        transition param_index < params.length {
+        terminates by params.length - param_index
+    {
+        let outcome: u64 = match param_index < params.length {
             false -> multi_count,
             true -> {
                 let value: u64 = params[param_index] as u64;
@@ -184,7 +189,8 @@ public machine mark_multi_def_vregs(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -208,8 +214,9 @@ public machine propagate_local_slot_ptrs(
         remaining: u64,
         total_added: u64
     ) -> u64
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> total_added,
             true -> {
                 let added: u64 = sweep(edges, slot_sizes, multi_def, ptr_table, escaped, 0u64, 0u64);
@@ -224,7 +231,8 @@ public machine propagate_local_slot_ptrs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_settled(
@@ -236,8 +244,9 @@ public machine propagate_local_slot_ptrs(
         edge_index: u64
     )
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length {
             false -> {},
             true -> {
                 let edge: PtrEdge = edges[edge_index];
@@ -290,7 +299,7 @@ public machine propagate_local_slot_ptrs(
                     }
                 }
             }
-        }
+        };
     }
 
     machine sweep(
@@ -303,8 +312,9 @@ public machine propagate_local_slot_ptrs(
         added: u64
     ) -> u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: u64 = match edge_index < edges.length {
             false -> added,
             true -> {
                 let edge: PtrEdge = edges[edge_index];
@@ -400,7 +410,8 @@ public machine propagate_local_slot_ptrs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -425,8 +436,9 @@ public machine verify_local_slot_uses(
         newly_escaped: u64
     ) -> u64
         requires use_index <= uses.length
-        terminates by uses.length - use_index {
-        transition use_index < uses.length {
+        terminates by uses.length - use_index
+    {
+        let outcome: u64 = match use_index < uses.length {
             false -> newly_escaped,
             true -> {
                 let unit_value: PtrUse = uses[use_index];
@@ -512,7 +524,8 @@ public machine verify_local_slot_uses(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -521,18 +534,20 @@ public machine clear_dead_edge_transfer_bindings(
     non_escaping: @[bool8],
     accessed: @[bool8]
 ) -> u64 {
-    match has_active(@bindings[..], 0u64) {
+    let outcome: u64 = match has_active(@bindings[..], 0u64) {
         false -> 0u64,
         true -> walk(bindings, non_escaping, accessed, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine has_active(
         bindings: @[EtBinding],
         binding_index: u64
     ) -> bool8
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index {
-        transition binding_index < bindings.length {
+        terminates by bindings.length - binding_index
+    {
+        let outcome: bool8 = match binding_index < bindings.length {
             false -> false,
             true -> {
                 let right: EtBinding = bindings[binding_index];
@@ -541,7 +556,8 @@ public machine clear_dead_edge_transfer_bindings(
                     false -> has_active(bindings, binding_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -552,8 +568,9 @@ public machine clear_dead_edge_transfer_bindings(
         cleared: u64
     ) -> u64
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index {
-        transition binding_index < bindings.length {
+        terminates by bindings.length - binding_index
+    {
+        let outcome: u64 = match binding_index < bindings.length {
             false -> cleared,
             true -> {
                 let right: EtBinding = bindings[binding_index];
@@ -588,6 +605,7 @@ public machine clear_dead_edge_transfer_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

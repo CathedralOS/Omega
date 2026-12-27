@@ -25,14 +25,15 @@ public machine returned_error() -> |layout|::LayoutStorage<Reading, ReadingLayou
 }
 
 machine temperature_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool8 {
-    match $reading {
+    let outcome: bool8 = match $reading {
         Reading::Temperature { degrees } -> degrees == -1i8 && observed_degrees(@reading.degrees) == -1i8,
         Reading::DeviceError { code as _ } -> false,
-    }
+    };
+    outcome
 }
 
 machine error_matches(reading: @|layout|::LayoutStorage<Reading, ReadingLayout>) -> bool8 {
-    match $reading {
+    transition $reading {
         Reading::Temperature { degrees as _ } -> false,
         Reading::DeviceError { code } -> code == 255u8,
     }
@@ -49,7 +50,7 @@ public machine main() crashes? Trap {
     let error_bytes: @[u8; 2] = @error as @[u8; 2];
     let temperature_tag: @u8 = hold::<u8>(@temperature_bytes[0]);
     let error_tag: @u8 = hold::<u8>(@error_bytes[0]);
-    transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 2u64
+    match size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 2u64
         && align_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 1u64
         && was_temperature && temperature_matches(@temperature) && error_matches(@error)
         && $temperature_tag == 7u8 && temperature_bytes[1] == 255u8
@@ -59,7 +60,7 @@ public machine main() crashes? Trap {
         && address_of(temperature_tag) != address_of(error_tag) {
         true -> done(),
         false -> bad(),
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

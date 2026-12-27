@@ -52,7 +52,8 @@ machine find(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> index,
         rows[index].pair.left == pair.left && rows[index].pair.right == pair.right -> index,
@@ -66,8 +67,9 @@ machine resume(
     used: u64,
     top: u64
 ) -> Next
-    terminates by top {
-    transition {
+    terminates by top
+{
+    let selected_outcome: Next = match {
         top == 0 -> Next::Finish { outcome: Outcome::Proven },
         top > rows.length -> Next::Finish { outcome: Outcome::Capacity },
         _ -> {
@@ -75,7 +77,7 @@ machine resume(
             let row: Application = rows[index];
             let left: u64 = row.pair.left as u64;
             let right: u64 = row.pair.right as u64;
-            transition {
+            match {
                 row.parent >= top || left >= arena.length || right >= arena.length -> Next::Finish { outcome: Outcome::NoMatch },
                 row.phase in Phase::Function -> {
                     rows[index].phase = Phase::Argument;
@@ -88,7 +90,8 @@ machine resume(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 data ValueBody [copy] {
@@ -104,7 +107,7 @@ machine value_body(
 ) -> ValueBody {
     let none: ValueBody = ValueBody { available: false, .. };
     let index: u64 = node.payload as u64;
-    transition {
+    let outcome: ValueBody = match {
         node.tag != |terms|::TERM_CONSTANT || index >= decls.length -> none,
         // This fast path only follows bodies verbatim. Applications with
         // universes need the instantiating reduction in weak_head_normalize.
@@ -120,7 +123,8 @@ machine value_body(
                 },
                 _ -> none
             }
-    }
+    };
+    outcome
 }
 
 machine unfold(
@@ -135,7 +139,7 @@ machine unfold(
     let has_l: bool8 = length.available;
     let has_r: bool8 = range_value.available;
     let advance_left: bool8 = has_l && (!has_r || left.payload >= right.payload);
-    transition {
+    let selected_outcome: Next = match {
         // A mismatch on the same declaration is a disagreement in universe
         // arguments. Unfolding both sides here would erase that distinction.
         left.tag == |terms|::TERM_CONSTANT && right.tag == left.tag && left.payload == right.payload -> Next::Finish { outcome: Outcome::NoMatch },
@@ -151,7 +155,8 @@ machine unfold(
                 work: Work { pair: pair, top: current.top, used: current.used }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine compare(
@@ -192,11 +197,12 @@ public machine compare(
         level_visits: @mutable [|levels|::LevelVisit],
         normal_params: @mutable [|levels|::NormalParameter]
     ) -> Result
-        terminates by remaining {
+        terminates by remaining
+    {
         let left_bound: u64 = current.pair.left as u64;
         let range_value: u64 = current.pair.right as u64;
         let used: u64 = current.used;
-        transition {
+        let selected_outcome: Result = match {
             remaining == 0 || used > rows.length -> Result { outcome: Outcome::Capacity, budget: budget },
             left_bound >= arena.length || range_value >= arena.length -> Result { outcome: Outcome::NoMatch, budget: budget },
             _ -> {
@@ -238,12 +244,13 @@ public machine compare(
                         }
                     }
                 };
-                transition action {
+                match action {
                     Next::Finish { outcome } -> Result { outcome: outcome, budget: next_budget },
                     Next::Compare { work } ->
                         walk(arena, term_len, universe, level_len, decls, rows, visits, work, next_budget, remaining - 1, level_visits, normal_params)
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }

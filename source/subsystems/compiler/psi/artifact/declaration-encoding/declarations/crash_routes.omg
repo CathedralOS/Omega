@@ -29,7 +29,7 @@ public machine write(
 ) -> u8 {
     let status: u8 = |wire|::write_len(writer, out, routes.length);
     mutable reader: |wire|::WireReader = |wire|::reader_new();
-    match status == |codec|::CODEC_OK {
+    transition status == |codec|::CODEC_OK {
         false -> status,
         true -> emit(writer, out, routes, @mutable reader, predicates, 0, 0)
     }
@@ -44,8 +44,9 @@ public machine write(
         previous: u8
     ) -> u8
         requires index <= routes.length
-        terminates by routes.length - index {
-        transition index < routes.length {
+        terminates by routes.length - index
+    {
+        let outcome: u8 = match index < routes.length {
             false ->
                 match reader.offset == predicates.length {
                     true -> |codec|::CODEC_OK,
@@ -54,7 +55,7 @@ public machine write(
             true -> {
                 let bucket: Bucket = routes[index];
                 let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(bucket.cause);
-                transition {
+                match {
                     cause.status != |codec|::CODEC_OK -> cause.status,
                     cause.value <= previous -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
@@ -63,14 +64,15 @@ public machine write(
                             false -> written,
                             true -> write_alternatives(writer, out, bucket.alternatives, reader, predicates)
                         };
-                        transition status == |codec|::CODEC_OK {
+                        match status == |codec|::CODEC_OK {
                             false -> status,
                             true -> emit(writer, out, routes, reader, predicates, index + 1, cause.value)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -81,7 +83,7 @@ machine write_alternatives(
     reader: @mutable |wire|::WireReader,
     predicates: @[u8]
 ) -> u8 {
-    match alternatives {
+    let outcome: u8 = match alternatives {
         Alternatives::Truth -> {
             let status: u8 = |wire|::write_u32(writer, out, 1);
             match status == |codec|::CODEC_OK {
@@ -100,7 +102,8 @@ machine write_alternatives(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_predicates(
@@ -111,14 +114,15 @@ machine write_predicates(
     remaining: u32,
     previous: |propositions|::Statement
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let start: u64 = reader.offset;
             let current: |propositions|::Statement = read_predicate(reader, predicates, previous);
             let end: u64 = reader.offset;
-            transition {
+            match {
                 current.status != |codec|::CODEC_OK -> current.status,
                 end <= start || end > predicates.length -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
@@ -127,14 +131,15 @@ machine write_predicates(
                         false -> tag,
                         true -> |wire|::write_bytes(writer, out, @predicates[start..end])
                     };
-                    transition status == |codec|::CODEC_OK {
+                    match status == |codec|::CODEC_OK {
                         false -> status,
                         true -> write_predicates(writer, out, reader, predicates, remaining - 1, current)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_predicate(
@@ -143,11 +148,12 @@ machine read_predicate(
     previous: |propositions|::Statement
 ) -> |propositions|::Statement {
     let predicate: |propositions|::Statement = |tables|::read(reader, bytes, |tables|::Mode::Canonical);
-    match {
+    let outcome: |propositions|::Statement = match {
         predicate.status != |codec|::CODEC_OK -> predicate,
         previous.rows != 0 && !ordered(bytes, previous, predicate) -> |propositions|::Statement { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, .. },
         _ -> predicate
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -155,7 +161,7 @@ public machine read(
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1);
-    match count.status == |codec|::CODEC_OK {
+    let outcome: |wire|::ReadU64Result = match count.status == |codec|::CODEC_OK {
         false -> count,
         true -> {
             let status: u8 = buckets(reader, bytes, count.value, 0);
@@ -164,7 +170,8 @@ public machine read(
                 false -> |wire|::ReadU64Result { status: status, value: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine buckets(
@@ -173,18 +180,20 @@ machine buckets(
     remaining: u64,
     previous: u8
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let cause: |wire|::ReadU8Result = read_bucket(reader, bytes);
-            transition {
+            match {
                 cause.status != |codec|::CODEC_OK -> cause.status,
                 cause.value <= previous -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> buckets(reader, bytes, remaining - 1, cause.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_bucket(
@@ -192,15 +201,15 @@ public machine read_bucket(
     bytes: @[u8]
 ) -> |wire|::ReadU8Result {
     let raw_cause: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    match raw_cause.status != |codec|::CODEC_OK {
+    let outcome: |wire|::ReadU8Result = match raw_cause.status != |codec|::CODEC_OK {
         true -> raw_cause,
         false -> {
             let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(raw_cause.value);
-            transition {
+            match {
                 cause.status != |codec|::CODEC_OK -> cause,
                 _ -> {
                     let guard_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    transition {
+                    match {
                         guard_count.status != |codec|::CODEC_OK -> |wire|::ReadU8Result { status: guard_count.status, value: 0u8 },
                         guard_count.value == 0u64 -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u8 },
                         _ -> {
@@ -211,7 +220,8 @@ public machine read_bucket(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine guards(
@@ -220,12 +230,13 @@ machine guards(
     remaining: u64,
     previous: |propositions|::Statement
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let guard: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
+            match {
                 guard.status != |codec|::CODEC_OK -> guard.status,
                 guard.value == |tags|::CRASH_GUARD_TRUTH ->
                     match remaining == 1 && previous.rows == 0 {
@@ -234,7 +245,7 @@ machine guards(
                     },
                 guard.value == |tags|::CRASH_GUARD_PREDICATE -> {
                     let predicate: |propositions|::Statement = read_predicate(reader, bytes, previous);
-                    transition {
+                    match {
                         predicate.status != |codec|::CODEC_OK -> predicate.status,
                         _ -> guards(reader, bytes, remaining - 1, predicate)
                     }
@@ -242,7 +253,8 @@ machine guards(
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
-    }
+    };
+    outcome
 }
 
 // The semantic record's Proposition order differs from its wire tags.
@@ -250,7 +262,7 @@ machine guards(
 machine rank(
     tag: u8
 ) -> u8 {
-    match tag {
+    transition tag {
         1 -> 0,
         2 -> 1,
         3 -> 2,
@@ -287,7 +299,7 @@ machine ordered(
     left: |propositions|::Statement,
     right: |propositions|::Statement
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         left.tag != right.tag -> rank(left.tag) < rank(right.tag),
         left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
         left.tag == 3 -> {
@@ -300,5 +312,6 @@ machine ordered(
         // Compound propositions additionally require semantic operand
         // ordering. Framing can reject repeated tables without rebuilding them.
         _ -> !|views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: left.start, length: left.end - left.start }, @bytes[right.start..right.end])
-    }
+    };
+    outcome
 }

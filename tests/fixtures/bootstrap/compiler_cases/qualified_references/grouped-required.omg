@@ -2,5 +2,5 @@ domain<T> T::Flag;
 machine invert(x: @bool8 in Flag) -> bool8 { !$x as -Flag }
 machine main() -> u8 {
     let x: bool8 in Flag = false as +Flag;
-    transition invert(@x) { true -> 42, _ -> 7 }
+    let outcome: u8 = match invert(@x) { true -> 42, _ -> 7 }; outcome
 }

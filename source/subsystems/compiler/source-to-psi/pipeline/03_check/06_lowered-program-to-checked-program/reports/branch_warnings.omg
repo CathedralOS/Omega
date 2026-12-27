@@ -110,7 +110,7 @@ machine point_less(
     left: ProgramPoint,
     right: ProgramPoint
 ) -> bool8 {
-    match left.kind != right.kind {
+    transition left.kind != right.kind {
         true -> left.kind < right.kind,
         false -> left.id < right.id
     }
@@ -122,7 +122,7 @@ public machine resolve_point(
     block_id: u64,
     at_end: bool8
 ) -> ResolvedPoint {
-    match block_id == 0u64 {
+    let outcome: ResolvedPoint = match block_id == 0u64 {
         true -> ResolvedPoint { found: false, point: empty_point() },
         false -> {
             let position: u64 = block_id - 1u64;
@@ -147,7 +147,8 @@ public machine resolve_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_points(
@@ -157,7 +158,8 @@ machine sift_down_points(
 )
     requires heap_length <= points.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -188,7 +190,7 @@ machine sift_down_points(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_points_heap(
@@ -198,7 +200,8 @@ machine build_points_heap(
 )
     requires heap_length <= points.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -206,7 +209,7 @@ machine build_points_heap(
             sift_down_points(points, heap_length, root_index);
             build_points_heap(points, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_points_heap(
@@ -214,7 +217,8 @@ machine extract_points_heap(
     heap_length: u64
 )
     requires heap_length <= points.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -225,21 +229,22 @@ machine extract_points_heap(
             sift_down_points(points, last_index, 0u64);
             extract_points_heap(points, last_index)
         }
-    }
+    };
 }
 
 machine sort_points_heapsort(
     points: @mutable [PointRefutation],
     point_count: u64
 )
-    requires point_count <= points.length {
+    requires point_count <= points.length
+{
     match point_count <= 1u64 {
         true -> {},
         false -> {
             build_points_heap(points, point_count, point_count / 2u64);
             extract_points_heap(points, point_count);
         }
-    }
+    };
 }
 
 machine dedup_points_step(
@@ -249,8 +254,9 @@ machine dedup_points_step(
     write_idx: u64
 ) -> u64
     requires read_idx <= points.length
-    terminates by points.length - read_idx {
-    match read_idx < byte_length && read_idx < points.length {
+    terminates by points.length - read_idx
+{
+    let outcome: u64 = match read_idx < byte_length && read_idx < points.length {
         false -> write_idx,
         true -> {
             let item: PointRefutation = points[read_idx];
@@ -270,7 +276,8 @@ machine dedup_points_step(
                 false -> dedup_points_step(points, byte_length, read_idx + 1u64, write_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_branch_points_step(
@@ -281,8 +288,9 @@ machine collect_branch_points_step(
     written: u64
 ) -> u64
     requires index <= branches.length
-    terminates by branches.length - index {
-    match index < branches.length {
+    terminates by branches.length - index
+{
+    let outcome: u64 = match index < branches.length {
         false -> written,
         true -> {
             let right: BranchRow = branches[index];
@@ -316,7 +324,8 @@ machine collect_branch_points_step(
             };
             collect_branch_points_step(blocks, branches, index + 1u64, out, w2)
         }
-    }
+    };
+    outcome
 }
 
 // Prepares only the exact sorted, deduplicated query points needed by `branches`.
@@ -325,7 +334,7 @@ public machine prepare_query_points(
     branches: @[BranchRow],
     out: @mutable [PointRefutation]
 ) -> u64 {
-    match branches.length == 0u64 {
+    let outcome: u64 = match branches.length == 0u64 {
         true -> 0u64,
         false -> {
             let raw_len: u64 = collect_branch_points_step(blocks, branches, 0u64, out, 0u64);
@@ -341,7 +350,8 @@ public machine prepare_query_points(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search in sorted query points; returns `not_found` if absent.
@@ -353,8 +363,9 @@ machine find_query_point_step(
     not_found: u64
 ) -> u64
     requires lo <= hi && hi <= points.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> not_found,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -374,7 +385,8 @@ machine find_query_point_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_query_point(
@@ -395,15 +407,17 @@ machine find_oracle_step(
     index: u64
 ) -> u64
     requires index <= oracles.length
-    terminates by oracles.length - index {
-    match index < oracles.length {
+    terminates by oracles.length - index
+{
+    let outcome: u64 = match index < oracles.length {
         false -> oracles.length,
         true ->
             match point_equal(oracles[index].point, target) {
                 true -> index,
                 false -> find_oracle_step(oracles, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_bools_step(
@@ -412,14 +426,15 @@ machine clear_bools_step(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < byte_length && index < buffer.length {
         true -> {
             buffer[index] = false;
             clear_bools_step(buffer, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_citations_step(
@@ -430,8 +445,9 @@ machine mark_citations_step(
     index: u64
 ) -> bool8
     requires index <= cited_indices.length
-    terminates by cited_indices.length - index {
-    match index < cited_indices.length && index < cited_hashes.length {
+    terminates by cited_indices.length - index
+{
+    let outcome: bool8 = match index < cited_indices.length && index < cited_hashes.length {
         false -> true,
         true -> {
             let position: u64 = cited_indices[index];
@@ -447,7 +463,8 @@ machine mark_citations_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_used_rows_step(
@@ -458,8 +475,9 @@ machine collect_used_rows_step(
     written: u64
 ) -> CitationResult
     requires index <= assumption_rows.length
-    terminates by assumption_rows.length - index {
-    match index < assumption_rows.length && index < used.length {
+    terminates by assumption_rows.length - index
+{
+    let outcome: CitationResult = match index < assumption_rows.length && index < used.length {
         false -> CitationResult { valid: true, retained_len: written },
         true ->
             match used[index] {
@@ -473,7 +491,8 @@ machine collect_used_rows_step(
                         false -> CitationResult { valid: false, retained_len: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Verifies accepted proof citations against supplied assumption hashes and
@@ -486,7 +505,7 @@ public machine verify_and_retain_citations(
     used_scratch: @mutable [bool8],
     out_rows: @mutable [u64]
 ) -> CitationResult {
-    match cited_indices.length == cited_hashes.length && assumption_rows.length == assumption_hashes.length && assumption_rows.length <= used_scratch.length {
+    let outcome: CitationResult = match cited_indices.length == cited_hashes.length && assumption_rows.length == assumption_hashes.length && assumption_rows.length <= used_scratch.length {
         false -> CitationResult { valid: false, retained_len: 0u64 },
         true -> {
             clear_bools_step(used_scratch, assumption_rows.length, 0u64);
@@ -496,7 +515,8 @@ public machine verify_and_retain_citations(
                 true -> collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_justification_step(
@@ -505,15 +525,17 @@ machine find_justification_step(
     index: u64
 ) -> u64
     requires index <= justifications.length
-    terminates by justifications.length - index {
-    match index < justifications.length {
+    terminates by justifications.length - index
+{
+    let outcome: u64 = match index < justifications.length {
         false -> justifications.length,
         true ->
             match justifications[index].knowledge_id == knowledge_id {
                 true -> index,
                 false -> find_justification_step(justifications, knowledge_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Filters refutation rows for `branch_block`, dropping branch-condition rows
@@ -529,8 +551,9 @@ machine filter_branch_premises_step(
     out_pos: u64
 ) -> u64
     requires step <= rows_len
-    terminates by rows_len - step {
-    match step < rows_len && rows_off <= rows_pool.length && step < rows_pool.length - rows_off {
+    terminates by rows_len - step
+{
+    let outcome: u64 = match step < rows_len && rows_off <= rows_pool.length && step < rows_pool.length - rows_off {
         false -> out_pos,
         true -> {
             let kid: u64 = rows_pool[rows_off + step];
@@ -553,13 +576,14 @@ machine filter_branch_premises_step(
                 false -> filter_branch_premises_step(rows_pool, rows_off, rows_len, step + 1u64, branch_block, justifications, out_premises, out_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sat_inc_u64(
     first_value: u64
 ) -> u64 {
-    match first_value < 18446744073709551615u64 {
+    transition first_value < 18446744073709551615u64 {
         true -> first_value + 1u64,
         false -> first_value
     }
@@ -572,7 +596,7 @@ machine query_refuted_entry(
     oracles: @[OracleOutcome],
     searches: u64
 ) -> QueryStepResult {
-    match point_idx < points.length {
+    let outcome: QueryStepResult = match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
             let current: PointRefutation = points[point_idx];
@@ -614,7 +638,8 @@ machine query_refuted_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Queries full-context refutation before a branch decision, promoting a
@@ -625,7 +650,7 @@ machine query_refuted_before(
     oracles: @[OracleOutcome],
     searches: u64
 ) -> QueryStepResult {
-    match point_idx < points.length {
+    let outcome: QueryStepResult = match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
             let current: PointRefutation = points[point_idx];
@@ -668,7 +693,8 @@ machine query_refuted_before(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_impossible_arms_step(
@@ -687,8 +713,9 @@ machine collect_impossible_arms_step(
     searches: u64
 ) -> ArmCollectSummary
     requires branch_idx <= branches.length
-    terminates by branches.length - branch_idx {
-    match branch_idx < branches.length {
+    terminates by branches.length - branch_idx
+{
+    let outcome: ArmCollectSummary = match branch_idx < branches.length {
         false -> ArmCollectSummary {
                 arms_len: arms_written,
                 premises_written: premises_written,
@@ -821,7 +848,8 @@ machine collect_impossible_arms_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_impossible_arms(
@@ -834,7 +862,7 @@ public machine collect_impossible_arms(
     out_arms: @mutable [ImpossibleArm],
     out_premises: @mutable [u64]
 ) -> ArmCollectSummary {
-    match branches.length == 0u64 {
+    let outcome: ArmCollectSummary = match branches.length == 0u64 {
         true -> ArmCollectSummary {
                 arms_len: 0u64,
                 premises_written: 0u64,
@@ -859,5 +887,6 @@ public machine collect_impossible_arms(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }

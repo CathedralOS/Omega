@@ -29,7 +29,7 @@ public machine read_membership(
     mutable path: |places|::StructuralPathList;
     let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
     cursor_position.offset = reader.offset;
-    transition {
+    let outcome: bool8 = match {
         !place.ok || id == 0 || id > locals.slots.length || path_status != |err|::CODEC_OK -> false,
         !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         path.len != 0 -> {
@@ -37,7 +37,7 @@ public machine read_membership(
             let member: |local_records|::Member = |local_records|::copy_member(locals, id, @path);
             let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let item: |local_records|::CaseFields = |local_records|::member_case_fields(locals, member, key.value);
-            transition {
+            match {
                 !home.live || member.storage == 0 || member.case_count == 0 || member.width == 0 -> false,
                 !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 _ -> {
@@ -56,7 +56,7 @@ public machine read_membership(
             let home: |local_records|::Place = locals.slots[id - 1];
             let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let item: |local_records|::CaseFields = |local_records|::case_fields(locals, home, key.value, home.case_count);
-            transition {
+            match {
                 !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 selected == 0 -> {
                     // The caller supplies the discriminant in the first record slot.
@@ -78,7 +78,8 @@ public machine read_membership(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A field read in a successor needs the arriving owner. For a sum,
@@ -115,7 +116,7 @@ public machine runtime_projection(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || operation.kind == |storage_ops|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED;
     let leaf_selected: bool8 = field != 0;
-    transition {
+    let outcome: bool8 = match {
         place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
         !store && operation.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
         last >= projection.len || last >= projection.segments.length || projection.segments[last].tag != |places|::SEG_RUNTIME_INDEX -> false,
@@ -177,7 +178,7 @@ public machine runtime_projection(
                 prefix_len == 0 -> home.extent,
                 _ -> member.width
             };
-            transition {
+            match {
                 value == 0 || obligation == 0 || element.tag == 0 || !dims_ok || extent == 0 -> false,
                 is_2d && (leaf_selected || member.width != outer_extent *| inner_extent) -> false,
                 !primitive && !is_2d && member.array_rank != 1 -> false,
@@ -225,7 +226,8 @@ public machine runtime_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decode the place and projection once. A returned loan can only name
@@ -260,7 +262,7 @@ public machine read_scalar_projection(
     };
     mutable path: |local_records|::FieldPath;
     mutable projection: |places|::StructuralPathList;
-    transition {
+    let outcome: bool8 = match {
         !valid || source.status != |err|::CODEC_OK || place == 0 || place > locals.slots.length || !locals.slots[place - 1].live -> false,
         locals.slots[place - 1].byte_view || |local_records|::is_write_only(locals, place) -> false,
         locals.slots[place - 1].element.tag != 0 && !|local_records|::live_array(locals, place) -> false,
@@ -271,7 +273,7 @@ public machine read_scalar_projection(
         |local_records|::has_open_views(locals) && (store || |local_records|::open_view_aliases(locals, place, true)) -> false,
         locals.open_reference != 0 || locals.slots[place - 1].referent != 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            transition {
+            match {
                 observe || !|local_records|::active_reference(locals, place) || home.referent == 0 || projection.len != 1 || projection.segments[0].tag != |places|::SEG_REFERENT ->
                     false,
                 // A projected write needs the owner's frame and restoration
@@ -323,7 +325,7 @@ public machine read_scalar_projection(
                 false -> 0
             };
             mutable next: |cursor|::Cursor = |cursor|::Cursor { offset: reader.offset };
-            transition (!leaf_selected || field != 0) && runtime_projection(
+            match (!leaf_selected || field != 0) && runtime_projection(
                     bytes,
                     @mutable next,
                     operation,
@@ -353,7 +355,7 @@ public machine read_scalar_projection(
         |local_records|::operand_field_path(@projection, @mutable path) != |err|::CODEC_OK || path.len > path.segments.length -> false,
         observe && path.len == 0 -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            transition {
+            match {
                 home.case_count != 0 -> false,
                 home.element.tag != 0 && |scalar|::admitted_type(home.element).tag == 0 -> false,
                 home.element.tag == 0 && (home.count == 0 || (!entry && !|local_records|::readable_record(locals, place))) -> false,
@@ -369,11 +371,11 @@ public machine read_scalar_projection(
         path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
             let index: u64 = path.segments[0].value;
             let element: |scalar|::ScalarType = |scalar|::admitted_type(locals.slots[place - 1].element);
-            transition {
+            match {
                 !|local_records|::array_index(locals, place, index) || element.tag == 0 -> false,
                 store -> {
                     let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    transition {
+                    match {
                         |local_records|::is_shared(locals, place) || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
                             false,
                         stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
@@ -428,11 +430,11 @@ public machine read_scalar_projection(
             let ty: |scalar|::ScalarType = |field_layout|::local_field_type(layout, place, index);
             // field_position checks the declared extent and returns a flat
             // position. A record array's slot count describes one element.
-            transition {
+            match {
                 index >= invalid || ty.tag == 0 -> false,
                 store -> {
                     let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    transition stored.status == |err|::CODEC_OK && stored.value != 0 {
+                    match stored.status == |err|::CODEC_OK && stored.value != 0 {
                         false -> false,
                         true -> {
                             cursor_position.offset = reader.offset;
@@ -460,5 +462,6 @@ public machine read_scalar_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }

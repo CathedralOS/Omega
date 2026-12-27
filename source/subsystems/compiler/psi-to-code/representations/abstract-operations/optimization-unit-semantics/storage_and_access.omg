@@ -73,7 +73,7 @@ public machine structural_access_can_supply(
     source: u8,
     presented: u8
 ) -> bool8 {
-    match source == ACCESS_OWNED {
+    let outcome: bool8 = match source == ACCESS_OWNED {
         true -> presented <= ACCESS_WRITE_ONLY_BORROW,
         false ->
             match source == ACCESS_SHARED_BORROW {
@@ -88,7 +88,8 @@ public machine structural_access_can_supply(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_type_idx_loop(
@@ -98,23 +99,26 @@ machine find_type_idx_loop(
 ) -> u64
     requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index < types.length {
         true ->
             match types[index].type_id == type_id {
                 true -> index,
                 false -> find_type_idx_loop(types, type_id, index + 1u64)
             },
         false -> types.length
-    }
+    };
+    outcome
 }
 
 public machine find_type_idx(
     types: @[LoanTypeDecl],
     type_id: u64
 ) -> u64
-    ensures result <= types.length {
-    match type_id > 0u64 && type_id - 1u64 < types.length && types[type_id - 1u64].type_id == type_id {
+    ensures result <= types.length
+{
+    transition type_id > 0u64 && type_id - 1u64 < types.length && types[type_id - 1u64].type_id == type_id {
         true -> type_id - 1u64,
         false -> find_type_idx_loop(types, type_id, 0u64)
     }
@@ -129,8 +133,9 @@ machine find_sorted_machine_span(
 ) -> u64
     requires machine_count <= machine_ids.length && low_index <= machine_count && span_length <= machine_count - low_index
     ensures result <= machine_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> machine_count,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -159,7 +164,8 @@ machine find_sorted_machine_span(
                 false -> machine_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `descriptor_results.rs::UnitFlowAdapter::find_function`.
@@ -169,8 +175,9 @@ public machine find_sorted_machine_index(
     target_machine_id: u64
 ) -> u64
     requires machine_count <= machine_ids.length
-    ensures result <= machine_count {
-    match target_machine_id > 0u64 && target_machine_id - 1u64 < machine_count && machine_ids[target_machine_id - 1u64] == target_machine_id {
+    ensures result <= machine_count
+{
+    transition target_machine_id > 0u64 && target_machine_id - 1u64 < machine_count && machine_ids[target_machine_id - 1u64] == target_machine_id {
         true -> target_machine_id - 1u64,
         false -> find_sorted_machine_span(machine_ids, machine_count, target_machine_id, 0u64, machine_count)
     }
@@ -184,8 +191,9 @@ machine view_chain_loop(
     required: u8,
     remaining: u64
 ) -> OptAccess
-    terminates by remaining {
-    transition remaining > 0u64 && cur_idx < nodes.length {
+    terminates by remaining
+{
+    let outcome: OptAccess = match remaining > 0u64 && cur_idx < nodes.length {
         true -> {
             let node: ViewNode = nodes[cur_idx];
             match node.kind == VIEW_ROOT_PARAM {
@@ -269,7 +277,8 @@ machine view_chain_loop(
             }
         },
         false -> OptAccess { some: false, access: 0u8 }
-    }
+    };
+    outcome
 }
 
 // Resolves the admitted access of a view recipe chain (`structural_access.rs::view_access`).
@@ -290,14 +299,15 @@ machine clear_bool_slice(
     index: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             buffer[index] = false;
             clear_bool_slice(buffer, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine check_fields_ready_slices(
@@ -309,8 +319,9 @@ machine check_fields_ready_slices(
     loan_free: @[bool8]
 ) -> bool8
     requires offset <= fields.length && count <= fields.length - offset && index <= count && types.length <= loan_free.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let field: LoanFieldDecl = fields[offset + index];
             let ok: bool8 = match field.field_kind == FIELD_SCALAR_OR_ATOMIC {
@@ -341,7 +352,8 @@ machine check_fields_ready_slices(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_cases_ready_slices(
@@ -354,8 +366,9 @@ machine check_cases_ready_slices(
     loan_free: @[bool8]
 ) -> bool8
     requires offset <= cases.length && count <= cases.length - offset && index <= count && types.length <= loan_free.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let third: LoanCaseDecl = cases[offset + index];
             let ok: bool8 = match third.field_offset <= fields.length && third.field_count <= fields.length - third.field_offset {
@@ -368,7 +381,8 @@ machine check_cases_ready_slices(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine eval_type_loan_free_slices(
@@ -378,8 +392,9 @@ machine eval_type_loan_free_slices(
     decl: LoanTypeDecl,
     loan_free: @[bool8]
 ) -> bool8
-    requires types.length <= loan_free.length {
-    match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
+    requires types.length <= loan_free.length
+{
+    let outcome: bool8 = match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
         false ->
             match decl.shape_kind == SHAPE_BYTE_SEQUENCE {
@@ -426,7 +441,8 @@ machine eval_type_loan_free_slices(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine loan_free_sweep_slices(
@@ -439,8 +455,9 @@ machine loan_free_sweep_slices(
     loan_free: @mutable [bool8]
 ) -> bool8
     requires count == types.length && count <= loan_free.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let next_changed: bool8 = match !loan_free[index] {
                 true ->
@@ -456,7 +473,8 @@ machine loan_free_sweep_slices(
             loan_free_sweep_slices(types, fields, cases, count, index + 1u64, next_changed, loan_free)
         },
         false -> changed
-    }
+    };
+    outcome
 }
 
 machine loan_free_fixpoint_slices(
@@ -468,15 +486,16 @@ machine loan_free_fixpoint_slices(
     loan_free: @mutable [bool8]
 )
     requires count == types.length && count <= loan_free.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true ->
             match loan_free_sweep_slices(types, fields, cases, count, 0u64, false, loan_free) {
                 true -> loan_free_fixpoint_slices(types, fields, cases, count, remaining - 1u64, loan_free),
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 // Computes exact least-fixed-point loan freedom for arbitrarily many types into
@@ -488,14 +507,15 @@ public machine compute_loan_freedom_slices(
     loan_free: @mutable [bool8]
 ) -> bool8 {
     let count: u64 = types.length;
-    match count <= 1000000u64 && count <= loan_free.length {
+    let outcome: bool8 = match count <= 1000000u64 && count <= loan_free.length {
         true -> {
             clear_bool_slice(loan_free, count, 0u64);
             loan_free_fixpoint_slices(types, fields, cases, count, count + 1u64, loan_free);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine query_loan_freedom_slices(
@@ -503,7 +523,7 @@ public machine query_loan_freedom_slices(
     loan_free: @[bool8],
     type_id: u64
 ) -> bool8 {
-    match types.length <= loan_free.length {
+    let outcome: bool8 = match types.length <= loan_free.length {
         true -> {
             let index: u64 = find_type_idx(types, type_id);
             match index < types.length {
@@ -512,5 +532,6 @@ public machine query_loan_freedom_slices(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }

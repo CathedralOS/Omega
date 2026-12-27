@@ -11,7 +11,8 @@ machine word_matches(
     offset: u64
 ) -> bool8
     requires embed(offset) + 8 <= embed(left.length), left.length == right.length
-    reaches none {
+    reaches none
+{
     |words|::load_u64_le(left, offset) == |words|::load_u64_le(right, offset)
 }
 
@@ -21,8 +22,9 @@ machine block_matches(
     offset: u64
 ) -> bool8
     requires offset <= MAX_BLOCK_START, offset + 64 <= left.length, left.length == right.length
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         !word_matches(left, right, offset) -> false,
         !word_matches(left, right, offset + 8) -> false,
         !word_matches(left, right, offset + 16) -> false,
@@ -31,14 +33,16 @@ machine block_matches(
         !word_matches(left, right, offset + 40) -> false,
         !word_matches(left, right, offset + 48) -> false,
         _ -> word_matches(left, right, offset + 56)
-    }
+    };
+    outcome
 }
 
 machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         true -> compare_from(left, right, 0),
         false -> false
@@ -51,16 +55,17 @@ machine equal(
     ) -> bool8
         requires left.length == right.length, offset <= left.length
         reaches none
-        terminates by left.length - offset {
-        transition {
+        terminates by left.length - offset
+    {
+        let outcome: bool8 = match {
             offset <= MAX_BLOCK_START && offset + 64 <= left.length -> {
-                transition block_matches(left, right, offset) {
+                match block_matches(left, right, offset) {
                     false -> false,
                     true -> compare_from(left, right, offset + 64)
                 }
             },
             offset <= MAX_WORD_START && offset + 8 <= left.length -> {
-                transition word_matches(left, right, offset) {
+                match word_matches(left, right, offset) {
                     false -> false,
                     true -> compare_from(left, right, offset + 8)
                 }
@@ -68,7 +73,8 @@ machine equal(
             offset == left.length -> true,
             left[offset] != right[offset] -> false,
             _ -> compare_from(left, right, offset + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -78,7 +84,8 @@ machine copy(
     source: @[u8]
 )
     requires source.length <= destination.length
-    reaches none {
+    reaches none
+{
     copy_from(destination, source, 0)
 
     machine copy_from(
@@ -88,11 +95,12 @@ machine copy(
     )
         requires source.length <= destination.length, offset <= source.length
         reaches none
-        terminates by source.length - offset {
-        transition offset < source.length {
+        terminates by source.length - offset
+    {
+        match offset < source.length {
             false -> {},
             true -> {
-                transition {
+                match {
                     offset <= MAX_BLOCK_START && offset + 64 <= source.length -> {
                         |words|::store_u64_le(destination, offset, |words|::load_u64_le(source, offset));
                         |words|::store_u64_le(destination, offset + 8, |words|::load_u64_le(source, offset + 8));
@@ -114,6 +122,6 @@ machine copy(
                     }
                 }
             }
-        }
+        };
     }
 }

@@ -86,7 +86,7 @@ public data FunctionStackPlanResult [copy] {
 public machine architecture_linkage_bytes(
     is_x86_64: bool8
 ) -> u32 {
-    match is_x86_64 {
+    transition is_x86_64 {
         true -> 8u32,
         false -> 0u32
     }
@@ -108,15 +108,17 @@ public machine insts_has_cpu_feature_probe(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match rows[index].call_kind == CALL_KIND_CPU_FEATURE_PROBE {
                     true -> true,
                     false -> scan_loop(rows, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -133,15 +135,17 @@ public machine is_sorted_machine_ids(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             true ->
                 match ids[index - 1u64] > ids[index] {
                     true -> false,
                     false -> check_loop(ids, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -152,11 +156,12 @@ machine bsearch_machine_id(
     span: u64
 ) -> bool8
     requires lo <= ids.length && span <= ids.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= ids.length - lo {
+            match half < span && half <= ids.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let current: u64 = ids[mid];
@@ -166,7 +171,7 @@ machine bsearch_machine_id(
                             match current < target {
                                 true -> {
                                     let remaining: u64 = span - half;
-                                    transition remaining >= 1u64 {
+                                    match remaining >= 1u64 {
                                         true -> bsearch_machine_id(ids, target, mid + 1u64, remaining - 1u64),
                                         false -> false
                                     }
@@ -179,7 +184,8 @@ machine bsearch_machine_id(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine linear_has_machine_id(
@@ -188,15 +194,17 @@ machine linear_has_machine_id(
     index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
-    transition index < ids.length {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match index < ids.length {
         true ->
             match ids[index] == target {
                 true -> true,
                 false -> linear_has_machine_id(ids, target, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // O(1) dense probe, O(log F) binary search when sorted, linear fallback otherwise.
@@ -205,10 +213,10 @@ public machine has_retained_function(
     sorted: bool8,
     target: u64
 ) -> bool8 {
-    match target > 0u64 {
+    let outcome: bool8 = match target > 0u64 {
         true -> {
             let probe: u64 = target -1u64;
-            transition probe < machine_ids.length {
+            match probe < machine_ids.length {
                 true ->
                     match machine_ids[probe] == target {
                         true -> true,
@@ -230,7 +238,8 @@ public machine has_retained_function(
                 true -> bsearch_machine_id(machine_ids, target, 0u64, machine_ids.length),
                 false -> linear_has_machine_id(machine_ids, target, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Lower-bound lookup in `contracts` sorted by `instruction_id`.
@@ -241,17 +250,18 @@ machine find_call_contract(
     span: u64
 ) -> u64
     requires lo <= contracts.length && span <= contracts.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= contracts.length - lo {
+            match half < span && half <= contracts.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     match contracts[mid].instruction_id < inst_id {
                         true -> {
                             let remaining: u64 = span - half;
-                            transition remaining >= 1u64 {
+                            match remaining >= 1u64 {
                                 true -> find_call_contract(contracts, inst_id, mid + 1u64, remaining - 1u64),
                                 false -> lo
                             }
@@ -263,7 +273,8 @@ machine find_call_contract(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 machine emit_target_list(
@@ -279,8 +290,9 @@ machine emit_target_list(
     local: u32
 ) -> FunctionStackPlanResult
     requires index <= targets.length && out_idx <= out_calls.length
-    terminates by targets.length - index {
-    transition index < targets.length {
+    terminates by targets.length - index
+{
+    let outcome: FunctionStackPlanResult = match index < targets.length {
         true -> {
             let tgt: u64 = targets[index];
             match !has_retained_function(machine_ids, machines_sorted, tgt) {
@@ -293,7 +305,7 @@ machine emit_target_list(
                         foreign_call_count: 0u64
                     },
                 false -> {
-                    transition out_idx < out_calls.length {
+                    match out_idx < out_calls.length {
                         true -> {
                             out_calls[out_idx] = PhysicalStackCallOut {
                                 target_machine: tgt,
@@ -337,7 +349,8 @@ machine emit_target_list(
                 call_count: out_idx,
                 foreign_call_count: 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine stack_plan_result(
@@ -366,9 +379,10 @@ machine process_one_call_contract(
     out_idx: u64,
     local: u32
 ) -> FunctionStackPlanResult
-    requires out_idx <= out_calls.length {
+    requires out_idx <= out_calls.length
+{
     let c_idx: u64 = find_call_contract(contracts_sorted, inst.instruction_id, 0u64, contracts_sorted.length);
-    match c_idx < contracts_sorted.length {
+    let outcome: FunctionStackPlanResult = match c_idx < contracts_sorted.length {
         false -> stack_plan_result(STACK_ERR_NO_CALL_CONTRACT, local, out_idx),
         true -> {
             let count: CallContractRow = contracts_sorted[c_idx];
@@ -422,7 +436,8 @@ machine process_one_call_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_calls_loop(
@@ -439,8 +454,9 @@ machine process_calls_loop(
     local: u32
 ) -> FunctionStackPlanResult
     requires index <= insts.length && out_idx <= out_calls.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: FunctionStackPlanResult = match index < insts.length {
         false -> stack_plan_result(STACK_OK, local, out_idx),
         true -> {
             let inst: SelectedCallInstRow = insts[index];
@@ -476,7 +492,7 @@ machine process_calls_loop(
                         out_idx,
                         local
                     );
-                    transition step.error == STACK_OK && step.call_count <= out_calls.length {
+                    match step.error == STACK_OK && step.call_count <= out_calls.length {
                         false -> step,
                         true ->
                             process_calls_loop(
@@ -496,7 +512,8 @@ machine process_calls_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contracts_strictly_sorted(
@@ -504,15 +521,17 @@ machine contracts_strictly_sorted(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= contracts.length
-    terminates by contracts.length - index {
-    transition index < contracts.length {
+    terminates by contracts.length - index
+{
+    let outcome: bool8 = match index < contracts.length {
         false -> true,
         true ->
             match contracts[index - 1u64].instruction_id < contracts[index].instruction_id {
                 false -> false,
                 true -> contracts_strictly_sorted(contracts, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine process_foreign_calls_loop(
@@ -529,8 +548,9 @@ machine process_foreign_calls_loop(
     call_count: u64
 ) -> FunctionStackPlanResult
     requires index <= foreign_inputs.length && foreign_inputs.length <= out_foreign.length
-    terminates by foreign_inputs.length - index {
-    transition index < foreign_inputs.length {
+    terminates by foreign_inputs.length - index
+{
+    let outcome: FunctionStackPlanResult = match index < foreign_inputs.length {
         true -> {
             let fc: ForeignCallInputRow = foreign_inputs[index];
             match !|ir|::roster_contains(roster_rows, roster_meta, fc.instruction_id) {
@@ -612,7 +632,8 @@ machine process_foreign_calls_loop(
                 call_count: call_count,
                 foreign_call_count: index
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors per-function planning inside `plan_physical_stack_program_for_entry`
@@ -634,12 +655,13 @@ public machine plan_function_physical_stack_for_arch(
     out_calls: @mutable [PhysicalStackCallOut],
     out_foreign: @mutable [PhysicalForeignStackOut]
 ) -> FunctionStackPlanResult
-    requires foreign_inputs.length <= out_foreign.length {
+    requires foreign_inputs.length <= out_foreign.length
+{
     let contracts_ok: bool8 = match contracts_sorted.length <= 1u64 {
         true -> true,
         false -> contracts_strictly_sorted(contracts_sorted, 1u64)
     };
-    match {
+    let outcome: FunctionStackPlanResult = match {
         !is_valid_architecture(arch) -> stack_plan_result(STACK_ERR_UNKNOWN_ARCH, 0u32, 0u64),
         !contracts_ok -> stack_plan_result(STACK_ERR_NO_CALL_CONTRACT, 0u32, 0u64),
         frame_size_bytes > U32_MAX_U64 -> stack_plan_result(STACK_ERR_FRAME_EXCEEDS_U32, 0u32, 0u64),
@@ -687,7 +709,8 @@ public machine plan_function_physical_stack_for_arch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors per-function planning inside `plan_physical_stack_program_for_entry`.
@@ -708,7 +731,8 @@ public machine plan_function_physical_stack(
     out_calls: @mutable [PhysicalStackCallOut],
     out_foreign: @mutable [PhysicalForeignStackOut]
 ) -> FunctionStackPlanResult
-    requires foreign_inputs.length <= out_foreign.length {
+    requires foreign_inputs.length <= out_foreign.length
+{
     let arch: u8 = match is_x86_64 {
         true -> ARCH_X86_64,
         false -> ARCH_AARCH64

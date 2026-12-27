@@ -38,7 +38,7 @@ machine write_and_match(
         },
         false -> cur.member_count
     };
-    transition {
+    let outcome: R = match {
         cond1 -> adv,
         cur.file_count < files.length -> {
             files[cur.file_count] = 2u8;
@@ -46,7 +46,8 @@ machine write_and_match(
             adv
         },
         _ -> fail_copy(cur, 1u8)
-    }
+    };
+    outcome
 }
 
 machine upper_param_field(cur: R, status: u8) -> R

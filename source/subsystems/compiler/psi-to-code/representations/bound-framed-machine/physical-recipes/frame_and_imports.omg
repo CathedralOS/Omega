@@ -54,8 +54,9 @@ machine find_frame_effects_loop(
     found: FrameEffectsLookup
 ) -> FrameEffectsLookup
     requires index <= functions.length && matches <= index
-    terminates by functions.length - index {
-    match index < functions.length {
+    terminates by functions.length - index
+{
+    let outcome: FrameEffectsLookup = match index < functions.length {
         false ->
             match matches == 1u64 {
                 true -> found,
@@ -81,7 +82,8 @@ machine find_frame_effects_loop(
                     ),
                 _ -> find_frame_effects_loop(functions, machine_id, index + 1u64, matches, found)
             }
-    }
+    };
+    outcome
 }
 
 // Import programs retain locator order. Recipe values are the tags consumed
@@ -130,8 +132,9 @@ machine windows_steps_loop(
     index: u64
 ) -> |pam_ad|::AdapterEffects
     requires index <= steps.length
-    terminates by steps.length - index {
-    match index < steps.length {
+    terminates by steps.length - index
+{
+    let outcome: |pam_ad|::AdapterEffects = match index < steps.length {
         false -> accumulator,
         _ -> {
             mutable next: |pam_ad|::AdapterEffects = accumulator;
@@ -141,5 +144,6 @@ machine windows_steps_loop(
             };
             windows_steps_loop(steps, arch, next, index + 1u64)
         }
-    }
+    };
+    outcome
 }

@@ -57,18 +57,18 @@ public machine validate_reached_invocation_row(
     ceiling_contract_found: bool8,
     ceiling_envelope_nonempty: bool8
 ) -> u64 {
-    transition has_boundary && !boundary_declared {
+    let outcome: u64 = match has_boundary && !boundary_declared {
         true -> REACH_ROW_ERR_MISSING_BOUNDARY,
         false -> {
-            transition target_kind == REACH_TARGET_CALLABLE {
+            match target_kind == REACH_TARGET_CALLABLE {
                 true -> {
-                    transition unresolved_ceiling_present {
+                    match unresolved_ceiling_present {
                         false -> REACH_ROW_OK,
                         true -> {
-                            transition !ceiling_contract_found {
+                            match !ceiling_contract_found {
                                 true -> REACH_ROW_ERR_MISSING_CONTRACT,
                                 false -> {
-                                    transition ceiling_envelope_nonempty {
+                                    match ceiling_envelope_nonempty {
                                         true -> REACH_ROW_ERR_NONEMPTY_ENVELOPE,
                                         false -> REACH_ROW_OK
                                     }
@@ -78,21 +78,22 @@ public machine validate_reached_invocation_row(
                     }
                 },
                 false -> {
-                    transition target_kind == REACH_TARGET_OPAQUE && !has_boundary {
+                    match target_kind == REACH_TARGET_OPAQUE && !has_boundary {
                         true -> REACH_ROW_ERR_OPAQUE_NO_BOUNDARY,
                         false -> REACH_ROW_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `invocation(kind)`.
 public machine classify_operation_invocation(
     op_kind: u64
 ) -> InvocationShape {
-    transition op_kind == OP_CALL {
+    let outcome: InvocationShape = match op_kind == OP_CALL {
         true -> InvocationShape {
                 target_kind: INV_TARGET_MACHINE,
                 has_scalars: true,
@@ -100,7 +101,7 @@ public machine classify_operation_invocation(
                 carries_boundary: false
             },
         false -> {
-            transition op_kind == OP_CALL_UNIT || op_kind == OP_CALL_STRUCTURAL_SCALAR || op_kind == OP_CALL_STRUCTURAL_WITH_SCALARS {
+            match op_kind == OP_CALL_UNIT || op_kind == OP_CALL_STRUCTURAL_SCALAR || op_kind == OP_CALL_STRUCTURAL_WITH_SCALARS {
                 true -> InvocationShape {
                         target_kind: INV_TARGET_MACHINE,
                         has_scalars: true,
@@ -108,7 +109,7 @@ public machine classify_operation_invocation(
                         carries_boundary: false
                     },
                 false -> {
-                    transition op_kind == OP_CALL_STRUCTURAL {
+                    match op_kind == OP_CALL_STRUCTURAL {
                         true -> InvocationShape {
                                 target_kind: INV_TARGET_MACHINE,
                                 has_scalars: false,
@@ -116,7 +117,7 @@ public machine classify_operation_invocation(
                                 carries_boundary: false
                             },
                         false -> {
-                            transition op_kind == OP_CALL_MACHINE {
+                            match op_kind == OP_CALL_MACHINE {
                                 true -> InvocationShape {
                                         target_kind: INV_TARGET_VALUE,
                                         has_scalars: true,
@@ -124,7 +125,7 @@ public machine classify_operation_invocation(
                                         carries_boundary: false
                                     },
                                 false -> {
-                                    transition op_kind == OP_BOUNDARY_CALL {
+                                    match op_kind == OP_BOUNDARY_CALL {
                                         true ->
                                             InvocationShape {
                                                 target_kind: INV_TARGET_OPAQUE,
@@ -147,7 +148,8 @@ public machine classify_operation_invocation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with scalar callable definition resolution in `project_machine`.
@@ -158,22 +160,22 @@ public machine classify_scalar_callable_def(
     has_primary_invocation: bool8,
     stored_read_count: u64
 ) -> u64 {
-    transition def_op == DEF_OP_SELECT_MACHINE {
+    let outcome: u64 = match def_op == DEF_OP_SELECT_MACHINE {
         true -> CALLABLE_DEF_CONSTRUCTED,
         false -> {
-            transition def_op == DEF_OP_PRIMITIVE_READ && has_projected_package_field {
+            match def_op == DEF_OP_PRIMITIVE_READ && has_projected_package_field {
                 true -> CALLABLE_DEF_OPENED_STORED,
                 false -> {
-                    transition def_op == DEF_OP_ELEMENT_VIEW_READ && result_is_callable {
+                    match def_op == DEF_OP_ELEMENT_VIEW_READ && result_is_callable {
                         true -> CALLABLE_DEF_ELEMENT_STORED,
                         false -> {
-                            transition has_primary_invocation {
+                            match has_primary_invocation {
                                 true -> CALLABLE_DEF_INVOCATION,
                                 false -> {
-                                    transition def_op == DEF_OP_BOUNDARY_CALL {
+                                    match def_op == DEF_OP_BOUNDARY_CALL {
                                         true -> CALLABLE_DEF_OPAQUE,
                                         false -> {
-                                            transition stored_read_count == 1u64 {
+                                            match stored_read_count == 1u64 {
                                                 true -> CALLABLE_DEF_STORED,
                                                 false -> CALLABLE_DEF_UNSUPPORTED
                                             }
@@ -186,7 +188,8 @@ public machine classify_scalar_callable_def(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `project_owned_cleanup_invocation_with` retained-call check.

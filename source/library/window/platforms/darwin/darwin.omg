@@ -33,7 +33,8 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         width: u32,
         height: u32
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         let bounds: |api|::WindowBounds = |api|::WindowBounds { left: 100, top: 100, width: width, height: height };
         create(window, "Omega", bounds, true)
     }
@@ -43,14 +44,15 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         title: @[u8],
         bounds: |api|::WindowBounds
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         create(window, title, bounds, false)
     }
 
     machine show(
         window: @mutable |api|::Window
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             window.backend != 4 || window.handle == 0 -> false,
             !window.hidden -> true,
             _ -> {
@@ -58,17 +60,19 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                 window.hidden = false;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         event.kind = 0;
         let focused: bool8 = window.backend == 4 && |appkit|::key_window(@window.mac) == window.handle;
-        transition {
+        let outcome: bool8 = match {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> |events|::next_scalar(window, event),
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
@@ -77,7 +81,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             _ -> {
                 let delivered: bool8 = |events|::decode(window, event);
                 _ = |appkit|::dispatch(@window.mac);
-                transition |appkit|::is_visible(@window.mac) == 0 {
+                match |appkit|::is_visible(@window.mac) == 0 {
                     true -> {
                         event.kind = |api|::DISCONNECTED;
                         true
@@ -85,14 +89,16 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                     false -> delivered
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine wait(
         window: @|api|::Window
     ) -> bool8
-        blocks? {
-        transition {
+        blocks?
+    {
+        let outcome: bool8 = match {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> true,
             |appkit|::is_visible(@window.mac) == 0 -> true,
@@ -100,7 +106,8 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             size_changed(window) -> true,
             // nextEventMatchingMask:untilDate:inMode:dequeue: with dequeue:NO
             _ -> |appkit|::wait(@window.mac)
-        }
+        };
+        outcome
     }
 
     machine resize_surface(
@@ -115,15 +122,17 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         pixels: @[u32]
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         window.backend == 4 && |appkit|::present(@window.mac, window.width, window.height, pixels as @[i32]) != 0
     }
 
     machine close(
         window: @mutable |api|::Window
     )
-        terminates? {
-        transition window.backend == 4 {
+        terminates?
+    {
+        match window.backend == 4 {
             true -> {
                 let previous: |appkit|::Window = window.mac;
                 mutable empty: |appkit|::Window;
@@ -138,7 +147,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                 window.backend = 0;
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -168,14 +177,14 @@ machine create(
     mutable name: [u8; 4096];
     let width: u32 = bounds.width;
     let height: u32 = bounds.height;
-    transition |api|::valid_start(window, title, bounds) && |slice|::copy_range::<u8>(title, @mutable name[..], 0, 0, title.length) {
+    let outcome: bool8 = match |api|::valid_start(window, title, bounds) && |slice|::copy_range::<u8>(title, @mutable name[..], 0, 0, title.length) {
         false -> false,
         true -> {
             name[4095] = 0;
             let minimum: |appkit|::ClientSize = |appkit|::ClientSize { width: window.minimum_width, height: window.minimum_height };
             window.mac = |appkit|::open_with_minimum::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, minimum, visible);
             window.handle = window.mac.window;
-            transition window.handle != 0 {
+            match window.handle != 0 {
                 false -> false,
                 true -> {
                     window.hidden = !visible;
@@ -194,5 +203,6 @@ machine create(
                 }
             }
         }
-    }
+    };
+    outcome
 }

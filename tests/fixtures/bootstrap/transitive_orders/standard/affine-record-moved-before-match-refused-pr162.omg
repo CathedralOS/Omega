@@ -3,7 +3,7 @@ machine consume(x: ReadU64Result) -> u8 { x.status }
 public machine bad(flag: bool8) -> ReadU64Result {
     let res: ReadU64Result = ReadU64Result { status: 0u8, value: 42u64 };
     let _c: u8 = consume(res);
-    match flag {
+    transition flag {
         true -> res,
         _ -> ReadU64Result { status: 1u8, value: 0u64 }
     }

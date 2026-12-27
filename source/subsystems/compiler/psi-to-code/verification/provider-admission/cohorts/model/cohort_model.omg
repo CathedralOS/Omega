@@ -85,15 +85,17 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> eq_loop(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +141,7 @@ public machine check_entry_execution_current(
     let fatal_bad: bool8 = scope.fatal_entry_count > 0u32 && !scope.has_delivery_assumption;
     let header_bad: bool8 = !digest32_eq(current_psi, entry.entry_psi) || entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id
         || entry.target_arch != ARCH_X86_64 || fatal_bad || bootstrap_bad;
-    match header_bad {
+    transition header_bad {
         true -> ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL,
         false -> check_entries(scope, entry, current_entries, current_scopes, 0u64, 0u64, false)
     }
@@ -154,8 +156,9 @@ public machine check_entry_execution_current(
         exact_match: bool8
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             true ->
                 match entries[index].placement_index == entry.placement_index {
                     true ->
@@ -170,7 +173,8 @@ public machine check_entry_execution_current(
                     true -> check_scopes(scope, scopes, 0u64, 0u64, false),
                     false -> ENTRY_CHECK_ERR_NO_UNIQUE_ENTRY
                 }
-        }
+        };
+        outcome
     }
 
     machine check_scopes(
@@ -181,8 +185,9 @@ public machine check_entry_execution_current(
         matched_valid: bool8
     ) -> u8
         requires index <= scopes.length
-        terminates by scopes.length - index {
-        transition index < scopes.length {
+        terminates by scopes.length - index
+    {
+        let outcome: u8 = match index < scopes.length {
             true ->
                 match scopes[index].machine_id == scope.machine_id && scopes[index].operation_id == scope.operation_id {
                     true ->
@@ -201,6 +206,7 @@ public machine check_entry_execution_current(
                             false -> ENTRY_CHECK_ERR_SUBSTITUTED_INSTALLATION
                         }
                 }
-        }
+        };
+        outcome
     }
 }

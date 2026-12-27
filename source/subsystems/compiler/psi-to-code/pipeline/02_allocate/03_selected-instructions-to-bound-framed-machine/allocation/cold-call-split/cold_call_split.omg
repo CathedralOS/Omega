@@ -42,10 +42,11 @@ machine bit_dominates_words(
     dominator: u64,
     dominated: u64
 ) -> bool8
-    requires dom_stride_words >= 1u64 {
+    requires dom_stride_words >= 1u64
+{
     let word_in_row: u64 = dominated >> 6u64;
     let bit_in_word: u64 = dominated & 63u64;
-    match word_in_row < dom_stride_words && dominator <= 268435456u64 && dom_stride_words <= 4194304u64 {
+    let outcome: bool8 = match word_in_row < dom_stride_words && dominator <= 268435456u64 && dom_stride_words <= 4194304u64 {
         false -> false,
         true -> {
             let row_base: u64 = match dom_stride_words == 1u64 {
@@ -58,7 +59,8 @@ machine bit_dominates_words(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_preds_loop(
@@ -73,8 +75,9 @@ machine push_preds_loop(
 ) -> u64
     requires index <= edges.length && block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
     ensures result <= stack.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: u64 = match index < edges.length {
         true -> {
             let edge: CfgEdge = edges[index];
             let pred: u64 = edge.src as u64;
@@ -94,7 +97,8 @@ machine push_preds_loop(
             }
         },
         false -> stack_len
-    }
+    };
+    outcome
 }
 
 machine walk_loop_preds(
@@ -107,8 +111,9 @@ machine walk_loop_preds(
     budget: u64
 )
     requires block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
-    terminates by budget {
-    transition budget > 0u64 && stack_len > 0u64 {
+    terminates by budget
+{
+    match budget > 0u64 && stack_len > 0u64 {
         true -> {
             let top: u64 = stack_len - 1u64;
             let node: u32 = stack[top];
@@ -116,7 +121,7 @@ machine walk_loop_preds(
             walk_loop_preds(block_count, edges, seen, in_loop, stack, next_len, budget - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_bools(
@@ -125,14 +130,15 @@ machine clear_bools(
     index: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             buffer[index] = false;
             clear_bools(buffer, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine edges_in_bounds(
@@ -141,8 +147,9 @@ machine edges_in_bounds(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index < edges.length {
         true -> {
             let edge: CfgEdge = edges[index];
             match (edge.src as u64) < block_count && (edge.dst as u64) < block_count {
@@ -151,7 +158,8 @@ machine edges_in_bounds(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -168,15 +176,17 @@ machine dominance_words_reflexive(
     block_index: u64
 ) -> bool8
     requires dom_stride_words >= 1u64 && block_index <= block_count
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: bool8 = match block_index < block_count {
         true ->
             match bit_dominates_words(dominates_words, dom_stride_words, block_index, block_index) {
                 false -> false,
                 true -> dominance_words_reflexive(block_count, dom_stride_words, dominates_words, block_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine mark_latches_words_loop(
@@ -188,8 +198,9 @@ machine mark_latches_words_loop(
     is_latch: @mutable [bool8]
 )
     requires dom_stride_words >= 1u64 && edge_index <= edges.length && block_count <= is_latch.length
-    terminates by edges.length - edge_index {
-    transition edge_index < edges.length {
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
         true -> {
             let edge: CfgEdge = edges[edge_index];
             let latch: u64 = edge.src as u64;
@@ -207,7 +218,7 @@ machine mark_latches_words_loop(
             mark_latches_words_loop(block_count, dom_stride_words, edges, dominates_words, edge_index + 1u64, is_latch)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_loops_words_loop(
@@ -225,8 +236,9 @@ machine mark_loops_words_loop(
         && block_count <= seen.length
         && block_count <= in_loop.length
         && block_count <= stack.length
-    terminates by edges.length - edge_index {
-    transition edge_index < edges.length {
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
         true -> {
             let edge: CfgEdge = edges[edge_index];
             let latch: u64 = edge.src as u64;
@@ -255,7 +267,7 @@ machine mark_loops_words_loop(
             mark_loops_words_loop(block_count, dom_stride_words, edges, dominates_words, edge_index + 1u64, seen, in_loop, stack)
         },
         false -> {}
-    }
+    };
 }
 
 machine dominates_any_latch_words_loop(
@@ -267,15 +279,17 @@ machine dominates_any_latch_words_loop(
     scan_index: u64
 ) -> bool8
     requires dom_stride_words >= 1u64 && block_count <= is_latch.length && scan_index <= block_count
-    terminates by block_count - scan_index {
-    transition scan_index < block_count {
+    terminates by block_count - scan_index
+{
+    let outcome: bool8 = match scan_index < block_count {
         true ->
             match is_latch[scan_index] && bit_dominates_words(dominates_words, dom_stride_words, block_index, scan_index) {
                 true -> true,
                 false -> dominates_any_latch_words_loop(block_count, dom_stride_words, block_index, dominates_words, is_latch, scan_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine classify_cold_blocks_words_loop(
@@ -294,8 +308,9 @@ machine classify_cold_blocks_words_loop(
         && block_count <= is_latch.length
         && block_count <= has_clobber_call.length
         && block_count <= cold_out.length
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    match block_index < block_count {
         true -> {
             let is_cold: bool8 = in_loop[block_index] && has_clobber_call[block_index] && !dominates_any_latch_words_loop(
                 block_count,
@@ -309,7 +324,7 @@ machine classify_cold_blocks_words_loop(
             classify_cold_blocks_words_loop(block_count, dom_stride_words, dominates_words, in_loop, is_latch, has_clobber_call, cold_out, block_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Finds conditional cold-call blocks over an arbitrary `block_count` using
@@ -329,8 +344,9 @@ public machine find_conditional_cold_call_blocks_with_scratch(
     stack: @mutable [u32],
     cold_out: @mutable [bool8]
 ) -> u32
-    requires block_count <= has_clobber_call.length && block_count <= cold_out.length {
-    match block_count == 0u64 {
+    requires block_count <= has_clobber_call.length && block_count <= cold_out.length
+{
+    let outcome: u32 = match block_count == 0u64 {
         true -> INTERVAL_OK,
         false -> {
             let expected_stride: u64 = ((block_count - 1u64) >> 6u64) + 1u64;
@@ -358,7 +374,8 @@ public machine find_conditional_cold_call_blocks_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -371,8 +388,9 @@ machine any_touched_in_range(
     end_inclusive: u64
 ) -> bool8
     requires start <= touches.length && end_inclusive < touches.length
-    terminates by touches.length - start {
-    transition start <= end_inclusive && start < touches.length {
+    terminates by touches.length - start
+{
+    let outcome: bool8 = match start <= end_inclusive && start < touches.length {
         true -> {
             match touches[start] {
                 true -> true,
@@ -380,7 +398,8 @@ machine any_touched_in_range(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine build_intervals_loop(
@@ -393,8 +412,9 @@ machine build_intervals_loop(
 ) -> IntervalResult
     requires index <= call_indices.length && touches.length == defs_or_pins.length && written <= out.length
     ensures result.count <= out.length
-    terminates by call_indices.length - index {
-    transition index < call_indices.length {
+    terminates by call_indices.length - index
+{
+    let outcome: IntervalResult = match index < call_indices.length {
         true -> {
             let call_idx: u64 = call_indices[index];
             match call_idx < defs_or_pins.length {
@@ -454,7 +474,8 @@ machine build_intervals_loop(
                 false -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_block_call_intervals(
@@ -464,7 +485,8 @@ public machine build_block_call_intervals(
     out: @mutable [CallInterval]
 ) -> IntervalResult
     requires touches.length == defs_or_pins.length
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     build_intervals_loop(touches, defs_or_pins, call_indices, 0u64, out, 0u64)
 }
 
@@ -486,8 +508,9 @@ machine scan_eligibility_loop(
     has_cold_cross: bool8
 ) -> bool8
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition index < sites.length {
+    terminates by sites.length - index
+{
+    let outcome: bool8 = match index < sites.length {
         true -> {
             let state: CallSiteSummary = sites[index];
             let hits_class: bool8 = unit_mask_intersects(state.clobbers, class_units);
@@ -500,7 +523,8 @@ machine scan_eligibility_loop(
             }
         },
         false -> has_cold_cross
-    }
+    };
+    outcome
 }
 
 public machine candidate_eligible_for_cold_split(
@@ -572,7 +596,7 @@ public machine spill_width_for_register(
     scalar_kind: u32,
     scalar_bits: u32
 ) -> u32 {
-    match scalar_kind == SCALAR_KIND_INTEGER {
+    let outcome: u32 = match scalar_kind == SCALAR_KIND_INTEGER {
         true ->
             match scalar_bits == 8u32 || scalar_bits == 16u32 || scalar_bits == 32u32 || scalar_bits == 64u32 {
                 true -> SPILL_WIDTH_WORD,
@@ -595,7 +619,8 @@ public machine spill_width_for_register(
                 true -> SPILL_WIDTH_WORD,
                 false -> SPILL_WIDTH_UNSUPPORTED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `is_live_across_call`: rejects if the call defines/use-defs `reg`,
@@ -606,7 +631,7 @@ public machine is_live_across_call(
     block_id: u32,
     after_point: u32
 ) -> bool8 {
-    match call_defines_reg {
+    transition call_defines_reg {
         true -> false,
         false -> scan_fragments(fragments, block_id, after_point, 0u64)
     }
@@ -618,8 +643,9 @@ public machine is_live_across_call(
         frag_index: u64
     ) -> bool8
         requires frag_index <= frags.length
-        terminates by frags.length - frag_index {
-        transition frag_index < frags.length {
+        terminates by frags.length - frag_index
+    {
+        let outcome: bool8 = match frag_index < frags.length {
             true -> {
                 let field_value: LiveRangeFragmentRow = frags[frag_index];
                 match field_value.block_id == target_block && field_value.start_point <= point && point < field_value.end_point {
@@ -628,7 +654,8 @@ public machine is_live_across_call(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -657,7 +684,7 @@ public machine plan_cold_store_and_reload_emission(
         true -> 1u64,
         false -> 0u64
     };
-    match transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME {
+    let outcome: ColdEmissionPlan = match transfer_kind == TRANSFER_GPR_WORD_DIRECT_FRAME {
         true ->
             ColdEmissionPlan {
                 supported: true,
@@ -756,7 +783,8 @@ public machine plan_cold_store_and_reload_emission(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -897,16 +925,16 @@ public machine peak_pressure_into(
     out_over_capacity: @mutable [bool8]
 ) -> bool8 {
     let sizes_ok: bool8 = block_count <= domains.length && block_count <= cold.length && block_count <= block_offsets.length && block_count <= out_over_capacity.length;
-    transition sizes_ok {
+    let outcome: bool8 = match sizes_ok {
         false -> false,
         true -> {
             let total_slots: u64 = assign_cold_offsets(block_count, domains, cold, block_offsets, out_over_capacity, 0u64, 0u64);
-            transition total_slots == COLD_NO_OFFSET || total_slots > scratch.length {
+            match total_slots == COLD_NO_OFFSET || total_slots > scratch.length {
                 true -> false,
                 false -> {
                     zero_scratch(scratch, total_slots, 0u64);
                     let applied: bool8 = apply_fragments(block_count, domains, fragments, word_class, @block_offsets[..], scratch, total_slots, 0u64);
-                    transition applied {
+                    match applied {
                         false -> false,
                         true -> {
                             compute_peaks(block_count, domains, @block_offsets[..], @scratch[..], total_slots, capacity, out_over_capacity, 0u64);
@@ -916,7 +944,8 @@ public machine peak_pressure_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine assign_cold_offsets(
         bcnt: u64,
@@ -928,23 +957,24 @@ public machine peak_pressure_into(
         cursor: u64
     ) -> u64
         requires bcnt <= doms.length && bcnt <= is_cold.length && bcnt <= offsets.length && bcnt <= over.length && index <= bcnt
-        terminates by bcnt - index {
-        transition index < bcnt {
+        terminates by bcnt - index
+    {
+        let outcome: u64 = match index < bcnt {
             false -> cursor,
             true -> {
                 over[index] = false;
-                transition is_cold[index] {
+                match is_cold[index] {
                     false -> {
                         offsets[index] = COLD_NO_OFFSET;
                         assign_cold_offsets(bcnt, doms, is_cold, offsets, over, index + 1u64, cursor)
                     },
                     true -> {
                         let dom: ColdBlockDomain = doms[index];
-                        transition dom.end_point < dom.start_point {
+                        match dom.end_point < dom.start_point {
                             true -> COLD_NO_OFFSET,
                             false -> {
                                 let span_len: u64 = ((dom.end_point - dom.start_point) as u64) + 1u64;
-                                transition cursor <= 18446744073709551614u64 - span_len {
+                                match cursor <= 18446744073709551614u64 - span_len {
                                     false -> COLD_NO_OFFSET,
                                     true -> {
                                         offsets[index] = cursor;
@@ -956,7 +986,8 @@ public machine peak_pressure_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine zero_scratch(
@@ -965,14 +996,15 @@ public machine peak_pressure_into(
         index: u64
     )
         requires len <= buf.length && index <= len
-        terminates by len - index {
-        transition index < len {
+        terminates by len - index
+    {
+        match index < len {
             true -> {
                 buf[index] = 0i64;
                 zero_scratch(buf, len, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine add_fragment_delta(
@@ -982,24 +1014,25 @@ public machine peak_pressure_into(
         buf: @mutable [i64],
         total_len: u64
     ) -> bool8
-        requires total_len <= buf.length {
-        transition frag.start_point < dom.start_point || frag.end_point > dom.end_point || frag.end_point < frag.start_point {
+        requires total_len <= buf.length
+    {
+        let outcome: bool8 = match frag.start_point < dom.start_point || frag.end_point > dom.end_point || frag.end_point < frag.start_point {
             true -> false,
             false -> {
                 let s_rel: u64 = (frag.start_point - dom.start_point) as u64;
                 let e_rel: u64 = (frag.end_point - dom.start_point) as u64;
                 let s_idx: u64 = base +% s_rel;
                 let e_idx: u64 = base +% e_rel;
-                transition s_idx >= base && e_idx >= base && s_idx < total_len && e_idx < total_len && s_idx < buf.length && e_idx < buf.length {
+                match s_idx >= base && e_idx >= base && s_idx < total_len && e_idx < total_len && s_idx < buf.length && e_idx < buf.length {
                     false -> false,
                     true -> {
                         let s_val: i64 = buf[s_idx];
-                        transition s_val < 9223372036854775807i64 {
+                        match s_val < 9223372036854775807i64 {
                             false -> false,
                             true -> {
                                 buf[s_idx] = s_val + 1i64;
                                 let e_val: i64 = buf[e_idx];
-                                transition e_val > - 9223372036854775808i64 {
+                                match e_val > - 9223372036854775808i64 {
                                     false -> false,
                                     true -> {
                                         buf[e_idx] = e_val - 1i64;
@@ -1011,7 +1044,8 @@ public machine peak_pressure_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_one_fragment(
@@ -1023,22 +1057,24 @@ public machine peak_pressure_into(
         buf: @mutable [i64],
         total_len: u64
     ) -> bool8
-        requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length {
-        transition frag.block_idx >= bcnt {
+        requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length
+    {
+        let outcome: bool8 = match frag.block_idx >= bcnt {
             true -> false,
             false -> {
                 match frag.reg_class != want_class {
                     true -> true,
                     false -> {
                         let base: u64 = offsets[frag.block_idx];
-                        transition base == COLD_NO_OFFSET {
+                        match base == COLD_NO_OFFSET {
                             true -> true,
                             false -> add_fragment_delta(doms[frag.block_idx], frag, base, buf, total_len)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_fragments(
@@ -1052,8 +1088,9 @@ public machine peak_pressure_into(
         index: u64
     ) -> bool8
         requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length && index <= frags.length
-        terminates by frags.length - index {
-        transition index < frags.length {
+        terminates by frags.length - index
+    {
+        let outcome: bool8 = match index < frags.length {
             false -> true,
             true -> {
                 let ok: bool8 = apply_one_fragment(bcnt, doms, frags[index], want_class, offsets, buf, total_len);
@@ -1062,7 +1099,8 @@ public machine peak_pressure_into(
                     true -> apply_fragments(bcnt, doms, frags, want_class, offsets, buf, total_len, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_peaks(
@@ -1076,8 +1114,9 @@ public machine peak_pressure_into(
         index: u64
     )
         requires bcnt <= doms.length && bcnt <= offsets.length && total_len <= buf.length && bcnt <= over.length && index <= bcnt
-        terminates by bcnt - index {
-        transition index < bcnt {
+        terminates by bcnt - index
+    {
+        match index < bcnt {
             false -> {},
             true -> {
                 let base: u64 = offsets[index];
@@ -1101,7 +1140,7 @@ public machine peak_pressure_into(
                 };
                 compute_peaks(bcnt, doms, offsets, buf, total_len, cap, over, index + 1u64)
             }
-        }
+        };
     }
 
     machine scan_block_peak(
@@ -1113,14 +1152,15 @@ public machine peak_pressure_into(
         max_live: u64
     ) -> u64
         requires base <= buf.length && span_len <= buf.length - base && rel <= span_len
-        terminates by span_len - rel {
-        transition rel < span_len {
+        terminates by span_len - rel
+    {
+        let outcome: u64 = match rel < span_len {
             false -> max_live,
             true -> {
                 let delta: i64 = buf[base + rel];
                 let next_live: i64 = live +% delta;
                 let overflowed: bool8 = (delta >= 0i64 && next_live < live) || (delta < 0i64 && next_live > live);
-                transition overflowed {
+                match overflowed {
                     true -> 18446744073709551615u64,
                     false -> {
                         let next_max: u64 = match next_live > 0i64 && (next_live as u64) > max_live {
@@ -1131,7 +1171,8 @@ public machine peak_pressure_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1151,7 +1192,7 @@ machine emit_direct_frame_transfer(
         out_len: cursor.out_len,
         added_vregs: cursor.added_vregs
     };
-    transition !cursor.ok || cursor.next_inst == 4294967295u32 || cursor.out_len >= out_insts.length {
+    let outcome: ColdEmitCursor = match !cursor.ok || cursor.next_inst == 4294967295u32 || cursor.out_len >= out_insts.length {
         true -> fail_cur,
         false -> {
             let inst_id: u32 = cursor.next_inst;
@@ -1175,7 +1216,7 @@ machine emit_direct_frame_transfer(
                     }
                 },
                 true -> {
-                    transition cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64 {
+                    match cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64 {
                         true -> fail_cur,
                         false -> {
                             let scratch_id: u32 = cursor.next_reg;
@@ -1200,7 +1241,8 @@ machine emit_direct_frame_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_indirect_transfer(
@@ -1216,7 +1258,7 @@ machine emit_indirect_transfer(
         out_len: cursor.out_len,
         added_vregs: cursor.added_vregs
     };
-    transition !cursor.ok || cursor.next_inst >= 4294967294u32 || cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64
+    let outcome: ColdEmitCursor = match !cursor.ok || cursor.next_inst >= 4294967294u32 || cursor.next_reg == 4294967295u32 || cursor.added_vregs == 18446744073709551615u64
             || cursor.out_len >= 18446744073709551614u64 || out_insts.length < 2u64 || cursor.out_len > out_insts.length - 2u64 {
         true -> fail_cur,
         false -> {
@@ -1249,7 +1291,8 @@ machine emit_indirect_transfer(
                 added_vregs: cursor.added_vregs + 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_cold_store(
@@ -1351,7 +1394,7 @@ public machine apply_cold_call_splits_batch(
         event_count: 0u64
     };
     let ev_count: u64 = collect_events(batch, intervals, events_scratch, 0u64, 0u64);
-    transition {
+    let outcome: ColdBatchApplyResult = match {
         ev_count == COLD_NO_OFFSET || ev_count > events_scratch.length -> fail_res,
         ev_count == 0u64 ->
             ColdBatchApplyResult {
@@ -1385,7 +1428,8 @@ public machine apply_cold_call_splits_batch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_events(
         specs: @[ColdBatchSplitSpec],
@@ -1395,23 +1439,25 @@ public machine apply_cold_call_splits_batch(
         ev_len: u64
     ) -> u64
         requires spec_idx <= specs.length
-        terminates by specs.length - spec_idx {
-        transition spec_idx < specs.length {
+        terminates by specs.length - spec_idx
+    {
+        let outcome: u64 = match spec_idx < specs.length {
             false -> ev_len,
             true -> {
                 let spec: ColdBatchSplitSpec = specs[spec_idx];
-                transition spec.interval_start <= ivs.length && spec.interval_len <= ivs.length - spec.interval_start {
+                match spec.interval_start <= ivs.length && spec.interval_len <= ivs.length - spec.interval_start {
                     false -> COLD_NO_OFFSET,
                     true -> {
                         let next_len: u64 = push_spec_intervals(ivs, spec.interval_start, spec.interval_start + spec.interval_len, spec_idx, ev, ev_len);
-                        transition next_len == COLD_NO_OFFSET {
+                        match next_len == COLD_NO_OFFSET {
                             true -> COLD_NO_OFFSET,
                             false -> collect_events(specs, ivs, ev, spec_idx + 1u64, next_len)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_spec_intervals(
@@ -1423,12 +1469,13 @@ public machine apply_cold_call_splits_batch(
         ev_len: u64
     ) -> u64
         requires scan <= end_idx && end_idx <= ivs.length
-        terminates by end_idx - scan {
-        transition scan < end_idx {
+        terminates by end_idx - scan
+    {
+        let outcome: u64 = match scan < end_idx {
             false -> ev_len,
             true -> {
                 let iv: ColdSplitInterval = ivs[scan];
-                transition iv.end_inst < iv.start_inst || ev.length < 2u64 || ev_len > ev.length - 2u64 {
+                match iv.end_inst < iv.start_inst || ev.length < 2u64 || ev_len > ev.length - 2u64 {
                     true -> COLD_NO_OFFSET,
                     false -> {
                         ev[ev_len] = ColdSplitEvent {
@@ -1447,7 +1494,8 @@ public machine apply_cold_call_splits_batch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine event_before(
@@ -1468,14 +1516,15 @@ public machine apply_cold_call_splits_batch(
         index: u64
     )
         requires len <= ev.length && index <= len
-        terminates by len - index {
-        transition index < len {
+        terminates by len - index
+    {
+        match index < len {
             false -> {},
             true -> {
                 shift_event(ev, index, ev[index]);
                 sort_events(ev, len, index + 1u64)
             }
-        }
+        };
     }
 
     machine shift_event(
@@ -1484,8 +1533,9 @@ public machine apply_cold_call_splits_batch(
         item: ColdSplitEvent
     )
         requires pos < ev.length
-        terminates by pos {
-        transition pos > 0u64 && event_before(item, ev[pos - 1u64]) {
+        terminates by pos
+    {
+        match pos > 0u64 && event_before(item, ev[pos - 1u64]) {
             true -> {
                 ev[pos] = ev[pos - 1u64];
                 shift_event(ev, pos - 1u64, item)
@@ -1493,7 +1543,7 @@ public machine apply_cold_call_splits_batch(
             false -> {
                 ev[pos] = item;
             }
-        }
+        };
     }
 
     machine emit_sorted_events(
@@ -1505,12 +1555,13 @@ public machine apply_cold_call_splits_batch(
         out_buf: @mutable [ColdEmittedInst]
     ) -> ColdEmitCursor
         requires ev_len <= ev.length && index <= ev_len
-        terminates by ev_len - index {
-        transition index < ev_len && cur.ok {
+        terminates by ev_len - index
+    {
+        let outcome: ColdEmitCursor = match index < ev_len && cur.ok {
             false -> cur,
             true -> {
                 let event: ColdSplitEvent = ev[index];
-                transition event.batch_idx < specs.length {
+                match event.batch_idx < specs.length {
                     false -> ColdEmitCursor {
                             ok: false,
                             next_inst: cur.next_inst,
@@ -1528,7 +1579,8 @@ public machine apply_cold_call_splits_batch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1586,8 +1638,9 @@ public machine try_split_cold_call_register_with_state(
         none_val: ColdStatefulTryResult
     ) -> ColdStatefulTryResult
         requires index <= cands.length
-        terminates by cands.length - index {
-        transition index < cands.length {
+        terminates by cands.length - index
+    {
+        let outcome: ColdStatefulTryResult = match index < cands.length {
             false -> none_val,
             true -> {
                 let cand: ColdStatefulCandidate = cands[index];
@@ -1610,7 +1663,7 @@ public machine try_split_cold_call_register_with_state(
                     },
                     false -> {}
                 };
-                transition ok_here {
+                match ok_here {
                     false -> scan_candidates(cands, ivs, rejected, comp_state, next_inst, next_reg, ev_buf, out_buf, index + 1u64, none_val),
                     true -> {
                         let single_batch: [ColdBatchSplitSpec; 1] = [ColdBatchSplitSpec { candidate: cand.candidate, transfer_kind: cand.transfer_kind, store_has_scratch: cand.store_has_scratch, load_has_scratch: cand.load_has_scratch, interval_start: cand.interval_start, interval_len: cand.interval_len }];
@@ -1630,6 +1683,7 @@ public machine try_split_cold_call_register_with_state(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

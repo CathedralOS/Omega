@@ -14,11 +14,12 @@ public machine lookup(
 ) -> Label
     terminates?
     reaches none {
-    transition {
+    let outcome: Label = match {
         source.length == 0u64 || !|buf|::bytes_starts_with(name, "__d_st_") -> Label::Gamma,
         name.length <= 7u64 || (name.length > 8u64 && name[7u64] == 48u8) -> Label::Invalid,
         _ -> coordinate(name, source, 7u64, 0u64)
-    }
+    };
+    outcome
 
     machine coordinate(
         name: @[u8], source: @[u8], index: u64, offset: u64
@@ -27,16 +28,33 @@ public machine lookup(
         reaches none {
         transition {
             offset >= source.length || offset > 2147483647u64 -> Label::Invalid,
-            index < name.length -> {
+            index < name.length -> coordinate_advance(name, source, index, offset),
+            _ -> coordinate_otherwise(name, source, index, offset)
+        }
+
+        machine coordinate_advance(name: @[u8], source: @[u8], index: u64, offset: u64) -> Label
+        terminates?
+        reaches none
+            requires index < name.length {
                 let digits: @[u8] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-                match |buf|::bytes_find_from(digits, @name[index..index + 1u64], 0u64) {
+                let selected_branch: |buf|::FindOutcome = |buf|::bytes_find_from(digits, @name[index..index + 1u64], 0u64);
+                transition selected_branch {
                     |buf|::FindOutcome::Missing -> Label::Invalid,
                     |buf|::FindOutcome::Found { offset as digit } ->
                         coordinate(name, source, index + 1u64, offset * 62u64 +| digit)
                 }
-            },
-            !|buf|::bytes_starts_with(@source[offset..source.length], "machine") -> Label::Invalid,
+            }
+
+        machine coordinate_otherwise(
+        name: @[u8], source: @[u8], index: u64, offset: u64
+    ) -> Label
+        terminates?
+        reaches none requires index >= name.length {
+            let outcome: Label = match {
+                !|buf|::bytes_starts_with(@source[offset..source.length], "machine") -> Label::Invalid,
             _ -> trivia(source, offset, offset +| 7u64, false)
+        };
+            outcome
         }
     }
 
@@ -47,17 +65,29 @@ public machine lookup(
         reaches none {
         transition index < source.length {
             false -> Label::Invalid,
-            true -> {
+            true -> trivia_advance(source, offset, index, comment)
+        }
+
+        machine trivia_advance(source: @[u8], offset: u64, index: u64, comment: bool8) -> Label
+        terminates?
+        reaches none
+            requires index < source.length {
                 let byte: u8 = source[index];
-                transition {
-                    byte == 10u8 || byte == 13u8 -> trivia(source, offset, index + 1u64, false),
-                    comment || byte == 32u8 || byte == 9u8 -> trivia(source, offset, index + 1u64, comment),
-                    |buf|::bytes_starts_with(@source[index..source.length], "//") -> trivia(source, offset, index + 1u64, true),
-                    index == offset +| 7u64 -> Label::Invalid,
+                let chosen_arm: u32 = match {
+                    byte == 10u8 || byte == 13u8 -> 0u32,
+                    comment || byte == 32u8 || byte == 9u8 -> 1u32,
+                    |buf|::bytes_starts_with(@source[index..source.length], "//") -> 2u32,
+                    index == offset +| 7u64 -> 3u32,
+                    _ -> 4u32,
+                };
+                transition chosen_arm {
+                    0u32 -> trivia(source, offset, index + 1u64, false),
+                    1u32 -> trivia(source, offset, index + 1u64, comment),
+                    2u32 -> trivia(source, offset, index + 1u64, true),
+                    3u32 -> Label::Invalid,
                     _ -> identifier(source, offset, index, index)
                 }
             }
-        }
     }
 
     machine identifier(
@@ -67,7 +97,13 @@ public machine lookup(
         reaches none {
         transition index < source.length {
             false -> Label::Invalid,
-            true -> {
+            true -> identifier_advance(source, offset, first, index)
+        }
+
+        machine identifier_advance(source: @[u8], offset: u64, first: u64, index: u64) -> Label
+        terminates?
+        reaches none
+            requires index < source.length {
                 let byte: u8 = source[index];
                 transition {
                     byte == 95u8 || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
@@ -77,6 +113,5 @@ public machine lookup(
                     _ -> Label::Invalid
                 }
             }
-        }
     }
 }

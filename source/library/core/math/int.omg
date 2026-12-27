@@ -30,9 +30,7 @@ machine add_int(
     a: IntPair,
     b: IntPair
 ) -> IntPair satisfies |algebra|::CommutativeSemiring<IntPair>::add {
-    transition {
-        _ -> (IntPair { neg: |nat|::add(a.neg, b.neg), pos: |nat|::add(a.pos, b.pos) })
-    }
+    (IntPair { neg: |nat|::add(a.neg, b.neg), pos: |nat|::add(a.pos, b.pos) })
 }
 
 // The semiring constants: 0 = (0 - 0), 1 = (1 - 0).
@@ -65,7 +63,8 @@ machine add_int_comm(
     b: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::add_comm
-    ensures |proof|::Identity::<IntPair>(add_int(a, b), add_int(b, a)) {
+    ensures |proof|::Identity::<IntPair>(add_int(a, b), add_int(b, a))
+{
     |nat|::add_comm(a.neg, b.neg);
     |nat|::add_comm(a.pos, b.pos);
 }
@@ -77,7 +76,8 @@ machine add_int_assoc(
     c: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::add_assoc
-    ensures |proof|::Identity::<IntPair>(add_int(add_int(a, b), c), add_int(a, add_int(b, c))) {
+    ensures |proof|::Identity::<IntPair>(add_int(add_int(a, b), c), add_int(a, add_int(b, c)))
+{
     |nat|::add_assoc(a.neg, b.neg, c.neg);
     |nat|::add_assoc(a.pos, b.pos, c.pos);
 }
@@ -88,9 +88,7 @@ machine add_int_assoc(
 machine cross_sum(
     a: IntPair
 ) -> IntPair {
-    transition {
-        _ -> (IntPair { neg: |nat|::add(a.neg, a.pos), pos: |nat|::add(a.pos, a.neg) })
-    }
+    (IntPair { neg: |nat|::add(a.neg, a.pos), pos: |nat|::add(a.pos, a.neg) })
 }
 
 // Negation cancels into the zero class: a + (-a) computes componentwise to
@@ -98,7 +96,8 @@ machine cross_sum(
 machine add_int_neg(
     a: IntPair
 ) -> IntPair
-    ensures |proof|::Identity::<IntPair>(add_int(a, neg_int(a)), cross_sum(a)) {
+    ensures |proof|::Identity::<IntPair>(add_int(a, neg_int(a)), cross_sum(a))
+{
     let negated: IntPair = neg_int(a);
     transition {
         _ -> (add_int(a, negated))
@@ -110,13 +109,7 @@ machine mul_int(
     a: IntPair,
     b: IntPair
 ) -> IntPair satisfies |algebra|::CommutativeSemiring<IntPair>::mul {
-    transition {
-        _ ->
-            (IntPair {
-                neg: |nat|::add(|nat|::mul(a.pos, b.neg), |nat|::mul(a.neg, b.pos)),
-                pos: |nat|::add(|nat|::mul(a.pos, b.pos), |nat|::mul(a.neg, b.neg))
-            })
-    }
+    (IntPair { neg: |nat|::add(|nat|::mul(a.pos, b.neg), |nat|::mul(a.neg, b.pos)), pos: |nat|::add(|nat|::mul(a.pos, b.pos), |nat|::mul(a.neg, b.neg)) })
 }
 
 // Commutativity of `mul_int`: `mul_comm` rewrites each product, and `Nat`'s
@@ -126,7 +119,8 @@ machine mul_int_comm(
     b: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::mul_comm
-    ensures |proof|::Identity::<IntPair>(mul_int(a, b), mul_int(b, a)) {
+    ensures |proof|::Identity::<IntPair>(mul_int(a, b), mul_int(b, a))
+{
     |nat|::mul_comm(a.pos, b.neg);
     |nat|::mul_comm(a.neg, b.pos);
     |nat|::mul_comm(a.pos, b.pos);
@@ -142,7 +136,8 @@ machine mul_int_assoc(
     c: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::mul_assoc
-    ensures |proof|::Identity::<IntPair>(mul_int(mul_int(a, b), c), mul_int(a, mul_int(b, c))) {
+    ensures |proof|::Identity::<IntPair>(mul_int(mul_int(a, b), c), mul_int(a, mul_int(b, c)))
+{
 }
 
 // Distributivity of `mul_int` over `add_int`, closed by `Nat`'s
@@ -153,7 +148,8 @@ machine mul_int_distributes(
     c: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::mul_distributes
-    ensures |proof|::Identity::<IntPair>(mul_int(a, add_int(b, c)), add_int(mul_int(a, b), mul_int(a, c))) {
+    ensures |proof|::Identity::<IntPair>(mul_int(a, add_int(b, c)), add_int(mul_int(a, b), mul_int(a, c)))
+{
 }
 
 // Congruence of `add_int` under cross-sum equivalence: if `a ~ a2`, then
@@ -165,7 +161,8 @@ machine add_int_respects_eq(
     b: IntPair
 )
     requires int_pair_equivalent(a, a2)
-    ensures int_pair_equivalent(add_int(a, b), add_int(a2, b)) {
+    ensures int_pair_equivalent(add_int(a, b), add_int(a2, b))
+{
 }
 
 // ~ is symmetric: the hypothesis read right-to-left.
@@ -174,7 +171,8 @@ machine int_eq_symmetric(
     b: IntPair
 ) -> IntPair
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, b.neg), |nat|::add(b.pos, a.neg))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(b.pos, a.neg), |nat|::add(a.pos, b.neg)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(b.pos, a.neg), |nat|::add(a.pos, b.neg))
+{
     transition {
         _ -> (add_int(a, b))
     }
@@ -189,7 +187,8 @@ machine mul_int_respects_eq(
     b: IntPair
 ) -> IntPair
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, a2.neg), |nat|::add(a2.pos, a.neg))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::mul(a.pos, b.pos), |nat|::mul(a.neg, b.neg)), |nat|::add(|nat|::mul(a2.pos, b.neg), |nat|::mul(a2.neg, b.pos))), |nat|::add(|nat|::add(|nat|::mul(a2.pos, b.pos), |nat|::mul(a2.neg, b.neg)), |nat|::add(|nat|::mul(a.pos, b.neg), |nat|::mul(a.neg, b.pos)))) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::mul(a.pos, b.pos), |nat|::mul(a.neg, b.neg)), |nat|::add(|nat|::mul(a2.pos, b.neg), |nat|::mul(a2.neg, b.pos))), |nat|::add(|nat|::add(|nat|::mul(a2.pos, b.pos), |nat|::mul(a2.neg, b.neg)), |nat|::add(|nat|::mul(a.pos, b.neg), |nat|::mul(a.neg, b.pos))))
+{
     transition {
         _ -> (mul_int(a, b))
     }
@@ -204,7 +203,8 @@ machine int_eq_transitive(
     c: IntPair
 ) -> IntPair
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, b.neg), |nat|::add(b.pos, a.neg)), |proof|::Identity::<|nat|::Nat>(|nat|::add(b.pos, c.neg), |nat|::add(c.pos, b.neg))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, c.neg), |nat|::add(c.pos, a.neg)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, c.neg), |nat|::add(c.pos, a.neg))
+{
     _ = |nat|::add_cancel(|nat|::add(b.neg, b.pos), |nat|::add(a.pos, c.neg), |nat|::add(c.pos, a.neg));
     transition {
         _ -> (add_int(a, c))
@@ -217,7 +217,8 @@ machine add_int_identity(
     a: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::add_identity
-    ensures |proof|::Identity::<IntPair>(add_int(a, zero_int()), a) {
+    ensures |proof|::Identity::<IntPair>(add_int(a, zero_int()), a)
+{
     |nat|::add_zero_right(a.neg);
     |nat|::add_zero_right(a.pos);
 }
@@ -226,7 +227,8 @@ machine mul_int_identity(
     a: IntPair
 )
     satisfies |algebra|::CommutativeSemiring<IntPair>::mul_identity
-    ensures |proof|::Identity::<IntPair>(mul_int(a, one_int()), a) {
+    ensures |proof|::Identity::<IntPair>(mul_int(a, one_int()), a)
+{
     _ = |nat|::mul_zero_right(a.pos);
     _ = |nat|::mul_zero_right(a.neg);
     _ = |nat|::mul_one_right(a.neg);
@@ -240,7 +242,8 @@ machine mul_int_identity(
 machine neg_int_involution(
     a: IntPair
 ) -> IntPair
-    ensures |proof|::Identity::<IntPair>(neg_int(neg_int(a)), a) {
+    ensures |proof|::Identity::<IntPair>(neg_int(neg_int(a)), a)
+{
     let flipped: IntPair = neg_int(a);
     transition {
         _ -> (neg_int(flipped))
@@ -253,7 +256,8 @@ machine neg_int_respects_eq(
     a2: IntPair
 ) -> IntPair
     requires |proof|::Identity::<|nat|::Nat>(|nat|::add(a.pos, a2.neg), |nat|::add(a2.pos, a.neg))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a.neg, a2.pos), |nat|::add(a2.neg, a.pos)) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(a.neg, a2.pos), |nat|::add(a2.neg, a.pos))
+{
     transition {
         _ -> (neg_int(a))
     }
@@ -264,7 +268,5 @@ machine int_scale(
     a: IntPair,
     factor: |nat|::Nat
 ) -> IntPair {
-    transition {
-        _ -> (IntPair { neg: |nat|::mul(a.neg, factor), pos: |nat|::mul(a.pos, factor) })
-    }
+    (IntPair { neg: |nat|::mul(a.neg, factor), pos: |nat|::mul(a.pos, factor) })
 }

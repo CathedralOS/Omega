@@ -48,9 +48,9 @@ machine drive(
     blocks?
     terminates?
 {
-    transition event {
+    let outcome: |engine|::RunEvent = match event {
         |engine|::RunEvent::Filesystem -> {
-            transition blocks? |files|::answer(active, table, |catalog|::semantic(tables), vm) {
+            match blocks? |files|::answer(active, table, |catalog|::semantic(tables), vm) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
@@ -59,7 +59,7 @@ machine drive(
             }
         },
         |engine|::RunEvent::ReadClock -> {
-            transition answer_clock(vm) {
+            match answer_clock(vm) {
                 false -> |engine|::RunEvent::SynchronizationRefused,
                 true -> {
                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm);
@@ -75,13 +75,13 @@ machine drive(
         |engine|::RunEvent::ReadStdin { length } -> {
             // One scalar carrier is at most 128 bits.
             mutable buffer: [u8; 16];
-            transition {
+            match {
                 length == 0 || length > buffer.length || length != vm.pending_read.count -> |engine|::RunEvent::SynchronizationRefused,
                 _ -> {
-                    transition blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..length]) {
+                    match blocks? |console|::Console::read_stdin_bytes(@mutable buffer[..length]) {
                         |fs|::IoResult::Error { kind as _ } -> |engine|::RunEvent::Unavailable,
                         |fs|::IoResult::Ok { count } -> {
-                            transition count <= length {
+                            match count <= length {
                                 false -> |engine|::RunEvent::SynchronizationRefused,
                                 true -> {
                                     let next: |engine|::RunEvent = |engine|::resume_stream(artifact, @buffer[..count], tables, catalog_bufs, vm);
@@ -102,7 +102,8 @@ machine drive(
             blocks? drive(active, table, next, artifact, tables, catalog_bufs, vm)
         },
         _ -> event
-    }
+    };
+    outcome
 }
 
 machine drain(
@@ -117,19 +118,20 @@ machine drain(
     terminates?
 {
     let output: @[u8] = |storage|::opt_slice_prefix::<u8>(@vm.out_buf, length);
-    transition length == vm.out_len && output.length == length {
+    let outcome: |engine|::RunEvent = match length == vm.out_len && output.length == length {
         false -> |engine|::RunEvent::SynchronizationRefused,
         true -> {
             let status: i32 = match stdout {
                 true -> |observation|::forward_output(output, ""),
                 false -> |observation|::forward_output("", output)
             };
-            transition status == |run_policy|::RUN_OK_EXIT {
+            match status == |run_policy|::RUN_OK_EXIT {
                 true -> |engine|::resume_stream(artifact, "", tables, catalog_bufs, vm),
                 false -> |engine|::RunEvent::Unavailable
             }
         }
-    }
+    };
+    outcome
 }
 
 machine answer_clock(
@@ -137,7 +139,7 @@ machine answer_clock(
 ) -> bool8
     reaches |time_host|::TimeHost + |vmem|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         !vm.pending_clock.active -> false,
         vm.pending_clock.wall -> {
             let now: |time|::SystemTime = |time|::system_time_now();
@@ -150,5 +152,6 @@ machine answer_clock(
             let now: |time|::Instant = |time|::instant_now();
             |host_clock|::supply(vm, now.seconds, now.subsecond_nanoseconds)
         }
-    }
+    };
+    outcome
 }

@@ -32,8 +32,9 @@ machine slice_contains_u32_step(
     target: u32
 ) -> bool8
     requires index <= byte_length
-    requires byte_length <= array.length {
-    match index == 0u64 && byte_length > 0u64 {
+    requires byte_length <= array.length
+{
+    let outcome: bool8 = match index == 0u64 && byte_length > 0u64 {
         true -> {
             let t64: u64 = target as u64;
             match t64 > 0u64 && t64 - 1u64 < byte_length && array[t64 - 1u64] == target {
@@ -58,7 +59,8 @@ machine slice_contains_u32_step(
             }
         },
         false -> scan(array, index, byte_length, target)
-    }
+    };
+    outcome
 
     machine scan(
         values: @[u32],
@@ -68,16 +70,18 @@ machine slice_contains_u32_step(
     ) -> bool8
         requires position <= limit
         requires limit <= values.length
-        terminates by limit - position {
-        transition position == limit {
+        terminates by limit - position
+    {
+        let outcome: bool8 = match position == limit {
             true -> false,
             false -> {
-                transition values[position] == wanted {
+                match values[position] == wanted {
                     true -> true,
                     false -> scan(values, position + 1u64, limit, wanted)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -89,8 +93,9 @@ machine find_descriptor_step(
 ) -> u64
     requires index <= byte_length
     requires byte_length <= descs.length
-    ensures result <= descs.length {
-    match index == 0u64 && byte_length > 0u64 {
+    ensures result <= descs.length
+{
+    let outcome: u64 = match index == 0u64 && byte_length > 0u64 {
         true -> {
             let d64: u64 = descriptor_id as u64;
             match d64 > 0u64 && d64 - 1u64 < byte_length && descs[d64 - 1u64].descriptor_id == descriptor_id {
@@ -115,7 +120,8 @@ machine find_descriptor_step(
             }
         },
         false -> scan(descs, index, byte_length, descriptor_id)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[CallableDescriptorRow],
@@ -126,16 +132,18 @@ machine find_descriptor_step(
         requires position <= limit
         requires limit <= rows.length
         ensures result <= rows.length
-        terminates by limit - position {
-        transition position == limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position == limit {
             true -> rows.length,
             false -> {
-                transition rows[position].descriptor_id == wanted {
+                match rows[position].descriptor_id == wanted {
                     true -> position,
                     false -> scan(rows, position + 1u64, limit, wanted)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -151,19 +159,20 @@ public machine selected_callable_machine(
     descriptors_len: u64
 ) -> SelectedMachineResult
     requires known_contracts_len <= known_contracts.length
-    requires descriptors_len <= descriptors.length {
-    transition !is_callable || held_contract_id != expected_contract_id {
+    requires descriptors_len <= descriptors.length
+{
+    let outcome: SelectedMachineResult = match !is_callable || held_contract_id != expected_contract_id {
         true -> SelectedMachineResult { found: false, machine_id: 0u32 },
         false -> {
-            transition !slice_contains_u32_step(known_contracts, 0u64, known_contracts_len, expected_contract_id) {
+            match !slice_contains_u32_step(known_contracts, 0u64, known_contracts_len, expected_contract_id) {
                 true -> SelectedMachineResult { found: false, machine_id: 0u32 },
                 false -> {
                     let position: u64 = find_descriptor_step(descriptors, 0u64, descriptors_len, descriptor_id);
-                    transition position < descriptors.length {
+                    match position < descriptors.length {
                         false -> SelectedMachineResult { found: false, machine_id: 0u32 },
                         true -> {
                             let depth: CallableDescriptorRow = descriptors[position];
-                            transition depth.contract_id == expected_contract_id {
+                            match depth.contract_id == expected_contract_id {
                                 true -> SelectedMachineResult { found: true, machine_id: depth.machine_id },
                                 false -> SelectedMachineResult { found: false, machine_id: 0u32 }
                             }
@@ -172,7 +181,8 @@ public machine selected_callable_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_sorted_quals(
@@ -182,15 +192,17 @@ machine is_sorted_quals(
 ) -> bool8
     requires qual_count <= quals.length
     requires qual_index >= 1u64 && qual_index <= qual_count
-    terminates by qual_count - qual_index {
-    match qual_index < qual_count {
+    terminates by qual_count - qual_index
+{
+    let outcome: bool8 = match qual_index < qual_count {
         false -> true,
         true ->
             match quals[qual_index - 1u64] <= quals[qual_index] {
                 true -> is_sorted_quals(quals, qual_count, qual_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_qual(
@@ -200,9 +212,10 @@ machine sift_down_qual(
 )
     requires heap_count <= quals.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -227,7 +240,7 @@ machine sift_down_qual(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine heapify_quals(
@@ -237,7 +250,8 @@ machine heapify_quals(
 )
     requires qual_count <= quals.length
     requires next_cursor <= qual_count
-    terminates by next_cursor {
+    terminates by next_cursor
+{
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -245,7 +259,7 @@ machine heapify_quals(
             sift_down_qual(quals, qual_count, root_index);
             heapify_quals(quals, qual_count, root_index)
         }
-    }
+    };
 }
 
 machine extract_quals(
@@ -253,7 +267,8 @@ machine extract_quals(
     heap_count: u64
 )
     requires heap_count <= quals.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -264,14 +279,15 @@ machine extract_quals(
             sift_down_qual(quals, last_index, 0u64);
             extract_quals(quals, last_index)
         }
-    }
+    };
 }
 
 machine sort_quals_heapsort(
     quals: @mutable [u32],
     qual_count: u64
 )
-    requires qual_count <= quals.length {
+    requires qual_count <= quals.length
+{
     match qual_count <= 1u64 {
         true -> {},
         false ->
@@ -282,7 +298,7 @@ machine sort_quals_heapsort(
                     extract_quals(quals, qual_count)
                 }
             }
-    }
+    };
 }
 
 machine copy_quals_into(
@@ -296,14 +312,15 @@ machine copy_quals_into(
     requires base_len <= target.length
     requires source_len <= target.length - base_len
     requires index <= source_len
-    terminates by source_len - index {
-    transition index == source_len {
+    terminates by source_len - index
+{
+    match index == source_len {
         true -> {},
         false -> {
             target [base_len + index] = source[index];
             copy_quals_into(target, base_len, source, index + 1u64, source_len)
         }
-    }
+    };
 }
 
 machine dedup_sorted_quals(
@@ -314,8 +331,9 @@ machine dedup_sorted_quals(
 ) -> u64
     requires count <= quals.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx >= count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx >= count {
         true -> write_idx,
         false -> {
             let candidate: u32 = quals[read_idx];
@@ -327,7 +345,8 @@ machine dedup_sorted_quals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine absorb_loop_step(
@@ -340,15 +359,16 @@ machine absorb_loop_step(
     requires target_len <= target.length
     requires index <= source_len
     requires source_len <= source.length
-    terminates by source_len - index {
-    transition index == source_len {
+    terminates by source_len - index
+{
+    let outcome: u64 = match index == source_len {
         true -> target_len,
         false -> {
             let dom: u32 = source[index];
-            transition slice_contains_u32_step(target, 0u64, target_len, dom) {
+            match slice_contains_u32_step(target, 0u64, target_len, dom) {
                 true -> absorb_loop_step(target, target_len, source, index + 1u64, source_len),
                 false -> {
-                    transition target_len < target.length {
+                    match target_len < target.length {
                         false -> target_len,
                         true -> {
                             target [target_len] = dom;
@@ -358,7 +378,8 @@ machine absorb_loop_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const EV_PROBE_LINEAR: u64 = 12u64;
@@ -372,7 +393,8 @@ machine hash_ev_u32_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let widened: u64 = value as u64;
     let low_limb: u64 = widened & 65535u64;
     let high_limb: u64 = (widened >> 16u64) & 65535u64;
@@ -388,7 +410,8 @@ machine ev_u32_probe_contains(
     mask: u64,
     target: u32
 ) -> bool8
-    requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_ev_u32_slot(target, mask);
     step(items, count, slots, mask, target, start, 0u64)
 
@@ -402,8 +425,9 @@ machine ev_u32_probe_contains(
         probes: u64
     ) -> bool8
         requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: bool8 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -418,7 +442,8 @@ machine ev_u32_probe_contains(
                 }
             },
             false -> slice_contains_u32_step(items, 0u64, count, target)
-        }
+        };
+        outcome
     }
 }
 
@@ -429,7 +454,8 @@ machine ev_u32_probe_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires index < items.length && index < EV_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires index < items.length && index < EV_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_ev_u32_slot(value, mask);
     step(items, index, value, slots, mask, start, 0u64);
 
@@ -448,8 +474,9 @@ machine ev_u32_probe_insert(
             && mask == slots.length - 1u64
             && slot < slots.length
             && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -466,7 +493,7 @@ machine ev_u32_probe_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -478,14 +505,15 @@ machine ev_u32_probe_seed(
     mask: u64
 )
     requires count <= items.length && count <= EV_PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             ev_u32_probe_insert(items, index, items[index], slots, mask);
             ev_u32_probe_seed(items, count, index + 1u64, slots, mask)
         },
         false -> {}
-    }
+    };
 }
 
 machine absorb_loop_with_slots(
@@ -501,7 +529,8 @@ machine absorb_loop_with_slots(
         && source_len <= source.length
         && slots.length > 0u64
         && mask == slots.length - 1u64
-    ensures result <= target.length {
+    ensures result <= target.length
+{
     ev_u32_probe_seed(@target [..], target_len, 0u64, slots, mask);
     step(target, target_len, source, 0u64, source_len, slots, mask)
 
@@ -521,8 +550,9 @@ machine absorb_loop_with_slots(
             && slots.length > 0u64
             && mask == slots.length - 1u64
         ensures result <= target.length
-        terminates by source_len - index {
-        transition index < source_len {
+        terminates by source_len - index
+    {
+        let outcome: u64 = match index < source_len {
             true -> {
                 let dom: u32 = source[index];
                 match ev_u32_probe_contains(@target [..], target_len, @slots[..], mask, dom) {
@@ -539,7 +569,8 @@ machine absorb_loop_with_slots(
                 }
             },
             false -> target_len
-        }
+        };
+        outcome
     }
 }
 
@@ -550,7 +581,8 @@ machine absorb_loop_wide(
     source_len: u64
 ) -> u64
     requires target_len <= target.length && target.length <= EV_PROBE_WIDE_CAP && source_len <= source.length
-    ensures result <= target.length {
+    ensures result <= target.length
+{
     mutable slots: [u16; 4096];
     absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_WIDE_MASK)
 }
@@ -561,8 +593,9 @@ machine absorb_loop_fast(
     source: @[u32],
     source_len: u64
 ) -> u64
-    requires target_len <= target.length && source_len <= source.length {
-    match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_LINEAR && target.length <= EV_PROBE_SMALL_CAP {
+    requires target_len <= target.length && source_len <= source.length
+{
+    let outcome: u64 = match source_len > EV_PROBE_LINEAR && target.length > EV_PROBE_LINEAR && target.length <= EV_PROBE_SMALL_CAP {
         true -> {
             mutable slots: [u16; 512];
             absorb_loop_with_slots(target, target_len, source, source_len, @mutable slots[..], EV_PROBE_SMALL_MASK)
@@ -572,7 +605,8 @@ machine absorb_loop_fast(
                 true -> absorb_loop_wide(target, target_len, source, source_len),
                 false -> absorb_loop_step(target, target_len, source, 0u64, source_len)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalStructuralValue::absorb_qualifications`.
@@ -583,8 +617,9 @@ public machine absorb_qualifications(
     source_len: u64
 ) -> u64
     requires target_len <= target.length
-    requires source_len <= source.length {
-    match source_len <= target.length - target_len {
+    requires source_len <= source.length
+{
+    let outcome: u64 = match source_len <= target.length - target_len {
         true -> {
             copy_quals_into(target, target_len, source, 0u64, source_len);
             let combined_len: u64 = target_len + source_len;
@@ -598,7 +633,7 @@ public machine absorb_qualifications(
         },
         false -> {
             let new_len: u64 = absorb_loop_fast(target, target_len, source, source_len);
-            transition new_len > 1u64 && new_len <= target.length {
+            match new_len > 1u64 && new_len <= target.length {
                 true -> {
                     sort_quals_heapsort(target, new_len);
                     new_len
@@ -606,7 +641,8 @@ public machine absorb_qualifications(
                 false -> new_len
             }
         }
-    }
+    };
+    outcome
 }
 
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -622,16 +658,16 @@ public machine validate_access_region_leaf(
     region_byte_length: u64,
     leaf_byte_offset: u64
 ) -> AccessRegionProjectionResult {
-    transition width_bytes > 1024u64 || logical_scalar_tag != stored_scalar_tag || width_bytes * 8u64 != region_transfer_width_bits {
+    let outcome: AccessRegionProjectionResult = match width_bytes > 1024u64 || logical_scalar_tag != stored_scalar_tag || width_bytes * 8u64 != region_transfer_width_bits {
         true -> AccessRegionProjectionResult { status: ACC_ERR_CODEC_OR_WIDTH, byte_offset: 0u64 },
         false -> {
-            transition leaf_byte_offset <= region_byte_length {
+            match leaf_byte_offset <= region_byte_length {
                 false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
                 true -> {
-                    transition width_bytes <= region_byte_length - leaf_byte_offset {
+                    match width_bytes <= region_byte_length - leaf_byte_offset {
                         false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
                         true -> {
-                            transition leaf_byte_offset <= MAX_U64 - region_byte_offset {
+                            match leaf_byte_offset <= MAX_U64 - region_byte_offset {
                                 false -> AccessRegionProjectionResult { status: ACC_ERR_BOUNDS_OR_OVERFLOW, byte_offset: 0u64 },
                                 true -> AccessRegionProjectionResult {
                                         status: ACC_OK,
@@ -643,7 +679,8 @@ public machine validate_access_region_leaf(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_accessor_structural_read(

@@ -18,14 +18,16 @@ public machine resolve(
     path: @mutable [u32]
 ) -> bool8
     requires
-    blocks.length <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    transition blocks.length == terms.length && routes.length == blocks.length && path.length == blocks.length && targets.length == blocks.length * 2 {
+    blocks.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let outcome: bool8 = match blocks.length == terms.length && routes.length == blocks.length && path.length == blocks.length && targets.length == blocks.length * 2 {
         false -> false,
         true -> {
             initialize(blocks, terms, entry, routes, 0);
             resolve_all(routes, path, targets, 0)
         }
-    }
+    };
+    outcome
 
     machine initialize(
         blocks: @[|selected_ir|::SelectedBlockEntry],
@@ -37,8 +39,9 @@ public machine resolve(
         requires slot <= routes.length && routes.length ==
         blocks.length &&
         blocks.length == terms.length
-        terminates by routes.length - slot {
-        transition slot < routes.length {
+        terminates by routes.length - slot
+    {
+        match slot < routes.length {
             false -> {},
             true -> {
                 let block: @|selected_ir|::SelectedBlockEntry = @blocks[slot];
@@ -49,7 +52,7 @@ public machine resolve(
                 routes[slot] = Route { block_id: block.block_id, state: state };
                 initialize(blocks, terms, entry, routes, slot + 1)
             }
-        }
+        };
     }
 
     machine resolve_all(
@@ -59,12 +62,14 @@ public machine resolve(
         slot: u64
     ) -> bool8
         requires slot <= routes.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by routes.length - slot {
-        transition {
+        terminates by routes.length - slot
+    {
+        let outcome: bool8 = match {
             slot == routes.length -> true,
             !walk(routes, path, targets, slot, 0) -> false,
             _ -> resolve_all(routes, path, targets, slot + 1)
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -75,17 +80,18 @@ public machine resolve(
         depth: u64
     ) -> bool8
         requires depth <= path.length && routes.length <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by path.length - depth {
-        transition slot < routes.length {
+        terminates by path.length - depth
+    {
+        let outcome: bool8 = match slot < routes.length {
             false -> false,
             true -> {
                 let route: Route = routes[slot];
-                transition route.state {
+                match route.state {
                     2u8 -> finish(routes, path, depth, slot, route.block_id, false),
                     1u8 -> finish(routes, path, depth, slot, route.block_id, true),
                     0u8 -> {
                         let edge: u64 = slot * 2;
-                        transition depth < path.length && edge < targets.length {
+                        match depth < path.length && edge < targets.length {
                             false -> false,
                             true -> {
                                 routes[slot].state = 1u8;
@@ -97,7 +103,8 @@ public machine resolve(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Each member of a cycle resolves to itself. The prefix before the
@@ -111,12 +118,13 @@ public machine resolve(
         in_cycle: bool8
     ) -> bool8
         requires depth <= path.length
-        terminates by depth {
-        transition depth > 0 {
+        terminates by depth
+    {
+        let outcome: bool8 = match depth > 0 {
             false -> !in_cycle,
             true -> {
                 let slot: u64 = path[depth - 1] as u64;
-                transition slot < routes.length {
+                match slot < routes.length {
                     false -> false,
                     true -> {
                         routes[slot].state = 2u8;
@@ -130,6 +138,7 @@ public machine resolve(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

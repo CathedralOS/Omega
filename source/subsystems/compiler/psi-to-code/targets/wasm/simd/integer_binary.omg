@@ -11,7 +11,7 @@ use simd/helpers.omg;
 machine lookup_int_binary_simple_arith_subop(
     operation_kind: u16
 ) -> u32 {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_BINARY_WRAPPING_ADD_U8X16 -> |simd|::SUBOP_I8X16_ADD,
         operation_kind == |simd_stream|::OP_INT_BINARY_WRAPPING_SUB_U8X16 -> |simd_stream|::SUBOP_I8X16_SUB,
         operation_kind == |simd_stream|::OP_INT_BINARY_SATURATING_ADD_I8X16 -> |simd_stream|::SUBOP_I8X16_ADD_SAT_S,
@@ -43,7 +43,7 @@ machine lookup_int_binary_simple_arith_subop(
 machine lookup_int_binary_simple_cmp_minmax_subop(
     operation_kind: u16
 ) -> u32 {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_BINARY_CMP_EQ_U8X16 -> |simd_stream|::SUBOP_I8X16_EQ,
         operation_kind == |simd_stream|::OP_INT_BINARY_CMP_GT_I8X16 -> |simd_stream|::SUBOP_I8X16_GT_S,
         operation_kind == |simd_stream|::OP_INT_BINARY_MIN_U8X16 -> |simd_stream|::SUBOP_I8X16_MIN_U,
@@ -76,7 +76,7 @@ machine lookup_int_binary_simple_cmp_minmax_subop(
 machine lookup_int_binary_simple_bitwise_subop(
     operation_kind: u16
 ) -> u32 {
-    match {
+    transition {
         (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_I16X8) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_U8X16) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_U32X4) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_I32X4) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_U16X8) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_AND_I8X16) ->
             |simd|::SUBOP_V128_AND,
         (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_U8X16) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_U32X4) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_I32X4) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_I16X8) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_U16X8) || (operation_kind == |simd_stream|::OP_INT_BINARY_BIT_OR_I8X16) ->
@@ -98,7 +98,7 @@ machine is_int_binary_andnot_128(
 machine lookup_int_binary_256_subop(
     operation_kind: u16
 ) -> u32 {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_BINARY_WRAPPING_ADD_U8X32 -> |simd|::SUBOP_I8X16_ADD,
         operation_kind == |simd_stream|::OP_INT_BINARY_WRAPPING_SUB_U8X32 -> |simd_stream|::SUBOP_I8X16_SUB,
         operation_kind == |simd_stream|::OP_INT_BINARY_MIN_U8X32 -> |simd_stream|::SUBOP_I8X16_MIN_U,
@@ -131,7 +131,7 @@ machine lookup_int_binary_256_subop(
 machine lookup_int_binary_unpack_128(
     operation_kind: u16
 ) -> u8 {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_LOW_BYTES_U8X16 -> |simd_stream|::UNPACK_SHUFFLE_LOW_BYTES,
         operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_HIGH_BYTES_U8X16 -> |simd_stream|::UNPACK_SHUFFLE_HIGH_BYTES,
         operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_LOW_WORDS_U8X16 -> |simd_stream|::UNPACK_SHUFFLE_LOW_WORDS,
@@ -151,7 +151,7 @@ machine lookup_int_binary_unpack_128(
 machine lookup_int_binary_unpack_256(
     operation_kind: u16
 ) -> u8 {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_LOW_BYTES_IN_LANES_U8X32 -> |simd_stream|::UNPACK_SHUFFLE_LOW_BYTES,
         operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_HIGH_BYTES_IN_LANES_U8X32 -> |simd_stream|::UNPACK_SHUFFLE_HIGH_BYTES,
         (operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_LOW_WORDS_IN_LANES_I16X16) || (operation_kind == |simd_stream|::OP_INT_BINARY_UNPACK_LOW_WORDS_IN_LANES_U8X32) ->
@@ -179,7 +179,8 @@ machine emit_abs_diff_i16x8_chunk(
     byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = |simd_stream|::emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -211,7 +212,8 @@ machine emit_mul_high_i16x8_chunk(
     byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = |simd_stream|::emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -249,7 +251,8 @@ machine emit_mul_add_bytes_chunk(
     byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = |simd_stream|::emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -307,8 +310,9 @@ machine emit_permute_var_i32x8_loop(
     requires stream.cursor <= out_bytes.length
     requires lane_index <= 8u64
     ensures result.cursor <= out_bytes.length
-    terminates by 8u64 - lane_index {
-    transition lane_index < 8u64 {
+    terminates by 8u64 - lane_index
+{
+    let outcome: |simd_stream|::SimdByteStream = match lane_index < 8u64 {
         false -> stream,
         _ -> {
             let byte_offset: u64 = lane_index * 4u64;
@@ -333,7 +337,8 @@ machine emit_permute_var_i32x8_loop(
             next_stream = |simd_stream|::emit_mem_instruction(out_bytes, next_stream, |simd_stream|::WASM_OPCODE_I32_STORE, 1u32, byte_offset);
             emit_permute_var_i32x8_loop(out_bytes, next_stream, is_memory64, left_pointer, right_pointer, destination_pointer, lane_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_permute_2x128_select_stream(
@@ -345,7 +350,8 @@ machine emit_permute_2x128_select_stream(
     target_local: u32
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = match (selector_nibble & 8u8) != 0u8 {
         true -> |simd_stream|::emit_v128_const_splat_byte(out_bytes, current_stream, 0u8),
@@ -378,9 +384,10 @@ machine emit_int_binary_special_part_one(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let kind: u16 = operation.kind;
-    match {
+    let outcome: |simd_stream|::SimdEmitResult = match {
         kind == |simd_stream|::OP_INT_BINARY_ABS_DIFF_I16X8 -> {
             let left_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
                 allocated_local_types,
@@ -678,7 +685,8 @@ machine emit_int_binary_special_part_one(
                 right_pointer,
                 destination_pointer
             )
-    }
+    };
+    outcome
 }
 
 machine emit_int_binary_special_part_two(
@@ -694,9 +702,10 @@ machine emit_int_binary_special_part_two(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let kind: u16 = operation.kind;
-    match {
+    let outcome: |simd_stream|::SimdEmitResult = match {
         kind == |simd_stream|::OP_INT_BINARY_PERMUTE_VAR_I32X8 -> {
             let stream: |simd_stream|::SimdByteStream = emit_permute_var_i32x8_loop(
                 out_bytes,
@@ -1054,7 +1063,8 @@ machine emit_int_binary_special_part_two(
                 destination_pointer
             ),
         _ -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length)
-    }
+    };
+    outcome
 }
 
 /// Emits Wasm `0xFD` bytecode for `PackedIntegerBinaryOperation` matching
@@ -1072,7 +1082,8 @@ public machine emit_packed_integer_binary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let kind: u16 = operation.kind;
     let arith_subop: u32 = lookup_int_binary_simple_arith_subop(kind);
     let cmp_subop: u32 = lookup_int_binary_simple_cmp_minmax_subop(kind);
@@ -1080,7 +1091,7 @@ public machine emit_packed_integer_binary(
     let subop_256: u32 = lookup_int_binary_256_subop(kind);
     let unpack_128: u8 = lookup_int_binary_unpack_128(kind);
     let unpack_256: u8 = lookup_int_binary_unpack_256(kind);
-    match {
+    let outcome: |simd_stream|::SimdEmitResult = match {
         arith_subop != |simd_stream|::SUBOP_NONE -> {
             let stream: |simd_stream|::SimdByteStream = |helpers|::emit_simple_binop_stream(
                 out_bytes,
@@ -1196,7 +1207,8 @@ public machine emit_packed_integer_binary(
                 right_pointer,
                 destination_pointer
             )
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1224,8 +1236,9 @@ machine emit_dot_add_chunk_loop(
     requires stream.cursor <= out_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
     ensures result.cursor <= out_bytes.length
-    terminates by chunk_count - chunk_index {
-    transition chunk_index < chunk_count {
+    terminates by chunk_count - chunk_index
+{
+    let outcome: |simd_stream|::SimdByteStream = match chunk_index < chunk_count {
         false -> stream,
         _ -> {
             let byte_offset: u64 = chunk_index * 16u64;
@@ -1294,7 +1307,8 @@ machine emit_dot_add_chunk_loop(
                 chunk_count
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits Wasm `0xFD` bytecode for `PackedIntegerTernaryOperation` matching
@@ -1313,8 +1327,9 @@ public machine emit_packed_integer_ternary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
-    match {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
+    let outcome: |simd_stream|::SimdEmitResult = match {
         operation_kind == |simd_stream|::OP_INT_TERNARY_TABLE_LOOKUP2_U8X16 -> {
             let index_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
                 allocated_local_types,
@@ -1470,5 +1485,6 @@ public machine emit_packed_integer_ternary(
             }
         },
         _ -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length)
-    }
+    };
+    outcome
 }

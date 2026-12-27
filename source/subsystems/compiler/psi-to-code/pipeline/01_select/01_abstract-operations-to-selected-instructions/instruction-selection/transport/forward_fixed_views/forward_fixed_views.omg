@@ -109,7 +109,8 @@ machine clear_sources_loop(
     index: u64
 )
     requires index <= sources.length
-    terminates by sources.length - index {
+    terminates by sources.length - index
+{
     match index >= sources.length {
         true -> {},
         false -> {
@@ -121,7 +122,7 @@ machine clear_sources_loop(
             };
             clear_sources_loop(sources, index + 1u64)
         }
-    }
+    };
 }
 
 machine clear_aliases_loop(
@@ -129,7 +130,8 @@ machine clear_aliases_loop(
     index: u64
 )
     requires index <= aliases.length
-    terminates by aliases.length - index {
+    terminates by aliases.length - index
+{
     match index >= aliases.length {
         true -> {},
         false -> {
@@ -143,7 +145,7 @@ machine clear_aliases_loop(
             };
             clear_aliases_loop(aliases, index + 1u64)
         }
-    }
+    };
 }
 
 machine clear_bool_loop(
@@ -151,14 +153,15 @@ machine clear_bool_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index >= buffer.length {
         true -> {},
         false -> {
             buffer[index] = false;
             clear_bool_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine has_conflicting_source_loop(
@@ -169,8 +172,9 @@ machine has_conflicting_source_loop(
     mask: u64
 ) -> bool8
     requires index <= sources.length
-    terminates by sources.length - index {
-    match index >= sources.length {
+    terminates by sources.length - index
+{
+    let outcome: bool8 = match index >= sources.length {
         true -> false,
         false -> {
             let state: FixedSourceEntry = sources[index];
@@ -179,7 +183,8 @@ machine has_conflicting_source_loop(
                 false -> has_conflicting_source_loop(sources, index + 1u64, register, view, mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_source_loop(
@@ -190,7 +195,8 @@ machine insert_source_loop(
     mask: u64
 )
     requires index <= sources.length
-    terminates by sources.length - index {
+    terminates by sources.length - index
+{
     match index >= sources.length {
         true -> {},
         false ->
@@ -205,7 +211,7 @@ machine insert_source_loop(
                 },
                 false -> insert_source_loop(sources, index + 1u64, register, view, mask)
             }
-    }
+    };
 }
 
 machine has_conflicting_alias_loop(
@@ -216,8 +222,9 @@ machine has_conflicting_alias_loop(
     mask: u64
 ) -> bool8
     requires index <= aliases.length
-    terminates by aliases.length - index {
-    match index >= aliases.length {
+    terminates by aliases.length - index
+{
+    let outcome: bool8 = match index >= aliases.length {
         true -> false,
         false -> {
             let left: FixedAliasEntry = aliases[index];
@@ -226,7 +233,8 @@ machine has_conflicting_alias_loop(
                 false -> has_conflicting_alias_loop(aliases, index + 1u64, source_reg, view, mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_alias_loop(
@@ -235,7 +243,8 @@ machine insert_alias_loop(
     entry: FixedAliasEntry
 )
     requires index <= aliases.length
-    terminates by aliases.length - index {
+    terminates by aliases.length - index
+{
     match index >= aliases.length {
         true -> {},
         false ->
@@ -245,7 +254,7 @@ machine insert_alias_loop(
                 },
                 false -> insert_alias_loop(aliases, index + 1u64, entry)
             }
-    }
+    };
 }
 
 machine find_source_by_reg_loop(
@@ -254,15 +263,17 @@ machine find_source_by_reg_loop(
     register: u64
 ) -> u64
     requires index <= sources.length
-    terminates by sources.length - index {
-    match index >= sources.length {
+    terminates by sources.length - index
+{
+    let outcome: u64 = match index >= sources.length {
         true -> NO_IDX,
         false ->
             match sources[index].active && sources[index].reg == register {
                 true -> index,
                 false -> find_source_by_reg_loop(sources, index + 1u64, register)
             }
-    }
+    };
+    outcome
 }
 
 machine find_alias_by_copy_reg_loop(
@@ -271,15 +282,17 @@ machine find_alias_by_copy_reg_loop(
     copy_reg: u64
 ) -> u64
     requires index <= aliases.length
-    terminates by aliases.length - index {
-    match index >= aliases.length {
+    terminates by aliases.length - index
+{
+    let outcome: u64 = match index >= aliases.length {
         true -> NO_IDX,
         false ->
             match aliases[index].active && aliases[index].copy_reg == copy_reg {
                 true -> index,
                 false -> find_alias_by_copy_reg_loop(aliases, index + 1u64, copy_reg)
             }
-    }
+    };
+    outcome
 }
 
 machine path_clear_loop(
@@ -291,8 +304,9 @@ machine path_clear_loop(
     view_mask: u64
 ) -> bool8
     requires limit <= insts.length && cur_idx <= limit
-    terminates by limit - cur_idx {
-    match cur_idx >= limit {
+    terminates by limit - cur_idx
+{
+    let outcome: bool8 = match cur_idx >= limit {
         true -> true,
         false -> {
             let mid: InstEntry = insts[cur_idx];
@@ -305,7 +319,8 @@ machine path_clear_loop(
                 false -> path_clear_loop(insts, vregs, cur_idx + 1u64, limit, view, view_mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate_sources_by_mask_loop(
@@ -315,7 +330,8 @@ machine invalidate_sources_by_mask_loop(
     mask: u64
 )
     requires index <= sources.length
-    terminates by sources.length - index {
+    terminates by sources.length - index
+{
     match index >= sources.length {
         true -> {},
         false -> {
@@ -333,7 +349,7 @@ machine invalidate_sources_by_mask_loop(
             };
             invalidate_sources_by_mask_loop(sources, index + 1u64, view, mask)
         }
-    }
+    };
 }
 
 machine invalidate_aliases_by_mask_loop(
@@ -343,7 +359,8 @@ machine invalidate_aliases_by_mask_loop(
     mask: u64
 )
     requires index <= aliases.length
-    terminates by aliases.length - index {
+    terminates by aliases.length - index
+{
     match index >= aliases.length {
         true -> {},
         false -> {
@@ -363,7 +380,7 @@ machine invalidate_aliases_by_mask_loop(
             };
             invalidate_aliases_by_mask_loop(aliases, index + 1u64, view, mask)
         }
-    }
+    };
 }
 
 machine invalidate_by_def_reg_loop(
@@ -373,7 +390,8 @@ machine invalidate_by_def_reg_loop(
     def_reg: u64
 )
     requires index <= sources.length && sources.length == aliases.length
-    terminates by sources.length - index {
+    terminates by sources.length - index
+{
     match index >= sources.length {
         true -> {},
         false -> {
@@ -403,7 +421,7 @@ machine invalidate_by_def_reg_loop(
             };
             invalidate_by_def_reg_loop(sources, aliases, index + 1u64, def_reg)
         }
-    }
+    };
 }
 
 machine seed_entry_sources_loop(
@@ -412,7 +430,8 @@ machine seed_entry_sources_loop(
     sources: @mutable [FixedSourceEntry]
 )
     requires index <= vregs.length
-    terminates by vregs.length - index {
+    terminates by vregs.length - index
+{
     match index >= vregs.length {
         true -> {},
         false -> {
@@ -426,14 +445,15 @@ machine seed_entry_sources_loop(
             };
             seed_entry_sources_loop(vregs, index + 1u64, sources)
         }
-    }
+    };
 }
 
 machine dec_uses_sat(
     vregs: @mutable [VregInfo],
     index: u64
 )
-    requires index < vregs.length {
+    requires index < vregs.length
+{
     let value: VregInfo = vregs[index];
     let next_uses: u64 = match value.total_uses > 0u64 {
         true -> value.total_uses - 1u64,
@@ -462,7 +482,8 @@ machine bump_source_use(
     index: u64,
     use_pos: u64
 )
-    requires index < vregs.length {
+    requires index < vregs.length
+{
     let value: VregInfo = vregs[index];
     let next_uses: u64 = match value.total_uses < 18446744073709551615u64 {
         true -> value.total_uses + 1u64,
@@ -501,8 +522,9 @@ machine forward_step_loop(
     rewritten: u64
 ) -> u64
     requires byte_length <= insts.length && byte_length <= dead_copies.length && index <= byte_length && sources.length == aliases.length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> rewritten,
         false -> {
             let inst: InstEntry = insts[index];
@@ -698,7 +720,8 @@ machine forward_step_loop(
 
             forward_step_loop(insts, byte_length, index + 1u64, vregs, sources, aliases, dead_copies, next_rewritten)
         }
-    }
+    };
+    outcome
 }
 
 machine build_prefix_loop(
@@ -709,7 +732,8 @@ machine build_prefix_loop(
     prefix: @mutable [u64]
 )
     requires byte_length <= dead_copies.length && byte_length < prefix.length && index <= byte_length && kept <= index
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index >= byte_length {
         true -> {
             prefix[index] = kept;
@@ -722,7 +746,7 @@ machine build_prefix_loop(
             };
             build_prefix_loop(dead_copies, byte_length, index + 1u64, next_kept, prefix)
         }
-    }
+    };
 }
 
 machine compact_block_loop(
@@ -733,8 +757,9 @@ machine compact_block_loop(
     write_idx: u64
 ) -> u64
     requires byte_length <= insts.length && byte_length <= dead_copies.length && read_idx <= byte_length && write_idx <= read_idx
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length {
         true -> write_idx,
         false ->
             match dead_copies[read_idx] {
@@ -744,7 +769,8 @@ machine compact_block_loop(
                     compact_block_loop(insts, dead_copies, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine forward_fixed_views_block(
@@ -757,11 +783,12 @@ public machine forward_fixed_views_block(
     dead_copies: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> ForwardSummary
-    requires byte_length <= insts.length && byte_length <= dead_copies.length && byte_length < settlement_prefix.length && sources.length == aliases.length {
+    requires byte_length <= insts.length && byte_length <= dead_copies.length && byte_length < settlement_prefix.length && sources.length == aliases.length
+{
     clear_sources_loop(sources, 0u64);
     clear_aliases_loop(aliases, 0u64);
     clear_bool_loop(dead_copies, 0u64);
-    match byte_length < 2u64 {
+    let outcome: ForwardSummary = match byte_length < 2u64 {
         true -> {
             build_prefix_loop(dead_copies, byte_length, 0u64, 0u64, settlement_prefix);
             ForwardSummary { rewritten: 0u64, removed_copies: 0u64, new_len: byte_length }
@@ -786,5 +813,6 @@ public machine forward_fixed_views_block(
                 new_len: new_len
             }
         }
-    }
+    };
+    outcome
 }

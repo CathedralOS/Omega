@@ -11,15 +11,17 @@ public trait HostedProgramTests {
 }
 
 public machine run_hosted_program_test<const Test: HostedProgramTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -32,7 +34,8 @@ machine put_u32_le(
     offset: u64,
     value: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match offset <= 0xffffffffffffffffu64 - 4u64 {
         true -> {},
         false -> {
@@ -53,7 +56,8 @@ machine put_u32_le(
 
 public machine test_hosted_loader_entry_targets()
     satisfies HostedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. macOS ARM64 loader entry calling backward to entry=0x40 from start=0x100.
     // Branch instruction sits at start + 8 = 0x108; target = 0x40 -> delta = -0xc8 (-50 words).
     let bl_mac: |hp|::U32Result = |hp|::encode_aarch64_bl26_fixup(0x40u64, 0x100u64, 8u64);
@@ -131,7 +135,8 @@ public machine test_hosted_loader_entry_targets()
 
 public machine test_mode_surface_and_fixup_bounds()
     satisfies HostedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let loader: |hosted|::HostedEntryMode = |hosted|::entry_mode(|hosted|::HostedStackBacking::Loader { reserve: 8388608 });
     let receiver: |hosted|::HostedEntryMode = |hosted|::HostedEntryMode::Receiver;
     let body: |mc|::EntryFixup = |mc|::EntryFixup {

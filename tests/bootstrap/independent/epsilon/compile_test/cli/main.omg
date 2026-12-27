@@ -23,7 +23,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
-            transition args.count == 2u64 {
+            match args.count == 2u64 {
                 false -> {
                     |bytes_mod|::arg_list_close(move args);
                     _ = blocks? |bytes_mod|::write_stderr_line("usage: compile_test --dump-controls <output_dir> | <work_dir> <stages_dir>");
@@ -83,7 +83,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine launch_full_suite(
         work_dir: @[u8],
@@ -94,7 +94,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |rusage_mod|::ChildResourceUsage + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |bytes_mod|::find_repo_root(move root_init) {
@@ -110,6 +110,7 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }

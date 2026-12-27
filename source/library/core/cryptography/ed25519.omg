@@ -95,7 +95,8 @@ machine pniels_or_four(
     col: u64,
     digit: i64
 )
-    requires col <= 28u64 && digit >= 0i64 && digit <= 32i64 {
+    requires col <= 28u64 && digit >= 0i64 && digit <= 32i64
+{
     let m0: i64 = ct_eq_i64_mask(digit, (col + 1u64) as i64);
     let m1: i64 = ct_eq_i64_mask(digit, (col + 2u64) as i64);
     let m2: i64 = ct_eq_i64_mask(digit, (col + 3u64) as i64);
@@ -178,7 +179,8 @@ machine ct_eq_i64_mask(
     left: i64,
     right: i64
 ) -> i64
-    requires left >= 0i64 && left <= 32i64 && right >= 0i64 && right <= 32i64 {
+    requires left >= 0i64 && left <= 32i64 && right >= 0i64 && right <= 32i64
+{
     // The XOR is in 0..63. Subtracting one sets the sign bit only for zero.
     ((left ^ right) -% 1i64) >> 63i64
 }
@@ -190,7 +192,8 @@ public machine select_niels(
     abs_b: i64,
     out: @mutable |table|::PackedNiels
 )
-    requires row < 43u64 {
+    requires row < 43u64
+{
     let ab: i64 = bounded_magnitude(abs_b);
     pniels_masked_identity(out, ct_eq_i64_mask(ab, 0i64));
     transition row {
@@ -247,20 +250,33 @@ machine scan_row(
     col: u64
 )
     requires ab >= 0i64 && ab <= 32i64 && col <= 32u64
-    terminates by 32u64 - col {
+    terminates by 32u64 - col
+{
     transition (col <= 28u64) {
-        true -> {
-            pniels_or_four(out, points, col, ab);
-            scan_row(points, ab, out, col + 4u64)
-        },
+        true -> scan_row_advance(points, ab, out, col),
         false -> ed25519_done()
+    }
+
+    machine scan_row_advance(
+        points: @[|table|::PackedNiels; 32],
+        ab: i64,
+        out: @mutable |table|::PackedNiels,
+        col: u64
+    )
+        requires ab >= 0i64 && ab <= 32i64 && col <= 32u64
+        terminates by 32u64 - col
+        requires (col <= 28u64)
+    {
+        pniels_or_four(out, points, col, ab);
+        scan_row(points, ab, out, col + 4u64)
     }
 }
 
 machine bounded_magnitude(
     first_value: i64
 ) -> i64
-    ensures result >= 0i64 && result <= 32i64 {
+    ensures result >= 0i64 && result <= 32i64
+{
     transition (first_value >= 0i64 && first_value <= 32i64) {
         true -> first_value,
         false -> 0i64
@@ -282,7 +298,8 @@ public machine ed_scalarmult_base_comb(
         destination: @mutable [u8; 33],
         index: u64
     )
-        requires index <= 32u64 {
+        requires index <= 32u64
+    {
         _ = |slice_ops|::copy_bytes_range(@slice[..], @mutable destination[..], 0u64, 0u64, 32u64);
         destination[32] = 0u8;
     }
@@ -295,27 +312,40 @@ public machine ed_scalarmult_base_comb(
         carry: i64
     )
         requires index <= 43u64 && carry >= 0i64 && carry <= 1i64
-        terminates by 43u64 - index {
+        terminates by 43u64 - index
+    {
         transition (index < 43u64) {
-            true -> {
-                let bit_pos: u64 = index * 6u64;
-                let offset: u64 = bit_pos >> 3u64;
-                let word: u64 = (entry[offset] as u64) | ((entry[offset + 1u64] as u64) << 8u64);
-                let digit: i64 = (((word >>(bit_pos & 7u64)) & 63u64) as i64) + carry;
-                let next: i64 = match digit >= 32i64 {
-                    true -> 1i64,
-                    false -> 0i64
-                };
-                let right: i64 = digit -% (next *% 64i64);
-                let neg_mask: i64 = right >> 63i64;
-                let abs_b: i64 = (right ^ neg_mask) -% neg_mask;
-                select_niels(index, abs_b, @mutable sc.pt);
-                pniels_unpack(@sc.pt, @mutable sc.t);
-                niels_cneg_mask(sc, neg_mask);
-                ed_madd_inplace(accumulator, sc);
-                comb_loop(entry, accumulator, sc, index + 1u64, next)
-            },
+            true -> comb_loop_advance(entry, accumulator, sc, index, carry),
             _ -> ed25519_done()
+        }
+
+        machine comb_loop_advance(
+            entry: @[u8; 33],
+            accumulator: @mutable EdPoint,
+            sc: @mutable EdScratch,
+            index: u64,
+            carry: i64
+        )
+            requires index <= 43u64 && carry >= 0i64 && carry <= 1i64
+            terminates by 43u64 - index
+            requires (index < 43u64)
+        {
+            let bit_pos: u64 = index * 6u64;
+            let offset: u64 = bit_pos >> 3u64;
+            let word: u64 = (entry[offset] as u64) | ((entry[offset + 1u64] as u64) << 8u64);
+            let digit: i64 = (((word >>(bit_pos & 7u64)) & 63u64) as i64) + carry;
+            let next: i64 = match digit >= 32i64 {
+                true -> 1i64,
+                false -> 0i64
+            };
+            let right: i64 = digit -% (next *% 64i64);
+            let neg_mask: i64 = right >> 63i64;
+            let abs_b: i64 = (right ^ neg_mask) -% neg_mask;
+            select_niels(index, abs_b, @mutable sc.pt);
+            pniels_unpack(@sc.pt, @mutable sc.t);
+            niels_cneg_mask(sc, neg_mask);
+            ed_madd_inplace(accumulator, sc);
+            comb_loop(entry, accumulator, sc, index + 1u64, next)
         }
     }
 }
@@ -349,7 +379,8 @@ machine sc_load3(
     bytes: @[u8],
     offset: u64
 ) -> i64
-    requires bytes.length >= 3u64 && offset <= bytes.length - 3u64 {
+    requires bytes.length >= 3u64 && offset <= bytes.length - 3u64
+{
     (bytes[offset] as i64) | ((bytes[offset + 1u64] as i64) << 8i64) | ((bytes[offset + 2u64] as i64) << 16i64)
 }
 
@@ -357,7 +388,8 @@ machine sc_load4(
     bytes: @[u8],
     offset: u64
 ) -> i64
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     (|byte_obs|::load_u32_le(bytes, offset) as u64) as i64
 }
 
@@ -406,16 +438,27 @@ machine sc_reduce_26(
         end: u64
     )
         requires end <= 25u64 && index <= end
-        terminates by end - index {
+        terminates by end - index
+    {
         transition (index < end) {
-            true -> {
-                let si: i64 = slice[index];
-                let carry: i64 = (si +% 1048576i64) >> 21i64;
-                slice[index + 1u64] = slice[index + 1u64] +% carry;
-                slice[index] = si -% (carry <<% 21i64);
-                prop_range(slice, index + 1u64, end)
-            },
+            true -> prop_range_advance(slice, index, end),
             _ -> ed25519_done()
+        }
+
+        machine prop_range_advance(
+            slice: @mutable [i64; 26],
+            index: u64,
+            end: u64
+        )
+            requires end <= 25u64 && index <= end
+            terminates by end - index
+            requires (index < end)
+        {
+            let si: i64 = slice[index];
+            let carry: i64 = (si +% 1048576i64) >> 21i64;
+            slice[index + 1u64] = slice[index + 1u64] +% carry;
+            slice[index] = si -% (carry <<% 21i64);
+            prop_range(slice, index + 1u64, end)
         }
     }
 
@@ -427,13 +470,26 @@ machine sc_reduce_26(
         key: u64
     )
         requires base <= 20u64 && key <= 6u64
-        terminates by 6u64 - key {
+        terminates by 6u64 - key
+    {
         transition (key < 6u64) {
-            true -> {
-                slice[base + key] = slice[base + key] -% (value *% count[key]);
-                sub_mul_c(slice, count, base, value, key + 1u64)
-            },
+            true -> sub_mul_c_advance(slice, count, base, value, key),
             _ -> ed25519_done()
+        }
+
+        machine sub_mul_c_advance(
+            slice: @mutable [i64; 26],
+            count: @[i64; 6],
+            base: u64,
+            value: i64,
+            key: u64
+        )
+            requires base <= 20u64 && key <= 6u64
+            terminates by 6u64 - key
+            requires (key < 6u64)
+        {
+            slice[base + key] = slice[base + key] -% (value *% count[key]);
+            sub_mul_c(slice, count, base, value, key + 1u64)
         }
     }
 
@@ -443,15 +499,26 @@ machine sc_reduce_26(
         hi: u64
     )
         requires hi <= 24u64
-        terminates by hi {
+        terminates by hi
+    {
         transition (hi >= 12u64) {
-            true -> {
-                let value: i64 = slice[hi];
-                slice[hi] = 0i64;
-                sub_mul_c(slice, count, hi - 12u64, value, 0u64);
-                red_hi(slice, count, hi - 1u64)
-            },
+            true -> red_hi_advance(slice, count, hi),
             _ -> ed25519_done()
+        }
+
+        machine red_hi_advance(
+            slice: @mutable [i64; 26],
+            count: @[i64; 6],
+            hi: u64
+        )
+            requires hi <= 24u64
+            terminates by hi
+            requires (hi >= 12u64)
+        {
+            let value: i64 = slice[hi];
+            slice[hi] = 0i64;
+            sub_mul_c(slice, count, hi - 12u64, value, 0u64);
+            red_hi(slice, count, hi - 1u64)
         }
     }
 
@@ -460,16 +527,26 @@ machine sc_reduce_26(
         index: u64
     )
         requires index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         transition (index < 12u64) {
-            true -> {
-                let si: i64 = slice[index];
-                let carry: i64 = si >> 21i64;
-                slice[index + 1u64] = slice[index + 1u64] +% carry;
-                slice[index] = si -% (carry <<% 21i64);
-                floor_carry12(slice, index + 1u64)
-            },
+            true -> floor_carry12_advance(slice, index),
             _ -> ed25519_done()
+        }
+
+        machine floor_carry12_advance(
+            slice: @mutable [i64; 26],
+            index: u64
+        )
+            requires index <= 12u64
+            terminates by 12u64 - index
+            requires (index < 12u64)
+        {
+            let si: i64 = slice[index];
+            let carry: i64 = si >> 21i64;
+            slice[index + 1u64] = slice[index + 1u64] +% carry;
+            slice[index] = si -% (carry <<% 21i64);
+            floor_carry12(slice, index + 1u64)
         }
     }
 
@@ -489,13 +566,24 @@ machine sc_reduce_26(
         index: u64
     )
         requires index <= 13u64
-        terminates by 13u64 - index {
+        terminates by 13u64 - index
+    {
         transition (index < 13u64) {
-            true -> {
-                lookup_table[index] = slice[index];
-                copy_13(slice, lookup_table, index + 1u64)
-            },
+            true -> copy_13_advance(slice, lookup_table, index),
             _ -> ed25519_done()
+        }
+
+        machine copy_13_advance(
+            slice: @[i64; 26],
+            lookup_table: @mutable [i64; 13],
+            index: u64
+        )
+            requires index <= 13u64
+            terminates by 13u64 - index
+            requires (index < 13u64)
+        {
+            lookup_table[index] = slice[index];
+            copy_13(slice, lookup_table, index + 1u64)
         }
     }
 
@@ -505,13 +593,24 @@ machine sc_reduce_26(
         key: u64
     )
         requires key <= 6u64
-        terminates by 6u64 - key {
+        terminates by 6u64 - key
+    {
         transition (key < 6u64) {
-            true -> {
-                lookup_table[key] = lookup_table[key] -% count[key];
-                sub_c13(lookup_table, count, key + 1u64)
-            },
+            true -> sub_c13_advance(lookup_table, count, key),
             _ -> ed25519_done()
+        }
+
+        machine sub_c13_advance(
+            lookup_table: @mutable [i64; 13],
+            count: @[i64; 6],
+            key: u64
+        )
+            requires key <= 6u64
+            terminates by 6u64 - key
+            requires (key < 6u64)
+        {
+            lookup_table[key] = lookup_table[key] -% count[key];
+            sub_c13(lookup_table, count, key + 1u64)
         }
     }
 
@@ -520,16 +619,26 @@ machine sc_reduce_26(
         index: u64
     )
         requires index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         transition (index < 12u64) {
-            true -> {
-                let ti: i64 = lookup_table[index];
-                let carry: i64 = ti >> 21i64;
-                lookup_table[index + 1u64] = lookup_table[index + 1u64] +% carry;
-                lookup_table[index] = ti -% (carry <<% 21i64);
-                floor_carry12_13(lookup_table, index + 1u64)
-            },
+            true -> floor_carry12_13_advance(lookup_table, index),
             _ -> ed25519_done()
+        }
+
+        machine floor_carry12_13_advance(
+            lookup_table: @mutable [i64; 13],
+            index: u64
+        )
+            requires index <= 12u64
+            terminates by 12u64 - index
+            requires (index < 12u64)
+        {
+            let ti: i64 = lookup_table[index];
+            let carry: i64 = ti >> 21i64;
+            lookup_table[index + 1u64] = lookup_table[index + 1u64] +% carry;
+            lookup_table[index] = ti -% (carry <<% 21i64);
+            floor_carry12_13(lookup_table, index + 1u64)
         }
     }
 
@@ -540,14 +649,26 @@ machine sc_reduce_26(
         index: u64
     )
         requires index <= 13u64
-        terminates by 13u64 - index {
+        terminates by 13u64 - index
+    {
         transition (index < 13u64) {
-            true -> {
-                let current: i64 = slice[index];
-                slice[index] = current ^ ((current ^ target [index]) & mask);
-                cmov_13(slice, target, mask, index + 1u64)
-            },
+            true -> cmov_13_advance(slice, target, mask, index),
             _ -> ed25519_done()
+        }
+
+        machine cmov_13_advance(
+            slice: @mutable [i64; 26],
+            target: @[i64; 13],
+            mask: i64,
+            index: u64
+        )
+            requires index <= 13u64
+            terminates by 13u64 - index
+            requires (index < 13u64)
+        {
+            let current: i64 = slice[index];
+            slice[index] = current ^ ((current ^ target [index]) & mask);
+            cmov_13(slice, target, mask, index + 1u64)
         }
     }
 
@@ -656,13 +777,24 @@ public machine sc_muladd_32(
         index: u64
     )
         requires index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         transition (index < 12u64) {
-            true -> {
-                slice[index] = ra[index];
-                init_r(ra, slice, index + 1u64)
-            },
+            true -> init_r_advance(ra, slice, index),
             _ -> ed25519_done()
+        }
+
+        machine init_r_advance(
+            ra: @[i64; 12],
+            slice: @mutable [i64; 26],
+            index: u64
+        )
+            requires index <= 12u64
+            terminates by 12u64 - index
+            requires (index < 12u64)
+        {
+            slice[index] = ra[index];
+            init_r(ra, slice, index + 1u64)
         }
     }
 
@@ -673,13 +805,25 @@ public machine sc_muladd_32(
         index: u64
     )
         requires index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         transition (index < 12u64) {
-            true -> {
-                mul_inner(ka[index], aa, slice, index, 0u64);
-                mul_outer(ka, aa, slice, index + 1u64)
-            },
+            true -> mul_outer_advance(ka, aa, slice, index),
             _ -> ed25519_done()
+        }
+
+        machine mul_outer_advance(
+            ka: @[i64; 12],
+            aa: @[i64; 12],
+            slice: @mutable [i64; 26],
+            index: u64
+        )
+            requires index <= 12u64
+            terminates by 12u64 - index
+            requires (index < 12u64)
+        {
+            mul_inner(ka[index], aa, slice, index, 0u64);
+            mul_outer(ka, aa, slice, index + 1u64)
         }
     }
 
@@ -691,17 +835,30 @@ public machine sc_muladd_32(
         inner_index: u64
     )
         requires index < 12u64 && inner_index <= 12u64
-        terminates by 12u64 - inner_index {
+        terminates by 12u64 - inner_index
+    {
         transition (inner_index + 4u64 <= 12u64) {
-            true -> {
-                let dst: u64 = index + inner_index;
-                slice[dst] = slice[dst] +% (ki *% aa[inner_index]);
-                slice[dst + 1u64] = slice[dst + 1u64] +% (ki *% aa[inner_index + 1u64]);
-                slice[dst + 2u64] = slice[dst + 2u64] +% (ki *% aa[inner_index + 2u64]);
-                slice[dst + 3u64] = slice[dst + 3u64] +% (ki *% aa[inner_index + 3u64]);
-                mul_inner(ki, aa, slice, index, inner_index + 4u64)
-            },
+            true -> mul_inner_advance(ki, aa, slice, index, inner_index),
             _ -> ed25519_done()
+        }
+
+        machine mul_inner_advance(
+            ki: i64,
+            aa: @[i64; 12],
+            slice: @mutable [i64; 26],
+            index: u64,
+            inner_index: u64
+        )
+            requires index < 12u64 && inner_index <= 12u64
+            terminates by 12u64 - inner_index
+            requires (inner_index + 4u64 <= 12u64)
+        {
+            let dst: u64 = index + inner_index;
+            slice[dst] = slice[dst] +% (ki *% aa[inner_index]);
+            slice[dst + 1u64] = slice[dst + 1u64] +% (ki *% aa[inner_index + 1u64]);
+            slice[dst + 2u64] = slice[dst + 2u64] +% (ki *% aa[inner_index + 2u64]);
+            slice[dst + 3u64] = slice[dst + 3u64] +% (ki *% aa[inner_index + 3u64]);
+            mul_inner(ki, aa, slice, index, inner_index + 4u64)
         }
     }
 }
@@ -741,7 +898,8 @@ public machine ed25519_init_lazy(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires index <= 32u64 {
+        requires index <= 32u64
+    {
         _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 0u64, 32u64);
     }
 }
@@ -750,7 +908,8 @@ public machine ed25519_expand_seed(
     seed: @[u8; 32],
     out: @mutable Ed25519Keypair
 )
-    ensures out.ready {
+    ensures out.ready
+{
     ed25519_expand_key(seed, @mutable out.key);
     out.ready = true;
 }
@@ -781,13 +940,24 @@ public machine ed25519_expand_key(
         index: u64
     )
         requires index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         transition (index < 12u64) {
-            true -> {
-                destination[index] = source[index];
-                copy_12_to_26(source, destination, index + 1u64)
-            },
+            true -> copy_12_to_26_advance(source, destination, index),
             _ -> ed25519_done()
+        }
+
+        machine copy_12_to_26_advance(
+            source: @[i64; 12],
+            destination: @mutable [i64; 26],
+            index: u64
+        )
+            requires index <= 12u64
+            terminates by 12u64 - index
+            requires (index < 12u64)
+        {
+            destination[index] = source[index];
+            copy_12_to_26(source, destination, index + 1u64)
         }
     }
 
@@ -797,7 +967,8 @@ public machine ed25519_expand_key(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires offset <= 32u64 && index <= 32u64 {
+        requires offset <= 32u64 && index <= 32u64
+    {
         _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], offset, 0u64, 32u64);
     }
 }
@@ -805,14 +976,15 @@ public machine ed25519_expand_key(
 public machine ed25519_ensure_ready(
     kp: @mutable Ed25519Keypair
 )
-    ensures kp.ready {
-    transition (kp.ready) {
+    ensures kp.ready
+{
+    match (kp.ready) {
         true -> ed25519_done(),
         false -> {
             let slice: [u8; 32] = kp.seed;
             ed25519_expand_seed(@slice, kp);
         }
-    }
+    };
 }
 
 public machine ed25519_sign_expanded(
@@ -820,7 +992,8 @@ public machine ed25519_sign_expanded(
     message: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires message.length <= 1048576u64 {
+    requires message.length <= 1048576u64
+{
     ed25519_ensure_ready(kp);
     ed25519_sign_with_key(@kp.key, message, sig_out);
 }
@@ -830,7 +1003,8 @@ public machine ed25519_sign_with_key(
     message: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires message.length <= 1048576u64 {
+    requires message.length <= 1048576u64
+{
     let empty: [u8; 0] = [];
 
     // r = SHA512(prefix || msg) mod L
@@ -851,7 +1025,8 @@ machine finish_sign(
     r_enc: @[u8; 32],
     sig_out: @mutable [u8; 64]
 )
-    requires message.length <= 1048576u64 {
+    requires message.length <= 1048576u64
+{
     // k = SHA512(R || A || msg) mod L
     let k_words: [u64; 8] = |sha|::sha512_3(@r_enc[..], @kp.pub_key[..], message);
     mutable k_scalar: [u8; 32];
@@ -869,7 +1044,8 @@ machine finish_sign(
         out: @mutable [u8; 64],
         index: u64
     )
-        requires index <= 32u64 {
+        requires index <= 32u64
+    {
         _ = |slice_ops|::copy_bytes_range(@range_value[..], @mutable out[..], 0u64, 0u64, 32u64);
         _ = |slice_ops|::copy_bytes_range(@slice[..], @mutable out[..], 0u64, 32u64, 32u64);
     }
@@ -888,7 +1064,8 @@ public machine ed25519_pubkey(
         destination: @mutable [u8; 32],
         index: u64
     )
-        requires index <= 32u64 {
+        requires index <= 32u64
+    {
         _ = |slice_ops|::copy_bytes_range(@source[..], @mutable destination[..], 0u64, 0u64, 32u64);
     }
 }
@@ -898,7 +1075,8 @@ public machine ed25519_sign(
     message: @[u8],
     sig_out: @mutable [u8; 64]
 )
-    requires message.length <= 1048576u64 {
+    requires message.length <= 1048576u64
+{
     mutable kp: Ed25519Keypair;
     ed25519_expand_seed(seed, @mutable kp);
     ed25519_sign_expanded(@mutable kp, message, sig_out);

@@ -337,5 +337,5 @@ public machine test_jump_across_sparse_tape_pages()
     match run_case(@mutable arena, @tape[..], "") {
         |alpha_vm|::VmOutcome::Halted { status, output_len } -> require_true(status == 42u32 && output_len == 0u64),
         _ -> require_true(false)
-    }
+    };
 }

@@ -60,16 +60,18 @@ machine is_strictly_ascending_slice_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= array.length
-    terminates by array.length - index {
-    transition (index == array.length) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (index == array.length) {
         true -> true,
         false -> {
-            transition (array[index - 1u64] < array[index]) {
+            match (array[index - 1u64] < array[index]) {
                 true -> is_strictly_ascending_slice_loop(array, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_ascending_slice(
@@ -86,16 +88,18 @@ machine all_member_kinds_valid_slice_loop(
     index: u64
 ) -> bool8
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    transition (index == kinds.length) {
+    terminates by kinds.length - index
+{
+    let outcome: bool8 = match (index == kinds.length) {
         true -> true,
         false -> {
-            transition (is_valid_kind(kinds[index])) {
+            match (is_valid_kind(kinds[index])) {
                 true -> all_member_kinds_valid_slice_loop(kinds, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine carries_blob(
@@ -109,16 +113,16 @@ public machine validate_source_entry_policy(
     path_len: u64,
     has_gitmodules_component: bool8
 ) -> u64 {
-    transition (!is_valid_kind(kind)) {
+    let outcome: u64 = match (!is_valid_kind(kind)) {
         true -> ENTRY_ERR_INVALID_KIND,
         false -> {
-            transition (kind == KIND_GITLINK) {
+            match (kind == KIND_GITLINK) {
                 true -> ENTRY_ERR_GITLINK,
                 false -> {
-                    transition (path_len < GITMODULES_LEN) {
+                    match (path_len < GITMODULES_LEN) {
                         true -> ENTRY_OK,
                         false -> {
-                            transition (has_gitmodules_component) {
+                            match (has_gitmodules_component) {
                                 true -> ENTRY_ERR_GITMODULES,
                                 false -> ENTRY_OK
                             }
@@ -127,7 +131,8 @@ public machine validate_source_entry_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine filter_catalog_slice_loop(
@@ -137,22 +142,24 @@ machine filter_catalog_slice_loop(
 ) -> u64
     requires index <= kinds.length
     requires kept <= index
-    terminates by kinds.length - index {
-    transition (index >= kinds.length) {
+    terminates by kinds.length - index
+{
+    let outcome: u64 = match (index >= kinds.length) {
         true -> kept,
         false -> {
             let kind: u64 = kinds[index];
-            transition (!is_valid_kind(kind)) {
+            match (!is_valid_kind(kind)) {
                 true -> CATALOG_ERR_INVALID_INPUT,
                 false -> {
-                    transition (kind == KIND_GITLINK) {
+                    match (kind == KIND_GITLINK) {
                         true -> filter_catalog_slice_loop(kinds, index + 1u64, kept),
                         false -> filter_catalog_slice_loop(kinds, index + 1u64, kept + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine filter_catalog_inventory_slice(
@@ -180,8 +187,9 @@ machine project_member_slice_loop(
     requires index <= entries.length
     requires projected <= index
     requires blobs <= projected
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: MemberProjectPlan = match (index >= entries.length) {
         true -> MemberProjectPlan {
                 status: PROJ_OK,
                 projected_entries: projected,
@@ -190,7 +198,7 @@ machine project_member_slice_loop(
         false -> {
             let row: GraphRow = entries[index];
             let matches_prefix: bool8 = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
-            transition (!matches_prefix) {
+            match (!matches_prefix) {
                 true -> {
                     let next_state: u64 = match prefix_state == 1u64 {
                         true -> 2u64,
@@ -199,7 +207,7 @@ machine project_member_slice_loop(
                     project_member_slice_loop(entries, index + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
                 },
                 false -> {
-                    transition (prefix_state == 2u64) {
+                    match (prefix_state == 2u64) {
                         true -> MemberProjectPlan {
                                 status: PROJ_ERR_INVALID_INPUT,
                                 projected_entries: projected,
@@ -207,21 +215,21 @@ machine project_member_slice_loop(
                             },
                         false -> {
                             let entry_status: u64 = validate_source_entry_policy(row.kind, row.path_len, row.has_gitmodules);
-                            transition (entry_status == ENTRY_ERR_INVALID_KIND) {
+                            match (entry_status == ENTRY_ERR_INVALID_KIND) {
                                 true -> MemberProjectPlan {
                                         status: PROJ_ERR_INVALID_INPUT,
                                         projected_entries: projected,
                                         projected_blobs: blobs
                                     },
                                 false -> {
-                                    transition (entry_status != ENTRY_OK) {
+                                    match (entry_status != ENTRY_OK) {
                                         true -> MemberProjectPlan {
                                                 status: PROJ_ERR_SUBMODULE,
                                                 projected_entries: projected,
                                                 projected_blobs: blobs
                                             },
                                         false -> {
-                                            transition (row.projected_depth > max_depth) {
+                                            match (row.projected_depth > max_depth) {
                                                 true -> MemberProjectPlan {
                                                         status: PROJ_ERR_TOO_DEEP,
                                                         projected_entries: projected,
@@ -229,7 +237,7 @@ machine project_member_slice_loop(
                                                     },
                                                 false -> {
                                                     let next_projected: u64 = projected + 1u64;
-                                                    transition (next_projected > max_entries) {
+                                                    match (next_projected > max_entries) {
                                                         true ->
                                                             MemberProjectPlan {
                                                                 status: PROJ_ERR_TOO_MANY_FILES,
@@ -264,7 +272,8 @@ machine project_member_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_member_projection_slice(
@@ -275,14 +284,14 @@ public machine plan_member_projection_slice(
     max_depth: u64,
     max_entries: u64
 ) -> MemberProjectPlan {
-    transition (member_prefix_id != 0u64 && !member_root_exists) {
+    let outcome: MemberProjectPlan = match (member_prefix_id != 0u64 && !member_root_exists) {
         true -> MemberProjectPlan {
                 status: PROJ_ERR_ROOT_ABSENT,
                 projected_entries: 0u64,
                 projected_blobs: 0u64
             },
         false -> {
-            transition (member_prefix_id != 0u64 && !member_root_is_tree) {
+            match (member_prefix_id != 0u64 && !member_root_is_tree) {
                 true -> MemberProjectPlan {
                         status: PROJ_ERR_ROOT_NOT_TREE,
                         projected_entries: 0u64,
@@ -291,7 +300,8 @@ public machine plan_member_projection_slice(
                 false -> project_member_slice_loop(entries, 0u64, member_prefix_id, 0u64, max_depth, max_entries, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_sorted_union_slice_loop(
@@ -305,20 +315,21 @@ machine merge_sorted_union_slice_loop(
     requires declaration_index <= declaration_ids.length
     requires member_index <= member_blob_ids.length
     requires unique_count <= declaration_index + member_index
-    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index) {
+    terminates by declaration_ids.length - declaration_index + (member_blob_ids.length - member_index)
+{
     let has_decl: bool8 = declaration_index < declaration_ids.length;
     let has_member: bool8 = member_index < member_blob_ids.length;
-    transition (!has_decl && !has_member) {
+    let outcome: u64 = match (!has_decl && !has_member) {
         true -> unique_count,
         false -> {
-            transition (has_decl && has_member) {
+            match (has_decl && has_member) {
                 true -> {
                     let decl_id: u64 = declaration_ids[declaration_index];
                     let member_id: u64 = member_blob_ids[member_index];
-                    transition (decl_id < member_id) {
+                    match (decl_id < member_id) {
                         true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
                         false -> {
-                            transition (decl_id > member_id) {
+                            match (decl_id > member_id) {
                                 true ->
                                     merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64),
                                 false ->
@@ -334,14 +345,15 @@ machine merge_sorted_union_slice_loop(
                     }
                 },
                 false -> {
-                    transition (has_decl) {
+                    match (has_decl) {
                         true -> merge_sorted_union_slice_loop(declaration_ids, declaration_index + 1u64, member_blob_ids, member_index, unique_count + 1u64),
                         false -> merge_sorted_union_slice_loop(declaration_ids, declaration_index, member_blob_ids, member_index + 1u64, unique_count + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GitTreeProjectionPlan::from_graph` O(D + M) sorted two-pointer payload union over arbitrary slices.
@@ -350,21 +362,22 @@ public machine merge_selected_payload_paths_slice(
     member_blob_ids: @[u64],
     max_entries: u64
 ) -> PayloadSelectPlan {
-    transition (decl_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
+    let outcome: PayloadSelectPlan = match (decl_ids.length > MAX_SLICE_MERGE_LEN || member_blob_ids.length > MAX_SLICE_MERGE_LEN) {
         true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
         false -> {
-            transition (!is_strictly_ascending_slice(decl_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
+            match (!is_strictly_ascending_slice(decl_ids) || !is_strictly_ascending_slice(member_blob_ids)) {
                 true -> PayloadSelectPlan { status: SELECT_ERR_INVALID_INPUT, unique_count: 0u64 },
                 false -> {
                     let unique: u64 = merge_sorted_union_slice_loop(decl_ids, 0u64, member_blob_ids, 0u64, 0u64);
-                    transition (unique > max_entries) {
+                    match (unique > max_entries) {
                         true -> PayloadSelectPlan { status: SELECT_ERR_TOO_MANY_FILES, unique_count: unique },
                         false -> PayloadSelectPlan { status: SELECT_OK, unique_count: unique }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const HYDRATE_OK: u64 = 0u64;
@@ -389,14 +402,15 @@ machine hydrate_member_merge_slice_loop(
     requires member_index <= member_ids.length
     requires opened_index <= opened_ids.length
     requires hydrated_blobs <= member_index
-    terminates by member_ids.length - member_index + (opened_ids.length - opened_index) {
-    transition (member_index >= member_ids.length) {
+    terminates by member_ids.length - member_index + (opened_ids.length - opened_index)
+{
+    let outcome: HydrationResult = match (member_index >= member_ids.length) {
         true -> HydrationResult { status: HYDRATE_OK, hydrated_blobs: hydrated_blobs },
         false -> {
-            transition (!carries_blob(member_kinds[member_index])) {
+            match (!carries_blob(member_kinds[member_index])) {
                 true -> hydrate_member_merge_slice_loop(member_ids, member_kinds, member_index + 1u64, opened_ids, opened_index, hydrated_blobs),
                 false -> {
-                    transition (opened_index >= opened_ids.length) {
+                    match (opened_index >= opened_ids.length) {
                         true -> HydrationResult {
                                 status: HYDRATE_ERR_MISSING_BLOB,
                                 hydrated_blobs: hydrated_blobs
@@ -404,10 +418,10 @@ machine hydrate_member_merge_slice_loop(
                         false -> {
                             let target_id: u64 = member_ids[member_index];
                             let opened_id: u64 = opened_ids[opened_index];
-                            transition (opened_id < target_id) {
+                            match (opened_id < target_id) {
                                 true -> hydrate_member_merge_slice_loop(member_ids, member_kinds, member_index, opened_ids, opened_index + 1u64, hydrated_blobs),
                                 false -> {
-                                    transition (opened_id == target_id) {
+                                    match (opened_id == target_id) {
                                         true ->
                                             hydrate_member_merge_slice_loop(
                                                 member_ids,
@@ -429,7 +443,8 @@ machine hydrate_member_merge_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GitTreeProjectionPlan::open_and_authenticate` O(M + N) two-pointer member hydration over arbitrary slices.
@@ -438,10 +453,10 @@ public machine hydrate_projected_member_entries_slice(
     member_kinds: @[u64],
     opened_ids: @[u64]
 ) -> HydrationResult {
-    transition (member_ids.length != member_kinds.length || member_ids.length > MAX_SLICE_MERGE_LEN || opened_ids.length > MAX_SLICE_MERGE_LEN) {
+    let outcome: HydrationResult = match (member_ids.length != member_kinds.length || member_ids.length > MAX_SLICE_MERGE_LEN || opened_ids.length > MAX_SLICE_MERGE_LEN) {
         true -> HydrationResult { status: HYDRATE_ERR_INVALID_INPUT, hydrated_blobs: 0u64 },
         false -> {
-            transition (!is_strictly_ascending_slice(member_ids) || !is_strictly_ascending_slice(opened_ids) || !all_member_kinds_valid_slice_loop(
+            match (!is_strictly_ascending_slice(member_ids) || !is_strictly_ascending_slice(opened_ids) || !all_member_kinds_valid_slice_loop(
                     member_kinds,
                     0u64
                 )) {
@@ -449,5 +464,6 @@ public machine hydrate_projected_member_entries_slice(
                 false -> hydrate_member_merge_slice_loop(member_ids, member_kinds, 0u64, opened_ids, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }

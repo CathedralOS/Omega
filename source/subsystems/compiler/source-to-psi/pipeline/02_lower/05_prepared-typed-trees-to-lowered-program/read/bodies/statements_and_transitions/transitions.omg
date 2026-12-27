@@ -29,7 +29,7 @@ public machine transition_arm_label(
     guard_is_strict_eq_bool: bool8,
     guard_bool_value: bool8
 ) -> u64 {
-    match !has_guard && pattern_count == 0u64 {
+    let outcome: u64 = match !has_guard && pattern_count == 0u64 {
         true -> LABEL_WILDCARD,
         false ->
             match has_guard && pattern_count == 1u64 && guard_is_strict_eq_bool {
@@ -40,7 +40,8 @@ public machine transition_arm_label(
                         false -> LABEL_FALSE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors transitions.rs::transition header validation.
@@ -48,14 +49,15 @@ public machine validate_transition_header(
     has_continuation: bool8,
     proof_selector_count: u64
 ) -> u64 {
-    match has_continuation {
+    let outcome: u64 = match has_continuation {
         true -> TRANS_FOREIGN,
         false ->
             match proof_selector_count > 0u64 {
                 true -> TRANS_UNSERVED,
                 false -> TRANS_OK
             }
-    }
+    };
+    outcome
 }
 
 machine count_present_tests(
@@ -66,8 +68,9 @@ machine count_present_tests(
     requires index <= test_present.length
     requires accumulator <= index
     ensures result <= test_present.length
-    terminates by test_present.length - index {
-    match index < test_present.length {
+    terminates by test_present.length - index
+{
+    let outcome: u64 = match index < test_present.length {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match test_present[index] {
@@ -76,7 +79,8 @@ machine count_present_tests(
             };
             count_present_tests(test_present, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors transitions.rs::transition_predicate condition combination.
@@ -88,7 +92,7 @@ public machine plan_transition_condition(
     guard_is_bool: bool8,
     test_present: @[bool8]
 ) -> TransitionConditionPlan {
-    match test_present.length == 0u64 {
+    let outcome: TransitionConditionPlan = match test_present.length == 0u64 {
         true ->
             match has_guard {
                 false -> TransitionConditionPlan { status: TRANS_OK, kind: COND_NONE, non_empty_tests: 0u64 },
@@ -141,7 +145,8 @@ public machine plan_transition_condition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors transitions.rs::names_case.
@@ -150,14 +155,15 @@ public machine pattern_names_case(
     head_is_name: bool8,
     named_is_all_field_data: bool8
 ) -> bool8 {
-    match !head_valid {
+    let outcome: bool8 = match !head_valid {
         true -> false,
         false ->
             match !head_is_name {
                 true -> true,
                 false -> !named_is_all_field_data
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors transitions.rs::case_arm.
@@ -170,7 +176,7 @@ public machine is_case_arm(
     is_structural: bool8,
     has_empty_dispatch_subject: bool8
 ) -> bool8 {
-    match subject_count > 1u64 {
+    transition subject_count > 1u64 {
         true -> false,
         false -> (pattern_count == 1u64 && head_valid && !names_domain && (names_case || !is_structural)) || has_empty_dispatch_subject
     }
@@ -203,7 +209,7 @@ public machine validate_block_value_statement_reachability(
     prior_unconditional_arm_diverged: bool8,
     has_following_statement_or_tail: bool8
 ) -> u64 {
-    match prior_unconditional_arm_diverged && has_following_statement_or_tail {
+    transition prior_unconditional_arm_diverged && has_following_statement_or_tail {
         true -> TRANS_REJECT,
         false -> TRANS_OK
     }
@@ -216,7 +222,7 @@ public machine validate_borrowed_subject_capture_access(
     backing_access: u8,
     requested_capture_access: u8
 ) -> u64 {
-    match requested_capture_access {
+    let outcome: u64 = match requested_capture_access {
         0u8 ->
             match backing_access {
                 0u8 -> TRANS_OK,
@@ -234,7 +240,8 @@ public machine validate_borrowed_subject_capture_access(
                 false -> TRANS_REJECT
             },
         _ -> TRANS_REJECT
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24049` `bodies.rs`: when `StatementNode::Dispatch` lowers to
@@ -251,8 +258,9 @@ public machine dispatch_arm_exit_ordinal(
     arm_crashes: bool8
 ) -> DispatchArmExitResult
     requires dispatch_index <= 1073741824u64
-    requires arm_index <= 1073741824u64 {
-    match arm_crashes {
+    requires arm_index <= 1073741824u64
+{
+    transition arm_crashes {
         true -> DispatchArmExitResult { recorded: false, exit_ordinal: 0u64 },
         false -> DispatchArmExitResult {
                 recorded: true,

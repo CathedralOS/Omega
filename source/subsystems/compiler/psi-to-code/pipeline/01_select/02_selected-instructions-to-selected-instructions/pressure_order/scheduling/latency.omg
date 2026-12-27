@@ -105,8 +105,9 @@ public machine clamp_latency_budget(
 public machine row_latency(
     row: LatencyRow
 ) -> u64
-    ensures result <= 3u64 {
-    match row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64 || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM {
+    ensures result <= 3u64
+{
+    transition row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64 || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM {
         true -> 3u64,
         false -> 1u64
     }
@@ -140,8 +141,9 @@ public machine schedulable_prefix_len(
     row_count: u64
 ) -> u64
     requires row_start <= rows.length && row_count <= rows.length - row_start
-    ensures result <= row_count {
-    match row_count <= 1u64 {
+    ensures result <= row_count
+{
+    transition row_count <= 1u64 {
         true -> 0u64,
         false -> scan_reverse(rows, row_start, row_count, row_count, 0u64, row_count - 1u64)
     }
@@ -156,8 +158,9 @@ public machine schedulable_prefix_len(
     ) -> u64
         requires row_start <= rows.length && row_count <= rows.length - row_start && remaining <= row_count && earliest_boundary <= row_count
         ensures result <= row_count
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> earliest_boundary,
             false -> {
                 let position: u64 = remaining - 1u64;
@@ -173,7 +176,8 @@ public machine schedulable_prefix_len(
                 };
                 scan_reverse(rows, row_start, row_count, position, later_clobbers | mask, next_boundary)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,15 +188,17 @@ machine window_has_multicycle_op(
     index: u64
 ) -> bool8
     requires row_start <= rows.length && row_count <= rows.length - row_start && index <= row_count
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    let outcome: bool8 = match index < row_count {
         false -> false,
         true ->
             match row_latency(rows[row_start + index]) > 1u64 {
                 true -> true,
                 false -> window_has_multicycle_op(rows, row_start, row_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_latency_window(
@@ -203,9 +209,10 @@ public machine plan_latency_window(
     out_order: @mutable [u64]
 ) -> LatencyPlanOutcome
     requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= out_order.length
-    ensures result.order_len <= row_count {
+    ensures result.order_len <= row_count
+{
     let unchanged: LatencyPlanOutcome = LatencyPlanOutcome { changed: false, order_len: 0u64 };
-    match row_count < 4u64 || row_count > LATENCY_WIDTH {
+    let outcome: LatencyPlanOutcome = match row_count < 4u64 || row_count > LATENCY_WIDTH {
         true -> unchanged,
         false ->
             match window_has_multicycle_op(rows, row_start, row_count, 0u64) {
@@ -249,7 +256,8 @@ public machine plan_latency_window(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine build_dag(
         rows: @[LatencyRow],
@@ -267,8 +275,9 @@ public machine plan_latency_window(
             && predecessors.length >= LATENCY_WIDTH
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let position: u64 = remaining - 1u64;
@@ -285,7 +294,7 @@ public machine plan_latency_window(
                 };
                 build_dag(rows, row_start, row_count, position, predecessors, successors, heights)
             }
-        }
+        };
     }
 
     machine scan_successors(
@@ -308,8 +317,9 @@ public machine plan_latency_window(
             && predecessors.length >= LATENCY_WIDTH
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
-        terminates by row_count - succ {
-        transition succ < row_count {
+        terminates by row_count - succ
+    {
+        let outcome: u64 = match succ < row_count {
             false -> tail,
             true -> {
                 let next_tail: u64 = match rows_conflict(row, rows[row_start + succ]) {
@@ -326,7 +336,8 @@ public machine plan_latency_window(
                 };
                 scan_successors(rows, row_start, row_count, position, row, succ + 1u64, next_tail, predecessors, successors, heights)
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_pending(
@@ -336,15 +347,17 @@ public machine plan_latency_window(
     ) -> u64
         requires row_count <= LATENCY_WIDTH && index <= row_count
         ensures result <= row_count
-        terminates by row_count - index {
-        transition index < row_count {
+        terminates by row_count - index
+    {
+        let outcome: u64 = match index < row_count {
             false -> row_count,
             true ->
                 match (pending & (1u64 << index)) != 0u64 {
                     true -> index,
                     false -> find_first_pending(pending, row_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine pick_best_candidate(
@@ -367,8 +380,9 @@ public machine plan_latency_window(
             && ready.length >= LATENCY_WIDTH
             && (!found || best_pos < limit)
         ensures result <= limit
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position < limit {
             false ->
                 match found {
                     true -> best_pos,
@@ -405,7 +419,8 @@ public machine plan_latency_window(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine update_successor_ready(
@@ -416,8 +431,9 @@ public machine plan_latency_window(
         ready: @mutable [u64]
     )
         requires row_count <= LATENCY_WIDTH && succ <= row_count && ready.length >= LATENCY_WIDTH
-        terminates by row_count - succ {
-        transition succ < row_count {
+        terminates by row_count - succ
+    {
+        match succ < row_count {
             false -> {},
             true -> {
                 match (succ_mask & (1u64 << succ)) != 0u64 && ready_at > ready[succ] {
@@ -428,7 +444,7 @@ public machine plan_latency_window(
                 };
                 update_successor_ready(succ_mask, row_count, succ + 1u64, ready_at, ready)
             }
-        }
+        };
     }
 
     machine schedule_steps(
@@ -455,8 +471,9 @@ public machine plan_latency_window(
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
             && ready.length >= LATENCY_WIDTH
-        terminates by row_count - step {
-        transition step < row_count {
+        terminates by row_count - step
+    {
+        let outcome: bool8 = match step < row_count {
             false -> pending == 0u64,
             true -> {
                 let first: u64 = find_first_pending(pending, row_count, 0u64);
@@ -510,7 +527,8 @@ public machine plan_latency_window(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine order_differs_from_identity(
@@ -519,15 +537,17 @@ public machine plan_latency_window(
         index: u64
     ) -> bool8
         requires row_count <= order.length && index <= row_count
-        terminates by row_count - index {
-        transition index < row_count {
+        terminates by row_count - index
+    {
+        let outcome: bool8 = match index < row_count {
             false -> false,
             true ->
                 match order[index] != index {
                     true -> true,
                     false -> order_differs_from_identity(order, row_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -539,8 +559,9 @@ public machine validate_latency_order(
     order: @[u64],
     order_len: u64
 ) -> bool8
-    requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length {
-    match row_count != order_len || row_count > LATENCY_WIDTH {
+    requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length
+{
+    transition row_count != order_len || row_count > LATENCY_WIDTH {
         true -> false,
         false -> walk_order(rows, row_start, row_count, order, 0u64, 0u64)
     }
@@ -554,15 +575,17 @@ public machine validate_latency_order(
         index: u64
     ) -> bool8
         requires row_start <= rows.length && position <= rows.length - row_start && index <= position && position < LATENCY_WIDTH
-        terminates by position - index {
-        transition index < position {
+        terminates by position - index
+    {
+        let outcome: bool8 = match index < position {
             false -> true,
             true ->
                 match (seen & (1u64 << index)) == 0u64 && rows_conflict(rows[row_start + index], row) {
                     true -> false,
                     false -> check_earlier_unseen(rows, row_start, position, row, seen, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_order(
@@ -578,8 +601,9 @@ public machine validate_latency_order(
             && row_count <= LATENCY_WIDTH
             && row_count <= order.length
             && step <= row_count
-        terminates by row_count - step {
-        transition step < row_count {
+        terminates by row_count - step
+    {
+        let outcome: bool8 = match step < row_count {
             false -> true,
             true -> {
                 let position: u64 = order[step];
@@ -613,7 +637,8 @@ public machine validate_latency_order(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -626,8 +651,9 @@ public machine apply_latency_schedule_block(
     budget: LatencyBudget,
     trial: LatencyTrial
 ) -> LatencyApplyOutcome
-    requires row_count <= rows.length {
-    match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
+    requires row_count <= rows.length
+{
+    let outcome: LatencyApplyOutcome = match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
         true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
         false -> {
             let after_fn_visit: LatencyBudget = LatencyBudget {
@@ -672,7 +698,8 @@ public machine apply_latency_schedule_block(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_pure_run_end(
         rows: @[LatencyRow],
@@ -682,15 +709,17 @@ public machine apply_latency_schedule_block(
     ) -> u64
         requires row_count <= rows.length && start <= end && end <= row_count
         ensures result >= end && result <= row_count
-        terminates by row_count - end {
-        transition end < row_count && end - start <= LATENCY_WIDTH {
+        terminates by row_count - end
+    {
+        let outcome: u64 = match end < row_count && end - start <= LATENCY_WIDTH {
             false -> end,
             true ->
                 match row_is_pure(rows[end]) {
                     true -> find_pure_run_end(rows, row_count, start, end + 1u64),
                     false -> end
                 }
-        }
+        };
+        outcome
     }
 
     machine follow_cycle(
@@ -704,8 +733,9 @@ public machine apply_latency_schedule_block(
         steps_remaining: u64
     ) -> u64
         requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && destination < win_len
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 {
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match steps_remaining > 0u64 {
             false -> placed,
             true -> {
                 let source: u64 = order[destination];
@@ -726,7 +756,8 @@ public machine apply_latency_schedule_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine permute_window_in_place(
@@ -738,8 +769,9 @@ public machine apply_latency_schedule_block(
         placed: u64
     )
         requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && slot_idx <= win_len
-        terminates by win_len - slot_idx {
-        transition slot_idx < win_len {
+        terminates by win_len - slot_idx
+    {
+        match slot_idx < win_len {
             false -> {},
             true ->
                 match (placed & (1u64 << slot_idx)) != 0u64 {
@@ -749,7 +781,7 @@ public machine apply_latency_schedule_block(
                         permute_window_in_place(rows, start, win_len, order, slot_idx + 1u64, next_placed)
                     }
                 }
-        }
+        };
     }
 
     machine renumber_rows(
@@ -758,14 +790,15 @@ public machine apply_latency_schedule_block(
         index: u64
     )
         requires row_count <= rows.length && row_count <= 4294967295u64 && index <= row_count
-        terminates by row_count - index {
-        transition index < row_count {
+        terminates by row_count - index
+    {
+        match index < row_count {
             false -> {},
             true -> {
                 rows[index].instruction_id = index as u32;
                 renumber_rows(rows, row_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine scan_windows(
@@ -777,8 +810,9 @@ public machine apply_latency_schedule_block(
         windows_changed: u64
     ) -> LatencyApplyOutcome
         requires row_count <= rows.length && row_count <= 4294967295u64 && start <= row_count && windows_changed <= start
-        terminates by row_count - start {
-        transition start < row_count && budget.remaining_candidates > 0u64 {
+        terminates by row_count - start
+    {
+        let outcome: LatencyApplyOutcome = match start < row_count && budget.remaining_candidates > 0u64 {
             false -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
             true ->
                 match row_is_pure(rows[start]) {
@@ -837,6 +871,7 @@ public machine apply_latency_schedule_block(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

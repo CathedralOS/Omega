@@ -85,17 +85,18 @@ public machine structural_access_covers(
     actual: u64,
     expected: u64
 ) -> bool8 {
-    transition actual <= ACCESS_WRITE_ONLY && expected <= ACCESS_WRITE_ONLY {
+    let outcome: bool8 = match actual <= ACCESS_WRITE_ONLY && expected <= ACCESS_WRITE_ONLY {
         false -> false,
         true -> {
-            transition actual {
+            match actual {
                 0u64 -> expected == ACCESS_SHARED,
                 1u64 -> expected != ACCESS_OWNED,
                 2u64 -> true,
                 _ -> expected == ACCESS_WRITE_ONLY
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `validate_successor` access narrowing rules.
@@ -106,19 +107,19 @@ public machine validate_successor_access(
     source_access: u64,
     projection_accessible: bool8
 ) -> u64 {
-    transition !arity_matches {
+    let outcome: u64 = match !arity_matches {
         true -> SUCC_ERR_ARITY,
         false -> {
-            transition !structural_access_covers(arg_access, param_access) || source_access > ACCESS_WRITE_ONLY {
+            match !structural_access_covers(arg_access, param_access) || source_access > ACCESS_WRITE_ONLY {
                 true -> SUCC_ERR_ACCESS_COVER,
                 false -> {
-                    transition param_access == ACCESS_OWNED {
+                    match param_access == ACCESS_OWNED {
                         true -> SUCC_OK,
                         false -> {
-                            transition arg_access == ACCESS_OWNED && source_access != ACCESS_OWNED {
+                            match arg_access == ACCESS_OWNED && source_access != ACCESS_OWNED {
                                 true -> SUCC_ERR_BORROW_CLAIMS_OWNED,
                                 false -> {
-                                    transition projection_accessible {
+                                    match projection_accessible {
                                         true -> SUCC_OK,
                                         false -> SUCC_ERR_PROJECTION_INACCESSIBLE
                                     }
@@ -129,7 +130,8 @@ public machine validate_successor_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_bool(
@@ -151,18 +153,20 @@ machine check_straight_line_slice_loop(
 ) -> bool8
     requires is_jump_to_next.length == has_no_succs.length
     requires index <= is_jump_to_next.length
-    terminates by is_jump_to_next.length - index {
-    transition index >= is_jump_to_next.length {
+    terminates by is_jump_to_next.length - index
+{
+    let outcome: bool8 = match index >= is_jump_to_next.length {
         true -> true,
         false -> {
             let is_last: bool8 = index + 1u64 == is_jump_to_next.length;
             let ok: bool8 = select_bool(is_last, has_no_succs[index], is_jump_to_next[index]);
-            transition !ok {
+            match !ok {
                 true -> false,
                 false -> check_straight_line_slice_loop(is_jump_to_next, has_no_succs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Straight-line CFG check over caller-owned slices with no fixed block cap.
@@ -185,14 +189,15 @@ machine clear_bools_loop(
     byte_length: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    match index >= byte_length {
         true -> {},
         false -> {
             buffer[index] = false;
             clear_bools_loop(buffer, index + 1u64, byte_length)
         }
-    }
+    };
 }
 
 machine validate_csr_offsets_loop(
@@ -202,18 +207,20 @@ machine validate_csr_offsets_loop(
     index: u64
 ) -> bool8
     requires block_count < succ_offsets.length && index <= block_count
-    terminates by block_count - index {
-    transition index >= block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index >= block_count {
         true -> true,
         false -> {
             let start: u64 = succ_offsets[index];
             let end: u64 = succ_offsets[index + 1u64];
-            transition start <= end && end <= edge_cap {
+            match start <= end && end <= edge_cap {
                 false -> false,
                 true -> validate_csr_offsets_loop(succ_offsets, edge_cap, block_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_csr_targets_loop(
@@ -223,16 +230,18 @@ machine validate_csr_targets_loop(
     index: u64
 ) -> bool8
     requires edge_end <= succ_targets.length && index <= edge_end
-    terminates by edge_end - index {
-    transition index >= edge_end {
+    terminates by edge_end - index
+{
+    let outcome: bool8 = match index >= edge_end {
         true -> true,
         false -> {
-            transition succ_targets[index] < block_count {
+            match succ_targets[index] < block_count {
                 false -> false,
                 true -> validate_csr_targets_loop(succ_targets, edge_end, block_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_entries_loop(
@@ -241,16 +250,18 @@ machine validate_entries_loop(
     index: u64
 ) -> bool8
     requires index <= entry_blocks.length
-    terminates by entry_blocks.length - index {
-    transition index >= entry_blocks.length {
+    terminates by entry_blocks.length - index
+{
+    let outcome: bool8 = match index >= entry_blocks.length {
         true -> true,
         false -> {
-            transition entry_blocks[index] < block_count {
+            match entry_blocks[index] < block_count {
                 false -> false,
                 true -> validate_entries_loop(entry_blocks, block_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_effect_loop(
@@ -259,16 +270,18 @@ machine any_effect_loop(
     index: u64
 ) -> bool8
     requires block_count <= has_effect.length && index <= block_count
-    terminates by block_count - index {
-    transition index >= block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index >= block_count {
         true -> false,
         false -> {
-            transition has_effect[index] {
+            match has_effect[index] {
                 true -> true,
                 false -> any_effect_loop(has_effect, block_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_reach_entries_loop(
@@ -282,12 +295,13 @@ machine seed_reach_entries_loop(
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires index <= entry_blocks.length && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by entry_blocks.length - index {
-    transition index >= entry_blocks.length {
+    terminates by entry_blocks.length - index
+{
+    let outcome: u64 = match index >= entry_blocks.length {
         true -> sp,
         false -> {
             let right: u64 = entry_blocks[index];
-            transition right < block_count && !out_must_out[right] && sp < worklist.length {
+            match right < block_count && !out_must_out[right] && sp < worklist.length {
                 true -> {
                     out_must_out[right] = true;
                     worklist[sp] = right;
@@ -296,7 +310,8 @@ machine seed_reach_entries_loop(
                 false -> seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, index + 1u64, sp)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_reach_succs_loop(
@@ -311,12 +326,13 @@ machine push_reach_succs_loop(
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx {
-    transition edge_idx >= edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: u64 = match edge_idx >= edge_end {
         true -> sp,
         false -> {
             let value: u64 = succ_targets[edge_idx];
-            transition value < block_count && !out_must_out[value] && sp < worklist.length {
+            match value < block_count && !out_must_out[value] && sp < worklist.length {
                 true -> {
                     out_must_out[value] = true;
                     worklist[sp] = value;
@@ -325,7 +341,8 @@ machine push_reach_succs_loop(
                 false -> push_reach_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, out_must_out, worklist, sp)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reach_dfs_loop(
@@ -340,18 +357,19 @@ machine reach_dfs_loop(
     requires block_count < succ_offsets.length
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops {
-    transition sp == 0u64 || rem_pops == 0u64 {
+    terminates by rem_pops
+{
+    match sp == 0u64 || rem_pops == 0u64 {
         true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             let unit_value: u64 = worklist[next_sp];
-            transition unit_value < block_count {
+            match unit_value < block_count {
                 false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, rem_pops - 1u64),
                 true -> {
                     let start: u64 = succ_offsets[unit_value];
                     let end: u64 = succ_offsets[unit_value + 1u64];
-                    transition start <= end && end <= succ_targets.length {
+                    match start <= end && end <= succ_targets.length {
                         false -> reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, next_sp, rem_pops - 1u64),
                         true -> {
                             let pushed_sp: u64 = push_reach_succs_loop(block_count, succ_targets, start, end, out_must_out, worklist, next_sp);
@@ -361,7 +379,7 @@ machine reach_dfs_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine seed_effect_free_entries_loop(
@@ -376,12 +394,13 @@ machine seed_effect_free_entries_loop(
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires index <= entry_blocks.length && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by entry_blocks.length - index {
-    transition index >= entry_blocks.length {
+    terminates by entry_blocks.length - index
+{
+    let outcome: u64 = match index >= entry_blocks.length {
         true -> sp,
         false -> {
             let right: u64 = entry_blocks[index];
-            transition right < block_count && out_must_out[right] && !has_effect[right] && sp < worklist.length {
+            match right < block_count && out_must_out[right] && !has_effect[right] && sp < worklist.length {
                 true -> {
                     out_must_out[right] = false;
                     worklist[sp] = right;
@@ -390,7 +409,8 @@ machine seed_effect_free_entries_loop(
                 false -> seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, index + 1u64, sp)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_effect_free_succs_loop(
@@ -406,12 +426,13 @@ machine push_effect_free_succs_loop(
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx {
-    transition edge_idx >= edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: u64 = match edge_idx >= edge_end {
         true -> sp,
         false -> {
             let value: u64 = succ_targets[edge_idx];
-            transition value < block_count && out_must_out[value] && !has_effect[value] && sp < worklist.length {
+            match value < block_count && out_must_out[value] && !has_effect[value] && sp < worklist.length {
                 true -> {
                     out_must_out[value] = false;
                     worklist[sp] = value;
@@ -420,7 +441,8 @@ machine push_effect_free_succs_loop(
                 false -> push_effect_free_succs_loop(block_count, succ_targets, edge_idx + 1u64, edge_end, has_effect, out_must_out, worklist, sp)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_effect_free_dfs_loop(
@@ -436,18 +458,19 @@ machine clear_effect_free_dfs_loop(
     requires block_count < succ_offsets.length
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops {
-    transition sp == 0u64 || rem_pops == 0u64 {
+    terminates by rem_pops
+{
+    match sp == 0u64 || rem_pops == 0u64 {
         true -> {},
         false -> {
             let next_sp: u64 = sp - 1u64;
             let unit_value: u64 = worklist[next_sp];
-            transition unit_value < block_count {
+            match unit_value < block_count {
                 false -> clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, rem_pops - 1u64),
                 true -> {
                     let start: u64 = succ_offsets[unit_value];
                     let end: u64 = succ_offsets[unit_value + 1u64];
-                    transition start <= end && end <= succ_targets.length {
+                    match start <= end && end <= succ_targets.length {
                         false ->
                             clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, next_sp, rem_pops - 1u64),
                         true -> {
@@ -458,7 +481,7 @@ machine clear_effect_free_dfs_loop(
                 }
             }
         }
-    }
+    };
 }
 
 /// Caller-owned O(V + E) CSR variant of `compute_must_execute_completion_effect`
@@ -479,8 +502,9 @@ machine run_must_execute_effect_dfs(
     requires block_count <= has_effect.length
     requires block_count <= out_must_out.length
     requires block_count <= worklist.length
-    requires block_count < succ_offsets.length {
-    transition !any_effect_loop(has_effect, block_count, 0u64) || entry_blocks.length == 0u64 {
+    requires block_count < succ_offsets.length
+{
+    let outcome: u64 = match !any_effect_loop(has_effect, block_count, 0u64) || entry_blocks.length == 0u64 {
         true -> WALK_OK,
         false -> {
             let sp1: u64 = seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, 0u64, 0u64);
@@ -489,7 +513,8 @@ machine run_must_execute_effect_dfs(
             clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, sp2, block_count);
             WALK_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_must_execute_effect_entries_slice(
@@ -501,27 +526,22 @@ public machine compute_must_execute_effect_entries_slice(
     out_must_out: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64 {
-    transition block_count == 0u64 {
+    let outcome: u64 = match block_count == 0u64 {
         true -> WALK_OK,
         false -> {
-            transition has_effect.length < block_count || out_must_out.length < block_count || worklist.length < block_count {
+            match has_effect.length < block_count || out_must_out.length < block_count || worklist.length < block_count {
                 true -> WALK_ERR_CAPACITY,
                 false -> {
                     clear_bools_loop(out_must_out, 0u64, block_count);
-                    transition succ_offsets.length <= block_count {
+                    match succ_offsets.length <= block_count {
                         true -> WALK_ERR_INVALID_CSR,
                         false -> {
                             let offsets_ok: bool8 = validate_csr_offsets_loop(succ_offsets, succ_targets.length, block_count, 0u64);
                             let total_edges: u64 = succ_offsets[block_count];
-                            transition !offsets_ok || total_edges > succ_targets.length || !validate_csr_targets_loop(
-                                    succ_targets,
-                                    total_edges,
-                                    block_count,
-                                    0u64
-                                ) {
+                            match !offsets_ok || total_edges > succ_targets.length || !validate_csr_targets_loop(succ_targets, total_edges, block_count, 0u64) {
                                 true -> WALK_ERR_INVALID_CSR,
                                 false -> {
-                                    transition !validate_entries_loop(entry_blocks, block_count, 0u64) {
+                                    match !validate_entries_loop(entry_blocks, block_count, 0u64) {
                                         true -> WALK_ERR_INVALID_ENTRY,
                                         false ->
                                             run_must_execute_effect_dfs(
@@ -541,7 +561,8 @@ public machine compute_must_execute_effect_entries_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Convenience single-entry O(V + E) CSR variant of `compute_must_execute_completion_effect`.
@@ -586,8 +607,9 @@ public data ComponentWalkOutcome [copy] {
 public machine classify_component_field_disposition(
     field: ComponentFieldSpec
 ) -> u8
-    reaches none {
-    match field.field_type_kind {
+    reaches none
+{
+    let outcome: u8 = match field.field_type_kind {
         0u8 ->
             match field.is_erased_relevance {
                 true -> FIELD_DISPOSITION_UNSUPPORTED,
@@ -604,7 +626,8 @@ public machine classify_component_field_disposition(
                 false -> FIELD_DISPOSITION_UNSUPPORTED
             },
         _ -> FIELD_DISPOSITION_UNSUPPORTED
-    }
+    };
+    outcome
 }
 
 machine walk_reverse_cleanup_loop(
@@ -617,8 +640,9 @@ machine walk_reverse_cleanup_loop(
     requires remaining <= fields.length
     requires processed_count <= out_order.length
     reaches none
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: ComponentWalkOutcome = match remaining == 0u64 {
         true -> ComponentWalkOutcome {
                 ok: true,
                 processed_count: processed_count,
@@ -640,7 +664,8 @@ machine walk_reverse_cleanup_loop(
                 _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Plan reverse-order field cleanup, skipping `StructuralFieldType::Erased` fields
@@ -649,7 +674,8 @@ public machine plan_reverse_field_cleanup(
     fields: @[ComponentFieldSpec],
     out_order: @mutable [u64]
 ) -> ComponentWalkOutcome
-    reaches none {
+    reaches none
+{
     walk_reverse_cleanup_loop(fields, fields.length, 0u64, 0u64, out_order)
 }
 
@@ -661,8 +687,9 @@ machine walk_component_resolution_loop(
 ) -> ComponentWalkOutcome
     requires field_index <= fields.length
     reaches none
-    terminates by fields.length - field_index {
-    match field_index == fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: ComponentWalkOutcome = match field_index == fields.length {
         true -> ComponentWalkOutcome {
                 ok: true,
                 processed_count: processed_count,
@@ -674,7 +701,8 @@ machine walk_component_resolution_loop(
                 1u8 -> walk_component_resolution_loop(fields, field_index + 1u64, processed_count, skipped_erased_count +| 1u64),
                 _ -> ComponentWalkOutcome { ok: false, processed_count: 0u64, skipped_erased_count: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // Forward component resolution walk, skipping `StructuralFieldType::Erased` fields
@@ -682,6 +710,7 @@ machine walk_component_resolution_loop(
 public machine resolve_component_fields(
     fields: @[ComponentFieldSpec]
 ) -> ComponentWalkOutcome
-    reaches none {
+    reaches none
+{
     walk_component_resolution_loop(fields, 0u64, 0u64, 0u64)
 }

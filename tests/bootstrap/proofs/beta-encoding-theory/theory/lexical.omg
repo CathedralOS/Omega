@@ -9,7 +9,7 @@ public const LEXICAL_CASE_COUNT: u64 = 17;
 public machine lexical_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "all_1024_lexical_truths",
         1 -> "source_tab_rejected",
         2 -> "source_del_admitted",
@@ -35,7 +35,7 @@ machine is_table_admitted(
     fn_id: u64,
     byte_value: u64
 ) -> bool8 {
-    match fn_id {
+    transition fn_id {
         1 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || (byte_value >= 32 && byte_value <= 126),
         2 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || byte_value == 32 || byte_value == 44,
         3 -> byte_value == 10 || byte_value == 13,
@@ -46,15 +46,16 @@ machine is_table_admitted(
 machine hex_nibble_or_none(
     byte_value: u64
 ) -> u64 {
-    transition byte_value >= 48 && byte_value <= 57 {
+    let outcome: u64 = match byte_value >= 48 && byte_value <= 57 {
         true -> byte_value - 48,
         false -> {
-            transition byte_value >= 97 && byte_value <= 102 {
+            match byte_value >= 97 && byte_value <= 102 {
                 true -> (byte_value - 97) + 10,
                 false -> 99
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_lexical_case(
@@ -162,13 +163,13 @@ public machine build_lexical_case(
     let proof_start: u64 = 24 + definitions_bytes + prop_bytes + 12;
     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-    transition !rows.overflow && !request_state.overflow && definitions_ok && proof_start <= 33554432 && index < LEXICAL_CASE_COUNT {
+    match !rows.overflow && !request_state.overflow && definitions_ok && proof_start <= 33554432 && index < LEXICAL_CASE_COUNT {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
         true -> emit_expected(index, proof_start, expected_buffer, expected_state)
-    }
+    };
 
     machine add_byte_terms(
         rows: @mutable |literal_rows|::LiteralRows,
@@ -178,11 +179,16 @@ public machine build_lexical_case(
         terminates by 256 - byte_value {
         transition byte_value < 256 {
             false -> {},
-            true -> {
+            true -> add_byte_terms_advance(rows, byte_value)
+        }
+
+        machine add_byte_terms_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+            requires byte_value < 256 {
                 _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value as u32) + 1u32);
                 add_byte_terms(rows, byte_value + 1)
             }
-        }
     }
 
     machine add_hex_terms(
@@ -194,12 +200,17 @@ public machine build_lexical_case(
         terminates by 16 - nibble {
         transition nibble < 16 {
             false -> {},
-            true -> {
+            true -> add_hex_terms_advance(rows, nibble, hex_refs)
+        }
+
+        machine add_hex_terms_advance(rows: @mutable |literal_rows|::LiteralRows, nibble: u64, hex_refs: @mutable [u32; 16])
+        requires nibble <= 16
+        terminates by 16 - nibble
+            requires nibble < 16 {
                 let nib_term: u32 = |literal_rows|::intern_term0(rows, 1u32, 259u32 + (nibble as u32));
                 hex_refs[nibble] = |literal_rows|::intern_term1(rows, 1u32, |encoding|::HEX_CTOR, nib_term);
                 add_hex_terms(rows, nibble + 1, hex_refs)
             }
-        }
     }
 
     machine build_truth_table(
@@ -227,11 +238,16 @@ public machine build_lexical_case(
             terminates by 5 - fn_id {
             transition fn_id < 5 {
                 false -> {},
-                true -> {
+                true -> fn_loop_advance(rows, fn_id, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
+            }
+
+            machine fn_loop_advance(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, false_ref: u32, true_ref: u32, no_hex_ref: u32, hex_refs: @[u32; 16], root_lefts: @mutable [u32; 1024], root_rights: @mutable [u32; 1024])
+            requires fn_id >= 1 && fn_id <= 5
+            terminates by 5 - fn_id
+                requires fn_id < 5 {
                     byte_loop(rows, fn_id, 0, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights);
                     fn_loop(rows, fn_id + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
                 }
-            }
         }
 
         machine byte_loop(
@@ -249,7 +265,13 @@ public machine build_lexical_case(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> byte_loop_advance(rows, fn_id, byte_value, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
+            }
+
+            machine byte_loop_advance(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, byte_value: u64, false_ref: u32, true_ref: u32, no_hex_ref: u32, hex_refs: @[u32; 16], root_lefts: @mutable [u32; 1024], root_rights: @mutable [u32; 1024])
+            requires fn_id >= 1 && fn_id <= 4 && byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     let left: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id as u32, (byte_value as u32) + 1u32);
                     let right: u32 = match fn_id <= 3 {
                         true ->
@@ -271,7 +293,6 @@ public machine build_lexical_case(
                     root_rights[row_idx] = right;
                     byte_loop(rows, fn_id, byte_value + 1, false_ref, true_ref, no_hex_ref, hex_refs, root_lefts, root_rights)
                 }
-            }
         }
     }
 
@@ -282,14 +303,14 @@ public machine build_lexical_case(
         right: u32,
         clause_id: u32
     ) {
-        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
             false -> {
                 rows.overflow = true;
             },
             true -> {
                 let word_off: u64 = rows.proof_offsets[proof_idx] as u64;
                 let word_len: u64 = rows.proof_lengths[proof_idx] as u64;
-                transition word_len == 4 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                match word_len == 4 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
                     false -> {
                         rows.overflow = true;
                     },
@@ -301,7 +322,7 @@ public machine build_lexical_case(
                     }
                 }
             }
-        }
+        };
     }
 
     machine apply_case_mutation(
@@ -315,7 +336,7 @@ public machine build_lexical_case(
         root_rights: @[u32]
     )
         requires root_lefts.length == 1024 && root_rights.length == 1024 {
-        match index {
+        transition index {
             1 -> patch_proof_row(rows, 9, root_lefts[9], false_ref, 10u32),
             2 -> patch_proof_row(rows, 127, root_lefts[127], true_ref, 128u32),
             3 -> patch_proof_row(rows, 300, root_lefts[300], false_ref, 45u32),
@@ -362,6 +383,6 @@ public machine build_lexical_case(
             _ -> {
                 expected_state.overflow = true;
             }
-        }
+        };
     }
 }

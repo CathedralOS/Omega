@@ -3,5 +3,5 @@ machine main() -> u8 {
     mutable dst: u32 = 7;
     let src: u32 = 42;
     copy_value(@mutable dst, @dst);
-    match dst == 42u32 { true -> 42, _ -> 7 }
+    transition dst == 42u32 { true -> 42, _ -> 7 }
 }

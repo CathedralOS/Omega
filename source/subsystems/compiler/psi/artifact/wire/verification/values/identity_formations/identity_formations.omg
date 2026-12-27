@@ -132,7 +132,8 @@ machine hash_prefix_signature(
     accumulator: u64
 ) -> u64
     requires prefix <= sig.length && index <= prefix
-    terminates by prefix - index {
+    terminates by prefix - index
+{
     transition index < prefix {
         true -> hash_prefix_signature(sig, prefix, index + 1u64, accumulator ^ sig[index].decl_hash),
         false -> accumulator
@@ -152,7 +153,7 @@ public data TelescopeResult [copy] {
 machine carriers_are_sorted(
     carriers: @[CarrierRow]
 ) -> bool8 {
-    match carriers.length <= 8u64 {
+    transition carriers.length <= 8u64 {
         true -> false,
         false -> walk(carriers, 1u64)
     }
@@ -162,15 +163,17 @@ machine carriers_are_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= carriers.length
-        terminates by carriers.length - index {
-        transition index < carriers.length {
+        terminates by carriers.length - index
+    {
+        let outcome: bool8 = match index < carriers.length {
             true ->
                 match carriers[index - 1u64].type_identity <= carriers[index].type_identity {
                     true -> walk(carriers, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -179,7 +182,7 @@ machine find_carrier_key_fast(
     sorted: bool8,
     type_id: u64
 ) -> u64 {
-    match sorted {
+    let outcome: u64 = match sorted {
         true -> {
             let position: u64 = pp(carriers, 0u64, carriers.length, type_id);
             match position < carriers.length && carriers[position].type_identity == type_id {
@@ -188,7 +191,8 @@ machine find_carrier_key_fast(
             }
         },
         false -> find_carrier_key(carriers, carriers.length, type_id, 0u64)
-    }
+    };
+    outcome
 
     machine pp(
         carriers: @[CarrierRow],
@@ -198,8 +202,9 @@ machine find_carrier_key_fast(
     ) -> u64
         requires hi <= carriers.length && lo <= hi
         ensures result <= hi
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
@@ -212,7 +217,8 @@ machine find_carrier_key_fast(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -223,15 +229,17 @@ machine find_carrier_key(
     index: u64
 ) -> u64
     requires count <= carriers.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match carriers[index].type_identity == type_id {
                 true -> carriers[index].carrier_key,
                 false -> find_carrier_key(carriers, count, type_id, index + 1u64)
             },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine scope_matches_scalar(
@@ -243,8 +251,9 @@ machine scope_matches_scalar(
     found: bool8
 ) -> bool8
     requires count <= params.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match params[index].value_id == value_id {
                 true ->
@@ -255,7 +264,8 @@ machine scope_matches_scalar(
                 false -> scope_matches_scalar(params, count, value_id, scalar_type, index + 1u64, found)
             },
         false -> found
-    }
+    };
+    outcome
 }
 
 machine resolve_arg_carrier_key_slice(
@@ -269,7 +279,7 @@ machine resolve_arg_carrier_key_slice(
     expected_carriers: @[CarrierRow],
     expected_sorted: bool8
 ) -> u64 {
-    match arg.kind == ARG_FORMAL {
+    let outcome: u64 = match arg.kind == ARG_FORMAL {
         true ->
             match arg.formal_position >= caller.length || arg.formal_position >= trusted_caller.length {
                 true -> 0u64,
@@ -312,7 +322,8 @@ machine resolve_arg_carrier_key_slice(
                     },
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine prepare_args_loop_slice(
@@ -331,8 +342,9 @@ machine prepare_args_loop_slice(
     result_term: u64
 ) -> u64
     requires index <= args.length
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: u64 = match index < args.length {
         true -> {
             let arg: MathArg = args[index];
             let carrier_key: u64 = resolve_arg_carrier_key_slice(
@@ -401,7 +413,8 @@ machine prepare_args_loop_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_mathematical_application_slice(
@@ -415,7 +428,7 @@ public machine prepare_mathematical_application_slice(
     expected_carriers: @[CarrierRow],
     terms: @[TermNode]
 ) -> u64 {
-    match args.length == 0u64 {
+    let outcome: u64 = match args.length == 0u64 {
         true -> ERR_APP_SOURCE_CARRIER_MISMATCH,
         false ->
             match header.level_arity != 0u64 || header.context_len != 0u64 {
@@ -440,7 +453,8 @@ public machine prepare_mathematical_application_slice(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -453,8 +467,9 @@ machine peel_lambda_binders_unbounded(
     remaining: u64
 ) -> u64
     ensures result <= terms.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         true ->
             match body_term < terms.length {
                 true -> {
@@ -471,7 +486,8 @@ machine peel_lambda_binders_unbounded(
                 true -> body_term,
                 false -> terms.length
             }
-    }
+    };
+    outcome
 }
 
 machine peel_lambda_pi_telescope_unbounded(
@@ -481,8 +497,9 @@ machine peel_lambda_pi_telescope_unbounded(
     remaining: u64,
     ctx_hash: u64
 ) -> TelescopeResult
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: TelescopeResult = match remaining > 0u64 {
         true ->
             match term_id >= terms.length || ty_id >= terms.length {
                 true -> TelescopeResult {
@@ -548,7 +565,8 @@ machine peel_lambda_pi_telescope_unbounded(
                         context_hash: ctx_hash
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_flat_subject_origins(
@@ -558,15 +576,17 @@ machine check_flat_subject_origins(
     index: u64
 ) -> bool8
     requires base <= origins.length && count <= origins.length - base && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match origins[base + index].start > origins[base + index].end {
                 true -> false,
                 false -> check_flat_subject_origins(origins, base, count, index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_flat_subject_carriers(
@@ -576,15 +596,17 @@ machine check_flat_subject_carriers(
     index: u64
 ) -> bool8
     requires base <= carriers.length && count <= carriers.length - base && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match carriers[base + index] == 0u64 {
                 true -> false,
                 false -> check_flat_subject_carriers(carriers, base, count, index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine receive_catalog_rows_flat(
@@ -597,8 +619,9 @@ machine receive_catalog_rows_flat(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         true -> {
             let row: FlatIdentityFormationRow = rows[index];
             let ordered: bool8 = match index > 0u64 {
@@ -667,7 +690,8 @@ machine receive_catalog_rows_flat(
             }
         },
         false -> ID_OK
-    }
+    };
+    outcome
 }
 
 public machine receive_catalog_flat(
@@ -679,7 +703,7 @@ public machine receive_catalog_flat(
     terms: @[TermNode],
     replay_kernel: u64
 ) -> u64 {
-    match rows.length == 0u64 {
+    let outcome: u64 = match rows.length == 0u64 {
         true ->
             match header.proof_evidence_present == 0u64 {
                 true -> ID_OK_EMPTY,
@@ -699,7 +723,8 @@ public machine receive_catalog_flat(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_identity_formations_flat(
@@ -711,7 +736,7 @@ public machine validate_identity_formations_flat(
     terms: @[TermNode]
 ) -> u64 {
     let rc: u64 = receive_catalog_flat(header, rows, subject_carriers, subject_origins, signature, terms, 0u64);
-    match rc == ID_OK_EMPTY {
+    transition rc == ID_OK_EMPTY {
         true -> ID_OK,
         false -> rc
     }
@@ -733,8 +758,9 @@ machine flat_subjects_match(
     requires e_base <= expected_carriers.length && count <= expected_carriers.length - e_base
     requires e_base <= expected_origins.length && count <= expected_origins.length - e_base
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let ao: SubjectOrigin = actual_origins[a_obase + index];
             let eo: SubjectOrigin = expected_origins[e_base + index];
@@ -745,7 +771,8 @@ machine flat_subjects_match(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine verify_rows_against_expected_flat(
@@ -764,8 +791,9 @@ machine verify_rows_against_expected_flat(
     requires prefix <= signature.length
     requires rows.length == signature.length - prefix
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position < rows.length {
+    terminates by rows.length - position
+{
+    let outcome: u64 = match position < rows.length {
         true -> {
             let row: FlatIdentityFormationRow = rows[position];
             let trusted: FlatExpectedFormationRow = expected_rows[position];
@@ -825,7 +853,8 @@ machine verify_rows_against_expected_flat(
             }
         },
         false -> ID_OK
-    }
+    };
+    outcome
 }
 
 public machine verify_identity_formations_flat(
@@ -840,7 +869,7 @@ public machine verify_identity_formations_flat(
     expected_carriers: @[u64],
     expected_origins: @[SubjectOrigin]
 ) -> u64 {
-    match rows.length != expected_rows.length {
+    let outcome: u64 = match rows.length != expected_rows.length {
         true -> ERR_ROSTER_LEN_MISMATCH,
         false -> {
             let rc: u64 = receive_catalog_flat(header, rows, subject_carriers, subject_origins, signature, terms, 1u64);
@@ -881,5 +910,6 @@ public machine verify_identity_formations_flat(
                     }
             }
         }
-    }
+    };
+    outcome
 }

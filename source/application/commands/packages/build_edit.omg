@@ -155,16 +155,16 @@ machine allocate_translated_build(
 ) -> TranslatedBuildOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate_zeroed::<|projection|::RootItem>(INITIAL_ITEMS_CAP) {
+    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::RootItem>(INITIAL_ITEMS_CAP) {
         |db|::CreateOutcome::Failed -> TranslatedBuildOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as items } -> {
-            transition |db|::allocate_zeroed::<|projection|::ExprNode>(INITIAL_EXPRS_CAP) {
+            match |db|::allocate_zeroed::<|projection|::ExprNode>(INITIAL_EXPRS_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|projection|::RootItem>(move items);
                     TranslatedBuildOutcome::Failed
                 },
                 |db|::CreateOutcome::Ok { buffer as exprs } -> {
-                    transition |db|::allocate_zeroed::<|views|::FieldSpan>(INITIAL_EXPRS_CAP) {
+                    match |db|::allocate_zeroed::<|views|::FieldSpan>(INITIAL_EXPRS_CAP) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<|projection|::ExprNode>(move exprs);
                             |db|::release::<|projection|::RootItem>(move items);
@@ -175,7 +175,8 @@ machine allocate_translated_build(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_translated_mid(
@@ -185,7 +186,7 @@ machine allocate_translated_mid(
 ) -> TranslatedBuildOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate_zeroed::<|projection|::StructFieldNode>(INITIAL_FIELDS_CAP) {
+    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::StructFieldNode>(INITIAL_FIELDS_CAP) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<|views|::FieldSpan>(move expr_source_spans);
             |db|::release::<|projection|::ExprNode>(move exprs);
@@ -193,7 +194,7 @@ machine allocate_translated_mid(
             TranslatedBuildOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as fields } -> {
-            transition |db|::allocate_zeroed::<u64>(INITIAL_ARGS_CAP) {
+            match |db|::allocate_zeroed::<u64>(INITIAL_ARGS_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|projection|::StructFieldNode>(move fields);
                     |db|::release::<|views|::FieldSpan>(move expr_source_spans);
@@ -202,7 +203,7 @@ machine allocate_translated_mid(
                     TranslatedBuildOutcome::Failed
                 },
                 |db|::CreateOutcome::Ok { buffer as args } -> {
-                    transition |db|::allocate_zeroed::<|projection|::StmtNode>(INITIAL_STMTS_CAP) {
+                    match |db|::allocate_zeroed::<|projection|::StmtNode>(INITIAL_STMTS_CAP) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<u64>(move args);
                             |db|::release::<|projection|::StructFieldNode>(move fields);
@@ -217,7 +218,8 @@ machine allocate_translated_mid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine release_translated_prefix(
@@ -248,20 +250,20 @@ machine allocate_translated_rows(
 ) -> TranslatedBuildOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate_zeroed::<|projection|::DependencyRow>(INITIAL_DEP_ROWS_CAP) {
+    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<|projection|::DependencyRow>(INITIAL_DEP_ROWS_CAP) {
         |db|::CreateOutcome::Failed -> {
             release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
             TranslatedBuildOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as raw_rows } -> {
-            transition |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+            match |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|projection|::DependencyRow>(move raw_rows);
                     release_translated_prefix(move items, move exprs, move expr_source_spans, move fields, move args, move stmts);
                     TranslatedBuildOutcome::Failed
                 },
                 |db|::CreateOutcome::Ok { buffer as accepted_sources } -> {
-                    transition |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
+                    match |db|::allocate_zeroed::<u64>(INITIAL_DEP_ROWS_CAP) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<u64>(move accepted_sources);
                             |db|::release::<|projection|::DependencyRow>(move raw_rows);
@@ -284,7 +286,8 @@ machine allocate_translated_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_translated_tail(
@@ -300,7 +303,7 @@ machine allocate_translated_tail(
 ) -> TranslatedBuildOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate_zeroed::<u64>(INITIAL_ACCEPTED_CALLS_CAP) {
+    let outcome: TranslatedBuildOutcome = match |db|::allocate_zeroed::<u64>(INITIAL_ACCEPTED_CALLS_CAP) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<u64>(move accepted_sels);
             |db|::release::<u64>(move accepted_sources);
@@ -309,7 +312,7 @@ machine allocate_translated_tail(
             TranslatedBuildOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as accepted_calls } -> {
-            transition |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+            match |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<u64>(move accepted_calls);
                     |db|::release::<u64>(move accepted_sels);
@@ -319,7 +322,7 @@ machine allocate_translated_tail(
                     TranslatedBuildOutcome::Failed
                 },
                 |db|::CreateOutcome::Ok { buffer as staged_rows } -> {
-                    transition |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
+                    match |db|::allocate_zeroed::<|projection|::ProjectedRow>(INITIAL_DEP_ROWS_CAP) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<|projection|::ProjectedRow>(move staged_rows);
                             |db|::release::<u64>(move accepted_calls);
@@ -360,17 +363,18 @@ machine allocate_translated_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_edit_workspace(
 ) -> EditWorkspaceOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_translated_build() {
+    let outcome: EditWorkspaceOutcome = match allocate_translated_build() {
         TranslatedBuildOutcome::Failed -> EditWorkspaceOutcome::Failed,
         TranslatedBuildOutcome::Ok { build as before } -> {
-            transition allocate_translated_build() {
+            match allocate_translated_build() {
                 TranslatedBuildOutcome::Failed -> {
                     release_translated_build(move before);
                     EditWorkspaceOutcome::Failed
@@ -381,7 +385,8 @@ machine allocate_edit_workspace(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EditBuffers [linear] {
@@ -435,7 +440,7 @@ machine allocate_alias_buffer(
 ) -> |db|::CreateOutcome<|rendering|::AliasSpan>
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate::<|rendering|::AliasSpan>(initial_length) {
+    let outcome: |db|::CreateOutcome<|rendering|::AliasSpan> = match |db|::allocate::<|rendering|::AliasSpan>(initial_length) {
         |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed,
         |db|::CreateOutcome::Ok { buffer } ->
             match |db|::resize_zeroed::<|rendering|::AliasSpan>(move buffer, initial_length) {
@@ -445,7 +450,8 @@ machine allocate_alias_buffer(
                     |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_edge_buffer(
@@ -453,7 +459,7 @@ machine allocate_edge_buffer(
 ) -> |db|::CreateOutcome<|accepted_graph|::RootGitEdge>
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate::<|accepted_graph|::RootGitEdge>(initial_length) {
+    let outcome: |db|::CreateOutcome<|accepted_graph|::RootGitEdge> = match |db|::allocate::<|accepted_graph|::RootGitEdge>(initial_length) {
         |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed,
         |db|::CreateOutcome::Ok { buffer } ->
             match |db|::resize_zeroed::<|accepted_graph|::RootGitEdge>(move buffer, initial_length) {
@@ -463,17 +469,18 @@ machine allocate_edge_buffer(
                     |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_edit_pool_buffers(
 ) -> EditPoolBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_bytes_buffer(MAX_POOL_BYTES) {
+    let outcome: EditPoolBuffersOutcome = match allocate_bytes_buffer(MAX_POOL_BYTES) {
         |db|::CreateOutcome::Failed -> EditPoolBuffersOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as before_pool } -> {
-            transition allocate_bytes_buffer(MAX_POOL_BYTES) {
+            match allocate_bytes_buffer(MAX_POOL_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<u8>(move before_pool);
                     EditPoolBuffersOutcome::Failed
@@ -481,7 +488,8 @@ machine allocate_edit_pool_buffers(
                 |db|::CreateOutcome::Ok { buffer as after_pool } -> allocate_edit_pool_extras(move before_pool, move after_pool)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_edit_pool_extras(
@@ -490,14 +498,14 @@ machine allocate_edit_pool_extras(
 ) -> EditPoolBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
+    let outcome: EditPoolBuffersOutcome = match allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<u8>(move after_pool);
             |db|::release::<u8>(move before_pool);
             EditPoolBuffersOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as before_aliases } -> {
-            transition allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
+            match allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|rendering|::AliasSpan>(move before_aliases);
                     |db|::release::<u8>(move after_pool);
@@ -505,7 +513,7 @@ machine allocate_edit_pool_extras(
                     EditPoolBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::Ok { buffer as after_aliases } -> {
-                    transition allocate_edge_buffer(INITIAL_ROOT_GIT_EDGES) {
+                    match allocate_edge_buffer(INITIAL_ROOT_GIT_EDGES) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<|rendering|::AliasSpan>(move after_aliases);
                             |db|::release::<|rendering|::AliasSpan>(move before_aliases);
@@ -527,7 +535,8 @@ machine allocate_edit_pool_extras(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_bytes_buffer(
@@ -535,7 +544,7 @@ machine allocate_bytes_buffer(
 ) -> |db|::CreateOutcome<u8>
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate::<u8>(initial_length) {
+    let outcome: |db|::CreateOutcome<u8> = match |db|::allocate::<u8>(initial_length) {
         |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u8>::Failed,
         |db|::CreateOutcome::Ok { buffer } ->
             match |db|::resize_zeroed::<u8>(move buffer, initial_length) {
@@ -545,7 +554,8 @@ machine allocate_bytes_buffer(
                     |db|::CreateOutcome::<u8>::Failed
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine release_edit_buffers(
@@ -573,10 +583,10 @@ machine allocate_edit_buffers(
 ) -> EditBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_bytes_buffer(STATEMENT_SCRATCH_BYTES) {
+    let outcome: EditBuffersOutcome = match allocate_bytes_buffer(STATEMENT_SCRATCH_BYTES) {
         |db|::CreateOutcome::Failed -> EditBuffersOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as statement_scratch } -> {
-            transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+            match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<u8>(move statement_scratch);
                     EditBuffersOutcome::Failed
@@ -586,7 +596,8 @@ machine allocate_edit_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_edit_buffers_mid(
@@ -595,14 +606,14 @@ machine allocate_edit_buffers_mid(
 ) -> EditBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+    let outcome: EditBuffersOutcome = match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<u8>(move inserted_scratch);
             |db|::release::<u8>(move statement_scratch);
             EditBuffersOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as replacement_buf } -> {
-            transition allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
+            match allocate_bytes_buffer(MAX_EDIT_SOURCE_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<u8>(move replacement_buf);
                     |db|::release::<u8>(move inserted_scratch);
@@ -614,7 +625,8 @@ machine allocate_edit_buffers_mid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_edit_buffers_tail(
@@ -625,7 +637,7 @@ machine allocate_edit_buffers_tail(
 ) -> EditBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    transition allocate_bytes_buffer(MANUAL_CURRENT_BYTES) {
+    let outcome: EditBuffersOutcome = match allocate_bytes_buffer(MANUAL_CURRENT_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<u8>(move working_source);
             |db|::release::<u8>(move replacement_buf);
@@ -634,7 +646,7 @@ machine allocate_edit_buffers_tail(
             EditBuffersOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as manual_current_buf } -> {
-            transition allocate_bytes_buffer(EDGES_POOL_BYTES) {
+            match allocate_bytes_buffer(EDGES_POOL_BYTES) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<u8>(move manual_current_buf);
                     |db|::release::<u8>(move working_source);
@@ -656,7 +668,8 @@ machine allocate_edit_buffers_tail(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SpanLookup [copy] {
@@ -698,7 +711,7 @@ machine pool_append(
     bytes: @[u8]
 ) -> |projection|::TextSpan {
     let start: u64 = target.pool_used;
-    transition start <= pool.length && bytes.length <= pool.length - start {
+    let outcome: |projection|::TextSpan = match start <= pool.length && bytes.length <= pool.length - start {
         false -> {
             target.overflowed = true;
             |projection|::empty_span()
@@ -708,7 +721,8 @@ machine pool_append(
             target.pool_used = start + bytes.length;
             |projection|::TextSpan { start: start, len: bytes.length }
         }
-    }
+    };
+    outcome
 }
 
 machine append_identifier(
@@ -722,17 +736,18 @@ machine append_identifier(
     let end: u64 = ident.source_span.span.end as u64;
     let owned_start: u64 = ident.owned_start as u64;
     let owned_len: u64 = ident.owned_len as u64;
-    transition {
+    let outcome: |projection|::TextSpan = match {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> pool_append(target, pool, @source[start..end]),
         ident.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
             let owned_end: u64 = owned_start + owned_len;
-            transition owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
+            match owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
                 true -> pool_append(target, pool, @arena.owned_bytes[owned_start..owned_end]),
                 false -> pool_append(target, pool, @"" [..])
             }
         },
         _ -> pool_append(target, pool, @"" [..])
-    }
+    };
+    outcome
 }
 
 machine append_path_joined_loop(
@@ -750,7 +765,7 @@ machine append_path_joined_loop(
     requires offset <= count
     terminates by count - offset
 {
-    transition offset < count {
+    match offset < count {
         false -> {},
         true -> {
             match offset > 0u64 {
@@ -762,7 +777,7 @@ machine append_path_joined_loop(
             _ = append_identifier(target, pool, source, arena, members[start_slot + offset]);
             append_path_joined_loop(target, pool, source, arena, members, start_slot, count, offset + 1u64)
         }
-    }
+    };
 }
 
 machine append_static_name(
@@ -804,7 +819,7 @@ machine handle_to_expr_index(
     expr_count: u64
 ) -> u64 {
     let slot_one: u64 = handle.arena_index as u64;
-    match slot_one > 0u64 && slot_one <= expr_count {
+    transition slot_one > 0u64 && slot_one <= expr_count {
         true -> slot_one - 1u64,
         false -> expr_count
     }
@@ -828,12 +843,12 @@ machine copy_struct_fields_loop(
     requires field_count <= target.fields.length - out_start
     terminates by field_count - field_offset
 {
-    transition field_offset < field_count {
+    let outcome: bool8 = match field_offset < field_count {
         false -> !target.overflowed,
         true -> {
             let src_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@parsed.roots.tables.expressions, field_base + field_offset);
             let field_name: |projection|::TextSpan = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, src_field.name);
-            transition out_start <= target.fields.length && field_count <= target.fields.length - out_start {
+            match out_start <= target.fields.length && field_count <= target.fields.length - out_start {
                 false -> false,
                 true -> {
                     let field_rows: @mutable [|projection|::StructFieldNode] = |db|::as_mut_slice::<|projection|::StructFieldNode>(@mutable target.fields);
@@ -845,7 +860,8 @@ machine copy_struct_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_call_args_loop(
@@ -864,7 +880,7 @@ machine copy_call_args_loop(
     requires arg_count <= target.args.length - out_start
     terminates by arg_count - arg_offset
 {
-    transition arg_offset < arg_count {
+    match arg_offset < arg_count {
         false -> {},
         true -> {
             let arg_handle: |rel|::PageHandle = |values|::expr_expression_handles_get(@parsed.roots.tables.expressions, handle_base + arg_offset);
@@ -872,7 +888,7 @@ machine copy_call_args_loop(
             arg_rows[out_start + arg_offset] = handle_to_expr_index(arg_handle, expr_count);
             copy_call_args_loop(parsed, target, handle_base, arg_count, arg_offset + 1u64, expr_count, out_start)
         }
-    }
+    };
 }
 
 machine translate_all_exprs_loop(
@@ -889,7 +905,7 @@ machine translate_all_exprs_loop(
     reaches |vm|::OsPageMemory
     terminates by expr_count - expr_index
 {
-    transition expr_index < expr_count {
+    let outcome: bool8 = match expr_index < expr_count {
         false -> !target.overflowed,
         true -> {
             let expr: |values|::ExpressionNode = |values|::expr_nodes_get(@parsed.roots.tables.expressions, expr_index);
@@ -1036,12 +1052,13 @@ machine translate_all_exprs_loop(
                     target.overflowed = true;
                 }
             };
-            transition target.overflowed {
+            match target.overflowed {
                 true -> false,
                 false -> translate_all_exprs_loop(source, parsed, target, pool, expr_count, expr_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine translate_statements_loop(
@@ -1061,7 +1078,7 @@ machine translate_statements_loop(
     requires stmt_count <= target.stmts.length - out_start
     terminates by stmt_count - stmt_offset
 {
-    transition stmt_offset < stmt_count {
+    let outcome: bool8 = match stmt_offset < stmt_count {
         false -> !target.overflowed,
         true -> {
             let stmt_handle: |rel|::PageHandle = |flow|::stmt_handles_get(@parsed.roots.tables.statements, handle_base + stmt_offset);
@@ -1098,10 +1115,10 @@ machine translate_statements_loop(
                     };
                 }
             };
-            transition target.overflowed {
+            match target.overflowed {
                 true -> false,
                 false -> {
-                    transition out_start <= target.stmts.length && stmt_count <= target.stmts.length - out_start {
+                    match out_start <= target.stmts.length && stmt_count <= target.stmts.length - out_start {
                         false -> false,
                         true -> {
                             let stmt_rows: @mutable [|projection|::StmtNode] = |db|::as_mut_slice::<|projection|::StmtNode>(@mutable target.stmts);
@@ -1112,7 +1129,8 @@ machine translate_statements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine translate_machine_item(
@@ -1267,7 +1285,7 @@ machine translate_use_item(
 ) -> |projection|::RootItem {
     mutable item: |projection|::RootItem = |projection|::empty_item();
     item.kind = |projection|::ITEM_IMPORT;
-    match import_index < parsed.roots.import_count && import_index < parsed.roots.imports.length {
+    let outcome: |projection|::RootItem = match import_index < parsed.roots.import_count && import_index < parsed.roots.imports.length {
         false -> item,
         true -> {
             let declaration: |use_items|::Row = |parser|::root_imports_get(@parsed.roots, import_index);
@@ -1296,7 +1314,8 @@ machine translate_use_item(
             };
             item
         }
-    }
+    };
+    outcome
 }
 
 machine translate_roots_loop(
@@ -1312,7 +1331,7 @@ machine translate_roots_loop(
     reaches |vm|::OsPageMemory
     terminates by parsed.roots.count - root_index
 {
-    transition root_index < parsed.roots.count {
+    let outcome: bool8 = match root_index < parsed.roots.count {
         false -> !target.overflowed,
         true -> {
             let root: |parser|::Root = |parser|::root_items_get(@parsed.roots, root_index);
@@ -1344,7 +1363,7 @@ machine translate_roots_loop(
                 _ -> |projection|::empty_item()
             };
             let item_slot: u64 = target.item_count;
-            transition target.overflowed || item_slot >= MAX_TRANSLATED_SLOTS || !|db|::ensure_len_zeroed_in_place::<|projection|::RootItem>(
+            match target.overflowed || item_slot >= MAX_TRANSLATED_SLOTS || !|db|::ensure_len_zeroed_in_place::<|projection|::RootItem>(
                     @mutable target.items,
                     item_slot + 1u64
                 ) {
@@ -1354,7 +1373,7 @@ machine translate_roots_loop(
                 },
                 false -> {
                     let item_rows: @mutable [|projection|::RootItem] = |db|::as_mut_slice::<|projection|::RootItem>(@mutable target.items);
-                    transition item_slot < item_rows.length {
+                    match item_slot < item_rows.length {
                         false -> {
                             target.overflowed = true;
                             false
@@ -1368,7 +1387,8 @@ machine translate_roots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_with_growing_rows(
@@ -1381,7 +1401,7 @@ machine project_with_growing_rows(
     reaches |vm|::OsPageMemory
     terminates by attempts
 {
-    transition attempts == 0u64 || item_count > target.items.length || expr_count > target.exprs.length {
+    let outcome: u8 = match attempts == 0u64 || item_count > target.items.length || expr_count > target.exprs.length {
         true -> |projection|::ERR_CAPACITY_EXCEEDED,
         false -> {
             let summary: |projection|::ProjectionSummary = |projection|::project_editable_build_dependencies_with_scratch(
@@ -1400,7 +1420,7 @@ machine project_with_growing_rows(
                 |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.staged_rows),
                 |db|::as_mut_slice::<|projection|::ProjectedRow>(@mutable target.projected_rows)
             );
-            transition summary.err == |projection|::ERR_CAPACITY_EXCEEDED {
+            match summary.err == |projection|::ERR_CAPACITY_EXCEEDED {
                 false -> {
                     target.projected_count = summary.row_count;
                     summary.err
@@ -1416,7 +1436,7 @@ machine project_with_growing_rows(
                         true -> cur_calls + cur_calls,
                         false -> INITIAL_ACCEPTED_CALLS_CAP
                     };
-                    transition next_rows > cur_rows && next_calls > cur_calls && |db|::resize_zeroed_in_place::<|projection|::DependencyRow>(
+                    match next_rows > cur_rows && next_calls > cur_calls && |db|::resize_zeroed_in_place::<|projection|::DependencyRow>(
                             @mutable target.raw_rows,
                             next_rows
                         ) && |db|::resize_zeroed_in_place::<u64>(@mutable target.accepted_sources, next_rows) && |db|::resize_zeroed_in_place::<u64>(
@@ -1432,7 +1452,8 @@ machine project_with_growing_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parse `source`, translate into `target`, and run `project_editable_build_dependencies_with_scratch`.
@@ -1449,10 +1470,10 @@ machine parse_and_project(
     crashes? Trap
 {
     reset_translated(target);
-    transition |syntax|::parse_text(source, parsed) {
+    let outcome: u8 = match |syntax|::parse_text(source, parsed) {
         |syntax|::ParseResult::Complete -> {
             let expr_count: u64 = parsed.roots.tables.expressions.count;
-            transition parsed.roots.count <= parsed.roots.items.length && expr_count <= parsed.roots.tables.expressions.nodes.length && expr_count <= parsed.roots.tables.expressions.spans.length
+            match parsed.roots.count <= parsed.roots.items.length && expr_count <= parsed.roots.tables.expressions.nodes.length && expr_count <= parsed.roots.tables.expressions.spans.length
                     && expr_count <= MAX_TRANSLATED_SLOTS && |db|::ensure_len_zeroed_in_place::<|projection|::ExprNode>(@mutable target.exprs, expr_count)
                     && |db|::ensure_len_zeroed_in_place::<|views|::FieldSpan>(@mutable target.expr_source_spans, expr_count) {
                 false -> |projection|::ERR_CAPACITY_EXCEEDED,
@@ -1463,11 +1484,11 @@ machine parse_and_project(
                         true -> translate_roots_loop(source, parsed, target, aliases, pool, 0u64),
                         false -> false
                     };
-                    transition !roots_ok || target.overflowed {
+                    match !roots_ok || target.overflowed {
                         true -> |projection|::ERR_CAPACITY_EXCEEDED,
                         false -> {
                             let item_count: u64 = target.item_count;
-                            transition item_count <= target.items.length {
+                            match item_count <= target.items.length {
                                 false -> |projection|::ERR_CAPACITY_EXCEEDED,
                                 true -> {
                                     let entry: |projection|::BuildEntryProjection = |projection|::project_build_entry_syntax(
@@ -1485,7 +1506,8 @@ machine parse_and_project(
             }
         },
         _ -> 255u8
-    }
+    };
+    outcome
 }
 
 machine discover_build_layout(
@@ -1493,7 +1515,7 @@ machine discover_build_layout(
     parsed: @|syntax|::ParsedText,
     receiver: @[u8]
 ) -> |edit|::LayoutDiscovery {
-    transition |layout|::discover(source, parsed, receiver) {
+    let outcome: |edit|::LayoutDiscovery = match |layout|::discover(source, parsed, receiver) {
         |layout|::Discovery::Found { indent_start, indent_len, body_open_end, body_close_start, entry_end_start } ->
             |edit|::LayoutDiscovery::Found {
                 layout: |rendering|::BuildLayout {
@@ -1506,7 +1528,8 @@ machine discover_build_layout(
             },
         |layout|::Discovery::NonCanonicalSignature -> |edit|::LayoutDiscovery::NonCanonicalSignature,
         |layout|::Discovery::NonCanonicalBodyLayout -> |edit|::LayoutDiscovery::NonCanonicalBodyLayout
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1525,7 +1548,7 @@ machine find_revision_field_span_loop(
     requires field_offset <= field_len
     terminates by field_len - field_offset
 {
-    transition field_offset < field_len {
+    let outcome: SpanLookup = match field_offset < field_len {
         false -> SpanLookup {
                 found: false,
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
@@ -1540,7 +1563,8 @@ machine find_revision_field_span_loop(
                 false -> find_revision_field_span_loop(translated, pool, field_start, field_len, field_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_matched_git_revision_span(
@@ -1554,7 +1578,7 @@ machine find_matched_git_revision_span(
     requires translated.projected_count <= translated.projected_rows.length
     terminates by translated.projected_count - row_index
 {
-    transition row_index < translated.projected_count {
+    let outcome: SpanLookup = match row_index < translated.projected_count {
         false -> SpanLookup {
                 found: false,
                 span: |views|::FieldSpan { offset: 0u64, length: 0u64 }
@@ -1586,7 +1610,8 @@ machine find_matched_git_revision_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1600,13 +1625,14 @@ machine append_to_edges_pool(
 ) -> |views|::FieldSpan
     requires used <= pool.length
 {
-    transition source.length <= pool.length - used {
+    let outcome: |views|::FieldSpan = match source.length <= pool.length - used {
         false -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
         true -> {
             copy_bytes_loop(pool, used, source, 0u64);
             |views|::FieldSpan { offset: used, length: source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_arg(
@@ -1632,7 +1658,7 @@ machine plan_install_in_workspace(
 ) -> BuildEditResult
     crashes? Trap
 {
-    transition source.length > MAX_EDIT_SOURCE_BYTES {
+    let outcome: BuildEditResult = match source.length > MAX_EDIT_SOURCE_BYTES {
         true -> BuildEditResult::Unavailable,
         false -> {
             let needs_head_default: bool8 = request.source_kind == |rendering|::SRC_GIT && request.revision.length == 0u64;
@@ -1672,7 +1698,7 @@ machine plan_install_in_workspace(
                     }
                 }
             };
-            transition !norm_ok {
+            match !norm_ok {
                 true -> BuildEditResult::Unavailable,
                 false ->
                     match needs_head_default {
@@ -1707,7 +1733,8 @@ machine plan_install_in_workspace(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_plan_install(
@@ -1731,13 +1758,13 @@ machine finish_plan_install(
     let before_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases);
     let after_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases);
     let proj_err: u8 = parse_and_project(source, parsed, @mutable work.before, before_aliases, before_pool);
-    transition {
+    let selected_outcome: BuildEditResult = match {
         proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
         proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
         _ -> {
             let rstart: u64 = work.before.receiver_span.start;
             let rlen: u64 = work.before.receiver_span.len;
-            transition rstart <= before_pool.length && rlen <= before_pool.length - rstart && work.before.alias_count <= before_aliases.length {
+            match rstart <= before_pool.length && rlen <= before_pool.length - rstart && work.before.alias_count <= before_aliases.length {
                 false -> BuildEditResult::Unavailable,
                 true -> {
                     let receiver: @[u8] = @before_pool[rstart..rstart + rlen];
@@ -1758,9 +1785,9 @@ machine finish_plan_install(
                         replacement_mut,
                         manual_proposal_out
                     );
-                    transition outcome.status {
+                    match outcome.status {
                         |edit|::EditPlanStatus::Unchanged -> {
-                            transition source.length <= replacement_out.length {
+                            match source.length <= replacement_out.length {
                                 false -> BuildEditResult::Unavailable,
                                 true -> {
                                     copy_bytes_loop(replacement_out, 0u64, source, 0u64);
@@ -1777,7 +1804,7 @@ machine finish_plan_install(
                                 proposal_length: outcome.manual_proposal_length
                             },
                         |edit|::EditPlanStatus::Automatic -> {
-                            transition outcome.replacement_length <= replacement_mut.length {
+                            match outcome.replacement_length <= replacement_mut.length {
                                 false -> BuildEditResult::Unavailable,
                                 true -> {
                                     let after_err: u8 = parse_and_project(
@@ -1799,7 +1826,7 @@ machine finish_plan_install(
                                     );
                                     match roundtrip_ok {
                                         true -> {
-                                            transition outcome.replacement_length <= replacement_out.length {
+                                            match outcome.replacement_length <= replacement_out.length {
                                                 false -> BuildEditResult::Unavailable,
                                                 true -> {
                                                     copy_bytes_loop(replacement_out, 0u64, @replacement_mut[0u64..outcome.replacement_length], 0u64);
@@ -1827,7 +1854,8 @@ machine finish_plan_install(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine apply_root_git_edges_loop(
@@ -1853,12 +1881,12 @@ machine apply_root_git_edges_loop(
     let replacement_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf);
     let edges_pool_slice: @[u8] = |db|::as_slice::<u8>(@bufs.edges_pool);
     let edges_slice: @[|accepted_graph|::RootGitEdge] = |db|::as_slice::<|accepted_graph|::RootGitEdge>(@pools.edges);
-    transition current_source_len <= working_slice.length && edge_count <= edges_slice.length {
+    let selected_outcome: BuildEditResult = match current_source_len <= working_slice.length && edge_count <= edges_slice.length {
         false -> BuildEditResult::Unavailable,
         true -> {
-            transition edge_index < edge_count {
+            match edge_index < edge_count {
                 false -> {
-                    transition current_source_len <= replacement_out.length {
+                    match current_source_len <= replacement_out.length {
                         false -> BuildEditResult::Unavailable,
                         true -> {
                             copy_bytes_loop(replacement_out, 0u64, @working_slice[0u64..current_source_len], 0u64);
@@ -1893,7 +1921,7 @@ machine apply_root_git_edges_loop(
                         |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases),
                         before_pool
                     );
-                    transition {
+                    match {
                         proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
                         proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
                         work.before.projected_count > work.before.projected_rows.length -> BuildEditResult::Unavailable,
@@ -1914,7 +1942,7 @@ machine apply_root_git_edges_loop(
                                 |db|::as_mut_slice::<u8>(@mutable bufs.manual_current_buf),
                                 manual_proposal_out
                             );
-                            transition outcome.status {
+                            match outcome.status {
                                 |edit|::EditPlanStatus::Unchanged ->
                                     apply_root_git_edges_loop(
                                         work,
@@ -1937,7 +1965,7 @@ machine apply_root_git_edges_loop(
                                     },
                                 |edit|::EditPlanStatus::ExpectedGitDependency -> BuildEditResult::ExpectedGitDependency,
                                 |edit|::EditPlanStatus::Automatic -> {
-                                    transition outcome.replacement_length <= replacement_slice.length && outcome.replacement_length <= working_slice.length
+                                    match outcome.replacement_length <= replacement_slice.length && outcome.replacement_length <= working_slice.length
                                             && outcome.replacement_length <= MAX_EDIT_SOURCE_BYTES {
                                         false -> BuildEditResult::Unavailable,
                                         true -> {
@@ -1960,7 +1988,7 @@ machine apply_root_git_edges_loop(
                                                 |db|::as_slice::<|projection|::ProjectedRow>(@work.after.projected_rows),
                                                 work.after.projected_count
                                             );
-                                            transition !roundtrip_ok {
+                                            match !roundtrip_ok {
                                                 true ->
                                                     BuildEditResult::Manual {
                                                         reason: |edit|::ManualReason::GeneratedEditRejected,
@@ -1995,7 +2023,8 @@ machine apply_root_git_edges_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine plan_update_revision_in_workspace(
@@ -2015,7 +2044,7 @@ machine plan_update_revision_in_workspace(
 {
     let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
     let edges_pool_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.edges_pool);
-    transition source.length > working_slice.length || source.length > MAX_EDIT_SOURCE_BYTES {
+    let outcome: BuildEditResult = match source.length > working_slice.length || source.length > MAX_EDIT_SOURCE_BYTES {
         true -> BuildEditResult::Unavailable,
         false -> {
             let extracted: |accepted_graph|::RootGitEdgesOutcome = |accepted_graph|::extract_root_git_edges_for_selected_update(
@@ -2025,7 +2054,7 @@ machine plan_update_revision_in_workspace(
                 edges_pool_slice,
                 |db|::as_mut_slice::<|accepted_graph|::RootGitEdge>(@mutable pools.edges)
             );
-            transition {
+            match {
                 extracted.capacity_exceeded -> BuildEditResult::Unavailable,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection -> BuildEditResult::RevisionNeedsOneSelection,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency -> BuildEditResult::RevisionNeedsRootGitDependency,
@@ -2051,7 +2080,8 @@ machine plan_update_revision_in_workspace(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_install_with_bufs(
@@ -2067,7 +2097,7 @@ machine run_install_with_bufs(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition allocate_edit_pool_buffers() {
+    let selected_outcome: BuildEditResult = match allocate_edit_pool_buffers() {
         EditPoolBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditPoolBuffersOutcome::Ok { pools as owned_pools } -> {
             mutable pools: EditPoolBuffers = move owned_pools;
@@ -2085,7 +2115,8 @@ machine run_install_with_bufs(
             release_edit_pool_buffers(move pools);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine run_update_revision_with_bufs(
@@ -2103,7 +2134,7 @@ machine run_update_revision_with_bufs(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition allocate_edit_pool_buffers() {
+    let selected_outcome: BuildEditResult = match allocate_edit_pool_buffers() {
         EditPoolBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditPoolBuffersOutcome::Ok { pools as owned_pools } -> {
             mutable pools: EditPoolBuffers = move owned_pools;
@@ -2123,7 +2154,8 @@ machine run_update_revision_with_bufs(
             release_edit_pool_buffers(move pools);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine run_install_in_workspace(
@@ -2138,7 +2170,7 @@ machine run_install_in_workspace(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition allocate_edit_buffers() {
+    let outcome: BuildEditResult = match allocate_edit_buffers() {
         EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
             mutable bufs: EditBuffers = move owned_bufs;
@@ -2155,7 +2187,8 @@ machine run_install_in_workspace(
             release_edit_buffers(move bufs);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine run_update_revision_in_workspace(
@@ -2172,7 +2205,7 @@ machine run_update_revision_in_workspace(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition allocate_edit_buffers() {
+    let outcome: BuildEditResult = match allocate_edit_buffers() {
         EditBuffersOutcome::Failed -> BuildEditResult::Unavailable,
         EditBuffersOutcome::Ok { buffers as owned_bufs } -> {
             mutable bufs: EditBuffers = move owned_bufs;
@@ -2191,7 +2224,8 @@ machine run_update_revision_in_workspace(
             release_edit_buffers(move bufs);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_install_build_edit(
@@ -2205,11 +2239,11 @@ public machine plan_install_build_edit(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_edit_workspace() {
+    let outcome: BuildEditResult = match allocate_edit_workspace() {
         EditWorkspaceOutcome::Failed -> BuildEditResult::Unavailable,
         EditWorkspaceOutcome::Ok { workspace as owned_work } -> {
             mutable work: EditWorkspace = move owned_work;
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     release_edit_workspace(move work);
                     BuildEditResult::Unavailable
@@ -2231,7 +2265,8 @@ public machine plan_install_build_edit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_update_revision_build_edit(
@@ -2247,11 +2282,11 @@ public machine plan_update_revision_build_edit(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_edit_workspace() {
+    let outcome: BuildEditResult = match allocate_edit_workspace() {
         EditWorkspaceOutcome::Failed -> BuildEditResult::Unavailable,
         EditWorkspaceOutcome::Ok { workspace as owned_work } -> {
             mutable work: EditWorkspace = move owned_work;
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     release_edit_workspace(move work);
                     BuildEditResult::Unavailable
@@ -2275,5 +2310,6 @@ public machine plan_update_revision_build_edit(
                 }
             }
         }
-    }
+    };
+    outcome
 }

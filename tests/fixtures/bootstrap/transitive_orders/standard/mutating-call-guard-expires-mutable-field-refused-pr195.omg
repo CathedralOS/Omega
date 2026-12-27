@@ -9,13 +9,14 @@ machine clear_and_check(stack: @mutable PrepStack) -> bool8 {
 }
 
 machine bad_pop(stack: @mutable PrepStack, fuel: u64) -> u64 {
-    transition fuel == 0u64 || stack.length == 0u64 || !clear_and_check(stack) {
+    let outcome: u64 = match fuel == 0u64 || stack.length == 0u64 || !clear_and_check(stack) {
         true -> 0u64,
         false -> {
             let top: u64 = stack.length - 1u64;
             top
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

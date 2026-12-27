@@ -9,14 +9,15 @@ machine entry_start()
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     // Demand-zeroed OS page buffers keep 193 MiB request + 128 MiB response off the stack.
-    transition |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY) {
+    match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY) {
         |alpha_entry|::AlphaByteBufferOutcome::Failed -> {
             |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
         },
         |alpha_entry|::AlphaByteBufferOutcome::Ok { buffer as owned_request } -> {
-            transition |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_RESPONSE_CAPACITY) {
+            match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_RESPONSE_CAPACITY) {
                 |alpha_entry|::AlphaByteBufferOutcome::Failed -> {
                     |alpha_entry|::release_byte_buffer(move owned_request);
                     |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
@@ -30,7 +31,7 @@ machine entry_start()
                 }
             }
         }
-    }
+    };
 }
 
 machine run_entry_with_buffers(
@@ -41,10 +42,11 @@ machine run_entry_with_buffers(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     let request: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(request_buf);
     let response: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(response_buf);
-    transition request.length == |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY && response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY {
+    match request.length == |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY && response.length >= |alpha_entry|::ALPHA_RESPONSE_CAPACITY {
         false -> {
             |process_exit|::ProcessExit::exit_process(|alpha_entry|::ALPHA_EXIT_INTERNAL_FAILURE);
         },
@@ -56,7 +58,7 @@ machine run_entry_with_buffers(
             };
             |alpha_entry|::respond(response, outcome);
         }
-    }
+    };
 }
 
 // Keep the stream buffers in the caller. The request workspace and the
@@ -70,13 +72,14 @@ machine compile_request(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     mutable workspace_outcome: |alpha_entry|::AlphaCompileWorkspaceOutcome = |alpha_entry|::allocate_compile_workspace();
-    transition move workspace_outcome {
+    let selected_outcome: |alpha_entry|::StandaloneDispatchOutcome = match move workspace_outcome {
         |alpha_entry|::AlphaCompileWorkspaceOutcome::Failed -> |alpha_entry|::unsupported_request(response),
         |alpha_entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
             mutable workspace: |alpha_entry|::AlphaCompileWorkspace = move allocated;
-            transition |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
+            match |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
                 |alpha_entry|::Dispatch::Respond { outcome as ready } -> {
                     |alpha_entry|::release_compile_workspace(move workspace);
                     ready
@@ -88,7 +91,8 @@ machine compile_request(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine activate_workspace(
@@ -101,9 +105,10 @@ machine activate_workspace(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     // Demand-zeroed OS page buffer keeps the 138 MiB PSIART envelope off the stack.
-    transition |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_PSIART_CAPACITY) {
+    let selected_outcome: |alpha_entry|::StandaloneDispatchOutcome = match |alpha_entry|::allocate_byte_buffer(|alpha_entry|::ALPHA_PSIART_CAPACITY) {
         |alpha_entry|::AlphaByteBufferOutcome::Failed -> |alpha_entry|::unsupported_request(response),
         |alpha_entry|::AlphaByteBufferOutcome::Ok { buffer as owned_artifact } -> {
             mutable artifact_buf: |alpha_entry|::AlphaByteBuffer = move owned_artifact;
@@ -111,7 +116,8 @@ machine activate_workspace(
             |alpha_entry|::release_byte_buffer(move artifact_buf);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine activate_with_artifact(
@@ -125,11 +131,19 @@ machine activate_with_artifact(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     let artifact: @mutable [u8] = |alpha_entry|::byte_buffer_mut_slice(artifact_buf);
-    transition |standalone|::activate(request, subject, @workspace.builds, |alpha_entry|::activation_order_slice(workspace), artifact) {
+    let outcome: |alpha_entry|::StandaloneDispatchOutcome = match |standalone|::activate(
+            request,
+            subject,
+            @workspace.builds,
+            |alpha_entry|::activation_order_slice(workspace),
+            artifact
+        ) {
         |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
         |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(@artifact[..], written, @mutable workspace.compilation, response),
         |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)
-    }
+    };
+    outcome
 }

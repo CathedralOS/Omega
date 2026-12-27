@@ -18,7 +18,7 @@ public data Author [copy] {
 public machine author(
     call: |queries|::Selection
 ) -> Author {
-    match call {
+    transition call {
         |queries|::Selection::Refused -> Author::Refused,
         |queries|::Selection::Selected { serial, query } -> Author::Page {
                 serial: serial,
@@ -37,7 +37,7 @@ public machine project(
     members: @[|ids|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
-    match call {
+    let outcome: |deferred|::Selection = match call {
         |queries|::Selection::Refused -> |deferred|::Selection::Refused,
         |queries|::Selection::Selected { query,.. } ->
             |deferred|::select_query(
@@ -50,7 +50,8 @@ public machine project(
                 |companion_names|::path(service_names, query.operand.subject.name),
                 output
             )
-    }
+    };
+    outcome
 }
 
 // project has already checked the written operand against its published
@@ -64,26 +65,27 @@ public machine owner_name(
     base: u64
 ) -> |custody|::TextSpan {
     let none: |custody|::TextSpan = |custody|::TextSpan { .. };
-    transition call {
+    let outcome: |custody|::TextSpan = match call {
         |queries|::Selection::Refused -> none,
         |queries|::Selection::Selected { query,.. } -> {
             let start: u64 = query.operand.subject.written.start;
             let end: u64 = query.operand.subject.written.end;
-            transition {
+            match {
                 query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION && query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
                     none,
                 start >= end || end > source.length || first >= limit || limit > source.length -> none,
                 _ -> {
                     let path: @[u8] = |deferred|::text(@source[start..end], |deferred|::member(@source[start..end], @source[first..limit]));
                     let count: u64 = separator(path, 0);
-                    transition {
+                    match {
                         count == 0 || count >= path.length || path.length > end -> none,
                         _ -> |custody|::TextSpan { start: base +| (end - path.length), len: count }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine separator(
@@ -91,7 +93,8 @@ machine separator(
     index: u64
 ) -> u64
     requires index <= path.length
-    terminates by path.length - index {
+    terminates by path.length - index
+{
     transition {
         index >= path.length || path.length - index < 3 -> 0,
         index +| 1 < path.length && path[index] == 58 && path[index +| 1] == 58 -> index,

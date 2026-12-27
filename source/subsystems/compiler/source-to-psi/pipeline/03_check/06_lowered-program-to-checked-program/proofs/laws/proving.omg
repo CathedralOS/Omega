@@ -172,8 +172,9 @@ machine append_record_condition_projections_step(
     requires evidence_count <= evidence_out.length
     ensures result.arena_length <= nodes.length
     ensures result.evidence_count <= evidence_out.length
-    terminates by condition_count - condition_index {
-    transition condition_index < condition_count {
+    terminates by condition_count - condition_index
+{
+    let outcome: HeldCollectionResult = match condition_index < condition_count {
         false -> HeldCollectionResult {
                 evidence_count: evidence_count,
                 arena_length: arena_length,
@@ -194,7 +195,7 @@ machine append_record_condition_projections_step(
                         condition_index,
                         condition_count
                     );
-                    transition projection.ok {
+                    match projection.ok {
                         false -> HeldCollectionResult {
                                 evidence_count: evidence_count,
                                 arena_length: projection.next_length,
@@ -215,7 +216,8 @@ machine append_record_condition_projections_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_held_record_entry(
@@ -229,9 +231,10 @@ machine append_held_record_entry(
     requires arena_length <= nodes.length
     requires evidence_count <= evidence_out.length
     ensures result.arena_length <= nodes.length
-    ensures result.evidence_count <= evidence_out.length {
+    ensures result.evidence_count <= evidence_out.length
+{
     let record_variable: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(record_variable_index));
-    transition record_variable.ok {
+    let outcome: HeldCollectionResult = match record_variable.ok {
         false -> HeldCollectionResult {
                 evidence_count: evidence_count,
                 arena_length: record_variable.next_length,
@@ -243,7 +246,7 @@ machine append_held_record_entry(
                 record_variable.next_length,
                 |ar|::make_unary_node(|ar|::TERM_SND, record_variable.handle)
             );
-            transition proofs_snd.ok {
+            match proofs_snd.ok {
                 false -> HeldCollectionResult {
                         evidence_count: evidence_count,
                         arena_length: proofs_snd.next_length,
@@ -261,7 +264,8 @@ machine append_held_record_entry(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_held_records_step(
@@ -278,8 +282,9 @@ machine collect_held_records_step(
     requires telescope_length <= telescope.length
     requires telescope_index <= telescope_length
     requires evidence_count <= evidence_out.length
-    terminates by telescope_length - telescope_index {
-    transition telescope_index < telescope_length {
+    terminates by telescope_length - telescope_index
+{
+    let outcome: HeldCollectionResult = match telescope_index < telescope_length {
         false -> HeldCollectionResult {
                 evidence_count: evidence_count,
                 arena_length: arena_length,
@@ -297,7 +302,7 @@ machine collect_held_records_step(
                         true -> entries[entry_index].entry_kind == |judg|::ENTRY_RECORD && entries[entry_index].strict_conditions > 0u64,
                         false -> false
                     };
-                    transition has_record_conditions && entry_index < entries.length {
+                    match has_record_conditions && entry_index < entries.length {
                         false ->
                             collect_held_records_step(
                                 nodes,
@@ -319,7 +324,7 @@ machine collect_held_records_step(
                                 evidence_out,
                                 evidence_count
                             );
-                            transition appended.ok {
+                            match appended.ok {
                                 false -> appended,
                                 true ->
                                     collect_held_records_step(
@@ -338,7 +343,8 @@ machine collect_held_records_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:53-78` (`Proving::held`).
@@ -352,13 +358,15 @@ public machine collect_held_evidence(
     base_evidence_length: u64,
     evidence_out: @mutable [u64]
 ) -> HeldCollectionResult {
-    match arena_length <= nodes.length && telescope_length <= telescope.length && base_evidence_length <= base_evidence.length && base_evidence_length <= evidence_out.length {
+    let outcome: HeldCollectionResult = match arena_length <= nodes.length && telescope_length <= telescope.length && base_evidence_length <= base_evidence.length
+            && base_evidence_length <= evidence_out.length {
         false -> HeldCollectionResult { evidence_count: 0u64, arena_length: arena_length, ok: false },
         true -> {
             let _copied: bool8 = |fam|::copy_u64_slice_step(base_evidence, base_evidence_length, 0u64, evidence_out);
             collect_held_records_step(nodes, arena_length, entries, telescope, telescope_length, 0u64, evidence_out, base_evidence_length)
         }
-    }
+    };
+    outcome
 }
 
 machine signature_has_quotient_step(
@@ -366,15 +374,17 @@ machine signature_has_quotient_step(
     entry_index: u64
 ) -> bool8
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index {
-    transition entry_index < entries.length {
+    terminates by entries.length - entry_index
+{
+    let outcome: bool8 = match entry_index < entries.length {
         false -> false,
         true ->
             match entries[entry_index].entry_kind == |judg|::ENTRY_QUOTIENT {
                 true -> true,
                 false -> signature_has_quotient_step(entries, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine empty_projected_reps(
@@ -399,10 +409,11 @@ machine match_projected_representative(
     spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> u64
-    requires arena_length <= nodes.length {
+    requires arena_length <= nodes.length
+{
     let term_whnf: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, term_handle, 32u64);
     let spine: |ar|::SpineResult = |ar|::arena_spine(nodes, arena_length, term_whnf.term_handle, spine_scratch);
-    match spine.ok && spine.argument_count == 3u64 && spine.head_handle < arena_length && 3u64 <= spine_scratch.length {
+    let outcome: u64 = match spine.ok && spine.argument_count == 3u64 && spine.head_handle < arena_length && 3u64 <= spine_scratch.length {
         false -> |ar|::NO_TERM,
         true -> {
             let head: |ar|::LawTermNode = nodes[spine.head_handle];
@@ -421,7 +432,8 @@ machine match_projected_representative(
                 false -> |ar|::NO_TERM
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine projected_representatives_in_arena(
@@ -435,7 +447,7 @@ public machine projected_representatives_in_arena(
     spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> ProjectedRepResult {
-    match arena_length <= nodes.length && quotient_type_handle < arena_length {
+    let outcome: ProjectedRepResult = match arena_length <= nodes.length && quotient_type_handle < arena_length {
         false -> empty_projected_reps(),
         true -> {
             let quotient_node: |ar|::LawTermNode = nodes[quotient_type_handle];
@@ -482,7 +494,8 @@ public machine projected_representatives_in_arena(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_pending_term(
@@ -491,14 +504,16 @@ machine push_pending_term(
     term_handle: u64
 ) -> u64
     requires pending_length <= pending.length
-    ensures result <= pending.length {
-    match pending_length < pending.length {
+    ensures result <= pending.length
+{
+    let outcome: u64 = match pending_length < pending.length {
         true -> {
             pending[pending_length] = term_handle;
             pending_length + 1u64
         },
         false -> pending_length
-    }
+    };
+    outcome
 }
 
 // Pushes only `bound == 0` children (skipping binder bodies per `proving.rs:274-276`).
@@ -508,9 +523,10 @@ machine push_unbound_children(
     pending_length: u64
 ) -> u64
     requires pending_length <= pending.length
-    ensures result <= pending.length {
+    ensures result <= pending.length
+{
     let arity: u8 = |ar|::node_child_arity(node.kind);
-    match arity == 0u8 {
+    let outcome: u64 = match arity == 0u8 {
         true -> pending_length,
         false ->
             match arity == 1u8 {
@@ -531,7 +547,8 @@ machine push_unbound_children(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data LiftBetaEmission [copy] {
@@ -554,9 +571,10 @@ machine emit_lift_beta_and_computed(
     representative: u64
 ) -> LiftBetaEmission
     requires arena_length <= nodes.length
-    ensures result.next_length <= nodes.length {
+    ensures result.next_length <= nodes.length
+{
     let beta_head: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_constant_node(DECL_QUOTIENT_LIFT_BETA, lift_levels));
-    transition beta_head.ok {
+    let outcome: LiftBetaEmission = match beta_head.ok {
         false -> LiftBetaEmission {
                 next_length: beta_head.next_length,
                 beta_handle: |ar|::NO_TERM,
@@ -574,7 +592,7 @@ machine emit_lift_beta_and_computed(
                 representative
             ];
             let beta_term: |ar|::TermWriteResult = |ar|::arena_apply_arguments(nodes, beta_head.next_length, beta_head.handle, @beta_arguments[..], 7u64);
-            transition beta_term.ok {
+            match beta_term.ok {
                 false -> LiftBetaEmission {
                         next_length: beta_term.next_length,
                         beta_handle: |ar|::NO_TERM,
@@ -596,7 +614,8 @@ machine emit_lift_beta_and_computed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_lift_point_projection(
@@ -607,13 +626,14 @@ machine match_lift_point_projection(
     projection_spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> u64
-    requires arena_length <= nodes.length {
+    requires arena_length <= nodes.length
+{
     let lift_spine: |ar|::SpineResult = |ar|::arena_spine(nodes, arena_length, current_term, lift_spine_scratch);
     let is_lift_call: bool8 = match lift_spine.ok && lift_spine.argument_count == 7u64 && lift_spine.head_handle < arena_length && 7u64 <= lift_spine_scratch.length {
         true -> nodes[lift_spine.head_handle].kind == |ar|::TERM_CONST && nodes[lift_spine.head_handle].left == DECL_QUOTIENT_LIFT,
         false -> false
     };
-    match is_lift_call && lift_spine.head_handle < arena_length && 7u64 <= lift_spine_scratch.length {
+    let outcome: u64 = match is_lift_call && lift_spine.head_handle < arena_length && 7u64 <= lift_spine_scratch.length {
         false -> |ar|::NO_TERM,
         true -> {
             let carrier: u64 = lift_spine_scratch[0u64];
@@ -637,7 +657,8 @@ machine match_lift_point_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_lift_points_step(
@@ -656,8 +677,9 @@ machine collect_lift_points_step(
     requires arena_length <= nodes.length
     requires pending_length <= pending.length
     requires point_count <= points_out.length
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: LiftPointsResult = match {
         pending_length == 0u64 -> LiftPointsResult {
                 point_count: point_count,
                 arena_length: arena_length,
@@ -671,7 +693,7 @@ machine collect_lift_points_step(
         _ -> {
             let top_index: u64 = pending_length - 1u64;
             let current_term: u64 = pending[top_index];
-            transition current_term < arena_length {
+            match current_term < arena_length {
                 false ->
                     collect_lift_points_step(
                         nodes,
@@ -696,7 +718,7 @@ machine collect_lift_points_step(
                         projection_spine_scratch,
                         eq_scratch
                     );
-                    transition lift_head != |ar|::NO_TERM && lift_head < arena_length && point_count < points_out.length && 7u64 <= lift_spine_scratch.length
+                    match lift_head != |ar|::NO_TERM && lift_head < arena_length && point_count < points_out.length && 7u64 <= lift_spine_scratch.length
                             && 3u64 <= projection_spine_scratch.length {
                         false -> {
                             let next_pending: u64 = push_unbound_children(current_node, pending, top_index);
@@ -727,7 +749,7 @@ machine collect_lift_points_step(
                                 lift_spine_scratch[5u64],
                                 projection_spine_scratch[2u64]
                             );
-                            transition emitted.ok {
+                            match emitted.ok {
                                 false ->
                                     LiftPointsResult {
                                         point_count: match emitted.beta_handle != |ar|::NO_TERM {
@@ -765,7 +787,8 @@ machine collect_lift_points_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:200-280` (`Proving::lift_points`).
@@ -781,7 +804,7 @@ public machine collect_lift_points(
     projection_spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> LiftPointsResult {
-    match signature_has_quotient_step(entries, 0u64) {
+    let outcome: LiftPointsResult = match signature_has_quotient_step(entries, 0u64) {
         false -> LiftPointsResult { point_count: 0u64, arena_length: arena_length, ok: true },
         true ->
             match arena_length <= nodes.length && pending_scratch.length > 0u64 {
@@ -809,7 +832,8 @@ public machine collect_lift_points(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine no_fallback_result(
@@ -832,8 +856,9 @@ machine extract_mere_proposition_handle(
     goal_handle: u64,
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> u64
-    requires arena_length <= nodes.length {
-    match goal_handle < arena_length {
+    requires arena_length <= nodes.length
+{
+    let outcome: u64 = match goal_handle < arena_length {
         false -> |ar|::NO_TERM,
         true -> {
             let outer_pi: |ar|::LawTermNode = nodes[goal_handle];
@@ -871,7 +896,8 @@ machine extract_mere_proposition_handle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_set_proof_fallback(
@@ -882,9 +908,10 @@ machine apply_set_proof_fallback(
     right_term: u64,
     rule_kind: u8
 ) -> FallbackProofResult
-    requires arena_length <= nodes.length {
+    requires arena_length <= nodes.length
+{
     let set_head: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_constant_node(proof_declaration, 0u64));
-    match set_head.ok {
+    let outcome: FallbackProofResult = match set_head.ok {
         false -> no_fallback_result(set_head.next_length),
         true -> {
             let set_arguments: [u64; 2] = [left_term, right_term];
@@ -898,7 +925,8 @@ machine apply_set_proof_fallback(
                 found: applied.ok
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_prove_is_mere_box(
@@ -911,8 +939,9 @@ machine try_prove_is_mere_box(
     whnf_rules: @[|fam|::WhnfRewriteRule],
     strict_type: u64
 ) -> FallbackProofResult
-    requires arena_length <= nodes.length {
-    match signature_has_quotient_step(entries, 0u64) {
+    requires arena_length <= nodes.length
+{
+    let outcome: FallbackProofResult = match signature_has_quotient_step(entries, 0u64) {
         false -> no_fallback_result(arena_length),
         true -> {
             let sort_handle: u64 = |pw|::infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, strict_type);
@@ -945,7 +974,8 @@ machine try_prove_is_mere_box(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_prove_is_mere_id(
@@ -958,8 +988,9 @@ machine try_prove_is_mere_id(
     integer_carrier_declaration: u64,
     integer_set_proof_declaration: u64
 ) -> FallbackProofResult
-    requires arena_length <= nodes.length {
-    match proposition_node.aux < arena_length {
+    requires arena_length <= nodes.length
+{
+    let outcome: FallbackProofResult = match proposition_node.aux < arena_length {
         false -> no_fallback_result(arena_length),
         true -> {
             let identity_type_node: |ar|::LawTermNode = nodes[proposition_node.aux];
@@ -1005,7 +1036,8 @@ machine try_prove_is_mere_id(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_prove_is_mere(
@@ -1022,7 +1054,7 @@ public machine try_prove_is_mere(
     integer_set_proof_declaration: u64,
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> FallbackProofResult {
-    match arena_length <= nodes.length {
+    let outcome: FallbackProofResult = match arena_length <= nodes.length {
         false -> no_fallback_result(arena_length),
         true -> {
             let proposition_handle: u64 = extract_mere_proposition_handle(nodes, arena_length, goal_handle, eq_scratch);
@@ -1064,7 +1096,8 @@ public machine try_prove_is_mere(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_direct_evidence_of_type_step(
@@ -1084,13 +1117,14 @@ machine find_direct_evidence_of_type_step(
     requires context_length <= context_domains.length
     requires evidence_count <= evidence.length
     requires scan_index <= evidence_count
-    terminates by evidence_count - scan_index {
-    transition scan_index < evidence_count {
+    terminates by evidence_count - scan_index
+{
+    let outcome: u64 = match scan_index < evidence_count {
         false -> |ar|::NO_TERM,
         true -> {
             let candidate: u64 = evidence[scan_index];
             let candidate_type: u64 = |pw|::infer_context_type(nodes, arena_length, context_domains, context_length, type_bindings, whnf_rules, candidate);
-            transition |ar|::arena_terms_equal(nodes, arena_length, candidate_type, expected_type, eq_scratch) {
+            match |ar|::arena_terms_equal(nodes, arena_length, candidate_type, expected_type, eq_scratch) {
                 true -> candidate,
                 false ->
                     find_direct_evidence_of_type_step(
@@ -1108,7 +1142,8 @@ machine find_direct_evidence_of_type_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:286-339` (`Proving::sound`).
@@ -1119,9 +1154,10 @@ machine build_sound_fallback_proof(
     witness: u64,
     rule_kind: u8
 ) -> FallbackProofResult
-    requires arena_length <= nodes.length {
+    requires arena_length <= nodes.length
+{
     let sound_head: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_constant_node(DECL_QUOTIENT_SOUND, 0u64));
-    match sound_head.ok {
+    let outcome: FallbackProofResult = match sound_head.ok {
         false -> no_fallback_result(sound_head.next_length),
         true -> {
             let sound_arguments: [u64; 5] = [
@@ -1141,7 +1177,8 @@ machine build_sound_fallback_proof(
                 found: applied.ok
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_prove_sound_for_reps(
@@ -1159,13 +1196,14 @@ machine try_prove_sound_for_reps(
 ) -> FallbackProofResult
     requires arena_length <= nodes.length
     requires context_length <= context_domains.length
-    requires evidence_count <= evidence.length {
+    requires evidence_count <= evidence.length
+{
     let relation_arguments: [u64; 2] = [
         representatives.left_representative,
         representatives.right_representative
     ];
     let related: |ar|::TermWriteResult = |ar|::arena_apply_arguments(nodes, arena_length, representatives.relation_term, @relation_arguments[..], 2u64);
-    match related.ok {
+    let outcome: FallbackProofResult = match related.ok {
         false -> no_fallback_result(related.next_length),
         true -> {
             // Direct exact check before unfolding relation (`proving.rs:312-322`).
@@ -1223,7 +1261,8 @@ machine try_prove_sound_for_reps(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_prove_sound(
@@ -1241,7 +1280,8 @@ public machine try_prove_sound(
     spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> FallbackProofResult {
-    match arena_length <= nodes.length && goal_handle < arena_length && context_length <= context_domains.length && evidence_count <= evidence.length {
+    let outcome: FallbackProofResult = match arena_length <= nodes.length && goal_handle < arena_length && context_length <= context_domains.length
+            && evidence_count <= evidence.length {
         false -> no_fallback_result(arena_length),
         true -> {
             let goal_node: |ar|::LawTermNode = nodes[goal_handle];
@@ -1279,7 +1319,8 @@ public machine try_prove_sound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_effective_fallback_proof(
@@ -1289,7 +1330,8 @@ machine build_effective_fallback_proof(
     representatives: ProjectedRepResult,
     item: u64
 ) -> FallbackProofResult
-    requires arena_length <= nodes.length {
+    requires arena_length <= nodes.length
+{
     let effective_head: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_constant_node(DECL_QUOTIENT_EFFECTIVE, 0u64));
     let propositional_const: |ar|::TermWriteResult = |ar|::arena_push_node(
         nodes,
@@ -1311,7 +1353,7 @@ machine build_effective_fallback_proof(
         symmetric_const.next_length,
         |ar|::make_constant_node(quotient_entry.quotient_law_transitive, 0u64)
     );
-    transition effective_head.ok && propositional_const.ok && reflexive_const.ok && symmetric_const.ok && transitive_const.ok {
+    let outcome: FallbackProofResult = match effective_head.ok && propositional_const.ok && reflexive_const.ok && symmetric_const.ok && transitive_const.ok {
         false -> no_fallback_result(transitive_const.next_length),
         true -> {
             let effective_arguments: [u64; 9] = [
@@ -1341,7 +1383,8 @@ machine build_effective_fallback_proof(
                 found: applied.ok
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_prove_effective_step(
@@ -1363,8 +1406,9 @@ machine try_prove_effective_step(
     requires context_length <= context_domains.length
     requires evidence_count <= evidence.length
     requires evidence_index <= evidence_count
-    terminates by evidence_count - evidence_index {
-    transition evidence_index < evidence_count {
+    terminates by evidence_count - evidence_index
+{
+    let outcome: FallbackProofResult = match evidence_index < evidence_count {
         false -> no_fallback_result(arena_length),
         true -> {
             let item: u64 = evidence[evidence_index];
@@ -1373,7 +1417,7 @@ machine try_prove_effective_step(
                 true -> nodes[item_type].kind == |ar|::TERM_ID,
                 false -> false
             };
-            transition is_identity_item && item_type < arena_length {
+            match is_identity_item && item_type < arena_length {
                 false ->
                     try_prove_effective_step(
                         nodes,
@@ -1412,7 +1456,7 @@ machine try_prove_effective_step(
                         true -> nodes[aux_handle].left,
                         false -> entries.length
                     };
-                    transition has_quotient_const && quotient_entry_index < entries.length {
+                    match has_quotient_const && quotient_entry_index < entries.length {
                         false ->
                             try_prove_effective_step(
                                 nodes,
@@ -1442,11 +1486,11 @@ machine try_prove_effective_step(
                                 @relation_arguments[..],
                                 2u64
                             );
-                            transition related.ok {
+                            match related.ok {
                                 false -> no_fallback_result(related.next_length),
                                 true -> {
                                     let relation_normalized: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, related.handle, 64u64);
-                                    transition !relation_normalized.budget_exhausted && |ar|::arena_terms_equal(
+                                    match !relation_normalized.budget_exhausted && |ar|::arena_terms_equal(
                                             nodes,
                                             related.next_length,
                                             relation_normalized.term_handle,
@@ -1478,7 +1522,8 @@ machine try_prove_effective_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:454-508` (`Proving::effective`).
@@ -1496,7 +1541,7 @@ public machine try_prove_effective(
     spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> FallbackProofResult {
-    match arena_length <= nodes.length && context_length <= context_domains.length && evidence_count <= evidence.length {
+    let outcome: FallbackProofResult = match arena_length <= nodes.length && context_length <= context_domains.length && evidence_count <= evidence.length {
         false -> no_fallback_result(arena_length),
         true -> {
             let goal_normalized: |fam|::WhnfResult = |fam|::whnf_term(whnf_rules, goal_handle, 64u64);
@@ -1528,7 +1573,8 @@ public machine try_prove_effective(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:125-146` leaf-case fallback precedence:
@@ -1555,7 +1601,7 @@ public machine resolve_case_fallbacks(
     spine_scratch: @mutable [u64],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> FallbackProofResult {
-    match initial_search_error_kind == |judg|::SEARCH_ERR_KERNEL {
+    let outcome: FallbackProofResult = match initial_search_error_kind == |judg|::SEARCH_ERR_KERNEL {
         true ->
             FallbackProofResult {
                 proof_handle: |ar|::NO_TERM,
@@ -1632,7 +1678,8 @@ public machine resolve_case_fallbacks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:153-163` (`SplitSubject::Name`).
@@ -1644,7 +1691,7 @@ public machine resolve_split_name_place(
     name_index: u64,
     telescope_length: u64
 ) -> u64 {
-    match arena_length <= nodes.length && name_count <= names.length && name_index < name_count {
+    let outcome: u64 = match arena_length <= nodes.length && name_count <= names.length && name_index < name_count {
         false -> |ar|::NO_TERM,
         true -> {
             let name_handle: u64 = names[name_index];
@@ -1662,7 +1709,8 @@ public machine resolve_split_name_place(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_split_value_plan(
@@ -1699,7 +1747,8 @@ public machine prepare_split_value(
     walk_stack: @mutable [|ar|::TermWalkFrame],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> SplitValuePlanResult {
-    match arena_length <= nodes.length && goal_handle < arena_length && telescope_length < telescope.length && names_length <= names.length && evidence_length < evidence.length {
+    let outcome: SplitValuePlanResult = match arena_length <= nodes.length && goal_handle < arena_length && telescope_length < telescope.length
+            && names_length <= names.length && evidence_length < evidence.length {
         false -> failed_split_value_plan(arena_length, telescope_length, evidence_length),
         true -> {
             let second_telescope_slot: u64 = telescope_length + 1u64;
@@ -1814,7 +1863,8 @@ public machine prepare_split_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:574-583` (`Proving::split_value` wrapper & refl application).
@@ -1826,7 +1876,8 @@ public machine finish_split_value_proof(
     equation_term: u64,
     normalized_value: u64
 ) -> |ar|::TermWriteResult
-    ensures result.next_length <= nodes.length {
+    ensures result.next_length <= nodes.length
+{
     let lambda_equation: |ar|::TermWriteResult = |ar|::arena_push_node(
         nodes,
         arena_length,
@@ -1842,7 +1893,7 @@ public machine finish_split_value_proof(
         lambda_subject.next_length,
         |ar|::make_binder_node(|ar|::TERM_REFL, subject_term, normalized_value)
     );
-    match lambda_equation.ok && lambda_subject.ok && reflexivity_term.ok {
+    let outcome: |ar|::TermWriteResult = match lambda_equation.ok && lambda_subject.ok && reflexivity_term.ok {
         false -> |ar|::TermWriteResult {
                 handle: |ar|::NO_TERM,
                 next_length: reflexivity_term.next_length,
@@ -1852,7 +1903,8 @@ public machine finish_split_value_proof(
             let apply_arguments: [u64; 2] = [normalized_value, reflexivity_term.handle];
             |ar|::arena_apply_arguments(nodes, reflexivity_term.next_length, lambda_subject.handle, @apply_arguments[..], 2u64)
         }
-    }
+    };
+    outcome
 }
 
 machine partition_guard_cases_step(
@@ -1868,8 +1920,9 @@ machine partition_guard_cases_step(
     requires case_index <= case_count
     requires zero_count <= case_index
     requires nonzero_count <= case_index
-    terminates by case_count - case_index {
-    transition case_index < case_count {
+    terminates by case_count - case_index
+{
+    let outcome: GuardPlanResult = match case_index < case_count {
         false ->
             GuardPlanResult {
                 arena_length: arena_length,
@@ -1885,7 +1938,8 @@ machine partition_guard_cases_step(
                 false ->
                     partition_guard_cases_step(case_shapes, case_count, case_index + 1u64, zero_count, nonzero_count + 1u64, monus_value_handle, arena_length)
             }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:592-637` (`Proving::guard` planning).
@@ -1905,7 +1959,8 @@ public machine plan_fuel_guard(
         true -> entries[data_declaration].entry_kind == |judg|::ENTRY_DATA,
         false -> false
     };
-    match is_data && data_declaration < entries.length && ranked_formal < names_length && names_length <= names.length && entries[data_declaration].data_case_count <= case_shapes.length {
+    let outcome: GuardPlanResult = match is_data && data_declaration < entries.length && ranked_formal < names_length && names_length <= names.length
+            && entries[data_declaration].data_case_count <= case_shapes.length {
         false -> GuardPlanResult {
                 arena_length: arena_length,
                 monus_value_handle: |ar|::NO_TERM,
@@ -1957,7 +2012,8 @@ public machine plan_fuel_guard(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_others_step(
@@ -1972,8 +2028,9 @@ machine collect_others_step(
     requires scan_index >= kept_start && scan_index <= frame_count
     requires others_count <= others_out.length
     ensures result <= others_out.length
-    terminates by frame_count - scan_index {
-    transition scan_index < frame_count {
+    terminates by frame_count - scan_index
+{
+    let outcome: u64 = match scan_index < frame_count {
         false -> others_count,
         true ->
             match scan_index != place && others_count < others_out.length {
@@ -1983,7 +2040,8 @@ machine collect_others_step(
                 },
                 false -> collect_others_step(kept_start, frame_count, place, scan_index + 1u64, others_out, others_count)
             }
-    }
+    };
+    outcome
 }
 
 machine wrap_motive_others_pi_step(
@@ -2007,8 +2065,9 @@ machine wrap_motive_others_pi_step(
     requires others_count <= others.length
     requires remaining_others <= others_count
     ensures result.next_length <= nodes.length
-    terminates by remaining_others {
-    transition remaining_others == 0u64 {
+    terminates by remaining_others
+{
+    let outcome: |ar|::TermWriteResult = match remaining_others == 0u64 {
         true -> |ar|::TermWriteResult { handle: current_landing, next_length: arena_length, ok: true },
         false -> {
             let other_index: u64 = remaining_others - 1u64;
@@ -2044,7 +2103,7 @@ machine wrap_motive_others_pi_step(
                                 walk_stack,
                                 eq_scratch
                             );
-                            transition instantiated_domain.ok {
+                            match instantiated_domain.ok {
                                 false -> instantiated_domain,
                                 true -> {
                                     let next_pi: |ar|::TermWriteResult = |ar|::arena_push_node(
@@ -2052,7 +2111,7 @@ machine wrap_motive_others_pi_step(
                                         instantiated_domain.next_length,
                                         |ar|::make_binder_node(|ar|::TERM_PI, instantiated_domain.handle, current_landing)
                                     );
-                                    transition next_pi.ok {
+                                    match next_pi.ok {
                                         false -> next_pi,
                                         true ->
                                             wrap_motive_others_pi_step(
@@ -2078,7 +2137,8 @@ machine wrap_motive_others_pi_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_split_motive_slice(
@@ -2095,9 +2155,10 @@ public machine build_split_motive_slice(
     walk_stack: @mutable [|ar|::TermWalkFrame],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> SplitMotiveResult
-    ensures result.arena_length <= nodes.length {
-    match arena_length <= nodes.length && telescope_start <= telescope.length && telescope_length <= telescope.length - telescope_start && place < telescope_length
-            && telescope_length <= others_out.length && telescope_length <= actuals_scratch.length {
+    ensures result.arena_length <= nodes.length
+{
+    let outcome: SplitMotiveResult = match arena_length <= nodes.length && telescope_start <= telescope.length && telescope_length <= telescope.length - telescope_start
+            && place < telescope_length && telescope_length <= others_out.length && telescope_length <= actuals_scratch.length {
         false -> SplitMotiveResult {
                 arena_length: nodes.length,
                 motive_handle: |ar|::NO_TERM,
@@ -2202,7 +2263,8 @@ public machine build_split_motive_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:680-713` (`Proving::split` motive construction).
@@ -2219,7 +2281,8 @@ public machine build_split_motive(
     walk_stack: @mutable [|ar|::TermWalkFrame],
     eq_scratch: @mutable [|ar|::EqWorkItem]
 ) -> SplitMotiveResult
-    ensures result.arena_length <= nodes.length {
+    ensures result.arena_length <= nodes.length
+{
     build_split_motive_slice(
         nodes,
         arena_length,
@@ -2242,7 +2305,8 @@ machine make_mutual_failure(
     branch_count: u64,
     cause: u8
 ) -> MutualInductionResult
-    ensures result.arena_length == arena_length {
+    ensures result.arena_length == arena_length
+{
     MutualInductionResult {
         arena_length: arena_length,
         proof_handle: |ar|::NO_TERM,
@@ -2274,8 +2338,9 @@ machine build_mutual_motives_step(
     requires member_count <= motives_out.length
     requires member_index <= member_count
     ensures result.arena_length <= nodes.length
-    terminates by member_count - member_index {
-    transition member_index < member_count {
+    terminates by member_count - member_index
+{
+    let outcome: MutualInductionResult = match member_index < member_count {
         false ->
             MutualInductionResult {
                 arena_length: arena_length,
@@ -2291,7 +2356,7 @@ machine build_mutual_motives_step(
                 true -> total_branches + member.case_count,
                 false -> total_branches
             };
-            transition member.has_law {
+            match member.has_law {
                 false ->
                     match first_member_declaration <= |ar|::MAX_SAFE_COUNT && member_index <= |ar|::MAX_SAFE_COUNT {
                         false -> make_mutual_failure(arena_length, member_index, total_branches, |judg|::CAUSE_NO_DERIVATION),
@@ -2307,7 +2372,7 @@ machine build_mutual_motives_step(
                                 domain_term.next_length,
                                 |ar|::make_binder_node(|ar|::TERM_LAMBDA, domain_term.handle, two_handle)
                             );
-                            transition domain_term.ok && lambda_term.ok {
+                            match domain_term.ok && lambda_term.ok {
                                 false -> make_mutual_failure(lambda_term.next_length, member_index, total_branches, |judg|::CAUSE_KERNEL_REFUSED),
                                 true -> {
                                     motives_out[member_index] = lambda_term.handle;
@@ -2346,7 +2411,7 @@ machine build_mutual_motives_step(
                         walk_stack,
                         eq_scratch
                     );
-                    transition motive_result.ok {
+                    match motive_result.ok {
                         false -> make_mutual_failure(motive_result.arena_length, member_index, total_branches, |judg|::CAUSE_NO_DERIVATION),
                         true -> {
                             motives_out[member_index] = motive_result.motive_handle;
@@ -2371,7 +2436,8 @@ machine build_mutual_motives_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_other_argument_variables_step(
@@ -2388,12 +2454,13 @@ machine build_other_argument_variables_step(
     requires others_count <= arguments_out.length
     requires other_index <= others_count
     ensures result.next_length <= nodes.length
-    terminates by others_count - other_index {
-    transition other_index < others_count {
+    terminates by others_count - other_index
+{
+    let outcome: |ar|::TermWriteResult = match other_index < others_count {
         false -> |ar|::TermWriteResult { handle: others_count, next_length: arena_length, ok: true },
         true -> {
             let other_entry: u64 = others[other_index];
-            transition other_entry < frame_count {
+            match other_entry < frame_count {
                 false -> |ar|::TermWriteResult { handle: |ar|::NO_TERM, next_length: arena_length, ok: false },
                 true -> {
                     let last_frame: u64 = frame_count - 1u64;
@@ -2402,7 +2469,7 @@ machine build_other_argument_variables_step(
                         false -> 0u64
                     };
                     let pushed: |ar|::TermWriteResult = |ar|::arena_push_node(nodes, arena_length, |ar|::make_variable_node(variable_index));
-                    transition pushed.ok {
+                    match pushed.ok {
                         false -> pushed,
                         true -> {
                             arguments_out[other_index] = pushed.handle;
@@ -2412,7 +2479,8 @@ machine build_other_argument_variables_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `proving.rs:809-1021` (`Proving::mutual_induction` planning & assembly).
@@ -2426,8 +2494,10 @@ machine assemble_mutual_induction_term(
     actuals_scratch: @mutable [u64]
 ) -> MutualInductionResult
     requires built_motives.arena_length <= nodes.length
-    requires member_count <= motives_out.length {
-    match own_member.formal_place < own_member.telescope_length && own_member.telescope_length <= others_scratch.length && own_member.telescope_length <= actuals_scratch.length {
+    requires member_count <= motives_out.length
+{
+    let outcome: MutualInductionResult = match own_member.formal_place < own_member.telescope_length && own_member.telescope_length <= others_scratch.length
+            && own_member.telescope_length <= actuals_scratch.length {
         false -> make_mutual_failure(built_motives.arena_length, built_motives.motive_count, built_motives.branch_count, |judg|::CAUSE_NO_DERIVATION),
         true -> {
             let others_count: u64 = collect_others_step(0u64, own_member.telescope_length, own_member.formal_place, 0u64, others_scratch, 0u64);
@@ -2486,7 +2556,8 @@ machine assemble_mutual_induction_term(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_mutual_induction(
@@ -2508,7 +2579,8 @@ public machine plan_mutual_induction(
         true -> entries[data_declaration].entry_kind == |judg|::ENTRY_DATA,
         false -> false
     };
-    match arena_length <= nodes.length && is_valid_data && data_declaration < entries.length && member_count <= members.length && member_count <= motives_out.length {
+    let outcome: MutualInductionResult = match arena_length <= nodes.length && is_valid_data && data_declaration < entries.length && member_count <= members.length
+            && member_count <= motives_out.length {
         false -> make_mutual_failure(arena_length, 0u64, 0u64, |judg|::CAUSE_NO_DERIVATION),
         true -> {
             let data_entry: |pw|::ExtendedEntrySpec = entries[data_declaration];
@@ -2558,7 +2630,8 @@ public machine plan_mutual_induction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolves a field's companion machine symbol in mutual induction (`proving.rs:957-962`).
@@ -2584,14 +2657,15 @@ public machine resolve_mutual_field_companion(
                     }
             }
     };
-    match field_member < member_count && member_count <= members.length {
+    let outcome: u64 = match field_member < member_count && member_count <= members.length {
         false -> |ar|::NO_SYMBOL,
         true ->
             match members[field_member].has_law {
                 true -> members[field_member].machine_symbol,
                 false -> |ar|::NO_SYMBOL
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2621,7 +2695,7 @@ public machine judge_signature_laws(
         true -> |judg|::signature_step_budget(signature_check.declaration_count, signature_check.default_conversion_steps),
         false -> 0u64
     };
-    match signature_check.signature_check_ok {
+    let outcome: JudgeSignatureResult = match signature_check.signature_check_ok {
         false -> {
             let recorded_count: u64 = match 0u64 < unproved_out.length {
                 true -> 1u64,
@@ -2712,7 +2786,8 @@ public machine judge_signature_laws(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `proofs/laws/proving.rs::Proving::check` strict-goal standalone
@@ -2729,11 +2804,13 @@ public machine can_check_standalone_pointwise_under_strict_goal(
     arena_length: u64,
     goal_handle: u64
 ) -> bool8 {
-    match !has_split && citation_count == 1u64 && !citation_has_descent && citation_is_statement_evidence && goal_handle < arena_length && goal_handle < nodes.length {
+    let outcome: bool8 = match !has_split && citation_count == 1u64 && !citation_has_descent && citation_is_statement_evidence && goal_handle < arena_length
+            && goal_handle < nodes.length {
         false -> false,
         true -> {
             let goal_kind: u8 = nodes[goal_handle].kind;
             goal_kind == |ar|::TERM_SQUASH || goal_kind == |ar|::TERM_BOX
         }
-    }
+    };
+    outcome
 }

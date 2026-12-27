@@ -87,6 +87,20 @@ impl<'input> SideTableTyper<'input> {
             }
             selected = TypeId::new(row.data_third).map(|ty| (ty, candidate.symbol));
         }
+        if self.in_transition && selected.is_some() {
+            use syntax_trees::dispatch::{Rule, Violation};
+            let violation = Violation {
+                rule: Rule::OperatorCall,
+                span,
+            };
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                span,
+                None,
+                None,
+                violation.to_string(),
+            );
+        }
         Ok(selected)
     }
 

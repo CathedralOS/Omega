@@ -91,10 +91,10 @@ ImplBeta satisfies Compute {
 }
 
 machine entry() reaches Compute invokes Compute crashes? Trap {
-    transition Compute::answer() == EXPECTED {
+    match Compute::answer() == EXPECTED {
         true -> ok(),
         false -> bad()
-    }
+    };
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }

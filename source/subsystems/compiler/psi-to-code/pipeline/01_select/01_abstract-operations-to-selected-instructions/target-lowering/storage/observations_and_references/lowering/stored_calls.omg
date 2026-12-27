@@ -69,7 +69,7 @@ public machine structural_access_covers(
     available_access: u8,
     requested_access: u8
 ) -> bool8 {
-    match requested_access <= |oar|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: bool8 = match requested_access <= |oar|::ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
             match available_access == |oar|::ACCESS_OWNED {
@@ -88,7 +88,8 @@ public machine structural_access_covers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_origin(
@@ -102,7 +103,7 @@ public machine classify_native_root_extent(
     has_captured_storage_path: bool8,
     is_native_enclosing_storage: bool8
 ) -> u8 {
-    match has_captured_storage_path && !is_native_enclosing_storage {
+    transition has_captured_storage_path && !is_native_enclosing_storage {
         true -> EXTENT_PROJECTED,
         false -> EXTENT_WITHIN_REGION
     }
@@ -111,7 +112,7 @@ public machine classify_native_root_extent(
 public machine classify_projection_step(
     has_runtime_index: bool8
 ) -> u8 {
-    match has_runtime_index {
+    transition has_runtime_index {
         true -> PROJECTION_STEP_ELEMENT,
         false -> PROJECTION_STEP_EXACT
     }
@@ -124,15 +125,17 @@ machine accesses_match_loop(
 ) -> bool8
     requires actual_accesses.length == formal_accesses.length
     requires argument_index <= actual_accesses.length
-    terminates by actual_accesses.length - argument_index {
-    transition argument_index < actual_accesses.length {
+    terminates by actual_accesses.length - argument_index
+{
+    let outcome: bool8 = match argument_index < actual_accesses.length {
         false -> true,
         true ->
             match actual_accesses[argument_index] == formal_accesses[argument_index] {
                 false -> false,
                 true -> accesses_match_loop(actual_accesses, formal_accesses, argument_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_preserved_boundary_call(
@@ -145,20 +148,21 @@ public machine validate_preserved_boundary_call(
     actual_structural_accesses: @[u8],
     formal_structural_accesses: @[u8]
 ) -> bool8 {
-    match is_selected_call || has_completion_claim_sources || has_completion_receipts || !boundary_uniquely_preserved {
+    let outcome: bool8 = match is_selected_call || has_completion_claim_sources || has_completion_receipts || !boundary_uniquely_preserved {
         true -> false,
         false ->
             match actual_scalar_count == formal_scalar_count && actual_structural_accesses.length == formal_structural_accesses.length {
                 false -> false,
                 true -> accesses_match_loop(actual_structural_accesses, formal_structural_accesses, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_stored_origin_effect(
     request: StoredOriginEffectRequest
 ) -> u8 {
-    match request.origin_kind == ORIGIN_KIND_CAPTURED_ENTRY_SLOT {
+    let outcome: u8 = match request.origin_kind == ORIGIN_KIND_CAPTURED_ENTRY_SLOT {
         true ->
             match request.parameter_available {
                 true -> EFFECT_ACTION_INCOMING,
@@ -197,7 +201,8 @@ public machine classify_stored_origin_effect(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_staged_write_candidate(
@@ -207,7 +212,7 @@ public machine validate_staged_write_candidate(
         request.source_access,
         request.requested_access
     );
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true ->
             match request.destination_count > 1u64 {
@@ -215,7 +220,8 @@ public machine validate_staged_write_candidate(
                 true ->
                     request.candidate_count > 0u64 && request.has_previous_reference && request.previous_carrier_matches && request.previous_referent_matches
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -277,15 +283,17 @@ machine contains_u64_id(
     index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
-    transition index < ids.length {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match index < ids.length {
         false -> false,
         true ->
             match ids[index] == needle {
                 true -> true,
                 false -> contains_u64_id(ids, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine unknown_contents_admitted_by_owners(
@@ -294,8 +302,9 @@ machine unknown_contents_admitted_by_owners(
     index: u64
 ) -> bool8
     requires index <= unknown_contents.length
-    terminates by unknown_contents.length - index {
-    transition index < unknown_contents.length {
+    terminates by unknown_contents.length - index
+{
+    let outcome: bool8 = match index < unknown_contents.length {
         false -> true,
         true -> {
             let row: UnknownContentsRow = unknown_contents[index];
@@ -309,7 +318,8 @@ machine unknown_contents_admitted_by_owners(
                 true -> unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `has_inline_views` in `call_result_origins.rs`:
@@ -321,7 +331,7 @@ public machine classify_inline_views(
     unknown_contents: @[UnknownContentsRow],
     execution_owner_type_ids: @[u64]
 ) -> u8 {
-    match inventory_resolved {
+    let outcome: u8 = match inventory_resolved {
         false -> INLINE_VIEWS_UNRESOLVED,
         true ->
             match unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, 0u64) {
@@ -332,7 +342,8 @@ public machine classify_inline_views(
                         false -> INLINE_VIEWS_ABSENT
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `project` in `call_result_origins.rs`:
@@ -350,7 +361,7 @@ public machine project_descriptor_call_origin(
         exact: false,
         indirect: false
     };
-    match origin.kind == CALL_ORIGIN_EMPTY {
+    let outcome: ProjectedDescriptorOrigin = match origin.kind == CALL_ORIGIN_EMPTY {
         true -> ProjectedDescriptorOrigin {
                 kind: TARGET_ORIGIN_EMPTY,
                 machine_or_source_id: 0u64,
@@ -384,7 +395,8 @@ public machine project_descriptor_call_origin(
                         false -> unsupported
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with multiplicity & inline-view gating in `call_result_origins::retain`.
@@ -392,7 +404,7 @@ public machine classify_call_result_origin_retention(
     multiplicity: u8,
     inline_views_state: u8
 ) -> u8 {
-    match multiplicity == MULTIPLICITY_LINEAR {
+    let outcome: u8 = match multiplicity == MULTIPLICITY_LINEAR {
         true -> RETAIN_ORIGIN_SKIP_LINEAR,
         false ->
             match multiplicity == MULTIPLICITY_COPY || multiplicity == MULTIPLICITY_AFFINE {
@@ -407,5 +419,6 @@ public machine classify_call_result_origin_retention(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -77,7 +77,7 @@ machine append_byte_raw(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match position < output.length {
+    let outcome: |summary|::SummaryWriteResult = match position < output.length {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
             match write_output {
@@ -88,7 +88,8 @@ machine append_byte_raw(
             };
             |summary|::SummaryWriteResult { ok: true, written: position + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -100,7 +101,7 @@ machine copy_bytes_loop(
     requires index <= source.length
     terminates by source.length - index
 {
-    transition {
+    match {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
             |byte_observation|::store_u64_le(output, index, |byte_observation|::load_u64_le(source, index));
             |byte_observation|::store_u64_le(output, index + 8u64, |byte_observation|::load_u64_le(source, index + 8u64));
@@ -117,7 +118,7 @@ machine copy_bytes_loop(
             copy_bytes_loop(output, source, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine append_bytes_raw(
@@ -129,7 +130,7 @@ machine append_bytes_raw(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match source.length <= output.length - position {
+    let outcome: |summary|::SummaryWriteResult = match source.length <= output.length - position {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
             match write_output {
@@ -138,7 +139,8 @@ machine append_bytes_raw(
             };
             |summary|::SummaryWriteResult { ok: true, written: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine count_u64_digits_dry_loop(
@@ -151,7 +153,7 @@ machine count_u64_digits_dry_loop(
     ensures result <= 20u64
     terminates by 20u64 - inside_number
 {
-    match value >= 10u64 && inside_number < 20u64 {
+    transition value >= 10u64 && inside_number < 20u64 {
         false -> inside_number,
         true -> count_u64_digits_dry_loop(value / 10u64, inside_number + 1u64)
     }
@@ -166,7 +168,7 @@ machine then_bytes(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_bytes_raw(output, previous_write.written, source, write_output)
     }
@@ -181,7 +183,7 @@ machine then_u64(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: |summary|::SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match write_output {
@@ -194,7 +196,8 @@ machine then_u64(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_cause_of_loop(
@@ -213,7 +216,7 @@ machine write_cause_of_loop(
     ensures result.written <= output.length
     terminates by limit - index
 {
-    match index < limit {
+    let outcome: |summary|::SummaryWriteResult = match index < limit {
         false -> |summary|::SummaryWriteResult { ok: true, written: written },
         true -> {
             let byte: u8 = message[index];
@@ -267,7 +270,8 @@ machine write_cause_of_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_cause_of(
@@ -278,7 +282,7 @@ public machine write_cause_of(
 {
     let end: u64 = |diagnostics|::find_cause_cutoff(message);
     let preflight: |summary|::SummaryWriteResult = write_cause_of_loop(message, end, 0u64, false, false, out, 0u64, false);
-    match preflight.ok {
+    transition preflight.ok {
         false -> |summary|::SummaryWriteResult { ok: false, written: 0u64 },
         true -> write_cause_of_loop(message, end, 0u64, false, false, out, 0u64, true)
     }
@@ -299,10 +303,11 @@ machine fnv1a_bytes_loop(
     requires index <= bytes.length
     terminates by bytes.length - index
 {
-    match index < bytes.length {
+    let outcome: u64 = match index < bytes.length {
         false -> hash,
         true -> fnv1a_bytes_loop(fnv1a_step(hash, bytes[index]), bytes, index + 1u64)
-    }
+    };
+    outcome
 }
 
 public machine fnv1a_cause_hash(
@@ -325,14 +330,15 @@ machine append_hex_byte(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match write_output {
+    let outcome: |summary|::SummaryWriteResult = match write_output {
         true -> |summary|::append_hex_u8_2(output, position, byte),
         false ->
             match 2u64 <= output.length - position {
                 false -> |summary|::SummaryWriteResult { ok: false, written: position },
                 true -> |summary|::SummaryWriteResult { ok: true, written: position + 2u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_escaped_literal_bytes_loop(
@@ -347,7 +353,7 @@ machine write_escaped_literal_bytes_loop(
     ensures result.written <= output.length
     terminates by bytes.length - index
 {
-    match index < bytes.length {
+    let outcome: |summary|::SummaryWriteResult = match index < bytes.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
             let byte: u8 = bytes[index];
@@ -392,7 +398,8 @@ machine write_escaped_literal_bytes_loop(
                 true -> write_escaped_literal_bytes_loop(output, after_escaped_byte.written, bytes, index + 1u64, write_output)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_diagnostic_row_inner(
@@ -406,7 +413,7 @@ machine write_diagnostic_row_inner(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
+    let outcome: |summary|::SummaryWriteResult = match row.message_offset <= messages_pool.length && row.message_length <= messages_pool.length - row.message_offset {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> {
             let after_severity: |summary|::SummaryWriteResult = match row.severity {
@@ -454,7 +461,8 @@ machine write_diagnostic_row_inner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_diagnostic_row(
@@ -468,7 +476,7 @@ public machine write_diagnostic_row(
     ensures result.written <= out.length
 {
     let preflight: |summary|::SummaryWriteResult = write_diagnostic_row_inner(out, position, messages_pool, row, verbose, false);
-    match preflight.ok {
+    transition preflight.ok {
         false -> |summary|::SummaryWriteResult { ok: false, written: position },
         true -> write_diagnostic_row_inner(out, position, messages_pool, row, verbose, true)
     }
@@ -488,7 +496,7 @@ machine write_ordered_loop(
     ensures result.written <= output.length
     terminates by rows.length - index
 {
-    match index < rows.length {
+    let outcome: |summary|::SummaryWriteResult = match index < rows.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
             let after_diagnostic_row: |summary|::SummaryWriteResult = write_diagnostic_row_inner(
@@ -504,7 +512,8 @@ machine write_ordered_loop(
                 true -> write_ordered_loop(output, after_diagnostic_row.written, messages_pool, rows, index + 1u64, verbose, write_output)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_ordered_diagnostics(
@@ -516,7 +525,7 @@ public machine write_ordered_diagnostics(
     ensures result.written <= out.length
 {
     let preflight: |summary|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose, false);
-    match preflight.ok {
+    let outcome: DiagnosticWriteResult = match preflight.ok {
         false -> failed_diagnostic_write(0u64, 0u64),
         true -> {
             let after_all_rows: |summary|::SummaryWriteResult = write_ordered_loop(out, 0u64, messages_pool, rows, 0u64, verbose, true);
@@ -529,7 +538,8 @@ public machine write_ordered_diagnostics(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_running_registered_tests_loop(
@@ -539,14 +549,15 @@ machine all_running_registered_tests_loop(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    match index < rows.length {
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match rows[index].context_byte == RUNNING_REGISTERED_TESTS_CONTEXT {
                 false -> false,
                 true -> all_running_registered_tests_loop(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal_loop(
@@ -558,7 +569,7 @@ machine bytes_equal_loop(
     requires index <= left_slice.length
     terminates by left_slice.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
             match |byte_observation|::load_u64_le(left_slice, index) == |byte_observation|::load_u64_le(bytes, index) && |byte_observation|::load_u64_le(
                     left_slice,
@@ -581,7 +592,8 @@ machine bytes_equal_loop(
                 true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine cause_matches_group(
@@ -592,14 +604,15 @@ machine cause_matches_group(
     cause_hash: u64,
     cause: @[u8]
 ) -> bool8 {
-    match group.cause_hash == cause_hash && group.stage_byte == stage_byte && group.context_byte == context_byte && group.cause_length == cause.length {
+    let outcome: bool8 = match group.cause_hash == cause_hash && group.stage_byte == stage_byte && group.context_byte == context_byte && group.cause_length == cause.length {
         false -> false,
         true ->
             match group.cause_offset <= cause_arena.length && group.cause_length <= cause_arena.length - group.cause_offset {
                 false -> false,
                 true -> bytes_equal_loop(@cause_arena[group.cause_offset..group.cause_offset + group.cause_length], cause, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_cause_linear_loop(
@@ -617,14 +630,15 @@ machine find_cause_linear_loop(
     ensures result <= cause_count
     terminates by cause_count - index
 {
-    match index < cause_count {
+    let outcome: u64 = match index < cause_count {
         false -> cause_count,
         true ->
             match cause_matches_group(causes[index], cause_arena, stage_byte, context_byte, cause_hash, cause) {
                 true -> index,
                 false -> find_cause_linear_loop(causes, cause_count, cause_arena, stage_byte, context_byte, cause_hash, cause, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_power_of_two_at_least_16(
@@ -647,7 +661,7 @@ machine fill_u32_loop(
             buffer[index] = value;
             fill_u32_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_cause_slot_loop(
@@ -671,7 +685,7 @@ machine find_cause_slot_loop(
     ensures result <= cause_count
     terminates by slot_count - probes
 {
-    match probes < slot_count {
+    let outcome: u64 = match probes < slot_count {
         false -> cause_count,
         true -> {
             let slot_entry: u32 = slots[slot];
@@ -702,7 +716,8 @@ machine find_cause_slot_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_cause_slot_loop(
@@ -718,7 +733,7 @@ machine insert_cause_slot_loop(
     requires probes <= slot_count
     terminates by slot_count - probes
 {
-    match probes < slot_count {
+    let outcome: bool8 = match probes < slot_count {
         false -> false,
         true ->
             match slots[slot] == EMPTY_CAUSE_SLOT {
@@ -732,7 +747,8 @@ machine insert_cause_slot_loop(
                     insert_cause_slot_loop(slots, slot_count, cause_index, next_slot, probes + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rehash_insert_all_loop(
@@ -749,7 +765,7 @@ machine rehash_insert_all_loop(
     requires index <= cause_count
     terminates by cause_count - index
 {
-    match index < cause_count {
+    let outcome: bool8 = match index < cause_count {
         false -> true,
         true -> {
             let mask: u64 = slot_count - 1u64;
@@ -760,7 +776,8 @@ machine rehash_insert_all_loop(
                 true -> rehash_insert_all_loop(slots, slot_count, causes, cause_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_power_of_two_slot_count_loop(
@@ -771,7 +788,7 @@ machine next_power_of_two_slot_count_loop(
     requires current >= 16u64 && current <= needed
     terminates by needed - current
 {
-    match current >= needed || current > maximum_slots / 2u64 || current > 4611686018427387904u64 {
+    let outcome: u64 = match current >= needed || current > maximum_slots / 2u64 || current > 4611686018427387904u64 {
         true -> current,
         false -> {
             let doubled: u64 = current + current;
@@ -784,14 +801,15 @@ machine next_power_of_two_slot_count_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_power_of_two_slot_count(
     needed: u64,
     maximum_slots: u64
 ) -> u64 {
-    match needed <= 16u64 {
+    transition needed <= 16u64 {
         true -> 16u64,
         false -> next_power_of_two_slot_count_loop(needed, 16u64, maximum_slots)
     }
@@ -824,7 +842,7 @@ machine build_cause_groups_loop(
     ensures result.cause_count <= causes.length
     terminates by rows.length - position
 {
-    match position < rows.length {
+    let outcome: GroupBuildResult = match position < rows.length {
         false -> GroupBuildResult { ok: true, cause_count: cause_count },
         true -> {
             let row: DiagnosticRow = rows[position];
@@ -1095,7 +1113,8 @@ machine build_cause_groups_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stable insertion sort of causes[0..count] by descending group.count
@@ -1124,7 +1143,7 @@ machine insert_group_by_descending_count(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_causes_by_descending_count(
@@ -1143,7 +1162,7 @@ machine sort_causes_by_descending_count(
             insert_group_by_descending_count(causes, group_to_insert, index);
             sort_causes_by_descending_count(causes, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine write_attached_notes_loop(
@@ -1160,7 +1179,7 @@ machine write_attached_notes_loop(
     ensures result.written <= output.length
     terminates by rows.length - note_index
 {
-    match note_index < rows.length {
+    let outcome: |summary|::SummaryWriteResult = match note_index < rows.length {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
             let note_row: DiagnosticRow = rows[note_index];
@@ -1175,7 +1194,8 @@ machine write_attached_notes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_primary_with_notes(
@@ -1192,7 +1212,7 @@ machine write_primary_with_notes(
     ensures result.written <= output.length
 {
     let after_primary: |summary|::SummaryWriteResult = write_diagnostic_row_inner(output, position, messages_pool, rows[row_index], every, write_output);
-    match after_primary.ok {
+    transition after_primary.ok {
         false -> after_primary,
         true -> write_attached_notes_loop(output, after_primary.written, messages_pool, rows, row_index + 1u64, every, write_output)
     }
@@ -1213,7 +1233,7 @@ machine write_verbose_chain_loop(
     ensures result.written <= output.length
     terminates by remaining
 {
-    match remaining == 0u64 {
+    let outcome: |summary|::SummaryWriteResult = match remaining == 0u64 {
         true -> |summary|::SummaryWriteResult { ok: true, written: position },
         false ->
             match current < rows.length {
@@ -1258,7 +1278,8 @@ machine write_verbose_chain_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_sorted_groups_loop(
@@ -1280,7 +1301,7 @@ machine write_sorted_groups_loop(
     ensures result.written <= output.length
     terminates by cause_count - index
 {
-    match index < cause_count {
+    let outcome: |summary|::SummaryWriteResult = match index < cause_count {
         false -> |summary|::SummaryWriteResult { ok: true, written: position },
         true -> {
             let group: CauseGroup = causes[index];
@@ -1341,7 +1362,8 @@ machine write_sorted_groups_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_grouped_diagnostics(
@@ -1358,7 +1380,7 @@ public machine write_grouped_diagnostics(
     ensures result.written <= out.length
 {
     let all_rows_from_tests: bool8 = all_running_registered_tests_loop(rows, 0u64);
-    match |diagnostics|::should_bypass_diagnostic_grouping(rows.length, all_rows_from_tests) {
+    let outcome: DiagnosticWriteResult = match |diagnostics|::should_bypass_diagnostic_grouping(rows.length, all_rows_from_tests) {
         true -> write_ordered_diagnostics(out, messages_pool, rows, every),
         false ->
             match every && next_member_scratch.length < rows.length {
@@ -1427,5 +1449,6 @@ public machine write_grouped_diagnostics(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

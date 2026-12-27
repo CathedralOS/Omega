@@ -11,7 +11,8 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -37,7 +39,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -49,7 +52,8 @@ machine assert_equal_u32(
 // 1. Copy-target reconciliation: resolved beats late-bound, same-custody copies pick earlier symbol, mismatch refuses.
 public machine test_copy_target_reconciliation_and_earlier_symbol_selection()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 3];
     // Symbols 0 and 1 share declaration source 42 and symbol kind 3 (copies of same declaration).
     // Symbol 2 has a different declaration source 99.
@@ -114,7 +118,8 @@ public machine test_copy_target_reconciliation_and_earlier_symbol_selection()
 // 2. Expression candidate grouping merges compiler copies and rejects static position disagreement.
 public machine test_expression_candidate_grouping_and_position_conflict_refusal()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 1];
     custody[0u64] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
         symbol_kind: 3u32,
@@ -184,7 +189,8 @@ public machine test_expression_candidate_grouping_and_position_conflict_refusal(
 // 3. Trait operation-record diamond inheritance deduplication and cross-trait short-name qualification.
 public machine test_trait_operation_record_diamond_inheritance_and_qualification()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Diamond: Child(0) -> Left(1), Right(2) -> Root(3).
     // Root(3) declares `shared` (member_symbol 10, hash 500) -> deduplicated once!
     // Left(1) declares `clash` (member_symbol 11, hash 600).
@@ -293,7 +299,8 @@ public machine test_trait_operation_record_diamond_inheritance_and_qualification
 // 4. Normalized static operand finalization upgrades late-bound static entries and rejects conflicts.
 public machine test_normalized_static_operand_finalization_and_custody_refusal()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable occurrences: [|selection_reconciliation_and_groups|::RecordedSelectionOccurrence; 1];
     occurrences[0u64] = |selection_reconciliation_and_groups|::RecordedSelectionOccurrence {
         source_span_key: 888u64,
@@ -341,7 +348,8 @@ public machine test_normalized_static_operand_finalization_and_custody_refusal()
 // 5. Machine cohort filtering, call/transition candidate eligibility, and conformance reference validation.
 public machine test_statement_call_and_cohort_gating()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(5u32, 5u32, true, false), true);
     assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, true), true);
     assert_equal_bool(|ss|::machine_ordinal_in_selection_cohort(2u32, 5u32, true, false), false);
@@ -364,7 +372,8 @@ public machine test_statement_call_and_cohort_gating()
 // 6. Existing occurrence lookup handles active-cohort call reclassification, intrinsic conflicts, and duplicates.
 public machine test_existing_occurrence_reclassification_and_conflicts()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|ss|::ExistingSelectionEntry; 3];
     // Entry 0: old unselected cohort call symbol 10 at span 100.
     entries[0u64] = |ss|::ExistingSelectionEntry {
@@ -456,7 +465,8 @@ public machine test_existing_occurrence_reclassification_and_conflicts()
 // 7. Unique occurrence appending deduplicates attached static-argument occurrence IDs.
 public machine test_unique_occurrence_append()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u32; 4];
     buffer[0u64] = 0u32;
     buffer[1u64] = 0u32;
@@ -476,7 +486,8 @@ public machine test_unique_occurrence_append()
 // 8. Call candidate short-circuit and static-argument scan gate.
 public machine test_call_candidate_short_circuit_and_static_argument_scan_gate()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let normal_call: |selection_reconciliation_and_groups|::CallCandidateFilterInput = |selection_reconciliation_and_groups|::CallCandidateFilterInput {
         is_source_origin: true,
         has_callback_result_relation: false,
@@ -552,7 +563,8 @@ public machine test_call_candidate_short_circuit_and_static_argument_scan_gate()
 
 public machine test_rejects_group_and_trait_closure_capacity_truncation()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 1] = [|selection_reconciliation_and_groups|::SymbolCustodyRow { symbol_kind: 3u32, has_declaration_source: true, declaration_source_id: 1u32 }];
     let target: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
         target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
@@ -617,7 +629,8 @@ public machine test_rejects_group_and_trait_closure_capacity_truncation()
 
 public machine test_wired_authored_selection_ledger_entrypoints()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable filt: |selection_reconciliation_and_groups|::CallCandidateFilterInput;
     assert_equal_bool(|ep|::authored_selection_should_record_call_candidate(filt), false);
     assert_equal_bool(|ep|::authored_selection_validate_conformance_reference(true, true), true);
@@ -628,7 +641,8 @@ public machine test_wired_authored_selection_ledger_entrypoints()
 // 9. Indexed O(N) candidate grouping and O(M + O) static-operand finalization parity, prime/100% load, dirty scratch, and fail-closed twins.
 public machine test_indexed_grouping_and_static_operand_finalization_parity_and_scaling()
     satisfies Stage02AuthoredSelectionLedgerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 61 unique groups (prime) with 2 candidates each (122 candidates): copy 0 is late-bound, copy 1 is resolved.
     mutable custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 61];
     mutable candidates: [|selection_reconciliation_and_groups|::ExpressionCandidateRow; 122];
@@ -754,14 +768,15 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 7777u32;
                 dirty_fill_u32(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_custody(
@@ -769,8 +784,9 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
         index: u64
     )
         requires cust.length == 61u64 && index <= 61u64
-        terminates by 61u64 - index {
-        transition index < 61u64 {
+        terminates by 61u64 - index
+    {
+        match index < 61u64 {
             false -> {},
             true -> {
                 cust[index] = |selection_reconciliation_and_groups|::SymbolCustodyRow {
@@ -780,7 +796,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                 };
                 fill_custody(cust, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_candidates(
@@ -788,8 +804,9 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
         index: u64
     )
         requires cands.length == 122u64 && index <= 61u64
-        terminates by 61u64 - index {
-        transition index < 61u64 {
+        terminates by 61u64 - index
+    {
+        match index < 61u64 {
             false -> {},
             true -> {
                 let id_u32: u32 = index as u32;
@@ -822,7 +839,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                 };
                 fill_candidates(cands, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_groups_match(
@@ -832,8 +849,9 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     )
         crashes? Trap
         requires left_slice.length == 61u64 && bytes.length == 61u64 && index <= 61u64
-        terminates by 61u64 - index {
-        transition index < 61u64 {
+        terminates by 61u64 - index
+    {
+        match index < 61u64 {
             false -> {},
             true -> {
                 assert_equal_bool(left_slice[index].source_span_key == bytes[index].source_span_key, true);
@@ -843,7 +861,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                 assert_equal_u32(left_slice[index].target.symbol_or_late_binding, bytes[index].target.symbol_or_late_binding);
                 verify_groups_match(left_slice, bytes, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_static_occurrences(
@@ -853,8 +871,9 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
         index: u64
     )
         requires r_occs.length == 72u64 && i_occs.length == 72u64 && ops.length == 64u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 match index < 64u64 {
@@ -900,7 +919,7 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
                 };
                 fill_static_occurrences(r_occs, i_occs, ops, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_occurrences_match(
@@ -910,14 +929,15 @@ public machine test_indexed_grouping_and_static_operand_finalization_parity_and_
     )
         crashes? Trap
         requires left_slice.length == 72u64 && bytes.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 assert_equal_u32(left_slice[index].target.target_kind, bytes[index].target.target_kind);
                 assert_equal_u32(left_slice[index].target.symbol_or_late_binding, bytes[index].target.symbol_or_late_binding);
                 verify_occurrences_match(left_slice, bytes, index + 1u64)
             }
-        }
+        };
     }
 }

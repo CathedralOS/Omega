@@ -96,7 +96,7 @@ machine release_error_buffer(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
+    let outcome: OptionsParseOutcome = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
         |byte_buffers|::BufferCreateOutcome::Failed -> OptionsParseOutcome::Error { message: |byte_buffers|::BufferCreateOutcome::Failed },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable message_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -105,7 +105,8 @@ machine release_error_buffer(
                 message: |byte_buffers|::BufferCreateOutcome::Ok { buffer: move message_buffer }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_target_profile(
@@ -138,7 +139,7 @@ public machine options_parse(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(512u64) {
+    let outcome: OptionsParseOutcome = match |runtime|::arena_create(512u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> release_error_buffer("failed to allocate option arena"),
         |runtime|::TextArenaCreateOutcome::Ok { arena as entries_arena } ->
             match |runtime|::record_list_create(16u64, 8u64) {
@@ -199,7 +200,8 @@ public machine options_parse(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine parse_entries_loop(
         arguments: @|runtime|::DynamicArguments,
@@ -210,7 +212,7 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < arguments.spans.count {
+        let outcome: OptionsParseOutcome = match cursor < arguments.spans.count {
             false -> check_entries_and_parse_flags(arguments, cursor, move options),
             true ->
                 match |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor)) {
@@ -256,7 +258,8 @@ public machine options_parse(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_entries_and_parse_flags(
@@ -268,13 +271,14 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition options.entries_spans.count == 0u64 {
+        let outcome: OptionsParseOutcome = match options.entries_spans.count == 0u64 {
             true -> {
                 options_release(move options);
                 release_error_buffer("expected a subsystem build.omg")
             },
             false -> parse_flags_loop(arguments, cursor, move options)
-        }
+        };
+        outcome
     }
 
     machine parse_flags_loop(
@@ -286,7 +290,7 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < arguments.spans.count {
+        let outcome: OptionsParseOutcome = match cursor < arguments.spans.count {
             false -> OptionsParseOutcome::Ok { options: move options },
             true ->
                 match |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor)) {
@@ -334,7 +338,8 @@ public machine options_parse(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine invalid_option_error(
@@ -344,7 +349,7 @@ public machine options_parse(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let prefix: @[u8] = "invalid or repeated option: ";
-        transition |byte_buffers|::buffer_allocate(prefix.length +| flag.length +| 1u64) {
+        let outcome: OptionsParseOutcome = match |byte_buffers|::buffer_allocate(prefix.length +| flag.length +| 1u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> release_error_buffer(prefix),
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable message_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -353,7 +358,8 @@ public machine options_parse(
                     message: |byte_buffers|::BufferCreateOutcome::Ok { buffer: move message_buffer }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine unknown_target_error(
@@ -364,7 +370,7 @@ public machine options_parse(
         reaches |virtual_memory|::OsPageMemory {
         let prefix: @[u8] = "unknown target profile `";
         let suffix: @[u8] = "`; expected linux_arm64, linux_riscv64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, alpha_bootstrap, wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2, wasm64_wasi, or wasm64_freestanding";
-        transition |byte_buffers|::buffer_allocate(prefix.length +| target_name.length +| suffix.length +| 1u64) {
+        let outcome: OptionsParseOutcome = match |byte_buffers|::buffer_allocate(prefix.length +| target_name.length +| suffix.length +| 1u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> release_error_buffer("unknown target profile"),
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable message_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -373,7 +379,8 @@ public machine options_parse(
                     message: |byte_buffers|::BufferCreateOutcome::Ok { buffer: move message_buffer }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine set_target_option(
@@ -385,7 +392,7 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor +| 1u64)) {
+        let selected_outcome: OptionsParseOutcome = match |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor +| 1u64)) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 options_release(move options);
                 release_error_buffer("failed to copy target option")
@@ -409,7 +416,8 @@ public machine options_parse(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine set_profile_option(
@@ -421,7 +429,7 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor +| 1u64)) {
+        let outcome: OptionsParseOutcome = match |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor +| 1u64)) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 options_release(move options);
                 release_error_buffer("failed to copy profile option")
@@ -433,7 +441,8 @@ public machine options_parse(
                 updated.profile_name = move profile_buffer;
                 parse_flags_loop(arguments, cursor +| 2u64, move updated)
             }
-        }
+        };
+        outcome
     }
 
     machine copy_remaining_build_arguments(
@@ -445,7 +454,7 @@ public machine options_parse(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < arguments.spans.count {
+        let outcome: OptionsParseOutcome = match cursor < arguments.spans.count {
             false -> OptionsParseOutcome::Ok { options: move options },
             true ->
                 match |runtime|::arena_copy_to_new_buffer(@arguments.arena, |runtime|::span_list_get(@arguments.spans, cursor)) {
@@ -482,7 +491,8 @@ public machine options_parse(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -493,7 +503,7 @@ public machine options_parse_slice(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(512u64) {
+    let outcome: OptionsParseOutcome = match |runtime|::arena_create(512u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> release_error_buffer("failed to allocate slice arguments arena"),
         |runtime|::TextArenaCreateOutcome::Ok { arena } ->
             match |runtime|::record_list_create(16u64, 8u64) {
@@ -503,7 +513,8 @@ public machine options_parse_slice(
                 },
                 |runtime|::RecordListCreateOutcome::Ok { list as spans } -> fill_slice(items, 0u64, move arena, move spans)
             }
-    }
+    };
+    outcome
 
     machine fill_slice(
         items: @[@[u8]],
@@ -515,7 +526,7 @@ public machine options_parse_slice(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition position < items.length {
+        let outcome: OptionsParseOutcome = match position < items.length {
             false -> {
                 let dynamic_arguments: |runtime|::DynamicArguments = |runtime|::DynamicArguments { arena: move arena, spans: move spans };
                 let parsed: OptionsParseOutcome = options_parse(@dynamic_arguments, 0u64);
@@ -540,7 +551,8 @@ public machine options_parse_slice(
                                 fill_slice(items, position +| 1u64, move next_arena, move next_spans)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -556,13 +568,14 @@ machine normalize_canonical_forward_slashes(
     };
     |byte_buffers|::buffer_clear(destination);
     let wrote: bool8 = copy_slashes(input, start_position, destination);
-    match wrote {
+    let outcome: bool8 = match wrote {
         false -> false,
         true -> {
             trim_trailing_slash(destination);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_slashes(
         input: @[u8],
@@ -571,7 +584,7 @@ machine normalize_canonical_forward_slashes(
     ) -> bool8
         reaches none
         terminates? {
-        transition position < input.length {
+        let outcome: bool8 = match position < input.length {
             false -> true,
             true -> {
                 let byte_now: u8 = match input[position] == 92u8 {
@@ -583,7 +596,8 @@ machine normalize_canonical_forward_slashes(
                     true -> copy_slashes(input, position +| 1u64, destination)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine trim_trailing_slash(
@@ -591,7 +605,7 @@ machine normalize_canonical_forward_slashes(
     )
         terminates?
         reaches none {
-        transition destination.length > 1u64 {
+        match destination.length > 1u64 {
             false -> {},
             true -> {
                 let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@destination.run);
@@ -604,7 +618,7 @@ machine normalize_canonical_forward_slashes(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -616,7 +630,7 @@ machine resolve_omega_executable(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(512u64) {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(512u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as environment_initial } ->
             match |runtime|::read_env_to_buffer("OMEGA_BIN", move environment_initial) {
@@ -640,7 +654,8 @@ machine resolve_omega_executable(
                     blocks? try_repo_binaries(canonical_root)
                 }
             }
-    }
+    };
+    outcome
 
     machine try_repo_binaries(
         canonical_root: @[u8]
@@ -655,7 +670,7 @@ machine resolve_omega_executable(
             true -> "target/release/omega.exe",
             false -> "target/release/omega"
         };
-        transition blocks? try_candidate(canonical_root, release_relative_path, is_windows) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match blocks? try_candidate(canonical_root, release_relative_path, is_windows) {
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move buffer },
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 let debug_relative_path: @[u8] = match is_windows {
@@ -667,7 +682,8 @@ machine resolve_omega_executable(
                     |byte_buffers|::BufferCreateOutcome::Failed -> fallback_path_name(is_windows)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_candidate(
@@ -679,7 +695,7 @@ machine resolve_omega_executable(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(canonical_root.length +| relative_path.length +| 8u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(canonical_root.length +| relative_path.length +| 8u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_initial } ->
                 match |byte_buffers|::path_join_to_buffer(move path_initial, canonical_root, relative_path, is_windows) {
@@ -699,7 +715,8 @@ machine resolve_omega_executable(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine fallback_path_name(
@@ -712,14 +729,15 @@ machine resolve_omega_executable(
             true -> "omega.exe",
             false -> "omega"
         };
-        transition |byte_buffers|::buffer_allocate(executable_name.length +| 1u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(executable_name.length +| 1u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable name_buffer: |byte_buffers|::DynamicBytes = move buffer;
                 _ = |byte_buffers|::buffer_write_bytes(@mutable name_buffer, executable_name);
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer: move name_buffer }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -730,7 +748,7 @@ public machine resolve_temporary_directory(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory {
-    transition try_environment_temporary("TEMP") {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match try_environment_temporary("TEMP") {
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> |byte_buffers|::BufferCreateOutcome::Ok { buffer: move buffer },
         |byte_buffers|::BufferCreateOutcome::Failed ->
             match try_environment_temporary("TMP") {
@@ -749,7 +767,8 @@ public machine resolve_temporary_directory(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine try_environment_temporary(
         variable_name: @[u8]
@@ -757,7 +776,7 @@ public machine resolve_temporary_directory(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(256u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(256u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } ->
                 match |runtime|::read_env_to_buffer(variable_name, move buffer) {
@@ -780,7 +799,8 @@ public machine resolve_temporary_directory(
                         |byte_buffers|::BufferCreateOutcome::Failed
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -820,14 +840,15 @@ machine write_all_checked(
     blocks?
     terminates?
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation {
-    transition |byte_observation|::no_nul(path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true ->
             match blocks? |filesystem|::Filesystem::write_all(path as + |filesystem_host|::Path, bytes) {
                 |filesystem|::UnitResult::Ok -> true,
                 |filesystem|::UnitResult::Error { kind as _ } -> false
             }
-    }
+    };
+    outcome
 }
 
 machine remove_file_checked(
@@ -835,12 +856,12 @@ machine remove_file_checked(
 )
     blocks?
     reaches |filesystem_authority|::FilesystemNamespaceMutation {
-    transition |byte_observation|::no_nul(path) && path.length > 0u64 {
+    match |byte_observation|::no_nul(path) && path.length > 0u64 {
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove(path as + |filesystem_host|::Path);
         },
         false -> {}
-    }
+    };
 }
 
 machine append_escaped_batch_line(
@@ -851,10 +872,11 @@ machine append_escaped_batch_line(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition escape_step(move arena, text, 0u64) {
+    let outcome: |runtime|::TextArenaPushOutcome = match escape_step(move arena, text, 0u64) {
         |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena_on_error },
         |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as _ } -> |runtime|::arena_push_bytes(move first_arena, "\n")
-    }
+    };
+    outcome
 
     machine escape_step(
         arena: |runtime|::TextArena,
@@ -865,7 +887,7 @@ machine append_escaped_batch_line(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition position < text.length {
+        let outcome: |runtime|::TextArenaPushOutcome = match position < text.length {
             false -> |runtime|::TextArenaPushOutcome::Ok {
                     arena: move arena,
                     span: |runtime|::TextSpan { offset: 0u64, length: 0u64 }
@@ -894,7 +916,8 @@ machine append_escaped_batch_line(
                     |runtime|::TextArenaPushOutcome::Ok { arena as next_arena, span as _ } -> escape_step(move next_arena, text, position +| 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -914,7 +937,7 @@ machine unescape_tsv_into_buffer(
     ) -> bool8
         terminates?
         reaches none {
-        transition position < encoded.length {
+        let outcome: bool8 = match position < encoded.length {
             false -> true,
             true ->
                 match encoded[position] == 92u8 && position +| 1u64 < encoded.length {
@@ -947,7 +970,8 @@ machine unescape_tsv_into_buffer(
                             true -> step_decode(encoded, position +| 1u64, destination)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -959,7 +983,7 @@ machine unescape_tsv_into_arena(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(encoded.length +| 1u64, 32u64)) {
+    let outcome: |runtime|::TextArenaPushOutcome = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(encoded.length +| 1u64, 32u64)) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable decoded: |byte_buffers|::DynamicBytes = move buffer;
@@ -980,7 +1004,8 @@ machine unescape_tsv_into_arena(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_tab_field(
@@ -988,7 +1013,7 @@ machine find_tab_field(
     start: u64
 ) -> |runtime|::TextSpan
     reaches none {
-    transition start <= line.length {
+    let outcome: |runtime|::TextSpan = match start <= line.length {
         false -> |runtime|::TextSpan { offset: line.length, length: 0u64 },
         true ->
             match |byte_buffers|::find_byte_from(line, 9u8, start) {
@@ -998,7 +1023,8 @@ machine find_tab_field(
                 },
                 |byte_buffers|::FindOutcome::NotFound -> |runtime|::TextSpan { offset: start, length: line.length - start }
             }
-    }
+    };
+    outcome
 }
 
 machine parse_decimal_u64(
@@ -1015,7 +1041,7 @@ machine parse_decimal_u64(
         requires position <= slice.length
         reaches none
         terminates by slice.length - position {
-        transition position < slice.length {
+        let outcome: u64 = match position < slice.length {
             false -> accumulated,
             true -> {
                 let digit_byte: u8 = slice[position];
@@ -1024,7 +1050,8 @@ machine parse_decimal_u64(
                     true -> step_digits(slice, position + 1u64, accumulated *| 10u64 +| ((digit_byte - 48u8) as u64))
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1033,14 +1060,15 @@ machine purpose_slice_to_code(
     is_product: bool8
 ) -> u64
     reaches none {
-    transition |byte_buffers|::slice_equal(purpose_name, "product") || is_product {
+    let outcome: u64 = match |byte_buffers|::slice_equal(purpose_name, "product") || is_product {
         true -> |source_graph|::EXECUTED_PURPOSE_PRODUCT,
         false ->
             match |byte_buffers|::slice_equal(purpose_name, "tests") {
                 true -> |source_graph|::EXECUTED_PURPOSE_TESTS,
                 false -> |source_graph|::EXECUTED_PURPOSE_BUILD
             }
-    }
+    };
+    outcome
 }
 
 public data ClosureState {
@@ -1060,7 +1088,7 @@ public machine closure_state_create(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(4096u64) {
+    let outcome: ClosureStateCreateOutcome = match |runtime|::arena_create(4096u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> ClosureStateCreateOutcome::Failed,
         |runtime|::TextArenaCreateOutcome::Ok { arena } ->
             match |runtime|::record_list_create(NODE_STRIDE, 32u64) {
@@ -1090,7 +1118,8 @@ public machine closure_state_create(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ClosureStateCreateOutcome {
@@ -1132,7 +1161,7 @@ machine make_closure_error(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
+    let outcome: AuditClosureOutcome = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
         |byte_buffers|::BufferCreateOutcome::Failed ->
             AuditClosureOutcome::Error {
                 reason: |byte_buffers|::BufferCreateOutcome::Failed,
@@ -1146,7 +1175,8 @@ machine make_closure_error(
                 violations: move violations
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_closure_error_joined2(
@@ -1157,7 +1187,7 @@ machine make_closure_error_joined2(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(part_one.length +| part_two.length +| 4u64) {
+    let outcome: AuditClosureOutcome = match |byte_buffers|::buffer_allocate(part_one.length +| part_two.length +| 4u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> make_closure_error(part_one, move violations),
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable reason_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -1167,7 +1197,8 @@ machine make_closure_error_joined2(
                 violations: move violations
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_closure_error_joined4(
@@ -1181,7 +1212,7 @@ machine make_closure_error_joined4(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let needed: u64 = part_one.length +| part_two.length +| part_three.length +| part_four.length +| 8u64;
-    transition |byte_buffers|::buffer_allocate(needed) {
+    let outcome: AuditClosureOutcome = match |byte_buffers|::buffer_allocate(needed) {
         |byte_buffers|::BufferCreateOutcome::Failed -> make_closure_error(part_one, move violations),
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable reason_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -1192,7 +1223,8 @@ machine make_closure_error_joined4(
                 violations: move violations
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushCallerEdgesOutcome {
@@ -1209,7 +1241,7 @@ public machine audit_closure(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     mutable prepared_state: ClosureState = move state;
-    transition |runtime|::arena_ensure_flat(move prepared_state.arena) {
+    let outcome: AuditClosureOutcome = match |runtime|::arena_ensure_flat(move prepared_state.arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |runtime|::record_list_release(move prepared_state.nodes);
             |runtime|::record_list_release(move prepared_state.edges);
@@ -1239,7 +1271,8 @@ public machine audit_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_nodes_and_audit(
         state: ClosureState,
@@ -1251,14 +1284,15 @@ public machine audit_closure(
         reaches |virtual_memory|::OsPageMemory {
         let total_nodes: u64 = state.nodes.count;
         let check_nodes_outcome: AuditClosureOutcome = validate_each_node(@state, 0u64, total_nodes, move violations);
-        transition check_nodes_outcome {
+        let outcome: AuditClosureOutcome = match check_nodes_outcome {
             AuditClosureOutcome::Error { reason, violations as next_violations } -> {
                 closure_state_release(move state);
                 AuditClosureOutcome::Error { reason: move reason, violations: move next_violations }
             },
             AuditClosureOutcome::Ok { packages_count as _, product_edges as _, build_edges as _, violations as next_violations } ->
                 build_and_check_graph(move state, move next_violations)
-        }
+        };
+        outcome
     }
 
     machine validate_each_node(
@@ -1271,7 +1305,7 @@ public machine audit_closure(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition node_index < total_nodes {
+        let outcome: AuditClosureOutcome = match node_index < total_nodes {
             false -> AuditClosureOutcome::Ok {
                     packages_count: total_nodes,
                     product_edges: 0u64,
@@ -1311,7 +1345,8 @@ public machine audit_closure(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_and_check_graph(
@@ -1334,7 +1369,7 @@ public machine audit_closure(
             16u64,
             total_edges +| extra_modules +| 1u64
         );
-        transition graph_outcome {
+        let selected_outcome: AuditClosureOutcome = match graph_outcome {
             |source_graph|::SourceGraphCreateOutcome::Failed -> {
                 closure_state_release(move state);
                 make_closure_error("failed to allocate evaluated SourceGraph", move violations)
@@ -1344,7 +1379,8 @@ public machine audit_closure(
                 closure_state_release(move state);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine populate_nodes(
@@ -1361,7 +1397,7 @@ public machine audit_closure(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition node_index < total_nodes {
+        let outcome: AuditClosureOutcome = match node_index < total_nodes {
             true -> {
                 let path_start: u64 = graph.paths.count;
                 match push_edges_for_caller(state, node_index, 0u64, total_edges, product_edges, build_edges, move graph) {
@@ -1406,7 +1442,8 @@ public machine audit_closure(
                     false -> finalize_and_run_checks(total_nodes, product_edges, build_edges, move graph, move violations),
                     true -> push_validation_module(state, total_nodes, product_edges, build_edges, move graph, move violations)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_edges_for_caller(
@@ -1422,7 +1459,7 @@ public machine audit_closure(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition edge_index < total_edges {
+        let outcome: PushCallerEdgesOutcome = match edge_index < total_edges {
             false -> PushCallerEdgesOutcome::Ok {
                     graph: move graph,
                     next_product_edges: product_edges,
@@ -1476,7 +1513,8 @@ public machine audit_closure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_duplicate_target_dir(
@@ -1498,7 +1536,7 @@ public machine audit_closure(
             requires scan_index <= limit_edge
             reaches none
             terminates by limit_edge - scan_index {
-            transition scan_index < limit_edge {
+            let outcome: bool8 = match scan_index < limit_edge {
                 false -> false,
                 true -> {
                     let prev_caller: u64 = |runtime|::record_list_get_u64(@state.edges, scan_index, EDGE_CALLER);
@@ -1517,7 +1555,8 @@ public machine audit_closure(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1532,7 +1571,7 @@ public machine audit_closure(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(directory.length +| 16u64) {
+        let outcome: |source_graph|::SourceGraphPushOutcome = match |byte_buffers|::buffer_allocate(directory.length +| 16u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |source_graph|::SourceGraphPushOutcome::Failed { graph: move graph },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable module_path_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -1579,7 +1618,8 @@ public machine audit_closure(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_validation_module(
@@ -1601,7 +1641,7 @@ public machine audit_closure(
         let owner_dir_slice: @[u8] = safe_span(base_slice, state.owner_dir);
         let owner_name_slice: @[u8] = safe_span(base_slice, state.owner_name);
         let path_start: u64 = graph.paths.count;
-        transition |source_graph|::source_graph_push_dependency(move graph, |source_graph|::DEPENDENCY_SITE_EXECUTED, state.validation_purpose_code, target_dir) {
+        let outcome: AuditClosureOutcome = match |source_graph|::source_graph_push_dependency(move graph, |source_graph|::DEPENDENCY_SITE_EXECUTED, state.validation_purpose_code, target_dir) {
             |source_graph|::SourceGraphPushOutcome::Failed { graph as failed_graph } -> {
                 |source_graph|::source_graph_release(move failed_graph);
                 make_closure_error("failed to push validation dependency", move violations)
@@ -1615,7 +1655,8 @@ public machine audit_closure(
                     |source_graph|::SourceGraphPushOutcome::Ok { graph as graph_step_two, index as _ } ->
                         finalize_and_run_checks(total_nodes, product_edges, build_edges, move graph_step_two, move violations)
                 }
-        }
+        };
+        outcome
     }
 
     machine finalize_and_run_checks(
@@ -1630,7 +1671,7 @@ public machine audit_closure(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let |source_graph|::SourceGraph { arena, modules, imports, paths } = move graph;
-        transition |runtime|::arena_ensure_flat(move arena) {
+        let outcome: AuditClosureOutcome = match |runtime|::arena_ensure_flat(move arena) {
             |runtime|::TextArenaCreateOutcome::Failed -> {
                 |runtime|::record_list_release(move modules);
                 |runtime|::record_list_release(move imports);
@@ -1715,7 +1756,8 @@ public machine audit_closure(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_unique_and_subsystem(
@@ -1726,7 +1768,7 @@ public machine audit_closure(
     ) -> bool8
         reaches none
         terminates? {
-        transition module_index < total {
+        let outcome: bool8 = match module_index < total {
             false -> saw_subsystem,
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -1754,7 +1796,8 @@ public machine audit_closure(
                     false -> verify_unique_and_subsystem(graph, module_index +| 1u64, total, next_saw_subsystem)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1765,10 +1808,11 @@ machine parse_tsv_end_cursor(
     requires line_start <= text.length
     reaches none
     ensures result >= line_start && result <= text.length {
-    transition |byte_buffers|::find_byte_from(text, 10u8, line_start) {
+    let outcome: u64 = match |byte_buffers|::find_byte_from(text, 10u8, line_start) {
         |byte_buffers|::FindOutcome::Found { index as line_feed_position } -> |byte_buffers|::clamp_u64(line_feed_position, line_start, text.length),
         |byte_buffers|::FindOutcome::NotFound -> text.length
-    }
+    };
+    outcome
 }
 
 machine trim_cr(
@@ -1795,7 +1839,7 @@ machine push_prefixed_violation(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let needed: u64 = subject_display.length +| target_name.length +| body.length +| 16u64;
-    transition |byte_buffers|::buffer_allocate(needed) {
+    let selected_outcome: |dependencies|::ViolationListOutcome = match |byte_buffers|::buffer_allocate(needed) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable line_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -1817,7 +1861,8 @@ machine push_prefixed_violation(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine transfer_target_violations(
@@ -1831,7 +1876,7 @@ machine transfer_target_violations(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let |dependencies|::ViolationList { arena, entries } = move target_violations;
-    transition |runtime|::arena_ensure_flat(move arena) {
+    let selected_outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_ensure_flat(move arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |runtime|::record_list_release(move entries);
             |dependencies|::ViolationListOutcome::Failed { list: move all_violations }
@@ -1858,7 +1903,8 @@ machine transfer_target_violations(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine transfer_step(
         arena: @|runtime|::TextArena,
@@ -1873,7 +1919,7 @@ machine transfer_target_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition entry_index < total {
+        let outcome: |dependencies|::ViolationListOutcome = match entry_index < total {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move all_violations },
             true -> {
                 let item_span: |runtime|::TextSpan = |runtime|::span_list_get(entries, entry_index);
@@ -1898,7 +1944,8 @@ machine transfer_target_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1946,7 +1993,7 @@ machine print_evaluated_target_line(
             };
             |byte_buffers|::buffer_release(move output_buffer);
         }
-    }
+    };
 
     machine emit_unbuffered_target_line(
         subject_display: @[u8],
@@ -2002,7 +2049,7 @@ machine print_multi_root_banner(
             };
             |byte_buffers|::buffer_release(move output_buffer);
         }
-    }
+    };
 
     machine emit_unbuffered_multi_root_banner(
         roots_slice: @[u8],
@@ -2034,7 +2081,7 @@ machine emit_evaluated_failure_prefix(
             |runtime|::write_stderr_buffer(@error_buffer);
             |byte_buffers|::buffer_release(move error_buffer);
         }
-    }
+    };
 }
 
 machine emit_option_failure_prefix(
@@ -2051,7 +2098,7 @@ machine emit_option_failure_prefix(
             |runtime|::write_stderr_buffer(@error_buffer);
             |byte_buffers|::buffer_release(move error_buffer);
         }
-    }
+    };
 }
 
 machine is_ascii_letter(
@@ -2066,7 +2113,7 @@ machine is_absolute_entry_path(
     is_windows: bool8
 ) -> bool8
     reaches none {
-    transition is_windows {
+    let outcome: bool8 = match is_windows {
         false -> entry_path.length > 0u64 && entry_path[0] == 47u8,
         true -> {
             let is_unc_or_verbatim: bool8 = entry_path.length >= 2u64 && ((entry_path[0] == 92u8 && entry_path[1] == 92u8) || (entry_path[0] == 47u8
@@ -2074,21 +2121,23 @@ machine is_absolute_entry_path(
             let is_drive_absolute: bool8 = entry_path.length >= 3u64 && is_ascii_letter(entry_path[0]) && entry_path[1] == 58u8 && |byte_buffers|::is_path_separator(entry_path[2]);
             is_unc_or_verbatim || is_drive_absolute
         }
-    }
+    };
+    outcome
 }
 
 machine windows_drive_prefix_length(
     path: @[u8]
 ) -> u64
     reaches none {
-    transition path.length >= 6u64 && |byte_buffers|::starts_with(path, "\\\\?\\") && is_ascii_letter(path[4]) && path[5] == 58u8 {
+    let outcome: u64 = match path.length >= 6u64 && |byte_buffers|::starts_with(path, "\\\\?\\") && is_ascii_letter(path[4]) && path[5] == 58u8 {
         true -> 6u64,
         false ->
             match path.length >= 2u64 && is_ascii_letter(path[0]) && path[1] == 58u8 {
                 true -> 2u64,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_entry_candidate_path(
@@ -2100,7 +2149,7 @@ machine resolve_entry_candidate_path(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition is_absolute_entry_path(entry_slice, is_windows) {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match is_absolute_entry_path(entry_slice, is_windows) {
         true ->
             match |byte_buffers|::buffer_allocate(entry_slice.length +| 4u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
@@ -2148,7 +2197,8 @@ machine resolve_entry_candidate_path(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_entry_paths(
@@ -2178,7 +2228,7 @@ public machine validate_entry_paths(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition entry_index < total_entries {
+        let outcome: EntryValidationOutcome = match entry_index < total_entries {
             false -> EntryValidationOutcome::Valid,
             true ->
                 match |runtime|::arena_copy_to_new_buffer(@options.entries_arena, |runtime|::span_list_get(@options.entries_spans, entry_index)) {
@@ -2244,7 +2294,8 @@ public machine validate_entry_paths(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_invalid_outcome(
@@ -2254,7 +2305,7 @@ public machine validate_entry_paths(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(part_one.length +| part_two.length +| 4u64) {
+        let outcome: EntryValidationOutcome = match |byte_buffers|::buffer_allocate(part_one.length +| part_two.length +| 4u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> EntryValidationOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable message_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -2266,7 +2317,8 @@ public machine validate_entry_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine normalize_entry_and_check(
@@ -2277,7 +2329,7 @@ public machine validate_entry_paths(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(canonical_entry_backing.length +| 4u64) {
+        let outcome: bool8 = match |byte_buffers|::buffer_allocate(canonical_entry_backing.length +| 4u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> false,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable slash_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -2286,7 +2338,8 @@ public machine validate_entry_paths(
                 |byte_buffers|::buffer_release(move slash_buffer);
                 check_succeeded
             }
-        }
+        };
+        outcome
     }
 
     machine check_normalized_subsystems_build(
@@ -2322,7 +2375,7 @@ public machine create_batch_file_with_tag_in_directory(
     mutable tag_digits: [u8; 24];
     let tag_length: u64 = |byte_buffers|::format_u64(file_tag, @mutable tag_digits[..]);
     let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |byte_buffers|::buffer_allocate(temporary_directory_slice.length +| 64u64) {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(temporary_directory_slice.length +| 64u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as file_name_init } -> {
             mutable file_name_buffer: |byte_buffers|::DynamicBytes = move file_name_init;
@@ -2353,7 +2406,8 @@ public machine create_batch_file_with_tag_in_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine populate_and_write_batch(
         canonical_root_native: @[u8],
@@ -2366,7 +2420,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(1024u64) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |runtime|::arena_create(1024u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move batch_path);
                 |byte_buffers|::BufferCreateOutcome::Failed
@@ -2401,7 +2455,8 @@ public machine create_batch_file_with_tag_in_directory(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_entries_and_flags(
@@ -2414,7 +2469,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition append_arena_spans(@options.entries_arena, @options.entries_spans, start_entry_index, options.entries_spans.count, move arena) {
+        let outcome: |runtime|::TextArenaPushOutcome = match append_arena_spans(@options.entries_arena, @options.entries_spans, start_entry_index, options.entries_spans.count, move arena) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena_on_error },
             |runtime|::TextArenaPushOutcome::Ok { arena as first_arena, span as _ } ->
                 match |runtime|::arena_push_bytes(move first_arena, "--root\n") {
@@ -2427,7 +2482,8 @@ public machine create_batch_file_with_tag_in_directory(
                             |runtime|::TextArenaPushOutcome::Ok { arena as third_arena, span as _ } -> append_flag_tokens(options, move third_arena)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_flag_tokens(
@@ -2438,7 +2494,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition options.has_target {
+        let outcome: |runtime|::TextArenaPushOutcome = match options.has_target {
             false -> append_hosted_flag(options, move arena),
             true -> {
                 let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.target_name.run);
@@ -2454,7 +2510,8 @@ public machine create_batch_file_with_tag_in_directory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_hosted_flag(
@@ -2465,7 +2522,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition options.has_all_hosted {
+        let outcome: |runtime|::TextArenaPushOutcome = match options.has_all_hosted {
             false -> append_profile_flag(options, move arena),
             true ->
                 match |runtime|::arena_push_bytes(move arena, "--all-hosted\n") {
@@ -2473,7 +2530,8 @@ public machine create_batch_file_with_tag_in_directory(
                         |runtime|::TextArenaPushOutcome::Failed { arena: move arena_on_error },
                     |runtime|::TextArenaPushOutcome::Ok { arena as arena_after_hosted, span as _ } -> append_profile_flag(options, move arena_after_hosted)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_profile_flag(
@@ -2484,7 +2542,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition options.has_profile {
+        let outcome: |runtime|::TextArenaPushOutcome = match options.has_profile {
             false -> append_build_arguments_tail(options, move arena),
             true -> {
                 let profile_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@options.profile_name.run);
@@ -2501,7 +2559,8 @@ public machine create_batch_file_with_tag_in_directory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_build_arguments_tail(
@@ -2512,7 +2571,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition options.build_arguments_spans.count > 0u64 {
+        let outcome: |runtime|::TextArenaPushOutcome = match options.build_arguments_spans.count > 0u64 {
             false -> |runtime|::TextArenaPushOutcome::Ok {
                     arena: move arena,
                     span: |runtime|::TextSpan { offset: 0u64, length: 0u64 }
@@ -2530,7 +2589,8 @@ public machine create_batch_file_with_tag_in_directory(
                             move arena_after_separator
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine append_arena_spans(
@@ -2544,7 +2604,7 @@ public machine create_batch_file_with_tag_in_directory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < limit {
+        let outcome: |runtime|::TextArenaPushOutcome = match cursor < limit {
             false -> |runtime|::TextArenaPushOutcome::Ok {
                     arena: move arena,
                     span: |runtime|::TextSpan { offset: 0u64, length: 0u64 }
@@ -2567,7 +2627,8 @@ public machine create_batch_file_with_tag_in_directory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2581,7 +2642,7 @@ public machine create_batch_file(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::ProcessArguments + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition blocks? resolve_temporary_directory() {
+    let selected_outcome: |byte_buffers|::BufferCreateOutcome = match blocks? resolve_temporary_directory() {
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as temporary_directory } -> {
             let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@temporary_directory.run);
@@ -2597,7 +2658,8 @@ public machine create_batch_file(
             |byte_buffers|::buffer_release(move temporary_directory);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public data BatchParseResult {
@@ -2618,7 +2680,7 @@ public machine process_tsv_output(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(128u64) {
+    let outcome: BatchParseResult = match |byte_buffers|::buffer_allocate(128u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> make_tsv_operational_error("failed to allocate subject buffer", move violations),
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as subject_buffer } ->
             match |byte_buffers|::buffer_allocate(64u64) {
@@ -2656,7 +2718,8 @@ public machine process_tsv_output(
                             )
                     }
             }
-    }
+    };
+    outcome
 
     machine make_tsv_operational_error(
         text: @[u8],
@@ -2665,7 +2728,7 @@ public machine process_tsv_output(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
+        let outcome: BatchParseResult = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(text.length +| 1u64, 64u64)) {
             |byte_buffers|::BufferCreateOutcome::Failed ->
                 BatchParseResult::OperationalError {
                     message: |byte_buffers|::BufferCreateOutcome::Failed,
@@ -2679,7 +2742,8 @@ public machine process_tsv_output(
                     violations: move violations
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_buffer_capacity(
@@ -2721,7 +2785,7 @@ public machine process_tsv_output(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition cursor < tsv_bytes.length {
+        let outcome: BatchParseResult = match cursor < tsv_bytes.length {
             false -> {
                 |byte_buffers|::buffer_release(move subject_buffer);
                 |byte_buffers|::buffer_release(move target_buffer);
@@ -2944,7 +3008,8 @@ public machine process_tsv_output(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_subject_or_target_line(
@@ -2975,7 +3040,7 @@ public machine process_tsv_output(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::slice_equal(tag, "SUBJECT_BEGIN") {
+        let outcome: BatchParseResult = match |byte_buffers|::slice_equal(tag, "SUBJECT_BEGIN") {
             true -> {
                 let field_one_span: |runtime|::TextSpan = find_tab_field(line, after_field_zero);
                 let after_field_one: u64 = match field_one_span.offset +| field_one_span.length < line.length {
@@ -3192,7 +3257,8 @@ public machine process_tsv_output(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch_target_or_closure(
@@ -3223,7 +3289,7 @@ public machine process_tsv_output(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::slice_equal(tag, "TARGET_BEGIN") {
+        let outcome: BatchParseResult = match |byte_buffers|::slice_equal(tag, "TARGET_BEGIN") {
             true -> {
                 let field_one_span: |runtime|::TextSpan = find_tab_field(line, after_field_zero);
                 let after_field_one: u64 = match field_one_span.offset +| field_one_span.length < line.length {
@@ -3474,7 +3540,8 @@ public machine process_tsv_output(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine consume_closure_lines(
@@ -3503,7 +3570,7 @@ public machine process_tsv_output(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition cursor < tsv_bytes.length {
+        let outcome: BatchParseResult = match cursor < tsv_bytes.length {
             false -> {
                 closure_state_release(move state);
                 |byte_buffers|::buffer_release(move subject_buffer);
@@ -3850,7 +3917,8 @@ public machine process_tsv_output(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_validation_record(
@@ -3879,7 +3947,7 @@ public machine process_tsv_output(
         };
         let field_four_span: |runtime|::TextSpan = find_tab_field(line, after_field_three);
         mutable updated: ClosureState = move state;
-        transition unescape_tsv_into_arena(move updated.arena, safe_span(line, field_one_span)) {
+        let outcome: ClosureStateCreateOutcome = match unescape_tsv_into_arena(move updated.arena, safe_span(line, field_one_span)) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
                 updated.arena = move arena_on_error;
                 closure_state_release(move updated);
@@ -3904,7 +3972,8 @@ public machine process_tsv_output(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_node_record(
@@ -3940,7 +4009,7 @@ public machine process_tsv_output(
         let is_outside: u64 = parse_decimal_u64(safe_span(line, field_two_span));
         let has_matching_name: u64 = parse_decimal_u64(safe_span(line, field_four_span));
         mutable updated: ClosureState = move state;
-        transition unescape_tsv_into_arena(move updated.arena, safe_span(line, field_three_span)) {
+        let outcome: ClosureStateCreateOutcome = match unescape_tsv_into_arena(move updated.arena, safe_span(line, field_three_span)) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> {
                 updated.arena = move arena_on_error;
                 closure_state_release(move updated);
@@ -3976,7 +4045,8 @@ public machine process_tsv_output(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_edge_record(
@@ -4009,7 +4079,7 @@ public machine process_tsv_output(
         let is_product_flag: u64 = parse_decimal_u64(safe_span(line, field_three_span));
         let purpose_code: u64 = purpose_slice_to_code(safe_span(line, field_four_span), is_product_flag != 0u64);
         mutable updated: ClosureState = move state;
-        transition |runtime|::record_list_push_zeroed(move updated.edges) {
+        let outcome: ClosureStateCreateOutcome = match |runtime|::record_list_push_zeroed(move updated.edges) {
             |runtime|::RecordListPushOutcome::Failed { list as failed_edges } -> {
                 updated.edges = move failed_edges;
                 closure_state_release(move updated);
@@ -4023,7 +4093,8 @@ public machine process_tsv_output(
                 |runtime|::record_list_set_u64(@mutable updated.edges, index, EDGE_PURPOSE_CODE, purpose_code);
                 ClosureStateCreateOutcome::Ok { state: move updated }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4036,7 +4107,7 @@ public machine evaluate_options(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition blocks? |runtime|::resolve_canonical_root(root) {
+    let outcome: u64 = match blocks? |runtime|::resolve_canonical_root(root) {
         |byte_buffers|::BufferCreateOutcome::Failed -> {
             emit_evaluated_failure_prefix("unable to resolve canonical root");
             1u64
@@ -4101,7 +4172,8 @@ public machine evaluate_options(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine run_all_batches(
         canonical_root_native: @[u8],
@@ -4113,14 +4185,15 @@ public machine evaluate_options(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: u64 = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 emit_evaluated_failure_prefix("unable to allocate violations list");
                 1u64
             },
             |dependencies|::ViolationCreateOutcome::Ok { list as init_violations } ->
                 blocks? run_batch_from(canonical_root_native, executable_buffer, options, 0u64, 0u64, 0u64, move init_violations)
-        }
+        };
+        outcome
     }
 
     machine run_batch_from(
@@ -4137,7 +4210,7 @@ public machine evaluate_options(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition blocks? create_batch_file(canonical_root_native, options, start_entry_index) {
+        let outcome: u64 = match blocks? create_batch_file(canonical_root_native, options, start_entry_index) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |dependencies|::violations_release(move violations);
                 emit_evaluated_failure_prefix("unable to create package graph batch file");
@@ -4179,7 +4252,8 @@ public machine evaluate_options(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine report_and_release_operational_error(
@@ -4191,7 +4265,7 @@ public machine evaluate_options(
         crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
         |dependencies|::violations_release(move err_violations);
-        transition move message {
+        let outcome: u64 = match move message {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 emit_evaluated_failure_prefix("operational failure");
                 1u64
@@ -4202,7 +4276,8 @@ public machine evaluate_options(
                 |byte_buffers|::buffer_release(move message_buffer);
                 1u64
             }
-        }
+        };
+        outcome
     }
 
     machine remove_batch_quietly(
@@ -4223,7 +4298,7 @@ public machine evaluate_options(
         crashes? Trap
         crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-        transition spawn_failed {
+        let outcome: u64 = match spawn_failed {
             true -> {
                 emit_evaluated_failure_prefix("failed to launch omega packages graph");
                 1u64
@@ -4244,7 +4319,8 @@ public machine evaluate_options(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4263,7 +4339,7 @@ public machine finish_evaluated_audit(
         false -> {}
     };
     let |dependencies|::ViolationList { arena, entries } = move violations;
-    transition |runtime|::arena_ensure_flat(move arena) {
+    let outcome: u64 = match |runtime|::arena_ensure_flat(move arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |runtime|::record_list_release(move entries);
             emit_evaluated_failure_prefix("unable to flatten violation text");
@@ -4295,7 +4371,8 @@ public machine finish_evaluated_audit(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_joined_violations(
         arena: @|runtime|::TextArena,
@@ -4318,7 +4395,7 @@ public machine finish_evaluated_audit(
             crashes? Trap
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-            transition entry_index < total {
+            match entry_index < total {
                 false -> {},
                 true -> {
                     let span: |runtime|::TextSpan = |runtime|::span_list_get(entries, entry_index);
@@ -4343,7 +4420,7 @@ public machine finish_evaluated_audit(
                     };
                     emit_step(arena, entries, entry_index +| 1u64, total)
                 }
-            }
+            };
 
             machine emit_violation_line(
                 entry_index: u64,
@@ -4371,7 +4448,7 @@ public machine check_evaluated_arguments(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition options_parse(args, start_index) {
+    let outcome: u64 = match options_parse(args, start_index) {
         OptionsParseOutcome::Error { message } -> {
             match move message {
                 |byte_buffers|::BufferCreateOutcome::Failed -> emit_option_failure_prefix("option parsing failed"),
@@ -4388,7 +4465,8 @@ public machine check_evaluated_arguments(
             options_release(move options);
             code
         }
-    }
+    };
+    outcome
 }
 
 public machine check_evaluated_slice(
@@ -4400,7 +4478,7 @@ public machine check_evaluated_slice(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::ProcessArguments + |process_authority|::StandardOutput + |process_authority|::StandardError + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition options_parse_slice(args) {
+    let outcome: u64 = match options_parse_slice(args) {
         OptionsParseOutcome::Error { message } -> {
             match move message {
                 |byte_buffers|::BufferCreateOutcome::Failed -> emit_option_failure_prefix("option parsing failed"),
@@ -4417,5 +4495,6 @@ public machine check_evaluated_slice(
             options_release(move options);
             code
         }
-    }
+    };
+    outcome
 }

@@ -14,8 +14,13 @@ machine visit(declaration: Declaration, offset: u32) -> u8
     terminates by declaration.members.count - offset {
     transition offset < declaration.members.count {
         true -> visit(declaration, offset),
-        false -> match offset == 3u32 { true -> 42, false -> 1 }
+        false -> visit_finish(declaration, offset)
     }
+
+    machine visit_finish(declaration: Declaration, offset: u32) -> u8
+    requires offset <= declaration.members.count
+    terminates by declaration.members.count - offset
+        requires offset >= declaration.members.count { transition offset == 3u32 { true -> 42, false -> 1 } }
 }
 
 machine main() -> u8 {

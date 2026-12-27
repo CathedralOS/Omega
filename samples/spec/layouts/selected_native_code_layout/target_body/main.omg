@@ -49,10 +49,10 @@ machine witness(
 
 machine main()
     crashes? Trap {
-    transition witness() {
+    match witness() {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

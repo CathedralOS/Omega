@@ -50,7 +50,7 @@ machine pred_test_eq(
 machine sat_sub_1_u64(
     value: u64
 ) -> u64 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> 0u64,
         _ -> value - 1u64
     }
@@ -61,7 +61,7 @@ machine sat_add_u64(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> max_u64,
         _ -> left + right
     }
@@ -74,15 +74,17 @@ machine lazy_slices_equal(
     elem_index: u64
 ) -> bool8
     requires count <= left.length && count <= right.length && elem_index <= count
-    terminates by count - elem_index {
-    transition elem_index < count {
+    terminates by count - elem_index
+{
+    let outcome: bool8 = match elem_index < count {
         true ->
             match left[elem_index] == right[elem_index] {
                 true -> lazy_slices_equal(left, right, count, elem_index + 1u64),
                 _ -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine lazy_prefix_contains(
@@ -92,15 +94,17 @@ machine lazy_prefix_contains(
     scan_index: u64
 ) -> bool8
     requires end_index <= lazy.length && scan_index <= end_index
-    terminates by end_index - scan_index {
-    transition scan_index < end_index {
+    terminates by end_index - scan_index
+{
+    let outcome: bool8 = match scan_index < end_index {
         true ->
             match lazy[scan_index] == target {
                 true -> true,
                 _ -> lazy_prefix_contains(lazy, target, end_index, scan_index + 1u64)
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine lazy_has_duplicate(
@@ -109,15 +113,17 @@ machine lazy_has_duplicate(
     elem_index: u64
 ) -> bool8
     requires lazy_count <= lazy.length && elem_index <= lazy_count
-    terminates by lazy_count - elem_index {
-    transition elem_index < lazy_count {
+    terminates by lazy_count - elem_index
+{
+    let outcome: bool8 = match elem_index < lazy_count {
         true ->
             match lazy_prefix_contains(lazy, lazy[elem_index], elem_index, 0u64) {
                 true -> true,
                 _ -> lazy_has_duplicate(lazy, lazy_count, elem_index + 1u64)
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // A valid predicate trace consumes one step per event and per completed
@@ -142,14 +148,15 @@ machine zero_u64_prefix_loop(
     index: u64
 )
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             values[index] = 0u64;
             zero_u64_prefix_loop(values, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine zero_bool_prefix_loop(
@@ -158,14 +165,15 @@ machine zero_bool_prefix_loop(
     index: u64
 )
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             values[index] = false;
             zero_bool_prefix_loop(values, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine register_test_slots_loop(
@@ -178,8 +186,9 @@ machine register_test_slots_loop(
 ) -> bool8
     requires event_count <= events.length && event_count <= event_test_slots.length
     requires test_count <= tests.length && test_index <= test_count
-    terminates by test_count - test_index {
-    transition test_index < test_count {
+    terminates by test_count - test_index
+{
+    let outcome: bool8 = match test_index < test_count {
         true -> {
             let pred_test: PredicateTest = tests[test_index];
             let event_pos: u64 = pred_test.event_pos;
@@ -199,7 +208,8 @@ machine register_test_slots_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine advance_ready_prefix_loop(
@@ -209,15 +219,17 @@ machine advance_ready_prefix_loop(
 ) -> u64
     requires test_count <= test_ready.length && prefix_length <= test_count
     ensures result <= test_count
-    terminates by test_count - prefix_length {
-    transition prefix_length < test_count {
+    terminates by test_count - prefix_length
+{
+    let outcome: u64 = match prefix_length < test_count {
         true ->
             match test_ready[prefix_length] {
                 true -> advance_ready_prefix_loop(test_ready, test_count, prefix_length + 1u64),
                 _ -> prefix_length
             },
         _ -> prefix_length
-    }
+    };
+    outcome
 }
 
 machine replay_plan_steps_loop(
@@ -242,14 +254,15 @@ machine replay_plan_steps_loop(
     requires test_count <= tests.length && test_count <= test_ready.length
     requires step_count <= steps.length && step_index <= step_count
     requires available_count <= test_count && ready_prefix_len <= test_count
-    terminates by step_count - step_index {
+    terminates by step_count - step_index
+{
     let invalid: PredicateCheckResult = PredicateCheckResult {
         valid: false,
         before_cost: 0u64,
         after_cost: 0u64,
         minimum_cost: 0u64
     };
-    transition step_index < step_count {
+    let outcome: PredicateCheckResult = match step_index < step_count {
         true -> {
             let step: PredicateStep = steps[step_index];
             match step.step_kind == STEP_ORIGINAL {
@@ -401,7 +414,8 @@ machine replay_plan_steps_loop(
                     },
                 _ -> invalid
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pressure_order::predicates::check` over caller-owned event, test, and scratch slices.
@@ -430,8 +444,9 @@ public machine check_predicate_plan(
     };
     let operator_valid: bool8 = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
     let core_count: u64 = predicate_step_count(event_count, test_count, trace_lazy_count, budget);
-    match !operator_valid || event_count > events.length || event_count > event_test_slots.length || test_count > tests.length || test_count > test_ready.length
-            || trace_lazy_count > trace_lazy.length || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length || core_count == 0u64 {
+    let outcome: PredicateCheckResult = match !operator_valid || event_count > events.length || event_count > event_test_slots.length || test_count > tests.length
+            || test_count > test_ready.length || trace_lazy_count > trace_lazy.length || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length
+            || core_count == 0u64 {
         true -> invalid,
         _ -> {
             match plan_step_count != core_count || trace_operator != plan_operator || trace_lazy_count != plan_lazy_count {
@@ -469,7 +484,8 @@ public machine check_predicate_plan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each step either emits the next original event or consumes the first
@@ -485,8 +501,9 @@ machine build_steps(
     pending: u64
 ) -> bool8
     requires slot <= end && end <= steps.length && test_count <= tests.length
-    terminates by end - slot {
-    transition {
+    terminates by end - slot
+{
+    let outcome: bool8 = match {
         slot == end -> event == event_count && pending == test_count,
         pending < test_count && tests[pending].event_pos < event -> {
             let test: PredicateTest = tests[pending];
@@ -508,7 +525,8 @@ machine build_steps(
             build_steps(event_count, tests, test_count, steps, end, slot + 1, event + 1, pending)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `pressure_order::predicates::schedule` over caller-owned slices.
@@ -532,8 +550,8 @@ public machine schedule_predicate_trace(
         after_cost: 0u64
     };
     let core_count: u64 = predicate_step_count(event_count, test_count, trace_lazy_count, budget);
-    match event_count > events.length || event_count > event_test_slots.length || test_count > tests.length || test_count > test_ready.length
-            || trace_lazy_count > trace_lazy.length || core_count == 0u64 {
+    let outcome: PredicateScheduleResult = match event_count > events.length || event_count > event_test_slots.length || test_count > tests.length
+            || test_count > test_ready.length || trace_lazy_count > trace_lazy.length || core_count == 0u64 {
         true -> rejected,
         _ -> {
             match core_count > out_steps.length {
@@ -574,5 +592,6 @@ public machine schedule_predicate_trace(
                 }
             }
         }
-    }
+    };
+    outcome
 }

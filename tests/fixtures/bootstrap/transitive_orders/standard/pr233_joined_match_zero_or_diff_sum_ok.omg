@@ -44,13 +44,14 @@ machine update_joined(
         false ->
             first <= out.rows.length && count <= out.rows.length - first && touch(st)
     };
-    transition !args_ok {
+    let outcome: u64 = match !args_ok {
         true -> 0u64,
         false -> {
             out.count = first + count;
             out.count
         }
-    }
+    };
+    outcome
 }
 
 machine update_swapped_zero(
@@ -79,13 +80,14 @@ machine slice_len_via_call(
 ) -> u64 {
     let start: u64 = span.start;
     let count: u64 = span.count;
-    transition contains_span(table, span) {
+    let outcome: u64 = match contains_span(table, span) {
         false -> 0u64,
         true -> {
             let view: @[u64] = @table.rows[start..start + count];
             view.length
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

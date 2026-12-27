@@ -8,7 +8,7 @@ machine upsert_pair(pairs: @[u64], len: u64, add: bool8) -> Upsert
     requires len < pairs.length
     ensures result.new_len <= len + 1u64
 {
-    match add {
+    transition add {
         false -> Upsert { new_len: len, inserted: false },
         true -> Upsert { new_len: len + 1u64, inserted: true }
     }

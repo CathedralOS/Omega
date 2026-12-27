@@ -44,14 +44,15 @@ public machine canonical_file_executable(
     raw_mode: u32
 ) -> CanonicalFileModeResult {
     let masked: u32 = raw_mode & CANONICAL_MODE_MASK;
-    match masked == CANONICAL_FILE_MODE {
+    let outcome: CanonicalFileModeResult = match masked == CANONICAL_FILE_MODE {
         true -> CanonicalFileModeResult { ok: true, executable: false },
         _ ->
             match masked == CANONICAL_EXECUTABLE_FILE_MODE {
                 true -> CanonicalFileModeResult { ok: true, executable: true },
                 _ -> CanonicalFileModeResult { ok: false, executable: false }
             }
-    }
+    };
+    outcome
 }
 
 // `canonical_fs.rs::canonical_symlink_target` aggregate byte accounting against `ceiling`.
@@ -74,13 +75,14 @@ public machine check_metadata_row_ceiling(
     rows: u64,
     depth: u64
 ) -> bool8 {
-    transition rows >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+    let outcome: bool8 = match rows >= CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
         true -> false,
         _ -> {
             let remaining: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
             depth <= remaining
         }
-    }
+    };
+    outcome
 }
 
 // `BuildSourceSelection::authored` (`assembly/build_entry.rs:28-33`).

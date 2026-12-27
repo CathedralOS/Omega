@@ -15,12 +15,13 @@ machine s06_test_make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |ir|::lowered_program_create() {
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
@@ -28,12 +29,13 @@ machine s06_test_make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |checks|::verdict_create() {
+    let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |checks|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_workspace(
@@ -41,7 +43,7 @@ machine s06_test_make_workspace(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |check_workspace|::workspace_create() {
+    let outcome: |check_workspace|::MachineCheckWorkspace = match |check_workspace|::workspace_create() {
         |check_workspace|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -51,7 +53,8 @@ machine s06_test_make_workspace(
             _ = |check_workspace|::workspace_prepare_machine(@mutable ws, 64u64, 256u64, 64u64);
             move ws
         }
-    }
+    };
+    outcome
 }
 
 public trait EntryObservationTests {

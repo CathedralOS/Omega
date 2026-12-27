@@ -215,7 +215,8 @@ public boundary trait CoreGraphics {
 public machine macos_objc_class(
     name: @[u8]
 ) -> u64
-    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
+    reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
+{
     mutable terminated: [u8; 256];
     let fits: bool8 = |terminated|::copy_terminated(name, @mutable terminated[..]);
     terminated[255] = 0;
@@ -228,7 +229,8 @@ public machine macos_objc_class(
 public machine macos_objc_selector(
     name: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     mutable terminated: [u8; 256];
     let fits: bool8 = |terminated|::copy_terminated(name, @mutable terminated[..]);
     terminated[255] = 0;
@@ -265,10 +267,10 @@ public machine set_cursor(
     };
     let selector: u64 = macos_objc_selector(name);
     let apply: u64 = macos_objc_selector("set");
-    transition cursor_class != 0 && selector != 0 && apply != 0 {
+    let outcome: bool8 = match cursor_class != 0 && selector != 0 && apply != 0 {
         true -> {
             let cursor: u64 = CursorMessage::shared(cursor_class, selector);
-            transition cursor != 0 {
+            match cursor != 0 {
                 true -> {
                     CursorMessage::apply(cursor, apply);
                     true
@@ -277,7 +279,8 @@ public machine set_cursor(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine make_key_and_order_front(
@@ -317,7 +320,8 @@ public boundary trait DarwinClock {
 public machine macos_sleep(
     milliseconds: u32
 )
-    reaches |time|::ExecutionDelay {
+    reaches |time|::ExecutionDelay
+{
     let timeout: i32 = |numeric|::narrow_u32_to_i32_wrapping(milliseconds);
     let result: i32 = DarwinClock::poll(0, 0, timeout);
 }
@@ -325,7 +329,8 @@ public machine macos_sleep(
 // CLOCK_MONOTONIC milliseconds since boot, retaining the low 32 bits.
 public machine macos_get_tick_count(
 ) -> u32
-    reaches |time|::ClockObservation {
+    reaches |time|::ClockObservation
+{
     let nanoseconds: u64 = DarwinClock::clock_ns(6);
     let milliseconds: u64 = nanoseconds / 1000000;
     |numeric|::narrow_u64_to_u32_wrapping(milliseconds)
@@ -333,7 +338,8 @@ public machine macos_get_tick_count(
 
 public machine macos_perf_counter(
 ) -> u64
-    reaches |time|::ClockObservation {
+    reaches |time|::ClockObservation
+{
     DarwinClock::clock_ns(6)
 }
 

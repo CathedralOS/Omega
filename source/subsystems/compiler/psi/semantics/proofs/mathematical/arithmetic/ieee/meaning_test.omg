@@ -9,8 +9,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_ieee_meaning_projection_and_order_laws()
     satisfies IeeeMeaningTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nan: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 0u8, payload: 0i64 };
     let ninf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 1u8, payload: 0i64 };
     let pinf: |imo|::IeeeMeaning = |imo|::IeeeMeaning { tag: 2u8, payload: 0i64 };

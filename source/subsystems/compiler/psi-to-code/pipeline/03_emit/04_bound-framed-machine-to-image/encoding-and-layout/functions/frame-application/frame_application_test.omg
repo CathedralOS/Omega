@@ -8,7 +8,8 @@ public trait FrameApplicationTests {
 public data FrameApplicationTestFn = machine() crashes? Trap;
 
 public machine run_frame_application_test<const Test: FrameApplicationTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -16,7 +17,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match actual == expected {
         true -> {},
         false -> {
@@ -29,7 +31,8 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match actual == expected {
         true -> {},
         false -> {
@@ -41,7 +44,8 @@ machine assert_eq_u8(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -52,7 +56,8 @@ machine assert_true(
 
 public machine test_frame_layout_widening_and_fixup_shift()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Block 10: row 0 = conditional branch to block 20 (short=2, wide=6, limit=127), row 1 = body (120 bytes)
     // Block 15: row 2 = return (width=1), epilogue=16 bytes inserted before return!
     // Block 20: row 3 = call with fixup at source_offset=123, patch_offset=124 (width=5), row 4 = return (width=1)
@@ -216,7 +221,8 @@ public machine test_frame_layout_widening_and_fixup_shift()
 
 public machine test_sorted_import_symbol_dedup_and_binding()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sites: [|fa|::ForeignCallSite; 5] = [
         |fa|::ForeignCallSite {
             boundary: 3u32,
@@ -286,7 +292,8 @@ public machine test_sorted_import_symbol_dedup_and_binding()
 
 public machine test_byte_literal_pool_alignment_and_dedup()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // source bytes: "ab" (0..2), "cd" (2..4), "cd" (4..6)
     let source: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];
     // text_offset = 1:
@@ -395,7 +402,8 @@ public machine test_byte_literal_pool_alignment_and_dedup()
 
 public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Straight-line function with no conditional branches takes the single-pass fast path.
     let blocks: [|fa|::BlockRange; 1] = [|fa|::BlockRange { block_id: 7u32, start_row: 0u64, row_count: 2u64 }];
     let rows: [|fa|::InstructionRow; 2] = [
@@ -519,7 +527,8 @@ public machine test_branch_free_fast_path_and_sorted_protocol_lookup()
 
 public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_states()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blocks: [|fa|::BlockRange; 1] = [|fa|::BlockRange { block_id: 1u32, start_row: 0u64, row_count: 2u64 }];
     let ret_row: |fa|::InstructionRow = |fa|::InstructionRow {
         control_kind: |fa|::CONTROL_RETURN,
@@ -636,7 +645,8 @@ public machine test_fail_closed_unknown_controls_negative_fixups_and_foreign_sta
 
 public machine test_block_offset_soa_dense_sorted_and_unsorted_lookup()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Dense 0..N hits O(1) direct index probe.
     let dense_ids: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let dense_offs: [u64; 4] = [0u64, 16u64, 48u64, 96u64];
@@ -675,8 +685,9 @@ machine fill_reverse_block_offsets_80(
     cursor_index: u64
 )
     requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -686,7 +697,7 @@ machine fill_reverse_block_offsets_80(
             };
             fill_reverse_block_offsets_80(entries, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_block_offsets_80(
@@ -695,15 +706,16 @@ machine verify_sorted_block_offsets_80(
 )
     requires entries.length >= 80u64 && cursor_index <= 80u64
     terminates by 80u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 80u64 {
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             assert_true(entries[cursor_index].block_id == 200u32 + (cursor_index as u32));
             assert_true(entries[cursor_index].offset == cursor_index * 16u64);
             verify_sorted_block_offsets_80(entries, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_foreign_sites_80(
@@ -711,8 +723,9 @@ machine fill_reverse_foreign_sites_80(
     cursor_index: u64
 )
     requires sites.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -724,7 +737,7 @@ machine fill_reverse_foreign_sites_80(
             };
             fill_reverse_foreign_sites_80(sites, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_imports_40(
@@ -733,8 +746,9 @@ machine verify_sorted_imports_40(
 )
     requires imports.length >= 40u64 && cursor_index <= 40u64
     terminates by 40u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 40u64 {
+    crashes? Trap
+{
+    match cursor_index == 40u64 {
         true -> {},
         false -> {
             assert_true(imports[cursor_index].boundary == 10u32 + ((cursor_index / 4u64) as u32));
@@ -742,12 +756,13 @@ machine verify_sorted_imports_40(
             assert_true(imports[cursor_index].symbol_id == 100u64 + cursor_index);
             verify_sorted_imports_40(imports, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_frame_application_heapsorts_80()
     satisfies FrameApplicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable block_offsets: [|fa|::BlockOffsetEntry; 80];
     fill_reverse_block_offsets_80(@mutable block_offsets[..], 0u64);
     |fa|::sort_block_offsets(@mutable block_offsets[..], 80u64);

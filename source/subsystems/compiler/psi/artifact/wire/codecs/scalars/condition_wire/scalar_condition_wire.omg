@@ -83,13 +83,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> DecodeCursor {
-    match offset >= buffer.length {
+    let outcome: DecodeCursor = match offset >= buffer.length {
         true -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
         false -> {
             buffer[offset] = value;
             DecodeCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -97,13 +98,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> DecodeCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: DecodeCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             DecodeCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -111,41 +113,44 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> DecodeCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: DecodeCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             DecodeCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> DecodeU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: DecodeU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
         true -> DecodeU32 {
                 code: OK,
                 value: |byte_obs|::load_u32_le(buffer, offset),
                 offset: offset + 4u64
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> DecodeU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: DecodeU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: offset },
         true -> DecodeU64 {
                 code: OK,
                 value: |byte_obs|::load_u64_le(buffer, offset),
                 offset: offset + 8u64
             }
-    }
+    };
+    outcome
 }
 
 // --- BigIntField encode / decode + canonical magnitude check ---
@@ -154,7 +159,7 @@ public machine bigint_words_canonical(
     negative: bool8,
     words: @[u64]
 ) -> bool8 {
-    match words.length == 0u64 {
+    transition words.length == 0u64 {
         true -> !negative,
         false -> words[words.length - 1u64] != 0u64
     }
@@ -167,8 +172,9 @@ machine write_words_loop(
     index: u64
 ) -> DecodeCursor
     requires index <= words.length
-    terminates by words.length - index {
-    match index >= words.length {
+    terminates by words.length - index
+{
+    let outcome: DecodeCursor = match index >= words.length {
         true -> DecodeCursor { code: OK, offset: offset },
         false -> {
             let cursor: DecodeCursor = write_u64_le(buffer, offset, words[index]);
@@ -177,7 +183,8 @@ machine write_words_loop(
                 true -> write_words_loop(buffer, cursor.offset, words, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_bigint(
@@ -186,7 +193,7 @@ public machine encode_bigint(
     negative: bool8,
     words: @[u64]
 ) -> DecodeCursor {
-    transition {
+    let outcome: DecodeCursor = match {
         !bigint_words_canonical(negative, words) -> DecodeCursor { code: ERR_NONCANONICAL_BIGINT, offset: offset },
         words.length > 4294967295u64 -> DecodeCursor { code: ERR_BUFFER_FULL, offset: offset },
         _ -> {
@@ -206,7 +213,8 @@ public machine encode_bigint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_words_loop(
@@ -215,8 +223,9 @@ machine read_words_loop(
     remaining: u64,
     last_word: u64
 ) -> DecodeU64
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: DecodeU64 = match remaining == 0u64 {
         true -> DecodeU64 { code: OK, value: last_word, offset: offset },
         false -> {
             let width: DecodeU64 = read_u64_le(buffer, offset);
@@ -225,14 +234,15 @@ machine read_words_loop(
                 true -> read_words_loop(buffer, width.offset, remaining - 1u64, width.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_bigint(
     buffer: @[u8],
     offset: u64
 ) -> DecodeBigInt {
-    match offset >= buffer.length {
+    let outcome: DecodeBigInt = match offset >= buffer.length {
         true -> DecodeBigInt {
                 code: ERR_UNEXPECTED_END,
                 negative: false,
@@ -322,7 +332,8 @@ public machine decode_bigint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Role, Subject, Requirement, Observation, BoundStep wire codecs ---
@@ -330,7 +341,7 @@ public machine decode_bigint(
 public machine validate_role_tag(
     tag: u8
 ) -> u32 {
-    match tag == ROLE_PREREQUISITE || tag == ROLE_RESULT {
+    transition tag == ROLE_PREREQUISITE || tag == ROLE_RESULT {
         true -> OK,
         false -> ERR_INVALID_ROLE_TAG
     }
@@ -342,7 +353,7 @@ public machine encode_subject(
     tag: u8,
     id: u64
 ) -> DecodeCursor {
-    match tag == SUBJECT_MODULE {
+    let outcome: DecodeCursor = match tag == SUBJECT_MODULE {
         true -> write_u8(buffer, offset, SUBJECT_MODULE),
         false ->
             match tag == SUBJECT_DECLARATION {
@@ -373,14 +384,15 @@ public machine encode_subject(
                         false -> DecodeCursor { code: ERR_INVALID_SUBJECT_TAG, offset: offset }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_subject(
     buffer: @[u8],
     offset: u64
 ) -> DecodeSubject {
-    match offset >= buffer.length {
+    let outcome: DecodeSubject = match offset >= buffer.length {
         true -> DecodeSubject { code: ERR_UNEXPECTED_END, tag: 0u8, id: 0u64, offset: offset },
         false -> {
             let tag: u8 = buffer[offset];
@@ -424,14 +436,15 @@ public machine decode_subject(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_requirement(
     buffer: @[u8],
     offset: u64
 ) -> DecodeCursor {
-    match offset >= buffer.length {
+    let outcome: DecodeCursor = match offset >= buffer.length {
         true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
         false -> {
             let tag: u8 = buffer[offset];
@@ -457,14 +470,15 @@ public machine decode_requirement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_scalar_type_wire(
     buffer: @[u8],
     offset: u64
 ) -> DecodeCursor {
-    match offset >= buffer.length {
+    let outcome: DecodeCursor = match offset >= buffer.length {
         true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
         false -> {
             let tag: u8 = buffer[offset];
@@ -533,14 +547,15 @@ machine decode_scalar_type_wire(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_observation(
     buffer: @[u8],
     offset: u64
 ) -> DecodeCursor {
-    match offset >= buffer.length {
+    let outcome: DecodeCursor = match offset >= buffer.length {
         true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
         false -> {
             let tag: u8 = buffer[offset];
@@ -608,14 +623,15 @@ public machine decode_observation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_bound_step(
     buffer: @[u8],
     offset: u64
 ) -> DecodeCursor {
-    match offset >= buffer.length {
+    let outcome: DecodeCursor = match offset >= buffer.length {
         true -> DecodeCursor { code: ERR_UNEXPECTED_END, offset: offset },
         false -> {
             let tag: u8 = buffer[offset];
@@ -642,7 +658,8 @@ public machine decode_bound_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_steps_loop(
@@ -650,8 +667,9 @@ machine decode_steps_loop(
     offset: u64,
     remaining: u64
 ) -> DecodeCursor
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: DecodeCursor = match remaining == 0u64 {
         true -> DecodeCursor { code: OK, offset: offset },
         false -> {
             let state: DecodeCursor = decode_bound_step(buffer, offset);
@@ -660,7 +678,8 @@ machine decode_steps_loop(
                 true -> decode_steps_loop(buffer, state.offset, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_range_condition_frame(
@@ -668,7 +687,7 @@ public machine decode_range_condition_frame(
     offset: u64
 ) -> DecodeCursor {
     let subj: DecodeSubject = decode_subject(buffer, offset);
-    match subj.code == OK {
+    let outcome: DecodeCursor = match subj.code == OK {
         false -> DecodeCursor { code: subj.code, offset: offset },
         true ->
             match subj.offset >= buffer.length {
@@ -703,5 +722,6 @@ public machine decode_range_condition_frame(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

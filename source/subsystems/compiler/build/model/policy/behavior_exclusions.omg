@@ -61,7 +61,8 @@ machine span_bytes_eq(
     requires x_start <= xs.length && count <= xs.length - x_start
     requires y_start <= ys.length && count <= ys.length - y_start
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     word_eq(@xs[x_start..x_start + count], @ys[y_start..y_start + count], count, index)
 
     machine word_eq(
@@ -71,11 +72,12 @@ machine span_bytes_eq(
         offset: u64
     ) -> bool8
         requires total <= left.length && total <= right.length && offset <= total
-        terminates by total - offset {
-        transition offset < total {
+        terminates by total - offset
+    {
+        let outcome: bool8 = match offset < total {
             false -> true,
             true -> {
-                transition {
+                match {
                     total >= 8u64 && offset <= total - 8u64 ->
                         match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
                             true -> word_eq(left, right, total, offset + 8u64),
@@ -93,7 +95,8 @@ machine span_bytes_eq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -111,7 +114,7 @@ public machine publish_behavior_exclusion_span(
         service_identity_len: 0u64,
         source_span: authored.source_span
     };
-    match authored.kind {
+    let outcome: PublishExclusionSpanResult = match authored.kind {
         0u8 ->
             PublishExclusionSpanResult {
                 ok: true,
@@ -153,7 +156,8 @@ public machine publish_behavior_exclusion_span(
             }
         },
         _ -> PublishExclusionSpanResult { ok: false, exclusion: empty_out }
-    }
+    };
+    outcome
 }
 
 public machine published_exclusion_span_kind_eq(
@@ -162,7 +166,7 @@ public machine published_exclusion_span_kind_eq(
     pool_b: @[u8],
     right: @PublishedBehaviorExclusionSpan
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         false ->
             match left.kind {
@@ -180,7 +184,8 @@ public machine published_exclusion_span_kind_eq(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine published_exclusion_span_eq(
@@ -197,10 +202,11 @@ public machine publish_behavior_exclusions_span_batch(
     authored: @[AuthoredBehaviorExclusionSpan],
     out: @mutable [PublishedBehaviorExclusionSpan]
 ) -> PublishBatchResult {
-    match authored.length > out.length || !validate_span_loop(pool, authored, 0u64) {
+    let outcome: PublishBatchResult = match authored.length > out.length || !validate_span_loop(pool, authored, 0u64) {
         true -> PublishBatchResult { ok: false, count: 0u64 },
         false -> copy_span_loop(pool, authored, out, 0u64)
-    }
+    };
+    outcome
 
     machine validate_span_loop(
         pool: @[u8],
@@ -208,15 +214,17 @@ public machine publish_behavior_exclusions_span_batch(
         index: u64
     ) -> bool8
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: bool8 = match index < source.length {
             true ->
                 match publish_behavior_exclusion_span(pool, @source[index]).ok {
                     true -> validate_span_loop(pool, source, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine copy_span_loop(
@@ -226,8 +234,9 @@ public machine publish_behavior_exclusions_span_batch(
         index: u64
     ) -> PublishBatchResult
         requires source.length <= destination.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let selected_outcome: PublishBatchResult = match index < source.length {
             true -> {
                 let outcome: PublishExclusionSpanResult = publish_behavior_exclusion_span(pool, @source[index]);
                 match outcome.ok {
@@ -239,7 +248,8 @@ public machine publish_behavior_exclusions_span_batch(
                 }
             },
             false -> PublishBatchResult { ok: true, count: source.length }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -299,8 +309,9 @@ public machine validate_behavior_exclusion_tag(
     kind: u8,
     tag: u8
 ) -> bool8
-    reaches none {
-    match kind {
+    reaches none
+{
+    transition kind {
         0u8 -> tag <= CRASH_CAUSE_ABORT,
         1u8 -> tag <= PHYSICAL_AUTH_OFF_MACHINE_NETWORK_TRANSMIT,
         2u8 -> tag == 0u8,
@@ -316,15 +327,17 @@ machine exclusion_present_in_slice(
     index: u64
 ) -> bool8
     requires count <= items.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match published_exclusion_span_kind_eq(pool, @items[index], pool, needle) {
                 true -> true,
                 false -> exclusion_present_in_slice(pool, items, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_published_exclusions_loop(
@@ -334,14 +347,15 @@ machine copy_published_exclusions_loop(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_published_exclusions_loop(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine union_incoming_exclusions_loop(
@@ -352,8 +366,9 @@ machine union_incoming_exclusions_loop(
     written: u64
 ) -> PublishBatchResult
     requires index <= incoming.length && written <= out.length
-    terminates by incoming.length - index {
-    transition index < incoming.length {
+    terminates by incoming.length - index
+{
+    let outcome: PublishBatchResult = match index < incoming.length {
         false -> PublishBatchResult { ok: true, count: written },
         true -> {
             let item: PublishedBehaviorExclusionSpan = incoming[index];
@@ -379,7 +394,8 @@ machine union_incoming_exclusions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Idempotent set-union merge for build-level exclusions.
@@ -392,15 +408,17 @@ public machine merge_behavior_exclusions_union(
     incoming: @[PublishedBehaviorExclusionSpan],
     out: @mutable [PublishedBehaviorExclusionSpan]
 ) -> PublishBatchResult
-    requires existing_count <= existing.length {
-    match existing_count > out.length {
+    requires existing_count <= existing.length
+{
+    let selected_outcome: PublishBatchResult = match existing_count > out.length {
         true -> PublishBatchResult { ok: false, count: 0u64 },
         false -> {
             copy_published_exclusions_loop(existing, out, existing_count, 0u64);
             let outcome: PublishBatchResult = union_incoming_exclusions_loop(pool, incoming, out, 0u64, existing_count);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine evidence_matches_exclusion(
@@ -408,7 +426,7 @@ machine evidence_matches_exclusion(
     exclusion: @PublishedBehaviorExclusionSpan,
     evidence: @ExecutableBehaviorEvidence
 ) -> bool8 {
-    match exclusion.kind != evidence.kind {
+    let outcome: bool8 = match exclusion.kind != evidence.kind {
         true -> false,
         false ->
             match exclusion.kind {
@@ -426,7 +444,8 @@ machine evidence_matches_exclusion(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine scan_evidence_for_exclusion(
@@ -440,8 +459,9 @@ machine scan_evidence_for_exclusion(
     unproved_site: u32
 ) -> BehaviorExclusionCheckResult
     requires evidence_index <= evidence.length
-    terminates by evidence.length - evidence_index {
-    transition evidence_index < evidence.length {
+    terminates by evidence.length - evidence_index
+{
+    let outcome: BehaviorExclusionCheckResult = match evidence_index < evidence.length {
         false ->
             match saw_unproved {
                 true ->
@@ -504,7 +524,8 @@ machine scan_evidence_for_exclusion(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_first_u64(
@@ -512,7 +533,7 @@ machine select_first_u64(
     existing: u64,
     candidate: u64
 ) -> u64 {
-    match keep_existing {
+    transition keep_existing {
         true -> existing,
         false -> candidate
     }
@@ -523,7 +544,7 @@ machine select_first_u32(
     existing: u32,
     candidate: u32
 ) -> u32 {
-    match keep_existing {
+    transition keep_existing {
         true -> existing,
         false -> candidate
     }
@@ -541,8 +562,9 @@ machine eval_exclusions_loop(
     unproved_site: u32
 ) -> BehaviorExclusionCheckResult
     requires index <= exclusions.length
-    terminates by exclusions.length - index {
-    transition index < exclusions.length {
+    terminates by exclusions.length - index
+{
+    let outcome: BehaviorExclusionCheckResult = match index < exclusions.length {
         false ->
             match first_unproved {
                 true ->
@@ -625,7 +647,8 @@ machine eval_exclusions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Evaluates composed-executable closure evidence against every selected

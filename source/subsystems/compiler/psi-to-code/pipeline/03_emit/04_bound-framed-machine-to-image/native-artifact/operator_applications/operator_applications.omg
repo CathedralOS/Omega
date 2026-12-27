@@ -104,7 +104,7 @@ public machine validate_resolved_call_destination(
     bytes: @[u8],
     callee: u64
 ) -> bool8 {
-    match architecture == ARCH_X86_64 {
+    let outcome: bool8 = match architecture == ARCH_X86_64 {
         true ->
             match bytes.length == 5u64 {
                 false -> false,
@@ -151,7 +151,8 @@ public machine validate_resolved_call_destination(
                     },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine check_foreign_attributions_loop(
@@ -163,8 +164,9 @@ machine check_foreign_attributions_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index >= rows.length {
         true -> true,
         false -> {
             let row: ObjectCodeAttribution = rows[index];
@@ -185,7 +187,8 @@ machine check_foreign_attributions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_comparison_interval_loop(
@@ -203,8 +206,9 @@ machine collect_comparison_interval_loop(
     min_after_first_start: u64
 ) -> IntervalResult
     requires index <= rows.length && (!has_first || first <= end)
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: IntervalResult = match index >= rows.length {
         true ->
             match has_first {
                 false -> IntervalResult { ok: false, offset: 0u64, length: 0u64 },
@@ -302,7 +306,8 @@ machine collect_comparison_interval_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine comparison_interval(
@@ -322,15 +327,17 @@ machine bytes_equal_loop(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> true,
         false ->
             match left[index] == right[index] {
                 false -> false,
                 true -> bytes_equal_loop(left, right, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_windows_loop(
@@ -340,8 +347,9 @@ machine validate_windows_loop(
     index: u64
 ) -> bool8
     requires index <= windows.length
-    terminates by windows.length - index {
-    match index >= windows.length {
+    terminates by windows.length - index
+{
+    let outcome: bool8 = match index >= windows.length {
         true -> true,
         false -> {
             let win: RelocationWindow = windows[index];
@@ -356,7 +364,8 @@ machine validate_windows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_in_any_window_loop(
@@ -366,8 +375,9 @@ machine index_in_any_window_loop(
     index: u64
 ) -> bool8
     requires index <= windows.length
-    terminates by windows.length - index {
-    match index >= windows.length {
+    terminates by windows.length - index
+{
+    let outcome: bool8 = match index >= windows.length {
         true -> false,
         false -> {
             let win: RelocationWindow = windows[index];
@@ -383,7 +393,8 @@ machine index_in_any_window_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_relocated_bytes_loop(
@@ -394,8 +405,9 @@ machine verify_relocated_bytes_loop(
     index: u64
 ) -> bool8
     requires object_bytes.length == final_image_bytes.length && index <= object_bytes.length
-    terminates by object_bytes.length - index {
-    match index >= object_bytes.length {
+    terminates by object_bytes.length - index
+{
+    let outcome: bool8 = match index >= object_bytes.length {
         true -> true,
         false ->
             match object_bytes[index] == final_image_bytes[index] {
@@ -406,7 +418,8 @@ machine verify_relocated_bytes_loop(
                         true -> verify_relocated_bytes_loop(object_offset, object_bytes, final_image_bytes, windows, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_span_bytes(
@@ -417,7 +430,7 @@ public machine verify_span_bytes(
     final_image_bytes: @[u8],
     windows: @[RelocationWindow]
 ) -> bool8 {
-    match byte_count > 0u64 && object_offset <= MAX_U64 - byte_count && machine_bytes.length == byte_count && object_bytes.length == byte_count
+    let outcome: bool8 = match byte_count > 0u64 && object_offset <= MAX_U64 - byte_count && machine_bytes.length == byte_count && object_bytes.length == byte_count
             && final_image_bytes.length == byte_count {
         false -> false,
         true ->
@@ -433,7 +446,8 @@ public machine verify_span_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data FunctionOffsetLookup [copy] {
@@ -446,21 +460,23 @@ machine offsets_sorted_soa_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= offsets.length
-    terminates by offsets.length - index {
-    transition index < offsets.length {
+    terminates by offsets.length - index
+{
+    let outcome: bool8 = match index < offsets.length {
         false -> true,
         true ->
             match offsets[index - 1u64] <= offsets[index] {
                 false -> false,
                 true -> offsets_sorted_soa_loop(offsets, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine function_offsets_sorted_soa(
     offsets: @[u64]
 ) -> bool8 {
-    match offsets.length < 2u64 {
+    transition offsets.length < 2u64 {
         true -> true,
         false -> offsets_sorted_soa_loop(offsets, 1u64)
     }
@@ -473,8 +489,9 @@ machine lower_bound_u64_loop(
     span: u64
 ) -> u64
     requires lo <= values.length && span <= values.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         false -> lo,
         true -> {
             let half: u64 = span / 2u64;
@@ -489,7 +506,8 @@ machine lower_bound_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_offset_linear_loop(
@@ -498,15 +516,17 @@ machine find_offset_linear_loop(
     entry_index: u64
 ) -> FunctionOffsetLookup
     requires entry_index <= offsets.length
-    terminates by offsets.length - entry_index {
-    transition entry_index < offsets.length {
+    terminates by offsets.length - entry_index
+{
+    let outcome: FunctionOffsetLookup = match entry_index < offsets.length {
         false -> FunctionOffsetLookup { found: false, index: 0u64 },
         true ->
             match offsets[entry_index] == target {
                 true -> FunctionOffsetLookup { found: true, index: entry_index },
                 false -> find_offset_linear_loop(offsets, target, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `fragment_call.rs::validate_object_destination`: O(log F) partition-point
@@ -516,7 +536,7 @@ public machine find_function_by_text_offset_soa(
     target: u64,
     is_sorted: bool8
 ) -> FunctionOffsetLookup {
-    match is_sorted {
+    let outcome: FunctionOffsetLookup = match is_sorted {
         true -> {
             let slot: u64 = lower_bound_u64_loop(offsets, target, 0u64, offsets.length);
             match slot < offsets.length {
@@ -529,7 +549,8 @@ public machine find_function_by_text_offset_soa(
             }
         },
         false -> find_offset_linear_loop(offsets, target, 0u64)
-    }
+    };
+    outcome
 }
 
 machine advance_roster_loop(
@@ -539,15 +560,17 @@ machine advance_roster_loop(
 ) -> u64
     requires roster_idx <= roster.length
     ensures result <= roster.length
-    terminates by roster.length - roster_idx {
-    transition roster_idx < roster.length {
+    terminates by roster.length - roster_idx
+{
+    let outcome: u64 = match roster_idx < roster.length {
         false -> roster_idx,
         true ->
             match roster[roster_idx] < want {
                 true -> advance_roster_loop(roster, want, roster_idx + 1u64),
                 false -> roster_idx
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_roster_merge_loop(
@@ -557,8 +580,9 @@ machine sorted_roster_merge_loop(
     roster_idx: u64
 ) -> bool8
     requires orig_idx <= originals.length && roster_idx <= roster.length
-    terminates by originals.length - orig_idx {
-    transition orig_idx < originals.length {
+    terminates by originals.length - orig_idx
+{
+    let outcome: bool8 = match orig_idx < originals.length {
         false -> true,
         true -> {
             let want: u64 = originals[orig_idx];
@@ -572,7 +596,8 @@ machine sorted_roster_merge_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `originals.rs::roster_covers_sorted`: O(N + M) sorted two-pointer merge.
@@ -580,8 +605,9 @@ public machine sorted_roster_covers_soa(
     sorted_originals: @[u64],
     sorted_roster: @[u64]
 ) -> bool8 {
-    match function_offsets_sorted_soa(sorted_originals) && function_offsets_sorted_soa(sorted_roster) {
+    let outcome: bool8 = match function_offsets_sorted_soa(sorted_originals) && function_offsets_sorted_soa(sorted_roster) {
         false -> false,
         true -> sorted_roster_merge_loop(sorted_originals, sorted_roster, 0u64, 0u64)
-    }
+    };
+    outcome
 }

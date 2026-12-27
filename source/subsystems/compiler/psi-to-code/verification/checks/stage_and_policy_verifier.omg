@@ -89,7 +89,7 @@ public data BehaviorExclusionPolicyInput [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -104,14 +104,15 @@ public machine verify_stage_validator_handoff(
     out_rows: @mutable [|stage_validators|::StageValidationRow]
 ) -> PolicyCheckResult
     requires input.name_count <= name_spans.length
-    requires input.component_count <= components.length {
+    requires input.component_count <= components.length
+{
     let parsed: |stage_validators|::RequestParseOutcome = |stage_validators|::request_from_exact_names(
         name_pool,
         name_spans,
         input.name_count,
         input.enumerate_every
     );
-    transition parsed.status != |stage_validators|::ERR_NONE {
+    let selected_outcome: PolicyCheckResult = match parsed.status != |stage_validators|::ERR_NONE {
         true -> PolicyCheckResult {
                 passed: false,
                 status_code: STAGE_VAL_ERR_PARSE_REQUEST,
@@ -129,7 +130,7 @@ public machine verify_stage_validator_handoff(
                 input.component_count,
                 out_rows
             );
-            transition outcome.status == |stage_validators|::ERR_NONE {
+            match outcome.status == |stage_validators|::ERR_NONE {
                 true -> PolicyCheckResult {
                         passed: true,
                         status_code: STAGE_VAL_OK,
@@ -152,7 +153,8 @@ public machine verify_stage_validator_handoff(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Fail-closed numeric intrinsic admission composing `backend_numeric_intrinsics`.
@@ -169,7 +171,7 @@ public machine verify_numeric_intrinsic_admission(
     sorted_schema_methods: @[|numeric_signature|::SchemaMethodContract]
 ) -> PolicyCheckResult {
     let artifact_status: u8 = |numeric_admission|::operations_for_artifact(input.admitted_terminal, input.receiving_terminal);
-    transition artifact_status != |numeric_admission|::ADMIT_OK {
+    let outcome: PolicyCheckResult = match artifact_status != |numeric_admission|::ADMIT_OK {
         true -> PolicyCheckResult {
                 passed: false,
                 status_code: NUMERIC_ERR_ARTIFACT_MISMATCH,
@@ -181,7 +183,7 @@ public machine verify_numeric_intrinsic_admission(
                 input.has_boundary_format,
                 input.boundary_format
             );
-            transition !realized.some {
+            match !realized.some {
                 true -> PolicyCheckResult {
                         passed: false,
                         status_code: NUMERIC_ERR_NO_CATALOG_REALIZATION,
@@ -194,7 +196,7 @@ public machine verify_numeric_intrinsic_admission(
                         input.has_selected,
                         input.selected_identity
                     );
-                    transition meaning_status != |numeric_admission|::ADMIT_OK {
+                    match meaning_status != |numeric_admission|::ADMIT_OK {
                         true -> PolicyCheckResult {
                                 passed: false,
                                 status_code: NUMERIC_ERR_MEANING_CONFLICT,
@@ -208,7 +210,7 @@ public machine verify_numeric_intrinsic_admission(
                                 input.boundary_id,
                                 realized.value
                             );
-                            transition record_status != |numeric_admission|::ADMIT_OK {
+                            match record_status != |numeric_admission|::ADMIT_OK {
                                 true -> PolicyCheckResult {
                                         passed: false,
                                         status_code: NUMERIC_ERR_RECORD_ADMISSION,
@@ -221,7 +223,7 @@ public machine verify_numeric_intrinsic_admission(
                                         external_providers,
                                         retained_requirements
                                     );
-                                    transition owner_status != |numeric_selection|::SEL_OK {
+                                    match owner_status != |numeric_selection|::SEL_OK {
                                         true -> PolicyCheckResult {
                                                 passed: false,
                                                 status_code: NUMERIC_ERR_PROVIDER_OWNERS,
@@ -235,7 +237,7 @@ public machine verify_numeric_intrinsic_admission(
                                                 sorted_schema_methods,
                                                 input.requirement_id
                                             );
-                                            transition !schema_ok {
+                                            match !schema_ok {
                                                 true ->
                                                     PolicyCheckResult {
                                                         passed: false,
@@ -253,7 +255,8 @@ public machine verify_numeric_intrinsic_admission(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed component description verification composing `component_description`.
@@ -261,7 +264,7 @@ public machine verify_component_description_contracts(
     described: @|comp_records|::ComponentDescription,
     derived: @|comp_records|::ComponentDescription
 ) -> PolicyCheckResult {
-    transition !|comp_records|::frontier_tag_valid(described.frontier) || !|comp_records|::frontier_tag_valid(derived.frontier) {
+    let outcome: PolicyCheckResult = match !|comp_records|::frontier_tag_valid(described.frontier) || !|comp_records|::frontier_tag_valid(derived.frontier) {
         true -> PolicyCheckResult {
                 passed: false,
                 status_code: COMP_DESC_ERR_INVALID_FRONTIER,
@@ -278,7 +281,7 @@ public machine verify_component_description_contracts(
                 derived.entry_count,
                 @derived.text_pool[..]
             );
-            transition entries_status != |comp_verify|::VER_OK {
+            match entries_status != |comp_verify|::VER_OK {
                 true -> PolicyCheckResult {
                         passed: false,
                         status_code: COMP_DESC_ERR_ENTRIES,
@@ -293,7 +296,7 @@ public machine verify_component_description_contracts(
                         derived.export_count,
                         @derived.text_pool[..]
                     );
-                    transition exports_status != |comp_verify|::VER_OK {
+                    match exports_status != |comp_verify|::VER_OK {
                         true -> PolicyCheckResult {
                                 passed: false,
                                 status_code: COMP_DESC_ERR_EXPORTS,
@@ -307,7 +310,7 @@ public machine verify_component_description_contracts(
                                 described.outgoing_count,
                                 @described.text_pool[..]
                             );
-                            transition imports_status != |comp_verify|::VER_OK {
+                            match imports_status != |comp_verify|::VER_OK {
                                 true -> PolicyCheckResult {
                                         passed: false,
                                         status_code: COMP_DESC_ERR_IMPORTS,
@@ -323,7 +326,7 @@ public machine verify_component_description_contracts(
                                         described.obligation_count,
                                         @described.text_pool[..]
                                     );
-                                    transition obligations_status != |comp_verify|::VER_OK {
+                                    match obligations_status != |comp_verify|::VER_OK {
                                         true ->
                                             PolicyCheckResult {
                                                 passed: false,
@@ -336,7 +339,7 @@ public machine verify_component_description_contracts(
                                                 described.provider_count,
                                                 @described.provider_closure_digest[..]
                                             );
-                                            transition roster_status != |comp_verify|::VER_OK {
+                                            match roster_status != |comp_verify|::VER_OK {
                                                 true ->
                                                     PolicyCheckResult {
                                                         passed: false,
@@ -351,7 +354,7 @@ public machine verify_component_description_contracts(
                                                         described.req_span_count,
                                                         @described.text_pool[..]
                                                     );
-                                                    transition claims_status != |comp_verify|::VER_OK {
+                                                    match claims_status != |comp_verify|::VER_OK {
                                                         true ->
                                                             PolicyCheckResult {
                                                                 passed: false,
@@ -371,7 +374,8 @@ public machine verify_component_description_contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed behavior exclusion verification composing `backend_behavior_exclusions`.
@@ -393,7 +397,7 @@ public machine verify_behavior_exclusion_policy(
         false -> true,
         true -> |behavior_exclusions|::service_for_exclusion(service_declarations, input.lookup_identity_token).status == |behavior_exclusions|::SVC_LOOKUP_OK
     };
-    transition !lookup_ok {
+    let outcome: PolicyCheckResult = match !lookup_ok {
         true -> PolicyCheckResult {
                 passed: false,
                 status_code: EXCLUSION_ERR_SERVICE_LOOKUP,
@@ -420,7 +424,7 @@ public machine verify_behavior_exclusion_policy(
                         required_policy_text_pool
                     )
             };
-            transition !covers_ok {
+            match !covers_ok {
                 true -> PolicyCheckResult {
                         passed: false,
                         status_code: EXCLUSION_ERR_WEAKER_POLICY,
@@ -454,7 +458,7 @@ public machine verify_behavior_exclusion_policy(
                         @mutable svc_stack[..]
                     );
                     let verdict: u8 = |behavior_closure|::closure_verdict(report);
-                    transition verdict == |behavior_closure|::VERDICT_PROHIBITED {
+                    match verdict == |behavior_closure|::VERDICT_PROHIBITED {
                         true ->
                             PolicyCheckResult {
                                 passed: false,
@@ -462,7 +466,7 @@ public machine verify_behavior_exclusion_policy(
                                 detail_code: clamp_u64_to_u32(report.prohibited_count)
                             },
                         false -> {
-                            transition verdict != |behavior_closure|::VERDICT_SATISFIED {
+                            match verdict != |behavior_closure|::VERDICT_SATISFIED {
                                 true ->
                                     PolicyCheckResult {
                                         passed: false,
@@ -476,5 +480,6 @@ public machine verify_behavior_exclusion_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }

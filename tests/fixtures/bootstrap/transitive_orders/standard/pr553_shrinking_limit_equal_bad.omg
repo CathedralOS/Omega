@@ -2,15 +2,20 @@ machine shrink(low: u64, high: u64) -> u8
     requires low <= high
     terminates by high - low {
     transition low < high {
-        true -> {
+        true -> shrink_advance(low, high),
+        false -> 42u8
+    }
+
+    machine shrink_advance(low: u64, high: u64) -> u8
+    requires low <= high
+    terminates by high - low
+        requires low < high {
             let middle: u64 = low + (high - low) / 2u64;
             transition middle >= low && middle <= high {
                 true -> shrink(low, middle),
                 false -> 0u8
             }
-        },
-        false -> 42u8
-    }
+        }
 }
 
 public machine main() -> u8 {

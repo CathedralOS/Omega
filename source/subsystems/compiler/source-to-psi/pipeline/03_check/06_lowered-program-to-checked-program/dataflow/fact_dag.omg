@@ -105,15 +105,17 @@ machine find_node_linear(
     index: u64
 ) -> u64
     requires node_count <= nodes.length && index <= node_count
-    terminates by node_count - index {
-    transition index < node_count {
+    terminates by node_count - index
+{
+    let outcome: u64 = match index < node_count {
         false -> node_count,
         true ->
             match fact_node_eq(nodes[index], target) {
                 true -> index,
                 false -> find_node_linear(nodes, node_count, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine fact_dag_init(
@@ -160,7 +162,7 @@ public machine fact_dag_intern(
     let count: u32 = state.node_count;
     let parent_a_ok: bool8 = node.parent_a == FACT_NO_PARENT || node.parent_a < count;
     let parent_b_ok: bool8 = node.parent_b == FACT_NO_PARENT || node.parent_b < count;
-    transition !parent_a_ok || !parent_b_ok {
+    let outcome: FactInternResult = match !parent_a_ok || !parent_b_ok {
         true -> FactInternResult {
                 status: FACT_ERR_INVALID_PARENT,
                 prop_id: 0u32,
@@ -174,13 +176,13 @@ public machine fact_dag_intern(
                 nodes[existing.value as u64],
                 node
             );
-            transition hit_exact {
+            match hit_exact {
                 true -> FactInternResult { status: FACT_OK, prop_id: existing.value, is_new: false },
                 false -> {
-                    transition existing.found && count_u64 <= nodes.length {
+                    match existing.found && count_u64 <= nodes.length {
                         true -> {
                             let linear: u64 = find_node_linear(@nodes[..], count_u64, node, 0u64);
-                            transition linear < count_u64 {
+                            match linear < count_u64 {
                                 true -> FactInternResult { status: FACT_OK, prop_id: linear as u32, is_new: false },
                                 false -> insert_new_node(state, nodes, probe_slots, node, key, count)
                             }
@@ -190,7 +192,8 @@ public machine fact_dag_intern(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new_node(
         state: @mutable FactDagState,
@@ -201,7 +204,7 @@ public machine fact_dag_intern(
         count: u32
     ) -> FactInternResult {
         let count_u64: u64 = count as u64;
-        transition count == 4294967295u32 || count_u64 >= nodes.length || count_u64 >= state.active_header.active_len {
+        let outcome: FactInternResult = match count == 4294967295u32 || count_u64 >= nodes.length || count_u64 >= state.active_header.active_len {
             true -> FactInternResult { status: FACT_ERR_NODE_CAPACITY, prop_id: 0u32, is_new: false },
             false -> {
                 let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(
@@ -211,7 +214,7 @@ public machine fact_dag_intern(
                     count,
                     key
                 );
-                transition inserted.status != |probe|::DIRECT_PROBE_OK {
+                match inserted.status != |probe|::DIRECT_PROBE_OK {
                     true -> FactInternResult {
                             status: FACT_ERR_PROBE_CAPACITY,
                             prop_id: 0u32,
@@ -224,7 +227,8 @@ public machine fact_dag_intern(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -237,12 +241,12 @@ public machine extend_index(
     capacity: u64
 ) -> bool8 {
     let count: u64 = state.node_count as u64;
-    transition count > capacity || capacity > nodes.length || capacity >(slots.length >> 1u64) {
+    let outcome: bool8 = match count > capacity || capacity > nodes.length || capacity >(slots.length >> 1u64) {
         true -> false,
         false -> {
             let slot_count: u64 = slots.length;
             mutable header: |probe|::DirectProbeHeader = |probe|::direct_probe_u64_u32_init(slots, slot_count);
-            transition header.slot_count == 0u64 || !reindex(@mutable header, nodes, slots, 0u64, count) {
+            match header.slot_count == 0u64 || !reindex(@mutable header, nodes, slots, 0u64, count) {
                 true -> false,
                 false -> {
                     state.probe_header = header;
@@ -251,7 +255,8 @@ public machine extend_index(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine reindex(
         header: @mutable |probe|::DirectProbeHeader,
@@ -261,19 +266,21 @@ public machine extend_index(
         count: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
             index == count -> true,
             index >= nodes.length || index >= 4294967295u64 -> false,
             _ -> {
                 let key: u64 = hash_fact_node(nodes[index]);
                 let inserted: |probe|::DirectProbeInsertU32 = |probe|::direct_probe_u64_u32_insert_hashed(header, slots, key, index as u32, key);
-                transition inserted.status == |probe|::DIRECT_PROBE_OK {
+                match inserted.status == |probe|::DIRECT_PROBE_OK {
                     true -> reindex(header, nodes, slots, index + 1u64, count),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -291,18 +298,18 @@ public machine fact_dag_assume(
     trail: @mutable [u32],
     prop_id: u32
 ) -> u8 {
-    transition prop_id >= state.node_count {
+    let selected_outcome: u8 = match prop_id >= state.node_count {
         true -> FACT_ERR_INVALID_PROP_ID,
         false -> {
-            transition |marks|::epoch_marks_is_marked(@state.active_header, @active_marks[..], prop_id) {
+            match |marks|::epoch_marks_is_marked(@state.active_header, @active_marks[..], prop_id) {
                 true -> FACT_OK,
                 false -> {
                     let trail_index: u64 = state.trail_len as u64;
-                    transition state.trail_len == 4294967295u32 || trail_index >= trail.length {
+                    match state.trail_len == 4294967295u32 || trail_index >= trail.length {
                         true -> FACT_ERR_TRAIL_CAPACITY,
                         false -> {
                             let outcome: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(@mutable state.active_header, active_marks, prop_id);
-                            transition !outcome.ok {
+                            match !outcome.ok {
                                 true -> FACT_ERR_EPOCH_CAPACITY,
                                 false -> {
                                     trail[trail_index] = prop_id;
@@ -315,7 +322,8 @@ public machine fact_dag_assume(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Rewinds active branch assumptions back to `mark` in O(trail_len - mark)
@@ -326,14 +334,15 @@ public machine fact_dag_rewind(
     trail: @[u32],
     mark: u32
 ) -> u8 {
-    transition mark > state.trail_len || (state.trail_len as u64) > trail.length {
+    let outcome: u8 = match mark > state.trail_len || (state.trail_len as u64) > trail.length {
         true -> FACT_ERR_INVALID_MARK,
         false -> {
             clear_trail_range(active_marks, trail, mark as u64, state.trail_len as u64);
             state.trail_len = mark;
             FACT_OK
         }
-    }
+    };
+    outcome
 
     machine clear_trail_range(
         active_marks: @mutable [u32],
@@ -342,8 +351,9 @@ public machine fact_dag_rewind(
         end: u64
     )
         requires end <= trail.length && start <= end
-        terminates by end - start {
-        transition start < end {
+        terminates by end - start
+    {
+        match start < end {
             true -> {
                 let prop_id: u64 = trail[start] as u64;
                 match prop_id < active_marks.length {
@@ -355,7 +365,7 @@ public machine fact_dag_rewind(
                 clear_trail_range(active_marks, trail, start + 1u64, end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -373,8 +383,9 @@ public machine fact_dag_get(
     prop_id: u32
 ) -> FactNodeRead {
     let index: u64 = prop_id as u64;
-    match prop_id < state.node_count && index < nodes.length {
+    let outcome: FactNodeRead = match prop_id < state.node_count && index < nodes.length {
         true -> FactNodeRead { found: true, node: nodes[index] },
         false -> FactNodeRead { found: false, node: empty_fact_node() }
-    }
+    };
+    outcome
 }

@@ -74,16 +74,18 @@ machine expected_dirs_strictly_ascending_slice_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= array.length
-    terminates by array.length - index {
-    transition (index == array.length) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (index == array.length) {
         true -> true,
         false -> {
-            transition (array[index - 1u64] < array[index]) {
+            match (array[index - 1u64] < array[index]) {
                 true -> expected_dirs_strictly_ascending_slice_loop(array, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expected_dirs_strictly_ascending_slice(
@@ -106,17 +108,18 @@ machine expected_leaves_valid_and_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    transition (index >= array.length) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (index >= array.length) {
         true -> true,
         false -> {
-            transition (!is_valid_leaf_kind(array[index].kind)) {
+            match (!is_valid_leaf_kind(array[index].kind)) {
                 true -> false,
                 false -> {
-                    transition (index > 0u64) {
+                    match (index > 0u64) {
                         false -> expected_leaves_valid_and_sorted_slice_loop(array, index + 1u64),
                         true -> {
-                            transition (array[index - 1u64].path_id < array[index].path_id) {
+                            match (array[index - 1u64].path_id < array[index].path_id) {
                                 true -> expected_leaves_valid_and_sorted_slice_loop(array, index + 1u64),
                                 false -> false
                             }
@@ -125,7 +128,8 @@ machine expected_leaves_valid_and_sorted_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_leaf_below_loop(
@@ -135,16 +139,18 @@ machine advance_leaf_below_loop(
 ) -> u64
     requires leaf_idx <= leaves.length
     ensures result >= leaf_idx && result <= leaves.length
-    terminates by leaves.length - leaf_idx {
-    transition (leaf_idx >= leaves.length) {
+    terminates by leaves.length - leaf_idx
+{
+    let outcome: u64 = match (leaf_idx >= leaves.length) {
         true -> leaves.length,
         false -> {
-            transition (leaves[leaf_idx].path_id < target) {
+            match (leaves[leaf_idx].path_id < target) {
                 true -> advance_leaf_below_loop(leaves, leaf_idx + 1u64, target),
                 false -> leaf_idx
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expected_dirs_and_leaves_disjoint_loop(
@@ -154,18 +160,20 @@ machine expected_dirs_and_leaves_disjoint_loop(
     leaf_idx: u64
 ) -> bool8
     requires dir_idx <= dirs.length && leaf_idx <= leaves.length
-    terminates by dirs.length - dir_idx {
-    transition (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
+    terminates by dirs.length - dir_idx
+{
+    let outcome: bool8 = match (dir_idx >= dirs.length || leaf_idx >= leaves.length) {
         true -> true,
         false -> {
             let depth: u64 = dirs[dir_idx];
             let next_leaf: u64 = advance_leaf_below_loop(leaves, leaf_idx, depth);
-            transition (next_leaf < leaves.length && leaves[next_leaf].path_id == depth) {
+            match (next_leaf < leaves.length && leaves[next_leaf].path_id == depth) {
                 true -> false,
                 false -> expected_dirs_and_leaves_disjoint_loop(dirs, leaves, dir_idx + 1u64, next_leaf)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_dest_components_slice_loop(
@@ -173,16 +181,18 @@ machine check_dest_components_slice_loop(
     index: u64
 ) -> bool8
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    transition (index >= kinds.length) {
+    terminates by kinds.length - index
+{
+    let outcome: bool8 = match (index >= kinds.length) {
         true -> true,
         false -> {
-            transition (kinds[index] == COMP_NORMAL) {
+            match (kinds[index] == COMP_NORMAL) {
                 true -> check_dest_components_slice_loop(kinds, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_git_destination_components_slice(
@@ -207,14 +217,15 @@ machine clear_bool_slice_loop(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    match (index < count) {
         true -> {
             buffer[index] = false;
             clear_bool_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine bsearch_u64_slice_loop(
@@ -225,29 +236,30 @@ machine bsearch_u64_slice_loop(
 ) -> u64
     requires lo <= hi && hi <= array.length
     ensures result <= array.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: u64 = match (lo >= hi) {
         true -> array.length,
         false -> {
             let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition (half < span) {
+            match (half < span) {
                 false -> array.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let value: u64 = array[mid];
-                    transition (value == target) {
+                    match (value == target) {
                         true -> mid,
                         false -> {
-                            transition (value < target) {
+                            match (value < target) {
                                 true -> {
-                                    transition (mid < hi && hi - (mid + 1u64) < span) {
+                                    match (mid < hi && hi - (mid + 1u64) < span) {
                                         true -> bsearch_u64_slice_loop(array, mid + 1u64, hi, target),
                                         false -> array.length
                                     }
                                 },
                                 false -> {
-                                    transition (mid >= lo && mid - lo < span) {
+                                    match (mid >= lo && mid - lo < span) {
                                         true -> bsearch_u64_slice_loop(array, lo, mid, target),
                                         false -> array.length
                                     }
@@ -258,7 +270,8 @@ machine bsearch_u64_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_leaf_slice_loop(
@@ -269,29 +282,30 @@ machine bsearch_leaf_slice_loop(
 ) -> u64
     requires lo <= hi && hi <= array.length
     ensures result <= array.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: u64 = match (lo >= hi) {
         true -> array.length,
         false -> {
             let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
-            transition (half < span) {
+            match (half < span) {
                 false -> array.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let value: u64 = array[mid].path_id;
-                    transition (value == target) {
+                    match (value == target) {
                         true -> mid,
                         false -> {
-                            transition (value < target) {
+                            match (value < target) {
                                 true -> {
-                                    transition (mid < hi && hi - (mid + 1u64) < span) {
+                                    match (mid < hi && hi - (mid + 1u64) < span) {
                                         true -> bsearch_leaf_slice_loop(array, mid + 1u64, hi, target),
                                         false -> array.length
                                     }
                                 },
                                 false -> {
-                                    transition (mid >= lo && mid - lo < span) {
+                                    match (mid >= lo && mid - lo < span) {
                                         true -> bsearch_leaf_slice_loop(array, lo, mid, target),
                                         false -> array.length
                                     }
@@ -302,7 +316,8 @@ machine bsearch_leaf_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_shape_cursor_slice_loop(
@@ -326,10 +341,11 @@ machine verify_shape_cursor_slice_loop(
     requires matched_leaves <= index
     requires cursor_hits <= index
     requires fallback_searches <= index
-    terminates by captured.length - index {
-    transition (index >= captured.length) {
+    terminates by captured.length - index
+{
+    let outcome: CursorShapeOutcome = match (index >= captured.length) {
         true -> {
-            transition (matched_dirs == expected_dirs.length && matched_leaves == expected_leaves.length) {
+            match (matched_dirs == expected_dirs.length && matched_leaves == expected_leaves.length) {
                 true ->
                     CursorShapeOutcome {
                         status: SHAPE_OK,
@@ -352,7 +368,7 @@ machine verify_shape_cursor_slice_loop(
         },
         false -> {
             let capacity: CapturedNode = captured[index];
-            transition (capacity.kind == KIND_DIR) {
+            match (capacity.kind == KIND_DIR) {
                 true -> {
                     let hit_cursor: bool8 = dir_cursor < expected_dirs.length && expected_dirs[dir_cursor] == capacity.path_id;
                     let position: u64 = match hit_cursor {
@@ -367,7 +383,7 @@ machine verify_shape_cursor_slice_loop(
                         true -> fallback_searches,
                         false -> fallback_searches + 1u64
                     };
-                    transition (position >= expected_dirs.length) {
+                    match (position >= expected_dirs.length) {
                         true ->
                             CursorShapeOutcome {
                                 status: SHAPE_ERR_UNDECLARED_DIR,
@@ -378,7 +394,7 @@ machine verify_shape_cursor_slice_loop(
                                 dir_path_clones: 0u64
                             },
                         false -> {
-                            transition (seen_dirs[position]) {
+                            match (seen_dirs[position]) {
                                 true ->
                                     CursorShapeOutcome {
                                         status: SHAPE_ERR_UNDECLARED_DIR,
@@ -410,7 +426,7 @@ machine verify_shape_cursor_slice_loop(
                     }
                 },
                 false -> {
-                    transition (capacity.kind != KIND_FILE && capacity.kind != KIND_SYMLINK) {
+                    match (capacity.kind != KIND_FILE && capacity.kind != KIND_SYMLINK) {
                         true ->
                             CursorShapeOutcome {
                                 status: SHAPE_ERR_INVALID_INPUT,
@@ -438,7 +454,7 @@ machine verify_shape_cursor_slice_loop(
                                 true -> SHAPE_ERR_UNDECLARED_FILE,
                                 false -> SHAPE_ERR_UNDECLARED_SYMLINK
                             };
-                            transition (cursor_position >= expected_leaves.length) {
+                            match (cursor_position >= expected_leaves.length) {
                                 true ->
                                     CursorShapeOutcome {
                                         status: undeclared_err,
@@ -449,7 +465,7 @@ machine verify_shape_cursor_slice_loop(
                                         dir_path_clones: 0u64
                                     },
                                 false -> {
-                                    transition (seen_leaves[cursor_position]) {
+                                    match (seen_leaves[cursor_position]) {
                                         true ->
                                             CursorShapeOutcome {
                                                 status: undeclared_err,
@@ -469,7 +485,7 @@ machine verify_shape_cursor_slice_loop(
                                                 true -> SHAPE_ERR_FILE_MODE_OR_KIND,
                                                 false -> SHAPE_ERR_SYMLINK_KIND
                                             };
-                                            transition (kind_ok) {
+                                            match (kind_ok) {
                                                 false ->
                                                     CursorShapeOutcome {
                                                         status: kind_err,
@@ -506,7 +522,8 @@ machine verify_shape_cursor_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_captured_snapshot_shape_with_cursor_in_slice(
@@ -516,7 +533,7 @@ public machine verify_captured_snapshot_shape_with_cursor_in_slice(
     seen_dirs: @mutable [bool8],
     seen_leaves: @mutable [bool8]
 ) -> CursorShapeOutcome {
-    transition (seen_dirs.length < expected_dirs.length || seen_leaves.length < expected_leaves.length) {
+    let outcome: CursorShapeOutcome = match (seen_dirs.length < expected_dirs.length || seen_leaves.length < expected_leaves.length) {
         true ->
             CursorShapeOutcome {
                 status: SHAPE_ERR_INVALID_INPUT,
@@ -527,7 +544,7 @@ public machine verify_captured_snapshot_shape_with_cursor_in_slice(
                 dir_path_clones: 0u64
             },
         false -> {
-            transition (!expected_dirs_strictly_ascending_slice(expected_dirs) || !expected_leaves_valid_and_sorted_slice_loop(expected_leaves, 0u64)
+            match (!expected_dirs_strictly_ascending_slice(expected_dirs) || !expected_leaves_valid_and_sorted_slice_loop(expected_leaves, 0u64)
                     || !expected_dirs_and_leaves_disjoint_loop(expected_dirs, expected_leaves, 0u64, 0u64)) {
                 true ->
                     CursorShapeOutcome {
@@ -545,7 +562,8 @@ public machine verify_captured_snapshot_shape_with_cursor_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_captured_snapshot_shape_in_slice(
@@ -570,15 +588,15 @@ public machine plan_git_snapshot_resolution(
     finalized_matches: bool8,
     verified_matches: bool8
 ) -> GitSnapshotPlan {
-    transition (publication_exists) {
+    let outcome: GitSnapshotPlan = match (publication_exists) {
         true -> {
-            transition (publication_is_concrete_dir) {
+            match (publication_is_concrete_dir) {
                 false -> GitSnapshotPlan {
                         status: SNAP_ERR_NOT_CONCRETE_DIR,
                         released_blobs_before_verify: false
                     },
                 true -> {
-                    transition (verified_matches) {
+                    match (verified_matches) {
                         true -> GitSnapshotPlan { status: SNAP_REUSED, released_blobs_before_verify: true },
                         false -> GitSnapshotPlan {
                                 status: SNAP_ERR_VERIFY_MISMATCH,
@@ -589,19 +607,19 @@ public machine plan_git_snapshot_resolution(
             }
         },
         false -> {
-            transition (staged_matches) {
+            match (staged_matches) {
                 false -> GitSnapshotPlan {
                         status: SNAP_ERR_STAGED_MISMATCH,
                         released_blobs_before_verify: true
                     },
                 true -> {
-                    transition (finalized_matches) {
+                    match (finalized_matches) {
                         false -> GitSnapshotPlan {
                                 status: SNAP_ERR_FINALIZED_MISMATCH,
                                 released_blobs_before_verify: true
                             },
                         true -> {
-                            transition (verified_matches) {
+                            match (verified_matches) {
                                 true -> GitSnapshotPlan {
                                         status: SNAP_MATERIALIZED,
                                         released_blobs_before_verify: true
@@ -616,7 +634,8 @@ public machine plan_git_snapshot_resolution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine member_roots_are_disjoint(

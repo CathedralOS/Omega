@@ -14,15 +14,17 @@ machine generic_decls_strictly_ordered_step(
 ) -> bool8
     requires last_index < decls.length
     requires current_index <= last_index
-    terminates by last_index - current_index {
-    transition current_index == last_index {
+    terminates by last_index - current_index
+{
+    let outcome: bool8 = match current_index == last_index {
         true -> true,
         false ->
             match decls[current_index].machine_id >= decls[current_index + 1u64].machine_id {
                 true -> false,
                 false -> generic_decls_strictly_ordered_step(decls, current_index + 1u64, last_index)
             }
-    }
+    };
+    outcome
 }
 
 machine find_generic_decl_index(
@@ -33,7 +35,8 @@ machine find_generic_decl_index(
 ) -> u64
     requires current_index <= decl_count
     requires decl_count <= decls.length
-    ensures result <= decl_count {
+    ensures result <= decl_count
+{
     transition {
         target_machine_id > 0u64 && target_machine_id <= decl_count && target_machine_id - 1u64 >= current_index && decls[target_machine_id - 1u64].machine_id == target_machine_id ->
             target_machine_id - 1u64,
@@ -50,15 +53,17 @@ machine find_generic_decl_index(
         requires cursor <= decl_count
         requires decl_count <= decls.length
         ensures result <= decl_count
-        terminates by decl_count - cursor {
-        transition cursor == decl_count {
+        terminates by decl_count - cursor
+    {
+        let outcome: u64 = match cursor == decl_count {
             true -> decl_count,
             false ->
                 match decls[cursor].machine_id == target_machine_id {
                     true -> cursor,
                     false -> scan(decls, cursor + 1u64, decl_count, target_machine_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,8 +83,9 @@ machine check_generic_bodies_have_contracts_step(
     requires requirement_count <= requirements.length
     requires undeclared_count <= undeclared_ids.length
     requires generic_decl_count <= generic_decls.length
-    terminates by machine_count - current_index {
-    transition current_index == machine_count {
+    terminates by machine_count - current_index
+{
+    let outcome: |cc|::CeilingRefusal = match current_index == machine_count {
         true -> |cc|::make_ok_refusal(),
         false -> {
             let row: |cc|::StaticMachinePresenceRow = machines[current_index];
@@ -119,7 +125,8 @@ machine check_generic_bodies_have_contracts_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_requirement_decl_index(
@@ -130,7 +137,8 @@ machine find_requirement_decl_index(
 ) -> u64
     requires current_index <= decl_count
     requires decl_count <= requirement_decls.length
-    ensures result <= decl_count {
+    ensures result <= decl_count
+{
     transition {
         requirement_machine_id > 0u64 && requirement_machine_id <= decl_count && requirement_machine_id - 1u64 >= current_index && requirement_decls[requirement_machine_id - 1u64].requirement_machine_id == requirement_machine_id ->
             requirement_machine_id - 1u64,
@@ -148,15 +156,17 @@ machine find_requirement_decl_index(
         requires cursor <= decl_count
         requires decl_count <= requirement_decls.length
         ensures result <= decl_count
-        terminates by decl_count - cursor {
-        transition cursor == decl_count {
+        terminates by decl_count - cursor
+    {
+        let outcome: u64 = match cursor == decl_count {
             true -> decl_count,
             false ->
                 match requirement_decls[cursor].requirement_machine_id == requirement_machine_id {
                     true -> cursor,
                     false -> scan(requirement_decls, cursor + 1u64, decl_count, requirement_machine_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -170,8 +180,9 @@ machine has_static_reach_parameter(
 ) -> bool8
     requires current_index <= parameter_count
     requires parameter_count <= parameters.length
-    terminates by parameter_count - current_index {
-    transition current_index == parameter_count {
+    terminates by parameter_count - current_index
+{
+    let outcome: bool8 = match current_index == parameter_count {
         true -> false,
         false -> {
             let row: |cc|::StaticReachParameterRow = parameters[current_index];
@@ -181,7 +192,8 @@ machine has_static_reach_parameter(
                     has_static_reach_parameter(parameters, current_index + 1u64, parameter_count, owner_machine_id, parameter_ordinal, requirement_machine_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_static_parameters_step(
@@ -194,8 +206,9 @@ machine validate_static_parameters_step(
     requires current_index <= parameter_count
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by parameter_count - current_index {
-    transition current_index == parameter_count {
+    terminates by parameter_count - current_index
+{
+    let outcome: |cc|::CeilingRefusal = match current_index == parameter_count {
         true -> |cc|::make_ok_refusal(),
         false -> {
             let parameter_row: |cc|::StaticReachParameterRow = parameters[current_index];
@@ -215,7 +228,8 @@ machine validate_static_parameters_step(
                 true -> validate_static_parameters_step(parameters, current_index + 1u64, parameter_count, requirement_decls, requirement_decl_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parameter_nominal_matches(
@@ -224,8 +238,9 @@ machine parameter_nominal_matches(
     requirement_decls: @[|cc|::RequirementDeclRow],
     requirement_decl_count: u64
 ) -> bool8
-    requires requirement_decl_count <= requirement_decls.length {
-    match !source.has_nominal_requirement {
+    requires requirement_decl_count <= requirement_decls.length
+{
+    let outcome: bool8 = match !source.has_nominal_requirement {
         true -> true,
         false -> {
             let actual_decl_index: u64 = find_requirement_decl_index(requirement_decls, 0u64, requirement_decl_count, param_requirement_machine_id);
@@ -237,7 +252,8 @@ machine parameter_nominal_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_callback_impl_matches(
@@ -251,8 +267,9 @@ machine validate_callback_impl_matches(
     parameter_count: u64
 ) -> bool8
     requires requirement_decl_count <= requirement_decls.length
-    requires parameter_count <= parameters.length {
-    match question.impl_kind {
+    requires parameter_count <= parameters.length
+{
+    let outcome: bool8 = match question.impl_kind {
         0u8 -> (question.selected_machine_id == argument.selected_machine_id),
         1u8 -> {
             let nominal_ok: bool8 = parameter_nominal_matches(source, question.param_requirement_machine_id, requirement_decls, requirement_decl_count);
@@ -268,7 +285,8 @@ machine validate_callback_impl_matches(
                 && argument.child_start == argument.child_end && parameter_exists
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine validate_single_callback_argument(
@@ -283,9 +301,10 @@ machine validate_single_callback_argument(
 ) -> |cc|::CeilingRefusal
     requires requirement_decl_count <= requirement_decls.length
     requires conformance_count <= conformances.length
-    requires parameter_count <= parameters.length {
+    requires parameter_count <= parameters.length
+{
     let decl_index: u64 = find_requirement_decl_index(requirement_decls, 0u64, requirement_decl_count, argument.requirement_machine_id);
-    match decl_index < requirement_decl_count {
+    let outcome: |cc|::CeilingRefusal = match decl_index < requirement_decl_count {
         false -> |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_CALLBACK_NO_DECL, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
         true -> {
             let source: |cc|::RequirementDeclRow = requirement_decls[decl_index];
@@ -329,7 +348,8 @@ machine validate_single_callback_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ArgPushResult [copy] {
@@ -347,8 +367,9 @@ machine push_argument_range_to_stack(
     requires argument_end <= 4294967295u64
     requires stack_length <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by argument_end - argument_index {
-    transition argument_index == argument_end {
+    terminates by argument_end - argument_index
+{
+    let outcome: ArgPushResult = match argument_index == argument_end {
         true -> ArgPushResult { ok: true, len: stack_length },
         false ->
             match stack_length < pending_stack.length {
@@ -358,7 +379,8 @@ machine push_argument_range_to_stack(
                 },
                 false -> ArgPushResult { ok: false, len: stack_length }
             }
-    }
+    };
+    outcome
 }
 
 data ArgStepResult [copy] {
@@ -383,7 +405,8 @@ machine validate_and_push_argument_children(
     requires conformance_count <= conformances.length
     requires parameter_count <= parameters.length
     requires remaining_length <= pending_stack.length
-    ensures result.next_len <= pending_stack.length {
+    ensures result.next_len <= pending_stack.length
+{
     let argument_refusal: |cc|::CeilingRefusal = validate_single_callback_argument(
         caller_machine_id,
         argument,
@@ -394,12 +417,12 @@ machine validate_and_push_argument_children(
         parameters,
         parameter_count
     );
-    transition argument_refusal.reason != |cc|::REFUSAL_OK {
+    let outcome: ArgStepResult = match argument_refusal.reason != |cc|::REFUSAL_OK {
         true -> ArgStepResult { refusal: argument_refusal, next_len: remaining_length },
         false -> {
             let child_begin: u64 = argument.child_start as u64;
             let child_finish: u64 = argument.child_end as u64;
-            transition child_begin <= child_finish && child_finish <= argument_count {
+            match child_begin <= child_finish && child_finish <= argument_count {
                 false ->
                     ArgStepResult {
                         refusal: |cc|::make_foreign_fault(|cc|::DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
@@ -407,7 +430,7 @@ machine validate_and_push_argument_children(
                     },
                 true -> {
                     let pushed: ArgPushResult = push_argument_range_to_stack(child_begin, child_finish, pending_stack, remaining_length);
-                    transition pushed.ok {
+                    match pushed.ok {
                         false ->
                             ArgStepResult {
                                 refusal: |cc|::make_foreign_fault(
@@ -423,7 +446,8 @@ machine validate_and_push_argument_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_application_args_dfs(
@@ -445,16 +469,17 @@ machine validate_application_args_dfs(
     requires conformance_count <= conformances.length
     requires parameter_count <= parameters.length
     requires stack_length <= pending_stack.length
-    terminates by step_budget {
-    transition stack_length == 0u64 {
+    terminates by step_budget
+{
+    let outcome: |cc|::CeilingRefusal = match stack_length == 0u64 {
         true -> |cc|::make_ok_refusal(),
         false -> {
-            transition step_budget == 0u64 {
+            match step_budget == 0u64 {
                 true -> |cc|::make_foreign_fault(|cc|::DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
                 false -> {
                     let remaining_length: u64 = stack_length - 1u64;
                     let argument_index: u64 = pending_stack[remaining_length] as u64;
-                    transition argument_index < argument_count {
+                    match argument_index < argument_count {
                         false -> |cc|::make_foreign_fault(|cc|::DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
                         true -> {
                             let step: ArgStepResult = validate_and_push_argument_children(
@@ -470,7 +495,7 @@ machine validate_application_args_dfs(
                                 pending_stack,
                                 remaining_length
                             );
-                            transition step.refusal.reason != |cc|::REFUSAL_OK {
+                            match step.refusal.reason != |cc|::REFUSAL_OK {
                                 true -> step.refusal,
                                 false ->
                                     validate_application_args_dfs(
@@ -493,7 +518,8 @@ machine validate_application_args_dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_static_applications_step(
@@ -517,8 +543,9 @@ machine validate_static_applications_step(
     requires conformance_count <= conformances.length
     requires parameter_count <= parameters.length
     requires argument_count <= 4096u64
-    terminates by application_count - application_index {
-    transition application_index == application_count {
+    terminates by application_count - application_index
+{
+    let outcome: |cc|::CeilingRefusal = match application_index == application_count {
         true -> |cc|::make_ok_refusal(),
         false -> {
             let application: |cc|::StaticReachApplicationRow = applications[application_index];
@@ -581,7 +608,8 @@ machine validate_static_applications_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_summary_index(
@@ -592,7 +620,8 @@ machine find_summary_index(
 ) -> u64
     requires current_index <= summary_count
     requires summary_count <= summaries.length
-    ensures result <= summary_count {
+    ensures result <= summary_count
+{
     transition {
         target_machine_id > 0u64 && target_machine_id <= summary_count && target_machine_id - 1u64 >= current_index && summaries[target_machine_id - 1u64].machine_id == target_machine_id ->
             target_machine_id - 1u64,
@@ -610,15 +639,17 @@ machine find_summary_index(
         requires cursor <= summary_count
         requires summary_count <= summaries.length
         ensures result <= summary_count
-        terminates by summary_count - cursor {
-        transition cursor == summary_count {
+        terminates by summary_count - cursor
+    {
+        let outcome: u64 = match cursor == summary_count {
             true -> summary_count,
             false ->
                 match summaries[cursor].machine_id == target_machine_id {
                     true -> cursor,
                     false -> scan(summaries, cursor + 1u64, summary_count, target_machine_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -633,8 +664,9 @@ machine check_summaries_equal_step(
     requires current_index <= summary_count
     requires summary_count <= derived.length
     requires summary_count <= published.length
-    terminates by summary_count - current_index {
-    transition current_index == summary_count {
+    terminates by summary_count - current_index
+{
+    let outcome: bool8 = match current_index == summary_count {
         true -> true,
         false -> {
             let left_row: |cc|::StaticReachSummaryRow = derived[current_index];
@@ -663,7 +695,8 @@ machine check_summaries_equal_step(
                 true -> check_summaries_equal_step(derived, published, current_index + 1u64, summary_count, service_pool, param_pool)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projections_match_params_step(
@@ -678,8 +711,9 @@ machine projections_match_params_step(
     requires projection_end <= projections.length
     requires param_index <= param_end
     requires param_end <= param_pool.length
-    terminates by projection_end - projection_index {
-    transition projection_index == projection_end {
+    terminates by projection_end - projection_index
+{
+    let outcome: bool8 = match projection_index == projection_end {
         true -> {
             param_index == param_end
         },
@@ -692,7 +726,8 @@ machine projections_match_params_step(
                         true -> projections_match_params_step(projections, projection_index + 1u64, projection_end, param_pool, param_index + 1u64, param_end)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine projections_match_summary_params(
@@ -703,7 +738,8 @@ machine projections_match_summary_params(
     summary_param_begin: u64,
     summary_param_finish: u64
 ) -> bool8 {
-    match projection_begin <= projection_finish && projection_finish <= projections.length && summary_param_begin <= summary_param_finish && summary_param_finish <= param_pool.length {
+    let outcome: bool8 = match projection_begin <= projection_finish && projection_finish <= projections.length && summary_param_begin <= summary_param_finish
+            && summary_param_finish <= param_pool.length {
         false -> false,
         true -> {
             let projection_count: u64 = projection_finish - projection_begin;
@@ -713,7 +749,8 @@ machine projections_match_summary_params(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_generic_projections_step(
@@ -730,8 +767,9 @@ machine validate_generic_projections_step(
     requires projection_end <= projections.length
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by projection_end - projection_index {
-    transition projection_index == projection_end {
+    terminates by projection_end - projection_index
+{
+    let outcome: |cc|::CeilingRefusal = match projection_index == projection_end {
         true -> |cc|::make_ok_refusal(),
         false -> {
             let projection: |cc|::GenericProjectionRow = projections[projection_index];
@@ -771,7 +809,8 @@ machine validate_generic_projections_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_generic_decl_summary_and_projections(
@@ -786,7 +825,8 @@ machine validate_generic_decl_summary_and_projections(
     param_pool: @[u64]
 ) -> |cc|::CeilingRefusal
     requires parameter_count <= parameters.length
-    requires requirement_decl_count <= requirement_decls.length {
+    requires requirement_decl_count <= requirement_decls.length
+{
     let concrete_matches: bool8 = |cc|::u64_subranges_equal(
         service_pool,
         summary.concrete_start,
@@ -815,7 +855,7 @@ machine validate_generic_decl_summary_and_projections(
     );
     let deps_match: bool8 = decl.decl_suspension_hash == decl.expected_suspension_hash && decl.decl_blocking_hash == decl.expected_blocking_hash
         && decl.decl_crash_zero_hash == decl.expected_crash_zero_hash && decl.decl_crash_one_hash == decl.expected_crash_one_hash && decl.decl_termination_hash == decl.expected_termination_hash;
-    match {
+    let outcome: |cc|::CeilingRefusal = match {
         !concrete_matches || !params_match || !projection_order_matches ->
             |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_DROPPED_CALLBACK, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
         !deps_match -> |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_OP_DEP_MISMATCH, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
@@ -847,7 +887,8 @@ machine validate_generic_decl_summary_and_projections(
                 _ -> |cc|::make_ok_refusal()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_generic_decl(
@@ -865,12 +906,13 @@ machine validate_single_generic_decl(
 ) -> |cc|::CeilingRefusal
     requires derived_summary_count <= derived_summaries.length
     requires parameter_count <= parameters.length
-    requires requirement_decl_count <= requirement_decls.length {
+    requires requirement_decl_count <= requirement_decls.length
+{
     let overlaps_authority: bool8 = decl.blocks_empty || decl.has_machine_declaration || !has_generic_binders || decl.is_requirement || decl.has_specialization
         || decl.has_runtime_envelope;
     let operational_bounds_match: bool8 = decl.decl_published_may_suspend == decl.machine_published_may_suspend && decl.decl_published_may_block == decl.machine_published_may_block
         && decl.checking_may_suspend == decl.machine_published_may_suspend && decl.checking_may_block == decl.machine_published_may_block;
-    match {
+    let outcome: |cc|::CeilingRefusal = match {
         !decl.has_exact_body -> |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_NO_BODY, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
         overlaps_authority ->
             |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_OVERLAPS_AUTHORITY, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
@@ -878,7 +920,7 @@ machine validate_single_generic_decl(
             |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_OP_BOUNDS_CHANGED, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
         _ -> {
             let summary_index: u64 = find_summary_index(derived_summaries, 0u64, derived_summary_count, decl.machine_id);
-            transition summary_index < derived_summary_count {
+            match summary_index < derived_summary_count {
                 false -> |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_NO_DERIVED_REACH, decl.machine_id, |cc|::CONSTRUCT_MACHINE, decl.machine_id),
                 true ->
                     validate_generic_decl_summary_and_projections(
@@ -894,7 +936,8 @@ machine validate_single_generic_decl(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_generic_decls_step(
@@ -917,8 +960,9 @@ machine validate_generic_decls_step(
     requires derived_summary_count <= derived_summaries.length
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by generic_decl_count - decl_index {
-    transition decl_index == generic_decl_count {
+    terminates by generic_decl_count - decl_index
+{
+    let outcome: |cc|::CeilingRefusal = match decl_index == generic_decl_count {
         true -> |cc|::make_ok_refusal(),
         false -> {
             let refusal: |cc|::CeilingRefusal = validate_single_generic_decl(
@@ -954,7 +998,8 @@ machine validate_generic_decls_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_requirements_have_ceilings_step(
@@ -967,8 +1012,9 @@ machine all_requirements_have_ceilings_step(
     requires requirement_index <= requirement_count
     requires requirement_count <= requirements.length
     requires requirement_ceiling_count <= requirement_ceiling_machine_ids.length
-    terminates by requirement_count - requirement_index {
-    transition requirement_index == requirement_count {
+    terminates by requirement_count - requirement_index
+{
+    let outcome: bool8 = match requirement_index == requirement_count {
         true -> true,
         false ->
             match |cc|::linear_contains_u64_range(requirement_ceiling_machine_ids, 0u64, requirement_ceiling_count, requirements[requirement_index]) {
@@ -982,7 +1028,8 @@ machine all_requirements_have_ceilings_step(
                         requirement_ceiling_count
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine validate_static_reach_tables_and_decls(
@@ -1022,9 +1069,10 @@ machine validate_static_reach_tables_and_decls(
     requires conformance_count <= conformances.length
     requires derived_summary_count <= derived_summaries.length
     requires published_summary_count <= published_summaries.length
-    requires generic_decl_count <= generic_decls.length {
+    requires generic_decl_count <= generic_decls.length
+{
     let param_refusal: |cc|::CeilingRefusal = validate_static_parameters_step(parameters, 0u64, parameter_count, requirement_decls, requirement_decl_count);
-    transition param_refusal.reason != |cc|::REFUSAL_OK {
+    let outcome: |cc|::CeilingRefusal = match param_refusal.reason != |cc|::REFUSAL_OK {
         true -> param_refusal,
         false -> {
             let application_refusal: |cc|::CeilingRefusal = validate_static_applications_step(
@@ -1074,7 +1122,8 @@ machine validate_static_reach_tables_and_decls(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `static_reach::validate`.
@@ -1121,7 +1170,8 @@ public machine validate_static_reach(
     requires conformance_count <= conformances.length
     requires derived_summary_count <= derived_summaries.length
     requires published_summary_count <= published_summaries.length
-    requires generic_decl_count <= generic_decls.length {
+    requires generic_decl_count <= generic_decls.length
+{
     let tables_empty: bool8 = parameter_count == 0u64 && application_count == 0u64 && published_summary_count == 0u64 && generic_decl_count == 0u64;
     let decls_ordered: bool8 = match generic_decl_count <= 1u64 {
         true -> true,
@@ -1142,7 +1192,7 @@ public machine validate_static_reach(
             ),
         false -> |cc|::make_ok_refusal()
     };
-    match {
+    transition {
         generic_binder_count == 0u64 && tables_empty -> |cc|::make_ok_refusal(),
         !decls_ordered -> |cc|::make_foreign_fault(|cc|::DETAIL_STATIC_GENERIC_DECLS_UNORDERED, 1u64, |cc|::CONSTRUCT_MACHINE, 1u64),
         bodies_refusal.reason != |cc|::REFUSAL_OK -> bodies_refusal,
@@ -1188,8 +1238,9 @@ machine find_application_index(
     requires current_index <= application_count
     requires application_count <= applications.length
     ensures result <= application_count
-    terminates by application_count - current_index {
-    transition current_index == application_count {
+    terminates by application_count - current_index
+{
+    let outcome: u64 = match current_index == application_count {
         true -> application_count,
         false -> {
             let application: |cc|::StaticReachApplicationRow = applications[current_index];
@@ -1198,7 +1249,8 @@ machine find_application_index(
                 false -> find_application_index(applications, current_index + 1u64, application_count, caller_machine_id, site_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_argument_for_requirement(
@@ -1210,15 +1262,17 @@ machine find_argument_for_requirement(
     requires argument_index <= argument_end
     requires argument_end <= arguments.length
     ensures result <= argument_end
-    terminates by argument_end - argument_index {
-    transition argument_index == argument_end {
+    terminates by argument_end - argument_index
+{
+    let outcome: u64 = match argument_index == argument_end {
         true -> argument_end,
         false ->
             match arguments[argument_index].requirement_machine_id == requirement_machine_id {
                 true -> argument_index,
                 false -> find_argument_for_requirement(arguments, argument_index + 1u64, argument_end, requirement_machine_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_requirement_ceiling_row_index(
@@ -1229,7 +1283,8 @@ machine find_requirement_ceiling_row_index(
 ) -> u64
     requires current_index <= row_count
     requires row_count <= requirement_ceilings.length
-    ensures result <= row_count {
+    ensures result <= row_count
+{
     transition {
         requirement_machine_id > 0u64 && requirement_machine_id <= row_count && requirement_machine_id - 1u64 >= current_index && requirement_ceilings[requirement_machine_id - 1u64].machine_id == requirement_machine_id ->
             requirement_machine_id - 1u64,
@@ -1247,15 +1302,17 @@ machine find_requirement_ceiling_row_index(
         requires cursor <= row_count
         requires row_count <= requirement_ceilings.length
         ensures result <= row_count
-        terminates by row_count - cursor {
-        transition cursor == row_count {
+        terminates by row_count - cursor
+    {
+        let outcome: u64 = match cursor == row_count {
             true -> row_count,
             false ->
                 match requirement_ceilings[cursor].machine_id == requirement_machine_id {
                     true -> cursor,
                     false -> scan(requirement_ceilings, cursor + 1u64, row_count, requirement_machine_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1272,15 +1329,17 @@ machine resolve_selected_param_open(
     requirement_ceiling_count: u64,
     currently_open: bool8
 ) -> bool8
-    requires requirement_ceiling_count <= requirement_ceilings.length {
-    match has_summary {
+    requires requirement_ceiling_count <= requirement_ceilings.length
+{
+    let outcome: bool8 = match has_summary {
         true -> currently_open,
         false ->
             match callee_requirement_index < requirement_ceiling_count {
                 true -> (currently_open || !requirement_ceilings[callee_requirement_index].reaches_authored),
                 false -> currently_open
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_selected_param_services(
@@ -1294,8 +1353,9 @@ machine resolve_selected_param_services(
 ) -> |cc|::UnionU64Result
     requires requirement_ceiling_count <= requirement_ceilings.length
     requires current_service_count <= output_services.length
-    ensures result.count <= output_services.length {
-    match has_summary {
+    ensures result.count <= output_services.length
+{
+    let outcome: |cc|::UnionU64Result = match has_summary {
         true -> |cc|::UnionU64Result { ok: true, count: current_service_count },
         false ->
             match callee_requirement_index < requirement_ceiling_count && requirement_ceilings[callee_requirement_index].reaches_authored {
@@ -1309,7 +1369,8 @@ machine resolve_selected_param_services(
                     ),
                 false -> |cc|::UnionU64Result { ok: true, count: current_service_count }
             }
-    }
+    };
+    outcome
 }
 
 machine expand_call_reach_params_step(
@@ -1336,8 +1397,9 @@ machine expand_call_reach_params_step(
     requires requirement_ceiling_count <= requirement_ceilings.length
     requires state.service_count <= output_services.length
     ensures result.service_count <= output_services.length
-    terminates by param_end - param_index {
-    transition param_index == param_end {
+    terminates by param_end - param_index
+{
+    let outcome: AppliedParamAccum = match param_index == param_end {
         true -> state,
         false -> {
             let requirement_id: u64 = param_pool[param_index];
@@ -1497,7 +1559,8 @@ machine expand_call_reach_params_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_static_call_reach_summary(
@@ -1515,9 +1578,10 @@ machine apply_static_call_reach_summary(
     output_services: @mutable [u64]
 ) -> |cc|::StaticCallReachResult
     requires summary_count <= summaries.length
-    requires requirement_ceiling_count <= requirement_ceilings.length {
+    requires requirement_ceiling_count <= requirement_ceilings.length
+{
     let base_union: |cc|::UnionU64Result = |cc|::union_u64_subrange_strict(service_pool, summary.concrete_start, summary.concrete_end, output_services, 0u64);
-    transition base_union.ok {
+    let outcome: |cc|::StaticCallReachResult = match base_union.ok {
         false ->
             |cc|::StaticCallReachResult {
                 refusal: |cc|::make_foreign_fault(|cc|::DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
@@ -1528,7 +1592,7 @@ machine apply_static_call_reach_summary(
         true -> {
             let param_begin: u64 = summary.param_start as u64;
             let param_finish: u64 = summary.param_end as u64;
-            transition param_begin <= param_finish && param_finish <= param_pool.length && argument_begin <= argument_finish && argument_finish <= arguments.length {
+            match param_begin <= param_finish && param_finish <= param_pool.length && argument_begin <= argument_finish && argument_finish <= arguments.length {
                 false ->
                     |cc|::StaticCallReachResult {
                         refusal: |cc|::make_foreign_fault(|cc|::DETAIL_ANALYSIS_INCOMPLETE, caller_machine_id, |cc|::CONSTRUCT_MACHINE, caller_machine_id),
@@ -1566,7 +1630,8 @@ machine apply_static_call_reach_summary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_static_call_reach(
@@ -1588,8 +1653,9 @@ public machine apply_static_call_reach(
 ) -> |cc|::StaticCallReachResult
     requires application_count <= applications.length
     requires summary_count <= summaries.length
-    requires requirement_ceiling_count <= requirement_ceilings.length {
-    transition callee_kind != |cc|::CALLEE_MACHINE || has_required_contract {
+    requires requirement_ceiling_count <= requirement_ceilings.length
+{
+    let outcome: |cc|::StaticCallReachResult = match callee_kind != |cc|::CALLEE_MACHINE || has_required_contract {
         true -> |cc|::StaticCallReachResult {
                 refusal: |cc|::make_ok_refusal(),
                 has_contribution: false,
@@ -1624,7 +1690,7 @@ public machine apply_static_call_reach(
                         is_open: false
                     },
                 _ -> {
-                    transition summary_index < summary_count {
+                    match summary_index < summary_count {
                         false ->
                             |cc|::StaticCallReachResult {
                                 refusal: |cc|::make_foreign_fault(
@@ -1665,7 +1731,8 @@ public machine apply_static_call_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Call-graph transitive static reachability closure from `root_machine_index`:
@@ -1684,8 +1751,9 @@ machine push_closure_edges_step(
     requires machine_count <= visited.length
     requires worklist_length <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_index {
-    transition edge_index == edge_end {
+    terminates by edge_end - edge_index
+{
+    let outcome: u64 = match edge_index == edge_end {
         true -> worklist_length,
         false -> {
             let target_u32: u32 = edges[edge_index];
@@ -1707,7 +1775,8 @@ machine push_closure_edges_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine static_closure_worklist_loop(
@@ -1730,8 +1799,9 @@ machine static_closure_worklist_loop(
     requires worklist_length <= worklist.length
     requires service_count <= output_services.length
     requires param_count <= output_params.length
-    terminates by step_budget {
-    transition worklist_length == 0u64 || step_budget == 0u64 {
+    terminates by step_budget
+{
+    let outcome: |cc|::StaticClosureResult = match worklist_length == 0u64 || step_budget == 0u64 {
         true -> |cc|::StaticClosureResult { service_count: service_count, param_count: param_count },
         false -> {
             let remaining_length: u64 = worklist_length - 1u64;
@@ -1793,7 +1863,8 @@ machine static_closure_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_static_reach_closure(
@@ -1811,10 +1882,11 @@ public machine compute_static_reach_closure(
     requires machine_count <= machines.length
     requires machine_count <= visited.length
     requires worklist.length > 0u64
-    requires machine_count <= 4096u64 {
+    requires machine_count <= 4096u64
+{
     _ = |cc|::clear_visited_flags(visited, 0u64, machine_count);
     let root_u64: u64 = root_machine_index as u64;
-    match root_u64 < machine_count {
+    let outcome: |cc|::StaticClosureResult = match root_u64 < machine_count {
         false -> |cc|::StaticClosureResult { service_count: 0u64, param_count: 0u64 },
         true -> {
             visited[root_u64] = true;
@@ -1836,5 +1908,6 @@ public machine compute_static_reach_closure(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }

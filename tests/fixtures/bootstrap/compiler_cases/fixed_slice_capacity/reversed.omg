@@ -8,7 +8,7 @@ machine read(bytes: @[u8], base: u64) -> u8
 }
 
 machine check(block: @Block, base: u64) -> u8 {
-    match base <= CAPACITY && CAPACITY - base >= 8u64 {
+    transition base <= CAPACITY && CAPACITY - base >= 8u64 {
         true -> read(@block.bytes[0..16], base),
         _ -> 0u8
     }

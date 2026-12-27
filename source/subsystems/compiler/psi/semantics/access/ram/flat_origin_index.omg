@@ -58,7 +58,8 @@ public machine canonicalize_access_origins(
     expected_carrier: u64
 ) -> CanonicalOriginsResult
     requires byte_length <= rows.length
-    ensures result.unique_count <= byte_length {
+    ensures result.unique_count <= byte_length
+{
     transition byte_length == 0 {
         true -> CanonicalOriginsResult { .. },
         false -> scan(@mutable rows[0..byte_length], expected_carrier, 0, true, false, true, false)
@@ -75,8 +76,9 @@ public machine canonicalize_access_origins(
     ) -> CanonicalOriginsResult
         requires index <= rows.length, rows.length > 0
         ensures result.unique_count <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: CanonicalOriginsResult = match index < rows.length {
             true -> {
                 let order: i8 = match ordered && index > 0 {
                     true -> compare_origins(@rows[index - 1], @rows[index]),
@@ -116,7 +118,8 @@ public machine canonicalize_access_origins(
                     unique_count: unique
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compact(
@@ -126,15 +129,17 @@ public machine canonicalize_access_origins(
     ) -> u64
         requires write_index > 0, write_index <= read_index, read_index <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - read_index {
-        transition {
+        terminates by rows.length - read_index
+    {
+        let outcome: u64 = match {
             read_index >= rows.length -> write_index,
             compare_origins(@rows[read_index], @rows[write_index - 1]) == 0i8 -> compact(rows, read_index + 1, write_index),
             _ -> {
                 rows[write_index] = rows[read_index];
                 compact(rows, read_index + 1, write_index + 1)
             }
-        }
+        };
+        outcome
     }
 
     // Only the first size / 2 nodes have children. The second bound
@@ -145,23 +150,21 @@ public machine canonicalize_access_origins(
         root: u64
     )
         requires root < size, size <= rows.length
-        terminates by size - root {
-        transition root < size / 2 && root < 18446744073709551615u64 / 2 {
+        terminates by size - root
+    {
+        match root < size / 2 && root < 18446744073709551615u64 / 2 {
             false -> {},
             true -> {
                 let left: u64 = root * 2 + 1;
                 let right: u64 = left + 1;
-                transition left < size && left < rows.length {
+                match left < size && left < rows.length {
                     false -> {},
                     true -> {
                         let child: u64 = match right < size && right < rows.length && compare_origins(@rows[right], @rows[left]) > 0i8 {
                             true -> right,
                             false -> left
                         };
-                        transition child > root && child < size && child < rows.length && size - child < size - root && compare_origins(
-                                @rows[child],
-                                @rows[root]
-                            ) > 0i8 {
+                        match child > root && child < size && child < rows.length && size - child < size - root && compare_origins(@rows[child], @rows[root]) > 0i8 {
                             false -> {},
                             true -> {
                                 let saved: FlatAccessOrigin = rows[root];
@@ -173,7 +176,7 @@ public machine canonicalize_access_origins(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -182,15 +185,16 @@ public machine canonicalize_access_origins(
         next_root: u64
     )
         requires size <= rows.length, next_root <= size
-        terminates by next_root {
-        transition next_root > 0 {
+        terminates by next_root
+    {
+        match next_root > 0 {
             false -> {},
             true -> {
                 let root: u64 = next_root - 1;
                 sift_down(rows, size, root);
                 build_heap(rows, size, root)
             }
-        }
+        };
     }
 
     machine extract_heap(
@@ -198,8 +202,9 @@ public machine canonicalize_access_origins(
         size: u64
     )
         requires size <= rows.length
-        terminates by size {
-        transition size > 1 {
+        terminates by size
+    {
+        match size > 1 {
             false -> {},
             true -> {
                 let last: u64 = size - 1;
@@ -209,7 +214,7 @@ public machine canonicalize_access_origins(
                 sift_down(rows, last, 0);
                 extract_heap(rows, last)
             }
-        }
+        };
     }
 }
 
@@ -221,8 +226,9 @@ public machine lookup_callee_caller_range(
     target_callee: u64
 ) -> CallerRange
     requires byte_length <= edges.length
-    ensures result.start <= byte_length, result.count <= byte_length - result.start {
-    transition {
+    ensures result.start <= byte_length, result.count <= byte_length - result.start
+{
+    let outcome: CallerRange = match {
         byte_length == 0 || target_callee == 0 -> CallerRange { .. },
         byte_length > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
         byte_length > 0 && target_callee > edges[byte_length - 1].callee_id -> CallerRange { start: byte_length, .. },
@@ -232,7 +238,7 @@ public machine lookup_callee_caller_range(
                 true -> 0,
                 false -> partition(edges, target_callee, 1, last, false)
             };
-            transition {
+            match {
                 edges[start].callee_id != target_callee -> CallerRange { start: start, .. },
                 edges[last].callee_id == target_callee -> CallerRange { start: start, count: byte_length - start },
                 byte_length - start >= 1 && (start + 1 >= last || edges[start + 1].callee_id != target_callee) -> CallerRange { start: start, count: 1 },
@@ -243,7 +249,8 @@ public machine lookup_callee_caller_range(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine partition(
         edges: @[CalleeCallerEdge],
@@ -254,12 +261,13 @@ public machine lookup_callee_caller_range(
     ) -> u64
         requires first <= end && end <= edges.length
         ensures result >= first && result <= end
-        terminates by end - first {
-        transition first == end {
+        terminates by end - first
+    {
+        let outcome: u64 = match first == end {
             true -> first,
             false -> {
                 let middle: u64 = first + (end - first) / 2;
-                transition {
+                match {
                     middle < first || middle >= end -> first,
                     end - (middle + 1) >= end - first || middle - first >= end - first -> first,
                     edges[middle].callee_id < target || (include_equal && edges[middle].callee_id == target) ->
@@ -267,6 +275,7 @@ public machine lookup_callee_caller_range(
                     _ -> partition(edges, target, first, middle, include_equal)
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -66,8 +66,9 @@ machine find_capture_reverse(
     target_head: u32
 ) -> SavedSubjectLookup
     requires limit <= captures.length
-    terminates by limit {
-    match limit == 0u64 {
+    terminates by limit
+{
+    let outcome: SavedSubjectLookup = match limit == 0u64 {
         true -> SavedSubjectLookup { found: false, resolved_capture: 0u32, resolved_head: 0u32 },
         false -> {
             let index: u64 = limit - 1u64;
@@ -81,7 +82,8 @@ machine find_capture_reverse(
                 false -> find_capture_reverse(captures, index, target_capture, target_head)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_saved_subject_capture(
@@ -105,8 +107,9 @@ machine count_equal_field_actions(
     count: u32
 ) -> u32
     requires index <= field_actions.length
-    terminates by field_actions.length - index {
-    match index < field_actions.length {
+    terminates by field_actions.length - index
+{
+    let outcome: u32 = match index < field_actions.length {
         false -> count,
         true -> {
             let next_count: u32 = match field_actions[index] == FIELD_ACTION_EQUAL && count < 4294967295u32 {
@@ -115,7 +118,8 @@ machine count_equal_field_actions(
             };
             count_equal_field_actions(field_actions, index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_destructure_condition(
@@ -150,7 +154,7 @@ public machine should_record_projected_alias_expression(
     alias_expansion_depth: u32,
     in_alias_def_refs: bool8
 ) -> bool8 {
-    match has_exposure {
+    let outcome: bool8 = match has_exposure {
         true -> false,
         false ->
             match expr_kind == EXPR_KIND_CALL {
@@ -160,13 +164,14 @@ public machine should_record_projected_alias_expression(
                     is_op && alias_expansion_depth > 0u32
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_private_expression_exposure(
     is_public_constant_extent_probe: bool8
 ) -> u8 {
-    match is_public_constant_extent_probe {
+    transition is_public_constant_extent_probe {
         true -> EXPOSURE_PUBLIC_INTERFACE,
         false -> EXPOSURE_PRIVATE_IMPL
     }
@@ -183,7 +188,7 @@ public machine validate_atomic_result_custody(
 public machine lower_unary_operator_tag(
     syntax_op: u8
 ) -> u8 {
-    match syntax_op <= UNARY_LOGICAL_NOT {
+    transition syntax_op <= UNARY_LOGICAL_NOT {
         true -> syntax_op,
         false -> OPERATOR_INVALID
     }
@@ -192,7 +197,7 @@ public machine lower_unary_operator_tag(
 public machine lower_binary_operator_tag(
     syntax_op: u8
 ) -> u8 {
-    match syntax_op <= BINARY_SUBTRACT {
+    transition syntax_op <= BINARY_SUBTRACT {
         true -> syntax_op,
         false -> OPERATOR_INVALID
     }

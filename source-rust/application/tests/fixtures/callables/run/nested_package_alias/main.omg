@@ -8,7 +8,7 @@ machine invoke(task: Worker::Task<Flag>, x: @Flag) -> bool8 { invoke task(x) }
 machine main() crashes? Trap {
     let flag: Flag = Flag { value: true };
     let worker: Worker = Worker { task: read };
-    transition invoke(read, @flag) { true -> done(), false -> wrong() }
+    match invoke(read, @flag) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

@@ -94,10 +94,11 @@ machine escape(
 ) -> Escaped {
     let selected: FamilyRow = Selected::row;
     let other: FamilyRow = Other::row;
-    transition input {
+    let outcome: Escaped = match input {
         InlineInput::Narrow { value } -> Escaped::Narrow { value: invoke selected::<32>(input16(value, calls)) },
         InlineInput::Wide { value } -> Escaped::Wide { value: invoke other::<32>(input32(value, calls)) }
-    }
+    };
+    outcome
 }
 
 machine forward_returned(

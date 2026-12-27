@@ -8,7 +8,8 @@ public trait MembershipAnalysisTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,14 +19,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_joins_case_roots_and_capture_return()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Entry block 0 also has a back-edge -> join!
     // Block 1 has 1 arrival -> NOT join.
     // Block 2 has 2 arrivals -> join!
@@ -96,7 +99,8 @@ public machine test_joins_case_roots_and_capture_return()
 
 public machine test_membership_dataflow_fixpoint_and_checks()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG:
     // 0 (entry, facts = bit0): branches to 1 and 2
     // 1 (branch A): produces bit1 | bit2 -> edge to 3
@@ -261,7 +265,8 @@ public machine test_membership_dataflow_fixpoint_and_checks()
 
 public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable heap: [|ma|::PositionKey; 8] = zero_value::<[|ma|::PositionKey; 8]>();
     let p_2_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 2u32, op_index: 1u32 };
     let p_0_3: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 3u32 };
@@ -316,7 +321,8 @@ public machine test_pending_position_queue_and_min_unsatisfied_call_site()
 
 public machine test_dependency_merge_and_observed_body_filter()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Disjoint-tail fast path: left < right and right < left.
     let left_low: [u64; 3] = [1u64, 4u64, 7u64];
     let right_high: [u64; 2] = [10u64, 15u64];
@@ -347,7 +353,8 @@ public machine test_dependency_merge_and_observed_body_filter()
 
 public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_zero()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_node: |ma|::FlowNode = |ma|::FlowNode {
         is_block_entry: true,
         is_return: false,
@@ -542,7 +549,8 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
 
 public machine test_membership_analysis_unbounded_slices()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. identify_join_blocks_into over 32 blocks (> 16 legacy cap):
     let join_targets: [u64; 5] = [1u64, 25u64, 25u64, 0u64, 31u64];
     mutable is_join_32: [bool8; 32] = zero_value::<[bool8; 32]>();
@@ -660,8 +668,9 @@ public machine test_membership_analysis_unbounded_slices()
         index: u64
     )
         requires nodes.length == 40u64 && edges.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             true -> {
                 match index < 24u64 {
                     true -> {
@@ -769,7 +778,7 @@ public machine test_membership_analysis_unbounded_slices()
                 init_40_flow(nodes, edges, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine push_64_desc(
@@ -779,8 +788,9 @@ public machine test_membership_analysis_unbounded_slices()
     ) -> u64
         requires heap.length == 64u64 && index <= 64u64 && byte_length == index
         terminates by 64u64 - index
-        crashes? Trap {
-        transition index < 64u64 {
+        crashes? Trap
+    {
+        let outcome: u64 = match index < 64u64 {
             false -> byte_length,
             true -> {
                 let rev: u64 = 63u64 - index;
@@ -789,7 +799,8 @@ public machine test_membership_analysis_unbounded_slices()
                 require_true(ins.ok && ins.inserted && ins.new_len == index + 1u64);
                 push_64_desc(heap, index + 1u64, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine pop_64_asc(
@@ -799,8 +810,9 @@ public machine test_membership_analysis_unbounded_slices()
     ) -> u64
         requires heap.length == 64u64 && index <= 64u64 && byte_length == 64u64 - index
         terminates by 64u64 - index
-        crashes? Trap {
-        transition index < 64u64 {
+        crashes? Trap
+    {
+        let outcome: u64 = match index < 64u64 {
             false -> byte_length,
             true -> {
                 let pointer: |ma|::PendingSlicePopResult = |ma|::pending_slice_pop_first(heap, byte_length);
@@ -808,13 +820,15 @@ public machine test_membership_analysis_unbounded_slices()
                     && pointer.new_len == byte_length - 1u64);
                 pop_64_asc(heap, byte_length - 1u64, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_filter_case_declared_roots_heapsort_48_reverse()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable facts: [|ma|::DeclaredFact; 48];
     mutable out: [|ma|::DeclaredFact; 48];
     fill_rev_facts(@mutable facts[..], 0u64);
@@ -834,8 +848,9 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
         index: u64
     )
         requires buffer.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 let rev: u64 = 47u64 - index;
@@ -846,7 +861,7 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
                 };
                 fill_rev_facts(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_asc_facts(
@@ -855,13 +870,14 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     )
         requires buffer.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
-        crashes? Trap {
-        transition index < 48u64 {
+        crashes? Trap
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 require_true(buffer[index].root_place == index / 2u64 + 1u64 && buffer[index].domain_id == index % 2u64 + 10u64);
                 verify_asc_facts(buffer, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -143,7 +143,7 @@ machine slice_push_u8(
                 false -> slice_mark_failed(cursor)
             }
         }
-    }
+    };
 }
 
 machine slice_push_u16_le(
@@ -196,14 +196,15 @@ machine slice_encode_u16_list(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length && !cursor.failed {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length && !cursor.failed {
             true -> {
                 slice_push_u16_le(out_bytes, cursor, buffer[index]);
                 emit(out_bytes, cursor, buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -370,7 +371,7 @@ public machine encode_memory_effect_slice(
                 }
             }
         }
-    }
+    };
 }
 
 public machine encode_stack_effect_slice(
@@ -390,7 +391,7 @@ public machine encode_stack_effect_slice(
                 }
             }
         }
-    }
+    };
 }
 
 public machine encode_control_effect_slice(
@@ -407,7 +408,7 @@ public machine encode_control_effect_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine encode_machine_encoded_effects_identity_slices(

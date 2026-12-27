@@ -93,13 +93,14 @@ machine is_scalar_carrier(
 machine value_is_portable(
     value: ClauseValueEntry
 ) -> bool8 {
-    match value.operand_kind {
+    let outcome: bool8 = match value.operand_kind {
         1u8 -> value.carrier.kind == CARRIER_STRUCTURAL,
         4u8 -> (is_scalar_carrier(value.carrier.kind) || value.carrier.kind == CARRIER_STRUCTURAL) && value.decl_kind == DECL_SELECTED,
         0u8 -> is_scalar_carrier(value.carrier.kind),
         6u8 -> value.carrier.kind == CARRIER_FLOAT_MEANING,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine has_abstract_loop(
@@ -108,8 +109,9 @@ machine has_abstract_loop(
     entry_index: u64
 ) -> bool8
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> false,
         true -> {
             let value: ClauseValueEntry = values[entry_index];
@@ -118,7 +120,8 @@ machine has_abstract_loop(
                 false -> has_abstract_loop(values, count, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClauseIdentity::has_abstract_operation`.
@@ -126,7 +129,7 @@ public machine clause_has_abstract_operation(
     values: @[ClauseValueEntry],
     count: u64
 ) -> bool8 {
-    match count <= values.length {
+    transition count <= values.length {
         true -> has_abstract_loop(values, count, 0u64),
         false -> false
     }
@@ -138,15 +141,17 @@ machine portable_loop(
     entry_index: u64
 ) -> bool8
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> true,
         true ->
             match value_is_portable(values[entry_index]) {
                 true -> portable_loop(values, count, entry_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClauseIdentity::is_portable`.
@@ -154,7 +159,7 @@ public machine clause_is_portable(
     values: @[ClauseValueEntry],
     count: u64
 ) -> bool8 {
-    match count <= values.length {
+    transition count <= values.length {
         true -> portable_loop(values, count, 0u64),
         false -> false
     }
@@ -170,7 +175,7 @@ public machine clause_has_integer_subjects(
 ) -> bool8 {
     let left_slot: u64 = left_index as u64;
     let right_slot: u64 = right_index as u64;
-    match count <= values.length && left_slot < count && right_slot < count {
+    let outcome: bool8 = match count <= values.length && left_slot < count && right_slot < count {
         false -> false,
         true -> {
             let left_entry: ClauseValueEntry = values[left_slot];
@@ -179,7 +184,8 @@ public machine clause_has_integer_subjects(
             let right_ok: bool8 = right_entry.carrier.kind == CARRIER_SCALAR_INT && right_entry.operand_kind == OPERAND_SCALAR && right_entry.scalar_matches_carrier;
             left_ok && right_ok && left_entry.carrier.id_or_format == right_entry.carrier.id_or_format && clause_is_portable(values, count)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClauseIdentity::raw_float_literal_identity`: exact raw bit equality on matching format
@@ -192,7 +198,7 @@ public machine clause_raw_float_literal_identity(
 ) -> RawFloatIdentityResult {
     let li: u64 = left_idx as u64;
     let ri: u64 = right_idx as u64;
-    match count <= values.length {
+    let outcome: RawFloatIdentityResult = match count <= values.length {
         false -> RawFloatIdentityResult { some: false, identical: false },
         true ->
             match li < count && ri < count {
@@ -208,14 +214,15 @@ public machine clause_raw_float_literal_identity(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine args_are_topological(
     value: ClauseValueEntry,
     position: u64
 ) -> bool8 {
-    match value.arg_count <= 2u8 {
+    let outcome: bool8 = match value.arg_count <= 2u8 {
         false -> false,
         true -> {
             let ok0: bool8 = match value.arg_count >= 1u8 {
@@ -228,7 +235,8 @@ machine args_are_topological(
             };
             ok0 && ok1
         }
-    }
+    };
+    outcome
 }
 
 machine validate_clause_loop(
@@ -237,8 +245,9 @@ machine validate_clause_loop(
     entry_index: u64
 ) -> u8
     requires entry_index <= count && count <= values.length
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: u8 = match entry_index < count {
         false -> CLAUSE_OK,
         true -> {
             let value: ClauseValueEntry = values[entry_index];
@@ -302,7 +311,8 @@ machine validate_clause_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClauseIdentity::validate` for non-FloatMeaning identity clauses.
@@ -314,7 +324,7 @@ public machine clause_validate(
 ) -> u8 {
     let li: u64 = left_idx as u64;
     let ri: u64 = right_idx as u64;
-    match count <= values.length {
+    let outcome: u8 = match count <= values.length {
         false -> CLAUSE_ERR_INVALID,
         true ->
             match li < count && ri < count {
@@ -325,5 +335,6 @@ public machine clause_validate(
                         true -> validate_clause_loop(values, count, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }

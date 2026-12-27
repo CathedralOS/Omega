@@ -31,7 +31,8 @@ machine encode(
     scratch: @mutable [u8],
     out: @mutable [u8]
 ) -> |leb|::EncodeResult
-    requires scratch.length == 4096u64 {
+    requires scratch.length == 4096u64
+{
     let command: bool8 = declaration.command;
     let func: |cm|::ComponentSort = |cm|::ComponentSort {
         sort_kind: |cm|::COMP_SORT_CORE,
@@ -60,7 +61,7 @@ machine encode(
     };
     let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
     let header: |leb|::EncodeResult = |cm|::encode_component_header(out, 0);
-    transition {
+    let outcome: |leb|::EncodeResult = match {
         header.status != |leb|::CODEC_OK -> header,
         !base.ok || !main.ok || !memory.ok || !allocator.ok || !first.ok || !signature.ok || !entry.ok || !lift.ok || !export.ok -> invalid,
         base.allocated_index > 127 || first.allocated_index > 63 -> invalid,
@@ -173,12 +174,13 @@ machine encode(
                     )
             };
             cursor = section(out, cursor, |cm|::COMP_SECTION_EXPORT, @scratch[..], exported);
-            transition cursor.status == |leb|::CODEC_OK {
+            match cursor.status == |leb|::CODEC_OK {
                 true -> |cm|::encode_component_custom_section_direct(out, cursor.next_cursor, "wit-world", wit),
                 false -> cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_function(
@@ -186,16 +188,18 @@ machine encode_function(
     sig_params: @[|iface|::Parameter],
     scratch: @mutable [u8]
 ) -> |leb|::EncodeResult
-    requires scratch.length == 4096u64 {
+    requires scratch.length == 4096u64
+{
     scratch[0] = 1;
     scratch[1] = |validator|::COMP_TYPE_TAG_FUNC;
-    transition signature.count <= sig_params.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
+    let outcome: |leb|::EncodeResult = match signature.count <= sig_params.length && signature.count <= |iface|::MAX_FLAT_PARAMS {
         false -> |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. },
         true -> {
             let count: |leb|::EncodeResult = |leb|::encode_u32(@mutable scratch[..], 2, signature.count as u32);
             encode_params(signature, sig_params, 0, @mutable scratch[..], count)
         }
-    }
+    };
+    outcome
 }
 
 machine encode_params(
@@ -206,9 +210,10 @@ machine encode_params(
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
     requires index <= sig_params.length
-    terminates by sig_params.length - index {
+    terminates by sig_params.length - index
+{
     let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
-    transition {
+    let outcome: |leb|::EncodeResult = match {
         cursor.status != |leb|::CODEC_OK -> cursor,
         index == signature.count -> {
             // A single unnamed result, or the empty named result list.
@@ -222,11 +227,11 @@ machine encode_params(
         index >= sig_params.length -> invalid,
         _ -> {
             let parameter: |iface|::Parameter = sig_params[index];
-            transition parameter.length <= parameter.name.length {
+            match parameter.length <= parameter.name.length {
                 false -> invalid,
                 true -> {
                     let named: |leb|::EncodeResult = |leb|::encode_name_bytes(out, cursor.next_cursor, @parameter.name[..parameter.length]);
-                    transition named.status == |leb|::CODEC_OK {
+                    match named.status == |leb|::CODEC_OK {
                         false -> named,
                         true -> {
                             let ty: [u8; 1] = [parameter.scalar.primitive];
@@ -237,5 +242,6 @@ machine encode_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }

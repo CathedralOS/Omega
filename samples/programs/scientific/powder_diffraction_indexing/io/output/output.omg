@@ -225,7 +225,8 @@ public machine families(
     )
         terminates?
         requires handle < 5, key < 5, length < 5 {
-        transition handle >= key && key >= length && handle * handle + key * key + length * length == squared && |indexing|::allowed(kind, handle, key, length) {
+        let selected_branch: bool8 = handle >= key && key >= length && handle * handle + key * key + length * length == squared && |indexing|::allowed(kind, handle, key, length);
+        transition selected_branch {
             true -> emit(kind, squared, handle, key, length),
             false -> advance(kind, squared, handle, key, length)
         }

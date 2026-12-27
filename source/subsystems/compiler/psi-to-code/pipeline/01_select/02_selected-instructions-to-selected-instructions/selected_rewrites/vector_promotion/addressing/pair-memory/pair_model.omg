@@ -128,65 +128,68 @@ public machine pair_kind_is_load(
 public machine pair_kind_stride(
     kind: u8
 ) -> u32 {
-    transition kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
+    let outcome: u32 = match kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
         true -> 8u32,
         false -> {
-            transition kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
+            match kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
                 true -> 16u32,
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pair_kind_pair_width(
     kind: u8
 ) -> u32 {
-    transition kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
+    let outcome: u32 = match kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
         true -> 16u32,
         false -> {
-            transition kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
+            match kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
                 true -> 32u32,
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pair_kind_max_offset(
     kind: u8
 ) -> u32 {
-    transition kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
+    let outcome: u32 = match kind == PAIR_LOAD64 || kind == PAIR_STORE64 {
         true -> 504u32,
         false -> {
-            transition kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
+            match kind == PAIR_PACKED_LOAD128 || kind == PAIR_PACKED_STORE128 {
                 true -> 1008u32,
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pair_kind_is_enabled(
     kind: u8,
     caps: PairCapabilities
 ) -> bool8 {
-    transition kind == PAIR_LOAD64 {
+    let outcome: bool8 = match kind == PAIR_LOAD64 {
         true -> {
             caps.has_load64_pair != 0u8
         },
         false -> {
-            transition kind == PAIR_STORE64 {
+            match kind == PAIR_STORE64 {
                 true -> {
                     caps.has_store64_pair != 0u8
                 },
                 false -> {
-                    transition kind == PAIR_PACKED_LOAD128 {
+                    match kind == PAIR_PACKED_LOAD128 {
                         true -> {
                             caps.has_vec_load_pair != 0u8
                         },
                         false -> {
-                            transition kind == PAIR_PACKED_STORE128 {
+                            match kind == PAIR_PACKED_STORE128 {
                                 true -> {
                                     caps.has_vec_store_pair != 0u8
                                 },
@@ -197,22 +200,23 @@ public machine pair_kind_is_enabled(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine paired_inst_kind(
     pair_kind: u8
 ) -> u8 {
-    transition pair_kind == PAIR_LOAD64 {
+    let outcome: u8 = match pair_kind == PAIR_LOAD64 {
         true -> IK_LOAD64_PAIR,
         false -> {
-            transition pair_kind == PAIR_STORE64 {
+            match pair_kind == PAIR_STORE64 {
                 true -> IK_STORE64_PAIR,
                 false -> {
-                    transition pair_kind == PAIR_PACKED_LOAD128 {
+                    match pair_kind == PAIR_PACKED_LOAD128 {
                         true -> IK_PACKED_LOAD128_PAIR,
                         false -> {
-                            transition pair_kind == PAIR_PACKED_STORE128 {
+                            match pair_kind == PAIR_PACKED_STORE128 {
                                 true -> IK_PACKED_STORE128_PAIR,
                                 false -> IK_OTHER
                             }
@@ -221,22 +225,23 @@ public machine paired_inst_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_pair_kind(
     kind: u8
 ) -> u8 {
-    transition kind == IK_LOAD64 {
+    let outcome: u8 = match kind == IK_LOAD64 {
         true -> PAIR_LOAD64,
         false -> {
-            transition kind == IK_STORE64 {
+            match kind == IK_STORE64 {
                 true -> PAIR_STORE64,
                 false -> {
-                    transition kind == IK_PACKED_LOAD128 {
+                    match kind == IK_PACKED_LOAD128 {
                         true -> PAIR_PACKED_LOAD128,
                         false -> {
-                            transition kind == IK_PACKED_STORE128 {
+                            match kind == IK_PACKED_STORE128 {
                                 true -> PAIR_PACKED_STORE128,
                                 false -> 0u8
                             }
@@ -245,7 +250,8 @@ machine classify_pair_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_candidate(
@@ -258,11 +264,11 @@ public machine classify_candidate(
         val_or_dst: NONE_U32,
         byte_offset: 0u32
     };
-    transition inst.op_count != 2u8 || inst.has_disqualifying_attr != 0u8 {
+    let outcome: PairCandidate = match inst.op_count != 2u8 || inst.has_disqualifying_attr != 0u8 {
         true -> invalid,
         false -> {
             let pk: u8 = classify_pair_kind(inst.kind);
-            transition pk == 0u8 {
+            match pk == 0u8 {
                 true -> invalid,
                 false -> PairCandidate {
                         valid: 1u8,
@@ -273,7 +279,8 @@ public machine classify_candidate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inst_writes_vreg(
@@ -306,16 +313,16 @@ public machine inst_is_pointer_access(
 public machine inst_pointer_access_width(
     inst: InstRec
 ) -> u32 {
-    transition inst.kind == IK_LOAD64 || inst.kind == IK_STORE64 {
+    let outcome: u32 = match inst.kind == IK_LOAD64 || inst.kind == IK_STORE64 {
         true -> 8u32,
         false -> {
-            transition inst.kind == IK_PACKED_LOAD128 || inst.kind == IK_PACKED_STORE128 {
+            match inst.kind == IK_PACKED_LOAD128 || inst.kind == IK_PACKED_STORE128 {
                 true -> 16u32,
                 false -> {
-                    transition inst.kind == IK_LOAD64_PAIR || inst.kind == IK_STORE64_PAIR {
+                    match inst.kind == IK_LOAD64_PAIR || inst.kind == IK_STORE64_PAIR {
                         true -> 16u32,
                         false -> {
-                            transition inst.kind == IK_PACKED_LOAD128_PAIR || inst.kind == IK_PACKED_STORE128_PAIR {
+                            match inst.kind == IK_PACKED_LOAD128_PAIR || inst.kind == IK_PACKED_STORE128_PAIR {
                                 true -> 32u32,
                                 false -> inst.access_width
                             }
@@ -324,7 +331,8 @@ public machine inst_pointer_access_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inst_is_direct_frame_access(
@@ -365,20 +373,21 @@ public machine intervals_disjoint(
     off2: u32,
     width2: u32
 ) -> bool8 {
-    transition width1 == 0u32 || width2 == 0u32 {
+    let outcome: bool8 = match width1 == 0u32 || width2 == 0u32 {
         true -> false,
         false -> {
             let e1: u64 = (off1 as u64) + (width1 as u64);
             let e2: u64 = (off2 as u64) + (width2 as u64);
             let max_u32: u64 = 4294967295u64;
-            transition e1 > max_u32 || e2 > max_u32 {
+            match e1 > max_u32 || e2 > max_u32 {
                 true -> false,
                 false -> {
                     e1 <= (off2 as u64) || e2 <= (off1 as u64)
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_add_u32_ok(
@@ -408,15 +417,15 @@ public machine origins_disjoint(
 ) -> bool8 {
     let k1_known: bool8 = o1.kind == SLOT_NONE || o1.kind == SLOT_LOCAL || o1.kind == SLOT_OUTGOING;
     let k2_known: bool8 = o2.kind == SLOT_NONE || o2.kind == SLOT_LOCAL || o2.kind == SLOT_OUTGOING;
-    transition !k1_known || !k2_known || (o1.kind == SLOT_NONE && o2.kind == SLOT_NONE) {
+    let outcome: bool8 = match !k1_known || !k2_known || (o1.kind == SLOT_NONE && o2.kind == SLOT_NONE) {
         true -> false,
         false -> {
-            transition o1.kind == SLOT_LOCAL && o2.kind == SLOT_LOCAL {
+            match o1.kind == SLOT_LOCAL && o2.kind == SLOT_LOCAL {
                 true -> {
                     o1.slot_id != o2.slot_id || intervals_disjoint(o1.offset, w1, o2.offset, w2)
                 },
                 false -> {
-                    transition o1.kind == SLOT_OUTGOING && o2.kind == SLOT_OUTGOING {
+                    match o1.kind == SLOT_OUTGOING && o2.kind == SLOT_OUTGOING {
                         true -> {
                             o1.slot_id != o2.slot_id || intervals_disjoint(o1.offset, w1, o2.offset, w2)
                         },
@@ -425,5 +434,6 @@ public machine origins_disjoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }

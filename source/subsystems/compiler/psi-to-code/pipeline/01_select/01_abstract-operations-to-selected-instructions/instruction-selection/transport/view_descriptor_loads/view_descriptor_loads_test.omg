@@ -11,14 +11,16 @@ public trait ViewDescriptorLoadsTests {
 public data ViewDescriptorLoadsTestFn = machine() crashes? Trap;
 
 public machine run_view_descriptor_loads_test<const Test: ViewDescriptorLoadsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -28,14 +30,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_fp_budgets_and_pure_expr_canonicalization()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, true) == 10u64);
     require_true(|vdl|::callee_saved_fp_registers(|vdl|::ARCH_X86_64, |vdl|::FMT_COFF, false) == 0u64);
     require_true(|vdl|::max_cross_call_fp_constants(10u64) == 3u64);
@@ -68,7 +72,8 @@ public machine test_fp_budgets_and_pure_expr_canonicalization()
 
 public machine test_dominators_loops_call_free_and_invalidation()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG with diamond + natural loop:
     // B0 (entry) -> B1, B2
     // B1 -> B3
@@ -236,7 +241,8 @@ public machine test_dominators_loops_call_free_and_invalidation()
 
 public machine test_base_view_propagation_hoist_and_alias_mutability()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Base view propagation through CopyI64 and uniform edge parameter (with self-loop),
     // rejecting a non-uniform edge parameter.
     let none_view: |hpc|::BaseViewBinding = |hpc|::BaseViewBinding {
@@ -362,7 +368,8 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
 
 public machine test_pure_cse_cross_call_fp_and_substitutions()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Substitution chain compression + cycle safety.
     let subst_chain: [u32; 5] = [|hpc|::NO_SUBSTITUTION, 0u32, 1u32, 4u32, 3u32];
     require_true(|hpc|::resolve_substitution_chain(@subst_chain[..], 2u32) == 0u32);
@@ -547,7 +554,8 @@ public machine test_pure_cse_cross_call_fp_and_substitutions()
 
 public machine test_float_constant_hoist_liveness_budget_and_selection()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Target FP headroom budgets.
     // AArch64 (8 callee-saved FP): with call and 2 live across call -> min(8-1-2, 4) = 4.
     require_true(|fch|::compute_float_hoist_budget(true, 8u64, 10u64, 2u64) == 4u64);
@@ -713,7 +721,8 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
 
 public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Base-view readiness CSR worklist over 6 vregs:
     //    v0 = (place 7, slot 0), v1 = (place 9, slot 1)
     //    Copy: v0 -> v2, v4 -> v5
@@ -787,7 +796,8 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
 
 public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. is_call_free_from_idom fails closed on OOB predecessor block ID or malformed pred range.
     //    B0 -> B1 -> B2 (positive: call-free); B1 has OOB pred 99 (negative: must return false!).
     let blocks_ok: [|vdl|::BlockEdges; 3] = [
@@ -984,7 +994,8 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
 // edge-only vs entry-defined parameter classification, and SpillAddress use counts.
 public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_addresses()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // v0: pure EntryParameter (1 entry def, 0 inst defs) -> SSA, NOT edge-only.
     // v1: EntryParameter overwritten once by instruction Def (1 entry + 1 inst = 2) -> NOT SSA.
     // v2: InstructionResult defined by instruction Def, no operand uses, referenced by v3 SpillAddress -> uses >= 1.
@@ -1110,7 +1121,8 @@ public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_address
 
 public machine test_wired_all_view_descriptor_loads_entrypoints()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entry|::view_descriptor_loads_popcount_u64(11u64) == 3u64);
     let no_u32: [u32; 0] = [];
     require_true(|entry|::view_descriptor_loads_is_descriptor_function_immutable_sorted(1u32, false, 0u32, false, false, @no_u32[..], 0u64, @no_u32[..], 0u64));
@@ -1122,8 +1134,9 @@ machine fill_40_float_candidates(
     index: u64
 )
     requires candidates.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         false -> {},
         true -> {
             let group: u64 = index % 5u64;
@@ -1147,12 +1160,13 @@ machine fill_40_float_candidates(
             };
             fill_40_float_candidates(candidates, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_select_hoisted_float_constants_beyond_32()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 candidates (exceeding the old 32-candidate cap) across 5 distinct constant keys:
     // keys 1000 (8 candidates, use_count 10) and 1001 (8 candidates, use_count 8) win budget=2:
     // 2 HOIST + 14 REUSE = 16 actions total.
@@ -1191,8 +1205,9 @@ machine fill_264_loop_blocks(
 )
     requires
     blocks.length == 264u64 && succ_pool.length == 264u64 && in_loop.length == 264u64 && loop_blocks.length == 264u64 && index <= 264u64
-    terminates by 264u64 - index {
-    transition index < 264u64 {
+    terminates by 264u64 - index
+{
+    match index < 264u64 {
         false -> {},
         true -> {
             let next_blk: u64 = match index + 1u64 < 264u64 {
@@ -1227,12 +1242,13 @@ machine fill_264_loop_blocks(
             };
             fill_264_loop_blocks(blocks, succ_pool, in_loop, loop_blocks, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_compute_loop_fp_liveness_beyond_256()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 264-block loop cycle (exceeding old 256-block cap): B263 uses FP reg 1 (bit 1),
     // which must propagate backward through all 263 predecessors across the call in B0.
     mutable blocks: [|vdl|::BlockEdges; 264];
@@ -1278,8 +1294,9 @@ machine fill_48_float_candidates(
     index: u64
 )
     requires out.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         false -> {},
         true -> {
             // 48 candidates across 8 distinct bit patterns (bits = idx % 8), with
@@ -1299,7 +1316,7 @@ machine fill_48_float_candidates(
             };
             fill_48_float_candidates(out, index + 1u64)
         }
-    }
+    };
 }
 
 machine action_order_ok(
@@ -1307,16 +1324,17 @@ machine action_order_ok(
     actions: @[|fch|::FloatHoistAction],
     index: u64
 ) -> bool8
-    requires index < actions.length {
+    requires index < actions.length
+{
     let cur_idx: u64 = actions[index].candidate_index;
-    transition cur_idx < cands.length {
+    let outcome: bool8 = match cur_idx < cands.length {
         false -> false,
         true ->
             match index == 0u64 {
                 true -> true,
                 false -> {
                     let prev_idx: u64 = actions[index - 1u64].candidate_index;
-                    transition prev_idx < cands.length {
+                    match prev_idx < cands.length {
                         false -> false,
                         true -> {
                             let prev_c: |fch|::FloatConstCandidate = cands[prev_idx];
@@ -1326,7 +1344,8 @@ machine action_order_ok(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_hoist_actions_invariants(
@@ -1341,12 +1360,13 @@ machine verify_hoist_actions_invariants(
     requires count <= actions.length && index <= count
     requires hoist_count <= hoisted_cands.length
     requires hoist_count <= index && reuse_count <= index
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> hoist_count == 4u64 && reuse_count == 20u64,
         true -> {
             let act: |fch|::FloatHoistAction = actions[index];
-            transition act.candidate_index < cands.length && action_order_ok(cands, actions, index) {
+            match act.candidate_index < cands.length && action_order_ok(cands, actions, index) {
                 false -> false,
                 true -> {
                     let cur_c: |fch|::FloatConstCandidate = cands[act.candidate_index];
@@ -1365,7 +1385,7 @@ machine verify_hoist_actions_invariants(
                                 false -> false,
                                 true -> {
                                     let h_idx: u64 = hoisted_cands[prev_hoist];
-                                    transition h_idx < cands.length && act.reuse_register == cands[h_idx].dest_register {
+                                    match h_idx < cands.length && act.reuse_register == cands[h_idx].dest_register {
                                         false -> false,
                                         true ->
                                             verify_hoist_actions_invariants(cands, actions, count, hoisted_cands, hoist_count, reuse_count + 1u64, index + 1u64)
@@ -1376,7 +1396,8 @@ machine verify_hoist_actions_invariants(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_hoisted_key(
         cands: @[|fch|::FloatConstCandidate],
@@ -1387,12 +1408,13 @@ machine verify_hoist_actions_invariants(
     ) -> u64
         requires hoist_count <= hoisted.length && position <= hoist_count
         ensures result <= hoist_count
-        terminates by hoist_count - position {
-        transition position < hoist_count {
+        terminates by hoist_count - position
+    {
+        let outcome: u64 = match position < hoist_count {
             false -> hoist_count,
             true -> {
                 let h_idx: u64 = hoisted[position];
-                transition h_idx < cands.length {
+                match h_idx < cands.length {
                     false -> find_hoisted_key(cands, hoisted, hoist_count, cand, position + 1u64),
                     true -> {
                         let hc: |fch|::FloatConstCandidate = cands[h_idx];
@@ -1403,13 +1425,15 @@ machine verify_hoist_actions_invariants(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cands: [|fch|::FloatConstCandidate; 48];
     fill_48_float_candidates(@mutable cands[..], 0u64);
     mutable order_scratch: [u64; 48];
@@ -1485,8 +1509,9 @@ machine fill_unsorted_written_places_loop(
     index: u64
 )
     requires count <= buffer.length && index <= count && count <= 64u64
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    match (index < count) {
         false -> {},
         true -> {
             // Descending even place IDs with duplicates (32 unique values from 2..64 + 8 duplicates = 40 entries, > 24 heapsort threshold).
@@ -1494,7 +1519,7 @@ machine fill_unsorted_written_places_loop(
             buffer[index] = raw as u32;
             fill_unsorted_written_places_loop(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine check_strictly_sorted_u32_loop(
@@ -1503,8 +1528,9 @@ machine check_strictly_sorted_u32_loop(
     index: u64
 ) -> bool8
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count) {
         false -> true,
         true ->
             match index == 0u64 {
@@ -1515,12 +1541,14 @@ machine check_strictly_sorted_u32_loop(
                         true -> check_strictly_sorted_u32_loop(values, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_sorted_alias_expansion_heapsort_and_binary_search_immutability()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 40 unsorted+duplicate written places (> 24 triggers max-heap heapsort + dedup -> 32 unique places 2,4,...,64)
     //    plus place 201 seeded for reverse-ordered transitive sibling alias chain: (203, 202), (202, 200), (201, 200).
     mutable written: [u32; 48];
@@ -1659,8 +1687,9 @@ machine fill_300_vreg_copy_chain_csr(
     vreg_index: u64
 )
     requires copy_offsets.length == 301u64 && copy_targets.length == 296u64 && vreg_index <= 300u64
-    terminates by 300u64 - vreg_index {
-    transition vreg_index < 300u64 {
+    terminates by 300u64 - vreg_index
+{
+    match vreg_index < 300u64 {
         false -> {
             copy_offsets[300u64] = 296u64;
         },
@@ -1676,7 +1705,7 @@ machine fill_300_vreg_copy_chain_csr(
             };
             fill_300_vreg_copy_chain_csr(copy_offsets, copy_targets, vreg_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_300_arg_watchers_csr(
@@ -1684,9 +1713,10 @@ machine fill_300_arg_watchers_csr(
     vreg_index: u64
 )
     requires arg_offsets.length == 301u64 && vreg_index <= 300u64
-    terminates by 300u64 - vreg_index {
+    terminates by 300u64 - vreg_index
+{
     // Watchers: v0 -> [p0] (0..1), v296 -> [p0, p1] (1..3), v297 -> [p1] (3..4).
-    transition vreg_index < 300u64 {
+    match vreg_index < 300u64 {
         false -> {
             arg_offsets[300u64] = 4u64;
         },
@@ -1705,7 +1735,7 @@ machine fill_300_arg_watchers_csr(
             };
             fill_300_arg_watchers_csr(arg_offsets, vreg_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_300_jump_pred_chain_csr(
@@ -1714,10 +1744,11 @@ machine fill_300_jump_pred_chain_csr(
     block_index: u64
 )
     requires jump_pred_offsets.length == 301u64 && jump_pred_blocks.length == 298u64 && block_index <= 300u64
-    terminates by 300u64 - block_index {
+    terminates by 300u64 - block_index
+{
     // Forward jumps: B0 -> B1 -> ... -> B298 (exit); B299 is non-exit with no jump edges.
     // Reverse CSR: B0 has 0 preds; B1..=B298 each have 1 pred (b - 1); B299 has 0 preds.
-    transition block_index < 300u64 {
+    match block_index < 300u64 {
         false -> {
             jump_pred_offsets[300u64] = 298u64;
         },
@@ -1740,12 +1771,13 @@ machine fill_300_jump_pred_chain_csr(
             };
             fill_300_jump_pred_chain_csr(jump_pred_offsets, jump_pred_blocks, block_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 300-vreg CSR base-view worklist propagation (> legacy 256 cap).
     mutable copy_offsets: [u64; 301];
     mutable copy_targets: [u64; 296];
@@ -1816,7 +1848,8 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
 
 public machine test_edge_transported_registers_excluded_from_pure_cse()
     satisfies ViewDescriptorLoadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable edge_marks: [bool8; 8];
     let pairs: [|hpc|::EdgeTransportRegPair; 1] = [|hpc|::EdgeTransportRegPair { argument_register: 1u32, parameter_register: 2u32 }];
     |hpc|::fill_edge_transported_registers(@pairs[..], @mutable edge_marks[..]);
@@ -1898,13 +1931,14 @@ public machine test_edge_transported_registers_excluded_from_pure_cse()
         idx: u64
     )
         requires idx <= s.length && s.length <= 4294967295u64
-        terminates by s.length - idx {
+        terminates by s.length - idx
+    {
         match idx >= s.length {
             true -> {},
             false -> {
                 s[idx] = idx as u32;
                 init_subs(s, idx + 1u64)
             }
-        }
+        };
     }
 }

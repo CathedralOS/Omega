@@ -309,7 +309,7 @@ public machine new_zt_state(
 public machine status_is_ok(
     status: ZtStatus
 ) -> bool8 {
-    match status {
+    transition status {
         ZtStatus::Ok -> true,
         _ -> false
     }
@@ -320,7 +320,7 @@ machine admits_displacement(
     offset: u32,
     width: u32
 ) -> bool8 {
-    match offset == 0u32 {
+    let outcome: bool8 = match offset == 0u32 {
         true -> true,
         false ->
             match arch == ARCH_X86_64 {
@@ -335,7 +335,8 @@ machine admits_displacement(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_vreg(
@@ -351,7 +352,7 @@ machine alloc_vreg(
     has_entry_fixed_view: bool8,
     entry_fixed_view: u32
 ) -> ZtRegResult {
-    match st.reg_len >= registers.length {
+    let outcome: ZtRegResult = match st.reg_len >= registers.length {
         true -> ZtRegResult {
                 status: ZtStatus::CapacityExceeded,
                 has_reg: false,
@@ -378,7 +379,8 @@ machine alloc_vreg(
                     ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: id }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -386,14 +388,15 @@ machine push_inst(
     insts: @mutable [ZtInst],
     inst: ZtInst
 ) -> ZtStatus {
-    match st.inst_len >= insts.length {
+    let outcome: ZtStatus = match st.inst_len >= insts.length {
         true -> ZtStatus::CapacityExceeded,
         false -> {
             insts[st.inst_len] = inst;
             st.inst_len = st.inst_len + 1u64;
             ZtStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_footprint(
@@ -407,7 +410,7 @@ machine push_footprint(
     role: ZtMemoryRole,
     index_count: u32
 ) -> ZtStatus {
-    match st.footprint_len >= footprints.length {
+    let outcome: ZtStatus = match st.footprint_len >= footprints.length {
         true -> ZtStatus::CapacityExceeded,
         false -> {
             footprints[st.footprint_len] = ZtFootprint {
@@ -422,7 +425,8 @@ machine push_footprint(
             st.footprint_len = st.footprint_len + 1u64;
             ZtStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_pointer(
@@ -431,14 +435,15 @@ machine push_pointer(
     place: u32,
     pointer_reg: u32
 ) -> ZtStatus {
-    match st.pointer_len >= pointers.length {
+    let outcome: ZtStatus = match st.pointer_len >= pointers.length {
         true -> ZtStatus::CapacityExceeded,
         false -> {
             pointers[st.pointer_len] = ZtPlacePointer { place: place, pointer_reg: pointer_reg };
             st.pointer_len = st.pointer_len + 1u64;
             ZtStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine find_addr_cache_loop(
@@ -450,8 +455,9 @@ machine find_addr_cache_loop(
 ) -> ZtRegResult
     requires byte_length <= cache.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ZtRegResult = match index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         false -> {
             let entry: ZtAddrCacheEntry = cache[index];
@@ -460,7 +466,8 @@ machine find_addr_cache_loop(
                 false -> find_addr_cache_loop(cache, byte_length, index + 1u64, base_reg, offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine displaced_memory_pointer(
@@ -476,7 +483,7 @@ machine displaced_memory_pointer(
 ) -> ZtPointerResult {
     let arch: u32 = st.arch;
     let cache_len: u64 = st.addr_cache_len;
-    match {
+    let outcome: ZtPointerResult = match {
         admits_displacement(arch, offset, width) -> ZtPointerResult {
                 status: ZtStatus::Ok,
                 base_reg: pointer,
@@ -558,7 +565,8 @@ machine displaced_memory_pointer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -582,8 +590,9 @@ machine scan_zero_chunk_needs_loop(
 ) -> ZeroNeeds
     requires count <= chunks.length
     requires chunk_index <= count
-    terminates by count - chunk_index {
-    match chunk_index >= count {
+    terminates by count - chunk_index
+{
+    let outcome: ZeroNeeds = match chunk_index >= count {
         true -> ZeroNeeds {
                 status: ZtStatus::Ok,
                 needs_vec256: needs_256,
@@ -611,7 +620,8 @@ machine scan_zero_chunk_needs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_zero_chunk_store_inst(
@@ -628,9 +638,10 @@ machine emit_zero_chunk_store_inst(
     has_gpr: bool8,
     gpr_reg: u32
 ) -> ZtStatus
-    requires chunk_width <= 32u64 {
+    requires chunk_width <= 32u64
+{
     let keys: ZtConstraintKeys = st.keys;
-    match {
+    transition {
         chunk_width == 32u64 && !has_vec256 -> ZtStatus::Custody,
         chunk_width == 32u64 ->
             push_inst(
@@ -718,7 +729,7 @@ machine emit_single_zero_chunk(
     has_gpr: bool8,
     gpr_reg: u32
 ) -> ZtStatus {
-    match chunk.offset > MAX_U32_U64 || chunk.width == 0u64 || chunk.width > 32u64 {
+    let outcome: ZtStatus = match chunk.offset > MAX_U32_U64 || chunk.width == 0u64 || chunk.width > 32u64 {
         true -> ZtStatus::Invalid,
         false -> {
             let off_u32: u32 = chunk.offset as u32;
@@ -750,7 +761,8 @@ machine emit_single_zero_chunk(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_zero_chunks_loop(
@@ -775,8 +787,9 @@ machine emit_zero_chunks_loop(
 ) -> ZtStatus
     requires count <= chunks.length
     requires chunk_index <= count
-    terminates by count - chunk_index {
-    match chunk_index >= count {
+    terminates by count - chunk_index
+{
+    let outcome: ZtStatus = match chunk_index >= count {
         true -> ZtStatus::Ok,
         false -> {
             let step_status: ZtStatus = emit_single_zero_chunk(
@@ -822,7 +835,8 @@ machine emit_zero_chunks_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_zero_reg(
@@ -840,7 +854,7 @@ machine materialize_zero_reg(
     place: u32,
     operation: u32
 ) -> ZtRegResult {
-    match {
+    let outcome: ZtRegResult = match {
         !needed -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         !allowed -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
         _ -> {
@@ -876,7 +890,8 @@ machine materialize_zero_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_zero_chunks(
@@ -892,8 +907,9 @@ public machine emit_zero_chunks(
     chunk_count: u64,
     role: ZtMemoryRole
 ) -> ZtStatus
-    requires chunk_count <= chunks.length {
-    match chunk_count == 0u64 {
+    requires chunk_count <= chunks.length
+{
+    let outcome: ZtStatus = match chunk_count == 0u64 {
         true -> ZtStatus::Ok,
         false -> {
             let needs: ZeroNeeds = scan_zero_chunk_needs_loop(chunks, chunk_count, 0u64, false, false, false);
@@ -999,7 +1015,8 @@ public machine emit_zero_chunks(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_zero_bytes_inst(
@@ -1014,7 +1031,7 @@ machine emit_zero_bytes_inst(
     role: ZtMemoryRole
 ) -> ZtStatus {
     let keys: ZtConstraintKeys = st.keys;
-    match !keys.has_zero_bytes {
+    let outcome: ZtStatus = match !keys.has_zero_bytes {
         true -> ZtStatus::Custody,
         false -> {
             let count_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
@@ -1096,7 +1113,8 @@ machine emit_zero_bytes_inst(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_whole_home_zero_fill(
@@ -1117,7 +1135,7 @@ public machine emit_whole_home_zero_fill(
     let max_width: u64 = |zt|::vector_zero_max_width(keys.allow_vector128_copy, has_v256, has_v128);
     mutable chunks: [|zt|::ZeroChunk; 20];
     let plan: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(byte_size as u64, max_width, @mutable chunks[..]);
-    match {
+    let outcome: ZtStatus = match {
         plan.mode == |zt|::ZERO_MODE_NONE -> ZtStatus::Ok,
         plan.mode == |zt|::ZERO_MODE_INLINE ->
             match plan.chunk_count > 20u64 {
@@ -1125,7 +1143,8 @@ public machine emit_whole_home_zero_fill(
                 false -> emit_zero_chunks(st, insts, registers, footprints, addr_cache, operation, place, pointer, @chunks[..], plan.chunk_count, role)
             },
         _ -> emit_zero_bytes_inst(st, insts, registers, footprints, operation, place, pointer, byte_size, role)
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1136,14 +1155,15 @@ machine chunk_comes_before(
     left: |zt|::ZeroChunk,
     right: |zt|::ZeroChunk
 ) -> bool8 {
-    match left.offset < right.offset {
+    let outcome: bool8 = match left.offset < right.offset {
         true -> true,
         false ->
             match left.offset == right.offset {
                 true -> left.width > right.width,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine copy_chunks_loop(
@@ -1155,8 +1175,9 @@ machine copy_chunks_loop(
     requires byte_length <= source.length
     requires byte_length <= destination.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ZtStatus = match index >= byte_length {
         true -> ZtStatus::Ok,
         false -> {
             let count: |zt|::ZeroChunk = source[index];
@@ -1168,7 +1189,8 @@ machine copy_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine chunks_is_sorted_loop(
@@ -1178,15 +1200,17 @@ machine chunks_is_sorted_loop(
 ) -> bool8
     requires byte_length <= buffer.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match index > 0u64 && chunk_comes_before(buffer[index], buffer[index - 1u64]) {
                 true -> false,
                 false -> chunks_is_sorted_loop(buffer, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine chunks_sift_down(
@@ -1195,9 +1219,10 @@ machine chunks_sift_down(
     heap_len: u64
 )
     requires heap_len <= buffer.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -1211,7 +1236,7 @@ machine chunks_sift_down(
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && chunk_comes_before(buffer[root], buffer[best]) {
+            match best > root && heap_len - best < heap_len - root && chunk_comes_before(buffer[root], buffer[best]) {
                 true -> {
                     let temporary: |zt|::ZeroChunk = buffer[root];
                     buffer[root] = buffer[best];
@@ -1222,7 +1247,7 @@ machine chunks_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine chunks_heapify_loop(
@@ -1231,15 +1256,16 @@ machine chunks_heapify_loop(
     byte_length: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             chunks_sift_down(buffer, parent, byte_length);
             chunks_heapify_loop(buffer, parent, byte_length)
         },
         false -> {}
-    }
+    };
 }
 
 machine chunks_extract_loop(
@@ -1247,8 +1273,9 @@ machine chunks_extract_loop(
     end: u64
 )
     requires end <= buffer.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: |zt|::ZeroChunk = buffer[0u64];
@@ -1258,7 +1285,7 @@ machine chunks_extract_loop(
             chunks_extract_loop(buffer, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_chunks_loop(
@@ -1267,15 +1294,17 @@ machine sort_chunks_loop(
     _idx: u64
 ) -> bool8
     requires byte_length <= buffer.length
-    requires _idx <= byte_length {
-    match byte_length > 1u64 && !chunks_is_sorted_loop(buffer, byte_length, 1u64) {
+    requires _idx <= byte_length
+{
+    let outcome: bool8 = match byte_length > 1u64 && !chunks_is_sorted_loop(buffer, byte_length, 1u64) {
         true -> {
             chunks_heapify_loop(buffer, byte_length / 2u64, byte_length);
             chunks_extract_loop(buffer, byte_length);
             true
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine emit_run_chunks_loop(
@@ -1289,8 +1318,9 @@ machine emit_run_chunks_loop(
     requires cursor >= run_start
     requires cursor <= run_end
     requires out_len <= out_chunks.length
-    terminates by run_end - cursor {
-    match cursor >= run_end {
+    terminates by run_end - cursor
+{
+    let outcome: CoalesceResult = match cursor >= run_end {
         true -> CoalesceResult { status: ZtStatus::Ok, count: out_len },
         false -> {
             let remaining: u64 = run_end - cursor;
@@ -1326,7 +1356,8 @@ machine emit_run_chunks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_sorted_runs_loop(
@@ -1343,8 +1374,9 @@ machine coalesce_sorted_runs_loop(
     requires index <= byte_length
     requires run_start <= run_end
     requires out_len <= out_chunks.length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: CoalesceResult = match index >= byte_length {
         true -> emit_run_chunks_loop(run_start, run_end, run_start, max_width, out_chunks, out_len),
         false -> {
             let third: |zt|::ZeroChunk = sorted[index];
@@ -1374,7 +1406,8 @@ machine coalesce_sorted_runs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine coalesce_leaf_stores_with_max(
@@ -1384,8 +1417,9 @@ public machine coalesce_leaf_stores_with_max(
     work_buf: @mutable [|zt|::ZeroChunk],
     out_chunks: @mutable [|zt|::ZeroChunk]
 ) -> CoalesceResult
-    requires in_len <= in_stores.length {
-    match in_len == 0u64 {
+    requires in_len <= in_stores.length
+{
+    let outcome: CoalesceResult = match in_len == 0u64 {
         true -> CoalesceResult { status: ZtStatus::Ok, count: 0u64 },
         false ->
             match in_len == 1u64 {
@@ -1426,7 +1460,8 @@ public machine coalesce_leaf_stores_with_max(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_zeroed_init_storage(
@@ -1441,7 +1476,7 @@ machine emit_zeroed_init_storage(
     coalesced_buf: @[|zt|::ZeroChunk],
     coalesced_count: u64
 ) -> ZtStatus {
-    match {
+    let outcome: ZtStatus = match {
         mode == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE -> ZtStatus::Ok,
         mode == |zt|::ZEROED_ESTABLISH_LEAF_CHUNKS ->
             match coalesced_count > coalesced_buf.length {
@@ -1474,7 +1509,8 @@ machine emit_zeroed_init_storage(
                 spec.byte_size,
                 ZtMemoryRole::WritePlace
             )
-    }
+    };
+    outcome
 }
 
 public machine emit_zeroed_establish(
@@ -1491,7 +1527,8 @@ public machine emit_zeroed_establish(
     work_buf: @mutable [|zt|::ZeroChunk],
     coalesced_buf: @mutable [|zt|::ZeroChunk]
 ) -> ZtStatus
-    requires leaf_store_len <= leaf_stores.length {
+    requires leaf_store_len <= leaf_stores.length
+{
     let keys: ZtConstraintKeys = st.keys;
     let has_v256: bool8 = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
     let has_v128: bool8 = keys.has_packed_materialize_zero && keys.has_packed_store_128;
@@ -1514,7 +1551,7 @@ public machine emit_zeroed_establish(
         coal_ok,
         coal.count
     );
-    match {
+    let outcome: ZtStatus = match {
         mode == |zt|::ZEROED_ESTABLISH_DEFERRED ->
             match st.pending_provenance_count == MAX_U64 {
                 true -> ZtStatus::Custody,
@@ -1575,7 +1612,8 @@ public machine emit_zeroed_establish(
                 true -> push_pointer(st, pointers, spec.place, ptr_res.reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1596,7 +1634,7 @@ machine emit_word_binary(
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
     let out_r: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
-    match status_is_ok(out_r.status) {
+    let outcome: ZtRegResult = match status_is_ok(out_r.status) {
         false -> out_r,
         true -> {
             let ps: ZtStatus = push_inst(
@@ -1621,7 +1659,8 @@ machine emit_word_binary(
             );
             ZtRegResult { status: ps, has_reg: status_is_ok(ps), reg: out_r.reg }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_tag_chunk_load(
@@ -1635,7 +1674,8 @@ machine emit_tag_chunk_load(
     at_offset: u32,
     width_u32: u32
 ) -> ZtRegResult
-    requires width_u32 >= 1u32 && width_u32 <= 8u32 {
+    requires width_u32 >= 1u32 && width_u32 <= 8u32
+{
     let keys: ZtConstraintKeys = st.keys;
     let load_ok: bool8 = match width_u32 {
         1u32 -> keys.has_load8,
@@ -1720,10 +1760,11 @@ machine emit_tag_chunk_load(
         },
         false -> {}
     };
-    match status_is_ok(status) {
+    let outcome: ZtRegResult = match status_is_ok(status) {
         true -> ZtRegResult { status: status, has_reg: true, reg: part_reg },
         false -> ZtRegResult { status: status, has_reg: false, reg: 0u32 }
-    }
+    };
+    outcome
 }
 
 machine combine_tag_read_chunk(
@@ -1784,7 +1825,7 @@ machine combine_tag_read_chunk(
         },
         false -> {}
     };
-    match status_is_ok(status) {
+    let outcome: ZtRegResult = match status_is_ok(status) {
         false -> ZtRegResult { status: status, has_reg: false, reg: 0u32 },
         true ->
             emit_word_binary(
@@ -1799,7 +1840,8 @@ machine combine_tag_read_chunk(
                 shifted_reg,
                 spec.provenance_op
             )
-    }
+    };
+    outcome
 }
 
 machine emit_tag_read_chunks_loop(
@@ -1818,8 +1860,9 @@ machine emit_tag_read_chunks_loop(
 ) -> ZtRegResult
     requires count <= chunks.length
     requires chunk_index <= count
-    terminates by count - chunk_index {
-    match chunk_index >= count {
+    terminates by count - chunk_index
+{
+    let outcome: ZtRegResult = match chunk_index >= count {
         true ->
             match has_assembled {
                 true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: assembled_reg },
@@ -1865,7 +1908,8 @@ machine emit_tag_read_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_tag_read_memory(
@@ -1879,7 +1923,7 @@ public machine emit_tag_read_memory(
 ) -> ZtRegResult {
     mutable chunks: [|zt|::ZeroChunk; 4];
     let count: u64 = |zt|::plan_tag_chunks(spec.width as u64, @mutable chunks[..]);
-    match count == 0u64 || count > 4u64 {
+    transition count == 0u64 || count > 4u64 {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false -> emit_tag_read_chunks_loop(st, insts, registers, footprints, addr_cache, spec, pointer, @chunks[..], count, 0u64, false, 0u32)
     }
@@ -1897,7 +1941,7 @@ public machine emit_tag_low_bits(
 ) -> ZtRegResult {
     let plan: |zt|::TagLowBitsPlan = |zt|::classify_tag_low_bits(width as u64);
     let keys: ZtConstraintKeys = st.keys;
-    match plan.kind == |zt|::LOW_BITS_INVALID {
+    let outcome: ZtRegResult = match plan.kind == |zt|::LOW_BITS_INVALID {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false ->
             match plan.kind == |zt|::LOW_BITS_MASK {
@@ -1987,7 +2031,8 @@ public machine emit_tag_low_bits(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2002,8 +2047,9 @@ machine find_zero_fragment_loop(
 ) -> ZtRegResult
     requires byte_length <= fragments.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ZtRegResult = match index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false -> {
             let field_value: ZtFragmentEntry = fragments[index];
@@ -2012,7 +2058,8 @@ machine find_zero_fragment_loop(
                 false -> find_zero_fragment_loop(fragments, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_case_tag_reg(
@@ -2025,8 +2072,9 @@ machine resolve_case_tag_reg(
     fragment_len: u64,
     spec: CaseMembershipSpec
 ) -> ZtRegResult
-    requires fragment_len <= fragments.length {
-    match spec.has_pointer {
+    requires fragment_len <= fragments.length
+{
+    let outcome: ZtRegResult = match spec.has_pointer {
         true ->
             emit_tag_read_memory(
                 st,
@@ -2057,7 +2105,8 @@ machine resolve_case_tag_reg(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_case_membership_compare(
@@ -2183,10 +2232,11 @@ machine emit_case_membership_compare(
         },
         false -> {}
     };
-    match status_is_ok(status) {
+    let outcome: ZtRegResult = match status_is_ok(status) {
         true -> ZtRegResult { status: status, has_reg: true, reg: out_res.reg },
         false -> ZtRegResult { status: status, has_reg: false, reg: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine emit_case_membership_observe(
@@ -2199,8 +2249,9 @@ public machine emit_case_membership_observe(
     fragment_len: u64,
     spec: CaseMembershipSpec
 ) -> ZtRegResult
-    requires fragment_len <= fragments.length {
-    match !spec.has_result || !spec.result_is_boolean {
+    requires fragment_len <= fragments.length
+{
+    let outcome: ZtRegResult = match !spec.has_result || !spec.result_is_boolean {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false -> {
             let tag_res: ZtRegResult = resolve_case_tag_reg(st, insts, registers, footprints, addr_cache, fragments, fragment_len, spec);
@@ -2215,7 +2266,8 @@ public machine emit_case_membership_observe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2230,7 +2282,7 @@ public machine append_tagged_case_coverage(
     ranges: @mutable [|zt|::ByteRange],
     current_len: u64
 ) -> u64 {
-    match discriminant == |zt|::DISC_TAGGED {
+    let outcome: u64 = match discriminant == |zt|::DISC_TAGGED {
         false -> current_len,
         true ->
             match tag_byte_offset > 4294967295u32 - tag_byte_size {
@@ -2249,7 +2301,8 @@ public machine append_tagged_case_coverage(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_single_scalar_case_tag_chunk(
@@ -2261,7 +2314,7 @@ machine emit_single_scalar_case_tag_chunk(
     spec: ScalarCaseTagSpec,
     chunk: |zt|::ZeroChunk
 ) -> ZtStatus {
-    match chunk.offset > 8u64 || chunk.width == 0u64 || chunk.width > 8u64 {
+    let outcome: ZtStatus = match chunk.offset > 8u64 || chunk.width == 0u64 || chunk.width > 8u64 {
         true -> ZtStatus::Invalid,
         false -> {
             let start_u32: u32 = chunk.offset as u32;
@@ -2377,7 +2430,8 @@ machine emit_single_scalar_case_tag_chunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_case_tag_chunks_loop(
@@ -2393,8 +2447,9 @@ machine emit_scalar_case_tag_chunks_loop(
 ) -> ZtStatus
     requires count <= chunks.length
     requires chunk_index <= count
-    terminates by count - chunk_index {
-    match chunk_index >= count {
+    terminates by count - chunk_index
+{
+    let outcome: ZtStatus = match chunk_index >= count {
         true -> ZtStatus::Ok,
         false -> {
             let step_status: ZtStatus = emit_single_scalar_case_tag_chunk(st, insts, registers, footprints, addr_cache, spec, chunks[chunk_index]);
@@ -2403,7 +2458,8 @@ machine emit_scalar_case_tag_chunks_loop(
                 true -> emit_scalar_case_tag_chunks_loop(st, insts, registers, footprints, addr_cache, spec, chunks, count, chunk_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_scalar_case_tag_stores(
@@ -2414,7 +2470,7 @@ public machine emit_scalar_case_tag_stores(
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: ScalarCaseTagSpec
 ) -> ZtStatus {
-    match spec.discriminant == |zt|::DISC_TAGGED {
+    let outcome: ZtStatus = match spec.discriminant == |zt|::DISC_TAGGED {
         true ->
             match !spec.has_selector {
                 true -> ZtStatus::Invalid,
@@ -2436,7 +2492,8 @@ public machine emit_scalar_case_tag_stores(
                     },
                 false -> ZtStatus::Invalid
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2454,7 +2511,7 @@ machine emit_frame_address_vreg(
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
     let ptr_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
-    match status_is_ok(ptr_res.status) {
+    let outcome: ZtRegResult = match status_is_ok(ptr_res.status) {
         false -> ptr_res,
         true -> {
             let fa_status: ZtStatus = push_inst(
@@ -2483,7 +2540,8 @@ machine emit_frame_address_vreg(
                 reg: ptr_res.reg
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_indirect_result_entry(
@@ -2492,7 +2550,7 @@ public machine emit_indirect_result_entry(
     registers: @mutable [ZtVReg],
     spec: IndirectEntrySpec
 ) -> ZtStatus {
-    match {
+    let outcome: ZtStatus = match {
         !spec.has_result_placement || !spec.is_indirect_result -> ZtStatus::Ok,
         !spec.policy_matches_target || !spec.has_fixed_register_view -> ZtStatus::Invalid,
         _ -> {
@@ -2565,7 +2623,8 @@ public machine emit_indirect_result_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_slot_loop(
@@ -2577,8 +2636,9 @@ machine find_slot_loop(
 ) -> ZtRegResult
     requires byte_length <= slots.length
     requires slot_index <= byte_length
-    terminates by byte_length - slot_index {
-    match slot_index >= byte_length {
+    terminates by byte_length - slot_index
+{
+    let outcome: ZtRegResult = match slot_index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         false -> {
             let slot_entry: ZtLocalSlot = slots[slot_index];
@@ -2591,7 +2651,8 @@ machine find_slot_loop(
                 false -> find_slot_loop(slots, byte_length, slot_index + 1u64, operation, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_indirect_prepare_call(
@@ -2602,7 +2663,7 @@ public machine emit_indirect_prepare_call(
     spec: IndirectCallSpec
 ) -> ZtRegResult {
     let cur_len: u64 = st.slot_len;
-    match {
+    let outcome: ZtRegResult = match {
         !spec.has_call_completion || !spec.is_indirect_result -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         cur_len > slots.length -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
         _ -> {
@@ -2628,7 +2689,8 @@ public machine emit_indirect_prepare_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_indirect_finish_call(
@@ -2640,7 +2702,7 @@ public machine emit_indirect_finish_call(
     spec: IndirectCallSpec
 ) -> ZtStatus {
     let cur_len: u64 = st.slot_len;
-    match {
+    let outcome: ZtStatus = match {
         !spec.has_call_completion -> ZtStatus::Invalid,
         cur_len > slots.length -> ZtStatus::Custody,
         _ -> {
@@ -2657,7 +2719,8 @@ public machine emit_indirect_finish_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_indirect_return_copy(
@@ -2668,7 +2731,7 @@ machine emit_indirect_return_copy(
     result_ptr: u32
 ) -> ZtStatus {
     let keys: ZtConstraintKeys = st.keys;
-    match !keys.has_copy_bytes {
+    let outcome: ZtStatus = match !keys.has_copy_bytes {
         true -> ZtStatus::Custody,
         false -> {
             mutable status: ZtStatus = push_footprint(
@@ -2725,7 +2788,8 @@ machine emit_indirect_return_copy(
             };
             status
         }
-    }
+    };
+    outcome
 }
 
 machine emit_indirect_return_scalar(
@@ -2798,7 +2862,7 @@ public machine emit_indirect_return(
     footprints: @mutable [ZtFootprint],
     spec: IndirectReturnSpec
 ) -> ZtStatus {
-    match !spec.has_structural_result || !st.has_result_pointer {
+    let outcome: ZtStatus = match !spec.has_structural_result || !st.has_result_pointer {
         true -> ZtStatus::Invalid,
         false -> {
             let result_ptr: u32 = st.result_pointer;
@@ -2837,5 +2901,6 @@ public machine emit_indirect_return(
                     }
             }
         }
-    }
+    };
+    outcome
 }

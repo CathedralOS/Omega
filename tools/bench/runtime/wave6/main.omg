@@ -41,10 +41,10 @@ public machine main()
         blocks?
         reaches |proc|::StandardOutput + |exit|::ProcessExit + |clock|::TimeHost + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         terminates? {
-        transition |bytes|::no_nul(path) {
+        match |bytes|::no_nul(path) {
             true -> blocks? read_file(path),
             _ -> |exit|::ProcessExit::exit_process(2)
-        }
+        };
     }
 
     machine read_file(
@@ -63,7 +63,7 @@ public machine main()
                     _ -> |exit|::ProcessExit::exit_process(3)
                 },
             _ -> |exit|::ProcessExit::exit_process(3)
-        }
+        };
     }
 
     machine warm_and_measure(
@@ -87,7 +87,7 @@ public machine main()
         let start: |time|::Instant = |time|::instant_now();
         let result: |ing|::TokenCursor = |wave|::cursor_drain_count(source, 0, source.length);
         let elapsed: |time|::Duration = |time|::elapsed_since(start);
-        transition !result.err && result.pos == source.length {
+        match !result.err && result.pos == source.length {
             true -> {
                 mutable text: |h|::TextBuf;
                 |h|::format_result_line(@mutable text, "omega_wave6", 1, source.length, "bytes", result.tokens_yielded as u64);
@@ -97,6 +97,6 @@ public machine main()
                 |exit|::ProcessExit::exit_process(0);
             },
             _ -> |exit|::ProcessExit::exit_process(4)
-        }
+        };
     }
 }

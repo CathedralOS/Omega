@@ -315,7 +315,7 @@ public machine test_request_retains_arguments_and_withholds_result(
     let calls: [|requests|::Site; 1] = [site()];
     let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     let length: u64 = summary.sections.semantic_len;
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -360,7 +360,7 @@ public machine test_request_retains_arguments_and_withholds_result(
             |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
             |fixtures|::require_ok(|fixtures|::vm_frame(@bufs.vm, 0).ops_remaining == 0);
         }
-    }
+    };
 }
 
 public machine test_invalid_request_never_yields_arguments(
@@ -404,7 +404,7 @@ machine require_request(
 ) -> |requests|::Pending
     crashes? Trap
 {
-    match result {
+    transition result {
         |eng|::RecordStart::Requested { call } -> call,
         |eng|::RecordStart::Finished { .. } -> {
             crash Trap;
@@ -432,7 +432,7 @@ machine suspend_first(
     crashes? Trap
 {
     let length: u64 = summary.sections.semantic_len;
-    transition length <= bufs.semantic.length {
+    let outcome: |requests|::Pending = match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -452,7 +452,8 @@ machine suspend_first(
             bufs.vm.waiting.summary = summary;
             require_request(|eng|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
         }
-    }
+    };
+    outcome
 }
 
 machine answer(
@@ -470,7 +471,7 @@ machine answer(
 machine refused(
     result: |eng|::RecordStart
 ) -> bool8 {
-    match result {
+    transition result {
         |eng|::RecordStart::Requested { .. } -> false,
         |eng|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |eng|::RunEvent::SynchronizationRefused
     }

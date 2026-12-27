@@ -36,7 +36,7 @@ public data PendingDomainRow [copy] {
 public machine needs_domain_schema_preparation(
     summary: DomainDefinitionSummary
 ) -> bool8 {
-    match {
+    transition {
         summary.type_parameter_count == 0u64 -> false,
         !summary.has_predicate && summary.fact_count == 0u64 && summary.projection_count == 0u64 -> false,
         !summary.is_demanded -> false,
@@ -52,8 +52,9 @@ machine collect_domain_schemas_loop(
 ) -> |output|::OutputCounts
     requires definition_index <= definitions.length, counts.written_count <= output_symbols.length
     ensures result.written_count <= output_symbols.length
-    terminates by definitions.length - definition_index {
-    transition definition_index < definitions.length {
+    terminates by definitions.length - definition_index
+{
+    let outcome: |output|::OutputCounts = match definition_index < definitions.length {
         false -> counts,
         true -> {
             let summary: DomainDefinitionSummary = definitions[definition_index];
@@ -71,14 +72,16 @@ machine collect_domain_schemas_loop(
             };
             collect_domain_schemas_loop(definitions, definition_index + 1u64, output_symbols, next_written)
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_domain_schema_candidates(
     definitions: @[DomainDefinitionSummary],
     output_symbols: @mutable [u64]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_symbols.length {
+    ensures result.written_count <= output_symbols.length
+{
     collect_domain_schemas_loop(definitions, 0u64, output_symbols, |output|::OutputCounts { .. })
 }
 
@@ -88,8 +91,9 @@ machine all_own_binders_loop(
     pair_index: u64
 ) -> bool8
     requires parameter_symbols.length == argument_bindings.length, pair_index <= parameter_symbols.length
-    terminates by parameter_symbols.length - pair_index {
-    transition pair_index < parameter_symbols.length {
+    terminates by parameter_symbols.length - pair_index
+{
+    let outcome: bool8 = match pair_index < parameter_symbols.length {
         false -> true,
         true -> {
             let binding: TypeRefBinding = argument_bindings[pair_index];
@@ -98,7 +102,8 @@ machine all_own_binders_loop(
                 true -> all_own_binders_loop(parameter_symbols, argument_bindings, pair_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domain_applications::apply` validation and identity-binder detection
@@ -109,13 +114,14 @@ public machine classify_domain_application(
     parameter_symbols: @[u64],
     argument_bindings: @[TypeRefBinding]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         !declaration_exists -> DOMAIN_APPLY_MISSING_DECL,
         !has_direct_index_telescope -> DOMAIN_APPLY_INDIRECT_TELESCOPE,
         parameter_symbols.length != argument_bindings.length -> DOMAIN_APPLY_ARITY_MISMATCH,
         all_own_binders_loop(parameter_symbols, argument_bindings, 0u64) -> DOMAIN_APPLY_IDENTITY_BINDERS,
         _ -> DOMAIN_APPLY_SUBSTITUTE
-    }
+    };
+    outcome
 }
 
 machine drain_pending_loop(
@@ -126,8 +132,9 @@ machine drain_pending_loop(
 ) -> u64
     requires position <= active_count, active_count <= rows.length, instantiated_count <= position
     ensures result <= rows.length
-    terminates by rows.length - position {
-    transition position < active_count {
+    terminates by rows.length - position
+{
+    let outcome: u64 = match position < active_count {
         false -> instantiated_count,
         true -> {
             let row: PendingDomainRow = rows[position];
@@ -144,7 +151,8 @@ machine drain_pending_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_pending`: visits pending rows in order, including rows
@@ -154,6 +162,7 @@ public machine drain_pending_domain_applications(
     initial_count: u64
 ) -> u64
     requires initial_count <= rows.length
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     drain_pending_loop(rows, 0u64, initial_count, 0u64)
 }

@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_opaque_relations_and_inert_lifecycle()
     satisfies OpaqueRepresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rels_ok: [|orp|::OpaqueRelationSpec; 2] = [
         |orp|::OpaqueRelationSpec {
             opaque_id: 1u64,
@@ -93,7 +95,8 @@ public machine test_opaque_relations_and_inert_lifecycle()
 
 public machine test_zero_clone_field_coordinate_placements()
     satisfies OpaqueRepresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left_fields: [|orp|::FieldCoordSpec; 2] = [
         |orp|::FieldCoordSpec {
             field_id: 1u64,

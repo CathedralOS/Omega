@@ -95,7 +95,8 @@ public data BlockLivenessRow [copy] {
 public machine gpr_bit_u16(
     reg_code: u8
 ) -> u16
-    reaches none {
+    reaches none
+{
     let low_reg: u16 = (reg_code & 15u8) as u16;
     1u16 << low_reg
 }
@@ -103,8 +104,9 @@ public machine gpr_bit_u16(
 public machine aarch64_gpr_or_zr_mask(
     reg_code: u32
 ) -> u64
-    reaches none {
-    match reg_code < 31u32 {
+    reaches none
+{
+    transition reg_code < 31u32 {
         true -> 1u64 << (reg_code as u64),
         false -> 0u64
     }
@@ -113,8 +115,9 @@ public machine aarch64_gpr_or_zr_mask(
 public machine aarch64_gpr_or_sp_mask(
     reg_code: u32
 ) -> u64
-    reaches none {
-    match reg_code < 31u32 {
+    reaches none
+{
+    transition reg_code < 31u32 {
         true -> 1u64 << (reg_code as u64),
         false -> 1u64 << 31u64
     }
@@ -127,7 +130,8 @@ machine matched_aarch64_mem_op(
     base_reg: u32,
     byte_offset: i64
 ) -> Aarch64SingleMemOp
-    reaches none {
+    reaches none
+{
     Aarch64SingleMemOp {
         matched: true,
         is_load: is_load,
@@ -142,12 +146,13 @@ machine matched_aarch64_mem_op(
 public machine decode_aarch64_single_mem_op(
     word: u32
 ) -> Aarch64SingleMemOp
-    reaches none {
+    reaches none
+{
     let target_reg: u32 = word & 31u32;
     let base_reg: u32 = (word >> 5u32) & 31u32;
     let imm12: i64 = ((word >> 10u32) & 4095u32) as i64;
     let top_bits: u32 = word & 4290772992u32;
-    match top_bits {
+    transition top_bits {
         4181721088u32 -> matched_aarch64_mem_op(true, REG_CLASS_X, target_reg, base_reg, imm12 * 8i64),
         4177526784u32 -> matched_aarch64_mem_op(false, REG_CLASS_X, target_reg, base_reg, imm12 * 8i64),
         3107979264u32 -> matched_aarch64_mem_op(true, REG_CLASS_W, target_reg, base_reg, imm12 * 4i64),
@@ -169,7 +174,8 @@ public machine decode_aarch64_single_mem_op(
 
 machine barrier_x86_insn(
 ) -> DecodedX86Insn
-    reaches none {
+    reaches none
+{
     DecodedX86Insn {
         is_barrier: true,
         reads_gpr: 0u16,
@@ -192,7 +198,8 @@ machine pure_x86_insn(
     writes_flags: bool8,
     latency: u16
 ) -> DecodedX86Insn
-    reaches none {
+    reaches none
+{
     DecodedX86Insn {
         is_barrier: false,
         reads_gpr: reads_gpr,
@@ -212,13 +219,14 @@ machine read_i32_le_i64(
     bytes: @[u8]
 ) -> i64
     requires bytes.length == 4u64
-    reaches none {
+    reaches none
+{
     let b0: u32 = bytes[0u64] as u32;
     let b1: u32 = (bytes[1u64] as u32) << 8u32;
     let b2: u32 = (bytes[2u64] as u32) << 16u32;
     let b3: u32 = (bytes[3u64] as u32) << 24u32;
     let raw: u32 = b0 | b1 | b2 | b3;
-    match raw >= 2147483648u32 {
+    transition raw >= 2147483648u32 {
         false -> raw as i64,
         true -> (raw as i64) - 4294967296i64
     }
@@ -227,8 +235,9 @@ machine read_i32_le_i64(
 machine read_i8_i64(
     byte_value: u8
 ) -> i64
-    reaches none {
-    match byte_value >= 128u8 {
+    reaches none
+{
+    transition byte_value >= 128u8 {
         false -> byte_value as i64,
         true -> (byte_value as i64) - 256i64
     }
@@ -236,7 +245,8 @@ machine read_i8_i64(
 
 machine invalid_modrm(
 ) -> ModrmResult
-    reaches none {
+    reaches none
+{
     ModrmResult {
         valid: false,
         reg_code: 0u8,
@@ -258,8 +268,9 @@ public machine decode_x86_modrm(
     rex_x: u8,
     rex_b: u8
 ) -> ModrmResult
-    reaches none {
-    match start_index >= bytes.length {
+    reaches none
+{
+    let outcome: ModrmResult = match start_index >= bytes.length {
         true -> invalid_modrm(),
         false -> {
             let modrm: u8 = bytes[start_index];
@@ -288,7 +299,8 @@ public machine decode_x86_modrm(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_sib(
         source: @[u8],
@@ -299,8 +311,9 @@ public machine decode_x86_modrm(
         sib_rex_b: u8
     ) -> ModrmResult
         requires sib_index <= source.length
-        reaches none {
-        match sib_index >= source.length {
+        reaches none
+    {
+        let outcome: ModrmResult = match sib_index >= source.length {
             true -> invalid_modrm(),
             false -> {
                 let sib: u8 = source[sib_index];
@@ -338,7 +351,8 @@ public machine decode_x86_modrm(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_displacement(
@@ -351,8 +365,9 @@ public machine decode_x86_modrm(
         base_val: u8
     ) -> ModrmResult
         requires disp_index <= source.length
-        reaches none {
-        match {
+        reaches none
+    {
+        let outcome: ModrmResult = match {
             mode_val == 0u8 ->
                 ModrmResult {
                     valid: true,
@@ -390,7 +405,8 @@ public machine decode_x86_modrm(
                     end_index: disp_index + 4u64
                 },
             _ -> invalid_modrm()
-        }
+        };
+        outcome
     }
 }
 
@@ -401,7 +417,8 @@ machine load_x86_insn(
     writes_flags: bool8,
     mem_size: u8
 ) -> DecodedX86Insn
-    reaches none {
+    reaches none
+{
     DecodedX86Insn {
         is_barrier: false,
         reads_gpr: reads_gpr,
@@ -428,8 +445,9 @@ machine decode_x86_64_two_byte_0f(
     rex_b: u8
 ) -> DecodedX86Insn
     requires payload_index <= bytes.length
-    reaches none {
-    match payload_index >= bytes.length {
+    reaches none
+{
+    let outcome: DecodedX86Insn = match payload_index >= bytes.length {
         true -> barrier_x86_insn(),
         false -> {
             let op2: u8 = bytes[payload_index];
@@ -484,7 +502,8 @@ machine decode_x86_64_two_byte_0f(
                 _ -> barrier_x86_insn()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_x86_64_extended_one_byte(
@@ -499,9 +518,10 @@ machine decode_x86_64_extended_one_byte(
     rex_b: u8
 ) -> DecodedX86Insn
     requires payload_index <= bytes.length
-    reaches none {
+    reaches none
+{
     // `movslq r64, r/m32` (`REX.W 0x63 /r`, no 0x66).
-    match operation == 0x63u8 && rex_w && !has_66 {
+    let outcome: DecodedX86Insn = match operation == 0x63u8 && rex_w && !has_66 {
         true -> {
             let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
             match mask.valid && mask.end_index == bytes.length {
@@ -604,7 +624,8 @@ machine decode_x86_64_extended_one_byte(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_x86_64_mov_or_lea(
@@ -617,9 +638,10 @@ machine decode_x86_64_mov_or_lea(
     rex_b: u8
 ) -> DecodedX86Insn
     requires payload_index <= bytes.length
-    reaches none {
+    reaches none
+{
     let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-    match {
+    let outcome: DecodedX86Insn = match {
         !mask.valid || mask.end_index != bytes.length -> barrier_x86_insn(),
         operation == 0x8bu8 && mask.is_reg_operand -> pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), gpr_bit_u16(mask.reg_code), false, false, 1u16),
         operation == 0x8bu8 -> load_x86_insn(mask, mask.mem_reads_gpr, gpr_bit_u16(mask.reg_code), false, op_size),
@@ -640,7 +662,8 @@ machine decode_x86_64_mov_or_lea(
             },
         !mask.is_reg_operand -> pure_x86_insn(mask.mem_reads_gpr, gpr_bit_u16(mask.reg_code), false, false, 1u16),
         _ -> barrier_x86_insn()
-    }
+    };
+    outcome
 }
 
 machine decode_x86_64_alu_rm(
@@ -653,11 +676,12 @@ machine decode_x86_64_alu_rm(
     rex_b: u8
 ) -> DecodedX86Insn
     requires payload_index <= bytes.length
-    reaches none {
+    reaches none
+{
     let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
     let is_cmp_or_test: bool8 = operation == 0x39u8 || operation == 0x3bu8 || operation == 0x85u8;
     let dst_is_reg: bool8 = (operation & 2u8) != 0u8;
-    match {
+    let outcome: DecodedX86Insn = match {
         !mask.valid || mask.end_index != bytes.length -> barrier_x86_insn(),
         mask.is_reg_operand -> {
             let is_zero_idiom: bool8 = (operation == 0x31u8 || operation == 0x33u8) && mask.reg_code == mask.rm_reg_code;
@@ -684,7 +708,8 @@ machine decode_x86_64_alu_rm(
                 op_size
             ),
         _ -> barrier_x86_insn()
-    }
+    };
+    outcome
 }
 
 machine decode_x86_64_alu_imm_or_shift(
@@ -696,14 +721,16 @@ machine decode_x86_64_alu_imm_or_shift(
     rex_b: u8
 ) -> DecodedX86Insn
     requires payload_index <= bytes.length
-    reaches none {
+    reaches none
+{
     let imm_len: u64 = match operation == 0x81u8 {
         true -> 4u64,
         false -> 1u64
     };
     let mask: ModrmResult = decode_x86_modrm(bytes, payload_index, 0u8, rex_x, rex_b);
     let shift_ok: bool8 = operation != 0xc1u8 || mask.reg_code == 4u8 || mask.reg_code == 5u8 || mask.reg_code == 7u8;
-    match mask.valid && mask.is_reg_operand && mask.end_index <= bytes.length && bytes.length - mask.end_index == imm_len && shift_ok {
+    let outcome: DecodedX86Insn = match mask.valid && mask.is_reg_operand && mask.end_index <= bytes.length && bytes.length - mask.end_index == imm_len
+            && shift_ok {
         false -> barrier_x86_insn(),
         true -> {
             let is_cmp: bool8 = operation != 0xc1u8 && mask.reg_code == 7u8;
@@ -724,15 +751,17 @@ machine decode_x86_64_alu_imm_or_shift(
             };
             pure_x86_insn(gpr_bit_u16(mask.rm_reg_code), writes, reads_carry, writes_flags, 1u16)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `x86_decode.rs::decode_x86_64` GPR/ALU/MOV/LEA/ZERO-IDIOM/IMUL/CMOV/SETCC/MOVZX/MOVSX/TEST subset.
 public machine decode_x86_64_insn(
     bytes: @[u8]
 ) -> DecodedX86Insn
-    reaches none {
-    match bytes.length == 0u64 {
+    reaches none
+{
+    let outcome: DecodedX86Insn = match bytes.length == 0u64 {
         true -> barrier_x86_insn(),
         false -> {
             let has_66: bool8 = bytes[0u64] == 0x66u8;
@@ -807,7 +836,8 @@ public machine decode_x86_64_insn(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `x86_decode.rs::decode_liveness` (`#16751`):
@@ -819,8 +849,9 @@ public machine decode_x86_64_insn(
 public machine decode_x86_64_liveness(
     bytes: @[u8]
 ) -> DecodedX86Insn
-    reaches none {
-    match bytes.length == 3u64 {
+    reaches none
+{
+    let outcome: DecodedX86Insn = match bytes.length == 3u64 {
         true -> {
             let rex: u8 = bytes[0u64];
             let operation: u8 = bytes[1u64];
@@ -855,7 +886,8 @@ public machine decode_x86_64_liveness(
                 },
                 false -> decode_x86_64_insn(bytes)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `post_alloc_opt.rs::has_instruction_boundary` (#23059).
@@ -868,7 +900,8 @@ public machine has_instruction_boundary(
     is_external_effect_barrier: bool8,
     matches_foreign_site: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     has_label || has_relocation || has_foreign_call_fixup || has_image_address_fixup || has_control_provenance || is_external_effect_barrier || matches_foreign_site
 }
 
@@ -878,8 +911,9 @@ public machine x86_64_row_liveness_transfer(
     is_partial_gpr_write: bool8,
     is_external_effect_barrier: bool8
 ) -> AffineLivenessTransfer
-    reaches none {
-    match is_external_effect_barrier || insn.is_barrier {
+    reaches none
+{
+    let outcome: AffineLivenessTransfer = match is_external_effect_barrier || insn.is_barrier {
         true -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: LIVE_ALL_MASK },
         false -> {
             let writes_gpr: u32 = match is_partial_gpr_write {
@@ -900,7 +934,8 @@ public machine x86_64_row_liveness_transfer(
                 use_mask: reads_gpr | reads_flags
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_sorted_id_span(
@@ -912,8 +947,9 @@ machine find_sorted_id_span(
 ) -> bool8
     requires id_count <= sorted_ids.length && low_index <= id_count && span_length <= id_count - low_index
     reaches none
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: bool8 = match (span_length == 0u64) {
         true -> false,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -942,7 +978,8 @@ machine find_sorted_id_span(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_id_in_sorted_loop(
@@ -954,8 +991,9 @@ machine any_id_in_sorted_loop(
 ) -> bool8
     requires row_id_count <= row_ids.length && sorted_id_count <= sorted_ids.length && cursor_index <= row_id_count
     reaches none
-    terminates by row_id_count - cursor_index {
-    transition (cursor_index >= row_id_count) {
+    terminates by row_id_count - cursor_index
+{
+    let outcome: bool8 = match (cursor_index >= row_id_count) {
         true -> false,
         false -> {
             match find_sorted_id_span(sorted_ids, sorted_id_count, row_ids[cursor_index], 0u64, sorted_id_count) {
@@ -963,7 +1001,8 @@ machine any_id_in_sorted_loop(
                 false -> any_id_in_sorted_loop(row_ids, row_id_count, sorted_ids, sorted_id_count, cursor_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `post_alloc_opt.rs::ForeignSiteSet::matches_row`.
@@ -981,12 +1020,13 @@ public machine row_matches_sorted_foreign_sites(
         && row_edge_count <= row_edges.length
         && foreign_operation_count <= foreign_operations.length
         && foreign_edge_count <= foreign_edges.length
-    reaches none {
+    reaches none
+{
     let op_hit: bool8 = match foreign_operation_count > 0u64 && row_operation_count > 0u64 {
         true -> any_id_in_sorted_loop(row_operations, row_operation_count, foreign_operations, foreign_operation_count, 0u64),
         false -> false
     };
-    match op_hit {
+    let outcome: bool8 = match op_hit {
         true -> true,
         false -> {
             match foreign_edge_count > 0u64 && row_edge_count > 0u64 {
@@ -994,7 +1034,8 @@ public machine row_matches_sorted_foreign_sites(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `post_alloc_opt.rs::solve_x86_64_liveness_worklist`: O(B + E) CSR
@@ -1018,13 +1059,14 @@ public machine solve_block_liveness_worklist_with_all_mask(
     requires pred_offsets.length == rows.length + 1u64
     requires worklist.length >= rows.length
     requires in_worklist.length == rows.length
-    reaches none {
+    reaches none
+{
     let total_count: u64 = rows.length;
     init_liveness_state(total_count, live_in_out, live_out_out, pred_counts, worklist, in_worklist, 0u64);
     pred_offsets[0u64] = 0u64;
     // Count and scatter the same valid successor occurrences. Shared spans
     // can require more predecessor slots than the length of succ_targets.
-    transition {
+    let outcome: u64 = match {
         !index_predecessors(rows, succ_targets, pred_counts, pred_targets, false, 0u64) || !prepare_cursors(pred_counts, pred_offsets, pred_targets.length, 0u64) || !index_predecessors(rows, succ_targets, pred_counts, pred_targets, true, 0u64) -> {
             fill_masks_wl(live_in_out, total_count, all_live_mask, 0u64);
             fill_masks_wl(live_out_out, total_count, all_live_mask, 0u64);
@@ -1059,7 +1101,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                 all_live_mask
             )
         }
-    }
+    };
+    outcome
 
     machine init_liveness_state(
         count: u64,
@@ -1073,8 +1116,9 @@ public machine solve_block_liveness_worklist_with_all_mask(
         requires count <= in_masks.length && count <= out_masks.length && count <= p_counts.length && count <= wl.length && count <= in_wl.length
         requires block <= count
         reaches none
-        terminates by count - block {
-        transition block < count {
+        terminates by count - block
+    {
+        match block < count {
             false -> {},
             true -> {
                 in_masks[block] = 0u32;
@@ -1084,7 +1128,7 @@ public machine solve_block_liveness_worklist_with_all_mask(
                 in_wl[block] = true;
                 init_liveness_state(count, in_masks, out_masks, p_counts, wl, in_wl, block + 1u64)
             }
-        }
+        };
     }
 
     machine index_row(
@@ -1098,12 +1142,13 @@ public machine solve_block_liveness_worklist_with_all_mask(
     ) -> bool8
         requires edge <= end_edge && end_edge <= targets.length
         reaches none
-        terminates by end_edge - edge {
-        transition edge < end_edge {
+        terminates by end_edge - edge
+    {
+        let outcome: bool8 = match edge < end_edge {
             false -> true,
             true -> {
                 let destination: u64 = targets[edge];
-                transition {
+                match {
                     // The transfer treats an unknown successor as all live.
                     destination >= cursors.length -> index_row(targets, cursors, predecessors, scatter, block, edge + 1u64, end_edge),
                     _ -> {
@@ -1124,7 +1169,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine index_predecessors(
@@ -1137,8 +1183,9 @@ public machine solve_block_liveness_worklist_with_all_mask(
     ) -> bool8
         requires block <= rows.length
         reaches none
-        terminates by rows.length - block {
-        transition block < rows.length {
+        terminates by rows.length - block
+    {
+        let outcome: bool8 = match block < rows.length {
             false -> true,
             true -> {
                 let row: BlockLivenessRow = rows[block];
@@ -1151,7 +1198,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                     true -> index_predecessors(rows, targets, cursors, predecessors, scatter, block + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prepare_cursors(
@@ -1162,8 +1210,9 @@ public machine solve_block_liveness_worklist_with_all_mask(
     ) -> bool8
         requires cursors.length < 18446744073709551615u64 && offsets.length == cursors.length + 1u64 && block <= cursors.length
         reaches none
-        terminates by cursors.length - block {
-        transition block < cursors.length {
+        terminates by cursors.length - block
+    {
+        let outcome: bool8 = match block < cursors.length {
             false -> true,
             true -> {
                 let start: u64 = offsets[block];
@@ -1177,7 +1226,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_masks_wl(
@@ -1188,14 +1238,15 @@ public machine solve_block_liveness_worklist_with_all_mask(
     )
         requires count <= buffer.length && slot_index <= count
         reaches none
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        match slot_index < count {
             false -> {},
             true -> {
                 buffer[slot_index] = value;
                 fill_masks_wl(buffer, count, value, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine union_succ_masks(
@@ -1209,8 +1260,9 @@ public machine solve_block_liveness_worklist_with_all_mask(
     ) -> u32
         requires edge_index <= edge_end && edge_end <= targets.length && count <= in_masks.length
         reaches none
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: u32 = match edge_index < edge_end {
             false -> accumulator,
             true -> {
                 let destination: u64 = targets[edge_index];
@@ -1220,7 +1272,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                 };
                 union_succ_masks(targets, in_masks, count, edge_index + 1u64, edge_end, next_acc, fail_mask)
             }
-        }
+        };
+        outcome
     }
 
     machine push_preds_to_worklist(
@@ -1233,12 +1286,13 @@ public machine solve_block_liveness_worklist_with_all_mask(
     ) -> u64
         requires cursor <= end_pos && end_pos <= p_targets.length && stack_len <= wl.length
         reaches none
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> stack_len,
             true -> {
                 let pred: u64 = p_targets[cursor];
-                transition pred < in_wl.length && !in_wl[pred] && stack_len < wl.length {
+                match pred < in_wl.length && !in_wl[pred] && stack_len < wl.length {
                     true -> {
                         in_wl[pred] = true;
                         wl[stack_len] = pred;
@@ -1247,7 +1301,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                     false -> push_preds_to_worklist(p_targets, cursor + 1u64, end_pos, wl, in_wl, stack_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fail_all_live(
@@ -1258,7 +1313,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
         fail_mask: u32
     ) -> u64
         requires count <= in_masks.length && count <= out_masks.length
-        reaches none {
+        reaches none
+    {
         fill_masks_wl(in_masks, count, fail_mask, 0u64);
         fill_masks_wl(out_masks, count, fail_mask, 0u64);
         pops
@@ -1281,15 +1337,16 @@ public machine solve_block_liveness_worklist_with_all_mask(
         requires rows.length < 18446744073709551615u64 && in_masks.length >= rows.length && out_masks.length >= rows.length
         requires p_offsets.length == rows.length + 1u64 && in_wl.length == rows.length && stack_len <= wl.length
         reaches none
-        terminates by budget {
-        transition {
+        terminates by budget
+    {
+        let outcome: u64 = match {
             stack_len == 0u64 -> pops_done,
             budget == 0u64 || pops_done == 18446744073709551615u64 -> fail_all_live(in_masks, out_masks, rows.length, pops_done, fail_mask),
             _ -> {
                 let top: u64 = stack_len - 1u64;
                 let block: u64 = wl[top];
                 let next_pops: u64 = pops_done + 1u64;
-                transition block < rows.length {
+                match block < rows.length {
                     false -> fail_all_live(in_masks, out_masks, rows.length, next_pops, fail_mask),
                     true -> {
                         in_wl[block] = false;
@@ -1311,14 +1368,14 @@ public machine solve_block_liveness_worklist_with_all_mask(
                         let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
                         let p_start: u64 = p_offsets[block];
                         let p_end: u64 = p_offsets[block + 1u64];
-                        transition {
+                        match {
                             next_in == in_masks[block] ->
                                 drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, next_pops, budget - 1u64, fail_mask),
                             p_start > p_end || p_end > p_targets.length -> fail_all_live(in_masks, out_masks, rows.length, next_pops, fail_mask),
                             _ -> {
                                 in_masks[block] = next_in;
                                 let next_len: u64 = push_preds_to_worklist(p_targets, p_start, p_end, wl, in_wl, top);
-                                transition next_len <= wl.length {
+                                match next_len <= wl.length {
                                     true ->
                                         drain_worklist(
                                             rows,
@@ -1341,7 +1398,8 @@ public machine solve_block_liveness_worklist_with_all_mask(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1364,7 +1422,8 @@ public machine solve_block_liveness_worklist(
     requires pred_offsets.length == rows.length + 1u64
     requires worklist.length >= rows.length
     requires in_worklist.length == rows.length
-    reaches none {
+    reaches none
+{
     solve_block_liveness_worklist_with_all_mask(
         rows,
         succ_targets,
@@ -1397,8 +1456,9 @@ machine cost_add_capped(
     right: u64
 ) -> u64
     ensures result <= COST_CYCLE_CAP
-    reaches none {
-    match left >= COST_CYCLE_CAP || right >= COST_CYCLE_CAP {
+    reaches none
+{
+    let outcome: u64 = match left >= COST_CYCLE_CAP || right >= COST_CYCLE_CAP {
         true -> COST_CYCLE_CAP,
         false -> {
             let state: u64 = left + right;
@@ -1407,7 +1467,8 @@ machine cost_add_capped(
                 false -> state
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cost_fill_ready(
@@ -1417,14 +1478,15 @@ machine cost_fill_ready(
 )
     requires ready.length == 17u64 && index <= 17u64
     terminates by 17u64 - index
-    reaches none {
+    reaches none
+{
     match index >= 17u64 {
         true -> {},
         false -> {
             ready[index] = value;
             cost_fill_ready(ready, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine cost_max_read_ready(
@@ -1435,8 +1497,9 @@ machine cost_max_read_ready(
 ) -> u64
     requires ready.length == 17u64 && index <= 16u64
     terminates by 16u64 - index
-    reaches none {
-    match index >= 16u64 {
+    reaches none
+{
+    let outcome: u64 = match index >= 16u64 {
         true -> accumulator,
         false -> {
             let bit: u16 = 1u16 << (index as u16);
@@ -1446,7 +1509,8 @@ machine cost_max_read_ready(
             };
             cost_max_read_ready(ready, reads_gpr, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine cost_mark_write_ready(
@@ -1457,7 +1521,8 @@ machine cost_mark_write_ready(
 )
     requires ready.length == 17u64 && index <= 16u64
     terminates by 16u64 - index
-    reaches none {
+    reaches none
+{
     match index >= 16u64 {
         true -> {},
         false -> {
@@ -1470,7 +1535,7 @@ machine cost_mark_write_ready(
             };
             cost_mark_write_ready(ready, writes_gpr, done, index + 1u64)
         }
-    }
+    };
 }
 
 machine estimate_x86_block_cost_loop(
@@ -1489,8 +1554,9 @@ machine estimate_x86_block_cost_loop(
     requires weight <= COST_WEIGHT_CAP && end_cycle <= COST_CYCLE_CAP
     requires insts <= COST_CYCLE_CAP && loads <= COST_CYCLE_CAP && stores <= COST_CYCLE_CAP
     terminates by offsets.length - index
-    reaches none {
-    match index >= offsets.length {
+    reaches none
+{
+    let outcome: EmittedBlockCost = match index >= offsets.length {
         true -> EmittedBlockCost {
                 instructions: insts,
                 loads: loads,
@@ -1575,7 +1641,8 @@ machine estimate_x86_block_cost_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine estimate_x86_block_cost(
@@ -1585,7 +1652,8 @@ public machine estimate_x86_block_cost(
     weight: u64
 ) -> EmittedBlockCost
     requires offsets.length == lens.length
-    reaches none {
+    reaches none
+{
     let clamped_weight: u64 = match weight > COST_WEIGHT_CAP {
         true -> COST_WEIGHT_CAP,
         false -> weight
@@ -1606,14 +1674,16 @@ public machine aarch64_return_live_out(
     result_x_mask: u32,
     parameter_x_mask: u32
 ) -> u32
-    reaches none {
-    match !has_abi || !is_aapcs64 || has_assembly_override {
+    reaches none
+{
+    let outcome: u32 = match !has_abi || !is_aapcs64 || has_assembly_override {
         true -> AARCH64_ALL_GPRS,
         false -> {
             let disposable: u32 = |aarg|::disposable_scratch_mask(true, ordinary_clobber_x_mask, result_x_mask, parameter_x_mask);
             AARCH64_ALL_GPRS & (disposable ^ 0xffff_ffffu32)
         }
-    }
+    };
+    outcome
 }
 
 machine a64_read_u32_le(
@@ -1621,7 +1691,8 @@ machine a64_read_u32_le(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     let byte0: u32 = bytes[offset] as u32;
     let byte1: u32 = (bytes[offset + 1u64] as u32) <<% 8u32;
     let byte2: u32 = (bytes[offset + 2u64] as u32) <<% 16u32;
@@ -1637,8 +1708,9 @@ machine a64_branch_transfer_rev(
 ) -> AffineLivenessTransfer
     requires remaining_bytes <= bytes.length
     terminates by remaining_bytes
-    reaches none {
-    transition remaining_bytes < 4u64 {
+    reaches none
+{
+    let outcome: AffineLivenessTransfer = match remaining_bytes < 4u64 {
         true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: use_acc },
         false -> {
             let word_offset: u64 = remaining_bytes - 4u64;
@@ -1656,7 +1728,8 @@ machine a64_branch_transfer_rev(
                 _ -> AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_LIVE_ALL_MASK }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine a64_body_transfer_rev(
@@ -1667,8 +1740,9 @@ machine a64_body_transfer_rev(
 ) -> AffineLivenessTransfer
     requires remaining_bytes <= bytes.length
     terminates by remaining_bytes
-    reaches none {
-    transition remaining_bytes < 4u64 {
+    reaches none
+{
+    let outcome: AffineLivenessTransfer = match remaining_bytes < 4u64 {
         true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: use_acc },
         false -> {
             let word_offset: u64 = remaining_bytes - 4u64;
@@ -1703,7 +1777,8 @@ machine a64_body_transfer_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `post_alloc_opt.rs::aarch64_row_liveness_transfer`.
@@ -1715,9 +1790,10 @@ public machine aarch64_row_liveness_transfer(
     return_live_out: u32,
     ipra_enabled: bool8
 ) -> AffineLivenessTransfer
-    reaches none {
+    reaches none
+{
     let fail_closed: AffineLivenessTransfer = AffineLivenessTransfer { keep_mask: 0u32, use_mask: AARCH64_LIVE_ALL_MASK };
-    transition {
+    let outcome: AffineLivenessTransfer = match {
         bytes.length == 0u64 -> AffineLivenessTransfer { keep_mask: 0xffff_ffffu32, use_mask: 0u32 },
         row.has_branch && (bytes.length % 4u64) != 0u64 -> fail_closed,
         row.has_branch -> a64_branch_transfer_rev(bytes, bytes.length, 0xffff_ffffu32, 0u32),
@@ -1733,14 +1809,16 @@ public machine aarch64_row_liveness_transfer(
         row.control_kind != A64_ROW_CTRL_NONE -> fail_closed,
         row.is_external_effect_barrier || (bytes.length % 4u64) != 0u64 -> fail_closed,
         _ -> a64_body_transfer_rev(bytes, bytes.length, 0xffff_ffffu32, 0u32)
-    }
+    };
+    outcome
 }
 
 // Composes a slice of per-row transfers from back to front into a block transfer.
 public machine aarch64_compose_block_transfer(
     row_transfers: @[AffineLivenessTransfer]
 ) -> AffineLivenessTransfer
-    reaches none {
+    reaches none
+{
     compose_rev(row_transfers, row_transfers.length, 0xffff_ffffu32, 0u32)
 
     machine compose_rev(
@@ -1751,14 +1829,16 @@ public machine aarch64_compose_block_transfer(
     ) -> AffineLivenessTransfer
         requires remaining <= items.length
         terminates by remaining
-        reaches none {
-        transition remaining == 0u64 {
+        reaches none
+    {
+        let outcome: AffineLivenessTransfer = match remaining == 0u64 {
             true -> AffineLivenessTransfer { keep_mask: pass_acc, use_mask: gen_acc },
             false -> {
                 let item: AffineLivenessTransfer = items[remaining - 1u64];
                 compose_rev(items, remaining - 1u64, pass_acc & item.keep_mask, (gen_acc & item.keep_mask) | item.use_mask)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1782,7 +1862,8 @@ public machine compute_aarch64_live_in_out_into(
     requires pred_offsets.length == rows.length + 1u64
     requires worklist.length >= rows.length
     requires in_worklist.length == rows.length
-    reaches none {
+    reaches none
+{
     solve_block_liveness_worklist_with_all_mask(
         rows,
         succ_targets,

@@ -91,18 +91,19 @@ machine forwarded_parameter(
     remaining: u64
 ) -> u32
     requires first <= binders.length, remaining <= binders.length - first
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0 {
         false -> 0,
         true -> {
             let offset: u64 = remaining / 2;
             let after_probe: u64 = remaining - 1;
-            transition offset <= after_probe && offset < binders.length - first {
+            match offset <= after_probe && offset < binders.length - first {
                 false -> 0,
                 true -> {
                     let position: u64 = first + offset;
                     let binder: |substitution|::ForwardedMachineBinder = binders[position];
-                    transition {
+                    match {
                         binder.position == source_position -> binder.parameter_symbol,
                         binder.position > source_position -> forwarded_parameter(binders, source_position, first, offset),
                         _ -> forwarded_parameter(binders, source_position, position + 1, after_probe - offset)
@@ -110,7 +111,8 @@ machine forwarded_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_binders_loop(
@@ -122,12 +124,13 @@ machine remap_binders_loop(
 ) -> u64
     requires source_positions.length <= 4294967295
     requires count <= destination, destination <= source_positions.length
-    terminates by source_positions.length - destination {
-    transition destination < source_positions.length {
+    terminates by source_positions.length - destination
+{
+    let outcome: u64 = match destination < source_positions.length {
         false -> count,
         true -> {
             let symbol: u32 = forwarded_parameter(binders, source_positions[destination], 0, binders.length);
-            transition symbol == 0 {
+            match symbol == 0 {
                 true -> remap_binders_loop(binders, source_positions, retained, destination + 1, count),
                 false -> {
                     match count < retained.length {
@@ -140,7 +143,8 @@ machine remap_binders_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use only the positions published by a successful trim. As in substitution,
@@ -151,7 +155,8 @@ public machine remap_forwarded_machine_binders(
     source_positions: @[u32],
     retained: @mutable [|substitution|::ForwardedMachineBinder]
 ) -> u64
-    requires binders.length <= 4294967295 {
+    requires binders.length <= 4294967295
+{
     transition {
         trim.status != TRIM_OK || binders.length == 0 || trim.remaining_count == 0 -> 0,
         trim.remaining_count > source_positions.length || trim.remaining_count > 4294967295 -> 0,
@@ -172,12 +177,13 @@ machine shift_forwarded_machine_binders(
 ) -> u64
     requires binders.length <= 4294967295
     requires count <= position, position <= binders.length
-    terminates by binders.length - position {
-    transition position < binders.length {
+    terminates by binders.length - position
+{
+    let outcome: u64 = match position < binders.length {
         false -> count,
         true -> {
             let binder: |substitution|::ForwardedMachineBinder = binders[position];
-            transition binder.position < dropped || (binder.position - dropped) as u64 >= remaining {
+            match binder.position < dropped || (binder.position - dropped) as u64 >= remaining {
                 true -> shift_forwarded_machine_binders(binders, dropped, remaining, retained, position + 1, count),
                 false -> {
                     match count < retained.length {
@@ -193,7 +199,8 @@ machine shift_forwarded_machine_binders(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A copied argument keeps its receiving declaration even if the retained
@@ -206,7 +213,8 @@ machine same_binder_symbols(
 ) -> bool8
     requires parameters.length == source_parameters.length, requested.length == parameters.length
     requires position <= parameters.length
-    terminates by parameters.length - position {
+    terminates by parameters.length - position
+{
     transition {
         position == parameters.length -> true,
         parameters[position] == 0 || parameters[position] != source_parameters[position] || parameters[position] != requested[position].parameter_symbol ->
@@ -222,7 +230,8 @@ machine bindings_are_positional(
 ) -> bool8
     requires parameters.length == selected.length
     requires position <= parameters.length
-    terminates by parameters.length - position {
+    terminates by parameters.length - position
+{
     transition {
         position == parameters.length -> true,
         selected[position].parameter_symbol != parameters[position] -> false,
@@ -240,8 +249,9 @@ machine binding_position(
     remaining: u64
 ) -> u64
     requires first <= bindings.length, remaining <= bindings.length - first
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0 {
         false -> bindings.length,
         true -> {
             let offset: u64 = match increasing {
@@ -249,12 +259,12 @@ machine binding_position(
                 false -> 0
             };
             let after_probe: u64 = remaining - 1;
-            transition offset <= after_probe && offset < bindings.length - first {
+            match offset <= after_probe && offset < bindings.length - first {
                 false -> bindings.length,
                 true -> {
                     let position: u64 = first + offset;
                     let parameter: u32 = bindings[position].parameter_symbol;
-                    transition {
+                    match {
                         parameter == symbol -> position,
                         increasing && parameter > symbol -> binding_position(bindings, symbol, increasing, first, offset),
                         _ -> binding_position(bindings, symbol, increasing, position + 1, after_probe - offset)
@@ -262,7 +272,8 @@ machine binding_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data BindingOrder [copy] {
@@ -276,18 +287,20 @@ machine binding_order(
     increasing: bool8
 ) -> BindingOrder
     requires position <= bindings.length
-    terminates by bindings.length - position {
-    transition position < bindings.length {
+    terminates by bindings.length - position
+{
+    let outcome: BindingOrder = match position < bindings.length {
         false -> BindingOrder { increasing: increasing, repeated: false },
         true -> {
             let symbol: u32 = bindings[position].parameter_symbol;
             let ordered: bool8 = increasing && (position == 0 || bindings[position - 1].parameter_symbol < symbol);
-            transition !ordered && binding_position(@bindings[..position], symbol, increasing, 0, position) < position {
+            match !ordered && binding_position(@bindings[..position], symbol, increasing, 0, position) < position {
                 true -> BindingOrder { increasing: false, repeated: true },
                 false -> binding_order(bindings, position + 1, ordered)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_bound_identities(
@@ -298,8 +311,9 @@ machine check_bound_identities(
     position: u64
 ) -> u8
     requires requested.length == selected.length, position <= requested.length
-    terminates by requested.length - position {
-    transition position < requested.length {
+    terminates by requested.length - position
+{
+    let outcome: u8 = match position < requested.length {
         false -> BOUND_OK,
         true -> {
             let argument: BoundArgEntry = requested[position];
@@ -307,13 +321,14 @@ machine check_bound_identities(
                 true -> position,
                 false -> binding_position(selected, argument.parameter_symbol, increasing, 0, selected.length)
             };
-            transition {
+            match {
                 selected_position >= selected.length -> BOUND_ERR_MISSING_BINDER,
                 argument.is_open || selected[selected_position].is_open || argument.identity != selected[selected_position].identity -> BOUND_ERR_OPEN_OR_DIFF,
                 _ -> check_bound_identities(requested, selected, positional, increasing, position + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate the complete binder roster before checking any value, as in bound_arguments.
@@ -323,7 +338,7 @@ public machine match_bound_arguments(
     requested: @[BoundArgEntry],
     selected: @[BoundArgEntry]
 ) -> BoundCheckResult {
-    transition {
+    let outcome: BoundCheckResult = match {
         param_symbols.length != requested.length || param_symbols.length != source_param_symbols.length || selected.length != requested.length ->
             BoundCheckResult { status: BOUND_ERR_ARITY, .. },
         !same_binder_symbols(param_symbols, source_param_symbols, requested, 0) -> BoundCheckResult { status: BOUND_ERR_BINDER_MISMATCH, .. },
@@ -343,7 +358,8 @@ public machine match_bound_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const TRIM_OK: u8 = 0u8;
@@ -396,7 +412,8 @@ machine enclosing_matches_prefix(
     position: u64
 ) -> bool8
     requires enclosing.length <= original.length, position <= enclosing.length
-    terminates by enclosing.length - position {
+    terminates by enclosing.length - position
+{
     transition {
         position == enclosing.length -> true,
         original[position].symbol != enclosing[position] -> false,
@@ -412,7 +429,8 @@ machine copied_matches_suffix(
 ) -> bool8
     requires prefix_length <= original.length, copied.length == original.length - prefix_length
     requires position <= copied.length
-    terminates by copied.length - position {
+    terminates by copied.length - position
+{
     transition {
         position == copied.length -> true,
         original[prefix_length + position].symbol != copied[position].generated_from -> false,
@@ -429,8 +447,9 @@ machine original_binder_position(
     remaining: u64
 ) -> u64
     requires first <= original.length, remaining <= original.length - first
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0 {
         false -> original.length,
         true -> {
             let offset: u64 = match increasing {
@@ -438,12 +457,12 @@ machine original_binder_position(
                 false -> 0
             };
             let after_probe: u64 = remaining - 1;
-            transition offset <= after_probe && offset < original.length - first {
+            match offset <= after_probe && offset < original.length - first {
                 false -> original.length,
                 true -> {
                     let position: u64 = first + offset;
                     let candidate: u32 = original[position].symbol;
-                    transition {
+                    match {
                         candidate == symbol -> position,
                         increasing && candidate > symbol -> original_binder_position(original, symbol, increasing, first, offset),
                         _ -> original_binder_position(original, symbol, increasing, position + 1, after_probe - offset)
@@ -451,7 +470,8 @@ machine original_binder_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OriginalBinderOrder [copy] {
@@ -467,19 +487,21 @@ machine original_binder_order(
     increasing: bool8
 ) -> OriginalBinderOrder
     requires position <= original.length
-    terminates by original.length - position {
-    transition {
+    terminates by original.length - position
+{
+    let outcome: OriginalBinderOrder = match {
         position == original.length -> OriginalBinderOrder { status: TRIM_OK, increasing: increasing },
         original[position].symbol == 0 -> OriginalBinderOrder { status: TRIM_ERR_MISSING_BINDER, .. },
         _ -> {
             let symbol: u32 = original[position].symbol;
             let ordered: bool8 = increasing && (position == 0 || original[position - 1].symbol < symbol);
-            transition !ordered && original_binder_position(@original[..position], symbol, increasing, 0, position) < position {
+            match !ordered && original_binder_position(@original[..position], symbol, increasing, 0, position) < position {
                 true -> OriginalBinderOrder { status: TRIM_ERR_REPEATED_BINDER, .. },
                 false -> original_binder_order(original, position + 1, ordered)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_enclosing_present(
@@ -489,12 +511,14 @@ machine all_enclosing_present(
     position: u64
 ) -> bool8
     requires position <= enclosing.length
-    terminates by enclosing.length - position {
-    transition {
+    terminates by enclosing.length - position
+{
+    let outcome: bool8 = match {
         position == enclosing.length -> true,
         original_binder_position(original, enclosing[position], increasing, 0, original.length) == original.length -> false,
         _ -> all_enclosing_present(enclosing, original, increasing, position + 1)
-    }
+    };
+    outcome
 }
 
 machine resolve_copied_binders(
@@ -509,8 +533,9 @@ machine resolve_copied_binders(
     requires original.length <= 4294967295
     requires prefix_length <= original.length
     requires copied.length <= positions.length, position <= copied.length
-    terminates by copied.length - position {
-    transition position < copied.length {
+    terminates by copied.length - position
+{
+    let outcome: u8 = match position < copied.length {
         false -> TRIM_OK,
         true -> {
             let parameter: CopiedBinderSpec = copied[position];
@@ -518,7 +543,7 @@ machine resolve_copied_binders(
                 true -> prefix_length + position,
                 false -> original_binder_position(original, parameter.generated_from, increasing, 0, original.length)
             };
-            transition {
+            match {
                 source_position >= original.length -> TRIM_ERR_MISSING_BINDER,
                 parameter.kind != original[source_position].kind || parameter.bounds_hash != original[source_position].bounds_hash -> TRIM_ERR_BINDER_PROPERTY,
                 _ -> {
@@ -527,7 +552,8 @@ machine resolve_copied_binders(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirror remaining_arguments. Only remaining_count entries are usable on success.
@@ -539,14 +565,15 @@ public machine plan_remaining_arguments_trim(
     out_positions: @mutable [u32]
 ) -> RemainingTrimResult
     requires original.length <= 4294967295
-    requires copied.length <= out_positions.length {
-    transition {
+    requires copied.length <= out_positions.length
+{
+    let outcome: RemainingTrimResult = match {
         original.length != argument_count -> RemainingTrimResult { status: TRIM_ERR_ARITY, .. },
         enclosing.length > original.length -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
         _ -> {
             let order: OriginalBinderOrder = original_binder_order(original, 0, true);
             let prefix: bool8 = enclosing_matches_prefix(enclosing, original, 0);
-            transition {
+            match {
                 order.status != TRIM_OK -> RemainingTrimResult { status: order.status, .. },
                 !prefix && !all_enclosing_present(enclosing, original, order.increasing, 0) -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
                 _ -> {
@@ -569,7 +596,8 @@ public machine plan_remaining_arguments_trim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine args_slice_equal(
@@ -581,16 +609,18 @@ machine args_slice_equal(
     requires start <= stored_args.length
     requires query_args.length <= stored_args.length - start
     requires cursor <= query_args.length
-    terminates by query_args.length - cursor {
-    transition cursor == query_args.length {
+    terminates by query_args.length - cursor
+{
+    let outcome: bool8 = match cursor == query_args.length {
         true -> true,
         false -> {
-            transition stored_args[start + cursor] == query_args[cursor] {
+            match stored_args[start + cursor] == query_args[cursor] {
                 false -> false,
                 true -> args_slice_equal(stored_args, start, query_args, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_app_buckets_loop(
@@ -610,12 +640,13 @@ machine probe_app_buckets_loop(
     requires buckets.length > 0u64
     requires slot < buckets.length
     requires step <= buckets.length
-    terminates by buckets.length - step {
-    transition step == buckets.length {
+    terminates by buckets.length - step
+{
+    let outcome: AppProbeResult = match step == buckets.length {
         true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: step },
         false -> {
             let bucket: u32 = buckets[slot];
-            transition bucket == APP_BUCKET_EMPTY {
+            match bucket == APP_BUCKET_EMPTY {
                 true -> AppProbeResult {
                         found: false,
                         entry_index: APP_BUCKET_EMPTY,
@@ -627,7 +658,7 @@ machine probe_app_buckets_loop(
                         true -> 0u64,
                         false -> slot + 1u64
                     };
-                    transition entry_idx < entries.length {
+                    match entry_idx < entries.length {
                         false ->
                             probe_app_buckets_loop(
                                 buckets,
@@ -651,7 +682,7 @@ machine probe_app_buckets_loop(
                             };
                             let header_match: bool8 = entry.hash == query_hash && entry.template_slot == template_slot && entry.template_gen == template_gen
                                 && req_match && (entry.args_len as u64) == query_args.length;
-                            transition header_match {
+                            match header_match {
                                 false ->
                                     probe_app_buckets_loop(
                                         buckets,
@@ -669,7 +700,7 @@ machine probe_app_buckets_loop(
                                     ),
                                 true -> {
                                     let start: u64 = entry.args_start as u64;
-                                    transition start <= stored_args.length && query_args.length <= stored_args.length - start {
+                                    match start <= stored_args.length && query_args.length <= stored_args.length - start {
                                         false ->
                                             probe_app_buckets_loop(
                                                 buckets,
@@ -686,7 +717,7 @@ machine probe_app_buckets_loop(
                                                 step + 1u64
                                             ),
                                         true -> {
-                                            transition args_slice_equal(stored_args, start, query_args, 0u64) {
+                                            match args_slice_equal(stored_args, start, query_args, 0u64) {
                                                 true -> AppProbeResult { found: true, entry_index: bucket, probes: step + 1u64 },
                                                 false ->
                                                     probe_app_buckets_loop(
@@ -713,7 +744,8 @@ machine probe_app_buckets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Stage 04 `ApplicationIndex::find_by_parts` borrowed-key probe:
@@ -731,7 +763,7 @@ public machine probe_application_key_index(
     req_gen: u32,
     query_args: @[u64]
 ) -> AppProbeResult {
-    transition buckets.length == 0u64 {
+    let outcome: AppProbeResult = match buckets.length == 0u64 {
         true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: 0u64 },
         false -> {
             let start_slot: u64 = query_hash % buckets.length;
@@ -750,7 +782,8 @@ public machine probe_application_key_index(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `application.rs::machine_has_callable_parameters`:

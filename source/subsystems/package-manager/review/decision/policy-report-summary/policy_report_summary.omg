@@ -106,8 +106,9 @@ machine compare_digest32(
     position: u64
 ) -> i8
     requires position <= 32
-    terminates by 32 - position {
-    transition position < 32 {
+    terminates by 32 - position
+{
+    let outcome: i8 = match position < 32 {
         true -> {
             let av: u8 = left.bytes[position];
             let bv: u8 = right.bytes[position];
@@ -121,7 +122,8 @@ machine compare_digest32(
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine binary_search_digest(
@@ -131,13 +133,14 @@ machine binary_search_digest(
     span: u64
 ) -> bool8
     requires lo <= sorted_digests.length && span <= sorted_digests.length - lo
-    terminates by span {
-    transition span == 0 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
-            transition half <= span_minus_one && half < sorted_digests.length - lo {
+            match half <= span_minus_one && half < sorted_digests.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
@@ -153,14 +156,15 @@ machine binary_search_digest(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_accepted_restricted_domain(
     domain_digest: Digest32,
     accepted_restricted_digests: @[Digest32]
 ) -> bool8 {
-    match accepted_restricted_digests.length == 0 {
+    let outcome: bool8 = match accepted_restricted_digests.length == 0 {
         true -> false,
         false -> {
             let first_cmp: i8 = compare_digest32(accepted_restricted_digests[0], domain_digest, 0);
@@ -189,7 +193,8 @@ public machine is_accepted_restricted_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_boundary_uses(
@@ -198,8 +203,9 @@ machine count_boundary_uses(
     accumulator: u64
 ) -> u64
     requires index <= uses.length, accumulator <= index
-    terminates by uses.length - index {
-    transition index < uses.length {
+    terminates by uses.length - index
+{
+    let outcome: u64 = match index < uses.length {
         true -> {
             let next_acc: u64 = match uses[index].at_boundary_or_service {
                 true -> accumulator + 1,
@@ -208,7 +214,8 @@ machine count_boundary_uses(
             count_boundary_uses(uses, index + 1, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine classify_domain_findings(
@@ -236,13 +243,14 @@ machine u64_binary_search(
     span: u64
 ) -> bool8
     requires count <= items.length && lo <= count && span <= count - lo
-    terminates by span {
-    transition span == 0 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
-            transition half <= span_minus_one && half < count - lo {
+            match half <= span_minus_one && half < count - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
@@ -258,7 +266,8 @@ machine u64_binary_search(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_contains_sorted(
@@ -266,8 +275,9 @@ machine u64_contains_sorted(
     count: u64,
     target: u64
 ) -> bool8
-    requires count <= items.length {
-    match count == 0 {
+    requires count <= items.length
+{
+    let outcome: bool8 = match count == 0 {
         true -> false,
         false -> {
             let first: u64 = items[0];
@@ -296,7 +306,8 @@ machine u64_contains_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_sorted_unique_u64_shift(
@@ -305,8 +316,9 @@ machine insert_sorted_unique_u64_shift(
     index: u64
 ) -> u64
     requires index < out.length
-    terminates by index {
-    transition index > 0 {
+    terminates by index
+{
+    let outcome: u64 = match index > 0 {
         true -> {
             let prev: u64 = out[index - 1];
             match prev > value {
@@ -324,7 +336,8 @@ machine insert_sorted_unique_u64_shift(
             out[0] = value;
             0
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unique_sorted_services_loop(
@@ -335,13 +348,14 @@ machine collect_unique_sorted_services_loop(
 ) -> DangerousExposureCollectResult
     requires index <= raw_services.length, out_len <= out.length
     ensures result.count <= out.length
-    terminates by raw_services.length - index {
-    transition index < raw_services.length {
+    terminates by raw_services.length - index
+{
+    let outcome: DangerousExposureCollectResult = match index < raw_services.length {
         true -> {
             let svc: u64 = raw_services[index];
             match out_len == 0 {
                 true -> {
-                    transition out_len < out.length {
+                    match out_len < out.length {
                         true -> {
                             out[0] = svc;
                             collect_unique_sorted_services_loop(raw_services, index + 1, out, 1)
@@ -353,7 +367,7 @@ machine collect_unique_sorted_services_loop(
                     let last_service: u64 = out[out_len - 1];
                     match svc > last_service {
                         true -> {
-                            transition out_len < out.length {
+                            match out_len < out.length {
                                 true -> {
                                     out[out_len] = svc;
                                     collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len + 1)
@@ -369,7 +383,7 @@ machine collect_unique_sorted_services_loop(
                                     match present {
                                         true -> collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len),
                                         false -> {
-                                            transition out_len < out.length {
+                                            match out_len < out.length {
                                                 true -> {
                                                     let _pos: u64 = insert_sorted_unique_u64_shift(out, svc, out_len);
                                                     collect_unique_sorted_services_loop(raw_services, index + 1, out, out_len + 1)
@@ -385,14 +399,15 @@ machine collect_unique_sorted_services_loop(
             }
         },
         false -> DangerousExposureCollectResult { ok: true, count: out_len }
-    }
+    };
+    outcome
 }
 
 machine pair_less(
     left: DangerousExposurePair,
     right: DangerousExposurePair
 ) -> bool8 {
-    match left.service_id < right.service_id {
+    transition left.service_id < right.service_id {
         true -> true,
         false -> left.service_id == right.service_id && left.callable_id < right.callable_id
     }
@@ -413,13 +428,14 @@ machine pair_binary_search(
     span: u64
 ) -> bool8
     requires count <= items.length && lo <= count && span <= count - lo
-    terminates by span {
-    transition span == 0 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
-            transition half <= span_minus_one && half < count - lo {
+            match half <= span_minus_one && half < count - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
@@ -435,7 +451,8 @@ machine pair_binary_search(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_contains_sorted(
@@ -443,8 +460,9 @@ machine pair_contains_sorted(
     count: u64,
     target: DangerousExposurePair
 ) -> bool8
-    requires count <= items.length {
-    match count == 0 {
+    requires count <= items.length
+{
+    let outcome: bool8 = match count == 0 {
         true -> false,
         false -> {
             let first: DangerousExposurePair = items[0];
@@ -473,7 +491,8 @@ machine pair_contains_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_sorted_pair_shift(
@@ -482,8 +501,9 @@ machine insert_sorted_pair_shift(
     index: u64
 ) -> u64
     requires index < out.length
-    terminates by index {
-    transition index > 0 {
+    terminates by index
+{
+    let outcome: u64 = match index > 0 {
         true -> {
             let prev: DangerousExposurePair = out[index - 1];
             match pair_less(value, prev) {
@@ -501,7 +521,8 @@ machine insert_sorted_pair_shift(
             out[0] = value;
             0
         }
-    }
+    };
+    outcome
 }
 
 machine map_dangerous_exposures_loop(
@@ -514,8 +535,9 @@ machine map_dangerous_exposures_loop(
 ) -> DangerousExposureCollectResult
     requires danger_count <= sorted_danger_services.length, index <= exposures.length, out_len <= out_pairs.length
     ensures result.count <= out_pairs.length
-    terminates by exposures.length - index {
-    transition index < exposures.length {
+    terminates by exposures.length - index
+{
+    let outcome: DangerousExposureCollectResult = match index < exposures.length {
         true -> {
             let ex: CallableServiceExposure = exposures[index];
             let is_danger: bool8 = u64_contains_sorted(sorted_danger_services, danger_count, ex.service_id);
@@ -524,7 +546,7 @@ machine map_dangerous_exposures_loop(
                     let pair: DangerousExposurePair = DangerousExposurePair { service_id: ex.service_id, callable_id: ex.callable_id };
                     match out_len == 0 {
                         true -> {
-                            transition out_len < out_pairs.length {
+                            match out_len < out_pairs.length {
                                 true -> {
                                     out_pairs[0] = pair;
                                     map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, 1)
@@ -536,7 +558,7 @@ machine map_dangerous_exposures_loop(
                             let last_pair: DangerousExposurePair = out_pairs[out_len - 1];
                             match pair_less(last_pair, pair) {
                                 true -> {
-                                    transition out_len < out_pairs.length {
+                                    match out_len < out_pairs.length {
                                         true -> {
                                             out_pairs[out_len] = pair;
                                             map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len + 1)
@@ -553,7 +575,7 @@ machine map_dangerous_exposures_loop(
                                                 true ->
                                                     map_dangerous_exposures_loop(sorted_danger_services, danger_count, exposures, index + 1, out_pairs, out_len),
                                                 false -> {
-                                                    transition out_len < out_pairs.length {
+                                                    match out_len < out_pairs.length {
                                                         true -> {
                                                             let _pos: u64 = insert_sorted_pair_shift(out_pairs, pair, out_len);
                                                             map_dangerous_exposures_loop(
@@ -579,7 +601,8 @@ machine map_dangerous_exposures_loop(
             }
         },
         false -> DangerousExposureCollectResult { ok: true, count: out_len }
-    }
+    };
+    outcome
 }
 
 public machine collect_dangerous_service_exposures(
@@ -588,8 +611,9 @@ public machine collect_dangerous_service_exposures(
     scratch_services: @mutable [u64],
     out_pairs: @mutable [DangerousExposurePair]
 ) -> DangerousExposureCollectResult
-    ensures result.count <= out_pairs.length {
-    transition dangerous_services.length == 0 {
+    ensures result.count <= out_pairs.length
+{
+    let outcome: DangerousExposureCollectResult = match dangerous_services.length == 0 {
         true -> DangerousExposureCollectResult { ok: true, count: 0 },
         false -> {
             let unique_dangers: DangerousExposureCollectResult = collect_unique_sorted_services_loop(dangerous_services, 0, scratch_services, 0);
@@ -598,7 +622,8 @@ public machine collect_dangerous_service_exposures(
                 true -> map_dangerous_exposures_loop(scratch_services, unique_dangers.count, exposures, 0, out_pairs, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -609,7 +634,7 @@ public machine classify_native_execution(
     loads_native_image: bool8,
     executes_foreign_code: bool8
 ) -> u8 {
-    match loads_native_image {
+    let outcome: u8 = match loads_native_image {
         true ->
             match executes_foreign_code {
                 true -> NATIVE_EXEC_BOTH,
@@ -620,7 +645,8 @@ public machine classify_native_execution(
                 true -> NATIVE_EXEC_FOREIGN_UNSAFE,
                 false -> NATIVE_EXEC_NEITHER
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_binding(
@@ -629,7 +655,7 @@ public machine validate_native_binding(
     binding_kind: u8,
     has_producer: bool8
 ) -> u8 {
-    match app_kind > NATIVE_APP_UNUSED_GENERIC {
+    let outcome: u8 = match app_kind > NATIVE_APP_UNUSED_GENERIC {
         true -> NATIVE_ERR_INVALID_APP_KIND,
         false ->
             match app_kind == NATIVE_APP_CONCRETE_WITH_ARGS && calling_plan_count != 1 {
@@ -644,7 +670,8 @@ public machine validate_native_binding(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine count_matching_u64(
@@ -655,8 +682,9 @@ machine count_matching_u64(
 ) -> u64
     requires index <= items.length, accumulator <= index
     ensures result <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: u64 = match index < items.length {
         true -> {
             let next_acc: u64 = match items[index] == target {
                 true -> accumulator + 1,
@@ -665,7 +693,8 @@ machine count_matching_u64(
             count_matching_u64(items, target, index + 1, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine count_native_execution_providers(
@@ -673,7 +702,8 @@ public machine count_native_execution_providers(
     provider_row_requirements: @[u64],
     native_binding_requirements: @[u64]
 ) -> u64
-    requires provider_row_requirements.length <= 1000000, native_binding_requirements.length <= 1000000 {
+    requires provider_row_requirements.length <= 1000000, native_binding_requirements.length <= 1000000
+{
     let p_count: u64 = count_matching_u64(provider_row_requirements, operation_callable, 0, 0);
     let n_count: u64 = count_matching_u64(native_binding_requirements, operation_callable, 0, 0);
     p_count + n_count
@@ -697,8 +727,9 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         true -> {
             match items[index] == target {
                 true -> true,
@@ -706,7 +737,8 @@ machine contains_u64(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine is_u64_non_decreasing(
@@ -714,15 +746,17 @@ machine is_u64_non_decreasing(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition items.length > 0 && index < items.length - 1 {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match items.length > 0 && index < items.length - 1 {
         true ->
             match items[index] <= items[index + 1] {
                 true -> is_u64_non_decreasing(items, index + 1),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine all_targets_in_closure_loop(
@@ -732,8 +766,9 @@ machine all_targets_in_closure_loop(
     index: u64
 ) -> bool8
     requires index <= edge_targets.length
-    terminates by edge_targets.length - index {
-    transition index < edge_targets.length {
+    terminates by edge_targets.length - index
+{
+    let outcome: bool8 = match index < edge_targets.length {
         true -> {
             let hit: bool8 = match closure_sorted {
                 true -> u64_contains_sorted(closure_packages, closure_packages.length, edge_targets[index]),
@@ -745,7 +780,8 @@ machine all_targets_in_closure_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 const POL_SET_SLOTS: u64 = 4096u64;
@@ -755,7 +791,8 @@ const POL_SET_CAP: u64 = 2048u64;
 machine pol_u64_slot_hash(
     value: u64
 ) -> u64
-    ensures result < POL_SET_SLOTS {
+    ensures result < POL_SET_SLOTS
+{
     let first_param: u64 = value & 65535u64;
     let second_param: u64 = (value >> 16u64) & 65535u64;
     let p2: u64 = (value >> 32u64) & 65535u64;
@@ -774,8 +811,9 @@ machine pol_set_insert_probe(
     steps_left: u64
 )
     requires items.length <= POL_SET_CAP && index < items.length && slot < POL_SET_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    match steps_left == 0u64 {
         true -> {},
         false -> {
             let entry: u16 = slots[slot];
@@ -793,7 +831,7 @@ machine pol_set_insert_probe(
                 }
             }
         }
-    }
+    };
 }
 
 machine pol_set_contains_probe(
@@ -804,8 +842,9 @@ machine pol_set_contains_probe(
     steps_left: u64
 ) -> bool8
     requires items.length <= POL_SET_CAP && slot < POL_SET_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left == 0u64 {
         true -> false,
         false -> {
             let entry: u16 = slots[slot];
@@ -820,7 +859,8 @@ machine pol_set_contains_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pol_build_set_loop(
@@ -829,15 +869,16 @@ machine pol_build_set_loop(
     slots: @mutable [u16; POL_SET_SLOTS]
 )
     requires items.length <= POL_SET_CAP && index <= items.length
-    terminates by items.length - index {
-    transition index >= items.length {
+    terminates by items.length - index
+{
+    match index >= items.length {
         true -> {},
         false -> {
             let value: u64 = items[index];
             pol_set_insert_probe(items, index, value, slots, pol_u64_slot_hash(value), POL_SET_SLOTS);
             pol_build_set_loop(items, index + 1u64, slots)
         }
-    }
+    };
 }
 
 machine all_in_indexed_set_loop(
@@ -848,8 +889,9 @@ machine all_in_indexed_set_loop(
     index: u64
 ) -> bool8
     requires byte_length <= queries.length && items.length <= POL_SET_CAP && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false -> {
             let quotient: u64 = queries[index];
@@ -858,7 +900,8 @@ machine all_in_indexed_set_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_unsafe_dependency_edges_with_slots(
@@ -867,8 +910,8 @@ public machine validate_unsafe_dependency_edges_with_slots(
     slots: @mutable [u16]
 ) -> bool8 {
     let sorted: bool8 = is_u64_non_decreasing(closure_packages, 0);
-    match !sorted && closure_packages.length > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && closure_packages.length <= 65534u64
-            && closure_packages.length <= slots.length {
+    let outcome: bool8 = match !sorted && closure_packages.length > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64
+            && closure_packages.length <= 65534u64 && closure_packages.length <= slots.length {
         true -> {
             let mask: u64 = slots.length - 1u64;
             clear_slots_slice(slots, 0u64);
@@ -876,28 +919,31 @@ public machine validate_unsafe_dependency_edges_with_slots(
             all_present_slice(edge_targets, 0u64, closure_packages, @slots[..], mask)
         },
         false -> all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
-    }
+    };
+    outcome
 
     machine clear_slots_slice(
         slots: @mutable [u16],
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             false -> {},
             true -> {
                 slots[index] = 0u16;
                 clear_slots_slice(slots, index + 1u64)
             }
-        }
+        };
     }
 
     machine hash_slot(
         value: u64,
         mask: u64
     ) -> u64
-        ensures result <= mask {
+        ensures result <= mask
+    {
         let mixed: u64 = (value *% 11400714819323198485u64) >> 48u64;
         mixed & mask
     }
@@ -911,8 +957,9 @@ public machine validate_unsafe_dependency_edges_with_slots(
         steps_left: u64
     )
         requires index < items.length && index <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
-        terminates by steps_left {
-        transition steps_left == 0u64 {
+        terminates by steps_left
+    {
+        match steps_left == 0u64 {
             true -> {},
             false -> {
                 let entry: u16 = slots[slot];
@@ -929,7 +976,7 @@ public machine validate_unsafe_dependency_edges_with_slots(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_set_slice(
@@ -939,15 +986,16 @@ public machine validate_unsafe_dependency_edges_with_slots(
         mask: u64
     )
         requires index <= items.length && items.length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        match index < items.length {
             false -> {},
             true -> {
                 let start: u64 = hash_slot(items[index], mask);
                 insert_slot(items, index, slots, mask, start, slots.length);
                 build_set_slice(items, index + 1u64, slots, mask)
             }
-        }
+        };
     }
 
     machine contains_slot(
@@ -959,8 +1007,9 @@ public machine validate_unsafe_dependency_edges_with_slots(
         steps_left: u64
     ) -> bool8
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
-        terminates by steps_left {
-        transition steps_left == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: bool8 = match steps_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u16 = slots[slot];
@@ -975,7 +1024,8 @@ public machine validate_unsafe_dependency_edges_with_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_present_slice(
@@ -986,8 +1036,9 @@ public machine validate_unsafe_dependency_edges_with_slots(
         mask: u64
     ) -> bool8
         requires index <= queries.length && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by queries.length - index {
-        transition index < queries.length {
+        terminates by queries.length - index
+    {
+        let outcome: bool8 = match index < queries.length {
             false -> true,
             true -> {
                 let query: u64 = queries[index];
@@ -997,7 +1048,8 @@ public machine validate_unsafe_dependency_edges_with_slots(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1006,14 +1058,15 @@ public machine validate_unsafe_dependency_edges(
     closure_packages: @[u64]
 ) -> bool8 {
     let sorted: bool8 = is_u64_non_decreasing(closure_packages, 0);
-    match !sorted && closure_packages.length > 12u64 && closure_packages.length <= POL_SET_CAP {
+    let outcome: bool8 = match !sorted && closure_packages.length > 12u64 && closure_packages.length <= POL_SET_CAP {
         true -> {
             mutable slots: [u16; POL_SET_SLOTS];
             pol_build_set_loop(closure_packages, 0u64, @mutable slots);
             all_in_indexed_set_loop(edge_targets, edge_targets.length, closure_packages, @slots, 0u64)
         },
         false -> all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1026,14 +1079,16 @@ machine copy_u64_slice(
     index: u64
 ) -> u64
     requires source.length <= destination.length, index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index < source.length {
         true -> {
             destination[index] = source[index];
             copy_u64_slice(source, destination, index + 1)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -1042,9 +1097,10 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -1059,7 +1115,7 @@ machine sift_down_u64(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && items[largest_child] > items[root_index] {
+            match heap_size - largest_child < heap_size - root_index && items[largest_child] > items[root_index] {
                 false -> {},
                 true -> {
                     let saved_item: u64 = items[root_index];
@@ -1069,7 +1125,7 @@ machine sift_down_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_heap_u64(
@@ -1078,15 +1134,16 @@ machine build_heap_u64(
     remaining: u64
 )
     requires byte_length <= items.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_u64(items, root_index, byte_length);
             build_heap_u64(items, byte_length, root_index)
         }
-    }
+    };
 }
 
 machine drain_heap_u64(
@@ -1094,8 +1151,9 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -1105,7 +1163,7 @@ machine drain_heap_u64(
             sift_down_u64(items, 0u64, last_index);
             drain_heap_u64(items, last_index)
         }
-    }
+    };
 }
 
 const TARGET_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
@@ -1118,8 +1176,9 @@ machine classify_u64_order(
     scan_index: u64
 ) -> u8
     requires byte_length <= items.length, scan_index <= byte_length
-    terminates by byte_length - scan_index {
-    transition byte_length > 0 && scan_index < byte_length - 1 {
+    terminates by byte_length - scan_index
+{
+    let outcome: u8 = match byte_length > 0 && scan_index < byte_length - 1 {
         true -> {
             let left_value: u64 = items[scan_index];
             let right_value: u64 = items[scan_index + 1];
@@ -1133,7 +1192,8 @@ machine classify_u64_order(
             }
         },
         false -> TARGET_ORDER_STRICTLY_ASCENDING
-    }
+    };
+    outcome
 }
 
 machine has_adjacent_duplicate_u64(
@@ -1142,8 +1202,9 @@ machine has_adjacent_duplicate_u64(
     index: u64
 ) -> bool8
     requires byte_length <= items.length, index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length > 0 && index < byte_length - 1 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length > 0 && index < byte_length - 1 {
         true -> {
             match items[index] == items[index + 1] {
                 true -> true,
@@ -1151,7 +1212,8 @@ machine has_adjacent_duplicate_u64(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine all_present_in_accepted(
@@ -1162,8 +1224,9 @@ machine all_present_in_accepted(
     index: u64
 ) -> bool8
     requires byte_length <= selected.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let hit: bool8 = match accepted_sorted {
                 true -> u64_contains_sorted(accepted, accepted.length, selected[index]),
@@ -1175,21 +1238,23 @@ machine all_present_in_accepted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine heapsort_u64(
     items: @mutable [u64],
     byte_length: u64
 )
-    requires byte_length <= items.length {
-    transition byte_length > 1u64 {
+    requires byte_length <= items.length
+{
+    match byte_length > 1u64 {
         true -> {
             build_heap_u64(items, byte_length, byte_length / 2u64);
             drain_heap_u64(items, byte_length);
         },
         false -> {}
-    }
+    };
 }
 
 public machine select_inspection_targets(
@@ -1200,11 +1265,11 @@ public machine select_inspection_targets(
     host_target: u64,
     out_targets: @mutable [u64]
 ) -> TargetSelectionResult {
-    transition requested.length == 0 {
+    let outcome: TargetSelectionResult = match requested.length == 0 {
         true -> {
             match has_accepted_lock {
                 true -> {
-                    transition accepted_targets.length <= out_targets.length {
+                    match accepted_targets.length <= out_targets.length {
                         true -> {
                             let _copied: u64 = copy_u64_slice(accepted_targets, out_targets, 0);
                             TargetSelectionResult { status: TARGET_SEL_OK, selected_len: accepted_targets.length }
@@ -1215,7 +1280,7 @@ public machine select_inspection_targets(
                 false -> {
                     match has_supported_host {
                         true -> {
-                            transition out_targets.length >= 1 {
+                            match out_targets.length >= 1 {
                                 true -> {
                                     out_targets[0] = host_target;
                                     TargetSelectionResult { status: TARGET_SEL_OK, selected_len: 1 }
@@ -1229,7 +1294,7 @@ public machine select_inspection_targets(
             }
         },
         false -> {
-            transition requested.length <= out_targets.length {
+            match requested.length <= out_targets.length {
                 true -> {
                     let _copied: u64 = copy_u64_slice(requested, out_targets, 0);
                     let byte_length: u64 = requested.length;
@@ -1276,7 +1341,8 @@ public machine select_inspection_targets(
                 false -> TargetSelectionResult { status: TARGET_SEL_BUFFER_TOO_SMALL, selected_len: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_next_inspection_target(
@@ -1284,12 +1350,13 @@ public machine check_next_inspection_target(
     completed_targets: u64,
     next_target: u64
 ) -> bool8 {
-    transition completed_targets < admitted_targets.length {
+    let outcome: bool8 = match completed_targets < admitted_targets.length {
         true -> {
             admitted_targets[completed_targets] == next_target
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine check_inspection_finish(
@@ -1297,12 +1364,13 @@ public machine check_inspection_finish(
     admitted_len: u64,
     files_unchanged: bool8
 ) -> u8 {
-    match completed_targets != admitted_len {
+    let outcome: u8 = match completed_targets != admitted_len {
         true -> FINISH_MISSING_TARGETS,
         false ->
             match files_unchanged {
                 true -> FINISH_OK,
                 false -> FINISH_FILES_CHANGED
             }
-    }
+    };
+    outcome
 }

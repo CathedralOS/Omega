@@ -1,5 +1,5 @@
 machine bad(mapped: i64, scale: i64) -> i64 {
-    match mapped < -2147483648i64 || mapped > 4294967296i64 || scale < -2147483647i64 || scale > 2147483647i64 {
+    transition mapped < -2147483648i64 || mapped > 4294967296i64 || scale < -2147483647i64 || scale > 2147483647i64 {
         true -> 0i64,
         _ -> mapped * scale
     }

@@ -30,7 +30,8 @@ public data DemandFrontierOutcome [copy] {
 machine empty_demand_outcome(
     refusal: |ref|::CtiRefusal
 ) -> DemandFrontierOutcome
-    reaches none {
+    reaches none
+{
     DemandFrontierOutcome {
         refusal: refusal,
         demand_rounds: 0u64,
@@ -57,18 +58,20 @@ machine settle_round_items_with_scratch(
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index
-    reaches none {
-    transition item_index < item_count {
+    reaches none
+{
+    let outcome: bool8 = match item_index < item_count {
         false -> true,
         true -> {
             let value_index: u64 = items[item_index] as u64;
             let settled_ok: bool8 = |demand_order_pkg|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, value_index);
-            transition settled_ok {
+            match settled_ok {
                 false -> false,
                 true -> settle_round_items_with_scratch(header, reader_starts, readers, waiting_for, settled, ready, items, item_index + 1u64, item_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_demand_order_rounds_with_scratch(
@@ -88,7 +91,8 @@ machine run_demand_order_rounds_with_scratch(
 ) -> |ref|::CtiRefusal
     requires round_count <= max_rounds
     terminates by max_rounds - round_count
-    reaches none {
+    reaches none
+{
     let round_summary: |demand_order_pkg|::Round = |demand_order_pkg|::demand_order_next_round(
         header,
         need_starts,
@@ -99,7 +103,7 @@ machine run_demand_order_rounds_with_scratch(
         walk_scratch,
         round_items
     );
-    transition round_summary {
+    let outcome: |ref|::CtiRefusal = match round_summary {
         |demand_order_pkg|::Round::Finished -> |ref|::refusal_ok(),
         |demand_order_pkg|::Round::InsufficientStorage -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 0u8, round_count),
         |demand_order_pkg|::Round::Cycle { count as count } -> {
@@ -110,7 +114,7 @@ machine run_demand_order_rounds_with_scratch(
             |ref|::refusal_with_detail(reason, 0u8, count)
         },
         |demand_order_pkg|::Round::Evaluate { count as count } -> {
-            transition {
+            match {
                 round_count >= max_rounds -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, round_count),
                 count > round_items.length -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 0u8, count),
                 _ -> {
@@ -125,7 +129,7 @@ machine run_demand_order_rounds_with_scratch(
                         0u64,
                         count
                     );
-                    transition settled_ok {
+                    match settled_ok {
                         false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, round_count),
                         true ->
                             run_demand_order_rounds_with_scratch(
@@ -147,7 +151,8 @@ machine run_demand_order_rounds_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify acyclic demand-order scheduling over explicit holder/read spans using
@@ -173,7 +178,8 @@ public machine verify_explicit_demand_schedule(
     walk_scratch: @mutable [u32],
     round_items: @mutable [u32]
 ) -> |ref|::CtiRefusal
-    reaches none {
+    reaches none
+{
     mutable header: |demand_order_pkg|::DemandOrderHeader = zero_value::<|demand_order_pkg|::DemandOrderHeader>();
     let built: bool8 = |demand_order_pkg|::demand_order_build(
         holder_spans,
@@ -285,9 +291,10 @@ public machine orchestrate_demand_and_frontier(
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
 ) -> DemandFrontierOutcome
-    reaches none {
+    reaches none
+{
     // 1. Check domain/description dependency scope compatibility first.
-    transition |domain_reflect_pkg|::dependency_scope_compatible(domain_scope, description_scope) {
+    let outcome: DemandFrontierOutcome = match |domain_reflect_pkg|::dependency_scope_compatible(domain_scope, description_scope) {
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE, description_scope, domain_scope as u64)),
         true -> {
             // 2. Check transitive computation reach on the dependency graph.
@@ -302,7 +309,7 @@ public machine orchestrate_demand_and_frontier(
                 reach_source,
                 reach_executed
             );
-            transition reach_summary.overflow {
+            match reach_summary.overflow {
                 true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 1u8, reach_summary.source_len)),
                 false -> {
                     // 3. Settle demanded values in canonical demand order; fail closed on self or multi-node cycles.
@@ -340,7 +347,7 @@ public machine orchestrate_demand_and_frontier(
                         settle_walk_scratch,
                         settle_round_items
                     );
-                    transition settlement.status {
+                    match settlement.status {
                         |demanded_values_pkg|::SETTLE_ERR_CYCLE_SELF ->
                             empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CYCLE_SELF, settlement.status, settlement.cycle.len)),
                         |demanded_values_pkg|::SETTLE_ERR_CYCLE_MULTI ->
@@ -348,7 +355,7 @@ public machine orchestrate_demand_and_frontier(
                         |demanded_values_pkg|::SETTLE_ERR_CAPACITY ->
                             empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, settlement.status, settlement.slot_count)),
                         |demanded_values_pkg|::SETTLE_OK -> {
-                            transition settlement.round_count > max_rounds {
+                            match settlement.round_count > max_rounds {
                                 true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, settlement.round_count)),
                                 false ->
                                     orchestrate_frontier_and_domain(
@@ -390,7 +397,8 @@ public machine orchestrate_demand_and_frontier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_initial_scope_entries(
@@ -401,14 +409,15 @@ machine copy_initial_scope_entries(
 )
     requires entry_index <= entry_count && entry_count <= source_entries.length && entry_count <= destination_entries.length
     terminates by entry_count - entry_index
-    reaches none {
-    transition entry_index < entry_count {
+    reaches none
+{
+    match entry_index < entry_count {
         false -> {},
         true -> {
             destination_entries[entry_index] = source_entries[entry_index];
             copy_initial_scope_entries(source_entries, destination_entries, entry_index + 1u64, entry_count)
         }
-    }
+    };
 }
 
 machine orchestrate_frontier_and_domain(
@@ -443,7 +452,8 @@ machine orchestrate_frontier_and_domain(
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
 ) -> DemandFrontierOutcome
-    reaches none {
+    reaches none
+{
     // 4. Verify frontier has no unevaluated constants, no unconsumed recorded work, and rejoined source authority.
     let const_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_unevaluated_constant_use_with_scratch(
         frontier_constants,
@@ -451,7 +461,7 @@ machine orchestrate_frontier_and_domain(
         frontier_unevaluated_scratch,
         frontier_constant_owned_scratch
     );
-    transition const_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+    let outcome: DemandFrontierOutcome = match const_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST, const_frontier_error.status, 0u64)),
         true -> {
             let work_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_recorded_work_with_scratch(
@@ -462,11 +472,11 @@ machine orchestrate_frontier_and_domain(
                 frontier_unevaluated_scratch,
                 frontier_constant_owned_scratch
             );
-            transition work_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+            match work_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
                 false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_RECORDED_WORK, work_frontier_error.status, 0u64)),
                 true -> {
                     let rejoin_error: |frontier_pkg|::FrontierError = |frontier_pkg|::pre_check_require_rejoined_authorities_slices(pre_check_continuations);
-                    transition rejoin_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+                    match rejoin_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
                         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED, rejoin_error.status, 0u64)),
                         true -> {
                             orchestrate_candidates_and_reflection(
@@ -499,7 +509,8 @@ machine orchestrate_frontier_and_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine orchestrate_candidates_and_reflection(
@@ -527,7 +538,8 @@ machine orchestrate_candidates_and_reflection(
     value_nodes: @mutable [|domain_reflect_pkg|::ValueNode],
     field_slots: @mutable [|domain_reflect_pkg|::NamedFieldSlot]
 ) -> DemandFrontierOutcome
-    reaches none {
+    reaches none
+{
     // 5. Collect reflect::callable targets and layout storage candidates, then propagate specialized scope entries.
     let reflect_target_count: u64 = |candidates_pkg|::collect_reflect_callable_targets(candidate_machines, candidate_states, reflect_targets);
     let candidate_counts: |candidates_pkg|::CandidateCounts = |candidates_pkg|::build_layout_storage_candidates(
@@ -535,7 +547,7 @@ machine orchestrate_candidates_and_reflection(
         layout_symbols,
         instance_symbols
     );
-    transition candidate_counts.ok {
+    let outcome: DemandFrontierOutcome = match candidate_counts.ok {
         false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CANDIDATES_CAPACITY, 1u8, candidate_counts.layout_count)),
         true -> {
             let _: bool8 = match candidate_type_refs.length > 0u64 {
@@ -550,7 +562,7 @@ machine orchestrate_candidates_and_reflection(
                     ),
                 false -> false
             };
-            transition initial_scope_entries.length > scope_entries.length {
+            match initial_scope_entries.length > scope_entries.length {
                 true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY, 0u8, initial_scope_entries.length)),
                 false -> {
                     copy_initial_scope_entries(initial_scope_entries, scope_entries, 0u64, initial_scope_entries.length);
@@ -562,7 +574,7 @@ machine orchestrate_candidates_and_reflection(
                         scope_entries,
                         initial_scope_entries.length
                     );
-                    transition scope_prop.status {
+                    match scope_prop.status {
                         |candidates_pkg|::SCOPE_ERR_FOREIGN_ENTRY ->
                             empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY, scope_prop.status, 0u64)),
                         |candidates_pkg|::SCOPE_ERR_CAPACITY ->
@@ -580,7 +592,7 @@ machine orchestrate_candidates_and_reflection(
                                 field_slots,
                                 0u64
                             );
-                            transition schema_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
+                            match schema_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
                                 false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA, schema_outcome.status, 0u64)),
                                 true -> {
                                     let auth_outcome: |domain_reflect_pkg|::AuthenticateRouteOutcome = |domain_reflect_pkg|::authenticated_route(
@@ -591,7 +603,7 @@ machine orchestrate_candidates_and_reflection(
                                         requested_route_callable,
                                         requested_route_bytes
                                     );
-                                    transition auth_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
+                                    match auth_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
                                         false ->
                                             empty_demand_outcome(|ref|::refusal_with_detail(
                                                 |ref|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED,
@@ -620,5 +632,6 @@ machine orchestrate_candidates_and_reflection(
                 }
             }
         }
-    }
+    };
+    outcome
 }

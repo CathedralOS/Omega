@@ -51,12 +51,13 @@ public machine can_fall_through_directly(
     fallthrough_claimed: @[bool8],
     fallthrough_next: @[u32]
 ) -> bool8
-    requires fallthrough_claimed.length == fallthrough_next.length {
-    match target_block_index == entry_block_index {
+    requires fallthrough_claimed.length == fallthrough_next.length
+{
+    let outcome: bool8 = match target_block_index == entry_block_index {
         true -> false,
         false -> {
             let target_pos: u64 = target_block_index as u64;
-            transition target_pos < fallthrough_claimed.length {
+            match target_pos < fallthrough_claimed.length {
                 false -> false,
                 true -> {
                     let already_claimed: bool8 = fallthrough_claimed[target_pos];
@@ -67,7 +68,8 @@ public machine can_fall_through_directly(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_chain(
         fallthrough_next: @[u32],
@@ -75,12 +77,13 @@ public machine can_fall_through_directly(
         current_block: u32,
         remaining_steps: u64
     ) -> bool8
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match remaining_steps > 0u64 {
             false -> false,
             true -> {
                 let current_pos: u64 = current_block as u64;
-                transition current_pos < fallthrough_next.length {
+                match current_pos < fallthrough_next.length {
                     false -> false,
                     true -> {
                         let next_block: u32 = fallthrough_next[current_pos];
@@ -95,7 +98,8 @@ public machine can_fall_through_directly(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -103,7 +107,7 @@ public machine can_fall_through_directly(
 public machine invert_branch_kind(
     kind: ConditionalBranchKind
 ) -> ConditionalBranchKind {
-    match kind {
+    transition kind {
         ConditionalBranchKind::NonZero -> ConditionalBranchKind::Zero,
         ConditionalBranchKind::Zero -> ConditionalBranchKind::NonZero,
         ConditionalBranchKind::U64LessThan -> ConditionalBranchKind::U64GreaterOrEqual,
@@ -122,7 +126,7 @@ public machine dominates_in_idom_tree(
     target_block: u32
 ) -> bool8 {
     let target_pos: u64 = target_block as u64;
-    transition target_pos < idom.length {
+    let outcome: bool8 = match target_pos < idom.length {
         false -> false,
         true -> {
             let target_idom: u32 = idom[target_pos];
@@ -131,7 +135,8 @@ public machine dominates_in_idom_tree(
                 false -> walk_idom(idom, dominator_block, target_block, idom.length)
             }
         }
-    }
+    };
+    outcome
 
     machine walk_idom(
         idom: @[u32],
@@ -139,15 +144,16 @@ public machine dominates_in_idom_tree(
         current_block: u32,
         remaining_steps: u64
     ) -> bool8
-        terminates by remaining_steps {
-        match current_block == dominator_block {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match current_block == dominator_block {
             true -> true,
             false -> {
-                transition remaining_steps > 0u64 {
+                match remaining_steps > 0u64 {
                     false -> false,
                     true -> {
                         let current_pos: u64 = current_block as u64;
-                        transition current_pos < idom.length {
+                        match current_pos < idom.length {
                             false -> false,
                             true -> {
                                 let parent_block: u32 = idom[current_pos];
@@ -160,7 +166,8 @@ public machine dominates_in_idom_tree(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -178,7 +185,8 @@ public machine decide_branch_inversion(
     heat_table: @[u32],
     idom: @[u32]
 ) -> BranchInversionDecision
-    requires fallthrough_claimed.length == fallthrough_next.length {
+    requires fallthrough_claimed.length == fallthrough_next.length
+{
     let fallthrough_ok: bool8 = fallthrough_no_work && can_fall_through_directly(
         source_block_index,
         fallthrough_block_index,
@@ -269,13 +277,14 @@ public machine compute_block_heat(
     requires loop_worklist.length ==
     blocks.length
     requires heat_out.length ==
-    blocks.length {
+    blocks.length
+{
     init_arrays(blocks, exits, visited, rpo_num, idom_out, loop_depth, seen_stamp, 0u64);
     propagate_exits_worklist(blocks, pred_pool, exits, loop_worklist);
 
     let entry_pos: u64 = entry_block_index as u64;
     let rpo_len: u64 = compute_rpo_from_entry(blocks, succ_pool, entry_block_index, entry_pos, visited, dfs_node_stack, dfs_expanded_stack, rpo_order);
-    transition rpo_len <= rpo_order.length {
+    let outcome: u64 = match rpo_len <= rpo_order.length {
         false -> 0u64,
         true -> {
             reverse_rpo(rpo_order, 0u64, rpo_len);
@@ -293,7 +302,8 @@ public machine compute_block_heat(
             finalize_heat(@exits[..], @loop_depth[..], heat_out, 0u64);
             rpo_len
         }
-    }
+    };
+    outcome
 
     machine init_arrays(
         blocks: @[CfgBlockInfo],
@@ -320,8 +330,9 @@ public machine compute_block_heat(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index {
-        transition block_index < blocks.length {
+        blocks.length - block_index
+    {
+        match block_index < blocks.length {
             false -> {},
             true -> {
                 let info: CfgBlockInfo = blocks[block_index];
@@ -333,7 +344,7 @@ public machine compute_block_heat(
                 seen_stamp[block_index] = 0u32;
                 init_arrays(blocks, exits, visited, rpo_num, idom_out, loop_depth, seen_stamp, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine seed_exit_worklist(
@@ -347,8 +358,9 @@ public machine compute_block_heat(
         requires block_index <= exits.length
         requires wl_tail <= block_index
         ensures result <= worklist.length
-        terminates by exits.length - block_index {
-        transition block_index < exits.length {
+        terminates by exits.length - block_index
+    {
+        let outcome: u64 = match block_index < exits.length {
             false -> wl_tail,
             true ->
                 match exits[block_index] {
@@ -358,7 +370,8 @@ public machine compute_block_heat(
                         seed_exit_worklist(exits, worklist, block_index + 1u64, wl_tail + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine enqueue_exit_jump_preds(
@@ -378,13 +391,14 @@ public machine compute_block_heat(
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires wl_tail <= worklist.length
         ensures result >= wl_tail && result <= worklist.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: u64 = match pool_index < pool_end {
             false -> wl_tail,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
                 let pred_pos: u64 = pred_id as u64;
-                transition pred_pos < blocks.length {
+                match pred_pos < blocks.length {
                     false -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail),
                     true -> {
                         let already_exit: bool8 = exits[pred_pos];
@@ -400,7 +414,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_exit_worklist(
@@ -416,8 +431,9 @@ public machine compute_block_heat(
         requires worklist.length ==
         blocks.length
         requires q_head <= q_tail && q_tail <= worklist.length
-        terminates by worklist.length - q_head {
-        transition q_head < q_tail {
+        terminates by worklist.length - q_head
+    {
+        match q_head < q_tail {
             false -> {},
             true -> {
                 let target_id: u32 = worklist[q_head];
@@ -436,7 +452,7 @@ public machine compute_block_heat(
                 };
                 drain_exit_worklist(blocks, pred_pool, exits, worklist, q_head + 1u64, next_tail)
             }
-        }
+        };
     }
 
     machine propagate_exits_worklist(
@@ -450,7 +466,8 @@ public machine compute_block_heat(
         requires exits.length ==
         blocks.length
         requires worklist.length ==
-        blocks.length {
+        blocks.length
+    {
         let seeded: u64 = seed_exit_worklist(@exits[..], worklist, 0u64, 0u64);
         drain_exit_worklist(blocks, pred_pool, exits, worklist, 0u64, seeded);
     }
@@ -467,21 +484,22 @@ public machine compute_block_heat(
         requires start_pos <= cursor_end && cursor_end <= succ_pool.length
         requires dfs_expanded_stack.length == dfs_node_stack.length
         requires stack_len <= dfs_node_stack.length
-        terminates by cursor_end - start_pos {
-        transition cursor_end > start_pos {
+        terminates by cursor_end - start_pos
+    {
+        let outcome: u64 = match cursor_end > start_pos {
             false -> stack_len,
             true -> {
                 let elem_index: u64 = cursor_end - 1u64;
                 let target_id: u32 = succ_pool[elem_index];
                 let target_pos: u64 = target_id as u64;
-                transition target_pos < visited.length {
+                match target_pos < visited.length {
                     false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
                     true -> {
                         let seen: bool8 = visited[target_pos];
                         match seen {
                             true -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
                             false -> {
-                                transition stack_len < dfs_node_stack.length {
+                                match stack_len < dfs_node_stack.length {
                                     false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
                                     true -> {
                                         dfs_node_stack[stack_len] = target_id;
@@ -502,7 +520,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_rpo_dfs(
@@ -523,11 +542,12 @@ public machine compute_block_heat(
         requires dfs_expanded_stack.length == dfs_node_stack.length
         requires stack_len <= dfs_node_stack.length
         requires rpo_len <= rpo_order.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps > 0u64 {
             false -> rpo_len,
             true -> {
-                transition stack_len > 0u64 {
+                match stack_len > 0u64 {
                     false -> rpo_len,
                     true -> {
                         let top_idx: u64 = stack_len - 1u64;
@@ -535,7 +555,7 @@ public machine compute_block_heat(
                         let is_expanded: bool8 = dfs_expanded_stack[top_idx];
                         match is_expanded {
                             true -> {
-                                transition rpo_len < rpo_order.length {
+                                match rpo_len < rpo_order.length {
                                     false -> rpo_len,
                                     true -> {
                                         rpo_order[rpo_len] = node_id;
@@ -555,7 +575,7 @@ public machine compute_block_heat(
                             },
                             false -> {
                                 let node_pos: u64 = node_id as u64;
-                                transition node_pos < blocks.length {
+                                match node_pos < blocks.length {
                                     false ->
                                         run_rpo_dfs(
                                             blocks,
@@ -590,7 +610,7 @@ public machine compute_block_heat(
                                                 let info: CfgBlockInfo = blocks[node_pos];
                                                 let start_pos: u64 = info.successor_start as u64;
                                                 let count_len: u64 = info.successor_count as u64;
-                                                transition start_pos <= succ_pool.length {
+                                                match start_pos <= succ_pool.length {
                                                     false ->
                                                         run_rpo_dfs(
                                                             blocks,
@@ -604,7 +624,7 @@ public machine compute_block_heat(
                                                             remaining_steps - 1u64
                                                         ),
                                                     true -> {
-                                                        transition count_len <= succ_pool.length - start_pos {
+                                                        match count_len <= succ_pool.length - start_pos {
                                                             false ->
                                                                 run_rpo_dfs(
                                                                     blocks,
@@ -627,7 +647,7 @@ public machine compute_block_heat(
                                                                     start_pos + count_len,
                                                                     stack_len
                                                                 );
-                                                                transition next_stack_len <= dfs_node_stack.length {
+                                                                match next_stack_len <= dfs_node_stack.length {
                                                                     false -> rpo_len,
                                                                     true ->
                                                                         run_rpo_dfs(
@@ -655,7 +675,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_rpo_from_entry(
@@ -677,8 +698,9 @@ public machine compute_block_heat(
         blocks.length
         requires dfs_node_stack.length >=
         blocks.length * 4u64
-        requires dfs_expanded_stack.length == dfs_node_stack.length {
-        transition entry_pos < blocks.length {
+        requires dfs_expanded_stack.length == dfs_node_stack.length
+    {
+        let outcome: u64 = match entry_pos < blocks.length {
             false -> 0u64,
             true -> {
                 dfs_node_stack[0u64] = entry_block_index;
@@ -686,7 +708,8 @@ public machine compute_block_heat(
                 let step_budget: u64 = blocks.length * 2u64 + succ_pool.length + 2u64;
                 run_rpo_dfs(blocks, succ_pool, visited, dfs_node_stack, dfs_expanded_stack, rpo_order, 1u64, 0u64, step_budget)
             }
-        }
+        };
+        outcome
     }
 
     machine reverse_rpo(
@@ -696,8 +719,9 @@ public machine compute_block_heat(
     )
         requires rpo_order.length <= CFG_INDEX_EXTENT
         requires left_index <= right_end && right_end <= rpo_order.length
-        terminates by right_end - left_index {
-        transition right_end > left_index + 1u64 {
+        terminates by right_end - left_index
+    {
+        match right_end > left_index + 1u64 {
             false -> {},
             true -> {
                 let right_index: u64 = right_end - 1u64;
@@ -706,7 +730,7 @@ public machine compute_block_heat(
                 rpo_order[right_index] = left_val;
                 reverse_rpo(rpo_order, left_index + 1u64, right_index)
             }
-        }
+        };
     }
 
     machine assign_rpo_nums(
@@ -717,12 +741,13 @@ public machine compute_block_heat(
     )
         requires rpo_order.length <= CFG_INDEX_EXTENT
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index {
-        transition rpo_index < rpo_len {
+        terminates by rpo_len - rpo_index
+    {
+        match rpo_index < rpo_len {
             false -> {},
             true -> {
                 let node_pos: u64 = rpo_order[rpo_index] as u64;
-                transition node_pos < rpo_num.length {
+                match node_pos < rpo_num.length {
                     false -> assign_rpo_nums(rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
                     true -> {
                         rpo_num[node_pos] = rpo_index as u32;
@@ -730,7 +755,7 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
     }
 
     machine intersect_idom(
@@ -741,19 +766,20 @@ public machine compute_block_heat(
         remaining_steps: u64
     ) -> u32
         requires rpo_num.length == idom.length
-        terminates by remaining_steps {
-        match finger_a == finger_b {
+        terminates by remaining_steps
+    {
+        let outcome: u32 = match finger_a == finger_b {
             true -> finger_a,
             false -> {
-                transition remaining_steps > 0u64 {
+                match remaining_steps > 0u64 {
                     false -> finger_a,
                     true -> {
                         let a_pos: u64 = finger_a as u64;
                         let b_pos: u64 = finger_b as u64;
-                        transition a_pos < idom.length {
+                        match a_pos < idom.length {
                             false -> finger_a,
                             true -> {
-                                transition b_pos < idom.length {
+                                match b_pos < idom.length {
                                     false -> finger_a,
                                     true -> {
                                         let a_rpo: u32 = rpo_num[a_pos];
@@ -769,7 +795,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine eval_preds_idom(
@@ -782,13 +809,14 @@ public machine compute_block_heat(
     ) -> u32
         requires rpo_num.length == idom.length && idom.length <= CFG_INDEX_EXTENT
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: u32 = match pool_index < pool_end {
             false -> acc_idom,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
                 let pred_pos: u64 = pred_id as u64;
-                transition pred_pos < idom.length {
+                match pred_pos < idom.length {
                     false -> eval_preds_idom(pred_pool, rpo_num, idom, pool_index + 1u64, pool_end, acc_idom),
                     true -> {
                         let pred_idom: u32 = idom[pred_pos];
@@ -805,7 +833,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_idom(
@@ -825,21 +854,22 @@ public machine compute_block_heat(
         requires idom_out.length ==
         blocks.length
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index {
-        transition rpo_index < rpo_len {
+        terminates by rpo_len - rpo_index
+    {
+        let outcome: bool8 = match rpo_index < rpo_len {
             false -> any_changed,
             true -> {
                 let node_pos: u64 = rpo_order[rpo_index] as u64;
-                transition node_pos < blocks.length {
+                match node_pos < blocks.length {
                     false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
                     true -> {
                         let info: CfgBlockInfo = blocks[node_pos];
                         let start_pos: u64 = info.pred_start as u64;
                         let count_len: u64 = info.pred_count as u64;
-                        transition start_pos <= pred_pool.length {
+                        match start_pos <= pred_pool.length {
                             false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
                             true -> {
-                                transition count_len <= pred_pool.length - start_pos {
+                                match count_len <= pred_pool.length - start_pos {
                                     false -> sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_index + 1u64, rpo_len, any_changed),
                                     true -> {
                                         let new_idom: u32 = eval_preds_idom(pred_pool, rpo_num, @idom_out[..], start_pos, start_pos + count_len, NONE_BLOCK);
@@ -858,7 +888,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_idom_rounds(
@@ -877,11 +908,12 @@ public machine compute_block_heat(
         requires idom_out.length ==
         blocks.length
         requires rpo_len <= rpo_order.length
-        terminates by remaining_rounds {
-        transition remaining_rounds > 0u64 {
+        terminates by remaining_rounds
+    {
+        match remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                transition rpo_len > 1u64 {
+                match rpo_len > 1u64 {
                     false -> {},
                     true -> {
                         let changed: bool8 = sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, 1u64, rpo_len, false);
@@ -892,7 +924,7 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
     }
 
     machine compute_idom_fixpoint(
@@ -911,14 +943,15 @@ public machine compute_block_heat(
         blocks.length
         requires idom_out.length ==
         blocks.length
-        requires rpo_len <= rpo_order.length {
-        transition entry_pos < idom_out.length {
+        requires rpo_len <= rpo_order.length
+    {
+        match entry_pos < idom_out.length {
             false -> {},
             true -> {
                 idom_out[entry_pos] = entry_block_index;
                 run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_len, blocks.length + 1u64)
             }
-        }
+        };
     }
 
     machine push_loop_preds(
@@ -937,13 +970,14 @@ public machine compute_block_heat(
         requires loop_worklist.length == rpo_num.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires worklist_len <= loop_worklist.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: u64 = match pool_index < pool_end {
             false -> worklist_len,
             true -> {
                 let pred_id: u32 = pred_pool[pool_index];
                 let pred_pos: u64 = pred_id as u64;
-                transition pred_pos < rpo_num.length {
+                match pred_pos < rpo_num.length {
                     false -> push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_len),
                     true -> {
                         let pred_rpo: u32 = rpo_num[pred_pos];
@@ -951,7 +985,7 @@ public machine compute_block_heat(
                         match pred_rpo == NONE_BLOCK || pred_seen == stamp {
                             true -> push_loop_preds(pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, pool_index + 1u64, pool_end, stamp, worklist_len),
                             false -> {
-                                transition worklist_len < loop_worklist.length {
+                                match worklist_len < loop_worklist.length {
                                     false ->
                                         push_loop_preds(
                                             pred_pool,
@@ -992,7 +1026,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_loop_worklist(
@@ -1015,23 +1050,24 @@ public machine compute_block_heat(
         requires loop_worklist.length ==
         blocks.length
         requires worklist_len <= loop_worklist.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        match remaining_steps > 0u64 {
             false -> {},
             true -> {
-                transition worklist_len > 0u64 {
+                match worklist_len > 0u64 {
                     false -> {},
                     true -> {
                         let top_idx: u64 = worklist_len - 1u64;
                         let node_pos: u64 = loop_worklist[top_idx] as u64;
-                        transition node_pos < blocks.length {
+                        match node_pos < blocks.length {
                             false ->
                                 drain_loop_worklist(blocks, pred_pool, rpo_num, loop_depth, seen_stamp, loop_worklist, stamp, top_idx, remaining_steps - 1u64),
                             true -> {
                                 let info: CfgBlockInfo = blocks[node_pos];
                                 let start_pos: u64 = info.pred_start as u64;
                                 let count_len: u64 = info.pred_count as u64;
-                                transition start_pos <= pred_pool.length {
+                                match start_pos <= pred_pool.length {
                                     false ->
                                         drain_loop_worklist(
                                             blocks,
@@ -1045,7 +1081,7 @@ public machine compute_block_heat(
                                             remaining_steps - 1u64
                                         ),
                                     true -> {
-                                        transition count_len <= pred_pool.length - start_pos {
+                                        match count_len <= pred_pool.length - start_pos {
                                             false ->
                                                 drain_loop_worklist(
                                                     blocks,
@@ -1070,7 +1106,7 @@ public machine compute_block_heat(
                                                     stamp,
                                                     top_idx
                                                 );
-                                                transition next_len <= loop_worklist.length {
+                                                match next_len <= loop_worklist.length {
                                                     false -> {},
                                                     true ->
                                                         drain_loop_worklist(
@@ -1094,7 +1130,7 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
     }
 
     machine seed_header_latches_from_preds(
@@ -1127,8 +1163,9 @@ public machine compute_block_heat(
         blocks.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
         requires worklist_len <= loop_worklist.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: u64 = match pool_index < pool_end {
             false -> {
                 match found_any {
                     true -> worklist_len + 1u64,
@@ -1138,7 +1175,7 @@ public machine compute_block_heat(
             true -> {
                 let u_id: u32 = pred_pool[pool_index];
                 let u_pos: u64 = u_id as u64;
-                transition u_pos < blocks.length {
+                match u_pos < blocks.length {
                     false ->
                         seed_header_latches_from_preds(
                             blocks,
@@ -1216,7 +1253,7 @@ public machine compute_block_heat(
                                             true
                                         ),
                                     true -> {
-                                        transition worklist_len < loop_worklist.length {
+                                        match worklist_len < loop_worklist.length {
                                             false ->
                                                 seed_header_latches_from_preds(
                                                     blocks,
@@ -1269,7 +1306,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine accumulate_natural_loops(
@@ -1298,8 +1336,9 @@ public machine compute_block_heat(
         requires header_index <=
         blocks.length
         terminates by
-        blocks.length - header_index {
-        transition header_index < blocks.length {
+        blocks.length - header_index
+    {
+        match header_index < blocks.length {
             false -> {},
             true -> {
                 let header_rpo: u32 = rpo_num[header_index];
@@ -1310,7 +1349,7 @@ public machine compute_block_heat(
                         let header_info: CfgBlockInfo = blocks[header_index];
                         let pred_start: u64 = header_info.pred_start as u64;
                         let pred_count: u64 = header_info.pred_count as u64;
-                        transition pred_start <= pred_pool.length {
+                        match pred_start <= pred_pool.length {
                             false ->
                                 accumulate_natural_loops(
                                     blocks,
@@ -1324,7 +1363,7 @@ public machine compute_block_heat(
                                     current_stamp
                                 ),
                             true -> {
-                                transition pred_count <= pred_pool.length - pred_start {
+                                match pred_count <= pred_pool.length - pred_start {
                                     false ->
                                         accumulate_natural_loops(
                                             blocks,
@@ -1355,10 +1394,10 @@ public machine compute_block_heat(
                                             0u64,
                                             false
                                         );
-                                        transition encoded_len > 1u64 {
+                                        match encoded_len > 1u64 {
                                             true -> {
                                                 let wl_len: u64 = encoded_len - 1u64;
-                                                transition wl_len <= loop_worklist.length {
+                                                match wl_len <= loop_worklist.length {
                                                     true -> {
                                                         drain_loop_worklist(
                                                             blocks,
@@ -1417,7 +1456,7 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
     }
 
     machine block_has_retreating_edge(
@@ -1428,12 +1467,13 @@ public machine compute_block_heat(
         source_rpo: u32
     ) -> bool8
         requires pool_index <= pool_end && pool_end <= succ_pool.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: bool8 = match pool_index < pool_end {
             false -> false,
             true -> {
                 let target_pos: u64 = succ_pool[pool_index] as u64;
-                transition target_pos < rpo_num.length {
+                match target_pos < rpo_num.length {
                     false -> block_has_retreating_edge(succ_pool, rpo_num, pool_index + 1u64, pool_end, source_rpo),
                     true -> {
                         let target_rpo: u32 = rpo_num[target_pos];
@@ -1444,7 +1484,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine cfg_has_retreating_edge(
@@ -1458,22 +1499,23 @@ public machine compute_block_heat(
         requires rpo_num.length ==
         blocks.length
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
-        terminates by rpo_len - rpo_index {
-        transition rpo_index < rpo_len {
+        terminates by rpo_len - rpo_index
+    {
+        let outcome: bool8 = match rpo_index < rpo_len {
             false -> false,
             true -> {
                 let source_pos: u64 = rpo_order[rpo_index] as u64;
-                transition source_pos < blocks.length {
+                match source_pos < blocks.length {
                     false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
                     true -> {
                         let info: CfgBlockInfo = blocks[source_pos];
                         let start_pos: u64 = info.successor_start as u64;
                         let count_len: u64 = info.successor_count as u64;
                         let source_rpo: u32 = rpo_num[source_pos];
-                        transition start_pos <= succ_pool.length {
+                        match start_pos <= succ_pool.length {
                             false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
                             true -> {
-                                transition count_len <= succ_pool.length - start_pos {
+                                match count_len <= succ_pool.length - start_pos {
                                     false -> cfg_has_retreating_edge(blocks, succ_pool, rpo_order, rpo_num, rpo_index + 1u64, rpo_len),
                                     true ->
                                         match block_has_retreating_edge(succ_pool, rpo_num, start_pos, start_pos + count_len, source_rpo) {
@@ -1486,7 +1528,8 @@ public machine compute_block_heat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_heat(
@@ -1498,8 +1541,9 @@ public machine compute_block_heat(
         requires loop_depth.length == exits.length
         requires heat_out.length == exits.length
         requires block_index <= exits.length
-        terminates by exits.length - block_index {
-        transition block_index < exits.length {
+        terminates by exits.length - block_index
+    {
+        match block_index < exits.length {
             false -> {},
             true -> {
                 let is_exit: bool8 = exits[block_index];
@@ -1514,6 +1558,6 @@ public machine compute_block_heat(
                 };
                 finalize_heat(exits, loop_depth, heat_out, block_index + 1u64)
             }
-        }
+        };
     }
 }

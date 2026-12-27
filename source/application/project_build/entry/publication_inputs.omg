@@ -30,13 +30,14 @@ public machine span(
 public machine origin(
     location: |facts|::Origin
 ) -> |syntax|::SyntaxSourceSpan {
-    transition location.source_id <= 4294967295u64 {
+    let outcome: |syntax|::SyntaxSourceSpan = match location.source_id <= 4294967295u64 {
         true -> |syntax|::SyntaxSourceSpan {
                 source_id: location.source_id as u32,
                 span: span(location.span)
             },
         false -> |syntax|::SyntaxSourceSpan { .. }
-    }
+    };
+    outcome
 }
 
 machine operand(
@@ -65,13 +66,15 @@ public machine path(
     names: @CompanionNames,
     name: u32
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     |companion_names|::path(names, name)
 }
 
 public machine bytes_slice<'view>(
     names: @'view CompanionNames
 ) -> @'view [u8]
-    reaches none {
+    reaches none
+{
     |companion_names|::raw_bytes(names)
 }

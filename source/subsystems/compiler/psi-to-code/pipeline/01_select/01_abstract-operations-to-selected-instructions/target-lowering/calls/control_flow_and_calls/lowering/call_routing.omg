@@ -21,7 +21,7 @@ public machine validate_published_scalar_result_placement(
     request: PublishedScalarPlacementRequest
 ) -> bool8 {
     let is_wide_result: bool8 = request.result_byte_size > 8u64 && (request.result_byte_size % 8u64) == 0u64;
-    match is_wide_result {
+    transition is_wide_result {
         true ->
             request.placement_shape_matches && (request.single_indirect_matches_size || (request.location_count > 0u64 && request.all_locations_are_registers)),
         false -> request.single_register_zero_offset_matches_size
@@ -43,7 +43,7 @@ public machine resolve_opened_call_argument(
     stored_structural_type: u64,
     path_ends_in_referent: bool8
 ) -> OpenedArgumentResolution {
-    match formal_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: OpenedArgumentResolution = match formal_access <= |cfc|::ACCESS_WRITE_ONLY_BORROW {
         false -> OpenedArgumentResolution {
                 admitted: false,
                 effective_structural_type: 0u64,
@@ -90,7 +90,8 @@ public machine resolve_opened_call_argument(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data StructuralArgumentRoute [copy] {
@@ -135,7 +136,7 @@ public machine select_structural_argument_route(
 ) -> StructuralArgumentRoute {
     let can_probe_fixed_array: bool8 = facts.formal_is_view_descriptor && (facts.has_source_parameter || facts.has_structural_home || facts.is_block_view
         || facts.is_address_join);
-    match can_probe_fixed_array && facts.fixed_array_view_matched {
+    let outcome: StructuralArgumentRoute = match can_probe_fixed_array && facts.fixed_array_view_matched {
         true -> StructuralArgumentRoute::FixedArrayView,
         false ->
             match facts.shared_owner_byte_view_matched {
@@ -185,7 +186,8 @@ public machine select_structural_argument_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `calls.rs::land_result` view-table registration check.

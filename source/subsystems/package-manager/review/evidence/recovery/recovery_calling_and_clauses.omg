@@ -108,10 +108,11 @@ public machine recover_nominal_owner(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNominalIdentity
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedNominalIdentity = match tag_result.status != |reader|::REC_OK {
         true ->
             DecodedNominalIdentity {
                 status: tag_result.status,
@@ -160,16 +161,18 @@ public machine recover_nominal_owner(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_nominal_identity(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNominalIdentity
-    reaches none {
+    reaches none
+{
     let owner_decoded: DecodedNominalIdentity = recover_nominal_owner(recovery_reader, input_bytes);
-    match owner_decoded.status != |reader|::REC_OK {
+    let outcome: DecodedNominalIdentity = match owner_decoded.status != |reader|::REC_OK {
         true -> owner_decoded,
         false -> {
             let path_span: |reader|::ReadSpanResult = |reader|::reader_utf8_string(recovery_reader, input_bytes);
@@ -187,14 +190,16 @@ public machine recover_nominal_identity(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recover_service_receiver(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedSynchronousInvocation
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -203,7 +208,7 @@ public machine recover_service_receiver(
         path_length: 0u64
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedSynchronousInvocation = match tag_result.status != |reader|::REC_OK {
         true ->
             DecodedSynchronousInvocation {
                 status: tag_result.status,
@@ -274,7 +279,8 @@ public machine recover_service_receiver(
                         step_count: 0u64
                     }
             }
-    }
+    };
+    outcome
 
     machine recover_plain_service(
         inner_reader: @mutable |reader|::PolicyRecoveryReader,
@@ -282,9 +288,10 @@ public machine recover_service_receiver(
         owner_tag: u8,
         fallback_nominal: |enc|::NominalIdentityRecord
     ) -> DecodedSynchronousInvocation
-        reaches none {
+        reaches none
+    {
         let digest_result: |reader|::ReadDigestResult = |reader|::reader_digest(inner_reader, inner_input);
-        match digest_result.status != |reader|::REC_OK {
+        let outcome: DecodedSynchronousInvocation = match digest_result.status != |reader|::REC_OK {
             true ->
                 DecodedSynchronousInvocation {
                     status: digest_result.status,
@@ -328,7 +335,8 @@ public machine recover_service_receiver(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,7 +346,8 @@ public machine recover_native_parameter_origin(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNativeParameterOrigin
-    reaches none {
+    reaches none
+{
     let empty_origin: |enc|::NativeParameterOriginRecord = |enc|::NativeParameterOriginRecord {
         origin_kind: 0u8,
         primary_ordinal: 0u32,
@@ -346,7 +355,7 @@ public machine recover_native_parameter_origin(
         alignment: 0u16
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedNativeParameterOrigin = match tag_result.status != |reader|::REC_OK {
         true -> DecodedNativeParameterOrigin { status: tag_result.status, origin: empty_origin },
         false ->
             match tag_result.value {
@@ -402,21 +411,23 @@ public machine recover_native_parameter_origin(
                 },
                 _ -> DecodedNativeParameterOrigin { status: |reader|::REC_ERR_INVALID_TAG, origin: empty_origin }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_callback_destination(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCallbackDestination
-    reaches none {
+    reaches none
+{
     let empty_dest: |enc|::CallbackDestinationRecord = |enc|::CallbackDestinationRecord {
         destination_kind: 0u8,
         native_ordinal: 0u32,
         layout_index: 0u32
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedCallbackDestination = match tag_result.status != |reader|::REC_OK {
         true -> DecodedCallbackDestination { status: tag_result.status, destination: empty_dest },
         false ->
             match tag_result.value {
@@ -461,14 +472,16 @@ public machine recover_callback_destination(
                         destination: empty_dest
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_layout_placement(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedLayoutPlacement
-    reaches none {
+    reaches none
+{
     let empty_placement: |enc|::LayoutPlacementRecord = |enc|::LayoutPlacementRecord {
         placement_kind: 0u8,
         offset_or_container: 0u64,
@@ -478,7 +491,7 @@ public machine recover_layout_placement(
         bit_width: 0u64
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedLayoutPlacement = match tag_result.status != |reader|::REC_OK {
         true -> DecodedLayoutPlacement { status: tag_result.status, placement: empty_placement },
         false ->
             match tag_result.value {
@@ -547,16 +560,18 @@ public machine recover_layout_placement(
                         placement: empty_placement
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_opaque_occurrence_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaqueOccurrenceHeader
-    reaches none {
+    reaches none
+{
     let root_result: |reader|::ReadU16Result = |reader|::reader_u16(recovery_reader, input_bytes);
-    match root_result.status != |reader|::REC_OK {
+    let outcome: DecodedOpaqueOccurrenceHeader = match root_result.status != |reader|::REC_OK {
         true ->
             DecodedOpaqueOccurrenceHeader {
                 status: root_result.status,
@@ -642,16 +657,18 @@ public machine recover_opaque_occurrence_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recover_opaque_path_element(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaquePathElement
-    reaches none {
+    reaches none
+{
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedOpaquePathElement = match tag_result.status != |reader|::REC_OK {
         true -> DecodedOpaquePathElement {
                 status: tag_result.status,
                 element_kind: 0u8,
@@ -678,7 +695,8 @@ public machine recover_opaque_path_element(
                         record_field_ordinal: 0u16
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- `clauses/signatures.rs` (`data_properties` requires absent policy tag 0) ---
@@ -687,9 +705,10 @@ public machine recover_data_properties(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedDataProperties
-    reaches none {
+    reaches none
+{
     let mult_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match mult_result.status != |reader|::REC_OK {
+    let outcome: DecodedDataProperties = match mult_result.status != |reader|::REC_OK {
         true -> DecodedDataProperties { status: mult_result.status, multiplicity: 0u8 },
         false ->
             match mult_result.value > |epv|::MULTIPLICITY_LINEAR {
@@ -706,7 +725,8 @@ public machine recover_data_properties(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- `clauses/behavior.rs` (`synchronous_invocation` & `projected_parameter`) ---
@@ -715,7 +735,8 @@ public machine recover_invocation_step(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedInvocationStep
-    reaches none {
+    reaches none
+{
     let empty_step: |epv|::InvocationPathStepRecord = |epv|::InvocationPathStepRecord {
         step_kind: 0u8,
         name_start: 0u64,
@@ -723,7 +744,7 @@ public machine recover_invocation_step(
         fixed_index: 0u64
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedInvocationStep = match tag_result.status != |reader|::REC_OK {
         true -> DecodedInvocationStep { status: tag_result.status, step: empty_step },
         false ->
             match tag_result.value {
@@ -785,14 +806,16 @@ public machine recover_invocation_step(
                     },
                 _ -> DecodedInvocationStep { status: |reader|::REC_ERR_INVALID_TAG, step: empty_step }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_synchronous_invocation_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedSynchronousInvocation
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -801,7 +824,7 @@ public machine recover_synchronous_invocation_header(
         path_length: 0u64
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedSynchronousInvocation = match tag_result.status != |reader|::REC_OK {
         true ->
             DecodedSynchronousInvocation {
                 status: tag_result.status,
@@ -870,7 +893,8 @@ public machine recover_synchronous_invocation_header(
                         step_count: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- `clauses/contracts.rs` ---
@@ -879,7 +903,8 @@ public machine recover_callable_contract_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCallableContractHeader
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -897,7 +922,7 @@ public machine recover_callable_contract_header(
         binding_length: 0u64
     };
     let kind_tag: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match kind_tag.status != |reader|::REC_OK {
+    let outcome: DecodedCallableContractHeader = match kind_tag.status != |reader|::REC_OK {
         true -> DecodedCallableContractHeader { status: kind_tag.status, header: empty_header },
         false ->
             match kind_tag.value {
@@ -926,7 +951,8 @@ public machine recover_callable_contract_header(
                 },
                 _ -> DecodedCallableContractHeader { status: |reader|::REC_ERR_INVALID_TAG, header: empty_header }
             }
-    }
+    };
+    outcome
 
     machine recover_binding_tail(
         inner_reader: @mutable |reader|::PolicyRecoveryReader,
@@ -936,9 +962,10 @@ public machine recover_callable_contract_header(
         result_data: |enc|::NominalIdentityRecord,
         result_case: |enc|::NominalIdentityRecord
     ) -> DecodedCallableContractHeader
-        reaches none {
+        reaches none
+    {
         let opt_tag: |reader|::ReadU8Result = |reader|::reader_u8(inner_reader, inner_input);
-        match opt_tag.status != |reader|::REC_OK {
+        let outcome: DecodedCallableContractHeader = match opt_tag.status != |reader|::REC_OK {
             true ->
                 DecodedCallableContractHeader {
                     status: opt_tag.status,
@@ -996,7 +1023,8 @@ public machine recover_callable_contract_header(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1006,8 +1034,9 @@ machine slice_equals(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
-    match left.length != right.length {
+    reaches none
+{
+    transition left.length != right.length {
         true -> false,
         false -> compare_loop(left, right, 0u64)
     }
@@ -1019,23 +1048,26 @@ machine slice_equals(
     ) -> bool8
         requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
         terminates by left_bytes.length - byte_index
-        reaches none {
-        match byte_index == left_bytes.length {
+        reaches none
+    {
+        let outcome: bool8 = match byte_index == left_bytes.length {
             true -> true,
             false ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
                     false -> false,
                     true -> compare_loop(left_bytes, right_bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine decode_arithmetic_domain_name(
     domain_bytes: @[u8]
 ) -> DecodedArithmeticDomain
-    reaches none {
-    match slice_equals(domain_bytes, "Exact") {
+    reaches none
+{
+    let outcome: DecodedArithmeticDomain = match slice_equals(domain_bytes, "Exact") {
         true -> DecodedArithmeticDomain { status: |reader|::REC_OK, domain_tag: |reader|::ARITH_EXACT },
         false ->
             match slice_equals(domain_bytes, "Wrapping") {
@@ -1059,16 +1091,18 @@ public machine decode_arithmetic_domain_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_scalar_leaf_expression(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedScalarLeaf
-    reaches none {
+    reaches none
+{
     let nest_status: u8 = |reader|::reader_enter_nested(recovery_reader);
-    match nest_status != |reader|::REC_OK {
+    let selected_outcome: DecodedScalarLeaf = match nest_status != |reader|::REC_OK {
         true -> DecodedScalarLeaf {
                 status: nest_status,
                 expression_kind: 0u8,
@@ -1141,5 +1175,6 @@ public machine recover_scalar_leaf_expression(
             |reader|::reader_exit_nested(recovery_reader);
             outcome
         }
-    }
+    };
+    selected_outcome
 }

@@ -63,21 +63,22 @@ machine bsearch_binder(
     target: SymbolKey
 ) -> u64
     requires lo <= hi, hi <= rows.length, span == hi - lo
-    terminates by span {
-    transition lo < hi {
+    terminates by span
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span {
+            match half < span {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     let next_lo: u64 = mid + 1u64;
                     let right_span: u64 = hi - next_lo;
                     let current: SymbolKey = rows[mid].symbol;
-                    transition sym_lt(current, target) {
+                    match sym_lt(current, target) {
                         true -> {
-                            transition right_span < span {
+                            match right_span < span {
                                 true -> bsearch_binder(rows, next_lo, hi, right_span, target),
                                 false -> lo
                             }
@@ -87,7 +88,8 @@ machine bsearch_binder(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_right_from(
@@ -96,15 +98,16 @@ machine shift_right_from(
     target_slot: u64
 )
     requires target_slot <= position, position < rows.length
-    terminates by position - target_slot {
-    transition position > target_slot {
+    terminates by position - target_slot
+{
+    match position > target_slot {
         true -> {
             let prev: u64 = position - 1u64;
             rows[position] = rows[prev];
             shift_right_from(rows, prev, target_slot)
         },
         false -> {}
-    }
+    };
 }
 
 // 1:1 port of `LocalTypes::declare_block_locals` for a single binder, with
@@ -114,10 +117,10 @@ public machine declare_block_local(
     count: u64,
     symbol: SymbolKey
 ) -> DeclareResult {
-    transition !symbol.valid {
+    let outcome: DeclareResult = match !symbol.valid {
         true -> DeclareResult { status: LT_OK, next_count: count },
         _ -> {
-            transition {
+            match {
                 count > rows.length -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
                 count == 0u64 && count < rows.length -> {
                     rows[0u64] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
@@ -126,7 +129,7 @@ public machine declare_block_local(
                 count == 0u64 -> DeclareResult { status: LT_ERR_CAPACITY, next_count: count },
                 _ -> {
                     let last_sym: SymbolKey = rows[count - 1u64].symbol;
-                    transition {
+                    match {
                         sym_lt(last_sym, symbol) && count < rows.length -> {
                             rows[count] = LocalTypeRow { symbol: symbol, has_type: false, type_ref: 0u32 };
                             DeclareResult { status: LT_OK, next_count: count + 1u64 }
@@ -139,7 +142,7 @@ public machine declare_block_local(
                                 true -> sym_eq(rows[slot].symbol, symbol),
                                 _ -> false
                             };
-                            transition {
+                            match {
                                 dup -> DeclareResult { status: LT_ERR_REPEATED_BINDER, next_count: count },
                                 count < rows.length && slot <= count -> {
                                     shift_right_from(rows, count, slot);
@@ -153,7 +156,8 @@ public machine declare_block_local(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `LocalTypes::insert`: publishes a type handle for a declared binder once.
@@ -163,18 +167,18 @@ public machine publish_local_type(
     symbol: SymbolKey,
     type_ref: u32
 ) -> u8 {
-    transition !symbol.valid {
+    let outcome: u8 = match !symbol.valid {
         true -> LT_OK,
         _ -> {
-            transition count <= rows.length {
+            match count <= rows.length {
                 true -> {
                     let slot: u64 = bsearch_binder(@rows[..], 0u64, count, count, symbol);
-                    transition slot < count {
+                    match slot < count {
                         true -> {
                             let row: LocalTypeRow = rows[slot];
-                            transition sym_eq(row.symbol, symbol) {
+                            match sym_eq(row.symbol, symbol) {
                                 true -> {
-                                    transition row.has_type {
+                                    match row.has_type {
                                         true -> LT_ERR_REPEATED_BINDER,
                                         _ -> {
                                             rows[slot] = LocalTypeRow { symbol: symbol, has_type: true, type_ref: type_ref };
@@ -191,7 +195,8 @@ public machine publish_local_type(
                 _ -> LT_ERR_UNDECLARED_BINDER
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `LocalTypes::get`.
@@ -200,13 +205,13 @@ public machine lookup_local_type(
     count: u64,
     symbol: SymbolKey
 ) -> LookupTypeResult {
-    transition symbol.valid && count <= rows.length {
+    let outcome: LookupTypeResult = match symbol.valid && count <= rows.length {
         true -> {
             let slot: u64 = bsearch_binder(rows, 0u64, count, count, symbol);
-            transition slot < count {
+            match slot < count {
                 true -> {
                     let row: LocalTypeRow = rows[slot];
-                    transition sym_eq(row.symbol, symbol) && row.has_type {
+                    match sym_eq(row.symbol, symbol) && row.has_type {
                         true -> LookupTypeResult { found: true, type_ref: row.type_ref },
                         _ -> LookupTypeResult { found: false, type_ref: 0u32 }
                     }
@@ -215,7 +220,8 @@ public machine lookup_local_type(
             }
         },
         _ -> LookupTypeResult { found: false, type_ref: 0u32 }
-    }
+    };
+    outcome
 }
 
 /*
@@ -282,15 +288,17 @@ machine find_inline_local_row_loop(
 ) -> u64
     requires row_count <= rows.length && row_index <= row_count
     ensures result <= row_count
-    terminates by row_count - row_index {
-    match row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u64 = match row_index < row_count {
         false -> row_count,
         true ->
             match sym_eq(rows[row_index].symbol, symbol) {
                 true -> row_index,
                 false -> find_inline_local_row_loop(rows, row_count, symbol, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine local_type_position_open(
@@ -300,12 +308,13 @@ machine local_type_position_open(
     symbol: SymbolKey
 ) -> u64
     requires slots.length > 0u64
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     let limit: u64 = match table.row_count <= rows.length {
         true -> table.row_count,
         false -> rows.length
     };
-    match table.spilled {
+    let outcome: u64 = match table.spilled {
         false -> find_inline_local_row_loop(rows, limit, symbol, 0u64),
         true -> {
             let hit: |probe|::DirectProbeLookupU32 = |probe|::direct_probe_u64_u32_get_hashed(
@@ -319,7 +328,8 @@ machine local_type_position_open(
                 false -> limit
             }
         }
-    }
+    };
+    outcome
 }
 
 machine spill_local_rows_to_slots_loop(
@@ -330,8 +340,9 @@ machine spill_local_rows_to_slots_loop(
     row_index: u64
 ) -> bool8
     requires row_count <= rows.length && row_count <= 4294967295u64 && slots.length > 0u64 && row_index <= row_count
-    terminates by row_count - row_index {
-    match row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index < row_count {
         false -> true,
         true -> {
             let sym: SymbolKey = rows[row_index].symbol;
@@ -347,7 +358,8 @@ machine spill_local_rows_to_slots_loop(
                 true -> spill_local_rows_to_slots_loop(header, rows, row_count, slots, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine spill_local_rows_open(
@@ -358,8 +370,9 @@ machine spill_local_rows_open(
 ) -> u8
     requires next_count <= rows.length
     requires next_count <= 4294967295u64
-    requires slots.length > 0u64 {
-    match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
+    requires slots.length > 0u64
+{
+    let outcome: u8 = match slots.length < |probe|::DIRECT_PROBE_MIN_SLOTS || !|fnv|::fnv_is_power_of_two(slots.length) {
         true -> LT_ERR_CAPACITY,
         false -> {
             table.index = |probe|::DirectProbeHeader {
@@ -378,7 +391,8 @@ machine spill_local_rows_open(
                 false -> LT_ERR_CAPACITY
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declare_block_local_open(
@@ -387,8 +401,9 @@ public machine declare_block_local_open(
     slots: @mutable [LocalTypeSlot],
     symbol: SymbolKey
 ) -> u8
-    requires slots.length > 0u64 {
-    match !symbol.valid {
+    requires slots.length > 0u64
+{
+    let outcome: u8 = match !symbol.valid {
         true -> LT_OK,
         false -> {
             let current_count: u64 = match table.row_count <= rows.length {
@@ -434,7 +449,8 @@ public machine declare_block_local_open(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publish_local_type_open(
@@ -444,8 +460,9 @@ public machine publish_local_type_open(
     symbol: SymbolKey,
     type_ref: u32
 ) -> u8
-    requires slots.length > 0u64 {
-    match !symbol.valid {
+    requires slots.length > 0u64
+{
+    let outcome: u8 = match !symbol.valid {
         true -> LT_OK,
         false -> {
             let limit: u64 = match table.row_count <= rows.length {
@@ -467,7 +484,8 @@ public machine publish_local_type_open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_local_type_open(
@@ -476,8 +494,9 @@ public machine lookup_local_type_open(
     slots: @[LocalTypeSlot],
     symbol: SymbolKey
 ) -> LookupTypeResult
-    requires slots.length > 0u64 {
-    match !symbol.valid {
+    requires slots.length > 0u64
+{
+    let outcome: LookupTypeResult = match !symbol.valid {
         true -> LookupTypeResult { found: false, type_ref: 0u32 },
         false -> {
             let limit: u64 = match table.row_count <= rows.length {
@@ -496,7 +515,8 @@ public machine lookup_local_type_open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `expression_meanings.rs` site ordering key:
@@ -514,13 +534,14 @@ machine check_sites_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= count, count <= sites.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let next: u64 = index + 1u64;
-            transition next < count {
+            match next < count {
                 true -> {
-                    transition meaning_site_le(sites[index], sites[next]) {
+                    match meaning_site_le(sites[index], sites[next]) {
                         true -> check_sites_sorted_loop(sites, count, next),
                         _ -> false
                     }
@@ -529,7 +550,8 @@ machine check_sites_sorted_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine sites_already_sorted(
@@ -590,7 +612,7 @@ public machine classify_expression_meaning_site(
     cast_has_entry: bool8,
     member_is_unresolved: bool8
 ) -> u32 {
-    match node_kind {
+    let outcome: u32 = match node_kind {
         1u32 ->
             match binary_needs_operator {
                 true -> SITE_FLAG_OPERATOR,
@@ -621,7 +643,8 @@ public machine classify_expression_meaning_site(
                 false -> SITE_FLAG_NONE
             },
         _ -> SITE_FLAG_NONE
-    }
+    };
+    outcome
 }
 
 // Mirrors `result_types.rs::ExpressionTypes::infer` single-match dispatch.
@@ -633,7 +656,7 @@ public machine classify_inferred_result_kind(
     unary_is_logical_not: bool8,
     binary_result_is_bool: bool8
 ) -> u32 {
-    match node_kind {
+    let outcome: u32 = match node_kind {
         6u32 ->
             match saved_is_plain_fields {
                 true -> INFER_SAVED_SUBJECT,
@@ -666,7 +689,8 @@ public machine classify_inferred_result_kind(
                 false -> INFER_NONE
             },
         _ -> INFER_NONE
-    }
+    };
+    outcome
 }
 
 public const CALL_STMT_DISPATCH_CODE_LAYOUT: u32 = 0u32;
@@ -689,14 +713,15 @@ public machine classify_call_statement_dispatch(
     is_code_layout_builtin: bool8,
     callee_is_runtime_value: bool8
 ) -> u32 {
-    match callee_is_runtime_value {
+    let outcome: u32 = match callee_is_runtime_value {
         true -> CALL_STMT_DISPATCH_RUNTIME_VALUE,
         false ->
             match receiver_is_empty && is_code_layout_builtin {
                 true -> CALL_STMT_DISPATCH_CODE_LAYOUT,
                 false -> CALL_STMT_DISPATCH_DIRECT
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Stage 03 `statement.rs::lower_local` empty pattern-field fast path.
@@ -712,7 +737,7 @@ public machine classify_proposition_target_table(
     symbol_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
-    match symbol_is_valid {
+    let outcome: u32 = match symbol_is_valid {
         false -> PROPOSITION_TARGET_TABLE_NONE,
         true ->
             match symbol_kind {
@@ -720,7 +745,8 @@ public machine classify_proposition_target_table(
                 1u32 -> PROPOSITION_TARGET_TABLE_TYPE_PARAMETERS,
                 _ -> PROPOSITION_TARGET_TABLE_NONE
             }
-    }
+    };
+    outcome
 }
 
 // --- #23958 & #24028 Record pattern validation and destructured field domain preservation ---
@@ -750,7 +776,7 @@ public data RecordPatternHeaderInput [copy] {
 public machine validate_record_pattern_header(
     input: RecordPatternHeaderInput
 ) -> u32 {
-    match !input.subject_is_record || (input.subject_is_sum && !input.has_explicit_case_head) {
+    let outcome: u32 = match !input.subject_is_record || (input.subject_is_sum && !input.has_explicit_case_head) {
         true -> PATTERN_ERR_NON_RECORD_OR_SUM,
         false ->
             match input.pattern_head_symbol != 0u64 && input.pattern_head_symbol != input.subject_owner_symbol {
@@ -765,7 +791,8 @@ public machine validate_record_pattern_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24028` Stage 03 `statements.rs::bind_pattern_fields`:
@@ -797,17 +824,19 @@ public machine peel_reference_type_node(
         reference_kind: u8,
         remaining: u8
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = current as u64;
-        transition remaining == 0u8 || index >= node_kinds.length || index >= inner_indices.length {
+        let outcome: u32 = match remaining == 0u8 || index >= node_kinds.length || index >= inner_indices.length {
             true -> current,
             false -> {
-                transition node_kinds[index] == reference_kind {
+                match node_kinds[index] == reference_kind {
                     true -> peel_loop(node_kinds, inner_indices, inner_indices[index], reference_kind, remaining - 1u8),
                     false -> current
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

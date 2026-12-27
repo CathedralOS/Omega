@@ -9,8 +9,9 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,8 +23,9 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -35,8 +37,9 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,8 +50,9 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -58,7 +62,8 @@ machine assert_true(
 
 public machine test_reflect_callable_and_layout_storage_candidates()
     satisfies CompileTimeCandidatesAndScopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // reflect_callable_targets collects machine symbol + state symbols only for reflect::callable.
     let machines: [|cs|::MachineDesc; 2] = [
         |cs|::MachineDesc {
@@ -162,7 +167,8 @@ public machine test_reflect_callable_and_layout_storage_candidates()
 
 public machine test_specialized_scope_entry_and_capture_propagation()
     satisfies CompileTimeCandidatesAndScopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|cs|::SpecializedEntryDesc; 2] = [
         |cs|::SpecializedEntryDesc {
             in_source: true,
@@ -246,8 +252,9 @@ machine fill_constrained_chain_loop(
     hops: u64
 )
     requires hops < nodes.length && index <= hops && hops <= 256u64
-    terminates by hops - index {
-    transition index < hops {
+    terminates by hops - index
+{
+    match index < hops {
         false -> {},
         true -> {
             let next_ref: u32 = (index + 1u64) as u32;
@@ -259,7 +266,7 @@ machine fill_constrained_chain_loop(
             };
             fill_constrained_chain_loop(nodes, index + 1u64, hops)
         }
-    }
+    };
 }
 
 machine dirty_bool_slice_loop(
@@ -267,14 +274,15 @@ machine dirty_bool_slice_loop(
     index: u64
 )
     requires index <= flags.length
-    terminates by flags.length - index {
-    transition index < flags.length {
+    terminates by flags.length - index
+{
+    match index < flags.length {
         false -> {},
         true -> {
             flags[index] = true;
             dirty_bool_slice_loop(flags, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_specialized_chain_loop(
@@ -282,8 +290,9 @@ machine fill_specialized_chain_loop(
     index: u64
 )
     requires entries.length <= 200u64 && index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    match index < entries.length {
         false -> {},
         true -> {
             let base: u32 = (10u64 + index) as u32;
@@ -294,12 +303,13 @@ machine fill_specialized_chain_loop(
             };
             fill_specialized_chain_loop(entries, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_constrained_chain_and_indexed_candidates_and_scopes()
     satisfies CompileTimeCandidatesAndScopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 150-hop constrained chain (> old 128-hop silent truncation cap).
     mutable chain: [|cs|::TypeRefDesc; 151];
     fill_constrained_chain_loop(@mutable chain[..], 0u64, 150u64);

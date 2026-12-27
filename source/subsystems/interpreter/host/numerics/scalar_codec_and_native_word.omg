@@ -98,7 +98,8 @@ public data ScalarPayloadPathResult [copy] {
 public machine is_host_address_carrier(
     spec: ScalarCarrierSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     spec.kind == CODEC_SCALAR_INT && spec.is_closed && spec.is_address && (spec.bit_width == 32u16 || spec.bit_width == 64u16)
 }
 
@@ -108,7 +109,8 @@ machine boolean_carriers_match(
     storage: ScalarCarrierSpec,
     logical: ScalarCarrierSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     storage.kind == CODEC_SCALAR_BOOL && logical.kind == CODEC_SCALAR_BOOL && logical.is_closed && !logical.is_address && !logical.is_signed && logical.bit_width == storage.bit_width
 }
 
@@ -117,7 +119,8 @@ public machine closed_scalar_extent(
     spec: ScalarCarrierSpec
 ) -> CodecExtentResult
     ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64)
-    reaches none {
+    reaches none
+{
     transition {
         !spec.is_closed -> CodecExtentResult { ok: false, byte_extent: 0u64 },
         spec.kind == CODEC_SCALAR_BOOL && !spec.is_address && !spec.is_signed && spec.bit_width >= 1u16 && spec.bit_width <= 128u16 ->
@@ -138,8 +141,9 @@ public machine boundary_scalar_extent(
     spec: ScalarCarrierSpec
 ) -> CodecExtentResult
     ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64)
-    reaches none {
-    match spec.kind == CODEC_SCALAR_INT && spec.is_closed && spec.is_address {
+    reaches none
+{
+    let outcome: CodecExtentResult = match spec.kind == CODEC_SCALAR_INT && spec.is_closed && spec.is_address {
         true ->
             match spec.bit_width == 32u16 {
                 true -> CodecExtentResult { ok: true, byte_extent: 4u64 },
@@ -150,7 +154,8 @@ public machine boundary_scalar_extent(
                     }
             },
         false -> closed_scalar_extent(spec)
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_codec.rs::integer_value_with_sign`.
@@ -160,8 +165,9 @@ public machine integer_value_with_sign(
     high: u64,
     target_is_signed: bool8
 ) -> SignedInt128Result
-    reaches none {
-    match val_is_signed == target_is_signed {
+    reaches none
+{
+    let outcome: SignedInt128Result = match val_is_signed == target_is_signed {
         true -> SignedInt128Result { ok: true, is_signed: target_is_signed, low: low, high: high },
         false -> {
             let msb_set: bool8 = (high >> 63u64) != 0u64;
@@ -175,7 +181,8 @@ public machine integer_value_with_sign(
                 false -> SignedInt128Result { ok: true, is_signed: target_is_signed, low: low, high: high }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 128-bit range admission for closed whole-byte integer carriers (`8..=128` bits).
@@ -186,8 +193,9 @@ public machine integer_type_admits_128(
     low: u64,
     high: u64
 ) -> bool8
-    reaches none {
-    match val_is_signed != type_is_signed || bit_width < 8u16 || bit_width > 128u16 || (bit_width % 8u16) != 0u16 {
+    reaches none
+{
+    let outcome: bool8 = match val_is_signed != type_is_signed || bit_width < 8u16 || bit_width > 128u16 || (bit_width % 8u16) != 0u16 {
         true -> false,
         false ->
             match bit_width == 128u16 {
@@ -238,7 +246,8 @@ public machine integer_type_admits_128(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine zero_16_bytes(
@@ -248,14 +257,15 @@ machine zero_16_bytes(
     requires buffer.length >= 16u64
     requires index <= 16u64
     terminates by 16u64 - index
-    reaches none {
-    transition index < 16u64 {
+    reaches none
+{
+    match index < 16u64 {
         false -> {},
         true -> {
             buffer[index] = 0u8;
             zero_16_bytes(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine write_u64_le_0(
@@ -263,7 +273,8 @@ machine write_u64_le_0(
     word: u64
 )
     requires buffer.length >= 8u64
-    reaches none {
+    reaches none
+{
     buffer[0u64] = (word & 255u64) as u8;
     buffer[1u64] = ((word >> 8u64) & 255u64) as u8;
     buffer[2u64] = ((word >> 16u64) & 255u64) as u8;
@@ -279,7 +290,8 @@ machine write_u64_le_8(
     word: u64
 )
     requires buffer.length >= 16u64
-    reaches none {
+    reaches none
+{
     buffer[8u64] = (word & 255u64) as u8;
     buffer[9u64] = ((word >> 8u64) & 255u64) as u8;
     buffer[10u64] = ((word >> 16u64) & 255u64) as u8;
@@ -295,7 +307,8 @@ machine write_u32_le_0(
     word: u32
 )
     requires buffer.length >= 4u64
-    reaches none {
+    reaches none
+{
     buffer[0u64] = (word & 255u32) as u8;
     buffer[1u64] = ((word >> 8u32) & 255u32) as u8;
     buffer[2u64] = ((word >> 16u32) & 255u32) as u8;
@@ -306,7 +319,8 @@ machine read_u64_le_0(
     buffer: @[u8]
 ) -> u64
     requires buffer.length >= 8u64
-    reaches none {
+    reaches none
+{
     (buffer[0u64] as u64) | ((buffer[1u64] as u64) << 8u64) | ((buffer[2u64] as u64) << 16u64) | ((buffer[3u64] as u64) << 24u64) | ((buffer[4u64] as u64) << 32u64) | ((buffer[5u64] as u64) << 40u64) | ((buffer[6u64] as u64) << 48u64) | ((buffer[7u64] as u64) << 56u64)
 }
 
@@ -314,7 +328,8 @@ machine read_u64_le_8(
     buffer: @[u8]
 ) -> u64
     requires buffer.length >= 16u64
-    reaches none {
+    reaches none
+{
     (buffer[8u64] as u64) | ((buffer[9u64] as u64) << 8u64) | ((buffer[10u64] as u64) << 16u64) | ((buffer[11u64] as u64) << 24u64) | ((buffer[12u64] as u64) << 32u64) | ((buffer[13u64] as u64) << 40u64) | ((buffer[14u64] as u64) << 48u64) | ((buffer[15u64] as u64) << 56u64)
 }
 
@@ -322,7 +337,8 @@ machine read_u32_le_0(
     buffer: @[u8]
 ) -> u32
     requires buffer.length >= 4u64
-    reaches none {
+    reaches none
+{
     (buffer[0u64] as u32) | ((buffer[1u64] as u32) << 8u32) | ((buffer[2u64] as u32) << 16u32) | ((buffer[3u64] as u32) << 24u32)
 }
 
@@ -336,14 +352,15 @@ machine copy_padded_bytes(
     requires count <= destination.length
     requires index <= count
     terminates by count - index
-    reaches none {
-    transition index < count {
+    reaches none
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_padded_bytes(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `scalar_codec.rs::encode`.
@@ -354,10 +371,11 @@ public machine encode_scalar_bytes(
     out_bytes: @mutable [u8]
 ) -> CodecEncodeResult
     requires out_bytes.length >= 16u64
-    reaches none {
+    reaches none
+{
     zero_16_bytes(out_bytes, 0u64);
     let ext: CodecExtentResult = closed_scalar_extent(storage);
-    match ext.ok {
+    let outcome: CodecEncodeResult = match ext.ok {
         false -> CodecEncodeResult { ok: false, byte_extent: 0u64 },
         true ->
             match value.kind == CODEC_SCALAR_BOOL && boolean_carriers_match(storage, logical) {
@@ -416,7 +434,8 @@ public machine encode_scalar_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data Raw128 [copy] {
@@ -430,8 +449,9 @@ machine sign_extend_128(
     bit_width: u16
 ) -> Raw128
     requires bit_width >= 8u16 && bit_width <= 128u16
-    reaches none {
-    match bit_width == 128u16 {
+    reaches none
+{
+    let outcome: Raw128 = match bit_width == 128u16 {
         true -> Raw128 { low: raw_low, high: raw_high },
         false ->
             match bit_width == 64u16 {
@@ -462,12 +482,14 @@ machine sign_extend_128(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine invalid_decode_result(
 ) -> CodecDecodeResult
-    reaches none {
+    reaches none
+{
     CodecDecodeResult { ok: false, value: zero_value::<CodecScalarValue>() }
 }
 
@@ -479,7 +501,8 @@ machine boolean_value(
 ) -> bool8
     requires index <= bytes.length
     terminates by bytes.length - index
-    reaches none {
+    reaches none
+{
     let tail: u64 = (width % 8u16) as u64;
     transition {
         index >= bytes.length -> false,
@@ -495,9 +518,10 @@ public machine decode_scalar_bytes(
     storage: ScalarCarrierSpec,
     logical: ScalarCarrierSpec
 ) -> CodecDecodeResult
-    reaches none {
+    reaches none
+{
     let ext: CodecExtentResult = closed_scalar_extent(storage);
-    match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
+    let outcome: CodecDecodeResult = match !ext.ok || !logical.is_closed || bytes.length != ext.byte_extent || bytes.length == 0u64 || bytes.length > 16u64 {
         true -> invalid_decode_result(),
         false ->
             match boolean_carriers_match(storage, logical) {
@@ -564,7 +588,8 @@ public machine decode_scalar_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `native_word.rs::scalar_payload_path` / `scalar_payload`.
@@ -581,15 +606,17 @@ machine find_payload_decl_loop(
     requires index <= decls.length
     ensures !result.found || result.decl_index < decls.length
     terminates by decls.length - index
-    reaches none {
-    match index < decls.length {
+    reaches none
+{
+    let outcome: PayloadDeclLookup = match index < decls.length {
         false -> PayloadDeclLookup { found: false, decl_index: 0u64 },
         true ->
             match decls[index].type_id == target_id {
                 true -> PayloadDeclLookup { found: true, decl_index: index },
                 false -> find_payload_decl_loop(decls, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_visited_marks(
@@ -600,14 +627,15 @@ machine clear_visited_marks(
     requires decl_count <= visited_marks.length
     requires decl_cursor <= decl_count
     terminates by decl_count - decl_cursor
-    reaches none {
+    reaches none
+{
     match decl_cursor < decl_count {
         false -> {},
         true -> {
             visited_marks[decl_cursor] = 0u8;
             clear_visited_marks(visited_marks, decl_count, decl_cursor + 1u64)
         }
-    }
+    };
 }
 
 data SingleRelevantFieldResult [copy] {
@@ -629,8 +657,9 @@ machine find_single_relevant_field_loop(
     requires found_count == 0u64 || found_index < fields.length
     ensures result.count == 0u64 || result.field_index < fields.length
     terminates by field_count - offset
-    reaches none {
-    match offset < field_count {
+    reaches none
+{
+    let outcome: SingleRelevantFieldResult = match offset < field_count {
         false -> SingleRelevantFieldResult { count: found_count, field_index: found_index },
         true -> {
             let field_pos: u64 = field_start + offset;
@@ -643,7 +672,8 @@ machine find_single_relevant_field_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_scalar_payload_marked_loop(
@@ -660,9 +690,10 @@ machine resolve_scalar_payload_marked_loop(
     requires path_len <= out_field_ids.length
     ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
     terminates by decls.length - path_len
-    reaches none {
+    reaches none
+{
     let found: PayloadDeclLookup = find_payload_decl_loop(decls, current_type_id, 0u64);
-    match found.found {
+    let outcome: ScalarPayloadPathResult = match found.found {
         false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_TYPE_ABSENT, path_len: 0u64 },
         true -> {
             let decl_pos: u64 = found.decl_index;
@@ -729,7 +760,8 @@ machine resolve_scalar_payload_marked_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use one cycle mark per declaration. Only the active prefix of the caller-supplied marks is cleared.
@@ -742,12 +774,14 @@ public machine resolve_scalar_payload_path(
     visited_marks: @mutable [u8]
 ) -> ScalarPayloadPathResult
     ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
-    reaches none {
-    match visited_marks.length < decls.length {
+    reaches none
+{
+    let outcome: ScalarPayloadPathResult = match visited_marks.length < decls.length {
         true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
         false -> {
             clear_visited_marks(visited_marks, decls.length, 0u64);
             resolve_scalar_payload_marked_loop(decls, fields, root_type_id, expected_scalar_tag, visited_marks, out_field_ids, 0u64)
         }
-    }
+    };
+    outcome
 }

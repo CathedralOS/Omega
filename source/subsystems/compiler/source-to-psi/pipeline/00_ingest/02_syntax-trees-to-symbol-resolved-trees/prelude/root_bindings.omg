@@ -31,7 +31,7 @@ public machine select(
     let at: u64 = call.arguments.start.arena_index as u64;
     let end: u64 = at + 2;
     let span: |rel|::SyntaxSpan = call.target.source_span.span;
-    transition {
+    let outcome: Binding = match {
         plan.kind != |dispatch|::CALL_LOWER_ROOT_BINDING -> Binding::Ordinary,
         block_value || at == 0 || call.arguments.count != 3 || end >(table.handle_count as u64) || end > table.expression_handles.length ->
             Binding::Invalid { span: span },
@@ -39,7 +39,7 @@ public machine select(
             let slot: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at);
             let implementation: |rel|::PageHandle = |expressions|::expr_expression_handles_get(table, at + 1);
             let checked: |grammar|::RootBindingValidation = |grammar|::validate_operands(table, candidate, slot, implementation);
-            transition checked.status {
+            match checked.status {
                 0 ->
                     Binding::Selected {
                         builder: |expressions|::expr_expression_handles_get(table, at - 1),
@@ -52,7 +52,8 @@ public machine select(
                 _ -> Binding::Invalid { span: span }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine location(
@@ -61,8 +62,12 @@ machine location(
     fallback: |rel|::SyntaxSpan
 ) -> |rel|::SyntaxSpan {
     let at: u64 = handle.arena_index as u64;
-    transition at > 0 && at <= table.count && at <= table.spans.length && |expressions|::expr_spans_get(table, at - 1).span.start < |expressions|::expr_spans_get(table, at - 1).span.end {
+    let outcome: |rel|::SyntaxSpan = match at > 0 && at <= table.count && at <= table.spans.length && |expressions|::expr_spans_get(table, at - 1).span.start < |expressions|::expr_spans_get(
+            table,
+            at - 1
+        ).span.end {
         true -> |expressions|::expr_spans_get(table, at - 1).span,
         false -> fallback
-    }
+    };
+    outcome
 }

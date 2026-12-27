@@ -58,7 +58,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -75,8 +75,9 @@ machine scan_crossings_step(
 ) -> CrossingSummary
     requires count <= steps.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: CrossingSummary = match index < count {
         false ->
             CrossingSummary {
                 has_extent_step: has_extent,
@@ -87,20 +88,19 @@ machine scan_crossings_step(
         true -> {
             let state: ProjectionStepInfo = steps[index];
             let next_extent: bool8 = has_extent || state.is_extent;
-            let next_min_rt: u64 = match
-            state.is_runtime_extent {
-                true -> min_u64(min_runtime_extent, index), false -> min_runtime_extent
-            }
-            ;
-            let next_frozen: u64 = match
-            state.crossing_kind == CROSSING_SHARED_REF {
-                true -> min_u64(frozen_from, index), false -> frozen_from
-            }
-            ;
+            let next_min_rt: u64 = match state.is_runtime_extent {
+                true -> min_u64(min_runtime_extent, index),
+                false -> min_runtime_extent
+            };
+            let next_frozen: u64 = match state.crossing_kind == CROSSING_SHARED_REF {
+                true -> min_u64(frozen_from, index),
+                false -> frozen_from
+            };
             let next_excl: bool8 = exclusive_crossing || (state.crossing_kind != CROSSING_NONE && state.crossing_kind != CROSSING_SHARED_REF);
             scan_crossings_step(steps, count, index + 1u64, next_extent, next_excl, next_min_rt, next_frozen)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::entry_cell + entry_read lines 517-711.
@@ -110,7 +110,7 @@ public machine evaluate_entry_cell(
     step_count: u64
 ) -> EntryCellOutcome {
     let valid_contents_mode: bool8 = input.contents_mode == ENTRY_CONTENTS_ANY || input.contents_mode == ENTRY_CONTENTS_UNWRITTEN;
-    match !input.is_formal_parameter || step_count > steps.length || !valid_contents_mode {
+    let outcome: EntryCellOutcome = match !input.is_formal_parameter || step_count > steps.length || !valid_contents_mode {
         true -> EntryCellOutcome { admitted: false, frozen: false, stable_for_entry_read: false },
         false -> {
             let held: bool8 = match input.input_access == |est|::ACCESS_SHARED_BORROW {
@@ -154,7 +154,8 @@ public machine evaluate_entry_cell(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_writes_strictly_later_step(
@@ -164,8 +165,9 @@ machine all_writes_strictly_later_step(
     index: u64
 ) -> bool8
     requires index <= writes.length
-    terminates by writes.length - index {
-    match index < writes.length {
+    terminates by writes.length - index
+{
+    let outcome: bool8 = match index < writes.length {
         false -> true,
         true -> {
             let width: WriteDominanceRow = writes[index];
@@ -184,7 +186,8 @@ machine all_writes_strictly_later_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::unwritten_entry_observation lines 557-611.
@@ -198,7 +201,7 @@ public machine unwritten_entry_observation_allowed(
     has_interned_entry: bool8,
     entry_type_matches: bool8
 ) -> bool8 {
-    match cell_admitted && type_matches && !read_block_in_cycle && has_interned_entry && entry_type_matches {
+    transition cell_admitted && type_matches && !read_block_in_cycle && has_interned_entry && entry_type_matches {
         false -> false,
         true -> all_writes_strictly_later_step(writes, read_block, read_pos, 0u64)
     }

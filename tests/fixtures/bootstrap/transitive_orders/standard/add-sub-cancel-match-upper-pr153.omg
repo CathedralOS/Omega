@@ -6,7 +6,15 @@ machine emit_match(cursor: u64, total: u64, cnt: u64) -> u64
 {
     transition cursor < total {
         false -> cnt,
-        true -> {
+        true -> emit_match_advance(cursor, total, cnt)
+    }
+
+    machine emit_match_advance(cursor: u64, total: u64, cnt: u64) -> u64
+    requires total <= 64u64
+    requires cursor <= total
+    requires cnt <= cursor
+    terminates by 64u64 - cnt
+        requires cursor < total {
             let rem: u64 = total - cursor;
             let w: u64 = match rem >= 4u64 {
                 true -> 4u64,
@@ -14,8 +22,7 @@ machine emit_match(cursor: u64, total: u64, cnt: u64) -> u64
             };
             emit_match(cursor + w, total, cnt + 1u64)
         }
-    }
 }
 public machine main() -> u8 {
-    match emit_match(0u64, 7u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match emit_match(0u64, 7u64, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

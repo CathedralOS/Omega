@@ -18,27 +18,27 @@ public const TOTAL_CASES: u64 = 203;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    transition index < |lexical|::LEXICAL_CASE_COUNT {
+    let outcome: @[u8] = match index < |lexical|::LEXICAL_CASE_COUNT {
         true -> |lexical|::lexical_case_name(index),
         false -> {
             let after_lexical: u64 = index - |lexical|::LEXICAL_CASE_COUNT;
-            transition after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
+            match after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
                 true -> |nibbles|::nibbles_case_name(after_lexical),
                 false -> {
                     let after_nibbles: u64 = after_lexical - |nibbles|::NIBBLES_CASE_COUNT;
-                    transition after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
+                    match after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
                         true -> |roundtrip|::roundtrip_case_name(after_nibbles),
                         false -> {
                             let after_roundtrip: u64 = after_nibbles - |roundtrip|::ROUNDTRIP_CASE_COUNT;
-                            transition after_roundtrip < |words|::WORDS_CASE_COUNT {
+                            match after_roundtrip < |words|::WORDS_CASE_COUNT {
                                 true -> |words|::words_case_name(after_roundtrip),
                                 false -> {
                                     let after_words: u64 = after_roundtrip - |words|::WORDS_CASE_COUNT;
-                                    transition after_words < |counters|::COUNTERS_CASE_COUNT {
+                                    match after_words < |counters|::COUNTERS_CASE_COUNT {
                                         true -> |counters|::counters_case_name(after_words),
                                         false -> {
                                             let after_counters: u64 = after_words - |counters|::COUNTERS_CASE_COUNT;
-                                            transition after_counters < |ordering|::ORDERING_CASE_COUNT {
+                                            match after_counters < |ordering|::ORDERING_CASE_COUNT {
                                                 true -> |ordering|::ordering_case_name(after_counters),
                                                 false -> |encoder|::encoder_case_name(after_counters - |ordering|::ORDERING_CASE_COUNT)
                                             }
@@ -51,7 +51,8 @@ public machine case_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_case(
@@ -65,35 +66,35 @@ public machine build_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition index < |lexical|::LEXICAL_CASE_COUNT {
+    let outcome: @[u8] = match index < |lexical|::LEXICAL_CASE_COUNT {
         true -> {
             |lexical|::build_lexical_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state);
             |lexical|::lexical_case_name(index)
         },
         false -> {
             let after_lexical: u64 = index - |lexical|::LEXICAL_CASE_COUNT;
-            transition after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
+            match after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
                 true -> {
                     |nibbles|::build_nibbles_case(after_lexical, definitions, request_buffer, request_state, expected_buffer, expected_state);
                     |nibbles|::nibbles_case_name(after_lexical)
                 },
                 false -> {
                     let after_nibbles: u64 = after_lexical - |nibbles|::NIBBLES_CASE_COUNT;
-                    transition after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
+                    match after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
                         true -> {
                             |roundtrip|::build_roundtrip_case(after_nibbles, definitions, request_buffer, request_state, expected_buffer, expected_state);
                             |roundtrip|::roundtrip_case_name(after_nibbles)
                         },
                         false -> {
                             let after_roundtrip: u64 = after_nibbles - |roundtrip|::ROUNDTRIP_CASE_COUNT;
-                            transition after_roundtrip < |words|::WORDS_CASE_COUNT {
+                            match after_roundtrip < |words|::WORDS_CASE_COUNT {
                                 true -> {
                                     |words|::build_words_case(after_roundtrip, definitions, request_buffer, request_state, expected_buffer, expected_state);
                                     |words|::words_case_name(after_roundtrip)
                                 },
                                 false -> {
                                     let after_words: u64 = after_roundtrip - |words|::WORDS_CASE_COUNT;
-                                    transition after_words < |counters|::COUNTERS_CASE_COUNT {
+                                    match after_words < |counters|::COUNTERS_CASE_COUNT {
                                         true -> {
                                             |counters|::build_counters_case(
                                                 after_words,
@@ -107,7 +108,7 @@ public machine build_case(
                                         },
                                         false -> {
                                             let after_counters: u64 = after_words - |counters|::COUNTERS_CASE_COUNT;
-                                            transition after_counters < |ordering|::ORDERING_CASE_COUNT {
+                                            match after_counters < |ordering|::ORDERING_CASE_COUNT {
                                                 true -> {
                                                     |ordering|::build_ordering_case(
                                                         after_counters,
@@ -141,7 +142,8 @@ public machine build_case(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public trait VectorTests {
@@ -159,7 +161,7 @@ machine run_vector_range(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |stack_mod|::allocate_byte_arena(262144u64) {
+    match |stack_mod|::allocate_byte_arena(262144u64) {
         |stack_mod|::ByteArenaOutcome::Failed -> {
             crash Trap;
         },
@@ -176,14 +178,14 @@ machine run_vector_range(
                 true -> run_with_req_arena(start_index, end_index, definitions_readonly[0..|identity|::FIXED_PACKAGE_BYTES])
             };
             |stack_mod|::release_byte_arena(move definitions_arena);
-            transition ok_all {
+            match ok_all {
                 true -> {},
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
 
     machine run_with_req_arena(
         start_index: u64,
@@ -194,7 +196,7 @@ machine run_vector_range(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
+        let outcome: bool8 = match |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                 mutable request_arena: |stack_mod|::TertiaryByteArena = move arena;
@@ -203,7 +205,8 @@ machine run_vector_range(
                 |stack_mod|::release_tertiary_byte_arena(move request_arena);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine verify_loop(
@@ -219,7 +222,16 @@ machine run_vector_range(
         crashes? Abort {
         transition index < end_index {
             false -> true,
-            true -> {
+            true -> verify_loop_advance(index, end_index, definitions, request_buffer)
+        }
+
+        machine verify_loop_advance(index: u64, end_index: u64, definitions: @[u8], request_buffer: @mutable [u8]) -> bool8
+        requires index <= end_index && end_index <= TOTAL_CASES
+        terminates by end_index - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < end_index {
                 mutable expected_buffer: [u8; 128];
                 mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
@@ -230,7 +242,6 @@ machine run_vector_range(
                     true -> verify_loop(index + 1, end_index, definitions, request_buffer)
                 }
             }
-        }
     }
 }
 

@@ -22,17 +22,19 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index {
-    transition spec_index < spec_count {
+    terminates by spec_count - spec_index
+{
+    let outcome: |sfe|::AppendResult = match spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
             let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
-            transition step.ok {
+            match step.ok {
                 false -> step,
                 true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_ymm_binary_vex_or_evex_vl(
@@ -45,11 +47,12 @@ machine append_ymm_binary_vex_or_evex_vl(
     left_ymm: u8,
     right_ymm: u8
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition destination_ymm < 32u8 && left_ymm < 32u8 && right_ymm < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match destination_ymm < 32u8 && left_ymm < 32u8 && right_ymm < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            transition (destination_ymm | left_ymm | right_ymm) >= 16u8 {
+            match (destination_ymm | left_ymm | right_ymm) >= 16u8 {
                 true -> {
                     let prefix: u8 = match evex_wide {
                         true -> pp | 128u8,
@@ -60,7 +63,8 @@ machine append_ymm_binary_vex_or_evex_vl(
                 false -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(true, map, pp, false, opcode, destination_ymm, left_ymm, right_ymm))
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_scratch_ymm_below_four(
@@ -84,11 +88,12 @@ public machine encode_avx2_load_store_256(
     displacement: i32,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition base_gpr < 16u8 && vector_ymm < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && vector_ymm < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            transition vector_ymm >= 16u8 {
+            match vector_ymm >= 16u8 {
                 true -> {
                     let evex_opcode: u8 = match is_load {
                         true -> 111u8,
@@ -115,7 +120,8 @@ public machine encode_avx2_load_store_256(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedMaterializeZero256` (`VpxorYmm`) and `PackedCopy256Reg` (0 bytes if self-copy, else `VmovapsYmmReg`), promoting ymm16..31 via EVEX.VL.
@@ -125,8 +131,9 @@ public machine encode_avx2_zero_or_copy_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_ymm < 32u8 && destination_ymm < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_ymm < 32u8 && destination_ymm < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match is_zero {
@@ -136,7 +143,7 @@ public machine encode_avx2_zero_or_copy_256(
                     match source_ymm == destination_ymm {
                         true -> |sfe|::AppendResult { ok: true, next_len: 0u64 },
                         false -> {
-                            transition source_ymm >= 16u8 || destination_ymm >= 16u8 {
+                            match source_ymm >= 16u8 || destination_ymm >= 16u8 {
                                 true ->
                                     |pa512|::append_evex_reg(
                                         output,
@@ -161,7 +168,8 @@ public machine encode_avx2_zero_or_copy_256(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedBroadcastGpr256 { lane_bytes }` (`vmovq` from GPR + `vpbroadcast{b,w,d,q}`).
@@ -171,9 +179,10 @@ public machine encode_avx2_broadcast_gpr_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let valid_lane: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
-    transition source_gpr < 16u8 && destination_ymm < 16u8 && valid_lane {
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_ymm < 16u8 && valid_lane {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let broadcast_opcode: u8 = match lane_bytes {
@@ -188,7 +197,8 @@ public machine encode_avx2_broadcast_gpr_256(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedBroadcastLoad64To256` (`VpbroadcastqYmmLoad`) and `PackedBroadcastLoad128To256` (`Vbroadcasti128Load`).
@@ -199,8 +209,9 @@ public machine encode_avx2_broadcast_load_256(
     displacement: i32,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition base_gpr < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let opcode: u8 = match is_128_bit {
@@ -209,7 +220,8 @@ public machine encode_avx2_broadcast_load_256(
             };
             |ps|::append_vex_spec(output, 0u64, |ps|::vex_mem(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, opcode, destination_ymm, base_gpr, displacement))
         }
-    }
+    };
+    outcome
 }
 
 public data Avx2LaneTransformKind [copy] {
@@ -230,8 +242,9 @@ public machine encode_avx2_lane_transform(
     destination_register: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_register < 16u8 && right_register < 16u8 && destination_register < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_register < 16u8 && right_register < 16u8 && destination_register < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
@@ -284,7 +297,8 @@ public machine encode_avx2_lane_transform(
                         |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 24u8, destination_register, 0u8, left_register)
                     )
             }
-    }
+    };
+    outcome
 }
 
 public data Avx2BinaryRegKind [copy] {
@@ -363,10 +377,11 @@ public machine encode_avx2_binary_reg(
     immediate: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let any_high: bool8 = left_ymm >= 16u8 || right_ymm >= 16u8 || destination_ymm >= 16u8;
     let all_under_32: bool8 = left_ymm < 32u8 && right_ymm < 32u8 && destination_ymm < 32u8;
-    transition all_under_32 {
+    let outcome: |sfe|::AppendResult = match all_under_32 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
@@ -642,7 +657,8 @@ public machine encode_avx2_binary_reg(
                 Avx2BinaryRegKind::NarrowPairInLanesI16x16ToU8x32 ->
                     append_ymm_binary_vex_or_evex_vl(output, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_ymm, left_ymm, right_ymm)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedAbsDiffI16x16Reg`: max(l, r) - min(l, r) using scratch in ymm0..ymm3.
@@ -652,8 +668,9 @@ public machine encode_avx2_abs_diff_i16x16(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_ymm: u8 = pick_scratch_ymm_below_four(left_ymm, right_ymm, destination_ymm);
@@ -664,7 +681,8 @@ public machine encode_avx2_abs_diff_i16x16(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedMulHighRoundScaleI16x16Reg` (5 VEX instructions, saturating -32768*-32768 to 32767).
@@ -674,8 +692,9 @@ public machine encode_avx2_mul_high_round_scale_i16x16(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_ymm: u8 = pick_scratch_ymm_below_four(left_ymm, right_ymm, destination_ymm);
@@ -688,7 +707,8 @@ public machine encode_avx2_mul_high_round_scale_i16x16(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedPackI32x8ToI16x16Reg` and `PackedNarrowI16x16ToU8x32Reg` (pack + `vpermq 0xD8`).
@@ -699,8 +719,9 @@ public machine encode_avx2_pack_or_narrow_linear(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let pack_opcode: u8 = match is_narrow_u8 {
@@ -713,7 +734,8 @@ public machine encode_avx2_pack_or_narrow_linear(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 public data Avx2UnaryShiftWidenConvertKind [copy] {
@@ -742,8 +764,9 @@ public machine encode_avx2_unary_shift_widen_or_convert(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_register < 16u8 && destination_register < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_register < 16u8 && destination_register < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let spec: |ps|::VexSpec = match kind {
@@ -780,7 +803,8 @@ public machine encode_avx2_unary_shift_widen_or_convert(
             };
             |ps|::append_vex_spec(output, 0u64, spec)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors VEX `PackedAvxVnniDotAddU8I8x32Reg` (`vpdpbusd ymm, ymm, ymm`).
@@ -791,9 +815,10 @@ public machine encode_avx_vnni_dot_add_u8_i8x32_vex(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let valid: bool8 = unsigned_bytes_ymm < 16u8 && signed_bytes_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && accumulator_ymm == destination_ymm;
-    transition valid {
+    let outcome: |sfe|::AppendResult = match valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             |ps|::append_vex_spec(
@@ -801,7 +826,8 @@ public machine encode_avx_vnni_dot_add_u8_i8x32_vex(
                 0u64,
                 |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 80u8, accumulator_ymm, unsigned_bytes_ymm, signed_bytes_ymm)
             )
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedMovemaskU8x32Reg` (`VpmovmskbYmm`: VEX.256.66.0F.WIG D7 /r).
@@ -810,11 +836,13 @@ public machine encode_avx2_movemask_u8x32(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_ymm < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_ymm < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 215u8, destination_gpr, 0u8, source_ymm))
-    }
+    };
+    outcome
 }
 
 // Mirrors software AVX2 `PackedSdotAddI8x32ToI32x8Reg` (`signed_left = true`)
@@ -829,10 +857,11 @@ public machine encode_avx2_byte_dot_software(
     second_scratch_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let registers_valid: bool8 = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && first_scratch_ymm < 16u8
         && second_scratch_ymm < 16u8;
-    transition registers_valid {
+    let outcome: |sfe|::AppendResult = match registers_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let combine_opcode: u8 = match signed_left {
@@ -855,7 +884,8 @@ public machine encode_avx2_byte_dot_software(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 12u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors VEX AVX-VNNI `signed_avx_vnni_dot` (8 VEX instructions using `vpsignb` + `vpdpbusd`).
@@ -868,10 +898,11 @@ public machine encode_avx_vnni_signed_byte_dot_vex(
     negative_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let registers_valid: bool8 = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && magnitude_ymm < 16u8
         && negative_ymm < 16u8;
-    transition registers_valid {
+    let outcome: |sfe|::AppendResult = match registers_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 8] = [
@@ -886,7 +917,8 @@ public machine encode_avx_vnni_signed_byte_dot_vex(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 8u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedConvertF32x8ToI32x8SaturatingReg` (6 or 7 VEX instructions, #19154).
@@ -895,15 +927,16 @@ public machine encode_avx2_saturating_f32x8_to_i32x8(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_ymm < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let prefix: |sfe|::AppendResult = match source_ymm != 0u8 {
                 true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, source_ymm)),
                 false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
-            transition prefix.ok {
+            match prefix.ok {
                 false -> prefix,
                 true -> {
                     let body: [|ps|::VexSpec; 6] = [
@@ -918,7 +951,8 @@ public machine encode_avx2_saturating_f32x8_to_i32x8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_minmax_f32x8_prefix(
@@ -927,8 +961,9 @@ machine append_minmax_f32x8_prefix(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left_ymm < 16u8 && right_ymm < 16u8
-    ensures result.next_len <= output.length {
-    transition {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match {
         left_ymm == 1u8 && right_ymm == 0u8 -> {
             let swap_specs: [|ps|::VexSpec; 3] = [
                 |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 2u8, 0u8, 0u8),
@@ -943,7 +978,7 @@ machine append_minmax_f32x8_prefix(
                 0u64,
                 |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 1u8, 0u8, 0u8)
             );
-            transition move_right.ok && left_ymm != 0u8 {
+            match move_right.ok && left_ymm != 0u8 {
                 true ->
                     |ps|::append_vex_spec(
                         output,
@@ -958,7 +993,7 @@ machine append_minmax_f32x8_prefix(
                 true -> |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 40u8, 0u8, 0u8, left_ymm)),
                 false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
-            transition after_left.ok && right_ymm != 1u8 {
+            match after_left.ok && right_ymm != 1u8 {
                 true ->
                     |ps|::append_vex_spec(
                         output,
@@ -968,7 +1003,8 @@ machine append_minmax_f32x8_prefix(
                 false -> after_left
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedMinF32x8Reg` (`is_max = false`) and `PackedMaxF32x8Reg` (`is_max = true`).
@@ -979,15 +1015,17 @@ public machine encode_avx2_minmax_f32x8(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_ymm < 16u8 && right_ymm < 16u8 && destination_ymm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let prefix: |sfe|::AppendResult = append_minmax_f32x8_prefix(left_ymm, right_ymm, output);
-            transition prefix.ok {
+            match prefix.ok {
                 false -> prefix,
                 true -> |ps|::append_float_minmax_num_at(output, prefix.next_len, is_max, false, true, destination_ymm)
             }
         }
-    }
+    };
+    outcome
 }

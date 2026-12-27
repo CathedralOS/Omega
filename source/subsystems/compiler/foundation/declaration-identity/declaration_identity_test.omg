@@ -15,14 +15,15 @@ public trait DeclIdTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
-    transition ok {
+    crashes? Trap
+{
+    match ok {
         true -> {},
         _ -> {
             let zero: u64 = 0u64;
             let _trap: u64 = 1u64 /! zero;
         }
-    }
+    };
 }
 
 machine slice_eq(
@@ -40,22 +41,25 @@ machine slice_eq(
         byte_index: u64
     ) -> bool8
         requires left_slice.length == bytes.length, byte_index <= left_slice.length
-        terminates by left_slice.length - byte_index {
-        transition byte_index < left_slice.length {
+        terminates by left_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left_slice.length {
             true -> {
-                transition left_slice[byte_index] == bytes[byte_index] {
+                match left_slice[byte_index] == bytes[byte_index] {
                     true -> walk(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine decimal_boolean_spellings_are_reserved_before_width_validation()
     satisfies DeclIdTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let byte_boolean: bool8 = |bi|::atom_is_builtin_type_spelling("bool8");
     require_true(byte_boolean && |bi|::atom_is_builtin_type_spelling("bool") && |bi|::atom_is_builtin_type_spelling("bool1"));
     require_true(|bi|::atom_is_builtin_type_spelling("bool013") && |bi|::atom_is_builtin_type_spelling("bool0"));
@@ -67,7 +71,8 @@ public machine decimal_boolean_spellings_are_reserved_before_width_validation()
 // 1:1 port of `tests/builtin_contracts.rs::integer_atoms_are_carriers_and_only_roster_spellings_have_slots`
 public machine decl_id_builtin_roster_and_integer_carriers()
     satisfies DeclIdTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let installed_ints: u64 = walk_roster(0u64, 0u64);
 
     mutable s_buf: [u8; 32];
@@ -141,14 +146,15 @@ public machine decl_id_builtin_roster_and_integer_carriers()
     ) -> u64
         requires roster_ordinal <= |bi|::BUILTIN_TYPE_COUNT, int_cnt <= roster_ordinal
         crashes? Trap
-        terminates by |bi|::BUILTIN_TYPE_COUNT - roster_ordinal {
-        transition roster_ordinal < |bi|::BUILTIN_TYPE_COUNT {
+        terminates by |bi|::BUILTIN_TYPE_COUNT - roster_ordinal
+    {
+        let outcome: u64 = match roster_ordinal < |bi|::BUILTIN_TYPE_COUNT {
             true -> {
                 let ar: |bi|::AtomResult = |bi|::atom_from_ordinal(roster_ordinal);
                 let back: |bi|::OrdinalResult = |bi|::atom_roster_ordinal(ar.atom);
                 require_true(ar.found && back.found && back.ordinal == roster_ordinal);
                 let fi: |bi|::ParseFixedInt = |bi|::atom_fixed_integer(ar.atom);
-                transition fi.found {
+                match fi.found {
                     true -> {
                         mutable b1: [u8; 32];
                         mutable b2: [u8; 32];
@@ -172,14 +178,16 @@ public machine decl_id_builtin_roster_and_integer_carriers()
                 }
             },
             _ -> int_cnt
-        }
+        };
+        outcome
     }
 }
 
 // 1:1 port of `primitive.rs::tests::only_signed_integer_carriers_are_signed_integers` + predicates
 public machine decl_id_primitive_projections_and_sizes()
     satisfies DeclIdTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pi8: |pr|::PrimitiveType = |pr|::prim_integer(|bi|::fixed_int_signed(8u16));
     let pu8: |pr|::PrimitiveType = |pr|::prim_u8();
     let pbool: |pr|::PrimitiveType = |pr|::prim_simple(|pr|::PRIM_BOOL);
@@ -212,7 +220,8 @@ public machine decl_id_primitive_projections_and_sizes()
 // 1:1 port of `FixedCoreDeclaration`, `BuiltinType`, `BuiltinTypeMember`, and `symbol::name::tests`
 public machine decl_id_core_decls_and_retained_symbol_names()
     satisfies DeclIdTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // BuiltinType UInt/Int ordinals couple directly to BuiltinTypeAtom roster.
     let bt_u: u8 = |bi|::builtin_type_from_name("UInt");
     let bt_i: u8 = |bi|::builtin_type_from_name("Int");
@@ -257,7 +266,8 @@ public machine decl_id_core_decls_and_retained_symbol_names()
 // 1:1 port of `fnv_table.rs::tests` (insert/overwrite/zero-reject, 70%-load growth, O(dirty) reset)
 public machine decl_id_fnv_span_decl_hash_table()
     satisfies DeclIdTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |fnv|::SpanDeclTableView;
     mutable buckets: [|fnv|::SpanDeclBucket; 1024];
     mutable dirty_buckets: [u32; 1024];
@@ -336,18 +346,20 @@ public machine decl_id_fnv_span_decl_hash_table()
         limit: u32
     ) -> bool8
         requires index <= limit && limit <= 601u32
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        let selected_outcome: bool8 = match index == limit {
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(index * 8u32, (index % 31u32) + 1u32, index % 17u32);
                 let outcome: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, index);
-                transition outcome.ok {
+                match outcome.ok {
                     true -> fill_entries(table, buckets, dirty_buckets, saved, index + 1u32, limit),
                     false -> false
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine verify_entries(
@@ -357,18 +369,20 @@ public machine decl_id_fnv_span_decl_hash_table()
         limit: u32
     ) -> bool8
         requires index <= limit && limit <= 601u32
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(index * 8u32, (index % 31u32) + 1u32, index % 17u32);
                 let got: |fnv|::SpanDeclLookup = |fnv|::span_decl_table_get_slices(table, buckets, key);
-                transition got.found && got.value == index {
+                match got.found && got.value == index {
                     true -> verify_entries(table, buckets, index + 1u32, limit),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine insert_cycle(
@@ -380,18 +394,20 @@ public machine decl_id_fnv_span_decl_hash_table()
         offset: u32
     ) -> bool8
         requires cycle < 8u32 && offset <= 25u32
-        terminates by 25u32 - offset {
-        transition offset > 24u32 {
+        terminates by 25u32 - offset
+    {
+        let selected_outcome: bool8 = match offset > 24u32 {
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
                 let outcome: |fnv|::SpanDeclInsertResult = |fnv|::span_decl_table_insert_slices(table, buckets, dirty_buckets, saved, key, offset);
-                transition outcome.ok {
+                match outcome.ok {
                     true -> insert_cycle(table, buckets, dirty_buckets, saved, cycle, offset + 1u32),
                     false -> false
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine check_cycle(
@@ -402,8 +418,9 @@ public machine decl_id_fnv_span_decl_hash_table()
         expect_found: bool8
     ) -> bool8
         requires cycle < 8u32 && offset <= 25u32
-        terminates by 25u32 - offset {
-        transition offset > 24u32 {
+        terminates by 25u32 - offset
+    {
+        let outcome: bool8 = match offset > 24u32 {
             true -> true,
             false -> {
                 let key: |fnv|::SpanDeclKey = |fnv|::span_decl_key_new(cycle * 1000u32 + offset * 4u32, 4u32, cycle);
@@ -412,12 +429,13 @@ public machine decl_id_fnv_span_decl_hash_table()
                     true -> got.found && got.value == offset,
                     false -> !got.found
                 };
-                transition ok {
+                match ok {
                     true -> check_cycle(table, buckets, cycle, offset + 1u32, expect_found),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_dirty_cycles(
@@ -429,8 +447,9 @@ public machine decl_id_fnv_span_decl_hash_table()
         total: u32
     ) -> bool8
         requires cycle <= total && total <= 8u32
-        terminates by total - cycle {
-        transition cycle == total {
+        terminates by total - cycle
+    {
+        let outcome: bool8 = match cycle == total {
             true -> true,
             false -> {
                 let ok_ins: bool8 = insert_cycle(table, buckets, dirty_buckets, saved, cycle, 1u32);
@@ -444,11 +463,12 @@ public machine decl_id_fnv_span_decl_hash_table()
                     1u32,
                     false
                 );
-                transition ok_cleared {
+                match ok_cleared {
                     true -> run_dirty_cycles(table, buckets, dirty_buckets, saved, cycle + 1u32, total),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

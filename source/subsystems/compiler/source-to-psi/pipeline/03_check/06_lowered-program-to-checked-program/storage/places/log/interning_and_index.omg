@@ -79,15 +79,17 @@ machine find_root_place(
     index: u64
 ) -> u64
     requires index <= roots.length
-    terminates by roots.length - index {
-    match index < roots.length {
+    terminates by roots.length - index
+{
+    let outcome: u64 = match index < roots.length {
         false -> NOT_FOUND,
         true ->
             match roots[index].root_id == root_id {
                 true -> roots[index].place_id,
                 false -> find_root_place(roots, root_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_roots_step(
@@ -96,8 +98,9 @@ machine verify_roots_step(
     index: u64
 ) -> bool8
     requires index <= roots.length
-    terminates by roots.length - index {
-    match index < roots.length {
+    terminates by roots.length - index
+{
+    let outcome: bool8 = match index < roots.length {
         false -> true,
         true -> {
             let entry: RootEntry = roots[index];
@@ -112,7 +115,8 @@ machine verify_roots_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_indexed_flags(
@@ -120,14 +124,15 @@ machine clear_indexed_flags(
     index: u64
 )
     requires index <= indexed.length
-    terminates by indexed.length - index {
+    terminates by indexed.length - index
+{
     match index < indexed.length {
         false -> {},
         true -> {
             indexed[index] = false;
             clear_indexed_flags(indexed, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_children_step(
@@ -144,8 +149,9 @@ machine verify_children_step(
 ) -> u64
     requires base_offset <= children_pool.length && child_len <= children_pool.length - base_offset
     requires offset <= child_len
-    terminates by child_len - offset {
-    match offset < child_len {
+    terminates by child_len - offset
+{
+    let outcome: u64 = match offset < child_len {
         false -> INTERN_OK,
         true -> {
             let child_id: u64 = children_pool[base_offset + offset];
@@ -180,7 +186,8 @@ machine verify_children_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_places_step(
@@ -192,8 +199,9 @@ machine verify_places_step(
 ) -> u64
     requires places.length <= indexed.length
     requires place_id <= places.length
-    terminates by places.length - place_id {
-    match place_id < places.length {
+    terminates by places.length - place_id
+{
+    let outcome: u64 = match place_id < places.length {
         false -> INTERN_OK,
         true -> {
             let row: PlaceRow = places[place_id];
@@ -227,7 +235,8 @@ machine verify_places_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `log.rs::places_are_interned`.
@@ -237,7 +246,7 @@ public machine places_are_interned(
     children_pool: @[u64],
     indexed_scratch: @mutable [bool8]
 ) -> u64 {
-    match places.length <= indexed_scratch.length {
+    let outcome: u64 = match places.length <= indexed_scratch.length {
         false -> INTERN_UNLISTED_PLACE,
         true ->
             match verify_roots_step(roots, places, 0u64) {
@@ -247,7 +256,8 @@ public machine places_are_interned(
                     verify_places_step(roots, places, children_pool, indexed_scratch, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Binary search in a sorted slice of service IDs.
@@ -265,8 +275,9 @@ machine sorted_contains_step(
     hi: u64
 ) -> bool8
     requires lo <= hi && hi <= sorted.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -290,7 +301,8 @@ machine sorted_contains_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `log.rs::Storage::native_write_ceiling`.
@@ -302,7 +314,7 @@ public machine native_write_ceiling(
     has_raw_write_service: bool8,
     raw_write_service_id: u64
 ) -> WriteCeiling {
-    match has_contract {
+    let outcome: WriteCeiling = match has_contract {
         false -> WriteCeiling {
                 valid: false,
                 permits_borrow_upgrade: false,
@@ -325,7 +337,8 @@ public machine native_write_ceiling(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `log.rs::index_reaching_writes` block log-range computation.
@@ -342,14 +355,15 @@ machine reset_ranges_step(
     index: u64
 )
     requires index <= ranges.length
-    terminates by ranges.length - index {
+    terminates by ranges.length - index
+{
     match index < ranges.length {
         false -> {},
         true -> {
             ranges[index] = BlockLogRange { start: 0u64, end: 0u64 };
             reset_ranges_step(ranges, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_ranges_step(
@@ -358,7 +372,8 @@ machine fill_ranges_step(
     index: u64
 )
     requires index <= log.length
-    terminates by log.length - index {
+    terminates by log.length - index
+{
     match index < log.length {
         false -> {},
         true -> {
@@ -379,7 +394,7 @@ machine fill_ranges_step(
             };
             fill_ranges_step(log, ranges, index + 1u64)
         }
-    }
+    };
 }
 
 // Partition point: count of entries in `log[start..end]` with `position <= up_to`.
@@ -389,7 +404,8 @@ public machine partition_log_range_by_pos(
     end: u64,
     up_to: u64
 ) -> u64
-    requires start <= end && end <= log.length {
+    requires start <= end && end <= log.length
+{
     partition_log_range_step(log, start, end, up_to)
 }
 
@@ -400,8 +416,9 @@ machine partition_log_range_step(
     up_to: u64
 ) -> u64
     requires lo <= hi && hi <= log.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -420,7 +437,8 @@ machine partition_log_range_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Partition point over a flat root-write bucket slice `bucket_indices[start..end]`.
@@ -431,7 +449,8 @@ public machine partition_bucket_by_pos(
     end: u64,
     up_to: u64
 ) -> u64
-    requires start <= end && end <= bucket_indices.length {
+    requires start <= end && end <= bucket_indices.length
+{
     partition_bucket_step(log, bucket_indices, start, end, up_to)
 }
 
@@ -443,8 +462,9 @@ machine partition_bucket_step(
     up_to: u64
 ) -> u64
     requires lo <= hi && hi <= bucket_indices.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -464,7 +484,8 @@ machine partition_bucket_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Lookup root bucket in sorted `buckets` (linear fast path for <= 8, binary search otherwise).
@@ -472,7 +493,7 @@ public machine find_root_bucket(
     buckets: @[RootWriteBucket],
     root_id: u64
 ) -> u64 {
-    match buckets.length <= 8u64 {
+    transition buckets.length <= 8u64 {
         true -> find_root_bucket_linear(buckets, root_id, 0u64),
         false -> find_root_bucket_binary(buckets, root_id, 0u64, buckets.length)
     }
@@ -484,15 +505,17 @@ machine find_root_bucket_linear(
     index: u64
 ) -> u64
     requires index <= buckets.length
-    terminates by buckets.length - index {
-    match index < buckets.length {
+    terminates by buckets.length - index
+{
+    let outcome: u64 = match index < buckets.length {
         false -> NOT_FOUND,
         true ->
             match buckets[index].root_id == root_id {
                 true -> index,
                 false -> find_root_bucket_linear(buckets, root_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_root_bucket_binary(
@@ -502,8 +525,9 @@ machine find_root_bucket_binary(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= buckets.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> NOT_FOUND,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -527,7 +551,8 @@ machine find_root_bucket_binary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `log.rs::Storage::reaching_writes_rev` slice selection.
@@ -540,7 +565,7 @@ public machine select_reaching_writes_slice(
     watched_last_root: u64,
     up_to: u64
 ) -> ReachingSlice {
-    match watched_first_root == watched_last_root {
+    let outcome: ReachingSlice = match watched_first_root == watched_last_root {
         true -> {
             let bidx: u64 = find_root_bucket(block_buckets, watched_first_root);
             match bidx < block_buckets.length {
@@ -576,7 +601,8 @@ public machine select_reaching_writes_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -588,14 +614,15 @@ machine clear_written_roots_step(
     position: u64
 )
     requires position <= words.length
-    terminates by words.length - position {
+    terminates by words.length - position
+{
     match position < words.length {
         false -> {},
         true -> {
             words[position] = 0u64;
             clear_written_roots_step(words, position + 1u64)
         }
-    }
+    };
 }
 
 machine mark_written_roots_step(
@@ -606,8 +633,9 @@ machine mark_written_roots_step(
     words: @mutable [u64]
 ) -> u64
     requires position <= written_root_ids.length
-    terminates by written_root_ids.length - position {
-    match position < written_root_ids.length {
+    terminates by written_root_ids.length - position
+{
+    let outcome: u64 = match position < written_root_ids.length {
         false -> 0u64,
         true -> {
             let root: u64 = written_root_ids[position];
@@ -631,7 +659,8 @@ machine mark_written_roots_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `log.rs::index_reaching_writes` `plan.written_roots` tracking (#20018).
@@ -651,7 +680,7 @@ public machine written_roots_contains(
     words: @[u64],
     root_id: u64
 ) -> bool8 {
-    match root_id == 0u64 {
+    let outcome: bool8 = match root_id == 0u64 {
         true -> false,
         false -> {
             let slot: u64 = root_id - 1u64;
@@ -662,5 +691,6 @@ public machine written_roots_contains(
                 true -> ((words[word_idx] >> bit_idx) & 1u64) != 0u64
             }
         }
-    }
+    };
+    outcome
 }

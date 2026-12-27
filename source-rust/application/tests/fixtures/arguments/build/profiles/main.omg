@@ -7,7 +7,7 @@ machine main()
     crashes? Trap
 {
     mutable buffer: [u8; 16];
-    transition |process_args|::ProcessArgumentReader::read_argument(1, @mutable buffer[..]) {
+    match |process_args|::ProcessArgumentReader::read_argument(1, @mutable buffer[..]) {
         |process_args|::ArgumentRead::Ok { length } ->
             match length <= 16 {
                 true -> verify(@buffer[..length]),
@@ -18,7 +18,7 @@ machine main()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine verify(
@@ -27,7 +27,7 @@ machine verify(
     crashes? Trap
 {
     let tokens: [@[u8]; 1] = [token];
-    transition |options|::parse_u64(@tokens[..], "workers") {
+    match |options|::parse_u64(@tokens[..], "workers") {
         |options|::U64Argument::Parsed { value } ->
             match value == 3 {
                 true -> {
@@ -39,5 +39,5 @@ machine verify(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

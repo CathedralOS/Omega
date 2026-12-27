@@ -8,15 +8,17 @@ public trait AbiAndArtifactValidationTests {
 public data AbiAndArtifactValidationTestFn = machine() crashes? Trap;
 
 public machine run_abi_and_artifact_validation_test<const Test: AbiAndArtifactValidationTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_mixed_structural_scalar_abi_and_wasm_headers()
     satisfies AbiAndArtifactValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scalars: [|aav|::ScalarParamRow; 1] = [|aav|::ScalarParamRow { value_id: 1u64, scalar_type_tag: 32u64 }];
     let drifted_scalars: [|aav|::ScalarParamRow; 1] = [|aav|::ScalarParamRow { value_id: 11u64, scalar_type_tag: 32u64 }];
     let outcome: |aav|::ScalarParamRow = |aav|::ScalarParamRow { value_id: 3u64, scalar_type_tag: 32u64 };
@@ -99,7 +102,8 @@ public machine test_mixed_structural_scalar_abi_and_wasm_headers()
 
 public machine test_hosted_builtin_widths()
     satisfies AbiAndArtifactValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|aav|::signed_immediate_fits_declared(127i64, true, true, 8u64));
     assert_true(|aav|::signed_immediate_fits_declared(-128i64, true, true, 8u64));
     assert_true(!|aav|::signed_immediate_fits_declared(128i64, true, true, 8u64));

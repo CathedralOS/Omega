@@ -19,7 +19,7 @@ public data PairwiseEffects [copy] {
 public machine is_pairwise_index_literal(
     bytes: @[u8]
 ) -> bool8 {
-    match bytes.length == 16u64 {
+    transition bytes.length == 16u64 {
         false -> false,
         true -> check_idx(bytes, 0u64)
     }
@@ -29,8 +29,9 @@ public machine is_pairwise_index_literal(
         index: u64
     ) -> bool8
         requires bs.length == 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index == 16u64 {
+        terminates by 16u64 - index
+    {
+        let outcome: bool8 = match index == 16u64 {
             true -> true,
             false -> {
                 let expected: u8 = match index < 8u64 {
@@ -42,7 +43,8 @@ public machine is_pairwise_index_literal(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,7 +80,7 @@ public machine pair_byte_add(
     let ord_ok: bool8 = mx == order && my == order && dx != order && dx != ny && dx != dy;
     let zip_ok: bool8 = nlo == dx && mlo == dy && nhi == dx && mhi == dy && dlo != dx && dlo != dy && dlo != dhi;
     let sum_ok: bool8 = (nsum == dlo && msum == dhi) || (nsum == dhi && msum == dlo);
-    match op_ok && ord_ok && zip_ok && sum_ok {
+    let outcome: |ldp|::OptWord = match op_ok && ord_ok && zip_ok && sum_ok {
         false -> |ldp|::OptWord { some: false, word: 0u32 },
         true -> {
             let temps: u32 = (1u32 <<% dx) | (1u32 <<% dy) | (1u32 <<% dlo) | (1u32 <<% dhi);
@@ -91,7 +93,8 @@ public machine pair_byte_add(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `aarch64_pairwise::effects`.
@@ -104,7 +107,7 @@ public machine pairwise_effects(
     let operation: u32 = width & 0xffe0_fc00u32;
     let is_vec_bin: bool8 = operation == 0x4e00_0000u32 || operation == 0x4ec0_3800u32 || operation == 0x4ec0_7800u32 || operation == 0x4e20_8400u32
         || operation == 0x4e20_bc00u32 || operation == 0x4e20_1c00u32 || operation == 0x4e60_1c00u32 || operation == 0x6e20_8c00u32;
-    transition {
+    let outcome: PairwiseEffects = match {
         is_vec_bin -> PairwiseEffects { valid: true, reads_v: left | third_value, writes_v: depth },
         (width & 0xffff_fc00u32) == 0x9e66_0000u32 -> PairwiseEffects { valid: true, reads_v: left, writes_v: 0u32 },
         _ -> {
@@ -112,7 +115,8 @@ public machine pairwise_effects(
             let no_simd: bool8 = !unit_value.is_barrier && ((unit_value.reads | unit_value.writes) >> 32u64) == 0u64;
             PairwiseEffects { valid: no_simd, reads_v: 0u32, writes_v: 0u32 }
         }
-    }
+    };
+    outcome
 }
 
 // Computes the dead-on-return vector bitmask for a plain AAPCS64 procedure:
@@ -123,7 +127,7 @@ public machine disposable_vector_mask(
     ordinary_clobber_v_mask: u32,
     result_v_mask: u32
 ) -> u32 {
-    match is_aapcs64 && !has_custom_abi {
+    transition is_aapcs64 && !has_custom_abi {
         true -> (ordinary_clobber_v_mask & 0xffff_00ffu32) & (0xffff_ffffu32 ^ result_v_mask),
         false -> 0u32
     }
@@ -140,14 +144,15 @@ public machine fold_pairwise_words(
     dead_on_exit: u32
 ) -> bool8 {
     let valid_end: u64 = validate_all(@words[..], 0u64);
-    transition valid_end != words.length {
+    let outcome: bool8 = match valid_end != words.length {
         true -> false,
         false -> {
             let stop: u64 = first_order_clobber(@words[..], 0u64, 1u32 <<% (order & A64_REG_MASK));
             let live_out: u32 = 0xffff_ffffu32 ^ dead_on_exit;
             walk_backward(words, words.length, stop, order & A64_REG_MASK, live_out, false)
         }
-    }
+    };
+    outcome
 
     machine validate_all(
         ws: @[u32],
@@ -155,8 +160,9 @@ public machine fold_pairwise_words(
     ) -> u64
         requires index <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - index {
-        transition index == ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: u64 = match index == ws.length {
             true -> index,
             false -> {
                 let eff: PairwiseEffects = pairwise_effects(ws[index]);
@@ -165,7 +171,8 @@ public machine fold_pairwise_words(
                     false -> index
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine first_order_clobber(
@@ -175,8 +182,9 @@ public machine fold_pairwise_words(
     ) -> u64
         requires index <= ws.length
         ensures result <= ws.length
-        terminates by ws.length - index {
-        transition index == ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: u64 = match index == ws.length {
             true -> index,
             false -> {
                 let eff: PairwiseEffects = pairwise_effects(ws[index]);
@@ -185,7 +193,8 @@ public machine fold_pairwise_words(
                     false -> first_order_clobber(ws, index + 1u64, order_mask)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_backward(
@@ -197,11 +206,12 @@ public machine fold_pairwise_words(
         changed: bool8
     ) -> bool8
         requires end <= ws.length
-        terminates by end {
-        transition end == 0u64 {
+        terminates by end
+    {
+        let outcome: bool8 = match end == 0u64 {
             true -> changed,
             false -> {
-                transition end >= 5u64 && (end - 5u64) < stop {
+                match end >= 5u64 && (end - 5u64) < stop {
                     true -> {
                         let folded: |ldp|::OptWord = pair_byte_add(
                             ws[end - 5u64],
@@ -212,7 +222,7 @@ public machine fold_pairwise_words(
                             order,
                             live_v
                         );
-                        transition folded.some {
+                        match folded.some {
                             true -> {
                                 ws[end - 5u64] = |ldp|::WORD_ELIDED;
                                 ws[end - 4u64] = |ldp|::WORD_ELIDED;
@@ -237,6 +247,7 @@ public machine fold_pairwise_words(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

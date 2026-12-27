@@ -61,13 +61,14 @@ public machine write_identity_table(
     live_identities: @[IdentitySlot]
 ) -> |bytes|::WriteResult {
     mutable writer: |records|::WireWriter = |records|::writer_new();
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         live_identities.length >= |records|::U32_MAX_U64 -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_len(@mutable writer, out, live_identities.length + 1) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         |records|::write_u32(@mutable writer, out, 0) != |err|::CODEC_OK -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         !write_identities(out, @mutable writer, identity_text, live_identities, 0) -> |bytes|::WriteResult { ok: false, next_pos: 0 },
         _ -> |bytes|::WriteResult { ok: true, next_pos: writer.offset }
-    }
+    };
+    outcome
 }
 
 public machine write_entry(
@@ -75,11 +76,12 @@ public machine write_entry(
     writer: @mutable |records|::WireWriter,
     entry: CallableEntry
 ) -> bool8 {
-    match entry {
+    let outcome: bool8 = match entry {
         CallableEntry::None -> (|records|::write_u8(writer, out, 0) == |err|::CODEC_OK),
         CallableEntry::Machine { id } -> write_callable(out, writer, 1, id),
         CallableEntry::Boundary { id } -> write_callable(out, writer, 2, id)
-    }
+    };
+    outcome
 }
 
 machine write_callable(
@@ -105,17 +107,18 @@ machine write_identities(
     requires identity_index <= live_identities.length
     terminates by live_identities.length - identity_index
 {
-    transition identity_index < live_identities.length {
+    let outcome: bool8 = match identity_index < live_identities.length {
         true -> {
             let row: IdentitySlot = live_identities[identity_index];
-            transition {
+            match {
                 row.start >= row.end || row.end > identity_text.length -> false,
                 |records|::write_string(writer, out, @identity_text[row.start..row.end]) != |err|::CODEC_OK -> false,
                 _ -> write_identities(out, writer, identity_text, live_identities, identity_index + 1)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine open_header(
@@ -127,14 +130,14 @@ public machine open_header(
     page: @mutable PageScratch
 ) -> PrefixResult {
     // Rust checks the format before reading the vocabulary, even on a short header.
-    transition {
+    let outcome: PrefixResult = match {
         encoded.length < 8u64 -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
         !|views|::view_bytes_equal(encoded, |views|::FieldSpan { offset: 0u64, length: 8u64 }, @SEMANTIC_MAGIC[..]) ->
             PrefixResult::InvalidHeader { reason: SemanticHeaderError::InvalidMagic },
         _ -> {
             mutable reader: |records|::WireReader = |records|::WireReader { offset: 8u64 };
             let format: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
-            transition {
+            match {
                 format.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
                 format.value != |columns|::MARKER ->
                     PrefixResult::InvalidHeader {
@@ -142,7 +145,7 @@ public machine open_header(
                     },
                 _ -> {
                     let vocabulary: |records|::ReadU16Result = |records|::read_u16(@mutable reader, encoded);
-                    transition {
+                    match {
                         vocabulary.status != |err|::CODEC_OK -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
                         vocabulary.value != |columns|::VOCABULARY ->
                             PrefixResult::InvalidHeader {
@@ -153,7 +156,8 @@ public machine open_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PageScratch {
@@ -178,7 +182,7 @@ machine expand(
     $tables = |columns|::read(input, @mutable arena[..capacity], @mutable page.dictionary[..], @mutable page.model[..], @mutable page.stream[..]);
     let declarations: u64 = tables.declarations;
     let proofs: u64 = tables.proofs;
-    transition {
+    let outcome: PrefixResult = match {
         !tables.ok ->
             match capacity < arena.length {
                 true -> PrefixResult::ResourceLimit,
@@ -187,7 +191,8 @@ machine expand(
         !charge(work, tables.end) -> PrefixResult::ResourceLimit,
         declarations >= proofs || proofs > arena.length -> PrefixResult::InvalidEntry,
         _ -> read_entry(@arena[..proofs], declarations, slots, work)
-    }
+    };
+    outcome
 }
 
 public machine read_entry(
@@ -198,20 +203,21 @@ public machine read_entry(
 ) -> PrefixResult {
     mutable reader: |records|::WireReader = |records|::WireReader { offset: declarations };
     let present: |records|::ReadBoolResult = |records|::read_bool(@mutable reader, arena);
-    transition {
+    let outcome: PrefixResult = match {
         declarations > arena.length || present.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
         !present.value -> read_names(@arena[..declarations], slots, work, CallableEntry::None, reader.offset),
         _ -> {
             let tag: |records|::ReadU8Result = |records|::read_u8(@mutable reader, arena);
             let identity: |records|::ReadU64Result = |records|::read_id(@mutable reader, arena);
-            transition {
+            match {
                 tag.status != |err|::CODEC_OK || identity.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
                 tag.value == 1 -> read_names(@arena[..declarations], slots, work, CallableEntry::Machine { id: identity.value }, reader.offset),
                 tag.value == 2 -> read_names(@arena[..declarations], slots, work, CallableEntry::Boundary { id: identity.value }, reader.offset),
                 _ -> PrefixResult::InvalidEntry
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_names(
@@ -222,7 +228,7 @@ machine read_names(
     start: u64
 ) -> PrefixResult {
     mutable reader: |records|::WireReader;
-    match read_count(encoded, @mutable reader, slots, work, entry) {
+    let outcome: PrefixResult = match read_count(encoded, @mutable reader, slots, work, entry) {
         PrefixResult::Decoded { entry as _, identity_count, identity_start, next } ->
             match next == encoded.length {
                 true -> PrefixResult::Decoded {
@@ -238,7 +244,8 @@ machine read_names(
         PrefixResult::InvalidIdentities -> PrefixResult::InvalidIdentities,
         PrefixResult::Truncated -> PrefixResult::Truncated,
         PrefixResult::ResourceLimit -> PrefixResult::ResourceLimit
-    }
+    };
+    outcome
 }
 
 machine charge(
@@ -259,12 +266,12 @@ machine read_count(
 ) -> PrefixResult {
     let total_count: |records|::ReadU32Result = |records|::read_u32(position, encoded);
     let count: u64 = total_count.value as u64;
-    transition {
+    let outcome: PrefixResult = match {
         total_count.status != |err|::CODEC_OK || count > |records|::reader_remaining(position, encoded) / 4 -> PrefixResult::Truncated,
         count == 0 -> PrefixResult::InvalidIdentities,
         _ -> {
             let size: u64 = count * 2;
-            transition {
+            match {
                 size < count || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {
                     clear_slots(@mutable slots[count..size], 0);
@@ -274,7 +281,8 @@ machine read_count(
                 _ -> PrefixResult::ResourceLimit
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine clear_slots(
@@ -284,13 +292,13 @@ public machine clear_slots(
     requires slot_index <= slots.length
     terminates by slots.length - slot_index
 {
-    transition slot_index < slots.length {
+    match slot_index < slots.length {
         true -> {
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
             clear_slots(slots, slot_index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine read_identities(
@@ -306,12 +314,12 @@ machine read_identities(
     requires identity_index <= count && count > 0 && count <= slots.length
     terminates by count - identity_index
 {
-    transition identity_index < count {
+    let outcome: PrefixResult = match identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
             mutable peek: |records|::WireReader = |records|::WireReader { offset: position.offset };
             let byte_length: |records|::ReadU32Result = |records|::read_u32(@mutable peek, encoded);
-            transition {
+            match {
                 byte_length.status != |err|::CODEC_OK -> PrefixResult::Truncated,
                 (byte_length.value as u64) > |records|::MAX_CONTENT_IDENTITY_BYTES || (identity_index == 0) != (byte_length.value == 0) ->
                     PrefixResult::InvalidIdentities,
@@ -320,7 +328,7 @@ machine read_identities(
                 _ -> {
                     let span: |records|::ReadSpanResult = |records|::read_string_span(position, encoded);
                     let end: u64 = position.offset;
-                    transition {
+                    match {
                         span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
                         _ -> {
                             slots[identity_index] = IdentitySlot { start: span.start, end: end };
@@ -344,7 +352,8 @@ machine read_identities(
                 identity_start: start,
                 next: position.offset
             }
-    }
+    };
+    outcome
 }
 
 public data InsertResult {
@@ -361,11 +370,11 @@ public machine register_identity(
     index: u64,
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult {
-    transition {
+    let outcome: InsertResult = match {
         index == 0 || index >= count || count > slots.length || count > slots.length - count -> InsertResult::Exhausted,
         _ -> {
             let span: IdentitySlot = slots[index];
-            transition span.start < span.end && span.end <= encoded.length {
+            match span.start < span.end && span.end <= encoded.length {
                 false -> InsertResult::Exhausted,
                 true -> {
                     mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
@@ -376,7 +385,8 @@ public machine register_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each scratch cell has two u64 words. Use both as bucket heads so the
@@ -395,7 +405,7 @@ machine insert(
     terminates by remaining_probes
 {
     let pair: u64 = bucket / 2;
-    transition {
+    let outcome: InsertResult = match {
         remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
         !charge(work, 1) -> InsertResult::Exhausted,
         _ -> {
@@ -405,7 +415,7 @@ machine insert(
                 true -> slots[cell].start,
                 false -> slots[cell].end
             };
-            transition {
+            match {
                 cell < count -> InsertResult::Exhausted,
                 prior_index == 0 -> {
                     match first {
@@ -422,13 +432,13 @@ machine insert(
                 _ -> {
                     let prior: IdentitySlot = slots[prior_index];
                     let current: IdentitySlot = slots[index];
-                    transition {
+                    match {
                         prior.start > prior.end || prior.end > encoded.length || current.start > current.end || current.end > encoded.length ->
                             InsertResult::Exhausted,
                         _ -> {
                             let byte_length: u64 = current.end - current.start;
                             let same_len: bool8 = prior.end - prior.start == byte_length;
-                            transition {
+                            match {
                                 same_len && !charge(work, byte_length) -> InsertResult::Exhausted,
                                 same_len && same_bytes(@encoded[current.start..current.end], @encoded[prior.start..prior.end], 0) -> InsertResult::Duplicate,
                                 _ -> {
@@ -444,7 +454,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_bytes(
@@ -455,7 +466,7 @@ machine same_bytes(
     requires byte_index <= left_slice.length && byte_index <= right_slice.length
     terminates by left_slice.length - byte_index
 {
-    transition left_slice.length != right_slice.length {
+    let outcome: bool8 = match left_slice.length != right_slice.length {
         true -> false,
         false ->
             match byte_index < left_slice.length {
@@ -474,14 +485,15 @@ machine same_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Probe the first table only. The full read still validates every identity.
 public machine prefix_slots(
     encoded: @[u8]
 ) -> u64 {
-    transition !|columns|::header(encoded) || encoded.length <= 12 {
+    let outcome: u64 = match !|columns|::header(encoded) || encoded.length <= 12 {
         true -> 0,
         false -> {
             mutable names: [u8; 134217728];
@@ -494,10 +506,11 @@ public machine prefix_slots(
                 @mutable page.stream[..]
             );
             let count: u64 = |byte_obs|::load_u32_le(@names[..], 0) as u64;
-            transition !result.ok || result.length < 4 || count >(result.length - 4) / 4 {
+            match !result.ok || result.length < 4 || count >(result.length - 4) / 4 {
                 true -> 0,
                 false -> count *% 2
             }
         }
-    }
+    };
+    outcome
 }

@@ -319,16 +319,18 @@ machine is_valid_hex8_loop(
     index: u64
 ) -> bool8
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition (index < 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < 8u64) {
         true -> {
-            transition (is_lower_hex_byte(bytes[index])) {
+            match (is_lower_hex_byte(bytes[index])) {
                 true -> is_valid_hex8_loop(bytes, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine is_valid_hex8(
@@ -345,9 +347,9 @@ public machine write_resolution(
     outcome: ResolutionRecord
 ) {
     let valid_kind: bool8 = outcome.kind == RES_BUNDLED || outcome.kind == RES_WORKSPACE || outcome.kind == RES_EXTERNAL_LOCAL || outcome.kind == RES_GIT;
-    transition (!valid_kind) {
+    match (!valid_kind) {
         true -> {
-            transition (writer.err == |fr|::ERR_OK) {
+            match (writer.err == |fr|::ERR_OK) {
                 true -> {
                     writer.err = |fr|::ERR_UNEXPECTED_FIELD;
                 },
@@ -357,17 +359,17 @@ public machine write_resolution(
         false -> {
             |fr|::writer_charge(writer, 64u64);
             let content_hex: |fr|::Bytes32 = |fr|::encode_hex4(outcome.content);
-            transition (outcome.kind == RES_BUNDLED) {
+            match (outcome.kind == RES_BUNDLED) {
                 true -> {
                     |fr|::writer_row1(writer, label_res_bundled(), content_hex);
                 },
                 false -> {
-                    transition (outcome.kind == RES_WORKSPACE) {
+                    match (outcome.kind == RES_WORKSPACE) {
                         true -> {
                             |fr|::writer_row1(writer, label_res_workspace(), content_hex);
                         },
                         false -> {
-                            transition (outcome.kind == RES_EXTERNAL_LOCAL) {
+                            match (outcome.kind == RES_EXTERNAL_LOCAL) {
                                 true -> {
                                     |fr|::writer_row1(writer, label_res_local(), content_hex);
                                 },
@@ -386,17 +388,17 @@ public machine write_resolution(
                 }
             }
         }
-    }
+    };
 }
 
 machine read_checked_hex8(
     reader: @mutable |fr|::ReaderState
 ) -> |fr|::BytesResult {
     let hex_field: |fr|::BytesResult = |fr|::reader_bytes(reader, 8u64);
-    transition (hex_field.err != |fr|::ERR_OK) {
+    let outcome: |fr|::BytesResult = match (hex_field.err != |fr|::ERR_OK) {
         true -> hex_field,
         false -> {
-            transition (is_valid_hex8(hex_field.bytes)) {
+            match (is_valid_hex8(hex_field.bytes)) {
                 true -> hex_field,
                 false -> {
                     reader.err = |fr|::ERR_INVALID_HEX;
@@ -404,22 +406,23 @@ machine read_checked_hex8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_resolution(
     reader: @mutable |fr|::ReaderState
 ) -> ReadResolutionResult {
     let e0: u64 = |fr|::reader_expect(reader, word_resolution());
-    transition (e0 != |fr|::ERR_OK) {
+    let outcome: ReadResolutionResult = match (e0 != |fr|::ERR_OK) {
         true -> ReadResolutionResult { kind: 0u64, content_hex: |fr|::empty_bytes32(), err: e0 },
         false -> {
             let tag: |fr|::BytesResult = |fr|::reader_atom(reader);
-            transition (tag.err != |fr|::ERR_OK) {
+            match (tag.err != |fr|::ERR_OK) {
                 true -> ReadResolutionResult { kind: 0u64, content_hex: |fr|::empty_bytes32(), err: tag.err },
                 false -> {
                     let kind: u64 = classify_resolution_tag(tag.bytes);
-                    transition (kind == 0u64) {
+                    match (kind == 0u64) {
                         true -> {
                             reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                             ReadResolutionResult {
@@ -429,10 +432,10 @@ public machine read_resolution(
                             }
                         },
                         false -> {
-                            transition (kind == RES_GIT) {
+                            match (kind == RES_GIT) {
                                 true -> {
                                     let commit_field: |fr|::BytesResult = read_checked_hex8(reader);
-                                    transition (commit_field.err != |fr|::ERR_OK) {
+                                    match (commit_field.err != |fr|::ERR_OK) {
                                         true -> ReadResolutionResult {
                                                 kind: 0u64,
                                                 content_hex: |fr|::empty_bytes32(),
@@ -440,7 +443,7 @@ public machine read_resolution(
                                             },
                                         false -> {
                                             let tree_field: |fr|::BytesResult = read_checked_hex8(reader);
-                                            transition (tree_field.err != |fr|::ERR_OK) {
+                                            match (tree_field.err != |fr|::ERR_OK) {
                                                 true -> ReadResolutionResult {
                                                         kind: 0u64,
                                                         content_hex: |fr|::empty_bytes32(),
@@ -448,7 +451,7 @@ public machine read_resolution(
                                                     },
                                                 false -> {
                                                     let hex_field: |fr|::BytesResult = read_checked_hex8(reader);
-                                                    transition (hex_field.err != |fr|::ERR_OK) {
+                                                    match (hex_field.err != |fr|::ERR_OK) {
                                                         true -> ReadResolutionResult {
                                                                 kind: 0u64,
                                                                 content_hex: |fr|::empty_bytes32(),
@@ -463,7 +466,7 @@ public machine read_resolution(
                                 },
                                 false -> {
                                     let hex_field: |fr|::BytesResult = read_checked_hex8(reader);
-                                    transition (hex_field.err != |fr|::ERR_OK) {
+                                    match (hex_field.err != |fr|::ERR_OK) {
                                         true -> ReadResolutionResult {
                                                 kind: 0u64,
                                                 content_hex: |fr|::empty_bytes32(),
@@ -478,22 +481,23 @@ public machine read_resolution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_resolution_tag(
     tag: |fr|::Bytes32
 ) -> u64 {
-    transition (|fr|::bytes32_eq(tag, word_bundled())) {
+    let outcome: u64 = match (|fr|::bytes32_eq(tag, word_bundled())) {
         true -> RES_BUNDLED,
         false -> {
-            transition (|fr|::bytes32_eq(tag, word_workspace())) {
+            match (|fr|::bytes32_eq(tag, word_workspace())) {
                 true -> RES_WORKSPACE,
                 false -> {
-                    transition (|fr|::bytes32_eq(tag, word_external_local())) {
+                    match (|fr|::bytes32_eq(tag, word_external_local())) {
                         true -> RES_EXTERNAL_LOCAL,
                         false -> {
-                            transition (|fr|::bytes32_eq(tag, word_git())) {
+                            match (|fr|::bytes32_eq(tag, word_git())) {
                                 true -> RES_GIT,
                                 false -> 0u64
                             }
@@ -502,7 +506,8 @@ machine classify_resolution_tag(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_dep_request(
@@ -528,20 +533,20 @@ machine write_request_body(
     writer: @mutable |fr|::WriterState,
     req: DepRequestRecord
 ) {
-    transition (req.kind == REQ_BUNDLED) {
+    match (req.kind == REQ_BUNDLED) {
         true -> {
             |fr|::writer_row1(writer, label_req_bundled(), req.field_a);
         },
         false -> {
-            transition (req.kind == REQ_PATH) {
+            match (req.kind == REQ_PATH) {
                 true -> {
                     |fr|::writer_row1(writer, label_req_path(), req.field_a);
                 },
                 false -> {
-                    transition (req.kind == REQ_GIT) {
+                    match (req.kind == REQ_GIT) {
                         true -> {
                             |fr|::writer_row2(writer, label_req_git(), req.field_a, req.field_b);
-                            transition (req.selection_kind == SEL_ROOT) {
+                            match (req.selection_kind == SEL_ROOT) {
                                 true -> {
                                     |fr|::writer_row0(writer, label_selection_root());
                                 },
@@ -551,7 +556,7 @@ machine write_request_body(
                             }
                         },
                         false -> {
-                            transition (writer.err == |fr|::ERR_OK) {
+                            match (writer.err == |fr|::ERR_OK) {
                                 true -> {
                                     writer.err = |fr|::ERR_UNEXPECTED_FIELD;
                                 },
@@ -562,16 +567,16 @@ machine write_request_body(
                 }
             }
         }
-    }
+    };
 }
 
 public machine write_request(
     writer: @mutable |fr|::WriterState,
     req: DepRequestRecord
 ) {
-    transition (!is_valid_dep_request(req)) {
+    match (!is_valid_dep_request(req)) {
         true -> {
-            transition (writer.err == |fr|::ERR_OK) {
+            match (writer.err == |fr|::ERR_OK) {
                 true -> {
                     writer.err = |fr|::ERR_UNEXPECTED_FIELD;
                 },
@@ -580,10 +585,10 @@ public machine write_request(
         },
         false -> {
             write_request_body(writer, req);
-            transition (writer.err != |fr|::ERR_OK) {
+            match (writer.err != |fr|::ERR_OK) {
                 true -> {},
                 false -> {
-                    transition (req.has_alias) {
+                    match (req.has_alias) {
                         true -> {
                             |fr|::writer_row1(writer, label_alias_named(), req.alias_name);
                         },
@@ -594,7 +599,7 @@ public machine write_request(
                 }
             }
         }
-    }
+    };
 }
 
 machine empty_dep_request(
@@ -621,31 +626,31 @@ machine read_selection(
     max_id: u64
 ) -> ReadSelectionResult {
     let es: u64 = |fr|::reader_expect(reader, word_selection());
-    transition (es != |fr|::ERR_OK) {
+    let outcome: ReadSelectionResult = match (es != |fr|::ERR_OK) {
         true -> ReadSelectionResult { kind: SEL_ROOT, name: |fr|::empty_bytes32(), err: es },
         false -> {
             let opt: |fr|::BytesResult = |fr|::reader_atom(reader);
-            transition (opt.err != |fr|::ERR_OK) {
+            match (opt.err != |fr|::ERR_OK) {
                 true -> ReadSelectionResult { kind: SEL_ROOT, name: |fr|::empty_bytes32(), err: opt.err },
                 false -> {
-                    transition (|fr|::bytes32_eq(opt.bytes, word_root())) {
+                    match (|fr|::bytes32_eq(opt.bytes, word_root())) {
                         true -> ReadSelectionResult {
                                 kind: SEL_ROOT,
                                 name: |fr|::empty_bytes32(),
                                 err: |fr|::ERR_OK
                             },
                         false -> {
-                            transition (|fr|::bytes32_eq(opt.bytes, word_named())) {
+                            match (|fr|::bytes32_eq(opt.bytes, word_named())) {
                                 true -> {
                                     let pkg_res: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                                    transition (pkg_res.err != |fr|::ERR_OK) {
+                                    match (pkg_res.err != |fr|::ERR_OK) {
                                         true -> ReadSelectionResult {
                                                 kind: SEL_ROOT,
                                                 name: |fr|::empty_bytes32(),
                                                 err: pkg_res.err
                                             },
                                         false -> {
-                                            transition (pkg_res.bytes.len == 0u64) {
+                                            match (pkg_res.bytes.len == 0u64) {
                                                 true -> {
                                                     reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                                                     ReadSelectionResult {
@@ -673,7 +678,8 @@ machine read_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_alias_tail(
@@ -686,14 +692,14 @@ machine read_alias_tail(
     max_id: u64
 ) -> ReadDepRequestResult {
     let ea: u64 = |fr|::reader_expect(reader, word_alias());
-    transition (ea != |fr|::ERR_OK) {
+    let outcome: ReadDepRequestResult = match (ea != |fr|::ERR_OK) {
         true -> ReadDepRequestResult { record: empty_dep_request(), err: ea },
         false -> {
             let opt: |fr|::BytesResult = |fr|::reader_atom(reader);
-            transition (opt.err != |fr|::ERR_OK) {
+            match (opt.err != |fr|::ERR_OK) {
                 true -> ReadDepRequestResult { record: empty_dep_request(), err: opt.err },
                 false -> {
-                    transition (|fr|::bytes32_eq(opt.bytes, word_none())) {
+                    match (|fr|::bytes32_eq(opt.bytes, word_none())) {
                         true ->
                             ReadDepRequestResult {
                                 record: DepRequestRecord {
@@ -708,13 +714,13 @@ machine read_alias_tail(
                                 err: |fr|::ERR_OK
                             },
                         false -> {
-                            transition (|fr|::bytes32_eq(opt.bytes, word_named())) {
+                            match (|fr|::bytes32_eq(opt.bytes, word_named())) {
                                 true -> {
                                     let alias_res: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                                    transition (alias_res.err != |fr|::ERR_OK) {
+                                    match (alias_res.err != |fr|::ERR_OK) {
                                         true -> ReadDepRequestResult { record: empty_dep_request(), err: alias_res.err },
                                         false -> {
-                                            transition (alias_res.bytes.len == 0u64) {
+                                            match (alias_res.bytes.len == 0u64) {
                                                 true -> {
                                                     reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                                                     ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
@@ -746,7 +752,8 @@ machine read_alias_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_path_request(
@@ -754,10 +761,10 @@ machine read_path_request(
     max_id: u64
 ) -> ReadDepRequestResult {
     let item_value: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-    transition (item_value.err != |fr|::ERR_OK) {
+    let outcome: ReadDepRequestResult = match (item_value.err != |fr|::ERR_OK) {
         true -> ReadDepRequestResult { record: empty_dep_request(), err: item_value.err },
         false -> {
-            transition (item_value.bytes.len == 0u64) {
+            match (item_value.bytes.len == 0u64) {
                 true -> {
                     reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                     ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
@@ -765,7 +772,8 @@ machine read_path_request(
                 false -> read_alias_tail(reader, REQ_PATH, item_value.bytes, |fr|::empty_bytes32(), SEL_ROOT, |fr|::empty_bytes32(), max_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_git_request(
@@ -773,21 +781,21 @@ machine read_git_request(
     max_id: u64
 ) -> ReadDepRequestResult {
     let loc: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-    transition (loc.err != |fr|::ERR_OK) {
+    let outcome: ReadDepRequestResult = match (loc.err != |fr|::ERR_OK) {
         true -> ReadDepRequestResult { record: empty_dep_request(), err: loc.err },
         false -> {
             let rev: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-            transition (rev.err != |fr|::ERR_OK) {
+            match (rev.err != |fr|::ERR_OK) {
                 true -> ReadDepRequestResult { record: empty_dep_request(), err: rev.err },
                 false -> {
-                    transition (loc.bytes.len == 0u64 || rev.bytes.len == 0u64) {
+                    match (loc.bytes.len == 0u64 || rev.bytes.len == 0u64) {
                         true -> {
                             reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                             ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
                         },
                         false -> {
                             let sel: ReadSelectionResult = read_selection(reader, max_id);
-                            transition (sel.err != |fr|::ERR_OK) {
+                            match (sel.err != |fr|::ERR_OK) {
                                 true -> ReadDepRequestResult { record: empty_dep_request(), err: sel.err },
                                 false -> read_alias_tail(reader, REQ_GIT, loc.bytes, rev.bytes, sel.kind, sel.name, max_id)
                             }
@@ -796,7 +804,8 @@ machine read_git_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_request(
@@ -804,20 +813,20 @@ public machine read_request(
     max_id: u64
 ) -> ReadDepRequestResult {
     let e0: u64 = |fr|::reader_expect(reader, word_request());
-    transition (e0 != |fr|::ERR_OK) {
+    let outcome: ReadDepRequestResult = match (e0 != |fr|::ERR_OK) {
         true -> ReadDepRequestResult { record: empty_dep_request(), err: e0 },
         false -> {
             let tag: |fr|::BytesResult = |fr|::reader_atom(reader);
-            transition (tag.err != |fr|::ERR_OK) {
+            match (tag.err != |fr|::ERR_OK) {
                 true -> ReadDepRequestResult { record: empty_dep_request(), err: tag.err },
                 false -> {
-                    transition (|fr|::bytes32_eq(tag.bytes, word_bundled())) {
+                    match (|fr|::bytes32_eq(tag.bytes, word_bundled())) {
                         true -> {
                             let value: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                            transition (value.err != |fr|::ERR_OK) {
+                            match (value.err != |fr|::ERR_OK) {
                                 true -> ReadDepRequestResult { record: empty_dep_request(), err: value.err },
                                 false -> {
-                                    transition (value.bytes.len == 0u64) {
+                                    match (value.bytes.len == 0u64) {
                                         true -> {
                                             reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                                             ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
@@ -829,10 +838,10 @@ public machine read_request(
                             }
                         },
                         false -> {
-                            transition (|fr|::bytes32_eq(tag.bytes, word_path())) {
+                            match (|fr|::bytes32_eq(tag.bytes, word_path())) {
                                 true -> read_path_request(reader, max_id),
                                 false -> {
-                                    transition (|fr|::bytes32_eq(tag.bytes, word_git())) {
+                                    match (|fr|::bytes32_eq(tag.bytes, word_git())) {
                                         true -> read_git_request(reader, max_id),
                                         false -> {
                                             reader.err = |fr|::ERR_UNEXPECTED_FIELD;
@@ -846,5 +855,6 @@ public machine read_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }

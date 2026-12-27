@@ -91,7 +91,7 @@ public machine plan_publication_transaction_with_scratch(
         proposal_digest_matches
     );
     let old_source_plan: |txn_state|::OldSourceRecoveryResult = |txn_state|::plan_old_source_recovery(old_source_input);
-    match !targets_ok {
+    let outcome: PublicationPlanSummary = match !targets_ok {
         true ->
             PublicationPlanSummary {
                 status: PUBLICATION_PLAN_INVALID_TARGETS,
@@ -135,7 +135,7 @@ public machine plan_publication_transaction_with_scratch(
                         is_resume,
                         review_byte_limit
                     );
-                    transition decisions_outcome.status != |txn_state|::STATUS_OK {
+                    match decisions_outcome.status != |txn_state|::STATUS_OK {
                         true ->
                             PublicationPlanSummary {
                                 status: PUBLICATION_PLAN_DECISIONS_ERROR,
@@ -147,7 +147,7 @@ public machine plan_publication_transaction_with_scratch(
                                 recovery_source_path: old_source_plan.source_path
                             },
                         false -> {
-                            transition decisions_outcome.blocked {
+                            match decisions_outcome.blocked {
                                 true ->
                                     PublicationPlanSummary {
                                         status: PUBLICATION_PLAN_DECISIONS_BLOCKED,
@@ -180,7 +180,8 @@ public machine plan_publication_transaction_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_publication_commit_journal(

@@ -102,7 +102,7 @@ machine dp_bit_set_at(
 ) {
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
-    transition word_index < word_count && base <= DP_MAX_U64 - word_index {
+    match word_index < word_count && base <= DP_MAX_U64 - word_index {
         true -> {
             let slot: u64 = base +| word_index;
             match slot < bits.length {
@@ -113,7 +113,7 @@ machine dp_bit_set_at(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine dp_bit_clear_at(
@@ -122,12 +122,12 @@ machine dp_bit_clear_at(
 ) {
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
-    transition word_index < bits.length {
+    match word_index < bits.length {
         true -> {
             bits[word_index] = bits[word_index] & ((1u64 << bit_offset) ^ DP_ALL_BITS_U64);
         },
         false -> {}
-    }
+    };
 }
 
 machine dp_popcount_u64(
@@ -135,7 +135,8 @@ machine dp_popcount_u64(
     remaining_bits: u64,
     count: u64
 ) -> u64
-    terminates by remaining_bits {
+    terminates by remaining_bits
+{
     transition remaining_bits == 0u64 || value == 0u64 {
         true -> count,
         false -> dp_popcount_u64(value >> 1u64, remaining_bits - 1u64, count +| (value & 1u64))
@@ -149,14 +150,16 @@ machine dp_bit_count(
     total: u64
 ) -> u64
     requires word_count <= bits.length && index <= word_count
-    terminates by word_count - index {
-    transition index < word_count {
+    terminates by word_count - index
+{
+    let outcome: u64 = match index < word_count {
         false -> total,
         true -> {
             let ones: u64 = dp_popcount_u64(bits[index], 64u64, 0u64);
             dp_bit_count(bits, word_count, index + 1u64, total +| ones)
         }
-    }
+    };
+    outcome
 }
 
 machine dp_clear_u64(
@@ -165,14 +168,15 @@ machine dp_clear_u64(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u64;
             dp_clear_u64(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine dp_fill_u64(
@@ -182,14 +186,15 @@ machine dp_fill_u64(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = value;
             dp_fill_u64(buffer, count, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine dp_clear_u32(
@@ -198,14 +203,15 @@ machine dp_clear_u32(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u32;
             dp_clear_u32(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine dp_clear_bool(
@@ -214,14 +220,15 @@ machine dp_clear_bool(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = false;
             dp_clear_bool(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine dp_copy_u64(
@@ -237,14 +244,15 @@ machine dp_copy_u64(
         && src_base <= source.length
         && count <= source.length - src_base
         && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[dst_base + index] = source[src_base + index];
             dp_copy_u64(destination, dst_base, source, src_base, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `dominators_and_pressure.rs::lookup_block_pos`: uses an O(1)
@@ -256,22 +264,23 @@ public machine dp_lookup_block_pos(
     block_index_by_id: @[u64],
     target_id: u32
 ) -> u64 {
-    transition !blocks_sorted {
+    let outcome: u64 = match !blocks_sorted {
         true -> {
             let slot: u64 = target_id as u64;
-            transition slot < block_index_by_id.length {
+            match slot < block_index_by_id.length {
                 true -> block_index_by_id[slot],
                 false -> DP_NO_INDEX
             }
         },
         false -> {
             let direct: u64 = target_id as u64;
-            transition direct < block_ids.length && block_ids[direct] == target_id {
+            match direct < block_ids.length && block_ids[direct] == target_id {
                 true -> direct,
                 false -> binary_search(block_ids, 0u64, block_ids.length, target_id)
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search(
         ids: @[u32],
@@ -280,8 +289,9 @@ public machine dp_lookup_block_pos(
         needle: u32
     ) -> u64
         requires high <= ids.length && low <= high
-        terminates by high - low {
-        transition low < high {
+        terminates by high - low
+    {
+        let outcome: u64 = match low < high {
             false -> DP_NO_INDEX,
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -295,7 +305,8 @@ public machine dp_lookup_block_pos(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -306,8 +317,9 @@ public machine dp_csr_neighbors(
     targets_len: u64,
     block_index: u64
 ) -> DpSpan
-    ensures result.start <= result.end && result.end <= targets_len {
-    transition offsets.length >= 2u64 && block_index < offsets.length - 1u64 {
+    ensures result.start <= result.end && result.end <= targets_len
+{
+    let outcome: DpSpan = match offsets.length >= 2u64 && block_index < offsets.length - 1u64 {
         false -> DpSpan { start: 0u64, end: 0u64 },
         true -> {
             let start_pos: u64 = offsets[block_index];
@@ -317,7 +329,8 @@ public machine dp_csr_neighbors(
                 false -> DpSpan { start: 0u64, end: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dp_is_reachable(
@@ -337,14 +350,15 @@ public machine dp_dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool8 {
-    transition dominator_block < dom_tin.length && target_block < dom_tin.length && dominator_block < dom_tout.length && target_block < dom_tout.length {
+    let outcome: bool8 = match dominator_block < dom_tin.length && target_block < dom_tin.length && dominator_block < dom_tout.length && target_block < dom_tout.length {
         false -> false,
         true -> {
             let dom_in: u32 = dom_tin[dominator_block];
             let target_in: u32 = dom_tin[target_block];
             dom_in != 0u32 && target_in != 0u32 && dom_in <= target_in && dom_tout[target_block] <= dom_tout[dominator_block]
         }
-    }
+    };
+    outcome
 }
 
 machine dp_reverse_u64(
@@ -353,8 +367,9 @@ machine dp_reverse_u64(
     high: u64
 )
     requires high <= buffer.length && low <= high
-    terminates by high - low {
-    transition high > 1u64 && low < high - 1u64 {
+    terminates by high - low
+{
+    match high > 1u64 && low < high - 1u64 {
         false -> {},
         true -> {
             let right_idx: u64 = high - 1u64;
@@ -363,7 +378,7 @@ machine dp_reverse_u64(
             buffer[right_idx] = saved;
             dp_reverse_u64(buffer, low + 1u64, right_idx)
         }
-    }
+    };
 }
 
 // Mirrors `dominators_and_pressure.rs::has_backedge_rpo_with_scratch`:
@@ -381,8 +396,8 @@ public machine dp_has_backedge_rpo(
     dfs_stack: @mutable [DpDfsFrame]
 ) -> DpDomResult {
     let empty_res: DpDomResult = DpDomResult { admitted: false, has_backedge: false, rpo_len: 0u64 };
-    transition num_blocks == 0u64 || entry_index >= num_blocks || succ_offsets.length <= num_blocks || visited.length < num_blocks || rpo_out.length < num_blocks
-            || rpo_pos_out.length < num_blocks || dfs_stack.length == 0u64 {
+    let outcome: DpDomResult = match num_blocks == 0u64 || entry_index >= num_blocks || succ_offsets.length <= num_blocks || visited.length < num_blocks
+            || rpo_out.length < num_blocks || rpo_pos_out.length < num_blocks || dfs_stack.length == 0u64 {
         true -> empty_res,
         false -> {
             dp_clear_bool(visited, num_blocks, 0u64);
@@ -400,7 +415,8 @@ public machine dp_has_backedge_rpo(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine push_unvisited(
         succ_targets: @[u64],
@@ -412,8 +428,9 @@ public machine dp_has_backedge_rpo(
         stack_len: u64
     ) -> u64
         requires end_pos <= succ_targets.length && cursor <= end_pos && stack_len <= dfs_stack.length && num_blocks <= visited.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> stack_len,
             true -> {
                 let target_node: u64 = succ_targets[cursor];
@@ -433,7 +450,8 @@ public machine dp_has_backedge_rpo(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_dfs_if_needed(
@@ -445,8 +463,9 @@ public machine dp_has_backedge_rpo(
         top_idx: u64,
         node_index: u64
     ) -> u64
-        requires num_blocks <= visited.length && succ_offsets.length > num_blocks && top_idx < dfs_stack.length {
-        transition node_index < num_blocks {
+        requires num_blocks <= visited.length && succ_offsets.length > num_blocks && top_idx < dfs_stack.length
+    {
+        let outcome: u64 = match node_index < num_blocks {
             false -> DP_NO_INDEX,
             true ->
                 match visited[node_index] {
@@ -458,7 +477,8 @@ public machine dp_has_backedge_rpo(
                         push_unvisited(succ_targets, span.start, span.end, @visited[..], num_blocks, dfs_stack, top_idx + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_dfs(
@@ -473,8 +493,9 @@ public machine dp_has_backedge_rpo(
         steps_left: u64
     ) -> u64
         requires num_blocks <= visited.length && num_blocks <= rpo_out.length && succ_offsets.length > num_blocks && stack_len <= dfs_stack.length
-        terminates by steps_left {
-        transition stack_len == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: u64 = match stack_len == 0u64 {
             true -> rpo_len,
             false ->
                 match steps_left == 0u64 {
@@ -512,7 +533,8 @@ public machine dp_has_backedge_rpo(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine fill_rpo_pos(
@@ -522,8 +544,9 @@ public machine dp_has_backedge_rpo(
         pos: u64
     )
         requires rpo_len <= rpo.length && pos <= rpo_len
-        terminates by rpo_len - pos {
-        transition pos < rpo_len {
+        terminates by rpo_len - pos
+    {
+        match pos < rpo_len {
             false -> {},
             true -> {
                 let node: u64 = rpo[pos];
@@ -535,7 +558,7 @@ public machine dp_has_backedge_rpo(
                 };
                 fill_rpo_pos(rpo, rpo_len, rpo_pos, pos + 1u64)
             }
-        }
+        };
     }
 
     machine edge_is_backedge(
@@ -547,8 +570,9 @@ public machine dp_has_backedge_rpo(
         visited: @[bool8]
     ) -> bool8
         requires end_pos <= succ_targets.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: bool8 = match cursor < end_pos {
             false -> false,
             true -> {
                 let target_node: u64 = succ_targets[cursor];
@@ -558,7 +582,8 @@ public machine dp_has_backedge_rpo(
                     false -> edge_is_backedge(succ_targets, cursor + 1u64, end_pos, node_pos, rpo_pos, visited)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine detect_backedge(
@@ -571,8 +596,9 @@ public machine dp_has_backedge_rpo(
         idx: u64
     ) -> bool8
         requires rpo_len <= rpo.length && idx <= rpo_len
-        terminates by rpo_len - idx {
-        transition idx < rpo_len {
+        terminates by rpo_len - idx
+    {
+        let outcome: bool8 = match idx < rpo_len {
             false -> false,
             true -> {
                 let node: u64 = rpo[idx];
@@ -586,7 +612,8 @@ public machine dp_has_backedge_rpo(
                     false -> detect_backedge(rpo, rpo_len, rpo_pos, visited, succ_offsets, succ_targets, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -609,14 +636,14 @@ public machine dp_compute_dominators_from_rpo(
     dom_tin_out: @mutable [u32],
     dom_tout_out: @mutable [u32]
 ) -> bool8 {
-    transition num_blocks == 0u64 || entry_index >= num_blocks || rpo_len > rpo.length || rpo_len > num_blocks || pred_offsets.length <= num_blocks
+    let outcome: bool8 = match num_blocks == 0u64 || entry_index >= num_blocks || rpo_len > rpo.length || rpo_len > num_blocks || pred_offsets.length <= num_blocks
             || rpo_pos.length < num_blocks || idom_scratch.length < num_blocks || child_counts.length < num_blocks || child_offsets.length <= num_blocks
             || child_targets.length < num_blocks || euler_stack.length == 0u64 || dom_tin_out.length < num_blocks || dom_tout_out.length < num_blocks {
         true -> false,
         false -> {
             dp_clear_u32(dom_tin_out, num_blocks, 0u64);
             dp_clear_u32(dom_tout_out, num_blocks, 0u64);
-            transition rpo_len <= 1u64 {
+            match rpo_len <= 1u64 {
                 true -> {
                     dom_tin_out[entry_index] = 1u32;
                     dom_tout_out[entry_index] = 1u32;
@@ -627,7 +654,7 @@ public machine dp_compute_dominators_from_rpo(
                     idom_scratch[entry_index] = entry_index;
                     let max_iters: u64 = num_blocks +| 2u64;
                     let converged: bool8 = iterate_idom(num_blocks, pred_offsets, pred_targets, rpo, rpo_len, rpo_pos, idom_scratch, max_iters);
-                    transition converged {
+                    match converged {
                         false -> false,
                         true -> {
                             dp_clear_u32(child_counts, num_blocks, 0u64);
@@ -653,7 +680,8 @@ public machine dp_compute_dominators_from_rpo(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine climb_idom(
         node: u64,
@@ -662,8 +690,9 @@ public machine dp_compute_dominators_from_rpo(
         idom: @[u64],
         steps_left: u64
     ) -> u64
-        terminates by steps_left {
-        transition steps_left == 0u64 || node >= rpo_pos.length || node >= idom.length || rpo_pos[node] <= other_pos {
+        terminates by steps_left
+    {
+        let outcome: u64 = match steps_left == 0u64 || node >= rpo_pos.length || node >= idom.length || rpo_pos[node] <= other_pos {
             true -> node,
             false -> {
                 let parent: u64 = idom[node];
@@ -672,7 +701,8 @@ public machine dp_compute_dominators_from_rpo(
                     false -> climb_idom(parent, other_pos, rpo_pos, idom, steps_left - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine intersect(
@@ -682,8 +712,9 @@ public machine dp_compute_dominators_from_rpo(
         idom: @[u64],
         steps_left: u64
     ) -> u64
-        terminates by steps_left {
-        transition steps_left == 0u64 || left_node == right_node || left_node >= rpo_pos.length || right_node >= rpo_pos.length {
+        terminates by steps_left
+    {
+        let outcome: u64 = match steps_left == 0u64 || left_node == right_node || left_node >= rpo_pos.length || right_node >= rpo_pos.length {
             true -> left_node,
             false -> {
                 let next_left: u64 = climb_idom(left_node, rpo_pos[right_node], rpo_pos, idom, steps_left);
@@ -698,7 +729,8 @@ public machine dp_compute_dominators_from_rpo(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pick_new_idom(
@@ -711,8 +743,9 @@ public machine dp_compute_dominators_from_rpo(
         current: u64
     ) -> u64
         requires end_pos <= pred_targets.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> current,
             true -> {
                 let pred_node: u64 = pred_targets[cursor];
@@ -726,7 +759,8 @@ public machine dp_compute_dominators_from_rpo(
                 };
                 pick_new_idom(num_blocks, pred_targets, cursor + 1u64, end_pos, rpo_pos, idom, next_idom)
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_rpo_idom(
@@ -741,12 +775,13 @@ public machine dp_compute_dominators_from_rpo(
         changed: bool8
     ) -> bool8
         requires rpo_len <= rpo.length && pos <= rpo_len && num_blocks <= idom.length && num_blocks < pred_offsets.length
-        terminates by rpo_len - pos {
-        transition pos < rpo_len {
+        terminates by rpo_len - pos
+    {
+        let outcome: bool8 = match pos < rpo_len {
             false -> changed,
             true -> {
                 let block_idx: u64 = rpo[pos];
-                transition block_idx < num_blocks {
+                match block_idx < num_blocks {
                     false -> sweep_rpo_idom(num_blocks, pred_offsets, pred_targets, rpo, rpo_len, rpo_pos, idom, pos + 1u64, changed),
                     true -> {
                         let span: DpSpan = dp_csr_neighbors(pred_offsets, pred_targets.length, block_idx);
@@ -762,7 +797,8 @@ public machine dp_compute_dominators_from_rpo(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine iterate_idom(
@@ -776,8 +812,9 @@ public machine dp_compute_dominators_from_rpo(
         iters_left: u64
     ) -> bool8
         requires rpo_len <= rpo.length && rpo_len >= 1u64 && num_blocks <= idom.length && num_blocks < pred_offsets.length
-        terminates by iters_left {
-        transition iters_left == 0u64 {
+        terminates by iters_left
+    {
+        let outcome: bool8 = match iters_left == 0u64 {
             true -> false,
             false -> {
                 let changed: bool8 = sweep_rpo_idom(num_blocks, pred_offsets, pred_targets, rpo, rpo_len, rpo_pos, idom, 1u64, false);
@@ -786,7 +823,8 @@ public machine dp_compute_dominators_from_rpo(
                     true -> iterate_idom(num_blocks, pred_offsets, pred_targets, rpo, rpo_len, rpo_pos, idom, iters_left - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_children(
@@ -797,8 +835,9 @@ public machine dp_compute_dominators_from_rpo(
         block_idx: u64
     )
         requires num_blocks <= idom.length && num_blocks <= child_counts.length && block_idx <= num_blocks
-        terminates by num_blocks - block_idx {
-        transition block_idx < num_blocks {
+        terminates by num_blocks - block_idx
+    {
+        match block_idx < num_blocks {
             false -> {},
             true -> {
                 let dom_node: u64 = idom[block_idx];
@@ -810,7 +849,7 @@ public machine dp_compute_dominators_from_rpo(
                 };
                 count_children(num_blocks, entry_index, idom, child_counts, block_idx + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_children(
@@ -820,14 +859,15 @@ public machine dp_compute_dominators_from_rpo(
         block_idx: u64
     )
         requires num_blocks <= child_counts.length && num_blocks < child_offsets.length && block_idx <= num_blocks
-        terminates by num_blocks - block_idx {
-        transition block_idx < num_blocks {
+        terminates by num_blocks - block_idx
+    {
+        match block_idx < num_blocks {
             false -> {},
             true -> {
                 child_offsets[block_idx + 1u64] = child_offsets[block_idx] +| child_counts[block_idx];
                 prefix_children(num_blocks, child_counts, child_offsets, block_idx + 1u64)
             }
-        }
+        };
     }
 
     machine copy_offsets_to_counts(
@@ -837,14 +877,15 @@ public machine dp_compute_dominators_from_rpo(
         block_idx: u64
     )
         requires num_blocks < child_offsets.length && num_blocks <= child_counts.length && block_idx <= num_blocks
-        terminates by num_blocks - block_idx {
-        transition block_idx < num_blocks {
+        terminates by num_blocks - block_idx
+    {
+        match block_idx < num_blocks {
             false -> {},
             true -> {
                 child_counts[block_idx] = child_offsets[block_idx];
                 copy_offsets_to_counts(num_blocks, child_offsets, child_counts, block_idx + 1u64)
             }
-        }
+        };
     }
 
     machine fill_children(
@@ -856,8 +897,9 @@ public machine dp_compute_dominators_from_rpo(
         block_idx: u64
     )
         requires num_blocks <= idom.length && num_blocks <= child_cursors.length && block_idx <= num_blocks
-        terminates by num_blocks - block_idx {
-        transition block_idx < num_blocks {
+        terminates by num_blocks - block_idx
+    {
+        match block_idx < num_blocks {
             false -> {},
             true -> {
                 let dom_node: u64 = idom[block_idx];
@@ -876,7 +918,7 @@ public machine dp_compute_dominators_from_rpo(
                 };
                 fill_children(num_blocks, entry_index, idom, child_cursors, child_targets, block_idx + 1u64)
             }
-        }
+        };
     }
 
     machine euler_push_child(
@@ -888,8 +930,9 @@ public machine dp_compute_dominators_from_rpo(
         top_idx: u64,
         stack_len: u64
     ) -> u64
-        requires top_idx < euler_stack.length {
-        transition child_pos < child_targets.length && stack_len < euler_stack.length {
+        requires top_idx < euler_stack.length
+    {
+        let outcome: u64 = match child_pos < child_targets.length && stack_len < euler_stack.length {
             false -> DP_NO_INDEX,
             true -> {
                 let child_node: u64 = child_targets[child_pos];
@@ -897,7 +940,8 @@ public machine dp_compute_dominators_from_rpo(
                 euler_stack[stack_len] = DpEulerFrame { node_index: child_node, next_child: 0u64 };
                 stack_len + 1u64
             }
-        }
+        };
+        outcome
     }
 
     machine run_euler(
@@ -912,8 +956,9 @@ public machine dp_compute_dominators_from_rpo(
         steps_left: u64
     ) -> bool8
         requires num_blocks < child_offsets.length && num_blocks <= dom_tin.length && num_blocks <= dom_tout.length && stack_len <= euler_stack.length
-        terminates by steps_left {
-        transition stack_len == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: bool8 = match stack_len == 0u64 {
             true -> true,
             false ->
                 match steps_left == 0u64 {
@@ -963,7 +1008,8 @@ public machine dp_compute_dominators_from_rpo(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -994,7 +1040,7 @@ public machine dp_solve_loop_pressure_liveness_worklist(
     worklist: @mutable [u64],
     in_worklist: @mutable [bool8]
 ) -> bool8 {
-    transition local_count == 0u64 || words_per_block == 0u64 {
+    let outcome: bool8 = match local_count == 0u64 || words_per_block == 0u64 {
         true -> true,
         false ->
             match local_count > DP_MAX_U64 / words_per_block {
@@ -1056,7 +1102,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine append_succs(
         succ_targets: @[u64],
@@ -1069,8 +1116,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         write_len: u64
     ) -> u64
         requires end_pos <= succ_targets.length && cursor <= end_pos && local_count <= local_pred_counts.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> write_len,
             true -> {
                 let succ_block: u64 = succ_targets[cursor];
@@ -1100,7 +1148,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_local_succs(
@@ -1116,8 +1165,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         write_len: u64
     ) -> u64
         requires local_count <= ordered.length && local_count < local_succ_offsets.length && local_count <= local_pred_counts.length && loc_idx <= local_count
-        terminates by local_count - loc_idx {
-        transition loc_idx < local_count {
+        terminates by local_count - loc_idx
+    {
+        let outcome: u64 = match loc_idx < local_count {
             false -> write_len,
             true -> {
                 local_succ_offsets[loc_idx] = write_len;
@@ -1149,7 +1199,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_pred_offsets(
@@ -1160,8 +1211,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         running: u64
     )
         requires local_count <= pred_counts.length && local_count < pred_offsets.length && loc_idx <= local_count
-        terminates by local_count - loc_idx {
-        transition loc_idx < local_count {
+        terminates by local_count - loc_idx
+    {
+        match loc_idx < local_count {
             false -> {
                 pred_offsets[local_count] = running;
             },
@@ -1169,7 +1221,7 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                 pred_offsets[loc_idx] = running;
                 build_pred_offsets(local_count, pred_counts, pred_offsets, loc_idx + 1u64, running +| pred_counts[loc_idx])
             }
-        }
+        };
     }
 
     machine copy_u64_prefix(
@@ -1179,14 +1231,15 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         idx: u64
     )
         requires count <= source.length && count <= dest.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - idx
+    {
+        match idx < count {
             false -> {},
             true -> {
                 dest[idx] = source[idx];
                 copy_u64_prefix(count, source, dest, idx + 1u64)
             }
-        }
+        };
     }
 
     machine write_preds_for(
@@ -1198,8 +1251,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         local_pred_targets: @mutable [u64]
     )
         requires end_pos <= local_succ_targets.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
             false -> {},
             true -> {
                 let succ_local: u64 = local_succ_targets[cursor];
@@ -1218,7 +1272,7 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                 };
                 write_preds_for(local_block, local_succ_targets, cursor + 1u64, end_pos, write_cursors, local_pred_targets)
             }
-        }
+        };
     }
 
     machine fill_local_preds(
@@ -1230,15 +1284,16 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         loc_idx: u64
     )
         requires local_count < local_succ_offsets.length && loc_idx <= local_count
-        terminates by local_count - loc_idx {
-        transition loc_idx < local_count {
+        terminates by local_count - loc_idx
+    {
+        match loc_idx < local_count {
             false -> {},
             true -> {
                 let span: DpSpan = dp_csr_neighbors(local_succ_offsets, local_succ_targets.length, loc_idx);
                 write_preds_for(loc_idx, local_succ_targets, span.start, span.end, write_cursors, local_pred_targets);
                 fill_local_preds(local_count, local_succ_offsets, local_succ_targets, write_cursors, local_pred_targets, loc_idx + 1u64)
             }
-        }
+        };
     }
 
     machine seed_worklist(
@@ -1248,15 +1303,16 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         loc_idx: u64
     )
         requires local_count <= worklist.length && local_count <= in_worklist.length && loc_idx <= local_count
-        terminates by local_count - loc_idx {
-        transition loc_idx < local_count {
+        terminates by local_count - loc_idx
+    {
+        match loc_idx < local_count {
             false -> {},
             true -> {
                 worklist[loc_idx] = loc_idx;
                 in_worklist[loc_idx] = true;
                 seed_worklist(local_count, worklist, in_worklist, loc_idx + 1u64)
             }
-        }
+        };
     }
 
     machine merge_succ_words(
@@ -1273,14 +1329,15 @@ public machine dp_solve_loop_pressure_liveness_worklist(
             && succ_base <= block_params.length
             && words <= block_params.length - succ_base
             && word_idx <= words
-        terminates by words - word_idx {
-        transition word_idx < words {
+        terminates by words - word_idx
+    {
+        match word_idx < words {
             false -> {},
             true -> {
                 scratch_out[word_idx] = scratch_out[word_idx] | (live_in[succ_base + word_idx] & (block_params[succ_base + word_idx] ^ DP_ALL_BITS_U64));
                 merge_succ_words(words, succ_base, live_in, block_params, scratch_out, word_idx + 1u64)
             }
-        }
+        };
     }
 
     machine merge_all_succs(
@@ -1294,8 +1351,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         scratch_out: @mutable [u64]
     )
         requires end_pos <= local_succ_targets.length && cursor <= end_pos && words > 0u64 && words <= scratch_out.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        match cursor < end_pos {
             false -> {},
             true -> {
                 let succ_local: u64 = local_succ_targets[cursor];
@@ -1313,7 +1371,7 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                 };
                 merge_all_succs(words, local_succ_targets, cursor + 1u64, end_pos, local_count, live_in, block_params, scratch_out)
             }
-        }
+        };
     }
 
     machine or_edge_out(
@@ -1324,14 +1382,15 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         word_idx: u64
     )
         requires words <= scratch_out.length && local_base <= edge_out_uses.length && words <= edge_out_uses.length - local_base && word_idx <= words
-        terminates by words - word_idx {
-        transition word_idx < words {
+        terminates by words - word_idx
+    {
+        match word_idx < words {
             false -> {},
             true -> {
                 scratch_out[word_idx] = scratch_out[word_idx] | edge_out_uses[local_base + word_idx];
                 or_edge_out(words, local_base, edge_out_uses, scratch_out, word_idx + 1u64)
             }
-        }
+        };
     }
 
     machine update_live_in(
@@ -1352,8 +1411,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
             && local_base <= live_in.length
             && words <= live_in.length - local_base
             && word_idx <= words
-        terminates by words - word_idx {
-        transition word_idx < words {
+        terminates by words - word_idx
+    {
+        let outcome: bool8 = match word_idx < words {
             false -> changed,
             true -> {
                 let next_in: u64 = use_sets[local_base + word_idx] | (scratch_out[word_idx] & (def_sets[local_base + word_idx] ^ DP_ALL_BITS_U64));
@@ -1361,7 +1421,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                 live_in[local_base + word_idx] = next_in;
                 update_live_in(words, local_base, use_sets, def_sets, scratch_out, live_in, word_idx + 1u64, changed || (next_in != prev_in))
             }
-        }
+        };
+        outcome
     }
 
     machine push_preds(
@@ -1374,8 +1435,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
         work_len: u64
     ) -> u64
         requires end_pos <= local_pred_targets.length && cursor <= end_pos && local_count <= worklist.length && local_count <= in_worklist.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> work_len,
             true -> {
                 let pred_local: u64 = local_pred_targets[cursor];
@@ -1388,7 +1450,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                     false -> push_preds(local_count, local_pred_targets, cursor + 1u64, end_pos, worklist, in_worklist, work_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_worklist_step(
@@ -1416,9 +1479,10 @@ public machine dp_solve_loop_pressure_liveness_worklist(
             && local_count <= in_worklist.length
             && local_count < local_succ_offsets.length
             && local_count < local_pred_offsets.length
-            && work_len > 0u64 {
+            && work_len > 0u64
+    {
         let next_top: u64 = work_len - 1u64;
-        transition next_top >= worklist.length {
+        let outcome: u64 = match next_top >= worklist.length {
             true -> DP_NO_INDEX,
             false -> {
                 let local_block: u64 = worklist[next_top];
@@ -1450,7 +1514,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_worklist(
@@ -1479,8 +1544,9 @@ public machine dp_solve_loop_pressure_liveness_worklist(
             && local_count <= in_worklist.length
             && local_count < local_succ_offsets.length
             && local_count < local_pred_offsets.length
-        terminates by steps_left {
-        transition work_len == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: bool8 = match work_len == 0u64 {
             true -> true,
             false ->
                 match steps_left == 0u64 {
@@ -1529,7 +1595,8 @@ public machine dp_solve_loop_pressure_liveness_worklist(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1557,7 +1624,7 @@ public machine dp_measure_ordered_peak_live(
         active_count: ordered_count,
         local_vreg_count: 0u64
     };
-    transition ordered_count == 0u64 || words == 0u64 {
+    let outcome: DpPeakResult = match ordered_count == 0u64 || words == 0u64 {
         true -> DpPeakResult {
                 valid: true,
                 peak_live: 0u64,
@@ -1569,7 +1636,8 @@ public machine dp_measure_ordered_peak_live(
                 true -> invalid,
                 false -> scan_blocks(ordered_count, words, ordered, blocks, insts, inst_ops, term_ops, local_vreg_ord, live_out, live_scratch, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 
     machine add_uses(
         ops: @[DpInstOperand],
@@ -1581,8 +1649,9 @@ public machine dp_measure_ordered_peak_live(
         words: u64
     )
         requires start <= ops.length && count <= ops.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 let op: DpInstOperand = ops[start + offset];
@@ -1600,7 +1669,7 @@ public machine dp_measure_ordered_peak_live(
                 };
                 add_uses(ops, start, count, offset + 1u64, local_vreg_ord, live, words)
             }
-        }
+        };
     }
 
     machine apply_defs(
@@ -1614,8 +1683,9 @@ public machine dp_measure_ordered_peak_live(
         set_mode: bool8
     )
         requires start <= ops.length && count <= ops.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 let op: DpInstOperand = ops[start + offset];
@@ -1639,14 +1709,14 @@ public machine dp_measure_ordered_peak_live(
                 };
                 apply_defs(ops, start, count, offset + 1u64, local_vreg_ord, live, words, set_mode)
             }
-        }
+        };
     }
 
     machine max_u64(
         left: u64,
         right: u64
     ) -> u64 {
-        match left >= right {
+        transition left >= right {
             true -> left,
             false -> right
         }
@@ -1663,13 +1733,14 @@ public machine dp_measure_ordered_peak_live(
         peak: u64
     ) -> u64
         requires inst_start <= insts.length && remaining <= insts.length - inst_start && words <= live.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> peak,
             false -> {
                 let next_rem: u64 = remaining - 1u64;
                 let inst_idx: u64 = inst_start +| next_rem;
-                transition inst_idx < insts.length {
+                match inst_idx < insts.length {
                     false -> DP_NO_INDEX,
                     true -> {
                         let op_start: u64 = insts[inst_idx].op_start;
@@ -1688,7 +1759,8 @@ public machine dp_measure_ordered_peak_live(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -1706,8 +1778,9 @@ public machine dp_measure_ordered_peak_live(
         peak: u64
     ) -> DpPeakResult
         requires ordered_count <= ordered.length && words > 0u64 && words <= live.length && loc_idx <= ordered_count
-        terminates by ordered_count - loc_idx {
-        transition loc_idx < ordered_count {
+        terminates by ordered_count - loc_idx
+    {
+        let outcome: DpPeakResult = match loc_idx < ordered_count {
             false -> DpPeakResult {
                     valid: true,
                     peak_live: peak,
@@ -1767,6 +1840,7 @@ public machine dp_measure_ordered_peak_live(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

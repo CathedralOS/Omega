@@ -11,7 +11,7 @@ machine bad(entries: @[u64], start: u64) -> u64
 {
     let end_len: u64 = upper_bound(entries, start, entries.length);
     let pos: u64 = upper_bound(entries, start, end_len);
-    match pos <= end_len {
+    transition pos <= end_len {
         true -> entries[pos],
         false -> 0u64
     }

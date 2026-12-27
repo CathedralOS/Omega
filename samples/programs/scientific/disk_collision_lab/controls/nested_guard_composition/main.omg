@@ -51,10 +51,10 @@ machine main(
         probe: @mutable Probe
     ) {
         observe(@mutable probe.lab);
-        transition accepted(@probe.lab, probe.choice) && |math|::abs_f64(probe.lab.reading - probe.lab.initial) <= 0.000000001 {
+        match accepted(@probe.lab, probe.choice) && |math|::abs_f64(probe.lab.reading - probe.lab.initial) <= 0.000000001 {
             true -> passed(probe),
             _ -> failed(probe)
-        }
+        };
     }
 
     machine passed(

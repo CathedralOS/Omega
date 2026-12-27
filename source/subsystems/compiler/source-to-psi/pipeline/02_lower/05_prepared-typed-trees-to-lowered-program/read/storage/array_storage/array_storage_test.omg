@@ -11,8 +11,9 @@ machine assert_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_array_storage_matching_and_phantom_records()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Records:
     // 0: scalar u8 leaf
     // 1: [u8; caller.val1]
@@ -226,7 +228,8 @@ public machine test_array_storage_matching_and_phantom_records()
 
 public machine test_extent_carrier_and_template_validation()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ex|::extent_carrier_valid(false, true, true, 64u64));
     assert_true(|ex|::extent_carrier_valid(false, true, true, 32u64));
     assert_true(!|ex|::extent_carrier_valid(true, true, true, 64u64));
@@ -242,7 +245,8 @@ public machine test_extent_carrier_and_template_validation()
 
 public machine test_open_extent_and_width_identity_collection()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Type graph:
     // 0: plain leaf
     // 1: open width u<N> (id 101)
@@ -317,7 +321,8 @@ public machine test_open_extent_and_width_identity_collection()
 
 public machine test_resolve_array_extent_cases()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let open_table: [|ex|::OpenExtentEntry; 1] = [|ex|::OpenExtentEntry { identity_hash: 777u64, owner: 3u64, value_id: 5u64 }];
 
     // Declared literal -> Literal(16).
@@ -400,7 +405,8 @@ public machine test_resolve_array_extent_cases()
 
 public machine test_wired_all_array_storage_entrypoints()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // argument_types.omg through facade
     let ext_a: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
     let ext_b: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: 0u64, owner: 0u64, value_or_len: 16u64 };
@@ -423,7 +429,8 @@ data LargeArrayStorageScratch {
 
 public machine test_lifted_256_step_extents_and_32_dim_arrays()
     satisfies Stage05ArrayStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: LargeArrayStorageScratch;
     // 1. 400-node unary-wrap chain ending at TNODE_OPEN_ARRAY (identity 9999), exceeding old 256-step cap.
     init_extent_chain(@mutable scratch.nodes[..], 0u64);
@@ -512,8 +519,9 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     )
         requires nodes.length == 400u64
         requires index <= 399u64
-        terminates by 399u64 - index {
-        transition index < 399u64 {
+        terminates by 399u64 - index
+    {
+        match index < 399u64 {
             false -> {},
             true -> {
                 nodes[index] = |ex|::ExtentTypeNode {
@@ -525,7 +533,7 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
                 };
                 init_extent_chain(nodes, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_array_chain(
@@ -536,8 +544,9 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
     )
         requires records.length == 102u64
         requires index <= end && end <= 100u64
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             false -> {},
             true -> {
                 let next_elem: u64 = match index + 1u64 == end {
@@ -561,6 +570,6 @@ public machine test_lifted_256_step_extents_and_32_dim_arrays()
                 };
                 init_array_chain(records, index + 1u64, end, leaf_id)
             }
-        }
+        };
     }
 }

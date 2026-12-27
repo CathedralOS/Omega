@@ -52,7 +52,7 @@ public machine zero_extended_width_for_constant(
     is_negative: bool8,
     unsigned_magnitude: u64
 ) -> u8 {
-    match is_negative {
+    let outcome: u8 = match is_negative {
         true -> 8u8,
         false ->
             match unsigned_magnitude <= 255u64 {
@@ -67,7 +67,8 @@ public machine zero_extended_width_for_constant(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the CopyI64 width-narrowing fixpoint in `compute_known_zero_extended_bytes`.
@@ -85,14 +86,15 @@ public machine propagate_known_zero_ext_widths(
         changed: bool8
     ) -> bool8
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < edges.length {
             false -> changed,
             true -> {
                 let edge: CopyEdge = edges[edge_index];
                 let src_idx: u64 = edge.source_register as u64;
                 let dst_idx: u64 = edge.destination_register as u64;
-                transition src_idx < widths.length && dst_idx < widths.length {
+                match src_idx < widths.length && dst_idx < widths.length {
                     false -> sweep_edges(edges, widths, edge_index + 1u64, changed),
                     true -> {
                         let src_w: u8 = widths[src_idx];
@@ -107,7 +109,8 @@ public machine propagate_known_zero_ext_widths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_round(
@@ -117,8 +120,9 @@ public machine propagate_known_zero_ext_widths(
         remaining: u64
     ) -> u64
         requires rounds_done <= 1048576u64
-        terminates by remaining {
-        transition remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64 {
             false -> rounds_done,
             true -> {
                 let changed: bool8 = sweep_edges(edges, widths, 0u64, false);
@@ -127,7 +131,8 @@ public machine propagate_known_zero_ext_widths(
                     true -> run_round(edges, widths, rounds_done + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -158,8 +163,9 @@ public machine invalidate_tracked_range(
     ) -> u64
         requires count <= items.length
         requires write_index <= read_index && read_index <= count
-        terminates by count - read_index {
-        transition read_index < count {
+        terminates by count - read_index
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let entry: TrackedLocalValue = items[read_index];
@@ -174,7 +180,8 @@ public machine invalidate_tracked_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -202,21 +209,23 @@ machine exact_store(
         found: u64
     ) -> u64
         requires index <= count && count <= items.length
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index == count {
             true -> found,
             false -> {
                 let entry: TrackedLocalValue = items[index];
                 let start: u64 = offset as u64;
                 let at: u64 = entry.byte_offset as u64;
                 let overlaps: bool8 = entry.slot_id == slot && at < start + (size as u64) && start < at + (entry.byte_size as u64);
-                transition {
+                match {
                     !overlaps -> scan(items, count, slot, offset, size, index + 1, found),
                     found != items.length || entry.byte_offset != offset || entry.byte_size != size -> items.length,
                     _ -> scan(items, count, slot, offset, size, index + 1, index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -249,7 +258,7 @@ public machine lookup_forwardable_local_value(
     needs_return_fixed: bool8
 ) -> ForwardLookupResult {
     let index: u64 = exact_store(tracked, tracked_count, slot_id, byte_offset, load_size);
-    transition index < tracked.length {
+    let outcome: ForwardLookupResult = match index < tracked.length {
         false -> ForwardLookupResult { .. },
         true -> {
             let entry: TrackedLocalValue = tracked[index];
@@ -261,12 +270,13 @@ public machine lookup_forwardable_local_value(
             let width_ok: bool8 = entry.from_exact_load || load_size == 8 || (known > 0 && known <= load_size);
             let return_ok: bool8 = !needs_return_fixed || (register < can_take_return_fixed.length && register < fixed_use_assigned.length && can_take_return_fixed[register]
                 && !fixed_use_assigned[register]);
-            transition width_ok && return_ok {
+            match width_ok && return_ok {
                 true -> ForwardLookupResult { found: true, value_register: entry.value_register },
                 false -> ForwardLookupResult { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the store/load eligibility predicate in `forward_local_slot_loads_with_cfg_scratch`
@@ -295,7 +305,7 @@ public machine is_range_covered_into(
     end_offset: u32,
     clipped_scratch: @mutable [ClippedInterval]
 ) -> bool8 {
-    match start_offset >= end_offset {
+    transition start_offset >= end_offset {
         true -> false,
         false -> collect_and_check(written, slot_id, start_offset, end_offset, 0u64, clipped_scratch, 0u64)
     }
@@ -313,8 +323,9 @@ public machine is_range_covered_into(
         index: u64
     ) -> bool8
         requires count <= intervals.length && index <= count
-        terminates by count - index {
-        match index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let next: u64 = index + 1u64;
@@ -327,7 +338,8 @@ public machine is_range_covered_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down_interval(
@@ -336,9 +348,10 @@ public machine is_range_covered_into(
         root: u64
     )
         requires heap_len <= intervals.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
-        transition root < remaining_after_root {
+        match root < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root;
@@ -363,7 +376,7 @@ public machine is_range_covered_into(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_interval_heap(
@@ -372,15 +385,16 @@ public machine is_range_covered_into(
         next_root: u64
     )
         requires heap_len <= intervals.length && next_root <= heap_len
-        terminates by next_root {
-        transition next_root == 0u64 {
+        terminates by next_root
+    {
+        match next_root == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = next_root - 1u64;
                 sift_down_interval(intervals, heap_len, root);
                 build_interval_heap(intervals, heap_len, root)
             }
-        }
+        };
     }
 
     machine extract_interval_heap(
@@ -388,8 +402,9 @@ public machine is_range_covered_into(
         heap_len: u64
     )
         requires heap_len <= intervals.length
-        terminates by heap_len {
-        transition heap_len <= 1u64 {
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
             true -> {},
             false -> {
                 let last: u64 = heap_len - 1u64;
@@ -399,15 +414,16 @@ public machine is_range_covered_into(
                 sift_down_interval(intervals, last, 0u64);
                 extract_interval_heap(intervals, last)
             }
-        }
+        };
     }
 
     machine sort_intervals_nlogn(
         intervals: @mutable [ClippedInterval],
         count: u64
     )
-        requires count <= intervals.length {
-        transition count <= 1u64 {
+        requires count <= intervals.length
+    {
+        match count <= 1u64 {
             true -> {},
             false ->
                 match intervals_is_sorted(@intervals[..], count, 0u64) {
@@ -417,7 +433,7 @@ public machine is_range_covered_into(
                         extract_interval_heap(intervals, count)
                     }
                 }
-        }
+        };
     }
 
     machine sweep_covered(
@@ -428,8 +444,9 @@ public machine is_range_covered_into(
         target_end: u32
     ) -> bool8
         requires count <= intervals.length && interval_index <= count
-        terminates by count - interval_index {
-        transition interval_index < count {
+        terminates by count - interval_index
+    {
+        let outcome: bool8 = match interval_index < count {
             false -> {
                 covered_end >= target_end
             },
@@ -449,7 +466,8 @@ public machine is_range_covered_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_and_check(
@@ -462,8 +480,9 @@ public machine is_range_covered_into(
         clipped_count: u64
     ) -> bool8
         requires write_index <= written.length && clipped_count <= clipped.length
-        terminates by written.length - write_index {
-        transition write_index < written.length {
+        terminates by written.length - write_index
+    {
+        let outcome: bool8 = match write_index < written.length {
             false -> {
                 sort_intervals_nlogn(clipped, clipped_count);
                 sweep_covered(@clipped[..], clipped_count, 0u64, start_off, end_off)
@@ -485,7 +504,7 @@ public machine is_range_covered_into(
                         match c_start == start_off && c_end == end_off {
                             true -> true,
                             false -> {
-                                transition clipped_count < clipped.length {
+                                match clipped_count < clipped.length {
                                     false -> false,
                                     true -> {
                                         clipped[clipped_count] = ClippedInterval { start_offset: c_start, end_offset: c_end };
@@ -497,7 +516,8 @@ public machine is_range_covered_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -555,17 +575,19 @@ public machine build_non_escaping_slot_read_csr(
     requires slot_count <= 4096u64 && slot_count <= escaped.length
     requires slot_count + 1u64 <= offsets_out.length && slot_count <= write_cursor_scratch.length
     requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
-    requires raw_read_count <= read_ranges_out.length {
+    requires raw_read_count <= read_ranges_out.length
+{
     zero_offsets(offsets_out, slot_count + 1u64, 0u64);
     let kept_total: u64 = count_non_escaping(slot_count, escaped, raw_reads, raw_read_count, offsets_out, 0u64, 0u64);
-    match kept_total == 0u64 {
+    let outcome: u64 = match kept_total == 0u64 {
         true -> 0u64,
         false -> {
             prefix_sum(offsets_out, write_cursor_scratch, slot_count, 0u64, 0u64);
             scatter_reads(slot_count, escaped, raw_reads, raw_read_count, write_cursor_scratch, read_ranges_out, 0u64);
             kept_total
         }
-    }
+    };
+    outcome
 
     machine zero_offsets(
         offsets: @mutable [u64],
@@ -573,14 +595,15 @@ public machine build_non_escaping_slot_read_csr(
         index: u64
     )
         requires byte_length <= offsets.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 offsets[index] = 0u64;
                 zero_offsets(offsets, byte_length, index + 1u64)
             }
-        }
+        };
     }
 
     machine count_non_escaping(
@@ -595,8 +618,9 @@ public machine build_non_escaping_slot_read_csr(
         requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count + 1u64 <= offsets.length
         requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
         requires read_index <= raw_read_count && kept_acc <= read_index
-        terminates by raw_read_count - read_index {
-        transition read_index < raw_read_count {
+        terminates by raw_read_count - read_index
+    {
+        let outcome: u64 = match read_index < raw_read_count {
             false -> kept_acc,
             true -> {
                 let record: SlotReadRecord = raw_reads[read_index];
@@ -615,7 +639,8 @@ public machine build_non_escaping_slot_read_csr(
                 };
                 count_non_escaping(slot_count, escaped, raw_reads, raw_read_count, offsets, read_index + 1u64, kept_acc + kept)
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum(
@@ -627,8 +652,9 @@ public machine build_non_escaping_slot_read_csr(
     )
         requires slot_count <= 4096u64 && slot_count + 1u64 <= offsets.length && slot_count <= write_cursor.length
         requires slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        match slot_index < slot_count {
             false -> {
                 offsets[slot_count] = running_sum;
             },
@@ -642,7 +668,7 @@ public machine build_non_escaping_slot_read_csr(
                 };
                 prefix_sum(offsets, write_cursor, slot_count, slot_index + 1u64, next_sum)
             }
-        }
+        };
     }
 
     machine scatter_reads(
@@ -656,8 +682,9 @@ public machine build_non_escaping_slot_read_csr(
     )
         requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count <= write_cursor.length
         requires raw_read_count <= raw_reads.length && read_index <= raw_read_count
-        terminates by raw_read_count - read_index {
-        transition read_index < raw_read_count {
+        terminates by raw_read_count - read_index
+    {
+        match read_index < raw_read_count {
             false -> {},
             true -> {
                 let record: SlotReadRecord = raw_reads[read_index];
@@ -679,7 +706,7 @@ public machine build_non_escaping_slot_read_csr(
                 };
                 scatter_reads(slot_count, escaped, raw_reads, raw_read_count, write_cursor, read_ranges_out, read_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -693,7 +720,7 @@ public machine has_overlapping_slot_read_csr(
     write_start: u32,
     write_end: u32
 ) -> bool8 {
-    match write_start < write_end && slot_index < offsets.length && slot_index + 1u64 < offsets.length {
+    let outcome: bool8 = match write_start < write_end && slot_index < offsets.length && slot_index + 1u64 < offsets.length {
         false -> true,
         true -> {
             let start_idx: u64 = offsets[slot_index];
@@ -703,7 +730,8 @@ public machine has_overlapping_slot_read_csr(
                 true -> scan_range(read_ranges, start_idx, end_idx, write_start, write_end)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_range(
         read_ranges: @[ClippedInterval],
@@ -713,8 +741,9 @@ public machine has_overlapping_slot_read_csr(
         write_end: u32
     ) -> bool8
         requires cursor <= end_idx && end_idx <= read_ranges.length
-        terminates by end_idx - cursor {
-        transition cursor < end_idx {
+        terminates by end_idx - cursor
+    {
+        let outcome: bool8 = match cursor < end_idx {
             false -> false,
             true -> {
                 let range_value: ClippedInterval = read_ranges[cursor];
@@ -723,6 +752,7 @@ public machine has_overlapping_slot_read_csr(
                     false -> scan_range(read_ranges, cursor + 1u64, end_idx, write_start, write_end)
                 }
             }
-        }
+        };
+        outcome
     }
 }

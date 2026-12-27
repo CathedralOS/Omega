@@ -11,7 +11,8 @@ public trait SubjectTextFramingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -114,7 +115,8 @@ machine b32_6(
 
 public machine test_writer_coalesced_runs_verifying_and_escapes()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
@@ -154,7 +156,8 @@ public machine test_writer_coalesced_runs_verifying_and_escapes()
 
 public machine test_reader_fast_copy_and_single_pass_number()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
@@ -270,7 +273,8 @@ public machine test_reader_fast_copy_and_single_pass_number()
 
 public machine test_source_resolution_and_request_roundtrip()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
         kind: |sr|::RES_WORKSPACE,
         commit: [0u8, 0u8, 0u8, 0u8],
@@ -379,14 +383,15 @@ machine copy_bytes_loop(
     requires dst_offset <= destination.length
     requires source.length <= destination.length - dst_offset
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dst_offset + index] = source[index];
             copy_bytes_loop(destination, dst_offset, source, index + 1u64)
         }
-    }
+    };
 }
 
 data PoolCursor [copy] {
@@ -398,9 +403,10 @@ machine append_pool_bytes(
     cursor: @mutable PoolCursor,
     source: @[u8]
 ) -> |scw|::WireSpan
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = cursor.used;
-    transition start <= pool.length && source.length <= pool.length - start {
+    let outcome: |scw|::WireSpan = match start <= pool.length && source.length <= pool.length - start {
         false -> {
             crash Trap;
         },
@@ -409,7 +415,8 @@ machine append_pool_bytes(
             cursor.used = start + source.length;
             |scw|::WireSpan { offset: start, length: source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_loop(
@@ -419,16 +426,18 @@ machine slices_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true -> {
-            transition left_slice[index] == bytes[index] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> slices_equal_loop(left_slice, bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal(
@@ -448,13 +457,14 @@ machine span_matches(
 ) -> bool8 {
     let byte_offset: u64 = span.offset;
     let byte_length: u64 = span.length;
-    transition byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
+    let outcome: bool8 = match byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
         false -> false,
         true -> {
             let tail: @[u8] = @pool[byte_offset..pool.length];
             slices_equal(@tail[0u64..byte_length], expected)
         }
-    }
+    };
+    outcome
 }
 
 machine make_digest(
@@ -501,13 +511,14 @@ machine find_pattern_at(
     needle: @[u8],
     position: u64
 ) -> bool8 {
-    transition needle.length <= haystack.length && position <= haystack.length - needle.length {
+    let outcome: bool8 = match needle.length <= haystack.length && position <= haystack.length - needle.length {
         false -> false,
         true -> {
             let tail: @[u8] = @haystack[position..haystack.length];
             slices_equal(@tail[0u64..needle.length], needle)
         }
-    }
+    };
+    outcome
 }
 
 machine find_pattern_loop(
@@ -519,23 +530,26 @@ machine find_pattern_loop(
     requires position <= limit
     requires limit <= haystack.length
     ensures result <= haystack.length
-    terminates by limit - position {
-    transition find_pattern_at(haystack, needle, position) {
+    terminates by limit - position
+{
+    let outcome: u64 = match find_pattern_at(haystack, needle, position) {
         true -> position,
         false -> {
-            transition position < limit {
+            match position < limit {
                 true -> find_pattern_loop(haystack, needle, position + 1u64, limit),
                 false -> haystack.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_pattern(
     haystack: @[u8],
     needle: @[u8]
 ) -> u64
-    ensures result <= haystack.length {
+    ensures result <= haystack.length
+{
     transition needle.length <= haystack.length {
         false -> haystack.length,
         true -> find_pattern_loop(haystack, needle, 0u64, haystack.length - needle.length)
@@ -559,9 +573,10 @@ machine splice_finish(
     requires tail_len <= 4096u64
     requires tail_len == source.length - cut_end
     ensures result <= destination.length
-    crashes? Trap {
+    crashes? Trap
+{
     let out_len: u64 = after_rep + tail_len;
-    transition after_rep <= destination.length && out_len <= destination.length && tail_len <= destination.length - after_rep {
+    let outcome: u64 = match after_rep <= destination.length && out_len <= destination.length && tail_len <= destination.length - after_rep {
         false -> {
             crash Trap;
         },
@@ -571,7 +586,8 @@ machine splice_finish(
             copy_bytes_loop(destination, after_rep, @source[cut_end..source.length], 0u64);
             out_len
         }
-    }
+    };
+    outcome
 }
 
 machine splice_replace_bytes(
@@ -582,20 +598,21 @@ machine splice_replace_bytes(
     destination: @mutable [u8]
 ) -> u64
     ensures result <= destination.length
-    crashes? Trap {
-    transition cut_start <= cut_end && cut_end <= source.length {
+    crashes? Trap
+{
+    let outcome: u64 = match cut_start <= cut_end && cut_end <= source.length {
         false -> {
             crash Trap;
         },
         true -> {
             let tail_len: u64 = source.length - cut_end;
-            transition cut_start <= destination.length && replacement.length <= destination.length - cut_start {
+            match cut_start <= destination.length && replacement.length <= destination.length - cut_start {
                 false -> {
                     crash Trap;
                 },
                 true -> {
                     let after_rep: u64 = cut_start + replacement.length;
-                    transition after_rep <= 4096u64 && tail_len <= 4096u64 {
+                    match after_rep <= 4096u64 && tail_len <= 4096u64 {
                         false -> {
                             crash Trap;
                         },
@@ -604,7 +621,8 @@ machine splice_replace_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_reencode_matches(
@@ -616,12 +634,13 @@ machine check_reencode_matches(
     edges: @[|scw|::WireEdgeEntry],
     pool: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let pkg_n: u64 = header.package_count;
     let auth_n: u64 = header.authored_count;
     let svc_n: u64 = header.service_count;
     let edge_n: u64 = header.edge_count;
-    transition pkg_n <= pkgs.length && auth_n <= auth.length && svc_n <= svcs.length && edge_n <= edges.length {
+    match pkg_n <= pkgs.length && auth_n <= auth.length && svc_n <= svcs.length && edge_n <= edges.length {
         false -> {
             crash Trap;
         },
@@ -640,7 +659,7 @@ machine check_reencode_matches(
             assert_true(enc2.status == |scw|::SCW_OK);
             assert_true(slices_equal(original, @wire_buf2[0u64..enc2.written]));
         }
-    }
+    };
 }
 
 machine mutate_byte_at(
@@ -648,15 +667,16 @@ machine mutate_byte_at(
     position: u64,
     value: u8
 )
-    crashes? Trap {
-    transition position < buffer.length {
+    crashes? Trap
+{
+    match position < buffer.length {
         false -> {
             crash Trap;
         },
         true -> {
             buffer[position] = value;
         }
-    }
+    };
 }
 
 machine check_service_partition(
@@ -666,11 +686,14 @@ machine check_service_partition(
     expected: u64,
     deferred: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let old: @[u8] = "service \"svc.alpha\"\nservice \"svc.beta\"";
     let at: u64 = find_pattern(original, old);
-    transition old.length <= original.length - at {
-        false -> { crash Trap; },
+    match old.length <= original.length - at {
+        false -> {
+            crash Trap;
+        },
         true -> {
             mutable changed: [u8; 4096];
             let length: u64 = splice_replace_bytes(original, at, at + old.length, rows, @mutable changed[..]);
@@ -681,7 +704,13 @@ machine check_service_partition(
             mutable edges: [|scw|::WireEdgeEntry; 4] = zero_value::<[|scw|::WireEdgeEntry; 4]>();
             mutable pool: [u8; 2048];
             let recovered: |scw|::SourceClosureRecoveryResult = |scw|::recover_and_verify_source_closure_v8(
-                wire, limits, @mutable pkgs[..], @mutable auth[..], @mutable svcs[..], @mutable edges[..], @mutable pool[..]
+                wire,
+                limits,
+                @mutable pkgs[..],
+                @mutable auth[..],
+                @mutable svcs[..],
+                @mutable edges[..],
+                @mutable pool[..]
             );
             assert_true(recovered.status == expected);
             match expected == |scw|::SCW_OK {
@@ -692,12 +721,13 @@ machine check_service_partition(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_source_closure_v8_wire_encode_recover_and_verify()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
     mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
 
@@ -840,7 +870,7 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
         @mutable wire_buf[..]
     );
     assert_true(enc.status == |scw|::SCW_OK);
-    transition enc.written > 0u64 {
+    match enc.written > 0u64 {
         false -> {
             crash Trap;
         },
@@ -1118,12 +1148,13 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
             );
             assert_true(rec_svc.status == |scw|::SCW_ERR_SERVICE_ORDER);
         }
-    }
+    };
 }
 
 public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
     mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
 
@@ -1449,7 +1480,8 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
 
 public machine test_unified_subject_text_framing_entrypoints()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // text_framing + source_and_requests: write/read bundled resolution round-trip + fail-closed tiny writer limit.
     mutable writer: |fr|::WriterState = |entry|::writer_new(160u64, 1024u64);
     let res_in: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
@@ -1476,7 +1508,8 @@ public machine test_unified_subject_text_framing_entrypoints()
 
 public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 512] = zero_value::<[u8; 512]>();
     mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
 
@@ -1619,7 +1652,7 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
     );
     let enc_len: u64 = enc_full.written;
     assert_true(enc_full.status == |scw|::SCW_OK);
-    transition enc_len > 32u64 && enc_len <= full_wire.length {
+    match enc_len > 32u64 && enc_len <= full_wire.length {
         false -> {
             crash Trap;
         },
@@ -1797,12 +1830,13 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
             );
             assert_true(!|scw|::canonical_same_source_graph(@full_wire[0u64..enc_len], @bad_tgt_wire[0u64..bad_tgt_len]));
         }
-    }
+    };
 }
 
 public machine test_git_request_selection_and_validation_hardening()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Named Git selection round-trips with canonical "selection named" framing and alias.
     let named_git_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
         kind: |sr|::REQ_GIT,

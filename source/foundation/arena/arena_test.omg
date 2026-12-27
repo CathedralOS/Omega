@@ -47,7 +47,8 @@ public trait ArenaTests {
 public data ArenaTestFn = machine(bufs: @mutable ArenaTestBufs) crashes? Trap;
 
 public machine with_arena_bufs<const Test: ArenaTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ArenaTestBufs;
     Test(@mutable bufs);
 }
@@ -55,7 +56,8 @@ public machine with_arena_bufs<const Test: ArenaTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -65,7 +67,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -74,7 +77,8 @@ public machine test_handles_and_spans(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inv: |h|::Handle = |h|::handle_invalid();
     require_true(!|h|::handle_is_valid(inv));
     let h1: |h|::Handle = |h|::handle_from_parts(7u32, 2u32);
@@ -135,7 +139,8 @@ public machine test_handle_set_inline_spill_and_unique_order(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |hs|::hset_reset(@mutable bufs.hset_a);
     // Insert 24 handles to trigger inline -> spilled transition at 16.
     insert_range(@mutable bufs.hset_a, 1u32, 25u32, 1u32);
@@ -260,14 +265,27 @@ public machine test_handle_set_inline_spill_and_unique_order(
     )
         requires current_index <= end
         crashes? Trap
-        terminates by end - current_index {
+        terminates by end - current_index
+    {
         transition current_index < end {
-            true -> {
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(current_index, generation));
-                require_true(inserted.ok && inserted.inserted);
-                insert_range(set, current_index + 1u32, end, generation)
-            },
+            true -> insert_range_advance(set, current_index, end, generation),
             _ -> {}
+        }
+
+        machine insert_range_advance(
+            set: @mutable |hs|::HandleSet,
+            current_index: u32,
+            end: u32,
+            generation: u32
+        )
+            requires current_index <= end
+            crashes? Trap
+            terminates by end - current_index
+            requires current_index < end
+        {
+            let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(current_index, generation));
+            require_true(inserted.ok && inserted.inserted);
+            insert_range(set, current_index + 1u32, end, generation)
         }
     }
 
@@ -277,14 +295,25 @@ public machine test_handle_set_inline_spill_and_unique_order(
         generation: u32
     )
         crashes? Trap
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u32 {
-            true -> {
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(remaining, generation));
-                require_true(inserted.ok && inserted.inserted);
-                insert_range_rev(set, remaining - 1u32, generation)
-            },
+            true -> insert_range_rev_advance(set, remaining, generation),
             _ -> {}
+        }
+
+        machine insert_range_rev_advance(
+            set: @mutable |hs|::HandleSet,
+            remaining: u32,
+            generation: u32
+        )
+            crashes? Trap
+            terminates by remaining
+            requires remaining > 0u32
+        {
+            let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(remaining, generation));
+            require_true(inserted.ok && inserted.inserted);
+            insert_range_rev(set, remaining - 1u32, generation)
         }
     }
 }
@@ -293,7 +322,8 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |sa|::slot_arena_init(@mutable bufs.arena);
     require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 0u64);
 
@@ -420,7 +450,8 @@ public machine test_id_table_id_set_and_index_hasher(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Dense IdTable validation and lookup.
     let dense_ids: [u64; 3] = [4u64, 5u64, 6u64];
     let dr: |idt|::IdTableCheckResult = |idt|::id_table_validate_dense(@dense_ids[..]);
@@ -582,14 +613,24 @@ public machine test_id_table_id_set_and_index_hasher(
     )
         requires index <= |idt|::IDSET_OVERFLOW_CAP
         terminates by |idt|::IDSET_OVERFLOW_CAP - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < |idt|::IDSET_OVERFLOW_CAP {
-            true -> {
-                let outcome: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + index);
-                require_true(outcome.ok && outcome.inserted);
-                fill_sparse_cap(set, index + 1u64)
-            },
+            true -> fill_sparse_cap_advance(set, index),
             _ -> {}
+        }
+
+        machine fill_sparse_cap_advance(
+            set: @mutable |idt|::IdSet,
+            index: u64
+        )
+            requires index < |idt|::IDSET_OVERFLOW_CAP
+            terminates by |idt|::IDSET_OVERFLOW_CAP - index
+            crashes? Trap
+        {
+            let outcome: |idt|::IdSetInsertResult = |idt|::idset_insert(set, |idt|::IDSET_DENSE_BIT_LIMIT + index);
+            require_true(outcome.ok && outcome.inserted);
+            fill_sparse_cap(set, index + 1u64)
         }
     }
 }
@@ -598,7 +639,8 @@ public machine test_normalized_identity_set(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_a: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 5u64];
     let raw_b: [u64; 4] = [7u64, 3u64, 11u64, 5u64];
     require_true(|ns|::norm_set_from_slice(@mutable bufs.nset_a, @raw_a[..]));
@@ -672,13 +714,25 @@ public machine test_normalized_identity_set(
     )
         requires current <= end_exclusive
         terminates by end_exclusive - current
-        crashes? Trap {
+        crashes? Trap
+    {
         transition current < end_exclusive {
-            true -> {
-                require_true(|ns|::norm_set_insert(set, current));
-                fill_norm_range(set, current + 1u64, end_exclusive)
-            },
+            true -> fill_norm_range_advance(set, current, end_exclusive),
             _ -> {}
+        }
+
+        machine fill_norm_range_advance(
+            set: @mutable |ns|::NormalizedIdentitySet,
+            current: u64,
+            end_exclusive: u64
+        )
+            requires current <= end_exclusive
+            terminates by end_exclusive - current
+            crashes? Trap
+            requires current < end_exclusive
+        {
+            require_true(|ns|::norm_set_insert(set, current));
+            fill_norm_range(set, current + 1u64, end_exclusive)
         }
     }
 
@@ -688,13 +742,24 @@ public machine test_normalized_identity_set(
         limit: u64
     )
         requires cursor <= limit && limit <= buffer.length && limit <= 1000u64
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         transition cursor < limit {
-            true -> {
-                buffer[cursor] = cursor + 1000u64;
-                fill_u64_seq(buffer, cursor + 1u64, limit)
-            },
+            true -> fill_u64_seq_advance(buffer, cursor, limit),
             _ -> {}
+        }
+
+        machine fill_u64_seq_advance(
+            buffer: @mutable [u64],
+            cursor: u64,
+            limit: u64
+        )
+            requires cursor <= limit && limit <= buffer.length && limit <= 1000u64
+            terminates by limit - cursor
+            requires cursor < limit
+        {
+            buffer[cursor] = cursor + 1000u64;
+            fill_u64_seq(buffer, cursor + 1u64, limit)
         }
     }
 }
@@ -703,7 +768,8 @@ public machine test_hierarchy_arena(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |hi|::hierarchy_init(@mutable bufs.hier);
     require_true(|hi|::hierarchy_is_empty(@bufs.hier));
     require_true(|hi|::hierarchy_validate(@bufs.hier, @mutable bufs.hier_parents_256[..], @mutable bufs.hier_state_256[..], @mutable bufs.hier_chain_256[..]));
@@ -774,7 +840,8 @@ public machine test_ordered_root_arena(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ord|::ordered_roots_init(@mutable bufs.ordered);
     require_true(|ord|::ordered_roots_is_empty(@bufs.ordered));
 
@@ -854,7 +921,8 @@ public machine test_retained_arena_and_rows(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pages: [|ret|::RetainedPageMeta; 4];
     mutable page_count: u64 = 0u64;
     mutable page_by_slot: [u32; 16];
@@ -1124,7 +1192,8 @@ public machine test_paged_arena_and_text_interner(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Frontier containment and span_since across same-page and new-page transitions.
     let f0: |pg|::PagedArenaFrontier = |pg|::frontier_default();
     require_true(|pg|::frontier_is_valid(f0));
@@ -1391,7 +1460,8 @@ public machine test_rooted_arena_and_rows(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Page coordinate mapping and association handles across 128-slot page boundaries.
     require_true(|rt|::association_page_count(0u64) == 0u64);
     require_true(|rt|::association_page_count(1u64) == 1u64);
@@ -1702,7 +1772,8 @@ public machine test_wired_all_arena_entrypoints(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0. {wire}/wire.omg
     require_true(|ae|::arena_wire_accessor_kind_is_valid(1u8));
     require_true(!|ae|::arena_wire_accessor_kind_is_valid(255u8));
@@ -1767,7 +1838,8 @@ public machine test_unbounded_slice_views_and_index_hasher(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. IndexHasher typed writers match Rust `IndexHasher` (`index_map.rs`).
     let ih0: |ih|::IndexHasher = |ih|::index_hasher_new();
     let ih_u8: |ih|::IndexHasher = |ih|::index_hasher_write_u8(ih0, 42u8);
@@ -1961,14 +2033,28 @@ public machine test_unbounded_slice_views_and_index_hasher(
     )
         requires current <= end_exclusive && end_exclusive <= 1000u64
         terminates by end_exclusive - current
-        crashes? Trap {
+        crashes? Trap
+    {
         transition current < end_exclusive {
-            true -> {
-                let outcome: |hs|::HandleInsertResult = |hs|::hset_view_insert(view, items, buckets, |h|::handle_from_parts(current as u32, 1u32));
-                require_true(outcome.ok && outcome.inserted);
-                insert_handle_range(view, items, buckets, current + 1u64, end_exclusive)
-            },
+            true -> insert_handle_range_advance(view, items, buckets, current, end_exclusive),
             _ -> {}
+        }
+
+        machine insert_handle_range_advance(
+            view: @mutable |hs|::HandleSetView,
+            items: @mutable [|h|::Handle],
+            buckets: @mutable [u32],
+            current: u64,
+            end_exclusive: u64
+        )
+            requires current <= end_exclusive && end_exclusive <= 1000u64
+            terminates by end_exclusive - current
+            crashes? Trap
+            requires current < end_exclusive
+        {
+            let outcome: |hs|::HandleInsertResult = |hs|::hset_view_insert(view, items, buckets, |h|::handle_from_parts(current as u32, 1u32));
+            require_true(outcome.ok && outcome.inserted);
+            insert_handle_range(view, items, buckets, current + 1u64, end_exclusive)
         }
     }
 
@@ -1980,14 +2066,27 @@ public machine test_unbounded_slice_views_and_index_hasher(
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining > 0u64 {
-            true -> {
-                let allocated: |h|::OptHandle = |sa|::slot_arena_view_alloc(view, gens, occ, free_indices);
-                require_true(allocated.some);
-                alloc_slot_count(view, gens, occ, free_indices, remaining - 1u64)
-            },
+            true -> alloc_slot_count_advance(view, gens, occ, free_indices, remaining),
             _ -> {}
+        }
+
+        machine alloc_slot_count_advance(
+            view: @mutable |sa|::SlotArenaView,
+            gens: @mutable [u32],
+            occ: @mutable [bool8],
+            free_indices: @mutable [u32],
+            remaining: u64
+        )
+            terminates by remaining
+            crashes? Trap
+            requires remaining > 0u64
+        {
+            let allocated: |h|::OptHandle = |sa|::slot_arena_view_alloc(view, gens, occ, free_indices);
+            require_true(allocated.some);
+            alloc_slot_count(view, gens, occ, free_indices, remaining - 1u64)
         }
     }
 
@@ -1999,13 +2098,26 @@ public machine test_unbounded_slice_views_and_index_hasher(
     )
         requires current <= end_exclusive
         terminates by end_exclusive - current
-        crashes? Trap {
+        crashes? Trap
+    {
         transition current < end_exclusive {
-            true -> {
-                require_true(|ns|::norm_set_view_insert(view, items, current));
-                insert_norm_range(view, items, current + 1u64, end_exclusive)
-            },
+            true -> insert_norm_range_advance(view, items, current, end_exclusive),
             _ -> {}
+        }
+
+        machine insert_norm_range_advance(
+            view: @mutable |ns|::NormalizedIdentitySetView,
+            items: @mutable [u64],
+            current: u64,
+            end_exclusive: u64
+        )
+            requires current <= end_exclusive
+            terminates by end_exclusive - current
+            crashes? Trap
+            requires current < end_exclusive
+        {
+            require_true(|ns|::norm_set_view_insert(view, items, current));
+            insert_norm_range(view, items, current + 1u64, end_exclusive)
         }
     }
 }
@@ -2014,7 +2126,8 @@ public machine test_wired_arena_slice_and_into_entrypoints(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. arena_out_view_append_slice: positive append + capacity overflow fail-closed
     mutable out_bytes: [u8; 8];
     mutable oview: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 8u64, 0u64, 1u32);
@@ -2065,7 +2178,8 @@ public machine test_paged_frontier_and_slot_arena_invariants(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `span_since_frontier` must return an empty span when `frontier.generation > end.generation`
     //    or either frontier is invalid (generation == 0 or next_arena_index == 0).
     let f_gen5: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 5u32, next_arena_index: 3u32 };
@@ -2240,7 +2354,8 @@ public machine test_arena_table_range_and_page_hardening(
     bufs: @mutable ArenaTestBufs
 )
     satisfies ArenaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `text_index_insert` rejects any word whose low 32 bits (slot + 1) are zero, even with nonzero tag.
     mutable words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let bad_zero_slot_word: u64 = (0x1234_5678u64 << 32u64);

@@ -32,10 +32,10 @@ public machine begin_match(
         ..
     };
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-    transition {
+    let outcome: |parser_state|::Step = match {
         |input|::leading_paren_group_has_top_level_comma(stream, first) -> {
             mutable next: |arms|::Frame = frame;
-            transition stack.lists.pending_count <= 4294967295u64 {
+            match stack.lists.pending_count <= 4294967295u64 {
                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 true -> {
                     next.phase = |arms|::Phase::TupleSubject { subject_base: stack.lists.pending_count as u32 };
@@ -46,7 +46,8 @@ public machine begin_match(
         |input|::cursor_code(stream, first) == |input|::PUNCT_LEFT_BRACE ->
             match_arms(source, stream, generation, table, stack, depth, frame, |input|::cursor_advance(stream, first)),
         _ -> |parser_state|::descend_match(stack, depth, frame, first)
-    }
+    };
+    outcome
 }
 
 // As in parse.rs::match_value, a nested match can finish between two
@@ -64,7 +65,7 @@ machine finish_tuple_subjects(
 ) -> |parser_state|::Step {
     let end: u64 = stack.lists.pending_count;
     let pending: @[|relocation|::PageHandle] = |dynamic_buffer|::as_slice::<|relocation|::PageHandle>(@stack.pending);
-    transition {
+    let outcome: |parser_state|::Step = match {
         |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_BRACE ->
             |parser_state|::Step::Stop {
                 result: |parser_state|::ExpressionResult::Expected { code: |input|::PUNCT_LEFT_BRACE, site: opening }
@@ -73,13 +74,14 @@ machine finish_tuple_subjects(
             mutable next: |arms|::Frame = frame;
             next.subjects = |arms|::capture_subjects(table, generation, @pending[subject_base..end]);
             stack.lists.pending_count = subject_base;
-            transition next.subjects.count == 0u32 {
+            match next.subjects.count == 0u32 {
                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 false -> match_arms(source, stream, generation, table, stack, depth, next, |input|::cursor_advance(stream, opening))
             }
         },
         _ -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete }
-    }
+    };
+    outcome
 }
 
 public machine match_arms(
@@ -107,11 +109,11 @@ public machine match_arms(
         false -> |input|::cursor_code(stream, cursor)
     };
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
+    let outcome: |parser_state|::Step = match {
         code == |input|::PUNCT_RIGHT_BRACE && frame.arm_base == table.pending_arms -> |parser_state|::refuse(|parser_state|::ExpressionError::EmptyMatch, after),
         code == |input|::PUNCT_RIGHT_BRACE -> {
             let rows: |relocation|::PageHandleSpan = |arms|::publish(table, frame.arm_base, generation);
-            transition rows.count == 0u32 {
+            match rows.count == 0u32 {
                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 false -> {
                     let value: |values|::TableMatchExpression = |values|::TableMatchExpression { subjects: frame.subjects, arms: rows };
@@ -185,7 +187,7 @@ public machine match_arms(
                     },
                 false -> |input|::OptionalTokenOffset { .. }
             };
-            transition {
+            match {
                 frame.subjects.count > 0u32 && !split.found -> |parser_state|::refuse(|parser_state|::ExpressionError::MissingArrow, cursor),
                 _ -> {
                     match split.found && cursor.pos <= cursor.end && split.offset < cursor.end - cursor.pos {
@@ -196,18 +198,18 @@ public machine match_arms(
                     };
                     let word: @[u8] = |text|::spelling(source, span);
                     let after_name: |input|::ParserCursor = |input|::cursor_advance(stream, row);
-                    transition {
+                    match {
                         word.length == 1u64 && word[0u64] == 95u8 -> match_after_pattern(stream, stack, depth, next, after_name),
                         code == |input|::PUNCT_LEFT_PAREN && (frame.subjects.count > 1 || (frame.subjects.count == 1 && starts_positional_arm(stream, row))) -> {
                             let base: u64 = table.pattern_count as u64;
                             let count: u64 = frame.subjects.count as u64;
                             // Reserve one row before a component descends into a nested match.
-                            transition base < 4294967295 && base + count <= table.patterns.length && base + count <= 4294967295 {
+                            match base < 4294967295 && base + count <= table.patterns.length && base + count <= 4294967295 {
                                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                                 true -> {
                                     next.row_start = (base + 1) as u32;
                                     table.pattern_count = (base + count) as u32;
-                                    transition count == 1 {
+                                    match count == 1 {
                                         true -> positional_pattern(source, stream, table, stack, depth, next, row, 0u32),
                                         false -> tuple_components(source, stream, table, stack, depth, next, after_name, 0u32)
                                     }
@@ -217,7 +219,7 @@ public machine match_arms(
                         frame.subjects.count > 1 ->
                             |parser_state|::refuse(|parser_state|::ExpressionError::TupleArity { expected: frame.subjects.count, actual: 1u32 }, row),
                         frame.subjects.count == 1 && row.pos < row.end && row.end <= |tokens|::stream_kinds_len(stream) && |heads|::is_bare_binding_pattern_head(|tokens|::stream_kinds_range(stream, (row.pos as u64), (row.end as u64)), word) -> {
-                            transition !|parser_state|::ensure_match_slot(stack, depth) {
+                            match !|parser_state|::ensure_match_slot(stack, depth) {
                                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                                 false -> {
                                     let binding: |relocation|::PageHandle = |arms|::bind_subject(
@@ -227,14 +229,14 @@ public machine match_arms(
                                         @mutable stack.matches,
                                         next.subjects.start
                                     );
-                                    transition |parser_state|::set_decomp(
+                                    match |parser_state|::set_decomp(
                                             @mutable stack.match_decompositions,
                                             depth,
                                             |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }
                                         ) {
                                         false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                                         true -> {
-                                            transition binding.arena_index == 0 {
+                                            match binding.arena_index == 0 {
                                                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                                                 false -> match_after_pattern(stream, stack, depth, next, after_name)
                                             }
@@ -248,7 +250,8 @@ public machine match_arms(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine starts_positional_arm(
@@ -284,7 +287,7 @@ public machine read_positional_pattern(
     );
     mutable rest: |input|::ParserCursor = opening;
     rest.pos = |input|::bounded_pos(parsed.next_pos);
-    transition {
+    let outcome: |parser_state|::ExpressionResult = match {
         parsed.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS || parsed.row_len > 4294967295u64 - (first as u64) ->
             |parser_state|::ExpressionResult::Incomplete,
         parsed.status != |positional|::POS_OK ->
@@ -297,7 +300,8 @@ public machine read_positional_pattern(
             pattern.has_rest = parsed.has_rest;
             |parser_state|::ExpressionResult::Parsed { handle: |relocation|::PageHandle { .. }, rest: rest }
         }
-    }
+    };
+    outcome
 }
 
 // Keep a slot even for (), whose field span is empty.
@@ -316,14 +320,14 @@ machine positional_pattern(
     let slot: u64 = (frame.row_start as u64) + (offset as u64);
     mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
     let result: |parser_state|::ExpressionResult = read_positional_pattern(source, stream, table, opening, frame.subjects.start.generation, @mutable pattern);
-    transition result {
+    let outcome: |parser_state|::Step = match result {
         |parser_state|::ExpressionResult::Parsed { rest,.. } -> {
             mutable next: |arms|::Frame = frame;
-            transition slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
+            match slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 true -> {
                     |values|::expr_patterns_set(table, slot - 1, |values|::MatchPattern::Destructure { pattern: pattern });
-                    transition {
+                    match {
                         frame.subjects.count > 1 -> tuple_components(source, stream, table, stack, depth, frame, rest, offset + 1u32),
                         !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) ->
                             |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
@@ -333,7 +337,8 @@ machine positional_pattern(
             }
         },
         _ -> |parser_state|::Step::Stop { result: result }
-    }
+    };
+    outcome
 }
 
 // patterns/rows.rs::parse_tuple_pattern_arm. Wildcards and bare names
@@ -361,7 +366,7 @@ machine tuple_components(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     mutable next: |arms|::Frame = frame;
-    transition {
+    let outcome: |parser_state|::Step = match {
         offset != 0u32 && separator == |input|::PUNCT_LEFT_BRACE -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         offset != 0u32 && separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
             |parser_state|::Step::Stop {
@@ -370,7 +375,7 @@ machine tuple_components(
         code == |input|::PUNCT_RIGHT_PAREN -> {
             mutable site: |input|::ParserCursor = rest;
             site.pos = |input|::bounded_pos(frame.arm_start_token);
-            transition {
+            match {
                 offset != count -> |parser_state|::refuse(|parser_state|::ExpressionError::TupleArity { expected: count, actual: offset }, site),
                 !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) ->
                     |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
@@ -386,14 +391,14 @@ machine tuple_components(
             |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         _ -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            transition {
+            match {
                 |keywords|::lexeme_equals(word, "_") -> {
                     |values|::expr_patterns_set(table, slot - 1, |values|::MatchPattern::Wildcard);
                     tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
                 },
                 |heads|::is_bare_binding_pattern_head(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), word) -> {
                     let binding: |relocation|::PageHandle = |bindings|::binding_name(stream, cursor, table, frame.subjects.start.generation);
-                    transition binding.arena_index == 0 {
+                    match binding.arena_index == 0 {
                         true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                         false -> {
                             |values|::expr_patterns_set(
@@ -413,7 +418,8 @@ machine tuple_components(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine named_pattern(
@@ -429,10 +435,10 @@ public machine named_pattern(
 ) -> |parser_state|::Step
     reaches |virtual_memory|::OsPageMemory
 {
-    transition !|parser_state|::ensure_match_slot(stack, depth) {
+    let outcome: |parser_state|::Step = match !|parser_state|::ensure_match_slot(stack, depth) {
         true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         false -> {
-            transition depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+            match depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 true -> {
                     mutable decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
@@ -447,7 +453,7 @@ public machine named_pattern(
                         after_field
                     );
                     _ = |parser_state|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
-                    transition field_res {
+                    match field_res {
                         |named_fields|::Result::Test { field, start } -> |parser_state|::descend_field_value(stack, depth, next, field, start),
                         |named_fields|::Result::Parsed { rest } -> {
                             let pub_ok: bool8 = |named_fields|::publish(
@@ -460,7 +466,7 @@ public machine named_pattern(
                                 first
                             );
                             _ = |parser_state|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
-                            transition pub_ok {
+                            match pub_ok {
                                 true -> finish_named_pattern(source, stream, table, stack, depth, next, rest),
                                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete }
                             }
@@ -473,7 +479,7 @@ public machine named_pattern(
                         |named_fields|::Result::ProofSelectors { start } -> {
                             // The enclosing driver owns the statement page. Keep the arm
                             // in its current slot while it reads the selector suffix.
-                            transition |parser_state|::set_match_frame(@mutable stack.match_frames, depth, next) && |parser_state|::set_frame(
+                            match |parser_state|::set_match_frame(@mutable stack.match_frames, depth, next) && |parser_state|::set_frame(
                                     @mutable stack.frames,
                                     depth,
                                     |parser_state|::Frame::Match
@@ -487,7 +493,8 @@ public machine named_pattern(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_named_pattern(
@@ -502,18 +509,18 @@ machine finish_named_pattern(
     reaches |virtual_memory|::OsPageMemory
 {
     mutable next: |arms|::Frame = frame;
-    transition frame.phase {
+    let outcome: |parser_state|::Step = match frame.phase {
         |arms|::Phase::TuplePattern { offset, start_token } -> {
             let slot: u64 = (frame.row_start as u64) + (offset as u64);
             mutable site: |input|::ParserCursor = rest;
             site.pos = (start_token as u64) as u32;
             // Sibling tests must see only the enclosing bindings.
             stack.matches.bound = frame.binding_base;
-            transition depth >= |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+            match depth >= |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 false -> {
                     let decomp: |values|::TableDestructurePattern = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
-                    transition {
+                    match {
                         next.duplicate.end > next.duplicate.start ->
                             |parser_state|::refuse(|parser_state|::ExpressionError::DuplicateArmBinding { name: next.duplicate }, site),
                         decomp.proof_selectors.count != 0 -> |parser_state|::refuse(|parser_state|::ExpressionError::TupleProofSelector, site),
@@ -528,7 +535,8 @@ machine finish_named_pattern(
             }
         },
         _ -> match_after_pattern(stream, stack, depth, next, rest)
-    }
+    };
+    outcome
 }
 
 public machine resume_proof_selectors(
@@ -547,7 +555,7 @@ public machine resume_proof_selectors(
         false -> false,
         true -> |dynamic_buffer|::as_slice::<|parser_state|::Frame>(@stack.frames)[depth] in |parser_state|::Frame::Match
     };
-    transition is_match && depth < |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+    let outcome: |parser_state|::Step = match is_match && depth < |dynamic_buffer|::len::<|arms|::Frame>(@stack.match_frames) && depth < |dynamic_buffer|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
         true -> {
             mutable frame: |arms|::Frame = |dynamic_buffer|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth];
@@ -561,7 +569,7 @@ public machine resume_proof_selectors(
                 @mutable decomp
             );
             _ = |parser_state|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
-            transition result {
+            match result {
                 |parser_state|::ExpressionResult::Parsed { rest,.. } -> {
                     let pub_ok: bool8 = |named_fields|::publish(
                         source,
@@ -573,7 +581,7 @@ public machine resume_proof_selectors(
                         first
                     );
                     _ = |parser_state|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
-                    transition {
+                    match {
                         !pub_ok -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                         |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame, @decomp) ->
                             finish_named_pattern(source, stream, @mutable tables.expressions, stack, depth, frame, rest),
@@ -583,7 +591,8 @@ public machine resume_proof_selectors(
                 _ -> |parser_state|::Step::Stop { result: result }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_after_pattern(
@@ -600,18 +609,18 @@ machine match_after_pattern(
     let code: u8 = |input|::cursor_code(stream, boundary);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, boundary);
     mutable next: |arms|::Frame = frame;
-    transition {
+    let outcome: |parser_state|::Step = match {
         code == |parser_state|::ARROW && frame.duplicate.end > frame.duplicate.start -> {
             mutable site: |input|::ParserCursor = boundary;
             site.pos = |input|::bounded_pos(frame.arm_start_token);
             |parser_state|::refuse(|parser_state|::ExpressionError::DuplicateArmBinding { name: frame.duplicate }, site)
         },
         code == |parser_state|::ARROW && |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_BRACE -> {
-            transition depth == 18446744073709551615u64 || !|parser_state|::ensure_match_slot(stack, depth) {
+            match depth == 18446744073709551615u64 || !|parser_state|::ensure_match_slot(stack, depth) {
                 true -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 false -> {
                     next.phase = |arms|::Phase::Value;
-                    transition |parser_state|::set_match_frame(@mutable stack.match_frames, depth, next) && |parser_state|::set_frame(
+                    match |parser_state|::set_match_frame(@mutable stack.match_frames, depth, next) && |parser_state|::set_frame(
                             @mutable stack.frames,
                             depth,
                             |parser_state|::Frame::Match
@@ -637,7 +646,8 @@ machine match_after_pattern(
             |parser_state|::descend_match(stack, depth, next, |input|::cursor_advance(stream, rest))
         },
         _ -> |parser_state|::refuse(|parser_state|::ExpressionError::PatternTail, rest)
-    }
+    };
+    outcome
 }
 
 public machine match_value(
@@ -655,10 +665,10 @@ public machine match_value(
 {
     let code: u8 = |input|::cursor_code(stream, rest);
     mutable next: |arms|::Frame = frame;
-    transition frame.phase {
+    let outcome: |parser_state|::Step = match frame.phase {
         |arms|::Phase::Subject -> {
             next.subjects = |arms|::capture(table, value);
-            transition {
+            match {
                 next.subjects.count == 0u32 -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 code != |input|::PUNCT_LEFT_BRACE ->
                     |parser_state|::Step::Stop {
@@ -669,7 +679,7 @@ public machine match_value(
         },
         |arms|::Phase::TupleSubject { subject_base } -> {
             let tail: |input|::ParserCursor = |parser_state|::after_comma(stream, rest);
-            transition {
+            match {
                 !|parser_state|::push_value_in_place(stack, value) -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 |input|::cursor_code(stream, tail) == |input|::PUNCT_RIGHT_PAREN ->
                     finish_tuple_subjects(source, stream, generation, table, stack, depth, frame, subject_base as u64, |input|::cursor_advance(stream, tail)),
@@ -681,7 +691,7 @@ public machine match_value(
         },
         |arms|::Phase::TuplePattern { offset,.. } -> {
             let slot: u64 = (frame.row_start as u64) + (offset as u64);
-            transition slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
+            match slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
                 false -> |parser_state|::Step::Stop { result: |parser_state|::ExpressionResult::Incomplete },
                 true -> {
                     |values|::expr_patterns_set(table, slot - 1, |values|::MatchPattern::Value { value: value });
@@ -692,7 +702,7 @@ public machine match_value(
         |arms|::Phase::Value -> {
             let after: |input|::ParserCursor = |parser_state|::after_comma(stream, rest);
             let decomps: @[|values|::TableDestructurePattern] = |dynamic_buffer|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions);
-            transition {
+            match {
                 code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> |parser_state|::refuse(|parser_state|::ExpressionError::ArmComma, rest),
                 |input|::cursor_code(stream, after) == |input|::PUNCT_COMMA -> |parser_state|::refuse(|parser_state|::ExpressionError::ExtraArmComma, after),
                 depth >= decomps.length || !|arms|::push(stream, table, @mutable stack.matches, @frame, @decomps[depth], value, rest) ->
@@ -711,5 +721,6 @@ public machine match_value(
             };
             match_after_pattern(stream, stack, depth, next, rest)
         }
-    }
+    };
+    outcome
 }

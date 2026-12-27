@@ -89,8 +89,9 @@ public machine lookup_binding(
     rows: @[BindingRow],
     row_count: u64
 ) -> BindingLookup
-    requires row_count <= rows.length {
-    match bindings_machine != query_machine {
+    requires row_count <= rows.length
+{
+    transition bindings_machine != query_machine {
         true -> BindingLookup {
                 found: false,
                 cycle_index: 0u64,
@@ -110,8 +111,9 @@ machine lookup_binding_bsearch(
 ) -> BindingLookup
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: BindingLookup = match lo >= hi {
         true -> BindingLookup {
                 found: false,
                 cycle_index: 0u64,
@@ -156,7 +158,8 @@ machine lookup_binding_bsearch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_callee_purity(
@@ -164,7 +167,7 @@ machine check_callee_purity(
 ) -> u8 {
     let is_pure: bool8 = target.structural_param_count == 0u64 && target.termination == TERM_TERMINATES && !target.published_may_suspend && !target.published_may_block
         && target.crash_route_count == 0u64 && target.service_ceiling_count == 0u64 && target.sync_entry_count == 0u64;
-    match is_pure {
+    transition is_pure {
         true -> CALLEE_OK,
         false -> CALLEE_ERR_IMPURE
     }
@@ -177,8 +180,9 @@ public machine admit_pure_callee(
     machines: @[CalleeContractSummary],
     machine_count: u64
 ) -> u8
-    requires machine_count <= machines.length {
-    match callee_id == owner_machine {
+    requires machine_count <= machines.length
+{
+    let outcome: u8 = match callee_id == owner_machine {
         true -> CALLEE_ERR_SELF,
         false ->
             match callee_id > 0u64 && callee_id - 1u64 < machine_count {
@@ -191,7 +195,8 @@ public machine admit_pure_callee(
                 },
                 false -> find_and_check_callee(0u64, machine_count, callee_id, machines)
             }
-    }
+    };
+    outcome
 }
 
 machine find_and_check_callee(
@@ -202,8 +207,9 @@ machine find_and_check_callee(
 ) -> u8
     requires machine_index <= count
     requires count <= machines.length
-    terminates by count - machine_index {
-    match machine_index >= count {
+    terminates by count - machine_index
+{
+    let outcome: u8 = match machine_index >= count {
         true -> CALLEE_ERR_MISSING,
         false -> {
             let target: CalleeContractSummary = machines[machine_index];
@@ -212,7 +218,8 @@ machine find_and_check_callee(
                 false -> find_and_check_callee(machine_index + 1u64, count, callee_id, machines)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search in sorted `rank_blocks` to map block_id -> rank slot [0..rank_count).
@@ -227,8 +234,9 @@ machine find_rank_slot(
     requires lo <= hi
     requires hi <= rank_count
     requires rank_count <= rank_blocks.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> rank_count,
         false -> {
             let span: u64 = hi - lo;
@@ -248,7 +256,8 @@ machine find_rank_slot(
                 false -> rank_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_retained_rank_edge(
@@ -258,15 +267,17 @@ machine has_retained_rank_edge(
 ) -> bool8
     requires edge_index <= edge_count
     requires edge_count <= edge_mask.length
-    terminates by edge_count - edge_index {
-    match edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: bool8 = match edge_index >= edge_count {
         true -> false,
         false ->
             match edge_mask[edge_index] != 0u8 {
                 true -> true,
                 false -> has_retained_rank_edge(edge_index + 1u64, edge_count, edge_mask)
             }
-    }
+    };
+    outcome
 }
 
 // Kahn's topological sort over the retained rank-edge subgraph using flat CSR arrays
@@ -293,8 +304,9 @@ public machine is_acyclic_rank_subgraph(
     requires rank_count <= out_offsets.length - 1u64
     requires rank_count <= out_cursor.length
     requires edge_count <= out_targets.length
-    requires rank_count <= queue.length {
-    match has_retained_rank_edge(0u64, edge_count, edge_mask) {
+    requires rank_count <= queue.length
+{
+    let outcome: u8 = match has_retained_rank_edge(0u64, edge_count, edge_mask) {
         false -> 1u8,
         true -> {
             zero_u64(in_degree, 0u64, rank_count);
@@ -320,7 +332,8 @@ public machine is_acyclic_rank_subgraph(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u64(
@@ -330,14 +343,15 @@ machine zero_u64(
 )
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             buffer[index] = 0u64;
             zero_u64(buffer, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine count_filtered_edges(
@@ -358,8 +372,9 @@ machine count_filtered_edges(
     requires rank_count <= in_degree.length
     requires out_offsets.length > 0u64
     requires rank_count <= out_offsets.length - 1u64
-    terminates by edge_count - index {
-    match index >= edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index >= edge_count {
         true -> true,
         false -> {
             match edge_mask[index] == 0u8 {
@@ -386,7 +401,8 @@ machine count_filtered_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_sum_rank_offsets(
@@ -401,8 +417,9 @@ machine prefix_sum_rank_offsets(
     requires out_offsets.length > 0u64
     requires rank_count <= out_offsets.length - 1u64
     requires rank_count <= out_cursor.length
-    terminates by rank_count - slot {
-    match slot >= rank_count {
+    terminates by rank_count - slot
+{
+    let outcome: u64 = match slot >= rank_count {
         true -> running,
         false -> {
             let deg: u64 = out_offsets[slot + 1u64];
@@ -416,7 +433,8 @@ machine prefix_sum_rank_offsets(
             out_offsets[slot + 1u64] = next_running;
             prefix_sum_rank_offsets(slot + 1u64, rank_count, next_running, out_offsets, out_cursor)
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_filtered_edges(
@@ -435,7 +453,8 @@ machine scatter_filtered_edges(
     requires edge_count <= edges.length
     requires edge_count <= edge_mask.length
     requires rank_count <= out_cursor.length
-    terminates by edge_count - index {
+    terminates by edge_count - index
+{
     match index >= edge_count {
         true -> {},
         false -> {
@@ -462,7 +481,7 @@ machine scatter_filtered_edges(
             };
             scatter_filtered_edges(index + 1u64, rank_count, rank_blocks, edge_count, edges, edge_mask, out_cursor, out_targets)
         }
-    }
+    };
 }
 
 machine seed_zero_indegree(
@@ -475,8 +494,9 @@ machine seed_zero_indegree(
     requires slot <= rank_count
     requires rank_count <= in_degree.length
     requires rank_count <= queue.length
-    terminates by rank_count - slot {
-    match slot >= rank_count {
+    terminates by rank_count - slot
+{
+    let outcome: u64 = match slot >= rank_count {
         true -> q_tail,
         false -> {
             let next_tail: u64 = match in_degree[slot] == 0u64 && q_tail < queue.length {
@@ -488,7 +508,8 @@ machine seed_zero_indegree(
             };
             seed_zero_indegree(slot + 1u64, next_tail, rank_count, in_degree, queue)
         }
-    }
+    };
+    outcome
 }
 
 machine kahn_drain(
@@ -507,8 +528,9 @@ machine kahn_drain(
     requires rank_count <= out_offsets.length - 1u64
     requires rank_count <= queue.length
     requires q_head <= rank_count
-    terminates by rank_count - q_head {
-    match q_head >= q_tail || q_head >= rank_count {
+    terminates by rank_count - q_head
+{
+    let outcome: u64 = match q_head >= q_tail || q_head >= rank_count {
         true -> removed,
         false -> {
             let node: u64 = queue[q_head];
@@ -531,7 +553,8 @@ machine kahn_drain(
             };
             kahn_drain(q_head + 1u64, next_tail, next_removed, rank_count, in_degree, out_offsets, out_targets, queue)
         }
-    }
+    };
+    outcome
 }
 
 machine decrement_neighbors(
@@ -547,8 +570,9 @@ machine decrement_neighbors(
     requires end <= out_targets.length
     requires rank_count <= in_degree.length
     requires rank_count <= queue.length
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: u64 = match index >= end {
         true -> q_tail,
         false -> {
             let target: u64 = out_targets[index];
@@ -573,7 +597,8 @@ machine decrement_neighbors(
             };
             decrement_neighbors(index + 1u64, end, next_tail, rank_count, in_degree, out_targets, queue)
         }
-    }
+    };
+    outcome
 }
 
 machine all_edge_comparisons_valid(
@@ -583,15 +608,17 @@ machine all_edge_comparisons_valid(
 ) -> bool8
     requires index <= edge_count
     requires edge_count <= edges.length
-    terminates by edge_count - index {
-    match index >= edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index >= edge_count {
         true -> true,
         false ->
             match edges[index].comparison <= RANK_PRESERVING {
                 true -> all_edge_comparisons_valid(index + 1u64, edge_count, edges),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Settles strict-vs-preserving rank comparisons for one cycle using dense masks
@@ -625,8 +652,9 @@ public machine settle_cycle_comparisons(
     requires rank_count <= out_offsets.length - 1u64
     requires rank_count <= out_cursor.length
     requires edge_count <= out_targets.length
-    requires rank_count <= queue.length {
-    match !all_edge_comparisons_valid(0u64, edge_count, edges) {
+    requires rank_count <= queue.length
+{
+    let outcome: u8 = match !all_edge_comparisons_valid(0u64, edge_count, edges) {
         true -> SETTLE_ERR_GRAPH,
         false -> {
             let weak_count: u64 = mark_weak_candidates(0u64, 0u64, edge_count, edges, edge_verdicts, can_preserve, weak_mask, work_mask);
@@ -679,7 +707,8 @@ public machine settle_cycle_comparisons(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_weak_candidates(
@@ -698,8 +727,9 @@ machine mark_weak_candidates(
     requires edge_count <= can_preserve.length
     requires edge_count <= weak_mask.length
     requires edge_count <= preserves_mask.length
-    terminates by edge_count - index {
-    match index >= edge_count {
+    terminates by edge_count - index
+{
+    let outcome: u64 = match index >= edge_count {
         true -> weak_count,
         false -> {
             let row: RankEdgeRow = edges[index];
@@ -726,7 +756,8 @@ machine mark_weak_candidates(
             };
             mark_weak_candidates(index + 1u64, next_count, edge_count, edges, edge_verdicts, can_preserve, weak_mask, preserves_mask)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_weak_downgrades(
@@ -740,7 +771,8 @@ machine apply_weak_downgrades(
     requires edge_count <= weak_mask.length
     requires edge_count <= edges.length
     requires edge_count <= edge_verdicts.length
-    terminates by edge_count - index {
+    terminates by edge_count - index
+{
     match index >= edge_count {
         true -> {},
         false -> {
@@ -759,7 +791,7 @@ machine apply_weak_downgrades(
             };
             apply_weak_downgrades(index + 1u64, edge_count, weak_mask, edges, edge_verdicts)
         }
-    }
+    };
 }
 
 machine build_fixed_mask(
@@ -771,7 +803,8 @@ machine build_fixed_mask(
     requires index <= edge_count
     requires edge_count <= work_mask.length
     requires edge_count <= can_equal.length
-    terminates by edge_count - index {
+    terminates by edge_count - index
+{
     match index >= edge_count {
         true -> {},
         false -> {
@@ -782,7 +815,7 @@ machine build_fixed_mask(
             work_mask[index] = keep;
             build_fixed_mask(index + 1u64, edge_count, work_mask, can_equal)
         }
-    }
+    };
 }
 
 machine mark_equal_circuit_refusals(
@@ -796,7 +829,8 @@ machine mark_equal_circuit_refusals(
     requires edge_count <= weak_mask.length
     requires edge_count <= fixed_mask.length
     requires edge_count <= edge_verdicts.length
-    terminates by edge_count - index {
+    terminates by edge_count - index
+{
     match index >= edge_count {
         true -> {},
         false -> {
@@ -808,7 +842,7 @@ machine mark_equal_circuit_refusals(
             };
             mark_equal_circuit_refusals(index + 1u64, edge_count, weak_mask, fixed_mask, edge_verdicts)
         }
-    }
+    };
 }
 
 // Builds the flat lexicographic rank-comparison proposition tree
@@ -822,8 +856,10 @@ public machine build_lexicographic_goal(
     out_nodes: @mutable [GoalNode]
 ) -> GoalBuildResult
     requires arity <= after_vals.length
-    requires arity <= before_vals.length {
-    match arity == 0u64 || out_nodes.length == 0u64 || query_comparison > COMP_EQUAL || (query_comparison == COMP_CLAIMED && edge_claimed_comparison > RANK_PRESERVING) {
+    requires arity <= before_vals.length
+{
+    let outcome: GoalBuildResult = match arity == 0u64 || out_nodes.length == 0u64 || query_comparison > COMP_EQUAL || (query_comparison == COMP_CLAIMED
+            && edge_claimed_comparison > RANK_PRESERVING) {
         true -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: 0u64 },
         false -> {
             match query_comparison == COMP_EQUAL {
@@ -847,7 +883,8 @@ public machine build_lexicographic_goal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_equal_conjunction(
@@ -859,7 +896,8 @@ machine build_equal_conjunction(
     requires arity > 0u64
     requires arity <= after_vals.length
     requires arity <= before_vals.length
-    requires out_nodes.length > 0u64 {
+    requires out_nodes.length > 0u64
+{
     out_nodes[0u64] = GoalNode {
         kind: GOAL_EQ,
         left: after_vals[0u64],
@@ -880,8 +918,9 @@ machine build_equal_step(
     requires index <= arity
     requires arity <= after_vals.length
     requires arity <= before_vals.length
-    terminates by arity - index {
-    match index >= arity {
+    terminates by arity - index
+{
+    let outcome: GoalBuildResult = match index >= arity {
         true -> GoalBuildResult { ok: true, root_idx: cur_root, node_count: next_slot },
         false -> {
             match next_slot <= 18446744073709551613u64 && next_slot + 1u64 < out_nodes.length {
@@ -897,7 +936,8 @@ machine build_equal_step(
                 false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_lex_prefix(
@@ -910,8 +950,9 @@ machine build_lex_prefix(
 ) -> GoalBuildResult
     requires remaining <= after_vals.length
     requires remaining <= before_vals.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: GoalBuildResult = match remaining == 0u64 {
         true -> GoalBuildResult { ok: true, root_idx: tail_root, node_count: next_slot },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -938,5 +979,6 @@ machine build_lex_prefix(
                 false -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: next_slot }
             }
         }
-    }
+    };
+    outcome
 }

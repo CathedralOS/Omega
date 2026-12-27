@@ -40,7 +40,7 @@ public machine prepare_batch_page_entry0(
 ) -> bool8 {
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: bool8 = match file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> false,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[0];
@@ -52,7 +52,7 @@ public machine prepare_batch_page_entry0(
                 scope_slot
             );
             let selected: @|authored|::EntryImports = @scratch.selected;
-            transition {
+            match {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
                 !scratch.inputs.captured.product || file.source.start != 0 || file.source.len > used -> false,
                 !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> false,
@@ -73,7 +73,8 @@ public machine prepare_batch_page_entry0(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_prepared_batch_entry0(
@@ -87,11 +88,12 @@ public machine resolve_prepared_batch_entry0(
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: Anchor = match file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[0];
@@ -100,7 +102,7 @@ public machine resolve_prepared_batch_entry0(
             let split: u64 = delimiter(local, 58, 0);
             let second: u64 = split +| 1;
             let suffix: u64 = split +| 2;
-            transition {
+            match {
                 split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                 _ ->
                     locate(
@@ -118,7 +120,8 @@ public machine resolve_prepared_batch_entry0(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_batch_page(
@@ -133,7 +136,7 @@ public machine prepare_batch_page(
 ) -> bool8 {
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: bool8 = match source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> false,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[source_id];
@@ -143,7 +146,7 @@ public machine prepare_batch_page(
                 && (binding.module_scope == |symbols|::ROOT_SYMBOL || |symbols|::symbol_kind_get(@product.resolved, scope_slot) == |symbols|::KIND_MODULE)
                 && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
             let selected: @|authored|::EntryImports = @scratch.selected;
-            transition {
+            match {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> false,
                 !scratch.inputs.captured.product || file.source.start > used || file.source.len > used - file.source.start -> false,
                 !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> false,
@@ -164,7 +167,8 @@ public machine prepare_batch_page(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_prepared_batch(
@@ -181,11 +185,12 @@ public machine resolve_prepared_batch(
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: Anchor = match source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[source_id];
@@ -193,7 +198,7 @@ public machine resolve_prepared_batch(
             let split: u64 = delimiter(local, 58, 0);
             let second: u64 = split +| 1;
             let suffix: u64 = split +| 2;
-            transition {
+            match {
                 split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                 _ ->
                     locate(
@@ -211,7 +216,8 @@ public machine resolve_prepared_batch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_in_batch_entry0(
@@ -228,11 +234,12 @@ public machine resolve_in_batch_entry0(
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: Anchor = match file_count == 0 || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[0];
@@ -243,7 +250,7 @@ public machine resolve_in_batch_entry0(
                 @product.resolved,
                 scope_slot
             );
-            transition {
+            match {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || file.source.start != 0 || file.source.len > used -> missing,
                 !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
@@ -260,7 +267,7 @@ public machine resolve_in_batch_entry0(
                     let split: u64 = delimiter(local, 58, 0);
                     let second: u64 = split +| 1;
                     let suffix: u64 = split +| 2;
-                    transition {
+                    match {
                         split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                         _ -> {
                             |typing|::load_binding(binding, @mutable product.resolved);
@@ -283,7 +290,8 @@ public machine resolve_in_batch_entry0(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_in_batch(
@@ -303,11 +311,12 @@ public machine resolve_in_batch(
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let missing: Anchor = Anchor { .. };
     let used: u64 = scratch.inputs.prepared.byte_count;
     let file_count: u64 = scratch.inputs.prepared.file_count;
-    transition source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
+    let outcome: Anchor = match source_id >= file_count || file_count > scratch.inputs.files.length || used > product_pool.length {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[source_id];
@@ -316,7 +325,7 @@ public machine resolve_in_batch(
             let scope_ok: bool8 = binding.module_scope != 0 && binding.module_scope <= product.resolved.symbol_count && scope_slot < |symbols|::MAX_SYMBOLS
                 && (binding.module_scope == |symbols|::ROOT_SYMBOL || |symbols|::symbol_kind_get(@product.resolved, scope_slot) == |symbols|::KIND_MODULE)
                 && !|symbols|::module_in_build_scope_get(@product.resolved, scope_slot);
-            transition {
+            match {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || file.source.start > used || file.source.len > used - file.source.start -> missing,
                 !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) -> missing,
@@ -333,7 +342,7 @@ public machine resolve_in_batch(
                     let split: u64 = delimiter(local, 58, 0);
                     let second: u64 = split +| 1;
                     let suffix: u64 = split +| 2;
-                    transition {
+                    match {
                         split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                         _ -> {
                             |typing|::load_binding(binding, @mutable product.resolved);
@@ -356,7 +365,8 @@ public machine resolve_in_batch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve(
@@ -370,7 +380,8 @@ public machine resolve(
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let typed_pages: @|typing|::TypedBatch = @scratch_slabs.typed_pages;
     resolve_with_typed_pages(package, row, names, scratch, |hosted_pages|::slice_bytes(@scratch_slabs.product_pool), typed_pages, product, work, contract_bytes)
 }
@@ -387,9 +398,10 @@ machine resolve_with_typed_pages(
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let missing: Anchor = Anchor { .. };
-    transition typed_pages.ranges.length == 0 {
+    let outcome: Anchor = match typed_pages.ranges.length == 0 {
         true -> missing,
         false -> {
             let file: |custody|::SourceFile = scratch.inputs.files[0];
@@ -399,7 +411,7 @@ machine resolve_with_typed_pages(
             let used: u64 = scratch.inputs.prepared.byte_count;
             let captured: u64 = scratch.captured.used;
             let generation: u32 = binding.generation;
-            transition {
+            match {
                 !(scratch.resolution in |resolution|::ModuleResult::Complete) || !(scratch.typing_result in |typing|::ModuleResult::Complete) -> missing,
                 !scratch.inputs.captured.product || scratch.inputs.prepared.file_count == 0 || scratch.inputs.prepared.file_count > scratch.inputs.files.length ->
                     missing,
@@ -421,7 +433,7 @@ machine resolve_with_typed_pages(
                     let split: u64 = delimiter(local, 58, 0);
                     let second: u64 = split +| 1;
                     let suffix: u64 = split +| 2;
-                    transition {
+                    match {
                         split == 0 || split >= local.length || second >= local.length || suffix >= local.length || local[second] != 58 -> missing,
                         _ -> {
                             |typing|::load_binding(binding, @mutable product.resolved);
@@ -444,7 +456,8 @@ machine resolve_with_typed_pages(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine requirement_from_pools_prepared<'build_pool>(
@@ -471,7 +484,7 @@ machine requirement_from_pools_prepared<'build_pool>(
         |authored|::Target::Local { slot } -> slot == 0,
         _ -> false
     };
-    transition {
+    let outcome: @'build_pool [u8] = match {
         !issuer || !target -> empty,
         declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> empty,
         author.source_id != call.source_id || author.span.start >= author.span.end || author.span.end > call.span.start -> empty,
@@ -482,18 +495,19 @@ machine requirement_from_pools_prepared<'build_pool>(
                 @build_pool[start..start + size],
                 |imports|::requirement_path(@build_pool[start..start + size], declaration.operand.subject, names)
             );
-            transition {
+            match {
                 path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
-                    transition {
+                    match {
                         end <= 1 || end >= path.length -> empty,
                         _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine requirement_from_pools<'build_pool>(
@@ -522,7 +536,7 @@ machine requirement_from_pools<'build_pool>(
         |authored|::Target::Local { slot } -> slot == 0,
         _ -> false
     };
-    transition {
+    let outcome: @'build_pool [u8] = match {
         selected.count != 1 || !issuer || !target || selected.local_count != 1 || selected.used > selected.paths.length -> empty,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, product_pool) -> empty,
         declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> empty,
@@ -534,18 +548,19 @@ machine requirement_from_pools<'build_pool>(
                 @build_pool[start..start + size],
                 |imports|::requirement_path(@build_pool[start..start + size], declaration.operand.subject, names)
             );
-            transition {
+            match {
                 path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
-                    transition {
+                    match {
                         end <= 1 || end >= path.length -> empty,
                         _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // select_requirement has already matched the alias against the parsed
@@ -576,7 +591,7 @@ machine requirement<'pool>(
         |authored|::Target::Local { slot } -> slot == 0,
         _ -> false
     };
-    transition {
+    let outcome: @'pool [u8] = match {
         selected.count != 1 || !issuer || !target || selected.local_count != 1 || selected.used > selected.paths.length -> empty,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], file.path, pool) -> empty,
         declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> empty,
@@ -585,18 +600,19 @@ machine requirement<'pool>(
         start > pool.length || size != pool.length - start -> empty,
         _ -> {
             let path: @[u8] = |imports|::text(@pool[start..], |imports|::requirement_path(@pool[start..], declaration.operand.subject, names));
-            transition {
+            match {
                 path.length <= 1 -> empty,
                 _ -> {
                     let end: u64 = delimiter(path, 124, 1);
-                    transition {
+                    match {
                         end <= 1 || end >= path.length -> empty,
                         _ -> |imports|::text(path, |imports|::member(path, @path[1..end]))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine delimiter(
@@ -605,7 +621,8 @@ machine delimiter(
     at: u64
 ) -> u64
     requires at <= text.length
-    terminates by text.length - at {
+    terminates by text.length - at
+{
     transition {
         at >= text.length || text[at] == byte -> at,
         _ -> delimiter(text, byte, at + 1)
@@ -627,12 +644,13 @@ machine locate(
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Anchor = Anchor { .. };
     let trait_name: u32 = |symbols|::lookup_name_id(@resolved.names, service);
     let owner: u32 = |symbols|::find_child_by_name_and_kind(resolved, binding.module_scope, trait_name, |symbols|::KIND_TRAIT);
     let outer: u64 = (owner as u64) -| 1;
-    transition {
+    let outcome: Anchor = match {
         owner <= |symbols|::ROOT_SYMBOL || owner > resolved.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> missing,
         |symbols|::symbol_name_get(resolved, outer) != trait_name || !|symbols|::symbol_is_boundary_trait_get(resolved, outer) -> missing,
         |symbols|::type_parameters_get(resolved, outer).count != 0 || |symbols|::generic_binders_get(resolved, outer).lifetimes != 0 -> missing,
@@ -641,7 +659,7 @@ machine locate(
             let leaf: u32 = |symbols|::lookup_name_id(@resolved.names, name);
             let state: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, leaf, |symbols|::KIND_STATE);
             let slot: u64 = (state as u64) -| 1;
-            transition {
+            match {
                 root >= roots.count || root >= roots.items.length -> missing,
                 root >= |resolution|::symbols(resolved, binding.root_syms).length -> missing,
                 |typing|::lookup_page_root(roots, resolved, |resolution|::symbols(resolved, binding.root_syms), root, |symbols|::KIND_TRAIT) != owner -> missing,
@@ -662,7 +680,8 @@ machine locate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signature(
@@ -679,22 +698,23 @@ machine signature(
     work: @mutable |contracts|::Storage,
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Anchor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Anchor = Anchor { .. };
     let first: |syntax|::PageHandle = definition.machines.start;
     let base: u64 = (first.arena_index as u64) -| 1;
     let slot: u64 = (state as u64) -| 1;
     let used: u64 = roots.used as u64;
-    transition {
+    let outcome: Anchor = match {
         slot >= |symbols|::MAX_SYMBOLS || used > roots.members.length -> missing,
         _ -> {
             let at: u64 = |symbols|::symbol_decl_index_get(resolved, slot) as u64;
-            transition {
+            match {
                 at < base || at >= roots.signatures.items.length -> missing,
                 _ -> {
                     let method: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, at);
                     let index: u64 = (method.path.start.arena_index as u64) -| 1;
-                    transition {
+                    match {
                         index >= used || index >= roots.members.length -> missing,
                         |symbols|::machine_overloads_get(resolved, slot).parameters != method.parameters.start.arena_index || |symbols|::machine_overloads_get(resolved, slot).parameter_count != method.parameters.count ->
                             missing,
@@ -731,5 +751,6 @@ machine signature(
                 }
             }
         }
-    }
+    };
+    outcome
 }

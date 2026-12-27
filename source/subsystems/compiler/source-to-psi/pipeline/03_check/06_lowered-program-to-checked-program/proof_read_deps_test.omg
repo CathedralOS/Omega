@@ -11,25 +11,29 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |ir|::lowered_program_create() {
+    crashes? Trap
+{
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |checks|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |checks|::verdict_create() {
+    crashes? Trap
+{
+    let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |checks|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 public trait ProofReadDepsTests {
@@ -43,8 +47,9 @@ machine require_true(
 )
     crashes? Trap
     ensures condition
-    reaches |vm|::OsPageMemory {
-    match condition {
+    reaches |vm|::OsPageMemory
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -55,7 +60,8 @@ machine require_true(
 public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
     satisfies ProofReadDepsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Machines: A = 0, B = 1, C = 2, D = 3 (unrelated).
     // Call/read chain: A reads B, B reads C (with duplicate reads deduped in O(1)).
     mutable seen_marks: [u32; 8] = zero_value::<[u32; 8]>();
@@ -207,7 +213,8 @@ public machine test_proof_read_deps_body_vs_abi_invalidation_and_refusals()
 public machine test_live_stage06_captures_real_proof_read_deps_csr()
     satisfies ProofReadDepsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 3 real machines: 0 = callee(u64), 1 = caller() calling callee twice, 2 = unrelated().
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);

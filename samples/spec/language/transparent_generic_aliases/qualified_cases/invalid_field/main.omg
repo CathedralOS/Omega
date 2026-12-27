@@ -28,10 +28,10 @@ machine main()
     };
     let explicit: |choices|::Choice<u64> = saved.picked;
     let alias_again: |choices|::Chosen<u64> = explicit;
-    transition inspect(alias_again) == 42u64 && inspect(saved.empty) == 17u64 {
+    match inspect(alias_again) == 42u64 && inspect(saved.empty) == 17u64 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

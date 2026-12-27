@@ -48,10 +48,11 @@ public machine select_descriptor_prefix(
         accessor_handle: u64
     ) -> PrefixMatch
         requires position < steps.length
-        terminates by steps.length - position {
+        terminates by steps.length - position
+    {
         let step: PrefixStep = steps[position];
         let last: bool8 = position + 1u64 == steps.length;
-        transition {
+        let outcome: PrefixMatch = match {
             step.is_case && (position == 0u64 || last || steps[position - 1u64].is_case) -> PrefixMatch::Invalid,
             step.is_case -> scan(steps, field_accessor, formal_type, position + 1u64, accessor_handle),
             step.projected_type == 0u64 -> PrefixMatch::Invalid,
@@ -60,14 +61,15 @@ public machine select_descriptor_prefix(
                     true -> position + 1u64,
                     false -> accessor_handle
                 };
-                transition {
+                match {
                     !last -> scan(steps, field_accessor, formal_type, position + 1u64, handle),
                     handle == 0u64 -> PrefixMatch::Selected { length: position },
                     step.projected_type != formal_type -> PrefixMatch::Invalid,
                     _ -> PrefixMatch::Selected { length: handle - 1u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -111,19 +113,20 @@ public machine resolve_origin_chain(
         remaining: u64
     ) -> OriginResolveResult
         requires node_index < nodes.length, remaining <= nodes.length
-        terminates by remaining {
-        transition remaining == 0 || node_index == checkpoint {
+        terminates by remaining
+    {
+        let outcome: OriginResolveResult = match remaining == 0 || node_index == checkpoint {
             true -> OriginResolveResult { status: ORIGIN_CYCLE, .. },
             false -> {
                 let node: OriginNode = nodes[node_index];
-                transition {
+                match {
                     node.machine_id == 0 -> OriginResolveResult { status: ORIGIN_EMPTY, .. },
                     node.kind == SRC_KIND_FORMATION -> check_carrier(ORIGIN_FORMATION, node.carrier, expected_carrier),
                     node.kind == SRC_KIND_PROVIDER_FORMATION -> check_carrier(ORIGIN_PROVIDER_FORMATION, node.carrier, expected_carrier),
                     node.kind != SRC_KIND_INCOMING -> OriginResolveResult { status: ORIGIN_EMPTY, .. },
                     node.is_callback -> OriginResolveResult { status: ORIGIN_CALLBACK_REJECTED, .. },
                     node.machine_id == entry_machine -> {
-                        transition node.has_private_entry {
+                        match node.has_private_entry {
                             true -> check_carrier(ORIGIN_PRIVATE_ENTRY, node.private_entry_carrier, expected_carrier),
                             false -> OriginResolveResult { status: ORIGIN_NO_CALLER, .. }
                         }
@@ -139,7 +142,8 @@ public machine resolve_origin_chain(
                     _ -> OriginResolveResult { status: ORIGIN_NO_CALLER, .. }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_carrier(
@@ -147,7 +151,7 @@ public machine resolve_origin_chain(
         carrier: u64,
         expected_carrier: u64
     ) -> OriginResolveResult {
-        match carrier == expected_carrier {
+        transition carrier == expected_carrier {
             true -> OriginResolveResult {
                     status: ORIGIN_OK,
                     origin_kind: origin_kind,

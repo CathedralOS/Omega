@@ -83,13 +83,14 @@ machine frag_partition_point(
     byte_length: u64,
     point: u32
 ) -> u64 {
-    transition (byte_length == 0u64 || start > frags.length || byte_length > frags.length - start) {
+    let outcome: u64 = match (byte_length == 0u64 || start > frags.length || byte_length > frags.length - start) {
         true -> 0u64,
         false -> {
             let end_idx: u64 = start + byte_length;
             go(frags, start, start, end_idx, byte_length, point) - start
         }
-    }
+    };
+    outcome
 
     machine go(
         frags: @[UnitFragment],
@@ -101,19 +102,20 @@ machine frag_partition_point(
     ) -> u64
         requires base <= low_index && low_index <= upper_bound && upper_bound <= frags.length && remaining_span <= upper_bound - low_index
         ensures result >= base && result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition frags[mid].start <= point {
+                        match frags[mid].start <= point {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> go(frags, base, next_low, upper_bound, next_span, point),
                                     false -> low_index
                                 }
@@ -124,7 +126,8 @@ machine frag_partition_point(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -134,14 +137,16 @@ machine action_lower_bound(
     byte_length: u64,
     point: u32
 ) -> u64
-    ensures result <= byte_length {
-    transition (byte_length == 0u64 || start > actions.length || byte_length > actions.length - start) {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match (byte_length == 0u64 || start > actions.length || byte_length > actions.length - start) {
         true -> 0u64,
         false -> {
             let end_idx: u64 = start + byte_length;
             go(actions, start, start, end_idx, byte_length, point) - start
         }
-    }
+    };
+    outcome
 
     machine go(
         actions: @[UnitAction],
@@ -153,19 +158,20 @@ machine action_lower_bound(
     ) -> u64
         requires base <= low_index && low_index <= upper_bound && upper_bound <= actions.length && remaining_span <= upper_bound - low_index
         ensures result >= base && result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition actions[mid].point < point {
+                        match actions[mid].point < point {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match base <= next_low && next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> go(actions, base, next_low, upper_bound, next_span, point),
                                     false -> low_index
                                 }
@@ -176,7 +182,8 @@ machine action_lower_bound(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -189,22 +196,24 @@ machine action_matches_block(
     point: u32
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length || start > actions.length || index >= actions.length - start) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length || start > actions.length || index >= actions.length - start) {
         true -> false,
         false -> {
             let act: UnitAction = actions[start + index];
-            transition (act.point != point) {
+            match (act.point != point) {
                 true -> false,
                 false -> {
-                    transition (act.block == block) {
+                    match (act.block == block) {
                         true -> true,
                         false -> action_matches_block(actions, start, byte_length, index + 1u64, block, point)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frag_contains_point(
@@ -213,16 +222,17 @@ machine frag_contains_point(
     fpos: u64,
     point: u32
 ) -> bool8 {
-    transition (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
+    let outcome: bool8 = match (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
         true -> {
             let index: u64 = start + (fpos - 1u64);
-            transition (index < frags.length) {
+            match (index < frags.length) {
                 true -> point < frags[index].end,
                 false -> false
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine frag_contains_block_point(
@@ -232,10 +242,10 @@ machine frag_contains_block_point(
     block: u32,
     point: u32
 ) -> bool8 {
-    transition (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
+    let outcome: bool8 = match (fpos > 0u64 && fpos - 1u64 <= 18446744073709551615u64 - start) {
         true -> {
             let index: u64 = start + (fpos - 1u64);
-            transition (index < frags.length) {
+            match (index < frags.length) {
                 true -> {
                     let field_value: UnitFragment = frags[index];
                     field_value.block == block && point < field_value.end
@@ -244,7 +254,8 @@ machine frag_contains_block_point(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine unit_active_at_point(
@@ -253,15 +264,16 @@ public machine unit_active_at_point(
     actions: @[UnitAction],
     point: u32
 ) -> bool8 {
-    transition (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length || row.actions_len > actions.length - row.actions_start) {
+    let outcome: bool8 = match (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length
+            || row.actions_len > actions.length - row.actions_start) {
         true -> true,
         false -> {
             let fpos: u64 = frag_partition_point(frags, row.frags_start, row.frags_len, point);
-            transition (frag_contains_point(frags, row.frags_start, fpos, point)) {
+            match (frag_contains_point(frags, row.frags_start, fpos, point)) {
                 true -> true,
                 false -> {
                     let apos: u64 = action_lower_bound(actions, row.actions_start, row.actions_len, point);
-                    transition (apos < row.actions_len && row.actions_start <= actions.length && apos < actions.length - row.actions_start) {
+                    match (apos < row.actions_len && row.actions_start <= actions.length && apos < actions.length - row.actions_start) {
                         true -> {
                             actions[row.actions_start + apos].point == point
                         },
@@ -270,7 +282,8 @@ public machine unit_active_at_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unit_active_in_block_at_point(
@@ -280,11 +293,12 @@ public machine unit_active_in_block_at_point(
     block: u32,
     point: u32
 ) -> bool8 {
-    transition (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length || row.actions_len > actions.length - row.actions_start) {
+    let outcome: bool8 = match (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length
+            || row.actions_len > actions.length - row.actions_start) {
         true -> true,
         false -> {
             let fpos: u64 = frag_partition_point(frags, row.frags_start, row.frags_len, point);
-            transition (frag_contains_block_point(frags, row.frags_start, fpos, block, point)) {
+            match (frag_contains_block_point(frags, row.frags_start, fpos, block, point)) {
                 true -> true,
                 false -> {
                     let apos: u64 = action_lower_bound(actions, row.actions_start, row.actions_len, point);
@@ -292,7 +306,8 @@ public machine unit_active_in_block_at_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_arch_unit_row(
@@ -312,23 +327,24 @@ machine find_arch_unit_row(
         unit: u16
     ) -> u64
         requires low_index <= arch_units.length && remaining_span <= arch_units.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < arch_units.length - low_index {
+                match half_span < remaining_span && half_span < arch_units.length - low_index {
                     false -> arch_units.length,
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let current: u16 = arch_units[mid].unit;
-                        transition current == unit {
+                        match current == unit {
                             true -> mid,
                             false -> {
-                                transition current < unit {
+                                match current < unit {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= arch_units.length && next_span <= arch_units.length - next_low && next_span < remaining_span {
+                                        match next_low <= arch_units.length && next_span <= arch_units.length - next_low && next_span < remaining_span {
                                             true -> go(arch_units, next_low, next_span, unit),
                                             false -> arch_units.length
                                         }
@@ -341,7 +357,8 @@ machine find_arch_unit_row(
                 }
             },
             false -> arch_units.length
-        }
+        };
+        outcome
     }
 }
 
@@ -373,23 +390,25 @@ machine units_conflict_arch(
     point: u32
 ) -> bool8
     requires offset <= u_len
-    terminates by u_len - offset {
-    transition (u_start > all_units.length || u_len > all_units.length - u_start || arch_len > arch_units.length) {
+    terminates by u_len - offset
+{
+    let outcome: bool8 = match (u_start > all_units.length || u_len > all_units.length - u_start || arch_len > arch_units.length) {
         true -> true,
         false -> {
-            transition (offset >= u_len) {
+            match (offset >= u_len) {
                 true -> false,
                 false -> {
                     let unit: u16 = all_units[u_start + offset];
                     let ridx: u64 = find_arch_unit_row(arch_units, arch_len, unit);
-                    transition (arch_row_active(arch_units, arch_len, ridx, frags, actions, block, point)) {
+                    match (arch_row_active(arch_units, arch_len, ridx, frags, actions, block, point)) {
                         true -> true,
                         false -> units_conflict_arch(all_units, u_start, u_len, offset + 1u64, arch_units, arch_len, frags, actions, block, point)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine units_any_reserved(
@@ -401,21 +420,23 @@ machine units_any_reserved(
     reserved_len: u64
 ) -> bool8
     requires offset <= u_len
-    terminates by u_len - offset {
-    transition (u_start > all_units.length || u_len > all_units.length - u_start || reserved_len > reserved.length) {
+    terminates by u_len - offset
+{
+    let outcome: bool8 = match (u_start > all_units.length || u_len > all_units.length - u_start || reserved_len > reserved.length) {
         true -> true,
         false -> {
-            transition (offset >= u_len) {
+            match (offset >= u_len) {
                 true -> false,
                 false -> {
-                    transition (|avail|::binary_search_u16(reserved, reserved_len, all_units[u_start + offset])) {
+                    match (|avail|::binary_search_u16(reserved, reserved_len, all_units[u_start + offset])) {
                         true -> true,
                         false -> units_any_reserved(all_units, u_start, u_len, offset + 1u64, reserved, reserved_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine view_conflicts_at_point(
@@ -431,10 +452,10 @@ public machine view_conflicts_at_point(
     point: u32,
     check_write_units: bool8
 ) -> bool8 {
-    transition (reserved_len > reserved.length || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || arch_len > arch_units.length) {
+    let outcome: bool8 = match (reserved_len > reserved.length || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || arch_len > arch_units.length) {
         true -> true,
         false -> {
-            transition (units_any_reserved(all_units, view.units_start, view.units_len, 0u64, reserved, reserved_len) || units_any_reserved(
+            match (units_any_reserved(all_units, view.units_start, view.units_len, 0u64, reserved, reserved_len) || units_any_reserved(
                     all_units,
                     view.write_units_start,
                     view.write_units_len,
@@ -444,10 +465,10 @@ public machine view_conflicts_at_point(
                 )) {
                 true -> true,
                 false -> {
-                    transition (units_conflict_arch(all_units, view.units_start, view.units_len, 0u64, arch_units, arch_len, frags, actions, block, point)) {
+                    match (units_conflict_arch(all_units, view.units_start, view.units_len, 0u64, arch_units, arch_len, frags, actions, block, point)) {
                         true -> true,
                         false -> {
-                            transition (check_write_units) {
+                            match (check_write_units) {
                                 true ->
                                     units_conflict_arch(
                                         all_units,
@@ -468,7 +489,8 @@ public machine view_conflicts_at_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CandidateCollectResult [copy] {
@@ -494,13 +516,13 @@ machine try_push_candidate(
     out_pool: @mutable [u16],
     out_pos: u64
 ) -> CandidateCollectResult {
-    transition (ok) {
+    let outcome: CandidateCollectResult = match (ok) {
         true -> {
             let vidx: u64 = |avail|::lookup_view_index(views, view_len, vid);
-            transition (vidx < view_len && vidx < views.length) {
+            match (vidx < view_len && vidx < views.length) {
                 true -> {
                     let value: |avail|::RegisterViewDesc = views[vidx];
-                    transition (value.allocatable && !view_conflicts_at_point(
+                    match (value.allocatable && !view_conflicts_at_point(
                             value,
                             all_units,
                             reserved,
@@ -514,7 +536,7 @@ machine try_push_candidate(
                             check_write_units
                         )) {
                         true -> {
-                            transition (out_pos < out_pool.length) {
+                            match (out_pos < out_pool.length) {
                                 true -> {
                                     out_pool[out_pos] = vid;
                                     CandidateCollectResult { ok: true, pool_len: out_pos + 1u64 }
@@ -529,7 +551,8 @@ machine try_push_candidate(
             }
         },
         false -> CandidateCollectResult { ok: true, pool_len: out_pos }
-    }
+    };
+    outcome
 }
 
 machine collect_unconstrained_candidates_loop(
@@ -556,11 +579,12 @@ machine collect_unconstrained_candidates_loop(
     out_pos: u64
 ) -> CandidateCollectResult
     requires offset <= cv_len
-    terminates by cv_len - offset {
-    transition (cv_start > class_view_ids.length || cv_len > class_view_ids.length - cv_start) {
+    terminates by cv_len - offset
+{
+    let outcome: CandidateCollectResult = match (cv_start > class_view_ids.length || cv_len > class_view_ids.length - cv_start) {
         true -> CandidateCollectResult { ok: false, pool_len: out_pos },
         false -> {
-            transition (offset >= cv_len) {
+            match (offset >= cv_len) {
                 true -> CandidateCollectResult { ok: true, pool_len: out_pos },
                 false -> {
                     let vid: u16 = class_view_ids[cv_start + offset];
@@ -583,7 +607,7 @@ machine collect_unconstrained_candidates_loop(
                         out_pool,
                         out_pos
                     );
-                    transition (!pushed.ok) {
+                    match (!pushed.ok) {
                         true -> pushed,
                         false ->
                             collect_unconstrained_candidates_loop(
@@ -613,7 +637,8 @@ machine collect_unconstrained_candidates_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_u16(
@@ -624,21 +649,23 @@ machine slices_equal_u16(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition (offset >= byte_length) {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match (offset >= byte_length) {
         true -> true,
         false -> {
-            transition (a_start > buffer.length || b_start > buffer.length || offset >= buffer.length - a_start || offset >= buffer.length - b_start) {
+            match (a_start > buffer.length || b_start > buffer.length || offset >= buffer.length - a_start || offset >= buffer.length - b_start) {
                 true -> false,
                 false -> {
-                    transition (buffer[a_start + offset] != buffer[b_start + offset]) {
+                    match (buffer[a_start + offset] != buffer[b_start + offset]) {
                         true -> false,
                         false -> slices_equal_u16(buffer, a_start, b_start, byte_length, offset + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_write_point(
@@ -649,17 +676,19 @@ machine is_write_point(
     point: u32
 ) -> bool8
     requires offset <= o_len
-    terminates by o_len - offset {
-    transition (offset >= o_len || o_start > occurrences.length || offset >= occurrences.length - o_start) {
+    terminates by o_len - offset
+{
+    let outcome: bool8 = match (offset >= o_len || o_start > occurrences.length || offset >= occurrences.length - o_start) {
         true -> false,
         false -> {
             let occ: VirtualOccurrence = occurrences[o_start + offset];
-            transition (occ.point == point && (occ.access == ACCESS_DEF || occ.access == ACCESS_USE_DEF)) {
+            match (occ.point == point && (occ.access == ACCESS_DEF || occ.access == ACCESS_USE_DEF)) {
                 true -> true,
                 false -> is_write_point(occurrences, o_start, o_len, offset + 1u64, point)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prev_span_matches(
@@ -670,25 +699,27 @@ machine prev_span_matches(
     cand_start: u64,
     cand_len: u64
 ) -> bool8 {
-    transition (span_count > frag_span_offset && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
+    let outcome: bool8 = match (span_count > frag_span_offset && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
         true -> {
             let prev: LegalitySpan = out_spans[span_count - 1u64];
             prev.cands_len == cand_len && slices_equal_u16(pool, prev.cands_start, cand_start, cand_len, 0u64)
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine sat_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    transition (left >= right) {
+    let outcome: u64 = match (left >= right) {
         true -> {
             left - right
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine merge_or_push_span(
@@ -703,7 +734,7 @@ machine merge_or_push_span(
     cand_len: u64
 ) -> SpanComputeResult {
     let can_merge: bool8 = prev_span_matches(out_spans, frag_span_offset, span_count, pool, cand_start, cand_len);
-    transition (can_merge && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
+    let outcome: SpanComputeResult = match (can_merge && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
         true -> {
             let prev: LegalitySpan = out_spans[span_count - 1u64];
             out_spans[span_count - 1u64] = LegalitySpan {
@@ -723,7 +754,7 @@ machine merge_or_push_span(
             }
         },
         false -> {
-            transition (span_count >= out_spans.length || cand_len > pool.length || cand_start > pool.length - cand_len) {
+            match (span_count >= out_spans.length || cand_len > pool.length || cand_start > pool.length - cand_len) {
                 true ->
                     SpanComputeResult {
                         status: LEGAL_ERR_CAPACITY,
@@ -752,7 +783,8 @@ machine merge_or_push_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine first_vfrag_block(
@@ -801,16 +833,18 @@ machine occurrences_valid_loop(
     offset: u64
 ) -> bool8
     requires o_start <= occurrences.length && o_len <= occurrences.length - o_start && offset <= o_len
-    terminates by o_len - offset {
-    transition (offset >= o_len) {
+    terminates by o_len - offset
+{
+    let outcome: bool8 = match (offset >= o_len) {
         true -> true,
         false -> {
-            transition (occurrences[o_start + offset].access > ACCESS_USE_DEF) {
+            match (occurrences[o_start + offset].access > ACCESS_USE_DEF) {
                 true -> false,
                 false -> occurrences_valid_loop(occurrences, o_start, o_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_live_point_spans(
@@ -847,7 +881,7 @@ public machine compute_live_point_spans(
         || avail_start > available.length || avail_len > available.length - avail_start || view_len > views.length || reserved_len > reserved.length
         || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || arch_len > arch_units.length || vf_start > vfrags.length || vf_len > vfrags.length - vf_start
         || c_start > constraints.length || c_len > constraints.length - c_start || o_start > occurrences.length || o_len > occurrences.length - o_start;
-    transition (bad_slices) {
+    let outcome: SpanComputeResult = match (bad_slices) {
         true -> SpanComputeResult {
                 status: LEGAL_ERR_CAPACITY,
                 error_view: 0u16,
@@ -857,7 +891,7 @@ public machine compute_live_point_spans(
                 cand_pool_len: 0u64
             },
         false -> {
-            transition (!occurrences_valid_loop(occurrences, o_start, o_len, 0u64)) {
+            match (!occurrences_valid_loop(occurrences, o_start, o_len, 0u64)) {
                 true ->
                     SpanComputeResult {
                         status: LEGAL_ERR_CAPACITY,
@@ -919,7 +953,8 @@ public machine compute_live_point_spans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compute_vfrags_loop(
@@ -958,8 +993,9 @@ machine compute_vfrags_loop(
     pool_len: u64
 ) -> SpanComputeResult
     requires vf_idx <= vf_len
-    terminates by vf_len - vf_idx {
-    transition (vf_idx >= vf_len) {
+    terminates by vf_len - vf_idx
+{
+    let selected_outcome: SpanComputeResult = match (vf_idx >= vf_len) {
         true -> SpanComputeResult {
                 status: LEGAL_OK,
                 error_view: 0u16,
@@ -969,7 +1005,7 @@ machine compute_vfrags_loop(
                 cand_pool_len: pool_len
             },
         false -> {
-            transition (vf_start > vfrags.length || vf_idx >= vfrags.length - vf_start) {
+            match (vf_start > vfrags.length || vf_idx >= vfrags.length - vf_start) {
                 true ->
                     SpanComputeResult {
                         status: LEGAL_ERR_CAPACITY,
@@ -981,7 +1017,7 @@ machine compute_vfrags_loop(
                     },
                 false -> {
                     let frag: VirtualFragment = vfrags[vf_start + vf_idx];
-                    transition (frag.start <= frag.end) {
+                    match (frag.start <= frag.end) {
                         false ->
                             SpanComputeResult {
                                 status: LEGAL_ERR_POINT_OVERFLOW,
@@ -1027,7 +1063,7 @@ machine compute_vfrags_loop(
                                 out_pool,
                                 pool_len
                             );
-                            transition (outcome.status != LEGAL_OK) {
+                            match (outcome.status != LEGAL_OK) {
                                 true -> outcome,
                                 false ->
                                     compute_vfrags_loop(
@@ -1071,7 +1107,8 @@ machine compute_vfrags_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine compute_frag_points_loop(
@@ -1110,8 +1147,9 @@ machine compute_frag_points_loop(
     pool_len: u64
 ) -> SpanComputeResult
     requires point <= frag_end
-    terminates by frag_end - point {
-    transition (point >= frag_end) {
+    terminates by frag_end - point
+{
+    let outcome: SpanComputeResult = match (point >= frag_end) {
         true -> SpanComputeResult {
                 status: LEGAL_OK,
                 error_view: 0u16,
@@ -1122,7 +1160,7 @@ machine compute_frag_points_loop(
             },
         false -> {
             let fixed: |fv|::FixedViewResult = resolve_fixed_at_point(pinned, constraints, c_start, c_len, block, point, has_entry, entry_block, entry_point);
-            transition (fixed.status == |fv|::FIXED_AMBIGUOUS) {
+            match (fixed.status == |fv|::FIXED_AMBIGUOUS) {
                 true ->
                     SpanComputeResult {
                         status: LEGAL_ERR_ILLEGAL_FIXED_VIEW,
@@ -1135,10 +1173,10 @@ machine compute_frag_points_loop(
                 false -> {
                     let is_write: bool8 = is_write_point(occurrences, o_start, o_len, 0u64, point);
                     let cand_start: u64 = pool_len;
-                    transition (fixed.status == |fv|::FIXED_ONE) {
+                    match (fixed.status == |fv|::FIXED_ONE) {
                         true -> {
                             let vidx: u64 = |avail|::lookup_view_index(views, view_len, fixed.view);
-                            transition (vidx >= view_len || vidx >= views.length) {
+                            match (vidx >= view_len || vidx >= views.length) {
                                 true ->
                                     SpanComputeResult {
                                         status: LEGAL_ERR_UNKNOWN_FIXED_VIEW,
@@ -1150,7 +1188,7 @@ machine compute_frag_points_loop(
                                     },
                                 false -> {
                                     let value: |avail|::RegisterViewDesc = views[vidx];
-                                    transition (value.class_id != reg_class) {
+                                    match (value.class_id != reg_class) {
                                         true ->
                                             SpanComputeResult {
                                                 status: LEGAL_ERR_UNKNOWN_FIXED_VIEW,
@@ -1161,7 +1199,7 @@ machine compute_frag_points_loop(
                                                 cand_pool_len: pool_len
                                             },
                                         false -> {
-                                            transition (view_conflicts_at_point(
+                                            match (view_conflicts_at_point(
                                                     value,
                                                     all_units,
                                                     reserved,
@@ -1184,7 +1222,7 @@ machine compute_frag_points_loop(
                                                         cand_pool_len: pool_len
                                                     },
                                                 false -> {
-                                                    transition (cand_start >= out_pool.length) {
+                                                    match (cand_start >= out_pool.length) {
                                                         true ->
                                                             SpanComputeResult {
                                                                 status: LEGAL_ERR_CAPACITY,
@@ -1207,7 +1245,7 @@ machine compute_frag_points_loop(
                                                                 cand_start,
                                                                 1u64
                                                             );
-                                                            transition (step.status != LEGAL_OK) {
+                                                            match (step.status != LEGAL_OK) {
                                                                 true -> step,
                                                                 false ->
                                                                     compute_frag_points_loop(
@@ -1279,7 +1317,7 @@ machine compute_frag_points_loop(
                                 out_pool,
                                 cand_start
                             );
-                            transition (!collected.ok) {
+                            match (!collected.ok) {
                                 true ->
                                     SpanComputeResult {
                                         status: LEGAL_ERR_CAPACITY,
@@ -1291,7 +1329,7 @@ machine compute_frag_points_loop(
                                     },
                                 false -> {
                                     let cand_len: u64 = sat_sub_u64(collected.pool_len, cand_start);
-                                    transition (cand_len == 0u64) {
+                                    match (cand_len == 0u64) {
                                         true ->
                                             SpanComputeResult {
                                                 status: LEGAL_ERR_NO_CANDIDATE_VIEWS,
@@ -1313,7 +1351,7 @@ machine compute_frag_points_loop(
                                                 cand_start,
                                                 cand_len
                                             );
-                                            transition (step.status != LEGAL_OK) {
+                                            match (step.status != LEGAL_OK) {
                                                 true -> step,
                                                 false ->
                                                     compute_frag_points_loop(
@@ -1361,7 +1399,8 @@ machine compute_frag_points_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine min_u32(
@@ -1395,21 +1434,22 @@ machine diff_frags_loop(
     limit: u32
 ) -> u32
     requires index <= left.frags_len
-    terminates by left.frags_len - index {
-    transition (index >= left.frags_len || index >= right.frags_len) {
+    terminates by left.frags_len - index
+{
+    let outcome: u32 = match (index >= left.frags_len || index >= right.frags_len) {
         true -> {
-            transition (left.frags_len == right.frags_len) {
+            match (left.frags_len == right.frags_len) {
                 true -> limit,
                 false -> {
-                    transition (index < left.frags_len) {
+                    match (index < left.frags_len) {
                         true -> {
-                            transition (left.frags_start <= left_frags.length && index < left_frags.length - left.frags_start) {
+                            match (left.frags_start <= left_frags.length && index < left_frags.length - left.frags_start) {
                                 true -> min_u32(limit, left_frags[left.frags_start + index].start),
                                 false -> 0u32
                             }
                         },
                         false -> {
-                            transition (index < right.frags_len && right.frags_start <= right_frags.length && index < right_frags.length - right.frags_start) {
+                            match (index < right.frags_len && right.frags_start <= right_frags.length && index < right_frags.length - right.frags_start) {
                                 true -> min_u32(limit, right_frags[right.frags_start + index].start),
                                 false -> 0u32
                             }
@@ -1419,15 +1459,15 @@ machine diff_frags_loop(
             }
         },
         false -> {
-            transition (left.frags_start > left_frags.length || index >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
+            match (left.frags_start > left_frags.length || index >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
                     || index >= right_frags.length - right.frags_start) {
                 true -> 0u32,
                 false -> {
                     let first: UnitFragment = left_frags[left.frags_start + index];
                     let second: UnitFragment = right_frags[right.frags_start + index];
-                    transition (first.block != second.block || first.start != second.start || first.end != second.end) {
+                    match (first.block != second.block || first.start != second.start || first.end != second.end) {
                         true -> {
-                            transition (first.block == second.block && first.start == second.start) {
+                            match (first.block == second.block && first.start == second.start) {
                                 true -> min_u32(limit, min_u32(first.end, second.end)),
                                 false -> min_u32(limit, min_u32(first.start, second.start))
                             }
@@ -1437,7 +1477,8 @@ machine diff_frags_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine diff_actions_loop(
@@ -1449,21 +1490,22 @@ machine diff_actions_loop(
     limit: u32
 ) -> u32
     requires index <= left.actions_len
-    terminates by left.actions_len - index {
-    transition (index >= left.actions_len || index >= right.actions_len) {
+    terminates by left.actions_len - index
+{
+    let outcome: u32 = match (index >= left.actions_len || index >= right.actions_len) {
         true -> {
-            transition (left.actions_len == right.actions_len) {
+            match (left.actions_len == right.actions_len) {
                 true -> limit,
                 false -> {
-                    transition (index < left.actions_len) {
+                    match (index < left.actions_len) {
                         true -> {
-                            transition (left.actions_start <= left_actions.length && index < left_actions.length - left.actions_start) {
+                            match (left.actions_start <= left_actions.length && index < left_actions.length - left.actions_start) {
                                 true -> min_u32(limit, left_actions[left.actions_start + index].point),
                                 false -> 0u32
                             }
                         },
                         false -> {
-                            transition (index < right.actions_len && right.actions_start <= right_actions.length && index < right_actions.length - right.actions_start) {
+                            match (index < right.actions_len && right.actions_start <= right_actions.length && index < right_actions.length - right.actions_start) {
                                 true -> min_u32(limit, right_actions[right.actions_start + index].point),
                                 false -> 0u32
                             }
@@ -1473,20 +1515,21 @@ machine diff_actions_loop(
             }
         },
         false -> {
-            transition (left.actions_start > left_actions.length || index >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
+            match (left.actions_start > left_actions.length || index >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
                     || index >= right_actions.length - right.actions_start) {
                 true -> 0u32,
                 false -> {
                     let first: UnitAction = left_actions[left.actions_start + index];
                     let second: UnitAction = right_actions[right.actions_start + index];
-                    transition (first.block != second.block || first.point != second.point) {
+                    match (first.block != second.block || first.point != second.point) {
                         true -> min_u32(limit, min_u32(first.point, second.point)),
                         false -> diff_actions_loop(left, left_actions, right, right_actions, index + 1u64, limit)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_domains_limit(
@@ -1497,13 +1540,14 @@ machine block_domains_limit(
     index: u64
 ) -> u32
     requires index <= prev_len
-    terminates by prev_len - index {
-    transition (index >= prev_len || index >= curr_len) {
+    terminates by prev_len - index
+{
+    let outcome: u32 = match (index >= prev_len || index >= curr_len) {
         true -> {
-            transition (prev_len == curr_len) {
+            match (prev_len == curr_len) {
                 true -> 4294967295u32,
                 false -> {
-                    transition (index == 0u64 || index - 1u64 >= curr.length) {
+                    match (index == 0u64 || index - 1u64 >= curr.length) {
                         true -> 0u32,
                         false -> curr[index - 1u64].end
                     }
@@ -1511,14 +1555,14 @@ machine block_domains_limit(
             }
         },
         false -> {
-            transition (index >= prev.length || index >= curr.length) {
+            match (index >= prev.length || index >= curr.length) {
                 true -> 0u32,
                 false -> {
                     let left: BlockDomain = prev[index];
                     let block_entry: BlockDomain = curr[index];
-                    transition (left.block != block_entry.block || left.start != block_entry.start || left.end != block_entry.end) {
+                    match (left.block != block_entry.block || left.start != block_entry.start || left.end != block_entry.end) {
                         true -> {
-                            transition (index == 0u64) {
+                            match (index == 0u64) {
                                 true -> 0u32,
                                 false -> curr[index - 1u64].end
                             }
@@ -1528,7 +1572,8 @@ machine block_domains_limit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine row_earliest_frag_point(
@@ -1536,15 +1581,16 @@ machine row_earliest_frag_point(
     frags: @[UnitFragment],
     limit: u32
 ) -> u32 {
-    transition (row.frags_len > 0u64) {
+    let outcome: u32 = match (row.frags_len > 0u64) {
         true -> {
-            transition (row.frags_start < frags.length) {
+            match (row.frags_start < frags.length) {
                 true -> min_u32(limit, frags[row.frags_start].start),
                 false -> 0u32
             }
         },
         false -> limit
-    }
+    };
+    outcome
 }
 
 machine row_earliest_point(
@@ -1554,15 +1600,16 @@ machine row_earliest_point(
     limit: u32
 ) -> u32 {
     let lim1: u32 = row_earliest_frag_point(row, frags, limit);
-    transition (row.actions_len > 0u64) {
+    let outcome: u32 = match (row.actions_len > 0u64) {
         true -> {
-            transition (row.actions_start < actions.length) {
+            match (row.actions_start < actions.length) {
                 true -> min_u32(lim1, actions[row.actions_start].point),
                 false -> 0u32
             }
         },
         false -> lim1
-    }
+    };
+    outcome
 }
 
 machine drain_arch_tail(
@@ -1574,14 +1621,16 @@ machine drain_arch_tail(
     limit: u32
 ) -> u32
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length || index >= units.length) {
+    terminates by byte_length - index
+{
+    let outcome: u32 = match (index >= byte_length || index >= units.length) {
         true -> limit,
         false -> {
             let next_lim: u32 = row_earliest_point(units[index], frags, actions, limit);
             drain_arch_tail(units, byte_length, frags, actions, index + 1u64, next_lim)
         }
-    }
+    };
+    outcome
 }
 
 data ArchAdvanceResult [copy] {
@@ -1600,12 +1649,13 @@ machine advance_curr_below(
 ) -> ArchAdvanceResult
     requires inner_index <= curr_len
     ensures result.next_j <= curr_len
-    terminates by curr_len - inner_index {
-    transition (inner_index >= curr_len || inner_index >= curr_units.length) {
+    terminates by curr_len - inner_index
+{
+    let outcome: ArchAdvanceResult = match (inner_index >= curr_len || inner_index >= curr_units.length) {
         true -> ArchAdvanceResult { next_j: inner_index, limit: limit },
         false -> {
             let row: ArchUnitRow = curr_units[inner_index];
-            transition (row.unit < target_unit) {
+            match (row.unit < target_unit) {
                 true -> {
                     let next_lim: u32 = row_earliest_point(row, curr_frags, curr_actions, limit);
                     advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, inner_index + 1u64, target_unit, next_lim)
@@ -1613,7 +1663,8 @@ machine advance_curr_below(
                 false -> ArchAdvanceResult { next_j: inner_index, limit: limit }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_arch_diff_loop(
@@ -1630,19 +1681,20 @@ machine merge_arch_diff_loop(
     limit: u32
 ) -> u32
     requires index <= prev_len && inner_index <= curr_len
-    terminates by prev_len - index {
-    transition (index >= prev_len || index >= prev_units.length) {
+    terminates by prev_len - index
+{
+    let outcome: u32 = match (index >= prev_len || index >= prev_units.length) {
         true -> drain_arch_tail(curr_units, curr_len, curr_frags, curr_actions, inner_index, limit),
         false -> {
             let left_bound: ArchUnitRow = prev_units[index];
             let adv: ArchAdvanceResult = advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, inner_index, left_bound.unit, limit);
             let j2: u64 = adv.next_j;
             let lim2: u32 = adv.limit;
-            transition (j2 >= curr_len || j2 >= curr_units.length) {
+            match (j2 >= curr_len || j2 >= curr_units.length) {
                 true -> drain_arch_tail(prev_units, prev_len, prev_frags, prev_actions, index, lim2),
                 false -> {
                     let row: ArchUnitRow = curr_units[j2];
-                    transition (left_bound.unit == row.unit) {
+                    match (left_bound.unit == row.unit) {
                         true -> {
                             let next_lim: u32 = min_u32(lim2, first_unit_diff_point(left_bound, prev_frags, prev_actions, row, curr_frags, curr_actions));
                             merge_arch_diff_loop(
@@ -1679,7 +1731,8 @@ machine merge_arch_diff_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unchanged_point_limit(
@@ -1696,17 +1749,18 @@ public machine unchanged_point_limit(
     curr_frags: @[UnitFragment],
     curr_actions: @[UnitAction]
 ) -> u32 {
-    transition (prev_dlen > prev_domains.length || curr_dlen > curr_domains.length || prev_ulen > prev_units.length || curr_ulen > curr_units.length) {
+    let outcome: u32 = match (prev_dlen > prev_domains.length || curr_dlen > curr_domains.length || prev_ulen > prev_units.length || curr_ulen > curr_units.length) {
         true -> 0u32,
         false -> {
             let base: u32 = block_domains_limit(prev_domains, prev_dlen, curr_domains, curr_dlen, 0u64);
-            transition (base == 0u32) {
+            match (base == 0u32) {
                 true -> 0u32,
                 false ->
                     merge_arch_diff_loop(prev_units, prev_ulen, prev_frags, prev_actions, curr_units, curr_ulen, curr_frags, curr_actions, 0u64, 0u64, base)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine count_function_legality(
@@ -1737,8 +1791,9 @@ machine count_spans_loop(
     trans_count: u64
 ) -> FunctionCounts
     requires index <= span_len
-    terminates by span_len - index {
-    transition (index >= span_len || index >= spans.length) {
+    terminates by span_len - index
+{
+    let outcome: FunctionCounts = match (index >= span_len || index >= spans.length) {
         true ->
             FunctionCounts {
                 ok: true,
@@ -1749,7 +1804,7 @@ machine count_spans_loop(
             },
         false -> {
             let span: LegalitySpan = spans[index];
-            transition (span.end < span.start) {
+            match (span.end < span.start) {
                 true -> FunctionCounts {
                         ok: false,
                         virtual_register_count: 0u64,
@@ -1760,7 +1815,7 @@ machine count_spans_loop(
                 false -> {
                     let width: u64 = (span.end - span.start) as u64;
                     let max_u64: u64 = 18446744073709551615u64;
-                    transition (width > max_u64 - point_count) {
+                    match (width > max_u64 - point_count) {
                         true ->
                             FunctionCounts {
                                 ok: false,
@@ -1771,7 +1826,7 @@ machine count_spans_loop(
                             },
                         false -> {
                             let next_points: u64 = point_count + width;
-                            transition (span.cands_len > 4294967295u64) {
+                            match (span.cands_len > 4294967295u64) {
                                 true ->
                                     FunctionCounts {
                                         ok: false,
@@ -1782,7 +1837,7 @@ machine count_spans_loop(
                                     },
                                 false -> {
                                     let cands: u64 = width * span.cands_len;
-                                    transition (cands > max_u64 - candidate_count) {
+                                    match (cands > max_u64 - candidate_count) {
                                         true ->
                                             FunctionCounts {
                                                 ok: false,
@@ -1800,7 +1855,8 @@ machine count_spans_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_early_offsets_loop(
@@ -1809,14 +1865,15 @@ machine zero_early_offsets_loop(
     slot_index: u64
 )
     requires limit <= buffer.length && slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             buffer[slot_index] = 0u64;
             zero_early_offsets_loop(buffer, limit, slot_index + 1u64)
         }
-    }
+    };
 }
 
 public data EarlyClobberCsrResult [copy] {
@@ -1837,8 +1894,9 @@ machine count_early_by_reg_loop(
     entry_index: u64
 ) -> bool8
     requires early_count <= early_regs.length && reg_count < early_offsets.length && entry_index <= early_count
-    terminates by early_count - entry_index {
-    transition entry_index >= early_count {
+    terminates by early_count - entry_index
+{
+    let outcome: bool8 = match entry_index >= early_count {
         true -> true,
         false -> {
             let reg_slot: u64 = early_regs[entry_index] as u64;
@@ -1856,7 +1914,8 @@ machine count_early_by_reg_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_sum_early_offsets_loop(
@@ -1867,8 +1926,9 @@ machine prefix_sum_early_offsets_loop(
     running_total: u64
 ) -> EarlyClobberCsrResult
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && reg_index <= reg_count
-    terminates by reg_count - reg_index {
-    transition reg_index >= reg_count {
+    terminates by reg_count - reg_index
+{
+    let outcome: EarlyClobberCsrResult = match reg_index >= reg_count {
         true -> EarlyClobberCsrResult { ok: true, total_entries: running_total },
         false -> {
             let next_slot: u64 = reg_index + 1u64;
@@ -1883,7 +1943,8 @@ machine prefix_sum_early_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_early_by_reg_loop(
@@ -1895,8 +1956,9 @@ machine scatter_early_by_reg_loop(
     entry_index: u64
 ) -> bool8
     requires early_count <= early_regs.length && reg_count <= write_cursors.length && entry_index <= early_count
-    terminates by early_count - entry_index {
-    transition entry_index >= early_count {
+    terminates by early_count - entry_index
+{
+    let outcome: bool8 = match entry_index >= early_count {
         true -> true,
         false -> {
             let reg_slot: u64 = early_regs[entry_index] as u64;
@@ -1915,7 +1977,8 @@ machine scatter_early_by_reg_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checked 2-pass flat CSR grouping of early-clobber constraints by `def_virtual_register`.
@@ -1929,8 +1992,9 @@ public machine try_build_early_clobbers_csr(
     write_cursors: @mutable [u64],
     flat_early_indices: @mutable [u64]
 ) -> EarlyClobberCsrResult
-    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length {
-    match early_count > flat_early_indices.length {
+    requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
+{
+    let outcome: EarlyClobberCsrResult = match early_count > flat_early_indices.length {
         true -> EarlyClobberCsrResult { ok: false, total_entries: 0u64 },
         false -> {
             zero_early_offsets_loop(early_offsets, reg_count + 1u64, 0u64);
@@ -1949,7 +2013,8 @@ public machine try_build_early_clobbers_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors 2-pass flat CSR grouping of early-clobber constraints by `def_virtual_register`
@@ -1963,7 +2028,8 @@ public machine build_early_clobbers_csr(
     flat_early_indices: @mutable [u64]
 ) -> u64
     requires reg_count < early_offsets.length && reg_count <= write_cursors.length && early_count <= early_regs.length
-    requires early_count <= flat_early_indices.length {
+    requires early_count <= flat_early_indices.length
+{
     try_build_early_clobbers_csr(reg_count, early_regs, early_count, early_offsets, write_cursors, flat_early_indices).total_entries
 }
 
@@ -1973,17 +2039,18 @@ machine partition_point_u32_loop(
     span_length: u64,
     target_point: u32
 ) -> u64
-    terminates by span_length {
-    transition span_length > 0u64 {
+    terminates by span_length
+{
+    let outcome: u64 = match span_length > 0u64 {
         false -> low_index,
         true -> {
             let half_span: u64 = span_length / 2u64;
             let max_half: u64 = span_length - 1u64;
-            transition half_span <= max_half && low_index <= items.length && half_span <= items.length - low_index {
+            match half_span <= max_half && low_index <= items.length && half_span <= items.length - low_index {
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
-                    transition mid_index < items.length {
+                    match mid_index < items.length {
                         false -> low_index,
                         true ->
                             match items[mid_index] <= target_point {
@@ -1994,7 +2061,8 @@ machine partition_point_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checked flat per-class boundary cell index lookup failing closed on `u64` offset overflow.
@@ -2005,13 +2073,14 @@ public machine try_flat_class_cell_index(
     cell_start: u64,
     point: u32
 ) -> ClassCellIndexResult
-    requires boundary_start <= boundary_end && boundary_end <= boundaries.length {
+    requires boundary_start <= boundary_end && boundary_end <= boundaries.length
+{
     let bound_pos: u64 = partition_point_u32_loop(boundaries, boundary_start, boundary_end - boundary_start, point);
     let cell_offset: u64 = match bound_pos >= boundary_start {
         true -> bound_pos - boundary_start,
         false -> 0u64
     };
-    match cell_offset <= 18446744073709551615u64 - cell_start {
+    transition cell_offset <= 18446744073709551615u64 - cell_start {
         true -> ClassCellIndexResult { ok: true, index: cell_start + cell_offset },
         false -> ClassCellIndexResult { ok: false, index: 0u64 }
     }
@@ -2026,9 +2095,10 @@ public machine flat_class_cell_index(
     cell_start: u64,
     point: u32
 ) -> u64
-    requires boundary_start <= boundary_end && boundary_end <= boundaries.length {
+    requires boundary_start <= boundary_end && boundary_end <= boundaries.length
+{
     let checked: ClassCellIndexResult = try_flat_class_cell_index(boundaries, boundary_start, boundary_end, cell_start, point);
-    match checked.ok {
+    transition checked.ok {
         true -> checked.index,
         false -> 18446744073709551615u64
     }

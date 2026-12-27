@@ -70,7 +70,7 @@ public machine is_modeled_standard_descriptor(
     modeled_standard_mask: u8,
     guest_descriptor: u64
 ) -> bool8 {
-    match guest_descriptor < 3u64 {
+    transition guest_descriptor < 3u64 {
         true -> (((modeled_standard_mask as u64) >> guest_descriptor) & 1u64) != 0u64,
         false -> false
     }
@@ -83,14 +83,15 @@ machine init_mapped_free_gap_loop(
 )
     requires end_idx <= slots.length
     requires index <= end_idx
-    terminates by end_idx - index {
+    terminates by end_idx - index
+{
     match index >= end_idx {
         true -> {},
         false -> {
             slots[index] = MAPPED_SLOT_FREE;
             init_mapped_free_gap_loop(slots, index + 1u64, end_idx)
         }
-    }
+    };
 }
 
 machine issue_mapped_descriptor_scan(
@@ -104,8 +105,9 @@ machine issue_mapped_descriptor_scan(
     requires scan_index <= slots.length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= slots.length
-    terminates by slots.length - scan_index {
-    match scan_index < slots.length && scan_index <= 2147483647u64 {
+    terminates by slots.length - scan_index
+{
+    let outcome: MappedIssueResult = match scan_index < slots.length && scan_index <= 2147483647u64 {
         true -> {
             let blocked_by_standard: bool8 = is_modeled_standard_descriptor(table_state.modeled_standard_mask, scan_index);
             let slot_is_free: bool8 = scan_index >= table_state.active_length || slots[scan_index] == MAPPED_SLOT_FREE;
@@ -137,7 +139,8 @@ machine issue_mapped_descriptor_scan(
                 guest_descriptor: -1i64,
                 table_state: table_state
             }
-    }
+    };
+    outcome
 }
 
 public machine issue_mapped_descriptor(
@@ -148,7 +151,8 @@ public machine issue_mapped_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length {
+    ensures result.table_state.first_free_slot <= slots.length
+{
     let open_slot_kind: u8 = match is_writable {
         true -> MAPPED_SLOT_OPEN_READ_WRITE,
         false -> MAPPED_SLOT_OPEN_READ_ONLY
@@ -165,8 +169,9 @@ public machine close_mapped_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length {
-    match guest_descriptor >= 0i64 {
+    ensures result.table_state.first_free_slot <= slots.length
+{
+    let outcome: MappedCloseResult = match guest_descriptor >= 0i64 {
         true -> {
             let slot_index: u64 = guest_descriptor as u64;
             match slot_index < 3u64 && is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_index) {
@@ -228,7 +233,8 @@ public machine close_mapped_descriptor(
             }
         },
         false -> MappedCloseResult { errno: MAPPED_EBADF, table_state: table_state }
-    }
+    };
+    outcome
 }
 
 public machine check_mapped_write_permission(
@@ -236,8 +242,9 @@ public machine check_mapped_write_permission(
     active_length: u64,
     guest_descriptor: i64
 ) -> i32
-    requires active_length <= slots.length {
-    match guest_descriptor >= 0i64 {
+    requires active_length <= slots.length
+{
+    let outcome: i32 = match guest_descriptor >= 0i64 {
         true -> {
             let slot_index: u64 = guest_descriptor as u64;
             match slot_index < active_length {
@@ -254,28 +261,30 @@ public machine check_mapped_write_permission(
             }
         },
         false -> MAPPED_EBADF
-    }
+    };
+    outcome
 }
 
 public machine check_entry_mutable_name(
     is_read_only_mount: bool8,
     is_mount_root: bool8
 ) -> i32 {
-    match is_read_only_mount {
+    let outcome: i32 = match is_read_only_mount {
         true -> MAPPED_EACCES,
         false ->
             match is_mount_root {
                 true -> MAPPED_EBUSY,
                 false -> MAPPED_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine check_same_mount_transfer(
     from_mount_id: u64,
     to_mount_id: u64
 ) -> i32 {
-    match from_mount_id == to_mount_id {
+    transition from_mount_id == to_mount_id {
         true -> MAPPED_OK,
         false -> MAPPED_EXDEV
     }
@@ -285,14 +294,15 @@ public machine check_fstatat_leaf_policy(
     at_flags: u32,
     is_symlink: bool8
 ) -> i32 {
-    match (at_flags & (4294967295u32 - AT_SYMLINK_NOFOLLOW_FLAG)) != 0u32 {
+    let outcome: i32 = match (at_flags & (4294967295u32 - AT_SYMLINK_NOFOLLOW_FLAG)) != 0u32 {
         true -> MAPPED_EINVAL,
         false ->
             match at_flags == 0u32 && is_symlink {
                 true -> MAPPED_EACCES,
                 false -> MAPPED_OK
             }
-    }
+    };
+    outcome
 }
 
 machine contains_slash_loop(
@@ -300,15 +310,17 @@ machine contains_slash_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= name_bytes.length
-    terminates by name_bytes.length - byte_index {
-    match byte_index < name_bytes.length {
+    terminates by name_bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < name_bytes.length {
         true ->
             match name_bytes[byte_index] == 47u8 || name_bytes[byte_index] == 0u8 {
                 true -> true,
                 false -> contains_slash_loop(name_bytes, byte_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine validate_directory_child_name(
@@ -319,14 +331,15 @@ public machine validate_directory_child_name(
     let is_empty: bool8 = child_name.length == 0u64;
     let is_dot: bool8 = child_name.length == 1u64 && child_name[0u64] == 46u8;
     let is_dot_dot: bool8 = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
-    match is_empty || is_dot || is_dot_dot || contains_slash_loop(child_name, 0u64) {
+    let outcome: i32 = match is_empty || is_dot || is_dot_dot || contains_slash_loop(child_name, 0u64) {
         true -> MAPPED_EOPNOTSUPP,
         false ->
             match path_maximum > 1u64 && base_path_length < path_maximum - 1u64 && child_name.length < path_maximum - 1u64 - base_path_length {
                 true -> MAPPED_OK,
                 false -> MAPPED_ENAMETOOLONG
             }
-    }
+    };
+    outcome
 }
 
 machine write_decimal_digits_reverse(
@@ -336,15 +349,17 @@ machine write_decimal_digits_reverse(
 ) -> u64
     requires written_count <= scratch.length
     ensures result <= scratch.length
-    terminates by scratch.length - written_count {
-    match value > 0u32 && written_count < scratch.length {
+    terminates by scratch.length - written_count
+{
+    let outcome: u64 = match value > 0u32 && written_count < scratch.length {
         true -> {
             let digit: u32 = value % 10u32;
             scratch[written_count] = (48u32 + digit) as u8;
             write_decimal_digits_reverse(value / 10u32, scratch, written_count + 1u64)
         },
         false -> written_count
-    }
+    };
+    outcome
 }
 
 machine copy_reversed_digits(
@@ -356,7 +371,8 @@ machine copy_reversed_digits(
     requires digit_count <= scratch.length
     requires digit_count < output_buffer.length
     requires output_index <= digit_count
-    terminates by digit_count - output_index {
+    terminates by digit_count - output_index
+{
     match output_index < digit_count {
         true -> {
             output_buffer[output_index] = scratch[digit_count - 1u64 - output_index];
@@ -365,14 +381,14 @@ machine copy_reversed_digits(
         false -> {
             output_buffer[digit_count] = 0u8;
         }
-    }
+    };
 }
 
 public machine format_nonnegative_fd_decimal(
     descriptor_number: u32,
     output_buffer: @mutable [u8]
 ) -> DecimalFormatResult {
-    match output_buffer.length >= 12u64 {
+    let outcome: DecimalFormatResult = match output_buffer.length >= 12u64 {
         true ->
             match descriptor_number == 0u32 {
                 true -> {
@@ -388,7 +404,8 @@ public machine format_nonnegative_fd_decimal(
                 }
             },
         false -> DecimalFormatResult { succeeded: false, digit_count: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mapped.rs::errno(error: io::Error) -> i64` (`#19059`).
@@ -397,7 +414,7 @@ public machine map_io_error_to_linux_errno(
     raw_os_error: i32,
     error_kind: u8
 ) -> i64 {
-    match has_raw_os_error && raw_os_error > 0i32 {
+    let outcome: i64 = match has_raw_os_error && raw_os_error > 0i32 {
         true -> raw_os_error as i64,
         false ->
             match error_kind == IO_ERROR_PERMISSION_DENIED {
@@ -416,7 +433,8 @@ public machine map_io_error_to_linux_errno(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_valid_canonical_segment(
@@ -424,9 +442,10 @@ machine is_valid_canonical_segment(
     start: u64,
     end: u64
 ) -> bool8
-    requires start <= end && end <= bytes.length {
+    requires start <= end && end <= bytes.length
+{
     let segment: @[u8] = @bytes[start..end];
-    match segment.length == 0u64 {
+    let outcome: bool8 = match segment.length == 0u64 {
         true -> false,
         false ->
             match segment.length == 1u64 {
@@ -437,7 +456,8 @@ machine is_valid_canonical_segment(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_canonical_components(
@@ -446,8 +466,9 @@ machine scan_canonical_components(
     byte_index: u64
 ) -> bool8
     requires segment_start <= byte_index && byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index < bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < bytes.length {
         false -> is_valid_canonical_segment(bytes, segment_start, bytes.length),
         true -> {
             let byte: u8 = bytes[byte_index];
@@ -464,7 +485,8 @@ machine scan_canonical_components(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `directory_mappings.rs::valid_components` (POSIX canonical guest path check).
@@ -483,14 +505,15 @@ machine copy_bytes_at(
     requires dest_offset <= destination.length
     requires source.length <= destination.length - dest_offset
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dest_offset + index] = source[index];
             copy_bytes_at(source, destination, dest_offset, index + 1u64)
         }
-    }
+    };
 }
 
 machine bytes_prefix_equal(
@@ -499,15 +522,17 @@ machine bytes_prefix_equal(
     index: u64
 ) -> bool8
     requires prefix.length <= haystack.length && index <= prefix.length
-    terminates by prefix.length - index {
-    transition index < prefix.length {
+    terminates by prefix.length - index
+{
+    let outcome: bool8 = match index < prefix.length {
         false -> true,
         true ->
             match prefix[index] == haystack[index] {
                 true -> bytes_prefix_equal(prefix, haystack, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `DirectoryMappings::resolve_entry` single-mount boundary match:
@@ -517,7 +542,7 @@ public machine mount_prefix_matches_guest_path(
     mount_prefix: @[u8],
     guest_path: @[u8]
 ) -> bool8 {
-    match mount_prefix.length == 0u64 || guest_path.length == 0u64 || mount_prefix[0u64] != 47u8 || guest_path[0u64] != 47u8 {
+    let outcome: bool8 = match mount_prefix.length == 0u64 || guest_path.length == 0u64 || mount_prefix[0u64] != 47u8 || guest_path[0u64] != 47u8 {
         true -> false,
         false ->
             match mount_prefix.length == 1u64 {
@@ -532,7 +557,8 @@ public machine mount_prefix_matches_guest_path(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Entry::pinned(0)` leaf check used by `LinuxFilesystem::mapped_realpath`:
@@ -541,21 +567,22 @@ public machine mount_prefix_matches_guest_path(
 public machine check_mapped_realpath_leaf_kind(
     leaf_kind: u8
 ) -> i64 {
-    match leaf_kind == PINNED_LEAF_REGULAR_FILE || leaf_kind == PINNED_LEAF_DIRECTORY {
+    let outcome: i64 = match leaf_kind == PINNED_LEAF_REGULAR_FILE || leaf_kind == PINNED_LEAF_DIRECTORY {
         true -> 0i64,
         false ->
             match leaf_kind == PINNED_LEAF_MISSING {
                 true -> MAPPED_ENOENT as i64,
                 false -> MAPPED_EACCES as i64
             }
-    }
+    };
+    outcome
 }
 
 machine mount_prefix_matches_relative_path(
     mount_prefix: @[u8],
     relative_path: @[u8]
 ) -> bool8 {
-    match mount_prefix.length == 0u64 || mount_prefix[0u64] != 47u8 {
+    let outcome: bool8 = match mount_prefix.length == 0u64 || mount_prefix[0u64] != 47u8 {
         true -> false,
         false ->
             match mount_prefix.length == 1u64 {
@@ -572,7 +599,8 @@ machine mount_prefix_matches_relative_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxFilesystem::mapped_realpath` (`#19059`):
@@ -586,8 +614,9 @@ public machine resolve_mapped_realpath_guest_path(
     leaf_kind: u8,
     output_buffer: @mutable [u8]
 ) -> MappedRealpathResult
-    ensures result.guest_path_length <= output_buffer.length {
-    match !has_mapped_filesystem {
+    ensures result.guest_path_length <= output_buffer.length
+{
+    let outcome: MappedRealpathResult = match !has_mapped_filesystem {
         true -> MappedRealpathResult { errno: MAPPED_EACCES as i64, guest_path_length: 0u64 },
         false ->
             match input_path.length == 0u64 {
@@ -645,5 +674,6 @@ public machine resolve_mapped_realpath_guest_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

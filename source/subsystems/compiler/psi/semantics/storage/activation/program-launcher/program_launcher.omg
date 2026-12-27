@@ -193,15 +193,17 @@ machine find_type_loop(
     index: u64
 ) -> LookupU64
     requires index <= types.length
-    terminates by types.length - index {
-    match index < types.length {
+    terminates by types.length - index
+{
+    let outcome: LookupU64 = match index < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match types[index].id == id {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_type_loop(types, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine byte_view_permits(
@@ -210,7 +212,7 @@ machine byte_view_permits(
     access: u64
 ) -> bool8 {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
-    match hit.found && hit.value < types.length {
+    transition hit.found && hit.value < types.length {
         false -> false,
         true -> types[hit.value].shape == SHAPE_BORROWED_BYTE_VIEW && (types[hit.value].access == ACCESS_NONE || types[hit.value].access == access)
     }
@@ -221,7 +223,7 @@ public machine is_byte_view_slice(
     id: u64
 ) -> bool8 {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
-    match hit.found && hit.value < types.length {
+    let outcome: bool8 = match hit.found && hit.value < types.length {
         false -> false,
         true -> {
             let decl: LauncherTypeRow = types[hit.value];
@@ -231,7 +233,8 @@ public machine is_byte_view_slice(
                 ACCESS_SHARED
             )
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass 5-case recognizer for `RunResult`.
@@ -245,8 +248,9 @@ machine match_run_cases_loop(
     accumulator: RunResultShape
 ) -> RunResultShape
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: RunResultShape = match offset < byte_length {
         false ->
             match seen_mask == 31u64 {
                 false -> empty_run_result(),
@@ -403,7 +407,8 @@ machine match_run_cases_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine match_run_result(
@@ -413,7 +418,7 @@ public machine match_run_result(
     id: u64
 ) -> RunResultShape {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
-    match hit.found && hit.value < types.length {
+    let outcome: RunResultShape = match hit.found && hit.value < types.length {
         false -> empty_run_result(),
         true -> {
             let decl: LauncherTypeRow = types[hit.value];
@@ -434,7 +439,8 @@ public machine match_run_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass 8-field recognizer for `CapturedRunResult`.
@@ -449,8 +455,9 @@ machine match_captured_fields_loop(
     accumulator: CapturedRunResultShape
 ) -> CapturedRunResultShape
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: CapturedRunResultShape = match offset < byte_length {
         false ->
             match seen_mask == 255u64 {
                 false -> empty_captured_result(),
@@ -723,7 +730,8 @@ machine match_captured_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine match_captured_run_result(
@@ -733,7 +741,7 @@ public machine match_captured_run_result(
     id: u64
 ) -> CapturedRunResultShape {
     let hit: LookupU64 = find_type_loop(types, id, 0u64);
-    match hit.found && hit.value < types.length {
+    let outcome: CapturedRunResultShape = match hit.found && hit.value < types.length {
         false -> empty_captured_result(),
         true -> {
             let decl: LauncherTypeRow = types[hit.value];
@@ -757,7 +765,8 @@ public machine match_captured_run_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_param(
@@ -797,7 +806,7 @@ public machine hosted_program_launcher(
         true -> 4u64,
         false -> 2u64
     };
-    transition {
+    let outcome: HostedLauncherResult = match {
         !boundary.is_callable_trait_normal || !boundary.is_provider_execution || boundary.has_extra_effects_or_routes -> none,
         !boundary.has_exact_program_launch_service || !boundary.has_structural_result || !boundary.result_unrestricted_plain -> none,
         !program && !env && boundary.display_kind != DISPLAY_LAUNCH_CAPTURED -> none,
@@ -833,7 +842,8 @@ public machine hosted_program_launcher(
                 false -> none
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_order(
@@ -866,8 +876,9 @@ machine collect_formal_places_loop(
     out_places: @mutable [PlaceBindingRow]
 ) -> FormalPlacesResult
     requires index <= mappings.length
-    terminates by mappings.length - index {
-    match index < mappings.length {
+    terminates by mappings.length - index
+{
+    let outcome: FormalPlacesResult = match index < mappings.length {
         false ->
             FormalPlacesResult {
                 status: CONS_OK,
@@ -901,7 +912,8 @@ machine collect_formal_places_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_places(
@@ -911,9 +923,10 @@ machine sift_down_places(
 )
     requires heap_length <= buffer.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -938,7 +951,7 @@ machine sift_down_places(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_places_heap(
@@ -948,7 +961,8 @@ machine build_places_heap(
 )
     requires heap_length <= buffer.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -956,7 +970,7 @@ machine build_places_heap(
             sift_down_places(buffer, heap_length, root_index);
             build_places_heap(buffer, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_places_heap(
@@ -964,7 +978,8 @@ machine extract_places_heap(
     heap_length: u64
 )
     requires heap_length <= buffer.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -975,7 +990,7 @@ machine extract_places_heap(
             sift_down_places(buffer, last_index, 0u64);
             extract_places_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_places_heapsort(
@@ -992,7 +1007,7 @@ machine sort_places_heapsort(
             build_places_heap(buffer, clamped_count, clamped_count / 2u64);
             extract_places_heap(buffer, clamped_count);
         }
-    }
+    };
 }
 
 machine has_dup_place_loop(
@@ -1001,8 +1016,9 @@ machine has_dup_place_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    match byte_length > 1u64 && index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length > 1u64 && index < byte_length - 1u64 {
         false -> false,
         true ->
             match index + 1u64 < buffer.length {
@@ -1013,7 +1029,8 @@ machine has_dup_place_loop(
                         false -> has_dup_place_loop(buffer, byte_length, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine build_conservation_formal_places(
@@ -1028,7 +1045,7 @@ public machine build_conservation_formal_places(
     body_result_carrier: u64,
     out_places: @mutable [PlaceBindingRow]
 ) -> FormalPlacesResult {
-    match mappings.length == boundary_inputs.length && body_inputs.length == boundary_inputs.length {
+    let outcome: FormalPlacesResult = match mappings.length == boundary_inputs.length && body_inputs.length == boundary_inputs.length {
         false -> FormalPlacesResult { status: CONS_ERR_PARAM_COUNT, len: 0u64 },
         true -> {
             let n_in: u64 = boundary_inputs.length;
@@ -1068,5 +1085,6 @@ public machine build_conservation_formal_places(
                 }
             }
         }
-    }
+    };
+    outcome
 }

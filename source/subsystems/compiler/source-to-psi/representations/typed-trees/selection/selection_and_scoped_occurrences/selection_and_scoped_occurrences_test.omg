@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_declaration_selection()
     satisfies SelectionAndScopedOccurrencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let k1: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 1u32, generation: 1u32 };
     let k2: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 2u32, generation: 1u32 };
     let k3: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 3u32, generation: 1u32 };
@@ -56,7 +58,8 @@ public machine test_declaration_selection()
 
 public machine test_scoped_occurrences()
     satisfies SelectionAndScopedOccurrencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable heads: [u32; 8] = zero_value::<[u32; 8]>();
     mutable rows: [|so|::ScopedOccurrenceRow; 8] = zero_value::<[|so|::ScopedOccurrenceRow; 8]>();
     mutable length: u64 = 0u64;
@@ -88,7 +91,8 @@ public machine test_scoped_occurrences()
 
 public machine test_wired_all_selection_and_scoped_occurrences_entrypoints()
     satisfies SelectionAndScopedOccurrencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // declaration_selection.omg through facade
     let k1: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 1u32, generation: 1u32 };
     let k2: |ds|::SymbolKey = |ds|::SymbolKey { arena_index: 2u32, generation: 1u32 };

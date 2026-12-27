@@ -69,7 +69,7 @@ public machine u64_from_le_bytes(
 public machine i32_from_u32_bits(
     raw: u32
 ) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
     }
@@ -78,7 +78,7 @@ public machine i32_from_u32_bits(
 public machine i64_from_u64_bits(
     raw: u64
 ) -> i64 {
-    match raw < 9223372036854775808u64 {
+    transition raw < 9223372036854775808u64 {
         true -> raw as i64,
         _ -> ((raw - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64
     }
@@ -163,13 +163,14 @@ public machine write_byte(
     position: u64,
     value: u8
 ) -> WriteResult {
-    match position < out.length {
+    let outcome: WriteResult = match position < out.length {
         true -> {
             out[position] = value;
             WriteResult { ok: true, next_pos: position + 1 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine write_bytes(
@@ -177,7 +178,7 @@ public machine write_bytes(
     position: u64,
     source: @[u8]
 ) -> WriteResult {
-    match position <= out.length && source.length <= out.length - position {
+    let outcome: WriteResult = match position <= out.length && source.length <= out.length - position {
         true ->
             match source.length == 0u64 {
                 true -> WriteResult { ok: true, next_pos: position },
@@ -187,7 +188,8 @@ public machine write_bytes(
                 }
             },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 
     machine copy_loop(
         destination: @mutable [u8],
@@ -195,21 +197,52 @@ public machine write_bytes(
         byte_index: u64
     )
         requires byte_index <= source.length && destination.length == source.length
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         transition {
-            source.length - byte_index >= 8u64 -> {
-                |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
-                copy_loop(destination, source, byte_index + 8u64)
-            },
-            source.length - byte_index >= 4u64 -> {
-                |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
-                copy_loop(destination, source, byte_index + 4u64)
-            },
-            byte_index < source.length -> {
-                destination[byte_index] = source[byte_index];
-                copy_loop(destination, source, byte_index + 1u64)
-            },
+            source.length - byte_index >= 8u64 -> copy_loop_advance(destination, source, byte_index),
+            source.length - byte_index >= 4u64 -> copy_loop_advance_2(destination, source, byte_index),
+            byte_index < source.length -> copy_loop_advance_3(destination, source, byte_index),
             _ -> {}
+        }
+
+        machine copy_loop_advance(
+            destination: @mutable [u8],
+            source: @[u8],
+            byte_index: u64
+        )
+            requires byte_index <= source.length && destination.length == source.length
+            terminates by source.length - byte_index
+            requires source.length - byte_index >= 8u64
+        {
+            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+            copy_loop(destination, source, byte_index + 8u64)
+        }
+
+        machine copy_loop_advance_2(
+            destination: @mutable [u8],
+            source: @[u8],
+            byte_index: u64
+        )
+            requires byte_index <= source.length && destination.length == source.length
+            terminates by source.length - byte_index
+            requires source.length - byte_index >= 4u64
+        {
+            |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+            copy_loop(destination, source, byte_index + 4u64)
+        }
+
+        machine copy_loop_advance_3(
+            destination: @mutable [u8],
+            source: @[u8],
+            byte_index: u64
+        )
+            requires byte_index <= source.length && destination.length == source.length
+            terminates by source.length - byte_index
+            requires byte_index < source.length
+        {
+            destination[byte_index] = source[byte_index];
+            copy_loop(destination, source, byte_index + 1u64)
         }
     }
 }
@@ -219,14 +252,15 @@ public machine write_u16(
     position: u64,
     value: u16
 ) -> WriteResult {
-    match out.length >= 2u64 && position <= out.length - 2u64 {
+    let outcome: WriteResult = match out.length >= 2u64 && position <= out.length - 2u64 {
         true -> {
             out[position] = (value & 255u16) as u8;
             out[position + 1u64] = ((value >> 8) & 255u16) as u8;
             WriteResult { ok: true, next_pos: position + 2u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine write_u32(
@@ -234,13 +268,14 @@ public machine write_u32(
     position: u64,
     value: u32
 ) -> WriteResult {
-    match out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: WriteResult = match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
             |byte_obs|::store_u32_le(out, position, value);
             WriteResult { ok: true, next_pos: position + 4u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine write_u64(
@@ -248,13 +283,14 @@ public machine write_u64(
     position: u64,
     value: u64
 ) -> WriteResult {
-    match out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: WriteResult = match out.length >= 8u64 && position <= out.length - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(out, position, value);
             WriteResult { ok: true, next_pos: position + 8u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine write_u128(
@@ -263,14 +299,15 @@ public machine write_u128(
     lo: u64,
     hi: u64
 ) -> WriteResult {
-    match out.length >= 16u64 && position <= out.length - 16u64 {
+    let outcome: WriteResult = match out.length >= 16u64 && position <= out.length - 16u64 {
         true -> {
             |byte_obs|::store_u64_le(out, position, lo);
             |byte_obs|::store_u64_le(out, position + 8u64, hi);
             WriteResult { ok: true, next_pos: position + 16u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine write_i128(
@@ -300,7 +337,7 @@ public machine push_count_u32(
     position: u64,
     count: u64
 ) -> WriteResult {
-    match count <= 4294967295u64 {
+    transition count <= 4294967295u64 {
         true -> write_u32(out, position, count as u32),
         _ -> WriteResult { ok: false, next_pos: position }
     }
@@ -318,47 +355,51 @@ public machine u16_at(
     bytes: @[u8],
     offset: u64
 ) -> OptU16 {
-    match bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
+    let outcome: OptU16 = match bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
         true -> OptU16 {
                 some: true,
                 value: u16_from_le_bytes(bytes[offset], bytes[offset + 1u64])
             },
         _ -> OptU16 { some: false, value: 0u16 }
-    }
+    };
+    outcome
 }
 
 public machine u32_at(
     bytes: @[u8],
     offset: u64
 ) -> OptU32 {
-    match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    let outcome: OptU32 = match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
         true -> OptU32 { some: true, value: |byte_obs|::load_u32_le(bytes, offset) },
         _ -> OptU32 { some: false, value: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine u64_at(
     bytes: @[u8],
     offset: u64
 ) -> OptU64 {
-    match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    let outcome: OptU64 = match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         true -> OptU64 { some: true, value: |byte_obs|::load_u64_le(bytes, offset) },
         _ -> OptU64 { some: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine u128_at(
     bytes: @[u8],
     offset: u64
 ) -> OptU128 {
-    match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
+    let outcome: OptU128 = match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
         true -> OptU128 {
                 some: true,
                 lo: |byte_obs|::load_u64_le(bytes, offset),
                 hi: |byte_obs|::load_u64_le(bytes, offset + 8u64)
             },
         _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine i128_at(
@@ -366,10 +407,11 @@ public machine i128_at(
     offset: u64
 ) -> OptI128 {
     let raw: OptU128 = u128_at(bytes, offset);
-    match raw.some {
+    let outcome: OptI128 = match raw.some {
         true -> OptI128 { some: true, lo: raw.lo, hi: i64_from_u64_bits(raw.hi) },
         _ -> OptI128 { some: false, lo: 0u64, hi: 0i64 }
-    }
+    };
+    outcome
 }
 
 // Encode an optional unsigned 64-bit value using a one-byte presence tag.
@@ -379,7 +421,7 @@ public machine encode_option_u64(
     is_some: bool8,
     value: u64
 ) -> WriteResult {
-    match is_some {
+    let outcome: WriteResult = match is_some {
         true ->
             match out.length >= 9u64 && position <= out.length - 9u64 {
                 true -> {
@@ -390,7 +432,8 @@ public machine encode_option_u64(
                 _ -> WriteResult { ok: false, next_pos: position }
             },
         _ -> write_byte(out, position, 0u8)
-    }
+    };
+    outcome
 }
 
 public machine encode_header(
@@ -399,12 +442,13 @@ public machine encode_header(
     magic: @[u8; 8],
     version: u32
 ) -> WriteResult {
-    match out.length >= 12u64 && position <= out.length - 12u64 {
+    let outcome: WriteResult = match out.length >= 12u64 && position <= out.length - 12u64 {
         true -> {
             |byte_obs|::store_u64_le(out, position, |byte_obs|::load_u64_le(@magic[..], 0u64));
             |byte_obs|::store_u32_le(out, position + 8u64, version);
             WriteResult { ok: true, next_pos: position + 12u64 }
         },
         _ -> WriteResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }

@@ -679,7 +679,7 @@ data Envelope {
 }
 
 machine eval_leaf(item: Leaf) -> i64 {
-    match item {
+    transition item {
         Leaf::Empty -> 1i64,
         Leaf::Single { v } -> v *% 3i64,
         Leaf::Pair { lo, hi } -> (lo as i64) +% ((hi as i64) *% 7i64),
@@ -688,7 +688,7 @@ machine eval_leaf(item: Leaf) -> i64 {
 }
 
 machine transform(env: Envelope) -> Leaf {
-    match env.payload {
+    transition env.payload {
         Leaf::Empty -> Leaf::Single { v: env.kind as i64 },
         Leaf::Single { v } -> Leaf::Pair { lo: (v & 0x7fffi64) as i32, hi: ((v +% 5i64) & 0x7fffi64) as i32 },
         Leaf::Pair { lo, hi } -> Leaf::Triple { a: (lo & 0x7fffi32) as u16, b: (hi & 0x7fffi32) as u16, c: (lo +% hi) as i64 },
@@ -1286,9 +1286,12 @@ public machine entry() crashes? Trap {
 
 machine run_all(index: u64, acc: i64) -> i64 terminates? {
     transition index < 12u64 {
-        true -> run_all(index +% 1u64, acc +% dispatch(index, acc +% 10i64)),
+        true -> run_all_advance(index, acc),
         false -> acc
     }
+
+    machine run_all_advance(index: u64, acc: i64) -> i64 terminates?
+        requires index < 12u64 { run_all(index +% 1u64, acc +% dispatch(index, acc +% 10i64)) }
 }
 
 public machine entry() crashes? Trap terminates? {
@@ -1363,7 +1366,7 @@ machine apply_alu(op: AluFn, regs: @mutable [i64; 4], dst: u64, src: u64) requir
 
 machine step_vm(vm: @mutable VmState, inst: Instruction) {
     vm.steps = vm.steps +% 1u64;
-    match inst {
+    transition inst {
         Instruction::LoadImm { reg, value } -> load_imm(vm, reg, value),
         Instruction::AddReg { dst, src } -> add_reg(vm, dst, src),
         Instruction::XorReg { dst, src } -> xor_reg(vm, dst, src),

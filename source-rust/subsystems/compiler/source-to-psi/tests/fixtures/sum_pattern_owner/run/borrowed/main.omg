@@ -34,10 +34,10 @@ machine main()
     let error: Status<u64> = Status::<u64>::Error { code: 7 };
     let first: Request = Request { status: move ready };
     let second: Request = Request { status: move error };
-    transition read_code(@first) == 1 && read_code(@second) == 7 {
+    match read_code(@first) == 1 && read_code(@second) == 7 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

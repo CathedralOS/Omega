@@ -13,7 +13,7 @@ public const ENCODER_CASE_COUNT: u64 = 22;
 public machine encoder_group_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "encoder_predicates",
         1 -> "encoder_choosers",
         2 -> "encoder_accessors",
@@ -36,7 +36,7 @@ public machine encoder_group_name(
 public machine encoder_pinned_work(
     index: u64
 ) -> u64 {
-    match index {
+    transition index {
         0 -> 913,
         1 -> 175,
         2 -> 1696,
@@ -59,7 +59,7 @@ public machine encoder_pinned_work(
 public machine encoder_case_name(
     index: u64
 ) -> @[u8] {
-    transition index < ENCODER_GROUP_COUNT {
+    let outcome: @[u8] = match index < ENCODER_GROUP_COUNT {
         true -> encoder_group_name(index),
         false ->
             match index - ENCODER_GROUP_COUNT {
@@ -72,7 +72,8 @@ public machine encoder_case_name(
                 6 -> "encoder_zero_proof_rows",
                 _ -> ""
             }
-    }
+    };
+    outcome
 }
 
 public data EquationCheck [copy] {
@@ -98,7 +99,7 @@ machine verify_eq(
         false -> {
             check.ok = false;
         }
-    }
+    };
 }
 
 machine mk_state(
@@ -160,13 +161,14 @@ machine mk_nib(
     layout: @mutable |stepper|::StepperLayout,
     value: u64
 ) -> u32 {
-    transition value < 16 {
+    let outcome: u32 = match value < 16 {
         false -> {
             layout.overflow = true;
             0u32
         },
         true -> |stepper|::stepper_c0(catalog, arena_buffer, layout, (259 + value) as u32)
-    }
+    };
+    outcome
 }
 
 public machine run_encoder_group(
@@ -3163,13 +3165,13 @@ public machine build_encoder_case(
     crashes? Trap
     crashes? Abort {
     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
-    transition |stepper|::parse_gth1(definitions, @mutable catalog) {
+    match |stepper|::parse_gth1(definitions, @mutable catalog) {
         false -> {
             expected_state.overflow = true;
         },
         true -> {
             mutable layout: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(65536u64, 262144u64, 131072u64, 131072u64, 1048576u64, 131072u64);
-            transition |stack_mod|::allocate_secondary_byte_arena(layout.total_bytes_needed) {
+            match |stack_mod|::allocate_secondary_byte_arena(layout.total_bytes_needed) {
                 |stack_mod|::SecondaryByteArenaOutcome::Failed -> {
                     expected_state.overflow = true;
                 },
@@ -3182,7 +3184,7 @@ public machine build_encoder_case(
                         false -> 0
                     };
                     let check: EquationCheck = run_encoder_group(group_idx, @catalog, arena_buffer, @mutable layout);
-                    transition index < ENCODER_CASE_COUNT && check.ok && !layout.overflow {
+                    match index < ENCODER_CASE_COUNT && check.ok && !layout.overflow {
                         false -> {
                             |stack_mod|::release_secondary_byte_arena(move secondary_arena);
                             expected_state.overflow = true;
@@ -3195,7 +3197,7 @@ public machine build_encoder_case(
                 }
             }
         }
-    }
+    };
 
     machine emit_case(
         index: u64,
@@ -3208,7 +3210,7 @@ public machine build_encoder_case(
         expected_buffer: @mutable [u8],
         expected_state: @mutable |wire_mod|::ByteBufferState
     ) {
-        transition index < ENCODER_GROUP_COUNT {
+        match index < ENCODER_GROUP_COUNT {
             true -> {
                 mutable unused_coord: u64 = 0;
                 let empty_words: [u32; 0] = [];
@@ -3361,6 +3363,6 @@ public machine build_encoder_case(
                     }
                 };
             }
-        }
+        };
     }
 }

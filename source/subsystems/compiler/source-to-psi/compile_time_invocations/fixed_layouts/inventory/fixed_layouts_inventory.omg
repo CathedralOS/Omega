@@ -80,8 +80,9 @@ public machine has_access_policy_domain(
     nodes: @[ConstrainedTypeNode],
     start: u64
 ) -> bool8
-    reaches none {
-    match start < nodes.length {
+    reaches none
+{
+    transition start < nodes.length {
         false -> false,
         true -> walk(nodes, start, nodes.length)
     }
@@ -94,9 +95,10 @@ public machine has_access_policy_domain(
         requires index < table.length
         requires rem_hops <= table.length
         reaches none
-        terminates by rem_hops {
+        terminates by rem_hops
+    {
         let node: ConstrainedTypeNode = table[index];
-        match !node.is_constrained {
+        let outcome: bool8 = match !node.is_constrained {
             true -> false,
             false ->
                 match node.has_access_policy {
@@ -107,15 +109,17 @@ public machine has_access_policy_domain(
                             false -> walk(table, node.base_index, rem_hops - 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine validate_one_scope_facts(
     scope: TargetScopeRow
 ) -> u8
-    reaches none {
-    match !scope.has_facts {
+    reaches none
+{
+    let outcome: u8 = match !scope.has_facts {
         true -> SCOPE_OK,
         false ->
             match !scope.facts_valid {
@@ -126,15 +130,17 @@ machine validate_one_scope_facts(
                         false -> SCOPE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scopes_agree_pair(
     left: TargetScopeRow,
     right: TargetScopeRow
 ) -> bool8
-    reaches none {
-    match left.target_id != right.target_id {
+    reaches none
+{
+    transition left.target_id != right.target_id {
         true -> true,
         false -> left.has_facts == right.has_facts && (!left.has_facts || left.facts_hash == right.facts_hash)
     }
@@ -145,8 +151,9 @@ machine scopes_agree_pair(
 public machine validate_scope_facts(
     scopes: @[TargetScopeRow]
 ) -> u8
-    reaches none {
-    match scopes.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match scopes.length == 0u64 {
         true -> SCOPE_OK,
         false ->
             match scopes.length == 1u64 {
@@ -157,14 +164,16 @@ public machine validate_scope_facts(
                         true -> check_each_scope(scopes, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine hash_scope_target_slot(
         target_id: u32,
         mask: u64
     ) -> u64
         reaches none
-        ensures result <= mask {
+        ensures result <= mask
+    {
         let width: u64 = target_id as u64;
         let lo: u64 = width & 65535u64;
         let hi: u64 = (width >> 16u64) & 65535u64;
@@ -180,7 +189,8 @@ public machine validate_scope_facts(
         mask: u64
     ) -> bool8
         requires index < rows.length && rows.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
-        reaches none {
+        reaches none
+    {
         let row: TargetScopeRow = rows[index];
         let start: u64 = hash_scope_target_slot(row.target_id, mask);
         step(rows, index, row, slots, mask, start, 0u64)
@@ -201,8 +211,9 @@ public machine validate_scope_facts(
                 && slot < slots.length
                 && probes <= slots.length
             reaches none
-            terminates by slots.length - probes {
-            transition probes < slots.length {
+            terminates by slots.length - probes
+        {
+            let outcome: bool8 = match probes < slots.length {
                 true -> {
                     let enc: u16 = slots[slot];
                     match enc > 0u16 {
@@ -220,7 +231,8 @@ public machine validate_scope_facts(
                     }
                 },
                 false -> false
-            }
+            };
+            outcome
         }
     }
 
@@ -232,22 +244,25 @@ public machine validate_scope_facts(
     ) -> bool8
         requires index <= rows.length && rows.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match scope_probe_insert_agree(rows, index, slots, mask) {
                     false -> false,
                     true -> scope_probe_check_all(rows, index + 1u64, slots, mask)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine scopes_agree_wide(
         rows: @[TargetScopeRow]
     ) -> bool8
         requires rows.length <= 2048u64
-        reaches none {
+        reaches none
+    {
         mutable slots: [u16; 4096];
         scope_probe_check_all(rows, 0u64, @mutable slots[..], 4095u64)
     }
@@ -255,8 +270,9 @@ public machine validate_scope_facts(
     machine scopes_agree_fast(
         rows: @[TargetScopeRow]
     ) -> bool8
-        reaches none {
-        match rows.length > 12u64 && rows.length <= 256u64 {
+        reaches none
+    {
+        let outcome: bool8 = match rows.length > 12u64 && rows.length <= 256u64 {
             true -> {
                 mutable slots: [u16; 512];
                 scope_probe_check_all(rows, 0u64, @mutable slots[..], 511u64)
@@ -266,7 +282,8 @@ public machine validate_scope_facts(
                     true -> scopes_agree_wide(rows),
                     false -> check_pairs_outer(rows, 0u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pairs_inner(
@@ -277,15 +294,17 @@ public machine validate_scope_facts(
         requires index < rows.length
         requires inner_index <= rows.length
         reaches none
-        terminates by rows.length - inner_index {
-        match inner_index == rows.length {
+        terminates by rows.length - inner_index
+    {
+        let outcome: bool8 = match inner_index == rows.length {
             true -> true,
             false ->
                 match scopes_agree_pair(rows[index], rows[inner_index]) {
                     false -> false,
                     true -> check_pairs_inner(rows, index, inner_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pairs_outer(
@@ -294,15 +313,17 @@ public machine validate_scope_facts(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> true,
             false ->
                 match check_pairs_inner(rows, index, index + 1u64) {
                     false -> false,
                     true -> check_pairs_outer(rows, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_each_scope(
@@ -311,8 +332,9 @@ public machine validate_scope_facts(
     ) -> u8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index == rows.length {
             true -> SCOPE_OK,
             false -> {
                 let st: u8 = validate_one_scope_facts(rows[index]);
@@ -321,7 +343,8 @@ public machine validate_scope_facts(
                     false -> check_each_scope(rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -329,7 +352,8 @@ public machine validate_scope_facts(
 public machine any_scope_requests_geometry(
     scopes: @[TargetScopeRow]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(scopes, 0u64)
 
     machine scan(
@@ -338,8 +362,9 @@ public machine any_scope_requests_geometry(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> false,
             false -> {
                 let row: TargetScopeRow = rows[index];
@@ -348,7 +373,8 @@ public machine any_scope_requests_geometry(
                     false -> scan(rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -359,15 +385,17 @@ machine contains_u32(
 ) -> bool8
     requires index <= buffer.length
     reaches none
-    terminates by buffer.length - index {
-    match index == buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index == buffer.length {
         true -> false,
         false ->
             match buffer[index] == needle {
                 true -> true,
                 false -> contains_u32(buffer, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `invariant_const_policy_operand` admissibility: verifies all
@@ -379,18 +407,20 @@ public machine is_invariant_const_policy(
     plan_refs: @[u32],
     trait_arg_deps: @[u32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let header_ok: bool8 = summary.semantic_type_closed && summary.policy_is_generic && !summary.has_lifetime_args && summary.base_symbol_valid
         && summary.conformance_found && !summary.conformance_has_lifetimes && params.length > 0u64 && params.length == summary.arg_count && summary.plan_row_count == 1u64
         && summary.plan_machine_found;
-    match !header_ok {
+    let outcome: bool8 = match !header_ok {
         true -> false,
         false ->
             match all_const_landed_int(params, 0u64) {
                 false -> false,
                 true -> none_referenced(params, plan_refs, trait_arg_deps, 0u64)
             }
-    }
+    };
+    outcome
 
     machine all_const_landed_int(
         rows: @[PolicyParamDesc],
@@ -398,8 +428,9 @@ public machine is_invariant_const_policy(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> true,
             false -> {
                 let parameter: PolicyParamDesc = rows[index];
@@ -408,7 +439,8 @@ public machine is_invariant_const_policy(
                     true -> all_const_landed_int(rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine none_referenced(
@@ -419,8 +451,9 @@ public machine is_invariant_const_policy(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> true,
             false -> {
                 let sym: u32 = rows[index].symbol;
@@ -429,7 +462,8 @@ public machine is_invariant_const_policy(
                     false -> none_referenced(rows, refs, deps, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -442,7 +476,8 @@ public machine partition_written_holders(
     requires count <= written.length
     ensures result.start <= result.end
     ensures result.end <= count
-    reaches none {
+    reaches none
+{
     let start: u64 = lower_bound(written, 0u64, count, target_identity);
     let end: u64 = scan_equal(written, count, start, target_identity);
     HolderRange { start: start, end: end }
@@ -457,8 +492,9 @@ public machine partition_written_holders(
         requires lo <= hi
         ensures result <= hi
         reaches none
-        terminates by hi - lo {
-        match lo == hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo == hi {
             true -> lo,
             false -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -471,7 +507,8 @@ public machine partition_written_holders(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_equal(
@@ -485,15 +522,17 @@ public machine partition_written_holders(
         ensures result >= index
         ensures result <= limit
         reaches none
-        terminates by limit - index {
-        match index == limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index == limit {
             true -> index,
             false ->
                 match rows[index].identity == target {
                     false -> index,
                     true -> scan_equal(rows, limit, index + 1u64, target)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -506,8 +545,9 @@ machine bsearch_u32(
     requires hi <= sorted.length
     requires lo <= hi
     reaches none
-    terminates by hi - lo {
-    match lo == hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo == hi {
         true -> false,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -526,7 +566,8 @@ machine bsearch_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushRangeOutcome [copy] {
@@ -541,15 +582,17 @@ machine is_u32_nondecreasing(
 ) -> bool8
     requires index >= 1u64 && index <= array.length
     reaches none
-    terminates by array.length - index {
-    match index == array.length {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match index == array.length {
         true -> true,
         false ->
             match array[index - 1u64] <= array[index] {
                 false -> false,
                 true -> is_u32_nondecreasing(array, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `policy_depends_on_non_layout`.
@@ -565,8 +608,9 @@ public machine policy_depends_on_non_layout_with_scratch(
     stack: @mutable [u32],
     visited: @mutable [u8]
 ) -> bool8
-    reaches none {
-    match sorted_holders.length == 0u64 || roots.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match sorted_holders.length == 0u64 || roots.length == 0u64 {
         true -> false,
         false -> {
             let holders_sorted: bool8 = match sorted_holders.length <= 1u64 {
@@ -585,7 +629,8 @@ public machine policy_depends_on_non_layout_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine zero_u8(
         buffer: @mutable [u8],
@@ -595,14 +640,15 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires byte_length <= buffer.length
         requires index <= byte_length
         reaches none
-        terminates by byte_length - index {
+        terminates by byte_length - index
+    {
         match index == byte_length {
             true -> {},
             false -> {
                 buffer[index] = 0u8;
                 zero_u8(buffer, index + 1u64, byte_length)
             }
-        }
+        };
     }
 
     machine push_u32_range(
@@ -622,8 +668,9 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires end <= source.length
         ensures result.sp <= stack.length
         reaches none
-        terminates by end - current {
-        match current == end {
+        terminates by end - current
+    {
+        let outcome: PushRangeOutcome = match current == end {
             true -> PushRangeOutcome { hit_holder: false, overflow: false, sp: sp },
             false -> {
                 let sym: u32 = source[current];
@@ -650,7 +697,8 @@ public machine policy_depends_on_non_layout_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -666,8 +714,9 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires nodes.length <= visited.length
         requires sp <= stack.length
         reaches none
-        terminates by budget {
-        match sp == 0u64 {
+        terminates by budget
+    {
+        let outcome: bool8 = match sp == 0u64 {
             true -> false,
             false ->
                 match budget == 0u64 {
@@ -702,7 +751,8 @@ public machine policy_depends_on_non_layout_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -714,9 +764,10 @@ public machine select_target_layout_install(
     target_identity: u64,
     target_id: u32
 ) -> InstallDecision
-    reaches none {
+    reaches none
+{
     let position: u64 = find_layout(existing, target_identity, 0u64);
-    match position == existing.length {
+    let outcome: InstallDecision = match position == existing.length {
         true -> InstallDecision { status: INSTALL_NEW, layout_index: position },
         false -> {
             let row: ExistingLayoutRow = existing[position];
@@ -733,7 +784,8 @@ public machine select_target_layout_install(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_layout(
         rows: @[ExistingLayoutRow],
@@ -743,15 +795,17 @@ public machine select_target_layout_install(
         requires index <= rows.length
         ensures result <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index == rows.length {
             true -> index,
             false ->
                 match rows[index].identity == identity {
                     true -> index,
                     false -> find_layout(rows, identity, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_target(
@@ -763,14 +817,16 @@ public machine select_target_layout_install(
         requires current <= end
         requires end <= targets.length
         reaches none
-        terminates by end - current {
-        match current == end {
+        terminates by end - current
+    {
+        let outcome: bool8 = match current == end {
             true -> false,
             false ->
                 match targets[current] == needle {
                     true -> true,
                     false -> has_target(targets, current + 1u64, end, needle)
                 }
-        }
+        };
+        outcome
     }
 }

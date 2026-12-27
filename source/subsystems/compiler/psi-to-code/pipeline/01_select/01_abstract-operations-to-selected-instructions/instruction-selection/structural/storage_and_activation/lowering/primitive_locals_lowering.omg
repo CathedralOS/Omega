@@ -257,13 +257,14 @@ machine pl_alloc_vreg(
     st: @mutable PrimLocalState
 ) -> u32 {
     let id: u32 = st.next_vreg;
-    transition id < 4294967295u32 {
+    let outcome: u32 = match id < 4294967295u32 {
         true -> {
             st.next_vreg = id + 1u32;
             id
         },
         false -> id
-    }
+    };
+    outcome
 }
 
 machine pl_push_slot(
@@ -274,14 +275,15 @@ machine pl_push_slot(
     alignment: u16
 ) -> u8 {
     let index: u64 = st.slot_len;
-    transition index >= slots.length {
+    let outcome: u8 = match index >= slots.length {
         true -> |als|::ST_ERR_CAPACITY,
         false -> {
             slots[index] = |als|::SelectedLocalSlot { id: slot, byte_size: byte_size, alignment: alignment };
             st.slot_len = index + 1u64;
             |als|::ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pl_push_inst(
@@ -290,14 +292,15 @@ machine pl_push_inst(
     inst: PrimLocalInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> |als|::ST_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             |als|::ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pl_push_fp(
@@ -311,7 +314,7 @@ machine pl_push_fp(
     indexed: bool8
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> |als|::ST_ERR_CAPACITY,
         false -> {
             fps[index] = |als|::StorageFootprint {
@@ -325,7 +328,8 @@ machine pl_push_fp(
             st.fp_len = index + 1u64;
             |als|::ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pl_push_ptr(
@@ -335,14 +339,15 @@ machine pl_push_ptr(
     vreg: u32
 ) -> u8 {
     let index: u64 = st.ptr_len;
-    transition index >= ptrs.length {
+    let outcome: u8 = match index >= ptrs.length {
         true -> |als|::ST_ERR_CAPACITY,
         false -> {
             ptrs[index] = |als|::StoragePointerEntry { place: place, vreg: vreg };
             st.ptr_len = index + 1u64;
             |als|::ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pl_push_pending(
@@ -352,14 +357,15 @@ machine pl_push_pending(
     work_count: u32
 ) -> u8 {
     let index: u64 = st.pending_len;
-    transition index >= pending.length {
+    let outcome: u8 = match index >= pending.length {
         true -> |als|::ST_ERR_CAPACITY,
         false -> {
             pending[index] = |als|::PendingProvenanceEntry { operation: operation, work_count: work_count };
             st.pending_len = index + 1u64;
             |als|::ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pl_find_ptr_fwd(
@@ -370,17 +376,19 @@ machine pl_find_ptr_fwd(
 ) -> PrimPtrLookup
     requires count <= ptrs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: PrimPtrLookup = match index == count {
         true -> PrimPtrLookup { found: false, vreg: 0u32 },
         false -> {
             let entry: |als|::StoragePointerEntry = ptrs[index];
-            transition entry.place == place {
+            match entry.place == place {
                 true -> PrimPtrLookup { found: true, vreg: entry.vreg },
                 false -> pl_find_ptr_fwd(ptrs, count, place, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pl_find_fragment_loop(
@@ -391,8 +399,9 @@ machine pl_find_fragment_loop(
     index: u64
 ) -> FragLookup
     requires index <= frags.length
-    terminates by frags.length - index {
-    transition index == frags.length {
+    terminates by frags.length - index
+{
+    let outcome: FragLookup = match index == frags.length {
         true -> FragLookup {
                 found: false,
                 frag: PrimTransportFragment {
@@ -408,12 +417,13 @@ machine pl_find_fragment_loop(
             let req_end: u64 = (byte_offset as u64) + (shape_bytes as u64);
             let frag_end: u64 = (field_value.byte_offset as u64) + (field_value.byte_size as u64);
             let fits: bool8 = field_value.place == place && field_value.byte_offset <= byte_offset && req_end <= 4294967295u64 && req_end <= frag_end;
-            transition fits {
+            match fits {
                 true -> FragLookup { found: true, frag: field_value },
                 false -> pl_find_fragment_loop(frags, place, byte_offset, shape_bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -423,7 +433,7 @@ machine pl_find_fragment_loop(
 public machine needs_storage_load_normalization(
     def: PrimScalarDef
 ) -> bool8 {
-    match def.kind {
+    transition def.kind {
         PrimScalarKind::Boolean -> true,
         PrimScalarKind::Integer -> def.bits < 64u16 && (def.is_signed || (def.bits % 8u16) != 0u16),
         PrimScalarKind::Other -> false
@@ -440,13 +450,13 @@ machine emit_boolean_load(
 ) -> |als|::VregEmitResult {
     let compare: u32 = st.keys.compare_i64_zero;
     let materialize: u32 = st.keys.materialize_boolean;
-    transition {
+    let outcome: |als|::VregEmitResult = match {
         def.bits != 8 || def.shape_bytes != 1 || compare == 0 || materialize == 0 -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0 },
         insts.length -| st.inst_len < 2 || st.next_vreg == 4294967295u32 -> |als|::VregEmitResult { status: |als|::ST_ERR_CAPACITY, vreg: 0 },
         _ -> {
             let truth: u32 = pl_alloc_vreg(st);
             let status: u8 = pl_push_inst(st, insts, PrimLocalInst { kind: PrimLocalInstKind::CompareI64Zero, constraint_key: compare, op0: raw,.. });
-            transition status == |als|::ST_OK {
+            match status == |als|::ST_OK {
                 false -> |als|::VregEmitResult { status: status, vreg: 0 },
                 true -> {
                     let emitted: u8 = pl_push_inst(
@@ -463,7 +473,8 @@ machine emit_boolean_load(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_normalize_storage_load(
@@ -472,12 +483,12 @@ public machine emit_normalize_storage_load(
     def: PrimScalarDef,
     output_vreg: u32
 ) -> |als|::VregEmitResult {
-    transition {
+    let outcome: |als|::VregEmitResult = match {
         !needs_storage_load_normalization(def) -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: output_vreg },
         def.kind in PrimScalarKind::Boolean -> emit_boolean_load(st, insts, def, output_vreg),
         _ -> {
             let k_ext: u32 = st.keys.extend_integer_word;
-            transition k_ext == 0u32 {
+            match k_ext == 0u32 {
                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let norm: u32 = pl_alloc_vreg(st);
@@ -503,7 +514,8 @@ public machine emit_normalize_storage_load(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -520,7 +532,7 @@ public machine emit_primitive_local_write(
 ) -> u8 {
     let ptr_count: u64 = st.ptr_len;
     let base_ok: bool8 = spec.local_found && !spec.row_has_result && spec.local_scalar_tag == spec.value_scalar_tag && ptr_count <= ptrs.length;
-    transition !base_ok {
+    let outcome: u8 = match !base_ok {
         true -> |als|::ST_ERR_INVALID,
         false -> {
             let existing: PrimPtrLookup = pl_find_ptr_fwd(ptrs, ptr_count, spec.place, 0u64);
@@ -532,12 +544,13 @@ public machine emit_primitive_local_write(
                         false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 }
                     }
             };
-            transition ptr_r.status != |als|::ST_OK {
+            match ptr_r.status != |als|::ST_OK {
                 true -> ptr_r.status,
                 false -> emit_prim_write_store(st, insts, fps, spec, ptr_r.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_establish_prim_ptr(
@@ -550,7 +563,7 @@ machine emit_establish_prim_ptr(
     already_present: bool8
 ) -> |als|::VregEmitResult {
     let k_fa: u32 = st.keys.frame_address;
-    transition spec.producer_operation != spec.operation || already_present || k_fa == 0u32 {
+    let outcome: |als|::VregEmitResult = match spec.producer_operation != spec.operation || already_present || k_fa == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let slot: |als|::SelectedLocalSlotId = |als|::SelectedLocalSlotId {
@@ -559,12 +572,12 @@ machine emit_establish_prim_ptr(
                 place_or_arg: spec.place
             };
             let s_sl: u8 = pl_push_slot(st, slots, slot, spec.byte_size, spec.alignment);
-            transition s_sl != |als|::ST_OK {
+            match s_sl != |als|::ST_OK {
                 true -> |als|::VregEmitResult { status: s_sl, vreg: 0u32 },
                 false -> {
                     let pointer: u32 = pl_alloc_vreg(st);
                     let s_fp: u8 = pl_push_fp(st, fps, |als|::StorageFootprintRole::AddressLocal, spec.place, slot, 0u32, spec.byte_size, false);
-                    transition s_fp != |als|::ST_OK {
+                    match s_fp != |als|::ST_OK {
                         true -> |als|::VregEmitResult { status: s_fp, vreg: 0u32 },
                         false -> {
                             let s_fa: u8 = pl_push_inst(
@@ -582,7 +595,7 @@ machine emit_establish_prim_ptr(
                                     op2: 0u32
                                 }
                             );
-                            transition s_fa != |als|::ST_OK {
+                            match s_fa != |als|::ST_OK {
                                 true -> |als|::VregEmitResult { status: s_fa, vreg: 0u32 },
                                 false -> {
                                     let s_p: u8 = pl_push_ptr(st, ptrs, spec.place, pointer);
@@ -594,7 +607,8 @@ machine emit_establish_prim_ptr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_prim_write_store(
@@ -604,10 +618,10 @@ machine emit_prim_write_store(
     spec: PrimLocalWriteSpec,
     pointer: u32
 ) -> u8 {
-    transition spec.is_wide {
+    let outcome: u8 = match spec.is_wide {
         true -> {
             let k_w: u32 = st.keys.store_wide;
-            transition spec.wide_scalar_tag != spec.local_scalar_tag || k_w == 0u32 {
+            match spec.wide_scalar_tag != spec.local_scalar_tag || k_w == 0u32 {
                 true -> |als|::ST_ERR_INVALID,
                 false ->
                     pl_push_inst(
@@ -632,11 +646,11 @@ machine emit_prim_write_store(
         },
         false -> {
             let k_st: u32 = st.keys.store_scalar;
-            transition !spec.gpr_resolved || spec.gpr_scalar_tag != spec.local_scalar_tag || spec.byte_size > 255u32 || k_st == 0u32 {
+            match !spec.gpr_resolved || spec.gpr_scalar_tag != spec.local_scalar_tag || spec.byte_size > 255u32 || k_st == 0u32 {
                 true -> |als|::ST_ERR_INVALID,
                 false -> {
                     let s_fp: u8 = pl_push_fp(st, fps, |als|::StorageFootprintRole::WriteLocal, spec.place, pl_zero_slot(), 0u32, spec.byte_size, false);
-                    transition s_fp != |als|::ST_OK {
+                    match s_fp != |als|::ST_OK {
                         true -> s_fp,
                         false ->
                             pl_push_inst(
@@ -658,7 +672,8 @@ machine emit_prim_write_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -695,7 +710,7 @@ public machine constant_lane_extract(
     };
     let width_ok: bool8 = lane_bytes == 1u32 || lane_bytes == 2u32 || lane_bytes == 4u32 || lane_bytes == 8u32;
     let in_bounds: bool8 = width_ok && offset_in_chunk < 16u32 && (offset_in_chunk % lane_bytes) == 0u32 && (offset_in_chunk as u64) + (lane_bytes as u64) <= 16u64;
-    transition !is_aarch64 || packed_to_gpr64_key == 0u32 || !in_bounds {
+    let outcome: ConstantLaneExtract = match !is_aarch64 || packed_to_gpr64_key == 0u32 || !in_bounds {
         true -> invalid,
         false -> {
             let sign_extend: bool8 = match def.kind {
@@ -719,7 +734,8 @@ public machine constant_lane_extract(
                 constraint_key: packed_to_gpr64_key
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_read_from_fragments(
@@ -743,16 +759,17 @@ public machine emit_read_from_fragments_for_target(
     let valid_width: bool8 = spec.codec_bytes == 1u32 || spec.codec_bytes == 2u32 || spec.codec_bytes == 4u32 || spec.codec_bytes == 8u32;
     let valid: bool8 = spec.pointer_slots_empty && spec.eligible_read && spec.has_result && !spec.has_storage_fragments && spec.codec_valid && spec.codec_matches_canonical
         && valid_width && spec.def.shape_bytes == spec.codec_bytes;
-    transition !valid {
+    let outcome: |als|::VregEmitResult = match !valid {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let flk: FragLookup = pl_find_fragment_loop(frags, spec.place, spec.byte_offset, spec.def.shape_bytes, 0u64);
-            transition !flk.found || spec.byte_offset < flk.frag.byte_offset {
+            match !flk.found || spec.byte_offset < flk.frag.byte_offset {
                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                 false -> emit_frag_extract_and_finalize(st, insts, pending, spec, flk.frag, is_aarch64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_lane_to_gpr(
@@ -764,7 +781,7 @@ machine emit_frag_lane_to_gpr(
     lane: ConstantLaneExtract
 ) -> |als|::VregEmitResult {
     let pending_status: u8 = pl_push_pending(st, pending, spec.operation, spec.work_count);
-    transition pending_status != |als|::ST_OK {
+    let outcome: |als|::VregEmitResult = match pending_status != |als|::ST_OK {
         true -> |als|::VregEmitResult { status: pending_status, vreg: 0u32 },
         false -> {
             let output_vreg: u32 = pl_alloc_vreg(st);
@@ -787,12 +804,13 @@ machine emit_frag_lane_to_gpr(
                     op2: 0u32
                 }
             );
-            transition inst_status != |als|::ST_OK || lane.canonical {
+            match inst_status != |als|::ST_OK || lane.canonical {
                 true -> |als|::VregEmitResult { status: inst_status, vreg: output_vreg },
                 false -> emit_normalize_storage_load(st, insts, spec.def, output_vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_vec128_half(
@@ -810,7 +828,7 @@ machine emit_frag_vec128_half(
         true -> st.keys.packed_to_gpr64,
         false -> st.keys.packed_high_to_gpr64
     };
-    transition key == 0u32 {
+    let outcome: |als|::VregEmitResult = match key == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let half: u32 = pl_alloc_vreg(st);
@@ -831,7 +849,8 @@ machine emit_frag_vec128_half(
             );
             |als|::VregEmitResult { status: state, vreg: half }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_extract_and_finalize(
@@ -843,7 +862,8 @@ machine emit_frag_extract_and_finalize(
     is_aarch64: bool8
 ) -> |als|::VregEmitResult
     requires spec.byte_offset >= frag.byte_offset
-    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
+{
     let rel_bytes: u32 = spec.byte_offset - frag.byte_offset;
     let lane_extract: ConstantLaneExtract = match frag.is_vec128 && frag.byte_size == 16u32 {
         true -> constant_lane_extract(is_aarch64, st.keys.packed_to_gpr64, spec.def, spec.def.shape_bytes, rel_bytes),
@@ -870,7 +890,8 @@ machine emit_frag_extract_shifted(
     frag: PrimTransportFragment,
     rel_bytes: u32
 ) -> |als|::VregEmitResult
-    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
+    requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32
+{
     let end_rel: u64 = (rel_bytes as u64) + (spec.def.shape_bytes as u64) - 1u64;
     let extract_vec128: bool8 = frag.is_vec128 && frag.byte_size == 16u32 && ((rel_bytes as u64) / 8u64) == (end_rel / 8u64);
     let word_r: |als|::VregEmitResult = match extract_vec128 {
@@ -881,14 +902,14 @@ machine emit_frag_extract_shifted(
         true -> rel_bytes % 8u32,
         false -> rel_bytes
     };
-    transition word_r.status != |als|::ST_OK || shift_bytes > 8u32 {
+    let outcome: |als|::VregEmitResult = match word_r.status != |als|::ST_OK || shift_bytes > 8u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let shifted_r: |als|::VregEmitResult = match shift_bytes == 0u32 {
                 true -> word_r,
                 false -> emit_frag_shift(st, insts, word_r.vreg, (shift_bytes as u64) * 8u64)
             };
-            transition shifted_r.status != |als|::ST_OK {
+            match shifted_r.status != |als|::ST_OK {
                 true -> shifted_r,
                 false -> {
                     let needs_mask: bool8 = spec.def.shape_bytes != 8u32 && (shift_bytes + spec.def.shape_bytes) != 8u32;
@@ -896,14 +917,15 @@ machine emit_frag_extract_shifted(
                         false -> shifted_r,
                         true -> emit_frag_mask(st, insts, shifted_r.vreg, (spec.def.shape_bytes as u64) * 8u64)
                     };
-                    transition bits_r.status != |als|::ST_OK {
+                    match bits_r.status != |als|::ST_OK {
                         true -> bits_r,
                         false -> emit_frag_finalize_copy_or_alias(st, insts, pending, spec, bits_r.vreg)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_shift(
@@ -913,7 +935,7 @@ machine emit_frag_shift(
     shift_bits: u64
 ) -> |als|::VregEmitResult {
     let k_bin: u32 = st.keys.word_binary;
-    transition k_bin == 0u32 {
+    let outcome: |als|::VregEmitResult = match k_bin == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let destination: u32 = pl_alloc_vreg(st);
@@ -934,7 +956,8 @@ machine emit_frag_shift(
             );
             |als|::VregEmitResult { status: state, vreg: destination }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_mask(
@@ -944,7 +967,7 @@ machine emit_frag_mask(
     mask_bits: u64
 ) -> |als|::VregEmitResult {
     let k_bin: u32 = st.keys.word_binary;
-    transition k_bin == 0u32 {
+    let outcome: |als|::VregEmitResult = match k_bin == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let destination: u32 = pl_alloc_vreg(st);
@@ -965,7 +988,8 @@ machine emit_frag_mask(
             );
             |als|::VregEmitResult { status: state, vreg: destination }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_frag_finalize_copy_or_alias(
@@ -976,10 +1000,10 @@ machine emit_frag_finalize_copy_or_alias(
     bits: u32
 ) -> |als|::VregEmitResult {
     let needs_norm: bool8 = needs_storage_load_normalization(spec.def);
-    transition needs_norm && spec.ownership_empty {
+    let outcome: |als|::VregEmitResult = match needs_norm && spec.ownership_empty {
         true -> {
             let s_p: u8 = pl_push_pending(st, pending, spec.operation, spec.work_count);
-            transition s_p != |als|::ST_OK {
+            match s_p != |als|::ST_OK {
                 true -> |als|::VregEmitResult { status: s_p, vreg: 0u32 },
                 false -> emit_normalize_storage_load(st, insts, spec.def, bits)
             }
@@ -987,14 +1011,14 @@ machine emit_frag_finalize_copy_or_alias(
         false -> {
             let can_elide: bool8 = !needs_norm && spec.ownership_empty && spec.bits_is_gpr_unfixed && ((spec.same_carrier_type && spec.can_alias_same_type)
                 || spec.can_alias);
-            transition can_elide {
+            match can_elide {
                 true -> {
                     let s_p: u8 = pl_push_pending(st, pending, spec.operation, spec.work_count);
                     |als|::VregEmitResult { status: s_p, vreg: bits }
                 },
                 false -> {
                     let k_cp: u32 = st.keys.copy_i64;
-                    transition k_cp == 0u32 {
+                    match k_cp == 0u32 {
                         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                         false -> {
                             let out: u32 = pl_alloc_vreg(st);
@@ -1013,7 +1037,7 @@ machine emit_frag_finalize_copy_or_alias(
                                     op2: 0u32
                                 }
                             );
-                            transition s_c != |als|::ST_OK {
+                            match s_c != |als|::ST_OK {
                                 true -> |als|::VregEmitResult { status: s_c, vreg: 0u32 },
                                 false -> emit_normalize_storage_load(st, insts, spec.def, out)
                             }
@@ -1022,7 +1046,8 @@ machine emit_frag_finalize_copy_or_alias(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1064,7 +1089,7 @@ machine emit_direct_load_by_width(
                     }
             }
     };
-    transition key == 0u32 {
+    let outcome: |als|::VregEmitResult = match key == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let out: u32 = pl_alloc_vreg(st);
@@ -1085,7 +1110,8 @@ machine emit_direct_load_by_width(
             );
             |als|::VregEmitResult { status: state, vreg: out }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_indexed_load_by_width(
@@ -1115,7 +1141,7 @@ machine emit_indexed_load_by_width(
                     }
             }
     };
-    transition key != 0u32 && width <= 8u32 {
+    let outcome: |als|::VregEmitResult = match key != 0u32 && width <= 8u32 {
         false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         true -> {
             let out: u32 = pl_alloc_vreg(st);
@@ -1136,7 +1162,8 @@ machine emit_indexed_load_by_width(
             );
             |als|::VregEmitResult { status: state, vreg: out }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_primitive_local_read(
@@ -1149,7 +1176,7 @@ public machine emit_primitive_local_read(
     spec: PrimLocalReadSpec
 ) -> |als|::VregEmitResult {
     let ptr_count: u64 = st.ptr_len;
-    transition !spec.geometry_valid || !spec.has_result || ptr_count > ptrs.length {
+    let outcome: |als|::VregEmitResult = match !spec.geometry_valid || !spec.has_result || ptr_count > ptrs.length {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let resolved_ptr: PrimPtrLookup = match spec.observes_descriptor_home {
@@ -1160,7 +1187,7 @@ public machine emit_primitive_local_read(
                         false -> PrimPtrLookup { found: false, vreg: 0u32 }
                     }
             };
-            transition !resolved_ptr.found {
+            match !resolved_ptr.found {
                 true ->
                     match spec.observes_descriptor_home {
                         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
@@ -1194,7 +1221,8 @@ public machine emit_primitive_local_read(
                 false -> emit_prim_read_with_pointer(st, insts, fps, spec, resolved_ptr.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_prim_read_with_pointer(
@@ -1208,30 +1236,30 @@ machine emit_prim_read_with_pointer(
         false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: initial_ptr },
         true -> emit_direct_load_by_width(st, insts, 8u32, 0u32, initial_ptr)
     };
-    transition ptr_r.status != |als|::ST_OK {
+    let outcome: |als|::VregEmitResult = match ptr_r.status != |als|::ST_OK {
         true -> ptr_r,
         false -> {
             let uniform_fast: bool8 = !spec.last_slot_is_scalar_descriptor && spec.byte_offset == 0u32 && spec.has_uniform_block_param_codec && spec.uniform_codec_matches_canonical
                 && (spec.uniform_codec_bytes == 1u32 || spec.uniform_codec_bytes == 2u32 || spec.uniform_codec_bytes == 4u32 || spec.uniform_codec_bytes == 8u32);
-            transition uniform_fast {
+            match uniform_fast {
                 true -> {
                     let ld: |als|::VregEmitResult = emit_direct_load_by_width(st, insts, spec.uniform_codec_bytes, 0u32, ptr_r.vreg);
-                    transition ld.status != |als|::ST_OK {
+                    match ld.status != |als|::ST_OK {
                         true -> ld,
                         false -> emit_normalize_storage_load(st, insts, spec.def, ld.vreg)
                     }
                 },
                 false -> {
-                    transition spec.is_scalar_reference {
+                    match spec.is_scalar_reference {
                         true -> {
-                            transition spec.byte_offset != 0u32 {
+                            match spec.byte_offset != 0u32 {
                                 true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                                 false ->
                                     emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::EncodedScalarRead, spec.scalar_ref_address, 0u32)
                             }
                         },
                         false -> {
-                            transition spec.has_storage_fragments {
+                            match spec.has_storage_fragments {
                                 true ->
                                     emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::FragmentedScalarRead, ptr_r.vreg, spec.byte_offset),
                                 false -> emit_prim_read_canonical_or_encoded(st, insts, fps, spec, ptr_r.vreg)
@@ -1241,7 +1269,8 @@ machine emit_prim_read_with_pointer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_encoded_or_fragmented_read(
@@ -1256,7 +1285,7 @@ machine emit_encoded_or_fragmented_read(
         PrimLocalInstKind::EncodedScalarRead -> st.keys.encoded_read,
         _ -> st.keys.fragmented_read
     };
-    transition key == 0u32 {
+    let outcome: |als|::VregEmitResult = match key == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let out: u32 = pl_alloc_vreg(st);
@@ -1275,12 +1304,13 @@ machine emit_encoded_or_fragmented_read(
                     op2: 0u32
                 }
             );
-            transition state == |als|::ST_OK && def.kind in PrimScalarKind::Boolean {
+            match state == |als|::ST_OK && def.kind in PrimScalarKind::Boolean {
                 true -> emit_boolean_load(st, insts, def, out),
                 false -> |als|::VregEmitResult { status: state, vreg: out }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_prim_read_canonical_or_encoded(
@@ -1290,11 +1320,11 @@ machine emit_prim_read_canonical_or_encoded(
     spec: PrimLocalReadSpec,
     pointer: u32
 ) -> |als|::VregEmitResult {
-    transition !spec.codec_valid {
+    let outcome: |als|::VregEmitResult = match !spec.codec_valid {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let odd_width: bool8 = spec.codec_bytes == 3u32 || spec.codec_bytes == 5u32 || spec.codec_bytes == 6u32 || spec.codec_bytes == 7u32;
-            transition !spec.codec_matches_canonical || odd_width {
+            match !spec.codec_matches_canonical || odd_width {
                 true -> emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::EncodedScalarRead, pointer, spec.byte_offset),
                 false -> {
                     let is_pow2: bool8 = spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32;
@@ -1304,14 +1334,14 @@ machine emit_prim_read_canonical_or_encoded(
                         false -> |als|::StorageFootprintRole::ReadPlace
                     };
                     let s_fp: u8 = pl_push_fp(st, fps, role, spec.place, pl_zero_slot(), spec.byte_offset, spec.def.shape_bytes, spec.index_count > 0u32);
-                    transition s_fp != |als|::ST_OK {
+                    match s_fp != |als|::ST_OK {
                         true -> |als|::VregEmitResult { status: s_fp, vreg: 0u32 },
                         false -> {
                             let ld: |als|::VregEmitResult = match use_indexed {
                                 true -> emit_indexed_load_by_width(st, insts, spec.def.shape_bytes, pointer, spec.last_index_vreg),
                                 false -> emit_direct_load_by_width(st, insts, spec.def.shape_bytes, spec.byte_offset, pointer)
                             };
-                            transition ld.status != |als|::ST_OK {
+                            match ld.status != |als|::ST_OK {
                                 true -> ld,
                                 false -> emit_normalize_storage_load(st, insts, spec.def, ld.vreg)
                             }
@@ -1320,7 +1350,8 @@ machine emit_prim_read_canonical_or_encoded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1340,10 +1371,10 @@ machine resolve_projected_addr_vreg(
     base_ptr: u32
 ) -> |als|::VregEmitResult {
     let ptr_count: u64 = st.ptr_len;
-    transition !geometry_valid || ptr_count > ptrs.length {
+    let outcome: |als|::VregEmitResult = match !geometry_valid || ptr_count > ptrs.length {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
-            transition is_scalar_ref {
+            match is_scalar_ref {
                 true ->
                     match byte_offset == 0u32 {
                         true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: scalar_ref_addr },
@@ -1354,14 +1385,14 @@ machine resolve_projected_addr_vreg(
                         true -> PrimPtrLookup { found: true, vreg: base_ptr },
                         false -> pl_find_ptr_fwd(ptrs, ptr_count, place, 0u64)
                     };
-                    transition !lk.found {
+                    match !lk.found {
                         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                         false -> {
-                            transition byte_offset == 0u32 {
+                            match byte_offset == 0u32 {
                                 true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: lk.vreg },
                                 false -> {
                                     let k_off: u32 = st.keys.address_offset;
-                                    transition k_off == 0u32 {
+                                    match k_off == 0u32 {
                                         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
                                         false -> {
                                             let destination: u32 = pl_alloc_vreg(st);
@@ -1390,7 +1421,8 @@ machine resolve_projected_addr_vreg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_alignment_cap_sequence(
@@ -1401,7 +1433,7 @@ machine emit_alignment_cap_sequence(
 ) -> |als|::VregEmitResult {
     let k_mat: u32 = st.keys.materialize_i64;
     let k_bin: u32 = st.keys.word_binary;
-    transition k_mat == 0u32 || k_bin == 0u32 {
+    let outcome: |als|::VregEmitResult = match k_mat == 0u32 || k_bin == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let top: u32 = pl_alloc_vreg(st);
@@ -1420,7 +1452,7 @@ machine emit_alignment_cap_sequence(
                     op2: 0u32
                 }
             );
-            transition s0 != |als|::ST_OK {
+            match s0 != |als|::ST_OK {
                 true -> |als|::VregEmitResult { status: s0, vreg: 0u32 },
                 false -> {
                     let capped: u32 = pl_alloc_vreg(st);
@@ -1439,7 +1471,7 @@ machine emit_alignment_cap_sequence(
                             op2: capped
                         }
                     );
-                    transition s1 != |als|::ST_OK {
+                    match s1 != |als|::ST_OK {
                         true -> |als|::VregEmitResult { status: s1, vreg: 0u32 },
                         false -> {
                             let zero: u32 = pl_alloc_vreg(st);
@@ -1458,7 +1490,7 @@ machine emit_alignment_cap_sequence(
                                     op2: 0u32
                                 }
                             );
-                            transition s2 != |als|::ST_OK {
+                            match s2 != |als|::ST_OK {
                                 true -> |als|::VregEmitResult { status: s2, vreg: 0u32 },
                                 false -> {
                                     let neg: u32 = pl_alloc_vreg(st);
@@ -1477,7 +1509,7 @@ machine emit_alignment_cap_sequence(
                                             op2: neg
                                         }
                                     );
-                                    transition s3 != |als|::ST_OK {
+                                    match s3 != |als|::ST_OK {
                                         true -> |als|::VregEmitResult { status: s3, vreg: 0u32 },
                                         false -> {
                                             let lsb: u32 = pl_alloc_vreg(st);
@@ -1506,7 +1538,8 @@ machine emit_alignment_cap_sequence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_observe_storage_location(
@@ -1516,7 +1549,7 @@ public machine emit_observe_storage_location(
     spec: ObserveStorageLocationSpec
 ) -> |als|::VregEmitResult {
     let k_cp: u32 = st.keys.copy_i64;
-    transition !spec.has_result || k_cp == 0u32 {
+    let outcome: |als|::VregEmitResult = match !spec.has_result || k_cp == 0u32 {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let addr_r: |als|::VregEmitResult = resolve_projected_addr_vreg(
@@ -1531,7 +1564,7 @@ public machine emit_observe_storage_location(
                 spec.has_base_pointer,
                 spec.base_pointer
             );
-            transition addr_r.status != |als|::ST_OK {
+            match addr_r.status != |als|::ST_OK {
                 true -> addr_r,
                 false -> {
                     let obs_r: |als|::VregEmitResult = match spec.query {
@@ -1542,7 +1575,7 @@ public machine emit_observe_storage_location(
                                 false -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 }
                             }
                     };
-                    transition obs_r.status != |als|::ST_OK {
+                    match obs_r.status != |als|::ST_OK {
                         true -> obs_r,
                         false -> {
                             let out: u32 = pl_alloc_vreg(st);
@@ -1567,7 +1600,8 @@ public machine emit_observe_storage_location(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_global_descriptor_table_or_fx_state(
@@ -1577,7 +1611,7 @@ public machine emit_global_descriptor_table_or_fx_state(
     ptrs: @[|als|::StoragePointerEntry],
     spec: GdtFxSpec
 ) -> GdtFxResult {
-    match spec.op {
+    let outcome: GdtFxResult = match spec.op {
         GdtFxOpKind::None -> GdtFxResult { status: |als|::ST_OK, matched: false },
         _ -> {
             let key: u32 = match spec.op {
@@ -1603,7 +1637,7 @@ public machine emit_global_descriptor_table_or_fx_state(
                 GdtFxOpKind::FxSave -> PrimLocalInstKind::RegisterAccessFxSave,
                 _ -> PrimLocalInstKind::RegisterAccessFxRestore
             };
-            transition spec.row_has_result || key == 0u32 {
+            match spec.row_has_result || key == 0u32 {
                 true -> GdtFxResult { status: |als|::ST_ERR_INVALID, matched: false },
                 false -> {
                     let addr_r: |als|::VregEmitResult = resolve_projected_addr_vreg(
@@ -1618,11 +1652,11 @@ public machine emit_global_descriptor_table_or_fx_state(
                         spec.has_base_pointer,
                         spec.base_pointer
                     );
-                    transition addr_r.status != |als|::ST_OK {
+                    match addr_r.status != |als|::ST_OK {
                         true -> GdtFxResult { status: addr_r.status, matched: false },
                         false -> {
                             let s_fp: u8 = pl_push_fp(st, fps, role, spec.place, pl_zero_slot(), spec.byte_offset, byte_count, false);
-                            transition s_fp != |als|::ST_OK {
+                            match s_fp != |als|::ST_OK {
                                 true -> GdtFxResult { status: s_fp, matched: false },
                                 false -> {
                                     let s_i: u8 = pl_push_inst(
@@ -1648,5 +1682,6 @@ public machine emit_global_descriptor_table_or_fx_state(
                 }
             }
         }
-    }
+    };
+    outcome
 }

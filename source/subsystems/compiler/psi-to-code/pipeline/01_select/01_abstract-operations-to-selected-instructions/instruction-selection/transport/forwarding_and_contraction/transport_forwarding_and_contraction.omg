@@ -29,7 +29,7 @@ public machine zero_extended_width_for_constant(
     is_negative: bool8,
     magnitude: u64
 ) -> u64 {
-    match is_negative {
+    let outcome: u64 = match is_negative {
         true -> 8u64,
         false ->
             match magnitude <= 255u64 {
@@ -44,7 +44,8 @@ public machine zero_extended_width_for_constant(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine can_forward_local_slot_load(
@@ -62,20 +63,21 @@ public machine ranges_intersect(
     b_offset: u64,
     b_size: u64
 ) -> bool8 {
-    match a_size == 0u64 || b_size == 0u64 {
+    let outcome: bool8 = match a_size == 0u64 || b_size == 0u64 {
         true -> false,
         false ->
             match a_offset < b_offset {
                 true -> b_offset - a_offset < a_size,
                 false -> a_offset - b_offset < b_size
             }
-    }
+    };
+    outcome
 }
 
 public machine can_take_return_fixed_use(
     origin: VregOriginKind
 ) -> bool8 {
-    match origin {
+    transition origin {
         VregOriginKind::InstructionScratch -> false,
         VregOriginKind::ActivationOwner -> false,
         VregOriginKind::ValueDef -> true,
@@ -86,7 +88,7 @@ public machine can_take_return_fixed_use(
 public machine callee_saved_fp_registers(
     abi: TargetAbiKind
 ) -> u64 {
-    match abi {
+    transition abi {
         TargetAbiKind::X86_64Coff -> 10u64,
         TargetAbiKind::Aarch64 -> 8u64,
         TargetAbiKind::X86_64SysV -> 0u64,
@@ -103,7 +105,7 @@ public machine can_delete_dead_view_or_copy(
     is_view_descriptor_read: bool8,
     has_accesses_or_provenance: bool8
 ) -> bool8 {
-    match use_count != 0u64 || is_entry_fixed || has_clobbers_or_implicits || belongs_to_foreign_call {
+    let outcome: bool8 = match use_count != 0u64 || is_entry_fixed || has_clobbers_or_implicits || belongs_to_foreign_call {
         true -> false,
         false ->
             match kind {
@@ -111,7 +113,8 @@ public machine can_delete_dead_view_or_copy(
                 DeadInstKind::CopyI64 -> !has_accesses_or_provenance,
                 DeadInstKind::Other -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine select_copy_kind(
@@ -122,7 +125,7 @@ public machine select_copy_kind(
     has_vec128: bool8,
     copy_vec128_class: u64
 ) -> CopyKind {
-    match reg_class == copy_i64_class {
+    let outcome: CopyKind = match reg_class == copy_i64_class {
         true -> CopyKind::CopyI64,
         false ->
             match has_float64 && reg_class == copy_float64_class {
@@ -133,7 +136,8 @@ public machine select_copy_kind(
                         false -> CopyKind::Unsupported
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine can_contract_jump_target(
@@ -158,8 +162,9 @@ machine dominates_walk_loop(
     requires entry < idom.length
     requires node < idom.length
     requires depth <= idom.length
-    terminates by idom.length - depth {
-    match node == ancestor {
+    terminates by idom.length - depth
+{
+    let outcome: bool8 = match node == ancestor {
         true -> true,
         false ->
             match node == entry || depth == idom.length {
@@ -172,7 +177,8 @@ machine dominates_walk_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine dominates_in_tree(
@@ -182,7 +188,8 @@ public machine dominates_in_tree(
     node: u64
 ) -> bool8
     requires entry < idom.length
-    requires node < idom.length {
+    requires node < idom.length
+{
     dominates_walk_loop(idom, entry, ancestor, node, 0u64)
 }
 
@@ -198,8 +205,9 @@ machine chk_intersect_loop(
     requires idom.length == rpo_num.length
     requires left < idom.length
     requires right < idom.length
-    terminates by rpo_sum {
-    match left == right {
+    terminates by rpo_sum
+{
+    let outcome: u64 = match left == right {
         true -> left,
         false ->
             match rpo_a > rpo_b {
@@ -242,7 +250,8 @@ machine chk_intersect_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine chk_intersect(
@@ -253,10 +262,11 @@ public machine chk_intersect(
 ) -> u64
     requires idom.length == rpo_num.length
     requires left < idom.length
-    requires right < idom.length {
+    requires right < idom.length
+{
     let rpo_a: u64 = rpo_num[left];
     let rpo_b: u64 = rpo_num[right];
-    match rpo_a <= 9223372036854775807u64 && rpo_b <= 9223372036854775807u64 {
+    transition rpo_a <= 9223372036854775807u64 && rpo_b <= 9223372036854775807u64 {
         true -> chk_intersect_loop(idom, rpo_num, left, right, rpo_a, rpo_b, rpo_a + rpo_b),
         false -> left
     }
@@ -289,8 +299,9 @@ machine seed_narrow_widths_loop(
     requires vreg_count <= worklist.length
     requires vreg_index <= vreg_count
     requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index {
-    match vreg_index >= vreg_count {
+    terminates by vreg_count - vreg_index
+{
+    let outcome: u64 = match vreg_index >= vreg_count {
         true -> queue_len,
         false ->
             match widths[vreg_index] > 0u64 && widths[vreg_index] < 8u64 && copy_offsets[vreg_index] < copy_offsets[vreg_index + 1u64] {
@@ -304,7 +315,8 @@ machine seed_narrow_widths_loop(
                     seed_narrow_widths_loop(vreg_index + 1u64, vreg_count, widths, copy_offsets, in_worklist, worklist, queue_len)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine relax_width_edges_step(
@@ -329,8 +341,9 @@ machine relax_width_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos {
-    match edge_pos >= edge_end {
+    terminates by edge_end - edge_pos
+{
+    let outcome: u64 = match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
             let dst_vreg: u64 = copy_targets[edge_pos];
@@ -409,7 +422,8 @@ machine relax_width_edges_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_width_worklist_loop(
@@ -431,7 +445,8 @@ machine drain_width_worklist_loop(
     requires vreg_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel {
+    terminates by fuel
+{
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -494,7 +509,7 @@ machine drain_width_worklist_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // CSR worklist propagating zero-extended widths along `CopyI64` edges (`widths[dst] = min(widths[dst], widths[src])`).
@@ -512,7 +527,8 @@ public machine propagate_zero_ext_widths_csr(
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= widths.length
     requires vreg_count <= in_worklist.length
-    requires vreg_count <= worklist.length {
+    requires vreg_count <= worklist.length
+{
     let seeded_len: u64 = seed_narrow_widths_loop(0u64, vreg_count, @widths[..], copy_offsets, in_worklist, worklist, 0u64);
     match seeded_len <= worklist.length {
         true -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, 0u64, seeded_len, vreg_count * 4u64),
@@ -534,8 +550,9 @@ machine seed_local_addr_roots_loop(
     requires vreg_count <= worklist.length
     requires vreg_index <= vreg_count
     requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index {
-    match vreg_index >= vreg_count {
+    terminates by vreg_count - vreg_index
+{
+    let outcome: u64 = match vreg_index >= vreg_count {
         true -> queue_len,
         false ->
             match local_addrs[vreg_index].valid && addr_offsets[vreg_index] < addr_offsets[vreg_index + 1u64] {
@@ -545,7 +562,8 @@ machine seed_local_addr_roots_loop(
                 },
                 false -> seed_local_addr_roots_loop(vreg_index + 1u64, vreg_count, local_addrs, addr_offsets, worklist, queue_len)
             }
-    }
+    };
+    outcome
 }
 
 machine relax_local_addr_edges_step(
@@ -571,8 +589,9 @@ machine relax_local_addr_edges_step(
     requires edge_end <= addr_edges.length
     requires edge_pos <= edge_end
     requires queue_tail <= worklist.length
-    terminates by edge_end - edge_pos {
-    match edge_pos >= edge_end {
+    terminates by edge_end - edge_pos
+{
+    let outcome: u64 = match edge_pos >= edge_end {
         true -> queue_tail,
         false -> {
             let edge: AddrEdge = addr_edges[edge_pos];
@@ -734,7 +753,8 @@ machine relax_local_addr_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_local_addr_bfs_loop(
@@ -757,7 +777,8 @@ machine drain_local_addr_bfs_loop(
     requires slot_count <= escaped.length
     requires queue_tail <= worklist.length
     requires queue_head <= queue_tail
-    terminates by worklist.length - queue_head {
+    terminates by worklist.length - queue_head
+{
     match queue_head >= queue_tail {
         true -> {},
         false -> {
@@ -853,7 +874,7 @@ machine drain_local_addr_bfs_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Single-visit O(V + E) CSR BFS propagating `(slot_index, byte_offset)` along `CopyI64`/`AddressOffset`
@@ -874,7 +895,8 @@ public machine propagate_local_addr_offsets_csr(
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= local_addrs.length
     requires vreg_count <= worklist.length
-    requires slot_count <= escaped.length {
+    requires slot_count <= escaped.length
+{
     let seeded_tail: u64 = seed_local_addr_roots_loop(0u64, vreg_count, @local_addrs[..], addr_offsets, worklist, 0u64);
     match seeded_tail <= worklist.length {
         true -> drain_local_addr_bfs_loop(vreg_count, slot_count, is_ssa_eligible, addr_offsets, addr_edges, local_addrs, escaped, worklist, 0u64, seeded_tail),

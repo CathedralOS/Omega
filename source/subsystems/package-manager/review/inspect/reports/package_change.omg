@@ -21,7 +21,8 @@ public machine digest32_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    requires left_slice.length == 32u64 && bytes.length == 32u64
+{
     |ren|::bytes_eq(left_slice, bytes)
 }
 
@@ -30,10 +31,11 @@ public machine verify_compiler_identity(
     expected: [u8; 32],
     current: [u8; 32]
 ) -> u8 {
-    match digest32_eq(@expected[..], @current[..]) {
+    let outcome: u8 = match digest32_eq(@expected[..], @current[..]) {
         true -> CHANGE_OK,
         _ -> CHANGE_ERR_COMPILER_IDENTITY_CHANGED
-    }
+    };
+    outcome
 }
 
 // Mirrors `review_package_change_reusing` target-match gate.
@@ -42,7 +44,7 @@ public machine check_review_target_match(
     accepted_target: u8,
     requested_target: u8
 ) -> u8 {
-    match has_accepted && accepted_target != requested_target {
+    transition has_accepted && accepted_target != requested_target {
         true -> CHANGE_ERR_TARGET_MISMATCH,
         _ -> CHANGE_OK
     }
@@ -61,7 +63,7 @@ public machine validate_propose_lock_target(
     all_required_accepted: bool8,
     custody_verified: bool8
 ) -> u8 {
-    match verify_compiler_identity(expected_compiler, current_compiler) != CHANGE_OK {
+    let outcome: u8 = match verify_compiler_identity(expected_compiler, current_compiler) != CHANGE_OK {
         true -> CHANGE_ERR_COMPILER_IDENTITY_CHANGED,
         _ ->
             match !digest32_eq(@resolution_comparison[..], @changes_fingerprint[..]) {
@@ -76,7 +78,8 @@ public machine validate_propose_lock_target(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_bytes(
@@ -96,8 +99,9 @@ machine cmp_bytes(
         index: u64
     ) -> i8
         requires count <= left_slice.length && count <= bytes.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: i8 = match index < count {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -116,7 +120,8 @@ machine cmp_bytes(
                             _ -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -127,8 +132,9 @@ machine sorted_rows_contain(
     lo: u64,
     span: u64
 ) -> bool8
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span > 0u64 {
         false -> false,
         true -> {
             let half: u64 = span / 2u64;
@@ -164,7 +170,8 @@ machine sorted_rows_contain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_rows_contains_range(
@@ -172,7 +179,7 @@ machine sorted_rows_contains_range(
     rows: @[|ren|::TextSpan],
     target: @[u8]
 ) -> bool8 {
-    match rows.length == 0u64 {
+    let outcome: bool8 = match rows.length == 0u64 {
         true -> false,
         _ -> {
             let first_span: |ren|::TextSpan = rows[0u64];
@@ -213,7 +220,8 @@ machine sorted_rows_contains_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `OccurrenceBuildGrants::admits`:
@@ -228,14 +236,15 @@ public machine occurrence_build_grants_admits(
     request_pool: @[u8],
     projected_requests: @[|ren|::TextSpan]
 ) -> bool8 {
-    match phase_admits {
+    let outcome: bool8 = match phase_admits {
         true -> true,
         _ ->
             match deployments.length == 0u64 || deployments.length != projected_requests.length {
                 true -> false,
                 _ -> check_all(deployments, accepted_pool, accepted_rows, request_pool, projected_requests, 0u64)
             }
-    }
+    };
+    outcome
 
     machine check_all(
         deps: @[DeploymentGrantSlice],
@@ -246,8 +255,9 @@ public machine occurrence_build_grants_admits(
         index: u64
     ) -> bool8
         requires deps.length == reqs.length && index <= deps.length
-        terminates by deps.length - index {
-        transition index < deps.length {
+        terminates by deps.length - index
+    {
+        let outcome: bool8 = match index < deps.length {
             true -> {
                 let depth: DeploymentGrantSlice = deps[index];
                 let req: |ren|::TextSpan = reqs[index];
@@ -266,6 +276,7 @@ public machine occurrence_build_grants_admits(
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }

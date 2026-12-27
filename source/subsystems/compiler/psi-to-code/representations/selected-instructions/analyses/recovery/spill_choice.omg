@@ -59,8 +59,9 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool8
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    transition (span > 0u64) {
+    terminates by span
+{
+    let outcome: bool8 = match (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
@@ -69,10 +70,10 @@ machine binary_search_u16_slice_loop(
                 true -> {
                     let mid: u64 = lo + half;
                     let value: u16 = buffer[mid];
-                    transition (value == needle) {
+                    match (value == needle) {
                         true -> true,
                         false -> {
-                            transition (value < needle) {
+                            match (value < needle) {
                                 true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
                                 false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
                             }
@@ -82,7 +83,8 @@ machine binary_search_u16_slice_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine binary_search_u16_slice(
@@ -104,7 +106,8 @@ public machine retain_common_candidates(
     o_start: u64,
     o_len: u64
 ) -> u64
-    requires common_len <= common.length {
+    requires common_len <= common.length
+{
     retain_common_loop(common, common_len, 0u64, 0u64, other, o_start, o_len)
 }
 
@@ -118,12 +121,13 @@ machine retain_common_loop(
     o_len: u64
 ) -> u64
     requires read_idx <= common_len && write_idx <= read_idx && common_len <= common.length
-    terminates by common_len - read_idx {
-    transition (read_idx >= common_len) {
+    terminates by common_len - read_idx
+{
+    let outcome: u64 = match (read_idx >= common_len) {
         true -> write_idx,
         false -> {
             let value: u16 = common[read_idx];
-            transition (binary_search_u16_slice(other, o_start, o_len, value)) {
+            match (binary_search_u16_slice(other, o_start, o_len, value)) {
                 true -> {
                     common[write_idx] = value;
                     retain_common_loop(common, common_len, read_idx + 1u64, write_idx + 1u64, other, o_start, o_len)
@@ -131,7 +135,8 @@ machine retain_common_loop(
                 false -> retain_common_loop(common, common_len, read_idx + 1u64, write_idx, other, o_start, o_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_less(
@@ -140,14 +145,15 @@ machine pair_less(
     b_lo: u32,
     b_hi: u32
 ) -> bool8 {
-    transition (a_lo != b_lo) {
+    let outcome: bool8 = match (a_lo != b_lo) {
         true -> {
             a_lo < b_lo
         },
         false -> {
             a_hi < b_hi
         }
-    }
+    };
+    outcome
 }
 
 machine interferes_bs_loop(
@@ -158,23 +164,24 @@ machine interferes_bs_loop(
     target_hi: u32
 ) -> bool8
     requires low_index <= pairs.length && remaining_span <= pairs.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < pairs.length - low_index {
+            match half_span < remaining_span && half_span < pairs.length - low_index {
                 false -> false,
                 true -> {
                     let mid: u64 = low_index + half_span;
                     let position: InterferencePair = pairs[mid];
-                    transition position.lower == target_lo && position.higher == target_hi {
+                    match position.lower == target_lo && position.higher == target_hi {
                         true -> true,
                         false -> {
-                            transition pair_less(position.lower, position.higher, target_lo, target_hi) {
+                            match pair_less(position.lower, position.higher, target_lo, target_hi) {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= pairs.length && next_span <= pairs.length - next_low && next_span < remaining_span {
+                                    match next_low <= pairs.length && next_span <= pairs.length - next_low && next_span < remaining_span {
                                         true -> interferes_bs_loop(pairs, next_low, next_span, target_lo, target_hi),
                                         false -> false
                                     }
@@ -187,7 +194,8 @@ machine interferes_bs_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine pairs_sorted_loop(
@@ -196,19 +204,20 @@ machine pairs_sorted_loop(
     index: u64
 ) -> bool8
     requires pair_len <= pairs.length && index <= pair_len
-    terminates by pair_len - index {
-    transition (index >= pair_len) {
+    terminates by pair_len - index
+{
+    let outcome: bool8 = match (index >= pair_len) {
         true -> true,
         false -> {
             let current: InterferencePair = pairs[index];
-            transition (current.lower >= current.higher) {
+            match (current.lower >= current.higher) {
                 true -> false,
                 false -> {
-                    transition (index + 1u64 >= pair_len) {
+                    match (index + 1u64 >= pair_len) {
                         true -> true,
                         false -> {
                             let nxt: InterferencePair = pairs[index + 1u64];
-                            transition (pair_less(nxt.lower, nxt.higher, current.lower, current.higher)) {
+                            match (pair_less(nxt.lower, nxt.higher, current.lower, current.higher)) {
                                 true -> false,
                                 false -> pairs_sorted_loop(pairs, pair_len, index + 1u64)
                             }
@@ -217,7 +226,8 @@ machine pairs_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine registers_interfere(
@@ -226,19 +236,19 @@ public machine registers_interfere(
     pairs: @[InterferencePair],
     pair_len: u64
 ) -> bool8 {
-    transition (left == right) {
+    let outcome: bool8 = match (left == right) {
         true -> false,
         false -> {
-            transition (pair_len > pairs.length) {
+            match (pair_len > pairs.length) {
                 true -> true,
                 false -> {
-                    transition (!pairs_sorted_loop(pairs, pair_len, 0u64)) {
+                    match (!pairs_sorted_loop(pairs, pair_len, 0u64)) {
                         true -> true,
                         false -> {
-                            transition (pair_len == 0u64) {
+                            match (pair_len == 0u64) {
                                 true -> false,
                                 false -> {
-                                    transition (left < right) {
+                                    match (left < right) {
                                         true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right),
                                         false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left)
                                     }
@@ -249,7 +259,8 @@ public machine registers_interfere(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine footprints_overlap(
@@ -259,12 +270,13 @@ machine footprints_overlap(
 ) -> bool8 {
     let ai: u64 = left as u64;
     let bi: u64 = right as u64;
-    transition (ai < view_masks.length && bi < view_masks.length) {
+    let outcome: bool8 = match (ai < view_masks.length && bi < view_masks.length) {
         true -> {
             (view_masks[ai] & view_masks[bi]) != 0u64
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine view_blocked_by_active(
@@ -280,19 +292,20 @@ machine view_blocked_by_active(
     view_masks: @[u64]
 ) -> bool8
     requires index <= active.length
-    terminates by active.length - index {
-    transition (active_len > active.length || (cand_view as u64) >= view_masks.length) {
+    terminates by active.length - index
+{
+    let outcome: bool8 = match (active_len > active.length || (cand_view as u64) >= view_masks.length) {
         true -> true,
         false -> {
-            transition (index >= active_len || index >= active.length) {
+            match (index >= active_len || index >= active.length) {
                 true -> false,
                 false -> {
                     let entry: ActiveHome = active[index];
                     let skip: bool8 = has_omitted && entry.virtual_register == omitted;
-                    transition (skip) {
+                    match (skip) {
                         true -> view_blocked_by_active(incoming, cand_view, active, active_len, index + 1u64, has_omitted, omitted, pairs, pair_len, view_masks),
                         false -> {
-                            transition (registers_interfere(incoming, entry.virtual_register, pairs, pair_len) && footprints_overlap(
+                            match (registers_interfere(incoming, entry.virtual_register, pairs, pair_len) && footprints_overlap(
                                     view_masks,
                                     cand_view,
                                     entry.view
@@ -317,7 +330,8 @@ machine view_blocked_by_active(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine first_free_view(
@@ -351,12 +365,13 @@ machine first_free_view_loop(
     view_masks: @[u64]
 ) -> FreeViewChoice
     requires offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len || c_start > cand_pool.length || offset >= cand_pool.length - c_start) {
+    terminates by c_len - offset
+{
+    let outcome: FreeViewChoice = match (offset >= c_len || c_start > cand_pool.length || offset >= cand_pool.length - c_start) {
         true -> FreeViewChoice { found: false, view: 0u16 },
         false -> {
             let value: u16 = cand_pool[c_start + offset];
-            transition (!view_blocked_by_active(incoming, value, active, active_len, 0u64, has_omitted, omitted, pairs, pair_len, view_masks)) {
+            match (!view_blocked_by_active(incoming, value, active, active_len, 0u64, has_omitted, omitted, pairs, pair_len, view_masks)) {
                 true -> FreeViewChoice { found: true, view: value },
                 false ->
                     first_free_view_loop(
@@ -375,7 +390,8 @@ machine first_free_view_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expire_active_loop(
@@ -387,12 +403,13 @@ machine expire_active_loop(
 ) -> u64
     requires read_idx <= byte_length && write_idx <= read_idx && byte_length <= active.length
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    transition (read_idx >= byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
             let entry: ActiveHome = active[read_idx];
-            transition (entry.end > start) {
+            match (entry.end > start) {
                 true -> {
                     active[write_idx] = entry;
                     expire_active_loop(active, byte_length, read_idx + 1u64, write_idx + 1u64, start)
@@ -400,21 +417,23 @@ machine expire_active_loop(
                 false -> expire_active_loop(active, byte_length, read_idx + 1u64, write_idx, start)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine active_less(
     left: ActiveHome,
     right: ActiveHome
 ) -> bool8 {
-    transition (left.end != right.end) {
+    let outcome: bool8 = match (left.end != right.end) {
         true -> {
             left.end < right.end
         },
         false -> {
             left.virtual_register < right.virtual_register
         }
-    }
+    };
+    outcome
 }
 
 machine insert_active_sorted(
@@ -422,13 +441,14 @@ machine insert_active_sorted(
     position: u64
 )
     requires position < active.length
-    terminates by position {
-    transition (position == 0u64) {
+    terminates by position
+{
+    match (position == 0u64) {
         true -> {},
         false -> {
             let prev: ActiveHome = active[position - 1u64];
             let current: ActiveHome = active[position];
-            transition (active_less(current, prev)) {
+            match (active_less(current, prev)) {
                 true -> {
                     active[position - 1u64] = current;
                     active[position] = prev;
@@ -437,7 +457,7 @@ machine insert_active_sorted(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 data ContenderCollectResult [copy] {
@@ -458,8 +478,9 @@ machine collect_contenders_loop(
     out_len: u64
 ) -> ContenderCollectResult
     requires a_idx <= active.length
-    terminates by active.length - a_idx {
-    transition (a_idx >= active_len || a_idx >= active.length) {
+    terminates by active.length - a_idx
+{
+    let selected_outcome: ContenderCollectResult = match (a_idx >= active_len || a_idx >= active.length) {
         true -> ContenderCollectResult { ok: true, count: out_len },
         false -> {
             let outcome: ActiveHome = active[a_idx];
@@ -476,9 +497,9 @@ machine collect_contenders_loop(
                 pair_len,
                 view_masks
             );
-            transition (record.found) {
+            match (record.found) {
                 true -> {
-                    transition (out_len >= out_contenders.length) {
+                    match (out_len >= out_contenders.length) {
                         true -> ContenderCollectResult { ok: false, count: out_len },
                         false -> {
                             out_contenders[out_len] = ContenderRow {
@@ -505,7 +526,8 @@ machine collect_contenders_loop(
                 false -> collect_contenders_loop(incoming, cand_pool, active, active_len, a_idx + 1u64, pairs, pair_len, view_masks, out_contenders, out_len)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine pick_victim_loop(
@@ -516,18 +538,20 @@ machine pick_victim_loop(
     best_vreg: u32
 ) -> u32
     requires index <= contenders.length
-    terminates by contenders.length - index {
-    transition (index >= byte_length || index >= contenders.length) {
+    terminates by contenders.length - index
+{
+    let outcome: u32 = match (index >= byte_length || index >= contenders.length) {
         true -> best_vreg,
         false -> {
             let count: ContenderRow = contenders[index];
             let better: bool8 = count.exclusive_end > best_end || (count.exclusive_end == best_end && count.virtual_register > best_vreg);
-            transition (better) {
+            match (better) {
                 true -> pick_victim_loop(contenders, byte_length, index + 1u64, count.exclusive_end, count.virtual_register),
                 false -> pick_victim_loop(contenders, byte_length, index + 1u64, best_end, best_vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cand_views_in_bounds_loop(
@@ -538,16 +562,18 @@ machine cand_views_in_bounds_loop(
     view_count: u64
 ) -> bool8
     requires c_start <= cand_pool.length && c_len <= cand_pool.length - c_start && offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: bool8 = match (offset >= c_len) {
         true -> true,
         false -> {
-            transition ((cand_pool[c_start + offset] as u64) >= view_count) {
+            match ((cand_pool[c_start + offset] as u64) >= view_count) {
                 true -> false,
                 false -> cand_views_in_bounds_loop(cand_pool, c_start, c_len, offset + 1u64, view_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intervals_candidates_valid_loop(
@@ -558,22 +584,24 @@ machine intervals_candidates_valid_loop(
     view_count: u64
 ) -> bool8
     requires int_len <= intervals.length && index <= int_len
-    terminates by int_len - index {
-    transition (index >= int_len) {
+    terminates by int_len - index
+{
+    let outcome: bool8 = match (index >= int_len) {
         true -> true,
         false -> {
             let row: VregInterval = intervals[index];
-            transition (row.cands_start > cand_pool.length || row.cands_len > cand_pool.length - row.cands_start) {
+            match (row.cands_start > cand_pool.length || row.cands_len > cand_pool.length - row.cands_start) {
                 true -> false,
                 false -> {
-                    transition (!cand_views_in_bounds_loop(cand_pool, row.cands_start, row.cands_len, 0u64, view_count)) {
+                    match (!cand_views_in_bounds_loop(cand_pool, row.cands_start, row.cands_len, 0u64, view_count)) {
                         true -> false,
                         false -> intervals_candidates_valid_loop(intervals, int_len, index + 1u64, cand_pool, view_count)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_intervals_loop(
@@ -589,8 +617,9 @@ machine scan_intervals_loop(
     out_contenders: @mutable [ContenderRow]
 ) -> SpillChoiceResult
     requires index <= intervals.length && active_len <= active.length
-    terminates by intervals.length - index {
-    transition (index >= int_len || index >= intervals.length) {
+    terminates by intervals.length - index
+{
+    let outcome: SpillChoiceResult = match (index >= int_len || index >= intervals.length) {
         true ->
             SpillChoiceResult {
                 status: SPILL_OK_NO_PRESSURE,
@@ -603,7 +632,7 @@ machine scan_intervals_loop(
             },
         false -> {
             let row: VregInterval = intervals[index];
-            transition (row.cands_len == 0u64) {
+            match (row.cands_len == 0u64) {
                 true ->
                     SpillChoiceResult {
                         status: SPILL_ERR_NO_COMMON_CANDIDATE,
@@ -629,9 +658,9 @@ machine scan_intervals_loop(
                         pair_len,
                         view_masks
                     );
-                    transition (free.found) {
+                    match (free.found) {
                         true -> {
-                            transition (next_active >= active.length) {
+                            match (next_active >= active.length) {
                                 true ->
                                     SpillChoiceResult {
                                         status: SPILL_ERR_CAPACITY,
@@ -667,7 +696,7 @@ machine scan_intervals_loop(
                             }
                         },
                         false -> {
-                            transition (out_contenders.length == 0u64) {
+                            match (out_contenders.length == 0u64) {
                                 true ->
                                     SpillChoiceResult {
                                         status: SPILL_ERR_CAPACITY,
@@ -697,7 +726,7 @@ machine scan_intervals_loop(
                                         out_contenders,
                                         1u64
                                     );
-                                    transition (!collected.ok) {
+                                    match (!collected.ok) {
                                         true ->
                                             SpillChoiceResult {
                                                 status: SPILL_ERR_CAPACITY,
@@ -728,7 +757,8 @@ machine scan_intervals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_function_spill_choice(
@@ -742,7 +772,7 @@ public machine compute_function_spill_choice(
     active_buf: @mutable [ActiveHome],
     out_contenders: @mutable [ContenderRow]
 ) -> SpillChoiceResult {
-    transition (has_tied_pairs) {
+    let outcome: SpillChoiceResult = match (has_tied_pairs) {
         true ->
             SpillChoiceResult {
                 status: SPILL_ERR_UNSUPPORTED_TIED,
@@ -754,7 +784,7 @@ public machine compute_function_spill_choice(
                 contender_count: 0u64
             },
         false -> {
-            transition (int_len > sorted_intervals.length || pair_len > pairs.length) {
+            match (int_len > sorted_intervals.length || pair_len > pairs.length) {
                 true ->
                     SpillChoiceResult {
                         status: SPILL_ERR_CAPACITY,
@@ -766,7 +796,7 @@ public machine compute_function_spill_choice(
                         contender_count: 0u64
                     },
                 false -> {
-                    transition (!pairs_sorted_loop(pairs, pair_len, 0u64) || !intervals_candidates_valid_loop(
+                    match (!pairs_sorted_loop(pairs, pair_len, 0u64) || !intervals_candidates_valid_loop(
                             sorted_intervals,
                             int_len,
                             0u64,
@@ -788,5 +818,6 @@ public machine compute_function_spill_choice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -32,10 +32,10 @@ machine build(builder: @mutable BuildPlan) {
 use {omega}/language/core/float/float_operations.omg as fp;
 
 machine main() {
-    transition |arm|::cpu_supports(|arm|::Feature::Sve) {
+    match |arm|::cpu_supports(|arm|::Feature::Sve) {
         true -> { _ = calc(81.0); },
         false -> {}
-    }
+    };
 }
 
 machine calc(arg: f64) -> f64 {
@@ -65,10 +65,10 @@ use {system}/console/console.omg;
 
 machine main()
     reaches |process|::StandardOutput {
-    transition |arm|::cpu_supports(|arm|::Feature::Sve) {
+    match |arm|::cpu_supports(|arm|::Feature::Sve) {
         true -> announce(),
         false -> {}
-    }
+    };
 }
 
 machine announce() reaches |process|::StandardOutput {
@@ -99,10 +99,10 @@ trait Tests {
 }
 
 machine first() satisfies Tests::run crashes? Trap {
-    transition |arm|::cpu_supports(|arm|::Feature::Sve) {
+    match |arm|::cpu_supports(|arm|::Feature::Sve) {
         true -> { crash Trap; },
         false -> {}
-    }
+    };
 }
 
 machine second() satisfies Tests::run {}

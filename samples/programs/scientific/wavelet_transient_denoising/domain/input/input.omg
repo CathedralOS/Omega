@@ -76,7 +76,8 @@ public machine number(
         terminates?
         blocks? {
         let value: i32 = blocks? character(reader);
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? sign(reader, value)
         }
@@ -244,7 +245,8 @@ public machine ended(
     ) -> bool8
         terminates?
         blocks? {
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? scan(reader),
             _ -> false
         }

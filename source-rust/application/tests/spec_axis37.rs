@@ -57,9 +57,9 @@ machine main() crashes? Trap {
     mutable socket: Socket = Socket { unused: 93u8, byte: 42u8 };
     mutable left: |readers|::Reader = |readers|::Reader { state: @mutable file, read: read_file };
     mutable right: |readers|::Reader = |readers|::Reader { state: @mutable socket, read: read_socket };
-    transition ready && |readers|::read_pair(@mutable left, @mutable right) {
+    match ready && |readers|::read_pair(@mutable left, @mutable right) {
         true -> done(), false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

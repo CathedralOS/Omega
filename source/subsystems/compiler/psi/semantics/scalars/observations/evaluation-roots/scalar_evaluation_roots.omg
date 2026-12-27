@@ -77,8 +77,9 @@ machine lookup_boundary_loop(
 ) -> u64
     requires lo <= bindings.length
     requires span <= bindings.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> 18446744073709551615u64,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -99,7 +100,8 @@ machine lookup_boundary_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_boundary_machine(
@@ -116,8 +118,9 @@ machine enqueue_app(
     pending_len: u64
 ) -> QueueLenOut
     requires pending_len <= pending.length
-    ensures result.len <= pending.length {
-    match app_idx < discovered.length {
+    ensures result.len <= pending.length
+{
+    let outcome: QueueLenOut = match app_idx < discovered.length {
         false -> QueueLenOut { ok: false, len: pending_len },
         true ->
             match discovered[app_idx] {
@@ -132,7 +135,8 @@ machine enqueue_app(
                         false -> QueueLenOut { ok: false, len: pending_len }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine enqueue_type_array_apps_loop(
@@ -146,8 +150,9 @@ machine enqueue_type_array_apps_loop(
     requires index <= extents.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by extents.length - index {
-    match index < extents.length {
+    terminates by extents.length - index
+{
+    let outcome: QueueLenOut = match index < extents.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let row: TypeArrayExtentApp = extents[index];
@@ -162,7 +167,8 @@ machine enqueue_type_array_apps_loop(
                 false -> enqueue_type_array_apps_loop(extents, type_idx, index + 1u64, discovered, pending, pending_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_type_neighbors_loop(
@@ -176,8 +182,9 @@ machine push_type_neighbors_loop(
     requires index <= type_edges.length
     requires wl_len <= wl.length
     ensures result.len <= wl.length
-    terminates by type_edges.length - index {
-    match index < type_edges.length {
+    terminates by type_edges.length - index
+{
+    let outcome: QueueLenOut = match index < type_edges.length {
         false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
             let edge: TypeEdge = type_edges[index];
@@ -201,7 +208,8 @@ machine push_type_neighbors_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit_storage_types_loop(
@@ -218,8 +226,9 @@ machine visit_storage_types_loop(
     requires wl_len <= type_wl.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by budget {
-    match wl_len == 0u64 {
+    terminates by budget
+{
+    let outcome: QueueLenOut = match wl_len == 0u64 {
         true -> QueueLenOut { ok: true, len: pending_len },
         false ->
             match budget == 0u64 {
@@ -272,7 +281,8 @@ machine visit_storage_types_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_machine_types_loop(
@@ -285,8 +295,9 @@ machine collect_machine_types_loop(
     requires index <= uses.length
     requires wl_len <= type_wl.length
     ensures result.len <= type_wl.length
-    terminates by uses.length - index {
-    match index < uses.length {
+    terminates by uses.length - index
+{
+    let outcome: QueueLenOut = match index < uses.length {
         false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
             let unit_value: MachineTypeUse = uses[index];
@@ -302,7 +313,8 @@ machine collect_machine_types_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_machine_reads_loop(
@@ -316,8 +328,9 @@ machine collect_machine_reads_loop(
     requires index <= reads.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by reads.length - index {
-    match index < reads.length {
+    terminates by reads.length - index
+{
+    let outcome: QueueLenOut = match index < reads.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let range_value: MachineAppRead = reads[index];
@@ -332,7 +345,8 @@ machine collect_machine_reads_loop(
                 false -> collect_machine_reads_loop(reads, machine_idx, index + 1u64, discovered, pending, pending_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue_app_deps_loop(
@@ -346,8 +360,9 @@ machine enqueue_app_deps_loop(
     requires index <= deps.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by deps.length - index {
-    match index < deps.length {
+    terminates by deps.length - index
+{
+    let outcome: QueueLenOut = match index < deps.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let depth: AppDependency = deps[index];
@@ -362,14 +377,15 @@ machine enqueue_app_deps_loop(
                 false -> enqueue_app_deps_loop(deps, from_app, index + 1u64, discovered, pending, pending_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entry_lt(
     left: EvalEntry,
     right: EvalEntry
 ) -> bool8 {
-    match left.is_boundary == right.is_boundary {
+    transition left.is_boundary == right.is_boundary {
         true -> left.id < right.id,
         false -> !left.is_boundary && right.is_boundary
     }
@@ -388,15 +404,17 @@ machine eval_entries_strictly_sorted(
     count: u64
 ) -> bool8
     requires count <= entries.length && index >= 1u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match entry_lt(entries[index - 1u64], entries[index]) {
                 false -> false,
                 true -> eval_entries_strictly_sorted(entries, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine eval_entries_sift_down(
@@ -405,9 +423,10 @@ machine eval_entries_sift_down(
     heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -432,7 +451,7 @@ machine eval_entries_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine eval_entries_build_heap(
@@ -441,15 +460,16 @@ machine eval_entries_build_heap(
     next_root: u64
 )
     requires count <= entries.length && next_root <= count
-    terminates by next_root {
-    transition next_root > 0u64 {
+    terminates by next_root
+{
+    match next_root > 0u64 {
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
             eval_entries_sift_down(entries, root, count);
             eval_entries_build_heap(entries, count, root)
         }
-    }
+    };
 }
 
 machine eval_entries_drain_heap(
@@ -457,8 +477,9 @@ machine eval_entries_drain_heap(
     end: u64
 )
     requires end <= entries.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
@@ -468,7 +489,7 @@ machine eval_entries_drain_heap(
             eval_entries_sift_down(entries, 0u64, last);
             eval_entries_drain_heap(entries, last)
         }
-    }
+    };
 }
 
 machine eval_entries_dedup_sorted(
@@ -479,8 +500,9 @@ machine eval_entries_dedup_sorted(
 ) -> u64
     requires count <= entries.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         false -> write_idx,
         true -> {
             let current: EvalEntry = entries[read_idx];
@@ -492,7 +514,8 @@ machine eval_entries_dedup_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_eval_entries(
@@ -500,8 +523,9 @@ machine compact_eval_entries(
     count: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count && result <= entries.length {
-    transition count <= 1u64 {
+    ensures result <= count && result <= entries.length
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match eval_entries_strictly_sorted(@entries[..], 1u64, count) {
@@ -512,7 +536,8 @@ machine compact_eval_entries(
                     eval_entries_dedup_sorted(entries, 1u64, 1u64, count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_entries_contains_sorted(
@@ -522,11 +547,12 @@ machine eval_entries_contains_sorted(
     target: EvalEntry
 ) -> bool8
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < entries.length - low_index {
+            match half_span < remaining_span && half_span < entries.length - low_index {
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -538,7 +564,7 @@ machine eval_entries_contains_sorted(
                                 true -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                    match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
                                         true -> eval_entries_contains_sorted(entries, next_low, next_span, target),
                                         false -> false
                                     }
@@ -550,7 +576,8 @@ machine eval_entries_contains_sorted(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 data BufferEvalResult [copy] {
@@ -565,8 +592,9 @@ machine buffer_eval_entry(
     entry: EvalEntry
 ) -> BufferEvalResult
     requires sorted_len <= evaluated_len && evaluated_len <= evaluated.length
-    ensures result.evaluated_len >= sorted_len && result.evaluated_len <= evaluated.length {
-    match eval_entries_contains_sorted(@evaluated[..], 0u64, sorted_len, entry) {
+    ensures result.evaluated_len >= sorted_len && result.evaluated_len <= evaluated.length
+{
+    let outcome: BufferEvalResult = match eval_entries_contains_sorted(@evaluated[..], 0u64, sorted_len, entry) {
         true -> BufferEvalResult { ok: true, evaluated_len: evaluated_len },
         false ->
             match evaluated_len > sorted_len && entry_eq(evaluated[evaluated_len - 1u64], entry) {
@@ -595,7 +623,8 @@ machine buffer_eval_entry(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data RoundCallablesOut [copy] {
@@ -616,8 +645,9 @@ machine collect_round_callables_loop(
 ) -> RoundCallablesOut
     requires index <= batch_end && batch_end <= evaluated.length && callable_len <= next_callables.length
     ensures result.callable_len <= next_callables.length
-    terminates by batch_end - index {
-    transition index < batch_end {
+    terminates by batch_end - index
+{
+    let outcome: RoundCallablesOut = match index < batch_end {
         false -> RoundCallablesOut {
                 ok: true,
                 callable_len: callable_len,
@@ -695,7 +725,8 @@ machine collect_round_callables_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_module_apps_loop(
@@ -708,8 +739,9 @@ machine seed_module_apps_loop(
     requires index <= module_apps.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by module_apps.length - index {
-    match index < module_apps.length {
+    terminates by module_apps.length - index
+{
+    let outcome: QueueLenOut = match index < module_apps.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let next_p: QueueLenOut = enqueue_app(module_apps[index], discovered, pending, pending_len);
@@ -718,7 +750,8 @@ machine seed_module_apps_loop(
                 true -> seed_module_apps_loop(module_apps, index + 1u64, discovered, pending, next_p.len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_callables_loop(
@@ -740,8 +773,9 @@ machine drain_callables_loop(
     requires index <= c_len
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by c_len - index {
-    match index < c_len {
+    terminates by c_len - index
+{
+    let outcome: QueueLenOut = match index < c_len {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
             let mask: u64 = callables[index];
@@ -813,7 +847,8 @@ machine drain_callables_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_loop(
@@ -825,14 +860,15 @@ machine copy_u64_loop(
     requires byte_length <= source.length
     requires byte_length <= destination.length
     requires index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index < byte_length {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_u64_loop(source, byte_length, destination, index + 1u64)
         }
-    }
+    };
 }
 
 public data StepOut [copy] {
@@ -868,8 +904,9 @@ machine drain_current_apps_loop(
     ensures result.pending_len <= pending.length
     ensures result.evaluated_len >= sorted_len
     ensures result.evaluated_len <= evaluated.length
-    terminates by cur_len - index {
-    match index < cur_len {
+    terminates by cur_len - index
+{
+    let outcome: StepOut = match index < cur_len {
         false -> StepOut {
                 status: ERR_OK,
                 pending_len: pending_len,
@@ -1032,7 +1069,8 @@ machine drain_current_apps_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fixed_point_loop(
@@ -1062,8 +1100,9 @@ machine fixed_point_loop(
     requires pending_len <= pending.length
     requires callable_len <= callable_roots.length
     requires evaluated_len <= evaluated.length
-    terminates by budget {
-    match pending_len == 0u64 && callable_len == 0u64 {
+    terminates by budget
+{
+    let outcome: ClosureResult = match pending_len == 0u64 && callable_len == 0u64 {
         true -> ClosureResult {
                 status: ERR_OK,
                 evaluated_count: evaluated_len,
@@ -1216,7 +1255,8 @@ machine fixed_point_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine collect_scalar_evaluation_roots(
@@ -1240,8 +1280,9 @@ public machine collect_scalar_evaluation_roots(
     evaluated: @mutable [EvalEntry]
 ) -> ClosureResult
     requires pending.length == current.length
-    requires root_machines.length <= callable_roots.length {
-    match decls.length == 0u64 {
+    requires root_machines.length <= callable_roots.length
+{
+    let outcome: ClosureResult = match decls.length == 0u64 {
         true -> ClosureResult { status: ERR_OK, evaluated_count: 0u64, proof_walks_run: 0u64 },
         false -> {
             let first_param: QueueLenOut = seed_module_apps_loop(module_apps, 0u64, discovered, pending, 0u64);
@@ -1283,5 +1324,6 @@ public machine collect_scalar_evaluation_roots(
                 }
             }
         }
-    }
+    };
+    outcome
 }

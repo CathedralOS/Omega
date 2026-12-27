@@ -186,15 +186,17 @@ machine lu_find_const_def(
     idx: u64
 ) -> LuIntValue
     requires idx <= const_defs.length
-    terminates by const_defs.length - idx {
-    transition idx < const_defs.length {
+    terminates by const_defs.length - idx
+{
+    let outcome: LuIntValue = match idx < const_defs.length {
         false -> lu_int_unsigned(0u64),
         true ->
             match const_defs[idx].vreg_id == target_vreg {
                 true -> const_defs[idx].value,
                 false -> lu_find_const_def(const_defs, target_vreg, idx + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lu_has_const_def(
@@ -203,15 +205,17 @@ machine lu_has_const_def(
     idx: u64
 ) -> bool8
     requires idx <= const_defs.length
-    terminates by const_defs.length - idx {
-    transition idx < const_defs.length {
+    terminates by const_defs.length - idx
+{
+    let outcome: bool8 = match idx < const_defs.length {
         false -> false,
         true ->
             match const_defs[idx].vreg_id == target_vreg {
                 true -> true,
                 false -> lu_has_const_def(const_defs, target_vreg, idx + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lu_all_ops_plain_use(
@@ -221,8 +225,9 @@ machine lu_all_ops_plain_use(
     offset: u64
 ) -> bool8
     requires start <= ops.length && count <= ops.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true -> {
             let op: LuOperand = ops[start + offset];
@@ -231,7 +236,8 @@ machine lu_all_ops_plain_use(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `loop_unroll.rs::match_constant_header_branch`: handles all 6
@@ -257,12 +263,12 @@ public machine lu_match_constant_header_branch(
         exit_block: LU_NO_INDEX,
         body_is_first_successor: false
     };
-    transition header_insts.length == 0u64 || header_insts.length > 2u64 {
+    let outcome: LuHeaderBranchMatch = match header_insts.length == 0u64 || header_insts.length > 2u64 {
         true -> miss,
         false -> {
             let cmp_idx: u64 = header_insts.length - 1u64;
             let cmp_inst: LuInstruction = header_insts[cmp_idx];
-            transition cmp_inst.has_obligations || cmp_inst.has_work || cmp_inst.has_edges || cmp_inst.has_implicit_uses || cmp_inst.op_start > operands.length
+            match cmp_inst.has_obligations || cmp_inst.has_work || cmp_inst.has_edges || cmp_inst.has_implicit_uses || cmp_inst.op_start > operands.length
                     || cmp_inst.op_count > operands.length - cmp_inst.op_start || !lu_all_ops_plain_use(operands, cmp_inst.op_start, cmp_inst.op_count, 0u64) {
                 true -> miss,
                 false -> {
@@ -301,7 +307,8 @@ public machine lu_match_constant_header_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine match_compare(
         header_insts: @[LuInstruction],
@@ -316,8 +323,9 @@ public machine lu_match_constant_header_branch(
         exit_block: u64,
         miss: LuHeaderBranchMatch
     ) -> LuHeaderBranchMatch
-        requires setup_len <= header_insts.length && cmp_inst.op_start <= operands.length && cmp_inst.op_count <= operands.length - cmp_inst.op_start {
-        match cmp_inst.kind == LU_INST_COMPARE_I64_IMM {
+        requires setup_len <= header_insts.length && cmp_inst.op_start <= operands.length && cmp_inst.op_count <= operands.length - cmp_inst.op_start
+    {
+        let outcome: LuHeaderBranchMatch = match cmp_inst.kind == LU_INST_COMPARE_I64_IMM {
             true ->
                 match cmp_inst.op_count == 1u64 && !reversed_ops && setup_len == 0u64 && cmp_inst.op_start < operands.length {
                     false -> miss,
@@ -384,7 +392,8 @@ public machine lu_match_constant_header_branch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine match_header_mat(
@@ -400,7 +409,7 @@ public machine lu_match_constant_header_branch(
     ) -> LuHeaderBranchMatch {
         let pure_mat: bool8 = mat_inst.kind == LU_INST_MATERIALIZE_I64 && !mat_inst.has_obligations && !mat_inst.has_work && !mat_inst.has_edges
             && !mat_inst.has_implicit_uses && !mat_inst.has_implicit_defs && !mat_inst.has_clobbers && mat_inst.op_count == 1u64 && mat_inst.op_start < operands.length;
-        transition !pure_mat {
+        let outcome: LuHeaderBranchMatch = match !pure_mat {
             true -> miss,
             false -> {
                 let op0: LuOperand = operands[mat_inst.op_start];
@@ -420,27 +429,29 @@ public machine lu_match_constant_header_branch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine lu_as_unsigned(
     value: LuIntValue
 ) -> LuIntValue {
-    match !value.is_signed {
+    let outcome: LuIntValue = match !value.is_signed {
         true -> value,
         false ->
             match value.signed_val >= 0i64 {
                 true -> lu_int_unsigned(value.signed_val as u64),
                 false -> LuIntValue { is_signed: true, unsigned_val: 0u64, signed_val: -1i64 }
             }
-    }
+    };
+    outcome
 }
 
 machine lu_as_signed(
     value: LuIntValue
 ) -> LuIntValue {
-    match value.is_signed {
+    let outcome: LuIntValue = match value.is_signed {
         true -> value,
         false ->
             match value.unsigned_val <= 9223372036854775807u64 {
@@ -451,7 +462,8 @@ machine lu_as_signed(
                         signed_val: 0i64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `loop_unroll.rs::compute_exact_trip_count`: enforces `2..=8` with
@@ -467,14 +479,14 @@ public machine lu_compute_exact_trip_count(
         trip_count: 0u64,
         final_value: lu_int_unsigned(0u64)
     };
-    transition step_value == 0u64 {
+    let outcome: LuTripResult = match step_value == 0u64 {
         true -> invalid,
         false ->
             match comparison == LU_CMP_UNSIGNED_LT || comparison == LU_CMP_UNSIGNED_LE {
                 true -> {
                     let start_u: LuIntValue = lu_as_unsigned(start_value);
                     let limit_u: LuIntValue = lu_as_unsigned(limit_value);
-                    transition start_u.is_signed || limit_u.is_signed {
+                    match start_u.is_signed || limit_u.is_signed {
                         true -> invalid,
                         false -> step_unsigned(start_u.unsigned_val, limit_u.unsigned_val, step_value, comparison == LU_CMP_UNSIGNED_LE, 0u64, invalid)
                     }
@@ -485,14 +497,15 @@ public machine lu_compute_exact_trip_count(
                         true -> {
                             let start_s: LuIntValue = lu_as_signed(start_value);
                             let limit_s: LuIntValue = lu_as_signed(limit_value);
-                            transition !start_s.is_signed || !limit_s.is_signed || step_value > 9223372036854775807u64 {
+                            match !start_s.is_signed || !limit_s.is_signed || step_value > 9223372036854775807u64 {
                                 true -> invalid,
                                 false -> step_signed(start_s.signed_val, limit_s.signed_val, step_value as i64, comparison == LU_CMP_SIGNED_LE, 0u64, invalid)
                             }
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine step_unsigned(
         current: u64,
@@ -503,12 +516,13 @@ public machine lu_compute_exact_trip_count(
         invalid: LuTripResult
     ) -> LuTripResult
         requires count <= LU_MAX_TRIP_COUNT
-        terminates by 9u64 - count {
+        terminates by 9u64 - count
+    {
         let keep_going: bool8 = match inclusive {
             true -> current <= limit,
             false -> current < limit
         };
-        match !keep_going {
+        let outcome: LuTripResult = match !keep_going {
             true ->
                 match count >= LU_MIN_TRIP_COUNT {
                     true -> LuTripResult {
@@ -523,7 +537,8 @@ public machine lu_compute_exact_trip_count(
                     true -> invalid,
                     false -> step_unsigned(current + step, limit, step, inclusive, count + 1u64, invalid)
                 }
-        }
+        };
+        outcome
     }
 
     machine step_signed(
@@ -535,12 +550,13 @@ public machine lu_compute_exact_trip_count(
         invalid: LuTripResult
     ) -> LuTripResult
         requires count <= LU_MAX_TRIP_COUNT && step > 0i64
-        terminates by 9u64 - count {
+        terminates by 9u64 - count
+    {
         let keep_going: bool8 = match inclusive {
             true -> current <= limit,
             false -> current < limit
         };
-        match !keep_going {
+        let outcome: LuTripResult = match !keep_going {
             true ->
                 match count >= LU_MIN_TRIP_COUNT {
                     true -> LuTripResult {
@@ -555,7 +571,8 @@ public machine lu_compute_exact_trip_count(
                     true -> invalid,
                     false -> step_signed(current + step, limit, step, inclusive, count + 1u64, invalid)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -571,7 +588,7 @@ public machine lu_iteration_induction_value(
         trip_count: 0u64,
         final_value: lu_int_unsigned(0u64)
     };
-    transition step_value != 0u64 && iteration > 18446744073709551615u64 / step_value {
+    let outcome: LuTripResult = match step_value != 0u64 && iteration > 18446744073709551615u64 / step_value {
         true -> invalid,
         false -> {
             let delta: u64 = iteration *| step_value;
@@ -600,7 +617,8 @@ public machine lu_iteration_induction_value(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine add_signed_step(
         base_signed: i64,
@@ -608,7 +626,7 @@ public machine lu_iteration_induction_value(
         iter_count: u64,
         invalid: LuTripResult
     ) -> LuTripResult {
-        match base_signed >= 0i64 {
+        let outcome: LuTripResult = match base_signed >= 0i64 {
             true -> {
                 let base_pos: u64 = base_signed as u64;
                 match step_delta <= 9223372036854775807u64 - base_pos {
@@ -651,7 +669,8 @@ public machine lu_iteration_induction_value(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -674,8 +693,9 @@ public machine lu_find_step_increment(
         target: u32
     ) -> bool8
         requires start <= ops.length && count <= ops.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true -> {
                 let op: LuOperand = ops[start + offset];
@@ -684,7 +704,8 @@ public machine lu_find_step_increment(
                     false -> span_defines(ops, start, count, offset + 1u64, target)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -696,12 +717,13 @@ public machine lu_find_step_increment(
         idx: u64
     ) -> u64
         requires idx <= insts.length
-        terminates by insts.length - idx {
-        transition idx < insts.length {
+        terminates by insts.length - idx
+    {
+        let outcome: u64 = match idx < insts.length {
             false -> 0u64,
             true -> {
                 let inst: LuInstruction = insts[idx];
-                transition inst.op_start > operands.length || inst.op_count > operands.length - inst.op_start {
+                match inst.op_start > operands.length || inst.op_count > operands.length - inst.op_start {
                     true -> 0u64,
                     false ->
                         match span_defines(operands, inst.op_start, inst.op_count, 0u64, next_iv_vreg) {
@@ -710,14 +732,15 @@ public machine lu_find_step_increment(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine const_step_value(
         const_defs: @[LuConstDef],
         vreg_id: u32
     ) -> u64 {
-        match lu_has_const_def(const_defs, vreg_id, 0u64) {
+        let outcome: u64 = match lu_has_const_def(const_defs, vreg_id, 0u64) {
             false -> 0u64,
             true -> {
                 let step_val: LuIntValue = lu_as_unsigned(lu_find_const_def(const_defs, vreg_id, 0u64));
@@ -726,7 +749,8 @@ public machine lu_find_step_increment(
                     false -> 0u64
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_step(
@@ -736,8 +760,9 @@ public machine lu_find_step_increment(
         iv_vreg: u32,
         next_iv_vreg: u32
     ) -> u64
-        requires inst.op_start <= operands.length && inst.op_count <= operands.length - inst.op_start {
-        match inst.kind == LU_INST_WRAPPING_ADD_I64_IMM || inst.kind == LU_INST_EXACT_ADD_I64_IMM {
+        requires inst.op_start <= operands.length && inst.op_count <= operands.length - inst.op_start
+    {
+        let outcome: u64 = match inst.kind == LU_INST_WRAPPING_ADD_I64_IMM || inst.kind == LU_INST_EXACT_ADD_I64_IMM {
             true ->
                 match inst.op_count == 2u64 && operands.length >= 2u64 && inst.op_start <= operands.length - 2u64 {
                     false -> 0u64,
@@ -771,7 +796,8 @@ public machine lu_find_step_increment(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -799,15 +825,17 @@ public machine lu_discover_linear_body_chain(
         idx: u64
     ) -> bool8
         requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        terminates by len - idx
+    {
+        let outcome: bool8 = match idx < len {
             false -> false,
             true ->
                 match buf[idx] == target {
                     true -> true,
                     false -> contains_block(buf, len, target, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -821,12 +849,18 @@ public machine lu_discover_linear_body_chain(
         miss: LuBodyChainResult
     ) -> LuBodyChainResult
         requires body_len <= LU_MAX_BODY_BLOCKS && body_out.length >= LU_MAX_BODY_BLOCKS
-        terminates by LU_MAX_BODY_BLOCKS - body_len {
-        transition body_len >= LU_MAX_BODY_BLOCKS || cur_block >= blocks.length || contains_block(@body_out[..], body_len, cur_block, 0u64) {
+        terminates by LU_MAX_BODY_BLOCKS - body_len
+    {
+        let outcome: LuBodyChainResult = match body_len >= LU_MAX_BODY_BLOCKS || cur_block >= blocks.length || contains_block(
+                @body_out[..],
+                body_len,
+                cur_block,
+                0u64
+            ) {
             true -> miss,
             false -> {
                 let blk: LuBodyChainBlock = blocks[cur_block];
-                transition blk.pred_count != 1u64 || blk.single_pred != expected_pred || blk.has_settlement || blk.terminator_kind != LU_TERM_JUMP
+                match blk.pred_count != 1u64 || blk.single_pred != expected_pred || blk.has_settlement || blk.terminator_kind != LU_TERM_JUMP
                         || blk.jump_has_work_or_obligations || !blk.jump_edge_plain {
                     true -> miss,
                     false -> {
@@ -843,7 +877,8 @@ public machine lu_discover_linear_body_chain(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -862,15 +897,17 @@ public machine lu_validate_and_upgrade_edge_remap(
         idx: u64
     ) -> u64
         requires idx <= vregs.length
-        terminates by vregs.length - idx {
-        transition idx < vregs.length {
+        terminates by vregs.length - idx
+    {
+        let outcome: u64 = match idx < vregs.length {
             false -> LU_NO_INDEX,
             true ->
                 match vregs[idx].vreg_id == target_vreg {
                     true -> idx,
                     false -> find_meta(vregs, target_vreg, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_one_binding(
@@ -878,9 +915,10 @@ public machine lu_validate_and_upgrade_edge_remap(
         vregs: @mutable [LuEdgeVregMeta],
         meta_idx: u64
     ) -> bool8
-        requires meta_idx < vregs.length {
+        requires meta_idx < vregs.length
+    {
         let meta: LuEdgeVregMeta = vregs[meta_idx];
-        transition meta.scalar_type_id != binding.expected_scalar_type_id || meta.reg_class_id != binding.dest_class_id {
+        let outcome: bool8 = match meta.scalar_type_id != binding.expected_scalar_type_id || meta.reg_class_id != binding.dest_class_id {
             true -> false,
             false ->
                 match meta.is_fresh {
@@ -903,7 +941,8 @@ public machine lu_validate_and_upgrade_edge_remap(
                         (meta.origin_kind == LU_ORIGIN_ENTRY_PARAM || meta.origin_kind == LU_ORIGIN_BLOCK_PARAM || meta.origin_kind == LU_ORIGIN_INST_RESULT)
                             && meta.source_value == binding.expected_source_value
                 }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -912,8 +951,9 @@ public machine lu_validate_and_upgrade_edge_remap(
         idx: u64
     ) -> bool8
         requires idx <= bindings.length
-        terminates by bindings.length - idx {
-        transition idx < bindings.length {
+        terminates by bindings.length - idx
+    {
+        let outcome: bool8 = match idx < bindings.length {
             false -> true,
             true -> {
                 let binding: LuEdgeBinding = bindings[idx];
@@ -927,7 +967,8 @@ public machine lu_validate_and_upgrade_edge_remap(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -940,15 +981,16 @@ public machine lu_evaluate_unroll_plan(
     widen_inst_count: u64,
     widen_keys: @|widening|::WideningKeyAvail
 ) -> LuUnrollPlan
-    requires widen_inst_count <= widen_body_insts.length {
+    requires widen_inst_count <= widen_body_insts.length
+{
     let refused: LuUnrollPlan = LuUnrollPlan {
         admitted: false,
         deferred_to_loop_opt: false,
         expanded_instruction_count: 0u64
     };
-    transition gate.header_has_settlement || gate.header_has_mem_access || gate.header_term_work_or_ob || !gate.header_edges_plain || gate.body_edge_has_bindings
-            || !gate.entry_edge_plain || gate.flags_live_on_body_or_exit || gate.bound_used_outside_compare || gate.body_vreg_escapes || gate.origin_anchor_blocks_unroll
-            || !gate.merged_work_only_claimed || gate.has_structural_or_case_remap {
+    let outcome: LuUnrollPlan = match gate.header_has_settlement || gate.header_has_mem_access || gate.header_term_work_or_ob || !gate.header_edges_plain
+            || gate.body_edge_has_bindings || !gate.entry_edge_plain || gate.flags_live_on_body_or_exit || gate.bound_used_outside_compare || gate.body_vreg_escapes
+            || gate.origin_anchor_blocks_unroll || !gate.merged_work_only_claimed || gate.has_structural_or_case_remap {
         true -> refused,
         false ->
             match gate.trip_count < LU_MIN_TRIP_COUNT || gate.trip_count > LU_MAX_TRIP_COUNT || gate.body_instruction_count == 0u64 || gate.body_instruction_count > LU_MAX_BODY_INSTRUCTIONS
@@ -980,5 +1022,6 @@ public machine lu_evaluate_unroll_plan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

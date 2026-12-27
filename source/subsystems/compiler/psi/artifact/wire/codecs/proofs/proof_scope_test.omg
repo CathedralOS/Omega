@@ -51,7 +51,8 @@ machine assert_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         _ -> {
@@ -63,7 +64,8 @@ machine assert_ok(
 machine validate_fixture(
     mask: @mutable ProofScopeFixture
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition mask.identity_len > 8u64 || mask.decls_len > 8u64 || mask.headers_len > 8u64 || mask.sync_targets_len > 8u64 || mask.pending_eval_len > 8u64
             || mask.rec_components_len > 8u64 || mask.rec_members_len > 8u64 || mask.rec_calls_len > 8u64 || mask.callables_len > 8u64 || mask.plan_symbols_len > 8u64
             || mask.plan_machines_len > 8u64 || mask.plan_deps_len > 8u64 || mask.plan_providers_len > 8u64 || mask.graph_machines_len > 8u64
@@ -98,7 +100,8 @@ machine validate_fixture(
 machine setup_valid_base(
     mask: @mutable ProofScopeFixture
 )
-    reaches none {
+    reaches none
+{
     // 2 valid non-empty identities (1-based: 1 and 2).
     mask.identity_nonempty[0] = true;
     mask.identity_nonempty[1] = true;
@@ -243,7 +246,8 @@ machine setup_valid_base(
 
 public machine test_proof_scope_headers_and_recursion()
     satisfies ProofScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: ProofScopeFixture;
     setup_valid_base(@mutable model);
     assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
@@ -285,7 +289,8 @@ public machine test_proof_scope_headers_and_recursion()
 
 public machine test_proof_scope_ownership_callables_and_bindings()
     satisfies ProofScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: ProofScopeFixture;
     setup_valid_base(@mutable model);
     assert_ok(validate_fixture(@mutable model) == |ps|::PS_OK);
@@ -341,7 +346,8 @@ public machine test_proof_scope_ownership_callables_and_bindings()
 
 public machine test_proof_scope_unbounded_slices()
     satisfies ProofScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40-element tables (> 32 legacy cap) and 20 recursive components (> 16 legacy cap).
     mutable identity_nonempty: [bool8; 40] = zero_value::<[bool8; 40]>();
     mutable decls: [|ps|::ProofScopeDeclSpec; 40] = zero_value::<[|ps|::ProofScopeDeclSpec; 40]>();
@@ -538,7 +544,8 @@ public machine test_proof_scope_unbounded_slices()
         index: u64
     )
         requires index <= flags.length && flags.length == 40u64 && owners.length == 40u64
-        terminates by flags.length - index {
+        terminates by flags.length - index
+    {
         match index >= flags.length {
             true -> {},
             false -> {
@@ -546,7 +553,7 @@ public machine test_proof_scope_unbounded_slices()
                 owners[index] = 999u32;
                 dirty_scratch(flags, owners, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_20_rec_components(
@@ -554,7 +561,8 @@ public machine test_proof_scope_unbounded_slices()
         index: u64
     )
         requires index <= comps.length && comps.length == 20u64
-        terminates by comps.length - index {
+        terminates by comps.length - index
+    {
         match index >= comps.length {
             true -> {},
             false -> {
@@ -567,7 +575,7 @@ public machine test_proof_scope_unbounded_slices()
                 };
                 init_20_rec_components(comps, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_40_tables(
@@ -606,7 +614,8 @@ public machine test_proof_scope_unbounded_slices()
             && graph_calls.length == 40u64
             && graph_bindings.length == 40u64
             && graph_cleanup.length == 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index >= 40u64 {
             true -> {},
             false -> {
@@ -701,6 +710,6 @@ public machine test_proof_scope_unbounded_slices()
                     index + 1u64
                 )
             }
-        }
+        };
     }
 }

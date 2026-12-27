@@ -8,9 +8,11 @@ public machine excludes_result(
     result_is_record: bool8,
     result_type_id: u64
 ) -> bool8
-    requires meta.type_count <= type_empty.length {
-    match result_is_record {
+    requires meta.type_count <= type_empty.length
+{
+    let outcome: bool8 = match result_is_record {
         false -> false,
         true -> |facts|::query_type_status(meta, sparse_ids, type_empty, result_type_id) == |facts|::STATUS_PROVED_EMPTY
-    }
+    };
+    outcome
 }

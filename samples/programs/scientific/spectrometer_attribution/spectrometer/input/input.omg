@@ -24,7 +24,8 @@ public machine read_integer(
     ) -> |model|::IntegerRead
         terminates?
         blocks? {
-        transition blocks? |console|::Console::read_byte() {
+        let selected_branch: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition selected_branch {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> (|model|::IntegerRead::End),
             |console|::ByteRead::Byte { value } -> blocks? first(application, value)
@@ -107,7 +108,8 @@ public machine read_integer(
     ) -> |model|::IntegerRead
         terminates?
         blocks? {
-        transition blocks? |console|::Console::read_byte() {
+        let selected_branch: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition selected_branch {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> finish(magnitude, sign, seen),
             |console|::ByteRead::Byte { value } -> blocks? digit(application, value, magnitude, sign, seen)

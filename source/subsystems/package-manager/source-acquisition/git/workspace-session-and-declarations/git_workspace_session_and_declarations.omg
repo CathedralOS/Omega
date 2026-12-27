@@ -65,7 +65,8 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= right {
+    ensures result <= right
+{
     transition (left <= right) {
         true -> left,
         false -> right
@@ -93,17 +94,19 @@ machine has_duplicate_member_slice_loop(
 ) -> bool8
     requires count <= members.length
     requires index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index >= count) {
         true -> false,
         false -> {
             let entry: DeclarationEntry = members[index];
-            transition (entry.member_id == target_id) {
+            match (entry.member_id == target_id) {
                 true -> true,
                 false -> has_duplicate_member_slice_loop(members, count, index + 1u64, target_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_prefix_contains_member_loop(
@@ -113,25 +116,26 @@ machine sorted_prefix_contains_member_loop(
     target_id: u64
 ) -> bool8
     requires lo <= hi && hi <= members.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match (lo >= hi) {
         true -> false,
         false -> {
             let span: u64 = hi - lo;
             let mid: u64 = lo + span / 2u64;
             let mid_id: u64 = members[mid].member_id;
-            transition (mid_id == target_id) {
+            match (mid_id == target_id) {
                 true -> true,
                 false -> {
-                    transition (mid_id < target_id) {
+                    match (mid_id < target_id) {
                         true -> {
-                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                            match (mid < hi && hi - (mid + 1u64) < span) {
                                 true -> sorted_prefix_contains_member_loop(members, mid + 1u64, hi, target_id),
                                 false -> false
                             }
                         },
                         false -> {
-                            transition (mid >= lo && mid - lo < span) {
+                            match (mid >= lo && mid - lo < span) {
                                 true -> sorted_prefix_contains_member_loop(members, lo, mid, target_id),
                                 false -> false
                             }
@@ -140,7 +144,8 @@ machine sorted_prefix_contains_member_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_member_duplicate_slice(
@@ -151,13 +156,14 @@ machine check_member_duplicate_slice(
     previous_member_id: u64,
     is_strictly_sorted: bool8
 ) -> bool8
-    requires member_index <= members.length {
-    transition (is_strictly_sorted && has_previous) {
+    requires member_index <= members.length
+{
+    let outcome: bool8 = match (is_strictly_sorted && has_previous) {
         true -> {
-            transition (member_id > previous_member_id) {
+            match (member_id > previous_member_id) {
                 true -> false,
                 false -> {
-                    transition (member_id == previous_member_id) {
+                    match (member_id == previous_member_id) {
                         true -> true,
                         false -> sorted_prefix_contains_member_loop(members, 0u64, member_index, member_id)
                     }
@@ -165,12 +171,13 @@ machine check_member_duplicate_slice(
             }
         },
         false -> {
-            transition (is_strictly_sorted) {
+            match (is_strictly_sorted) {
                 true -> false,
                 false -> has_duplicate_member_slice_loop(members, member_index, 0u64, member_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_members_slice_loop(
@@ -183,20 +190,21 @@ machine validate_members_slice_loop(
     remaining_bytes: u64
 ) -> u64
     requires member_index <= members.length
-    terminates by members.length - member_index {
-    transition (member_index >= members.length) {
+    terminates by members.length - member_index
+{
+    let outcome: u64 = match (member_index >= members.length) {
         true -> STATUS_OK,
         false -> {
             let entry: DeclarationEntry = members[member_index];
             let next_sorted: bool8 = is_strictly_sorted && (!has_previous || entry.member_id > previous_member_id);
             let is_duplicate: bool8 = check_member_duplicate_slice(members, member_index, entry.member_id, has_previous, previous_member_id, is_strictly_sorted);
-            transition (is_duplicate) {
+            match (is_duplicate) {
                 true -> ERR_DUPLICATE_MEMBER,
                 false -> {
-                    transition (entry.kind != ENTRY_KIND_FILE) {
+                    match (entry.kind != ENTRY_KIND_FILE) {
                         true -> ERR_NOT_REGULAR_FILE,
                         false -> {
-                            transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                            match (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
                                 true -> ERR_TOO_MANY_BYTES,
                                 false ->
                                     validate_members_slice_loop(
@@ -214,7 +222,8 @@ machine validate_members_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PrefixScanOutcome [copy] {
@@ -234,8 +243,9 @@ machine scan_member_non_dup_loop(
 ) -> PrefixScanOutcome
     requires member_index <= members.length
     ensures result.prefix_end <= members.length
-    terminates by members.length - member_index {
-    transition (member_index >= members.length) {
+    terminates by members.length - member_index
+{
+    let outcome: PrefixScanOutcome = match (member_index >= members.length) {
         true -> PrefixScanOutcome {
                 non_dup_status: STATUS_OK,
                 prefix_end: members.length,
@@ -244,14 +254,14 @@ machine scan_member_non_dup_loop(
         false -> {
             let entry: DeclarationEntry = members[member_index];
             let next_sorted: bool8 = is_strictly_sorted && (!has_previous || entry.member_id > previous_member_id);
-            transition (entry.kind != ENTRY_KIND_FILE) {
+            match (entry.kind != ENTRY_KIND_FILE) {
                 true -> PrefixScanOutcome {
                         non_dup_status: ERR_NOT_REGULAR_FILE,
                         prefix_end: member_index + 1u64,
                         is_strictly_sorted: next_sorted
                     },
                 false -> {
-                    transition (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
+                    match (entry.size > max_decl_bytes || entry.size > remaining_bytes) {
                         true -> PrefixScanOutcome {
                                 non_dup_status: ERR_TOO_MANY_BYTES,
                                 prefix_end: member_index + 1u64,
@@ -271,7 +281,8 @@ machine scan_member_non_dup_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_member_ids_loop(
@@ -282,14 +293,15 @@ machine copy_member_ids_loop(
 )
     requires count <= members.length && count <= scratch.length
     requires index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             scratch[index] = members[index].member_id;
             copy_member_ids_loop(members, count, index + 1u64, scratch)
         }
-    }
+    };
 }
 
 machine sift_down_u64_loop(
@@ -298,9 +310,10 @@ machine sift_down_u64_loop(
     end: u64
 )
     requires root < end && end <= values.length
-    terminates by end - root {
+    terminates by end - root
+{
     let tail_count: u64 = end - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = end - rem_after_left;
@@ -314,7 +327,7 @@ machine sift_down_u64_loop(
                 },
                 false -> left
             };
-            transition best > root && end - best < end - root && values[root] < values[best] {
+            match best > root && end - best < end - root && values[root] < values[best] {
                 true -> {
                     let temporary: u64 = values[root];
                     values[root] = values[best];
@@ -325,7 +338,7 @@ machine sift_down_u64_loop(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_u64_loop(
@@ -335,15 +348,16 @@ machine heapify_u64_loop(
 )
     requires count <= values.length
     requires next_root_plus_one <= count
-    terminates by next_root_plus_one {
-    transition (next_root_plus_one == 0u64) {
+    terminates by next_root_plus_one
+{
+    match (next_root_plus_one == 0u64) {
         true -> {},
         false -> {
             let root: u64 = next_root_plus_one - 1u64;
             sift_down_u64_loop(values, root, count);
             heapify_u64_loop(values, count, root)
         }
-    }
+    };
 }
 
 machine extract_heap_u64_loop(
@@ -351,8 +365,9 @@ machine extract_heap_u64_loop(
     end: u64
 )
     requires end <= values.length
-    terminates by end {
-    transition (end <= 1u64) {
+    terminates by end
+{
+    match (end <= 1u64) {
         true -> {},
         false -> {
             let last: u64 = end - 1u64;
@@ -362,21 +377,22 @@ machine extract_heap_u64_loop(
             sift_down_u64_loop(values, 0u64, last);
             extract_heap_u64_loop(values, last)
         }
-    }
+    };
 }
 
 machine heapsort_u64_slice(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length {
-    transition (count <= 1u64) {
+    requires count <= values.length
+{
+    match (count <= 1u64) {
         true -> {},
         false -> {
             heapify_u64_loop(values, count, count / 2u64);
             extract_heap_u64_loop(values, count)
         }
-    }
+    };
 }
 
 machine has_adjacent_duplicate_u64_loop(
@@ -386,16 +402,18 @@ machine has_adjacent_duplicate_u64_loop(
 ) -> bool8
     requires count <= values.length
     requires index <= count
-    terminates by count - index {
-    transition (count == 0u64 || index >= count - 1u64) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (count == 0u64 || index >= count - 1u64) {
         true -> false,
         false -> {
-            transition (values[index] == values[index + 1u64]) {
+            match (values[index] == values[index + 1u64]) {
                 true -> true,
                 false -> has_adjacent_duplicate_u64_loop(values, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declarations.rs::open_members` budget, uniqueness, and file-kind checks
@@ -408,7 +426,7 @@ public machine validate_member_declarations_slice(
     members: @[DeclarationEntry]
 ) -> MemberBudgetOutcome {
     let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
-    transition (limit_status != STATUS_OK) {
+    let outcome: MemberBudgetOutcome = match (limit_status != STATUS_OK) {
         true ->
             MemberBudgetOutcome {
                 status: limit_status,
@@ -421,7 +439,7 @@ public machine validate_member_declarations_slice(
             let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
             let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
             let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
-            transition (members.length > max_members) {
+            match (members.length > max_members) {
                 true ->
                     MemberBudgetOutcome {
                         status: ERR_TOO_MANY_FILES,
@@ -431,7 +449,7 @@ public machine validate_member_declarations_slice(
                         accepted_count: 0u64
                     },
                 false -> {
-                    transition (root_bytes > max_total_bytes) {
+                    match (root_bytes > max_total_bytes) {
                         true ->
                             MemberBudgetOutcome {
                                 status: ERR_TOO_MANY_BYTES,
@@ -443,7 +461,7 @@ public machine validate_member_declarations_slice(
                         false -> {
                             let remaining: u64 = max_total_bytes - root_bytes;
                             let check: u64 = validate_members_slice_loop(members, 0u64, false, 0u64, true, max_decl_bytes, remaining);
-                            transition (check != STATUS_OK) {
+                            match (check != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
                                         status: check,
@@ -466,7 +484,8 @@ public machine validate_member_declarations_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(N) on sorted rosters and O(N log N) worst-case on arbitrary unsorted rosters
@@ -479,7 +498,7 @@ public machine validate_member_declarations_with_scratch(
     scratch_ids: @mutable [u64]
 ) -> MemberBudgetOutcome {
     let limit_status: u64 = validate_workspace_declaration_limits(source_limits, decl_limits);
-    transition (limit_status != STATUS_OK) {
+    let outcome: MemberBudgetOutcome = match (limit_status != STATUS_OK) {
         true ->
             MemberBudgetOutcome {
                 status: limit_status,
@@ -492,7 +511,7 @@ public machine validate_member_declarations_with_scratch(
             let max_members: u64 = min_u64(decl_limits.maximum_members, source_limits.max_entries);
             let max_decl_bytes: u64 = min_u64(decl_limits.maximum_declaration_bytes, source_limits.max_bytes);
             let max_total_bytes: u64 = min_u64(decl_limits.maximum_total_declaration_bytes, source_limits.max_bytes);
-            transition (members.length > max_members || scratch_ids.length < members.length) {
+            match (members.length > max_members || scratch_ids.length < members.length) {
                 true ->
                     MemberBudgetOutcome {
                         status: ERR_TOO_MANY_FILES,
@@ -502,7 +521,7 @@ public machine validate_member_declarations_with_scratch(
                         accepted_count: 0u64
                     },
                 false -> {
-                    transition (root_bytes > max_total_bytes) {
+                    match (root_bytes > max_total_bytes) {
                         true ->
                             MemberBudgetOutcome {
                                 status: ERR_TOO_MANY_BYTES,
@@ -525,7 +544,7 @@ public machine validate_member_declarations_with_scratch(
                                     }
                                 }
                             };
-                            transition (final_status != STATUS_OK) {
+                            match (final_status != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
                                         status: final_status,
@@ -548,7 +567,8 @@ public machine validate_member_declarations_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine roster_contains_slice_loop(
@@ -557,16 +577,18 @@ machine roster_contains_slice_loop(
     selected_member: u64
 ) -> bool8
     requires index <= roster.length
-    terminates by roster.length - index {
-    transition (index >= roster.length) {
+    terminates by roster.length - index
+{
+    let outcome: bool8 = match (index >= roster.length) {
         true -> false,
         false -> {
-            transition (roster[index] == selected_member) {
+            match (roster[index] == selected_member) {
                 true -> true,
                 false -> roster_contains_slice_loop(roster, index + 1u64, selected_member)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_roster_contains_slice_loop(
@@ -576,25 +598,26 @@ machine sorted_roster_contains_slice_loop(
     selected_member: u64
 ) -> bool8
     requires lo <= hi && hi <= roster.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match (lo >= hi) {
         true -> false,
         false -> {
             let span: u64 = hi - lo;
             let mid: u64 = lo + span / 2u64;
             let mid_id: u64 = roster[mid];
-            transition (mid_id == selected_member) {
+            match (mid_id == selected_member) {
                 true -> true,
                 false -> {
-                    transition (mid_id < selected_member) {
+                    match (mid_id < selected_member) {
                         true -> {
-                            transition (mid < hi && hi - (mid + 1u64) < span) {
+                            match (mid < hi && hi - (mid + 1u64) < span) {
                                 true -> sorted_roster_contains_slice_loop(roster, mid + 1u64, hi, selected_member),
                                 false -> false
                             }
                         },
                         false -> {
-                            transition (mid >= lo && mid - lo < span) {
+                            match (mid >= lo && mid - lo < span) {
                                 true -> sorted_roster_contains_slice_loop(roster, lo, mid, selected_member),
                                 false -> false
                             }
@@ -603,7 +626,8 @@ machine sorted_roster_contains_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `tree_session.rs::GitWorkspaceCatalog::materialize` roster check over arbitrary slices.
@@ -611,10 +635,11 @@ public machine verify_selected_member_in_roster_slice(
     roster: @[u64],
     selected_member: u64
 ) -> u64 {
-    transition (roster_contains_slice_loop(roster, 0u64, selected_member)) {
+    let outcome: u64 = match (roster_contains_slice_loop(roster, 0u64, selected_member)) {
         true -> STATUS_OK,
         false -> ERR_MEMBER_ABSENT
-    }
+    };
+    outcome
 }
 
 // O(log N) roster membership check for ascending sorted member rosters.
@@ -622,10 +647,11 @@ public machine verify_selected_member_in_sorted_roster_slice(
     roster: @[u64],
     selected_member: u64
 ) -> u64 {
-    transition (sorted_roster_contains_slice_loop(roster, 0u64, roster.length, selected_member)) {
+    let outcome: u64 = match (sorted_roster_contains_slice_loop(roster, 0u64, roster.length, selected_member)) {
         true -> STATUS_OK,
         false -> ERR_MEMBER_ABSENT
-    }
+    };
+    outcome
 }
 
 // Single-pass forward component exclusion matching `excluded_from_capture(LocalPackage, ...)`:
@@ -663,7 +689,8 @@ machine increment_count_if(
     cond: bool8
 ) -> u64
     requires base < 18446744073709551615u64
-    ensures result <= base + 1u64 {
+    ensures result <= base + 1u64
+{
     transition (cond) {
         true -> base + 1u64,
         false -> base
@@ -681,8 +708,9 @@ machine summarize_inventory_slice_loop(
     requires index <= entries.length
     requires kept <= index
     requires files <= index
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: InventorySummary = match (index >= entries.length) {
         true -> InventorySummary {
                 valid: true,
                 kept_entries: kept,
@@ -692,19 +720,19 @@ machine summarize_inventory_slice_loop(
             },
         false -> {
             let entry: InventoryEntry = entries[index];
-            transition (inventory_entry_tags_valid(entry)) {
+            match (inventory_entry_tags_valid(entry)) {
                 false -> invalid_inventory_summary(),
                 true -> {
                     let excluded: bool8 = entry_excluded_by_local_package_policy(entry);
-                    transition (excluded) {
+                    match (excluded) {
                         true -> summarize_inventory_slice_loop(entries, index + 1u64, kept, files, bytes, has_symlink),
                         false -> {
                             let is_file: bool8 = entry.kind == ENTRY_KIND_FILE;
                             let is_symlink: bool8 = entry.kind == ENTRY_KIND_SYMLINK;
                             let next_files: u64 = increment_count_if(files, is_file || is_symlink);
-                            transition (is_file) {
+                            match (is_file) {
                                 true -> {
-                                    transition (entry.byte_len > 18446744073709551615u64 - bytes) {
+                                    match (entry.byte_len > 18446744073709551615u64 - bytes) {
                                         true -> invalid_inventory_summary(),
                                         false ->
                                             summarize_inventory_slice_loop(entries, index + 1u64, kept + 1u64, next_files, bytes + entry.byte_len, has_symlink)
@@ -717,7 +745,8 @@ machine summarize_inventory_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `inventory.rs::GitWorkspaceSession::capture_inventory` filtering,
@@ -731,47 +760,51 @@ public machine summarize_catalog_inventory_slice(
 machine ascii_lowercase_byte(
     byte: u8
 ) -> u8 {
-    transition (byte >= 65u8 && byte <= 90u8) {
+    let outcome: u8 = match (byte >= 65u8 && byte <= 90u8) {
         true -> {
             byte + 32u8
         },
         false -> byte
-    }
+    };
+    outcome
 }
 
 machine segment_is_dot_git(
     segment: @[u8]
 ) -> bool8 {
-    transition (segment.length == 4u64) {
+    let outcome: bool8 = match (segment.length == 4u64) {
         false -> false,
         true -> {
             segment[0u64] == 46u8 && segment[1u64] == 103u8 && segment[2u64] == 105u8 && segment[3u64] == 116u8
         }
-    }
+    };
+    outcome
 }
 
 machine segment_is_default_build_output(
     segment: @[u8]
 ) -> bool8 {
-    transition (segment.length == 5u64) {
+    let outcome: bool8 = match (segment.length == 5u64) {
         false -> false,
         true -> {
             segment[0u64] == 98u8 && segment[1u64] == 117u8 && segment[2u64] == 105u8 && segment[3u64] == 108u8 && segment[4u64] == 100u8
         }
-    }
+    };
+    outcome
 }
 
 machine segment_is_omega_lock_case_insensitive(
     segment: @[u8]
 ) -> bool8 {
-    transition (segment.length == 10u64) {
+    let outcome: bool8 = match (segment.length == 10u64) {
         false -> false,
         true -> {
             ascii_lowercase_byte(segment[0u64]) == 111u8 && ascii_lowercase_byte(segment[1u64]) == 109u8 && ascii_lowercase_byte(segment[2u64]) == 101u8
                 && ascii_lowercase_byte(segment[3u64]) == 103u8 && ascii_lowercase_byte(segment[4u64]) == 97u8 && segment[5u64] == 46u8 && ascii_lowercase_byte(segment[6u64]) == 108u8
                 && ascii_lowercase_byte(segment[7u64]) == 111u8 && ascii_lowercase_byte(segment[8u64]) == 99u8 && ascii_lowercase_byte(segment[9u64]) == 107u8
         }
-    }
+    };
+    outcome
 }
 
 machine find_next_slash(
@@ -779,28 +812,31 @@ machine find_next_slash(
     scan_index: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps {
-    transition (remaining_steps == 0u64 || scan_index >= relative_bytes.length) {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match (remaining_steps == 0u64 || scan_index >= relative_bytes.length) {
         true -> relative_bytes.length,
         false -> {
-            transition (relative_bytes[scan_index] == 47u8) {
+            match (relative_bytes[scan_index] == 47u8) {
                 true -> scan_index,
                 false -> find_next_slash(relative_bytes, scan_index + 1u64, remaining_steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_segment_excluded(
     segment: @[u8],
     is_root_segment: bool8
 ) -> bool8 {
-    transition (is_root_segment) {
+    let outcome: bool8 = match (is_root_segment) {
         true -> {
             segment_is_dot_git(segment) || segment_is_default_build_output(segment) || segment_is_omega_lock_case_insensitive(segment)
         },
         false -> segment_is_dot_git(segment)
-    }
+    };
+    outcome
 }
 
 machine catalog_entry_excluded_segments_loop(
@@ -809,20 +845,21 @@ machine catalog_entry_excluded_segments_loop(
     is_root_segment: bool8,
     remaining_steps: u64
 ) -> bool8
-    terminates by remaining_steps {
-    transition (remaining_steps == 0u64 || segment_start > relative_bytes.length) {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match (remaining_steps == 0u64 || segment_start > relative_bytes.length) {
         true -> false,
         false -> {
             let segment_end: u64 = find_next_slash(relative_bytes, segment_start, relative_bytes.length - segment_start);
-            transition (segment_end < segment_start || segment_end > relative_bytes.length) {
+            match (segment_end < segment_start || segment_end > relative_bytes.length) {
                 true -> false,
                 false -> {
                     let segment: @[u8] = relative_bytes[segment_start..segment_end];
                     let excluded_here: bool8 = check_segment_excluded(segment, is_root_segment);
-                    transition (excluded_here) {
+                    match (excluded_here) {
                         true -> true,
                         false -> {
-                            transition (segment_end >= relative_bytes.length) {
+                            match (segment_end >= relative_bytes.length) {
                                 true -> false,
                                 false -> catalog_entry_excluded_segments_loop(relative_bytes, segment_end + 1u64, false, remaining_steps - 1u64)
                             }
@@ -831,7 +868,8 @@ machine catalog_entry_excluded_segments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `inventory.rs::catalog_entry_excluded_bytes`: single-pass raw-byte

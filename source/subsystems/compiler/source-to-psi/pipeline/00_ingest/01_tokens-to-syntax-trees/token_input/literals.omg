@@ -23,12 +23,12 @@ machine integer_radix(
     spelling: @[u8],
     base: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         base == |tokens|::NUM_BASE_DECIMAL -> |numbers|::RADIX_DECIMAL,
         spelling.length < 2 -> 0,
         _ -> {
             let prefix: @[u8] = @spelling[..2];
-            transition {
+            match {
                 base == |tokens|::NUM_BASE_BINARY && (|keywords|::lexeme_equals(prefix, "0b") || |keywords|::lexeme_equals(prefix, "0B")) ->
                     |numbers|::RADIX_BINARY,
                 base == |tokens|::NUM_BASE_OCTAL && (|keywords|::lexeme_equals(prefix, "0o") || |keywords|::lexeme_equals(prefix, "0O")) ->
@@ -38,7 +38,8 @@ machine integer_radix(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stage 00 gives the entire identifier after the digits to one suffix.
@@ -50,18 +51,20 @@ machine integer_suffix_start(
 ) -> u64
     requires index <= body.length
     ensures result <= body.length
-    terminates by body.length - index {
-    transition index < body.length {
+    terminates by body.length - index
+{
+    let outcome: u64 = match index < body.length {
         false -> index,
         true -> {
             let byte: u8 = body[index];
             let hexadecimal_digit: bool8 = radix == |numbers|::RADIX_HEXADECIMAL && ((byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102));
-            transition byte == 95 || (byte >= 48 && byte <= 57) || hexadecimal_digit {
+            match byte == 95 || (byte >= 48 && byte <= 57) || hexadecimal_digit {
                 true -> integer_suffix_start(body, radix, index + 1),
                 false -> index
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine take_integer_literal(
@@ -70,7 +73,7 @@ public machine take_integer_literal(
     cursor: |input|::ParserCursor
 ) -> IntegerResult {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
+    let outcome: IntegerResult = match code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
         true ->
             parse_integer_literal(
                 source,
@@ -79,13 +82,14 @@ public machine take_integer_literal(
                 |input|::cursor_advance(stream, cursor)
             ),
         false -> IntegerResult::Invalid
-    }
+    };
+    outcome
 }
 
 machine lookup_common_integer_suffix(
     suffix: @[u8]
 ) -> |numbers|::LandedIntegerType {
-    match suffix.length {
+    let outcome: |numbers|::LandedIntegerType = match suffix.length {
         1u64 ->
             match suffix[0] {
                 117u8 -> |numbers|::landed_unbounded(false),
@@ -123,7 +127,8 @@ machine lookup_common_integer_suffix(
             }
         },
         _ -> |numbers|::landed_none()
-    }
+    };
+    outcome
 }
 
 data FastDecimalScan [copy] {
@@ -139,17 +144,19 @@ machine scan_fast_decimal_digits(
 ) -> FastDecimalScan
     requires index <= limit && limit <= spelling.length && limit <= 18u64
     ensures result.digit_count <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: FastDecimalScan = match index < limit {
         false -> FastDecimalScan { value: accumulated, digit_count: index },
         true -> {
             let byte_value: u8 = spelling[index];
-            transition byte_value >= 48u8 && byte_value <= 57u8 {
+            match byte_value >= 48u8 && byte_value <= 57u8 {
                 false -> FastDecimalScan { value: accumulated, digit_count: index },
                 true -> scan_fast_decimal_digits(spelling, index + 1u64, limit, accumulated *% 10u64 +% ((byte_value - 48u8) as u64))
             }
         }
-    }
+    };
+    outcome
 }
 
 // A static argument may have already located its delimiter. Reuse that
@@ -162,7 +169,7 @@ public machine parse_integer_literal(
 ) -> IntegerResult {
     let spelling: @[u8] = |text|::spelling(source, span);
     // Fast path for plain decimal integers (<= 18 digits, no underscores).
-    transition kind.base == |tokens|::NUM_BASE_DECIMAL && !kind.empty_digits && spelling.length > 0u64 {
+    let outcome: IntegerResult = match kind.base == |tokens|::NUM_BASE_DECIMAL && !kind.empty_digits && spelling.length > 0u64 {
         true -> {
             let max_fast: u64 = match spelling.length <= 18u64 {
                 true -> spelling.length,
@@ -170,7 +177,7 @@ public machine parse_integer_literal(
             };
             let scanned: FastDecimalScan = scan_fast_decimal_digits(spelling, 0u64, max_fast, 0u64);
             let digit_count: u64 = scanned.digit_count;
-            transition {
+            match {
                 digit_count > 0u64 && !kind.has_suffix && digit_count == spelling.length -> {
                     let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
                         is_large: false,
@@ -184,7 +191,7 @@ public machine parse_integer_literal(
                         }
                     };
                     let digit_end: u64 = (span.start as u64) + digit_count;
-                    transition digit_end <= 4294967295u64 {
+                    match digit_end <= 4294967295u64 {
                         false -> IntegerResult::Invalid,
                         true ->
                             IntegerResult::Taken {
@@ -203,7 +210,7 @@ public machine parse_integer_literal(
                     };
                     let valid_carrier: bool8 = resolved_carrier.kind == |numbers|::LANDED_FIXED || resolved_carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED
                         || resolved_carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
-                    transition valid_carrier {
+                    match valid_carrier {
                         false -> IntegerResult::UnknownSuffix,
                         true -> {
                             let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
@@ -218,7 +225,7 @@ public machine parse_integer_literal(
                                 }
                             };
                             let digit_end: u64 = (span.start as u64) + digit_count;
-                            transition digit_end <= 4294967295u64 {
+                            match digit_end <= 4294967295u64 {
                                 false -> IntegerResult::Invalid,
                                 true ->
                                     IntegerResult::Taken {
@@ -234,7 +241,8 @@ public machine parse_integer_literal(
             }
         },
         false -> parse_integer_literal_general(spelling, span, kind, rest)
-    }
+    };
+    outcome
 }
 
 machine parse_integer_literal_general(
@@ -248,7 +256,7 @@ machine parse_integer_literal_general(
         true -> 0,
         false -> 2
     };
-    transition radix != 0 && !kind.empty_digits && prefix < spelling.length {
+    let outcome: IntegerResult = match radix != 0 && !kind.empty_digits && prefix < spelling.length {
         false -> IntegerResult::Invalid,
         true -> {
             let body: @[u8] = @spelling[prefix..];
@@ -267,11 +275,11 @@ machine parse_integer_literal_general(
                 false -> |numbers|::landed_none()
             };
             let integer_carrier: bool8 = carrier.kind == |numbers|::LANDED_FIXED || carrier.kind == |numbers|::LANDED_UNBOUNDED_SIGNED || carrier.kind == |numbers|::LANDED_UNBOUNDED_UNSIGNED;
-            transition kind.has_suffix && !integer_carrier {
+            match kind.has_suffix && !integer_carrier {
                 true -> IntegerResult::UnknownSuffix,
                 false -> {
                     let parsed: |numbers|::IntegerDigits = |numbers|::int_lit_digits(false, radix, @body[..end]);
-                    transition {
+                    match {
                         !parsed.ok || end > 4294967295u64 || (span.start as u64) + prefix > 4294967295u64 || end > 4294967295u64 - ((span.start as u64) + prefix) ->
                             IntegerResult::Invalid,
                         _ -> {
@@ -295,7 +303,8 @@ machine parse_integer_literal_general(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FloatResult [copy] {
@@ -314,22 +323,24 @@ machine float_suffix_start(
 ) -> u64
     requires index <= text.length
     ensures result <= text.length
-    terminates by text.length - index {
-    transition index < text.length {
+    terminates by text.length - index
+{
+    let outcome: u64 = match index < text.length {
         false -> index,
         true -> {
             let byte: u8 = text[index];
-            transition (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
+            match (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) {
                 false -> float_suffix_start(text, index + 1, skip_exponent),
                 true -> {
-                    transition skip_exponent {
+                    match skip_exponent {
                         true -> float_suffix_start(text, index + 1, false),
                         false -> index
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine take_float_text(
@@ -339,10 +350,11 @@ public machine take_float_text(
     source_owner: |owner|::RetainedSourceHandle
 ) -> FloatResult {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition code >= |tokens|::FLOAT_BASE && code < |tokens|::COMPACT_KIND_COUNT {
+    let outcome: FloatResult = match code >= |tokens|::FLOAT_BASE && code < |tokens|::COMPACT_KIND_COUNT {
         true -> validate_float_literal(source, stream, cursor, source_owner, |tokens|::decode_float_literal_kind(code)),
         false -> FloatResult::Invalid
-    }
+    };
+    outcome
 }
 
 machine validate_float_literal(
@@ -354,7 +366,7 @@ machine validate_float_literal(
 ) -> FloatResult {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let text: @[u8] = |text|::spelling(source, span);
-    transition !kind.empty_exponent && text.length > 0 {
+    let outcome: FloatResult = match !kind.empty_exponent && text.length > 0 {
         false -> FloatResult::Invalid,
         true -> {
             let offset: u64 = match kind.has_suffix {
@@ -362,7 +374,7 @@ machine validate_float_literal(
                 false -> text.length
             };
             let suffix: @[u8] = @text[offset..];
-            transition {
+            match {
                 !kind.has_suffix || |keywords|::lexeme_equals(suffix, "f32") || |keywords|::lexeme_equals(suffix, "f64") ->
                     FloatResult::Taken {
                         spelling: |floats|::float_spelling_source_backed(source_owner, cursor.source_id, span.start, span.end),
@@ -372,5 +384,6 @@ machine validate_float_literal(
                 _ -> FloatResult::UnknownSuffix
             }
         }
-    }
+    };
+    outcome
 }

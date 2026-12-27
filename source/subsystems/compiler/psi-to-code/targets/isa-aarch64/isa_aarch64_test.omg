@@ -50,7 +50,8 @@ public trait IsaAarch64Tests {
 public data IsaAarch64TestFn = machine(bufs: @mutable IsaAarch64Bufs) crashes? Trap;
 
 public machine with_isa_aarch64_bufs<const Test: IsaAarch64TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: IsaAarch64Bufs;
     Test(@mutable bufs);
 }
@@ -58,7 +59,8 @@ public machine with_isa_aarch64_bufs<const Test: IsaAarch64TestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -71,7 +73,8 @@ machine word_at(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -82,7 +85,8 @@ machine check_address_round_trip(
     offset: u64
 )
     requires destination < 32u8 && base < 32u8
-    crashes? Trap {
+    crashes? Trap
+{
     let range_value: |io|::AppendBytesResult = |io|::append_address_bytes(buffer, 0u64, destination, base, offset);
     assert_true(range_value.ok && range_value.next_len == |io|::address_word_count_for(destination, base, offset) * 4u64 && range_value.next_len <= (|io|::MAX_ADDRESS_BYTES as u64));
     let dec: |insp|::OptU64 = |insp|::decode_address_bytes(@buffer[0u64..range_value.next_len], destination, base);
@@ -93,7 +97,8 @@ public machine test_offsets_fpcr_and_hosted_sequences(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Immediate offset round-trips across short, 16MiB, 33MiB, and u32::MAX boundaries.
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 0u64);
     check_address_round_trip(@mutable bufs.buf_a[..], 9u8, 31u8, 17u64);
@@ -138,7 +143,8 @@ public machine test_frame_protocol_and_memory_encoders(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id_ok: [u8; 32] = |af|::digest32_zero();
     mutable id_bad: [u8; 32] = id_ok;
     id_bad[0u64] = 1u8;
@@ -360,7 +366,8 @@ public machine test_selected_form_encoding_branches_plan_memory_and_calls(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Conditional & zero branches: CanonicalWordV1 + WidenedPairV1 + misaligned/range refusal.
     let cb1: |io|::AppendBytesResult = |sfe|::encode_conditional_branch(@mutable bufs.buf_a[..], 0u64, |sfe|::COND_NE, |sfe|::BRANCH_CANONICAL_WORD_V1, 16i64);
     assert_true(cb1.ok && cb1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 1409286273u32);
@@ -650,7 +657,8 @@ public machine test_scalar_and_materialization_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Canonical movz / movn + movk materialization.
     let m0: |io|::AppendBytesResult = |sfs|::append_canonical_materialization(@mutable bufs.buf_a[..], 0u64, 3u8, 0u64);
     assert_true(m0.ok && m0.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_movz(3u8, 0u16, 0u8));
@@ -920,7 +928,8 @@ public machine test_saturating_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Saturating integer forms: AddU64 (8B), ClampNarrow u8 (16B) vs i8 (28B), MulI64 (24B), DivI64 (24B).
     let su: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(su.ok && su.next_len == 8u64);
@@ -980,8 +989,9 @@ machine check_saturating_forms(
 )
     crashes? Trap
     requires index <= 40 && out.length >= 28
-    terminates by 40 - index {
-    transition index >= 40 {
+    terminates by 40 - index
+{
+    match index >= 40 {
         true -> {},
         false -> {
             let operation: u8 = (index >> 3u64) as u8;
@@ -989,7 +999,7 @@ machine check_saturating_forms(
             let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
             let size: u64 = |sat|::realization_byte_size(form) as u64;
             assert_true(size > 0 && size <= 28);
-            transition size > 0 && size <= 28 {
+            match size > 0 && size <= 28 {
                 true -> {
                     out[0] = 204;
                     let short: |io|::AppendBytesResult = |sfs|::encode_saturating_form(operation, carrier, 0, 1, 2, 3, @mutable out[..size - 1]);
@@ -1001,14 +1011,15 @@ machine check_saturating_forms(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine test_trapping_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Trapping integer forms: Convert u64->i8 (16B), Convert i64->i64 (4B), Add i64 (12B), Mul u64 (20B), Rem i64 (32B), Shl i64 (32B).
     let tc1: |io|::AppendBytesResult = |sfs|::encode_trapping_integer_form(
         |sfs|::TRAP_OP_CONVERT_UNSIGNED,
@@ -1075,7 +1086,8 @@ public machine test_atomic_and_sysreg_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Atomics: Load64 (ldar 4B), Store8 (stlr 4B), CompareExchange 8-bit (40B) vs 64-bit (36B), CompareExchangeOnce 16-bit (44B), FetchAdd 64-bit (24B).
     let al: |io|::AppendBytesResult = |sfs|::encode_atomic_form(|sfs|::ATOMIC_LOAD, |sfs|::ATOMIC_W64, 1u8, 2u8, 0u8, 0u8, 0u8, @mutable bufs.buf_a[..]);
     assert_true(al.ok && al.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == 3370122274u32); // 0xc8df_fc22
@@ -1153,7 +1165,8 @@ public machine test_scalar_float_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Scalar float binary golden spot-checks matching Rust `scalar_float_reg::tests`:
     // fsub d0, d0, d1 -> 0x1e61_3800 (509687808)
     let fsub: |io|::AppendBytesResult = |sfs|::encode_scalar_float_binary_reg(|sfs|::FLOAT_OP_SUBTRACT, true, 0u8, 1u8, 0u8, @mutable bufs.buf_a[..]);
@@ -1192,7 +1205,8 @@ public machine test_call_and_hosted_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // System call (20B), table call (20B), hosted exit process (16B), hosted write byte (short & large SP disp).
     let sc: |io|::AppendBytesResult = |sfs|::encode_system_call_form(64u64, @mutable bufs.buf_a[..]);
     assert_true(sc.ok && sc.next_len == 20u64 && word_at(@bufs.buf_a[0u64..20u64], 16u64) == |sfe|::SVC_0);
@@ -1212,7 +1226,8 @@ public machine test_byte_sequence_loops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CopyBytes: 17 words = 68B; aliasing cursor/byte with inputs rejected.
     let cp: |io|::AppendBytesResult = |blf|::encode_copy_bytes_a64(0u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
     assert_true(cp.ok && cp.next_len == 68u64 && word_at(@bufs.buf_a[0u64..68u64], 0u64) == |sfe|::word_movz(3u8, 8u16, 0u8));
@@ -1317,7 +1332,8 @@ public machine test_ieee_float_arithmetic(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Basic binary (fadd/fsub/fmul/fdiv -> 16B) and directed rounding (40B).
     let add64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(|blf|::IEEE_ADD, true, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(add64.ok && add64.next_len == 16u64);
@@ -1507,7 +1523,8 @@ public machine test_ieee_float_trunc_and_from_int(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Truncations (trapping f64->i64, f64->u8, f32->u64; saturating i8/i32/u64) & FromInt (i8/u16/i64).
     let tt_i64: |io|::AppendBytesResult = |blf|::encode_ieee_float_arithmetic(
         |blf|::IEEE_TRUNC_TRAPPING,
@@ -1627,7 +1644,8 @@ public machine test_jumps_calls_and_memory_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unconditional jump (4B), misaligned/out-of-range refusal.
     let j_ok: |io|::AppendBytesResult = |cjm|::encode_selected_jump_form(-256i64, @mutable bufs.buf_a[..]);
     assert_true(j_ok.ok && j_ok.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::word_b(-64i64));
@@ -1695,7 +1713,8 @@ public machine test_packed_neon_forms(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Vector loads/stores (scaled 16B, unscaled 16B, 8B, 4B, out-of-range refusal).
     let vl16: |io|::AppendBytesResult = |pn|::encode_packed_vector_mem(true, 16u8, 0u8, 5u8, 64u32, @mutable bufs.buf_a[..]);
     assert_true(vl16.ok && vl16.next_len == 4u64);
@@ -1790,7 +1809,8 @@ public machine test_packed_neon_register_ops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact pair-narrowing alias cases: distinct (8B), l==r (dup.2d, 8B), l==31 && r==d (12B), l==30 && r==d==31 (12B).
     let pn_same: |io|::AppendBytesResult = |pnro|::encode_pair_narrow_reg_exact(241256448u32, 1314998272u32, 5u8, 5u8, 5u8, @mutable bufs.buf_a[..]);
     assert_true(pn_same.ok && pn_same.next_len == 8u64 && word_at(@bufs.buf_a[0u64..8u64], 4u64) == 1309148325u32);
@@ -1904,7 +1924,8 @@ public machine test_operations_memory_validation_and_effects(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Frame slot policy: reject ActivationBase on loads/stores & Incoming on stores; allow ActivationBase at offset 0 on FrameAddress.
     assert_true(!|opm|::frame_slot_policy_valid(|cjm|::FRAME_LOAD64, |opm|::FrameSlotClass::ActivationBaseSlot, 0u32, 1u16, 0u32));
     assert_true(!|opm|::frame_slot_policy_valid(|cjm|::FRAME_STORE32, |opm|::FrameSlotClass::IncomingSlot, 0u32, 1u16, 0u32));
@@ -2085,7 +2106,8 @@ public machine test_packed_neon_memory_ops(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Align-right bytes (ext) + count >= 16 rejection.
     let align_ok: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_align_right_bytes(5u8, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(align_ok.ok && align_ok.next_len == 16u64 && word_at(@bufs.buf_a[..], 8u64) == (1845493792u32 | (5u32 << 11u32)));
@@ -2183,16 +2205,18 @@ machine contains_word_in_buffer(
     word_index: u64
 ) -> bool8
     requires word_count <= 256u64 && bytes.length >= 352u64 && word_count <= 88u64 && word_index <= word_count
-    terminates by word_count - word_index {
-    transition word_index < word_count {
+    terminates by word_count - word_index
+{
+    let outcome: bool8 = match word_index < word_count {
         true -> {
-            transition word_at(bytes, word_index * 4u64) == needle {
+            match word_at(bytes, word_index * 4u64) == needle {
                 true -> true,
                 _ -> contains_word_in_buffer(bytes, word_count, needle, word_index + 1u64)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine check_bytes_prefix_null_terminated(
@@ -2202,10 +2226,11 @@ machine check_bytes_prefix_null_terminated(
     byte_index: u64
 ) -> bool8
     requires start_offset < bytes.length && expected.length < bytes.length - start_offset && byte_index <= expected.length
-    terminates by expected.length - byte_index {
-    transition byte_index < expected.length {
+    terminates by expected.length - byte_index
+{
+    let outcome: bool8 = match byte_index < expected.length {
         true -> {
-            transition bytes[start_offset + byte_index] == expected[byte_index] {
+            match bytes[start_offset + byte_index] == expected[byte_index] {
                 true -> check_bytes_prefix_null_terminated(bytes, start_offset, expected, byte_index + 1u64),
                 _ -> false
             }
@@ -2213,7 +2238,8 @@ machine check_bytes_prefix_null_terminated(
         _ -> {
             bytes[start_offset + expected.length] == 0u8
         }
-    }
+    };
+    outcome
 }
 
 machine check_el1_feature_for_destination(
@@ -2226,7 +2252,8 @@ machine check_el1_feature_for_destination(
     output: @mutable [u8]
 )
     requires destination <= 30u8 && output.length >= 36u64 && expected_identification <= 65535u32 && expected_shift <= 60u32
-    crashes? Trap {
+    crashes? Trap
+{
     let encoded: |io|::AppendBytesResult = |el1_cpu|::encode_el1_cpu_feature(feature, destination, output);
     let expected_word_count: u64 = match feature == |af|::AARCH64_FEAT_SVE {
         true -> 9u64,
@@ -2278,8 +2305,9 @@ machine check_el1_feature_all_destinations(
 )
     requires destination <= 31u8 && output.length >= 36u64 && expected_identification <= 65535u32 && expected_shift <= 60u32
     crashes? Trap
-    terminates by 31u8 - destination {
-    transition destination <= 30u8 {
+    terminates by 31u8 - destination
+{
+    match destination <= 30u8 {
         true -> {
             check_el1_feature_for_destination(feature, expected_identification, expected_shift, expected_threshold, expected_inverse, destination, output);
             check_el1_feature_all_destinations(
@@ -2293,14 +2321,15 @@ machine check_el1_feature_all_destinations(
             )
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_el1_cpu_features_encoding(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Destination 31 (SP/XZR) and invalid feature tag are rejected.
     assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 31u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|el1_cpu|::encode_el1_cpu_feature(|af|::AARCH64_FEAT_PMULL, 31u8, @mutable bufs.buf_a[..]).ok);
@@ -2324,7 +2353,8 @@ machine check_hosted_probe_case(
     output: @mutable [u8]
 )
     requires output.length >= 352u64 && macho_key.length <= 31u64 && elf_bit <= 31u32 && windows_flag <= 128u32
-    crashes? Trap {
+    crashes? Trap
+{
     let linux_target: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let macos_target: |tp|::NativeTarget = |tp|::target_macos_arm64();
     let windows_target: |tp|::NativeTarget = |tp|::target_windows_arm64();
@@ -2360,7 +2390,8 @@ public machine test_hosted_cpu_probe_and_callback_field_encoding(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_hosted_probe_case(|af|::AARCH64_FEAT_NEON, 1u32, 19u32, "hw.optional.neon", @mutable bufs.buf_a[..]);
     check_hosted_probe_case(|af|::AARCH64_FEAT_DOT_PROD, 20u32, 43u32, "hw.optional.arm.FEAT_DotProd", @mutable bufs.buf_a[..]);
     check_hosted_probe_case(|af|::AARCH64_FEAT_PMULL, 4u32, 30u32, "hw.optional.arm.FEAT_PMULL", @mutable bufs.buf_a[..]);
@@ -2450,7 +2481,8 @@ public machine test_wired_all_isa_aarch64_entrypoints(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. el1_cpu_features (positive + negative twin for destination=31)
     let el1_ok: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 0u8, @mutable bufs.buf_a[..]);
     let el1_bad: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_el1_cpu_feature(|af|::AARCH64_FEAT_NEON, 31u8, @mutable bufs.buf_a[..]);
@@ -2580,7 +2612,8 @@ machine init_300_aarch64_plan(
 )
     requires plan.length == 300u64
     requires index <= 300u64
-    terminates by 300u64 - index {
+    terminates by 300u64 - index
+{
     match index >= 300u64 {
         true -> {},
         false -> {
@@ -2659,14 +2692,15 @@ machine init_300_aarch64_plan(
             };
             init_300_aarch64_plan(plan, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_linear_assemble_plan_words(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 300-step plan (> 256 legacy cap) with forward CBZ (+299), B.EQ (+298), TBNZ7 (+297), and backward B (-298).
     mutable plan: [|sfe|::PlanStep; 300];
     init_300_aarch64_plan(@mutable plan[..], 0u64);
@@ -2732,7 +2766,8 @@ public machine test_packed_neon_reg_aliasing_and_parity(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1a. Accumulator aliasing fix: `dst == first` with `first=v31, second=v30, acc=v29` picks `v28`.
     let acc_v28: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_FMA_F32X4, false, 31u8, 30u8, 29u8, 31u8, @mutable bufs.buf_a[..]);
     assert_true(acc_v28.ok && acc_v28.next_len == 12u64);
@@ -3041,7 +3076,8 @@ public machine test_neon_batch4_indexed64_stnp_binary_reg_and_widening_mem(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 64-bit indexed vector loads/stores (scale 1 & 8) + fail-closed checks.
     let ld64_s1: |io|::AppendBytesResult = |pn|::encode_packed_vector_indexed_mem_64(true, 1u8, 0u32, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
     assert_true(ld64_s1.ok && ld64_s1.next_len == 4u64 && word_at(@bufs.buf_a[0u64..4u64], 0u64) == |pn|::word_neon_rrr(0xfc606800u32, 4u8, 2u8, 3u8));
@@ -3196,7 +3232,8 @@ public machine test_bulk_byte_loops_and_fixed_length_specialization(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. StreamingCopy (9-word ldp+stnp prefix + 17-word CopyBytes = 104B) + fail-closed.
     let sc: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_streaming_copy_bytes(0u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
     assert_true(sc.ok && sc.next_len == 104u64);
@@ -3492,7 +3529,8 @@ public machine test_packed_neon_facade_exports(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify all Batch 3 & Batch 4 packed NEON facade exports through `isa_aarch64.omg`.
     let diff: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_difference_reg(
         |pnro|::NeonDifferenceKind::AbsDiffU8x16,
@@ -3547,7 +3585,8 @@ public machine test_aapcs64_frame_protocol_above_64_slots(
     bufs: @mutable IsaAarch64Bufs
 )
     satisfies IsaAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id_ok: [u8; 32] = |af|::digest32_zero();
     let probe0: |tfp|::Aarch64StackProbe = |tfp|::Aarch64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
     mutable slots: [|tfp|::Aarch64FrameSlot; 80];
@@ -3605,8 +3644,9 @@ public machine test_aapcs64_frame_protocol_above_64_slots(
         index: u64
     )
         requires index <= out.length
-        terminates by out.length - index {
-        transition index < out.length {
+        terminates by out.length - index
+    {
+        match index < out.length {
             false -> {},
             true -> {
                 let reg_num: u8 = match (index & 1u64) == 0u64 {
@@ -3620,6 +3660,6 @@ public machine test_aapcs64_frame_protocol_above_64_slots(
                 };
                 fill_slots(out, index + 1u64)
             }
-        }
+        };
     }
 }

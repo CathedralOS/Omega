@@ -29,5 +29,5 @@ machine main() -> u8 terminates? {
     mutable steps: |levels|::Budget = |levels|::budget_default();
     let result: |inductive|::IndCheckRes = |inductive|::check_inductive_block(@mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch, @mutable context, @mutable inferred, @decls[0..4], 0, 1, 0, 2, @mutable steps);
     let empty: |inductive|::IndCheckRes = |inductive|::check_inductive_block(@mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch, @mutable context, @mutable inferred, @decls[0..4], 0, 0, 0, 0, @mutable steps);
-    match count == 4 && result.err == |levels|::ERR_OK && result.consumed == 4 && empty.err == |levels|::ERR_INVALID_INDUCTIVE { true -> 42, _ -> 7 }
+    transition count == 4 && result.err == |levels|::ERR_OK && result.consumed == 4 && empty.err == |levels|::ERR_INVALID_INDUCTIVE { true -> 42, _ -> 7 }
 }

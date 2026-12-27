@@ -7,8 +7,12 @@ machine sum_squares(remaining: u64, total: u64) -> u64
 {
     transition remaining == 0 {
         true -> total,
-        false -> sum_squares(remaining - 1, total +% square(remaining))
+        false -> sum_squares_advance(remaining, total)
     }
+
+    machine sum_squares_advance(remaining: u64, total: u64) -> u64
+    terminates by remaining
+        requires remaining != 0 { sum_squares(remaining - 1, total +% square(remaining)) }
 }
 
 machine split(value: u64, divisor: u64) -> u64
@@ -22,8 +26,8 @@ machine split(value: u64, divisor: u64) -> u64
 machine main() crashes? Trap {
     let total: u64 = sum_squares(10, 0);
     // 1² + ... + 10² = 385 = 42 * 9 + 7.
-    transition split(total, 9) == 4207 {
+    match split(total, 9) == 4207 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }

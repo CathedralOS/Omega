@@ -21,7 +21,8 @@ public machine digit_value(
 public machine prefix_radix(
     position: u8
 ) -> u64
-    ensures result <= 16 {
+    ensures result <= 16
+{
     transition {
         position == 120 || position == 88 -> 16,
         position == 98 || position == 66 -> 2,
@@ -46,19 +47,21 @@ public machine scan_number(
     source: @[u8],
     start: u64
 ) -> NumericSpan
-    requires start < source.length {
+    requires start < source.length
+{
     let first: u8 = source[start];
-    transition {
+    let outcome: NumericSpan = match {
         first == 46 -> number_digits(source, start + 1, 10, NUMBER_FRACTION, false),
         first == 48 && start + 1 < source.length -> {
             let radix: u64 = prefix_radix(source[start + 1]);
-            transition radix == 10 {
+            match radix == 10 {
                 true -> number_digits(source, start + 1, 10, NUMBER_WHOLE, true),
                 _ -> number_digits(source, start + 2, radix, NUMBER_WHOLE, false)
             }
         },
         _ -> number_digits(source, start + 1, 10, NUMBER_WHOLE, true)
-    }
+    };
+    outcome
 
     // Scan each part once. Stop before a digit outside the radix, a
     // selector or a range. Once a suffix starts it owns the whole word.
@@ -70,14 +73,15 @@ public machine scan_number(
         seen: bool8
     ) -> NumericSpan
         requires index <= source.length, radix <= 16
-        terminates by source.length - index {
-        transition {
+        terminates by source.length - index
+    {
+        let outcome: NumericSpan = match {
             index < source.length && digit_value(source[index]) < radix -> number_digits(source, index + 1, radix, part, true),
             index < source.length && source[index] == 95 -> number_digits(source, index + 1, radix, part, seen),
             radix == 10 && part == NUMBER_WHOLE && index < source.length && source[index] == 46 && (index + 1 == source.length || (index + 1 < source.length && source[index + 1] != 46 && !|identifiers|::is_ident_start(source[index + 1]))) ->
                 number_digits(source, index + 1, 10, NUMBER_FRACTION, false),
             radix == 10 && part != NUMBER_EXPONENT && index < source.length && (source[index] == 101 || source[index] == 69) -> {
-                transition index + 1 < source.length && (source[index + 1] == 43 || source[index + 1] == 45) {
+                match index + 1 < source.length && (source[index + 1] == 43 || source[index + 1] == 45) {
                     true -> number_digits(source, index + 2, 10, NUMBER_EXPONENT, false),
                     _ -> number_digits(source, index + 1, 10, NUMBER_EXPONENT, false)
                 }
@@ -97,6 +101,7 @@ public machine scan_number(
                     empty_digits: part == NUMBER_WHOLE && !seen
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -16,32 +16,37 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |ir|::lowered_program_create() {
+    crashes? Trap
+{
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |checks|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |checks|::verdict_create() {
+    crashes? Trap
+{
+    let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |checks|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine expect_admitted(
     program: @|ir|::LoweredProgram
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
@@ -53,7 +58,8 @@ machine expect_refused(
     expected_kind: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == expected_kind);
@@ -106,7 +112,8 @@ machine require_ok(
     condition: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition condition {
         true -> {},
         false -> {
@@ -119,14 +126,16 @@ machine test_type_u16(
     value: u32
 ) -> u32
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     value
 }
 
 public machine test_forwarded_binary_result_preserves_argument_order_and_policy()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -212,7 +221,8 @@ public machine test_forwarded_binary_result_preserves_argument_order_and_policy(
 public machine test_join_preserves_only_common_remainder_bits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
@@ -307,7 +317,8 @@ public machine test_join_preserves_only_common_remainder_bits()
 public machine test_forwarded_result_uses_the_declared_argument()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -386,7 +397,8 @@ public machine test_forwarded_result_uses_the_declared_argument()
 public machine test_boolean_comparison_result_accepts_bool8_and_rejects_u64()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let bool8_ty: u32 = |fixture_types|::intern_boolean(@mutable program.types.pool, 8u64);
@@ -437,7 +449,8 @@ public trait SliceLengthUpperBoundTests {
 public machine test_slice_length_result_upper_bound_checking_twins()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -537,7 +550,8 @@ public machine test_slice_length_result_upper_bound_checking_twins()
 public machine test_multi_result_upper_bounds_and_branch_guard_twins()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models: machine clamp_u64(v: u64, hi: u64) -> u64 ensures result <= v && result <= hi {
     //   transition v <= hi { true -> v, false -> hi }
     // }
@@ -584,7 +598,8 @@ public machine test_multi_result_upper_bounds_and_branch_guard_twins()
 public machine test_domain_removal_cast_slice_index_bounds_twins()
     satisfies DomainCastCollectionBoundsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models: machine inspect(path: @[u8] in Path, other: @[u8], i: u64) -> u8
     //   requires i < path.length { (path as - Path)[i] }
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
@@ -657,7 +672,8 @@ public machine test_domain_removal_cast_slice_index_bounds_twins()
 public machine test_byte_predicate_domain_and_requires_twins()
     satisfies BytePredicateDomainQualificationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let bool8_ty: u32 = |fixture_types|::intern_boolean(@mutable program.types.pool, 8u64);
@@ -811,7 +827,8 @@ public machine test_byte_predicate_domain_and_requires_twins()
 public machine test_shifted_param_field_branch_guard_twins()
     satisfies ShiftedFieldBoundsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models:
     //   machine rds_read(s: @mutable State) {
     //     transition s.rda_depth >= 1 && s.rda_depth - 1 < 4096 { true -> rds_read_go(s), false -> 0 }
@@ -943,7 +960,8 @@ public machine test_shifted_param_field_branch_guard_twins()
 public machine test_linear_relation_entry_guards_and_range_tightening_twins()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models `posix_canonicalize` resolve -> count(0, 4096) -> inspect(index, rem) -> count(index+1, rem-1)
     // with `requires index < 4096 && rem == 4096 - index` tightening `rem` to `[1, 4096]`.
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
@@ -1068,7 +1086,8 @@ public machine test_linear_relation_entry_guards_and_range_tightening_twins()
 public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -1162,7 +1181,8 @@ public machine test_linear_relation_bounded_caller_rhs_proves_const_sum_bound()
 public machine test_linear_relation_single_shift_tightens_param_range()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -1273,7 +1293,8 @@ machine build_collection_length_linear_relation_program(
 )
     requires extra_shift <= 1u64
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models darwin/arm64/arguments.omg::measure_entry:
     //   Caller: (raw: @[u8; 65536], start: u64, pos: u64, entry_len: u64, name: @[u8])
     //   requires start <= 65536, pos <= pos_max, entry_len <= 65536, name.length <= 65536,
@@ -1427,7 +1448,8 @@ machine build_collection_length_linear_relation_program(
 public machine test_linear_relation_collection_length_positive()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_collection_length_linear_relation_program(@mutable program, 65536i128, true, 0u64);
@@ -1440,7 +1462,8 @@ public machine test_linear_relation_collection_length_positive()
 public machine test_linear_relation_collection_length_neg_pos_max()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_collection_length_linear_relation_program(@mutable program, 65537i128, true, 0u64);
@@ -1453,7 +1476,8 @@ public machine test_linear_relation_collection_length_neg_pos_max()
 public machine test_linear_relation_collection_length_neg_non_strict()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_collection_length_linear_relation_program(@mutable program, 65536i128, false, 0u64);
@@ -1466,7 +1490,8 @@ public machine test_linear_relation_collection_length_neg_non_strict()
 public machine test_linear_relation_collection_length_neg_extra_shift()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_collection_length_linear_relation_program(@mutable program, 65536i128, true, 1u64);
@@ -1479,7 +1504,8 @@ public machine test_linear_relation_collection_length_neg_extra_shift()
 public machine test_unique_store_in_owning_machine()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
@@ -1520,7 +1546,8 @@ machine build_call_borrowed_return_program(
     program: @mutable |ir|::LoweredProgram
 ) -> u32
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
@@ -1620,7 +1647,8 @@ machine build_call_borrowed_return_program(
 public machine test_single_use_call_borrowed_return_retires_loan()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     _ = build_call_borrowed_return_program(@mutable program);
     expect_admitted(@program);
@@ -1630,7 +1658,8 @@ public machine test_single_use_call_borrowed_return_retires_loan()
 public machine test_escaping_outer_return_keeps_call_borrowed_loan_active()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     let mut_inner: u32 = build_call_borrowed_return_program(@mutable program);
     mutable mut_row_483: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
@@ -1647,7 +1676,8 @@ public machine test_escaping_outer_return_keeps_call_borrowed_loan_active()
 public machine test_reused_peeled_call_result_is_refused()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     _ = build_call_borrowed_return_program(@mutable program);
     _ = |ir|::set_insts_at(@mutable program, 4, |ir|::LoweredInst { op: |ir|::OP_CALL, type_id: |types|::TYPE_UNIT, arg_a: 3, arg_b: 1, imm_u64: 1,.. });
@@ -1662,7 +1692,8 @@ machine build_correlated_guard_program(
     delay: u32
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models:
     //   B0 (entry): if !flag { goto B_join } else { goto B_right }
     //   B_right:    if idx < 4 { goto B_join } else { goto B_exit }
@@ -1733,22 +1764,25 @@ machine build_correlated_guard_program(
         remaining: u32
     ) -> u32
         reaches |vm|::OsPageMemory
-        terminates by remaining {
-        transition remaining == 0u32 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u32 {
             true -> previous,
             false -> {
                 let next: u32 = |ir|::append_block(program);
                 |ir|::set_block_terminator(program, previous, |ir|::TERM_JUMP, 0u32, 0u32, next, 0u32);
                 delay_retest(program, next, remaining - 1u32)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_correlated_guard_after_long_chain_needs_the_bounded_arm()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     check_path(false);
     check_path(true);
 
@@ -1756,7 +1790,8 @@ public machine test_correlated_guard_after_long_chain_needs_the_bounded_arm()
         wrong_arm: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         build_correlated_guard_program(@mutable program, wrong_arm, false, 73u32);
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -1773,7 +1808,8 @@ public machine test_correlated_guard_after_long_chain_needs_the_bounded_arm()
 public machine test_correlated_disjunction_proves_index_bound()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, false, false, 0u32);
     expect_admitted(@program);
@@ -1783,7 +1819,8 @@ public machine test_correlated_disjunction_proves_index_bound()
 public machine test_correlated_disjunction_wrong_arm_is_refused()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Negative twin 1: taking the `flag == false` arm enters from B0 where idx is unchecked -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, true, false, 0u32);
@@ -1794,7 +1831,8 @@ public machine test_correlated_disjunction_wrong_arm_is_refused()
 public machine test_correlated_disjunction_mutable_flag_fails_closed()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Negative twin 2: if flag is mutable, stable_local refuses to equate flag across blocks -> refused!
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_guard_program(@mutable program, false, true, 0u32);
@@ -1807,7 +1845,8 @@ machine build_correlated_field_guard_program(
     mutable_record: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models match payload / struct field boolean guard:
     //   B0:      if !rec.flag { goto B_join } else { goto B_right }
     //   B_right: if idx < 4 { goto B_join } else { goto B_exit }
@@ -1878,7 +1917,8 @@ machine build_correlated_field_guard_program(
 public machine test_correlated_immutable_field_flag_proves_index_bound()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_field_guard_program(@mutable program, false);
     expect_admitted(@program);
@@ -1888,7 +1928,8 @@ public machine test_correlated_immutable_field_flag_proves_index_bound()
 public machine test_correlated_mutable_record_field_flag_fails_closed()
     satisfies CorrelatedBranchDominatorTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_field_guard_program(@mutable program, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -1901,7 +1942,8 @@ machine build_local_call_borrowed_program(
     second_load_after_borrow: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models:
     //   let slots = borrow_box(@mutable storage);
     //   use_val(slots);
@@ -2012,7 +2054,8 @@ machine build_local_call_borrowed_program(
 public machine test_single_use_local_call_borrowed_return_retires_loan()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, false, false);
     expect_admitted(@program);
@@ -2022,7 +2065,8 @@ public machine test_single_use_local_call_borrowed_return_retires_loan()
 public machine test_multi_load_local_call_borrowed_keeps_loan_active()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, false, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
@@ -2032,7 +2076,8 @@ public machine test_multi_load_local_call_borrowed_keeps_loan_active()
 public machine test_mutable_local_call_borrowed_fails_closed()
     satisfies CallBorrowedReturnRetirementTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_local_call_borrowed_program(@mutable program, true, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
@@ -2045,7 +2090,8 @@ machine build_measured_length_precondition_program(
     callee_strict: bool8,
     use_cap_local: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -2185,7 +2231,8 @@ machine build_measured_length_precondition_program(
 public machine test_measured_collection_length_argument_discharges_inherited_requires()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, false, false);
     expect_admitted(@program);
@@ -2195,7 +2242,8 @@ public machine test_measured_collection_length_argument_discharges_inherited_req
 public machine test_measured_collection_length_immutable_local_discharges_inherited_requires()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, false, true);
     expect_admitted(@program);
@@ -2205,7 +2253,8 @@ public machine test_measured_collection_length_immutable_local_discharges_inheri
 public machine test_measured_collection_length_argument_without_caller_requires_refuses()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, false, false, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -2215,7 +2264,8 @@ public machine test_measured_collection_length_argument_without_caller_requires_
 public machine test_measured_collection_length_argument_strict_callee_refuses_weak_requires()
     satisfies SliceLengthUpperBoundTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_measured_length_precondition_program(@mutable program, true, true, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -2228,7 +2278,8 @@ machine build_window_length_local_program(
     mutable_cap: bool8,
     use_other_slice: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -2309,7 +2360,8 @@ public trait WindowLengthLocalTests {
 public machine test_window_stop_from_immutable_length_local_admits()
     satisfies WindowLengthLocalTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, false, false);
     expect_admitted(@program);
@@ -2319,7 +2371,8 @@ public machine test_window_stop_from_immutable_length_local_admits()
 public machine test_window_stop_from_immutable_length_local_without_requires_refuses()
     satisfies WindowLengthLocalTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, false, false, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -2329,7 +2382,8 @@ public machine test_window_stop_from_immutable_length_local_without_requires_ref
 public machine test_window_stop_from_mutable_length_local_refuses()
     satisfies WindowLengthLocalTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, true, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -2339,7 +2393,8 @@ public machine test_window_stop_from_mutable_length_local_refuses()
 public machine test_window_stop_from_other_slice_length_local_refuses()
     satisfies WindowLengthLocalTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_window_length_local_program(@mutable program, true, false, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -2357,7 +2412,8 @@ machine build_no_wrap_lemma_program(
     with_no_wrap_guard: bool8,
     strict_order: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(program);
     let base_local: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_ADDRESS, true, false);
@@ -2429,7 +2485,8 @@ machine build_no_wrap_caller_program(
     program: @mutable |ir|::LoweredProgram,
     invoke_lemma: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     build_no_wrap_lemma_program(program, true, true);
     let caller_local_start: u32 = program.local_count;
     let base_local: u32 = |ir|::append_local(program, 11u32, |types|::TYPE_ADDRESS, true, false);
@@ -2494,7 +2551,8 @@ machine build_no_wrap_caller_program(
 public machine test_no_wrap_lt_ensures_admits()
     satisfies NoWrapEnsuresTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, true, true);
     expect_admitted(@program);
@@ -2504,7 +2562,8 @@ public machine test_no_wrap_lt_ensures_admits()
 public machine test_no_wrap_le_ensures_strict_refuses()
     satisfies NoWrapEnsuresTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, true, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -2514,7 +2573,8 @@ public machine test_no_wrap_le_ensures_strict_refuses()
 public machine test_no_wrap_missing_guard_refuses()
     satisfies NoWrapEnsuresTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_lemma_program(@mutable program, false, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -2524,7 +2584,8 @@ public machine test_no_wrap_missing_guard_refuses()
 public machine test_no_wrap_call_establishes_exact_u64_add()
     satisfies NoWrapEnsuresTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_caller_program(@mutable program, true);
     expect_admitted(@program);
@@ -2534,7 +2595,8 @@ public machine test_no_wrap_call_establishes_exact_u64_add()
 public machine test_no_wrap_without_call_refuses_exact_u64_add()
     satisfies NoWrapEnsuresTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_no_wrap_caller_program(@mutable program, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -2550,7 +2612,8 @@ public trait EmbedEquationTests {
 machine embed_param_atom(
     local: u32
 ) -> |ir|::EmbedAtom
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::EmbedAtom {
         kind: |ir|::EMBED_ATOM_PARAM,
         local: local,
@@ -2563,7 +2626,8 @@ machine build_mul_pred_program(
     program: @mutable |ir|::LoweredProgram,
     requires_const: i64
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(program);
     let rem_local: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -2614,7 +2678,8 @@ machine build_mul_twice_chain_program(
     program: @mutable |ir|::LoweredProgram,
     call_right_lemma: bool8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(program);
     let none_atom: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
@@ -2819,7 +2884,8 @@ machine build_mul_twice_chain_program(
 public machine test_embed_mul_pred_lemma_admits()
     satisfies EmbedEquationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_pred_program(@mutable program, 1i64);
     expect_admitted(@program);
@@ -2829,7 +2895,8 @@ public machine test_embed_mul_pred_lemma_admits()
 public machine test_embed_mul_pred_wrong_const_refuses()
     satisfies EmbedEquationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_pred_program(@mutable program, 2i64);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -2839,7 +2906,8 @@ public machine test_embed_mul_pred_wrong_const_refuses()
 public machine test_embed_mul_twice_chain_admits()
     satisfies EmbedEquationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_twice_chain_program(@mutable program, true);
     expect_admitted(@program);
@@ -2849,7 +2917,8 @@ public machine test_embed_mul_twice_chain_admits()
 public machine test_embed_mul_twice_missing_premise_refuses()
     satisfies EmbedEquationTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_mul_twice_chain_program(@mutable program, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -2861,7 +2930,8 @@ machine build_named_bool_comparison_branch_program(
     mutable_flag: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models darwin/arm64/arguments.omg::start_token:
     //   let can_quote: bool8 = avail >= overhead;
     //   match can_quote { true -> avail - overhead, false -> 0 }
@@ -2901,7 +2971,8 @@ machine build_named_bool_comparison_branch_program(
 public machine test_immutable_bool_local_comparison_proves_unsigned_subtraction()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_named_bool_comparison_branch_program(@mutable program, false);
     expect_admitted(@program);
@@ -2911,7 +2982,8 @@ public machine test_immutable_bool_local_comparison_proves_unsigned_subtraction(
 public machine test_mutable_bool_local_comparison_refuses_unsigned_subtraction()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_named_bool_comparison_branch_program(@mutable program, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -2923,7 +2995,8 @@ machine build_nested_call_result_field_identity_program(
     source_field: u32
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models declarations-edit/identity.omg::read_package_row:
     //   make_inner(limit) -> Inner ensures result.f0 <= limit
     //   wrap_outer(skipped: Inner) -> Outer ensures result.f0 == skipped.{source_field}
@@ -3005,7 +3078,8 @@ machine build_nested_call_result_field_identity_program(
 public machine test_nested_call_result_field_identity_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_call_result_field_identity_program(@mutable program, 0u32);
     expect_admitted(@program);
@@ -3015,7 +3089,8 @@ public machine test_nested_call_result_field_identity_admits()
 public machine test_nested_call_result_field_identity_unbounded_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_call_result_field_identity_program(@mutable program, 1u32);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -3028,7 +3103,8 @@ machine build_branch_window_length_eq_program(
     wrong_sense: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models alpha_entry/ownership.omg::seal:
     //   callee(edges: @[u8], rows: @[u8]) -> u64 requires rows.length == edges.length
     //   caller(buf: @[u8], edges: @[u8], split: u64, count: u64) -> u64
@@ -3156,7 +3232,8 @@ machine build_branch_window_length_eq_program(
 public machine test_branch_guarded_window_length_equality_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, true, false);
     expect_admitted(@program);
@@ -3166,7 +3243,8 @@ public machine test_branch_guarded_window_length_equality_admits()
 public machine test_branch_guarded_window_length_equality_unguarded_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, false, false);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -3176,7 +3254,8 @@ public machine test_branch_guarded_window_length_equality_unguarded_refuses()
 public machine test_branch_guarded_window_length_equality_wrong_sense_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_window_length_eq_program(@mutable program, true, true);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -3191,7 +3270,8 @@ machine build_widened_field_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, u8_slice, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3259,7 +3339,8 @@ machine build_widened_field_window_program(
 public machine test_widened_u32_field_window_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3269,7 +3350,8 @@ public machine test_widened_u32_field_window_admits()
 public machine test_widened_u32_field_window_missing_stop_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3279,7 +3361,8 @@ public machine test_widened_u32_field_window_missing_stop_guard_refuses()
 public machine test_widened_u32_field_window_wrong_field_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_widened_field_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3294,7 +3377,8 @@ machine build_field_difference_bound_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, u8_slice, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3362,7 +3446,8 @@ machine build_field_difference_bound_window_program(
 public machine test_field_difference_bound_window_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3372,7 +3457,8 @@ public machine test_field_difference_bound_window_admits()
 public machine test_field_difference_bound_window_unguarded_refuses_overflow()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -3382,7 +3468,8 @@ public machine test_field_difference_bound_window_unguarded_refuses_overflow()
 public machine test_field_difference_bound_window_wrong_slice_refuses_oob()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_difference_bound_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3399,7 +3486,8 @@ machine build_guarded_ensures_field_bound_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let env_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 54u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -3522,7 +3610,8 @@ machine build_guarded_ensures_field_bound_program(
 public machine test_guarded_ensures_field_bound_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3532,7 +3621,8 @@ public machine test_guarded_ensures_field_bound_admits()
 public machine test_guarded_ensures_field_bound_unguarded_caller_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -3542,7 +3632,8 @@ public machine test_guarded_ensures_field_bound_unguarded_caller_refuses()
 public machine test_guarded_ensures_field_bound_wrong_sense_caller_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -3552,7 +3643,8 @@ public machine test_guarded_ensures_field_bound_wrong_sense_caller_refuses()
 public machine test_guarded_ensures_field_bound_bad_true_branch_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_ensures_field_bound_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -3568,7 +3660,8 @@ machine build_phi_arm_min_sub_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let range_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 55u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -3645,7 +3738,8 @@ machine build_phi_arm_min_sub_program(
 public machine test_phi_arm_min_subtraction_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3655,7 +3749,8 @@ public machine test_phi_arm_min_subtraction_admits()
 public machine test_phi_arm_max_subtraction_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -3665,7 +3760,8 @@ public machine test_phi_arm_max_subtraction_refuses()
 public machine test_phi_arm_min_mutated_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_phi_arm_min_sub_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -3682,7 +3778,8 @@ machine build_strict_cursor_diff_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let page_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 56u32, 0u32, 0u32);
     let page_ref: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, page_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3822,7 +3919,8 @@ machine build_strict_cursor_diff_index_program(
 public machine test_strict_cursor_diff_index_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3832,7 +3930,8 @@ public machine test_strict_cursor_diff_index_admits()
 public machine test_strict_cursor_diff_index_without_endpoint_exclusion_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3842,7 +3941,8 @@ public machine test_strict_cursor_diff_index_without_endpoint_exclusion_refuses(
 public machine test_strict_cursor_diff_index_without_minuend_clamp_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_cursor_diff_index_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -3859,7 +3959,8 @@ machine build_cast_sub_and_inline_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 64u64 });
     program.types.pool.length_count = 1u32;
@@ -3985,7 +4086,8 @@ machine build_cast_sub_and_inline_window_program(
 public machine test_cast_sub_and_inline_window_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -3995,7 +4097,8 @@ public machine test_cast_sub_and_inline_window_admits()
 public machine test_cast_sub_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -4005,7 +4108,8 @@ public machine test_cast_sub_wrong_field_refuses()
 public machine test_inline_window_mismatched_shift_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -4015,7 +4119,8 @@ public machine test_inline_window_mismatched_shift_refuses()
 public machine test_inline_window_only_loose_diff_bound_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cast_sub_and_inline_window_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -4032,7 +4137,8 @@ machine build_peer_identity_forwarding_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 60u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -4161,7 +4267,8 @@ machine build_peer_identity_forwarding_program(
 public machine test_peer_identity_call_forwarding_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -4171,7 +4278,8 @@ public machine test_peer_identity_call_forwarding_admits()
 public machine test_peer_identity_call_forwarding_missing_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4181,7 +4289,8 @@ public machine test_peer_identity_call_forwarding_missing_guard_refuses()
 public machine test_peer_identity_call_forwarding_missing_peer_identity_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4191,7 +4300,8 @@ public machine test_peer_identity_call_forwarding_missing_peer_identity_refuses(
 public machine test_peer_identity_call_forwarding_strict_goal_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_peer_identity_forwarding_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4209,7 +4319,8 @@ machine build_chained_identity_and_joined_peer_precond_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 61u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -4446,7 +4557,8 @@ machine build_chained_identity_and_joined_peer_precond_program(
 public machine test_chained_identity_and_joined_peer_precond_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -4456,7 +4568,8 @@ public machine test_chained_identity_and_joined_peer_precond_admits()
 public machine test_joined_peer_precond_unproved_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -4466,7 +4579,8 @@ public machine test_joined_peer_precond_unproved_arm_refuses()
 public machine test_chained_identity_mutable_local_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4476,7 +4590,8 @@ public machine test_chained_identity_mutable_local_refuses()
 public machine test_chained_identity_missing_callee_identity_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_chained_identity_and_joined_peer_precond_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4496,7 +4611,8 @@ machine build_dominated_sum_and_guard_order_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let u8_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, u8_slice, |types|::REF_ACCESS_SHARED, 0u32);
@@ -4832,7 +4948,8 @@ machine build_dominated_sum_and_guard_order_program(
 public machine test_dominated_sum_and_guard_order_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -4842,7 +4959,8 @@ public machine test_dominated_sum_and_guard_order_admits()
 public machine test_dominated_sum_earlier_max_guard_slot_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 4u8);
     expect_admitted(@program);
@@ -4852,7 +4970,8 @@ public machine test_dominated_sum_earlier_max_guard_slot_admits()
 public machine test_dominated_sum_without_sub_branch_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -4862,7 +4981,8 @@ public machine test_dominated_sum_without_sub_branch_refuses()
 public machine test_guard_order_without_length_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -4872,7 +4992,8 @@ public machine test_guard_order_without_length_guard_refuses()
 public machine test_scalar_param_identity_forwarding_unproved_callee_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_dominated_sum_and_guard_order_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4889,7 +5010,8 @@ machine build_result_upper_param_field_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 63u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -4968,7 +5090,8 @@ machine build_result_upper_param_field_program(
 public machine test_result_upper_param_field_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -4978,7 +5101,8 @@ public machine test_result_upper_param_field_admits()
 public machine test_result_upper_param_field_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4988,7 +5112,8 @@ public machine test_result_upper_param_field_wrong_field_refuses()
 public machine test_result_upper_param_field_sat_add_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -4998,7 +5123,8 @@ public machine test_result_upper_param_field_sat_add_refuses()
 public machine test_result_upper_param_field_strict_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_result_upper_param_field_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_POSTCONDITION);
@@ -5017,7 +5143,8 @@ machine build_intervening_join_bool_phi_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(program);
 
@@ -5155,7 +5282,8 @@ machine build_intervening_join_bool_phi_program(
 public machine test_intervening_join_bool_phi_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_intervening_join_bool_phi_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -5165,7 +5293,8 @@ public machine test_intervening_join_bool_phi_admits()
 public machine test_intervening_join_bool_phi_false_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_intervening_join_bool_phi_program(@mutable program, 1u8);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5178,7 +5307,8 @@ public machine test_intervening_join_bool_phi_false_arm_refuses()
 public machine test_intervening_join_bool_phi_mutable_local_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_intervening_join_bool_phi_program(@mutable program, 2u8);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5199,7 +5329,8 @@ machine build_call_result_field_fixed_field_upper_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 68u32, 0u32, 0u32);
     let row_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 69u32, 0u32, 0u32);
@@ -5338,7 +5469,8 @@ machine build_call_result_field_fixed_field_upper_program(
 public machine test_call_result_field_fixed_field_upper_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -5348,7 +5480,8 @@ public machine test_call_result_field_fixed_field_upper_admits()
 public machine test_call_result_field_fixed_field_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5358,7 +5491,8 @@ public machine test_call_result_field_fixed_field_wrong_field_refuses()
 public machine test_call_result_field_fixed_field_mutable_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_call_result_field_fixed_field_upper_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5379,7 +5513,8 @@ machine build_correlated_phi_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -5486,7 +5621,8 @@ machine build_correlated_phi_window_program(
 public machine test_correlated_phi_window_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -5496,7 +5632,8 @@ public machine test_correlated_phi_window_admits()
 public machine test_correlated_phi_window_wrong_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5506,7 +5643,8 @@ public machine test_correlated_phi_window_wrong_arm_refuses()
 public machine test_correlated_phi_window_mutable_phi_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_correlated_phi_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5524,7 +5662,8 @@ machine build_nested_bool_phi_join_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(program);
 
@@ -5674,8 +5813,9 @@ machine add_nested_true_paths(
     remaining: u32
 ) -> u32
     reaches |vm|::OsPageMemory
-    terminates by remaining {
-    transition remaining == 0u32 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u32 {
         true -> {
             |ir|::set_block_terminator(program, last_source, |ir|::TERM_JUMP, last_value, 0u32, destination, 0u32);
             fallback
@@ -5694,13 +5834,15 @@ machine add_nested_true_paths(
             |ir|::set_block_terminator(program, last_source, |ir|::TERM_JUMP, last_value, 0u32, join, 0u32);
             add_nested_true_paths(program, local, test_block, join, selected, destination, remaining - 1u32)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_large_nested_boolean_join_checks_every_surviving_arm()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     check_arm(3u8, true);
     check_arm(4u8, false);
 
@@ -5709,7 +5851,8 @@ public machine test_large_nested_boolean_join_checks_every_surviving_arm()
         bounded: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         build_nested_bool_phi_join_program(@mutable program, mode);
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -5726,7 +5869,8 @@ public machine test_large_nested_boolean_join_checks_every_surviving_arm()
 public machine test_nested_bool_phi_join_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -5736,7 +5880,8 @@ public machine test_nested_bool_phi_join_admits()
 public machine test_nested_bool_phi_join_unbounded_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5746,7 +5891,8 @@ public machine test_nested_bool_phi_join_unbounded_arm_refuses()
 public machine test_nested_bool_phi_join_false_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_bool_phi_join_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5763,7 +5909,8 @@ machine build_nested_immutable_record_projection_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 70u32, 0u32, 0u32);
     let entry_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 71u32, 0u32, 0u32);
@@ -5877,7 +6024,8 @@ machine build_nested_immutable_record_projection_program(
 public machine test_nested_immutable_record_projection_bounds_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -5887,7 +6035,8 @@ public machine test_nested_immutable_record_projection_bounds_admits()
 public machine test_nested_immutable_record_projection_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5897,7 +6046,8 @@ public machine test_nested_immutable_record_projection_wrong_field_refuses()
 public machine test_nested_immutable_record_projection_mutable_outer_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_nested_immutable_record_projection_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -5915,7 +6065,8 @@ machine build_cross_record_branch_field_order_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 72u32, 0u32, 0u32);
     |ir|::init_lowered_program(program);
@@ -6014,7 +6165,8 @@ machine build_cross_record_branch_field_order_program(
 public machine test_cross_record_branch_field_order_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6024,7 +6176,8 @@ public machine test_cross_record_branch_field_order_admits()
 public machine test_cross_record_branch_field_order_wrong_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -6034,7 +6187,8 @@ public machine test_cross_record_branch_field_order_wrong_arm_refuses()
 public machine test_cross_record_branch_field_order_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_cross_record_branch_field_order_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -6052,7 +6206,8 @@ machine build_field_diff_strict_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let span_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 73u32, 0u32, 0u32);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -6158,7 +6313,8 @@ machine build_field_diff_strict_index_program(
 public machine test_field_diff_strict_index_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_diff_strict_index_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6168,7 +6324,8 @@ public machine test_field_diff_strict_index_admits()
 public machine test_field_diff_strict_index_nonstrict_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_diff_strict_index_program(@mutable program, 1u8);
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
@@ -6181,7 +6338,8 @@ public machine test_field_diff_strict_index_nonstrict_refuses()
 public machine test_field_diff_strict_index_wrong_slice_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_field_diff_strict_index_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6198,7 +6356,8 @@ machine build_argument_order_equality_edge_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
@@ -6287,7 +6446,8 @@ machine build_argument_order_equality_edge_program(
 public machine test_argument_order_equality_edge_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6297,7 +6457,8 @@ public machine test_argument_order_equality_edge_admits()
 public machine test_argument_order_equality_edge_strict_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -6307,7 +6468,8 @@ public machine test_argument_order_equality_edge_strict_refuses()
 public machine test_argument_order_equality_edge_false_arm_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_argument_order_equality_edge_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -6324,7 +6486,8 @@ machine build_case_payload_index_bound_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u64_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u64_ty);
@@ -6403,7 +6566,8 @@ machine build_case_payload_index_bound_program(
 public machine test_case_payload_index_bound_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6413,7 +6577,8 @@ public machine test_case_payload_index_bound_admits()
 public machine test_case_payload_index_bound_le_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6423,7 +6588,8 @@ public machine test_case_payload_index_bound_le_refuses()
 public machine test_case_payload_index_bound_wrong_slice_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_case_payload_index_bound_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6440,7 +6606,8 @@ machine build_branch_bounded_const_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
@@ -6526,7 +6693,8 @@ machine build_branch_bounded_const_index_program(
 public machine test_branch_bounded_const_index_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6536,7 +6704,8 @@ public machine test_branch_bounded_const_index_admits()
 public machine test_branch_bounded_const_index_off_by_one_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6546,7 +6715,8 @@ public machine test_branch_bounded_const_index_off_by_one_refuses()
 public machine test_branch_bounded_const_index_wrong_slice_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6556,7 +6726,8 @@ public machine test_branch_bounded_const_index_wrong_slice_refuses()
 public machine test_branch_bounded_const_index_wrong_polarity_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_branch_bounded_const_index_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6573,7 +6744,8 @@ machine build_affine_entry_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -6671,7 +6843,8 @@ machine build_affine_entry_window_program(
 public machine test_affine_entry_window_sub_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6681,7 +6854,8 @@ public machine test_affine_entry_window_sub_admits()
 public machine test_affine_entry_window_strict_add_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 1u8);
     expect_admitted(@program);
@@ -6691,7 +6865,8 @@ public machine test_affine_entry_window_strict_add_admits()
 public machine test_affine_entry_window_nonstrict_add_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6701,7 +6876,8 @@ public machine test_affine_entry_window_nonstrict_add_refuses()
 public machine test_affine_entry_window_wrong_slice_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_affine_entry_window_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6721,7 +6897,8 @@ machine build_guarded_join_diff_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
@@ -6823,7 +7000,8 @@ machine build_guarded_join_diff_window_program(
 public machine test_guarded_join_diff_window_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -6833,7 +7011,8 @@ public machine test_guarded_join_diff_window_admits()
 public machine test_guarded_join_diff_window_missing_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6843,7 +7022,8 @@ public machine test_guarded_join_diff_window_missing_guard_refuses()
 public machine test_guarded_join_diff_window_wrong_slice_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_join_diff_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -6860,7 +7040,8 @@ machine build_diff_bound_field_order_call_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let win_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 81u32, 0u32, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 81, test_type_u16(win_ty));
@@ -6994,7 +7175,8 @@ machine build_diff_bound_field_order_call_program(
 public machine test_diff_bound_field_order_call_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7004,7 +7186,8 @@ public machine test_diff_bound_field_order_call_admits()
 public machine test_diff_bound_field_order_call_wrong_field_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7014,7 +7197,8 @@ public machine test_diff_bound_field_order_call_wrong_field_refuses()
 public machine test_diff_bound_field_order_call_wrong_record_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_diff_bound_field_order_call_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7030,7 +7214,8 @@ machine build_boundary_call_diff_field_order_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_mutable_reference(@mutable program.types.pool, slice_u8_ty);
@@ -7212,7 +7397,8 @@ machine build_boundary_call_diff_field_order_program(
 public machine test_boundary_call_diff_field_order_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_boundary_call_diff_field_order_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7222,7 +7408,8 @@ public machine test_boundary_call_diff_field_order_admits()
 public machine test_boundary_call_diff_field_order_mutated_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_boundary_call_diff_field_order_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7239,7 +7426,8 @@ machine build_deferred_single_use_local_loan_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 85u32, 0u32, 0u32);
     let mut_box_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, box_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -7335,7 +7523,8 @@ machine build_deferred_single_use_local_loan_program(
 public machine test_deferred_single_use_local_loan_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7345,7 +7534,8 @@ public machine test_deferred_single_use_local_loan_admits()
 public machine test_deferred_single_use_local_loan_reused_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
@@ -7355,7 +7545,8 @@ public machine test_deferred_single_use_local_loan_reused_refuses()
 public machine test_deferred_single_use_local_loan_escaping_return_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_deferred_single_use_local_loan_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_LOAN_CONFLICT);
@@ -7373,7 +7564,8 @@ machine build_compound_or_transitive_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
@@ -7458,7 +7650,8 @@ machine build_compound_or_transitive_window_program(
 public machine test_compound_or_transitive_window_bound_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7468,7 +7661,8 @@ public machine test_compound_or_transitive_window_bound_admits()
 public machine test_compound_or_transitive_window_bound_broken_chain_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -7478,7 +7672,8 @@ public machine test_compound_or_transitive_window_bound_broken_chain_refuses()
 public machine test_compound_or_transitive_window_bound_wrong_polarity_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_compound_or_transitive_window_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -7496,7 +7691,8 @@ machine build_linear_relation_rhs_order_call_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
@@ -7617,7 +7813,8 @@ machine build_linear_relation_rhs_order_call_program(
 public machine test_linear_relation_rhs_order_call_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7627,7 +7824,8 @@ public machine test_linear_relation_rhs_order_call_admits()
 public machine test_linear_relation_rhs_order_call_equality_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7637,7 +7835,8 @@ public machine test_linear_relation_rhs_order_call_equality_refuses()
 public machine test_linear_relation_rhs_order_call_nonzero_const_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7647,7 +7846,8 @@ public machine test_linear_relation_rhs_order_call_nonzero_const_refuses()
 public machine test_linear_relation_rhs_order_call_missing_upper_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_linear_relation_rhs_order_call_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7667,7 +7867,8 @@ machine build_flipped_linear_equality_call_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
@@ -7794,7 +7995,8 @@ machine build_flipped_linear_equality_call_program(
 public machine test_flipped_linear_equality_call_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7804,7 +8006,8 @@ public machine test_flipped_linear_equality_call_admits()
 public machine test_flipped_linear_equality_call_overshoot_const_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7814,7 +8017,8 @@ public machine test_flipped_linear_equality_call_overshoot_const_refuses()
 public machine test_flipped_linear_equality_call_inequality_guard_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7824,7 +8028,8 @@ public machine test_flipped_linear_equality_call_inequality_guard_refuses()
 public machine test_flipped_linear_equality_call_callee_equality_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7834,7 +8039,8 @@ public machine test_flipped_linear_equality_call_callee_equality_refuses()
 public machine test_flipped_linear_equality_call_missing_upper_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_flipped_linear_equality_call_program(@mutable program, 4u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -7852,7 +8058,8 @@ machine build_indirect_linear_slice_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
@@ -7949,7 +8156,8 @@ machine build_indirect_linear_slice_index_program(
 public machine test_indirect_linear_slice_index_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -7959,7 +8167,8 @@ public machine test_indirect_linear_slice_index_admits()
 public machine test_indirect_linear_slice_index_nonstrict_cursor_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -7969,7 +8178,8 @@ public machine test_indirect_linear_slice_index_nonstrict_cursor_refuses()
 public machine test_indirect_linear_slice_index_missing_slice_upper_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -7979,7 +8189,8 @@ public machine test_indirect_linear_slice_index_missing_slice_upper_refuses()
 public machine test_indirect_linear_slice_index_nonzero_const_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_indirect_linear_slice_index_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -7998,7 +8209,8 @@ machine build_guarded_then_in_guards_call_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let shared_slice_ty: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, slice_u8_ty);
@@ -8118,7 +8330,8 @@ machine build_guarded_then_in_guards_call_program(
 public machine test_guarded_then_in_guards_call_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -8128,7 +8341,8 @@ public machine test_guarded_then_in_guards_call_admits()
 public machine test_guarded_then_in_guards_call_missing_upper_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8138,7 +8352,8 @@ public machine test_guarded_then_in_guards_call_missing_upper_refuses()
 public machine test_guarded_then_in_guards_call_equality_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8148,7 +8363,8 @@ public machine test_guarded_then_in_guards_call_equality_refuses()
 public machine test_guarded_then_in_guards_call_nonstrict_strict_goal_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_guarded_then_in_guards_call_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8166,7 +8382,8 @@ machine build_strict_length_bound_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 62u32, 0u32, 0u32);
     let mut_state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, state_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -8265,7 +8482,8 @@ machine build_strict_length_bound_program(
 public machine test_strict_length_bound_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -8275,7 +8493,8 @@ public machine test_strict_length_bound_admits()
 public machine test_strict_length_bound_nonstrict_caller_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8285,7 +8504,8 @@ public machine test_strict_length_bound_nonstrict_caller_refuses()
 public machine test_strict_length_bound_weak_callee_index_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -8295,7 +8515,8 @@ public machine test_strict_length_bound_weak_callee_index_refuses()
 public machine test_strict_length_bound_mutated_field_index_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_strict_length_bound_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -8316,7 +8537,8 @@ machine build_shifted_length_bound_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |fixture_types|::seed(@mutable program.types);
     let state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 63u32, 0u32, 0u32);
     let mut_state_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, state_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -8438,7 +8660,8 @@ machine build_shifted_length_bound_program(
 public machine test_shifted_length_bound_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 0u8);
     expect_admitted(@program);
@@ -8448,7 +8671,8 @@ public machine test_shifted_length_bound_admits()
 public machine test_shifted_length_bound_nonstrict_caller_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 1u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8458,7 +8682,8 @@ public machine test_shifted_length_bound_nonstrict_caller_refuses()
 public machine test_shifted_length_bound_delta_two_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 2u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8468,7 +8693,8 @@ public machine test_shifted_length_bound_delta_two_refuses()
 public machine test_shifted_length_bound_strict_callee_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 3u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_PRECONDITION);
@@ -8478,7 +8704,8 @@ public machine test_shifted_length_bound_strict_callee_refuses()
 public machine test_shifted_length_bound_mut_ref_param_admits()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 4u8);
     expect_admitted(@program);
@@ -8488,7 +8715,8 @@ public machine test_shifted_length_bound_mut_ref_param_admits()
 public machine test_shifted_length_bound_mut_ref_param_written_refuses()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     build_shifted_length_bound_program(@mutable program, 5u8);
     expect_refused(@program, |checks|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -8500,7 +8728,8 @@ machine build_case_ensures_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -8625,7 +8854,8 @@ public trait CaseEnsuresAndCfgTests {
 public machine test_case_ensures_excluded_variant_and_guarded_field_bound_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -8652,7 +8882,8 @@ machine build_mutable_ref_param_non_entry_bound_program(
     mutate_in_entry: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
@@ -8703,7 +8934,8 @@ machine build_mutable_ref_param_non_entry_bound_program(
 public machine test_mutable_ref_param_field_bound_non_entry_block_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -8727,7 +8959,8 @@ machine build_linear_relation_direct_cancel_program(
     wrapping_sub: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
 
@@ -8795,7 +9028,8 @@ machine build_linear_relation_direct_cancel_program(
 public machine test_linear_relation_direct_sub_cancel_positive()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_linear_relation_direct_cancel_program(@mutable program, 64u64, false, false);
@@ -8812,7 +9046,8 @@ public machine test_linear_relation_direct_sub_cancel_positive()
 public machine test_linear_relation_direct_sub_cancel_neg_minuend()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_linear_relation_direct_cancel_program(@mutable program, 65u64, false, false);
@@ -8825,7 +9060,8 @@ public machine test_linear_relation_direct_sub_cancel_neg_minuend()
 public machine test_linear_relation_direct_sub_cancel_neg_wrapping()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     build_linear_relation_direct_cancel_program(@mutable program, 64u64, false, true);
@@ -8840,7 +9076,8 @@ machine build_branch_collection_length_sum_program(
     use_other_slice_in_call: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -8925,7 +9162,8 @@ machine build_branch_collection_length_sum_program(
 public machine test_linear_relation_branch_collection_length_sum_twins()
     satisfies LinearRelationGuardTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -8951,7 +9189,8 @@ machine build_result_upper_sentinel_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -9086,7 +9325,8 @@ machine build_result_upper_sentinel_program(
 public machine test_result_upper_bound_sentinel_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9118,7 +9358,8 @@ machine build_field_cast_window_narrow_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 16u64 });
@@ -9182,7 +9423,8 @@ machine build_field_cast_window_narrow_program(
 public machine test_field_cast_window_narrow_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9213,7 +9455,8 @@ machine build_deref_case_payload_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -9294,7 +9537,8 @@ machine build_deref_case_payload_index_program(
 public machine test_deref_case_payload_guarded_index_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9324,7 +9568,8 @@ machine build_nested_case_index_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let sum_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -9467,7 +9712,8 @@ machine build_nested_case_index_window_program(
 public machine test_nested_case_index_projection_window_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9490,7 +9736,8 @@ machine build_multi_result_lower_bound_program(
     bad_false_branch: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let p_left: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -9530,7 +9777,8 @@ machine build_multi_result_lower_bound_program(
 public machine test_multi_param_result_lower_bound_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9554,7 +9802,8 @@ machine build_cast_field_guarded_index_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let hdr_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
@@ -9621,7 +9870,8 @@ machine build_cast_field_guarded_index_program(
 public machine test_cast_field_guarded_index_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9652,7 +9902,8 @@ machine build_immutable_projected_field_across_call_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
@@ -9769,7 +10020,8 @@ machine build_immutable_projected_field_across_call_program(
 public machine test_immutable_projected_field_across_call_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9803,7 +10055,8 @@ machine build_slice_elem_mutation_preserves_length_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let elem_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
@@ -9898,7 +10151,8 @@ machine build_slice_elem_mutation_preserves_length_program(
 public machine test_slice_elem_mutation_preserves_length_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -9931,7 +10185,8 @@ machine build_subwindow_add_length_bounds_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let slice_u8_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -10052,7 +10307,8 @@ machine build_subwindow_add_length_bounds_program(
 public machine test_subwindow_add_length_bounds_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10087,7 +10343,8 @@ machine build_shared_ref_aggregate_temp_borrow_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     let checked_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 40u32, 0u32, 0u32);
@@ -10215,7 +10472,8 @@ machine build_shared_ref_aggregate_temp_borrow_program(
 public machine test_shared_ref_aggregate_temp_borrow_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10245,7 +10503,8 @@ machine build_disjoint_nested_field_write_under_loan_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 8u64 });
@@ -10316,7 +10575,8 @@ machine build_disjoint_nested_field_write_under_loan_program(
 public machine test_disjoint_nested_field_write_under_loan_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10346,7 +10606,8 @@ machine build_inline_shared_ref_agg_call_peel_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
     _ = |types|::set_pool_length_at(@mutable program.types.pool, 0, |types|::FixedArrayLength::Literal { value: 4u64 });
@@ -10499,7 +10760,8 @@ machine build_inline_shared_ref_agg_call_peel_program(
 public machine test_inline_shared_ref_agg_call_peel_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10523,7 +10785,8 @@ machine build_sub_from_length_window_stop_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models project_build.omg::plan_target:
     //   mode 0 (positive): guarded exact sub `@manifest[..manifest.length - logical.length]` -> admitted
     //   mode 1 (positive): unguarded saturating sub `@manifest[..manifest.length -| logical.length]` -> admitted
@@ -10609,7 +10872,8 @@ machine build_sub_from_length_window_stop_program(
 public machine test_sub_from_length_window_stop_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10637,7 +10901,8 @@ machine build_transitive_param_order_window_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models module_inspection.omg::close_module_in_tables:
     //   mode 0 (positive): requires count <= scratch && scratch <= identities.length; @identities[..count] -> admitted
     //   mode 1 (negative): broken chain (count <= other && scratch <= identities.length) -> refused INDEX_OUT_OF_BOUNDS
@@ -10723,7 +10988,8 @@ machine build_transitive_param_order_window_program(
 public machine test_transitive_param_order_window_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10747,7 +11013,8 @@ machine build_mod_projected_divisor_precond_program(
     mode: u8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Models scalar_literals.omg::lookup:
     //   callee probe(slots: u64, slot: u64) -> u64 requires slot < slots
     //   mode 0 (positive): probe(index.slots, id % index.slots) on immutable Index -> admitted
@@ -10849,7 +11116,8 @@ machine build_mod_projected_divisor_precond_program(
 public machine test_mod_projected_divisor_precond_twins()
     satisfies CaseEnsuresAndCfgTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
 
@@ -10871,7 +11139,8 @@ public machine test_mod_projected_divisor_precond_twins()
 public machine test_ensures_field_bound_value_param_same_path_twins()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(0u8, true);
     run_case(1u8, false);
     run_case(2u8, false);
@@ -10882,7 +11151,8 @@ public machine test_ensures_field_bound_value_param_same_path_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         run_case_inner(@mutable program, @mutable verdict, mode, expect_admit);
@@ -10897,7 +11167,8 @@ public machine test_ensures_field_bound_value_param_same_path_twins()
         expect_admit: bool8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
         let outer: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11u32, 0u32, 0u32);
@@ -10982,7 +11253,8 @@ public machine test_ensures_field_bound_value_param_same_path_twins()
 public machine test_ensures_result_length_const_twins()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     run_case(0u8, true, 0u8);
     run_case(1u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION);
     run_case(2u8, true, 0u8);
@@ -10996,7 +11268,8 @@ public machine test_ensures_result_length_const_twins()
         expect_refusal: u8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         run_case_inner(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
@@ -11012,7 +11285,8 @@ public machine test_ensures_result_length_const_twins()
         expect_refusal: u8
     )
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let arr4_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 4u64 });
         let ref_arr4: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr4_u8, |types|::REF_ACCESS_SHARED, 0u32);
@@ -11137,14 +11411,16 @@ public machine test_ensures_result_length_const_twins()
 public machine test_cast_length_identity_and_byte_domain_ensures_twins()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(check_cast_length_identity_and_byte_domain_ensures_twins() == 0i32);
 }
 
 public machine check_cast_length_identity_and_byte_domain_ensures_twins(
 ) -> i32
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let r0: i32 = run_cast_case(0u8, true, 0u8);
     let r1: i32 = match r0 == 0i32 {
         true -> run_cast_case(1u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
@@ -11170,7 +11446,7 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
         true -> run_byte_case(6u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
         false -> r5
     };
-    match r6 == 0i32 {
+    transition r6 == 0i32 {
         true -> run_byte_case(7u8, true, 0u8),
         false -> r6
     }
@@ -11181,7 +11457,8 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         let rc: i32 = run_cast_length_case(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
@@ -11196,7 +11473,8 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         let rc: i32 = run_byte_domain_case(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
@@ -11213,7 +11491,8 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let arr32_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 32u64 });
         let ref_arr32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr32_u8, |types|::REF_ACCESS_SHARED, 0u32);
@@ -11271,7 +11550,7 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
             true -> |checker|::is_admitted(verdict),
             false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
         };
-        match ok {
+        transition ok {
             true -> 0i32,
             false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
         }
@@ -11285,7 +11564,8 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let arr32_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 32u64 });
         let mut_arr32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr32_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -11494,7 +11774,7 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
             true -> |checker|::is_admitted(verdict),
             false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
         };
-        match ok {
+        transition ok {
             true -> 0i32,
             false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
         }
@@ -11504,14 +11784,16 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
 public machine test_deep_result_length_field_paths_twins()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(check_deep_result_length_field_paths_twins() == 0i32);
 }
 
 public machine check_deep_result_length_field_paths_twins(
 ) -> i32
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 0: positive depth-3 `as_chunk_mut_slice` -> depth-2 `as_page_mut_slice(@mutable chunk.page_run)`
     let r0: i32 = run_case(0u8, true, 0u8);
     // 1: positive depth-3 `as_chunk_mut_slice` -> depth-1 `as_mut_slice(@mutable chunk.page_run.run)`
@@ -11530,7 +11812,7 @@ public machine check_deep_result_length_field_paths_twins(
         false -> r2
     };
     // 4: negative twin — nested write mutates `chunk.page_run.run.count = 0` before call
-    match r3 == 0i32 {
+    transition r3 == 0i32 {
         true -> run_case(4u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
         false -> r3
     }
@@ -11541,7 +11823,8 @@ public machine check_deep_result_length_field_paths_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         let rc: i32 = run_inner(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
@@ -11558,7 +11841,8 @@ public machine check_deep_result_length_field_paths_twins(
         expect_refusal: u8
     ) -> i32
         crashes? Trap
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |fixture_types|::seed(@mutable program.types);
         let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
         let mut_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -11771,7 +12055,7 @@ public machine check_deep_result_length_field_paths_twins(
             true -> |checker|::is_admitted(verdict),
             false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
         };
-        match ok {
+        transition ok {
             true -> 0i32,
             false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
         }
@@ -11781,20 +12065,22 @@ public machine check_deep_result_length_field_paths_twins(
 public machine test_stage06_dynamic_block_and_worklist_twins()
     satisfies ResultProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_ok(check_stage06_dynamic_block_and_worklist_twins() == 0i32);
 }
 
 public machine check_stage06_dynamic_block_and_worklist_twins(
 ) -> i32
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let r0: i32 = run_520_block_field_unmodified(false);
     let r1: i32 = match r0 == 0i32 {
         true -> run_520_block_field_unmodified(true),
         false -> r0
     };
-    match r1 == 0i32 {
+    transition r1 == 0i32 {
         true -> run_80_hop_lifetime_spill(),
         false -> r1
     }
@@ -11803,7 +12089,8 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
         mutate_block_515: bool8
     ) -> i32
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
         let mut_run: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, run_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -11836,7 +12123,7 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
 
         let unmodified: bool8 = |fbounds|::ref_param_unmodified_in_entry_block(@program, @program.types, 1u32, 520u32, last_inst, p_run, 1u64);
         |ir|::lowered_program_release(move program);
-        match mutate_block_515 {
+        let outcome: i32 = match mutate_block_515 {
             false ->
                 match unmodified {
                     true -> 0i32,
@@ -11847,7 +12134,8 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
                     true -> 0i32,
                     false -> 102i32
                 }
-        }
+        };
+        outcome
     }
 
     machine build_520_blocks(
@@ -11860,8 +12148,9 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
         last_id: u32
     ) -> u32
         requires index <= total && total <= 1000u64
-        terminates by total - index {
-        transition index == total {
+        terminates by total - index
+    {
+        let outcome: u32 = match index == total {
             true -> last_id,
             false -> {
                 let blk: u32 = |ir|::append_block(program);
@@ -11885,13 +12174,15 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
                 };
                 build_520_blocks(program, p_run, mut_run, mutate_515, index + 1u64, total, cur_id)
             }
-        }
+        };
+        outcome
     }
 
     machine run_80_hop_lifetime_spill(
     ) -> i32
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable program: |ir|::LoweredProgram = s06_test_make_program();
         let ref_u8: u32 = |fixture_types|::intern_shared_reference(@mutable program.types.pool, |types|::TYPE_U8);
         |ir|::init_lowered_program(@mutable program);
@@ -11948,13 +12239,15 @@ public machine check_stage06_dynamic_block_and_worklist_twins(
         total: u64
     ) -> u32
         requires step <= total && total <= 500u64
-        terminates by total - step {
-        transition step == total {
+        terminates by total - step
+    {
+        let outcome: u32 = match step == total {
             true -> cur,
             false -> {
                 let next_v: u32 = |ir|::append_inst(program, blk, |ir|::OP_CAST, ref_u8, cur, 0u32, 0u64);
                 build_cast_chain(program, blk, ref_u8, next_v, step + 1u64, total)
             }
-        }
+        };
+        outcome
     }
 }

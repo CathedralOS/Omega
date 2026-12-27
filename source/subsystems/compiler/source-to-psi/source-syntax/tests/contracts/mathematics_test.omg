@@ -13,8 +13,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine check(
 
 public machine test_math_declarations_share_the_file_pages()
     satisfies MathematicalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -69,7 +71,8 @@ public machine test_math_declarations_share_the_file_pages()
 
 public machine test_chained_type_applications_share_the_expression_page_with_nested_calls()
     satisfies MathematicalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -102,7 +105,8 @@ public machine test_chained_type_applications_share_the_expression_page_with_nes
         start: u32,
         count: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match node {
             |math|::TypeNode::Application { callee, arguments } -> {
                 check(callee.arena_index == target && arguments.start.arena_index == start && arguments.count == count);
@@ -113,13 +117,14 @@ public machine test_chained_type_applications_share_the_expression_page_with_nes
                 check(arguments.start.generation == generation);
             },
             _ -> check(false)
-        }
+        };
     }
 }
 
 public machine test_dependent_body_and_rewind()
     satisfies MathematicalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -151,7 +156,8 @@ public machine test_dependent_body_and_rewind()
 
 public machine test_proposition_is_an_identifier()
     satisfies MathematicalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -167,7 +173,8 @@ public machine test_proposition_is_an_identifier()
 
 public machine test_retired_propositions_and_machine_returns_are_refused()
     satisfies MathematicalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

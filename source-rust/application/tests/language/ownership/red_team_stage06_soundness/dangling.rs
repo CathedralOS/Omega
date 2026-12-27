@@ -116,7 +116,7 @@ machine main() crashes? Trap {
     let inner: Token = Token { id: 99 };
     slot = @inner.id;
     let _: i64 = consume(inner);
-    match $slot == 99 { true -> {}, false -> { crash Trap; }, }
+    transition $slot == 99 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -131,7 +131,7 @@ machine main() crashes? Trap {
     let inner: Packet = Packet { bytes: [7u8, 8u8, 9u8] };
     window = @inner.bytes[1u64..3u64];
     let _: u8 = consume(inner);
-    match window[0u64] == 8u8 { true -> {}, false -> { crash Trap; }, }
+    transition window[0u64] == 8u8 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -146,7 +146,7 @@ machine main() crashes? Trap {
     let base: i64 = 1;
     mutable slot: @i64 = @base;
     stash(@mutable slot);
-    match $slot == 123 { true -> {}, false -> { crash Trap; }, }
+    transition $slot == 123 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 }
@@ -161,7 +161,7 @@ machine project<'a>(pair: @'a Pair) -> @'a i64 { @pair.right }
 machine main() crashes? Trap {
     let pair: Pair = Pair { left: 10, right: 42 };
     let r: @i64 = project(@pair);
-    match $r == 42 { true -> {}, false -> { crash Trap; }, }
+    transition $r == 42 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -176,7 +176,7 @@ requires buf.length >= 2u64
 machine main() crashes? Trap {
     let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let tail: @[u8] = slice_tail(@buf[..]);
-    match tail.length == 3u64 && tail[0u64] == 2u8 {
+    transition tail.length == 3u64 && tail[0u64] == 2u8 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -191,7 +191,7 @@ machine wrap<'a>(input: @'a i64) -> View<'a> { View { ptr: input } }
 machine main() crashes? Trap {
     let value: i64 = 77;
     let view: View = wrap(@value);
-    match $view.ptr == 77 { true -> {}, false -> { crash Trap; }, }
+    transition $view.ptr == 77 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 }

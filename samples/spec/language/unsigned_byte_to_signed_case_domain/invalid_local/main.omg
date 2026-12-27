@@ -34,10 +34,10 @@ machine main()
     crashes? Trap {
     let first: i32 = probe(128u8);
     let second: i32 = probe(255u8);
-    transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
+    match first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

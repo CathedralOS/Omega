@@ -1,7 +1,7 @@
 
 data Step [copy] { operand: i64; }
 machine bad_neg(step: Step) -> i64 {
-    match step.operand < 0i64 {
+    transition step.operand < 0i64 {
         true -> 0i64 - step.operand,
         false -> step.operand
     }

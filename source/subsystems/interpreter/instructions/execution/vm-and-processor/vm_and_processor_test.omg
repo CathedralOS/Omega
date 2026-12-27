@@ -16,7 +16,8 @@ public trait VmAndProcessorTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine assert_true(
 
 public machine test_machine_table_and_retirement()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable dense: [u64; 8];
     |vm|::init_dense_machine_slice(@mutable dense[..]);
     mutable overflow: [|vm|::OverflowMachineEntry; 8];
@@ -131,7 +133,8 @@ public machine test_machine_table_and_retirement()
 
 public machine test_fast_ops_and_edge_swap()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable present: [bool8; 8] = [true, true, false, false, false, false, false, false];
     mutable values: [u64; 8] = [40u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let add_flow: u64 = |vm|::execute_fast_u64_binop_slice(@mutable present[..], @mutable values[..], |vm|::BINOP_EXACT_ADD, 2u64, 0u64, 1u64, true);
@@ -253,7 +256,8 @@ public machine test_fast_ops_and_edge_swap()
 
 public machine test_processor_state_and_descriptors()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_gdt_addr: u64 = 4096u64;
     let tss_addr: u64 = 131072u64;
     let base_tables: |proc|::DescriptorTables = |proc|::DescriptorTables {
@@ -410,7 +414,8 @@ public machine test_processor_state_and_descriptors()
 
 public machine test_lazy_vm_control_validation()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let header_ok: |vm_ctrl|::VmControlMachineHeader = |vm_ctrl|::VmControlMachineHeader {
         source_id: 10u64,
         source_entry_block_id: 1u64,
@@ -657,7 +662,8 @@ public machine test_lazy_vm_control_validation()
 
 public machine test_unified_vm_and_processor_entrypoints()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // processor_state: system register write/read round-trip + fail-closed out-of-range reg.
     let st0: |proc|::ProcessorCoreState = |entry|::empty_processor_core_state();
     let st1: |proc|::ProcessorCoreState = |entry|::write_core_system_register(st0, |proc|::SYSREG_CR3, 0xdeadbeefu64);
@@ -686,14 +692,16 @@ machine register_dense_range(
 ) -> |vm|::MachineIndexState
     requires offset <= total
     requires total <= 64u64
-    terminates by total - offset {
-    transition offset < total {
+    terminates by total - offset
+{
+    let outcome: |vm|::MachineIndexState = match offset < total {
         false -> state,
         true -> {
             let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, 1u64 + offset, 100u64 + offset);
             register_dense_range(next_state, dense, overflow, offset + 1u64, total)
         }
-    }
+    };
+    outcome
 }
 
 machine register_overflow_reverse_range(
@@ -705,8 +713,9 @@ machine register_overflow_reverse_range(
 ) -> |vm|::MachineIndexState
     requires offset <= total
     requires total <= 64u64
-    terminates by total - offset {
-    transition offset < total {
+    terminates by total - offset
+{
+    let outcome: |vm|::MachineIndexState = match offset < total {
         false -> state,
         true -> {
             let reverse_index: u64 = total - 1u64 - offset;
@@ -714,7 +723,8 @@ machine register_overflow_reverse_range(
             let next_state: |vm|::MachineIndexState = |entry|::register_machine_slices(state, dense, overflow, machine_id, 500u64 + reverse_index);
             register_overflow_reverse_range(next_state, dense, overflow, offset + 1u64, total)
         }
-    }
+    };
+    outcome
 }
 
 machine init_slots_and_cyclic_edge(
@@ -731,8 +741,9 @@ machine init_slots_and_cyclic_edge(
     requires total_slots <= values.length
     requires total_slots <= arg_slots.length
     requires total_slots <= param_slots.length
-    terminates by total_slots - slot_index {
-    transition slot_index < total_slots {
+    terminates by total_slots - slot_index
+{
+    match slot_index < total_slots {
         false -> {},
         true -> {
             present[slot_index] = true;
@@ -741,7 +752,7 @@ machine init_slots_and_cyclic_edge(
             param_slots[slot_index] = (slot_index + 1u64) % total_slots;
             init_slots_and_cyclic_edge(present, values, arg_slots, param_slots, slot_index + 1u64, total_slots)
         }
-    }
+    };
 }
 
 machine populate_eight_fast_arrays(
@@ -754,8 +765,9 @@ machine populate_eight_fast_arrays(
 ) -> |vm_arr|::FastArrayTableState
     requires field_index <= total_fields
     requires total_fields <= 16u64
-    terminates by total_fields - field_index {
-    transition field_index < total_fields {
+    terminates by total_fields - field_index
+{
+    let outcome: |vm_arr|::FastArrayTableState = match field_index < total_fields {
         false -> state,
         true -> {
             let next_state: |vm_arr|::FastArrayTableState = |entry|::fast_array_table_set_slices(
@@ -772,12 +784,14 @@ machine populate_eight_fast_arrays(
             );
             populate_eight_fast_arrays(next_state, descriptors, present_pool, value_pool, field_index + 1u64, total_fields)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_vm_dispatch_unbounded_slices()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Machine index table exceeding BOTH legacy dense (8) and overflow (8) caps:
     //    16 dense IDs (1..16) and 14 sparse overflow IDs inserted in reverse order.
     mutable dense_16: [u64; 16];
@@ -968,8 +982,9 @@ machine populate_msrs_range(
     requires entry_index <= total_entries
     requires total_entries <= msrs.length
     requires total_entries <= 64u64
-    terminates by total_entries - entry_index {
-    transition entry_index < total_entries {
+    terminates by total_entries - entry_index
+{
+    match entry_index < total_entries {
         false -> {},
         true -> {
             msrs[entry_index] = |proc|::MsrEntry {
@@ -979,7 +994,7 @@ machine populate_msrs_range(
             };
             populate_msrs_range(msrs, entry_index + 1u64, total_entries)
         }
-    }
+    };
 }
 
 machine populate_ports_range(
@@ -990,8 +1005,9 @@ machine populate_ports_range(
     requires entry_index <= total_entries
     requires total_entries <= ports.length
     requires total_entries <= 64u64
-    terminates by total_entries - entry_index {
-    transition entry_index < total_entries {
+    terminates by total_entries - entry_index
+{
+    match entry_index < total_entries {
         false -> {},
         true -> {
             ports[entry_index] = |proc|::PortEntry {
@@ -1001,12 +1017,13 @@ machine populate_ports_range(
             };
             populate_ports_range(ports, entry_index + 1u64, total_entries)
         }
-    }
+    };
 }
 
 public machine test_processor_state_unbounded_slices()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 12 modeled MSRs (> legacy MAX_MSRS = 4): read, write-update, and unmodeled fail-closed.
     mutable msrs_12: [|proc|::MsrEntry; 12];
     populate_msrs_range(@mutable msrs_12[..], 0u64, 12u64);
@@ -1116,7 +1133,8 @@ public machine test_processor_state_unbounded_slices()
 
 public machine test_vm_and_processor_hardening_invariants()
     satisfies VmAndProcessorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Oversized msr_count / port_count fail closed with PROC_MALFORMED instead of silently clamping.
     mutable msrs_2: [|proc|::MsrEntry; 2];
     msrs_2[0u64] = |proc|::MsrEntry { present: true, msr_index: 0xc0000080u64, value: 42u64 };

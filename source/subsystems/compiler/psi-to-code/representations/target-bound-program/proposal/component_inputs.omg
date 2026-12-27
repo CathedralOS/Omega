@@ -108,15 +108,16 @@ machine collect_row_candidates_loop(
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
     requires cand_count <= candidates.length && base < cand_count && count <= cand_count - base && offset <= count && out_len <= out.length
-    terminates by count - offset {
-    transition (offset >= count) {
+    terminates by count - offset
+{
+    let outcome: SelectedExportPositionsOutcome = match (offset >= count) {
         true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
         false -> {
             let cand: ComponentCandidateExport = candidates[base + offset];
-            transition (!cand.exported) {
+            match (!cand.exported) {
                 true -> SelectedExportPositionsOutcome { status: COMP_ERR_MISSING_EXPORT, len: out_len },
                 false -> {
-                    transition (out_len >= out.length) {
+                    match (out_len >= out.length) {
                         true -> SelectedExportPositionsOutcome { status: COMP_ERR_CAPACITY, len: out_len },
                         false -> {
                             out[out_len] = cand.position;
@@ -126,7 +127,8 @@ machine collect_row_candidates_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_plan_rows_loop(
@@ -139,18 +141,19 @@ machine validate_plan_rows_loop(
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
     requires row_count <= rows.length && cand_count <= candidates.length && index <= row_count && out_len <= out.length
-    terminates by row_count - index {
-    transition (index >= row_count) {
+    terminates by row_count - index
+{
+    let outcome: SelectedExportPositionsOutcome = match (index >= row_count) {
         true -> SelectedExportPositionsOutcome { status: COMP_OK, len: out_len },
         false -> {
             let row: PlanExportRow = rows[index];
-            transition (!row.is_checked_adapter) {
+            match (!row.is_checked_adapter) {
                 true -> SelectedExportPositionsOutcome { status: COMP_ERR_UNCHECKED_ROW, len: out_len },
                 false -> {
-                    transition (row.candidate_count == 0u64) {
+                    match (row.candidate_count == 0u64) {
                         true -> SelectedExportPositionsOutcome { status: COMP_ERR_MISSING_REALIZATION, len: out_len },
                         false -> {
-                            transition (row.first_candidate_pos >= cand_count || row.candidate_count > cand_count - row.first_candidate_pos) {
+                            match (row.first_candidate_pos >= cand_count || row.candidate_count > cand_count - row.first_candidate_pos) {
                                 true -> SelectedExportPositionsOutcome { status: COMP_ERR_INVALID_PLAN, len: out_len },
                                 false -> {
                                     let step: SelectedExportPositionsOutcome = collect_row_candidates_loop(
@@ -162,7 +165,7 @@ machine validate_plan_rows_loop(
                                         out_len,
                                         out
                                     );
-                                    transition (step.status != COMP_OK || step.len > out.length) {
+                                    match (step.status != COMP_OK || step.len > out.length) {
                                         true -> step,
                                         false -> validate_plan_rows_loop(rows, row_count, candidates, cand_count, index + 1u64, step.len, out)
                                     }
@@ -173,7 +176,8 @@ machine validate_plan_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selected_plan_export_positions(
@@ -186,18 +190,19 @@ public machine selected_plan_export_positions(
     unresolved_install_dep_count: u64,
     out: @mutable [u64]
 ) -> SelectedExportPositionsOutcome
-    requires row_count <= rows.length && cand_count <= candidates.length {
-    transition (!has_provider_type) {
+    requires row_count <= rows.length && cand_count <= candidates.length
+{
+    let selected_outcome: SelectedExportPositionsOutcome = match (!has_provider_type) {
         true -> SelectedExportPositionsOutcome { status: COMP_ERR_EMPTY_PROVIDER_TYPE, len: 0u64 },
         false -> {
-            transition (row_count == 0u64 || !schema_valid) {
+            match (row_count == 0u64 || !schema_valid) {
                 true -> SelectedExportPositionsOutcome { status: COMP_ERR_INVALID_PLAN, len: 0u64 },
                 false -> {
                     let outcome: SelectedExportPositionsOutcome = validate_plan_rows_loop(rows, row_count, candidates, cand_count, 0u64, 0u64, out);
-                    transition (outcome.status != COMP_OK) {
+                    match (outcome.status != COMP_OK) {
                         true -> outcome,
                         false -> {
-                            transition (unresolved_install_dep_count > 0u64) {
+                            match (unresolved_install_dep_count > 0u64) {
                                 true -> SelectedExportPositionsOutcome {
                                         status: COMP_ERR_UNRESOLVED_INSTALLATION_ROWS,
                                         len: outcome.len
@@ -209,7 +214,8 @@ public machine selected_plan_export_positions(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine component_import_matches(
@@ -229,8 +235,9 @@ machine count_matching_imports_loop(
     accumulator: u64
 ) -> u64
     requires import_count <= imports.length && index <= import_count && accumulator <= index
-    terminates by import_count - index {
-    transition (index >= import_count) {
+    terminates by import_count - index
+{
+    let outcome: u64 = match (index >= import_count) {
         true -> accumulator,
         false -> {
             let matched: bool8 = component_import_matches(imports[index], receiver_psi, plan_digest);
@@ -240,7 +247,8 @@ machine count_matching_imports_loop(
             };
             count_matching_imports_loop(imports, import_count, receiver_psi, plan_digest, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine imports_key_lt(
@@ -258,23 +266,25 @@ machine imports_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= imports.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            transition index == 0u64 {
+            match index == 0u64 {
                 true -> imports_sorted_loop(imports, count, 1u64),
                 false -> {
                     let prev: ComponentImportHeader = imports[index - 1u64];
                     let current: ComponentImportHeader = imports[index];
-                    transition imports_key_lt(current.receiver_psi, current.plan_digest, prev.receiver_psi, prev.plan_digest) {
+                    match imports_key_lt(current.receiver_psi, current.plan_digest, prev.receiver_psi, prev.plan_digest) {
                         true -> false,
                         false -> imports_sorted_loop(imports, count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine imports_lower_bound_loop(
@@ -286,18 +296,20 @@ machine imports_lower_bound_loop(
 ) -> u64
     requires lo <= hi && hi <= imports.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let row: ComponentImportHeader = imports[mid];
-            transition imports_key_lt(row.receiver_psi, row.plan_digest, receiver_psi, plan_digest) {
+            match imports_key_lt(row.receiver_psi, row.plan_digest, receiver_psi, plan_digest) {
                 true -> imports_lower_bound_loop(imports, mid + 1u64, hi, receiver_psi, plan_digest),
                 false -> imports_lower_bound_loop(imports, lo, mid, receiver_psi, plan_digest)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine imports_upper_bound_loop(
@@ -309,18 +321,20 @@ machine imports_upper_bound_loop(
 ) -> u64
     requires lo <= hi && hi <= imports.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let row: ComponentImportHeader = imports[mid];
-            transition !imports_key_lt(receiver_psi, plan_digest, row.receiver_psi, row.plan_digest) {
+            match !imports_key_lt(receiver_psi, plan_digest, row.receiver_psi, row.plan_digest) {
                 true -> imports_upper_bound_loop(imports, mid + 1u64, hi, receiver_psi, plan_digest),
                 false -> imports_upper_bound_loop(imports, lo, mid, receiver_psi, plan_digest)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_imports(
@@ -330,8 +344,9 @@ machine count_matching_imports(
     plan_digest: u64,
     imports_sorted: bool8
 ) -> u64
-    requires import_count <= imports.length {
-    transition imports_sorted {
+    requires import_count <= imports.length
+{
+    let outcome: u64 = match imports_sorted {
         false -> count_matching_imports_loop(imports, import_count, receiver_psi, plan_digest, 0u64, 0u64),
         true -> {
             let lb: u64 = imports_lower_bound_loop(imports, 0u64, import_count, receiver_psi, plan_digest);
@@ -341,7 +356,8 @@ machine count_matching_imports(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_key_lt(
@@ -358,7 +374,7 @@ machine plan_key_lt(
     b_app: u64,
     b_sch: u64
 ) -> bool8 {
-    match {
+    transition {
         a_tgt != b_tgt -> a_tgt < b_tgt,
         a_pkg != b_pkg -> a_pkg < b_pkg,
         a_id != b_id -> a_id < b_id,
@@ -374,16 +390,17 @@ machine plans_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= plans.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            transition index == 0u64 {
+            match index == 0u64 {
                 true -> plans_sorted_loop(plans, count, 1u64),
                 false -> {
                     let position: SelectedPlanDescriptor = plans[index - 1u64];
                     let third: SelectedPlanDescriptor = plans[index];
-                    transition plan_key_lt(
+                    match plan_key_lt(
                             third.target_id,
                             third.provider_package_hash,
                             third.provider_identity_hash,
@@ -403,7 +420,8 @@ machine plans_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plans_lower_bound_loop(
@@ -414,13 +432,14 @@ machine plans_lower_bound_loop(
 ) -> u64
     requires lo <= hi && hi <= plans.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let position: SelectedPlanDescriptor = plans[mid];
-            transition plan_key_lt(
+            match plan_key_lt(
                     position.target_id,
                     position.provider_package_hash,
                     position.provider_identity_hash,
@@ -438,7 +457,8 @@ machine plans_lower_bound_loop(
                 false -> plans_lower_bound_loop(plans, lo, mid, choice)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine digests_sorted_loop(
@@ -447,21 +467,23 @@ machine digests_sorted_loop(
     index: u64
 ) -> bool8
     requires byte_length <= digests.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false -> {
-            transition index == 0u64 {
+            match index == 0u64 {
                 true -> digests_sorted_loop(digests, byte_length, 1u64),
                 false -> {
-                    transition digests[index - 1u64] > digests[index] {
+                    match digests[index - 1u64] > digests[index] {
                         true -> false,
                         false -> digests_sorted_loop(digests, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_digest_sorted_loop(
@@ -471,23 +493,25 @@ machine contains_digest_sorted_loop(
     target: u64
 ) -> bool8
     requires lo <= hi && hi <= digests.length
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let value: u64 = digests[mid];
-            transition value == target {
+            match value == target {
                 true -> true,
                 false -> {
-                    transition value < target {
+                    match value < target {
                         true -> contains_digest_sorted_loop(digests, mid + 1u64, hi, target),
                         false -> contains_digest_sorted_loop(digests, lo, mid, target)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_digest_loop(
@@ -497,16 +521,18 @@ machine contains_digest_loop(
     index: u64
 ) -> bool8
     requires byte_length <= digests.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (digests[index] == target) {
+            match (digests[index] == target) {
                 true -> true,
                 false -> contains_digest_loop(digests, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_imports_required_loop(
@@ -519,20 +545,22 @@ machine check_all_imports_required_loop(
     index: u64
 ) -> bool8
     requires import_count <= imports.length && req_len <= required.length && index <= import_count
-    terminates by import_count - index {
-    transition (index >= import_count) {
+    terminates by import_count - index
+{
+    let outcome: bool8 = match (index >= import_count) {
         true -> true,
         false -> {
             let has_digest: bool8 = match req_sorted {
                 true -> contains_digest_sorted_loop(required, 0u64, req_len, imports[index].plan_digest),
                 false -> contains_digest_loop(required, req_len, imports[index].plan_digest, 0u64)
             };
-            transition (imports[index].receiver_psi != receiver_psi || !has_digest) {
+            match (imports[index].receiver_psi != receiver_psi || !has_digest) {
                 true -> false,
                 false -> check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, req_sorted, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_choice_plans_sorted_loop(
@@ -548,24 +576,25 @@ machine match_choice_plans_sorted_loop(
     required: @mutable [u64]
 ) -> LocalAdaptersCheckOutcome
     requires plan_count <= plans.length && import_count <= imports.length && plan_idx <= plan_count && req_len <= required.length
-    terminates by plan_count - plan_idx {
-    transition (plan_idx >= plan_count) {
+    terminates by plan_count - plan_idx
+{
+    let outcome: LocalAdaptersCheckOutcome = match (plan_idx >= plan_count) {
         true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
         false -> {
             let plan: SelectedPlanDescriptor = plans[plan_idx];
             let matched: bool8 = plan.target_id == choice.target_id && plan.provider_package_hash == choice.provider_package_hash && plan.provider_identity_hash == choice.provider_identity_hash
                 && plan.provider_decl_hash == choice.provider_decl_hash && plan.provider_app_hash == choice.provider_app_hash && plan.schema_hash == choice.schema_hash;
-            transition (!matched) {
+            match (!matched) {
                 true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
                 false -> {
                     let count: u64 = count_matching_imports(imports, import_count, receiver_psi, plan.plan_digest, imports_sorted);
-                    transition (count != 1u64) {
+                    match (count != 1u64) {
                         true -> LocalAdaptersCheckOutcome {
                                 status: COMP_ERR_INDEPENDENT_IMPORT_MISSING,
                                 imported_len: req_len
                             },
                         false -> {
-                            transition (req_len >= required.length) {
+                            match (req_len >= required.length) {
                                 true -> LocalAdaptersCheckOutcome { status: COMP_ERR_CAPACITY, imported_len: req_len },
                                 false -> {
                                     required[req_len] = plan.plan_digest;
@@ -588,7 +617,8 @@ machine match_choice_plans_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_choice_plans_loop(
@@ -604,25 +634,26 @@ machine match_choice_plans_loop(
     required: @mutable [u64]
 ) -> LocalAdaptersCheckOutcome
     requires plan_count <= plans.length && import_count <= imports.length && plan_idx <= plan_count && req_len <= required.length
-    terminates by plan_count - plan_idx {
-    transition (plan_idx >= plan_count) {
+    terminates by plan_count - plan_idx
+{
+    let outcome: LocalAdaptersCheckOutcome = match (plan_idx >= plan_count) {
         true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
         false -> {
             let plan: SelectedPlanDescriptor = plans[plan_idx];
             let matched: bool8 = plan.target_id == choice.target_id && plan.provider_package_hash == choice.provider_package_hash && plan.provider_identity_hash == choice.provider_identity_hash
                 && plan.provider_decl_hash == choice.provider_decl_hash && plan.provider_app_hash == choice.provider_app_hash && plan.schema_hash == choice.schema_hash;
-            transition (!matched) {
+            match (!matched) {
                 true ->
                     match_choice_plans_loop(receiver_psi, choice, plans, plan_count, imports, import_count, imports_sorted, plan_idx + 1u64, req_len, required),
                 false -> {
                     let count: u64 = count_matching_imports(imports, import_count, receiver_psi, plan.plan_digest, imports_sorted);
-                    transition (count != 1u64) {
+                    match (count != 1u64) {
                         true -> LocalAdaptersCheckOutcome {
                                 status: COMP_ERR_INDEPENDENT_IMPORT_MISSING,
                                 imported_len: req_len
                             },
                         false -> {
-                            transition (req_len >= required.length) {
+                            match (req_len >= required.length) {
                                 true -> LocalAdaptersCheckOutcome { status: COMP_ERR_CAPACITY, imported_len: req_len },
                                 false -> {
                                     required[req_len] = plan.plan_digest;
@@ -645,7 +676,8 @@ machine match_choice_plans_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_independent_imports_loop(
@@ -668,18 +700,19 @@ machine collect_independent_imports_loop(
         && import_count <= imports.length
         && choice_idx <= choice_count
         && req_len <= required.length
-    terminates by choice_count - choice_idx {
-    transition (choice_idx >= choice_count) {
+    terminates by choice_count - choice_idx
+{
+    let outcome: LocalAdaptersCheckOutcome = match (choice_idx >= choice_count) {
         true -> {
             let req_sorted: bool8 = digests_sorted_loop(required, req_len, 0u64);
-            transition (req_len != import_count || !check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, req_sorted, 0u64)) {
+            match (req_len != import_count || !check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, req_sorted, 0u64)) {
                 true -> LocalAdaptersCheckOutcome { status: COMP_ERR_IMPORT_ROSTER_DRIFT, imported_len: req_len },
                 false -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len }
             }
         },
         false -> {
             let choice: ProviderSelectionChoice = choices[choice_idx];
-            transition (choice.target_id != target_id) {
+            match (choice.target_id != target_id) {
                 true ->
                     collect_independent_imports_loop(
                         receiver_psi,
@@ -697,10 +730,10 @@ machine collect_independent_imports_loop(
                         required
                     ),
                 false -> {
-                    transition (choice.composition_mode > COMP_MODE_INDEPENDENT) {
+                    match (choice.composition_mode > COMP_MODE_INDEPENDENT) {
                         true -> LocalAdaptersCheckOutcome { status: COMP_ERR_INVALID_PLAN, imported_len: req_len },
                         false -> {
-                            transition (choice.composition_mode != COMP_MODE_INDEPENDENT) {
+                            match (choice.composition_mode != COMP_MODE_INDEPENDENT) {
                                 true ->
                                     collect_independent_imports_loop(
                                         receiver_psi,
@@ -748,7 +781,7 @@ machine collect_independent_imports_loop(
                                                 required
                                             )
                                     };
-                                    transition (step.status != COMP_OK || step.imported_len > required.length) {
+                                    match (step.status != COMP_OK || step.imported_len > required.length) {
                                         true -> step,
                                         false ->
                                             collect_independent_imports_loop(
@@ -774,7 +807,8 @@ machine collect_independent_imports_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_local_adapters_roster(
@@ -788,7 +822,8 @@ public machine validate_local_adapters_roster(
     import_count: u64,
     out_imported_digests: @mutable [u64]
 ) -> LocalAdaptersCheckOutcome
-    requires choice_count <= choices.length && plan_count <= plans.length && import_count <= imports.length {
+    requires choice_count <= choices.length && plan_count <= plans.length && import_count <= imports.length
+{
     let plans_sorted: bool8 = plans_sorted_loop(plans, plan_count, 0u64);
     let imports_sorted: bool8 = imports_sorted_loop(imports, import_count, 0u64);
     collect_independent_imports_loop(
@@ -821,10 +856,11 @@ machine find_one_component_app_loop(
     found_idx: u64
 ) -> ComponentCallAdmissionResult
     requires app_count <= apps.length && index <= app_count && found_count <= index && found_idx <= app_count
-    terminates by app_count - index {
-    transition (index >= app_count) {
+    terminates by app_count - index
+{
+    let outcome: ComponentCallAdmissionResult = match (index >= app_count) {
         true -> {
-            transition (found_count == 0u64) {
+            match (found_count == 0u64) {
                 true -> ComponentCallAdmissionResult {
                         status: COMP_ERR_CALLING_APP_MISSING,
                         export_id: 0u64,
@@ -832,7 +868,7 @@ machine find_one_component_app_loop(
                         application_index: app_count
                     },
                 false -> {
-                    transition (found_count > 1u64 || found_idx >= app_count) {
+                    match (found_count > 1u64 || found_idx >= app_count) {
                         true ->
                             ComponentCallAdmissionResult {
                                 status: COMP_ERR_CALLING_APP_COMPETING,
@@ -841,7 +877,7 @@ machine find_one_component_app_loop(
                                 application_index: app_count
                             },
                         false -> {
-                            transition (has_expected && apps[found_idx].report_fingerprint != expected_fingerprint) {
+                            match (has_expected && apps[found_idx].report_fingerprint != expected_fingerprint) {
                                 true ->
                                     ComponentCallAdmissionResult {
                                         status: COMP_ERR_STALE_REPORT_FINGERPRINT,
@@ -868,7 +904,7 @@ machine find_one_component_app_loop(
                 false -> row.is_native_policy
             };
             let matched: bool8 = row.abi_hash == abi_hash && row.target_id == target_id && policy_ok;
-            transition (matched) {
+            match (matched) {
                 true ->
                     find_one_component_app_loop(
                         apps,
@@ -897,7 +933,8 @@ machine find_one_component_app_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_native_component_call(
@@ -918,8 +955,9 @@ public machine admit_native_component_call(
     receiver_apps: @[ComponentCallingApp],
     receiver_app_count: u64
 ) -> ComponentCallAdmissionResult
-    requires imp.call_count <= imp_calls.length && producer_app_count <= producer_apps.length && receiver_app_count <= receiver_apps.length {
-    transition (export_index >= imp.call_count) {
+    requires imp.call_count <= imp_calls.length && producer_app_count <= producer_apps.length && receiver_app_count <= receiver_apps.length
+{
+    let outcome: ComponentCallAdmissionResult = match (export_index >= imp.call_count) {
         true -> ComponentCallAdmissionResult {
                 status: COMP_ERR_EXPORT_INDEX_ABSENT,
                 export_id: 0u64,
@@ -928,8 +966,8 @@ public machine admit_native_component_call(
             },
         false -> {
             let entry: ComponentExportCallEntry = imp_calls[export_index];
-            transition (imp.plan_digest != plan_digest || imp.component_artifact != producer_artifact || producer_target_id != plan_target_id
-                    || !producer_root_is_component || producer_root_export_id != entry.export_id) {
+            match (imp.plan_digest != plan_digest || imp.component_artifact != producer_artifact || producer_target_id != plan_target_id || !producer_root_is_component
+                    || producer_root_export_id != entry.export_id) {
                 true -> ComponentCallAdmissionResult {
                         status: COMP_ERR_PRODUCER_MISMATCH,
                         export_id: 0u64,
@@ -949,7 +987,7 @@ public machine admit_native_component_call(
                         0u64,
                         producer_app_count
                     );
-                    transition (prod_res.status != COMP_OK || prod_res.application_index >= producer_app_count) {
+                    match (prod_res.status != COMP_OK || prod_res.application_index >= producer_app_count) {
                         true -> prod_res,
                         false -> {
                             let recv_res: ComponentCallAdmissionResult = find_one_component_app_loop(
@@ -964,12 +1002,12 @@ public machine admit_native_component_call(
                                 0u64,
                                 receiver_app_count
                             );
-                            transition (recv_res.status != COMP_OK || recv_res.application_index >= receiver_app_count) {
+                            match (recv_res.status != COMP_OK || recv_res.application_index >= receiver_app_count) {
                                 true -> recv_res,
                                 false -> {
                                     let position: ComponentCallingApp = producer_apps[prod_res.application_index];
                                     let range_value: ComponentCallingApp = receiver_apps[recv_res.application_index];
-                                    transition (position.abi_hash != range_value.abi_hash || position.target_id != range_value.target_id || position.is_native_policy != range_value.is_native_policy
+                                    match (position.abi_hash != range_value.abi_hash || position.target_id != range_value.target_id || position.is_native_policy != range_value.is_native_policy
                                             || position.commitment != range_value.commitment || position.report_fingerprint != range_value.report_fingerprint
                                             || position.dispatch_only_formal || range_value.dispatch_only_formal || position.recomputed_commitment != position.commitment
                                             || range_value.recomputed_commitment != range_value.commitment) {
@@ -995,5 +1033,6 @@ public machine admit_native_component_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }

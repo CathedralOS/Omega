@@ -22,12 +22,13 @@ public machine origin_set_contains(
     target: u64
 ) -> bool8 {
     let position: u64 = |sorted_keys|::lower_bound(origins, target);
-    transition position < origins.length {
+    let outcome: bool8 = match position < origins.length {
         false -> false,
         true -> {
             origins[position] == target
         }
-    }
+    };
+    outcome
 }
 
 // A duplicate succeeds with unchanged length even if the buffer is full.
@@ -37,12 +38,13 @@ public machine origin_set_insert(
     origin: u64
 ) -> OriginSetResult
     requires count <= storage.length
-    ensures result.length <= storage.length {
+    ensures result.length <= storage.length
+{
     let position: u64 = |sorted_keys|::insertion_position(@storage[..count], origin);
-    transition position < count && storage[position] == origin {
+    let outcome: OriginSetResult = match position < count && storage[position] == origin {
         true -> OriginSetResult { ok: true, length: count },
         false -> {
-            transition position <= count && count < storage.length {
+            match position <= count && count < storage.length {
                 false -> OriginSetResult { ok: false, length: 0u64 },
                 true -> {
                     |sorted_keys|::shift_and_insert(storage, position, count, origin);
@@ -50,7 +52,8 @@ public machine origin_set_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extend_origins(
@@ -62,17 +65,19 @@ machine extend_origins(
     requires count <= storage.length
     requires position <= origins.length
     ensures result.length <= storage.length
-    terminates by origins.length - position {
-    transition position < origins.length {
+    terminates by origins.length - position
+{
+    let outcome: OriginSetResult = match position < origins.length {
         false -> OriginSetResult { ok: true, length: count },
         true -> {
             let updated: OriginSetResult = origin_set_insert(storage, count, origins[position]);
-            transition updated.ok {
+            match updated.ok {
                 false -> updated,
                 true -> extend_origins(storage, updated.length, origins, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine origin_set_extend_slice(
@@ -81,7 +86,8 @@ public machine origin_set_extend_slice(
     origins: @[u64]
 ) -> OriginSetResult
     requires count <= storage.length
-    ensures result.length <= storage.length {
+    ensures result.length <= storage.length
+{
     extend_origins(storage, count, origins, 0u64)
 }
 
@@ -89,7 +95,8 @@ public machine origin_set_from_slice(
     storage: @mutable [u64],
     origins: @[u64]
 ) -> OriginSetResult
-    ensures result.length <= storage.length {
+    ensures result.length <= storage.length
+{
     extend_origins(storage, 0u64, origins, 0u64)
 }
 
@@ -101,17 +108,18 @@ machine subset_scan(
 ) -> bool8
     requires left_index <= left.length
     requires right_index <= right.length
-    terminates by right.length - right_index {
-    transition left_index < left.length {
+    terminates by right.length - right_index
+{
+    let outcome: bool8 = match left_index < left.length {
         false -> true,
         true -> {
-            transition right_index < right.length && left.length - left_index <= right.length - right_index {
+            match right_index < right.length && left.length - left_index <= right.length - right_index {
                 false -> false,
                 true -> {
-                    transition left[left_index] == right[right_index] {
+                    match left[left_index] == right[right_index] {
                         true -> subset_scan(left, right, left_index + 1u64, right_index + 1u64),
                         false -> {
-                            transition left[left_index] > right[right_index] {
+                            match left[left_index] > right[right_index] {
                                 true -> subset_scan(left, right, left_index, right_index + 1u64),
                                 false -> false
                             }
@@ -120,7 +128,8 @@ machine subset_scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine origin_set_is_subset(
@@ -142,11 +151,12 @@ machine copy_remaining(
     requires position <= origins.length
     requires written <= storage.length
     ensures result.length <= storage.length
-    terminates by origins.length - position {
-    transition position < origins.length {
+    terminates by origins.length - position
+{
+    let outcome: OriginSetResult = match position < origins.length {
         false -> OriginSetResult { ok: true, length: written },
         true -> {
-            transition written < storage.length {
+            match written < storage.length {
                 false -> OriginSetResult { ok: false, length: 0u64 },
                 true -> {
                     storage[written] = origins[position];
@@ -154,7 +164,8 @@ machine copy_remaining(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both inputs are sorted and unique. Equal heads consume just one output slot.
@@ -170,26 +181,27 @@ machine merge_origins(
     requires right_index <= right.length
     requires written <= storage.length
     ensures result.length <= storage.length
-    terminates by storage.length - written {
-    transition left_index < left.length {
+    terminates by storage.length - written
+{
+    let outcome: OriginSetResult = match left_index < left.length {
         false -> copy_remaining(right, right_index, storage, written),
         true -> {
-            transition right_index < right.length {
+            match right_index < right.length {
                 false -> copy_remaining(left, left_index, storage, written),
                 true -> {
-                    transition written < storage.length {
+                    match written < storage.length {
                         false -> OriginSetResult { ok: false, length: 0u64 },
                         true -> {
                             let first: u64 = left[left_index];
                             let second: u64 = right[right_index];
-                            transition first > second {
+                            match first > second {
                                 true -> {
                                     storage[written] = second;
                                     merge_origins(left, right, left_index, right_index + 1u64, storage, written + 1u64)
                                 },
                                 false -> {
                                     storage[written] = first;
-                                    transition first == second {
+                                    match first == second {
                                         true -> merge_origins(left, right, left_index + 1u64, right_index + 1u64, storage, written + 1u64),
                                         false -> merge_origins(left, right, left_index + 1u64, right_index, storage, written + 1u64)
                                     }
@@ -200,7 +212,8 @@ machine merge_origins(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine origin_set_union(
@@ -208,7 +221,8 @@ public machine origin_set_union(
     right: @[u64],
     storage: @mutable [u64]
 ) -> OriginSetResult
-    ensures result.length <= storage.length {
+    ensures result.length <= storage.length
+{
     merge_origins(left, right, 0u64, 0u64, storage, 0u64)
 }
 
@@ -220,22 +234,23 @@ machine compare_origins(
 ) -> u64
     requires position <= left.length
     requires position <= right.length
-    terminates by left.length - position {
-    transition position < left.length {
+    terminates by left.length - position
+{
+    let outcome: u64 = match position < left.length {
         false -> {
-            transition position < right.length {
+            match position < right.length {
                 true -> 1u64,
                 false -> 0u64
             }
         },
         true -> {
-            transition position < right.length {
+            match position < right.length {
                 false -> 2u64,
                 true -> {
-                    transition left[position] == right[position] {
+                    match left[position] == right[position] {
                         true -> compare_origins(left, right, position + 1u64),
                         false -> {
-                            transition left[position] < right[position] {
+                            match left[position] < right[position] {
                                 true -> 1u64,
                                 false -> 2u64
                             }
@@ -244,7 +259,8 @@ machine compare_origins(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine origin_set_cmp(

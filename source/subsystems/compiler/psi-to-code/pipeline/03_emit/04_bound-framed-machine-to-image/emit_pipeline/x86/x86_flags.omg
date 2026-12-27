@@ -10,7 +10,7 @@ machine event(
     row: @|bound|::BoundInstructionEntry
 ) -> u8 {
     let operation: u8 = row.opcode;
-    match {
+    transition {
         row.reads_flags || operation == |machine_forms|::OP_MAT_BOOL || operation == |machine_forms|::OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
         operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_CMP_ZERO || operation == |machine_forms|::OP_TEST_RR || operation == |machine_forms|::OP_TEST_RI ->
             |flags|::FLAG_EVENT_WRITE,
@@ -24,14 +24,15 @@ public machine events(
     index: u64
 )
     requires rows.length == out.length && index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    match index == rows.length {
         true -> {},
         false -> {
             out[index] = event(@rows[index]);
             events(rows, out, index + 1)
         }
-    }
+    };
 }
 
 // Resolve a block ID inside one function's slice. Functions after index 0
@@ -41,14 +42,14 @@ machine find_block_slot(
     blocks: @[|bound|::BoundBlockEntry],
     id: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         id == 0u64 || blocks.length == 0u64 -> blocks.length,
         _ -> {
             let first_id: u64 = blocks[0u64].block_id;
-            transition id >= first_id {
+            match id >= first_id {
                 true -> {
                     let delta: u64 = id - first_id;
-                    transition delta < blocks.length && blocks[delta].block_id == id {
+                    match delta < blocks.length && blocks[delta].block_id == id {
                         true -> delta,
                         false -> scan(blocks, id, 0u64)
                     }
@@ -56,7 +57,8 @@ machine find_block_slot(
                 false -> scan(blocks, id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         blocks: @[|bound|::BoundBlockEntry],
@@ -66,7 +68,8 @@ machine find_block_slot(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
+        blocks.length - index
+    {
         transition {
             index == blocks.length -> blocks.length,
             blocks[index].block_id == id -> index,
@@ -80,17 +83,19 @@ machine first_event(
     index: u64
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index == rows.length {
         true -> |flags|::FLAG_EVENT_NONE,
         false -> {
             let effect: u8 = event(@rows[index]);
-            transition effect == |flags|::FLAG_EVENT_NONE {
+            match effect == |flags|::FLAG_EVENT_NONE {
                 true -> first_event(rows, index + 1),
                 false -> effect
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dead_after(
@@ -104,7 +109,8 @@ public machine dead_after(
 ) -> bool8
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
         && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+{
     first <= bf_blocks.length && count <= bf_blocks.length - first && walk(
         program,
         bf_blocks,
@@ -129,28 +135,29 @@ public machine dead_after(
         requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
             && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
             && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= bf_terminators.length -> false,
             _ -> {
                 let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
-                transition {
+                match {
                     term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                     term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                     _ -> {
                         let target: u64 = find_block_slot(blocks, term.taken_target_block);
-                        transition target < blocks.length {
+                        match target < blocks.length {
                             false -> false,
                             true -> {
                                 let block: @|bound|::BoundBlockEntry = @blocks[target];
                                 let start: u64 = block.instructions_start;
                                 let byte_length: u64 = block.instructions_len;
-                                transition {
+                                match {
                                     start > program.instruction_count || byte_length > program.instruction_count - start -> false,
                                     start > bf_instructions.length || byte_length > bf_instructions.length - start -> false,
                                     _ -> {
                                         let effect: u8 = first_event(@bf_instructions[start..start + byte_length], 0);
-                                        transition {
+                                        match {
                                             effect == |flags|::FLAG_EVENT_NONE ->
                                                 walk(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1),
                                             _ -> effect == |flags|::FLAG_EVENT_WRITE
@@ -162,7 +169,8 @@ public machine dead_after(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -179,8 +187,9 @@ public machine dead_after_cached(
     requires cache.length == count
     requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
         && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
-        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS {
-    transition first <= bf_blocks.length && count <= bf_blocks.length - first {
+        && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
+{
+    let outcome: bool8 = match first <= bf_blocks.length && count <= bf_blocks.length - first {
         false -> false,
         true -> {
             let dead: bool8 = walk_cached(program, bf_blocks, bf_instructions, bf_terminators, @bf_blocks[first..first + count], first, slot, count, cache);
@@ -191,7 +200,8 @@ public machine dead_after_cached(
             fill_cached(program, bf_blocks, bf_instructions, bf_terminators, @bf_blocks[first..first + count], first, slot, count, code, cache);
             dead
         }
-    }
+    };
+    outcome
 
     machine walk_cached(
         program: @|bound|::BoundFramedMachineProgram,
@@ -209,35 +219,36 @@ public machine dead_after_cached(
         requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
             && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
             && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> false,
             _ -> {
                 let local_slot: u64 = slot - first;
                 let cached: u8 = cache[local_slot];
-                transition {
+                match {
                     cached == 1u8 || cached == 3u8 -> false,
                     cached == 2u8 -> true,
                     _ -> {
                         cache[local_slot] = 3u8;
                         let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
-                        transition {
+                        match {
                             term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
                             term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                             _ -> {
                                 let target: u64 = find_block_slot(blocks, term.taken_target_block);
-                                transition target < blocks.length {
+                                match target < blocks.length {
                                     false -> false,
                                     true -> {
                                         let block: @|bound|::BoundBlockEntry = @blocks[target];
                                         let start: u64 = block.instructions_start;
                                         let byte_length: u64 = block.instructions_len;
-                                        transition {
+                                        match {
                                             start > program.instruction_count || byte_length > program.instruction_count - start -> false,
                                             start > bf_instructions.length || byte_length > bf_instructions.length - start -> false,
                                             _ -> {
                                                 let effect: u8 = first_event(@bf_instructions[start..start + byte_length], 0);
-                                                transition {
+                                                match {
                                                     effect == |flags|::FLAG_EVENT_NONE ->
                                                         walk_cached(
                                                             program,
@@ -261,7 +272,8 @@ public machine dead_after_cached(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_cached(
@@ -281,21 +293,22 @@ public machine dead_after_cached(
         requires bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
             && bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
             && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        match {
             remaining == 0 || slot < first || slot - first >= blocks.length || slot >= bf_terminators.length -> {},
             _ -> {
                 let local_slot: u64 = slot - first;
-                transition cache[local_slot] == 3u8 {
+                match cache[local_slot] == 3u8 {
                     false -> {},
                     true -> {
                         cache[local_slot] = code;
                         let term: @|bound|::BoundTerminatorEntry = @bf_terminators[slot];
-                        transition term.terminator_kind == |machine_forms|::TERM_JUMP {
+                        match term.terminator_kind == |machine_forms|::TERM_JUMP {
                             false -> {},
                             true -> {
                                 let target: u64 = find_block_slot(blocks, term.taken_target_block);
-                                transition target < blocks.length {
+                                match target < blocks.length {
                                     false -> {},
                                     true ->
                                         fill_cached(
@@ -316,6 +329,6 @@ public machine dead_after_cached(
                     }
                 }
             }
-        }
+        };
     }
 }

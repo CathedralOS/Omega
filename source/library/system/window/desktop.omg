@@ -53,15 +53,16 @@ public boundary trait Desktop {
 machine byte_count(
     result: TextRead
 ) -> i64 {
-    transition result {
+    let outcome: i64 = match result {
         TextRead::Copied { length } -> {
-            transition length <= 9223372036854775807 {
+            match length <= 9223372036854775807 {
                 true -> length as i64,
                 false -> -1
             }
         },
         _ -> -1
-    }
+    };
+    outcome
 }
 
 machine valid_text(

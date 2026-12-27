@@ -17,10 +17,10 @@ machine entry_start(
         true -> call_site - 2u64,
         false -> call_site - 5u64
     };
-    transition second == call_site - 5u64 && elf[second] != 187u8 {
+    let outcome: u64 = match second == call_site - 5u64 && elf[second] != 187u8 {
         true -> 0u64,
         false -> {
-            transition elf[second - 2u64] == 49u8 && elf[second - 1u64] == 192u8 {
+            match elf[second - 2u64] == 49u8 && elf[second - 1u64] == 192u8 {
                 true -> second - 2u64,
                 false -> match elf[second - 5u64] == 184u8 {
                     true -> second - 5u64,
@@ -28,7 +28,8 @@ machine entry_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The helper precedes all functions. Compare the rel32 displacement as
@@ -44,15 +45,21 @@ public machine next_entry(
     reaches none {
     transition cursor >= 10u64 && cursor < elf.length && elf.length - cursor >= 5u64 {
         false -> elf.length,
-        true -> {
-            transition elf[cursor] == 232u8 && elf.length >= 4u64 && cursor + 1u64 <= elf.length - 4u64
+        true -> next_entry_advance(elf, helper, cursor)
+    }
+
+    machine next_entry_advance(elf: @[u8], helper: u64, cursor: u64) -> u64
+    terminates?
+    reaches none
+        requires cursor >= 10u64 && cursor < elf.length && elf.length - cursor >= 5u64 {
+            let selected_branch: bool8 = elf[cursor] == 232u8 && elf.length >= 4u64 && cursor + 1u64 <= elf.length - 4u64
                     && cursor + 5u64 <= 4294967295u64 && helper < cursor
-                    && (|buf|::read_u32_le(elf, cursor + 1u64) as u64) == 4294967296u64 - (cursor + 5u64 - helper) {
+                    && (|buf|::read_u32_le(elf, cursor + 1u64) as u64) == 4294967296u64 - (cursor + 5u64 - helper);
+            transition selected_branch {
                 true -> entry_start(elf, cursor),
                 false -> next_entry(elf, helper, cursor + 1u64)
             }
         }
-    }
 }
 
 machine hex_word(
@@ -72,13 +79,19 @@ machine hex_word(
         terminates by remaining
         reaches none {
         transition remaining > 0u64 {
-            true -> {
+            true -> fill_advance(word, value, remaining),
+            false -> {}
+        }
+
+        machine fill_advance(word: @mutable [u8; 8], value: u64, remaining: u64)
+        requires remaining <= 8u64
+        terminates by remaining
+        reaches none
+            requires remaining > 0u64 {
                 let digits: @[u8] = "0123456789abcdef";
                 word[remaining - 1u64] = digits[value & 15u64];
                 fill(word, value >> 4u64, remaining - 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -97,7 +110,14 @@ machine valid_name(
         reaches none {
         transition index < name.length {
             false -> index > 0u64,
-            true -> {
+            true -> check_byte_advance(name, index)
+        }
+
+        machine check_byte_advance(name: @[u8], index: u64) -> bool8
+        requires index <= name.length
+        terminates by name.length - index
+        reaches none
+            requires index < name.length {
                 let byte: u8 = name[index];
                 transition byte == 36u8 || byte == 95u8 || (byte >= 48u8 && byte <= 57u8)
                         || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) {
@@ -105,7 +125,6 @@ machine valid_name(
                     false -> false
                 }
             }
-        }
     }
 }
 
@@ -115,7 +134,7 @@ machine publish(
     terminates?
     reaches |proc|::StandardOutput {
     let label: |states|::Label = |states|::lookup(name, source);
-    transition {
+    let outcome: bool8 = match {
         label in |states|::Label::Invalid -> false,
         !emit -> true,
         _ -> {
@@ -125,7 +144,7 @@ machine publish(
             |console|::Console::write(" ");
             match label {
                 |states|::Label::State { offset, first, end } -> {
-                    transition first < end && end <= source.length {
+                    match first < end && end <= source.length {
                         true -> {
                             |console|::Console::write(@source[first..end]);
                             |console|::Console::write("@0x");
@@ -142,7 +161,8 @@ machine publish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Delta emits one top-level definition per line in image order. Validate
@@ -171,27 +191,46 @@ machine walk(
         reaches |proc|::StandardOutput {
         transition entry > helper && entry < elf.length && start < gamma.length {
             false -> false,
-            true -> {
-                match |buf|::bytes_find_from(gamma, " ", start) {
+            true -> row_advance(gamma, elf, source, helper, emit, start, entry)
+        }
+
+        machine row_advance(gamma: @[u8], elf: @[u8], source: @[u8], helper: u64, emit: bool8, start: u64, entry: u64) -> bool8
+        terminates?
+        reaches |proc|::StandardOutput
+            requires entry > helper && entry < elf.length && start < gamma.length {
+                let selected_branch: |buf|::FindOutcome = |buf|::bytes_find_from(gamma, " ", start);
+                transition selected_branch {
                     |buf|::FindOutcome::Missing -> false,
-                    |buf|::FindOutcome::Found { offset as end } -> {
+                    |buf|::FindOutcome::Found { offset as end } -> row_step_2(gamma, elf, source, helper, emit, start, entry, end)
+                }
+
+                machine row_step_2(gamma: @[u8], elf: @[u8], source: @[u8], helper: u64, emit: bool8, start: u64, entry: u64, end: u64) -> bool8
+        terminates?
+        reaches |proc|::StandardOutput
+            requires entry > helper && entry < elf.length && start < gamma.length {
                         let next: u64 = next_entry(elf, helper, entry +| 15u64);
-                        transition end > start && end <= gamma.length && next > entry && next <= elf.length && entry <= 4290772991u64
+                        let selected_branch: bool8 = end > start && end <= gamma.length && next > entry && next <= elf.length && entry <= 4290772991u64
                                 && valid_name(@gamma[start..end])
-                                && publish(emit, 4194304u64 + entry, next - entry, @gamma[start..end], source) {
+                                && publish(emit, 4194304u64 + entry, next - entry, @gamma[start..end], source);
+                        transition selected_branch {
                             false -> false,
-                            true -> {
-                                match |buf|::bytes_find_from(gamma, "\x0a(def ", end) {
+                            true -> row_step_3(gamma, elf, source, helper, emit, start, entry, end, selected_branch, next)
+                        }
+
+                        machine row_step_3(gamma: @[u8], elf: @[u8], source: @[u8], helper: u64, emit: bool8, start: u64, entry: u64, end: u64, selected_branch: bool8, next: u64) -> bool8
+        terminates?
+        reaches |proc|::StandardOutput
+            requires entry > helper && entry < elf.length && start < gamma.length
+                            requires selected_branch {
+                                let selected_branch_next: |buf|::FindOutcome = |buf|::bytes_find_from(gamma, "\x0a(def ", end);
+                                transition selected_branch_next {
                                     |buf|::FindOutcome::Missing -> next == elf.length,
                                     |buf|::FindOutcome::Found { offset } ->
                                         row(gamma, elf, source, helper, emit, offset +| 6u64, next)
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -202,7 +241,7 @@ public machine write_map(
 ) -> bool8
     terminates?
     reaches |proc|::StandardOutput {
-    transition elf.length >= 128u64 && elf.length <= 2147483647u64
+    let outcome: bool8 = match elf.length >= 128u64 && elf.length <= 2147483647u64
             && |buf|::bytes_starts_with(elf, "\x7fELF\x02\x01")
             && |buf|::read_u32_le(elf, 16u64) == 4063234u32
             && |buf|::read_u64_le(elf, 80u64) == 4194304u64
@@ -215,5 +254,6 @@ public machine write_map(
                 |buf|::FindOutcome::Found { offset } -> walk(gamma, elf, source, offset, false) && walk(gamma, elf, source, offset, true)
             }
         }
-    }
+    };
+    outcome
 }

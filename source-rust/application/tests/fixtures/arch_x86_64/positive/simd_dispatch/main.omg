@@ -154,10 +154,10 @@ machine check_sse2_and_memory()
 machine check_ssse3()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) {
         true -> run(),
         false -> skip()
-    }
+    };
 
     machine run()
         requires |x86|::cpu_supports(|x86|::Feature::Ssse3)
@@ -184,10 +184,10 @@ machine check_ssse3()
 machine check_sse4()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Sse4_2) {
+    match |x86|::cpu_supports(|x86|::Feature::Sse4_2) {
         true -> run(),
         false -> skip()
-    }
+    };
 
     machine run()
         requires |x86|::cpu_supports(|x86|::Feature::Sse4_2)
@@ -217,10 +217,10 @@ machine check_sse4()
 machine check_avx2_and_fma()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> run_avx2(),
         false -> skip()
-    }
+    };
 
     machine run_avx2()
         requires |x86|::cpu_supports(|x86|::Feature::Avx2)
@@ -244,10 +244,10 @@ machine check_avx2_and_fma()
         let total: f32 = |avx|::mm256_hsum_ps(@added_f);
         assert_true(total == 32.0f32);
 
-        transition |x86|::cpu_supports(|x86|::Feature::Fma) {
+        match |x86|::cpu_supports(|x86|::Feature::Fma) {
             true -> run_fma(@splat_f, @added_f),
             false -> skip()
-        }
+        };
     }
 
     machine run_fma(
@@ -270,10 +270,10 @@ machine check_avx2_and_fma()
 machine check_pclmul()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Pclmulqdq) {
+    match |x86|::cpu_supports(|x86|::Feature::Pclmulqdq) {
         true -> run_pclmul(),
         false -> skip()
-    }
+    };
 
     machine run_pclmul()
         requires |x86|::cpu_supports(|x86|::Feature::Pclmulqdq)
@@ -294,10 +294,10 @@ machine check_pclmul()
 machine check_f16c()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::F16c) {
+    match |x86|::cpu_supports(|x86|::Feature::F16c) {
         true -> run_f16c(),
         false -> skip()
-    }
+    };
 
     machine run_f16c()
         requires |x86|::cpu_supports(|x86|::Feature::F16c)
@@ -319,10 +319,10 @@ machine check_f16c()
 machine check_avx512()
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx512f) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx512f) {
         true -> run_avx512(),
         false -> skip()
-    }
+    };
 
     machine run_avx512()
         requires |x86|::cpu_supports(|x86|::Feature::Avx512f)

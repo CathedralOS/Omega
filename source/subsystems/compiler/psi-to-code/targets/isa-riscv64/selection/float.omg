@@ -83,14 +83,16 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match count < out.length {
         true -> {
             out[count] = inst;
             count + 1u64
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::float_predicate_mask`.
@@ -98,7 +100,7 @@ machine push_selected(
 public machine rv_float_predicate_mask(
     pred_op: u8
 ) -> i64 {
-    match pred_op {
+    transition pred_op {
         0u8 -> 768i64,
         1u8 -> 129i64,
         2u8 -> 126i64,
@@ -113,7 +115,7 @@ public machine rv_float_from_int_convert_op(
     precision: u8,
     is_signed: bool8
 ) -> u8 {
-    match precision == |enc|::FP_SINGLE {
+    let outcome: u8 = match precision == |enc|::FP_SINGLE {
         true ->
             match is_signed {
                 true -> |enc|::FP_CVT_S_L,
@@ -124,7 +126,8 @@ public machine rv_float_from_int_convert_op(
                 true -> |enc|::FP_CVT_D_L,
                 false -> |enc|::FP_CVT_D_LU
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::float_to_int_convert_op`.
@@ -132,7 +135,7 @@ public machine rv_float_to_int_convert_op(
     precision: u8,
     is_signed: bool8
 ) -> u8 {
-    match precision == |enc|::FP_SINGLE {
+    let outcome: u8 = match precision == |enc|::FP_SINGLE {
         true ->
             match is_signed {
                 true -> |enc|::FP_CVT_L_S,
@@ -143,7 +146,8 @@ public machine rv_float_to_int_convert_op(
                 true -> |enc|::FP_CVT_L_D,
                 false -> |enc|::FP_CVT_LU_D
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::trapping_float_to_int_bounds`.
@@ -158,7 +162,7 @@ public machine rv_trapping_float_to_int_bounds(
         lower_bits: 0i64,
         upper_bits: 0i64
     };
-    match precision == |enc|::FP_SINGLE {
+    let outcome: RvFloatRangeBounds = match precision == |enc|::FP_SINGLE {
         true ->
             match is_signed {
                 false ->
@@ -277,7 +281,8 @@ public machine rv_trapping_float_to_int_bounds(
                         _ -> invalid
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of branchless `selection/float.rs` predicate lowering:
@@ -291,9 +296,10 @@ public machine rv_select_float_predicate_into(
     pred_op: u8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let mask: i64 = rv_float_predicate_mask(pred_op);
-    transition mask == 0i64 {
+    let outcome: u64 = match mask == 0i64 {
         true -> count,
         _ -> {
             let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -363,7 +369,8 @@ public machine rv_select_float_predicate_into(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mask_bool_into(
@@ -374,7 +381,8 @@ machine emit_mask_bool_into(
     bitmask: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let c1: u64 = push_selected(
         out,
@@ -435,7 +443,8 @@ public machine rv_select_float_classify_word_into(
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -574,11 +583,12 @@ public machine rv_select_float_result_policy_into(
     label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
-    transition policy_kind == FPOLICY_TRAPPING {
+    let outcome: u64 = match policy_kind == FPOLICY_TRAPPING {
         true -> {
             let c1: u64 = push_selected(
                 out,
@@ -802,7 +812,8 @@ public machine rv_select_float_result_policy_into(
             );
             |prog|::rv_select_float_copy_into(out, c9, dest, ftemp)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of jump-free `selection/float.rs` Minimum / Maximum lowering.
@@ -817,7 +828,8 @@ public machine rv_select_float_minmax_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
@@ -893,11 +905,12 @@ machine emit_saturating_narrow_clamp_into(
     in_range_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second_reg: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    transition is_signed {
+    let outcome: u64 = match is_signed {
         true -> {
             let c1: u64 = push_selected(
                 out,
@@ -1110,7 +1123,8 @@ machine emit_saturating_narrow_clamp_into(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::Selector::truncate_float_to_integer`
@@ -1126,9 +1140,10 @@ public machine rv_select_truncate_float_to_integer_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let bounds: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
-    transition !bounds.valid {
+    let outcome: u64 = match !bounds.valid {
         true -> count,
         _ -> {
             let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -1255,7 +1270,7 @@ public machine rv_select_truncate_float_to_integer_into(
                 },
                 2u8 -> {
                     let fbounds: RvFloatRangeBounds = rv_trapping_float_to_int_bounds(precision, bounds.is_signed, bounds.bits);
-                    transition !fbounds.valid {
+                    match !fbounds.valid {
                         true -> count,
                         _ -> {
                             let lower_cmp: u8 = match fbounds.lower_strict {
@@ -1382,7 +1397,8 @@ public machine rv_select_truncate_float_to_integer_into(
                 _ -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::nearest_float_arithmetic` straight-line emitters.
@@ -1398,10 +1414,11 @@ public machine rv_select_float_nearest_op_into(
     arg2: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let ftemp: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FT0);
-    match arith_op {
+    let outcome: u64 = match arith_op {
         0u8 ->
             push_selected(
                 out,
@@ -1612,5 +1629,6 @@ public machine rv_select_float_nearest_op_into(
                 }
             ),
         _ -> count
-    }
+    };
+    outcome
 }

@@ -89,7 +89,8 @@ public machine encode(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let empty_imports: [AlphaPackageSymbol; 0] = [];
     encode_with_imports(
         program,
@@ -127,10 +128,11 @@ public machine encode_with_imports(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
-    transition {
+    let outcome: Outcome = match {
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             Outcome::Unsupported,
         _ -> {
@@ -150,7 +152,7 @@ public machine encode_with_imports(
                     ),
                 false -> true
             };
-            transition {
+            match {
                 !generate(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, labels, functions) ->
                     Outcome::Unsupported,
                 tag.length > |tape|::MAX_BYTES || tag.length > out.length -> Outcome::BufferTooSmall,
@@ -158,7 +160,7 @@ public machine encode_with_imports(
                     let length: u64 = tag.length;
                     tag.length = 0;
                     tag.writing = true;
-                    transition generate(
+                    match generate(
                             @mutable tag,
                             out,
                             program,
@@ -180,7 +182,8 @@ public machine encode_with_imports(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes a package's functions at `base_address` without requiring a
@@ -208,12 +211,13 @@ public machine encode_package(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     mutable no_patches: [AlphaCallPatch; 0];
     mutable patch_cursor: PatchCursor;
-    transition {
+    let outcome: PackageOutcome = match {
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             PackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> PackageOutcome::SymbolBufferTooSmall,
@@ -239,7 +243,7 @@ public machine encode_package(
                     ),
                 false -> true
             };
-            transition {
+            match {
                 !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, false, @mutable no_patches[..], @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     PackageOutcome::Unsupported,
                 tag.length < base_address || tag.length > |tape|::MAX_BYTES || tag.length - base_address > out.length -> PackageOutcome::BufferTooSmall,
@@ -251,7 +255,7 @@ public machine encode_package(
                     tag.const_tracking = true;
                     |tape|::reset_const_cache(@mutable tag);
                     patch_cursor.count = 0u64;
-                    transition functions(
+                    match functions(
                             @mutable tag,
                             out,
                             program,
@@ -295,7 +299,8 @@ public machine encode_package(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes a package or function batch at `base_address` while recording
@@ -325,11 +330,12 @@ public machine encode_package_relocatable(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let order: SymbolOrder = check_symbols(imports);
     mutable tag: |tape|::Tape;
     mutable patch_cursor: PatchCursor;
-    transition {
+    let outcome: RelocatablePackageOutcome = match {
         !program_shape_valid(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows) || base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !imports_disjoint(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, 0u64) ->
             RelocatablePackageOutcome::Unsupported,
         exported_symbols.length < program.function_count -> RelocatablePackageOutcome::SymbolBufferTooSmall,
@@ -355,7 +361,7 @@ public machine encode_package_relocatable(
                     ),
                 false -> true
             };
-            transition {
+            match {
                 !functions(@mutable tag, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, true, pending_patches, @mutable patch_cursor, 0u64, labels, function_offsets) ->
                     RelocatablePackageOutcome::Unsupported,
                 tag.length < base_address -> RelocatablePackageOutcome::Unsupported,
@@ -370,7 +376,7 @@ public machine encode_package_relocatable(
                     tag.const_tracking = true;
                     |tape|::reset_const_cache(@mutable tag);
                     patch_cursor.count = 0u64;
-                    transition functions(
+                    match functions(
                             @mutable tag,
                             out,
                             program,
@@ -418,7 +424,8 @@ public machine encode_package_relocatable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates and applies all `patches` against `symbols` into `tape` (whose
@@ -432,7 +439,7 @@ public machine patch_package_calls(
     symbols: @[AlphaPackageSymbol]
 ) -> bool8 {
     let order: SymbolOrder = check_symbols(symbols);
-    transition base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !validate_call_patches(
+    let outcome: bool8 = match base_address > |tape|::MAX_BYTES || order in SymbolOrder::Invalid || !validate_call_patches(
             tape.length,
             base_address,
             patches,
@@ -442,7 +449,8 @@ public machine patch_package_calls(
         ) {
         true -> false,
         false -> apply_call_patches(tape, base_address, patches, symbols, order, 0u64)
-    }
+    };
+    outcome
 }
 
 // Emits the 31-byte Alpha bootstrap entry stub at tape offset 0 targeting
@@ -451,19 +459,20 @@ public machine encode_entry_stub(
     entry_address: u64,
     out: @mutable [u8]
 ) -> Outcome {
-    transition {
+    let outcome: Outcome = match {
         entry_address < |tape|::ENTRY_STUB_BYTES || entry_address >= |tape|::MAX_BYTES -> Outcome::Unsupported,
         out.length < |tape|::ENTRY_STUB_BYTES -> Outcome::BufferTooSmall,
         _ -> {
             mutable tag: |tape|::Tape;
             tag.writing = true;
             emit_entry_stub(@mutable tag, out, entry_address);
-            transition tag.length == |tape|::ENTRY_STUB_BYTES {
+            match tag.length == |tape|::ENTRY_STUB_BYTES {
                 true -> Outcome::Ready { length: tag.length },
                 false -> Outcome::Unsupported
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_entry_stub(
@@ -497,8 +506,9 @@ machine program_shape_valid(
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
     ensures !result
-        || (program.function_count > 0 && program.function_count <= bf_functions.length && program.block_count > 0 && program.block_count <= bf_blocks.length && program.instruction_count <= bf_instructions.length) {
-    transition {
+        || (program.function_count > 0 && program.function_count <= bf_functions.length && program.block_count > 0 && program.block_count <= bf_blocks.length && program.instruction_count <= bf_instructions.length)
+{
+    let outcome: bool8 = match {
         !program.admitted || program.target_arch != |bound|::BOUND_ARCH_ALPHA -> false,
         program.function_count == 0 || program.function_count > bf_functions.length -> false,
         program.block_count == 0 || program.block_count > bf_blocks.length -> false,
@@ -507,7 +517,8 @@ machine program_shape_valid(
                 true -> false,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 // Batches normally export strictly increasing IDs. Validate once, then
@@ -530,12 +541,13 @@ machine check_symbols(
         prefix: SymbolOrder
     ) -> SymbolOrder
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: SymbolOrder = match index == rows.length {
             true -> prefix,
             false -> {
                 let entry: AlphaPackageSymbol = rows[index];
-                transition {
+                match {
                     entry.address >= |tape|::MAX_BYTES || (entry.parameter_count as u64) > |bound|::MAX_PARAMETERS -> SymbolOrder::Invalid,
                     index == 0u64 || (prefix in SymbolOrder::Increasing && rows[index - 1u64].machine_id < entry.machine_id) ->
                         check(rows, index + 1u64, prefix),
@@ -543,7 +555,8 @@ machine check_symbols(
                     _ -> check(rows, index + 1u64, SymbolOrder::Unordered)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -568,8 +581,9 @@ machine imports_disjoint(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by bf_functions.length - index {
-    transition {
+    terminates by bf_functions.length - index
+{
+    let outcome: bool8 = match {
         index >= program.function_count || imports.length == 0u64 -> true,
         index >= bf_functions.length -> false,
         find_import(imports, order, bf_functions[index].machine_id).found -> false,
@@ -587,7 +601,8 @@ machine imports_disjoint(
                 order,
                 index + 1u64
             )
-    }
+    };
+    outcome
 }
 
 machine find_import(
@@ -595,17 +610,18 @@ machine find_import(
     order: SymbolOrder,
     id: u64
 ) -> ResolvedCallee
-    terminates by rows.length {
+    terminates by rows.length
+{
     let pivot: u64 = match order {
         SymbolOrder::Increasing -> rows.length / 2u64,
         SymbolOrder::Unordered -> 0u64,
         SymbolOrder::Invalid -> rows.length
     };
-    transition pivot < rows.length {
+    let outcome: ResolvedCallee = match pivot < rows.length {
         false -> ResolvedCallee { .. },
         true -> {
             let entry: AlphaPackageSymbol = rows[pivot];
-            transition {
+            match {
                 id == entry.machine_id ->
                     ResolvedCallee {
                         found: true,
@@ -617,7 +633,8 @@ machine find_import(
                 _ -> find_import(@rows[pivot + 1u64..], order, id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_call_patches(
@@ -629,25 +646,27 @@ machine validate_call_patches(
     index: u64
 ) -> bool8
     requires index <= patches.length
-    terminates by patches.length - index {
-    transition index >= patches.length {
+    terminates by patches.length - index
+{
+    let outcome: bool8 = match index >= patches.length {
         true -> true,
         false -> {
             let patch: AlphaCallPatch = patches[index];
             let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
-            transition {
+            match {
                 !resolved.found || resolved.parameter_count != (patch.parameter_count as u64) || resolved.indirect_result != patch.indirect_result -> false,
                 (patch.patch_offset as u64) < base_address -> false,
                 _ -> {
                     let rel: u64 = (patch.patch_offset as u64) - base_address;
-                    transition rel > tape_length || tape_length - rel < 8u64 {
+                    match rel > tape_length || tape_length - rel < 8u64 {
                         true -> false,
                         false -> validate_call_patches(tape_length, base_address, patches, symbols, order, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_word_le(
@@ -655,7 +674,8 @@ machine write_word_le(
     offset: u64,
     bits: u64
 )
-    requires tape.length >= 8u64 && offset <= tape.length - 8u64 {
+    requires tape.length >= 8u64 && offset <= tape.length - 8u64
+{
     tape[offset] = (bits & 255u64) as u8;
     tape[offset + 1u64] = ((bits >> 8u64) & 255u64) as u8;
     tape[offset + 2u64] = ((bits >> 16u64) & 255u64) as u8;
@@ -675,17 +695,18 @@ machine apply_call_patches(
     index: u64
 ) -> bool8
     requires index <= patches.length
-    terminates by patches.length - index {
-    transition index >= patches.length {
+    terminates by patches.length - index
+{
+    let outcome: bool8 = match index >= patches.length {
         true -> true,
         false -> {
             let patch: AlphaCallPatch = patches[index];
             let resolved: ResolvedCallee = find_import(symbols, order, patch.target_machine_id);
-            transition !resolved.found || (patch.patch_offset as u64) < base_address {
+            match !resolved.found || (patch.patch_offset as u64) < base_address {
                 true -> false,
                 false -> {
                     let rel: u64 = (patch.patch_offset as u64) - base_address;
-                    transition tape.length < 8u64 || rel > tape.length - 8u64 {
+                    match tape.length < 8u64 || rel > tape.length - 8u64 {
                         true -> false,
                         false -> {
                             write_word_le(tape, rel, resolved.address);
@@ -695,7 +716,8 @@ machine apply_call_patches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_call_patch(
@@ -705,7 +727,7 @@ machine record_call_patch(
     entry: AlphaCallPatch
 ) -> bool8 {
     let slot: u64 = patch_cursor.count;
-    transition {
+    let outcome: bool8 = match {
         writing && slot >= patches.length -> false,
         writing -> {
             patches[slot] = entry;
@@ -716,7 +738,8 @@ machine record_call_patch(
             patch_cursor.count = slot +% 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine record_deferred_call_patch(
@@ -728,7 +751,7 @@ machine record_deferred_call_patch(
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor
 ) -> bool8 {
-    match {
+    transition {
         !deferred -> true,
         patch_offset > 4294967295u64 || operation.call_arg_count > 255u16 -> false,
         _ ->
@@ -767,7 +790,8 @@ machine resolve_direct_callee(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let local_index: u64 = target (
         tag,
         program,
@@ -781,7 +805,7 @@ machine resolve_direct_callee(
         id,
         functions
     );
-    transition local_index < bf_functions.length && local_index < functions.length {
+    let outcome: ResolvedCallee = match local_index < bf_functions.length && local_index < functions.length {
         true -> {
             let func: |bound|::BoundFunctionEntry = bf_functions[local_index];
             ResolvedCallee {
@@ -792,7 +816,8 @@ machine resolve_direct_callee(
             }
         },
         false -> find_import(imports, order, id)
-    }
+    };
+    outcome
 }
 
 machine populate_exports(
@@ -817,12 +842,13 @@ machine populate_exports(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by program.function_count - index {
-    transition index < program.function_count && index < functions.length {
+    terminates by program.function_count - index
+{
+    let outcome: bool8 = match index < program.function_count && index < functions.length {
         false -> true,
         true -> {
             let func: |bound|::BoundFunctionEntry = bf_functions[index];
-            transition func.parameter_count <= 255u64 {
+            match func.parameter_count <= 255u64 {
                 false -> false,
                 true -> {
                     exported_symbols[index] = AlphaPackageSymbol {
@@ -848,7 +874,8 @@ machine populate_exports(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine functions_are_sorted(
@@ -873,7 +900,8 @@ machine functions_are_sorted(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index >= count -> true,
         bf_functions[index - 1u64].machine_id >= bf_functions[index].machine_id -> false,
@@ -913,7 +941,8 @@ machine target_linear(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
+    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
+{
     transition {
         index >= program.function_count || index >= bf_functions.length -> bf_functions.length,
         bf_functions[index].machine_id == id -> index,
@@ -941,14 +970,15 @@ machine target_bsearch(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by span {
-    transition span == 0u64 || lo >= bf_functions.length || span > bf_functions.length - lo {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 || lo >= bf_functions.length || span > bf_functions.length - lo {
         true -> bf_functions.length,
         false -> {
             let half: u64 = span / 2u64;
             let mid: u64 = lo + half;
             let mid_id: u64 = bf_functions[mid].machine_id;
-            transition {
+            match {
                 mid_id == id -> mid,
                 mid_id < id ->
                     target_bsearch(
@@ -980,7 +1010,8 @@ machine target_bsearch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine target(
@@ -1002,14 +1033,15 @@ machine target(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let count: u64 = match program.function_count <= bf_functions.length {
         true -> program.function_count,
         false -> bf_functions.length
     };
-    transition tag.functions_sorted {
+    let outcome: u64 = match tag.functions_sorted {
         true -> {
-            transition {
+            match {
                 id < count && bf_functions[id].machine_id == id -> id,
                 id > 0u64 && id - 1u64 < count && bf_functions[id - 1u64].machine_id == id -> id - 1u64,
                 _ ->
@@ -1029,7 +1061,8 @@ machine target(
             }
         },
         false -> target_linear(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, 0u64)
-    }
+    };
+    outcome
 }
 
 machine blocks_are_sorted(
@@ -1054,7 +1087,8 @@ machine blocks_are_sorted(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by end - index {
+    terminates by end - index
+{
     transition {
         index >= end -> true,
         bf_blocks[index - 1u64].block_id >= bf_blocks[index].block_id -> false,
@@ -1094,7 +1128,8 @@ machine block_index_linear(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || index >= bf_blocks.length -> bf_blocks.length,
         bf_blocks[index].block_id == id -> index,
@@ -1135,14 +1170,15 @@ machine block_bsearch(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by span {
-    transition span == 0u64 || lo >= bf_blocks.length || span > bf_blocks.length - lo {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 || lo >= bf_blocks.length || span > bf_blocks.length - lo {
         true -> bf_blocks.length,
         false -> {
             let half: u64 = span / 2u64;
             let mid: u64 = lo + half;
             let mid_id: u64 = bf_blocks[mid].block_id;
-            transition {
+            match {
                 mid_id == id -> mid,
                 mid_id < id ->
                     block_bsearch(
@@ -1162,7 +1198,8 @@ machine block_bsearch(
                     block_bsearch(program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, id, lo, half)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_index(
@@ -1184,10 +1221,11 @@ machine block_index(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let start: u64 = func.blocks_start;
     let byte_length: u64 = func.blocks_len;
-    transition {
+    let outcome: u64 = match {
         start >= bf_blocks.length || byte_length == 0u64 || byte_length > bf_blocks.length - start -> bf_blocks.length,
         !blocks_sorted ->
             block_index_linear(
@@ -1210,7 +1248,7 @@ machine block_index(
                 false -> byte_length
             };
             let candidate: u64 = start +% offset;
-            transition {
+            match {
                 offset < byte_length && candidate < bf_blocks.length && bf_blocks[candidate].block_id == id -> candidate,
                 _ ->
                     block_bsearch(
@@ -1228,7 +1266,8 @@ machine block_index(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine jump(
@@ -1254,7 +1293,8 @@ machine jump(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let index: u64 = block_index(
         program,
         bf_functions,
@@ -1268,7 +1308,7 @@ machine jump(
         blocks_sorted,
         id
     );
-    transition index < labels.length {
+    let outcome: bool8 = match index < labels.length {
         false -> false,
         true -> {
             let address: u64 = labels[index];
@@ -1282,7 +1322,8 @@ machine jump(
             |tape|::word(table, out, address);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine test_bit_branch(
@@ -1308,7 +1349,8 @@ machine test_bit_branch(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let raw_cond: u64 = term.branch_condition_kind;
     let taken_idx: u64 = block_index(
         program,
@@ -1343,7 +1385,7 @@ machine test_bit_branch(
         true -> term.condition_preg,
         false -> 5u8
     };
-    transition {
+    let outcome: bool8 = match {
         raw_cond >= 128u64 || taken_idx >= labels.length || fall_idx >= labels.length -> false,
         !direct_sign_bit && !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
         _ -> {
@@ -1375,7 +1417,8 @@ machine test_bit_branch(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -1401,10 +1444,11 @@ machine finish(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
-    transition term.terminator_kind {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
+    let outcome: bool8 = match term.terminator_kind {
         |machine_forms|::TERM_RETURN_UNIT -> {
-            transition term.high_result.present {
+            match term.high_result.present {
                 true -> false,
                 false -> {
                     |tape|::immediate(table, out, 0, 0);
@@ -1415,7 +1459,7 @@ machine finish(
             }
         },
         |machine_forms|::TERM_RETURN_VALUE -> {
-            transition func.indirect_result && term.high_result.present {
+            match func.indirect_result && term.high_result.present {
                 true -> false,
                 false -> {
                     let high_ok: bool8 = match term.high_result.present {
@@ -1447,7 +1491,7 @@ machine finish(
                 blocks_sorted,
                 term.taken_target_block
             );
-            transition target_idx < labels.length {
+            match target_idx < labels.length {
                 false -> false,
                 true -> {
                     match target_idx != next_block_index {
@@ -1493,7 +1537,7 @@ machine finish(
                 true -> term.condition_preg,
                 false -> 5u8
             };
-            transition {
+            match {
                 taken_idx >= labels.length || fall_idx >= labels.length -> false,
                 !direct_cond && !|frame|::read_home(table, out, func, term.condition_preg, term.condition_spill_slot, 5u8) -> false,
                 taken_idx == next_block_index -> {
@@ -1537,7 +1581,8 @@ machine finish(
                 labels
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine emit_external_service(
@@ -1560,18 +1605,19 @@ machine emit_external_service(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let unit: bool8 = operation.destination_preg == |bound|::PHYS_REG_NONE && operation.destination_spill_slot == 0;
-    transition {
+    let outcome: bool8 = match {
         operation.outgoing_bytes != 0u16 || operation.high_result.present || operation.result_storage_bytes != 0u16 -> false,
         !|bound|::contains_arguments(@program.arguments, bf_arg_rows, operation.call_arg_start as u64, operation.call_arg_count as u64) -> false,
         _ -> {
             let arg_start: u64 = operation.call_arg_start as u64;
             let arg_count: u64 = operation.call_arg_count as u64;
             let args: @[|bound|::CallArgument] = @bf_arg_rows[arg_start..arg_start + arg_count];
-            transition {
+            match {
                 operation.call_target_id == ALPHA_SERVICE_CONSOLE_READ -> {
-                    transition args.length == 0u64 {
+                    match args.length == 0u64 {
                         false -> false,
                         true ->
                             match !unit && operation.destination_spill_slot == 0u16 && operation.destination_preg >= 16u8 && operation.destination_preg < 32u8 {
@@ -1589,18 +1635,18 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_BYTE -> {
-                    transition args.length == 1u64 && unit {
+                    match args.length == 1u64 && unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
+                            match arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
                                     |tape|::byte(table, out, |tape|::WRITE);
                                     |tape|::byte(table, out, arg0.preg);
                                     true
                                 },
                                 false -> {
-                                    transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
+                                    match |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
                                         false -> false,
                                         true -> {
                                             |tape|::byte(table, out, |tape|::WRITE);
@@ -1614,12 +1660,12 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_CONSOLE_WRITE_SLICE -> {
-                    transition args.length == 2u64 && unit {
+                    match args.length == 2u64 && unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             let arg1: |bound|::CallArgument = args[1u64];
-                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
+                            match |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
                                     table,
                                     out,
                                     func,
@@ -1649,18 +1695,18 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_PROCESS_EXIT -> {
-                    transition args.length == 1u64 {
+                    match args.length == 1u64 {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
+                            match arg0.spill_slot == 0u16 && arg0.preg >= 16u8 && arg0.preg < 32u8 {
                                 true -> {
                                     |tape|::byte(table, out, |tape|::HALT);
                                     |tape|::byte(table, out, arg0.preg);
                                     true
                                 },
                                 false -> {
-                                    transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 0u8) {
+                                    match |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 0u8) {
                                         false -> false,
                                         true -> {
                                             |tape|::byte(table, out, |tape|::HALT);
@@ -1674,7 +1720,7 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_ABORT -> {
-                    transition args.length == 0u64 {
+                    match args.length == 0u64 {
                         false -> false,
                         true -> {
                             |tape|::byte(table, out, |tape|::TRAP);
@@ -1683,11 +1729,11 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_HEAP_ALLOC -> {
-                    transition args.length == 1u64 && !unit {
+                    match args.length == 1u64 && !unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
-                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
+                            match |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) {
                                 false -> false,
                                 true -> {
                                     // Fail closed on negative or oversized allocation requests.
@@ -1734,12 +1780,12 @@ machine emit_external_service(
                     }
                 },
                 operation.call_target_id == ALPHA_SERVICE_CONSOLE_READ_SLICE -> {
-                    transition args.length == 2u64 && !unit {
+                    match args.length == 2u64 && !unit {
                         false -> false,
                         true -> {
                             let arg0: |bound|::CallArgument = args[0u64];
                             let arg1: |bound|::CallArgument = args[1u64];
-                            transition |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
+                            match |frame|::read_home(table, out, func, arg0.preg, arg0.spill_slot, 5u8) && |frame|::read_home(
                                     table,
                                     out,
                                     func,
@@ -1780,7 +1826,8 @@ machine emit_external_service(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Materialize the address through normal immediate selection, including
@@ -1795,7 +1842,7 @@ machine emit_operation(
     bf_arg_rows: @[|bound|::CallArgument],
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         operation.opcode != |machine_forms|::OP_LITERAL_ADDRESS -> |operations|::emit(table, out, func, trapping, bf_trapping, bf_arg_rows, operation),
         !|literals|::valid(pool, operation.literal) || (operation.literal.start as u64) > 18446744073709551615u64 - table.literal_base -> false,
         _ -> {
@@ -1808,7 +1855,8 @@ machine emit_operation(
             };
             |operations|::emit(table, out, func, trapping, bf_trapping, bf_arg_rows, @address)
         }
-    }
+    };
+    outcome
 }
 
 machine instructions(
@@ -1843,8 +1891,9 @@ machine instructions(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 ->
             finish(
                 table,
@@ -1866,7 +1915,7 @@ machine instructions(
         index >= program.instruction_count || index >= bf_instructions.length -> false,
         _ -> {
             let operation: |bound|::BoundInstructionEntry = bf_instructions[index];
-            transition {
+            match {
                 operation.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
                     let saved_tracking: bool8 = table.const_tracking;
                     table.const_tracking = false;
@@ -1889,7 +1938,7 @@ machine instructions(
                         true -> |tape|::reset_const_cache(table),
                         false -> {}
                     };
-                    transition ok {
+                    match ok {
                         true ->
                             instructions(
                                 table,
@@ -1920,7 +1969,7 @@ machine instructions(
                     }
                 },
                 operation.opcode != |machine_forms|::OP_CALL_DIRECT -> {
-                    transition emit_operation(table, out, func, @program.literals, @program.trapping, bf_trapping, bf_arg_rows, @operation) {
+                    match emit_operation(table, out, func, @program.literals, @program.trapping, bf_trapping, bf_arg_rows, @operation) {
                         true ->
                             instructions(
                                 table,
@@ -1976,7 +2025,7 @@ machine instructions(
                             operation.call_arg_count > 255u16 || callee.parameter_count != (operation.call_arg_count as u64) || callee.indirect_result != indirect,
                         false -> !allow_unresolved || operation.call_arg_count > 255u16 || (operation.call_arg_count as u64) > |bound|::MAX_PARAMETERS
                     };
-                    transition {
+                    match {
                         bad_callee || invalid_pair -> false,
                         !|bound|::contains_arguments(@program.arguments, bf_arg_rows, operation.call_arg_start as u64, operation.call_arg_count as u64) -> false,
                         !|frame|::marshal(table, out, func, @bf_arg_rows[(operation.call_arg_start as u64)..(operation.call_arg_start as u64) + (operation.call_arg_count as u64)], operation.outgoing_bytes) ->
@@ -1994,8 +2043,8 @@ machine instructions(
                             // spill/local area. Leaving before the jump would let the callee
                             // overwrite it. Bound arguments carry locations without provenance.
                             let can_release_frame: bool8 = func.spill_slot_count == 0u64 || operation.call_arg_count == 0u16;
-                            transition can_release_frame && operation.outgoing_bytes == 0 && remaining == 1 && !operation.high_result.present
-                                    && !indirect && (forwards_result || (unit && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
+                            match can_release_frame && operation.outgoing_bytes == 0 && remaining == 1 && !operation.high_result.present && !indirect
+                                    && (forwards_result || (unit && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
                                 true -> {
                                     |frame|::leave(table, out, func);
                                     |tape|::byte(table, out, |tape|::JMP);
@@ -2057,7 +2106,7 @@ machine instructions(
                                             ),
                                         _ -> unit || |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 0u8)
                                     };
-                                    transition write_ok {
+                                    match write_ok {
                                         true ->
                                             instructions(
                                                 table,
@@ -2093,12 +2142,33 @@ machine instructions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
-machine
-    blocks (table: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, bf_functions: @[|bound|::BoundFunctionEntry], bf_parameter_moves: @[|bound|::ParameterMove], bf_blocks: @[|bound|::BoundBlockEntry], bf_instructions: @[|bound|::BoundInstructionEntry], bf_terminators: @[|bound|::BoundTerminatorEntry], bf_trapping: @[|bound|::TrappingInteger], bf_arg_rows: @[|bound|::CallArgument], imports: @[AlphaPackageSymbol], order: SymbolOrder, allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64, labels: @mutable [u64], functions: @mutable [u64])
-    -> bool8
+machine blocks(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    program: @|bound|::BoundFramedMachineProgram,
+    bf_functions: @[|bound|::BoundFunctionEntry],
+    bf_parameter_moves: @[|bound|::ParameterMove],
+    bf_blocks: @[|bound|::BoundBlockEntry],
+    bf_instructions: @[|bound|::BoundInstructionEntry],
+    bf_terminators: @[|bound|::BoundTerminatorEntry],
+    bf_trapping: @[|bound|::TrappingInteger],
+    bf_arg_rows: @[|bound|::CallArgument],
+    imports: @[AlphaPackageSymbol],
+    order: SymbolOrder,
+    allow_unresolved: bool8,
+    patches: @mutable [AlphaCallPatch],
+    patch_cursor: @mutable PatchCursor,
+    func: @|bound|::BoundFunctionEntry,
+    blocks_sorted: bool8,
+    index: u64,
+    remaining: u64,
+    labels: @mutable [u64],
+    functions: @mutable [u64]
+) -> bool8
     requires bf_functions.length == |bound|::MAX_BOUND_FUNCTIONS
         && bf_parameter_moves.length == |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS
         && bf_blocks.length == |bound|::MAX_BOUND_BLOCKS
@@ -2106,8 +2176,9 @@ machine
         && bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
         && bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
         && bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         index >= bf_blocks.length || index >= labels.length -> false,
         _ -> {
@@ -2121,7 +2192,7 @@ machine
                 true -> index + 1u64,
                 false -> bf_blocks.length
             };
-            transition instructions(
+            match instructions(
                     table,
                     out,
                     program,
@@ -2173,7 +2244,8 @@ machine
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine functions(
@@ -2204,9 +2276,10 @@ machine functions(
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
-    terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
+    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
+{
     let literal_count: u64 = program.literals.count;
-    transition {
+    let outcome: bool8 = match {
         index >= program.function_count -> true,
         index >= bf_functions.length || index >= function_offsets.length -> false,
         literal_count > program.literals.bytes.length -> false,
@@ -2221,7 +2294,7 @@ machine functions(
                 true -> |tape|::reset_const_cache(table),
                 false -> {}
             };
-            transition {
+            match {
                 func.blocks_start >= program.block_count || func.blocks_start >= bf_blocks.length || func.blocks_len == 0 || func.blocks_len > program.block_count - func.blocks_start ->
                     false,
                 !|frame|::enter(table, out, program, bf_functions, bf_parameter_moves, index) -> false,
@@ -2242,7 +2315,7 @@ machine functions(
                             ),
                         false -> true
                     };
-                    transition {
+                    match {
                         bf_blocks[func.blocks_start].block_id != func.entry_block_id && !jump(table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, @func, blocks_sorted, func.entry_block_id, false, labels) ->
                             false,
                         !blocks (table, out, program, bf_functions, bf_parameter_moves, bf_blocks, bf_instructions, bf_terminators, bf_trapping, bf_arg_rows, imports, order, allow_unresolved, patches, patch_cursor, @func, blocks_sorted, func.blocks_start, func.blocks_len, labels, function_offsets) ->
@@ -2272,7 +2345,8 @@ machine functions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine generate(
@@ -2297,7 +2371,8 @@ machine generate(
     requires bf_instructions.length == |bound|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound|::MAX_BOUND_INSTRUCTIONS
+{
     let entry: u64 = target (
         table,
         program,
@@ -2311,7 +2386,7 @@ machine generate(
         program.entry_machine_id,
         function_offsets
     );
-    transition entry < bf_functions.length && entry < function_offsets.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
+    let outcome: bool8 = match entry < bf_functions.length && entry < function_offsets.length && bf_functions[entry].parameter_count == 0 && !bf_functions[entry].indirect_result {
         false -> false,
         true -> {
             let address: u64 = function_offsets[entry];
@@ -2346,7 +2421,8 @@ machine generate(
             table.const_tracking = false;
             ok
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -2375,8 +2451,9 @@ machine targets_strictly_sorted_signed(
     index: u64
 ) -> bool8
     requires index <= targets.length
-    terminates by targets.length - index {
-    transition index >= targets.length {
+    terminates by targets.length - index
+{
+    let outcome: bool8 = match index >= targets.length {
         true -> true,
         false -> {
             let current: u64 = targets[index].machine_id;
@@ -2393,7 +2470,8 @@ machine targets_strictly_sorted_signed(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emits an indirect call site invoking `stub_address` with the target
@@ -2435,7 +2513,7 @@ public machine emit_indirect_dispatch_stub(
     out: @mutable [u8],
     targets: @[IndirectDispatchTarget]
 ) -> bool8 {
-    match !targets_strictly_sorted_signed(targets, 0u64) {
+    let outcome: bool8 = match !targets_strictly_sorted_signed(targets, 0u64) {
         true -> false,
         false -> {
             mutable wk_kind: [u8; 64];
@@ -2453,21 +2531,23 @@ public machine emit_indirect_dispatch_stub(
             };
             step(table, out, targets, @mutable wk_kind[..], @mutable wk_a[..], @mutable wk_b[..], 1u64, budget)
         }
-    }
+    };
+    outcome
 
     machine zero_u8_64(
         buffer: @mutable [u8],
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = 0u8;
                 zero_u8_64(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine zero_u64_64(
@@ -2475,14 +2555,15 @@ public machine emit_indirect_dispatch_stub(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = 0u64;
                 zero_u64_64(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine step(
@@ -2496,8 +2577,9 @@ public machine emit_indirect_dispatch_stub(
         budget: u64
     ) -> bool8
         requires sp <= wk_kind.length && wk_a.length == wk_kind.length && wk_b.length == wk_kind.length
-        terminates by budget {
-        transition {
+        terminates by budget
+    {
+        let outcome: bool8 = match {
             sp == 0u64 -> true,
             budget == 0u64 -> false,
             _ -> {
@@ -2505,7 +2587,7 @@ public machine emit_indirect_dispatch_stub(
                 let kind: u8 = wk_kind[nsp];
                 let left: u64 = wk_a[nsp];
                 let right: u64 = wk_b[nsp];
-                transition {
+                match {
                     kind == DISPATCH_FRAME_RESOLVE -> {
                         |tape|::resolve(table, out, left);
                         step(table, out, targets, wk_kind, wk_a, wk_b, nsp, budget - 1u64)
@@ -2528,7 +2610,7 @@ public machine emit_indirect_dispatch_stub(
                         let byte_length: u64 = right - left;
                         let half: u64 = byte_length / 2u64;
                         let mid: u64 = left + half;
-                        transition mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
+                        match mid >= targets.length || wk_kind.length < 3u64 || nsp > wk_kind.length - 3u64 {
                             true -> false,
                             false -> {
                                 let pivot: IndirectDispatchTarget = targets[mid];
@@ -2553,7 +2635,8 @@ public machine emit_indirect_dispatch_stub(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2661,12 +2744,13 @@ public machine is_fallthrough_jump(
     start: u64
 ) -> bool8
     requires start <= rest.length
-    terminates by rest.length - start {
-    transition start < rest.length {
+    terminates by rest.length - start
+{
+    let outcome: bool8 = match start < rest.length {
         false -> false,
         true -> {
             let candidate: |ab|::AlphaInst = rest[start];
-            transition candidate.kind == |ab|::INST_LABEL {
+            match candidate.kind == |ab|::INST_LABEL {
                 false -> false,
                 true ->
                     match candidate.label_kind == target_label_kind && candidate.imm == target_id {
@@ -2675,7 +2759,8 @@ public machine is_fallthrough_jump(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_dead_in_block(
@@ -2684,7 +2769,7 @@ public machine is_dead_in_block(
     start: u64,
     in_runtime_helper: bool8
 ) -> bool8 {
-    transition !is_scratch_or_staging(reg) || start >= rest.length {
+    let outcome: bool8 = match !is_scratch_or_staging(reg) || start >= rest.length {
         true -> false,
         false -> {
             let remaining: u64 = rest.length - start;
@@ -2694,7 +2779,8 @@ public machine is_dead_in_block(
             };
             scan_dead(reg, is_staging_register(reg), rest, start, start + span, in_runtime_helper)
         }
-    }
+    };
+    outcome
 
     machine scan_dead(
         target: |ab|::AlphaReg,
@@ -2705,13 +2791,14 @@ public machine is_dead_in_block(
         in_helper: bool8
     ) -> bool8
         requires limit <= code.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> false,
             true -> {
                 let inst: |ab|::AlphaInst = code[index];
                 let kind: u8 = inst.kind;
-                transition {
+                match {
                     kind == |ab|::INST_IMM || kind == |ab|::INST_READ ->
                         match reg_eq(inst.dst, target) {
                             true -> true,
@@ -2746,7 +2833,8 @@ public machine is_dead_in_block(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2755,7 +2843,7 @@ public machine update_frame_address_cache(
     cache: @mutable AlphaFrameCache
 ) {
     let kind: u8 = inst.kind;
-    transition {
+    match {
         kind == |ab|::INST_LABEL || kind == |ab|::INST_JUMP || kind == |ab|::INST_JUMP_ZERO || kind == |ab|::INST_JUMP_LESS || kind == |ab|::INST_JUMP_EQUAL || kind == |ab|::INST_CALL || kind == |ab|::INST_RETURN || kind == |ab|::INST_TRAP || kind == |ab|::INST_HALT || kind == |ab|::INST_ENTER_FRAME || kind == |ab|::INST_LEAVE_FRAME || kind == |ab|::INST_LOCAL_ADDRESS || kind == |ab|::INST_INCOMING_STACK_ADDRESS -> {
             cache.has_r3 = false;
             cache.has_r8 = false;
@@ -2770,7 +2858,7 @@ public machine update_frame_address_cache(
             cache.has_r3 = false;
             cache.has_r8 = false;
         }
-    }
+    };
 }
 
 public machine try_fold_dead_scratch_identity(
@@ -2783,7 +2871,7 @@ public machine try_fold_dead_scratch_identity(
     let source: |ab|::AlphaReg = next_inst.src;
     let kind: u8 = next_inst.kind;
     let non_reserved: bool8 = !reg_is_num(target, ALPHA_FRAME_REG) && !reg_is_num(target, ALPHA_STRIDE_REG);
-    transition !reg_eq(source, scratch) || reg_eq(target, scratch) {
+    let outcome: FoldIdentityResult = match !reg_eq(source, scratch) || reg_eq(target, scratch) {
         true -> no_match,
         false ->
             match {
@@ -2805,7 +2893,8 @@ public machine try_fold_dead_scratch_identity(
                     },
                 _ -> no_match
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `encoding.rs::try_forward_dead_scratch_alu` including the
@@ -2850,10 +2939,10 @@ public machine try_forward_dead_scratch_alu(
         miss: ForwardAluResult
     ) -> ForwardAluResult {
         let commutative: bool8 = alpha_alu_is_commutative(op_kind);
-        transition {
+        let outcome: ForwardAluResult = match {
             init_inst.kind == |ab|::INST_MOV && reg_eq(init_inst.dst, scratch_reg) -> {
                 let left: |ab|::AlphaReg = init_inst.src;
-                transition {
+                match {
                     reg_eq(op_src, scratch_reg) ->
                         match reg_eq(dst_reg, left) {
                             true ->
@@ -2903,7 +2992,8 @@ public machine try_forward_dead_scratch_alu(
                     second_out: |ab|::inst_reg2(op_kind, dst_reg, op_src)
                 },
             _ -> miss
-        }
+        };
+        outcome
     }
 
     machine retarget_alpha_inst_dst(
@@ -2927,7 +3017,7 @@ public machine forward_dead_scratch(
 ) -> OptAlphaInst {
     let eligible: bool8 = (inst.kind == |ab|::INST_IMM || inst.kind == |ab|::INST_MOV || inst.kind == |ab|::INST_LOAD || inst.kind == |ab|::INST_LOAD_BYTE)
         && reg_eq(inst.dst, scratch);
-    transition eligible {
+    let outcome: OptAlphaInst = match eligible {
         false -> OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) },
         true -> OptAlphaInst {
                 has: true,
@@ -2939,7 +3029,8 @@ public machine forward_dead_scratch(
                     imm: inst.imm
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine fold_constant_operand(
@@ -2949,7 +3040,7 @@ public machine fold_constant_operand(
 ) -> OptAlphaInst {
     let kind: u8 = inst.kind;
     let miss: OptAlphaInst = OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) };
-    transition {
+    let outcome: OptAlphaInst = match {
         (alpha_inst_is_alu(kind) || kind == |ab|::INST_MOV || kind == |ab|::INST_STORE || kind == |ab|::INST_STORE_BYTE) && reg_eq(inst.src, scratch) && !reg_eq(inst.dst, scratch) ->
             OptAlphaInst {
                 has: true,
@@ -2973,7 +3064,8 @@ public machine fold_constant_operand(
                 }
             },
         _ -> miss
-    }
+    };
+    outcome
 }
 
 machine update_helper_region(
@@ -2991,7 +3083,7 @@ machine push_alpha_inst(
     written: u64,
     inst: |ab|::AlphaInst
 ) -> u64 {
-    transition written < out.length {
+    let outcome: u64 = match written < out.length {
         true -> {
             out[written] = inst;
             written + 1u64
@@ -3001,7 +3093,8 @@ machine push_alpha_inst(
                 true -> out.length + 1u64,
                 false -> out.length
             }
-    }
+    };
+    outcome
 }
 
 data FrameFoldStep [copy] {
@@ -3024,23 +3117,24 @@ machine fold_frame_offsets(
 ) -> FrameFoldStep
     requires index <= code.length
     ensures result.next_index >= index && result.next_index <= code.length
-    terminates by code.length - index {
-    transition index >= code.length {
+    terminates by code.length - index
+{
+    let outcome: FrameFoldStep = match index >= code.length {
         true -> FrameFoldStep { disp: disp, next_index: index },
         false -> {
             let candidate: |ab|::AlphaInst = code[index];
             let is_stride_add: bool8 = candidate.kind == |ab|::INST_ADD && reg_eq(candidate.dst, initial_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG);
             let is_stride_sub: bool8 = candidate.kind == |ab|::INST_SUB && reg_eq(candidate.dst, initial_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG);
-            transition {
+            match {
                 is_stride_add -> fold_frame_offsets(code, initial_dst, disp +% ALPHA_WORD_BYTES, index + 1u64, in_runtime_helper),
                 is_stride_sub -> fold_frame_offsets(code, initial_dst, disp -% ALPHA_WORD_BYTES, index + 1u64, in_runtime_helper),
                 candidate.kind == |ab|::INST_IMM && !reg_eq(candidate.dst, initial_dst) && !reg_is_num(candidate.dst, ALPHA_FRAME_REG) && is_scratch_or_staging(candidate.dst) -> {
-                    transition code.length >= 2u64 && index <= code.length - 2u64 {
+                    match code.length >= 2u64 && index <= code.length - 2u64 {
                         true -> {
-                            transition is_dead_in_block(candidate.dst, code, index + 2u64, in_runtime_helper) {
+                            match is_dead_in_block(candidate.dst, code, index + 2u64, in_runtime_helper) {
                                 true -> {
                                     let following: |ab|::AlphaInst = code[index + 1u64];
-                                    transition {
+                                    match {
                                         following.kind == |ab|::INST_ADD && reg_eq(following.dst, initial_dst) && reg_eq(following.src, candidate.dst) ->
                                             fold_frame_offsets(code, initial_dst, disp +% candidate.imm, index + 2u64, in_runtime_helper),
                                         following.kind == |ab|::INST_SUB && reg_eq(following.dst, initial_dst) && reg_eq(following.src, candidate.dst) ->
@@ -3057,7 +3151,8 @@ machine fold_frame_offsets(
                 _ -> FrameFoldStep { disp: disp, next_index: index }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fold_imm_strides(
@@ -3068,12 +3163,13 @@ machine fold_imm_strides(
 ) -> FrameFoldStep
     requires index <= code.length
     ensures result.next_index >= index && result.next_index <= code.length
-    terminates by code.length - index {
-    transition index >= code.length {
+    terminates by code.length - index
+{
+    let outcome: FrameFoldStep = match index >= code.length {
         true -> FrameFoldStep { disp: folded_value, next_index: index },
         false -> {
             let candidate: |ab|::AlphaInst = code[index];
-            transition {
+            match {
                 candidate.kind == |ab|::INST_ADD && reg_eq(candidate.dst, imm_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG) ->
                     fold_imm_strides(code, imm_dst, folded_value +% ALPHA_WORD_BYTES, index + 1u64),
                 candidate.kind == |ab|::INST_SUB && reg_eq(candidate.dst, imm_dst) && reg_is_num(candidate.src, ALPHA_STRIDE_REG) ->
@@ -3081,7 +3177,8 @@ machine fold_imm_strides(
                 _ -> FrameFoldStep { disp: folded_value, next_index: index }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine set_frame_cache_slot(
@@ -3123,14 +3220,16 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> u64
         requires index <= src.length
-        terminates by src.length - index {
-        transition index >= src.length {
+        terminates by src.length - index
+    {
+        let selected_outcome: u64 = match index >= src.length {
             true -> written,
             false -> {
                 let outcome: PeepholeStepOutcome = step_one(src, dst, frame_cache, index, written, in_helper);
                 step(src, dst, frame_cache, outcome.next_index, outcome.next_written, outcome.next_in_helper)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine step_one(
@@ -3142,9 +3241,10 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
         let inst: |ab|::AlphaInst = src[index];
-        transition {
+        let outcome: PeepholeStepOutcome = match {
             inst.kind == |ab|::INST_LABEL -> {
                 frame_cache.has_r3 = false;
                 frame_cache.has_r8 = false;
@@ -3168,7 +3268,8 @@ public machine peephole_pass(
                     next_in_helper: in_helper
                 },
             _ -> step_rewrite(src, dst, frame_cache, inst, index, written, in_helper)
-        }
+        };
+        outcome
     }
 
     machine step_rewrite(
@@ -3181,17 +3282,19 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
-        transition inst.kind == |ab|::INST_IMM && !reg_is_num(inst.dst, ALPHA_FRAME_REG) && src.length >= 2u64 && index <= src.length - 2u64 {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
+        let outcome: PeepholeStepOutcome = match inst.kind == |ab|::INST_IMM && !reg_is_num(inst.dst, ALPHA_FRAME_REG) && src.length >= 2u64 && index <= src.length - 2u64 {
             true -> {
                 let next_inst: |ab|::AlphaInst = src[index + 1u64];
-                transition next_inst.kind == |ab|::INST_ADD && reg_eq(next_inst.dst, inst.dst) && reg_is_num(next_inst.src, ALPHA_FRAME_REG) {
+                match next_inst.kind == |ab|::INST_ADD && reg_eq(next_inst.dst, inst.dst) && reg_is_num(next_inst.src, ALPHA_FRAME_REG) {
                     true -> step_frame_address(src, dst, frame_cache, inst, index, written, in_helper),
                     false -> step_non_frame(src, dst, frame_cache, inst, index, written, in_helper)
                 }
             },
             false -> step_non_frame(src, dst, frame_cache, inst, index, written, in_helper)
-        }
+        };
+        outcome
     }
 
     machine step_frame_address(
@@ -3204,7 +3307,8 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length && src.length - index >= 2u64
-        ensures result.next_index > index && result.next_index <= src.length {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
         let initial_dst: |ab|::AlphaReg = inst.dst;
         let start_next: u64 = index + 2u64;
         let folded: FrameFoldStep = fold_frame_offsets(src, initial_dst, inst.imm, start_next, in_helper);
@@ -3215,7 +3319,7 @@ public machine peephole_pass(
             true -> frame_cache.r3_disp,
             false -> frame_cache.r8_disp
         };
-        transition {
+        let outcome: PeepholeStepOutcome = match {
             has_cached && disp == prev -> PeepholeStepOutcome {
                     next_index: folded.next_index,
                     next_written: written,
@@ -3267,7 +3371,8 @@ public machine peephole_pass(
                     next_in_helper: in_helper
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_non_frame(
@@ -3280,13 +3385,14 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
         let imm_fold_ok: bool8 = inst.kind == |ab|::INST_IMM && !reg_is_num(inst.dst, ALPHA_FRAME_REG) && !reg_is_num(inst.dst, ALPHA_STRIDE_REG);
         let imm_folded: FrameFoldStep = match imm_fold_ok {
             true -> fold_imm_strides(src, inst.dst, inst.imm, index + 1u64),
             false -> FrameFoldStep { disp: inst.imm, next_index: index + 1u64 }
         };
-        transition imm_fold_ok && imm_folded.next_index > index + 1u64 {
+        let outcome: PeepholeStepOutcome = match imm_fold_ok && imm_folded.next_index > index + 1u64 {
             true -> {
                 let folded_inst: |ab|::AlphaInst = |ab|::inst_reg_imm(|ab|::INST_IMM, inst.dst, imm_folded.disp);
                 update_frame_address_cache(folded_inst, frame_cache);
@@ -3298,7 +3404,8 @@ public machine peephole_pass(
                 }
             },
             false -> step_ident_alu_fwd(src, dst, frame_cache, inst, index, written, in_helper)
-        }
+        };
+        outcome
     }
 
     machine step_ident_alu_fwd(
@@ -3311,14 +3418,15 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
-        transition inst.kind == |ab|::INST_IMM && is_scratch_or_staging(inst.dst) && src.length >= 2u64 && index <= src.length - 2u64 {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
+        let outcome: PeepholeStepOutcome = match inst.kind == |ab|::INST_IMM && is_scratch_or_staging(inst.dst) && src.length >= 2u64 && index <= src.length - 2u64 {
             true -> {
                 let next_inst: |ab|::AlphaInst = src[index + 1u64];
-                transition is_dead_in_block(inst.dst, src, index + 2u64, in_helper) {
+                match is_dead_in_block(inst.dst, src, index + 2u64, in_helper) {
                     true -> {
                         let ident: FoldIdentityResult = try_fold_dead_scratch_identity(inst.dst, inst.imm, next_inst);
-                        transition ident.matched {
+                        match ident.matched {
                             true -> {
                                 frame_cache.has_r3 = frame_cache.has_r3 && !reg_is_num(inst.dst, ALPHA_SCRATCH_REG);
                                 frame_cache.has_r8 = frame_cache.has_r8 && !reg_is_num(inst.dst, ALPHA_ADDRESS_REG);
@@ -3342,7 +3450,8 @@ public machine peephole_pass(
                 }
             },
             false -> step_alu_and_fwd(src, dst, frame_cache, inst, index, written, in_helper)
-        }
+        };
+        outcome
     }
 
     machine step_alu_and_fwd(
@@ -3355,11 +3464,12 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
-        transition src.length >= 3u64 && index <= src.length - 3u64 {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
+        let outcome: PeepholeStepOutcome = match src.length >= 3u64 && index <= src.length - 3u64 {
             true -> {
                 let alu_fwd: ForwardAluResult = try_forward_dead_scratch_alu(inst, src[index + 1u64], src[index + 2u64], src, index + 3u64, in_helper);
-                transition alu_fwd.matched {
+                match alu_fwd.matched {
                     true -> {
                         update_frame_address_cache(alu_fwd.first_out, frame_cache);
                         let w1: u64 = push_alpha_inst(dst, written, alu_fwd.first_out);
@@ -3380,7 +3490,8 @@ public machine peephole_pass(
                 }
             },
             false -> step_simple_fwd(src, dst, frame_cache, inst, index, written, in_helper)
-        }
+        };
+        outcome
     }
 
     machine step_simple_fwd(
@@ -3393,11 +3504,12 @@ public machine peephole_pass(
         in_helper: bool8
     ) -> PeepholeStepOutcome
         requires index < src.length
-        ensures result.next_index > index && result.next_index <= src.length {
-        transition src.length >= 2u64 && index <= src.length - 2u64 {
+        ensures result.next_index > index && result.next_index <= src.length
+    {
+        let outcome: PeepholeStepOutcome = match src.length >= 2u64 && index <= src.length - 2u64 {
             true -> {
                 let next_inst: |ab|::AlphaInst = src[index + 1u64];
-                transition next_inst.kind == |ab|::INST_MOV && is_scratch_or_staging(next_inst.src) && !reg_eq(next_inst.dst, next_inst.src) && is_dead_in_block(
+                match next_inst.kind == |ab|::INST_MOV && is_scratch_or_staging(next_inst.src) && !reg_eq(next_inst.dst, next_inst.src) && is_dead_in_block(
                         next_inst.src,
                         src,
                         index + 2u64,
@@ -3405,7 +3517,7 @@ public machine peephole_pass(
                     ) {
                     true -> {
                         let fwd: OptAlphaInst = forward_dead_scratch(inst, next_inst.src, next_inst.dst);
-                        transition fwd.has {
+                        match fwd.has {
                             true -> {
                                 let next_w: u64 = match fwd.inst.kind == |ab|::INST_MOV && reg_eq(fwd.inst.dst, fwd.inst.src) {
                                     true -> written,
@@ -3451,7 +3563,8 @@ public machine peephole_pass(
                     next_in_helper: in_helper
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3467,7 +3580,7 @@ public machine compact_code(
     compacted_out: @mutable [|ab|::AlphaInst]
 ) -> AlphaCompactResult {
     let pass1_len: u64 = peephole_pass(input, pass1_buf);
-    transition pass1_len > pass1_buf.length {
+    let outcome: AlphaCompactResult = match pass1_len > pass1_buf.length {
         true -> AlphaCompactResult { ok: false, startup_len: 0u64, code_len: 0u64 },
         false -> {
             mutable used_pool: [bool8; 96];
@@ -3489,7 +3602,8 @@ public machine compact_code(
             );
             AlphaCompactResult { ok: true, startup_len: startup_len, code_len: code_len }
         }
-    }
+    };
+    outcome
 
     machine mark_used_pool_regs(
         code: @[|ab|::AlphaInst],
@@ -3497,8 +3611,9 @@ public machine compact_code(
         index: u64
     )
         requires index <= code.length && used.length == 96u64
-        terminates by code.length - index {
-        transition index < code.length {
+        terminates by code.length - index
+    {
+        match index < code.length {
             false -> {},
             true -> {
                 let inst: |ab|::AlphaInst = code[index];
@@ -3506,14 +3621,15 @@ public machine compact_code(
                 mark_one(used, inst.src);
                 mark_used_pool_regs(code, used, index + 1u64)
             }
-        }
+        };
     }
 
     machine mark_one(
         used: @mutable [bool8],
         reg: |ab|::AlphaReg
     )
-        requires used.length == 96u64 {
+        requires used.length == 96u64
+    {
         match !reg.is_value && reg.reg_num >= ALPHA_FIRST_CONSTANT_POOL && reg.reg_num < ALPHA_FIRST_STAGING {
             true -> {
                 used[(reg.reg_num - ALPHA_FIRST_CONSTANT_POOL) as u64] = true;
@@ -3530,8 +3646,9 @@ public machine compact_code(
     ) -> u64
         requires index <= code.length && count <= vals.length
         ensures result <= vals.length
-        terminates by code.length - index {
-        transition index < code.length {
+        terminates by code.length - index
+    {
+        let outcome: u64 = match index < code.length {
             false -> count,
             true -> {
                 let inst: |ab|::AlphaInst = code[index];
@@ -3544,7 +3661,8 @@ public machine compact_code(
                 };
                 collect_imms(code, vals, index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 
     machine count_occurrences(
@@ -3555,8 +3673,9 @@ public machine compact_code(
     ) -> u64
         requires index <= vals.length && acc <= index
         ensures result <= vals.length
-        terminates by vals.length - index {
-        transition index < vals.length {
+        terminates by vals.length - index
+    {
+        let outcome: u64 = match index < vals.length {
             false -> acc,
             true -> {
                 let next_acc: u64 = match vals[index] == needle {
@@ -3565,7 +3684,8 @@ public machine compact_code(
                 };
                 count_occurrences(vals, needle, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine already_in_pool(
@@ -3575,15 +3695,17 @@ public machine compact_code(
         index: u64
     ) -> bool8
         requires pool_len <= pool_vals.length && index <= pool_len
-        terminates by pool_len - index {
-        transition index < pool_len {
+        terminates by pool_len - index
+    {
+        let outcome: bool8 = match index < pool_len {
             false -> false,
             true ->
                 match pool_vals[index] == needle {
                     true -> true,
                     false -> already_in_pool(pool_vals, pool_len, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_best_const(
@@ -3595,8 +3717,9 @@ public machine compact_code(
         best_bits: u64
     ) -> AlphaConstRank
         requires pool_len <= pool_vals.length && index <= vals.length
-        terminates by vals.length - index {
-        transition index < vals.length {
+        terminates by vals.length - index
+    {
+        let outcome: AlphaConstRank = match index < vals.length {
             false -> AlphaConstRank { count: best_count, bits: best_bits },
             true -> {
                 let bits: u64 = vals[index];
@@ -3611,7 +3734,8 @@ public machine compact_code(
                     false -> find_best_const(vals, pool_vals, pool_len, index + 1u64, best_count, best_bits)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_next_free_pool_reg(
@@ -3620,15 +3744,17 @@ public machine compact_code(
     ) -> u64
         requires used.length == 96u64 && slot <= 96u64
         ensures result >= slot && result <= 96u64
-        terminates by 96u64 - slot {
-        transition slot < 96u64 {
+        terminates by 96u64 - slot
+    {
+        let outcome: u64 = match slot < 96u64 {
             false -> 96u64,
             true ->
                 match !used[slot] {
                     true -> slot,
                     false -> find_next_free_pool_reg(used, slot + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine build_pool(
@@ -3638,15 +3764,17 @@ public machine compact_code(
         pool_regs: @mutable [u8],
         startup: @mutable [|ab|::AlphaInst]
     ) -> u64
-        requires used.length == 96u64 {
-        transition pool_vals.length == 0u64 || pool_regs.length == 0u64 {
+        requires used.length == 96u64
+    {
+        let outcome: u64 = match pool_vals.length == 0u64 || pool_regs.length == 0u64 {
             true -> 0u64,
             false -> {
                 pool_vals[0u64] = ALPHA_WORD_BYTES;
                 pool_regs[0u64] = ALPHA_STRIDE_REG;
                 fill_pool(vals, used, pool_vals, pool_regs, startup, 0u64, 1u64, 0u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_pool(
@@ -3660,13 +3788,14 @@ public machine compact_code(
         startup_len: u64
     ) -> u64
         requires used.length == 96u64 && next_slot <= 96u64 && pool_len <= pool_vals.length && pool_len <= pool_regs.length
-        terminates by 96u64 - next_slot {
+        terminates by 96u64 - next_slot
+    {
         let free_slot: u64 = find_next_free_pool_reg(used, next_slot);
-        transition free_slot >= 96u64 || pool_len >= pool_vals.length || pool_len >= pool_regs.length || startup_len >= startup.length {
+        let outcome: u64 = match free_slot >= 96u64 || pool_len >= pool_vals.length || pool_len >= pool_regs.length || startup_len >= startup.length {
             true -> startup_len,
             false -> {
                 let best: AlphaConstRank = find_best_const(vals, @pool_vals[..pool_len], pool_len, 0u64, 0u64, 0u64);
-                transition best.count < 2u64 {
+                match best.count < 2u64 {
                     true -> startup_len,
                     false -> {
                         let reg_num: u8 = ((ALPHA_FIRST_CONSTANT_POOL as u64) + free_slot) as u8;
@@ -3677,7 +3806,8 @@ public machine compact_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup_pool_reg(
@@ -3687,15 +3817,17 @@ public machine compact_code(
         index: u64
     ) -> u8
         requires pool_vals.length == pool_regs.length && index <= pool_vals.length
-        terminates by pool_vals.length - index {
-        transition index < pool_vals.length {
+        terminates by pool_vals.length - index
+    {
+        let outcome: u8 = match index < pool_vals.length {
             false -> 255u8,
             true ->
                 match pool_vals[index] == bits {
                     true -> pool_regs[index],
                     false -> lookup_pool_reg(pool_vals, pool_regs, bits, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine rewrite_with_pool(
@@ -3708,12 +3840,13 @@ public machine compact_code(
         in_helper: bool8
     ) -> u64
         requires pool_vals.length == pool_regs.length && index <= code.length
-        terminates by code.length - index {
-        transition index >= code.length {
+        terminates by code.length - index
+    {
+        let outcome: u64 = match index >= code.length {
             true -> written,
             false -> {
                 let inst: |ab|::AlphaInst = code[index];
-                transition {
+                match {
                     inst.kind == |ab|::INST_LABEL -> {
                         let next_w: u64 = push_alpha_inst(out, written, inst);
                         rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, update_helper_region(inst.label_kind, in_helper))
@@ -3724,7 +3857,7 @@ public machine compact_code(
                         rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, written, in_helper),
                     inst.kind == |ab|::INST_IMM -> {
                         let const_num: u8 = lookup_pool_reg(pool_vals, pool_regs, inst.imm, 0u64);
-                        transition const_num == 255u8 {
+                        match const_num == 255u8 {
                             true -> {
                                 let next_w: u64 = push_alpha_inst(out, written, inst);
                                 rewrite_with_pool(code, pool_vals, pool_regs, out, index + 1u64, next_w, in_helper)
@@ -3737,7 +3870,7 @@ public machine compact_code(
                                     true -> fold_constant_operand(code[index + 1u64], inst.dst, const_reg),
                                     false -> OptAlphaInst { has: false, inst: |ab|::inst_op0(0u8) }
                                 };
-                                transition folded.has {
+                                match folded.has {
                                     true -> {
                                         let next_w: u64 = push_alpha_inst(out, written, folded.inst);
                                         rewrite_with_pool(code, pool_vals, pool_regs, out, index + 2u64, next_w, in_helper)
@@ -3759,6 +3892,7 @@ public machine compact_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -95,17 +95,18 @@ public machine cpu_feature_eq(
 public machine cpu_feature_is_valid(
     feature: CpuFeature
 ) -> bool8 {
-    match feature.architecture {
+    let outcome: bool8 = match feature.architecture {
         1u8 -> |xf|::x86_feature_bit(feature.tag) != 0u32,
         2u8 -> |af|::aarch64_feature_bit(feature.tag) != 0u32,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_name(
     feature: CpuFeature
 ) -> @[u8] {
-    match feature.architecture {
+    transition feature.architecture {
         1u8 -> |xf|::x86_feature_name(feature.tag),
         2u8 -> |af|::aarch64_feature_name(feature.tag),
         _ -> ""
@@ -115,7 +116,7 @@ public machine cpu_feature_name(
 public machine cpu_feature_source_case(
     feature: CpuFeature
 ) -> @[u8] {
-    match feature.architecture {
+    transition feature.architecture {
         1u8 -> |xf|::x86_feature_source_case(feature.tag),
         2u8 -> |af|::aarch64_feature_source_case(feature.tag),
         _ -> ""
@@ -126,7 +127,7 @@ public machine cpu_feature_from_source_case(
     architecture: u8,
     case_name: @[u8]
 ) -> CpuFeature {
-    match architecture {
+    let outcome: CpuFeature = match architecture {
         1u8 -> {
             let feature_tag: u8 = |xf|::x86_feature_from_source_case(case_name);
             match feature_tag != 0u8 {
@@ -142,13 +143,14 @@ public machine cpu_feature_from_source_case(
             }
         },
         _ -> cpu_feature_none()
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_wire_tags(
     feature: CpuFeature
 ) -> CpuFeatureWireTags {
-    transition cpu_feature_is_valid(feature) {
+    let outcome: CpuFeatureWireTags = match cpu_feature_is_valid(feature) {
         true ->
             match feature.architecture {
                 1u8 -> CpuFeatureWireTags {
@@ -164,14 +166,15 @@ public machine cpu_feature_wire_tags(
                 _ -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
             },
         false -> CpuFeatureWireTags { valid: false, architecture_tag: 0u8, feature_tag: 0u8 }
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_from_wire_tags(
     architecture_tag: u8,
     feature_tag: u8
 ) -> CpuFeature {
-    match architecture_tag {
+    let outcome: CpuFeature = match architecture_tag {
         0u8 ->
             match |xf|::x86_feature_bit(feature_tag) != 0u32 {
                 true -> cpu_feature_x86(feature_tag),
@@ -183,7 +186,8 @@ public machine cpu_feature_from_wire_tags(
                 false -> cpu_feature_none()
             },
         _ -> cpu_feature_none()
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_override(
@@ -235,7 +239,7 @@ public machine cpu_feature_set_from_baseline(
 public machine cpu_feature_implied(
     feature: CpuFeature
 ) -> CpuFeatureSet {
-    transition cpu_feature_is_valid(feature) {
+    let outcome: CpuFeatureSet = match cpu_feature_is_valid(feature) {
         true ->
             match feature.architecture {
                 1u8 -> cpu_feature_set_x86(|xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag))),
@@ -243,14 +247,15 @@ public machine cpu_feature_implied(
                 _ -> cpu_feature_set_none()
             },
         false -> cpu_feature_set_none()
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_set_supports(
     features: CpuFeatureSet,
     feature: CpuFeature
 ) -> OptBool {
-    transition features.architecture == feature.architecture && cpu_feature_is_valid(feature) {
+    let outcome: OptBool = match features.architecture == feature.architecture && cpu_feature_is_valid(feature) {
         true ->
             match features.architecture {
                 1u8 -> OptBool {
@@ -264,7 +269,8 @@ public machine cpu_feature_set_supports(
                 _ -> OptBool { some: false, value: false }
             },
         false -> OptBool { some: false, value: false }
-    }
+    };
+    outcome
 }
 
 public machine empty_target_cpu_feature_policies(
@@ -282,7 +288,7 @@ public machine target_cpu_feature_policy(
     policies: TargetCpuFeaturePolicies,
     feature: CpuFeature
 ) -> u8 {
-    transition policies.architecture == feature.architecture && cpu_feature_is_valid(feature) {
+    let outcome: u8 = match policies.architecture == feature.architecture && cpu_feature_is_valid(feature) {
         true ->
             match policies.architecture {
                 1u8 -> {
@@ -314,7 +320,8 @@ public machine target_cpu_feature_policy(
                 _ -> CPU_POLICY_NONE
             },
         false -> CPU_POLICY_NONE
-    }
+    };
+    outcome
 }
 
 public machine target_cpu_feature_supports(
@@ -322,12 +329,13 @@ public machine target_cpu_feature_supports(
     feature: CpuFeature,
     runtime_features: CpuFeatureSet
 ) -> OptBool {
-    match target_cpu_feature_policy(policies, feature) {
+    let outcome: OptBool = match target_cpu_feature_policy(policies, feature) {
         2u8 -> OptBool { some: true, value: true },
         3u8 -> OptBool { some: true, value: false },
         1u8 -> cpu_feature_set_supports(runtime_features, feature),
         _ -> OptBool { some: false, value: false }
-    }
+    };
+    outcome
 }
 
 machine first_conflicting_x86_feature(
@@ -335,17 +343,19 @@ machine first_conflicting_x86_feature(
     feature_index: u64
 ) -> u8
     requires feature_index <= |xf|::X86_FEATURE_COUNT
-    terminates by |xf|::X86_FEATURE_COUNT - feature_index {
-    transition feature_index < |xf|::X86_FEATURE_COUNT {
+    terminates by |xf|::X86_FEATURE_COUNT - feature_index
+{
+    let outcome: u8 = match feature_index < |xf|::X86_FEATURE_COUNT {
         true -> {
             let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
-            transition (overlap_bits & |xf|::x86_feature_bit(feature_tag)) != 0u32 {
+            match (overlap_bits & |xf|::x86_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
                 false -> first_conflicting_x86_feature(overlap_bits, feature_index + 1u64)
             }
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 machine first_conflicting_aarch64_feature(
@@ -353,17 +363,19 @@ machine first_conflicting_aarch64_feature(
     feature_index: u64
 ) -> u8
     requires feature_index <= |af|::AARCH64_FEATURE_COUNT
-    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index {
-    transition feature_index < |af|::AARCH64_FEATURE_COUNT {
+    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
+{
+    let outcome: u8 = match feature_index < |af|::AARCH64_FEATURE_COUNT {
         true -> {
             let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
-            transition (overlap_bits & |af|::aarch64_feature_bit(feature_tag)) != 0u32 {
+            match (overlap_bits & |af|::aarch64_feature_bit(feature_tag)) != 0u32 {
                 true -> feature_tag,
                 false -> first_conflicting_aarch64_feature(overlap_bits, feature_index + 1u64)
             }
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine target_cpu_feature_policies(
@@ -396,11 +408,11 @@ public machine target_cpu_feature_policies(
         policies: TargetCpuFeaturePolicies,
         preset: |xf|::X86FeatureSet
     ) -> TargetCpuFeaturePoliciesResult {
-        match policies.architecture {
+        let outcome: TargetCpuFeaturePoliciesResult = match policies.architecture {
             1u8 -> {
                 let closed_x86: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_union(policies.x86_guaranteed, preset));
                 let overlap_bits: u32 = policies.x86_disabled.bits & closed_x86.bits;
-                transition overlap_bits != 0u32 {
+                match overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_x86(first_conflicting_x86_feature(overlap_bits, 0u64))),
                     false ->
                         TargetCpuFeaturePoliciesResult {
@@ -419,7 +431,7 @@ public machine target_cpu_feature_policies(
             2u8 -> {
                 let closed_aarch64: |af|::Aarch64FeatureSet = |af|::aarch64_set_with_implied(policies.aarch64_guaranteed);
                 let overlap_bits: u32 = policies.aarch64_disabled.bits & closed_aarch64.bits;
-                transition overlap_bits != 0u32 {
+                match overlap_bits != 0u32 {
                     true -> policy_error(CPU_POLICY_ERR_CONFLICT, cpu_feature_aarch64(first_conflicting_aarch64_feature(overlap_bits, 0u64))),
                     false ->
                         TargetCpuFeaturePoliciesResult {
@@ -441,7 +453,8 @@ public machine target_cpu_feature_policies(
                     conflict_feature: cpu_feature_none(),
                     policies: empty_target_cpu_feature_policies()
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_overrides(
@@ -453,19 +466,20 @@ public machine target_cpu_feature_policies(
         preset: |xf|::X86FeatureSet
     ) -> TargetCpuFeaturePoliciesResult
         requires override_index <= entries.length
-        terminates by entries.length - override_index {
-        transition override_index < entries.length {
+        terminates by entries.length - override_index
+    {
+        let outcome: TargetCpuFeaturePoliciesResult = match override_index < entries.length {
             true -> {
                 let entry: CpuFeatureOverride = entries[override_index];
                 let feature: CpuFeature = entry.feature;
-                transition cpu_feature_is_valid(feature) {
+                match cpu_feature_is_valid(feature) {
                     true -> {
                         let duplicate_found: bool8 = match feature.architecture {
                             1u8 -> (seen_x86_bits & |xf|::x86_feature_bit(feature.tag)) != 0u32,
                             2u8 -> (seen_aarch64_bits & |af|::aarch64_feature_bit(feature.tag)) != 0u32,
                             _ -> false
                         };
-                        transition duplicate_found {
+                        match duplicate_found {
                             true -> policy_error(CPU_POLICY_ERR_DUPLICATE_OVERRIDE, feature),
                             false -> {
                                 let next_seen_x86: u32 = match feature.architecture == CPU_ARCH_X86_64 {
@@ -476,7 +490,7 @@ public machine target_cpu_feature_policies(
                                     true -> seen_aarch64_bits | |af|::aarch64_feature_bit(feature.tag),
                                     false -> seen_aarch64_bits
                                 };
-                                transition policies.architecture == feature.architecture {
+                                match policies.architecture == feature.architecture {
                                     true ->
                                         match policies.architecture {
                                             1u8 ->
@@ -558,6 +572,7 @@ public machine target_cpu_feature_policies(
                 }
             },
             false -> finalize_policies(policies, preset)
-        }
+        };
+        outcome
     }
 }

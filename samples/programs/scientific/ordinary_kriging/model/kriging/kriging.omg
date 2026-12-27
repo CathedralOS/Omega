@@ -53,7 +53,8 @@ public machine solve(
         terminates by query -> |nat|::Nat::IncreasingTo(8) {
         cross_covariance(problem, query, 0);
         assemble(problem, 0);
-        transition eliminate(problem, 0) {
+        let selected_branch: bool8 = eliminate(problem, 0);
+        transition selected_branch {
             true -> finish(problem, query),
             false -> bad()
         }
@@ -457,7 +458,8 @@ machine eliminate(
     ) -> bool8
         requires pivot < 9, best < 9
         terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
-        transition magnitude(problem.matrix[best * 10 + pivot]) > 0.000000000001 {
+        let selected_branch: bool8 = magnitude(problem.matrix[best * 10 + pivot]) > 0.000000000001;
+        transition selected_branch {
             true -> operate(problem, pivot, best),
             false -> bad()
         }
@@ -513,7 +515,8 @@ machine best_row(
         requires pivot < 9, best < 9, row < 9
         ensures result < 9
         terminates by row -> |nat|::Nat::IncreasingTo(9) {
-        transition magnitude(problem.matrix[row * 10 + pivot]) > magnitude(problem.matrix[best * 10 + pivot]) {
+        let selected_branch: bool8 = magnitude(problem.matrix[row * 10 + pivot]) > magnitude(problem.matrix[best * 10 + pivot]);
+        transition selected_branch {
             true -> best_row(problem, pivot, row, row + 1),
             false -> best_row(problem, pivot, best, row + 1)
         }
@@ -784,9 +787,7 @@ machine residual_columns(
         requires query < 8, row < 8, column < 8
         terminates by column -> |nat|::Nat::IncreasingTo(8) {
         let term: f64 = problem.covariance[row * 8 + column] * problem.weights[query * 8 + column];
-        transition {
-            _ -> residual_columns(problem, query, row, column + 1, value + term, scale + magnitude(term))
-        }
+        residual_columns(problem, query, row, column + 1, value + term, scale + magnitude(term))
     }
 
     machine store(

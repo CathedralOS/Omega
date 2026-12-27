@@ -220,11 +220,17 @@ public machine test_blake3_2049()
         terminates by 2049u64 - byte_index
         reaches none {
         transition byte_index < 2049u64 {
-            true -> {
-                destination[byte_index] = (byte_index % 251u64) as u8;
-                fill_2049(destination, byte_index + 1u64)
-            },
+            true -> fill_2049_advance(destination, byte_index),
             false -> {}
         }
+
+        machine fill_2049_advance(destination: @mutable [u8; 2049], byte_index: u64)
+        requires byte_index <= 2049u64
+        terminates by 2049u64 - byte_index
+        reaches none
+            requires byte_index < 2049u64 {
+                destination[byte_index] = (byte_index % 251u64) as u8;
+                fill_2049(destination, byte_index + 1u64)
+            }
     }
 }

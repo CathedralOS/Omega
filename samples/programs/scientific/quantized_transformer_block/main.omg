@@ -42,7 +42,8 @@ machine matches(
     ) -> bool8
         requires actual.length == 16 && expected.length == 16 && index < 16
         terminates? {
-        transition close(actual[index], expected[index]) {
+        let selected_branch: bool8 = close(actual[index], expected[index]);
+        transition selected_branch {
             true -> compare(actual, expected, index + 1),
             _ -> false
         }
@@ -141,10 +142,10 @@ machine entry_start()
     let weights_ok: bool8 = matches(@workspace.probabilities[..], @probabilities[..]);
     let context_ok: bool8 = matches(@workspace.context[..], @context[..]);
     let output_ok: bool8 = matches(@workspace.output[..], @output[..]);
-    transition weights_ok && context_ok && output_ok && edge_cases() {
+    match weights_ok && context_ok && output_ok && edge_cases() {
         true -> success(),
         _ -> failure()
-    }
+    };
 
     machine success() {
         |console|::Console::write_line("4 tokens x 4 channels: attention, context and GELU verified");

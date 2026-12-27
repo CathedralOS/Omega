@@ -40,8 +40,9 @@ public data Gpr64PairInput [copy] {
 public machine vector_scalar_bits(
     chunk_bytes: u32
 ) -> u16
-    reaches none {
-    match chunk_bytes == 16u32 {
+    reaches none
+{
+    let outcome: u16 = match chunk_bytes == 16u32 {
         true -> 128u16,
         false ->
             match chunk_bytes == 32u32 {
@@ -52,7 +53,8 @@ public machine vector_scalar_bits(
                         false -> 0u16
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_load_into_packed_vectors(
@@ -62,7 +64,8 @@ public machine plan_load_into_packed_vectors(
     caps: @|adm|::VectorConstraintCaps,
     out_ops: @mutable [PlannedVectorOp]
 ) -> EmissionPlanResult
-    reaches none {
+    reaches none
+{
     let fail: EmissionPlanResult = EmissionPlanResult { ok: false, op_count: 0u64 };
     let key_ok: bool8 = match spec.chunk_bytes == 16u32 {
         true -> caps.has_packed_load_128,
@@ -77,7 +80,7 @@ public machine plan_load_into_packed_vectors(
             }
     };
     let count: u64 = |adm|::spec_chunk_count(spec);
-    match key_ok && count > 0u64 && count <= |adm|::MAX_VECTOR_CHUNKS && count <= out_ops.length {
+    transition key_ok && count > 0u64 && count <= |adm|::MAX_VECTOR_CHUNKS && count <= out_ops.length {
         false -> fail,
         true -> emit_loop(base_offset, spec.chunk_bytes, max_direct_displacement, count, out_ops, 0u64)
     }
@@ -92,8 +95,9 @@ public machine plan_load_into_packed_vectors(
     ) -> EmissionPlanResult
         requires count <= |adm|::MAX_VECTOR_CHUNKS && count <= out_ops.length && chunk_idx <= count
         reaches none
-        terminates by count - chunk_idx {
-        transition chunk_idx < count {
+        terminates by count - chunk_idx
+    {
+        let outcome: EmissionPlanResult = match chunk_idx < count {
             false -> EmissionPlanResult { ok: true, op_count: count },
             true -> {
                 let cursor_u64: u64 = chunk_idx * (chunk_bytes as u64);
@@ -129,7 +133,8 @@ public machine plan_load_into_packed_vectors(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -147,9 +152,10 @@ public machine plan_store_from_packed_vectors(
     out_ops: @mutable [PlannedVectorOp]
 ) -> EmissionPlanResult
     requires all_count <= all_chunks.length
-    reaches none {
+    reaches none
+{
     let fail: EmissionPlanResult = EmissionPlanResult { ok: false, op_count: 0u64 };
-    match scratch.length < |adm|::MAX_VECTOR_CHUNKS {
+    let outcome: EmissionPlanResult = match scratch.length < |adm|::MAX_VECTOR_CHUNKS {
         true -> fail,
         false -> {
             let collected: EmissionPlanResult = collect(all_chunks, all_count, src_place, scratch, 0u64, 0u64);
@@ -169,7 +175,8 @@ public machine plan_store_from_packed_vectors(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect(
         all_chunks: @[PackedVectorChunk],
@@ -182,8 +189,9 @@ public machine plan_store_from_packed_vectors(
         requires all_count <= all_chunks.length && scratch.length >= |adm|::MAX_VECTOR_CHUNKS && index <= all_count && len <= |adm|::MAX_VECTOR_CHUNKS
         ensures result.op_count <= |adm|::MAX_VECTOR_CHUNKS
         reaches none
-        terminates by all_count - index {
-        transition index < all_count {
+        terminates by all_count - index
+    {
+        let outcome: EmissionPlanResult = match index < all_count {
             false -> EmissionPlanResult { ok: true, op_count: len },
             true -> {
                 let chunk: PackedVectorChunk = all_chunks[index];
@@ -199,7 +207,8 @@ public machine plan_store_from_packed_vectors(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sort_by_offset(
@@ -209,14 +218,15 @@ public machine plan_store_from_packed_vectors(
     )
         requires len <= scratch.length && cursor <= len
         reaches none
-        terminates by len - cursor {
-        transition cursor < len {
+        terminates by len - cursor
+    {
+        match cursor < len {
             false -> {},
             true -> {
                 insert_back(scratch, len, cursor);
                 sort_by_offset(scratch, len, cursor + 1u64)
             }
-        }
+        };
 
         machine insert_back(
             scratch: @mutable [PackedVectorChunk],
@@ -225,8 +235,9 @@ public machine plan_store_from_packed_vectors(
         )
             requires len <= scratch.length && pos < len
             reaches none
-            terminates by pos {
-            transition pos > 0u64 {
+            terminates by pos
+        {
+            match pos > 0u64 {
                 false -> {},
                 true -> {
                     let prev: u64 = pos - 1u64;
@@ -240,7 +251,7 @@ public machine plan_store_from_packed_vectors(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -253,8 +264,9 @@ public machine plan_store_from_packed_vectors(
     ) -> bool8
         requires len <= scratch.length && index <= len
         reaches none
-        terminates by len - index {
-        transition index < len {
+        terminates by len - index
+    {
+        let outcome: bool8 = match index < len {
             false -> covered == (byte_size as u64),
             true -> {
                 let chunk: PackedVectorChunk = scratch[index];
@@ -269,7 +281,8 @@ public machine plan_store_from_packed_vectors(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_stores(
@@ -283,8 +296,9 @@ public machine plan_store_from_packed_vectors(
     ) -> EmissionPlanResult
         requires len <= scratch.length && len <= out_ops.length && index <= len
         reaches none
-        terminates by len - index {
-        transition index < len {
+        terminates by len - index
+    {
+        let outcome: EmissionPlanResult = match index < len {
             false -> EmissionPlanResult { ok: true, op_count: len },
             true -> {
                 let chunk: PackedVectorChunk = scratch[index];
@@ -331,7 +345,8 @@ public machine plan_store_from_packed_vectors(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -341,7 +356,8 @@ public machine plan_splat_into_packed_vectors(
     caps: @|adm|::VectorConstraintCaps,
     out_ops: @mutable [PlannedVectorOp]
 ) -> EmissionPlanResult
-    reaches none {
+    reaches none
+{
     let bits: u16 = vector_scalar_bits(spec.chunk_bytes);
     let key_ok: bool8 = match spec.chunk_bytes == 16u32 {
         true -> caps.has_broadcast_gpr_128,
@@ -355,13 +371,14 @@ public machine plan_splat_into_packed_vectors(
                     }
             }
     };
-    match key_ok && bits > 0u16 && out_ops.length >= 1u64 {
+    let outcome: EmissionPlanResult = match key_ok && bits > 0u16 && out_ops.length >= 1u64 {
         false -> EmissionPlanResult { ok: false, op_count: 0u64 },
         true -> {
             out_ops[0u64] = PlannedVectorOp::BroadcastGpr { width_bits: bits, lane_bytes: lane_bytes, half_width: false };
             EmissionPlanResult { ok: true, op_count: 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_gpr64_pair_into_packed_vectors(
@@ -372,9 +389,10 @@ public machine plan_gpr64_pair_into_packed_vectors(
     out_ops: @mutable [PlannedVectorOp]
 ) -> EmissionPlanResult
     requires pair_count <= pairs.length
-    reaches none {
+    reaches none
+{
     let count: u64 = |adm|::spec_chunk_count(spec);
-    match spec.chunk_bytes == 16u32 && caps.has_from_gpr64_pair && pair_count == count && count <= out_ops.length {
+    transition spec.chunk_bytes == 16u32 && caps.has_from_gpr64_pair && pair_count == count && count <= out_ops.length {
         false -> EmissionPlanResult { ok: false, op_count: 0u64 },
         true -> emit_pairs(pairs, count, caps.has_from_gpr64_zero_extend, out_ops, 0u64)
     }
@@ -388,8 +406,9 @@ public machine plan_gpr64_pair_into_packed_vectors(
     ) -> EmissionPlanResult
         requires count <= pairs.length && count <= out_ops.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: EmissionPlanResult = match index < count {
             false -> EmissionPlanResult { ok: true, op_count: count },
             true -> {
                 let pair: Gpr64PairInput = pairs[index];
@@ -401,7 +420,8 @@ public machine plan_gpr64_pair_into_packed_vectors(
                 };
                 emit_pairs(pairs, count, has_zext, out_ops, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -410,13 +430,15 @@ public machine plan_zero_into_packed_vectors(
     caps: @|adm|::VectorConstraintCaps,
     out_ops: @mutable [PlannedVectorOp]
 ) -> EmissionPlanResult
-    reaches none {
+    reaches none
+{
     let bits: u16 = vector_scalar_bits(spec.chunk_bytes);
-    match |adm|::supports_materialize_zero(spec.chunk_bytes, caps) && bits > 0u16 && out_ops.length >= 1u64 {
+    let outcome: EmissionPlanResult = match |adm|::supports_materialize_zero(spec.chunk_bytes, caps) && bits > 0u16 && out_ops.length >= 1u64 {
         false -> EmissionPlanResult { ok: false, op_count: 0u64 },
         true -> {
             out_ops[0u64] = PlannedVectorOp::MaterializeZero { width_bits: bits };
             EmissionPlanResult { ok: true, op_count: 1u64 }
         }
-    }
+    };
+    outcome
 }

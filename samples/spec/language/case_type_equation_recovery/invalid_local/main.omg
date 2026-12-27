@@ -9,10 +9,11 @@ data Value<T> [copy]
 machine extract<T>(
     entry_value: Value<T>
 ) -> T {
-    match entry_value {
+    let selected: T = match entry_value {
         Value::Integer { value } -> value,
         Value::Boolean { value } -> value
-    }
+    };
+    selected
 }
 
 machine main()
@@ -21,10 +22,10 @@ machine main()
     let flag: Value<bool8> = Value::Boolean { value: true };
     let other_number: Value<i32> = Value::Integer { value: 9 };
     let other_flag: Value<bool8> = Value::Boolean { value: false };
-    transition extract(number) == 7 && extract(flag) == true && extract(other_number) == 9 && extract(other_flag) == false {
+    match extract(number) == 7 && extract(flag) == true && extract(other_number) == 9 && extract(other_flag) == false {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

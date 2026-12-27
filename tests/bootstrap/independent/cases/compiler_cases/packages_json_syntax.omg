@@ -77,10 +77,11 @@ public machine is_valid_package_name(
     name: @[u8]
 ) -> bool8
     reaches none {
-    transition name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
+    let outcome: bool8 = match name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
         true -> false,
         false -> scan_bytes(name, 0u64)
-    }
+    };
+    outcome
 
     machine scan_bytes(
         bytes: @[u8],
@@ -91,14 +92,20 @@ public machine is_valid_package_name(
         reaches none {
         transition index < bytes.length {
             false -> true,
-            true -> {
+            true -> scan_bytes_advance(bytes, index)
+        }
+
+        machine scan_bytes_advance(bytes: @[u8], index: u64) -> bool8
+        requires index <= bytes.length
+        terminates by bytes.length - index
+        reaches none
+            requires index < bytes.length {
                 let current_byte: u8 = bytes[index];
-                match current_byte == 47u8 || current_byte == 92u8 || current_byte == 0u8 {
+                transition current_byte == 47u8 || current_byte == 92u8 || current_byte == 0u8 {
                     true -> false,
                     false -> scan_bytes(bytes, index + 1u64)
                 }
             }
-        }
     }
 }
 
@@ -120,14 +127,20 @@ public machine is_ascii_nonempty(
         reaches none {
         transition index < bytes.length {
             false -> true,
-            true -> {
+            true -> scan_ascii_advance(bytes, index)
+        }
+
+        machine scan_ascii_advance(bytes: @[u8], index: u64) -> bool8
+        requires index <= bytes.length
+        terminates by bytes.length - index
+        reaches none
+            requires index < bytes.length {
                 let current_byte: u8 = bytes[index];
-                match current_byte != 0u8 && current_byte < 128u8 {
+                transition current_byte != 0u8 && current_byte < 128u8 {
                     true -> scan_ascii(bytes, index + 1u64),
                     false -> false
                 }
             }
-        }
     }
 }
 
@@ -136,17 +149,18 @@ public machine is_valid_relative_subpath(
     require_nonempty: bool8
 ) -> bool8
     reaches none {
-    transition path.length == 0u64 {
+    let outcome: bool8 = match path.length == 0u64 {
         true -> !require_nonempty,
         false -> {
             let leading_sep: bool8 = path[0] == 47u8 || path[0] == 92u8;
             let drive_prefix: bool8 = path.length >= 2u64 && path[1] == 58u8;
-            transition leading_sep || drive_prefix {
+            match leading_sep || drive_prefix {
                 true -> false,
                 false -> scan_segments(path, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_segments(
         path: @[u8],
@@ -157,23 +171,50 @@ public machine is_valid_relative_subpath(
         terminates by path.length - index
         reaches none {
         transition index < path.length {
-            false -> !|buf|::bytes_equal(@path[segment_start..index], ".."),
-            true -> {
+            false -> scan_segments_finish(path, index, segment_start),
+            true -> scan_segments_advance(path, index, segment_start)
+        }
+
+        machine scan_segments_finish(path: @[u8], index: u64, segment_start: u64) -> bool8
+        requires segment_start <= index && index <= path.length
+        terminates by path.length - index
+        reaches none
+            requires index >= path.length { !|buf|::bytes_equal(@path[segment_start..index], "..") }
+
+        machine scan_segments_advance(path: @[u8], index: u64, segment_start: u64) -> bool8
+        requires segment_start <= index && index <= path.length
+        terminates by path.length - index
+        reaches none
+            requires index < path.length {
                 let current_byte: u8 = path[index];
-                match current_byte == 0u8 {
+                transition current_byte == 0u8 {
                     true -> false,
                     false ->
-                        match current_byte == 47u8 || current_byte == 92u8 {
+                        scan_segments_step_2(path, index, segment_start, current_byte)
+                }
+
+                machine scan_segments_step_2(path: @[u8], index: u64, segment_start: u64, current_byte: u8) -> bool8
+        requires segment_start <= index && index <= path.length
+        terminates by path.length - index
+        reaches none
+            requires index < path.length
+                    requires current_byte > 0u8 { transition current_byte == 47u8 || current_byte == 92u8 {
                             true ->
-                                match |buf|::bytes_equal(@path[segment_start..index], "..") {
-                                    true -> false,
-                                    false -> scan_segments(path, index + 1u64, index + 1u64)
-                                },
+                                scan_segments_step_3(path, index, segment_start, current_byte),
                             false -> scan_segments(path, index + 1u64, segment_start)
                         }
-                }
+
+                    machine scan_segments_step_3(path: @[u8], index: u64, segment_start: u64, current_byte: u8) -> bool8
+        requires segment_start <= index && index <= path.length
+        terminates by path.length - index
+        reaches none
+            requires index < path.length
+                    requires current_byte > 0u8 { let selected_branch: bool8 = |buf|::bytes_equal(@path[segment_start..index], "..");
+                    transition selected_branch {
+                                    true -> false,
+                                    false -> scan_segments(path, index + 1u64, index + 1u64)
+                                } } }
             }
-        }
     }
 }
 
@@ -182,7 +223,7 @@ public machine parsed_open(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: ParseOpenOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> ParseOpenOutcome::Failed,
         |buf|::BufferOpenOutcome::Ok { buffer as records } ->
             match |buf|::buffer_open(4096u64) {
@@ -217,7 +258,8 @@ public machine parsed_open(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine parsed_close(
@@ -260,7 +302,7 @@ public machine parsed_record_get(
 ) -> PackageJsonRecord
     reaches none {
     let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.records.run);
-    transition slot <= 1000000000u64 && parsed.records.length <= raw_in.length {
+    let outcome: PackageJsonRecord = match slot <= 1000000000u64 && parsed.records.length <= raw_in.length {
         false ->
             PackageJsonRecord {
                 name_start: 0u64,
@@ -280,7 +322,7 @@ public machine parsed_record_get(
         true -> {
             let raw: @[u8] = @raw_in[0..parsed.records.length];
             let base: u64 = slot * PKG_REC_STRIDE;
-            transition raw.length >= PKG_REC_STRIDE && base <= raw.length - PKG_REC_STRIDE {
+            match raw.length >= PKG_REC_STRIDE && base <= raw.length - PKG_REC_STRIDE {
                 false ->
                     PackageJsonRecord {
                         name_start: 0u64,
@@ -317,7 +359,8 @@ public machine parsed_record_get(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parsed_use_get(
@@ -327,7 +370,7 @@ public machine parsed_use_get(
     reaches none {
     let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.uses.run);
     let max_slots: u64 = 18446744073709551615u64 / PKG_USE_STRIDE;
-    transition slot <= max_slots && parsed.uses.length <= raw_in.length {
+    let outcome: PackageUseItem = match slot <= max_slots && parsed.uses.length <= raw_in.length {
         false -> PackageUseItem {
                 pkg_start: 0u64,
                 pkg_len: 0u64,
@@ -337,7 +380,7 @@ public machine parsed_use_get(
         true -> {
             let raw: @[u8] = @raw_in[0..parsed.uses.length];
             let base: u64 = slot * PKG_USE_STRIDE;
-            transition raw.length >= PKG_USE_STRIDE && base <= raw.length - PKG_USE_STRIDE {
+            match raw.length >= PKG_USE_STRIDE && base <= raw.length - PKG_USE_STRIDE {
                 false -> PackageUseItem {
                         pkg_start: 0u64,
                         pkg_len: 0u64,
@@ -353,7 +396,8 @@ public machine parsed_use_get(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parsed_file_get(
@@ -363,12 +407,12 @@ public machine parsed_file_get(
     reaches none {
     let raw_in: @[u8] = |pages|::as_slice::<u8>(@parsed.files.run);
     let max_slots: u64 = 18446744073709551615u64 / PKG_FILE_STRIDE;
-    transition slot <= max_slots && parsed.files.length <= raw_in.length {
+    let outcome: PackageFileItem = match slot <= max_slots && parsed.files.length <= raw_in.length {
         false -> PackageFileItem { path_start: 0u64, path_len: 0u64 },
         true -> {
             let raw: @[u8] = @raw_in[0..parsed.files.length];
             let base: u64 = slot * PKG_FILE_STRIDE;
-            transition raw.length >= PKG_FILE_STRIDE && base <= raw.length - PKG_FILE_STRIDE {
+            match raw.length >= PKG_FILE_STRIDE && base <= raw.length - PKG_FILE_STRIDE {
                 false -> PackageFileItem { path_start: 0u64, path_len: 0u64 },
                 true -> PackageFileItem {
                         path_start: |buf|::read_u64_le(raw, base),
@@ -376,7 +420,8 @@ public machine parsed_file_get(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine push_u64_pair(
@@ -387,10 +432,11 @@ public machine push_u64_pair(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_push_u64_le(move buffer, first) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_u64_le(move buffer, first) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as next_buffer } -> |buf|::buffer_push_u64_le(move next_buffer, second)
-    }
+    };
+    outcome
 }
 
 data PushItemOutcome {
@@ -415,7 +461,7 @@ machine pj_push_record(
         false -> 0u64
     };
     let role_and_flags: u64 = (record.role as u64) | root_bit | entry_bit;
-    transition push_u64_pair(move records, record.name_start, record.name_len) {
+    let outcome: PushItemOutcome = match push_u64_pair(move records, record.name_start, record.name_len) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_records } ->
             PushItemOutcome::Failed {
                 parsed: ParsedPackagesJson {
@@ -494,7 +540,8 @@ machine pj_push_record(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine pj_push_use(
@@ -505,7 +552,7 @@ machine pj_push_use(
     crashes? Trap
     crashes? Abort {
     let { records, uses, files, strs } = move parsed;
-    transition push_u64_pair(move uses, item.pkg_start, item.pkg_len) {
+    let outcome: PushItemOutcome = match push_u64_pair(move uses, item.pkg_start, item.pkg_len) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_uses } ->
             PushItemOutcome::Failed {
                 parsed: ParsedPackagesJson {
@@ -536,7 +583,8 @@ machine pj_push_use(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine pj_push_file(
@@ -547,7 +595,7 @@ machine pj_push_file(
     crashes? Trap
     crashes? Abort {
     let { records, uses, files, strs } = move parsed;
-    transition push_u64_pair(move files, item.path_start, item.path_len) {
+    let outcome: PushItemOutcome = match push_u64_pair(move files, item.path_start, item.path_len) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_files } ->
             PushItemOutcome::Failed {
                 parsed: ParsedPackagesJson {
@@ -566,7 +614,8 @@ machine pj_push_file(
                     strs: move strs
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine skip_ws(
@@ -579,14 +628,21 @@ machine skip_ws(
     reaches none {
     transition pos < json.length {
         false -> pos,
-        true -> {
+        true -> skip_ws_advance(json, pos)
+    }
+
+    machine skip_ws_advance(json: @[u8], pos: u64) -> u64
+    requires pos <= json.length
+    ensures result >= pos && result <= json.length
+    terminates by json.length - pos
+    reaches none
+        requires pos < json.length {
             let current_byte: u8 = json[pos];
-            match current_byte == 32u8 || current_byte == 9u8 || current_byte == 10u8 || current_byte == 13u8 {
+            transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 10u8 || current_byte == 13u8 {
                 true -> skip_ws(json, pos + 1u64),
                 false -> pos
             }
         }
-    }
 }
 
 machine parse_json_string(
@@ -599,7 +655,7 @@ machine parse_json_string(
     crashes? Trap
     crashes? Abort {
     let pos: u64 = skip_ws(json, start_pos);
-    transition pos < json.length && json[pos] == 34u8 {
+    let outcome: TokenCursor = match pos < json.length && json[pos] == 34u8 {
         false -> TokenCursor {
                 ok: false,
                 pos: pos,
@@ -613,7 +669,8 @@ machine parse_json_string(
             let scanned: TokenCursor = scan_str(json, pos + 1u64, out_start, move str_buf);
             scanned
         }
-    }
+    };
+    outcome
 
     machine scan_str(
         json: @[u8],
@@ -635,10 +692,31 @@ machine parse_json_string(
                     number_value: 0u64,
                     str_buf: move str_buf
                 },
-            true -> {
+            true -> scan_str_advance(json, pos, out_start, move str_buf)
+        }
+
+        machine scan_str_advance(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length {
                 let current_byte: u8 = json[pos];
                 transition current_byte == 34u8 {
-                    true -> {
+                    true -> scan_str_step_2(json, pos, out_start, move str_buf, current_byte),
+                    false ->
+                        scan_str_step_3(json, pos, out_start, move str_buf, current_byte)
+                }
+
+                machine scan_str_step_2(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer, current_byte: u8) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte == 34u8 {
                         let out_len: u64 = str_buf.length - out_start;
                         TokenCursor {
                             ok: true,
@@ -648,10 +726,30 @@ machine parse_json_string(
                             number_value: 0u64,
                             str_buf: move str_buf
                         }
-                    },
-                    false ->
-                        match current_byte == 92u8 {
-                            true -> {
+                    }
+
+                machine scan_str_step_3(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer, current_byte: u8) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8 { transition current_byte == 92u8 {
+                            true -> scan_str_step_4(json, pos, out_start, move str_buf, current_byte),
+                            false ->
+                                scan_str_step_5(json, pos, out_start, move str_buf, current_byte)
+                        }
+
+                    machine scan_str_step_4(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer, current_byte: u8) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8
+                        requires current_byte == 92u8 {
                                 transition pos + 1u64 < json.length {
                                     false -> TokenCursor {
                                             ok: false,
@@ -661,7 +759,19 @@ machine parse_json_string(
                                             number_value: 0u64,
                                             str_buf: move str_buf
                                         },
-                                    true -> {
+                                    true -> scan_str_step_6(json, pos, out_start, move str_buf, current_byte)
+                                }
+
+                                machine scan_str_step_6(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer, current_byte: u8) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8
+                        requires current_byte == 92u8
+                                    requires pos + 1u64 < json.length {
                                         let esc: u8 = json[pos + 1u64];
                                         let decoded: u8 = match esc {
                                             34u8 -> 34u8,
@@ -672,7 +782,8 @@ machine parse_json_string(
                                             116u8 -> 9u8,
                                             _ -> esc
                                         };
-                                        transition |buf|::buffer_push_byte(move str_buf, decoded) {
+                                        let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move str_buf, decoded);
+                                        transition selected_branch {
                                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                 TokenCursor {
                                                     ok: false,
@@ -683,7 +794,19 @@ machine parse_json_string(
                                                     str_buf: move kept_buffer
                                                 },
                                             |buf|::BufferGrowOutcome::Ok { buffer as next_buf } ->
-                                                match out_start <= next_buf.length {
+                                                scan_str_step_8(json, pos, out_start, current_byte, move next_buf)
+                                        }
+
+                                        machine scan_str_step_8(json: @[u8], pos: u64, out_start: u64, current_byte: u8, next_buf: |buf|::ByteBuffer) -> TokenCursor
+        requires pos <= json.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8
+                        requires current_byte == 92u8
+                                    requires pos + 1u64 < json.length { transition out_start <= next_buf.length {
                                                     true -> scan_str(json, pos + 2u64, out_start, move next_buf),
                                                     false ->
                                                         TokenCursor {
@@ -694,13 +817,20 @@ machine parse_json_string(
                                                             number_value: 0u64,
                                                             str_buf: move next_buf
                                                         }
-                                                }
-                                        }
+                                                } }
                                     }
-                                }
-                            },
-                            false ->
-                                match |buf|::buffer_push_byte(move str_buf, current_byte) {
+                            }
+
+                    machine scan_str_step_5(json: @[u8], pos: u64, out_start: u64, str_buf: |buf|::ByteBuffer, current_byte: u8) -> TokenCursor
+        requires pos <= json.length && out_start <= str_buf.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8
+                        requires current_byte != 92u8 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move str_buf, current_byte);
+                        transition selected_branch {
                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                         TokenCursor {
                                             ok: false,
@@ -711,7 +841,18 @@ machine parse_json_string(
                                             str_buf: move kept_buffer
                                         },
                                     |buf|::BufferGrowOutcome::Ok { buffer as next_buf } ->
-                                        match out_start <= next_buf.length {
+                                        scan_str_step_7(json, pos, out_start, current_byte, move next_buf)
+                                }
+
+                        machine scan_str_step_7(json: @[u8], pos: u64, out_start: u64, current_byte: u8, next_buf: |buf|::ByteBuffer) -> TokenCursor
+        requires pos <= json.length
+        terminates by json.length - pos
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pos < json.length
+                    requires current_byte != 34u8
+                        requires current_byte != 92u8 { transition out_start <= next_buf.length {
                                             true -> scan_str(json, pos + 1u64, out_start, move next_buf),
                                             false ->
                                                 TokenCursor {
@@ -722,12 +863,8 @@ machine parse_json_string(
                                                     number_value: 0u64,
                                                     str_buf: move next_buf
                                                 }
-                                        }
-                                }
-                        }
-                }
+                                        } } } }
             }
-        }
     }
 }
 
@@ -740,7 +877,7 @@ machine parse_json_u64(
     reaches none {
     let pos: u64 = skip_ws(json, start_pos);
     let end_pos: u64 = scan_digits(json, pos);
-    transition end_pos > pos {
+    let outcome: TokenCursor = match end_pos > pos {
         false -> TokenCursor {
                 ok: false,
                 pos: pos,
@@ -769,7 +906,8 @@ machine parse_json_u64(
                         str_buf: move str_buf
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_digits(
         json: @[u8],
@@ -795,16 +933,17 @@ public machine parse_all_packages(
     crashes? Trap
     crashes? Abort {
     let pos0: u64 = skip_ws(json, 0u64);
-    transition pos0 < json.length && json[pos0] == 91u8 {
+    let outcome: JsonCursor = match pos0 < json.length && json[pos0] == 91u8 {
         false -> JsonCursor { ok: false, pos: pos0, parsed: move parsed },
         true -> {
             let pos1: u64 = skip_ws(json, pos0 + 1u64);
-            transition pos1 < json.length && json[pos1] == 93u8 {
+            match pos1 < json.length && json[pos1] == 93u8 {
                 true -> JsonCursor { ok: false, pos: pos1, parsed: move parsed },
                 false -> parse_pkg_array(json, pos1, move parsed)
             }
         }
-    }
+    };
+    outcome
 
     machine parse_pkg_array(
         json: @[u8],
@@ -816,29 +955,21 @@ public machine parse_all_packages(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let current_object: JsonCursor = parse_pkg_object(json, pos, move parsed);
-        let { ok, pos as next_pos, parsed as next_parsed } = move current_object;
-        transition ok && next_pos <= json.length {
-            false -> JsonCursor { ok: false, pos: 0u64, parsed: move next_parsed },
-            true -> {
-                let after_whitespace: u64 = skip_ws(json, next_pos);
-                transition after_whitespace < json.length {
-                    false -> JsonCursor { ok: false, pos: after_whitespace, parsed: move next_parsed },
-                    true ->
-                        match json[after_whitespace] {
-                            44u8 -> parse_pkg_array(json, skip_ws(json, after_whitespace + 1u64), move next_parsed),
-                            93u8 -> {
-                                let end_ws: u64 = skip_ws(json, after_whitespace + 1u64);
-                                JsonCursor {
-                                    ok: end_ws == json.length,
-                                    pos: end_ws,
-                                    parsed: move next_parsed
-                                }
-                            },
-                            _ -> JsonCursor { ok: false, pos: after_whitespace, parsed: move next_parsed }
-                        }
-                }
-            }
+        let current: JsonCursor = parse_pkg_object(json, pos, move parsed);
+        let { ok as valid, pos as after, parsed as rest } = move current;
+        let ok: bool8 = valid && after <= json.length;
+        let mark: u64 = match ok {
+            true -> skip_ws(json, after),
+            false -> 0u64
+        };
+        let next: u64 = match ok && mark < json.length && (json[mark] == 44u8 || json[mark] == 93u8) {
+            true -> skip_ws(json, mark + 1u64),
+            false -> 0u64
+        };
+        transition {
+            ok && mark < json.length && json[mark] == 44u8 && next <= json.length -> parse_pkg_array(json, next, move rest),
+            ok && mark < json.length && json[mark] == 93u8 -> JsonCursor { ok: next == json.length, pos: next, parsed: move rest },
+            _ -> JsonCursor { ok: false, pos: mark, parsed: move rest }
         }
     }
 
@@ -853,7 +984,7 @@ public machine parse_all_packages(
         crashes? Trap
         crashes? Abort {
         let pos0: u64 = skip_ws(json, start_pos);
-        transition pos0 < json.length && json[pos0] == 123u8 {
+        let outcome: JsonCursor = match pos0 < json.length && json[pos0] == 123u8 {
             false -> JsonCursor { ok: false, pos: pos0, parsed: move parsed },
             true -> {
                 mutable record: PackageJsonRecord = PackageJsonRecord {
@@ -873,7 +1004,7 @@ public machine parse_all_packages(
                 };
                 let obj_end: JsonCursor = parse_pkg_fields(json, skip_ws(json, pos0 + 1u64), @mutable record, move parsed);
                 let { ok, pos as next_pos, parsed as parsed_after } = move obj_end;
-                transition ok && record.name_len > 0u64 {
+                match ok && record.name_len > 0u64 {
                     false -> JsonCursor { ok: false, pos: next_pos, parsed: move parsed_after },
                     true ->
                         match pj_push_record(move parsed_after, record) {
@@ -882,7 +1013,8 @@ public machine parse_all_packages(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_pkg_fields(
@@ -896,8 +1028,33 @@ public machine parse_all_packages(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition pos < json.length && json[pos] == 125u8 {
-            true -> JsonCursor { ok: true, pos: pos + 1u64, parsed: move parsed },
+        let current: JsonCursor = read_package_field(json, pos, record, move parsed);
+        let { ok, pos as mark, parsed as rest } = move current;
+        let next: u64 = match ok && mark < json.length && (json[mark] == 44u8) {
+            true -> skip_ws(json, mark + 1u64),
+            false -> 0u64
+        };
+        transition {
+            ok && mark < json.length && json[mark] == 44u8 && next <= json.length -> parse_pkg_fields(json, next, record, move rest),
+            ok && mark < json.length && json[mark] == 125u8 -> JsonCursor { ok: true, pos: mark + 1u64, parsed: move rest },
+            _ -> JsonCursor { ok: false, pos: mark, parsed: move rest }
+        }
+    }
+
+    // On success, pos points to the separator or closing delimiter.
+    machine read_package_field(
+        json: @[u8],
+        pos: u64,
+        record: @mutable PackageJsonRecord,
+        parsed: ParsedPackagesJson
+    ) -> JsonCursor
+        requires pos <= json.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let outcome: JsonCursor = match pos < json.length && json[pos] == 125u8 {
+            true -> JsonCursor { ok: true, pos: pos, parsed: move parsed },
             false -> {
                 let { records, uses, files, strs } = move parsed;
                 let key_res: TokenCursor = parse_json_string(json, pos, move strs);
@@ -915,16 +1072,16 @@ public machine parse_all_packages(
                     files: move files,
                     strs: move strs1
                 };
-                transition key_ok && after_key <= json.length {
+                match key_ok && after_key <= json.length {
                     false -> JsonCursor { ok: false, pos: 0u64, parsed: move parsed_step1 },
                     true -> {
                         let colon_pos: u64 = skip_ws(json, after_key);
-                        transition colon_pos < json.length && json[colon_pos] == 58u8 {
+                        match colon_pos < json.length && json[colon_pos] == 58u8 {
                             false -> JsonCursor { ok: false, pos: colon_pos, parsed: move parsed_step1 },
                             true -> {
                                 let value_pos: u64 = skip_ws(json, colon_pos + 1u64);
                                 let strs_raw: @[u8] = |pages|::as_slice::<u8>(@parsed_step1.strs.run);
-                                transition parsed_step1.strs.length <= strs_raw.length && key_start <= parsed_step1.strs.length && key_len <= parsed_step1.strs.length - key_start {
+                                match parsed_step1.strs.length <= strs_raw.length && key_start <= parsed_step1.strs.length && key_len <= parsed_step1.strs.length - key_start {
                                     false -> JsonCursor { ok: false, pos: value_pos, parsed: move parsed_step1 },
                                     true -> {
                                         let key_slice: @[u8] = @strs_raw[key_start..key_start + key_len];
@@ -934,7 +1091,7 @@ public machine parse_all_packages(
                                         let is_entry: bool8 = |buf|::bytes_equal(key_slice, "entry");
                                         let is_uses: bool8 = |buf|::bytes_equal(key_slice, "uses");
                                         let is_files: bool8 = |buf|::bytes_equal(key_slice, "files");
-                                        transition is_name {
+                                        match is_name {
                                             true -> {
                                                 let {
                                                     records as rec_buf,
@@ -1111,7 +1268,8 @@ public machine parse_all_packages(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine finish_pkg_field(
             json: @[u8],
@@ -1124,21 +1282,14 @@ public machine parse_all_packages(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition value_ok && after_value <= json.length {
+            let cursor: JsonCursor = match value_ok && after_value <= json.length {
                 false -> JsonCursor { ok: false, pos: 0u64, parsed: move parsed },
                 true -> {
                     let comma_pos: u64 = skip_ws(json, after_value);
-                    transition comma_pos < json.length {
-                        false -> JsonCursor { ok: false, pos: comma_pos, parsed: move parsed },
-                        true ->
-                            match json[comma_pos] {
-                                44u8 -> parse_pkg_fields(json, skip_ws(json, comma_pos + 1u64), record, move parsed),
-                                125u8 -> JsonCursor { ok: true, pos: comma_pos + 1u64, parsed: move parsed },
-                                _ -> JsonCursor { ok: false, pos: comma_pos, parsed: move parsed }
-                            }
-                    }
+                    JsonCursor { ok: true, pos: comma_pos, parsed: move parsed }
                 }
-            }
+            };
+            cursor
         }
     }
 
@@ -1154,16 +1305,17 @@ public machine parse_all_packages(
         crashes? Trap
         crashes? Abort {
         let pos0: u64 = skip_ws(json, start_pos);
-        transition pos0 < json.length && json[pos0] == 91u8 {
+        let outcome: JsonCursor = match pos0 < json.length && json[pos0] == 91u8 {
             false -> JsonCursor { ok: false, pos: pos0, parsed: move parsed },
             true -> {
                 let pos1: u64 = skip_ws(json, pos0 + 1u64);
-                transition pos1 < json.length && json[pos1] == 93u8 {
+                match pos1 < json.length && json[pos1] == 93u8 {
                     true -> JsonCursor { ok: true, pos: pos1 + 1u64, parsed: move parsed },
                     false -> parse_use_items(json, pos1, record, move parsed)
                 }
             }
-        }
+        };
+        outcome
 
         machine parse_use_items(
             json: @[u8],
@@ -1179,9 +1331,29 @@ public machine parse_all_packages(
             let ws_pos: u64 = skip_ws(json, pos);
             transition ws_pos < json.length {
                 false -> JsonCursor { ok: false, pos: ws_pos, parsed: move parsed },
-                true -> {
+                true -> parse_use_items_finish(json, pos, record, move parsed, ws_pos)
+            }
+
+            machine parse_use_items_finish(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, parsed: ParsedPackagesJson, ws_pos: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length {
                     transition json[ws_pos] == 123u8 {
-                        false -> {
+                        false -> parse_use_items_step_2(json, pos, record, move parsed, ws_pos),
+                        true -> parse_use_items_step_3(json, pos, record, move parsed, ws_pos)
+                    }
+
+                    machine parse_use_items_step_2(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, parsed: ParsedPackagesJson, ws_pos: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length
+                        requires json[ws_pos] != 123u8 {
                             let { records, uses, files, strs } = move parsed;
                             let string_token: TokenCursor = parse_json_string(json, ws_pos, move strs);
                             let {
@@ -1201,28 +1373,66 @@ public machine parse_all_packages(
                             transition ok {
                                 false -> finish_use_item(json, record, false, next_position, move parsed_step1),
                                 true ->
-                                    match pj_push_use(move parsed_step1, PackageUseItem { pkg_start: start, pkg_len: len, alias_start: start, alias_len: len }) {
+                                    parse_use_items_step_4(json, pos, record, ws_pos, move parsed_step1, ok, next_position, start, len)
+                            }
+
+                            machine parse_use_items_step_4(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, ws_pos: u64, parsed_step1: ParsedPackagesJson, ok: bool8, next_position: u64, start: u64, len: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length
+                        requires json[ws_pos] != 123u8
+                                requires ok { let selected_branch: PushItemOutcome = pj_push_use(move parsed_step1, PackageUseItem { pkg_start: start, pkg_len: len, alias_start: start, alias_len: len });
+                                transition selected_branch {
                                         PushItemOutcome::Failed { parsed as kept_parsed } ->
                                             finish_use_item(json, record, false, next_position, move kept_parsed),
                                         PushItemOutcome::Ok { parsed as parsed_step2 } ->
-                                            match record.uses_count < 1000000000u64 {
+                                            parse_use_items_step_5(json, pos, record, ws_pos, move parsed_step2, ok, next_position)
+                                    }
+
+                                machine parse_use_items_step_5(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, ws_pos: u64, parsed_step2: ParsedPackagesJson, ok: bool8, next_position: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length
+                        requires json[ws_pos] != 123u8
+                                requires ok { transition record.uses_count < 1000000000u64 {
                                                 false -> finish_use_item(json, record, false, next_position, move parsed_step2),
-                                                true -> {
+                                                true -> parse_use_items_step_6(json, pos, record, ws_pos, move parsed_step2, ok, next_position)
+                                            }
+
+                                machine parse_use_items_step_6(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, ws_pos: u64, parsed_step2: ParsedPackagesJson, ok: bool8, next_position: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length
+                        requires json[ws_pos] != 123u8
+                                requires ok
+                                    requires record.uses_count < 1000000000u64 {
                                                     record.uses_count = record.uses_count + 1u64;
                                                     finish_use_item(json, record, true, next_position, move parsed_step2)
-                                                }
-                                            }
-                                    }
-                            }
-                        },
-                        true -> {
+                                                } } }
+                        }
+
+                    machine parse_use_items_step_3(json: @[u8], pos: u64, record: @mutable PackageJsonRecord, parsed: ParsedPackagesJson, ws_pos: u64) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires ws_pos < json.length
+                        requires json[ws_pos] == 123u8 {
                             let obj_res: JsonCursor = parse_use_object(json, ws_pos, record, move parsed);
                             let { ok, pos as next_position, parsed as parsed_step2 } = move obj_res;
                             finish_use_item(json, record, ok, next_position, move parsed_step2)
                         }
-                    }
                 }
-            }
         }
 
         machine finish_use_item(
@@ -1238,19 +1448,42 @@ public machine parse_all_packages(
             crashes? Abort {
             transition item_ok && after_item <= json.length {
                 false -> JsonCursor { ok: false, pos: 0u64, parsed: move parsed },
-                true -> {
+                true -> finish_use_item_finish(json, record, item_ok, after_item, move parsed)
+            }
+
+            machine finish_use_item_finish(json: @[u8], record: @mutable PackageJsonRecord, item_ok: bool8, after_item: u64, parsed: ParsedPackagesJson) -> JsonCursor
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires item_ok && after_item <= json.length {
                     let next_position: u64 = skip_ws(json, after_item);
                     transition next_position < json.length {
                         false -> JsonCursor { ok: false, pos: next_position, parsed: move parsed },
                         true ->
-                            match json[next_position] {
-                                44u8 -> parse_use_items(json, skip_ws(json, next_position + 1u64), record, move parsed),
+                            finish_use_item_step_2(json, record, item_ok, after_item, move parsed, next_position)
+                    }
+
+                    machine finish_use_item_step_2(json: @[u8], record: @mutable PackageJsonRecord, item_ok: bool8, after_item: u64, parsed: ParsedPackagesJson, next_position: u64) -> JsonCursor
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires item_ok && after_item <= json.length
+                        requires next_position < json.length { transition json[next_position] {
+                                44u8 -> finish_use_item_step_3(json, record, item_ok, after_item, move parsed, next_position),
                                 93u8 -> JsonCursor { ok: true, pos: next_position + 1u64, parsed: move parsed },
                                 _ -> JsonCursor { ok: false, pos: next_position, parsed: move parsed }
                             }
-                    }
+
+                        machine finish_use_item_step_3(json: @[u8], record: @mutable PackageJsonRecord, item_ok: bool8, after_item: u64, parsed: ParsedPackagesJson, next_position: u64) -> JsonCursor
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires item_ok && after_item <= json.length
+                        requires next_position < json.length { parse_use_items(json, skip_ws(json, next_position + 1u64), record, move parsed) } }
                 }
-            }
         }
 
         machine parse_use_object(
@@ -1288,7 +1521,7 @@ public machine parse_all_packages(
                 files: move files,
                 strs: move next_strs
             };
-            transition ok && edge_state.saw_pkg && edge_state.saw_alias && edge_state.alias_len > 0u64 {
+            let outcome: JsonCursor = match ok && edge_state.saw_pkg && edge_state.saw_alias && edge_state.alias_len > 0u64 {
                 false -> JsonCursor { ok: false, pos: next_position, parsed: move parsed_step1 },
                 true ->
                     match pj_push_use(
@@ -1310,7 +1543,8 @@ public machine parse_all_packages(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_use_obj_fields(
@@ -1324,10 +1558,35 @@ public machine parse_all_packages(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition pos < json.length && json[pos] == 125u8 {
+            let current: TokenCursor = read_use_field(json, pos, edge_state, move str_buf);
+            let { ok, pos as mark, start as _, len as _, number_value as _, str_buf as rest } = move current;
+            let next: u64 = match ok && mark < json.length && (json[mark] == 44u8) {
+                true -> skip_ws(json, mark + 1u64),
+                false -> 0u64
+            };
+            transition {
+                ok && mark < json.length && json[mark] == 44u8 && next <= json.length -> parse_use_obj_fields(json, next, edge_state, move rest),
+                ok && mark < json.length && json[mark] == 125u8 -> TokenCursor { ok: true, pos: mark + 1u64, start: 0u64, len: 0u64, number_value: 0u64, str_buf: move rest },
+                _ -> TokenCursor { ok: false, pos: mark, start: 0u64, len: 0u64, number_value: 0u64, str_buf: move rest }
+            }
+        }
+
+        // On success, pos points to the separator or closing delimiter.
+        machine read_use_field(
+            json: @[u8],
+            pos: u64,
+            edge_state: @mutable UseEdgeState,
+            str_buf: |buf|::ByteBuffer
+        ) -> TokenCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let outcome: TokenCursor = match pos < json.length && json[pos] == 125u8 {
                 true -> TokenCursor {
                         ok: true,
-                        pos: pos + 1u64,
+                        pos: pos,
                         start: 0u64,
                         len: 0u64,
                         number_value: 0u64,
@@ -1343,7 +1602,7 @@ public machine parse_all_packages(
                         number_value as _,
                         str_buf as strs_after_key
                     } = move key_token;
-                    transition key_ok && after_key <= json.length {
+                    match key_ok && after_key <= json.length {
                         false -> TokenCursor {
                                 ok: false,
                                 pos: 0u64,
@@ -1354,7 +1613,7 @@ public machine parse_all_packages(
                             },
                         true -> {
                             let cpos: u64 = skip_ws(json, after_key);
-                            transition cpos < json.length && json[cpos] == 58u8 {
+                            match cpos < json.length && json[cpos] == 58u8 {
                                 false -> TokenCursor {
                                         ok: false,
                                         pos: cpos,
@@ -1374,7 +1633,7 @@ public machine parse_all_packages(
                                         str_buf as strs_after_value
                                     } = move value_token;
                                     let raw_strs: @[u8] = |pages|::as_slice::<u8>(@strs_after_value.run);
-                                    transition strs_after_value.length <= raw_strs.length && key_start <= strs_after_value.length && key_len <= strs_after_value.length - key_start {
+                                    match strs_after_value.length <= raw_strs.length && key_start <= strs_after_value.length && key_len <= strs_after_value.length - key_start {
                                         false ->
                                             TokenCursor {
                                                 ok: false,
@@ -1406,7 +1665,7 @@ public machine parse_all_packages(
                                                         false -> false
                                                     }
                                             };
-                                            transition value_ok && matched && after_value <= json.length {
+                                            match value_ok && matched && after_value <= json.length {
                                                 false ->
                                                     TokenCursor {
                                                         ok: false,
@@ -1418,45 +1677,7 @@ public machine parse_all_packages(
                                                     },
                                                 true -> {
                                                     let next_position: u64 = skip_ws(json, after_value);
-                                                    transition next_position < json.length {
-                                                        false ->
-                                                            TokenCursor {
-                                                                ok: false,
-                                                                pos: next_position,
-                                                                start: 0u64,
-                                                                len: 0u64,
-                                                                number_value: 0u64,
-                                                                str_buf: move strs_after_value
-                                                            },
-                                                        true ->
-                                                            match json[next_position] {
-                                                                44u8 ->
-                                                                    parse_use_obj_fields(
-                                                                        json,
-                                                                        skip_ws(json, next_position + 1u64),
-                                                                        edge_state,
-                                                                        move strs_after_value
-                                                                    ),
-                                                                125u8 ->
-                                                                    TokenCursor {
-                                                                        ok: true,
-                                                                        pos: next_position + 1u64,
-                                                                        start: 0u64,
-                                                                        len: 0u64,
-                                                                        number_value: 0u64,
-                                                                        str_buf: move strs_after_value
-                                                                    },
-                                                                _ ->
-                                                                    TokenCursor {
-                                                                        ok: false,
-                                                                        pos: next_position,
-                                                                        start: 0u64,
-                                                                        len: 0u64,
-                                                                        number_value: 0u64,
-                                                                        str_buf: move strs_after_value
-                                                                    }
-                                                            }
-                                                    }
+                                                    TokenCursor { ok: true, pos: next_position, start: 0u64, len: 0u64, number_value: 0u64, str_buf: move strs_after_value }
                                                 }
                                             }
                                         }
@@ -1466,7 +1687,8 @@ public machine parse_all_packages(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1482,18 +1704,44 @@ public machine parse_all_packages(
         crashes? Trap
         crashes? Abort {
         let pos0: u64 = skip_ws(json, start_pos);
-        transition pos0 < json.length && json[pos0] == 91u8 {
+        let outcome: JsonCursor = match pos0 < json.length && json[pos0] == 91u8 {
             false -> JsonCursor { ok: false, pos: pos0, parsed: move parsed },
             true -> {
                 let pos1: u64 = skip_ws(json, pos0 + 1u64);
-                transition pos1 < json.length && json[pos1] == 93u8 {
+                match pos1 < json.length && json[pos1] == 93u8 {
                     true -> JsonCursor { ok: true, pos: pos1 + 1u64, parsed: move parsed },
                     false -> parse_file_items(json, pos1, record, move parsed)
                 }
             }
-        }
+        };
+        outcome
 
         machine parse_file_items(
+            json: @[u8],
+            pos: u64,
+            record: @mutable PackageJsonRecord,
+            parsed: ParsedPackagesJson
+        ) -> JsonCursor
+            requires pos <= json.length
+            terminates?
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let current: JsonCursor = read_file_item(json, pos, record, move parsed);
+            let { ok, pos as mark, parsed as rest } = move current;
+            let next: u64 = match ok && mark < json.length && (json[mark] == 44u8) {
+                true -> skip_ws(json, mark + 1u64),
+                false -> 0u64
+            };
+            transition {
+                ok && mark < json.length && json[mark] == 44u8 && next <= json.length -> parse_file_items(json, next, record, move rest),
+                ok && mark < json.length && json[mark] == 93u8 -> JsonCursor { ok: true, pos: mark + 1u64, parsed: move rest },
+                _ -> JsonCursor { ok: false, pos: mark, parsed: move rest }
+            }
+        }
+
+        // On success, pos points to the separator or closing delimiter.
+        machine read_file_item(
             json: @[u8],
             pos: u64,
             record: @mutable PackageJsonRecord,
@@ -1520,7 +1768,7 @@ public machine parse_all_packages(
                 files: move files,
                 strs: move next_strs
             };
-            transition ok && len > 0u64 && next_position <= json.length {
+            let outcome: JsonCursor = match ok && len > 0u64 && next_position <= json.length {
                 false -> JsonCursor { ok: false, pos: 0u64, parsed: move parsed_step1 },
                 true ->
                     match pj_push_file(move parsed_step1, PackageFileItem { path_start: start, path_len: len }) {
@@ -1531,19 +1779,12 @@ public machine parse_all_packages(
                                 true -> {
                                     record.files_count = record.files_count + 1u64;
                                     let after_ws: u64 = skip_ws(json, next_position);
-                                    transition after_ws < json.length {
-                                        false -> JsonCursor { ok: false, pos: after_ws, parsed: move parsed_step2 },
-                                        true ->
-                                            match json[after_ws] {
-                                                44u8 -> parse_file_items(json, skip_ws(json, after_ws + 1u64), record, move parsed_step2),
-                                                93u8 -> JsonCursor { ok: true, pos: after_ws + 1u64, parsed: move parsed_step2 },
-                                                _ -> JsonCursor { ok: false, pos: after_ws, parsed: move parsed_step2 }
-                                            }
-                                    }
+                                    JsonCursor { ok: true, pos: after_ws, parsed: move parsed_step2 }
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1560,18 +1801,32 @@ public machine find_pkg_index(
     reaches none {
     transition index < pkg_count {
         false -> pkg_count,
-        true -> {
+        true -> find_pkg_index_advance(parsed, strs, target_name, index, pkg_count)
+    }
+
+    machine find_pkg_index_advance(parsed: @ParsedPackagesJson, strs: @[u8], target_name: @[u8], index: u64, pkg_count: u64) -> u64
+    requires index <= pkg_count
+    terminates by pkg_count - index
+    reaches none
+        requires index < pkg_count {
             let record: PackageJsonRecord = parsed_record_get(parsed, index);
             transition record.name_start <= strs.length && record.name_len <= strs.length - record.name_start {
                 false -> pkg_count,
                 true ->
-                    match |buf|::bytes_equal(@strs[record.name_start..record.name_start + record.name_len], target_name) {
+                    find_pkg_index_step_2(parsed, strs, target_name, index, pkg_count, record)
+            }
+
+            machine find_pkg_index_step_2(parsed: @ParsedPackagesJson, strs: @[u8], target_name: @[u8], index: u64, pkg_count: u64, record: PackageJsonRecord) -> u64
+    requires index <= pkg_count
+    terminates by pkg_count - index
+    reaches none
+        requires index < pkg_count
+                requires record.name_start <= strs.length && record.name_len <= strs.length - record.name_start { let selected_branch: bool8 = |buf|::bytes_equal(@strs[record.name_start..record.name_start + record.name_len], target_name);
+                transition selected_branch {
                         true -> index,
                         false -> find_pkg_index(parsed, strs, target_name, index + 1u64, pkg_count)
-                    }
-            }
+                    } }
         }
-    }
 }
 
 public machine validate_parsed_packages(
@@ -1600,13 +1855,29 @@ public machine validate_parsed_packages(
         reaches none {
         transition pkg_index < pkg_count {
             false -> true,
-            true -> {
+            true -> validate_package_at_advance(parsed, strs, pkg_index, pkg_count, uses_total, files_total)
+        }
+
+        machine validate_package_at_advance(parsed: @ParsedPackagesJson, strs: @[u8], pkg_index: u64, pkg_count: u64, uses_total: u64, files_total: u64) -> bool8
+        requires pkg_index <= pkg_count
+        terminates by pkg_count - pkg_index
+        reaches none
+            requires pkg_index < pkg_count {
                 let record: PackageJsonRecord = parsed_record_get(parsed, pkg_index);
                 let bounds_ok: bool8 = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.uses_first <= uses_total
                     && record.uses_count <= uses_total - record.uses_first && record.files_first <= files_total && record.files_count <= files_total - record.files_first;
                 transition bounds_ok {
                     false -> false,
-                    true -> {
+                    true -> validate_package_at_step_2(parsed, strs, pkg_index, pkg_count, uses_total, files_total, record)
+                }
+
+                machine validate_package_at_step_2(parsed: @ParsedPackagesJson, strs: @[u8], pkg_index: u64, pkg_count: u64, uses_total: u64, files_total: u64, record: PackageJsonRecord) -> bool8
+        requires pkg_index <= pkg_count
+        terminates by pkg_count - pkg_index
+        reaches none
+            requires pkg_index < pkg_count
+                    requires record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.uses_first <= uses_total
+                    && record.uses_count <= uses_total - record.uses_first && record.files_first <= files_total && record.files_count <= files_total - record.files_first {
                         let pkg_name: @[u8] = @strs[record.name_start..record.name_start + record.name_len];
                         let first_match: u64 = find_pkg_index(parsed, strs, pkg_name, 0u64, pkg_count);
                         let name_ok: bool8 = is_valid_package_name(pkg_name) && first_match == pkg_index;
@@ -1625,9 +1896,7 @@ public machine validate_parsed_packages(
                             true -> validate_package_at(parsed, strs, pkg_index + 1u64, pkg_count, uses_total, files_total)
                         }
                     }
-                }
             }
-        }
     }
 
     machine validate_pkg_uses(
@@ -1642,22 +1911,36 @@ public machine validate_parsed_packages(
         reaches none {
         transition use_index < use_end {
             false -> true,
-            true -> {
+            true -> validate_pkg_uses_advance(parsed, strs, pkg_count, use_index, use_end)
+        }
+
+        machine validate_pkg_uses_advance(parsed: @ParsedPackagesJson, strs: @[u8], pkg_count: u64, use_index: u64, use_end: u64) -> bool8
+        requires use_index <= use_end
+        terminates by use_end - use_index
+        reaches none
+            requires use_index < use_end {
                 let item: PackageUseItem = parsed_use_get(parsed, use_index);
                 transition item.pkg_start <= strs.length && item.pkg_len <= strs.length - item.pkg_start && item.alias_start <= strs.length && item.alias_len <= strs.length - item.alias_start {
                     false -> false,
-                    true -> {
+                    true -> validate_pkg_uses_step_2(parsed, strs, pkg_count, use_index, use_end, item)
+                }
+
+                machine validate_pkg_uses_step_2(parsed: @ParsedPackagesJson, strs: @[u8], pkg_count: u64, use_index: u64, use_end: u64, item: PackageUseItem) -> bool8
+        requires use_index <= use_end
+        terminates by use_end - use_index
+        reaches none
+            requires use_index < use_end
+                    requires item.pkg_start <= strs.length && item.pkg_len <= strs.length - item.pkg_start && item.alias_start <= strs.length && item.alias_len <= strs.length - item.alias_start {
                         let target_name: @[u8] = @strs[item.pkg_start..item.pkg_start + item.pkg_len];
                         let alias_name: @[u8] = @strs[item.alias_start..item.alias_start + item.alias_len];
                         let target_index: u64 = find_pkg_index(parsed, strs, target_name, 0u64, pkg_count);
-                        transition target_index < pkg_count && target_index <= 4294967295u64 && is_ascii_nonempty(alias_name) {
+                        let selected_branch: bool8 = target_index < pkg_count && target_index <= 4294967295u64 && is_ascii_nonempty(alias_name);
+                        transition selected_branch {
                             false -> false,
                             true -> validate_pkg_uses(parsed, strs, pkg_count, use_index + 1u64, use_end)
                         }
                     }
-                }
             }
-        }
     }
 
     machine validate_pkg_files(
@@ -1671,20 +1954,34 @@ public machine validate_parsed_packages(
         reaches none {
         transition file_index < file_end {
             false -> true,
-            true -> {
+            true -> validate_pkg_files_advance(parsed, strs, file_index, file_end)
+        }
+
+        machine validate_pkg_files_advance(parsed: @ParsedPackagesJson, strs: @[u8], file_index: u64, file_end: u64) -> bool8
+        requires file_index <= file_end
+        terminates by file_end - file_index
+        reaches none
+            requires file_index < file_end {
                 let item: PackageFileItem = parsed_file_get(parsed, file_index);
                 transition item.path_start <= strs.length && item.path_len <= strs.length - item.path_start {
                     false -> false,
-                    true -> {
+                    true -> validate_pkg_files_step_2(parsed, strs, file_index, file_end, item)
+                }
+
+                machine validate_pkg_files_step_2(parsed: @ParsedPackagesJson, strs: @[u8], file_index: u64, file_end: u64, item: PackageFileItem) -> bool8
+        requires file_index <= file_end
+        terminates by file_end - file_index
+        reaches none
+            requires file_index < file_end
+                    requires item.path_start <= strs.length && item.path_len <= strs.length - item.path_start {
                         let fname: @[u8] = @strs[item.path_start..item.path_start + item.path_len];
-                        transition is_valid_relative_subpath(fname, true) && |buf|::bytes_ends_with(fname, ".omg") {
+                        let selected_branch: bool8 = is_valid_relative_subpath(fname, true) && |buf|::bytes_ends_with(fname, ".omg");
+                        transition selected_branch {
                             false -> false,
                             true -> validate_pkg_files(parsed, strs, file_index + 1u64, file_end)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1695,7 +1992,7 @@ public machine validate_packages_json_syntax(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition parsed_open() {
+    let outcome: bool8 = match parsed_open() {
         ParseOpenOutcome::Failed -> false,
         ParseOpenOutcome::Ok { parsed } -> {
             let parse_cursor: JsonCursor = parse_all_packages(json_bytes, move parsed);
@@ -1704,5 +2001,6 @@ public machine validate_packages_json_syntax(
             parsed_close(move ready_parsed);
             valid
         }
-    }
+    };
+    outcome
 }

@@ -15,7 +15,7 @@ data FoldOut [copy] {
 public machine ordering_words_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "ordering_word_zero_equal",
         1 -> "ordering_word_maximum_equal",
         2 -> "ordering_word_varied_equal",
@@ -74,7 +74,7 @@ machine base_left_byte(
     slot: u64
 ) -> u64
     requires base_idx < 30 {
-    match base_idx {
+    let outcome: u64 = match base_idx {
         0 -> 0,
         1 -> 255,
         2 ->
@@ -151,7 +151,8 @@ machine base_left_byte(
                 true -> diff_left_byte(base_idx - 8, slot),
                 false -> diff_right_byte(base_idx - 16, slot)
             }
-    }
+    };
+    outcome
 }
 
 machine base_right_byte(
@@ -159,7 +160,7 @@ machine base_right_byte(
     slot: u64
 ) -> u64
     requires base_idx < 30 {
-    match base_idx {
+    let outcome: u64 = match base_idx {
         0 -> 0,
         1 -> 255,
         2 ->
@@ -228,7 +229,8 @@ machine base_right_byte(
                 true -> diff_right_byte(base_idx - 8, slot),
                 false -> diff_left_byte(base_idx - 16, slot)
             }
-    }
+    };
+    outcome
 }
 
 machine diff_left_byte(
@@ -236,7 +238,7 @@ machine diff_left_byte(
     slot: u64
 ) -> u64
     requires diff_slot < 8 {
-    match slot < diff_slot {
+    let outcome: u64 = match slot < diff_slot {
         true -> 255,
         false ->
             match slot == diff_slot {
@@ -253,7 +255,8 @@ machine diff_left_byte(
                         _ -> 0
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine diff_right_byte(
@@ -261,7 +264,7 @@ machine diff_right_byte(
     slot: u64
 ) -> u64
     requires diff_slot < 8 {
-    match slot < diff_slot {
+    let outcome: u64 = match slot < diff_slot {
         true -> 0,
         false ->
             match slot == diff_slot {
@@ -278,14 +281,15 @@ machine diff_right_byte(
                         _ -> 0
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine base_expected_kind(
     base_idx: u64
 ) -> u64
     requires base_idx < 30 {
-    match base_idx {
+    let outcome: u64 = match base_idx {
         0 -> 1,
         1 -> 1,
         2 -> 1,
@@ -305,7 +309,8 @@ machine base_expected_kind(
                 true -> 0,
                 false -> 2
             }
-    }
+    };
+    outcome
 }
 
 public data WordMarkers [copy] {
@@ -412,21 +417,38 @@ public machine append_word_rows(
         terminates by 8 - slot {
         transition slot < 8 {
             false -> {},
-            true -> {
+            true -> fill_byte_terms_advance(rows, left, right, slot, left_bytes, right_bytes)
+        }
+
+        machine fill_byte_terms_advance(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, left_bytes: @mutable [u32; 8], right_bytes: @mutable [u32; 8])
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8 {
                 let left_byte: u64 = left[slot];
                 let right_byte: u64 = right[slot];
                 transition left_byte < 256 && right_byte < 256 {
-                    false -> {
+                    false -> fill_byte_terms_step_2(rows, left, right, slot, right_byte, left_byte),
+                    true -> fill_byte_terms_step_3(rows, left, right, slot, left_bytes, right_bytes, right_byte, left_byte)
+                }
+
+                machine fill_byte_terms_step_2(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, right_byte: u64, left_byte: u64)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires !(left_byte < 256 && right_byte < 256) {
                         rows.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine fill_byte_terms_step_3(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, left_bytes: @mutable [u32; 8], right_bytes: @mutable [u32; 8], right_byte: u64, left_byte: u64)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires left_byte < 256 && right_byte < 256 {
                         left_bytes[slot] = |literal_rows|::intern_term0(rows, 1u32, (left_byte + 1) as u32);
                         right_bytes[slot] = |literal_rows|::intern_term0(rows, 1u32, (right_byte + 1) as u32);
                         fill_byte_terms(rows, left, right, slot + 1, left_bytes, right_bytes)
                     }
-                }
             }
-        }
     }
 
     machine build_byte_cmps(
@@ -444,32 +466,63 @@ public machine append_word_rows(
         terminates by 8 - slot {
         transition slot < 8 {
             false -> {},
-            true -> {
+            true -> build_byte_cmps_advance(rows, left, right, slot, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, total_work)
+        }
+
+        machine build_byte_cmps_advance(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, cmp_calls: @mutable [u32; 8], cmp_results: @mutable [u32; 8], cmp_proofs: @mutable [u32; 8], cmp_outcomes: @mutable [u64; 8], total_work: @mutable u64)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8 {
                 let left_byte: u64 = left[slot];
                 let right_byte: u64 = right[slot];
                 transition left_byte < 256 && right_byte < 256 {
-                    false -> {
+                    false -> build_byte_cmps_step_2(rows, left, right, slot, right_byte, left_byte),
+                    true -> build_byte_cmps_step_3(rows, left, right, slot, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, total_work, right_byte, left_byte)
+                }
+
+                machine build_byte_cmps_step_2(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, right_byte: u64, left_byte: u64)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires !(left_byte < 256 && right_byte < 256) {
                         rows.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine build_byte_cmps_step_3(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, cmp_calls: @mutable [u32; 8], cmp_results: @mutable [u32; 8], cmp_proofs: @mutable [u32; 8], cmp_outcomes: @mutable [u64; 8], total_work: @mutable u64, right_byte: u64, left_byte: u64)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires left_byte < 256 && right_byte < 256 {
                         let byte_markers: |ordering_proofs|::ByteMarkers = |ordering_proofs|::append_byte_rows(rows, left_byte, right_byte);
                         cmp_calls[slot] = byte_markers.call_term;
                         cmp_results[slot] = byte_markers.result_term;
                         cmp_proofs[slot] = byte_markers.final_proof;
                         cmp_outcomes[slot] = byte_markers.outcome;
                         transition $total_work <= 16777216 && byte_markers.work <= 1048576 {
-                            false -> {
+                            false -> build_byte_cmps_step_4(rows, left, right, slot, total_work, right_byte, left_byte, byte_markers),
+                            true -> build_byte_cmps_step_5(rows, left, right, slot, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, total_work, right_byte, left_byte, byte_markers)
+                        }
+
+                        machine build_byte_cmps_step_4(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, total_work: @mutable u64, right_byte: u64, left_byte: u64, byte_markers: |ordering_proofs|::ByteMarkers)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires left_byte < 256 && right_byte < 256
+                            requires !($total_work <= 16777216 && byte_markers.work <= 1048576) {
                                 rows.overflow = true;
-                            },
-                            true -> {
+                            }
+
+                        machine build_byte_cmps_step_5(rows: @mutable |literal_rows|::LiteralRows, left: @[u64], right: @[u64], slot: u64, cmp_calls: @mutable [u32; 8], cmp_results: @mutable [u32; 8], cmp_proofs: @mutable [u32; 8], cmp_outcomes: @mutable [u64; 8], total_work: @mutable u64, right_byte: u64, left_byte: u64, byte_markers: |ordering_proofs|::ByteMarkers)
+        requires left.length == 8 && right.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires left_byte < 256 && right_byte < 256
+                            requires $total_work <= 16777216 && byte_markers.work <= 1048576 {
                                 $total_work = $total_work + byte_markers.work;
                                 build_byte_cmps(rows, left, right, slot + 1, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, total_work)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine fold_positions(
@@ -489,7 +542,13 @@ public machine append_word_rows(
         terminates by 8 - position {
         transition position < 8 {
             false -> FoldOut { current: current, result_term: result_term, proof: proof },
-            true -> {
+            true -> fold_positions_advance(rows, position, current, result_term, proof, outcome, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, markers)
+        }
+
+        machine fold_positions_advance(rows: @mutable |literal_rows|::LiteralRows, position: u64, current: u32, result_term: u32, proof: u32, outcome: u64, cmp_calls: @[u32], cmp_results: @[u32], cmp_proofs: @[u32], cmp_outcomes: @[u64], markers: @mutable WordMarkers) -> FoldOut
+        requires position >= 1 && position <= 8 && cmp_calls.length == 8 && cmp_results.length == 8 && cmp_proofs.length == 8 && cmp_outcomes.length == 8
+        terminates by 8 - position
+            requires position < 8 {
                 let high: u32 = cmp_calls[position];
                 let high_res: u32 = cmp_results[position];
                 let high_proof: u32 = cmp_proofs[position];
@@ -510,11 +569,24 @@ public machine append_word_rows(
 
                 let choice_extra: u64 = |ordering_proofs|::choice_work(high_out);
                 transition markers.work <= 16777216 && choice_extra <= 1024 {
-                    false -> {
+                    false -> fold_positions_step_2(rows, position, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, markers, choice_extra),
+                    true -> fold_positions_step_3(rows, position, result_term, proof, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, markers, choice_extra, final_p, sel, cong, next_res, next_out, normalized, choice, high_out, high_proof)
+                }
+
+                machine fold_positions_step_2(rows: @mutable |literal_rows|::LiteralRows, position: u64, cmp_calls: @[u32], cmp_results: @[u32], cmp_proofs: @[u32], cmp_outcomes: @[u64], markers: @mutable WordMarkers, choice_extra: u64) -> FoldOut
+        requires position >= 1 && position <= 8 && cmp_calls.length == 8 && cmp_results.length == 8 && cmp_proofs.length == 8 && cmp_outcomes.length == 8
+        terminates by 8 - position
+            requires position < 8
+                    requires !(markers.work <= 16777216 && choice_extra <= 1024) {
                         rows.overflow = true;
                         FoldOut { .. }
-                    },
-                    true -> {
+                    }
+
+                machine fold_positions_step_3(rows: @mutable |literal_rows|::LiteralRows, position: u64, result_term: u32, proof: u32, cmp_calls: @[u32], cmp_results: @[u32], cmp_proofs: @[u32], cmp_outcomes: @[u64], markers: @mutable WordMarkers, choice_extra: u64, final_p: u32, sel: u32, cong: u32, next_res: u32, next_out: u64, normalized: u32, choice: u32, high_out: u64, high_proof: u32) -> FoldOut
+        requires position >= 1 && position <= 8 && cmp_calls.length == 8 && cmp_results.length == 8 && cmp_proofs.length == 8 && cmp_outcomes.length == 8
+        terminates by 8 - position
+            requires position < 8
+                    requires markers.work <= 16777216 && choice_extra <= 1024 {
                         markers.work = markers.work + 18 + choice_extra;
                         markers.choice = choice;
                         markers.normalized = normalized;
@@ -526,9 +598,7 @@ public machine append_word_rows(
                         markers.high_outcome = high_out;
                         fold_positions(rows, position + 1, choice, next_res, final_p, next_out, cmp_calls, cmp_results, cmp_proofs, cmp_outcomes, markers)
                     }
-                }
             }
-        }
     }
 }
 
@@ -540,13 +610,13 @@ public machine build_ordering_words_case(
     expected_buffer: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) {
-    transition index < ORDERING_WORDS_CASE_COUNT {
+    match index < ORDERING_WORDS_CASE_COUNT {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
         true -> run_valid_word_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
-    }
+    };
 
     machine run_valid_word_case(
         index: u64,
@@ -601,7 +671,7 @@ public machine build_ordering_words_case(
                 }
         };
 
-        transition base_idx < 30 {
+        match base_idx < 30 {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
@@ -778,7 +848,7 @@ public machine build_ordering_words_case(
                     }
                 }
             }
-        }
+        };
 
         machine fill_lr(
             base_idx: u64,
@@ -790,12 +860,17 @@ public machine build_ordering_words_case(
             terminates by 8 - slot {
             transition slot < 8 {
                 false -> {},
-                true -> {
+                true -> fill_lr_advance(base_idx, slot, left, right)
+            }
+
+            machine fill_lr_advance(base_idx: u64, slot: u64, left: @mutable [u64; 8], right: @mutable [u64; 8])
+            requires base_idx < 30 && slot <= 8
+            terminates by 8 - slot
+                requires slot < 8 {
                     left[slot] = base_left_byte(base_idx, slot);
                     right[slot] = base_right_byte(base_idx, slot);
                     fill_lr(base_idx, slot + 1, left, right)
                 }
-            }
         }
 
         machine emit_wrong_owner_word(
@@ -859,13 +934,13 @@ public machine build_ordering_words_case(
             let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + 12;
             |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-            transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
+            match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
                 false -> {
                     request_state.overflow = true;
                     expected_state.overflow = true;
                 },
                 true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
-            }
+            };
 
             machine sum_prefix_before(
                 rows: @|literal_rows|::LiteralRows,
@@ -877,14 +952,18 @@ public machine build_ordering_words_case(
                 terminates by |literal_rows|::LIT_MAX_PROOFS - position {
                 transition final_1based >= 1 && position < final_1based - 1 && position < rows.proof_count && position < |literal_rows|::LIT_MAX_PROOFS {
                     false -> accum,
-                    true -> {
+                    true -> sum_prefix_before_advance(rows, final_1based, position, accum)
+                }
+
+                machine sum_prefix_before_advance(rows: @|literal_rows|::LiteralRows, final_1based: u64, position: u64, accum: u64) -> u64
+                requires position <= |literal_rows|::LIT_MAX_PROOFS
+                terminates by |literal_rows|::LIT_MAX_PROOFS - position {
                         let words: u64 = rows.proof_lengths[position] as u64;
                         transition words <= 4096 && accum <= 16777216 {
                             false -> 0xFFFFFFFFFFFFFFFFu64,
                             true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
                         }
                     }
-                }
             }
         }
     }

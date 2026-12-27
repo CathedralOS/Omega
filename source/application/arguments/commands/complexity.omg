@@ -21,8 +21,9 @@ machine take_value(
     present: @mutable bool8,
     slot: @mutable u64
 ) -> Step
-    reaches |process|::ProcessArguments {
-    transition |cursor|::option_value(args, scratch, kind, $present) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match |cursor|::option_value(args, scratch, kind, $present) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             $present = true;
@@ -33,7 +34,8 @@ machine take_value(
             },
         |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: |request|::ComplexityUsageReason::InvalidNumber },
         |cursor|::OptionValue::ReadError -> Step::ReadError
-    }
+    };
+    outcome
 }
 
 machine take_argument(
@@ -43,8 +45,9 @@ machine take_argument(
     result: @mutable |request|::ComplexityRequest
 ) -> Step
     requires args.index > 0
-    reaches |process|::ProcessArguments {
-    transition {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match {
         |tokens|::bytes_equal(token, "--help") -> Step::Help,
         |tokens|::bytes_equal(token, "--measurements") ->
             take_value(args, scratch, |cursor|::ValueKind::Path, @mutable result.has_measurements, @mutable result.measurements_arg_index),
@@ -72,7 +75,8 @@ machine take_argument(
             result.root_arg_index = args.index - 1;
             Step::Next
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -111,14 +115,15 @@ machine parse_arguments(
     result: @mutable |request|::ComplexityRequest
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
-    transition |cursor|::next_argument(args, output, false) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> finish(result, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length && args.index > 0 {
+            match length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    transition take_argument(args, @output[..length], scratch, result) {
+                    match take_argument(args, @output[..length], scratch, result) {
                         Step::Next -> parse_arguments(args, output, scratch, result),
                         Step::Refused { reason } -> |request|::Invocation::ComplexityUsage { reason: reason, length: length },
                         Step::Help -> |request|::Invocation::ComplexityHelp,
@@ -132,7 +137,8 @@ machine parse_arguments(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine parse_complexity(
@@ -140,7 +146,8 @@ public machine parse_complexity(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     mutable result: |request|::ComplexityRequest;
     mutable scratch: [u8; 4096];
     parse_arguments(args, output, @mutable scratch[..], @mutable result)

@@ -88,8 +88,9 @@ machine binary_search_u64_loop(
 ) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_values.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index == high_index {
         true -> false,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -113,7 +114,8 @@ machine binary_search_u64_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_sorted_u64_fast(
@@ -121,8 +123,9 @@ machine contains_sorted_u64_fast(
     count: u64,
     target_value: u64
 ) -> bool8
-    requires count <= sorted_values.length {
-    match count == 0u64 {
+    requires count <= sorted_values.length
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             let first: u64 = sorted_values[0u64];
@@ -151,7 +154,8 @@ machine contains_sorted_u64_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_binding_producer(
@@ -160,8 +164,9 @@ public machine validate_native_binding_producer(
     sorted_closure_packages: @[u64],
     closure_package_count: u64
 ) -> bool8
-    requires closure_package_count <= sorted_closure_packages.length {
-    match producer_package_id != supplier_package_id {
+    requires closure_package_count <= sorted_closure_packages.length
+{
+    transition producer_package_id != supplier_package_id {
         true -> false,
         false -> contains_sorted_u64_fast(sorted_closure_packages, closure_package_count, supplier_package_id)
     }
@@ -174,21 +179,22 @@ public machine classify_native_binding_policy_row(
     producer_package_id: u64,
     reviewed_package_id: u64
 ) -> u8 {
-    match !requirement_matches || !abi_matches {
+    let outcome: u8 = match !requirement_matches || !abi_matches {
         true -> NATIVE_ROW_INVALID,
         false ->
             match has_producer_package && producer_package_id == reviewed_package_id {
                 true -> NATIVE_ROW_EMIT,
                 false -> NATIVE_ROW_SETTLED_EXTERNAL
             }
-    }
+    };
+    outcome
 }
 
 machine receipt_entry_less_by_digest_and_callable(
     left_entry: SortedReceiptEntry,
     right_entry: SortedReceiptEntry
 ) -> bool8 {
-    match left_entry.receipt_digest < right_entry.receipt_digest {
+    transition left_entry.receipt_digest < right_entry.receipt_digest {
         true -> true,
         false -> left_entry.receipt_digest == right_entry.receipt_digest && left_entry.callable_identity < right_entry.callable_identity
     }
@@ -208,9 +214,10 @@ machine sift_down_receipts_by_boundary(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -225,7 +232,7 @@ machine sift_down_receipts_by_boundary(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && receipt_entry_less_by_boundary(entries[root_index], entries[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && receipt_entry_less_by_boundary(entries[root_index], entries[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: SortedReceiptEntry = entries[root_index];
@@ -235,7 +242,7 @@ machine sift_down_receipts_by_boundary(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_receipts_by_boundary_heap(
@@ -245,7 +252,8 @@ machine build_receipts_by_boundary_heap(
 )
     requires heap_size <= entries.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -253,7 +261,7 @@ machine build_receipts_by_boundary_heap(
             sift_down_receipts_by_boundary(entries, heap_size, root_index);
             build_receipts_by_boundary_heap(entries, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine extract_receipts_by_boundary_heap(
@@ -261,7 +269,8 @@ machine extract_receipts_by_boundary_heap(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -272,21 +281,22 @@ machine extract_receipts_by_boundary_heap(
             sift_down_receipts_by_boundary(entries, last_index, 0u64);
             extract_receipts_by_boundary_heap(entries, last_index)
         }
-    }
+    };
 }
 
 machine sort_receipts_by_boundary_heapsort(
     entries: @mutable [SortedReceiptEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     match entry_count <= 1u64 {
         true -> {},
         false -> {
             build_receipts_by_boundary_heap(entries, entry_count, entry_count / 2u64);
             extract_receipts_by_boundary_heap(entries, entry_count);
         }
-    }
+    };
 }
 
 machine has_duplicate_sorted_receipt_boundary_loop(
@@ -296,15 +306,17 @@ machine has_duplicate_sorted_receipt_boundary_loop(
 ) -> bool8
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_count <= 1u64 || entry_index >= entry_count - 1u64 {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_count <= 1u64 || entry_index >= entry_count - 1u64 {
         true -> false,
         false ->
             match entries[entry_index].boundary_id == entries[entry_index + 1u64].boundary_id {
                 true -> true,
                 false -> has_duplicate_sorted_receipt_boundary_loop(entries, entry_count, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_receipts_by_digest(
@@ -314,9 +326,10 @@ machine sift_down_receipts_by_digest(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -331,10 +344,7 @@ machine sift_down_receipts_by_digest(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && receipt_entry_less_by_digest_and_callable(
-                    entries[root_index],
-                    entries[largest_child]
-                ) {
+            match heap_size - largest_child < heap_size - root_index && receipt_entry_less_by_digest_and_callable(entries[root_index], entries[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: SortedReceiptEntry = entries[root_index];
@@ -344,7 +354,7 @@ machine sift_down_receipts_by_digest(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_receipts_by_digest_heap(
@@ -354,7 +364,8 @@ machine build_receipts_by_digest_heap(
 )
     requires heap_size <= entries.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -362,7 +373,7 @@ machine build_receipts_by_digest_heap(
             sift_down_receipts_by_digest(entries, heap_size, root_index);
             build_receipts_by_digest_heap(entries, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine extract_receipts_by_digest_heap(
@@ -370,7 +381,8 @@ machine extract_receipts_by_digest_heap(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -381,21 +393,22 @@ machine extract_receipts_by_digest_heap(
             sift_down_receipts_by_digest(entries, last_index, 0u64);
             extract_receipts_by_digest_heap(entries, last_index)
         }
-    }
+    };
 }
 
 machine sort_receipts_by_digest_heapsort(
     entries: @mutable [SortedReceiptEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     match entry_count <= 1u64 {
         true -> {},
         false -> {
             build_receipts_by_digest_heap(entries, entry_count, entry_count / 2u64);
             extract_receipts_by_digest_heap(entries, entry_count);
         }
-    }
+    };
 }
 
 machine binary_search_receipt_custody_loop(
@@ -407,8 +420,9 @@ machine binary_search_receipt_custody_loop(
 ) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index == high_index {
         true -> false,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -432,7 +446,8 @@ machine binary_search_receipt_custody_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_receipt_custody_fast(
@@ -441,8 +456,9 @@ machine contains_receipt_custody_fast(
     receipt_digest: u64,
     requirement_identity: u64
 ) -> bool8
-    requires count <= sorted_entries.length {
-    match count == 0u64 {
+    requires count <= sorted_entries.length
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             let first: SortedReceiptEntry = sorted_entries[0u64];
@@ -478,7 +494,8 @@ machine contains_receipt_custody_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_and_check_reviewed_receipts_loop(
@@ -491,8 +508,9 @@ machine copy_and_check_reviewed_receipts_loop(
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
     requires row_index <= reviewed_row_count
-    terminates by reviewed_row_count - row_index {
-    match row_index == reviewed_row_count {
+    terminates by reviewed_row_count - row_index
+{
+    let outcome: bool8 = match row_index == reviewed_row_count {
         true -> true,
         false -> {
             let reviewed_row: ReviewedNativeReceipt = reviewed_rows[row_index];
@@ -508,7 +526,8 @@ machine copy_and_check_reviewed_receipts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_selected_bindings_loop(
@@ -522,8 +541,9 @@ machine verify_selected_bindings_loop(
     requires selected_binding_count <= selected_bindings.length
     requires receipt_count <= sorted_receipts.length
     requires selected_index <= selected_binding_count
-    terminates by selected_binding_count - selected_index {
-    match selected_index == selected_binding_count {
+    terminates by selected_binding_count - selected_index
+{
+    let outcome: u8 = match selected_index == selected_binding_count {
         true -> NATIVE_CUSTODY_OK,
         false -> {
             let selected_binding: SelectedNativeBindingSummary = selected_bindings[selected_index];
@@ -553,7 +573,8 @@ machine verify_selected_bindings_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_native_receipt_custody(
@@ -566,8 +587,9 @@ public machine verify_native_receipt_custody(
 ) -> u8
     requires reviewed_row_count <= reviewed_rows.length
     requires reviewed_row_count <= receipt_scratch.length
-    requires selected_binding_count <= selected_bindings.length {
-    match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
+    requires selected_binding_count <= selected_bindings.length
+{
+    let outcome: u8 = match !copy_and_check_reviewed_receipts_loop(reviewed_rows, reviewed_row_count, expected_target_id, receipt_scratch, 0u64) {
         true -> NATIVE_CUSTODY_TARGET_OR_BOUNDARY_MISMATCH,
         false -> {
             sort_receipts_by_boundary_heapsort(receipt_scratch, reviewed_row_count);
@@ -590,7 +612,8 @@ public machine verify_native_receipt_custody(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reach_entry_less_than_key(
@@ -598,7 +621,7 @@ machine reach_entry_less_than_key(
     plan_fingerprint: u64,
     requirement_identity: u64
 ) -> bool8 {
-    match entry.plan_fingerprint < plan_fingerprint {
+    transition entry.plan_fingerprint < plan_fingerprint {
         true -> true,
         false -> entry.plan_fingerprint == plan_fingerprint && entry.requirement_identity < requirement_identity
     }
@@ -622,8 +645,9 @@ machine lower_bound_installation_reach_loop(
     requires low_index <= high_index
     requires high_index <= sorted_entries.length
     ensures result <= high_index
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -642,7 +666,8 @@ machine lower_bound_installation_reach_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_installation_reach_fast(
@@ -652,8 +677,9 @@ machine lower_bound_installation_reach_fast(
     requirement_identity: u64
 ) -> u64
     requires count <= sorted_entries.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false ->
             match reach_entry_less_than_key(sorted_entries[0u64], plan_fingerprint, requirement_identity) {
@@ -678,7 +704,8 @@ machine lower_bound_installation_reach_fast(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_installation_reach_row(
@@ -688,14 +715,15 @@ public machine resolve_installation_reach_row(
     sorted_reach_entries: @[InstallationReachEntry],
     reach_entry_count: u64
 ) -> InstallationReachLookupResult
-    requires reach_entry_count <= sorted_reach_entries.length {
+    requires reach_entry_count <= sorted_reach_entries.length
+{
     let first_match_index: u64 = lower_bound_installation_reach_fast(sorted_reach_entries, reach_entry_count, plan_fingerprint, requirement_identity);
     let has_first_match: bool8 = first_match_index < reach_entry_count && reach_entry_matches_key(
         sorted_reach_entries[first_match_index],
         plan_fingerprint,
         requirement_identity
     );
-    match has_first_match {
+    let outcome: InstallationReachLookupResult = match has_first_match {
         false ->
             match installation_bound {
                 false -> InstallationReachLookupResult { status: REACH_RESOLUTION_NONE, resolution_index: 0u64 },
@@ -721,7 +749,8 @@ public machine resolve_installation_reach_row(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_remaining_boundary_admission(
@@ -734,7 +763,7 @@ public machine classify_remaining_boundary_admission(
     in_access_view_plans: bool8,
     is_hosted_primitive: bool8
 ) -> u8 {
-    match already_reviewed {
+    let outcome: u8 = match already_reviewed {
         true -> REMAINING_BOUNDARY_ALREADY_REVIEWED,
         false ->
             match !has_owning_service && !has_service_ceiling && !has_synchronous_entries && !has_crash_routes && (execution_kind == BOUNDARY_EXECUTION_ACCESS_OR_RUN
@@ -754,7 +783,8 @@ public machine classify_remaining_boundary_admission(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_reviewed_boundary_coverage_loop(
@@ -766,8 +796,9 @@ machine validate_reviewed_boundary_coverage_loop(
     requires boundary_count <= reviewed_boundaries.length
     requires boundary_count <= accepted_boundaries.length
     requires boundary_index <= boundary_count
-    terminates by boundary_count - boundary_index {
-    match boundary_index == boundary_count {
+    terminates by boundary_count - boundary_index
+{
+    let outcome: bool8 = match boundary_index == boundary_count {
         true -> true,
         false ->
             match reviewed_boundaries[boundary_index] != accepted_boundaries[boundary_index] {
@@ -778,7 +809,8 @@ machine validate_reviewed_boundary_coverage_loop(
                         false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, boundary_count, boundary_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_reviewed_boundary_coverage(
@@ -788,8 +820,9 @@ public machine validate_reviewed_boundary_coverage(
     accepted_boundary_count: u64
 ) -> bool8
     requires reviewed_boundary_count <= reviewed_boundaries.length
-    requires accepted_boundary_count <= accepted_boundaries.length {
-    match reviewed_boundary_count != accepted_boundary_count {
+    requires accepted_boundary_count <= accepted_boundaries.length
+{
+    transition reviewed_boundary_count != accepted_boundary_count {
         true -> false,
         false -> validate_reviewed_boundary_coverage_loop(reviewed_boundaries, accepted_boundaries, reviewed_boundary_count, 0u64)
     }
@@ -804,8 +837,9 @@ machine binary_search_installed_pair_loop(
 ) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted_installed_pairs.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index == high_index {
         true -> false,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -829,7 +863,8 @@ machine binary_search_installed_pair_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_installed_pair_fast(
@@ -838,8 +873,9 @@ machine contains_installed_pair_fast(
     slot_id: u64,
     provider_id: u64
 ) -> bool8
-    requires count <= sorted_installed_pairs.length {
-    match count == 0u64 {
+    requires count <= sorted_installed_pairs.length
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             let first: InstalledSlotProviderPair = sorted_installed_pairs[0u64];
@@ -875,7 +911,8 @@ machine contains_installed_pair_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_covered_by_ancestors_loop(
@@ -891,8 +928,9 @@ machine provider_covered_by_ancestors_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires ancestor_index <= ancestor_count
-    terminates by ancestor_count - ancestor_index {
-    match ancestor_index == ancestor_count {
+    terminates by ancestor_count - ancestor_index
+{
+    let outcome: bool8 = match ancestor_index == ancestor_count {
         true -> false,
         false -> {
             let ancestor: InheritedAncestorSlot = ancestor_slots[ancestor_index];
@@ -926,7 +964,8 @@ machine provider_covered_by_ancestors_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_authored_slot_providers_loop(
@@ -945,8 +984,9 @@ machine check_authored_slot_providers_loop(
     requires ancestor_count <= ancestor_slots.length
     requires installed_pair_count <= sorted_installed_pairs.length
     requires entry_index <= authored_count
-    terminates by authored_count - entry_index {
-    match entry_index == authored_count {
+    terminates by authored_count - entry_index
+{
+    let outcome: bool8 = match entry_index == authored_count {
         true -> found_slot_provider,
         false -> {
             let authored_entry: AuthoredProviderSlotEntry = authored_entries[entry_index];
@@ -992,7 +1032,8 @@ machine check_authored_slot_providers_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine supplied_slot_has_valid_custody(
@@ -1011,8 +1052,9 @@ public machine supplied_slot_has_valid_custody(
     requires reviewed_slot_count <= sorted_reviewed_slots.length
     requires authored_count <= authored_entries.length
     requires ancestor_count <= ancestor_slots.length
-    requires installed_pair_count <= sorted_installed_pairs.length {
-    match contains_sorted_u64_fast(sorted_reviewed_slots, reviewed_slot_count, slot_id) {
+    requires installed_pair_count <= sorted_installed_pairs.length
+{
+    let outcome: bool8 = match contains_sorted_u64_fast(sorted_reviewed_slots, reviewed_slot_count, slot_id) {
         true -> true,
         false ->
             match !is_boundary_trait {
@@ -1031,7 +1073,8 @@ public machine supplied_slot_has_valid_custody(
                         false
                     )
             }
-    }
+    };
+    outcome
 }
 
 public const OUTPUT_MODE_EMIT_PSI: u8 = 0u8;
@@ -1058,15 +1101,17 @@ machine constrained_operand_domains_match_loop(
 ) -> bool8
     requires domain_count <= domain_carriers.length
     requires domain_index <= domain_count
-    terminates by domain_count - domain_index {
-    match domain_index == domain_count {
+    terminates by domain_count - domain_index
+{
+    let outcome: bool8 = match domain_index == domain_count {
         true -> true,
         false ->
             match domain_carriers[domain_index] == carrier_type_id {
                 false -> false,
                 true -> constrained_operand_domains_match_loop(carrier_type_id, domain_carriers, domain_count, domain_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24143` `package_selections::capture_operand_type`:
@@ -1077,7 +1122,8 @@ public machine validate_constrained_provider_operand_domains(
     domain_carriers: @[u64],
     domain_count: u64
 ) -> bool8
-    requires domain_count <= domain_carriers.length {
+    requires domain_count <= domain_carriers.length
+{
     constrained_operand_domains_match_loop(carrier_type_id, domain_carriers, domain_count, 0u64)
 }
 
@@ -1089,14 +1135,15 @@ public machine admit_build_output_publication(
     psi_preparation_admitted: bool8,
     full_publication_admitted: bool8
 ) -> bool8 {
-    match output_mode == OUTPUT_MODE_EMIT_PSI {
+    let outcome: bool8 = match output_mode == OUTPUT_MODE_EMIT_PSI {
         true -> psi_preparation_admitted,
         false ->
             match output_mode == OUTPUT_MODE_EXECUTE {
                 true -> psi_preparation_admitted && full_publication_admitted,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24033` Stage 03 `domain_unknown` tracking:

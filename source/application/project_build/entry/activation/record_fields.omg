@@ -16,7 +16,7 @@ data Member [copy] {
 machine structural(
     field: |catalog|::NamedField
 ) -> Member {
-    match field {
+    let outcome: Member = match field {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Structural { type_id } ->
@@ -27,14 +27,15 @@ machine structural(
                 _ -> Member { .. }
             },
         _ -> Member { .. }
-    }
+    };
+    outcome
 }
 
 machine unsigned(
     width: u16,
     field: |catalog|::NamedField
 ) -> u64 {
-    match field {
+    let outcome: u64 = match field {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Scalar { value as carrier } ->
@@ -46,7 +47,8 @@ machine unsigned(
                 _ -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine member(
@@ -82,18 +84,18 @@ machine unsigned_array(
     array: Array
 ) -> u64 {
     let index: u64 = |catalog|::structural_type_position(records, array.element);
-    transition {
+    let outcome: u64 = match {
         index >= records.length -> 0,
         records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
             0,
         _ -> {
             let end: u64 = records[index].payload_end;
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
-            transition {
+            match {
                 end > semantic.length || reader.offset >= end -> 0,
                 _ -> {
                     let item: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
-                    transition item.status == |codec|::CODEC_OK && reader.offset == end && item.value.tag == |places|::SCALAR_INTEGER && item.value.sub_tag == |places|::INT_WIRE_UNSIGNED
+                    match item.status == |codec|::CODEC_OK && reader.offset == end && item.value.tag == |places|::SCALAR_INTEGER && item.value.sub_tag == |places|::INT_WIRE_UNSIGNED
                             && item.value.width_bits == width {
                         true -> array.identity,
                         false -> 0
@@ -101,5 +103,6 @@ machine unsigned_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }

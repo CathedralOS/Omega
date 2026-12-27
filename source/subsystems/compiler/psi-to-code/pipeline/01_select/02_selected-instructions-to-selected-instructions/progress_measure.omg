@@ -57,14 +57,15 @@ public machine function_contribution(
         index: u64
     )
         requires count <= slots.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 slots[index] = RankSlot { stamp: 0u64, rank: 0u64 };
                 clear_slots(slots, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_blocks(
@@ -80,8 +81,9 @@ public machine function_contribution(
         requires bi <=
         blocks.length && vreg_count <= slots.length
         terminates by
-        blocks.length - bi {
-        transition bi < blocks.length {
+        blocks.length - bi
+    {
+        let outcome: MeasureResult = match bi < blocks.length {
             true -> {
                 let next_s: u64 = match stamp == 18446744073709551615u64 {
                     true -> 0u64,
@@ -91,20 +93,20 @@ public machine function_contribution(
                 let block: BlockMeasureSpan = blocks[bi];
                 let i_start: u64 = block.insts_start;
                 let i_len: u64 = block.insts_len;
-                transition i_start <= insts.length {
+                match i_start <= insts.length {
                     true -> {
-                        transition i_len <= insts.length - i_start {
+                        match i_len <= insts.length - i_start {
                             true -> {
                                 let i_end: u64 = i_start + i_len;
                                 let after_insts: MeasureResult = walk_insts(@insts[i_start..i_end], operands, slots, vreg_count, block_stamp, 0u64, total);
-                                transition !after_insts.ok {
+                                match !after_insts.ok {
                                     true -> after_insts,
                                     _ -> {
                                         let term_add: u64 = match block.term_is_branch_reader {
                                             true -> block.term_implicit_uses_len,
                                             _ -> 0u64
                                         };
-                                        transition term_add <= 18446744073709551615u64 - after_insts.total {
+                                        match term_add <= 18446744073709551615u64 - after_insts.total {
                                             true ->
                                                 walk_blocks(blocks, insts, operands, slots, vreg_count, bi + 1u64, after_insts.total + term_add, block_stamp),
                                             _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
@@ -119,7 +121,8 @@ public machine function_contribution(
                 }
             },
             _ -> MeasureResult { ok: true, total: total, next_stamp: stamp }
-        }
+        };
+        outcome
     }
 
     machine reset_if_wrapped(
@@ -127,14 +130,16 @@ public machine function_contribution(
         vreg_count: u64,
         candidate: u64
     ) -> u64
-        requires vreg_count <= slots.length {
-        transition candidate == 0u64 {
+        requires vreg_count <= slots.length
+    {
+        let outcome: u64 = match candidate == 0u64 {
             true -> {
                 clear_slots(slots, vreg_count, 0u64);
                 1u64
             },
             _ -> candidate
-        }
+        };
+        outcome
     }
 
     machine walk_insts(
@@ -147,15 +152,16 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires position <= insts.length && vreg_count <= slots.length
-        terminates by insts.length - position {
-        transition position < insts.length {
+        terminates by insts.length - position
+    {
+        let outcome: MeasureResult = match position < insts.length {
             true -> {
                 let inst: InstMeasureRow = insts[position];
                 let op_start: u64 = inst.operands_start;
                 let op_len: u64 = inst.operands_len;
-                transition op_start <= operands.length {
+                match op_start <= operands.length {
                     true -> {
-                        transition op_len <= operands.length - op_start {
+                        match op_len <= operands.length - op_start {
                             true -> {
                                 let op_end: u64 = op_start + op_len;
                                 let ops: @[InstOperandRow] = @operands[op_start..op_end];
@@ -174,10 +180,10 @@ public machine function_contribution(
                                     true -> inst.implicit_uses_len,
                                     _ -> 0u64
                                 };
-                                transition base_add <= 18446744073709551615u64 - total {
+                                match base_add <= 18446744073709551615u64 - total {
                                     true -> {
                                         let t1: u64 = total + base_add;
-                                        transition bool_add <= 18446744073709551615u64 - t1 {
+                                        match bool_add <= 18446744073709551615u64 - t1 {
                                             true -> {
                                                 let t2: u64 = t1 + bool_add;
                                                 let ranked_len: u64 = match inst.is_call_consumer {
@@ -189,7 +195,7 @@ public machine function_contribution(
                                                         }
                                                 };
                                                 let ranked_res: MeasureResult = sum_ranked_uses(ops, ranked_len, slots, vreg_count, block_stamp, 0u64, t2);
-                                                transition !ranked_res.ok {
+                                                match !ranked_res.ok {
                                                     true -> ranked_res,
                                                     _ -> {
                                                         record_defs(ops, slots, vreg_count, block_stamp, position + 1u64, 0u64);
@@ -210,7 +216,8 @@ public machine function_contribution(
                 }
             },
             _ -> MeasureResult { ok: true, total: total, next_stamp: block_stamp }
-        }
+        };
+        outcome
     }
 
     machine sum_ranked_uses(
@@ -223,8 +230,9 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires limit <= ops.length && index <= limit && vreg_count <= slots.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: MeasureResult = match index < limit {
             true -> {
                 let operation: InstOperandRow = ops[index];
                 let rank: u64 = match operation.is_use {
@@ -241,13 +249,14 @@ public machine function_contribution(
                     },
                     _ -> 0u64
                 };
-                transition rank <= 18446744073709551615u64 - total {
+                match rank <= 18446744073709551615u64 - total {
                     true -> sum_ranked_uses(ops, limit, slots, vreg_count, block_stamp, index + 1u64, total + rank),
                     _ -> MeasureResult { ok: false, total: 0u64, next_stamp: block_stamp }
                 }
             },
             _ -> MeasureResult { ok: true, total: total, next_stamp: block_stamp }
-        }
+        };
+        outcome
     }
 
     machine record_defs(
@@ -259,8 +268,9 @@ public machine function_contribution(
         index: u64
     )
         requires index <= ops.length && vreg_count <= slots.length
-        terminates by ops.length - index {
-        transition index < ops.length {
+        terminates by ops.length - index
+    {
+        match index < ops.length {
             true -> {
                 let operation: InstOperandRow = ops[index];
                 let vr: u64 = operation.vreg as u64;
@@ -273,6 +283,6 @@ public machine function_contribution(
                 record_defs(ops, slots, vreg_count, block_stamp, rank_val, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

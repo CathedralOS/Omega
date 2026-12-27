@@ -439,10 +439,10 @@ machine lookup(row: @Stub) -> Outcome {{ Clock::find(selected(row)) }}
 public machine main() crashes? Trap {{
     let ticket: Ticket in Stamped = stamp(Ticket {{ entries: [Entry {{ value: 2u32 }}, Entry {{ value: 3u32 }}] }});
     let row: Stub = Stub {{ ticket: move ticket, side: [Entry {{ value: 7u32 }}, Entry {{ value: 9u32 }}] }};
-    transition lookup(@row) {{
+    match lookup(@row) {{
         Outcome::Found -> {{}},
         Outcome::Missing -> {{ crash Trap; }}
-    }}
+    }};
 }}"#
         );
         let command = if allowed { "run" } else { "--check" };
@@ -475,7 +475,7 @@ machine cost() -> u32 {{
     ticket.amount
 }}
 public machine main() crashes? Trap {{
-    transition cost() == 8u32 {{ true -> {{}}, false -> {{ crash Trap; }} }}
+    match cost() == 8u32 {{ true -> {{}}, false -> {{ crash Trap; }} }};
 }}"#
     );
     let invoke = |program: &str, command: &str| {
@@ -827,14 +827,15 @@ public Writer satisfies Fill {
     machine write(rows: @mutable [Entry], bytes: @mutable [u8]) -> bool8
         reaches Fill
     {
-        transition rows.length > 0 && bytes.length > 0 {
+        let outcome: bool8 = match rows.length > 0 && bytes.length > 0 {
             true -> {
                 rows[0].key = 42;
                 bytes[0] = 7;
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1977,10 +1978,10 @@ machine ping() -> u64 {{ 0u64 }}
 machine lpc_helper(work: @mutable [i64], out: @mutable [Item in Item::Guarded]) {{
     let _f: f64 = 1.0f64 + 2.0f64;
     let _n: u64 = work.length;
-    transition out.length > 0u64 {{
+    match out.length > 0u64 {{
         true -> {{ out[0u64].v = 1i64; }},
         false -> {{}}
-    }}
+    }};
 }}
 machine blocks(pcm: @[u8], out: @mutable [Item in Item::Guarded], count: u64)
 terminates by count {{
@@ -2062,7 +2063,7 @@ machine write_packed(w: @mutable Samples24) terminates? {{
     w.bytes[0u64] = 0u8;
 }}
 machine clear_samples<'buffer>(dst: @mutable Output<'buffer>) terminates? {{
-    match dst {{
+    transition dst {{
         Output::Narrow {{ samples }} -> write_narrow(samples),
         Output::Packed24 {{ samples }} -> write_packed(samples)
     }}
@@ -2169,9 +2170,12 @@ machine draw_glyph<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>) {{
 }}
 machine step<'m, 'p, 'o, 'g>(j: @mutable Job<'m, 'p, 'o, 'g>, n: u64) terminates by n {{
     transition n > 0u64 {{
-        true -> {{ draw_glyph(j); step(j, n - 1u64) }},
+        true -> step_advance(j, n),
         false -> {{}}
     }}
+
+    machine step_advance(j: @mutable Job<'m, 'p, 'o, 'g>, n: u64) terminates by n
+        requires n > 0u64 {{ draw_glyph(j); step(j, n - 1u64) }}
 }}
 public machine main() terminates? {{
     let page: Page in Page::Guarded = make_page();

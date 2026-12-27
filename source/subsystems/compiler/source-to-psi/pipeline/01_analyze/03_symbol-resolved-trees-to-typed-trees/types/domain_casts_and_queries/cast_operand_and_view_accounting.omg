@@ -24,8 +24,9 @@ machine walk_cast_operand_step(
     last_value: u32,
     remaining: u64
 ) -> CastOperandResult
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: CastOperandResult = match remaining == 0u64 {
         true -> CastOperandResult { found: seen_any, operand_expr: last_value },
         false -> {
             let index: u64 = cursor as u64;
@@ -44,7 +45,8 @@ machine walk_cast_operand_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine walk_domain_cast_operand(
@@ -69,8 +71,9 @@ machine peel_constrained_step(
     current: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> current,
         false -> {
             let index: u64 = current as u64;
@@ -83,7 +86,8 @@ machine peel_constrained_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine peel_constrained_base_type(
@@ -113,7 +117,7 @@ public machine unwrap_domain_cast_view(
         false -> operand_type
     };
     let outer_idx: u64 = outer as u64;
-    match outer_idx < nodes.length {
+    let outcome: ViewUnwrapOutcome = match outer_idx < nodes.length {
         false ->
             match slice_element {
                 true -> ViewUnwrapOutcome {
@@ -153,7 +157,8 @@ public machine unwrap_domain_cast_view(
                         false -> ViewUnwrapOutcome { status: VIEW_ACCOUNT_DIRECT, accounted_type: operand_type }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const ENTRY_KIND_KEEP: u8 = 0u8;
@@ -173,8 +178,9 @@ machine count_surviving_policies_step(
     remaining: u64,
     count: u32
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> count,
         false ->
             match cursor < entry_kinds.length && cursor < is_policy.length {
@@ -189,7 +195,8 @@ machine count_surviving_policies_step(
                         false -> count_surviving_policies_step(entry_kinds, is_policy, cursor + 1u64, remaining - 1u64, count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine has_competing_arithmetic_policies(

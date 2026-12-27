@@ -77,15 +77,17 @@ machine runtime_position_step(
     requires index <= source
     requires runtime <= index
     ensures result <= source
-    terminates by source - index {
-    transition index == source {
+    terminates by source - index
+{
+    let outcome: u64 = match index == source {
         true -> runtime,
         false ->
             match formals[index].is_erased {
                 true -> runtime_position_step(formals, source, index + 1u64, runtime),
                 false -> runtime_position_step(formals, source, index + 1u64, runtime + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Returns the 0-based runtime parameter index for source, or count when
@@ -96,7 +98,8 @@ public machine runtime_parameter_position(
     source: u64
 ) -> u64
     requires count <= formals.length
-    ensures result <= count {
+    ensures result <= count
+{
     transition {
         source >= count -> count,
         formals[source].is_erased -> count,
@@ -113,7 +116,8 @@ machine source_position_step(
     requires count <= formals.length
     requires index <= count
     ensures result <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index == count -> count,
         formals[index].is_erased -> source_position_step(formals, count, remaining, index + 1u64),
@@ -130,8 +134,9 @@ public machine source_parameter_position(
     runtime: u64
 ) -> u64
     requires count <= formals.length
-    ensures result <= count {
-    match runtime >= count {
+    ensures result <= count
+{
+    transition runtime >= count {
         true -> count,
         false -> source_position_step(formals, count, runtime, 0u64)
     }
@@ -148,15 +153,17 @@ machine count_places_step(
     requires count < 18446744073709551615u64
     requires places <= index
     ensures result <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> places,
         false ->
             match formal_is_place(formals[index]) {
                 true -> count_places_step(formals, count, index + 1u64, places + 1u64),
                 false -> count_places_step(formals, count, index + 1u64, places)
             }
-    }
+    };
+    outcome
 }
 
 // Returns the 1-based structural result place ID, or 0 when the result is not
@@ -167,11 +174,13 @@ public machine structural_result_place(
     result_is_record: bool8
 ) -> u64
     requires count <= formals.length
-    requires count < 18446744073709551615u64 {
-    match result_is_record {
+    requires count < 18446744073709551615u64
+{
+    let outcome: u64 = match result_is_record {
         false -> 0u64,
         true -> count_places_step(formals, count, 0u64, 0u64) + 1u64
-    }
+    };
+    outcome
 }
 
 // Each source parameter contributes at most u32::MAX observations.
@@ -180,15 +189,17 @@ public machine structural_result_place(
 machine formal_width(
     formal: FormalDescriptor
 ) -> u64
-    ensures result <= 4294967295u64 {
-    match formal.is_borrowed {
+    ensures result <= 4294967295u64
+{
+    let outcome: u64 = match formal.is_borrowed {
         true -> formal.proof_field_count as u64,
         false ->
             match formal_is_declared_value(formal) {
                 true -> 1u64,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine formal_positions_step(
@@ -205,8 +216,9 @@ machine formal_positions_step(
     requires count <= 4294967295u64
     requires index <= count
     requires start <= index * 4294967295u64
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> start,
         false -> {
             let formal: FormalDescriptor = formals[index];
@@ -222,7 +234,8 @@ machine formal_positions_step(
             out_ends[index] = end;
             formal_positions_step(formals, count, index + 1u64, end, out_starts, out_ends)
         }
-    }
+    };
+    outcome
 }
 
 // Computes the half-open checker formal-position range for each source parameter.
@@ -235,7 +248,8 @@ public machine compute_formal_positions(
     requires count <= formals.length
     requires count <= out_starts.length
     requires count <= out_ends.length
-    requires count <= 4294967295u64 {
+    requires count <= 4294967295u64
+{
     formal_positions_step(formals, count, 0u64, 0u64, out_starts, out_ends)
 }
 
@@ -255,8 +269,9 @@ machine number_erased_values(
     requires index <= count
     requires erased_base <= 4294967296u64
     requires offset <= index * 4294967295u64
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> {
             erased_base + offset
         },
@@ -274,7 +289,8 @@ machine number_erased_values(
             };
             number_erased_values(formals, count, index + 1u64, erased_base, offset + width, out_value_ids)
         }
-    }
+    };
+    outcome
 }
 
 machine number_runtime_values(
@@ -292,8 +308,9 @@ machine number_runtime_values(
     requires index <= count
     requires assigned <= index
     requires first_erased <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> {
             match result_is_declared {
                 true -> number_erased_values(formals, count, first_erased, assigned + 1u64, 0u64, out_value_ids),
@@ -317,7 +334,8 @@ machine number_runtime_values(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation numbering matching `contracts::formal_value_columns`.
@@ -332,7 +350,8 @@ public machine compute_formal_value_columns(
 ) -> u64
     requires count <= formals.length
     requires count <= out_value_ids.length
-    requires count <= 4294967295u64 {
+    requires count <= 4294967295u64
+{
     number_runtime_values(formals, count, 0u64, 0u64, count, result_is_declared, out_value_ids)
 }
 

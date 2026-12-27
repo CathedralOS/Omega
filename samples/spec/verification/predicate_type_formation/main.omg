@@ -9,7 +9,7 @@ data Value<T> [copy]
 machine payload(
     formed: Value<bool8>
 ) -> bool8 {
-    match formed {
+    transition formed {
         Value::Boolean { value } -> value
     }
 }
@@ -18,10 +18,10 @@ machine main()
     crashes? Trap {
     let formed: Value<bool8> = Value::Boolean { value: true };
     let other: Value<bool8> = Value::Boolean { value: false };
-    transition payload(formed) == true && payload(other) == false {
+    match payload(formed) == true && payload(other) == false {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

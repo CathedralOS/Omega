@@ -18,16 +18,17 @@ machine span_end(s: Span) -> u64
     requires s.start <= LIMIT
     reaches none
 {
-    match valid_span(s) {
+    let outcome: u64 = match valid_span(s) {
         true -> s.start + s.count,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     let sp: Span = Span { start: 12u64, count: 30u64 };
     let out: u64 = span_end(sp);
-    match out == 42u64 {
+    transition out == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

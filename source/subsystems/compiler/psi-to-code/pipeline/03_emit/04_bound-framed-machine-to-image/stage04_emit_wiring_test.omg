@@ -43,7 +43,8 @@ public trait Stage04EmitWiringTests {
 public data Stage04EmitWiringTestFn = machine() crashes? Trap;
 
 public machine run_stage04_emit_wiring_test<const Test: Stage04EmitWiringTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -51,8 +52,9 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -62,7 +64,8 @@ machine require_ok(
 
 public machine test_emit_subpackages()
     satisfies Stage04EmitWiringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. encoding-and-layout (`encoding_and_layout`)
     require_ok(|enc_layout|::admit_sealed_bound_form_accepted(0u64, true));
     require_ok(!|enc_layout|::admit_sealed_bound_form_accepted(0u64, false));
@@ -126,7 +129,8 @@ public data Stage04EmitPipelineBufs {
 public data Stage04EmitPipelineTestFn = machine(bufs: @mutable Stage04EmitPipelineBufs) crashes? Trap;
 
 public machine with_stage04_emit_pipeline_bufs<const Test: Stage04EmitPipelineTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Stage04EmitPipelineBufs;
     Test(@mutable bufs);
 }
@@ -148,7 +152,8 @@ machine seed_addition(
     requires bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
     requires bf_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS {
+    requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+{
     program.admitted = true;
     program.external_imports.darwin = |runtime_imports|::darwin_runtime();
     program.refusal_code = |bound_ir|::ALLOC_OK;
@@ -204,7 +209,8 @@ machine seed_addition(
 public machine test_emit_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     seed_addition(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
@@ -293,7 +299,8 @@ public machine test_emit_pipeline_positive_and_fail_closed(
 public machine test_emit_verify_and_publish_executable(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     seed_addition(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
@@ -514,7 +521,8 @@ public machine test_emit_verify_and_publish_executable(
         outcome: |s04_ep|::Stage04VerifiedPublication,
         reason: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(outcome.status == |s04_ep|::STAGE04_PUBLISH_ERR_REPLAY_FAILED && outcome.sub_status == reason);
         require_ok(outcome.receipt.status == |na_frp|::PUB_ERR_NOT_ISSUED && outcome.receipt.container_byte_count == 0u64);
     }
@@ -574,7 +582,8 @@ public machine test_emit_verify_and_publish_executable(
 public machine test_emit_and_verify_all_formats(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     seed_addition(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
@@ -712,7 +721,8 @@ public machine test_emit_and_verify_all_formats(
 public machine test_native_image_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. placed_region_inventories: executable & data region placement + replay + fail-closed tamper
     mutable zero32: [u8; 32];
     let sym_pool: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 100u8, 97u8, 116u8, 97u8];
@@ -890,7 +900,8 @@ public machine test_native_image_modules(
 public machine test_pe_elf_macho_container_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. PE (`image_pe`): export ordinals, directory layout, x64 unwind encode/decode roundtrip, Windows provider
     let exp_ords: [u16; 2] = [0u16, 3u16];
     let named_ord: [u64; 2] = [0u64, 1u64];
@@ -1015,7 +1026,8 @@ public machine test_pe_elf_macho_container_modules(
 machine test_large_verified_function(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap {
+    crashes? Trap
+{
     seed_addition(
         @mutable bufs.bound,
         @mutable bufs.bf_functions[..],
@@ -1068,7 +1080,8 @@ machine test_large_verified_function(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         match index < rows.length {
             true -> {
                 rows[index] = |bound_ir|::BoundInstructionEntry {
@@ -1082,7 +1095,7 @@ machine test_large_verified_function(
                 fill(rows, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1091,7 +1104,8 @@ public machine test_stage04_emit_pipeline_bridge_cases(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     satisfies Stage04EmitPipelineBridgeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_emit_pipeline_positive_and_fail_closed(bufs);
     with_stage04_emit_pipeline_bufs::<test_emit_verify_and_publish_executable>();
     with_stage04_emit_pipeline_bufs::<test_emit_and_verify_all_formats>();

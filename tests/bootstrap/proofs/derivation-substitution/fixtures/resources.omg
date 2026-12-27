@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 21;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "invalid_bulk_amount_0",
         1 -> "invalid_bulk_amount_-1",
         2 -> "invalid_bulk_amount_2147483648",
@@ -43,7 +43,7 @@ public machine build_case(
     out_timeout_secs: @mutable u64
 ) -> u64 {
     $out_timeout_secs = 60u64;
-    match index {
+    let outcome: u64 = match index {
         0 -> {
             build_eight_zeros(request_buf, request_state, 1u32, 1u32);
             |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
@@ -153,14 +153,15 @@ public machine build_case(
             |sw|::ENTRY_ROOT
         },
         _ -> |sw|::ENTRY_ROOT
-    }
+    };
+    outcome
 }
 
 machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }
@@ -198,11 +199,15 @@ machine build_eight_zeros(
         terminates by remaining {
         transition remaining > 0 {
             false -> {},
-            true -> {
+            true -> push_n_zeros_advance(buffer, state, remaining)
+        }
+
+        machine push_n_zeros_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, remaining: u64)
+        terminates by remaining
+            requires remaining > 0 {
                 |sw|::push_zero_term(buffer, state);
                 push_n_zeros(buffer, state, remaining - 1)
             }
-        }
     }
 }
 
@@ -297,7 +302,13 @@ machine build_deep_template(
             terminates by count - start {
             transition start < count {
                 false -> {},
-                true -> {
+                true -> outer_advance(buffer, state, start, count)
+            }
+
+            machine outer_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, start: u32, count: u32)
+            requires start >= 1u32 && start <= count && count <= 1000000u32
+            terminates by count - start
+                requires start < count {
                     let remaining: u32 = count - start;
                     let chunk: u32 = match remaining > 256u32 {
                         true -> 256u32,
@@ -306,7 +317,6 @@ machine build_deep_template(
                     inner(buffer, state, start, start + chunk);
                     outer(buffer, state, start + chunk, count)
                 }
-            }
         }
 
         machine inner(
@@ -319,11 +329,16 @@ machine build_deep_template(
             terminates by end - index {
             transition index < end {
                 false -> {},
-                true -> {
+                true -> inner_advance(buffer, state, index, end)
+            }
+
+            machine inner_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, index: u32, end: u32)
+            requires index <= end && end <= 1000000u32
+            terminates by end - index
+                requires index < end {
                     |wire_mod|::push_record4(buffer, state, 1u32, 2u32, 1u32, index);
                     inner(buffer, state, index + 1u32, end)
                 }
-            }
         }
     }
 }
@@ -383,10 +398,15 @@ machine build_shared_template_dags(
         terminates by count - index {
         transition index < count {
             false -> {},
-            true -> {
+            true -> push_binary_rows_advance(buffer, state, index, count)
+        }
+
+        machine push_binary_rows_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, index: u32, count: u32)
+        requires index >= 1u32 && index <= count
+        terminates by count - index
+            requires index < count {
                 |wire_mod|::push_record5(buffer, state, 1u32, 3u32, 2u32, index, index);
                 push_binary_rows(buffer, state, index + 1u32, count)
             }
-        }
     }
 }

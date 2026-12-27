@@ -79,7 +79,7 @@ public machine compute_calling_lifetime_scope(
     application_lifetime_parameter_count: u32,
     requirement_lifetime_parameter_count: u32
 ) -> LifetimeScopeResult {
-    match boundary_lifetime_parameter_count <= MAX_U32 - application_lifetime_parameter_count {
+    let outcome: LifetimeScopeResult = match boundary_lifetime_parameter_count <= MAX_U32 - application_lifetime_parameter_count {
         false -> LifetimeScopeResult { ok: false, application_scope: 0u32, lifetime_count: 0u32 },
         _ -> {
             let application_scope: u32 = boundary_lifetime_parameter_count + application_lifetime_parameter_count;
@@ -93,7 +93,8 @@ public machine compute_calling_lifetime_scope(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u64_prefix(
@@ -103,8 +104,9 @@ machine slice_contains_u64_prefix(
     scan_index: u64
 ) -> bool8
     requires limit <= keys.length && scan_index <= limit
-    terminates by limit - scan_index {
-    transition scan_index < limit {
+    terminates by limit - scan_index
+{
+    let outcome: bool8 = match scan_index < limit {
         true -> {
             match keys[scan_index] == needle {
                 true -> true,
@@ -112,7 +114,8 @@ machine slice_contains_u64_prefix(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine scan_unique_keys_u64(
@@ -121,8 +124,9 @@ machine scan_unique_keys_u64(
     strictly_ascending: bool8
 ) -> UniqueKeyScanResult
     requires key_index <= keys.length
-    terminates by keys.length - key_index {
-    transition key_index < keys.length {
+    terminates by keys.length - key_index
+{
+    let outcome: UniqueKeyScanResult = match key_index < keys.length {
         true -> {
             match key_index == 0u64 {
                 true -> scan_unique_keys_u64(keys, 1u64, strictly_ascending),
@@ -147,7 +151,8 @@ machine scan_unique_keys_u64(
             }
         },
         _ -> UniqueKeyScanResult { unique: true, strictly_ascending: strictly_ascending }
-    }
+    };
+    outcome
 }
 
 public machine keys_are_unique_u64(
@@ -164,8 +169,9 @@ machine find_first_class_argument(
     scan_index: u64
 ) -> u32
     requires arguments.length == partition.length && limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index {
-    transition scan_index < limit {
+    terminates by limit - scan_index
+{
+    let outcome: u32 = match scan_index < limit {
         true -> {
             match partition[scan_index] == target_class {
                 true -> arguments[scan_index],
@@ -173,7 +179,8 @@ machine find_first_class_argument(
             }
         },
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 machine argument_seen_before(
@@ -183,8 +190,9 @@ machine argument_seen_before(
     scan_index: u64
 ) -> bool8
     requires limit <= arguments.length && scan_index <= limit
-    terminates by limit - scan_index {
-    transition scan_index < limit {
+    terminates by limit - scan_index
+{
+    let outcome: bool8 = match scan_index < limit {
         true -> {
             match arguments[scan_index] == candidate_arg {
                 true -> true,
@@ -192,7 +200,8 @@ machine argument_seen_before(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine check_lifetime_partition_step(
@@ -202,8 +211,9 @@ machine check_lifetime_partition_step(
     next_fresh: u64
 ) -> bool8
     requires arguments.length == partition.length && arg_index <= arguments.length && next_fresh <= arg_index
-    terminates by arguments.length - arg_index {
-    transition arg_index < arguments.length {
+    terminates by arguments.length - arg_index
+{
+    let outcome: bool8 = match arg_index < arguments.length {
         true -> {
             let arg_value: u32 = arguments[arg_index];
             let class_value: u64 = partition[arg_index] as u64;
@@ -229,14 +239,15 @@ machine check_lifetime_partition_step(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine matches_normalized_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
 ) -> bool8 {
-    match arguments.length == partition.length {
+    transition arguments.length == partition.length {
         false -> false,
         _ -> check_lifetime_partition_step(arguments, partition, 0u64, 0u64)
     }
@@ -249,8 +260,9 @@ machine native_name_seen_before(
     scan_index: u64
 ) -> bool8
     requires limit <= native_parameters.length && scan_index <= limit
-    terminates by limit - scan_index {
-    transition scan_index < limit {
+    terminates by limit - scan_index
+{
+    let outcome: bool8 = match scan_index < limit {
         true -> {
             match native_parameters[scan_index].name_id == name_id {
                 true -> true,
@@ -258,7 +270,8 @@ machine native_name_seen_before(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine zero_counts_loop(
@@ -267,14 +280,15 @@ machine zero_counts_loop(
     index: u64
 )
     requires limit <= counts.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true -> {
             counts[index] = 0u64;
             zero_counts_loop(counts, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_native_parameters_step(
@@ -287,8 +301,9 @@ machine validate_native_parameters_step(
 ) -> u32
     requires semantic_parameters.length <= formal_use_counts.length
     requires param_index <= native_parameters.length
-    terminates by native_parameters.length - param_index {
-    transition param_index < native_parameters.length {
+    terminates by native_parameters.length - param_index
+{
+    let outcome: u32 = match param_index < native_parameters.length {
         true -> {
             let parameter: CallingNativeParameterRow = native_parameters[param_index];
             match parameter.name_is_empty || native_name_seen_before(native_parameters, param_index, parameter.name_id, 0u64) {
@@ -365,7 +380,8 @@ machine validate_native_parameters_step(
             }
         },
         _ -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_semantic_placements_step(
@@ -378,8 +394,9 @@ machine validate_semantic_placements_step(
     requires semantic_parameters.length == shape_parameter_roots.length
     requires semantic_parameters.length <= formal_use_counts.length
     requires formal_index <= semantic_parameters.length
-    terminates by semantic_parameters.length - formal_index {
-    transition formal_index < semantic_parameters.length {
+    terminates by semantic_parameters.length - formal_index
+{
+    let outcome: u32 = match formal_index < semantic_parameters.length {
         true -> {
             let formal: CallingSemanticFormalRow = semantic_parameters[formal_index];
             let expected_count: u64 = match header.has_dispatch_only_formal && header.dispatch_only_formal == formal_index {
@@ -393,7 +410,8 @@ machine validate_semantic_placements_step(
             }
         },
         _ -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 /// Validates calling telescopes and native parameters over caller-owned
@@ -407,7 +425,7 @@ public machine validate_calling_telescopes_and_native_parameters_with_scratch(
     shapes: @[CallingShapeRow],
     formal_use_counts: @mutable [u64]
 ) -> u32 {
-    match formal_use_counts.length < semantic_parameters.length {
+    let outcome: u32 = match formal_use_counts.length < semantic_parameters.length {
         true -> STATUS_PARAMETER_CAPACITY_EXCEEDED,
         _ -> {
             let telescopes_ok: bool8 = header.native_parameter_count == header.physical_parameter_count && header.native_parameter_count == native_parameters.length
@@ -458,5 +476,6 @@ public machine validate_calling_telescopes_and_native_parameters_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -33,8 +33,9 @@ machine validate_formals_step(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match position >= bytes.length {
@@ -59,7 +60,8 @@ machine validate_formals_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_formals_step(
@@ -72,8 +74,9 @@ machine decode_formals_step(
 ) -> ProofFormalsDecodeResult
     requires count <= out.length
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: ProofFormalsDecodeResult = match index == count {
         true -> ProofFormalsDecodeResult { ok: true, count: count, next_offset: cursor_position },
         false ->
             match cursor_position >= bytes.length {
@@ -106,7 +109,8 @@ machine decode_formals_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_erased_proof_formals(
@@ -115,7 +119,7 @@ public machine decode_erased_proof_formals(
     out: @mutable [ErasedProofFormal]
 ) -> ProofFormalsDecodeResult {
     let item_count: |rwc|::ReadU32Result = |rwc|::read_u32_le(bytes, offset);
-    match item_count.ok {
+    let outcome: ProofFormalsDecodeResult = match item_count.ok {
         false -> ProofFormalsDecodeResult { ok: false, count: 0u64, next_offset: offset },
         true -> {
             let count: u64 = item_count.value as u64;
@@ -132,14 +136,15 @@ public machine decode_erased_proof_formals(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_binder_argument_header(
     bytes: @[u8],
     offset: u64
 ) -> BinderArgumentHeader {
-    match bytes.length < 2u64 || offset > bytes.length - 2u64 {
+    let outcome: BinderArgumentHeader = match bytes.length < 2u64 || offset > bytes.length - 2u64 {
         true -> BinderArgumentHeader {
                 ok: false,
                 kind: 0u8,
@@ -197,7 +202,8 @@ public machine decode_binder_argument_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_proposition_binder_kind(

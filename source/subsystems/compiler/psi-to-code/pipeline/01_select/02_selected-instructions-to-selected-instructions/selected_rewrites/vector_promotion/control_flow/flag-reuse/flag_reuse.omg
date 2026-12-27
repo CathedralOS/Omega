@@ -23,14 +23,16 @@ machine clear_u8_val(
     elem_index: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = value;
             clear_u8_val(buffer, value, elem_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_limit(
@@ -39,14 +41,16 @@ machine clear_bool_limit(
     limit: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= limit || elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= limit || elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = false;
             clear_bool_limit(buffer, elem_index + 1u64, limit)
         }
-    }
+    };
+    outcome
 }
 
 machine get_u8_at(
@@ -65,26 +69,28 @@ machine set_u8_if(
     index: u64,
     value: u8
 ) -> u64 {
-    transition index < buffer.length {
+    let outcome: u64 = match index < buffer.length {
         true -> {
             buffer[index] = value;
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine dec_use_count(
     use_counts: @mutable [u64],
     value: u64
 ) -> u64 {
-    transition value < use_counts.length && use_counts[value] > 0u64 {
+    let outcome: u64 = match value < use_counts.length && use_counts[value] > 0u64 {
         true -> {
             use_counts[value] = use_counts[value] - 1u64;
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine dec_use_if_read(
@@ -111,17 +117,17 @@ machine mapped_select_cond(
     orig_cond: u8,
     nonzero_is_true: bool8
 ) -> u8 {
-    transition sel_cond == |conditions|::NE {
+    let outcome: u8 = match sel_cond == |conditions|::NE {
         true -> {
-            transition nonzero_is_true {
+            match nonzero_is_true {
                 true -> orig_cond,
                 false -> |conditions|::encoding(orig_cond).inverse
             }
         },
         false -> {
-            transition sel_cond == |conditions|::EQ {
+            match sel_cond == |conditions|::EQ {
                 true -> {
-                    transition nonzero_is_true {
+                    match nonzero_is_true {
                         true -> |conditions|::encoding(orig_cond).inverse,
                         false -> orig_cond
                     }
@@ -129,7 +135,8 @@ machine mapped_select_cond(
                 false -> |conditions|::NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_flag_consumers_loop(
@@ -142,19 +149,20 @@ machine scan_flag_consumers_loop(
     t_len: u64
 ) -> ConsumerScan
     requires scan_index <= insts.length
-    terminates by insts.length - scan_index {
-    transition scan_index >= inst_count || scan_index >= insts.length {
+    terminates by insts.length - scan_index
+{
+    let outcome: ConsumerScan = match scan_index >= inst_count || scan_index >= insts.length {
         true -> ConsumerScan { can_fold: true, hit_flag_write: false, target_len: t_len },
         false -> {
             let cand: |fs|::InstRec = insts[scan_index];
-            transition cand.reads_nzcv {
+            match cand.reads_nzcv {
                 true -> {
                     let mapped: u8 = select_mapped_if(cand, orig_cond, nonzero_is_true);
-                    transition mapped == |conditions|::NONE || t_len >= targets.length {
+                    match mapped == |conditions|::NONE || t_len >= targets.length {
                         true -> ConsumerScan { can_fold: false, hit_flag_write: false, target_len: t_len },
                         false -> {
                             targets[t_len] = SelectTarget { inst_idx: scan_index, new_cond: mapped };
-                            transition cand.writes_nzcv {
+                            match cand.writes_nzcv {
                                 true -> ConsumerScan {
                                         can_fold: true,
                                         hit_flag_write: true,
@@ -166,14 +174,15 @@ machine scan_flag_consumers_loop(
                     }
                 },
                 false -> {
-                    transition cand.writes_nzcv {
+                    match cand.writes_nzcv {
                         true -> ConsumerScan { can_fold: true, hit_flag_write: true, target_len: t_len },
                         false -> scan_flag_consumers_loop(insts, inst_count, scan_index + 1u64, orig_cond, nonzero_is_true, targets, t_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_mapped_if(
@@ -192,23 +201,24 @@ machine eval_term_new_cond(
     orig_cond: u8,
     nonzero_is_true: bool8
 ) -> u8 {
-    transition term.has_operands || term.has_op_cont {
+    let outcome: u8 = match term.has_operands || term.has_op_cont {
         true -> |conditions|::NONE,
         false -> {
             let raw: u8 = term_raw_cond(term.kind, orig_cond, nonzero_is_true);
-            transition raw == |conditions|::NE || raw == |conditions|::EQ {
+            match raw == |conditions|::NE || raw == |conditions|::EQ {
                 true -> raw,
                 false -> {
                     let branchable_cmp: bool8 = raw == |conditions|::ULT || raw == |conditions|::ILT || raw == |conditions|::UGE || raw == |conditions|::IGE
                         || raw == |conditions|::ULE || raw == |conditions|::UGT;
-                    transition branchable_cmp && !term.has_case_dispatch_cont {
+                    match branchable_cmp && !term.has_case_dispatch_cont {
                         true -> raw,
                         false -> |conditions|::NONE
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine term_raw_cond(
@@ -216,17 +226,17 @@ machine term_raw_cond(
     orig_cond: u8,
     nonzero_is_true: bool8
 ) -> u8 {
-    transition kind == |fs|::TERM_CBR_NONZERO {
+    let outcome: u8 = match kind == |fs|::TERM_CBR_NONZERO {
         true -> {
-            transition nonzero_is_true {
+            match nonzero_is_true {
                 true -> orig_cond,
                 false -> |conditions|::encoding(orig_cond).inverse
             }
         },
         false -> {
-            transition kind == |fs|::TERM_CBR_ZERO {
+            match kind == |fs|::TERM_CBR_ZERO {
                 true -> {
-                    transition nonzero_is_true {
+                    match nonzero_is_true {
                         true -> |conditions|::encoding(orig_cond).inverse,
                         false -> orig_cond
                     }
@@ -234,7 +244,8 @@ machine term_raw_cond(
                 false -> |conditions|::NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_select_targets_loop(
@@ -244,15 +255,17 @@ machine apply_select_targets_loop(
     target_index: u64
 ) -> u64
     requires target_index <= targets.length
-    terminates by targets.length - target_index {
-    transition target_index >= t_len || target_index >= targets.length {
+    terminates by targets.length - target_index
+{
+    let outcome: u64 = match target_index >= t_len || target_index >= targets.length {
         true -> 0u64,
         false -> {
             let target: SelectTarget = targets[target_index];
             _ = rewrite_select_cond_if(insts, target.inst_idx, target.new_cond);
             apply_select_targets_loop(insts, targets, t_len, target_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_select_cond_if(
@@ -260,7 +273,7 @@ machine rewrite_select_cond_if(
     index: u64,
     new_cond: u8
 ) -> u64 {
-    transition index < insts.length {
+    let outcome: u64 = match index < insts.length {
         true -> {
             let old: |fs|::InstRec = insts[index];
             insts[index] = |fs|::InstRec {
@@ -286,14 +299,15 @@ machine rewrite_select_cond_if(
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine rewrite_term_with_cond(
     term: |fs|::TermRec,
     new_cond: u8
 ) -> |fs|::TermRec {
-    transition new_cond == |conditions|::NONE {
+    let outcome: |fs|::TermRec = match new_cond == |conditions|::NONE {
         true -> term,
         false -> {
             let new_kind: u8 = term_kind_for_cond(new_cond);
@@ -309,21 +323,23 @@ machine rewrite_term_with_cond(
                 can_transfer_work: term.can_transfer_work
             }
         }
-    }
+    };
+    outcome
 }
 
 machine term_kind_for_cond(
     byte: u8
 ) -> u8 {
-    transition byte == |conditions|::NE {
+    let outcome: u8 = match byte == |conditions|::NE {
         true -> |fs|::TERM_CBR_NONZERO,
         false -> {
-            transition byte == |conditions|::EQ {
+            match byte == |conditions|::EQ {
                 true -> |fs|::TERM_CBR_ZERO,
                 false -> |fs|::TERM_CBR_COND
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- State Advancement Across One Surviving Instruction ----------
@@ -335,17 +351,18 @@ machine invalidate_vreg_on_write(
     bool_producers: @mutable [u8],
     live_cmp: |fs|::LiveCompare
 ) -> |fs|::LiveCompare {
-    transition access == |fs|::ACCESS_DEF || access == |fs|::ACCESS_USE_DEF {
+    let outcome: |fs|::LiveCompare = match access == |fs|::ACCESS_DEF || access == |fs|::ACCESS_USE_DEF {
         false -> live_cmp,
         true -> {
             _ = set_u8_if(const_01, value, |fs|::CONST_NONE);
             _ = set_u8_if(bool_producers, value, |conditions|::NONE);
-            transition |fs|::live_cmp_uses_vreg(live_cmp, value) {
+            match |fs|::live_cmp_uses_vreg(live_cmp, value) {
                 true -> |fs|::live_cmp_none(),
                 false -> live_cmp
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_producer_state(
@@ -353,15 +370,15 @@ machine record_producer_state(
     const_01: @mutable [u8],
     bool_producers: @mutable [u8]
 ) -> u64 {
-    transition !ins.unprotected || ins.has_mem_access {
+    let outcome: u64 = match !ins.unprotected || ins.has_mem_access {
         true -> 0u64,
         false -> {
-            transition ins.kind == |fs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF {
+            match ins.kind == |fs|::INST_MAT_I64 && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF {
                 true -> {
-                    transition ins.imm_val == 0u64 {
+                    match ins.imm_val == 0u64 {
                         true -> set_u8_if(const_01, ins.op0, 0u8),
                         false -> {
-                            transition ins.imm_val == 1u64 {
+                            match ins.imm_val == 1u64 {
                                 true -> set_u8_if(const_01, ins.op0, 1u8),
                                 false -> 0u64
                             }
@@ -369,19 +386,18 @@ machine record_producer_state(
                     }
                 },
                 false -> {
-                    transition ins.kind == |fs|::INST_MAT_BOOL && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF && ins.reads_nzcv
-                            && ins.cond <= |conditions|::IGT {
+                    match ins.kind == |fs|::INST_MAT_BOOL && ins.op_count == 1u8 && ins.op0_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |conditions|::IGT {
                         true -> set_u8_if(bool_producers, ins.op0, ins.cond),
                         false -> {
-                            transition ins.kind == |fs|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |fs|::ACCESS_USE && ins.op1_access == |fs|::ACCESS_USE
+                            match ins.kind == |fs|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |fs|::ACCESS_USE && ins.op1_access == |fs|::ACCESS_USE
                                     && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |conditions|::IGT {
                                 true -> {
                                     let target: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
                                     let field_value: u8 = get_u8_at(const_01, ins.op1, |fs|::CONST_NONE);
-                                    transition target == 1u8 && field_value == 0u8 {
+                                    match target == 1u8 && field_value == 0u8 {
                                         true -> set_u8_if(bool_producers, ins.op2, ins.cond),
                                         false -> {
-                                            transition target == 0u8 && field_value == 1u8 {
+                                            match target == 0u8 && field_value == 1u8 {
                                                 true -> set_u8_if(bool_producers, ins.op2, |conditions|::encoding(ins.cond).inverse),
                                                 false -> 0u64
                                             }
@@ -389,7 +405,7 @@ machine record_producer_state(
                                     }
                                 },
                                 false -> {
-                                    transition (ins.kind == |fs|::INST_COPY_I64 || ins.kind == |fs|::INST_ZEXT_U8) && ins.op_count == 2u8 && ins.op0_access == |fs|::ACCESS_USE
+                                    match (ins.kind == |fs|::INST_COPY_I64 || ins.kind == |fs|::INST_ZEXT_U8) && ins.op_count == 2u8 && ins.op0_access == |fs|::ACCESS_USE
                                             && ins.op1_access == |fs|::ACCESS_DEF {
                                         true -> {
                                             let bp: u8 = get_u8_at(bool_producers, ins.op0, |conditions|::NONE);
@@ -406,7 +422,8 @@ machine record_producer_state(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine set_u8_if_valid(
@@ -441,17 +458,18 @@ machine forward_scan_loop(
     st: PassState
 ) -> PassState
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: PassState = match inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
-            transition delete_flags[inst_index] {
+            match delete_flags[inst_index] {
                 true -> forward_scan_loop(inst_index + 1u64, inst_count, insts, use_counts, const_01, bool_producers, targets, delete_flags, st),
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
                     let bcmp: |fs|::BoolCmpOperand = |fs|::extract_bool_compare_operand(ins, inst_index);
                     let orig_cond: u8 = get_orig_cond_if(bcmp.valid && !ins.has_mem_access, bool_producers, bcmp.vreg);
-                    transition orig_cond != |conditions|::NONE {
+                    match orig_cond != |conditions|::NONE {
                         true -> {
                             let scan: ConsumerScan = scan_flag_consumers_loop(
                                 insts,
@@ -467,7 +485,7 @@ machine forward_scan_loop(
                             let term_cond: u8 = eval_term_cond_if(scan.can_fold && !succ_blocks && need_term, st.term, orig_cond, bcmp.nonzero_is_true);
                             let term_ok: bool8 = !need_term || term_cond != |conditions|::NONE;
                             let do_fold: bool8 = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |conditions|::NONE);
-                            transition do_fold {
+                            match do_fold {
                                 true -> {
                                     _ = apply_select_targets_loop(insts, targets, scan.target_len, 0u64);
                                     let new_term: |fs|::TermRec = rewrite_term_with_cond(st.term, term_cond);
@@ -509,7 +527,8 @@ machine forward_scan_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine get_orig_cond_if(
@@ -545,7 +564,7 @@ machine forward_step_case2_and_3(
     st: PassState
 ) -> PassState {
     let cur_cmp: |fs|::LiveCompare = |fs|::extract_live_compare(ins, inst_index);
-    transition !ins.has_mem_access && |fs|::live_cmp_eq(st.live_cmp, cur_cmp) && inst_index < delete_flags.length {
+    let outcome: PassState = match !ins.has_mem_access && |fs|::live_cmp_eq(st.live_cmp, cur_cmp) && inst_index < delete_flags.length {
         true -> {
             delete_flags[inst_index] = true;
             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
@@ -564,7 +583,8 @@ machine forward_step_case2_and_3(
                 live_cmp: lc4
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_nzcv_write(
@@ -573,13 +593,14 @@ machine advance_nzcv_write(
     bool_producers: @mutable [u8],
     prev_cmp: |fs|::LiveCompare
 ) -> |fs|::LiveCompare {
-    transition ins.writes_nzcv {
+    let outcome: |fs|::LiveCompare = match ins.writes_nzcv {
         true -> {
             _ = clear_u8_val(bool_producers, |conditions|::NONE, 0u64);
             cur_cmp
         },
         false -> prev_cmp
-    }
+    };
+    outcome
 }
 
 // ---------- Backward Dead-Boolean Cleanup ----------
@@ -593,25 +614,25 @@ machine is_dce_eligible_kind(
 machine sole_def_vreg(
     ins: |fs|::InstRec
 ) -> u64 {
-    transition ins.op_count == 0u8 || ins.op_count > 3u8 {
+    let outcome: u64 = match ins.op_count == 0u8 || ins.op_count > 3u8 {
         true -> |fs|::EMPTY_IDX,
         false -> {
             let ud0: bool8 = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_USE_DEF;
             let ud1: bool8 = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_USE_DEF;
             let ud2: bool8 = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_USE_DEF;
-            transition ud0 || ud1 || ud2 {
+            match ud0 || ud1 || ud2 {
                 true -> |fs|::EMPTY_IDX,
                 false -> {
                     let d0: bool8 = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_DEF;
                     let d1: bool8 = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_DEF;
                     let d2: bool8 = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_DEF;
-                    transition d0 && !d1 && !d2 {
+                    match d0 && !d1 && !d2 {
                         true -> ins.op0,
                         false -> {
-                            transition !d0 && d1 && !d2 {
+                            match !d0 && d1 && !d2 {
                                 true -> ins.op1,
                                 false -> {
-                                    transition !d0 && !d1 && d2 {
+                                    match !d0 && !d1 && d2 {
                                         true -> ins.op2,
                                         false -> |fs|::EMPTY_IDX
                                     }
@@ -622,7 +643,8 @@ machine sole_def_vreg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_later_kept_host(
@@ -632,16 +654,18 @@ machine has_later_kept_host(
     limit: u64
 ) -> bool8
     requires flag_index <= delete_flags.length
-    terminates by delete_flags.length - flag_index {
-    transition flag_index >= limit || flag_index >= delete_flags.length || flag_index >= insts.length {
+    terminates by delete_flags.length - flag_index
+{
+    let outcome: bool8 = match flag_index >= limit || flag_index >= delete_flags.length || flag_index >= insts.length {
         true -> false,
         false -> {
-            transition !delete_flags[flag_index] && !insts[flag_index].protected_foreign {
+            match !delete_flags[flag_index] && !insts[flag_index].protected_foreign {
                 true -> true,
                 false -> has_later_kept_host(insts, delete_flags, flag_index + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_multi_def_at(
@@ -673,12 +697,13 @@ machine backward_dce_loop(
     use_counts: @mutable [u64],
     delete_flags: @mutable [bool8]
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
             let inst_index: u64 = remaining - 1u64;
-            transition inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
+            match inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
                 true -> backward_dce_loop(inst_index, inst_count, insts, term, is_multi_def, use_counts, delete_flags),
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
@@ -695,7 +720,8 @@ machine backward_dce_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine delete_dead_if(
@@ -705,7 +731,7 @@ machine delete_dead_if(
     use_counts: @mutable [u64],
     delete_flags: @mutable [bool8]
 ) -> u64 {
-    transition ok && index < delete_flags.length {
+    let outcome: u64 = match ok && index < delete_flags.length {
         true -> {
             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
             _ = dec_use_if_read(use_counts, ins.op1, ins.op1_access);
@@ -714,7 +740,8 @@ machine delete_dead_if(
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine compact_insts_loop(
@@ -725,11 +752,12 @@ machine compact_insts_loop(
     write_index: u64
 ) -> u64
     requires read_index <= insts.length
-    terminates by insts.length - read_index {
-    transition read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
+    terminates by insts.length - read_index
+{
+    let outcome: u64 = match read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
         true -> write_index,
         false -> {
-            transition delete_flags[read_index] {
+            match delete_flags[read_index] {
                 true -> compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, write_index),
                 false -> {
                     let current: |fs|::InstRec = insts[read_index];
@@ -738,7 +766,8 @@ machine compact_insts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_inst_if(
@@ -746,13 +775,14 @@ machine copy_inst_if(
     width: u64,
     value: |fs|::InstRec
 ) -> u64 {
-    transition width < insts.length {
+    let outcome: u64 = match width < insts.length {
         true -> {
             insts[width] = value;
             width + 1u64
         },
         false -> width
-    }
+    };
+    outcome
 }
 
 machine backward_dead_compare_loop(
@@ -764,12 +794,13 @@ machine backward_dead_compare_loop(
     delete_flags: @mutable [bool8],
     flags_live: bool8
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
             let inst_index: u64 = remaining - 1u64;
-            transition inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
+            match inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
                 true -> backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, flags_live),
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
@@ -778,7 +809,7 @@ machine backward_dead_compare_loop(
                         || !ins.has_work_prov));
                     let can_delete: bool8 = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.protected_foreign && !ins.other_origin_dep
                         && host_ok;
-                    transition can_delete {
+                    match can_delete {
                         true -> {
                             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
                             _ = dec_use_if_read(use_counts, ins.op1, ins.op1_access);
@@ -800,7 +831,8 @@ machine backward_dead_compare_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19166` spill-register reference accounting (`SpillAddress`,
@@ -815,12 +847,13 @@ machine account_spill_vreg_uses_loop(
     all_ok: bool8
 ) -> bool8
     requires index <= spill_vregs.length
-    terminates by spill_vregs.length - index {
-    transition index >= spill_vregs.length {
+    terminates by spill_vregs.length - index
+{
+    let outcome: bool8 = match index >= spill_vregs.length {
         true -> all_ok,
         false -> {
             let value: u64 = spill_vregs[index];
-            transition value < use_counts.length {
+            match value < use_counts.length {
                 true -> {
                     match use_counts[value] < 18446744073709551615u64 {
                         true -> {
@@ -833,7 +866,8 @@ machine account_spill_vreg_uses_loop(
                 false -> account_spill_vreg_uses_loop(spill_vregs, index + 1u64, use_counts, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine account_spill_vreg_uses(
@@ -858,7 +892,7 @@ public machine fold_block_flag_reuse(
     targets: @mutable [SelectTarget],
     delete_flags: @mutable [bool8]
 ) -> FoldResult {
-    transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
+    let outcome: FoldResult = match block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> FoldResult { changed: false, kept_len: inst_count, term: term },
         false -> {
             _ = clear_u8_val(const_01, |fs|::CONST_NONE, 0u64);
@@ -879,7 +913,7 @@ public machine fold_block_flag_reuse(
                     live_cmp: |fs|::live_cmp_none()
                 }
             );
-            transition !st.block_changed {
+            match !st.block_changed {
                 true -> FoldResult { changed: false, kept_len: inst_count, term: st.term },
                 false -> {
                     _ = backward_dce_loop(inst_count, inst_count, insts, st.term, is_multi_def, use_counts, delete_flags);
@@ -890,5 +924,6 @@ public machine fold_block_flag_reuse(
                 }
             }
         }
-    }
+    };
+    outcome
 }

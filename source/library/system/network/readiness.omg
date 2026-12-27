@@ -92,7 +92,8 @@ public machine wait_for_activity(
     timeout_ms: u32
 ) -> |net|::TransferOutcome
     blocks?
-    reaches |authority|::Network {
+    reaches |authority|::Network
+{
     transition slots.length > 0 && slots.length <= 2147483647 && timeout_ms <= 2147483647 {
         true -> blocks? PollHost::poll(slots, timeout_ms),
         false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
@@ -131,9 +132,10 @@ public machine finish(
     timeout_ms: u32
 ) -> Connect
     blocks?
-    reaches |authority|::Network {
+    reaches |authority|::Network
+{
     mutable slots: [Slot; 1];
-    transition Readiness::watch(@mutable slots[..], 0, @attempt.socket, false, true) {
+    let selected_outcome: Connect = match Readiness::watch(@mutable slots[..], 0, @attempt.socket, false, true) {
         true -> {
             let outcome: |net|::TransferOutcome = blocks? Readiness::wait(@mutable slots[..], timeout_ms);
             match outcome {
@@ -146,13 +148,15 @@ public machine finish(
             }
         },
         false -> blocks? failed(attempt, |net|::NetworkErrorKind::InvalidInput)
-    }
+    };
+    selected_outcome
 
     machine complete(
         attempt: Pending
     ) -> Connect
         blocks?
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         let status: |net|::NetworkUnitOutcome = PollHost::connection_status(attempt.socket.handle);
         transition status {
             |net|::NetworkUnitOutcome::Ok -> Connect::Connected {
@@ -167,7 +171,8 @@ public machine finish(
         kind: |net|::NetworkErrorKind
     ) -> Connect
         blocks?
-        reaches none {
+        reaches none
+    {
         _ = blocks? Tcp::cancel(attempt);
         Connect::Error { kind: kind }
     }
@@ -177,13 +182,15 @@ public machine set_no_delay(
     flow: @|net|::ConnectedFlow,
     enabled: bool8
 ) -> bool8
-    reaches |authority|::Network {
+    reaches |authority|::Network
+{
     PollHost::no_delay(flow.socket.handle, enabled)
 }
 
 public machine shutdown_write(
     flow: @|net|::ConnectedFlow
 ) -> bool8
-    reaches |authority|::NetworkSend {
+    reaches |authority|::NetworkSend
+{
     PollHost::end_send(flow.socket.handle)
 }

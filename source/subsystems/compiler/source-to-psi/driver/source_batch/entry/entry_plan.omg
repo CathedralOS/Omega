@@ -63,7 +63,8 @@ machine begin_entry_page(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let extent: |symbols|::SyntaxExtent = |bindings|::syntax_extent(roots);
     |symbols|::begin_page(table, roots.tables.expressions.count, extent);
     |typed|::begin_page(typed, roots.tables.expressions.count, extent);
@@ -81,7 +82,8 @@ public machine check_in(
     types: @mutable |typed|::TypedSyntaxSideTable,
     scratch: @mutable EntryPlanScratch
 ) -> Plan
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Plan = Plan { .. };
     let left: u64 = file.source.offset;
     let size: u64 = file.source.length;
@@ -89,7 +91,7 @@ public machine check_in(
     let width: u64 = imported.source.length;
     let route: u64 = imported.relative_source.offset;
     let length: u64 = imported.relative_source.length;
-    transition {
+    let outcome: Plan = match {
         route > input.length || length > input.length - route -> missing,
         row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
         left > input.length || size > input.length - left || right > input.length || width > input.length - right || file.package_root_id != imported.package_root_id ->
@@ -134,7 +136,8 @@ public machine check_in(
                     },
                 _ -> missing
             }
-    }
+    };
+    outcome
 }
 
 public machine check(
@@ -148,8 +151,9 @@ public machine check(
     workspace: @mutable |candidates|::Workspace,
     types: @mutable |typed|::TypedSyntaxSideTable
 ) -> Plan
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Plan = match |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> Plan { .. },
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
@@ -161,7 +165,8 @@ public machine check(
             |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
             result
         }
-    }
+    };
+    outcome
 }
 
 // The calling file and the alias have already passed installed contract
@@ -184,10 +189,11 @@ machine bind_in(
     provider_types: @mutable |pages|::TypedBatch,
     scratch: @mutable EntryPlanScratch
 ) -> Plan
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let missing: Plan = Plan { .. };
     let first: u64 = table.symbol_count as u64;
-    transition {
+    let outcome: Plan = match {
         table.file_alias_count != 0 || !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> missing,
         import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
             missing,
@@ -200,7 +206,7 @@ machine bind_in(
             |spelled_integers|::install(imported, @page.tables, table);
             let indexed: bool8 = index_imports(imported, page, policy_index, table, 0);
             table.active_module = owner;
-            transition {
+            match {
                 name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
                 _ -> {
                     |symbols|::file_aliases_set(table, 0, |symbols|::FileAlias { importer: source_id, name: name, scope: scope, same_instance: true,.. });
@@ -238,7 +244,7 @@ machine bind_in(
                         |parser|::Root::Use { .. } -> {}
                     };
                     mutable root_syms: |bindings|::SymbolSpan;
-                    transition {
+                    match {
                         !ready || !|symbols|::is_ok(table) -> missing,
                         !|bindings|::reserve_symbols(table, @mutable root_syms, roots.count) || row.root_index >= root_syms.length -> missing,
                         !index_helpers(source, roots, row.root_index, root_syms, table, 0) -> missing,
@@ -251,7 +257,8 @@ machine bind_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_imports(
@@ -262,8 +269,9 @@ machine index_imports(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || index > 4294967295u64 || !|symbols|::is_ok(table) -> false,
         _ -> {
@@ -306,7 +314,8 @@ machine index_imports(
             };
             index_imports(source, roots, policy, table, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 // The calling module and provider reuse arena slots. Keep declaration
@@ -326,14 +335,15 @@ machine type_fields_in(
     provider_types: @mutable |pages|::TypedBatch,
     scratch: @mutable EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     begin_entry_page(provider_roots, table, typed);
     let prov_exprs: u64 = provider_roots.tables.expressions.count;
     let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
         |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
     };
-    transition |pages|::save_page(typed, provider_types) {
+    let outcome: bool8 = match |pages|::save_page(typed, provider_types) {
         false -> false,
         true ->
             match |pages|::active_binding_capture_prefix(table, prov_exprs, prov_rows) {
@@ -366,7 +376,8 @@ machine type_fields_in(
                     stored && |typed|::is_ok(typed)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine type_field_decls(
@@ -378,8 +389,9 @@ machine type_field_decls(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
         index >= roots.items.length || index > 4294967295u64 -> false,
@@ -442,7 +454,8 @@ machine type_field_decls(
             };
             type_field_decls(source, roots, scope, table, typed, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine index_helpers(
@@ -454,8 +467,9 @@ machine index_helpers(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || index >= root_syms.length || index > 4294967295u64 || !|symbols|::is_ok(table) -> false,
         _ -> {
@@ -501,7 +515,8 @@ machine index_helpers(
             };
             index_helpers(source, roots, realization, root_syms, table, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 // Every installed named policy is a one-call forwarding machine.
@@ -521,7 +536,7 @@ machine forwarding_body(
     let declaration: |machines|::Machine = machine_at(roots, row.root_index);
     let call: |rel|::PageHandle = single_call(roots, declaration);
     let position: u64 = call.arena_index as u64;
-    transition {
+    let outcome: Plan = match {
         call.generation != row.generation || position == 0 || position > table.expr_syms.length || position > typed.expr_types.length -> missing,
         _ -> {
             |resolve|::resolve_machine_body(
@@ -537,25 +552,25 @@ machine forwarding_body(
             );
             let target: u32 = callee(roots, table, call);
             let id: u64 = target as u64;
-            transition {
+            match {
                 !|symbols|::is_ok(table) || target == row.machine || id == 0 || id > table.symbol_count as u64 || id > table.symbol_kind.length || id > table.symbol_decl_index.length ->
                     missing,
                 |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_MACHINE -> missing,
                 _ -> {
                     let helper: |machines|::Machine = machine_at(roots, |symbols|::symbol_decl_index_get(table, id - 1) as u64);
-                    transition helper.path.count == 1 && !helper.bodyless && helper.path.start.generation == row.generation {
+                    match helper.path.count == 1 && !helper.bodyless && helper.path.start.generation == row.generation {
                         false -> missing,
                         true -> {
                             |types|::extend_typed_side_table(table, typed, first);
-                            transition visit_helpers(source, roots, row.root_index, HelperPass::Headers, table, typed, 0) {
+                            match visit_helpers(source, roots, row.root_index, HelperPass::Headers, table, typed, 0) {
                                 false -> missing,
                                 true -> {
                                     |types|::type_machine_signature(@roots.tables, table, @roots.parameters, declaration, row.machine, typed);
-                                    |typing|::type_machine_body(@roots.tables, table, @roots.parameters, @roots.clauses, declaration, row.machine, typed);
+                                    |pages|::type_single_machine(source, roots, declaration, row.machine, table, typed);
                                     let ty: u32 = |types|::get_sym_type(typed, row.machine);
                                     let other: u32 = |types|::get_sym_type(typed, target);
                                     let result: u32 = |typed|::expr_types_get(typed, position - 1);
-                                    transition |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
+                                    match |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
                                             && |typed|::type_data_c(@typed.pool, other) == result {
                                         true ->
                                             Plan {
@@ -578,14 +593,15 @@ machine forwarding_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine machine_at(
     roots: @|parser|::ParsedRootItems,
     index: u64
 ) -> |machines|::Machine {
-    transition index < roots.count && index < roots.items.length {
+    let outcome: |machines|::Machine = match index < roots.count && index < roots.items.length {
         true -> {
             let item: |parser|::Root = |parser|::root_items_get(roots, index);
             match item {
@@ -594,7 +610,8 @@ machine machine_at(
             }
         },
         false -> |machines|::Machine { .. }
-    }
+    };
+    outcome
 }
 
 machine single_call(
@@ -604,11 +621,11 @@ machine single_call(
     let first: u64 = declaration.statements.start.arena_index as u64;
     let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
     let statements: @|flow|::StatementTable = @roots.tables.statements;
-    transition declaration.statements.count == 1 && first > 0 && first <= statements.handle_count as u64 && first <= statements.handles.length {
+    let outcome: |rel|::PageHandle = match declaration.statements.count == 1 && first > 0 && first <= statements.handle_count as u64 && first <= statements.handles.length {
         false -> missing,
         true -> {
             let slot: u64 = |flow|::stmt_handles_get(statements, first - 1).arena_index as u64;
-            transition slot > 0 && slot <= statements.count as u64 && slot <= statements.statements.length {
+            match slot > 0 && slot <= statements.count as u64 && slot <= statements.statements.length {
                 false -> missing,
                 true -> {
                     let item: |flow|::StatementNode = |flow|::stmt_statements_get(statements, slot - 1);
@@ -618,7 +635,7 @@ machine single_call(
                         |flow|::StatementNode::Transition { slot as trans_slot } if (trans_slot as u64) < statements.transitions.length -> {
                             let value: |flow|::TableTransition = |flow|::stmt_transitions_get(statements, trans_slot as u64);
                             let id: u64 = value.target.arena_index as u64;
-                            transition value.target.generation == declaration.statements.start.generation && id > 0 && id <= statements.target_count as u64
+                            match value.target.generation == declaration.statements.start.generation && id > 0 && id <= statements.target_count as u64
                                     && id <= statements.targets.length {
                                 false -> missing,
                                 true -> {
@@ -635,7 +652,8 @@ machine single_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine callee(
@@ -644,15 +662,15 @@ machine callee(
     call: |rel|::PageHandle
 ) -> u32 {
     let index: u64 = call.arena_index as u64;
-    transition index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= table.expr_syms.length {
+    let outcome: u32 = match index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= table.expr_syms.length {
         false -> 0,
         true -> {
             let item: |values|::ExpressionNode = |values|::expr_nodes_get(@roots.tables.expressions, index - 1);
             let selected: u32 = |symbols|::expr_syms_get(table, index - 1);
-            transition item {
+            match item {
                 |values|::ExpressionNode::Call { slot as call_slot } -> {
                     let name: u64 = |values|::call_at(@roots.tables.expressions, call_slot).callee.arena_index as u64;
-                    transition {
+                    match {
                         selected != 0 -> selected,
                         name > 0 && name <= table.expr_syms.length -> |symbols|::expr_syms_get(table, name - 1),
                         _ -> 0
@@ -661,7 +679,8 @@ machine callee(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep the selected helper page alive with its module. Nested declarations
@@ -687,7 +706,8 @@ public data ShapesCreateOutcome {
 public machine binding_module_scope(
     shapes: @Shapes
 ) -> u32
-    reaches none {
+    reaches none
+{
     let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@shapes.binding);
     transition binding_slice.length == 0u64 {
         true -> 0u32,
@@ -697,11 +717,12 @@ public machine binding_module_scope(
 
 public machine shapes_create(
 ) -> ShapesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition policy_body_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ShapesCreateOutcome = match policy_body_create() {
         PolicyBodyCreateOutcome::Failed -> ShapesCreateOutcome::Failed,
         PolicyBodyCreateOutcome::Ok { body as policy } -> {
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     policy_body_release(move policy);
                     ShapesCreateOutcome::Failed
@@ -709,22 +730,25 @@ public machine shapes_create(
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> shapes_create_prepared(move policy, move parsed)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shapes_create_prepared(
     policy: PolicyBody,
     parsed: |syntax|::ParsedText
 ) -> ShapesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |preparation|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ShapesCreateOutcome = match |preparation|::create_batch() {
         |preparation|::BatchAllocation::Failed -> {
             |syntax|::parsed_text_release(move parsed);
             policy_body_release(move policy);
             ShapesCreateOutcome::Failed
         },
         |preparation|::BatchAllocation::Ready { storage as prepared } -> shapes_create_binding(move policy, move parsed, move prepared)
-    }
+    };
+    outcome
 }
 
 machine shapes_create_binding(
@@ -732,8 +756,9 @@ machine shapes_create_binding(
     parsed: |syntax|::ParsedText,
     prepared: |preparation|::PreparedBatch
 ) -> ShapesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<|bindings|::ResolvedPage>(1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ShapesCreateOutcome = match |vm_pages|::allocate_zeroed::<|bindings|::ResolvedPage>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |preparation|::release_batch(move prepared);
             |syntax|::parsed_text_release(move parsed);
@@ -741,7 +766,8 @@ machine shapes_create_binding(
             ShapesCreateOutcome::Failed
         },
         |vm_pages|::ZeroedAllocation::Ready { storage as binding } -> shapes_create_types(move policy, move parsed, move prepared, move binding)
-    }
+    };
+    outcome
 }
 
 machine shapes_create_types(
@@ -750,8 +776,9 @@ machine shapes_create_types(
     prepared: |preparation|::PreparedBatch,
     binding: |vm_pages|::PageBuffer<|bindings|::ResolvedPage>
 ) -> ShapesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |pages|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ShapesCreateOutcome = match |pages|::create_batch() {
         |pages|::BatchAllocation::Failed -> {
             |vm_pages|::release_plain::<|bindings|::ResolvedPage>(move binding);
             |preparation|::release_batch(move prepared);
@@ -769,13 +796,15 @@ machine shapes_create_types(
                     parsed: move parsed
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine shapes_release(
     shapes: Shapes
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { prepared, policy, binding, types, parsed } = move shapes;
     |pages|::release_batch(move types);
     |vm_pages|::release_plain::<|bindings|::ResolvedPage>(move binding);
@@ -801,11 +830,12 @@ public data PolicyBodyCreateOutcome {
 
 public machine policy_body_create(
 ) -> PolicyBodyCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |lowering|::policy_program_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PolicyBodyCreateOutcome = match |lowering|::policy_program_create() {
         |lowering|::PolicyProgramCreateOutcome::Failed -> PolicyBodyCreateOutcome::Failed,
         |lowering|::PolicyProgramCreateOutcome::Ok { body as lowered } -> {
-            transition |checked|::verdict_create() {
+            match |checked|::verdict_create() {
                 |checked|::VerdictCreateOutcome::Failed -> {
                     |lowering|::policy_program_release(move lowered);
                     PolicyBodyCreateOutcome::Failed
@@ -822,13 +852,15 @@ public machine policy_body_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine policy_body_release(
     body: PolicyBody
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         entry_id as _,
         verdict,
@@ -887,7 +919,8 @@ public machine bind_shapes_in(
     scratch: @mutable EntryPlanScratch
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let shape_path: u64 = shapes.relative_source.offset;
     let shape_len: u64 = shapes.relative_source.length;
     let calling_path: u64 = calling_file.relative_source.offset;
@@ -898,7 +931,7 @@ public machine bind_shapes_in(
     let size: u64 = entry.source.length;
     let scope: u32 = plan.scope;
     let first: u64 = workspace.symbols.symbol_count as u64;
-    transition {
+    let outcome: bool8 = match {
         !calling_file.is_selected || calling_file.source_id != plan.vocabulary_id || calling_file.package_root_id != entry.package_root_id -> false,
         shape_path > input.length || shape_len > input.length - shape_path || calling_path > input.length || calling_len > input.length - calling_path -> false,
         !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
@@ -912,7 +945,7 @@ public machine bind_shapes_in(
             let source: @[u8] = @input[start..start + byte_length];
             let id: u32 = shapes.source_id as u32;
             let next: u32 = generation + 1;
-            transition |syntax|::parse_scalar_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+            match |syntax|::parse_scalar_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
                     let entry_source: @[u8] = @input[position..position + size];
@@ -924,7 +957,7 @@ public machine bind_shapes_in(
                         source,
                         module_alias(source, @page.parsed.roots, @input[calling_path..calling_path + calling_len], 0, |ids|::Identifier { .. })
                     );
-                    transition shape_name.length > 0 && calling_name.length > 0 {
+                    match shape_name.length > 0 && calling_name.length > 0 {
                         false -> false,
                         true -> {
                             let indexed: bool8 = bind_imports(
@@ -938,7 +971,7 @@ public machine bind_shapes_in(
                                 @mutable workspace.symbols,
                                 page
                             );
-                            transition indexed {
+                            match indexed {
                                 false -> false,
                                 true -> {
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
@@ -971,7 +1004,8 @@ public machine bind_shapes_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_shapes(
@@ -988,8 +1022,9 @@ public machine bind_shapes(
     page: @mutable Shapes
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+    crashes? Trap
+{
+    let outcome: bool8 = match |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> false,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
@@ -1002,7 +1037,8 @@ public machine bind_shapes(
             |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
             ready
         }
-    }
+    };
+    outcome
 }
 
 // The provider and the shared helpers can use the same occurrence indices.
@@ -1016,14 +1052,15 @@ machine type_shapes_in(
     typed: @mutable |typed|::TypedSyntaxSideTable,
     provider_types: @mutable |pages|::TypedBatch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     begin_entry_page(provider_roots, table, typed);
     let prov_exprs: u64 = provider_roots.tables.expressions.count;
     let prov_rows: |symbols|::SyntaxRows = match |bindings|::syntax_extent(provider_roots) {
         |symbols|::SyntaxExtent::Rows { rows } -> rows,
         |symbols|::SyntaxExtent::Unknown -> |symbols|::SyntaxRows { .. }
     };
-    transition |pages|::save_page(typed, provider_types) {
+    let outcome: bool8 = match |pages|::save_page(typed, provider_types) {
         false -> false,
         true ->
             match |pages|::active_binding_capture_prefix(table, prov_exprs, prov_rows) {
@@ -1038,7 +1075,8 @@ machine type_shapes_in(
                     ready && |typed|::is_ok(typed)
                 }
             }
-    }
+    };
+    outcome
 
     machine prepare_policy_with_saved(
         source: @[u8],
@@ -1046,9 +1084,10 @@ machine type_shapes_in(
         table: @mutable |symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed|::TypedSyntaxSideTable
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
-        transition binding_slice.length == 0u64 {
+        let outcome: bool8 = match binding_slice.length == 0u64 {
             true -> false,
             false -> {
                 match binding_slice[0u64].syntax_extent {
@@ -1084,7 +1123,8 @@ machine type_shapes_in(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1112,7 +1152,7 @@ machine bind_imports(
     let name: u32 = |symbols|::intern_name(@mutable table.names, shapes_alias);
     let abi: u32 = |symbols|::intern_name(@mutable table.names, calling_alias);
     let binding_slice: @mutable [|bindings|::ResolvedPage] = |vm_pages|::as_mut_slice::<|bindings|::ResolvedPage>(@mutable page.binding);
-    transition {
+    let outcome: bool8 = match {
         name == 0 || abi == 0 || |symbols|::file_aliases_get(table, 0).name == name || binding_slice.length == 0u64 -> false,
         _ -> {
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
@@ -1122,7 +1162,7 @@ machine bind_imports(
             |spelled_integers|::install(source, @page.parsed.roots.tables, table);
             let indexed: bool8 = index_helpers_into_page(source, @page.parsed.roots, page.parsed.roots.count, @mutable binding_slice[0u64], table);
             table.active_module = owner;
-            transition scope > |symbols|::ROOT_SYMBOL && indexed {
+            match scope > |symbols|::ROOT_SYMBOL && indexed {
                 false -> false,
                 true -> {
                     |symbols|::file_aliases_set(table, 1, |symbols|::FileAlias { importer: importer, name: name, scope: scope, same_instance: true,.. });
@@ -1135,7 +1175,8 @@ machine bind_imports(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine module_alias(
@@ -1146,14 +1187,16 @@ machine module_alias(
     found: |ids|::Identifier
 ) -> |ids|::Identifier
     requires index <= roots.import_count
-    terminates by roots.import_count - index {
-    transition {
+    terminates by roots.import_count - index
+{
+    let outcome: |ids|::Identifier = match {
         index == roots.import_count -> found,
         index >= roots.imports.length -> |ids|::Identifier { .. },
         !|import_path|::imports_file(source, roots, index, path) -> module_alias(source, roots, path, index + 1, found),
         found.kind != |ids|::IDENT_KIND_MISSING || |parser|::root_imports_get(roots, index).alias.kind == |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
         _ -> module_alias(source, roots, path, index + 1, |parser|::root_imports_get(roots, index).alias)
-    }
+    };
+    outcome
 }
 
 data HelperPass [copy] {
@@ -1173,8 +1216,9 @@ machine visit_helpers(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
         index >= roots.items.length || index > 4294967295u64 -> false,
@@ -1220,7 +1264,7 @@ machine visit_helpers(
                                                 true -> {
                                                     |types|::extend_typed_side_table(table, typed, first);
                                                     |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, declaration, id, typed);
-                                                    |typing|::type_machine_body(@roots.tables, table, @roots.parameters, @roots.clauses, declaration, id, typed);
+                                                    |pages|::type_single_machine(source, roots, declaration, id, table, typed);
                                                 },
                                                 false -> {}
                                             };
@@ -1244,7 +1288,8 @@ machine visit_helpers(
             };
             visit_helpers(source, roots, realization, phase, table, typed, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_provider_helper(
@@ -1255,7 +1300,7 @@ machine resolve_provider_helper(
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool8 {
     let id: u64 = plan.helper as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length -> false,
         _ -> {
             let helper: |machines|::Machine = machine_at(roots, |symbols|::symbol_decl_index_get(table, id - 1) as u64);
@@ -1269,7 +1314,8 @@ machine resolve_provider_helper(
                 0
             )
         }
-    }
+    };
+    outcome
 }
 
 // The provider and the imported helper page can reuse a call index. Only a
@@ -1287,7 +1333,8 @@ machine prepare_policy_in(
     helpers: @mutable Shapes,
     scratch: @mutable EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear_policy(@mutable helpers.policy);
     let root: u64 = plan.realization_index;
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
@@ -1295,7 +1342,7 @@ machine prepare_policy_in(
     let binding_slice: @[|bindings|::ResolvedPage] = |vm_pages|::as_slice::<|bindings|::ResolvedPage>(@helpers.binding);
     let helper_types: |pages|::TypedPage = |pages|::page_at(@helpers.types, 0);
     let record_types: |pages|::TypedPage = |pages|::page_at(@workspace.record_types, 0);
-    transition {
+    let outcome: bool8 = match {
         binding_slice.length == 0 || !helper_types.valid || !record_types.valid -> false,
         site.generation != generation || site.arena_index != plan.call.arena_index -> false,
         plan.call.generation != generation || generation == 0 -> false,
@@ -1340,7 +1387,7 @@ machine prepare_policy_in(
                 @mutable helpers.prepared,
                 @mutable helpers.policy.lowered.facts
             );
-            transition ready && |lowering|::lower_policy(
+            match ready && |lowering|::lower_policy(
                     vocabulary,
                     @records_page.binding,
                     @record_types,
@@ -1368,7 +1415,8 @@ machine prepare_policy_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_policy(
@@ -1383,8 +1431,9 @@ public machine prepare_policy(
     workspace: @mutable |candidates|::Workspace,
     helpers: @mutable Shapes
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |vm_pages|::allocate_zeroed::<EntryPlanScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> false,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable scratch_buf: |vm_pages|::PageBuffer<EntryPlanScratch> = move owned;
@@ -1409,7 +1458,8 @@ public machine prepare_policy(
             |vm_pages|::release_plain::<EntryPlanScratch>(move scratch_buf);
             ready
         }
-    }
+    };
+    outcome
 }
 
 // read/invocations/calling.rs retains the implementation of the selected
@@ -1440,8 +1490,9 @@ machine predicates(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
         index >= roots.items.length || index >= symbols.length || index > 4294967295u64 -> false,
@@ -1469,12 +1520,13 @@ machine predicates(
                 |parser|::Root::Machine { .. } -> true,
                 |parser|::Root::Use { .. } -> true
             };
-            transition ready {
+            match ready {
                 true -> predicates(source, roots, table, typed, symbols, source_id, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PolicyCheckScratch = |checker|::MachineCheckScratch;
@@ -1494,14 +1546,14 @@ public machine check_policy_in(
         true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
         false -> 0
     };
-    transition entry == 0 {
+    let outcome: bool8 = match entry == 0 {
         true -> {
             |checked|::init_checked_verdict(@mutable body.verdict);
             false
         },
         false -> {
             |checker|::check_lowered_program_in(@body.lowered.program, scratch, @mutable body.verdict);
-            transition |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
+            match |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
                 true -> {
                     body.entry_id = entry;
                     true
@@ -1509,7 +1561,8 @@ public machine check_policy_in(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The selected forwarding call identifies the entry but says nothing
@@ -1527,14 +1580,14 @@ public machine check_policy(
         true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
         false -> 0
     };
-    transition entry == 0 {
+    let outcome: bool8 = match entry == 0 {
         true -> {
             |checked|::init_checked_verdict(@mutable body.verdict);
             false
         },
         false -> {
             |checker|::check_lowered_program(@body.lowered.program, @mutable body.verdict);
-            transition |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
+            match |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
                 true -> {
                     body.entry_id = entry;
                     true
@@ -1542,5 +1595,6 @@ public machine check_policy(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

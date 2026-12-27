@@ -38,7 +38,8 @@ public trait EffectContractsTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -46,7 +47,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -88,7 +90,8 @@ public machine test_overlap_at_exact_capacity(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.p1[0u64] = 1u32;
     bufs.p1[1u64] = 3u32;
     bufs.p2[0u64] = 1u32;
@@ -110,7 +113,8 @@ public machine test_join_forwarded_reach(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let concrete: [u32; 2] = [1u32, 2u32];
     let parameters: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let sources: [u32; 3] = [0u32, 2u32, 3u32];
@@ -182,7 +186,8 @@ public machine test_set_evaluation_with_shared_selections(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let concrete: [u32; 3] = [3u32, 1u32, 3u32];
     let parameters: [u32; 4] = [2u32, 0u32, 2u32, 1u32];
     let items: [u32; 5] = [3u32, 2u32, 2u32, 0u32, 3u32];
@@ -205,7 +210,8 @@ public machine test_set_evaluation_rejects_unresolved_selections(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let concrete: [u32; 1] = [8u32];
     let parameters: [u32; 2] = [0u32, 1u32];
     mutable selections: [|ec|::SetSelection; 2];
@@ -223,7 +229,8 @@ public machine test_set_join_reuses_duplicate_slots(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.c1[0u64] = 1u32;
     bufs.c1[1u64] = 3u32;
     bufs.c1[2u64] = 5u32;
@@ -263,7 +270,8 @@ public machine test_bool_and_set_dependency_algebra_and_telescope_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.p1[0u64] = 3u32;
     bufs.p1[1u64] = 1u32;
     bufs.p1[2u64] = 3u32;
@@ -324,7 +332,8 @@ public machine test_write_frame_path_prefix_minimization_and_compose_target(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_path: |wf|::WritePath = |wf|::empty_path(1);
     require_true(|wf|::path_covers(root_path, root_path));
     require_true(!|wf|::path_covers(root_path, |wf|::empty_path(2)));
@@ -366,7 +375,8 @@ public machine test_write_target_composition(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unused: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { .. };
     let unknown: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: 255u8, .. };
     let exact: |wf|::WriteFrameTarget = |wf|::WriteFrameTarget { kind: |wf|::WF_EXACT, path: mk_path1(1u32, 2u32) };
@@ -393,7 +403,8 @@ public machine test_write_frame_evaluate_and_published_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Concrete path: (0, [1])
     bufs.paths[0u64] = mk_path1(0u32, 1u32);
 
@@ -500,7 +511,8 @@ public machine test_join_reclaims_covered_paths_before_inserting(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.paths[0u64] = mk_path2(1u32, 5u32, 1u32);
     bufs.paths[1u64] = mk_path2(1u32, 5u32, 2u32);
     bufs.paths[2u64] = mk_path1(2u32, 7u32);
@@ -588,7 +600,8 @@ public machine test_concrete_writes_do_not_truncate(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.paths[0u64] = mk_path1(0u32, 3u32);
     bufs.paths[1u64] = mk_path1(1u32, 4u32);
     let result: |wf|::EvalWriteFrameResult = |wf|::evaluate_write_frame_dependency(
@@ -623,7 +636,8 @@ public machine test_whole_target_is_emitted_once(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.mappings[0u64] = |wf|::WriteFrameBinderMapping {
         kind: |wf|::MAP_FORMAL,
         target: |wf|::WriteFrameTarget { kind: |wf|::WF_WHOLE, path: mk_path1(2u32, 7u32) },
@@ -654,7 +668,8 @@ public machine test_later_callback_prefix_reclaims_concrete_slots(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.paths[0u64] = mk_path2(0u32, 1u32, 2u32);
     bufs.paths[1u64] = mk_path2(0u32, 1u32, 3u32);
     bufs.paths[2u64] = mk_path2(1u32, 1u32, 2u32);
@@ -714,7 +729,8 @@ public machine test_published_write_frame_mappings(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let invoked: |wf|::WriteFrameBinderMapping = |wf|::WriteFrameBinderMapping { kind: |wf|::MAP_INVOKED, .. };
     bufs.mappings[0u64] = invoked;
     bufs.mappings[1u64] = invoked;
@@ -786,16 +802,18 @@ machine digests_equal_loop(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index >= 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index >= 32u64 {
         true -> true,
         false -> {
-            transition left_slice[index] != bytes[index] {
+            match left_slice[index] != bytes[index] {
                 true -> false,
                 false -> digests_equal_loop(left_slice, bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine digests_equal(
@@ -810,7 +828,8 @@ public machine test_template_contract_commitment_and_validation(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.param_pool[0u64] = 0u32;
     bufs.param_pool[1u64] = 2u32;
     bufs.param_pool[2u64] = 1u32;
@@ -1124,7 +1143,8 @@ public machine test_commit_published_write_frame_and_set_dep_join(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "Entry" (0..5), "at" (5..7), "owner" (7..12)
     bufs.text_pool[0u64] = 69u8;
     bufs.text_pool[1u64] = 110u8;
@@ -1283,7 +1303,8 @@ public machine test_wired_all_effect_contracts_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies EffectContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable base: [u8; 32];
     let cr: |cm|::CommitmentResult = |cm|::commit_published_write_frame(
         @mutable bufs.enc,

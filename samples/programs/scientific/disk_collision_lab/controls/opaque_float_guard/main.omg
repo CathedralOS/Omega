@@ -8,10 +8,10 @@ data Probe {
 machine main(
     probe: @mutable Probe
 ) {
-    transition |math|::abs_f64(probe.value) <= 0.000000001 {
+    match |math|::abs_f64(probe.value) <= 0.000000001 {
         true -> good(probe),
         _ -> fail(probe)
-    }
+    };
 
     machine good(
         probe: @mutable Probe

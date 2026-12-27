@@ -82,7 +82,7 @@ public machine classify_compilation_failure_cause(
     failure: CompileFailureKind,
     consent_projection_ok: bool8
 ) -> CompileReviewCauseKind {
-    match failure {
+    let outcome: CompileReviewCauseKind = match failure {
         CompileFailureKind::Diagnostics -> CompileReviewCauseKind::Compilation,
         CompileFailureKind::SourceCompletion -> CompileReviewCauseKind::Compilation,
         CompileFailureKind::BuildConsentRequired ->
@@ -90,13 +90,14 @@ public machine classify_compilation_failure_cause(
                 true -> CompileReviewCauseKind::BuildConsentRequired,
                 false -> CompileReviewCauseKind::Encoding
             }
-    }
+    };
+    outcome
 }
 
 public machine cause_extracts_initial_accounting(
     cause: CompileReviewCauseKind
 ) -> bool8 {
-    match cause {
+    transition cause {
         CompileReviewCauseKind::Compilation -> true,
         _ -> false
     }
@@ -111,7 +112,7 @@ public machine has_non_empty_accounting(
 public machine package_name_display_span(
     name_byte_len: u64
 ) -> NameDisplaySpan {
-    match name_byte_len <= MAXIMUM_PACKAGE_NAME_BYTES {
+    transition name_byte_len <= MAXIMUM_PACKAGE_NAME_BYTES {
         true -> NameDisplaySpan { shown_bytes: name_byte_len, omitted_bytes: 0u64 },
         false -> NameDisplaySpan {
                 shown_bytes: MAXIMUM_PACKAGE_NAME_BYTES,
@@ -123,7 +124,7 @@ public machine package_name_display_span(
 public machine select_candidate_pass_plan(
     discovered_binding_count: u64
 ) -> CandidatePassPlan {
-    match discovered_binding_count == 0u64 {
+    transition discovered_binding_count == 0u64 {
         true -> CandidatePassPlan::ReturnDiscoveryDirectly,
         false -> CandidatePassPlan::RunBoundPass
     }
@@ -146,14 +147,15 @@ public machine timing_begin_requested(
     state: @mutable TimingNestingState,
     requested: bool8
 ) -> RequestedGuard {
-    match requested {
+    let outcome: RequestedGuard = match requested {
         false -> RequestedGuard { active: false, previous_requested: state.requested },
         true -> {
             let previous: bool8 = state.requested;
             state.requested = true;
             RequestedGuard { active: true, previous_requested: previous }
         }
-    }
+    };
+    outcome
 }
 
 public machine timing_end_requested(
@@ -165,7 +167,7 @@ public machine timing_end_requested(
             state.requested = guard.previous_requested;
         },
         false -> {}
-    }
+    };
 }
 
 public machine timing_enter_stage(
@@ -198,7 +200,7 @@ public machine timing_exit_stage(
 public machine classify_submodule_edge(
     has_pinned_commit: bool8
 ) -> GitSubmoduleEdgeKind {
-    match has_pinned_commit {
+    transition has_pinned_commit {
         true -> GitSubmoduleEdgeKind::PinnedCommit,
         false -> GitSubmoduleEdgeKind::ManifestOnly
     }
@@ -207,7 +209,7 @@ public machine classify_submodule_edge(
 public machine is_resource_limit_category(
     category: SourceResolveErrorCategory
 ) -> bool8 {
-    match category {
+    transition category {
         SourceResolveErrorCategory::LimitCeiling -> true,
         _ -> false
     }
@@ -216,7 +218,7 @@ public machine is_resource_limit_category(
 public machine is_git_category(
     category: SourceResolveErrorCategory
 ) -> bool8 {
-    match category {
+    transition category {
         SourceResolveErrorCategory::GitExecution -> true,
         SourceResolveErrorCategory::GitObjectOrTree -> true,
         _ -> false

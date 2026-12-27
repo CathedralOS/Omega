@@ -26,10 +26,10 @@ machine main()
         Entry { value: 9 },
         Entry { value: 10 }
     ];
-    transition extent(@entries) == 4 {
+    match extent(@entries) == 4 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

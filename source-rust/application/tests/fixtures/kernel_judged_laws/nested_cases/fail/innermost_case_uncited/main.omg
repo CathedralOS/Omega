@@ -22,8 +22,11 @@ terminates by b
 {
     transition b {
         Peano::Zero -> (a),
-        Peano::Succ { pred } -> (before(monus(a, pred)))
+        Peano::Succ { pred } -> monus_advance(a, b, pred)
     }
+
+    machine monus_advance(a: Peano, b: Peano, pred: Peano) -> Peano
+terminates by b { (before(monus(a, pred))) }
 }
 
 machine monus_zero_left(b: Peano)

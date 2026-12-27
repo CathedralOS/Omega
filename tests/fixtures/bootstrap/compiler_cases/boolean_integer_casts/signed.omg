@@ -1,5 +1,5 @@
 machine signed(flag: bool8) -> i32 { flag as i32 }
 
 machine main() -> u8 {
-    transition signed(true) == 1 { true -> 42, _ -> 0 }
+    let outcome: u8 = match signed(true) == 1 { true -> 42, _ -> 0 }; outcome
 }

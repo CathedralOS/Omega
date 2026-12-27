@@ -25,14 +25,15 @@ machine named(
     source: @[u8],
     span: |rel|::SyntaxSpan
 ) -> bool8 {
-    transition span.start <= span.end && span.end <= source.length {
+    let outcome: bool8 = match span.start <= span.end && span.end <= source.length {
         false -> false,
         true ->
             span.start != span.end && !|side|::spelling_equals(@source[(span.start as u64)..(span.end as u64)], "static") && !|side|::spelling_equals(
                 @source[(span.start as u64)..(span.end as u64)],
                 "_"
             )
-    }
+    };
+    outcome
 }
 
 machine matches(
@@ -57,7 +58,7 @@ public machine sole_binder(
     let start: u64 = members.start.arena_index as u64;
     let generation: u32 = definition.name.source_gen;
     let lifetime_count: u64 = tables.generics.lifetime_count as u64;
-    transition {
+    let outcome: |ids|::Identifier = match {
         parameters.count != 1 || definition.generics.type_parameters.count != 0 -> |ids|::ident_missing(),
         generation == 0 || tables.text.count != 1 || tables.text.sources[0].generation != generation || tables.text.sources[0].text_len as u64 != source.length ->
             |ids|::ident_missing(),
@@ -67,12 +68,13 @@ public machine sole_binder(
         start == 0 || start > tables.data_member_count || (members.count as u64) > tables.data_member_count - (start - 1) -> |ids|::ident_missing(),
         _ -> {
             let binder: |ids|::Identifier = |decl|::gen_lifetimes_get(@tables.generics, first - 1);
-            transition follows(definition.name, binder, source.length) && named(source, binder.source_span.span) {
+            match follows(definition.name, binder, source.length) && named(source, binder.source_span.span) {
                 false -> |ids|::ident_missing(),
                 true -> binder
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine uses_binder(
@@ -81,10 +83,11 @@ public machine uses_binder(
     field: |decl|::DataField,
     binder: |ids|::Identifier
 ) -> bool8 {
-    transition !field.is_erased && follows(binder, field.name, source.length) {
+    let outcome: bool8 = match !field.is_erased && follows(binder, field.name, source.length) {
         true -> stored_field(source, table, field.type_reference, binder.source_span.span, field.name, 2),
         false -> false
-    }
+    };
+    outcome
 }
 
 // In @'a [u8] in Utf8 the reference points at a constrained type.
@@ -98,7 +101,7 @@ machine qualified_slice(
 ) -> bool8 {
     let slice: u64 = (base.arena_index as u64) -| 1;
     let start: u64 = constraints.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         base.generation != generation || base.arena_index == 0 || slice >= table.count -> false,
         constraints.start.generation != generation || start == 0 || start > table.constraint_count || table.constraint_count > table.constraints.length -> false,
         constraints.count == 0 || (constraints.count as u64) > table.constraint_count - (start - 1) -> false,
@@ -107,7 +110,7 @@ machine qualified_slice(
             match |types|::tref_nodes_get(table, slice) {
                 |types|::TypeReferenceNode::Slice { element_type } -> {
                     let at: u64 = (element_type.arena_index as u64) -| 1;
-                    transition {
+                    match {
                         element_type.generation != generation || element_type.arena_index == 0 || at >= table.count -> false,
                         at >= table.nodes.length -> false,
                         _ -> |types|::tref_nodes_get(table, at) in |types|::TypeReferenceNode::Named
@@ -115,7 +118,8 @@ machine qualified_slice(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // A nested declaration may pass through the enclosing lifetime, as in
@@ -131,7 +135,7 @@ machine forwarded(
 ) -> bool8 {
     let name: u64 = base.path.start.arena_index as u64;
     let argument: u64 = lifetimes.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         base.path.count != 1 || base.path.start.generation != field.source_gen || name == 0 || name > table.used || name > table.names.length -> false,
         lifetimes.count != 1 || lifetimes.start.generation != field.source_gen || argument == 0 || argument > table.lifetime_count || argument > table.lifetimes.length ->
             false,
@@ -140,7 +144,8 @@ machine forwarded(
             let lifetime: |ids|::Identifier = |types|::tref_lifetimes_get(table, argument - 1);
             follows(field, owner, source.length) && follows(owner, lifetime, source.length) && matches(source, spelling, lifetime.source_span.span)
         }
-    }
+    };
+    outcome
 }
 
 // A sequence of borrowed slices must carry the same binder at both
@@ -153,29 +158,30 @@ machine stored_field(
     previous: |ids|::Identifier,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = handle.arena_index as u64;
-    transition remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: bool8 = match remaining > 0 && handle.generation == previous.source_gen && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
-            transition |types|::tref_nodes_get(table, index - 1) {
+            match |types|::tref_nodes_get(table, index - 1) {
                 |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } ->
                     remaining == 2 && arguments.count == 0 && forwarded(source, table, previous, spelling, base_name, lifetime_arguments),
                 |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                     let span: |rel|::SyntaxSpan = lifetime.source_span.span;
                     let slice: u64 = (referee.arena_index as u64) -| 1;
-                    transition {
+                    match {
                         access != |semantics|::REF_SHARED || !follows(previous, lifetime, source.length) -> false,
                         !matches(source, spelling, span) -> false,
                         referee.generation != handle.generation || referee.arena_index == 0 || slice >= table.count -> false,
                         slice >= table.nodes.length -> false,
                         _ -> {
-                            transition |types|::tref_nodes_get(table, slice) {
+                            match |types|::tref_nodes_get(table, slice) {
                                 |types|::TypeReferenceNode::Constrained { base_type, constraints } ->
                                     remaining == 2 && qualified_slice(table, base_type, constraints, handle.generation),
                                 |types|::TypeReferenceNode::Slice { element_type } -> {
                                     let element: u64 = (element_type.arena_index as u64) -| 1;
-                                    transition {
+                                    match {
                                         element_type.generation != handle.generation || element_type.arena_index == 0 || element >= table.count -> false,
                                         element >= table.nodes.length -> false,
                                         |types|::tref_nodes_get(table, element) in |types|::TypeReferenceNode::Named -> true,
@@ -190,5 +196,6 @@ machine stored_field(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

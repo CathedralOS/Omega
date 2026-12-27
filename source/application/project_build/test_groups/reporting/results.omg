@@ -42,20 +42,21 @@ public machine append(
     verdict: Verdict
 ) -> bool8 {
     let index: u64 = report.count;
-    transition {
+    let outcome: bool8 = match {
         index >= report.rows.length || symbol == 0 -> false,
         _ -> {
             report.rows[index] = Row { registration: registration, symbol: symbol, verdict: verdict };
             report.count = index + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine failure(
     verdict: Verdict
 ) -> |diagnostic|::Failure {
-    match verdict {
+    transition verdict {
         Verdict::Failed { reason } -> reason,
         Verdict::Passed { .. } -> |diagnostic|::Failure::None
     }
@@ -67,7 +68,7 @@ public machine for_psi(
     reason: |diagnostic|::Failure,
     native_required: bool8
 ) -> Verdict {
-    transition native_required {
+    let outcome: Verdict = match native_required {
         true -> Verdict::Failed {
                 reason: |diagnostic|::partial(reason, |diagnostic|::Failure::RequiresBuild, false)
             },
@@ -76,7 +77,8 @@ public machine for_psi(
                 |diagnostic|::Failure::None -> Verdict::Passed { on: Pass::Psi },
                 _ -> Verdict::Failed { reason: reason }
             }
-    }
+    };
+    outcome
 }
 
 // No artifact or capture is needed when neither engine can run.
@@ -116,7 +118,7 @@ public machine for_build(
 public machine message(
     on: Pass
 ) -> @[u8] {
-    match on {
+    transition on {
         Pass::Psi -> "passed on Psi interpreter",
         Pass::Compared -> "passed on Psi interpreter, native; native/Psi comparison agrees",
         Pass::PsiDisabled -> "passed on native; not run on Psi interpreter: explicitly disabled by the Build group",

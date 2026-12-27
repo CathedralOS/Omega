@@ -5,4 +5,4 @@ machine bad(b: @[u8], sb: u64, la: u64, lb: u64) -> bool8 {
         _ -> false
     }
 }
-machine main() -> u8 { let x: [u8; 4] = [0u8,0u8,0u8,0u8]; match bad(@x[..], 0u64, 1u64, 1u64) { true -> 42, _ -> 1 } }
+machine main() -> u8 { let x: [u8; 4] = [0u8,0u8,0u8,0u8]; let outcome: u8 = match bad(@x[..], 0u64, 1u64, 1u64) { true -> 42, _ -> 1 }; outcome }

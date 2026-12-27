@@ -35,13 +35,14 @@ machine option_error(
 machine set_flag(
     flag: @mutable bool8
 ) -> Step {
-    transition $flag {
+    let outcome: Step = match $flag {
         true -> option_error(|request|::OptionIssue::DuplicateFlag),
         false -> {
             $flag = true;
             Step::Next
         }
-    }
+    };
+    outcome
 }
 
 machine take_index(
@@ -50,15 +51,17 @@ machine take_index(
     kind: |cursor|::ValueKind,
     slot: @mutable u64
 ) -> Step
-    reaches |process|::ProcessArguments {
-    transition |cursor|::option_value(args, scratch, kind, $slot != 0) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match |cursor|::option_value(args, scratch, kind, $slot != 0) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             Step::Next
         },
         |cursor|::OptionValue::Refused { issue } -> option_error(issue),
         _ -> Step::ReadError
-    }
+    };
+    outcome
 }
 
 machine take_number(
@@ -68,8 +71,9 @@ machine take_number(
     slot: @mutable u64,
     invalid: |request|::AnalyzeUsageReason
 ) -> Step
-    reaches |process|::ProcessArguments {
-    transition |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, $present) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, $present) {
         |cursor|::OptionValue::Ready { value } -> {
             $slot = value;
             $present = true;
@@ -78,7 +82,8 @@ machine take_number(
         |cursor|::OptionValue::Refused { issue } -> option_error(issue),
         |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: invalid },
         |cursor|::OptionValue::ReadError -> Step::ReadError
-    }
+    };
+    outcome
 }
 
 machine take_threshold(
@@ -87,11 +92,12 @@ machine take_threshold(
     present: @mutable bool8,
     slot: @mutable u32
 ) -> Step
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable value: u64;
-    transition take_number(args, scratch, present, @mutable value, |request|::AnalyzeUsageReason::InvalidNumber) {
+    let outcome: Step = match take_number(args, scratch, present, @mutable value, |request|::AnalyzeUsageReason::InvalidNumber) {
         Step::Next -> {
-            transition value <= 4294967295u64 {
+            match value <= 4294967295u64 {
                 false -> Step::Refused { reason: |request|::AnalyzeUsageReason::InvalidNumber },
                 true -> {
                     $slot = value as u32;
@@ -100,7 +106,8 @@ machine take_threshold(
             }
         },
         failure -> failure
-    }
+    };
+    outcome
 }
 
 machine take_finding(
@@ -108,10 +115,11 @@ machine take_finding(
     scratch: @mutable [u8],
     slot: @mutable u64
 ) -> Step
-    reaches |process|::ProcessArguments {
-    transition |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, false) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match |cursor|::option_value(args, scratch, |cursor|::ValueKind::Number, false) {
         |cursor|::OptionValue::Ready { value } -> {
-            transition value == 0 {
+            match value == 0 {
                 true -> Step::Refused { reason: |request|::AnalyzeUsageReason::FindingStartsAtOne },
                 false -> {
                     $slot = value;
@@ -122,7 +130,8 @@ machine take_finding(
         |cursor|::OptionValue::Refused { issue } -> option_error(issue),
         |cursor|::OptionValue::InvalidNumber -> Step::Refused { reason: |request|::AnalyzeUsageReason::InvalidNumber },
         |cursor|::OptionValue::ReadError -> Step::ReadError
-    }
+    };
+    outcome
 }
 
 machine take_view(
@@ -131,18 +140,20 @@ machine take_view(
     result: @mutable |request|::AnalyzeRequest,
     view: u8
 ) -> Step
-    reaches |process|::ProcessArguments {
-    transition {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match {
         result.view_kind == view -> option_error(|request|::OptionIssue::DuplicateFlag),
         result.view_kind != |request|::ANALYZE_VIEW_BRIEF -> Step::Refused { reason: |request|::AnalyzeUsageReason::DuplicateView },
         _ -> {
             result.view_kind = view;
-            transition view == |request|::ANALYZE_VIEW_FINDING {
+            match view == |request|::ANALYZE_VIEW_FINDING {
                 false -> Step::Next,
                 true -> take_finding(args, scratch, @mutable result.finding_number)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine take_argument(
@@ -152,8 +163,9 @@ machine take_argument(
     state: @mutable AnalyzeParseState
 ) -> Step
     requires args.index > 0
-    reaches |process|::ProcessArguments {
-    transition {
+    reaches |process|::ProcessArguments
+{
+    let outcome: Step = match {
         |tokens|::bytes_equal(token, "--help") -> Step::Help,
         |tokens|::bytes_equal(token, "--artifact") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.artifact_arg_index),
         |tokens|::bytes_equal(token, "--wire") -> take_index(args, scratch, |cursor|::ValueKind::Path, @mutable state.result.wire_arg_index),
@@ -183,7 +195,8 @@ machine take_argument(
             state.result.root_arg_index = args.index - 1;
             Step::Next
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -234,14 +247,15 @@ machine parse_arguments(
     state: @mutable AnalyzeParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
-    transition |cursor|::next_argument(args, output, false) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> finish(@mutable state.result, state.all, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length && args.index > 0 {
+            match length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    transition take_argument(args, @output[..length], scratch, state) {
+                    match take_argument(args, @output[..length], scratch, state) {
                         Step::Next -> parse_arguments(args, output, scratch, state),
                         Step::Refused { reason } -> |request|::Invocation::AnalyzeUsage { reason: reason, length: length },
                         Step::Help -> |request|::Invocation::AnalyzeHelp,
@@ -252,7 +266,8 @@ machine parse_arguments(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine parse_analyze(
@@ -260,7 +275,8 @@ public machine parse_analyze(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     mutable state: AnalyzeParseState;
     state.result.min_padding = 16u32;
     state.result.min_padding_percent = 20u32;

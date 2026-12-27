@@ -113,14 +113,15 @@ machine copy_slice_loop(
 )
     requires src_index <= copy_count && copy_count <= source.length
     requires dst_offset <= destination.length && copy_count <= destination.length - dst_offset
-    terminates by copy_count - src_index {
-    transition src_index < copy_count {
+    terminates by copy_count - src_index
+{
+    match src_index < copy_count {
         true -> {
             destination[dst_offset + src_index] = source[src_index];
             copy_slice_loop(source, destination, src_index + 1u64, dst_offset, copy_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_zeros_loop(
@@ -129,14 +130,15 @@ machine fill_zeros_loop(
     remaining: u64
 )
     requires dst_offset <= destination.length && remaining <= destination.length - dst_offset
-    terminates by remaining {
-    transition remaining > 0u64 && dst_offset < destination.length {
+    terminates by remaining
+{
+    match remaining > 0u64 && dst_offset < destination.length {
         true -> {
             destination[dst_offset] = 0u8;
             fill_zeros_loop(destination, dst_offset + 1u64, remaining - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine output_write_bytes(
@@ -145,14 +147,15 @@ public machine output_write_bytes(
     source: @[u8]
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition cursor <= bytes.length && source.length <= bytes.length - cursor {
+    let outcome: u8 = match cursor <= bytes.length && source.length <= bytes.length - cursor {
         false -> STREAM_ERR_CAPACITY,
         true -> {
             copy_slice_loop(source, bytes, 0u64, cursor, source.length);
             state.byte_len = cursor + source.length;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_write_u8(
@@ -161,14 +164,15 @@ public machine output_write_u8(
     value: u8
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition cursor < bytes.length {
+    let outcome: u8 = match cursor < bytes.length {
         false -> STREAM_ERR_CAPACITY,
         true -> {
             bytes[cursor] = value;
             state.byte_len = cursor + 1u64;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_write_u16_le(
@@ -204,14 +208,15 @@ public machine output_write_zeros(
     count: u64
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition cursor <= bytes.length && count <= bytes.length - cursor {
+    let outcome: u8 = match cursor <= bytes.length && count <= bytes.length - cursor {
         false -> STREAM_ERR_CAPACITY,
         true -> {
             fill_zeros_loop(bytes, cursor, count);
             state.byte_len = cursor + count;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_pad_to(
@@ -220,7 +225,7 @@ public machine output_pad_to(
     target_offset: u64
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition {
+    let outcome: u8 = match {
         target_offset < cursor -> STREAM_ERR_OOB,
         target_offset > bytes.length -> STREAM_ERR_CAPACITY,
         _ -> {
@@ -229,7 +234,8 @@ public machine output_pad_to(
             state.byte_len = target_offset;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_write_fixed_string_8(
@@ -238,7 +244,7 @@ public machine output_write_fixed_string_8(
     source: @[u8]
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition cursor <= bytes.length && bytes.length - cursor >= 8u64 {
+    let outcome: u8 = match cursor <= bytes.length && bytes.length - cursor >= 8u64 {
         false -> STREAM_ERR_CAPACITY,
         true -> {
             let copy_len: u64 = match source.length < 8u64 {
@@ -250,7 +256,8 @@ public machine output_write_fixed_string_8(
             state.byte_len = cursor + 8u64;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_write_fixed_string_16(
@@ -259,7 +266,7 @@ public machine output_write_fixed_string_16(
     source: @[u8]
 ) -> u8 {
     let cursor: u64 = state.byte_len;
-    transition {
+    let outcome: u8 = match {
         source.length > 16u64 -> STREAM_ERR_INVALID_STRING,
         cursor > bytes.length || bytes.length - cursor < 16u64 -> STREAM_ERR_CAPACITY,
         _ -> {
@@ -268,7 +275,8 @@ public machine output_write_fixed_string_16(
             state.byte_len = cursor + 16u64;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_write_at(
@@ -276,13 +284,14 @@ public machine output_write_at(
     offset: u64,
     source: @[u8]
 ) -> WriteRangeResult {
-    transition offset <= bytes.length && source.length <= bytes.length - offset {
+    let outcome: WriteRangeResult = match offset <= bytes.length && source.length <= bytes.length - offset {
         false -> WriteRangeResult { ok: false, start: 0u64, end: 0u64 },
         true -> {
             copy_slice_loop(source, bytes, 0u64, offset, source.length);
             WriteRangeResult { ok: true, start: offset, end: offset + source.length }
         }
-    }
+    };
+    outcome
 }
 
 public machine output_push_fixup(
@@ -291,14 +300,15 @@ public machine output_push_fixup(
     fixup: Fixup
 ) -> u8 {
     let count: u64 = state.fixup_count;
-    transition count < fixups.length {
+    let outcome: u8 = match count < fixups.length {
         false -> STREAM_ERR_CAPACITY,
         true -> {
             fixups[count] = fixup;
             state.fixup_count = count + 1u64;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine output_record_u32_patch(
@@ -333,7 +343,7 @@ public machine output_record_u64_patch(
 ) -> u8 {
     let target_count: u64 = state.target_count;
     let fixup_count: u64 = state.fixup_count;
-    transition {
+    let outcome: u8 = match {
         patch_offset > U32_MAX_U64 -> STREAM_ERR_OFFSET_OVERFLOW,
         target_count > U32_MAX_U64 -> STREAM_ERR_TARGET_OVERFLOW,
         target_count >= targets.length || fixup_count >= fixups.length -> STREAM_ERR_CAPACITY,
@@ -350,7 +360,8 @@ public machine output_record_u64_patch(
             state.fixup_count = fixup_count + 1u64;
             STREAM_OK
         }
-    }
+    };
+    outcome
 }
 
 data CheckedAddSignedResult [copy] {
@@ -362,7 +373,7 @@ machine checked_add_signed_u64(
     base: u64,
     addend: i64
 ) -> CheckedAddSignedResult {
-    transition addend >= 0i64 {
+    let outcome: CheckedAddSignedResult = match addend >= 0i64 {
         true -> {
             let delta: u64 = addend as u64;
             match delta <= U64_MAX - base {
@@ -380,7 +391,8 @@ machine checked_add_signed_u64(
                 false -> CheckedAddSignedResult { ok: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine symbol_is_import(
@@ -408,7 +420,7 @@ machine resolve_reloc_section(
         section_len: 0u64
     };
     let is_arm_insn: bool8 = reloc_kind == |rel|::REL_KIND_AARCH64_PAGE21 || reloc_kind == |rel|::REL_KIND_AARCH64_PAGE_OFFSET12 || reloc_kind == |rel|::REL_KIND_AARCH64_BRANCH26;
-    transition {
+    let outcome: ResolvedSectionSpan = match {
         is_arm_insn ->
             match reloc_section == |rel|::SEC_TEXT {
                 true -> ResolvedSectionSpan {
@@ -463,7 +475,8 @@ machine resolve_reloc_section(
                 file_offset: 0u64,
                 section_len: 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Translates all relocations into flat 12-byte `Fixup` records anchored at
@@ -485,7 +498,7 @@ public machine output_record_final_image_relocations(
 ) -> u8 {
     let start_fixups: u64 = state.fixup_count;
     let start_targets: u64 = state.target_count;
-    transition {
+    let outcome: u8 = match {
         relocations.length == 0u64 -> STREAM_OK,
         start_fixups > fixups.length || relocations.length > fixups.length - start_fixups -> STREAM_ERR_CAPACITY,
         start_targets > targets.length || relocations.length > targets.length - start_targets -> STREAM_ERR_CAPACITY,
@@ -514,7 +527,8 @@ public machine output_record_final_image_relocations(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 
     machine record_loop(
         fixups: @mutable [Fixup],
@@ -532,13 +546,14 @@ public machine output_record_final_image_relocations(
         target_cursor: u64
     ) -> u8
         requires index <= relocations.length && fixup_cursor <= fixups.length && target_cursor <= targets.length
-        terminates by relocations.length - index {
-        transition index < relocations.length {
+        terminates by relocations.length - index
+    {
+        let outcome: u8 = match index < relocations.length {
             false -> STREAM_OK,
             true -> {
                 let row: |sdb|::ObjectRelocInput = relocations[index];
                 let sym_addr: |fel|::SectionAddressLookup = |fel|::final_image_symbol_address(symbols, row.symbol_handle, layout);
-                transition !sym_addr.has_address {
+                match !sym_addr.has_address {
                     true ->
                         match row.symbol_handle.valid && symbol_is_import(symbols, row.symbol_handle.slot as u64, row.symbol_handle.generation) {
                             true -> STREAM_ERR_IMPORT_SYMBOL,
@@ -557,7 +572,7 @@ public machine output_record_final_image_relocations(
                             data_len
                         );
                         let geom: |rel|::RelocationFieldGeometry = |rel|::relocation_field_geometry(row.kind);
-                        transition {
+                        match {
                             !kind_opt.valid -> STREAM_ERR_BAD_KIND,
                             !target_res.ok -> STREAM_ERR_ADDEND_OVERFLOW,
                             !|rel|::relocation_kind_arch_ok(row.kind, architecture) -> STREAM_ERR_ARCH_MISMATCH,
@@ -597,7 +612,8 @@ public machine output_record_final_image_relocations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -611,9 +627,10 @@ machine apply_arm64_fixup(
     patch_offset: u64,
     fixup: Fixup
 ) -> StreamApplyOutcome
-    requires target_count <= targets.length {
+    requires target_count <= targets.length
+{
     let tid: u64 = fixup.target_id as u64;
-    transition {
+    let outcome: StreamApplyOutcome = match {
         architecture != |tp|::ARCH_AARCH64 -> StreamApplyOutcome { status: STREAM_ERR_ARCH_MISMATCH, rel_status: |rel|::REL_OK },
         tid >= target_count -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
         patch_offset < section_file_offset -> StreamApplyOutcome {
@@ -641,7 +658,8 @@ machine apply_arm64_fixup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_one_fixup(
@@ -653,15 +671,16 @@ machine apply_one_fixup(
     section_vaddrs: @[u64; 3],
     fixup: Fixup
 ) -> StreamApplyOutcome
-    requires target_count <= targets.length {
+    requires target_count <= targets.length
+{
     let section_idx: u64 = fixup.section as u64;
-    transition section_idx >= 3u64 {
+    let outcome: StreamApplyOutcome = match section_idx >= 3u64 {
         true -> StreamApplyOutcome { status: STREAM_ERR_BAD_SECTION, rel_status: |rel|::REL_OK },
         false -> {
             let patch_offset: u64 = fixup.patch_offset as u64;
             let section_file_offset: u64 = section_file_offsets[section_idx];
             let section_address: u64 = section_vaddrs[section_idx];
-            transition {
+            match {
                 fixup.kind == FIXUP_KIND_PATCH_U32_LE -> {
                     let encoded: [u8; 4] = |cb|::u32_to_le_bytes(fixup.target_id);
                     let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, patch_offset, @encoded[..]);
@@ -675,7 +694,7 @@ machine apply_one_fixup(
                 },
                 fixup.kind == FIXUP_KIND_PATCH_U64_LE || fixup.kind == FIXUP_KIND_ABSOLUTE64 -> {
                     let tid: u64 = fixup.target_id as u64;
-                    transition tid < target_count {
+                    match tid < target_count {
                         false -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
                         true -> {
                             let rc: u8 = |rel|::patch_absolute64(bytes, patch_offset, targets[tid]);
@@ -689,7 +708,7 @@ machine apply_one_fixup(
                 fixup.kind == FIXUP_KIND_X86_64_RELATIVE32 -> {
                     let tid: u64 = fixup.target_id as u64;
                     let bytes_len: u64 = bytes.length;
-                    transition {
+                    match {
                         architecture != |tp|::ARCH_X86_64 -> StreamApplyOutcome { status: STREAM_ERR_ARCH_MISMATCH, rel_status: |rel|::REL_OK },
                         tid >= target_count -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
                         patch_offset < section_file_offset || section_file_offset > bytes_len ->
@@ -717,7 +736,8 @@ machine apply_one_fixup(
                 _ -> StreamApplyOutcome { status: STREAM_ERR_BAD_KIND, rel_status: |rel|::REL_OK }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Applies every recorded 12-byte `Fixup` in one linear in-place pass over
@@ -764,8 +784,9 @@ public machine output_apply_fixups(
         index: u64
     ) -> StreamApplyOutcome
         requires active_fixups <= fixups.length && active_targets <= targets.length && index <= active_fixups
-        terminates by active_fixups - index {
-        transition index < active_fixups {
+        terminates by active_fixups - index
+    {
+        let outcome: StreamApplyOutcome = match index < active_fixups {
             false -> StreamApplyOutcome { status: STREAM_OK, rel_status: |rel|::REL_OK },
             true -> {
                 let res: StreamApplyOutcome = apply_one_fixup(bytes, targets, active_targets, architecture, section_file_offsets, section_vaddrs, fixups[index]);
@@ -774,6 +795,7 @@ public machine output_apply_fixups(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 }

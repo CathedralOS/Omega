@@ -19,79 +19,83 @@ public machine transition_guarded_crash(code: u32) -> u32
 crashes? Trap code == 0
 {
     transition code {
-        0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },
+        0 -> { crash Trap; },
         _ -> 9,
     }
 }
-machine match_early_transition(code: u32, inner: u32) -> u32 {
+machine choose_result(code: u32, inner: u32) -> u32 {
     let outer: Counter = Counter { value: 10 };
-    let seen: u32 = match code {
-        0 -> {
-            let made: Counter = Counter { value: inner };
-            transition made.value {
-                0 -> 41,
-                _ -> 42,
-            }
-        },
-        _ -> 7,
-    };
-    read(@outer) + seen
+    transition code {
+        0 -> choose_inner(inner),
+        _ -> add_outer(@outer),
+    }
+    machine choose_inner(inner: u32) -> u32 {
+        let made: Counter = Counter { value: inner };
+        transition made.value {
+            0 -> 41,
+            _ -> 42,
+        }
+    }
+    machine add_outer(outer: @Counter) -> u32
+    requires outer.value == 10
+    { read(outer) + 7 }
 }
-machine transition_nested_block(code: u32, inner: u32) -> u32 {
+machine finish_selected(code: u32, inner: u32) -> u32 {
     let outer: Counter = Counter { value: 5 };
     transition code {
-        0 -> {
-            let made: Counter = Counter { value: inner };
-            transition made.value {
-                0 -> finish(read(@outer) + 1),
-                _ -> finish(read(@outer) + 2),
-            }
-        },
+        0 -> select_increment(@outer, inner),
         _ -> read(@outer),
+    }
+    machine select_increment(outer: @Counter, inner: u32) -> u32
+    requires outer.value == 5
+    {
+        let made: Counter = Counter { value: inner };
+        let initial: u32 = read(outer);
+        transition made.value {
+            0 -> finish(initial + 1),
+            _ -> finish(initial + 2),
+        }
     }
     machine finish(total: u32) -> u32
     requires total <= 100
     { total * 10 }
 }
 machine destructure_transition(shape: Shape) -> u32 {
-    match shape {
-        Shape::Square { side } -> {
-            transition side {
-                0 -> 100,
-                _ -> (side - 1),
-            }
-        },
+    transition shape {
+        Shape::Square { side } -> square(side),
         Shape::Empty -> 0,
     }
+    machine square(side: u32) -> u32 {
+        transition side {
+            0 -> 100,
+            _ -> (side - 1),
+        }
+    }
 }
-public machine all_diverge(code: u32) -> u32
+public machine guarded_result(code: u32) -> u32
 crashes? Trap code == 0
 {
-    let seen: u32 = match code {
+    transition code {
         0 -> { crash Trap; },
-        _ -> {
-            transition code {
-                1 -> 11,
-                _ -> 12,
-            }
-        },
-    };
-    seen
+        1 -> 11,
+        _ -> 12,
+    }
 }
 machine main() crashes? Trap {
-    transition match_guarded_crash(1) == 7
+    let valid: bool8 = match_guarded_crash(1) == 7
         && transition_guarded_crash(1) == 9
-        && match_early_transition(0, 0) == 41
-        && match_early_transition(0, 9) == 42
-        && match_early_transition(1, 0) == 17
-        && transition_nested_block(0, 0) == 60
-        && transition_nested_block(0, 3) == 70
-        && transition_nested_block(1, 0) == 5
+        && choose_result(0, 0) == 41
+        && choose_result(0, 9) == 42
+        && choose_result(1, 0) == 17
+        && finish_selected(0, 0) == 60
+        && finish_selected(0, 3) == 70
+        && finish_selected(1, 0) == 5
         && destructure_transition(Shape::Square { side: 0 }) == 100
         && destructure_transition(Shape::Square { side: 4 }) == 3
         && destructure_transition(Shape::Empty) == 0
-        && all_diverge(1) == 11
-        && all_diverge(2) == 12 {
+        && guarded_result(1) == 11
+        && guarded_result(2) == 12;
+    transition valid {
         true -> done(),
         false -> failed(),
     }

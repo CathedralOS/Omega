@@ -19,17 +19,19 @@ machine append_word_slice(
 ) -> |io|::AppendBytesResult
     requires position <= out.length && index <= words.length
     ensures result.next_len <= out.length
-    terminates by words.length - index {
-    transition index < words.length {
+    terminates by words.length - index
+{
+    let outcome: |io|::AppendBytesResult = match index < words.length {
         true -> {
             let range_value: |io|::AppendBytesResult = |io|::append_word(out, position, words[index]);
-            transition range_value.ok {
+            match range_value.ok {
                 true -> append_word_slice(out, range_value.next_len, words, index + 1u64),
                 _ -> range_value
             }
         },
         _ -> |io|::AppendBytesResult { ok: true, next_len: position }
-    }
+    };
+    outcome
 }
 
 public machine encode_linux_write_line_literal(
@@ -37,7 +39,7 @@ public machine encode_linux_write_line_literal(
     out: @mutable [u8]
 ) -> WriteLineEncoded {
     // payload_len = literal.length + 1 < 1 << 20 => literal.length <= 1048574.
-    transition literal.length <= 1048574u64 {
+    let outcome: WriteLineEncoded = match literal.length <= 1048574u64 {
         true -> {
             let payload_len: u64 = literal.length + 1u64;
             let wide_len: bool8 = payload_len > 65535u64;
@@ -53,7 +55,7 @@ public machine encode_linux_write_line_literal(
                 _ -> 1u64
             };
             let after_data: u64 = data_end + pad;
-            transition out.length >= after_data {
+            match out.length >= after_data {
                 true -> {
                     let skip_offset: u64 = data_offset - 8u64;
                     let skip_words: u32 = ((after_data - skip_offset) / 4u64) as u32;
@@ -82,7 +84,7 @@ public machine encode_linux_write_line_literal(
                         3558866944u32 // brk #0
                     ];
                     let r3: |io|::AppendBytesResult = append_word_slice(out, r2.next_len, @loop_words[..], 0u64);
-                    transition r3.ok && r3.next_len == data_offset {
+                    match r3.ok && r3.next_len == data_offset {
                         true -> {
                             let _c: u64 = copy_lit(out, data_offset, literal, 0u64);
                             out[data_offset + literal.length] = 10u8;
@@ -101,7 +103,8 @@ public machine encode_linux_write_line_literal(
             }
         },
         _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
-    }
+    };
+    outcome
 
     machine copy_lit(
         destination: @mutable [u8],
@@ -110,8 +113,9 @@ public machine encode_linux_write_line_literal(
         index: u64
     ) -> u64
         requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: u64 = match index < source.length {
             true -> {
                 destination[base + index] = source[index];
                 copy_lit(destination, base, source, index + 1u64)
@@ -119,7 +123,8 @@ public machine encode_linux_write_line_literal(
             _ -> {
                 base + index
             }
-        }
+        };
+        outcome
     }
 
     machine zero_pad(
@@ -128,13 +133,15 @@ public machine encode_linux_write_line_literal(
         end: u64
     ) -> u64
         requires position <= end && end <= destination.length
-        terminates by end - position {
-        transition position < end {
+        terminates by end - position
+    {
+        let outcome: u64 = match position < end {
             true -> {
                 destination[position] = 0u8;
                 zero_pad(destination, position + 1u64, end)
             },
             _ -> position
-        }
+        };
+        outcome
     }
 }

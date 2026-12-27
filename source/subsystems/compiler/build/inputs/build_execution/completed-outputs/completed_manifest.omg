@@ -44,7 +44,7 @@ machine span_valid(
     span: ByteSliceRef,
     pool_len: u64
 ) -> bool8 {
-    match span.offset <= pool_len {
+    transition span.offset <= pool_len {
         true -> span.len <= pool_len - span.offset,
         false -> false
     }
@@ -56,14 +56,16 @@ machine write_u8(
     value: u8
 ) -> WriteStep
     requires position <= buffer.length
-    ensures result.next_pos <= buffer.length {
-    transition position == buffer.length {
+    ensures result.next_pos <= buffer.length
+{
+    let outcome: WriteStep = match position == buffer.length {
         true -> WriteStep { ok: false, next_pos: position },
         false -> {
             buffer[position] = value;
             WriteStep { ok: true, next_pos: position + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine write_slice(
@@ -75,17 +77,19 @@ machine write_slice(
     requires position <= buffer.length
     requires index <= source.length
     ensures result.next_pos <= buffer.length
-    terminates by source.length - index {
-    transition index == source.length {
+    terminates by source.length - index
+{
+    let outcome: WriteStep = match index == source.length {
         true -> WriteStep { ok: true, next_pos: position },
         false -> {
             let state: WriteStep = write_u8(buffer, position, source[index]);
-            transition !state.ok {
+            match !state.ok {
                 true -> state,
                 false -> write_slice(buffer, state.next_pos, source, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u64_le(
@@ -94,7 +98,8 @@ machine write_u64_le(
     value: u64
 ) -> WriteStep
     requires position <= buffer.length
-    ensures result.next_pos <= buffer.length {
+    ensures result.next_pos <= buffer.length
+{
     let first_value: WriteStep = write_u8(buffer, position, (value & 255u64) as u8);
     let second_value: WriteStep = match first_value.ok {
         true -> write_u8(buffer, first_value.next_pos, ((value >> 8) & 255u64) as u8),
@@ -120,7 +125,7 @@ machine write_u64_le(
         true -> write_u8(buffer, r5.next_pos, ((value >> 48) & 255u64) as u8),
         false -> r5
     };
-    match r6.ok {
+    transition r6.ok {
         true -> write_u8(buffer, r6.next_pos, ((value >> 56) & 255u64) as u8),
         false -> r6
     }
@@ -152,17 +157,18 @@ machine validate_and_measure_rows(
     requires row_len <= rows.length
     requires index <= row_len
     requires count <= index
-    terminates by row_len - index {
-    transition index < row_len {
+    terminates by row_len - index
+{
+    let outcome: FileScanResult = match index < row_len {
         false -> FileScanResult { status: MANIFEST_OK, file_count: count, fits: fits },
         true -> {
             let row: StagedOutputRow = rows[index];
-            transition row.kind == ENTRY_SYMLINK {
+            match row.kind == ENTRY_SYMLINK {
                 true -> FileScanResult { status: MANIFEST_ERR_SYMLINK, file_count: count, fits: false },
                 false -> {
-                    transition row.kind == ENTRY_DIR {
+                    match row.kind == ENTRY_DIR {
                         true -> {
-                            transition !span_valid(row.rel_name, pool_len) {
+                            match !span_valid(row.rel_name, pool_len) {
                                 true -> FileScanResult {
                                         status: MANIFEST_ERR_INVALID_INPUT,
                                         file_count: count,
@@ -172,14 +178,14 @@ machine validate_and_measure_rows(
                             }
                         },
                         false -> {
-                            transition row.kind == ENTRY_FILE {
+                            match row.kind == ENTRY_FILE {
                                 false -> FileScanResult {
                                         status: MANIFEST_ERR_INVALID_INPUT,
                                         file_count: count,
                                         fits: false
                                     },
                                 true -> {
-                                    transition !span_valid(row.rel_name, pool_len) || !span_valid(row.content, pool_len) {
+                                    match !span_valid(row.rel_name, pool_len) || !span_valid(row.content, pool_len) {
                                         true -> FileScanResult {
                                                 status: MANIFEST_ERR_INVALID_INPUT,
                                                 file_count: count,
@@ -207,7 +213,8 @@ machine validate_and_measure_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_pool_span(
@@ -217,16 +224,18 @@ machine write_pool_span(
     span: ByteSliceRef
 ) -> WriteStep
     requires position <= buffer.length
-    ensures result.next_pos <= buffer.length {
-    transition span.offset <= pool.length {
+    ensures result.next_pos <= buffer.length
+{
+    let outcome: WriteStep = match span.offset <= pool.length {
         false -> WriteStep { ok: false, next_pos: position },
         true -> {
-            transition span.len <= pool.length - span.offset {
+            match span.len <= pool.length - span.offset {
                 false -> WriteStep { ok: false, next_pos: position },
                 true -> write_slice(buffer, position, @pool[span.offset..span.offset + span.len], 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_pool_span(
@@ -234,7 +243,8 @@ machine hash_pool_span(
     span: ByteSliceRef
 ) -> [u8; 32]
     requires span.offset <= pool.length
-    requires span.len <= pool.length - span.offset {
+    requires span.len <= pool.length - span.offset
+{
     content_identity(@pool[span.offset..span.offset + span.len])
 }
 
@@ -250,18 +260,19 @@ machine write_file_entries(
     requires index <= row_len
     requires position <= buffer.length
     ensures result.next_pos <= buffer.length
-    terminates by row_len - index {
-    transition index == row_len {
+    terminates by row_len - index
+{
+    let outcome: WriteStep = match index == row_len {
         true -> WriteStep { ok: true, next_pos: position },
         false -> {
             let row: StagedOutputRow = rows[index];
-            transition row.kind != ENTRY_FILE {
+            match row.kind != ENTRY_FILE {
                 true -> write_file_entries(pool, rows, row_len, index + 1u64, buffer, position),
                 false -> {
-                    transition row.content.offset <= pool.length {
+                    match row.content.offset <= pool.length {
                         false -> WriteStep { ok: false, next_pos: position },
                         true -> {
-                            transition row.content.len <= pool.length - row.content.offset {
+                            match row.content.len <= pool.length - row.content.offset {
                                 false -> WriteStep { ok: false, next_pos: position },
                                 true -> {
                                     let second_value: WriteStep = write_u64_le(buffer, position, row.rel_name.len);
@@ -278,7 +289,7 @@ machine write_file_entries(
                                         true -> write_slice(buffer, r3.next_pos, @digest[..], 0u64),
                                         false -> r3
                                     };
-                                    transition !r4.ok {
+                                    match !r4.ok {
                                         true -> r4,
                                         false -> write_file_entries(pool, rows, row_len, index + 1u64, buffer, r4.next_pos)
                                     }
@@ -289,7 +300,8 @@ machine write_file_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RetainedBuildOutputs::from_observation`: frames the exact
@@ -302,7 +314,8 @@ public machine build_completed_outputs_manifest(
     row_len: u64,
     out_manifest: @mutable [u8]
 ) -> ManifestBuildResult
-    requires row_len <= rows.length {
+    requires row_len <= rows.length
+{
     mutable out: ManifestBuildResult;
     // Header is 33B magic + 32B observation_id + 32B tree_digest + 8B file_count = 105 bytes.
     let header_fits: bool8 = out_manifest.length >= 105u64;
@@ -311,19 +324,19 @@ public machine build_completed_outputs_manifest(
         false -> 0u64
     };
     let scan: FileScanResult = validate_and_measure_rows(pool.length, rows, row_len, 0u64, 0u64, header_fits, body_rem);
-    transition scan.status != MANIFEST_OK {
+    let outcome: ManifestBuildResult = match scan.status != MANIFEST_OK {
         true -> {
             out.status = scan.status;
             out
         },
         false -> {
-            transition scan.file_count == 0u64 {
+            match scan.file_count == 0u64 {
                 true -> {
                     out.status = MANIFEST_EMPTY;
                     out
                 },
                 false -> {
-                    transition !scan.fits {
+                    match !scan.fits {
                         true -> {
                             out.status = MANIFEST_ERR_BUFFER_TOO_SMALL;
                             out
@@ -351,7 +364,7 @@ public machine build_completed_outputs_manifest(
                                 true -> write_file_entries(pool, rows, row_len, 0u64, out_manifest, r4.next_pos),
                                 false -> r4
                             };
-                            transition !r5.ok {
+                            match !r5.ok {
                                 true -> {
                                     out.status = MANIFEST_ERR_BUFFER_TOO_SMALL;
                                     out
@@ -369,7 +382,8 @@ public machine build_completed_outputs_manifest(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RetainedBuildOutputs::publish` single-publication guard.

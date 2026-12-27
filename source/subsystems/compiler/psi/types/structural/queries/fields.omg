@@ -144,7 +144,7 @@ public machine field_type_eq(
 public machine field_byte_sequence_carrier(
     ft: StructuralFieldType
 ) -> ByteSequenceCarrier {
-    match ft.kind == FIELD_BYTE_SEQUENCE || ft.kind == FIELD_PREDICATE_BYTE_SEQUENCE {
+    transition ft.kind == FIELD_BYTE_SEQUENCE || ft.kind == FIELD_PREDICATE_BYTE_SEQUENCE {
         true -> ft.carrier,
         false -> carrier_none()
     }
@@ -248,7 +248,7 @@ public machine field_declares_leaf(
     ft: StructuralFieldType,
     decl: StructuralTypeDecl
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         ft.kind == FIELD_STRUCTURAL -> ft.structural_id == decl.id,
         ft.kind == FIELD_BOUNDED_INT || ft.kind == FIELD_REFINED_SCALAR ->
             decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && decl.has_scalar_restriction,
@@ -258,5 +258,6 @@ public machine field_declares_leaf(
         ft.kind == FIELD_SCALAR || ft.kind == FIELD_IEEE_FLOAT ->
             decl.shape_kind == SHAPE_PRIMITIVE_SCALAR && decl.scalar_tag == ft.scalar_tag && !decl.has_scalar_restriction,
         _ -> false
-    }
+    };
+    outcome
 }

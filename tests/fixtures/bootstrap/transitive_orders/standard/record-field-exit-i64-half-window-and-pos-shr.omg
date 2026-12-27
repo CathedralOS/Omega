@@ -35,7 +35,7 @@ machine pow2_loop(acc: i64, rem: u64) -> i64
 }
 
 machine half_i64_add_sub(a: i64, b: i64) -> i64 {
-    transition (a >= -4611686018427387903i64 && a <= 4611686018427387903i64 && b >= -4611686018427387903i64 && b <= 4611686018427387903i64) {
+    let outcome: i64 = match (a >= -4611686018427387903i64 && a <= 4611686018427387903i64 && b >= -4611686018427387903i64 && b <= 4611686018427387903i64) {
         true -> {
             let s: i64 = a + b;
             let d: i64 = a - b;
@@ -45,7 +45,8 @@ machine half_i64_add_sub(a: i64, b: i64) -> i64 {
             }
         },
         false -> 0i64
-    }
+    };
+    outcome
 }
 
 machine shr_to_i64_guard(x: u64, imm: u64) -> i64 {
@@ -77,7 +78,7 @@ machine main() -> u8 {
     let sh1: i64 = shr_to_i64_guard(18446744073709551615u64, 60u64);
     let sh2: i64 = shr_to_i64_entry(18446744073709551615u64, 61u64);
     let sh3: i64 = shr_to_i64_widened(18446744073709551615u64, 62u8);
-    match s2.len == 1u64 && p == 64i64 && hs == 1500000000000i64 && sh1 == 15i64 && sh2 == 7i64 && sh3 == 3i64 {
+    transition s2.len == 1u64 && p == 64i64 && hs == 1500000000000i64 && sh1 == 15i64 && sh2 == 7i64 && sh3 == 3i64 {
         true -> 42u8,
         _ -> 1u8
     }

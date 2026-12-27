@@ -7,5 +7,5 @@ data Norm128 [copy] {
 machine exponent(input: Norm128) -> i64 { input.exp2 }
 machine main() -> u8 {
     let value: Norm128 = Norm128 { hi: 0x8000000000000000u64, lo: 1u64, exp2: -1074i64, sticky: true };
-    match exponent(value) == -1074i64 && value.sticky && value.hi > value.lo { true -> 42, _ -> 7 }
+    let outcome: u8 = match exponent(value) == -1074i64 && value.sticky && value.hi > value.lo { true -> 42, _ -> 7 }; outcome
 }

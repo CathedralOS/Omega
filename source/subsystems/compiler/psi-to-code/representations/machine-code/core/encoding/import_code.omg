@@ -55,15 +55,17 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -93,8 +95,9 @@ public machine import_program_find_unique_body(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires entry_index <= imports.length
-        terminates by imports.length - entry_index {
-        transition entry_index < imports.length {
+        terminates by imports.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < imports.length {
             true ->
                 match digest32_eq(@imports[entry_index].identity_digest, identity_digest) {
                     true ->
@@ -105,7 +108,8 @@ public machine import_program_find_unique_body(
                     false -> scan(imports, identity_digest, entry_index + 1u64, found_one, found_idx)
                 },
             false -> |lay|::OptIndex { found: found_one, index: found_idx }
-        }
+        };
+        outcome
     }
 }
 
@@ -121,15 +125,17 @@ machine find_first_identity(
         entry_index: u64
     ) -> |lay|::OptIndex
         requires entry_index <= imports.length
-        terminates by imports.length - entry_index {
-        transition entry_index < imports.length {
+        terminates by imports.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < imports.length {
             true ->
                 match digest32_eq(@imports[entry_index].identity_digest, identity_digest) {
                     true -> |lay|::OptIndex { found: true, index: entry_index },
                     false -> walk(imports, identity_digest, entry_index + 1u64)
                 },
             false -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -146,8 +152,9 @@ public machine import_program_join(
     res_b: [u8; 32],
     imports_b: @[EncodedImportRow]
 ) -> ImportJoinResult
-    requires len_a <= imports_a.length {
-    match target_a != target_b {
+    requires len_a <= imports_a.length
+{
+    let outcome: ImportJoinResult = match target_a != target_b {
         true -> ImportJoinResult {
                 status: JOIN_ERR_TARGET_MISMATCH,
                 new_len: len_a,
@@ -197,7 +204,8 @@ public machine import_program_join(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     // Returns found=false on body conflict, or found=true with index=count of new unique rows.
     machine validate_and_count(
@@ -208,8 +216,9 @@ public machine import_program_join(
     ) -> |lay|::OptIndex
         requires entry_index <= incoming.length
         requires new_count <= entry_index
-        terminates by incoming.length - entry_index {
-        transition entry_index < incoming.length {
+        terminates by incoming.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < incoming.length {
             true -> {
                 let hit: |lay|::OptIndex = find_first_identity(existing, @incoming[entry_index].identity_digest);
                 match hit.found && hit.index < existing.length {
@@ -232,7 +241,8 @@ public machine import_program_join(
                 }
             },
             false -> |lay|::OptIndex { found: true, index: new_count }
-        }
+        };
+        outcome
     }
 
     machine append_unique(
@@ -243,8 +253,9 @@ public machine import_program_join(
     ) -> u64
         requires cur_len <= destination.length
         requires index <= incoming.length
-        terminates by incoming.length - index {
-        transition index < incoming.length {
+        terminates by incoming.length - index
+    {
+        let outcome: u64 = match index < incoming.length {
             true -> {
                 let hit: |lay|::OptIndex = find_first_identity(@destination[0u64..cur_len], @incoming[index].identity_digest);
                 match hit.found {
@@ -260,6 +271,7 @@ public machine import_program_join(
                 }
             },
             false -> cur_len
-        }
+        };
+        outcome
     }
 }

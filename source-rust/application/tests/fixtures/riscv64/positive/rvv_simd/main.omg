@@ -17,12 +17,17 @@ machine add_sub_i32(
     terminates by left.length - index
 {
     transition index < left.length {
-        true -> {
-            output[index] = (left[index] +% right[index]) -% (right[index] +% 1i32);
-            add_sub_i32(left, right, output, index + 1)
-        },
+        true -> add_sub_i32_advance(left, right, output, index),
         false -> {}
     }
+
+    machine add_sub_i32_advance(left: @[i32], right: @[i32], output: @mutable [i32], index: u64)
+    requires index <= left.length && left.length == right.length && left.length == output.length
+    terminates by left.length - index
+        requires index < left.length {
+            output[index] = (left[index] +% right[index]) -% (right[index] +% 1i32);
+            add_sub_i32(left, right, output, index + 1)
+        }
 }
 
 machine macc_i32(
@@ -36,12 +41,17 @@ machine macc_i32(
     terminates by source.length - index
 {
     transition index < source.length {
-        true -> {
-            output[index] = bias[index] +% (source[index] *% scale);
-            macc_i32(source, bias, output, scale, index + 1)
-        },
+        true -> macc_i32_advance(source, bias, output, scale, index),
         false -> {}
     }
+
+    machine macc_i32_advance(source: @[i32], bias: @[i32], output: @mutable [i32], scale: i32, index: u64)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+        requires index < source.length {
+            output[index] = bias[index] +% (source[index] *% scale);
+            macc_i32(source, bias, output, scale, index + 1)
+        }
 }
 
 machine sum_i32(
@@ -84,12 +94,17 @@ machine scale_add_i16(
     terminates by source.length - index
 {
     transition index < source.length {
-        true -> {
-            output[index] = bias[index] +% (source[index] *% scale);
-            scale_add_i16(source, bias, output, scale, index + 1)
-        },
+        true -> scale_add_i16_advance(source, bias, output, scale, index),
         false -> {}
     }
+
+    machine scale_add_i16_advance(source: @[i16], bias: @[i16], output: @mutable [i16], scale: i16, index: u64)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+        requires index < source.length {
+            output[index] = bias[index] +% (source[index] *% scale);
+            scale_add_i16(source, bias, output, scale, index + 1)
+        }
 }
 
 machine sum_i16(
@@ -117,12 +132,17 @@ machine xor_add_u8(
     terminates by source.length - index
 {
     transition index < source.length {
-        true -> {
-            output[index] = (source[index] ^ mask) +% bias[index];
-            xor_add_u8(source, bias, output, mask, index + 1)
-        },
+        true -> xor_add_u8_advance(source, bias, output, mask, index),
         false -> {}
     }
+
+    machine xor_add_u8_advance(source: @[u8], bias: @[u8], output: @mutable [u8], mask: u8, index: u64)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+        requires index < source.length {
+            output[index] = (source[index] ^ mask) +% bias[index];
+            xor_add_u8(source, bias, output, mask, index + 1)
+        }
 }
 
 machine sum_u8(
@@ -150,12 +170,17 @@ machine scale_add_f32(
     terminates by source.length - index
 {
     transition index < source.length {
-        true -> {
-            output[index] = (source[index] * factor) + bias[index];
-            scale_add_f32(source, bias, output, factor, index + 1)
-        },
+        true -> scale_add_f32_advance(source, bias, output, factor, index),
         false -> {}
     }
+
+    machine scale_add_f32_advance(source: @[f32], bias: @[f32], output: @mutable [f32], factor: f32, index: u64)
+    requires index <= source.length && source.length == bias.length && source.length == output.length
+    terminates by source.length - index
+        requires index < source.length {
+            output[index] = (source[index] * factor) + bias[index];
+            scale_add_f32(source, bias, output, factor, index + 1)
+        }
 }
 
 machine fill_buffers(
@@ -173,7 +198,14 @@ machine fill_buffers(
     terminates by 256 - index
 {
     transition index < 256 {
-        true -> {
+        true -> fill_buffers_advance(a32, b32, a16, b16, a8, b8, af, bf, index),
+        false -> {}
+    }
+
+    machine fill_buffers_advance(a32: @mutable [i32; 256], b32: @mutable [i32; 256], a16: @mutable [i16; 256], b16: @mutable [i16; 256], a8: @mutable [u8; 256], b8: @mutable [u8; 256], af: @mutable [f32; 256], bf: @mutable [f32; 256], index: u64)
+    requires index <= 256
+    terminates by 256 - index
+        requires index < 256 {
             let idx_i32: i32 = index as i32;
             a32[index] = (idx_i32 *% 3i32) -% 100i32;
             b32[index] = (idx_i32 *% 5i32) +% 7i32;
@@ -185,9 +217,7 @@ machine fill_buffers(
             af[index] = |float|::from_bits(0x3f80_0001u32);
             bf[index] = -1.0f32;
             fill_buffers(a32, b32, a16, b16, a8, b8, af, bf, index + 1)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine check(
@@ -281,7 +311,7 @@ machine verify_length(
             check(|float|::to_bits(outf[last]) == 0u32);
         },
         false -> {}
-    }
+    };
 }
 
 machine main()

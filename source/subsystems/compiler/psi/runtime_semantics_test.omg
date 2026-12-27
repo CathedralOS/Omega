@@ -8,8 +8,9 @@ public trait RuntimeSemanticsTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine check(
 
 public machine test_source_borrow_limits_reborrow()
     satisfies RuntimeSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let shared: u8 = |runtime|::ACCESS_SHARED_BORROW;
     let exclusive: u8 = |runtime|::ACCESS_MUTABLE_BORROW;
     check(|runtime|::borrow_admitted(shared, shared));
@@ -32,7 +34,8 @@ public machine test_source_borrow_limits_reborrow()
 
 public machine test_byte_access_respects_window_and_width()
     satisfies RuntimeSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limit: u64 = 18446744073709551615u64;
     check(|runtime|::subslice_in_bounds(8, 8, 8));
     check(!|runtime|::subslice_in_bounds(7, 6, 8));
@@ -49,7 +52,8 @@ public machine test_byte_access_respects_window_and_width()
 
 public machine test_storage_width_and_write_width()
     satisfies RuntimeSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_BOOL, 1) == 1);
     check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_BOUNDED_INT, 16) == 2);
     check(|runtime|::leaf_scalar_byte_width(|runtime|::LEAF_INT, 13) == 0);

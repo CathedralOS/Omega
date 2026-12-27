@@ -57,19 +57,21 @@ machine partition_point_changes(
     end: u64
 ) -> u64
     requires start <= end && end <= rows.length
-    terminates by end - start {
-    match start == end {
+    terminates by end - start
+{
+    let outcome: u64 = match start == end {
         true -> start,
         false -> {
             let middle: u64 = start + (end - start) / 2u64;
-            transition {
+            match {
                 middle < start || middle >= end -> start,
                 end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
                 key_less(@rows[middle], machine_id, edge_id, arg_ordinal) -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, middle + 1u64, end),
                 _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, start, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in the Rust lookup, check the endpoints before searching the interior.
@@ -79,20 +81,21 @@ machine arrival_change_index(
     edge_id: u64,
     arg_ordinal: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         rows.length == 0u64 -> rows.length,
         key_eq(@rows[0u64], machine_id, edge_id, arg_ordinal) -> 0u64,
         !key_less(@rows[0u64], machine_id, edge_id, arg_ordinal) -> rows.length,
         rows.length == 1u64 -> rows.length,
         _ -> {
             let last: u64 = rows.length - 1u64;
-            transition {
+            match {
                 key_eq(@rows[last], machine_id, edge_id, arg_ordinal) -> last,
                 key_less(@rows[last], machine_id, edge_id, arg_ordinal) -> rows.length,
                 _ -> partition_point_changes(rows, machine_id, edge_id, arg_ordinal, 1u64, last)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arrival(
@@ -104,7 +107,7 @@ public machine arrival(
     arg_path_len: u64
 ) -> Arrival {
     let index: u64 = arrival_change_index(rows, machine_id, edge_id, arg_ordinal);
-    transition {
+    let outcome: Arrival = match {
         index >= rows.length || !key_eq(@rows[index], machine_id, edge_id, arg_ordinal) -> Arrival { ok: true, destination: 0 },
         _ -> {
             let previous: bool8 = index > 0u64 && key_eq(@rows[index - 1u64], machine_id, edge_id, arg_ordinal);
@@ -115,7 +118,8 @@ public machine arrival(
                 destination: row.destination_id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine present_arrival_memberships_slice(
@@ -142,13 +146,13 @@ public machine access_covers(
     source_access: u64,
     requested: u64
 ) -> bool8 {
-    transition (source_access <= ACCESS_WRITE_ONLY && requested <= ACCESS_WRITE_ONLY) {
+    let outcome: bool8 = match (source_access <= ACCESS_WRITE_ONLY && requested <= ACCESS_WRITE_ONLY) {
         false -> false,
         true -> {
-            transition (source_access == requested) {
+            match (source_access == requested) {
                 true -> true,
                 false -> {
-                    transition (source_access == ACCESS_OWNED) {
+                    match (source_access == ACCESS_OWNED) {
                         true -> true,
                         false -> {
                             source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
@@ -157,7 +161,8 @@ public machine access_covers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_block_source_ok(
@@ -166,14 +171,15 @@ machine check_block_source_ok(
     source_multiplicity: u64,
     requested_access: u64
 ) -> bool8 {
-    transition (is_block_source) {
+    let outcome: bool8 = match (is_block_source) {
         true -> {
             access_covers(source_access, requested_access) && (source_access == ACCESS_OWNED || source_multiplicity == MULT_UNRESTRICTED)
         },
         false -> {
             source_access == ACCESS_OWNED
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_argument_source` single-lookup multiplicity and coverage check.
@@ -188,10 +194,10 @@ public machine borrowed_argument_source_check(
 ) -> bool8 {
     let tags_valid: bool8 = source_access <= ACCESS_WRITE_ONLY && requested_access <= ACCESS_WRITE_ONLY && source_multiplicity <= MULT_LINEAR;
     let block_ok: bool8 = tags_valid && check_block_source_ok(is_block_source, source_access, source_multiplicity, requested_access);
-    transition (!block_ok) {
+    let outcome: bool8 = match (!block_ok) {
         true -> false,
         false -> {
-            transition (source_multiplicity == MULT_UNRESTRICTED) {
+            match (source_multiplicity == MULT_UNRESTRICTED) {
                 true -> {
                     !has_frontier_at_place
                 },
@@ -200,5 +206,6 @@ public machine borrowed_argument_source_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }

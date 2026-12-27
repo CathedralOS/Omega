@@ -16,15 +16,16 @@ machine cs_bytes_cmp(
 ) -> i8
     requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
     reaches none
-    terminates by ea - sa {
-    transition sa < ea && sb < eb {
+    terminates by ea - sa
+{
+    let outcome: i8 = match sa < ea && sb < eb {
         true -> {
             let ba: u8 = a_buf[sa];
             let bb: u8 = b_buf[sb];
-            transition ba < bb {
+            match ba < bb {
                 true -> -1i8,
                 _ -> {
-                    transition ba > bb {
+                    match ba > bb {
                         true -> 1i8,
                         _ -> cs_bytes_cmp(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
                     }
@@ -32,17 +33,18 @@ machine cs_bytes_cmp(
             }
         },
         _ -> {
-            transition sa < ea {
+            match sa < ea {
                 true -> 1i8,
                 _ -> {
-                    transition sb < eb {
+                    match sb < eb {
                         true -> -1i8,
                         _ -> 0i8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cs_cmp_reg(
@@ -50,7 +52,8 @@ machine cs_cmp_reg(
     right: RegSlice,
     pool: @[u8]
 ) -> i8
-    reaches none {
+    reaches none
+{
     let sa: u64 = left.start as u64;
     let la: u64 = left.len as u64;
     let sb: u64 = right.start as u64;
@@ -86,16 +89,17 @@ machine cs_lower_bound_slice(
     registers.length && low_index <= end_bound && remaining_span <= end_bound - low_index
     ensures result <= end_bound
     reaches none
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid && half_span <= end_bound - low_index {
+            match half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    transition mid < end_bound {
+                    match mid < end_bound {
                         true ->
                             match cs_cmp_reg(registers[mid], target, pool) < 0i8 {
                                 true -> cs_lower_bound_slice(registers, end_bound, pool, mid + 1u64, remaining_after_mid - half_span, target),
@@ -107,7 +111,8 @@ machine cs_lower_bound_slice(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cs_shift_right_slice(
@@ -118,14 +123,15 @@ machine cs_shift_right_slice(
     requires position <= current && current <
     registers.length
     reaches none
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             registers[current] = registers[current - 1u64];
             cs_shift_right_slice(registers, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Insert a register name into a caller-owned sorted slice `regs[0..len]`.
@@ -141,8 +147,9 @@ public machine clobber_insert_slice(
     registers.length
     ensures result.new_len <=
     registers.length
-    reaches none {
-    transition byte_length == 0u64 {
+    reaches none
+{
+    let outcome: ClobberInsertResult = match byte_length == 0u64 {
         true ->
             match registers.length > 0u64 {
                 true -> {
@@ -153,7 +160,7 @@ public machine clobber_insert_slice(
             },
         false -> {
             let last_cmp: i8 = cs_cmp_reg(registers[byte_length - 1u64], register, pool);
-            transition last_cmp < 0i8 {
+            match last_cmp < 0i8 {
                 true ->
                     match byte_length < registers.length {
                         true -> {
@@ -163,7 +170,7 @@ public machine clobber_insert_slice(
                         false -> ClobberInsertResult { inserted: false, new_len: byte_length, full: true }
                     },
                 false -> {
-                    transition last_cmp == 0i8 {
+                    match last_cmp == 0i8 {
                         true -> ClobberInsertResult { inserted: false, new_len: byte_length, full: false },
                         false -> {
                             let position: u64 = cs_lower_bound_slice(@registers[..], byte_length, pool, 0u64, byte_length, register);
@@ -171,7 +178,7 @@ public machine clobber_insert_slice(
                                 true -> cs_cmp_reg(registers[position], register, pool) == 0i8,
                                 false -> false
                             };
-                            transition dup {
+                            match dup {
                                 true -> ClobberInsertResult { inserted: false, new_len: byte_length, full: false },
                                 false ->
                                     match byte_length < registers.length && position <= byte_length {
@@ -188,7 +195,8 @@ public machine clobber_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cs_emit_merged_reg(
@@ -199,12 +207,13 @@ machine cs_emit_merged_reg(
 ) -> ClobberUnionResult
     requires out_len <= out.length
     ensures result.len <= out.length
-    reaches none {
+    reaches none
+{
     let is_dup: bool8 = match out_len > 0u64 {
         true -> cs_cmp_reg(out[out_len - 1u64], register, pool) == 0i8,
         false -> false
     };
-    match is_dup {
+    let outcome: ClobberUnionResult = match is_dup {
         true -> ClobberUnionResult { ok: true, len: out_len },
         false ->
             match out_len < out.length {
@@ -214,7 +223,8 @@ machine cs_emit_merged_reg(
                 },
                 false -> ClobberUnionResult { ok: false, len: out_len }
             }
-    }
+    };
+    outcome
 }
 
 machine cs_merge_unique_loop(
@@ -234,11 +244,12 @@ machine cs_merge_unique_loop(
     requires out_len <= out.length
     ensures result.len <= out.length
     reaches none
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: ClobberUnionResult = match remaining == 0u64 {
         true -> ClobberUnionResult { ok: li == lhs_len && ri == rhs_len, len: out_len },
         false -> {
-            transition li < lhs_len && ri < rhs_len {
+            match li < lhs_len && ri < rhs_len {
                 true -> {
                     let l_reg: RegSlice = lhs[li];
                     let r_reg: RegSlice = rhs[ri];
@@ -271,7 +282,7 @@ machine cs_merge_unique_loop(
                     }
                 },
                 false -> {
-                    transition li < lhs_len {
+                    match li < lhs_len {
                         true -> {
                             let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, lhs[li], pool);
                             match step.ok {
@@ -280,7 +291,7 @@ machine cs_merge_unique_loop(
                             }
                         },
                         false -> {
-                            transition ri < rhs_len {
+                            match ri < rhs_len {
                                 true -> {
                                     let step: ClobberUnionResult = cs_emit_merged_reg(out, out_len, rhs[ri], pool);
                                     match step.ok {
@@ -295,7 +306,8 @@ machine cs_merge_unique_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(A + B) sorted two-pointer deduplicating union of `lhs[0..lhs_len]` and `rhs[0..rhs_len]`
@@ -309,8 +321,9 @@ public machine clobber_union_slices(
     pool: @[u8]
 ) -> ClobberUnionResult
     ensures result.len <= out.length
-    reaches none {
-    match lhs_len <= lhs.length && rhs_len <= rhs.length && lhs_len <= 4611686018427387903u64 && rhs_len <= 4611686018427387903u64 {
+    reaches none
+{
+    transition lhs_len <= lhs.length && rhs_len <= rhs.length && lhs_len <= 4611686018427387903u64 && rhs_len <= 4611686018427387903u64 {
         true -> cs_merge_unique_loop(out, lhs, 0u64, lhs_len, rhs, 0u64, rhs_len, 0u64, lhs_len + rhs_len, pool),
         false -> ClobberUnionResult { ok: false, len: 0u64 }
     }

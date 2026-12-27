@@ -16,5 +16,5 @@ public machine main() -> u8 {
     let x: u8 = pick(2u64, 97u8, -3i32);
     let y: u8 = pick(4294967298u64, 66u8, 0i32);
     let z: u8 = pick(9u64, 99u8, 1i32);
-    match x == 42u8 && y == 43u8 && z == 25u8 { true -> 42u8, _ -> 1u8 }
+    transition x == 42u8 && y == 43u8 && z == 25u8 { true -> 42u8, _ -> 1u8 }
 }

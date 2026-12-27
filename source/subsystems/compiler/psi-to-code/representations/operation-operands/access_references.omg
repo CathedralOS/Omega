@@ -79,7 +79,7 @@ public machine backing_borrowed_extent(
 public machine backing_source_type(
     right: AccessReferenceBacking
 ) -> u64 {
-    match right.kind == BACKING_ORDINARY_RAM {
+    transition right.kind == BACKING_ORDINARY_RAM {
         true -> right.schema,
         _ -> right.owner
     }
@@ -100,7 +100,7 @@ public machine backing_carrier(
 public machine backing_resident_base_field(
     right: AccessReferenceBacking
 ) -> |cb|::OptU64 {
-    match right.kind == BACKING_RESIDENT {
+    transition right.kind == BACKING_RESIDENT {
         true -> |cb|::OptU64 { some: true, value: right.base_field },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }

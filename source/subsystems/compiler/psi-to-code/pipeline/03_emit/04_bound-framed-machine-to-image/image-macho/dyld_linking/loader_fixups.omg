@@ -32,7 +32,8 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -41,7 +42,8 @@ machine read_le_u64(
     offset: u64
 ) -> u64
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-    reaches none {
+    reaches none
+{
     |cb|::u64_from_le_bytes(
         bytes[offset],
         bytes[offset + 1u64],
@@ -61,8 +63,9 @@ machine bytes_eq_at(
     start_b: u64,
     byte_length: u64
 ) -> bool8
-    reaches none {
-    match start_a <= buf_a.length && byte_length <= buf_a.length - start_a && start_b <= buf_b.length && byte_length <= buf_b.length - start_b {
+    reaches none
+{
+    transition start_a <= buf_a.length && byte_length <= buf_a.length - start_a && start_b <= buf_b.length && byte_length <= buf_b.length - start_b {
         false -> false,
         true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
     }
@@ -81,15 +84,17 @@ machine bytes_eq_at(
             && byte_length <= bytes.length - sb
             && index <= byte_length
         reaches none
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true ->
                 match left_slice[sa + index] == bytes[sb + index] {
                     true -> cmp(left_slice, sa, bytes, sb, byte_length, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -99,7 +104,8 @@ machine all_zero(
     end: u64
 ) -> bool8
     requires start <= end && end <= bytes.length
-    reaches none {
+    reaches none
+{
     loop (bytes, start, end)
 
     machine loop(
@@ -109,8 +115,9 @@ machine all_zero(
     ) -> bool8
         requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - index {
-        transition end - index >= 8u64 && bytes.length >= 8u64 && index <= bytes.length - 8u64 {
+        terminates by end - index
+    {
+        let outcome: bool8 = match end - index >= 8u64 && bytes.length >= 8u64 && index <= bytes.length - 8u64 {
             true ->
                 match read_le_u64(bytes, index) == 0u64 {
                     true -> loop (bytes, index + 8u64, end),
@@ -125,7 +132,8 @@ machine all_zero(
                             false -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -136,7 +144,8 @@ machine find_nul(
 ) -> u64
     requires start <= end && end <= bytes.length
     ensures result >= start && result <= end
-    reaches none {
+    reaches none
+{
     loop (bytes, start, end)
 
     machine loop(
@@ -147,15 +156,17 @@ machine find_nul(
         requires index <= end && end <= bytes.length
         ensures result >= index && result <= end
         reaches none
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: u64 = match index < end {
             false -> end,
             true ->
                 match bytes[index] == 0u8 {
                     true -> index,
                     false -> loop (bytes, index + 1u64, end)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -176,7 +187,8 @@ data ParsedCommands [copy] {
 machine invalid_parsed_commands(
 ) -> ParsedCommands
     ensures result.dylib_count == 0u64
-    reaches none {
+    reaches none
+{
     ParsedCommands {
         ok: false,
         has_data_segment: false,
@@ -205,8 +217,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
     expected_data_segment: u8,
     dylibs: @mutable [|mimp|::TextSpan]
 ) -> u8
-    reaches none {
-    match expected_data_segment > 0xfu8 || bytes.length < 32u64 {
+    reaches none
+{
+    let outcome: u8 = match expected_data_segment > 0xfu8 || bytes.length < 32u64 {
         true -> FIXUP_ERR_INVALID,
         false -> {
             let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
@@ -244,7 +257,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_cmds(
         bytes: @[u8],
@@ -259,8 +273,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= scratch.length
         ensures result.dylib_count <= scratch.length
         reaches none
-        terminates by cmd_count - index {
-        transition index < cmd_count {
+        terminates by cmd_count - index
+    {
+        let outcome: ParsedCommands = match index < cmd_count {
             false ->
                 match cursor == cmds_end {
                     true -> st,
@@ -393,7 +408,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_dyld_streams(
@@ -407,8 +423,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         dylibs: @[|mimp|::TextSpan]
     ) -> u8
         requires expected_seg <= 0xfu8 && position.dylib_count <= dylibs.length
-        reaches none {
-        match bytes.length < 48u64 || position.dyld_info_offset > bytes.length - 48u64 || !position.has_data_segment || position.data_segment != (expected_seg as u64)
+        reaches none
+    {
+        let outcome: u8 = match bytes.length < 48u64 || position.dyld_info_offset > bytes.length - 48u64 || !position.has_data_segment || position.data_segment != (expected_seg as u64)
                 || !position.has_linkedit || !position.has_signature {
             true -> FIXUP_ERR_INVALID,
             false ->
@@ -456,7 +473,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine replay_rebases(
@@ -468,15 +486,17 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         expected_seg: u8
     ) -> ReplayResult
         requires start <= end && end <= bytes.length && expected_seg <= 0xfu8
-        reaches none {
-        match rebases.length == 0u64 {
+        reaches none
+    {
+        let outcome: ReplayResult = match rebases.length == 0u64 {
             true -> ReplayResult { ok: start == end, prev_end: 0u64 },
             false ->
                 match start < end && bytes[start] == 0x11u8 {
                     false -> ReplayResult { ok: false, prev_end: 0u64 },
                     true -> loop (bytes, start + 1u64, end, final_data, rebases, expected_seg, 0u64, 0u64)
                 }
-        }
+        };
+        outcome
 
         machine loop(
             bytes: @[u8],
@@ -490,8 +510,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         ) -> ReplayResult
             requires current <= end && end <= bytes.length && seg <= 0xfu8 && index <= rebases.length
             reaches none
-            terminates by rebases.length - index {
-            transition index < rebases.length {
+            terminates by rebases.length - index
+        {
+            let outcome: ReplayResult = match index < rebases.length {
                 false -> ReplayResult {
                         ok: current < end && bytes[current] == 0u8 && current + 1u64 == end,
                         prev_end: prev_end
@@ -511,7 +532,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -522,10 +544,11 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
     ) -> DecodedBindOrdinal
         requires current < end && end <= bytes.length
         ensures result.next_cursor <= end
-        reaches none {
+        reaches none
+    {
         let opcode_byte: u8 = bytes[current];
         let opcode_hi: u8 = opcode_byte & 0xf0u8;
-        match {
+        let outcome: DecodedBindOrdinal = match {
             opcode_hi == 0x10u8 -> {
                 let imm: u64 = (opcode_byte & 0x0fu8) as u64;
                 match imm == 0u64 {
@@ -546,7 +569,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                 }
             },
             _ -> DecodedBindOrdinal { ok: false, ordinal: 0u64, next_cursor: current }
-        }
+        };
+        outcome
     }
 
     machine replay_binds(
@@ -562,8 +586,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         prev_end: u64
     ) -> bool8
         requires start <= end && end <= bytes.length && expected_seg <= 0xfu8 && dylib_count <= dylibs.length
-        reaches none {
-        match imports.length == 0u64 {
+        reaches none
+    {
+        transition imports.length == 0u64 {
             true -> start == end,
             false -> loop (bytes, start, end, final_data, pool, imports, expected_seg, dylibs, dylib_count, 0u64, prev_end)
         }
@@ -583,8 +608,9 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
         ) -> bool8
             requires current <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= dylibs.length && index <= imports.length
             reaches none
-            terminates by imports.length - index {
-            transition index < imports.length {
+            terminates by imports.length - index
+        {
+            let outcome: bool8 = match index < imports.length {
                 false -> (current < end && bytes[current] == 0u8 && current + 1u64 == end),
                 true -> {
                     let imp: MachoImportPointer = imports[index];
@@ -637,7 +663,8 @@ public machine validate_macho_loader_fixups_for_segment_with_dylibs(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }

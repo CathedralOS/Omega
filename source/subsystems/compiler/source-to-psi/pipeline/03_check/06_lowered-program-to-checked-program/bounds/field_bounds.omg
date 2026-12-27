@@ -33,7 +33,7 @@ machine ctor_field_origin(
         true -> |branch_bounds|::unique_immutable_init(program, source),
         false -> resolved_blk
     };
-    transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
+    let outcome: u32 = match resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
         true -> |lpir|::VALUE_NONE,
         false -> {
             let ctor: |lpir|::LoweredInst = |lpir|::insts_at(program, (resolved - 1u32) as u64);
@@ -46,7 +46,8 @@ machine ctor_field_origin(
                 false -> |lpir|::VALUE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Recover a field value written to a mutable local earlier in the same block.
@@ -61,19 +62,20 @@ machine reaching_local_field_value(
     let recv_slot: u64 = (recv_val as u64) -| 1u64;
     let blk_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
-    transition {
+    let outcome: u32 = match {
         recv_val == 0u32 || recv_slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length -> |lpir|::VALUE_NONE,
         before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lpir|::MAX_LOWERED_INSTS -> |lpir|::VALUE_NONE,
         _ -> {
             let load: |lpir|::LoweredInst = |lpir|::insts_at(program, recv_slot);
             let start: u64 = |lpir|::blocks_at(program, blk_slot).inst_start as u64;
             let cursor: u64 = before_slot - 1u64;
-            transition load.op != |lpir|::OP_LOAD_LOCAL || load.arg_a == |lpir|::LOCAL_NONE || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+            match load.op != |lpir|::OP_LOAD_LOCAL || load.arg_a == |lpir|::LOCAL_NONE || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
                 true -> |lpir|::VALUE_NONE,
                 false -> scan_back(program, start, cursor, load.arg_a, field_offset)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_back(
         program: @|lpir|::LoweredProgram,
@@ -83,12 +85,13 @@ machine reaching_local_field_value(
         field_offset: u32
     ) -> u32
         requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
-        terminates by cursor - start {
+        terminates by cursor - start
+    {
         let cand: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor);
-        transition {
+        let outcome: u32 = match {
             cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> {
                 let rhs_slot: u64 = (cand.arg_b as u64) -| 1u64;
-                transition cand.arg_b != 0u32 && rhs_slot < program.insts.length {
+                match cand.arg_b != 0u32 && rhs_slot < program.insts.length {
                     false -> |lpir|::VALUE_NONE,
                     true -> {
                         let ctor: |lpir|::LoweredInst = |lpir|::insts_at(program, rhs_slot);
@@ -103,12 +106,12 @@ machine reaching_local_field_value(
             },
             cand.op == |lpir|::OP_FIELD_WRITE -> {
                 let w_recv_slot: u64 = (cand.arg_a as u64) -| 1u64;
-                transition cand.arg_a != 0u32 && w_recv_slot < program.insts.length && |lpir|::insts_at(program, w_recv_slot).op == |lpir|::OP_LOAD_LOCAL
+                match cand.arg_a != 0u32 && w_recv_slot < program.insts.length && |lpir|::insts_at(program, w_recv_slot).op == |lpir|::OP_LOAD_LOCAL
                         && |lpir|::insts_at(program, w_recv_slot).arg_a != |lpir|::LOCAL_NONE {
                     false -> |lpir|::VALUE_NONE,
                     true -> {
                         let write_local: u32 = |lpir|::insts_at(program, w_recv_slot).arg_a;
-                        transition {
+                        match {
                             write_local == local_id && cand.imm_u64 == (field_offset as u64) -> cand.arg_b,
                             cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
                             _ -> |lpir|::VALUE_NONE
@@ -130,7 +133,7 @@ machine reaching_local_field_value(
                         ).arg_a == local_id
                     }
                 };
-                transition {
+                match {
                     disjoint_field_write && cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
                     _ -> |lpir|::VALUE_NONE
                 }
@@ -139,7 +142,8 @@ machine reaching_local_field_value(
                 |lpir|::VALUE_NONE,
             cursor > start -> scan_back(program, start, cursor - 1u64, local_id, field_offset),
             _ -> |lpir|::VALUE_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -159,16 +163,18 @@ machine same_field_offsets(
         remaining: u64
     ) -> bool8
         requires remaining <= 16u64
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
-                transition left[remaining - 1u64] == right[remaining - 1u64] {
+                match left[remaining - 1u64] == right[remaining - 1u64] {
                     true -> check_step(left, right, remaining - 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -200,13 +206,14 @@ machine is_disjoint_param_field_target(
     protected_field: u64,
     fuel: u32
 ) -> bool8
-    terminates by fuel {
+    terminates by fuel
+{
     let slot: u64 = (receiver_id as u64) -| 1u64;
-    transition fuel == 0u32 || receiver_id == 0u32 || slot >= program.insts.length {
+    let outcome: bool8 = match fuel == 0u32 || receiver_id == 0u32 || slot >= program.insts.length {
         true -> false,
         false -> {
             let row: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
-            transition {
+            match {
                 row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64 && |branch_bounds|::loaded_local(program, row.arg_a) == param_local ->
                     (row.arg_b as u64) != protected_field,
                 (row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64) || row.op == |lpir|::OP_INDEX_READ || row.op == |lpir|::OP_BORROW || row.op == |lpir|::OP_CAST ->
@@ -214,7 +221,8 @@ machine is_disjoint_param_field_target(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine param_owner_is_product_record(
@@ -223,7 +231,7 @@ machine param_owner_is_product_record(
     param_local: u32
 ) -> bool8 {
     let param_slot: u64 = (param_local as u64) -| 1u64;
-    transition param_local == 0u32 || param_slot >= program.locals.length {
+    let outcome: bool8 = match param_local == 0u32 || param_slot >= program.locals.length {
         true -> false,
         false -> {
             let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, |lpir|::locals_at(program, param_slot).type_id as u32);
@@ -233,7 +241,8 @@ machine param_owner_is_product_record(
             (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < |lpir|::MAX_RECORD_SYMBOLS
                 && (|lpir|::record_at(program, record_slot) in |lpir|::SourceRecord::Fields)
         }
-    }
+    };
+    outcome
 }
 
 machine is_disjoint_param_field_write(
@@ -243,7 +252,7 @@ machine is_disjoint_param_field_write(
     param_local: u32,
     protected_field: u64
 ) -> bool8 {
-    transition !param_owner_is_product_record(program, facts, param_local) {
+    let outcome: bool8 = match !param_owner_is_product_record(program, facts, param_local) {
         true -> false,
         false ->
             match {
@@ -258,7 +267,8 @@ machine is_disjoint_param_field_write(
                 cand.op == |lpir|::OP_INDEX_WRITE -> is_disjoint_param_field_target(program, cand.arg_a, param_local, protected_field, 8u32),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Return true only when no path from machine entry to `before_inst` in `block_idx`
@@ -278,7 +288,7 @@ machine ref_param_unmodified_in_entry_block(
     let m_slot: u64 = (machine_idx as u64) -| 1u64;
     let blk_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
-    transition {
+    let outcome: bool8 = match {
         machine_idx == 0u32 || m_slot >= program.machines.length || block_idx == 0u32 || blk_slot >= program.blocks.length -> false,
         before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS -> false,
         _ -> {
@@ -293,14 +303,14 @@ machine ref_param_unmodified_in_entry_block(
                     }
                 }
             };
-            transition {
+            match {
                 !prefix_clean -> false,
                 |lpir|::machines_at(program, m_slot).entry_block == block_idx -> true,
                 _ -> {
                     let owner: |lpir|::LoweredMachine = |lpir|::machines_at(program, m_slot);
                     let b_start: u64 = owner.block_start as u64;
                     let b_count: u64 = owner.block_count as u64;
-                    transition b_count == 0u64 || b_start > 4294967295u64 || b_count > 4294967295u64 - b_start || b_start > |lpir|::MAX_LOWERED_BLOCKS
+                    match b_count == 0u64 || b_start > 4294967295u64 || b_count > 4294967295u64 - b_start || b_start > |lpir|::MAX_LOWERED_BLOCKS
                             || b_count > |lpir|::MAX_LOWERED_BLOCKS - b_start || b_start > program.blocks.length || b_count > program.blocks.length - b_start
                             || blk_slot < b_start || blk_slot >= b_start + b_count {
                         true -> false,
@@ -331,7 +341,8 @@ machine ref_param_unmodified_in_entry_block(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_predecessors_large(
         program: @|lpir|::LoweredProgram,
@@ -351,8 +362,9 @@ machine ref_param_unmodified_in_entry_block(
             && b_start <= program.
         blocks.length && b_count <= program.
         blocks.length - b_start && b_count < 18446744073709551615u64 && enter <= 1u8
-        terminates by 1u8 - enter {
-        transition enter == 0u8 {
+        terminates by 1u8 - enter
+    {
+        let outcome: bool8 = match enter == 0u8 {
             true -> walk_predecessors_large(program, facts, b_start, b_count, block_idx, param_local, field_offset_plus_one, 1u8),
             false ->
                 match |dyn|::allocate_zeroed::<bool8>(b_count) {
@@ -390,7 +402,8 @@ machine ref_param_unmodified_in_entry_block(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine block_all_clean(
@@ -401,11 +414,12 @@ machine ref_param_unmodified_in_entry_block(
         field_offset_plus_one: u64
     ) -> bool8
         requires blk_slot < program.
-        blocks.length {
+        blocks.length
+    {
         let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, blk_slot);
         let start: u64 = block.inst_start as u64;
         let count: u64 = block.inst_count as u64;
-        transition count == 0u64 {
+        let outcome: bool8 = match count == 0u64 {
             true -> true,
             false -> {
                 let last: u64 = start +| (count - 1u64);
@@ -414,14 +428,15 @@ machine ref_param_unmodified_in_entry_block(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine block_edges_to(
         block: |lpir|::LoweredBlock,
         target_block: u32
     ) -> bool8 {
-        match block.terminator_kind {
+        transition block.terminator_kind {
             |lpir|::TERM_JUMP -> block.term_target_true == target_block,
             |lpir|::TERM_BRANCH -> block.term_target_true == target_block || block.term_target_false == target_block,
             _ -> false
@@ -454,15 +469,16 @@ machine ref_param_unmodified_in_entry_block(
             && queue.length < 18446744073709551615u64
             && offset <= b_count
             && tail <= queue.length
-        terminates by b_count - offset {
-        transition {
+        terminates by b_count - offset
+    {
+        let outcome: u64 = match {
             offset >= b_count -> tail + 1u64,
             b_start + offset >= 4294967295u64 -> 0u64,
             _ -> {
                 let cand_slot: u64 = b_start + offset;
                 let cand_id: u32 = (cand_slot + 1u64) as u32;
                 let connects: bool8 = block_edges_to(|lpir|::blocks_at(program, cand_slot), target_block);
-                transition !connects || visited[offset] {
+                match !connects || visited[offset] {
                     true ->
                         scan_pred_blocks(
                             program,
@@ -480,7 +496,7 @@ machine ref_param_unmodified_in_entry_block(
                         ),
                     false -> {
                         let clean: bool8 = block_all_clean(program, facts, cand_slot, param_local, field_offset_plus_one);
-                        transition !clean || tail >= queue.length {
+                        match !clean || tail >= queue.length {
                             true -> 0u64,
                             false -> {
                                 visited[offset] = true;
@@ -523,7 +539,8 @@ machine ref_param_unmodified_in_entry_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_predecessors(
@@ -552,8 +569,9 @@ machine ref_param_unmodified_in_entry_block(
             && queue.length < 18446744073709551615u64
             && head <= tail
             && tail <= queue.length
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
             head >= tail -> true,
             fuel == 0u64 -> false,
             _ -> {
@@ -572,7 +590,7 @@ machine ref_param_unmodified_in_entry_block(
                     queue,
                     tail
                 );
-                transition next_tail_plus_one == 0u64 || next_tail_plus_one - 1u64 < tail || next_tail_plus_one - 1u64 > queue.length {
+                match next_tail_plus_one == 0u64 || next_tail_plus_one - 1u64 < tail || next_tail_plus_one - 1u64 > queue.length {
                     true -> false,
                     false ->
                         walk_predecessors(
@@ -591,7 +609,8 @@ machine ref_param_unmodified_in_entry_block(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_disjoint_param_field_borrow(
@@ -619,7 +638,8 @@ machine ref_param_unmodified_in_entry_block(
         field_offset_plus_one: u64
     ) -> bool8
         requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
-        terminates by cursor - start {
+        terminates by cursor - start
+    {
         let cand: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor);
         let target_local: u32 = |projection_bounds|::write_target_local(program, cand.arg_a);
         let safe_local_write: bool8 = (cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && |projection_bounds|::is_disjoint_write_root(
@@ -652,15 +672,16 @@ machine ref_param_unmodified_in_entry_block(
             || ((cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && !safe_call) || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
             || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local)
             || (cand.op == |lpir|::OP_BORROW && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
-        transition (mutating) {
+        let outcome: bool8 = match (mutating) {
             true -> false,
             false -> {
-                transition (cursor > start) {
+                match (cursor > start) {
                     true -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -679,19 +700,20 @@ machine mutable_copy_of_param_unmodified(
 ) -> u32 {
     let blk_slot: u64 = (block_idx as u64) -| 1u64;
     let before_slot: u64 = (before_inst as u64) -| 1u64;
-    transition block_idx == 0u32 || blk_slot >= program.blocks.length || before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS || field_offset_plus_one == 0u64
-            || !param_owner_is_product_record(program, facts, local_id) {
+    let outcome: u32 = match block_idx == 0u32 || blk_slot >= program.blocks.length || before_inst == 0u32 || before_slot > |lpir|::MAX_LOWERED_INSTS
+            || field_offset_plus_one == 0u64 || !param_owner_is_product_record(program, facts, local_id) {
         true -> 0u32,
         false -> {
             let start: u64 = |lpir|::blocks_at(program, blk_slot).inst_start as u64;
             let cursor: u64 = before_slot -| 1u64;
             let protected: u64 = field_offset_plus_one -| 1u64;
-            transition before_slot == 0u64 || before_slot <= start || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+            match before_slot == 0u64 || before_slot <= start || cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
                 true -> 0u32,
                 false -> scan_back(program, facts, start, cursor, local_id, local_ty, protected)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_back(
         program: @|lpir|::LoweredProgram,
@@ -703,12 +725,13 @@ machine mutable_copy_of_param_unmodified(
         protected_field: u64
     ) -> u32
         requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
-        terminates by cursor - start {
+        terminates by cursor - start
+    {
         let cand: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor);
-        transition cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id {
+        let outcome: u32 = match cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id {
             true -> {
                 let src_slot: u64 = (cand.arg_b as u64) -| 1u64;
-                transition cand.arg_b == 0u32 || src_slot >= program.insts.length {
+                match cand.arg_b == 0u32 || src_slot >= program.insts.length {
                     true -> 0u32,
                     false -> {
                         let rhs: |lpir|::LoweredInst = |lpir|::insts_at(program, src_slot);
@@ -752,12 +775,13 @@ machine mutable_copy_of_param_unmodified(
                     || ((cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL) && !safe_call) || cand.op == |lpir|::OP_INDIRECT_CALL
                     || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY || cand.op == |lpir|::OP_ATOMIC_OP || cand.op == |lpir|::OP_BYTE_WORD_WRITE || (cand.op == |lpir|::OP_BORROW
                     && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED && !safe_borrow);
-                transition mutating || cursor <= start {
+                match mutating || cursor <= start {
                     true -> 0u32,
                     false -> scan_back(program, facts, start, cursor - 1u64, local_id, local_ty, protected_field)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -766,7 +790,7 @@ machine root_param_local_of_val(
     val_id: u32
 ) -> u32 {
     let val_slot: u64 = (val_id as u64) -| 1u64;
-    transition val_id == 0u32 || val_slot >= program.insts.length {
+    let outcome: u32 = match val_id == 0u32 || val_slot >= program.insts.length {
         true -> 0u32,
         false -> {
             let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, val_slot);
@@ -775,12 +799,13 @@ machine root_param_local_of_val(
                 false -> 0u32
             };
             let local_slot: u64 = (local_id as u64) -| 1u64;
-            transition local_id != 0u32 && local_slot < program.locals.length && !|lpir|::locals_at(program, local_slot).is_mutable {
+            match local_id != 0u32 && local_slot < program.locals.length && !|lpir|::locals_at(program, local_slot).is_mutable {
                 true -> |branch_bounds|::canonical_local(program, local_id),
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 machine root_param_local_of_val_or_clean_ref(
@@ -793,7 +818,7 @@ machine root_param_local_of_val_or_clean_ref(
     field_offset_plus_one: u64
 ) -> u32 {
     let val_slot: u64 = (val_id as u64) -| 1u64;
-    transition val_id == 0u32 || val_slot >= program.insts.length {
+    let outcome: u32 = match val_id == 0u32 || val_slot >= program.insts.length {
         true -> 0u32,
         false -> {
             let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, val_slot);
@@ -802,11 +827,11 @@ machine root_param_local_of_val_or_clean_ref(
                 false -> 0u32
             };
             let local_slot: u64 = (local_id as u64) -| 1u64;
-            transition local_id != 0u32 && local_slot < program.locals.length {
+            match local_id != 0u32 && local_slot < program.locals.length {
                 false -> 0u32,
                 true -> {
                     let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, local_slot);
-                    transition {
+                    match {
                         !row.is_mutable -> |branch_bounds|::canonical_local(program, local_id),
                         row.is_param && |lowered_types|::type_kind(@facts.pool, row.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, facts, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
                             local_id,
@@ -817,7 +842,8 @@ machine root_param_local_of_val_or_clean_ref(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine param_field_bound_holds(
@@ -831,7 +857,7 @@ machine param_field_bound_holds(
     arg_val: u32,
     bound: |lpir|::ParameterFieldBound
 ) -> bool8 {
-    transition bound.depth == 0u64 || bound.depth > bound.offsets.length {
+    let outcome: bool8 = match bound.depth == 0u64 || bound.depth > bound.offsets.length {
         true -> false,
         false -> {
             let ctor_leaf: u32 = walk_ctor_leaf(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
@@ -887,7 +913,8 @@ machine param_field_bound_holds(
             };
             via_ctor || via_caller_param || via_type_inv || via_branch_guard || via_call_ensures
         }
-    }
+    };
+    outcome
 
     machine param_field_via_branch_guard(
         program: @|lpir|::LoweredProgram,
@@ -901,13 +928,14 @@ machine param_field_bound_holds(
     ) -> bool8 {
         let caller_slot: u64 = (caller_idx as u64) -| 1u64;
         let arg_slot: u64 = (arg_val as u64) -| 1u64;
-        transition caller_idx == 0u32 || caller_slot >= program.machines.length || arg_val == 0u32 || !|check_workspace|::inst_slot_in_window(
+        let outcome: bool8 = match caller_idx == 0u32 || caller_slot >= program.machines.length || arg_val == 0u32 || !|check_workspace|::inst_slot_in_window(
                 workspace,
                 arg_slot
             ) {
             true -> false,
             false -> param_field_via_branch_guard_checked(program, facts, block_idx, caller_idx, caller_slot, arg_val, arg_slot, bound, workspace, verdict)
-        }
+        };
+        outcome
     }
 
     machine param_field_via_branch_guard_checked(
@@ -922,11 +950,12 @@ machine param_field_bound_holds(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool8
-        requires caller_idx > 0u32 && caller_slot < program.machines.length {
+        requires caller_idx > 0u32 && caller_slot < program.machines.length
+    {
         let arg_local: u32 = |check_workspace|::val_origin_local_at(workspace, arg_slot);
         let block_start: u64 = |lpir|::machines_at(program, caller_slot).block_start as u64;
         let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
-        transition block_slot >= workspace.dominators.length {
+        let outcome: bool8 = match block_slot >= workspace.dominators.length {
             true -> false,
             false -> {
                 let s06_dom_block_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
@@ -987,7 +1016,8 @@ machine param_field_bound_holds(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_caller_param_projection(
@@ -1001,27 +1031,28 @@ machine param_field_bound_holds(
         fuel: u64
     ) -> bool8
         requires caller_idx > 0u32 && program.param_field_bound_count <= program.param_field_bounds.length
-        terminates by fuel {
+        terminates by fuel
+    {
         let protected_field_plus_one: u64 = match !req.has_index && req.depth > 0u64 && req.depth <= req.offsets.length {
             true -> (req.offsets[req.depth - 1u64] as u64) + 1u64,
             false -> 0u64
         };
         let caller_root: u32 = root_param_local_of_val_or_clean_ref(program, facts, caller_idx, block_idx, before_inst, current_val, protected_field_plus_one);
-        transition {
+        let outcome: bool8 = match {
             caller_root != 0u32 && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, caller_root, req, program.param_field_bound_count) -> true,
             fuel == 0u64 || current_val == 0u32 -> false,
             _ -> {
                 let slot: u64 = (current_val as u64) -| 1u64;
-                transition slot >= program.insts.length {
+                match slot >= program.insts.length {
                     true -> false,
                     false -> {
                         let current: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
-                        transition {
+                        match {
                             current.op == |lpir|::OP_BORROW ->
                                 walk_caller_param_projection(program, facts, block_idx, caller_idx, current_val, current.arg_a, req, fuel - 1u64),
                             current.op == |lpir|::OP_LOAD_LOCAL -> {
                                 let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, current.arg_a);
-                                transition stored != |lpir|::VALUE_NONE && stored < current_val {
+                                match stored != |lpir|::VALUE_NONE && stored < current_val {
                                     true -> walk_caller_param_projection(program, facts, block_idx, caller_idx, current_val, stored, req, fuel - 1u64),
                                     false -> false
                                 }
@@ -1037,7 +1068,8 @@ machine param_field_bound_holds(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_ctor_leaf(
@@ -1049,8 +1081,9 @@ machine param_field_bound_holds(
         remaining: u64
     ) -> u32
         requires remaining <= 16u64
-        terminates by remaining {
-        transition remaining == 0u64 || current_val == |lpir|::VALUE_NONE {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 || current_val == |lpir|::VALUE_NONE {
             true -> current_val,
             false -> {
                 let cur_slot: u64 = (current_val as u64) -| 1u64;
@@ -1065,7 +1098,8 @@ machine param_field_bound_holds(
                 };
                 walk_ctor_leaf(program, block_idx, workspace, next_val, offsets, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_caller_param_bounds(
@@ -1075,8 +1109,9 @@ machine param_field_bound_holds(
         req: |lpir|::ParameterFieldBound,
         remaining: u64
     ) -> bool8
-        requires remaining <= program.param_field_bounds.length {
-        match remaining == program.param_field_bound_count && |lpir|::param_field_bound_index_ready(program) {
+        requires remaining <= program.param_field_bounds.length
+    {
+        let outcome: bool8 = match remaining == program.param_field_bound_count && |lpir|::param_field_bound_index_ready(program) {
             true ->
                 scan_indexed(
                     program,
@@ -1087,7 +1122,8 @@ machine param_field_bound_holds(
                     program.param_field_bound_count
                 ),
             false -> scan_linear(program, caller_owner, caller_param, req, remaining)
-        }
+        };
+        outcome
 
         machine scan_indexed(
             program: @|lpir|::LoweredProgram,
@@ -1097,8 +1133,9 @@ machine param_field_bound_holds(
             slot_one_based: u64,
             budget: u64
         ) -> bool8
-            terminates by budget {
-            transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+            terminates by budget
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, slot_one_based - 1u64);
@@ -1113,7 +1150,7 @@ machine param_field_bound_holds(
                         req.strict,
                         req.endpoint
                     );
-                    transition ok {
+                    match ok {
                         true -> true,
                         false ->
                             scan_indexed(
@@ -1126,7 +1163,8 @@ machine param_field_bound_holds(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_linear(
@@ -1137,8 +1175,9 @@ machine param_field_bound_holds(
             remaining: u64
         ) -> bool8
             requires remaining <= program.param_field_bounds.length
-            terminates by remaining {
-            transition remaining == 0u64 {
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, remaining - 1u64);
@@ -1153,12 +1192,13 @@ machine param_field_bound_holds(
                         req.strict,
                         req.endpoint
                     );
-                    transition ok {
+                    match ok {
                         true -> true,
                         false -> scan_linear(program, caller_owner, caller_param, req, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1168,11 +1208,13 @@ machine param_field_bound_holds(
         req: |lpir|::ParameterFieldBound,
         remaining: u64
     ) -> bool8
-        requires remaining <= program.field_bounds.length {
-        match remaining == program.field_bound_count && |lpir|::field_bound_index_ready(program) {
+        requires remaining <= program.field_bounds.length
+    {
+        let outcome: bool8 = match remaining == program.field_bound_count && |lpir|::field_bound_index_ready(program) {
             true -> scan_indexed(program, type_owner, req, |lpir|::first_field_bound_for_owner(program, type_owner), program.field_bound_count),
             false -> scan_linear(program, type_owner, req, remaining)
-        }
+        };
+        outcome
 
         machine scan_indexed(
             program: @|lpir|::LoweredProgram,
@@ -1181,8 +1223,9 @@ machine param_field_bound_holds(
             slot_one_based: u64,
             budget: u64
         ) -> bool8
-            terminates by budget {
-            transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
+            terminates by budget
+        {
+            let outcome: bool8 = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
                 true -> false,
                 false -> {
                     let cand: |lpir|::FieldBound = |lpir|::field_bounds_at(program, slot_one_based - 1u64);
@@ -1191,12 +1234,13 @@ machine param_field_bound_holds(
                         @req.offsets,
                         req.depth
                     ) && field_bound_implies(cand.lower, cand.upper, cand.strict, cand.endpoint, req.lower, req.upper, req.strict, req.endpoint);
-                    transition ok {
+                    match ok {
                         true -> true,
                         false -> scan_indexed(program, type_owner, req, |lpir|::next_field_bound_for_owner(program, slot_one_based), budget - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_linear(
@@ -1206,8 +1250,9 @@ machine param_field_bound_holds(
             remaining: u64
         ) -> bool8
             requires remaining <= program.field_bounds.length
-            terminates by remaining {
-            transition remaining == 0u64 {
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0u64 {
                 true -> false,
                 false -> {
                     let cand: |lpir|::FieldBound = |lpir|::field_bounds_at(program, remaining - 1u64);
@@ -1216,12 +1261,13 @@ machine param_field_bound_holds(
                         @req.offsets,
                         req.depth
                     ) && field_bound_implies(cand.lower, cand.upper, cand.strict, cand.endpoint, req.lower, req.upper, req.strict, req.endpoint);
-                    transition ok {
+                    match ok {
                         true -> true,
                         false -> scan_linear(program, type_owner, req, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1275,7 +1321,7 @@ machine apply_param_field_bounds(
                 0u64
             )
     };
-    transition !carrier.known || is_length || machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length
+    let outcome: |cverdict|::Interval = match !carrier.known || is_length || machine_idx == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length
             || field_offset == 4294967295u32 {
         true -> from_param_fields,
         false -> {
@@ -1288,7 +1334,7 @@ machine apply_param_field_bounds(
                 receiver_val,
                 (field_offset as u64) + 1u64
             );
-            transition root_local == 0u32 {
+            match root_local == 0u32 {
                 true -> from_param_fields,
                 false -> {
                     let indexed: bool8 = |lpir|::guard_index_ready(program);
@@ -1310,7 +1356,8 @@ machine apply_param_field_bounds(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_length_bound_guards(
         program: @|lpir|::LoweredProgram,
@@ -1323,8 +1370,9 @@ machine apply_param_field_bounds(
         slot: u64,
         remaining: u64
     ) -> |cverdict|::Interval
-        terminates by remaining {
-        transition remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
+        terminates by remaining
+    {
+        let outcome: |cverdict|::Interval = match remaining == 0u64 || slot == 0u64 || slot > program.guard_count || slot > program.guards.length {
             true -> accumulator,
             false -> {
                 let group: |lpir|::EntryGuard = |lpir|::guards_at(program, slot - 1u64);
@@ -1363,7 +1411,8 @@ machine apply_param_field_bounds(
                 };
                 scan_length_bound_guards(program, machine_idx, root_local, field_one_based, carrier, next_acc, indexed, next_slot, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine step_parent(
@@ -1374,7 +1423,7 @@ machine apply_param_field_bounds(
     ) -> u32 {
         let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
         let slot: u64 = (resolved as u64) -| 1u64;
-        transition resolved == 0u32 || slot >= program.insts.length {
+        let outcome: u32 = match resolved == 0u32 || slot >= program.insts.length {
             true -> 0u32,
             false -> {
                 let step_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -1383,7 +1432,8 @@ machine apply_param_field_bounds(
                     false -> 0u32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_to_param(
@@ -1397,8 +1447,9 @@ machine apply_param_field_bounds(
         step: u64
     ) -> bool8
         requires step >= 1u64 && step <= bound.depth && bound.depth <= bound.offsets.length
-        terminates by bound.depth - step {
-        transition step == bound.depth {
+        terminates by bound.depth - step
+    {
+        let outcome: bool8 = match step == bound.depth {
             true ->
                 root_param_local_of_val_or_clean_ref(
                     program,
@@ -1411,12 +1462,13 @@ machine apply_param_field_bounds(
                 ) == bound.param_local,
             false -> {
                 let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
-                transition parent_val == 0u32 {
+                match parent_val == 0u32 {
                     true -> false,
                     false -> walk_to_param(program, facts, block_idx, machine_idx, before_inst, parent_val, bound, step + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_one_field_bound(
@@ -1444,7 +1496,7 @@ machine apply_param_field_bounds(
             bound,
             1u64
         );
-        match matches_field {
+        let outcome: |cverdict|::Interval = match matches_field {
             false -> accumulator,
             true -> {
                 let base: |cverdict|::Interval = match accumulator.known {
@@ -1473,7 +1525,8 @@ machine apply_param_field_bounds(
                     false -> accumulator
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_bounds_indexed(
@@ -1491,8 +1544,9 @@ machine apply_param_field_bounds(
         slot_one_based: u64,
         budget: u64
     ) -> |cverdict|::Interval
-        terminates by budget {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+        terminates by budget
+    {
+        let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> accumulator,
             false -> {
                 let bound: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, slot_one_based - 1u64);
@@ -1526,7 +1580,8 @@ machine apply_param_field_bounds(
                     budget - 1u64
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine scan_bounds(
@@ -1544,8 +1599,9 @@ machine apply_param_field_bounds(
         index: u64
     ) -> |cverdict|::Interval
         requires index <= program.param_field_bound_count && program.param_field_bound_count <= program.param_field_bounds.length
-        terminates by program.param_field_bound_count - index {
-        transition index == program.param_field_bound_count {
+        terminates by program.param_field_bound_count - index
+    {
+        let outcome: |cverdict|::Interval = match index == program.param_field_bound_count {
             true -> accumulator,
             false -> {
                 let bound: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, index);
@@ -1565,7 +1621,8 @@ machine apply_param_field_bounds(
                 );
                 scan_bounds(program, facts, block_idx, machine_idx, read_inst, owner, receiver_val, field_offset, is_length, carrier, next, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1579,12 +1636,13 @@ machine apply_field_bounds(
     carrier: |cverdict|::Interval,
     current: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    transition {
+    let outcome: |cverdict|::Interval = match {
         !carrier.known || program.field_bound_count == 0 || program.field_bound_count > program.field_bounds.length -> current,
         |lpir|::field_bound_index_ready(program) ->
             walk_receiver_owners(program, facts, block_idx, receiver_val, receiver_val, field_offset, active_case, carrier, current, 1u64),
         _ -> scan_field_bounds(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, current, 0u64)
-    }
+    };
+    outcome
 
     machine step_parent(
         program: @|lpir|::LoweredProgram,
@@ -1593,7 +1651,7 @@ machine apply_field_bounds(
         expected_offset: u32
     ) -> u32 {
         let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
-        transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
+        let outcome: u32 = match resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
             true -> 0u32,
             false -> {
                 let step_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (resolved - 1u32) as u64);
@@ -1602,7 +1660,8 @@ machine apply_field_bounds(
                     false -> 0u32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_parent(
@@ -1611,7 +1670,7 @@ machine apply_field_bounds(
         current_val: u32
     ) -> u32 {
         let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
-        transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
+        let outcome: u32 = match resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
             true -> 0u32,
             false -> {
                 let step_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (resolved - 1u32) as u64);
@@ -1620,7 +1679,8 @@ machine apply_field_bounds(
                     false -> 0u32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine owner_matches(
@@ -1629,7 +1689,7 @@ machine apply_field_bounds(
         current_val: u32,
         owner: u32
     ) -> bool8 {
-        transition current_val == 0u32 || ((current_val - 1u32) as u64) >= program.insts.length {
+        let outcome: bool8 = match current_val == 0u32 || ((current_val - 1u32) as u64) >= program.insts.length {
             true -> false,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (current_val - 1u32) as u64);
@@ -1640,7 +1700,8 @@ machine apply_field_bounds(
                     owner_type
                 ) == owner
             }
-        }
+        };
+        outcome
     }
 
     machine matches_path(
@@ -1664,17 +1725,19 @@ machine apply_field_bounds(
             step: u64
         ) -> bool8
             requires step >= 1u64 && step <= bound.depth && bound.depth <= bound.offsets.length
-            terminates by bound.depth - step {
-            transition step == bound.depth {
+            terminates by bound.depth - step
+        {
+            let outcome: bool8 = match step == bound.depth {
                 true -> owner_matches(program, facts, current_val, bound.owner),
                 false -> {
                     let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
-                    transition parent_val == 0u32 {
+                    match parent_val == 0u32 {
                         true -> false,
                         false -> walk_path(program, facts, block_idx, parent_val, bound, step + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1692,7 +1755,7 @@ machine apply_field_bounds(
         let case_ok: bool8 = bound.sufficient_case == 0u32 || (active_case != 0u32 && bound.sufficient_case == active_case);
         let matches_field: bool8 = case_ok && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && bound.offsets[0] == field_offset && (bound.lower
             || bound.upper) && matches_path(program, facts, block_idx, receiver_val, bound);
-        match matches_field {
+        let outcome: |cverdict|::Interval = match matches_field {
             false -> accumulator,
             true -> {
                 let base: |cverdict|::Interval = match accumulator.known {
@@ -1721,7 +1784,8 @@ machine apply_field_bounds(
                     false -> accumulator
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_owner_chain(
@@ -1738,8 +1802,9 @@ machine apply_field_bounds(
         slot_one_based: u64,
         budget: u64
     ) -> |cverdict|::Interval
-        terminates by budget {
-        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
+        terminates by budget
+    {
+        let outcome: |cverdict|::Interval = match slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
             true -> accumulator,
             false -> {
                 let bound: |lpir|::FieldBound = |lpir|::field_bounds_at(program, slot_one_based - 1u64);
@@ -1762,7 +1827,8 @@ machine apply_field_bounds(
                     budget - 1u64
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine walk_receiver_owners(
@@ -1778,8 +1844,9 @@ machine apply_field_bounds(
         step: u64
     ) -> |cverdict|::Interval
         requires step >= 1u64 && step <= 17u64
-        terminates by 17u64 - step {
-        transition step > 16u64 || current_val == 0u32 || ((current_val - 1u32) as u64) >= program.insts.length {
+        terminates by 17u64 - step
+    {
+        let outcome: |cverdict|::Interval = match step > 16u64 || current_val == 0u32 || ((current_val - 1u32) as u64) >= program.insts.length {
             true -> accumulator,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = |lpir|::insts_at(program, (current_val - 1u32) as u64);
@@ -1806,13 +1873,14 @@ machine apply_field_bounds(
                     }
                 };
                 let parent_val: u32 = any_parent(program, block_idx, current_val);
-                transition parent_val == 0u32 {
+                match parent_val == 0u32 {
                     true -> next_acc,
                     false ->
                         walk_receiver_owners(program, facts, block_idx, receiver_val, parent_val, field_offset, active_case, carrier, next_acc, step + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_field_bounds(
@@ -1827,8 +1895,9 @@ machine apply_field_bounds(
         index: u64
     ) -> |cverdict|::Interval
         requires index <= program.field_bound_count && program.field_bound_count <= program.field_bounds.length
-        terminates by program.field_bound_count - index {
-        transition index == program.field_bound_count {
+        terminates by program.field_bound_count - index
+    {
+        let outcome: |cverdict|::Interval = match index == program.field_bound_count {
             true -> accumulator,
             false -> {
                 let bound: |lpir|::FieldBound = |lpir|::field_bounds_at(program, index);
@@ -1845,7 +1914,8 @@ machine apply_field_bounds(
                 );
                 scan_field_bounds(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1861,8 +1931,9 @@ machine narrow_immutable_local_dominators(
     prior: |cverdict|::Interval
 ) -> |cverdict|::Interval
     requires slot <= branches.length
-    terminates by branches.length - slot {
-    transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+    terminates by branches.length - slot
+{
+    let outcome: |cverdict|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
         false -> prior,
         true -> {
             let yes: bool8 = |branch_bounds|::has_block(positive, slot);
@@ -1880,7 +1951,8 @@ machine narrow_immutable_local_dominators(
             };
             narrow_immutable_local_dominators(program, facts, verdict, local, branches, positive, negative, slot + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_ctor_leaf_range(
@@ -1913,12 +1985,12 @@ machine narrow_ctor_leaf_range(
             }
     };
     let caller_slot: u64 = (caller_idx as u64) -| 1u64;
-    transition caller_idx == 0u32 || caller_slot >= program.machines.length || block_idx == 0u32 {
+    let outcome: |cverdict|::Interval = match caller_idx == 0u32 || caller_slot >= program.machines.length || block_idx == 0u32 {
         true -> seed,
         false -> {
             let block_start: u64 = |lpir|::machines_at(program, caller_slot).block_start as u64;
             let block_slot: u64 = ((block_idx as u64) -| 1u64) -| block_start;
-            transition ((block_idx as u64) -| 1u64) < block_start || block_slot >= workspace.dominators.length {
+            match ((block_idx as u64) -| 1u64) < block_start || block_slot >= workspace.dominators.length {
                 true -> seed,
                 false -> {
                     let s06_dom_block_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
@@ -1953,5 +2025,6 @@ machine narrow_ctor_leaf_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }

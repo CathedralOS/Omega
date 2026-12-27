@@ -29,7 +29,7 @@ machine accepts(
 machine arithmetic_operator(
     operation: @|ir|::AbstractOperationEntry
 ) -> u64 {
-    match operation.operation_kind == |ir|::ADMIT_OP_TRAPPING_INTEGER {
+    let outcome: u64 = match operation.operation_kind == |ir|::ADMIT_OP_TRAPPING_INTEGER {
         true ->
             match operation.trapping.primitive {
                 |ir|::TRAPPING_ADD -> |forms|::ARITH_OP_ADD,
@@ -48,7 +48,8 @@ machine arithmetic_operator(
                 |integer|::OP_REMAINDER -> |forms|::ARITH_OP_REMAINDER,
                 _ -> 255
             }
-    }
+    };
+    outcome
 }
 
 data Arithmetic [copy] {
@@ -68,10 +69,11 @@ machine emit(
     destination: |wasm|::LocalBinding
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3
+{
     let width: u64 = |ir|::integer_bits(destination.scalar) as u64;
     let kind: u8 = inst.operation_kind;
-    transition {
+    let outcome: u64 = match {
         !accepts(kind) || width == 0 || width > 64 -> ops.length + 3,
         conversion(inst) -> emit_conversion(ops, cursor, left, destination),
         left.scalar != destination.scalar -> ops.length + 3,
@@ -81,7 +83,8 @@ machine emit(
             emit_shift(ops, cursor, false, inst.trapping.primitive == |ir|::TRAPPING_SHIFT_LEFT, left, right, destination),
         right.scalar != destination.scalar -> ops.length + 3,
         _ -> emit_binary(ops, cursor, inst, left, right, destination, width)
-    }
+    };
+    outcome
 }
 
 machine emit_binary(
@@ -94,7 +97,8 @@ machine emit_binary(
     width: u64
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length && width > 0 && width <= 64
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3
+{
     let signed: bool8 = |ir|::signed_integer(destination.scalar);
     let kind: u8 = inst.operation_kind;
     let trapping: bool8 = kind == |ir|::ADMIT_OP_TRAPPING_INTEGER;
@@ -109,7 +113,7 @@ machine emit_binary(
         false -> |forms|::WASM_VALUE_I32
     };
     let opcode: u8 = |wasm|::map_lower_ops_opcode_to_wasm_op_kind(|forms|::select_integer_arithmetic_opcode(register_kind, operation, signed));
-    transition opcode == 255 {
+    let outcome: u64 = match opcode == 255 {
         true -> ops.length + 3,
         false -> {
             let top: u64 = 1u64 <<% (width - 1);
@@ -152,7 +156,8 @@ machine emit_binary(
             };
             |wasm|::store_integer_result(ops, word, destination)
         }
-    }
+    };
+    outcome
 }
 
 machine operands(
@@ -164,14 +169,16 @@ machine operands(
     saturating: bool8
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
-    transition adjust_divisor {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
+    let outcome: u64 = match adjust_divisor {
         true -> divisor_pair(ops, cursor, expr, saturating),
         false -> {
             let lhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.left, wide);
             |wasm|::push_integer_operand(ops, lhs, expr.right, wide)
         }
-    }
+    };
+    outcome
 }
 
 // A negative right operand reverses an addition or subtraction.
@@ -182,7 +189,8 @@ machine negative(
     expr: Arithmetic
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
     let rhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.right, true);
     let sign: u64 = match expr.operation == |forms|::ARITH_OP_MULTIPLY {
         true -> {
@@ -193,7 +201,7 @@ machine negative(
     };
     let zero: u64 = |wasm|::integer_constant(ops, sign, true, 0);
     let less: u64 = simple(ops, zero, |op|::OP_I64_LT_S);
-    match expr.operation == |forms|::ARITH_OP_SUBTRACT {
+    transition expr.operation == |forms|::ARITH_OP_SUBTRACT {
         true -> simple(ops, less, |op|::OP_I32_EQZ),
         false -> less
     }
@@ -206,12 +214,13 @@ machine endpoint(
     absolute: bool8
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
     let lower: u64 = match absolute {
         true -> 0u64 -% expr.low,
         false -> expr.low
     };
-    transition |ir|::signed_integer(expr.left.scalar) {
+    let outcome: u64 = match |ir|::signed_integer(expr.left.scalar) {
         false -> {
             let bound: u64 = match expr.operation == |forms|::ARITH_OP_SUBTRACT {
                 true -> lower,
@@ -225,7 +234,8 @@ machine endpoint(
             let condition: u64 = negative(ops, hi, expr);
             simple(ops, condition, |op|::OP_SELECT_I64)
         }
-    }
+    };
+    outcome
 }
 
 // Keep abs(MIN) as an unsigned magnitude, including 2^63.
@@ -235,8 +245,9 @@ machine magnitude(
     source: |wasm|::LocalBinding
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
-    transition |ir|::signed_integer(source.scalar) {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
+    let outcome: u64 = match |ir|::signed_integer(source.scalar) {
         false -> |wasm|::push_integer_operand(ops, cursor, source, true),
         true -> {
             let zero: u64 = |wasm|::integer_constant(ops, cursor, true, 0);
@@ -248,7 +259,8 @@ machine magnitude(
             let neg: u64 = simple(ops, origin, |op|::OP_I64_LT_S);
             simple(ops, neg, |op|::OP_SELECT_I64)
         }
-    }
+    };
+    outcome
 }
 
 // Both distances are unsigned and fit in a word even for i64.
@@ -258,8 +270,9 @@ machine room(
     expr: Arithmetic
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
-    transition {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
+    let outcome: u64 = match {
         expr.operation == |forms|::ARITH_OP_MULTIPLY -> {
             // Replace a zero multiplier by one only in the overflow
             // test. The zero product itself is always representable.
@@ -284,7 +297,7 @@ machine room(
             let hi: u64 = |wasm|::integer_constant(ops, down, true, expr.high);
             let lhs: u64 = |wasm|::push_integer_operand(ops, hi, expr.left, true);
             let up: u64 = simple(ops, lhs, |op|::OP_I64_SUB);
-            transition |ir|::signed_integer(expr.left.scalar) {
+            match |ir|::signed_integer(expr.left.scalar) {
                 true -> {
                     let condition: u64 = negative(ops, up, expr);
                     simple(ops, condition, |op|::OP_SELECT_I64)
@@ -292,7 +305,8 @@ machine room(
                 false -> up
             }
         }
-    }
+    };
+    outcome
 }
 
 // Wasm traps on signed MIN / -1 before a post-division clamp
@@ -304,7 +318,8 @@ machine divisor_pair(
     saturate: bool8
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
     let start: u64 = match saturate {
         true -> |wasm|::integer_constant(ops, cursor, true, 0u64 -% expr.high),
         false -> {
@@ -319,7 +334,7 @@ machine divisor_pair(
     let fallback: u64 = |wasm|::push_integer_operand(ops, start, original, true);
     let exceeds: u64 = overflow(ops, fallback, expr);
     let safe: u64 = simple(ops, exceeds, |op|::OP_SELECT_I64);
-    match saturate {
+    transition saturate {
         true -> |wasm|::push_integer_operand(ops, safe, expr.right, true),
         false -> safe
     }
@@ -331,7 +346,8 @@ machine simple(
     kind: u8
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
     |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_simple(kind))
 }
 
@@ -341,8 +357,9 @@ machine overflow(
     expr: Arithmetic
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
-    transition expr.operation == |forms|::ARITH_OP_DIVIDE || expr.operation == |forms|::ARITH_OP_REMAINDER {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
+    let outcome: u64 = match expr.operation == |forms|::ARITH_OP_DIVIDE || expr.operation == |forms|::ARITH_OP_REMAINDER {
         true -> {
             let lhs: u64 = |wasm|::push_integer_operand(ops, cursor, expr.left, true);
             let lo: u64 = |wasm|::integer_constant(ops, lhs, true, expr.low);
@@ -357,7 +374,8 @@ machine overflow(
             let amount: u64 = magnitude(ops, limit, expr.right);
             simple(ops, amount, |op|::OP_I64_LT_U)
         }
-    }
+    };
+    outcome
 }
 
 machine trap_if_true(
@@ -365,7 +383,8 @@ machine trap_if_true(
     cursor: u64
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length + 1
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 1
+{
     let guard: u64 = |wasm|::push_wasm_op(ops, cursor, |op|::wasm_op_block(|op|::OP_IF, |op|::BLOCK_EMPTY));
     let trap: u64 = simple(ops, guard, |op|::OP_UNREACHABLE);
     simple(ops, trap, |op|::OP_END)
@@ -381,7 +400,8 @@ machine emit_shift(
     destination: |wasm|::LocalBinding
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3
+{
     let wide: bool8 = left.val_type == |op|::VALTYPE_I64;
     let register_kind: u64 = match wide {
         true -> |forms|::WASM_VALUE_I64,
@@ -396,7 +416,7 @@ machine emit_shift(
         direction,
         |ir|::signed_integer(left.scalar)
     ));
-    transition opcode == 255 {
+    let outcome: u64 = match opcode == 255 {
         true -> ops.length + 3,
         false -> {
             // Compare before any register narrowing. Negative signed counts
@@ -421,7 +441,8 @@ machine emit_shift(
             let result_cursor: u64 = simple(ops, operands, opcode);
             |wasm|::store_integer_result(ops, result_cursor, destination)
         }
-    }
+    };
+    outcome
 }
 
 // Intersect the destination interval with the source's sign domain.
@@ -433,9 +454,10 @@ machine emit_conversion(
     destination: |wasm|::LocalBinding
 ) -> u64
     requires ops.length <= |wasm|::WASM_INDEX_LIMIT && cursor <= ops.length
-    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3 {
+    ensures ops.length <= |wasm|::WASM_INDEX_LIMIT && result <= ops.length + 3
+{
     let width: u64 = |ir|::integer_bits(destination.scalar) as u64;
-    transition width == 0 || width > 64 {
+    let outcome: u64 = match width == 0 || width > 64 {
         true -> ops.length + 3,
         false -> {
             let top: u64 = 1u64 <<% (width - 1);
@@ -467,7 +489,8 @@ machine emit_conversion(
             };
             |wasm|::store_integer_result(ops, word, destination)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -496,13 +519,14 @@ public machine wasm_helper_ranges_init(
     ranges: @mutable [WasmHelperRange],
     function_count: u64
 ) -> bool8 {
-    transition function_count <= ranges.length {
+    let outcome: bool8 = match function_count <= ranges.length {
         false -> false,
         true -> {
             fill_none(ranges, function_count, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine fill_none(
         ranges: @mutable [WasmHelperRange],
@@ -510,14 +534,15 @@ public machine wasm_helper_ranges_init(
         index: u64
     )
         requires count <= ranges.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 ranges[index] = WasmHelperRange { start: HELPER_RANGE_NONE_U32, end: HELPER_RANGE_NONE_U32 };
                 fill_none(ranges, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -530,8 +555,9 @@ public machine wasm_helper_ranges_insert(
     expr_len: u64
 ) -> WasmHelperInsertOutcome
     requires pool_len <= pool.length && expr_len <= expr.length
-    ensures result.next_pool_len <= pool.length {
-    transition defined_index < ranges.length && expr_len <= pool.length - pool_len && pool_len + expr_len < 4294967295u64 {
+    ensures result.next_pool_len <= pool.length
+{
+    let outcome: WasmHelperInsertOutcome = match defined_index < ranges.length && expr_len <= pool.length - pool_len && pool_len + expr_len < 4294967295u64 {
         false -> WasmHelperInsertOutcome { ok: false, next_pool_len: pool_len },
         true -> {
             copy_ops(pool, pool_len, expr, expr_len, 0u64);
@@ -539,7 +565,8 @@ public machine wasm_helper_ranges_insert(
             ranges[defined_index] = WasmHelperRange { start: pool_len as u32, end: end_pos as u32 };
             WasmHelperInsertOutcome { ok: true, next_pool_len: end_pos }
         }
-    }
+    };
+    outcome
 
     machine copy_ops(
         pool: @mutable [|op|::WasmOp],
@@ -550,14 +577,15 @@ public machine wasm_helper_ranges_insert(
     )
         requires base <= pool.length && count <= pool.length - base
         requires count <= source.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 pool[base + index] = source[index];
                 copy_ops(pool, base, source, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -567,7 +595,7 @@ public machine wasm_helper_ranges_lookup(
     imported_count: u32,
     call_index: u32
 ) -> WasmHelperLookupOutcome {
-    transition function_count <= ranges.length && call_index >= imported_count {
+    let outcome: WasmHelperLookupOutcome = match function_count <= ranges.length && call_index >= imported_count {
         false -> WasmHelperLookupOutcome {
                 found: false,
                 start: HELPER_RANGE_NONE_U32,
@@ -575,7 +603,7 @@ public machine wasm_helper_ranges_lookup(
             },
         true -> {
             let local_idx: u64 = (call_index - imported_count) as u64;
-            transition local_idx < function_count {
+            match local_idx < function_count {
                 false -> WasmHelperLookupOutcome {
                         found: false,
                         start: HELPER_RANGE_NONE_U32,
@@ -583,7 +611,7 @@ public machine wasm_helper_ranges_lookup(
                     },
                 true -> {
                     let range_value: WasmHelperRange = ranges[local_idx];
-                    transition range_value.start == HELPER_RANGE_NONE_U32 && range_value.end == HELPER_RANGE_NONE_U32 {
+                    match range_value.start == HELPER_RANGE_NONE_U32 && range_value.end == HELPER_RANGE_NONE_U32 {
                         true -> WasmHelperLookupOutcome {
                                 found: false,
                                 start: HELPER_RANGE_NONE_U32,
@@ -594,5 +622,6 @@ public machine wasm_helper_ranges_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }

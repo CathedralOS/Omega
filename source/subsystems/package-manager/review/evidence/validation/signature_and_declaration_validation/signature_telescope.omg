@@ -33,7 +33,7 @@ public machine matches_normalized_lifetime_partition(
     arguments: @[u32],
     partition: @[u32]
 ) -> bool8 {
-    match arguments.length != partition.length {
+    let outcome: bool8 = match arguments.length != partition.length {
         true -> false,
         false -> {
             mutable first_seen: [u32; 32] = [
@@ -42,7 +42,8 @@ public machine matches_normalized_lifetime_partition(
             ];
             walk(arguments, partition, @mutable first_seen, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine walk(
         arguments: @[u32],
@@ -53,8 +54,9 @@ public machine matches_normalized_lifetime_partition(
     ) -> bool8
         requires arguments.length == partition.length
         requires index <= arguments.length
-        terminates by arguments.length - index {
-        transition index < arguments.length {
+        terminates by arguments.length - index
+    {
+        let outcome: bool8 = match index < arguments.length {
             false -> true,
             true -> {
                 let arg: u32 = arguments[index];
@@ -100,7 +102,8 @@ public machine matches_normalized_lifetime_partition(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_u32(
@@ -109,8 +112,9 @@ public machine matches_normalized_lifetime_partition(
         length: u64
     ) -> bool8
         requires length <= 32u64
-        terminates by length {
-        transition length > 0u64 {
+        terminates by length
+    {
+        let outcome: bool8 = match length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = length - 1u64;
@@ -119,7 +123,8 @@ public machine matches_normalized_lifetime_partition(
                     false -> contains_u32(table, needle, position)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_prefix_u32(
@@ -128,8 +133,9 @@ public machine matches_normalized_lifetime_partition(
         byte_length: u64
     ) -> bool8
         requires byte_length <= slice.length
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: bool8 = match byte_length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = byte_length - 1u64;
@@ -138,7 +144,8 @@ public machine matches_normalized_lifetime_partition(
                     false -> contains_prefix_u32(slice, needle, position)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches_earlier_class(
@@ -149,7 +156,8 @@ public machine matches_normalized_lifetime_partition(
         prefix_len: u64
     ) -> bool8
         requires arguments.length == partition.length
-        requires prefix_len <= arguments.length {
+        requires prefix_len <= arguments.length
+    {
         scan(arguments, partition, class, arg, prefix_len, 0u64)
 
         machine scan(
@@ -163,15 +171,17 @@ public machine matches_normalized_lifetime_partition(
             requires arguments.length == partition.length
             requires prefix_len <= arguments.length
             requires position <= prefix_len
-            terminates by prefix_len - position {
-            transition position < prefix_len {
+            terminates by prefix_len - position
+        {
+            let outcome: bool8 = match position < prefix_len {
                 false -> false,
                 true ->
                     match (partition[position] as u64) == class {
                         true -> arguments[position] == arg,
                         false -> scan(arguments, partition, class, arg, prefix_len, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -184,7 +194,7 @@ public machine lookup_static_kind(
     scope_idx: u64,
     ordinal: u64
 ) -> u8 {
-    match scope_idx >= scopes.length {
+    transition scope_idx >= scopes.length {
         true -> 0u8,
         false -> walk(scopes, binders, scope_idx, ordinal)
     }
@@ -196,11 +206,12 @@ public machine lookup_static_kind(
         ordinal: u64
     ) -> u8
         requires cur_idx < scopes.length
-        terminates by cur_idx {
+        terminates by cur_idx
+    {
         let sc: ScopeFrame = scopes[cur_idx];
-        match ordinal < sc.static_offset {
+        let outcome: u8 = match ordinal < sc.static_offset {
             true -> {
-                transition sc.has_outer && sc.outer_idx < cur_idx {
+                match sc.has_outer && sc.outer_idx < cur_idx {
                     false -> 0u8,
                     true -> walk(scopes, binders, sc.outer_idx, ordinal)
                 }
@@ -212,7 +223,8 @@ public machine lookup_static_kind(
                     true -> read_binder(binders, sc.first_binder, local)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_binder(
@@ -220,7 +232,7 @@ public machine lookup_static_kind(
         fb: u64,
         local: u64
     ) -> u8 {
-        match fb > 4294967295u64 || local > 4294967295u64 {
+        let outcome: u8 = match fb > 4294967295u64 || local > 4294967295u64 {
             true -> 0u8,
             false -> {
                 let index: u64 = fb + local;
@@ -233,7 +245,8 @@ public machine lookup_static_kind(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -249,15 +262,17 @@ public machine validate_lifetimes(
         position: u64
     ) -> bool8
         requires position <= ordinals.length
-        terminates by ordinals.length - position {
-        transition position < ordinals.length {
+        terminates by ordinals.length - position
+    {
+        let outcome: bool8 = match position < ordinals.length {
             false -> true,
             true ->
                 match (ordinals[position] as u64) >= scope_lifetimes {
                     true -> false,
                     false -> walk(ordinals, scope_lifetimes, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -268,7 +283,7 @@ public machine validate_native_callback_parameters(
     formal_name_ids: @[u32],
     callbacks: @[NativeCallbackParam]
 ) -> u8 {
-    match callbacks.length == 0u64 {
+    let outcome: u8 = match callbacks.length == 0u64 {
         true -> 0u8,
         false ->
             match !is_boundary_role {
@@ -282,7 +297,8 @@ public machine validate_native_callback_parameters(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine walk(
         formal_name_ids: @[u32],
@@ -291,8 +307,9 @@ public machine validate_native_callback_parameters(
         index: u64
     ) -> u8
         requires index <= callbacks.length
-        terminates by callbacks.length - index {
-        transition index < callbacks.length {
+        terminates by callbacks.length - index
+    {
+        let outcome: u8 = match index < callbacks.length {
             false -> 0u8,
             true -> {
                 let cb: NativeCallbackParam = callbacks[index];
@@ -314,7 +331,8 @@ public machine validate_native_callback_parameters(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_formal_name(
@@ -323,8 +341,9 @@ public machine validate_native_callback_parameters(
         byte_length: u64
     ) -> bool8
         requires byte_length <= names.length
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: bool8 = match byte_length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = byte_length - 1u64;
@@ -333,7 +352,8 @@ public machine validate_native_callback_parameters(
                     false -> has_formal_name(names, needle, position)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_prior_callback(
@@ -343,8 +363,9 @@ public machine validate_native_callback_parameters(
         byte_length: u64
     ) -> bool8
         requires byte_length <= callbacks.length
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: bool8 = match byte_length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = byte_length - 1u64;
@@ -354,7 +375,8 @@ public machine validate_native_callback_parameters(
                     false -> has_prior_callback(callbacks, name_id, ordinal, position)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -367,7 +389,7 @@ public machine validate_evidence_parameters(
     scope_lifetimes: u64
 ) -> u8 {
     let impl_count: u64 = count_impl_slots(binder_kinds, 0u64, 0u64);
-    match impl_count != bounds.length {
+    transition impl_count != bounds.length {
         true -> 1u8,
         false -> walk_bounds(bounds, lifetime_pool, scope_lifetimes, 0u64)
     }
@@ -378,8 +400,9 @@ public machine validate_evidence_parameters(
         position: u64
     ) -> u64
         requires position <= binder_kinds.length
-        terminates by binder_kinds.length - position {
-        transition position < binder_kinds.length {
+        terminates by binder_kinds.length - position
+    {
+        let outcome: u64 = match position < binder_kinds.length {
             false -> accumulator,
             true -> {
                 let next_acc: u64 = match binder_kinds[position] == 2u8 && accumulator < 18446744073709551615u64 {
@@ -388,7 +411,8 @@ public machine validate_evidence_parameters(
                 };
                 count_impl_slots(binder_kinds, next_acc, position + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine walk_bounds(
@@ -398,8 +422,9 @@ public machine validate_evidence_parameters(
         index: u64
     ) -> u8
         requires index <= bounds.length
-        terminates by bounds.length - index {
-        transition index < bounds.length {
+        terminates by bounds.length - index
+    {
+        let outcome: u8 = match index < bounds.length {
             false -> 0u8,
             true -> {
                 let row: ConformanceBoundRow = bounds[index];
@@ -416,7 +441,8 @@ public machine validate_evidence_parameters(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_lifetime_slice(
@@ -425,7 +451,7 @@ public machine validate_evidence_parameters(
         count: u64,
         scope_lifetimes: u64
     ) -> bool8 {
-        match start > pool.length || pool.length - start < count {
+        transition start > pool.length || pool.length - start < count {
             true -> false,
             false -> scan(pool, start, start + count, scope_lifetimes)
         }
@@ -438,15 +464,17 @@ public machine validate_evidence_parameters(
         ) -> bool8
             requires current <= end
             requires end <= pool.length
-            terminates by end - current {
-            transition current < end {
+            terminates by end - current
+        {
+            let outcome: bool8 = match current < end {
                 false -> true,
                 true ->
                     match (pool[current] as u64) >= scope_lifetimes {
                         true -> false,
                         false -> scan(pool, current + 1u64, end, scope_lifetimes)
                     }
-            }
+            };
+            outcome
         }
     }
 }

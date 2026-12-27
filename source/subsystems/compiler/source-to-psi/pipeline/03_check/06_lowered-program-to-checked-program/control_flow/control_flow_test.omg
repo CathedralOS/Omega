@@ -12,7 +12,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match actual == expected {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match actual == expected {
         true -> {},
         false -> {
@@ -37,7 +39,8 @@ machine assert_eq_u8(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -48,7 +51,8 @@ machine assert_true(
 
 public machine test_graph_topology_and_dominance()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outer: |g|::DominanceInterval = |g|::DominanceInterval { start: 0, end: 10, depth: 0 };
     let inner: |g|::DominanceInterval = |g|::DominanceInterval { start: 2, end: 8, depth: 1 };
     assert_true(|g|::interval_dominates(outer, inner));
@@ -221,7 +225,8 @@ public machine test_graph_topology_and_dominance()
 
 public machine test_block_invariant_arrivals()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let origins: [|a|::ValueOriginRow; 4] = [
         |a|::ValueOriginRow { kind: |a|::ORIGIN_MACHINE_PARAM, owner_block: 0u64 },
         |a|::ValueOriginRow { kind: |a|::ORIGIN_BLOCK_PARAM, owner_block: 2u64 },
@@ -369,7 +374,8 @@ public machine test_block_invariant_arrivals()
 
 public machine test_rankings_acyclic_and_settle()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|r|::BindingRow; 3] = [
         |r|::BindingRow {
             obligation_id: 10u64,
@@ -593,7 +599,8 @@ public machine test_rankings_acyclic_and_settle()
 
 public machine test_rankings_lexicographic_goal()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let after: [u64; 3] = [101u64, 102u64, 103u64];
     let before: [u64; 3] = [201u64, 202u64, 203u64];
     let zn: |r|::GoalNode = |r|::GoalNode { kind: 0u8, left: 0u64, right: 0u64 };
@@ -637,7 +644,8 @@ public machine test_rankings_lexicographic_goal()
 
 public machine test_graph_dag_fast_path_and_self_dominance()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4-block diamond DAG: 1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4 (no backedges).
     let dag_edges: [|g|::EdgeRow; 4] = [
         |g|::EdgeRow { source_block: 1u64, target_block: 2u64 },
@@ -787,7 +795,8 @@ public machine test_graph_dag_fast_path_and_self_dominance()
 
 public machine test_block_dominated_by_entry()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Dominance forest for 3 blocks:
     //   block 1 (entry): [1..4] dominates block 2 ([2..3]).
     //   block 3 (disconnected root): [5..6] is NOT dominated by entry.
@@ -807,7 +816,8 @@ public machine test_block_dominated_by_entry()
 
 public machine test_wired_joins_scope_entrypoints()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // scope::dom_dominates positive + negative twins
     assert_eq_u8(
         match |entrypoints|::joins_dom_dominates(1u64, 10u64, 3u64, 7u64) {
@@ -924,8 +934,9 @@ machine fill_reverse_arrivals_step(
     requires arrivals.length == 24u64
     requires obls.length == 24u64
     requires edge_dests.length == 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             let edge_asc: u64 = index + 1u64;
@@ -936,12 +947,13 @@ machine fill_reverse_arrivals_step(
             edge_dests[index] = 2u64;
             fill_reverse_arrivals_step(incoming, arrivals, obls, edge_dests, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_admit_block_invariant_reverse_arrivals_heapsort()
     satisfies ControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let origins: [|a|::ValueOriginRow; 1] = [|a|::ValueOriginRow { kind: |a|::ORIGIN_MACHINE_PARAM, owner_block: 0u64 }];
     let pred_vals: [u64; 1] = [1u64];
     mutable incoming: [u64; 24];

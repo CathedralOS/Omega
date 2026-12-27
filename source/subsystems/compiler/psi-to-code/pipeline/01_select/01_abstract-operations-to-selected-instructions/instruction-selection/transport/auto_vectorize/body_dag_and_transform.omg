@@ -147,7 +147,7 @@ machine flag_at(
     vreg: u32
 ) -> bool8 {
     let slot: u64 = vreg as u64;
-    match slot < flags.length {
+    transition slot < flags.length {
         true -> flags[slot],
         false -> false
     }
@@ -164,7 +164,7 @@ public machine resolve_memory_place_indexed(
 ) -> OptionalPlace {
     let inst_slot: u64 = inst_id as u64;
     let direct_hit: bool8 = inst_slot < place_by_inst.length && place_by_inst[inst_slot].is_some;
-    match direct_hit {
+    transition direct_hit {
         true -> place_by_inst[inst_slot],
         false -> hop(place_by_inst, vreg_origin_place, copy_or_load0_def, base.root_vreg, 8u64)
     }
@@ -176,8 +176,9 @@ public machine resolve_memory_place_indexed(
         cur_vreg: u32,
         hops_left: u64
     ) -> OptionalPlace
-        terminates by hops_left {
-        transition (hops_left == 0u64) {
+        terminates by hops_left
+    {
+        let outcome: OptionalPlace = match (hops_left == 0u64) {
             true -> place_none(),
             false -> {
                 let cur_slot: u64 = cur_vreg as u64;
@@ -205,7 +206,8 @@ public machine resolve_memory_place_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -216,7 +218,7 @@ machine resolve_base_vreg(
     iv_vreg: u32
 ) -> DescLoadEntry {
     let slot: u64 = vreg as u64;
-    match slot < desc_loads.length && desc_loads[slot].is_some {
+    let outcome: DescLoadEntry = match slot < desc_loads.length && desc_loads[slot].is_some {
         true -> desc_loads[slot],
         false ->
             match !flag_at(loop_defs, vreg) && vreg != iv_vreg {
@@ -227,7 +229,8 @@ machine resolve_base_vreg(
                     },
                 false -> DescLoadEntry { is_some: false, base: base_none(), place: place_none() }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `match_base_plus_index`.
@@ -241,7 +244,7 @@ public machine match_base_plus_index(
     iv_vreg: u32
 ) -> IndexedAddrEntry {
     let first: IndexedAddrEntry = try_pair(lhs_vreg, rhs_vreg, iv_aliases, scaled_iv, desc_loads, loop_defs, iv_vreg);
-    match first.is_some {
+    transition first.is_some {
         true -> first,
         false -> try_pair(rhs_vreg, lhs_vreg, iv_aliases, scaled_iv, desc_loads, loop_defs, iv_vreg)
     }
@@ -258,7 +261,7 @@ public machine match_base_plus_index(
         let idx_slot: u64 = idx_reg as u64;
         let is_iv: bool8 = flag_at(iv_aliases, idx_reg);
         let has_scaled: bool8 = !is_iv && idx_slot < scaled_iv.length && scaled_iv[idx_slot].is_some;
-        match is_iv || has_scaled {
+        let outcome: IndexedAddrEntry = match is_iv || has_scaled {
             false -> IndexedAddrEntry {
                     is_some: false,
                     base: base_none(),
@@ -286,14 +289,15 @@ public machine match_base_plus_index(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine shift_for_elem_size(
     elem_size: u8
 ) -> u8 {
-    match elem_size == 1u8 {
+    let outcome: u8 = match elem_size == 1u8 {
         true -> 0u8,
         false ->
             match elem_size == 2u8 {
@@ -304,7 +308,8 @@ machine shift_for_elem_size(
                         false -> 255u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of backedge `Jump` value-transport binding validation (lines 1410-1426).
@@ -326,8 +331,9 @@ public machine validate_backedge_bindings(
         updated: bool8
     ) -> bool8
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition (index < bindings.length) {
+        terminates by bindings.length - index
+    {
+        let outcome: bool8 = match (index < bindings.length) {
             false -> updated,
             true -> {
                 let right: BackedgeBinding = bindings[index];
@@ -344,7 +350,8 @@ public machine validate_backedge_bindings(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -366,7 +373,8 @@ public machine plan_vector_loop_transform(
     distinct_bases_scratch: @mutable [BasePointerSource]
 ) -> VectorLoopTransformPlan
     requires dag_len <= dag.length
-    requires initial_block_count <= 18446744073709551600u64 {
+    requires initial_block_count <= 18446744073709551600u64
+{
     let load_and_op_counts: BaseCollectState = collect_dag_bases(dag, dag_len, 0u64, distinct_bases_scratch, 0u64, 0u64, 0u64, 0u64);
     let final_base_count: u64 = append_unique_base(distinct_bases_scratch, load_and_op_counts.base_count, dst_base);
     let extra_desc_load: u64 = match final_base_count > load_and_op_counts.base_count && dst_base.kind == BASE_KIND_DESCRIPTOR {
@@ -397,15 +405,17 @@ public machine plan_vector_loop_transform(
         index: u64
     ) -> bool8
         requires count <= bases.length && index <= count
-        terminates by count - index {
-        transition (index < count) {
+        terminates by count - index
+    {
+        let outcome: bool8 = match (index < count) {
             false -> false,
             true ->
                 match base_equal(bases[index], target) {
                     true -> true,
                     false -> base_list_contains(bases, count, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_unique_base(
@@ -414,8 +424,9 @@ public machine plan_vector_loop_transform(
         candidate: BasePointerSource
     ) -> u64
         requires count <= bases.length
-        ensures result <= bases.length {
-        match base_list_contains(@bases[..], count, candidate, 0u64) {
+        ensures result <= bases.length
+    {
+        let outcome: u64 = match base_list_contains(@bases[..], count, candidate, 0u64) {
             true -> count,
             false ->
                 match count < bases.length {
@@ -425,7 +436,8 @@ public machine plan_vector_loop_transform(
                     },
                     false -> count
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_dag_bases(
@@ -441,8 +453,9 @@ public machine plan_vector_loop_transform(
         requires dag_len <= dag.length && node_index <= dag_len
         requires base_count <= bases.length
         ensures result.base_count <= bases.length
-        terminates by dag_len - node_index {
-        transition (node_index < dag_len) {
+        terminates by dag_len - node_index
+    {
+        let outcome: BaseCollectState = match (node_index < dag_len) {
             false -> BaseCollectState {
                     base_count: base_count,
                     desc_loads: desc_loads,
@@ -477,7 +490,8 @@ public machine plan_vector_loop_transform(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

@@ -104,33 +104,35 @@ public machine landed_addr(
 public machine landed_unbounded(
     signed: bool8
 ) -> LandedIntegerType {
-    match signed {
+    let outcome: LandedIntegerType = match signed {
         true -> LandedIntegerType { kind: LANDED_UNBOUNDED_SIGNED, carrier: |ic|::fixed_int_u8() },
         false -> LandedIntegerType {
                 kind: LANDED_UNBOUNDED_UNSIGNED,
                 carrier: |ic|::fixed_int_u8()
             }
-    }
+    };
+    outcome
 }
 
 public machine landed_eq(
     left: LandedIntegerType,
     right: LandedIntegerType
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         true ->
             match left.kind == LANDED_FIXED {
                 true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine landed_from_name(
     name: @[u8]
 ) -> LandedIntegerType {
-    match bytes_eq(name, @NAME_ADDRESS[..]) {
+    let outcome: LandedIntegerType = match bytes_eq(name, @NAME_ADDRESS[..]) {
         true -> landed_addr(),
         false ->
             match name.length == 1u64 && name[0u64] == 105u8 {
@@ -147,13 +149,14 @@ public machine landed_from_name(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine landed_is_signed(
     lt: LandedIntegerType
 ) -> bool8 {
-    match lt.kind {
+    transition lt.kind {
         1u8 -> |ic|::fixed_int_is_signed(lt.carrier),
         3u8 -> true,
         _ -> false
@@ -163,7 +166,7 @@ public machine landed_is_signed(
 public machine landed_bit_width(
     lt: LandedIntegerType
 ) -> OptU64 {
-    match lt.kind {
+    transition lt.kind {
         1u8 -> OptU64 { some: true, value: lt.carrier.width },
         2u8 -> OptU64 { some: true, value: 64u64 },
         _ -> OptU64 { some: false, value: 0u64 }
@@ -177,7 +180,7 @@ public machine landed_admits_i128(
     value: i128
 ) -> bool8 {
     let width: u64 = lt.carrier.width;
-    match {
+    transition {
         lt.kind == LANDED_UNBOUNDED_SIGNED -> true,
         lt.kind == LANDED_UNBOUNDED_UNSIGNED -> value >= 0i128,
         lt.kind == LANDED_ADDR -> value >= 0i128 && value <= 18446744073709551615i128,
@@ -192,8 +195,9 @@ public machine landed_admits_i128(
         bits: u64,
         value: i128
     ) -> bool8
-        requires bits > 0u64 {
-        match {
+        requires bits > 0u64
+    {
+        let outcome: bool8 = match {
             value < 0i128 -> false,
             bits >= 127u64 -> true,
             bits < 64u64 -> value < ((1u64 << bits) as i128),
@@ -202,16 +206,18 @@ public machine landed_admits_i128(
                 let high_bit: u64 = 1u64 << (bits - 64u64);
                 value < ((high_bit as i128) *% 18446744073709551616i128)
             }
-        }
+        };
+        outcome
     }
 
     machine admits_signed_width(
         bits: u64,
         value: i128
     ) -> bool8
-        requires bits > 0u64 && bits < 128u64 {
+        requires bits > 0u64 && bits < 128u64
+    {
         let half_bits: u64 = bits - 1u64;
-        match {
+        let outcome: bool8 = match {
             half_bits == 0u64 -> value >= -1i128 && value <= 0i128,
             half_bits < 64u64 -> {
                 let limit: i128 = (1u64 << half_bits) as i128;
@@ -223,7 +229,8 @@ public machine landed_admits_i128(
                 let limit: i128 = (high_bit as i128) *% 18446744073709551616i128;
                 value >= 0i128 -% limit && value < limit
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -235,7 +242,7 @@ machine default_landing(
 public machine int_lit_from_value(
     value: i64
 ) -> IntegerLiteral {
-    match value >= 0i64 {
+    let outcome: IntegerLiteral = match value >= 0i64 {
         true ->
             IntegerLiteral {
                 is_large: false,
@@ -266,7 +273,8 @@ public machine int_lit_from_value(
                         landing: default_landing()
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine int_lit_zero(
@@ -317,7 +325,7 @@ public machine int_lit_small_eq(
 public machine int_lit_value_i64(
     lit: IntegerLiteral
 ) -> OptI64 {
-    match lit.is_large {
+    let outcome: OptI64 = match lit.is_large {
         true -> OptI64 { some: false, value: 0i64 },
         false ->
             match lit.negative {
@@ -336,13 +344,14 @@ public machine int_lit_value_i64(
                         false -> OptI64 { some: false, value: 0i64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine int_lit_value_u64(
     lit: IntegerLiteral
 ) -> OptU64 {
-    match !lit.is_large && !lit.negative {
+    transition !lit.is_large && !lit.negative {
         true -> OptU64 { some: true, value: lit.magnitude },
         false -> OptU64 { some: false, value: 0u64 }
     }
@@ -352,7 +361,7 @@ public machine int_lit_bits_u64(
     lit: IntegerLiteral
 ) -> OptU64 {
     let as_i: OptI64 = int_lit_value_i64(lit);
-    match as_i.some {
+    let outcome: OptU64 = match as_i.some {
         true -> {
             let bits: u64 = match as_i.value >= 0i64 {
                 true -> as_i.value as u64,
@@ -368,7 +377,8 @@ public machine int_lit_bits_u64(
             OptU64 { some: true, value: bits }
         },
         false -> int_lit_value_u64(lit)
-    }
+    };
+    outcome
 }
 
 machine ascii_radix_digit(
@@ -387,7 +397,7 @@ machine ascii_radix_digit(
                     }
             }
     };
-    match depth < base {
+    transition depth < base {
         true -> depth,
         false -> 255u8
     }
@@ -396,7 +406,7 @@ machine ascii_radix_digit(
 machine ascii_to_lower(
     byte: u8
 ) -> u8 {
-    match byte >= 65u8 && byte <= 90u8 {
+    transition byte >= 65u8 && byte <= 90u8 {
         true -> byte + 32u8,
         false -> byte
     }
@@ -405,8 +415,9 @@ machine ascii_to_lower(
 machine radix_prefix_len(
     radix: u8
 ) -> u64
-    ensures result <= 2u64 {
-    match radix {
+    ensures result <= 2u64
+{
+    transition radix {
         2u8 -> 2u64,
         8u8 -> 2u64,
         16u8 -> 2u64,
@@ -422,14 +433,28 @@ machine count_non_underscore(
     requires byte_index <= bytes.length
     requires count <= byte_index
     ensures result <= bytes.length
-    terminates by bytes.length - byte_index {
+    terminates by bytes.length - byte_index
+{
     transition byte_index < bytes.length {
         false -> count,
-        true ->
-            match bytes[byte_index] == 95u8 {
-                true -> count_non_underscore(bytes, byte_index + 1u64, count),
-                false -> count_non_underscore(bytes, byte_index + 1u64, count + 1u64)
-            }
+        true -> count_non_underscore_advance(bytes, byte_index, count)
+    }
+
+    machine count_non_underscore_advance(
+        bytes: @[u8],
+        byte_index: u64,
+        count: u64
+    ) -> u64
+        requires byte_index <= bytes.length
+        requires count <= byte_index
+        ensures result <= bytes.length
+        terminates by bytes.length - byte_index
+        requires byte_index < bytes.length
+    {
+        transition bytes[byte_index] == 95u8 {
+            true -> count_non_underscore(bytes, byte_index + 1u64, count),
+            false -> count_non_underscore(bytes, byte_index + 1u64, count + 1u64)
+        }
     }
 }
 
@@ -438,7 +463,7 @@ machine write_radix_prefix(
     position: u64,
     radix: u8
 ) -> |cb|::WriteResult {
-    match radix {
+    let outcome: |cb|::WriteResult = match radix {
         2u8 -> {
             let pointer: [u8; 2] = "0b";
             |cb|::write_bytes(out, position, @pointer[..])
@@ -452,7 +477,8 @@ machine write_radix_prefix(
             |cb|::write_bytes(out, position, @prefix[..])
         },
         _ -> |cb|::WriteResult { ok: true, next_pos: position }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_add_radix(
@@ -460,8 +486,9 @@ machine checked_mul_add_radix(
     radix: u8,
     du: u64
 ) -> OptU64
-    requires (radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8) && du < (radix as u64) {
-    match radix {
+    requires (radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8) && du < (radix as u64)
+{
+    let outcome: OptU64 = match radix {
         10u8 ->
             match mag <= 1844674407370955160u64 || (mag == 1844674407370955161u64 && du <= 5u64) {
                 true -> OptU64 { some: true, value: mag * 10u64 + du },
@@ -482,7 +509,8 @@ machine checked_mul_add_radix(
                 true -> OptU64 { some: true, value: (mag << 3u64) | du },
                 false -> OptU64 { some: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // IntegerLiteral::value_bignum and IntegerType::compact_literal. Recover
@@ -522,8 +550,9 @@ public machine integer128(
         saw_digit: bool8
     ) -> Integer128
         requires index <= digits.length && (radix == 2 || radix == 8 || radix == 10 || radix == 16)
-        terminates by digits.length - index {
-        transition {
+        terminates by digits.length - index
+    {
+        let outcome: Integer128 = match {
             index == digits.length ->
                 match saw_digit {
                     true -> finish(value, low, high),
@@ -537,18 +566,19 @@ public machine integer128(
                 let first: u64 = (low % 4294967296u64) * base + (digit as u64);
                 let second: u64 = (low / 4294967296u64) * base + first / 4294967296u64;
                 let carry: u64 = second / 4294967296u64;
-                transition digit < radix && carry < base {
+                match digit < radix && carry < base {
                     false -> Integer128::Invalid,
                     true -> {
                         let upper: OptU64 = checked_mul_add_radix(high, radix, carry);
-                        transition upper.some {
+                        match upper.some {
                             false -> Integer128::Invalid,
                             true -> scan(value, digits, radix, index + 1, (low *% base) +% (digit as u64), upper.value, true)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish(
@@ -558,7 +588,7 @@ public machine integer128(
     ) -> Integer128 {
         let sign: u8 = value.landing.landed_type.carrier.sign;
         let sign_bit: u64 = 9223372036854775808u64;
-        transition {
+        let outcome: Integer128 = match {
             value.is_large != (high != 0) || (high == 0 && low != value.magnitude) -> Integer128::Invalid,
             sign == |ic|::SIGN_UNSIGNED && !value.negative -> Integer128::Bits { low: low, high: high },
             sign != |ic|::SIGN_SIGNED -> Integer128::Invalid,
@@ -571,7 +601,8 @@ public machine integer128(
                 };
                 Integer128::Bits { low: 0u64 -% low, high: 0u64 -% high -% borrow }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -589,10 +620,11 @@ public machine int_lit_digits(
     digits: @[u8]
 ) -> IntegerDigits {
     let valid_radix: bool8 = radix == RADIX_BINARY || radix == RADIX_OCTAL || radix == RADIX_DECIMAL || radix == RADIX_HEXADECIMAL;
-    match !valid_radix {
+    let outcome: IntegerDigits = match !valid_radix {
         true -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
         false -> scan_digits(negative, radix, digits, 0u64, 0u64, true, false, digits.length)
-    }
+    };
+    outcome
 
     machine scan_digits(
         negative: bool8,
@@ -607,49 +639,152 @@ public machine int_lit_digits(
         requires digit_index <= digits.length
         requires first_nonzero_index <= digits.length
         requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
-        terminates by digits.length - digit_index {
+        terminates by digits.length - digit_index
+    {
         transition digit_index < digits.length {
-            true -> {
-                let byte: u8 = digits[digit_index];
-                match byte == 95u8 {
-                    true -> scan_digits(negative, radix, digits, digit_index + 1u64, mag, fits, saw_digit, first_nonzero_index),
-                    false -> {
-                        let depth: u8 = ascii_radix_digit(byte, radix);
-                        match depth < radix {
-                            false -> IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 },
-                            true -> {
-                                let next_nonzero: u64 = match first_nonzero_index == digits.length && byte != 48u8 {
-                                    true -> digit_index,
-                                    false -> first_nonzero_index
-                                };
-                                match fits {
-                                    true -> {
-                                        let next_mag: OptU64 = checked_mul_add_radix(mag, radix, depth as u64);
-                                        match next_mag.some {
-                                            true -> scan_digits(negative, radix, digits, digit_index + 1u64, next_mag.value, true, true, next_nonzero),
-                                            false -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
-                                        }
-                                    },
-                                    false -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
-                                }
-                            }
+            true -> scan_digits_advance(negative, radix, digits, digit_index, mag, fits, saw_digit, first_nonzero_index),
+            false -> scan_digits_finish(negative, radix, digits, digit_index, mag, fits, saw_digit, first_nonzero_index)
+        }
+
+        machine scan_digits_advance(
+            negative: bool8,
+            radix: u8,
+            digits: @[u8],
+            digit_index: u64,
+            mag: u64,
+            fits: bool8,
+            saw_digit: bool8,
+            first_nonzero_index: u64
+        ) -> IntegerDigits
+            requires digit_index <= digits.length
+            requires first_nonzero_index <= digits.length
+            requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
+            terminates by digits.length - digit_index
+            requires digit_index < digits.length
+        {
+            let byte: u8 = digits[digit_index];
+            transition byte == 95u8 {
+                true -> scan_digits(negative, radix, digits, digit_index + 1u64, mag, fits, saw_digit, first_nonzero_index),
+                false -> scan_digits_step_2(negative, radix, digits, digit_index, mag, fits, first_nonzero_index, byte)
+            }
+
+            machine scan_digits_step_2(
+                negative: bool8,
+                radix: u8,
+                digits: @[u8],
+                digit_index: u64,
+                mag: u64,
+                fits: bool8,
+                first_nonzero_index: u64,
+                byte: u8
+            ) -> IntegerDigits
+                requires digit_index <= digits.length
+                requires first_nonzero_index <= digits.length
+                requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
+                terminates by digits.length - digit_index
+                requires digit_index < digits.length
+                requires byte != 95u8
+            {
+                let depth: u8 = ascii_radix_digit(byte, radix);
+                transition depth < radix {
+                    false -> scan_digits_step_3(radix, digits, digit_index, first_nonzero_index, byte, depth),
+                    true -> scan_digits_step_4(negative, radix, digits, digit_index, mag, fits, first_nonzero_index, byte, depth)
+                }
+
+                machine scan_digits_step_3(
+                    radix: u8,
+                    digits: @[u8],
+                    digit_index: u64,
+                    first_nonzero_index: u64,
+                    byte: u8,
+                    depth: u8
+                ) -> IntegerDigits
+                    requires digit_index <= digits.length
+                    requires first_nonzero_index <= digits.length
+                    requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
+                    terminates by digits.length - digit_index
+                    requires digit_index < digits.length
+                    requires byte != 95u8
+                    requires depth >= radix
+                {
+                    IntegerDigits { ok: false, literal: int_lit_zero(), significant_start: 0u64 }
+                }
+
+                machine scan_digits_step_4(
+                    negative: bool8,
+                    radix: u8,
+                    digits: @[u8],
+                    digit_index: u64,
+                    mag: u64,
+                    fits: bool8,
+                    first_nonzero_index: u64,
+                    byte: u8,
+                    depth: u8
+                ) -> IntegerDigits
+                    requires digit_index <= digits.length
+                    requires first_nonzero_index <= digits.length
+                    requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
+                    terminates by digits.length - digit_index
+                    requires digit_index < digits.length
+                    requires byte != 95u8
+                    requires depth < radix
+                {
+                    let next_nonzero: u64 = significant_index(first_nonzero_index, digit_index, digits.length, byte);
+                    let next_mag: OptU64 = match fits {
+                        true -> checked_mul_add_radix(mag, radix, depth as u64),
+                        false -> OptU64 { some: false, value: 0u64 }
+                    };
+                    transition next_mag.some {
+                        true -> scan_digits(negative, radix, digits, digit_index + 1u64, next_mag.value, true, true, next_nonzero),
+                        false -> scan_digits(negative, radix, digits, digit_index + 1u64, 0u64, false, true, next_nonzero)
+                    }
+
+                    machine significant_index(
+                        first: u64,
+                        current: u64,
+                        length: u64,
+                        byte: u8
+                    ) -> u64
+                        requires first <= length, current < length
+                        ensures result <= length
+                    {
+                        transition first == length && byte != 48u8 {
+                            true -> current,
+                            false -> first
                         }
                     }
                 }
-            },
-            false ->
-                IntegerDigits {
-                    ok: saw_digit,
-                    literal: IntegerLiteral {
-                        is_large: !fits,
-                        magnitude: mag,
-                        radix: radix,
-                        negative: negative && (!fits || mag != 0u64),
-                        has_landing: false,
-                        landing: default_landing()
-                    },
-                    significant_start: first_nonzero_index
-                }
+            }
+        }
+
+        machine scan_digits_finish(
+            negative: bool8,
+            radix: u8,
+            digits: @[u8],
+            digit_index: u64,
+            mag: u64,
+            fits: bool8,
+            saw_digit: bool8,
+            first_nonzero_index: u64
+        ) -> IntegerDigits
+            requires digit_index <= digits.length
+            requires first_nonzero_index <= digits.length
+            requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
+            terminates by digits.length - digit_index
+            requires digit_index >= digits.length
+        {
+            IntegerDigits {
+                ok: saw_digit,
+                literal: IntegerLiteral {
+                    is_large: !fits,
+                    magnitude: mag,
+                    radix: radix,
+                    negative: negative && (!fits || mag != 0u64),
+                    has_landing: false,
+                    landing: default_landing()
+                },
+                significant_start: first_nonzero_index
+            }
         }
     }
 }
@@ -661,12 +796,13 @@ public machine int_lit_from_parts(
     large_out: @mutable [u8]
 ) -> IntegerParseResult {
     let parsed: IntegerDigits = int_lit_digits(negative, radix, digits);
-    transition {
+    let outcome: IntegerParseResult = match {
         !parsed.ok -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
         !parsed.literal.is_large -> IntegerParseResult { ok: true, literal: parsed.literal, large_len: 0u64 },
         parsed.significant_start <= digits.length -> emit_large(parsed.literal, digits, parsed.significant_start, large_out),
         _ -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 }
-    }
+    };
+    outcome
 
     machine emit_large(
         literal: IntegerLiteral,
@@ -674,7 +810,8 @@ public machine int_lit_from_parts(
         start_index: u64,
         out: @mutable [u8]
     ) -> IntegerParseResult
-        requires start_index <= digits.length {
+        requires start_index <= digits.length
+    {
         let sign_len: u64 = match literal.negative {
             true -> 1u64,
             false -> 0u64
@@ -682,7 +819,7 @@ public machine int_lit_from_parts(
         let prefix_len: u64 = radix_prefix_len(literal.radix);
         let sig_digits: u64 = count_non_underscore(@digits[start_index..digits.length], 0u64, 0u64);
         let fits_out: bool8 = sign_len <= out.length && prefix_len <= out.length - sign_len && sig_digits <= out.length - sign_len - prefix_len;
-        match !fits_out {
+        let outcome: IntegerParseResult = match !fits_out {
             true -> IntegerParseResult { ok: false, literal: int_lit_zero(), large_len: 0u64 },
             false -> {
                 let first_value: |cb|::WriteResult = match literal.negative {
@@ -704,7 +841,8 @@ public machine int_lit_from_parts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_sig(
@@ -714,22 +852,47 @@ public machine int_lit_from_parts(
         position: u64
     ) -> |cb|::WriteResult
         requires digit_index <= digits.length
-        terminates by digits.length - digit_index {
+        terminates by digits.length - digit_index
+    {
         transition digit_index < digits.length {
-            true -> {
-                let byte: u8 = digits[digit_index];
-                match byte == 95u8 {
-                    true -> copy_sig(digits, digit_index + 1u64, out, position),
-                    false -> {
-                        let wr: |cb|::WriteResult = |cb|::write_byte(out, position, ascii_to_lower(byte));
-                        match wr.ok {
-                            true -> copy_sig(digits, digit_index + 1u64, out, wr.next_pos),
-                            false -> wr
-                        }
-                    }
-                }
-            },
+            true -> copy_sig_advance(digits, digit_index, out, position),
             false -> |cb|::WriteResult { ok: true, next_pos: position }
+        }
+
+        machine copy_sig_advance(
+            digits: @[u8],
+            digit_index: u64,
+            out: @mutable [u8],
+            position: u64
+        ) -> |cb|::WriteResult
+            requires digit_index <= digits.length
+            terminates by digits.length - digit_index
+            requires digit_index < digits.length
+        {
+            let byte: u8 = digits[digit_index];
+            transition byte == 95u8 {
+                true -> copy_sig(digits, digit_index + 1u64, out, position),
+                false -> copy_sig_step_2(digits, digit_index, out, position, byte)
+            }
+
+            machine copy_sig_step_2(
+                digits: @[u8],
+                digit_index: u64,
+                out: @mutable [u8],
+                position: u64,
+                byte: u8
+            ) -> |cb|::WriteResult
+                requires digit_index <= digits.length
+                terminates by digits.length - digit_index
+                requires digit_index < digits.length
+                requires byte != 95u8
+            {
+                let wr: |cb|::WriteResult = |cb|::write_byte(out, position, ascii_to_lower(byte));
+                transition wr.ok {
+                    true -> copy_sig(digits, digit_index + 1u64, out, wr.next_pos),
+                    false -> wr
+                }
+            }
         }
     }
 }
@@ -745,7 +908,7 @@ public machine int_lit_inline_spelling(
     buffer: @mutable [u8]
 ) -> u64 {
     let written: |cb|::WriteResult = int_lit_canonical_spelling(literal, buffer);
-    match written.ok {
+    transition written.ok {
         true -> written.next_pos,
         false -> 0
     }
@@ -756,7 +919,7 @@ public machine int_lit_canonical_spelling(
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
     let valid_radix: bool8 = lit.radix == RADIX_BINARY || lit.radix == RADIX_OCTAL || lit.radix == RADIX_DECIMAL || lit.radix == RADIX_HEXADECIMAL;
-    match lit.is_large || !valid_radix {
+    let outcome: |cb|::WriteResult = match lit.is_large || !valid_radix {
         true -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         false -> {
             mutable temporary: [u8; 64];
@@ -785,7 +948,8 @@ public machine int_lit_canonical_spelling(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fmt_rev(
         value: u64,
@@ -795,40 +959,115 @@ public machine int_lit_canonical_spelling(
     ) -> u64
         requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
         ensures result <= buffer.length
-        terminates by buffer.length - digit_count {
+        terminates by buffer.length - digit_count
+    {
         transition value > 0u64 && digit_count < buffer.length {
-            true -> {
-                match base {
-                    10u64 -> {
-                        let depth: u64 = value % 10u64;
-                        buffer[digit_count] = HEX_LOWER[depth];
-                        fmt_rev(value / 10u64, base, buffer, digit_count + 1u64)
-                    },
-                    16u64 -> {
-                        let delta: u64 = value & 15u64;
-                        buffer[digit_count] = HEX_LOWER[delta];
-                        fmt_rev(value >> 4u64, base, buffer, digit_count + 1u64)
-                    },
-                    2u64 -> {
-                        let difference: u64 = value & 1u64;
-                        buffer[digit_count] = HEX_LOWER[difference];
-                        fmt_rev(value >> 1u64, base, buffer, digit_count + 1u64)
-                    },
-                    _ -> {
-                        let divisor: u64 = value & 7u64;
-                        buffer[digit_count] = HEX_LOWER[divisor];
-                        fmt_rev(value >> 3u64, base, buffer, digit_count + 1u64)
-                    }
-                }
-            },
-            false ->
-                match digit_count == 0u64 {
-                    true -> {
-                        buffer[0u64] = 48u8;
-                        1u64
-                    },
-                    false -> digit_count
-                }
+            true -> fmt_rev_advance(value, base, buffer, digit_count),
+            false -> fmt_rev_finish(value, base, buffer, digit_count)
+        }
+
+        machine fmt_rev_advance(
+            value: u64,
+            base: u64,
+            buffer: @mutable [u8],
+            digit_count: u64
+        ) -> u64
+            requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+            ensures result <= buffer.length
+            terminates by buffer.length - digit_count
+            requires value > 0u64 && digit_count < buffer.length
+        {
+            transition base {
+                10u64 -> fmt_rev_step_2(value, base, buffer, digit_count),
+                16u64 -> fmt_rev_step_3(value, base, buffer, digit_count),
+                2u64 -> fmt_rev_step_4(value, base, buffer, digit_count),
+                _ -> fmt_rev_step_5(value, base, buffer, digit_count)
+            }
+
+            machine fmt_rev_step_2(
+                value: u64,
+                base: u64,
+                buffer: @mutable [u8],
+                digit_count: u64
+            ) -> u64
+                requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+                ensures result <= buffer.length
+                terminates by buffer.length - digit_count
+                requires value > 0u64 && digit_count < buffer.length
+            {
+                let depth: u64 = value % 10u64;
+                buffer[digit_count] = HEX_LOWER[depth];
+                fmt_rev(value / 10u64, base, buffer, digit_count + 1u64)
+            }
+
+            machine fmt_rev_step_3(
+                value: u64,
+                base: u64,
+                buffer: @mutable [u8],
+                digit_count: u64
+            ) -> u64
+                requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+                ensures result <= buffer.length
+                terminates by buffer.length - digit_count
+                requires value > 0u64 && digit_count < buffer.length
+            {
+                let delta: u64 = value & 15u64;
+                buffer[digit_count] = HEX_LOWER[delta];
+                fmt_rev(value >> 4u64, base, buffer, digit_count + 1u64)
+            }
+
+            machine fmt_rev_step_4(
+                value: u64,
+                base: u64,
+                buffer: @mutable [u8],
+                digit_count: u64
+            ) -> u64
+                requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+                ensures result <= buffer.length
+                terminates by buffer.length - digit_count
+                requires value > 0u64 && digit_count < buffer.length
+            {
+                let difference: u64 = value & 1u64;
+                buffer[digit_count] = HEX_LOWER[difference];
+                fmt_rev(value >> 1u64, base, buffer, digit_count + 1u64)
+            }
+
+            machine fmt_rev_step_5(
+                value: u64,
+                base: u64,
+                buffer: @mutable [u8],
+                digit_count: u64
+            ) -> u64
+                requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+                ensures result <= buffer.length
+                terminates by buffer.length - digit_count
+                requires value > 0u64 && digit_count < buffer.length
+            {
+                let divisor: u64 = value & 7u64;
+                buffer[digit_count] = HEX_LOWER[divisor];
+                fmt_rev(value >> 3u64, base, buffer, digit_count + 1u64)
+            }
+        }
+
+        machine fmt_rev_finish(
+            value: u64,
+            base: u64,
+            buffer: @mutable [u8],
+            digit_count: u64
+        ) -> u64
+            requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buffer.length >= 1u64 && digit_count <= buffer.length
+            ensures result <= buffer.length
+            terminates by buffer.length - digit_count
+            requires !(value > 0u64 && digit_count < buffer.length)
+        {
+            let outcome: u64 = match digit_count == 0u64 {
+                true -> {
+                    buffer[0u64] = 48u8;
+                    1u64
+                },
+                false -> digit_count
+            };
+            outcome
         }
     }
 
@@ -839,16 +1078,28 @@ public machine int_lit_canonical_spelling(
         remaining: u64
     ) -> |cb|::WriteResult
         requires remaining <= buffer.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
-            true -> {
-                let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, buffer[remaining - 1u64]);
-                match range_value.ok {
-                    true -> emit_rev(out, range_value.next_pos, buffer, remaining - 1u64),
-                    false -> range_value
-                }
-            },
+            true -> emit_rev_advance(out, position, buffer, remaining),
             false -> |cb|::WriteResult { ok: true, next_pos: position }
+        }
+
+        machine emit_rev_advance(
+            out: @mutable [u8],
+            position: u64,
+            buffer: @[u8],
+            remaining: u64
+        ) -> |cb|::WriteResult
+            requires remaining <= buffer.length
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, buffer[remaining - 1u64]);
+            transition range_value.ok {
+                true -> emit_rev(out, range_value.next_pos, buffer, remaining - 1u64),
+                false -> range_value
+            }
         }
     }
 }
@@ -869,7 +1120,7 @@ const SP_NINFINITY: [u8; 9] = "-infinity";
 public machine float_strip_suffix(
     source: @[u8]
 ) -> FloatSuffixSplit {
-    match source.length >= 3u64 {
+    let outcome: FloatSuffixSplit = match source.length >= 3u64 {
         true -> {
             let count: u64 = source.length;
             let b0: u8 = source[count - 3u64];
@@ -895,7 +1146,8 @@ public machine float_strip_suffix(
                 body_len: trim_trailing_f(source, source.length),
                 landing: FLOAT_FMT_NONE
             }
-    }
+    };
+    outcome
 
     machine trim_trailing_f(
         slice: @[u8],
@@ -903,16 +1155,27 @@ public machine float_strip_suffix(
     ) -> u64
         requires end <= slice.length
         ensures result <= slice.length
-        terminates by end {
+        terminates by end
+    {
         transition end > 0u64 {
-            true -> {
-                let byte: u8 = slice[end - 1u64];
-                match byte == 102u8 || byte == 70u8 {
-                    true -> trim_trailing_f(slice, end - 1u64),
-                    false -> end
-                }
-            },
+            true -> trim_trailing_f_advance(slice, end),
             false -> end
+        }
+
+        machine trim_trailing_f_advance(
+            slice: @[u8],
+            end: u64
+        ) -> u64
+            requires end <= slice.length
+            ensures result <= slice.length
+            terminates by end
+            requires end > 0u64
+        {
+            let byte: u8 = slice[end - 1u64];
+            transition byte == 102u8 || byte == 70u8 {
+                true -> trim_trailing_f(slice, end - 1u64),
+                false -> end
+            }
         }
     }
 }
@@ -920,7 +1183,7 @@ public machine float_strip_suffix(
 public machine float_accepts_decimal_str(
     text: @[u8]
 ) -> bool8 {
-    match text.length == 0u64 {
+    let outcome: bool8 = match text.length == 0u64 {
         true -> false,
         false -> {
             let start: u64 = match text[0u64] == 43u8 || text[0u64] == 45u8 {
@@ -942,7 +1205,8 @@ public machine float_accepts_decimal_str(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine is_special_float(
         text: @[u8]
@@ -962,24 +1226,49 @@ public machine float_accepts_decimal_str(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> parse_whole(slice, byte_index + 1u64, true),
-                    false ->
-                        match byte == 46u8 {
-                            true -> parse_frac(slice, byte_index + 1u64, saw_digit),
-                            false ->
-                                match (byte == 101u8 || byte == 69u8) && saw_digit {
-                                    true -> parse_exp_sign(slice, byte_index + 1u64),
-                                    false -> false
-                                }
-                        }
-                }
-            },
+            true -> parse_whole_advance(slice, byte_index, saw_digit),
             false -> saw_digit
+        }
+
+        machine parse_whole_advance(
+            slice: @[u8],
+            byte_index: u64,
+            saw_digit: bool8
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> parse_whole(slice, byte_index + 1u64, true),
+                false -> parse_whole_step_2(slice, byte_index, saw_digit, byte)
+            }
+
+            machine parse_whole_step_2(
+                slice: @[u8],
+                byte_index: u64,
+                saw_digit: bool8,
+                byte: u8
+            ) -> bool8
+                requires byte_index <= slice.length
+                terminates by slice.length - byte_index
+                requires byte_index < slice.length
+                requires !(byte >= 48u8 && byte <= 57u8)
+            {
+                let outcome: bool8 = match byte == 46u8 {
+                    true -> parse_frac(slice, byte_index + 1u64, saw_digit),
+                    false ->
+                        match (byte == 101u8 || byte == 69u8) && saw_digit {
+                            true -> parse_exp_sign(slice, byte_index + 1u64),
+                            false -> false
+                        }
+                };
+                outcome
+            }
         }
     }
 
@@ -989,20 +1278,44 @@ public machine float_accepts_decimal_str(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> parse_frac(slice, byte_index + 1u64, true),
-                    false ->
-                        match (byte == 101u8 || byte == 69u8) && saw_digit {
-                            true -> parse_exp_sign(slice, byte_index + 1u64),
-                            false -> false
-                        }
-                }
-            },
+            true -> parse_frac_advance(slice, byte_index, saw_digit),
             false -> saw_digit
+        }
+
+        machine parse_frac_advance(
+            slice: @[u8],
+            byte_index: u64,
+            saw_digit: bool8
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> parse_frac(slice, byte_index + 1u64, true),
+                false -> parse_frac_step_2(slice, byte_index, saw_digit, byte)
+            }
+
+            machine parse_frac_step_2(
+                slice: @[u8],
+                byte_index: u64,
+                saw_digit: bool8,
+                byte: u8
+            ) -> bool8
+                requires byte_index <= slice.length
+                terminates by slice.length - byte_index
+                requires byte_index < slice.length
+                requires !(byte >= 48u8 && byte <= 57u8)
+            {
+                transition (byte == 101u8 || byte == 69u8) && saw_digit {
+                    true -> parse_exp_sign(slice, byte_index + 1u64),
+                    false -> false
+                }
+            }
         }
     }
 
@@ -1010,8 +1323,9 @@ public machine float_accepts_decimal_str(
         slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= slice.length {
-        match byte_index < slice.length {
+        requires byte_index <= slice.length
+    {
+        let outcome: bool8 = match byte_index < slice.length {
             true -> {
                 let byte: u8 = slice[byte_index];
                 let next: u64 = match byte == 43u8 || byte == 45u8 {
@@ -1021,7 +1335,8 @@ public machine float_accepts_decimal_str(
                 parse_exp_digits(slice, next, false)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine parse_exp_digits(
@@ -1030,16 +1345,26 @@ public machine float_accepts_decimal_str(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> parse_exp_digits(slice, byte_index + 1u64, true),
-                    false -> false
-                }
-            },
+            true -> parse_exp_digits_advance(slice, byte_index),
             false -> saw_digit
+        }
+
+        machine parse_exp_digits_advance(
+            slice: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> parse_exp_digits(slice, byte_index + 1u64, true),
+                false -> false
+            }
         }
     }
 }
@@ -1048,7 +1373,7 @@ machine float_accepts_decimal_skip_underscores(
     text: @[u8]
 ) -> bool8 {
     let start0: u64 = next_non_underscore(text, 0u64);
-    match start0 < text.length {
+    let outcome: bool8 = match start0 < text.length {
         false -> false,
         true -> {
             let b0: u8 = text[start0];
@@ -1071,7 +1396,8 @@ machine float_accepts_decimal_skip_underscores(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine next_non_underscore(
         slice: @[u8],
@@ -1079,14 +1405,26 @@ machine float_accepts_decimal_skip_underscores(
     ) -> u64
         requires byte_index <= slice.length
         ensures result <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
             false -> byte_index,
-            true ->
-                match slice[byte_index] == 95u8 {
-                    true -> next_non_underscore(slice, byte_index + 1u64),
-                    false -> byte_index
-                }
+            true -> next_non_underscore_advance(slice, byte_index)
+        }
+
+        machine next_non_underscore_advance(
+            slice: @[u8],
+            byte_index: u64
+        ) -> u64
+            requires byte_index <= slice.length
+            ensures result <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            transition slice[byte_index] == 95u8 {
+                true -> next_non_underscore(slice, byte_index + 1u64),
+                false -> byte_index
+            }
         }
     }
 
@@ -1103,18 +1441,44 @@ machine float_accepts_decimal_skip_underscores(
             dst_index: u64
         ) -> bool8
             requires src_index <= source.length && dst_index <= target.length
-            terminates by source.length - src_index {
+            terminates by source.length - src_index
+        {
             transition src_index < source.length {
                 false -> dst_index == target.length,
-                true -> {
-                    let byte: u8 = source[src_index];
-                    match byte == 95u8 {
-                        true -> cmp_skip(source, src_index + 1u64, target, dst_index),
-                        false ->
-                            match dst_index < target.length && byte == target [dst_index] {
-                                true -> cmp_skip(source, src_index + 1u64, target, dst_index + 1u64),
-                                false -> false
-                            }
+                true -> cmp_skip_advance(source, src_index, target, dst_index)
+            }
+
+            machine cmp_skip_advance(
+                source: @[u8],
+                src_index: u64,
+                target: @[u8],
+                dst_index: u64
+            ) -> bool8
+                requires src_index <= source.length && dst_index <= target.length
+                terminates by source.length - src_index
+                requires src_index < source.length
+            {
+                let byte: u8 = source[src_index];
+                transition byte == 95u8 {
+                    true -> cmp_skip(source, src_index + 1u64, target, dst_index),
+                    false -> cmp_skip_step_2(source, src_index, target, dst_index, byte)
+                }
+
+                machine cmp_skip_step_2(
+                    source: @[u8],
+                    src_index: u64,
+                    target: @[u8],
+                    dst_index: u64,
+                    byte: u8
+                ) -> bool8
+                    requires src_index <= source.length && dst_index <= target.length
+                    terminates by source.length - src_index
+                    requires src_index < source.length
+                    requires byte != 95u8
+                {
+                    transition dst_index < target.length && byte == target [dst_index] {
+                        true -> cmp_skip(source, src_index + 1u64, target, dst_index + 1u64),
+                        false -> false
                     }
                 }
             }
@@ -1139,28 +1503,67 @@ machine float_accepts_decimal_skip_underscores(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte == 95u8 {
-                    true -> parse_whole(slice, byte_index + 1u64, saw_digit),
-                    false ->
-                        match byte >= 48u8 && byte <= 57u8 {
-                            true -> parse_whole(slice, byte_index + 1u64, true),
-                            false ->
-                                match byte == 46u8 {
-                                    true -> parse_frac(slice, byte_index + 1u64, saw_digit),
-                                    false ->
-                                        match (byte == 101u8 || byte == 69u8) && saw_digit {
-                                            true -> parse_exp_sign(slice, byte_index + 1u64),
-                                            false -> false
-                                        }
-                                }
-                        }
-                }
-            },
+            true -> parse_whole_advance(slice, byte_index, saw_digit),
             false -> saw_digit
+        }
+
+        machine parse_whole_advance(
+            slice: @[u8],
+            byte_index: u64,
+            saw_digit: bool8
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte == 95u8 {
+                true -> parse_whole(slice, byte_index + 1u64, saw_digit),
+                false -> parse_whole_step_2(slice, byte_index, saw_digit, byte)
+            }
+
+            machine parse_whole_step_2(
+                slice: @[u8],
+                byte_index: u64,
+                saw_digit: bool8,
+                byte: u8
+            ) -> bool8
+                requires byte_index <= slice.length
+                terminates by slice.length - byte_index
+                requires byte_index < slice.length
+                requires byte != 95u8
+            {
+                transition byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_whole(slice, byte_index + 1u64, true),
+                    false -> parse_whole_step_3(slice, byte_index, saw_digit, byte)
+                }
+
+                machine parse_whole_step_3(
+                    slice: @[u8],
+                    byte_index: u64,
+                    saw_digit: bool8,
+                    byte: u8
+                ) -> bool8
+                    requires byte_index <= slice.length
+                    terminates by slice.length - byte_index
+                    requires byte_index < slice.length
+                    requires byte != 95u8
+                    requires !(byte >= 48u8 && byte <= 57u8)
+                {
+                    let outcome: bool8 = match byte == 46u8 {
+                        true -> parse_frac(slice, byte_index + 1u64, saw_digit),
+                        false ->
+                            match (byte == 101u8 || byte == 69u8) && saw_digit {
+                                true -> parse_exp_sign(slice, byte_index + 1u64),
+                                false -> false
+                            }
+                    };
+                    outcome
+                }
+            }
         }
     }
 
@@ -1170,24 +1573,62 @@ machine float_accepts_decimal_skip_underscores(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte == 95u8 {
-                    true -> parse_frac(slice, byte_index + 1u64, saw_digit),
-                    false ->
-                        match byte >= 48u8 && byte <= 57u8 {
-                            true -> parse_frac(slice, byte_index + 1u64, true),
-                            false ->
-                                match (byte == 101u8 || byte == 69u8) && saw_digit {
-                                    true -> parse_exp_sign(slice, byte_index + 1u64),
-                                    false -> false
-                                }
-                        }
-                }
-            },
+            true -> parse_frac_advance(slice, byte_index, saw_digit),
             false -> saw_digit
+        }
+
+        machine parse_frac_advance(
+            slice: @[u8],
+            byte_index: u64,
+            saw_digit: bool8
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte == 95u8 {
+                true -> parse_frac(slice, byte_index + 1u64, saw_digit),
+                false -> parse_frac_step_2(slice, byte_index, saw_digit, byte)
+            }
+
+            machine parse_frac_step_2(
+                slice: @[u8],
+                byte_index: u64,
+                saw_digit: bool8,
+                byte: u8
+            ) -> bool8
+                requires byte_index <= slice.length
+                terminates by slice.length - byte_index
+                requires byte_index < slice.length
+                requires byte != 95u8
+            {
+                transition byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_frac(slice, byte_index + 1u64, true),
+                    false -> parse_frac_step_3(slice, byte_index, saw_digit, byte)
+                }
+
+                machine parse_frac_step_3(
+                    slice: @[u8],
+                    byte_index: u64,
+                    saw_digit: bool8,
+                    byte: u8
+                ) -> bool8
+                    requires byte_index <= slice.length
+                    terminates by slice.length - byte_index
+                    requires byte_index < slice.length
+                    requires byte != 95u8
+                    requires !(byte >= 48u8 && byte <= 57u8)
+                {
+                    transition (byte == 101u8 || byte == 69u8) && saw_digit {
+                        true -> parse_exp_sign(slice, byte_index + 1u64),
+                        false -> false
+                    }
+                }
+            }
         }
     }
 
@@ -1195,9 +1636,10 @@ machine float_accepts_decimal_skip_underscores(
         slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= slice.length {
+        requires byte_index <= slice.length
+    {
         let sign_pos: u64 = next_non_underscore(slice, byte_index);
-        match sign_pos < slice.length {
+        let outcome: bool8 = match sign_pos < slice.length {
             true -> {
                 let byte: u8 = slice[sign_pos];
                 let next: u64 = match byte == 43u8 || byte == 45u8 {
@@ -1207,7 +1649,8 @@ machine float_accepts_decimal_skip_underscores(
                 parse_exp_digits(slice, next, false)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine parse_exp_digits(
@@ -1216,20 +1659,43 @@ machine float_accepts_decimal_skip_underscores(
         saw_digit: bool8
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition byte_index < slice.length {
-            true -> {
-                let byte: u8 = slice[byte_index];
-                match byte == 95u8 {
-                    true -> parse_exp_digits(slice, byte_index + 1u64, saw_digit),
-                    false ->
-                        match byte >= 48u8 && byte <= 57u8 {
-                            true -> parse_exp_digits(slice, byte_index + 1u64, true),
-                            false -> false
-                        }
-                }
-            },
+            true -> parse_exp_digits_advance(slice, byte_index, saw_digit),
             false -> saw_digit
+        }
+
+        machine parse_exp_digits_advance(
+            slice: @[u8],
+            byte_index: u64,
+            saw_digit: bool8
+        ) -> bool8
+            requires byte_index <= slice.length
+            terminates by slice.length - byte_index
+            requires byte_index < slice.length
+        {
+            let byte: u8 = slice[byte_index];
+            transition byte == 95u8 {
+                true -> parse_exp_digits(slice, byte_index + 1u64, saw_digit),
+                false -> parse_exp_digits_step_2(slice, byte_index, byte)
+            }
+
+            machine parse_exp_digits_step_2(
+                slice: @[u8],
+                byte_index: u64,
+                byte: u8
+            ) -> bool8
+                requires byte_index <= slice.length
+                terminates by slice.length - byte_index
+                requires byte_index < slice.length
+                requires byte != 95u8
+            {
+                transition byte >= 48u8 && byte <= 57u8 {
+                    true -> parse_exp_digits(slice, byte_index + 1u64, true),
+                    false -> false
+                }
+            }
         }
     }
 }
@@ -1245,7 +1711,7 @@ public machine float_lit_parse_normalize(
     };
     let body: @[u8] = @source[..blen];
     let stripped_len: u64 = count_non_underscore(body, 0u64, 0u64);
-    match stripped_len <= out.length && float_accepts_decimal_skip_underscores(body) {
+    let outcome: FloatParseResult = match stripped_len <= out.length && float_accepts_decimal_skip_underscores(body) {
         false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 },
         true -> {
             let wr: |cb|::WriteResult = strip_underscores(body, 0u64, out, 0u64);
@@ -1254,7 +1720,8 @@ public machine float_lit_parse_normalize(
                 false -> FloatParseResult { ok: false, landing: FLOAT_FMT_NONE, text_len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 
     machine strip_underscores(
         source: @[u8],
@@ -1263,22 +1730,47 @@ public machine float_lit_parse_normalize(
         position: u64
     ) -> |cb|::WriteResult
         requires byte_index <= source.length
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         transition byte_index < source.length {
-            true -> {
-                let byte: u8 = source[byte_index];
-                match byte == 95u8 {
-                    true -> strip_underscores(source, byte_index + 1u64, out, position),
-                    false -> {
-                        let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, byte);
-                        match range_value.ok {
-                            true -> strip_underscores(source, byte_index + 1u64, out, range_value.next_pos),
-                            false -> range_value
-                        }
-                    }
-                }
-            },
+            true -> strip_underscores_advance(source, byte_index, out, position),
             false -> |cb|::WriteResult { ok: true, next_pos: position }
+        }
+
+        machine strip_underscores_advance(
+            source: @[u8],
+            byte_index: u64,
+            out: @mutable [u8],
+            position: u64
+        ) -> |cb|::WriteResult
+            requires byte_index <= source.length
+            terminates by source.length - byte_index
+            requires byte_index < source.length
+        {
+            let byte: u8 = source[byte_index];
+            transition byte == 95u8 {
+                true -> strip_underscores(source, byte_index + 1u64, out, position),
+                false -> strip_underscores_step_2(source, byte_index, out, position, byte)
+            }
+
+            machine strip_underscores_step_2(
+                source: @[u8],
+                byte_index: u64,
+                out: @mutable [u8],
+                position: u64,
+                byte: u8
+            ) -> |cb|::WriteResult
+                requires byte_index <= source.length
+                terminates by source.length - byte_index
+                requires byte_index < source.length
+                requires byte != 95u8
+            {
+                let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, byte);
+                transition range_value.ok {
+                    true -> strip_underscores(source, byte_index + 1u64, out, range_value.next_pos),
+                    false -> range_value
+                }
+            }
         }
     }
 }
@@ -1287,7 +1779,7 @@ public machine negated_float_spelling(
     spelling: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    match spelling.length > 0u64 && spelling[0u64] == 45u8 {
+    let outcome: |cb|::WriteResult = match spelling.length > 0u64 && spelling[0u64] == 45u8 {
         true -> |cb|::write_bytes(out, 0u64, @spelling[1u64..spelling.length]),
         false -> {
             let has_plus: bool8 = spelling.length > 0u64 && spelling[0u64] == 43u8;
@@ -1307,7 +1799,8 @@ public machine negated_float_spelling(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluated_constant_has_encoding(

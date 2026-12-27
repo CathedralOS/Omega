@@ -36,18 +36,20 @@ public machine absent_main(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     let name: @[u8] = "main.omg";
     let start: u64 = |src|::append_bytes(path, 0, prefix);
     let end: u64 = |src|::append_bytes(path, start, name);
-    transition {
+    let outcome: bool8 = match {
         inventory.count != 0 || prefix.length == 0 || start != prefix.length || end <= start || end > path.length || end - start != name.length -> false,
         _ ->
             match blocks? |staged|::metadata(@path[..end]) {
                 |fs|::MetadataResult::Error { kind } -> kind in |fs|::ErrorKind::NotFound,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine retain(
@@ -60,14 +62,15 @@ public machine retain(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let name: @[u8] = "main.omg";
     let start: u64 = |src|::append_bytes(@mutable subject.path[..], 0, prefix);
     let end: u64 = |src|::append_bytes(@mutable subject.path[..], start, name);
     subject.source.used = 0;
     subject.source.product = true;
     subject.prefix_len = start;
-    transition start == prefix.length && end >= start && end - start == name.length {
+    match start == prefix.length && end >= start && end - start == name.length {
         false -> {},
         true -> {
             match blocks? |hosted_imports|::read_file(inventory, prefix, name, subject_bytes, @mutable subject.source, 0) {
@@ -77,7 +80,7 @@ public machine retain(
                 _ -> {}
             }
         }
-    }
+    };
 }
 
 // Only a completed, closed Build can select this independent source. A
@@ -93,7 +96,8 @@ public machine select(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |planner|::manifest_init(@mutable subject.manifest);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     subject.manifest.free_build_machine_count = entries.free_build_machine_count;
@@ -101,7 +105,7 @@ public machine select(
     subject.manifest.declares_build_plan = entries.declares_build_plan;
     subject.manifest.authored_entry = entries.authored_entry;
     subject.manifest.has_malformed_statement = entries.malformed;
-    transition {
+    let outcome: bool8 = match {
         request.run_tests || request.compare_tests || entries.free_main_machine_count != 0 -> false,
         subject.absent && subject.path_len != 0 -> false,
         !subject.absent && (subject.path_len == 0 || subject.path_len > subject.path.length) -> false,
@@ -123,5 +127,6 @@ public machine select(
             subject.plan.status == |planner|::PLAN_OK && |returned|::uses_default_proof_limit(@subject.plan) && subject.plan.selected_target_profile == target
                 && !subject.plan.default_main_slot.exists && subject.plan.binding_count == 0 && subject.plan.product_kind == subject.manifest.product_kind
         }
-    }
+    };
+    outcome
 }

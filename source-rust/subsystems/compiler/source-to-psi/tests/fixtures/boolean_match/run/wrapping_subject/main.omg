@@ -3,8 +3,9 @@ machine main() -> bool8 {
 }
 
 machine choose(raw: u64) -> bool8 {
-    match ((raw >> 1u64) -% 32768u64) != 0u64 {
+    let selected: bool8 = match ((raw >> 1u64) -% 32768u64) != 0u64 {
         true -> true,
         false -> false,
-    }
+    };
+    selected
 }

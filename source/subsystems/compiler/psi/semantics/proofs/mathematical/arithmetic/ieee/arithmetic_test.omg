@@ -11,8 +11,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nan_val: |imo|::IeeeMeaning = |ibl|::ieee_nan();
     let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_pos_inf();
     let neg_inf: |imo|::IeeeMeaning = |ibl|::ieee_neg_inf();
@@ -74,7 +76,8 @@ public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
 
 public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact widening Binary32 -> Binary64 and narrow(widen(x)) == x roundtrip.
     let min_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1u32);
     let mid_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(65541u32); // 0x0001_0005
@@ -124,7 +127,8 @@ public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
 
 public machine test_ieee_rounded_arithmetic()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f64_fmt: u8 = |ibl|::IEEE_FMT_BINARY64;
     let f32_fmt: u8 = |ibl|::IEEE_FMT_BINARY32;
     let rne: u8 = |ibl|::IEEE_DIR_RNE;
@@ -223,7 +227,8 @@ public machine test_ieee_rounded_arithmetic()
 
 public machine test_signed_zero_laws()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let third_value: |imo|::IeeeMeaning = |ibl|::ieee_pos_zero();
     let one: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64);
     require_true(|imo|::ieee_lt(third_value, one) && |imo|::ieee_eq(third_value, third_value));
@@ -235,7 +240,8 @@ public machine test_signed_zero_laws()
 
 public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|ibl|::verify_bitlist_split_prepend_roundtrip(305419896u64, 16u8));
 
     let nan_val: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9221120237041090560u64);
@@ -269,7 +275,8 @@ public machine test_ieee_order_laws_and_bitlist_roundtrip_semantics()
 
 public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pos_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(0u64);
     let neg_zero_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(9223372036854775808u64);
     let one_64: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(4607182418800017408u64); // 1.0f64
@@ -357,7 +364,8 @@ public machine test_ieee_div_and_sqrt_match_ieee754_with_witness_verification()
 
 public machine test_ieee_div_rounds_at_the_range_limits()
     satisfies IeeeArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let field_value: u8 = |ibl|::IEEE_FMT_BINARY64;
     let smallest: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f64_bits(1);
     let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(smallest);
@@ -379,7 +387,8 @@ public machine test_ieee_div_rounds_at_the_range_limits()
 machine check_sign(
     value: |imo|::IeeeMeaning
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(value);
     let magnitude: |imo|::IeeeMeaning = |ibl|::ieee_abs(value);
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_negate(negative), value));
@@ -392,7 +401,8 @@ machine check_copysign(
     value: |imo|::IeeeMeaning,
     sign: |imo|::IeeeMeaning
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let negative: |imo|::IeeeMeaning = |ibl|::ieee_negate(value);
     let copied: |imo|::IeeeMeaning = |ibl|::ieee_copysign(value, sign);
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_copysign(value, value), value));
@@ -404,7 +414,8 @@ machine check_copysign(
 machine check_special_values(
     format: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let nan: |imo|::IeeeMeaning = |ibl|::ieee_nan();
     let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_pos_inf();
     let neg_inf: |imo|::IeeeMeaning = |ibl|::ieee_neg_inf();
@@ -426,7 +437,8 @@ machine check_special_values(
 machine check_roundtrip(
     value: |imo|::IeeeMeaning
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let wide: |imo|::IeeeMeaning = |ibl|::ieee_widen_32_to_64(value);
     require_true(|ibl|::ieee_meaning_structural_eq(|ibl|::ieee_narrow_64_to_32(wide), value));
 }

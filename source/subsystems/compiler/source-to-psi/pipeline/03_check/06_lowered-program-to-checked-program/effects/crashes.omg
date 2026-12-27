@@ -44,7 +44,7 @@ public machine compose_crash_goal(
     coverage_kind: u64,
     coverage_id: u64
 ) -> ComposedGoal {
-    match guard_kind == GUARD_UNLESS {
+    let outcome: ComposedGoal = match guard_kind == GUARD_UNLESS {
         true ->
             match coverage_kind == PROP_TRUTH {
                 true -> ComposedGoal {
@@ -147,7 +147,8 @@ public machine compose_crash_goal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_cause_routes_loop(
@@ -160,8 +161,9 @@ machine scan_cause_routes_loop(
     requires route_count <= routes.length
     requires index <= route_count
     requires found_count <= index
-    terminates by route_count - index {
-    match index < route_count {
+    terminates by route_count - index
+{
+    let outcome: RouteLookupOut = match index < route_count {
         false -> RouteLookupOut {
                 may_crash: found_count > 0u64,
                 unconditional: false,
@@ -183,7 +185,8 @@ machine scan_cause_routes_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass crash route lookup for `cause`, short-circuiting immediately when
@@ -193,6 +196,7 @@ public machine find_cause_route_summary(
     route_count: u64,
     cause: u64
 ) -> RouteLookupOut
-    requires route_count <= routes.length {
+    requires route_count <= routes.length
+{
     scan_cause_routes_loop(routes, route_count, cause, 0u64, 0u64)
 }

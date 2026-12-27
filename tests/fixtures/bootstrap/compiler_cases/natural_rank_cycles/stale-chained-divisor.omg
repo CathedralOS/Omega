@@ -3,12 +3,17 @@ machine main() -> u8 {
     machine step(x: u64) -> u8 terminates by x {
         mutable k: u64 = 1;
         transition x > 0 && k > 0 {
-            true -> {
-                let saved: u64 = x / k;
-                k = 2;
-                match k >= 2 { true -> step(saved - 0), _ -> 7 }
-            },
+            true -> step_advance(x, k),
             _ -> 42
         }
+
+        machine step_advance(x: u64, initial_k: u64) -> u8 terminates by x
+            requires x > 0 && k > 0 {
+            mutable k: u64 = initial_k;
+
+                let saved: u64 = x / k;
+                k = 2;
+                transition k >= 2 { true -> step(saved - 0), _ -> 7 }
+            }
     }
 }

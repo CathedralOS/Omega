@@ -46,7 +46,8 @@ public machine explicit(
     selection: @mutable SourceSelection,
     length: u64
 )
-    requires length <= SRC_MAX_FILES {
+    requires length <= SRC_MAX_FILES
+{
     selection.kind = SEL_EXPLICIT;
     selection.flag_len = length;
 }
@@ -56,7 +57,8 @@ public machine set(
     index: u64,
     active: bool8
 )
-    requires index < SRC_MAX_FILES {
+    requires index < SRC_MAX_FILES
+{
     selection.flags[index] = active;
 }
 
@@ -64,7 +66,8 @@ public machine active(
     selection: @SourceSelection,
     index: u64
 ) -> bool8
-    requires index < SRC_MAX_FILES {
+    requires index < SRC_MAX_FILES
+{
     selection.flags[index]
 }
 
@@ -138,14 +141,15 @@ public machine reset_roots(
         index: u64
     )
         requires index <= flags.length
-        terminates by flags.length - index {
-        transition index < flags.length {
+        terminates by flags.length - index
+    {
+        match index < flags.length {
             true -> {
                 flags[index] = false;
                 clear_implementations(flags, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -156,14 +160,15 @@ public machine retain_namespace(
     start: u64,
     end: u64
 ) -> bool8 {
-    transition slot > 0 && slot <= roots.namespaces.length && start < end {
+    let outcome: bool8 = match slot > 0 && slot <= roots.namespaces.length && start < end {
         false -> false,
         true -> {
             roots.namespaces[slot - 1] = SourceNamespace { source_id: source_id, name_start: start, name_end: end };
             roots.namespace_count = slot;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine deferred(
@@ -200,7 +205,8 @@ public machine namespace_at(
     roots: @SourceRoots,
     index: u64
 ) -> Namespace
-    requires index < SRC_MAX_FILES {
+    requires index < SRC_MAX_FILES
+{
     let row: SourceNamespace = roots.namespaces[index];
     Namespace {
         source_id: row.source_id,

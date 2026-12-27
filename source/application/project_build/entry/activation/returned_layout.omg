@@ -28,9 +28,9 @@ machine child(
     field: |catalog|::NamedField
 ) -> Home {
     let absent: Home = Home { .. };
-    transition field {
+    let outcome: Home = match field {
         |catalog|::NamedField::Found { value } -> {
-            transition {
+            match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
                 (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
                 _ ->
@@ -46,7 +46,8 @@ machine child(
             }
         },
         _ -> absent
-    }
+    };
+    outcome
 }
 
 machine scalar(
@@ -57,7 +58,7 @@ machine scalar(
     boolean: bool8
 ) -> Scalar {
     let absent: Scalar = Scalar { .. };
-    transition field {
+    let outcome: Scalar = match field {
         |catalog|::NamedField::Found { value } -> {
             let width: u16 = match value.field_type {
                 |fields|::FieldType::Scalar { value as carrier } ->
@@ -68,7 +69,7 @@ machine scalar(
                     },
                 _ -> 0
             };
-            transition {
+            match {
                 width == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
                 _ -> {
                     let tag: u8 = match payload {
@@ -77,7 +78,7 @@ machine scalar(
                     };
                     let path: |storage|::PathKey = |storage|::path_append(parent.path, tag, value.header.identity as u64);
                     let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, parent.root, path);
-                    transition {
+                    match {
                         // Ordinary zeroed record fields are implicit. The interpreter
                         // always materializes a selected case's scalar payloads.
                         !cell.found -> Scalar { present: !payload, bits: 0 },
@@ -90,7 +91,8 @@ machine scalar(
             }
         },
         _ -> absent
-    }
+    };
+    outcome
 }
 
 machine placement(
@@ -103,10 +105,10 @@ machine placement(
 ) -> bool8 {
     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root, home.path);
     let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
-    transition selected {
+    let outcome: bool8 = match selected {
         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
             let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
-            transition {
+            match {
                 !active.found || active.case_id == 0 -> false,
                 field_count == 1 && |views|::view_bytes_equal(semantic, label, "At") -> {
                     let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
@@ -117,7 +119,7 @@ machine placement(
                     let offset: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "offset"), true, false);
                     let width: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "width"), true, false);
                     let value: Scalar = scalar(vm, home, |catalog|::find_case_field(semantic, identities, selected, "value"), true, false);
-                    transition offset.present && width.present && value.present {
+                    match offset.present && width.present && value.present {
                         false -> false,
                         true -> {
                             destination.representation = |layout|::FieldPlan::CaseTag { offset: offset.bits, width: width.bits, value: value.bits };
@@ -149,7 +151,8 @@ machine placement(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine entries(
@@ -163,8 +166,9 @@ machine entries(
     index: u64
 ) -> bool8
     requires index <= output.length
-    terminates by output.length - index {
-    transition index == output.length {
+    terminates by output.length - index
+{
+    let outcome: bool8 = match index == output.length {
         true -> true,
         false -> {
             let item: Home = Home {
@@ -174,7 +178,7 @@ machine entries(
             };
             let key: Scalar = scalar(vm, item, |catalog|::find_field(semantic, identities, records, element, "key"), false, false);
             let plan: Home = child(item, |catalog|::find_field(semantic, identities, records, element, "representation"));
-            transition {
+            match {
                 !key.present || plan.type_id == 0 || !placement(semantic, identities, records, vm, plan, @mutable output[index]) -> false,
                 _ -> {
                     output[index].key = key.bits;
@@ -182,7 +186,8 @@ machine entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller supplies the selected entry's admitted contract and catalog.
@@ -197,14 +202,14 @@ public machine read(
 ) -> bool8 {
     output.entry_count = 0;
     output.align = 0;
-    transition vm.entry_result {
+    let outcome: bool8 = match vm.entry_result {
         |storage|::EntryResult::Structural { binding } -> {
             let home: Home = Home {
                 root: binding.root_id,
                 type_id: binding.type_id,
                 path: binding.path
             };
-            transition {
+            match {
                 vm.frame_depth != 0 || vm.waiting.call.available || home.root == 0 || home.root > vm.next_root_id -> false,
                 binding.kind != |storage|::PLACE_HOME || binding.access != |tags|::ACCESS_OWNED || home.type_id == 0 -> false,
                 contract.result_tag != |callable|::MACHINE_RESULT_STRUCTURAL || contract.result_structural_type_id != home.type_id -> false,
@@ -216,7 +221,7 @@ public machine read(
                     let dynamic: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "size_is_dynamic"), false, true);
                     let align: Scalar = scalar(vm, home, |catalog|::find_field(semantic, identities, records, home.type_id, "align"), false, false);
                     let length: u64 = count.bits;
-                    transition {
+                    match {
                         array.type_id == 0 || (array.path.len as u64) >= |storage|::MAX_PATH_DEPTH || shape.element == 0 || shape.extent != output.entries.length ->
                             false,
                         !count.present || !size.present || !dynamic.present || !align.present || length > output.entries.length -> false,
@@ -233,5 +238,6 @@ public machine read(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

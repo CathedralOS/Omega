@@ -24,7 +24,7 @@ public machine decode(
 ) -> Decoded {
     let application: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     let trait_name: |wire|::ReadU32 = |wire|::read_u32_le(input, application.offset);
-    transition {
+    let outcome: Decoded = match {
         application.code != |wire|::OK || trait_name.code != |wire|::OK -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
         _ -> {
             let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, trait_name.offset);
@@ -50,7 +50,8 @@ public machine decode(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode(
@@ -61,7 +62,7 @@ public machine encode(
     lifetimes: @[u32],
     requirements: @[u32]
 ) -> |wire|::WireCursor {
-    transition {
+    let outcome: |wire|::WireCursor = match {
         row.has_trait_package && !|wire|::package_has_identity(@row.trait_package) -> |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
         arguments.length > 4294967295 || lifetimes.length > 4294967295 || requirements.length > 4294967295 ->
             |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
@@ -72,7 +73,7 @@ public machine encode(
                 false -> 21
             };
             let size: u64 = fixed + 4 * (arguments.length + lifetimes.length + requirements.length);
-            transition offset <= output.length && size <= output.length - offset {
+            match offset <= output.length && size <= output.length - offset {
                 false -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
                 true -> {
                     let application: |wire|::WireCursor = |wire|::write_u32_le(output, offset, row.application);
@@ -84,5 +85,6 @@ public machine encode(
                 }
             }
         }
-    }
+    };
+    outcome
 }

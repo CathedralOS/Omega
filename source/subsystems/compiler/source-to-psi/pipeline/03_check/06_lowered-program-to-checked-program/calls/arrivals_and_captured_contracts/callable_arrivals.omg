@@ -77,8 +77,9 @@ machine verify_nominals_loop(
     index: u64
 ) -> bool8
     requires index <= 4u64
-    terminates by 4u64 - index {
-    match (index < width.nominal_count) && (index < 4u64) {
+    terminates by 4u64 - index
+{
+    let outcome: bool8 = match (index < width.nominal_count) && (index < 4u64) {
         false -> true,
         true -> {
             let count: NominalPremiseRow = width.nominal_premises[index];
@@ -92,14 +93,15 @@ machine verify_nominals_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -108,7 +110,7 @@ machine saturating_add_u64(
 machine machine_row_verdict_error(
     machine_entry: DischargedMachineRow
 ) -> u64 {
-    match machine_entry.has_other_verdict_err {
+    let outcome: u64 = match machine_entry.has_other_verdict_err {
         true -> 4u64,
         false ->
             match machine_entry.has_use_err {
@@ -123,7 +125,8 @@ machine machine_row_verdict_error(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine aggregate_machines_loop(
@@ -132,8 +135,9 @@ machine aggregate_machines_loop(
     acc_unproved: u64
 ) -> WitnessCheckOutcome
     requires index <= 4u64
-    terminates by 4u64 - index {
-    match (index < width.machine_count) && (index < 4u64) {
+    terminates by 4u64 - index
+{
+    let outcome: WitnessCheckOutcome = match (index < width.machine_count) && (index < 4u64) {
         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved },
         true -> {
             let machine_entry: DischargedMachineRow = width.machines[index];
@@ -158,13 +162,14 @@ machine aggregate_machines_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_witness(
     width: @ArrivalWitnessSpec
 ) -> WitnessCheckOutcome {
-    match width.input_err {
+    let outcome: WitnessCheckOutcome = match width.input_err {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
             match width.nominal_count > 4u64 || width.required_input_count > 4u64 || !verify_nominals_loop(width, 0u64) {
@@ -179,7 +184,8 @@ public machine check_witness(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_all_loop(
@@ -190,8 +196,9 @@ machine check_all_loop(
     first_err: u64
 ) -> WitnessCheckOutcome
     requires index <= witnesses.length
-    terminates by witnesses.length - index {
-    match (index < count) && (index < witnesses.length) {
+    terminates by witnesses.length - index
+{
+    let selected_outcome: WitnessCheckOutcome = match (index < count) && (index < witnesses.length) {
         false ->
             match first_err != 0u64 {
                 true -> WitnessCheckOutcome { status: first_err, unproved_total: 0u64 },
@@ -210,19 +217,21 @@ machine check_all_loop(
             };
             check_all_loop(witnesses, count, index + 1u64, next_acc, next_err)
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine check_all_witnesses(
     witnesses: @[ArrivalWitnessSpec],
     count: u64
 ) -> WitnessCheckOutcome {
-    match count > witnesses.length {
+    let outcome: WitnessCheckOutcome = match count > witnesses.length {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
             match count == 0u64 {
                 true -> WitnessCheckOutcome { status: 0u64, unproved_total: 0u64 },
                 false -> check_all_loop(witnesses, count, 0u64, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }

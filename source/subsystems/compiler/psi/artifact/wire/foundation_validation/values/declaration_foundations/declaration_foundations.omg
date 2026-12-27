@@ -190,15 +190,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match index >= items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index >= items.length {
         true -> false,
         false ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u64(items, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_structural_type(
@@ -214,15 +216,17 @@ public machine has_service(
     index: u64
 ) -> bool8
     requires index <= services.length
-    terminates by services.length - index {
-    match index >= services.length {
+    terminates by services.length - index
+{
+    let outcome: bool8 = match index >= services.length {
         true -> false,
         false ->
             match services[index].service_id == service_id {
                 true -> true,
                 false -> has_service(services, service_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_domain(
@@ -231,15 +235,17 @@ machine find_domain(
     entry_index: u64
 ) -> LookupResult
     requires entry_index <= domains.length
-    terminates by domains.length - entry_index {
-    match entry_index >= domains.length {
+    terminates by domains.length - entry_index
+{
+    let outcome: LookupResult = match entry_index >= domains.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
             match domains[entry_index].id == domain_id {
                 true -> LookupResult { found: true, index: entry_index },
                 false -> find_domain(domains, domain_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_boundary_by_id(
@@ -248,15 +254,17 @@ machine find_boundary_by_id(
     entry_index: u64
 ) -> LookupResult
     requires entry_index <= boundaries.length
-    terminates by boundaries.length - entry_index {
-    match entry_index >= boundaries.length {
+    terminates by boundaries.length - entry_index
+{
+    let outcome: LookupResult = match entry_index >= boundaries.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
             match boundaries[entry_index].id == boundary_id {
                 true -> LookupResult { found: true, index: entry_index },
                 false -> find_boundary_by_id(boundaries, boundary_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_machine_by_id(
@@ -265,15 +273,17 @@ machine find_machine_by_id(
     entry_index: u64
 ) -> LookupResult
     requires entry_index <= machines.length
-    terminates by machines.length - entry_index {
-    match entry_index >= machines.length {
+    terminates by machines.length - entry_index
+{
+    let outcome: LookupResult = match entry_index >= machines.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
             match machines[entry_index].id == machine_id {
                 true -> LookupResult { found: true, index: entry_index },
                 false -> find_machine_by_id(machines, machine_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine require_known_services_slice(
@@ -282,8 +292,9 @@ machine require_known_services_slice(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= service_ids.length {
@@ -294,7 +305,8 @@ machine require_known_services_slice(
                         true -> require_known_services_slice(services, service_ids, start + 1u64, remaining - 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Domain validation ---
@@ -306,8 +318,9 @@ machine check_routes_strictly_increasing(
     has_prev: bool8,
     prev_key: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= routes.length {
@@ -324,7 +337,8 @@ machine check_routes_strictly_increasing(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_route_identities(
@@ -332,8 +346,9 @@ machine check_route_identities(
     start: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= routes.length {
@@ -350,7 +365,8 @@ machine check_route_identities(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_domain_item(
@@ -358,7 +374,7 @@ machine validate_domain_item(
     routes: @[IssuerRoute],
     known_types: @[u64]
 ) -> u32 {
-    match domain.prereqs_well_formed {
+    let outcome: u32 = match domain.prereqs_well_formed {
         false -> ERR_DOMAIN_PREREQUISITES,
         true ->
             match domain.complete_predicate_theory {
@@ -369,7 +385,8 @@ machine validate_domain_item(
                     },
                 false -> validate_domain_routes_and_carrier(domain, routes, known_types)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_domain_routes_and_carrier(
@@ -377,7 +394,7 @@ machine validate_domain_routes_and_carrier(
     routes: @[IssuerRoute],
     known_types: @[u64]
 ) -> u32 {
-    match check_routes_strictly_increasing(routes, domain.route_start, domain.route_count, false, 0u64) {
+    let outcome: u32 = match check_routes_strictly_increasing(routes, domain.route_start, domain.route_count, false, 0u64) {
         false -> ERR_DOMAIN_ROUTES_ORDER,
         true ->
             match check_route_identities(routes, domain.route_start, domain.route_count) {
@@ -400,7 +417,8 @@ machine validate_domain_routes_and_carrier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_domains_loop(
@@ -410,8 +428,9 @@ machine validate_domains_loop(
     index: u64
 ) -> u32
     requires index <= domains.length
-    terminates by domains.length - index {
-    match index >= domains.length {
+    terminates by domains.length - index
+{
+    let outcome: u32 = match index >= domains.length {
         true -> OK,
         false -> {
             let code: u32 = validate_domain_item(domains[index], routes, known_types);
@@ -420,7 +439,8 @@ machine validate_domains_loop(
                 true -> validate_domains_loop(domains, routes, known_types, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_domains(
@@ -446,8 +466,9 @@ machine find_exact_boundary_by_identity(
     first_idx: u64
 ) -> ExactBoundaryMatch
     requires entry_index <= boundaries.length
-    terminates by boundaries.length - entry_index {
-    match entry_index >= boundaries.length {
+    terminates by boundaries.length - entry_index
+{
+    let outcome: ExactBoundaryMatch = match entry_index >= boundaries.length {
         true -> ExactBoundaryMatch { count: matches, index: first_idx },
         false ->
             match boundaries[entry_index].identity == req_identity {
@@ -458,7 +479,8 @@ machine find_exact_boundary_by_identity(
                     },
                 false -> find_exact_boundary_by_identity(boundaries, req_identity, entry_index + 1u64, matches, first_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine slice_is_strictly_increasing(
@@ -468,8 +490,9 @@ machine slice_is_strictly_increasing(
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= items.length {
@@ -486,7 +509,8 @@ machine slice_is_strictly_increasing(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_u64(
@@ -496,8 +520,9 @@ machine slices_equal_u64(
     b_start: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match a_start >= left_slice.length {
@@ -512,7 +537,8 @@ machine slices_equal_u64(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u64(
@@ -521,8 +547,9 @@ machine slice_contains_u64(
     remaining: u64,
     needle: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false ->
             match start >= items.length {
@@ -533,7 +560,8 @@ machine slice_contains_u64(
                         false -> slice_contains_u64(items, start + 1u64, remaining - 1u64, needle)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_slice_contains_u64(
@@ -543,18 +571,19 @@ machine sorted_slice_contains_u64(
     needle: u64
 ) -> bool8
     requires low <= items.length && span <= items.length - low
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < items.length - low {
+            match half <= span_m1 && half < items.length - low {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
                     let value: u64 = items[mid];
-                    transition {
+                    match {
                         value == needle -> true,
                         value < needle -> sorted_slice_contains_u64(items, mid + 1u64, span_m1 - half, needle),
                         _ -> sorted_slice_contains_u64(items, low, half, needle)
@@ -562,7 +591,8 @@ machine sorted_slice_contains_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_in_ceiling(
@@ -574,8 +604,9 @@ machine all_in_ceiling(
     ceil_count: u64
 ) -> bool8
     requires ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match src_start >= source.length {
@@ -586,7 +617,8 @@ machine all_in_ceiling(
                         true -> all_in_ceiling(source, src_start + 1u64, remaining - 1u64, ceil, ceil_start, ceil_count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_covered_by_union(
@@ -600,8 +632,9 @@ machine all_covered_by_union(
     upper_start: u64,
     upper_count: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match ceil_start >= ceil.length {
@@ -630,7 +663,8 @@ machine all_covered_by_union(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Checks sorted_dedup(fixed U upper) == published_ceiling with zero allocation.
@@ -646,7 +680,7 @@ machine reach_union_matches_ceiling(
     ceil_count: u64
 ) -> bool8 {
     // Fast path: empty fixed reach and strictly increasing upper bound.
-    match fixed_count == 0u64 {
+    let outcome: bool8 = match fixed_count == 0u64 {
         true ->
             match upper_count == ceil_count {
                 true ->
@@ -658,7 +692,8 @@ machine reach_union_matches_ceiling(
                 false -> reach_union_matches_ceiling_general(fixed, fixed_start, fixed_count, upper, upper_start, upper_count, ceil, ceil_start, ceil_count)
             },
         false -> reach_union_matches_ceiling_general(fixed, fixed_start, fixed_count, upper, upper_start, upper_count, ceil, ceil_start, ceil_count)
-    }
+    };
+    outcome
 }
 
 machine reach_union_matches_ceiling_general(
@@ -673,7 +708,7 @@ machine reach_union_matches_ceiling_general(
     ceil_count: u64
 ) -> bool8 {
     // sorted_dedup(fixed U upper) == ceil iff ceil is strictly increasing and set-equal to fixed U upper.
-    match ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start {
+    let outcome: bool8 = match ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start {
         false -> false,
         true ->
             match slice_is_strictly_increasing(ceil, ceil_start, ceil_count, false, 0u64) {
@@ -688,7 +723,8 @@ machine reach_union_matches_ceiling_general(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_install_deps_loop(
@@ -701,8 +737,9 @@ machine validate_install_deps_loop(
     entry_index: u64
 ) -> u32
     requires entry_index <= install_deps.length
-    terminates by install_deps.length - entry_index {
-    match entry_index >= install_deps.length {
+    terminates by install_deps.length - entry_index
+{
+    let outcome: u32 = match entry_index >= install_deps.length {
         true -> OK,
         false -> {
             let dep: InstallDependency = install_deps[entry_index];
@@ -756,7 +793,8 @@ machine validate_install_deps_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The wire catalog supplies strictly increasing service IDs. As in the Rust
@@ -805,8 +843,9 @@ machine validate_boundary_requires_loop(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= clauses.length {
@@ -856,7 +895,8 @@ machine validate_boundary_requires_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_boundary_normal_quals_loop(
@@ -867,8 +907,9 @@ machine validate_boundary_normal_quals_loop(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= clauses.length {
@@ -923,7 +964,8 @@ machine validate_boundary_normal_quals_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_boundary_tail(
@@ -934,11 +976,11 @@ machine validate_boundary_tail(
     sync_entries: @[u64]
 ) -> u32 {
     let ceil_code: u32 = require_known_services_slice(services, pub_ceilings, boundary.pub_ceil_start, boundary.pub_ceil_count);
-    transition {
+    let outcome: u32 = match {
         ceil_code != OK -> ceil_code,
         _ -> {
             let fixed: u32 = require_known_services_slice(services, fixed_reaches, boundary.fixed_reach_start, boundary.fixed_reach_count);
-            transition {
+            match {
                 fixed != OK -> fixed,
                 !valid_installation_reach(boundary.kind, boundary.service_reach_is_installation_bound, boundary.fixed_reach_count) ->
                     ERR_BOUNDARY_INSTALL_BOUND_KIND,
@@ -951,7 +993,8 @@ machine validate_boundary_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine valid_installation_reach(
@@ -968,16 +1011,17 @@ public machine validate_service_owner(
     present: bool8,
     owner: u64
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         !present -> OK,
         kind != BOUNDARY_KIND_TRAIT -> ERR_BOUNDARY_NON_TRAIT_OWNER,
         _ -> {
-            transition !has_service(services, owner, 0) {
+            match !has_service(services, owner, 0) {
                 true -> ERR_UNKNOWN_SERVICE,
                 false -> OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_boundary_machine(
@@ -992,7 +1036,7 @@ public machine validate_boundary_machine(
     fixed_reaches: @[u64],
     sync_entries: @[u64]
 ) -> u32 {
-    match boundary.kind > BOUNDARY_KIND_OTHER {
+    let outcome: u32 = match boundary.kind > BOUNDARY_KIND_OTHER {
         true -> ERR_BOUNDARY_INVALID_ATTACHMENT,
         false ->
             match boundary.role > BOUNDARY_ROLE_CONTRACT_EVIDENCE {
@@ -1067,7 +1111,8 @@ public machine validate_boundary_machine(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Provider scalar contract & candidate conformance validation ---
@@ -1079,8 +1124,9 @@ machine struct_params_match(
     m_start: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match b_start >= b_params.length {
@@ -1102,7 +1148,8 @@ machine struct_params_match(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_truth_in_slice(
@@ -1110,8 +1157,9 @@ machine all_truth_in_slice(
     start: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> start <= props.length,
         false ->
             match start >= props.length {
@@ -1122,7 +1170,8 @@ machine all_truth_in_slice(
                         true -> all_truth_in_slice(props, start + 1u64, remaining - 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_non_truth_contained(
@@ -1133,8 +1182,9 @@ machine all_non_truth_contained(
     h_start: u64,
     h_count: u64
 ) -> bool8
-    terminates by n_rem {
-    match n_rem == 0u64 {
+    terminates by n_rem
+{
+    let outcome: bool8 = match n_rem == 0u64 {
         true -> true,
         false ->
             match n_start >= needles.length {
@@ -1151,7 +1201,8 @@ machine all_non_truth_contained(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_scalar_contract(
@@ -1166,7 +1217,7 @@ public machine validate_provider_scalar_contract(
     boundary_scalar_ens: @[u64],
     machine_ensures: @[u64]
 ) -> u32 {
-    match boundary.scalar_param_count == machine_decl.scalar_param_count {
+    let outcome: u32 = match boundary.scalar_param_count == machine_decl.scalar_param_count {
         false -> ERR_PROVIDER_SCALAR_SIG,
         true ->
             match slices_equal_u64(
@@ -1209,7 +1260,8 @@ public machine validate_provider_scalar_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_provider_scalar_clauses(
@@ -1233,7 +1285,7 @@ machine validate_provider_scalar_clauses(
                 boundary.scalar_req_count
             )
     };
-    match reqs_ok {
+    let outcome: u32 = match reqs_ok {
         false -> ERR_PROVIDER_REQUIRES_BEYOND,
         true ->
             match boundary.scalar_ens_count == 0u64 {
@@ -1251,7 +1303,8 @@ machine validate_provider_scalar_clauses(
                         true -> OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_present_bool(
@@ -1259,8 +1312,9 @@ machine all_present_bool(
     start: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= flags.length {
@@ -1271,7 +1325,8 @@ machine all_present_bool(
                         true -> all_present_bool(flags, start + 1u64, remaining - 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sig_param_domains(
@@ -1280,8 +1335,9 @@ machine check_sig_param_domains(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= quals.length {
@@ -1294,7 +1350,8 @@ machine check_sig_param_domains(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_provider_sig_params(
@@ -1305,8 +1362,9 @@ machine check_provider_sig_params(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= sig_params.length {
@@ -1325,14 +1383,15 @@ machine check_provider_sig_params(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_provider_receiving_app(
     candidate: ProviderCandidate,
     recv_region_present: @[bool8]
 ) -> u32 {
-    match candidate.receiving_application == 0u64 {
+    let outcome: u32 = match candidate.receiving_application == 0u64 {
         true ->
             match candidate.declaration_application != 0u64 {
                 true -> ERR_PROVIDER_NO_RECEIVING_APP,
@@ -1355,13 +1414,14 @@ machine check_provider_receiving_app(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_provider_identities(
     candidate: ProviderCandidate
 ) -> u32 {
-    match candidate.requirement_identity == 0u64 {
+    let outcome: u32 = match candidate.requirement_identity == 0u64 {
         true -> ERR_PROVIDER_EMPTY_CANDIDATE_ID,
         false ->
             match candidate.source_req_present {
@@ -1384,7 +1444,8 @@ machine check_provider_identities(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_candidate(
@@ -1408,7 +1469,7 @@ public machine validate_provider_candidate(
     realized_ceilings: @[u64]
 ) -> u32 {
     let app_code: u32 = check_provider_receiving_app(candidate, recv_region_present);
-    match app_code == OK {
+    let outcome: u32 = match app_code == OK {
         false -> app_code,
         true -> {
             let id_code: u32 = check_provider_identities(candidate);
@@ -1488,5 +1549,6 @@ public machine validate_provider_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -19,7 +19,7 @@ public machine encode_carrier_key(
     is_signed: bool8,
     bit_width: u32
 ) -> u32 {
-    match is_signed {
+    transition is_signed {
         true -> bit_width | 2147483648u32,
         false -> bit_width
     }
@@ -37,8 +37,9 @@ machine parse_decimal_width(
     accumulated: u32
 ) -> u32
     requires byte_index <= name_bytes.length
-    terminates by name_bytes.length - byte_index {
-    transition byte_index >= name_bytes.length {
+    terminates by name_bytes.length - byte_index
+{
+    let outcome: u32 = match byte_index >= name_bytes.length {
         true -> accumulated,
         false -> {
             let byte_value: u8 = name_bytes[byte_index];
@@ -56,7 +57,8 @@ machine parse_decimal_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Classify an identifier spelling as a family head (`u`/`i`), standard roster
@@ -65,7 +67,7 @@ machine parse_decimal_width(
 public machine classify_spelled_integer_name(
     name_bytes: @[u8]
 ) -> SpelledIntegerMatch {
-    transition name_bytes.length == 0u64 {
+    let outcome: SpelledIntegerMatch = match name_bytes.length == 0u64 {
         true -> SpelledIntegerMatch {
                 match_kind: SPELLED_KIND_NONE,
                 is_signed: false,
@@ -82,7 +84,7 @@ public machine classify_spelled_integer_name(
                         bit_width: 0u32
                     },
                 true -> {
-                    transition name_bytes.length == 1u64 {
+                    match name_bytes.length == 1u64 {
                         true -> SpelledIntegerMatch {
                                 match_kind: SPELLED_KIND_FAMILY_HEAD,
                                 is_signed: is_signed_prefix,
@@ -129,7 +131,8 @@ public machine classify_spelled_integer_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine keys_strictly_ascending(
@@ -138,15 +141,17 @@ machine keys_strictly_ascending(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= limit && limit <= keys.length
-    terminates by limit - index {
-    transition index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> true,
         false ->
             match keys[index - 1u64] < keys[index] {
                 true -> keys_strictly_ascending(keys, limit, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_keys(
@@ -155,9 +160,10 @@ machine sift_down_keys(
     root_index: u64
 )
     requires heap_len <= keys.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -171,7 +177,7 @@ machine sift_down_keys(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && keys[largest_child] > keys[root_index] {
+            match heap_len - largest_child < heap_len - root_index && keys[largest_child] > keys[root_index] {
                 true -> {
                     let saved_root: u32 = keys[root_index];
                     keys[root_index] = keys[largest_child];
@@ -182,7 +188,7 @@ machine sift_down_keys(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_keys_heap(
@@ -191,15 +197,16 @@ machine build_keys_heap(
     remaining: u64
 )
     requires limit <= keys.length && remaining <= limit
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_keys(keys, limit, node_index);
             build_keys_heap(keys, limit, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_keys_heap(
@@ -207,8 +214,9 @@ machine extract_keys_heap(
     heap_len: u64
 )
     requires heap_len <= keys.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_key: u32 = keys[0u64];
@@ -218,21 +226,22 @@ machine extract_keys_heap(
             extract_keys_heap(keys, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_keys_heapsort(
     keys: @mutable [u32],
     limit: u64
 )
-    requires limit <= keys.length {
+    requires limit <= keys.length
+{
     match limit <= 1u64 {
         true -> {},
         false -> {
             build_keys_heap(keys, limit, limit / 2u64);
             extract_keys_heap(keys, limit)
         }
-    }
+    };
 }
 
 machine compact_sorted_unique_keys(
@@ -243,15 +252,16 @@ machine compact_sorted_unique_keys(
     last_written: u32
 ) -> u64
     requires read_position <= limit && limit <= keys.length
-    terminates by limit - read_position {
-    transition read_position >= limit {
+    terminates by limit - read_position
+{
+    let outcome: u64 = match read_position >= limit {
         true -> write_position,
         false -> {
             let value: u32 = keys[read_position];
             match value == last_written {
                 true -> compact_sorted_unique_keys(keys, limit, read_position + 1u64, write_position, last_written),
                 false -> {
-                    transition write_position >= keys.length {
+                    match write_position >= keys.length {
                         true -> write_position,
                         false -> {
                             keys[write_position] = value;
@@ -261,7 +271,8 @@ machine compact_sorted_unique_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort and deduplicate collected custom carrier keys in place, returning unique count.
@@ -273,10 +284,10 @@ public machine sort_and_deduplicate_carrier_keys(
         true -> count,
         false -> keys.length
     };
-    transition limit <= 1u64 {
+    let outcome: u64 = match limit <= 1u64 {
         true -> limit,
         false -> {
-            transition keys_strictly_ascending(@keys[..], limit, 1u64) {
+            match keys_strictly_ascending(@keys[..], limit, 1u64) {
                 true -> limit,
                 false -> {
                     sort_keys_heapsort(keys, limit);
@@ -285,5 +296,6 @@ public machine sort_and_deduplicate_carrier_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }

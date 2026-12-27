@@ -38,12 +38,12 @@ public machine find_id_row_dense(
     rows: @[IdRow],
     id: u64
 ) -> OptIndex {
-    transition id >= 1u64 {
+    let outcome: OptIndex = match id >= 1u64 {
         true -> {
             let guess: u64 = id - 1u64;
-            transition guess < rows.length {
+            match guess < rows.length {
                 true -> {
-                    transition rows[guess].id == id {
+                    match rows[guess].id == id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> scan(rows, id, 0u64)
                     }
@@ -52,7 +52,8 @@ public machine find_id_row_dense(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[IdRow],
@@ -60,16 +61,18 @@ public machine find_id_row_dense(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= rows.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < rows.length {
             true -> {
-                transition rows[entry_index].id == id {
+                match rows[entry_index].id == id {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(rows, id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,12 +81,12 @@ public machine find_function_dense(
     functions: @[AbstractFunctionRow],
     machine_id: u64
 ) -> OptIndex {
-    transition machine_id >= 1u64 {
+    let outcome: OptIndex = match machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
-            transition guess < functions.length {
+            match guess < functions.length {
                 true -> {
-                    transition functions[guess].machine_id == machine_id {
+                    match functions[guess].machine_id == machine_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> scan(functions, machine_id, 0u64)
                     }
@@ -92,7 +95,8 @@ public machine find_function_dense(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan(
         functions: @[AbstractFunctionRow],
@@ -100,16 +104,18 @@ public machine find_function_dense(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= functions.length
-        terminates by functions.length - entry_index {
-        transition entry_index < functions.length {
+        terminates by functions.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < functions.length {
             true -> {
-                transition functions[entry_index].machine_id == machine_id {
+                match functions[entry_index].machine_id == machine_id {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(functions, machine_id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -119,12 +125,12 @@ public machine find_block_dense(
     blocks: @[AbstractBlockRow],
     block_id: u64
 ) -> OptIndex {
-    transition block_id >= 1u64 {
+    let outcome: OptIndex = match block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
-            transition guess < blocks.length {
+            match guess < blocks.length {
                 true -> {
-                    transition (blocks[guess].block_id as u64) == block_id {
+                    match (blocks[guess].block_id as u64) == block_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> bsearch(blocks, block_id, 0u64, blocks.length)
                     }
@@ -133,7 +139,8 @@ public machine find_block_dense(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine bsearch(
         blocks: @[AbstractBlockRow],
@@ -144,23 +151,24 @@ public machine find_block_dense(
         requires low_index <=
         blocks.length && remaining_span <=
         blocks.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptIndex = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < blocks.length - low_index {
+                match half_span < remaining_span && half_span < blocks.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let mid_id: u64 = blocks[mid].block_id as u64;
-                        transition mid_id == block_id {
+                        match mid_id == block_id {
                             true -> OptIndex { found: true, index: mid },
                             _ -> {
-                                transition mid_id < block_id {
+                                match mid_id < block_id {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
+                                        match next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
                                             true -> bsearch(blocks, block_id, next_low, next_span),
                                             false -> OptIndex { found: false, index: 0u64 }
                                         }
@@ -173,7 +181,8 @@ public machine find_block_dense(
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -191,17 +200,19 @@ public machine plan_operation_count(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: u64 = match index < blocks.length {
             true -> {
                 let count: u64 = blocks[index].op_count as u64;
-                transition count <= 18446744073709551615u64 - accumulator {
+                match count <= 18446744073709551615u64 - accumulator {
                     true -> sum_ops(blocks, index + 1u64, accumulator + count),
                     _ -> 18446744073709551615u64
                 }
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -222,7 +233,7 @@ public machine arrival_parameter(
 ) -> OptIndex {
     let start: u64 = function.blocks_start as u64;
     let count: u64 = function.blocks_len as u64;
-    transition {
+    let outcome: OptIndex = match {
         place == 0u64 || function.entry_block_id == 0u32 -> OptIndex { .. },
         start > blocks.length || count > blocks.length - start -> OptIndex { .. },
         _ -> {
@@ -237,7 +248,8 @@ public machine arrival_parameter(
             );
             scan_blocks(@blocks[start..start + count], parameters, place, function.entry_block_id as u64, 0u64, entrance)
         }
-    }
+    };
+    outcome
 
     machine scan_blocks(
         blocks: @[AbstractBlockRow],
@@ -250,8 +262,9 @@ public machine arrival_parameter(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition {
+        blocks.length - index
+    {
+        let outcome: OptIndex = match {
             search.rejected -> OptIndex { .. },
             index == blocks.length -> {
                 match search.handle == 0u64 {
@@ -273,7 +286,8 @@ public machine arrival_parameter(
                 );
                 scan_blocks(blocks, parameters, place, entry_block, index + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 
     // A zero owner denotes the function entrance. For a block, position
@@ -287,12 +301,12 @@ public machine arrival_parameter(
         owner: u64,
         handle: u64
     ) -> ArrivalSearch {
-        transition {
+        let outcome: ArrivalSearch = match {
             start > parameters.length || count > parameters.length - start -> ArrivalSearch { rejected: true, .. },
             _ -> {
                 let span: @[|calls|::StructuralParamRow] = @parameters[start..start + count];
                 let position: u64 = |calls|::structural_parameter_position(span, place);
-                transition {
+                match {
                     position >= span.length -> ArrivalSearch { handle: handle, .. },
                     handle != 0u64 || owner == entry_block -> ArrivalSearch { rejected: true, .. },
                     owner != 0u64 && (span[position].position as u64) != position -> ArrivalSearch { rejected: true, .. },
@@ -305,7 +319,8 @@ public machine arrival_parameter(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -322,7 +337,8 @@ public machine structural_binding(
         index: u64
     ) -> OptIndex
         requires index <= bindings.length
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         transition {
             parameter_place == 0u64 || index == bindings.length -> OptIndex { .. },
             bindings[index].parameter_place != parameter_place -> scan(bindings, parameter_place, index + 1u64),

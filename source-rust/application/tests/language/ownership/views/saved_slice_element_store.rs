@@ -253,12 +253,17 @@ machine fill(
     requires index <= 4 && byte < 128
     terminates? {
     transition index < 4 {
-        true -> {
-            (@mutable holder.storage as - Ascii)[index] = byte;
-            fill(holder, index + 1, byte)
-        },
+        true -> fill_advance(holder, index, byte),
         false -> {}
     }
+
+    machine fill_advance(holder: @mutable Holder, index: u64, byte: u8)
+    requires index <= 4 && byte < 128
+    terminates?
+        requires index < 4 {
+            (@mutable holder.storage as - Ascii)[index] = byte;
+            fill(holder, index + 1, byte)
+        }
 }
 
 machine main()

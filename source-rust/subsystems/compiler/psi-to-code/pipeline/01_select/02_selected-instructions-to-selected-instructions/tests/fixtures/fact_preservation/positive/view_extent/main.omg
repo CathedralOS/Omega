@@ -6,14 +6,19 @@ machine fill(
     terminates by bytes.length - position
 {
     transition position < bytes.length {
-        true -> {
+        true -> fill_advance(bytes, position),
+        false -> finish(position)
+    }
+
+    machine fill_advance(bytes: @mutable [u8], position: u64) -> u64
+    requires position <= bytes.length
+    terminates by bytes.length - position
+        requires position < bytes.length {
             bytes[position] = 7;
             transition {
                 _ -> fill(bytes, position + 1)
             }
-        },
-        false -> finish(position)
-    }
+        }
 
     machine finish(count: u64) -> u64 {
         count

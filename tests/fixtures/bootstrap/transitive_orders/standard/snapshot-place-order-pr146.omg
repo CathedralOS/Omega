@@ -5,7 +5,7 @@ machine compute_len(base: u64, delta: u64) -> u64
 {
     mutable t: Tape;
     t.length = base + delta;
-    transition {
+    let outcome: u64 = match {
         !touch(@mutable t) -> 0u64,
         t.length < base -> 0u64,
         _ -> {
@@ -14,8 +14,9 @@ machine compute_len(base: u64, delta: u64) -> u64
             t.length = base;
             length
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
-    match compute_len(100u64, 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match compute_len(100u64, 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

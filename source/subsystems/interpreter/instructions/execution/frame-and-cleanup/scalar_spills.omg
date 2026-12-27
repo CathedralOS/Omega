@@ -38,7 +38,8 @@ machine set_b8_sp(
     position: u64,
     value: u8
 ) -> [u8; 8]
-    requires position < 8u64 {
+    requires position < 8u64
+{
     [
         pick_u8_sp(position == 0u64, value, buffer[0u64]),
         pick_u8_sp(position == 1u64, value, buffer[1u64]),
@@ -58,15 +59,17 @@ machine encode_le_sp_loop(
     buffer: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && index <= width
-    terminates by width - index {
-    transition (index == width) {
+    terminates by width - index
+{
+    let outcome: [u8; 8] = match (index == width) {
         true -> buffer,
         false -> {
             let byte: u8 = (bits % 256u64) as u8;
             let next: [u8; 8] = set_b8_sp(buffer, index, byte);
             encode_le_sp_loop(bits / 256u64, width, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `spills::encode`: skips runtime-only identities (addresses, capabilities, etc.)
@@ -77,9 +80,9 @@ public machine encode_spill_scalar(
     raw_bits: u64
 ) -> SpillEncoded {
     let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-    transition {
+    let outcome: SpillEncoded = match {
         kind == SPILL_BOOL -> {
-            transition (raw_bits > 1u64 || bit_width == 0u64 || bit_width > 8u64) {
+            match (raw_bits > 1u64 || bit_width == 0u64 || bit_width > 8u64) {
                 true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
                 false -> SpillEncoded {
                         should_spill: true,
@@ -89,7 +92,7 @@ public machine encode_spill_scalar(
             }
         },
         kind == SPILL_F32 -> {
-            transition (raw_bits > 4294967295u64) {
+            match (raw_bits > 4294967295u64) {
                 true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
                 false -> SpillEncoded {
                         should_spill: true,
@@ -104,7 +107,7 @@ public machine encode_spill_scalar(
                 bytes: encode_le_sp_loop(raw_bits, 8u64, 0u64, zeros)
             },
         kind == SPILL_UINT || kind == SPILL_SINT -> {
-            transition (bit_width == 0u64 || bit_width > 64u64) {
+            match (bit_width == 0u64 || bit_width > 64u64) {
                 true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
                 false -> {
                     let word: u64 = (bit_width + 7u64) / 8u64;
@@ -117,14 +120,16 @@ public machine encode_spill_scalar(
             }
         },
         _ -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros }
-    }
+    };
+    outcome
 }
 
 machine mul256_add_sp(
     accumulator: u64,
     byte_val: u64
 ) -> u64
-    requires accumulator <= 72057594037927935u64 && byte_val <= 255u64 {
+    requires accumulator <= 72057594037927935u64 && byte_val <= 255u64
+{
     let a2: u64 = accumulator + accumulator;
     let a4: u64 = a2 + a2;
     let a8: u64 = a4 + a4;
@@ -142,11 +147,13 @@ machine fill_tail_loop(
     fill_byte: u8
 ) -> [u8; 8]
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition (index == 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: [u8; 8] = match (index == 8u64) {
         true -> buffer,
         false -> fill_tail_loop(set_b8_sp(buffer, index, fill_byte), index + 1u64, fill_byte)
-    }
+    };
+    outcome
 }
 
 machine decode_le_8_loop(
@@ -155,17 +162,19 @@ machine decode_le_8_loop(
     accumulator: u64
 ) -> u64
     requires remaining <= 8u64
-    terminates by remaining {
-    transition (remaining == 0u64) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining == 0u64) {
         true -> accumulator,
         false -> {
             let right: u64 = buffer[remaining - 1u64] as u64;
-            transition (accumulator > 72057594037927935u64) {
+            match (accumulator > 72057594037927935u64) {
                 true -> accumulator,
                 false -> decode_le_8_loop(buffer, remaining - 1u64, mul256_add_sp(accumulator, right))
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extend_tail_bytes(
@@ -173,7 +182,8 @@ machine extend_tail_bytes(
     encoded: [u8; 8],
     width: u64
 ) -> [u8; 8]
-    requires width <= 8u64 {
+    requires width <= 8u64
+{
     transition (need_ext) {
         true -> fill_tail_loop(encoded, width, 255u8),
         false -> fill_tail_loop(encoded, width, 0u8)
@@ -188,19 +198,19 @@ public machine decode_spill_scalar(
     encoded: [u8; 8],
     width: u64
 ) -> SpillDecoded {
-    transition (width == 0u64 || width > 8u64 || kind >= SPILL_RUNTIME_ONLY) {
+    let outcome: SpillDecoded = match (width == 0u64 || width > 8u64 || kind >= SPILL_RUNTIME_ONLY) {
         true -> SpillDecoded { ok: false, bits: 0u64 },
         false -> {
-            transition ((kind == SPILL_BOOL && width != 1u64) || (kind == SPILL_F32 && width != 4u64) || (kind == SPILL_F64 && width != 8u64)) {
+            match ((kind == SPILL_BOOL && width != 1u64) || (kind == SPILL_F32 && width != 4u64) || (kind == SPILL_F64 && width != 8u64)) {
                 true -> SpillDecoded { ok: false, bits: 0u64 },
                 false -> {
                     let last_b: u8 = encoded[width - 1u64];
                     let need_sign_ext: bool8 = kind == SPILL_SINT && last_b >= 128u8;
                     let full_buf: [u8; 8] = extend_tail_bytes(need_sign_ext, encoded, width);
                     let bits: u64 = decode_le_8_loop(full_buf, 8u64, 0u64);
-                    transition (kind == SPILL_BOOL) {
+                    match (kind == SPILL_BOOL) {
                         true -> {
-                            transition (bits > 1u64) {
+                            match (bits > 1u64) {
                                 true -> SpillDecoded { ok: false, bits: 0u64 },
                                 false -> SpillDecoded { ok: true, bits: bits }
                             }
@@ -210,5 +220,6 @@ public machine decode_spill_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }

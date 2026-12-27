@@ -90,22 +90,24 @@ machine admit_regions_loop(
     index: u64
 ) -> u8
     requires index <= regions.length
-    terminates by regions.length - index {
-    transition (index >= count || index >= regions.length) {
+    terminates by regions.length - index
+{
+    let outcome: u8 = match (index >= count || index >= regions.length) {
         true -> SA_OK,
         false -> {
             let register: ResourceRegion = regions[index];
-            transition (register.length == 0u64 || register.offset > U64_MAX_VALUE - register.length || register.offset + register.length > grant_length) {
+            match (register.length == 0u64 || register.offset > U64_MAX_VALUE - register.length || register.offset + register.length > grant_length) {
                 true -> SA_ERR_REGION_OUT_OF_BOUNDS,
                 false -> {
-                    transition (!mask_contains_all(permitted_reach, register.reach_mask)) {
+                    match (!mask_contains_all(permitted_reach, register.reach_mask)) {
                         true -> SA_ERR_REACH_EXCEEDS_GRANT,
                         false -> admit_regions_loop(grant_length, permitted_reach, regions, count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_resource_profile(
@@ -114,15 +116,16 @@ public machine admit_resource_profile(
     region_count: u64
 ) -> u8 {
     let range_st: u8 = validate_grant_range(grant.base, grant.length);
-    transition (range_st != SA_OK) {
+    let outcome: u8 = match (range_st != SA_OK) {
         true -> range_st,
         false -> {
-            transition (region_count > regions.length) {
+            match (region_count > regions.length) {
                 true -> SA_ERR_REGION_OUT_OF_BOUNDS,
                 false -> admit_regions_loop(grant.length, grant.permitted_reach, regions, region_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedResourceProfile::restrict_to_loan` with short-circuit O(1)
@@ -131,56 +134,56 @@ public machine restrict_to_loan(
     authority: BoundProfileAuthority,
     loan: LoanAuthorityView
 ) -> RestrictResult {
-    transition (loan.address_space != authority.address_space) {
+    let outcome: RestrictResult = match (loan.address_space != authority.address_space) {
         true -> RestrictResult {
                 status: SA_ERR_SPACE_MISMATCH,
                 relative_offset: 0u64,
                 length: 0u64
             },
         false -> {
-            transition (loan.provenance != authority.provenance) {
+            match (loan.provenance != authority.provenance) {
                 true -> RestrictResult {
                         status: SA_ERR_PROVENANCE_MISMATCH,
                         relative_offset: 0u64,
                         length: 0u64
                     },
                 false -> {
-                    transition (loan.era != authority.era) {
+                    match (loan.era != authority.era) {
                         true -> RestrictResult {
                                 status: SA_ERR_ERA_MISMATCH,
                                 relative_offset: 0u64,
                                 length: 0u64
                             },
                         false -> {
-                            transition (loan.origin_id != authority.origin_id) {
+                            match (loan.origin_id != authority.origin_id) {
                                 true -> RestrictResult {
                                         status: SA_ERR_ORIGIN_MISMATCH,
                                         relative_offset: 0u64,
                                         length: 0u64
                                     },
                                 false -> {
-                                    transition (loan.lineage_root != authority.lineage_root) {
+                                    match (loan.lineage_root != authority.lineage_root) {
                                         true -> RestrictResult {
                                                 status: SA_ERR_LINEAGE_MISMATCH,
                                                 relative_offset: 0u64,
                                                 length: 0u64
                                             },
                                         false -> {
-                                            transition (!mask_contains_all(loan.rights_mask, authority.required_rights)) {
+                                            match (!mask_contains_all(loan.rights_mask, authority.required_rights)) {
                                                 true -> RestrictResult {
                                                         status: SA_ERR_RIGHTS_MISSING,
                                                         relative_offset: 0u64,
                                                         length: 0u64
                                                     },
                                                 false -> {
-                                                    transition (authority.base > U64_MAX_VALUE - authority.length || loan.base > U64_MAX_VALUE - loan.length) {
+                                                    match (authority.base > U64_MAX_VALUE - authority.length || loan.base > U64_MAX_VALUE - loan.length) {
                                                         true -> RestrictResult {
                                                                 status: SA_ERR_RANGE_OVERFLOW,
                                                                 relative_offset: 0u64,
                                                                 length: 0u64
                                                             },
                                                         false -> {
-                                                            transition (loan.base < authority.base) {
+                                                            match (loan.base < authority.base) {
                                                                 true ->
                                                                     RestrictResult {
                                                                         status: SA_ERR_LOAN_BEFORE_PROFILE,
@@ -190,7 +193,7 @@ public machine restrict_to_loan(
                                                                 false -> {
                                                                     let offset: u64 = loan.base - authority.base;
                                                                     let end: u64 = offset + loan.length;
-                                                                    transition (end > authority.length) {
+                                                                    match (end > authority.length) {
                                                                         true ->
                                                                             RestrictResult {
                                                                                 status: SA_ERR_LOAN_EXCEEDS_PROFILE,
@@ -214,7 +217,8 @@ public machine restrict_to_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedResourceProfile::initialization_compatibility`.
@@ -224,17 +228,17 @@ public machine check_initialization_compatibility(
     congruence_modulus: u64,
     congruence_residue: u64
 ) -> u8 {
-    transition (loan.polarity != |auth|::BORROW_EXCLUSIVE) {
+    let outcome: u8 = match (loan.polarity != |auth|::BORROW_EXCLUSIVE) {
         true -> SA_ERR_INIT_REQUIRES_EXCLUSIVE,
         false -> {
             let restricted: RestrictResult = restrict_to_loan(authority, loan);
-            transition (restricted.status != SA_OK) {
+            match (restricted.status != SA_OK) {
                 true -> restricted.status,
                 false -> {
-                    transition (congruence_modulus == 0u64) {
+                    match (congruence_modulus == 0u64) {
                         true -> SA_ERR_INIT_MISALIGNED,
                         false -> {
-                            transition ((loan.base % congruence_modulus) != congruence_residue) {
+                            match ((loan.base % congruence_modulus) != congruence_residue) {
                                 true -> SA_ERR_INIT_MISALIGNED,
                                 false -> SA_OK
                             }
@@ -243,7 +247,8 @@ public machine check_initialization_compatibility(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ordering_valid_for_load(

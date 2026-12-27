@@ -8,5 +8,5 @@ machine check(signed_value: i32, word: u64) -> bool8 {
 }
 
 machine main() -> u8 {
-    transition check(-1i32, 18446744073709551615u64) { true -> 42, _ -> 7 }
+    let outcome: u8 = match check(-1i32, 18446744073709551615u64) { true -> 42, _ -> 7 }; outcome
 }

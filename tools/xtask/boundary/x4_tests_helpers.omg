@@ -32,13 +32,14 @@ public machine require_ok_violations(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition outcome {
+    let selected_outcome: |dependencies|::ViolationList = match outcome {
         |dependencies|::ViolationListOutcome::Ok { list } -> move list,
         |dependencies|::ViolationListOutcome::Failed { list } -> {
             |dependencies|::violations_release(move list);
             crash Trap;
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine bytes_contain(
@@ -47,14 +48,15 @@ public machine bytes_contain(
 ) -> bool8
     reaches none
     terminates? {
-    transition needle.length == 0u64 {
+    let outcome: bool8 = match needle.length == 0u64 {
         true -> true,
         false ->
             match needle.length <= haystack.length {
                 false -> false,
                 true -> step(haystack, needle, 0u64, haystack.length - needle.length)
             }
-    }
+    };
+    outcome
 
     machine step(
         haystack: @[u8],
@@ -65,14 +67,15 @@ public machine bytes_contain(
         requires limit_position <= haystack.length && needle.length <= haystack.length && limit_position == haystack.length - needle.length
         reaches none
         terminates? {
-        transition position <= limit_position && position <= haystack.length && needle.length <= haystack.length - position {
+        let outcome: bool8 = match position <= limit_position && position <= haystack.length && needle.length <= haystack.length - position {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(@haystack[position..(position + needle.length)], needle) {
                     true -> true,
                     false -> step(haystack, needle, position +| 1u64, limit_position)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -86,7 +89,7 @@ public machine violation_text_contains(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     let span: |runtime|::TextSpan = |runtime|::span_list_get(@violations.entries, index);
-    transition |runtime|::arena_copy_to_new_buffer(@violations.arena, span) {
+    let outcome: bool8 = match |runtime|::arena_copy_to_new_buffer(@violations.arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -95,7 +98,8 @@ public machine violation_text_contains(
             |byte_buffers|::buffer_release(move buffer);
             matched
         }
-    }
+    };
+    outcome
 }
 
 public machine violations_count_matching(
@@ -119,7 +123,7 @@ public machine violations_count_matching(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition position < total {
+        let outcome: u64 = match position < total {
             false -> hits,
             true -> {
                 let is_hit: bool8 = violation_text_contains(violations, position, needle);
@@ -129,7 +133,8 @@ public machine violations_count_matching(
                 };
                 step(violations, needle, position +| 1u64, total, next_hits)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -156,7 +161,7 @@ public machine violations_count_matching_both(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition position < total {
+        let outcome: u64 = match position < total {
             false -> hits,
             true -> {
                 let matched_first: bool8 = violation_text_contains(violations, position, first_needle);
@@ -170,7 +175,8 @@ public machine violations_count_matching_both(
                 };
                 step(violations, first_needle, second_needle, position +| 1u64, total, next_hits)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -180,12 +186,13 @@ public machine create_repository_metadata(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |dependencies|::metadata_create("/repo") {
+    let outcome: |dependencies|::CargoMetadata = match |dependencies|::metadata_create("/repo") {
         |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } -> move metadata,
         |dependencies|::CargoMetadataCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine add_package_checked(
@@ -198,7 +205,7 @@ public machine add_package_checked(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     let arena_outcome: |runtime|::TextArenaCreateOutcome = |runtime|::arena_create(256u64);
-    transition arena_outcome {
+    let outcome: |dependencies|::PackageInsertOutcome = match arena_outcome {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata);
             crash Trap;
@@ -229,7 +236,8 @@ public machine add_package_checked(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine add_dependency_checked(
@@ -244,7 +252,7 @@ public machine add_dependency_checked(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(256u64) {
+    let outcome: |dependencies|::CargoMetadata = match |runtime|::arena_create(256u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata);
             crash Trap;
@@ -288,7 +296,8 @@ public machine add_dependency_checked(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine create_single_package_metadata(
@@ -304,14 +313,15 @@ public machine create_single_package_metadata(
     terminates?
     reaches |virtual_memory|::OsPageMemory {
     let initial_metadata: |dependencies|::CargoMetadata = create_repository_metadata();
-    transition add_package_checked(move initial_metadata, name, owner_directory) {
+    let outcome: |dependencies|::CargoMetadata = match add_package_checked(move initial_metadata, name, owner_directory) {
         |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
             |dependencies|::metadata_release(move failed_metadata);
             crash Trap;
         },
         |dependencies|::PackageInsertOutcome::Ok { metadata as inserted_metadata, package_index } ->
             add_dependency_checked(move inserted_metadata, package_index, dependency_name, dependency_directory, is_development, is_build)
-    }
+    };
+    outcome
 }
 
 public machine insert_package(
@@ -323,13 +333,14 @@ public machine insert_package(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition add_package_checked(move metadata, name, relative_directory) {
+    let outcome: |dependencies|::CargoMetadata = match add_package_checked(move metadata, name, relative_directory) {
         |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
             |dependencies|::metadata_release(move failed_metadata);
             crash Trap;
         },
         |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index as _ } -> move prepared_metadata
-    }
+    };
+    outcome
 }
 
 public machine insert_package_with_dependency(
@@ -345,14 +356,15 @@ public machine insert_package_with_dependency(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition add_package_checked(move metadata, name, relative_directory) {
+    let outcome: |dependencies|::CargoMetadata = match add_package_checked(move metadata, name, relative_directory) {
         |dependencies|::PackageInsertOutcome::Failed { metadata as failed_metadata } -> {
             |dependencies|::metadata_release(move failed_metadata);
             crash Trap;
         },
         |dependencies|::PackageInsertOutcome::Ok { metadata as prepared_metadata, package_index } ->
             add_dependency_checked(move prepared_metadata, package_index, dependency_name, dependency_directory, is_development, is_build)
-    }
+    };
+    outcome
 }
 
 public machine create_unique_temporary_directory(
@@ -398,7 +410,7 @@ machine create_parent_directory(
     let safe_parent_offset: u64 = |byte_buffers|::min_u64(parent_span.offset, full_slice.length);
     let safe_parent_length: u64 = |byte_buffers|::min_u64(parent_span.length, full_slice.length - safe_parent_offset);
     let parent_slice: @[u8] = @full_slice[safe_parent_offset..(safe_parent_offset + safe_parent_length)];
-    transition parent_slice.length > 0u64 {
+    let outcome: bool8 = match parent_slice.length > 0u64 {
         false -> true,
         true ->
             match |byte_observation|::no_nul(parent_slice) {
@@ -409,7 +421,8 @@ machine create_parent_directory(
                         |filesystem|::UnitResult::Error { kind as _ } -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine write_relative_file(
@@ -528,7 +541,7 @@ public machine remove_test_file(
             _ = blocks? |filesystem|::Filesystem::remove(path as + |filesystem_host|::Path);
         },
         false -> {}
-    }
+    };
 }
 
 public machine remove_test_directory_all(
@@ -544,5 +557,5 @@ public machine remove_test_directory_all(
             _ = blocks? |filesystem|::Filesystem::remove_dir_all(path as + |filesystem_host|::Path);
         },
         false -> {}
-    }
+    };
 }

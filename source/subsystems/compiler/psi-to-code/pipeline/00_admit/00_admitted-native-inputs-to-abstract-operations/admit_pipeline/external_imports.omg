@@ -9,7 +9,7 @@ public machine complete_imports(
     target: u8,
     uses_exit: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         table.has_process_exit || table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
         !uses_exit -> true,
         _ -> {
@@ -19,7 +19,7 @@ public machine complete_imports(
             entry.param_kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
             let names: |runtime_imports|::ProcessExitNames = |runtime_imports|::process_exit_names();
             let darwin: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
-            transition {
+            match {
                 |targets|::profile_imports_through_pe(target) -> append_import(table, entry, @names.windows_library[..], @names.windows_symbol[..]),
                 |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS || |targets|::profile_platform_family(target) == |targets|::FAMILY_IOS ->
                     append_import(table, entry, @darwin.library [..], @names.darwin_symbol[..]),
@@ -30,7 +30,8 @@ public machine complete_imports(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_import(
@@ -45,7 +46,7 @@ public machine append_import(
     mutable entry: |publication|::ExternalImportEntry = spec;
     let syscall: bool8 = spec.is_linux_syscall;
     // Reserve both names together. A refusal leaves the complete prefix intact.
-    transition slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
+    let outcome: bool8 = match slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
             || symbol.length > capacity - start - library.length {
         true -> false,
         false -> {
@@ -57,7 +58,7 @@ public machine append_import(
                 true -> 0u64,
                 false -> |publication|::append_external_import_name(table, symbol)
             };
-            transition lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
+            match lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
                 true -> {
                     table.name_len = start;
                     false
@@ -80,5 +81,6 @@ public machine append_import(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -49,10 +49,11 @@ public machine pending_create(
 ) -> PendingCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<|bindings|::BoundFieldDescriptor>(0u64) {
+    let outcome: PendingCreateOutcome = match |dyn|::allocate::<|bindings|::BoundFieldDescriptor>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bindings } -> PendingCreateOutcome::Ok { pending: Pending { bindings: move bindings, bound: 0u64 } }
-    }
+    };
+    outcome
 }
 
 public machine pending_release(
@@ -82,7 +83,7 @@ public machine bind_subject(
     reaches |vm|::OsPageMemory
 {
     let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
-    transition pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(
+    let outcome: |rel|::PageHandle = match pair.name.arena_index != 0 && pair.saved.arena_index != 0 && introduce(
             pending,
             |tokens|::stream_span(stream, (cursor.pos as u64)),
             pair.saved,
@@ -90,7 +91,8 @@ public machine bind_subject(
         ) {
         true -> pair.name,
         false -> |rel|::PageHandle { .. }
-    }
+    };
+    outcome
 }
 
 machine token_span(
@@ -110,14 +112,14 @@ public machine introduce(
     reaches |vm|::OsPageMemory
 {
     let count: u64 = pending.bound;
-    transition count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|bindings|::BoundFieldDescriptor>(
+    let outcome: bool8 = match count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|bindings|::BoundFieldDescriptor>(
             @mutable pending.bindings,
             count + 1u64
         ) {
         true -> false,
         false -> {
             let entries: @mutable [|bindings|::BoundFieldDescriptor] = |dyn|::as_mut_slice::<|bindings|::BoundFieldDescriptor>(@mutable pending.bindings);
-            transition count < entries.length {
+            match count < entries.length {
                 false -> false,
                 true -> {
                     entries[count] = |bindings|::BoundFieldDescriptor {
@@ -131,7 +133,8 @@ public machine introduce(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The initializer can still read the outer binding. A local only hides
@@ -142,10 +145,11 @@ public machine shadow_local(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         pending.bound == 0 || span.start >= span.end -> true,
         _ -> introduce(pending, token_span(span), |rel|::PageHandle { .. }, 0)
-    }
+    };
+    outcome
 }
 
 // Scan active bindings from the innermost slot downward so shadowing stops
@@ -161,18 +165,19 @@ machine resolve_innermost_name_rewrite(
     requires remaining <= entries.length
     terminates by remaining
 {
-    transition has_application || path_length != 1u64 || remaining == 0u64 {
+    let outcome: |bindings|::FieldRewriteResult = match has_application || path_length != 1u64 || remaining == 0u64 {
         true -> |bindings|::FieldRewriteResult { .. },
         false -> {
             let index: u64 = remaining - 1u64;
             let prior_span: |tokens|::TokenSpan = entries[index].binding;
-            transition prior_span.end >= prior_span.start && member_name.end >= member_name.start && prior_span.end - prior_span.start == member_name.end - member_name.start
+            match prior_span.end >= prior_span.start && member_name.end >= member_name.start && prior_span.end - prior_span.start == member_name.end - member_name.start
                     && |tokens|::same_spelling(source, prior_span, member_name) {
                 true -> |bindings|::resolve_name_rewrite(source, false, 1u64, member_name, @entries[index..remaining]),
                 false -> resolve_innermost_name_rewrite(source, false, 1u64, member_name, entries, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // patterns/bindings.rs::RewritePlan::Name. A new operand is still private
@@ -185,13 +190,13 @@ public machine rewrite_name(
 ) {
     let count: u64 = pending.bound;
     let index: u64 = handle.arena_index as u64;
-    transition index > 0 && index <= table.nodes.length && count > 0 {
+    match index > 0 && index <= table.nodes.length && count > 0 {
         false -> {},
         true -> {
-            transition |values|::expr_nodes_get(table, index - 1) {
+            match |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let entries: @[|bindings|::BoundFieldDescriptor] = |dyn|::as_slice::<|bindings|::BoundFieldDescriptor>(@pending.bindings);
-                    transition count <= entries.length {
+                    match count <= entries.length {
                         false -> {},
                         true -> {
                             let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
@@ -206,7 +211,7 @@ public machine rewrite_name(
                             );
                             let saved: u64 = read.subject_expression.arena_index as u64;
                             let field: u64 = read.member_id as u64;
-                            transition (read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length) {
+                            match (read.kind == |bindings|::REWRITE_SAVED_SUBJECT && saved > 0 && saved <= table.nodes.length) {
                                 true -> {
                                     let value: |values|::ExpressionNode = |values|::expr_nodes_get(table, saved - 1);
                                     |values|::note_mark_call_node(table, index - 1, value);
@@ -218,7 +223,7 @@ public machine rewrite_name(
                                     };
                                 },
                                 false -> {
-                                    transition (read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length) {
+                                    match (read.kind == |bindings|::REWRITE_MEMBER_PROJECTION && field > 0 && field <= table.match_fields.length) {
                                         true -> {
                                             let member: |values|::TableMatchField = |values|::expr_match_fields_get(table, field - 1);
                                             let projection: |values|::TableMemberExpression = |values|::TableMemberExpression {
@@ -271,7 +276,7 @@ public machine rewrite_name(
                 |values|::ExpressionNode::Binary -> {}
             }
         }
-    }
+    };
 }
 
 public machine capture(
@@ -288,7 +293,7 @@ public machine capture_subjects(
     subjects: @[|rel|::PageHandle]
 ) -> |rel|::PageHandleSpan {
     let used: u64 = table.subject_count as u64;
-    transition used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
+    let outcome: |rel|::PageHandleSpan = match used <= table.subjects.length && subjects.length <= table.subjects.length - used && subjects.length <= 4294967295u64 - used {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             let subject_count: u32 = table.subject_count;
@@ -302,7 +307,8 @@ public machine capture_subjects(
             table.subject_count = (used + subjects.length) as u32;
             captures
         }
-    }
+    };
+    outcome
 }
 
 // A wildcard covers the entire row and contributes no pattern. For a
@@ -320,7 +326,7 @@ public machine push(
     let slot: u32 = table.pattern_count;
     let destructure: bool8 = decomposition.subject_binding.arena_index != 0 || decomposition.head.arena_index != 0;
     let has_pattern: bool8 = destructure || frame.pattern.arena_index != 0u32;
-    transition {
+    let outcome: bool8 = match {
         next >= table.arms.length || (table.arm_count as u64) >= table.arms.length - next -> false,
         has_pattern && ((slot as u64) >= table.patterns.length || slot >= 4294967295u32) -> false,
         _ -> {
@@ -395,7 +401,8 @@ public machine push(
             table.pending_arms = next + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine arm_end_slices(
@@ -405,11 +412,12 @@ machine arm_end_slices(
 ) -> u64
     terminates by end
 {
-    transition {
+    let outcome: u64 = match {
         end == 0 || end > kinds.length || end >= starts.length -> 0,
         |tokens|::compact_is_trivia(kinds[end - 1]) -> arm_end_slices(kinds, starts, end - 1),
         _ -> starts[end] as u64
-    }
+    };
+    outcome
 }
 
 public machine publish(
@@ -419,7 +427,13 @@ public machine publish(
 ) -> |rel|::PageHandleSpan {
     let end: u64 = table.pending_arms;
     let used: u64 = table.arm_count as u64;
-    transition base < end && end - base <= 4294967295u64 - used && publish_rows(|values|::expr_arms_mut_slice(table), used, end, base, 0) {
+    let outcome: |rel|::PageHandleSpan = match base < end && end - base <= 4294967295u64 - used && publish_rows(
+            |values|::expr_arms_mut_slice(table),
+            used,
+            end,
+            base,
+            0
+        ) {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
@@ -427,7 +441,8 @@ public machine publish(
             table.pending_arms = base;
             rows
         }
-    }
+    };
+    outcome
 }
 
 machine publish_rows(
@@ -440,11 +455,11 @@ machine publish_rows(
     requires offset <= rows.length
     terminates by rows.length - offset
 {
-    transition |row_publication|::placement(rows.length, published, pending, base, offset) {
+    let outcome: bool8 = match |row_publication|::placement(rows.length, published, pending, base, offset) {
         |row_publication|::Placement::Invalid -> false,
         |row_publication|::Placement::Done -> true,
         |row_publication|::Placement::Move { first, last, swap } -> {
-            transition offset < rows.length && first < last && last < rows.length {
+            match offset < rows.length && first < last && last < rows.length {
                 false -> false,
                 true -> {
                     let next: |values|::TableMatchArm = rows[last];
@@ -459,5 +474,6 @@ machine publish_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }

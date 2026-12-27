@@ -28,7 +28,7 @@ public machine integer_math_cmp_into(
     overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
-    match math_steps.length == 0u64 {
+    let outcome: u8 = match math_steps.length == 0u64 {
         true -> {
             $overflowed = true;
             |eops|::EXPR_CMP_ERROR
@@ -61,7 +61,8 @@ public machine integer_math_cmp_into(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 
     machine loop_math(
         left_math_nodes: @[|scalar_terms|::MathNode],
@@ -84,8 +85,9 @@ public machine integer_math_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= math_steps.length
-        terminates by remaining_steps {
-        match $overflowed {
+        terminates by remaining_steps
+    {
+        let outcome: u8 = match $overflowed {
             true -> |eops|::EXPR_CMP_ERROR,
             false ->
                 match stack_len == 0u64 {
@@ -126,7 +128,8 @@ public machine integer_math_cmp_into(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_math(
@@ -151,11 +154,12 @@ public machine integer_math_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length {
+        requires left_idx < left_math_nodes.length && right_idx < right_math_nodes.length && stack_len < math_steps.length
+    {
         let left_kind: u8 = left_math_nodes[left_idx].kind;
         let right_kind: u8 = right_math_nodes[right_idx].kind;
         let rank_ord: u8 = |eops|::cmp_u64(|eops|::integer_math_rank(left_kind) as u64, |eops|::integer_math_rank(right_kind) as u64);
-        match rank_ord != |eops|::EXPR_CMP_EQ {
+        let outcome: u8 = match rank_ord != |eops|::EXPR_CMP_EQ {
             true -> rank_ord,
             false ->
                 match left_kind {
@@ -313,7 +317,8 @@ public machine integer_math_cmp_into(
                         )
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -374,7 +379,7 @@ public machine integer_math_hash_into_slice(
     overflowed: @mutable bool8
 ) -> u64 {
     $overflowed = false;
-    match math_hash_stack.length == 0u64 {
+    let outcome: u64 = match math_hash_stack.length == 0u64 {
         true -> {
             $overflowed = true;
             seed
@@ -397,7 +402,8 @@ public machine integer_math_hash_into_slice(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 
     machine loop_hash(
         state: u64,
@@ -415,8 +421,9 @@ public machine integer_math_hash_into_slice(
         remaining_steps: u64
     ) -> u64
         requires stack_len <= math_hash_stack.length
-        terminates by remaining_steps {
-        match remaining_steps == 0u64 || stack_len == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps == 0u64 || stack_len == 0u64 {
             true -> state,
             false -> {
                 let top_index: u64 = stack_len - 1u64;
@@ -457,7 +464,8 @@ public machine integer_math_hash_into_slice(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_node(
@@ -476,10 +484,11 @@ public machine integer_math_hash_into_slice(
         stack_len: u64,
         next_steps: u64
     ) -> u64
-        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length {
+        requires node_idx < math_nodes.length && stack_len < math_hash_stack.length
+    {
         let kind: u8 = math_nodes[node_idx].kind;
         let with_kind: u64 = |eops|::hash_mix_u8(state, kind);
-        match kind {
+        let outcome: u64 = match kind {
             0u8 ->
                 loop_hash(
                     |eops|::hash_integer_val(with_kind, math_nodes[node_idx].literal_value),
@@ -567,7 +576,8 @@ public machine integer_math_hash_into_slice(
                     next_steps
                 )
             }
-        }
+        };
+        outcome
     }
 }
 

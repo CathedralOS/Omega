@@ -49,11 +49,11 @@ machine write_list(
     requires index <= spans.length
     terminates by spans.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index >= spans.length -> true,
         _ -> {
             let value: @[u8] = text(pool, spans[index]);
-            transition {
+            match {
                 value.length == 0 -> false,
                 sorted && index != 0 && compare(pool, spans[index - 1], spans[index]) != |surface|::ORD_LESS -> false,
                 _ -> {
@@ -62,7 +62,8 @@ machine write_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare(
@@ -98,14 +99,15 @@ public machine canonical_reach(
         requires first <= at && at <= spans.length
         terminates by spans.length - at
     {
-        transition {
+        let outcome: u64 = match {
             at == spans.length -> unique(pool, spans, first, first, first),
             text(pool, spans[at]).length == 0 -> spans.length +| 1,
             _ -> {
                 insert(pool, spans, first, at);
                 order_paths(pool, spans, first, at + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine insert(
@@ -117,7 +119,7 @@ public machine canonical_reach(
         requires pos < spans.length
         terminates by pos
     {
-        transition pos > first && compare(pool, spans[pos - 1], spans[pos]) == |surface|::ORD_GREATER {
+        match pos > first && compare(pool, spans[pos - 1], spans[pos]) == |surface|::ORD_GREATER {
             false -> {},
             true -> {
                 let previous: |commitment|::TextSpan = spans[pos - 1];
@@ -125,7 +127,7 @@ public machine canonical_reach(
                 spans[pos] = previous;
                 insert(pool, spans, first, pos - 1)
             }
-        }
+        };
     }
 
     machine unique(
@@ -138,14 +140,15 @@ public machine canonical_reach(
         requires end <= at && at <= spans.length
         terminates by spans.length - at
     {
-        transition {
+        let outcome: u64 = match {
             at == spans.length -> end,
             end > first && compare(pool, spans[end - 1], spans[at]) == |surface|::ORD_EQUAL -> unique(pool, spans, first, end, at + 1),
             _ -> {
                 spans[end] = spans[at];
                 unique(pool, spans, first, end + 1, at + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -161,16 +164,17 @@ machine sort(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition index == methods.length {
+    let outcome: bool8 = match index == methods.length {
         true -> true,
         false -> {
             let item: Method = methods[index];
-            transition text(pool, item.name).length != 0 && text(pool, item.requirement).length != 0 && insert(methods, pool, by_name, item, index) {
+            match text(pool, item.name).length != 0 && text(pool, item.requirement).length != 0 && insert(methods, pool, by_name, item, index) {
                 false -> false,
                 true -> sort(methods, pool, by_name, index + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine insert(
         methods: @mutable [Method],
@@ -182,7 +186,7 @@ machine sort(
         requires at < methods.length
         terminates by at
     {
-        transition at == 0 {
+        let outcome: bool8 = match at == 0 {
             true -> {
                 methods[at] = item;
                 true
@@ -197,7 +201,7 @@ machine sort(
                     true -> compare(pool, before.requirement, item.requirement),
                     false -> names
                 };
-                transition order == |surface|::ORD_GREATER {
+                match order == |surface|::ORD_GREATER {
                     true -> {
                         methods[at] = before;
                         insert(methods, pool, by_name, item, at - 1)
@@ -208,7 +212,8 @@ machine sort(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -222,7 +227,8 @@ public machine declaration_commitment(
 ) -> |commitment|::DeclaredTypeSignatureResult {
     let invalid: |commitment|::DeclaredTypeSignatureResult = |commitment|::DeclaredTypeSignatureResult { .. };
     let application: @[u8] = text(pool, service.application);
-    transition methods.length != 0 && application.length != 0 && text(pool, service.owner).length != 0 && sort(methods, pool, false, 0) {
+    let outcome: |commitment|::DeclaredTypeSignatureResult = match methods.length != 0 && application.length != 0 && text(pool, service.owner).length != 0
+            && sort(methods, pool, false, 0) {
         false -> invalid,
         true -> {
             |commitment|::service_schema_v9_init(encoder);
@@ -235,7 +241,7 @@ public machine declaration_commitment(
             |dde|::dde_len(encoder, methods.length);
             requirements(encoder, @methods[..], pool, 0);
             |dde|::dde_len(encoder, methods.length);
-            transition sort(methods, pool, true, 0) && contracts(encoder, service, @methods[..], parameters, reaches_list, pool, 0) {
+            match sort(methods, pool, true, 0) && contracts(encoder, service, @methods[..], parameters, reaches_list, pool, 0) {
                 false -> invalid,
                 true -> {
                     trailer(encoder, @methods[..], 0);
@@ -243,7 +249,8 @@ public machine declaration_commitment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine owner(
@@ -264,13 +271,13 @@ machine requirements(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition index < methods.length {
+    match index < methods.length {
         true -> {
             |dde|::dde_bytes(encoder, text(pool, methods[index].requirement));
             requirements(encoder, methods, pool, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine contracts(
@@ -285,7 +292,7 @@ machine contracts(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition index == methods.length {
+    let outcome: bool8 = match index == methods.length {
         true -> true,
         false -> {
             let row: Method = methods[index];
@@ -293,7 +300,7 @@ machine contracts(
             let reach: u64 = row.first_reach;
             let result: @[u8] = text(pool, row.result);
             let present: bool8 = row.result.len != 0;
-            transition {
+            match {
                 !row.signature.ok || (present && result.length == 0) -> false,
                 first > parameters.length || row.parameter_count > parameters.length - first -> false,
                 reach > paths.length || row.reach_count > paths.length - reach -> false,
@@ -302,7 +309,7 @@ machine contracts(
                     owner(encoder, service, pool);
                     |dde|::dde_bytes(encoder, text(pool, row.requirement));
                     |dde|::dde_len(encoder, row.parameter_count);
-                    transition write_list(encoder, @parameters[first..first + row.parameter_count], pool, false, 0) {
+                    match write_list(encoder, @parameters[first..first + row.parameter_count], pool, false, 0) {
                         false -> false,
                         true -> {
                             |dde|::dde_len(encoder, 0); // entry claims
@@ -316,7 +323,7 @@ machine contracts(
                             |dde|::dde_len(encoder, 0); // result claims
                             |dde|::dde_len(encoder, 0); // domain memberships
                             |dde|::dde_len(encoder, row.reach_count);
-                            transition write_list(encoder, @paths[reach..reach + row.reach_count], pool, true, 0) {
+                            match write_list(encoder, @paths[reach..reach + row.reach_count], pool, true, 0) {
                                 false -> false,
                                 true -> {
                                     |dde|::dde_len(encoder, 0); // synchronous invocations
@@ -334,7 +341,8 @@ machine contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trailer(
@@ -345,11 +353,11 @@ machine trailer(
     requires index <= methods.length
     terminates by methods.length - index
 {
-    transition index < methods.length {
+    match index < methods.length {
         true -> {
             |dde|::dde_raw(encoder, @methods[index].signature.digest[..]);
             trailer(encoder, methods, index + 1)
         },
         false -> {}
-    }
+    };
 }

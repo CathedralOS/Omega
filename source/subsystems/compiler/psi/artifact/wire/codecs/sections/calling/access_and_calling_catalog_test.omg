@@ -20,7 +20,7 @@ machine require_true(
     crashes? Trap
     ensures condition
 {
-    match condition {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -69,7 +69,7 @@ machine write_byte_checked(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 // Writes a minimal valid `ValidatedPlacement` with zero layout entries,
@@ -1304,7 +1304,7 @@ machine zero_range(
             buffer[start + byte_index] = 0u8;
             zero_range(buffer, start, byte_count, byte_index + 1u64)
         }
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------

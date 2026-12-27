@@ -9,8 +9,9 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,8 +23,9 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -35,8 +37,9 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,8 +50,9 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -58,7 +62,8 @@ machine assert_true(
 
 public machine test_carrier_resolution_and_pending_admission()
     satisfies CompileTimeConstantsArgumentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Node 0: bare u64
     // Node 1: Data with requires_facts
     // Node 2: FixedArray of Node 1
@@ -196,7 +201,8 @@ public machine test_carrier_resolution_and_pending_admission()
 
 public machine test_extent_carrier_holders_and_deferral()
     satisfies CompileTimeConstantsArgumentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Binary(u32_lit, untyped_lit) -> infers u32 carrier.
     let exprs_ok: [|ca|::ExtentExprNode; 3] = [
         |ca|::ExtentExprNode {
@@ -300,7 +306,8 @@ public machine test_extent_carrier_holders_and_deferral()
 
 public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_nodes()
     satisfies CompileTimeConstantsArgumentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72-node CarrierNode chain (> 64-node cap): node i references field i+1 up to leaf 71.
     mutable nodes: [|ca|::CarrierNode; 72];
     mutable field_refs: [u64; 71];
@@ -414,8 +421,9 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         index: u64
     )
         requires nodes.length == 72u64 && field_refs.length == 71u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let has_next: bool8 = index < 71u64;
@@ -446,7 +454,7 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
                 };
                 init_carriers(nodes, field_refs, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_exprs(
@@ -454,8 +462,9 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
         index: u64
     )
         requires exprs.length == 72u64 && index <= 70u64
-        terminates by 70u64 - index {
-        transition index < 70u64 {
+        terminates by 70u64 - index
+    {
+        match index < 70u64 {
             false -> {},
             true -> {
                 exprs[index] = |ca|::ExtentExprNode {
@@ -468,13 +477,14 @@ public machine test_unbounded_carrier_resolution_and_extent_inference_beyond_64_
                 };
                 init_exprs(exprs, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_collect_job_holders_heapsort_compaction_and_capacity()
     satisfies CompileTimeConstantsArgumentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 160 reverse-ordered owner rows (two interleaved waves of 80 distinct holders, 1080..1001)
     // into an exact-capacity 80-slot `out_holders` slice exercises mid-stream heapsort compaction + dedup.
     mutable owners: [|ca|::OwnerDeclRow; 161];
@@ -497,8 +507,9 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
         desc: u32
     )
         requires buffer.length >= 160u64 && index <= 80u64 && desc <= 80u32
-        terminates by 80u64 - index {
-        transition index < 80u64 && desc > 0u32 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 && desc > 0u32 {
             false -> {},
             true -> {
                 let decl_id: u32 = 1000u32 + desc;
@@ -511,7 +522,7 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
                 buffer[80u64 + index] = row;
                 fill_owner_waves(buffer, index + 1u64, desc - 1u32)
             }
-        }
+        };
     }
 
     machine verify_sorted_holders(
@@ -521,13 +532,14 @@ public machine test_collect_job_holders_heapsort_compaction_and_capacity()
     )
         requires holders.length >= 80u64 && index <= 80u64 && expected <= 81u32
         terminates by 80u64 - index
-        crashes? Trap {
-        transition index < 80u64 && expected <= 80u32 {
+        crashes? Trap
+    {
+        match index < 80u64 && expected <= 80u32 {
             false -> {},
             true -> {
                 assert_eq_u32(holders[index], 1000u32 + expected);
                 verify_sorted_holders(holders, index + 1u64, expected + 1u32)
             }
-        }
+        };
     }
 }

@@ -12,11 +12,13 @@ public machine parse(
     page: @mutable |driver|::Page,
     message: @mutable [u8]
 ) -> Result
-    crashes? Trap {
-    transition |driver|::parse(source, page, message) {
+    crashes? Trap
+{
+    let outcome: Result = match |driver|::parse(source, page, message) {
         |driver|::Result::Complete -> Result::Complete,
         |driver|::Result::TokenCapacity -> Result::TokenCapacity,
         |driver|::Result::Incomplete -> Result::Incomplete,
         |driver|::Result::Rejected { start, end, written } -> Result::Rejected { start: start, end: end, written: written }
-    }
+    };
+    outcome
 }

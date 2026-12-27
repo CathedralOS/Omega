@@ -3,15 +3,18 @@ data Res [copy] { ok: bool8; val: u64; }
 
 machine step18(pos: u64, end: u64) -> u64 requires pos <= end terminates by end - pos {
     transition pos < end {
-        true -> {
+        true -> step18_advance(pos, end),
+        _ -> pos
+    }
+
+    machine step18_advance(pos: u64, end: u64) -> u64 requires pos <= end terminates by end - pos
+        requires pos < end {
             let rem: u64 = end - pos;
             transition rem > 18 {
                 true -> step18(pos + 18, end),
                 _ -> pos
             }
-        },
-        _ -> pos
-    }
+        }
 }
 
 machine read_chunk(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64) -> Res
@@ -21,21 +24,36 @@ machine read_chunk(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64) 
     terminates by chunk_end - pos
 {
     transition pos < chunk_end {
-        true -> {
+        true -> read_chunk_advance(text, pos, chunk_end, val, scale),
+        _ -> Res { ok: true, val: val }
+    }
+
+    machine read_chunk_advance(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64) -> Res
+    requires pos <= chunk_end && chunk_end <= text.length
+    requires val < 1000000000000000000u64
+    requires scale <= 1000000000000000000u64
+    terminates by chunk_end - pos
+        requires pos < chunk_end {
             let b: u8 = text[pos];
-            match b >= 48u8 && b <= 57u8 {
-                true -> {
+            transition b >= 48u8 && b <= 57u8 {
+                true -> read_chunk_step_2(text, pos, chunk_end, val, scale, b),
+                _ -> Res { ok: false, val: 0 }
+            }
+
+            machine read_chunk_step_2(text: @[u8], pos: u64, chunk_end: u64, val: u64, scale: u64, b: u8) -> Res
+    requires pos <= chunk_end && chunk_end <= text.length
+    requires val < 1000000000000000000u64
+    requires scale <= 1000000000000000000u64
+    terminates by chunk_end - pos
+        requires pos < chunk_end
+                requires b >= 48u8 && b <= 57u8 {
                     let d: u64 = (b - 48u8) as u64;
-                    match scale <= 100000000000000000u64 && val < 100000000000000000u64 {
+                    transition scale <= 100000000000000000u64 && val < 100000000000000000u64 {
                         true -> read_chunk(text, pos + 1, chunk_end, val * 10 + d, scale * 10),
                         _ -> Res { ok: false, val: 0 }
                     }
-                },
-                _ -> Res { ok: false, val: 0 }
-            }
-        },
-        _ -> Res { ok: true, val: val }
-    }
+                }
+        }
 }
 
 machine find_exp(text: @[u8], i: u64) -> u64
@@ -44,9 +62,15 @@ machine find_exp(text: @[u8], i: u64) -> u64
     terminates by text.length - i
 {
     transition i < text.length {
-        true -> match text[i] == 101u8 { true -> i, _ -> find_exp(text, i + 1) },
+        true -> find_exp_advance(text, i),
         _ -> text.length
     }
+
+    machine find_exp_advance(text: @[u8], i: u64) -> u64
+    requires i <= text.length
+    ensures result >= i && result <= text.length
+    terminates by text.length - i
+        requires i < text.length { transition text[i] == 101u8 { true -> i, _ -> find_exp(text, i + 1) } }
 }
 
 machine find_dot(text: @[u8], i: u64, limit: u64) -> u64
@@ -55,9 +79,15 @@ machine find_dot(text: @[u8], i: u64, limit: u64) -> u64
     terminates by limit - i
 {
     transition i < limit {
-        true -> match text[i] == 46u8 { true -> i, _ -> find_dot(text, i + 1, limit) },
+        true -> find_dot_advance(text, i, limit),
         _ -> limit
     }
+
+    machine find_dot_advance(text: @[u8], i: u64, limit: u64) -> u64
+    requires limit <= text.length && i <= limit
+    ensures result >= i && result <= limit
+    terminates by limit - i
+        requires i < limit { transition text[i] == 46u8 { true -> i, _ -> find_dot(text, i + 1, limit) } }
 }
 
 machine need_range(s: @[u8], a: u64, len: u64) -> u64

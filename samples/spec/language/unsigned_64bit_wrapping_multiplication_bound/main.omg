@@ -51,10 +51,10 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    transition probe() == 0u64 {
+    match probe() == 0u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -32,7 +32,7 @@ All ten positive programs produce `native exit 0` and `interp exit: 0`.
 
 ### Measured Discrimination and Obligation Class
 
-In every positive place, `verify_f32_window(reading: f32) -> i32` requires `reading >= 1.0f32 && reading <= 3.0f32` at compile time and executes the ordered 32-bit IEEE `f32` window comparison `transition reading >= 1.25f32 && reading <= 2.75f32` at runtime, returning `0i32` when inside the window and `1i32` otherwise. In `main`, `transition probe(...) == 0` transitions to `machine done() {}` (exit `0`) and otherwise branches to `machine bad() { crash Trap; }`.
+In every positive place, `verify_f32_window(reading: f32) -> i32` requires `reading >= 1.0f32 && reading <= 3.0f32` at compile time and executes the ordered 32-bit IEEE `f32` window comparison `transition reading >= 1.25f32 && reading <= 2.75f32` at runtime, returning `0i32` when inside the window and `1i32` otherwise. In `local/main.omg`, `match probe(reading) == 0` calls `machine done() {}` (exit `0`) and otherwise branches to `machine bad() { crash Trap; }`.
 
 Measured on `windows_x86_64` with the native/Psi comparison (`{"schema":"omega-compiler-build-profile-v1","opt_level":"1"}`) on `local/main.omg`:
 
@@ -40,7 +40,7 @@ Measured on `windows_x86_64` with the native/Psi comparison (`{"schema":"omega-c
 | --- | --- | --- | --- |
 | Baseline (`local/main.omg`) | none (`reading = 2.0f32`, `reading >= 1.25f32 && reading <= 2.75f32`, `probe(reading) == 0`) | `native exit 0` | `interp exit: 0` |
 | 1-token demanded `f32` bound perturbation | `reading >= 1.25f32` -> `reading >= 2.5f32` in `verify_f32_window` | `native exit -1073741795` (`0xC000001D` illegal instruction trap) | `interp crash: Trap (host presentation agrees)` |
-| 1-token caller return perturbation | `transition probe(reading) == 0` -> `transition probe(reading) == 1` in `main` | `native exit -1073741795` (`0xC000001D` illegal instruction trap) | `interp crash: Trap (host presentation agrees)` |
+| 1-token caller return perturbation | `match probe(reading) == 0` -> `match probe(reading) == 1` in `main` | `native exit -1073741795` (`0xC000001D` illegal instruction trap) | `interp crash: Trap (host presentation agrees)` |
 
 **Obligation class:** This fact belongs to the **scalar interval / call precondition (`requires` contract) obligation class** (`wiki/spec/language/numeric_values.md#ieee-comparisons`). The narrower closed 32-bit IEEE `f32` interval `[1.25f32, 2.75f32]` established by `Reading`'s `where` clause, `requires`/`ensures` contracts, or named `const` endpoints statically entails the wider finite, non-NaN call precondition `reading >= 1.0f32 && reading <= 3.0f32` on `verify_f32_window(reading: f32)`. Each `<place>/invalid/main.omg` reject twin (`sample.json` + `expected.txt`) breaks only the construct's own upper bound by 1 token (`2.75f32` -> `3.5f32`), never a caller guard, and fails closed at compile time before native realization:
 

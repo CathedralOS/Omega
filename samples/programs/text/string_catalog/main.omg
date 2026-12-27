@@ -186,10 +186,10 @@ machine main(
     compute_total(main);
 
     // Check entry1.name.
-    transition (name_view(@main.catalog.entry1.name) as - Ascii) == "Alpha" {
+    match (name_view(@main.catalog.entry1.name) as - Ascii) == "Alpha" {
         true -> blocks? check_name2(main),
         _ -> blocks? bad_name1(main)
-    }
+    };
 
     machine bad_name1(
         main: @mutable Main
@@ -207,10 +207,10 @@ machine main(
     )
         terminates?
         blocks? {
-        transition (name_view(@main.catalog.entry2.name) as - Ascii) == "Beta" {
+        match (name_view(@main.catalog.entry2.name) as - Ascii) == "Beta" {
             true -> blocks? check_label(main),
             _ -> blocks? bad_name2(main)
-        }
+        };
     }
 
     machine bad_name2(
@@ -229,10 +229,10 @@ machine main(
     )
         terminates?
         blocks? {
-        transition (live(@main.catalog.label) as - Ascii) == "[Alpha+Beta]" {
+        match (live(@main.catalog.label) as - Ascii) == "[Alpha+Beta]" {
             true -> blocks? check_total(main),
             _ -> blocks? bad_label(main)
-        }
+        };
     }
 
     machine bad_label(

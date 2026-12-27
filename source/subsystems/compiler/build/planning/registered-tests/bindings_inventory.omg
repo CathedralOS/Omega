@@ -26,14 +26,15 @@ public machine validate_binding_inventory_receipt(
     has_runtime: bool8,
     has_artifact: bool8
 ) -> u8 {
-    match !has_runtime {
+    let outcome: u8 = match !has_runtime {
         true -> INVENTORY_NO_RUNTIME_RECEIPT,
         false ->
             match !has_artifact {
                 true -> INVENTORY_LOST_PSI_INVENTORY,
                 false -> INVENTORY_OK
             }
-    }
+    };
+    outcome
 }
 
 public data BindingInventoryRow [copy] {
@@ -54,7 +55,7 @@ machine binding_less(
     left: BindingInventoryRow,
     right: BindingInventoryRow
 ) -> bool8 {
-    match left.program_fingerprint < right.program_fingerprint {
+    let outcome: bool8 = match left.program_fingerprint < right.program_fingerprint {
         true -> true,
         false ->
             match left.program_fingerprint > right.program_fingerprint {
@@ -85,7 +86,8 @@ machine binding_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bindings_is_sorted(
@@ -96,15 +98,17 @@ machine bindings_is_sorted(
     requires count <= rows.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match binding_less(rows[index], rows[index - 1u64]) {
                 true -> false,
                 false -> bindings_is_sorted(rows, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_bindings(
@@ -114,9 +118,10 @@ machine sift_down_bindings(
 )
     requires heap_size <= rows.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -131,7 +136,7 @@ machine sift_down_bindings(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && binding_less(rows[root_index], rows[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && binding_less(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_row: BindingInventoryRow = rows[root_index];
@@ -141,7 +146,7 @@ machine sift_down_bindings(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_bindings_heap(
@@ -151,15 +156,16 @@ machine build_bindings_heap(
 )
     requires heap_size <= rows.length
     requires remaining <= heap_size
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_bindings(rows, heap_size, root_index);
             build_bindings_heap(rows, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine drain_bindings_heap(
@@ -167,8 +173,9 @@ machine drain_bindings_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -178,7 +185,7 @@ machine drain_bindings_heap(
             sift_down_bindings(rows, last_index, 0u64);
             drain_bindings_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_bindings(
@@ -186,7 +193,8 @@ machine sort_bindings(
     count: u64,
     _i: u64
 )
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -197,7 +205,7 @@ machine sort_bindings(
                     drain_bindings_heap(rows, count);
                 }
             }
-    }
+    };
 }
 
 // Mirrors `bindings.rs::describe_with!`: checks runtime/artifact receipts,
@@ -210,7 +218,7 @@ public machine collect_binding_inventory(
     out: @mutable [BindingInventoryRow]
 ) -> CollectBindingsOutcome {
     let st: u8 = validate_binding_inventory_receipt(has_runtime, has_artifact);
-    match st != INVENTORY_OK {
+    let outcome: CollectBindingsOutcome = match st != INVENTORY_OK {
         true -> CollectBindingsOutcome { status: st, count: 0u64, is_none: true },
         false ->
             match raw_bindings.length > out.length {
@@ -225,7 +233,8 @@ public machine collect_binding_inventory(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine copy_rows(
         source: @[BindingInventoryRow],
@@ -233,13 +242,14 @@ public machine collect_binding_inventory(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_rows(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

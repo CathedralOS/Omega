@@ -169,14 +169,15 @@ machine push_inst(
     inst: EmittedInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             SEL_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_footprint(
@@ -185,27 +186,29 @@ machine push_footprint(
     fp: EmittedFootprint
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
             st.fp_len = index + 1u64;
             SEL_OK
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_vreg(
     st: @mutable EmitState
 ) -> EmitVregResult {
-    transition st.next_vreg == 4294967295u32 {
+    let outcome: EmitVregResult = match st.next_vreg == 4294967295u32 {
         true -> EmitVregResult { status: SEL_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let value: u32 = st.next_vreg;
             st.next_vreg = value + 1u32;
             EmitVregResult { status: SEL_OK, vreg: value }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_storage_footprint(
@@ -217,9 +220,9 @@ machine emit_storage_footprint(
     is_write: bool8,
     is_scalar_write: bool8
 ) -> u8 {
-    transition target.storage_kind == STORAGE_PLACE {
+    let outcome: u8 = match target.storage_kind == STORAGE_PLACE {
         true -> {
-            transition target.place_base_offset > 4294967295u32 - offset {
+            match target.place_base_offset > 4294967295u32 - offset {
                 true -> SEL_ERR_INVALID,
                 false -> {
                     let role: u8 = match !is_write {
@@ -245,7 +248,7 @@ machine emit_storage_footprint(
             }
         },
         false -> {
-            transition target.storage_kind == STORAGE_LOCAL {
+            match target.storage_kind == STORAGE_LOCAL {
                 true -> {
                     let role: u8 = match is_write {
                         true -> FP_WRITE_LOCAL,
@@ -272,7 +275,8 @@ machine emit_storage_footprint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::constant`.
@@ -283,7 +287,7 @@ public machine emit_constant(
 ) -> EmitVregResult {
     let vr: EmitVregResult = alloc_vreg(st);
     let keys: ConstraintKeys = st.keys;
-    transition vr.status != SEL_OK {
+    let outcome: EmitVregResult = match vr.status != SEL_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -304,12 +308,13 @@ public machine emit_constant(
                     op5: 0u32
                 }
             );
-            transition position != SEL_OK {
+            match position != SEL_OK {
                 true -> EmitVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::binary`.
@@ -322,7 +327,7 @@ public machine emit_binary(
 ) -> EmitVregResult {
     let vr: EmitVregResult = alloc_vreg(st);
     let keys: ConstraintKeys = st.keys;
-    transition vr.status != SEL_OK {
+    let outcome: EmitVregResult = match vr.status != SEL_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -343,12 +348,13 @@ public machine emit_binary(
                     op5: 0u32
                 }
             );
-            transition position != SEL_OK {
+            match position != SEL_OK {
                 true -> EmitVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::shift`.
@@ -359,15 +365,15 @@ public machine emit_shift(
     count: u64,
     is_left: bool8
 ) -> EmitVregResult {
-    transition count == 0u64 {
+    let outcome: EmitVregResult = match count == 0u64 {
         true -> EmitVregResult { status: SEL_OK, vreg: input },
         false -> {
-            transition count >= 64u64 {
+            match count >= 64u64 {
                 true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let vr: EmitVregResult = alloc_vreg(st);
                     let keys: ConstraintKeys = st.keys;
-                    transition vr.status != SEL_OK {
+                    match vr.status != SEL_OK {
                         true -> vr,
                         false -> {
                             let kind: u8 = match is_left {
@@ -392,7 +398,7 @@ public machine emit_shift(
                                     op5: 0u32
                                 }
                             );
-                            transition position != SEL_OK {
+                            match position != SEL_OK {
                                 true -> EmitVregResult { status: position, vreg: 0u32 },
                                 false -> vr
                             }
@@ -401,7 +407,8 @@ public machine emit_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::mask_low_bits`, wired to `structural_scalars_and_bitfields.omg`.
@@ -413,14 +420,14 @@ public machine emit_mask_low_bits(
 ) -> EmitVregResult {
     let keys: ConstraintKeys = st.keys;
     let strat: |ssb|::LowBitMaskStrategy = |ssb|::classify_low_bit_mask(st.arch, width);
-    transition strat {
+    let outcome: EmitVregResult = match strat {
         |ssb|::LowBitMaskStrategy::Invalid -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         |ssb|::LowBitMaskStrategy::Identity64 -> EmitVregResult { status: SEL_OK, vreg: input },
         |ssb|::LowBitMaskStrategy::ZeroExtendU8 -> emit_unary(st, insts, IK_ZERO_EXTEND_U8, keys.copy_i64, 0u8, input),
         |ssb|::LowBitMaskStrategy::ZeroExtendU16 -> emit_unary(st, insts, IK_ZERO_EXTEND_U16, keys.copy_i64, 0u8, input),
         |ssb|::LowBitMaskStrategy::ZeroExtendU32 -> emit_unary(st, insts, IK_ZERO_EXTEND_U32, keys.copy_i64, 0u8, input),
         |ssb|::LowBitMaskStrategy::ImmediateMask -> {
-            transition width <= 63u64 {
+            match width <= 63u64 {
                 true -> emit_unary(st, insts, IK_BITWISE_AND_I64_MASK, keys.extend_integer_word, width as u8, input),
                 false -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 }
             }
@@ -428,12 +435,13 @@ public machine emit_mask_low_bits(
         |ssb|::LowBitMaskStrategy::MaterializeAndMask -> {
             let mask_bits: u64 = |ssb|::low_bit_mask_u64(width);
             let mr: EmitVregResult = emit_constant(st, insts, mask_bits);
-            transition mr.status != SEL_OK {
+            match mr.status != SEL_OK {
                 true -> mr,
                 false -> emit_binary(st, insts, IK_BITWISE_AND_I64, input, mr.vreg)
             }
         }
-    }
+    };
+    outcome
 
     machine emit_unary(
         st: @mutable EmitState,
@@ -444,7 +452,7 @@ public machine emit_mask_low_bits(
         input: u32
     ) -> EmitVregResult {
         let vr: EmitVregResult = alloc_vreg(st);
-        transition vr.status != SEL_OK {
+        let outcome: EmitVregResult = match vr.status != SEL_OK {
             true -> vr,
             false -> {
                 let position: u8 = push_inst(
@@ -465,12 +473,13 @@ public machine emit_mask_low_bits(
                         op5: 0u32
                     }
                 );
-                transition position != SEL_OK {
+                match position != SEL_OK {
                     true -> EmitVregResult { status: position, vreg: 0u32 },
                     false -> vr
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -487,27 +496,28 @@ machine load_container_loop(
     acc_vreg: u32
 ) -> EmitVregResult
     requires position <= width && width <= 8u32
-    terminates by width - position {
-    transition position >= width {
+    terminates by width - position
+{
+    let outcome: EmitVregResult = match position >= width {
         true -> {
-            transition has_acc {
+            match has_acc {
                 true -> EmitVregResult { status: SEL_OK, vreg: acc_vreg },
                 false -> emit_constant(st, insts, 0u64)
             }
         },
         false -> {
-            transition offset > 4294967295u32 - position || !st.keys.has_load8 {
+            match offset > 4294967295u32 - position || !st.keys.has_load8 {
                 true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let shifted: EmitVregResult = load_container_byte_shifted(st, insts, fps, target, offset + position, position);
-                    transition shifted.status != SEL_OK {
+                    match shifted.status != SEL_OK {
                         true -> shifted,
                         false -> {
                             let next_acc: EmitVregResult = match !has_acc {
                                 true -> shifted,
                                 false -> emit_binary(st, insts, IK_BITWISE_OR_I64, acc_vreg, shifted.vreg)
                             };
-                            transition next_acc.status != SEL_OK {
+                            match next_acc.status != SEL_OK {
                                 true -> next_acc,
                                 false -> load_container_loop(st, insts, fps, target, offset, width, position + 1u32, true, next_acc.vreg)
                             }
@@ -516,7 +526,8 @@ machine load_container_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine load_container_byte_shifted(
@@ -527,14 +538,15 @@ machine load_container_byte_shifted(
     byte_off: u32,
     position: u32
 ) -> EmitVregResult
-    requires position < 8u32 {
+    requires position < 8u32
+{
     let fp_status: u8 = emit_storage_footprint(st, fps, target, byte_off, 1u32, false, false);
-    transition fp_status != SEL_OK {
+    let outcome: EmitVregResult = match fp_status != SEL_OK {
         true -> EmitVregResult { status: fp_status, vreg: 0u32 },
         false -> {
             let byte_reg: EmitVregResult = alloc_vreg(st);
             let keys: ConstraintKeys = st.keys;
-            transition byte_reg.status != SEL_OK {
+            match byte_reg.status != SEL_OK {
                 true -> byte_reg,
                 false -> {
                     let load_status: u8 = push_inst(
@@ -555,14 +567,15 @@ machine load_container_byte_shifted(
                             op5: 0u32
                         }
                     );
-                    transition load_status != SEL_OK {
+                    match load_status != SEL_OK {
                         true -> EmitVregResult { status: load_status, vreg: 0u32 },
                         false -> emit_shift(st, insts, byte_reg.vreg, (position as u64) * 8u64, true)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_load_container(
@@ -595,21 +608,22 @@ machine store_container_loop(
     position: u32
 ) -> u8
     requires position <= width && width <= 8u32
-    terminates by width - position {
-    transition position >= width {
+    terminates by width - position
+{
+    let outcome: u8 = match position >= width {
         true -> SEL_OK,
         false -> {
-            transition offset > 4294967295u32 - position {
+            match offset > 4294967295u32 - position {
                 true -> SEL_ERR_INVALID,
                 false -> {
                     let byte_off: u32 = offset + position;
                     let pay: EmitVregResult = emit_shift(st, insts, bits_vreg, (position as u64) * 8u64, false);
-                    transition pay.status != SEL_OK {
+                    match pay.status != SEL_OK {
                         true -> pay.status,
                         false -> {
                             let fp_st: u8 = emit_storage_footprint(st, fps, target, byte_off, 1u32, true, is_scalar_write);
                             let keys: ConstraintKeys = st.keys;
-                            transition fp_st != SEL_OK {
+                            match fp_st != SEL_OK {
                                 true -> fp_st,
                                 false -> {
                                     let s_st: u8 = push_inst(
@@ -630,7 +644,7 @@ machine store_container_loop(
                                             op5: 0u32
                                         }
                                     );
-                                    transition s_st != SEL_OK {
+                                    match s_st != SEL_OK {
                                         true -> s_st,
                                         false -> store_container_loop(st, insts, fps, target, offset, width, bits_vreg, is_scalar_write, position + 1u32)
                                     }
@@ -641,7 +655,8 @@ machine store_container_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_store_container(
@@ -672,8 +687,9 @@ machine envelope_first_loop(
     min_off: u64
 ) -> EnvelopeFirstResult
     requires index <= frags.length
-    terminates by frags.length - index {
-    transition index >= frags.length {
+    terminates by frags.length - index
+{
+    let outcome: EnvelopeFirstResult = match index >= frags.length {
         true -> EnvelopeFirstResult { ok: true, first: min_off },
         false -> {
             let current: u64 = frags[index].container_byte_offset;
@@ -683,23 +699,25 @@ machine envelope_first_loop(
             };
             envelope_first_loop(frags, index + 1u64, next_min)
         }
-    }
+    };
+    outcome
 }
 
 machine compute_prefix_offset(
     envelope_offset: u32,
     frags: @[BitFragmentRow]
 ) -> EmitVregResult {
-    transition frags.length == 0u64 {
+    let outcome: EmitVregResult = match frags.length == 0u64 {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let ef: EnvelopeFirstResult = envelope_first_loop(frags, 1u64, frags[0u64].container_byte_offset);
-            transition !ef.ok || ef.first >(envelope_offset as u64) {
+            match !ef.ok || ef.first >(envelope_offset as u64) {
                 true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
                 false -> EmitVregResult { status: SEL_OK, vreg: envelope_offset - (ef.first as u32) }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Wrapping left shift for destination_mask computation (`checked_shl` in Rust).
@@ -708,14 +726,16 @@ machine shl_u64_exact(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift {
-    transition shift == 0u64 {
+    terminates by shift
+{
+    let outcome: u64 = match shift == 0u64 {
         true -> value,
         false -> {
             let low63: u64 = value & 9223372036854775807u64;
             shl_u64_exact(low63 * 2u64, shift - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine read_single_bit_fragment(
@@ -732,7 +752,7 @@ machine read_single_bit_fragment(
         fragment.source_lsb,
         fragment.width
     );
-    match !validation.valid || validation.width_bytes > 8u64 || fragment.container_byte_offset > U32_MAX_U64 {
+    let outcome: EmitVregResult = match !validation.valid || validation.width_bytes > 8u64 || fragment.container_byte_offset > U32_MAX_U64 {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let container_offset_u32: u32 = fragment.container_byte_offset as u32;
@@ -759,7 +779,8 @@ machine read_single_bit_fragment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::read_register`.
@@ -775,8 +796,9 @@ machine fragmented_read_loop(
     acc_vreg: u32
 ) -> EmitVregResult
     requires index <= frags.length
-    terminates by frags.length - index {
-    transition index >= frags.length {
+    terminates by frags.length - index
+{
+    let outcome: EmitVregResult = match index >= frags.length {
         true ->
             match has_val {
                 true -> EmitVregResult { status: SEL_OK, vreg: acc_vreg },
@@ -799,7 +821,8 @@ machine fragmented_read_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_fragmented_read(
@@ -813,19 +836,19 @@ public machine emit_fragmented_read(
     carrier_transfer_kind: u8,
     carrier_transfer_key: u32
 ) -> EmitVregResult {
-    transition result_scalar_kind != SCALAR_BOOL && result_scalar_kind != SCALAR_INT {
+    let outcome: EmitVregResult = match result_scalar_kind != SCALAR_BOOL && result_scalar_kind != SCALAR_INT {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let pref: EmitVregResult = compute_prefix_offset(envelope_offset, frags);
-            transition pref.status != SEL_OK {
+            match pref.status != SEL_OK {
                 true -> pref,
                 false -> {
                     let raw: EmitVregResult = fragmented_read_loop(st, insts, fps, target, pref.vreg, frags, 0u64, false, 0u32);
-                    transition raw.status != SEL_OK {
+                    match raw.status != SEL_OK {
                         true -> raw,
                         false -> {
                             let out: EmitVregResult = alloc_vreg(st);
-                            transition out.status != SEL_OK {
+                            match out.status != SEL_OK {
                                 true -> out,
                                 false -> {
                                     let position: u8 = push_inst(
@@ -846,7 +869,7 @@ public machine emit_fragmented_read(
                                             op5: 0u32
                                         }
                                     );
-                                    transition position != SEL_OK {
+                                    match position != SEL_OK {
                                         true -> EmitVregResult { status: position, vreg: 0u32 },
                                         false -> out
                                     }
@@ -857,7 +880,8 @@ public machine emit_fragmented_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extract_shifted_fragment_bits(
@@ -867,7 +891,7 @@ machine extract_shifted_fragment_bits(
     fragment: BitFragmentRow
 ) -> EmitVregResult {
     let shifted_source: EmitVregResult = emit_shift(st, insts, value_vreg, fragment.source_lsb, false);
-    match shifted_source.status != SEL_OK {
+    let outcome: EmitVregResult = match shifted_source.status != SEL_OK {
         true -> shifted_source,
         false -> {
             let masked: EmitVregResult = emit_mask_low_bits(st, insts, shifted_source.vreg, fragment.width);
@@ -876,7 +900,8 @@ machine extract_shifted_fragment_bits(
                 false -> emit_shift(st, insts, masked.vreg, fragment.destination_lsb, true)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_and_store_bit_fragment(
@@ -891,11 +916,12 @@ machine merge_and_store_bit_fragment(
     value_vreg: u32,
     is_scalar_write: bool8
 ) -> u8
-    requires fragment.destination_lsb < 64u64 {
+    requires fragment.destination_lsb < 64u64
+{
     let src_mask: u64 = |ssb|::low_bit_mask_u64(fragment.width);
     let dst_mask: u64 = shl_u64_exact(src_mask, fragment.destination_lsb);
     let keep_const: EmitVregResult = emit_constant(st, insts, dst_mask ^ U64_MAX);
-    match keep_const.status != SEL_OK {
+    let outcome: u8 = match keep_const.status != SEL_OK {
         true -> keep_const.status,
         false -> {
             let preserved: EmitVregResult = emit_binary(st, insts, IK_BITWISE_AND_I64, container_vreg, keep_const.vreg);
@@ -916,7 +942,8 @@ machine merge_and_store_bit_fragment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_single_bit_fragment(
@@ -935,7 +962,7 @@ machine write_single_bit_fragment(
         fragment.source_lsb,
         fragment.width
     );
-    match !validation.valid || validation.width_bytes > 8u64 || fragment.container_byte_offset > U32_MAX_U64 || fragment.destination_lsb >= 64u64 {
+    let outcome: u8 = match !validation.valid || validation.width_bytes > 8u64 || fragment.container_byte_offset > U32_MAX_U64 || fragment.destination_lsb >= 64u64 {
         true -> SEL_ERR_INVALID,
         false -> {
             let container_offset_u32: u32 = fragment.container_byte_offset as u32;
@@ -953,7 +980,8 @@ machine write_single_bit_fragment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::write_register`.
@@ -969,8 +997,9 @@ machine fragmented_write_loop(
     index: u64
 ) -> u8
     requires index <= frags.length
-    terminates by frags.length - index {
-    transition index >= frags.length {
+    terminates by frags.length - index
+{
+    let outcome: u8 = match index >= frags.length {
         true -> SEL_OK,
         false -> {
             let status: u8 = write_single_bit_fragment(st, insts, fps, target, prefix, frags[index], value_vreg, is_scalar_write);
@@ -979,7 +1008,8 @@ machine fragmented_write_loop(
                 false -> fragmented_write_loop(st, insts, fps, target, prefix, frags, value_vreg, is_scalar_write, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_fragmented_write(
@@ -993,16 +1023,17 @@ public machine emit_fragmented_write(
     value_vreg: u32,
     is_scalar_write: bool8
 ) -> u8 {
-    transition value_scalar_kind != SCALAR_BOOL && value_scalar_kind != SCALAR_INT {
+    let outcome: u8 = match value_scalar_kind != SCALAR_BOOL && value_scalar_kind != SCALAR_INT {
         true -> SEL_ERR_INVALID,
         false -> {
             let pref: EmitVregResult = compute_prefix_offset(envelope_offset, frags);
-            transition pref.status != SEL_OK {
+            match pref.status != SEL_OK {
                 true -> pref.status,
                 false -> fragmented_write_loop(st, insts, fps, target, pref.vreg, frags, value_vreg, is_scalar_write, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encoded_scalar.rs::backing_address`.
@@ -1012,12 +1043,12 @@ public machine emit_encoded_backing_address(
     pointer_vreg: u32,
     byte_offset: u32
 ) -> EmitVregResult {
-    transition byte_offset == 0u32 {
+    let outcome: EmitVregResult = match byte_offset == 0u32 {
         true -> EmitVregResult { status: SEL_OK, vreg: pointer_vreg },
         false -> {
             let vr: EmitVregResult = alloc_vreg(st);
             let keys: ConstraintKeys = st.keys;
-            transition vr.status != SEL_OK {
+            match vr.status != SEL_OK {
                 true -> vr,
                 false -> {
                     let position: u8 = push_inst(
@@ -1038,14 +1069,15 @@ public machine emit_encoded_backing_address(
                             op5: 0u32
                         }
                     );
-                    transition position != SEL_OK {
+                    match position != SEL_OK {
                         true -> EmitVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encoded_scalar.rs::read`.
@@ -1058,14 +1090,14 @@ public machine emit_encoded_read(
 ) -> EmitVregResult {
     let keys: ConstraintKeys = st.keys;
     let kind_ok: bool8 = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
-    transition !kind_ok || !keys.has_load_encoded {
+    let outcome: EmitVregResult = match !kind_ok || !keys.has_load_encoded {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let out: EmitVregResult = alloc_vreg(st);
             let current: EmitVregResult = alloc_vreg(st);
             let count: EmitVregResult = alloc_vreg(st);
             let byt: EmitVregResult = alloc_vreg(st);
-            transition out.status != SEL_OK || current.status != SEL_OK || count.status != SEL_OK || byt.status != SEL_OK {
+            match out.status != SEL_OK || current.status != SEL_OK || count.status != SEL_OK || byt.status != SEL_OK {
                 true -> EmitVregResult { status: SEL_ERR_CAPACITY, vreg: 0u32 },
                 false -> {
                     let position: u8 = push_inst(
@@ -1086,14 +1118,15 @@ public machine emit_encoded_read(
                             op5: out.vreg
                         }
                     );
-                    transition position != SEL_OK {
+                    match position != SEL_OK {
                         true -> EmitVregResult { status: position, vreg: 0u32 },
                         false -> out
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encoded_scalar.rs::write`.
@@ -1108,13 +1141,13 @@ public machine emit_encoded_write(
 ) -> u8 {
     let keys: ConstraintKeys = st.keys;
     let kind_ok: bool8 = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
-    transition !kind_ok || !scalar_type_matches || !keys.has_store_encoded {
+    let outcome: u8 = match !kind_ok || !scalar_type_matches || !keys.has_store_encoded {
         true -> SEL_ERR_INVALID,
         false -> {
             let current: EmitVregResult = alloc_vreg(st);
             let count: EmitVregResult = alloc_vreg(st);
             let pay: EmitVregResult = alloc_vreg(st);
-            transition current.status != SEL_OK || count.status != SEL_OK || pay.status != SEL_OK {
+            match current.status != SEL_OK || count.status != SEL_OK || pay.status != SEL_OK {
                 true -> SEL_ERR_CAPACITY,
                 false ->
                     push_inst(
@@ -1137,7 +1170,8 @@ public machine emit_encoded_write(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_store.rs::emit` routing across all 6 store strategies.
@@ -1185,7 +1219,7 @@ machine emit_scalar_store_fragmented(
 ) -> u8 {
     let write_only_bad: bool8 = spec.dest_kind == DEST_PARAM && spec.param_is_write_only_borrow;
     let referent_bad: bool8 = spec.has_reference_dest && !spec.has_mutable_referent_proj;
-    match write_only_bad || referent_bad {
+    let outcome: u8 = match write_only_bad || referent_bad {
         true -> SEL_ERR_INVALID,
         false -> {
             let target: StorageTarget = StorageTarget {
@@ -1197,7 +1231,8 @@ machine emit_scalar_store_fragmented(
             };
             emit_fragmented_write(st, insts, fps, target, spec.byte_offset, frags, spec.value_scalar_kind, spec.value_vreg, true)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_store_encoded_or_direct(
@@ -1208,7 +1243,7 @@ machine emit_scalar_store_encoded_or_direct(
     keys: ConstraintKeys
 ) -> u8 {
     let route: |ssb|::ScalarAccessRoute = |ssb|::classify_scalar_access_route(spec.codec_byte_size, spec.byte_size as u64, spec.codec_matches_canonical);
-    match route {
+    let outcome: u8 = match route {
         |ssb|::ScalarAccessRoute::Invalid -> SEL_ERR_INVALID,
         |ssb|::ScalarAccessRoute::EncodedCodec -> {
             let addr: EmitVregResult = emit_encoded_backing_address(st, insts, spec.pointer_vreg, spec.byte_offset);
@@ -1255,7 +1290,8 @@ machine emit_scalar_store_encoded_or_direct(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_store_direct_float(
@@ -1273,7 +1309,7 @@ machine emit_scalar_store_direct_float(
         local_slot_id: 0u32
     };
     let footprint_status: u8 = emit_storage_footprint(st, fps, target, spec.byte_offset, spec.byte_size, true, true);
-    match footprint_status != SEL_OK || spec.byte_size > 255u32 {
+    transition footprint_status != SEL_OK || spec.byte_size > 255u32 {
         true -> SEL_ERR_INVALID,
         false ->
             push_inst(
@@ -1398,7 +1434,7 @@ machine emit_branchless_mask_select(
     proposed: u32
 ) -> EmitVregResult {
     let mask: EmitVregResult = emit_binary(st, insts, IK_WRAPPING_SUB_I64, zero_vreg, committed_vreg);
-    match mask.status != SEL_OK {
+    let outcome: EmitVregResult = match mask.status != SEL_OK {
         true -> mask,
         false -> {
             let diff: EmitVregResult = emit_binary(st, insts, IK_BITWISE_XOR_I64, prior, proposed);
@@ -1413,7 +1449,8 @@ machine emit_branchless_mask_select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact 8-instruction branchless select from `atomic_outcome.rs:77-124`.
@@ -1425,7 +1462,7 @@ machine emit_non_observing_select(
     tag: u32,
     proposed_type_matches: bool8
 ) -> EmitVregResult {
-    match !proposed_type_matches {
+    let outcome: EmitVregResult = match !proposed_type_matches {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
             let keys: ConstraintKeys = st.keys;
@@ -1483,7 +1520,8 @@ machine emit_non_observing_select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_atomic_outcome(
@@ -1500,7 +1538,7 @@ public machine emit_atomic_outcome(
         |ssb|::AtomicObservationKind::NonObserving -> true
     };
     let cases_ok: bool8 = spec.cases2_eq_cases0 && (!non_obs || spec.cases1_eq_cases0);
-    transition !scalar_ok || !spec.layout_matches || !cases_ok || spec.payload_size > 255u32 || spec.tag_size > 255u32 {
+    let outcome: u8 = match !scalar_ok || !spec.layout_matches || !cases_ok || spec.payload_size > 255u32 || spec.tag_size > 255u32 {
         true -> SEL_ERR_INVALID,
         false -> {
             // Optional carrier normalization if != CopyI64.
@@ -1537,21 +1575,22 @@ public machine emit_atomic_outcome(
                     }
                 }
             };
-            transition prior_r.status != SEL_OK {
+            match prior_r.status != SEL_OK {
                 true -> prior_r.status,
                 false -> {
                     let val_r: EmitVregResult = match !non_obs {
                         true -> prior_r,
                         false -> emit_non_observing_select(st, insts, prior_r.vreg, spec.proposed_vreg, spec.tag_vreg, spec.proposed_type_matches)
                     };
-                    transition val_r.status != SEL_OK {
+                    match val_r.status != SEL_OK {
                         true -> val_r.status,
                         false -> emit_atomic_outcome_stores(st, insts, fps, slots, ptrs, spec, val_r.vreg)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_atomic_outcome_stores(
         st: @mutable EmitState,
@@ -1562,11 +1601,12 @@ public machine emit_atomic_outcome(
         spec: AtomicOutcomeSpec,
         value_vreg: u32
     ) -> u8
-        requires spec.payload_size <= 255u32 && spec.tag_size <= 255u32 {
+        requires spec.payload_size <= 255u32 && spec.tag_size <= 255u32
+    {
         let keys: ConstraintKeys = st.keys;
         let si: u64 = st.slot_len;
         let pi: u64 = st.ptr_len;
-        transition si >= slots.length || pi >= ptrs.length {
+        let outcome: u8 = match si >= slots.length || pi >= ptrs.length {
             true -> SEL_ERR_CAPACITY,
             false -> {
                 slots[si] = EmittedLocalSlot {
@@ -1577,7 +1617,7 @@ public machine emit_atomic_outcome(
                 };
                 st.slot_len = si + 1u64;
                 let ptr_r: EmitVregResult = alloc_vreg(st);
-                transition ptr_r.status != SEL_OK {
+                match ptr_r.status != SEL_OK {
                     true -> ptr_r.status,
                     false -> {
                         let fa_st: u8 = push_inst(
@@ -1656,7 +1696,7 @@ public machine emit_atomic_outcome(
                                 op5: 0u32
                             }
                         );
-                        transition fa_st != SEL_OK || fp1 != SEL_OK || st1 != SEL_OK || fp2 != SEL_OK || st2 != SEL_OK {
+                        match fa_st != SEL_OK || fp1 != SEL_OK || st1 != SEL_OK || fp2 != SEL_OK || st2 != SEL_OK {
                             true -> SEL_ERR_CAPACITY,
                             false -> {
                                 ptrs[pi] = EmittedPointer { place: spec.place, vreg: ptr_r.vreg };
@@ -1667,7 +1707,8 @@ public machine emit_atomic_outcome(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1680,17 +1721,19 @@ machine slot_already_exists_loop(
     place: u64
 ) -> bool8
     requires byte_length <= slots.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let slot: EmittedLocalSlot = slots[index];
-            transition slot.operation == operation && slot.place == place {
+            match slot.operation == operation && slot.place == place {
                 true -> true,
                 false -> slot_already_exists_loop(slots, byte_length, index + 1u64, operation, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FloatClassifySpec [copy] {
@@ -1716,7 +1759,7 @@ public machine emit_ieee_float_classify(
 ) -> u8 {
     let keys: ConstraintKeys = st.keys;
     let slen: u64 = st.slot_len;
-    transition slen > slots.length {
+    let outcome: u8 = match slen > slots.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
             let dup: bool8 = slot_already_exists_loop(slots, slen, 0u64, spec.operation, spec.place);
@@ -1727,16 +1770,16 @@ public machine emit_ieee_float_classify(
                 spec.format_matches,
                 dup
             );
-            transition !valid || !keys.has_float_classify {
+            match !valid || !keys.has_float_classify {
                 true -> SEL_ERR_INVALID,
                 false -> {
                     let pi: u64 = st.ptr_len;
-                    transition slen >= slots.length || pi >= ptrs.length {
+                    match slen >= slots.length || pi >= ptrs.length {
                         true -> SEL_ERR_CAPACITY,
                         false -> {
                             let packed: EmitVregResult = alloc_vreg(st);
                             let ptr_r: EmitVregResult = alloc_vreg(st);
-                            transition packed.status != SEL_OK || ptr_r.status != SEL_OK {
+                            match packed.status != SEL_OK || ptr_r.status != SEL_OK {
                                 true -> SEL_ERR_CAPACITY,
                                 false -> {
                                     let c_st: u8 = push_inst(
@@ -1811,7 +1854,7 @@ public machine emit_ieee_float_classify(
                                             op5: 0u32
                                         }
                                     );
-                                    transition c_st != SEL_OK || fa_st != SEL_OK || fp_st != SEL_OK || st_st != SEL_OK {
+                                    match c_st != SEL_OK || fa_st != SEL_OK || fp_st != SEL_OK || st_st != SEL_OK {
                                         true -> SEL_ERR_CAPACITY,
                                         false -> {
                                             ptrs[pi] = EmittedPointer { place: spec.place, vreg: ptr_r.vreg };
@@ -1826,5 +1869,6 @@ public machine emit_ieee_float_classify(
                 }
             }
         }
-    }
+    };
+    outcome
 }

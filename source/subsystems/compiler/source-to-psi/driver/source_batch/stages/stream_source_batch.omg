@@ -84,8 +84,9 @@ machine allocate_stream_buffers_for(
     prepared: |pside|::PreparedSyntaxSideTable,
     lowering: |stage05|::ExprValueMap
 ) -> StreamingScratchArenaCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StreamingScratchArenaCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |stage05|::expr_value_map_release(move lowering);
             |pside|::prepared_syntax_side_table_release(move prepared);
@@ -117,29 +118,31 @@ machine allocate_stream_buffers_for(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine streaming_scratch_arena_create(
 ) -> StreamingScratchArenaCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |rside|::resolved_syntax_side_table_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StreamingScratchArenaCreateOutcome = match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> StreamingScratchArenaCreateOutcome::Failed,
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
-            transition |tside|::typed_syntax_side_table_create() {
+            match |tside|::typed_syntax_side_table_create() {
                 |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                     |rside|::resolved_syntax_side_table_release(move resolved);
                     StreamingScratchArenaCreateOutcome::Failed
                 },
                 |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                    transition |pside|::prepared_syntax_side_table_create() {
+                    match |pside|::prepared_syntax_side_table_create() {
                         |pside|::PreparedCreateOutcome::Failed -> {
                             |tside|::typed_syntax_side_table_release(move typed);
                             |rside|::resolved_syntax_side_table_release(move resolved);
                             StreamingScratchArenaCreateOutcome::Failed
                         },
                         |pside|::PreparedCreateOutcome::Ok { prepared } -> {
-                            transition |stage05|::expr_value_map_create() {
+                            match |stage05|::expr_value_map_create() {
                                 |stage05|::ExprValueMapCreateOutcome::Failed -> {
                                     |pside|::prepared_syntax_side_table_release(move prepared);
                                     |tside|::typed_syntax_side_table_release(move typed);
@@ -154,13 +157,15 @@ public machine streaming_scratch_arena_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine streaming_scratch_arena_release(
     arena: StreamingScratchArena
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         root_syms,
         manifest,
@@ -241,8 +246,9 @@ machine reset_body_scratch(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires index <= limit {
-        transition index < limit {
+        requires index <= limit
+    {
+        match index < limit {
             false -> {},
             true -> {
                 |tside|::clear_u32_range(|rside|::symbol_parent_mut_slice(resolved), index, limit);
@@ -254,7 +260,7 @@ machine reset_body_scratch(
                 |tside|::clear_u32_range(|pside|::sym_param_count_mut_slice(prepared), index, limit);
                 |pside|::clear_bodies_range(|pside|::bodies_mut_slice(prepared), index, limit);
             }
-        }
+        };
     }
 }
 
@@ -268,8 +274,9 @@ machine build_manifest(
 ) -> bool8
     requires index <= limit && limit <= roots.items.length
     reaches |vm|::OsPageMemory
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> true,
         true -> {
             let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -307,12 +314,13 @@ machine build_manifest(
                 |parser|::Root::Package { .. } -> true,
                 |parser|::Root::Use { .. } -> true
             };
-            transition pushed {
+            match pushed {
                 false -> false,
                 true -> build_manifest(roots, root_syms, index + 1u64, limit, manifest)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compile one parsed Omega source file using per-machine body streaming:
@@ -328,35 +336,36 @@ public machine stream_compile_file(
     scratch: @mutable StreamingScratchArena,
     program: @mutable |lpir|::LoweredProgram
 ) -> StreamResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let item_count: u64 = parsed.roots.count;
     let member_count: u64 = parsed.roots.used as u64;
     let decoded_used: u64 = parsed.tokens.decoded_byte_len;
-    transition item_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && decoded_used <= |tokens|::stream_decoded_bytes_len(@parsed.tokens) {
+    let outcome: StreamResult = match item_count <= parsed.roots.items.length && member_count <= parsed.roots.members.length && decoded_used <= |tokens|::stream_decoded_bytes_len(@parsed.tokens) {
         false -> StreamResult::InvalidInput,
         true -> {
             |dyn|::clear::<StreamMachineEntry>(@mutable scratch.manifest.entries);
             scratch.manifest.count = 0u64;
             scratch.metrics = StreamingMetrics { .. };
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.root_syms, item_count) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable scratch.root_syms, item_count) {
                 false -> StreamResult::InvalidInput,
                 true -> {
                     // Phase 1: Whole-program headers, signatures, constants, and records.
                     let root_syms_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable scratch.root_syms);
                     |resolve_batch|::resolve_file_headers(source, @parsed.roots, root_syms_mut, @mutable scratch.resolved);
-                    transition |rside|::is_ok(@scratch.resolved) {
+                    match |rside|::is_ok(@scratch.resolved) {
                         false -> StreamResult::ResolveRefused { refusal: scratch.resolved.refusal },
                         true -> {
                             |type_batch|::type_file_headers(source, @parsed.roots, @scratch.resolved, @mutable scratch.typed);
-                            transition |tside|::is_ok(@scratch.typed) {
+                            match |tside|::is_ok(@scratch.typed) {
                                 false -> StreamResult::TypeRefused { refusal: scratch.typed.refusal },
                                 true -> {
                                     |prepare_batch|::prepare_file_headers(@parsed.roots, @scratch.resolved, @scratch.typed, @mutable scratch.prepared);
-                                    transition |pside|::is_ok(@scratch.prepared) {
+                                    match |pside|::is_ok(@scratch.prepared) {
                                         false -> StreamResult::PrepareRefused { refusal: scratch.prepared.refusal },
                                         true -> {
                                             |lower_batch|::lower_file_records(source, parsed, @scratch.resolved, @scratch.typed, @scratch.prepared, program);
-                                            transition |lpir|::is_ok(program) {
+                                            match |lpir|::is_ok(program) {
                                                 false -> StreamResult::LowerRefused { refusal: program.refusal },
                                                 true -> {
                                                     let built: bool8 = build_manifest(
@@ -370,15 +379,15 @@ public machine stream_compile_file(
                                                     scratch.metrics.machines_total = scratch.manifest.count;
                                                     scratch.metrics.header_symbol_count = scratch.checkpoint.symbol_count;
                                                     scratch.metrics.peak_symbol_count = scratch.checkpoint.symbol_count;
-                                                    transition built && scratch.manifest.count <= |dyn|::len::<StreamMachineEntry>(@scratch.manifest.entries) {
+                                                    match built && scratch.manifest.count <= |dyn|::len::<StreamMachineEntry>(@scratch.manifest.entries) {
                                                         false -> StreamResult::InvalidInput,
                                                         true -> {
                                                             let streamed: StreamResult = stream_machines(source, parsed, member_count, 0u64, scratch, program);
-                                                            transition streamed in StreamResult::Complete {
+                                                            match streamed in StreamResult::Complete {
                                                                 false -> streamed,
                                                                 true -> {
                                                                     |stage05|::finish_lowered_program(@scratch.resolved, @scratch.typed, program);
-                                                                    transition |lpir|::is_ok(program) {
+                                                                    match |lpir|::is_ok(program) {
                                                                         true -> StreamResult::Complete,
                                                                         false -> StreamResult::LowerRefused { refusal: program.refusal }
                                                                     }
@@ -397,7 +406,8 @@ public machine stream_compile_file(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine stream_one_machine(
         source: @[u8],
@@ -408,9 +418,10 @@ public machine stream_compile_file(
         scratch: @mutable StreamingScratchArena,
         program: @mutable |lpir|::LoweredProgram
     ) -> StreamResult
-        requires member_count <= parsed.roots.members.length {
+        requires member_count <= parsed.roots.members.length
+    {
         let sym: u32 = entry.symbol;
-        transition |rside|::body_deferred(@scratch.resolved, sym) {
+        let outcome: StreamResult = match |rside|::body_deferred(@scratch.resolved, sym) {
             true -> StreamResult::Complete,
             false -> {
                 let base_syms: u32 = scratch.checkpoint.symbol_count;
@@ -426,12 +437,12 @@ public machine stream_compile_file(
                     sym,
                     @mutable scratch.resolved
                 );
-                transition |rside|::is_ok(@scratch.resolved) {
+                match |rside|::is_ok(@scratch.resolved) {
                     false -> StreamResult::ResolveRefused { refusal: scratch.resolved.refusal },
                     true -> {
                         // Stage 03: type this machine's body only.
                         |type_batch|::type_single_machine(source, @parsed.roots, declaration, sym, @scratch.resolved, @mutable scratch.typed);
-                        transition |tside|::is_ok(@scratch.typed) {
+                        match |tside|::is_ok(@scratch.typed) {
                             false -> StreamResult::TypeRefused { refusal: scratch.typed.refusal },
                             true -> {
                                 // Stage 04: prepare this machine's body only.
@@ -443,7 +454,7 @@ public machine stream_compile_file(
                                     sym,
                                     @mutable scratch.prepared
                                 );
-                                transition |pside|::is_ok(@scratch.prepared) {
+                                match |pside|::is_ok(@scratch.prepared) {
                                     false -> StreamResult::PrepareRefused { refusal: scratch.prepared.refusal },
                                     true -> {
                                         // Stage 05: lower this machine's body into LoweredProgram.
@@ -458,7 +469,7 @@ public machine stream_compile_file(
                                             @mutable scratch.lowering,
                                             program
                                         );
-                                        transition |lpir|::is_ok(program) {
+                                        match |lpir|::is_ok(program) {
                                             false -> StreamResult::LowerRefused { refusal: program.refusal },
                                             true -> {
                                                 let after_syms: u32 = scratch.resolved.symbol_count;
@@ -506,7 +517,8 @@ public machine stream_compile_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_machines(
@@ -518,17 +530,18 @@ public machine stream_compile_file(
         program: @mutable |lpir|::LoweredProgram
     ) -> StreamResult
         requires index <= scratch.manifest.count && member_count <= parsed.roots.members.length
-        terminates by scratch.manifest.count - index {
+        terminates by scratch.manifest.count - index
+    {
         let entries_ro: @[StreamMachineEntry] = |dyn|::as_slice::<StreamMachineEntry>(@scratch.manifest.entries);
-        transition index < scratch.manifest.count {
+        let outcome: StreamResult = match index < scratch.manifest.count {
             false -> StreamResult::Complete,
             true -> {
-                transition index < entries_ro.length {
+                match index < entries_ro.length {
                     false -> StreamResult::InvalidInput,
                     true -> {
                         let entry: StreamMachineEntry = entries_ro[index];
                         let root_index: u64 = entry.root_index;
-                        transition root_index < parsed.roots.items.length {
+                        match root_index < parsed.roots.items.length {
                             false -> StreamResult::InvalidInput,
                             true -> {
                                 let step: StreamResult = match |parser|::root_items_get(@parsed.roots, root_index) {
@@ -536,7 +549,7 @@ public machine stream_compile_file(
                                         stream_one_machine(source, parsed, member_count, declaration, entry, scratch, program),
                                     _ -> StreamResult::Complete
                                 };
-                                transition step in StreamResult::Complete {
+                                match step in StreamResult::Complete {
                                     false -> step,
                                     true -> stream_machines(source, parsed, member_count, index + 1u64, scratch, program)
                                 }
@@ -545,6 +558,7 @@ public machine stream_compile_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -10,15 +10,16 @@ public data HalfOpenInterval [copy] {
 public machine classify_interval(
     iv: HalfOpenInterval
 ) -> u64 {
-    transition (iv.start > iv.end) {
+    let outcome: u64 = match (iv.start > iv.end) {
         true -> 0u64,
         false -> {
-            transition (iv.start == iv.end) {
+            match (iv.start == iv.end) {
                 true -> 1u64,
                 false -> 2u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine disjoint_against_prefix_loop(
@@ -29,23 +30,25 @@ machine disjoint_against_prefix_loop(
 ) -> bool8
     requires limit <= ivs.length
     requires inner_index <= limit
-    terminates by limit - inner_index {
-    transition (inner_index >= limit) {
+    terminates by limit - inner_index
+{
+    let outcome: bool8 = match (inner_index >= limit) {
         true -> true,
         false -> {
             let other: HalfOpenInterval = ivs[inner_index];
-            transition (other.start == other.end) {
+            match (other.start == other.end) {
                 true -> disjoint_against_prefix_loop(ivs, current, inner_index + 1u64, limit),
                 false -> {
                     let sep: bool8 = current.end <= other.start || other.end <= current.start;
-                    transition (sep) {
+                    match (sep) {
                         true -> disjoint_against_prefix_loop(ivs, current, inner_index + 1u64, limit),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pairwise_disjoint_loop(
@@ -53,22 +56,24 @@ machine pairwise_disjoint_loop(
     index: u64
 ) -> bool8
     requires index <= ivs.length
-    terminates by ivs.length - index {
-    transition (index >= ivs.length) {
+    terminates by ivs.length - index
+{
+    let outcome: bool8 = match (index >= ivs.length) {
         true -> true,
         false -> {
             let current: HalfOpenInterval = ivs[index];
-            transition (current.start == current.end) {
+            match (current.start == current.end) {
                 true -> pairwise_disjoint_loop(ivs, index + 1u64),
                 false -> {
-                    transition (disjoint_against_prefix_loop(ivs, current, 0u64, index)) {
+                    match (disjoint_against_prefix_loop(ivs, current, 0u64, index)) {
                         true -> pairwise_disjoint_loop(ivs, index + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine intervals_pairwise_disjoint(
@@ -89,7 +94,8 @@ machine coverage_change(
     requires index <= rows.length
     requires starts <= index
     requires ends <= index
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index >= rows.length -> (starts as i128) - (ends as i128),
         rows[index].start < rows[index].end && rows[index].start == point -> coverage_change(rows, point, index + 1, starts + 1, ends),
@@ -104,13 +110,14 @@ machine balanced(
     index: u64
 ) -> bool8
     requires index <= side.length
-    terminates by side.length - index {
-    transition index < side.length {
+    terminates by side.length - index
+{
+    let outcome: bool8 = match index < side.length {
         false -> true,
         true -> {
             let row: HalfOpenInterval = side[index];
             let kind: u64 = classify_interval(row);
-            transition {
+            match {
                 kind == 0 -> false,
                 kind == 1 -> balanced(side, other, index + 1),
                 coverage_change(side, row.start, 0, 0, 0) != coverage_change(other, row.start, 0, 0, 0) -> false,
@@ -118,7 +125,8 @@ machine balanced(
                 _ -> balanced(side, other, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Equal coverage transfers disjointness from either side of the partition.

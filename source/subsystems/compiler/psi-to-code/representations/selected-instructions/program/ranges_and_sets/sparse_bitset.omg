@@ -44,7 +44,8 @@ public machine popcount_u64(
         accumulator: u64
     ) -> u64
         requires accumulator <= 64u64
-        terminates by 64u64 - accumulator {
+        terminates by 64u64 - accumulator
+    {
         transition remaining != 0u64 && accumulator < 64u64 {
             true -> count_rec(remaining & (remaining - 1u64), accumulator + 1u64),
             false -> accumulator
@@ -61,8 +62,9 @@ machine bsearch_word(
 ) -> WordAndRank
     requires lo <= hi && hi <= count && count <= words.length
     ensures result.word_index <= count
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: WordAndRank = match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let width: u32 = words[mid].word;
@@ -76,7 +78,8 @@ machine bsearch_word(
             }
         },
         false -> WordAndRank { present: false, word_index: lo, rank: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine shift_right_words(
@@ -85,14 +88,15 @@ machine shift_right_words(
     end: u64
 )
     requires position <= end && end < words.length
-    terminates by end - position {
-    transition end > position {
+    terminates by end - position
+{
+    match end > position {
         true -> {
             words[end] = words[end - 1u64];
             shift_right_words(words, position, end - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine sparse_bitset_set_slice(
@@ -104,12 +108,12 @@ public machine sparse_bitset_set_slice(
     let shift: u64 = (id & 63u32) as u64;
     let mask: u64 = 1u64 << shift;
     let count: u64 = header.len;
-    match count <= words.length {
+    let selected_outcome: bool8 = match count <= words.length {
         true ->
             match count > 0u64 {
                 true -> {
                     let last_w: u32 = words[count - 1u64].word;
-                    transition {
+                    match {
                         last_w == word -> {
                             words[count - 1u64].bits = words[count - 1u64].bits | mask;
                             true
@@ -122,7 +126,7 @@ public machine sparse_bitset_set_slice(
                         last_w < word -> false,
                         _ -> {
                             let outcome: WordAndRank = bsearch_word(@words[..], 0u64, count, count, word);
-                            transition {
+                            match {
                                 outcome.present && outcome.word_index < count -> {
                                     words[outcome.word_index].bits = words[outcome.word_index].bits | mask;
                                     true
@@ -149,7 +153,8 @@ public machine sparse_bitset_set_slice(
                     }
             },
         false -> false
-    }
+    };
+    selected_outcome
 }
 
 public machine sparse_bitset_find_word_slice(
@@ -157,7 +162,7 @@ public machine sparse_bitset_find_word_slice(
     byte_length: u64,
     word: u32
 ) -> OptionalU64 {
-    match byte_length > 0u64 && byte_length <= words.length {
+    let selected_outcome: OptionalU64 = match byte_length > 0u64 && byte_length <= words.length {
         true -> {
             let first_w: u32 = words[0u64].word;
             match word < first_w {
@@ -188,7 +193,8 @@ public machine sparse_bitset_find_word_slice(
             }
         },
         false -> OptionalU64 { present: false, value: 0u64 }
-    }
+    };
+    selected_outcome
 }
 
 public machine sparse_bitset_test_slice(
@@ -198,13 +204,14 @@ public machine sparse_bitset_test_slice(
 ) -> bool8 {
     let word: u32 = id >> 6u32;
     let found: OptionalU64 = sparse_bitset_find_word_slice(words, byte_length, word);
-    match found.present && found.value < byte_length && byte_length <= words.length {
+    let outcome: bool8 = match found.present && found.value < byte_length && byte_length <= words.length {
         true -> {
             let mask: u64 = 1u64 << ((id & 63u32) as u64);
             (words[found.value].bits & mask) != 0u64
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine sparse_bitset_word_and_rank_slice(
@@ -214,7 +221,7 @@ public machine sparse_bitset_word_and_rank_slice(
 ) -> WordAndRank {
     let word: u32 = id >> 6u32;
     let found: OptionalU64 = sparse_bitset_find_word_slice(words, byte_length, word);
-    match found.present && found.value < byte_length && byte_length <= words.length {
+    let outcome: WordAndRank = match found.present && found.value < byte_length && byte_length <= words.length {
         true -> {
             let bits: u64 = words[found.value].bits;
             let mask: u64 = 1u64 << ((id & 63u32) as u64);
@@ -228,14 +235,15 @@ public machine sparse_bitset_word_and_rank_slice(
             }
         },
         false -> WordAndRank { present: false, word_index: 0u64, rank: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine sparse_bitset_max_word_count_slice(
     words: @[SparseWord],
     byte_length: u64
 ) -> u64 {
-    match byte_length > 0u64 && byte_length <= words.length {
+    transition byte_length > 0u64 && byte_length <= words.length {
         true -> (words[byte_length - 1u64].word as u64) + 1u64,
         false -> 0u64
     }
@@ -247,14 +255,15 @@ machine zero_u64_range(
     hi: u64
 )
     requires lo <= hi && hi <= buffer.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    match lo < hi {
         true -> {
             buffer[lo] = 0u64;
             zero_u64_range(buffer, lo + 1u64, hi)
         },
         false -> {}
-    }
+    };
 }
 
 public machine bitset_builder_set_slice(
@@ -264,7 +273,7 @@ public machine bitset_builder_set_slice(
     id: u32
 ) -> bool8 {
     let word: u64 = (id >> 6u32) as u64;
-    match word < dense.length {
+    let outcome: bool8 = match word < dense.length {
         true -> {
             let dlen: u64 = header.dense_len;
             match dlen <= dense.length {
@@ -289,7 +298,8 @@ public machine bitset_builder_set_slice(
             header.overflow_len = ov_hdr.len;
             ok
         }
-    }
+    };
+    outcome
 }
 
 // Compacts dense and overflow builder slices into `out_words` and `out_header`.
@@ -305,7 +315,7 @@ public machine bitset_builder_finish_slice(
     out_header.len = 0u64;
     let dlen: u64 = header.dense_len;
     let olen: u64 = header.overflow_len;
-    match dlen > dense.length || dlen > 4294967296u64 || olen > overflow.length {
+    let outcome: bool8 = match dlen > dense.length || dlen > 4294967296u64 || olen > overflow.length {
         true -> false,
         false -> {
             let dense_ok: bool8 = emit_dense(dense, 0u64, dlen, out_header, out_words);
@@ -314,7 +324,8 @@ public machine bitset_builder_finish_slice(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine emit_dense(
         dense: @[u64],
@@ -324,8 +335,9 @@ public machine bitset_builder_finish_slice(
         out_words: @mutable [SparseWord]
     ) -> bool8
         requires index <= dlen && dlen <= dense.length && dlen <= 4294967296u64
-        terminates by dlen - index {
-        transition index < dlen {
+        terminates by dlen - index
+    {
+        let outcome: bool8 = match index < dlen {
             true -> {
                 let bits: u64 = dense[index];
                 match bits == 0u64 {
@@ -344,7 +356,8 @@ public machine bitset_builder_finish_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine emit_overflow(
@@ -355,8 +368,9 @@ public machine bitset_builder_finish_slice(
         out_words: @mutable [SparseWord]
     ) -> bool8
         requires index <= olen && olen <= overflow.length
-        terminates by olen - index {
-        transition index < olen {
+        terminates by olen - index
+    {
+        let outcome: bool8 = match index < olen {
             true -> {
                 let current: u64 = out_header.len;
                 match current < out_words.length {
@@ -369,7 +383,8 @@ public machine bitset_builder_finish_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -383,7 +398,7 @@ public machine register_span_include(
     span: RegisterSpan,
     index: u64
 ) -> RegisterSpan {
-    match index != span.last {
+    transition index != span.last {
         true -> RegisterSpan {
                 first: span.first,
                 last: index,

@@ -45,7 +45,8 @@ machine write_le_u32(
 ) -> u64
     requires out.length >= 4u64 && position <= out.length - 4u64
     ensures result == position + 4u64
-    reaches none {
+    reaches none
+{
     |byte_obs|::store_u32_le(out, position, value);
     position + 4u64
 }
@@ -57,7 +58,8 @@ machine write_le_u64(
 ) -> u64
     requires out.length >= 8u64 && position <= out.length - 8u64
     ensures result == position + 8u64
-    reaches none {
+    reaches none
+{
     |byte_obs|::store_u64_le(out, position, value);
     position + 8u64
 }
@@ -69,7 +71,8 @@ machine copy_slice_at(
 ) -> u64
     requires position <= destination.length && embed(position) + embed(source.length) <= embed(destination.length)
     ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
-    reaches none {
+    reaches none
+{
     loop (source, destination, position, 0u64);
     position + source.length
 
@@ -81,8 +84,9 @@ machine copy_slice_at(
     )
         requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by source.length - index {
-        transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
+        terminates by source.length - index
+    {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
                 loop (source, destination, dst_pos + 8u64, index + 8u64)
@@ -95,7 +99,7 @@ machine copy_slice_at(
                     },
                     false -> {}
                 }
-        }
+        };
     }
 }
 
@@ -105,7 +109,8 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= destination.length
-    reaches none {
+    reaches none
+{
     clear(destination, start, end)
 
     machine clear(
@@ -115,14 +120,15 @@ machine zero_range(
     )
         requires offset <= limit && limit <= bytes.length
         reaches none
-        terminates by limit - offset {
-        transition {
+        terminates by limit - offset
+    {
+        match {
             limit >= 8u64 && offset <= limit - 8u64 -> {
                 |byte_obs|::store_u64_le(bytes, offset, 0u64);
                 clear(bytes, offset + 8u64, limit)
             },
             _ -> {
-                transition offset < limit {
+                match offset < limit {
                     true -> {
                         bytes[offset] = 0;
                         clear(bytes, offset + 1, limit)
@@ -130,7 +136,7 @@ machine zero_range(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -140,15 +146,17 @@ machine slice_has_nul(
 ) -> bool8
     requires index <= bytes.length
     reaches none
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         false -> false,
         true ->
             match bytes[index] == 0u8 {
                 true -> true,
                 false -> slice_has_nul(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine entry_offset_valid(
@@ -156,9 +164,10 @@ machine entry_offset_valid(
     entry_offset: u64,
     text_length: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let entry_align: u64 = |misa|::macho_isa_entry_alignment(isa);
-    match (entry_offset & (entry_align - 1u64)) != 0u64 || entry_offset >= text_length {
+    transition (entry_offset & (entry_align - 1u64)) != 0u64 || entry_offset >= text_length {
         true -> false,
         false -> entry_align <= text_length - entry_offset
     }
@@ -167,8 +176,9 @@ machine entry_offset_valid(
 machine strtab_nul_framed(
     strtab_bytes: @[u8]
 ) -> bool8
-    reaches none {
-    match strtab_bytes.length == 0u64 {
+    reaches none
+{
+    transition strtab_bytes.length == 0u64 {
         true -> false,
         false -> strtab_bytes[0] == 0u8 && strtab_bytes[strtab_bytes.length - 1u64] == 0u8
     }
@@ -182,7 +192,7 @@ machine patch_derived_macho_uuid(
     prefix_len: u64,
     uuid_bytes_offset: u64
 ) -> bool8 {
-    match prefix_len > out.length || out.length < 16u64 || uuid_bytes_offset > out.length - 16u64 {
+    let outcome: bool8 = match prefix_len > out.length || out.length < 16u64 || uuid_bytes_offset > out.length - 16u64 {
         true -> false,
         false -> {
             let digest: [u8; 32] = |cs|::sha256_bytes(sha_state, @out[0..prefix_len]);
@@ -196,7 +206,8 @@ machine patch_derived_macho_uuid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Builds `nlist_64` records and a NUL-prefixed 8-byte-aligned string table
@@ -212,8 +223,9 @@ public machine build_macho_symtab(
     out_strtab: @mutable [u8]
 ) -> SymtabBuildResult
     ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length
-    reaches none {
-    match out_strtab.length == 0u64 {
+    reaches none
+{
+    let outcome: SymtabBuildResult = match out_strtab.length == 0u64 {
         true -> SymtabBuildResult {
                 status: EMIT_ERR_BUFFER_TOO_SMALL,
                 nlist_len: 0u64,
@@ -277,7 +289,8 @@ public machine build_macho_symtab(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine loop(
         pool: @[u8],
@@ -296,8 +309,9 @@ public machine build_macho_symtab(
         requires index <= symbols.length && npos <= nlists.length && spos <= strtab.length && nsyms <= index
         ensures result.nlist_len <= nlists.length && result.strtab_len <= strtab.length
         reaches none
-        terminates by symbols.length - index {
-        transition index < symbols.length {
+        terminates by symbols.length - index
+    {
+        let outcome: SymtabBuildResult = match index < symbols.length {
             false -> SymtabBuildResult {
                     status: EMIT_OK,
                     nlist_len: npos,
@@ -319,16 +333,16 @@ public machine build_macho_symtab(
                                     nsyms: 0u64
                                 },
                             false -> {
-                                let n_sect: u8 = match
-                                state.section {
-                                    1u8 -> 1u8, 2u8 -> 2u8, _ -> bss_sect
-                                }
-                                ;
-                                let base: u64 = match
-                                state.section {
-                                    1u8 -> text_addr, 2u8 -> data_addr, _ -> bss_addr
-                                }
-                                ;
+                                let n_sect: u8 = match state.section {
+                                    1u8 -> 1u8,
+                                    2u8 -> 2u8,
+                                    _ -> bss_sect
+                                };
+                                let base: u64 = match state.section {
+                                    1u8 -> text_addr,
+                                    2u8 -> data_addr,
+                                    _ -> bss_addr
+                                };
                                 match state.offset > 18446744073709551615u64 - base || state.name.len > pool.length || state.name.start > pool.length - state.name.len
                                         || state.name.len > 4096u64 {
                                     true -> SymtabBuildResult {
@@ -400,7 +414,8 @@ public machine build_macho_symtab(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -411,8 +426,9 @@ machine append_name(
     start: u64
 ) -> u64
     ensures result <= table.length
-    reaches none {
-    transition start >= table.length {
+    reaches none
+{
+    let outcome: u64 = match start >= table.length {
         true -> 0u64,
         false -> {
             let position: u64 = match name.length > 0u64 && name[0] == 0x5fu8 {
@@ -422,7 +438,7 @@ machine append_name(
                     start + 1u64
                 }
             };
-            transition name.length >= table.length || position >= table.length - name.length {
+            match name.length >= table.length || position >= table.length - name.length {
                 true -> 0u64,
                 false -> {
                     let end: u64 = copy_slice_at(name, table, position);
@@ -431,7 +447,8 @@ machine append_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emits a complete Mach-O `MH_EXECUTE` container directly into `out` in a
@@ -472,7 +489,8 @@ public machine emit_macho_executable_image(
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     emit_macho_executable_image_for_platform(
         runtime,
         sha_state,
@@ -536,7 +554,8 @@ public machine emit_macho_executable_image_for_platform(
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let inp: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: text_bytes.length,
@@ -560,7 +579,7 @@ public machine emit_macho_executable_image_for_platform(
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let bad_symtab_pair: bool8 = (nsyms == 0u64 && strtab_bytes.length != 0u64) || (nsyms > 0u64 && !strtab_nul_framed(strtab_bytes));
     let bad_entry: bool8 = entry_symbol_offset >= text_bytes.length || !entry_offset_valid(isa, entry_symbol_offset, text_bytes.length);
-    match !position.ok || !|misa|::macho_platform_is_supported(isa, macho_platform) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64
+    let outcome: MachoEmitResult = match !position.ok || !|misa|::macho_platform_is_supported(isa, macho_platform) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64
             || bad_symtab_pair || stack_size > 9223372036854775807u64 || (stack_size & 65535) != 0 || bad_entry || !dylibs_valid(dylib_pool, dylibs, 0u64)
             || slice_has_nul(code_sig_identifier, 0u64) {
         true -> MachoEmitResult {
@@ -716,7 +735,8 @@ public machine emit_macho_executable_image_for_platform(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine dylibs_valid(
         pool: @[u8],
@@ -725,8 +745,9 @@ public machine emit_macho_executable_image_for_platform(
     ) -> bool8
         requires index <= dylibs.length
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: bool8 = match index < dylibs.length {
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
@@ -739,7 +760,8 @@ public machine emit_macho_executable_image_for_platform(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sum_dylib_cmd_sizes(
@@ -750,8 +772,9 @@ public machine emit_macho_executable_image_for_platform(
         requires dylibs.length <= 15u64 && index <= dylibs.length && accumulator <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: u64 = match index < dylibs.length {
             false -> accumulator,
             true -> {
                 let byte_length: u64 = dylibs[index].len;
@@ -766,7 +789,8 @@ public machine emit_macho_executable_image_for_platform(
                 };
                 sum_dylib_cmd_sizes(dylibs, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine write_dylibs(
@@ -780,8 +804,9 @@ public machine emit_macho_executable_image_for_platform(
         requires position <= out.length && index <= dylibs.length
         ensures result <= out.length
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: u64 = match index < dylibs.length {
             false -> position,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
@@ -795,6 +820,7 @@ public machine emit_macho_executable_image_for_platform(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

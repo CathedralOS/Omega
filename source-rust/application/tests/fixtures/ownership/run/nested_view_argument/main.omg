@@ -57,10 +57,10 @@ machine main()
     mutable rows: [Row; 2] = [Row { entries: @first[..] }, Row { entries: @second[..] }];
     let values: Table = Table { rows: @mutable rows[..] };
     mutable table: Table in Restricted = values as + Restricted;
-    transition lookup(@mutable table, 1, 0) == 42 && lookup(@mutable table, 0, 0) == 17 && lookup(@mutable table, 1, 1) == 0 {
+    match lookup(@mutable table, 1, 0) == 42 && lookup(@mutable table, 0, 0) == 17 && lookup(@mutable table, 1, 1) == 0 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

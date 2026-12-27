@@ -39,7 +39,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64 {
+    requires out.length >= 4u64 && offset <= out.length - 4u64
+{
     out[offset] = (value & 0xffu32) as u8;
     out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -52,7 +53,7 @@ public machine encode_x86_push_pop(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match register < 16u8 {
+    let outcome: EncodeResult = match register < 16u8 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let base: u8 = match pop {
@@ -80,7 +81,8 @@ public machine encode_x86_push_pop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_adjust_stack(
@@ -90,7 +92,7 @@ public machine encode_x86_adjust_stack(
     position: u64
 ) -> EncodeResult {
     // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so stack adjustment never reverses direction.
-    match amount < 128u8 && out.length >= 4u64 && position <= out.length - 4u64 {
+    let outcome: EncodeResult = match amount < 128u8 && out.length >= 4u64 && position <= out.length - 4u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = 0x48u8;
@@ -102,7 +104,8 @@ public machine encode_x86_adjust_stack(
             out[position + 3u64] = amount;
             EncodeResult { ok: true, next_pos: position + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_require_equal(
@@ -112,7 +115,7 @@ public machine encode_x86_require_equal(
     position: u64
 ) -> EncodeResult {
     // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so comparison matches the unsigned byte value.
-    match gpr_code < 16u8 && value < 128u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: EncodeResult = match gpr_code < 16u8 && value < 128u8 && out.length >= 8u64 && position <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = 0x48u8 | (gpr_code >> 3u8);
@@ -125,7 +128,8 @@ public machine encode_x86_require_equal(
             out[position + 7u64] = 0x0bu8;
             EncodeResult { ok: true, next_pos: position + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_increment_checked(
@@ -133,7 +137,7 @@ public machine encode_x86_increment_checked(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match gpr_code < 16u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: EncodeResult = match gpr_code < 16u8 && out.length >= 8u64 && position <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = 0x48u8 | (gpr_code >> 3u8);
@@ -146,7 +150,8 @@ public machine encode_x86_increment_checked(
             out[position + 7u64] = 0x0bu8;
             EncodeResult { ok: true, next_pos: position + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_descriptor_store(
@@ -156,7 +161,7 @@ public machine encode_x86_descriptor_store(
     position: u64
 ) -> EncodeResult {
     // x86-64 ModRM disp32 is signed; reject offsets > i32::MAX so [rsp + disp32] never addresses below rsp.
-    match offset <= 0x7fffffffu32 && out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: EncodeResult = match offset <= 0x7fffffffu32 && out.length >= 8u64 && position <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = 0x0fu8;
@@ -169,7 +174,8 @@ public machine encode_x86_descriptor_store(
             write_u32_le(out, position + 4u64, offset);
             EncodeResult { ok: true, next_pos: position + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_compare_eax(
@@ -177,14 +183,15 @@ public machine encode_x86_compare_eax(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match out.length >= 5u64 && position <= out.length - 5u64 {
+    let outcome: EncodeResult = match out.length >= 5u64 && position <= out.length - 5u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = 0x3du8;
             write_u32_le(out, position + 1u64, value);
             EncodeResult { ok: true, next_pos: position + 5u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_require_cond(
@@ -192,7 +199,7 @@ public machine encode_x86_require_cond(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match out.length >= 6u64 && position <= out.length - 6u64 {
+    let outcome: EncodeResult = match out.length >= 6u64 && position <= out.length - 6u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let jump: u8 = match cond == COND_EQUAL {
@@ -216,7 +223,8 @@ public machine encode_x86_require_cond(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_scalar32(
@@ -228,7 +236,7 @@ public machine encode_x86_scalar32(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         dst_code >= 8u8 || src_code >= 8u8 -> EncodeResult { ok: false, next_pos: position },
         (op_kind == SCALAR32_MOVE || op_kind == SCALAR32_OR) && out.length >= 2u64 && position <= out.length - 2u64 -> {
             out[position] = match op_kind == SCALAR32_MOVE {
@@ -275,7 +283,8 @@ public machine encode_x86_scalar32(
             EncodeResult { ok: true, next_pos: position + 2u64 }
         },
         _ -> EncodeResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public machine encode_hosted_x86_reference(
@@ -284,7 +293,7 @@ public machine encode_hosted_x86_reference(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match out.length >= 7u64 && position <= out.length - 7u64 {
+    let outcome: EncodeResult = match out.length >= 7u64 && position <= out.length - 7u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true ->
             match ref_kind == |recipe|::X86_REF_ADDRESS {
@@ -321,7 +330,8 @@ public machine encode_hosted_x86_reference(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_hosted_failure_branch(
@@ -330,7 +340,7 @@ public machine encode_hosted_failure_branch(
     out: @mutable [u8],
     position: u64
 ) -> FailureBranchResult {
-    match cond <= |recipe|::FAIL_ABOVE_OR_EQUAL {
+    let outcome: FailureBranchResult = match cond <= |recipe|::FAIL_ABOVE_OR_EQUAL {
         false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: position },
         true ->
             match arch == |tp|::ARCH_X86_64 {
@@ -377,7 +387,8 @@ public machine encode_hosted_failure_branch(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine patch_hosted_failure_branch(
@@ -386,7 +397,7 @@ public machine patch_hosted_failure_branch(
     patch_offset: u64,
     target: u64
 ) -> bool8 {
-    match out.length >= 4u64 && patch_offset <= out.length - 4u64 {
+    let outcome: bool8 = match out.length >= 4u64 && patch_offset <= out.length - 4u64 {
         false -> false,
         true ->
             match arch == |tp|::ARCH_X86_64 {
@@ -443,7 +454,8 @@ public machine patch_hosted_failure_branch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_hosted_a64_address(
@@ -451,7 +463,7 @@ public machine encode_hosted_a64_address(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: EncodeResult = match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let range_value: u32 = register as u32;
@@ -459,7 +471,8 @@ public machine encode_hosted_a64_address(
             write_u32_le(out, position + 4u64, 0x91000000u32 | (range_value << 5u32) | range_value);
             EncodeResult { ok: true, next_pos: position + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_hosted_a64_count(
@@ -468,7 +481,7 @@ public machine encode_hosted_a64_count(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+    let outcome: EncodeResult = match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let range_value: u32 = register as u32;
@@ -476,7 +489,8 @@ public machine encode_hosted_a64_count(
             write_u32_le(out, position + 4u64, 0xf2a00000u32 | ((value >> 16u32) << 5u32) | range_value);
             EncodeResult { ok: true, next_pos: position + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_stack_transfer(
@@ -485,7 +499,7 @@ public machine encode_stack_transfer(
     position: u64
 ) -> EncodeResult {
     // x86-64 ModRM disp32 is signed; reject source/destination > i32::MAX and widths outside {1, 2, 4, 8}.
-    match transfer.source <= 0x7fffffffu32 && transfer.destination <= 0x7fffffffu32 {
+    let outcome: EncodeResult = match transfer.source <= 0x7fffffffu32 && transfer.destination <= 0x7fffffffu32 {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let word: u8 = transfer.width;
@@ -562,7 +576,8 @@ public machine encode_stack_transfer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES: u32 = 128u32;
@@ -595,8 +610,9 @@ machine copy_bytes_loop(
     index: u64
 )
     requires position <= out.length && source.length <= out.length - position && index <= source.length
-    terminates by source.length - index {
-    transition source.length >= 8u64 && index <= source.length - 8u64 && out.length >= 8u64 && position <= out.length - 8u64 && index <= out.length - position - 8u64 {
+    terminates by source.length - index
+{
+    match source.length >= 8u64 && index <= source.length - 8u64 && out.length >= 8u64 && position <= out.length - 8u64 && index <= out.length - position - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(out, position + index, |byte_obs|::load_u64_le(source, index));
             copy_bytes_loop(source, out, position, index + 8u64)
@@ -609,7 +625,7 @@ machine copy_bytes_loop(
                     copy_bytes_loop(source, out, position, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine append_bytes(
@@ -617,13 +633,14 @@ machine append_bytes(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match position <= out.length && source.length <= out.length - position {
+    let outcome: EncodeResult = match position <= out.length && source.length <= out.length - position {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             copy_bytes_loop(source, out, position, 0u64);
             EncodeResult { ok: true, next_pos: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine append_u32_words_loop(
@@ -633,8 +650,9 @@ machine append_u32_words_loop(
     index: u64
 ) -> EncodeResult
     requires index <= words.length
-    terminates by words.length - index {
-    transition index < words.length {
+    terminates by words.length - index
+{
+    let outcome: EncodeResult = match index < words.length {
         false -> EncodeResult { ok: true, next_pos: position },
         true ->
             match out.length >= 4u64 && position <= out.length - 4u64 {
@@ -644,7 +662,8 @@ machine append_u32_words_loop(
                     append_u32_words_loop(words, out, position + 4u64, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_x86_env_bytes_loop(
@@ -654,8 +673,9 @@ machine emit_x86_env_bytes_loop(
     index: u64
 ) -> EncodeResult
     requires environment.length <= 64u64 && index <= environment.length
-    terminates by environment.length - index {
-    transition index < environment.length {
+    terminates by environment.length - index
+{
+    let outcome: EncodeResult = match index < environment.length {
         false -> EncodeResult { ok: true, next_pos: position },
         true ->
             match out.length >= 5u64 && position <= out.length - 5u64 {
@@ -669,7 +689,8 @@ machine emit_x86_env_bytes_loop(
                     emit_x86_env_bytes_loop(environment, out, position + 5u64, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_a64_env_bytes_loop(
@@ -679,8 +700,9 @@ machine emit_a64_env_bytes_loop(
     index: u64
 ) -> EncodeResult
     requires environment.length <= 64u64 && index <= environment.length
-    terminates by environment.length - index {
-    transition index < environment.length {
+    terminates by environment.length - index
+{
+    let outcome: EncodeResult = match index < environment.length {
         false -> EncodeResult { ok: true, next_pos: position },
         true ->
             match out.length >= 8u64 && position <= out.length - 8u64 {
@@ -693,7 +715,8 @@ machine emit_a64_env_bytes_loop(
                     emit_a64_env_bytes_loop(environment, out, position + 8u64, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // The direct ELF body ends in exit_group. A tail branch preserves its
@@ -709,7 +732,7 @@ public machine encode_linux_entry(
     let setup: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, position);
     let site: u64 = setup.next_pos;
     let distance: u64 = site -| body;
-    transition {
+    let outcome: EncodeResult = match {
         !setup.ok || mapping_bytes == 0 || body >= position || site < position -> failed,
         arch == |tp|::ARCH_X86_64 && distance <= 2147483643u64 && out.length >= 5 && site <= out.length - 5 -> {
             out[site] = 0xe9;
@@ -722,7 +745,8 @@ public machine encode_linux_entry(
             EncodeResult { ok: true, next_pos: site + 4 }
         },
         _ -> failed
-    }
+    };
+    outcome
 }
 
 // Map a process-lifetime RW stack, protect its low 64 KiB, and restore
@@ -734,7 +758,7 @@ public machine encode_linux_stack(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    transition {
+    let outcome: EncodeResult = match {
         arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: position },
         mapping_bytes == 0 -> EncodeResult { ok: position <= out.length, next_pos: position },
         !|recipe|::valid_linux_mapping(mapping_bytes) -> EncodeResult { ok: false, next_pos: position },
@@ -782,7 +806,8 @@ public machine encode_linux_stack(
             ];
             append_u32_words_loop(@code[..], out, position, 0)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `hosted_entry.rs::encode_x86_template` and `linux_argument_views::X86_64`.
@@ -791,7 +816,7 @@ public machine encode_hosted_x86_template(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         template == |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS -> {
             let seq: [u8; 128] = [
                 0x48u8, 0x8bu8, 0x34u8, 0x24u8, 0x48u8, 0x8du8, 0x7cu8, 0x24u8, 0x08u8, 0x48u8, 0x85u8, 0xf6u8, 0x74u8, 0x6du8, 0x48u8, 0x89u8, 0xf0u8, 0x48u8,
@@ -899,7 +924,8 @@ public machine encode_hosted_x86_template(
             append_bytes(@seq[..], out, position)
         },
         _ -> EncodeResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 // Mirrors `hosted_entry.rs::encode_a64_template` and `linux_argument_views::AARCH64`.
@@ -908,7 +934,7 @@ public machine encode_hosted_a64_template(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         template == |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS -> {
             let seq: [u32; 32] = [
                 0xf94003e1u32, 0x910023e0u32, 0xb4000381u32, 0xd37cfc22u32, 0xb5000322u32, 0xd37cec21u32, 0xd2800000u32, 0xd2800062u32, 0xd2800443u32,
@@ -977,7 +1003,8 @@ public machine encode_hosted_a64_template(
             append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         _ -> encode_hosted_a64_template_win(template, out, position)
-    }
+    };
+    outcome
 }
 
 machine encode_hosted_a64_template_win(
@@ -985,7 +1012,7 @@ machine encode_hosted_a64_template_win(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         template == |recipe|::A64_TMPL_LINUX_EXIT_ZERO -> {
             let seq: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
             append_u32_words_loop(@seq[..], out, position, 0u64)
@@ -1069,7 +1096,8 @@ machine encode_hosted_a64_template_win(
             append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         _ -> EncodeResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 machine emit_rip_rel32_ref(
@@ -1082,7 +1110,7 @@ machine emit_rip_rel32_ref(
     fixups: @mutable [StackSwitchFixup],
     fixup_idx: u64
 ) -> EncodeResult {
-    match out.length >= 7u64 && position <= out.length - 7u64 && fixup_idx < fixups.length {
+    let outcome: EncodeResult = match out.length >= 7u64 && position <= out.length - 7u64 && fixup_idx < fixups.length {
         false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             out[position] = b0;
@@ -1092,7 +1120,8 @@ machine emit_rip_rel32_ref(
             fixups[fixup_idx] = StackSwitchFixup { field: position + 3u64, destination: dest };
             EncodeResult { ok: true, next_pos: position + 7u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_stack_transfers_loop(
@@ -1102,8 +1131,9 @@ machine encode_stack_transfers_loop(
     index: u64
 ) -> EncodeResult
     requires index <= transfers.length
-    terminates by transfers.length - index {
-    transition index < transfers.length {
+    terminates by transfers.length - index
+{
+    let outcome: EncodeResult = match index < transfers.length {
         false -> EncodeResult { ok: true, next_pos: position },
         true -> {
             let range_value: EncodeResult = encode_stack_transfer(transfers[index], out, position);
@@ -1112,7 +1142,8 @@ machine encode_stack_transfers_loop(
                 false -> encode_stack_transfers_loop(transfers, out, range_value.next_pos, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_rip_rel32_ref(
@@ -1125,7 +1156,7 @@ machine step_rip_rel32_ref(
     fixups: @mutable [StackSwitchFixup],
     fixup_idx: u64
 ) -> EncodeResult {
-    match !prev.ok {
+    transition !prev.ok {
         true -> prev,
         false -> emit_rip_rel32_ref(b0, b1, b2, dest, out, prev.next_pos, fixups, fixup_idx)
     }
@@ -1138,7 +1169,7 @@ machine step_emit_bytes3(
     b2: u8,
     out: @mutable [u8]
 ) -> EncodeResult {
-    match !prev.ok || out.length < 3u64 || prev.next_pos > out.length - 3u64 {
+    let outcome: EncodeResult = match !prev.ok || out.length < 3u64 || prev.next_pos > out.length - 3u64 {
         true -> EncodeResult { ok: false, next_pos: prev.next_pos },
         false -> {
             out[prev.next_pos] = b0;
@@ -1146,7 +1177,8 @@ machine step_emit_bytes3(
             out[prev.next_pos + 2u64] = b2;
             EncodeResult { ok: true, next_pos: prev.next_pos + 3u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine step_emit_sub_rsp_imm32(
@@ -1154,7 +1186,7 @@ machine step_emit_sub_rsp_imm32(
     imm32: u32,
     out: @mutable [u8]
 ) -> EncodeResult {
-    match !prev.ok || out.length < 7u64 || prev.next_pos > out.length - 7u64 {
+    let outcome: EncodeResult = match !prev.ok || out.length < 7u64 || prev.next_pos > out.length - 7u64 {
         true -> EncodeResult { ok: false, next_pos: prev.next_pos },
         false -> {
             out[prev.next_pos] = 0x48u8;
@@ -1163,21 +1195,23 @@ machine step_emit_sub_rsp_imm32(
             write_u32_le(out, prev.next_pos + 3u64, imm32);
             EncodeResult { ok: true, next_pos: prev.next_pos + 7u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine step_emit_call_rel32_zero(
     prev: EncodeResult,
     out: @mutable [u8]
 ) -> EncodeResult {
-    match !prev.ok || out.length < 5u64 || prev.next_pos > out.length - 5u64 {
+    let outcome: EncodeResult = match !prev.ok || out.length < 5u64 || prev.next_pos > out.length - 5u64 {
         true -> EncodeResult { ok: false, next_pos: prev.next_pos },
         false -> {
             out[prev.next_pos] = 0xe8u8;
             write_u32_le(out, prev.next_pos + 1u64, 0u32);
             EncodeResult { ok: true, next_pos: prev.next_pos + 5u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine step_emit_byte1(
@@ -1185,13 +1219,14 @@ machine step_emit_byte1(
     b0: u8,
     out: @mutable [u8]
 ) -> EncodeResult {
-    match !prev.ok || out.length < 1u64 || prev.next_pos > out.length - 1u64 {
+    let outcome: EncodeResult = match !prev.ok || out.length < 1u64 || prev.next_pos > out.length - 1u64 {
         true -> EncodeResult { ok: false, next_pos: prev.next_pos },
         false -> {
             out[prev.next_pos] = b0;
             EncodeResult { ok: true, next_pos: prev.next_pos + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `physical_stack_switch.rs::encode`: emits the x86-64 physical stack
@@ -1211,7 +1246,7 @@ public machine encode_physical_stack_switch(
         fixup_count: 0u64,
         body_call: 0u32
     };
-    match out_fixups.length < 8u64 || bridge_call_field_offset > bridge_bytes.length || outgoing_frame_bytes > 0x7fffffffu32 {
+    let outcome: StackSwitchEncodeResult = match out_fixups.length < 8u64 || bridge_call_field_offset > bridge_bytes.length || outgoing_frame_bytes > 0x7fffffffu32 {
         true -> fail_res,
         false -> {
             let first_value: EncodeResult = emit_rip_rel32_ref(0x48u8, 0x89u8, 0x25u8, STACK_SWITCH_DEST_SAVED_STACK, out, 0u64, out_fixups, 0u64);
@@ -1255,7 +1290,8 @@ public machine encode_physical_stack_switch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const ADAPTER_TMPL_ALIGN_STACK: u8 = 0u8;
@@ -1283,7 +1319,7 @@ public machine encode_x86_adapter_template(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         template == ADAPTER_TMPL_ALIGN_STACK -> {
             let seq: [u8; 4] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8];
             append_bytes(@seq[..], out, position)
@@ -1321,7 +1357,8 @@ public machine encode_x86_adapter_template(
             append_bytes(@seq[..], out, position)
         },
         _ -> encode_x86_adapter_template_hi(template, out, position)
-    }
+    };
+    outcome
 }
 
 machine encode_x86_adapter_template_hi(
@@ -1329,7 +1366,7 @@ machine encode_x86_adapter_template_hi(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult {
-    match {
+    let outcome: EncodeResult = match {
         template == ADAPTER_TMPL_COMPARE_DESC_LIMIT -> {
             let seq: [u8; 2] = [0x39u8, 0xd0u8];
             append_bytes(@seq[..], out, position)
@@ -1370,7 +1407,8 @@ machine encode_x86_adapter_template_hi(
             append_bytes(@seq[..], out, position)
         },
         _ -> EncodeResult { ok: false, next_pos: position }
-    }
+    };
+    outcome
 }
 
 public const HOSTED_ENCODE_OK: u8 = 0u8;
@@ -1405,8 +1443,9 @@ machine emit_x86_init_bytes_loop(
     index: u64
 ) -> HostedInitStep
     requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && index <= init_len && fixup_count <= out_fixups.length
-    terminates by init_len - index {
-    transition index < init_len {
+    terminates by init_len - index
+{
+    let outcome: HostedInitStep = match index < init_len {
         false -> HostedInitStep { ok: true, next_pos: position, next_fixups: fixup_count },
         true ->
             match out.length < 7u64 || position > out.length - 7u64 || fixup_count >= out_fixups.length || index > 0x7fffffffu64 {
@@ -1425,7 +1464,8 @@ machine emit_x86_init_bytes_loop(
                     emit_x86_init_bytes_loop(init_pool, init_off, init_len, destination, out, out_fixups, position + 7u64, fixup_count + 1u64, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_a64_init_bytes_loop(
@@ -1437,8 +1477,9 @@ machine emit_a64_init_bytes_loop(
     index: u64
 ) -> EncodeResult
     requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && index <= init_len
-    terminates by init_len - index {
-    transition index < init_len {
+    terminates by init_len - index
+{
+    let outcome: EncodeResult = match index < init_len {
         false -> EncodeResult { ok: true, next_pos: position },
         true ->
             match out.length < 12u64 || position > out.length - 12u64 {
@@ -1451,7 +1492,8 @@ machine emit_a64_init_bytes_loop(
                     emit_a64_init_bytes_loop(init_pool, init_off, init_len, out, position + 12u64, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine patch_all_hosted_failures_loop(
@@ -1463,15 +1505,17 @@ machine patch_all_hosted_failures_loop(
     index: u64
 ) -> bool8
     requires fail_count <= failures.length && index <= fail_count
-    terminates by fail_count - index {
-    transition index < fail_count {
+    terminates by fail_count - index
+{
+    let outcome: bool8 = match index < fail_count {
         false -> true,
         true ->
             match patch_hosted_failure_branch(arch, out, failures[index], target) {
                 false -> false,
                 true -> patch_all_hosted_failures_loop(arch, out, failures, fail_count, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data HostedCursor [copy] {
@@ -1502,8 +1546,9 @@ machine encode_hosted_operation(
     has_fail_label: bool8,
     fail_label_pos: u64
 ) -> HostedCursor
-    requires fixup_count <= out_fixups.length && fail_count <= scratch_failures.length {
-    match operation {
+    requires fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
+{
+    let selected_outcome: HostedCursor = match operation {
         |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> {
             let range_value: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, position);
             match !range_value.ok {
@@ -1520,7 +1565,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86Fixed { template } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
                     let right_value: EncodeResult = encode_hosted_x86_template(template, out, position);
@@ -1540,7 +1585,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86Reference { reference, reg, destination, addend } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 15 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
@@ -1572,7 +1617,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86Initialize { destination, start, length } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match start > init_pool.length || length > init_pool.length - start {
@@ -1606,7 +1651,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86Stack { bytes, release } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 bytes > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
@@ -1633,7 +1678,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86StackConstant { offset, value } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 offset > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
@@ -1659,7 +1704,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86WriteLength { bytes, windows } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match windows {
@@ -1700,7 +1745,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::X86CompareLength { bytes, windows } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match out.length < 8u64 || position > out.length - 8u64 {
@@ -1767,7 +1812,7 @@ machine encode_hosted_operation(
                     }
             },
         |recipe|::HostedEntryOperation::A64Fixed { template } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
                     let remainder: EncodeResult = encode_hosted_a64_template(template, out, position);
@@ -1787,7 +1832,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::A64Address { reg, destination } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 31 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
@@ -1825,7 +1870,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::A64Initialize { destination, start, length } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match start > init_pool.length || length > init_pool.length - start || out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
@@ -1867,7 +1912,7 @@ machine encode_hosted_operation(
             }
         },
         |recipe|::HostedEntryOperation::A64Count { reg, value } -> {
-            transition {
+            match {
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 31 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ -> {
@@ -1937,7 +1982,8 @@ machine encode_hosted_operation(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine encode_hosted_ops_loop(
@@ -1955,8 +2001,9 @@ machine encode_hosted_ops_loop(
     fail_label_pos: u64
 ) -> HostedEntryEncodeResult
     requires index <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: HostedEntryEncodeResult = match index < ops.length {
         false ->
             match fail_count > 0u64 {
                 false -> HostedEntryEncodeResult {
@@ -2000,7 +2047,7 @@ machine encode_hosted_ops_loop(
                 has_fail_label,
                 fail_label_pos
             );
-            transition {
+            match {
                 next.status != HOSTED_ENCODE_OK -> HostedEntryEncodeResult { status: next.status, .. },
                 next.fixups > out_fixups.length || next.failures > scratch_failures.length -> HostedEntryEncodeResult { status: HOSTED_ENCODE_ERR_CAPACITY, .. },
                 _ ->
@@ -2020,7 +2067,8 @@ machine encode_hosted_ops_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `hosted_entry.rs::encode_hosted_entry`: encodes a full hosted entry
@@ -2034,7 +2082,7 @@ public machine encode_hosted_entry(
     out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64]
 ) -> HostedEntryEncodeResult {
-    match arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 {
+    transition arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 {
         false -> HostedEntryEncodeResult {
                 status: HOSTED_ENCODE_ERR_ARCH,
                 bytes_written: 0u64,

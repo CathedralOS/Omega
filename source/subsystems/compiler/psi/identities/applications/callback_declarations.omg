@@ -43,11 +43,12 @@ public machine private_callback_slot_validate(
 ) -> bool8 {
     let complete: bool8 = declaration_len > 0u64 && trait_len > 0u64 && semantic_len > 0u64 && layout_len > 0u64 && requirement_len > 0u64 && !commitment_is_zero(commitment)
         && application_encoding.length > 0u64;
-    match complete {
+    let outcome: bool8 = match complete {
         false -> false,
         true -> {
             let computed: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(enc, application_encoding);
             computed.report_fingerprint == report_fingerprint && commitment_eq(computed.commitment, commitment)
         }
-    }
+    };
+    outcome
 }

@@ -100,10 +100,10 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     crashes? Trap {
-    transition SelectedProbe::probe(7) == 14 {
+    match SelectedProbe::probe(7) == 14 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

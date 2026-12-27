@@ -33,7 +33,7 @@ public data AlignResult [copy] {
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -43,7 +43,7 @@ public machine checked_next_multiple_of_pow2(
     value: u64,
     align: u64
 ) -> AlignResult {
-    match align == 0u64 {
+    let outcome: AlignResult = match align == 0u64 {
         true -> AlignResult { ok: false, value: 0u64 },
         false ->
             match !is_power_of_two_u64(align) {
@@ -67,7 +67,8 @@ public machine checked_next_multiple_of_pow2(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data Placement [copy] {
@@ -85,26 +86,27 @@ public machine place_private_ram(
     output: @mutable [PrivateRamPlacement]
 ) -> AlignResult {
     let measured: AlignResult = walk(recipes, 0, start, false, output);
-    transition !measured.ok {
+    let outcome: AlignResult = match !measured.ok {
         true -> measured,
         false -> {
-            transition placement {
+            match placement {
                 Placement::Measure -> measured,
                 Placement::Write -> {
-                    transition output.length < recipes.length {
+                    match output.length < recipes.length {
                         true -> AlignResult { ok: false, value: 0 },
                         false -> walk(recipes, 0, start, true, output)
                     }
                 },
                 Placement::RequireEnd { end } -> {
-                    transition output.length < recipes.length || end != measured.value {
+                    match output.length < recipes.length || end != measured.value {
                         true -> AlignResult { ok: false, value: 0 },
                         false -> walk(recipes, 0, start, true, output)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         recipes: @[|recipe|::PrivateRamExtent],
@@ -114,17 +116,18 @@ public machine place_private_ram(
         output: @mutable [PrivateRamPlacement]
     ) -> AlignResult
         requires index <= recipes.length && (!write || recipes.length <= output.length)
-        terminates by recipes.length - index {
-        transition index < recipes.length {
+        terminates by recipes.length - index
+    {
+        let outcome: AlignResult = match index < recipes.length {
             false -> AlignResult { ok: true, value: cursor },
             true -> {
                 let extent: |recipe|::PrivateRamExtent = recipes[index];
                 let aligned: AlignResult = checked_next_multiple_of_pow2(cursor, extent.alignment);
-                transition !aligned.ok || extent.contents_bytes > MAX_U64 - aligned.value {
+                match !aligned.ok || extent.contents_bytes > MAX_U64 - aligned.value {
                     true -> AlignResult { ok: false, value: 0 },
                     false -> {
                         let header: u64 = aligned.value + extent.contents_bytes;
-                        transition extent.observation_header_bytes > MAX_U64 - header {
+                        match extent.observation_header_bytes > MAX_U64 - header {
                             true -> AlignResult { ok: false, value: 0 },
                             false -> {
                                 let end: u64 = header + extent.observation_header_bytes;
@@ -140,7 +143,8 @@ public machine place_private_ram(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -153,17 +157,17 @@ public machine place_hosted_entry_partitions(
 ) -> PlaceResult {
     let invalid: PlaceResult = PlaceResult { status: ERR_INVALID_BACKING, .. };
     let saved: AlignResult = checked_next_multiple_of_pow2(existing_bss, 16);
-    transition {
+    let outcome: PlaceResult = match {
         (stack_byte_count & 15) != 0 || !saved.ok -> invalid,
         saved.value > MAX_U64 - 16 -> invalid,
         _ -> {
             let base: u64 = saved.value + 16;
-            transition stack_byte_count > MAX_U64 - base {
+            match stack_byte_count > MAX_U64 - base {
                 true -> invalid,
                 false -> {
                     let top: u64 = base + stack_byte_count;
                     let result: AlignResult = place_private_ram(top, recipes, placement, output);
-                    transition result.ok {
+                    match result.ok {
                         false -> invalid,
                         true ->
                             PlaceResult {
@@ -181,7 +185,8 @@ public machine place_hosted_entry_partitions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_alignment_loop(
@@ -190,8 +195,9 @@ machine max_alignment_loop(
     accumulator: u64
 ) -> u64
     requires index <= recipes.length
-    terminates by recipes.length - index {
-    match index >= recipes.length {
+    terminates by recipes.length - index
+{
+    let outcome: u64 = match index >= recipes.length {
         true -> accumulator,
         false -> {
             let left: u64 = recipes[index].alignment;
@@ -206,14 +212,15 @@ machine max_alignment_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_bss_alignment(
     recipes: @[|recipe|::PrivateRamExtent],
     previous_alignment: u64
 ) -> u64 {
-    match previous_alignment != 0u64 && !is_power_of_two_u64(previous_alignment) {
+    let outcome: u64 = match previous_alignment != 0u64 && !is_power_of_two_u64(previous_alignment) {
         true -> 0u64,
         false -> {
             let base: u64 = match previous_alignment > 16u64 {
@@ -222,7 +229,8 @@ public machine compute_bss_alignment(
             };
             max_alignment_loop(recipes, 0u64, base)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hosted_entry_partitions(
@@ -233,7 +241,7 @@ public machine validate_hosted_entry_partitions(
     output_bss_bytes: u64,
     bss_address: u64
 ) -> u64 {
-    match 16u64 > MAX_U64 - partitions.saved_continuation_offset {
+    let outcome: u64 = match 16u64 > MAX_U64 - partitions.saved_continuation_offset {
         true -> ERR_INVALID_BACKING,
         false -> {
             let continuation_end: u64 = partitions.saved_continuation_offset + 16u64;
@@ -266,5 +274,6 @@ public machine validate_hosted_entry_partitions(
                 }
             }
         }
-    }
+    };
+    outcome
 }

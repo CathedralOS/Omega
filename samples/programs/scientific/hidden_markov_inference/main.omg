@@ -29,7 +29,7 @@ machine path_lane<'storage>(
     requires count <= 16
     requires lane <= 1
     ensures result.length == count {
-    match lane {
+    transition lane {
         0 -> @mutable bytes[0..count],
         _ -> @mutable bytes[16..16 + count]
     }

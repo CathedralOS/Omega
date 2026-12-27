@@ -3,7 +3,7 @@ machine collect_le(block_count: u64, head: @[u32]) -> u32
     0u32
 }
 machine bad_dispatch(count: u64, head: @[u32], other: @[u32]) -> u32 {
-    match (head.length == 0u64 || count <= other.length) {
+    transition (head.length == 0u64 || count <= other.length) {
         false -> 0u32,
         true -> collect_le(count, head)
     }

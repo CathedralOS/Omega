@@ -34,14 +34,14 @@ public machine push(
 ) -> Result {
     let count: u64 = request.count;
     let used: u64 = request.used;
-    transition {
+    let outcome: Result = match {
         !|validation|::option_value_admissible(value) || !|bytes|::valid_utf8(value) || !|bytes|::no_nul(value) -> Result::InvalidName,
         count > request.selectors.length || used > request.text.length -> Result::Capacity,
         already_requested(@request.text[..used], @request.selectors[..count], kind, value, 0) -> Result::Accepted,
         count >= request.selectors.length -> Result::Capacity,
         _ -> {
             let written: |storage|::WriteResult = |storage|::write_bytes(@mutable request.text[..], used, value);
-            transition written.ok {
+            match written.ok {
                 false -> Result::Capacity,
                 true -> {
                     let span: |selection|::Text = |selection|::Text { start: used, end: written.next_pos };
@@ -56,7 +56,8 @@ public machine push(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine already_requested(
@@ -69,8 +70,9 @@ machine already_requested(
     requires index <=
     selectors.length
     terminates by
-    selectors.length - index {
-    transition index < selectors.length {
+    selectors.length - index
+{
+    let outcome: bool8 = match index < selectors.length {
         false -> false,
         true -> {
             let selector: |selection|::Selector = selectors[index];
@@ -79,12 +81,13 @@ machine already_requested(
                 |selection|::Selector::Tag { value as span } -> kind in Kind::Tag && same(text, span, value),
                 |selection|::Selector::ExcludeTag { value as span } -> kind in Kind::ExcludeTag && same(text, span, value)
             };
-            transition hit {
+            match hit {
                 true -> true,
                 false -> already_requested(text, selectors, kind, value, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same(

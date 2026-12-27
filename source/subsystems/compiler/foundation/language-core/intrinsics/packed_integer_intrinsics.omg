@@ -403,27 +403,31 @@ public data PackedSealedClassification [copy] {
 machine found_primitive(
     primitive: u16
 ) -> PackedIntegerResult
-    reaches none {
+    reaches none
+{
     PackedIntegerResult { found: true, primitive: primitive }
 }
 
 machine missing_primitive(
 ) -> PackedIntegerResult
-    reaches none {
+    reaches none
+{
     PackedIntegerResult { .. }
 }
 
 public machine packed_integer_is_valid(
     primitive: u16
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (primitive as u64) < PACKED_INTEGER_PRIMITIVE_COUNT
 }
 
 public machine packed_integer_from_ordinal(
     ordinal: u64
 ) -> PackedIntegerResult
-    reaches none {
+    reaches none
+{
     transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
         true -> found_primitive(ordinal as u16),
         false -> missing_primitive()
@@ -1195,7 +1199,8 @@ const OPERAND_COUNTS: [[u8; 2]; PACKED_INTEGER_PRIMITIVE_COUNT] = [
 public machine packed_integer_mnemonic(
     primitive: u16
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition primitive as u64 {
         0u64 -> "vpaddw",
         1u64 -> "vpsubw",
@@ -1581,7 +1586,8 @@ public machine packed_integer_mnemonic(
 public machine packed_integer_from_mnemonic(
     mnemonic: @[u8]
 ) -> PackedIntegerResult
-    reaches none {
+    reaches none
+{
     search(mnemonic, 0u64, PACKED_INTEGER_PRIMITIVE_COUNT)
 
     machine search(
@@ -1590,26 +1596,35 @@ public machine packed_integer_from_mnemonic(
         remaining: u64
     ) -> PackedIntegerResult
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let half: u64 = remaining / 2u64;
         transition {
             remaining == 0 || half >= remaining -> missing_primitive(),
             begin >= PACKED_INTEGER_PRIMITIVE_COUNT || remaining > PACKED_INTEGER_PRIMITIVE_COUNT - begin -> missing_primitive(),
-            _ -> {
-                let middle: u64 = begin + half;
-                transition middle < BY_MNEMONIC.length {
-                    true -> {
-                        let primitive: u16 = BY_MNEMONIC[middle];
-                        let candidate: @[u8] = packed_integer_mnemonic(primitive);
-                        let order: i32 = compare_names(mnemonic, candidate, 0u64);
-                        transition {
-                            order < 0 -> search(mnemonic, begin, half),
-                            order > 0 -> search(mnemonic, middle + 1u64, remaining - half - 1u64),
-                            _ -> found_primitive(primitive)
-                        }
-                    },
-                    false -> missing_primitive()
-                }
+            _ -> search_advance(mnemonic, begin, remaining, half)
+        }
+
+        machine search_advance(
+            mnemonic: @[u8],
+            begin: u64,
+            remaining: u64,
+            half: u64
+        ) -> PackedIntegerResult
+            requires half < remaining
+            requires begin < PACKED_INTEGER_PRIMITIVE_COUNT
+            requires remaining <= PACKED_INTEGER_PRIMITIVE_COUNT - begin
+            reaches none
+            terminates by remaining
+        {
+            let middle: u64 = begin + half;
+            let primitive: u16 = BY_MNEMONIC[middle];
+            let candidate: @[u8] = packed_integer_mnemonic(primitive);
+            let order: i32 = compare_names(mnemonic, candidate, 0u64);
+            transition {
+                order < 0 -> search(mnemonic, begin, half),
+                order > 0 && middle < PACKED_INTEGER_PRIMITIVE_COUNT -> search(mnemonic, middle + 1u64, remaining - 1u64 - half),
+                _ -> found_primitive(primitive)
             }
         }
     }
@@ -1621,7 +1636,8 @@ public machine packed_integer_from_mnemonic(
     ) -> i32
         requires offset <= name.length
         reaches none
-        terminates by name.length - offset {
+        terminates by name.length - offset
+    {
         transition {
             name.length < candidate.length -> -1i32,
             name.length > candidate.length -> 1i32,
@@ -1635,7 +1651,8 @@ public machine packed_integer_from_mnemonic(
 public machine packed_integer_inputs(
     primitive: u16
 ) -> u64
-    reaches none {
+    reaches none
+{
     let ordinal: u64 = primitive as u64;
     transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
         true -> OPERAND_COUNTS[ordinal][0] as u64,
@@ -1646,7 +1663,8 @@ public machine packed_integer_inputs(
 public machine packed_integer_immediates(
     primitive: u16
 ) -> u64
-    reaches none {
+    reaches none
+{
     let ordinal: u64 = primitive as u64;
     transition ordinal < PACKED_INTEGER_PRIMITIVE_COUNT {
         true -> OPERAND_COUNTS[ordinal][1] as u64,
@@ -1657,8 +1675,9 @@ public machine packed_integer_immediates(
 public machine packed_integer_interleaved_lanes(
     primitive: u16
 ) -> InterleavedLanesResult
-    reaches none {
-    match primitive {
+    reaches none
+{
+    transition primitive {
         2u16 -> InterleavedLanesResult {
                 found: true,
                 lanes: [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8]
@@ -1692,13 +1711,15 @@ public machine packed_integer_interleaved_lanes(
 
 public machine packed_integer_contract_file(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "hardware/assembly_packed_integer.omg"
 }
 
 public machine packed_integer_contract_bundled_file(
 ) -> u8
-    reaches none {
+    reaches none
+{
     |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER
 }
 
@@ -1706,11 +1727,12 @@ public machine packed_integer_classify_bundled(
     bundled_file: u8,
     declaration: @[u8]
 ) -> PackedSealedClassification
-    reaches none {
-    transition bundled_file == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER {
+    reaches none
+{
+    let outcome: PackedSealedClassification = match bundled_file == |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER {
         true -> {
             let lookup: PackedIntegerResult = packed_integer_from_mnemonic(declaration);
-            transition lookup.found {
+            match lookup.found {
                 true ->
                     PackedSealedClassification {
                         found: true,
@@ -1733,5 +1755,6 @@ public machine packed_integer_classify_bundled(
                 intrinsic: |sealed_intrinsics|::sealed_intrinsic_new(0u8, 0u8, 0u8),
                 primitive: 0u16
             }
-    }
+    };
+    outcome
 }

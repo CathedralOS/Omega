@@ -101,7 +101,7 @@ public machine loc_span_contains(
     parent: LocSpan,
     child: LocSpan
 ) -> bool8 {
-    match parent.root != child.root || parent.len > child.len || parent.start > segments.length || parent.len > segments.length - parent.start
+    transition parent.root != child.root || parent.len > child.len || parent.start > segments.length || parent.len > segments.length - parent.start
             || child.start > segments.length || parent.len > segments.length - child.start || child.len > segments.length - child.start {
         true -> false,
         _ -> prefix_eq(segments, parent.start, child.start, parent.len, 0u64)
@@ -119,15 +119,17 @@ public machine loc_span_contains(
             && c_start <= segments.length
             && byte_length <= segments.length - c_start
             && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true ->
                 match seg_eq(segments[p_start + index], segments[c_start + index]) {
                     true -> prefix_eq(segments, p_start, c_start, byte_length, index + 1u64),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -137,7 +139,7 @@ public machine loc_span_overlaps(
     left: LocSpan,
     right: LocSpan
 ) -> bool8 {
-    match left.root != right.root || left.start > segments.length || left.len > segments.length - left.start || right.start > segments.length
+    transition left.root != right.root || left.start > segments.length || left.len > segments.length - left.start || right.start > segments.length
             || right.len > segments.length - right.start {
         true -> false,
         _ -> check_prefix(segments, left.start, left.len, right.start, right.len, 0u64)
@@ -157,15 +159,17 @@ public machine loc_span_overlaps(
             && b_len <= segments.length - b_start
             && index <= a_len
             && index <= b_len
-        terminates by a_len - index {
-        transition index < a_len && index < b_len {
+        terminates by a_len - index
+    {
+        let outcome: bool8 = match index < a_len && index < b_len {
             false -> true,
             true ->
                 match seg_eq(segments[a_start + index], segments[b_start + index]) {
                     true -> check_prefix(segments, a_start, a_len, b_start, b_len, index + 1u64),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -181,7 +185,7 @@ public machine loc_span_transported_into(
     out_segments: @mutable [PathSeg]
 ) -> TransportedLocSpan {
     let fail: TransportedLocSpan = TransportedLocSpan { ok: false, root: loc.root, len: 0u64 };
-    match !loc_span_contains(segments, source, loc) || source.len > loc.len || loc.start > segments.length || loc.len > segments.length - loc.start
+    let outcome: TransportedLocSpan = match !loc_span_contains(segments, source, loc) || source.len > loc.len || loc.start > segments.length || loc.len > segments.length - loc.start
             || dest.start > segments.length || dest.len > segments.length - dest.start {
         true -> fail,
         _ -> {
@@ -197,7 +201,8 @@ public machine loc_span_transported_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_segs(
         source: @[PathSeg],
@@ -212,14 +217,15 @@ public machine loc_span_transported_into(
             && dst_start <= destination.length
             && byte_length <= destination.length - dst_start
             && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 destination[dst_start + index] = source[src_start + index];
                 copy_segs(source, src_start, destination, dst_start, byte_length, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -229,8 +235,9 @@ public machine first_referent_crossing_span(
     segments: @[PathSeg],
     loc: LocSpan
 ) -> u64
-    ensures result <= loc.len {
-    match loc.start <= segments.length && loc.len <= segments.length - loc.start {
+    ensures result <= loc.len
+{
+    transition loc.start <= segments.length && loc.len <= segments.length - loc.start {
         false -> loc.len,
         _ -> scan(segments, loc.start, loc.len, 0u64)
     }
@@ -243,15 +250,17 @@ public machine first_referent_crossing_span(
     ) -> u64
         requires start <= segments.length && byte_length <= segments.length - start && index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u64 = match index < byte_length {
             false -> byte_length,
             true ->
                 match segments[start + index].kind == SEG_REFERENT {
                     true -> index,
                     _ -> scan(segments, start, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,7 +272,7 @@ public machine rewrites_only_own_carrier_span(
     written: LocSpan
 ) -> bool8 {
     let crossing: u64 = first_referent_crossing_span(segments, referent);
-    match crossing >= referent.len {
+    let outcome: bool8 = match crossing >= referent.len {
         true -> false,
         _ ->
             destination.len <= crossing && written.len <= crossing && loc_span_contains(segments, destination, referent) && loc_span_contains(
@@ -271,7 +280,8 @@ public machine rewrites_only_own_carrier_span(
                 written,
                 referent
             )
-    }
+    };
+    outcome
 }
 
 /// Unbounded flat-slice variant of `dep_transported`. Returns `ok == true` with
@@ -284,14 +294,15 @@ public machine dep_span_transported_into(
     dest: LocSpan,
     out_segments: @mutable [PathSeg]
 ) -> TransportedLocSpan {
-    match dep.kind == DEP_VALUE_IMAGE {
+    let outcome: TransportedLocSpan = match dep.kind == DEP_VALUE_IMAGE {
         true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
         _ ->
             match first_referent_crossing_span(segments, dep.loc) < dep.loc.len {
                 true -> loc_span_transported_into(segments, dep.loc, source, dest, out_segments),
                 _ -> TransportedLocSpan { ok: false, root: dep.loc.root, len: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice variant of `accept_transfer_survives` lifting both the
@@ -306,14 +317,15 @@ public machine accept_transfer_survives_slice(
     has_known_writes: bool8,
     writes: @[LocSpan]
 ) -> bool8 {
-    match has_known_writes && writes.length == 0u64 {
+    let outcome: bool8 = match has_known_writes && writes.length == 0u64 {
         true -> true,
         _ ->
             match !deps_known || !has_known_writes {
                 true -> false,
                 _ -> check_deps(segments, destination, dep_indices, dep_pool, writes, 0u64)
             }
-    }
+    };
+    outcome
 
     machine referent_safe_against_writes(
         segments: @[PathSeg],
@@ -323,8 +335,9 @@ public machine accept_transfer_survives_slice(
         wi: u64
     ) -> bool8
         requires wi <= writes.length
-        terminates by writes.length - wi {
-        transition wi < writes.length {
+        terminates by writes.length - wi
+    {
+        let outcome: bool8 = match wi < writes.length {
             false -> true,
             true -> {
                 let width: LocSpan = writes[wi];
@@ -333,7 +346,8 @@ public machine accept_transfer_survives_slice(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_deps(
@@ -345,8 +359,9 @@ public machine accept_transfer_survives_slice(
         index: u64
     ) -> bool8
         requires index <= dep_indices.length
-        terminates by dep_indices.length - index {
-        transition index < dep_indices.length {
+        terminates by dep_indices.length - index
+    {
+        let outcome: bool8 = match index < dep_indices.length {
             false -> true,
             true -> {
                 let di: u64 = dep_indices[index];
@@ -365,7 +380,8 @@ public machine accept_transfer_survives_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -381,7 +397,7 @@ public machine fact_survives_invalidation_slice(
     unknown_writes: bool8,
     writes: @[LocSpan]
 ) -> bool8 {
-    match subj_kind != SUBJ_STORAGE_CURRENT {
+    let outcome: bool8 = match subj_kind != SUBJ_STORAGE_CURRENT {
         true -> true,
         _ ->
             match !unknown_writes && writes.length == 0u64 {
@@ -392,7 +408,8 @@ public machine fact_survives_invalidation_slice(
                         _ -> check_pool(segments, dep_indices, dep_pool, unknown_writes, writes, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine disjoint_from_writes(
         segments: @[PathSeg],
@@ -401,15 +418,17 @@ public machine fact_survives_invalidation_slice(
         wi: u64
     ) -> bool8
         requires wi <= writes.length
-        terminates by writes.length - wi {
-        transition wi < writes.length {
+        terminates by writes.length - wi
+    {
+        let outcome: bool8 = match wi < writes.length {
             false -> true,
             true ->
                 match loc_span_overlaps(segments, loc, writes[wi]) {
                     true -> false,
                     _ -> disjoint_from_writes(segments, loc, writes, wi + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pool(
@@ -421,8 +440,9 @@ public machine fact_survives_invalidation_slice(
         index: u64
     ) -> bool8
         requires index <= dep_indices.length
-        terminates by dep_indices.length - index {
-        transition index < dep_indices.length {
+        terminates by dep_indices.length - index
+    {
+        let outcome: bool8 = match index < dep_indices.length {
             false -> true,
             true -> {
                 let di: u64 = dep_indices[index];
@@ -441,14 +461,15 @@ public machine fact_survives_invalidation_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine bit_u64(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         _ -> 0u64
     }
@@ -458,7 +479,7 @@ public machine seg_at(
     loc: LocPath,
     index: u64
 ) -> PathSeg {
-    match index == 0u64 {
+    let outcome: PathSeg = match index == 0u64 {
         true -> loc.s0,
         _ ->
             match index == 1u64 {
@@ -469,7 +490,8 @@ public machine seg_at(
                         _ -> loc.s3
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine seg_eq(
@@ -484,7 +506,7 @@ machine set_seg(
     index: u64,
     seg: PathSeg
 ) -> LocPath {
-    match index == 0u64 {
+    let outcome: LocPath = match index == 0u64 {
         true -> LocPath {
                 root: loc.root,
                 len: loc.len,
@@ -523,7 +545,8 @@ machine set_seg(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `DescriptorLocation::contains`.
@@ -531,7 +554,7 @@ public machine loc_contains(
     parent: LocPath,
     child: LocPath
 ) -> bool8 {
-    match parent.root != child.root || parent.len > child.len || parent.len > MAX_PATH {
+    transition parent.root != child.root || parent.len > child.len || parent.len > MAX_PATH {
         true -> false,
         _ -> prefix_eq(parent, child, 0u64)
     }
@@ -543,15 +566,17 @@ public machine loc_contains(
     ) -> bool8
         requires parent.len <= MAX_PATH
         requires index <= parent.len
-        terminates by parent.len - index {
-        transition index < parent.len {
+        terminates by parent.len - index
+    {
+        let outcome: bool8 = match index < parent.len {
             false -> true,
             true ->
                 match seg_eq(seg_at(parent, index), seg_at(child, index)) {
                     true -> prefix_eq(parent, child, index + 1u64),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -560,7 +585,7 @@ public machine loc_overlaps(
     left: LocPath,
     right: LocPath
 ) -> bool8 {
-    match left.root != right.root || left.len > MAX_PATH || right.len > MAX_PATH {
+    let outcome: bool8 = match left.root != right.root || left.len > MAX_PATH || right.len > MAX_PATH {
         true -> false,
         _ -> {
             let min_len: u64 = match left.len < right.len {
@@ -569,7 +594,8 @@ public machine loc_overlaps(
             };
             check_prefix(left, right, min_len, 0u64)
         }
-    }
+    };
+    outcome
 
     machine check_prefix(
         left: LocPath,
@@ -579,15 +605,17 @@ public machine loc_overlaps(
     ) -> bool8
         requires min_len <= MAX_PATH
         requires index <= min_len
-        terminates by min_len - index {
-        transition index < min_len {
+        terminates by min_len - index
+    {
+        let outcome: bool8 = match index < min_len {
             false -> true,
             true ->
                 match seg_eq(seg_at(left, index), seg_at(right, index)) {
                     true -> check_prefix(left, right, min_len, index + 1u64),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -597,7 +625,7 @@ public machine loc_transported(
     source: LocPath,
     dest: LocPath
 ) -> TransportedLoc {
-    match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
+    let outcome: TransportedLoc = match !loc_contains(source, loc) || loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
         true -> TransportedLoc { ok: false, loc: loc },
         _ -> {
             let suffix_len: u64 = loc.len - source.len;
@@ -617,7 +645,8 @@ public machine loc_transported(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_suffix(
         loc: LocPath,
@@ -632,14 +661,16 @@ public machine loc_transported(
         requires suffix_len <= MAX_PATH - src_len
         requires suffix_len <= MAX_PATH - dst_len
         requires index <= suffix_len
-        terminates by suffix_len - index {
-        transition index < suffix_len {
+        terminates by suffix_len - index
+    {
+        let outcome: LocPath = match index < suffix_len {
             false -> accumulator,
             true -> {
                 let next_acc: LocPath = set_seg(accumulator, dst_len + index, seg_at(loc, src_len + index));
                 append_suffix(loc, src_len, dst_len, suffix_len, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -647,7 +678,7 @@ public machine loc_transported(
 public machine first_referent_crossing(
     loc: LocPath
 ) -> u64 {
-    match loc.len > MAX_PATH {
+    transition loc.len > MAX_PATH {
         true -> MAX_PATH,
         _ -> scan(loc, 0u64)
     }
@@ -658,15 +689,17 @@ public machine first_referent_crossing(
     ) -> u64
         requires loc.len <= MAX_PATH
         requires index <= loc.len
-        terminates by loc.len - index {
-        transition index < loc.len {
+        terminates by loc.len - index
+    {
+        let outcome: u64 = match index < loc.len {
             false -> MAX_PATH,
             true ->
                 match seg_at(loc, index).kind == SEG_REFERENT {
                     true -> index,
                     _ -> scan(loc, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -679,10 +712,11 @@ public machine rewrites_only_own_carrier(
     written: LocPath
 ) -> bool8 {
     let crossing: u64 = first_referent_crossing(referent);
-    match crossing >= MAX_PATH {
+    let outcome: bool8 = match crossing >= MAX_PATH {
         true -> false,
         _ -> destination.len <= crossing && written.len <= crossing && loc_contains(destination, referent) && loc_contains(written, referent)
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `Dependency::transported`: `ValueImage` transports along copies;
@@ -693,7 +727,7 @@ public machine dep_transported(
     dest: LocPath
 ) -> DepItem {
     let tr: TransportedLoc = loc_transported(dep.loc, source, dest);
-    match dep.kind == DEP_VALUE_IMAGE {
+    let outcome: DepItem = match dep.kind == DEP_VALUE_IMAGE {
         true ->
             match tr.ok {
                 true -> DepItem {
@@ -708,7 +742,8 @@ public machine dep_transported(
                 true -> DepItem { kind: DEP_REFERENT, loc: tr.loc, is_private: dep.is_private },
                 _ -> dep
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `state::combine_dependencies`.
@@ -718,7 +753,7 @@ public machine combine_dependencies(
     right_known: bool8,
     right_mask: u64
 ) -> CombinedDeps {
-    match left_known && right_known {
+    let outcome: CombinedDeps = match left_known && right_known {
         true -> {
             let merged: u64 = left_mask | right_mask;
             CombinedDeps { known: true, mask: merged, changed: merged != left_mask }
@@ -728,7 +763,8 @@ public machine combine_dependencies(
                 true -> CombinedDeps { known: false, mask: 0u64, changed: true },
                 _ -> CombinedDeps { known: false, mask: 0u64, changed: false }
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `Facts::accept_transfers` survival predicate for one transferred fact.
@@ -740,14 +776,15 @@ public machine accept_transfer_survives(
     has_known_writes: bool8,
     writes: @[LocPath]
 ) -> bool8 {
-    match has_known_writes && writes.length == 0u64 {
+    let outcome: bool8 = match has_known_writes && writes.length == 0u64 {
         true -> true,
         _ ->
             match !deps_known || !has_known_writes {
                 true -> false,
                 _ -> check_deps(destination, deps_mask, dep_pool, writes, 0u64)
             }
-    }
+    };
+    outcome
 
     machine referent_safe_against_writes(
         destination: LocPath,
@@ -756,8 +793,9 @@ public machine accept_transfer_survives(
         wi: u64
     ) -> bool8
         requires wi <= writes.length
-        terminates by writes.length - wi {
-        transition wi < writes.length {
+        terminates by writes.length - wi
+    {
+        let outcome: bool8 = match wi < writes.length {
             false -> true,
             true -> {
                 let width: LocPath = writes[wi];
@@ -766,7 +804,8 @@ public machine accept_transfer_survives(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_deps(
@@ -777,8 +816,9 @@ public machine accept_transfer_survives(
         di: u64
     ) -> bool8
         requires di <= dep_pool.length
-        terminates by dep_pool.length - di {
-        transition di < dep_pool.length {
+        terminates by dep_pool.length - di
+    {
+        let outcome: bool8 = match di < dep_pool.length {
             false -> true,
             true ->
                 match (deps_mask & bit_u64(di)) == 0u64 {
@@ -795,7 +835,8 @@ public machine accept_transfer_survives(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -806,7 +847,7 @@ public machine fact_survives_invalidation(
     unknown_writes: bool8,
     writes: @[LocPath]
 ) -> bool8 {
-    match fact.subj_kind != SUBJ_STORAGE_CURRENT {
+    let outcome: bool8 = match fact.subj_kind != SUBJ_STORAGE_CURRENT {
         true -> true,
         _ ->
             match !unknown_writes && writes.length == 0u64 {
@@ -817,7 +858,8 @@ public machine fact_survives_invalidation(
                         _ -> check_pool(fact.deps_mask, dep_pool, unknown_writes, writes, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine disjoint_from_writes(
         loc: LocPath,
@@ -825,15 +867,17 @@ public machine fact_survives_invalidation(
         wi: u64
     ) -> bool8
         requires wi <= writes.length
-        terminates by writes.length - wi {
-        transition wi < writes.length {
+        terminates by writes.length - wi
+    {
+        let outcome: bool8 = match wi < writes.length {
             false -> true,
             true ->
                 match loc_overlaps(loc, writes[wi]) {
                     true -> false,
                     _ -> disjoint_from_writes(loc, writes, wi + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pool(
@@ -844,8 +888,9 @@ public machine fact_survives_invalidation(
         di: u64
     ) -> bool8
         requires di <= dep_pool.length
-        terminates by dep_pool.length - di {
-        transition di < dep_pool.length {
+        terminates by dep_pool.length - di
+    {
+        let outcome: bool8 = match di < dep_pool.length {
             false -> true,
             true ->
                 match (deps_mask & bit_u64(di)) == 0u64 {
@@ -862,7 +907,8 @@ public machine fact_survives_invalidation(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -879,8 +925,9 @@ public machine intersect_fact_sets(
         ri: u64
     ) -> u64
         requires ri <= right.length
-        terminates by right.length - ri {
-        transition ri < right.length {
+        terminates by right.length - ri
+    {
+        let outcome: u64 = match ri < right.length {
             false -> right.length,
             true -> {
                 let range_value: FactEntry = right[ri];
@@ -890,7 +937,8 @@ public machine intersect_fact_sets(
                     _ -> find_match(right, target, ri + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -902,8 +950,9 @@ public machine intersect_fact_sets(
     ) -> IntersectSummary
         requires li <= left.length
         requires kept <= li
-        terminates by left.length - li {
-        transition li < left.length {
+        terminates by left.length - li
+    {
+        let outcome: IntersectSummary = match li < left.length {
             false -> IntersectSummary { kept_count: kept, changed: changed },
             true -> {
                 let left_bound: FactEntry = left[li];
@@ -922,7 +971,8 @@ public machine intersect_fact_sets(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -943,7 +993,7 @@ public machine domain_supplies_into(
     required_id: u32,
     visited: @mutable [u32]
 ) -> DomainSupplyResult {
-    match actual_kind != required_kind {
+    let outcome: DomainSupplyResult = match actual_kind != required_kind {
         true -> DomainSupplyResult { ok: true, supplies: false },
         _ ->
             match actual_id == required_id {
@@ -957,7 +1007,8 @@ public machine domain_supplies_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine contains_u32_prefix(
         array: @[u32],
@@ -966,15 +1017,17 @@ public machine domain_supplies_into(
         index: u64
     ) -> bool8
         requires byte_length <= array.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> false,
             true ->
                 match array[index] == target {
                     true -> true,
                     _ -> contains_u32_prefix(array, byte_length, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_edges(
@@ -988,8 +1041,9 @@ public machine domain_supplies_into(
     ) -> DomainEdgeScanRes
         requires index <= edges.length && count <= visited.length
         ensures result.count <= visited.length
-        terminates by edges.length - index {
-        transition index < edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: DomainEdgeScanRes = match index < edges.length {
             false -> DomainEdgeScanRes { found: false, overflow: false, count: count },
             true -> {
                 let edge: DomainEdge = edges[index];
@@ -1013,7 +1067,8 @@ public machine domain_supplies_into(
                     _ -> scan_edges(edges, kind, current, required, visited, count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_domains(
@@ -1025,8 +1080,9 @@ public machine domain_supplies_into(
         count: u64
     ) -> DomainSupplyResult
         requires q_idx <= visited.length && count <= visited.length
-        terminates by visited.length - q_idx {
-        transition q_idx < count && q_idx < visited.length {
+        terminates by visited.length - q_idx
+    {
+        let selected_outcome: DomainSupplyResult = match q_idx < count && q_idx < visited.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let current: u32 = visited[q_idx];
@@ -1040,7 +1096,8 @@ public machine domain_supplies_into(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 

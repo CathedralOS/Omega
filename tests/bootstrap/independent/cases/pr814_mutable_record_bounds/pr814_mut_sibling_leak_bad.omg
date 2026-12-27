@@ -5,13 +5,14 @@ machine bad(cond1: bool8, limit: u64, cur: R) -> R
     ensures result.cursor <= limit
     reaches none {
     mutable adv: R = cur;
-    transition {
+    let outcome: R = match {
         cond1 -> {
             adv.cursor = 0u64;
             adv
         },
         _ -> adv
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 { 42 }

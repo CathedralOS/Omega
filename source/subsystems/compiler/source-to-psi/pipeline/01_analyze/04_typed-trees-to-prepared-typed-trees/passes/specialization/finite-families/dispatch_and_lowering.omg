@@ -67,14 +67,15 @@ machine copy_u32_slice(
     position: u64
 )
     requires position <= source.length, source.length <= destination.length
-    terminates by source.length - position {
-    transition position < source.length {
+    terminates by source.length - position
+{
+    match position < source.length {
         false -> {},
         true -> {
             destination[position] = source[position];
             copy_u32_slice(source, destination, position + 1u64)
         }
-    }
+    };
 }
 
 machine write_runtime_arguments(
@@ -83,14 +84,15 @@ machine write_runtime_arguments(
     position: u64
 )
     requires plans.length < arguments.length, position <= plans.length
-    terminates by plans.length - position {
-    transition position < plans.length {
+    terminates by plans.length - position
+{
+    match position < plans.length {
         false -> {},
         true -> {
             arguments[position + 1u64] = plans[position].value_or_id;
             write_runtime_arguments(plans, arguments, position + 1u64)
         }
-    }
+    };
 }
 
 machine write_ordinary_arguments(
@@ -99,14 +101,15 @@ machine write_ordinary_arguments(
     position: u64
 )
     requires ordinary_arguments.length <= arguments.length, position <= ordinary_arguments.length
-    terminates by ordinary_arguments.length - position {
-    transition position < ordinary_arguments.length {
+    terminates by ordinary_arguments.length - position
+{
+    match position < ordinary_arguments.length {
         false -> {},
         true -> {
             arguments[position] = ordinary_arguments[position] as u64;
             write_ordinary_arguments(ordinary_arguments, arguments, position + 1u64)
         }
-    }
+    };
 }
 
 // Generated field symbols are contiguous. The contract slice supplies
@@ -116,7 +119,7 @@ machine field_symbol_at(
     row_index: u32
 ) -> u32 {
     let symbol: u64 = (first_field_symbol as u64) + (row_index as u64);
-    match first_field_symbol != 0u32 && symbol <= 4294967295u64 {
+    transition first_field_symbol != 0u32 && symbol <= 4294967295u64 {
         true -> symbol as u32,
         false -> 0u32
     }
@@ -140,7 +143,8 @@ public machine plan_call_rewrite(
     requires row_contracts.length <= 4294967295u64
     requires row_contracts.length == 0u64 || first_field_symbol > 0u32
     requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
-    ensures result.new_argument_count <= dispatch_arguments.length {
+    ensures result.new_argument_count <= dispatch_arguments.length
+{
     let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         type_references,
         parameters,
@@ -150,7 +154,7 @@ public machine plan_call_rewrite(
         enclosing_parameters,
         runtime_plans
     );
-    match {
+    let outcome: CallRewritePlan = match {
         classified.kind == |ff|::DISPATCH_STATIC_ROW -> {
             let row_index: u64 = classified.row_index;
             match row_index < row_contracts.length {
@@ -202,7 +206,8 @@ public machine plan_call_rewrite(
             }
         },
         _ -> CallRewritePlan { kind: REWRITE_ERROR, error_code: classified.kind, .. }
-    }
+    };
+    outcome
 }
 
 machine contains_lifetime(
@@ -211,15 +216,17 @@ machine contains_lifetime(
     position: u64
 ) -> bool8
     requires position <= lifetimes.length
-    terminates by lifetimes.length - position {
-    transition position < lifetimes.length {
+    terminates by lifetimes.length - position
+{
+    let outcome: bool8 = match position < lifetimes.length {
         false -> false,
         true ->
             match lifetimes[position] == lifetime {
                 true -> true,
                 false -> contains_lifetime(lifetimes, lifetime, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Only a tight output needs a separate capacity scan. Free lifetimes are
@@ -231,8 +238,9 @@ machine declared_lifetimes_fit(
     remaining: u64
 ) -> bool8
     requires position <= declared.length
-    terminates by declared.length - position {
-    transition position < declared.length {
+    terminates by declared.length - position
+{
+    let outcome: bool8 = match position < declared.length {
         false -> true,
         true -> {
             let lifetime: u32 = declared[position];
@@ -243,7 +251,8 @@ machine declared_lifetimes_fit(
                 _ -> declared_lifetimes_fit(free, declared, position + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data LifetimeMergeResult [copy] {
@@ -259,8 +268,9 @@ machine append_declared_lifetimes(
 ) -> LifetimeMergeResult
     requires position <= declared.length, written <= output.length
     ensures result.count <= output.length
-    terminates by declared.length - position {
-    transition position < declared.length {
+    terminates by declared.length - position
+{
+    let outcome: LifetimeMergeResult = match position < declared.length {
         false -> LifetimeMergeResult { complete: true, count: written },
         true -> {
             let lifetime: u32 = declared[position];
@@ -273,7 +283,8 @@ machine append_declared_lifetimes(
                 _ -> LifetimeMergeResult { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_dispatch_lifetimes(
@@ -281,9 +292,10 @@ machine merge_dispatch_lifetimes(
     declared: @[u32],
     output: @mutable [u32]
 ) -> LifetimeMergeResult
-    ensures result.count <= output.length {
+    ensures result.count <= output.length
+{
     let plan: DispatchLifetimeMergePlan = plan_dispatch_lifetime_merge(free.length, declared.length);
-    match {
+    let outcome: LifetimeMergeResult = match {
         plan.reuses_declared_directly ->
             match declared.length <= output.length {
                 false -> LifetimeMergeResult { .. },
@@ -303,7 +315,8 @@ machine merge_dispatch_lifetimes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_dispatch_parameters(
@@ -321,8 +334,9 @@ machine fill_dispatch_parameters(
     requires source_symbols.length <= parameters.length
     requires source_symbols.length <= remaps.length
     requires position <= source_symbols.length
-    terminates by source_symbols.length - position {
-    transition position < source_symbols.length {
+    terminates by source_symbols.length - position
+{
+    match position < source_symbols.length {
         false -> {},
         true -> {
             parameters[position] = DispatchParamSlot {
@@ -337,7 +351,7 @@ machine fill_dispatch_parameters(
             };
             fill_dispatch_parameters(kind, source_symbols, parameter_types, generated_symbols, parameters, remaps, position + 1u64)
         }
-    }
+    };
 }
 
 machine fill_dispatch_arms(
@@ -351,8 +365,9 @@ machine fill_dispatch_arms(
     requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
     requires row_contracts.length <= arms.length
     requires position <= row_contracts.length
-    terminates by row_contracts.length - position {
-    transition position < row_contracts.length {
+    terminates by row_contracts.length - position
+{
+    match position < row_contracts.length {
         false -> {},
         true -> {
             let pattern_kind: u8 = match position + 1u64 == row_contracts.length {
@@ -367,7 +382,7 @@ machine fill_dispatch_arms(
             };
             fill_dispatch_arms(row_contracts, first_field_symbol, arms, position + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of `ensure_dispatch_machine` layout, symbol-remap, lifetime union,
@@ -400,7 +415,8 @@ public machine plan_dispatch_machine_layout(
     requires new_ordinary_symbols.length == ordinary_parameter_symbols.length
     requires row_contracts.length <= 4294967295u64
     requires row_contracts.length == 0u64 || first_field_symbol > 0u32
-    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64) {
+    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
+{
     // Rust stores the callee, indices and ordinary parameters in one HandleSpan.
     let ordinary_start: u64 = 1u64 + family_parameter_symbols.length;
     let parameter_count: u64 = ordinary_start + ordinary_parameter_symbols.length;
@@ -411,7 +427,7 @@ public machine plan_dispatch_machine_layout(
         true -> merge_dispatch_lifetimes(free_lifetimes, declared_lifetimes, lifetimes_out),
         false -> LifetimeMergeResult { .. }
     };
-    transition parameters_fit && arms_fit && lifetimes.complete {
+    let outcome: DispatchMachineLayout = match parameters_fit && arms_fit && lifetimes.complete {
         false -> DispatchMachineLayout { .. },
         true -> {
             parameters_out[0u64] = DispatchParamSlot {
@@ -447,7 +463,7 @@ public machine plan_dispatch_machine_layout(
                 ok: true,
                 ..
             };
-            transition {
+            match {
                 row_count == 0u64 -> layout,
                 row_count == 1u64 -> {
                     layout.body_kind = DISPATCH_BODY_DIRECT_ROW;
@@ -463,7 +479,8 @@ public machine plan_dispatch_machine_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data IdentityPoolSummary [copy] {
@@ -506,8 +523,9 @@ machine clear_identity_slots(
     position: u64
 )
     requires position <= slots.length
-    terminates by slots.length - position {
-    transition slots.length >= 8u64 && position <= slots.length - 8u64 {
+    terminates by slots.length - position
+{
+    match slots.length >= 8u64 && position <= slots.length - 8u64 {
         true -> {
             slots[position] = 0u32;
             slots[position + 1u64] = 0u32;
@@ -520,7 +538,7 @@ machine clear_identity_slots(
             clear_identity_slots(slots, position + 8u64)
         },
         false -> {
-            transition position < slots.length {
+            match position < slots.length {
                 true -> {
                     slots[position] = 0u32;
                     clear_identity_slots(slots, position + 1u64)
@@ -528,7 +546,7 @@ machine clear_identity_slots(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // A slot refers to the first occurrence in the input. The corresponding
@@ -543,17 +561,18 @@ machine probe_identity_slot(
 ) -> u64
     requires slot < slots.length
     ensures result <= slots.length
-    terminates by remaining {
+    terminates by remaining
+{
     let handle: u64 = slots[slot] as u64;
     let first_position: u64 = match handle > 0u64 {
         true -> handle - 1u64,
         false -> identities.length
     };
-    match {
+    let outcome: u64 = match {
         remaining == 0u64 -> slots.length,
         handle == 0u64 -> slot,
         first_position < identities.length -> {
-            transition |ff|::identity_matches(pool, identities[first_position], key) {
+            match |ff|::identity_matches(pool, identities[first_position], key) {
                 true -> slot,
                 false -> {
                     let next_slot: u64 = match slot + 1u64 < slots.length {
@@ -565,7 +584,8 @@ machine probe_identity_slot(
             }
         },
         _ -> slots.length
-    }
+    };
+    outcome
 }
 
 machine lookup_identity_slot(
@@ -574,9 +594,10 @@ machine lookup_identity_slot(
     slots: @[u32],
     identity: |ff|::IdentityKey
 ) -> u64
-    ensures result <= slots.length {
+    ensures result <= slots.length
+{
     let start: u64 = identity.start as u64;
-    transition start > 0u64 && slots.length > 0u64 {
+    let outcome: u64 = match start > 0u64 && slots.length > 0u64 {
         false -> slots.length,
         true -> {
             let offset: u64 = start - 1u64;
@@ -590,7 +611,8 @@ machine lookup_identity_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Return the first occurrence's one-based handle. An unavailable key
@@ -602,13 +624,14 @@ machine identity_entry_handle(
     slots: @mutable [u32]
 ) -> u64
     requires previous.length < 4294967295u64
-    ensures previous.length < 4294967295u64 && result <= previous.length + 1u64 {
+    ensures previous.length < 4294967295u64 && result <= previous.length + 1u64
+{
     let next_handle: u64 = previous.length + 1u64;
-    match {
+    let outcome: u64 = match {
         identity.start == 0u32 && identity.count == 0u32 -> next_handle,
         _ -> {
             let slot: u64 = lookup_identity_slot(pool, previous, @slots[..], identity);
-            transition slot < slots.length {
+            match slot < slots.length {
                 false -> 0u64,
                 true -> {
                     let handle: u64 = slots[slot] as u64;
@@ -623,7 +646,8 @@ machine identity_entry_handle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assign_identity_records(
@@ -638,8 +662,9 @@ machine assign_identity_records(
     requires identities.length <= record_indices.length
     requires position <= identities.length
     requires unique_count <= position
-    terminates by identities.length - position {
-    transition position < identities.length {
+    terminates by identities.length - position
+{
+    let outcome: IdentityPoolSummary = match position < identities.length {
         false -> IdentityPoolSummary {
                 unique_records: unique_count,
                 reused_hits: position - unique_count,
@@ -663,7 +688,8 @@ machine assign_identity_records(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Phase 1 IdentityRecordIndex. Reuse the input and output as the dense entry
@@ -675,12 +701,14 @@ public machine dedup_identity_record_pool(
     record_indices: @mutable [u32]
 ) -> IdentityPoolSummary
     requires identities.length <= 4294967295u64
-    requires identities.length <= record_indices.length {
-    match {
+    requires identities.length <= record_indices.length
+{
+    let outcome: IdentityPoolSummary = match {
         identities.length == 0u64 -> IdentityPoolSummary { .. },
         _ -> {
             clear_identity_slots(slots, 0u64);
             assign_identity_records(pool, identities, slots, record_indices, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }

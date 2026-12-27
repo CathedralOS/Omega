@@ -6,7 +6,7 @@ data Entry [copy] {
 machine lookup_wrong_field(entries: @[Entry], entry_count: u64) -> u64
     requires entry_count <= entries.length
     ensures result <= entry_count {
-    match entry_count > 0u64 && entries[0u64].key < entry_count {
+    transition entry_count > 0u64 && entries[0u64].key < entry_count {
         true -> entries[0u64].value,
         _ -> entry_count
     }
@@ -14,8 +14,9 @@ machine lookup_wrong_field(entries: @[Entry], entry_count: u64) -> u64
 
 public machine main() -> u8 {
     let items: [Entry; 1] = [Entry { key: 0u64, value: 42u64 }];
-    match lookup_wrong_field(@items[..], 1u64) <= 1u64 {
+    let outcome: u8 = match lookup_wrong_field(@items[..], 1u64) <= 1u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

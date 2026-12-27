@@ -10,8 +10,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +28,8 @@ machine sym(
 
 public machine test_computation_reach_executed_before_described_and_refusal_redirect()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Graph:
     // 0 (root) -> edges [1 (only_described), 2 (executed)]
     // 1 -> edges [3 (executed)]
@@ -186,7 +188,8 @@ public machine test_computation_reach_executed_before_described_and_refusal_redi
 
 public machine test_settle_in_demand_order_rounds_and_cycles()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Multi-kind settlement:
     // Kind 0 (layouts, 1 value): slot 0 holds sym(0), roots [sym(1)] (wait: sym(0) does not wait on itself)
     // Kind 1 (const args, 2 values):
@@ -458,8 +461,9 @@ machine fill_symbol_dep_chain(
     index: u64
 )
     requires edges.length <= 4294967294u64 && edges.length < rows.length && index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    match index < edges.length {
         true -> {
             edges[index] = sym((index + 1u64) as u32);
             let only_desc_len: u64 = match index + 1u64 == edges.length {
@@ -486,12 +490,13 @@ machine fill_symbol_dep_chain(
                 only_described_len: 0u64
             };
         }
-    }
+    };
 }
 
 public machine test_computation_reach_with_described_tail()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|dv|::SymbolDependencyRow; 300];
     mutable edges: [|order|::SymbolKey; 299];
     fill_symbol_dep_chain(@mutable rows[..], @mutable edges[..], 0u64);
@@ -562,7 +567,8 @@ machine fill_chain_value_specs(
         && slot_count <= root_syms.length
         && slot_index <= slot_count
     terminates by slot_count - slot_index
-    reaches none {
+    reaches none
+{
     match slot_index == slot_count {
         true -> {},
         false -> {
@@ -581,12 +587,13 @@ machine fill_chain_value_specs(
             };
             fill_chain_value_specs(specs, holder_syms, root_syms, slot_index + 1u64, slot_count, base_symbol)
         }
-    }
+    };
 }
 
 public machine test_settle_transitive_chain_and_cycles()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-node dependency chain (0 -> 1 -> ... -> 79),
     // with 40 demanded values on tail symbols 40..79.
     mutable rows: [|dv|::SymbolDependencyRow; 80];
@@ -794,8 +801,9 @@ machine set_cycle_roots(
     index: u64
 )
     requires rows.length == 80 && roots.length == 40 && index <= 40
-    terminates by 40 - index {
-    transition index < 40 {
+    terminates by 40 - index
+{
+    match index < 40 {
         false -> {},
         true -> {
             rows[index + 40].edge_len = 0;
@@ -807,12 +815,13 @@ machine set_cycle_roots(
             );
             set_cycle_roots(rows, roots, index + 1)
         }
-    }
+    };
 }
 
 public machine test_four_families_settle_in_one_round()
     satisfies CompileTimeDemandedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordinary: |dv|::DemandedKindSpec = |dv|::DemandedKindSpec {
         value_count: 20u64,
         waits_for_itself: false,
@@ -908,13 +917,14 @@ public machine test_four_families_settle_in_one_round()
         index: u64
     )
         requires rows.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 rows[index] = |dv|::SymbolDependencyRow { valid: true, refusal_target: sym(index as u32), .. };
                 init_rows(rows, index + 1u64)
             }
-        }
+        };
     }
 }

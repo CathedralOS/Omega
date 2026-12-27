@@ -105,7 +105,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -117,8 +117,9 @@ public machine sparse_lower_bound(
     id: u64
 ) -> u64
     requires byte_length <= entries.length
-    ensures result <= byte_length {
-    match byte_length == 0u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> 0u64,
         false -> {
             let first: u64 = entries[0u64].id;
@@ -142,7 +143,8 @@ public machine sparse_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         entries: @[SparseAttributionEntry],
@@ -153,16 +155,17 @@ public machine sparse_lower_bound(
     ) -> u64
         requires limit <= entries.length && low_index <= limit && remaining_span <= limit - low_index
         ensures result <= limit
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= limit - low_index {
+                match half_span < remaining_span && half_span <= limit - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        transition mid_index < limit {
+                        match mid_index < limit {
                             true -> {
-                                transition entries[mid_index].id < id {
+                                match entries[mid_index].id < id {
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let consumed_span: u64 = half_span + 1u64;
@@ -179,7 +182,8 @@ public machine sparse_lower_bound(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -191,16 +195,17 @@ public machine attr_map_get_slices(
     sparse_edges: @[SparseAttributionEntry],
     site: |sch|::WorkChargeSite
 ) -> WorkAttributionLookup {
-    transition !|sch|::site_is_valid(site) || site.id == 0u64 {
+    let outcome: WorkAttributionLookup = match !|sch|::site_is_valid(site) || site.id == 0u64 {
         true -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() },
         false -> {
             let raw: u64 = site.id - 1u64;
-            transition site.kind == |sch|::SITE_OPERATION {
+            match site.kind == |sch|::SITE_OPERATION {
                 true -> lookup_kind(operations, hdr.op_len, sparse_ops, hdr.sparse_op_len, site.id, raw),
                 false -> lookup_kind(edges, hdr.edge_len, sparse_edges, hdr.sparse_edge_len, site.id, raw)
             }
         }
-    }
+    };
+    outcome
 
     machine lookup_kind(
         dense: @[|sch|::WorkAttribution],
@@ -210,18 +215,18 @@ public machine attr_map_get_slices(
         id: u64,
         raw: u64
     ) -> WorkAttributionLookup {
-        transition raw < dense.length {
+        let outcome: WorkAttributionLookup = match raw < dense.length {
             true -> {
-                transition raw < dense_len && dense[raw].executions > 0u64 {
+                match raw < dense_len && dense[raw].executions > 0u64 {
                     true -> WorkAttributionLookup { found: true, row: dense[raw] },
                     false -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
                 }
             },
             false -> {
-                transition sparse_len <= sparse.length {
+                match sparse_len <= sparse.length {
                     true -> {
                         let slot: u64 = sparse_lower_bound(sparse, sparse_len, id);
-                        transition slot < sparse_len && sparse[slot].id == id {
+                        match slot < sparse_len && sparse[slot].id == id {
                             true -> WorkAttributionLookup { found: true, row: sparse[slot].row },
                             false -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
                         }
@@ -229,7 +234,8 @@ public machine attr_map_get_slices(
                     false -> WorkAttributionLookup { found: false, row: |sch|::attribution_zero() }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,14 +260,15 @@ public machine zero_dense_range(
     end_index: u64
 )
     requires slot_index <= end_index && end_index <= slots.length
-    terminates by end_index - slot_index {
-    transition slot_index < end_index {
+    terminates by end_index - slot_index
+{
+    match slot_index < end_index {
         true -> {
             slots[slot_index] = |sch|::attribution_zero();
             zero_dense_range(slots, slot_index + 1u64, end_index)
         },
         false -> {}
-    }
+    };
 }
 
 // Shift `sparse[position..len]` right by one slot to make room at `position`.
@@ -271,14 +278,15 @@ public machine sparse_shift_right(
     current_index: u64
 )
     requires position <= current_index && current_index < sparse.length
-    terminates by current_index - position {
-    transition current_index > position {
+    terminates by current_index - position
+{
+    match current_index > position {
         true -> {
             sparse[current_index] = sparse[current_index - 1u64];
             sparse_shift_right(sparse, position, current_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 data KindInsertResult [copy] {
@@ -296,16 +304,16 @@ machine insert_kind_slices(
     raw: u64,
     row: |sch|::WorkAttribution
 ) -> KindInsertResult {
-    transition dense_len > dense.length || sparse_len > sparse.length {
+    let outcome: KindInsertResult = match dense_len > dense.length || sparse_len > sparse.length {
         true -> KindInsertResult {
                 status: ATTR_ERR_CAPACITY,
                 dense_len: dense_len,
                 sparse_len: sparse_len
             },
         false -> {
-            transition raw < dense.length {
+            match raw < dense.length {
                 true -> {
-                    transition raw < dense_len && dense[raw].executions > 0u64 {
+                    match raw < dense_len && dense[raw].executions > 0u64 {
                         true -> KindInsertResult {
                                 status: ATTR_ERR_DUPLICATE,
                                 dense_len: dense_len,
@@ -335,9 +343,9 @@ machine insert_kind_slices(
                         true -> true,
                         false -> sparse[sparse_len - 1u64].id < id
                     };
-                    transition can_append {
+                    match can_append {
                         true -> {
-                            transition sparse_len >= sparse.length {
+                            match sparse_len >= sparse.length {
                                 true -> KindInsertResult {
                                         status: ATTR_ERR_CAPACITY,
                                         dense_len: dense_len,
@@ -355,14 +363,14 @@ machine insert_kind_slices(
                         },
                         false -> {
                             let slot: u64 = sparse_lower_bound(@sparse[..], sparse_len, id);
-                            transition slot < sparse_len && sparse[slot].id == id {
+                            match slot < sparse_len && sparse[slot].id == id {
                                 true -> KindInsertResult {
                                         status: ATTR_ERR_DUPLICATE,
                                         dense_len: dense_len,
                                         sparse_len: sparse_len
                                     },
                                 false -> {
-                                    transition sparse_len >= sparse.length {
+                                    match sparse_len >= sparse.length {
                                         true -> KindInsertResult {
                                                 status: ATTR_ERR_CAPACITY,
                                                 dense_len: dense_len,
@@ -385,7 +393,8 @@ machine insert_kind_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Insert a unique `(site, row)` entry (`row.executions > 0`) into caller-owned
@@ -399,17 +408,17 @@ public machine attr_map_insert_unique_slices(
     site: |sch|::WorkChargeSite,
     row: |sch|::WorkAttribution
 ) -> u8 {
-    transition row.executions == 0u64 {
+    let selected_outcome: u8 = match row.executions == 0u64 {
         true -> ATTR_ERR_ZERO_EXECUTIONS,
         false -> {
-            transition !|sch|::site_is_valid(site) || site.id == 0u64 {
+            match !|sch|::site_is_valid(site) || site.id == 0u64 {
                 true -> ATTR_ERR_INVALID_SITE,
                 false -> {
-                    transition hdr.populated == 18446744073709551615u64 {
+                    match hdr.populated == 18446744073709551615u64 {
                         true -> ATTR_ERR_CAPACITY,
                         false -> {
                             let raw: u64 = site.id - 1u64;
-                            transition site.kind == |sch|::SITE_OPERATION {
+                            match site.kind == |sch|::SITE_OPERATION {
                                 true -> {
                                     let outcome: KindInsertResult = insert_kind_slices(operations, hdr.op_len, sparse_ops, hdr.sparse_op_len, site.id, raw, row);
                                     match outcome.status == ATTR_OK {
@@ -448,7 +457,8 @@ public machine attr_map_insert_unique_slices(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Insert a unique `(site, row)` entry (`row.executions > 0`), using an O(1)
@@ -468,13 +478,14 @@ public machine attr_map_insert_unique(
         site,
         row
     );
-    match st == ATTR_OK {
+    let outcome: u8 = match st == ATTR_OK {
         true -> {
             apply_header_to_map(map_table, hdr);
             ATTR_OK
         },
         false -> st
-    }
+    };
+    outcome
 }
 
 // Structural equality matching `PartialEq for WorkAttributionMap` over caller-owned slices.
@@ -490,10 +501,10 @@ public machine attr_map_eq_slices(
     b_sparse_ops: @[SparseAttributionEntry],
     b_sparse_edges: @[SparseAttributionEntry]
 ) -> bool8 {
-    transition a_hdr.populated != b_hdr.populated || a_hdr.sparse_op_len != b_hdr.sparse_op_len || a_hdr.sparse_edge_len != b_hdr.sparse_edge_len {
+    let outcome: bool8 = match a_hdr.populated != b_hdr.populated || a_hdr.sparse_op_len != b_hdr.sparse_op_len || a_hdr.sparse_edge_len != b_hdr.sparse_edge_len {
         true -> false,
         false -> {
-            transition a_hdr.op_len > a_ops.length || b_hdr.op_len > b_ops.length || a_hdr.edge_len > a_edges.length || b_hdr.edge_len > b_edges.length
+            match a_hdr.op_len > a_ops.length || b_hdr.op_len > b_ops.length || a_hdr.edge_len > a_edges.length || b_hdr.edge_len > b_edges.length
                     || a_hdr.sparse_op_len > a_sparse_ops.length || b_hdr.sparse_op_len > b_sparse_ops.length || a_hdr.sparse_edge_len > a_sparse_edges.length
                     || b_hdr.sparse_edge_len > b_sparse_edges.length {
                 true -> false,
@@ -508,7 +519,8 @@ public machine attr_map_eq_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine dense_eq(
         xs: @[|sch|::WorkAttribution],
@@ -519,8 +531,9 @@ public machine attr_map_eq_slices(
         slot_index: u64
     ) -> bool8
         requires x_len <= xs.length && y_len <= ys.length && slot_index <= limit_len
-        terminates by limit_len - slot_index {
-        transition slot_index < limit_len {
+        terminates by limit_len - slot_index
+    {
+        let outcome: bool8 = match slot_index < limit_len {
             true -> {
                 let xv: |sch|::WorkAttribution = match slot_index < x_len {
                     true -> xs[slot_index],
@@ -530,13 +543,14 @@ public machine attr_map_eq_slices(
                     true -> ys[slot_index],
                     false -> |sch|::attribution_zero()
                 };
-                transition !|sch|::attribution_eq(xv, yv) {
+                match !|sch|::attribution_eq(xv, yv) {
                     true -> false,
                     false -> dense_eq(xs, x_len, ys, y_len, limit_len, slot_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sparse_eq(
@@ -546,16 +560,18 @@ public machine attr_map_eq_slices(
         entry_index: u64
     ) -> bool8
         requires entry_index <= limit_len && limit_len <= xs.length && limit_len <= ys.length
-        terminates by limit_len - entry_index {
-        transition entry_index < limit_len {
+        terminates by limit_len - entry_index
+    {
+        let outcome: bool8 = match entry_index < limit_len {
             true -> {
-                transition xs[entry_index].id != ys[entry_index].id || !|sch|::attribution_eq(xs[entry_index].row, ys[entry_index].row) {
+                match xs[entry_index].id != ys[entry_index].id || !|sch|::attribution_eq(xs[entry_index].row, ys[entry_index].row) {
                     true -> false,
                     false -> sparse_eq(xs, ys, limit_len, entry_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -586,22 +602,23 @@ machine write_site_and_row(
     row: |sch|::WorkAttribution
 ) -> |lim|::RecordStatus {
     let s1: |lim|::RecordStatus = |rw|::rw_write_u32(writer, out, site.kind);
-    transition s1.code != |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match s1.code != |lim|::REC_OK {
         true -> s1,
         false -> {
             let s2: |lim|::RecordStatus = |rw|::rw_write_nonzero_u64(writer, out, site.id);
-            transition s2.code != |lim|::REC_OK {
+            match s2.code != |lim|::REC_OK {
                 true -> s2,
                 false -> {
                     let s3: |lim|::RecordStatus = |rw|::rw_write_u64(writer, out, row.executions);
-                    transition s3.code != |lim|::REC_OK {
+                    match s3.code != |lim|::REC_OK {
                         true -> s3,
                         false -> |rw|::rw_write_u64(writer, out, row.units)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Serialize caller-owned attribution slices in exact canonical `WorkChargeSite` order:
@@ -615,23 +632,24 @@ public machine attr_map_write_slices(
     writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> |lim|::RecordStatus {
-    transition hdr.op_len > operations.length || hdr.edge_len > edges.length || hdr.sparse_op_len > sparse_ops.length || hdr.sparse_edge_len > sparse_edges.length {
+    let outcome: |lim|::RecordStatus = match hdr.op_len > operations.length || hdr.edge_len > edges.length || hdr.sparse_op_len > sparse_ops.length
+            || hdr.sparse_edge_len > sparse_edges.length {
         true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos),
         false -> {
             let sr: |lim|::RecordStatus = |rw|::rw_sequence(writer, out, hdr.populated);
-            transition sr.code != |lim|::REC_OK {
+            match sr.code != |lim|::REC_OK {
                 true -> sr,
                 false -> {
                     let s1: |lim|::RecordStatus = write_dense(operations, hdr.op_len, |sch|::SITE_OPERATION, writer, out, 0u64);
-                    transition s1.code != |lim|::REC_OK {
+                    match s1.code != |lim|::REC_OK {
                         true -> s1,
                         false -> {
                             let s2: |lim|::RecordStatus = write_sparse(sparse_ops, hdr.sparse_op_len, |sch|::SITE_OPERATION, writer, out, 0u64);
-                            transition s2.code != |lim|::REC_OK {
+                            match s2.code != |lim|::REC_OK {
                                 true -> s2,
                                 false -> {
                                     let s3: |lim|::RecordStatus = write_dense(edges, hdr.edge_len, |sch|::SITE_EDGE, writer, out, 0u64);
-                                    transition s3.code != |lim|::REC_OK {
+                                    match s3.code != |lim|::REC_OK {
                                         true -> s3,
                                         false -> write_sparse(sparse_edges, hdr.sparse_edge_len, |sch|::SITE_EDGE, writer, out, 0u64)
                                     }
@@ -642,7 +660,8 @@ public machine attr_map_write_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_dense(
         slots: @[|sch|::WorkAttribution],
@@ -653,10 +672,11 @@ public machine attr_map_write_slices(
         slot_index: u64
     ) -> |lim|::RecordStatus
         requires slot_index <= limit_len && limit_len <= slots.length
-        terminates by limit_len - slot_index {
-        transition slot_index < limit_len {
+        terminates by limit_len - slot_index
+    {
+        let outcome: |lim|::RecordStatus = match slot_index < limit_len {
             true -> {
-                transition slots[slot_index].executions > 0u64 {
+                match slots[slot_index].executions > 0u64 {
                     true -> {
                         let st: |lim|::RecordStatus = write_site_and_row(
                             writer,
@@ -664,7 +684,7 @@ public machine attr_map_write_slices(
                             |sch|::WorkChargeSite { kind: kind, id: slot_index + 1u64 },
                             slots[slot_index]
                         );
-                        transition st.code != |lim|::REC_OK {
+                        match st.code != |lim|::REC_OK {
                             true -> st,
                             false -> write_dense(slots, limit_len, kind, writer, out, slot_index + 1u64)
                         }
@@ -673,7 +693,8 @@ public machine attr_map_write_slices(
                 }
             },
             false -> |lim|::status_ok(writer.pos)
-        }
+        };
+        outcome
     }
 
     machine write_sparse(
@@ -685,8 +706,9 @@ public machine attr_map_write_slices(
         entry_index: u64
     ) -> |lim|::RecordStatus
         requires entry_index <= limit_len && limit_len <= entries.length
-        terminates by limit_len - entry_index {
-        transition entry_index < limit_len {
+        terminates by limit_len - entry_index
+    {
+        let outcome: |lim|::RecordStatus = match entry_index < limit_len {
             true -> {
                 let st: |lim|::RecordStatus = write_site_and_row(
                     writer,
@@ -694,13 +716,14 @@ public machine attr_map_write_slices(
                     |sch|::WorkChargeSite { kind: kind, id: entries[entry_index].id },
                     entries[entry_index].row
                 );
-                transition st.code != |lim|::REC_OK {
+                match st.code != |lim|::REC_OK {
                     true -> st,
                     false -> write_sparse(entries, limit_len, kind, writer, out, entry_index + 1u64)
                 }
             },
             false -> |lim|::status_ok(writer.pos)
-        }
+        };
+        outcome
     }
 }
 
@@ -754,19 +777,19 @@ public machine attr_map_read_slices(
         bytes: @[u8]
     ) -> u8 {
         let kind_r: |rr|::ReadU32Res = |rr|::rr_read_u32(reader, bytes);
-        transition kind_r.status.code != |lim|::REC_OK {
+        let outcome: u8 = match kind_r.status.code != |lim|::REC_OK {
             true -> ATTR_ERR_RECORD,
             false -> {
                 let id_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
-                transition id_r.status.code != |lim|::REC_OK {
+                match id_r.status.code != |lim|::REC_OK {
                     true -> ATTR_ERR_RECORD,
                     false -> {
                         let exec_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
-                        transition exec_r.status.code != |lim|::REC_OK {
+                        match exec_r.status.code != |lim|::REC_OK {
                             true -> ATTR_ERR_RECORD,
                             false -> {
                                 let units_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
-                                transition units_r.status.code != |lim|::REC_OK {
+                                match units_r.status.code != |lim|::REC_OK {
                                     true -> ATTR_ERR_RECORD,
                                     false ->
                                         attr_map_insert_unique_slices(
@@ -784,7 +807,8 @@ public machine attr_map_read_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_entries(
@@ -799,17 +823,19 @@ public machine attr_map_read_slices(
         total: u64
     ) -> u8
         requires entry_index <= total
-        terminates by total - entry_index {
-        transition entry_index < total {
+        terminates by total - entry_index
+    {
+        let outcome: u8 = match entry_index < total {
             false -> ATTR_OK,
             true -> {
                 let st: u8 = read_one_entry(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes);
-                transition st != ATTR_OK {
+                match st != ATTR_OK {
                     true -> st,
                     false -> read_entries(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes, entry_index + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

@@ -7,7 +7,7 @@ machine pack_all(machine_count: u64, out_params: @mutable [u64], idx: u64) -> u6
     requires machine_count <= 4u64
     requires out_params.length >= 16u64
     requires idx <= machine_count {
-    match idx == machine_count {
+    transition idx == machine_count {
         true -> 0u64,
         false -> pack_one(out_params, idx * 4u64)
     }
@@ -15,5 +15,5 @@ machine pack_all(machine_count: u64, out_params: @mutable [u64], idx: u64) -> u6
 public machine main() -> u8 {
     mutable p: [u64; 16];
     let b: u64 = pack_all(4u64, @mutable p[..], 3u64);
-    match (b == 12u64) && (p[12u64] == 42u64) { true -> 42u8, false -> 1u8 }
+    transition (b == 12u64) && (p[12u64] == 42u64) { true -> 42u8, false -> 1u8 }
 }

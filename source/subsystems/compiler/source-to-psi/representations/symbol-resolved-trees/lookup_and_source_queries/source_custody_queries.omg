@@ -61,8 +61,9 @@ machine authored_origin_loop(
     symbol: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> symbol,
         false -> {
             let index: u64 = symbol as u64;
@@ -77,7 +78,8 @@ machine authored_origin_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authored_origin(
@@ -97,8 +99,9 @@ machine provenance_owner_loop(
     symbol: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> INVALID_SYMBOL,
         false -> {
             let index: u64 = symbol as u64;
@@ -122,7 +125,8 @@ machine provenance_owner_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine provenance_owner(
@@ -135,7 +139,7 @@ public machine provenance_owner(
 machine fallback_custody(
     is_builtin: bool8
 ) -> DeclarationCustody {
-    match is_builtin {
+    transition is_builtin {
         true -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
         false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 }
     }
@@ -149,7 +153,7 @@ public machine declaration_custody(
     symbol: u32
 ) -> DeclarationCustody {
     let index: u64 = symbol as u64;
-    match index < rows.length {
+    let outcome: DeclarationCustody = match index < rows.length {
         false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 },
         true -> {
             let owner: u32 = provenance_owner(rows, symbol);
@@ -172,7 +176,8 @@ public machine declaration_custody(
                 false -> fallback_custody(rows[index].is_builtin_atom)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -184,7 +189,7 @@ public machine is_ambient_toolchain_symbol(
     symbol: u32
 ) -> bool8 {
     let owner: u32 = provenance_owner(rows, symbol);
-    match owner == INVALID_SYMBOL {
+    let outcome: bool8 = match owner == INVALID_SYMBOL {
         true -> true,
         false -> {
             let owner_idx: u64 = owner as u64;
@@ -199,7 +204,8 @@ public machine is_ambient_toolchain_symbol(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -227,8 +233,9 @@ machine find_product_declaration_loop(
     requires byte_length <= candidates.length
     requires index <= byte_length
     requires selected_idx <= candidates.length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ProductSelection = match index < byte_length {
         false ->
             match has_selected && !ambiguous && selected_idx < candidates.length {
                 true -> ProductSelection { found: true, symbol: candidates[selected_idx].symbol },
@@ -291,7 +298,8 @@ machine find_product_declaration_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_product_declaration(
@@ -299,6 +307,7 @@ public machine find_product_declaration(
     byte_length: u64,
     allow_short_name: bool8
 ) -> ProductSelection
-    requires byte_length <= candidates.length {
+    requires byte_length <= candidates.length
+{
     find_product_declaration_loop(candidates, byte_length, allow_short_name, 0u64, false, 0u64, false, false)
 }

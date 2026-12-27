@@ -28,14 +28,15 @@ machine copy_bytes(
 ) -> bool8
     terminates by count
 {
-    transition {
+    let outcome: bool8 = match {
         count > output.length || count > input.length -> false,
         count == 0 -> true,
         _ -> {
             output[count - 1] = input[count - 1];
             copy_bytes(output, input, count - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine same(
@@ -68,14 +69,15 @@ machine clear(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining > words.length -> false,
         remaining == 0 -> true,
         _ -> {
             words[remaining - 1] = 0;
             clear(words, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine compress(
@@ -84,10 +86,11 @@ machine compress(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    transition !clear(dictionary, dictionary_slots(input.length)) || !|coder|::reset(model) {
+    let outcome: u64 = match !clear(dictionary, dictionary_slots(input.length)) || !|coder|::reset(model) {
         true -> 0u64,
         false -> |page|::encode(input, dictionary, model, stream)
-    }
+    };
+    outcome
 }
 
 machine write_page(
@@ -99,11 +102,12 @@ machine write_page(
 ) -> u64 {
     let length: u64 = compress(input, dictionary, model, stream);
     let start: u64 = |varint|::put(output, 0, length);
-    transition {
+    let outcome: u64 = match {
         start == 0 || start > output.length || length == 0 || length > output.length - start -> 0u64,
         !copy_bytes(@mutable output[start..], stream, length) -> 0u64,
         _ -> start + length
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -114,12 +118,13 @@ public machine write(
     stream: @mutable [u8]
 ) -> u64 {
     let start: u64 = |varint|::put(output, 0, input.length);
-    transition {
+    let outcome: u64 = match {
         start == 0 || start > output.length -> 0u64,
         input.length > 128 -> write_pages(input, output, start, input.length, dictionary, model, stream),
         !copy_bytes(@mutable output[start..], input, input.length) -> 0u64,
         _ -> start +% input.length
-    }
+    };
+    outcome
 }
 
 machine write_pages(
@@ -134,24 +139,25 @@ machine write_pages(
     terminates by remaining
 {
     let length: u64 = minimum(remaining, |page|::PAGE);
-    transition {
+    let outcome: u64 = match {
         remaining == 0 -> position,
         remaining > input.length || position >= output.length || length == 0 || length > remaining -> 0u64,
         _ -> {
             let start: u64 = input.length - remaining;
             let end: u64 = start +% length;
-            transition start > end || end > input.length {
+            match start > end || end > input.length {
                 true -> 0u64,
                 false -> {
                     let written: u64 = write_page(@input[start..end], @mutable output[position..], dictionary, model, stream);
-                    transition written == 0 || written > output.length - position {
+                    match written == 0 || written > output.length - position {
                         true -> 0u64,
                         false -> write_pages(input, output, position + written, remaining - length, dictionary, model, stream)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_page(
@@ -179,7 +185,7 @@ public machine read(
     let size: |varint|::Number = |varint|::get(input, 0);
     let start: u64 = size.next;
     let length: u64 = size.value;
-    transition {
+    let outcome: Read = match {
         !size.ok || length > output.length || start > input.length -> Read { .. },
         length > 128 -> {
             let end: u64 = read_pages(input, @mutable output[..length], start, length, dictionary, model, stream);
@@ -187,7 +193,8 @@ public machine read(
         },
         length > input.length - start || !copy_bytes(output, @input[start..], length) -> Read { .. },
         _ -> Read { ok: true, length: length, next: start + length }
-    }
+    };
+    outcome
 }
 
 machine read_pages(
@@ -202,7 +209,7 @@ machine read_pages(
     terminates by remaining
 {
     let count: u64 = minimum(remaining, |page|::PAGE);
-    transition {
+    let outcome: u64 = match {
         remaining == 0 -> position,
         remaining > output.length || count == 0 || count > remaining -> 0u64,
         _ -> {
@@ -211,7 +218,7 @@ machine read_pages(
             let length: u64 = size.value;
             let offset: u64 = output.length - remaining;
             let end: u64 = offset +% count;
-            transition {
+            match {
                 !size.ok || start > input.length || length > input.length - start -> 0u64,
                 length < 4 || length < (count +% 255u64) / 256 -> 0u64,
                 end < offset || end > output.length -> 0u64,
@@ -219,5 +226,6 @@ machine read_pages(
                 _ -> read_pages(input, output, start + length, remaining - count, dictionary, model, stream)
             }
         }
-    }
+    };
+    outcome
 }

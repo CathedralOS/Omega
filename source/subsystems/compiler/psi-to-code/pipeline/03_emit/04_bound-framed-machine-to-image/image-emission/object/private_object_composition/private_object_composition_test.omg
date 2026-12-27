@@ -8,14 +8,16 @@ public trait PrivateObjectCompositionTests {
 public data PrivateObjectCompositionTestFn = machine() crashes? Trap;
 
 public machine run_private_object_composition_test<const Test: PrivateObjectCompositionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -59,7 +61,8 @@ machine make_private_csr(
 
 public machine test_transitive_demand_closure_and_custody_checks()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: [u64; 16];
     let root_hdr: |poc|::RootObjectHeader = make_root_hdr();
     let empty_demands: [u64; 0] = [];
@@ -139,14 +142,15 @@ public machine test_transitive_demand_closure_and_custody_checks()
         index: u64
     )
         requires index <= demands.length
-        terminates by demands.length - index {
-        transition index < demands.length {
+        terminates by demands.length - index
+    {
+        match index < demands.length {
             false -> {},
             true -> {
                 demands[index] = 999u64;
                 poison_demands(demands, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_chain(
@@ -155,13 +159,14 @@ public machine test_transitive_demand_closure_and_custody_checks()
         index: u64
     )
         requires index <= objs.length && objs.length > 0u64 && objs.length - 1u64 <= demands_out.length
-        terminates by objs.length - index {
-        transition index < objs.length {
+        terminates by objs.length - index
+    {
+        match index < objs.length {
             false -> {},
             true -> {
                 let id: u64 = index + 1u64;
                 let has_next: bool8 = index + 1u64 < objs.length;
-                transition has_next {
+                match has_next {
                     true -> {
                         demands_out[index] = id + 1u64;
                         objs[index] = make_private_csr(id, index, 1u64);
@@ -173,13 +178,14 @@ public machine test_transitive_demand_closure_and_custody_checks()
                     }
                 }
             }
-        }
+        };
     }
 }
 
 public machine test_alignment_section_offsets_remap_and_definitions()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let aligned_zero: |poc|::AlignmentResult = |poc|::align_16_section_offset(|poc|::SECTION_TEXT, 32u64);
     require_true(aligned_zero.status == |poc|::COMP_OK && aligned_zero.padding == 0u64 && aligned_zero.aligned_offset == 32u64);
 
@@ -227,7 +233,8 @@ public machine test_alignment_section_offsets_remap_and_definitions()
 
 public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Direct identity-indexed table hits in O(1).
     let dense_locals: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let dense_linked: [u64; 4] = [100u64, 101u64, 102u64, 103u64];
@@ -309,14 +316,15 @@ machine fill_u64_range(
     count: u64
 )
     requires index <= count && dst_start <= buffer.length && count <= buffer.length - dst_start && first_val <= 100000u64 && count <= 100000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[dst_start + index] = first_val + index;
             fill_u64_range(buffer, dst_start, first_val, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_leaf_privs_csr(
@@ -326,20 +334,22 @@ machine fill_leaf_privs_csr(
     count: u64
 )
     requires index <= count && start_idx <= objs.length && count <= objs.length - start_idx && count <= 1000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let entry_index: u64 = start_idx + index;
             objs[entry_index] = make_priv_csr(entry_index + 1u64, 0u64, 0u64, false, 0u64);
             fill_leaf_privs_csr(objs, start_idx, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_private_object_composition_csr_beyond_legacy_caps()
     satisfies PrivateObjectCompositionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 22 private objects (> MAX_COMPOSITION_DEMANDS = 16):
     // - root directly demands 8 objects [1..=8] (> MAX_PRIVATE_REFS_PER_BODY = 4)
     // - object 1 demands 7 objects [8..=14] (> 4, overlapping 8 to test dedup)

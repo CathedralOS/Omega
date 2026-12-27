@@ -15,7 +15,7 @@ fn narrowing_still_requires_a_representable_value() {
     let (output, report) = program::invoke(
         "machine convert(x: i24) -> i13 { x as i13 }
          machine main() crashes? Trap {
-             match convert(4096i24) == 0i13 { true -> {}, false -> { crash Trap; }, }
+             match convert(4096i24) == 0i13 { true -> {}, false -> { crash Trap; }, };
          }",
         &["--check"],
     );

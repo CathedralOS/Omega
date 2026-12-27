@@ -24,23 +24,25 @@ machine fragments_overlap_with(
     b_off: u64
 ) -> bool8
     requires b_off <= b_len
-    terminates by b_len - b_off {
-    transition (b_off >= b_len) {
+    terminates by b_len - b_off
+{
+    let outcome: bool8 = match (b_off >= b_len) {
         true -> false,
         false -> {
-            transition (b_start > frags.length || b_off >= frags.length - b_start) {
+            match (b_start > frags.length || b_off >= frags.length - b_start) {
                 true -> true,
                 false -> {
                     let right: |fr|::LiveRangeFragment = frags[b_start + b_off];
                     let ov: bool8 = left.start < left.end && right.start < right.end && left.block == right.block && left.start < right.end && right.start < left.end;
-                    transition (ov) {
+                    match (ov) {
                         true -> true,
                         false -> fragments_overlap_with(left, frags, b_start, b_len, b_off + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ranges_overlap(
@@ -51,15 +53,17 @@ public machine ranges_overlap(
     b_start: u64,
     b_len: u64
 ) -> bool8 {
-    transition (a_start > frags.length || a_len > frags.length - a_start || b_start > frags.length || b_len > frags.length - b_start || a_off > a_len) {
+    let outcome: bool8 = match (a_start > frags.length || a_len > frags.length - a_start || b_start > frags.length || b_len > frags.length - b_start
+            || a_off > a_len) {
         true -> true,
         false -> {
-            transition (a_off < a_len && b_len > 0u64) {
+            match (a_off < a_len && b_len > 0u64) {
                 true -> ranges_overlap_loop(frags, a_start, a_len, a_off, b_start, b_len),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine ranges_overlap_loop(
         frags: @[|fr|::LiveRangeFragment],
@@ -70,21 +74,23 @@ public machine ranges_overlap(
         b_len: u64
     ) -> bool8
         requires a_off <= a_len
-        terminates by a_len - a_off {
-        transition (a_off >= a_len) {
+        terminates by a_len - a_off
+    {
+        let outcome: bool8 = match (a_off >= a_len) {
             true -> false,
             false -> {
-                transition (a_start > frags.length || a_off >= frags.length - a_start) {
+                match (a_start > frags.length || a_off >= frags.length - a_start) {
                     true -> true,
                     false -> {
-                        transition (fragments_overlap_with(frags[a_start + a_off], frags, b_start, b_len, 0u64)) {
+                        match (fragments_overlap_with(frags[a_start + a_off], frags, b_start, b_len, 0u64)) {
                             true -> true,
                             false -> ranges_overlap_loop(frags, a_start, a_len, a_off + 1u64, b_start, b_len)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -92,14 +98,15 @@ machine pair_less(
     left: InterferencePair,
     right: InterferencePair
 ) -> bool8 {
-    transition (left.lower != right.lower) {
+    let outcome: bool8 = match (left.lower != right.lower) {
         true -> {
             left.lower < right.lower
         },
         false -> {
             left.higher < right.higher
         }
-    }
+    };
+    outcome
 }
 
 machine pairs_non_decreasing(
@@ -108,15 +115,17 @@ machine pairs_non_decreasing(
     pair_index: u64
 ) -> bool8
     requires byte_length <= pairs.length && pair_index >= 1u64 && pair_index <= byte_length
-    terminates by byte_length - pair_index {
-    match pair_index < byte_length {
+    terminates by byte_length - pair_index
+{
+    let outcome: bool8 = match pair_index < byte_length {
         false -> true,
         true ->
             match pair_less(pairs[pair_index], pairs[pair_index - 1u64]) {
                 true -> false,
                 false -> pairs_non_decreasing(pairs, byte_length, pair_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine pair_heap_sift_down(
@@ -125,9 +134,10 @@ machine pair_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -152,7 +162,7 @@ machine pair_heap_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine pair_heap_build(
@@ -161,7 +171,8 @@ machine pair_heap_build(
     remaining_parents: u64
 )
     requires byte_length <= pairs.length && remaining_parents <= byte_length
-    terminates by remaining_parents {
+    terminates by remaining_parents
+{
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -169,7 +180,7 @@ machine pair_heap_build(
             pair_heap_sift_down(pairs, parent_index, byte_length);
             pair_heap_build(pairs, byte_length, parent_index)
         }
-    }
+    };
 }
 
 machine pair_heap_extract(
@@ -177,7 +188,8 @@ machine pair_heap_extract(
     heap_len: u64
 )
     requires heap_len <= pairs.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -188,14 +200,15 @@ machine pair_heap_extract(
             pair_heap_sift_down(pairs, 0u64, last_index);
             pair_heap_extract(pairs, last_index)
         }
-    }
+    };
 }
 
 machine sort_pairs_heapsort(
     pairs: @mutable [InterferencePair],
     byte_length: u64
 )
-    requires byte_length <= pairs.length {
+    requires byte_length <= pairs.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false ->
@@ -206,7 +219,7 @@ machine sort_pairs_heapsort(
                     pair_heap_extract(pairs, byte_length);
                 }
             }
-    }
+    };
 }
 
 machine make_ordered_pair(
@@ -226,16 +239,18 @@ machine has_duplicate_vreg_inner(
     inner_index: u64
 ) -> bool8
     requires row_len <= rows.length && inner_index <= row_len
-    terminates by row_len - inner_index {
-    transition (inner_index >= row_len) {
+    terminates by row_len - inner_index
+{
+    let outcome: bool8 = match (inner_index >= row_len) {
         true -> false,
         false -> {
-            transition (rows[inner_index].virtual_register == vreg) {
+            match (rows[inner_index].virtual_register == vreg) {
                 true -> true,
                 false -> has_duplicate_vreg_inner(rows, row_len, vreg, inner_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine headers_valid_loop(
@@ -245,12 +260,13 @@ machine headers_valid_loop(
     index: u64
 ) -> bool8
     requires row_len <= rows.length && index <= row_len
-    terminates by row_len - index {
-    transition (index >= row_len) {
+    terminates by row_len - index
+{
+    let outcome: bool8 = match (index >= row_len) {
         true -> true,
         false -> {
             let handle: VregRangeHeader = rows[index];
-            transition (handle.frags_start > frags_len || handle.frags_len > frags_len - handle.frags_start || has_duplicate_vreg_inner(
+            match (handle.frags_start > frags_len || handle.frags_len > frags_len - handle.frags_start || has_duplicate_vreg_inner(
                     rows,
                     row_len,
                     handle.virtual_register,
@@ -260,7 +276,8 @@ machine headers_valid_loop(
                 false -> headers_valid_loop(rows, row_len, frags_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inner_interference_loop(
@@ -273,8 +290,9 @@ machine inner_interference_loop(
     out_len: u64
 ) -> u64
     requires inner_index <= rows.length
-    terminates by rows.length - inner_index {
-    transition (inner_index >= row_len || inner_index >= rows.length || index >= rows.length) {
+    terminates by rows.length - inner_index
+{
+    let outcome: u64 = match (inner_index >= row_len || inner_index >= rows.length || index >= rows.length) {
         true -> out_len,
         false -> {
             let left: VregRangeHeader = rows[index];
@@ -287,10 +305,10 @@ machine inner_interference_loop(
                 right.frags_start,
                 right.frags_len
             );
-            transition (!hit) {
+            match (!hit) {
                 true -> inner_interference_loop(rows, row_len, frags, index, inner_index + 1u64, out, out_len),
                 false -> {
-                    transition (out_len < out.length) {
+                    match (out_len < out.length) {
                         false -> INTERFERENCE_OVERFLOW,
                         true -> {
                             out[out_len] = make_ordered_pair(left.virtual_register, right.virtual_register);
@@ -300,7 +318,8 @@ machine inner_interference_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine outer_interference_loop(
@@ -312,17 +331,19 @@ machine outer_interference_loop(
     out_len: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition (index >= row_len || index >= rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match (index >= row_len || index >= rows.length) {
         true -> out_len,
         false -> {
             let next_len: u64 = inner_interference_loop(rows, row_len, frags, index, index + 1u64, out, out_len);
-            transition (next_len == INTERFERENCE_OVERFLOW) {
+            match (next_len == INTERFERENCE_OVERFLOW) {
                 true -> INTERFERENCE_OVERFLOW,
                 false -> outer_interference_loop(rows, row_len, frags, index + 1u64, out, next_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_interference(
@@ -331,20 +352,20 @@ public machine compute_interference(
     frags: @[|fr|::LiveRangeFragment],
     out: @mutable [InterferencePair]
 ) -> u64 {
-    transition (row_len > rows.length) {
+    let outcome: u64 = match (row_len > rows.length) {
         true -> INTERFERENCE_OVERFLOW,
         false -> {
-            transition (!headers_valid_loop(rows, row_len, frags.length, 0u64)) {
+            match (!headers_valid_loop(rows, row_len, frags.length, 0u64)) {
                 true -> INTERFERENCE_OVERFLOW,
                 false -> {
-                    transition (row_len <= 1u64) {
+                    match (row_len <= 1u64) {
                         true -> 0u64,
                         false -> {
                             let count: u64 = outer_interference_loop(rows, row_len, frags, 0u64, out, 0u64);
-                            transition (count == INTERFERENCE_OVERFLOW) {
+                            match (count == INTERFERENCE_OVERFLOW) {
                                 true -> INTERFERENCE_OVERFLOW,
                                 false -> {
-                                    transition (count > 1u64 && count <= out.length) {
+                                    match (count > 1u64 && count <= out.length) {
                                         true -> {
                                             sort_pairs_heapsort(out, count);
                                             count
@@ -358,5 +379,6 @@ public machine compute_interference(
                 }
             }
         }
-    }
+    };
+    outcome
 }

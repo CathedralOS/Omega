@@ -342,7 +342,7 @@ public machine evaluate_gate_status(
         terminates? {
         let has_open_gap: bool8 = unresolved_cases > 0 || unsupported_cases > 0 || avoidable_rediscovery_count > 0 || inventoried_families_accounted < inventoried_families_total
             || rust_omega_qualified_agreed < rust_omega_qualified_total || (facts_in == 0 && inapplicable_cases == 0);
-        match has_open_gap {
+        transition has_open_gap {
             true -> GATE_OPEN,
             false -> GATE_PASS
         }
@@ -354,7 +354,7 @@ public machine gate_label(
 ) -> @[u8]
     reaches none
     terminates? {
-    match gate_code {
+    transition gate_code {
         1 -> "PASS",
         2 -> "OPEN",
         _ -> "FAIL"
@@ -366,7 +366,7 @@ public machine error_description(
 ) -> @[u8]
     reaches none
     terminates? {
-    match error_code {
+    transition error_code {
         0 -> "ok",
         1 -> "missing required `# omega-fact-accounting/1` magic header on line 1",
         2 -> "missing required 28-column tab-separated header before data rows",
@@ -451,10 +451,16 @@ machine split_tab_columns(
         let current_column: u64 = split_out.column_count;
         transition current_column < EXPECTED_COLUMN_COUNT {
             true -> store_column(line_bytes, field_start, tab_offset, current_column, split_out),
-            false -> {
+            false -> walk_columns_finish(line_bytes, field_start, split_out, current_column)
+        }
+
+        machine walk_columns_finish(line_bytes: @[u8], field_start: u64, split_out: @mutable SplitLine, current_column: u64)
+        requires field_start <= line_bytes.length
+        reaches none
+        terminates?
+            requires current_column >= EXPECTED_COLUMN_COUNT {
                 split_out.overflowed = true;
             }
-        }
     }
 
     machine store_column(
@@ -483,7 +489,7 @@ machine expected_header_name(
 ) -> @[u8]
     reaches none
     terminates? {
-    match column_index {
+    transition column_index {
         0 -> "compiler_impl",
         1 -> "stage_boundary",
         2 -> "machine_id",
@@ -566,7 +572,8 @@ machine validate_column_header(
         requires column_index < EXPECTED_COLUMN_COUNT && start_offset <= end_offset && end_offset <= line_bytes.length
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_equal(@line_bytes[start_offset..end_offset], expected_header_name(column_index)) {
+        let selected_branch: bool8 = |text_buffer|::bytes_equal(@line_bytes[start_offset..end_offset], expected_header_name(column_index));
+        transition selected_branch {
             true -> check_header_column(line_bytes, split_line, column_index + 1),
             false -> false
         }
@@ -637,13 +644,14 @@ machine parse_data_row(
         reaches none
         terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
-        transition |text_buffer|::bytes_equal(slice, "Rust") {
+        let outcome: u32 = match |text_buffer|::bytes_equal(slice, "Rust") {
             true -> {
                 row.compiler_impl = COMPILER_RUST;
                 parse_stage_boundary(line_bytes, split_line, row)
             },
             false -> check_omega_name(line_bytes, split_line, row, slice)
-        }
+        };
+        outcome
     }
 
     machine check_omega_name(
@@ -654,13 +662,14 @@ machine parse_data_row(
     ) -> u32
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_equal(slice, "Omega") {
+        let outcome: u32 = match |text_buffer|::bytes_equal(slice, "Omega") {
             true -> {
                 row.compiler_impl = COMPILER_OMEGA;
                 parse_stage_boundary(line_bytes, split_line, row)
             },
             false -> ERROR_INVALID_COMPILER
-        }
+        };
+        outcome
     }
 
     machine parse_stage_boundary(
@@ -688,13 +697,14 @@ machine parse_data_row(
         reaches none
         terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
-        transition is_valid_identifier(slice) {
+        let outcome: u32 = match is_valid_identifier(slice) {
             true -> {
                 row.stage_boundary_length = |text_buffer|::copy_slice_clamped(slice, @mutable row.stage_boundary[..]);
                 parse_machine_identifier(line_bytes, split_line, row)
             },
             false -> ERROR_INVALID_IDENTIFIER
-        }
+        };
+        outcome
     }
 
     machine parse_machine_identifier(
@@ -722,13 +732,14 @@ machine parse_data_row(
         reaches none
         terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
-        transition is_valid_identifier(slice) {
+        let outcome: u32 = match is_valid_identifier(slice) {
             true -> {
                 row.machine_id_length = |text_buffer|::copy_slice_clamped(slice, @mutable row.machine_id[..]);
                 parse_coverage_scope(line_bytes, split_line, row)
             },
             false -> ERROR_INVALID_IDENTIFIER
-        }
+        };
+        outcome
     }
 
     machine parse_coverage_scope(
@@ -756,13 +767,14 @@ machine parse_data_row(
         reaches none
         terminates? {
         let slice: @[u8] = @line_bytes[start_offset..end_offset];
-        transition |text_buffer|::bytes_equal(slice, "corpus") {
+        let outcome: u32 = match |text_buffer|::bytes_equal(slice, "corpus") {
             true -> {
                 row.coverage_scope = SCOPE_CORPUS;
                 parse_numeric_columns(line_bytes, split_line, row)
             },
             false -> check_architectural_scope(line_bytes, split_line, row, slice)
-        }
+        };
+        outcome
     }
 
     machine check_architectural_scope(
@@ -773,13 +785,14 @@ machine parse_data_row(
     ) -> u32
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_equal(slice, "architectural") {
+        let outcome: u32 = match |text_buffer|::bytes_equal(slice, "architectural") {
             true -> {
                 row.coverage_scope = SCOPE_ARCHITECTURAL;
                 parse_numeric_columns(line_bytes, split_line, row)
             },
             false -> ERROR_INVALID_SCOPE
-        }
+        };
+        outcome
     }
 
     machine parse_numeric_columns(
@@ -821,7 +834,7 @@ machine parse_data_row(
             && unresolved_cases.valid && inapplicable_cases.valid && wall_ms.valid && peak_rss_kib.valid && artifact_bytes.valid && proof_searches.valid
             && proof_verifications.valid;
 
-        transition first_half_valid && second_half_valid {
+        let outcome: u32 = match first_half_valid && second_half_valid {
             true -> {
                 row.inventoried_families_total = families_total.value;
                 row.inventoried_families_accounted = families_accounted.value;
@@ -850,7 +863,8 @@ machine parse_data_row(
                 validate_row_invariants(row)
             },
             false -> ERROR_INVALID_UNSIGNED
-        }
+        };
+        outcome
     }
 
     machine validate_row_invariants(
@@ -889,7 +903,7 @@ machine parse_data_row(
             row.retained_as_provenance,
             row.unexplained_loss
         );
-        match balanced {
+        transition balanced {
             true -> ERROR_NONE,
             false -> ERROR_DISPOSITION_IMBALANCE
         }
@@ -905,10 +919,10 @@ machine capture_metadata_comment(
     let revision_prefix: @[u8] = "# baseline_revision=";
     let date_prefix: @[u8] = "# generated_date=";
     let notes_prefix: @[u8] = "# notes=";
-    transition |text_buffer|::bytes_starts_with(line_bytes, revision_prefix) {
+    match |text_buffer|::bytes_starts_with(line_bytes, revision_prefix) {
         true -> store_revision(line_bytes, revision_prefix.length, table),
         false -> check_date(line_bytes, date_prefix, notes_prefix, table)
-    }
+    };
 
     machine store_revision(
         line_bytes: @[u8],
@@ -917,7 +931,7 @@ machine capture_metadata_comment(
     )
         reaches none
         terminates? {
-        transition prefix_length <= line_bytes.length {
+        match prefix_length <= line_bytes.length {
             true -> {
                 table.baseline_revision_length = |text_buffer|::copy_slice_clamped(
                     @line_bytes[prefix_length..line_bytes.length],
@@ -925,7 +939,7 @@ machine capture_metadata_comment(
                 );
             },
             false -> {}
-        }
+        };
     }
 
     machine check_date(
@@ -936,10 +950,10 @@ machine capture_metadata_comment(
     )
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_starts_with(line_bytes, date_prefix) {
+        match |text_buffer|::bytes_starts_with(line_bytes, date_prefix) {
             true -> store_date(line_bytes, date_prefix.length, table),
             false -> check_notes(line_bytes, notes_prefix, table)
-        }
+        };
     }
 
     machine store_date(
@@ -949,7 +963,7 @@ machine capture_metadata_comment(
     )
         reaches none
         terminates? {
-        transition prefix_length <= line_bytes.length {
+        match prefix_length <= line_bytes.length {
             true -> {
                 table.generated_date_length = |text_buffer|::copy_slice_clamped(
                     @line_bytes[prefix_length..line_bytes.length],
@@ -957,7 +971,7 @@ machine capture_metadata_comment(
                 );
             },
             false -> {}
-        }
+        };
     }
 
     machine check_notes(
@@ -967,10 +981,10 @@ machine capture_metadata_comment(
     )
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_starts_with(line_bytes, notes_prefix) {
+        match |text_buffer|::bytes_starts_with(line_bytes, notes_prefix) {
             true -> store_notes(line_bytes, notes_prefix.length, table),
             false -> {}
-        }
+        };
     }
 
     machine store_notes(
@@ -980,12 +994,12 @@ machine capture_metadata_comment(
     )
         reaches none
         terminates? {
-        transition prefix_length <= line_bytes.length {
+        match prefix_length <= line_bytes.length {
             true -> {
                 table.notes_length = |text_buffer|::copy_slice_clamped(@line_bytes[prefix_length..line_bytes.length], @mutable table.notes[..]);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1060,13 +1074,14 @@ public machine parse_accounting_tsv(
     ) -> u32
         reaches none
         terminates? {
-        transition !seen_magic {
+        let outcome: u32 = match !seen_magic {
             true -> {
                 $error_line_out = 1;
                 ERROR_MISSING_MAGIC
             },
             false -> check_seen_header(seen_header, table, line_number, error_line_out)
-        }
+        };
+        outcome
     }
 
     machine check_seen_header(
@@ -1077,13 +1092,14 @@ public machine parse_accounting_tsv(
     ) -> u32
         reaches none
         terminates? {
-        transition !seen_header {
+        let outcome: u32 = match !seen_header {
             true -> {
                 $error_line_out = line_number;
                 ERROR_MISSING_COLUMN_HEADER
             },
             false -> check_non_empty(table, line_number, error_line_out)
-        }
+        };
+        outcome
     }
 
     machine check_non_empty(
@@ -1093,13 +1109,14 @@ public machine parse_accounting_tsv(
     ) -> u32
         reaches none
         terminates? {
-        transition table.row_count == 0 {
+        let outcome: u32 = match table.row_count == 0 {
             true -> {
                 $error_line_out = line_number;
                 ERROR_EMPTY_DATA
             },
             false -> ERROR_NONE
-        }
+        };
+        outcome
     }
 
     machine handle_line(
@@ -1138,13 +1155,26 @@ public machine parse_accounting_tsv(
         requires next_offset <= input_bytes.length
         reaches none
         terminates? {
-        transition |text_buffer|::bytes_equal(line_slice, "# omega-fact-accounting/1") {
-            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, false, table, error_line_out),
-            false -> {
+        let selected_branch: bool8 = |text_buffer|::bytes_equal(line_slice, "# omega-fact-accounting/1");
+        transition selected_branch {
+            true -> check_magic_line_finish(input_bytes, next_offset, line_number, table, error_line_out, selected_branch),
+            false -> check_magic_line_finish_2(input_bytes, next_offset, line_number, error_line_out, selected_branch)
+        }
+
+        machine check_magic_line_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, table: @mutable AccountingTable, error_line_out: @mutable u64, selected_branch: bool8) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires selected_branch { parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, false, table, error_line_out) }
+
+        machine check_magic_line_finish_2(input_bytes: @[u8], next_offset: u64, line_number: u64, error_line_out: @mutable u64, selected_branch: bool8) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires !(selected_branch) {
                 $error_line_out = line_number;
                 ERROR_MISSING_MAGIC
             }
-        }
     }
 
     machine handle_post_magic(
@@ -1160,9 +1190,15 @@ public machine parse_accounting_tsv(
         reaches none
         terminates? {
         transition line_slice.length == 0 {
-            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out),
+            true -> handle_post_magic_finish(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out),
             false -> check_comment_line(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
         }
+
+        machine handle_post_magic_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, seen_header: bool8, line_slice: @[u8], table: @mutable AccountingTable, error_line_out: @mutable u64) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires line_slice.length == 0 { parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out) }
     }
 
     machine check_comment_line(
@@ -1178,12 +1214,18 @@ public machine parse_accounting_tsv(
         reaches none
         terminates? {
         transition line_slice[0] == 35 {
-            true -> {
-                capture_metadata_comment(line_slice, table);
-                parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out)
-            },
+            true -> check_comment_line_finish(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out),
             false -> handle_header_or_row(input_bytes, next_offset, line_number, seen_header, line_slice, table, error_line_out)
         }
+
+        machine check_comment_line_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, seen_header: bool8, line_slice: @[u8], table: @mutable AccountingTable, error_line_out: @mutable u64) -> u32
+        requires next_offset <= input_bytes.length && line_slice.length > 0
+        reaches none
+        terminates?
+            requires line_slice[0] == 35 {
+                capture_metadata_comment(line_slice, table);
+                parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, seen_header, table, error_line_out)
+            }
     }
 
     machine handle_header_or_row(
@@ -1215,13 +1257,26 @@ public machine parse_accounting_tsv(
         requires next_offset <= input_bytes.length
         reaches none
         terminates? {
-        transition validate_column_header(line_slice) {
-            true -> parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out),
-            false -> {
+        let selected_branch: bool8 = validate_column_header(line_slice);
+        transition selected_branch {
+            true -> check_header_line_finish(input_bytes, next_offset, line_number, table, error_line_out, selected_branch),
+            false -> check_header_line_finish_2(input_bytes, next_offset, line_number, error_line_out, selected_branch)
+        }
+
+        machine check_header_line_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, table: @mutable AccountingTable, error_line_out: @mutable u64, selected_branch: bool8) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires selected_branch { parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out) }
+
+        machine check_header_line_finish_2(input_bytes: @[u8], next_offset: u64, line_number: u64, error_line_out: @mutable u64, selected_branch: bool8) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires !(selected_branch) {
                 $error_line_out = line_number;
                 ERROR_INVALID_COLUMN_HEADER
             }
-        }
     }
 
     machine append_data_row(
@@ -1238,11 +1293,17 @@ public machine parse_accounting_tsv(
         let row_index: u64 = table.row_count;
         transition row_index < MAX_ACCOUNTING_ROWS {
             true -> parse_into_slot(input_bytes, next_offset, line_number, line_slice, row_index, table, error_line_out),
-            false -> {
+            false -> append_data_row_finish(input_bytes, next_offset, line_number, error_line_out, row_index)
+        }
+
+        machine append_data_row_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, error_line_out: @mutable u64, row_index: u64) -> u32
+        requires next_offset <= input_bytes.length
+        reaches none
+        terminates?
+            requires row_index >= MAX_ACCOUNTING_ROWS {
                 $error_line_out = line_number;
                 ERROR_TOO_MANY_ROWS
             }
-        }
     }
 
     machine parse_into_slot(
@@ -1259,7 +1320,15 @@ public machine parse_accounting_tsv(
         terminates? {
         let row_status: u32 = parse_data_row(line_slice, @mutable table.rows[row_index]);
         transition row_status == ERROR_NONE {
-            true -> {
+            true -> parse_into_slot_finish(input_bytes, next_offset, line_number, row_index, table, error_line_out, row_status),
+            false -> parse_into_slot_finish_2(input_bytes, next_offset, line_number, row_index, error_line_out, row_status)
+        }
+
+        machine parse_into_slot_finish(input_bytes: @[u8], next_offset: u64, line_number: u64, row_index: u64, table: @mutable AccountingTable, error_line_out: @mutable u64, row_status: u32) -> u32
+        requires next_offset <= input_bytes.length && row_index < MAX_ACCOUNTING_ROWS
+        reaches none
+        terminates?
+            requires row_status == ERROR_NONE {
                 let row_scope: u8 = table.rows[row_index].coverage_scope;
                 match row_scope == SCOPE_CORPUS {
                     true -> {
@@ -1271,12 +1340,16 @@ public machine parse_accounting_tsv(
                 };
                 table.row_count = row_index + 1;
                 parse_lines(input_bytes, next_offset, |text_buffer|::saturating_inc_u64(line_number), true, true, table, error_line_out)
-            },
-            false -> {
+            }
+
+        machine parse_into_slot_finish_2(input_bytes: @[u8], next_offset: u64, line_number: u64, row_index: u64, error_line_out: @mutable u64, row_status: u32) -> u32
+        requires next_offset <= input_bytes.length && row_index < MAX_ACCOUNTING_ROWS
+        reaches none
+        terminates?
+            requires row_status != ERROR_NONE {
                 $error_line_out = line_number;
                 row_status
             }
-        }
     }
 }
 
@@ -1287,13 +1360,14 @@ machine checked_accumulate(
     reaches none
     terminates? {
     let sum: |text_buffer|::CheckedUnsigned = |text_buffer|::checked_add_u64($target, delta);
-    transition sum.valid {
+    let outcome: bool8 = match sum.valid {
         true -> {
             $target = sum.value;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine rollup_matches_row(
@@ -1328,14 +1402,14 @@ machine copy_rollup_boundary(
     reaches none
     terminates? {
     let boundary_length: u64 = row.stage_boundary_length;
-    transition boundary_length <= MAX_IDENTIFIER_LENGTH {
+    match boundary_length <= MAX_IDENTIFIER_LENGTH {
         true -> {
             rollup.stage_boundary_length = |text_buffer|::copy_slice_clamped(@row.stage_boundary[0..boundary_length], @mutable rollup.stage_boundary[..]);
         },
         false -> {
             rollup.stage_boundary_length = 0;
         }
-    }
+    };
 }
 
 machine initialize_rollup_from_row(
@@ -1506,15 +1580,23 @@ public machine build_boundary_rollups(
         requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index < existing_count
         reaches none
         terminates? {
-        transition rollup_matches_row(@rollups.rollups[rollup_index], row) {
-            true -> {
-                match merge_row_into_rollup(@mutable rollups.rollups[rollup_index], row) {
-                    true -> ERROR_NONE,
-                    false -> ERROR_AGGREGATION_OVERFLOW
-                }
-            },
+        let selected_branch: bool8 = rollup_matches_row(@rollups.rollups[rollup_index], row);
+        transition selected_branch {
+            true -> check_existing_finish(row, rollup_index, existing_count, rollups, selected_branch),
             false -> scan_rollups(row, rollup_index + 1, existing_count, rollups)
         }
+
+        machine check_existing_finish(row: @AccountingRow, rollup_index: u64, existing_count: u64, rollups: @mutable RollupTable, selected_branch: bool8) -> u32
+        requires existing_count <= MAX_BOUNDARY_ROLLUPS && rollup_index < existing_count
+        reaches none
+        terminates?
+            requires selected_branch {
+                let outcome: u32 = match merge_row_into_rollup(@mutable rollups.rollups[rollup_index], row) {
+                    true -> ERROR_NONE,
+                    false -> ERROR_AGGREGATION_OVERFLOW
+                };
+                outcome
+            }
     }
 
     machine append_new_rollup(
@@ -1525,14 +1607,15 @@ public machine build_boundary_rollups(
         requires existing_count <= MAX_BOUNDARY_ROLLUPS
         reaches none
         terminates? {
-        transition existing_count < MAX_BOUNDARY_ROLLUPS {
+        let outcome: u32 = match existing_count < MAX_BOUNDARY_ROLLUPS {
             true -> {
                 initialize_rollup_from_row(@mutable rollups.rollups[existing_count], row);
                 rollups.rollup_count = existing_count + 1;
                 ERROR_NONE
             },
             false -> ERROR_TOO_MANY_ROLLUPS
-        }
+        };
+        outcome
     }
 }
 
@@ -1547,7 +1630,7 @@ public machine compute_strict_outcome(
     mutable total_silent_substitution: u64 = 0;
     mutable total_undetected_mutations: u64 = 0;
     let total_rollups: u64 = rollups.rollup_count;
-    transition total_rollups <= MAX_BOUNDARY_ROLLUPS {
+    let outcome: EvaluationOutcome = match total_rollups <= MAX_BOUNDARY_ROLLUPS {
         true -> {
             let overflow_free: bool8 = sum_rollups(
                 rollups,
@@ -1595,7 +1678,8 @@ public machine compute_strict_outcome(
                 total_silent_substitution: 0,
                 total_undetected_mutations: 0
             }
-    }
+    };
+    outcome
 
     machine sum_rollups(
         rollups: @RollupTable,
@@ -1770,7 +1854,7 @@ machine push_compiler_name(
 )
     reaches none
     terminates? {
-    match compiler_impl {
+    transition compiler_impl {
         1 -> |text_buffer|::buffer_push_bytes(report_buffer, "Rust"),
         _ -> |text_buffer|::buffer_push_bytes(report_buffer, "Omega")
     }
@@ -1793,7 +1877,7 @@ machine push_rollup_scope(
     )
         reaches none
         terminates? {
-        match is_architectural {
+        transition is_architectural {
             true -> |text_buffer|::buffer_push_bytes(report_buffer, "architectural"),
             false -> |text_buffer|::buffer_push_bytes(report_buffer, "corpus")
         }
@@ -1820,7 +1904,7 @@ machine push_ratio_cell(
 )
     reaches none
     terminates? {
-    transition denominator == 0 {
+    match denominator == 0 {
         true -> |text_buffer|::buffer_push_bytes(report_buffer, "n/a"),
         false -> {
             |text_buffer|::buffer_push_u64(report_buffer, numerator);
@@ -1830,7 +1914,7 @@ machine push_ratio_cell(
             |text_buffer|::buffer_push_percent_tenths(report_buffer, numerator, denominator);
             |text_buffer|::buffer_push_byte(report_buffer, 41);
         }
-    }
+    };
 }
 
 machine push_summary_row(
@@ -1913,14 +1997,14 @@ machine push_optional_notes(
 )
     reaches none
     terminates? {
-    transition notes_length > 0 && notes_length <= MAX_METADATA_LENGTH {
+    match notes_length > 0 && notes_length <= MAX_METADATA_LENGTH {
         true -> {
             |text_buffer|::buffer_push_bytes(report_buffer, "- **Notes:** ");
             |text_buffer|::buffer_push_bytes(report_buffer, @notes[0..notes_length]);
             |text_buffer|::buffer_push_bytes(report_buffer, "\n");
         },
         false -> {}
-    }
+    };
 }
 
 public machine render_markdown_dashboard(
@@ -1982,7 +2066,7 @@ public machine render_markdown_dashboard(
     |text_buffer|::buffer_push_bytes(report_buffer, "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|\n");
 
     let total_rollups: u64 = rollups.rollup_count;
-    transition total_rollups <= MAX_BOUNDARY_ROLLUPS {
+    let selected_outcome: u32 = match total_rollups <= MAX_BOUNDARY_ROLLUPS {
         true -> {
             emit_disposition_rows(rollups, 0, total_rollups, report_buffer);
             |text_buffer|::buffer_push_bytes(report_buffer, "\n## 2. Explicit Denominators, Rust/Omega Agreement (`M7`), & Resource Telemetry (`M8`)\n\n");
@@ -1995,7 +2079,8 @@ public machine render_markdown_dashboard(
             emit_summary_section(table, report_buffer)
         },
         false -> ERROR_TOO_MANY_ROLLUPS
-    }
+    };
+    selected_outcome
 
     machine emit_disposition_rows(
         rollups: @RollupTable,
@@ -2169,7 +2254,7 @@ public machine render_markdown_dashboard(
             SCOPE_ARCHITECTURAL,
             @mutable omega_architectural
         ) && accumulate_scope_totals(table, 0, 0, @mutable all_totals);
-        transition sums_valid {
+        let outcome: u32 = match sums_valid {
             true -> {
                 |text_buffer|::buffer_push_bytes(report_buffer, "\n## 3. Summary Rollup by Compiler & Scope\n\n");
                 |text_buffer|::buffer_push_bytes(
@@ -2213,7 +2298,8 @@ public machine render_markdown_dashboard(
                 }
             },
             false -> ERROR_AGGREGATION_OVERFLOW
-        }
+        };
+        outcome
     }
 }
 
@@ -2226,7 +2312,7 @@ public machine process_accounting_input(
     terminates? {
     mutable error_line: u64 = 1;
     let parse_status: u32 = parse_accounting_tsv(input_bytes, @mutable state.table, @mutable error_line);
-    transition parse_status == ERROR_NONE {
+    match parse_status == ERROR_NONE {
         true -> run_rollup_and_render(render_report, state),
         false -> {
             state.outcome = EvaluationOutcome {
@@ -2240,7 +2326,7 @@ public machine process_accounting_input(
                 total_undetected_mutations: 0
             };
         }
-    }
+    };
 
     machine run_rollup_and_render(
         render_report: bool8,
@@ -2249,7 +2335,7 @@ public machine process_accounting_input(
         reaches none
         terminates? {
         let rollup_status: u32 = build_boundary_rollups(@state.table, @mutable state.rollups);
-        transition rollup_status == ERROR_NONE {
+        match rollup_status == ERROR_NONE {
             true -> evaluate_and_maybe_render(render_report, state),
             false -> {
                 state.outcome = EvaluationOutcome {
@@ -2263,7 +2349,7 @@ public machine process_accounting_input(
                     total_undetected_mutations: 0
                 };
             }
-        }
+        };
     }
 
     machine evaluate_and_maybe_render(
@@ -2288,14 +2374,14 @@ public machine process_accounting_input(
     )
         reaches none
         terminates? {
-        transition validate_scope_totals(@state.table) {
+        match validate_scope_totals(@state.table) {
             true -> maybe_render_dashboard(render_report, state),
             false -> {
                 state.outcome.error_code = ERROR_AGGREGATION_OVERFLOW;
                 state.outcome.error_line = 0;
                 state.outcome.strict_passed = false;
             }
-        }
+        };
     }
 
     machine validate_scope_totals(
@@ -2328,10 +2414,10 @@ public machine process_accounting_input(
     )
         reaches none
         terminates? {
-        transition render_report {
+        match render_report {
             true -> {
                 let render_status: u32 = render_markdown_dashboard(@state.table, @state.rollups, @state.outcome, @mutable state.report);
-                transition render_status == ERROR_NONE {
+                match render_status == ERROR_NONE {
                     true -> {},
                     false -> {
                         state.outcome.error_code = render_status;
@@ -2340,6 +2426,6 @@ public machine process_accounting_input(
                 }
             },
             false -> {}
-        }
+        };
     }
 }

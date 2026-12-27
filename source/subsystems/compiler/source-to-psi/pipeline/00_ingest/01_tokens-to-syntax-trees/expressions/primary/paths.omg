@@ -64,7 +64,7 @@ public machine parse_path_handle_span(
     // Contiguous 5-token fast path for `|alias|::item` (not followed by `::`),
     // avoiding checkpoint/rewind and recursive member dispatch on the hottest path form.
     let start_pos: u64 = (start.pos as u64);
-    transition start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= |tokens|::stream_kinds_len(stream)
+    let outcome: PathResult = match start_pos < |tokens|::COMPACT_MAX_TOKENS - 4u64 && start_pos + 4u64 < start.end && start.end <= |tokens|::stream_kinds_len(stream)
             && |tokens|::stream_kind(stream, start_pos) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 1u64) == |tokens|::KIND_IDENTIFIER
             && |tokens|::stream_kind(stream, start_pos + 2u64) == |input|::PUNCT_PIPE && |tokens|::stream_kind(stream, start_pos + 3u64) == SEPARATOR
             && |tokens|::compact_is_identifier_for_parser(|tokens|::stream_kind(stream, start_pos + 4u64)) && !(requested in PathSpelling::Head)
@@ -73,12 +73,12 @@ public machine parse_path_handle_span(
             mutable item_cursor: |input|::ParserCursor = start;
             item_cursor.pos = (start_pos + 4u64) as u32;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, item_cursor);
-            transition |input|::cursor_code(stream, rest) != SEPARATOR {
+            match |input|::cursor_code(stream, rest) != SEPARATOR {
                 false -> parse_path_handle_span_general(source, stream, start, generation, table, requested),
                 true -> {
                     let qual_slot: u64 = table.qualifier_count;
                     let path_slot: u32 = table.path_count;
-                    transition |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) {
+                    match |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) {
                         false -> PathResult::Full,
                         true -> {
                             let pipe_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, start_pos);
@@ -114,7 +114,8 @@ public machine parse_path_handle_span(
             }
         },
         false -> parse_path_handle_span_general(source, stream, start, generation, table, requested)
-    }
+    };
+    outcome
 }
 
 machine parse_path_handle_span_general(
@@ -155,10 +156,10 @@ machine head_start(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Head {
-    transition |input|::take_optional_file_qualifier(stream, start, generation) {
+    let outcome: Head = match |input|::take_optional_file_qualifier(stream, start, generation) {
         |input|::FileQualifierResult::Expected { site, code } -> Head::Expected { expected: code, site: site },
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
-            transition {
+            match {
                 qualifier.kind == |ids|::IDENT_KIND_MISSING -> Head::Found {
                         cursor: rest,
                         head_tokens: 1,
@@ -172,7 +173,8 @@ machine head_start(
                 _ -> Head::Full
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FieldName [copy] {
@@ -198,10 +200,10 @@ public machine field_name(
 ) -> FieldName {
     // Fast path for plain unqualified field/member names (`foo.bar`, `S { x: 1 }`).
     let first_code: u8 = |input|::cursor_code(stream, start);
-    transition |tokens|::compact_is_identifier_for_parser(first_code) {
+    let outcome: FieldName = match |tokens|::compact_is_identifier_for_parser(first_code) {
         true -> {
             let after_head: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-            transition |input|::cursor_code(stream, after_head) != SEPARATOR {
+            match |input|::cursor_code(stream, after_head) != SEPARATOR {
                 true -> {
                     let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
@@ -219,7 +221,8 @@ public machine field_name(
             }
         },
         false -> field_name_qualified(source, stream, start, generation, site, table)
-    }
+    };
+    outcome
 }
 
 machine field_name_qualified(
@@ -274,15 +277,16 @@ machine qualified_field(
     alias: |rel|::SyntaxSpan,
     qualifier: |ids|::Identifier
 ) -> FieldName {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: FieldName = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> FieldName::ExpectedIdentifier { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition qualifier.kind == |ids|::IDENT_KIND_MISSING {
+            match qualifier.kind == |ids|::IDENT_KIND_MISSING {
                 true -> FieldName::Full,
                 false -> FieldName::Parsed { alias: alias, qualifier: qualifier, name: member, rest: rest }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_members(
@@ -301,14 +305,14 @@ machine append_members(
     terminates by remaining
 {
     let slot: u32 = table.path_count;
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: PathResult = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { expected: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let part: |ids|::Identifier = match slot == base && head_tokens == 5 {
                 true -> spelling(source, stream, spelling_start, cursor, generation, head_tokens, @mutable table.path_text),
                 false -> member
             };
-            transition {
+            match {
                 part.kind == |ids|::IDENT_KIND_MISSING || slot < base -> PathResult::Full,
                 // expressions/postfix.rs::parse_name_selection checks for a dot
                 // immediately after the head, before allocating path storage.
@@ -322,7 +326,7 @@ machine append_members(
                 _ -> {
                     |values|::expr_path_members_set(table, slot as u64, part);
                     table.path_count = slot + 1u32;
-                    transition |input|::at_path_member(stream, rest) {
+                    match |input|::at_path_member(stream, rest) {
                         true -> {
                             // A normalized file head already occupies the tail of
                             // path_text. Only its first separator and suffix remain.
@@ -330,7 +334,7 @@ machine append_members(
                                 true -> rest,
                                 false -> spelling_start
                             };
-                            transition remaining > 0 {
+                            match remaining > 0 {
                                 false -> PathResult::Full,
                                 true ->
                                     append_members(
@@ -356,7 +360,7 @@ machine append_members(
                                     append_spelling(source, stream, spelling_start, cursor, 2 * extra, head, @mutable table.path_text),
                                 _ -> spelling(source, stream, spelling_start, cursor, generation, head_tokens + 2 * extra, @mutable table.path_text)
                             };
-                            transition name.kind == |ids|::IDENT_KIND_MISSING || extra + 1 > 4294967295u64 - (base as u64) {
+                            match name.kind == |ids|::IDENT_KIND_MISSING || extra + 1 > 4294967295u64 - (base as u64) {
                                 true -> PathResult::Full,
                                 false -> PathResult::Parsed {
                                         name: name,
@@ -369,7 +373,8 @@ machine append_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reuse contiguous source bytes. Only a path containing trivia needs a
@@ -390,7 +395,7 @@ machine spelling(
             end: |tokens|::stream_span(stream, (last.pos as u64)).end as u32
         }
     };
-    transition {
+    let outcome: |ids|::Identifier = match {
         first.pos > last.pos || last.pos >= |tokens|::COMPACT_MAX_TOKENS -> |ids|::ident_missing(),
         last.pos - first.pos + 1 == token_count -> |ids|::ident_source_backed(generation, location),
         arena.owned_len > |ids|::IDENT_TEXT_CAP -> |ids|::ident_missing(),
@@ -403,7 +408,8 @@ machine spelling(
             };
             append_spelling(source, stream, first, last, token_count, empty, arena)
         }
-    }
+    };
+    outcome
 }
 
 // The head keeps its own length. Publish the longer view only after all
@@ -418,11 +424,11 @@ machine append_spelling(
     arena: @mutable |ids|::IdentifierTextArena
 ) -> |ids|::Identifier {
     let base: u64 = arena.owned_len;
-    transition {
+    let outcome: |ids|::Identifier = match {
         prefix.owned_start > base || prefix.owned_len != base - prefix.owned_start as u64 -> |ids|::ident_missing(),
         _ -> {
             let end: u64 = copy_tokens(source, stream, first, (last.pos as u64), @mutable arena.owned_bytes[..], base, token_count);
-            transition end > base && end <= arena.owned_bytes.length && end - (prefix.owned_start as u64) <= |ids|::IDENT_TEXT_CAP {
+            match end > base && end <= arena.owned_bytes.length && end - (prefix.owned_start as u64) <= |ids|::IDENT_TEXT_CAP {
                 false -> |ids|::ident_missing(),
                 true -> {
                     mutable name: |ids|::Identifier = prefix;
@@ -433,7 +439,8 @@ machine append_spelling(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_tokens(
@@ -450,18 +457,19 @@ machine copy_tokens(
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let first: u64 = span.start as u64;
     let end: u64 = span.end as u64;
-    transition {
+    let outcome: u64 = match {
         remaining == 0 || cursor.pos > last || end <= first || end > source.length || start > out.length -> 0,
         end - first > out.length - start -> 0,
         _ -> {
             let next: u64 = start + (end - first);
             copy_bytes(@source[first..end], @mutable out[start..next], 0);
-            transition cursor.pos == last {
+            match cursor.pos == last {
                 true -> next,
                 false -> copy_tokens(source, stream, |input|::cursor_advance(stream, cursor), last, out, next, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -472,11 +480,11 @@ machine copy_bytes(
     requires index <= source.length, source.length <= out.length
     terminates by source.length - index
 {
-    transition index < source.length {
+    match index < source.length {
         true -> {
             out[index] = source[index];
             copy_bytes(source, out, index + 1)
         },
         false -> {}
-    }
+    };
 }

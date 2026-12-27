@@ -38,16 +38,18 @@ machine find_refinement_row(
 ) -> u64
     requires cursor <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - cursor {
-    transition cursor == rows.length {
+    terminates by rows.length - cursor
+{
+    let outcome: u64 = match cursor == rows.length {
         true -> rows.length,
         false -> {
-            transition rows[cursor].domain_symbol == target_symbol {
+            match rows[cursor].domain_symbol == target_symbol {
                 true -> cursor,
                 false -> find_refinement_row(rows, target_symbol, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine symbol_already_in_chain(
@@ -58,16 +60,18 @@ machine symbol_already_in_chain(
 ) -> bool8
     requires cursor <= count
     requires count <= out.length
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor == count {
         true -> false,
         false -> {
-            transition out[cursor] == target {
+            match out[cursor] == target {
                 true -> true,
                 false -> symbol_already_in_chain(out, count, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_refinement_chain(
@@ -78,21 +82,22 @@ machine step_refinement_chain(
 ) -> u64
     requires out_count <= out_chain.length
     ensures result <= out_chain.length
-    terminates by out_chain.length - out_count {
-    transition (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
+    terminates by out_chain.length - out_count
+{
+    let outcome: u64 = match (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
         true -> out_count,
         false -> {
             let row_idx: u64 = find_refinement_row(rows, current_symbol, 0u64);
-            transition row_idx == rows.length {
+            match row_idx == rows.length {
                 true -> out_count,
                 false -> {
-                    transition symbol_already_in_chain(@out_chain[..], out_count, current_symbol, 0u64) {
+                    match symbol_already_in_chain(@out_chain[..], out_count, current_symbol, 0u64) {
                         true -> out_count,
                         false -> {
                             out_chain[out_count] = current_symbol;
                             let next_count: u64 = out_count + 1u64;
                             let row: RefinementParentRow = rows[row_idx];
-                            transition row.has_parent {
+                            match row.has_parent {
                                 false -> next_count,
                                 true -> step_refinement_chain(rows, row.parent_symbol, out_chain, next_count)
                             }
@@ -101,7 +106,8 @@ machine step_refinement_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CarrierQualifications::include` refinement parent walk with cycle guard.
@@ -119,16 +125,18 @@ machine policy_slice_contains(
     cursor: u64
 ) -> bool8
     requires cursor <= policies.length
-    terminates by policies.length - cursor {
-    transition cursor == policies.length {
+    terminates by policies.length - cursor
+{
+    let outcome: bool8 = match cursor == policies.length {
         true -> false,
         false -> {
-            transition policies[cursor] == target {
+            match policies[cursor] == target {
                 true -> true,
                 false -> policy_slice_contains(policies, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_qualified_domains(
@@ -139,20 +147,22 @@ machine scan_qualified_domains(
     cursor: u64
 ) -> bool8
     requires cursor <= available.length
-    terminates by available.length - cursor {
-    transition cursor == available.length {
+    terminates by available.length - cursor
+{
+    let outcome: bool8 = match cursor == available.length {
         true -> false,
         false -> {
             let entry: QualifiedDomainEntry = available[cursor];
             let sym_eq: bool8 = entry.symbol == symbol;
             let fast_ok: bool8 = sym_eq && is_parameterless && entry.is_parameterless;
             let exact_ok: bool8 = sym_eq && (entry.instance_identity == expected_identity);
-            transition fast_ok || exact_ok {
+            match fast_ok || exact_ok {
                 true -> true,
                 false -> scan_qualified_domains(available, symbol, expected_identity, is_parameterless, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CarrierQualifications::contains` with parameterless fast path.
@@ -176,8 +186,9 @@ machine compact_possible_candidates(
     requires write_cursor <= read_cursor
     requires read_cursor <= candidates.length
     ensures result <= candidates.length
-    terminates by candidates.length - read_cursor {
-    transition read_cursor == candidates.length {
+    terminates by candidates.length - read_cursor
+{
+    let outcome: u64 = match read_cursor == candidates.length {
         true -> write_cursor,
         false -> {
             let cand: CandidateQualRequirement = candidates[read_cursor];
@@ -199,7 +210,7 @@ machine compact_possible_candidates(
                     }
                 }
             };
-            transition keep {
+            match keep {
                 true -> {
                     candidates[write_cursor] = cand;
                     compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor + 1u64)
@@ -207,7 +218,8 @@ machine compact_possible_candidates(
                 false -> compact_possible_candidates(candidates, available_policies, available_domains, read_cursor + 1u64, write_cursor)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CarrierQualifications::retain_possible` with in-place compaction and
@@ -217,7 +229,8 @@ public machine retain_possible_domain_candidates_in_place(
     available_policies: @[u8],
     available_domains: @[QualifiedDomainEntry]
 ) -> u64
-    requires candidates.length <= 1048576u64 {
+    requires candidates.length <= 1048576u64
+{
     compact_possible_candidates(candidates, available_policies, available_domains, 0u64, 0u64)
 }
 
@@ -226,15 +239,16 @@ public machine plan_domain_alias_expansion(
     resolved_is_alias: bool8,
     typed_alias_expanded_ready: bool8
 ) -> u32 {
-    transition resolved_is_alias {
+    let outcome: u32 = match resolved_is_alias {
         false -> ALIAS_PLAN_NON_ALIAS,
         true -> {
-            transition typed_alias_expanded_ready {
+            match typed_alias_expanded_ready {
                 true -> ALIAS_PLAN_TYPED_CACHE,
                 false -> ALIAS_PLAN_EXPAND_AND_DEDUP
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- #24117 Integer carrier families, width domains, and fixed-width queries ---
@@ -267,7 +281,7 @@ public machine classify_integer_carrier_family_eligibility(
     param_has_unsigned_premise: bool8,
     param_has_signed_premise: bool8
 ) -> u8 {
-    match carrier_kind {
+    let outcome: u8 = match carrier_kind {
         1u8 ->
             match fixed_width_bits == 0u64 {
                 true -> CARRIER_ELIG_INVALID_WIDTH,
@@ -316,7 +330,8 @@ public machine classify_integer_carrier_family_eligibility(
                 _ -> CARRIER_ELIG_WRONG_FAMILY
             },
         _ -> CARRIER_ELIG_WRONG_FAMILY
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24117` fixed-width query carrier check (`width_bits`/`min`/`max`/`is_signed`):

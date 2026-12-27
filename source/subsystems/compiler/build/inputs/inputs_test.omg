@@ -16,7 +16,8 @@ public trait BuildInputsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -26,7 +27,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -85,21 +87,24 @@ machine bytes32_eq_at(
     byte_index: u64
 ) -> bool8
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
+    terminates by 32u64 - byte_index
+{
+    let outcome: bool8 = match byte_index < 32u64 {
         false -> true,
         true -> {
-            transition left_slice[byte_index] == bytes[byte_index] {
+            match left_slice[byte_index] == bytes[byte_index] {
                 false -> false,
                 true -> bytes32_eq_at(left_slice, bytes, byte_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_snake_case_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_single: [u8; 1] = [97u8];
     let valid_word: [u8; 9] = [102u8, 111u8, 111u8, 95u8, 98u8, 97u8, 114u8, 95u8, 50u8];
     let bad_upper: [u8; 3] = [70u8, 111u8, 111u8];
@@ -120,7 +125,8 @@ public machine test_snake_case_validation()
 
 public machine test_closure_acceptance_and_refusals()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let p3: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -374,7 +380,8 @@ public machine test_closure_acceptance_and_refusals()
 
 public machine test_input_identity_framing()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let pkgs: [|dg|::PackageKeyDigest; 2] = [second_param, p2];
@@ -491,7 +498,8 @@ public machine test_input_identity_framing()
 
 public machine test_handoff_observation_and_provider_selections()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let package_a: |dg|::PackageKeyDigest = make_digest(10u8);
     let package_b: |dg|::PackageKeyDigest = make_digest(11u8);
     let observation_one: |dg|::PackageKeyDigest = make_digest(21u8);
@@ -557,7 +565,8 @@ public machine test_handoff_observation_and_provider_selections()
 
 public machine test_required_handoff_instances_and_bundle_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_package: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_product_a: |dg|::PackageKeyDigest = make_digest(2u8);
     let dep_product_b: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -868,7 +877,8 @@ public machine test_required_handoff_instances_and_bundle_validation()
 
 public machine test_compatible_nested_capture_cases()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let file_digest_one: |dg|::PackageKeyDigest = make_digest(41u8);
     let file_digest_two: |dg|::PackageKeyDigest = make_digest(42u8);
     let link_digest: |dg|::PackageKeyDigest = make_digest(43u8);
@@ -1054,7 +1064,8 @@ public machine test_compatible_nested_capture_cases()
 
 public machine test_package_construction_acceptance_and_refusals()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let app_digest: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_digest: |dg|::PackageKeyDigest = make_digest(2u8);
     let kit_digest: |dg|::PackageKeyDigest = make_digest(3u8);
@@ -1518,7 +1529,8 @@ public machine test_package_construction_acceptance_and_refusals()
 
 public machine test_fail_closed_inputs_hardening()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_param: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
     let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
@@ -1718,7 +1730,8 @@ public machine test_fail_closed_inputs_hardening()
 
 public machine test_wired_input_trees_entrypoints()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good_path: [u8; 12] = "src/main.omg";
     let empty_path: [u8; 0] = [];
     let reserved_path: [u8; 7] = "src/CON";
@@ -1735,7 +1748,8 @@ public machine test_wired_input_trees_entrypoints()
 
 public machine test_wired_all_build_inputs_direct_modules()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. build_handoffs.omg
     require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_PRODUCT) == |dg|::PURPOSE_PRODUCT);
     require_true(|ie|::inputs_resolve_instance_purpose(|dg|::PURPOSE_PRODUCT, |dg|::PURPOSE_BUILD) == |dg|::PURPOSE_BUILD);
@@ -1767,8 +1781,9 @@ machine fill_unbounded_packages(
 )
     requires count <= packages.length && count <= 48u64 && pool.length >= 576u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let base: u64 = index * 12u64;
             let hi_digit: u8 = ((index / 10u64) as u8) + 48u8;
@@ -1807,7 +1822,7 @@ machine fill_unbounded_packages(
             fill_unbounded_packages(packages, pool, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_edges(
@@ -1817,8 +1832,9 @@ machine fill_unbounded_edges(
 )
     requires count <= edges.length && count <= 64u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let next_idx: u64 = index + 1u64;
             edges[index] = |dg|::PackageDependencyEdge {
@@ -1831,12 +1847,13 @@ machine fill_unbounded_edges(
             fill_unbounded_edges(edges, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_package_construction_graph_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build a 48-package linear dependency chain.
     mutable packages: [|construct|::PackageSourceRow; 48];
     mutable pool: [u8; 576];
@@ -1944,8 +1961,9 @@ machine fill_unbounded_handoff_fixtures(
 )
     requires dep_count <= 60u64 && dep_count + 1u64 <= known.length && dep_count <= edges.length && dep_count <= bundles.length && index <= dep_count
     reaches none
-    terminates by dep_count - index {
-    transition index < dep_count {
+    terminates by dep_count - index
+{
+    match index < dep_count {
         true -> {
             // Root is digest(1); deps are digest(2)..digest(dep_count+1) in a chain.
             let target_tag: u8 = (index + 2u64) as u8;
@@ -1969,12 +1987,13 @@ machine fill_unbounded_handoff_fixtures(
             fill_unbounded_handoff_fixtures(known, edges, bundles, index + 1u64, dep_count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_build_handoffs_closure_and_bundle_validation()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 dependency packages (> MAX_HANDOFF_INSTANCES = 32) in a transitive Product chain from root.
     let root_digest: |dg|::PackageKeyDigest = make_digest(1u8);
     mutable known: [|dg|::PackageKeyDigest; 41];
@@ -2074,14 +2093,15 @@ machine poison_u64_inputs(
 )
     requires index <= destination.length
     reaches none
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             destination[index] = value;
             poison_u64_inputs(destination, value, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_packages_64(
@@ -2092,8 +2112,9 @@ machine fill_unbounded_packages_64(
 )
     requires count <= packages.length && count <= 64u64 && pool.length >= 768u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let base: u64 = index * 12u64;
             let hi_digit: u8 = ((index / 10u64) as u8) + 48u8;
@@ -2130,12 +2151,13 @@ machine fill_unbounded_packages_64(
             fill_unbounded_packages_64(packages, pool, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_construction_walk_reports_cycle_members_and_reuses_storage()
     satisfies BuildInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 64-package DAG (chain of 63 edges + 1 diamond skip-edge + 1 parallel edge with distinct alias = 65 edges).
     mutable packages: [|construct|::PackageSourceRow; 64];
     mutable pool: [u8; 768];

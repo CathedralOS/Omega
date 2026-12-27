@@ -30,27 +30,44 @@ machine bsearch_match_trans(pages: @[u64], low: u64, high: u64, slot: u64) -> u6
     requires low <= high && high <= pages.length
     terminates by high - low
 {
-    match low < high {
-        true -> {
+    transition low < high {
+        true -> bsearch_match_trans_advance(pages, low, high, slot),
+        false -> low
+    }
+
+    machine bsearch_match_trans_advance(pages: @[u64], low: u64, high: u64, slot: u64) -> u64
+    requires low <= high && high <= pages.length
+    terminates by high - low
+        requires low < high {
             let mid: u64 = low + ((high - low) / 2u64);
-            match pages[mid] <= slot {
-                true -> {
+            transition pages[mid] <= slot {
+                true -> bsearch_match_trans_step_2(pages, low, high, slot, mid),
+                false -> bsearch_match_trans_step_3(pages, low, high, slot, mid)
+            }
+
+            machine bsearch_match_trans_step_2(pages: @[u64], low: u64, high: u64, slot: u64, mid: u64) -> u64
+    requires low <= high && high <= pages.length
+    terminates by high - low
+        requires low < high
+                requires pages[mid] <= slot {
                     let next_low: u64 = mid + 1u64;
                     transition high - next_low < high - low {
                         true -> bsearch_match_trans(pages, next_low, high, slot),
                         _ -> next_low
                     }
-                },
-                false -> {
+                }
+
+            machine bsearch_match_trans_step_3(pages: @[u64], low: u64, high: u64, slot: u64, mid: u64) -> u64
+    requires low <= high && high <= pages.length
+    terminates by high - low
+        requires low < high
+                requires pages[mid] > slot {
                     transition mid - low < high - low {
                         true -> bsearch_match_trans(pages, low, mid, slot),
                         _ -> mid
                     }
                 }
-            }
-        },
-        false -> low
-    }
+        }
 }
 
 machine helper_scan(g: @[u32]) -> u8 { 0u8 }
@@ -62,7 +79,7 @@ machine check_eq_after_call(n: u64, s: @[bool8]) -> u64
 }
 
 machine validate_eq(n: u64, g: @[u32], s: @[bool8], gen: u32) -> u64 {
-    match gen == 0u32 || n > 64u64 {
+    let outcome: u64 = match gen == 0u32 || n > 64u64 {
         true -> 0u64,
         false -> match g.length != n || s.length != n {
             true -> 0u64,
@@ -74,7 +91,8 @@ machine validate_eq(n: u64, g: @[u32], s: @[bool8], gen: u32) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

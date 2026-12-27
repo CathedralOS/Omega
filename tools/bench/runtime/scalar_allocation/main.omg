@@ -107,7 +107,13 @@ machine seed(
         terminates by 32u64 - index {
         transition index < 32u64 {
             false -> {},
-            true -> {
+            true -> fill_advance(instructions, index, source)
+        }
+
+        machine fill_advance(instructions: @mutable [|selected|::SelectedInstructionEntry], index: u64, source: u64)
+        requires index <= 32u64 && instructions.length >= 32u64
+        terminates by 32u64 - index
+            requires index < 32u64 {
                 let edge: bool8 = index == 15u64 || index == 31u64;
                 let destination: u64 = match {
                     edge -> 32u64,
@@ -137,7 +143,6 @@ machine seed(
                     }
                 )
             }
-        }
     }
 }
 
@@ -151,7 +156,13 @@ machine valid_output(
         false ->
             ws.output.admitted && ws.output.instruction_count == 32u64 && ws.output.spilled_vreg_count == 0u64 && ws.bf_instructions[15].destination_preg == ws.bf_terminators[3].condition_preg
                 && ws.bf_instructions[31].destination_preg == ws.bf_terminators[3].condition_preg,
-        true -> {
+        true -> valid_output_advance(ws, index)
+    }
+
+    machine valid_output_advance(ws: @BenchWorkspace, index: u64) -> bool8
+    requires index <= 32u64
+    terminates by 32u64 - index
+        requires index < 32u64 {
             let source: u8 = match index == 0u64 || index == 16u64 {
                 true -> ws.bf_terminators[0].condition_preg,
                 false -> ws.bf_instructions[index - 1u64].destination_preg
@@ -161,7 +172,6 @@ machine valid_output(
                 true -> valid_output(ws, index + 1u64)
             }
         }
-    }
 }
 
 machine repeat_allocation(
@@ -175,7 +185,13 @@ machine repeat_allocation(
     terminates by remaining {
     transition remaining > 0u64 {
         false -> checksum,
-        true -> {
+        true -> repeat_allocation_advance(ws, bufs, abi, remaining, checksum)
+    }
+
+    machine repeat_allocation_advance(ws: @mutable BenchWorkspace, bufs: @mutable |alloc_storage|::AllocBuffers, abi: u8, remaining: u64, checksum: u64) -> u64
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+        requires remaining > 0u64 {
             let status: u32 = |alloc_storage|::allocate_with_buffers(
                 @ws.si_carriers[..],
                 @ws.input,
@@ -200,13 +216,17 @@ machine repeat_allocation(
             );
             transition status == |bound|::ALLOC_OK && ws.output.admitted {
                 false -> 0u64,
-                true -> {
+                true -> repeat_allocation_step_2(ws, bufs, abi, remaining, checksum)
+            }
+
+            machine repeat_allocation_step_2(ws: @mutable BenchWorkspace, bufs: @mutable |alloc_storage|::AllocBuffers, abi: u8, remaining: u64, checksum: u64) -> u64
+    reaches |vm|::OsPageMemory
+    terminates by remaining
+        requires remaining > 0u64 {
                     let next_checksum: u64 = checksum *% 16777619u64 +% (ws.bf_terminators[3].condition_preg as u64) +% ws.output.allocated_vreg_count;
                     repeat_allocation(ws, bufs, abi, remaining - 1u64, next_checksum)
                 }
-            }
         }
-    }
 }
 
 public machine main()
@@ -226,7 +246,7 @@ public machine main()
         4u64 -> |frame|::ABI_DARWIN_AAPCS64,
         _ -> 0u8
     };
-    transition iterations.ok && iterations.value <= 1000000u64 && profile.ok && abi != 0u8 && args.count <= 3u64 {
+    match iterations.ok && iterations.value <= 1000000u64 && profile.ok && abi != 0u8 && args.count <= 3u64 {
         false -> |proc_exit|::ProcessExit::exit_process(2),
         true -> {
             let exit_code: i32 = match |alloc_storage|::alloc_buffers_new() {
@@ -235,7 +255,7 @@ public machine main()
             };
             |proc_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 
     machine run_with_buffers(
         raw_bufs: |alloc_storage|::AllocBuffers,
@@ -268,7 +288,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
         terminates? {
         let warmup: u64 = repeat_allocation(ws, bufs, selected_abi, 1u64, 1u64);
-        match {
+        let outcome: i32 = match {
             warmup == 0u64 || !valid_output(ws, 0u64) -> 3i32,
             iteration_count == 0u64 -> {
                 |console|::Console::write_line("verified");
@@ -290,6 +310,7 @@ public machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

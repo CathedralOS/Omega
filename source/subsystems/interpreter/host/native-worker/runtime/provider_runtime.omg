@@ -31,14 +31,15 @@ public machine validate_shared_backing_extent(
     check_file_length: bool8,
     actual_file_length: u64
 ) -> bool8 {
-    match requested_extent == 0u64 || requested_extent > MAXIMUM_BACKING_EXTENT {
+    let outcome: bool8 = match requested_extent == 0u64 || requested_extent > MAXIMUM_BACKING_EXTENT {
         true -> false,
         false ->
             match check_file_length {
                 false -> true,
                 true -> actual_file_length == requested_extent
             }
-    }
+    };
+    outcome
 }
 
 public data BackingRangeStatus [copy] {
@@ -55,14 +56,14 @@ public machine validate_shared_backing_range(
     range_extent: u64,
     alignment: u64
 ) -> BackingRangeStatus {
-    transition alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 && offset <= backing_extent && range_extent <= backing_extent - offset {
+    let outcome: BackingRangeStatus = match alignment > 0u64 && (alignment & (alignment - 1u64)) == 0u64 && offset <= backing_extent && range_extent <= backing_extent - offset {
         false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
         true -> {
-            transition base_address <= 18446744073709551615u64 - offset {
+            match base_address <= 18446744073709551615u64 - offset {
                 false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
                 true -> {
                     let effective_address: u64 = base_address + offset;
-                    transition range_extent <= 18446744073709551615u64 - effective_address {
+                    match range_extent <= 18446744073709551615u64 - effective_address {
                         false -> BackingRangeStatus::OutOfBoundsOrBadAlignment,
                         true ->
                             match (effective_address & (alignment - 1u64)) == 0u64 {
@@ -73,7 +74,8 @@ public machine validate_shared_backing_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProviderValueClass [copy] {
@@ -129,7 +131,7 @@ machine is_integer_shape(
     expected_alignment: u16
 ) -> bool8 {
     let class_tag: ProviderValueClass = shape.value_class;
-    match class_tag {
+    transition class_tag {
         ProviderValueClass::Integer -> shape.byte_size == expected_bytes && shape.alignment == expected_alignment,
         ProviderValueClass::Floating -> false,
         ProviderValueClass::Aggregate -> false,
@@ -141,7 +143,7 @@ machine is_integer_shape(
 machine is_borrowed_reference_class(
     value_class: ProviderValueClass
 ) -> bool8 {
-    match value_class {
+    transition value_class {
         ProviderValueClass::BorrowedReference -> true,
         ProviderValueClass::BorrowedScalarReference -> false,
         ProviderValueClass::Integer -> false,
@@ -153,7 +155,7 @@ machine is_borrowed_reference_class(
 machine is_any_borrowed_class(
     value_class: ProviderValueClass
 ) -> bool8 {
-    match value_class {
+    transition value_class {
         ProviderValueClass::BorrowedReference -> true,
         ProviderValueClass::BorrowedScalarReference -> true,
         ProviderValueClass::Integer -> false,
@@ -169,7 +171,7 @@ public machine validate_parameter_geometry(
     reference_byte_size: u64,
     reference_alignment: u64
 ) -> ResolvedParameterGeometry {
-    match storage_mode {
+    let outcome: ResolvedParameterGeometry = match storage_mode {
         ParameterStorageMode::OriginalReference -> {
             let valid_referent_layout: bool8 = reference_byte_size != 0u64 && reference_byte_size <= MAXIMUM_PACKET_BYTES && is_power_of_two_u64(reference_alignment)
                 && reference_alignment <= MAXIMUM_PACKET_BYTES;
@@ -217,7 +219,8 @@ public machine validate_parameter_geometry(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ResultStorageKind [copy] {
@@ -233,7 +236,7 @@ public machine validate_result_storage_carrier(
     reference_byte_size: u64,
     reference_alignment: u64
 ) -> ResolvedParameterGeometry {
-    match has_plan_result {
+    let outcome: ResolvedParameterGeometry = match has_plan_result {
         false ->
             match result_storage_kind {
                 ResultStorageKind::Value ->
@@ -256,7 +259,8 @@ public machine validate_result_storage_carrier(
                         true -> validate_parameter_geometry(result_shape, ParameterStorageMode::OriginalReference, reference_byte_size, reference_alignment)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeProviderProcess::create_home` mapping budget & alignment guard.
@@ -324,15 +328,16 @@ public machine validate_and_size_call_packet(
     ) -> CallPacketSizingResult
         requires argument_index <= arguments.length
         requires accumulated_bytes <= MAXIMUM_PACKET_BYTES
-        terminates by arguments.length - argument_index {
-        transition argument_index < arguments.length {
+        terminates by arguments.length - argument_index
+    {
+        let outcome: CallPacketSizingResult = match argument_index < arguments.length {
             false -> CallPacketSizingResult { valid: true, payload_bytes: accumulated_bytes },
             true -> {
                 let argument: CallArgumentSummary = arguments[argument_index];
                 let kind: CallArgumentKind = argument.kind;
                 match kind {
                     CallArgumentKind::ValuePayload -> {
-                        transition argument.payload_byte_length <= MAXIMUM_PACKET_BYTES && 9u64 + argument.payload_byte_length <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                        match argument.payload_byte_length <= MAXIMUM_PACKET_BYTES && 9u64 + argument.payload_byte_length <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
                             false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
                             true ->
                                 accumulate(
@@ -348,7 +353,7 @@ public machine validate_and_size_call_packet(
                         match argument.home_era == incarnation_era && argument.home_ordinal > 0u64 && argument.home_ordinal <= installed_home_count {
                             false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
                             true -> {
-                                transition 17u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                                match 17u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
                                     false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
                                     true -> accumulate(incarnation_era, installed_home_count, arguments, argument_index + 1u64, accumulated_bytes + 17u64)
                                 }
@@ -358,7 +363,7 @@ public machine validate_and_size_call_packet(
                         match argument.home_era == incarnation_era && argument.home_ordinal > 0u64 && argument.home_ordinal <= installed_home_count {
                             false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
                             true -> {
-                                transition 25u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
+                                match 25u64 <= MAXIMUM_PACKET_BYTES - accumulated_bytes {
                                     false -> CallPacketSizingResult { valid: false, payload_bytes: 0u64 },
                                     true -> accumulate(incarnation_era, installed_home_count, arguments, argument_index + 1u64, accumulated_bytes + 25u64)
                                 }
@@ -366,7 +371,8 @@ public machine validate_and_size_call_packet(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -395,8 +401,9 @@ public machine summarize_unreaped_quarantine(
     ) -> QuarantineSummary
         requires entry_index <= entries.length
         requires retained_incarnations <= entry_index
-        terminates by entries.length - entry_index {
-        transition entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: QuarantineSummary = match entry_index < entries.length {
             false -> QuarantineSummary {
                     incarnations: retained_incarnations,
                     retained_bytes: retained_bytes
@@ -414,6 +421,7 @@ public machine summarize_unreaped_quarantine(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

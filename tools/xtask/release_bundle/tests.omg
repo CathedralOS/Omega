@@ -250,7 +250,7 @@ machine hash_two_entries(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let selected_outcome: |tree_identity|::TreeDigestOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |tree_identity|::TreeDigestOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
             match |page_arena|::text_list_push(move initial_paths, first_path) {
@@ -302,7 +302,8 @@ machine hash_two_entries(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine digests_match(
@@ -310,7 +311,7 @@ machine digests_match(
     right: @|tree_identity|::TreeDigestOutcome
 ) -> bool8
     reaches none {
-    transition left {
+    let outcome: bool8 = match left {
         |tree_identity|::TreeDigestOutcome::Failed -> false,
         |tree_identity|::TreeDigestOutcome::Error { message as _left_error } -> false,
         |tree_identity|::TreeDigestOutcome::Ready { hex_arena as left_hex } ->
@@ -325,7 +326,8 @@ machine digests_match(
                     |byte_text|::bytes_equal(@left_full[0..left_used], @right_full[0..right_used])
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine close_digest_outcome(
@@ -334,7 +336,7 @@ machine close_digest_outcome(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match move outcome {
+    transition move outcome {
         |tree_identity|::TreeDigestOutcome::Failed -> {},
         |tree_identity|::TreeDigestOutcome::Error { message } -> |page_arena|::arena_close(move message),
         |tree_identity|::TreeDigestOutcome::Ready { hex_arena } -> |page_arena|::arena_close(move hex_arena)
@@ -823,7 +825,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::checked_add_u64(base_path.length, |page_arena|::checked_add_u64(child_path.length, 2u64));
-        transition |page_arena|::open_arena(total) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(total) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, base_path, child_path) {
@@ -833,7 +835,8 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
                 }
-        }
+        };
+        outcome
     }
 
     machine remove_checked_path(
@@ -851,7 +854,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                     false -> blocks? |filesystem|::Filesystem::remove(typed_path)
                 };
             }
-        }
+        };
     }
 
     machine remove_leaf(
@@ -871,7 +874,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                 blocks? remove_checked_path(used_slice, is_directory);
                 |page_arena|::arena_close(move joined);
             }
-        }
+        };
     }
 
     machine cleanup_tree_fixture(
@@ -912,7 +915,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
         crashes? Trap
         crashes? Abort {
         blocks? cleanup_tree_fixture(test_root);
-        transition join_paths(test_root, "a_dir") {
+        let outcome: bool8 = match join_paths(test_root, "a_dir") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as subdirectory_arena } ->
                 match join_paths(test_root, "a_dir/z.omg") {
@@ -954,7 +957,8 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_symlink_refusal(
@@ -967,7 +971,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
+        let selected_outcome: bool8 = match |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::symlink(target_path as + |filesystem_host|::Path, link_path as + |filesystem_host|::Path) {
@@ -1001,6 +1005,7 @@ public machine test_tree_identity_directory_traversal_and_refusal()
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }

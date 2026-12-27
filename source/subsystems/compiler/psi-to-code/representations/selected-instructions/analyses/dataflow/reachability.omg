@@ -20,9 +20,10 @@ public machine mark_reachable_blocks(
     requires spans.length <= 1048576u64
     requires successor_pool.length <= 1048576u64
     requires reachable.length == spans.length
-    requires worklist.length >= spans.length {
+    requires worklist.length >= spans.length
+{
     clear_reachable(reachable, 0u64);
-    transition entry_block_index < spans.length {
+    let outcome: u64 = match entry_block_index < spans.length {
         false -> 0u64,
         true -> {
             reachable[entry_block_index] = true;
@@ -30,21 +31,23 @@ public machine mark_reachable_blocks(
             let step_budget: u64 = spans.length + successor_pool.length + 1u64;
             drain_worklist(spans, successor_pool, reachable, worklist, 1u64, 1u64, step_budget)
         }
-    }
+    };
+    outcome
 
     machine clear_reachable(
         flags: @mutable [bool8],
         block_index: u64
     )
         requires block_index <= flags.length
-        terminates by flags.length - block_index {
-        transition block_index < flags.length {
+        terminates by flags.length - block_index
+    {
+        match block_index < flags.length {
             false -> {},
             true -> {
                 flags[block_index] = false;
                 clear_reachable(flags, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine push_successors(
@@ -60,12 +63,13 @@ public machine mark_reachable_blocks(
         requires worklist_len <= worklist.length
         requires reachable_count <= reachable.length
         requires worklist.length >= reachable.length
-        terminates by pool_end - pool_index {
-        transition pool_index < pool_end {
+        terminates by pool_end - pool_index
+    {
+        let outcome: WorklistPushState = match pool_index < pool_end {
             false -> WorklistPushState { worklist_len: worklist_len, reachable_count: reachable_count },
             true -> {
                 let target_index: u64 = successor_pool[pool_index] as u64;
-                transition {
+                match {
                     target_index >= reachable.length ->
                         push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
                     reachable[target_index] -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
@@ -78,7 +82,8 @@ public machine mark_reachable_blocks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_worklist(
@@ -94,19 +99,20 @@ public machine mark_reachable_blocks(
         requires worklist.length >= spans.length
         requires worklist_len <= worklist.length
         requires reachable_count <= reachable.length
-        terminates by budget {
-        transition {
+        terminates by budget
+    {
+        let outcome: u64 = match {
             budget == 0u64 || worklist_len == 0u64 -> reachable_count,
             _ -> {
                 let top_index: u64 = worklist_len - 1u64;
                 let current_block: u64 = worklist[top_index] as u64;
-                transition current_block < spans.length {
+                match current_block < spans.length {
                     false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
                     true -> {
                         let span: BlockSuccessorSpan = spans[current_block];
                         let start_pos: u64 = span.successor_start as u64;
                         let span_count: u64 = span.successor_count as u64;
-                        transition start_pos <= successor_pool.length && span_count <= successor_pool.length - start_pos {
+                        match start_pos <= successor_pool.length && span_count <= successor_pool.length - start_pos {
                             false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
                             true -> {
                                 let next_state: WorklistPushState = push_successors(
@@ -120,7 +126,7 @@ public machine mark_reachable_blocks(
                                 );
                                 let next_worklist_len: u64 = next_state.worklist_len;
                                 let next_reachable_count: u64 = next_state.reachable_count;
-                                transition next_worklist_len <= worklist.length && next_reachable_count <= reachable.length {
+                                match next_worklist_len <= worklist.length && next_reachable_count <= reachable.length {
                                     false -> next_reachable_count,
                                     true -> drain_worklist(spans, successor_pool, reachable, worklist, next_worklist_len, next_reachable_count, budget - 1u64)
                                 }
@@ -129,6 +135,7 @@ public machine mark_reachable_blocks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

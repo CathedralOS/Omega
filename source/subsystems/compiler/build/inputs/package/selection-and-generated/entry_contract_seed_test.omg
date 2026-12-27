@@ -21,7 +21,8 @@ public trait InstalledContractTests {
 public data ContractTest = machine(storage: @mutable Storage) crashes? Trap;
 
 public machine with_storage<const Test: ContractTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: Storage;
     storage.bytes[0] = 57;
     Test(@mutable storage)
@@ -30,8 +31,9 @@ public machine with_storage<const Test: ContractTest>()
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -44,7 +46,7 @@ machine require_true(
 machine rust_commitment(
     package: u8
 ) -> [u8; 32] {
-    match package {
+    let outcome: [u8; 32] = match package {
         1 -> "\x8b\x73\xa0\x58\x3e\xdd\x7e\x49\xcd\xf4\x66\x0f\x15\x0a\x22\xfa\x28\x58\xdb\x49\x67\x95\x23\x45\x8d\xd7\xf0\x2e\x3a\x90\xb0\x67",
         2 -> "\x55\xd0\x5e\x1e\x0a\x23\x2d\x15\x84\x63\x1c\x2e\x8f\x43\x9a\x16\xf3\xe5\x1e\x58\xcc\x53\xc4\x8f\xe6\xcc\xa8\x58\x23\xc5\xc9\x75",
         3 -> "\x7d\xa4\xc2\xeb\xa5\xba\x32\xa5\xac\x22\x14\x9c\x31\x4b\xde\x79\xee\x86\xe5\x78\x23\x8e\x96\x09\xbe\x2e\xc5\x25\x97\xd3\x88\x1e",
@@ -65,14 +67,16 @@ machine rust_commitment(
             mutable absent: [u8; 32];
             absent
         }
-    }
+    };
+    outcome
 }
 
 public machine default_product_contracts(
     storage: @mutable Storage
 )
     satisfies InstalledContractTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     require_true(|selection|::select_product_entries(true, false, @mutable selected) == |selection|::SEED_OK);
     let status: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
@@ -87,8 +91,9 @@ public machine default_product_contracts(
     )
         requires index <= profiles.length
         crashes? Trap
-        terminates by profiles.length - index {
-        transition index < profiles.length {
+        terminates by profiles.length - index
+    {
+        match index < profiles.length {
             false -> {},
             true -> {
                 let profile: u8 = profiles[index];
@@ -109,7 +114,7 @@ public machine default_product_contracts(
                 };
                 check_profiles(storage, profiles, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -117,7 +122,8 @@ public machine selected_linux_source(
     storage: @mutable Storage
 )
     satisfies InstalledContractTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     let local: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     require_true(|selection|::select_entry_slot(@mutable selected, local, false) == |selection|::SEED_OK);
@@ -180,7 +186,8 @@ public machine failed_capture_preserves_prefix(
     storage: @mutable Storage
 )
     satisfies InstalledContractTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     require_true(|selection|::select_entry_slot(@mutable selected, |targets|::profile_program_entry_slot(|targets|::PROFILE_UEFI_X64), false) == |selection|::SEED_OK);
     let ok: u8 = |seed|::seed_entry_contracts(@selected, @storage.suppliers[..], 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources);
@@ -198,7 +205,8 @@ public machine invalid_contract_coordinates(
     storage: @mutable Storage
 )
     satisfies InstalledContractTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |selection|::EntryContractSelection;
     selected.count = 1;
     selected.contracts[0] = |selection|::CONTRACT_COUNT as u8;

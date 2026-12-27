@@ -94,8 +94,12 @@ blocks? terminates? reaches |process_authority|::StandardInput + |process_author
     blocks? terminates? {
         transition {
             column == 15 || column % 3 == 2 -> blocks? compare(distances, line, column, total, byte, 32),
-            _ -> blocks? compare(distances, line, column, total, byte, field_digit(distances[line * 7 + 1 + column / 3], column % 3))
+            _ -> blocks? grid_byte_finish(distances, line, column, total, byte)
         }
+
+        machine grid_byte_finish(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32)
+    requires line >= 1 && line <= 5 && column < 16 && total < 235
+    blocks? terminates? { blocks? compare(distances, line, column, total, byte, field_digit(distances[line * 7 + 1 + column / 3], column % 3)) }
     }
 
     machine compare(distances: @[i32; 49], line: u64, column: u64, total: u64, byte: i32, expected: i32)

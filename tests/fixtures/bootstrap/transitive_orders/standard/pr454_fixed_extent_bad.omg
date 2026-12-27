@@ -18,7 +18,7 @@ machine write(output: @mutable [u8], limits: Limits)
             let position: u64 = advance(@source[..], output, limits.start);
             output[position + 3u64] = 42u8;
         }
-    }
+    };
 }
 
 public machine main() -> u8 {

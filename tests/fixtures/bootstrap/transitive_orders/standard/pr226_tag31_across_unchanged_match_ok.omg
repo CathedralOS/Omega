@@ -17,7 +17,7 @@ machine insert_into(
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
     let idx: u64 = id as u64;
-    match idx < stamps.length {
+    let outcome: bool8 = match idx < stamps.length {
         true -> {
             stamps[idx] = id;
             match idx >= state.dense_len {
@@ -26,7 +26,8 @@ machine insert_into(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine maybe_insert_into(
@@ -43,21 +44,21 @@ machine maybe_insert_into(
             _ = insert_into(state, stamps, overflow, id);
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_acc(acc: @mutable Acc) {
     match acc.undeclared < 1000u64 {
         true -> { acc.undeclared = acc.undeclared + 1u64; },
         false -> {}
-    }
+    };
 }
 
 machine note_acc(acc: @mutable Acc) {
     match acc.deferred < 1000u64 {
         true -> { acc.deferred = acc.deferred + 1u64; },
         false -> {}
-    }
+    };
 }
 machine pass_slice(
     flag_a: bool8,
@@ -79,7 +80,16 @@ machine pass_slice(
     terminates by rem {
     transition rem > 0u64 {
         false -> {},
-        true -> {
+        true -> pass_slice_advance(flag_a, flag_b, ref_state, ref_stamps, ref_overflow, def_state, def_stamps, def_overflow, acc, id, rem)
+    }
+
+    machine pass_slice_advance(flag_a: bool8, flag_b: bool8, ref_state: @mutable StampState, ref_stamps: @mutable [u32], ref_overflow: @mutable [u32], def_state: @mutable StampState, def_stamps: @mutable [u32], def_overflow: @mutable [u32], acc: @mutable Acc, id: u32, rem: u64)
+    requires ref_state.dense_len <= ref_stamps.length && ref_state.overflow_occupied <= ref_overflow.length &&
+        def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length
+    ensures ref_state.dense_len <= ref_stamps.length && ref_state.overflow_occupied <= ref_overflow.length &&
+        def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length
+    terminates by rem
+        requires rem > 0u64 {
             _ = insert_into(ref_state, ref_stamps, ref_overflow, id);
             match flag_a {
                 true -> { mark_acc(acc); },
@@ -93,7 +103,6 @@ machine pass_slice(
             pass_slice(flag_a, flag_b, ref_state, ref_stamps, ref_overflow,
                 def_state, def_stamps, def_overflow, acc, id, rem - 1u64)
         }
-    }
 }
 
 public machine main() -> u8 {
@@ -106,7 +115,7 @@ public machine main() -> u8 {
     mutable acc: Acc = Acc { undeclared: 0u64, deferred: 0u64 };
     pass_slice(true, true, @mutable rs, @mutable rst[..], @mutable rof[..],
         @mutable ds, @mutable dst[..], @mutable dof[..], @mutable acc, 2u32, 2u64);
-    match rs.dense_len == 3u64 && ds.dense_len == 3u64 && acc.undeclared == 2u64 && acc.deferred == 2u64 {
+    transition rs.dense_len == 3u64 && ds.dense_len == 3u64 && acc.undeclared == 2u64 && acc.deferred == 2u64 {
         true -> 42u8,
         false -> 1u8
     }

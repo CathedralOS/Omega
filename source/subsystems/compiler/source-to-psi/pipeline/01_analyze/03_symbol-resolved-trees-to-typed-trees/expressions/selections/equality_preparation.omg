@@ -110,8 +110,9 @@ public machine select_visible_equality_conformance(
         chosen_synthesized: bool8
     ) -> EqualitySelectionOutcome
         requires cursor <= family.length
-        terminates by family.length - cursor {
-        transition cursor >= family.length {
+        terminates by family.length - cursor
+    {
+        let outcome: EqualitySelectionOutcome = match cursor >= family.length {
             true ->
                 match saw_visible {
                     true ->
@@ -192,7 +193,8 @@ public machine select_visible_equality_conformance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -203,7 +205,7 @@ public machine select_visible_equality_conformance(
 public machine classify_equality_operand_strategy(
     profile: EqualityOperandProfile
 ) -> u32 {
-    match profile.is_quotient {
+    let outcome: u32 = match profile.is_quotient {
         true -> EQ_STRATEGY_REFUSE_QUOTIENT,
         false ->
             match profile.is_primitive || profile.is_text || profile.is_implicit_enum {
@@ -230,7 +232,8 @@ public machine classify_equality_operand_strategy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Preparation::validate`: rejects recursive type cycles, quotient
@@ -243,8 +246,9 @@ public machine validate_synthesized_equality_fields(
     visiting_identities: @[u64],
     fields: @[SynthesizedFieldRow]
 ) -> EqualityValidationOutcome
-    requires fields.length <= 1048576u64 {
-    match contains_identity(visiting_identities, application_identity, 0u64) {
+    requires fields.length <= 1048576u64
+{
+    let outcome: EqualityValidationOutcome = match contains_identity(visiting_identities, application_identity, 0u64) {
         true -> EqualityValidationOutcome {
                 status: EQ_VALIDATE_RECURSIVE_CYCLE,
                 failing_field_index: 0u32,
@@ -259,7 +263,8 @@ public machine validate_synthesized_equality_fields(
                     },
                 false -> scan_fields(is_evidence, fields, 0u64, 0u32)
             }
-    }
+    };
+    outcome
 
     machine contains_identity(
         visiting: @[u64],
@@ -267,15 +272,17 @@ public machine validate_synthesized_equality_fields(
         cursor: u64
     ) -> bool8
         requires cursor <= visiting.length
-        terminates by visiting.length - cursor {
-        transition cursor >= visiting.length {
+        terminates by visiting.length - cursor
+    {
+        let outcome: bool8 = match cursor >= visiting.length {
             true -> false,
             false ->
                 match visiting[cursor] == target {
                     true -> true,
                     false -> contains_identity(visiting, target, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_fields(
@@ -287,8 +294,9 @@ public machine validate_synthesized_equality_fields(
         requires cursor <= fields.length
         requires fields.length <= 1048576u64
         requires synthesized_children <= 1048576u32
-        terminates by fields.length - cursor {
-        transition cursor >= fields.length {
+        terminates by fields.length - cursor
+    {
+        let outcome: EqualityValidationOutcome = match cursor >= fields.length {
             true -> EqualityValidationOutcome {
                     status: EQ_VALIDATE_OK,
                     failing_field_index: 0u32,
@@ -331,7 +339,8 @@ public machine validate_synthesized_equality_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -341,7 +350,8 @@ public machine validate_synthesized_equality_fields(
 public machine plan_expanded_equality_finalization(
     rows: @[ExpandedSelectionRow]
 ) -> ExpandedFinalizationPlan
-    requires rows.length <= 1048576u64 {
+    requires rows.length <= 1048576u64
+{
     scan_rows(rows, 0u64, 0u32, 0u32)
 
     machine scan_rows(
@@ -353,8 +363,9 @@ public machine plan_expanded_equality_finalization(
         requires cursor <= rows.length
         requires rows.length <= 1048576u64
         requires late_bound_count <= 1048576u32
-        terminates by rows.length - cursor {
-        transition cursor >= rows.length {
+        terminates by rows.length - cursor
+    {
+        let outcome: ExpandedFinalizationPlan = match cursor >= rows.length {
             true -> ExpandedFinalizationPlan {
                     status: EQ_FINALIZE_OK,
                     late_bound_count: late_bound_count,
@@ -388,7 +399,8 @@ public machine plan_expanded_equality_finalization(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -412,7 +424,7 @@ public machine classify_equality_operand_pair(
     left_is_implicit_enum: bool8,
     identities_equal: bool8
 ) -> EqualityOperandPairOutcome {
-    transition left_type_handle == right_type_handle {
+    let outcome: EqualityOperandPairOutcome = match left_type_handle == right_type_handle {
         true ->
             match !left_has_data || left_is_implicit_enum {
                 true -> EqualityOperandPairOutcome {
@@ -449,5 +461,6 @@ public machine classify_equality_operand_pair(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

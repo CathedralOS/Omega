@@ -110,7 +110,7 @@ machine digests_hold() -> bool8 reaches none {
 }
 
 public machine main() crashes? Trap {
-    transition digests_hold() { true -> done(), false -> wrong() }
+    match digests_hold() { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

@@ -43,13 +43,13 @@ machine shrink_test_buf<T [copy]>(
     ensures slot.length <= 4294967294u64
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<T>(len) {
+    match |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
             let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
             |dyn|::release::<T>(move old_buf);
         }
-    }
+    };
 
     machine swap_test_buf<E [copy]>(
         dst: @mutable |dyn|::DynamicBuffer<E>,
@@ -193,7 +193,7 @@ machine make_ident(
     start: u64,
     end: u64
 ) -> |ids|::Identifier {
-    match start <= 4294967295u64 && end <= 4294967295u64 {
+    transition start <= 4294967295u64 && end <= 4294967295u64 {
         true -> |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
         false -> |ids|::ident_missing()
     }
@@ -1144,14 +1144,14 @@ public machine test_fixed_array_literals_use_their_declared_extent()
         requires slot <= 1024
         terminates by 1024 - slot
     {
-        transition slot < 1024 {
+        match slot < 1024 {
             true -> {
                 |exprs|::expr_nodes_set(@mutable tables.expressions, slot, |exprs|::ExpressionNode::Boolean { value: true });
                 |exprs|::expr_expression_handles_set(@mutable tables.expressions, slot, make_handle(slot));
                 fill(tables, slot + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1235,13 +1235,13 @@ public machine test_match_result_uses_every_live_arm()
         requires index <= 600 && 600 <= expressions.arms.length
         terminates by 600 - index
     {
-        transition index < 600 {
+        match index < 600 {
             true -> {
                 |exprs|::expr_arms_set(expressions, index, |exprs|::TableMatchArm { value: make_handle(0),.. });
                 fill(expressions, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine check(
@@ -2752,13 +2752,13 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
         a: u64,
         is_ref3: bool8
     ) {
-        transition is_ref3 && a > 0 && a <= typed.binding_domains.length {
+        match is_ref3 && a > 0 && a <= typed.binding_domains.length {
             true -> {
                 |tside|::binding_domains_set(typed, a - 1, 1);
                 |tside|::mark_symbol_dirty(typed, |tside|::COLD_BINDING_DOMAINS, a - 1);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -7279,7 +7279,7 @@ machine build_right_deep_add_chain_step(
     requires leaf_count >= 2u64, leaf_count <= 600u64, index < leaf_count
     terminates by leaf_count - index
 {
-    transition index == 0u64 {
+    match index == 0u64 {
         true -> {
             |exprs|::expr_nodes_set(exprs_table, 0, addition_chain_leaf(exprs_table));
             build_right_deep_add_chain_step(exprs_table, 1u64, leaf_count)
@@ -7302,12 +7302,12 @@ machine build_right_deep_add_chain_step(
                     }
                 }
             );
-            transition index + 1u64 < leaf_count {
+            match index + 1u64 < leaf_count {
                 true -> build_right_deep_add_chain_step(exprs_table, index + 1u64, leaf_count),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_left_deep_add_chain_step(
@@ -7318,7 +7318,7 @@ machine build_left_deep_add_chain_step(
     requires leaf_count >= 2u64, leaf_count <= 600u64, index < leaf_count
     terminates by leaf_count - index
 {
-    transition index == 0u64 {
+    match index == 0u64 {
         true -> {
             |exprs|::expr_nodes_set(exprs_table, 0, addition_chain_leaf(exprs_table));
             build_left_deep_add_chain_step(exprs_table, 1u64, leaf_count)
@@ -7341,12 +7341,12 @@ machine build_left_deep_add_chain_step(
                     }
                 }
             );
-            transition index + 1u64 < leaf_count {
+            match index + 1u64 < leaf_count {
                 true -> build_left_deep_add_chain_step(exprs_table, index + 1u64, leaf_count),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine test_extent_operands_must_belong_to_the_current_generation()
@@ -7393,13 +7393,13 @@ machine shared_products(
     requires 0 < slot && slot <= end && end <= 100 && end <= nodes.length
     terminates by end - slot
 {
-    transition slot < end {
+    match slot < end {
         true -> {
             nodes[slot] = binary_extent(slot - 1, |exprs|::BinaryOperator::Multiply, slot - 1);
             shared_products(nodes, slot + 1, end)
         },
         false -> {}
-    }
+    };
 }
 
 machine binary_extent(
@@ -7473,13 +7473,14 @@ machine wrap_array_type_n(
 ) -> u32
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: u32 = match remaining == 0 {
         true -> inner,
         false -> {
             let array: u32 = |tside|::intern_array(pool, inner, |tside|::FixedArrayLength::Literal { value: 1 });
             wrap_array_type_n(pool, array, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_deep_fields_preserve_storage_and_wrapper_order()
@@ -7532,7 +7533,7 @@ machine init_witness_bindings_step(
     requires index <= buffer.length, base_arena <= 1000000u32, buffer.length <= 1000u64
     terminates by buffer.length - index
 {
-    transition index < buffer.length {
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = |pkg_esc|::WitnessBinding {
@@ -7545,7 +7546,7 @@ machine init_witness_bindings_step(
             };
             init_witness_bindings_step(buffer, index + 1u64, base_arena)
         }
-    }
+    };
 }
 
 public machine test_validate_witness_bindings_and_escapes_into_exceeds_64_and_fails_closed()
@@ -9138,7 +9139,7 @@ public machine test_boolean_destination_through_deep_block_tails()
                 blocks (tables, typed, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -9949,7 +9950,7 @@ public machine test_inference_reaches_deep_binder()
     satisfies BodyGrowthTests::run
     crashes? Trap
 {
-    transition |tside|::typed_syntax_side_table_create() {
+    match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -9963,7 +9964,7 @@ public machine test_inference_reaches_deep_binder()
             require_ok(|inferred_calls|::binding(@typed.pool, 33, formal, |tside|::TYPE_U32) != |tside|::TYPE_U32);
             |tside|::typed_syntax_side_table_release(move typed);
         }
-    }
+    };
 
     machine wrap(
         pool: @mutable |tside|::TypePool,
@@ -9972,13 +9973,14 @@ public machine test_inference_reaches_deep_binder()
     ) -> u32
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: u32 = match remaining == 0 {
             true -> inner,
             false -> {
                 let outer: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_SLICE, inner, 0, 0);
                 wrap(pool, outer, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -10017,13 +10019,13 @@ public machine test_local_binding_growth_reset_and_duplicate()
         requires remaining <= 1200
         terminates by remaining
     {
-        transition remaining > 0 {
+        match remaining > 0 {
             true -> {
                 |work|::record_local(context, remaining, make_handle((remaining - 1) as u64), true, typed);
                 declare_loop(context, typed, remaining - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -11641,7 +11643,7 @@ public machine test_peel_references_resident_local_binding_domain_twins()
         requires index > 0 && index <= end && end <= 24
         terminates by end - index
     {
-        transition index < end && index < page.nodes.length {
+        match index < end && index < page.nodes.length {
             false -> {},
             true -> {
                 |types|::tref_nodes_set(
@@ -11656,7 +11658,7 @@ public machine test_peel_references_resident_local_binding_domain_twins()
                 page.count = index + 1;
                 wrap(page, index + 1, end)
             }
-        }
+        };
     }
 }
 
@@ -13530,7 +13532,7 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
         sample: u32,
         sum_ty: u32
     ) -> u32 {
-        transition sample == 0 {
+        let outcome: u32 = match sample == 0 {
             true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, sum_ty),
             false -> {
                 |type_declarations|::set_sym_type(typed, sample, sum_ty);
@@ -13538,21 +13540,23 @@ public machine test_machine_contract_result_guarded_variant_field_twins()
                 _ = |tside|::append_type_arg(@mutable typed.pool, sum_ty);
                 |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, offset, 1, |tside|::TYPE_BOOL)
             }
-        }
+        };
+        outcome
     }
 
     machine projection_body(
         parameters: @mutable |machines|::ParameterPage,
         sample: u32
     ) -> |machines|::Machine {
-        transition sample == 0 {
+        let outcome: |machines|::Machine = match sample == 0 {
             true -> |machines|::Machine { clauses: make_span(0, 1), .. },
             false -> {
                 |machines|::param_items_set(parameters, 0, |machines|::StateParameterNode { name: make_ident(0, 6),.. });
                 parameters.used = 1;
                 |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. }
             }
-        }
+        };
+        outcome
     }
 
     machine check_projection(
@@ -13770,13 +13774,13 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         requires index <= limit && limit <= handles.length
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 handles[index] = make_handle(0u64);
                 fill_handles(handles, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -16050,5 +16054,5 @@ public machine test_undetermined_nan_and_requirement_binding_typing_twins()
                 }
             }
         }
-    }
+    };
 }

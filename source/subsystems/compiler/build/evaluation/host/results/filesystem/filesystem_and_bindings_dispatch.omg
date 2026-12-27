@@ -76,8 +76,9 @@ machine classify_filesystem_calls_loop(
 ) -> FilesystemCallClassification
     requires action_count <= actions.length
     requires action_index <= action_count
-    terminates by action_count - action_index {
-    match action_index == action_count || (needs_facets && has_memory_operations) {
+    terminates by action_count - action_index
+{
+    let outcome: FilesystemCallClassification = match action_index == action_count || (needs_facets && has_memory_operations) {
         true -> FilesystemCallClassification {
                 needs_facets: needs_facets,
                 has_memory_operations: has_memory_operations
@@ -93,14 +94,16 @@ machine classify_filesystem_calls_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_filesystem_calls(
     actions: @[u8],
     action_count: u64
 ) -> FilesystemCallClassification
-    requires action_count <= actions.length {
+    requires action_count <= actions.length
+{
     classify_filesystem_calls_loop(actions, action_count, 0u64, false, false)
 }
 
@@ -113,8 +116,9 @@ machine lookup_descending_marker_loop(
 ) -> MarkerLookupResult
     requires low_index <= high_index
     requires high_index <= markers.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: MarkerLookupResult = match low_index == high_index {
         true -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 },
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -146,7 +150,8 @@ machine lookup_descending_marker_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine markers_strictly_descending_loop(
@@ -156,8 +161,9 @@ machine markers_strictly_descending_loop(
 ) -> bool8
     requires marker_count <= markers.length
     requires index <= marker_count
-    terminates by marker_count - index {
-    match marker_count <= 1u64 {
+    terminates by marker_count - index
+{
+    let outcome: bool8 = match marker_count <= 1u64 {
         true -> true,
         false ->
             match index >= marker_count - 1u64 {
@@ -168,7 +174,8 @@ machine markers_strictly_descending_loop(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_descending_marker(
@@ -177,11 +184,13 @@ public machine lookup_descending_marker(
     target_identity: u64,
     expected_type_id: u64
 ) -> MarkerLookupResult
-    requires marker_count <= markers.length {
-    match !markers_strictly_descending_loop(markers, marker_count, 0u64) {
+    requires marker_count <= markers.length
+{
+    let outcome: MarkerLookupResult = match !markers_strictly_descending_loop(markers, marker_count, 0u64) {
         true -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 },
         false -> lookup_descending_marker_loop(markers, 0u64, marker_count, target_identity, expected_type_id)
-    }
+    };
+    outcome
 }
 
 public machine is_guest_default_filesystem_identity(
@@ -218,14 +227,15 @@ public machine poll_provider_readiness_state(
     awaiting_ticket: u64,
     current_ticket: u64
 ) -> u8 {
-    match provider_is_installed {
+    let outcome: u8 = match provider_is_installed {
         true -> READINESS_POLL_READY,
         false ->
             match has_awaiting_ticket && awaiting_ticket != current_ticket {
                 true -> READINESS_POLL_CONFLICT,
                 false -> READINESS_POLL_PAUSE
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_owned_binding_operand(
@@ -249,7 +259,7 @@ public machine resolve_targeted_provider_composition_mode(
     explicit_mode: u8,
     has_test_group: bool8
 ) -> u8 {
-    match tail_length == 0u64 {
+    let outcome: u8 = match tail_length == 0u64 {
         true ->
             match has_explicit_mode && !has_test_group {
                 true ->
@@ -272,5 +282,6 @@ public machine resolve_targeted_provider_composition_mode(
                     },
                 false -> COMPOSITION_MODE_INVALID
             }
-    }
+    };
+    outcome
 }

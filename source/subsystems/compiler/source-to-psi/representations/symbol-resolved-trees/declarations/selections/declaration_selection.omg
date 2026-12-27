@@ -118,7 +118,8 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left_slice.length != bytes.length {
         true -> false,
         _ -> cmp(left_slice, bytes, 0u64)
@@ -131,7 +132,8 @@ machine bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition {
             index >= left_slice.length -> true,
             left_slice[index] != bytes[index] -> false,
@@ -143,7 +145,8 @@ machine bytes_eq(
 public machine intrinsic_simple(
     kind: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none {
+    reaches none
+{
     AuthoredDeclarationSelectionIntrinsic { kind: kind, sub: 0u8, position: 0u32, role: 0u8 }
 }
 
@@ -151,14 +154,16 @@ public machine intrinsic_eq(
     left: AuthoredDeclarationSelectionIntrinsic,
     right: AuthoredDeclarationSelectionIntrinsic
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.kind == right.kind && left.sub == right.sub && left.position == right.position && left.role == right.role
 }
 
 public machine selection_target_resolved(
     symbol: |sym|::SymbolHandle
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none {
+    reaches none
+{
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_RESOLVED,
         symbol: symbol,
@@ -170,7 +175,8 @@ public machine selection_target_resolved(
 public machine selection_target_late_bound(
     late_binding: u8
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none {
+    reaches none
+{
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_LATE_BOUND,
         symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
@@ -182,7 +188,8 @@ public machine selection_target_late_bound(
 public machine selection_target_intrinsic(
     intrinsic: AuthoredDeclarationSelectionIntrinsic
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none {
+    reaches none
+{
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_INTRINSIC,
         symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
@@ -195,8 +202,9 @@ public machine selection_target_eq(
     left: AuthoredDeclarationSelectionTarget,
     right: AuthoredDeclarationSelectionTarget
 ) -> bool8
-    reaches none {
-    match left.kind == right.kind {
+    reaches none
+{
+    let outcome: bool8 = match left.kind == right.kind {
         true ->
             match left.kind {
                 0u8 -> left.symbol.raw == right.symbol.raw,
@@ -205,14 +213,16 @@ public machine selection_target_eq(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine collection_measure_spelling(
     measure: u8
 ) -> @[u8]
-    reaches none {
-    match measure {
+    reaches none
+{
+    transition measure {
         0u8 -> "length",
         1u8 -> "capacity",
         _ -> ""
@@ -222,19 +232,22 @@ public machine collection_measure_spelling(
 public machine collection_measure_from_spelling(
     spelling: @[u8]
 ) -> CollectionMeasureResult
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: CollectionMeasureResult = match {
         bytes_eq(spelling, "length") -> CollectionMeasureResult { found: true, measure: MEASURE_LENGTH },
         bytes_eq(spelling, "capacity") -> CollectionMeasureResult { found: true, measure: MEASURE_CAPACITY },
         _ -> CollectionMeasureResult { found: false, measure: 0u8 }
-    }
+    };
+    outcome
 }
 
 public machine collection_measure_intrinsic(
     measure: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none {
-    match measure {
+    reaches none
+{
+    transition measure {
         0u8 -> intrinsic_simple(INTRINSIC_COLLECTION_LENGTH),
         _ -> intrinsic_simple(INTRINSIC_COLLECTION_CAPACITY)
     }
@@ -244,7 +257,8 @@ public machine is_unresolved_provider_selection_call(
     target: @[u8],
     target_symbol: |sym|::SymbolHandle
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let operation: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(target);
     operation.found && operation.op == |bo|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |sym|::HANDLE_INVALID
 }
@@ -252,8 +266,9 @@ public machine is_unresolved_provider_selection_call(
 public machine intrinsic_from_build_operation(
     operation: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none {
-    match operation {
+    reaches none
+{
+    transition operation {
         0u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_READINESS),
         1u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_SELECTION),
         2u8 -> intrinsic_simple(INTRINSIC_BUILD_REPRESENTATION_SELECTION),
@@ -304,7 +319,8 @@ public machine build_selection_origin_from_retained_parts(
     has_event_ordinal: bool8,
     event_ordinal: u64
 ) -> BuildSelectionOriginResult
-    reaches none {
+    reaches none
+{
     let empty_origin: BuildSelectionOrigin = BuildSelectionOrigin {
         activation: activation,
         author: author,
@@ -312,7 +328,7 @@ public machine build_selection_origin_from_retained_parts(
         has_event_ordinal: has_event_ordinal,
         event_ordinal: event_ordinal
     };
-    match activation.kind == |sym|::SYM_MACHINE && author.kind == |sym|::SYM_MACHINE {
+    let outcome: BuildSelectionOriginResult = match activation.kind == |sym|::SYM_MACHINE && author.kind == |sym|::SYM_MACHINE {
         true ->
             match occurrence.start < occurrence.end && occurrence.end <= author.source.source.len {
                 true -> {
@@ -340,7 +356,8 @@ public machine build_selection_origin_from_retained_parts(
                 _ -> BuildSelectionOriginResult { status: ORIGIN_ERR_INVALID_OCCURRENCE, origin: empty_origin }
             },
         _ -> BuildSelectionOriginResult { status: ORIGIN_ERR_NOT_MACHINE, origin: empty_origin }
-    }
+    };
+    outcome
 }
 
 // --- ProductDeclarationRequest shape validation -----------------------------
@@ -364,14 +381,15 @@ public machine validate_product_declaration_request_shape(
     operands: @[ProductDeclarationOperandView],
     path_pool: @[u8]
 ) -> u8 {
-    match |bo|::build_op_product_operand_count_valid(operation, operands.length) {
+    let outcome: u8 = match |bo|::build_op_product_operand_count_valid(operation, operands.length) {
         false -> SHAPE_ERR_OPERAND_COUNT,
         true ->
             match request_span.span.start < request_span.span.end {
                 false -> SHAPE_ERR_NO_OCCURRENCE,
                 true -> check_operands(operation, operands, path_pool, 0u64, 0u8)
             }
-    }
+    };
+    outcome
 
     machine check_operands(
         operation: u8,
@@ -381,8 +399,9 @@ public machine validate_product_declaration_request_shape(
         seen_facts: u8
     ) -> u8
         requires position <= ops.length
-        terminates by ops.length - position {
-        transition position < ops.length {
+        terminates by ops.length - position
+    {
+        let outcome: u8 = match position < ops.length {
             true -> {
                 let item: ProductDeclarationOperandView = ops[position];
                 match item.path.len > 0u64 && item.path.start <= pool.length && item.path.len <= pool.length - item.path.start && item.source_span.span.start < item.source_span.span.end {
@@ -410,7 +429,8 @@ public machine validate_product_declaration_request_shape(
                 }
             },
             false -> SHAPE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -460,7 +480,7 @@ public machine native_binding_formation_seal(
         resolution_stratum: formation.resolution_stratum
     };
     let pkg_mismatch: bool8 = formation.has_author_package && !|sp|::package_key_eq(formation.author_package, package);
-    match pkg_mismatch || !formation.root_scope {
+    let outcome: SealNativeBindingResult = match pkg_mismatch || !formation.root_scope {
         true -> SealNativeBindingResult { status: SEAL_ERR_CROSS_PACKAGE_SCOPE, source: empty_src },
         _ ->
             match formation.operand_count == 1u64 {
@@ -478,5 +498,6 @@ public machine native_binding_formation_seal(
                     },
                 _ -> SealNativeBindingResult { status: SEAL_ERR_LOST_REQUIREMENT, source: empty_src }
             }
-    }
+    };
+    outcome
 }

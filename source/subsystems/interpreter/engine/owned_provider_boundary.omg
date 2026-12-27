@@ -28,7 +28,8 @@ public data ProviderReplaceOutcome [copy] {
 public machine compute_bytes_digest(
     bytes: @[u8]
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable encoder: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable encoder, "");
     |digest|::dde_raw(@mutable encoder, bytes);
@@ -42,22 +43,25 @@ machine digests_equal_loop(
 ) -> bool8
     requires byte_index <= 32u64
     reaches none
-    terminates by 32u64 - byte_index {
-    transition byte_index >= 32u64 {
+    terminates by 32u64 - byte_index
+{
+    let outcome: bool8 = match byte_index >= 32u64 {
         true -> true,
         false ->
             match left[byte_index] == right[byte_index] {
                 true -> digests_equal_loop(left, right, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     digests_equal_loop(left, right, 0u64)
 }
 
@@ -78,8 +82,9 @@ machine find_unique_candidate_loop(
 ) -> CandidateMatchResult
     requires entry_index <= count && count <= candidates.length
     reaches none
-    terminates by count - entry_index {
-    transition entry_index >= count {
+    terminates by count - entry_index
+{
+    let outcome: CandidateMatchResult = match entry_index >= count {
         true -> CandidateMatchResult { unique: found_count == 1u64, index: matched_index },
         false -> {
             let row: |st|::OwnedProviderCandidate = candidates[entry_index];
@@ -98,15 +103,17 @@ machine find_unique_candidate_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_candidate(
     candidate: |st|::OwnedProviderCandidate
 ) -> u8
-    reaches none {
+    reaches none
+{
     let obligations_zero: bool8 = candidate.import_count == 0u64 && candidate.obligation_count == 0u64 && candidate.custody_count == 0u64 && candidate.outgoing_count == 0u64;
-    transition !obligations_zero || candidate.exported_machine_id == 0u64 {
+    let outcome: u8 = match !obligations_zero || candidate.exported_machine_id == 0u64 {
         true -> |fixed_image|::PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
         false -> {
             let policy_status: u8 = |fixed_image|::validate_load_provider_policy(
@@ -114,7 +121,7 @@ machine admit_candidate(
                 candidate.expected_requirement_id,
                 candidate.expected_target_profile
             );
-            transition policy_status != |fixed_image|::PROVIDER_LOAD_OK {
+            match policy_status != |fixed_image|::PROVIDER_LOAD_OK {
                 true -> policy_status,
                 false -> {
                     let carrier_status: u8 = |fixed_image|::validate_owned_provider_carrier(candidate.carrier_check);
@@ -125,7 +132,8 @@ machine admit_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data StagedDigestResult [copy] {
@@ -139,12 +147,13 @@ machine stage_and_digest_place(
     vm: @mutable |st|::InterpreterState,
     binding: |st|::PlaceBinding
 ) -> StagedDigestResult
-    reaches |vmem|::OsPageMemory {
-    transition |st|::stage_place_bytes_to_out(semantic, vm, binding, false) {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: StagedDigestResult = match |st|::stage_place_bytes_to_out(semantic, vm, binding, false) {
         false -> StagedDigestResult { ok: false, non_empty: false, .. },
         true -> {
             let staged_len: u64 = vm.out_len;
-            transition staged_len <= |st|::opt_len::<u8>(@vm.out_buf) {
+            match staged_len <= |st|::opt_len::<u8>(@vm.out_buf) {
                 false -> StagedDigestResult { ok: false, non_empty: false, .. },
                 true ->
                     StagedDigestResult {
@@ -154,21 +163,23 @@ machine stage_and_digest_place(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_admitted_slot(
     vm: @mutable |st|::InterpreterState,
     candidate: |st|::OwnedProviderCandidate
 ) -> u64
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let count: u64 = vm.owned_provider_count;
     let era_pin: u64 = vm.next_provider_era_pin;
-    transition count == 18446744073709551615u64 || era_pin == 0u64 || era_pin == 18446744073709551615u64 {
+    let outcome: u64 = match count == 18446744073709551615u64 || era_pin == 0u64 || era_pin == 18446744073709551615u64 {
         true -> 0u64,
         false -> {
             let next_count: u64 = count + 1u64;
-            transition |st|::opt_ensure_len_zeroed_in_place::<|st|::OwnedProviderSlot>(@mutable vm.owned_providers, next_count) && |st|::opt_set_at::<|st|::OwnedProviderSlot>(
+            match |st|::opt_ensure_len_zeroed_in_place::<|st|::OwnedProviderSlot>(@mutable vm.owned_providers, next_count) && |st|::opt_set_at::<|st|::OwnedProviderSlot>(
                     @mutable vm.owned_providers,
                     count,
                     |st|::OwnedProviderSlot {
@@ -192,7 +203,8 @@ machine install_admitted_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Materializes `Provider<R> { storage: ProviderStorage<R> { operations, installation: ProviderInstallation { handle } } }`:
@@ -204,7 +216,8 @@ machine bind_provider_result_place(
     exported_machine_id: u64,
     era_pin: u64
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let root_id: u64 = |st|::fresh_root_id(vm);
     let storage_path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 0u64);
     let ops_path: |st|::PathKey = |st|::path_append(storage_path, |st|::SEG_KIND_FIELD, 0u64);
@@ -236,12 +249,13 @@ public machine exec_load_provider_boundary(
     has_pres: bool8,
     pres_id: u64
 ) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory {
-    transition scalar_count == 0u64 && struct_count == 2u64 && !has_sres && has_pres && pres_id != 0u64 {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: |eng|::OpOutcome = match scalar_count == 0u64 && struct_count == 2u64 && !has_sres && has_pres && pres_id != 0u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 109u8 }),
         true -> {
             let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-            transition tmp_pl_ro.length < 2u64 {
+            match tmp_pl_ro.length < 2u64 {
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 109u8 }),
                 false -> {
                     let image_place: |st|::PlaceBinding = tmp_pl_ro[0u64];
@@ -251,14 +265,15 @@ public machine exec_load_provider_boundary(
                         true -> stage_and_digest_place(semantic, vm, desc_place),
                         false -> StagedDigestResult { ok: false, non_empty: false, .. }
                     };
-                    transition img_staged.ok && img_staged.non_empty && desc_staged.ok && desc_staged.non_empty {
+                    match img_staged.ok && img_staged.non_empty && desc_staged.ok && desc_staged.non_empty {
                         false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
                         true -> admit_and_bind_matched_candidate(vm, boundary_id, pres_id, @img_staged.digest, @desc_staged.digest)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_and_bind_matched_candidate(
@@ -270,7 +285,7 @@ machine admit_and_bind_matched_candidate(
 ) -> |eng|::OpOutcome {
     let cand_count: u64 = vm.owned_provider_candidate_count;
     let candidates_ro: @[|st|::OwnedProviderCandidate] = |st|::opt_as_slice::<|st|::OwnedProviderCandidate>(@vm.owned_provider_candidates);
-    transition cand_count > candidates_ro.length {
+    let outcome: |eng|::OpOutcome = match cand_count > candidates_ro.length {
         true -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
         false -> {
             let matched: CandidateMatchResult = find_unique_candidate_loop(
@@ -283,11 +298,11 @@ machine admit_and_bind_matched_candidate(
                 0u64,
                 0u64
             );
-            transition matched.unique && matched.index < candidates_ro.length {
+            match matched.unique && matched.index < candidates_ro.length {
                 false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
                 true -> {
                     let candidate: |st|::OwnedProviderCandidate = candidates_ro[matched.index];
-                    transition admit_candidate(candidate) == |fixed_image|::PROVIDER_LOAD_OK {
+                    match admit_candidate(candidate) == |fixed_image|::PROVIDER_LOAD_OK {
                         false -> |eng|::yield_op(|eng|::RunEvent::Crashed { cause: 1u8 }),
                         true -> {
                             let era_pin: u64 = install_admitted_slot(vm, candidate);
@@ -301,7 +316,8 @@ machine admit_and_bind_matched_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_replacement_candidate(
@@ -319,7 +335,7 @@ machine commit_replacement_candidate(
         slot_custody_state(current_slot, adm_status),
         |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE
     );
-    transition replace_check != |fixed_image|::PROVIDER_CUSTODY_OK {
+    let outcome: ProviderReplaceOutcome = match replace_check != |fixed_image|::PROVIDER_CUSTODY_OK {
         true -> ProviderReplaceOutcome {
                 status: replace_check,
                 new_era_pin: 0u64,
@@ -327,7 +343,7 @@ machine commit_replacement_candidate(
             },
         false -> {
             let new_pin: u64 = install_admitted_slot(vm, candidate);
-            transition new_pin == 0u64 {
+            match new_pin == 0u64 {
                 true ->
                     ProviderReplaceOutcome {
                         status: |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED,
@@ -352,14 +368,16 @@ machine commit_replacement_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slot_custody_state(
     slot: |st|::OwnedProviderSlot,
     replacement_admission_status: u8
 ) -> |fixed_image|::OwnedProviderCustodyState
-    reaches none {
+    reaches none
+{
     let active_era: u64 = match slot.retired {
         true -> 0u64,
         false -> slot.era_pin
@@ -388,20 +406,21 @@ public machine begin_provider_borrow(
     era_pin: u64,
     extract_callable: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(vm, era_pin);
-    transition @mutable vm.owned_providers.inner {
+    let outcome: u8 = match @mutable vm.owned_providers.inner {
         |st|::OptionalBufferInner::Empty -> |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
         |st|::OptionalBufferInner::Live { buffer } -> {
             let slots: @mutable [|st|::OwnedProviderSlot] = |dyn|::as_mut_slice::<|st|::OwnedProviderSlot>(@mutable buffer);
-            transition lookup.found && lookup.index < slots.length {
+            match lookup.found && lookup.index < slots.length {
                 false -> |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
                 true -> {
                     let status: u8 = |fixed_image|::validate_owned_provider_custody_op(
                         slot_custody_state(slots[lookup.index], |fixed_image|::PROVIDER_LOAD_OK),
                         |fixed_image|::PROVIDER_OP_GET_BORROW
                     );
-                    transition status == |fixed_image|::PROVIDER_CUSTODY_OK {
+                    match status == |fixed_image|::PROVIDER_CUSTODY_OK {
                         false -> status,
                         true -> {
                             match extract_callable {
@@ -418,7 +437,8 @@ public machine begin_provider_borrow(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine end_provider_borrow(
@@ -426,19 +446,20 @@ public machine end_provider_borrow(
     era_pin: u64,
     extracted_callable: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(vm, era_pin);
-    transition @mutable vm.owned_providers.inner {
+    let outcome: bool8 = match @mutable vm.owned_providers.inner {
         |st|::OptionalBufferInner::Empty -> false,
         |st|::OptionalBufferInner::Live { buffer } -> {
             let slots: @mutable [|st|::OwnedProviderSlot] = |dyn|::as_mut_slice::<|st|::OwnedProviderSlot>(@mutable buffer);
-            transition lookup.found && lookup.index < slots.length {
+            match lookup.found && lookup.index < slots.length {
                 false -> false,
                 true ->
                     match extracted_callable {
                         true -> {
                             let active_loans: u64 = slots[lookup.index].active_extracted_callable_loans;
-                            transition active_loans > 0u64 {
+                            match active_loans > 0u64 {
                                 false -> false,
                                 true -> {
                                     slots[lookup.index].active_extracted_callable_loans = active_loans - 1u64;
@@ -448,7 +469,7 @@ public machine end_provider_borrow(
                         },
                         false -> {
                             let active_loans: u64 = slots[lookup.index].active_borrow_loans;
-                            transition active_loans > 0u64 {
+                            match active_loans > 0u64 {
                                 false -> false,
                                 true -> {
                                     slots[lookup.index].active_borrow_loans = active_loans - 1u64;
@@ -459,7 +480,8 @@ public machine end_provider_borrow(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine replace_owned_provider(
@@ -469,10 +491,11 @@ public machine replace_owned_provider(
     image_bytes: @[u8],
     description_bytes: @[u8]
 ) -> ProviderReplaceOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(vm, current_era_pin);
     let slots_ro: @[|st|::OwnedProviderSlot] = |st|::opt_as_slice::<|st|::OwnedProviderSlot>(@vm.owned_providers);
-    transition lookup.found && lookup.index < slots_ro.length {
+    let outcome: ProviderReplaceOutcome = match lookup.found && lookup.index < slots_ro.length {
         false -> ProviderReplaceOutcome {
                 status: |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
                 new_era_pin: 0u64,
@@ -484,7 +507,7 @@ public machine replace_owned_provider(
                 slot_custody_state(current_slot, |fixed_image|::PROVIDER_LOAD_OK),
                 |fixed_image|::PROVIDER_OP_REPLACE_OVERWRITE
             );
-            transition pre_check != |fixed_image|::PROVIDER_CUSTODY_OK {
+            match pre_check != |fixed_image|::PROVIDER_CUSTODY_OK {
                 true -> ProviderReplaceOutcome {
                         status: pre_check,
                         new_era_pin: 0u64,
@@ -499,7 +522,7 @@ public machine replace_owned_provider(
                         true -> find_unique_candidate_loop(candidates_ro, boundary_id, @img_digest, @desc_digest, 0u64, cand_count, 0u64, 0u64),
                         false -> CandidateMatchResult { unique: false, index: 0u64 }
                     };
-                    transition matched.unique && matched.index < candidates_ro.length {
+                    match matched.unique && matched.index < candidates_ro.length {
                         false ->
                             ProviderReplaceOutcome {
                                 status: |fixed_image|::PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED,
@@ -511,27 +534,29 @@ public machine replace_owned_provider(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retire_owned_provider(
     vm: @mutable |st|::InterpreterState,
     era_pin: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let lookup: |st|::IndexLookupResult = |st|::find_owned_provider_by_era_pin(vm, era_pin);
-    transition @mutable vm.owned_providers.inner {
+    let outcome: u8 = match @mutable vm.owned_providers.inner {
         |st|::OptionalBufferInner::Empty -> |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
         |st|::OptionalBufferInner::Live { buffer } -> {
             let slots: @mutable [|st|::OwnedProviderSlot] = |dyn|::as_mut_slice::<|st|::OwnedProviderSlot>(@mutable buffer);
-            transition lookup.found && lookup.index < slots.length {
+            match lookup.found && lookup.index < slots.length {
                 false -> |fixed_image|::PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
                 true -> {
                     let status: u8 = |fixed_image|::validate_owned_provider_custody_op(
                         slot_custody_state(slots[lookup.index], |fixed_image|::PROVIDER_LOAD_OK),
                         |fixed_image|::PROVIDER_OP_RETIRE_ERA
                     );
-                    transition status == |fixed_image|::PROVIDER_CUSTODY_OK {
+                    match status == |fixed_image|::PROVIDER_CUSTODY_OK {
                         false -> status,
                         true -> {
                             slots[lookup.index].retired = true;
@@ -541,5 +566,6 @@ public machine retire_owned_provider(
                 }
             }
         }
-    }
+    };
+    outcome
 }

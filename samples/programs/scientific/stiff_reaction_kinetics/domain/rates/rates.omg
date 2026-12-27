@@ -42,7 +42,7 @@ public machine maximum(
     left: f64,
     right: f64
 ) -> f64 {
-    match left > right {
+    transition left > right {
         true -> left,
         false -> right
     }
@@ -52,7 +52,7 @@ machine power(
     value: f64,
     order: u64
 ) -> f64 {
-    match order {
+    transition order {
         0 -> 1.0,
         1 -> value,
         _ -> value * value
@@ -63,7 +63,7 @@ machine derivative(
     value: f64,
     order: u64
 ) -> f64 {
-    match order {
+    transition order {
         0 -> 0.0,
         1 -> 1.0,
         _ -> 2.0 * value

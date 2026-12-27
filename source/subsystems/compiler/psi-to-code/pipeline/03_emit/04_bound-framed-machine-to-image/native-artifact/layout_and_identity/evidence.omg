@@ -131,15 +131,17 @@ machine settlements_strictly_increasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match settlement_key_lt(rows[index - 1u64], rows[index]) {
                 false -> false,
                 true -> settlements_strictly_increasing(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine settlements_nondecreasing(
@@ -147,15 +149,17 @@ machine settlements_nondecreasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match settlement_key_lt(rows[index], rows[index - 1u64]) {
                 true -> false,
                 false -> settlements_nondecreasing(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine advance_expected_settlement(
@@ -165,15 +169,17 @@ machine advance_expected_settlement(
 ) -> u64
     requires ei <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - ei {
-    transition ei < expected.length {
+    terminates by expected.length - ei
+{
+    let outcome: u64 = match ei < expected.length {
         false -> ei,
         true ->
             match settlement_key_lt(expected[ei], needle) {
                 true -> advance_expected_settlement(expected, ei + 1u64, needle),
                 false -> ei
             }
-    }
+    };
+    outcome
 }
 
 machine merge_settlements_loop(
@@ -183,8 +189,9 @@ machine merge_settlements_loop(
     ei: u64
 ) -> u8
     requires si <= settlements.length && ei <= expected.length
-    terminates by settlements.length - si {
-    transition si < settlements.length {
+    terminates by settlements.length - si
+{
+    let outcome: u8 = match si < settlements.length {
         false -> EVIDENCE_OK,
         true -> {
             let current: SettlementKey = settlements[si];
@@ -198,7 +205,8 @@ machine merge_settlements_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_settlements_membership_linear(
@@ -207,15 +215,17 @@ machine check_settlements_membership_linear(
     index: u64
 ) -> u8
     requires index <= settlements.length
-    terminates by settlements.length - index {
-    transition index < settlements.length {
+    terminates by settlements.length - index
+{
+    let outcome: u8 = match index < settlements.length {
         false -> EVIDENCE_OK,
         true ->
             match has_settlement_from(expected_occurrences, 0u64, settlements[index]) {
                 false -> EVIDENCE_STALE_SETTLEMENT,
                 true -> check_settlements_membership_linear(settlements, expected_occurrences, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_settlement_from(
@@ -224,15 +234,17 @@ machine has_settlement_from(
     needle: SettlementKey
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> false,
         true ->
             match settlement_key_eq(rows[index], needle) {
                 true -> true,
                 false -> has_settlement_from(rows, index + 1u64, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_settlements_loop(
@@ -241,8 +253,9 @@ machine validate_settlements_loop(
     index: u64
 ) -> u8
     requires index <= settlements.length
-    terminates by settlements.length - index {
-    transition index < settlements.length {
+    terminates by settlements.length - index
+{
+    let outcome: u8 = match index < settlements.length {
         false -> EVIDENCE_OK,
         true -> {
             let current: SettlementKey = settlements[index];
@@ -255,14 +268,15 @@ machine validate_settlements_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_settlements(
     settlements: @[SettlementKey],
     expected_occurrences: @[SettlementKey]
 ) -> u8 {
-    match settlements.length == 0u64 {
+    let outcome: u8 = match settlements.length == 0u64 {
         true -> EVIDENCE_OK,
         false -> {
             let strict: bool8 = match settlements.length <= 1u64 {
@@ -283,7 +297,8 @@ public machine validate_settlements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine foreign_key_lt(
@@ -312,15 +327,17 @@ machine foreign_calls_strictly_increasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match foreign_key_lt(rows[index - 1u64], rows[index]) {
                 false -> false,
                 true -> foreign_calls_strictly_increasing(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine expected_foreign_nondecreasing(
@@ -328,15 +345,17 @@ machine expected_foreign_nondecreasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match foreign_key_lt(occ_foreign_key(rows[index]), occ_foreign_key(rows[index - 1u64])) {
                 true -> false,
                 false -> expected_foreign_nondecreasing(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine advance_expected_foreign(
@@ -346,15 +365,17 @@ machine advance_expected_foreign(
 ) -> u64
     requires ei <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - ei {
-    transition ei < expected.length {
+    terminates by expected.length - ei
+{
+    let outcome: u64 = match ei < expected.length {
         false -> ei,
         true ->
             match foreign_key_lt(occ_foreign_key(expected[ei]), needle) {
                 true -> advance_expected_foreign(expected, ei + 1u64, needle),
                 false -> ei
             }
-    }
+    };
+    outcome
 }
 
 machine merge_foreign_calls_loop(
@@ -364,8 +385,9 @@ machine merge_foreign_calls_loop(
     ei: u64
 ) -> u8
     requires fi <= foreign_calls.length && ei <= expected.length
-    terminates by foreign_calls.length - fi {
-    transition fi < foreign_calls.length {
+    terminates by foreign_calls.length - fi
+{
+    let outcome: u8 = match fi < foreign_calls.length {
         false -> EVIDENCE_OK,
         true -> {
             let current: ForeignCallKey = foreign_calls[fi];
@@ -379,7 +401,8 @@ machine merge_foreign_calls_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_foreign_membership_linear(
@@ -388,15 +411,17 @@ machine check_foreign_membership_linear(
     index: u64
 ) -> u8
     requires index <= foreign_calls.length
-    terminates by foreign_calls.length - index {
-    transition index < foreign_calls.length {
+    terminates by foreign_calls.length - index
+{
+    let outcome: u8 = match index < foreign_calls.length {
         false -> EVIDENCE_OK,
         true ->
             match contains_foreign_in_occurrences(expected_occurrences, 0u64, foreign_calls[index]) {
                 false -> EVIDENCE_STALE_FOREIGN,
                 true -> check_foreign_membership_linear(foreign_calls, expected_occurrences, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_foreign_from(
@@ -405,15 +430,17 @@ machine has_foreign_from(
     needle: ForeignCallKey
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> false,
         true ->
             match foreign_key_eq(rows[index], needle) {
                 true -> true,
                 false -> has_foreign_from(rows, index + 1u64, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_foreign_in_occurrences(
@@ -422,8 +449,9 @@ machine contains_foreign_in_occurrences(
     needle: ForeignCallKey
 ) -> bool8
     requires index <= expected_occurrences.length
-    terminates by expected_occurrences.length - index {
-    transition index < expected_occurrences.length {
+    terminates by expected_occurrences.length - index
+{
+    let outcome: bool8 = match index < expected_occurrences.length {
         false -> false,
         true -> {
             let occ: SettlementKey = expected_occurrences[index];
@@ -432,7 +460,8 @@ machine contains_foreign_in_occurrences(
                 false -> contains_foreign_in_occurrences(expected_occurrences, index + 1u64, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_foreign_calls_loop(
@@ -441,8 +470,9 @@ machine validate_foreign_calls_loop(
     index: u64
 ) -> u8
     requires index <= foreign_calls.length
-    terminates by foreign_calls.length - index {
-    transition index < foreign_calls.length {
+    terminates by foreign_calls.length - index
+{
+    let outcome: u8 = match index < foreign_calls.length {
         false -> EVIDENCE_OK,
         true -> {
             let current: ForeignCallKey = foreign_calls[index];
@@ -455,14 +485,15 @@ machine validate_foreign_calls_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_foreign_calls(
     foreign_calls: @[ForeignCallKey],
     expected_occurrences: @[SettlementKey]
 ) -> u8 {
-    match foreign_calls.length == 0u64 {
+    let outcome: u8 = match foreign_calls.length == 0u64 {
         true -> EVIDENCE_OK,
         false -> {
             let strict: bool8 = match foreign_calls.length <= 1u64 {
@@ -483,7 +514,8 @@ public machine validate_foreign_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_occurrence_from(
@@ -493,15 +525,17 @@ machine find_occurrence_from(
 ) -> u64
     requires index <= expected.length
     ensures result <= expected.length
-    terminates by expected.length - index {
-    transition index < expected.length {
+    terminates by expected.length - index
+{
+    let outcome: u64 = match index < expected.length {
         false -> expected.length,
         true ->
             match occurrence_eq(expected[index], needle) {
                 true -> index,
                 false -> find_occurrence_from(expected, index + 1u64, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_expected_loop(
@@ -509,8 +543,9 @@ machine has_duplicate_expected_loop(
     index: u64
 ) -> bool8
     requires index <= expected.length
-    terminates by expected.length - index {
-    transition index < expected.length {
+    terminates by expected.length - index
+{
+    let outcome: bool8 = match index < expected.length {
         false -> false,
         true -> {
             let found: u64 = find_occurrence_from(expected, index + 1u64, expected[index]);
@@ -519,7 +554,8 @@ machine has_duplicate_expected_loop(
                 false -> has_duplicate_expected_loop(expected, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_seen_loop(
@@ -528,14 +564,15 @@ machine clear_seen_loop(
     index: u64
 )
     requires count <= seen.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             seen[index] = 0u8;
             clear_seen_loop(seen, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine occurrence_lt(
@@ -550,15 +587,17 @@ machine expected_strictly_increasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= expected.length
-    terminates by expected.length - index {
-    transition index < expected.length {
+    terminates by expected.length - index
+{
+    let outcome: bool8 = match index < expected.length {
         false -> true,
         true ->
             match occurrence_lt(expected[index - 1u64], expected[index]) {
                 false -> false,
                 true -> expected_strictly_increasing(expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_expected_direct(
@@ -568,8 +607,9 @@ machine binary_search_expected_direct(
     byte_length: u64
 ) -> u64
     requires lo <= expected.length && byte_length <= expected.length - lo
-    terminates by byte_length {
-    transition byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length > 0u64 {
         false -> expected.length,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -588,7 +628,8 @@ machine binary_search_expected_direct(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_children_sorted_loop(
@@ -602,8 +643,9 @@ machine check_children_sorted_loop(
     requires expected.length <= seen.length
     requires index <= children.length
     requires seen_count <= index
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    let outcome: u8 = match index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
@@ -633,7 +675,8 @@ machine check_children_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_children_loop(
@@ -647,8 +690,9 @@ machine check_children_loop(
     requires expected.length <= seen.length
     requires index <= children.length
     requires seen_count <= index
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    let outcome: u8 = match index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
@@ -678,7 +722,8 @@ machine check_children_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_exact_physical_child_coordinates(
@@ -687,12 +732,13 @@ public machine validate_exact_physical_child_coordinates(
     children: @[PhysicalChildCoord],
     seen: @mutable [u8]
 ) -> u8
-    requires expected.length <= seen.length {
+    requires expected.length <= seen.length
+{
     let is_strict: bool8 = match expected.length <= 1u64 {
         true -> true,
         false -> expected_strictly_increasing(expected, 1u64)
     };
-    match is_strict {
+    let outcome: u8 = match is_strict {
         true -> {
             clear_seen_loop(seen, expected.length, 0u64);
             check_children_sorted_loop(projection_id, expected, children, seen, 0u64, 0u64)
@@ -705,7 +751,8 @@ public machine validate_exact_physical_child_coordinates(
                     check_children_loop(projection_id, expected, children, seen, 0u64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine init_order_indices_loop(
@@ -714,14 +761,15 @@ machine init_order_indices_loop(
     index: u64
 )
     requires count <= order.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             order[index] = index;
             init_order_indices_loop(order, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine ordered_occ_lt(
@@ -729,7 +777,7 @@ machine ordered_occ_lt(
     left_idx: u64,
     right_idx: u64
 ) -> bool8 {
-    match left_idx < expected.length && right_idx < expected.length {
+    let outcome: bool8 = match left_idx < expected.length && right_idx < expected.length {
         false -> false,
         true -> {
             let left: PhysicalOccurrence = expected[left_idx];
@@ -743,7 +791,8 @@ machine ordered_occ_lt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine occ_sift_down(
@@ -753,9 +802,10 @@ machine occ_sift_down(
     root: u64
 )
     requires heap_size <= order.length && root < heap_size
-    terminates by heap_size - root {
+    terminates by heap_size - root
+{
     let tail_count: u64 = heap_size - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -774,7 +824,7 @@ machine occ_sift_down(
                 },
                 false -> best_after_left
             };
-            transition best_index > root && best_index < heap_size && heap_size - best_index < heap_size - root {
+            match best_index > root && best_index < heap_size && heap_size - best_index < heap_size - root {
                 false -> {},
                 true -> {
                     let saved: u64 = order[root];
@@ -784,7 +834,7 @@ machine occ_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine occ_build_heap(
@@ -794,15 +844,16 @@ machine occ_build_heap(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             occ_sift_down(expected, order, count, root);
             occ_build_heap(expected, order, count, root)
         }
-    }
+    };
 }
 
 machine occ_extract_heap(
@@ -811,8 +862,9 @@ machine occ_extract_heap(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last: u64 = heap_size - 1u64;
@@ -822,7 +874,7 @@ machine occ_extract_heap(
             occ_sift_down(expected, order, last, 0u64);
             occ_extract_heap(expected, order, last)
         }
-    }
+    };
 }
 
 machine ordered_has_duplicate(
@@ -832,8 +884,9 @@ machine ordered_has_duplicate(
     index: u64
 ) -> bool8
     requires count <= expected.length && count <= order.length && index >= 1u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true -> {
             let prev_idx: u64 = order[index - 1u64];
@@ -843,7 +896,8 @@ machine ordered_has_duplicate(
                 false -> ordered_has_duplicate(expected, order, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_expected_ordered(
@@ -854,8 +908,9 @@ machine binary_search_expected_ordered(
     byte_length: u64
 ) -> u64
     requires expected.length <= order.length && lo <= expected.length && byte_length <= expected.length - lo
-    terminates by byte_length {
-    transition byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length > 0u64 {
         false -> expected.length,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -880,7 +935,8 @@ machine binary_search_expected_ordered(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_children_ordered_loop(
@@ -895,8 +951,9 @@ machine check_children_ordered_loop(
     requires expected.length <= order.length && expected.length <= seen.length
     requires index <= children.length
     requires seen_count <= index
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    let outcome: u8 = match index < children.length {
         false ->
             match seen_count == expected.length {
                 true -> EVIDENCE_OK,
@@ -926,7 +983,8 @@ machine check_children_ordered_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O((E + C) log E) indexed validator for arbitrary-order expected occurrences using
@@ -939,13 +997,14 @@ public machine validate_exact_physical_child_coordinates_indexed(
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= order_scratch.length
-    requires expected.length <= seen.length {
+    requires expected.length <= seen.length
+{
     let count: u64 = expected.length;
     let is_strict: bool8 = match count <= 1u64 {
         true -> true,
         false -> expected_strictly_increasing(expected, 1u64)
     };
-    match is_strict {
+    let outcome: u8 = match is_strict {
         true -> {
             clear_seen_loop(seen, count, 0u64);
             check_children_sorted_loop(projection_id, expected, children, seen, 0u64, 0u64)
@@ -962,28 +1021,30 @@ public machine validate_exact_physical_child_coordinates_indexed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_key_lt(
     left: ProviderExecutionRow,
     right: ProviderExecutionRow
 ) -> bool8 {
-    match left.req_id != right.req_id {
+    let outcome: bool8 = match left.req_id != right.req_id {
         true -> left.req_id < right.req_id,
         false ->
             match left.plan_report_id != right.plan_report_id {
                 true -> left.plan_report_id < right.plan_report_id,
                 false -> left.exec_report_id < right.exec_report_id
             }
-    }
+    };
+    outcome
 }
 
 machine plan_row_lt(
     left: SelectedPlanRow,
     right: SelectedPlanRow
 ) -> bool8 {
-    match left.report_identity != right.report_identity {
+    transition left.report_identity != right.report_identity {
         true -> left.report_identity < right.report_identity,
         false -> left.req_id < right.req_id
     }
@@ -996,8 +1057,9 @@ machine binary_search_plan_id(
     byte_length: u64
 ) -> bool8
     requires lo <= plans.length && byte_length <= plans.length - lo
-    terminates by byte_length {
-    transition byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: bool8 = match byte_length > 0u64 {
         false -> false,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -1016,7 +1078,8 @@ machine binary_search_plan_id(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_plan_pair(
@@ -1027,8 +1090,9 @@ machine binary_search_plan_pair(
     byte_length: u64
 ) -> bool8
     requires lo <= plans.length && byte_length <= plans.length - lo
-    terminates by byte_length {
-    transition byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: bool8 = match byte_length > 0u64 {
         false -> false,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -1048,7 +1112,8 @@ machine binary_search_plan_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_plan_rows_loop(
@@ -1056,8 +1121,9 @@ machine validate_plan_rows_loop(
     index: u64
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match index < plans.length {
         false -> true,
         true ->
             match plans[index].report_identity == 0u64 {
@@ -1072,7 +1138,8 @@ machine validate_plan_rows_loop(
                         false -> validate_plan_rows_loop(plans, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine execution_slices_eq_loop(
@@ -1081,15 +1148,17 @@ machine execution_slices_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match execution_row_eq(left_slice[index], bytes[index]) {
                 false -> false,
                 true -> execution_slices_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_reports_loop(
@@ -1099,8 +1168,9 @@ machine validate_reports_loop(
     index: u64
 ) -> u8
     requires index <= reported.length
-    terminates by reported.length - index {
-    transition index < reported.length {
+    terminates by reported.length - index
+{
+    let outcome: u8 = match index < reported.length {
         false ->
             match reported.length == required.length {
                 false -> EVIDENCE_REPORT_MISMATCH,
@@ -1139,7 +1209,8 @@ machine validate_reports_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_execution_reports(
@@ -1147,8 +1218,9 @@ public machine validate_provider_execution_reports(
     reported: @[ProviderExecutionRow],
     required: @[ProviderExecutionRow]
 ) -> u8 {
-    match validate_plan_rows_loop(plans, 0u64) {
+    let outcome: u8 = match validate_plan_rows_loop(plans, 0u64) {
         false -> EVIDENCE_PLAN_ORDER,
         true -> validate_reports_loop(plans, reported, required, 0u64)
-    }
+    };
+    outcome
 }

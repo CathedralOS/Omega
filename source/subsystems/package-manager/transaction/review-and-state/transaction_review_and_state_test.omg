@@ -14,7 +14,8 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    ensures actual == expected {
+    ensures actual == expected
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine assert_eq_bool(
     expected: bool8
 )
     crashes? Trap
-    ensures actual == expected {
+    ensures actual == expected
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -39,7 +41,8 @@ machine assert_eq_bool(
 
 public machine test_change_decisions_prepare_and_resume_budgets()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows_ok: [|trs|::TargetReviewRow; 2] = [
         |trs|::TargetReviewRow {
             rendered_bytes: 200u64,
@@ -77,7 +80,8 @@ public machine test_change_decisions_prepare_and_resume_budgets()
 
 public machine test_source_diff_document_budgeting()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|trs|::SourceDiffPatchRow; 3] = [
         // Fits within 500-byte limit: 100 header + 250 = 350
         |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 250u64, fallback_bytes: 60u64 },
@@ -94,7 +98,8 @@ public machine test_source_diff_document_budgeting()
 
 public machine test_old_source_recovery_routing()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact candidate match reuses candidate without touching cache or Git
     let reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,
@@ -144,7 +149,8 @@ public machine test_old_source_recovery_routing()
 
 public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let digest_hex: [u8; 64] = [
         97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8,
         48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8, 97u8, 48u8,
@@ -244,7 +250,8 @@ public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
 
 public machine test_budget_wraparound_unknown_outcome_and_count_overflow_fail_closed()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 144 MiB (9 * 16 MiB) must NOT wrap to 0 via 24-bit masking and bypass the 128 MiB limit.
     let rows_144m: [|trs|::TargetReviewRow; 1] = [|trs|::TargetReviewRow { rendered_bytes: 150994944u64, disk_present: true, disk_bytes: 150994944u64, recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED }];
     let over_144m: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions_in_slice(@rows_144m[..], 1u64, false, |trs|::REVIEW_DOC_BYTE_LIMIT);
@@ -305,8 +312,9 @@ machine bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true -> {
             let left_bound: u8 = left[byte_index];
@@ -316,7 +324,8 @@ machine bytes_eq_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq(
@@ -331,7 +340,8 @@ machine bytes_eq(
 
 public machine test_source_review_document_and_report_assembly()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool layout:
     //  0..5:   "alpha"
     //  5..9:   "beta"
@@ -450,7 +460,8 @@ public machine test_source_review_document_and_report_assembly()
 
 public machine test_change_decisions_report_and_state_paths()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. State review document names, paths, and discard report messages.
     mutable path_buf: [u8; 128];
     let rev_name: |cdr|::FormatPathOutcome = |cdr|::format_review_document_name("linux_x86_64", @mutable path_buf[..]);
@@ -614,7 +625,8 @@ public machine test_change_decisions_report_and_state_paths()
 
 public machine test_unified_review_and_state_entrypoints()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // change_decisions_render: review document naming positive + fail-closed tiny buffer.
     mutable name_buf: [u8; 64];
     mutable tiny: [u8; 4];
@@ -682,8 +694,9 @@ machine fill_review_rows_40_loop(
     index: u64
 )
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             rows[index] = |trs|::TargetReviewRow {
@@ -694,7 +707,7 @@ machine fill_review_rows_40_loop(
             };
             fill_review_rows_40_loop(rows, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_diff_rows_40_loop(
@@ -703,19 +716,21 @@ machine fill_diff_rows_40_loop(
     index: u64
 )
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             rows[index] = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 20u64 };
             fill_diff_rows_40_loop(rows, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 targets (5x legacy 8-row cap): fresh prepare sums 40 * 100 = 4000 bytes
     mutable rrows: [|trs|::TargetReviewRow; 40];
     fill_review_rows_40_loop(@mutable rrows[..], 40u64, 0u64);
@@ -750,7 +765,8 @@ public machine test_prepare_decisions_and_source_diff_budget_in_slice_40_rows()
 
 public machine test_review_and_journal_output_atomicity()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. format_review_document_name & format_state_document_path: 1-byte-short preserves sentinels, exact-fit succeeds.
     mutable name_buf: [u8; 32];
     name_buf[0u64] = 0xA5u8;
@@ -819,7 +835,7 @@ public machine test_review_and_journal_output_atomicity()
     );
     let cd_rep_len: u64 = cd_full.report_written;
     assert_eq_u64(cd_full.status, |cdr|::CD_OK);
-    transition cd_rep_len > 10u64 && cd_rep_len <= cd_rep_full.length {
+    match cd_rep_len > 10u64 && cd_rep_len <= cd_rep_full.length {
         false -> {
             crash Trap;
         },
@@ -892,7 +908,7 @@ public machine test_review_and_journal_output_atomicity()
             let cd_err_len: u64 = cd_corrupt_ok.error_written;
             assert_eq_u64(cd_corrupt_ok.status, |cdr|::CD_ERR_CORRUPT_DOC);
             assert_eq_bool(cd_rep_s[0u64] == 0xDDu8, true);
-            transition cd_err_len > 10u64 && cd_err_len <= cd_err_s.length {
+            match cd_err_len > 10u64 && cd_err_len <= cd_err_s.length {
                 false -> {
                     crash Trap;
                 },
@@ -929,7 +945,7 @@ public machine test_review_and_journal_output_atomicity()
                     let sr_doc_len: u64 = sr_full.document_written;
                     let sr_rep_len: u64 = sr_full.report_written;
                     assert_eq_u64(sr_full.status, |srr|::SOURCE_REVIEW_OK);
-                    transition sr_doc_len > 10u64 && sr_doc_len <= sr_doc_full.length && sr_rep_len > 10u64 && sr_rep_len <= sr_rep_full.length {
+                    match sr_doc_len > 10u64 && sr_doc_len <= sr_doc_full.length && sr_rep_len > 10u64 && sr_rep_len <= sr_rep_full.length {
                         false -> {
                             crash Trap;
                         },
@@ -1000,7 +1016,7 @@ public machine test_review_and_journal_output_atomicity()
                             );
                             let j_len: u64 = j_ok.bytes_written;
                             assert_eq_u64(j_ok.status, |pjournal|::JOURNAL_OK);
-                            transition j_len > 10u64 && j_len <= j_full.length {
+                            match j_len > 10u64 && j_len <= j_full.length {
                                 false -> {
                                     crash Trap;
                                 },
@@ -1063,12 +1079,13 @@ public machine test_review_and_journal_output_atomicity()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_recovery_kind_validation_semantic_precedence_and_path_safety()
     satisfies TransactionReviewAndStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Invalid resolution_kind fails closed with ERR_INVALID_INPUT even when candidate matches.
     let bad_zero_reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
         candidate_matches_resolution: true,

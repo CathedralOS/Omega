@@ -20,5 +20,5 @@ machine bad_oob(declaration: @Decl, idx: u64) -> bool8
 public machine main() -> u8 {
     mutable d: Decl;
     d.alternative_count = 1u64;
-    match bad_oob(@d, 0u64) { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match bad_oob(@d, 0u64) { true -> 42u8, false -> 1u8 }; outcome
 }

@@ -169,7 +169,7 @@ machine require_ok(
     ensures cond
     crashes? Trap
 {
-    match cond {
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -197,7 +197,7 @@ machine slices_eq(
     left_slice: @[u8],
     right_slice: @[u8]
 ) -> bool8 {
-    match left_slice.length == right_slice.length {
+    transition left_slice.length == right_slice.length {
         true -> cmp(left_slice, right_slice, 0u64),
         _ -> false
     }
@@ -210,14 +210,15 @@ machine slices_eq(
         requires left_slice.length == right_slice.length && index <= left_slice.length
         terminates by left_slice.length - index
     {
-        transition index < left_slice.length {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == right_slice[index] {
                     true -> cmp(left_slice, right_slice, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -863,7 +864,7 @@ machine fill_callback_roots(
     requires callback_index <= callbacks.length
     terminates by callbacks.length - callback_index
 {
-    transition callback_index < callbacks.length {
+    match callback_index < callbacks.length {
         false -> {},
         true -> {
             callbacks[callback_index] = |er|::TerminalAdmissionRoot {
@@ -873,7 +874,7 @@ machine fill_callback_roots(
             };
             fill_callback_roots(callbacks, callback_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_callback_roots(
@@ -885,14 +886,14 @@ machine verify_callback_roots(
     terminates by callback_count - callback_index
     crashes? Trap
 {
-    transition callback_index < callback_count {
+    match callback_index < callback_count {
         false -> {},
         true -> {
             let root: |er|::TerminalAdmissionRoot = attached_roots[1u64 + callback_index];
             require_ok(root.ok && root.error_code == |er|::ENTRY_OK && root.machine_id == 1000u64 +% callback_index);
             verify_callback_roots(attached_roots, callback_index + 1u64, callback_count)
         }
-    }
+    };
 }
 
 public machine test_entry_receipt_unbounded_roots_slice(
@@ -1072,7 +1073,7 @@ public machine test_inspection_reads_independent_records(
             );
         },
         _ -> require_ok(false)
-    }
+    };
 }
 
 public machine test_scalar_inspection_refusals(
@@ -1191,13 +1192,13 @@ public machine test_publication_entry_bytes(
         terminates by source.length - index
         crashes? Trap
     {
-        transition index < source.length {
+        match index < source.length {
             false -> {},
             true -> {
                 require_ok(source[index] == canonical[index]);
                 compare(source, canonical, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1759,13 +1760,13 @@ public machine test_envelope_seal_no_debug_matches_envelope_encode(
         requires index <= source.length && start <= destination.length && source.length <= destination.length - start
         terminates by source.length - index
     {
-        transition index < source.length {
+        match index < source.length {
             true -> {
                 destination[start + index] = source[index];
                 copy_payload(destination, start, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2005,7 +2006,7 @@ machine published_profile(
 ) -> u64 {
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable slices: TestCatalogSlices;
-    match read_test_module(
+    let outcome: u64 = match read_test_module(
             artifact,
             |cm|::default_load_limits(),
             @mutable scratch.identity_slots[..],
@@ -2017,7 +2018,7 @@ machine published_profile(
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
-            transition start <= artifact.length && size <= artifact.length - start {
+            match start <= artifact.length && size <= artifact.length - start {
                 true -> {
                     mutable workspace: |mobs|::ObservationProfileWorkspace;
                     let profile: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
@@ -2040,7 +2041,8 @@ machine published_profile(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine test_scalar_leaf_program(
@@ -2210,7 +2212,7 @@ public machine test_scalar_leaf_program(
     ) -> bool8 {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         let used: u64 = result.written;
-        transition result.ok && used <= 8192 {
+        let outcome: bool8 = match result.ok && used <= 8192 {
             true -> {
                 mutable join_ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
                 mutable join_scratch: |si|::InspectionWorkspace;
@@ -2258,7 +2260,7 @@ public machine test_scalar_leaf_program(
                     @mutable join_rl_domains[..],
                     @mutable join_rl_clauses[..]
                 );
-                transition inspected {
+                match inspected {
                     |si|::InspectionStatus::Program ->
                         (join_scratch.summary.count == 1 && join_scratch.summary.blocks.count == 3 && join_scratch.summary.blocks.param_count == 2
                             && join_bparams[1].id == 12 && bufs.machines[0].body.result.id == 13 && join_blocks[2].op_count == 0),
@@ -2266,7 +2268,8 @@ public machine test_scalar_leaf_program(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine operation(
@@ -2301,7 +2304,7 @@ machine check_independent_bodies(
 {
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let used: u64 = published.written;
-    transition published.ok && used > 35 && used <= bufs.artifact.length {
+    match published.ok && used > 35 && used <= bufs.artifact.length {
         true -> {
             let inspected: |si|::Inspection = |si|::read_with_arguments(
                 @bufs.artifact[0..used],
@@ -2323,7 +2326,7 @@ machine check_independent_bodies(
             );
         },
         _ -> require_ok(false)
-    }
+    };
 }
 
 // Append a single intact Truth seal to the named two-machine artifact.
@@ -2340,7 +2343,7 @@ machine check_unowned_seal(
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..size], |cm|::default_load_limits());
     let publication: u64 = decoded.slices.publication_len;
     require_ok(decoded.status == |env|::ENV_OK && decoded.slices.pub_evidence_len == 49 && !decoded.slices.has_debug);
-    transition publication <= size {
+    match publication <= size {
         true -> {
             require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 27, publication + 82).ok);
             require_ok(|bytes|::write_u32(@mutable bufs.artifact[..], size - 4, 1).ok);
@@ -2378,7 +2381,7 @@ machine check_unowned_seal(
             require_ok(|bytes|::write_u32(@mutable bufs.artifact[..], size - 4, 0).ok);
         },
         _ -> require_ok(false)
-    }
+    };
 }
 
 public machine test_publication_schema_owners(
@@ -2833,7 +2836,7 @@ machine repeated_calls(
         terminates by 2048 - index
         crashes? Trap
     {
-        transition index < 2048 {
+        match index < 2048 {
             false -> {},
             true -> {
                 match index < 16 {
@@ -2898,7 +2901,7 @@ machine repeated_calls(
                 };
                 fill(input, mixed, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -3240,14 +3243,14 @@ public machine test_published_module_operation_budget(
         requires index <= operations.length
         terminates by operations.length - index
     {
-        transition index < operations.length {
+        match index < operations.length {
             false -> {},
             true -> {
                 let value: |scalar|::ScalarValue = |scalar|::ScalarValue { id: index + 1, scalar_type: |scalar|::unsigned_type(64) };
                 operations[index] = |scalar|::integer_constant(index + 1, value, index, 0);
                 fill(operations, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -3607,7 +3610,7 @@ machine native_entry(
     bufs: @mutable PublishTestBufs,
     length: u64
 ) -> bool8 {
-    transition length <= bufs.artifact.length {
+    let outcome: bool8 = match length <= bufs.artifact.length {
         false -> false,
         true ->
             match |si|::read_for_native_admission(
@@ -3622,7 +3625,8 @@ machine native_entry(
                 |si|::Inspection::Program { summary } -> summary.contract.entry == 1 && bufs.machines[0].id == 1,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine test_canonical_entry_contracts(
@@ -3716,7 +3720,7 @@ public machine test_canonical_entry_contracts(
     ) -> bool8 {
         mutable tables: |catalog|::ModuleCatalogTables;
         mutable slices: TestCatalogSlices;
-        transition length <= bufs.artifact.length {
+        let outcome: bool8 = match length <= bufs.artifact.length {
             false -> false,
             true -> {
                 match read_test_module(
@@ -3746,7 +3750,8 @@ public machine test_canonical_entry_contracts(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rejected(
@@ -3762,7 +3767,7 @@ public machine test_canonical_entry_contracts(
         length: u64,
         target: @[u8]
     ) -> bool8 {
-        transition length <= bufs.artifact.length {
+        let outcome: bool8 = match length <= bufs.artifact.length {
             false -> false,
             true ->
                 match |si|::read_program(
@@ -3777,7 +3782,8 @@ public machine test_canonical_entry_contracts(
                     |si|::Inspection::Program { summary } -> summary.count == 1 && bufs.machines[0].id == 1,
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -5672,7 +5678,7 @@ machine check_boundary_directory(
         terminates by 256 - index
         crashes? Trap
     {
-        transition index < 256 {
+        match index < 256 {
             false -> {},
             true -> {
                 let suffix: [u8; 2] = [(65 + index / 16) as u8, (65 + index % 16) as u8];
@@ -5706,7 +5712,7 @@ machine check_boundary_directory(
                 input.boundary_machines[index] = row;
                 fill(input, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -5728,11 +5734,11 @@ machine contains_slice(
         requires position <= limit, limit <= haystack.length, needle.length <= haystack.length - limit
         terminates by limit - position
     {
-        transition position <= haystack.length && needle.length <= haystack.length - position {
+        let outcome: bool8 = match position <= haystack.length && needle.length <= haystack.length - position {
             false -> false,
             _ -> {
                 let end: u64 = position + needle.length;
-                transition slices_eq(@haystack[position..end], needle) {
+                match slices_eq(@haystack[position..end], needle) {
                     true -> true,
                     _ ->
                         match position == limit {
@@ -5741,7 +5747,8 @@ machine contains_slice(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5887,7 +5894,7 @@ machine check_boundary_dispatch_capacity(
         requires index <= ops.length && rows.length == ops.length
         terminates by ops.length - index
     {
-        transition index < ops.length {
+        match index < ops.length {
             false -> {},
             true -> {
                 rows[index] = rows[0];
@@ -5897,7 +5904,7 @@ machine check_boundary_dispatch_capacity(
                 ops[index].constant = index;
                 fill(ops, rows, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -6540,7 +6547,7 @@ public machine test_structural_declaration_limits(
         requires index <= 768
         terminates by 768 - index
     {
-        transition index < 768 && names < |canon|::CANONICAL_MAX_NAMES {
+        match index < 768 && names < |canon|::CANONICAL_MAX_NAMES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
@@ -6596,7 +6603,7 @@ public machine test_structural_declaration_limits(
                 };
                 fill(input, names, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -6676,7 +6683,7 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
         terminates by 17 - index
     {
         let at: u64 = first +| index;
-        transition index < 17 && index < input.structural_fields.length && at < input.record_field_inits.length {
+        match index < 17 && index < input.structural_fields.length && at < input.record_field_inits.length {
             false -> {},
             true -> {
                 input.structural_fields[index] = |canon|::PublishedStructuralField {
@@ -6695,7 +6702,7 @@ public machine test_constructor_publishes_a_span_at_the_end_of_the_initializer_t
                 };
                 fill(input, names, first, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -6886,7 +6893,7 @@ public machine test_canonical_publish_floor_structural_capacity(
         requires index <= total, total <= 48u64
         terminates by total - index
     {
-        transition index == total {
+        let outcome: bool8 = match index == total {
             true -> true,
             _ -> {
                 let tens: u8 = (48u64 + (index / 10u64)) as u8;
@@ -6894,7 +6901,7 @@ public machine test_canonical_publish_floor_structural_capacity(
                 let name_bytes: [u8; 8] = [112u8, 107u8, 103u8, 58u8, 58u8, 84u8, tens, ones];
                 let ns: u64 = |canon|::push_name_bytes(input, @name_bytes[..]);
                 let ff: u64 = index * 3u64;
-                transition ns < |canon|::CANONICAL_MAX_NAMES && ff + 2u64 < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+                match ns < |canon|::CANONICAL_MAX_NAMES && ff + 2u64 < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
                     true -> {
                         input.structural_fields[ff] = |canon|::PublishedStructuralField {
                             id: 1u64,
@@ -6946,7 +6953,8 @@ public machine test_canonical_publish_floor_structural_capacity(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -9346,7 +9354,7 @@ public machine test_arithmetic_evidence_matches_rust(
         let start: u64 = input.evidence_payload_len;
         require_ok(|canon|::canonical_push_safety_int_seal_with_facts(input, 1, obligation, op_entry, 2, rhs, ty, ty, left, right));
         let end: u64 = input.evidence_payload_len;
-        transition {
+        match {
             start > end || end > input.evidence_payload_bytes.length -> {
                 crash Trap;
             },
@@ -9354,7 +9362,7 @@ public machine test_arithmetic_evidence_matches_rust(
                 require_ok(end - start == size);
                 require_ok(fingerprint(@input.evidence_payload_bytes[start..end], 0, 14695981039346656037u64) == expected);
             }
-        }
+        };
     }
 }
 
@@ -9458,14 +9466,14 @@ public machine test_shift_and_index_goals(
         crashes? Trap
     {
         let end: u64 = input.evidence_payload_len;
-        transition {
+        match {
             start > end || end > input.evidence_payload_bytes.length || size > end - start -> {
                 require_ok(false);
             },
             _ -> {
                 require_ok(fingerprint(@input.evidence_payload_bytes[start..start + size], 0, 14695981039346656037u64) == expected);
             }
-        }
+        };
     }
 }
 
@@ -10101,7 +10109,7 @@ public machine test_mixed_width_shift_seals(
             hi_mag: count,
             ..
         };
-        transition count < 32u64 {
+        match count < 32u64 {
             true -> {
                 // The largest input that fits follows from the result width alone.
                 let limit: u64 = 4294967295u64 >> count;
@@ -10126,7 +10134,7 @@ public machine test_mixed_width_shift_seals(
                 require_ok(!append_shift(input, 1, 0, amount));
                 require_ok(input.evidence_seal_count == 0 && input.evidence_payload_len == 0);
             }
-        }
+        };
     }
 
     machine append_shift(
@@ -10560,12 +10568,12 @@ public machine test_bounded_nonconstant_shift_left_seals(
         crashes? Trap
     {
         let end: u64 = payload.cursor.next_pos;
-        transition end <= payload.bytes.length {
+        match end <= payload.bytes.length {
             true -> require_ok(|oevd|::check_publication_payload(@payload.bytes[..end])),
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -11778,7 +11786,7 @@ public machine test_calling_policy_requests_unbounded_slices(
         requires out_abis.length == 8u64 && pool.length == 44u64 && index <= 8u64
         terminates by 8u64 - index
     {
-        transition index < 8u64 {
+        match index < 8u64 {
             false -> {},
             true -> {
                 let app_start: u64 = 12u64 + index * 4u64;
@@ -11794,7 +11802,7 @@ public machine test_calling_policy_requests_unbounded_slices(
                 insert_abi_sorted(out_abis, index, row);
                 fill_sorted_abis(out_abis, pool, operands, req_span, index + 1u64)
             }
-        }
+        };
     }
 
     machine insert_abi_sorted(
@@ -11805,7 +11813,7 @@ public machine test_calling_policy_requests_unbounded_slices(
         requires out_abis.length == 8u64 && position < 8u64
         terminates by position
     {
-        transition position == 0u64 {
+        match position == 0u64 {
             true -> {
                 out_abis[0u64] = row;
             },
@@ -11821,7 +11829,7 @@ public machine test_calling_policy_requests_unbounded_slices(
                     }
                 }
             }
-        }
+        };
     }
 
     machine fill_requests(
@@ -11833,7 +11841,7 @@ public machine test_calling_policy_requests_unbounded_slices(
         requires out_reqs.length == 140u64 && out_keys.length == 140u64 && index <= 140u64
         terminates by 140u64 - index
     {
-        transition index < 140u64 {
+        match index < 140u64 {
             false -> {},
             true -> {
                 out_reqs[index] = |policies|::Request {
@@ -11845,7 +11853,7 @@ public machine test_calling_policy_requests_unbounded_slices(
                 out_keys[index] = (index + 1u64) as u32;
                 fill_requests(out_reqs, out_keys, req_span, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_instances(
@@ -11857,7 +11865,7 @@ public machine test_calling_policy_requests_unbounded_slices(
         requires out_insts.length == 560u64 && out_keys.length == 560u64 && index <= 560u64
         terminates by 560u64 - index
     {
-        transition index < 560u64 {
+        match index < 560u64 {
             false -> {},
             true -> {
                 out_insts[index] = |policies|::Instance {
@@ -11870,7 +11878,7 @@ public machine test_calling_policy_requests_unbounded_slices(
                 out_keys[index] = (index + 1u64) as u32;
                 fill_instances(out_insts, out_keys, app_span, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_signatures(
@@ -11881,13 +11889,13 @@ public machine test_calling_policy_requests_unbounded_slices(
         requires out_sigs.length == 1120u64 && abis.length == 8u64 && index <= 1120u64
         terminates by 1120u64 - index
     {
-        transition index < 1120u64 {
+        match index < 1120u64 {
             false -> {},
             true -> {
                 out_sigs[index] = abis[index % 8u64].id;
                 fill_signatures(out_sigs, abis, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -12036,13 +12044,13 @@ public machine test_program_interfaces_unbounded_slices(
         requires base <= destination.length && source.length <= destination.length - base && index <= source.length
         terminates by source.length - index
     {
-        transition index < source.length {
+        match index < source.length {
             false -> {},
             true -> {
                 destination[base + index] = source[index];
                 copy_prefix(destination, source, base, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_target_names(
@@ -12052,7 +12060,7 @@ public machine test_program_interfaces_unbounded_slices(
         requires destination.length == 318u64 && index <= 80u64
         terminates by 80u64 - index
     {
-        transition index < 80u64 {
+        match index < 80u64 {
             false -> {},
             true -> {
                 let offset: u64 = 78u64 + index * 3u64;
@@ -12061,7 +12069,7 @@ public machine test_program_interfaces_unbounded_slices(
                 destination[offset + 2u64] = (48u64 + index % 10u64) as u8;
                 fill_target_names(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_140_schemas(
@@ -12080,7 +12088,7 @@ public machine test_program_interfaces_unbounded_slices(
         terminates by 140u64 - index
         crashes? Trap
     {
-        transition index < 140u64 {
+        match index < 140u64 {
             false -> {},
             true -> {
                 let sig_a: u64 = index * 2u64 + 100u64;
@@ -12109,7 +12117,7 @@ public machine test_program_interfaces_unbounded_slices(
                 ));
                 fill_140_schemas(out_schemas, out_keys, surface_span, app_span, decl_span, pdecl_span, pcal_span, pmach_span, custody, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_80_entries(
@@ -12121,7 +12129,7 @@ public machine test_program_interfaces_unbounded_slices(
         requires out_entries.length == 80u64 && out_sigs.length == 160u64 && index <= 80u64
         terminates by 80u64 - index
     {
-        transition index < 80u64 {
+        match index < 80u64 {
             false -> {},
             true -> {
                 let s_idx: u64 = 60u64 + index;
@@ -12138,7 +12146,7 @@ public machine test_program_interfaces_unbounded_slices(
                 out_sigs[index * 2u64 + 1u64] = sig_a + 1u64;
                 fill_80_entries(out_entries, out_sigs, src_digest, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -12254,7 +12262,7 @@ public machine pack_seals(
     ensures result <= data.length
     crashes? Trap
 {
-    transition end == 0 {
+    let outcome: u64 = match end == 0 {
         true -> 0,
         false -> {
             mutable page: |prefix|::PageScratch;
@@ -12271,5 +12279,6 @@ public machine pack_seals(
             require_ok(|bytes|::write_bytes(data, 48, @output[..length]).ok);
             48 + length
         }
-    }
+    };
+    outcome
 }

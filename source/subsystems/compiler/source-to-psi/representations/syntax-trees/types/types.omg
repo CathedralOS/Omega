@@ -50,11 +50,8 @@ public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 public const DOMAIN_CONSTRAINT_CAPACITY: u64 = 512u64;
 
 public data TypeReferenceTable [linear]
-    requires self.nodes.length <= 4294967294u64,
-        self.names.length <= 4294967294u64,
-        self.constraints.length <= 4294967294u64,
-        self.arguments.length <= 4294967294u64,
-        self.lifetimes.length <= 4294967294u64 {
+    requires self.nodes.length <= 4294967294u64, self.names.length <= 4294967294u64, self.constraints.length <= 4294967294u64, self.arguments.length <= 4294967294u64, self.lifetimes.length <= 4294967294u64
+{
     generated_names: |ids|::IdentifierTextArena;
     nodes: |dyn|::DynamicBuffer<TypeReferenceNode>;
     count: u64;
@@ -79,14 +76,15 @@ public machine insert(
     node: TypeReferenceNode
 ) -> |spans|::PageHandle {
     let slot: u64 = table.count;
-    transition slot < table.nodes.length && slot < 4294967295 {
+    let outcome: |spans|::PageHandle = match slot < table.nodes.length && slot < 4294967295 {
         false -> |spans|::PageHandle { .. },
         true -> {
             tref_nodes_set(table, slot, node);
             table.count = slot + 1;
             |spans|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 // Save the append positions, including type arguments and generated names.
@@ -131,65 +129,79 @@ public machine rewind(
     table.qualified_count = saved.qualified_count;
 }
 
-
 // --- DynamicBuffer lifecycle & accessors (generated) ---
-public data TypeReferenceTableCreateOutcome { case Ok(value: TypeReferenceTable); case Failed; }
-public machine type_reference_table_create() -> TypeReferenceTableCreateOutcome reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<TypeReferenceNode>(TYPE_NODE_CAPACITY) {
+public data TypeReferenceTableCreateOutcome {
+    case Ok(value: TypeReferenceTable);
+    case Failed;
+}
+
+public machine type_reference_table_create(
+) -> TypeReferenceTableCreateOutcome
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TypeReferenceTableCreateOutcome = match |dyn|::allocate_zeroed::<TypeReferenceNode>(TYPE_NODE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             TypeReferenceTableCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as nodes } -> {
-        transition |dyn|::allocate_zeroed::<|ids|::Identifier>(TYPE_PATH_MEMBER_CAPACITY) {
-            |dyn|::CreateOutcome::Failed -> {
-                |dyn|::release::<TypeReferenceNode>(move nodes);
-                TypeReferenceTableCreateOutcome::Failed
-            },
-            |dyn|::CreateOutcome::Ok { buffer as names } -> {
-            transition |dyn|::allocate_zeroed::<DomainConstraint>(DOMAIN_CONSTRAINT_CAPACITY) {
+            match |dyn|::allocate_zeroed::<|ids|::Identifier>(TYPE_PATH_MEMBER_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|ids|::Identifier>(move names);
                     |dyn|::release::<TypeReferenceNode>(move nodes);
                     TypeReferenceTableCreateOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as constraints } -> {
-                transition |dyn|::allocate_zeroed::<|spans|::PageHandle>(TYPE_NODE_CAPACITY) {
-                    |dyn|::CreateOutcome::Failed -> {
-                        |dyn|::release::<DomainConstraint>(move constraints);
-                        |dyn|::release::<|ids|::Identifier>(move names);
-                        |dyn|::release::<TypeReferenceNode>(move nodes);
-                        TypeReferenceTableCreateOutcome::Failed
-                    },
-                    |dyn|::CreateOutcome::Ok { buffer as arguments } -> {
-                    transition |dyn|::allocate_zeroed::<|ids|::Identifier>(128u64) {
+                |dyn|::CreateOutcome::Ok { buffer as names } -> {
+                    match |dyn|::allocate_zeroed::<DomainConstraint>(DOMAIN_CONSTRAINT_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|spans|::PageHandle>(move arguments);
-                            |dyn|::release::<DomainConstraint>(move constraints);
                             |dyn|::release::<|ids|::Identifier>(move names);
                             |dyn|::release::<TypeReferenceNode>(move nodes);
                             TypeReferenceTableCreateOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as lifetimes } -> {
-                        TypeReferenceTableCreateOutcome::Ok { value: TypeReferenceTable {
-                            nodes: move nodes,
-                            names: move names,
-                            constraints: move constraints,
-                            arguments: move arguments,
-                            lifetimes: move lifetimes,
-                            ..
-                        } }
+                        |dyn|::CreateOutcome::Ok { buffer as constraints } -> {
+                            match |dyn|::allocate_zeroed::<|spans|::PageHandle>(TYPE_NODE_CAPACITY) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<DomainConstraint>(move constraints);
+                                    |dyn|::release::<|ids|::Identifier>(move names);
+                                    |dyn|::release::<TypeReferenceNode>(move nodes);
+                                    TypeReferenceTableCreateOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as arguments } -> {
+                                    match |dyn|::allocate_zeroed::<|ids|::Identifier>(128u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            |dyn|::release::<|spans|::PageHandle>(move arguments);
+                                            |dyn|::release::<DomainConstraint>(move constraints);
+                                            |dyn|::release::<|ids|::Identifier>(move names);
+                                            |dyn|::release::<TypeReferenceNode>(move nodes);
+                                            TypeReferenceTableCreateOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as lifetimes } -> {
+                                            TypeReferenceTableCreateOutcome::Ok {
+                                                value: TypeReferenceTable {
+                                                    nodes: move nodes,
+                                                    names: move names,
+                                                    constraints: move constraints,
+                                                    arguments: move arguments,
+                                                    lifetimes: move lifetimes,
+                                                    ..
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
-                    }
-                }
                 }
             }
-            }
         }
-        }
-    }
+    };
+    outcome
 }
-public machine type_reference_table_release(value: TypeReferenceTable) reaches |vm|::OsPageMemory {
+
+public machine type_reference_table_release(
+    value: TypeReferenceTable
+)
+    reaches |vm|::OsPageMemory
+{
     let { nodes, names, constraints, arguments, lifetimes, .. } = move value;
     |dyn|::release::<|ids|::Identifier>(move lifetimes);
     |dyn|::release::<|spans|::PageHandle>(move arguments);
@@ -198,113 +210,242 @@ public machine type_reference_table_release(value: TypeReferenceTable) reaches |
     |dyn|::release::<TypeReferenceNode>(move nodes);
 }
 
-public machine tref_nodes_slice(table: @TypeReferenceTable) -> @[TypeReferenceNode]
+public machine tref_nodes_slice(
+    table: @TypeReferenceTable
+) -> @[TypeReferenceNode]
     ensures result.length == table.nodes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<TypeReferenceNode>(@table.nodes)
 }
-public machine tref_nodes_mut_slice(table: @mutable TypeReferenceTable) -> @mutable [TypeReferenceNode]
+
+public machine tref_nodes_mut_slice(
+    table: @mutable TypeReferenceTable
+) -> @mutable [TypeReferenceNode]
     ensures result.length == table.nodes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<TypeReferenceNode>(@mutable table.nodes)
 }
-public machine tref_nodes_set(table: @mutable TypeReferenceTable, slot: u64, value: TypeReferenceNode)
+
+public machine tref_nodes_set(
+    table: @mutable TypeReferenceTable,
+    slot: u64,
+    value: TypeReferenceNode
+)
     ensures table.nodes.length == old(table.nodes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [TypeReferenceNode] = |dyn|::as_mut_slice::<TypeReferenceNode>(@mutable table.nodes);
-    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
-}
-public machine tref_nodes_get(table: @TypeReferenceTable, slot: u64) -> TypeReferenceNode
-    reaches none {
-    let rows: @[TypeReferenceNode] = |dyn|::as_slice::<TypeReferenceNode>(@table.nodes);
-    transition slot < rows.length { true -> rows[slot], false -> zero_value::<TypeReferenceNode>() }
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
 }
 
-public machine tref_names_slice(table: @TypeReferenceTable) -> @[|ids|::Identifier]
+public machine tref_nodes_get(
+    table: @TypeReferenceTable,
+    slot: u64
+) -> TypeReferenceNode
+    reaches none
+{
+    let rows: @[TypeReferenceNode] = |dyn|::as_slice::<TypeReferenceNode>(@table.nodes);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<TypeReferenceNode>()
+    }
+}
+
+public machine tref_names_slice(
+    table: @TypeReferenceTable
+) -> @[|ids|::Identifier]
     ensures result.length == table.names.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|ids|::Identifier>(@table.names)
 }
-public machine tref_names_mut_slice(table: @mutable TypeReferenceTable) -> @mutable [|ids|::Identifier]
+
+public machine tref_names_mut_slice(
+    table: @mutable TypeReferenceTable
+) -> @mutable [|ids|::Identifier]
     ensures result.length == table.names.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.names)
 }
-public machine tref_names_set(table: @mutable TypeReferenceTable, slot: u64, value: |ids|::Identifier)
+
+public machine tref_names_set(
+    table: @mutable TypeReferenceTable,
+    slot: u64,
+    value: |ids|::Identifier
+)
     ensures table.names.length == old(table.names.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.names);
-    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
-}
-public machine tref_names_get(table: @TypeReferenceTable, slot: u64) -> |ids|::Identifier
-    reaches none {
-    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@table.names);
-    transition slot < rows.length { true -> rows[slot], false -> zero_value::<|ids|::Identifier>() }
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
 }
 
-public machine tref_constraints_slice(table: @TypeReferenceTable) -> @[DomainConstraint]
+public machine tref_names_get(
+    table: @TypeReferenceTable,
+    slot: u64
+) -> |ids|::Identifier
+    reaches none
+{
+    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@table.names);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<|ids|::Identifier>()
+    }
+}
+
+public machine tref_constraints_slice(
+    table: @TypeReferenceTable
+) -> @[DomainConstraint]
     ensures result.length == table.constraints.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<DomainConstraint>(@table.constraints)
 }
-public machine tref_constraints_mut_slice(table: @mutable TypeReferenceTable) -> @mutable [DomainConstraint]
+
+public machine tref_constraints_mut_slice(
+    table: @mutable TypeReferenceTable
+) -> @mutable [DomainConstraint]
     ensures result.length == table.constraints.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<DomainConstraint>(@mutable table.constraints)
 }
-public machine tref_constraints_set(table: @mutable TypeReferenceTable, slot: u64, value: DomainConstraint)
+
+public machine tref_constraints_set(
+    table: @mutable TypeReferenceTable,
+    slot: u64,
+    value: DomainConstraint
+)
     ensures table.constraints.length == old(table.constraints.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [DomainConstraint] = |dyn|::as_mut_slice::<DomainConstraint>(@mutable table.constraints);
-    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
-}
-public machine tref_constraints_get(table: @TypeReferenceTable, slot: u64) -> DomainConstraint
-    reaches none {
-    let rows: @[DomainConstraint] = |dyn|::as_slice::<DomainConstraint>(@table.constraints);
-    transition slot < rows.length { true -> rows[slot], false -> zero_value::<DomainConstraint>() }
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
 }
 
-public machine tref_arguments_slice(table: @TypeReferenceTable) -> @[|spans|::PageHandle]
+public machine tref_constraints_get(
+    table: @TypeReferenceTable,
+    slot: u64
+) -> DomainConstraint
+    reaches none
+{
+    let rows: @[DomainConstraint] = |dyn|::as_slice::<DomainConstraint>(@table.constraints);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<DomainConstraint>()
+    }
+}
+
+public machine tref_arguments_slice(
+    table: @TypeReferenceTable
+) -> @[|spans|::PageHandle]
     ensures result.length == table.arguments.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|spans|::PageHandle>(@table.arguments)
 }
-public machine tref_arguments_mut_slice(table: @mutable TypeReferenceTable) -> @mutable [|spans|::PageHandle]
+
+public machine tref_arguments_mut_slice(
+    table: @mutable TypeReferenceTable
+) -> @mutable [|spans|::PageHandle]
     ensures result.length == table.arguments.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.arguments)
 }
-public machine tref_arguments_set(table: @mutable TypeReferenceTable, slot: u64, value: |spans|::PageHandle)
+
+public machine tref_arguments_set(
+    table: @mutable TypeReferenceTable,
+    slot: u64,
+    value: |spans|::PageHandle
+)
     ensures table.arguments.length == old(table.arguments.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|spans|::PageHandle] = |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable table.arguments);
-    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
-}
-public machine tref_arguments_get(table: @TypeReferenceTable, slot: u64) -> |spans|::PageHandle
-    reaches none {
-    let rows: @[|spans|::PageHandle] = |dyn|::as_slice::<|spans|::PageHandle>(@table.arguments);
-    transition slot < rows.length { true -> rows[slot], false -> zero_value::<|spans|::PageHandle>() }
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
 }
 
-public machine tref_lifetimes_slice(table: @TypeReferenceTable) -> @[|ids|::Identifier]
+public machine tref_arguments_get(
+    table: @TypeReferenceTable,
+    slot: u64
+) -> |spans|::PageHandle
+    reaches none
+{
+    let rows: @[|spans|::PageHandle] = |dyn|::as_slice::<|spans|::PageHandle>(@table.arguments);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<|spans|::PageHandle>()
+    }
+}
+
+public machine tref_lifetimes_slice(
+    table: @TypeReferenceTable
+) -> @[|ids|::Identifier]
     ensures result.length == table.lifetimes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|ids|::Identifier>(@table.lifetimes)
 }
-public machine tref_lifetimes_mut_slice(table: @mutable TypeReferenceTable) -> @mutable [|ids|::Identifier]
+
+public machine tref_lifetimes_mut_slice(
+    table: @mutable TypeReferenceTable
+) -> @mutable [|ids|::Identifier]
     ensures result.length == table.lifetimes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.lifetimes)
 }
-public machine tref_lifetimes_set(table: @mutable TypeReferenceTable, slot: u64, value: |ids|::Identifier)
+
+public machine tref_lifetimes_set(
+    table: @mutable TypeReferenceTable,
+    slot: u64,
+    value: |ids|::Identifier
+)
     ensures table.lifetimes.length == old(table.lifetimes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.lifetimes);
-    match slot < rows.length { true -> { rows[slot] = value; }, false -> {} }
-}
-public machine tref_lifetimes_get(table: @TypeReferenceTable, slot: u64) -> |ids|::Identifier
-    reaches none {
-    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@table.lifetimes);
-    transition slot < rows.length { true -> rows[slot], false -> zero_value::<|ids|::Identifier>() }
+    match slot < rows.length {
+        true -> {
+            rows[slot] = value;
+        },
+        false -> {}
+    };
 }
 
+public machine tref_lifetimes_get(
+    table: @TypeReferenceTable,
+    slot: u64
+) -> |ids|::Identifier
+    reaches none
+{
+    let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@table.lifetimes);
+    transition slot < rows.length {
+        true -> rows[slot],
+        false -> zero_value::<|ids|::Identifier>()
+    }
+}

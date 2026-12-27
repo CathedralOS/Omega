@@ -26,14 +26,15 @@ public machine disposable_scratch_mask(
     result_x_mask: u32,
     parameter_x_mask: u32
 ) -> u32 {
-    match is_aapcs64 {
+    let outcome: u32 = match is_aapcs64 {
         false -> 0u32,
         true -> {
             let scratch: u32 = ordinary_clobber_x_mask & A64_CALLER_SAVED_X0_X17;
             let live_mask: u32 = result_x_mask | parameter_x_mask;
             scratch & (live_mask ^ 0xffff_ffffu32)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `aarch64_arguments::copy`.
@@ -41,7 +42,7 @@ public machine decode_tail_copy(
     word: u32
 ) -> A64CopyPair {
     let dest: u32 = word & 31u32;
-    match dest == 31u32 {
+    let outcome: A64CopyPair = match dest == 31u32 {
         true -> A64CopyPair { matched: false, destination: 0u8, source: 0u8 },
         false ->
             match {
@@ -57,7 +58,8 @@ public machine decode_tail_copy(
                     },
                 _ -> A64CopyPair { matched: false, destination: 0u8, source: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 // Encodes `MOVZ Xd, #0` when `source == A64_COPY_ZERO`, or `MOV Xd, Xm` otherwise.
@@ -66,7 +68,7 @@ public machine encode_tail_copy(
     source: u8
 ) -> u32 {
     let depth: u32 = (destination as u32) & 31u32;
-    match source == A64_COPY_ZERO {
+    transition source == A64_COPY_ZERO {
         true -> A64_MOV_ZERO | depth,
         false -> A64_MOV_REG | (((source as u32) & 31u32) <<% 16u32) | depth
     }
@@ -94,15 +96,17 @@ machine lowest_set_bit_u32(
 ) -> u64
     requires bit_idx <= 32u64
     ensures result <= 32u64
-    terminates by 32u64 - bit_idx {
-    transition bit_idx < 32u64 {
+    terminates by 32u64 - bit_idx
+{
+    let outcome: u64 = match bit_idx < 32u64 {
         false -> 32u64,
         true ->
             match (mask & (1u32 <<% (bit_idx as u32))) != 0u32 {
                 true -> bit_idx,
                 false -> lowest_set_bit_u32(mask, bit_idx + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `aarch64_arguments::reschedule`.
@@ -118,7 +122,7 @@ public machine reschedule_tail_copies(
         27u8, 28u8, 29u8, 30u8, 31u8
     ];
     let collected: CollectResult = collect_origins_loop(@words[..], 0u64, @mutable origin[..], 0u32, 0u64);
-    match !collected.ok || collected.original_length < 2u64 {
+    let outcome: bool8 = match !collected.ok || collected.original_length < 2u64 {
         true -> false,
         false -> {
             let masked_pending: u32 = collected.pending & (scratch_mask ^ 0xffff_ffffu32);
@@ -143,7 +147,8 @@ public machine reschedule_tail_copies(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_origins_loop(
         ws: @[u32],
@@ -153,8 +158,9 @@ public machine reschedule_tail_copies(
         orig_len: u64
     ) -> CollectResult
         requires origin_map.length == 32u64 && index <= ws.length && orig_len <= index
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: CollectResult = match index < ws.length {
             false -> CollectResult { ok: true, pending: pending_acc, original_length: orig_len },
             true -> {
                 let width: u32 = ws[index];
@@ -175,7 +181,8 @@ public machine reschedule_tail_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_pending_uses_loop(
@@ -187,8 +194,9 @@ public machine reschedule_tail_copies(
         uses_out: @mutable [u8]
     ) -> ReadyScanResult
         requires origin_map.length == 32u64 && uses_out.length == 32u64 && dest <= 31u64
-        terminates by 31u64 - dest {
-        transition dest < 31u64 {
+        terminates by 31u64 - dest
+    {
+        let outcome: ReadyScanResult = match dest < 31u64 {
             false -> ReadyScanResult { pending: pending_acc, blocked: blocked_acc },
             true -> {
                 let dbit: u32 = 1u32 <<% (dest as u32);
@@ -219,7 +227,8 @@ public machine reschedule_tail_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_schedule_loop(
@@ -234,12 +243,13 @@ public machine reschedule_tail_copies(
         requires origin_map.length == 32u64 && uses_arr.length == 32u64 && sched_out.length == 31u64
         requires written <= 31u64 && fuel <= 31u64 && written + fuel <= 31u64
         ensures result.length <= 31u64
-        terminates by fuel {
-        transition fuel > 0u64 && ready_mask != 0u32 {
+        terminates by fuel
+    {
+        let outcome: EmitScheduleResult = match fuel > 0u64 && ready_mask != 0u32 {
             false -> EmitScheduleResult { pending: pending_mask, length: written },
             true -> {
                 let dest: u64 = lowest_set_bit_u32(ready_mask, 0u64);
-                transition dest < 31u64 && written < 31u64 {
+                match dest < 31u64 && written < 31u64 {
                     false -> EmitScheduleResult { pending: pending_mask, length: written },
                     true -> {
                         let dbit: u32 = 1u32 <<% (dest as u32);
@@ -267,7 +277,8 @@ public machine reschedule_tail_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_back_loop(
@@ -278,8 +289,9 @@ public machine reschedule_tail_copies(
         non_empty_idx: u64
     )
         requires sched_len <= sched.length && index <= ws.length && non_empty_idx <= index
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        match index < ws.length {
             false -> {},
             true ->
                 match ws[index] == |ldp|::WORD_ELIDED {
@@ -296,6 +308,6 @@ public machine reschedule_tail_copies(
                         write_back_loop(ws, sched, sched_len, index + 1u64, non_empty_idx + 1u64)
                     }
                 }
-        }
+        };
     }
 }

@@ -56,16 +56,20 @@ machine tail(
         };
         transition position < length {
             true ->
-                terms(
+                terms_advance(alpha, length, value, position, mass, next),
+            _ -> next
+        }
+
+        machine terms_advance(alpha: i32 in |numeric_policy|::Wrapping, length: i32, value: f64, position: i32, mass: f64, next: f64) -> f64
+        terminates?
+            requires position < length { terms(
                     alpha,
                     length,
                     value,
                     position + 1,
                     mass * |float_operations|::F64::from_i32(((length as + |numeric_policy|::Wrapping) - (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) * value / (|float_operations|::F64::from_i32(((position as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) * (1.0 - value)),
                     next
-                ),
-            _ -> next
-        }
+                ) }
     }
 }
 
@@ -75,10 +79,11 @@ public machine beta_cdf(
     value: f64
 ) -> f64
     terminates? {
-    transition value <= 0.5 {
+    let outcome: f64 = match value <= 0.5 {
         true -> tail(alpha, beta, value),
         _ -> 1.0 - tail(beta, alpha, 1.0 - value)
-    }
+    };
+    outcome
 }
 
 machine quantile(
@@ -177,7 +182,13 @@ public machine predict(
         terminates? {
         transition position < future_plain {
             true ->
-                zero(
+                zero_advance(alpha, beta, future, future_plain, bins, position, mass),
+            _ -> first(alpha, beta, future, future_plain, bins, mass)
+        }
+
+        machine zero_advance(alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping, future: i32 in |numeric_policy|::Wrapping, future_plain: i32, bins: @mutable [f64; 33], position: i32, mass: f64)
+        terminates?
+            requires position < future_plain { zero(
                     alpha,
                     beta,
                     future,
@@ -185,9 +196,7 @@ public machine predict(
                     bins,
                     position + 1,
                     mass * |float_operations|::F64::from_i32((beta + (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping) / |float_operations|::F64::from_i32((alpha + beta + (position as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping)
-                ),
-            _ -> first(alpha, beta, future, future_plain, bins, mass)
-        }
+                ) }
     }
 
     machine first(

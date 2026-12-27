@@ -54,7 +54,7 @@ public machine is_call(
 public machine foreign_boundary(
     item: BlockInstructionItem
 ) -> bool8 {
-    transition is_call(item.kind_tag) {
+    let outcome: bool8 = match is_call(item.kind_tag) {
         false -> item.kind_tag == INST_NORMALIZED_FOREIGN_CALL || item.kind_tag == INST_HOSTED_WRITE_BYTE_I32,
         true -> {
             match item.target {
@@ -64,5 +64,6 @@ public machine foreign_boundary(
                 Target::Other -> true
             }
         }
-    }
+    };
+    outcome
 }

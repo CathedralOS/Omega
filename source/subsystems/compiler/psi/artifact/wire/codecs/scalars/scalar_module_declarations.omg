@@ -77,14 +77,14 @@ machine checked_row(
     parameter_shortage: @mutable bool8,
     row: @mutable CheckedScalar
 ) -> bool8 {
-    transition byte_is(bytes, cursor_position, 2) {
+    let outcome: bool8 = match byte_is(bytes, cursor_position, 2) {
         false -> false,
         true -> {
             let start: u64 = cursor_position.offset;
             let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
             $parameter_shortage = decl.status == |declaration|::CALLABLE_ERR_COLLECTION_TOO_LONG;
             let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
-            transition {
+            match {
                 decl.status != |declaration|::CALLABLE_OK || !|body|::supports_declaration(bytes, identities, header) -> false,
                 !known(header.machine, identities.length) || !known(header.state, identities.length) || !known(header.semantic_declaration, identities.length) || !known(header.callable, identities.length) || !known(header.result_type, identities.length) ->
                     false,
@@ -100,7 +100,8 @@ machine checked_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine known(
@@ -119,11 +120,12 @@ machine known_parameters(
     requires param_index <= used
     terminates by used - param_index
 {
-    transition {
+    let outcome: bool8 = match {
         param_index == used -> true,
         param_index >= indices.length || !known(indices[param_index], count) -> false,
         _ -> known_parameters(indices, count, used, param_index + 1)
-    }
+    };
+    outcome
 }
 
 machine byte_is(
@@ -160,11 +162,12 @@ machine empty_lists(
 ) -> bool8
     terminates by count
 {
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         !count_is(bytes, cursor_position, 0) -> false,
         _ -> empty_lists(bytes, cursor_position, count - 1)
-    }
+    };
+    outcome
 }
 
 // The root has no caller. For a dependency, keep the declaration flag
@@ -182,7 +185,7 @@ public machine callable_header(
     supplies_body: bool8,
     expected: |prefix|::IdentitySlot
 ) -> CallableHeader {
-    transition {
+    let outcome: CallableHeader = match {
         // The proof declaration and its checked callable must agree.
         index == 0 || callable == 0 || !count_is(bytes, cursor_position, index) || !byte_is(bytes, cursor_position, 1) || !count_is(bytes, cursor_position, callable) ->
             CallableHeader::OtherShape,
@@ -197,7 +200,7 @@ public machine callable_header(
                 true -> 1u8,
                 false -> 0u8
             };
-            transition {
+            match {
                 !present.ok || present.value > 1 || !package.ok || package.start > package.end -> CallableHeader::OtherShape,
                 present.value == 1 && !nonzero(bytes, package.start, package.end) -> CallableHeader::OtherShape,
                 // A boundary supplies its declaration without a machine body.
@@ -207,7 +210,8 @@ public machine callable_header(
                 _ -> evaluation(bytes, cursor_position, expected, package, supplies_body)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matching_custody(
@@ -217,7 +221,7 @@ machine matching_custody(
     supplies_body: bool8
 ) -> bool8 {
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-    transition {
+    let outcome: bool8 = match {
         !tag.ok -> false,
         // Package-free declarations carry Toolchain (bundled `{omega}` library
         // machines and boundaries), ToolchainContract, or UnownedUser
@@ -230,7 +234,8 @@ machine matching_custody(
             let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, cursor_position, 32);
             owner.ok && same(bytes, package.start, owner.start, 32)
         }
-    }
+    };
+    outcome
 }
 
 // Rust's boundary display name may include the source filename. The
@@ -246,12 +251,13 @@ machine display_name(
     let start: u64 = name.start +| prefix_size;
     let sep: u64 = start -| 2;
     let colon: u64 = start -| 1;
-    transition {
+    let outcome: bool8 = match {
         name.status != |error|::CODEC_OK || size == 0 || expected.end > bytes.length || name.len < size -> false,
         prefix_size == 0 -> same(bytes, expected.start, name.start, size),
         supplies_body || prefix_size <= 2 || sep >= bytes.length || colon >= bytes.length -> false,
         _ -> bytes[sep] == 58 && bytes[colon] == 58 && same(bytes, expected.start, start, size)
-    }
+    };
+    outcome
 }
 
 machine evaluation(
@@ -264,20 +270,21 @@ machine evaluation(
     mutable rr: |record|::WireReader = |record|::WireReader { offset: cursor_position.offset };
     let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable rr, bytes);
     cursor_position.offset = rr.offset;
-    transition {
+    let outcome: CallableHeader = match {
         !display_name(bytes, name, expected, supplies_body) -> CallableHeader::OtherShape,
         !matching_custody(bytes, cursor_position, package, supplies_body) -> CallableHeader::OtherShape,
         _ -> {
             let start: u64 = cursor_position.offset;
             mutable names: [|prefix|::IdentitySlot; 128];
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
-            transition {
+            match {
                 !count.ok || (count.value != 0 && !supplies_body) || count.value as u64 > names.length -> CallableHeader::OtherShape,
                 !service_names(bytes, cursor_position, @mutable names[..count.value as u64], 0) -> CallableHeader::OtherShape,
                 _ -> evaluation_flags(bytes, cursor_position, start, supplies_body)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only machine declarations may carry evaluation reach. The catalog
@@ -291,19 +298,20 @@ machine service_names(
     requires index <= names.length
     terminates by names.length - index
 {
-    transition index == names.length {
+    let outcome: bool8 = match index == names.length {
         true -> true,
         false -> {
             mutable reader: |record|::WireReader = |record|::WireReader { offset: cursor_position.offset };
             let name: |record|::ReadSpanResult = |record|::read_string_span(@mutable reader, bytes);
             cursor_position.offset = reader.offset;
             names[index] = |prefix|::IdentitySlot { start: name.start, end: name.start +| name.len };
-            transition name.status == |error|::CODEC_OK && name.len != 0 {
+            match name.status == |error|::CODEC_OK && name.len != 0 {
                 true -> service_names(bytes, cursor_position, names, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluation_flags(
@@ -314,12 +322,12 @@ machine evaluation_flags(
 ) -> CallableHeader {
     let suspend: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     let blocking: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-    transition {
+    let outcome: CallableHeader = match {
         !suspend.ok || suspend.value != 0 || !blocking.ok || blocking.value > 1 -> CallableHeader::OtherShape,
         _ -> {
             let local: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
             let entry: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-            transition {
+            match {
                 !local.ok || local.value > 1 || !entry.ok || entry.value > 1 -> CallableHeader::OtherShape,
                 // No linear carrier or refusal, and both request lists are empty.
                 !byte_is(bytes, cursor_position, 0) || !byte_is(bytes, cursor_position, 0) || !byte_is(bytes, cursor_position, 1) || !count_is(bytes, cursor_position, 0) ->
@@ -334,7 +342,8 @@ machine evaluation_flags(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same(
@@ -345,7 +354,7 @@ machine same(
 ) -> bool8
     terminates by left
 {
-    transition {
+    let outcome: bool8 = match {
         left == 0 -> true,
         left >= 8u64 && first <= bytes.length && 8u64 <= bytes.length - first && right <= bytes.length && 8u64 <= bytes.length - right ->
             match |byte_obs|::load_u64_le(bytes, first) != |byte_obs|::load_u64_le(bytes, right) {
@@ -354,7 +363,8 @@ machine same(
             },
         first >= bytes.length || right >= bytes.length || bytes[first] != bytes[right] -> false,
         _ -> same(bytes, first + 1, right + 1, left - 1)
-    }
+    };
+    outcome
 }
 
 machine nonzero(
@@ -412,16 +422,17 @@ public machine signature_matches(
     index: u64,
     expected: |body|::ScalarType
 ) -> bool8 {
-    transition index < names.length {
+    let outcome: bool8 = match index < names.length {
         false -> false,
         true -> {
             let span: |prefix|::IdentitySlot = names[index];
-            transition span.start <= span.end && span.end <= bytes.length {
+            match span.start <= span.end && span.end <= bytes.length {
                 true -> |body|::same_type(scalar_identity(@bytes[span.start..span.end]), expected),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scalar_identity(
@@ -438,18 +449,19 @@ machine unwrap_scalar_identity(
     let atom_suffix: [u8; 6] = "\\)\\)))";
     let named_prefix: [u8; 11] = "named(name(";
     let named_suffix: [u8; 2] = "))";
-    transition {
+    let outcome: @[u8] = match {
         text.length > 38 && piece(text, 0, @atom_prefix[..], 0) && piece(text, text.length - 6, @atom_suffix[..], 0) -> @text[32..text.length - 6],
         text.length > 13 && piece(text, 0, @named_prefix[..], 0) && piece(text, text.length - 2, @named_suffix[..], 0) -> @text[11..text.length - 2],
         _ -> text
-    }
+    };
+    outcome
 }
 
 machine scalar_atom_identity(
     text: @[u8]
 ) -> |body|::ScalarType {
     let width: u16 = atom_integer_width(text);
-    transition {
+    let outcome: |body|::ScalarType = match {
         width != 0 && text.length > 0 && text[0] == 105 -> |body|::signed_type(width),
         width != 0 -> |body|::unsigned_type(width),
         text.length == 4 && piece(text, 0, "bool", 0) -> |body|::boolean_type(),
@@ -459,13 +471,14 @@ machine scalar_atom_identity(
         text.length == 7 && piece(text, 0, "address", 0) -> |body|::address_type(),
         text.length == 4 && piece(text, 0, "unit", 0) -> |body|::unit_result_type(),
         _ -> |body|::unknown_type()
-    }
+    };
+    outcome
 }
 
 machine atom_integer_width(
     text: @[u8]
 ) -> u16 {
-    transition {
+    let outcome: u16 = match {
         text.length != 2 && text.length != 3 -> 0,
         text[0] != 105 && text[0] != 117 -> 0,
         text[1] < 49 || text[1] > 57 -> 0,
@@ -478,7 +491,8 @@ machine atom_integer_width(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 data ReadScalarIdentity [copy] {
@@ -491,13 +505,14 @@ machine read_scalar_identity(
     rr: @mutable |record|::WireReader
 ) -> ReadScalarIdentity {
     let row: |record|::ReadSpanResult = |record|::read_string_span(rr, bytes);
-    transition row.status == |error|::CODEC_OK && row.start <= bytes.length && row.len <= bytes.length - row.start {
+    let outcome: ReadScalarIdentity = match row.status == |error|::CODEC_OK && row.start <= bytes.length && row.len <= bytes.length - row.start {
         true -> ReadScalarIdentity {
                 ok: true,
                 scalar_type: scalar_identity(@bytes[row.start..row.start + row.len])
             },
         _ -> ReadScalarIdentity { ok: false, scalar_type: |body|::unknown_type() }
-    }
+    };
+    outcome
 }
 
 machine resolved_types(
@@ -509,11 +524,11 @@ machine resolved_types(
     requires index <= identities.length && identities.length <= out.length
     terminates by identities.length - index
 {
-    match index == identities.length {
+    let outcome: bool8 = match index == identities.length {
         true -> true,
         false -> {
             let span: |prefix|::IdentitySlot = identities[index];
-            transition {
+            match {
                 span.start > span.end || span.end > bytes.length -> false,
                 _ -> {
                     out[index] = scalar_identity(@bytes[span.start..span.end]);
@@ -521,7 +536,8 @@ machine resolved_types(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine widths(
@@ -534,12 +550,12 @@ machine widths(
     requires identity_index <= count
     terminates by count - identity_index
 {
-    transition {
+    let outcome: bool8 = match {
         identity_index == count -> true,
         identity_index >= out.length -> false,
         _ -> {
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
-            transition row.ok {
+            match row.ok {
                 true -> {
                     out[identity_index] = match row.scalar_type.signed {
                         true -> 0,
@@ -550,7 +566,8 @@ machine widths(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine piece(
@@ -685,7 +702,7 @@ public machine boundary_declarations(
         requires slot <= slots.length
         terminates by slots.length - slot
     {
-        transition {
+        let outcome: bool8 = match {
             slot == slots.length -> row == rows.length,
             !slots[slot].present -> walk(rows, slots, names, row, slot + 1),
             row >= rows.length || slots[slot].owner_id != slot + 1 -> false,
@@ -693,7 +710,8 @@ public machine boundary_declarations(
             !known(rows[row].identity, names) || !known(rows[row].owner, names) -> false,
             slots[slot].envelope.service_reach_count != rows[row].ceiling_count || slots[slot].envelope.invocation_count != rows[row].synchronous_count -> false,
             _ -> walk(rows, slots, names, row + 1, slot + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -795,7 +813,7 @@ public machine bind_program_graph(
 ) -> bool8 {
     // Pure convenience readers retain their stack tiers. The hosted reader
     // lends its publication and linking buffers directly to the same checks.
-    transition counts.machine_count +| counts.boundary_machine_count <= 1024u64 {
+    let outcome: bool8 = match counts.machine_count +| counts.boundary_machine_count <= 1024u64 {
         true -> {
             mutable declared: [u64; 1024];
             mutable scratch: [u64; 1024];
@@ -864,7 +882,8 @@ public machine bind_program_graph(
                 @mutable seen[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_program_graph_with_scratch(
@@ -900,7 +919,7 @@ public machine bind_program_graph_with_scratch(
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     graph.external_exit_count = 0;
     graph.process_exit_boundary_count = 0;
-    transition {
+    let outcome: bool8 = match {
         bodies.length != 0 && bodies.length != counts.boundary_machine_count -> false,
         !admissible_tables(counts, root != 0, bodies.length != 0, local_records) || count > graph_rows.length -> false,
         counts.scalar_primitive_qualification_count != 0 || counts.scalar_field_qualification_count != tables.qualifications.field_count || counts.scalar_domain_count != tables.qualifications.domain_count || counts.scalar_qualification_set_count != tables.qualifications.set_count ->
@@ -944,7 +963,8 @@ public machine bind_program_graph_with_scratch(
                 @tables.concrete_reach[..counts.concrete_reach_count],
                 0
             )
-    }
+    };
+    outcome
 }
 
 // Retain original wire IDs. Traversal follows the proof roster and every
@@ -964,7 +984,7 @@ machine enqueue_slices(
     count: u64
 ) -> bool8 {
     let next: u64 = $selected_count;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > count || id > seen.length -> false,
         seen[id - 1] -> true,
         next >= queue.length -> false,
@@ -974,7 +994,8 @@ machine enqueue_slices(
             $selected_count = next + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine visit_slices(
@@ -993,18 +1014,18 @@ machine visit_slices(
     requires index <= queue.length
     terminates by queue.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == $selected_count -> true,
         index >= queue.length -> false,
         _ -> {
             let slot: u64 = queue[index];
-            transition {
+            match {
                 slot >= graph_rows.length || slot >= graph.count -> false,
                 _ -> {
                     let row: GraphMachine = graph_rows[slot];
                     let start: u64 = row.first_call;
                     let size: u64 = row.call_count;
-                    transition {
+                    match {
                         (index == 0 && row.entry_requires) || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start ->
                             false,
                         !append_calls(queue, seen, selected_count, graph, graph_rows, sites, start, size) -> false,
@@ -1014,7 +1035,7 @@ machine visit_slices(
                         _ -> {
                             let first: u64 = machines[slot].body.selected.start;
                             let end: u64 = machines[slot].body.selected.end;
-                            transition {
+                            match {
                                 first > end || end > edges.length -> false,
                                 !append_selections(queue, seen, selected_count, @edges[first..end], descriptors, graph.count, 0) -> false,
                                 _ -> visit_slices(bytes, queue, seen, selected_count, graph, graph_rows, sites, index + 1, machines, edges, descriptors)
@@ -1024,7 +1045,8 @@ machine visit_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Folded tail jumps target sibling members of the same SCC whose
     // machine declarations are still checked by linked_heads_slices.
@@ -1037,23 +1059,24 @@ machine visit_slices(
         formation_total: u64,
         count: u64
     ) -> bool8 {
-        transition bytes.length == 0 || formation_total == 0 || places_end == 0 {
+        let outcome: bool8 = match bytes.length == 0 || formation_total == 0 || places_end == 0 {
             true -> true,
             false -> {
                 mutable cur: |cursor|::Cursor = |cursor|::Cursor { offset: places_end };
                 let claims: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cur);
-                transition !claims.ok || claims.value != 0u32 {
+                match !claims.ok || claims.value != 0u32 {
                     true -> true,
                     false -> {
                         let form_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cur);
-                        transition !form_count.ok || (form_count.value as u64) != formation_total {
+                        match !form_count.ok || (form_count.value as u64) != formation_total {
                             true -> false,
                             false -> walk_formations(bytes, cur.offset, queue, seen, selected_count, count, formation_total)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_formations(
@@ -1067,18 +1090,19 @@ machine visit_slices(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, offset);
-                transition {
+                match {
                     decoded.code != |formation|::OK -> false,
                     decoded.value.has_tail_callee && decoded.value.tail_callee != 0 && !enqueue_slices(queue, seen, selected_count, decoded.value.tail_callee, count) ->
                         false,
                     _ -> walk_formations(bytes, decoded.offset, queue, seen, selected_count, count, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // SelectMachine keeps the target even if the callable is never
@@ -1095,18 +1119,19 @@ machine visit_slices(
         requires index <= edges.length
         terminates by edges.length - index
     {
-        transition index == edges.length {
+        let outcome: bool8 = match index == edges.length {
             true -> true,
             _ -> {
                 let id: u64 = edges[index];
                 let slot: u64 = id -% 1;
-                transition {
+                match {
                     id == 0 || slot >= descriptors.length || descriptors[slot].descriptor_id != id -> false,
                     !enqueue_slices(queue, seen, selected_count, descriptors[slot].machine_id, count) -> false,
                     _ -> append_selections(queue, seen, selected_count, edges, descriptors, count, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_calls(
@@ -1121,13 +1146,14 @@ machine visit_slices(
     ) -> bool8
         terminates by left
     {
-        transition {
+        let outcome: bool8 = match {
             left == 0 -> true,
             site >= sites.length -> false,
             !(sites[site].external in |body|::ExternalCall::None) -> append_calls(queue, seen, selected_count, graph, graph_rows, sites, site + 1, left - 1),
             !enqueue_slices(queue, seen, selected_count, sites[site].callee, graph.count) -> false,
             _ -> append_calls(queue, seen, selected_count, graph, graph_rows, sites, site + 1, left - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -1142,17 +1168,18 @@ machine selected_seals_all(
     requires index <= evidence.length
     terminates by evidence.length - index
 {
-    transition index < evidence.length {
+    let outcome: bool8 = match index < evidence.length {
         false -> true,
         true -> {
             let owner: u64 = evidence[index].start;
-            transition {
+            match {
                 owner > machine_count -> false,
                 owner > 0 && !supported_goal(checked, index) -> false,
                 _ -> selected_seals_all(machine_count, evidence, checked, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selected_seals_slices(
@@ -1166,17 +1193,18 @@ machine selected_seals_slices(
     requires index <= evidence.length
     terminates by evidence.length - index
 {
-    transition index < evidence.length {
+    let outcome: bool8 = match index < evidence.length {
         false -> true,
         true -> {
             let owner: u64 = evidence[index].start;
-            transition {
+            match {
                 owner > machine_count || owner > seen.length -> false,
                 owner > 0 && owner - 1 < seen.length && (selected_count == 0 || seen[owner - 1]) && !supported_goal(checked, index) -> false,
                 _ -> selected_seals_slices(seen, selected_count, machine_count, evidence, checked, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Integer goals are already matched. For a runtime read the catalog
@@ -1186,7 +1214,7 @@ machine supported_goal(
     checked: @[|seals|::GoalLink],
     index: u64
 ) -> bool8 {
-    transition index < checked.length {
+    let outcome: bool8 = match index < checked.length {
         true -> {
             let link: |seals|::GoalLink = checked[index];
             match {
@@ -1198,7 +1226,8 @@ machine supported_goal(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine select_closure(
@@ -1287,13 +1316,13 @@ machine clear_selection(
     requires count <= seen.length
     terminates by count
 {
-    transition count == 0 {
+    match count == 0 {
         true -> {},
         false -> {
             seen[count - 1] = false;
             clear_selection(seen, count - 1)
         }
-    }
+    };
 }
 
 public machine select_closure_in_slices(
@@ -1311,11 +1340,11 @@ public machine select_closure_in_slices(
     seen: @mutable [bool8]
 ) -> bool8 {
     mutable selected_count: u64 = 0u64;
-    transition {
+    let outcome: bool8 = match {
         graph.count > graph_rows.length || graph.count > seen.length -> false,
         _ -> {
             clear_selection(seen, graph.count);
-            transition {
+            match {
                 !enqueue_slices(queue, seen, @mutable selected_count, root, graph.count) -> false,
                 !visit_slices(bytes, queue, seen, @mutable selected_count, graph, @graph_rows[..], sites, 0, machines, edges, descriptors) || !selected_seals_slices(@seen[..], selected_count, graph.count, evidence, checked, 0) ->
                     false,
@@ -1326,7 +1355,8 @@ public machine select_closure_in_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine compact(
         graph: @mutable ScalarGraph,
@@ -1339,7 +1369,7 @@ public machine select_closure_in_slices(
         requires index <= graph_rows.length, used <= index, owners <= used
         terminates by graph_rows.length - index
     {
-        transition {
+        match {
             index >= graph.count || index >= seen.length || index == graph_rows.length -> {
                 graph.count = used;
                 graph.obligation_owner_count = match owners <= 4294967295u64 {
@@ -1352,12 +1382,12 @@ public machine select_closure_in_slices(
                 let row: GraphMachine = graph_rows[index];
                 graph_rows[used] = row;
                 graph.has_entry_requirements = graph.has_entry_requirements || row.entry_requires;
-                transition row.owns_obligations {
+                match row.owns_obligations {
                     true -> compact(graph, graph_rows, seen, index + 1, used + 1, owners + 1),
                     false -> compact(graph, graph_rows, seen, index + 1, used + 1, owners)
                 }
             }
-        }
+        };
     }
 }
 
@@ -1411,14 +1441,14 @@ public machine decode_declaration_graph_with_scratch(
     graph.boundary_call_count = 0;
     graph.has_entry_requirements = false;
     graph.obligation_owner_count = 0;
-    transition {
+    let outcome: bool8 = match {
         position.offset >= bytes.length -> false,
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
             let total: u64 = count.value as u64;
             let machines: u32 = (total -| boundaries.length) as u32;
             graph.count = machines as u64;
-            transition {
+            match {
                 !count.ok || total < boundaries.length || graph.count > graph_rows.length || total > declared.length || total > scratch.length -> false,
                 _ ->
                     decode_declaration_graph_in_slices(
@@ -1439,7 +1469,8 @@ public machine decode_declaration_graph_with_scratch(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine decode_declaration_graph_in_slices(
         bytes: @[u8],
@@ -1457,7 +1488,7 @@ public machine decode_declaration_graph_with_scratch(
         declared: @mutable [u64],
         scratch: @mutable [u64]
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             boundaries.length > scratch.length || total > declared.length -> false,
             !declarations(bytes, position, identities, parameters, graph, graph_rows, @mutable declared[..total], 0) || !count_is(bytes, position, count_u32) ->
                 false,
@@ -1476,7 +1507,8 @@ public machine decode_declaration_graph_with_scratch(
                     @scratch[..boundaries.length],
                     0u64
                 ) && progress_scope(bytes, position, graph, graph_rows, @sites[..], progress)
-        }
+        };
+        outcome
     }
 }
 
@@ -1514,16 +1546,16 @@ machine progress_scope(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
-                transition {
+                match {
                     !size.ok || size.value == 0 || size.value as u64 > graph.count -> false,
                     !members(bytes, position, graph, graph_rows, graph.count, remaining, size.value) -> false,
                     _ -> {
                         let calls: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
-                        transition calls.ok && calls.value as u64 <= graph.call_count && edges(
+                        match calls.ok && calls.value as u64 <= graph.call_count && edges(
                                 bytes,
                                 position,
                                 graph,
@@ -1539,7 +1571,8 @@ machine progress_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine members(
@@ -1553,12 +1586,12 @@ machine progress_scope(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let member: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
                 let id: u64 = member.value as u64;
-                transition {
+                match {
                     !member.ok || id == 0 || id > count || id > graph_rows.length || graph_rows[id - 1].owner_component != 0 -> false,
                     _ -> {
                         graph_rows[id - 1].owner_component = component;
@@ -1566,7 +1599,8 @@ machine progress_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine edges(
@@ -1581,7 +1615,7 @@ machine progress_scope(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let source: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
@@ -1589,7 +1623,7 @@ machine progress_scope(
                 let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
                 let caller: u64 = source.value as u64;
                 let callee: u64 = target.value as u64;
-                transition {
+                match {
                     !source.ok || !ordinal.ok || !target.ok -> false,
                     caller == 0 || caller > graph_rows.length -> false,
                     callee == 0 || callee > graph_rows.length -> false,
@@ -1598,7 +1632,7 @@ machine progress_scope(
                     _ -> {
                         let row: GraphMachine = graph_rows[caller - 1];
                         let site: u64 = row.first_call +| ordinal.value as u64;
-                        transition {
+                        match {
                             ordinal.value as u64 >= row.call_count || site >= sites.length || site >= progress.length -> false,
                             sites[site].boundary != 0 || sites[site].callee != callee || progress[site] -> false,
                             _ -> {
@@ -1609,7 +1643,8 @@ machine progress_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1626,11 +1661,11 @@ machine declarations(
     requires row_index <= declared.length
     terminates by declared.length - row_index
 {
-    transition {
+    let outcome: bool8 = match {
         row_index == declared.length -> true,
         _ -> {
             mutable row: CheckedScalar;
-            transition checked_row(bytes, position, identities, parameters, row_index < graph.count, @mutable graph.parameter_shortage, @mutable row)
+            match checked_row(bytes, position, identities, parameters, row_index < graph.count, @mutable graph.parameter_shortage, @mutable row)
                     && row_index < declared.length {
                 false -> false,
                 true -> {
@@ -1647,7 +1682,8 @@ machine declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine headers(
@@ -1662,12 +1698,12 @@ machine headers(
     requires row_index <= declared.length
     terminates by declared.length - row_index
 {
-    transition {
+    let outcome: bool8 = match {
         row_index == declared.length -> true,
         row_index >= 4294967295u64 -> false,
         _ -> {
             let identity: u64 = declared[row_index];
-            transition {
+            match {
                 identity >= names.length || identity > 4294967295u64 -> false,
                 _ ->
                     match callable_header(bytes, position, (row_index + 1) as u32, identity as u32, row_index < graph.count, names[identity]) {
@@ -1688,7 +1724,8 @@ machine headers(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Association order need not match declaration order. Consume each
@@ -1707,14 +1744,14 @@ machine associations(
     requires index <= declared.length
     terminates by declared.length - index
 {
-    transition index == declared.length {
+    let outcome: bool8 = match index == declared.length {
         true -> true,
         false -> {
             let owner: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, position);
             let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, position);
             let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, position);
             let ordinal: u64 = owner.value as u64;
-            transition {
+            match {
                 !owner.ok || !kind.ok || !target.ok || ordinal == 0 || ordinal > declared.length || target.value == 0 -> false,
                 declared[ordinal - 1] == 0 -> false,
                 !bind_owner(graph, graph_rows, boundaries, boundary_ids, ordinal, kind.value, target.value, declared[ordinal - 1]) -> false,
@@ -1724,7 +1761,8 @@ machine associations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine bind_owner(
         graph: @mutable ScalarGraph,
@@ -1738,7 +1776,7 @@ machine associations(
     ) -> bool8 {
         let index: u64 = ordinal -| 1;
         let slot: u64 = index -| graph.count;
-        transition {
+        let outcome: bool8 = match {
             ordinal > 0 && index < graph.count && kind == 1 && id == ordinal && index < graph_rows.length -> {
                 graph_rows[index].decl.
 
@@ -1751,7 +1789,8 @@ machine associations(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine boundary_owner(
@@ -1803,7 +1842,7 @@ machine check_rows(
     requires index <= bodies.length
     terminates by bodies.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == bodies.length -> {
             graph.process_exit_boundary_count = exits;
             true
@@ -1815,7 +1854,8 @@ machine check_rows(
             graph.process_exit_boundaries[exits] = bodies[index].boundary;
             check_rows(graph, graph_rows, rows, bodies, index + 1, exits + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine provider_matches(
@@ -1846,13 +1886,13 @@ machine link_calls(
     requires index <= sites.length
     terminates by sites.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == graph.call_count -> true,
         index == sites.length -> false,
         sites[index].boundary == 0 -> link_calls(graph, graph_rows, sites, rows, bodies, index + 1),
         _ -> {
             let slot: u64 = boundary_index(rows, sites[index].boundary, 0);
-            transition slot < bodies.length && slot < rows.length && sites[index].callee == 0 && !bodies[slot].is_process_exit {
+            match slot < bodies.length && slot < rows.length && sites[index].callee == 0 && !bodies[slot].is_process_exit {
                 false -> false,
                 true -> {
                     sites[index].callee = bodies[slot].callee;
@@ -1864,7 +1904,8 @@ machine link_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rows keep ascending machine IDs, also after closure selection. An
@@ -1907,13 +1948,13 @@ machine proof_plan(
     graph_rows: @mutable [GraphMachine]
 ) -> bool8 {
     let obligations: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-    transition {
+    let outcome: bool8 = match {
         !obligations.ok || obligations.value > 1 || !byte_is(bytes, cursor_position, 0) -> false,
         !count_is(bytes, cursor_position, count) || !plans(bytes, cursor_position, graph.count, 0) -> false,
         !count_is(bytes, cursor_position, 0) || !count_is(bytes, cursor_position, count) || !ordinals(bytes, cursor_position, graph.count, 0) -> false,
         _ -> {
             let owners: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
-            transition {
+            match {
                 !owners.ok || owners.value > count || (owners.value != 0) != (obligations.value == 1) -> false,
                 _ -> {
                     graph.obligation_owner_count = owners.value;
@@ -1921,7 +1962,8 @@ machine proof_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The publisher filters the ordered declaration roster to machines with
@@ -1936,12 +1978,12 @@ machine obligation_owners(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
             let owner: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             let ordinal: u64 = owner.value as u64;
-            transition {
+            match {
                 !owner.ok || owner.value <= previous || ordinal == 0 || ordinal > graph.count || ordinal > graph_rows.length -> false,
                 _ -> {
                     graph_rows[ordinal - 1].owns_obligations = true;
@@ -1949,7 +1991,8 @@ machine obligation_owners(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plans(
@@ -1961,16 +2004,17 @@ machine plans(
     requires row_index <= count
     terminates by count - row_index
 {
-    transition {
+    let outcome: bool8 = match {
         row_index == count -> true,
         row_index >= 4294967295u64 -> false,
         _ -> {
-            transition count_is(bytes, position, (row_index + 1) as u32) && empty_lists(bytes, position, 3) && byte_is(bytes, position, 1) {
+            match count_is(bytes, position, (row_index + 1) as u32) && empty_lists(bytes, position, 3) && byte_is(bytes, position, 1) {
                 true -> plans(bytes, position, count, row_index + 1),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ordinals(
@@ -1982,16 +2026,17 @@ machine ordinals(
     requires row_index <= count
     terminates by count - row_index
 {
-    transition {
+    let outcome: bool8 = match {
         row_index == count -> true,
         row_index >= 4294967295u64 -> false,
         _ -> {
-            transition count_is(bytes, position, (row_index + 1) as u32) {
+            match count_is(bytes, position, (row_index + 1) as u32) {
                 true -> ordinals(bytes, position, count, row_index + 1),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine summaries(
@@ -2007,7 +2052,7 @@ machine summaries(
     requires row_index <= graph.count
     terminates by graph.count - row_index
 {
-    transition {
+    let outcome: bool8 = match {
         row_index == graph.count -> true,
         row_index >= graph_rows.length || row_index >= 4294967295u64 -> false,
         !count_is(bytes, position, (row_index + 1u64) as u32) -> false,
@@ -2017,20 +2062,21 @@ machine summaries(
             let count: u64 = total_count.value as u64;
             let limit: u64 = sites.length;
             let end: u64 = first +| count;
-            transition {
+            match {
                 !total_count.ok || first > limit || count > limit - first || end < first -> false,
                 _ -> {
                     graph_rows[row_index].first_call = first;
                     graph_rows[row_index].call_count = count;
                     graph.call_count = end;
-                    transition summary_calls(bytes, position, graph, @graph_rows[..], sites, progress, boundary_ids, first, end) && count_is(bytes, position, 0) {
+                    match summary_calls(bytes, position, graph, @graph_rows[..], sites, progress, boundary_ids, first, end) && count_is(bytes, position, 0) {
                         true -> summaries(bytes, position, graph, graph_rows, sites, progress, boundary_ids, row_index + 1),
                         _ -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Bind every in-range ordinal, including the caller's own. Checking a
@@ -2049,7 +2095,7 @@ machine summary_calls(
     requires site_index <= end
     terminates by end - site_index
 {
-    transition {
+    let outcome: bool8 = match {
         site_index == end -> true,
         site_index >= sites.length || site_index >= progress.length || !count_is(bytes, position, 0) -> false,
         _ -> {
@@ -2057,7 +2103,7 @@ machine summary_calls(
             let ordinal: u64 = target.value as u64;
             let index: u64 = ordinal -| 1;
             let slot: u64 = index -| graph.count;
-            transition {
+            match {
                 !target.ok || ordinal == 0 || (index >= graph.count && slot >= boundary_ids.length) || !empty_lists(bytes, position, 3) -> false,
                 _ -> {
                     // An association identifies a logical boundary only. A
@@ -2079,7 +2125,8 @@ machine summary_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Root IDs are strictly ordered by the catalog. The entry must publish
@@ -2092,11 +2139,12 @@ machine closed_reach(
 ) -> bool8 {
     let count: u64 = envelope.service_reach_count;
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: envelope.service_reach_start };
-    transition {
+    let outcome: bool8 = match {
         count > roots.length || (entry && count != roots.length) -> false,
         count == 0 -> true,
         _ -> count <= 4294967295 && count_is(bytes, @mutable position, count as u32) && subset(bytes, @mutable position, roots, 0, count)
-    }
+    };
+    outcome
 
     machine subset(
         bytes: @[u8],
@@ -2108,17 +2156,18 @@ machine closed_reach(
         requires index <= roots.length
         terminates by left
     {
-        transition left == 0 {
+        let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
                 let service: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, position);
                 let at: u64 = seek(roots, index, service.value);
-                transition service.ok && at < roots.length {
+                match service.ok && at < roots.length {
                     false -> false,
                     true -> subset(bytes, position, roots, at + 1, left - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seek(
@@ -2184,11 +2233,12 @@ public machine valid_service_parents(
         requires outer_start <= outer_end && outer_end <= parents.length && inner_at <= inner_end && inner_end <= parents.length
         terminates by inner_end - inner_at
     {
-        transition {
+        let outcome: bool8 = match {
             inner_at == inner_end -> true,
             !has_parent(parents, outer_start, outer_end, parents[inner_at]) -> false,
             _ -> contains_all(parents, outer_start, outer_end, inner_at + 1u64, inner_end)
-        }
+        };
+        outcome
     }
 
     machine check_row_parents(
@@ -2202,18 +2252,18 @@ public machine valid_service_parents(
         requires row_start <= at && at <= row_end && row_end <= parents.length
         terminates by row_end - at
     {
-        transition {
+        let outcome: bool8 = match {
             at == row_end -> true,
             parents[at] == self_id -> false,
             _ -> {
                 let slot: u64 = find_service(services, parents[at], 0u64);
-                transition slot >= services.length {
+                match slot >= services.length {
                     true -> false,
                     false -> {
                         let p_start: u64 = services[slot].parents_start;
                         let p_count: u64 = services[slot].parents_count;
                         let p_end: u64 = p_start +| p_count;
-                        transition p_start <= parents.length && p_count <= parents.length - p_start && p_start <= p_end && p_end <= parents.length {
+                        match p_start <= parents.length && p_count <= parents.length - p_start && p_start <= p_end && p_end <= parents.length {
                             false -> false,
                             true ->
                                 match contains_all(parents, row_start, row_end, p_start, p_end) {
@@ -2224,7 +2274,8 @@ public machine valid_service_parents(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_rows(
@@ -2235,14 +2286,14 @@ public machine valid_service_parents(
         requires index <= services.length
         terminates by services.length - index
     {
-        transition index == services.length {
+        let outcome: bool8 = match index == services.length {
             true -> true,
             false -> {
                 let row: |service_reach|::ServiceDeclarationRow = services[index];
                 let start: u64 = row.parents_start;
                 let count: u64 = row.parents_count;
                 let end: u64 = start +| count;
-                transition start <= parents.length && count <= parents.length - start && start <= end && end <= parents.length {
+                match start <= parents.length && count <= parents.length - start && start <= end && end <= parents.length {
                     false -> false,
                     true ->
                         match check_row_parents(services, parents, row.service_id, start, end, start) {
@@ -2251,7 +2302,8 @@ public machine valid_service_parents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2285,14 +2337,15 @@ public machine evaluation_reach(
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let length: u64 = count.value as u64;
     mutable names: [|prefix|::IdentitySlot; 128];
-    transition {
+    let outcome: bool8 = match {
         !count.ok -> false,
         length == 0 -> true,
         service_count > tables.services.length || length > names.length || length != envelope.service_reach_count || !count_is(bytes, @mutable ids, count.value) ->
             false,
         !service_names(bytes, @mutable position, @mutable names[..length], 0) -> false,
         _ -> matches(bytes, tables, identities, service_count, @mutable names[..length], @mutable ids, length)
-    }
+    };
+    outcome
 
     // Headers sort by text, envelopes by numeric service ID. Consume each
     // name once so a duplicate cannot stand in for a missing service.
@@ -2308,16 +2361,16 @@ public machine evaluation_reach(
         requires left <= names.length
         terminates by left
     {
-        transition left == 0 {
+        let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
                 let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, ids);
                 let key: u64 = service_identity(tables, id.value, service_count) as u64;
-                transition {
+                match {
                     !id.ok || key == 0 || key >= identities.length -> false,
                     _ -> {
                         let slot: u64 = find(bytes, @names[..left], identities[key], 0);
-                        transition slot < left {
+                        match slot < left {
                             false -> false,
                             true -> {
                                 names[slot] = names[left - 1];
@@ -2327,7 +2380,8 @@ public machine evaluation_reach(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find(
@@ -2339,12 +2393,13 @@ public machine evaluation_reach(
         requires index <= names.length
         terminates by names.length - index
     {
-        transition {
+        let outcome: u64 = match {
             index == names.length -> index,
             key.start < key.end && key.end <= bytes.length && key.end - key.start == names[index].end -| names[index].start && same(bytes, key.start, names[index].start, key.end - key.start) ->
                 index,
             _ -> find(bytes, names, key, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -2358,7 +2413,7 @@ public machine invoked_parameter(
     selected: bool8
 ) -> u64 {
     let services: u64 = contract.published_synchronous_entry_count;
-    transition {
+    let outcome: u64 = match {
         !selected && envelope.invocation_count != 0 -> 18446744073709551615u64,
         envelope.invocation_count == services -> 0,
         envelope.invocation_count != services +| 1 -> 18446744073709551615u64,
@@ -2367,14 +2422,14 @@ public machine invoked_parameter(
             let site: |ccat|::Invocation = |ccat|::read_invocation(@mutable reader, bytes);
             let start: u64 = contract.parameter_order_start;
             let end: u64 = contract.structural_parameters_start;
-            transition {
+            match {
                 site.status != |error|::CODEC_OK || site.tag != |ccat|::CALLABLE_INVOCATION_PARAMETER -> 18446744073709551615u64,
                 start >= end || end > bytes.length || site.operand >= contract.parameter_order_count -> 18446744073709551615u64,
                 _ -> {
                     let order: @[u8] = @bytes[start..end];
                     mutable position: |record|::WireReader;
                     let size: |record|::ReadU64Result = |record|::read_bounded_count(@mutable position, order, 1);
-                    transition {
+                    match {
                         size.status != |error|::CODEC_OK || size.value != contract.parameter_order_count || position.offset > order.length || order.length - position.offset != size.value ->
                             18446744073709551615u64,
                         _ -> scalar_lane(@order[position.offset..], site.operand, 0, 0)
@@ -2382,7 +2437,8 @@ public machine invoked_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Invocation positions include records. The signature reader compacts
     // scalar types in order, so the callable must use its scalar ordinal.
@@ -2396,7 +2452,7 @@ public machine invoked_parameter(
         requires index <= order.length && scalars <= index
         terminates by order.length - index
     {
-        transition {
+        let outcome: u64 = match {
             index >= order.length -> 18446744073709551615u64,
             index == position ->
                 match order[index] == |ccat|::PARAMETER_KIND_SCALAR {
@@ -2406,7 +2462,8 @@ public machine invoked_parameter(
             order[index] == |ccat|::PARAMETER_KIND_SCALAR -> scalar_lane(order, position, index + 1, scalars + 1),
             order[index] == |ccat|::PARAMETER_KIND_STRUCTURAL -> scalar_lane(order, position, index + 1, scalars),
             _ -> 18446744073709551615u64
-        }
+        };
+        outcome
     }
 }
 
@@ -2428,7 +2485,7 @@ machine bind_machines(
     requires index <= graph_rows.length
     terminates by graph_rows.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == graph.count -> true,
         index >= graph_rows.length -> false,
         _ -> {
@@ -2441,7 +2498,7 @@ machine bind_machines(
                 true -> owner - 1,
                 false -> machines.length
             };
-            transition slot < unoptimized_behavior.length && slot < machine_envelopes.length && slot < machines.length {
+            match slot < unoptimized_behavior.length && slot < machine_envelopes.length && slot < machines.length {
                 false -> false,
                 true -> {
                     let behavior: |providers|::UnoptimizedBehaviorRow = unoptimized_behavior[slot];
@@ -2450,7 +2507,7 @@ machine bind_machines(
                     let start: u64 = machines[slot].start;
                     let end: u64 = machines[slot].end;
                     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
-                    transition {
+                    match {
                         row.decl.machine != machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
                         !envelope.present || envelope.owner_id != row.decl.machine || !closed_reach(bytes, roots, owner == root, envelope.envelope) || invoked > row.decl.parameter_count || invoked > machines[slot].contract.scalar_parameter_count || envelope.envelope.suspends || envelope.envelope.blocks != row.decl.may_block || machines[slot].contract.published_may_block != row.decl.may_block || envelope.envelope.termination_premise_count != 0 ->
                             false,
@@ -2502,7 +2559,8 @@ machine bind_machines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_process_exit_boundary(
@@ -2535,11 +2593,11 @@ machine behavior_rows(
     requires site_index <= end && machine_row < graph_rows.length
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> (site_index == end),
         _ -> {
             let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, position);
-            transition {
+            match {
                 !tag.ok -> false,
                 tag.value == 0 || tag.value == 1 -> {
                     let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, position);
@@ -2547,12 +2605,12 @@ machine behavior_rows(
                     let decoded: |invocations|::ReadInvocationSiteResult = |invocations|::decode_invocation_site(@mutable reader, bytes);
                     position.offset = reader.offset;
                     let id: u64 = decoded.value.identity;
-                    transition {
+                    match {
                         !block.ok || block.value == 0 || decoded.status != |error|::CODEC_OK || id == 0 -> false,
                         tag.value == 1 && decoded.value.tag == |invocations|::ISITE_EXTERNAL_COMPLETION -> {
                             let target_boundary: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, position);
                             let exit_slot: u64 = graph.external_exit_count;
-                            transition target_boundary.ok && has_process_exit_boundary(graph, @graph_rows[..], target_boundary.value, 0) && exit_slot < graph.exit_edges.length {
+                            match target_boundary.ok && has_process_exit_boundary(graph, @graph_rows[..], target_boundary.value, 0) && exit_slot < graph.exit_edges.length {
                                 false -> false,
                                 true -> {
                                     match graph_rows[machine_row].exit_edge_count == 0 {
@@ -2576,7 +2634,7 @@ machine behavior_rows(
                                 false -> site.callee
                             };
                             let edge: bool8 = decoded.value.tag == |invocations|::ISITE_INVOKE_NO_NORMAL;
-                            transition {
+                            match {
                                 (tag.value == 1) != (site.boundary != 0) || target == 0 || !id_is(bytes, position, target) -> false,
                                 edge && site.boundary != 0 -> false,
                                 !edge && decoded.value.tag != |invocations|::ISITE_OPERATION -> false,
@@ -2599,7 +2657,7 @@ machine behavior_rows(
                 tag.value == 3 -> {
                     let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, position);
                     let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, position);
-                    transition block.ok && block.value != 0 && cause.ok && cause.value <= 1 {
+                    match block.ok && block.value != 0 && cause.ok && cause.value <= 1 {
                         true -> behavior_rows(bytes, position, graph, graph_rows, sites, machine_row, site_index, end, remaining - 1),
                         _ -> false
                     }
@@ -2607,7 +2665,8 @@ machine behavior_rows(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Structural domain IDs and scalar qualification IDs have separate number
@@ -2632,18 +2691,19 @@ public machine index_primitive_domains(
         requires remaining <= rows.domains.length
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let slot: u64 = remaining - 1;
                 rows.domains[slot].primitive_domain = 0;
                 rows.domains[slot].primitive_storage = 0;
-                transition !bind_storage(bytes, types, domains, @mutable rows.domains[slot], domains.length) {
+                match !bind_storage(bytes, types, domains, @mutable rows.domains[slot], domains.length) {
                     true -> false,
                     false -> bind_domains(bytes, types, domains, rows, slot)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bind_storage(
@@ -2656,12 +2716,12 @@ public machine index_primitive_domains(
         requires remaining <= domains.length
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let row: |domains|::StructuralDomainRow = domains[remaining - 1];
                 let index: u64 = |structural|::structural_type_position(types, row.carrier);
-                transition {
+                match {
                     row.semantic_domain == 0 || row.semantic_domain != scalar.semantic_domain || index >= types.length ->
                         bind_storage(bytes, types, domains, scalar, remaining - 1),
                     !|body|::same_type(|body|::admitted_type(scalar.carrier), |body|::admitted_type(|records|::scalar_type(bytes, @types[index], types[index].header.declaration_identity == 0))) ->
@@ -2676,6 +2736,7 @@ public machine index_primitive_domains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

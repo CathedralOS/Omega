@@ -119,7 +119,8 @@ public machine partition_bound_entries(
     requires static_parameter_count <= required_parameters.length
     requires static_parameter_count <= supplied_parameters.length
     ensures result.substitution_count <= substitutions.length
-    ensures result.correspondence_count <= corresponding_parameters.length {
+    ensures result.correspondence_count <= corresponding_parameters.length
+{
     let after_bound: PartitionedBindings = partition_bound_loop(bound_entries, bound_count, 0u64, substitutions, 0u64, corresponding_parameters, 0u64, false);
     append_parameter_correspondences_loop(
         required_parameters,
@@ -148,8 +149,9 @@ machine partition_bound_loop(
     requires correspondence_count <= corresponding_parameters.length
     ensures result.substitution_count <= substitutions.length
     ensures result.correspondence_count <= corresponding_parameters.length
-    terminates by bound_count - binding_index {
-    transition binding_index < bound_count {
+    terminates by bound_count - binding_index
+{
+    let outcome: PartitionedBindings = match binding_index < bound_count {
         false -> PartitionedBindings {
                 substitution_count: substitution_count,
                 correspondence_count: correspondence_count,
@@ -220,7 +222,8 @@ machine partition_bound_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_parameter_correspondences_loop(
@@ -239,8 +242,9 @@ machine append_parameter_correspondences_loop(
     requires correspondence_count <= corresponding_parameters.length
     ensures result.substitution_count == substitution_count
     ensures result.correspondence_count <= corresponding_parameters.length
-    terminates by static_parameter_count - parameter_index {
-    transition parameter_index < static_parameter_count {
+    terminates by static_parameter_count - parameter_index
+{
+    let outcome: PartitionedBindings = match parameter_index < static_parameter_count {
         false -> PartitionedBindings {
                 substitution_count: substitution_count,
                 correspondence_count: correspondence_count,
@@ -276,7 +280,8 @@ machine append_parameter_correspondences_loop(
                         true
                     )
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `properties_match` in `callable_binder.rs`:
@@ -290,16 +295,18 @@ public machine type_parameter_properties_match(
     application_multiplicities: @[u8],
     application_count: u64
 ) -> bool8
-    requires application_count <= application_multiplicities.length {
+    requires application_count <= application_multiplicities.length
+{
     let demands_stronger: bool8 = required_multiplicity == MULTIPLICITY_AFFINE && supplied_multiplicity == MULTIPLICITY_UNRESTRICTED;
-    match demands_stronger {
+    let outcome: bool8 = match demands_stronger {
         false -> true,
         true ->
             match has_finite_applications {
                 false -> false,
                 true -> all_applications_match_multiplicity_loop(application_multiplicities, application_count, 0u64, supplied_multiplicity)
             }
-    }
+    };
+    outcome
 }
 
 machine all_applications_match_multiplicity_loop(
@@ -309,15 +316,17 @@ machine all_applications_match_multiplicity_loop(
     expected_multiplicity: u8
 ) -> bool8
     requires application_index <= application_count, application_count <= application_multiplicities.length
-    terminates by application_count - application_index {
-    transition application_index < application_count {
+    terminates by application_count - application_index
+{
+    let outcome: bool8 = match application_index < application_count {
         false -> true,
         true ->
             match application_multiplicities[application_index] == expected_multiplicity {
                 false -> false,
                 true -> all_applications_match_multiplicity_loop(application_multiplicities, application_count, application_index + 1u64, expected_multiplicity)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `admits_types_only` in `callable_binder.rs`:
@@ -329,8 +338,9 @@ public machine contract_admits_types_only(
     fact_count: u64,
     expression_node_kinds: @[u8]
 ) -> bool8
-    requires fact_count <= facts.length {
-    match fact_count == 0u64 {
+    requires fact_count <= facts.length
+{
+    transition fact_count == 0u64 {
         true -> false,
         false -> check_facts_types_only_loop(facts, fact_count, 0u64, expression_node_kinds)
     }
@@ -343,8 +353,9 @@ machine check_facts_types_only_loop(
     expression_node_kinds: @[u8]
 ) -> bool8
     requires fact_index <= fact_count, fact_count <= facts.length
-    terminates by fact_count - fact_index {
-    transition fact_index < fact_count {
+    terminates by fact_count - fact_index
+{
+    let outcome: bool8 = match fact_index < fact_count {
         false -> true,
         true -> {
             let fact: ExpressionSubtreeRow = facts[fact_index];
@@ -357,7 +368,8 @@ machine check_facts_types_only_loop(
                 true -> check_facts_types_only_loop(facts, fact_count, fact_index + 1u64, expression_node_kinds)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_nodes_types_only_loop(
@@ -369,8 +381,9 @@ machine check_nodes_types_only_loop(
     requires node_offset <= expression_node_kinds.length
     requires node_count <= expression_node_kinds.length - node_offset
     requires node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index < node_count {
+    terminates by node_count - node_index
+{
+    let outcome: bool8 = match node_index < node_count {
         false -> true,
         true -> {
             let kind: u8 = expression_node_kinds[node_offset + node_index];
@@ -380,7 +393,8 @@ machine check_nodes_types_only_loop(
                 true -> check_nodes_types_only_loop(expression_node_kinds, node_offset, node_count, node_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve a canonical carrier type under `substitutions` or `corresponding_parameters`,
@@ -394,7 +408,8 @@ machine resolve_carrier_identity(
     correspondence_count: u64
 ) -> u64
     requires substitution_count <= substitutions.length
-    requires correspondence_count <= corresponding_parameters.length {
+    requires correspondence_count <= corresponding_parameters.length
+{
     let substituted: u64 = match is_required_side {
         true -> lookup_substitution_loop(substitutions, substitution_count, 0u64, carrier_type_id),
         false -> carrier_type_id
@@ -408,8 +423,9 @@ machine lookup_substitution_loop(
     substitution_index: u64,
     target_symbol: u64
 ) -> u64
-    requires substitution_index <= substitution_count, substitution_count <= substitutions.length {
-    match substitution_index == 0u64 && substitution_count > 0u64 {
+    requires substitution_index <= substitution_count, substitution_count <= substitutions.length
+{
+    let outcome: u64 = match substitution_index == 0u64 && substitution_count > 0u64 {
         true ->
             match target_symbol > 0u64 && target_symbol - 1u64 < substitution_count && substitutions[target_symbol - 1u64].left_symbol == target_symbol {
                 true -> substitutions[target_symbol - 1u64].right_symbol,
@@ -432,7 +448,8 @@ machine lookup_substitution_loop(
                     }
             },
         false -> scan(substitutions, substitution_count, substitution_index, target_symbol)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[SymbolPair],
@@ -441,8 +458,9 @@ machine lookup_substitution_loop(
         wanted: u64
     ) -> u64
         requires position <= limit, limit <= rows.length
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position < limit {
             false -> wanted,
             true -> {
                 let pair: SymbolPair = rows[position];
@@ -451,7 +469,8 @@ machine lookup_substitution_loop(
                     false -> scan(rows, limit, position + 1u64, wanted)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -462,8 +481,9 @@ machine lookup_correspondence_tag_loop(
     target_symbol: u64,
     is_required_side: bool8
 ) -> u64
-    requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length {
-    match correspondence_index == 0u64 && correspondence_count > 0u64 {
+    requires correspondence_index <= correspondence_count, correspondence_count <= corresponding_parameters.length
+{
+    let outcome: u64 = match correspondence_index == 0u64 && correspondence_count > 0u64 {
         true -> {
             let first_pair: SymbolPair = corresponding_parameters[0u64];
             let first_sym: u64 = match is_required_side {
@@ -492,7 +512,8 @@ machine lookup_correspondence_tag_loop(
             }
         },
         false -> scan(corresponding_parameters, correspondence_count, correspondence_index, target_symbol, is_required_side)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[SymbolPair],
@@ -502,8 +523,9 @@ machine lookup_correspondence_tag_loop(
         required_side: bool8
     ) -> u64
         requires position <= limit, limit <= rows.length
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position < limit {
             false -> wanted,
             true -> {
                 let pair: SymbolPair = rows[position];
@@ -516,7 +538,8 @@ machine lookup_correspondence_tag_loop(
                     false -> scan(rows, limit, position + 1u64, wanted, required_side)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -540,8 +563,9 @@ public machine compare_static_parameters(
     requires supplied_count <= supplied_parameters.length
     requires substitution_count <= substitutions.length
     requires correspondence_count <= corresponding_parameters.length
-    requires application_count <= application_multiplicities.length {
-    match all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
+    requires application_count <= application_multiplicities.length
+{
+    let outcome: StaticParameterCheckOutcome = match all_required_parameters_standard_loop(required_parameters, required_count, 0u64) {
         false -> StaticParameterCheckOutcome {
                 verdict: VERDICT_UNSERVED_FULL_INTERFACE,
                 carrier_binders_built: false,
@@ -570,7 +594,8 @@ public machine compare_static_parameters(
                         false
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine all_required_parameters_standard_loop(
@@ -579,8 +604,9 @@ machine all_required_parameters_standard_loop(
     parameter_index: u64
 ) -> bool8
     requires parameter_index <= required_count, required_count <= required_parameters.length
-    terminates by required_count - parameter_index {
-    transition parameter_index < required_count {
+    terminates by required_count - parameter_index
+{
+    let outcome: bool8 = match parameter_index < required_count {
         false -> true,
         true -> {
             let kind: u8 = required_parameters[parameter_index].kind;
@@ -590,7 +616,8 @@ machine all_required_parameters_standard_loop(
                 true -> all_required_parameters_standard_loop(required_parameters, required_count, parameter_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_static_parameters_loop(
@@ -613,8 +640,9 @@ machine compare_static_parameters_loop(
     requires substitution_count <= substitutions.length
     requires correspondence_count <= corresponding_parameters.length
     requires application_count <= application_multiplicities.length
-    terminates by parameter_count - parameter_index {
-    transition parameter_index < parameter_count {
+    terminates by parameter_count - parameter_index
+{
+    let outcome: StaticParameterCheckOutcome = match parameter_index < parameter_count {
         false -> StaticParameterCheckOutcome {
                 verdict: VERDICT_OK,
                 carrier_binders_built: carrier_binders_built,
@@ -723,7 +751,8 @@ machine compare_static_parameters_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Cheap-first preflight gate mirroring `binder_shape`:
@@ -736,8 +765,9 @@ public machine classify_binder_shape_preflight(
     required_count: u64,
     supplied_static_count: u64
 ) -> u8
-    requires required_count <= required_parameters.length {
-    match binder.has_conformance_bounds || binder.has_native_callback_params || !all_required_parameters_standard_loop(
+    requires required_count <= required_parameters.length
+{
+    let outcome: u8 = match binder.has_conformance_bounds || binder.has_native_callback_params || !all_required_parameters_standard_loop(
             required_parameters,
             required_count,
             0u64
@@ -756,7 +786,8 @@ public machine classify_binder_shape_preflight(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Complete structural callback binder judgment mirroring `satisfies_binder`.
@@ -766,7 +797,7 @@ public machine evaluate_callable_binder(
     static_parameter_verdict: u8,
     has_unproved_requires: bool8
 ) -> u8 {
-    match {
+    transition {
         binder.has_invokes || binder.reaches_closed -> VERDICT_UNSERVED_FULL_INTERFACE,
         binder.has_conformance_bounds || binder.has_native_callback_params -> VERDICT_UNSERVED_FULL_INTERFACE,
         callback.has_conformance_bounds -> VERDICT_REJECT_STATIC_PARAMETERS,
@@ -806,7 +837,7 @@ public data PolymorphicCallableRedirect [copy] {
 public machine validate_const_callable_binder_arity(
     input: ConstCallableArityInput
 ) -> u8 {
-    match (input.supplied_static_arg_count != input.expected_static_param_count) {
+    let outcome: u8 = match (input.supplied_static_arg_count != input.expected_static_param_count) {
         true -> VERDICT_REJECT_STATIC_PARAMETERS,
         false ->
             match (input.callback_static_param_count != input.expected_static_param_count) {
@@ -817,7 +848,8 @@ public machine validate_const_callable_binder_arity(
                         false -> VERDICT_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24021` Stage 04 polymorphic callable parameter redirection and
@@ -830,7 +862,7 @@ public machine plan_polymorphic_callable_redirect(
     has_conformance_owner: bool8
 ) -> PolymorphicCallableRedirect {
     let can_redirect: bool8 = callee_is_callable_param && bound_machine_valid && bound_machine_symbol != 0u64;
-    match can_redirect {
+    transition can_redirect {
         false ->
             PolymorphicCallableRedirect {
                 redirected: false,
@@ -874,8 +906,9 @@ public data RequirementBindingInput [copy] {
 public machine validate_requirement_binding_static_arg(
     input: RequirementBindingInput
 ) -> u8
-    reaches none {
-    match input.argument_kind {
+    reaches none
+{
+    let outcome: u8 = match input.argument_kind {
         0u8 -> VERDICT_OK,
         1u8 -> VERDICT_OK,
         2u8 ->
@@ -884,7 +917,8 @@ public machine validate_requirement_binding_static_arg(
                 false -> VERDICT_REJECT_STATIC_PARAMETERS
             },
         _ -> VERDICT_REJECT_UNKNOWN_STATIC_ARG
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24198` Stage 04 `static_arguments.rs`: keep `const`-parameter
@@ -895,8 +929,9 @@ public machine should_preserve_machine_spec_symbol(
     argument_is_machine: bool8,
     shares_builtin_type_spelling: bool8
 ) -> bool8
-    reaches none {
-    match parameter_kind {
+    reaches none
+{
+    transition parameter_kind {
         1u8 -> argument_is_machine,
         _ -> false
     }
@@ -910,15 +945,17 @@ public machine classify_requirement_binding_evidence(
     active_depth: u64,
     generic_ceiling: u64
 ) -> u8
-    reaches none {
-    match argument_kind == STATIC_ARG_KIND_REQUIREMENT_BINDING {
+    reaches none
+{
+    let outcome: u8 = match argument_kind == STATIC_ARG_KIND_REQUIREMENT_BINDING {
         false -> EVIDENCE_STATUS_OPEN,
         true ->
             match active_depth < generic_ceiling {
                 true -> EVIDENCE_STATUS_CLOSED,
                 false -> EVIDENCE_STATUS_EXCEEDED_CEILING
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24198` Stage 05 `side_table_lowering.rs`:
@@ -929,8 +966,9 @@ public machine validate_callback_service_ceiling(
     declares_explicit_reaches_none: bool8,
     callee_has_nonempty_service_ceiling: bool8
 ) -> u8
-    reaches none {
-    match declares_explicit_reaches_none && callee_has_nonempty_service_ceiling {
+    reaches none
+{
+    transition declares_explicit_reaches_none && callee_has_nonempty_service_ceiling {
         true -> VERDICT_REJECT_SERVICE_CEILING,
         false -> VERDICT_OK
     }
@@ -955,15 +993,17 @@ public machine validate_callback_contract_query_context(
     is_requires_query: bool8,
     owner_is_const_generic_binder: bool8
 ) -> u8
-    reaches none {
-    match (!in_contract_clause) {
+    reaches none
+{
+    let outcome: u8 = match (!in_contract_clause) {
         true -> QUERY_CONTEXT_OUTSIDE_CONTRACT,
         false ->
             match (is_requires_query && owner_is_const_generic_binder) {
                 true -> QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER,
                 false -> QUERY_CONTEXT_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24205` Stage 05 `declarations/signatures.rs`:
@@ -974,8 +1014,9 @@ public machine resolve_callback_termination_guarantee(
     is_private_tentative_wrapper: bool8,
     published_termination: u8
 ) -> u8
-    reaches none {
-    match has_unmet_termination_premise || is_private_tentative_wrapper {
+    reaches none
+{
+    transition has_unmet_termination_premise || is_private_tentative_wrapper {
         true -> TERMINATION_NONE,
         false -> published_termination
     }
@@ -994,15 +1035,17 @@ public machine check_binder_crash_and_effect_dependencies(
     callback_suspends: bool8,
     callback_blocks: bool8
 ) -> u8
-    reaches none {
-    match ((callback_causes_trap && !binder_allows_trap) || (callback_causes_abort && !binder_allows_abort)) {
+    reaches none
+{
+    let outcome: u8 = match ((callback_causes_trap && !binder_allows_trap) || (callback_causes_abort && !binder_allows_abort)) {
         true -> VERDICT_REJECT_CRASHES_NONE,
         false ->
             match ((callback_suspends && !binder_suspends) || (callback_blocks && !binder_blocks)) {
                 true -> VERDICT_REJECT_EFFECTS,
                 false -> VERDICT_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24205` Stage 05 opaque `F::ensures(...)` result relations and
@@ -1013,8 +1056,9 @@ public machine validate_callback_result_relation_access(
     base_overwritten_on_entry: bool8,
     index_within_borrow_bounds: bool8
 ) -> u8
-    reaches none {
-    match (!in_contract_clause) {
+    reaches none
+{
+    let outcome: u8 = match (!in_contract_clause) {
         true -> RESULT_REL_OUTSIDE_CONTRACT,
         false ->
             match (base_overwritten_on_entry) {
@@ -1025,7 +1069,8 @@ public machine validate_callback_result_relation_access(
                         false -> RESULT_REL_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- #24236 Nested generic reflection queries and package witness callables ---
@@ -1044,7 +1089,8 @@ public machine preserve_machine_signature_over_package_witness(
     expected_mentions_witness_reference: bool8,
     expected_mentions_nested_witness_identity: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     has_package_schemas && (expected_mentions_direct_witness || expected_mentions_witness_reference || expected_mentions_nested_witness_identity)
 }
 
@@ -1058,8 +1104,9 @@ public machine resolve_nested_generic_reflection_arg(
     spec_type_arg_present: bool8,
     is_builtin_type_spelling: bool8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         recursion_depth >= max_depth -> REFLECTION_ARG_DEPTH_EXCEEDED,
         matches_enclosing_type_param && spec_type_arg_present -> REFLECTION_ARG_OK,
         matches_enclosing_type_param && !spec_type_arg_present -> REFLECTION_ARG_UNRESOLVED,
@@ -1089,7 +1136,8 @@ public data PureCallbackContractInput [copy] {
 public machine is_pure_indirect_callback_contract(
     input: PureCallbackContractInput
 ) -> bool8
-    reaches none {
+    reaches none
+{
     input.guarantees_termination && !input.has_termination_premises && !input.blocks && !input.suspends && !input.reaches_any_service && !input.invokes_any_service
         && !input.declares_recoverable_trap && !input.touches_linear_sync_token
 }
@@ -1102,8 +1150,9 @@ public machine boundary_scalar_storage_admitted(
     present_in_owned_activation: bool8,
     present_in_published_callables: bool8
 ) -> bool8
-    reaches none {
-    match is_callable_scalar {
+    reaches none
+{
+    transition is_callable_scalar {
         true -> present_in_published_callables,
         false -> present_in_owned_activation
     }
@@ -1118,8 +1167,9 @@ public machine promote_wrapper_termination_from_premise(
     has_ranking_subjects: bool8,
     has_discharged_terminates_premise: bool8
 ) -> u8
-    reaches none {
-    match has_terminates_guarantee || has_ranking_subjects || has_discharged_terminates_premise {
+    reaches none
+{
+    transition has_terminates_guarantee || has_ranking_subjects || has_discharged_terminates_premise {
         true -> TERMINATION_UNCONDITIONAL,
         false -> TERMINATION_NONE
     }

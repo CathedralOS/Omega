@@ -15,8 +15,9 @@ public trait Stage06EffectsTests {
 machine fail_if(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {
             crash Trap;
         },
@@ -26,7 +27,8 @@ machine fail_if(
 
 public machine test_service_row_validation_and_parent_closure()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Services 1, 2 (parent: 1), 3 (parents: 1, 2).
     let services: [|ceil|::ServiceDeclRow; 3] = [
         |ceil|::ServiceDeclRow { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
@@ -54,7 +56,8 @@ public machine test_service_row_validation_and_parent_closure()
 
 public machine test_ceiling_axis_excess_checking()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ceiling: [u64; 3] = [1u64, 3u64, 7u64];
     let within: [u64; 2] = [1u64, 7u64];
     let excess: [u64; 3] = [1u64, 4u64, 9u64];
@@ -145,7 +148,8 @@ public machine test_ceiling_axis_excess_checking()
 
 public machine test_crash_goal_composition_and_route_lookup()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unless + Truth -> Truth; Unless + Falsehood -> completes; Unless + Clause -> Disjunction.
     let u_t: |crsh|::ComposedGoal = |crsh|::compose_crash_goal(|crsh|::GUARD_UNLESS, |crsh|::PROP_CLAUSE, 10u64, 0u64, |crsh|::PROP_TRUTH, 0u64);
     fail_if(u_t.kind != |crsh|::PROP_TRUTH);
@@ -190,7 +194,8 @@ public machine test_crash_goal_composition_and_route_lookup()
 
 public machine test_static_reach_validation_fast_path_and_refinements()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|sreach|::MachineMetaRow; 2] = [
         |sreach|::MachineMetaRow {
             id: 1u64,
@@ -365,7 +370,8 @@ public machine test_static_reach_validation_fast_path_and_refinements()
 
 public machine test_wired_all_stage06_effects_entrypoints()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_svcs: [|ceil|::ServiceDeclRow; 0] = [];
     fail_if(|entry|::stage06_effects_find_service_decl(@no_svcs[..], 0u64, 1u64) != 0u64);
 
@@ -410,8 +416,9 @@ machine fill_72_app_children(
 )
     requires args.length >= 73u64
     requires index <= 72u64
-    terminates by 72u64 - index {
-    transition index < 72u64 {
+    terminates by 72u64 - index
+{
+    match index < 72u64 {
         false -> {},
         true -> {
             args[1u64 + index] = |sreach|::StaticAppArgRow {
@@ -424,12 +431,13 @@ machine fill_72_app_children(
             };
             fill_72_app_children(args, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|sreach|::MachineMetaRow; 2] = [
         |sreach|::MachineMetaRow {
             id: 1u64,
@@ -585,7 +593,8 @@ public machine test_static_reach_into_beyond_64_pending_and_fail_closed()
 
 public machine test_ceilings_unsorted_and_crashes_large_path_parts()
     satisfies Stage06EffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Negative twin: unsorted or duplicate ceiling row must fail closed.
     let unsorted_ceiling: [u64; 3] = [3u64, 1u64, 7u64];
     let dup_ceiling: [u64; 2] = [2u64, 2u64];

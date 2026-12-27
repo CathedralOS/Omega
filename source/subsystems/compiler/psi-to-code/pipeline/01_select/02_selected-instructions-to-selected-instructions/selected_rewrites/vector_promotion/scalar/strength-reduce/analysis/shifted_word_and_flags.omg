@@ -124,7 +124,7 @@ public machine empty_word_fold(
 machine condition_reader_bits(
     condition_class: u8
 ) -> u8 {
-    match condition_class == COND_EQUAL || condition_class == COND_NOT_EQUAL {
+    let outcome: u8 = match condition_class == COND_EQUAL || condition_class == COND_NOT_EQUAL {
         true -> FLAG_READ_NONE,
         false -> {
             match condition_class == COND_SIGNED_REL {
@@ -137,7 +137,8 @@ machine condition_reader_bits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine observe_flags_step(
@@ -146,8 +147,9 @@ machine observe_flags_step(
     accumulated_readers: u8
 ) -> FlagObservationSummary
     requires effect_index <= effects.length
-    terminates by effects.length - effect_index {
-    transition (effect_index < effects.length) {
+    terminates by effects.length - effect_index
+{
+    let outcome: FlagObservationSummary = match (effect_index < effects.length) {
         false -> FlagObservationSummary { reader_bits: accumulated_readers, passes_through: true },
         true -> {
             let effect: FlagInstructionEffect = effects[effect_index];
@@ -160,7 +162,8 @@ machine observe_flags_step(
                 false -> observe_flags_step(effects, effect_index + 1u64, next_readers)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `shifted_flags::observations`.
@@ -168,7 +171,8 @@ public machine observe_flag_readers(
     effects: @[FlagInstructionEffect],
     start_index: u64
 ) -> FlagObservationSummary
-    requires start_index <= effects.length {
+    requires start_index <= effects.length
+{
     observe_flags_step(effects, start_index, FLAG_READ_NONE)
 }
 
@@ -179,8 +183,9 @@ machine blocks_are_dense_indexed(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition (block_index < blocks.length) {
+    blocks.length - block_index
+{
+    let outcome: bool8 = match (block_index < blocks.length) {
         false -> true,
         true -> {
             match (blocks[block_index].block_id as u64) != block_index {
@@ -188,7 +193,8 @@ machine blocks_are_dense_indexed(
                 false -> blocks_are_dense_indexed(blocks, block_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_u8_entries(
@@ -197,14 +203,15 @@ machine fill_u8_entries(
     fill_value: u8
 )
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index {
-    transition (entry_index < entries.length) {
+    terminates by entries.length - entry_index
+{
+    match (entry_index < entries.length) {
         false -> {},
         true -> {
             entries[entry_index] = fill_value;
             fill_u8_entries(entries, entry_index + 1u64, fill_value)
         }
-    }
+    };
 }
 
 machine seed_flag_entries(
@@ -215,8 +222,9 @@ machine seed_flag_entries(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition (block_index < blocks.length) {
+    blocks.length - block_index
+{
+    match (block_index < blocks.length) {
         false -> {},
         true -> {
             let block: FlagBlockSummary = blocks[block_index];
@@ -252,7 +260,7 @@ machine seed_flag_entries(
             };
             seed_flag_entries(blocks, entries, block_index + 1u64)
         }
-    }
+    };
 }
 
 machine propagate_flag_users_round(
@@ -264,8 +272,9 @@ machine propagate_flag_users_round(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition (block_index < blocks.length) {
+    blocks.length - block_index
+{
+    let outcome: bool8 = match (block_index < blocks.length) {
         false -> changed,
         true -> {
             let block: FlagBlockSummary = blocks[block_index];
@@ -300,7 +309,8 @@ machine propagate_flag_users_round(
             };
             propagate_flag_users_round(blocks, entries, block_index + 1u64, next_changed)
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_flag_users_loop(
@@ -308,8 +318,9 @@ machine propagate_flag_users_loop(
     entries: @mutable [u8],
     remaining_rounds: u64
 )
-    terminates by remaining_rounds {
-    transition (remaining_rounds > 0u64) {
+    terminates by remaining_rounds
+{
+    match (remaining_rounds > 0u64) {
         false -> {},
         true -> {
             let changed: bool8 = propagate_flag_users_round(blocks, entries, 0u64, false);
@@ -318,7 +329,7 @@ machine propagate_flag_users_loop(
                 true -> propagate_flag_users_loop(blocks, entries, remaining_rounds - 1u64)
             }
         }
-    }
+    };
 }
 
 // 1:1 port of `FlagUsers::new`: checks dense block IDs up front (filling UNKNOWN if sparse),
@@ -336,7 +347,7 @@ public machine compute_flag_users(
             let max_rounds: u64 = blocks.length;
             propagate_flag_users_loop(blocks, entries, max_rounds);
         }
-    }
+    };
 }
 
 // 1:1 port of `FlagUsers::allows_test`.
@@ -370,7 +381,7 @@ public machine resolve_word_shift_direction(
     shift_amount: u8
 ) -> u8 {
     let valid_direction: bool8 = direction == SHIFT_DIR_LEFT || direction == SHIFT_DIR_RIGHT_UNSIGNED || direction == SHIFT_DIR_RIGHT_SIGNED;
-    match !valid_direction || shift_amount >= 32u8 {
+    let outcome: u8 = match !valid_direction || shift_amount >= 32u8 {
         true -> SHIFT_DIR_NONE,
         false -> {
             match shift_amount == 0u8 || direction == SHIFT_DIR_LEFT {
@@ -391,14 +402,15 @@ public machine resolve_word_shift_direction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine instruction_defines_register(
     inst: WordInstruction,
     register_id: u32
 ) -> bool8 {
-    match inst.kind == INST_COMPARE_I64 || inst.kind == INST_COMPARE_I64_ZERO {
+    let outcome: bool8 = match inst.kind == INST_COMPARE_I64 || inst.kind == INST_COMPARE_I64_ZERO {
         true -> false,
         false ->
             match inst.operand_count == 2u8 {
@@ -410,7 +422,8 @@ machine instruction_defines_register(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_definition_before(
@@ -421,8 +434,9 @@ machine find_definition_before(
 ) -> u64
     requires before_index <= instructions.length
     ensures result <= instructions.length
-    terminates by before_index {
-    transition (before_index > 0u64) {
+    terminates by before_index
+{
+    let outcome: u64 = match (before_index > 0u64) {
         false -> instructions.length,
         true -> {
             let probe: u64 = before_index - 1u64;
@@ -435,7 +449,8 @@ machine find_definition_before(
                 false -> find_definition_before(instructions, deleted, register_id, probe)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_single_def_use(
@@ -455,7 +470,8 @@ machine register_stable_in_range(
     start_index: u64,
     end_index: u64
 ) -> bool8
-    requires end_index <= instructions.length {
+    requires end_index <= instructions.length
+{
     let def_pos: u64 = find_definition_before(instructions, deleted, register_id, end_index);
     def_pos == instructions.length || def_pos < start_index
 }
@@ -466,8 +482,9 @@ machine range_has_barrier_or_crash(
     end_index: u64
 ) -> bool8
     requires probe_index <= end_index && end_index <= instructions.length
-    terminates by end_index - probe_index {
-    transition (probe_index < end_index) {
+    terminates by end_index - probe_index
+{
+    let outcome: bool8 = match (probe_index < end_index) {
         false -> false,
         true -> {
             match instructions[probe_index].is_call_barrier_or_crash {
@@ -475,7 +492,8 @@ machine range_has_barrier_or_crash(
                 false -> range_has_barrier_or_crash(instructions, probe_index + 1u64, end_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine position_can_move_to_end(
@@ -483,8 +501,9 @@ machine position_can_move_to_end(
     position: u32,
     end_index: u64
 ) -> bool8
-    requires end_index <= instructions.length {
-    match position == NO_POS {
+    requires end_index <= instructions.length
+{
+    let outcome: bool8 = match position == NO_POS {
         true -> true,
         false -> {
             let pos_u64: u64 = position as u64;
@@ -498,7 +517,8 @@ machine position_can_move_to_end(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `WordFolder::can_move`.
@@ -507,7 +527,8 @@ public machine word_fold_can_move(
     fold: WordFoldResult,
     end_index: u64
 ) -> bool8
-    requires end_index <= instructions.length {
+    requires end_index <= instructions.length
+{
     position_can_move_to_end(instructions, fold.removed_0, end_index) && position_can_move_to_end(instructions, fold.removed_1, end_index) && position_can_move_to_end(
         instructions,
         fold.removed_2,
@@ -524,9 +545,11 @@ public machine match_word_test_fold(
     pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length {
+    requires end_index < instructions.length
+{
     let cmp: WordInstruction = instructions[end_index];
-    match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8 && cmp.is_clean_row {
+    let outcome: WordFoldResult = match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64_ZERO && cmp.operand_count == 1u8
+            && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let tested_reg: u32 = cmp.operand_0;
@@ -573,7 +596,8 @@ public machine match_word_test_fold(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ShiftSourceMatch [copy] {
@@ -608,8 +632,9 @@ machine resolve_shift_source(
     register_id: u32,
     before_index: u64
 ) -> ShiftSourceMatch
-    requires before_index <= instructions.length {
-    match !is_single_def_use(register_id, defs, uses, pinned) {
+    requires before_index <= instructions.length
+{
+    let outcome: ShiftSourceMatch = match !is_single_def_use(register_id, defs, uses, pinned) {
         true -> no_shift_source(),
         false -> {
             let pos0: u64 = find_definition_before(instructions, deleted, register_id, before_index);
@@ -675,7 +700,8 @@ machine resolve_shift_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `WordFolder::compare`.
@@ -687,10 +713,11 @@ public machine match_word_compare_fold(
     pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length {
+    requires end_index < instructions.length
+{
     let cmp: WordInstruction = instructions[end_index];
-    match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8 && cmp.operand_0 != cmp.operand_1
-            && cmp.is_clean_row {
+    let outcome: WordFoldResult = match end_index < deleted.length && !deleted[end_index] && cmp.kind == INST_COMPARE_I64 && cmp.operand_count == 2u8
+            && cmp.operand_0 != cmp.operand_1 && cmp.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let rhs_shift: ShiftSourceMatch = resolve_shift_source(instructions, deleted, defs, uses, pinned, cmp.operand_1, end_index);
@@ -741,13 +768,14 @@ public machine match_word_compare_fold(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ring_alu_op_for_kind(
     inst: WordInstruction
 ) -> u8 {
-    match inst.kind == INST_ADD_I64 || inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
+    let outcome: u8 = match inst.kind == INST_ADD_I64 || inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
         true -> ALU_OP_ADD,
         false -> {
             match inst.kind == INST_SUB_I64 {
@@ -775,7 +803,8 @@ machine ring_alu_op_for_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_word_fold_pair(
@@ -793,8 +822,9 @@ machine try_word_fold_pair(
     fused_dir: u8,
     fused_shift: u8
 ) -> WordFoldResult
-    requires alu_pos < end_index && end_index < instructions.length {
-    match alu_pos >= 4294967295u64 {
+    requires alu_pos < end_index && end_index < instructions.length
+{
+    let outcome: WordFoldResult = match alu_pos >= 4294967295u64 {
         true -> empty_word_fold(),
         false -> {
             match already_fused {
@@ -872,7 +902,8 @@ machine try_word_fold_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `WordFolder::fold`.
@@ -884,9 +915,11 @@ public machine match_word_alu_fold(
     pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
-    requires end_index < instructions.length {
+    requires end_index < instructions.length
+{
     let end_inst: WordInstruction = instructions[end_index];
-    match end_index < deleted.length && !deleted[end_index] && end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8 && end_inst.is_clean_row {
+    let outcome: WordFoldResult = match end_index < deleted.length && !deleted[end_index] && end_inst.kind == INST_ZERO_EXTEND_U32 && end_inst.operand_count == 2u8
+            && end_inst.is_clean_row {
         false -> empty_word_fold(),
         true -> {
             let temp_reg: u32 = end_inst.operand_0;
@@ -948,7 +981,8 @@ public machine match_word_alu_fold(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -968,14 +1002,15 @@ machine init_pred_head_loop(
     index: u64
 )
     requires limit <= pred_head.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true -> {
             pred_head[index] = NO_POS;
             init_pred_head_loop(pred_head, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine push_flag_pred_edge(
@@ -986,9 +1021,10 @@ machine push_flag_pred_edge(
     pred_nodes: @mutable [FlagPredNode],
     node_count: @mutable u64
 ) -> bool8
-    requires block_count <= pred_head.length {
+    requires block_count <= pred_head.length
+{
     let target: u64 = target_u32 as u64;
-    match target >= block_count {
+    let outcome: bool8 = match target >= block_count {
         true -> true,
         false -> {
             let npos: u64 = $node_count;
@@ -1002,7 +1038,8 @@ machine push_flag_pred_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_flag_worklist_and_preds_loop(
@@ -1022,8 +1059,9 @@ machine build_flag_worklist_and_preds_loop(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition block_index < blocks.length {
+    blocks.length - block_index
+{
+    let outcome: bool8 = match block_index < blocks.length {
         false -> true,
         true -> {
             let block: FlagBlockSummary = blocks[block_index];
@@ -1093,7 +1131,8 @@ machine build_flag_worklist_and_preds_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_flag_preds_chain_loop(
@@ -1108,9 +1147,10 @@ machine relax_flag_preds_chain_loop(
     steps_left: u64
 ) -> bool8
     requires block_count <= entries.length && node_count <= pred_nodes.length
-    terminates by steps_left {
+    terminates by steps_left
+{
     let current: u64 = cur_u32 as u64;
-    transition steps_left > 0u64 && cur_u32 != NO_POS && current < node_count {
+    let outcome: bool8 = match steps_left > 0u64 && cur_u32 != NO_POS && current < node_count {
         false -> cur_u32 == NO_POS,
         true -> {
             let node: FlagPredNode = pred_nodes[current];
@@ -1148,7 +1188,8 @@ machine relax_flag_preds_chain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_flag_worklist_u32_loop(
@@ -1162,8 +1203,9 @@ machine drain_flag_worklist_u32_loop(
     steps_left: u64
 ) -> bool8
     requires block_count <= entries.length && block_count <= pred_head.length && node_count <= pred_nodes.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false -> $pending_len == 0u64,
         true -> {
             let pop_pos: u64 = $pending_len - 1u64;
@@ -1181,7 +1223,8 @@ machine drain_flag_worklist_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(V + E) flat intrusive-u32 worklist backward propagation matching `FlagUsers::new`.
@@ -1195,7 +1238,7 @@ public machine compute_flag_users_worklist_u32(
     pending: @mutable [u32]
 ) -> bool8 {
     let count: u64 = blocks.length;
-    match count > 4294967294u64 || entries.length < count || pred_head.length < count || !blocks_are_dense_indexed(blocks, 0u64) {
+    let outcome: bool8 = match count > 4294967294u64 || entries.length < count || pred_head.length < count || !blocks_are_dense_indexed(blocks, 0u64) {
         true -> {
             fill_u8_entries(entries, 0u64, FLAG_READ_UNKNOWN);
             false
@@ -1241,5 +1284,6 @@ public machine compute_flag_users_worklist_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }

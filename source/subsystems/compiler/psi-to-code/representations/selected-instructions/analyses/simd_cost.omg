@@ -139,7 +139,7 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -149,18 +149,19 @@ machine div_ceil_u32(
     count: u32,
     depth: u32
 ) -> u32 {
-    transition depth == 0u32 {
+    let outcome: u32 = match depth == 0u32 {
         true -> 4294967295u32,
         false -> {
             let n64: u64 = count as u64;
             let d64: u64 = depth as u64;
             let q64: u64 = (n64 + (d64 - 1u64)) / d64;
-            transition q64 <= 4294967295u64 {
+            match q64 <= 4294967295u64 {
                 true -> q64 as u32,
                 false -> 4294967295u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine op_cost(
@@ -253,7 +254,7 @@ public machine wasm_simd128_cost(
     let width_u16: u16 = u32_to_u16_sat(width);
     let gpr_demand: u16 = sat_add_u16(demand.loads, 4u16);
     let budget: RegisterBudget = wasm_simd128_budget();
-    match demand.reduction {
+    let outcome: WasmSimd128Cost = match demand.reduction {
         true -> {
             let per_vec: u32 = sat_add_u32(sat_add_u32(two_loads, arithmetic), multiplies);
             let instructions: u32 = sat_add_u32(6u32, sat_mul_u32(width, per_vec));
@@ -271,7 +272,8 @@ public machine wasm_simd128_cost(
             let cycles: u32 = register_budget_bottleneck_q4(@budget, 4u32, issue, gpr_demand, vectors);
             WasmSimd128Cost { cycles: cycles, instructions: instructions }
         }
-    }
+    };
+    outcome
 }
 
 machine wasm_cost_lt(
@@ -286,7 +288,7 @@ public machine wasm_simd128_group_width(
     max_vectors: u64
 ) -> u32 {
     let c1: WasmSimd128Cost = wasm_simd128_cost(demand, 1u32);
-    transition max_vectors < 2u64 {
+    let outcome: u32 = match max_vectors < 2u64 {
         true -> 1u32,
         false -> {
             let scaled1: WasmSimd128Cost = WasmSimd128Cost {
@@ -303,7 +305,7 @@ public machine wasm_simd128_group_width(
                 true -> c2,
                 false -> scaled1
             };
-            transition max_vectors < 4u64 {
+            match max_vectors < 4u64 {
                 true -> best_width_2,
                 false -> {
                     let scaled2: WasmSimd128Cost = WasmSimd128Cost {
@@ -318,7 +320,8 @@ public machine wasm_simd128_group_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine simd_profile_apple_m4(
@@ -586,7 +589,7 @@ public machine simd_profile_for_target(
     architecture: u8,
     object_format: u8
 ) -> SimdProfile {
-    match architecture == ARCH_AARCH64 {
+    let outcome: SimdProfile = match architecture == ARCH_AARCH64 {
         true ->
             match object_format == FMT_MACHO {
                 true -> simd_profile_apple_m4(),
@@ -601,7 +604,8 @@ public machine simd_profile_for_target(
                 true -> simd_profile_x86_64_zen4(),
                 false -> simd_profile_generic()
             }
-    }
+    };
+    outcome
 }
 
 public machine simd_profile_recurrent_mla_i32(

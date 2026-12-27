@@ -69,8 +69,9 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool8
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    transition (span > 0u64) {
+    terminates by span
+{
+    let outcome: bool8 = match (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
@@ -79,10 +80,10 @@ machine binary_search_u16_slice_loop(
                 true -> {
                     let mid: u64 = lo + half;
                     let value: u16 = buffer[mid];
-                    transition (value == needle) {
+                    match (value == needle) {
                         true -> true,
                         false -> {
-                            transition (value < needle) {
+                            match (value < needle) {
                                 true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
                                 false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
                             }
@@ -92,7 +93,8 @@ machine binary_search_u16_slice_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_cut_interval_loop(
@@ -105,17 +107,18 @@ machine find_cut_interval_loop(
     found_idx: u64
 ) -> CutBoundaryResult
     requires index <= fixed_len && found_count <= index
-    terminates by fixed_len - index {
-    transition (index >= fixed_len || index >= fixed.length) {
+    terminates by fixed_len - index
+{
+    let outcome: CutBoundaryResult = match (index >= fixed_len || index >= fixed.length) {
         true -> {
-            transition (found_count == 0u64) {
+            match (found_count == 0u64) {
                 true -> CutBoundaryResult {
                         status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
                         interval_idx: 0u64,
                         dest_view: 0u16
                     },
                 false -> {
-                    transition (found_count > 1u64) {
+                    match (found_count > 1u64) {
                         true -> CutBoundaryResult {
                                 status: SPLIT_ERR_AMBIGUOUS_CUT_SITE,
                                 interval_idx: 0u64,
@@ -128,12 +131,13 @@ machine find_cut_interval_loop(
         },
         false -> {
             let row: |fpi|::FixedPrecoloredInterval = fixed[index];
-            transition (row.block == block && row.start == start) {
+            match (row.block == block && row.start == start) {
                 true -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count + 1u64, index),
                 false -> find_cut_interval_loop(fixed, fixed_len, index + 1u64, block, start, found_count, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_cut_boundary(
@@ -142,7 +146,7 @@ public machine check_cut_boundary(
     span: |fpi|::LegalitySpanRow,
     cand_pool: @[u16]
 ) -> CutBoundaryResult {
-    transition (fixed_len > fixed.length) {
+    let outcome: CutBoundaryResult = match (fixed_len > fixed.length) {
         true -> CutBoundaryResult {
                 status: SPLIT_ERR_CAPACITY,
                 interval_idx: 0u64,
@@ -150,18 +154,18 @@ public machine check_cut_boundary(
             },
         false -> {
             let found: CutBoundaryResult = find_cut_interval_loop(fixed, fixed_len, 0u64, span.block, span.start, 0u64, 0u64);
-            transition (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
+            match (found.status != SPLIT_OK || found.interval_idx >= fixed.length) {
                 true -> found,
                 false -> {
                     let row: |fpi|::FixedPrecoloredInterval = fixed[found.interval_idx];
-                    transition (row.site_tag != |fpi|::SITE_OPERAND) {
+                    match (row.site_tag != |fpi|::SITE_OPERAND) {
                         true -> CutBoundaryResult {
                                 status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
                                 interval_idx: 0u64,
                                 dest_view: 0u16
                             },
                         false -> {
-                            transition (row.access != |fpi|::ACCESS_USE) {
+                            match (row.access != |fpi|::ACCESS_USE) {
                                 true ->
                                     CutBoundaryResult {
                                         status: SPLIT_ERR_UNSUPPORTED_TRANSITION_ACCESS,
@@ -169,7 +173,7 @@ public machine check_cut_boundary(
                                         dest_view: row.view
                                     },
                                 false -> {
-                                    transition (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == row.view) {
+                                    match (span.cands_len == 1u64 && span.cands_start < cand_pool.length && cand_pool[span.cands_start] == row.view) {
                                         true -> CutBoundaryResult {
                                                 status: SPLIT_OK,
                                                 interval_idx: found.interval_idx,
@@ -188,7 +192,8 @@ public machine check_cut_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_transitions_loop(
@@ -203,19 +208,21 @@ machine count_matching_transitions_loop(
     matches: u64
 ) -> u64
     requires index <= t_len && matches <= index
-    terminates by t_len - index {
-    transition (index >= t_len || index >= transitions.length) {
+    terminates by t_len - index
+{
+    let outcome: u64 = match (index >= t_len || index >= transitions.length) {
         true -> matches,
         false -> {
             let tag: EntryTransitionRow = transitions[index];
             let site_eq: bool8 = tag.to_site_tag == target.site_tag && tag.to_position == target.position && tag.to_point == target.start && tag.to_instruction == target.instruction
                 && tag.to_operand == target.operand && tag.to_access == target.access && tag.to_view == dest_view;
-            transition (site_eq && binary_search_u16_slice(source_views, src_start, src_len, tag.from_view)) {
+            match (site_eq && binary_search_u16_slice(source_views, src_start, src_len, tag.from_view)) {
                 true -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches + 1u64),
                 false -> count_matching_transitions_loop(transitions, t_len, index + 1u64, source_views, src_start, src_len, target, dest_view, matches)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine require_unique_transition(
@@ -227,10 +234,11 @@ public machine require_unique_transition(
     target: |fpi|::FixedPrecoloredInterval,
     dest_view: u16
 ) -> bool8 {
-    transition (t_len > transitions.length || src_start > source_views.length || src_len > source_views.length - src_start) {
+    let outcome: bool8 = match (t_len > transitions.length || src_start > source_views.length || src_len > source_views.length - src_start) {
         true -> false,
         false -> count_matching_transitions_loop(transitions, t_len, 0u64, source_views, src_start, src_len, target, dest_view, 0u64) == 1u64
-    }
+    };
+    outcome
 }
 
 public machine has_nonempty_intersection(
@@ -257,16 +265,18 @@ public machine has_nonempty_intersection(
         r_len: u64
     ) -> bool8
         requires offset <= l_len
-        terminates by l_len - offset {
-        transition (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {
+        terminates by l_len - offset
+    {
+        let outcome: bool8 = match (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {
             true -> false,
             false -> {
-                transition (binary_search_u16_slice(right, r_start, r_len, left[l_start + offset])) {
+                match (binary_search_u16_slice(right, r_start, r_len, left[l_start + offset])) {
                     true -> true,
                     false -> has_nonempty_intersection_loop(left, l_start, l_len, offset + 1u64, right, r_start, r_len)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -280,12 +290,13 @@ machine retain_intersection_loop(
     r_len: u64
 ) -> u64
     requires read_idx <= shared_len && write_idx <= read_idx && shared_len <= shared.length
-    terminates by shared_len - read_idx {
-    transition (read_idx >= shared_len) {
+    terminates by shared_len - read_idx
+{
+    let outcome: u64 = match (read_idx >= shared_len) {
         true -> write_idx,
         false -> {
             let value: u16 = shared[read_idx];
-            transition (binary_search_u16_slice(right, r_start, r_len, value)) {
+            match (binary_search_u16_slice(right, r_start, r_len, value)) {
                 true -> {
                     shared[write_idx] = value;
                     retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx + 1u64, right, r_start, r_len)
@@ -293,7 +304,8 @@ machine retain_intersection_loop(
                 false -> retain_intersection_loop(shared, shared_len, read_idx + 1u64, write_idx, right, r_start, r_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bounded_add_u64(
@@ -301,12 +313,13 @@ machine bounded_add_u64(
     right: u64,
     capacity: u64
 ) -> u64 {
-    transition (right <= capacity && left <= capacity - right) {
+    let outcome: u64 = match (right <= capacity && left <= capacity - right) {
         true -> {
             left + right
         },
         false -> left
-    }
+    };
+    outcome
 }
 
 machine copy_u16_slice_loop(
@@ -318,14 +331,17 @@ machine copy_u16_slice_loop(
     dst_start: u64
 ) -> u64
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition (offset >= byte_length || src_start > source.length || offset >= source.length - src_start || dst_start > destination.length || offset >= destination.length - dst_start) {
+    terminates by byte_length - offset
+{
+    let outcome: u64 = match (offset >= byte_length || src_start > source.length || offset >= source.length - src_start || dst_start > destination.length
+            || offset >= destination.length - dst_start) {
         true -> offset,
         false -> {
             destination[dst_start + offset] = source[src_start + offset];
             copy_u16_slice_loop(source, src_start, byte_length, offset + 1u64, destination, dst_start)
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_fragment_spans(
@@ -342,7 +358,7 @@ public machine partition_fragment_spans(
     out_segments: @mutable [SourceSegment],
     out_pool: @mutable [u16]
 ) -> PartitionResult {
-    transition (source_start >= source_end || span_len == 0u64 || span_start >= spans.length || span_len > spans.length - span_start) {
+    let outcome: PartitionResult = match (source_start >= source_end || span_len == 0u64 || span_start >= spans.length || span_len > spans.length - span_start) {
         true -> PartitionResult {
                 status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
                 segment_count: 0u64,
@@ -350,7 +366,7 @@ public machine partition_fragment_spans(
                 error_point: source_start
             },
         false -> {
-            transition (fixed_len > fixed.length) {
+            match (fixed_len > fixed.length) {
                 true -> PartitionResult {
                         status: SPLIT_ERR_CAPACITY,
                         segment_count: 0u64,
@@ -359,7 +375,7 @@ public machine partition_fragment_spans(
                     },
                 false -> {
                     let first: |fpi|::LegalitySpanRow = spans[span_start];
-                    transition (first.block != block || first.start != source_start || first.start >= first.end || first.end > source_end || first.cands_len == 0u64
+                    match (first.block != block || first.start != source_start || first.start >= first.end || first.end > source_end || first.cands_len == 0u64
                             || first.cands_start > cand_pool.length || first.cands_len > cand_pool.length - first.cands_start) {
                         true -> PartitionResult {
                                 status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
@@ -368,7 +384,7 @@ public machine partition_fragment_spans(
                                 error_point: source_start
                             },
                         false -> {
-                            transition (first.cands_len > shared_scratch.length) {
+                            match (first.cands_len > shared_scratch.length) {
                                 true -> PartitionResult {
                                         status: SPLIT_ERR_CAPACITY,
                                         segment_count: 0u64,
@@ -407,7 +423,8 @@ public machine partition_fragment_spans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_spans_loop(
@@ -434,10 +451,11 @@ machine partition_spans_loop(
     pool_len: u64
 ) -> PartitionResult
     requires offset <= span_len
-    terminates by span_len - offset {
-    transition (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
+    terminates by span_len - offset
+{
+    let outcome: PartitionResult = match (offset >= span_len || span_start > spans.length || offset >= spans.length - span_start) {
         true -> {
-            transition (prev_end != source_end || seg_start >= source_end || shared_len == 0u64) {
+            match (prev_end != source_end || seg_start >= source_end || shared_len == 0u64) {
                 true -> PartitionResult {
                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
                         segment_count: seg_count,
@@ -445,7 +463,7 @@ machine partition_spans_loop(
                         error_point: prev_end
                     },
                 false -> {
-                    transition (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len) {
+                    match (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len) {
                         true -> PartitionResult {
                                 status: SPLIT_ERR_CAPACITY,
                                 segment_count: seg_count,
@@ -478,7 +496,7 @@ machine partition_spans_loop(
         },
         false -> {
             let pt: |fpi|::LegalitySpanRow = spans[span_start + offset];
-            transition (pt.block != block || pt.start != prev_end || pt.start >= pt.end || pt.end > source_end || pt.cands_len == 0u64 || pt.cands_start > cand_pool.length
+            match (pt.block != block || pt.start != prev_end || pt.start >= pt.end || pt.end > source_end || pt.cands_len == 0u64 || pt.cands_start > cand_pool.length
                     || pt.cands_len > cand_pool.length - pt.cands_start) {
                 true -> PartitionResult {
                         status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
@@ -487,9 +505,9 @@ machine partition_spans_loop(
                         error_point: pt.start
                     },
                 false -> {
-                    transition (has_nonempty_intersection(shared_scratch, 0u64, shared_len, 0u64, cand_pool, pt.cands_start, pt.cands_len)) {
+                    match (has_nonempty_intersection(shared_scratch, 0u64, shared_len, 0u64, cand_pool, pt.cands_start, pt.cands_len)) {
                         true -> {
-                            transition (shared_len <= shared_scratch.length) {
+                            match (shared_len <= shared_scratch.length) {
                                 true -> {
                                     let next_shared: u64 = retain_intersection_loop(
                                         shared_scratch,
@@ -534,7 +552,7 @@ machine partition_spans_loop(
                         },
                         false -> {
                             let cut: CutBoundaryResult = check_cut_boundary(fixed, fixed_len, pt, cand_pool);
-                            transition {
+                            match {
                                 cut.status != SPLIT_OK ->
                                     PartitionResult {
                                         status: cut.status,
@@ -600,7 +618,8 @@ machine partition_spans_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_precolored_single_block_topology(

@@ -26,7 +26,7 @@ data BatchResult [copy] {
 machine source_origin<'stage>(
     origin: Origin<'stage>
 ) -> Stage {
-    match origin {
+    transition origin {
         Origin::Unbound { stage } -> stage,
         Origin::Bound { .. } -> Stage::Product
     }
@@ -38,10 +38,11 @@ machine retain<'stage>(
     origin: Origin<'stage>
 ) -> BatchResult
     blocks? {
-    transition source_origin(origin) in Stage::Build {
+    let outcome: BatchResult = match source_origin(origin) in Stage::Build {
         true -> BatchResult::Refused { source_id: 1, error: 2 },
         false -> BatchResult::Complete {}
-    }
+    };
+    outcome
 }
 
 machine slice_bytes<'pages>(
@@ -73,13 +74,14 @@ machine retain_build(
 ) -> bool8
     blocks?
     crashes? Trap {
-    transition blocks? retain(inputs, slabs, Origin::Unbound { stage: Stage::Build }) {
+    let outcome: bool8 = match blocks? retain(inputs, slabs, Origin::Unbound { stage: Stage::Build }) {
         BatchResult::Complete -> true,
         BatchResult::Refused { source_id, error } -> {
             report_build_input_error(source_id, error, inputs, slice_bytes(@slabs.product_pool), slice_bytes(@slabs.successor_pool), "");
             false
         }
-    }
+    };
+    outcome
 }
 
 machine main()
@@ -87,10 +89,10 @@ machine main()
     crashes? Trap {
     mutable inputs: Workspace = Workspace { refused: true };
     mutable slabs: PageStorage;
-    transition blocks? retain_build(@mutable inputs, @mutable slabs) {
+    match blocks? retain_build(@mutable inputs, @mutable slabs) {
         false -> {},
         true -> {
             crash Trap;
         }
-    }
+    };
 }

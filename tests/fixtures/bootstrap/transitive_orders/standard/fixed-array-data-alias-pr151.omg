@@ -16,14 +16,19 @@ public machine artifact_identity_eq(
         terminates by 32u64 - idx
     {
         transition idx < 32u64 {
-            true -> {
-                match left[idx] == right[idx] {
+            true -> scan_advance(left, right, idx),
+            _ -> true
+        }
+
+        machine scan_advance(left: @[u8; 32], right: @[u8; 32], idx: u64) -> bool8
+        requires idx <= 32u64
+        terminates by 32u64 - idx
+            requires idx < 32u64 {
+                transition left[idx] == right[idx] {
                     true -> scan(left, right, idx + 1u64),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 }
 
@@ -36,8 +41,9 @@ public machine main() -> u8 {
     mutable h2: ReceivedArtifactHandle;
     set_first(@mutable h1.identity, 42u8);
     set_first(@mutable h2.identity, 42u8);
-    match artifact_identity_eq(@h1.identity, @h2.identity) && (h1.identity[0u64] == 42u8) {
+    let outcome: u8 = match artifact_identity_eq(@h1.identity, @h2.identity) && (h1.identity[0u64] == 42u8) {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

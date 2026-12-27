@@ -18,8 +18,9 @@ public data AccessLifecycleOperands [copy] {
 public machine access_lifecycle_from_arguments(
     arguments: @[StructuralArgRef]
 ) -> AccessLifecycleOperands
-    reaches none {
-    match arguments.length == 2u64 {
+    reaches none
+{
+    let outcome: AccessLifecycleOperands = match arguments.length == 2u64 {
         false -> AccessLifecycleOperands::Refused,
         true -> {
             let storage: StructuralArgRef = arguments[0u64];
@@ -30,5 +31,6 @@ public machine access_lifecycle_from_arguments(
                 true -> AccessLifecycleOperands::View { storage: storage, profile: profile }
             }
         }
-    }
+    };
+    outcome
 }

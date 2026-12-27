@@ -149,8 +149,9 @@ public machine tr_push_vreg(
     origin_operand: u16
 ) -> TrVregPushResult
     requires vreg_len <= out_vregs.length
-    ensures result.vreg_len <= out_vregs.length {
-    match vreg_len < out_vregs.length && vreg_len <= 4294967294u64 {
+    ensures result.vreg_len <= out_vregs.length
+{
+    let outcome: TrVregPushResult = match vreg_len < out_vregs.length && vreg_len <= 4294967294u64 {
         false -> TrVregPushResult { ok: false, vreg_id: 0u32, vreg_len: vreg_len },
         true -> {
             let new_id: u32 = vreg_len as u32;
@@ -163,7 +164,8 @@ public machine tr_push_vreg(
             };
             TrVregPushResult { ok: true, vreg_id: new_id, vreg_len: vreg_len + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine tr_tap_sib_displacement(
@@ -172,7 +174,7 @@ public machine tr_tap_sib_displacement(
     base: |avmod|::BasePointerSourceSpec,
     tap_bytes: u32
 ) -> TrTapDispResult {
-    match !(is_x86 && indexed) {
+    let outcome: TrTapDispResult = match !(is_x86 && indexed) {
         true -> TrTapDispResult { valid: false, displacement: 0i32 },
         false -> {
             let base_disp: i32 = |avmod|::base_ptr_sib_displacement(base);
@@ -188,7 +190,8 @@ public machine tr_tap_sib_displacement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tr_tap_base_key(
@@ -200,7 +203,7 @@ public machine tr_tap_base_key(
     tap_bytes: u32
 ) -> TrTapBaseKey {
     let disp: TrTapDispResult = tr_tap_sib_displacement(is_x86, indexed, base, tap_bytes);
-    match tap_bytes == 0u32 || width == |sl|::VEC_WIDTH_512 || disp.valid {
+    transition tap_bytes == 0u32 || width == |sl|::VEC_WIDTH_512 || disp.valid {
         true -> TrTapBaseKey { base: base, lane_bytes: lane_bytes, tap_bytes: 0u32 },
         false -> TrTapBaseKey { base: base, lane_bytes: lane_bytes, tap_bytes: tap_bytes }
     }
@@ -243,8 +246,9 @@ public machine tr_emit_vector_select(
     vreg_len: u64,
     next_inst_id: u32
 ) -> TrSelectEmitResult
-    requires inst_len <= out_insts.length && vreg_len <= out_vregs.length {
-    match width == |sl|::VEC_WIDTH_512 {
+    requires inst_len <= out_insts.length && vreg_len <= out_vregs.length
+{
+    let outcome: TrSelectEmitResult = match width == |sl|::VEC_WIDTH_512 {
         true ->
             match has_key_512 && inst_len <= out_insts.length - 0u64 && out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 {
                 false -> fail_select(inst_len, vreg_len, next_inst_id),
@@ -319,7 +323,8 @@ public machine tr_emit_vector_select(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_four_op_select(
@@ -342,10 +347,11 @@ machine emit_four_op_select(
     vreg_len: u64,
     next_inst_id: u32
 ) -> TrSelectEmitResult
-    requires out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 && vreg_len <= out_vregs.length {
+    requires out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 && vreg_len <= out_vregs.length
+{
     let a0: TrInstAllocResult = tr_alloc_inst(next_inst_id);
     let m: TrVregPushResult = tr_push_vreg(out_vregs, vreg_len, vector_class, scalar_bits, a0.inst_id, 2u16);
-    match !m.ok {
+    let outcome: TrSelectEmitResult = match !m.ok {
         true -> fail_select(inst_len, vreg_len, next_inst_id),
         false -> {
             let a1: TrInstAllocResult = tr_alloc_inst(a0.next_inst_id);
@@ -425,7 +431,8 @@ machine emit_four_op_select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_two_op_select(
@@ -444,10 +451,11 @@ machine emit_two_op_select(
     vreg_len: u64,
     next_inst_id: u32
 ) -> TrSelectEmitResult
-    requires out_insts.length >= 2u64 && inst_len <= out_insts.length - 2u64 && vreg_len <= out_vregs.length {
+    requires out_insts.length >= 2u64 && inst_len <= out_insts.length - 2u64 && vreg_len <= out_vregs.length
+{
     let a0: TrInstAllocResult = tr_alloc_inst(next_inst_id);
     let m: TrVregPushResult = tr_push_vreg(out_vregs, vreg_len, vector_class, 128u16, a0.inst_id, 2u16);
-    match !m.ok {
+    let outcome: TrSelectEmitResult = match !m.ok {
         true -> fail_select(inst_len, vreg_len, next_inst_id),
         false -> {
             let a1: TrInstAllocResult = tr_alloc_inst(a0.next_inst_id);
@@ -489,7 +497,8 @@ machine emit_two_op_select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_transform(
@@ -523,7 +532,8 @@ public machine tr_plan_and_emit_loop_blocks(
     out_insts: @mutable [TrInstEmit],
     inst_len: u64
 ) -> TrTransformBlockPlan
-    requires inst_len <= out_insts.length {
+    requires inst_len <= out_insts.length
+{
     let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
     let shift: u8 = |avmod|::element_domain_index_shift(input.domain);
     let vec_bytes: u32 = match input.width == |sl|::VEC_WIDTH_512 {
@@ -545,7 +555,7 @@ public machine tr_plan_and_emit_loop_blocks(
         input.is_reduce
     );
     let batch: bool8 = cutoff_plan.needs_batch_header;
-    match elem_bytes == 0u8 || input.next_free_block_id > 4294967290u32 || out_blocks.length < 2u64 {
+    let outcome: TrTransformBlockPlan = match elem_bytes == 0u8 || input.next_free_block_id > 4294967290u32 || out_blocks.length < 2u64 {
         true -> fail_transform(input.next_inst_id),
         false ->
             match batch && out_blocks.length < 3u64 {
@@ -614,7 +624,8 @@ public machine tr_plan_and_emit_loop_blocks(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_batch_blocks(
@@ -625,7 +636,8 @@ machine emit_batch_blocks(
     header_src_block: u32,
     owner_op: u32
 ) -> u64
-    requires out_blocks.length >= 3u64 {
+    requires out_blocks.length >= 3u64
+{
     out_blocks[0u64] = TrBlockEmit {
         block_id: batch_id,
         origin_kind: TR_ORIGIN_OPERATION,
@@ -669,7 +681,8 @@ machine emit_plain_blocks(
     header_src_block: u32,
     owner_op: u32
 ) -> u64
-    requires out_blocks.length >= 2u64 {
+    requires out_blocks.length >= 2u64
+{
     out_blocks[0u64] = TrBlockEmit {
         block_id: scalar_id,
         origin_kind: TR_ORIGIN_OPERATION,
@@ -702,7 +715,7 @@ public machine tr_effective_header_reloads(
     sum_reloads: u64,
     loop_reloads: u64
 ) -> u64 {
-    match is_reduce && sum_reloads > loop_reloads {
+    transition is_reduce && sum_reloads > loop_reloads {
         true -> sum_reloads,
         false -> loop_reloads
     }

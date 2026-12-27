@@ -13,7 +13,8 @@ use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg
 
 public machine empty_bindings(
 ) -> |pages|::ZeroedAllocation<|resolver|::ResolvedPage>
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |pages|::allocate_empty_zeroed::<|resolver|::ResolvedPage>()
 }
 
@@ -24,7 +25,8 @@ machine replace_bindings(
     slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
     replacement: |pages|::PageBuffer<|resolver|::ResolvedPage>
 ) -> |pages|::PageBuffer<|resolver|::ResolvedPage>
-    reaches none {
+    reaches none
+{
     let previous: |pages|::PageBuffer<|resolver|::ResolvedPage> = move $slot;
     $slot = move replacement;
     move previous
@@ -34,8 +36,9 @@ public machine prepare_bindings(
     slot: @mutable |pages|::PageBuffer<|resolver|::ResolvedPage>,
     count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition count <= slot.count {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match count <= slot.count {
         true -> true,
         false ->
             match |pages|::allocate_zeroed::<|resolver|::ResolvedPage>(count) {
@@ -46,7 +49,8 @@ public machine prepare_bindings(
                     true
                 }
             }
-    }
+    };
+    outcome
 }
 
 // The capture queue, its denser file order, and the selected bindings
@@ -67,8 +71,9 @@ public data SourceRowsAllocation {
 
 public machine allocate_source_rows(
 ) -> SourceRowsAllocation
-    reaches |vm|::OsPageMemory {
-    transition |authored|::allocate_imports() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SourceRowsAllocation = match |authored|::allocate_imports() {
         |authored|::DynamicEntryImportsAllocation::Failed -> SourceRowsAllocation::Failed,
         |authored|::DynamicEntryImportsAllocation::Ready { storage as requests } ->
             match |sources|::create_selection() {
@@ -86,7 +91,8 @@ public machine allocate_source_rows(
                         |db|::CreateOutcome::Ok { buffer as files } -> allocate_source_bindings(move requests, move selection, move files)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_source_bindings(
@@ -94,8 +100,9 @@ machine allocate_source_bindings(
     selection: |sources|::SelectionRows,
     files: |db|::DynamicBuffer<|custody|::SourceFile>
 ) -> SourceRowsAllocation
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<bool8>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SourceRowsAllocation = match |db|::allocate::<bool8>(0u64) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<|custody|::SourceFile>(move files);
             |sources|::release_selection(move selection);
@@ -134,13 +141,15 @@ machine allocate_source_bindings(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_source_rows(
     rows: SourceRows
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { requests, selection, files, executable, imports, edges } = move rows;
     |db|::release::<|authored|::Occurrence>(move edges);
     |db|::release::<|sources|::SourceImportBinding>(move imports);
@@ -176,18 +185,21 @@ data ScratchBuffersOutcome {
 
 machine create_scratch_buffers(
 ) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |typing|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ScratchBuffersOutcome = match |typing|::create_batch() {
         |typing|::BatchAllocation::Failed -> ScratchBuffersOutcome::Failed,
         |typing|::BatchAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move saved_types)
-    }
+    };
+    outcome
 }
 
 machine create_scratch_saved_facts(
     saved_types: |typing|::TypedBatch
 ) -> ScratchBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |preparation|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ScratchBuffersOutcome = match |preparation|::create_batch() {
         |preparation|::BatchAllocation::Failed -> {
             |typing|::release_batch(move saved_types);
             ScratchBuffersOutcome::Failed
@@ -196,13 +208,15 @@ machine create_scratch_saved_facts(
             ScratchBuffersOutcome::Ok {
                 buffers: ScratchBuffers { saved_types: move saved_types, saved_facts: move saved_facts }
             }
-    }
+    };
+    outcome
 }
 
 machine release_scratch_buffers(
     buffers: ScratchBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { saved_types, saved_facts } = move buffers;
     |preparation|::release_batch(move saved_facts);
     |typing|::release_batch(move saved_types);
@@ -210,24 +224,25 @@ machine release_scratch_buffers(
 
 public machine create_scratch(
 ) -> ScratchOutcome
-    reaches |vm|::OsPageMemory {
-    transition create_scratch_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ScratchOutcome = match create_scratch_buffers() {
         ScratchBuffersOutcome::Failed -> ScratchOutcome::Failed,
         ScratchBuffersOutcome::Ok { buffers } -> {
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     release_scratch_buffers(move buffers);
                     ScratchOutcome::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-                    transition |consumed|::allocate() {
+                    match |consumed|::allocate() {
                         |consumed|::Allocation::Failed -> {
                             |syntax|::parsed_text_release(move parsed);
                             release_scratch_buffers(move buffers);
                             ScratchOutcome::Failed
                         },
                         |consumed|::Allocation::Ready { workspace } -> {
-                            transition allocate_source_rows() {
+                            match allocate_source_rows() {
                                 SourceRowsAllocation::Failed -> {
                                     |consumed|::release(move workspace);
                                     |syntax|::parsed_text_release(move parsed);
@@ -252,13 +267,15 @@ public machine create_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_scratch(
     scratch: Scratch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { parsed, saved_types, saved_facts, consumption, sources } = move scratch;
     release_source_rows(move sources);
     |consumed|::release(move consumption);

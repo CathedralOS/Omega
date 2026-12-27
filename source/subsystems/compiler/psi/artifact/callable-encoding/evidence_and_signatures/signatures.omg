@@ -155,13 +155,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buffer.length {
+    let outcome: WireCursor = match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -169,13 +170,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_id(
@@ -183,7 +185,7 @@ public machine write_id(
     offset: u64,
     id: u32
 ) -> WireCursor {
-    match id == 0u32 {
+    transition id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> write_u32_le(buffer, offset, id)
     }
@@ -193,7 +195,7 @@ public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buffer.length {
+    transition offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -203,14 +205,15 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_id(
@@ -218,14 +221,15 @@ public machine read_id(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine has_space(
@@ -242,7 +246,7 @@ public machine read_bounded_count(
     min_elem_bytes: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false -> {
             let next_off: u64 = range_value.offset;
@@ -270,7 +274,8 @@ public machine read_bounded_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_parameter_kind(
@@ -278,7 +283,7 @@ public machine encode_parameter_kind(
     offset: u64,
     kind: u8
 ) -> WireCursor {
-    match kind > PARAM_KIND_STRUCTURAL {
+    transition kind > PARAM_KIND_STRUCTURAL {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false -> write_u8(buffer, offset, kind)
     }
@@ -289,14 +294,15 @@ public machine decode_parameter_kind(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU8 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value > PARAM_KIND_STRUCTURAL {
                 true -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_machine_result_kind(
@@ -304,7 +310,7 @@ public machine encode_machine_result_kind(
     offset: u64,
     kind: u8
 ) -> WireCursor {
-    match kind > MACHINE_RESULT_STRUCTURAL {
+    transition kind > MACHINE_RESULT_STRUCTURAL {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false -> write_u8(buffer, offset, kind)
     }
@@ -315,14 +321,15 @@ public machine decode_machine_result_kind(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU8 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value > MACHINE_RESULT_STRUCTURAL {
                 true -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_argument_substitution(
@@ -334,7 +341,7 @@ public machine encode_argument_substitution(
         true -> 13u64,
         false -> 9u64
     };
-    match has_space(buffer.length, offset, needed) {
+    let outcome: WireCursor = match has_space(buffer.length, offset, needed) {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             let c0: WireCursor = write_u32_le(buffer, offset, row.argument_position);
@@ -359,7 +366,8 @@ public machine encode_argument_substitution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_argument_substitution(
@@ -369,7 +377,7 @@ public machine decode_argument_substitution(
     let argument_position: ReadU32 = read_u32_le(buffer, offset);
     let parameter_position: ReadU32 = read_u32_le(buffer, argument_position.offset);
     let has_steps_flag: ReadU8 = read_u8(buffer, parameter_position.offset);
-    match {
+    let outcome: DecodedArgumentSubstitution = match {
         argument_position.code != OK -> DecodedArgumentSubstitution {
                 code: argument_position.code,
                 offset: offset,
@@ -414,7 +422,8 @@ public machine decode_argument_substitution(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_dependency(
@@ -426,7 +435,7 @@ public machine encode_dependency(
         true -> 6u64,
         false -> 10u64
     };
-    match {
+    let outcome: WireCursor = match {
         row.tag > DEP_STORED || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         !has_space(buffer.length, offset, needed) -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
@@ -441,7 +450,8 @@ public machine encode_dependency(
                 _ -> write_u32_le(buffer, after_access.offset, row.step_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_dependency(
@@ -451,7 +461,7 @@ public machine decode_dependency(
     let tag_read: ReadU8 = read_u8(buffer, offset);
     let arg_read: ReadU32 = read_u32_le(buffer, tag_read.offset);
     let access_read: ReadU8 = read_u8(buffer, arg_read.offset);
-    match {
+    let outcome: DecodedLifetimeDependency = match {
         tag_read.code != OK -> DecodedLifetimeDependency {
                 code: tag_read.code,
                 offset: offset,
@@ -510,7 +520,8 @@ public machine decode_dependency(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_structural_parameter(
@@ -518,7 +529,7 @@ public machine encode_structural_parameter(
     offset: u64,
     row: StructuralParameterRow
 ) -> WireCursor {
-    match row.slot_id == 0u32 || row.structural_type_id == 0u32 {
+    let outcome: WireCursor = match row.slot_id == 0u32 || row.structural_type_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match row.multiplicity < MULT_UNRESTRICTED || row.multiplicity > MULT_LINEAR || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
@@ -543,7 +554,8 @@ public machine encode_structural_parameter(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_structural_parameter_counts(
@@ -559,7 +571,7 @@ machine decode_structural_parameter_counts(
     let qual_read: ReadU32 = read_bounded_count(buffer, counts_offset, 4u64);
     let projected_read: ReadU32 = read_bounded_count(buffer, qual_read.offset, MIN_QUAL_ENTRY_BYTES);
     let additional_read: ReadU32 = read_bounded_count(buffer, projected_read.offset, MIN_QUAL_ENTRY_BYTES);
-    match {
+    let outcome: DecodedStructuralParameter = match {
         qual_read.code != OK -> DecodedStructuralParameter {
                 code: qual_read.code,
                 offset: start_offset,
@@ -600,7 +612,8 @@ machine decode_structural_parameter_counts(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_parameter(
@@ -612,7 +625,7 @@ public machine decode_structural_parameter(
     let type_read: ReadU32 = read_id(buffer, position_read.offset);
     let multiplicity_read: ReadU8 = read_u8(buffer, type_read.offset);
     let access_read: ReadU8 = read_u8(buffer, multiplicity_read.offset);
-    match {
+    let outcome: DecodedStructuralParameter = match {
         slot_read.code != OK -> DecodedStructuralParameter {
                 code: slot_read.code,
                 offset: offset,
@@ -661,7 +674,8 @@ public machine decode_structural_parameter(
                 multiplicity_read.value,
                 access_read.value
             )
-    }
+    };
+    outcome
 }
 
 public machine encode_result_lifetime(
@@ -669,7 +683,7 @@ public machine encode_result_lifetime(
     offset: u64,
     row: ResultLifetimeRow
 ) -> WireCursor {
-    match has_space(buffer.length, offset, 8u64) {
+    let outcome: WireCursor = match has_space(buffer.length, offset, 8u64) {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             let c0: WireCursor = write_u32_le(buffer, offset, row.input_count);
@@ -678,7 +692,8 @@ public machine encode_result_lifetime(
                 false -> write_u32_le(buffer, c0.offset, row.result_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_result_lifetime(
@@ -686,7 +701,7 @@ public machine decode_result_lifetime(
     offset: u64
 ) -> DecodedResultLifetime {
     let first_value: ReadU32 = read_bounded_count(buffer, offset, MIN_LIFETIME_DEP_BYTES);
-    match first_value.code != OK {
+    let outcome: DecodedResultLifetime = match first_value.code != OK {
         true -> DecodedResultLifetime {
                 code: first_value.code,
                 offset: offset,
@@ -721,5 +736,6 @@ public machine decode_result_lifetime(
                 }
             }
         }
-    }
+    };
+    outcome
 }

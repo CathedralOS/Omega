@@ -11,13 +11,14 @@ machine bad_overcap(right: @Buf, left_count: u64, right_count: u64, out: @mutabl
     requires left_count <= 8u64 && right_count <= 8u64
 {
     let second: @[u64] = @right.items[..right_count];
-    transition right_count <= 9u64 - left_count {
+    let outcome: bool8 = match right_count <= 9u64 - left_count {
         false -> false,
         true -> {
             copy_entries(second, @mutable out.items[left_count..]);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

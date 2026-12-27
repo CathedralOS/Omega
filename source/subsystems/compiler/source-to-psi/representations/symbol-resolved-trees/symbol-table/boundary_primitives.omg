@@ -73,7 +73,8 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool8
         requires left.length == right.length, byte_index <= left.length
-        terminates by left.length - byte_index {
+        terminates by left.length - byte_index
+    {
         transition {
             byte_index >= left.length -> true,
             left[byte_index] != right[byte_index] -> false,
@@ -89,7 +90,7 @@ machine record_sealed_primitive(
     operation: u8
 ) {
     let count: u64 = table.count;
-    match symbol != 0u32 && count <= SEALED_PRIMITIVE_CAPACITY {
+    transition symbol != 0u32 && count <= SEALED_PRIMITIVE_CAPACITY {
         true -> upsert(table, symbol, kind, operation, 0u64, count),
         false -> {}
     }
@@ -103,8 +104,9 @@ machine record_sealed_primitive(
         limit: u64
     )
         requires entry_index <= limit && limit <= SEALED_PRIMITIVE_CAPACITY
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        match entry_index < limit {
             false -> {
                 match limit < SEALED_PRIMITIVE_CAPACITY {
                     true -> {
@@ -116,14 +118,14 @@ machine record_sealed_primitive(
                 table.count = limit + 1u64;
             },
             true -> {
-                transition table.entries[entry_index].symbol == symbol {
+                match table.entries[entry_index].symbol == symbol {
                     true -> {
                         table.entries[entry_index] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: operation };
                     },
                     false -> upsert(table, symbol, kind, operation, entry_index + 1u64, limit)
                 }
             }
-        }
+        };
     }
 }
 
@@ -144,7 +146,7 @@ machine index_operation(
             PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
         _ -> PRIMITIVE_KIND_NONE
     };
-    match kind != PRIMITIVE_KIND_NONE {
+    transition kind != PRIMITIVE_KIND_NONE {
         true -> record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, operation.intrinsic.aux),
         false -> {}
     }
@@ -244,13 +246,13 @@ public machine index_resident(
     name: @[u8],
     symbol: u32
 ) {
-    transition {
+    match {
         file != |files|::BF_CORE_RESIDENT || symbol == 0 -> {},
         bytes_eq(name, "Resident") -> {
             bindings.intrinsic_decls.resident = symbol;
         },
         _ -> index_operation(bindings, file, name, symbol)
-    }
+    };
 }
 
 public machine index_each(
@@ -259,7 +261,7 @@ public machine index_each(
     name: @[u8],
     symbol: u32
 ) {
-    transition {
+    match {
         file != |files|::BF_CORE_EACH || symbol == 0 -> {},
         bytes_eq(name, "EachQuantity") -> {
             bindings.intrinsic_decls.each_quantity = symbol;
@@ -277,7 +279,7 @@ public machine index_each(
             bindings.intrinsic_decls.sparse_each_at = symbol;
         },
         _ -> index_operation(bindings, file, name, symbol)
-    }
+    };
 }
 
 public machine lookup_sealed_primitive(
@@ -296,11 +298,12 @@ public machine lookup_sealed_primitive(
         limit: u64
     ) -> SealedPrimitiveMatch
         requires entry_index <= limit && limit <= SEALED_PRIMITIVE_CAPACITY
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        let outcome: SealedPrimitiveMatch = match entry_index < limit {
             false -> SealedPrimitiveMatch { found: false, kind: PRIMITIVE_KIND_NONE, op: 0u8 },
             true -> {
-                transition table.entries[entry_index].symbol == symbol {
+                match table.entries[entry_index].symbol == symbol {
                     true -> SealedPrimitiveMatch {
                             found: true,
                             kind: table.entries[entry_index].kind,
@@ -309,7 +312,8 @@ public machine lookup_sealed_primitive(
                     false -> scan(table, symbol, entry_index + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

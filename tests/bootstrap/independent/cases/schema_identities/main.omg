@@ -26,14 +26,14 @@ machine add_replaced_single(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as init_buf } -> {
             let replaced: |buf|::BufferGrowOutcome = match needle.length > 0u64 {
                 true -> |buf|::buffer_replace_all(base_src, needle, replacement, move init_buf),
                 false -> |buf|::buffer_push_slice(move init_buf, base_src)
             };
-            transition replaced {
+            match replaced {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                     |buf|::buffer_close(move kept_buffer);
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -52,7 +52,8 @@ machine add_replaced_single(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine submit_buf(
         src_buf: @|buf|::ByteBuffer,
@@ -66,14 +67,15 @@ machine add_replaced_single(
         crashes? Trap
         crashes? Abort {
         let raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
-        transition src_buf.length <= raw.length {
+        let outcome: |run|::StoreAndEncoderOutcome = match src_buf.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
                 match is_exit {
                     true -> |run|::case_store_add_single_exit(move store, move encoder, name, @raw[0..src_buf.length], code),
                     false -> |run|::case_store_add_single_refuse(move store, move encoder, name, @raw[0..src_buf.length], code)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -84,11 +86,11 @@ machine populate(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let choice_def: @[u8] = "\ndata Choice [copy] {\n    #0xffff_ffff_ffff_ffff case Empty;\n    #29 case Item(#0xFFFF code: u8, #0 tag: u8);\n}\nmachine select(input: Choice) -> u8 {\n    match input { Choice::Item { code as answer, tag as _ } -> answer, Choice::Empty -> 7 }\n}\n";
+    let choice_def: @[u8] = "\ndata Choice [copy] {\n    #0xffff_ffff_ffff_ffff case Empty;\n    #29 case Item(#0xFFFF code: u8, #0 tag: u8);\n}\nmachine select(input: Choice) -> u8 {\n    transition input { Choice::Item { code as answer, tag as _ } -> answer, Choice::Empty -> 7 }\n}\n";
     let record_def: @[u8] = "\ndata Pair [copy] { #99 first: u8; #0 second: u8; }\nmachine main() -> u8 { let pair: Pair = Pair { first: 7, second: 42 }; pair.second }\n";
     let selected_driver: @[u8] = "machine main() -> u8 { select(Choice::Item { tag: 7, code: 42 }) }";
     let empty_driver: @[u8] = "machine main() -> u8 { select(Choice::Empty) }";
-    transition add_replaced_single(move store, move encoder, "sparse-case-payload", choice_def, "", "", selected_driver, true, 42i32) {
+    let outcome: |run|::StoreAndEncoderOutcome = match add_replaced_single(move store, move encoder, "sparse-case-payload", choice_def, "", "", selected_driver, true, 42i32) {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store as s1, encoder as e1 } ->
@@ -138,7 +140,8 @@ machine populate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()

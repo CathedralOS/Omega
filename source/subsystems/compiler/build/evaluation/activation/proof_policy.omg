@@ -22,7 +22,7 @@ public machine default_proof_policy_override(
     records: @[|catalog|::StructuralRow],
     receiver_type: u64
 ) -> ProofPolicyOverride {
-    transition |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
+    let outcome: ProofPolicyOverride = match |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
         |catalog|::NamedField::MissingRecord -> ProofPolicyOverride::Absent,
         |catalog|::NamedField::Absent -> ProofPolicyOverride::Absent,
         |catalog|::NamedField::Invalid -> ProofPolicyOverride::Invalid,
@@ -46,13 +46,14 @@ public machine default_proof_policy_override(
                     },
                 _ -> ProofPolicyOverride::Invalid
             }
-    }
+    };
+    outcome
 }
 
 machine is_u64(
     field: |fields|::FieldType
 ) -> bool8 {
-    match field {
+    transition field {
         |fields|::FieldType::Scalar { value } -> value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
         _ -> false
     }

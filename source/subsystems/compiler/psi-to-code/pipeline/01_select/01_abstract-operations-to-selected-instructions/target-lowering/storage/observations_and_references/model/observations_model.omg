@@ -69,8 +69,9 @@ machine find_type_loop(
     type_id: u64
 ) -> TypeLookup
     requires remaining <= types.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: TypeLookup = match remaining == 0u64 {
         true -> TypeLookup { found: false, idx: 0u64 },
         _ -> {
             let index: u64 = remaining - 1u64;
@@ -79,7 +80,8 @@ machine find_type_loop(
                 _ -> find_type_loop(types, index, type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_witness_referent(
@@ -88,7 +90,7 @@ machine lookup_witness_referent(
 ) -> TypeLookup {
     let type_count: u64 = types.length;
     let lk: TypeLookup = find_type_loop(types, type_count, carrier);
-    match !lk.found || lk.idx >= type_count {
+    let outcome: TypeLookup = match !lk.found || lk.idx >= type_count {
         true -> TypeLookup { found: false, idx: 0u64 },
         _ -> {
             let desc: TypeDescriptor = types[lk.idx];
@@ -103,7 +105,8 @@ machine lookup_witness_referent(
                 _ -> TypeLookup { found: false, idx: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine opened_reference_field_new(
@@ -112,7 +115,7 @@ public machine opened_reference_field_new(
     opened_type: u64
 ) -> OpenedReferenceField {
     // O(1) fast reject when storage_type == opened_type.
-    match storage_type == opened_type {
+    let outcome: OpenedReferenceField = match storage_type == opened_type {
         true -> OpenedReferenceField {
                 valid: false,
                 storage_type: 0u64,
@@ -152,35 +155,38 @@ public machine opened_reference_field_new(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine open_reference_field(
     field: OpenedReferenceField,
     leaf: @mutable ReferenceStorageRow
 ) -> bool8 {
-    match field.valid && leaf.carrier_type == field.storage_type && leaf.referent == field.storage_referent {
+    let outcome: bool8 = match field.valid && leaf.carrier_type == field.storage_type && leaf.referent == field.storage_referent {
         true -> {
             leaf.carrier_type = field.opened_type;
             leaf.referent = field.opened_referent;
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine seal_reference_field(
     field: OpenedReferenceField,
     leaf: @mutable ReferenceStorageRow
 ) -> bool8 {
-    match field.valid && leaf.carrier_type == field.opened_type && leaf.referent == field.opened_referent {
+    let outcome: bool8 = match field.valid && leaf.carrier_type == field.opened_type && leaf.referent == field.opened_referent {
         true -> {
             leaf.carrier_type = field.storage_type;
             leaf.referent = field.storage_referent;
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -205,8 +211,9 @@ machine contains_place_loop(
     place: u64
 ) -> bool8
     requires remaining <= places.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         _ -> {
             let index: u64 = remaining - 1u64;
@@ -215,7 +222,8 @@ machine contains_place_loop(
                 _ -> contains_place_loop(places, index, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_access_formals_into_loop(
@@ -229,8 +237,9 @@ machine collect_access_formals_into_loop(
     requires index <= inputs.length
     requires out_count <= out_places.length
     ensures result.count <= out_places.length
-    terminates by inputs.length - index {
-    match index == inputs.length {
+    terminates by inputs.length - index
+{
+    let outcome: AccessFormalsWriteOutcome = match index == inputs.length {
         true -> AccessFormalsWriteOutcome { status: ERR_OK, count: out_count },
         _ -> {
             let row: AccessViewInputRow = inputs[index];
@@ -253,7 +262,8 @@ machine collect_access_formals_into_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_access_formals_into(
@@ -262,8 +272,9 @@ public machine resolve_access_formals_into(
     inputs: @[AccessViewInputRow],
     out_places: @mutable [u64]
 ) -> AccessFormalsWriteOutcome
-    ensures result.count <= out_places.length {
-    match inputs.length == 0u64 {
+    ensures result.count <= out_places.length
+{
+    transition inputs.length == 0u64 {
         true -> AccessFormalsWriteOutcome { status: ERR_OK, count: 0u64 },
         _ -> collect_access_formals_into_loop(machine, param_places, inputs, 0u64, out_places, 0u64)
     }
@@ -290,8 +301,9 @@ machine find_scalar_loop(
     value_id: u64
 ) -> ScalarEntry
     requires remaining <= entries.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: ScalarEntry = match remaining == 0u64 {
         true -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 },
         _ -> {
             let index: u64 = remaining - 1u64;
@@ -300,7 +312,8 @@ machine find_scalar_loop(
                 _ -> find_scalar_loop(entries, index, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_overflow_position_sorted(
@@ -309,7 +322,8 @@ machine find_overflow_position_sorted(
     value_id: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     search_span(entries, entry_count, value_id, 0u64, entry_count)
 
     machine search_span(
@@ -321,8 +335,9 @@ machine find_overflow_position_sorted(
     ) -> u64
         requires limit_count <= entries.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length {
-        transition (span_length == 0u64) {
+        terminates by span_length
+    {
+        let outcome: u64 = match (span_length == 0u64) {
             true -> low_index,
             false -> {
                 let half_span: u64 = span_length / 2u64;
@@ -345,7 +360,8 @@ machine find_overflow_position_sorted(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -354,9 +370,10 @@ machine find_overflow_sorted(
     entry_count: u64,
     value_id: u64
 ) -> ScalarEntry
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let entry_index: u64 = find_overflow_position_sorted(entries, entry_count, value_id);
-    match entry_index < entry_count && entries[entry_index].value_id == value_id {
+    transition entry_index < entry_count && entries[entry_index].value_id == value_id {
         true -> entries[entry_index],
         _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
     }
@@ -368,15 +385,16 @@ machine shift_overflow_right(
     cursor_index: u64
 )
     requires insert_index <= cursor_index && cursor_index < entries.length
-    terminates by cursor_index - insert_index {
-    transition cursor_index > insert_index {
+    terminates by cursor_index - insert_index
+{
+    match cursor_index > insert_index {
         true -> {
             let prev_index: u64 = cursor_index - 1u64;
             entries[cursor_index] = entries[prev_index];
             shift_overflow_right(entries, insert_index, prev_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine shift_overflow_left(
@@ -385,15 +403,16 @@ machine shift_overflow_left(
     new_count: u64
 )
     requires new_count < entries.length && entry_index <= new_count
-    terminates by new_count - entry_index {
-    transition entry_index < new_count {
+    terminates by new_count - entry_index
+{
+    match entry_index < new_count {
         true -> {
             let next_index: u64 = entry_index + 1u64;
             entries[entry_index] = entries[next_index];
             shift_overflow_left(entries, next_index, new_count)
         },
         false -> {}
-    }
+    };
 }
 
 public data ScalarValuesState [copy] {
@@ -406,7 +425,8 @@ public data ScalarValuesState [copy] {
 
 public machine scalar_values_state_init(
 ) -> ScalarValuesState
-    ensures !result.has_inserted && result.overflow_count == 0u64 {
+    ensures !result.has_inserted && result.overflow_count == 0u64
+{
     ScalarValuesState {
         inserted_id: 0u64,
         inserted_payload: 0u64,
@@ -422,8 +442,9 @@ public machine scalar_values_get_from(
     live: @[ScalarEntry],
     value_id: u64
 ) -> ScalarEntry
-    requires state.overflow_count <= overflow.length {
-    match state.has_inserted && state.inserted_id == value_id {
+    requires state.overflow_count <= overflow.length
+{
+    let outcome: ScalarEntry = match state.has_inserted && state.inserted_id == value_id {
         true -> ScalarEntry {
                 value_id: state.inserted_id,
                 kind: state.inserted_kind,
@@ -436,7 +457,8 @@ public machine scalar_values_get_from(
                 _ -> find_scalar_loop(live, live.length, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_values_insert_into(
@@ -446,8 +468,9 @@ public machine scalar_values_insert_into(
     entry: ScalarEntry
 ) -> bool8
     requires state.overflow_count <= overflow.length
-    ensures state.overflow_count <= overflow.length {
-    match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
+    ensures state.overflow_count <= overflow.length
+{
+    let outcome: bool8 = match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
         true -> false,
         _ -> {
             let existing: ScalarEntry = scalar_values_get_from(state, @overflow[..], live, entry.value_id);
@@ -490,7 +513,8 @@ public machine scalar_values_insert_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_values_remove_inserted_into(
@@ -499,8 +523,9 @@ public machine scalar_values_remove_inserted_into(
     value_id: u64
 ) -> ScalarEntry
     requires state.overflow_count <= overflow.length
-    ensures state.overflow_count <= overflow.length {
-    match state.has_inserted && state.inserted_id == value_id {
+    ensures state.overflow_count <= overflow.length
+{
+    let selected_outcome: ScalarEntry = match state.has_inserted && state.inserted_id == value_id {
         true -> {
             let outcome: ScalarEntry = ScalarEntry {
                 value_id: state.inserted_id,
@@ -524,7 +549,8 @@ public machine scalar_values_remove_inserted_into(
                 _ -> ScalarEntry { value_id: 0u64, kind: SCALAR_NONE, payload: 0u64 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public data FieldLengthOpRow [copy] {
@@ -541,8 +567,9 @@ machine has_matching_length_op_loop(
     length_value: u64
 ) -> bool8
     requires remaining <= ops.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         _ -> {
             let index: u64 = remaining - 1u64;
@@ -552,7 +579,8 @@ machine has_matching_length_op_loop(
                 _ -> has_matching_length_op_loop(ops, index, source_place, field_id, length_value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_sequence_field_operand(
@@ -568,15 +596,16 @@ public machine validate_byte_sequence_field_operand(
     ops: @[FieldLengthOpRow]
 ) -> u8 {
     // O(1) access & u64 non-address checks run before scanning function operations.
-    match (source_access != ACCESS_SHARED_BORROW || authority_access > ACCESS_MUTABLE_BORROW || !length_found || !length_is_unsigned || length_bits != 64u16
-            || length_is_address) {
+    let outcome: u8 = match (source_access != ACCESS_SHARED_BORROW || authority_access > ACCESS_MUTABLE_BORROW || !length_found || !length_is_unsigned
+            || length_bits != 64u16 || length_is_address) {
         true -> ERR_UNSUPPORTED_CONTROL_FLOW,
         _ ->
             match has_matching_length_op_loop(ops, ops.length, source_place, field_id, length_value) {
                 true -> ERR_OK,
                 _ -> ERR_UNSUPPORTED_CONTROL_FLOW
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -588,8 +617,9 @@ machine path_has_forbidden_segment_loop(
     remaining: u64
 ) -> bool8
     requires remaining <= path.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -598,7 +628,8 @@ machine path_has_forbidden_segment_loop(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine path_has_forbidden_segment(
@@ -630,7 +661,7 @@ public machine check_shared_owner_view_with_path(
     spec: SharedOwnerViewSpec,
     path: @[u8]
 ) -> u8 {
-    match spec.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(path) || spec.declaration_access != ACCESS_SHARED_BORROW
+    let outcome: u8 = match spec.argument_access != ACCESS_SHARED_BORROW || path_has_forbidden_segment(path) || spec.declaration_access != ACCESS_SHARED_BORROW
             || !spec.declaration_is_readable_byte_view || !spec.has_source_origin || !spec.pointer_slots_empty || !spec.selected_is_bounded_owned {
         true -> ERR_NOT_APPLICABLE,
         false -> {
@@ -651,7 +682,8 @@ public machine check_shared_owner_view_with_path(
                 false -> ERR_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -681,7 +713,7 @@ public machine propagate_reference_bearing_types_csr_into(
 ) -> ReferenceBearingSliceOutcome {
     let scratch_ok: bool8 = type_count <= 4294967295u64 && type_count <= is_direct_seed.length && type_count <= marked.length && type_count <= worklist.length
         && type_count < reverse_offsets.length && type_count <= write_cursors.length && edges.length <= reverse_parents.length;
-    match scratch_ok {
+    let outcome: ReferenceBearingSliceOutcome = match scratch_ok {
         false -> {
             mark_all_true(marked, 0u64);
             ReferenceBearingSliceOutcome { overflow: true, marked_count: marked.length }
@@ -701,21 +733,23 @@ public machine propagate_reference_bearing_types_csr_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine mark_all_true(
         buffer: @mutable [bool8],
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = true;
                 mark_all_true(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine seed_initial_worklist(
@@ -733,8 +767,9 @@ public machine propagate_reference_bearing_types_csr_into(
             && slot_index <= count
             && tail_index <= slot_index
         ensures result <= count
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        let outcome: u64 = match slot_index < count {
             true ->
                 match seeds[slot_index] {
                     true -> {
@@ -748,7 +783,8 @@ public machine propagate_reference_bearing_types_csr_into(
                     }
                 },
             _ -> tail_index
-        }
+        };
+        outcome
     }
 
     machine zero_u64_prefix(
@@ -757,14 +793,15 @@ public machine propagate_reference_bearing_types_csr_into(
         slot_index: u64
     )
         requires limit <= offsets.length && slot_index <= limit
-        terminates by limit - slot_index {
-        transition slot_index < limit {
+        terminates by limit - slot_index
+    {
+        match slot_index < limit {
             true -> {
                 offsets[slot_index] = 0u64;
                 zero_u64_prefix(offsets, limit, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine count_reverse_degrees(
@@ -775,8 +812,9 @@ public machine propagate_reference_bearing_types_csr_into(
         edge_index: u64
     )
         requires count < offsets.length && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index {
-        transition edge_index < edge_rows.length {
+        terminates by edge_rows.length - edge_index
+    {
+        match edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
                 let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
@@ -801,7 +839,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine prefix_sum_reverse_offsets(
@@ -812,8 +850,9 @@ public machine propagate_reference_bearing_types_csr_into(
         slot_index: u64
     )
         requires count < offsets.length && count <= cursors.length && slot_index <= count
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        match slot_index < count {
             true -> {
                 let start_offset: u64 = offsets[slot_index];
                 let degree: u64 = offsets[slot_index + 1u64];
@@ -826,7 +865,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 prefix_sum_reverse_offsets(offsets, cursors, count, edge_cap, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine scatter_reverse_parents(
@@ -838,8 +877,9 @@ public machine propagate_reference_bearing_types_csr_into(
         edge_index: u64
     )
         requires count <= 4294967295u64 && count <= cursors.length && edge_cap <= parents.length && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index {
-        transition edge_index < edge_rows.length {
+        terminates by edge_rows.length - edge_index
+    {
+        match edge_index < edge_rows.length {
             true -> {
                 let child_slot: u64 = edge_rows[edge_index].child_slot as u64;
                 let parent_slot: u64 = edge_rows[edge_index].parent_slot as u64;
@@ -859,7 +899,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine bfs_propagate(
@@ -877,8 +917,9 @@ public machine propagate_reference_bearing_types_csr_into(
             && count <= worklist.length
             && head_index <= tail_index
             && tail_index <= count
-        terminates by count - head_index {
-        transition head_index < tail_index {
+        terminates by count - head_index
+    {
+        let outcome: u64 = match head_index < tail_index {
             true -> {
                 let child_slot: u64 = worklist[head_index] as u64;
                 match child_slot < count && child_slot + 1u64 < offsets.length {
@@ -897,7 +938,8 @@ public machine propagate_reference_bearing_types_csr_into(
                 }
             },
             _ -> tail_index
-        }
+        };
+        outcome
     }
 
     machine visit_parents(
@@ -916,8 +958,9 @@ public machine propagate_reference_bearing_types_csr_into(
             && edge_end <= parents.length
             && tail_index <= count
         ensures result >= tail_index && result <= count
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: u64 = match edge_index < edge_end {
             true -> {
                 let parent_slot: u64 = parents[edge_index] as u64;
                 match parent_slot < count && parent_slot < marked.length && !marked[parent_slot] && tail_index < count && tail_index < worklist.length {
@@ -930,6 +973,7 @@ public machine propagate_reference_bearing_types_csr_into(
                 }
             },
             _ -> tail_index
-        }
+        };
+        outcome
     }
 }

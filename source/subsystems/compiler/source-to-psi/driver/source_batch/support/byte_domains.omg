@@ -22,7 +22,7 @@ public machine predicate(
     let generation: u32 = declaration.target_type.generation;
     let facts: |rel|::PageHandleSpan = declaration.requires_facts;
     let start: u64 = facts.start.arena_index as u64;
-    transition {
+    let outcome: u8 = match {
         !(declaration.classification in |decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> 0,
         declaration.index_arguments.count != 0 || declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> 0,
         generation == 0 || facts.count != 1 || facts.start.generation != generation || start == 0 || start > roots.clauses.fact_count as u64 || start > roots.clauses.facts.length ->
@@ -47,7 +47,8 @@ public machine predicate(
                     },
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 // A missing node never matches a call, name or loan on this path.
@@ -71,7 +72,7 @@ machine observation(
     generation: u32
 ) -> u8 {
     let start: u64 = call.arguments.start.arena_index as u64;
-    transition {
+    let outcome: u8 = match {
         !call.target_is_static || call.receiver.arena_index != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> 0,
         call.lifetime_arguments.count != 0 || call.machine_arguments.count != 0 || call.evidence_arguments.count != 0 || call.arguments.count != 1 -> 0,
         call.arguments.start.generation != generation || start == 0 || start > page.handle_count as u64 || start > page.expression_handles.length -> 0,
@@ -88,7 +89,8 @@ machine observation(
                 },
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 machine whole_subject(
@@ -97,7 +99,7 @@ machine whole_subject(
     argument: |rel|::PageHandle,
     generation: u32
 ) -> bool8 {
-    match node(page, argument, generation) {
+    let outcome: bool8 = match node(page, argument, generation) {
         |values|::ExpressionNode::Borrow { expression as loan } ->
             loan.access == |semantics|::REF_SHARED && match node(page, loan.target, generation) {
                 |values|::ExpressionNode::Indexed { expression as view } -> {
@@ -121,7 +123,8 @@ machine whole_subject(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // The parser rejects duplicate aliases. Only a qualified, single-component
@@ -134,8 +137,9 @@ machine imported_observer(
     index: u64
 ) -> u8
     requires index <= roots.import_count
-    terminates by roots.import_count - index {
-    transition {
+    terminates by roots.import_count - index
+{
+    let outcome: u8 = match {
         index == roots.import_count || index >= roots.imports.length || head.length <= 4 -> 0,
         _ -> {
             let item: |imports|::UseItem = |parser|::root_imports_get(roots, index);
@@ -143,7 +147,7 @@ machine imported_observer(
             let size: u64 = alias.length;
             let suffix: u64 = size +| 4;
             let start: u64 = item.components.start.arena_index as u64;
-            transition {
+            match {
                 size == 0 || suffix >= head.length || suffix <= 4 -> imported_observer(source, roots, head, generation, index + 1),
                 !|keywords|::lexeme_equals(@head[..1], "|") || !|keywords|::lexeme_equals(@head[suffix - 3..suffix], "|::") || !|keywords|::lexeme_equals(@head[1..suffix - 3], alias) ->
                     imported_observer(source, roots, head, generation, index + 1),
@@ -158,12 +162,13 @@ machine imported_observer(
                         |bundled|::BF_CORE_BYTE_OBSERVATION,
                         @head[suffix..]
                     );
-                    transition result.found && result.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && result.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
+                    match result.found && result.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && result.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
                         true -> |predicates|::pred_mask_bit(result.intrinsic.aux),
                         false -> 0
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -22,10 +22,11 @@ machine windows_reparse_target_span(
     returned: u32
 ) -> ReparseTargetSpan {
     let extent: u64 = |numeric|::widen_u16_to_u64(data.data_length);
-    transition returned >= 8 && returned <= 16384 && extent + 8 <= |numeric|::widen_u32_to_u64(returned) {
+    let outcome: ReparseTargetSpan = match returned >= 8 && returned <= 16384 && extent + 8 <= |numeric|::widen_u32_to_u64(returned) {
         true -> kind(data, extent),
         false -> fail(-31)
-    }
+    };
+    outcome
 
     machine fail(
         code: i64
@@ -82,7 +83,8 @@ machine windows_reparse_target_span(
         base: u64,
         relative: bool8
     ) -> ReparseTargetSpan
-        requires base <= 2 {
+        requires base <= 2
+    {
         let offset: u64 = |numeric|::widen_u16_to_u64(data.substitute_offset);
         let length: u64 = |numeric|::widen_u16_to_u64(data.substitute_length);
         transition extent >= header && header <= 12 && offset % 2 == 0 && length > 0 && length % 2 == 0 && offset + length <= extent - header {
@@ -98,7 +100,8 @@ machine windows_reparse_target_span(
         length: u64,
         relative: bool8
     ) -> ReparseTargetSpan
-        requires base <= 2 && offset <= 65535 && length <= 65535 {
+        requires base <= 2 && offset <= 65535 && length <= 65535
+    {
         let start: u64 = base + offset / 2;
         let count: u64 = length / 2;
         transition start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
@@ -116,14 +119,12 @@ machine windows_reparse_target_span(
         remaining: u64
     ) -> ReparseTargetSpan
         requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && remaining == count - position
-        terminates by remaining {
-        transition position < count && remaining > 0 {
-            true ->
-                match data.rest[start + position] == 0 {
-                    true -> fail(-31),
-                    false -> validate_no_nul(data, start, count, relative, position + 1, remaining - 1)
-                },
-            false -> finish(data, start, count, relative)
+        terminates by remaining
+    {
+        transition {
+            position >= count || remaining == 0 -> finish(data, start, count, relative),
+            data.rest[start + position] == 0 -> fail(-31),
+            _ -> validate_no_nul(data, start, count, relative, position + 1, remaining - 1)
         }
     }
 
@@ -133,8 +134,9 @@ machine windows_reparse_target_span(
         count: u64,
         relative: bool8
     ) -> ReparseTargetSpan
-        requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
-        transition relative {
+        requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start
+    {
+        let outcome: ReparseTargetSpan = match relative {
             true -> ReparseTargetSpan {
                     status: 0,
                     start: start,
@@ -151,6 +153,7 @@ machine windows_reparse_target_span(
                         },
                     false -> fail(-50)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -115,7 +115,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= U64_MAX - right {
+    transition left <= U64_MAX - right {
         true -> left + right,
         false -> U64_MAX
     }
@@ -143,7 +143,7 @@ public machine lpt_comes_before(
     left: BatchJobRow,
     right: BatchJobRow
 ) -> bool8 {
-    match left.priority != right.priority {
+    let outcome: bool8 = match left.priority != right.priority {
         true -> left.priority > right.priority,
         false ->
             match left.obligations_len != right.obligations_len {
@@ -154,7 +154,8 @@ public machine lpt_comes_before(
                         false -> left.machine_id < right.machine_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_lpt_jobs(
@@ -163,9 +164,10 @@ machine sift_down_lpt_jobs(
     root_index: u64
 )
     requires heap_count <= jobs.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -180,7 +182,7 @@ machine sift_down_lpt_jobs(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && lpt_comes_before(jobs[root_index], jobs[largest_child]) {
+            match heap_count - largest_child < heap_count - root_index && lpt_comes_before(jobs[root_index], jobs[largest_child]) {
                 true -> {
                     let saved_root: BatchJobRow = jobs[root_index];
                     jobs[root_index] = jobs[largest_child];
@@ -190,7 +192,7 @@ machine sift_down_lpt_jobs(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_lpt_jobs_heap(
@@ -200,15 +202,16 @@ machine build_lpt_jobs_heap(
 )
     requires heap_count <= jobs.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_lpt_jobs(jobs, heap_count, root);
             build_lpt_jobs_heap(jobs, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_lpt_jobs_heap(
@@ -216,8 +219,9 @@ machine drain_lpt_jobs_heap(
     remaining: u64
 )
     requires remaining <= jobs.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -227,7 +231,7 @@ machine drain_lpt_jobs_heap(
             sift_down_lpt_jobs(jobs, last, 0u64);
             drain_lpt_jobs_heap(jobs, last)
         }
-    }
+    };
 }
 
 machine sort_lpt_jobs_step(
@@ -245,7 +249,7 @@ machine sort_lpt_jobs_step(
             drain_lpt_jobs_heap(jobs, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine populate_lpt_jobs_step(
@@ -255,8 +259,9 @@ machine populate_lpt_jobs_step(
     written: u64
 ) -> u64
     requires index <= input_jobs.length
-    terminates by input_jobs.length - index {
-    match index < input_jobs.length && written < out_jobs.length {
+    terminates by input_jobs.length - index
+{
+    let outcome: u64 = match index < input_jobs.length && written < out_jobs.length {
         false -> written,
         true -> {
             let row: BatchJobRow = input_jobs[index];
@@ -270,7 +275,8 @@ machine populate_lpt_jobs_step(
             };
             populate_lpt_jobs_step(input_jobs, index + 1u64, out_jobs, written + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine lpt_jobs_sorted(
@@ -279,8 +285,9 @@ machine lpt_jobs_sorted(
     job_index: u64
 ) -> bool8
     requires byte_length <= jobs.length && job_index <= byte_length
-    terminates by byte_length - job_index {
-    match job_index < byte_length {
+    terminates by byte_length - job_index
+{
+    let outcome: bool8 = match job_index < byte_length {
         false -> true,
         true ->
             match job_index + 1u64 < byte_length {
@@ -291,7 +298,8 @@ machine lpt_jobs_sorted(
                         false -> lpt_jobs_sorted(jobs, byte_length, job_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine schedule_lpt_jobs(
@@ -314,15 +322,17 @@ machine find_outcome_spec_step(
     index: u64
 ) -> u64
     requires index <= specs.length
-    terminates by specs.length - index {
-    match index < specs.length {
+    terminates by specs.length - index
+{
+    let outcome: u64 = match index < specs.length {
         false -> specs.length,
         true ->
             match specs[index].machine_id == machine_id {
                 true -> index,
                 false -> find_outcome_spec_step(specs, machine_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verdicts_by_id_sorted(
@@ -333,15 +343,17 @@ machine verdicts_by_id_sorted(
     requires count <= verdicts.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match verdicts[index - 1u64].machine_id <= verdicts[index].machine_id {
                 false -> false,
                 true -> verdicts_by_id_sorted(verdicts, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_verdicts(
@@ -350,9 +362,10 @@ machine sift_down_verdicts(
     root_index: u64
 )
     requires heap_count <= verdicts.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -367,7 +380,7 @@ machine sift_down_verdicts(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && verdicts[root_index].machine_id < verdicts[largest_child].machine_id {
+            match heap_count - largest_child < heap_count - root_index && verdicts[root_index].machine_id < verdicts[largest_child].machine_id {
                 true -> {
                     let saved_root: BatchVerdictRow = verdicts[root_index];
                     verdicts[root_index] = verdicts[largest_child];
@@ -377,7 +390,7 @@ machine sift_down_verdicts(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_verdicts_heap(
@@ -387,15 +400,16 @@ machine build_verdicts_heap(
 )
     requires heap_count <= verdicts.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_verdicts(verdicts, heap_count, root);
             build_verdicts_heap(verdicts, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_verdicts_heap(
@@ -403,8 +417,9 @@ machine drain_verdicts_heap(
     remaining: u64
 )
     requires remaining <= verdicts.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -414,7 +429,7 @@ machine drain_verdicts_heap(
             sift_down_verdicts(verdicts, last, 0u64);
             drain_verdicts_heap(verdicts, last)
         }
-    }
+    };
 }
 
 machine sort_verdicts_by_id_step(
@@ -436,7 +451,7 @@ machine sort_verdicts_by_id_step(
                     drain_verdicts_heap(verdicts, count);
                 }
             }
-    }
+    };
 }
 
 machine run_lpt_step(
@@ -450,8 +465,9 @@ machine run_lpt_step(
     skipped: u64
 ) -> BatchSummary
     requires index <= scheduled.length
-    terminates by scheduled.length - index {
-    match index < byte_length && index < scheduled.length && index < out_verdicts.length {
+    terminates by scheduled.length - index
+{
+    let outcome: BatchSummary = match index < byte_length && index < scheduled.length && index < out_verdicts.length {
         false ->
             BatchSummary {
                 all_ok: true,
@@ -510,7 +526,8 @@ machine run_lpt_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sum_search_steps_step(
@@ -520,11 +537,13 @@ machine sum_search_steps_step(
     accumulator: u64
 ) -> u64
     requires index <= verdicts.length
-    terminates by verdicts.length - index {
-    match index < byte_length && index < verdicts.length {
+    terminates by verdicts.length - index
+{
+    let outcome: u64 = match index < byte_length && index < verdicts.length {
         false -> accumulator,
         true -> sum_search_steps_step(verdicts, byte_length, index + 1u64, sat_add_u64(accumulator, verdicts[index].search_steps))
-    }
+    };
+    outcome
 }
 
 // Scans identity-ordered verdicts for the first refusal or orphaned skipped row.
@@ -537,8 +556,9 @@ machine select_first_refusal_step(
     skipped: u64
 ) -> BatchSummary
     requires index <= verdicts.length
-    terminates by verdicts.length - index {
-    match index < byte_length && index < verdicts.length {
+    terminates by verdicts.length - index
+{
+    let outcome: BatchSummary = match index < byte_length && index < verdicts.length {
         false ->
             BatchSummary {
                 all_ok: true,
@@ -587,7 +607,8 @@ machine select_first_refusal_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Executes scheduled LPT jobs with early cancellation for higher IDs, merges
@@ -598,7 +619,7 @@ public machine execute_lpt_batch(
     specs: @[JobOutcomeSpec],
     out_verdicts: @mutable [BatchVerdictRow]
 ) -> BatchSummary {
-    match byte_length <= scheduled.length && byte_length <= out_verdicts.length {
+    let outcome: BatchSummary = match byte_length <= scheduled.length && byte_length <= out_verdicts.length {
         false ->
             BatchSummary {
                 all_ok: false,
@@ -619,7 +640,8 @@ public machine execute_lpt_batch(
             let total_steps: u64 = sum_search_steps_step(out_verdicts, byte_length, 0u64, 0u64);
             select_first_refusal_step(out_verdicts, byte_length, 0u64, total_steps, run_stats.executed_jobs, run_stats.skipped_jobs)
         }
-    }
+    };
+    outcome
 }
 
 // --- Zero-copy linear machine inputs association (machine_inputs.rs) ---
@@ -630,14 +652,16 @@ machine init_machine_inputs_step(
     index: u64
 ) -> u64
     requires index <= out_inputs.length
-    terminates by out_inputs.length - index {
-    match index < machine_count && index < out_inputs.length {
+    terminates by out_inputs.length - index
+{
+    let outcome: u64 = match index < machine_count && index < out_inputs.length {
         false -> index,
         true -> {
             out_inputs[index] = empty_machine_input();
             init_machine_inputs_step(out_inputs, machine_count, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine attach_sources_step(
@@ -648,8 +672,9 @@ machine attach_sources_step(
     visits: u64
 ) -> u64
     requires index <= sources.length
-    terminates by sources.length - index {
-    match index < sources.length {
+    terminates by sources.length - index
+{
+    let outcome: u64 = match index < sources.length {
         false -> visits,
         true -> {
             let state: MachineSourceSlice = sources[index];
@@ -669,7 +694,8 @@ machine attach_sources_step(
             };
             attach_sources_step(sources, index + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
-    }
+    };
+    outcome
 }
 
 machine attach_requirements_step(
@@ -680,8 +706,9 @@ machine attach_requirements_step(
     visits: u64
 ) -> u64
     requires index <= requirements.length
-    terminates by requirements.length - index {
-    match index < requirements.length {
+    terminates by requirements.length - index
+{
+    let outcome: u64 = match index < requirements.length {
         false -> visits,
         true -> {
             let mid: u64 = requirements[index];
@@ -694,7 +721,8 @@ machine attach_requirements_step(
             };
             attach_requirements_step(requirements, index + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
-    }
+    };
+    outcome
 }
 
 machine attach_carried_step(
@@ -705,8 +733,9 @@ machine attach_carried_step(
     visits: u64
 ) -> u64
     requires index <= carried.length
-    terminates by carried.length - index {
-    match index < carried.length {
+    terminates by carried.length - index
+{
+    let outcome: u64 = match index < carried.length {
         false -> visits,
         true -> {
             let offer: CarriedOfferRow = carried[index];
@@ -726,7 +755,8 @@ machine attach_carried_step(
             };
             attach_carried_step(carried, index + 1u64, out_inputs, machine_count, sat_add_u64(visits, 1u64))
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_machine_inputs(
@@ -748,7 +778,7 @@ public machine lookup_machine_input(
     machines_len: u64,
     machine_id: u64
 ) -> MachineInputLookup {
-    match machine_id > 0u64 && machine_id - 1u64 < machines_len && machine_id - 1u64 < inputs.length {
+    let outcome: MachineInputLookup = match machine_id > 0u64 && machine_id - 1u64 < machines_len && machine_id - 1u64 < inputs.length {
         true -> MachineInputLookup {
                 found: true,
                 refusal_code: REFUSAL_NONE,
@@ -759,5 +789,6 @@ public machine lookup_machine_input(
                 refusal_code: REFUSAL_FOREIGN_IDENTITY,
                 input: empty_machine_input()
             }
-    }
+    };
+    outcome
 }

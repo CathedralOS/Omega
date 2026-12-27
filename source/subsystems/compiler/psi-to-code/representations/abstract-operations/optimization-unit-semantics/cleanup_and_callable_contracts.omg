@@ -88,8 +88,9 @@ public machine validate_owned_cleanup_contract(
     cleanup: OwnedCleanupActionSummary,
     callees: @[CleanupCalleeSummary]
 ) -> u64
-    reaches none {
-    match !cleanup.has_nominal_cleanup {
+    reaches none
+{
+    let outcome: u64 = match !cleanup.has_nominal_cleanup {
         true -> CLEANUP_ERR_NO_NOMINAL_CLEANUP,
         false ->
             match cleanup.nominal_declaration_identity != cleanup.declaration_identity || cleanup.nominal_cleanup_machine_id != cleanup.cleanup_machine_id {
@@ -112,7 +113,8 @@ public machine validate_owned_cleanup_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine find_unique_callee(
         action: OwnedCleanupActionSummary,
@@ -124,8 +126,9 @@ public machine validate_owned_cleanup_contract(
         requires candidate_index <= candidates.length
         requires !has_match || matched_index < candidates.length
         reaches none
-        terminates by candidates.length - candidate_index {
-        transition candidate_index < candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u64 = match candidate_index < candidates.length {
             true ->
                 match candidates[candidate_index].machine_id == action.cleanup_machine_id {
                     false -> find_unique_callee(action, candidates, candidate_index + 1u64, has_match, matched_index),
@@ -151,7 +154,8 @@ public machine validate_owned_cleanup_contract(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -161,9 +165,10 @@ public machine resolve_structural_source_contract(
     block_nodes: @[BlockNodeSourceRow],
     target_place_id: u64
 ) -> ResolvedSourceContract
-    reaches none {
+    reaches none
+{
     let param_result: ResolvedSourceContract = scan_arrival_parameters(arrival_parameters, target_place_id, 0u64);
-    match param_result.found {
+    transition param_result.found {
         true -> param_result,
         false -> scan_block_nodes(block_nodes, target_place_id, 0u64, false, 0u64, false, 0u64)
     }
@@ -175,8 +180,9 @@ public machine resolve_structural_source_contract(
     ) -> ResolvedSourceContract
         requires parameter_index <= parameters.length
         reaches none
-        terminates by parameters.length - parameter_index {
-        transition parameter_index < parameters.length {
+        terminates by parameters.length - parameter_index
+    {
+        let outcome: ResolvedSourceContract = match parameter_index < parameters.length {
             false -> ResolvedSourceContract {
                     found: false,
                     structural_type_id: 0u64,
@@ -194,7 +200,8 @@ public machine resolve_structural_source_contract(
                         },
                     false -> scan_arrival_parameters(parameters, place_id, parameter_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_block_nodes(
@@ -208,8 +215,9 @@ public machine resolve_structural_source_contract(
     ) -> ResolvedSourceContract
         requires node_index <= nodes.length
         reaches none
-        terminates by nodes.length - node_index {
-        transition node_index < nodes.length {
+        terminates by nodes.length - node_index
+    {
+        let outcome: ResolvedSourceContract = match node_index < nodes.length {
             false ->
                 match has_trivial_affine {
                     true ->
@@ -261,7 +269,8 @@ public machine resolve_structural_source_contract(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -272,8 +281,9 @@ public machine classify_callable_definition_kind(
     has_primary_invocation: bool8,
     has_stored_definition: bool8
 ) -> u64
-    reaches none {
-    match is_select_machine {
+    reaches none
+{
+    let outcome: u64 = match is_select_machine {
         true -> CALLABLE_DEF_CONSTRUCTED,
         false ->
             match is_opened_primitive_read {
@@ -288,20 +298,23 @@ public machine classify_callable_definition_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_callable_invocation_site(
     is_invoke_no_normal: bool8,
     is_external_completion: bool8
 ) -> u64
-    reaches none {
-    match is_invoke_no_normal {
+    reaches none
+{
+    let outcome: u64 = match is_invoke_no_normal {
         true -> INVOCATION_SITE_INVOKE_NO_NORMAL,
         false ->
             match is_external_completion {
                 true -> INVOCATION_SITE_EXTERNAL_COMPLETION,
                 false -> INVOCATION_SITE_OPERATION
             }
-    }
+    };
+    outcome
 }

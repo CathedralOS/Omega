@@ -11,7 +11,7 @@ machine call_omitted_subranges(p: @mutable [u64], count: u64) -> u64
 {
     let a: u64 = sub_span(@p[..count], 0u64, count);
     let b: u64 = sub_span(@p[..], 0u64, count);
-    match a < 100u64 && b < 100u64 {
+    transition a < 100u64 && b < 100u64 {
         true -> a + b,
         false -> 0u64
     }
@@ -45,7 +45,7 @@ machine chain_call_param_upper(entries: @[u64], start: u64, limit: u64) -> u64
         true -> take_lt(start, limit),
         false -> 0u64
     };
-    match v1 < 100u64 && v2 < 100u64 {
+    transition v1 < 100u64 && v2 < 100u64 {
         true -> v1 + v2,
         false -> 0u64
     }
@@ -54,7 +54,7 @@ machine chain_call_param_upper(entries: @[u64], start: u64, limit: u64) -> u64
 machine read_after_digest(input: @[u8], offset: u64) -> u8
     requires offset <= 1000u64
 {
-    match offset <= input.length && 65u64 <= input.length - offset {
+    transition offset <= input.length && 65u64 <= input.length - offset {
         false -> 0u8,
         true -> input[offset + 64u64]
     }
@@ -63,7 +63,7 @@ machine read_after_digest(input: @[u8], offset: u64) -> u8
 machine read_after_digest_strict(input: @[u8], offset: u64) -> u8
     requires offset <= 1000u64
 {
-    match offset <= input.length && 64u64 < input.length - offset {
+    transition offset <= input.length && 64u64 < input.length - offset {
         false -> 0u8,
         true -> input[offset + 64u64]
     }
@@ -75,12 +75,17 @@ machine check_csr(block_count: u64, offsets: @[u64], i: u64) -> bool8
 {
     transition i < block_count {
         true ->
-            match offsets[i] > offsets[i + 1u64] {
-                true -> false,
-                false -> check_csr(block_count, offsets, i + 1u64)
-            },
+            check_csr_advance(block_count, offsets, i),
         false -> true
     }
+
+    machine check_csr_advance(block_count: u64, offsets: @[u64], i: u64) -> bool8
+    requires block_count <= 64u64 && offsets.length == block_count + 1u64 && i <= block_count
+    terminates by block_count - i
+        requires i < block_count { transition offsets[i] > offsets[i + 1u64] {
+                true -> false,
+                false -> check_csr(block_count, offsets, i + 1u64)
+            } }
 }
 
 machine check_csr_sym(block_count: u64, offsets: @[u64], i: u64) -> bool8
@@ -89,19 +94,25 @@ machine check_csr_sym(block_count: u64, offsets: @[u64], i: u64) -> bool8
 {
     transition i < block_count {
         true ->
-            match offsets[i] > offsets[i + 1u64] {
-                true -> false,
-                false -> check_csr_sym(block_count, offsets, i + 1u64)
-            },
+            check_csr_sym_advance(block_count, offsets, i),
         false -> true
     }
+
+    machine check_csr_sym_advance(block_count: u64, offsets: @[u64], i: u64) -> bool8
+    requires block_count <= 64u64 && block_count + 1u64 == offsets.length && i <= block_count
+    terminates by block_count - i
+        requires i < block_count { transition offsets[i] > offsets[i + 1u64] {
+                true -> false,
+                false -> check_csr_sym(block_count, offsets, i + 1u64)
+            } }
 }
 
 machine run_csr(block_count: u64, offsets: @[u64]) -> bool8 {
-    match block_count <= 64u64 && offsets.length == block_count + 1u64 {
+    let outcome: bool8 = match block_count <= 64u64 && offsets.length == block_count + 1u64 {
         true -> check_csr(block_count, offsets, 0u64) && check_csr_sym(block_count, offsets, 0u64),
         false -> false
-    }
+    };
+    outcome
 }
 
 machine intersect_sum(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
@@ -110,24 +121,41 @@ machine intersect_sum(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
 {
     transition a != b {
         true ->
-            match a > b {
-                true -> {
+            intersect_sum_advance(a, b, immediate, limit),
+        false -> a
+    }
+
+    machine intersect_sum_advance(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
+    requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
+    terminates by a + b
+        requires a != b { transition a > b {
+                true -> intersect_sum_step_2(a, b, immediate, limit),
+                false -> intersect_sum_step_3(a, b, immediate, limit)
+            }
+
+        machine intersect_sum_step_2(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
+    requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
+    terminates by a + b
+        requires a != b
+            requires a > b {
                     let next_a: u64 = immediate[a];
-                    match next_a < a && next_a < limit {
+                    transition next_a < a && next_a < limit {
                         true -> intersect_sum(next_a, b, immediate, limit),
                         false -> 0u64
                     }
-                },
-                false -> {
+                }
+
+        machine intersect_sum_step_3(a: u64, b: u64, immediate: @[u64], limit: u64) -> u64
+    requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
+    terminates by a + b
+        requires a != b
+            requires a <= b {
                     let next_b: u64 = immediate[b];
-                    match next_b < b && next_b < limit {
+                    transition next_b < b && next_b < limit {
                         true -> intersect_sum(a, next_b, immediate, limit),
                         false -> 0u64
                     }
-                }
-            },
-        false -> a
-    }
+                } }
 }
 
 machine double_rank(n: u64, acc: u64) -> u64
@@ -164,7 +192,7 @@ machine main() -> u8 {
     let dom: u64 = intersect_sum(4u64, 3u64, imm[0u64..5u64], 5u64);
     let dr: u64 = double_rank(5u64, 0u64);
 
-    match r1 == 6u64 && r2 == 21u64 && d1 == 77u8 && d2 == 88u8 && c_ok && dom == 1u64 && dr == 5u64 {
+    transition r1 == 6u64 && r2 == 21u64 && d1 == 77u8 && d2 == 88u8 && c_ok && dom == 1u64 && dr == 5u64 {
         true -> 42u8,
         false -> 1u8
     }

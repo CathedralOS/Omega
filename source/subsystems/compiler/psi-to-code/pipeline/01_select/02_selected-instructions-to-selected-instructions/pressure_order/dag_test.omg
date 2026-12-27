@@ -8,15 +8,17 @@ public trait DagTests {
 public data DagTestFn = machine() crashes? Trap;
 
 public machine run_dag_test<const Test: DagTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -54,7 +56,8 @@ machine make_alu_row(
 
 public machine test_dag_capacity_and_vl_limits()
     satisfies DagTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable registers: [|dag|::DagRegisterInfo; 17];
     mutable vector_bank: [u64; 1];
     init_scalar_regs(@mutable registers, 0u64);
@@ -122,20 +125,22 @@ public machine test_dag_capacity_and_vl_limits()
         index: u64
     )
         requires index <= 17u64
-        terminates by 17u64 - index {
-        transition index < 17u64 {
+        terminates by 17u64 - index
+    {
+        match index < 17u64 {
             false -> {},
             true -> {
                 regs[index] = |dag|::DagRegisterInfo { register_id: index as u32, is_gpr: true, is_vector: false };
                 init_scalar_regs(regs, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_dag_movability_and_plan_reduces_peak()
     satisfies DagTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Reject floating/memory packed ops and rows with obligations or tied operands.
     let bad_fp: |dag|::DagInstruction = make_alu_row(|dag|::DAG_KIND_FLOATING_OR_MEM_PACKED, 3u32, 1u32, 2u32, 2u8);
     require_true(!|dag|::is_dag_movable_instruction(bad_fp));
@@ -242,7 +247,8 @@ public machine test_dag_movability_and_plan_reduces_peak()
 
 public machine test_dag_block_exits_excludes_successor_params()
     satisfies DagTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Block 0 defines r0 and passes r0 as edge argument to block 1 parameter r1.
     // Block 1 returns r1. Outgoing of block 0 must contain r0 (edge arg) and NOT r1 (param).
     mutable rows: [|dag|::DagInstruction; 4];
@@ -343,7 +349,8 @@ public machine test_dag_block_exits_excludes_successor_params()
 
 public machine test_edge_transfer_arg_defs_are_window_barriers()
     satisfies DagTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable edges: [|dag|::DagBlockEdge; 1];
     edges[0u64] = |dag|::DagBlockEdge {
         target_block: 0u32,

@@ -6,8 +6,9 @@ requires embed(self.base) + embed(self.length) <= address::Bound
 machine main() -> u8 {
     mutable r: Region = Region { base: 1u64 as address, length: 18446744073709551615u64, spare: 0u64 };
     let choice: Choice = Choice::One;
-    match choice {
+    let outcome: u8 = match choice {
         Choice::One -> { r.spare = 42u64; 42 },
         Choice::Two -> 1
-    }
+    };
+    outcome
 }

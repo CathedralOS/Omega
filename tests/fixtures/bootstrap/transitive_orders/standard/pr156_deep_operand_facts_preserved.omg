@@ -17,31 +17,31 @@ machine use_slice(s: @[u64], start: u64, count: u64) -> u64
 
 machine deep_walk(s: @[u64], b: Block, frame_in: Frame, k: u64) -> u64 {
     mutable frame: Frame = frame_in;
-    transition frame.cursor < s.length {
+    let outcome: u64 = match frame.cursor < s.length {
         false -> 0u64,
         true -> {
-            transition b.start <= s.length {
+            match b.start <= s.length {
                 false -> 0u64,
                 true -> {
-                    transition b.count <= s.length - b.start {
+                    match b.count <= s.length - b.start {
                         false -> 0u64,
                         true -> {
-                            transition k <= s.length {
+                            match k <= s.length {
                                 false -> 0u64,
                                 true -> {
-                                    transition k != 99u64 {
+                                    match k != 99u64 {
                                         false -> 0u64,
                                         true -> {
-                                            transition k != 98u64 {
+                                            match k != 98u64 {
                                                 false -> 0u64,
                                                 true -> {
-                                                    transition k != 97u64 {
+                                                    match k != 97u64 {
                                                         false -> 0u64,
                                                         true -> {
-                                                            transition k != 96u64 {
+                                                            match k != 96u64 {
                                                                 false -> 0u64,
                                                                 true -> {
-                                                                    transition k != 95u64 {
+                                                                    match k != 95u64 {
                                                                         false -> 0u64,
                                                                         true -> {
                                                                             let a0: bool8 = frame.flag && k == 0u64;
@@ -60,7 +60,7 @@ machine deep_walk(s: @[u64], b: Block, frame_in: Frame, k: u64) -> u64 {
                                                                             let a13: bool8 = a12 && k != 12u64;
                                                                             let a14: bool8 = a13 && k != 13u64;
                                                                             let a15: bool8 = a14 && k != 14u64;
-                                                                            transition a15 {
+                                                                            match a15 {
                                                                                 true -> use_slice(s, b.start, b.count),
                                                                                 false -> use_slice(s, b.start, b.count)
                                                                             }
@@ -81,12 +81,13 @@ machine deep_walk(s: @[u64], b: Block, frame_in: Frame, k: u64) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable arr: [u64; 3] = [10u64, 20u64, 30u64];
     let b: Block = Block { start: 1u64, count: 2u64 };
     let f: Frame = Frame { cursor: 0u64, flag: true };
-    match deep_walk(@arr[0..3], b, f, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match deep_walk(@arr[0..3], b, f, 0u64) == 3u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

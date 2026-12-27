@@ -32,7 +32,7 @@ public machine run(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition work_budget == 0 {
+    let outcome: Outcome = match work_budget == 0 {
         true -> stopped(|engine|::RunEvent::SynchronizationRefused),
         false -> {
             let required: u64 = |records|::identity_slots(artifact, limits);
@@ -40,12 +40,13 @@ public machine run(
                 true -> |prefix|::MAX_DECODE_IDENTITIES,
                 false -> required
             };
-            transition slots == 0 {
+            match slots == 0 {
                 true -> stopped(|engine|::RunEvent::InvalidArtifact),
                 false -> with_identities(artifact, target, limits, work_budget, slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stopped(
@@ -64,7 +65,7 @@ machine with_identities(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition |pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
+    let selected_outcome: Outcome = match |pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
         |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
         |pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable identities: |pages|::PageBuffer<|prefix|::IdentitySlot> = move owned;
@@ -78,7 +79,8 @@ machine with_identities(
             |pages|::release_plain::<|prefix|::IdentitySlot>(move identities);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine with_declarations(
@@ -91,7 +93,7 @@ machine with_declarations(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition |pages|::allocate_zeroed::<u8>(artifact.length) {
+    let selected_outcome: Outcome = match |pages|::allocate_zeroed::<u8>(artifact.length) {
         |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
         |pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable declarations: |pages|::PageBuffer<u8> = move owned;
@@ -99,7 +101,8 @@ machine with_declarations(
             |pages|::release_plain::<u8>(move declarations);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine with_workspace(
@@ -113,7 +116,7 @@ machine with_workspace(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition |pages|::allocate_zeroed::<Workspace>(1) {
+    let selected_outcome: Outcome = match |pages|::allocate_zeroed::<Workspace>(1) {
         |pages|::ZeroedAllocation::Failed -> Outcome::StorageUnavailable,
         |pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable spaces: |pages|::PageBuffer<Workspace> = move owned;
@@ -129,7 +132,8 @@ machine with_workspace(
             |pages|::release_plain::<Workspace>(move spaces);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine with_state(
@@ -144,7 +148,7 @@ machine with_state(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition spaces.length == 1 {
+    let selected_outcome: Outcome = match spaces.length == 1 {
         false -> Outcome::StorageUnavailable,
         true ->
             match |storage|::create_interpreter_state() {
@@ -156,7 +160,8 @@ machine with_state(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine execute(
@@ -172,7 +177,7 @@ machine execute(
     reaches |memory|::OsPageMemory
     terminates?
 {
-    transition |storage|::create_catalog_buffers() {
+    let outcome: Outcome = match |storage|::create_catalog_buffers() {
         |storage|::CatalogBuffersOutcome::Failed -> Outcome::StorageUnavailable,
         |storage|::CatalogBuffersOutcome::Ok { buffers as owned } -> {
             mutable tables: |storage|::CatalogBuffers = move owned;
@@ -200,7 +205,8 @@ machine execute(
             |storage|::release_catalog_buffers(move tables);
             capture(event, state)
         }
-    }
+    };
+    outcome
 }
 
 machine capture(

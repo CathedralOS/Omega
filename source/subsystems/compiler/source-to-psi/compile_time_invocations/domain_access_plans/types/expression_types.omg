@@ -35,8 +35,9 @@ machine scan_matching_locals_loop(
     reaches none
     requires local_count <= locals.length && local_index <= local_count
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by local_count - local_index {
-    transition local_index < local_count {
+    terminates by local_count - local_index
+{
+    match local_index < local_count {
         false -> {},
         true -> {
             match |reflection|::symbol_key_equal(locals[local_index].symbol, target_symbol) {
@@ -96,7 +97,7 @@ machine scan_matching_locals_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_matching_params_loop(
@@ -130,8 +131,9 @@ machine scan_matching_params_loop(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset {
-    transition param_offset < params_length {
+    terminates by params_length - param_offset
+{
+    match param_offset < params_length {
         false -> {},
         true -> {
             let param: |demanded|::ParameterRecord = params[params_start + param_offset];
@@ -193,7 +195,7 @@ machine scan_matching_params_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_machine_states_return_types_loop(
@@ -226,8 +228,9 @@ machine scan_machine_states_return_types_loop(
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by states_length - state_offset {
-    transition state_offset < states_length {
+    terminates by states_length - state_offset
+{
+    match state_offset < states_length {
         false -> {},
         true -> {
             |demanded|::scan_type_domains(
@@ -282,7 +285,7 @@ machine scan_machine_states_return_types_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_expr_type_domains(
@@ -331,9 +334,10 @@ machine scan_expr_type_domains(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires depth <= 17u64
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by 17u64 - depth {
+    terminates by 17u64 - depth
+{
     let position: u64 = expr_handle as u64;
-    transition depth <= 16u64 && expr_handle != |demanded|::INVALID_HANDLE && position < expr_nodes.length {
+    match depth <= 16u64 && expr_handle != |demanded|::INVALID_HANDLE && position < expr_nodes.length {
         false -> {},
         true -> {
             let node: |demanded|::ExpressionNodeRecord = expr_nodes[position];
@@ -960,5 +964,5 @@ machine scan_expr_type_domains(
                 |demanded|::ExprKindTag::TypeExpression -> {}
             }
         }
-    }
+    };
 }

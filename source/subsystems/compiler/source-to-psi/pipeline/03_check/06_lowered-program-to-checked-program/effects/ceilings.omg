@@ -35,8 +35,9 @@ machine binary_search_u64_loop(
 ) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -55,7 +56,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_increasing_loop(
@@ -65,8 +67,9 @@ machine is_strictly_increasing_loop(
 ) -> bool8
     requires count <= row.length
     requires index <= count
-    terminates by count - index {
-    match count == 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
             match index < count - 1u64 {
@@ -77,7 +80,8 @@ machine is_strictly_increasing_loop(
                         false -> is_strictly_increasing_loop(row, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_service_decl_scan_loop(
@@ -88,15 +92,17 @@ machine find_service_decl_scan_loop(
 ) -> u64
     requires service_count <= services.length
     requires index <= service_count
-    terminates by service_count - index {
-    match index < service_count {
+    terminates by service_count - index
+{
+    let outcome: u64 = match index < service_count {
         false -> service_count,
         true ->
             match services[index].id == target_id {
                 true -> index,
                 false -> find_service_decl_scan_loop(services, service_count, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // O(1) dense probe at `target_id - 1` before fallback scan.
@@ -105,12 +111,13 @@ public machine find_service_decl(
     service_count: u64,
     target_id: u64
 ) -> u64
-    requires service_count <= services.length {
+    requires service_count <= services.length
+{
     let dense_hit: bool8 = match target_id > 0u64 && target_id <= service_count {
         true -> services[target_id - 1u64].id == target_id,
         false -> false
     };
-    match dense_hit {
+    transition dense_hit {
         true -> target_id - 1u64,
         false -> find_service_decl_scan_loop(services, service_count, target_id, 0u64)
     }
@@ -128,8 +135,9 @@ machine check_parents_in_row_loop(
     requires count <= parent_pool.length - start
     requires offset <= count
     requires row_count <= row.length
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true -> {
             let index: u64 = start + offset;
@@ -138,7 +146,8 @@ machine check_parents_in_row_loop(
                 true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_service_entries_loop(
@@ -153,8 +162,9 @@ machine validate_service_entries_loop(
     requires service_count <= services.length
     requires row_count <= row.length
     requires index <= row_count
-    terminates by row_count - index {
-    match index < row_count {
+    terminates by row_count - index
+{
+    let outcome: u64 = match index < row_count {
         false -> SERVICE_ROW_OK,
         true -> {
             let slot: u64 = find_service_decl(services, service_count, row[index]);
@@ -178,7 +188,8 @@ machine validate_service_entries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate that a published service row is strictly increasing, declares every
@@ -192,15 +203,17 @@ public machine validate_service_row(
     check_parents: bool8
 ) -> u64
     requires service_count <= services.length
-    requires row_count <= row.length {
-    match row_count == 0u64 {
+    requires row_count <= row.length
+{
+    let outcome: u64 = match row_count == 0u64 {
         true -> SERVICE_ROW_OK,
         false ->
             match is_strictly_increasing_loop(row, row_count, 0u64) {
                 false -> SERVICE_ROW_NOT_STRICTLY_INCREASING,
                 true -> validate_service_entries_loop(services, service_count, parent_pool, row, row_count, check_parents, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_excess_loop(
@@ -217,8 +230,9 @@ machine collect_excess_loop(
     requires contributes_count <= contributes.length
     requires index <= contributes_count
     requires written <= out_outside.length
-    terminates by contributes_count - index {
-    match index < contributes_count {
+    terminates by contributes_count - index
+{
+    let outcome: CeilingCheckOut = match index < contributes_count {
         false -> CeilingCheckOut { ok: !any_excess, outside_count: written },
         true -> {
             let perm: u64 = contributes[index];
@@ -236,7 +250,8 @@ machine collect_excess_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check whether a contributor's permission set fits within the caller's ceiling
@@ -253,8 +268,9 @@ public machine check_ceiling_excess(
     out_outside: @mutable [u64]
 ) -> CeilingCheckOut
     requires ceiling_count <= ceiling.length
-    requires contributes_count <= contributes.length {
-    match axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING || axis == AXIS_TERMINATION {
+    requires contributes_count <= contributes.length
+{
+    let outcome: CeilingCheckOut = match axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING || axis == AXIS_TERMINATION {
         true ->
             match callee_flag && !caller_flag {
                 true -> {
@@ -282,5 +298,6 @@ public machine check_ceiling_excess(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

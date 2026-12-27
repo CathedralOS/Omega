@@ -4,7 +4,7 @@ data Counter { changed: bool8; }
             run(@mutable counter)
         }
         machine run(counter: @mutable Counter) -> u8 {
-            transition { advance(counter) -> selected(counter.changed), _ -> 7 }
+            let outcome: u8 = match { advance(counter) -> selected(counter.changed), _ -> 7 }; outcome
             machine advance(counter: @mutable Counter) -> bool8 {
                 counter.changed = !counter.changed;
                 counter.changed

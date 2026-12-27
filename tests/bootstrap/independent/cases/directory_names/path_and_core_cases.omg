@@ -242,7 +242,7 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -261,7 +261,8 @@ public machine populate_path_and_core(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_static(
             src_buf: @|buf|::ByteBuffer,
@@ -297,13 +298,13 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -345,7 +346,8 @@ public machine populate_path_and_core(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_core_product_case(
@@ -357,7 +359,7 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -376,7 +378,8 @@ public machine populate_path_and_core(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_cp(
             ord_buf: @|buf|::ByteBuffer,
@@ -387,12 +390,12 @@ public machine populate_path_and_core(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@ord_buf.run);
-            transition ord_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match ord_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     mutable enc: |wire|::PacketEncoder = move encoder;
                     |wire|::encoder_reset(@mutable enc);
-                    transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    match |wire|::encoder_add_package(move enc, "app", 0u32) {
                         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                         |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -424,7 +427,8 @@ public machine populate_path_and_core(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -436,13 +440,13 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -497,7 +501,8 @@ public machine populate_path_and_core(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_core_refusal(
@@ -514,13 +519,13 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -541,7 +546,8 @@ public machine populate_path_and_core(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine finish_ref(
             enc: |wire|::PacketEncoder,
@@ -556,7 +562,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |wire|::encoder_add_unit(move enc, 0u32, caller, "main.omg") {
+            let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_unit(move enc, 0u32, caller, "main.omg") {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
@@ -571,7 +577,8 @@ public machine populate_path_and_core(
                                     |dir|::submit_encoded_refuse_coord(move ready, move store, case_name, 1i32, 0u64, offset, false)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -588,13 +595,13 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -614,7 +621,8 @@ public machine populate_path_and_core(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_long_path_cases(
@@ -642,7 +650,7 @@ public machine populate_path_and_core(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition state {
+            let outcome: |run|::StoreAndEncoderOutcome = match state {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
                 |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -677,7 +685,8 @@ public machine populate_path_and_core(
                                     }
                             }
                     }
-            }
+            };
+            outcome
 
             machine finish_path(
                 p_buf: @|buf|::ByteBuffer,
@@ -693,12 +702,12 @@ public machine populate_path_and_core(
                 crashes? Trap
                 crashes? Abort {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
-                transition p_buf.length <= raw.length {
+                let outcome: |run|::StoreAndEncoderOutcome = match p_buf.length <= raw.length {
                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                     true -> {
                         mutable enc: |wire|::PacketEncoder = move encoder;
                         |wire|::encoder_reset(@mutable enc);
-                        transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                        match |wire|::encoder_add_package(move enc, "app", 0u32) {
                             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                             |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -718,7 +727,8 @@ public machine populate_path_and_core(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine submit_frame_or_trunc(
@@ -749,7 +759,7 @@ public machine populate_path_and_core(
                     crashes? Trap
                     crashes? Abort {
                     let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
-                    transition ready.packet.length <= pkt_raw.length && (!drop_last_byte || ready.packet.length >= 1u64) {
+                    let outcome: |run|::StoreAddOutcome = match ready.packet.length <= pkt_raw.length && (!drop_last_byte || ready.packet.length >= 1u64) {
                         false -> |run|::StoreAddOutcome::Failed { store: move store },
                         true -> {
                             let use_len: u64 = match drop_last_byte {
@@ -758,7 +768,8 @@ public machine populate_path_and_core(
                             };
                             |run|::case_store_add_refuse_frame(move store, case_name, @pkt_raw[0..use_len], code)
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -772,7 +783,7 @@ public machine populate_path_and_core(
         crashes? Trap
         crashes? Abort {
         let bad_ver: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 3u8, 0u8, 0u8, 0u8];
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -796,7 +807,8 @@ public machine populate_path_and_core(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine push_pathless_frame(
             output: |buf|::ByteBuffer,
@@ -833,7 +845,7 @@ public machine populate_path_and_core(
             let s10: |buf|::BufferGrowOutcome = push_w(move s9, hdr[10u64]);
             let s11: |buf|::BufferGrowOutcome = push_w(move s10, hdr[11u64]);
             let s12: |buf|::BufferGrowOutcome = push_w(move s11, hdr[12u64]);
-            match s12 {
+            transition s12 {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |buf|::BufferGrowOutcome::Ok { buffer as header_buf } -> |buf|::buffer_push_two(move header_buf, "appmain", constant)
             }
@@ -861,7 +873,7 @@ public machine populate_path_and_core(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@frm_buf.run);
-            transition frm_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match frm_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
                     match |run|::case_store_add_refuse_frame(move store, "unit-without-file-identity", @raw[0..frm_buf.length], 3i32) {
@@ -869,7 +881,8 @@ public machine populate_path_and_core(
                         |run|::StoreAddOutcome::Failed { store as kept_store } ->
                             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move encoder }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -886,7 +899,7 @@ public machine populate_path_and_core(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -920,7 +933,8 @@ public machine populate_path_and_core(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_nested(
             full_buf: @|buf|::ByteBuffer,
@@ -935,7 +949,7 @@ public machine populate_path_and_core(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
-            transition full_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match full_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
                     match is_exit {
@@ -955,7 +969,8 @@ public machine populate_path_and_core(
                                 offset
                             )
                     }
-            }
+            };
+            outcome
         }
     }
 }

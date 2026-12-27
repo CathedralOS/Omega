@@ -11,8 +11,9 @@ machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine assert_check(
 
 public machine test_remap_memo_reuses_dirty_storage()
     satisfies RemapMemoInternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|remap|::RemapSlot; 3];
     mutable used: u64 = 0;
     let term: |handles|::GenHandle = |handles|::GenHandle { index: 4000, generation: 7 };
@@ -53,7 +55,8 @@ public machine test_remap_memo_reuses_dirty_storage()
 
 public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     satisfies RemapMemoInternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|remap|::RemapSlot; 120];
     mutable used: u64 = 0;
     fill(@mutable slots[..], @mutable used, 0);
@@ -70,8 +73,9 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     )
         requires entry_index <= 120
         terminates by 120u32 - entry_index
-        crashes? Trap {
-        transition entry_index < 120 {
+        crashes? Trap
+    {
+        match entry_index < 120 {
             false -> {},
             true -> {
                 let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (entry_index % 80), generation: 1 };
@@ -80,7 +84,7 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
                 assert_check(|remap|::rm_put(count, rows, key, scope, mapped) == |remap|::RM_OK);
                 fill(rows, count, entry_index + 1)
             }
-        }
+        };
     }
 
     machine verify(
@@ -90,8 +94,9 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
     )
         requires entry_index <= 120
         terminates by 120u32 - entry_index
-        crashes? Trap {
-        transition entry_index < 120 {
+        crashes? Trap
+    {
+        match entry_index < 120 {
             false -> {},
             true -> {
                 let key: |handles|::GenHandle = |handles|::GenHandle { index: 4000 + (entry_index % 80), generation: 1 };
@@ -100,13 +105,14 @@ public machine test_remap_memo_uses_every_slot_for_shared_scopes()
                 assert_check(hit.found && hit.result.index == entry_index && hit.result.generation == 2);
                 verify(rows, count, entry_index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_syntax_collision_and_storage_reuse()
     satisfies RemapMemoInternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|syntax|::Slot; 2];
     mutable nodes: [|tw|::TermNode; 3];
     mutable live: u64 = 0;
@@ -138,7 +144,8 @@ public machine test_syntax_collision_and_storage_reuse()
 
 public machine test_syntax_prime_capacity_and_empty_index()
     satisfies RemapMemoInternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|syntax|::Slot; 131];
     mutable nodes: [|tw|::TermNode; 132];
     mutable live: u64 = 0;
@@ -164,8 +171,9 @@ public machine test_syntax_prime_capacity_and_empty_index()
     )
         crashes? Trap
         requires index <= 131
-        terminates by 131u32 - index {
-        transition index == 131 {
+        terminates by 131u32 - index
+    {
+        match index == 131 {
             true -> {},
             false -> {
                 let node: |tw|::TermNode = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: index, .. };
@@ -173,6 +181,6 @@ public machine test_syntax_prime_capacity_and_empty_index()
                 assert_check(range_value.status == |tw|::KERNEL_OK && range_value.handle == index);
                 walk(slots, live, nodes, index + 1, range_value.next_len)
             }
-        }
+        };
     }
 }

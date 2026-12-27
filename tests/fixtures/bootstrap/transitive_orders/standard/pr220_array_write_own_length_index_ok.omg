@@ -6,14 +6,15 @@ data Tbl {
 }
 machine push_row(table: @mutable Tbl, domain: Row) -> bool8 {
     let pending: u64 = table.pending;
-    transition {
+    let outcome: bool8 = match {
         pending >= table.rows.length || table.count >= table.rows.length - pending -> false,
         _ -> {
             table.rows[table.rows.length - pending - 1u64] = domain;
             table.pending = pending + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable tbl: Tbl = Tbl {
@@ -23,7 +24,7 @@ public machine main() -> u8 {
     };
     let ok1: bool8 = push_row(@mutable tbl, Row { a: 20u64, b: 2u64 });
     let ok2: bool8 = push_row(@mutable tbl, Row { a: 15u64, b: 5u64 });
-    match ok1 && ok2 && tbl.pending == 2u64 &&
+    transition ok1 && ok2 && tbl.pending == 2u64 &&
           tbl.rows[3u64].a == 20u64 && tbl.rows[3u64].b == 2u64 &&
           tbl.rows[2u64].a == 15u64 && tbl.rows[2u64].b == 5u64 {
         true -> 42u8,

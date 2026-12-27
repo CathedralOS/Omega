@@ -35,7 +35,8 @@ machine module_scope(
     index: u64
 ) -> u32
     requires index <= aliases.length
-    terminates by aliases.length - index {
+    terminates by aliases.length - index
+{
     transition {
         alias == 0 -> 0,
         index == aliases.length -> found,
@@ -53,9 +54,10 @@ machine attached(
     found: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let owner: u64 = (carrier as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         leaf == 0 || carrier == 0 || carrier > product.symbol_count || owner >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, owner) != |symbols|::KIND_DATA ->
             false,
         remaining == 0 -> found,
@@ -63,7 +65,7 @@ machine attached(
         _ -> {
             let row: |symbols|::MembershipDomain = |symbols|::domains_get(product, remaining - 1);
             let slot: u64 = (row.symbol as u64) -| 1;
-            transition {
+            match {
                 row.symbol == 0 || row.symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
                 row.leaf_name != leaf || |symbols|::symbol_parent_get(product, slot) != scope || row.owner_scope != |symbols|::symbol_parent_get(product, owner) || row.owner_name != |symbols|::symbol_name_get(product, owner) ->
                     attached(product, scope, carrier, leaf, found, remaining - 1),
@@ -73,7 +75,8 @@ machine attached(
                 _ -> attached(product, scope, carrier, leaf, true, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The overload key uses the Product namespace containing the declaration.
@@ -87,8 +90,9 @@ machine directories(
 ) -> bool8
     requires first <= index
     requires index <= path.length
-    terminates by path.length - index {
-    transition {
+    terminates by path.length - index
+{
+    let outcome: bool8 = match {
         !writer.ok -> false,
         index == path.length -> first < index,
         path[index] != 47 -> directories(path, first, index + 1, output, writer),
@@ -98,7 +102,8 @@ machine directories(
             |encoding|::append(output, writer, @path[first..index]);
             directories(path, index + 1, index + 1, output, writer)
         }
-    }
+    };
+    outcome
 }
 
 machine encode(
@@ -110,7 +115,7 @@ machine encode(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         path.length == 0 || owner.length == 0 || leaf.length == 0 -> false,
         !qualified -> {
             |encoding|::append(output, writer, "package:");
@@ -131,13 +136,13 @@ machine encode(
             |encoding|::append(@mutable local[..], @mutable label, owner);
             |encoding|::append(@mutable local[..], @mutable label, "::");
             |encoding|::append(@mutable local[..], @mutable label, leaf);
-            transition {
+            match {
                 !label.ok || label.length > local.length -> false,
                 _ -> {
                     mutable nominal: [u8; 8448];
                     mutable item: |encoding|::Writer = |encoding|::start();
                     |encoding|::nominal(@mutable nominal[..], @mutable item, @file.package_identity.digest, @local[..label.length]);
-                    transition {
+                    match {
                         !item.ok || item.length > nominal.length -> false,
                         _ -> {
                             |encoding|::append(output, writer, "declared-domain(");
@@ -149,7 +154,8 @@ machine encode(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select(
@@ -167,7 +173,7 @@ machine select(
     let path: |syntax|::PageHandleSpan = domain.name.path;
     let at: u64 = path.start.arena_index as u64;
     let count: u64 = product.file_alias_count;
-    transition {
+    let outcome: bool8 = match {
         domain.arguments.count != 0 || path.start.generation != generation || at == 0 || at > table.used || at > table.names.length -> false,
         path.count != 1 && path.count != 2 -> false,
         path.count == 2 && (domain.name.qualifier.kind != |ids|::IDENT_KIND_MISSING || at >= table.used || at >= table.names.length) -> false,
@@ -192,7 +198,7 @@ machine select(
                 }
             };
             let filename: u32 = |nominal_type|::filename(file, product, scope);
-            transition {
+            match {
                 filename == 0 || !attached(product, scope, carrier, leaf, false, product.domain_count) -> false,
                 _ ->
                     encode(
@@ -206,7 +212,8 @@ machine select(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match the reference normalizer's byte order and collapse duplicate
@@ -222,7 +229,8 @@ data Names [linear] {
 machine release_names(
     names: Names
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { bytes, spans, .. } = move names;
     |db|::release::<u8>(move bytes);
     |db|::release::<|records|::ByteSpan>(move spans);
@@ -235,7 +243,8 @@ machine compare(
 ) -> u8
     requires index <= left_slice.length
     requires index <= bytes.length
-    terminates by left_slice.length - index {
+    terminates by left_slice.length - index
+{
     transition {
         index == left_slice.length && index == bytes.length -> 1,
         index == left_slice.length -> 0,
@@ -264,10 +273,11 @@ machine span_less(
     left: u64,
     right: u64
 ) -> bool8 {
-    match left < spans.length && right < spans.length {
+    let outcome: bool8 = match left < spans.length && right < spans.length {
         false -> false,
         true -> order(bytes, spans[left], spans[right]) == 0
-    }
+    };
+    outcome
 }
 
 machine sift_down_spans(
@@ -278,9 +288,10 @@ machine sift_down_spans(
 )
     requires heap_length <= spans.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1 {
+    match tail_count > root_index + 1 {
         false -> {},
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1);
@@ -295,7 +306,7 @@ machine sift_down_spans(
                 },
                 false -> left_child_index
             };
-            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && span_less(
+            match best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && span_less(
                     bytes,
                     @spans[..],
                     root_index,
@@ -310,7 +321,7 @@ machine sift_down_spans(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_spans_loop(
@@ -321,7 +332,8 @@ machine heapify_spans_loop(
 )
     requires heap_length <= spans.length
     requires remaining_roots <= heap_length
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0 {
         true -> {},
         false -> {
@@ -329,7 +341,7 @@ machine heapify_spans_loop(
             sift_down_spans(bytes, spans, heap_length, root_index);
             heapify_spans_loop(bytes, spans, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine heapsort_spans_extract_loop(
@@ -338,7 +350,8 @@ machine heapsort_spans_extract_loop(
     heap_end: u64
 )
     requires heap_end <= spans.length
-    terminates by heap_end {
+    terminates by heap_end
+{
     match heap_end <= 1 {
         true -> {},
         false -> {
@@ -349,7 +362,7 @@ machine heapsort_spans_extract_loop(
             sift_down_spans(bytes, spans, last_index, 0);
             heapsort_spans_extract_loop(bytes, spans, last_index)
         }
-    }
+    };
 }
 
 machine sort_names(
@@ -358,13 +371,13 @@ machine sort_names(
     let count: u64 = names.count;
     let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
     let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
-    transition count > 1 && count <= spans.length {
+    match count > 1 && count <= spans.length {
         false -> {},
         true -> {
             heapify_spans_loop(@bytes[..], @mutable spans[..count], count, count / 2);
             heapsort_spans_extract_loop(@bytes[..], @mutable spans[..count], count)
         }
-    }
+    };
 }
 
 machine collect(
@@ -381,9 +394,10 @@ machine collect(
 ) -> bool8
     reaches |os_vm|::OsPageMemory
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     let start: u64 = names.writer.length;
-    transition {
+    let outcome: bool8 = match {
         index == end -> true,
         index >= table.constraints.length || start > 18446744073709551615u64 - names.window -> false,
         !|db|::ensure_len_zeroed_in_place::<u8>(@mutable names.bytes, start + names.window) -> false,
@@ -393,7 +407,7 @@ machine collect(
             let length: u64 = names.writer.length;
             let count: u64 = names.count;
             let spans: @mutable [|records|::ByteSpan] = |db|::as_mut_slice::<|records|::ByteSpan>(@mutable names.spans);
-            transition {
+            match {
                 start >= length || length > names.bytes.length || count >= spans.length -> false,
                 _ -> {
                     spans[count] = |records|::ByteSpan { start: start, len: length - start };
@@ -402,7 +416,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write(
@@ -412,17 +427,18 @@ machine write(
     index: u64
 ) -> bool8
     requires index <= names.count
-    terminates by names.count - index {
+    terminates by names.count - index
+{
     let bytes: @[u8] = |db|::as_slice::<u8>(@names.bytes);
     let spans: @[|records|::ByteSpan] = |db|::as_slice::<|records|::ByteSpan>(@names.spans);
-    transition {
+    let outcome: bool8 = match {
         !writer.ok -> false,
         index == names.count -> index != 0,
         index >= spans.length -> false,
         _ -> {
             let item: |records|::ByteSpan = spans[index];
             let dup: bool8 = index > 0 && order(@bytes[..], spans[index - 1], item) == 1;
-            transition {
+            match {
                 dup -> write(names, output, writer, index + 1),
                 item.start > bytes.length || item.len > bytes.length - item.start -> false,
                 _ -> {
@@ -433,7 +449,8 @@ machine write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append(
@@ -448,10 +465,11 @@ public machine append(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let base: u64 = (span.start.arena_index as u64) -| 1;
     let end: u64 = base + (span.count as u64);
-    transition {
+    let outcome: bool8 = match {
         generation == 0 || span.start.generation != generation || span.start.arena_index == 0 || span.count == 0 -> false,
         end > table.constraint_count || end > table.constraints.length -> false,
         _ ->
@@ -473,7 +491,7 @@ public machine append(
                                 spans: move spans,
                                 count: 0u64
                             };
-                            transition collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) {
+                            match collect(file, source, product, table, generation, carrier, qualified, base, end, @mutable names) {
                                 false -> {
                                     match names.writer.ok {
                                         false -> {
@@ -494,5 +512,6 @@ public machine append(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

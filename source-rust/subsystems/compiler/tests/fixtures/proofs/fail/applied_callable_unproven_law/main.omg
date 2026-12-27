@@ -11,10 +11,11 @@ machine plus(a: Peano, b: Peano) -> Peano
 satisfies RingOps2<Peano>::add
 terminates by a
 {
-    transition a {
+    let outcome: Peano = match a {
         Peano::Zero -> (b),
         Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
-    }
+    };
+    outcome
 }
 machine lawless(a: Peano, b: Peano, c: Peano)
 satisfies RingOps2<Peano>::add_assoc

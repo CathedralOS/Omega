@@ -12,14 +12,15 @@ machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool8
     requires st.count <= buf.length
     ensures st.count <= buf.length
 {
-    match st.count < buf.length {
+    let outcome: bool8 = match st.count < buf.length {
         true -> {
             buf[st.count] = v;
             st.count = st.count + 1u64;
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine wrap_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool8
@@ -43,5 +44,5 @@ public machine main() -> u8 {
     mutable t: Table;
     t.count = 0u64;
     let ok: bool8 = table_insert(@mutable t, 42u64);
-    match ok && t.count == 1u64 && t.buf[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
+    transition ok && t.count == 1u64 && t.buf[0u64] == 42u64 { true -> 42u8, _ -> 1u8 }
 }

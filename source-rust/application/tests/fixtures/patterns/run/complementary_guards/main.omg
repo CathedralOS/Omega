@@ -1,5 +1,6 @@
 public machine pick(a: u32, b: u32) -> u32 {
-    match { a == b -> 3, a != b -> 7 }
+    let chosen: u32 = match { a == b -> 3, a != b -> 7 };
+    chosen
 }
 public machine choose(a: u32, b: u32) -> u32 {
     transition { a != b -> different(), a == b -> same() }
@@ -14,14 +15,15 @@ machine read_then_clear(flag: @mutable bool8) -> bool8 {
 public machine captured(input: bool8) -> u32 {
     mutable flag: bool8 = input;
     let seen: bool8 = read_then_clear(@mutable flag);
-    match { seen == false -> 3, seen != false -> 7 }
+    let chosen: u32 = match { seen == false -> 3, seen != false -> 7 };
+    chosen
 }
 machine main() crashes? Trap {
-    transition pick(1, 1) == 3 && choose(1, 1) == 3
+    match pick(1, 1) == 3 && choose(1, 1) == 3
         && pick(0, 2) == 7 && choose(0, 2) == 7
         && captured(true) == 7 && captured(false) == 3 {
         true -> done(), _ -> wrong(),
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

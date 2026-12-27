@@ -165,7 +165,7 @@ public machine sponsor_limits_new(
 machine usage_validate_sponsored_zeros(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match unit_value.session_work_budget == 0u64 {
+    let outcome: u8 = match unit_value.session_work_budget == 0u64 {
         true -> USAGE_ERR_ZERO_SESSION_WORK,
         false ->
             match unit_value.session_build_log_byte_ceiling == 0u64 {
@@ -180,13 +180,14 @@ machine usage_validate_sponsored_zeros(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine usage_validate_sponsored_zeros_part2(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match unit_value.session_live_storage_cell_ceiling == 0u64 {
+    let outcome: u8 = match unit_value.session_live_storage_cell_ceiling == 0u64 {
         true -> USAGE_ERR_ZERO_LIVE_STORAGE_CELLS,
         false ->
             match unit_value.session_live_payload_byte_ceiling == 0u64 {
@@ -201,13 +202,14 @@ machine usage_validate_sponsored_zeros_part2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine usage_validate_sponsored_ceilings(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match unit_value.work_units > unit_value.session_work_budget {
+    let outcome: u8 = match unit_value.work_units > unit_value.session_work_budget {
         true -> USAGE_ERR_SESSION_WORK_EXCEEDED,
         false ->
             match unit_value.build_log_bytes > unit_value.session_build_log_byte_ceiling {
@@ -222,13 +224,14 @@ machine usage_validate_sponsored_ceilings(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine usage_validate_sponsored_ceilings_part2(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match unit_value.session_peak_live_storage_cells > unit_value.session_live_storage_cell_ceiling || unit_value.peak_live_storage_cells > unit_value.session_live_storage_cell_ceiling {
+    let outcome: u8 = match unit_value.session_peak_live_storage_cells > unit_value.session_live_storage_cell_ceiling || unit_value.peak_live_storage_cells > unit_value.session_live_storage_cell_ceiling {
         true -> USAGE_ERR_LIVE_STORAGE_CELLS_EXCEEDED,
         false ->
             match unit_value.peak_live_storage_cells > unit_value.session_peak_live_storage_cells {
@@ -239,13 +242,14 @@ machine usage_validate_sponsored_ceilings_part2(
                         false -> usage_validate_sponsored_ceilings_part3(unit_value)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine usage_validate_sponsored_ceilings_part3(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match unit_value.peak_live_payload_bytes > unit_value.session_peak_live_payload_bytes {
+    let outcome: u8 = match unit_value.peak_live_payload_bytes > unit_value.session_peak_live_payload_bytes {
         true -> USAGE_ERR_INVOCATION_PAYLOAD_PEAK_EXCEEDS_SESSION,
         false ->
             match unit_value.result_storage_cells > unit_value.session_result_storage_cell_ceiling {
@@ -256,13 +260,14 @@ machine usage_validate_sponsored_ceilings_part3(
                         false -> USAGE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine usage_validate(
     unit_value: @BuildEvaluationUsage
 ) -> u8 {
-    match !measurement_is_supported(unit_value.measurement, unit_value.usage_schema_version, unit_value.step_schedule_marker) {
+    let outcome: u8 = match !measurement_is_supported(unit_value.measurement, unit_value.usage_schema_version, unit_value.step_schedule_marker) {
         true -> USAGE_ERR_UNSUPPORTED_MEASUREMENT,
         false ->
             match unit_value.invocation_work_budget == 0u64 {
@@ -277,7 +282,8 @@ public machine usage_validate(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine usage_validate_sponsor_fields(
         unit_value: @BuildEvaluationUsage
@@ -288,7 +294,7 @@ public machine usage_validate(
         let all_some: bool8 = unit_value.has_sponsor_schema_version && unit_value.has_session_work_budget && unit_value.has_session_build_log_byte_ceiling
             && unit_value.has_session_filesystem_attempt_ceiling && unit_value.has_session_live_filesystem_handle_ceiling && unit_value.has_session_live_storage_cell_ceiling
             && unit_value.has_session_live_payload_byte_ceiling && unit_value.has_session_result_storage_cell_ceiling && unit_value.has_session_result_payload_byte_ceiling;
-        match all_none {
+        let outcome: u8 = match all_none {
             true ->
                 match unit_value.session_peak_live_filesystem_handles != 0u64 || unit_value.session_peak_live_storage_cells != 0u64 || unit_value.session_peak_live_payload_bytes != 0u64 {
                     true -> USAGE_ERR_UNSPONSORED_SESSION_USAGE,
@@ -305,6 +311,7 @@ public machine usage_validate(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

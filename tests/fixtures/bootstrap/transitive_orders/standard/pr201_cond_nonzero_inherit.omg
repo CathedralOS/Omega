@@ -11,11 +11,18 @@ machine fill_arms(
     terminates by rc.length - pos {
     transition pos < rc.length {
         false -> pos,
-        true -> {
+        true -> fill_arms_advance(rc, first_sym, arms, pos)
+    }
+
+    machine fill_arms_advance(rc: @[u64], first_sym: u32, arms: @mutable [u64], pos: u64) -> u64
+    requires rc.length == 0u64 || first_sym > 0u32
+    requires rc.length <= arms.length
+    requires pos <= rc.length
+    terminates by rc.length - pos
+        requires pos < rc.length {
             arms[pos] = rc[pos];
             fill_arms(rc, first_sym, arms, pos + 1u64)
         }
-    }
 }
 
 public machine main() -> u8 {

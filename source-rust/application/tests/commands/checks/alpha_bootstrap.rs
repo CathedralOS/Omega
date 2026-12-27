@@ -11,10 +11,10 @@ fn source_and_trusted_saved_psi_publish_the_same_raw_alpha_tape() {
             r#"
 machine difference(a: u64, b: u64) -> u64 { a -% b }
 machine main() crashes? Trap {
-    transition difference(11u64, 9u64) == 2u64 {
+    match difference(11u64, 9u64) == 2u64 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 "#,
         )],
@@ -95,10 +95,10 @@ fn unsupported_alpha_arithmetic_does_not_install_a_partial_tape() {
             r#"
 machine sat_mul_wide(a: u<96>, b: u<96>) -> u<96> { a *| b }
 machine main() crashes? Trap {
-    transition sat_mul_wide(10 as u<96>, 2 as u<96>) == (20 as u<96>) {
+    match sat_mul_wide(10 as u<96>, 2 as u<96>) == (20 as u<96>) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 "#,
         )],

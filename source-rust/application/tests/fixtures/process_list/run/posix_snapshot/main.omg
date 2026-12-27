@@ -17,9 +17,9 @@ public machine main()
         _ -> false
     };
     let full: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[..]);
-    transition full {
+    match full {
         |listing|::ProcessListResult::Complete { count, bytes } -> {
-            transition current != 0 && prefix && empty_prefix(small) && empty_prefix(short) && count > 0 && count <= 4096 && bytes <= 65536 && valid(
+            match current != 0 && prefix && empty_prefix(small) && empty_prefix(short) && count > 0 && count <= 4096 && bytes <= 65536 && valid(
                     @rows[0..count],
                     @names[0..bytes],
                     current,
@@ -36,7 +36,7 @@ public machine main()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine empty_prefix(
@@ -58,18 +58,23 @@ machine valid(
 ) -> bool8
     terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance {
     transition index < rows.length {
-        true -> {
+        true -> valid_advance(rows, names, current, index, previous, found),
+        false -> found && previous == names.length
+    }
+
+    machine valid_advance(rows: @[|listing|::ProcessEntry], names: @[u8], current: u32, index: u64, previous: u64, found: bool8) -> bool8
+    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
+        requires index < rows.length {
             let entry: |listing|::ProcessEntry = rows[index];
             let name: @[u8] = |listing|::name(entry, names);
             let own: bool8 = entry.process_id == current;
-            transition entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
-                    && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || (!found && own_label(name))) {
+            let selected_branch: bool8 = entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
+                    && entry.process_id != 0 && !entry.has_visible_window && |observation|::valid_utf8(name) && (!own || (!found && own_label(name)));
+            transition selected_branch {
                 true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
                 false -> false
             }
-        },
-        false -> found && previous == names.length
-    }
+        }
 }
 
 // build_target publishes this executable as omega-program. Do not accept a
@@ -90,11 +95,16 @@ machine own_label(
         transition {
             name.length != expected.length -> false,
             index < name.length && index < expected.length ->
-                match name[index] == expected[index] {
-                    true -> match_bytes(name, expected, index + 1),
-                    false -> false
-                },
+                match_bytes_advance(name, expected, index),
             _ -> index == expected.length
         }
+
+        machine match_bytes_advance(name: @[u8], expected: @[u8], index: u64) -> bool8
+        requires index <= expected.length
+        terminates by expected.length - index
+            requires index < name.length && index < expected.length { transition name[index] == expected[index] {
+                    true -> match_bytes(name, expected, index + 1),
+                    false -> false
+                } }
     }
 }

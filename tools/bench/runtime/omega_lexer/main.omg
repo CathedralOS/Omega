@@ -76,10 +76,11 @@ machine read_one_file(
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         true -> blocks? do_read(path, st),
         false -> false
-    }
+    };
+    outcome
 
     machine do_read(
         path: @[u8],
@@ -91,12 +92,12 @@ machine read_one_file(
         terminates? {
         let start: u64 = st.buf_len;
         let remaining: u64 = SRC_CAP - start;
-        transition remaining > 1 {
+        let selected_outcome: bool8 = match remaining > 1 {
             true -> {
                 let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable st.buf[start..SRC_CAP], remaining);
                 match outcome {
                     |fs|::IoResult::Ok { count } -> {
-                        transition count > 0 && count < remaining {
+                        match count > 0 && count < remaining {
                             true -> {
                                 let end: u64 = start + count;
                                 let index: u64 = st.file_count;
@@ -113,7 +114,8 @@ machine read_one_file(
                 }
             },
             false -> false
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -125,7 +127,7 @@ machine load_all_files(
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    match st.count_only {
+    transition st.count_only {
         true -> blocks? walk(args, 3, st),
         false -> blocks? walk(args, 2, st)
     }
@@ -156,15 +158,21 @@ machine load_all_files(
         terminates? {
         let tok: |h|::ArgToken = args.items[index];
         transition tok.len > 0 && tok.len <= |h|::ARG_CAP && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES {
-            true -> {
+            true -> blocks? step_finish(args, index, st, tok),
+            false -> false
+        }
+
+        machine step_finish(args: @|h|::ArgList, index: u64, st: @mutable LexBenchState, tok: |h|::ArgToken) -> bool8
+        requires index < args.count && args.count <= |h|::MAX_ARGS
+        blocks?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates? {
                 let ok: bool8 = blocks? read_one_file(@tok.bytes[0..tok.len], st);
                 transition ok {
                     true -> blocks? walk(args, index + 1, st),
                     false -> false
                 }
-            },
-            false -> false
-        }
+            }
     }
 }
 
@@ -196,12 +204,22 @@ machine fingerprint(
         requires token_len <= kinds.length && token_len < starts.length && decoded_len <= entries.length && index <= token_len
         terminates? {
         transition index < token_len {
-            true -> {
+            true -> rows_advance(starts, kinds, entries, decoded_bytes, token_len, decoded_len, index, state),
+            false -> rows_finish(starts, kinds, entries, decoded_bytes, token_len, decoded_len, index, state)
+        }
+
+        machine rows_advance(starts: @[u32], kinds: @[u8], entries: @[|tokens|::DecodedLiteralEntry], decoded_bytes: @[u8], token_len: u64, decoded_len: u64, index: u64, state: u64) -> u64
+        requires token_len <= kinds.length && token_len < starts.length && decoded_len <= entries.length && index <= token_len
+        terminates?
+            requires index < token_len {
                 let entry: u64 = ((starts[index] as u64) <<% 8u64) | (kinds[index] as u64);
                 rows(starts, kinds, entries, decoded_bytes, token_len, decoded_len, index + 1u64, mix64(state, entry))
-            },
-            false -> literals(entries, decoded_bytes, decoded_len, 0u64, 0u64, mix64(state, starts[index] as u64))
-        }
+            }
+
+        machine rows_finish(starts: @[u32], kinds: @[u8], entries: @[|tokens|::DecodedLiteralEntry], decoded_bytes: @[u8], token_len: u64, decoded_len: u64, index: u64, state: u64) -> u64
+        requires token_len <= kinds.length && token_len < starts.length && decoded_len <= entries.length && index <= token_len
+        terminates?
+            requires index >= token_len { literals(entries, decoded_bytes, decoded_len, 0u64, 0u64, mix64(state, starts[index] as u64)) }
     }
 
     machine literals(
@@ -215,20 +233,31 @@ machine fingerprint(
         requires decoded_len <= entries.length && index <= decoded_len
         terminates? {
         transition index < decoded_len {
-            true -> {
+            true -> literals_advance(entries, decoded_bytes, decoded_len, index, start, state),
+            false -> state
+        }
+
+        machine literals_advance(entries: @[|tokens|::DecodedLiteralEntry], decoded_bytes: @[u8], decoded_len: u64, index: u64, start: u64, state: u64) -> u64
+        requires decoded_len <= entries.length && index <= decoded_len
+        terminates?
+            requires index < decoded_len {
                 let entry: |tokens|::DecodedLiteralEntry = entries[index];
                 let end: u64 = entry.byte_end as u64;
                 transition start <= end && end <= decoded_bytes.length {
-                    true -> {
+                    true -> literals_step_2(entries, decoded_bytes, decoded_len, index, start, state, end, entry),
+                    false -> 0u64
+                }
+
+                machine literals_step_2(entries: @[|tokens|::DecodedLiteralEntry], decoded_bytes: @[u8], decoded_len: u64, index: u64, start: u64, state: u64, end: u64, entry: |tokens|::DecodedLiteralEntry) -> u64
+        requires decoded_len <= entries.length && index <= decoded_len
+        terminates?
+            requires index < decoded_len
+                    requires start <= end && end <= decoded_bytes.length {
                         let header: u64 = mix64(mix64(state, entry.token_index as u64), end - start);
                         let hash: u64 = payload(@decoded_bytes[start..end], 0u64, header);
                         literals(entries, decoded_bytes, decoded_len, index + 1u64, end, hash)
-                    },
-                    false -> 0u64
-                }
-            },
-            false -> state
-        }
+                    }
+            }
     }
 
     machine payload(
@@ -239,9 +268,14 @@ machine fingerprint(
         requires index <= bytes.length
         terminates? {
         transition index < bytes.length {
-            true -> payload(bytes, index + 1u64, mix64(state, bytes[index] as u64)),
+            true -> payload_advance(bytes, index, state),
             false -> state
         }
+
+        machine payload_advance(bytes: @[u8], index: u64, state: u64) -> u64
+        requires index <= bytes.length
+        terminates?
+            requires index < bytes.length { payload(bytes, index + 1u64, mix64(state, bytes[index] as u64)) }
     }
 }
 
@@ -268,49 +302,95 @@ machine run_pass(
         terminates? {
         transition file < st.file_count {
             false -> RunOut { ok: true, total_tokens: total, run_acc: state },
-            true -> {
+            true -> walk_advance(st, stream, verify, file, total, state)
+        }
+
+        machine walk_advance(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count {
                 let start: u64 = st.file_start[file];
                 let end: u64 = st.file_end[file];
                 transition start <= end && end <= SRC_CAP {
                     false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 },
-                    true -> {
+                    true -> walk_step_2(st, stream, verify, file, total, state, end, start)
+                }
+
+                machine walk_step_2(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64, end: u64, start: u64) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count
+                    requires start <= end && end <= SRC_CAP {
                         let source: @[u8] = @st.buf[start..end];
                         transition st.count_only {
-                            true -> {
+                            true -> walk_step_3(st, stream, verify, file, total, state, end, start, source),
+                            false -> walk_step_4(st, stream, verify, file, total, state, end, start, source)
+                        }
+
+                        machine walk_step_3(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64, end: u64, start: u64, source: @[u8]) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count
+                    requires start <= end && end <= SRC_CAP
+                            requires st.count_only {
                                 let cursor: |ing|::TokenCursor = |wave|::cursor_drain_count(source, 0, source.length);
                                 transition !cursor.err && cursor.pos == source.length {
                                     true ->
-                                        walk(
+                                        walk_step_5(st, stream, verify, file, total, state, end, start, source, cursor),
+                                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+                                }
+
+                                machine walk_step_5(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64, end: u64, start: u64, source: @[u8], cursor: |ing|::TokenCursor) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count
+                    requires start <= end && end <= SRC_CAP
+                            requires st.count_only
+                                    requires !cursor.err && cursor.pos == source.length { walk(
                                             st,
                                             stream,
                                             verify,
                                             file + 1,
                                             add_wrap(total, cursor.tokens_yielded as u64),
                                             mix64(state, ((cursor.tokens_yielded as u64) <<% 16) ^ cursor.pos)
-                                        ),
-                                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
-                                }
-                            },
-                            false -> {
+                                        ) }
+                            }
+
+                        machine walk_step_4(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64, end: u64, start: u64, source: @[u8]) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count
+                    requires start <= end && end <= SRC_CAP
+                            requires !(st.count_only) {
                                 let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
                                 transition result.status == |lexer|::OK && stream.finished && stream.token_len <= stream.kinds.length && stream.token_len < stream.starts.length
                                         && stream.decoded_len <= stream.decoded_entries.length {
-                                    true -> {
+                                    true -> walk_step_5(st, stream, verify, file, total, state, end, start),
+                                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+                                }
+
+                                machine walk_step_5(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, verify: bool8, file: u64, total: u64, state: u64, end: u64, start: u64) -> RunOut
+        requires st.file_count <= MAX_FILES && file <= st.file_count
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires file < st.file_count
+                    requires start <= end && end <= SRC_CAP
+                            requires !(st.count_only) {
                                         let next: u64 = match verify {
                                             true -> fingerprint(stream, state),
                                             false -> state
                                         };
                                         let count: u64 = add_wrap(total, stream.token_len);
                                         walk(st, stream, verify, file + 1, count, next)
-                                    },
-                                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
-                                }
+                                    }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -336,15 +416,28 @@ machine run_timed_lex(
         reaches |vm|::OsPageMemory
         terminates? {
         transition iter < iters {
-            true -> {
-                let pass: RunOut = run_pass(st, stream, false);
-                transition pass.ok {
-                    true -> outer(st, stream, iter + 1, iters, add_wrap(total_tokens, pass.total_tokens), add_wrap(accumulator, pass.run_acc)),
-                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
-                }
-            },
+            true -> outer_advance(st, stream, iter, iters, total_tokens, accumulator),
             false -> RunOut { ok: true, total_tokens: total_tokens, run_acc: accumulator }
         }
+
+        machine outer_advance(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, iter: u64, iters: u64, total_tokens: u64, accumulator: u64) -> RunOut
+        requires st.file_count <= MAX_FILES && iter <= iters
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires iter < iters {
+                let pass: RunOut = run_pass(st, stream, false);
+                transition pass.ok {
+                    true -> outer_step_2(st, stream, iter, iters, total_tokens, accumulator, pass),
+                    false -> RunOut { ok: false, total_tokens: 0, run_acc: 0 }
+                }
+
+                machine outer_step_2(st: @LexBenchState, stream: @mutable |tokens|::CompactTokenStream, iter: u64, iters: u64, total_tokens: u64, accumulator: u64, pass: RunOut) -> RunOut
+        requires st.file_count <= MAX_FILES && iter <= iters
+        reaches |vm|::OsPageMemory
+        terminates?
+            requires iter < iters
+                    requires pass.ok { outer(st, stream, iter + 1, iters, add_wrap(total_tokens, pass.total_tokens), add_wrap(accumulator, pass.run_acc)) }
+            }
     }
 }
 
@@ -385,13 +478,13 @@ public machine main()
         st.buf_len = 0;
         st.file_count = 0;
         let loaded: bool8 = blocks? load_all_files(args, @mutable st);
-        transition loaded && st.file_count <= MAX_FILES {
+        match loaded && st.file_count <= MAX_FILES {
             true -> verify_and_time(@st, iters),
             false -> {
                 |console|::Console::write_line("omega_lexer error: failed to load input files");
                 |proc_exit|::ProcessExit::exit_process(3);
             }
-        }
+        };
     }
 
     machine verify_and_time(
@@ -421,7 +514,7 @@ public machine main()
         terminates? {
         mutable stream: |tokens|::CompactTokenStream = move raw_stream;
         let ver: RunOut = run_pass(st, @mutable stream, true);
-        transition ver.ok {
+        let outcome: i32 = match ver.ok {
             true -> {
                 let exit_code: i32 = time_it(st, @mutable stream, iters, ver.run_acc);
                 |tokens|::compact_token_stream_release(move stream);
@@ -432,7 +525,8 @@ public machine main()
                 |console|::Console::write_line("omega_lexer error: lexing failed during verification pass");
                 4i32
             }
-        }
+        };
+        outcome
     }
 
     machine time_it(
@@ -447,7 +541,7 @@ public machine main()
         let start: |time|::Instant = |time|::instant_now();
         let out: RunOut = run_timed_lex(st, stream, iters);
         let elapsed: |time|::Duration = |time|::elapsed_since(start);
-        transition out.ok {
+        let outcome: i32 = match out.ok {
             true -> {
                 let elapsed_ns: u64 = |h|::duration_to_ns(elapsed.seconds, elapsed.subsecond_nanoseconds);
                 let total_bytes: u64 in |numeric_policy|::Saturating = (st.buf_len as + |numeric_policy|::Saturating) * (iters as + |numeric_policy|::Saturating);
@@ -467,6 +561,7 @@ public machine main()
                 |console|::Console::write_line("omega_lexer error: lexing failed during timed loop");
                 5i32
             }
-        }
+        };
+        outcome
     }
 }

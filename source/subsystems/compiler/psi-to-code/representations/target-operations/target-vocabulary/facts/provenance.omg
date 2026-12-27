@@ -106,7 +106,7 @@ public machine owner_installation(
 public machine call_site_owner_operation(
     owner: CallSiteOwner
 ) -> OptU64 {
-    match owner.kind == OWNER_OPERATION || owner.kind == OWNER_INSTALLATION {
+    transition owner.kind == OWNER_OPERATION || owner.kind == OWNER_INSTALLATION {
         true -> OptU64 { some: true, value: owner.id },
         _ -> OptU64 { some: false, value: 0u64 }
     }
@@ -115,7 +115,7 @@ public machine call_site_owner_operation(
 public machine call_site_owner_edge(
     owner: CallSiteOwner
 ) -> OptU64 {
-    match owner.kind == OWNER_INVOKE_NO_NORMAL || owner.kind == OWNER_EXTERNAL_COMPLETION || owner.kind == OWNER_CLEANUP_ACTION {
+    transition owner.kind == OWNER_INVOKE_NO_NORMAL || owner.kind == OWNER_EXTERNAL_COMPLETION || owner.kind == OWNER_CLEANUP_ACTION {
         true -> OptU64 { some: true, value: owner.id },
         _ -> OptU64 { some: false, value: 0u64 }
     }
@@ -124,7 +124,7 @@ public machine call_site_owner_edge(
 public machine call_site_owner_cleanup_ordinal(
     owner: CallSiteOwner
 ) -> OptU32 {
-    match owner.kind == OWNER_CLEANUP_ACTION {
+    transition owner.kind == OWNER_CLEANUP_ACTION {
         true -> OptU32 { some: true, value: owner.action_ordinal },
         _ -> OptU32 { some: false, value: 0u32 }
     }
@@ -133,7 +133,7 @@ public machine call_site_owner_cleanup_ordinal(
 public machine call_site_owner_from_invocation(
     site: InvocationSite
 ) -> CallSiteOwner {
-    match site.kind {
+    transition site.kind {
         0u8 -> owner_operation(site.id),
         1u8 -> owner_invoke_no_normal(site.id),
         2u8 -> owner_external_completion(site.id),

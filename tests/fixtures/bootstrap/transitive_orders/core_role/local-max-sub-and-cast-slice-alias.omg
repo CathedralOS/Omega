@@ -3,7 +3,7 @@ data Node [copy] { valid: bool8; has_origin: bool8; origin_index: u32; value: u8
 
 machine checked_add_u32(left: u32, right: u32) -> u32 reaches none {
     let max_u32: u32 = 4294967295u32;
-    match left <= max_u32 - right {
+    transition left <= max_u32 - right {
         true -> left + right,
         false -> max_u32
     }
@@ -16,16 +16,21 @@ machine walk_origin(nodes: @[Node], symbol_index: u32) -> u8
 {
     let cur: u64 = symbol_index as u64;
     let node: Node = nodes[cur];
-    match !node.valid || !node.has_origin {
+    transition !node.valid || !node.has_origin {
         true -> node.value,
-        false -> {
+        false -> walk_origin_advance(nodes, symbol_index, node, cur)
+    }
+
+    machine walk_origin_advance(nodes: @[Node], symbol_index: u32, node: Node, cur: u64) -> u8
+    reaches none
+    requires (symbol_index as u64) < nodes.length
+    terminates by symbol_index as u64 {
             let orig: u64 = node.origin_index as u64;
             transition orig < nodes.length && orig < cur {
                 true -> walk_origin(nodes, node.origin_index),
                 false -> node.value
             }
         }
-    }
 }
 
 machine main() -> u8 reaches none {
@@ -37,7 +42,7 @@ machine main() -> u8 reaches none {
         Node { valid: true, has_origin: true, origin_index: 1u32, value: 77u8 }
     ];
     let v: u8 = walk_origin(@nodes[0..3], 2u32);
-    match a == 30u32 && b == 4294967295u32 && v == 12u8 {
+    transition a == 30u32 && b == 4294967295u32 && v == 12u8 {
         true -> 42u8,
         false -> 1u8
     }

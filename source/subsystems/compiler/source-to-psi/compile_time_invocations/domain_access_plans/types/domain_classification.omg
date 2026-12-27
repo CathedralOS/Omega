@@ -9,8 +9,9 @@ machine unwrap_constrained_loop(
     remaining_steps: u64
 ) -> u32
     reaches none
-    terminates by remaining_steps {
-    transition remaining_steps > 0u64 && current_type != |demanded|::INVALID_HANDLE {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps > 0u64 && current_type != |demanded|::INVALID_HANDLE {
         false -> current_type,
         true -> {
             let position: u64 = current_type as u64;
@@ -23,7 +24,8 @@ machine unwrap_constrained_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_type_alias_loop(
@@ -33,15 +35,17 @@ machine find_type_alias_loop(
 ) -> u32
     reaches none
     requires entry_index <= type_aliases.length
-    terminates by type_aliases.length - entry_index {
-    transition entry_index < type_aliases.length {
+    terminates by type_aliases.length - entry_index
+{
+    let outcome: u32 = match entry_index < type_aliases.length {
         false -> |demanded|::INVALID_HANDLE,
         true ->
             match |reflection|::symbol_key_equal(type_aliases[entry_index].symbol, target_symbol) {
                 true -> type_aliases[entry_index].expansion_type,
                 false -> find_type_alias_loop(type_aliases, target_symbol, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine push_alias_expansions_loop(
@@ -58,8 +62,9 @@ machine push_alias_expansions_loop(
     requires app_offset <= apps_length
     requires stack_length <= pending_types.length
     ensures result <= pending_types.length
-    terminates by apps_length - app_offset {
-    transition app_offset < apps_length {
+    terminates by apps_length - app_offset
+{
+    let outcome: u64 = match app_offset < apps_length {
         false -> stack_length,
         true -> {
             let expansion: u32 = find_type_alias_loop(type_aliases, alias_app_symbols[apps_start + app_offset], 0u64);
@@ -72,7 +77,8 @@ machine push_alias_expansions_loop(
             };
             push_alias_expansions_loop(type_aliases, alias_app_symbols, apps_start, apps_length, app_offset + 1u64, pending_types, next_stack)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demanded.rs::is_scalar_domain` (cycle-safe DFS over aliases and constrained layers).
@@ -89,8 +95,9 @@ machine is_scalar_domain_dfs_loop(
 ) -> bool8
     reaches none
     requires stack_length <= pending_types.length
-    terminates by remaining_steps {
-    transition stack_length > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match stack_length > 0u64 && remaining_steps > 0u64 {
         false -> false,
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
@@ -209,14 +216,16 @@ machine is_scalar_domain_dfs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_access_borrow_or_vocab_call(
     symbol_metas: @[|demanded|::SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
     let is_factory: bool8 = meta_index < symbol_metas.length && symbol_metas[meta_index].is_access_borrow_factory;
     is_factory || |demanded|::is_access_vocabulary_call_or_template(symbol_metas, target_symbol)

@@ -61,7 +61,7 @@ public machine push_gamma_request(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition source_bytes.length > 0xFFFFFFFFu64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match source_bytes.length > 0xFFFFFFFFu64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         false ->
             match |byte_buffer|::buffer_push_u32_le(move buffer, source_bytes.length as u32) {
@@ -73,7 +73,8 @@ public machine push_gamma_request(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_source } -> |byte_buffer|::buffer_push_slice(move after_source, guest_bytes)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // `delta_request(subject, support, profile)`:
@@ -87,7 +88,7 @@ public machine push_delta_request(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition subject_bytes.length > 0xFFFFFFFFu64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match subject_bytes.length > 0xFFFFFFFFu64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         false ->
             match |byte_buffer|::buffer_push_slice(move buffer, "DCREQ\x01\x00\x00") {
@@ -110,7 +111,8 @@ public machine push_delta_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_prefixed_outcome_frame(
@@ -126,7 +128,7 @@ machine push_prefixed_outcome_frame(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_slice(move buffer, magic_prefix) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move buffer, magic_prefix) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_magic } -> {
             let tag_bytes: [u8; 4] = [tag, space, 0u8, 0u8];
@@ -151,7 +153,8 @@ machine push_prefixed_outcome_frame(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // `b"\xffDCOUT\x01\x00" + struct.pack("<BBHIQQQ", tag, space, 0, code, coordinate, limit, requested)` (40 bytes).
@@ -192,13 +195,13 @@ public machine ocout_refusal(
     expected: u8,
     frame: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         frame.length < 40u64 || frame.length > 48u64 -> false,
         !|byte_buffer|::bytes_starts_with(frame, "\xffOCOUT\x01\x00") -> false,
         _ -> {
             let space: u8 = frame[9];
             let code: u32 = |byte_buffer|::read_u32_le(frame, 12u64);
-            transition {
+            match {
                 frame[8] != expected || read_u16_le(frame, 10u64) != 0u16 -> false,
                 space == 4u8 && frame.length != 48u64 -> false,
                 space != 4u8 && frame.length != 40u64 -> false,
@@ -207,7 +210,8 @@ public machine ocout_refusal(
                 _ -> assigned_coordinate(expected, code, space)
             }
         }
-    }
+    };
+    outcome
 }
 
 // compiler_request.md assigns codes separately for each halt tag.
@@ -217,16 +221,16 @@ machine assigned_coordinate(
     code: u32,
     space: u8
 ) -> bool8 {
-    transition tag {
+    let outcome: bool8 = match tag {
         1u8 -> {
-            transition {
+            match {
                 code == 1u32 -> space == 1u8,
                 code == 11u32 -> space == 0u8,
                 _ -> code >= 2u32 && code <= 97u32 && space == 4u8
             }
         },
         2u8 -> {
-            transition {
+            match {
                 code == 0u32 || code > 38u32 -> false,
                 code <= 2u32 || code == 26u32 -> space == 1u8,
                 code >= 27u32 -> space == 3u8,
@@ -237,7 +241,8 @@ machine assigned_coordinate(
         },
         3u8 -> code == 1u32 && space == 3u8,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public data CompilerRefusal [copy] {
@@ -257,12 +262,12 @@ public data CompilerRefusal [copy] {
 public machine compiler_refusal(
     observation: @[u8]
 ) -> CompilerRefusal {
-    transition {
+    let outcome: CompilerRefusal = match {
         observation.length < 45u64 || observation[0] != 0u8 -> CompilerRefusal { .. },
         _ -> {
             let status: u32 = |byte_buffer|::read_u32_le(observation, 1u64);
             let frame: @[u8] = @observation[5..observation.length];
-            transition status >= 1u32 && status <= 3u32 && ocout_refusal(status as u8, frame) {
+            match status >= 1u32 && status <= 3u32 && ocout_refusal(status as u8, frame) {
                 false -> CompilerRefusal { .. },
                 true -> CompilerRefusal {
                         ok: true,
@@ -283,7 +288,8 @@ public machine compiler_refusal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The process that ran the compiler can succeed while the guest refuses.
@@ -291,11 +297,11 @@ public machine compiler_refusal(
 public machine unexpected_compiler_outcome(
     observation: @[u8]
 ) -> @[u8] {
-    transition {
+    let outcome: @[u8] = match {
         observation.length < 5u64 -> "Truncated compiler observation",
         observation[0] != 0u8 -> "Evaluator did not report a compiler exit",
         _ -> {
-            transition |byte_buffer|::read_u32_le(observation, 1u64) {
+            match |byte_buffer|::read_u32_le(observation, 1u64) {
                 0u32 -> "Unexpected compiler success (exit 0)",
                 1u32 -> "Unexpected compiler outcome Reject (exit 1)",
                 2u32 -> "Unexpected compiler outcome Incomplete (exit 2)",
@@ -303,7 +309,8 @@ public machine unexpected_compiler_outcome(
                 _ -> "Unexpected compiler exit code"
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_dcout(
@@ -311,7 +318,7 @@ public machine decode_dcout(
     frame_bytes: @[u8]
 ) -> DcoutFrame
     reaches none {
-    transition frame_bytes.length == 40u64 && |byte_buffer|::bytes_starts_with(frame_bytes, "\xffDCOUT\x01\x00") {
+    let outcome: DcoutFrame = match frame_bytes.length == 40u64 && |byte_buffer|::bytes_starts_with(frame_bytes, "\xffDCOUT\x01\x00") {
         false -> DcoutFrame {
                 ok: false,
                 tag: 0u8,
@@ -329,7 +336,7 @@ public machine decode_dcout(
             let coordinate: u64 = |byte_buffer|::read_u64_le(frame_bytes, 16u64);
             let limit: u64 = |byte_buffer|::read_u64_le(frame_bytes, 24u64);
             let requested: u64 = |byte_buffer|::read_u64_le(frame_bytes, 32u64);
-            transition reserved == 0u16 && (tag as u64) == status_code {
+            match reserved == 0u16 && (tag as u64) == status_code {
                 false -> DcoutFrame {
                         ok: false,
                         tag: tag,
@@ -350,7 +357,8 @@ public machine decode_dcout(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // `epsilon_request(closure, source, stdin)`:
@@ -365,7 +373,7 @@ public machine push_eereq_with_digest(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition source_bytes.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match source_bytes.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         false ->
             match |byte_buffer|::buffer_push_slice(move buffer, "EEREQ\x01\x00\x00") {
@@ -398,7 +406,8 @@ public machine push_eereq_with_digest(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_eereq_for_closure(
@@ -427,7 +436,7 @@ public machine push_epsilon_literal(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition payload.length == 0u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match payload.length == 0u64 {
         true -> |byte_buffer|::buffer_push_slice(move buffer, "(bytes_empty)"),
         false -> {
             mutable starts: [u64; 64];
@@ -439,7 +448,8 @@ public machine push_epsilon_literal(
             let maximum_steps: u64 = (payload.length *| 4u64) +| 4u64;
             tree_walk(move buffer, payload, starts, ends, phases, 1u64, maximum_steps)
         }
-    }
+    };
+    outcome
 
     machine tree_walk(
         buffer: |byte_buffer|::ByteBuffer,
@@ -458,30 +468,118 @@ public machine push_epsilon_literal(
         transition depth == 0u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
             false ->
-                match remaining_steps == 0u64 {
+                tree_walk_advance(move buffer, payload, starts, ends, phases, depth, remaining_steps)
+        }
+
+        machine tree_walk_advance(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64 { transition remaining_steps == 0u64 {
                     true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
-                    false -> {
+                    false -> tree_walk_step_2(move buffer, payload, starts, ends, phases, depth, remaining_steps)
+                }
+
+            machine tree_walk_step_2(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64 {
                         let top: u64 = depth - 1u64;
                         let frame_start: u64 = starts[top];
                         let frame_end: u64 = ends[top];
                         let frame_phase: u8 = phases[top];
                         transition frame_start < frame_end && frame_end <= payload.length {
                             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
-                            true -> {
+                            true -> tree_walk_step_3(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top)
+                        }
+
+                        machine tree_walk_step_3(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length {
                                 let span_length: u64 = frame_end - frame_start;
                                 transition frame_phase == 0u8 {
                                     true ->
-                                        match span_length == 1u64 {
+                                        tree_walk_step_4(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length),
+                                    false ->
+                                        tree_walk_step_5(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length)
+                                }
+
+                                machine tree_walk_step_4(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8 { transition span_length == 1u64 {
                                             true ->
-                                                match |byte_buffer|::buffer_push_slice(move buffer, "(bytes_single ") {
+                                                tree_walk_step_6(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, span_length),
+                                            false ->
+                                                tree_walk_step_7(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length)
+                                        }
+
+                                    machine tree_walk_step_6(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "(bytes_single ");
+                                        transition selected_branch {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } ->
-                                                        match |byte_buffer|::buffer_push_u64_decimal(move after_head, payload[frame_start] as u64) {
+                                                        tree_walk_step_9(payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, span_length, move after_head)
+                                                }
+
+                                        machine tree_walk_step_9(payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64, after_head: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(move after_head, payload[frame_start] as u64);
+                                        transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_num } ->
-                                                                match |byte_buffer|::buffer_push_byte(move after_num, 41u8) {
+                                                                tree_walk_step_11(payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, span_length, move after_num)
+                                                        }
+
+                                        machine tree_walk_step_11(payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64, after_num: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_num, 41u8);
+                                        transition selected_branch {
                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_close } ->
@@ -494,17 +592,54 @@ public machine push_epsilon_literal(
                                                                             depth - 1u64,
                                                                             remaining_steps - 1u64
                                                                         )
-                                                                }
-                                                        }
-                                                },
-                                            false ->
-                                                match depth < 64u64 {
+                                                                } } } }
+
+                                    machine tree_walk_step_7(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64 { transition depth < 64u64 {
                                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                                                     true ->
-                                                        match |byte_buffer|::buffer_push_slice(move buffer, "(bytes_concat ") {
+                                                        tree_walk_step_8(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length)
+                                                }
+
+                                        machine tree_walk_step_8(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64
+                                            requires depth < 64u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "(bytes_concat ");
+                                            transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> {
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> tree_walk_step_10(payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length, move after_head)
+                                                        }
+
+                                            machine tree_walk_step_10(payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64, after_head: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64
+                                            requires depth < 64u64 {
                                                                 let middle: u64 = frame_start + (span_length / 2u64);
                                                                 mutable next_starts: [u64; 64] = starts;
                                                                 mutable next_ends: [u64; 64] = ends;
@@ -522,20 +657,70 @@ public machine push_epsilon_literal(
                                                                     depth + 1u64,
                                                                     remaining_steps - 1u64
                                                                 )
-                                                            }
-                                                        }
-                                                }
-                                        },
-                                    false ->
-                                        match frame_phase == 1u8 {
+                                                            } } } }
+
+                                machine tree_walk_step_5(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase > 0u8 { transition frame_phase == 1u8 {
                                             true ->
-                                                match depth < 64u64 {
+                                                tree_walk_step_6(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length),
+                                            false ->
+                                                tree_walk_step_7(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start)
+                                        }
+
+                                    machine tree_walk_step_6(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8 { transition depth < 64u64 {
                                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                                                     true ->
-                                                        match |byte_buffer|::buffer_push_byte(move buffer, 32u8) {
+                                                        tree_walk_step_8(move buffer, payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length)
+                                                }
+
+                                        machine tree_walk_step_8(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8
+                                            requires depth < 64u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, 32u8);
+                                            transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> {
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> tree_walk_step_10(payload, starts, ends, phases, depth, remaining_steps, frame_phase, frame_end, frame_start, top, span_length, move after_space)
+                                                        }
+
+                                            machine tree_walk_step_10(payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64, after_space: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8
+                                            requires depth < 64u64 {
                                                                 let middle: u64 = frame_start + (span_length / 2u64);
                                                                 mutable next_starts: [u64; 64] = starts;
                                                                 mutable next_ends: [u64; 64] = ends;
@@ -553,23 +738,27 @@ public machine push_epsilon_literal(
                                                                     depth + 1u64,
                                                                     remaining_steps - 1u64
                                                                 )
-                                                            }
-                                                        }
-                                                },
-                                            false ->
-                                                match |byte_buffer|::buffer_push_byte(move buffer, 41u8) {
+                                                            } } }
+
+                                    machine tree_walk_step_7(buffer: |byte_buffer|::ByteBuffer, payload: @[u8], starts: [u64; 64], ends: [u64; 64], phases: [u8; 64], depth: u64, remaining_steps: u64, frame_phase: u8, frame_end: u64, frame_start: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 64u64
+        terminates by remaining_steps
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires remaining_steps > 0u64
+                            requires frame_start < frame_end && frame_end <= payload.length
+                                    requires frame_phase > 0u8
+                                        requires frame_phase != 1u8 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, 41u8);
+                                        transition selected_branch {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_close } ->
                                                         tree_walk(move after_close, payload, starts, ends, phases, depth - 1u64, remaining_steps - 1u64)
-                                                }
-                                        }
-                                }
+                                                } } }
                             }
-                        }
-                    }
-                }
-        }
+                    } }
     }
 }
 
@@ -584,20 +773,21 @@ public machine push_extracted_declaration(
     crashes? Trap
     crashes? Abort {
     let find_result: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(source_bytes, prefix, 0u64);
-    transition find_result {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match find_result {
         |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         |byte_buffer|::FindOutcome::Found { offset as start } ->
             match start <= source_bytes.length {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                 true -> {
                     let end_index: u64 = scan_balanced(source_bytes, start, 0u64);
-                    transition end_index > start && end_index <= source_bytes.length {
+                    match end_index > start && end_index <= source_bytes.length {
                         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                         true -> |byte_buffer|::buffer_push_slice(move buffer, @source_bytes[start..end_index])
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_balanced(
         bytes: @[u8],
@@ -609,21 +799,42 @@ public machine push_extracted_declaration(
         reaches none {
         transition position < bytes.length {
             false -> 0u64,
-            true -> {
+            true -> scan_balanced_advance(bytes, position, depth)
+        }
+
+        machine scan_balanced_advance(bytes: @[u8], position: u64, depth: u64) -> u64
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none
+            requires position < bytes.length {
                 let current_byte: u8 = bytes[position];
-                match current_byte == 40u8 {
+                transition current_byte == 40u8 {
                     true -> scan_balanced(bytes, position + 1u64, depth +| 1u64),
                     false ->
-                        match current_byte == 41u8 {
+                        scan_balanced_step_2(bytes, position, depth, current_byte)
+                }
+
+                machine scan_balanced_step_2(bytes: @[u8], position: u64, depth: u64, current_byte: u8) -> u64
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none
+            requires position < bytes.length
+                    requires current_byte != 40u8 { transition current_byte == 41u8 {
                             true ->
-                                match depth <= 1u64 {
-                                    true -> position + 1u64,
-                                    false -> scan_balanced(bytes, position + 1u64, depth - 1u64)
-                                },
+                                scan_balanced_step_3(bytes, position, depth, current_byte),
                             false -> scan_balanced(bytes, position + 1u64, depth)
                         }
-                }
+
+                    machine scan_balanced_step_3(bytes: @[u8], position: u64, depth: u64, current_byte: u8) -> u64
+        requires position <= bytes.length
+        terminates by bytes.length - position
+        reaches none
+            requires position < bytes.length
+                    requires current_byte != 40u8
+                        requires current_byte == 41u8 { transition depth <= 1u64 {
+                                    true -> position + 1u64,
+                                    false -> scan_balanced(bytes, position + 1u64, depth - 1u64)
+                                } } }
             }
-        }
     }
 }

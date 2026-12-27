@@ -45,12 +45,13 @@ public data WholeElementViewReplaceCheck [copy] {
 public machine validate_scalar_field_store_type(
     check: ScalarFieldStoreCheck
 ) -> u8
-    reaches none {
+    reaches none
+{
     let matches_field: bool8 = match check.has_package_stored_field_type {
         true -> check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_selected_and_admitted,
         false -> check.scalar_types_equal || (check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_structurally_widens)
     };
-    match check.member_is_erased || !matches_field || !check.scalar_belongs_to_type {
+    transition check.member_is_erased || !matches_field || !check.scalar_belongs_to_type {
         true -> STORE_MALFORMED,
         false -> STORE_VALID
     }
@@ -62,23 +63,26 @@ public machine select_scalar_store_route_by_identity(
     has_aggregate_view: bool8,
     has_matching_byte_region: bool8
 ) -> u8
-    reaches none {
-    match has_aggregate_view {
+    reaches none
+{
+    let outcome: u8 = match has_aggregate_view {
         true -> ROUTE_SCALAR_AGGREGATE_VIEW,
         false ->
             match has_matching_byte_region {
                 true -> ROUTE_SCALAR_BYTE_REGION,
                 false -> ROUTE_SCALAR_DIRECT
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `execute_store_structural_field` whole-array element-view replacement gate.
 public machine validate_whole_element_view_replace(
     check: WholeElementViewReplaceCheck
 ) -> u8
-    reaches none {
-    match !check.path_empty || !check.field_absent || !check.has_representation_element_view {
+    reaches none
+{
+    let outcome: u8 = match !check.path_empty || !check.field_absent || !check.has_representation_element_view {
         true -> STORE_SKIP_VIEW_PATH,
         false -> {
             let valid: bool8 = check.copies_storage && check.disposition == DISPOSITION_REPLACE_DISCARDABLE && check.view_access == VIEW_ACCESS_MUTABLE
@@ -88,5 +92,6 @@ public machine validate_whole_element_view_replace(
                 false -> STORE_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }

@@ -96,10 +96,10 @@ public machine score() -> u32 { |inside|::inner_value() +% |other|::inner_value(
 use {omega}/build/right/score.omg as right;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "checks" };
-    transition |left|::score() == 3u32 && |right|::score() == 18u32 {
+    match |left|::score() == 3u32 && |right|::score() == 18u32 {
         true -> BuildLog::write_line(@mutable builder.log, "read both"),
         _ -> different_score(builder)
-    }
+    };
 }
 machine different_score(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "different" };

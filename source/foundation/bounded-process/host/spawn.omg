@@ -65,7 +65,8 @@ public data HostSpawnOutcome [copy] {
 
 public machine host_clock_now(
 ) -> HostClockSnapshot
-    reaches |sys_time|::TimeHost {
+    reaches |sys_time|::TimeHost
+{
     let ticks: u64 = |sys_time|::TimeHost::monotonic_ticks();
     let frequency: u64 = |sys_time|::TimeHost::monotonic_ticks_per_second();
     HostClockSnapshot { monotonic_ticks: ticks, ticks_per_second: frequency }
@@ -80,7 +81,8 @@ machine scale_remainder_ticks_to_ns(
 ) -> u64
     requires rate > 0u64 && remainder_ticks < rate
     ensures result <= NANOSECONDS_PER_SECOND
-    reaches none {
+    reaches none
+{
     step(remainder_ticks, rate, 30u64, 0u64, 0u64)
 
     machine mod_add_rem(
@@ -90,7 +92,8 @@ machine scale_remainder_ticks_to_ns(
     ) -> u64
         requires depth > 0u64 && left < depth && right < depth
         ensures result < depth
-        reaches none {
+        reaches none
+    {
         transition left >= depth - right {
             true -> left - (depth - right),
             false -> left + right
@@ -105,7 +108,8 @@ machine scale_remainder_ticks_to_ns(
     ) -> u64
         requires depth > 0u64 && left < depth && right < depth
         ensures result < depth
-        reaches none {
+        reaches none
+    {
         transition cond {
             false -> left,
             true -> mod_add_rem(left, right, depth)
@@ -116,7 +120,8 @@ machine scale_remainder_ticks_to_ns(
         value: u64
     ) -> u64
         ensures result <= NANOSECONDS_PER_SECOND
-        reaches none {
+        reaches none
+    {
         transition value <= NANOSECONDS_PER_SECOND {
             true -> value,
             false -> NANOSECONDS_PER_SECOND
@@ -135,26 +140,43 @@ machine scale_remainder_ticks_to_ns(
         requires quotient <= NANOSECONDS_PER_SECOND
         ensures result <= NANOSECONDS_PER_SECOND
         terminates by remaining_bits
-        reaches none {
+        reaches none
+    {
         transition remaining_bits == 0u64 {
             true -> quotient,
-            false -> {
-                let shift: u64 = remaining_bits - 1u64;
-                let bit_set: bool8 = ((NANOSECONDS_PER_SECOND >>(shift as u8)) & 1u64) != 0u64;
-                let dbl_carry: bool8 = remaining >= depth - remaining;
-                let rem1: u64 = mod_add_rem(remaining, remaining, depth);
-                let q1: u64 = (quotient + quotient) + match dbl_carry {
-                    true -> 1u64,
-                    false -> 0u64
-                };
-                let add_carry: bool8 = bit_set && rem1 >= depth - range_value;
-                let rem2: u64 = mod_add_if(bit_set, rem1, range_value, depth);
-                let q2: u64 = q1 + match add_carry {
-                    true -> 1u64,
-                    false -> 0u64
-                };
-                step(range_value, depth, shift, clamp_ns(q2), rem2)
-            }
+            false -> step_advance(range_value, depth, remaining_bits, quotient, remaining)
+        }
+
+        machine step_advance(
+            range_value: u64,
+            depth: u64,
+            remaining_bits: u64,
+            quotient: u64,
+            remaining: u64
+        ) -> u64
+            requires depth > 0u64 && range_value < depth && remaining < depth
+            requires remaining_bits <= 30u64
+            requires quotient <= NANOSECONDS_PER_SECOND
+            ensures result <= NANOSECONDS_PER_SECOND
+            terminates by remaining_bits
+            reaches none
+            requires remaining_bits > 0u64
+        {
+            let shift: u64 = remaining_bits - 1u64;
+            let bit_set: bool8 = ((NANOSECONDS_PER_SECOND >>(shift as u8)) & 1u64) != 0u64;
+            let dbl_carry: bool8 = remaining >= depth - remaining;
+            let rem1: u64 = mod_add_rem(remaining, remaining, depth);
+            let q1: u64 = (quotient + quotient) + match dbl_carry {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let add_carry: bool8 = bit_set && rem1 >= depth - range_value;
+            let rem2: u64 = mod_add_if(bit_set, rem1, range_value, depth);
+            let q2: u64 = q1 + match add_carry {
+                true -> 1u64,
+                false -> 0u64
+            };
+            step(range_value, depth, shift, clamp_ns(q2), rem2)
         }
     }
 }
@@ -163,12 +185,13 @@ public machine host_elapsed_nanoseconds(
     start_snapshot: HostClockSnapshot,
     end_snapshot: HostClockSnapshot
 ) -> u64
-    reaches none {
+    reaches none
+{
     let rate: u64 = match end_snapshot.ticks_per_second > 0u64 {
         true -> end_snapshot.ticks_per_second,
         false -> start_snapshot.ticks_per_second
     };
-    match end_snapshot.monotonic_ticks <= start_snapshot.monotonic_ticks || rate == 0u64 {
+    let outcome: u64 = match end_snapshot.monotonic_ticks <= start_snapshot.monotonic_ticks || rate == 0u64 {
         true -> 0u64,
         false -> {
             let delta_ticks: u64 = end_snapshot.monotonic_ticks - start_snapshot.monotonic_ticks;
@@ -194,16 +217,18 @@ public machine host_elapsed_nanoseconds(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine host_wall_clock_unix_seconds(
 ) -> u64
-    reaches |sys_time|::TimeHost {
+    reaches |sys_time|::TimeHost
+{
     let raw_units: u64 = |sys_time|::TimeHost::wall_clock_raw();
     let units_per_second: u64 = |sys_time|::TimeHost::wall_clock_units_per_second();
     let epoch_offset_seconds: u64 = |sys_time|::TimeHost::wall_clock_epoch_offset_seconds();
-    match units_per_second == 0u64 {
+    let outcome: u64 = match units_per_second == 0u64 {
         true -> 0u64,
         false -> {
             let platform_seconds: u64 = raw_units / units_per_second;
@@ -212,7 +237,8 @@ public machine host_wall_clock_unix_seconds(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine host_sleep_bounded(
@@ -220,7 +246,8 @@ public machine host_sleep_bounded(
 )
     blocks?
     terminates?
-    reaches |sys_time|::TimeHost {
+    reaches |sys_time|::TimeHost
+{
     blocks? |sys_time|::TimeHost::sleep(milliseconds);
 }
 
@@ -233,7 +260,8 @@ public machine default_host_launch_policy(
     aggregate_ceiling: u64,
     requested_timeout_ms: u64
 ) -> HostLaunchPolicy
-    reaches none {
+    reaches none
+{
     HostLaunchPolicy {
         limits: limits,
         stdout_ceiling: stdout_ceiling,
@@ -250,9 +278,10 @@ public machine register_bounded_grant(
     limits: |bp|::BoundedProcessLimits,
     timeout_ms: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let limits_status: u8 = |bp|::validate_process_limits(limits);
-    match limits_status != |bp|::PREP_OK {
+    let outcome: u8 = match limits_status != |bp|::PREP_OK {
         true -> HOST_SPAWN_ERR_INVALID_LIMITS,
         false ->
             match !|sys_launch|::validate_logical_path(logical_path) || !|sys_launch|::validate_executable_path(executable_path) {
@@ -263,7 +292,8 @@ public machine register_bounded_grant(
                         false -> HOST_SPAWN_ERR_GRANT_REJECTED
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine grant_bounded_read_path(
@@ -271,7 +301,8 @@ public machine grant_bounded_read_path(
     logical_path: @[u8],
     read_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |sys_launch|::add_read_grant(table, logical_path, read_path)
 }
 
@@ -280,7 +311,8 @@ public machine grant_bounded_write_path(
     logical_path: @[u8],
     write_path: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |sys_launch|::add_write_grant(table, logical_path, write_path)
 }
 
@@ -292,7 +324,8 @@ public machine delegate_bounded_subset(
     remap_to: @[u8],
     child_timeout_ms: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |sys_launch|::delegate_subset(parent_table, child_table, logical_path, remap_from, remap_to, child_timeout_ms)
 }
 
@@ -303,18 +336,46 @@ machine scan_arguments_budget(
 ) -> u64
     requires argument_index <= arguments.length
     terminates by arguments.length - argument_index
-    reaches none {
+    reaches none
+{
     transition argument_index < arguments.length {
         false -> accumulated_bytes,
-        true -> {
-            let current_arg: @[u8] = arguments[argument_index];
-            match !|sys_launch|::validate_launch_arg(current_arg) {
-                true -> MAX_U64_VALUE,
-                false ->
-                    match current_arg.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES || accumulated_bytes > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES - current_arg.length {
-                        true -> |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1u64,
-                        false -> scan_arguments_budget(arguments, argument_index + 1u64, accumulated_bytes + current_arg.length)
-                    }
+        true -> scan_arguments_budget_advance(arguments, argument_index, accumulated_bytes)
+    }
+
+    machine scan_arguments_budget_advance(
+        arguments: @[@[u8]],
+        argument_index: u64,
+        accumulated_bytes: u64
+    ) -> u64
+        requires argument_index <= arguments.length
+        terminates by arguments.length - argument_index
+        reaches none
+        requires argument_index < arguments.length
+    {
+        let current_arg: @[u8] = arguments[argument_index];
+        let selected_branch: bool8 = !|sys_launch|::validate_launch_arg(current_arg);
+        transition selected_branch {
+            true -> MAX_U64_VALUE,
+            false -> scan_arguments_budget_step_2(arguments, argument_index, accumulated_bytes, selected_branch, current_arg)
+        }
+
+        machine scan_arguments_budget_step_2(
+            arguments: @[@[u8]],
+            argument_index: u64,
+            accumulated_bytes: u64,
+            selected_branch: bool8,
+            current_arg: @[u8]
+        ) -> u64
+            requires argument_index <= arguments.length
+            terminates by arguments.length - argument_index
+            reaches none
+            requires argument_index < arguments.length
+            requires !(selected_branch)
+        {
+            transition current_arg.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES || accumulated_bytes > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES - current_arg.length {
+                true -> |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1u64,
+                false -> scan_arguments_budget(arguments, argument_index + 1u64, accumulated_bytes + current_arg.length)
             }
         }
     }
@@ -327,8 +388,9 @@ public machine launch_configuration_bytes(
     logical_path: @[u8],
     arguments: @[@[u8]]
 ) -> u64
-    reaches none {
-    match logical_path.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES {
+    reaches none
+{
+    transition logical_path.length > |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES {
         true -> |bp|::MAXIMUM_COMMAND_CONFIGURATION_BYTES + 1u64,
         false -> scan_arguments_budget(arguments, 0u64, logical_path.length)
     }
@@ -342,9 +404,10 @@ public machine admit_bounded_launch(
     arguments: @[@[u8]],
     policy: @HostLaunchPolicy
 ) -> HostLaunchAdmission
-    reaches none {
+    reaches none
+{
     let limits_status: u8 = |bp|::validate_process_limits(policy.limits);
-    match limits_status != |bp|::PREP_OK {
+    let outcome: HostLaunchAdmission = match limits_status != |bp|::PREP_OK {
         true -> HostLaunchAdmission {
                 status: HOST_SPAWN_ERR_INVALID_LIMITS,
                 grant_index: |sys_launch|::LAUNCH_NOT_FOUND,
@@ -392,7 +455,8 @@ public machine admit_bounded_launch(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_grant_timeout(
         grant_table: @|sys_launch|::LaunchTable,
@@ -400,9 +464,10 @@ public machine admit_bounded_launch(
         requested_timeout_ms: u64
     ) -> HostLaunchAdmission
         requires grant_index < |sys_launch|::LAUNCH_MAX_GRANTS
-        reaches none {
+        reaches none
+    {
         let grant_ceiling_ms: u64 = grant_table.grants[grant_index].timeout_ms;
-        match grant_ceiling_ms == 0u64 {
+        let outcome: HostLaunchAdmission = match grant_ceiling_ms == 0u64 {
             true -> HostLaunchAdmission {
                     status: HOST_SPAWN_ERR_TIMEOUT_EXCEEDED,
                     grant_index: grant_index,
@@ -429,14 +494,16 @@ public machine admit_bounded_launch(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine empty_exit_status(
     abnormal: bool8
 ) -> |bp|::BoundedProcessExitStatus
-    reaches none {
+    reaches none
+{
     |bp|::BoundedProcessExitStatus {
         success: false,
         has_code: false,
@@ -451,7 +518,8 @@ machine failed_spawn_outcome(
     status: u8,
     elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none {
+    reaches none
+{
     HostSpawnOutcome {
         status: status,
         exit_status: empty_exit_status(false),
@@ -468,7 +536,8 @@ machine failed_spawn_outcome(
 
 machine completed_container_state(
 ) -> |cwj|::ContainerLifecycleState
-    reaches none {
+    reaches none
+{
     mutable state: |cwj|::ContainerLifecycleState = |cwj|::container_init();
     |cwj|::container_mark_closed(@mutable state);
     |cwj|::container_mark_reaped(@mutable state);
@@ -480,8 +549,9 @@ public machine classify_run_result(
     run_result: |sys_launch|::RunResult,
     elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none {
-    match run_result {
+    reaches none
+{
+    let outcome: HostSpawnOutcome = match run_result {
         |sys_launch|::RunResult::Exited { status } -> {
             let signed_code: i32 = match status <= 2147483647u32 {
                 true -> status as i32,
@@ -539,7 +609,8 @@ public machine classify_run_result(
                 peak_rss_bytes: 0u64
             },
         |sys_launch|::RunResult::NotRun -> failed_spawn_outcome(HOST_SPAWN_ERR_START_FAILED, elapsed_ns)
-    }
+    };
+    outcome
 }
 
 public machine classify_captured_result(
@@ -547,7 +618,8 @@ public machine classify_captured_result(
     policy: @HostLaunchPolicy,
     measured_elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none {
+    reaches none
+{
     let effective_elapsed_ns: u64 = match captured.elapsed_ns > 0u64 {
         true -> captured.elapsed_ns,
         false -> measured_elapsed_ns
@@ -589,9 +661,10 @@ public machine spawn_bounded_program(
 ) -> HostSpawnOutcome
     blocks?
     terminates?
-    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost {
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+{
     let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
-    match admission.status != HOST_SPAWN_OK {
+    let outcome: HostSpawnOutcome = match admission.status != HOST_SPAWN_OK {
         true -> failed_spawn_outcome(admission.status, 0u64),
         false -> {
             let start_clock: HostClockSnapshot = host_clock_now();
@@ -604,7 +677,8 @@ public machine spawn_bounded_program(
             let elapsed_ns: u64 = host_elapsed_nanoseconds(start_clock, end_clock);
             classify_run_result(raw_result, elapsed_ns)
         }
-    }
+    };
+    outcome
 }
 
 public machine spawn_bounded_captured(
@@ -617,9 +691,10 @@ public machine spawn_bounded_captured(
 ) -> HostSpawnOutcome
     blocks?
     terminates?
-    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost {
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
+{
     let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
-    match admission.status != HOST_SPAWN_OK {
+    let outcome: HostSpawnOutcome = match admission.status != HOST_SPAWN_OK {
         true -> failed_spawn_outcome(admission.status, 0u64),
         false -> {
             let start_clock: HostClockSnapshot = host_clock_now();
@@ -634,5 +709,6 @@ public machine spawn_bounded_captured(
             let elapsed_ns: u64 = host_elapsed_nanoseconds(start_clock, end_clock);
             classify_captured_result(raw_captured, policy, elapsed_ns)
         }
-    }
+    };
+    outcome
 }

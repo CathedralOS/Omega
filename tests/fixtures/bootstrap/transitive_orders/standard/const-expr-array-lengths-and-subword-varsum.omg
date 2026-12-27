@@ -24,7 +24,7 @@ machine step_u16_cap(acc: u16, rem: u16, cap: u16) -> u16
     requires acc <= cap && rem <= cap && acc + rem <= cap
     terminates by rem
 {
-    match rem == 0u16 || acc >= cap {
+    transition rem == 0u16 || acc >= cap {
         true -> acc,
         false -> step_u16_cap(acc + 1u16, rem - 1u16, cap)
     }
@@ -47,7 +47,7 @@ machine main() -> u8 {
     let s16: u16 = add_u16_cap(120u16, 80u16, 200u16);
     let s8: u8 = add_u8_cap(20u8, 22u8, 42u8);
     let r16: u16 = step_u16_cap(10u16, 5u16, 15u16);
-    match TABLE[6] == 70u8 &&
+    transition TABLE[6] == 70u8 &&
         f.moves[11] == 12u64 &&
         f.header[5] == 6u8 &&
         f.tail[0] == 6u8 &&

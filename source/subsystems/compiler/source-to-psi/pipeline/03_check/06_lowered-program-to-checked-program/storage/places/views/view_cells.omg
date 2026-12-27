@@ -78,7 +78,7 @@ public machine indexed_view_access(
     let is_read: bool8 = kind == OP_BYTE_SEQ_READ || kind == OP_STRUCT_BYTE_FIELD_READ || kind == OP_ELEM_VIEW_READ;
     let is_write: bool8 = kind == OP_BYTE_SEQ_WRITE || kind == OP_ELEM_VIEW_WRITE;
     let valid_handles: bool8 = operation.source_place != 0 && operation.index_value != 0 && operation.bound_obligation != 0;
-    match !valid_handles || (!is_read && !is_write) || (is_write && operation.stored_value == 0) {
+    let outcome: ViewAccess = match !valid_handles || (!is_read && !is_write) || (is_write && operation.stored_value == 0) {
         true -> ViewAccess {
                 source_place: 0,
                 index_value: 0,
@@ -97,7 +97,8 @@ public machine indexed_view_access(
                 },
                 wide_byte_access: kind == OP_BYTE_SEQ_READ && operation.result_has_scalar && !(operation.result_is_integer && operation.result_bits == 8)
             }
-    }
+    };
+    outcome
 }
 
 public data CapturedArrayCellInput [copy] {
@@ -191,7 +192,7 @@ public machine derive_byte_read_predicate_bounds(
     known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBounds {
     let is_u8: bool8 = result_is_integer && result_is_unsigned && !result_is_address && result_bits == 8u64;
-    match is_u8 {
+    let outcome: ByteReadBounds = match is_u8 {
         true ->
             ByteReadBounds {
                 carrier_status: BYTE_CARRIER_U8,
@@ -222,5 +223,6 @@ public machine derive_byte_read_predicate_bounds(
                     }
             }
         }
-    }
+    };
+    outcome
 }

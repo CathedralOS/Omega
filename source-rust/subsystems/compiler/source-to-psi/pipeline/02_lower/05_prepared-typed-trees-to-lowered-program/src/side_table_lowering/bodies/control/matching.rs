@@ -406,18 +406,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         expr_mentions_any_name(self.context.syntax, handle, &param_names)
     }
 
-    pub(super) fn lower_match_arm(
-        &mut self,
-        handle: ExpressionHandle,
-        inferred_result: &mut Option<ValueType>,
-    ) -> Checked<Expression> {
-        let value = self.lower_expression(handle)?;
-        if inferred_result.is_none() {
-            *inferred_result = self.normal_result(handle, &value);
-        }
-        Ok(value)
-    }
-
     pub(super) fn complementary_boolean_patterns(
         &self,
         first: MatchPattern,
@@ -477,10 +465,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         (subject, record)
     }
 
+    /// A written borrow of a sum initially carries the type of the place.
+    /// Capture the reference descriptor, then project the sum for case tests.
+    /// Both kinds of dispatch must keep the original loan and its access.
+    pub(super) fn prepare_record_subject(
+        &mut self,
+        subject: &mut Expression,
+    ) -> Checked<Option<language_core::ReferenceAccess>> {
+        let ExpressionKind::Borrow { access, place, .. } = &subject.kind else {
+            return Ok(None);
+        };
+        let Some(ty @ ValueType::Record(_, _, regions)) = subject.result else {
+            return Ok(None);
+        };
+        if *access == language_core::ReferenceAccess::WriteOnly {
+            return Err(crate::reject(
+                self.machine_id,
+                subject.source,
+                "reference capture of a write-only borrow",
+            ));
+        }
+        if *access == language_core::ReferenceAccess::Mutable
+            && !self.writable_window_backing(place)
+        {
+            return Err(crate::reject(
+                self.machine_id,
+                subject.source,
+                "cannot borrow immutable or shared storage mutably",
+            ));
+        }
+        let descriptor = self.context.intern_reference_record(
+            self.machine_id,
+            ty,
+            crate::lower::places::borrowed_access(*access),
+        )?;
+        subject.result = Some(ValueType::Record(descriptor, ty.qualification(), regions));
+        Ok(Some(*access))
+    }
+
     pub(super) fn lower_match_expression(
         &mut self,
         match_handle: ExpressionHandle,
         match_expr: syntax_trees::expression::TableMatchExpression,
+        destination: syntax_trees::types::TypeReferenceHandle,
+        expected: Option<ValueType>,
         result_type: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
@@ -507,6 +535,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .match_subject(*capture_handle)
                 .subject;
             let mut value = self.lower_expression(subject_handle)?;
+            self.prepare_record_subject(&mut value)?;
             if let Some(ValueType::Record(record, _, _)) = value.result {
                 value = self
                     .project_sum_subject(
@@ -548,11 +577,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
         };
         let mut inferred_result: Option<ValueType> = None;
+        // Arm values inherit the match destination, just like a block tail.
+        // Applied names such as Reply::<u8>::Failed may need it to select the
+        // record. Infer the actual result only from arms that return normally.
+        let mut lower_arm = |this: &mut Self, handle: ExpressionHandle| -> Checked<Expression> {
+            let value =
+                this.lower_expression_into(handle, destination, expected.or(result_type), false)?;
+            if inferred_result.is_none() {
+                inferred_result = this.normal_result(handle, &value);
+            }
+            Ok(value)
+        };
 
         if lowered_subjects.is_empty() {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
             for arm in &arm_rows {
-                let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                let arm_value = lower_arm(self, arm.value)?;
                 self.label_match_arm(&arm_value, &[], arm.guard);
                 if arm.guard.is_valid() {
                     let guard_expr = self.lower_expression(arm.guard)?;
@@ -602,7 +642,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let first_pattern = row_patterns.first().copied();
                 match first_pattern {
                     None | Some(MatchPattern::Wildcard) => {
-                        let arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                        let arm_value = lower_arm(self, arm.value)?;
                         self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                         if arm.guard.is_valid() {
                             let guard_expr = self.lower_expression(arm.guard)?;
@@ -629,7 +669,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             let arm_result =
                                 (|| -> Checked<(Option<std::sync::Arc<Expression>>, Expression)> {
                                     let arm_value =
-                                        self.lower_match_arm(arm.value, &mut inferred_result)?;
+                                        lower_arm(self, arm.value)?;
                                     let condition = if arm.guard.is_valid() {
                                         Some(std::sync::Arc::new(
                                             self.lower_expression(arm.guard)?,
@@ -687,13 +727,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             } else {
                                 domain_pred
                             };
-                            let arm_value =
-                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            let arm_value = lower_arm(self, arm.value)?;
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             push_arm(Some(Selector::Guard(selector_guard)), arm_value);
                         } else {
-                            let arm_value =
-                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            let arm_value = lower_arm(self, arm.value)?;
                             self.label_match_arm(&arm_value, &row_patterns, arm.guard);
                             let pattern_val = self.lower_expression(pattern_expr)?;
                             if arm.guard.is_valid() {
@@ -741,8 +779,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm.guard,
                                 arm_origin,
                             )?;
-                            let raw_arm_value =
-                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            let raw_arm_value = lower_arm(self, arm.value)?;
                             Ok((final_cond, raw_arm_value))
                         })();
                         self.scope.name_slots.truncate(saved_name_len);
@@ -806,8 +843,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     arm.guard,
                                     arm_origin,
                                 )?;
-                                let raw_arm_value =
-                                    self.lower_match_arm(arm.value, &mut inferred_result)?;
+                                let raw_arm_value = lower_arm(self, arm.value)?;
                                 Ok((final_cond, raw_arm_value))
                             })();
                             self.active_dispatch_case = prev_active_case;
@@ -862,8 +898,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 arm.guard,
                                 arm_origin,
                             )?;
-                            let raw_arm_value =
-                                self.lower_match_arm(arm.value, &mut inferred_result)?;
+                            let raw_arm_value = lower_arm(self, arm.value)?;
                             self.scope.name_slots.truncate(saved_name_len);
                             self.scope.symbol_slots.truncate(saved_sym_len);
                             let arm_value = if field_bindings.is_empty() {
@@ -967,7 +1002,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
                 }
                 arm_cond = self.combine_optional_guards(arm_cond, arm.guard, arm_origin)?;
-                let raw_arm_value = self.lower_match_arm(arm.value, &mut inferred_result)?;
+                let raw_arm_value = lower_arm(self, arm.value)?;
                 self.scope.name_slots.truncate(saved_name_len);
                 self.scope.symbol_slots.truncate(saved_sym_len);
 

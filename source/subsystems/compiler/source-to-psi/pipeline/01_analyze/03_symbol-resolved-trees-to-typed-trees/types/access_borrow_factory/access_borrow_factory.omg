@@ -100,8 +100,9 @@ machine find_extent_domains_loop(
     resident_symbol: SymbolKey
 ) -> ExtentDomainPair
     requires domain_index <= domains.length, granted_count <= domain_index, resident_count <= domain_index
-    terminates by (domains.length - domain_index) {
-    transition domain_index < domains.length {
+    terminates by (domains.length - domain_index)
+{
+    let outcome: ExtentDomainPair = match domain_index < domains.length {
         false ->
             ExtentDomainPair {
                 found_unique: granted_count == 1u64 && resident_count == 1u64,
@@ -163,7 +164,8 @@ machine find_extent_domains_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass resolution of unique `Granted` and `Resident` extent domains.
@@ -179,7 +181,7 @@ machine validate_constraints_pair(
     placement_formal: SymbolKey,
     schema_formal: SymbolKey
 ) -> bool8 {
-    match constraints.length == 2u64 {
+    let outcome: bool8 = match constraints.length == 2u64 {
         false -> false,
         true -> {
             let first: ConstraintDescriptor = constraints[0u64];
@@ -196,7 +198,8 @@ machine validate_constraints_pair(
             ) && symbols_equal(second.schema_symbol, schema_formal);
             (first_is_granted && second_is_resident) || (second_is_granted && first_is_resident)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resident_backing`: checks constraint count before scanning domains in a single pass.
@@ -208,7 +211,7 @@ public machine validate_resident_backing(
     constraints: @[ConstraintDescriptor],
     domains: @[DomainDefinitionDescriptor]
 ) -> ExtentDomainPair {
-    match is_extent_base && constraints.length == 2u64 {
+    let outcome: ExtentDomainPair = match is_extent_base && constraints.length == 2u64 {
         false -> ExtentDomainPair {
                 found_unique: false,
                 granted_symbol: invalid_symbol(),
@@ -223,7 +226,8 @@ public machine validate_resident_backing(
                     },
                 true -> find_extent_domains(domains, extent_symbol)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access_borrow_factory` and `access_borrow_factory_of`.
@@ -248,7 +252,7 @@ public machine classify_access_borrow_factory(
         granted_symbol: invalid_symbol(),
         resident_symbol: invalid_symbol()
     };
-    match prototype.is_live_declaration {
+    let selected_outcome: AccessBorrowFactoryResult = match prototype.is_live_declaration {
         false -> invalid_factory,
         true ->
             match prototype.symbol_kind == SYMBOL_KIND_OTHER {
@@ -312,7 +316,8 @@ public machine classify_access_borrow_factory(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public const TARGET_LOOKUP_SKIP: u8 = 0u8;
@@ -333,7 +338,7 @@ public data TargetLookupGateInput [copy] {
 public machine plan_access_borrow_target_lookup(
     gate_input: TargetLookupGateInput
 ) -> u8 {
-    match gate_input.symbol_kind {
+    let outcome: u8 = match gate_input.symbol_kind {
         1u8 ->
             match gate_input.target_is_sealed_resident_view {
                 true -> TARGET_LOOKUP_DIRECT,
@@ -354,5 +359,6 @@ public machine plan_access_borrow_target_lookup(
                 false -> TARGET_LOOKUP_SEALED_FALLBACK
             },
         _ -> TARGET_LOOKUP_SKIP
-    }
+    };
+    outcome
 }

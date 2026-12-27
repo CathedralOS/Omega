@@ -38,7 +38,7 @@ public machine domain_coord_cmp(
     left: DomainCoordinate,
     right: DomainCoordinate
 ) -> i8 {
-    match left.arena_index < right.arena_index {
+    let outcome: i8 = match left.arena_index < right.arena_index {
         true -> CMP_LESS,
         false ->
             match left.arena_index > right.arena_index {
@@ -61,21 +61,23 @@ public machine domain_coord_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine pending_field_domain_cmp(
     left: PendingFieldDomain,
     right: PendingFieldDomain
 ) -> i8 {
-    match left.path_tag < right.path_tag {
+    let outcome: i8 = match left.path_tag < right.path_tag {
         true -> CMP_LESS,
         false ->
             match left.path_tag > right.path_tag {
                 true -> CMP_GREATER,
                 false -> domain_coord_cmp(left.coordinate, right.coordinate)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `preparation.rs::may_omit_unreached_generic_method`.
@@ -97,9 +99,10 @@ public machine consume_pending_field_domain(
     consumed: @mutable [bool8],
     target: PendingFieldDomain
 ) -> bool8
-    requires pending.length == consumed.length {
+    requires pending.length == consumed.length
+{
     let found: OptU32 = find_pending_range(pending, target, 0u64, pending.length);
-    match found.found {
+    let outcome: bool8 = match found.found {
         false -> false,
         true -> {
             let index: u64 = found.value as u64;
@@ -115,7 +118,8 @@ public machine consume_pending_field_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_pending_range(
@@ -126,8 +130,9 @@ machine find_pending_range(
 ) -> OptU32
     requires lo <= pending.length
     requires byte_length <= pending.length - lo
-    terminates by byte_length {
-    match byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: OptU32 = match byte_length > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -157,7 +162,8 @@ machine find_pending_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search over a sorted `(binder_id, binder_index)` table.
@@ -177,8 +183,9 @@ machine lookup_callback_binder_range(
 ) -> OptU32
     requires lo <= entries.length
     requires byte_length <= entries.length - lo
-    terminates by byte_length {
-    match byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: OptU32 = match byte_length > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -204,7 +211,8 @@ machine lookup_callback_binder_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify that a sorted flat slice of service applications maps `identity_tag`
@@ -215,7 +223,7 @@ public machine lookup_unique_service_application(
     identity_tag: u64
 ) -> OptU32 {
     let start: u64 = find_service_span_start(rows, identity_tag, 0u64, rows.length);
-    match start < rows.length {
+    let outcome: OptU32 = match start < rows.length {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
             let first: ServiceApplicationEntry = rows[start];
@@ -234,7 +242,8 @@ public machine lookup_unique_service_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_service_span_start(
@@ -245,8 +254,9 @@ machine find_service_span_start(
 ) -> u64
     requires lo <= rows.length
     requires byte_length <= rows.length - lo
-    terminates by byte_length {
-    match byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length > 0u64 {
         false -> lo,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -266,5 +276,6 @@ machine find_service_span_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }

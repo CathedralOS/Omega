@@ -11,7 +11,8 @@ machine find_scalar_param_type(
     offset: u64
 ) -> |scalar|::ScalarType
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset {
+    terminates by spec.param_count - offset
+{
     let slot: u64 = spec.first_param +| offset;
     transition {
         offset == spec.param_count || slot >= input.param_count || slot >= input.params.length -> |scalar|::unknown_type(),
@@ -27,7 +28,8 @@ machine find_scalar_param_position(
     offset: u64
 ) -> u64
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset {
+    terminates by spec.param_count - offset
+{
     let slot: u64 = spec.first_param +| offset;
     transition {
         offset == spec.param_count || slot >= input.param_count || slot >= input.params.length -> spec.param_count,
@@ -87,12 +89,13 @@ machine narrow_interval_by_prop(
     target_id: u64,
     prop: |evidence|::ScalarContractProp
 ) -> |ranges|::ScalarInterval {
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         !current.valid || !|scalar|::same_type(current.ty, prop.carrier) -> current,
         prop.left_value_id == target_id && prop.right_value_id == 0 -> |ranges|::constrain(current, prop.relation_tag, true, prop.right_literal),
         prop.right_value_id == target_id && prop.left_value_id == 0 -> |ranges|::constrain(current, prop.relation_tag, false, prop.left_literal),
         _ -> current
-    }
+    };
+    outcome
 }
 
 machine seed_param_intervals(
@@ -102,12 +105,13 @@ machine seed_param_intervals(
     offset: u64
 ) -> bool8
     requires offset <= spec.param_count
-    terminates by spec.param_count - offset {
-    transition offset == spec.param_count {
+    terminates by spec.param_count - offset
+{
+    let outcome: bool8 = match offset == spec.param_count {
         true -> true,
         false -> {
             let slot: u64 = spec.first_param +| offset;
-            transition slot < input.param_count && slot < input.params.length {
+            match slot < input.param_count && slot < input.params.length {
                 false -> false,
                 true -> {
                     let param: |scalar|::ScalarValue = input.params[slot].value;
@@ -128,7 +132,8 @@ machine seed_param_intervals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_requires_to_env(
@@ -139,12 +144,13 @@ machine apply_requires_to_env(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let slot: u64 = (spec.first_contract_require as u64) +| offset;
-            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
+            match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_requires[slot];
@@ -191,14 +197,15 @@ machine apply_requires_to_env(
                         },
                         false -> true
                     };
-                    transition ok {
+                    match ok {
                         true -> apply_requires_to_env(input, spec, environment, count, offset + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_index_by_id(
@@ -207,7 +214,8 @@ machine find_machine_index_by_id(
     index: u64
 ) -> u64
     requires index <= input.machine_count
-    terminates by input.machine_count - index {
+    terminates by input.machine_count - index
+{
     transition {
         index == 0u64 && target_id > 0u64 && target_id <= input.machine_count && target_id <= |canon|::CANONICAL_MAX_MACHINES && input.machines[target_id - 1u64].id == target_id ->
             target_id - 1u64,
@@ -230,14 +238,15 @@ machine clear_bfs_visited_prefix(
     machine_limit: u64
 )
     requires machine_limit <= visited.length && machine_index <= machine_limit
-    terminates by machine_limit - machine_index {
-    transition machine_index < machine_limit {
+    terminates by machine_limit - machine_index
+{
+    match machine_index < machine_limit {
         false -> {},
         true -> {
             visited[machine_index] = false;
             clear_bfs_visited_prefix(visited, machine_index + 1u64, machine_limit)
         }
-    }
+    };
 }
 
 // Soundness guard against circular `ensures` self-justification across mutually recursive machines.
@@ -251,7 +260,7 @@ machine call_graph_reaches_machine(
         true -> input.machine_count,
         false -> |canon|::CANONICAL_MAX_MACHINES
     };
-    transition {
+    let outcome: bool8 = match {
         start_idx >= machine_limit || forbidden_idx >= machine_limit -> true,
         start_idx == forbidden_idx -> true,
         _ -> {
@@ -260,7 +269,8 @@ machine call_graph_reaches_machine(
             scratch.bfs_queue[0] = start_idx;
             bfs(input, forbidden_idx, input.machines[forbidden_idx].id, @mutable scratch.bfs_visited, @mutable scratch.bfs_queue, 0u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine enqueue_block_callees(
         input: @|canon|::CanonicalPublishInput,
@@ -274,19 +284,20 @@ machine call_graph_reaches_machine(
         queue_tail: u64
     ) -> u64
         requires op_offset <= op_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by op_count - op_offset {
+        terminates by op_count - op_offset
+    {
         let op_slot: u64 = first_op +| op_offset;
-        transition {
+        let outcome: u64 = match {
             op_offset == op_count || op_slot >= input.op_count || op_slot >= input.ops.length -> queue_tail,
             input.ops[op_slot].kind != |scalar|::SCALAR_CALL ->
                 enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
             _ -> {
                 let callee_id: u64 = input.ops[op_slot].callee;
-                transition callee_id == forbidden_id {
+                match callee_id == forbidden_id {
                     true -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
                     false -> {
                         let callee_index: u64 = lookup_machine_index_fast(input, callee_id);
-                        transition {
+                        match {
                             callee_index >= input.machine_count || callee_index >= |canon|::CANONICAL_MAX_MACHINES ->
                                 enqueue_block_callees(input, first_op, op_count, op_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, queue_tail),
                             callee_index == forbidden_idx -> |canon|::CANONICAL_MAX_MACHINES + 1u64,
@@ -311,7 +322,8 @@ machine call_graph_reaches_machine(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enqueue_caller_blocks(
@@ -326,19 +338,21 @@ machine call_graph_reaches_machine(
         queue_tail: u64
     ) -> u64
         requires block_offset <= block_count, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by block_count - block_offset {
+        terminates by block_count - block_offset
+    {
         let block_slot: u64 = first_block +| block_offset;
-        transition {
+        let outcome: u64 = match {
             block_offset == block_count || block_slot >= input.blocks.count || block_slot >= input.blocks.rows.length -> queue_tail,
             _ -> {
                 let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
                 let next_tail: u64 = enqueue_block_callees(input, row.first_op, row.op_count, 0u64, forbidden_idx, forbidden_id, visited, queue, queue_tail);
-                transition next_tail > |canon|::CANONICAL_MAX_MACHINES {
+                match next_tail > |canon|::CANONICAL_MAX_MACHINES {
                     true -> next_tail,
                     false -> enqueue_caller_blocks(input, first_block, block_count, block_offset + 1u64, forbidden_idx, forbidden_id, visited, queue, next_tail)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bfs(
@@ -351,12 +365,13 @@ machine call_graph_reaches_machine(
         queue_tail: u64
     ) -> bool8
         requires queue_head <= queue_tail, queue_tail <= |canon|::CANONICAL_MAX_MACHINES
-        terminates by |canon|::CANONICAL_MAX_MACHINES - queue_head {
-        transition queue_head == queue_tail {
+        terminates by |canon|::CANONICAL_MAX_MACHINES - queue_head
+    {
+        let outcome: bool8 = match queue_head == queue_tail {
             true -> false,
             false -> {
                 let current_index: u64 = queue[queue_head];
-                transition current_index >= input.machine_count || current_index >= |canon|::CANONICAL_MAX_MACHINES {
+                match current_index >= input.machine_count || current_index >= |canon|::CANONICAL_MAX_MACHINES {
                     true -> true,
                     false -> {
                         let caller_first_block: u64 = input.machines[current_index].first_block;
@@ -372,7 +387,7 @@ machine call_graph_reaches_machine(
                             queue,
                             queue_tail
                         );
-                        transition {
+                        match {
                             next_tail > |canon|::CANONICAL_MAX_MACHINES -> true,
                             next_tail < queue_tail -> true,
                             _ -> bfs(input, forbidden_idx, forbidden_id, visited, queue, queue_head + 1u64, next_tail)
@@ -380,7 +395,8 @@ machine call_graph_reaches_machine(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -394,12 +410,13 @@ machine caller_requires_directly_proves(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> false,
         false -> {
             let slot: u64 = (caller.first_contract_require as u64) +| offset;
-            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
+            match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
                     let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
@@ -407,14 +424,15 @@ machine caller_requires_directly_proves(
                         && (req.relation_tag == |evidence|::SCALAR_PROP_LESS_THAN || req.relation_tag == |evidence|::SCALAR_PROP_EQUAL)));
                     let sym_eq: bool8 = req.relation_tag == |evidence|::SCALAR_PROP_EQUAL && req.left_value_id == right_id && req.right_value_id == left_id
                         && (relation_tag == |evidence|::SCALAR_PROP_EQUAL || relation_tag == |evidence|::SCALAR_PROP_LESS_OR_EQUAL);
-                    transition direct || sym_eq {
+                    match direct || sym_eq {
                         true -> true,
                         false -> caller_requires_directly_proves(input, caller, left_id, right_id, relation_tag, count, offset + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine caller_requires_embedded_sum_proves(
@@ -428,25 +446,27 @@ machine caller_requires_embedded_sum_proves(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> false,
         false -> {
             let slot: u64 = (caller.first_contract_require as u64) +| offset;
-            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
+            match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
                     let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
                     let direct: bool8 = req.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && req.left_value_id == addend_id && req.right_value_id == factor_id
                         && req.left_literal == scale && req.right_literal <= endpoint;
-                    transition direct {
+                    match direct {
                         true -> true,
                         false -> caller_requires_embedded_sum_proves(input, caller, addend_id, factor_id, scale, endpoint, count, offset + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_args_satisfy_callee_requires(
@@ -460,12 +480,13 @@ machine call_args_satisfy_callee_requires(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let slot: u64 = (callee.first_contract_require as u64) +| offset;
-            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
+            match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES {
                 false -> false,
                 true -> {
                     let req: |evidence|::ScalarContractProp = input.contract_requires[slot];
@@ -535,14 +556,15 @@ machine call_args_satisfy_callee_requires(
                                 0u64
                             ))
                     };
-                    transition ok {
+                    match ok {
                         true -> call_args_satisfy_callee_requires(input, caller, callee, arg_start, arg_count, environment, count, offset + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_callee_ensures_to_result(
@@ -553,12 +575,13 @@ machine apply_callee_ensures_to_result(
     offset: u64
 ) -> |ranges|::ScalarInterval
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: |ranges|::ScalarInterval = match offset == count {
         true -> initial,
         false -> {
             let slot: u64 = (callee.first_contract_ensure as u64) +| offset;
-            transition slot < input.contract_ensure_count && slot < |canon|::CANONICAL_MAX_CONTRACT_ENSURES {
+            match slot < input.contract_ensure_count && slot < |canon|::CANONICAL_MAX_CONTRACT_ENSURES {
                 false -> initial,
                 true -> {
                     let narrowed: |ranges|::ScalarInterval = narrow_interval_by_prop(initial, callee.result.id, input.contract_ensures[slot]);
@@ -566,7 +589,8 @@ machine apply_callee_ensures_to_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_block_ops_intervals(
@@ -580,9 +604,10 @@ machine eval_block_ops_intervals(
     offset: u64
 )
     requires offset <= op_count
-    terminates by op_count - offset {
+    terminates by op_count - offset
+{
     let slot: u64 = first_op +| offset;
-    transition offset == op_count || slot >= input.op_count || slot >= input.ops.length {
+    match offset == op_count || slot >= input.op_count || slot >= input.ops.length {
         true -> {},
         false -> {
             let operation: |scalar|::ScalarOperation = input.ops[slot];
@@ -655,7 +680,7 @@ machine eval_block_ops_intervals(
             };
             eval_block_ops_intervals(input, scratch, m_idx, spec, first_op, op_count, environment, offset + 1u64)
         }
-    }
+    };
 }
 
 machine return_value_proves_prop(
@@ -665,7 +690,7 @@ machine return_value_proves_prop(
     ret_val_id: u64,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
-    transition ret_val_id == 0u64 || ret_val_id >= 256u64 {
+    let outcome: bool8 = match ret_val_id == 0u64 || ret_val_id >= 256u64 {
         true -> false,
         false -> {
             let ret_iv: |ranges|::ScalarInterval = environment[ret_val_id];
@@ -713,7 +738,8 @@ machine return_value_proves_prop(
                 0u64
             ))
         }
-    }
+    };
+    outcome
 }
 
 machine find_entry_block_slot(
@@ -722,7 +748,8 @@ machine find_entry_block_slot(
     offset: u64
 ) -> u64
     requires offset <= spec.block_count
-    terminates by spec.block_count - offset {
+    terminates by spec.block_count - offset
+{
     let bslot: u64 = spec.first_block +| offset;
     transition {
         offset == spec.block_count || bslot >= input.blocks.rows.length -> input.blocks.rows.length,
@@ -745,7 +772,8 @@ machine seed_branch(
     index: u64
 )
     requires index <= 256u64
-    terminates by 256u64 - index {
+    terminates by 256u64 - index
+{
     match index == 256u64 {
         true -> {},
         false -> {
@@ -765,7 +793,7 @@ machine seed_branch(
             );
             seed_branch(input, first_block, block_count, entry_block, entry_ops, block, source, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine check_all_return_blocks(
@@ -780,16 +808,17 @@ machine check_all_return_blocks(
     found_return: bool8
 ) -> bool8
     requires offset <= spec.block_count
-    terminates by spec.block_count - offset {
-    transition offset == spec.block_count {
+    terminates by spec.block_count - offset
+{
+    let outcome: bool8 = match offset == spec.block_count {
         true -> found_return,
         false -> {
             let bslot: u64 = spec.first_block +| offset;
-            transition bslot < input.blocks.rows.length {
+            match bslot < input.blocks.rows.length {
                 false -> false,
                 true -> {
                     let row: |scalar|::ScalarBlock = input.blocks.rows[bslot];
-                    transition row.param_count != 0u64 {
+                    match row.param_count != 0u64 {
                         true -> false,
                         false -> {
                             mutable branch_env: [|ranges|::ScalarInterval; 256];
@@ -812,7 +841,8 @@ machine check_all_return_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MachineOpSpan [copy] {
@@ -829,12 +859,13 @@ machine machine_op_span(
     current: MachineOpSpan
 ) -> MachineOpSpan
     requires offset <= block_count
-    terminates by block_count - offset {
-    transition offset == block_count {
+    terminates by block_count - offset
+{
+    let outcome: MachineOpSpan = match offset == block_count {
         true -> current,
         false -> {
             let block_slot: u64 = first_block +| offset;
-            transition block_slot < input.blocks.rows.length {
+            match block_slot < input.blocks.rows.length {
                 false -> current,
                 true -> {
                     let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
@@ -862,7 +893,8 @@ machine machine_op_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_conditional_guarantee(
@@ -872,11 +904,11 @@ machine valid_conditional_guarantee(
     spec: |canon|::PublishedMachineSpec,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
-    transition spec.block_ext_count != 0u32 || spec.block_count == 0u64 || spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block {
+    let outcome: bool8 = match spec.block_ext_count != 0u32 || spec.block_count == 0u64 || spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block {
         true -> false,
         false -> {
             let entry_slot: u64 = find_entry_block_slot(input, spec, 0u64);
-            transition entry_slot < input.blocks.rows.length {
+            match entry_slot < input.blocks.rows.length {
                 false -> false,
                 true -> {
                     mutable environment: [|ranges|::ScalarInterval; 256];
@@ -887,7 +919,7 @@ machine valid_conditional_guarantee(
                         spec.contract_require_count as u64,
                         0u64
                     );
-                    transition seeded {
+                    match seeded {
                         false -> false,
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
@@ -911,7 +943,8 @@ machine valid_conditional_guarantee(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_requires_consistent(
@@ -930,12 +963,13 @@ machine validate_requires_slice(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> check_requires_consistent(input, spec, count),
         false -> {
             let slot: u64 = (spec.first_contract_require as u64) +| offset;
-            transition slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && prop_is_well_formed_require(
+            match slot < input.contract_require_count && slot < |canon|::CANONICAL_MAX_CONTRACT_REQUIRES && prop_is_well_formed_require(
                     input,
                     spec,
                     input.contract_requires[slot]
@@ -944,7 +978,8 @@ machine validate_requires_slice(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_ensures_slice(
@@ -956,24 +991,30 @@ machine validate_ensures_slice(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let slot: u64 = (spec.first_contract_ensure as u64) +| offset;
-            transition slot < input.contract_ensure_count && slot < |canon|::CANONICAL_MAX_CONTRACT_ENSURES {
+            match slot < input.contract_ensure_count && slot < |canon|::CANONICAL_MAX_CONTRACT_ENSURES {
                 false -> false,
                 true -> {
                     let prop: |evidence|::ScalarContractProp = input.contract_ensures[slot];
-                    transition prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, spec, prop)
-                            || |structural_checks|::prove_unsigned_return_paths(input, spec, prop, @mutable scratch.bfs_queue[..])) {
+                    match prop_is_well_formed_ensure(input, spec, prop) && (valid_conditional_guarantee(input, scratch, m_idx, spec, prop) || |structural_checks|::prove_unsigned_return_paths(
+                            input,
+                            spec,
+                            prop,
+                            @mutable scratch.bfs_queue[..]
+                        )) {
                         true -> validate_ensures_slice(input, scratch, m_idx, spec, count, offset + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_machine_contract_clauses(

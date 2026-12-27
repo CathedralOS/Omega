@@ -21,7 +21,7 @@ public machine decision_arms(
     selected: u32,
     remaining: u32
 ) -> DecisionArms {
-    match required {
+    transition required {
         true -> DecisionArms { on_true: selected, on_false: remaining },
         false -> DecisionArms { on_true: remaining, on_false: selected }
     }
@@ -35,7 +35,7 @@ public machine left_edges(
     selected: u32,
     remaining: u32
 ) -> DecisionArms {
-    match conjunction {
+    transition conjunction {
         true -> DecisionArms { on_true: right, on_false: remaining },
         false -> DecisionArms { on_true: selected, on_false: right }
     }

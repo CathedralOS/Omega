@@ -10,7 +10,8 @@ public trait GitTreeObjectsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_portable_git_path_and_symlink_containment()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Valid path "src/a.om" (depth 1)
     assert_true(|gp|::validate_git_path_slice("src/a.om", 4u64) == |gp|::GIT_OK);
     assert_true(|gp|::validate_git_path_slice("src/a.om", 0u64) == |gp|::ERR_TOO_DEEP);
@@ -45,7 +47,8 @@ public machine test_portable_git_path_and_symlink_containment()
 
 public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool: "a" (0..1), "a/m" (1..4), "b/x" (4..7), "sub" (7..10)
     let pool: [u8; 10] = "aa/mb/xsub";
     let first_value: |gp|::GitEntrySpanRow = |gp|::GitEntrySpanRow {
@@ -124,7 +127,8 @@ public machine test_sorted_tree_ingest_skips_resort_and_rejects_gitlinks()
 
 public machine test_member_projection_uses_partition_point_and_prefix_break()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted repository graph with 6 entries across 3 subtrees: a/*, m/*, z/*
     // Pool: "a/1" (0..3), "a/2" (3..6), "m/a" (6..9), "m/s/b" (9..14), "z/1" (14..17), "z/2" (17..20)
     let pool: [u8; 20] = "a/1a/2m/am/s/bz/1z/2";
@@ -227,8 +231,9 @@ machine fill_unique_paths_slice_loop(
 )
     requires step <= limit && limit <= 48u64 && pool.length >= 192u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let rev_step: u64 = 48u64 - step;
@@ -243,7 +248,7 @@ machine fill_unique_paths_slice_loop(
             assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, @pool[..], base, 4u64));
             fill_unique_paths_slice_loop(header, entries, slots, pool, step + 1u64, limit)
         }
-    }
+    };
 }
 
 machine verify_unique_paths_slice_dup_loop(
@@ -256,20 +261,22 @@ machine verify_unique_paths_slice_dup_loop(
 )
     requires step <= limit && limit <= 48u64 && pool.length >= 192u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let base: u64 = step * 4u64;
             assert_true(!|gp|::unique_path_slice_insert(header, entries, slots, pool, base, 4u64));
             verify_unique_paths_slice_dup_loop(header, entries, slots, pool, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_unique_path_set_rehash_and_duplicate_rejection()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |gp|::UniquePathSliceHeader = |gp|::unique_path_slice_header_empty();
     mutable entries: [|gp|::UniquePathSpanEntry; 48];
     mutable slots: [u64; 128];
@@ -286,7 +293,8 @@ public machine test_unique_path_set_rehash_and_duplicate_rejection()
 
 public machine test_wired_tree_objects_entrypoints()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ep|::tree_objects_validate_git_path_slice("a/b", 8u64) == |gp|::GIT_OK);
     assert_true(|ep|::tree_objects_validate_git_path_slice("", 8u64) != |gp|::GIT_OK);
 
@@ -303,8 +311,9 @@ machine fill_long_path_48_loop(
     index: u64
 )
     requires buffer.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index >= 48u64 {
+    terminates by 48u64 - index
+{
+    match index >= 48u64 {
         true -> {},
         false -> {
             // Pattern: "aaa/aaa/.../aaa" (4-byte groups, 11 slashes, depth 11)
@@ -314,7 +323,7 @@ machine fill_long_path_48_loop(
             };
             fill_long_path_48_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_80_span_rows_loop(
@@ -323,8 +332,9 @@ machine fill_80_span_rows_loop(
     index: u64
 )
     requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index >= 80u64 {
+    terminates by 80u64 - index
+{
+    match index >= 80u64 {
         true -> {},
         false -> {
             let base: u64 = index * 8u64;
@@ -357,7 +367,7 @@ machine fill_80_span_rows_loop(
             };
             fill_80_span_rows_loop(pool, rows, index + 1u64)
         }
-    }
+    };
 }
 
 machine insert_80_unique_spans_loop(
@@ -370,8 +380,9 @@ machine insert_80_unique_spans_loop(
 )
     requires rows.length == 80u64 && index <= 80u64
     crashes? Trap
-    terminates by 80u64 - index {
-    transition index >= 80u64 {
+    terminates by 80u64 - index
+{
+    match index >= 80u64 {
         true -> {},
         false -> {
             let row: |gp|::GitEntrySpanRow = rows[index];
@@ -379,7 +390,7 @@ machine insert_80_unique_spans_loop(
             assert_true(!|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
             insert_80_unique_spans_loop(header, entries, slots, pool, rows, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_80_unique_spans_present_loop(
@@ -392,20 +403,22 @@ machine verify_80_unique_spans_present_loop(
 )
     requires pool.length == 640u64 && rows.length == 80u64 && index <= 80u64
     crashes? Trap
-    terminates by 80u64 - index {
-    transition index >= 80u64 {
+    terminates by 80u64 - index
+{
+    match index >= 80u64 {
         true -> {},
         false -> {
             let base: u64 = index * 8u64;
             assert_true(|ep|::tree_objects_unique_path_slice_contains(header, entries, slots, pool, @pool[base..base + 7u64]));
             verify_80_unique_spans_present_loop(header, entries, slots, pool, rows, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     satisfies GitTreeObjectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48-byte portable path (>32 byte GitPath32 cap): 11 slashes -> depth 11.
     mutable long_path: [u8; 48];
     fill_long_path_48_loop(@mutable long_path[..], 0u64);
@@ -566,14 +579,15 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
         value: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index >= buffer.length {
+        terminates by buffer.length - index
+    {
+        match index >= buffer.length {
             true -> {},
             false -> {
                 buffer[index] = value;
                 fill_dirty_u64_loop(buffer, index + 1u64, value)
             }
-        }
+        };
     }
 
     machine insert_18_spans_loop(
@@ -586,14 +600,15 @@ public machine test_unbounded_slice_paths_unique_set_ingest_and_projection_80()
     )
         requires rows.length >= 18u64 && index <= 18u64
         crashes? Trap
-        terminates by 18u64 - index {
-        transition index >= 18u64 {
+        terminates by 18u64 - index
+    {
+        match index >= 18u64 {
             true -> {},
             false -> {
                 let row: |gp|::GitEntrySpanRow = rows[index];
                 assert_true(|ep|::tree_objects_unique_path_slice_insert(header, entries, slots, pool, row.path_offset, row.path_len));
                 insert_18_spans_loop(header, entries, slots, pool, rows, index + 1u64)
             }
-        }
+        };
     }
 }

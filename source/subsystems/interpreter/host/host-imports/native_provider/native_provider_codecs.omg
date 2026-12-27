@@ -40,8 +40,9 @@ machine verify_sorted_intervals_loop(
 ) -> u8
     requires interval_count <= sorted_intervals.length
     requires interval_index <= interval_count
-    terminates by interval_count - interval_index {
-    match interval_index < interval_count {
+    terminates by interval_count - interval_index
+{
+    let outcome: u8 = match interval_index < interval_count {
         false -> INTERVAL_STATUS_OK,
         true -> {
             let interval: StorageByteInterval = sorted_intervals[interval_index];
@@ -68,7 +69,8 @@ machine verify_sorted_intervals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_sorted_storage_intervals_disjoint(
@@ -76,8 +78,9 @@ public machine verify_sorted_storage_intervals_disjoint(
     interval_count: u64,
     layout_byte_size: u64
 ) -> u8
-    requires interval_count <= sorted_intervals.length {
-    match layout_byte_size == 0u64 {
+    requires interval_count <= sorted_intervals.length
+{
+    transition layout_byte_size == 0u64 {
         true -> INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS,
         false -> verify_sorted_intervals_loop(sorted_intervals, interval_count, 0u64, layout_byte_size, false, 0u64)
     }
@@ -108,8 +111,9 @@ machine verify_placements_strictly_sorted_loop(
 ) -> bool8
     requires last_pair_index < placements.length
     requires placement_index <= last_pair_index
-    terminates by last_pair_index - placement_index {
-    match placement_index < last_pair_index {
+    terminates by last_pair_index - placement_index
+{
+    let outcome: bool8 = match placement_index < last_pair_index {
         false -> true,
         true -> {
             let next_index: u64 = placement_index + 1u64;
@@ -118,7 +122,8 @@ machine verify_placements_strictly_sorted_loop(
                 true -> verify_placements_strictly_sorted_loop(placements, last_pair_index, next_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_placement_loop(
@@ -132,8 +137,9 @@ machine binary_search_placement_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures !result.found || result.placement_index < count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: PlacementLookup = match span == 0u64 {
         true -> PlacementLookup { found: false, placement_index: 0u64 },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -154,7 +160,8 @@ machine binary_search_placement_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_placement(
@@ -163,9 +170,10 @@ machine lookup_placement(
     target_path_key: u64
 ) -> PlacementLookup
     requires count <= sorted_placements.length
-    ensures !result.found || result.placement_index < count {
+    ensures !result.found || result.placement_index < count
+{
     let missing: PlacementLookup = PlacementLookup { found: false, placement_index: 0u64 };
-    match count == 0u64 {
+    let outcome: PlacementLookup = match count == 0u64 {
         true -> missing,
         false -> {
             let first_key: u64 = sorted_placements[0u64].canonical_path_key;
@@ -194,7 +202,8 @@ machine lookup_placement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine request_key_seen_before(
@@ -205,15 +214,17 @@ machine request_key_seen_before(
 ) -> bool8
     requires limit_index <= requests.length
     requires scan_index <= limit_index
-    terminates by limit_index - scan_index {
-    match scan_index < limit_index {
+    terminates by limit_index - scan_index
+{
+    let outcome: bool8 = match scan_index < limit_index {
         false -> false,
         true ->
             match requests[scan_index].canonical_path_key == target_path_key {
                 true -> true,
                 false -> request_key_seen_before(requests, scan_index + 1u64, limit_index, target_path_key)
             }
-    }
+    };
+    outcome
 }
 
 machine match_semantic_requests_loop(
@@ -226,8 +237,9 @@ machine match_semantic_requests_loop(
     requires request_count <= requests.length
     requires request_index <= request_count
     requires placement_count <= sorted_placements.length
-    terminates by request_count - request_index {
-    match request_index < request_count {
+    terminates by request_count - request_index
+{
+    let outcome: u8 = match request_index < request_count {
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
@@ -246,7 +258,8 @@ machine match_semantic_requests_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const REQUEST_HASH_SLOTS: u64 = 512u64;
@@ -257,7 +270,8 @@ const REQUEST_HASH_THRESHOLD: u64 = 12u64;
 machine request_hash_u64(
     key: u64
 ) -> u64
-    ensures result < REQUEST_HASH_SLOTS {
+    ensures result < REQUEST_HASH_SLOTS
+{
     let limb0: u64 = key & 65535u64;
     let limb1: u64 = (key >> 16u64) & 65535u64;
     let limb2: u64 = (key >> 32u64) & 65535u64;
@@ -280,8 +294,9 @@ machine request_key_insert_if_new(
         && seen_slots.length >= REQUEST_HASH_SLOTS
         && slot_pos < REQUEST_HASH_SLOTS
         && step <= REQUEST_HASH_SLOTS
-    terminates by REQUEST_HASH_SLOTS - step {
-    match step == REQUEST_HASH_SLOTS {
+    terminates by REQUEST_HASH_SLOTS - step
+{
+    let outcome: bool8 = match step == REQUEST_HASH_SLOTS {
         true -> false,
         false -> {
             let encoded: u64 = seen_slots[slot_pos] as u64;
@@ -299,7 +314,8 @@ machine request_key_insert_if_new(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_semantic_requests_indexed_loop(
@@ -314,8 +330,9 @@ machine match_semantic_requests_indexed_loop(
     requires request_index <= request_count
     requires placement_count <= sorted_placements.length
     requires seen_slots.length >= REQUEST_HASH_SLOTS
-    terminates by request_count - request_index {
-    match request_index < request_count {
+    terminates by request_count - request_index
+{
+    let outcome: u8 = match request_index < request_count {
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
@@ -342,7 +359,8 @@ machine match_semantic_requests_indexed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_semantic_requests_dispatch(
@@ -352,14 +370,16 @@ machine match_semantic_requests_dispatch(
     placement_count: u64
 ) -> u8
     requires request_count <= requests.length
-    requires placement_count <= sorted_placements.length {
-    match request_count > REQUEST_HASH_THRESHOLD && request_count <= REQUEST_HASH_LIMIT {
+    requires placement_count <= sorted_placements.length
+{
+    let outcome: u8 = match request_count > REQUEST_HASH_THRESHOLD && request_count <= REQUEST_HASH_LIMIT {
         true -> {
             mutable seen_slots: [u16; REQUEST_HASH_SLOTS];
             match_semantic_requests_indexed_loop(requests, request_count, 0u64, sorted_placements, placement_count, @mutable seen_slots[..])
         },
         false -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count)
-    }
+    };
+    outcome
 }
 
 public machine match_sorted_field_placements(
@@ -369,8 +389,9 @@ public machine match_sorted_field_placements(
     placement_count: u64
 ) -> u8
     requires request_count <= requests.length
-    requires placement_count <= sorted_placements.length {
-    match request_count != placement_count {
+    requires placement_count <= sorted_placements.length
+{
+    let outcome: u8 = match request_count != placement_count {
         true -> PLACEMENT_MATCH_COUNT_MISMATCH,
         false ->
             match placement_count <= 1u64 {
@@ -381,7 +402,8 @@ public machine match_sorted_field_placements(
                         true -> match_semantic_requests_dispatch(requests, request_count, sorted_placements, placement_count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Package-owned native service reach delegation (mirrors `service_reach.rs`).
@@ -400,8 +422,9 @@ machine verify_service_owners_match_loop(
 ) -> u8
     requires member_count <= reached_members.length
     requires member_index <= member_count
-    terminates by member_count - member_index {
-    match member_index < member_count {
+    terminates by member_count - member_index
+{
+    let outcome: u8 = match member_index < member_count {
         false -> SERVICE_REACH_OK,
         true -> {
             let member: ServiceOwnerEntry = reached_members[member_index];
@@ -410,7 +433,8 @@ machine verify_service_owners_match_loop(
                 true -> verify_service_owners_match_loop(reached_members, member_count, member_index + 1u64, expected_owner_hash)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_service_reach(
@@ -421,8 +445,9 @@ public machine validate_native_service_reach(
     reached_closure_members: @[ServiceOwnerEntry],
     reached_member_count: u64
 ) -> u8
-    requires reached_member_count <= reached_closure_members.length {
-    match additional_service_count == 0u64 {
+    requires reached_member_count <= reached_closure_members.length
+{
+    let outcome: u8 = match additional_service_count == 0u64 {
         true -> SERVICE_REACH_OK,
         false ->
             match delegation_mode != DELEGATION_MATCHING_HOST {
@@ -433,5 +458,6 @@ public machine validate_native_service_reach(
                         true -> verify_service_owners_match_loop(reached_closure_members, reached_member_count, 0u64, owning_package_owner_hash)
                     }
             }
-    }
+    };
+    outcome
 }

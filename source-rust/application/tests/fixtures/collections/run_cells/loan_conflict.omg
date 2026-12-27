@@ -3,7 +3,7 @@ machine invalid<'a>(
 ) -> u64
     crashes? Trap {
     mutable target: Token = Token { code: 42 };
-    match initialize_cell::<Loan<'a>>(move first, Loan { source: @target }) {
+    let outcome: u64 = match initialize_cell::<Loan<'a>>(move first, Loan { source: @target }) {
         CellOutcome::Ready { view as held } -> {
             target.code = 11;
             match held.count == 1u64 {
@@ -24,7 +24,8 @@ machine invalid<'a>(
         CellOutcome::Rejected { returned as _ } -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine main()

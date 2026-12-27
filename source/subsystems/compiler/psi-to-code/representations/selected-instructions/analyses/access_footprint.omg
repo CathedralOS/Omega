@@ -164,7 +164,8 @@ data StepDefLookup [copy] {
 public machine affine_invariant(
     base_offset: i64
 ) -> AffineByteOffset
-    reaches none {
+    reaches none
+{
     AffineByteOffset {
         base_offset: base_offset,
         has_stride: true,
@@ -178,7 +179,8 @@ public machine affine_strided(
     base_offset: i64,
     stride: i64
 ) -> AffineByteOffset
-    reaches none {
+    reaches none
+{
     AffineByteOffset {
         base_offset: base_offset,
         has_stride: true,
@@ -192,7 +194,8 @@ public machine affine_symbolic(
     base_offset: i64,
     symbolic_stride: u32
 ) -> AffineByteOffset
-    reaches none {
+    reaches none
+{
     AffineByteOffset {
         base_offset: base_offset,
         has_stride: false,
@@ -206,22 +209,25 @@ machine checked_add_i64(
     left: i64,
     right: i64
 ) -> CheckedI64Result
-    reaches none {
-    match right > 0i64 && left > I64_MAX_VAL - right {
+    reaches none
+{
+    let outcome: CheckedI64Result = match right > 0i64 && left > I64_MAX_VAL - right {
         true -> CheckedI64Result { ok: false, value: 0i64 },
         false ->
             match right < 0i64 && left < I64_MIN_VAL - right {
                 true -> CheckedI64Result { ok: false, value: 0i64 },
                 false -> CheckedI64Result { ok: true, value: left + right }
             }
-    }
+    };
+    outcome
 }
 
 machine checked_neg_i64(
     value: i64
 ) -> CheckedI64Result
-    reaches none {
-    match value == I64_MIN_VAL {
+    reaches none
+{
+    transition value == I64_MIN_VAL {
         true -> CheckedI64Result { ok: false, value: 0i64 },
         false -> CheckedI64Result { ok: true, value: 0i64 - value }
     }
@@ -231,8 +237,9 @@ machine checked_mul_i64(
     left: i64,
     right: i64
 ) -> CheckedI64Result
-    reaches none {
-    match left == 0i64 || right == 0i64 {
+    reaches none
+{
+    let outcome: CheckedI64Result = match left == 0i64 || right == 0i64 {
         true -> CheckedI64Result { ok: true, value: 0i64 },
         false ->
             match (left == I64_MIN_VAL && right == -1i64) || (right == I64_MIN_VAL && left == -1i64) {
@@ -245,14 +252,16 @@ machine checked_mul_i64(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine i64_to_ordered_u64(
     value: i64
 ) -> u64
-    reaches none {
-    match value < 0i64 {
+    reaches none
+{
+    transition value < 0i64 {
         true -> (value - I64_MIN_VAL) as u64,
         false -> (value as u64) | I64_SIGN_BIT
     }
@@ -261,24 +270,27 @@ machine i64_to_ordered_u64(
 machine abs_i64_to_u64(
     value: i64
 ) -> u64
-    reaches none {
-    match value == I64_MIN_VAL {
+    reaches none
+{
+    let outcome: u64 = match value == I64_MIN_VAL {
         true -> I64_SIGN_BIT,
         false ->
             match value < 0i64 {
                 true -> (0i64 - value) as u64,
                 false -> value as u64
             }
-    }
+    };
+    outcome
 }
 
 public machine affine_offset_by(
     offset: AffineByteOffset,
     delta: i64
 ) -> CheckedOffsetResult
-    reaches none {
+    reaches none
+{
     let added: CheckedI64Result = checked_add_i64(offset.base_offset, delta);
-    match added.ok {
+    transition added.ok {
         false -> CheckedOffsetResult { ok: false, offset: offset },
         true ->
             CheckedOffsetResult {
@@ -297,8 +309,9 @@ public machine affine_offset_by(
 public machine access_is_write(
     access: AccessKind
 ) -> bool8
-    reaches none {
-    match access {
+    reaches none
+{
+    transition access {
         AccessKind::Read -> false,
         AccessKind::Write -> true,
         AccessKind::ReadWrite -> true
@@ -309,8 +322,9 @@ public machine storage_root_equals(
     left: StorageRootId,
     right: StorageRootId
 ) -> bool8
-    reaches none {
-    match left {
+    reaches none
+{
+    let outcome: bool8 = match left {
         StorageRootId::StructuralParameter { place as lp } ->
             match right {
                 StorageRootId::StructuralParameter { place as rp } -> lp == rp,
@@ -339,7 +353,8 @@ public machine storage_root_equals(
                 StorageRootId::DeclaredPlace { place as _ } -> false,
                 StorageRootId::LocalStorageSlot { slot_id as _ } -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_param_row(
@@ -351,15 +366,17 @@ machine find_param_row(
     requires param_count <= params.length && index <= param_count
     ensures result <= param_count
     reaches none
-    terminates by param_count - index {
-    transition index < param_count {
+    terminates by param_count - index
+{
+    let outcome: u64 = match index < param_count {
         false -> param_count,
         true ->
             match params[index].place == place {
                 true -> index,
                 false -> find_param_row(params, param_count, place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_contains(
@@ -370,15 +387,17 @@ machine u64_slice_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u64_slice_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine place_is_exclusive_parameter(
@@ -387,16 +406,18 @@ machine place_is_exclusive_parameter(
     place: u64
 ) -> bool8
     requires param_count <= params.length
-    reaches none {
+    reaches none
+{
     let idx: u64 = find_param_row(params, param_count, place, 0u64);
-    match idx < param_count {
+    let outcome: bool8 = match idx < param_count {
         false -> false,
         true -> {
             let row: FootprintParamRow = params[idx];
             row.access == STRUCTURAL_ACCESS_MUTABLE_BORROW || row.access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW || row.access == STRUCTURAL_ACCESS_OWNED
                 || row.is_exclusive_view
         }
-    }
+    };
+    outcome
 }
 
 machine place_is_declared_in_contract(
@@ -407,9 +428,10 @@ machine place_is_declared_in_contract(
     place: u64
 ) -> bool8
     requires param_count <= params.length && declared_count <= declared_places.length
-    reaches none {
+    reaches none
+{
     let in_params: bool8 = find_param_row(params, param_count, place, 0u64) < param_count;
-    match in_params {
+    transition in_params {
         true -> true,
         false -> u64_slice_contains(declared_places, declared_count, place, 0u64)
     }
@@ -427,11 +449,13 @@ public machine roots_proven_disjoint(
     declared_count: u64
 ) -> bool8
     requires param_count <= params.length && declared_count <= declared_places.length
-    reaches none {
-    match storage_root_equals(left_root, right_root) {
+    reaches none
+{
+    let outcome: bool8 = match storage_root_equals(left_root, right_root) {
         true -> false,
         false -> check_pair(left_root, left_access, right_root, right_access, has_contract, params, param_count, declared_places, declared_count)
-    }
+    };
+    outcome
 
     machine check_pair(
         left_root: StorageRootId,
@@ -445,8 +469,9 @@ public machine roots_proven_disjoint(
         declared_count: u64
     ) -> bool8
         requires param_count <= params.length && declared_count <= declared_places.length
-        reaches none {
-        match left_root {
+        reaches none
+    {
+        let outcome: bool8 = match left_root {
             StorageRootId::LocalStorageSlot { slot_id as _ } ->
                 match right_root {
                     StorageRootId::LocalStorageSlot { slot_id as _ } -> true,
@@ -495,7 +520,8 @@ public machine roots_proven_disjoint(
                     StorageRootId::FrameStorageSlot { slot_id as _ } -> false,
                     StorageRootId::DeclaredPlace { place as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -509,8 +535,9 @@ public machine footprints_disjoint_same_iteration(
     declared_count: u64
 ) -> bool8
     requires param_count <= params.length && declared_count <= declared_places.length
-    reaches none {
-    match !access_is_write(left.access) && !access_is_write(right.access) {
+    reaches none
+{
+    let outcome: bool8 = match !access_is_write(left.access) && !access_is_write(right.access) {
         true -> true,
         false ->
             match left.width == 0u32 || right.width == 0u32 {
@@ -532,18 +559,20 @@ public machine footprints_disjoint_same_iteration(
                         false -> same_root_same_iter(left, right)
                     }
             }
-    }
+    };
+    outcome
 
     machine same_root_same_iter(
         left: @AccessFootprint,
         right: @AccessFootprint
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let const_lockstep: bool8 = left.displacement.has_stride && right.displacement.has_stride && !left.displacement.has_symbolic_stride && !right.displacement.has_symbolic_stride
             && left.displacement.stride == right.displacement.stride;
         let sym_lockstep: bool8 = !left.displacement.has_stride && !right.displacement.has_stride && left.displacement.has_symbolic_stride && right.displacement.has_symbolic_stride
             && left.displacement.symbolic_stride == right.displacement.symbolic_stride;
-        match const_lockstep || sym_lockstep {
+        let outcome: bool8 = match const_lockstep || sym_lockstep {
             false -> false,
             true -> {
                 let left_ord: u64 = i64_to_ordered_u64(left.displacement.base_offset);
@@ -553,7 +582,8 @@ public machine footprints_disjoint_same_iteration(
                     false -> (left_ord - right_ord) >= (right.width as u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -567,8 +597,9 @@ public machine footprints_disjoint_across_iterations(
     declared_count: u64
 ) -> bool8
     requires param_count <= params.length && declared_count <= declared_places.length
-    reaches none {
-    match !access_is_write(left.access) && !access_is_write(right.access) {
+    reaches none
+{
+    let outcome: bool8 = match !access_is_write(left.access) && !access_is_write(right.access) {
         true -> true,
         false ->
             match left.width == 0u32 || right.width == 0u32 {
@@ -590,16 +621,18 @@ public machine footprints_disjoint_across_iterations(
                         false -> same_root_across_iter(left, right)
                     }
             }
-    }
+    };
+    outcome
 
     machine same_root_across_iter(
         left: @AccessFootprint,
         right: @AccessFootprint
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let valid_stride: bool8 = !left.displacement.has_symbolic_stride && !right.displacement.has_symbolic_stride && left.displacement.has_stride
             && right.displacement.has_stride && left.displacement.stride != 0i64 && left.displacement.stride == right.displacement.stride;
-        match valid_stride {
+        let outcome: bool8 = match valid_stride {
             false -> false,
             true -> {
                 let period: u64 = abs_i64_to_u64(left.displacement.stride);
@@ -621,7 +654,8 @@ public machine footprints_disjoint_across_iterations(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine offsets_disjoint(
             left_offset: u64,
@@ -631,8 +665,9 @@ public machine footprints_disjoint_across_iterations(
             right_width: u64
         ) -> bool8
             requires period > 0u64
-            reaches none {
-            match left_width <= period && right_width <= period - left_width {
+            reaches none
+        {
+            let outcome: bool8 = match left_width <= period && right_width <= period - left_width {
                 false -> false,
                 true ->
                     match left_offset <= right_offset {
@@ -647,15 +682,17 @@ public machine footprints_disjoint_across_iterations(
                             fwd >= left_width && bwd >= right_width
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine complement_gap(
             gap: u64,
             period: u64
         ) -> u64
-            reaches none {
-            match gap == 0u64 || gap > period {
+            reaches none
+        {
+            transition gap == 0u64 || gap > period {
                 true -> 0u64,
                 false -> period - gap
             }
@@ -674,8 +711,9 @@ public machine all_write_conflicts_disjoint_across_iterations(
     declared_count: u64
 ) -> bool8
     requires footprint_count <= footprints.length && param_count <= params.length && declared_count <= declared_places.length
-    reaches none {
-    match unresolved_count != 0u64 {
+    reaches none
+{
+    transition unresolved_count != 0u64 {
         true -> false,
         false -> outer(footprints, footprint_count, has_contract, params, param_count, declared_places, declared_count, 0u64)
     }
@@ -695,8 +733,9 @@ public machine all_write_conflicts_disjoint_across_iterations(
             && declared_count <= declared_places.length
             && left_index <= footprint_count
         reaches none
-        terminates by footprint_count - left_index {
-        transition left_index < footprint_count {
+        terminates by footprint_count - left_index
+    {
+        let outcome: bool8 = match left_index < footprint_count {
             false -> true,
             true -> {
                 let left_fp: AccessFootprint = footprints[left_index];
@@ -723,7 +762,8 @@ public machine all_write_conflicts_disjoint_across_iterations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inner(
@@ -742,8 +782,9 @@ public machine all_write_conflicts_disjoint_across_iterations(
             && declared_count <= declared_places.length
             && right_index <= footprint_count
         reaches none
-        terminates by footprint_count - right_index {
-        transition right_index < footprint_count {
+        terminates by footprint_count - right_index
+    {
+        let outcome: bool8 = match right_index < footprint_count {
             false -> true,
             true -> {
                 let right_fp: AccessFootprint = footprints[right_index];
@@ -756,7 +797,8 @@ public machine all_write_conflicts_disjoint_across_iterations(
                     true -> inner(footprints, footprint_count, left_fp, has_contract, params, param_count, declared_places, declared_count, right_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -767,11 +809,13 @@ machine classify_place_root(
     place: u64
 ) -> StorageRootId
     requires param_count <= params.length
-    reaches none {
-    match has_contract && find_param_row(params, param_count, place, 0u64) < param_count {
+    reaches none
+{
+    let outcome: StorageRootId = match has_contract && find_param_row(params, param_count, place, 0u64) < param_count {
         true -> StorageRootId::StructuralParameter { place: place },
         false -> StorageRootId::DeclaredPlace { place: place }
-    }
+    };
+    outcome
 }
 
 machine read_tracked(
@@ -780,9 +824,10 @@ machine read_tracked(
     vreg: u32
 ) -> TrackedValue
     requires vreg_count <= values.length
-    reaches none {
+    reaches none
+{
     let slot: u64 = vreg as u64;
-    match slot < vreg_count {
+    transition slot < vreg_count {
         true -> values[slot],
         false -> TrackedValue::Unknown
     }
@@ -795,22 +840,24 @@ machine write_tracked(
     value: TrackedValue
 )
     requires vreg_count <= values.length
-    reaches none {
+    reaches none
+{
     let slot: u64 = vreg as u64;
     match slot < vreg_count {
         true -> {
             values[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine add_constant_to_tracked(
     value: TrackedValue,
     delta: i64
 ) -> TrackedValue
-    reaches none {
-    match value {
+    reaches none
+{
+    let outcome: TrackedValue = match value {
         TrackedValue::Constant { value as base } -> {
             let sum: CheckedI64Result = checked_add_i64(base, delta);
             match sum.ok {
@@ -833,15 +880,17 @@ machine add_constant_to_tracked(
             }
         },
         TrackedValue::Unknown -> TrackedValue::Unknown
-    }
+    };
+    outcome
 }
 
 machine scale_tracked(
     value: TrackedValue,
     factor: i64
 ) -> TrackedValue
-    reaches none {
-    match value {
+    reaches none
+{
+    let outcome: TrackedValue = match value {
         TrackedValue::Constant { value as base } -> {
             let scaled: CheckedI64Result = checked_mul_i64(base, factor);
             match scaled.ok {
@@ -859,15 +908,17 @@ machine scale_tracked(
         },
         TrackedValue::Pointer { root as _, displacement as _ } -> TrackedValue::Unknown,
         TrackedValue::Unknown -> TrackedValue::Unknown
-    }
+    };
+    outcome
 }
 
 machine add_tracked_values(
     left: TrackedValue,
     right: TrackedValue
 ) -> TrackedValue
-    reaches none {
-    match left {
+    reaches none
+{
+    let outcome: TrackedValue = match left {
         TrackedValue::Constant { value as lv } ->
             match right {
                 TrackedValue::Constant { value as rv } -> {
@@ -903,7 +954,8 @@ machine add_tracked_values(
                 TrackedValue::Unknown -> TrackedValue::Unknown
             },
         TrackedValue::Unknown -> TrackedValue::Unknown
-    }
+    };
+    outcome
 
     machine combine_ptr_scalar(
         root: StorageRootId,
@@ -911,8 +963,9 @@ machine add_tracked_values(
         base: i64,
         stride: i64
     ) -> TrackedValue
-        reaches none {
-        match displacement.has_stride && !displacement.has_symbolic_stride {
+        reaches none
+    {
+        let outcome: TrackedValue = match displacement.has_stride && !displacement.has_symbolic_stride {
             false -> TrackedValue::Unknown,
             true -> {
                 let cb: CheckedI64Result = checked_add_i64(displacement.base_offset, base);
@@ -922,15 +975,17 @@ machine add_tracked_values(
                     false -> TrackedValue::Unknown
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine classify_memory_inst(
     kind: FootInstKind
 ) -> MemoryOpClass
-    reaches none {
-    match kind {
+    reaches none
+{
+    transition kind {
         FootInstKind::LoadBaseOffset { byte_offset, width, is_descriptor_load0 as _ } ->
             MemoryOpClass::BaseOffset {
                 access: AccessKind::Read,
@@ -992,14 +1047,15 @@ machine eval_affine_instruction(
     vreg_count: u64
 )
     requires vreg_count <= values.length
-    reaches none {
+    reaches none
+{
     match inst.def_count == 1u8 {
         false -> {},
         true -> {
             let computed: TrackedValue = compute_value(inst, @values[..], vreg_count);
             write_tracked(values, vreg_count, inst.def0, computed);
         }
-    }
+    };
 
     machine compute_value(
         inst: FootInstRow,
@@ -1007,8 +1063,9 @@ machine eval_affine_instruction(
         vreg_count: u64
     ) -> TrackedValue
         requires vreg_count <= values.length
-        reaches none {
-        match inst.kind {
+        reaches none
+    {
+        let outcome: TrackedValue = match inst.kind {
             FootInstKind::MaterializeI64 { value, valid } ->
                 match valid {
                     true -> TrackedValue::Constant { value: value },
@@ -1077,7 +1134,8 @@ machine eval_affine_instruction(
             FootInstKind::StoreFrameSlot { slot as _, byte_offset as _, width as _ } -> TrackedValue::Unknown,
             FootInstKind::BarrierOrCall -> TrackedValue::Unknown,
             FootInstKind::Other -> TrackedValue::Unknown
-        }
+        };
+        outcome
     }
 }
 
@@ -1091,9 +1149,10 @@ machine eval_with_descriptor_forwarding(
     vreg_count: u64
 )
     requires param_count <= params.length && vreg_count <= values.length
-    reaches none {
+    reaches none
+{
     let forwarded: bool8 = try_forward(inst, allow_pointer_base_forward, has_contract, params, param_count, values, vreg_count);
-    match forwarded {
+    transition forwarded {
         true -> {},
         false -> eval_affine_instruction(inst, values, vreg_count)
     }
@@ -1108,8 +1167,9 @@ machine eval_with_descriptor_forwarding(
         vreg_count: u64
     ) -> bool8
         requires param_count <= params.length && vreg_count <= values.length
-        reaches none {
-        match inst.kind {
+        reaches none
+    {
+        let outcome: bool8 = match inst.kind {
             FootInstKind::LoadBaseOffset { byte_offset as _, width as _, is_descriptor_load0 } ->
                 match is_descriptor_load0 && inst.def_count == 1u8 {
                     false -> false,
@@ -1141,7 +1201,8 @@ machine eval_with_descriptor_forwarding(
             FootInstKind::StoreFrameSlot { slot as _, byte_offset as _, width as _ } -> false,
             FootInstKind::BarrierOrCall -> false,
             FootInstKind::Other -> false
-        }
+        };
+        outcome
     }
 
     machine forward_pointer_from_use(
@@ -1151,8 +1212,9 @@ machine eval_with_descriptor_forwarding(
         vreg_count: u64
     ) -> bool8
         requires vreg_count <= values.length
-        reaches none {
-        match allow_pointer_base_forward && inst.use_count == 1u8 {
+        reaches none
+    {
+        let outcome: bool8 = match allow_pointer_base_forward && inst.use_count == 1u8 {
             false -> false,
             true ->
                 match read_tracked(@values[..], vreg_count, inst.use0) {
@@ -1164,7 +1226,8 @@ machine eval_with_descriptor_forwarding(
                     TrackedValue::ScalarAffine { base as _, stride as _ } -> false,
                     TrackedValue::Unknown -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,15 +1241,17 @@ machine find_block_by_id(
     blocks.length && index <= block_count
     ensures result <= block_count
     reaches none
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: u64 = match index < block_count {
         false -> block_count,
         true ->
             match blocks[index].block_id == block_id {
                 true -> index,
                 false -> find_block_by_id(blocks, block_count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine extract_induction_step(
@@ -1197,8 +1262,9 @@ machine extract_induction_step(
     vreg_count: u64
 ) -> InductionStep
     requires vreg_count <= values.length && vreg_count <= loop_defined.length
-    reaches none {
-    match inst.kind {
+    reaches none
+{
+    let outcome: InductionStep = match inst.kind {
         FootInstKind::AddressOffset { byte_offset } ->
             match inst.use_count == 1u8 && inst.use0 == header_param {
                 true -> InductionStep::Constant { delta: byte_offset as i64 },
@@ -1256,7 +1322,8 @@ machine extract_induction_step(
         FootInstKind::StoreFrameSlot { slot as _, byte_offset as _, width as _ } -> InductionStep::None,
         FootInstKind::BarrierOrCall -> InductionStep::None,
         FootInstKind::Other -> InductionStep::None
-    }
+    };
+    outcome
 
     machine check_invariant(
         other: u32,
@@ -1264,9 +1331,10 @@ machine extract_induction_step(
         vreg_count: u64
     ) -> InductionStep
         requires vreg_count <= loop_defined.length
-        reaches none {
+        reaches none
+    {
         let slot: u64 = other as u64;
-        match slot < vreg_count && !loop_defined[slot] {
+        transition slot < vreg_count && !loop_defined[slot] {
             true -> InductionStep::Symbolic { stride_vreg: other },
             false -> InductionStep::None
         }
@@ -1289,7 +1357,8 @@ machine resolve_memory_footprint(
     storage_version: u32
 ) -> ResolveFootprintResult
     requires param_count <= params.length && vreg_count <= values.length
-    reaches none {
+    reaches none
+{
     let empty_fp: AccessFootprint = AccessFootprint {
         instruction: inst.instruction_id,
         root: StorageRootId::DeclaredPlace { place: 0u64 },
@@ -1298,7 +1367,7 @@ machine resolve_memory_footprint(
         width: 0u32,
         access: AccessKind::Read
     };
-    match mem_class {
+    let outcome: ResolveFootprintResult = match mem_class {
         MemoryOpClass::NotMemory -> ResolveFootprintResult { ok: false, footprint: empty_fp },
         MemoryOpClass::FrameSlot { access, width, slot, byte_offset } ->
             ResolveFootprintResult {
@@ -1371,7 +1440,8 @@ machine resolve_memory_footprint(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine fallback_base(
         inst: FootInstRow,
@@ -1380,15 +1450,17 @@ machine resolve_memory_footprint(
         param_count: u64
     ) -> TrackedValue
         requires param_count <= params.length
-        reaches none {
-        match inst.has_mem_access_place {
+        reaches none
+    {
+        let outcome: TrackedValue = match inst.has_mem_access_place {
             false -> TrackedValue::Unknown,
             true ->
                 TrackedValue::Pointer {
                     root: classify_place_root(has_contract, params, param_count, inst.mem_access_place),
                     displacement: affine_invariant(0i64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1437,7 +1509,8 @@ public machine analyze_loop_access_footprints(
         && vreg_count <= has_preheader_init.length
         && vreg_count <= preheader_init.length
         && vreg_count <= preheader_ambiguous.length
-    reaches none {
+    reaches none
+{
     init_bools(in_loop, block_slot_count, 0u64);
     init_bools(loop_defined, vreg_count, 0u64);
     init_bools(has_preheader_init, vreg_count, 0u64);
@@ -1506,14 +1579,15 @@ public machine analyze_loop_access_footprints(
     )
         requires count <= slice.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 slice[index] = false;
                 init_bools(slice, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_values(
@@ -1523,14 +1597,15 @@ public machine analyze_loop_access_footprints(
     )
         requires count <= slice.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 slice[index] = TrackedValue::Unknown;
                 init_values(slice, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine mark_one(
@@ -1539,14 +1614,15 @@ public machine analyze_loop_access_footprints(
         block_id: u32
     )
         requires block_slot_count <= in_loop.length
-        reaches none {
+        reaches none
+    {
         let slot: u64 = block_id as u64;
         match slot < block_slot_count {
             true -> {
                 in_loop[slot] = true;
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_loop_blocks(
@@ -1558,7 +1634,8 @@ public machine analyze_loop_access_footprints(
         latch_block_id: u32
     )
         requires block_slot_count <= in_loop.length && loop_block_count <= loop_blocks.length
-        reaches none {
+        reaches none
+    {
         mark_one(in_loop, block_slot_count, header_block_id);
         mark_one(in_loop, block_slot_count, latch_block_id);
         mark_slice(in_loop, block_slot_count, loop_blocks, loop_block_count, 0u64);
@@ -1572,14 +1649,15 @@ public machine analyze_loop_access_footprints(
         )
             requires block_slot_count <= in_loop.length && loop_block_count <= loop_blocks.length && index <= loop_block_count
             reaches none
-            terminates by loop_block_count - index {
-            transition index < loop_block_count {
+            terminates by loop_block_count - index
+        {
+            match index < loop_block_count {
                 false -> {},
                 true -> {
                     mark_one(in_loop, block_slot_count, loop_blocks[index]);
                     mark_slice(in_loop, block_slot_count, loop_blocks, loop_block_count, index + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1595,8 +1673,9 @@ public machine analyze_loop_access_footprints(
     )
         requires vreg_row_count <= vregs.length && param_count <= params.length && vreg_count <= values.length && index <= vreg_row_count
         reaches none
-        terminates by vreg_row_count - index {
-        transition index < vreg_row_count {
+        terminates by vreg_row_count - index
+    {
+        match index < vreg_row_count {
             false -> {},
             true -> {
                 let row: FootVregRow = vregs[index];
@@ -1625,7 +1704,7 @@ public machine analyze_loop_access_footprints(
                 };
                 seed_origins(vregs, vreg_row_count, has_contract, params, param_count, values, vreg_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine eval_preloop_blocks(
@@ -1650,8 +1729,9 @@ public machine analyze_loop_access_footprints(
             && vreg_count <= values.length
             && block_index <= block_count
         reaches none
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let block: FootBlockRow = blocks[block_index];
@@ -1677,7 +1757,7 @@ public machine analyze_loop_access_footprints(
                     block_index + 1u64
                 )
             }
-        }
+        };
 
         machine eval_block_insts(
             insts: @[FootInstRow],
@@ -1693,14 +1773,15 @@ public machine analyze_loop_access_footprints(
         )
             requires inst_count <= insts.length && param_count <= params.length && vreg_count <= values.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < inst_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < inst_count {
                 false -> {},
                 true -> {
                     eval_with_descriptor_forwarding(insts[start +| offset], true, has_contract, params, param_count, values, vreg_count);
                     eval_block_insts(insts, inst_count, start, count, has_contract, params, param_count, values, vreg_count, offset + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1718,8 +1799,9 @@ public machine analyze_loop_access_footprints(
         requires block_count <=
         blocks.length && inst_count <= insts.length && block_slot_count <= in_loop.length && vreg_count <= loop_defined.length && block_index <= block_count
         reaches none
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let block: FootBlockRow = blocks[block_index];
@@ -1730,7 +1812,7 @@ public machine analyze_loop_access_footprints(
                 };
                 mark_loop_defs(blocks, block_count, insts, inst_count, in_loop, block_slot_count, loop_defined, vreg_count, block_index + 1u64)
             }
-        }
+        };
 
         machine mark_inst_defs(
             insts: @[FootInstRow],
@@ -1743,8 +1825,9 @@ public machine analyze_loop_access_footprints(
         )
             requires inst_count <= insts.length && vreg_count <= loop_defined.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < inst_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < inst_count {
                 false -> {},
                 true -> {
                     let inst: FootInstRow = insts[start +| offset];
@@ -1756,7 +1839,7 @@ public machine analyze_loop_access_footprints(
                     };
                     mark_inst_defs(insts, inst_count, start, count, loop_defined, vreg_count, offset + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1786,8 +1869,9 @@ public machine analyze_loop_access_footprints(
             && vreg_count <= preheader_ambiguous.length
             && block_index <= block_count
         reaches none
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 let block: FootBlockRow = blocks[block_index];
@@ -1828,7 +1912,7 @@ public machine analyze_loop_access_footprints(
                     block_index + 1u64
                 )
             }
-        }
+        };
 
         machine scan_edges(
             edges: @[FootEdgeRow],
@@ -1851,8 +1935,9 @@ public machine analyze_loop_access_footprints(
                 && vreg_count <= preheader_ambiguous.length
                 && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < edge_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < edge_count {
                 false -> {},
                 true -> {
                     let edge: FootEdgeRow = edges[start +| offset];
@@ -1886,7 +1971,7 @@ public machine analyze_loop_access_footprints(
                         offset + 1u64
                     )
                 }
-            }
+            };
         }
 
         machine record_bindings(
@@ -1906,8 +1991,9 @@ public machine analyze_loop_access_footprints(
                 && vreg_count <= preheader_ambiguous.length
                 && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < binding_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < binding_count {
                 false -> {},
                 true -> {
                     let binding: FootEdgeBinding = bindings[start +| offset];
@@ -1931,7 +2017,7 @@ public machine analyze_loop_access_footprints(
                     };
                     record_bindings(bindings, binding_count, start, count, has_preheader_init, preheader_init, preheader_ambiguous, vreg_count, offset + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1966,7 +2052,8 @@ public machine analyze_loop_access_footprints(
             && vreg_count <= has_preheader_init.length
             && vreg_count <= preheader_init.length
             && vreg_count <= preheader_ambiguous.length
-        reaches none {
+        reaches none
+    {
         let latch_row: u64 = find_block_by_id(blocks, block_count, latch_block_id, 0u64);
         match latch_row < block_count {
             false -> {},
@@ -2007,7 +2094,7 @@ public machine analyze_loop_access_footprints(
                     0u64
                 )
             }
-        }
+        };
 
         machine mark_latch_params(
             edges: @[FootEdgeRow],
@@ -2023,8 +2110,9 @@ public machine analyze_loop_access_footprints(
         )
             requires edge_count <= edges.length && binding_count <= bindings.length && vreg_count <= loop_defined.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < edge_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < edge_count {
                 false -> {},
                 true -> {
                     let edge: FootEdgeRow = edges[start +| offset];
@@ -2034,7 +2122,7 @@ public machine analyze_loop_access_footprints(
                     };
                     mark_latch_params(edges, edge_count, bindings, binding_count, start, count, header_block_id, loop_defined, vreg_count, offset + 1u64)
                 }
-            }
+            };
         }
 
         machine mark_bindings(
@@ -2048,8 +2136,9 @@ public machine analyze_loop_access_footprints(
         )
             requires binding_count <= bindings.length && vreg_count <= loop_defined.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < binding_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < binding_count {
                 false -> {},
                 true -> {
                     let binding: FootEdgeBinding = bindings[start +| offset];
@@ -2061,7 +2150,7 @@ public machine analyze_loop_access_footprints(
                     };
                     mark_bindings(bindings, binding_count, start, count, loop_defined, vreg_count, offset + 1u64)
                 }
-            }
+            };
         }
 
         machine apply_latch_edges(
@@ -2099,8 +2188,9 @@ public machine analyze_loop_access_footprints(
                 && vreg_count <= preheader_ambiguous.length
                 && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < edge_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < edge_count {
                 false -> {},
                 true -> {
                     let edge: FootEdgeRow = edges[start +| offset];
@@ -2150,7 +2240,7 @@ public machine analyze_loop_access_footprints(
                         offset + 1u64
                     )
                 }
-            }
+            };
         }
 
         machine apply_bindings(
@@ -2184,8 +2274,9 @@ public machine analyze_loop_access_footprints(
                 && vreg_count <= preheader_ambiguous.length
                 && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < binding_count {
+            terminates by count - offset
+        {
+            match offset < count && (start +| offset) < binding_count {
                 false -> {},
                 true -> {
                     let binding: FootEdgeBinding = bindings[start +| offset];
@@ -2230,15 +2321,16 @@ public machine analyze_loop_access_footprints(
                         offset + 1u64
                     )
                 }
-            }
+            };
         }
 
         machine combine_induction(
             init_val: TrackedValue,
             step: InductionStep
         ) -> TrackedValue
-            reaches none {
-            match init_val {
+            reaches none
+        {
+            let outcome: TrackedValue = match init_val {
                 TrackedValue::Constant { value as base } ->
                     match step {
                         InductionStep::Constant { delta } -> TrackedValue::ScalarAffine { base: base, stride: delta },
@@ -2265,7 +2357,8 @@ public machine analyze_loop_access_footprints(
                     },
                 TrackedValue::ScalarAffine { base as _, stride as _ } -> TrackedValue::Unknown,
                 TrackedValue::Unknown -> TrackedValue::Unknown
-            }
+            };
+            outcome
         }
 
         machine find_unique_step(
@@ -2287,9 +2380,10 @@ public machine analyze_loop_access_footprints(
                 && block_slot_count <= in_loop.length
                 && vreg_count <= values.length
                 && vreg_count <= loop_defined.length
-            reaches none {
+            reaches none
+        {
             let def_idx: u64 = scan_blocks(blocks, block_count, insts, inst_count, in_loop, block_slot_count, latch_arg, 0u64, inst_count, false);
-            match def_idx < inst_count {
+            transition def_idx < inst_count {
                 true -> extract_induction_step(insts[def_idx], header_param, values, loop_defined, vreg_count),
                 false -> InductionStep::None
             }
@@ -2310,8 +2404,9 @@ public machine analyze_loop_access_footprints(
                 blocks.length && inst_count <= insts.length && block_slot_count <= in_loop.length && block_index <= block_count && found_idx <= inst_count
                 ensures result <= inst_count
                 reaches none
-                terminates by block_count - block_index {
-                transition block_index < block_count && !ambiguous {
+                terminates by block_count - block_index
+            {
+                let outcome: u64 = match block_index < block_count && !ambiguous {
                     false ->
                         match ambiguous {
                             true -> inst_count,
@@ -2356,7 +2451,8 @@ public machine analyze_loop_access_footprints(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine scan_insts(
@@ -2371,8 +2467,9 @@ public machine analyze_loop_access_footprints(
                 requires inst_count <= insts.length && offset <= count && found_idx <= inst_count
                 ensures result.found_idx <= inst_count
                 reaches none
-                terminates by count - offset {
-                transition offset < count && (start +| offset) < inst_count {
+                terminates by count - offset
+            {
+                let outcome: StepDefLookup = match offset < count && (start +| offset) < inst_count {
                     false -> StepDefLookup { ambiguous: false, found_idx: found_idx },
                     true -> {
                         let inst_idx: u64 = start +| offset;
@@ -2386,7 +2483,8 @@ public machine analyze_loop_access_footprints(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -2408,7 +2506,8 @@ public machine analyze_loop_access_footprints(
     ) -> LoopFootprintStatus
         requires block_count <=
         blocks.length && inst_count <= insts.length && param_count <= params.length && loop_block_count <= loop_blocks.length && vreg_count <= values.length
-        reaches none {
+        reaches none
+    {
         step_blocks(
             blocks,
             block_count,
@@ -2458,8 +2557,9 @@ public machine analyze_loop_access_footprints(
                 && vreg_count <= values.length
                 && blk_idx <= loop_block_count
             reaches none
-            terminates by loop_block_count - blk_idx {
-            transition blk_idx < loop_block_count {
+            terminates by loop_block_count - blk_idx
+        {
+            let outcome: LoopFootprintStatus = match blk_idx < loop_block_count {
                 false -> LoopFootprintStatus { ok: ok, footprint_count: fp_len, unresolved_count: unres_len },
                 true -> {
                     let row: u64 = find_block_by_id(blocks, block_count, loop_blocks[blk_idx], 0u64);
@@ -2533,14 +2633,16 @@ public machine analyze_loop_access_footprints(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine is_barrier_kind(
             kind: FootInstKind
         ) -> bool8
-            reaches none {
-            match kind {
+            reaches none
+        {
+            transition kind {
                 FootInstKind::BarrierOrCall -> true,
                 FootInstKind::MaterializeI64 { value as _, valid as _ } -> false,
                 FootInstKind::FrameAddress { slot as _, byte_offset as _ } -> false,
@@ -2566,8 +2668,9 @@ public machine analyze_loop_access_footprints(
         machine mem_class_access(
             mc: MemoryOpClass
         ) -> AccessKind
-            reaches none {
-            match mc {
+            reaches none
+        {
+            transition mc {
                 MemoryOpClass::BaseOffset { access, width as _, byte_offset as _ } -> access,
                 MemoryOpClass::Indexed { access, width as _, scale as _, byte_offset as _ } -> access,
                 MemoryOpClass::FrameSlot { access, width as _, slot as _, byte_offset as _ } -> access,
@@ -2595,8 +2698,9 @@ public machine analyze_loop_access_footprints(
         ) -> LoopFootprintStatus
             requires inst_count <= insts.length && param_count <= params.length && vreg_count <= values.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && (start +| offset) < inst_count {
+            terminates by count - offset
+        {
+            let outcome: LoopFootprintStatus = match offset < count && (start +| offset) < inst_count {
                 false -> LoopFootprintStatus { ok: ok, footprint_count: fp_len, unresolved_count: unres_len },
                 true -> {
                     let inst: FootInstRow = insts[start +| offset];
@@ -2655,7 +2759,8 @@ public machine analyze_loop_access_footprints(
                         after_st.ok
                     )
                 }
-            }
+            };
+            outcome
         }
 
         machine record_unresolved(
@@ -2666,8 +2771,9 @@ public machine analyze_loop_access_footprints(
             unres_len: u64,
             ok: bool8
         ) -> LoopFootprintStatus
-            reaches none {
-            match unres_len < out_unresolved.length {
+            reaches none
+        {
+            let outcome: LoopFootprintStatus = match unres_len < out_unresolved.length {
                 true -> {
                     out_unresolved[unres_len] = UnresolvedMemoryAccess { instruction: inst_id, access: access };
                     LoopFootprintStatus {
@@ -2681,7 +2787,8 @@ public machine analyze_loop_access_footprints(
                         footprint_count: fp_len,
                         unresolved_count: unres_len
                     }
-            }
+            };
+            outcome
         }
 
         machine record_mem(
@@ -2700,9 +2807,10 @@ public machine analyze_loop_access_footprints(
             ok: bool8
         ) -> LoopFootprintStatus
             requires param_count <= params.length && vreg_count <= values.length
-            reaches none {
+            reaches none
+        {
             let resolved: ResolveFootprintResult = resolve_memory_footprint(inst, mc, has_contract, params, param_count, values, vreg_count, version);
-            match resolved.ok {
+            let outcome: LoopFootprintStatus = match resolved.ok {
                 true ->
                     match fp_len < out_footprints.length {
                         true -> {
@@ -2720,7 +2828,8 @@ public machine analyze_loop_access_footprints(
                             }
                     },
                 false -> record_unresolved(inst.instruction_id, mem_class_access(mc), out_unresolved, fp_len, unres_len, ok)
-            }
+            };
+            outcome
         }
     }
 }

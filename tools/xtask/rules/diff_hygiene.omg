@@ -77,24 +77,26 @@ public machine is_product_rel_path(
             |byte_helpers|::FindOutcome::NotFound -> path.length
         };
         let comp: @[u8] = @path[scan_position..slash];
-        transition |byte_helpers|::slice_equal(comp, "tests") || |byte_helpers|::slice_equal(comp, "benches") {
+        let outcome: bool8 = match |byte_helpers|::slice_equal(comp, "tests") || |byte_helpers|::slice_equal(comp, "benches") {
             true -> true,
             false ->
                 match slash < path.length {
                     true -> check_dirs(path, slash + 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine last_slash_component<'a>(
         path: @'a [u8]
     ) -> @'a [u8]
         reaches none {
-        transition |byte_helpers|::rfind_byte(path, 47) {
+        let outcome: @'a [u8] = match |byte_helpers|::rfind_byte(path, 47) {
             |byte_helpers|::FindOutcome::NotFound -> path,
             |byte_helpers|::FindOutcome::Found { index } -> @path[(index + 1)..path.length]
-        }
+        };
+        outcome
     }
 }
 
@@ -146,7 +148,7 @@ machine push_masked_slice(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition slice.length == 0 {
+    let outcome: |byte_helpers|::DynamicBytes = match slice.length == 0 {
         true -> move output,
         false -> {
             let needed_length: u64 = output.length +| slice.length;
@@ -155,7 +157,8 @@ machine push_masked_slice(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> step(move ready, slice, 0, slice.length)
             }
         }
-    }
+    };
+    outcome
 
     machine step(
         output: |byte_helpers|::DynamicBytes,
@@ -168,7 +171,7 @@ machine push_masked_slice(
         crashes? Abort
         reaches |vm_api|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: |byte_helpers|::DynamicBytes = match remaining > 0 {
             false -> move output,
             true -> {
                 let masked_byte: u8 = match slice[index] == 10 {
@@ -178,7 +181,8 @@ machine push_masked_slice(
                 let next_out: |byte_helpers|::DynamicBytes = |dyn|::append_byte_keep(move output, masked_byte);
                 step(move next_out, slice, index + 1, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -190,7 +194,7 @@ machine match_char_or_byte_literal_body(
     ensures result == 0 || (result > body_start && result <= source.length)
     terminates?
     reaches none {
-    transition body_start < source.length {
+    let outcome: u64 = match body_start < source.length {
         false -> 0,
         true -> {
             let first: u8 = source[body_start];
@@ -220,7 +224,8 @@ machine match_char_or_byte_literal_body(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine match_escaped(
         source: @[u8],
@@ -231,7 +236,7 @@ machine match_char_or_byte_literal_body(
         ensures result == 0 || (result > body_start && result <= source.length)
         terminates?
         reaches none {
-        transition source.length >= 2 && body_start <= source.length - 2 {
+        let outcome: u64 = match source.length >= 2 && body_start <= source.length - 2 {
             false -> 0,
             true -> {
                 let esc: u8 = source[body_start + 1];
@@ -255,7 +260,8 @@ machine match_char_or_byte_literal_body(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_unicode_escape(
@@ -267,14 +273,15 @@ machine match_char_or_byte_literal_body(
         ensures result == 0 || (result > scan_position && result <= source.length)
         reaches none
         terminates? {
-        transition scan_position < source.length && (is_hex_digit(source[scan_position]) || source[scan_position] == 95) {
+        let outcome: u64 = match scan_position < source.length && (is_hex_digit(source[scan_position]) || source[scan_position] == 95) {
             true -> scan_unicode_escape(source, scan_position + 1, has_hex || is_hex_digit(source[scan_position])),
             false ->
                 match source.length >= 2 && scan_position <= source.length - 2 && has_hex && source[scan_position] == 125 && source[scan_position + 1] == 39 {
                     true -> scan_position + 2,
                     false -> 0
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -287,14 +294,15 @@ machine match_char_or_byte_literal(
     terminates?
     reaches none {
     let valid_prefix: bool8 = start_index == 0 || !is_rust_identifier_prefix_byte(source[start_index - 1]);
-    transition source[start_index] == 98 && valid_prefix && source.length >= 2 && start_index <= source.length - 2 && source[start_index + 1] == 39 {
+    let outcome: u64 = match source[start_index] == 98 && valid_prefix && source.length >= 2 && start_index <= source.length - 2 && source[start_index + 1] == 39 {
         true -> match_char_or_byte_literal_body(source, start_index + 2, true),
         false ->
             match source[start_index] == 39 {
                 true -> match_char_or_byte_literal_body(source, start_index + 1, false),
                 false -> 0
             }
-    }
+    };
+    outcome
 }
 
 // Replace Rust line comments, nested block comments, raw/normal/byte/C string
@@ -325,7 +333,7 @@ public machine mask_rust_comments_and_literals(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition byte_index < source.length {
+        let outcome: |byte_helpers|::DynamicBytes = match byte_index < source.length {
             false -> move output_buffer_storage,
             true -> {
                 let buffer_step_zero: u8 = source[byte_index];
@@ -349,7 +357,8 @@ public machine mask_rust_comments_and_literals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_eol_index(
@@ -360,14 +369,15 @@ public machine mask_rust_comments_and_literals(
         ensures result >= scan_position && result <= source.length
         reaches none
         terminates by source.length - scan_position {
-        transition scan_position < source.length {
+        let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
                 match source[scan_position] == 10 {
                     true -> scan_position,
                     false -> find_eol_index(source, scan_position + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_block_comment_end(
@@ -377,7 +387,7 @@ public machine mask_rust_comments_and_literals(
     ) -> u64
         terminates?
         reaches none {
-        transition scan_position < source.length && depth > 0 {
+        let outcome: u64 = match scan_position < source.length && depth > 0 {
             false -> scan_position,
             true ->
                 match source[scan_position] == 47 && (scan_position + 1) < source.length && source[scan_position + 1] == 42 {
@@ -388,7 +398,8 @@ public machine mask_rust_comments_and_literals(
                             false -> find_block_comment_end(source, scan_position + 1, depth)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_literals(
@@ -414,7 +425,7 @@ public machine mask_rust_comments_and_literals(
             false -> 0
         };
         let end_view: u64 = |byte_helpers|::min_u64(end_raw_view, source.length);
-        transition end_view > byte_index {
+        let outcome: |byte_helpers|::DynamicBytes = match end_view > byte_index {
             true -> {
                 let next_out: |byte_helpers|::DynamicBytes = push_masked_slice(move output_buffer_storage, @source[byte_index..end_view]);
                 scan(source, end_view, move next_out)
@@ -459,7 +470,8 @@ public machine mask_rust_comments_and_literals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_raw_string_end(
@@ -496,14 +508,15 @@ public machine mask_rust_comments_and_literals(
     ) -> u64
         reaches none
         terminates? {
-        transition scan_position < source.length {
+        let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
                 match source[scan_position] == 34 && check_hashes(source, scan_position + 1, needed_hashes) {
                     true -> scan_position +| 1 +| needed_hashes,
                     false -> find_raw_close(source, scan_position + 1, needed_hashes)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_hashes(
@@ -513,14 +526,15 @@ public machine mask_rust_comments_and_literals(
     ) -> bool8
         reaches none
         terminates by needed {
-        transition needed > 0 {
+        let outcome: bool8 = match needed > 0 {
             false -> true,
             true ->
                 match scan_position < source.length && source[scan_position] == 35 {
                     true -> check_hashes(source, scan_position + 1, needed - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_normal_string_end(
@@ -529,7 +543,7 @@ public machine mask_rust_comments_and_literals(
     ) -> u64
         reaches none
         terminates? {
-        transition scan_position < source.length {
+        let outcome: u64 = match scan_position < source.length {
             false -> scan_position,
             true ->
                 match source[scan_position] == 92 {
@@ -546,7 +560,8 @@ public machine mask_rust_comments_and_literals(
                             false -> scan_normal_string_end(source, scan_position + 1)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -565,7 +580,7 @@ public machine find_test_module(
     ) -> |byte_helpers|::FindOutcome
         reaches none
         terminates? {
-        transition |byte_helpers|::find_subslice_from(text, "#[cfg(", offset) {
+        let outcome: |byte_helpers|::FindOutcome = match |byte_helpers|::find_subslice_from(text, "#[cfg(", offset) {
             |byte_helpers|::FindOutcome::NotFound -> |byte_helpers|::FindOutcome::NotFound,
             |byte_helpers|::FindOutcome::Found { index as start } -> {
                 let open_after: u64 = match_test_module_at(text, start);
@@ -574,7 +589,8 @@ public machine find_test_module(
                     false -> scan(text, start + 6)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -594,7 +610,7 @@ machine match_test_module_at(
     reaches none
     terminates? {
     let after_cfg: u64 = start +| 6;
-    transition after_cfg <= text.length {
+    let outcome: u64 = match after_cfg <= text.length {
         false -> 0,
         true -> {
             let after_prefix: u64 = match |byte_helpers|::starts_with(@text[after_cfg..text.length], "all(") {
@@ -613,7 +629,8 @@ machine match_test_module_at(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_ws_and_attrs(
         text: @[u8],
@@ -623,14 +640,15 @@ machine match_test_module_at(
         reaches none
         terminates? {
         let part_one: u64 = skip_ws(text, scan_position);
-        transition |byte_helpers|::starts_with(@text[part_one..text.length], "#[") {
+        let outcome: u64 = match |byte_helpers|::starts_with(@text[part_one..text.length], "#[") {
             false -> part_one,
             true ->
                 match |byte_helpers|::find_byte_from(text, 93, part_one +| 2) {
                     |byte_helpers|::FindOutcome::NotFound -> part_one,
                     |byte_helpers|::FindOutcome::Found { index as attr_end } -> skip_ws_and_attrs(text, attr_end +| 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_ws(
@@ -640,14 +658,15 @@ machine match_test_module_at(
         ensures result <= text.length
         reaches none
         terminates? {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> text.length,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
                     true -> skip_ws(text, scan_position +| 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_ident(
@@ -657,14 +676,15 @@ machine match_test_module_at(
         ensures result <= text.length
         reaches none
         terminates? {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> text.length,
             true ->
                 match |subset|::is_ident_byte(text[scan_position]) {
                     true -> skip_ident(text, scan_position +| 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 
     machine match_after_cfg(
@@ -693,7 +713,7 @@ machine match_test_module_at(
                 skip_ws(text, p_vis)
             }
         };
-        transition text.length >= 4 && part_two <= text.length - 4 && |byte_helpers|::starts_with(@text[part_two..text.length], "mod") && |byte_helpers|::is_ascii_whitespace(text[part_two + 3]) {
+        let outcome: u64 = match text.length >= 4 && part_two <= text.length - 4 && |byte_helpers|::starts_with(@text[part_two..text.length], "mod") && |byte_helpers|::is_ascii_whitespace(text[part_two + 3]) {
             false -> 0,
             true -> {
                 let name_start: u64 = skip_ws(text, part_two + 3);
@@ -709,7 +729,8 @@ machine match_test_module_at(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -722,7 +743,7 @@ public machine test_module_line_ranges(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(text.length +| 1) {
+    let outcome: |dyn|::U64List = match |byte_helpers|::buffer_allocate(text.length +| 1) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move out_ranges,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as mask_storage } -> {
             let masked_storage: |byte_helpers|::DynamicBytes = mask_rust_comments_and_literals(text, move mask_storage);
@@ -735,7 +756,8 @@ public machine test_module_line_ranges(
             |byte_helpers|::buffer_release(move masked_storage);
             move next_ranges
         }
-    }
+    };
+    outcome
 
     machine collect_ranges(
         masked: @[u8],
@@ -746,7 +768,7 @@ public machine test_module_line_ranges(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition find_test_module(masked, offset) {
+        let outcome: |dyn|::U64List = match find_test_module(masked, offset) {
             |byte_helpers|::FindOutcome::NotFound -> move ranges,
             |byte_helpers|::FindOutcome::Found { index as start } -> {
                 let open_after: u64 = find_test_module_open_after(masked, start);
@@ -769,7 +791,8 @@ public machine test_module_line_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_matching_brace(
@@ -779,7 +802,7 @@ public machine test_module_line_ranges(
     ) -> u64
         reaches none
         terminates? {
-        transition depth > 0 && scan_position < masked.length {
+        let outcome: u64 = match depth > 0 && scan_position < masked.length {
             false -> scan_position,
             true -> {
                 let next_depth: u64 = match masked[scan_position] == 123 {
@@ -792,7 +815,8 @@ public machine test_module_line_ranges(
                 };
                 find_matching_brace(masked, scan_position + 1, next_depth)
             }
-        }
+        };
+        outcome
     }
 
     machine count_newlines(
@@ -810,7 +834,7 @@ public machine test_module_line_ranges(
             requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
             reaches none
             terminates by rem_count {
-            transition rem_count > 0 {
+            let outcome: u64 = match rem_count > 0 {
                 false -> accumulator,
                 true -> {
                     let inc: u64 = match slice[entry_slot_index] == 10 {
@@ -819,7 +843,8 @@ public machine test_module_line_ranges(
                     };
                     step(slice, entry_slot_index + 1, rem_count - 1, accumulator +| inc)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -840,7 +865,7 @@ public machine line_in_test_ranges(
         reaches none
         terminates? {
         let base: u64 = pair_index *| 2;
-        transition (base +| 1) < ranges.count {
+        let outcome: bool8 = match (base +| 1) < ranges.count {
             false -> false,
             true -> {
                 let lo: u64 = |dyn|::u64_list_get(ranges, base);
@@ -850,7 +875,8 @@ public machine line_in_test_ranges(
                     false -> step(ranges, pair_index +| 1, line_no)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -863,7 +889,7 @@ public machine diff_hygiene_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Failed -> move violations,
         |dyn|::StringMapOutcome::Ok { map as deleted_py } -> {
             let filled_deleted: |dyn|::StringMap = collect_deleted_py(statuses, paths, 0, move deleted_py);
@@ -871,7 +897,8 @@ public machine diff_hygiene_violations(
             |dyn|::string_map_release(move filled_deleted);
             move next_v
         }
-    }
+    };
+    outcome
 
     machine collect_deleted_py(
         statuses: @[u8],
@@ -883,7 +910,7 @@ public machine diff_hygiene_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < statuses.length && scan_position < paths.count {
+        let outcome: |dyn|::StringMap = match scan_position < statuses.length && scan_position < paths.count {
             false -> move map,
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
@@ -893,7 +920,8 @@ public machine diff_hygiene_violations(
                 };
                 collect_deleted_py(statuses, paths, scan_position + 1, move next_map)
             }
-        }
+        };
+        outcome
     }
 
     machine check_added(
@@ -907,7 +935,7 @@ public machine diff_hygiene_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < statuses.length && scan_position < paths.count {
+        let outcome: |dyn|::StringList = match scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
                 let next_v: |dyn|::StringList = match statuses[scan_position] == 65 {
@@ -918,7 +946,8 @@ public machine diff_hygiene_violations(
                 };
                 check_added(statuses, paths, scan_position + 1, deleted_py, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_added(
@@ -929,7 +958,7 @@ public machine diff_hygiene_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::starts_with(path, retired_corpus_root()) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::starts_with(path, retired_corpus_root()) {
             true ->
                 emit_message(
                     path,
@@ -956,7 +985,8 @@ public machine diff_hygiene_violations(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_message(
@@ -967,7 +997,7 @@ public machine diff_hygiene_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
@@ -979,7 +1009,8 @@ public machine diff_hygiene_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1008,7 +1039,7 @@ public machine measurement_violations(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        transition scan_position < statuses.length && scan_position < paths.count {
+        let outcome: |dyn|::StringList = match scan_position < statuses.length && scan_position < paths.count {
             false -> move violations,
             true -> {
                 let path: @[u8] = |dyn|::string_list_item(paths, scan_position);
@@ -1027,7 +1058,8 @@ public machine measurement_violations(
                 };
                 blocks? scan(repo_root, statuses, paths, scan_position + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine check_md_lines(
@@ -1040,7 +1072,7 @@ public machine measurement_violations(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(path.length +| 8) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| 8) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_storage } -> {
                 let spec0: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec_storage, "HEAD:");
@@ -1091,7 +1123,8 @@ public machine measurement_violations(
                 };
                 move git_outcome.list
             }
-        }
+        };
+        outcome
     }
 
     machine return_empty_fail(
@@ -1115,7 +1148,7 @@ public machine measurement_violations(
     ) -> u64
         terminates?
         reaches none {
-        transition offset < text.length {
+        let outcome: u64 = match offset < text.length {
             false -> accumulator,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -1124,7 +1157,8 @@ public machine measurement_violations(
                     true -> count_lines(text, split.next_offset, accumulator +| 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_line_slice(
@@ -1134,10 +1168,11 @@ public machine measurement_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_push(move violations, |byte_helpers|::trim_ascii_whitespace(message_buffer)) {
+        let outcome: |dyn|::StringList = match |dyn|::string_list_push(move violations, |byte_helpers|::trim_ascii_whitespace(message_buffer)) {
             |dyn|::StringListPushOutcome::Ok { list as ok } -> move ok,
             |dyn|::StringListPushOutcome::Failed { list as failed_item } -> move failed_item
-        }
+        };
+        outcome
     }
 
     machine emit_plain(
@@ -1148,7 +1183,7 @@ public machine measurement_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| suffix.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
@@ -1160,7 +1195,8 @@ public machine measurement_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine emit_too_many_lines(
@@ -1171,7 +1207,7 @@ public machine measurement_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
@@ -1191,7 +1227,8 @@ public machine measurement_violations(
                 |byte_helpers|::buffer_release(move message_step_three);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1199,7 +1236,7 @@ public machine parse_hunk_new_start(
     header: @[u8]
 ) -> u64
     reaches none {
-    transition |byte_helpers|::find_byte_from(header, 43, 0) {
+    let outcome: u64 = match |byte_helpers|::find_byte_from(header, 43, 0) {
         |byte_helpers|::FindOutcome::NotFound -> 0,
         |byte_helpers|::FindOutcome::Found { index as plus } -> {
             let start: u64 = plus + 1;
@@ -1213,7 +1250,8 @@ public machine parse_hunk_new_start(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_digits(
         header: @[u8],
@@ -1223,7 +1261,8 @@ public machine parse_hunk_new_start(
         ensures result >= scan_position && result <= header.length
         reaches none
         terminates by header.length - scan_position {
-        transition scan_position < header.length && |byte_helpers|::is_ascii_digit(header[scan_position]) {
+        let selected_branch: bool8 = scan_position < header.length && |byte_helpers|::is_ascii_digit(header[scan_position]);
+        transition selected_branch {
             true -> scan_digits(header, scan_position + 1),
             false -> scan_position
         }
@@ -1243,7 +1282,7 @@ public machine diff_anticheat_violations(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
     // Cache test module ranges per file: `range_map` maps `file -> range_list_idx + 1`,
     // and we concatenate `(start_line, end_line)` pairs in `all_ranges` with `(start_pair, pair_count)` in `file_spans`.
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Failed -> move violations,
         |dyn|::StringMapOutcome::Ok { map as range_cache } ->
             match |dyn|::u64_list_new(64) {
@@ -1289,7 +1328,8 @@ public machine diff_anticheat_violations(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_diff_lines(
         has_root: bool8,
@@ -1309,7 +1349,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition offset < diff.length {
+        let outcome: ScanState = match offset < diff.length {
             false ->
                 ScanState {
                     has_file: has_file,
@@ -1474,7 +1514,8 @@ public machine diff_anticheat_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_added_rust_line(
@@ -1493,7 +1534,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(added.length +| 1) {
+        let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(added.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed ->
                 CheckAddedOutcome {
                     range_cache: move range_cache,
@@ -1519,7 +1560,8 @@ public machine diff_anticheat_violations(
                 |byte_helpers|::buffer_release(move clean_storage);
                 move call_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine scan_attributes_on_line(
@@ -1539,7 +1581,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition scan_cursor_position < clean.length {
+        let outcome: CheckAddedOutcome = match scan_cursor_position < clean.length {
             false -> CheckAddedOutcome {
                     range_cache: move range_cache,
                     all_ranges: move all_ranges,
@@ -1629,7 +1671,8 @@ public machine diff_anticheat_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_attr_open(
@@ -1656,14 +1699,15 @@ public machine diff_anticheat_violations(
         ensures result <= clean.length
         reaches none
         terminates? {
-        transition scan_position < clean.length {
+        let outcome: u64 = match scan_position < clean.length {
             false -> clean.length,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(clean[scan_position]) {
                     true -> skip_ws_only(clean, scan_position +| 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 
     machine find_attr_close(
@@ -1673,7 +1717,7 @@ public machine diff_anticheat_violations(
     ) -> u64
         reaches none
         terminates? {
-        transition depth > 0 && scan_position < clean.length {
+        let outcome: u64 = match depth > 0 && scan_position < clean.length {
             false ->
                 match depth == 0 {
                     true -> scan_position,
@@ -1690,7 +1734,8 @@ public machine diff_anticheat_violations(
                 };
                 find_attr_close(clean, scan_position + 1, next_depth)
             }
-        }
+        };
+        outcome
     }
 
     machine strip_all_ascii_ws(
@@ -1713,7 +1758,7 @@ public machine diff_anticheat_violations(
             crashes? Abort
             reaches |vm_api|::OsPageMemory
             terminates by rem_count {
-            transition rem_count > 0 {
+            let outcome: |byte_helpers|::DynamicBytes = match rem_count > 0 {
                 false -> move output_buffer_storage,
                 true -> {
                     let current_byte: u8 = source_bytes[entry_slot_index];
@@ -1723,7 +1768,8 @@ public machine diff_anticheat_violations(
                     };
                     step(source_bytes, entry_slot_index + 1, rem_count - 1, move next_out)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1743,7 +1789,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(payload_view.length +| 1) {
+        let outcome: CheckAddedOutcome = match |byte_helpers|::buffer_allocate(payload_view.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed ->
                 CheckAddedOutcome {
                     range_cache: move range_cache,
@@ -1798,7 +1844,8 @@ public machine diff_anticheat_violations(
                 |byte_helpers|::buffer_release(move cleaned_storage);
                 move call_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine check_allow_items(
@@ -1911,7 +1958,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition has_root {
+        let outcome: CheckAddedOutcome = match has_root {
             false -> {
                 let next_v: |dyn|::StringList = emit_line_violation(
                     file_path,
@@ -1953,7 +2000,8 @@ public machine diff_anticheat_violations(
                     violations: move next_v
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_cached_line(
@@ -1965,14 +2013,15 @@ public machine diff_anticheat_violations(
     ) -> bool8
         terminates?
         reaches none {
-        transition |dyn|::string_map_lookup(range_cache, file_path) {
+        let outcome: bool8 = match |dyn|::string_map_lookup(range_cache, file_path) {
             |dyn|::MapLookupOutcome::NotFound -> false,
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as span_index } -> {
                 let base_u64: u64 = |dyn|::u64_list_get(file_spans, span_index *| 2);
                 let end_u64: u64 = |dyn|::u64_list_get(file_spans, (span_index *| 2) +| 1);
                 check_range_slice(all_ranges, base_u64, end_u64, line_no)
             }
-        }
+        };
+        outcome
 
         machine check_range_slice(
             all_ranges: @|dyn|::U64List,
@@ -1982,7 +2031,7 @@ public machine diff_anticheat_violations(
         ) -> bool8
             reaches none
             terminates? {
-            transition (cursor +| 1) < end_u64 && (cursor +| 1) < all_ranges.count {
+            let outcome: bool8 = match (cursor +| 1) < end_u64 && (cursor +| 1) < all_ranges.count {
                 false -> false,
                 true -> {
                     let lo: u64 = |dyn|::u64_list_get(all_ranges, cursor);
@@ -1992,7 +2041,8 @@ public machine diff_anticheat_violations(
                         false -> check_range_slice(all_ranges, cursor +| 2, end_u64, line_no)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2009,7 +2059,7 @@ public machine diff_anticheat_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_lookup(@range_cache, file_path) {
+        let outcome: CheckAddedOutcome = match |dyn|::string_map_lookup(@range_cache, file_path) {
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } ->
                 CheckAddedOutcome {
                     range_cache: move range_cache,
@@ -2072,7 +2122,8 @@ public machine diff_anticheat_violations(
                     violations: move violations
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_line_violation(
@@ -2084,7 +2135,7 @@ public machine diff_anticheat_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(file_path.length +| detail.length +| 32) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, file_path);
@@ -2099,6 +2150,7 @@ public machine diff_anticheat_violations(
                 |byte_helpers|::buffer_release(move message_step_four);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }

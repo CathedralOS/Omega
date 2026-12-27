@@ -27,7 +27,7 @@ machine signed_div_u64(
         true -> 0u64 -% rhs,
         false -> rhs
     };
-    match rhs_mag == 0u64 {
+    let outcome: u64 = match rhs_mag == 0u64 {
         true -> 0u64,
         false -> {
             let quotient_mag: u64 = lhs_mag / rhs_mag;
@@ -36,7 +36,8 @@ machine signed_div_u64(
                 false -> quotient_mag
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signed_rem_u64(
@@ -53,7 +54,7 @@ machine signed_rem_u64(
         true -> 0u64 -% rhs,
         false -> rhs
     };
-    match rhs_mag == 0u64 {
+    let outcome: u64 = match rhs_mag == 0u64 {
         true -> 0u64,
         false -> {
             let rem_mag: u64 = lhs_mag % rhs_mag;
@@ -62,7 +63,8 @@ machine signed_rem_u64(
                 false -> rem_mag
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_scalar_bit_op(
@@ -76,7 +78,7 @@ machine eval_scalar_bit_op(
         32u8 -> lhs_val & 4294967295u64,
         _ -> lhs_val
     };
-    match aux {
+    let outcome: u64 = match aux {
         |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
             let shifted: u64 = match width {
                 8u8 -> value <<% 56u64,
@@ -101,14 +103,16 @@ machine eval_scalar_bit_op(
                 _ ->
                     ((value & 255u64) <<% 56u64) | (((value >> 8u64) & 255u64) <<% 48u64) | (((value >> 16u64) & 255u64) <<% 40u64) | (((value >> 24u64) & 255u64) <<% 32u64) | (((value >> 32u64) & 255u64) <<% 24u64) | (((value >> 40u64) & 255u64) <<% 16u64) | (((value >> 48u64) & 255u64) <<% 8u64) | ((value >> 56u64) & 255u64)
             }
-    }
+    };
+    outcome
 
     machine count_popcnt(
         word: u64,
         remaining: u64,
         accumulator: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || word == 0u64 {
             true -> accumulator,
             false -> count_popcnt(word >> 1u64, remaining - 1u64, accumulator +% (word & 1u64))
@@ -120,7 +124,8 @@ machine eval_scalar_bit_op(
         remaining: u64,
         accumulator: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || (word & |ctrack|::SIGN_BIT_U64) != 0u64 {
             true -> accumulator,
             false -> count_clz(word <<% 1u64, remaining - 1u64, accumulator +% 1u64)
@@ -132,7 +137,8 @@ machine eval_scalar_bit_op(
         remaining: u64,
         accumulator: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0u64 || (word & 1u64) != 0u64 {
             true -> accumulator,
             false -> count_ctz(word >> 1u64, remaining - 1u64, accumulator +% 1u64)
@@ -147,7 +153,8 @@ machine is_bitwise_complement_pair(
     left_v: u64,
     right_v: u64
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     constants.has_any_imm_def && ((right_v < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, right_v) && tracks[right_v].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI
         && tracks[right_v].imm_def_imm == |ctrack|::ALL_ONES_U64 && (tracks[right_v].imm_def_src as u64) == left_v) || (left_v < |ctrack|::MAX_REWRITE_VREGS
         && |ctrack|::imm_def_live(tracks, bv_defined, left_v) && tracks[left_v].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[left_v].imm_def_imm == |ctrack|::ALL_ONES_U64
@@ -160,7 +167,8 @@ machine try_fold_constant_or_self_cancel_flag_free(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> ConstantFoldOutcome
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let operation: u8 = inst.opcode;
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     let left_v: u64 = (inst.source_left_vreg as u64);
@@ -174,7 +182,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
     let aux: u8 = inst.auxiliary_kind;
     let shift: u8 = inst.shift_amount;
     let imm: u64 = inst.immediate_value;
-    match operation {
+    let outcome: ConstantFoldOutcome = match operation {
         // 0. MAT_BOOL and CSEL do not require rules.scalar for boolean/flag folding.
         |selected_ir|::SEL_OP_MAT_BOOL ->
             match constants.rules.fold_booleans && constants.flags.known && aux <= 9u8 {
@@ -615,14 +623,16 @@ machine try_fold_constant_or_self_cancel_flag_free(
                         _ -> none_res
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compute_result_clean_bits(
     inst: @|selected_ir|::SelectedInstructionEntry,
     tracks: @[|ctrack|::VregTrack]
 ) -> u8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let lhs_cb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
         true -> tracks[(inst.source_left_vreg as u64)].clean_bits,
         false -> 64u8
@@ -631,7 +641,7 @@ machine compute_result_clean_bits(
         true -> tracks[(inst.source_right_vreg as u64)].clean_bits,
         false -> 64u8
     };
-    match inst.opcode {
+    let outcome: u8 = match inst.opcode {
         |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::unsigned_bits_of_u64(inst.immediate_value),
         |selected_ir|::SEL_OP_COPY_I64 -> lhs_cb,
         |selected_ir|::SEL_OP_MAT_BOOL -> 1u8,
@@ -725,7 +735,8 @@ machine compute_result_clean_bits(
                 _ -> 64u8
             },
         _ -> 64u8
-    }
+    };
+    outcome
 }
 
 machine compute_result_signed_bits(
@@ -733,7 +744,8 @@ machine compute_result_signed_bits(
     tracks: @[|ctrack|::VregTrack],
     result_cb: u8
 ) -> u8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let lhs_sb: u8 = match (inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
         true -> tracks[(inst.source_left_vreg as u64)].signed_bits,
         false -> 64u8
@@ -746,7 +758,7 @@ machine compute_result_signed_bits(
         true -> result_cb + 1u8,
         false -> 64u8
     };
-    match inst.opcode {
+    let outcome: u8 = match inst.opcode {
         |selected_ir|::SEL_OP_MOV_IMM64 -> |clean_pass|::signed_bits_of_i64_bits(inst.immediate_value),
         |selected_ir|::SEL_OP_COPY_I64 -> lhs_sb,
         |selected_ir|::SEL_OP_SEXT_I8 -> 8u8,
@@ -779,13 +791,14 @@ machine compute_result_signed_bits(
                 false -> rhs_sb
             },
         _ -> from_cb
-    }
+    };
+    outcome
 }
 
 machine invert_csel_cond_kind(
     cond: u8
 ) -> u8 {
-    match cond {
+    transition cond {
         2u8 -> 3u8, // NE -> EQ
         3u8 -> 2u8, // EQ -> NE
         4u8 -> 6u8, // ULT -> UGE
@@ -822,7 +835,8 @@ machine fold_or_record_cmp_rr_at(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let cur_inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let rhs_vreg: u64 = (cur_inst.source_right_vreg as u64);
     let lhs_vreg: u64 = (cur_inst.source_left_vreg as u64);
@@ -880,7 +894,7 @@ machine fold_or_record_cmp_rr_at(
                 }
             },
         false -> {}
-    }
+    };
 }
 
 machine update_pending_commuted_cmp_at(
@@ -907,7 +921,7 @@ machine update_pending_commuted_cmp_at(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 machine is_u32_mask_def(
@@ -915,7 +929,8 @@ machine is_u32_mask_def(
     bv_defined: @[u16],
     vreg: u64
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, vreg) && (tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_ZEXT_U32
         || ((tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_AND_MASK || tracks[vreg].imm_def_opcode == |selected_ir|::SEL_OP_AND_RI) && tracks[vreg].imm_def_imm == 4294967295u64))
 }
@@ -926,9 +941,14 @@ machine try_match_rotate32_ordered(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> |ctrack|::Rotate32Match
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let no_match: |ctrack|::Rotate32Match = |ctrack|::Rotate32Match { matched: false, base_vreg: 0u64, shift: 0u8 };
-    match shr_arm < |ctrack|::MAX_REWRITE_VREGS && shl_arm < |ctrack|::MAX_REWRITE_VREGS && is_u32_mask_def(tracks, bv_defined, shl_arm) {
+    let outcome: |ctrack|::Rotate32Match = match shr_arm < |ctrack|::MAX_REWRITE_VREGS && shl_arm < |ctrack|::MAX_REWRITE_VREGS && is_u32_mask_def(
+            tracks,
+            bv_defined,
+            shl_arm
+        ) {
         false -> no_match,
         true -> {
             let shr_node: u64 = match is_u32_mask_def(tracks, bv_defined, shr_arm) {
@@ -983,7 +1003,8 @@ machine try_match_rotate32_ordered(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_match_rotate32(
@@ -992,9 +1013,10 @@ public machine try_match_rotate32(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> |ctrack|::Rotate32Match
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let first: |ctrack|::Rotate32Match = try_match_rotate32_ordered(rot_lhs, rot_rhs, tracks, bv_defined);
-    match first.matched {
+    transition first.matched {
         true -> first,
         false -> try_match_rotate32_ordered(rot_rhs, rot_lhs, tracks, bv_defined)
     }
@@ -1009,9 +1031,10 @@ machine fold_ror_ri(
     left_v: u64,
     tracks: @[|ctrack|::VregTrack]
 ) -> ConstantFoldOutcome
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
-    match aux == |selected_ir|::SEL_ROR_WIDTH_32 {
+    let outcome: ConstantFoldOutcome = match aux == |selected_ir|::SEL_ROR_WIDTH_32 {
         true ->
             match {
                 lhs_known && shift < 32u8 -> {
@@ -1042,5 +1065,6 @@ machine fold_ror_ri(
                 aux == 0u8 && shift == 0u8 && !writes_flags -> ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: left_v },
                 _ -> none_res
             }
-    }
+    };
+    outcome
 }

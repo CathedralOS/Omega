@@ -64,15 +64,16 @@ machine allocate_page_buffer(
     crashes? Trap
     crashes? Abort {
     let rounded: u64 = |vm|::page_round_up_4k(byte_count);
-    transition rounded == 0 || rounded < byte_count {
+    let outcome: BufferAllocResult = match rounded == 0 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |pages|::allocate_zeroed::<u8>(rounded) {
+            match |pages|::allocate_zeroed::<u8>(rounded) {
                 |pages|::ZeroedAllocation::Ready { storage } -> BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -84,12 +85,18 @@ machine copy_bytes(
     reaches none
     terminates by source.length - offset {
     transition offset < source.length {
-        true -> {
-            destination[offset] = source[offset];
-            copy_bytes(destination, source, offset + 1u64)
-        },
+        true -> copy_bytes_advance(destination, source, offset),
         false -> {}
     }
+
+    machine copy_bytes_advance(destination: @mutable [u8], source: @[u8], offset: u64)
+    requires source.length <= destination.length && offset <= source.length
+    reaches none
+    terminates by source.length - offset
+        requires offset < source.length {
+            destination[offset] = source[offset];
+            copy_bytes(destination, source, offset + 1u64)
+        }
 }
 
 machine transfer_page_prefix(
@@ -99,13 +106,14 @@ machine transfer_page_prefix(
 ) -> bool8
     reaches none {
     let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
-    transition used_len <= source_slice.length && used_len <= destination_slice.length {
+    let outcome: bool8 = match used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine grow_page_buffer(
@@ -117,13 +125,13 @@ machine grow_page_buffer(
     crashes? Trap
     crashes? Abort {
     mutable old_buf: PageBuffer = move old_owned;
-    transition new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
+    let outcome: BufferAllocResult = match new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
         false -> {
             release_page_buffer(move old_buf);
             BufferAllocResult::Failed
         },
         true -> {
-            transition allocate_page_buffer(new_cap) {
+            match allocate_page_buffer(new_cap) {
                 BufferAllocResult::Failed -> {
                     release_page_buffer(move old_buf);
                     BufferAllocResult::Failed
@@ -132,7 +140,7 @@ machine grow_page_buffer(
                     mutable new_buf: PageBuffer = move fresh;
                     let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
-                    transition copied {
+                    match copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
                         false -> {
                             release_page_buffer(move new_buf);
@@ -142,7 +150,8 @@ machine grow_page_buffer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_file_chunk(
@@ -153,7 +162,7 @@ machine read_file_chunk(
     blocks?
     reaches |fs_auth|::FilesystemContentRead {
     let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
-    transition offset <= slice.length {
+    let outcome: |fs|::IoResult = match offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> {
             let space: u64 = slice.length - offset;
@@ -163,7 +172,8 @@ machine read_file_chunk(
             };
             blocks? |fs|::Filesystem::read(file, @mutable slice[offset..slice.length], chunk)
         }
-    }
+    };
+    outcome
 }
 
 machine read_entire_file(
@@ -174,10 +184,11 @@ machine read_entire_file(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: ReadFileOutcome = match |byte_obs|::no_nul(path) {
         false -> ReadFileOutcome::Failed,
         true -> blocks? open_and_read(path)
-    }
+    };
+    outcome
 
     machine open_and_read(
         path: @[u8]
@@ -188,10 +199,11 @@ machine read_entire_file(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let outcome: ReadFileOutcome = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> ReadFileOutcome::Failed,
             |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
-        }
+        };
+        outcome
     }
 
     machine read_and_close(
@@ -202,7 +214,7 @@ machine read_entire_file(
         reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_page_buffer(INITIAL_BUF_CAP) {
+        let selected_outcome: ReadFileOutcome = match allocate_page_buffer(INITIAL_BUF_CAP) {
             BufferAllocResult::Failed -> {
                 _ = blocks? |fs|::Filesystem::close(file);
                 ReadFileOutcome::Failed
@@ -212,7 +224,8 @@ machine read_entire_file(
                 _ = blocks? |fs|::Filesystem::close(file);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine read_loop(
@@ -228,47 +241,134 @@ machine read_entire_file(
         mutable buffer: PageBuffer = move owned;
         let cap: u64 = buffer.storage.count;
         transition offset > cap {
-            true -> {
+            true -> blocks? read_loop_finish(offset, cap, move buffer),
+            false -> blocks? read_loop_advance(file, offset, cap, move buffer)
+        }
+
+        machine read_loop_finish(offset: u64, cap: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset > cap {
                 release_page_buffer(move buffer);
                 ReadFileOutcome::Failed
-            },
-            false -> {
+            }
+
+        machine read_loop_advance(file: |fs|::File, offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap {
+            mutable buffer: PageBuffer = move initial_buffer;
+
                 transition offset == cap {
-                    true -> {
+                    true -> blocks? read_loop_step_2(file, offset, cap, move buffer),
+                    false -> blocks? read_loop_step_3(file, offset, cap, move buffer)
+                }
+
+                machine read_loop_step_2(file: |fs|::File, offset: u64, cap: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset == cap {
                         let next_cap: u64 = cap *| 2u64;
-                        match grow_page_buffer(move buffer, offset, next_cap) {
+                        let selected_branch: BufferAllocResult = grow_page_buffer(move buffer, offset, next_cap);
+                        transition selected_branch {
                             BufferAllocResult::Failed -> ReadFileOutcome::Failed,
                             BufferAllocResult::Ready { buffer as grown } -> blocks? read_loop(file, move grown, offset)
                         }
-                    },
-                    false -> {
+                    }
+
+                machine read_loop_step_3(file: |fs|::File, offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
+                    mutable buffer: PageBuffer = move initial_buffer;
+
                         let res: |fs|::IoResult = blocks? read_file_chunk(file, @mutable buffer, offset);
-                        match res {
+                        transition res {
                             |fs|::IoResult::Error { kind } ->
-                                match kind {
+                                blocks? read_loop_step_4(file, offset, cap, kind, move buffer),
+                            |fs|::IoResult::Ok { count } ->
+                                blocks? read_loop_step_5(file, offset, cap, count, move buffer)
+                        }
+
+                        machine read_loop_step_4(file: |fs|::File, offset: u64, cap: u64, kind: |fs|::ErrorKind, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition kind {
                                     |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, move buffer, offset),
-                                    _ -> {
+                                    _ -> blocks? read_loop_step_6(offset, cap, move buffer)
+                                }
+
+                    machine read_loop_step_6(offset: u64, cap: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
                                         release_page_buffer(move buffer);
                                         ReadFileOutcome::Failed
-                                    }
-                                },
-                            |fs|::IoResult::Ok { count } ->
-                                match count == 0u64 {
+                                    } }
+
+                        machine read_loop_step_5(file: |fs|::File, offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition count == 0u64 {
                                     true -> ReadFileOutcome::Loaded { buffer: move buffer, length: offset },
                                     false ->
-                                        match count <= cap - offset {
+                                        blocks? read_loop_step_6(file, offset, cap, count, move buffer)
+                                }
+
+                    machine read_loop_step_6(file: |fs|::File, offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64 { transition count <= cap - offset {
                                             true -> blocks? read_loop(file, move buffer, offset + count),
-                                            false -> {
+                                            false -> blocks? read_loop_step_7(offset, cap, count, move buffer)
+                                        }
+
+                        machine read_loop_step_7(offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64
+                            requires count > cap - offset {
                                                 release_page_buffer(move buffer);
                                                 ReadFileOutcome::Failed
-                                            }
-                                        }
-                                }
-                        }
+                                            } } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -279,10 +379,11 @@ machine write_entire_file(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> blocks? do_write(path, data)
-    }
+    };
+    outcome
 
     machine do_write(
         path: @[u8],
@@ -292,10 +393,11 @@ machine write_entire_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
             |fs|::UnitResult::Ok -> true,
             |fs|::UnitResult::Error { .. } -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -326,23 +428,45 @@ machine write_all_pipe(
     reaches none {
     transition offset == bytes.length {
         true -> true,
-        false -> {
-            match blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
+        false -> blocks? write_all_pipe_advance(pipe, bytes, offset)
+    }
+
+    machine write_all_pipe_advance(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64) -> bool8
+    blocks?
+    terminates?
+    requires offset <= bytes.length
+    reaches none
+        requires offset != bytes.length {
+            let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]);
+            transition selected_branch {
                 |cp|::PipeTransferOutcome::Error { kind } ->
-                    match kind {
+                    blocks? write_all_pipe_step_2(pipe, bytes, offset, kind),
+                |cp|::PipeTransferOutcome::Ok { count } ->
+                    blocks? write_all_pipe_step_3(pipe, bytes, offset, count)
+            }
+
+            machine write_all_pipe_step_2(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, kind: |cp|::ProcessErrorKind) -> bool8
+    blocks?
+    terminates?
+    requires offset <= bytes.length
+    reaches none
+        requires offset != bytes.length { transition kind {
                         |cp|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
                         // Child closed stdin early without consuming all input; continue so we observe child exit status.
                         |cp|::ProcessErrorKind::BrokenPipe -> true,
                         _ -> false
-                    },
-                |cp|::PipeTransferOutcome::Ok { count } ->
-                    match count > 0u64 && count <= bytes.length - offset {
+                    } }
+
+            machine write_all_pipe_step_3(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, count: u64) -> bool8
+    blocks?
+    terminates?
+    requires offset <= bytes.length
+    reaches none
+        requires offset != bytes.length { transition count > 0u64 && count <= bytes.length - offset {
                         true -> blocks? write_all_pipe(pipe, bytes, offset + count),
                         false -> false
-                    }
-            }
+                    } }
         }
-    }
 }
 
 machine read_pipe_into_buffer(
@@ -372,7 +496,7 @@ machine drain_stdout_pipe(
     crashes? Trap
     crashes? Abort {
     mutable buffer: PageBuffer = move owned;
-    match blocks? |cp|::PipeProbe::available(pipe) {
+    let outcome: DrainResult = match blocks? |cp|::PipeProbe::available(pipe) {
         |cp|::PipeTransferOutcome::Error { kind } ->
             match kind {
                 |cp|::ProcessErrorKind::BrokenPipe -> DrainResult::Ok { buffer: move buffer, length: used_len },
@@ -383,7 +507,8 @@ machine drain_stdout_pipe(
                 true -> DrainResult::Ok { buffer: move buffer, length: used_len },
                 false -> blocks? read_available(pipe, move buffer, used_len, count)
             }
-    }
+    };
+    outcome
 
     machine read_available(
         pipe: @|cp|::PipeReader,
@@ -400,31 +525,56 @@ machine drain_stdout_pipe(
         let cap: u64 = buffer.storage.count;
         transition used_len > cap || available > MAX_BUF_CAP || used_len > MAX_BUF_CAP - available {
             true -> DrainResult::Failed { buffer: move buffer },
-            false -> {
+            false -> blocks? read_available_advance(pipe, used_len, available, cap, move buffer)
+        }
+
+        machine read_available_advance(pipe: @|cp|::PipeReader, used_len: u64, available: u64, cap: u64, buffer: PageBuffer) -> DrainResult
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let needed: u64 = used_len + available;
                 transition needed > cap {
-                    true -> {
+                    true -> blocks? read_available_step_2(pipe, used_len, available, cap, move buffer, needed),
+                    false -> blocks? read_exact(pipe, move buffer, used_len, used_len + available, available)
+                }
+
+                machine read_available_step_2(pipe: @|cp|::PipeReader, used_len: u64, available: u64, cap: u64, buffer: PageBuffer, needed: u64) -> DrainResult
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires needed > cap {
                         let doubled: u64 = cap *| 2u64;
                         let target_cap: u64 = match doubled >= needed {
                             true -> doubled,
                             false -> needed
                         };
-                        match grow_page_buffer(move buffer, used_len, target_cap) {
-                            BufferAllocResult::Failed -> {
-                                match allocate_page_buffer(INITIAL_BUF_CAP) {
+                        let selected_branch: BufferAllocResult = grow_page_buffer(move buffer, used_len, target_cap);
+                        transition selected_branch {
+                            BufferAllocResult::Failed -> blocks? read_available_step_3(cap, needed),
+                            BufferAllocResult::Ready { buffer as grown } -> blocks? read_available(pipe, move grown, used_len, available)
+                        }
+
+                        machine read_available_step_3(cap: u64, needed: u64) -> DrainResult
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires needed > cap {
+                                let outcome: DrainResult = match allocate_page_buffer(INITIAL_BUF_CAP) {
                                     BufferAllocResult::Ready { buffer as dummy } -> DrainResult::Failed { buffer: move dummy },
                                     BufferAllocResult::Failed -> {
                                         crash Abort;
                                     }
-                                }
-                            },
-                            BufferAllocResult::Ready { buffer as grown } -> blocks? read_available(pipe, move grown, used_len, available)
-                        }
-                    },
-                    false -> blocks? read_exact(pipe, move buffer, used_len, used_len + available, available)
-                }
+                                };
+                                outcome
+                            }
+                    }
             }
-        }
     }
 
     machine read_exact(
@@ -442,26 +592,61 @@ machine drain_stdout_pipe(
         mutable buffer: PageBuffer = move owned;
         transition remaining == 0u64 {
             true -> DrainResult::Ok { buffer: move buffer, length: cursor },
-            false -> {
+            false -> blocks? read_exact_advance(pipe, cursor, end_pos, remaining, move buffer)
+        }
+
+        machine read_exact_advance(pipe: @|cp|::PipeReader, cursor: u64, end_pos: u64, remaining: u64, initial_buffer: PageBuffer) -> DrainResult
+        blocks?
+        requires remaining <= end_pos
+        terminates by remaining
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 {
+            mutable buffer: PageBuffer = move initial_buffer;
+
                 let res: |cp|::PipeTransferOutcome = blocks? read_pipe_into_buffer(pipe, @mutable buffer, cursor, end_pos, remaining);
-                match res {
+                transition res {
                     |cp|::PipeTransferOutcome::Error { kind } ->
-                        match kind {
+                        blocks? read_exact_step_2(cursor, end_pos, remaining, kind, move buffer),
+                    |cp|::PipeTransferOutcome::Ok { count } ->
+                        blocks? read_exact_step_3(pipe, cursor, end_pos, remaining, count, move buffer)
+                }
+
+                machine read_exact_step_2(cursor: u64, end_pos: u64, remaining: u64, kind: |cp|::ProcessErrorKind, buffer: PageBuffer) -> DrainResult
+        blocks?
+        requires remaining <= end_pos
+        terminates by remaining
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 { transition kind {
                             |cp|::ProcessErrorKind::BrokenPipe -> DrainResult::Ok { buffer: move buffer, length: cursor },
                             _ -> DrainResult::Failed { buffer: move buffer }
-                        },
-                    |cp|::PipeTransferOutcome::Ok { count } ->
-                        match count == 0u64 {
+                        } }
+
+                machine read_exact_step_3(pipe: @|cp|::PipeReader, cursor: u64, end_pos: u64, remaining: u64, count: u64, buffer: PageBuffer) -> DrainResult
+        blocks?
+        requires remaining <= end_pos
+        terminates by remaining
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 { transition count == 0u64 {
                             true -> DrainResult::Ok { buffer: move buffer, length: cursor },
                             false ->
-                                match count <= remaining && cursor <= end_pos - count {
+                                blocks? read_exact_step_4(pipe, cursor, end_pos, remaining, count, move buffer)
+                        }
+
+            machine read_exact_step_4(pipe: @|cp|::PipeReader, cursor: u64, end_pos: u64, remaining: u64, count: u64, buffer: PageBuffer) -> DrainResult
+        blocks?
+        requires remaining <= end_pos
+        terminates by remaining
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64
+                requires count > 0u64 { transition count <= remaining && cursor <= end_pos - count {
                                     true -> blocks? read_exact(pipe, move buffer, cursor + count, end_pos, remaining - count),
                                     false -> DrainResult::Failed { buffer: move buffer }
-                                }
-                        }
-                }
+                                } } }
             }
-        }
     }
 }
 
@@ -493,7 +678,7 @@ machine run_child(
     crashes? Trap
     crashes? Abort {
     let out_alloc: BufferAllocResult = allocate_page_buffer(INITIAL_BUF_CAP);
-    transition out_alloc {
+    let outcome: RunOutcome = match out_alloc {
         BufferAllocResult::Failed -> {
             crash Abort;
         },
@@ -505,12 +690,13 @@ machine run_child(
             };
             let no_args: [@[u8]; 0] = [];
             let no_env: [@[u8]; 0] = [];
-            transition blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+            match blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
                 |cp|::SpawnOutcome::Error { .. } -> RunOutcome::Failed { stdout_buffer: move initial_out },
                 |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, stdin_bytes, move initial_out)
             }
         }
-    }
+    };
+    outcome
 
     machine finish_drive(
         running: |cp|::ChildProcess,
@@ -523,7 +709,7 @@ machine run_child(
         reaches |time_host|::TimeHost + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition write_ok {
+        let outcome: RunOutcome = match write_ok {
             false -> {
                 _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
                 RunOutcome::Failed { stdout_buffer: move initial_out }
@@ -534,7 +720,8 @@ machine run_child(
                 let max_ticks: u64 = freq *| |surface|::WATCHDOG_SECONDS;
                 blocks? poll_child(move running, out_pipe, move initial_out, 0u64, start, max_ticks)
             }
-        }
+        };
+        outcome
     }
 
     machine drive_child(
@@ -576,7 +763,7 @@ machine run_child(
         crashes? Abort {
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let drained: DrainResult = blocks? drain_stdout_pipe(out_pipe, move owned_out, out_len);
-        match drained {
+        transition drained {
             DrainResult::Failed { buffer } -> blocks? terminate_on_drain_failure(state, move buffer),
             DrainResult::Ok { buffer, length } -> blocks? handle_poll_state(state, out_pipe, move buffer, out_len, length, start_ticks, max_ticks)
         }
@@ -588,13 +775,14 @@ machine run_child(
     ) -> RunOutcome
         blocks?
         reaches none {
-        match state {
+        let outcome: RunOutcome = match state {
             |cp|::WaitPollOutcome::Running { child as live } -> {
                 _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
                 RunOutcome::Failed { stdout_buffer: move buffer }
             },
             _ -> RunOutcome::Failed { stdout_buffer: move buffer }
-        }
+        };
+        outcome
     }
 
     machine handle_poll_state(
@@ -618,23 +806,44 @@ machine run_child(
                     stdout_buffer: move buffer,
                     stdout_len: length
                 },
-            |cp|::WaitPollOutcome::Running { child as live } -> {
+            |cp|::WaitPollOutcome::Running { child as live } -> blocks? handle_poll_state_finish(out_pipe, move buffer, prev_out_len, length, start_ticks, max_ticks, move live)
+        }
+
+        machine handle_poll_state_finish(out_pipe: @|cp|::PipeReader, buffer: PageBuffer, prev_out_len: u64, length: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess) -> RunOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
                 transition now < start_ticks || now - start_ticks >= max_ticks {
-                    true -> {
+                    true -> blocks? handle_poll_state_step_2(move buffer, move live),
+                    false -> blocks? handle_poll_state_step_3(out_pipe, move buffer, prev_out_len, length, start_ticks, max_ticks, move live)
+                }
+
+                machine handle_poll_state_step_2(buffer: PageBuffer, live: |cp|::ChildProcess) -> RunOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
                         RunOutcome::TimedOut { stdout_buffer: move buffer }
-                    },
-                    false -> {
+                    }
+
+                machine handle_poll_state_step_3(out_pipe: @|cp|::PipeReader, buffer: PageBuffer, prev_out_len: u64, length: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess) -> RunOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                         match length == prev_out_len {
                             true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
                             false -> {}
                         };
                         blocks? poll_child(move live, out_pipe, move buffer, length, start_ticks, max_ticks)
                     }
-                }
             }
-        }
     }
 }
 
@@ -643,14 +852,15 @@ machine read_arg_len(
     out_buf: @mutable [u8; 4096]
 ) -> u64
     reaches |proc_auth|::ProcessArguments {
-    match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable out_buf[..]) {
+    let outcome: u64 = match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable out_buf[..]) {
         |args_svc|::ArgumentRead::Ok { length } ->
             match length <= 4096u64 {
                 true -> length,
                 false -> 0u64
             },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine check_no_extra_arg(
@@ -658,10 +868,11 @@ machine check_no_extra_arg(
 ) -> bool8
     reaches |proc_auth|::ProcessArguments {
     mutable extra_buf: [u8; 64];
-    match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable extra_buf[..]) {
+    let outcome: bool8 = match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable extra_buf[..]) {
         |args_svc|::ArgumentRead::End -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -679,7 +890,7 @@ public machine main()
     let out_len: u64 = read_arg_len(3u64, @mutable stdout_path_buf);
     let no_extra: bool8 = check_no_extra_arg(4u64);
 
-    transition exe_len > 0u64 && exe_len <= 4096u64 && in_len > 0u64 && in_len <= 4096u64 && out_len > 0u64 && out_len <= 4096u64 && no_extra {
+    match exe_len > 0u64 && exe_len <= 4096u64 && in_len > 0u64 && in_len <= 4096u64 && out_len > 0u64 && out_len <= 4096u64 && no_extra {
         false -> {
             |stderr|::ErrorConsole::write_line("Usage: native_exit EXE STDIN_BIN STDOUT_BIN");
             |proc_exit|::ProcessExit::exit_process(2);
@@ -688,7 +899,7 @@ public machine main()
             let exit_code: i32 = blocks? execute_native_exit(@exe_buf[0..exe_len], @stdin_path_buf[0..in_len], @stdout_path_buf[0..out_len]);
             |proc_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 
     machine execute_native_exit(
         exe_path: @[u8],
@@ -700,7 +911,7 @@ public machine main()
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? read_entire_file(stdin_path) {
+        let selected_outcome: i32 = match blocks? read_entire_file(stdin_path) {
             ReadFileOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("native_exit: failed to read stdin file");
                 1
@@ -752,6 +963,7 @@ public machine main()
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }

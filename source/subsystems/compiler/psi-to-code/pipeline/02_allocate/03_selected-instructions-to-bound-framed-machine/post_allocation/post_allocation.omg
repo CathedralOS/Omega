@@ -240,7 +240,7 @@ public machine execute(
     mutable run_out: OptimizationRun;
     run_out.status = OPT_STATUS_OK;
     run_out.usage.iterations = 1u64;
-    match rule_count == 0u64 {
+    let outcome: OptimizationRun = match rule_count == 0u64 {
         true -> run_out,
         false ->
             match function_count != effect_function_count {
@@ -317,7 +317,8 @@ public machine execute(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine may_preserve_clobbers_family(
@@ -332,7 +333,7 @@ public machine may_preserve_clobbers_family(
 public machine lookup_rule_executor(
     optimization: u16
 ) -> RuleExecutorLookup {
-    match optimization == OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION {
+    transition optimization == OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION {
         true -> RuleExecutorLookup { found: true, required_architecture: ARCH_X86_64 },
         false -> RuleExecutorLookup { found: false, required_architecture: 0u8 }
     }
@@ -368,7 +369,7 @@ machine scaled_budget_limit(
         true -> extent * per_instruction,
         false -> 18446744073709551615u64
     };
-    match scaled >= minimum_limit {
+    transition scaled >= minimum_limit {
         true -> scaled,
         false -> minimum_limit
     }
@@ -398,8 +399,9 @@ public machine find_declared_form(
         index: u64
     ) -> DeclaredFormLookup
         requires index <= alternatives.length
-        terminates by alternatives.length - index {
-        transition index < alternatives.length {
+        terminates by alternatives.length - index
+    {
+        let outcome: DeclaredFormLookup = match index < alternatives.length {
             false -> DeclaredFormLookup { found: false, .. },
             true -> {
                 let candidate: AlternativeFormDesc = alternatives[index];
@@ -408,7 +410,8 @@ public machine find_declared_form(
                     false -> walk(optimization, alternatives, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -419,14 +422,15 @@ machine copy_post_alloc_instructions_loop(
     index: u64
 )
     requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             destination[index] = source[index];
             copy_post_alloc_instructions_loop(source, destination, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine pack_block_inst_descs_loop(
@@ -442,8 +446,9 @@ machine pack_block_inst_descs_loop(
         && dst_start <= descs_out.length
         && count <= descs_out.length - dst_start
         && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let inst: PostAllocationInstruction = instructions[src_start + index];
             descs_out[dst_start + index] = |unit_liveness|::InstUnitDesc {
@@ -455,7 +460,7 @@ machine pack_block_inst_descs_loop(
             pack_block_inst_descs_loop(instructions, src_start, dst_start, count, index + 1u64, descs_out)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_u32_range_loop(
@@ -471,14 +476,15 @@ machine copy_u32_range_loop(
         && dst_start <= destination.length
         && count <= destination.length - dst_start
         && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[dst_start + index] = source[src_start + index];
             copy_u32_range_loop(source, src_start, destination, dst_start, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine pack_function_csr_loop(
@@ -510,8 +516,9 @@ machine pack_function_csr_loop(
         && edge_cursor <= pred_blocks_len
         && edge_cursor <= 4294967295u64
     ensures result.inst_count <= 4294967295u64 && result.edge_count <= 4294967295u64
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: PackCsrOutcome = match block_index < block_count {
         false -> {
             block_inst_offsets_scratch[block_count] = inst_cursor as u32;
             succ_offsets_scratch[block_count] = edge_cursor as u32;
@@ -548,7 +555,8 @@ machine pack_function_csr_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_function_liveness_csr(
@@ -573,10 +581,11 @@ machine build_function_liveness_csr(
 ) -> bool8
     requires block_start <=
     blocks.length && block_count <=
-    blocks.length - block_start {
-    match block_count <= 4294967294u64 && block_count < block_inst_offsets_scratch.length && block_count <= block_effects_scratch.length && block_count < succ_offsets_scratch.length
-            && block_count <= live_in_scratch.length && block_count < pred_offsets_scratch.length && block_count <= pred_counts_scratch.length
-            && block_count <= worklist_scratch.length {
+    blocks.length - block_start
+{
+    let outcome: bool8 = match block_count <= 4294967294u64 && block_count < block_inst_offsets_scratch.length && block_count <= block_effects_scratch.length
+            && block_count < succ_offsets_scratch.length && block_count <= live_in_scratch.length && block_count < pred_offsets_scratch.length
+            && block_count <= pred_counts_scratch.length && block_count <= worklist_scratch.length {
         false -> false,
         true -> {
             let packed: PackCsrOutcome = pack_function_csr_loop(
@@ -628,7 +637,8 @@ machine build_function_liveness_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_block_instruction_ids_loop(
@@ -644,15 +654,17 @@ machine validate_block_instruction_ids_loop(
         && eff_inst_start <= effect_instructions.length
         && inst_count <= effect_instructions.length - eff_inst_start
         && inst_index <= inst_count
-    terminates by inst_count - inst_index {
-    transition inst_index < inst_count {
+    terminates by inst_count - inst_index
+{
+    let outcome: bool8 = match inst_index < inst_count {
         false -> true,
         true ->
             match instructions[inst_start + inst_index].instruction_id == effect_instructions[eff_inst_start + inst_index].instruction_id {
                 true -> validate_block_instruction_ids_loop(instructions, inst_start, effect_instructions, eff_inst_start, inst_count, inst_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine validate_function_blocks_loop(
@@ -672,8 +684,9 @@ machine validate_function_blocks_loop(
         && eff_block_start <= effect_blocks.length
         && block_count <= effect_blocks.length - eff_block_start
         && block_index <= block_count
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: u64 = match block_index < block_count {
         false -> block_count,
         true -> {
             let block: PostAllocationBlock = blocks[block_start + block_index];
@@ -708,7 +721,8 @@ machine validate_function_blocks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_block_instructions_loop(
@@ -755,8 +769,9 @@ machine rewrite_block_instructions_loop(
         && instruction_index <= instruction_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by instruction_count - instruction_index {
-    transition instruction_index < instruction_count {
+    terminates by instruction_count - instruction_index
+{
+    let outcome: InstructionLoopOutcome = match instruction_index < instruction_count {
         false ->
             InstructionLoopOutcome {
                 status: OPT_STATUS_OK,
@@ -990,7 +1005,7 @@ machine rewrite_block_instructions_loop(
                                                                 next_builds
                                                             ),
                                                         false -> {
-                                                            transition action_count < actions_out.length {
+                                                            match action_count < actions_out.length {
                                                                 false ->
                                                                     InstructionLoopOutcome {
                                                                         status: OPT_ERR_CAPACITY_EXCEEDED,
@@ -1069,7 +1084,8 @@ machine rewrite_block_instructions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_function_blocks_loop(
@@ -1111,8 +1127,9 @@ machine rewrite_function_blocks_loop(
         && block_index <= block_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: BlockLoopOutcome = match block_index < block_count {
         false ->
             BlockLoopOutcome {
                 status: OPT_STATUS_OK,
@@ -1219,7 +1236,8 @@ machine rewrite_function_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_plan_functions_loop(
@@ -1256,8 +1274,9 @@ machine rewrite_plan_functions_loop(
         && function_index <= function_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by function_count - function_index {
-    transition function_index < function_count {
+    terminates by function_count - function_index
+{
+    let outcome: FunctionLoopOutcome = match function_index < function_count {
         false ->
             FunctionLoopOutcome {
                 status: OPT_STATUS_OK,
@@ -1395,7 +1414,8 @@ machine rewrite_plan_functions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_function_instructions_loop(
@@ -1408,18 +1428,20 @@ machine count_function_instructions_loop(
     requires block_start <=
     blocks.length && block_count <=
     blocks.length - block_start && block_index <= block_count
-    terminates by block_count - block_index {
-    transition block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: InstructionCountResult = match block_index < block_count {
         true -> {
             let block_len: u64 = blocks[block_start + block_index].inst_count;
             let headroom: u64 = 18446744073709551615u64 - running_total;
-            transition block_len <= headroom {
+            match block_len <= headroom {
                 true -> count_function_instructions_loop(blocks, block_start, block_count, block_index + 1u64, running_total + block_len),
                 false -> InstructionCountResult { ok: false, total: 0u64 }
             }
         },
         false -> InstructionCountResult { ok: true, total: running_total }
-    }
+    };
+    outcome
 }
 
 machine count_plan_instructions_loop(
@@ -1430,15 +1452,16 @@ machine count_plan_instructions_loop(
     running_total: u64
 ) -> InstructionCountResult
     requires function_count <= functions.length && function_index <= function_count
-    terminates by function_count - function_index {
-    transition function_index < function_count {
+    terminates by function_count - function_index
+{
+    let outcome: InstructionCountResult = match function_index < function_count {
         true -> {
             let fn_desc: PostAllocationFunction = functions[function_index];
-            transition fn_desc.block_start <= blocks.length && fn_desc.block_count <= blocks.length - fn_desc.block_start {
+            match fn_desc.block_start <= blocks.length && fn_desc.block_count <= blocks.length - fn_desc.block_start {
                 false -> InstructionCountResult { ok: false, total: 0u64 },
                 true -> {
                     let fn_cnt: InstructionCountResult = count_function_instructions_loop(blocks, fn_desc.block_start, fn_desc.block_count, 0u64, running_total);
-                    transition fn_cnt.ok {
+                    match fn_cnt.ok {
                         true -> count_plan_instructions_loop(functions, blocks, function_count, function_index + 1u64, fn_cnt.total),
                         false -> fn_cnt
                     }
@@ -1446,7 +1469,8 @@ machine count_plan_instructions_loop(
             }
         },
         false -> InstructionCountResult { ok: true, total: running_total }
-    }
+    };
+    outcome
 }
 
 machine execute_rules_loop(
@@ -1485,8 +1509,9 @@ machine execute_rules_loop(
         && function_count <= functions.length
         && function_count <= effect_functions.length
         && action_cursor <= actions_out.length
-    terminates by rule_count - rule_index {
-    transition rule_index < rule_count {
+    terminates by rule_count - rule_index
+{
+    match rule_index < rule_count {
         false -> {},
         true -> {
             let optimization: u16 = rules[rule_index];
@@ -1597,5 +1622,5 @@ machine execute_rules_loop(
                     }
             }
         }
-    }
+    };
 }

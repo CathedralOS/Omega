@@ -13,7 +13,7 @@ public const TOTAL_CASES: u64 = 39;
 public machine entry_name(
     entry_index: u64
 ) -> @[u8] {
-    match entry_index {
+    transition entry_index {
         0 -> "root",
         1 -> "session",
         2 -> "retention",
@@ -35,7 +35,7 @@ public machine build_case_by_index(
     out_entry_index: @mutable u64,
     out_timeout_secs: @mutable u64
 ) -> @[u8] {
-    transition global_index < |roots|::CASE_COUNT {
+    let outcome: @[u8] = match global_index < |roots|::CASE_COUNT {
         true -> {
             $out_entry_index = |roots|::build_case(global_index, request_buf, request_state, expected_buf, expected_state);
             $out_timeout_secs = 60u64;
@@ -43,7 +43,7 @@ public machine build_case_by_index(
         },
         false -> {
             let after_roots: u64 = global_index - |roots|::CASE_COUNT;
-            transition after_roots < |sessions|::CASE_COUNT {
+            match after_roots < |sessions|::CASE_COUNT {
                 true -> {
                     $out_entry_index = |sessions|::build_case(after_roots, request_buf, request_state, expected_buf, expected_state);
                     $out_timeout_secs = 60u64;
@@ -51,7 +51,7 @@ public machine build_case_by_index(
                 },
                 false -> {
                     let after_sessions: u64 = after_roots - |sessions|::CASE_COUNT;
-                    transition after_sessions < |forwarding|::CASE_COUNT {
+                    match after_sessions < |forwarding|::CASE_COUNT {
                         true -> {
                             $out_entry_index = |forwarding|::build_case(after_sessions, request_buf, request_state, expected_buf, expected_state);
                             $out_timeout_secs = 60u64;
@@ -59,7 +59,7 @@ public machine build_case_by_index(
                         },
                         false -> {
                             let after_forwarding: u64 = after_sessions - |forwarding|::CASE_COUNT;
-                            transition after_forwarding < |boundaries|::CASE_COUNT {
+                            match after_forwarding < |boundaries|::CASE_COUNT {
                                 true -> {
                                     $out_entry_index = |boundaries|::build_case(after_forwarding, request_buf, request_state, expected_buf, expected_state);
                                     $out_timeout_secs = 600u64;
@@ -72,7 +72,8 @@ public machine build_case_by_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public trait ComparisonTests {
@@ -87,7 +88,7 @@ public machine test_all_39_comparison_vectors()
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |stack_mod|::allocate_byte_arena(4194304u64) {
+    match |stack_mod|::allocate_byte_arena(4194304u64) {
         |stack_mod|::ByteArenaOutcome::Failed -> {
             crash Trap;
         },
@@ -96,14 +97,14 @@ public machine test_all_39_comparison_vectors()
             let req_buf: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
             let ok: bool8 = verify_loop(0u64, req_buf);
             |stack_mod|::release_byte_arena(move live);
-            transition ok {
+            match ok {
                 true -> {},
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
 
     machine verify_loop(
         index: u64,
@@ -113,7 +114,13 @@ public machine test_all_39_comparison_vectors()
         terminates by TOTAL_CASES - index {
         transition index < TOTAL_CASES {
             false -> true,
-            true -> {
+            true -> verify_loop_advance(index, req_buf)
+        }
+
+        machine verify_loop_advance(index: u64, req_buf: @mutable [u8]) -> bool8
+        requires index <= TOTAL_CASES
+        terminates by TOTAL_CASES - index
+            requires index < TOTAL_CASES {
                 mutable exp_buf: [u8; 128];
                 mutable req_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
@@ -135,7 +142,6 @@ public machine test_all_39_comparison_vectors()
                     true -> verify_loop(index + 1, req_buf)
                 }
             }
-        }
     }
 
     machine verify_unique_before(
@@ -147,14 +153,20 @@ public machine test_all_39_comparison_vectors()
         terminates by current_index - prior_index {
         transition prior_index < current_index {
             false -> true,
-            true -> {
+            true -> verify_unique_before_advance(current_index, current_name, prior_index)
+        }
+
+        machine verify_unique_before_advance(current_index: u64, current_name: @[u8], prior_index: u64) -> bool8
+        requires prior_index <= current_index
+        terminates by current_index - prior_index
+            requires prior_index < current_index {
                 let prior_name: @[u8] = case_name_at(prior_index);
-                transition slices_equal(current_name, prior_name) {
+                let selected_branch: bool8 = slices_equal(current_name, prior_name);
+                transition selected_branch {
                     true -> false,
                     false -> verify_unique_before(current_index, current_name, prior_index + 1)
                 }
             }
-        }
 
         machine slices_equal(
             left: @[u8],
@@ -174,13 +186,18 @@ public machine test_all_39_comparison_vectors()
                 terminates by left.length - index {
                 transition index < left.length {
                     false -> true,
-                    true -> {
+                    true -> compare_bytes_advance(left, right, index)
+                }
+
+                machine compare_bytes_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+                requires left.length == right.length && index <= left.length
+                terminates by left.length - index
+                    requires index < left.length {
                         transition left[index] == right[index] {
                             false -> false,
                             true -> compare_bytes(left, right, index + 1)
                         }
                     }
-                }
             }
         }
     }
@@ -188,21 +205,22 @@ public machine test_all_39_comparison_vectors()
     machine case_name_at(
         global_index: u64
     ) -> @[u8] {
-        transition global_index < |roots|::CASE_COUNT {
+        let outcome: @[u8] = match global_index < |roots|::CASE_COUNT {
             true -> |roots|::case_name(global_index),
             false -> {
                 let after_roots: u64 = global_index - |roots|::CASE_COUNT;
-                transition after_roots < |sessions|::CASE_COUNT {
+                match after_roots < |sessions|::CASE_COUNT {
                     true -> |sessions|::case_name(after_roots),
                     false -> {
                         let after_sessions: u64 = after_roots - |sessions|::CASE_COUNT;
-                        transition after_sessions < |forwarding|::CASE_COUNT {
+                        match after_sessions < |forwarding|::CASE_COUNT {
                             true -> |forwarding|::case_name(after_sessions),
                             false -> |boundaries|::case_name(after_sessions - |forwarding|::CASE_COUNT)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

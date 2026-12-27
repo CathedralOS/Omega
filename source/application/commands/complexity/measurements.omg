@@ -27,7 +27,8 @@ machine refuse(
     reason: @[u8]
 ) -> Outcome
     ensures result.written == 0u64
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("cannot compare measurements: ");
     |err|::ErrorConsole::write_line(reason);
     Outcome { ok: false, written: 0u64, review: false }
@@ -50,7 +51,8 @@ machine binary_error(
     reason: BinaryError
 ) -> Outcome
     ensures result.written == 0u64
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("cannot compare measurements: ");
     |err|::ErrorConsole::write(side);
     |err|::ErrorConsole::write(" ");
@@ -86,11 +88,12 @@ machine hash_chunks(
     requires remaining <= |measure|::MAX_BINARY_BYTES
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates? {
-    transition blocks? |pages|::read_chunk(file, chunk, remaining + 1u64) {
+    terminates?
+{
+    let outcome: BinaryResult = match blocks? |pages|::read_chunk(file, chunk, remaining + 1u64) {
         |fs|::IoResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Read },
         |fs|::IoResult::Ok { count } -> {
-            transition {
+            match {
                 count > remaining -> BinaryResult::Failed { reason: BinaryError::TooLarge },
                 count > chunk.length -> BinaryResult::Failed { reason: BinaryError::InvalidLength },
                 count == 0u64 -> {
@@ -103,7 +106,8 @@ machine hash_chunks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_open_binary(
@@ -112,11 +116,12 @@ machine hash_open_binary(
 ) -> BinaryResult
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition blocks? |fs|::Filesystem::metadata(file) {
+    terminates?
+{
+    let outcome: BinaryResult = match blocks? |fs|::Filesystem::metadata(file) {
         |fs|::MetadataResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Metadata },
         |fs|::MetadataResult::Ok { meta } -> {
-            transition {
+            match {
                 !|fs|::metadata_is_file(@meta) -> BinaryResult::Failed { reason: BinaryError::NotRegular },
                 meta.length > 0 && meta.length as u64 > |measure|::MAX_BINARY_BYTES -> BinaryResult::Failed { reason: BinaryError::TooLarge },
                 chunk.length == 0u64 -> BinaryResult::Failed { reason: BinaryError::NoStorage },
@@ -127,7 +132,8 @@ machine hash_open_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The hosted executable has no injected build-input digest. Identify
@@ -142,16 +148,18 @@ public machine compiler_identity(
 ) -> CompilerIdentity
     reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4096];
-    transition |argv|::ProcessEnvironmentReader::read_executable_path(@mutable path[..]) {
+    let outcome: CompilerIdentity = match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable path[..]) {
         |argv|::EnvironmentRead::Ok { length } if length > 0 && length <= path.length ->
             match blocks? hash_path(@path[..length], chunk) {
                 BinaryResult::Hashed { digest } -> CompilerIdentity::Known { digest: digest },
                 BinaryResult::Failed { .. } -> CompilerIdentity::Unavailable
             },
         _ -> CompilerIdentity::Unavailable
-    }
+    };
+    outcome
 }
 
 machine hash_path(
@@ -160,15 +168,17 @@ machine hash_path(
 ) -> BinaryResult
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition blocks? |pages|::open(path) {
+    terminates?
+{
+    let outcome: BinaryResult = match blocks? |pages|::open(path) {
         |fs|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
         |fs|::OpenResult::Ok { file } -> {
             let result: BinaryResult = blocks? hash_open_binary(file, chunk);
             _ = blocks? |fs|::Filesystem::close(file);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine hash_argument(
@@ -177,17 +187,19 @@ machine hash_argument(
 ) -> BinaryResult
     reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4096];
-    transition |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
+    let outcome: BinaryResult = match |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= path.length {
+            match length <= path.length {
                 false -> BinaryResult::Failed { reason: BinaryError::InvalidPath },
                 true -> blocks? hash_path(@path[..length], chunk)
             }
         },
         _ -> BinaryResult::Failed { reason: BinaryError::Argument }
-    }
+    };
+    outcome
 }
 
 machine compare(
@@ -201,14 +213,15 @@ machine compare(
     ensures result.written <= output.length
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition binaries {
+    terminates?
+{
+    let outcome: Outcome = match binaries {
         BinaryInputs::Declared -> summarize(text, identity_pool, identity, false, "", "", output, seen_cases),
         BinaryInputs::Verify { baseline, candidate } -> {
-            transition blocks? hash_argument(baseline, output) {
+            match blocks? hash_argument(baseline, output) {
                 BinaryResult::Failed { reason } -> binary_error("baseline", reason),
                 BinaryResult::Hashed { digest as previous } -> {
-                    transition blocks? hash_argument(candidate, output) {
+                    match blocks? hash_argument(candidate, output) {
                         BinaryResult::Failed { reason } -> binary_error("candidate", reason),
                         BinaryResult::Hashed { digest as current } ->
                             summarize(text, identity_pool, identity, true, @previous.bytes[..], @current.bytes[..], output, seen_cases)
@@ -216,7 +229,8 @@ machine compare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine summarize(
@@ -230,7 +244,8 @@ machine summarize(
     seen_cases: @mutable [|summary|::TextSpan]
 ) -> Outcome
     ensures result.written <= output.length
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let comparison: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
         text,
         identity_pool,
@@ -258,14 +273,16 @@ machine write_u64_reversed(
 ) -> u64
     requires position <= output.length
     ensures result >= position, result <= output.length
-    terminates by value {
-    transition value == 0u64 || position == output.length {
+    terminates by value
+{
+    let outcome: u64 = match value == 0u64 || position == output.length {
         true -> position,
         false -> {
             output[position] = (48u64 + (value % 10u64)) as u8;
             write_u64_reversed(output, position + 1u64, value / 10u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_bytes_in_place(
@@ -274,27 +291,29 @@ machine reverse_bytes_in_place(
     right: u64
 )
     requires left <= right, right < output.length
-    terminates by right - left {
-    transition left < right {
+    terminates by right - left
+{
+    match left < right {
         false -> {},
         true -> {
             let saved: u8 = output[left];
             output[left] = output[right];
             output[right] = saved;
-            transition left + 1u64 < right - 1u64 {
+            match left + 1u64 < right - 1u64 {
                 true -> reverse_bytes_in_place(output, left + 1u64, right - 1u64),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine format_u64_decimal(
     output: @mutable [u8],
     value: u64
 ) -> u64
-    ensures result <= output.length {
-    transition {
+    ensures result <= output.length
+{
+    let outcome: u64 = match {
         output.length == 0u64 -> 0u64,
         value == 0u64 -> {
             output[0u64] = 48u8;
@@ -308,13 +327,14 @@ machine format_u64_decimal(
             };
             count
         }
-    }
+    };
+    outcome
 }
 
 machine measurement_error_message(
     error: |measure|::MeasurementErrorKind
 ) -> @[u8] {
-    match error {
+    transition error {
         |measure|::MeasurementErrorKind::None -> "measurement comparison failed",
         |measure|::MeasurementErrorKind::FileTooLarge -> "measurement file exceeds 4 MiB",
         |measure|::MeasurementErrorKind::MissingHeader -> "missing measurement header; expected format\tomega-complexity-measurements-v2",
@@ -351,8 +371,9 @@ machine refuse_invalid_row(
     error_line: u64
 ) -> Outcome
     ensures result.written == 0u64
-    reaches |process|::StandardError {
-    transition error_line == 0u64 {
+    reaches |process|::StandardError
+{
+    let outcome: Outcome = match error_line == 0u64 {
         true -> refuse("invalid measurement row"),
         false -> {
             mutable digits: [u8; 20];
@@ -361,7 +382,8 @@ machine refuse_invalid_row(
             |err|::ErrorConsole::write_line(@digits[..length]);
             Outcome { ok: false, written: 0u64, review: false }
         }
-    }
+    };
+    outcome
 }
 
 machine refuse_comparison_error(
@@ -369,11 +391,13 @@ machine refuse_comparison_error(
     error_line: u64
 ) -> Outcome
     ensures result.written == 0u64
-    reaches |process|::StandardError {
-    match error {
+    reaches |process|::StandardError
+{
+    let outcome: Outcome = match error {
         |measure|::MeasurementErrorKind::InvalidMeasurementRow -> refuse_invalid_row(error_line),
         other -> refuse(measurement_error_message(other))
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -389,16 +413,17 @@ public machine read(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable path: [u8; 4096];
     let path_length: u64 = match |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
         |argv|::ArgumentRead::Ok { length } -> length,
         _ -> path.length + 1u64
     };
-    transition {
+    let outcome: Outcome = match {
         path_length == 0u64 || path_length > path.length -> refuse("invalid measurements path"),
         _ -> {
-            transition blocks? |pages|::read_prefix(@path[..path_length], |measure|::MAX_MEASUREMENT_BYTES + 1u64) {
+            match blocks? |pages|::read_prefix(@path[..path_length], |measure|::MAX_MEASUREMENT_BYTES + 1u64) {
                 |pages|::Result::Loaded { buffer, length } -> {
                     let storage: @[u8] = |pages|::as_slice(@buffer);
                     let result: Outcome = match {
@@ -413,5 +438,6 @@ public machine read(
                 |pages|::Result::OutOfMemory -> refuse("insufficient memory for measurements file")
             }
         }
-    }
+    };
+    outcome
 }

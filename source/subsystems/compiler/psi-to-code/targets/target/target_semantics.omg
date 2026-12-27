@@ -46,7 +46,7 @@ public data TargetEntryStackGuarantee [copy] {
 public machine projection_name(
     projection_id: u8
 ) -> @[u8] {
-    match projection_id {
+    transition projection_id {
         1u8 -> "TargetSemantics::guaranteed_entry_stack",
         _ -> ""
     }
@@ -55,7 +55,7 @@ public machine projection_name(
 public machine subject_name(
     subject_id: u8
 ) -> @[u8] {
-    match subject_id {
+    transition subject_id {
         1u8 -> "UefiX86_64",
         _ -> ""
     }
@@ -68,7 +68,7 @@ public machine close_address_model(
     profile: u8
 ) -> TargetAddressModel {
     let bits_opt: |tp|::OptU32 = |tp|::profile_address_bits(profile);
-    transition bits_opt.some && (bits_opt.value == 32u32 || bits_opt.value == 64u32) {
+    let outcome: TargetAddressModel = match bits_opt.some && (bits_opt.value == 32u32 || bits_opt.value == 64u32) {
         true -> {
             let carrier_bits: u16 = bits_opt.value as u16;
             let version: u32 = 1u32;
@@ -92,7 +92,8 @@ public machine close_address_model(
                 semantics_version: 0u32,
                 commitment: |af|::digest32_zero()
             }
-    }
+    };
+    outcome
 }
 
 machine observation_commitment(
@@ -133,7 +134,7 @@ public machine guaranteed_entry_stack_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     selected_profile: u8
 ) -> SymbolicTargetObservationApplication {
-    transition selected_profile != |tp|::PROFILE_UEFI_X64 {
+    let outcome: SymbolicTargetObservationApplication = match selected_profile != |tp|::PROFILE_UEFI_X64 {
         true ->
             SymbolicTargetObservationApplication {
                 ok: false,
@@ -157,7 +158,8 @@ public machine guaranteed_entry_stack_uefi_x64(
                 compatibility_commitment: commit
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine close_guaranteed_entry_stack_uefi_x64(
@@ -165,7 +167,7 @@ public machine close_guaranteed_entry_stack_uefi_x64(
     selected_profile: u8
 ) -> TargetEntryStackGuarantee {
     let app: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, selected_profile);
-    transition !app.ok {
+    let outcome: TargetEntryStackGuarantee = match !app.ok {
         true ->
             TargetEntryStackGuarantee {
                 ok: false,
@@ -192,13 +194,15 @@ public machine close_guaranteed_entry_stack_uefi_x64(
                 compatibility_commitment: commit
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_power_of_two_u64(
     value: u64
 ) -> bool8
-    ensures !result || value > 0u64 {
+    ensures !result || value > 0u64
+{
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -207,7 +211,7 @@ public machine guarantee_admits_demand(
     bytes: u64,
     alignment: u64
 ) -> bool8 {
-    transition guarantee.ok && is_power_of_two_u64(alignment) && is_power_of_two_u64(guarantee.required_alignment) {
+    let outcome: bool8 = match guarantee.ok && is_power_of_two_u64(alignment) && is_power_of_two_u64(guarantee.required_alignment) {
         true -> {
             let align_ok: bool8 = (guarantee.required_alignment % alignment) == 0u64;
             let reserve: u64 = guarantee.admission_reserve_bytes;
@@ -215,7 +219,8 @@ public machine guarantee_admits_demand(
             align_ok && reserve <= avail && bytes <= avail - reserve
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine application_eq(

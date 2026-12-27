@@ -1154,14 +1154,21 @@ impl<'a> Lowering<'a> {
                 *self.slot_mut(slot)? = Some(Bound::Home(place));
             }
         }
-        let mut statements = body.statements.iter();
-        while let Some(statement) = statements.next() {
+        let (prefix, forwarded) = body.split_forwarded_match();
+        let mut statements = body.statements.iter().enumerate();
+        while let Some((index, statement)) = statements.next() {
+            if let Some(value) = forwarded
+                && index == prefix.len()
+            {
+                self.complete_value(value)?;
+                break;
+            }
             let lowered = self.statement(statement)?;
             let Reached::Ended(call) = lowered else {
                 continue;
             };
             // Skip erased bindings and register declarations when finding unreachable statements.
-            let first = statements.find_map(|statement| match statement {
+            let first = statements.find_map(|(_, statement)| match statement {
                 Statement::Witness { .. } | Statement::AssemblyRegister { .. } => None,
                 Statement::Observe { value, .. }
                 | Statement::Bind { value, .. }

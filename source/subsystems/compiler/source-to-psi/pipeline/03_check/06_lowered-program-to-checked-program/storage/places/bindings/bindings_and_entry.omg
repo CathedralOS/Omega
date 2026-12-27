@@ -180,8 +180,9 @@ machine fixed_read_segments_step(
     index: u64
 ) -> FixedSegmentsResult
     requires index <= path.length
-    terminates by path.length - index {
-    match index < path.length {
+    terminates by path.length - index
+{
+    let outcome: FixedSegmentsResult = match index < path.length {
         false -> FixedSegmentsResult { valid: true, written: index },
         true ->
             match index < out.length {
@@ -211,7 +212,8 @@ machine fixed_read_segments_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `held.rs::extended` into a caller-owned buffer.
@@ -220,7 +222,7 @@ public machine extended_lineage(
     extra: @[PathSegment],
     out: @mutable [PathSegment]
 ) -> ExtendedLineageResult {
-    match base_len <= out.length && extra.length <= out.length - base_len {
+    transition base_len <= out.length && extra.length <= out.length - base_len {
         false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
         true -> extended_lineage_step(base_len, extra, out, 0u64)
     }
@@ -233,8 +235,9 @@ machine extended_lineage_step(
     index: u64
 ) -> ExtendedLineageResult
     requires base_len <= out.length && extra.length <= out.length - base_len && index <= extra.length
-    terminates by extra.length - index {
-    match index < extra.length {
+    terminates by extra.length - index
+{
+    let outcome: ExtendedLineageResult = match index < extra.length {
         false -> ExtendedLineageResult { status: BIND_OK, total_len: base_len + extra.length },
         true ->
             match is_canonical_segment_kind(extra[index].kind) {
@@ -244,7 +247,8 @@ machine extended_lineage_step(
                     extended_lineage_step(base_len, extra, out, index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `held.rs::beneath`: data clause root must equal `self_place`.
@@ -255,7 +259,7 @@ public machine beneath_self_place(
     extra: @[PathSegment],
     out: @mutable [PathSegment]
 ) -> ExtendedLineageResult {
-    match root == self_place {
+    transition root == self_place {
         false -> ExtendedLineageResult { status: BIND_REFUSED, total_len: base_len },
         true -> extended_lineage(base_len, extra, out)
     }
@@ -275,15 +279,17 @@ machine position_of_case_step(
     index: u64
 ) -> u64
     requires index <= cases.length
-    terminates by cases.length - index {
-    match index < cases.length {
+    terminates by cases.length - index
+{
+    let outcome: u64 = match index < cases.length {
         false -> NOT_FOUND,
         true ->
             match cases[index] == target_case {
                 true -> index,
                 false -> position_of_case_step(cases, target_case, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `held.rs::clause_input`.
@@ -302,8 +308,9 @@ machine clause_input_step(
     index: u64
 ) -> ObservationOutcome
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: ObservationOutcome = match index < rows.length {
         false -> ObservationOutcome {
                 status: BIND_REFUSED,
                 value_id: 0u64,
@@ -332,7 +339,8 @@ machine clause_input_step(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `entry.rs::AtEntry::observation`.
@@ -344,7 +352,7 @@ public machine at_entry_observation(
     entry_value_type: ScalarTypeDesc,
     expected_type: ScalarTypeDesc
 ) -> ObservationOutcome {
-    match root_kind == ROOT_PARAMETER && is_scalar_shape {
+    let outcome: ObservationOutcome = match root_kind == ROOT_PARAMETER && is_scalar_shape {
         false -> ObservationOutcome {
                 status: BIND_REFUSED,
                 value_id: 0u64,
@@ -380,7 +388,8 @@ public machine at_entry_observation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `entry.rs::AtEntry::structural_read` dispatch policy.
@@ -395,7 +404,7 @@ public machine at_entry_structural_read_policy(
         false -> false,
         true -> path[path.length - 1u64].kind == PROJ_ALIGNMENT
     };
-    match ends_with_alignment {
+    let outcome: u64 = match ends_with_alignment {
         true -> ENTRY_READ_ALIGNMENT,
         false ->
             match indexed_status == BIND_REFUSED {
@@ -426,7 +435,8 @@ public machine at_entry_structural_read_policy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Lookup in `(place_id, case_id)` entry-case table (mirrors `case_name`).
@@ -445,15 +455,17 @@ machine lookup_case_name_step(
     index: u64
 ) -> CaseAnswer
     requires index <= names.length
-    terminates by names.length - index {
-    match index < names.length {
+    terminates by names.length - index
+{
+    let outcome: CaseAnswer = match index < names.length {
         false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
         true ->
             match names[index].place_id == place_id && names[index].case_id == case_id {
                 true -> CaseAnswer { kind: CASE_NAMED, value_id: names[index].bool_value_id },
                 false -> lookup_case_name_step(names, place_id, case_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `held.rs::Held::case_at`.
@@ -467,7 +479,7 @@ public machine held_case_at(
     other_excluded_mask: u64,
     boundary_names: @[EntryCaseName]
 ) -> CaseAnswer {
-    match primary.reached_kind == REACHED_CASE {
+    let outcome: CaseAnswer = match primary.reached_kind == REACHED_CASE {
         true ->
             match primary.selected_case == target_case {
                 true -> CaseAnswer { kind: CASE_HOLDS_TRUE, value_id: 0u64 },
@@ -478,7 +490,8 @@ public machine held_case_at(
                 true -> lookup_case_name(boundary_names, primary.named_place, target_case),
                 false -> held_case_exclusion(fallback_no_case_edges, declared_cases, target_case, target_excluded, other_excluded_mask, boundary_names)
             }
-    }
+    };
+    outcome
 }
 
 machine held_case_exclusion(
@@ -490,7 +503,7 @@ machine held_case_exclusion(
     boundary_names: @[EntryCaseName]
 ) -> CaseAnswer {
     let target_pos: u64 = position_of_case(declared_cases, target_case);
-    match target_pos == NOT_FOUND {
+    let outcome: CaseAnswer = match target_pos == NOT_FOUND {
         true -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
         false ->
             match target_excluded {
@@ -505,7 +518,8 @@ machine held_case_exclusion(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_other_cases_excluded(
@@ -515,8 +529,9 @@ machine all_other_cases_excluded(
     index: u64
 ) -> bool8
     requires index <= declared_cases.length
-    terminates by declared_cases.length - index {
-    match index < declared_cases.length {
+    terminates by declared_cases.length - index
+{
+    let outcome: bool8 = match index < declared_cases.length {
         false -> true,
         true ->
             match declared_cases[index] == target_case {
@@ -527,7 +542,8 @@ machine all_other_cases_excluded(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `held.rs::Held::observation` scalar carrier compatibility & exact-cast rule.
@@ -539,7 +555,7 @@ public machine held_observation_recast_check(
     expected_type: ScalarTypeDesc,
     allow_recast_bounds: bool8
 ) -> ObservationOutcome {
-    match declared_shape_matches {
+    let outcome: ObservationOutcome = match declared_shape_matches {
         false -> ObservationOutcome {
                 status: BIND_REFUSED,
                 value_id: 0u64,
@@ -591,5 +607,6 @@ public machine held_observation_recast_check(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

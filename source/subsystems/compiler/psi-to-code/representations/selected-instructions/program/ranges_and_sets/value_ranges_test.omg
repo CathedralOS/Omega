@@ -21,7 +21,8 @@ public trait ValueRangesTests {
 public data ValueRangesTestFn = machine(bufs: @mutable ValueRangesTestBufs) crashes? Trap;
 
 public machine with_value_ranges_bufs<const Test: ValueRangesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ValueRangesTestBufs;
     Test(@mutable bufs);
 }
@@ -29,7 +30,8 @@ public machine with_value_ranges_bufs<const Test: ValueRangesTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -39,7 +41,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -55,7 +58,8 @@ public machine test_selected_value_ranges_lookup_intersection_and_function_verif
     bufs: @mutable ValueRangesTestBufs
 )
     satisfies ValueRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two dense virtual registers (0, 1) and one dense block (0).
     bufs.virtual_register_ids[0u64] = 0u32;
     bufs.virtual_register_ids[1u64] = 1u32;
@@ -154,7 +158,8 @@ public machine test_selected_value_ranges_rejects_corrupt_tables_and_non_dense_r
     bufs: @mutable ValueRangesTestBufs
 )
     satisfies ValueRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Negative: unsorted register keys.
     bufs.register_ranges[0u64] = |vr|::RegisterRangeEntry { register: 1u32, range: make_range(0i64, 10i64) };
     bufs.register_ranges[1u64] = |vr|::RegisterRangeEntry { register: 0u32, range: make_range(0i64, 10i64) };
@@ -225,7 +230,8 @@ machine fill_dense_value_ranges(
     count: u64
 )
     requires count <= reg_ranges.length && count <= vreg_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx {
+    terminates by count - idx
+{
     match idx < count {
         false -> {},
         true -> {
@@ -234,7 +240,7 @@ machine fill_dense_value_ranges(
             vreg_ids[idx] = idx as u32;
             fill_dense_value_ranges(reg_ranges, vreg_ids, idx + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_sparse_vregs_and_ranges(
@@ -245,7 +251,8 @@ machine fill_sparse_vregs_and_ranges(
     reverse_vregs: bool8
 )
     requires count <= reg_ranges.length && count <= vreg_ids.length && idx <= count && count <= 1024u64
-    terminates by count - idx {
+    terminates by count - idx
+{
     match idx < count {
         false -> {},
         true -> {
@@ -258,7 +265,7 @@ machine fill_sparse_vregs_and_ranges(
             vreg_ids[idx] = vreg_val;
             fill_sparse_vregs_and_ranges(reg_ranges, vreg_ids, idx + 1u64, count, reverse_vregs)
         }
-    }
+    };
 }
 
 machine fill_large_block_refinements(
@@ -270,7 +277,8 @@ machine fill_large_block_refinements(
 )
     requires block_count <= block_ids.length && block_count + 1u64 <= block_offsets.length && block_count * 2u64 <= block_entries.length
     requires blk <= block_count && block_count <= 256u64
-    terminates by block_count - blk {
+    terminates by block_count - blk
+{
     match blk < block_count {
         false -> {
             block_offsets[block_count] = (block_count * 2u64) as u32;
@@ -289,14 +297,15 @@ machine fill_large_block_refinements(
             };
             fill_large_block_refinements(block_ids, block_offsets, block_entries, blk + 1u64, block_count)
         }
-    }
+    };
 }
 
 public machine test_selected_value_ranges_unbounded_slices_above_caps(
     bufs: @mutable ValueRangesTestBufs
 )
     satisfies ValueRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 80 registers (> 64), 40 blocks (> 32), 80 block refinements (> 64).
     mutable reg_ranges: [|vr|::RegisterRangeEntry; 80];
     mutable vreg_ids: [u32; 80];

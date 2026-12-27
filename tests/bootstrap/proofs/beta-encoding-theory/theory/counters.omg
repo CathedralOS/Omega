@@ -37,7 +37,7 @@ public machine successor_case_count(
 public machine successor_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "zero",
         1 -> "varied",
         2 -> "carry_1",
@@ -64,7 +64,7 @@ public machine successor_name(
 public machine successor_carries(
     index: u64
 ) -> u64 {
-    match index {
+    transition index {
         0 -> 0,
         1 -> 0,
         2 -> 1,
@@ -92,7 +92,7 @@ public machine successor_input_byte(
     index: u64,
     slot: u64
 ) -> u64 {
-    match index {
+    let outcome: u64 = match index {
         0 -> 0,
         1 ->
             match slot {
@@ -293,7 +293,8 @@ public machine successor_input_byte(
             },
         18 -> 255,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine successor_expected_byte(
@@ -307,14 +308,15 @@ public machine successor_expected_byte(
         true -> raw_orig,
         false -> 0
     };
-    match slot < carries {
+    let outcome: u64 = match slot < carries {
         true -> 0,
         false ->
             match slot == carries {
                 true -> (orig + 1) % 256,
                 false -> orig
             }
-    }
+    };
+    outcome
 }
 
 public machine build_successor_rows(
@@ -408,19 +410,36 @@ public machine build_successor_rows(
         terminates by 8 - slot {
         transition slot < 8 {
             false -> {},
-            true -> {
+            true -> fill_input_terms_advance(rows, byte_inputs, slot, out_terms)
+        }
+
+        machine fill_input_terms_advance(rows: @mutable |literal_rows|::LiteralRows, byte_inputs: @[u64], slot: u64, out_terms: @mutable [u32; 8])
+        requires byte_inputs.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8 {
                 let byte_value: u64 = byte_inputs[slot];
                 transition byte_value < 256 {
-                    false -> {
+                    false -> fill_input_terms_step_2(rows, byte_inputs, slot, byte_value),
+                    true -> fill_input_terms_step_3(rows, byte_inputs, slot, out_terms, byte_value)
+                }
+
+                machine fill_input_terms_step_2(rows: @mutable |literal_rows|::LiteralRows, byte_inputs: @[u64], slot: u64, byte_value: u64)
+        requires byte_inputs.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires byte_value >= 256 {
                         rows.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine fill_input_terms_step_3(rows: @mutable |literal_rows|::LiteralRows, byte_inputs: @[u64], slot: u64, out_terms: @mutable [u32; 8], byte_value: u64)
+        requires byte_inputs.length == 8 && slot <= 8
+        terminates by 8 - slot
+            requires slot < 8
+                    requires byte_value < 256 {
                         out_terms[slot] = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
                         fill_input_terms(rows, byte_inputs, slot + 1, out_terms)
                     }
-                }
             }
-        }
     }
 
     machine step_positions(
@@ -438,7 +457,13 @@ public machine build_successor_rows(
         terminates by step_limit - position {
         transition position < step_limit {
             false -> chain,
-            true -> {
+            true -> step_positions_advance(rows, position, step_limit, carries, current_values, inputs, current, chain, markers)
+        }
+
+        machine step_positions_advance(rows: @mutable |literal_rows|::LiteralRows, position: u64, step_limit: u64, carries: u64, current_values: @mutable [u64; 8], inputs: @mutable [u32; 8], current: u32, chain: u32, markers: @mutable SuccessorMarkers) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position
+            requires position < step_limit {
                 let cond: u32 = |literal_rows|::intern_term1(rows, 2u32, 26u32, inputs[position]);
                 let inc: u32 = |literal_rows|::intern_term1(rows, 2u32, 25u32, inputs[position]);
                 mutable next_children: [u32; 8] = [
@@ -486,11 +511,26 @@ public machine build_successor_rows(
                 let unfold: u32 = |literal_rows|::append_proof1(rows, 5u32, current, choice, 1u32);
                 let byte_value: u64 = current_values[position];
                 transition byte_value <= 255 {
-                    false -> {
+                    false -> step_positions_step_2(rows, position, step_limit, carries, chain, byte_value),
+                    true -> step_positions_step_3(rows, position, step_limit, carries, current_values, inputs, current, chain, markers, byte_value, unfold, selected, normalized, bool_term, is_carry, choice, fallback, carried, succ_term, pend_word, inc, cond)
+                }
+
+                machine step_positions_step_2(rows: @mutable |literal_rows|::LiteralRows, position: u64, step_limit: u64, carries: u64, chain: u32, byte_value: u64) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position
+            requires position < step_limit
+                    requires byte_value > 255 {
                         rows.overflow = true;
                         chain
-                    },
-                    true -> {
+                    }
+
+                machine step_positions_step_3(rows: @mutable |literal_rows|::LiteralRows, position: u64, step_limit: u64, carries: u64, current_values: @mutable [u64; 8], inputs: @mutable [u32; 8], current: u32, chain: u32, markers: @mutable SuccessorMarkers, byte_value: u64, unfold: u32, selected: u32, normalized: u32, bool_term: u32, is_carry: bool8, choice: u32, fallback: u32, initial_carried: [u32; 8], succ_term: u32, pend_word: u32, inc: u32, cond: u32) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position
+            requires position < step_limit
+                    requires byte_value <= 255 {
+                    mutable carried: [u32; 8] = initial_carried;
+
                         let pred: u32 = |literal_rows|::append_proof1(rows, 5u32, cond, bool_term, (byte_value + 1) as u32);
                         let succ_ref: u32 = |literal_rows|::append_proof0(rows, 1u32, succ_term, succ_term);
                         let fall_ref: u32 = |literal_rows|::append_proof0(rows, 1u32, fallback, fallback);
@@ -514,11 +554,28 @@ public machine build_successor_rows(
                             false -> 8
                         };
                         transition markers.work <= 16777216 {
-                            false -> {
+                            false -> step_positions_step_4(rows, position, step_limit, carries, markers, byte_value, next_chain),
+                            true -> step_positions_step_5(rows, position, step_limit, carries, current_values, inputs, current, markers, byte_value, selected, normalized, is_carry, choice, fallback, pend_word, inc, choose_cost, helper_cost, next_chain, sel, cong, succ_ref, pred, carried)
+                        }
+
+                        machine step_positions_step_4(rows: @mutable |literal_rows|::LiteralRows, position: u64, step_limit: u64, carries: u64, markers: @mutable SuccessorMarkers, byte_value: u64, next_chain: u32) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position
+            requires position < step_limit
+                    requires byte_value <= 255
+                            requires markers.work > 16777216 {
                                 rows.overflow = true;
                                 next_chain
-                            },
-                            true -> {
+                            }
+
+                        machine step_positions_step_5(rows: @mutable |literal_rows|::LiteralRows, position: u64, step_limit: u64, carries: u64, current_values: @mutable [u64; 8], inputs: @mutable [u32; 8], current: u32, markers: @mutable SuccessorMarkers, byte_value: u64, selected: u32, normalized: u32, is_carry: bool8, choice: u32, fallback: u32, pend_word: u32, inc: u32, choose_cost: u64, helper_cost: u64, next_chain: u32, sel: u32, cong: u32, succ_ref: u32, pred: u32, initial_carried: [u32; 8]) -> u32
+        requires position <= step_limit && step_limit <= 8 && carries <= 8
+        terminates by step_limit - position
+            requires position < step_limit
+                    requires byte_value <= 255
+                            requires markers.work <= 16777216 {
+                            mutable carried: [u32; 8] = initial_carried;
+
                                 markers.work = markers.work + helper_cost + byte_value + 6 + 6 + 16 + choose_cost + 14 + 7;
                                 markers.choice = choice;
                                 markers.normalized = normalized;
@@ -550,11 +607,8 @@ public machine build_successor_rows(
                                 };
                                 step_positions(rows, position + 1, step_limit, carries, current_values, inputs, next_current, next_chain, markers)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine finish_expected(
@@ -571,7 +625,7 @@ public machine build_successor_rows(
         requires carries < 8 && expected.length == 8 && current_values.length == 8 && inputs.length == 8 {
         let expected_byte: u64 = expected[carries];
         let current_byte: u64 = current_values[carries];
-        transition expected_byte < 256 && current_byte <= 255 {
+        match expected_byte < 256 && current_byte <= 255 {
             false -> {
                 rows.overflow = true;
             },
@@ -598,7 +652,7 @@ public machine build_successor_rows(
                 let value_congruence: u32 = |literal_rows|::append_proof2(rows, 4u32, markers.selected, out_term, 1u32, word_cong);
                 _ = |literal_rows|::append_proof2(rows, 3u32, pub_term, out_term, chain, value_congruence);
 
-                transition markers.work <= 16777216 {
+                match markers.work <= 16777216 {
                     false -> {
                         rows.overflow = true;
                     },
@@ -611,7 +665,7 @@ public machine build_successor_rows(
                     }
                 }
             }
-        }
+        };
 
         machine fill_word_premises(
             rows: @mutable |literal_rows|::LiteralRows,
@@ -625,14 +679,19 @@ public machine build_successor_rows(
             terminates by 8 - slot {
             transition slot < 8 {
                 false -> {},
-                true -> {
+                true -> fill_word_premises_advance(rows, slot, carries, inputs, inc_proof, premises)
+            }
+
+            machine fill_word_premises_advance(rows: @mutable |literal_rows|::LiteralRows, slot: u64, carries: u64, inputs: @[u32], inc_proof: u32, premises: @mutable [u32; 9])
+            requires slot <= 8 && carries < 8 && inputs.length == 8
+            terminates by 8 - slot
+                requires slot < 8 {
                     premises[1 + slot] = match slot == carries {
                         true -> inc_proof,
                         false -> |literal_rows|::append_proof0(rows, 1u32, inputs[slot], inputs[slot])
                     };
                     fill_word_premises(rows, slot + 1, carries, inputs, inc_proof, premises)
                 }
-            }
         }
     }
 }
@@ -725,7 +784,7 @@ public machine build_counters_case(
         let proof_start: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
         |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-        transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok {
+        match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
@@ -735,7 +794,7 @@ public machine build_counters_case(
                     false -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 128u64, work_acc),
                     true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, proof_start + (127 * 20) + 16, 0u64, 0u64)
                 }
-        }
+        };
 
         machine fill_byte_rows(
             rows: @mutable |literal_rows|::LiteralRows,
@@ -750,7 +809,13 @@ public machine build_counters_case(
             terminates by 128 - offset {
             transition offset < 128 {
                 false -> {},
-                true -> {
+                true -> fill_byte_rows_advance(rows, fn_id, lower, offset, last_left, last_right, work_acc)
+            }
+
+            machine fill_byte_rows_advance(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, lower: u64, offset: u64, last_left: @mutable u32, last_right: @mutable u32, work_acc: @mutable u64)
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset
+                requires offset < 128 {
                     let value: u64 = lower + offset;
                     let source_term: u32 = |literal_rows|::intern_term0(rows, 1u32, (value + 1) as u32);
                     let target_ctor: u32 = match fn_id == 25 {
@@ -763,27 +828,48 @@ public machine build_counters_case(
                     };
                     let target_term: u32 = |literal_rows|::intern_term0(rows, 1u32, target_ctor);
                     transition fn_id == 25 || fn_id == 26 {
-                        false -> {
+                        false -> fill_byte_rows_step_2(rows, lower, offset),
+                        true -> fill_byte_rows_step_3(rows, fn_id, lower, offset, last_left, last_right, work_acc, target_term, source_term, value)
+                    }
+
+                    machine fill_byte_rows_step_2(rows: @mutable |literal_rows|::LiteralRows, lower: u64, offset: u64)
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset
+                requires offset < 128 {
                             rows.overflow = true;
-                        },
-                        true -> {
+                        }
+
+                    machine fill_byte_rows_step_3(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, lower: u64, offset: u64, last_left: @mutable u32, last_right: @mutable u32, work_acc: @mutable u64, target_term: u32, source_term: u32, value: u64)
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset
+                requires offset < 128 {
                             let left: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id as u32, source_term);
                             _ = |literal_rows|::append_proof1(rows, 5u32, left, target_term, (value + 1) as u32);
                             $last_left = left;
                             $last_right = target_term;
                             transition $work_acc <= 16777216 {
-                                false -> {
+                                false -> fill_byte_rows_step_4(rows, lower, offset, work_acc),
+                                true -> fill_byte_rows_step_5(rows, fn_id, lower, offset, last_left, last_right, work_acc, value)
+                            }
+
+                            machine fill_byte_rows_step_4(rows: @mutable |literal_rows|::LiteralRows, lower: u64, offset: u64, work_acc: @mutable u64)
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset
+                requires offset < 128
+                                requires $work_acc > 16777216 {
                                     rows.overflow = true;
-                                },
-                                true -> {
+                                }
+
+                            machine fill_byte_rows_step_5(rows: @mutable |literal_rows|::LiteralRows, fn_id: u64, lower: u64, offset: u64, last_left: @mutable u32, last_right: @mutable u32, work_acc: @mutable u64, value: u64)
+            requires offset <= 128 && lower <= 128
+            terminates by 128 - offset
+                requires offset < 128
+                                requires $work_acc <= 16777216 {
                                     $work_acc = $work_acc + value + 6;
                                     fill_byte_rows(rows, fn_id, lower, offset + 1, last_left, last_right, work_acc)
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
 
         machine replace_proof_last(
@@ -793,7 +879,7 @@ public machine build_counters_case(
             w2: u32,
             w3: u32
         ) {
-            transition rows.proof_count > 0 && rows.proof_count <= |literal_rows|::LIT_MAX_PROOFS {
+            match rows.proof_count > 0 && rows.proof_count <= |literal_rows|::LIT_MAX_PROOFS {
                 false -> {
                     rows.overflow = true;
                 },
@@ -801,7 +887,7 @@ public machine build_counters_case(
                     let index: u64 = rows.proof_count - 1;
                     let offset: u64 = rows.proof_offsets[index] as u64;
                     let length: u64 = rows.proof_lengths[index] as u64;
-                    transition length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                    match length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
                         false -> {
                             rows.overflow = true;
                         },
@@ -813,7 +899,7 @@ public machine build_counters_case(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -826,13 +912,13 @@ public machine build_counters_case(
         expected_state: @mutable |wire_mod|::ByteBufferState
     ) {
         // Map global index 8..54 -> (succ_idx, mut_kind 0=positive, 1..=12=mutations).
-        transition index >= 8 && index < COUNTERS_CASE_COUNT {
+        match index >= 8 && index < COUNTERS_CASE_COUNT {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
             },
             true -> run_valid_successor_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
-        }
+        };
 
         machine run_valid_successor_case(
             index: u64,
@@ -881,7 +967,7 @@ public machine build_counters_case(
             mutable expected: [u64; 8];
             fill_succ_arrays(succ_idx, 0, @mutable values, @mutable expected);
             let carries: u64 = successor_carries(succ_idx);
-            transition carries <= 8 {
+            match carries <= 8 {
                 false -> {
                     request_state.overflow = true;
                     expected_state.overflow = true;
@@ -938,7 +1024,7 @@ public machine build_counters_case(
                     let proof_start: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
                     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-                    transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && offset_ok {
+                    match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && offset_ok {
                         false -> {
                             request_state.overflow = true;
                             expected_state.overflow = true;
@@ -959,7 +1045,7 @@ public machine build_counters_case(
                             }
                     }
                 }
-            }
+            };
         }
 
         machine fill_succ_arrays(
@@ -972,12 +1058,17 @@ public machine build_counters_case(
             terminates by 8 - slot {
             transition slot < 8 {
                 false -> {},
-                true -> {
+                true -> fill_succ_arrays_advance(succ_idx, slot, values, expected)
+            }
+
+            machine fill_succ_arrays_advance(succ_idx: u64, slot: u64, values: @mutable [u64; 8], expected: @mutable [u64; 8])
+            requires succ_idx < 19 && slot <= 8
+            terminates by 8 - slot
+                requires slot < 8 {
                     values[slot] = successor_input_byte(succ_idx, slot);
                     expected[slot] = successor_expected_byte(succ_idx, slot);
                     fill_succ_arrays(succ_idx, slot + 1, values, expected)
                 }
-            }
         }
 
         machine proof_prefix_bytes(
@@ -990,17 +1081,28 @@ public machine build_counters_case(
             terminates by end_count - index {
             transition index < end_count {
                 false -> accum,
-                true -> {
+                true -> proof_prefix_bytes_advance(rows, end_count, index, accum)
+            }
+
+            machine proof_prefix_bytes_advance(rows: @mutable |literal_rows|::LiteralRows, end_count: u64, index: u64, accum: u64) -> u64
+            requires index <= end_count && end_count <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by end_count - index
+                requires index < end_count {
                     let words: u64 = rows.proof_lengths[index] as u64;
                     transition words <= 4096 && accum <= 16777216 {
-                        false -> {
-                            rows.overflow = true;
-                            0
-                        },
+                        false -> proof_prefix_bytes_step_2(rows, end_count, index, accum, words),
                         true -> proof_prefix_bytes(rows, end_count, index + 1, accum + 4 + (words * 4))
                     }
+
+                    machine proof_prefix_bytes_step_2(rows: @mutable |literal_rows|::LiteralRows, end_count: u64, index: u64, accum: u64, words: u64) -> u64
+            requires index <= end_count && end_count <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by end_count - index
+                requires index < end_count
+                        requires !(words <= 4096 && accum <= 16777216) {
+                            rows.overflow = true;
+                            0
+                        }
                 }
-            }
         }
 
         machine replace_proof_row(
@@ -1021,7 +1123,7 @@ public machine build_counters_case(
             // ONLY depends on proofs BEFORE proof_1based - 1, AND write_proofs_into_certificate
             // reads proof_offsets / proof_lengths! So if new len <= old len, in-place shrink works;
             // here every replacement has new len <= old len (3<=7, 3<=4, 4<=4, 5<=5, 7<=7)!
-            transition proof_1based >= 1 && proof_1based <= rows.proof_count && proof_1based <= |literal_rows|::LIT_MAX_PROOFS && fields.length >= 3 {
+            let outcome: u64 = match proof_1based >= 1 && proof_1based <= rows.proof_count && proof_1based <= |literal_rows|::LIT_MAX_PROOFS && fields.length >= 3 {
                 false -> {
                     rows.overflow = true;
                     0
@@ -1030,9 +1132,9 @@ public machine build_counters_case(
                     let index: u64 = proof_1based - 1;
                     let offset: u64 = rows.proof_offsets[index] as u64;
                     let old_len: u64 = rows.proof_lengths[index] as u64;
-                    transition fields.length <= old_len {
+                    match fields.length <= old_len {
                         true -> {
-                            transition offset <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= 32768 && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - offset {
+                            match offset <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= 32768 && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - offset {
                                 false -> {
                                     rows.overflow = true;
                                     0
@@ -1046,7 +1148,7 @@ public machine build_counters_case(
                         },
                         false -> {
                             let new_off: u64 = rows.proof_words_used;
-                            transition new_off <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - new_off {
+                            match new_off <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - new_off {
                                 false -> {
                                     rows.overflow = true;
                                     0
@@ -1062,7 +1164,8 @@ public machine build_counters_case(
                         }
                     }
                 }
-            }
+            };
+            outcome
 
             machine copy_new_words(
                 rows: @mutable |literal_rows|::LiteralRows,
@@ -1074,11 +1177,16 @@ public machine build_counters_case(
                 terminates by fields.length - position {
                 transition position < fields.length {
                     false -> {},
-                    true -> {
+                    true -> copy_new_words_advance(rows, base, fields, position)
+                }
+
+                machine copy_new_words_advance(rows: @mutable |literal_rows|::LiteralRows, base: u64, fields: @[u32], position: u64)
+                requires base <= |literal_rows|::LIT_MAX_PROOF_WORDS && fields.length <= |literal_rows|::LIT_MAX_PROOF_WORDS - base && position <= fields.length
+                terminates by fields.length - position
+                    requires position < fields.length {
                         rows.proof_words[base + position] = fields[position];
                         copy_new_words(rows, base, fields, position + 1)
                     }
-                }
             }
         }
 
@@ -1092,7 +1200,7 @@ public machine build_counters_case(
             markers: SuccessorMarkers
         ) -> MutationCoord
             requires values.length == 8 && expected.length == 8 {
-            match mut_kind {
+            let outcome: MutationCoord = match mut_kind {
                 0 -> MutationCoord { byte_offset: 0, code: 0 },
                 1 -> {
                     let clause_number: u32 = match carries == 8 {
@@ -1101,7 +1209,7 @@ public machine build_counters_case(
                     };
                     let rec: [u32; 4] = [5u32, markers.choice, markers.selected, clause_number];
                     let prefix: u64 = replace_proof_row(rows, markers.selection as u64, @rec[..]);
-                    transition prefix <= 16777216 {
+                    match prefix <= 16777216 {
                         true -> MutationCoord { byte_offset: prefix + 16, code: 10 },
                         false -> {
                             rows.overflow = true;
@@ -1113,7 +1221,7 @@ public machine build_counters_case(
                     let sr: u32 = markers.success_reflexive;
                     let rec: [u32; 7] = [4u32, markers.choice, markers.normalized, 3u32, sr, sr, sr];
                     let prefix: u64 = replace_proof_row(rows, markers.congruence as u64, @rec[..]);
-                    transition prefix <= 16777216 {
+                    match prefix <= 16777216 {
                         true -> MutationCoord { byte_offset: prefix + 20, code: 12 },
                         false -> {
                             rows.overflow = true;
@@ -1124,7 +1232,7 @@ public machine build_counters_case(
                 3 -> {
                     let rec: [u32; 3] = [1u32, markers.choice, markers.normalized];
                     let prefix: u64 = replace_proof_row(rows, markers.congruence as u64, @rec[..]);
-                    transition prefix <= 16777216 {
+                    match prefix <= 16777216 {
                         true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
                         false -> {
                             rows.overflow = true;
@@ -1141,7 +1249,7 @@ public machine build_counters_case(
                             let wrapped: u32 = |literal_rows|::intern_term1(rows, 1u32, 281u32, zero_word);
                             let rec: [u32; 4] = [5u32, markers.normalized, wrapped, 2u32];
                             let prefix: u64 = replace_proof_row(rows, markers.selection as u64, @rec[..]);
-                            transition prefix <= 16777216 {
+                            match prefix <= 16777216 {
                                 true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
                                 false -> {
                                     rows.overflow = true;
@@ -1152,7 +1260,7 @@ public machine build_counters_case(
                         true -> {
                             let rec: [u32; 3] = [1u32, markers.increment_term, markers.incremented_term];
                             let prefix: u64 = replace_proof_row(rows, markers.increment_proof as u64, @rec[..]);
-                            transition prefix <= 16777216 {
+                            match prefix <= 16777216 {
                                 true -> MutationCoord { byte_offset: prefix + 12, code: 12 },
                                 false -> {
                                     rows.overflow = true;
@@ -1181,7 +1289,7 @@ public machine build_counters_case(
                                 markers.word_congruence
                             ];
                             let prefix: u64 = replace_proof_row(rows, (markers.word_congruence as u64) + 1, @rec[..]);
-                            transition prefix <= 16777216 {
+                            match prefix <= 16777216 {
                                 true -> MutationCoord { byte_offset: prefix + 20, code: 12 },
                                 false -> {
                                     rows.overflow = true;
@@ -1190,7 +1298,8 @@ public machine build_counters_case(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine build_wrong_word_terms(
@@ -1206,7 +1315,13 @@ public machine build_counters_case(
             terminates by 8 - position {
             transition position < 8 {
                 false -> {},
-                true -> {
+                true -> build_wrong_word_terms_advance(rows, mut_slot, carries, values, expected, position, out_terms)
+            }
+
+            machine build_wrong_word_terms_advance(rows: @mutable |literal_rows|::LiteralRows, mut_slot: u64, carries: u64, values: @[u64], expected: @[u64], position: u64, out_terms: @mutable [u32; 8])
+            requires position <= 8 && values.length == 8 && expected.length == 8
+            terminates by 8 - position
+                requires position < 8 {
                     let byte_value: u64 = match position == mut_slot {
                         true ->
                             match position <= carries {
@@ -1216,16 +1331,27 @@ public machine build_counters_case(
                         false -> expected[position]
                     };
                     transition byte_value < 256 {
-                        false -> {
+                        false -> build_wrong_word_terms_step_2(rows, values, expected, position, byte_value),
+                        true -> build_wrong_word_terms_step_3(rows, mut_slot, carries, values, expected, position, out_terms, byte_value)
+                    }
+
+                    machine build_wrong_word_terms_step_2(rows: @mutable |literal_rows|::LiteralRows, values: @[u64], expected: @[u64], position: u64, byte_value: u64)
+            requires position <= 8 && values.length == 8 && expected.length == 8
+            terminates by 8 - position
+                requires position < 8
+                        requires byte_value >= 256 {
                             rows.overflow = true;
-                        },
-                        true -> {
+                        }
+
+                    machine build_wrong_word_terms_step_3(rows: @mutable |literal_rows|::LiteralRows, mut_slot: u64, carries: u64, values: @[u64], expected: @[u64], position: u64, out_terms: @mutable [u32; 8], byte_value: u64)
+            requires position <= 8 && values.length == 8 && expected.length == 8
+            terminates by 8 - position
+                requires position < 8
+                        requires byte_value < 256 {
                             out_terms[position] = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
                             build_wrong_word_terms(rows, mut_slot, carries, values, expected, position + 1, out_terms)
                         }
-                    }
                 }
-            }
         }
     }
 }
@@ -1233,7 +1359,7 @@ public machine build_counters_case(
 public machine counters_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "counter_byte_25_0",
         1 -> "counter_byte_25_0_wrong_clause",
         2 -> "counter_byte_25_128",

@@ -498,6 +498,7 @@ fn empty_typer<'input>(
     typed: TypedSideTable,
 ) -> SideTableTyper<'input> {
     SideTableTyper {
+        in_transition: false,
         refusal_messages: Vec::new(),
         unrestricted_boundary_parameters: Vec::new(),
         receiving: refusals::ReceivingContext::default(),
@@ -1053,6 +1054,9 @@ pub(super) enum CarrierIntegerFamily {
 }
 
 struct SideTableTyper<'input> {
+    // Operator selection is the first point where an ordinary-looking value
+    // operation can be known to call a user machine.
+    in_transition: bool,
     // Diagnostic and boundary-parameter state.
     refusal_messages: Vec<std::sync::Arc<str>>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
     unrestricted_boundary_parameters: Vec<SymbolId>,

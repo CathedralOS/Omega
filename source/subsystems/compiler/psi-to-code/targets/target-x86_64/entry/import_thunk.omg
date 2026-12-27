@@ -23,10 +23,10 @@ public machine x86_64_import_thunk_footprint_state(
 public machine decode_x86_64_import_thunk(
     bytes: @[u8]
 ) -> OptI32 {
-    transition bytes.length != 6u64 {
+    let outcome: OptI32 = match bytes.length != 6u64 {
         true -> OptI32 { some: false, value: 0i32 },
         _ -> {
-            transition bytes[0u64] != 255u8 || bytes[1u64] != 37u8 {
+            match bytes[0u64] != 255u8 || bytes[1u64] != 37u8 {
                 true -> OptI32 { some: false, value: 0i32 },
                 _ -> {
                     let raw: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
@@ -34,13 +34,14 @@ public machine decode_x86_64_import_thunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_to_i32_bits(
     raw: u32
 ) -> i32 {
-    transition raw <= 2147483647u32 {
+    let outcome: i32 = match raw <= 2147483647u32 {
         true -> {
             raw as i32
         },
@@ -49,13 +50,14 @@ machine u32_to_i32_bits(
             let neg_i64: i64 = -((neg as i64) + 1i64);
             neg_i64 as i32
         }
-    }
+    };
+    outcome
 }
 
 machine i32_to_u32_bits(
     value: i32
 ) -> u32 {
-    transition value >= 0i32 {
+    let outcome: u32 = match value >= 0i32 {
         true -> {
             value as u32
         },
@@ -64,7 +66,8 @@ machine i32_to_u32_bits(
             let unit_value: i64 = v64 + 4294967296i64;
             unit_value as u32
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_x86_64_import_thunk(
@@ -73,19 +76,19 @@ public machine patch_x86_64_import_thunk(
     slot_address: u64
 ) -> u8 {
     let current: OptI32 = decode_x86_64_import_thunk(bytes);
-    transition !current.some || current.value != 0i32 {
+    let outcome: u8 = match !current.some || current.value != 0i32 {
         true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
         _ -> {
-            transition thunk_address > 9223372036854775801u64 || slot_address > 9223372036854775807u64 {
+            match thunk_address > 9223372036854775801u64 || slot_address > 9223372036854775807u64 {
                 true -> THUNK_ERR_DISP32_OUT_OF_RANGE,
                 _ -> {
                     let next_rip: i64 = (thunk_address + 6u64) as i64;
                     let slot_i64: i64 = slot_address as i64;
                     let delta: i64 = slot_i64 - next_rip;
-                    transition delta < -2147483648i64 || delta > 2147483647i64 {
+                    match delta < -2147483648i64 || delta > 2147483647i64 {
                         true -> THUNK_ERR_DISP32_OUT_OF_RANGE,
                         _ -> {
-                            transition bytes.length != 6u64 {
+                            match bytes.length != 6u64 {
                                 true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
                                 _ -> {
                                     let disp_u32: u32 = i32_to_u32_bits(delta as i32);
@@ -102,5 +105,6 @@ public machine patch_x86_64_import_thunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -17,14 +17,31 @@ machine walk_sel(arena: @mutable [u8], sel: Sel, members: @[u64], remaining: u64
     terminates by remaining
 {
     transition sel {
-        Sel::Name { path, application } -> {
+        Sel::Name { path, application } -> walk_sel_advance(arena, members, remaining, application, path),
+        _ -> 0u64
+    }
+
+    machine walk_sel_advance(arena: @mutable [u8], members: @[u64], remaining: u64, application: App, path: PathS) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining {
             let next: u64 = application.member.arena_index as u64;
             transition {
                 next > members.length || (next > 0u64 && (remaining == 0u64 || application.member.generation != path.start.generation)) -> 0u64,
-                _ -> {
-                    transition touch_arena(arena, remaining) {
+                _ -> walk_sel_step_2(arena, members, remaining, application, path, next)
+            }
+
+            machine walk_sel_step_2(arena: @mutable [u8], members: @[u64], remaining: u64, application: App, path: PathS, next: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining {
+                    let selected_branch: Res = touch_arena(arena, remaining);
+                    transition selected_branch {
                         Res::Bad -> 0u64,
-                        Res::Ok { v } -> {
+                        Res::Ok { v } -> walk_sel_step_3(arena, members, remaining, application, path, next)
+                    }
+
+                    machine walk_sel_step_3(arena: @mutable [u8], members: @[u64], remaining: u64, application: App, path: PathS, next: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining {
                             transition next == 0u64 {
                                 true -> 10u64,
                                 false -> walk_sel(arena, Sel::Name {
@@ -33,12 +50,8 @@ machine walk_sel(arena: @mutable [u8], sel: Sel, members: @[u64], remaining: u64
                                 }, members, remaining - 1u64)
                             }
                         }
-                    }
                 }
-            }
-        },
-        _ -> 0u64
-    }
+        }
 }
 
 machine gcd_step(a: i64, b: i64, steps: u64) -> i64
@@ -47,13 +60,19 @@ machine gcd_step(a: i64, b: i64, steps: u64) -> i64
     ensures result >= 0i64
     terminates by steps
 {
-    match b == 0i64 || steps == 0u64 {
+    transition b == 0i64 || steps == 0u64 {
         true -> a,
-        false -> {
+        false -> gcd_step_advance(a, b, steps)
+    }
+
+    machine gcd_step_advance(a: i64, b: i64, steps: u64) -> i64
+    requires a >= 0i64
+    requires b >= 0i64
+    ensures result >= 0i64
+    terminates by steps {
             let rem: i64 = a % b;
             gcd_step(b, rem, steps - 1u64)
         }
-    }
 }
 
 machine neg_rem(a: i64, b: i64) -> i64

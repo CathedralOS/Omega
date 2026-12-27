@@ -21,7 +21,7 @@ public machine main() -> u8 {
     let a: u8 = cast_width(32u32, false, true, false, false);
     let b: u8 = cast_width(8u32, false, false, false, true);
     let c: u8 = cast_width(2u32, false, false, false, true);
-    match a == 32u8 && b == 8u8 && c == 2u8 {
+    transition a == 32u8 && b == 8u8 && c == 2u8 {
         true -> 42u8,
         false -> 1u8
     }

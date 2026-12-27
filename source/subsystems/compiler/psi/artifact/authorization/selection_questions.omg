@@ -193,14 +193,15 @@ public machine push_bytes_slice(
     bytes: @[u8]
 ) -> TextSpan {
     let pool_start: u64 = $pool_len;
-    match pool_start <= pool.length && bytes.length <= pool.length - pool_start && pool_start <= 4294967295u64 && bytes.length <= 4294967295u64 {
+    let outcome: TextSpan = match pool_start <= pool.length && bytes.length <= pool.length - pool_start && pool_start <= 4294967295u64 && bytes.length <= 4294967295u64 {
         true -> {
             copy_b(pool, pool_start, bytes, 0u64);
             $pool_len = pool_start + bytes.length;
             TextSpan { start: pool_start as u32, len: bytes.length as u32 }
         },
         false -> text_span_empty()
-    }
+    };
+    outcome
 
     machine copy_b(
         pool: @mutable [u8],
@@ -209,14 +210,15 @@ public machine push_bytes_slice(
         byte_index: u64
     )
         requires byte_index <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length {
             true -> {
                 pool[base + byte_index] = bytes[byte_index];
                 copy_b(pool, base, bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -230,7 +232,8 @@ machine pool_eq(
     let left_len: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
     let right_len: u64 = right_span.len as u64;
-    match left_len == right_len && left_start <= pool_a.length && left_len <= pool_a.length - left_start && right_start <= pool_b.length && left_len <= pool_b.length - right_start {
+    transition left_len == right_len && left_start <= pool_a.length && left_len <= pool_a.length - left_start && right_start <= pool_b.length
+            && left_len <= pool_b.length - right_start {
         true -> scan(pool_a, left_start, pool_b, right_start, left_len, 0u64),
         false -> false
     }
@@ -248,8 +251,9 @@ machine pool_eq(
             && span_len <= left_pool.length - left_start
             && right_start <= right_pool.length
             && span_len <= right_pool.length - right_start
-        terminates by span_len - byte_index {
-        transition byte_index < span_len {
+        terminates by span_len - byte_index
+    {
+        let outcome: bool8 = match byte_index < span_len {
             true -> {
                 let left_byte: u8 = left_pool[left_start + byte_index];
                 let right_byte: u8 = right_pool[right_start + byte_index];
@@ -259,7 +263,8 @@ machine pool_eq(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -267,14 +272,15 @@ machine custody_eq(
     left: |ds|::DeclarationCustody,
     right: |ds|::DeclarationCustody
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         false ->
             match left.kind == |ds|::CUSTODY_PACKAGE {
                 true -> |prov|::package_key_eq(left.package, right.package),
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 machine is_zero32(
@@ -287,8 +293,9 @@ machine is_zero32(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true -> {
                 let current_byte: u8 = digest[byte_index];
                 match current_byte == 0u8 {
@@ -297,7 +304,8 @@ machine is_zero32(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +325,7 @@ public machine product_schema_custody_build_slice(
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
-    match schema_req_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
+    transition schema_req_count <= schema_reqs.length && decl_count <= decls.length && out_rows.length <= row_texts_scratch.length {
         true -> build_rows(schema_reqs, module_pool, decls, packet_pool, schema_req_count, decl_count, 0u64, row_texts_scratch, out_rows, out_count),
         false -> SQ_ERR_CAPACITY
     }
@@ -331,15 +339,17 @@ public machine product_schema_custody_build_slice(
     ) -> u64
         requires row_index <= row_count && row_count <= row_texts.length
         ensures result <= row_count
-        terminates by row_count - row_index {
-        transition row_index < row_count {
+        terminates by row_count - row_index
+    {
+        let outcome: u64 = match row_index < row_count {
             true ->
                 match pool_eq(module_pool, row_texts[row_index], module_pool, req_text) {
                     true -> row_index,
                     false -> find_existing_name(module_pool, row_texts, row_count, req_text, row_index + 1u64)
                 },
             false -> row_count
-        }
+        };
+        outcome
     }
 
     machine find_identity_insert_pos(
@@ -348,7 +358,8 @@ public machine product_schema_custody_build_slice(
         identity: u32
     ) -> u64
         requires row_count <= out_rows.length
-        ensures result <= row_count {
+        ensures result <= row_count
+    {
         bsearch_insert(out_rows, row_count, identity, 0u64, row_count)
 
         machine bsearch_insert(
@@ -360,8 +371,9 @@ public machine product_schema_custody_build_slice(
         ) -> u64
             requires row_count <= rows.length && lo <= row_count && span <= row_count - lo
             ensures result <= row_count
-            terminates by span {
-            transition span > 0u64 {
+            terminates by span
+        {
+            let outcome: u64 = match span > 0u64 {
                 true -> {
                     let half: u64 = span / 2u64;
                     let tail: u64 = span - half;
@@ -377,7 +389,8 @@ public machine product_schema_custody_build_slice(
                     }
                 },
                 false -> lo
-            }
+            };
+            outcome
         }
     }
 
@@ -388,8 +401,9 @@ public machine product_schema_custody_build_slice(
         cursor: u64
     )
         requires insert_at <= cursor && cursor < out_rows.length && cursor < row_texts.length
-        terminates by cursor - insert_at {
-        transition cursor > insert_at {
+        terminates by cursor - insert_at
+    {
+        match cursor > insert_at {
             true -> {
                 let prev: u64 = cursor - 1u64;
                 out_rows[cursor] = out_rows[prev];
@@ -397,7 +411,7 @@ public machine product_schema_custody_build_slice(
                 shift_rows_right(row_texts, out_rows, insert_at, prev)
             },
             false -> {}
-        }
+        };
     }
 
     machine build_rows(
@@ -416,8 +430,9 @@ public machine product_schema_custody_build_slice(
             && request_count <= schema_reqs.length
             && declaration_count <= decls.length
             && out_rows.length <= row_texts.length
-        terminates by request_count - request_index {
-        transition request_index < request_count {
+        terminates by request_count - request_index
+    {
+        let outcome: u8 = match request_index < request_count {
             true -> {
                 let req: SchemaRequestInfo = schema_reqs[request_index];
                 let current_count: u64 = $out_count;
@@ -489,7 +504,8 @@ public machine product_schema_custody_build_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine match_decls(
@@ -502,8 +518,9 @@ public machine product_schema_custody_build_slice(
         row: @mutable SchemaDeclarationRow
     )
         requires declaration_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - declaration_index {
-        transition declaration_index < declaration_count {
+        terminates by declaration_count - declaration_index
+    {
+        match declaration_index < declaration_count {
             true -> {
                 let decl_row: SelectionDeclaration = decls[declaration_index];
                 match decl_row.purpose == PURPOSE_PRODUCT && pool_eq(module_pool, req_text, packet_pool, decl_row.identity) {
@@ -527,7 +544,7 @@ public machine product_schema_custody_build_slice(
                 match_decls(module_pool, decls, packet_pool, req_text, declaration_count, declaration_index + 1u64, row)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -539,7 +556,7 @@ public machine product_schema_custody_lookup_slice(
     schema_identity: u32,
     want_entry: bool8
 ) -> SchemaCustodyResult {
-    match !|auth|::artifact_identity_eq(stored_artifact, artifact) {
+    let outcome: SchemaCustodyResult = match !|auth|::artifact_identity_eq(stored_artifact, artifact) {
         true -> SchemaCustodyResult {
                 status: SQ_ERR_ARTIFACT_MISMATCH,
                 custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
@@ -587,7 +604,8 @@ public machine product_schema_custody_lookup_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine evaluate_row(
         row: SchemaDeclarationRow,
@@ -597,7 +615,7 @@ public machine product_schema_custody_lookup_slice(
             true -> row.entry,
             false -> row.calling_policy
         };
-        match ok_kind {
+        let outcome: SchemaCustodyResult = match ok_kind {
             false -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
@@ -617,7 +635,8 @@ public machine product_schema_custody_lookup_slice(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine bsearch(
@@ -631,15 +650,16 @@ public machine product_schema_custody_lookup_slice(
         requires row_count <= rows.length
         requires lo <= row_count
         requires span <= row_count - lo
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: SchemaCustodyResult = match span == 0u64 {
             true -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
                     custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
                 },
             false -> {
                 let half: u64 = span / 2u64;
-                transition half < span && half < row_count - lo {
+                match half < span && half < row_count - lo {
                     false -> SchemaCustodyResult {
                             status: SQ_ERR_CUSTODY_REFUSED,
                             custody: |ds|::custody_kind(|ds|::CUSTODY_MISSING)
@@ -654,7 +674,7 @@ public machine product_schema_custody_lookup_slice(
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
                                         let rem_plus_one: u64 = span - half;
-                                        transition rem_plus_one >= 1u64 && next_lo <= row_count && rem_plus_one - 1u64 <= row_count - next_lo {
+                                        match rem_plus_one >= 1u64 && next_lo <= row_count && rem_plus_one - 1u64 <= row_count - next_lo {
                                             true -> bsearch(rows, row_count, schema_identity, want_entry, next_lo, rem_plus_one - 1u64),
                                             false -> SchemaCustodyResult {
                                                     status: SQ_ERR_CUSTODY_REFUSED,
@@ -668,7 +688,8 @@ public machine product_schema_custody_lookup_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,15 +701,17 @@ machine find_decl_idx_slice(
 ) -> u64
     requires declaration_index <= declaration_count && declaration_count <= decls.length
     ensures result <= declaration_count
-    terminates by declaration_count - declaration_index {
-    transition declaration_index < declaration_count {
+    terminates by declaration_count - declaration_index
+{
+    let outcome: u64 = match declaration_index < declaration_count {
         true ->
             match decls[declaration_index].id == id {
                 true -> declaration_index,
                 false -> find_decl_idx_slice(decls, declaration_count, id, declaration_index + 1u64)
             },
         false -> declaration_count
-    }
+    };
+    outcome
 }
 
 machine find_question_idx_slice(
@@ -699,15 +722,17 @@ machine find_question_idx_slice(
 ) -> u64
     requires question_index <= question_count && question_count <= questions.length
     ensures result <= question_count
-    terminates by question_count - question_index {
-    transition question_index < question_count {
+    terminates by question_count - question_index
+{
+    let outcome: u64 = match question_index < question_count {
         true ->
             match questions[question_index].id == id {
                 true -> question_index,
                 false -> find_question_idx_slice(questions, question_count, id, question_index + 1u64)
             },
         false -> question_count
-    }
+    };
+    outcome
 }
 
 public data ValidateScratchCounts [copy] {
@@ -754,10 +779,10 @@ public machine validate_selection_questions_slice(
     counts.origin_count = 0u64;
     counts.borigin_count = 0u64;
     counts.folded_count = 0u64;
-    match decl_count <= decls.length && question_count <= questions.length && join_count <= joins.length && machine_count <= machines.length && boundary_count <= boundaries.length
-            && call_count <= calls.length && desc_count <= descs.length && edge_count <= edges.length && call_count <= covered_calls.length && desc_count <= covered_descs.length
-            && origin_machine.length == origin_decl.length && origin_machine.length == origin_head.length && borigin_boundary.length == borigin_decl.length
-            && folded_machine.length == folded_edge.length {
+    let outcome: u8 = match decl_count <= decls.length && question_count <= questions.length && join_count <= joins.length && machine_count <= machines.length
+            && boundary_count <= boundaries.length && call_count <= calls.length && desc_count <= descs.length && edge_count <= edges.length && call_count <= covered_calls.length
+            && desc_count <= covered_descs.length && origin_machine.length == origin_decl.length && origin_machine.length == origin_head.length
+            && borigin_boundary.length == borigin_decl.length && folded_machine.length == folded_edge.length {
         true -> {
             clear_bool_slice(covered_calls, call_count, 0u64);
             clear_bool_slice(covered_descs, desc_count, 0u64);
@@ -894,7 +919,8 @@ public machine validate_selection_questions_slice(
             }
         },
         false -> SQ_ERR_CAPACITY
-    }
+    };
+    outcome
 
     machine clear_bool_slice(
         flags: @mutable [bool8],
@@ -902,14 +928,15 @@ public machine validate_selection_questions_slice(
         slot_index: u64
     )
         requires slot_index <= count && count <= flags.length
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        match slot_index < count {
             true -> {
                 flags[slot_index] = false;
                 clear_bool_slice(flags, count, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine has_dup_decl(
@@ -920,8 +947,9 @@ public machine validate_selection_questions_slice(
         candidate_index: u64
     ) -> bool8
         requires first_index < declaration_count && candidate_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - candidate_index {
-        transition candidate_index < declaration_count {
+        terminates by declaration_count - candidate_index
+    {
+        let outcome: bool8 = match candidate_index < declaration_count {
             true ->
                 match decls[first_index].id == decls[candidate_index].id || (decls[first_index].purpose == decls[candidate_index].purpose && pool_eq(
                         packet_pool,
@@ -933,7 +961,8 @@ public machine validate_selection_questions_slice(
                     false -> has_dup_decl(decls, packet_pool, declaration_count, first_index, candidate_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_decls(
@@ -943,8 +972,9 @@ public machine validate_selection_questions_slice(
         declaration_index: u64
     ) -> u8
         requires declaration_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - declaration_index {
-        transition declaration_index < declaration_count {
+        terminates by declaration_count - declaration_index
+    {
+        let outcome: u8 = match declaration_index < declaration_count {
             true -> {
                 let declaration: SelectionDeclaration = decls[declaration_index];
                 match declaration.id == 0u64 || declaration.identity.len == 0u32 || (declaration.has_callable_identity && declaration.callable_identity.len == 0u32) {
@@ -961,7 +991,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine has_dup_question_id(
@@ -971,15 +1002,17 @@ public machine validate_selection_questions_slice(
         candidate_index: u64
     ) -> bool8
         requires first_index < question_count && candidate_index <= question_count && question_count <= questions.length
-        terminates by question_count - candidate_index {
-        transition candidate_index < question_count {
+        terminates by question_count - candidate_index
+    {
+        let outcome: bool8 = match candidate_index < question_count {
             true ->
                 match questions[first_index].id == questions[candidate_index].id {
                     true -> true,
                     false -> has_dup_question_id(questions, question_count, first_index, candidate_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_questions(
@@ -990,8 +1023,9 @@ public machine validate_selection_questions_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && declaration_count <= decls.length && question_count <= questions.length
-        terminates by question_count - question_index {
-        transition question_index < question_count {
+        terminates by question_count - question_index
+    {
+        let outcome: u8 = match question_index < question_count {
             true -> {
                 let quotient: SelectionQuestion = questions[question_index];
                 match has_dup_question_id(questions, question_count, question_index, question_index + 1u64) {
@@ -1065,7 +1099,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine find_machine_idx(
@@ -1076,15 +1111,17 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires machine_index <= machine_count && machine_count <= machines.length
         ensures result <= machine_count
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        let outcome: u64 = match machine_index < machine_count {
             true ->
                 match machines[machine_index].id == id {
                     true -> machine_index,
                     false -> find_machine_idx(machines, machine_count, id, machine_index + 1u64)
                 },
             false -> machine_count
-        }
+        };
+        outcome
     }
 
     machine find_boundary_idx(
@@ -1095,15 +1132,17 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires boundary_index <= boundary_count && boundary_count <= boundaries.length
         ensures result <= boundary_count
-        terminates by boundary_count - boundary_index {
-        transition boundary_index < boundary_count {
+        terminates by boundary_count - boundary_index
+    {
+        let outcome: u64 = match boundary_index < boundary_count {
             true ->
                 match boundaries[boundary_index].id == id {
                     true -> boundary_index,
                     false -> find_boundary_idx(boundaries, boundary_count, id, boundary_index + 1u64)
                 },
             false -> boundary_count
-        }
+        };
+        outcome
     }
 
     machine has_origin_step(
@@ -1115,15 +1154,17 @@ public machine validate_selection_questions_slice(
         origin_index: u64
     ) -> bool8
         requires origin_index <= origin_count && origin_count <= origin_machine.length && origin_count <= origin_decl.length
-        terminates by origin_count - origin_index {
-        transition origin_index < origin_count {
+        terminates by origin_count - origin_index
+    {
+        let outcome: bool8 = match origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> true,
                     false -> has_origin_step(origin_machine, origin_decl, origin_count, machine, decl, origin_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine has_origin_head_step(
@@ -1140,15 +1181,17 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by origin_count - origin_index {
-        transition origin_index < origin_count {
+        terminates by origin_count - origin_index
+    {
+        let outcome: bool8 = match origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl && origin_head[origin_index] == head {
                     true -> true,
                     false -> has_origin_head_step(origin_machine, origin_decl, origin_head, origin_count, machine, decl, head, origin_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine count_origin_dups_step(
@@ -1167,8 +1210,9 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by origin_count - origin_index {
-        transition origin_index < origin_count {
+        terminates by origin_count - origin_index
+    {
+        let outcome: bool8 = match origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
                     true -> {
@@ -1205,7 +1249,8 @@ public machine validate_selection_questions_slice(
                         )
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine find_borigin_decl_step(
@@ -1216,15 +1261,17 @@ public machine validate_selection_questions_slice(
         borigin_index: u64
     ) -> u64
         requires borigin_index <= borigin_count && borigin_count <= borigin_boundary.length && borigin_count <= borigin_decl.length
-        terminates by borigin_count - borigin_index {
-        transition borigin_index < borigin_count {
+        terminates by borigin_count - borigin_index
+    {
+        let outcome: u64 = match borigin_index < borigin_count {
             true ->
                 match borigin_boundary[borigin_index] == boundary {
                     true -> borigin_decl[borigin_index],
                     false -> find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, boundary, borigin_index + 1u64)
                 },
             false -> 0u64
-        }
+        };
+        outcome
     }
 
     machine collect_origins(
@@ -1256,8 +1303,9 @@ public machine validate_selection_questions_slice(
             && borigin_boundary.length == borigin_decl.length
             && counts.origin_count <= origin_machine.length
             && counts.borigin_count <= borigin_boundary.length
-        terminates by join_count - join_index {
-        transition join_index < join_count {
+        terminates by join_count - join_index
+    {
+        let outcome: u8 = match join_index < join_count {
             true -> {
                 let jn: SelectionJoin = joins[join_index];
                 match jn.kind == JOIN_MACHINE {
@@ -1415,7 +1463,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine machine_has_entry_origin_step(
@@ -1435,8 +1484,9 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
             && dc <= decls.length
-        terminates by origin_count - origin_index {
-        transition origin_index < origin_count {
+        terminates by origin_count - origin_index
+    {
+        let outcome: bool8 = match origin_index < origin_count {
             true -> {
                 match origin_machine[origin_index] == mi.id && origin_head[origin_index] == mi.entry {
                     true -> {
@@ -1474,7 +1524,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_machine_origins(
@@ -1496,8 +1547,9 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        let outcome: u8 = match machine_index < machine_count {
             true ->
                 match machine_has_entry_origin_step(
                         module_pool,
@@ -1528,7 +1580,8 @@ public machine validate_selection_questions_slice(
                     false -> SQ_ERR_MISSING_ORIGIN
                 },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine check_boundary_origins(
@@ -1543,8 +1596,9 @@ public machine validate_selection_questions_slice(
             && boundary_count <= boundaries.length
             && borigin_count <= borigin_boundary.length
             && borigin_count <= borigin_decl.length
-        terminates by boundary_count - boundary_index {
-        transition boundary_index < boundary_count {
+        terminates by boundary_count - boundary_index
+    {
+        let outcome: u8 = match boundary_index < boundary_count {
             true -> {
                 let right: EmittedBoundaryInfo = boundaries[boundary_index];
                 match !right.is_generated_accessor && find_borigin_decl_step(borigin_boundary, borigin_decl, borigin_count, right.id, 0u64) == 0u64 {
@@ -1553,7 +1607,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine find_call_idx(
@@ -1567,8 +1622,9 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires call_index <= call_count && call_count <= calls.length
         ensures result <= call_count
-        terminates by call_count - call_index {
-        transition call_index < call_count {
+        terminates by call_count - call_index
+    {
+        let outcome: u64 = match call_index < call_count {
             true -> {
                 let count: EmittedCallInfo = calls[call_index];
                 match count.machine == machine && count.site_kind == site_kind && count.site_id == site_id && count.site_ordinal == site_ordinal {
@@ -1577,7 +1633,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> call_count
-        }
+        };
+        outcome
     }
 
     machine find_desc_idx(
@@ -1589,8 +1646,9 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires descriptor_index <= descriptor_count && descriptor_count <= descs.length
         ensures result <= descriptor_count
-        terminates by descriptor_count - descriptor_index {
-        transition descriptor_index < descriptor_count {
+        terminates by descriptor_count - descriptor_index
+    {
+        let outcome: u64 = match descriptor_index < descriptor_count {
             true -> {
                 let depth: EmittedDescriptorInfo = descs[descriptor_index];
                 match depth.machine == machine && depth.operation == op_entry {
@@ -1599,7 +1657,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> descriptor_count
-        }
+        };
+        outcome
     }
 
     machine has_edge(
@@ -1611,8 +1670,9 @@ public machine validate_selection_questions_slice(
         edge_index: u64
     ) -> bool8
         requires edge_index <= edge_count && edge_count <= edges.length
-        terminates by edge_count - edge_index {
-        transition edge_index < edge_count {
+        terminates by edge_count - edge_index
+    {
+        let outcome: bool8 = match edge_index < edge_count {
             true -> {
                 let edge_entry: EmittedEdgeInfo = edges[edge_index];
                 match edge_entry.machine == machine && edge_entry.edge == edge && edge_entry.head == head {
@@ -1621,7 +1681,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine has_folded_edge_step(
@@ -1633,15 +1694,17 @@ public machine validate_selection_questions_slice(
         folded_index: u64
     ) -> bool8
         requires folded_index <= folded_count && folded_count <= folded_machine.length && folded_count <= folded_edge.length
-        terminates by folded_count - folded_index {
-        transition folded_index < folded_count {
+        terminates by folded_count - folded_index
+    {
+        let outcome: bool8 = match folded_index < folded_count {
             true ->
                 match folded_machine[folded_index] == machine && folded_edge[folded_index] == edge {
                     true -> true,
                     false -> has_folded_edge_step(folded_machine, folded_edge, folded_count, machine, edge, folded_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine push_joined_q(
@@ -1650,14 +1713,15 @@ public machine validate_selection_questions_slice(
         qid: u64
     ) -> bool8 {
         let count: u64 = counts.joined_q_count;
-        match count < joined_questions.length {
+        let outcome: bool8 = match count < joined_questions.length {
             true -> {
                 joined_questions[count] = qid;
                 counts.joined_q_count = count + 1u64;
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_joins(
@@ -1706,8 +1770,9 @@ public machine validate_selection_questions_slice(
             && borigin_count <= borigin_decl.length
             && folded_machine.length == folded_edge.length
             && counts.folded_count <= folded_machine.length
-        terminates by join_count - join_index {
-        transition join_index < join_count {
+        terminates by join_count - join_index
+    {
+        let outcome: u8 = match join_index < join_count {
             true -> {
                 let jn: SelectionJoin = joins[join_index];
                 match jn.kind == JOIN_INVOCATION {
@@ -1979,7 +2044,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 
     machine all_covered(
@@ -1988,15 +2054,17 @@ public machine validate_selection_questions_slice(
         flag_index: u64
     ) -> bool8
         requires flag_index <= flag_count && flag_count <= flags.length
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        let outcome: bool8 = match flag_index < flag_count {
             true ->
                 match flags[flag_index] {
                     true -> all_covered(flags, flag_count, flag_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine is_joined_step(
@@ -2006,15 +2074,17 @@ public machine validate_selection_questions_slice(
         joined_index: u64
     ) -> bool8
         requires joined_index <= joined_count && joined_count <= joined_questions.length
-        terminates by joined_count - joined_index {
-        transition joined_index < joined_count {
+        terminates by joined_count - joined_index
+    {
+        let outcome: bool8 = match joined_index < joined_count {
             true ->
                 match joined_questions[joined_index] == qid {
                     true -> true,
                     false -> is_joined_step(joined_questions, joined_count, qid, joined_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_published_questions(
@@ -2027,8 +2097,9 @@ public machine validate_selection_questions_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && question_count <= questions.length && cc <= calls.length && joined_count <= joined_questions.length
-        terminates by question_count - question_index {
-        transition question_index < question_count {
+        terminates by question_count - question_index
+    {
+        let outcome: u8 = match question_index < question_count {
             true -> {
                 let quotient: SelectionQuestion = questions[question_index];
                 match quotient.form != FORM_PUBLISHED {
@@ -2074,7 +2145,8 @@ public machine validate_selection_questions_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -2156,7 +2228,7 @@ public machine admit_selection_questions_with_consent_slice(
         folded_machine,
         folded_edge
     );
-    match vst != SQ_OK {
+    let outcome: u8 = match vst != SQ_OK {
         true -> vst,
         false ->
             match decl_count <= decls.length && question_count <= questions.length {
@@ -2184,7 +2256,8 @@ public machine admit_selection_questions_with_consent_slice(
                     ),
                 false -> SQ_ERR_CAPACITY
             }
-    }
+    };
+    outcome
 
     machine table_has(
         array: @[u64],
@@ -2193,15 +2266,17 @@ public machine admit_selection_questions_with_consent_slice(
         item_index: u64
     ) -> bool8
         requires item_index <= item_count && item_count <= array.length
-        terminates by item_count - item_index {
-        transition item_index < item_count {
+        terminates by item_count - item_index
+    {
+        let outcome: bool8 = match item_index < item_count {
             true ->
                 match array[item_index] == qid {
                     true -> true,
                     false -> table_has(array, item_count, qid, item_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_all(
@@ -2226,8 +2301,9 @@ public machine admit_selection_questions_with_consent_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && dc <= decls.length && question_count <= questions.length
-        terminates by question_count - question_index {
-        transition question_index < question_count {
+        terminates by question_count - question_index
+    {
+        let outcome: u8 = match question_index < question_count {
             true -> {
                 let quotient: SelectionQuestion = questions[question_index];
                 let ri: u64 = find_decl_idx_slice(decls, dc, quotient.lexical_owner, 0u64);
@@ -2417,7 +2493,8 @@ public machine admit_selection_questions_with_consent_slice(
                 }
             },
             false -> SQ_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -2432,7 +2509,7 @@ public machine lookup_boundary_origin_dense(
     rows: @[BoundaryOriginEntry],
     boundary_id: u64
 ) -> u64 {
-    match rows.length == 0u64 {
+    let outcome: u64 = match rows.length == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u64 = rows[0u64].boundary_id;
@@ -2466,7 +2543,8 @@ public machine lookup_boundary_origin_dense(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch_borigin(
         xs: @[BoundaryOriginEntry],
@@ -2474,8 +2552,9 @@ public machine lookup_boundary_origin_dense(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> xs.length,
             true -> {
                 let half: u64 = span / 2u64;
@@ -2505,7 +2584,8 @@ public machine lookup_boundary_origin_dense(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

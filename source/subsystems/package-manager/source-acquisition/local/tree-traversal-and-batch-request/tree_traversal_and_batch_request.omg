@@ -36,7 +36,8 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= right {
+    ensures result <= right
+{
     transition (left <= right) {
         true -> left,
         false -> right
@@ -73,12 +74,13 @@ machine platform_worker_cap(
 machine dec_u64(
     value: u64
 ) -> u64 {
-    transition (value > 0u64) {
+    let outcome: u64 = match (value > 0u64) {
         true -> {
             value - 1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `traversal.rs::capture_worker_count`.
@@ -87,14 +89,15 @@ public machine capture_worker_count(
     available_cpus: u64,
     is_windows: bool8
 ) -> u64 {
-    transition (work_items < 2u64) {
+    let outcome: u64 = match (work_items < 2u64) {
         true -> 1u64,
         false -> {
             let capacity: u64 = platform_worker_cap(is_windows);
             let cpus: u64 = max_u64(available_cpus, 1u64);
             min_u64(clamp_u64(cpus, 1u64, capacity), work_items)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `traversal.rs::verify_captured_tree` single-thread vs parallel cutoff.
@@ -115,7 +118,7 @@ public machine work_queue_finish_one(
     panicked: bool8
 ) -> WorkQueueState {
     let next_active: u64 = dec_u64(state.active);
-    transition (panicked) {
+    let outcome: WorkQueueState = match (panicked) {
         true -> WorkQueueState { pending: 0u64, active: next_active, closed: true },
         false -> {
             let done: bool8 = next_active == 0u64 && state.pending == 0u64;
@@ -125,7 +128,8 @@ public machine work_queue_finish_one(
                 closed: state.closed || done
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `traversal.rs::OpenDirectoryHandles::open` eviction ceiling.
@@ -133,15 +137,16 @@ public machine directory_cache_size_after_insert(
     current_len: u64,
     already_cached: bool8
 ) -> u64 {
-    transition (already_cached) {
+    let outcome: u64 = match (already_cached) {
         true -> current_len,
         false -> {
-            transition (current_len >= MAX_OPEN_DIRECTORIES) {
+            match (current_len >= MAX_OPEN_DIRECTORIES) {
                 true -> 1u64,
                 false -> current_len + 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_sorted_names_slice_loop(
@@ -151,16 +156,18 @@ machine verify_sorted_names_slice_loop(
 ) -> u64
     requires listed.length == closed.length
     requires index <= listed.length
-    terminates by listed.length - index {
-    transition (index >= listed.length) {
+    terminates by listed.length - index
+{
+    let outcome: u64 = match (index >= listed.length) {
         true -> STATUS_OK,
         false -> {
-            transition (listed[index] != closed[index]) {
+            match (listed[index] != closed[index]) {
                 true -> ERR_SOURCE_CHANGED,
                 false -> verify_sorted_names_slice_loop(listed, closed, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `traversal.rs::process_verify_task` directory membership comparison
@@ -169,15 +176,16 @@ public machine verify_directory_member_names_slice(
     listed: @[u64],
     closed: @[u64]
 ) -> u64 {
-    transition (listed.length != closed.length) {
+    let outcome: u64 = match (listed.length != closed.length) {
         true -> ERR_SOURCE_CHANGED,
         false -> {
-            transition (listed.length == 0u64) {
+            match (listed.length == 0u64) {
                 true -> STATUS_OK,
                 false -> verify_sorted_names_slice_loop(listed, closed, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `git/objects/batch/request.rs::verify_git_batch_request_identity`.
@@ -185,16 +193,17 @@ public machine verify_batch_request_identity(
     info: BatchRequestIdentity
 ) -> u64 {
     let bad_identity: bool8 = info.named_is_symlink || !info.named_is_file || !info.opened_is_file || !info.same_expected_named || !info.same_opened_expected;
-    transition (bad_identity) {
+    let outcome: u64 = match (bad_identity) {
         true -> ERR_REQUEST_IDENTITY_MISMATCH,
         false -> {
             let mode_ok: bool8 = (info.mode_bits & 4095u64) == PRIVATE_FILE_MODE_0600;
-            transition (!mode_ok || info.has_macos_allow_acl) {
+            match (!mode_ok || info.has_macos_allow_acl) {
                 true -> ERR_REQUEST_MODE_INVALID,
                 false -> STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `git/objects/batch/request.rs::PendingGitBatchRequest::create` retry budget.
@@ -216,16 +225,18 @@ machine advance_directory_cursor_loop(
     requires directory_count <= directory_paths.length
     requires directory_cursor <= directory_count
     ensures result <= directory_count
-    terminates by directory_count - directory_cursor {
-    transition directory_cursor < directory_count {
+    terminates by directory_count - directory_cursor
+{
+    let outcome: u64 = match directory_cursor < directory_count {
         false -> directory_cursor,
         true -> {
-            transition directory_paths[directory_cursor] < target_parent {
+            match directory_paths[directory_cursor] < target_parent {
                 true -> advance_directory_cursor_loop(directory_paths, directory_count, directory_cursor + 1u64, target_parent),
                 false -> directory_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_orphan_parents_loop(
@@ -242,8 +253,9 @@ machine count_orphan_parents_loop(
     requires directory_count <= directory_paths.length
     requires directory_cursor <= directory_count
     requires orphan_count <= member_index
-    terminates by member_parent_count - member_index {
-    transition member_index < member_parent_count {
+    terminates by member_parent_count - member_index
+{
+    let outcome: u64 = match member_index < member_parent_count {
         false -> orphan_count,
         true -> {
             let parent_id: u64 = member_parents[member_index];
@@ -257,7 +269,8 @@ machine count_orphan_parents_loop(
             };
             count_orphan_parents_loop(member_parents, member_parent_count, member_index + 1u64, directory_paths, directory_count, next_cursor, next_orphans)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `traversal.rs::verify_captured_tree` O(D + M) two-pointer merge finding
@@ -269,7 +282,8 @@ public machine count_orphan_member_parents_sorted_merge(
     directory_count: u64
 ) -> u64
     requires member_parent_count <= member_parents.length
-    requires directory_count <= directory_paths.length {
+    requires directory_count <= directory_paths.length
+{
     count_orphan_parents_loop(member_parents, member_parent_count, 0u64, directory_paths, directory_count, 0u64, 0u64)
 }
 

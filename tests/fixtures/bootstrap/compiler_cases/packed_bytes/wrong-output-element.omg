@@ -40,7 +40,7 @@ machine main(
     mutable mask: [u8; 1];
     packed(@mutable eq, left, right);
     packed_mask(@mutable mask, eq);
-    match true {
+    transition true {
         true -> 42,
         _ -> 7
     }

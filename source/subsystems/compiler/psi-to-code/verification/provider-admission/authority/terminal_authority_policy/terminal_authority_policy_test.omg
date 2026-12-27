@@ -10,7 +10,8 @@ public data TerminalAuthorityPolicyTestFn = machine() crashes? Trap reaches none
 
 public machine run_terminal_authority_policy_test<const Test: TerminalAuthorityPolicyTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -45,7 +49,8 @@ data TestPolicy [copy] {
 
 machine test_current_policy(
 ) -> TestPolicy
-    reaches none {
+    reaches none
+{
     let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::current_terminal_authority_policy_header();
     mutable policy: TestPolicy;
     policy.status = hdr.status;
@@ -59,7 +64,8 @@ machine test_policy_with_rows(
     input_rows: @[|tap|::PolicyRow],
     count: u64
 ) -> TestPolicy
-    reaches none {
+    reaches none
+{
     mutable policy: TestPolicy;
     let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::terminal_authority_policy_with_rows_into(input_rows, count, @mutable policy.rows[..]);
     policy.status = hdr.status;
@@ -73,7 +79,8 @@ machine test_classify_mechanism(
     policy: @TestPolicy,
     mask: |tap|::MechanismIdentity
 ) -> |tap|::ClassificationResult
-    reaches none {
+    reaches none
+{
     |tap|::classify_mechanism_slice(policy.status, @policy.rows[..], policy.row_count, mask)
 }
 
@@ -82,7 +89,8 @@ machine test_with_reviewed_operations(
     reviewed: @[|tap|::PolicyRow],
     reviewed_count: u64
 ) -> TestPolicy
-    reaches none {
+    reaches none
+{
     mutable out: TestPolicy;
     let hdr: |tap|::TerminalAuthorityPolicyHeader = |tap|::with_reviewed_operations_into(
         policy.status,
@@ -103,7 +111,8 @@ machine test_with_reviewed_operations(
 public machine test_intrinsic_classification_and_host_cohorts()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let base: TestPolicy = test_current_policy();
     require_true(base.status == |tap|::POLICY_OK);
     require_true(base.version == 19u64 && |tap|::TERMINAL_AUTHORITY_POLICY_VERSION == 19u64);
@@ -182,7 +191,8 @@ public machine test_intrinsic_classification_and_host_cohorts()
 public machine test_explicit_rows_validation_sorting_and_merge()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable rows: [|tap|::PolicyRow; 16];
     // Out-of-order canonical keys 500 then 200 to exercise insertion sort + binary search.
     rows[0].mechanism.kind = |tap|::MECH_SYSCALL;
@@ -316,8 +326,9 @@ machine fill_unbounded_policy_rows(
     index: u64
 )
     requires index <= 24 && rows.length >= 24
-    terminates by 24 - index {
-    transition index < 24 {
+    terminates by 24 - index
+{
+    match index < 24 {
         true -> {
             // Insert in reverse canonical_key order (240..10 step 10) to exercise heapsort past 16.
             let key: u64 = (24u64 - index) * 10u64;
@@ -331,7 +342,7 @@ machine fill_unbounded_policy_rows(
             fill_unbounded_policy_rows(rows, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_reviewed_rows(
@@ -339,8 +350,9 @@ machine fill_unbounded_reviewed_rows(
     index: u64
 )
     requires index <= 10 && rows.length >= 10
-    terminates by 10 - index {
-    transition index < 10 {
+    terminates by 10 - index
+{
+    match index < 10 {
         true -> {
             mutable row: |tap|::PolicyRow;
             row.mechanism.kind = |tap|::MECH_NORMALIZED_FOREIGN;
@@ -365,13 +377,14 @@ machine fill_unbounded_reviewed_rows(
             fill_unbounded_reviewed_rows(rows, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_terminal_authority_policy_slices()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable raw_rows: [|tap|::PolicyRow; 24];
     mutable policy_rows: [|tap|::PolicyRow; 24];
     mutable reviewed_rows: [|tap|::PolicyRow; 10];
@@ -428,8 +441,9 @@ machine fill_dedup_reviewed_28(
     index: u64
 )
     requires index <= 28 && rows.length >= 28
-    terminates by 28 - index {
-    transition index < 28 {
+    terminates by 28 - index
+{
+    match index < 28 {
         true -> {
             mutable row: |tap|::PolicyRow;
             row.mechanism.kind = |tap|::MECH_NORMALIZED_FOREIGN;
@@ -473,13 +487,14 @@ machine fill_dedup_reviewed_28(
             fill_dedup_reviewed_28(rows, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_dedup_merge_and_verified_classify_48()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable raw_base: [|tap|::PolicyRow; 24];
     mutable base_rows: [|tap|::PolicyRow; 24];
     mutable reviewed: [|tap|::PolicyRow; 28];
@@ -640,8 +655,9 @@ machine verify_opcode_range_auth_none(
     requires opcode <= limit
     crashes? Trap
     reaches none
-    terminates by limit - opcode {
-    transition opcode < limit {
+    terminates by limit - opcode
+{
+    match opcode < limit {
         true -> {
             mutable mechanism: |tap|::MechanismIdentity;
             mechanism.kind = |tap|::MECH_COMPILER_INTRINSIC;
@@ -652,13 +668,14 @@ machine verify_opcode_range_auth_none(
             verify_opcode_range_auth_none(policy, family, opcode + 1u64, limit)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_core_memory_each_and_alpha_console_intrinsic_policy()
     satisfies TerminalAuthorityPolicyTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let base: TestPolicy = test_current_policy();
     require_true(base.status == |tap|::POLICY_OK && base.version == 19u64);
     require_true(|tap|::CLOSED_POLICY_ROW_COUNT == 102u64);

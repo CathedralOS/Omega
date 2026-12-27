@@ -160,7 +160,7 @@ public machine nominal_static_shared_byte_view_groups_match(
 ) -> bool8 {
     let header_ok: bool8 = result_is_structural && has_valid_parameter_order && parameter_spelling_count == parameter_order_count && lifetime_param_count >= groups.length
         && output_leaves.length > 0u64;
-    match !header_ok {
+    let outcome: bool8 = match !header_ok {
         true -> false,
         false ->
             match !all_groups_input_free_with_results(groups, 0u64) {
@@ -171,22 +171,25 @@ public machine nominal_static_shared_byte_view_groups_match(
                         false -> all_leaves_shared_byte_views(output_leaves, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine all_groups_input_free_with_results(
         rows: @[DeclaredResultLifetimeRow],
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        match row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             false -> true,
             true ->
                 match rows[row_index].input_count == 0u64 && rows[row_index].result_count > 0u64 {
                     true -> all_groups_input_free_with_results(rows, row_index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine all_params_owned_without_borrows(
@@ -194,15 +197,17 @@ public machine nominal_static_shared_byte_view_groups_match(
         param_index: u64
     ) -> bool8
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        match param_index < params.length {
+        terminates by params.length - param_index
+    {
+        let outcome: bool8 = match param_index < params.length {
             false -> true,
             true ->
                 match params[param_index].structural_access == |prep|::STRUCTURAL_ACCESS_OWNED && params[param_index].borrowed_leaf_count == 0u64 {
                     true -> all_params_owned_without_borrows(params, param_index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine all_leaves_shared_byte_views(
@@ -210,15 +215,17 @@ public machine nominal_static_shared_byte_view_groups_match(
         leaf_index: u64
     ) -> bool8
         requires leaf_index <= leaves.length
-        terminates by leaves.length - leaf_index {
-        match leaf_index < leaves.length {
+        terminates by leaves.length - leaf_index
+    {
+        let outcome: bool8 = match leaf_index < leaves.length {
             false -> true,
             true ->
                 match leaves[leaf_index].leaf_kind == LEAF_KIND_VIEW && leaves[leaf_index].tip_shape == TIP_SHAPE_BORROWED_BYTE_VIEW_SHARED {
                     true -> all_leaves_shared_byte_views(leaves, leaf_index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -231,7 +238,7 @@ public machine check_requirement_result_lifetimes(
     retained_fallback_ok: bool8,
     nominal_static_view_ok: bool8
 ) -> u8 {
-    match group_count == 0u64 {
+    let outcome: u8 = match group_count == 0u64 {
         true -> RESULT_LIFETIME_OK,
         false ->
             match !has_result_spelling {
@@ -254,7 +261,8 @@ public machine check_requirement_result_lifetimes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `crash_and_callables.rs::service_method_policy`.
@@ -298,15 +306,17 @@ machine contains_region_id(
     region_index: u64
 ) -> bool8
     requires region_index <= admitted_regions.length
-    terminates by admitted_regions.length - region_index {
-    match region_index < admitted_regions.length {
+    terminates by admitted_regions.length - region_index
+{
+    let outcome: bool8 = match region_index < admitted_regions.length {
         false -> false,
         true ->
             match admitted_regions[region_index] == region_id {
                 true -> true,
                 false -> contains_region_id(admitted_regions, region_id, region_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference_outputs.rs::{signature_root_env, boundary_output_dependencies}`:
@@ -317,11 +327,13 @@ public machine verify_boundary_output_dependencies(
     output_dependencies: @[OutputDependencyRow],
     structural_accesses_out: @mutable [u8]
 ) -> bool8
-    requires output_dependencies.length <= structural_accesses_out.length {
-    match precheck_step(admitted_input_regions, output_dependencies, 0u64) {
+    requires output_dependencies.length <= structural_accesses_out.length
+{
+    let outcome: bool8 = match precheck_step(admitted_input_regions, output_dependencies, 0u64) {
         false -> false,
         true -> verify_step(admitted_input_regions, output_dependencies, structural_accesses_out, 0u64)
-    }
+    };
+    outcome
 
     machine precheck_step(
         admitted: @[u64],
@@ -329,8 +341,9 @@ public machine verify_boundary_output_dependencies(
         dependency_index: u64
     ) -> bool8
         requires dependency_index <= dependencies.length
-        terminates by dependencies.length - dependency_index {
-        match dependency_index < dependencies.length {
+        terminates by dependencies.length - dependency_index
+    {
+        let outcome: bool8 = match dependency_index < dependencies.length {
             false -> true,
             true -> {
                 let row: OutputDependencyRow = dependencies[dependency_index];
@@ -339,7 +352,8 @@ public machine verify_boundary_output_dependencies(
                     false -> precheck_step(admitted, dependencies, dependency_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_step(
@@ -350,8 +364,9 @@ public machine verify_boundary_output_dependencies(
     ) -> bool8
         requires dependencies.length <= accesses_out.length
         requires dependency_index <= dependencies.length
-        terminates by dependencies.length - dependency_index {
-        match dependency_index < dependencies.length {
+        terminates by dependencies.length - dependency_index
+    {
+        let outcome: bool8 = match dependency_index < dependencies.length {
             false -> true,
             true -> {
                 let row: OutputDependencyRow = dependencies[dependency_index];
@@ -369,7 +384,8 @@ public machine verify_boundary_output_dependencies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -393,8 +409,9 @@ public machine verify_structural_field_domains_retained(
         field_index: u64
     ) -> bool8
         requires field_index <= field_rows.length
-        terminates by field_rows.length - field_index {
-        match field_index < field_rows.length {
+        terminates by field_rows.length - field_index
+    {
+        let outcome: bool8 = match field_index < field_rows.length {
             false -> true,
             true -> {
                 let field_row: StructuralFieldDomainRow = field_rows[field_index];
@@ -418,7 +435,8 @@ public machine verify_structural_field_domains_retained(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -428,25 +446,28 @@ public machine verify_all_local_arguments_retained(
     local_arguments: @[u64],
     sorted_retained_arguments: @[u64]
 ) -> bool8 {
-    match is_non_decreasing(sorted_retained_arguments, 0u64) {
+    let outcome: bool8 = match is_non_decreasing(sorted_retained_arguments, 0u64) {
         false -> false,
         true -> check_argument(local_arguments, sorted_retained_arguments, 0u64)
-    }
+    };
+    outcome
 
     machine is_non_decreasing(
         values: @[u64],
         index: u64
     ) -> bool8
         requires index <= values.length
-        terminates by values.length - index {
-        match values.length <= 1u64 || index >= values.length - 1u64 {
+        terminates by values.length - index
+    {
+        let outcome: bool8 = match values.length <= 1u64 || index >= values.length - 1u64 {
             true -> true,
             false ->
                 match values[index] <= values[index + 1u64] {
                     false -> false,
                     true -> is_non_decreasing(values, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine binary_contains(
@@ -456,8 +477,9 @@ public machine verify_all_local_arguments_retained(
         high: u64
     ) -> bool8
         requires low <= high && high <= sorted_table.length
-        terminates by high - low {
-        match low < high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low < high {
             false -> false,
             true -> {
                 let midpoint: u64 = low + (high - low) / 2u64;
@@ -481,7 +503,8 @@ public machine verify_all_local_arguments_retained(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_argument(
@@ -490,15 +513,17 @@ public machine verify_all_local_arguments_retained(
         argument_index: u64
     ) -> bool8
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index {
-        match argument_index < arguments.length {
+        terminates by arguments.length - argument_index
+    {
+        let outcome: bool8 = match argument_index < arguments.length {
             false -> true,
             true ->
                 match binary_contains(retained, arguments[argument_index], 0u64, retained.length) {
                     true -> check_argument(arguments, retained, argument_index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -514,7 +539,7 @@ public machine resolve_indexed_installation_reach(
     requirement_id: u64,
     target_context_id: u64
 ) -> IndexedReachLookupResult {
-    match is_strictly_sorted(sorted_index, 0u64) {
+    let outcome: IndexedReachLookupResult = match is_strictly_sorted(sorted_index, 0u64) {
         false -> IndexedReachLookupResult {
                 found: false,
                 used_target_independent_fallback: false,
@@ -555,7 +580,8 @@ public machine resolve_indexed_installation_reach(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine row_less_than_key(
         row: InstallationReachIndexRow,
@@ -570,8 +596,9 @@ public machine resolve_indexed_installation_reach(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        match rows.length <= 1u64 || index >= rows.length - 1u64 {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match rows.length <= 1u64 || index >= rows.length - 1u64 {
             true -> true,
             false -> {
                 let next_row: InstallationReachIndexRow = rows[index + 1u64];
@@ -580,7 +607,8 @@ public machine resolve_indexed_installation_reach(
                     true -> is_strictly_sorted(rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_exact(
@@ -592,8 +620,9 @@ public machine resolve_indexed_installation_reach(
     ) -> u64
         requires low <= high && high <= rows.length
         ensures result <= rows.length
-        terminates by high - low {
-        match low < high {
+        terminates by high - low
+    {
+        let outcome: u64 = match low < high {
             false -> rows.length,
             true -> {
                 let midpoint: u64 = low + (high - low) / 2u64;
@@ -617,6 +646,7 @@ public machine resolve_indexed_installation_reach(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

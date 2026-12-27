@@ -21,23 +21,23 @@ public machine transfer_argument_forwarding(
     source_position: u64,
     step_has_rejected: bool8
 ) -> u8 {
-    transition transfer_kind {
+    let outcome: u8 = match transfer_kind {
         0u8 -> {
-            transition source_position == 0u64 || source_position == 1u64 {
+            match source_position == 0u64 || source_position == 1u64 {
                 true -> SLOT_FORWARD,
                 false -> SLOT_INVALID
             }
         },
         1u8 -> {
-            transition source_position == 0u64 {
+            match source_position == 0u64 {
                 true -> {
-                    transition step_has_rejected {
+                    match step_has_rejected {
                         true -> SLOT_FORWARD,
                         false -> SLOT_SKIP
                     }
                 },
                 false -> {
-                    transition source_position == 1u64 && step_has_rejected {
+                    match source_position == 1u64 && step_has_rejected {
                         true -> SLOT_SKIP,
                         false -> SLOT_INVALID
                     }
@@ -45,25 +45,26 @@ public machine transfer_argument_forwarding(
             }
         },
         2u8 -> {
-            transition source_position <= 2u64 {
+            match source_position <= 2u64 {
                 true -> SLOT_FORWARD,
                 false -> SLOT_INVALID
             }
         },
         3u8 -> {
-            transition source_position <= 1u64 {
+            match source_position <= 1u64 {
                 true -> SLOT_FORWARD,
                 false -> SLOT_INVALID
             }
         },
         4u8 -> {
-            transition source_position <= 1u64 {
+            match source_position <= 1u64 {
                 true -> SLOT_SKIP,
                 false -> SLOT_INVALID
             }
         },
         _ -> SLOT_INVALID
-    }
+    };
+    outcome
 }
 
 // Mirrors `ActivationAccess` selection per `Transfer` kind.
@@ -109,31 +110,33 @@ public machine checked_park_args_valid(
     receipt0_path_empty: bool8
 ) -> bool8 {
     let expected_args: u64 = park_expected_args(is_plain_park, is_lease_park);
-    transition expected_args == 0u64 {
+    let outcome: bool8 = match expected_args == 0u64 {
         true -> false,
         false -> {
             let receipts_ok: bool8 = receipt_count == 0u64 || (receipt_count == 1u64 && receipt0_arg_index == 0u32 && receipt0_path_empty);
             arg_count == expected_args && formal_count == expected_args && first_is_owned && receipts_ok
         }
-    }
+    };
+    outcome
 }
 
 machine park_expected_args(
     is_plain_park: bool8,
     is_lease_park: bool8
 ) -> u64 {
-    transition is_plain_park && is_lease_park {
+    let outcome: u64 = match is_plain_park && is_lease_park {
         true -> 0u64,
         false -> {
-            transition is_plain_park {
+            match is_plain_park {
                 true -> 1u64,
                 false -> {
-                    transition is_lease_park {
+                    match is_lease_park {
                         true -> 2u64,
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

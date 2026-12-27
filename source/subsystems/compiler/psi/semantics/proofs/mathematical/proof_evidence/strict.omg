@@ -46,7 +46,7 @@ public machine strict_and_abstract_proof_evidence(
     work: @mutable [|abstraction|::RewriteWork],
     values: @mutable [u32]
 ) -> StrictAndAbstractResult {
-    match hypotheses.length > out_context.length || context.length > out_context.length - hypotheses.length {
+    let outcome: StrictAndAbstractResult = match hypotheses.length > out_context.length || context.length > out_context.length - hypotheses.length {
         true ->
             StrictAndAbstractResult {
                 stage: STRICT_ABS_STAGE_STRICT,
@@ -194,7 +194,8 @@ public machine strict_and_abstract_proof_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_hypotheses(
         source: @[u32],
@@ -202,14 +203,15 @@ public machine strict_and_abstract_proof_evidence(
         index: u64
     )
         requires source.length == destination.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_hypotheses(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine rewrite_context_entries(
@@ -226,8 +228,9 @@ public machine strict_and_abstract_proof_evidence(
         values: @mutable [u32]
     ) -> StrictAndAbstractResult
         requires entry_index <= context_slice.length && context_slice.length <= 4294967295u64
-        terminates by context_slice.length - entry_index {
-        transition entry_index < context_slice.length {
+        terminates by context_slice.length - entry_index
+    {
+        let outcome: StrictAndAbstractResult = match entry_index < context_slice.length {
             false ->
                 StrictAndAbstractResult {
                     stage: STRICT_ABS_OK,
@@ -285,6 +288,7 @@ public machine strict_and_abstract_proof_evidence(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -43,14 +43,15 @@ public machine push_length_prefixed_field(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition field_bytes.length > 4294967295u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match field_bytes.length > 4294967295u64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         false ->
             match |byte_buffer|::buffer_push_u32_le(move buffer, field_bytes.length as u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_length } -> |byte_buffer|::buffer_push_slice(move after_length, field_bytes)
             }
-    }
+    };
+    outcome
 }
 
 public machine push_repeated_byte(
@@ -65,11 +66,19 @@ public machine push_repeated_byte(
     transition count == 0u64 {
         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         false ->
-            match |byte_buffer|::buffer_push_byte(move buffer, byte_value) {
+            push_repeated_byte_advance(move buffer, byte_value, count)
+    }
+
+    machine push_repeated_byte_advance(buffer: |byte_buffer|::ByteBuffer, byte_value: u8, count: u64) -> |byte_buffer|::BufferGrowOutcome
+    terminates by count
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires count > 0u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, byte_value);
+        transition selected_branch {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_repeated_byte(move next_buffer, byte_value, count - 1u64)
-            }
-    }
+            } }
 }
 
 public machine push_owner_header(
@@ -83,7 +92,7 @@ public machine push_owner_header(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_u32_le(move buffer, owner_kind) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, owner_kind) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_kind } ->
             match |byte_buffer|::buffer_push_u32_le(move after_kind, build_mode) {
@@ -99,7 +108,8 @@ public machine push_owner_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_alpha_invocation(
@@ -109,7 +119,7 @@ public machine push_alpha_invocation(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition subject_bytes.length > OCREQ_SUBJECT_LIMIT {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match subject_bytes.length > OCREQ_SUBJECT_LIMIT {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
         false -> {
             mutable hasher: |blake3_hash|::Hasher = |blake3_hash|::init();
@@ -132,7 +142,8 @@ public machine push_alpha_invocation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wrap_ocreq_subject(
@@ -142,7 +153,7 @@ public machine wrap_ocreq_subject(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition subject_bytes.length > OCREQ_SUBJECT_LIMIT {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match subject_bytes.length > OCREQ_SUBJECT_LIMIT {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         false ->
             match |byte_buffer|::buffer_open(128u64) {
@@ -173,7 +184,8 @@ public machine wrap_ocreq_subject(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine assemble_ocreq_frame(
         output: |byte_buffer|::ByteBuffer,
@@ -184,7 +196,7 @@ public machine wrap_ocreq_subject(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_slice(move output, "OCREQ\x01\x00\x00") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "OCREQ\x01\x00\x00") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_magic } ->
                 match |byte_buffer|::buffer_push_u32_le(move after_magic, subject_bytes.length as u32) {
@@ -202,7 +214,8 @@ public machine wrap_ocreq_subject(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -215,7 +228,7 @@ public machine push_ocreq_request(
     crashes? Trap
     crashes? Abort {
     let workspace_digest: [u8; 32] = |blake3_hash|::hash_slice("OCREQ test workspace");
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lineage_init } ->
             match build_lineage_field(move lineage_init, @workspace_digest[..]) {
@@ -273,7 +286,8 @@ public machine push_ocreq_request(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine build_lineage_field(
         buffer: |byte_buffer|::ByteBuffer,
@@ -283,7 +297,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(128u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as payload_init } ->
                 match |byte_buffer|::buffer_push_byte(move payload_init, 3u8) {
@@ -323,7 +337,8 @@ public machine push_ocreq_request(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_single_subject(
@@ -335,7 +350,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(128u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as fill_init } ->
                 match fill_core_and_default(move buffer, move fill_init) {
@@ -343,7 +358,8 @@ public machine push_ocreq_request(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_owner } ->
                         append_package_rest(move after_owner, lineage_field, source_bytes, snapshot_path)
                 }
-        }
+        };
+        outcome
     }
 
     machine fill_core_and_default(
@@ -353,7 +369,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_repeated_byte(move scratch, 67u8, 32u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match push_repeated_byte(move scratch, 67u8, 32u64) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
@@ -379,7 +395,8 @@ public machine push_ocreq_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_owner_prefix(
@@ -391,10 +408,11 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_u32_le(move buffer, 1u32) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 1u32) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_count } -> push_owner_header(move after_count, 1u32, 2u32, core_bytes, default_bytes)
-        }
+        };
+        outcome
     }
 
     machine append_package_rest(
@@ -406,7 +424,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_length_prefixed_field(move buffer, "program") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match push_length_prefixed_field(move buffer, "program") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_name } ->
                 match |byte_buffer|::buffer_push_slice(move after_name, lineage_field) {
@@ -419,7 +437,8 @@ public machine push_ocreq_request(
                                 append_snapshot_and_tail(move after_empty, source_bytes, snapshot_path)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_four_empty_fields(
@@ -428,7 +447,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_length_prefixed_field(move buffer, "") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match push_length_prefixed_field(move buffer, "") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
                 match push_length_prefixed_field(move step1, "") {
@@ -440,7 +459,8 @@ public machine push_ocreq_request(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } -> push_length_prefixed_field(move step3, "")
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_snapshot_and_tail(
@@ -451,7 +471,7 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_role } ->
                 match |byte_buffer|::buffer_push_u32_le(move after_role, 1u32) {
@@ -478,7 +498,8 @@ public machine push_ocreq_request(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_subject_footer(
@@ -487,14 +508,15 @@ public machine push_ocreq_request(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_u32_le(move buffer, 0u32) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 0u32) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_edges } ->
                 match |byte_buffer|::buffer_push_u32_le(move after_edges, 0u32) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_root } -> |byte_buffer|::buffer_push_u32_le(move after_root, 2u32)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -508,14 +530,15 @@ public machine exit_status_matches(
     empty_streams: bool8
 ) -> bool8
     reaches none {
-    transition ok && empty_streams {
+    let outcome: bool8 = match ok && empty_streams {
         false -> false,
         true ->
             match expected_exit < 0i32 {
                 false -> exited && !signaled && exit_code == (expected_exit as u32),
                 true -> match_negative_exit(expected_exit, exited, exit_code, signaled, signal_number)
             }
-    }
+    };
+    outcome
 
     machine match_negative_exit(
         expected_exit: i32,
@@ -527,7 +550,7 @@ public machine exit_status_matches(
         requires expected_exit < 0i32
         reaches none {
         let signal_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
-        transition signaled {
+        let outcome: bool8 = match signaled {
             true -> signal_number == signal_expect,
             false ->
                 match exited {
@@ -538,7 +561,8 @@ public machine exit_status_matches(
                             false -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -597,7 +621,7 @@ public machine push_gamma_backend_source(
         target_name: @[u8]
     ) -> u8
         reaches none {
-        transition |byte_buffer|::bytes_equal(target_name, "alpha") {
+        let outcome: u8 = match |byte_buffer|::bytes_equal(target_name, "alpha") {
             true -> 1u8,
             false ->
                 match |byte_buffer|::bytes_equal(target_name, "linux") {
@@ -616,7 +640,8 @@ public machine push_gamma_backend_source(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_selected_gamma(
@@ -629,7 +654,7 @@ public machine push_gamma_backend_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match backend_kind == 1u8 {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match backend_kind == 1u8 {
             true ->
                 blocks? append_gamma_file(
                     repo_root,
@@ -683,7 +708,8 @@ public machine push_gamma_backend_source(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_with_newline(
@@ -696,10 +722,11 @@ public machine push_gamma_backend_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |source_lib|::read_repo_file(repo_root, rel_path, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |source_lib|::read_repo_file(repo_root, rel_path, move buffer) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |source_lib|::ReadFileOutcome::Ok { buffer as after_file } -> |byte_buffer|::buffer_push_byte(move after_file, 10u8)
-        }
+        };
+        outcome
     }
 
     machine append_gamma_file(
@@ -714,7 +741,7 @@ public machine push_gamma_backend_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? append_with_newline(repo_root, first_rel, move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? append_with_newline(repo_root, first_rel, move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
                 match blocks? append_with_newline(repo_root, "bootstrap/gamma/compiler/frontend.gamma", move step1) {
@@ -726,7 +753,8 @@ public machine push_gamma_backend_source(
                             |source_lib|::ReadFileOutcome::Ok { buffer as step3 } -> blocks? append_optional_policy(repo_root, policy_rel, move step3)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_optional_policy(
@@ -739,7 +767,7 @@ public machine push_gamma_backend_source(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition policy_rel.length == 0u64 {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match policy_rel.length == 0u64 {
             true -> blocks? keep_buffer_blocking(move buffer),
             false ->
                 match |byte_buffer|::buffer_push_byte(move buffer, 10u8) {
@@ -751,7 +779,8 @@ public machine push_gamma_backend_source(
                             |source_lib|::ReadFileOutcome::Ok { buffer as full_source } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move full_source }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine keep_buffer_blocking(
@@ -784,10 +813,11 @@ public machine prepare_gamma_program(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::bytes_equal(target_host, "gamma") {
+    let outcome: GammaProgramOutcome = match |byte_buffer|::bytes_equal(target_host, "gamma") {
         true -> blocks? prepare_gamma_host_direct(host_runner, source_bytes),
         false -> blocks? compile_and_prepare_native(repo_root, target_host, host_runner, source_bytes, artifact_path, timeout_seconds)
-    }
+    };
+    outcome
 
     machine prepare_gamma_host_direct(
         host_runner: @[u8],
@@ -797,7 +827,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(host_runner.length +| 64u64) {
+        let outcome: GammaProgramOutcome = match |byte_buffer|::buffer_open(host_runner.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> open_failed(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as run_init } ->
                 match |byte_buffer|::buffer_push_slice(move run_init, host_runner) {
@@ -827,7 +857,8 @@ public machine prepare_gamma_program(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_zero_buffer(
@@ -835,12 +866,13 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(16u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
-        }
+        };
+        outcome
     }
 
     machine open_failed(
@@ -870,7 +902,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
+        let outcome: GammaProgramOutcome = match |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_gamma_blocking(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                 match |wire_frames|::push_gamma_request(move req_init, source_bytes, "") {
@@ -881,7 +913,8 @@ public machine prepare_gamma_program(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as compile_req } ->
                         blocks? run_and_finish_native(repo_root, target_host, host_runner, artifact_path, timeout_seconds, move compile_req)
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_gamma_blocking(
@@ -907,7 +940,7 @@ public machine prepare_gamma_program(
         crashes? Trap
         crashes? Abort {
         let req_raw: @[u8] = |pages|::as_slice::<u8>(@compile_req.run);
-        transition compile_req.length <= req_raw.length {
+        let outcome: GammaProgramOutcome = match compile_req.length <= req_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move compile_req);
                 blocks? fail_gamma_blocking()
@@ -919,7 +952,8 @@ public machine prepare_gamma_program(
                 let compile_ok: bool8 = check_compile_success(proc_res.ok, proc_res.exited, proc_res.exit_code, proc_res.stdout_buffer.length);
                 blocks? finish_produced_artifact(repo_root, target_host, artifact_path, compile_ok, move proc_res.stdout_buffer)
             }
-        }
+        };
+        outcome
     }
 
     machine check_compile_success(
@@ -929,7 +963,7 @@ public machine prepare_gamma_program(
         stdout_len: u64
     ) -> bool8
         reaches none {
-        transition run_ok {
+        let outcome: bool8 = match run_ok {
             false -> false,
             true ->
                 match exited {
@@ -940,7 +974,8 @@ public machine prepare_gamma_program(
                             true -> stdout_len > 0u64
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_produced_artifact(
@@ -955,7 +990,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition compile_ok {
+        let outcome: GammaProgramOutcome = match compile_ok {
             false -> {
                 |byte_buffer|::buffer_close(move artifact_bytes);
                 blocks? fail_gamma_blocking()
@@ -987,7 +1022,8 @@ public machine prepare_gamma_program(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_alpha_program(
@@ -1034,7 +1070,7 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
+        let outcome: GammaProgramOutcome = match |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_gamma_blocking(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match |byte_buffer|::buffer_push_slice(move path_init, artifact_path) {
@@ -1058,7 +1094,8 @@ public machine prepare_gamma_program(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine ok_gamma_blocking(
@@ -1088,13 +1125,14 @@ public machine prepare_gamma_program(
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
-        transition |byte_obs|::no_nul(artifact_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(artifact_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::set_permissions(artifact_path as + |fs_paths|::Path, |filesystem|::Permissions::Posix { mode: 448u32 }) {
                     |filesystem|::UnitResult::Ok -> true,
                     |filesystem|::UnitResult::Error { .. } -> false
                 }
-        }
+        };
+        outcome
     }
 }

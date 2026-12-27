@@ -23,13 +23,14 @@ machine diff_strict(lo: u64, hi: u64) -> u64
 machine diff_guarded(lo: u64, hi: u64) -> u64
     requires lo <= hi
 {
-    match hi - lo <= 64u64 {
+    let outcome: u64 = match hi - lo <= 64u64 {
         true -> {
             let len: u64 = hi - lo;
             need_le_64(len)
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine sub_mono(a: u64, b: u64, k: u64) -> u64
@@ -92,7 +93,7 @@ machine main() -> u8 {
     let arr: [u64; 3] = [10u64, 20u64, 30u64];
     let fs: u64 = field_slice_chain(@arr[..]);
 
-    match (a8 == 255u8) && (b8 == 210u8) && (c8 == 0u8) && (d8 == 15u8) &&
+    transition (a8 == 255u8) && (b8 == 210u8) && (c8 == 0u8) && (d8 == 15u8) &&
           (a16 == 65535u16) && (c16 == 0u16) &&
           (a32 == 4294967295u32) && (b32 == 123u32) && (c32 == 0u32) &&
           (a64 == 18446744073709551615u64) &&

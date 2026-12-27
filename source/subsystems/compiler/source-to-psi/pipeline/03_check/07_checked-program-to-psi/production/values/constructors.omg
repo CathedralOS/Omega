@@ -22,17 +22,17 @@ public machine case_identity(
     inst: |ir|::LoweredInst
 ) -> u64 {
     let subject: u64 = (inst.arg_a as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         inst.arg_a == 0 || subject >= program.insts.length || |ir|::insts_at(program, subject).op == |ir|::OP_FIELD_WRITE -> 0,
         _ -> {
             let ty: u32 = |types|::reference_carrier(@typed.pool, |ir|::insts_at(program, subject).type_id as u32);
             let key: u64 = (ty as u64) -| 1;
-            transition {
+            match {
                 !|projection|::nominal(@typed.pool, ty) || key >= map.ids.length -> 0,
                 _ -> {
                     let id: u64 = |storage|::id_at(map, key);
                     let at: u64 = id -| 1;
-                    transition {
+                    match {
                         id == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
                         input.structural_types[at].id != id -> 0,
                         _ -> {
@@ -47,7 +47,8 @@ public machine case_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine establish(
@@ -63,7 +64,7 @@ public machine establish(
 ) -> u64 {
     let at: u64 = storage -| 1;
     let base: u64 = input.record_field_init_count;
-    transition {
+    let outcome: u64 = match {
         storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length || slot >= program.insts.length -> 0,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
@@ -71,7 +72,7 @@ public machine establish(
             let fields: |members|::Roster = |members|::roster(program, input, owner, inst, spec);
             let first: u64 = inst.arg_a as u64;
             let count: u64 = inst.arg_b as u64;
-            transition {
+            match {
                 spec.id != storage || !fields.valid || count != fields.count -> 0,
                 base > input.record_field_inits.length || count > input.record_field_inits.length - base -> {
                     input.exhausted = true;
@@ -82,7 +83,8 @@ public machine establish(
                 _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, input.record_field_init_count -| base)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_fields(
@@ -97,18 +99,19 @@ machine append_fields(
     index: u64
 ) -> bool8
     requires index <= fields.count
-    terminates by fields.count - index {
+    terminates by fields.count - index
+{
     let source: u64 = fields.source +| index;
     let field: u64 = fields.published +| index;
     let target: u64 = input.record_field_init_count;
-    transition {
+    let outcome: bool8 = match {
         index == fields.count -> true,
         slot >= program.insts.length || first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
         field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
         _ -> {
             let erased: bool8 = |ir|::fields_at(program, source).erased;
             let relevance: u8 = input.structural_fields[field].relevance;
-            transition {
+            match {
                 erased ->
                     match relevance == |field_wire|::TAG_RELEVANCE_ERASED {
                         true -> append_fields(typed, program, slot, values, places, fields, input, first + 1, index + 1),
@@ -122,7 +125,7 @@ machine append_fields(
                     // Compare the operand with its concrete field type, including
                     // any array extent supplied by the enclosing application.
                     let symbol: u64 = |ir|::fields_at(program, source).symbol as u64;
-                    transition {
+                    match {
                         key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
                         !|storage|::matches_field_value(typed, |ir|::insts_at(program, slot).type_id as u32, |ir|::fields_at(program, source).symbol, |ir|::insts_at(program, id - 1).type_id as u32) ->
                             false,
@@ -133,7 +136,8 @@ machine append_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_domain(
@@ -141,13 +145,14 @@ machine matches_domain(
     symbol: u64,
     value: |ir|::LoweredInst
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         symbol == 0 -> false,
         _ -> {
             let domain: u32 = |types|::byte_field_domain_at(typed, symbol - 1);
             domain == 0 || (value.op == |ir|::OP_CAST && value.imm_u64 == (domain as u64))
         }
-    }
+    };
+    outcome
 }
 
 machine append_value(
@@ -157,9 +162,10 @@ machine append_value(
     place: u64,
     target: u64
 ) -> bool8
-    requires target < input.record_field_inits.length {
+    requires target < input.record_field_inits.length
+{
     let arg: u64 = input.struct_arg_count;
-    transition {
+    let outcome: bool8 = match {
         (place == 0) == (value == 0) -> false,
         place != 0 && arg >= input.struct_args.length -> {
             input.exhausted = true;
@@ -185,7 +191,8 @@ machine append_value(
             input.record_field_init_count = target + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Rust's plain-affine walk retires whole affine roots in reverse order.

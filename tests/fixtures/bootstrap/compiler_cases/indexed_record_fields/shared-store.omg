@@ -22,7 +22,7 @@ machine main(
     batch[1].before = 11;
     batch[2].after = 19;
     mutate(@batch, 1);
-    match batch[1].after == 42 && batch[0].after == 7 && batch[1].before == 11 && batch[2].after == 19 {
+    transition batch[1].after == 42 && batch[0].after == 7 && batch[1].before == 11 && batch[2].after == 19 {
         true -> 42,
         _ -> 1
     }

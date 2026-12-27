@@ -24,13 +24,13 @@ public machine observe_private_entry_ram_bytes_into(
     fields: @[PrivateEntryScalarField],
     out_buffer: @mutable [u8]
 ) -> PrivateEntryObservationResult {
-    transition {
+    let outcome: PrivateEntryObservationResult = match {
         !result_is_unit || !call_stack_is_empty -> rejected(|placed|::PLACED_ERR_UNSUPPORTED_VARIANT),
         contents_byte_length > out_buffer.length -> rejected(|placed|::PLACED_ERR_MALFORMED),
         !fields_fit(fields, 0u64, contents_byte_length) -> rejected(|placed|::PLACED_ERR_MALFORMED),
         _ -> {
             zero_image(@mutable out_buffer[0u64..contents_byte_length], 0u64);
-            transition write_fields(fields, 0u64, @mutable out_buffer[0u64..contents_byte_length]) {
+            match write_fields(fields, 0u64, @mutable out_buffer[0u64..contents_byte_length]) {
                 false -> rejected(|placed|::PLACED_ERR_MALFORMED),
                 true -> PrivateEntryObservationResult {
                         ok: true,
@@ -39,7 +39,8 @@ public machine observe_private_entry_ram_bytes_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rejected(
@@ -52,7 +53,8 @@ machine field_fits(
     field: PrivateEntryScalarField,
     image_length: u64
 ) -> bool8
-    ensures !result || (field.byte_offset <= image_length && field.byte_width <= image_length - field.byte_offset) {
+    ensures !result || (field.byte_offset <= image_length && field.byte_width <= image_length - field.byte_offset)
+{
     transition {
         field.byte_width > 0u64 && field.byte_width <= 16u64 && field.byte_offset <= image_length && field.byte_width <= image_length - field.byte_offset ->
             true,
@@ -66,16 +68,18 @@ machine fields_fit(
     image_length: u64
 ) -> bool8
     requires field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index == fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: bool8 = match field_index == fields.length {
         true -> true,
         false -> {
-            transition field_fits(fields[field_index], image_length) {
+            match field_fits(fields[field_index], image_length) {
                 false -> false,
                 true -> fields_fit(fields, field_index + 1u64, image_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_image(
@@ -83,14 +87,15 @@ machine zero_image(
     byte_index: u64
 )
     requires byte_index <= image.length
-    terminates by image.length - byte_index {
-    transition byte_index == image.length {
+    terminates by image.length - byte_index
+{
+    match byte_index == image.length {
         true -> {},
         false -> {
             image[byte_index] = 0u8;
             zero_image(image, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine write_fields(
@@ -99,12 +104,13 @@ machine write_fields(
     image: @mutable [u8]
 ) -> bool8
     requires field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index == fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: bool8 = match field_index == fields.length {
         true -> true,
         false -> {
             let field: PrivateEntryScalarField = fields[field_index];
-            transition field_fits(field, image.length) {
+            match field_fits(field, image.length) {
                 false -> false,
                 true -> {
                     let start: u64 = field.byte_offset;
@@ -113,7 +119,8 @@ machine write_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_little_endian(
@@ -122,12 +129,13 @@ machine write_little_endian(
     remaining_bits: u128
 )
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index == bytes.length {
+    terminates by bytes.length - byte_index
+{
+    match byte_index == bytes.length {
         true -> {},
         false -> {
             bytes[byte_index] = (remaining_bits & 255u128) as u8;
             write_little_endian(bytes, byte_index + 1u64, remaining_bits >> 8u128)
         }
-    }
+    };
 }

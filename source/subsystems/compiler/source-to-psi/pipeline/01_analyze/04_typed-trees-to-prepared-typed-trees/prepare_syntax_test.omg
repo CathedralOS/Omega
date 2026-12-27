@@ -3182,7 +3182,7 @@ public machine test_selected_boundary_contract_requires_its_declared_owner()
                 }
             },
             _ -> require_ok(false)
-        }
+        };
     }
 }
 
@@ -3477,13 +3477,13 @@ public machine test_wide_array_prepares_all_siblings_before_the_parent()
         requires slot <= 1024
         terminates by 1024 - slot
     {
-        transition {
+        match {
             slot >= 1024 || slot >= handles.length -> {},
             _ -> {
                 handles[slot] = make_handle(0);
                 fill(handles, slot + 1)
             }
-        }
+        };
     }
 }
 
@@ -3618,7 +3618,7 @@ machine write_unit_sum_chain(
     requires next >= 1 && additions < 1024 && next <= additions + 1
     terminates by additions + 1 - next
 {
-    transition next <= additions {
+    match next <= additions {
         false -> {},
         true -> {
             |exprs|::expr_nodes_set(
@@ -3637,7 +3637,7 @@ machine write_unit_sum_chain(
             |tside|::expr_types_set(typed, next, |tside|::TYPE_UNTYPED_INT);
             write_unit_sum_chain(tables, typed, next + 1, additions)
         }
-    }
+    };
 }
 
 public machine test_anonymous_sum_widens_past_the_small_walk()
@@ -6103,7 +6103,7 @@ public machine test_kind_state_trait_requirement_and_aliased_open_callable_param
                 |tside|::sym_types_set(type_entry, (sym - 1u32) as u64, ty);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -6399,7 +6399,7 @@ machine check_inference_shapes(
     requires formals.length == actuals.length && index <= formals.length
     terminates by formals.length - index
 {
-    transition {
+    match {
         index == formals.length -> {},
         _ -> {
             |tside|::pool_args_set(@mutable typed.pool, 1, formals[index]);
@@ -6409,7 +6409,7 @@ machine check_inference_shapes(
             require_ok(|prep|::is_ok(prepared) && |pside|::machine_spec(|pside|::calls_get(prepared, 10)) == expected);
             check_inference_shapes(tables, resolved, typed, clauses, caller, prepared, expected, formals, actuals, index + 1)
         }
-    }
+    };
 }
 
 machine nested_arrays(
@@ -6419,13 +6419,14 @@ machine nested_arrays(
 ) -> u32
     terminates by levels
 {
-    transition {
+    let outcome: u32 = match {
         levels == 0 -> element,
         _ -> {
             let array: u32 = |tside|::intern_array(pool, element, |tside|::FixedArrayLength::Literal { value: 2 });
             nested_arrays(pool, array, levels - 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_bool_const_args()
@@ -8239,7 +8240,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         requires index <= 4200u64
         terminates by 4200u64 - index
     {
-        transition index < 4200u64 {
+        match index < 4200u64 {
             false -> {},
             true -> {
                 let sym: u32 = (index + 1u64) as u32;
@@ -8258,7 +8259,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
                 };
                 init_4200_bound_args(param_syms, requested, selected, original_binders, enclosing_binders, copied_binders, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_4200_capture_groups(
@@ -8271,7 +8272,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
         requires index <= 4200u64
         terminates by 4200u64 - index
     {
-        transition index < 4200u64 {
+        match index < 4200u64 {
             false -> {},
             true -> {
                 match index == 4199u64 {
@@ -8294,7 +8295,7 @@ public machine test_prepare_bound_arguments_and_conformance_beyond_4096()
                 };
                 init_4200_capture_groups(groups, conf_sym, key_hash, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -8362,7 +8363,7 @@ public machine test_close_applications_materializes_specialized_types_and_fields
                 1u64
             );
 
-            transition u64_sym > 0u32 && (u64_sym as u64) <= |rside|::MAX_SYMBOLS && inner_sym > 0u32 && (inner_sym as u64) <= |rside|::MAX_SYMBOLS
+            match u64_sym > 0u32 && (u64_sym as u64) <= |rside|::MAX_SYMBOLS && inner_sym > 0u32 && (inner_sym as u64) <= |rside|::MAX_SYMBOLS
                     && inner_val > 0u32 && (inner_val as u64) <= |rside|::MAX_SYMBOLS && outcome_sym > 0u32 && (outcome_sym as u64) <= |rside|::MAX_SYMBOLS
                     && ready_buf > 0u32 && (ready_buf as u64) <= |rside|::MAX_SYMBOLS && alloc_sym > 0u32 && (alloc_sym as u64) <= |rside|::MAX_SYMBOLS {
                 false -> {
@@ -8451,7 +8452,7 @@ public machine test_close_applications_materializes_specialized_types_and_fields
                 }
             }
         }
-    }
+    };
 }
 
 // #23864, #23886, #24021: End-to-end Stage 04 live preparation verification for

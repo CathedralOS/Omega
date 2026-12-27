@@ -67,8 +67,9 @@ public machine ref_access_covers(
     available_access: u8,
     requested_access: u8
 ) -> bool8
-    reaches none {
-    match available_access <= REF_ACCESS_WRITE_ONLY_BORROW && requested_access <= REF_ACCESS_WRITE_ONLY_BORROW {
+    reaches none
+{
+    let outcome: bool8 = match available_access <= REF_ACCESS_WRITE_ONLY_BORROW && requested_access <= REF_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
             match available_access == REF_ACCESS_OWNED {
@@ -83,7 +84,8 @@ public machine ref_access_covers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_storage_inputs.rs::TerminalBoundaryStorageBuffer::select_reference`.
@@ -92,8 +94,9 @@ public machine validate_storage_buffer_reference_selection(
     available_access: u8,
     requested_access: u8
 ) -> u8
-    reaches none {
-    match buffer_kind == STORAGE_BUFFER_SCALAR || buffer_kind == STORAGE_BUFFER_STRUCTURAL {
+    reaches none
+{
+    let outcome: u8 = match buffer_kind == STORAGE_BUFFER_SCALAR || buffer_kind == STORAGE_BUFFER_STRUCTURAL {
         false -> REF_STAGE_ERR_BYTE_VIEW_DISALLOWED,
         true -> {
             let valid_borrow_target: bool8 = requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_MUTABLE_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW;
@@ -102,7 +105,8 @@ public machine validate_storage_buffer_reference_selection(
                 false -> REF_STAGE_ERR_ACCESS_EXCEEDED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference_outputs.rs::source`: locates a unique captured reference
@@ -112,7 +116,8 @@ public machine find_unique_captured_reference_source(
     target_argument_index: u64,
     target_identity_token: u64
 ) -> ReferenceSourceLookupResult
-    reaches none {
+    reaches none
+{
     scan_captures(captures, target_argument_index, target_identity_token, 0u64, false, 0u64)
 
     machine scan_captures(
@@ -124,8 +129,9 @@ public machine find_unique_captured_reference_source(
         matched_index: u64
     ) -> ReferenceSourceLookupResult
         requires scan_index <= entries.length
-        terminates by entries.length - scan_index {
-        transition scan_index < entries.length {
+        terminates by entries.length - scan_index
+    {
+        let outcome: ReferenceSourceLookupResult = match scan_index < entries.length {
             false ->
                 match has_match {
                     true -> ReferenceSourceLookupResult { status: REF_STAGE_OK, capture_index: matched_index },
@@ -142,7 +148,8 @@ public machine find_unique_captured_reference_source(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -153,8 +160,9 @@ public machine validate_reference_output_totals(
     total_request_count: u64,
     staged_output_count: u64
 ) -> u8
-    reaches none {
-    match declared_output_count == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match declared_output_count == 0u64 {
         true ->
             match total_request_count != 0u64 {
                 true -> REF_STAGE_ERR_UNDECLARED_REQUEST,
@@ -165,19 +173,21 @@ public machine validate_reference_output_totals(
                 true -> REF_STAGE_ERR_REQUEST_COUNT_MISMATCH,
                 false -> REF_STAGE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference_outputs.rs::stage` lifetime dependency anchor matching (lines 218-237).
 public machine check_reference_output_lifetime_anchor(
     check: LifetimeAnchorCheck
 ) -> u8
-    reaches none {
+    reaches none
+{
     let argument_and_access_match: bool8 = check.dependency_argument_index == check.request_source_argument_index && ref_access_covers(
         check.expected_access,
         check.output_access
     );
-    match !argument_and_access_match {
+    let outcome: u8 = match !argument_and_access_match {
         true -> REF_STAGE_ERR_ANCHOR_MISMATCH,
         false -> {
             let path_matches: bool8 = match check.dependency_is_stored_path {
@@ -189,7 +199,8 @@ public machine check_reference_output_lifetime_anchor(
                 false -> REF_STAGE_ERR_ANCHOR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference_outputs.rs::stage` `ReferenceOutputWrite::Address` check (lines 337-359):
@@ -202,7 +213,8 @@ public machine validate_address_only_reference_write(
     has_new_scalar: bool8,
     new_scalar_type_id: u32
 ) -> u8
-    reaches none {
+    reaches none
+{
     let scalars_equal: bool8 = match has_old_scalar != has_new_scalar {
         true -> false,
         false ->
@@ -211,7 +223,7 @@ public machine validate_address_only_reference_write(
                 true -> old_scalar_type_id == new_scalar_type_id
             }
     };
-    match !scalars_equal || (referent_is_primitive && !has_old_scalar) {
+    transition !scalars_equal || (referent_is_primitive && !has_old_scalar) {
         true -> REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED,
         false -> REF_STAGE_OK
     }
@@ -307,7 +319,8 @@ public machine validate_reference_output_destinations_unique(
     output_destination_arguments: @[u64],
     binding_arguments: @[u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan_outputs(output_destination_arguments, binding_arguments, 0u64)
 
     machine count_binding_matches(
@@ -317,8 +330,9 @@ public machine validate_reference_output_destinations_unique(
         matches: u64
     ) -> u64
         requires index <= binding_arguments.length
-        terminates by binding_arguments.length - index {
-        transition index < binding_arguments.length {
+        terminates by binding_arguments.length - index
+    {
+        let outcome: u64 = match index < binding_arguments.length {
             false -> matches,
             true ->
                 match binding_arguments[index] == target_argument {
@@ -329,7 +343,8 @@ public machine validate_reference_output_destinations_unique(
                         },
                     false -> count_binding_matches(binding_arguments, target_argument, index + 1u64, matches)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_outputs(
@@ -338,15 +353,17 @@ public machine validate_reference_output_destinations_unique(
         index: u64
     ) -> u8
         requires index <= outputs.length
-        terminates by outputs.length - index {
-        transition index < outputs.length {
+        terminates by outputs.length - index
+    {
+        let outcome: u8 = match index < outputs.length {
             false -> REF_STAGE_OK,
             true ->
                 match count_binding_matches(binding_arguments, outputs[index], 0u64, 0u64) == 1u64 {
                     false -> REF_STAGE_ERR_DESTINATION_NOT_UNIQUE,
                     true -> scan_outputs(outputs, binding_arguments, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -357,7 +374,8 @@ public machine find_unique_structural_buffer_for_binding(
     target_argument_index: u64,
     target_identity_token: u64
 ) -> BufferLookupResult
-    reaches none {
+    reaches none
+{
     scan(buffers, target_argument_index, target_identity_token, 0u64, false, 0u64)
 
     machine scan(
@@ -369,8 +387,9 @@ public machine find_unique_structural_buffer_for_binding(
         matched_index: u64
     ) -> BufferLookupResult
         requires index <= buffers.length
-        terminates by buffers.length - index {
-        transition index < buffers.length {
+        terminates by buffers.length - index
+    {
+        let outcome: BufferLookupResult = match index < buffers.length {
             false ->
                 match has_match {
                     true -> BufferLookupResult { status: REF_STAGE_OK, buffer_index: matched_index },
@@ -388,7 +407,8 @@ public machine find_unique_structural_buffer_for_binding(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -400,8 +420,9 @@ public machine accumulate_structural_buffer_requests(
     bindings: @[BindingIdentityEntry],
     has_declared_outputs: bool8
 ) -> RequestTotalsResult
-    reaches none {
-    match !has_declared_outputs {
+    reaches none
+{
+    transition !has_declared_outputs {
         true -> check_no_undeclared_requests(buffers, 0u64),
         false -> sum_binding_requests(buffers, bindings, 0u64, 0u64)
     }
@@ -411,8 +432,9 @@ public machine accumulate_structural_buffer_requests(
         index: u64
     ) -> RequestTotalsResult
         requires index <= buffers.length
-        terminates by buffers.length - index {
-        transition index < buffers.length {
+        terminates by buffers.length - index
+    {
+        let outcome: RequestTotalsResult = match index < buffers.length {
             false -> RequestTotalsResult { status: REF_STAGE_OK, total_request_count: 0u64 },
             true -> {
                 let entry: StructuralBufferDescriptor = buffers[index];
@@ -421,7 +443,8 @@ public machine accumulate_structural_buffer_requests(
                     false -> check_no_undeclared_requests(buffers, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sum_binding_requests(
@@ -431,8 +454,9 @@ public machine accumulate_structural_buffer_requests(
         total: u64
     ) -> RequestTotalsResult
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition index < bindings.length {
+        terminates by bindings.length - index
+    {
+        let outcome: RequestTotalsResult = match index < bindings.length {
             false -> RequestTotalsResult { status: REF_STAGE_OK, total_request_count: total },
             true -> {
                 let binding: BindingIdentityEntry = bindings[index];
@@ -452,7 +476,8 @@ public machine accumulate_structural_buffer_requests(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -462,7 +487,8 @@ public machine find_unique_reference_request_for_path(
     requests: @[ReferenceReplacementRequest],
     output_path_hash: u64
 ) -> RequestLookupResult
-    reaches none {
+    reaches none
+{
     scan(requests, output_path_hash, 0u64, false, 0u64)
 
     machine scan(
@@ -473,8 +499,9 @@ public machine find_unique_reference_request_for_path(
         matched_index: u64
     ) -> RequestLookupResult
         requires index <= requests.length
-        terminates by requests.length - index {
-        transition index < requests.length {
+        terminates by requests.length - index
+    {
+        let outcome: RequestLookupResult = match index < requests.length {
             false ->
                 match has_match {
                     true -> RequestLookupResult { status: REF_STAGE_OK, request_index: matched_index },
@@ -489,7 +516,8 @@ public machine find_unique_reference_request_for_path(
                             false -> scan(requests, output_path_hash, index + 1u64, true, index)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -503,16 +531,18 @@ public machine validate_reference_output_endpoint_and_source_access(
     request_source_access: u8,
     selected_access: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let valid_output_borrow: bool8 = output_access == REF_ACCESS_SHARED_BORROW || output_access == REF_ACCESS_MUTABLE_BORROW || output_access == REF_ACCESS_WRITE_ONLY_BORROW;
-    match !endpoint_is_reference || !valid_output_borrow || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
+    let outcome: u8 = match !endpoint_is_reference || !valid_output_borrow || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
         true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
         false ->
             match request_source_access != output_access || !ref_access_covers(selected_access, output_access) {
                 true -> REF_STAGE_ERR_ACCESS_EXCEEDED,
                 false -> REF_STAGE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference_outputs.rs:166-170`: lazily sorts `source_cases` by
@@ -522,7 +552,8 @@ public machine sort_source_case_prefixes(
     count: u64
 )
     reaches none
-    requires count <= cases.length {
+    requires count <= cases.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -530,7 +561,7 @@ public machine sort_source_case_prefixes(
                 true -> {},
                 false -> sort_step(cases, count, 1u64)
             }
-    }
+    };
 
     machine is_sorted(
         cases: @[SortedCasePrefixEntry],
@@ -538,15 +569,17 @@ public machine sort_source_case_prefixes(
         index: u64
     ) -> bool8
         requires count <= cases.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match cases[index].path_hash < cases[index - 1u64].path_hash {
                     true -> false,
                     false -> is_sorted(cases, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine insert_down(
@@ -555,8 +588,9 @@ public machine sort_source_case_prefixes(
         key: SortedCasePrefixEntry
     )
         requires cursor < cases.length
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             false -> {
                 cases[0u64] = key;
             },
@@ -572,7 +606,7 @@ public machine sort_source_case_prefixes(
                     }
                 }
             }
-        }
+        };
     }
 
     machine sort_step(
@@ -581,15 +615,16 @@ public machine sort_source_case_prefixes(
         index: u64
     )
         requires count <= cases.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let key: SortedCasePrefixEntry = cases[index];
                 insert_down(cases, index, key);
                 sort_step(cases, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -601,8 +636,9 @@ public machine lookup_sorted_source_case_prefix(
     prefix_path_hash: u64
 ) -> CasePrefixLookupResult
     reaches none
-    requires count <= cases.length {
-    match count == 0u64 {
+    requires count <= cases.length
+{
+    let outcome: CasePrefixLookupResult = match count == 0u64 {
         true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
         false -> {
             let first: SortedCasePrefixEntry = cases[0u64];
@@ -635,7 +671,8 @@ public machine lookup_sorted_source_case_prefix(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search(
         cases: @[SortedCasePrefixEntry],
@@ -644,12 +681,13 @@ public machine lookup_sorted_source_case_prefix(
         remaining_span: u64
     ) -> CasePrefixLookupResult
         requires low_index <= cases.length && remaining_span <= cases.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: CasePrefixLookupResult = match remaining_span == 0u64 {
             true -> CasePrefixLookupResult { found: false, case_id: 0u64 },
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < cases.length - low_index {
+                match half_span < remaining_span && half_span < cases.length - low_index {
                     false -> CasePrefixLookupResult { found: false, case_id: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -661,7 +699,7 @@ public machine lookup_sorted_source_case_prefix(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= cases.length && next_span <= cases.length - next_low && next_span < remaining_span {
+                                        match next_low <= cases.length && next_span <= cases.length - next_low && next_span < remaining_span {
                                             true -> binary_search(cases, target, next_low, next_span),
                                             false -> CasePrefixLookupResult { found: false, case_id: 0u64 }
                                         }
@@ -672,7 +710,8 @@ public machine lookup_sorted_source_case_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -687,7 +726,8 @@ public machine match_reference_output_dependencies(
     selected_access: u8,
     relative_has_referent_step: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan_dependencies(dependencies, captures, request_source_argument_index, output_access, selected_access, relative_has_referent_step, 0u64, false)
 
     machine find_unique_capture_by_argument(
@@ -698,8 +738,9 @@ public machine match_reference_output_dependencies(
         matched_access: u8
     ) -> ReferenceSourceLookupResult
         requires index <= captures.length
-        terminates by captures.length - index {
-        transition index < captures.length {
+        terminates by captures.length - index
+    {
+        let outcome: ReferenceSourceLookupResult = match index < captures.length {
             false ->
                 match has_match {
                     true -> ReferenceSourceLookupResult { status: REF_STAGE_OK, capture_index: matched_access as u64 },
@@ -716,7 +757,8 @@ public machine match_reference_output_dependencies(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_dependencies(
@@ -730,8 +772,9 @@ public machine match_reference_output_dependencies(
         anchor_matched: bool8
     ) -> u8
         requires index <= dependencies.length
-        terminates by dependencies.length - index {
-        transition index < dependencies.length {
+        terminates by dependencies.length - index
+    {
+        let outcome: u8 = match index < dependencies.length {
             false ->
                 match anchor_matched {
                     true -> REF_STAGE_OK,
@@ -786,7 +829,8 @@ public machine match_reference_output_dependencies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -802,15 +846,17 @@ public machine validate_reference_output_normal_memberships(
     actual_whole_domains: @[u64],
     actual_projected_rows: @[ProjectedQualificationEntry]
 ) -> u8
-    reaches none {
-    match selected_access > REF_ACCESS_WRITE_ONLY_BORROW {
+    reaches none
+{
+    let outcome: u8 = match selected_access > REF_ACCESS_WRITE_ONLY_BORROW {
         true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
         false ->
             match selected_access != REF_ACCESS_SHARED_BORROW && !normal_qualifications_preserved {
                 true -> REF_STAGE_ERR_NORMAL_QUALIFICATION_UNPRESERVED,
                 false -> scan_rows(destination_argument_index, required_rows, actual_whole_domains, actual_projected_rows, 0u64)
             }
-    }
+    };
+    outcome
 
     machine contains_whole_domain(
         domains: @[u64],
@@ -818,15 +864,17 @@ public machine validate_reference_output_normal_memberships(
         index: u64
     ) -> bool8
         requires index <= domains.length
-        terminates by domains.length - index {
-        transition index < domains.length {
+        terminates by domains.length - index
+    {
+        let outcome: bool8 = match index < domains.length {
             false -> false,
             true ->
                 match domains[index] == domain_id {
                     true -> true,
                     false -> contains_whole_domain(domains, domain_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine contains_projected(
@@ -836,8 +884,9 @@ public machine validate_reference_output_normal_memberships(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> false,
             true -> {
                 let entry: ProjectedQualificationEntry = rows[index];
@@ -846,7 +895,8 @@ public machine validate_reference_output_normal_memberships(
                     false -> contains_projected(rows, relative_path_hash, domain_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_rows(
@@ -857,8 +907,9 @@ public machine validate_reference_output_normal_memberships(
         index: u64
     ) -> u8
         requires index <= required_rows.length
-        terminates by required_rows.length - index {
-        transition index < required_rows.length {
+        terminates by required_rows.length - index
+    {
+        let outcome: u8 = match index < required_rows.length {
             false -> REF_STAGE_OK,
             true -> {
                 let row: RequiredNormalQualificationRow = required_rows[index];
@@ -896,7 +947,8 @@ public machine validate_reference_output_normal_memberships(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -907,7 +959,8 @@ public machine find_unique_opaque_reference_destination(
     endpoint_declaration_id: u64,
     output_path_hash: u64
 ) -> DestinationLeafLookupResult
-    reaches none {
+    reaches none
+{
     scan(leaves, endpoint_declaration_id, output_path_hash, 0u64, false, 0u64)
 
     machine scan(
@@ -919,8 +972,9 @@ public machine find_unique_opaque_reference_destination(
         matched_destination: u64
     ) -> DestinationLeafLookupResult
         requires index <= leaves.length
-        terminates by leaves.length - index {
-        transition index < leaves.length {
+        terminates by leaves.length - index
+    {
+        let outcome: DestinationLeafLookupResult = match index < leaves.length {
             false ->
                 match has_match {
                     true -> DestinationLeafLookupResult { status: REF_STAGE_OK, destination_id: matched_destination },
@@ -938,6 +992,7 @@ public machine find_unique_opaque_reference_destination(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

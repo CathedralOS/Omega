@@ -55,7 +55,7 @@ machine encode_alpha_with_scratch(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
 {
-    match |alpha|::encode(
+    let outcome: EmittedNativeImage = match |alpha|::encode(
             bound,
             bf_functions,
             bf_parameter_moves,
@@ -82,7 +82,8 @@ machine encode_alpha_with_scratch(
                 image_byte_length: length,
                 ..
             }
-    }
+    };
+    outcome
 }
 
 machine encode_alpha_small(
@@ -182,7 +183,7 @@ machine encode_alpha_large(
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+    let outcome: EmittedNativeImage = match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0, selected_profile),
         |dyn|::CreateOutcome::Ok { buffer as raw_labels } ->
             match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
@@ -212,7 +213,8 @@ machine encode_alpha_large(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_alpha_tiered(
@@ -361,7 +363,7 @@ machine imports_match_profile(
     requires index <= table.entries.length
     terminates by table.entries.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
         table.has_process_exit && table.process_exit_import_index >= table.count -> false,
         index == table.count -> true,
@@ -372,7 +374,8 @@ machine imports_match_profile(
         !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && |target_profile_mod|::profile_macho_platform(profile) == |target_profile_mod|::MACHO_PLATFORM_NONE ->
             false,
         _ -> imports_match_profile(table, profile, index + 1u64)
-    }
+    };
+    outcome
 }
 
 // Keep the full hosted text span representable by relative displacements.
@@ -381,7 +384,7 @@ machine hosted_text_length(
 ) -> u64
     ensures result <= capacity && result <= |text|::REL32_SPAN
 {
-    match capacity > |text|::REL32_SPAN {
+    transition capacity > |text|::REL32_SPAN {
         true -> |text|::REL32_SPAN,
         false -> capacity
     }
@@ -433,7 +436,7 @@ public machine emit_batch(
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     reaches |vm|::OsPageMemory
 {
-    match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
+    let outcome: EmittedNativeImage = match |hosted_image|::create_hosted_storage(first == 0u64 && bound.function_count == total) {
         |hosted_image|::HostedStorageOutcome::Failed -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
         |hosted_image|::HostedStorageOutcome::Ok { storage as initial } -> {
             mutable storage: |hosted_image|::HostedStorage = move initial;
@@ -476,7 +479,8 @@ public machine emit_batch(
             |hosted_image|::release_hosted_storage(move storage);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_batch_with_storage(
@@ -538,7 +542,7 @@ public machine emit_batch_with_storage(
         },
         false -> {}
     };
-    transition {
+    let outcome: EmittedNativeImage = match {
         !ready -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, first, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
@@ -596,7 +600,8 @@ public machine emit_batch_with_storage(
                 image_output
             ),
         _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, first, selected_profile)
-    }
+    };
+    outcome
 }
 
 // Encode one bound function without resetting cumulative tables or linking.
@@ -644,7 +649,7 @@ public machine emit_single_function(
     reaches |vm|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
-    transition {
+    let outcome: EmittedNativeImage = match {
         !imports_match_profile(@bound.external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, fn_slot, selected_profile),
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, fn_slot, selected_profile),
         bound.function_count != 1u64 -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, fn_slot, selected_profile),
@@ -687,7 +692,8 @@ public machine emit_single_function(
                 text_start,
                 encoded_start
             )
-    }
+    };
+    outcome
 }
 
 // Apply inter-function call patches, validate physical stack demand, and emit
@@ -719,7 +725,7 @@ public machine link_image(
     reaches |vm|::OsPageMemory
 {
     let hosted_capacity: u64 = hosted_text_length(text_store.length);
-    transition {
+    let outcome: EmittedNativeImage = match {
         !imports_match_profile(external_imports, selected_profile, 0u64) -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, total_fns, selected_profile),
         !|target_profile_mod|::profile_has_native_realization(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
@@ -748,7 +754,8 @@ public machine link_image(
                 container_scratch,
                 image_output
             )
-    }
+    };
+    outcome
 }
 
 // Direct-to-mapped-slice emission entry point for callers that own a file-mapped

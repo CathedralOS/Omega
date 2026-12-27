@@ -14,14 +14,14 @@ machine encode_operation_evidence_seals(
     requires index <= |canon|::CANONICAL_MAX_EVIDENCE_SEALS
     terminates by |canon|::CANONICAL_MAX_EVIDENCE_SEALS - index
 {
-    transition index < input.evidence_seal_count && index < |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
+    let outcome: |codec_bytes|::WriteResult = match index < input.evidence_seal_count && index < |canon|::CANONICAL_MAX_EVIDENCE_SEALS {
         false -> |codec_bytes|::WriteResult { ok: true, next_pos: position },
         true -> {
             let seal: |canon|::PublishedObligationSeal = input.evidence_seals[index];
             let p_off: u64 = seal.payload_offset;
             let p_len: u64 = seal.payload_len;
-            transition p_off > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || p_len > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off
-                    || p_len == 0u64 || !|proofs|::check_publication_payload(@input.evidence_payload_bytes[p_off..p_off + p_len]) {
+            match p_off > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES || p_len > |canon|::CANONICAL_MAX_EVIDENCE_PAYLOAD_BYTES - p_off || p_len == 0u64
+                    || !|proofs|::check_publication_payload(@input.evidence_payload_bytes[p_off..p_off + p_len]) {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
                 _ -> {
                     let seal_start: u64 = position;
@@ -35,7 +35,7 @@ machine encode_operation_evidence_seals(
                         _ -> w1
                     };
                     let seal_end: u64 = w2.next_pos;
-                    transition !w2.ok || seal_end < seal_start || seal_end > out.length {
+                    match !w2.ok || seal_end < seal_start || seal_end > out.length {
                         true -> |codec_bytes|::WriteResult { ok: false, next_pos: position },
                         _ -> {
                             mutable dde: |digest|::DomainDigestEncoder;
@@ -43,7 +43,7 @@ machine encode_operation_evidence_seals(
                             |digest|::dde_bytes(@mutable dde, @out[seal_start..seal_end]);
                             let seal_fp: [u8; 32] = |digest|::dde_finish(@dde);
                             let w3: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, seal_end, @seal_fp[..]);
-                            transition w3.ok {
+                            match w3.ok {
                                 true -> encode_operation_evidence_seals(input, out, w3.next_pos, index + 1u64),
                                 _ -> w3
                             }
@@ -52,7 +52,8 @@ machine encode_operation_evidence_seals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_operation_evidence_section(
@@ -77,7 +78,7 @@ public machine encode_packed(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         input.evidence_seal_count > |canon|::CANONICAL_MAX_EVIDENCE_SEALS || output.length < 49 -> 0u64,
         !|codec_bytes|::write_bytes(output, 0, "PSIOEVD\0\x02\0\x8F\0").ok -> 0u64,
         !|codec_bytes|::write_bytes(output, 12, @fingerprint[..]).ok -> 0u64,
@@ -85,16 +86,17 @@ public machine encode_packed(
         _ -> {
             let encoded: |codec_bytes|::WriteResult = encode_operation_evidence_seals(input, rows, 0, 0);
             let end: u64 = encoded.next_pos;
-            transition !encoded.ok || end > rows.length {
+            match !encoded.ok || end > rows.length {
                 true -> 0u64,
                 false -> {
                     let length: u64 = |packed|::write(@rows[..end], @mutable output[48..], dictionary, model, stream);
-                    transition length == 0 || length > output.length - 48 {
+                    match length == 0 || length > output.length - 48 {
                         true -> 0u64,
                         false -> 48 + length
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

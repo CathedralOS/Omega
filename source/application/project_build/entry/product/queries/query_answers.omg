@@ -55,15 +55,16 @@ machine matches(
     depth: u64,
     module_scope: u32
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ -> {
             let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
             let parent: u32 = |symbols|::symbol_parent_get(product, slot);
             let start: u64 = path.length -| name.length;
-            transition {
+            match {
                 name.length == 0 || start > path.length || !|bytes|::bytes_equal(name, @path[start..]) -> false,
                 parent == module_scope -> start == 0,
                 parent <= |symbols|::ROOT_SYMBOL -> false,
@@ -71,7 +72,8 @@ machine matches(
                 _ -> matches(product, parent, @path[..start - 2], depth - 1, module_scope)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine candidate(
@@ -94,15 +96,17 @@ machine candidate_in_scope(
     end: u64,
     found: u32
 ) -> u32
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u32 = match {
         end == 0 -> found,
         end > |symbols|::MAX_SYMBOLS -> 0,
         |symbols|::symbol_kind_get(product, end - 1) != kind || !matches(product, end as u32, path, 3, module_scope) ->
             candidate_in_scope(product, path, kind, module_scope, end - 1, found),
         found != 0 -> 0,
         _ -> candidate_in_scope(product, path, kind, module_scope, end - 1, end as u32)
-    }
+    };
+    outcome
 }
 
 machine row(
@@ -111,7 +115,8 @@ machine row(
     end: u64,
     saved: Declaration
 ) -> Declaration
-    terminates by end {
+    terminates by end
+{
     transition {
         id == 0 || end > rows.length -> Declaration { .. },
         end == 0 -> saved,
@@ -132,12 +137,13 @@ machine checked(
     let index: u64 = (id as u64) -| 1;
     let start: u64 = entry.name.span.start as u64;
     let end: u64 = entry.name.span.end as u64;
-    transition {
+    let outcome: Declaration = match {
         entry.symbol == 0 || id > product.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Declaration { .. },
         entry.name.source_id != file.source_id.index || start >= end || end > source.length -> Declaration { .. },
         !|symbols|::name_equals(@product.names, |symbols|::symbol_name_get(product, index), @source[start..end]) -> Declaration { .. },
         _ -> entry
-    }
+    };
+    outcome
 }
 
 data Member [copy] {
@@ -155,18 +161,18 @@ machine resolve(
 ) -> Member {
     let index: u64 = (id as u64) -| 1;
     let absent: Member = Member { .. };
-    transition {
+    let outcome: Member = match {
         id == 0 || index >= |symbols|::MAX_SYMBOLS -> absent,
         _ -> {
             let selected: Declaration = checked(product, rows, id, file, source);
             let parent: u32 = |symbols|::symbol_parent_get(product, index);
             let slot: u64 = (parent as u64) -| 1;
-            transition {
+            match {
                 selected.symbol == 0 || parent == 0 || slot >= |symbols|::MAX_SYMBOLS -> absent,
                 |symbols|::symbol_kind_get(product, index) == |symbols|::KIND_PARAMETER -> {
                     let boundary: u32 = |symbols|::symbol_parent_get(product, slot);
                     let outer: u64 = (boundary as u64) -| 1;
-                    transition {
+                    match {
                         selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS ->
                             absent,
                         |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) ->
@@ -192,7 +198,7 @@ machine resolve(
                         true -> checked(product, rows, parent, file, source),
                         false -> Declaration { .. }
                     };
-                    transition {
+                    match {
                         nested && (variant.symbol == 0 || |symbols|::symbol_kind_get(product, index) != |symbols|::KIND_FIELD) -> absent,
                         data == 0 || at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_DATA -> absent,
                         |symbols|::data_lifetime_count_get(product, at) != 0 || |symbols|::type_parameters_get(product, at).count != 0 -> absent,
@@ -205,7 +211,8 @@ machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Cursor [copy] {
@@ -220,7 +227,7 @@ machine append(
     part: |records|::ByteSpan
 ) -> |records|::ByteSpan {
     let start: u64 = cursor.used;
-    transition {
+    let outcome: |records|::ByteSpan = match {
         cursor.failed || part.len == 0 || part.start > source.length || part.len > source.length - part.start -> {
             cursor.failed = true;
             |records|::ByteSpan { .. }
@@ -231,7 +238,8 @@ machine append(
             cursor.used = result.next_pos;
             |records|::ByteSpan { start: start, len: part.len }
         }
-    }
+    };
+    outcome
 }
 
 machine construct(
@@ -369,11 +377,12 @@ public machine selected_in_scope(
         |ops|::BUILD_OP_CASE_DESCRIPTION -> |symbols|::KIND_VARIANT,
         _ -> 0
     };
-    transition {
+    let outcome: u32 = match {
         !|symbols|::is_ok(product) || kind == 0 || local.length == 0 || module_scope == |symbols|::SYMBOL_NONE || query.operand.subject.applied || query.operand.provider.name != 0 ->
             0,
         _ -> candidate_in_scope(product, local, kind, module_scope, product.symbol_count as u64, 0)
-    }
+    };
+    outcome
 }
 
 public machine describe(
@@ -409,7 +418,7 @@ public machine describe_in_scope(
     let author: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.selecting_machine);
     let written: |syntax|::SyntaxSpan = |retained_inputs|::span(query.operand.subject.written);
     let path: @[u8] = |companion_names|::path(names, query.operand.subject.name);
-    transition {
+    let outcome: Answer = match {
         query.occurrence == 0 || query.result_type == 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,
         build.origin != |custody|::SOURCE_ORIGIN_USER || member.origin != |custody|::SOURCE_ORIGIN_USER -> Answer::Refused,
@@ -424,10 +433,11 @@ public machine describe_in_scope(
         _ -> {
             let id: u32 = selected_in_scope(query, names, alias, product, module_scope);
             let selection: Member = resolve(product, declarations, id, member, text(source_pool, member.source));
-            transition selection.owner.symbol != 0 {
+            match selection.owner.symbol != 0 {
                 true -> construct(query.operation, selection, member, identities, source_pool, payload),
                 false -> Answer::Refused
             }
         }
-    }
+    };
+    outcome
 }

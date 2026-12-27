@@ -100,15 +100,17 @@ machine find_quotient_loop(
     position: u64
 ) -> u64
     requires position <= table.length
-    terminates by table.length - position {
-    match position >= table.length {
+    terminates by table.length - position
+{
+    let outcome: u64 = match position >= table.length {
         true -> NOT_FOUND,
         false ->
             match table[position].record_id == record_id {
                 true -> position,
                 false -> find_quotient_loop(table, record_id, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // O(1) empty-table fast path before searching registered executable quotients.
@@ -119,7 +121,7 @@ public machine lookup_executable_quotient(
     has_borrows: bool8,
     record_id: u64
 ) -> u64 {
-    match table.length == 0u64 || !is_record || has_domains || has_borrows {
+    transition table.length == 0u64 || !is_record || has_domains || has_borrows {
         true -> NOT_FOUND,
         false -> find_quotient_loop(table, record_id, 0u64)
     }
@@ -134,15 +136,17 @@ machine all_children_ok_loop(
     requires position <= byte_length
     requires start <= ok_flags.length
     requires byte_length <= ok_flags.length - start
-    terminates by byte_length - position {
-    match position >= byte_length {
+    terminates by byte_length - position
+{
+    let outcome: bool8 = match position >= byte_length {
         true -> true,
         false ->
             match ok_flags[start + position] {
                 false -> false,
                 true -> all_children_ok_loop(ok_flags, start, byte_length, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Single-pass bottom-up custody-free copyability check over a topologically ordered
@@ -154,8 +158,9 @@ machine check_carrier_arena_loop(
 ) -> u64
     requires position <= nodes.length
     requires nodes.length <= out_ok.length
-    terminates by nodes.length - position {
-    match position >= nodes.length {
+    terminates by nodes.length - position
+{
+    let outcome: u64 = match position >= nodes.length {
         true ->
             match nodes.length > 0u64 {
                 true ->
@@ -187,14 +192,15 @@ machine check_carrier_arena_loop(
             out_ok[position] = node_ok;
             check_carrier_arena_loop(nodes, position + 1u64, out_ok)
         }
-    }
+    };
+    outcome
 }
 
 public machine check_custody_free_copy_carrier_arena(
     nodes: @[CarrierShapeNode],
     out_ok: @mutable [bool8]
 ) -> u64 {
-    match nodes.length == 0u64 || nodes.length > out_ok.length {
+    transition nodes.length == 0u64 || nodes.length > out_ok.length {
         true -> STATUS_FOREIGN_IDENTITY,
         false -> check_carrier_arena_loop(nodes, 0u64, out_ok)
     }
@@ -203,7 +209,7 @@ public machine check_custody_free_copy_carrier_arena(
 public machine check_quotient_equivalence(
     input: EquivalenceInput
 ) -> u64 {
-    match !input.has_selection || input.selection_relation != input.quotient_relation || !input.conformance_exists || !input.conformance_trait_matches
+    transition !input.has_selection || input.selection_relation != input.quotient_relation || !input.conformance_exists || !input.conformance_trait_matches
             || !input.is_mere_equivalence || !input.type_params_empty || input.conformance_arg_count != 2u64 || !input.arg_carrier_matches || input.arg_relation_symbol != input.quotient_relation {
         true -> STATUS_VIOLATION,
         false -> STATUS_OK
@@ -224,8 +230,9 @@ machine count_true_loop(
     requires position <= flags.length
     requires accumulator <= position
     ensures result <= flags.length
-    terminates by flags.length - position {
-    match position >= flags.length {
+    terminates by flags.length - position
+{
+    let outcome: u64 = match position >= flags.length {
         true -> accumulator,
         false -> {
             let next_acc: u64 = match flags[position] {
@@ -234,7 +241,8 @@ machine count_true_loop(
             };
             count_true_loop(flags, position + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Program::quotient_operation_call` + `validate_executable_congruence` + `congruence_sides`,
@@ -247,7 +255,8 @@ public machine plan_executable_quotient_call(
     let rep_ok: bool8 = is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
     let cong_ok: bool8 = !input.cong_purity.has_result && is_pure_terminating(input.cong_purity);
     let transport_ok: bool8 = input.theorem_evidence_count < 2u64 || (!input.transport_purity.has_result && is_pure_terminating(input.transport_purity));
-    match !evidence_ok || !rep_ok || !cong_ok || !transport_ok || input.call_arg_count != input.rep_param_count || arg_is_quotient.length != input.rep_param_count {
+    let outcome: QuotientCallPlan = match !evidence_ok || !rep_ok || !cong_ok || !transport_ok || input.call_arg_count != input.rep_param_count
+            || arg_is_quotient.length != input.rep_param_count {
         true ->
             QuotientCallPlan {
                 status: STATUS_VIOLATION,
@@ -296,7 +305,8 @@ public machine plan_executable_quotient_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -360,7 +370,7 @@ public machine validate_quotient_lift_call(
     let arity_ok: bool8 = input.call_arg_count == input.rep_param_count;
     let carrier_ok: bool8 = input.carrier_structural_id != 0u64 && input.quotient_structural_id != 0u64;
     let return_ok: bool8 = !input.has_expected_return_type || input.rep_return_type_id == input.expected_return_type_id;
-    match op_valid && rep_ok && arity_ok && carrier_ok && return_ok {
+    transition op_valid && rep_ok && arity_ok && carrier_ok && return_ok {
         true -> QuotientLiftCallResult {
                 status: STATUS_OK,
                 result_type_id: input.rep_return_type_id,
@@ -379,7 +389,7 @@ public machine validate_quotient_lift_call(
 public machine lower_is_mere_proposition(
     input: IsMereLoweringInput
 ) -> IsMereLoweringResult {
-    match input.target_valid && input.target_is_type && input.has_equality_identity_type {
+    transition input.target_valid && input.target_is_type && input.has_equality_identity_type {
         true -> IsMereLoweringResult {
                 status: STATUS_OK,
                 pi_binder_count: 2u64,
@@ -400,7 +410,7 @@ public machine validate_quotient_cast_identity(
 ) -> QuotientCastIdentityResult {
     let involves_quotient: bool8 = input.source_is_quotient || input.target_is_quotient;
     let carriers_match: bool8 = input.source_carrier_id != 0u64 && input.source_carrier_id == input.target_carrier_id;
-    match involves_quotient && carriers_match && input.quotient_declared_in_signature {
+    transition involves_quotient && carriers_match && input.quotient_declared_in_signature {
         true -> QuotientCastIdentityResult {
                 status: STATUS_OK,
                 preserved_carrier_id: input.source_carrier_id,

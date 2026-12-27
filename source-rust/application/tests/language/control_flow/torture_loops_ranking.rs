@@ -325,7 +325,14 @@ terminates by progress -> GridProgress::Order
     terminates by current -> GridProgress::Order
     {
         transition $counter < 1000 {
-            true -> {
+            true -> step_inner_finish(counter, current),
+            false -> {}
+        }
+
+        machine step_inner_finish(counter: @mutable u64, current: GridProgress)
+    requires current.outer <= 4 && current.inner > 0 && current.inner <= 3
+    terminates by current -> GridProgress::Order
+            requires $counter < 1000 {
                 $counter = $counter + 1;
                 walk_grid(
                     counter,
@@ -335,9 +342,7 @@ terminates by progress -> GridProgress::Order
                         canary: current.canary,
                     },
                 )
-            },
-            false -> {}
-        }
+            }
     }
 
     machine step_outer(counter: @mutable u64, current: GridProgress)
@@ -345,9 +350,24 @@ terminates by progress -> GridProgress::Order
     terminates by current -> GridProgress::Order
     {
         transition current.outer > 0 {
-            true -> {
+            true -> step_outer_finish(counter, current),
+            false -> {}
+        }
+
+        machine step_outer_finish(counter: @mutable u64, current: GridProgress)
+    requires current.outer <= 4 && current.inner == 0
+    terminates by current -> GridProgress::Order
+            requires current.outer > 0 {
                 transition $counter < 1000 {
-                    true -> {
+                    true -> step_outer_step_2(counter, current),
+                    false -> {}
+                }
+
+                machine step_outer_step_2(counter: @mutable u64, current: GridProgress)
+    requires current.outer <= 4 && current.inner == 0
+    terminates by current -> GridProgress::Order
+            requires current.outer > 0
+                    requires $counter < 1000 {
                         $counter = $counter + 1;
                         walk_grid(
                             counter,
@@ -357,12 +377,8 @@ terminates by progress -> GridProgress::Order
                                 canary: current.canary,
                             },
                         )
-                    },
-                    false -> {}
-                }
-            },
-            false -> {}
-        }
+                    }
+            }
     }
 }
 
@@ -388,7 +404,14 @@ terminates by cube -> CubeProgress::Order
     terminates by current -> CubeProgress::Order
     {
         transition $counter < 1000 {
-            true -> {
+            true -> dec_low_finish(counter, current),
+            false -> {}
+        }
+
+        machine dec_low_finish(counter: @mutable u64, current: CubeProgress)
+    requires current.high <= 2 && current.mid <= 2 && current.low > 0 && current.low <= 2
+    terminates by current -> CubeProgress::Order
+            requires $counter < 1000 {
                 $counter = $counter + 1;
                 walk_cube(
                     counter,
@@ -398,9 +421,7 @@ terminates by cube -> CubeProgress::Order
                         low: current.low - 1,
                     },
                 )
-            },
-            false -> {}
-        }
+            }
     }
 
     machine check_mid(counter: @mutable u64, current: CubeProgress)
@@ -408,9 +429,24 @@ terminates by cube -> CubeProgress::Order
     terminates by current -> CubeProgress::Order
     {
         transition current.mid > 0 {
-            true -> {
+            true -> check_mid_finish(counter, current),
+            false -> check_high(counter, current)
+        }
+
+        machine check_mid_finish(counter: @mutable u64, current: CubeProgress)
+    requires current.high <= 2 && current.mid <= 2 && current.low == 0
+    terminates by current -> CubeProgress::Order
+            requires current.mid > 0 {
                 transition $counter < 1000 {
-                    true -> {
+                    true -> check_mid_step_2(counter, current),
+                    false -> {}
+                }
+
+                machine check_mid_step_2(counter: @mutable u64, current: CubeProgress)
+    requires current.high <= 2 && current.mid <= 2 && current.low == 0
+    terminates by current -> CubeProgress::Order
+            requires current.mid > 0
+                    requires $counter < 1000 {
                         $counter = $counter + 1;
                         walk_cube(
                             counter,
@@ -420,12 +456,8 @@ terminates by cube -> CubeProgress::Order
                                 low: 2u64,
                             },
                         )
-                    },
-                    false -> {}
-                }
-            },
-            false -> check_high(counter, current)
-        }
+                    }
+            }
     }
 
     machine check_high(counter: @mutable u64, current: CubeProgress)
@@ -433,9 +465,24 @@ terminates by cube -> CubeProgress::Order
     terminates by current -> CubeProgress::Order
     {
         transition current.high > 0 {
-            true -> {
+            true -> check_high_finish(counter, current),
+            false -> {}
+        }
+
+        machine check_high_finish(counter: @mutable u64, current: CubeProgress)
+    requires current.high <= 2 && current.mid == 0 && current.low == 0
+    terminates by current -> CubeProgress::Order
+            requires current.high > 0 {
                 transition $counter < 1000 {
-                    true -> {
+                    true -> check_high_step_2(counter, current),
+                    false -> {}
+                }
+
+                machine check_high_step_2(counter: @mutable u64, current: CubeProgress)
+    requires current.high <= 2 && current.mid == 0 && current.low == 0
+    terminates by current -> CubeProgress::Order
+            requires current.high > 0
+                    requires $counter < 1000 {
                         $counter = $counter + 1;
                         walk_cube(
                             counter,
@@ -445,12 +492,8 @@ terminates by cube -> CubeProgress::Order
                                 low: 2u64,
                             },
                         )
-                    },
-                    false -> {}
-                }
-            },
-            false -> {}
-        }
+                    }
+            }
     }
 }
 
@@ -499,12 +542,12 @@ machine count(
 
 public machine main()
     crashes? Trap {
-    transition count(3, 1) == 0 {
+    match count(3, 1) == 0 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 "#;
     assert_positive_native_eq_psi_every_validator("optional_skip_then_decrement", source);
@@ -546,19 +589,27 @@ terminates by remaining
         // Shortcut directly back to three_cycle with strict decrease on even rem,
         // otherwise preserve rank into phase_c which strictly decreases.
         transition rem == 2 || rem == 4 || rem == 6 {
-            true -> {
+            true -> phase_b_finish(rem, acc),
+            false -> phase_b_finish_2(rem, acc)
+        }
+
+        machine phase_b_finish(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 12 && acc <= 10000
+    terminates by rem {
                 transition acc <= 9900 {
                     true -> three_cycle(rem - 1, acc + 10),
                     false -> acc
                 }
-            },
-            false -> {
+            }
+
+        machine phase_b_finish_2(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 12 && acc <= 10000
+    terminates by rem {
                 transition acc <= 9900 {
                     true -> phase_c(rem, acc + 2),
                     false -> acc
                 }
             }
-        }
     }
 
     machine phase_c(rem: u64, acc: u64) -> u64
@@ -597,19 +648,29 @@ terminates by remaining
     {
         // Conditional rank-preserving skip to stage_three on rem == 5.
         transition rem == 5 {
-            true -> {
+            true -> stage_one_finish(rem, acc),
+            false -> stage_one_finish_2(rem, acc)
+        }
+
+        machine stage_one_finish(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 10 && acc <= 10000
+    terminates by rem
+            requires rem == 5 {
                 transition acc <= 9900 {
                     true -> stage_three(rem, acc + 20),
                     false -> acc
                 }
-            },
-            false -> {
+            }
+
+        machine stage_one_finish_2(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 10 && acc <= 10000
+    terminates by rem
+            requires rem != 5 {
                 transition acc <= 9900 {
                     true -> stage_two(rem, acc + 2),
                     false -> acc
                 }
             }
-        }
     }
 
     machine stage_two(rem: u64, acc: u64) -> u64
@@ -618,19 +679,29 @@ terminates by remaining
     {
         // Early strict-decrease shortcut to four_cycle on rem == 3.
         transition rem == 3 {
-            true -> {
+            true -> stage_two_finish(rem, acc),
+            false -> stage_two_finish_2(rem, acc)
+        }
+
+        machine stage_two_finish(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 10 && acc <= 10000
+    terminates by rem
+            requires rem == 3 {
                 transition acc <= 9900 {
                     true -> four_cycle(rem - 1, acc + 30),
                     false -> acc
                 }
-            },
-            false -> {
+            }
+
+        machine stage_two_finish_2(rem: u64, acc: u64) -> u64
+    requires rem > 0 && rem <= 10 && acc <= 10000
+    terminates by rem
+            requires rem != 3 {
                 transition acc <= 9900 {
                     true -> stage_three(rem, acc + 4),
                     false -> acc
                 }
             }
-        }
     }
 
     machine stage_three(rem: u64, acc: u64) -> u64
@@ -789,18 +860,38 @@ terminates by rank -> TransferRank::Order
         let idx: u64 = current.slot;
         let existing: u64 = slots[idx];
         transition existing <= 100 && target.even_hits <= 100 && target.odd_hits <= 100 {
-            true -> {
+            true -> mutate_slot_finish(target, slots, current, existing, idx),
+            false -> {}
+        }
+
+        machine mutate_slot_finish(target: @mutable Counters, slots: @mutable [u64; 4], current: TransferRank, existing: u64, idx: u64)
+    requires current.pass <= 2 && current.slot > 0 && current.slot <= 3
+    terminates by current -> TransferRank::Order
+            requires existing <= 100 && target.even_hits <= 100 && target.odd_hits <= 100 {
                 slots[idx] = existing + current.pass + 1;
                 transition idx == 2 {
-                    true -> {
+                    true -> mutate_slot_step_2(target, slots, current, existing, idx),
+                    false -> mutate_slot_step_3(target, slots, current, existing, idx)
+                }
+
+                machine mutate_slot_step_2(target: @mutable Counters, slots: @mutable [u64; 4], current: TransferRank, existing: u64, idx: u64)
+    requires current.pass <= 2 && current.slot > 0 && current.slot <= 3
+    terminates by current -> TransferRank::Order
+            requires existing <= 100 && target.even_hits <= 100 && target.odd_hits <= 100
+                    requires idx == 2 {
                         target.even_hits = target.even_hits + 1;
                         apply_passes(
                             target,
                             slots,
                             TransferRank { pass: current.pass, slot: current.slot - 1 }
                         )
-                    },
-                    false -> {
+                    }
+
+                machine mutate_slot_step_3(target: @mutable Counters, slots: @mutable [u64; 4], current: TransferRank, existing: u64, idx: u64)
+    requires current.pass <= 2 && current.slot > 0 && current.slot <= 3
+    terminates by current -> TransferRank::Order
+            requires existing <= 100 && target.even_hits <= 100 && target.odd_hits <= 100
+                    requires idx != 2 {
                         target.odd_hits = target.odd_hits + 1;
                         apply_passes(
                             target,
@@ -808,10 +899,7 @@ terminates by rank -> TransferRank::Order
                             TransferRank { pass: current.pass, slot: current.slot - 1 }
                         )
                     }
-                }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine finish_pass(
@@ -824,7 +912,14 @@ terminates by rank -> TransferRank::Order
     {
         let zero_val: u64 = slots[0];
         transition zero_val <= 100 && target.even_hits <= 100 {
-            true -> {
+            true -> finish_pass_finish(target, slots, current, zero_val),
+            false -> {}
+        }
+
+        machine finish_pass_finish(target: @mutable Counters, slots: @mutable [u64; 4], current: TransferRank, zero_val: u64)
+    requires current.pass <= 2 && current.slot == 0
+    terminates by current -> TransferRank::Order
+            requires zero_val <= 100 && target.even_hits <= 100 {
                 slots[0] = zero_val + 10;
                 target.even_hits = target.even_hits + 1;
                 transition current.pass > 0 {
@@ -835,9 +930,7 @@ terminates by rank -> TransferRank::Order
                     ),
                     false -> {}
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -904,12 +997,17 @@ terminates by level -> SignedSpan::Rank in -4..=4
     terminates by current -> SignedSpan::Rank in -4..=4
     {
         transition $counter < 100 {
-            true -> {
-                $counter = $counter + 1;
-                descend_signed(current - 1i64, counter)
-            },
+            true -> relay_finish(current, counter),
             false -> {}
         }
+
+        machine relay_finish(current: i64, counter: @mutable u64)
+    requires current > -4i64 && current <= 4i64
+    terminates by current -> SignedSpan::Rank in -4..=4
+            requires $counter < 100 {
+                $counter = $counter + 1;
+                descend_signed(current - 1i64, counter)
+            }
     }
 }
 
@@ -1278,13 +1376,18 @@ terminates by index -> |nat|::Nat::IncreasingTo(limit)
 {
     transition index == limit {
         true -> index,
-        false -> {
+        false -> moving_ceiling_advance(index, limit)
+    }
+
+    machine moving_ceiling_advance(index: u64, limit: u64) -> u64
+requires index <= limit && limit <= 10
+terminates by index -> |nat|::Nat::IncreasingTo(limit)
+        requires index != limit {
             transition limit < 10 {
                 true -> moving_ceiling(index + 1, limit + 1),
                 false -> index
             }
         }
-    }
 }
 
 machine main() {
@@ -1318,12 +1421,17 @@ terminates by state.remaining
 {
     transition state.remaining == 0 {
         true -> 0u64,
-        false -> {
+        false -> corrupt_rank_advance(state)
+    }
+
+    machine corrupt_rank_advance(state: @mutable Countdown) -> u64
+requires state.remaining <= 10
+terminates by state.remaining
+        requires state.remaining != 0 {
             // Corrupts the rank field to stay unchanged instead of decreasing.
             state.remaining = state.remaining;
             corrupt_rank(state)
         }
-    }
 }
 
 machine main() {
@@ -1371,13 +1479,18 @@ terminates by cursor -> Alpha::Score in 0..=10
 {
     transition cursor == 0 {
         true -> acc,
-        false -> {
+        false -> descend_alpha_advance(cursor, acc)
+    }
+
+    machine descend_alpha_advance(cursor: u64, acc: u64) -> u64
+requires cursor <= 10 && acc <= 1000
+terminates by cursor -> Alpha::Score in 0..=10
+        requires cursor != 0 {
             transition acc <= 900 {
                 true -> descend_alpha(cursor - 1, acc + cursor),
                 false -> acc
             }
         }
-    }
 }
 
 machine ascend_beta(cursor: u64, acc: u64) -> u64
@@ -1386,13 +1499,18 @@ terminates by cursor -> Beta::Score in 0..=10
 {
     transition cursor == 10 {
         true -> acc,
-        false -> {
+        false -> ascend_beta_advance(cursor, acc)
+    }
+
+    machine ascend_beta_advance(cursor: u64, acc: u64) -> u64
+requires cursor <= 10 && acc <= 1000
+terminates by cursor -> Beta::Score in 0..=10
+        requires cursor != 10 {
             transition acc <= 900 {
                 true -> ascend_beta(cursor + 1, acc + cursor),
                 false -> acc
             }
         }
-    }
 }
 
 machine main() crashes? Trap {
@@ -1422,14 +1540,19 @@ terminates by remaining
 {
     transition remaining == 0 {
         true -> acc,
-        false -> {
+        false -> countdown_side_finish(remaining, limit, acc)
+    }
+
+    machine countdown_side_finish(remaining: u64, limit: u64, acc: u64) -> u64
+requires limit <= 10 && remaining <= limit && acc <= 1000
+terminates by remaining
+        requires remaining != 0 {
             let cursor: u64 = limit - remaining;
             transition acc <= 900 {
                 true -> distance_side(cursor, limit, acc + 1),
                 false -> acc
             }
         }
-    }
 
     machine distance_side(cursor: u64, bound: u64, total: u64) -> u64
     requires bound <= 10 && cursor < bound && total <= 1000
@@ -1525,13 +1648,18 @@ terminates by cube -> ScanCube::Order
     {
         let current: u64 = buf[pos.col];
         transition current <= 100 && done_writes < 100 && acc <= 9000 {
-            true -> {
+            true -> stage_mutate_finish(buf, pos, limit_writes, done_writes, acc, current),
+            false -> ScanOutcome { stopped_early: false, writes: done_writes, checksum: acc }
+        }
+
+        machine stage_mutate_finish(buf: @mutable [u64], pos: ScanCube, limit_writes: u64, done_writes: u64, acc: u64, current: u64) -> ScanOutcome
+    requires buf.length == 4 && pos.layer <= 1 && pos.row <= 1 && pos.col <= 3 && done_writes <= 100 && acc <= 10000
+    terminates by pos -> ScanCube::Order
+            requires current <= 100 && done_writes < 100 && acc <= 9000 {
                 let updated: u64 = current + pos.layer + pos.row + 1;
                 buf[pos.col] = updated;
                 stage_advance(buf, pos, limit_writes, done_writes + 1, acc + updated)
-            },
-            false -> ScanOutcome { stopped_early: false, writes: done_writes, checksum: acc }
-        }
+            }
     }
 
     machine stage_advance(
@@ -1552,7 +1680,13 @@ terminates by cube -> ScanCube::Order
                 done_writes,
                 acc
             ),
-            false -> {
+            false -> stage_step_2(buf, pos, limit_writes, done_writes, acc)
+        }
+
+        machine stage_step_2(buf: @mutable [u64], pos: ScanCube, limit_writes: u64, done_writes: u64, acc: u64) -> ScanOutcome
+    requires buf.length == 4 && pos.layer <= 1 && pos.row <= 1 && pos.col <= 3 && done_writes <= 100 && acc <= 10000
+    terminates by pos -> ScanCube::Order
+            requires pos.col <= 0 {
                 transition pos.row > 0 {
                     true -> scan_four_states(
                         buf,
@@ -1561,7 +1695,14 @@ terminates by cube -> ScanCube::Order
                         done_writes,
                         acc
                     ),
-                    false -> {
+                    false -> stage_step_3(buf, pos, limit_writes, done_writes, acc)
+                }
+
+                machine stage_step_3(buf: @mutable [u64], pos: ScanCube, limit_writes: u64, done_writes: u64, acc: u64) -> ScanOutcome
+    requires buf.length == 4 && pos.layer <= 1 && pos.row <= 1 && pos.col <= 3 && done_writes <= 100 && acc <= 10000
+    terminates by pos -> ScanCube::Order
+            requires pos.col <= 0
+                    requires pos.row <= 0 {
                         transition pos.layer > 0 {
                             true -> scan_four_states(
                                 buf,
@@ -1573,9 +1714,7 @@ terminates by cube -> ScanCube::Order
                             false -> ScanOutcome { stopped_early: false, writes: done_writes, checksum: acc }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1639,20 +1778,28 @@ terminates by (OFFSET + remaining)
 {
     transition remaining {
         0u64 -> acc,
-        1u64 -> {
+        1u64 -> multi_step_advance(remaining, acc),
+        3u64 -> acc + 100,
+        _ -> multi_step_advance_4(remaining, acc)
+    }
+
+    machine multi_step_advance(remaining: u64, acc: u64) -> u64
+requires remaining <= 20 && acc <= 1000
+terminates by (OFFSET + remaining) {
             transition acc <= 900 {
                 true -> multi_step(remaining - 1, acc + 10),
                 false -> acc
             }
-        },
-        3u64 -> acc + 100,
-        _ -> {
+        }
+
+    machine multi_step_advance_4(remaining: u64, acc: u64) -> u64
+requires remaining <= 20 && acc <= 1000
+terminates by (OFFSET + remaining) {
             transition remaining >= 2 && acc <= 900 {
                 true -> multi_step(remaining - 2, acc + remaining),
                 false -> acc
             }
         }
-    }
 }
 
 machine main() crashes? Trap {
@@ -1683,13 +1830,17 @@ terminates by (OFFSET + remaining)
 {
     transition remaining == 0 {
         true -> 0u64,
-        false -> {
+        false -> overflow_subject_advance(remaining)
+    }
+
+    machine overflow_subject_advance(remaining: u64) -> u64
+terminates by (OFFSET + remaining)
+        requires remaining != 0 {
             transition remaining <= 10 {
                 true -> overflow_subject(remaining - 1),
                 false -> 0u64
             }
         }
-    }
 }
 
 machine main() {
@@ -1721,14 +1872,20 @@ ensures result <= 100
 {
     transition n == 0 {
         true -> 0u64,
-        false -> {
+        false -> non_tail_sum_advance(n)
+    }
+
+    machine non_tail_sum_advance(n: u64) -> u64
+requires n <= 5
+terminates by n
+ensures result <= 100
+        requires n != 0 {
             let sub: u64 = non_tail_sum(n - 1);
             transition sub <= 90 {
                 true -> sub + n,
                 false -> 90u64
             }
         }
-    }
 }
 
 machine main() {

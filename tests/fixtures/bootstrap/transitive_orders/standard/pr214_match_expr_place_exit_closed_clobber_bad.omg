@@ -7,13 +7,14 @@ machine bad_clobber(counts: @mutable Counts) {
 machine insert_into(arr: @mutable [u64], counts: @mutable Counts) -> u8
     requires counts.int_count <= arr.length
     ensures counts.int_count <= arr.length {
-    match counts.int_count < arr.length {
+    let outcome: u8 = match counts.int_count < arr.length {
         true -> {
             counts.int_count = counts.int_count + 1u64;
             0u8
         },
         _ -> 1u8
-    }
+    };
+    outcome
 }
 machine bad_closed(arr: @mutable [u64], counts: @mutable Counts, flag: bool8, y: u8) -> u8
     requires counts.int_count <= arr.length
@@ -22,7 +23,7 @@ machine bad_closed(arr: @mutable [u64], counts: @mutable Counts, flag: bool8, y:
         true -> { bad_clobber(counts); },
         false -> {}
     };
-    match y != 0u8 {
+    transition y != 0u8 {
         true -> y,
         _ -> 0u8
     }

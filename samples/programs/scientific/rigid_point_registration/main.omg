@@ -26,20 +26,20 @@ machine main(
     )
         terminates? {
         mutable problem: |registration|::Problem;
-        transition |input|::decode(raw, @mutable problem) {
+        match |input|::decode(raw, @mutable problem) {
             true -> fit(@mutable problem),
             false -> invalid()
-        }
+        };
     }
 
     machine fit(
         problem: @mutable |registration|::Problem
     )
         terminates? {
-        transition |registration|::solve(problem) {
+        match |registration|::solve(problem) {
             true -> report(problem),
             false -> unidentified()
-        }
+        };
     }
 
     machine report(

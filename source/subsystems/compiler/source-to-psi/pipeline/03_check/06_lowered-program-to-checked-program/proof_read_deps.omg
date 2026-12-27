@@ -97,9 +97,9 @@ public machine proof_read_begin_machine(
     seen_marks: @mutable [u32],
     proving_machine: u32
 ) -> u8 {
-    transition proving_machine >= recorder.machine_count || (recorder.machine_count as u64) > recorder.seen_header.active_len {
+    let outcome: u8 = match proving_machine >= recorder.machine_count || (recorder.machine_count as u64) > recorder.seen_header.active_len {
         true -> {
-            transition proving_machine >= recorder.machine_count {
+            match proving_machine >= recorder.machine_count {
                 true -> READ_DEP_ERR_BAD_MACHINE,
                 false -> READ_DEP_ERR_EPOCH_CAPACITY
             }
@@ -110,7 +110,8 @@ public machine proof_read_begin_machine(
             recorder.has_active_prover = true;
             READ_DEP_OK
         }
-    }
+    };
+    outcome
 }
 
 // Records one `(active_prover, read_callee)` proof read, deduplicated in O(1).
@@ -120,19 +121,19 @@ public machine proof_read_record(
     edges: @mutable [ProofReadEdge],
     read_callee: u32
 ) -> u8 {
-    transition {
+    let selected_outcome: u8 = match {
         !recorder.has_active_prover -> READ_DEP_ERR_NO_PROVER,
         read_callee >= recorder.machine_count -> READ_DEP_ERR_BAD_MACHINE,
         _ -> {
             let outcome: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(@mutable recorder.seen_header, seen_marks, read_callee);
-            transition !outcome.ok {
+            match !outcome.ok {
                 true -> READ_DEP_ERR_EPOCH_CAPACITY,
                 false -> {
-                    transition !outcome.newly_marked {
+                    match !outcome.newly_marked {
                         true -> READ_DEP_OK,
                         false -> {
                             let edge_idx: u64 = recorder.edge_count as u64;
-                            transition recorder.edge_count == 4294967295u32 || edge_idx >= edges.length {
+                            match recorder.edge_count == 4294967295u32 || edge_idx >= edges.length {
                                 true -> READ_DEP_ERR_EDGE_CAPACITY,
                                 false -> {
                                     edges[edge_idx] = ProofReadEdge {
@@ -148,7 +149,8 @@ public machine proof_read_record(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Builds the reverse-caller CSR (`read_callee -> [proving_machine, ...]`) via
@@ -163,28 +165,28 @@ public machine proof_read_finalize_reverse_csr(
 ) -> ProofReadFinalizeResult {
     let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let count_u64: u64 = edge_count as u64;
-    transition count_u64 > edges.length {
+    let outcome: ProofReadFinalizeResult = match count_u64 > edges.length {
         true -> ProofReadFinalizeResult { status: READ_DEP_ERR_EDGE_CAPACITY, rev_csr: empty_hdr },
         false -> {
             let s0: |csr|::CsrStatus = |csr|::csr_begin_count(machine_count, rev_offsets);
-            transition s0.code != |csr|::CSR_OK {
+            match s0.code != |csr|::CSR_OK {
                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                 false -> {
                     let s1: u8 = count_reverse_edges(machine_count, edges, count_u64, rev_offsets, 0u64);
-                    transition s1 != READ_DEP_OK {
+                    match s1 != READ_DEP_OK {
                         true -> ProofReadFinalizeResult { status: s1, rev_csr: empty_hdr },
                         false -> {
                             mutable rev_hdr: |csr|::CsrHeader = empty_hdr;
                             let s2: |csr|::CsrStatus = |csr|::csr_start_fill(machine_count, rev_offsets, rev_cursors, rev_items.length, @mutable rev_hdr);
-                            transition s2.code != |csr|::CSR_OK {
+                            match s2.code != |csr|::CSR_OK {
                                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                                 false -> {
                                     let s3: u8 = fill_reverse_edges(@rev_hdr, rev_offsets, rev_cursors, rev_items, edges, count_u64, 0u64);
-                                    transition s3 != READ_DEP_OK {
+                                    match s3 != READ_DEP_OK {
                                         true -> ProofReadFinalizeResult { status: s3, rev_csr: empty_hdr },
                                         false -> {
                                             let s4: |csr|::CsrStatus = |csr|::csr_fill_finish(@rev_hdr, @rev_offsets[..], @rev_cursors[..]);
-                                            transition s4.code != |csr|::CSR_OK {
+                                            match s4.code != |csr|::CSR_OK {
                                                 true -> ProofReadFinalizeResult { status: READ_DEP_ERR_CSR_INVALID, rev_csr: empty_hdr },
                                                 false -> ProofReadFinalizeResult { status: READ_DEP_OK, rev_csr: rev_hdr }
                                             }
@@ -197,7 +199,8 @@ public machine proof_read_finalize_reverse_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_reverse_edges(
         machine_count: u32,
@@ -207,23 +210,25 @@ public machine proof_read_finalize_reverse_csr(
         index: u64
     ) -> u8
         requires count <= edges.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             false -> READ_DEP_OK,
             true -> {
                 let edge: ProofReadEdge = edges[index];
-                transition edge.proving_machine >= machine_count || edge.read_callee >= machine_count {
+                match edge.proving_machine >= machine_count || edge.read_callee >= machine_count {
                     true -> READ_DEP_ERR_BAD_MACHINE,
                     false -> {
                         let st: |csr|::CsrStatus = |csr|::csr_count(machine_count, rev_offsets, edge.read_callee);
-                        transition st.code != |csr|::CSR_OK {
+                        match st.code != |csr|::CSR_OK {
                             true -> READ_DEP_ERR_CSR_INVALID,
                             false -> count_reverse_edges(machine_count, edges, count, rev_offsets, index + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_reverse_edges(
@@ -236,18 +241,20 @@ public machine proof_read_finalize_reverse_csr(
         index: u64
     ) -> u8
         requires count <= edges.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             false -> READ_DEP_OK,
             true -> {
                 let edge: ProofReadEdge = edges[index];
                 let st: |csr|::CsrStatus = |csr|::csr_fill_push_u32(rev_hdr, rev_offsets, rev_cursors, rev_items, edge.read_callee, edge.proving_machine);
-                transition st.code != |csr|::CSR_OK {
+                match st.code != |csr|::CSR_OK {
                     true -> READ_DEP_ERR_CSR_INVALID,
                     false -> fill_reverse_edges(rev_hdr, rev_offsets, rev_cursors, rev_items, edges, count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -272,21 +279,21 @@ public machine proof_read_compute_recheck_set(
     work_stack: @mutable [u32]
 ) -> ProofRecheckSummary {
     let count_u64: u64 = machine_count as u64;
-    transition !|marks|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, count_u64) {
+    let outcome: ProofRecheckSummary = match !|marks|::epoch_marks_clear_and_resize(dirty_header, dirty_marks, count_u64) {
         true -> ProofRecheckSummary {
                 status: READ_DEP_ERR_EPOCH_CAPACITY,
                 unchanged_count: 0u32,
                 recheck_count: machine_count
             },
         false -> {
-            transition prior.length != count_u64 || current.length != count_u64 {
+            match prior.length != count_u64 || current.length != count_u64 {
                 true -> mark_all_recheck(READ_DEP_ERR_COUNT_MISMATCH, machine_count, dirty_header, dirty_marks),
                 false -> {
-                    transition rev_csr.row_count != machine_count || (rev_csr.item_count as u64) > rev_items.length {
+                    match rev_csr.row_count != machine_count || (rev_csr.item_count as u64) > rev_items.length {
                         true -> mark_all_recheck(READ_DEP_ERR_CSR_INVALID, machine_count, dirty_header, dirty_marks),
                         false -> {
                             let seeded: SeedState = seed_diffs(prior, current, count_u64, dirty_header, dirty_marks, work_stack, 0u64, 0u64);
-                            transition seeded.status != READ_DEP_OK {
+                            match seeded.status != READ_DEP_OK {
                                 true -> mark_all_recheck(seeded.status, machine_count, dirty_header, dirty_marks),
                                 false -> {
                                     let prop: u8 = propagate_abi_dirty(
@@ -300,7 +307,7 @@ public machine proof_read_compute_recheck_set(
                                         seeded.stack_len,
                                         count_u64
                                     );
-                                    transition prop != READ_DEP_OK {
+                                    match prop != READ_DEP_OK {
                                         true -> mark_all_recheck(prop, machine_count, dirty_header, dirty_marks),
                                         false -> {
                                             let recheck: u32 = count_dirty(dirty_header, @dirty_marks[..], count_u64, 0u64, 0u32);
@@ -318,7 +325,8 @@ public machine proof_read_compute_recheck_set(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine mark_all_loop(
         count: u64,
@@ -327,14 +335,15 @@ public machine proof_read_compute_recheck_set(
         index: u64
     )
         requires count <= 4294967295u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 _ = |marks|::epoch_marks_mark(dirty_header, dirty_marks, index as u32);
                 mark_all_loop(count, dirty_header, dirty_marks, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_all_recheck(
@@ -362,25 +371,26 @@ public machine proof_read_compute_recheck_set(
         stack_len: u64
     ) -> SeedState
         requires count <= 4294967295u64 && count <= prior.length && count <= current.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: SeedState = match index < count {
             false -> SeedState { status: READ_DEP_OK, stack_len: stack_len },
             true -> {
                 let abi_same: bool8 = abi_eq(prior[index], current[index]);
                 let body_same: bool8 = body_eq(prior[index], current[index]);
-                transition abi_same && body_same {
+                match abi_same && body_same {
                     true -> seed_diffs(prior, current, count, dirty_header, dirty_marks, work_stack, index + 1u64, stack_len),
                     false -> {
                         let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, index as u32);
-                        transition !marked.ok {
+                        match !marked.ok {
                             true -> SeedState { status: READ_DEP_ERR_EPOCH_CAPACITY, stack_len: stack_len },
                             false -> {
-                                transition abi_same {
+                                match abi_same {
                                     // Body-only edit: recheck this machine without propagating to callers.
                                     true -> seed_diffs(prior, current, count, dirty_header, dirty_marks, work_stack, index + 1u64, stack_len),
                                     // ABI edit: propagate through reverse-caller CSR.
                                     false -> {
-                                        transition stack_len >= work_stack.length {
+                                        match stack_len >= work_stack.length {
                                             true -> SeedState { status: READ_DEP_ERR_STACK_OVERFLOW, stack_len: stack_len },
                                             false -> {
                                                 work_stack[stack_len] = index as u32;
@@ -394,7 +404,8 @@ public machine proof_read_compute_recheck_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_callers(
@@ -408,23 +419,24 @@ public machine proof_read_compute_recheck_set(
         stack_len: u64
     ) -> SeedState
         requires edge_index <= rev_items.length
-        terminates by rev_items.length - edge_index {
-        transition edge_index < edge_end && edge_index < rev_items.length {
+        terminates by rev_items.length - edge_index
+    {
+        let outcome: SeedState = match edge_index < edge_end && edge_index < rev_items.length {
             false -> SeedState { status: READ_DEP_OK, stack_len: stack_len },
             true -> {
                 let caller: u32 = rev_items[edge_index];
-                transition caller >= machine_count {
+                match caller >= machine_count {
                     true -> SeedState { status: READ_DEP_ERR_CSR_INVALID, stack_len: stack_len },
                     false -> {
                         let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(dirty_header, dirty_marks, caller);
-                        transition !marked.ok {
+                        match !marked.ok {
                             true -> SeedState { status: READ_DEP_ERR_EPOCH_CAPACITY, stack_len: stack_len },
                             false -> {
-                                transition !marked.newly_marked {
+                                match !marked.newly_marked {
                                     true ->
                                         push_callers(rev_items, machine_count, dirty_header, dirty_marks, work_stack, edge_index + 1u64, edge_end, stack_len),
                                     false -> {
-                                        transition stack_len >= work_stack.length {
+                                        match stack_len >= work_stack.length {
                                             true -> SeedState { status: READ_DEP_ERR_STACK_OVERFLOW, stack_len: stack_len },
                                             false -> {
                                                 work_stack[stack_len] = caller;
@@ -447,7 +459,8 @@ public machine proof_read_compute_recheck_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_abi_dirty(
@@ -461,20 +474,21 @@ public machine proof_read_compute_recheck_set(
         stack_len: u64,
         steps_remaining: u64
     ) -> u8
-        terminates by steps_remaining {
-        transition stack_len == 0u64 {
+        terminates by steps_remaining
+    {
+        let outcome: u8 = match stack_len == 0u64 {
             true -> READ_DEP_OK,
             false -> {
-                transition steps_remaining == 0u64 {
+                match steps_remaining == 0u64 {
                     true -> READ_DEP_ERR_STACK_OVERFLOW,
                     false -> {
                         let top: u64 = stack_len - 1u64;
-                        transition top >= work_stack.length {
+                        match top >= work_stack.length {
                             true -> READ_DEP_ERR_STACK_OVERFLOW,
                             false -> {
                                 let dirty_callee: u32 = work_stack[top];
                                 let range: |csr|::CsrRowRange = |csr|::csr_row_range(rev_csr, rev_offsets, rev_items.length, dirty_callee);
-                                transition !range.valid || range.start > rev_items.length {
+                                match !range.valid || range.start > rev_items.length {
                                     true -> READ_DEP_ERR_CSR_INVALID,
                                     false -> {
                                         let pushed: SeedState = push_callers(
@@ -487,7 +501,7 @@ public machine proof_read_compute_recheck_set(
                                             range.end,
                                             top
                                         );
-                                        transition pushed.status != READ_DEP_OK {
+                                        match pushed.status != READ_DEP_OK {
                                             true -> pushed.status,
                                             false ->
                                                 propagate_abi_dirty(
@@ -509,7 +523,8 @@ public machine proof_read_compute_recheck_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_dirty(
@@ -521,8 +536,9 @@ public machine proof_read_compute_recheck_set(
     ) -> u32
         requires count <= 4294967295u64 && index <= count && (total as u64) <= index
         ensures (result as u64) <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u32 = match index < count {
             false -> total,
             true -> {
                 let next_total: u32 = match |marks|::epoch_marks_is_marked(dirty_header, dirty_marks, index as u32) {
@@ -531,7 +547,8 @@ public machine proof_read_compute_recheck_set(
                 };
                 count_dirty(dirty_header, dirty_marks, count, index + 1u64, next_total)
             }
-        }
+        };
+        outcome
     }
 }
 

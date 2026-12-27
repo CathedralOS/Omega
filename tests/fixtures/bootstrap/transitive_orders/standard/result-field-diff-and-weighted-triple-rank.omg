@@ -27,7 +27,7 @@ machine find_span(rows: @[u64], len: u64, start: u64, end: u64, mode: u64) -> Sp
 machine find_span_slice(rows: @[u64], start: u64) -> Span
     ensures result.start <= rows.length, result.count <= rows.length - result.start
 {
-    match start < rows.length {
+    transition start < rows.length {
         true -> Span { start: start, count: rows.length - start },
         false -> Span { start: rows.length, .. }
     }
@@ -46,53 +46,80 @@ machine triple_rank_left(rem: u64, pending: u64, described: u64, acc: u64) -> u6
     requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
     terminates by 257u64 * rem + pending + described
 {
-    match pending > 0u64 {
-        true -> {
+    transition pending > 0u64 {
+        true -> triple_rank_left_advance(rem, pending, described, acc),
+        false ->
+            triple_rank_left_advance_2(rem, pending, described, acc)
+    }
+
+    machine triple_rank_left_advance(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + pending + described
+        requires pending > 0u64 {
             let pop_p: u64 = pending - 1u64;
-            match rem > 0u64 && pop_p == 0u64 {
-                true -> {
+            transition rem > 0u64 && pop_p == 0u64 {
+                true -> triple_rank_left_step_2(rem, pending, described, acc, pop_p),
+                false -> triple_rank_left(rem, pop_p, described, acc)
+            }
+
+            machine triple_rank_left_step_2(rem: u64, pending: u64, described: u64, acc: u64, pop_p: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + pending + described
+        requires pending > 0u64
+                requires rem > 0u64 && pop_p == 0u64 {
                     let st: StepOut = step_node(rem, pop_p, described);
                     let np: u64 = st.next_p;
                     let nd: u64 = st.next_d;
-                    match acc < 1000u64 {
+                    transition acc < 1000u64 {
                         true -> triple_rank_left(rem - 1u64, np, nd, acc + 1u64),
                         false -> acc
                     }
-                },
-                false -> triple_rank_left(rem, pop_p, described, acc)
-            }
-        },
-        false ->
-            match described > 0u64 {
+                }
+        }
+
+    machine triple_rank_left_advance_2(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + pending + described
+        requires pending <= 0u64 { transition described > 0u64 {
                 true -> triple_rank_left(rem, pending, described - 1u64, acc),
                 false -> acc
-            }
-    }
+            } }
 }
 
 machine triple_rank_grouped(rem: u64, pending: u64, described: u64, acc: u64) -> u64
     requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
     terminates by 257u64 * rem + (pending + described)
 {
-    match pending > 0u64 {
+    transition pending > 0u64 {
         true -> triple_rank_grouped(rem, pending - 1u64, described, acc),
         false ->
-            match described > 0u64 {
+            triple_rank_grouped_advance(rem, pending, described, acc)
+    }
+
+    machine triple_rank_grouped_advance(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + (pending + described)
+        requires pending <= 0u64 { transition described > 0u64 {
                 true -> triple_rank_grouped(rem, pending, described - 1u64, acc),
                 false ->
-                    match rem > 0u64 && acc < 1000u64 {
+                    triple_rank_grouped_step_2(rem, pending, described, acc)
+            }
+
+        machine triple_rank_grouped_step_2(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + (pending + described)
+        requires pending <= 0u64
+            requires described <= 0u64 { transition rem > 0u64 && acc < 1000u64 {
                         true -> triple_rank_grouped(rem - 1u64, 2u64, 1u64, acc + 1u64),
                         false -> acc
-                    }
-            }
-    }
+                    } } }
 }
 
 machine triple_rank_sum_entry(rem: u64, pending: u64, described: u64, acc: u64) -> u64
     requires rem <= 64u64 && pending + described <= 256u64 && acc <= 1000u64
     terminates by 257u64 * rem + pending + described
 {
-    match rem > 0u64 && acc < 1000u64 {
+    transition rem > 0u64 && acc < 1000u64 {
         true -> triple_rank_sum_entry(rem - 1u64, 100u64, 156u64, acc + 1u64),
         false -> acc
     }
@@ -109,7 +136,7 @@ machine main() -> u8 {
     let r1: u64 = triple_rank_left(2u64, 1u64, 1u64, 0u64);
     let r2: u64 = triple_rank_grouped(3u64, 1u64, 1u64, 0u64);
     let r3: u64 = triple_rank_sum_entry(2u64, 100u64, 156u64, 0u64);
-    match s0.count == 0u64 && s1.start == 6u64 && s2.count == 4u64 && s3.count == 1u64 &&
+    transition s0.count == 0u64 && s1.start == 6u64 && s2.count == 4u64 && s3.count == 1u64 &&
         s4.count == 3u64 && ss.count == 5u64 && r1 == 2u64 && r2 == 3u64 && r3 == 2u64 {
         true -> 42u8,
         false -> 1u8

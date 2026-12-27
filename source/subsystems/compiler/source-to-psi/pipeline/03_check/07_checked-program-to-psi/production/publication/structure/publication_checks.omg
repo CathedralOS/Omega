@@ -28,16 +28,18 @@ machine package_key_is_nonzero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             false -> false,
             true -> {
-                transition bytes[byte_index] != 0u8 {
+                match bytes[byte_index] != 0u8 {
                     true -> true,
                     false -> scan(bytes, byte_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -62,7 +64,7 @@ machine owns_publication(
     selections: |publisher|::SelectionOwner,
     module: @|closed_module|::ClosedTerminalModuleMeta
 ) -> bool8 {
-    transition !|closed_module|::closed_is_portable(module) {
+    let outcome: bool8 = match !|closed_module|::closed_is_portable(module) {
         true -> false,
         false ->
             match selections {
@@ -72,7 +74,8 @@ machine owns_publication(
                     |closed_module|::execution_identity_eq(@identity, @published)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine all_boundaries_discharged(
@@ -94,20 +97,21 @@ machine all_boundaries_discharged(
         native: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
             index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
             // A sealed stream operation never consumes a provider or import.
             // Any such extra row remains unmatched and fails the final count.
             index < workspace.input.boundary_machines.length && |execution|::is_alpha_stream(workspace.input.boundary_machines[index].source.execution) -> {
-                transition target == (|selections|::TARGET_ALPHA_BOOTSTRAP as u32) {
+                match target == (|selections|::TARGET_ALPHA_BOOTSTRAP as u32) {
                     true -> walk(workspace, target, count, index + 1, body, native),
                     false -> false
                 }
             },
             body < workspace.input.candidate_count && index < workspace.input.boundary_machines.length && workspace.input.boundary_machines[index].selected_provider.boundary == index + 1 -> {
                 let machine_id: u64 = workspace.input.boundary_machines[index].selected_provider.candidate;
-                transition machine_id != 0 && machine_id <= workspace.input.machine_count {
+                match machine_id != 0 && machine_id <= workspace.input.machine_count {
                     true -> walk(workspace, target, count, index + 1, body + 1, native),
                     false -> false
                 }
@@ -119,7 +123,8 @@ machine all_boundaries_discharged(
             index < workspace.input.boundary_machines.length && |boundary_calls|::is_core_memory_primitive(workspace.input.boundary_machines[index]) ->
                 walk(workspace, target, count, index + 1, body, native),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 

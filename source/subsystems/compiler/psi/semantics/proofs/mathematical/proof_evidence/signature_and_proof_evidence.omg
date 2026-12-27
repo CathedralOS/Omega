@@ -115,11 +115,12 @@ public machine check_signature(
     level_visits: @mutable [|lv|::LevelVisit],
     normal_params: @mutable [|lv|::NormalParameter]
 ) -> SignatureCheckResult
-    requires start_pos <= decls.length {
+    requires start_pos <= decls.length
+{
     // Every derivation extends this immutable prefix. Only generated
     // scratch above it can be rolled back between declarations.
     let built: u64 = |summaries|::term_summaries_build(@terms[..], term_len, @levels[..], level_len, level_visits, summary_storage);
-    transition |tw|::introduce(decls, signature, start_pos) {
+    let outcome: SignatureCheckResult = match |tw|::introduce(decls, signature, start_pos) {
         false ->
             SignatureCheckResult {
                 term_len: term_len,
@@ -160,7 +161,8 @@ public machine check_signature(
                 level_visits,
                 normal_params
             )
-    }
+    };
+    outcome
 
     machine walk(
         term_info: @[|tw|::TermSummary],
@@ -194,8 +196,9 @@ public machine check_signature(
         normal_params: @mutable [|lv|::NormalParameter]
     ) -> SignatureCheckResult
         requires position <= decls.length
-        terminates by decls.length - position {
-        transition {
+        terminates by decls.length - position
+    {
+        let outcome: SignatureCheckResult = match {
             position > signature.length ->
                 SignatureCheckResult {
                     term_len: term_len,
@@ -330,7 +333,7 @@ public machine check_signature(
                 // Ordinary derivations discard their scratch. A checked inductive
                 // block contributes the terms used by its computation rules.
                 let end: u64 = next;
-                transition {
+                match {
                     step.status != PROOF_EVIDENCE_OK -> step,
                     end <= position || end > decls.length ->
                         SignatureCheckResult {
@@ -381,7 +384,8 @@ public machine check_signature(
                     failed_decl: 0,
                     budget: budget
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -530,8 +534,9 @@ public machine verify_mathematical_proof_evidence(
         normal_params: @mutable [|lv|::NormalParameter]
     ) -> ProofEvidenceVerificationResult
         requires ctx_index <= context.length
-        terminates by context.length - ctx_index {
-        transition ctx_index < context.length {
+        terminates by context.length - ctx_index
+    {
+        let outcome: ProofEvidenceVerificationResult = match ctx_index < context.length {
             true -> {
                 mutable sort_len: u32 = level_len;
                 let sr: |tc|::SortCheckResult = |tc|::infer_sort(
@@ -673,7 +678,8 @@ public machine verify_mathematical_proof_evidence(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -690,14 +696,15 @@ machine prefix_zero_u64(
     slot_index: u64
 )
     requires count <= buffer.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             buffer[slot_index] = 0u64;
             prefix_zero_u64(buffer, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine prefix_copy_roots(
@@ -708,21 +715,23 @@ machine prefix_copy_roots(
 ) -> u64
     requires dst_cap == destination.length && source.length < dst_cap && root_index <= source.length
     ensures result <= source.length
-    terminates by source.length - root_index {
-    transition root_index < source.length {
+    terminates by source.length - root_index
+{
+    let outcome: u64 = match root_index < source.length {
         true -> {
             destination[root_index] = source[root_index];
             prefix_copy_roots(source, destination, dst_cap, root_index + 1u64)
         },
         false -> root_index
-    }
+    };
+    outcome
 }
 
 machine prefix_max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -738,8 +747,9 @@ machine prefix_push_children(
 ) -> u64
     requires child_index <= child_count && child_count <= 4u64 && pending_cap == pending.length && top <= pending_cap
     ensures result <= pending_cap
-    terminates by child_count - child_index {
-    transition child_index < child_count {
+    terminates by child_count - child_index
+{
+    let outcome: u64 = match child_index < child_count {
         true ->
             match top < pending_cap {
                 true -> {
@@ -749,7 +759,8 @@ machine prefix_push_children(
                 false -> top
             },
         false -> top
-    }
+    };
+    outcome
 }
 
 machine step_prefix_walk_constant(
@@ -763,8 +774,9 @@ machine step_prefix_walk_constant(
 ) -> PrefixWalkStep
     requires pending_cap == pending.length && pending_cap <= 4294967294u64 && popped_top < pending_cap
     ensures result.next_top <= pending_cap
-    ensures result.next_rem == next_rem {
-    match decl_index < decls.length {
+    ensures result.next_rem == next_rem
+{
+    let outcome: PrefixWalkStep = match decl_index < decls.length {
         false -> PrefixWalkStep {
                 status: |tc|::TYPE_ERR_UNKNOWN_DECL,
                 next_top: popped_top,
@@ -813,7 +825,8 @@ machine step_prefix_walk_constant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_prefix_walk_node(
@@ -827,8 +840,9 @@ machine step_prefix_walk_node(
 ) -> PrefixWalkStep
     requires pending_cap == pending.length && pending_cap <= 4294967294u64 && popped_top < pending_cap
     ensures result.next_top <= pending_cap
-    ensures result.next_rem == next_rem {
-    match {
+    ensures result.next_rem == next_rem
+{
+    let outcome: PrefixWalkStep = match {
         node.tag == |tw|::TERM_DUMMY -> PrefixWalkStep {
                 status: |tc|::TYPE_ERR_DUMMY,
                 next_top: popped_top,
@@ -856,7 +870,8 @@ machine step_prefix_walk_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_proof_evidence_prefix(
@@ -871,8 +886,9 @@ machine walk_proof_evidence_prefix(
     rem_unvisited: u64
 ) -> PrefixTrimResult
     requires eff <= terms.length && pending_cap == pending.length && pending_cap <= 4294967294u64 && top <= pending_cap && rem_unvisited <= 4294967294u64
-    terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
-    match top == 0u64 {
+    terminates by (((pending_cap + 1u64) * rem_unvisited) + top)
+{
+    let outcome: PrefixTrimResult = match top == 0u64 {
         true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
         false -> {
             let popped_top: u64 = top - 1u64;
@@ -907,7 +923,8 @@ machine walk_proof_evidence_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes the minimal signature prefix length required by a proof term's
@@ -931,7 +948,7 @@ public machine proof_evidence_type_signature_prefix(
         false -> terms.length
     };
     let pending_cap: u64 = pending.length;
-    match context.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
+    let outcome: PrefixTrimResult = match context.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
         true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
         false -> {
             let words_needed_raw: u64 = (eff + 63u64) / 64u64;
@@ -945,7 +962,8 @@ public machine proof_evidence_type_signature_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Applies a quotient law `declaration` to `family.carrier`, `family.relation`,
@@ -970,7 +988,7 @@ public machine quotient_family_law(
             c3: 0u32
         }
     );
-    match count.status != |tw|::KERNEL_OK {
+    let outcome: |tw|::TermOpResult = match count.status != |tw|::KERNEL_OK {
         true -> count,
         false -> {
             let second_arg: |tw|::TermOpResult = |tw|::term_push(
@@ -1007,7 +1025,8 @@ public machine quotient_family_law(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine apply_rest(
         terms: @mutable [|tw|::TermNode],
@@ -1017,8 +1036,9 @@ public machine quotient_family_law(
         arg_index: u64
     ) -> |tw|::TermOpResult
         requires arg_index <= args.length
-        terminates by args.length - arg_index {
-        transition arg_index < args.length {
+        terminates by args.length - arg_index
+    {
+        let outcome: |tw|::TermOpResult = match arg_index < args.length {
             true -> {
                 let nxt: |tw|::TermOpResult = |tw|::term_push(
                     terms,
@@ -1043,7 +1063,8 @@ public machine quotient_family_law(
                     next_len: term_len,
                     budget: |tw|::budget_default()
                 }
-        }
+        };
+        outcome
     }
 }
 

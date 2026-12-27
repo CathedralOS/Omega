@@ -80,7 +80,8 @@ public machine is_zero_digest(
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> true,
             digest[index] != 0 -> false,
@@ -94,7 +95,7 @@ public machine validate_machine_declaration(
 ) -> u8 {
     let specialization: @CheckedMachineSpecialization = @body.specialization;
     let capture: @CheckedMachineCapture = @specialization.capture;
-    transition {
+    let outcome: u8 = match {
         body.crypto_round > CRYPTO_ROUND_SHA256_MESSAGE2 -> CALLABLE_ERR_INVALID_TAG,
         is_zero_digest(@body.contract) -> CALLABLE_ERR_EMPTY_COMMITMENT,
         !body.has_specialization -> CALLABLE_OK,
@@ -102,12 +103,13 @@ public machine validate_machine_declaration(
             CALLABLE_ERR_EMPTY_COMMITMENT,
         !specialization.has_capture -> CALLABLE_OK,
         _ -> {
-            transition capture.template_identity == IDENTITY_INDEX_ABSENT || is_zero_digest(@capture.template_commitment) || is_zero_digest(@capture.specialization_commitment) {
+            match capture.template_identity == IDENTITY_INDEX_ABSENT || is_zero_digest(@capture.template_commitment) || is_zero_digest(@capture.specialization_commitment) {
                 true -> CALLABLE_ERR_EMPTY_COMMITMENT,
                 false -> CALLABLE_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine put_u8(
@@ -116,7 +118,7 @@ machine put_u8(
     value: u8
 ) -> EncodeResult {
     let range_value: |cb|::WriteResult = |cb|::write_byte(buffer, offset, value);
-    match range_value.ok {
+    transition range_value.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
         false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
@@ -140,7 +142,7 @@ machine put_u32(
     value: u32
 ) -> EncodeResult {
     let range_value: |cb|::WriteResult = |cb|::write_u32(buffer, offset, value);
-    match range_value.ok {
+    transition range_value.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
         false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
@@ -152,7 +154,7 @@ machine put_digest(
     depth: @[u8; 32]
 ) -> EncodeResult {
     let range_value: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, @depth[..]);
-    match range_value.ok {
+    transition range_value.ok {
         true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
         false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
@@ -165,8 +167,9 @@ machine put_u32_slice(
     index: u64
 ) -> EncodeResult
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: EncodeResult = match index < items.length {
         true -> {
             let range_value: EncodeResult = put_u32(buffer, offset, items[index]);
             match range_value.status != CALLABLE_OK {
@@ -175,7 +178,8 @@ machine put_u32_slice(
             }
         },
         false -> EncodeResult { status: CALLABLE_OK, next_offset: offset }
-    }
+    };
+    outcome
 }
 
 public machine encode_machine_declaration(
@@ -185,7 +189,7 @@ public machine encode_machine_declaration(
     parameter_types: @[u32]
 ) -> EncodeResult {
     let v_st: u8 = validate_machine_declaration(body);
-    match v_st != CALLABLE_OK {
+    let outcome: EncodeResult = match v_st != CALLABLE_OK {
         true -> EncodeResult { status: v_st, next_offset: start_offset },
         false ->
             match parameter_types.length > 4294967295u64 {
@@ -290,14 +294,15 @@ public machine encode_machine_declaration(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Library matching uses the original machine even for a specialization.
 public machine declaration_target(
     declaration: @CheckedMachineDeclaration
 ) -> u32 {
-    match declaration.has_specialization {
+    transition declaration.has_specialization {
         true -> declaration.specialization.template,
         false -> declaration.machine
     }
@@ -318,14 +323,15 @@ public machine decode_machine_declaration(
     parameter_types: @mutable [u32]
 ) -> DecodeMachineDeclResult {
     let decoded: DecodeMachineDeclResult = read_bounded_declaration(bytes, start_offset, parameter_types.length);
-    transition decoded.status == CALLABLE_OK && decoded.declaration.parameter_count <= parameter_types.length {
+    let outcome: DecodeMachineDeclResult = match decoded.status == CALLABLE_OK && decoded.declaration.parameter_count <= parameter_types.length {
         false -> decoded,
         true -> {
             mutable reader: |cursor|::Cursor = |cursor|::Cursor { offset: decoded.parameters_start };
             copy_parameters(bytes, @mutable reader, parameter_types, 0, decoded.declaration.parameter_count);
             decoded
         }
-    }
+    };
+    outcome
 
     machine copy_parameters(
         bytes: @[u8],
@@ -335,14 +341,15 @@ public machine decode_machine_declaration(
         count: u64
     )
         requires index <= count, count <= output.length
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        match index == count {
             true -> {},
             false -> {
                 output[index] = |cursor|::cursor_u32(bytes, reader).value;
                 copy_parameters(bytes, reader, output, index + 1, count)
             }
-        }
+        };
     }
 }
 
@@ -358,7 +365,7 @@ machine read_bounded_declaration(
     let parameter_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable reader);
     let count: u64 = parameter_count.value as u64;
     let parameters: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable reader, count * 4);
-    transition {
+    let outcome: DecodeMachineDeclResult = match {
         !machine_identity.ok || !state_identity.ok || !semantic.ok || !parameter_count.ok || !parameters.ok ->
             DecodeMachineDeclResult {
                 status: CALLABLE_ERR_UNEXPECTED_END,
@@ -380,7 +387,7 @@ machine read_bounded_declaration(
             declaration.semantic_declaration = semantic.value;
             declaration.parameter_count = count;
             let status: u8 = read_signature(bytes, @mutable reader, @mutable declaration);
-            transition status == CALLABLE_OK {
+            match status == CALLABLE_OK {
                 false -> DecodeMachineDeclResult { status: status, next_offset: start_offset, .. },
                 true ->
                     DecodeMachineDeclResult {
@@ -391,7 +398,8 @@ machine read_bounded_declaration(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_signature(
@@ -401,14 +409,15 @@ machine read_signature(
 ) -> u8 {
     let callable: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
     let result_type: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
-    transition {
+    let outcome: u8 = match {
         !callable.ok || !result_type.ok || !read_digest(bytes, reader, @mutable declaration.contract) -> CALLABLE_ERR_UNEXPECTED_END,
         _ -> {
             declaration.callable = callable.value;
             declaration.result_type = result_type.value;
             read_extensions(bytes, reader, declaration)
         }
-    }
+    };
+    outcome
 }
 
 machine read_extensions(
@@ -419,7 +428,7 @@ machine read_extensions(
     let suspension: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, reader);
     let blocking: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, reader);
     let extensions: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, reader);
-    transition {
+    let outcome: u8 = match {
         suspension.value > 1 || blocking.value > 1 -> CALLABLE_ERR_INVALID_BOOLEAN,
         !suspension.ok || !blocking.ok || !extensions.ok -> CALLABLE_ERR_UNEXPECTED_END,
         extensions.value > 3 -> CALLABLE_ERR_INVALID_TAG,
@@ -431,15 +440,15 @@ machine read_extensions(
                 true -> read_specialization(bytes, reader, @mutable declaration.specialization),
                 false -> CALLABLE_OK
             };
-            transition status == CALLABLE_OK && (extensions.value & 2) != 0 {
+            match status == CALLABLE_OK && (extensions.value & 2) != 0 {
                 false -> status,
                 true -> {
                     let round: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, reader);
                     declaration.crypto_round = round.value;
-                    transition {
+                    match {
                         !round.ok -> CALLABLE_ERR_UNEXPECTED_END,
                         _ -> {
-                            transition round.value == CRYPTO_ROUND_NONE || round.value > CRYPTO_ROUND_SHA256_MESSAGE2 {
+                            match round.value == CRYPTO_ROUND_NONE || round.value > CRYPTO_ROUND_SHA256_MESSAGE2 {
                                 true -> CALLABLE_ERR_INVALID_TAG,
                                 false -> CALLABLE_OK
                             }
@@ -448,7 +457,8 @@ machine read_extensions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_specialization(
@@ -460,7 +470,7 @@ machine read_specialization(
     let entry: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
     let callable: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
     let semantic: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
-    transition {
+    let outcome: u8 = match {
         !template.ok || !entry.ok || !callable.ok || !semantic.ok || !read_digest(bytes, reader, @mutable specialization.commitment) ->
             CALLABLE_ERR_UNEXPECTED_END,
         _ -> {
@@ -469,7 +479,7 @@ machine read_specialization(
             specialization.template_callable = callable.value;
             specialization.template_semantic_declaration = semantic.value;
             let capture: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, reader);
-            transition {
+            match {
                 !capture.ok -> CALLABLE_ERR_UNEXPECTED_END,
                 capture.value == 0 -> CALLABLE_OK,
                 capture.value != 1 -> CALLABLE_ERR_INVALID_BOOLEAN,
@@ -477,7 +487,7 @@ machine read_specialization(
                     specialization.has_capture = true;
                     let identity: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, reader);
                     specialization.capture.template_identity = identity.value;
-                    transition identity.ok && read_digest(bytes, reader, @mutable specialization.capture.template_commitment) && read_digest(
+                    match identity.ok && read_digest(bytes, reader, @mutable specialization.capture.template_commitment) && read_digest(
                             bytes,
                             reader,
                             @mutable specialization.capture.specialization_commitment
@@ -488,7 +498,8 @@ machine read_specialization(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_digest(
@@ -497,13 +508,14 @@ machine read_digest(
     output: @mutable [u8; 32]
 ) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, reader, 32);
-    transition span.ok && span.start <= span.end && span.end <= bytes.length && span.end - span.start == 32 {
+    let outcome: bool8 = match span.ok && span.start <= span.end && span.end <= bytes.length && span.end - span.start == 32 {
         false -> false,
         true -> {
             copy_digest(@bytes[span.start..span.end], output, 0);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_digest(
         source: @[u8],
@@ -511,13 +523,14 @@ machine read_digest(
         index: u64
     )
         requires source.length == 32, index <= 32
-        terminates by 32 - index {
-        transition index == 32 {
+        terminates by 32 - index
+    {
+        match index == 32 {
             true -> {},
             false -> {
                 output[index] = source[index];
                 copy_digest(source, output, index + 1)
             }
-        }
+        };
     }
 }

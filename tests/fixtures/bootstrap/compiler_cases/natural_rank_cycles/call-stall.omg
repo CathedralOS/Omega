@@ -12,8 +12,13 @@ machine main() -> u8 {
         terminates by 4 - cursor
     {
         transition cursor < 4 {
-            true -> walk(advance(cursor)),
+            true -> walk_advance(cursor),
             _ -> 42
         }
+
+        machine walk_advance(cursor: u64) -> u8
+        requires cursor <= 4
+        terminates by 4 - cursor
+            requires cursor < 4 { walk(advance(cursor)) }
     }
 }

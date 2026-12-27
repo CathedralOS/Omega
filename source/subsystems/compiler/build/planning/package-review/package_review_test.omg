@@ -42,7 +42,8 @@ public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) 
 
 public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PackageReviewTestBufs;
     Test(@mutable bufs);
 }
@@ -50,7 +51,8 @@ public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -60,7 +62,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -108,7 +111,8 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Critical CoreVocabulary classifications (`authority.rs`).
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_NETWORK)) == |ar|::DANGEROUS_CLASS_NETWORK);
     require_true(|ar|::critical_class(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, |cv|::NET_SVC_RESOLVE_NAME)) == |ar|::DANGEROUS_CLASS_NONE);
@@ -217,7 +221,8 @@ machine collect(
     step_capacity: u64,
     path_capacity: u64
 ) -> |ar|::FlatBoundaryCallTraces
-    requires step_capacity <= 2555, path_capacity <= 70 {
+    requires step_capacity <= 2555, path_capacity <= 70
+{
     |ar|::collect_raw_boundary_call_paths(
         nodes,
         roots,
@@ -235,7 +240,8 @@ public machine test_sparse_call_paths_preserve_full_ids_and_first_duplicate_targ
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |ar|::CallableNode = |ar|::CallableNode { id: 18446744073709551615u64, .. };
     let helper: |ar|::CallableNode = |ar|::CallableNode { id: 4294967295u64, .. };
     let target: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: root.id };
@@ -270,7 +276,8 @@ public machine test_shortest_call_paths_replace_parents_between_roots(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |ar|::CallableNode = |ar|::CallableNode { id: 1, .. };
     let detour: |ar|::CallableNode = |ar|::CallableNode { id: 2, .. };
     let shortcut: |ar|::CallableNode = |ar|::CallableNode { id: 3, .. };
@@ -304,7 +311,8 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|ar|::CallableNode; 71];
     mutable roots: [u64; 70];
     mutable targets: [u64; 70];
@@ -324,8 +332,9 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
         index: u64
     )
         requires index <= 70 && 71 <= nodes.length && 70 <= roots.length && 70 <= targets.length && 280 <= edges.length
-        terminates by 70 - index {
-        transition index < 70 {
+        terminates by 70 - index
+    {
+        match index < 70 {
             false -> {},
             true -> {
                 let machine_node: |ar|::CallableNode = |ar|::CallableNode { id: index + 1, .. };
@@ -343,7 +352,7 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
                 edges[index + 210] = edge;
                 fill(nodes, roots, targets, edges, index + 1)
             }
-        }
+        };
     }
 
     machine verify(
@@ -354,13 +363,14 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
     )
         crashes? Trap
         requires index <= 70
-        terminates by 70 - index {
-        transition index < 70 {
+        terminates by 70 - index
+    {
+        match index < 70 {
             false -> {},
             true -> {
                 let path: |ar|::DiscoveredBoundaryCallSpan = bufs.paths[index];
                 let end: u64 = path.step_end;
-                transition start < end && end <= 2555 {
+                match start < end && end <= 2555 {
                     false -> {
                         crash Trap;
                     },
@@ -372,7 +382,7 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -380,7 +390,8 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first_machine: |ar|::CallableNode = |ar|::CallableNode { id: 1, .. };
     let second_machine: |ar|::CallableNode = |ar|::CallableNode { id: 2, .. };
     let provider: |ar|::CallableNode = |ar|::CallableNode { id: 3, .. };
@@ -483,7 +494,8 @@ public machine test_carried_types_exposure_promotion_and_service_joins(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CarriedTypes supplier uniqueness, target check, and exposure promotion (`carried_types.rs`).
     let pkg_a: [u8; 32] = fill_digest(5u8);
     let pkg_b: [u8; 32] = fill_digest(9u8);
@@ -597,7 +609,8 @@ public machine test_policy_inventory_target_projection_and_preparations(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|pp|::validate_policy_activation_match(true, true, true, true));
     require_true(!|pp|::validate_policy_activation_match(true, false, true, true));
 
@@ -650,7 +663,8 @@ public machine test_numeric_review_preparation_application_and_realization(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Intrinsic execution policy classification (`numeric.rs::numeric_execution`).
     let c_bin: |nr|::NumericExecutionClassification = |nr|::classify_numeric_execution(|nr|::SOURCE_INTRINSIC_PRIMITIVE_FLOAT_BINARY, 1u8, 2u8, 0u8);
     require_true(c_bin.admitted && c_bin.policy_kind == |nr|::POLICY_INTRINSIC_PRIMITIVE_FLOAT_BINARY && c_bin.payload_a == 1u8 && c_bin.payload_b == 2u8);
@@ -888,7 +902,8 @@ public machine test_opaque_representation_producers_selections_and_demands(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pkg: [u8; 32] = fill_digest(7u8);
     let other_pkg: [u8; 32] = fill_digest(9u8);
 
@@ -1111,7 +1126,8 @@ public machine test_domain_issuance_access_and_alias_worklist(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Establishment routes sorting & deduplication (`review_establishment_routes`).
     let raw_routes: [|dom|::EstablishmentRouteRow; 4] = [
         |dom|::EstablishmentRouteRow {
@@ -1283,7 +1299,8 @@ public machine test_signature_telescope_and_trait_review(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. SignatureScope binder numbering & duplicate/invalid rejection (`telescope.rs`).
     mutable binders: [|tt|::ScopeBinderRow; 64];
     mutable lifetimes: [|tt|::ScopeLifetimeRow; 64];
@@ -1484,7 +1501,8 @@ public machine test_declaration_custody_and_callable_review(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pkg: [u8; 32] = fill_digest(1u8);
     let foreign_pkg: [u8; 32] = fill_digest(2u8);
 
@@ -1681,7 +1699,8 @@ public machine test_terminal_permissions_and_contract_expression_review(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Terminal permissions context & method bijection (`terminal_permissions.rs`).
     require_true(|tp|::validate_terminal_permissions_context(true, true, true, true, false) == |tp|::TP_OK_EMPTY);
     require_true(|tp|::validate_terminal_permissions_context(true, true, true, true, true) == |tp|::TP_OK);
@@ -1938,7 +1957,8 @@ public machine test_instruction_service_reach_closure_and_missing_decl(
 )
     satisfies PackageReviewTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Diamond service parent graph:
     //   10 -> [20, 30]
     //   20 -> [40]
@@ -1999,7 +2019,8 @@ public machine test_callable_body_effects_and_crashes(
 )
     satisfies PackageReviewTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Body effect inventory validation & aggregation (`callables.rs`).
     let known_services: [u32; 3] = [10u32, 20u32, 30u32];
     let admitted_reach: [u32; 2] = [10u32, 20u32];
@@ -2040,7 +2061,8 @@ public machine test_package_review_fail_closed_soundness(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown crash cause in callable body effects fails closed.
     let bad_crash_rows: [|effects|::BodyInstructionContribution; 1] = [|effects|::BodyInstructionContribution { service_id: 0u32, has_service: false, is_synchronous_invocation: false, may_suspend: false, may_block: false, has_crash: true, crash_cause: 99u8 }];
     let empty_svcs: [u32; 0] = [];
@@ -2247,7 +2269,8 @@ public machine test_join_service_identities_from_declarations(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _: u64 = bufs.queue[0u64];
     let decls: [|dr|::ReviewedServiceDeclarationSummary; 4] = [
         |dr|::ReviewedServiceDeclarationSummary {
@@ -2358,7 +2381,8 @@ public machine test_shared_scope_merge_same_product_source_and_math_callables(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _: u64 = bufs.queue[0u64];
 
     // 1. `same_product_source` requires exact cross-scope Build vs Product match (#19941).
@@ -2462,7 +2486,8 @@ public machine test_wired_provider_review_entrypoints(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let closure: [u64; 3] = [10u64, 20u64, 30u64];
     require_true(|pre|::validate_reviewed_native_binding_producer(20u64, 20u64, @closure[..], 3u64));
     require_true(!|pre|::validate_reviewed_native_binding_producer(20u64, 21u64, @closure[..], 3u64));
@@ -2482,7 +2507,8 @@ public machine test_source_free_package_review_helpers(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable owner: [u8; 32];
     owner[31] = 17;
     let build: |checked|::BuildSourceCustody = |checked|::BuildSourceCustody { .. };
@@ -2558,7 +2584,8 @@ public machine test_wired_all_package_review_entrypoints(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. provider-review facade wiring
     let closure: [u64; 2] = [10u64, 20u64];
     require_true(|pre|::validate_reviewed_native_binding_producer(20u64, 20u64, @closure[..], 2u64));
@@ -2616,7 +2643,8 @@ public machine test_contract_membership_machine_premise_and_domain_receiver(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Callable domain membership clauses (`requires x in Domain`, `#21125`).
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, true, true, false, true) == |cr|::CONTRACT_OK);
     require_true(|cr|::validate_callable_domain_membership_clause(true, 0u32, true, true, true, 0u32, 0u32, false, true, false, false, false, true) == |cr|::CONTRACT_OK);
@@ -2837,7 +2865,8 @@ public machine test_public_domain_trait_conformance_reaches_and_provider_plan_re
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Public domain retention (`PackagePolicyDomainShape`, `#21229`).
     let dom_bodyless: |dom|::PublicDomainShapeVerdict = |pre|::review_validate_public_domain_shape(
         true,
@@ -3112,8 +3141,9 @@ machine fill_suppliers_48_loop(
     requires suppliers.length >= 48u64 && current_count <= 48u64 && remaining <= 48u64 && current_count + remaining == 48u64
     ensures result == 48u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> current_count,
         false -> {
             let slot: u64 = 48u64 - remaining;
@@ -3123,7 +3153,8 @@ machine fill_suppliers_48_loop(
             require_true(added.status == |dr|::CARRIED_OK && added.supplier_count == current_count + 1u64);
             fill_suppliers_48_loop(suppliers, current_count + 1u64, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_uses_80_loop(
@@ -3136,8 +3167,9 @@ machine fill_uses_80_loop(
     requires supplier_count <= suppliers.length && uses.length >= 80u64 && current_count <= 80u64 && remaining <= 80u64 && current_count + remaining == 80u64
     ensures result == 80u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> current_count,
         false -> {
             let slot: u64 = 80u64 - remaining;
@@ -3156,7 +3188,8 @@ machine fill_uses_80_loop(
             require_true(retained.status == |dr|::CARRIED_OK && retained.use_count == current_count + 1u64);
             fill_uses_80_loop(suppliers, supplier_count, uses, current_count + 1u64, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_u32_seq_80(
@@ -3165,14 +3198,15 @@ machine fill_u32_seq_80(
     cursor_index: u64
 )
     requires out_values.length >= 80u64 && cursor_index <= 80u64 && base_value <= 100000u32
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             out_values[cursor_index] = base_value + (cursor_index as u32);
             fill_u32_seq_80(out_values, base_value, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_bounds_80(
@@ -3180,8 +3214,9 @@ machine fill_reverse_bounds_80(
     cursor_index: u64
 )
     requires bounds_in.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u32 = (79u64 - cursor_index) as u32;
@@ -3193,7 +3228,7 @@ machine fill_reverse_bounds_80(
             };
             fill_reverse_bounds_80(bounds_in, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_bounds_80(
@@ -3202,15 +3237,16 @@ machine verify_sorted_bounds_80(
 )
     requires rows.length >= 80u64 && cursor_index <= 80u64
     terminates by 80u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 80u64 {
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             require_true(rows[cursor_index].binder_ordinal == (cursor_index as u32));
             require_true(rows[cursor_index].trait_symbol == 500u32 + (cursor_index as u32));
             verify_sorted_bounds_80(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_quals_80(
@@ -3218,8 +3254,9 @@ machine fill_reverse_quals_80(
     cursor_index: u64
 )
     requires quals_in.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u32 = (79u64 - cursor_index) as u32;
@@ -3231,7 +3268,7 @@ machine fill_reverse_quals_80(
             };
             fill_reverse_quals_80(quals_in, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_quals_40(
@@ -3240,15 +3277,16 @@ machine verify_sorted_quals_40(
 )
     requires rows.length >= 40u64 && cursor_index <= 40u64
     terminates by 40u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 40u64 {
+    crashes? Trap
+{
+    match cursor_index == 40u64 {
         true -> {},
         false -> {
             require_true(rows[cursor_index].structural_index == (cursor_index as u32));
             require_true(rows[cursor_index].domain_symbol == 900u32 + (cursor_index as u32));
             verify_sorted_quals_40(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_producers_80(
@@ -3257,8 +3295,9 @@ machine fill_reverse_producers_80(
     cursor_index: u64
 )
     requires inputs.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -3282,7 +3321,7 @@ machine fill_reverse_producers_80(
             };
             fill_reverse_producers_80(inputs, reviewed_pkg, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_producers_80(
@@ -3291,15 +3330,16 @@ machine verify_sorted_producers_80(
 )
     requires rows.length >= 80u64 && cursor_index <= 80u64
     terminates by 80u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 80u64 {
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             require_true(rows[cursor_index].conformance_sort_key == 10000u64 + cursor_index);
             require_true(rows[cursor_index].opaque_symbol == 1000u32 + (cursor_index as u32));
             verify_sorted_producers_80(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_demands_80(
@@ -3307,8 +3347,9 @@ machine fill_reverse_demands_80(
     cursor_index: u64
 )
     requires raw.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -3321,7 +3362,7 @@ machine fill_reverse_demands_80(
             };
             fill_reverse_demands_80(raw, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_demands_40(
@@ -3330,22 +3371,24 @@ machine verify_sorted_demands_40(
 )
     requires rows.length >= 40u64 && cursor_index <= 40u64
     terminates by 40u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 40u64 {
+    crashes? Trap
+{
+    match cursor_index == 40u64 {
         true -> {},
         false -> {
             require_true(rows[cursor_index].opaque_sort_key == 5000u64 + cursor_index);
             require_true(rows[cursor_index].calling_index == (cursor_index as u32));
             verify_sorted_demands_40(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_declaration_review_unbounded_slices_and_heapsorts(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Carried types unbounded slices: 48 suppliers (> 32 legacy cap) + 80 uses (> 64 legacy cap).
     mutable suppliers_48: [|dr|::SupplierCommitment; 48];
     mutable uses_80: [|dr|::CarriedTypeUse; 80];
@@ -3465,8 +3508,9 @@ machine fill_reverse_routes_80(
     cursor_index: u64
 )
     requires raw.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -3478,7 +3522,7 @@ machine fill_reverse_routes_80(
             };
             fill_reverse_routes_80(raw, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_routes_40(
@@ -3487,15 +3531,16 @@ machine verify_sorted_routes_40(
 )
     requires rows.length >= 40u64 && cursor_index <= 40u64
     terminates by 40u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 40u64 {
+    crashes? Trap
+{
+    match cursor_index == 40u64 {
         true -> {},
         false -> {
             require_true(rows[cursor_index].primary_key == 1000u64 + cursor_index);
             require_true(rows[cursor_index].secondary_key == 2000u64 + cursor_index);
             verify_sorted_routes_40(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_crash_routes_40(
@@ -3503,8 +3548,9 @@ machine fill_crash_routes_40(
     cursor_index: u64
 )
     requires checked.length >= 40u64 && cursor_index <= 40u64
-    terminates by 40u64 - cursor_index {
-    transition cursor_index == 40u64 {
+    terminates by 40u64 - cursor_index
+{
+    match cursor_index == 40u64 {
         true -> {},
         false -> {
             let bucket: u64 = (39u64 - cursor_index) % 4u64;
@@ -3520,7 +3566,7 @@ machine fill_crash_routes_40(
             };
             fill_crash_routes_40(checked, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_scoped_policy_rows_reverse(
@@ -3530,8 +3576,9 @@ machine fill_scoped_policy_rows_reverse(
     cursor_index: u64
 )
     requires count <= rows.length && cursor_index <= count && start_id <= 100000u64 && count <= 100000u64
-    terminates by count - cursor_index {
-    transition cursor_index == count {
+    terminates by count - cursor_index
+{
+    match cursor_index == count {
         true -> {},
         false -> {
             let reverse_offset: u64 = (count - 1u64) - cursor_index;
@@ -3542,7 +3589,7 @@ machine fill_scoped_policy_rows_reverse(
             };
             fill_scoped_policy_rows_reverse(rows, start_id, count, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_merged_policy_rows_80(
@@ -3551,8 +3598,9 @@ machine verify_merged_policy_rows_80(
 )
     requires rows.length >= 80u64 && cursor_index <= 80u64
     terminates by 80u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 80u64 {
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let expected_id: u64 = 100u64 + cursor_index;
@@ -3560,14 +3608,15 @@ machine verify_merged_policy_rows_80(
             require_true(rows[cursor_index].record_hash == expected_id * 13u64 + 7u64);
             verify_merged_policy_rows_80(rows, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_domains_and_callables_review_heapsorts(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Establishment routes heapsort + dedup over 80 reverse-ordered rows -> 40 unique ascending.
     mutable raw_routes: [|dom|::EstablishmentRouteRow; 80];
     mutable out_routes: [|dom|::EstablishmentRouteRow; 80];
@@ -3626,14 +3675,15 @@ machine poison_u64_slice_pr(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
             poison_u64_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine poison_bool_slice_pr(
@@ -3642,14 +3692,15 @@ machine poison_bool_slice_pr(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
             poison_bool_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine poison_u32_slice_pr(
@@ -3658,14 +3709,15 @@ machine poison_u32_slice_pr(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
             poison_u32_slice_pr(buffer, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Build a 300-service dense cyclic DAG stored in reverse ID order (1299 down to 1000)
@@ -3676,8 +3728,9 @@ machine fill_service_graph_300(
     index: u64
 )
     requires index <= 300u64 && services.length >= 300u64 && parent_pool.length >= 600u64
-    terminates by 300u64 - index {
-    transition index == 300u64 {
+    terminates by 300u64 - index
+{
+    match index == 300u64 {
         true -> {},
         false -> {
             let sid_offset: u64 = 299u64 - index;
@@ -3705,7 +3758,7 @@ machine fill_service_graph_300(
             };
             fill_service_graph_300(services, parent_pool, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_service_reach_300(
@@ -3714,14 +3767,15 @@ machine verify_service_reach_300(
 )
     requires index <= 300u64 && reach.length >= 300u64
     crashes? Trap
-    terminates by 300u64 - index {
-    transition index == 300u64 {
+    terminates by 300u64 - index
+{
+    match index == 300u64 {
         true -> {},
         false -> {
             require_true(reach[index] == (1000u64 + index) as u32);
             verify_service_reach_300(reach, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_policy_rows_rev_pr(
@@ -3731,15 +3785,16 @@ machine fill_policy_rows_rev_pr(
     index: u64
 )
     requires index <= count && count <= rows.length && base <= 10000u64 && count <= 1000u64
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let key: u64 = base + ((count - 1u64) - index);
             rows[index] = |dc|::ScopedPolicyRow { identity_key: key, record_hash: key * 37u64 + 13u64 };
             fill_policy_rows_rev_pr(rows, base, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_merged_rows_180_pr(
@@ -3748,15 +3803,16 @@ machine verify_merged_rows_180_pr(
 )
     requires index <= 180u64 && rows.length >= 180u64
     crashes? Trap
-    terminates by 180u64 - index {
-    transition index == 180u64 {
+    terminates by 180u64 - index
+{
+    match index == 180u64 {
         true -> {},
         false -> {
             let expected_key: u64 = 100u64 + index;
             require_true(rows[index].identity_key == expected_key && rows[index].record_hash == expected_key * 37u64 + 13u64);
             verify_merged_rows_180_pr(rows, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_expand_service_reach_and_merge_scopes_indexed(
@@ -3764,7 +3820,8 @@ public machine test_expand_service_reach_and_merge_scopes_indexed(
 )
     satisfies PackageReviewTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Service reach closure beyond legacy 256-service / 512-pending caps (300 services, 599 edges, cycle).
     mutable services_300: [|dc|::ServiceParentNode; 300];
     mutable parent_pool_600: [u32; 600];
@@ -4005,7 +4062,8 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. insert_accounted_service_sorted_unique: monotonic tail fast path + binary search mid/front insert + dup + capacity.
     mutable single_buf: [u64; 4] = zero_value::<[u64; 4]>();
     let second_value: |pp|::AccountedServicesMergeResult = |pp|::insert_accounted_service_sorted_unique(@mutable single_buf[..], 0u64, 20u64);
@@ -4117,8 +4175,9 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
         count: u64
     )
         requires count <= 40u64 && index <= count && destination.length >= 80u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let value: u64 = 139u64 - index;
@@ -4126,7 +4185,7 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
                 destination[index * 2u64 + 1u64] = value;
                 seed_rev_dup_40(destination, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine verify_seq_100(
@@ -4136,14 +4195,15 @@ public machine test_accounted_services_bulk_heapsort_merge_and_helper_effects_va
     )
         requires count <= xs.length && count <= 40u64 && index <= count
         crashes? Trap
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 require_true(xs[index] == 100u64 + index);
                 verify_seq_100(xs, index + 1u64, count)
             }
-        }
+        };
     }
 }
 
@@ -4153,7 +4213,8 @@ public machine test_package_review_visibility_prefix_and_qualified_slots(
     bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // #24033: private Data/Trait and private conformance members fail visibility; callable TypeAlias is admitted.
     require_true(|dom|::item_requires_public_interface_visibility(false, true, false, false));
     require_true(|dom|::item_requires_public_interface_visibility(false, false, false, true));
@@ -4182,7 +4243,8 @@ public machine test_external_provider_target_filter_and_owner_const_substitution
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24484` `policy.rs::external_provider_applies_to_target`.
     require_true(|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_WASM, true, false));
     require_true(!|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_WASM, false, false));
@@ -4207,7 +4269,8 @@ public machine test_review_static_type_params_and_write_free_helpers(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24581` `contracts.rs::render_contract_static_type`.
     require_true(|pp|::classify_review_static_type_arg(false, 1u64, true, false, false) == |pp|::STATIC_TYPE_ARG_PRIMITIVE);
     require_true(|pp|::classify_review_static_type_arg(false, 1u64, false, true, true) == |pp|::STATIC_TYPE_ARG_NAMED_TYPE_PARAM);
@@ -4244,7 +4307,8 @@ public machine test_critical_audit_service_policy(
     _bufs: @mutable PackageReviewTestBufs
 )
     satisfies PackageReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let existing: [u64; 1] = [10u64];
     let incoming_ok: [|pp|::CriticalAuditRegistration; 2] = [
         |pp|::CriticalAuditRegistration {

@@ -11,7 +11,7 @@ public machine is_synthetic_build_prelude_constant(
     expr_ty: u32
 ) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
-    transition {
+    let outcome: bool8 = match {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         sym == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS -> false,
         |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_CONSTANT || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
@@ -22,7 +22,8 @@ public machine is_synthetic_build_prelude_constant(
             let data_slot: u64 = (data_sym -| 1u32) as u64;
             data_sym != |rside|::SYMBOL_NONE && data_slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, data_slot)
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_target_variant_for_const(
@@ -31,7 +32,8 @@ machine lookup_target_variant_for_const(
     index: u64
 ) -> u32
     requires index <= |rside|::BUILD_TARGET_COUNT
-    terminates by |rside|::BUILD_TARGET_COUNT - index {
+    terminates by |rside|::BUILD_TARGET_COUNT - index
+{
     transition {
         index >= |rside|::BUILD_TARGET_COUNT -> |rside|::SYMBOL_NONE,
         resolved.build_targets[index].constant_symbol == constant_symbol -> resolved.build_targets[index].variant_symbol,
@@ -54,10 +56,11 @@ public machine emit_prelude_constant(
         true -> lookup_target_variant_for_const(resolved, sym, 0u64),
         false -> |rside|::SYMBOL_NONE
     };
-    transition variant_sym != |rside|::SYMBOL_NONE && |tside|::is_variant(typed, variant_sym) {
+    let outcome: u32 = match variant_sym != |rside|::SYMBOL_NONE && |tside|::is_variant(typed, variant_sym) {
         true -> |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, arg_start, 0u32, variant_sym as u64),
         false -> |lpir|::append_inst(program, block_id, |lpir|::OP_STRUCT_INIT, expr_ty, arg_start, 0u32, sym as u64)
-    }
+    };
+    outcome
 }
 
 machine is_synthetic_build_prelude_machine(
@@ -66,13 +69,14 @@ machine is_synthetic_build_prelude_machine(
     sym: u32
 ) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
-    transition {
+    let outcome: bool8 = match {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         sym == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= prepared.sym_flags.length -> false,
         |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
             false,
         _ -> (|pside|::sym_flags_get(prepared, slot) & |pside|::SYM_FLAG_BODYLESS) != 0u8
-    }
+    };
+    outcome
 }
 
 // Call once per lowered root. `first_inst` is the instruction count before that
@@ -86,7 +90,7 @@ public machine ensure_called_prelude_machines(
     first_inst: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
+    match |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
         false -> {},
         true -> {
             match first_inst == 0u32 {
@@ -97,12 +101,12 @@ public machine ensure_called_prelude_machines(
                 true -> program.inst_count as u64,
                 false -> program.insts.length
             };
-            transition (first_inst as u64) <= inst_limit && inst_limit <= program.insts.length {
+            match (first_inst as u64) <= inst_limit && inst_limit <= program.insts.length {
                 true -> scan_insts(resolved, typed, prepared, first_inst as u64, inst_limit, program),
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
             }
         }
-    }
+    };
 
     machine ensure_prelude_record_schemas(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -124,8 +128,9 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
-        transition slot == limit || !|lpir|::is_ok(program) {
+        terminates by limit - slot
+    {
+        match slot == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
                 match slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, slot) && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA
@@ -167,7 +172,7 @@ public machine ensure_called_prelude_machines(
                 };
                 walk_data(resolved, typed, slot + 1u64, limit, program)
             }
-        }
+        };
     }
 
     machine append_cases(
@@ -178,9 +183,10 @@ public machine ensure_called_prelude_machines(
         remaining: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (child as u64) -| 1u64;
-        transition child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
+        match child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
                 match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT {
@@ -209,7 +215,7 @@ public machine ensure_called_prelude_machines(
                 };
                 append_cases(resolved, typed, owner, |rside|::next_child_symbol(resolved, owner, child), remaining - 1u32, program)
             }
-        }
+        };
     }
 
     machine append_fields(
@@ -220,9 +226,10 @@ public machine ensure_called_prelude_machines(
         remaining: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (child as u64) -| 1u64;
-        transition child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
+        match child == |rside|::SYMBOL_NONE || remaining == 0u32 || slot >= |rside|::MAX_SYMBOLS || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
                 match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD {
@@ -244,7 +251,7 @@ public machine ensure_called_prelude_machines(
                 };
                 append_fields(resolved, typed, parent, |rside|::next_child_symbol(resolved, parent, child), remaining - 1u32, program)
             }
-        }
+        };
     }
 
     machine scan_insts(
@@ -256,8 +263,9 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires index <= limit
-        terminates by limit - index {
-        transition index == limit || !|lpir|::is_ok(program) {
+        terminates by limit - index
+    {
+        match index == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -267,7 +275,7 @@ public machine ensure_called_prelude_machines(
                 };
                 scan_insts(resolved, typed, prepared, index + 1u64, limit, program)
             }
-        }
+        };
     }
 
     machine ensure_prelude_stub(
@@ -278,18 +286,18 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     ) {
         let spec_slot: u64 = (spec_id -| 1u32) as u64;
-        transition {
+        match {
             spec_id == |pside|::SPEC_NONE || spec_slot >= (prepared.specs.count as u64) || spec_slot >= |pside|::MAX_SPECS -> {},
             |lpir|::find_machine_by_spec(program, spec_id) != |lpir|::MACHINE_NONE -> {},
             |pside|::spec_arg_count_get(@prepared.specs, spec_slot) != 0u32 -> {},
             _ -> {
                 let sym: u32 = |pside|::spec_template_sym_get(@prepared.specs, spec_slot);
                 let sym_slot: u64 = (sym -| 1u32) as u64;
-                transition !is_synthetic_build_prelude_machine(resolved, prepared, sym) || sym_slot >= |tside|::MAX_TYPED_SYMBOLS {
+                match !is_synthetic_build_prelude_machine(resolved, prepared, sym) || sym_slot >= |tside|::MAX_TYPED_SYMBOLS {
                     true -> {},
                     false -> {
                         let sig_ty: u32 = |tside|::sym_types_get(typed, sym_slot);
-                        transition |tside|::type_kind(@typed.pool, sig_ty) != |tside|::TY_KIND_MACHINE {
+                        match |tside|::type_kind(@typed.pool, sig_ty) != |tside|::TY_KIND_MACHINE {
                             true -> {},
                             false -> {
                                 let param_base: u64 = |tside|::type_data_a(@typed.pool, sig_ty) as u64;
@@ -329,7 +337,7 @@ public machine ensure_called_prelude_machines(
                     }
                 }
             }
-        }
+        };
     }
 
     machine emit_stub_params(
@@ -343,8 +351,9 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
         requires offset <= count
-        terminates by count - offset {
-        transition offset == count || !|lpir|::is_ok(program) {
+        terminates by count - offset
+    {
+        let outcome: u32 = match offset == count || !|lpir|::is_ok(program) {
             true -> first_val,
             false -> {
                 let arg_idx: u64 = param_base +| (offset as u64);
@@ -360,7 +369,8 @@ public machine ensure_called_prelude_machines(
                 };
                 emit_stub_params(typed, entry_block, owner_sym, param_base, offset + 1u32, count, next_first, program)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_stub_return_value(
@@ -378,7 +388,7 @@ public machine ensure_called_prelude_machines(
             @typed.pool,
             param_base
         ) == ret_ty;
-        match {
+        let outcome: u32 = match {
             ret_ty == |tside|::TYPE_NONE || ret_ty == |tside|::TYPE_UNIT -> |lpir|::VALUE_NONE,
             first_param_matches -> first_param_val,
             ret_ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, entry_block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 0u64),
@@ -388,6 +398,7 @@ public machine ensure_called_prelude_machines(
                 |lpir|::append_inst(program, entry_block, |lpir|::OP_STRUCT_INIT, ret_ty, arg_start, 0u32, sym as u64)
             },
             _ -> |lpir|::VALUE_NONE
-        }
+        };
+        outcome
     }
 }

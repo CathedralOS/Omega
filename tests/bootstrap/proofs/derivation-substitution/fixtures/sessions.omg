@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 4;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "environment_changes_and_ground_memo_stays_structural",
         1 -> "invalid_identity_ends_the_threaded_session",
         2 -> "non_function_unfold_ends_the_threaded_session",
@@ -24,7 +24,7 @@ public machine build_case(
     expected_buf: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) -> u64 {
-    match index {
+    let outcome: u64 = match index {
         0 -> {
             build_session_env_changes(request_buf, request_state, 4);
             |sw|::push_compared(expected_buf, expected_state, 1u64, 7u64);
@@ -55,14 +55,15 @@ public machine build_case(
             |sw|::ENTRY_RETENTION
         },
         _ -> |sw|::ENTRY_ROOT
-    }
+    };
+    outcome
 }
 
 machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

@@ -89,7 +89,7 @@ machine write_optional_raw(
     span: |ext|::ExtensionByteSpan,
     require_nonempty: bool8
 ) -> |ext|::ExtensionWriteStatus {
-    match present {
+    let outcome: |ext|::ExtensionWriteStatus = match present {
         false -> |ext|::write_byte_checked(out, offset, 0u8),
         true -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
@@ -98,7 +98,8 @@ machine write_optional_raw(
                 false -> tag_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_optional_bool(
@@ -107,7 +108,7 @@ machine write_optional_bool(
     present: bool8,
     value: bool8
 ) -> |ext|::ExtensionWriteStatus {
-    match present {
+    let outcome: |ext|::ExtensionWriteStatus = match present {
         false -> |ext|::write_byte_checked(out, offset, 0u8),
         true -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
@@ -116,7 +117,8 @@ machine write_optional_bool(
                 false -> tag_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_optional_increasing_ids(
@@ -127,7 +129,7 @@ machine write_optional_increasing_ids(
     start: u64,
     count: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match present {
+    let outcome: |ext|::ExtensionWriteStatus = match present {
         false -> |ext|::write_byte_checked(out, offset, 0u8),
         true -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
@@ -136,7 +138,8 @@ machine write_optional_increasing_ids(
                 false -> tag_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_machine_result(
@@ -146,7 +149,7 @@ machine write_machine_result(
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
     let tag: u8 = body.result_tag;
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         tag == |call_cat|::MACHINE_RESULT_UNIT -> |ext|::write_byte_checked(out, offset, tag),
         tag == |call_cat|::MACHINE_RESULT_SCALAR -> {
             let t_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
@@ -193,7 +196,8 @@ machine write_machine_result(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine encode_contract_body_head(
@@ -289,7 +293,7 @@ machine encode_contract_body_head(
         true -> |ext|::write_bool_checked(out, f17.next_pos, body.published_may_suspend),
         false -> f17
     };
-    match f18.code == |ext|::EXT_OK {
+    transition f18.code == |ext|::EXT_OK {
         true -> |ext|::write_bool_checked(out, f18.next_pos, body.published_may_block),
         false -> f18
     }
@@ -373,7 +377,7 @@ machine encode_contract_body_tail(
         true -> |pre_thm|::write_raw_span(out, f33.next_pos, payload_pool, body.ensures_raw, true),
         false -> f33
     };
-    match f34.code == |ext|::EXT_OK {
+    transition f34.code == |ext|::EXT_OK {
         true -> |pre_thm|::write_raw_span(out, f34.next_pos, payload_pool, body.outcome_specific_ensures_raw, true),
         false -> f34
     }
@@ -387,7 +391,7 @@ public machine encode_declaration_contract_body(
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
     let head_res: |ext|::ExtensionWriteStatus = encode_contract_body_head(out, offset, body, service_ids, payload_pool);
-    match head_res.code == |ext|::EXT_OK {
+    transition head_res.code == |ext|::EXT_OK {
         true -> encode_contract_body_tail(out, head_res.next_pos, body, service_ids, payload_pool),
         false -> head_res
     }
@@ -399,7 +403,7 @@ public machine encode_declaration_contracts_section(
     contracts: @[DeclarationContractEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match contracts.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match contracts.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, contracts.length as u32);
@@ -408,7 +412,8 @@ public machine encode_declaration_contracts_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -419,8 +424,9 @@ public machine encode_declaration_contracts_section(
         previous_contract_id: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= contracts.length
-        terminates by contracts.length - index {
-        transition index >= contracts.length {
+        terminates by contracts.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= contracts.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: DeclarationContractEntry = contracts[index];
@@ -445,7 +451,8 @@ public machine encode_declaration_contracts_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -458,7 +465,7 @@ machine validate_written_contract(
     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start_offset };
     mutable summary: |call_cat|::MachineContractSummary = |call_cat|::zero_machine_contract_summary();
     let status: u8 = |call_cat|::decode_machine_contract(@mutable reader, bytes, @mutable summary);
-    match status != |decl_err|::CODEC_OK {
+    let outcome: u8 = match status != |decl_err|::CODEC_OK {
         true -> |mid_susp|::map_decl_error(status),
         false ->
             match reader.offset != end_offset {
@@ -469,5 +476,6 @@ machine validate_written_contract(
                         false -> |ext|::EXT_OK
                     }
             }
-    }
+    };
+    outcome
 }

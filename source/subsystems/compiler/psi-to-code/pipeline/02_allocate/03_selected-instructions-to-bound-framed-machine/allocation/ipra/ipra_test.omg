@@ -8,15 +8,17 @@ public trait AllocateIpraTests {
 public data AllocateIpraTestFn = machine() crashes? Trap;
 
 public machine run_allocate_ipra_test<const Test: AllocateIpraTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine require_ok(
 
 public machine test_call_graph_tarjan_order_and_eligibility()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Nodes:
     // 0: caller -> 1
     // 1: leaf (called directly by 0)
@@ -147,7 +150,8 @@ public machine test_call_graph_tarjan_order_and_eligibility()
 
 public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Allocatable units: 0, 1, 2, 3, 16, 17, 64; Flags (non-allocatable): 70.
     // Callee-saved: 3 and 64. Frame scratch (e.g. AArch64 x16/x17): 16, 17.
     let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(
@@ -191,7 +195,8 @@ public machine test_record_function_exact_clobbers_and_callee_saved_subtraction(
 
 public machine test_refine_caller_legality_filters_candidates_with_soundness_guard()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16);
     let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(
         |ipra|::unit_mask_single(0u16),
@@ -235,7 +240,8 @@ public machine test_refine_caller_legality_filters_candidates_with_soundness_gua
 
 public machine test_csr_call_graph_construction()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0 -> 1, 0 -> 3, 2 -> 2 (self-loop excluded), 3 -> 4, 4 -> 3.
     let edges: [|ipra|::CallEdge; 5] = [
         |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: false },
@@ -326,8 +332,9 @@ machine fill_wide_chain_edges(
     index: u64
 )
     requires index <= 64u64 && 64u64 <= edges.length
-    terminates by 64u64 - index {
-    transition index < 64u64 {
+    terminates by 64u64 - index
+{
+    match index < 64u64 {
         true -> {
             edges[index] = |ipra|::CallEdge {
                 caller: index as u32,
@@ -337,7 +344,7 @@ machine fill_wide_chain_edges(
             fill_wide_chain_edges(edges, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_wide_chain_facts(
@@ -345,8 +352,9 @@ machine fill_wide_chain_facts(
     index: u64
 )
     requires index <= 64u64 && 64u64 <= functions.length
-    terminates by 64u64 - index {
-    transition index < 64u64 {
+    terminates by 64u64 - index
+{
+    match index < 64u64 {
         true -> {
             functions[index] = |ipra|::FunctionCallFacts {
                 is_hw_entry: false,
@@ -356,7 +364,7 @@ machine fill_wide_chain_facts(
             fill_wide_chain_facts(functions, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine check_wide_chain_order(
@@ -364,8 +372,9 @@ machine check_wide_chain_order(
     entry_index: u64
 ) -> bool8
     requires entry_index <= 65u64 && 65u64 <= out.length
-    terminates by 65u64 - entry_index {
-    transition entry_index < 65u64 {
+    terminates by 65u64 - entry_index
+{
+    let outcome: bool8 = match entry_index < 65u64 {
         true -> {
             let expected_node: u32 = (64u64 - entry_index) as u32;
             let expect_preserve: bool8 = entry_index == 0u64;
@@ -376,12 +385,14 @@ machine check_wide_chain_order(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine test_call_graph_widened_capacity_and_mutable_next_index()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 70-node graph (>16 and >64) verifying widened 128-node capacity and `@mutable u32 next_index`:
     // - Positive DAG: 65-node chain 0 -> 1 -> ... -> 64 (leaf 64 preserves arg regs; 0..63 do not).
     // - Negative twin: 3-node mutual cycle 65 -> 66 -> 67 -> 65 with cross-edge 67 -> 64,
@@ -477,7 +488,8 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
 
 public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. OOB caller or callee in compute_call_graph_order_into fails closed (returns 0).
     let leaf: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
         is_hw_entry: false,
@@ -549,7 +561,8 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
 
 public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_closed()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 520 nodes (> 512): cycle 0 -> 1 -> ... -> 518 -> 0 (size 519) + singleton 519 (size 1).
     mutable offsets: [u64; 521];
     mutable targets: [u32; 519];
@@ -604,8 +617,9 @@ public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_close
         index: u64
     )
         requires offs.length == 521u64 && tgts.length == 519u64 && index <= 520u64
-        terminates by 520u64 - index {
-        transition index < 520u64 {
+        terminates by 520u64 - index
+    {
+        match index < 520u64 {
             false -> {},
             true -> {
                 match index < 519u64 {
@@ -622,13 +636,14 @@ public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_close
                 };
                 fill_large_cycle(offs, tgts, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_ipra_fail_closed_truncation_and_csr_oob()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. refine_span_candidates must never silently truncate matching views when `out` is too small:
     //    if `original_candidates` fits, fall back to it; otherwise fail closed with 0.
     let first_value: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
@@ -682,8 +697,9 @@ machine init_160_ipra_graph_loop(
     index: u64
 )
     requires functions.length == 160u64 && edges.length == 159u64 && index <= 160u64
-    terminates by 160u64 - index {
-    transition index < 160u64 {
+    terminates by 160u64 - index
+{
+    match index < 160u64 {
         false -> {},
         true -> {
             // 0 -> 1 -> ... -> 157 (leaf at 157), plus mutual cycle 158 <-> 159.
@@ -704,12 +720,13 @@ machine init_160_ipra_graph_loop(
             };
             init_160_ipra_graph_loop(functions, edges, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_compute_call_graph_order_into_exceeding_128_functions()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable functions160: [|ipra|::FunctionCallFacts; 160];
     mutable edges159: [|ipra|::CallEdge; 159];
     init_160_ipra_graph_loop(@mutable functions160[..], @mutable edges159[..], 0u64);
@@ -782,7 +799,8 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
 
 public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
     let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(
         |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16),
@@ -842,7 +860,8 @@ public machine test_callee_clobber_lookup_sorted_sparse_and_unsorted_tables()
 
 public machine test_extended_argument_writes_private_windows_and_frame_scratch()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
     // 1. Mixed SIMD + private integer argument setup marks only x9/x10, not q0/q1 or x8.
     let ops_arm: [|ipra|::IpraOperandDesc; 4] = [
@@ -960,7 +979,8 @@ public machine test_extended_argument_writes_private_windows_and_frame_scratch()
 
 public machine test_ipra_record_function_fail_closed_and_refine_legality()
     satisfies AllocateIpraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: |ipra|::UnitMask128 = |ipra|::unit_mask_empty();
     let v_reads: [|ipra|::UnitMask128; 2] = [
         |ipra|::unit_mask_single(1u16),

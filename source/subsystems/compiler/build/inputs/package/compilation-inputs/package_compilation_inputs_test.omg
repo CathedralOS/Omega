@@ -10,7 +10,8 @@ public trait PackageCompilationInputsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -20,7 +21,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -36,9 +38,10 @@ machine push_str(
     source: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
-    ensures result.next_offset <= pool.length {
+    ensures result.next_offset <= pool.length
+{
     let count: u64 = source.length;
-    transition count <= pool.length - offset {
+    let outcome: PoolWrite = match count <= pool.length - offset {
         false -> PoolWrite {
                 span: |pc|::NameSpan { offset: offset, len: 0u64 },
                 next_offset: offset
@@ -50,7 +53,8 @@ machine push_str(
                 next_offset: offset + count
             }
         }
-    }
+    };
+    outcome
 
     machine copy(
         pool: @mutable [u8],
@@ -63,14 +67,15 @@ machine push_str(
         requires count <= source.length
         requires count <= pool.length - offset
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        match index == count {
             true -> {},
             _ -> {
                 pool[offset + index] = source[index];
                 copy(pool, offset, source, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -95,22 +100,25 @@ machine digests_equal(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index == 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index == 32u64 {
             true -> true,
             _ -> {
-                transition left_slice[index] != bytes[index] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
                     _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     let w_root_dir: PoolWrite = push_str(@mutable pool[..], 0u64, "/ws/root");
     let w_child_dir: PoolWrite = push_str(@mutable pool[..], w_root_dir.next_offset, "/ws/root/nested/child");
@@ -268,7 +276,8 @@ public machine test_acquisitions_shared_sources_graph_hash_and_owner_lookup()
 
 public machine test_execution_context_bindings_and_components()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "a");
     let third_value: [u8; 32] = make_digest(0u8);
@@ -431,7 +440,8 @@ public machine test_execution_context_bindings_and_components()
 
 public machine test_package_inputs_fail_closed_and_atomic_errors()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 64];
     let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "/a");
     let w_b: PoolWrite = push_str(@mutable pool[..], w_a.next_offset, "/b");
@@ -580,7 +590,8 @@ public machine test_package_inputs_fail_closed_and_atomic_errors()
 
 public machine test_package_graph_streams_selected_entries()
     satisfies PackageCompilationInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let key: [u8; 32] = [
         9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8,

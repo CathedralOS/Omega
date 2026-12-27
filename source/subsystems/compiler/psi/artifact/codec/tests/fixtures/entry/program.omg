@@ -107,14 +107,15 @@ public machine add_executable_entry(
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) -> bool8 {
-    transition input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input, 64u16) {
+    let outcome: bool8 = match input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input, 64u16) {
         false -> false,
         true -> {
             bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
             bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
             true
         }
-    }
+    };
+    outcome
 }
 
 machine bind_policy(
@@ -122,7 +123,8 @@ machine bind_policy(
     index: u64,
     signatures: |policies|::Range
 )
-    requires index <= 1 {
+    requires index <= 1
+{
     let declaration: |ssw|::ByteSpan = input.interfaces.schemas[index].declaration;
     let application: |ssw|::ByteSpan = input.interfaces.schemas[index].application;
     input.interfaces.calling.request_count = index + 1;

@@ -106,7 +106,7 @@ public data ContentPathResult [copy] {
 public machine validate_content_call(
     meta: ContentCallMeta
 ) -> u64 {
-    match !meta.is_ordinary_positional || meta.has_build_selection || meta.has_exact_coercion || meta.has_req_application || meta.acknowledges_suspend
+    transition !meta.is_ordinary_positional || meta.has_build_selection || meta.has_exact_coercion || meta.has_req_application || meta.acknowledges_suspend
             || meta.acknowledges_block || !meta.direct_selection_ok || !meta.applies_nothing_ok {
         true -> CC_FOREIGN,
         false -> CC_OK
@@ -123,8 +123,9 @@ public machine unwrap_residual_loop(
 ) -> ResidualUnwrapResult
     requires part_count <= parts_out.length
     terminates by steps
-    ensures result.part_count <= parts_out.length {
-    match steps == 0u64 || whole >= nodes.length {
+    ensures result.part_count <= parts_out.length
+{
+    let outcome: ResidualUnwrapResult = match steps == 0u64 || whole >= nodes.length {
         true -> ResidualUnwrapResult { status: CC_OK, whole_expr: whole, part_count: part_count },
         false -> {
             let count: ResidualNode = nodes[whole];
@@ -140,7 +141,8 @@ public machine unwrap_residual_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine normalize_content_equation(
@@ -149,8 +151,9 @@ public machine normalize_content_equation(
     right_expr: u64,
     parts_out: @mutable [u64]
 ) -> ResidualUnwrapResult
-    ensures result.part_count <= parts_out.length {
-    match parts_out.length < 2u64 {
+    ensures result.part_count <= parts_out.length
+{
+    let outcome: ResidualUnwrapResult = match parts_out.length < 2u64 {
         true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
         false -> {
             let left_is_residual: bool8 = left_expr < nodes.length && nodes[left_expr].is_residual;
@@ -177,13 +180,14 @@ public machine normalize_content_equation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_content_term(
     spec: ContentTermSpec
 ) -> ContentTermResult {
-    match {
+    transition {
         spec.kind == EXPR_OTHER -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
         !spec.call_valid -> ContentTermResult { status: CC_FOREIGN, version: VERSION_CURRENT },
         spec.kind == EXPR_SEPARATE && spec.arg_count < 2u64 -> ContentTermResult { status: CC_REJECTED, version: VERSION_CURRENT },
@@ -210,15 +214,17 @@ public machine find_child_selector_loop(
     requires current <= end
     requires end <= children.length
     terminates by end - current
-    ensures result <= end {
-    match current >= end {
+    ensures result <= end
+{
+    let outcome: u64 = match current >= end {
         true -> end,
         false ->
             match children[current].selector_id == selector_id {
                 true -> current,
                 false -> find_child_selector_loop(children, current + 1u64, end, selector_id)
             }
-    }
+    };
+    outcome
 }
 
 data ContentPathStepOut [copy] {
@@ -233,7 +239,8 @@ data ContentPathStepOut [copy] {
 machine content_path_miss(
     status: u64
 ) -> ContentPathResult
-    ensures result.segment_count == 0u64 {
+    ensures result.segment_count == 0u64
+{
     ContentPathResult {
         status: status,
         matched: false,
@@ -261,7 +268,7 @@ machine resolve_content_field_step(
     lookup_carrier: u64,
     selector_id: u64
 ) -> ContentPathStepOut {
-    match lookup_carrier >= carriers.length {
+    let outcome: ContentPathStepOut = match lookup_carrier >= carriers.length {
         true -> content_path_step_stop(CC_OK),
         false -> {
             let lc: PathCarrierRow = carriers[lookup_carrier];
@@ -293,7 +300,8 @@ machine resolve_content_field_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_content_one_step(
@@ -304,7 +312,7 @@ machine resolve_content_one_step(
     has_selected_case: bool8,
     selected_case_carrier: u64
 ) -> ContentPathStepOut {
-    match {
+    let outcome: ContentPathStepOut = match {
         step.kind == STEP_REFERENT -> content_path_step_stop(CC_UNSUPPORTED),
         carrier >= carriers.length -> content_path_step_stop(CC_FOREIGN),
         _ -> {
@@ -351,7 +359,8 @@ machine resolve_content_one_step(
                 _ -> content_path_step_stop(CC_OK)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_content_path_loop(
@@ -367,8 +376,9 @@ public machine resolve_content_path_loop(
     requires steps.length <= out_segs.length
     requires index <= steps.length
     terminates by steps.length - index
-    ensures result.segment_count <= out_segs.length {
-    match index >= steps.length {
+    ensures result.segment_count <= out_segs.length
+{
+    let outcome: ContentPathResult = match index >= steps.length {
         true ->
             match has_selected_case {
                 true -> content_path_miss(CC_OK),
@@ -398,7 +408,8 @@ public machine resolve_content_path_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) empty-steps fast path for `content_path`.
@@ -409,8 +420,9 @@ public machine resolve_content_path(
     carrier: u64,
     out_segs: @mutable [PathSegmentOut]
 ) -> ContentPathResult
-    ensures result.segment_count <= out_segs.length {
-    match steps.length == 0u64 {
+    ensures result.segment_count <= out_segs.length
+{
+    let outcome: ContentPathResult = match steps.length == 0u64 {
         true -> ContentPathResult {
                 status: CC_OK,
                 matched: true,
@@ -427,7 +439,8 @@ public machine resolve_content_path(
                     },
                 false -> resolve_content_path_loop(carriers, children, steps, 0u64, carrier, false, 0u64, out_segs)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of Stage 05 `contracts/content.rs` generic `Measure::project` carrier matching
@@ -444,7 +457,7 @@ public data GenericCarrierMatchInput [copy] {
 public machine generic_carrier_base_matches(
     input: GenericCarrierMatchInput
 ) -> bool8 {
-    match input.has_subject_name && input.has_target_name && input.subject_name == input.target_name {
+    transition input.has_subject_name && input.has_target_name && input.subject_name == input.target_name {
         true -> true,
         false -> input.carrier_types_match
     }
@@ -472,15 +485,17 @@ machine find_type_param_index(
 ) -> u64
     requires param_index <= machine_type_params.length
     ensures result <= machine_type_params.length
-    terminates by machine_type_params.length - param_index {
-    transition param_index == machine_type_params.length {
+    terminates by machine_type_params.length - param_index
+{
+    let outcome: u64 = match param_index == machine_type_params.length {
         true -> machine_type_params.length,
         false ->
             match machine_type_params[param_index] == raw_name_id {
                 true -> param_index,
                 false -> find_type_param_index(machine_type_params, raw_name_id, param_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine push_algebra_children(
@@ -492,15 +507,17 @@ machine push_algebra_children(
 ) -> u64
     requires cursor <= end && end <= arg_indices.length && top <= 64u64
     ensures result <= 65u64
-    terminates by end - cursor {
-    transition {
+    terminates by end - cursor
+{
+    let outcome: u64 = match {
         cursor == end -> top,
         top >= 64u64 -> 65u64,
         _ -> {
             work[top] = arg_indices[cursor];
             push_algebra_children(arg_indices, work, cursor + 1u64, end, top + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_algebra_leaf(
@@ -508,7 +525,7 @@ machine resolve_algebra_leaf(
     machine_type_params: @[u64],
     concrete_carrier_args: @[u64]
 ) -> AlgebraParamResolveResult {
-    transition raw_name_id == 0u64 {
+    let outcome: AlgebraParamResolveResult = match raw_name_id == 0u64 {
         true -> AlgebraParamResolveResult {
                 resolved: false,
                 head_id: 0u64,
@@ -532,7 +549,8 @@ machine resolve_algebra_leaf(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_algebra_work_loop(
@@ -548,14 +566,15 @@ machine resolve_algebra_work_loop(
     budget: u64
 ) -> AlgebraParamResolveResult
     requires top <= 64u64
-    terminates by budget {
+    terminates by budget
+{
     let failed: AlgebraParamResolveResult = AlgebraParamResolveResult {
         resolved: false,
         head_id: 0u64,
         substituted_count: 0u64,
         leaf_count: 0u64
     };
-    transition {
+    let outcome: AlgebraParamResolveResult = match {
         top == 0u64 -> AlgebraParamResolveResult {
                 resolved: true,
                 head_id: root_head,
@@ -566,7 +585,7 @@ machine resolve_algebra_work_loop(
         _ -> {
             let next_top: u64 = top - 1u64;
             let node_index: u64 = work[next_top];
-            transition node_index >= nodes.length {
+            match node_index >= nodes.length {
                 true -> failed,
                 false -> {
                     let current: AlgebraParamNode = nodes[node_index];
@@ -574,7 +593,7 @@ machine resolve_algebra_work_loop(
                         true -> current.symbol_id,
                         false -> current.raw_name_id
                     };
-                    transition {
+                    match {
                         !current.is_generic -> {
                             let leaf: AlgebraParamResolveResult = resolve_algebra_leaf(current.raw_name_id, machine_type_params, concrete_carrier_args);
                             match leaf.resolved {
@@ -611,7 +630,7 @@ machine resolve_algebra_work_loop(
                         current.arg_start > arg_indices.length || current.arg_len > arg_indices.length - current.arg_start -> failed,
                         _ -> {
                             let pushed_top: u64 = push_algebra_children(arg_indices, work, current.arg_start, current.arg_start + current.arg_len, next_top);
-                            transition pushed_top > 64u64 {
+                            match pushed_top > 64u64 {
                                 true -> failed,
                                 false ->
                                     resolve_algebra_work_loop(
@@ -632,7 +651,8 @@ machine resolve_algebra_work_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_algebra_parameter(
@@ -648,7 +668,7 @@ public machine resolve_algebra_parameter(
         substituted_count: 0u64,
         leaf_count: 0u64
     };
-    transition root >= nodes.length {
+    let outcome: AlgebraParamResolveResult = match root >= nodes.length {
         true -> failed,
         false -> {
             let current: AlgebraParamNode = nodes[root];
@@ -656,7 +676,7 @@ public machine resolve_algebra_parameter(
                 true -> current.symbol_id,
                 false -> current.raw_name_id
             };
-            transition {
+            match {
                 !current.is_generic -> resolve_algebra_leaf(current.raw_name_id, machine_type_params, concrete_carrier_args),
                 resolved_head == 0u64 -> failed,
                 current.arg_len == 0u64 -> AlgebraParamResolveResult {
@@ -669,7 +689,7 @@ public machine resolve_algebra_parameter(
                 _ -> {
                     mutable work: [u64; 64];
                     let pushed_top: u64 = push_algebra_children(arg_indices, @mutable work, current.arg_start, current.arg_start + current.arg_len, 0u64);
-                    transition pushed_top > 64u64 {
+                    match pushed_top > 64u64 {
                         true -> failed,
                         false ->
                             resolve_algebra_work_loop(
@@ -688,5 +708,6 @@ public machine resolve_algebra_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -8,10 +8,10 @@ machine entry(
 
 public machine main()
     crashes? Trap {
-    transition entry() == 7 {
+    match entry() == 7 {
         true -> done(),
         false -> wrong_result()
-    }
+    };
 
     machine done() {
     }

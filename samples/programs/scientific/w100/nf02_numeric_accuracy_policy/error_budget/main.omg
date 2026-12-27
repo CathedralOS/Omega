@@ -13,7 +13,7 @@ machine main()
     let infinity64: f64 = |float|::infinity::<f64>();
     let nan64: f64 = |float|::quiet_nan::<f64>();
     let largest64: f64 = |float|::max::<f64>();
-    transition |float_accuracy|::compare_symmetric_any_f32(0.0f32, |float_operations|::F32::negate(0.0f32), exact32) == |float_accuracy|::AccuracyComparison::Close
+    match |float_accuracy|::compare_symmetric_any_f32(0.0f32, |float_operations|::F32::negate(0.0f32), exact32) == |float_accuracy|::AccuracyComparison::Close
             && |float_accuracy|::compare_symmetric_any_f32(infinity32, infinity32, exact32) == |float_accuracy|::AccuracyComparison::Close && |float_accuracy|::compare_symmetric_any_f32(
             infinity32,
             |float_operations|::F32::negate(infinity32),
@@ -289,7 +289,7 @@ machine main()
         ) == |float_accuracy|::AccuracyComparison::Close {
         true -> done(),
         _ -> incorrect()
-    }
+    };
 
     machine done() {
     }

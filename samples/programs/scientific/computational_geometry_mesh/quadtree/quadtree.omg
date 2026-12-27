@@ -149,9 +149,13 @@ public machine count(
     ) -> i64 in |numeric_policy|::Wrapping
         terminates? {
         transition group < 4 {
-            true -> visit(points, tree, window, group, hits, offset(group % 2) * 8, offset(group / 2) * 8),
+            true -> parent_finish(points, tree, window, group, hits),
             false -> hits
         }
+
+        machine parent_finish(points: @[|geometry|::Point], tree: @Tree, window: Window, group: u64, hits: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+            requires group < 4 { visit(points, tree, window, group, hits, offset(group % 2) * 8, offset(group / 2) * 8) }
     }
 
     machine visit(
@@ -165,7 +169,8 @@ public machine count(
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
         requires group < 4 {
-        transition overlaps(window, east, north, 8 as + |numeric_policy|::Wrapping) {
+        let selected_branch: bool8 = overlaps(window, east, north, 8 as + |numeric_policy|::Wrapping);
+        transition selected_branch {
             true -> child(points, tree, window, group, hits, east, north, 0),
             false -> parent(points, tree, window, group + 1, hits)
         }
@@ -203,10 +208,16 @@ public machine count(
         requires group < 4 && slot < 4 {
         let west: i64 in |numeric_policy|::Wrapping = east + offset(slot % 2) * 4;
         let south: i64 in |numeric_policy|::Wrapping = north + offset(slot / 2) * 4;
-        transition overlaps(window, west, south, 4 as + |numeric_policy|::Wrapping) {
-            true -> child(points, tree, window, group, hits + bucket(points, tree, window, tree.heads[group * 4 + slot]), east, north, slot + 1),
+        let selected_branch: bool8 = overlaps(window, west, south, 4 as + |numeric_policy|::Wrapping);
+        transition selected_branch {
+            true -> leaf_finish(points, tree, window, group, hits, east, north, slot, selected_branch),
             false -> child(points, tree, window, group, hits, east, north, slot + 1)
         }
+
+        machine leaf_finish(points: @[|geometry|::Point], tree: @Tree, window: Window, group: u64, hits: i64 in |numeric_policy|::Wrapping, east: i64 in |numeric_policy|::Wrapping, north: i64 in |numeric_policy|::Wrapping, slot: u64, selected_branch: bool8) -> i64 in |numeric_policy|::Wrapping
+        terminates?
+        requires group < 4 && slot < 4
+            requires selected_branch { child(points, tree, window, group, hits + bucket(points, tree, window, tree.heads[group * 4 + slot]), east, north, slot + 1) }
     }
 }
 
@@ -246,7 +257,8 @@ machine bucket(
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
         requires index < 16 {
-        transition contains (window, vertex) {
+        let selected_branch: bool8 = contains (window, vertex);
+        transition selected_branch {
             true -> follow(points, tree, window, tree.links[index], hits + 1),
             false -> follow(points, tree, window, tree.links[index], hits)
         }

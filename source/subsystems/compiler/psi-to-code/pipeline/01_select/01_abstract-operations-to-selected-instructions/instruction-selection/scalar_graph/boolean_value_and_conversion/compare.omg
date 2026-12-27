@@ -23,13 +23,14 @@ public machine select_comparison(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let pair: |ir|::ScalarComparison = operation.comparison;
     let pred: u64 = pair.predicate as u64;
     let left_signed: bool8 = |ir|::signed_integer(pair.left_type);
     let right_signed: bool8 = |ir|::signed_integer(pair.right_type);
     let result: u64 = operation.result_value_id;
-    transition {
+    let outcome: u32 = match {
         !|ir|::valid_comparison(pair, operation.result_scalar_type, operation.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
         operation.has_immediate -> {
             let plan: |boolean|::ImmediateComparePlan = |boolean|::plan_immediate_compare(
@@ -90,7 +91,7 @@ public machine select_comparison(
                 pair.right_type,
                 @mutable next
             );
-            transition {
+            match {
                 left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> |selected|::SELECT_REFUSAL_CAPACITY,
                 left_signed == right_signed ->
                     status(registers(
@@ -128,12 +129,13 @@ public machine select_comparison(
                     ))
             }
         }
-    }
+    };
+    outcome
 
     machine status(
         ok: bool8
     ) -> u32 {
-        match ok {
+        transition ok {
             true -> |selected|::SELECT_OK,
             false -> |selected|::SELECT_REFUSAL_CAPACITY
         }
@@ -163,7 +165,8 @@ machine mixed_integer(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let sign: u64 = zero + 1;
     let raw: u64 = zero + 2;
     let signed: u64 = match signed_left {
@@ -237,16 +240,29 @@ machine mixed_integer(
     )
 }
 
-public machine
-    registers(program: @mutable |selected|::SelectedInstructionProgram, si_functions: @mutable [|selected|::SelectedFunctionEntry], si_blocks: @mutable [|selected|::SelectedBlockEntry], si_instructions: @mutable [|selected|::SelectedInstructionEntry], si_terminators: @mutable [|selected|::SelectedTerminatorEntry], si_trapping: @mutable [|selected|::TrappingInteger], si_arg_vregs: @mutable [u64], si_arg_param_bits: @mutable [u16], result: u64, left: u64, right: u64, pred: u64, signed: bool8)
-    -> bool8
+public machine registers(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    result: u64,
+    left: u64,
+    right: u64,
+    pred: u64,
+    signed: bool8
+) -> bool8
     requires si_functions.length == |selected|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     compare(
         program,
         si_functions,
@@ -287,9 +303,10 @@ machine compare(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let materialize: u8 = (condition & 255) as u8;
-    transition result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             match program.target_arch == |selected|::SEL_ARCH_ALPHA {
@@ -342,5 +359,6 @@ machine compare(
                 }
             }
         }
-    }
+    };
+    outcome
 }

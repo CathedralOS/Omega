@@ -43,8 +43,9 @@ machine match_non_callback_formals_loop(
     oi: u64
 ) -> bool8
     requires fi <= formals.length && oi <= operands.length
-    terminates by formals.length - fi {
-    transition fi < formals.length {
+    terminates by formals.length - fi
+{
+    let outcome: bool8 = match fi < formals.length {
         true -> {
             let field_value: FormalParamRow = formals[fi];
             match field_value.is_callback {
@@ -66,7 +67,8 @@ machine match_non_callback_formals_loop(
         false -> {
             oi == operands.length
         }
-    }
+    };
+    outcome
 }
 
 public machine default_abi_eligible(
@@ -83,14 +85,14 @@ public machine check_binding_entry_control(
     entry_control: u8,
     syscall_immediate: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         binding_kind == BINDING_IMPORT || binding_kind == BINDING_FUNCTION_FIELD ->
             match entry_control == CTRL_CALL_RETURN {
                 true -> CTRL_OK,
                 false -> CTRL_REQUIRES_CALL_RETURN
             },
         binding_kind == BINDING_SYSCALL -> {
-            transition {
+            match {
                 arch == ARCH_WASM -> CTRL_WASM_SYSCALL_UNSUPPORTED,
                 arch == ARCH_X86_64 ->
                     match entry_control == CTRL_SUPERVISOR_X86_RAX && syscall_immediate == 0u32 {
@@ -111,7 +113,8 @@ public machine check_binding_entry_control(
             }
         },
         _ -> CTRL_REQUIRES_CALL_RETURN
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -152,8 +155,9 @@ machine fields_valid_loop(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         true -> {
             let field_value: ByteInterval = fields[index];
             match field_value.start < field_value.end {
@@ -162,7 +166,8 @@ machine fields_valid_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine overlaps_any_field_loop(
@@ -172,8 +177,9 @@ machine overlaps_any_field_loop(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         true -> {
             let field_value: ByteInterval = fields[index];
             match intervals_overlap(field_value.start, field_value.end, start, end) {
@@ -182,7 +188,8 @@ machine overlaps_any_field_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine check_prior_slots_loop(
@@ -192,8 +199,9 @@ machine check_prior_slots_loop(
     scan: u64
 ) -> u32
     requires limit <= slots.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
+    terminates by limit - scan
+{
+    let outcome: u32 = match scan < limit {
         true -> {
             let prior: PrivateSlotDesc = slots[scan];
             match intervals_overlap(prior.start, prior.end, current.start, current.end) {
@@ -208,7 +216,8 @@ machine check_prior_slots_loop(
             }
         },
         false -> LAYOUT_OK
-    }
+    };
+    outcome
 }
 
 machine validate_slots_loop(
@@ -217,8 +226,9 @@ machine validate_slots_loop(
     index: u64
 ) -> u32
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: u32 = match index < slots.length {
         true -> {
             let current: PrivateSlotDesc = slots[index];
             match current.start >= current.end {
@@ -237,17 +247,19 @@ machine validate_slots_loop(
             }
         },
         false -> LAYOUT_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_callback_private_slots(
     occupied_fields: @[ByteInterval],
     private_slots: @[PrivateSlotDesc]
 ) -> u32 {
-    match fields_valid_loop(occupied_fields, 0u64) {
+    let outcome: u32 = match fields_valid_loop(occupied_fields, 0u64) {
         true -> validate_slots_loop(occupied_fields, private_slots, 0u64),
         false -> LAYOUT_INVALID_INTERVAL
-    }
+    };
+    outcome
 }
 
 data CopyValidateOutcome [copy] {
@@ -276,8 +288,9 @@ machine copy_and_validate_fields(
     sorted: bool8
 ) -> CopyValidateOutcome
     requires source.length <= destination.length && index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: CopyValidateOutcome = match index < source.length {
         false -> CopyValidateOutcome { valid: true, sorted: sorted },
         true -> {
             let current: ByteInterval = source[index];
@@ -296,7 +309,8 @@ machine copy_and_validate_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_and_validate_slots(
@@ -306,8 +320,9 @@ machine copy_and_validate_slots(
     sorted: bool8
 ) -> CopyValidateOutcome
     requires source.length <= destination.length && index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: CopyValidateOutcome = match index < source.length {
         false -> CopyValidateOutcome { valid: true, sorted: sorted },
         true -> {
             let current: PrivateSlotDesc = source[index];
@@ -326,7 +341,8 @@ machine copy_and_validate_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_fields(
@@ -335,9 +351,10 @@ machine sift_down_fields(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -352,7 +369,7 @@ machine sift_down_fields(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && interval_lt(
+            match heap_size - largest_child < heap_size - root_index && interval_lt(
                     items[root_index].start,
                     items[root_index].end,
                     items[largest_child].start,
@@ -367,21 +384,22 @@ machine sift_down_fields(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_fields_heap(
     items: @mutable [ByteInterval],
     byte_length: u64
 )
-    requires byte_length <= items.length {
+    requires byte_length <= items.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             build_heap(items, byte_length / 2u64, byte_length);
             extract_heap(items, byte_length);
         }
-    }
+    };
 
     machine build_heap(
         items: @mutable [ByteInterval],
@@ -389,15 +407,16 @@ machine sort_fields_heap(
         heap_size: u64
     )
         requires heap_size <= items.length && next_plus_one <= heap_size
-        terminates by next_plus_one {
-        transition next_plus_one == 0u64 {
+        terminates by next_plus_one
+    {
+        match next_plus_one == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = next_plus_one - 1u64;
                 sift_down_fields(items, root_index, heap_size);
                 build_heap(items, root_index, heap_size)
             }
-        }
+        };
     }
 
     machine extract_heap(
@@ -405,8 +424,9 @@ machine sort_fields_heap(
         end_index: u64
     )
         requires end_index <= items.length
-        terminates by end_index {
-        transition end_index <= 1u64 {
+        terminates by end_index
+    {
+        match end_index <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = end_index - 1u64;
@@ -416,7 +436,7 @@ machine sort_fields_heap(
                 sift_down_fields(items, 0u64, last_index);
                 extract_heap(items, last_index)
             }
-        }
+        };
     }
 }
 
@@ -426,9 +446,10 @@ machine sift_down_slots(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -443,7 +464,7 @@ machine sift_down_slots(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && interval_lt(
+            match heap_size - largest_child < heap_size - root_index && interval_lt(
                     items[root_index].start,
                     items[root_index].end,
                     items[largest_child].start,
@@ -458,21 +479,22 @@ machine sift_down_slots(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_slots_heap(
     items: @mutable [PrivateSlotDesc],
     byte_length: u64
 )
-    requires byte_length <= items.length {
+    requires byte_length <= items.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             build_heap(items, byte_length / 2u64, byte_length);
             extract_heap(items, byte_length);
         }
-    }
+    };
 
     machine build_heap(
         items: @mutable [PrivateSlotDesc],
@@ -480,15 +502,16 @@ machine sort_slots_heap(
         heap_size: u64
     )
         requires heap_size <= items.length && next_plus_one <= heap_size
-        terminates by next_plus_one {
-        transition next_plus_one == 0u64 {
+        terminates by next_plus_one
+    {
+        match next_plus_one == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = next_plus_one - 1u64;
                 sift_down_slots(items, root_index, heap_size);
                 build_heap(items, root_index, heap_size)
             }
-        }
+        };
     }
 
     machine extract_heap(
@@ -496,8 +519,9 @@ machine sort_slots_heap(
         end_index: u64
     )
         requires end_index <= items.length
-        terminates by end_index {
-        transition end_index <= 1u64 {
+        terminates by end_index
+    {
+        match end_index <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = end_index - 1u64;
@@ -507,7 +531,7 @@ machine sort_slots_heap(
                 sift_down_slots(items, 0u64, last_index);
                 extract_heap(items, last_index)
             }
-        }
+        };
     }
 }
 
@@ -516,14 +540,15 @@ machine clear_u64_table(
     index: u64
 )
     requires index <= table.length
-    terminates by table.length - index {
-    transition index < table.length {
+    terminates by table.length - index
+{
+    match index < table.length {
         false -> {},
         true -> {
             table[index] = 0u64;
             clear_u64_table(table, index + 1u64)
         }
-    }
+    };
 }
 
 machine hash_u64_key(
@@ -545,19 +570,19 @@ public machine validate_callback_private_slots_indexed(
 ) -> u32 {
     let f_len: u64 = occupied_fields.length;
     let s_len: u64 = private_slots.length;
-    transition sorted_fields.length < f_len || sorted_slots.length < s_len || s_len >= 18446744073709551615u64 || (s_len > 0u64 && (slot_id_table.length < s_len
-            || req_id_table.length < s_len)) {
+    let outcome: u32 = match sorted_fields.length < f_len || sorted_slots.length < s_len || s_len >= 18446744073709551615u64 || (s_len > 0u64
+            && (slot_id_table.length < s_len || req_id_table.length < s_len)) {
         true -> LAYOUT_CAPACITY_EXCEEDED,
         false -> {
             let f_copy: CopyValidateOutcome = copy_and_validate_fields(occupied_fields, sorted_fields, 0u64, true);
-            transition !f_copy.valid {
+            match !f_copy.valid {
                 true -> LAYOUT_INVALID_INTERVAL,
                 false -> {
                     let s_copy: CopyValidateOutcome = copy_and_validate_slots(private_slots, sorted_slots, 0u64, true);
-                    transition !s_copy.valid {
+                    match !s_copy.valid {
                         true -> LAYOUT_INVALID_INTERVAL,
                         false -> {
-                            transition s_len == 0u64 {
+                            match s_len == 0u64 {
                                 true -> LAYOUT_OK,
                                 false -> {
                                     match f_copy.sorted {
@@ -569,11 +594,11 @@ public machine validate_callback_private_slots_indexed(
                                         false -> sort_slots_heap(sorted_slots, s_len)
                                     };
                                     let field_status: u32 = sweep_field_overlaps(@sorted_fields[..], f_len, 0u64, 0u64, @sorted_slots[..], s_len, 0u64);
-                                    transition field_status != LAYOUT_OK {
+                                    match field_status != LAYOUT_OK {
                                         true -> field_status,
                                         false -> {
                                             let slot_status: u32 = check_adjacent_slots(@sorted_slots[..], s_len, 1u64);
-                                            transition slot_status != LAYOUT_OK {
+                                            match slot_status != LAYOUT_OK {
                                                 true -> slot_status,
                                                 false -> {
                                                     clear_u64_table(slot_id_table, 0u64);
@@ -590,7 +615,8 @@ public machine validate_callback_private_slots_indexed(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine advance_fields_before(
         fields: @[ByteInterval],
@@ -601,8 +627,9 @@ public machine validate_callback_private_slots_indexed(
     ) -> AdvanceFieldOutcome
         requires f_len <= fields.length && fi <= f_len
         ensures result.next_fi <= f_len
-        terminates by f_len - fi {
-        transition fi < f_len && fields[fi].start < slot_end {
+        terminates by f_len - fi
+    {
+        let outcome: AdvanceFieldOutcome = match fi < f_len && fields[fi].start < slot_end {
             false -> AdvanceFieldOutcome { next_fi: fi, max_end: max_end },
             true -> {
                 let fe: u64 = fields[fi].end;
@@ -612,7 +639,8 @@ public machine validate_callback_private_slots_indexed(
                 };
                 advance_fields_before(fields, f_len, fi + 1u64, slot_end, next_max)
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_field_overlaps(
@@ -626,8 +654,9 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires f_len <= fields.length && fi <= f_len
         requires s_len <= slots.length && si <= s_len
-        terminates by s_len - si {
-        transition si < s_len {
+        terminates by s_len - si
+    {
+        let outcome: u32 = match si < s_len {
             false -> LAYOUT_OK,
             true -> {
                 let slot: PrivateSlotDesc = slots[si];
@@ -637,7 +666,8 @@ public machine validate_callback_private_slots_indexed(
                     false -> sweep_field_overlaps(fields, f_len, adv.next_fi, adv.max_end, slots, s_len, si + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_adjacent_slots(
@@ -646,15 +676,17 @@ public machine validate_callback_private_slots_indexed(
         si: u64
     ) -> u32
         requires s_len <= slots.length && si >= 1u64 && si <= s_len
-        terminates by s_len - si {
-        transition si < s_len {
+        terminates by s_len - si
+    {
+        let outcome: u32 = match si < s_len {
             false -> LAYOUT_OK,
             true ->
                 match slots[si - 1u64].end > slots[si].start {
                     true -> LAYOUT_OVERLAPS_SLOT,
                     false -> check_adjacent_slots(slots, s_len, si + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine insert_unique_slot_id(
@@ -667,12 +699,13 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si < s_len && si < 18446744073709551615u64
         requires table.length > 0u64 && probe_slot < table.length && probes_left <= table.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u32 = match probes_left == 0u64 {
             true -> LAYOUT_CAPACITY_EXCEEDED,
             false -> {
                 let entry: u64 = table[probe_slot];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> {
                         table[probe_slot] = si + 1u64;
                         LAYOUT_OK
@@ -692,7 +725,8 @@ public machine validate_callback_private_slots_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_or_insert_req_id(
@@ -705,12 +739,13 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si < s_len && si < 18446744073709551615u64
         requires table.length > 0u64 && probe_slot < table.length && probes_left <= table.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u32 = match probes_left == 0u64 {
             true -> LAYOUT_CAPACITY_EXCEEDED,
             false -> {
                 let entry: u64 = table[probe_slot];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> {
                         table[probe_slot] = si + 1u64;
                         LAYOUT_OK
@@ -734,7 +769,8 @@ public machine validate_callback_private_slots_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_identities_loop(
@@ -746,25 +782,27 @@ public machine validate_callback_private_slots_indexed(
     ) -> u32
         requires s_len <= slots.length && si <= s_len && s_len < 18446744073709551615u64
         requires sid_table.length > 0u64 && rid_table.length > 0u64
-        terminates by s_len - si {
-        transition si < s_len {
+        terminates by s_len - si
+    {
+        let outcome: u32 = match si < s_len {
             false -> LAYOUT_OK,
             true -> {
                 let sid_start: u64 = hash_u64_key(slots[si].slot_id) % sid_table.length;
                 let sid_status: u32 = insert_unique_slot_id(slots, s_len, si, sid_table, sid_start, sid_table.length);
-                transition sid_status != LAYOUT_OK {
+                match sid_status != LAYOUT_OK {
                     true -> sid_status,
                     false -> {
                         let rid_start: u64 = hash_u64_key(slots[si].requirement_id) % rid_table.length;
                         let rid_status: u32 = check_or_insert_req_id(slots, s_len, si, rid_table, rid_start, rid_table.length);
-                        transition rid_status != LAYOUT_OK {
+                        match rid_status != LAYOUT_OK {
                             true -> rid_status,
                             false -> check_identities_loop(slots, s_len, si + 1u64, sid_table, rid_table)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -793,8 +831,9 @@ machine policy_cache_strictly_sorted(
     rows: @[PolicyCacheRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= rows.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= rows.length
+{
+    transition byte_length <= 1u64 {
         true -> true,
         false -> step(rows, byte_length, 1u64)
     }
@@ -805,8 +844,9 @@ machine policy_cache_strictly_sorted(
         index: u64
     ) -> bool8
         requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let prev: PolicyCacheRow = rows[index - 1u64];
@@ -816,7 +856,8 @@ machine policy_cache_strictly_sorted(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -829,8 +870,9 @@ machine binary_lower_bound(
 ) -> u64
     requires low_index <= high_index && high_index <= rows.length
     ensures result <= high_index
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         false -> low_index,
         true -> {
             let mid: u64 = low_index + (high_index - low_index) / 2u64;
@@ -850,14 +892,16 @@ machine binary_lower_bound(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine policy_cache_is_strictly_sorted(
     rows: @[PolicyCacheRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     policy_cache_strictly_sorted(rows, byte_length)
 }
 
@@ -868,9 +912,10 @@ public machine cache_lookup_sorted(
     key_hi: u64,
     key_lo: u64
 ) -> u32
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     let position: u64 = binary_lower_bound(rows, 0u64, byte_length, key_hi, key_lo);
-    match position < byte_length {
+    let outcome: u32 = match position < byte_length {
         true -> {
             let row: PolicyCacheRow = rows[position];
             match row.key_hi == key_hi && row.key_lo == key_lo {
@@ -879,7 +924,8 @@ public machine cache_lookup_sorted(
             }
         },
         false -> CACHE_MISS
-    }
+    };
+    outcome
 }
 
 public machine cache_lookup(
@@ -888,11 +934,13 @@ public machine cache_lookup(
     key_hi: u64,
     key_lo: u64
 ) -> u32
-    requires byte_length <= rows.length {
-    match policy_cache_strictly_sorted(rows, byte_length) {
+    requires byte_length <= rows.length
+{
+    let outcome: u32 = match policy_cache_strictly_sorted(rows, byte_length) {
         false -> CACHE_MISS,
         true -> cache_lookup_sorted(rows, byte_length, key_hi, key_lo)
-    }
+    };
+    outcome
 }
 
 machine shift_right_loop(
@@ -901,14 +949,15 @@ machine shift_right_loop(
     cursor: u64
 )
     requires position <= cursor && cursor < rows.length
-    terminates by cursor - position {
-    transition cursor > position {
+    terminates by cursor - position
+{
+    match cursor > position {
         true -> {
             rows[cursor] = rows[cursor - 1u64];
             shift_right_loop(rows, position, cursor - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // O(1) strictly-ascending tail append and O(log N) search update/insert over a
@@ -921,7 +970,8 @@ public machine cache_upsert_sorted(
     value_index: u32
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     let append_fast: bool8 = match byte_length > 0u64 {
         true -> {
             let last: PolicyCacheRow = rows[byte_length - 1u64];
@@ -929,7 +979,7 @@ public machine cache_upsert_sorted(
         },
         false -> true
     };
-    match append_fast {
+    let outcome: u64 = match append_fast {
         true ->
             match byte_length < rows.length {
                 true -> {
@@ -969,7 +1019,8 @@ public machine cache_upsert_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cache_upsert(
@@ -980,11 +1031,13 @@ public machine cache_upsert(
     value_index: u32
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= rows.length {
-    match policy_cache_strictly_sorted(@rows[..], byte_length) {
+    ensures result <= rows.length
+{
+    let outcome: u64 = match policy_cache_strictly_sorted(@rows[..], byte_length) {
         false -> byte_length,
         true -> cache_upsert_sorted(rows, byte_length, key_hi, key_lo, value_index)
-    }
+    };
+    outcome
 }
 
 machine sift_down_cache_rows(
@@ -993,9 +1046,10 @@ machine sift_down_cache_rows(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -1010,7 +1064,7 @@ machine sift_down_cache_rows(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && key_lt(
+            match heap_size - largest_child < heap_size - root_index && key_lt(
                     rows[root_index].key_hi,
                     rows[root_index].key_lo,
                     rows[largest_child].key_hi,
@@ -1025,7 +1079,7 @@ machine sift_down_cache_rows(
                 }
             }
         }
-    }
+    };
 }
 
 // O(N) fast check when already strictly sorted, otherwise O(N log N) in-place max-heap sort
@@ -1035,8 +1089,9 @@ public machine cache_sort_and_dedup(
     byte_length: u64
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false ->
             match policy_cache_strictly_sorted(@rows[..], byte_length) {
@@ -1047,7 +1102,8 @@ public machine cache_sort_and_dedup(
                     dedup_sorted(rows, byte_length, 0u64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine build_heap(
         rows: @mutable [PolicyCacheRow],
@@ -1055,15 +1111,16 @@ public machine cache_sort_and_dedup(
         heap_size: u64
     )
         requires heap_size <= rows.length && next_plus_one <= heap_size
-        terminates by next_plus_one {
-        transition next_plus_one == 0u64 {
+        terminates by next_plus_one
+    {
+        match next_plus_one == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = next_plus_one - 1u64;
                 sift_down_cache_rows(rows, root_index, heap_size);
                 build_heap(rows, root_index, heap_size)
             }
-        }
+        };
     }
 
     machine extract_heap(
@@ -1071,8 +1128,9 @@ public machine cache_sort_and_dedup(
         end_index: u64
     )
         requires end_index <= rows.length
-        terminates by end_index {
-        transition end_index <= 1u64 {
+        terminates by end_index
+    {
+        match end_index <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = end_index - 1u64;
@@ -1082,7 +1140,7 @@ public machine cache_sort_and_dedup(
                 sift_down_cache_rows(rows, 0u64, last_index);
                 extract_heap(rows, last_index)
             }
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -1093,8 +1151,9 @@ public machine cache_sort_and_dedup(
     ) -> u64
         requires count <= rows.length && read_idx <= count && write_idx <= read_idx
         ensures result <= count
-        terminates by count - read_idx {
-        transition read_idx < count {
+        terminates by count - read_idx
+    {
+        let outcome: u64 = match read_idx < count {
             false -> write_idx,
             true -> {
                 let current: PolicyCacheRow = rows[read_idx];
@@ -1109,7 +1168,8 @@ public machine cache_sort_and_dedup(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1132,7 +1192,7 @@ public machine validate_calling_policy_entry_contract(
     signature_target_id: u64,
     invocation_target_id: u64
 ) -> u32 {
-    match missing_provider_count > 0u64 {
+    let outcome: u32 = match missing_provider_count > 0u64 {
         true -> CALLING_EXEC_REFUSE_MISSING_PROVIDER,
         false ->
             match scalar_param_count > 0u64 {
@@ -1151,5 +1211,6 @@ public machine validate_calling_policy_entry_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

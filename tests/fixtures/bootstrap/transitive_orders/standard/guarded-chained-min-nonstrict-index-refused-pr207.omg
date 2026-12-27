@@ -18,14 +18,15 @@ machine bad_nonstrict(
         true -> cap_pair,
         false -> MAX_ENT
     };
-    match state.entry_count <= entry_cap {
+    let outcome: u64 = match state.entry_count <= entry_cap {
         false -> 0u64,
         true -> {
             let idx: u64 = state.entry_count;
             hashes[idx] = 42u64;
             hashes[idx]
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

@@ -2,7 +2,7 @@ machine pick_page(
     isa: u8
 ) -> u64
     ensures result == 0x4000u64 || result == 0x1000u64 {
-    match isa {
+    transition isa {
         1u8 -> 0x4000u64,
         _ -> 0x1000u64
     }
@@ -17,8 +17,9 @@ machine page_too_tight(
 
 public machine main(
 ) -> u8 {
-    match page_too_tight(0u8) == 4096u64 {
+    let outcome: u8 = match page_too_tight(0u8) == 4096u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

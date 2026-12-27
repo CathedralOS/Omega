@@ -55,23 +55,24 @@ public machine site_cmp(
     left: InvocationSiteKey,
     right: InvocationSiteKey
 ) -> i8
-    reaches none {
-    transition left.kind < right.kind {
+    reaches none
+{
+    let outcome: i8 = match left.kind < right.kind {
         true -> -1i8,
         false -> {
-            transition left.kind > right.kind {
+            match left.kind > right.kind {
                 true -> 1i8,
                 false -> {
-                    transition left.primary < right.primary {
+                    match left.primary < right.primary {
                         true -> -1i8,
                         false -> {
-                            transition left.primary > right.primary {
+                            match left.primary > right.primary {
                                 true -> 1i8,
                                 false -> {
-                                    transition left.action_ordinal < right.action_ordinal {
+                                    match left.action_ordinal < right.action_ordinal {
                                         true -> -1i8,
                                         false -> {
-                                            transition left.action_ordinal > right.action_ordinal {
+                                            match left.action_ordinal > right.action_ordinal {
                                                 true -> 1i8,
                                                 false -> 0i8
                                             }
@@ -84,13 +85,15 @@ public machine site_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site_key_hash(
     site: InvocationSiteKey
 ) -> u64
-    reaches none {
+    reaches none
+{
     let packed: u64 = site.primary ^ ((site.action_ordinal as u64) << 17u64) ^ ((site.kind as u64) << 56u64);
     let step_one: u64 = packed ^ (packed >> 30u64);
     let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
@@ -103,8 +106,9 @@ machine next_slot_index(
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
     ensures result < slot_count
-    reaches none {
-    match slot_index + 1u64 < slot_count {
+    reaches none
+{
+    transition slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
     }
@@ -116,14 +120,15 @@ machine clear_plan_slots_slice(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index {
-    transition slot_index == slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index == slots.length {
         true -> {},
         false -> {
             slots[slot_index] = PLAN_EMPTY_SLOT;
             clear_plan_slots_slice(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine place_plan_slot_slice(
@@ -136,8 +141,9 @@ machine place_plan_slot_slice(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     reaches none
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    match probe_step == slots.length {
         true -> {},
         false ->
             match slots[slot_index] == PLAN_EMPTY_SLOT {
@@ -149,7 +155,7 @@ machine place_plan_slot_slice(
                     place_plan_slot_slice(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
-    }
+    };
 }
 
 machine frontier_rebuild_slots_slice(
@@ -162,15 +168,16 @@ machine frontier_rebuild_slots_slice(
     requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    match row_position == row_count {
         true -> {},
         false -> {
             let start_slot: u64 = site_key_hash(frontiers[row_position].site) % slots.length;
             place_plan_slot_slice(slots, 0u64, start_slot, row_position);
             frontier_rebuild_slots_slice(frontiers, slots, row_position + 1u64, row_count)
         }
-    }
+    };
 }
 
 machine frontier_find_linear_slice(
@@ -183,15 +190,17 @@ machine frontier_find_linear_slice(
     requires row_position <= row_count
     ensures result <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    let outcome: u64 = match row_position == row_count {
         true -> row_count,
         false ->
             match site_cmp(frontiers[row_position].site, site) == 0i8 {
                 true -> row_position,
                 false -> frontier_find_linear_slice(frontiers, row_position + 1u64, row_count, site)
             }
-    }
+    };
+    outcome
 }
 
 machine frontier_find_open_slice(
@@ -208,8 +217,9 @@ machine frontier_find_open_slice(
     requires probe_step <= slots.length
     ensures result <= row_count
     reaches none
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    let outcome: u64 = match probe_step == slots.length {
         true -> row_count,
         false -> {
             let candidate_row: u64 = slots[slot_index];
@@ -225,7 +235,8 @@ machine frontier_find_open_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frontier_find_row_slice(
@@ -237,8 +248,9 @@ machine frontier_find_row_slice(
 ) -> u64
     requires row_count <= frontiers.length
     ensures result <= row_count
-    reaches none {
-    match using_open_slots {
+    reaches none
+{
+    let outcome: u64 = match using_open_slots {
         true ->
             match slots.length > 0u64 {
                 false -> row_count,
@@ -248,7 +260,8 @@ machine frontier_find_row_slice(
                 }
             },
         false -> frontier_find_linear_slice(frontiers, 0u64, row_count, site)
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `plan_record_frontier` supporting arbitrary capacities
@@ -263,10 +276,11 @@ machine frontier_append_slice(
     first_claim_id: u64
 ) -> bool8
     requires row_count < frontiers.length
-    reaches none {
+    reaches none
+{
     let next_count: u64 = row_count + 1u64;
     let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
-    match needs_open && slots.length <= next_count {
+    let outcome: bool8 = match needs_open && slots.length <= next_count {
         true -> false,
         false -> {
             frontiers[row_count] = FrontierRow {
@@ -292,7 +306,8 @@ machine frontier_append_slice(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_record_frontier_slice(
@@ -303,9 +318,10 @@ public machine plan_record_frontier_slice(
     claim_count: u64,
     first_claim_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let row_count: u64 = state.len;
-    match row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: bool8 = match row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> false,
         true -> {
             let existing_position: u64 = frontier_find_row_slice(state.using_open_slots, @frontiers[..], @slots[..], row_count, site);
@@ -325,7 +341,8 @@ public machine plan_record_frontier_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `plan_call_frontier`.
@@ -335,9 +352,10 @@ public machine plan_call_frontier_slice(
     slots: @[u64],
     site: InvocationSiteKey
 ) -> FrontierHit
-    reaches none {
+    reaches none
+{
     let row_count: u64 = state.len;
-    match row_count > 0u64 && row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: FrontierHit = match row_count > 0u64 && row_count <= frontiers.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 },
         true -> {
             let row_position: u64 = frontier_find_row_slice(state.using_open_slots, frontiers, slots, row_count, site);
@@ -353,7 +371,8 @@ public machine plan_call_frontier_slice(
                 false -> FrontierHit { found: false, claim_count: 0u64, first_claim_id: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unreachable_rebuild_slots_slice(
@@ -366,15 +385,16 @@ machine unreachable_rebuild_slots_slice(
     requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    match row_position == row_count {
         true -> {},
         false -> {
             let start_slot: u64 = site_key_hash(unreachable[row_position]) % slots.length;
             place_plan_slot_slice(slots, 0u64, start_slot, row_position);
             unreachable_rebuild_slots_slice(unreachable, slots, row_position + 1u64, row_count)
         }
-    }
+    };
 }
 
 machine unreachable_find_linear_slice(
@@ -386,15 +406,17 @@ machine unreachable_find_linear_slice(
     requires row_count <= unreachable.length
     requires row_position <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    let outcome: bool8 = match row_position == row_count {
         true -> false,
         false ->
             match site_cmp(unreachable[row_position], site) == 0i8 {
                 true -> true,
                 false -> unreachable_find_linear_slice(unreachable, row_position + 1u64, row_count, site)
             }
-    }
+    };
+    outcome
 }
 
 machine unreachable_find_open_slice(
@@ -410,8 +432,9 @@ machine unreachable_find_open_slice(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     reaches none
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    let outcome: bool8 = match probe_step == slots.length {
         true -> false,
         false -> {
             let candidate_row: u64 = slots[slot_index];
@@ -427,7 +450,8 @@ machine unreachable_find_open_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `plan_call_is_unreachable`.
@@ -437,9 +461,10 @@ public machine plan_call_is_unreachable_slice(
     slots: @[u64],
     site: InvocationSiteKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let row_count: u64 = state.len;
-    match row_count > 0u64 && row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: bool8 = match row_count > 0u64 && row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> false,
         true ->
             match state.using_open_slots {
@@ -449,7 +474,8 @@ public machine plan_call_is_unreachable_slice(
                 },
                 false -> unreachable_find_linear_slice(unreachable, 0u64, row_count, site)
             }
-    }
+    };
+    outcome
 }
 
 machine unreachable_append_slice(
@@ -460,10 +486,11 @@ machine unreachable_append_slice(
     site: InvocationSiteKey
 ) -> bool8
     requires row_count < unreachable.length
-    reaches none {
+    reaches none
+{
     let next_count: u64 = row_count + 1u64;
     let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
-    match needs_open && slots.length <= next_count {
+    let outcome: bool8 = match needs_open && slots.length <= next_count {
         true -> false,
         false -> {
             unreachable[row_count] = site;
@@ -485,7 +512,8 @@ machine unreachable_append_slice(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `plan_mark_unreachable`.
@@ -495,9 +523,10 @@ public machine plan_mark_unreachable_slice(
     slots: @mutable [u64],
     site: InvocationSiteKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let row_count: u64 = state.len;
-    match row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: bool8 = match row_count <= unreachable.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> false,
         true -> {
             let cur_state: PlanTableSliceState = PlanTableSliceState { len: row_count, using_open_slots: state.using_open_slots };
@@ -510,7 +539,8 @@ public machine plan_mark_unreachable_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine roster_clear_dense(
@@ -519,14 +549,15 @@ machine roster_clear_dense(
 )
     requires word_index <= words.length
     reaches none
-    terminates by words.length - word_index {
-    transition word_index < words.length {
+    terminates by words.length - word_index
+{
+    match word_index < words.length {
         false -> {},
         true -> {
             words[word_index] = 0u64;
             roster_clear_dense(words, word_index + 1u64)
         }
-    }
+    };
 }
 
 machine roster_clear_sparse(
@@ -535,14 +566,15 @@ machine roster_clear_sparse(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length {
         false -> {},
         true -> {
             slots[slot_index] = 0u64;
             roster_clear_sparse(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 // Caller-owned slice variant of `roster_reset`.
@@ -551,7 +583,8 @@ public machine roster_reset_slice(
     dense_words: @mutable [u64],
     sparse_slots: @mutable [u64]
 )
-    reaches none {
+    reaches none
+{
     roster_clear_dense(dense_words, 0u64);
     roster_clear_sparse(sparse_slots, 0u64);
     state.sparse_len = 0u64;
@@ -562,7 +595,8 @@ public machine roster_reset_slice(
 machine roster_sparse_hash(
     id: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let step_one: u64 = id ^ (id >> 30u64);
     let step_two: u64 = step_one ^ ((step_one & 4294967295u64) << 27u64);
     step_two ^ (step_two >> 31u64)
@@ -579,8 +613,9 @@ machine roster_sparse_probe_slice(
     requires probes_done <= slots.length
     ensures result <= slots.length
     reaches none
-    terminates by slots.length - probes_done {
-    transition probes_done < slots.length {
+    terminates by slots.length - probes_done
+{
+    let outcome: u64 = match probes_done < slots.length {
         false -> slots.length,
         true -> {
             let occupant: u64 = slots[slot_index];
@@ -592,7 +627,8 @@ machine roster_sparse_probe_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `roster_contains` supporting arbitrary dense-word
@@ -602,8 +638,9 @@ public machine roster_contains_slice(
     sparse_slots: @[u64],
     id: u64
 ) -> bool8
-    reaches none {
-    match id == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match id == 0u64 {
         true -> false,
         false -> {
             let zero_based: u64 = id - 1u64;
@@ -627,7 +664,8 @@ public machine roster_contains_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `roster_check_and_insert` supporting arbitrary
@@ -640,11 +678,12 @@ public machine roster_check_and_insert_slice(
     max_sparse: u64,
     id: u64
 ) -> u8
-    reaches none {
-    transition id == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match id == 0u64 {
         true -> ROSTER_ERR_ZERO,
         false -> {
-            transition id == U64_MAX_VAL {
+            match id == U64_MAX_VAL {
                 true -> ROSTER_ERR_OVERFLOW,
                 false -> {
                     let zero_based: u64 = id - 1u64;
@@ -657,14 +696,13 @@ public machine roster_check_and_insert_slice(
                                 true -> ROSTER_ERR_DUPLICATE,
                                 false -> {
                                     dense_words[word_index] = current_word | bit_mask;
-                                    let next_len: u64 = match
-                                    state.len < U64_MAX_VAL {
-                                        true -> state.len + 1u64, false -> state.len
-                                    }
-                                    ;
+                                    let next_len: u64 = match state.len < U64_MAX_VAL {
+                                        true -> state.len + 1u64,
+                                        false -> state.len
+                                    };
                                     state.len = next_len;
                                     let candidate_next: u64 = id + 1u64;
-                                    transition candidate_next > state.next_id {
+                                    match candidate_next > state.next_id {
                                         true -> {
                                             state.next_id = candidate_next;
                                             ROSTER_OK
@@ -679,7 +717,8 @@ public machine roster_check_and_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine roster_register_sparse_slice(
@@ -689,8 +728,9 @@ machine roster_register_sparse_slice(
     max_sparse: u64
 ) -> u8
     requires id < U64_MAX_VAL
-    reaches none {
-    match sparse_slots.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match sparse_slots.length == 0u64 {
         true -> ROSTER_ERR_FULL,
         false -> {
             let max_by_slots: u64 = sparse_slots.length - 1u64;
@@ -711,14 +751,13 @@ machine roster_register_sparse_slice(
                                 true -> {
                                     sparse_slots[found_slot] = id;
                                     state.sparse_len = state.sparse_len + 1u64;
-                                    let next_len: u64 = match
-                                    state.len < U64_MAX_VAL {
-                                        true -> state.len + 1u64, false -> state.len
-                                    }
-                                    ;
+                                    let next_len: u64 = match state.len < U64_MAX_VAL {
+                                        true -> state.len + 1u64,
+                                        false -> state.len
+                                    };
                                     state.len = next_len;
                                     let candidate_next: u64 = id + 1u64;
-                                    transition candidate_next > state.next_id {
+                                    match candidate_next > state.next_id {
                                         true -> {
                                             state.next_id = candidate_next;
                                             ROSTER_OK
@@ -730,7 +769,8 @@ machine roster_register_sparse_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SiteRowsSummary [copy] {
@@ -757,15 +797,16 @@ machine site_rows_rebuild_slots_slice(
     requires slots.length > 0u64
     requires row_position <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    match row_position == row_count {
         true -> {},
         false -> {
             let start_slot: u64 = site_key_hash(rows[row_position].site) % slots.length;
             place_plan_slot_slice(slots, 0u64, start_slot, row_position);
             site_rows_rebuild_slots_slice(rows, slots, row_position + 1u64, row_count)
         }
-    }
+    };
 }
 
 machine site_rows_find_linear_slice(
@@ -778,15 +819,17 @@ machine site_rows_find_linear_slice(
     requires row_position <= row_count
     ensures result <= row_count
     reaches none
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    let outcome: u64 = match row_position == row_count {
         true -> row_count,
         false ->
             match site_cmp(rows[row_position].site, site) == 0i8 {
                 true -> row_position,
                 false -> site_rows_find_linear_slice(rows, row_position + 1u64, row_count, site)
             }
-    }
+    };
+    outcome
 }
 
 machine site_rows_find_open_slice(
@@ -803,8 +846,9 @@ machine site_rows_find_open_slice(
     requires probe_step <= slots.length
     ensures result <= row_count
     reaches none
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    let outcome: u64 = match probe_step == slots.length {
         true -> row_count,
         false -> {
             let candidate_row: u64 = slots[slot_index];
@@ -820,7 +864,8 @@ machine site_rows_find_open_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site_rows_find_row_slice(
@@ -832,8 +877,9 @@ machine site_rows_find_row_slice(
 ) -> u64
     requires row_count <= rows.length
     ensures result <= row_count
-    reaches none {
-    match using_open_slots {
+    reaches none
+{
+    let outcome: u64 = match using_open_slots {
         true ->
             match slots.length > 0u64 {
                 false -> row_count,
@@ -843,7 +889,8 @@ machine site_rows_find_row_slice(
                 }
             },
         false -> site_rows_find_linear_slice(rows, 0u64, row_count, site)
-    }
+    };
+    outcome
 }
 
 machine site_rows_append_slice(
@@ -855,10 +902,11 @@ machine site_rows_append_slice(
     row: SiteRowsSummary
 ) -> bool8
     requires current_len < rows.length
-    reaches none {
+    reaches none
+{
     let next_len: u64 = current_len + 1u64;
     let needs_open: bool8 = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
-    match needs_open && slots.length <= next_len {
+    let outcome: bool8 = match needs_open && slots.length <= next_len {
         true -> false,
         false -> {
             rows[current_len] = row;
@@ -880,7 +928,8 @@ machine site_rows_append_slice(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `site_rows_record`.
@@ -893,9 +942,10 @@ public machine site_rows_record_slice(
     first_claim_id: u64,
     first_arg_index: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let current_len: u64 = state.len;
-    match current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: bool8 = match current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> false,
         true -> {
             let row: SiteRowsSummary = SiteRowsSummary {
@@ -917,7 +967,8 @@ public machine site_rows_record_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `site_rows_at`.
@@ -927,9 +978,10 @@ public machine site_rows_at_slice(
     slots: @[u64],
     site: InvocationSiteKey
 ) -> SiteRowsHit
-    reaches none {
+    reaches none
+{
     let current_len: u64 = state.len;
-    match current_len > 0u64 && current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
+    let outcome: SiteRowsHit = match current_len > 0u64 && current_len <= rows.length && (!state.using_open_slots || slots.length > 0u64) {
         false -> SiteRowsHit {
                 found: false,
                 row_count: 0u64,
@@ -956,7 +1008,8 @@ public machine site_rows_at_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ReleasedClaimHit [copy] {
@@ -972,7 +1025,8 @@ public machine released_claim_record_slice(
     operation_id: u64,
     claim_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let site: InvocationSiteKey = InvocationSiteKey {
         kind: SITE_OPERATION,
         primary: operation_id,
@@ -988,7 +1042,8 @@ public machine released_claim_at_slice(
     slots: @[u64],
     operation_id: u64
 ) -> ReleasedClaimHit
-    reaches none {
+    reaches none
+{
     let site: InvocationSiteKey = InvocationSiteKey {
         kind: SITE_OPERATION,
         primary: operation_id,

@@ -14,15 +14,17 @@ public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -33,7 +35,8 @@ machine check(
 public machine test_spill_window_growth_and_short_scratch()
     satisfies TrafficStorageTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|cost|::TrafficInstructionRow; 513];
     fill(@mutable rows[..], 0u64);
     match |traffic|::create_traffic_scratch() {
@@ -60,7 +63,7 @@ public machine test_spill_window_growth_and_short_scratch()
             check(short.unsupported == 1u64 && short.model.reloads == 0u64);
             check(full.unsupported == 0u64 && full.windows == 1u64 && full.model.reloads == 513u64 && full.optimum.reloads == 1u64);
         }
-    }
+    };
 }
 
 machine fill(
@@ -68,8 +71,9 @@ machine fill(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             mutable row: |cost|::TrafficInstructionRow = |cost|::empty_traffic_instruction();
@@ -79,5 +83,5 @@ machine fill(
             rows[index] = row;
             fill(rows, index + 1u64)
         }
-    }
+    };
 }

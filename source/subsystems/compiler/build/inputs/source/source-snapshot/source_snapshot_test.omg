@@ -14,7 +14,8 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -24,7 +25,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -38,14 +40,15 @@ machine copy_literal(
     requires destination <= pool.length
     requires source.length <= pool.length - destination
     requires index <= source.length
-    terminates by source.length - index {
-    transition index == source.length {
+    terminates by source.length - index
+{
+    match index == source.length {
         true -> {},
         false -> {
             pool[destination + index] = source[index];
             copy_literal(pool, destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine append_literal(
@@ -55,8 +58,9 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap {
-    transition text.length <= pool.length - pool_len {
+    crashes? Trap
+{
+    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
         },
@@ -65,7 +69,8 @@ machine append_literal(
             let span: |ss|::NameSpan = |ss|::NameSpan { offset: pool_len, len: text.length };
             PoolWrite { span: span, next_len: pool_len + text.length }
         }
-    }
+    };
+    outcome
 }
 
 machine digests_equal_step(
@@ -74,16 +79,18 @@ machine digests_equal_step(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index == 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index == 32u64 {
         true -> true,
         false -> {
-            transition left_slice[index] != bytes[index] {
+            match left_slice[index] != bytes[index] {
                 true -> false,
                 false -> digests_equal_step(left_slice, bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine digests_equal(
@@ -138,7 +145,8 @@ machine make_symlink_row(
 
 public machine test_canonicalize_commitments_and_order_independence()
     satisfies SourceSnapshotTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 512];
     let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
     let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");
@@ -232,7 +240,8 @@ public machine test_canonicalize_commitments_and_order_independence()
 
 public machine test_physical_modes_direct_children_required_members_and_requests()
     satisfies SourceSnapshotTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 512];
     let p_root: PoolWrite = append_literal(@mutable pool[..], 0u64, "");
     let p_a: PoolWrite = append_literal(@mutable pool[..], p_root.next_len, "a.omg");

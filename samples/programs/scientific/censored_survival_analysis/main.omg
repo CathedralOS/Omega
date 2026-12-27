@@ -27,10 +27,10 @@ machine main(
     terminates? {
     let count: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count.value);
-    transition count.valid && count.value >= 1.0 && count.value <= 32.0 && |float_operations|::F64::from_i32(integer as - |numeric_policy|::Saturating) == count.value {
+    match count.valid && count.value >= 1.0 && count.value <= 32.0 && |float_operations|::F64::from_i32(integer as - |numeric_policy|::Saturating) == count.value {
         true -> blocks? configure(main, integer as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping),
         false -> invalid(main)
-    }
+    };
 
     machine configure(
         main: @mutable Main,

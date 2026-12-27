@@ -38,7 +38,7 @@ public data CalleeSaveSlot [copy] {
 machine is_pow2_u16(
     value: u16
 ) -> bool8 {
-    match value == 0u16 {
+    transition value == 0u16 {
         true -> false,
         false -> (value & (value - 1u16)) == 0u16
     }
@@ -61,7 +61,7 @@ public machine frame_displacement(
     red_zone_resident_bytes: u64
 ) -> |lg|::OptI64 {
     let disp: |lg|::OptI64 = |lg|::byte_displacement(frame_offset_bytes, red_zone_resident_bytes);
-    match disp.some && disp.value >= -2147483648i64 && disp.value <= 2147483647i64 {
+    transition disp.some && disp.value >= -2147483648i64 && disp.value <= 2147483647i64 {
         true -> disp,
         false -> |lg|::OptI64 { some: false, value: 0i64 }
     }
@@ -75,7 +75,7 @@ public machine resolve_incoming_displacement(
     byte_offset: u32,
     byte_size: u8
 ) -> |lg|::OptI64 {
-    match red_zone_resident_bytes > frame_size_bytes {
+    let outcome: |lg|::OptI64 = match red_zone_resident_bytes > frame_size_bytes {
         true -> |lg|::OptI64 { some: false, value: 0i64 },
         false -> {
             let committed: u64 = frame_size_bytes - red_zone_resident_bytes;
@@ -92,7 +92,8 @@ public machine resolve_incoming_displacement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_address_loan(
@@ -110,8 +111,9 @@ public machine check_address_loan(
         target: u32
     ) -> bool8
         requires lo <= loans.length && span <= loans.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span > 0u64 {
             true -> {
                 let half: u64 = span >> 1u64;
                 match half < span && half < loans.length - lo {
@@ -144,7 +146,8 @@ public machine check_address_loan(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -155,7 +158,7 @@ public machine validate_frame_layout_with_scratch(
     callee_saves: @[CalleeSaveSlot],
     sorted_ids_scratch: @mutable [u32]
 ) -> u8 {
-    match spec.outgoing_byte_size > spec.frame_size_bytes || spec.red_zone_resident_bytes > spec.frame_size_bytes || (spec.outgoing_shadow_bytes as u64) > spec.outgoing_byte_size
+    let outcome: u8 = match spec.outgoing_byte_size > spec.frame_size_bytes || spec.red_zone_resident_bytes > spec.frame_size_bytes || (spec.outgoing_shadow_bytes as u64) > spec.outgoing_byte_size
             || spec.abi_stack_alignment_bytes == 0u16 || !is_pow2_u16(spec.abi_stack_alignment_bytes) {
         true -> FRAME_ERR_BOUNDS,
         false ->
@@ -191,7 +194,8 @@ public machine validate_frame_layout_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine compute_saved_end(
         saves: @[CalleeSaveSlot],
@@ -199,8 +203,9 @@ public machine validate_frame_layout_with_scratch(
         accumulated_end: u64
     ) -> SavedEndRes
         requires save_index <= saves.length
-        terminates by saves.length - save_index {
-        transition save_index < saves.length {
+        terminates by saves.length - save_index
+    {
+        let outcome: SavedEndRes = match save_index < saves.length {
             true -> {
                 let save_slot: CalleeSaveSlot = saves[save_index];
                 match save_slot.size_bytes > 18446744073709551615u64 - save_slot.frame_offset_bytes {
@@ -216,7 +221,8 @@ public machine validate_frame_layout_with_scratch(
                 }
             },
             false -> SavedEndRes { ok: true, end: accumulated_end }
-        }
+        };
+        outcome
     }
 
     machine find_id_slot(
@@ -227,8 +233,9 @@ public machine validate_frame_layout_with_scratch(
     ) -> u64
         requires high_index <= ids.length && low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: u64 = match low_index < high_index {
             false -> low_index,
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -243,7 +250,8 @@ public machine validate_frame_layout_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_ids(
@@ -252,14 +260,15 @@ public machine validate_frame_layout_with_scratch(
         position: u64
     )
         requires slot_index <= position && position < ids.length
-        terminates by position - slot_index {
-        transition position > slot_index {
+        terminates by position - slot_index
+    {
+        match position > slot_index {
             true -> {
                 ids[position] = ids[position - 1u64];
                 shift_ids(ids, slot_index, position - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_locals(
@@ -272,8 +281,9 @@ public machine validate_frame_layout_with_scratch(
         gap_end: u64
     ) -> LocalWalkRes
         requires locals.length <= sorted_ids.length && local_index <= locals.length && spec.abi_stack_alignment_bytes > 0u16 && gap_start <= gap_end
-        terminates by locals.length - local_index {
-        transition local_index < locals.length {
+        terminates by locals.length - local_index
+    {
+        let outcome: LocalWalkRes = match local_index < locals.length {
             true -> {
                 let local_slot: LocalSlotSpec = locals[local_index];
                 match local_slot.size_bytes == 0u32 || local_slot.alignment_bytes == 0u16 || !is_pow2_u16(local_slot.alignment_bytes) {
@@ -362,7 +372,8 @@ public machine validate_frame_layout_with_scratch(
                 }
             },
             false -> LocalWalkRes { status: FRAME_OK, local_end: local_end }
-        }
+        };
+        outcome
     }
 
     // Two-pointer linear merge verifying loans are strictly sorted and a subset of sorted_ids.
@@ -371,8 +382,9 @@ public machine validate_frame_layout_with_scratch(
         sorted_ids: @[u32],
         id_count: u64
     ) -> u8
-        requires id_count <= sorted_ids.length {
-        match loans.length == 0u64 {
+        requires id_count <= sorted_ids.length
+    {
+        let outcome: u8 = match loans.length == 0u64 {
             true -> FRAME_OK,
             false -> {
                 let ordered: bool8 = check_strict_order(loans, 0u64);
@@ -385,22 +397,25 @@ public machine validate_frame_layout_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine check_strict_order(
             loans: @[u32],
             loan_index: u64
         ) -> bool8
             requires loan_index <= loans.length
-            terminates by loans.length - loan_index {
-            transition loans.length > 1u64 && loan_index < loans.length - 1u64 {
+            terminates by loans.length - loan_index
+        {
+            let outcome: bool8 = match loans.length > 1u64 && loan_index < loans.length - 1u64 {
                 true ->
                     match loans[loan_index] < loans[loan_index + 1u64] {
                         true -> check_strict_order(loans, loan_index + 1u64),
                         false -> false
                     },
                 false -> true
-            }
+            };
+            outcome
         }
 
         machine merge_subset(
@@ -411,8 +426,9 @@ public machine validate_frame_layout_with_scratch(
             id_count: u64
         ) -> u8
             requires loan_index <= loans.length && id_index <= id_count && id_count <= ids.length
-            terminates by id_count - id_index {
-            transition loan_index < loans.length {
+            terminates by id_count - id_index
+        {
+            let outcome: u8 = match loan_index < loans.length {
                 true ->
                     match id_index < id_count {
                         false -> FRAME_ERR_UNKNOWN_LOAN,
@@ -427,7 +443,8 @@ public machine validate_frame_layout_with_scratch(
                             }
                     },
                 false -> FRAME_OK
-            }
+            };
+            outcome
         }
     }
 
@@ -438,8 +455,9 @@ public machine validate_frame_layout_with_scratch(
         limit: u64
     ) -> u8
         requires save_index <= saves.length
-        terminates by saves.length - save_index {
-        transition save_index < saves.length {
+        terminates by saves.length - save_index
+    {
+        let outcome: u8 = match save_index < saves.length {
             true -> {
                 let save_slot: CalleeSaveSlot = saves[save_index];
                 match save_slot.frame_offset_bytes < floor || save_slot.size_bytes > 18446744073709551615u64 - save_slot.frame_offset_bytes || save_slot.frame_offset_bytes + save_slot.size_bytes > limit {
@@ -448,7 +466,8 @@ public machine validate_frame_layout_with_scratch(
                 }
             },
             false -> FRAME_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -480,9 +499,10 @@ public machine check_padding_use(
 ) -> PaddingUseResult
     requires gap_start <= gap_end
     requires alignment > 0u64
-    ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end {
+    ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end
+{
     let gap_len: u64 = gap_end - gap_start;
-    match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
+    let outcome: PaddingUseResult = match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
         true -> PaddingUseResult { status: FRAME_OK, used: false, next_gap_end: gap_end },
         false ->
             match offset < gap_start || size > 18446744073709551615u64 - offset || (offset + size) != gap_end {
@@ -493,5 +513,6 @@ public machine check_padding_use(
                     },
                 false -> PaddingUseResult { status: FRAME_OK, used: true, next_gap_end: offset }
             }
-    }
+    };
+    outcome
 }

@@ -185,14 +185,14 @@ machine check_stream_growth(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_push_slice(move full, "end") {
+    match |buffer_lib|::buffer_push_slice(move full, "end") {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
             |buffer_lib|::buffer_close(move buffer);
             crash Trap;
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> {
             require_true(grown.length == 65539u64 && grown.run.count >= 65539u64 + 4096u64);
-            transition |buffer_lib|::buffer_ensure_capacity(move grown, 18446744073709551615u64) {
+            match |buffer_lib|::buffer_ensure_capacity(move grown, 18446744073709551615u64) {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> {
                     |buffer_lib|::buffer_close(move buffer);
                     crash Trap;
@@ -207,7 +207,7 @@ machine check_stream_growth(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_case_store_1200_cases()
@@ -250,11 +250,20 @@ public machine test_case_store_1200_cases()
         transition index < limit {
             false -> |run|::StoreAddOutcome::Ok { store: move store },
             true ->
-                match |run|::case_store_add_exit(move store, "case", "pkt", 42i32) {
+                add_many_advance(move store, index, limit)
+        }
+
+        machine add_many_advance(store: |run|::CaseStore, index: u64, limit: u64) -> |run|::StoreAddOutcome
+        requires index <= limit
+        terminates by limit - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < limit { let selected_branch: |run|::StoreAddOutcome = |run|::case_store_add_exit(move store, "case", "pkt", 42i32);
+            transition selected_branch {
                     |run|::StoreAddOutcome::Failed { store as kept_store } -> |run|::StoreAddOutcome::Failed { store: move kept_store },
                     |run|::StoreAddOutcome::Ok { store as next } -> add_many(move next, index + 1u64, limit)
-                }
-        }
+                } }
     }
 }
 
@@ -437,14 +446,19 @@ public machine test_sha256_stream_vectors()
         requires offset <= 100u64
         terminates by 100u64 - offset {
         transition offset < 100u64 {
-            true -> {
+            true -> fill_chunk_pattern_advance(chunk, offset),
+            false -> {}
+        }
+
+        machine fill_chunk_pattern_advance(chunk: @mutable [u8; 100], offset: u64)
+        requires offset <= 100u64
+        terminates by 100u64 - offset
+            requires offset < 100u64 {
                 chunk[offset] = 97u8;
                 transition {
                     _ -> fill_chunk_pattern(chunk, offset + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine append_chunks_repeated(
@@ -457,21 +471,43 @@ public machine test_sha256_stream_vectors()
         crashes? Abort
         terminates by remaining {
         transition remaining > 0u64 {
-            true -> {
-                match |buffer_lib|::buffer_push_slice(move target, chunk) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            true -> append_chunks_repeated_advance(move target, chunk, remaining),
+            false -> target
+        }
+
+        machine append_chunks_repeated_advance(target: |buffer_lib|::ByteBuffer, chunk: @[u8], remaining: u64) -> |buffer_lib|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining
+            requires remaining > 0u64 {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move target, chunk);
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> append_chunks_repeated_step_2(remaining, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> append_chunks_repeated_step_3(chunk, remaining, move grown)
+                }
+
+                machine append_chunks_repeated_step_2(remaining: u64, kept: |buffer_lib|::ByteBuffer) -> |buffer_lib|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining
+            requires remaining > 0u64 {
                         |buffer_lib|::buffer_close(move kept);
                         crash Trap;
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> {
+                    }
+
+                machine append_chunks_repeated_step_3(chunk: @[u8], remaining: u64, grown: |buffer_lib|::ByteBuffer) -> |buffer_lib|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining
+            requires remaining > 0u64 {
                         transition {
                             _ -> append_chunks_repeated(move grown, chunk, remaining - 1u64)
                         }
                     }
-                }
-            },
-            false -> target
-        }
+            }
     }
 
     machine stream_odd_chunks(
@@ -482,7 +518,14 @@ public machine test_sha256_stream_vectors()
         requires offset <= bytes.length
         terminates by bytes.length - offset {
         transition offset < bytes.length {
-            true -> {
+            true -> stream_odd_chunks_advance(state, bytes, offset),
+            false -> {}
+        }
+
+        machine stream_odd_chunks_advance(state: @mutable |sha256|::Sha256Stream, bytes: @[u8], offset: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length {
                 let left: u64 = bytes.length - offset;
                 let step: u64 = match left < 73u64 {
                     true -> left,
@@ -493,8 +536,6 @@ public machine test_sha256_stream_vectors()
                 transition {
                     _ -> stream_odd_chunks(state, bytes, end_offset)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }

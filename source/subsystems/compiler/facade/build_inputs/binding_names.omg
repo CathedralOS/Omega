@@ -29,14 +29,16 @@ public machine intern_name(
         limit: u64
     ) -> u32
         requires slot <= limit
-        terminates by limit - slot {
-        transition {
+        terminates by limit - slot
+    {
+        let outcome: u32 = match {
             slot == limit -> 0u32,
             slot >= pool.starts.length || slot >= pool.lengths.length -> 0u32,
             (pool.lengths[slot] as u64) == text.length && bytes_match(@pool.bytes[..], pool.starts[slot] as u64, pool.byte_len as u64, text, 0u64) ->
                 (slot + 1u64) as u32,
             _ -> find_name(pool, text, slot + 1u64, limit)
-        }
+        };
+        outcome
     }
 
     machine append_name(
@@ -45,7 +47,7 @@ public machine intern_name(
     ) -> u32 {
         let slot: u64 = pool.count as u64;
         let offset: u64 = pool.byte_len as u64;
-        transition {
+        let outcome: u32 = match {
             slot >= pool.starts.length || slot >= pool.lengths.length || text.length > 65535u64 -> 0u32,
             offset > pool.bytes.length || text.length > pool.bytes.length - offset -> 0u32,
             _ -> {
@@ -56,7 +58,8 @@ public machine intern_name(
                 pool.count = (slot + 1u64) as u32;
                 (slot + 1u64) as u32
             }
-        }
+        };
+        outcome
     }
 
     machine copy_bytes(
@@ -66,14 +69,15 @@ public machine intern_name(
         byte_index: u64
     )
         requires byte_index <= text.length && offset <= destination.length && text.length <= destination.length - offset
-        terminates by text.length - byte_index {
-        transition byte_index == text.length {
+        terminates by text.length - byte_index
+    {
+        match byte_index == text.length {
             true -> {},
             false -> {
                 destination[offset + byte_index] = text[byte_index];
                 copy_bytes(destination, offset, text, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -85,7 +89,8 @@ machine bytes_match(
     byte_index: u64
 ) -> bool8
     requires byte_index <= text.length
-    terminates by text.length - byte_index {
+    terminates by text.length - byte_index
+{
     transition {
         byte_index == text.length -> true,
         start > limit || limit > storage.length || text.length > limit - start -> false,
@@ -123,17 +128,18 @@ public machine indexed_path(
     id: u32
 ) -> @[u8] {
     let index: u64 = (id as u64) -| 1;
-    transition {
+    let outcome: @[u8] = match {
         id == 0 || id > count || index >= starts.length || index >= lengths.length -> @bytes[..0],
         _ -> {
             let start: u64 = starts[index] as u64;
             let end: u64 = start + (lengths[index] as u64);
-            transition start < end && end <= (byte_len as u64) && end <= bytes.length {
+            match start < end && end <= (byte_len as u64) && end <= bytes.length {
                 true -> @bytes[start..end],
                 false -> @bytes[..0]
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine clear(

@@ -53,49 +53,53 @@ machine is_aligned_to_power_of_two(
     offset: u64,
     alignment: u64
 ) -> bool8 {
-    transition (alignment > 0u64) {
+    let outcome: bool8 = match (alignment > 0u64) {
         false -> false,
         true -> {
             (alignment & (alignment - 1u64)) == 0u64 && (offset % alignment) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine clamp_indirect_alignment(
     alignment: u64
 ) -> u64
-    ensures result >= 8u64 && result <= 16u64 {
-    match alignment < 8u64 {
+    ensures result >= 8u64 && result <= 16u64
+{
+    let outcome: u64 = match alignment < 8u64 {
         true -> 8u64,
         false ->
             match alignment > 16u64 {
                 true -> 16u64,
                 false -> alignment
             }
-    }
+    };
+    outcome
 }
 
 public machine direct_fragments(
     shape: PlacementShape,
     locations: @[PlacementLocation]
 ) -> bool8 {
-    transition (is_empty_aggregate_placement(shape, locations.length)) {
+    let outcome: bool8 = match (is_empty_aggregate_placement(shape, locations.length)) {
         true -> true,
         false -> {
-            transition (shape.value_class == CLASS_VECTOR128) {
+            match (shape.value_class == CLASS_VECTOR128) {
                 true -> {
                     shape.byte_size == 16u64 && locations.length == 1u64 && locations[0u64].kind == LOC_REGISTER && locations[0u64].value_byte_offset == 0u64
                         && locations[0u64].byte_size == 16u64
                 },
                 false -> {
-                    transition (shape.value_class != CLASS_INTEGER || locations.length == 0u64 || locations.length > 2u64) {
+                    match (shape.value_class != CLASS_INTEGER || locations.length == 0u64 || locations.length > 2u64) {
                         true -> false,
                         false -> scan_direct_regs(locations, shape.byte_size, 0u64, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_direct_regs(
         locs: @[PlacementLocation],
@@ -104,8 +108,9 @@ public machine direct_fragments(
         offset: u64
     ) -> bool8
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index {
-        transition (loc_index < locs.length) {
+        terminates by locs.length - loc_index
+    {
+        let outcome: bool8 = match (loc_index < locs.length) {
             false -> {
                 offset == expected_size
             },
@@ -113,12 +118,13 @@ public machine direct_fragments(
                 let loc: PlacementLocation = locs[loc_index];
                 let valid_reg: bool8 = loc.kind == LOC_REGISTER && loc.value_byte_offset == offset && loc.byte_size >= 1u64 && loc.byte_size <= 8u64
                     && offset <= 1000000000u64;
-                transition valid_reg {
+                match valid_reg {
                     false -> false,
                     true -> scan_direct_regs(locs, expected_size, loc_index + 1u64, offset + loc.byte_size)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -126,12 +132,12 @@ public machine indirect_argument(
     shape: PlacementShape,
     locations: @[PlacementLocation]
 ) -> IndirectArgumentMatch {
-    transition (locations.length != 1u64) {
+    let outcome: IndirectArgumentMatch = match (locations.length != 1u64) {
         true -> IndirectArgumentMatch { matched: false, copy_stack_byte_offset: 0u64 },
         false -> {
             let loc: PlacementLocation = locations[0u64];
             let borrowed_class: bool8 = shape.value_class == CLASS_BORROWED_REF || shape.value_class == CLASS_BORROWED_SCALAR_REF;
-            transition (shape.value_class > CLASS_OTHER || loc.kind != LOC_INDIRECT || !loc.has_copy_stack_offset || borrowed_class || loc.byte_size == 0u64
+            match (shape.value_class > CLASS_OTHER || loc.kind != LOC_INDIRECT || !loc.has_copy_stack_offset || borrowed_class || loc.byte_size == 0u64
                     || loc.byte_size != shape.byte_size || loc.alignment != shape.alignment || !is_power_of_two(loc.alignment)) {
                 true -> IndirectArgumentMatch { matched: false, copy_stack_byte_offset: 0u64 },
                 false -> {
@@ -149,25 +155,26 @@ public machine indirect_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inline_argument_fragments(
     shape: PlacementShape,
     locations: @[PlacementLocation]
 ) -> bool8 {
-    transition (!is_power_of_two(shape.alignment)) {
+    let outcome: bool8 = match (!is_power_of_two(shape.alignment)) {
         true -> false,
         false -> {
-            transition (direct_fragments(shape, locations)) {
+            match (direct_fragments(shape, locations)) {
                 true -> true,
                 false -> {
                     let allowed_class: bool8 = shape.value_class == CLASS_INTEGER || shape.value_class == CLASS_VECTOR128;
-                    transition (!allowed_class || shape.byte_size == 0u64 || locations.length == 0u64) {
+                    match (!allowed_class || shape.byte_size == 0u64 || locations.length == 0u64) {
                         true -> false,
                         false -> {
                             let first: PlacementLocation = locations[0u64];
-                            transition (first.kind != LOC_STACK) {
+                            match (first.kind != LOC_STACK) {
                                 true -> false,
                                 false -> scan_stack_fragments(locations, first.stack_byte_offset, shape.byte_size, 0u64, 0u64)
                             }
@@ -176,7 +183,8 @@ public machine inline_argument_fragments(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_stack_fragments(
         locs: @[PlacementLocation],
@@ -186,8 +194,9 @@ public machine inline_argument_fragments(
         offset: u64
     ) -> bool8
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index {
-        transition (loc_index < locs.length) {
+        terminates by locs.length - loc_index
+    {
+        let outcome: bool8 = match (loc_index < locs.length) {
             false -> {
                 offset == expected_size
             },
@@ -197,12 +206,13 @@ public machine inline_argument_fragments(
                     loc.stack_byte_offset,
                     loc.alignment
                 ) && base_stack <= 4294967295u64 && offset <= 4294967295u64 - base_stack && base_stack + offset == loc.stack_byte_offset && loc.byte_size <= 4294967295u64 - offset;
-                transition stack_ok {
+                match stack_ok {
                     false -> false,
                     true -> scan_stack_fragments(locs, base_stack, expected_size, loc_index + 1u64, offset + loc.byte_size)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -210,7 +220,7 @@ machine location_valid_for_owned_argument(
     shape: PlacementShape,
     loc: PlacementLocation
 ) -> bool8 {
-    match loc.kind == LOC_REGISTER {
+    let outcome: bool8 = match loc.kind == LOC_REGISTER {
         true ->
             (loc.byte_size >= 1u64 && loc.byte_size <= 8u64) || (shape.value_class == CLASS_VECTOR128 && loc.value_byte_offset == 0u64 && loc.byte_size == 16u64),
         false ->
@@ -220,7 +230,8 @@ machine location_valid_for_owned_argument(
                         && loc.byte_size <= 4294967295u64 - loc.stack_byte_offset,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 data FastValidationResult [copy] {
@@ -237,21 +248,22 @@ machine check_valid_and_in_order(
     fast_end: u64
 ) -> FastValidationResult
     requires loc_index <= locs.length
-    terminates by locs.length - loc_index {
-    transition loc_index < locs.length {
+    terminates by locs.length - loc_index
+{
+    let outcome: FastValidationResult = match loc_index < locs.length {
         false -> FastValidationResult { all_valid: true, in_order: in_order, end_offset: fast_end },
         true -> {
             let loc: PlacementLocation = locs[loc_index];
-            transition location_valid_for_owned_argument(target_shape, loc) {
+            match location_valid_for_owned_argument(target_shape, loc) {
                 false -> FastValidationResult { all_valid: false, in_order: false, end_offset: 0u64 },
                 true -> {
-                    transition in_order {
+                    match in_order {
                         false -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, false, fast_end),
                         true -> {
-                            transition loc.value_byte_offset == fast_end {
+                            match loc.value_byte_offset == fast_end {
                                 false -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, false, fast_end),
                                 true -> {
-                                    transition fast_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - fast_end {
+                                    match fast_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - fast_end {
                                         false -> FastValidationResult { all_valid: false, in_order: false, end_offset: 0u64 },
                                         true -> check_valid_and_in_order(target_shape, locs, loc_index + 1u64, true, fast_end + loc.byte_size)
                                     }
@@ -262,7 +274,8 @@ machine check_valid_and_in_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine owned_placement_prelude_allows_tiling(
@@ -279,19 +292,20 @@ public machine owned_argument_placement_with_scratch(
     locations: @[PlacementLocation],
     sorted_scratch: @mutable [PlacementLocation]
 ) -> bool8
-    requires sorted_scratch.length >= locations.length {
+    requires sorted_scratch.length >= locations.length
+{
     let ind: IndirectArgumentMatch = indirect_argument(shape, locations);
-    transition ind.matched || is_empty_aggregate_placement(shape, locations.length) {
+    let outcome: bool8 = match ind.matched || is_empty_aggregate_placement(shape, locations.length) {
         true -> true,
         false -> {
-            transition owned_placement_prelude_allows_tiling(shape) {
+            match owned_placement_prelude_allows_tiling(shape) {
                 false -> false,
                 true -> {
                     let fast: FastValidationResult = check_valid_and_in_order(shape, locations, 0u64, true, 0u64);
-                    transition !fast.all_valid {
+                    match !fast.all_valid {
                         true -> false,
                         false -> {
-                            transition fast.in_order {
+                            match fast.in_order {
                                 true -> fast.end_offset == shape.byte_size,
                                 false -> {
                                     let count: u64 = locations.length;
@@ -305,7 +319,8 @@ public machine owned_argument_placement_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_locations(
         source: @[PlacementLocation],
@@ -314,14 +329,15 @@ public machine owned_argument_placement_with_scratch(
         count: u64
     )
         requires index <= count && count <= source.length && count <= destination.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_locations(source, destination, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine location_offset_less(
@@ -337,7 +353,8 @@ public machine owned_argument_placement_with_scratch(
         root_index: u64
     )
         requires heap_size <= rows.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -364,7 +381,7 @@ public machine owned_argument_placement_with_scratch(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_heap_locations(
@@ -373,15 +390,16 @@ public machine owned_argument_placement_with_scratch(
         remaining_roots: u64
     )
         requires count <= rows.length && remaining_roots <= count
-        terminates by remaining_roots {
-        transition remaining_roots > 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down_locations(rows, count, root_index);
                 build_heap_locations(rows, count, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap_locations(
@@ -389,8 +407,9 @@ public machine owned_argument_placement_with_scratch(
         heap_size: u64
     )
         requires heap_size <= rows.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -400,21 +419,22 @@ public machine owned_argument_placement_with_scratch(
                 sift_down_locations(rows, last_index, 0u64);
                 drain_heap_locations(rows, last_index)
             }
-        }
+        };
     }
 
     machine heapsort_locations_by_offset(
         rows: @mutable [PlacementLocation],
         count: u64
     )
-        requires count <= rows.length {
-        transition count > 1u64 {
+        requires count <= rows.length
+    {
+        match count > 1u64 {
             false -> {},
             true -> {
                 build_heap_locations(rows, count, count / 2u64);
                 drain_heap_locations(rows, count)
             }
-        }
+        };
     }
 
     machine verify_sorted_tiling(
@@ -425,17 +445,19 @@ public machine owned_argument_placement_with_scratch(
         current_end: u64
     ) -> bool8
         requires loc_index <= count && count <= rows.length
-        terminates by count - loc_index {
-        transition loc_index < count {
+        terminates by count - loc_index
+    {
+        let outcome: bool8 = match loc_index < count {
             false -> current_end == expected_size,
             true -> {
                 let loc: PlacementLocation = rows[loc_index];
-                transition loc.value_byte_offset == current_end && current_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - current_end {
+                match loc.value_byte_offset == current_end && current_end <= 4294967295u64 && loc.byte_size <= 4294967295u64 - current_end {
                     false -> false,
                     true -> verify_sorted_tiling(rows, count, expected_size, loc_index + 1u64, current_end + loc.byte_size)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -449,22 +471,22 @@ public machine argument_transport_requires_home(
     destination_shape: PlacementShape,
     destination_locations: @[PlacementLocation]
 ) -> bool8 {
-    transition (!is_owned_access) {
+    let outcome: bool8 = match (!is_owned_access) {
         true -> true,
         false -> {
-            transition (!has_placement_source) {
+            match (!has_placement_source) {
                 true -> false,
                 false -> {
-                    transition (!all_registers(source_locations, 0u64)) {
+                    match (!all_registers(source_locations, 0u64)) {
                         true -> false,
                         false -> {
                             let src_vec: bool8 = source_shape.value_class == CLASS_VECTOR128;
                             let dst_vec: bool8 = destination_shape.value_class == CLASS_VECTOR128;
-                            transition (src_vec != dst_vec) {
+                            match (src_vec != dst_vec) {
                                 true -> true,
                                 false -> {
                                     let ind: IndirectArgumentMatch = indirect_argument(destination_shape, destination_locations);
-                                    transition ind.matched {
+                                    match ind.matched {
                                         true -> {
                                             !can_forward_indirect_chunks(source_locations, source_byte_offset, argument_byte_size, 0u64)
                                         },
@@ -479,23 +501,26 @@ public machine argument_transport_requires_home(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_registers(
         locs: @[PlacementLocation],
         loc_index: u64
     ) -> bool8
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index {
-        transition (loc_index < locs.length) {
+        terminates by locs.length - loc_index
+    {
+        let outcome: bool8 = match (loc_index < locs.length) {
             false -> true,
             true -> {
-                transition (locs[loc_index].kind == LOC_REGISTER) {
+                match (locs[loc_index].kind == LOC_REGISTER) {
                     false -> false,
                     true -> all_registers(locs, loc_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine can_forward_slice(
@@ -506,23 +531,25 @@ public machine argument_transport_requires_home(
         src_index: u64
     ) -> bool8
         requires src_index <= src_locs.length
-        terminates by src_locs.length - src_index {
-        transition (base_offset <= 4294967295u64 && offset <= 4294967295u64 - base_offset) {
+        terminates by src_locs.length - src_index
+    {
+        let outcome: bool8 = match (base_offset <= 4294967295u64 && offset <= 4294967295u64 - base_offset) {
             false -> false,
             true -> {
                 let target_offset: u64 = base_offset + offset;
-                transition (src_index < src_locs.length) {
+                match (src_index < src_locs.length) {
                     false -> false,
                     true -> {
                         let loc: PlacementLocation = src_locs[src_index];
-                        transition (loc.kind == LOC_REGISTER && loc.value_byte_offset == target_offset && loc.byte_size >= size) {
+                        match (loc.kind == LOC_REGISTER && loc.value_byte_offset == target_offset && loc.byte_size >= size) {
                             true -> true,
                             false -> can_forward_slice(src_locs, base_offset, offset, size, src_index + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine can_forward_indirect_chunks(
@@ -532,22 +559,24 @@ public machine argument_transport_requires_home(
         offset: u64
     ) -> bool8
         requires offset <= total_bytes
-        terminates by total_bytes - offset {
-        transition (offset < total_bytes) {
+        terminates by total_bytes - offset
+    {
+        let outcome: bool8 = match (offset < total_bytes) {
             false -> true,
             true -> {
                 let remaining: u64 = total_bytes - offset;
-                transition (remaining < 8u64) {
+                match (remaining < 8u64) {
                     true -> can_forward_slice(src_locs, base_offset, offset, remaining, 0u64),
                     false -> {
-                        transition (can_forward_slice(src_locs, base_offset, offset, 8u64, 0u64)) {
+                        match (can_forward_slice(src_locs, base_offset, offset, 8u64, 0u64)) {
                             false -> false,
                             true -> can_forward_indirect_chunks(src_locs, base_offset, total_bytes, offset + 8u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine can_forward_dest_locations(
@@ -557,17 +586,19 @@ public machine argument_transport_requires_home(
         dst_index: u64
     ) -> bool8
         requires dst_index <= dst_locs.length
-        terminates by dst_locs.length - dst_index {
-        transition (dst_index < dst_locs.length) {
+        terminates by dst_locs.length - dst_index
+    {
+        let outcome: bool8 = match (dst_index < dst_locs.length) {
             false -> true,
             true -> {
                 let loc: PlacementLocation = dst_locs[dst_index];
                 let reg_or_stack: bool8 = loc.kind == LOC_REGISTER || loc.kind == LOC_STACK;
-                transition (reg_or_stack && can_forward_slice(src_locs, base_offset, loc.value_byte_offset, loc.byte_size, 0u64)) {
+                match (reg_or_stack && can_forward_slice(src_locs, base_offset, loc.value_byte_offset, loc.byte_size, 0u64)) {
                     false -> false,
                     true -> can_forward_dest_locations(src_locs, base_offset, dst_locs, dst_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

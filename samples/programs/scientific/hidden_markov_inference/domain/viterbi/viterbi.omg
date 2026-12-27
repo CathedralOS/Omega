@@ -267,7 +267,8 @@ public machine viterbi(
         terminates? {
         multiply(@paths.zero, @mutable paths.first, model.units[2]);
         multiply(@paths.one, @mutable paths.second, model.units[4]);
-        transition prefer(@paths.first, @paths.second, paths.zero_path, paths.one_path) {
+        let selected_branch: bool8 = prefer(@paths.first, @paths.second, paths.zero_path, paths.one_path);
+        transition selected_branch {
             true -> select_zero(model, paths, result, step, true),
             false -> select_zero(model, paths, result, step, false)
         }
@@ -344,7 +345,8 @@ public machine viterbi(
         terminates? {
         multiply(@paths.zero, @mutable paths.first, model.units[3]);
         multiply(@paths.one, @mutable paths.second, model.units[5]);
-        transition prefer(@paths.first, @paths.second, paths.zero_path, paths.one_path) {
+        let selected_branch: bool8 = prefer(@paths.first, @paths.second, paths.zero_path, paths.one_path);
+        transition selected_branch {
             true -> one_first(model, paths, result, step),
             false -> one_second(model, paths, result, step)
         }
@@ -409,10 +411,10 @@ public machine viterbi(
         result: @mutable |inference|::Inference
     )
         terminates? {
-        transition prefer(@paths.zero, @paths.one, paths.zero_path, paths.one_path) {
+        match prefer(@paths.zero, @paths.one, paths.zero_path, paths.one_path) {
             true -> chosen(result, paths.zero_path),
             false -> chosen(result, paths.one_path)
-        }
+        };
     }
 
     machine chosen(

@@ -58,7 +58,7 @@ machine emit_projection(
         @mutable path
     );
     let root: u64 = path.root;
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         membership && (inst.arg_a == 0 || subject >= slot || inst.arg_b != 0 || !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, inst.type_id as u32))) ->
             invalid,
         !valid || (!membership && path.count == 0) || root >= program.insts.length || root >= arenas.value_places.length -> invalid,
@@ -89,7 +89,7 @@ machine emit_projection(
             let stored_view: bool8 = bytes || |views|::shared_byte_list(@typed.pool, inst.type_id as u32);
             let next_slot: u64 = slot +| 1;
             let next_is_length: bool8 = next_slot < program.insts.length && next_slot < program.inst_count as u64 && |lowered_ir|::insts_at(program, next_slot).op == |lowered_ir|::OP_COLLECTION_LENGTH;
-            transition {
+            match {
                 !write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && root <= 2147483647u64 && |storage|::scalar_field(typed, inst.type_id as u32) ->
                     |view_reads|::emit_element_view(typed, verdict, program, root, state, workspace, arenas, slot, @path),
                 write && !membership && place == 0 && |lowered_ir|::insts_at(program, root).op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::scalar_field(typed, inst.type_id as u32) ->
@@ -115,7 +115,7 @@ machine emit_projection(
                     |place_updates|::emit_replacement(typed, program, slot, place, @path, state, workspace, arenas),
                 !write && !membership && !bytes && |place_updates|::path_has_fixed_index(@path, 0u64) -> {
                     let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar };
-                    transition {
+                    match {
                         path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         !|canonical_publish|::push_indexed_field_read(@mutable workspace.input, state.next_op_id, place, first, result) ->
@@ -187,7 +187,8 @@ machine emit_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data FixedEndpoint [copy] {
@@ -201,22 +202,22 @@ machine fixed_u64_endpoint(
     value_id: u64
 ) -> FixedEndpoint {
     let invalid: FixedEndpoint = FixedEndpoint { .. };
-    transition {
+    let outcome: FixedEndpoint = match {
         value_id == 0 || value_id > program.insts.length -> invalid,
         _ -> {
             let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, value_id - 1);
-            transition {
+            match {
                 inst.op == |lowered_ir|::OP_CONST_UINT && inst.arg_a == 0 && inst.arg_b == 0 && inst.selection == 0 ->
                     FixedEndpoint { ok: true, value: inst.imm_u64 },
                 inst.op == |lowered_ir|::OP_CAST && inst.arg_b == 0 && inst.imm_u64 == 0 && inst.selection == 0 && inst.type_id == |typed_table|::TYPE_U64 -> {
                     let source: u64 = inst.arg_a as u64;
-                    transition {
+                    match {
                         source == 0 || source >= value_id || source > program.insts.length || source > verdict.value_rows.length -> invalid,
                         _ -> {
                             let lit: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, source - 1);
                             let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, source - 1);
-                            transition lit.op == |lowered_ir|::OP_CONST_UINT && lit.type_id == |typed_table|::TYPE_UNTYPED_INT && lit.arg_a == 0
-                                    && lit.arg_b == 0 && lit.selection == 0 && fact.known && fact.minimum == (lit.imm_u64 as i128) && fact.maximum == (lit.imm_u64 as i128) {
+                            match lit.op == |lowered_ir|::OP_CONST_UINT && lit.type_id == |typed_table|::TYPE_UNTYPED_INT && lit.arg_a == 0 && lit.arg_b == 0
+                                    && lit.selection == 0 && fact.known && fact.minimum == (lit.imm_u64 as i128) && fact.maximum == (lit.imm_u64 as i128) {
                                 true -> FixedEndpoint { ok: true, value: lit.imm_u64 },
                                 false -> invalid
                             }
@@ -226,7 +227,8 @@ machine fixed_u64_endpoint(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_fixed_byte_window_recast(
@@ -235,13 +237,13 @@ machine is_fixed_byte_window_recast(
     slot: u64
 ) -> bool8 {
     let next_slot: u64 = slot +| 1;
-    transition {
+    let outcome: bool8 = match {
         slot >= program.insts.length || next_slot >= program.insts.length || next_slot >= (program.inst_count as u64) -> false,
         _ -> {
             let window: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
             let cast: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, next_slot);
             let source: u64 = window.arg_a as u64;
-            transition {
+            match {
                 window.op != |lowered_ir|::OP_COLLECTION_WINDOW || source == 0 || source > slot || window.arg_b == 0 || window.imm_u64 == 0 -> false,
                 cast.op != |lowered_ir|::OP_CAST || (cast.arg_a as u64) != next_slot || cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 -> false,
                 |typed_table|::type_kind(@typed.pool, cast.type_id as u32) != |typed_table|::TY_KIND_REFERENCE -> false,
@@ -253,7 +255,8 @@ machine is_fixed_byte_window_recast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_fixed_byte_window_recast(
@@ -277,7 +280,7 @@ machine emit_fixed_byte_window_recast(
     let end_id: u64 = window.imm_u64;
     let referent: u32 = |typed_table|::type_data_a(@typed.pool, cast.type_id as u32);
     let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, cast.type_id as u32));
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         source_id == 0 || source_id > window_slot || start_id == 0 || start_id > window_slot || end_id == 0 || end_id > window_slot -> invalid,
         access != |declaration|::ACCESS_SHARED_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
         _ -> {
@@ -291,7 +294,7 @@ machine emit_fixed_byte_window_recast(
             let end_bound: FixedEndpoint = fixed_u64_endpoint(program, verdict, end_id);
             let writable_ok: bool8 = access == |declaration|::ACCESS_SHARED_BORROW || source_place.access == |declaration|::ACCESS_MUTABLE_BORROW
                 || |place_uses|::writable_record_root(program, |lowered_ir|::insts_at(program, source_id - 1), source_place.id, workspace, arenas);
-            transition {
+            match {
                 extent == 0 || !start_bound.ok || !end_bound.ok || start_bound.value > end_bound.value || end_bound.value > extent -> invalid,
                 |projection|::whole(source_place) == 0 || source_place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW || !writable_ok -> invalid,
                 _ ->
@@ -301,7 +304,7 @@ machine emit_fixed_byte_window_recast(
                         |storage|::Declaration::Ready { id as referent_id } -> {
                             let ref_storage: u64 = |canonical_publish|::reference_type(@mutable workspace.input, referent_id, access);
                             let seg_at: u64 = workspace.input.path_seg_count;
-                            transition {
+                            match {
                                 ref_storage == 0 || seg_at >= workspace.input.path_segs.length ->
                                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 _ -> {
@@ -323,7 +326,7 @@ machine emit_fixed_byte_window_recast(
                                             seg_count: 1
                                         }
                                     );
-                                    transition view_place == 0 {
+                                    match view_place == 0 {
                                         true -> invalid,
                                         false -> {
                                             let projected: |projection|::Place = |returned_borrow|::project(
@@ -332,7 +335,7 @@ machine emit_fixed_byte_window_recast(
                                                 referent_id,
                                                 access
                                             );
-                                            transition projected.id == 0 {
+                                            match projected.id == 0 {
                                                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                                 false -> {
                                                     |arenas_mod|::set_value_places(arenas, cast_slot, projected);
@@ -352,7 +355,8 @@ machine emit_fixed_byte_window_recast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_constructor_references(
@@ -385,22 +389,22 @@ machine materialize_constructor_references(
         requires first <= program.args.length && count <= program.args.length - first && offset <= count
         terminates by count - offset
     {
-        transition offset == count {
+        let outcome: |block_state|::MachineBlockState = match offset == count {
             true -> state,
             false -> {
                 let arg_id: u64 = |lowered_ir|::args_at(program, first + offset) as u64;
                 let arg_slot: u64 = arg_id -| 1;
-                transition arg_id == 0 || arg_id > slot || arg_slot >= program.insts.length || arg_slot >= arenas.value_places.length {
+                match arg_id == 0 || arg_id > slot || arg_slot >= program.insts.length || arg_slot >= arenas.value_places.length {
                     true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                     false -> {
                         let arg_ty: u32 = |lowered_ir|::insts_at(program, arg_slot).type_id as u32;
                         let key: u64 = (arg_ty as u64) -| 1;
-                        transition |typed_table|::type_kind(@typed.pool, arg_ty) == |typed_table|::TY_KIND_REFERENCE && arg_ty != 0 && key < arenas.storage_types.ids.length {
+                        match |typed_table|::type_kind(@typed.pool, arg_ty) == |typed_table|::TY_KIND_REFERENCE && arg_ty != 0 && key < arenas.storage_types.ids.length {
                             false -> walk(typed, program, slot, first, offset + 1, count, state, workspace, arenas),
                             true -> {
                                 let ref_storage: u64 = |storage|::id_at(@arenas.storage_types, key);
                                 let source_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, arg_slot);
-                                transition ref_storage == 0 || ref_storage == source_place.storage {
+                                match ref_storage == 0 || ref_storage == source_place.storage {
                                     true -> walk(typed, program, slot, first, offset + 1, count, state, workspace, arenas),
                                     false -> {
                                         let established: u64 = |canonical_publish|::establish_projected_reference(
@@ -414,7 +418,7 @@ machine materialize_constructor_references(
                                                 seg_count: source_place.seg_count
                                             }
                                         );
-                                        transition established == 0 {
+                                        match established == 0 {
                                             true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
                                                 |arenas_mod|::set_value_places(
@@ -451,7 +455,8 @@ machine materialize_constructor_references(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -462,16 +467,17 @@ machine non_unrestricted_nominal(
     ty: u32
 ) -> bool8 {
     let key: u64 = (ty as u64) -| 1u64;
-    transition !|projection|::nominal(@typed.pool, ty) || ty == 0u32 || key >= arenas.storage_types.ids.length {
+    let outcome: bool8 = match !|projection|::nominal(@typed.pool, ty) || ty == 0u32 || key >= arenas.storage_types.ids.length {
         true -> false,
         false -> {
             let id: u64 = |storage|::id_at(@arenas.storage_types, key);
-            transition id == 0u64 || id > workspace.input.structural_type_count || id > workspace.input.structural_types.length {
+            match id == 0u64 || id > workspace.input.structural_type_count || id > workspace.input.structural_types.length {
                 true -> false,
                 false -> workspace.input.structural_types[id - 1u64].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recast_resident(
@@ -479,10 +485,11 @@ machine recast_resident(
     source: u32
 ) -> bool8 {
     let slot: u64 = (source as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         source == 0 || slot >= program.insts.length -> false,
         _ -> |lowered_ir|::insts_at(program, slot).op == |lowered_ir|::OP_CAST
-    }
+    };
+    outcome
 }
 
 // Structural inputs and constructed arrays use places. A local alias
@@ -514,14 +521,14 @@ machine emit_place(
     let left: u64 = inst.arg_a as u64;
     let right: u64 = inst.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         |place_uses|::storage_query(inst.op) -> {
             let address_query: bool8 = inst.op == |lowered_ir|::OP_STORAGE_ADDRESS;
             let tag: u8 = match address_query {
                 true -> |structural|::OP_STORAGE_ADDRESS,
                 false -> |structural|::OP_STORAGE_ALIGNMENT
             };
-            transition {
+            match {
                 left == 0 || left > slot || right != 0 || inst.imm_u64 != 0 -> invalid,
                 !|scalar_body|::same_type(|storage|::scalar_type_for_type_id(typed, inst.type_id as u32), |canonical_publish|::structural_measure_type(tag)) ->
                     invalid,
@@ -548,7 +555,7 @@ machine emit_place(
                             )
                     };
                     let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, left - 1);
-                    transition {
+                    match {
                         located.error_code != |publisher|::CANONICAL_PUB_OK -> located,
                         place.id == 0 || place.access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                         _ -> |view_reads|::emit_measure(slot, place, tag, located, workspace, arenas)
@@ -564,7 +571,7 @@ machine emit_place(
         inst.op == |lowered_ir|::OP_BYTE_PREDICATE || inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && (right != 0 || inst.imm_u64 != 0)) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id as u32) || |views|::shared_bytes(@typed.pool, inst.type_id as u32))) ->
             |view_reads|::emit_element_view(typed, verdict, program, slot, state, workspace, arenas, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
-            transition |collection_views|::establish(
+            match |collection_views|::establish(
                     typed,
                     program,
                     slot,
@@ -610,7 +617,7 @@ machine emit_place(
                 state.next_op_id,
                 @mutable workspace.input
             );
-            transition moved.id == 0 {
+            match moved.id == 0 {
                 true -> invalid,
                 false -> {
                     |arenas_mod|::set_value_places(arenas, slot, moved);
@@ -628,7 +635,7 @@ machine emit_place(
                 slot,
                 @mutable workspace.input
             );
-            transition loan.id == 0 {
+            match loan.id == 0 {
                 true -> invalid,
                 false -> {
                     |arenas_mod|::set_value_places(arenas, slot, loan);
@@ -637,7 +644,7 @@ machine emit_place(
             }
         },
         inst.op == |lowered_ir|::OP_DEREF || (inst.op == |lowered_ir|::OP_CAST && inst.imm_u64 == 0 && left != 0 && left <= slot && ((left == slot && |lowered_ir|::insts_at(program, left - 1).op == |lowered_ir|::OP_COLLECTION_WINDOW && is_fixed_byte_window_recast(typed, program, left - 1)) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32)))) -> {
-            transition {
+            match {
                 left == 0 || left > slot || inst.arg_b != 0 || inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
                 inst.op == |lowered_ir|::OP_CAST && left == slot && |lowered_ir|::insts_at(program, left - 1).op == |lowered_ir|::OP_COLLECTION_WINDOW && is_fixed_byte_window_recast(typed, program, left - 1) ->
                     emit_fixed_byte_window_recast(resolved, typed, verdict, program, slot, left - 1, state, workspace, arenas),
@@ -648,9 +655,9 @@ machine emit_place(
                     let record: u32 = |typed_table|::reference_carrier(@typed.pool, original);
                     let key: u64 = (record as u64) -| 1;
                     let storage_slot: u64 = source.storage -| 1;
-                    transition {
+                    match {
                         inst.op == |lowered_ir|::OP_DEREF && |place_uses|::observes_place(program, slot) -> {
-                            transition reference && inst.type_id == record && source.id != 0 && (source.access == |declaration|::ACCESS_SHARED_BORROW
+                            match reference && inst.type_id == record && source.id != 0 && (source.access == |declaration|::ACCESS_SHARED_BORROW
                                     || source.access == |declaration|::ACCESS_MUTABLE_BORROW) {
                                 false -> invalid,
                                 true -> {
@@ -669,7 +676,7 @@ machine emit_place(
                             invalid,
                         !reference && source.access != |declaration|::ACCESS_OWNED -> invalid,
                         inst.op == |lowered_ir|::OP_DEREF -> {
-                            transition !reference || inst.type_id != record || workspace.input.structural_types[storage_slot].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED {
+                            match !reference || inst.type_id != record || workspace.input.structural_types[storage_slot].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED {
                                 true -> invalid,
                                 false -> |place_uses|::capture_field(record, |declaration|::ACCESS_OWNED, slot, source.id, @empty, state, workspace, arenas)
                             }
@@ -691,7 +698,7 @@ machine emit_place(
                 true -> |arenas_mod|::value_places_at(arenas, left - 1),
                 false -> |projection|::Place { .. }
             };
-            transition {
+            match {
                 left == 0 || left > slot || |lowered_ir|::insts_at(program, left - 1).type_id != inst.type_id -> invalid,
                 |projection|::whole(source_place) == 0 -> invalid,
                 inst.imm_u64 == 0 ->
@@ -708,7 +715,7 @@ machine emit_place(
                         true -> |declaration|::ACCESS_OWNED,
                         false -> |declaration|::ACCESS_SHARED_BORROW
                     };
-                    transition source_place.access == access {
+                    match source_place.access == access {
                         false -> invalid,
                         true -> {
                             |arenas_mod|::set_value_places(arenas, slot, source_place);
@@ -722,7 +729,7 @@ machine emit_place(
             let end: u64 = left + right;
             let ty: u32 = inst.type_id as u32;
             let ordinal: u32 = workspace.byte_literal_count;
-            transition {
+            match {
                 left > end || end > program.literal_count || end > program.literal_bytes.length || inst.imm_u64 != 0 || !|typed_table|::accepts_byte_literal(@typed.pool, ty, right) ->
                     invalid,
                 |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY ->
@@ -739,7 +746,7 @@ machine emit_place(
                                 @mutable workspace.input,
                                 |dyn|::as_mut_slice::<u64>(@mutable arenas.block.block_byte_values)
                             );
-                            transition emitted.place > 0 {
+                            match emitted.place > 0 {
                                 false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                                 true -> {
                                     |arenas_mod|::set_value_places(
@@ -766,7 +773,7 @@ machine emit_place(
                     let storage: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(@mutable arenas.storage_types), @mutable workspace.input);
                     let lit_s2: @[u8] = |lowered_ir|::literal_bytes_slice(program);
                     let place: u64 = |canonical_publish|::push_byte_literal(@mutable workspace.input, state.next_op_id, ordinal, storage, @lit_s2[left..end]);
-                    transition place > 0 {
+                    match place > 0 {
                         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                         true -> {
                             workspace.byte_literal_count = ordinal + 1u32;
@@ -793,7 +800,7 @@ machine emit_place(
             let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
             let initialize: bool8 = inst.op == |lowered_ir|::OP_ARRAY_INIT;
             let array: bool8 = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && |place_updates|::can_zero_fixed_array(typed, program, ty, 8u64)));
-            transition {
+            match {
                 initialize && (!array || inst.imm_u64 != right) -> invalid,
                 !array && !|projection|::nominal(@typed.pool, ty) -> invalid,
                 zero && (left != 0 || right != 0 || inst.imm_u64 != 0) -> invalid,
@@ -808,7 +815,7 @@ machine emit_place(
                                 true -> materialize_constructor_references(typed, program, slot, state, workspace, arenas),
                                 false -> state
                             };
-                            transition prepped.error_code != |publisher|::CANONICAL_PUB_OK {
+                            match prepped.error_code != |publisher|::CANONICAL_PUB_OK {
                                 true -> prepped,
                                 false -> {
                                     let place: u64 = match {
@@ -833,7 +840,7 @@ machine emit_place(
                                                 @mutable workspace.input
                                             )
                                     };
-                                    transition place > 0 {
+                                    match place > 0 {
                                         false -> invalid,
                                         true -> {
                                             |arenas_mod|::set_value_places(
@@ -871,13 +878,13 @@ machine emit_place(
         _ -> {
             let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, left - 1);
             let local_home: |projection|::Place = |arenas_mod|::local_places_at(arenas, left - 1);
-            transition {
+            match {
                 // A store through a reference replaces its referent. The binding
                 // and the access granted by the caller remain unchanged.
                 inst.op == |lowered_ir|::OP_STORE_LOCAL && |projection|::nominal(@typed.pool, inst.type_id as u32) && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE -> {
                     let destination: |projection|::Place = local_home;
                     let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
-                    transition {
+                    match {
                         !local.is_param || inst.imm_u64 != 0 || inst.selection != 0 || right == 0 || right > slot -> invalid,
                         access != |declaration|::ACCESS_WRITE_ONLY_BORROW && access != |declaration|::ACCESS_MUTABLE_BORROW -> invalid,
                         destination.storage == 0 || destination.storage > workspace.input.structural_types.length -> invalid,
@@ -895,7 +902,7 @@ machine emit_place(
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
                 !local.is_param && |typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, local.type_id as u32)) && ((local.is_mutable && |joins|::exclusive_integer(typed, local.type_id as u32)) || local_home.seg_count == 1 || (inst.op == |lowered_ir|::OP_STORE_LOCAL && right > 0 && right <= slot && |arenas_mod|::value_places_at(arenas, right - 1).seg_count == 1)) -> {
                     let home: |projection|::Place = local_home;
-                    transition {
+                    match {
                         inst.imm_u64 != 0 || inst.selection != 0 -> invalid,
                         inst.op == |lowered_ir|::OP_LOAD_LOCAL && right == 0 && home.id != 0 && home.seg_count == 1 -> {
                             // Lowering also emits a load to identify the destination
@@ -913,7 +920,7 @@ machine emit_place(
                         _ -> {
                             let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, right - 1);
                             let access: u8 = |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id as u32));
-                            transition {
+                            match {
                                 place.id == 0 || place.access != access || |lowered_ir|::insts_at(program, right - 1).type_id != local.type_id -> invalid,
                                 home.id != 0 && (!local.is_mutable || home.storage != place.storage || home.seg_count != 0) -> invalid,
                                 place.seg_count == 0 && (home.id != 0 || !local.is_mutable || |lowered_ir|::insts_at(program, right - 1).op != |lowered_ir|::OP_BORROW) ->
@@ -934,7 +941,7 @@ machine emit_place(
                 !local.is_param && local.is_mutable && !|projection|::nominal(@typed.pool, local.type_id as u32) && !(|typed_table|::type_kind(@typed.pool, local.type_id as u32) == |typed_table|::TY_KIND_ARRAY && (local.defaulted || |arenas_mod|::last_storage_use_at(arenas, left - 1) != 0)) ->
                     invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
-                    transition {
+                    match {
                         right == 0 || right > slot -> invalid,
                         _ -> {
                             let source: u64 = right - 1;
@@ -985,7 +992,7 @@ machine emit_place(
                             };
                             let place: |projection|::Place = |arenas_mod|::value_places_at(arenas, source);
                             let home: |projection|::Place = |arenas_mod|::local_places_at(arenas, left - 1);
-                            transition {
+                            match {
                                 next.error_code != 0 -> next,
                                 !fresh || |lowered_ir|::insts_at(program, source).type_id != local.type_id -> invalid,
                                 // A view keeps either a parameter's published place or the
@@ -1009,7 +1016,7 @@ machine emit_place(
                 },
                 inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL -> {
                     let place: |projection|::Place = local_home;
-                    transition place.id != 0 || ((place.scalar_source != 0 || place.prefix != 0) && !local.is_param && right == 0 && inst.imm_u64 == 0) {
+                    match place.id != 0 || ((place.scalar_source != 0 || place.prefix != 0) && !local.is_param && right == 0 && inst.imm_u64 == 0) {
                         false -> invalid,
                         true -> {
                             |arenas_mod|::set_value_places(arenas, slot, place);
@@ -1020,17 +1027,19 @@ machine emit_place(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine empty_product(
     program: @|lowered_ir|::LoweredProgram,
     owner: u32
 ) -> bool8 {
-    match |lowered_ir|::record_for(program, owner) {
+    let outcome: bool8 = match |lowered_ir|::record_for(program, owner) {
         |lowered_ir|::SourceRecord::Fields { count,.. } -> count == 0,
         |lowered_ir|::SourceRecord::Cases { .. } -> false,
         |lowered_ir|::SourceRecord::Opaque -> false,
         |lowered_ir|::SourceRecord::Absent -> false
-    }
+    };
+    outcome
 }

@@ -24,7 +24,8 @@ public trait PackageReviewDecisionTests {
 public data ReviewDecisionTestFn = machine(bufs: @mutable ReviewDecisionTestBufs) crashes? Trap;
 
 public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReviewDecisionTestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_review_decision_bufs<const Test: ReviewDecisionTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -42,7 +44,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -50,7 +53,8 @@ machine require_true(
 machine make_digest(
     tag: u8
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable depth: [u8; 32];
     depth[0u64] = tag;
     depth[31u64] = tag;
@@ -61,7 +65,8 @@ public machine test_resolve_policy_decisions_and_refusals(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 1u64;
     let fp: [u8; 32] = make_digest(1u8);
     let wrong_fp: [u8; 32] = make_digest(2u8);
@@ -264,7 +269,8 @@ public machine test_compare_rows_replacements_and_budget(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 1u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
@@ -448,7 +454,8 @@ public machine test_shortest_dependency_paths_and_limits(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 2u64;
     let limits: |cmp|::PackagePolicyChangeLimits = |cmp|::default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |cmp|::new_change_budget(limits);
@@ -557,7 +564,8 @@ public machine test_recover_review_document_and_tamper_refusals(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 3u64;
     let fp: [u8; 32] = make_digest(7u8);
     let root_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
@@ -686,7 +694,8 @@ public machine test_streaming_review_document_recovery(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 4u64;
     let fingerprint: [u8; 32] = make_digest(7u8);
     let root_subject: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
@@ -782,7 +791,8 @@ public machine test_wired_review_decision_subpackages(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 0u64;
 
     // 1. policy-decisions-and-bindings
@@ -798,7 +808,8 @@ machine test_bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length == right.length {
         true -> step(left, right, 0u64),
         false -> false
@@ -811,16 +822,18 @@ machine test_bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length && byte_index <= left_slice.length
         reaches none
-        terminates by left_slice.length - byte_index {
-        transition byte_index < left_slice.length {
+        terminates by left_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left_slice.length {
             true -> {
-                transition left_slice[byte_index] == bytes[byte_index] {
+                match left_slice[byte_index] == bytes[byte_index] {
                     true -> step(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -828,7 +841,8 @@ machine test_contains_subslice(
     haystack: @[u8],
     needle: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(haystack, needle, 0u64)
 
     machine scan(
@@ -838,8 +852,9 @@ machine test_contains_subslice(
     ) -> bool8
         requires offset <= haystack.length
         reaches none
-        terminates by haystack.length - offset {
-        transition needle.length <= haystack.length - offset {
+        terminates by haystack.length - offset
+    {
+        let outcome: bool8 = match needle.length <= haystack.length - offset {
             false -> false,
             true ->
                 match test_bytes_eq(@haystack[offset..offset + needle.length], needle) {
@@ -850,7 +865,8 @@ machine test_contains_subslice(
                             false -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -861,7 +877,8 @@ machine copy_pool_text(
 ) -> |dr|::TextSpan
     requires offset <= pool.length && source.length <= pool.length - offset
     ensures result.offset == offset && result.length == source.length
-    reaches none {
+    reaches none
+{
     step(pool, offset, source, 0u64);
     |dr|::TextSpan { offset: offset, length: source.length }
 
@@ -873,14 +890,15 @@ machine copy_pool_text(
     )
         requires base <= destination.length && bytes.length <= destination.length - base && byte_index <= bytes.length
         reaches none
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length {
             true -> {
                 destination[base + byte_index] = bytes[byte_index];
                 step(destination, base, bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -897,16 +915,17 @@ machine replace_pending_in_doc(
     requires src_pos <= source.length && dst_pos <= destination.length
     ensures result <= destination.length
     reaches none
-    terminates by source.length - src_pos {
-    transition src_pos < source.length {
+    terminates by source.length - src_pos
+{
+    let outcome: u64 = match src_pos < source.length {
         false -> dst_pos,
         true -> {
             let is_pending: bool8 = source.length - src_pos >= 9u64 && test_bytes_eq(@source[src_pos..src_pos + 9u64], " pending\n");
-            transition is_pending {
+            match is_pending {
                 true -> {
                     match occurrence_index {
                         0u64 -> {
-                            transition first_choice.length <= destination.length - dst_pos {
+                            match first_choice.length <= destination.length - dst_pos {
                                 true -> {
                                     _ = copy_pool_text(destination, dst_pos, first_choice);
                                     replace_pending_in_doc(
@@ -924,7 +943,7 @@ machine replace_pending_in_doc(
                             }
                         },
                         1u64 -> {
-                            transition second_choice.length <= destination.length - dst_pos {
+                            match second_choice.length <= destination.length - dst_pos {
                                 true -> {
                                     _ = copy_pool_text(destination, dst_pos, second_choice);
                                     replace_pending_in_doc(
@@ -942,7 +961,7 @@ machine replace_pending_in_doc(
                             }
                         },
                         _ -> {
-                            transition third_choice.length <= destination.length - dst_pos {
+                            match third_choice.length <= destination.length - dst_pos {
                                 true -> {
                                     _ = copy_pool_text(destination, dst_pos, third_choice);
                                     replace_pending_in_doc(
@@ -962,7 +981,7 @@ machine replace_pending_in_doc(
                     }
                 },
                 false -> {
-                    transition dst_pos < destination.length {
+                    match dst_pos < destination.length {
                         true -> {
                             destination[dst_pos] = source[src_pos];
                             replace_pending_in_doc(
@@ -981,14 +1000,16 @@ machine replace_pending_in_doc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_render_build_lineage_and_build_request(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 1u64;
     mutable pool: [u8; 512];
     mutable out_buf: [u8; 2048];
@@ -1203,7 +1224,8 @@ public machine test_render_and_stream_recover_omega_package_review_v1(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 2u64;
     mutable pool: [u8; 512];
     let sp_root: |dr|::TextSpan = copy_pool_text(@mutable pool[..], 0u64, "app");
@@ -1635,7 +1657,8 @@ public machine test_unified_decision_compare_and_paths_entrypoints(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // compare: default limits and context budget charge positive + fail-closed overflow.
     let limits: |cmp|::PackagePolicyChangeLimits = |de|::dec_default_change_limits();
     mutable budget: |cmp|::ChangeBudget = |de|::dec_new_change_budget(limits);
@@ -1689,8 +1712,9 @@ machine fill_chain_edges(
 )
     requires count <= edges.length && count <= 1024u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             edges[index] = |pth|::DependencyEdge {
                 requester_idx: index as u32,
@@ -1703,14 +1727,15 @@ machine fill_chain_edges(
             fill_chain_edges(edges, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_shortest_path_bfs_and_in_place_extraction(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 64-package chain (> MAX_PATH_PACKAGES = 32) plus a self-loop on node 0
     // and a diamond shortcut 0 -> 40 -> ... -> 63 (24 steps vs 63 steps).
     mutable edges: [|pth|::DependencyEdge; 65];
@@ -1826,8 +1851,9 @@ machine fill_unbounded_subjects_and_decisions(
 )
     requires count <= specs.length && count <= decs.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             // Insert in descending digest order so sorting + binary-search shifting is exercised.
             let tag: u8 = (count - index) as u8;
@@ -1837,7 +1863,7 @@ machine fill_unbounded_subjects_and_decisions(
             fill_unbounded_subjects_and_decisions(specs, decs, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_acceptance_rows(
@@ -1848,8 +1874,9 @@ machine fill_unbounded_acceptance_rows(
 )
     requires count <= baseline.length && count <= candidate.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             baseline[index] = |cmp|::AcceptanceRowSummary {
                 kind: 1u8,
@@ -1875,7 +1902,7 @@ machine fill_unbounded_acceptance_rows(
             fill_unbounded_acceptance_rows(baseline, candidate, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_bindings(
@@ -1886,8 +1913,9 @@ machine fill_unbounded_bindings(
 )
     requires count <= old_b.length && count <= new_b.length && count <= 200u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             old_b[index] = |cmp|::BindingSelection {
                 requester: 1u64,
@@ -1904,14 +1932,15 @@ machine fill_unbounded_bindings(
             fill_unbounded_bindings(old_b, new_b, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_decision_and_compare_solvers(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 2u64;
     let fp: [u8; 32] = make_digest(7u8);
 
@@ -2040,7 +2069,8 @@ public machine test_document_recovery_unbounded_slices(
     _bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fp: [u8; 32];
     fp[0u64] = 171u8;
     fp[31u64] = 205u8;
@@ -2138,14 +2168,15 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires destination.length == 20u64 && source.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             true -> {
                 destination[index] = source[index];
                 copy_20(destination, source, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_48_doc_rows(
@@ -2156,8 +2187,9 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires subjects.length == 48u64 && specs.length == 48u64 && tpl.length == 1028u64 && act.length == 980u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 mutable depth: [u8; 32];
                 depth[0u64] = (index + 1u64) as u8;
@@ -2185,7 +2217,7 @@ public machine test_document_recovery_unbounded_slices(
                 fill_48_doc_rows(subjects, specs, tpl, act, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine copy_10(
@@ -2194,14 +2226,15 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires destination.length == 10u64 && source.length == 10u64 && index <= 10u64
-        terminates by 10u64 - index {
-        transition index < 10u64 {
+        terminates by 10u64 - index
+    {
+        match index < 10u64 {
             true -> {
                 destination[index] = source[index];
                 copy_10(destination, source, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine copy_8(
@@ -2210,14 +2243,15 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires destination.length == 8u64 && source.length == 8u64 && index <= 8u64
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
             true -> {
                 destination[index] = source[index];
                 copy_8(destination, source, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine copy_7(
@@ -2226,14 +2260,15 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires destination.length == 7u64 && source.length == 7u64 && index <= 7u64
-        terminates by 7u64 - index {
-        transition index < 7u64 {
+        terminates by 7u64 - index
+    {
+        match index < 7u64 {
             true -> {
                 destination[index] = source[index];
                 copy_7(destination, source, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine stream_48_choices(
@@ -2244,8 +2279,9 @@ public machine test_document_recovery_unbounded_slices(
         index: u64
     )
         requires subjects.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 mutable pfx: [u8; 13] = "decision s00 ";
                 pfx[10u64] = (48u64 + (index / 10u64)) as u8;
@@ -2254,7 +2290,7 @@ public machine test_document_recovery_unbounded_slices(
                 stream_48_choices(vh, decs, act, subjects, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -2262,7 +2298,8 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 3u64;
     let fp: [u8; 32] = make_digest(42u8);
 
@@ -2373,8 +2410,9 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         index: u64
     )
         requires specs.length == 96u64 && decs.length == 64u64 && index <= 96u64
-        terminates by 96u64 - index {
-        transition index < 96u64 {
+        terminates by 96u64 - index
+    {
+        match index < 96u64 {
             false -> {},
             true -> {
                 let kind: u8 = match index == 95u64 {
@@ -2407,7 +2445,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                 };
                 fill_interleaved_specs96(specs, decs, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_sorted_decs(
@@ -2415,11 +2453,12 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         index: u64
     ) -> bool8
         requires index <= decs.length
-        terminates by decs.length - index {
-        transition index < decs.length {
+        terminates by decs.length - index
+    {
+        let outcome: bool8 = match index < decs.length {
             false -> true,
             true -> {
-                transition index == 0u64 {
+                match index == 0u64 {
                     true -> verify_sorted_decs(decs, 1u64),
                     false -> {
                         match |dec|::subject_cmp(decs[index - 1u64].subject, decs[index].subject) < 0i8 {
@@ -2429,7 +2468,8 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_decs_equal(
@@ -2438,8 +2478,9 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             false -> true,
             true -> {
                 match |dec|::subject_eq(left_slice[index].subject, bytes[index].subject) && left_slice[index].disposition == bytes[index].disposition {
@@ -2447,7 +2488,8 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                     true -> verify_decs_equal(left_slice, bytes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_bindings60(
@@ -2455,8 +2497,9 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         index: u64
     )
         requires inputs.length == 60u64 && index <= 60u64
-        terminates by 60u64 - index {
-        transition index < 60u64 {
+        terminates by 60u64 - index
+    {
+        match index < 60u64 {
             false -> {},
             true -> {
                 let role: u8 = (index / 20u64) as u8;
@@ -2479,7 +2522,7 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
                 };
                 fill_bindings60(inputs, index + 1u64)
             }
-        }
+        };
     }
 
     machine dirty_slots(
@@ -2487,14 +2530,15 @@ public machine test_decision_heapsort_scaling_and_indexed_bindings_facade(
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             false -> {},
             true -> {
                 slots[index] = ((index % 11u64) * 5u64) % 11u64;
                 dirty_slots(slots, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -2502,7 +2546,8 @@ public machine test_review_decision_and_render_atomicity_and_u64_max_limit(
     bufs: @mutable ReviewDecisionTestBufs
 )
     satisfies PackageReviewDecisionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pad = 1u64;
 
     // 1. render_build_lineage, render_build_request, and render_package_policy_review are atomic

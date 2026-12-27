@@ -161,10 +161,10 @@ public machine main() terminates? crashes? Trap {
     blend_rows(@left[..], @right[..], @mask[..], @overlay0[..], @overlay1[..], @overlay2[..],
                @overlay3[..], @overlay4[..], @overlay5[..], @mutable a[..], @mutable b[..],
                16u64, 16u64, 16u64, 16u64, 16u64, 2u64, 0u64, 0u64, 0u64, 0u64);
-    transition matches_output(@a, @expected_a) && matches_output(@b, @expected_b) {
+    match matches_output(@a, @expected_a) && matches_output(@b, @expected_b) {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

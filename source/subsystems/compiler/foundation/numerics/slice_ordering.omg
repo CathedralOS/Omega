@@ -13,7 +13,8 @@ public machine u64_prefix_is_nondecreasing(
     count: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> true,
         false -> check_step(values, count, 1u64)
@@ -27,22 +28,25 @@ public machine u64_prefix_is_nondecreasing(
         requires count <= values.length
         requires index >= 1u64 && index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match values[index - 1u64] <= values[index] {
                     false -> false,
                     true -> check_step(values, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine u64_slice_is_nondecreasing(
     values: @[u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     u64_prefix_is_nondecreasing(values, values.length)
 }
 
@@ -51,7 +55,8 @@ public machine u64_prefix_is_strictly_increasing(
     count: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> true,
         false -> check_step(values, count, 1u64)
@@ -65,22 +70,25 @@ public machine u64_prefix_is_strictly_increasing(
         requires count <= values.length
         requires index >= 1u64 && index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match values[index - 1u64] < values[index] {
                     false -> false,
                     true -> check_step(values, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine u64_slice_is_strictly_increasing(
     values: @[u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     u64_prefix_is_strictly_increasing(values, values.length)
 }
 
@@ -89,7 +97,8 @@ public machine u64_prefix_has_adjacent_duplicate(
     count: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> false,
         false -> check_step(values, count, 1u64)
@@ -103,15 +112,17 @@ public machine u64_prefix_has_adjacent_duplicate(
         requires count <= values.length
         requires index >= 1u64 && index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match values[index - 1u64] == values[index] {
                     true -> true,
                     false -> check_step(values, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -125,9 +136,10 @@ public machine sift_down_u64(
     requires heap_length <= values.length
     requires root_index < heap_length
     terminates by heap_length - root_index
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1u64);
@@ -142,7 +154,7 @@ public machine sift_down_u64(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[largest_child] > values[root_index] {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[largest_child] > values[root_index] {
                 true -> {
                     let saved_root: u64 = values[root_index];
                     values[root_index] = values[largest_child];
@@ -152,7 +164,7 @@ public machine sift_down_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine build_max_heap_u64(
@@ -160,7 +172,8 @@ public machine build_max_heap_u64(
     count: u64
 )
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     build_step(values, count, count / 2u64)
 
     machine build_step(
@@ -171,15 +184,16 @@ public machine build_max_heap_u64(
         requires count <= values.length
         requires remaining_roots <= count
         terminates by remaining_roots
-        reaches none {
-        transition remaining_roots > 0u64 {
+        reaches none
+    {
+        match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 let node_index: u64 = remaining_roots - 1u64;
                 sift_down_u64(values, count, node_index);
                 build_step(values, count, node_index)
             }
-        }
+        };
     }
 }
 
@@ -189,8 +203,9 @@ public machine drain_max_heap_u64(
 )
     requires heap_length <= values.length
     terminates by heap_length
-    reaches none {
-    transition heap_length > 1u64 {
+    reaches none
+{
+    match heap_length > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_length - 1u64;
@@ -200,7 +215,7 @@ public machine drain_max_heap_u64(
             sift_down_u64(values, last_index, 0u64);
             drain_max_heap_u64(values, last_index)
         }
-    }
+    };
 }
 
 public machine heapsort_u64_prefix(
@@ -208,14 +223,15 @@ public machine heapsort_u64_prefix(
     count: u64
 )
     requires count <= values.length
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap_u64(values, count);
             drain_max_heap_u64(values, count)
         }
-    }
+    };
 }
 
 public machine heapsort_u64_prefix_if_unsorted(
@@ -223,15 +239,16 @@ public machine heapsort_u64_prefix_if_unsorted(
     count: u64
 )
     requires count <= values.length
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    match count <= 1u64 {
         true -> {},
         false ->
             match u64_prefix_is_nondecreasing(values, count) {
                 true -> {},
                 false -> heapsort_u64_prefix(values, count)
             }
-    }
+    };
 }
 
 public machine dedup_sorted_u64_prefix(
@@ -240,7 +257,8 @@ public machine dedup_sorted_u64_prefix(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> count,
         false -> compact_step(values, count, 1u64, 1u64)
@@ -256,8 +274,9 @@ public machine dedup_sorted_u64_prefix(
         requires write_index >= 1u64 && write_index <= read_index && read_index <= count
         ensures result <= count
         terminates by count - read_index
-        reaches none {
-        transition read_index < count {
+        reaches none
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let current_value: u64 = values[read_index];
@@ -269,7 +288,8 @@ public machine dedup_sorted_u64_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -279,8 +299,9 @@ public machine sort_and_dedup_u64_prefix(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match u64_prefix_is_strictly_increasing(values, count) {
@@ -290,7 +311,8 @@ public machine sort_and_dedup_u64_prefix(
                     dedup_sorted_u64_prefix(values, count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- u64 search, contains, and equality ---
@@ -302,7 +324,8 @@ public machine binary_search_u64_index_prefix(
 ) -> U64SearchResult
     requires count <= values.length
     ensures result.index <= count
-    reaches none {
+    reaches none
+{
     search_step(values, target, 0u64, count)
 
     machine search_step(
@@ -314,8 +337,9 @@ public machine binary_search_u64_index_prefix(
         requires lower_bound <= upper_bound && upper_bound <= values.length
         ensures result.index <= upper_bound
         terminates by upper_bound - lower_bound
-        reaches none {
-        transition lower_bound < upper_bound {
+        reaches none
+    {
+        let outcome: U64SearchResult = match lower_bound < upper_bound {
             false -> U64SearchResult { found: false, index: lower_bound },
             true -> {
                 let middle: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
@@ -323,7 +347,7 @@ public machine binary_search_u64_index_prefix(
                     false -> U64SearchResult { found: false, index: lower_bound },
                     true -> {
                         let candidate: u64 = values[middle];
-                        transition candidate == target {
+                        match candidate == target {
                             true -> U64SearchResult { found: true, index: middle },
                             false ->
                                 match candidate < target {
@@ -334,7 +358,8 @@ public machine binary_search_u64_index_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -344,7 +369,8 @@ public machine binary_search_u64_prefix(
     target: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     binary_search_u64_index_prefix(values, count, target).found
 }
 
@@ -352,7 +378,8 @@ public machine binary_search_u64(
     values: @[u64],
     target: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     binary_search_u64_index_prefix(values, values.length, target).found
 }
 
@@ -362,7 +389,8 @@ public machine contains_u64_prefix_linear(
     target: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     scan_step(values, count, target, 0u64)
 
     machine scan_step(
@@ -374,15 +402,17 @@ public machine contains_u64_prefix_linear(
         requires count <= values.length
         requires index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match values[index] == target {
                     true -> true,
                     false -> scan_step(values, count, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -390,7 +420,8 @@ public machine contains_u64_linear(
     values: @[u64],
     target: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     contains_u64_prefix_linear(values, values.length, target)
 }
 
@@ -400,18 +431,21 @@ public machine contains_u64_prefix_adaptive(
     target: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
-    match u64_prefix_is_nondecreasing(values, count) {
+    reaches none
+{
+    let outcome: bool8 = match u64_prefix_is_nondecreasing(values, count) {
         true -> binary_search_u64_prefix(values, count, target),
         false -> contains_u64_prefix_linear(values, count, target)
-    }
+    };
+    outcome
 }
 
 public machine contains_u64_adaptive(
     values: @[u64],
     target: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     contains_u64_prefix_adaptive(values, values.length, target)
 }
 
@@ -422,7 +456,8 @@ public machine u64_prefix_equal(
 ) -> bool8
     requires count <= left.length
     requires count <= right.length
-    reaches none {
+    reaches none
+{
     compare_step(left, right, count, 0u64)
 
     machine compare_step(
@@ -435,15 +470,17 @@ public machine u64_prefix_equal(
         requires count <= right.length
         requires index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match left[index] == right[index] {
                     false -> false,
                     true -> compare_step(left, right, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,8 +488,9 @@ public machine u64_slices_equal(
     left: @[u64],
     right: @[u64]
 ) -> bool8
-    reaches none {
-    match left.length == right.length {
+    reaches none
+{
+    transition left.length == right.length {
         false -> false,
         true -> u64_prefix_equal(left, right, left.length)
     }
@@ -465,7 +503,8 @@ public machine u32_prefix_is_nondecreasing(
     count: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> true,
         false -> check_step(values, count, 1u64)
@@ -479,15 +518,17 @@ public machine u32_prefix_is_nondecreasing(
         requires count <= values.length
         requires index >= 1u64 && index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match values[index - 1u64] <= values[index] {
                     false -> false,
                     true -> check_step(values, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -499,9 +540,10 @@ public machine sift_down_u32(
     requires heap_length <= values.length
     requires root_index < heap_length
     terminates by heap_length - root_index
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1u64);
@@ -516,7 +558,7 @@ public machine sift_down_u32(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[largest_child] > values[root_index] {
+            match largest_child > root_index && heap_length - largest_child < heap_length - root_index && values[largest_child] > values[root_index] {
                 true -> {
                     let saved_root: u32 = values[root_index];
                     values[root_index] = values[largest_child];
@@ -526,7 +568,7 @@ public machine sift_down_u32(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine build_max_heap_u32(
@@ -534,7 +576,8 @@ public machine build_max_heap_u32(
     count: u64
 )
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     build_step(values, count, count / 2u64)
 
     machine build_step(
@@ -545,15 +588,16 @@ public machine build_max_heap_u32(
         requires count <= values.length
         requires remaining_roots <= count
         terminates by remaining_roots
-        reaches none {
-        transition remaining_roots > 0u64 {
+        reaches none
+    {
+        match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 let node_index: u64 = remaining_roots - 1u64;
                 sift_down_u32(values, count, node_index);
                 build_step(values, count, node_index)
             }
-        }
+        };
     }
 }
 
@@ -563,8 +607,9 @@ public machine drain_max_heap_u32(
 )
     requires heap_length <= values.length
     terminates by heap_length
-    reaches none {
-    transition heap_length > 1u64 {
+    reaches none
+{
+    match heap_length > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_length - 1u64;
@@ -574,7 +619,7 @@ public machine drain_max_heap_u32(
             sift_down_u32(values, last_index, 0u64);
             drain_max_heap_u32(values, last_index)
         }
-    }
+    };
 }
 
 public machine heapsort_u32_prefix(
@@ -582,14 +627,15 @@ public machine heapsort_u32_prefix(
     count: u64
 )
     requires count <= values.length
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap_u32(values, count);
             drain_max_heap_u32(values, count)
         }
-    }
+    };
 }
 
 public machine dedup_sorted_u32_prefix(
@@ -598,7 +644,8 @@ public machine dedup_sorted_u32_prefix(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    reaches none {
+    reaches none
+{
     transition count <= 1u64 {
         true -> count,
         false -> compact_step(values, count, 1u64, 1u64)
@@ -614,8 +661,9 @@ public machine dedup_sorted_u32_prefix(
         requires write_index >= 1u64 && write_index <= read_index && read_index <= count
         ensures result <= count
         terminates by count - read_index
-        reaches none {
-        transition read_index < count {
+        reaches none
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let current_value: u32 = values[read_index];
@@ -627,7 +675,8 @@ public machine dedup_sorted_u32_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -637,14 +686,16 @@ public machine sort_and_dedup_u32_prefix(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             heapsort_u32_prefix(values, count);
             dedup_sorted_u32_prefix(values, count)
         }
-    }
+    };
+    outcome
 }
 
 public machine binary_search_u32_prefix(
@@ -653,7 +704,8 @@ public machine binary_search_u32_prefix(
     target: u32
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     search_step(values, target, 0u64, count)
 
     machine search_step(
@@ -664,8 +716,9 @@ public machine binary_search_u32_prefix(
     ) -> bool8
         requires lower_bound <= upper_bound && upper_bound <= values.length
         terminates by upper_bound - lower_bound
-        reaches none {
-        transition lower_bound < upper_bound {
+        reaches none
+    {
+        let outcome: bool8 = match lower_bound < upper_bound {
             false -> false,
             true -> {
                 let middle: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
@@ -673,7 +726,7 @@ public machine binary_search_u32_prefix(
                     false -> false,
                     true -> {
                         let candidate: u32 = values[middle];
-                        transition candidate == target {
+                        match candidate == target {
                             true -> true,
                             false ->
                                 match candidate < target {
@@ -684,7 +737,8 @@ public machine binary_search_u32_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -694,7 +748,8 @@ public machine contains_u32_prefix_linear(
     target: u32
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     scan_step(values, count, target, 0u64)
 
     machine scan_step(
@@ -706,14 +761,16 @@ public machine contains_u32_prefix_linear(
         requires count <= values.length
         requires index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match values[index] == target {
                     true -> true,
                     false -> scan_step(values, count, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

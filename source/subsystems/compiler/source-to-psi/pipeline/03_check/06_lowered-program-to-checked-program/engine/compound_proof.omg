@@ -55,7 +55,7 @@ machine discharge(
         query.right_parameter -> |terms|::parameter(program, @mutable problem, cells, query.right, query.field, query.inner, query.right_length),
         _ -> |terms|::operand(program, facts, verdict, workspace, @mutable problem, cells, query.right, query.right_length, equality, 0i64)
     };
-    transition left.subject == |graph|::INVALID || right.subject == |graph|::INVALID || query.offset > 9223372036854775807u64 {
+    let outcome: bool8 = match left.subject == |graph|::INVALID || right.subject == |graph|::INVALID || query.offset > 9223372036854775807u64 {
         true -> false,
         false -> {
             let shifted: |graph|::Endpoint = |graph|::shift(right, query.offset as i64, false);
@@ -75,7 +75,8 @@ machine discharge(
             let scope: [|knowledge|::DominanceInterval; 1] = [|knowledge|::DominanceInterval { end: 1u64,.. }];
             |verification|::verify(problem.arena, cells, problem.index, rows, |knowledge|::UsePoint { .. }, @scope[..], goal)
         }
-    }
+    };
+    outcome
 }
 
 public machine prove(
@@ -85,10 +86,11 @@ public machine prove(
     workspace: @|flow|::MachineCheckWorkspace,
     query: Query
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let owner: u64 = (query.machine_id as u64) -| 1u64;
     let width: u32 = |types|::type_data_b(@facts.pool, query.carrier);
-    transition {
+    let outcome: bool8 = match {
         !|checks|::is_ok(verdict) || query.machine_id == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) -> false,
         query.block >= workspace.dominators.length || query.left == 0u32 || query.right == 0u32 -> false,
         program.comparison_count > program.comparisons.length || program.guard_count > program.guards.length -> false,
@@ -104,10 +106,10 @@ public machine prove(
             // subjects with extents, and one connective. Field paths are
             // additionally bounded by the machine's SSA instructions.
             let capacity: u64 = (count +| 1u64) *| 12u64 +| workspace.val_def_block.length;
-            transition query.block >= blocks || blocks > workspace.branches.length || capacity > 4294967295u64 {
+            match query.block >= blocks || blocks > workspace.branches.length || capacity > 4294967295u64 {
                 true -> false,
                 false -> {
-                    transition |dyn|::allocate_zeroed::<|graph|::Cell>(capacity) {
+                    match |dyn|::allocate_zeroed::<|graph|::Cell>(capacity) {
                         |dyn|::CreateOutcome::Failed -> false,
                         |dyn|::CreateOutcome::Ok { buffer as storage } -> {
                             mutable arena: |dyn|::DynamicBuffer<|graph|::Cell> = move storage;
@@ -119,7 +121,8 @@ public machine prove(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine with_index(
@@ -133,8 +136,9 @@ machine with_index(
     count: u64,
     arena: @mutable |dyn|::DynamicBuffer<|graph|::Cell>
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<|knowledge|::IndexedRow>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |dyn|::allocate_zeroed::<|knowledge|::IndexedRow>(count) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as entries } -> {
             mutable index: |dyn|::DynamicBuffer<|knowledge|::IndexedRow> = move entries;
@@ -152,5 +156,6 @@ machine with_index(
             |dyn|::release::<|knowledge|::IndexedRow>(move index);
             proved
         }
-    }
+    };
+    outcome
 }

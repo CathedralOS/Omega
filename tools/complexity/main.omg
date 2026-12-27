@@ -189,11 +189,16 @@ machine tokenize_command_line(
         let byte_value: u8 = raw[position];
         transition byte_value == 34 {
             true -> finish_token(raw, position + 1, output, token_index),
-            false -> {
+            false -> step_quoted_finish(raw, position, output, token_index, byte_value)
+        }
+
+        machine step_quoted_finish(raw: @[u8], position: u64, output: @mutable ArgumentList, token_index: u64, byte_value: u8)
+        requires position < raw.length && token_index < MAX_TOKENS
+        terminates?
+            requires byte_value != 34 {
                 push_token_byte(output, token_index, byte_value);
                 read_quoted(raw, position + 1, output, token_index)
             }
-        }
     }
 
     machine read_plain(
@@ -221,11 +226,15 @@ machine tokenize_command_line(
         let byte_value: u8 = raw[position];
         transition byte_value == 32 || byte_value == 9 || byte_value == 10 || byte_value == 13 {
             true -> finish_token(raw, position + 1, output, token_index),
-            false -> {
+            false -> step_plain_finish(raw, position, output, token_index, byte_value)
+        }
+
+        machine step_plain_finish(raw: @[u8], position: u64, output: @mutable ArgumentList, token_index: u64, byte_value: u8)
+        requires position < raw.length && token_index < MAX_TOKENS
+        terminates? {
                 push_token_byte(output, token_index, byte_value);
                 read_plain(raw, position + 1, output, token_index)
             }
-        }
     }
 
     machine push_token_byte(
@@ -274,7 +283,7 @@ machine clamped_token_len(
 ) -> u64
     ensures result <= TOKEN_CAP
     terminates? {
-    match token.length <= TOKEN_CAP {
+    transition token.length <= TOKEN_CAP {
         true -> token.length,
         false -> TOKEN_CAP
     }
@@ -390,12 +399,12 @@ machine parse_arguments(
         let sub_token: Token = arguments.items[1];
         let sub_len: u64 = clamped_token_len(@sub_token);
         let subcommand: @[u8] = @sub_token.bytes[0..sub_len];
-        transition |text|::bytes_equal(subcommand, "help") || |text|::bytes_equal(subcommand, "--help") || |text|::bytes_equal(subcommand, "-h") {
+        match |text|::bytes_equal(subcommand, "help") || |text|::bytes_equal(subcommand, "--help") || |text|::bytes_equal(subcommand, "-h") {
             true -> {
                 config.command = CMD_HELP;
             },
             false -> check_list(arguments, subcommand, config)
-        }
+        };
     }
 
     machine check_list(
@@ -405,7 +414,7 @@ machine parse_arguments(
     )
         requires arguments.count > 1
         terminates? {
-        transition |text|::bytes_equal(subcommand, "list") {
+        match |text|::bytes_equal(subcommand, "list") {
             true ->
                 match arguments.count == 2 {
                     true -> {
@@ -416,7 +425,7 @@ machine parse_arguments(
                     }
                 },
             false -> check_compare(arguments, subcommand, config)
-        }
+        };
     }
 
     machine check_compare(
@@ -426,7 +435,7 @@ machine parse_arguments(
     )
         requires arguments.count > 1
         terminates? {
-        transition |text|::bytes_equal(subcommand, "compare") {
+        match |text|::bytes_equal(subcommand, "compare") {
             true -> {
                 config.command = CMD_COMPARE;
                 parse_compare_flags(arguments, 2, config)
@@ -434,7 +443,7 @@ machine parse_arguments(
             false -> {
                 config.command = CMD_ERROR;
             }
-        }
+        };
     }
 
     machine parse_compare_flags(
@@ -459,12 +468,18 @@ machine parse_arguments(
         let flag_token: Token = arguments.items[index];
         let flag_len: u64 = clamped_token_len(@flag_token);
         let flag: @[u8] = @flag_token.bytes[0..flag_len];
-        transition |text|::bytes_equal(flag, "--help") || |text|::bytes_equal(flag, "-h") {
-            true -> {
-                config.command = CMD_HELP;
-            },
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--help") || |text|::bytes_equal(flag, "-h");
+        transition selected_branch {
+            true -> parse_one_flag_finish(arguments, index, config, selected_branch),
             false -> match_value_flag(arguments, index, flag, config)
         }
+
+        machine parse_one_flag_finish(arguments: @ArgumentList, index: u64, config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < arguments.count && index < MAX_TOKENS
+        terminates?
+            requires selected_branch {
+                config.command = CMD_HELP;
+            }
     }
 
     machine match_value_flag(
@@ -476,15 +491,25 @@ machine parse_arguments(
         requires index < arguments.count && index < MAX_TOKENS
         terminates? {
         transition index + 1 < arguments.count && index + 1 < MAX_TOKENS {
-            true -> {
+            true -> match_value_flag_finish(arguments, index, flag, config),
+            false -> match_value_flag_finish_2(arguments, index, config)
+        }
+
+        machine match_value_flag_finish(arguments: @ArgumentList, index: u64, flag: @[u8], config: @mutable CompareConfig)
+        requires index < arguments.count && index < MAX_TOKENS
+        terminates?
+            requires index + 1 < arguments.count && index + 1 < MAX_TOKENS {
                 let value_token: Token = arguments.items[index + 1];
                 let value_len: u64 = clamped_token_len(@value_token);
                 apply_value_flag(arguments, index, flag, @value_token.bytes[0..value_len], config)
-            },
-            false -> {
+            }
+
+        machine match_value_flag_finish_2(arguments: @ArgumentList, index: u64, config: @mutable CompareConfig)
+        requires index < arguments.count && index < MAX_TOKENS
+        terminates?
+            requires !(index + 1 < arguments.count && index + 1 < MAX_TOKENS) {
                 config.command = CMD_ERROR;
             }
-        }
     }
 
     machine apply_value_flag(
@@ -496,19 +521,38 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--target") {
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--target");
+        transition selected_branch {
             true ->
-                match |text|::is_safe_label(value, 64) {
-                    true -> {
-                        config.target_len = copy_into_64(value, @mutable config.target);
-                        parse_compare_flags(arguments, index + 2, config)
-                    },
-                    false -> {
-                        config.command = CMD_ERROR;
-                    }
-                },
+                apply_value_flag_finish(arguments, index, value, config, selected_branch),
             false -> check_limit_flag(arguments, index, flag, value, config)
         }
+
+        machine apply_value_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch { let selected_branch_next: bool8 = |text|::is_safe_label(value, 64);
+            transition selected_branch_next {
+                    true -> apply_value_flag_step_2(arguments, index, value, config, selected_branch, selected_branch_next),
+                    false -> apply_value_flag_step_3(index, config, selected_branch, selected_branch_next)
+                }
+
+            machine apply_value_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires selected_branch_next {
+                        config.target_len = copy_into_64(value, @mutable config.target);
+                        parse_compare_flags(arguments, index + 2, config)
+                    }
+
+            machine apply_value_flag_step_3(index: u64, config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires !(selected_branch_next) {
+                        config.command = CMD_ERROR;
+                    } }
     }
 
     machine check_limit_flag(
@@ -520,21 +564,39 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--analysis-limit") {
-            true -> {
-                let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
-                transition parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
-                    true -> {
-                        config.analysis_limit = parsed.value;
-                        parse_compare_flags(arguments, index + 2, config)
-                    },
-                    false -> {
-                        config.command = CMD_ERROR;
-                    }
-                }
-            },
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--analysis-limit");
+        transition selected_branch {
+            true -> check_limit_flag_finish(arguments, index, value, config, selected_branch),
             false -> check_baseline_rev_flag(arguments, index, flag, value, config)
         }
+
+        machine check_limit_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch {
+                let parsed: |text|::ParsedCount = |text|::parse_u64_decimal(value);
+                transition parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
+                    true -> check_limit_flag_step_2(arguments, index, value, config, selected_branch, parsed),
+                    false -> check_limit_flag_step_3(index, value, config, selected_branch, parsed)
+                }
+
+                machine check_limit_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, parsed: |text|::ParsedCount)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                    requires parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT {
+                        config.analysis_limit = parsed.value;
+                        parse_compare_flags(arguments, index + 2, config)
+                    }
+
+                machine check_limit_flag_step_3(index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, parsed: |text|::ParsedCount)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                    requires !(parsed.valid && parsed.value >= 1 && parsed.value <= MAX_ANALYSIS_LIMIT) {
+                        config.command = CMD_ERROR;
+                    }
+            }
     }
 
     machine check_baseline_rev_flag(
@@ -546,19 +608,38 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--baseline-rev") {
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--baseline-rev");
+        transition selected_branch {
             true ->
-                match |text|::is_safe_label(value, 64) {
-                    true -> {
-                        config.baseline_rev_len = copy_into_64(value, @mutable config.baseline_rev);
-                        parse_compare_flags(arguments, index + 2, config)
-                    },
-                    false -> {
-                        config.command = CMD_ERROR;
-                    }
-                },
+                check_baseline_rev_flag_finish(arguments, index, value, config, selected_branch),
             false -> check_candidate_rev_flag(arguments, index, flag, value, config)
         }
+
+        machine check_baseline_rev_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch { let selected_branch_next: bool8 = |text|::is_safe_label(value, 64);
+            transition selected_branch_next {
+                    true -> check_baseline_rev_flag_step_2(arguments, index, value, config, selected_branch, selected_branch_next),
+                    false -> check_baseline_rev_flag_step_3(index, config, selected_branch, selected_branch_next)
+                }
+
+            machine check_baseline_rev_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires selected_branch_next {
+                        config.baseline_rev_len = copy_into_64(value, @mutable config.baseline_rev);
+                        parse_compare_flags(arguments, index + 2, config)
+                    }
+
+            machine check_baseline_rev_flag_step_3(index: u64, config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires !(selected_branch_next) {
+                        config.command = CMD_ERROR;
+                    } }
     }
 
     machine check_candidate_rev_flag(
@@ -570,19 +651,38 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--candidate-rev") {
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--candidate-rev");
+        transition selected_branch {
             true ->
-                match |text|::is_safe_label(value, 64) {
-                    true -> {
-                        config.candidate_rev_len = copy_into_64(value, @mutable config.candidate_rev);
-                        parse_compare_flags(arguments, index + 2, config)
-                    },
-                    false -> {
-                        config.command = CMD_ERROR;
-                    }
-                },
+                check_candidate_rev_flag_finish(arguments, index, value, config, selected_branch),
             false -> check_out_flag(arguments, index, flag, value, config)
         }
+
+        machine check_candidate_rev_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch { let selected_branch_next: bool8 = |text|::is_safe_label(value, 64);
+            transition selected_branch_next {
+                    true -> check_candidate_rev_flag_step_2(arguments, index, value, config, selected_branch, selected_branch_next),
+                    false -> check_candidate_rev_flag_step_3(index, config, selected_branch, selected_branch_next)
+                }
+
+            machine check_candidate_rev_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires selected_branch_next {
+                        config.candidate_rev_len = copy_into_64(value, @mutable config.candidate_rev);
+                        parse_compare_flags(arguments, index + 2, config)
+                    }
+
+            machine check_candidate_rev_flag_step_3(index: u64, config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires !(selected_branch_next) {
+                        config.command = CMD_ERROR;
+                    } }
     }
 
     machine check_out_flag(
@@ -594,19 +694,38 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--out") {
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--out");
+        transition selected_branch {
             true ->
-                match value.length > 0 && value.length <= 128 && |byte_obs|::no_nul(value) {
-                    true -> {
-                        config.out_dir_len = copy_into_128(value, @mutable config.out_dir);
-                        parse_compare_flags(arguments, index + 2, config)
-                    },
-                    false -> {
-                        config.command = CMD_ERROR;
-                    }
-                },
+                check_out_flag_finish(arguments, index, value, config, selected_branch),
             false -> check_extra_flag(arguments, index, flag, value, config)
         }
+
+        machine check_out_flag_finish(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch { let selected_branch_next: bool8 = value.length > 0 && value.length <= 128 && |byte_obs|::no_nul(value);
+            transition selected_branch_next {
+                    true -> check_out_flag_step_2(arguments, index, value, config, selected_branch, selected_branch_next),
+                    false -> check_out_flag_step_3(index, config, selected_branch, selected_branch_next)
+                }
+
+            machine check_out_flag_step_2(arguments: @ArgumentList, index: u64, value: @[u8], config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires selected_branch_next {
+                        config.out_dir_len = copy_into_128(value, @mutable config.out_dir);
+                        parse_compare_flags(arguments, index + 2, config)
+                    }
+
+            machine check_out_flag_step_3(index: u64, config: @mutable CompareConfig, selected_branch: bool8, selected_branch_next: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires selected_branch
+                requires !(selected_branch_next) {
+                        config.command = CMD_ERROR;
+                    } }
     }
 
     machine check_extra_flag(
@@ -618,12 +737,18 @@ machine parse_arguments(
     )
         requires index < MAX_TOKENS
         terminates? {
-        transition |text|::bytes_equal(flag, "--extra") {
+        let selected_branch: bool8 = |text|::bytes_equal(flag, "--extra");
+        transition selected_branch {
             true -> add_extra_project(arguments, index, value, config),
-            false -> {
+            false -> check_extra_flag_finish(index, config, selected_branch)
+        }
+
+        machine check_extra_flag_finish(index: u64, config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires !(selected_branch) {
                 config.command = CMD_ERROR;
             }
-        }
     }
 
     machine add_extra_project(
@@ -635,12 +760,18 @@ machine parse_arguments(
         requires index < MAX_TOKENS
         terminates? {
         let slot: u64 = config.extra_count;
-        transition slot < MAX_EXTRA_PROJECTS && |text|::is_valid_sample_project(value) {
+        let selected_branch: bool8 = slot < MAX_EXTRA_PROJECTS && |text|::is_valid_sample_project(value);
+        transition selected_branch {
             true -> store_extra_project(arguments, index, value, slot, config),
-            false -> {
+            false -> add_extra_project_finish(index, config, selected_branch)
+        }
+
+        machine add_extra_project_finish(index: u64, config: @mutable CompareConfig, selected_branch: bool8)
+        requires index < MAX_TOKENS
+        terminates?
+            requires !(selected_branch) {
                 config.command = CMD_ERROR;
             }
-        }
     }
 
     machine store_extra_project(
@@ -696,10 +827,11 @@ machine write_file_bytes(
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    transition path.length > 0 && |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match path.length > 0 && |byte_obs|::no_nul(path) {
         true -> blocks? do_write(path, content),
         false -> false
-    }
+    };
+    outcome
 
     machine do_write(
         path: @[u8],
@@ -710,7 +842,7 @@ machine write_file_bytes(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
-        match opened {
+        let outcome: bool8 = match opened {
             |fs|::OpenResult::Ok { file } -> {
                 let wrote_ok: bool8 = match content.length > 0 {
                     true -> blocks? write_all(file, content, 0),
@@ -720,7 +852,8 @@ machine write_file_bytes(
                 wrote_ok
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine write_all(
@@ -748,14 +881,20 @@ machine write_file_bytes(
         reaches |fs_auth|::FilesystemContentWrite
         terminates? {
         let write_result: |fs|::IoResult = blocks? |fs|::Filesystem::write(file, @content[offset..content.length]);
-        match write_result {
+        transition write_result {
             |fs|::IoResult::Ok { count } ->
-                match count > 0 && count <= content.length - offset {
-                    true -> blocks? write_all(file, content, offset + count),
-                    false -> false
-                },
+                blocks? write_step_finish(file, content, offset, count),
             _ -> false
         }
+
+        machine write_step_finish(file: |fs|::File, content: @[u8], offset: u64, count: u64) -> bool8
+        requires offset < content.length
+        blocks?
+        reaches |fs_auth|::FilesystemContentWrite
+        terminates? { transition count > 0 && count <= content.length - offset {
+                    true -> blocks? write_all(file, content, offset + count),
+                    false -> false
+                } }
     }
 }
 
@@ -843,12 +982,12 @@ machine save_entry_artifacts(
         ;
         let exit_ok: bool8 = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.exit_text.bytes[0..exit_len]);
 
-        transition txt_ok && err_ok && exit_ok {
+        match txt_ok && err_ok && exit_ok {
             true -> {},
             false -> {
                 state.write_failed = true;
             }
-        }
+        };
     }
 }
 
@@ -959,7 +1098,7 @@ machine launch_complexity(
     let base_slice: @[u8] = @inputs.baseline_root.bytes[0..inputs.baseline_root.length];
     let cand_slice: @[u8] = @inputs.candidate_root.bytes[0..inputs.candidate_root.length];
 
-    transition use_machine_flag {
+    let outcome: |plaunch|::CapturedRunResult = match use_machine_flag {
         true -> {
             let child_args: [@[u8]; 11] = [
                 "source",
@@ -990,7 +1129,8 @@ machine launch_complexity(
             ];
             blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @child_args[..], 0, stdout_buf, stderr_buf)
         }
-    }
+    };
+    outcome
 }
 
 machine run_compare(
@@ -1039,7 +1179,7 @@ machine run_compare(
     blocks? write_summary_file(config, state);
 
     |console|::Console::write(@state.summary.bytes[0..state.summary.length]);
-    match state.write_failed {
+    transition state.write_failed {
         true -> 1,
         false -> 0
     }
@@ -1051,7 +1191,7 @@ machine run_compare(
         terminates? {
         let base_len: u64 = config.baseline_rev_len;
         let cand_len: u64 = config.candidate_rev_len;
-        transition base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
+        match base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
             true -> {
                 |text|::buffer_push_bytes(summary, "Base analyzer and library ");
                 |text|::buffer_push_bytes(summary, @config.baseline_rev[0..base_len]);
@@ -1060,7 +1200,7 @@ machine run_compare(
                 |text|::buffer_push_bytes(summary, ".\n");
             },
             false -> {}
-        }
+        };
     }
 
     machine append_parameters_line(
@@ -1089,7 +1229,7 @@ machine run_compare(
         let dir_len: u64 = config.out_dir_len;
         let base_len: u64 = config.baseline_rev_len;
         let cand_len: u64 = config.candidate_rev_len;
-        transition dir_len > 0 && dir_len <= 128 && base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
+        match dir_len > 0 && dir_len <= 128 && base_len > 0 && base_len <= 64 && cand_len > 0 && cand_len <= 64 {
             true -> {
                 |text|::path_clear(@mutable state.artifact_path);
                 |text|::path_push_bytes(@mutable state.artifact_path, @config.out_dir[0..dir_len]);
@@ -1113,7 +1253,7 @@ machine run_compare(
                 };
             },
             false -> {}
-        }
+        };
     }
 
     machine write_summary_file(
@@ -1124,7 +1264,7 @@ machine run_compare(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let dir_len: u64 = config.out_dir_len;
-        transition dir_len > 0 && dir_len <= 128 {
+        match dir_len > 0 && dir_len <= 128 {
             true -> {
                 |text|::path_clear(@mutable state.artifact_path);
                 |text|::path_push_bytes(@mutable state.artifact_path, @config.out_dir[0..dir_len]);
@@ -1141,7 +1281,7 @@ machine run_compare(
                 };
             },
             false -> {}
-        }
+        };
     }
 
     machine run_fixed_entries(
@@ -1154,12 +1294,19 @@ machine run_compare(
         reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         transition entry_index < FIXED_ENTRY_COUNT {
-            true -> {
-                blocks? run_one_comparison(config, fixture_project_path(), fixed_entry_name(entry_index), true, 0, state);
-                blocks? run_fixed_entries(config, entry_index + 1, state)
-            },
+            true -> blocks? run_fixed_entries_advance(config, entry_index, state),
             false -> {}
         }
+
+        machine run_fixed_entries_advance(config: @CompareConfig, entry_index: u64, state: @mutable RunnerState)
+        requires entry_index <= FIXED_ENTRY_COUNT
+        blocks?
+        reaches |prog_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        terminates?
+            requires entry_index < FIXED_ENTRY_COUNT {
+                blocks? run_one_comparison(config, fixture_project_path(), fixed_entry_name(entry_index), true, 0, state);
+                blocks? run_fixed_entries(config, entry_index + 1, state)
+            }
     }
 
     machine run_extra_entries(

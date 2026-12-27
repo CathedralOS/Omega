@@ -19,14 +19,14 @@ machine fail_out() -> DfsOut
 machine run_dfs(jobs: @[u64], flag: bool8) -> DfsOut
     ensures result.out_len <= jobs.length
 {
-    match flag {
+    transition flag {
         true -> DfsOut { ok: true, out_len: jobs.length },
         false -> fail_out()
     }
 }
 
 machine parse_u64_step(value: u64, byte: u8) -> u64 {
-    match byte >= 48u8 && byte <= 57u8 {
+    let outcome: u64 = match byte >= 48u8 && byte <= 57u8 {
         false -> 0u64,
         true -> {
             let digit: u64 = (byte - 48u8) as u64;
@@ -41,11 +41,12 @@ machine parse_u64_step(value: u64, byte: u8) -> u64 {
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tier_label(t: Tier) -> @[u8] {
-    match t {
+    transition t {
         Tier::Fast -> "fast",
         Tier::Medium -> "med",
         Tier::Slow -> "slow"
@@ -77,7 +78,7 @@ machine copy_eq(dst: @mutable [u8], src: @[u8]) -> u64
 machine append_subrange(buf: @mutable [u8], chunk: @[u8], cur_len: u64) -> u64 {
     let c_len: u64 = chunk.length;
     let buf_len: u64 = buf.length;
-    match cur_len > buf_len {
+    let outcome: u64 = match cur_len > buf_len {
         true -> 0u64,
         false -> {
             let rem: u64 = buf_len - cur_len;
@@ -89,7 +90,8 @@ machine append_subrange(buf: @mutable [u8], chunk: @[u8], cur_len: u64) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_count(s: @[u64]) -> DfsOut
@@ -107,7 +109,7 @@ machine need_both(a: @[u64], b: @[u64], n: u64) -> u64
 machine check_equal_counts(a: @[u64], b: @[u64]) -> u64 {
     let r1: DfsOut = make_count(a);
     let r2: DfsOut = make_count(b);
-    match r1.out_len != r2.out_len {
+    transition r1.out_len != r2.out_len {
         true -> 0u64,
         _ -> need_both(a, b, r1.out_len)
     }

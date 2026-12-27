@@ -73,8 +73,9 @@ machine needs_synthesis_step(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match index >= items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index >= items.length {
         true -> false,
         false -> {
             let kind: RootItemSynthesisKind = items[index];
@@ -88,7 +89,8 @@ machine needs_synthesis_step(
                 false -> needs_synthesis_step(items, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -110,8 +112,9 @@ machine sub_lower_bound_step(
 ) -> u64
     requires limit <= rows.length && low_index <= limit && remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -127,7 +130,8 @@ machine sub_lower_bound_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_sub_right_step(
@@ -136,15 +140,17 @@ machine shift_sub_right_step(
     cursor: u64
 ) -> u64
     requires position <= cursor && cursor < rows.length
-    terminates by cursor - position {
-    match cursor <= position {
+    terminates by cursor - position
+{
+    let outcome: u64 = match cursor <= position {
         true -> position,
         false -> {
             let prev: u64 = cursor - 1u64;
             rows[cursor] = rows[prev];
             shift_sub_right_step(rows, position, prev)
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -157,12 +163,13 @@ public machine upsert_substitution_entry(
     arg_handle: u32
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     let is_tail_asc: bool8 = match byte_length == 0u64 {
         true -> true,
         false -> rows[byte_length - 1u64].param_hash < param_hash
     };
-    transition is_tail_asc {
+    let outcome: u64 = match is_tail_asc {
         true ->
             match byte_length < rows.length {
                 false -> byte_length,
@@ -204,14 +211,15 @@ public machine upsert_substitution_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine req_key_less(
     left: RequirementKey,
     right: RequirementKey
 ) -> bool8 {
-    match left.trait_id < right.trait_id {
+    let outcome: bool8 = match left.trait_id < right.trait_id {
         true -> true,
         false -> {
             match left.trait_id > right.trait_id {
@@ -219,14 +227,15 @@ machine req_key_less(
                 false -> left.ordinal < right.ordinal
             }
         }
-    }
+    };
+    outcome
 }
 
 machine req_key_equal(
     left: RequirementKey,
     right: RequirementKey
 ) -> bool8 {
-    match left.trait_id == right.trait_id {
+    transition left.trait_id == right.trait_id {
         true -> left.ordinal == right.ordinal,
         false -> false
     }
@@ -236,14 +245,15 @@ machine heapsort_req_keys(
     keys: @mutable [RequirementKey],
     count: u64
 )
-    requires count <= keys.length {
-    transition count <= 1u64 {
+    requires count <= keys.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(keys, count, count / 2u64);
             extract_max_heap(keys, count);
         }
-    }
+    };
 
     machine sift_down_req(
         heap: @mutable [RequirementKey],
@@ -251,9 +261,10 @@ machine heapsort_req_keys(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -268,7 +279,7 @@ machine heapsort_req_keys(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && req_key_less(heap[root_index], heap[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && req_key_less(heap[root_index], heap[largest_child]) {
                     true -> {
                         let saved: RequirementKey = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -278,7 +289,7 @@ machine heapsort_req_keys(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -287,15 +298,16 @@ machine heapsort_req_keys(
         remaining: u64
     )
         requires heap_size <= heap.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_req(heap, heap_size, start_index);
                 build_max_heap(heap, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -303,8 +315,9 @@ machine heapsort_req_keys(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -314,7 +327,7 @@ machine heapsort_req_keys(
                 sift_down_req(heap, last_index, 0u64);
                 extract_max_heap(heap, last_index)
             }
-        }
+        };
     }
 }
 
@@ -326,8 +339,9 @@ machine dedup_sorted_req_keys(
 ) -> u64
     requires end_idx <= keys.length && read_idx <= end_idx && write_idx <= read_idx
     ensures result <= end_idx
-    terminates by end_idx - read_idx {
-    transition read_idx < end_idx {
+    terminates by end_idx - read_idx
+{
+    let outcome: u64 = match read_idx < end_idx {
         false -> write_idx,
         true -> {
             let current: RequirementKey = keys[read_idx];
@@ -343,7 +357,8 @@ machine dedup_sorted_req_keys(
                 false -> dedup_sorted_req_keys(keys, read_idx + 1u64, end_idx, write_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_closure_visited_step(
@@ -351,14 +366,15 @@ machine clear_closure_visited_step(
     index: u64
 )
     requires index <= visited.length
-    terminates by visited.length - index {
-    transition index < visited.length {
+    terminates by visited.length - index
+{
+    match index < visited.length {
         false -> {},
         true -> {
             visited[index] = false;
             clear_closure_visited_step(visited, index + 1u64)
         }
-    }
+    };
 }
 
 data AppendReqsOutcome [copy] {
@@ -377,8 +393,9 @@ machine append_trait_reqs_step(
 ) -> AppendReqsOutcome
     requires ordinal <= req_count && seen_len <= seen.length
     ensures result.seen_len <= seen.length
-    terminates by req_count - ordinal {
-    transition ordinal >= req_count {
+    terminates by req_count - ordinal
+{
+    let outcome: AppendReqsOutcome = match ordinal >= req_count {
         true -> AppendReqsOutcome {
                 seen_len: seen_len,
                 is_strictly_asc: is_asc,
@@ -390,7 +407,7 @@ machine append_trait_reqs_step(
                 false -> 4294967295u32
             };
             let key: RequirementKey = RequirementKey { trait_id: trait_id, ordinal: ord32 };
-            transition seen_len < seen.length {
+            match seen_len < seen.length {
                 true -> {
                     let next_asc: bool8 = match is_asc && seen_len > 0u64 {
                         true -> req_key_less(seen[seen_len - 1u64], key),
@@ -408,7 +425,7 @@ machine append_trait_reqs_step(
                             dedup_sorted_req_keys(seen, 0u64, seen_len, 0u64)
                         }
                     };
-                    transition compacted < seen.length {
+                    match compacted < seen.length {
                         false -> AppendReqsOutcome { seen_len: compacted, is_strictly_asc: true, overflowed: true },
                         true -> {
                             let next_asc: bool8 = match compacted > 0u64 {
@@ -422,7 +439,8 @@ machine append_trait_reqs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushParentsOutcome [copy] {
@@ -442,8 +460,9 @@ machine push_parents_step(
 ) -> PushParentsOutcome
     requires edge_idx <= edge_end && edge_end <= edges.length && stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by edge_end - edge_idx {
-    match edge_idx >= edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: PushParentsOutcome = match edge_idx >= edge_end {
         true -> PushParentsOutcome { stack_len: stack_len, overflowed: overflowed },
         false -> {
             let edge: ParentEdge = edges[edge_idx];
@@ -466,7 +485,8 @@ machine push_parents_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ClosureCollectResult [copy] {
@@ -488,8 +508,9 @@ machine closure_worklist_step(
 ) -> AppendReqsOutcome
     requires stack_len <= stack.length && seen_len <= seen.length
     ensures result.seen_len <= seen.length
-    terminates by budget {
-    match stack_len == 0u64 {
+    terminates by budget
+{
+    let outcome: AppendReqsOutcome = match stack_len == 0u64 {
         true -> AppendReqsOutcome {
                 seen_len: seen_len,
                 is_strictly_asc: is_asc,
@@ -544,7 +565,8 @@ machine closure_worklist_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -560,8 +582,9 @@ public machine collect_requirement_closure_checked(
     visited: @mutable [bool8],
     seen: @mutable [RequirementKey]
 ) -> ClosureCollectResult
-    ensures result.count <= seen.length {
-    match traits.length > 1000000u64 || root_idx >= traits.length || visited.length < traits.length || stack.length == 0u64 {
+    ensures result.count <= seen.length
+{
+    let outcome: ClosureCollectResult = match traits.length > 1000000u64 || root_idx >= traits.length || visited.length < traits.length || stack.length == 0u64 {
         true -> ClosureCollectResult { ok: false, count: 0u64 },
         false -> {
             clear_closure_visited_step(visited, 0u64);
@@ -577,7 +600,8 @@ public machine collect_requirement_closure_checked(
             };
             ClosureCollectResult { ok: !raw.overflowed, count: final_count }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -603,8 +627,9 @@ machine find_unique_req_step(
     matched_ordinal: u32
 ) -> RefinementSelectResult
     requires index <= signature_name_hashes.length
-    terminates by signature_name_hashes.length - index {
-    match index >= signature_name_hashes.length {
+    terminates by signature_name_hashes.length - index
+{
+    let selected_outcome: RefinementSelectResult = match index >= signature_name_hashes.length {
         true -> {
             match match_count == 1u64 {
                 true -> RefinementSelectResult {
@@ -637,7 +662,8 @@ machine find_unique_req_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 /*
@@ -652,7 +678,7 @@ public machine select_refinement_requirement(
     signature_name_hashes: @[u64],
     target_name_hash: u64
 ) -> RefinementSelectResult {
-    match base_type_param_count != supplied_type_arg_count {
+    let selected_outcome: RefinementSelectResult = match base_type_param_count != supplied_type_arg_count {
         true -> RefinementSelectResult {
                 outcome: RefinementSelectOutcome::ArityMismatch,
                 matched_ordinal: 0u32
@@ -666,7 +692,8 @@ public machine select_refinement_requirement(
                 false -> find_unique_req_step(signature_name_hashes, target_name_hash, 0u64, 0u64, 0u32)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 /*
@@ -693,7 +720,7 @@ public machine classify_equality_synthesis(
             }
         }
     };
-    match eligible_shape {
+    let outcome: EqualitySynthesisDecision = match eligible_shape {
         false -> EqualitySynthesisDecision::Skip,
         true -> {
             match sealed_kind {
@@ -702,7 +729,8 @@ public machine classify_equality_synthesis(
                 SealedIntrinsicKind::EqualityEvidence -> EqualitySynthesisDecision::SynthesizeEvidenceEqualsAndLaws
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_impl_param_step(
@@ -710,8 +738,9 @@ machine has_impl_param_step(
     index: u64
 ) -> bool8
     requires index <= roles.length
-    terminates by roles.length - index {
-    match index >= roles.length {
+    terminates by roles.length - index
+{
+    let outcome: bool8 = match index >= roles.length {
         true -> false,
         false -> {
             let role: TypeParamRoleKind = roles[index];
@@ -724,7 +753,8 @@ machine has_impl_param_step(
                 false -> has_impl_param_step(roles, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*

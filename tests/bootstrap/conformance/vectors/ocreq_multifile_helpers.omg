@@ -23,14 +23,15 @@ public machine push_ws_lineage_bytes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_push_byte(move output, 3u8) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_byte(move output, 3u8) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_tag } ->
             match |byte_arena|::buffer_push_slice(move after_tag, workspace_digest) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as after_digest } -> |ocreq|::push_field(move after_digest, member)
             }
-    }
+    };
+    outcome
 }
 
 public machine finish_builder_into_case_list(
@@ -46,7 +47,7 @@ public machine finish_builder_into_case_list(
     crashes? Trap
     crashes? Abort {
     let estimate: u64 = builder.packages_buffer.length +| builder.edges_buffer.length +| 256u64;
-    match |byte_arena|::buffer_open(estimate) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(estimate) {
         |byte_arena|::BufferOpenOutcome::Failed -> {
             |ocreq|::ocreq_multi_builder_close(move builder);
             |case_table|::OcreqCaseListStepOutcome::Failed { list: move list }
@@ -86,7 +87,8 @@ public machine finish_builder_into_case_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine push_single_named_app_case(
@@ -104,7 +106,7 @@ public machine push_single_named_app_case(
     crashes? Abort {
     mutable digest_11: [u8; 32];
     fill_ws_11(@mutable digest_11);
-    match |byte_arena|::buffer_open(64u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match push_ws_lineage_bytes(move lin_init, @digest_11[..], member_name) {
@@ -146,7 +148,8 @@ public machine push_single_named_app_case(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_anonymous_root_case_with_build(
@@ -165,7 +168,7 @@ public machine push_anonymous_root_case_with_build(
     mutable default_d: [u8; 32];
     |ocreq|::fill_repeated_32(@mutable core_c, 67u8);
     |ocreq|::fill_repeated_32(@mutable default_d, 68u8);
-    match |ocreq|::ocreq_multi_builder_open() {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |ocreq|::ocreq_multi_builder_open() {
         |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as init_builder } ->
             match |ocreq|::ocreq_multi_builder_add_package(
@@ -191,7 +194,8 @@ public machine push_anonymous_root_case_with_build(
                 |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
                     finish_builder_into_case_list(move list, label, move ready, 0u32, 2u32, has_expected, expected_exit)
             }
-    }
+    };
+    outcome
 }
 
 public machine push_anonymous_root_case(
@@ -235,7 +239,7 @@ public machine push_pkg_with_anon_root_case(
     fill_ws_11(@mutable digest_11);
     |ocreq|::fill_repeated_32(@mutable core_c, 67u8);
     |ocreq|::fill_repeated_32(@mutable default_d, 68u8);
-    match |byte_arena|::buffer_open(64u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match push_ws_lineage_bytes(move lin_init, @digest_11[..], pkg_member) {
@@ -310,7 +314,8 @@ public machine push_pkg_with_anon_root_case(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_edges_and_finish(
         list: |case_table|::OcreqCaseList,
@@ -327,7 +332,7 @@ public machine push_pkg_with_anon_root_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match edge_count >= 1u32 {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 1u32 {
             false -> step_second_edge(move list, label, move builder, edge_count, second_edge_scope, second_edge_alias, has_expected, expected_exit),
             true ->
                 match |ocreq|::ocreq_multi_builder_add_edge(move builder, 1u32, first_edge_scope, first_edge_alias, 0u32) {
@@ -338,7 +343,8 @@ public machine push_pkg_with_anon_root_case(
                     |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
                         step_second_edge(move list, label, move builder1, edge_count, second_edge_scope, second_edge_alias, has_expected, expected_exit)
                 }
-        }
+        };
+        outcome
 
         machine step_second_edge(
             list: |case_table|::OcreqCaseList,
@@ -353,7 +359,7 @@ public machine push_pkg_with_anon_root_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match edge_count >= 2u32 {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 2u32 {
                 false -> finish_builder_into_case_list(move list, label, move builder1, 1u32, 2u32, has_expected, expected_exit),
                 true ->
                     match |ocreq|::ocreq_multi_builder_add_edge(move builder1, 1u32, second_edge_scope, second_edge_alias, 0u32) {
@@ -364,7 +370,8 @@ public machine push_pkg_with_anon_root_case(
                         |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
                             finish_builder_into_case_list(move list, label, move ready, 1u32, 2u32, has_expected, expected_exit)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -377,7 +384,7 @@ public machine replace_all_into_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
+    let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
             match |byte_arena|::buffer_replace_all(original, needle, replacement, move init_buffer) {
@@ -387,7 +394,8 @@ public machine replace_all_into_buffer(
                 },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as done_buffer } -> |byte_arena|::BufferOpenOutcome::Ok { buffer: move done_buffer }
             }
-    }
+    };
+    outcome
 }
 
 public machine replace_first_into_buffer(
@@ -398,7 +406,7 @@ public machine replace_first_into_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
+    let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
             match |byte_arena|::buffer_replace_first(original, needle, replacement, move init_buffer) {
@@ -408,7 +416,8 @@ public machine replace_first_into_buffer(
                 },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as done_buffer } -> |byte_arena|::BufferOpenOutcome::Ok { buffer: move done_buffer }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_indexed_padding(
@@ -417,7 +426,7 @@ public machine push_indexed_padding(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_open(original.length +| 32768u64 +| 16u64) {
+    let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(original.length +| 32768u64 +| 16u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
             match |byte_arena|::buffer_push_slice(move init_buffer, original) {
@@ -434,7 +443,8 @@ public machine push_indexed_padding(
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as done_buffer } -> |byte_arena|::BufferOpenOutcome::Ok { buffer: move done_buffer }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_two_pkg_sorted_case(
@@ -463,7 +473,7 @@ public machine push_two_pkg_sorted_case(
     mutable app_key: [u8; 32];
     mutable sup_key: [u8; 32];
     let ok: bool8 = |ocreq|::blake3_package_key("app", app_lineage, @mutable app_key) && |ocreq|::blake3_package_key(sup_name, sup_lineage, @mutable sup_key);
-    transition ok {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match ok {
         false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         true -> {
             let app_first: bool8 = |ocreq|::compare_digest_32(@app_key[..], @sup_key[..]) <= 0i32;
@@ -588,7 +598,8 @@ public machine push_two_pkg_sorted_case(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine add_edges_and_emit(
         list: |case_table|::OcreqCaseList,
@@ -607,7 +618,7 @@ public machine push_two_pkg_sorted_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match edge_count >= 1u32 {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 1u32 {
             false -> step_two(move list, label, move builder, root_index, sup_index, edge_count, second_scope, second_alias, has_expected, expected_exit),
             true ->
                 match |ocreq|::ocreq_multi_builder_add_edge(move builder, root_index, first_scope, first_alias, sup_index) {
@@ -618,7 +629,8 @@ public machine push_two_pkg_sorted_case(
                     |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as builder1 } ->
                         step_two(move list, label, move builder1, root_index, sup_index, edge_count, second_scope, second_alias, has_expected, expected_exit)
                 }
-        }
+        };
+        outcome
 
         machine step_two(
             list: |case_table|::OcreqCaseList,
@@ -635,7 +647,7 @@ public machine push_two_pkg_sorted_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match edge_count >= 2u32 {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match edge_count >= 2u32 {
                 false -> finish_builder_into_case_list(move list, label, move builder1, root_index, 2u32, has_expected, expected_exit),
                 true ->
                     match |ocreq|::ocreq_multi_builder_add_edge(move builder1, root_index, second_scope, second_alias, sup_index) {
@@ -646,7 +658,8 @@ public machine push_two_pkg_sorted_case(
                         |ocreq|::OcreqMultiBuilderStepOutcome::Ok { builder as ready } ->
                             finish_builder_into_case_list(move list, label, move ready, root_index, 2u32, has_expected, expected_exit)
                     }
-            }
+            };
+            outcome
         }
     }
 }

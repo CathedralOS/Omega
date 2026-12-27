@@ -76,8 +76,9 @@ machine walk_thread_copy_chain_loop(
     cur_reg: u64
 ) -> u64
     requires scan <= insts.length
-    terminates by scan {
-    match scan == 0u64 {
+    terminates by scan
+{
+    let outcome: u64 = match scan == 0u64 {
         true -> 0u64,
         false -> {
             let prev_idx: u64 = scan - 1u64;
@@ -89,7 +90,8 @@ machine walk_thread_copy_chain_loop(
                 false -> scan
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_thread_reg_loop(
@@ -99,8 +101,9 @@ machine resolve_thread_reg_loop(
     cur_reg: u64
 ) -> u64
     requires scan <= insts.length
-    terminates by scan {
-    match scan == 0u64 {
+    terminates by scan
+{
+    let outcome: u64 = match scan == 0u64 {
         true -> cur_reg,
         false -> {
             let prev_idx: u64 = scan - 1u64;
@@ -112,7 +115,8 @@ machine resolve_thread_reg_loop(
                 false -> cur_reg
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine thread_boolean_join_predecessor(
@@ -125,10 +129,11 @@ public machine thread_boolean_join_predecessor(
     join_when_false: u64,
     join_pred_count: u64
 ) -> ThreadResult
-    requires byte_length <= insts.length {
+    requires byte_length <= insts.length
+{
     let after_copies: u64 = walk_thread_copy_chain_loop(insts, uses, byte_length, arg_reg);
     let mat_reg: u64 = resolve_thread_reg_loop(insts, uses, byte_length, arg_reg);
-    match after_copies == 0u64 || after_copies > byte_length {
+    let outcome: ThreadResult = match after_copies == 0u64 || after_copies > byte_length {
         true -> ThreadResult {
                 threaded: false,
                 new_len: byte_length,
@@ -162,7 +167,8 @@ public machine thread_boolean_join_predecessor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ChainWalk [copy] {
@@ -185,8 +191,9 @@ machine walk_fuse_copy_chain_loop(
     requires scan <= insts.length
     requires copy_count <= insts.length - scan
     requires dead_copies <= copy_count
-    terminates by scan {
-    match scan == 0u64 {
+    terminates by scan
+{
+    let outcome: ChainWalk = match scan == 0u64 {
         true -> ChainWalk {
                 scan: 0u64,
                 cur_reg: cur_reg,
@@ -215,13 +222,14 @@ machine walk_fuse_copy_chain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invert_branch_kind(
     kind: u64
 ) -> u64 {
-    match kind == TERM_COND_ZERO {
+    let outcome: u64 = match kind == TERM_COND_ZERO {
         true -> TERM_COND_NONZERO,
         false ->
             match kind == TERM_COND_NONZERO {
@@ -240,7 +248,8 @@ machine invert_branch_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine no_fuse(
@@ -271,9 +280,10 @@ public machine fuse_materialized_boolean_branch(
     when_false: u64,
     max_settlement_idx: u64
 ) -> FuseResult
-    requires byte_length <= insts.length {
+    requires byte_length <= insts.length
+{
     let is_zero_or_nz: bool8 = term_kind == TERM_COND_NONZERO || term_kind == TERM_COND_ZERO;
-    match !both_semantic || !is_zero_or_nz || byte_length == 0u64 {
+    let outcome: FuseResult = match !both_semantic || !is_zero_or_nz || byte_length == 0u64 {
         true -> no_fuse(byte_length, term_kind, when_true, when_false),
         false -> {
             let cmp_zero_idx: u64 = byte_length - 1u64;
@@ -428,5 +438,6 @@ public machine fuse_materialized_boolean_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -47,14 +47,15 @@ machine clear_inputs(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         true -> {
             rows[index] = FieldRange { .. };
             clear_inputs(rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine reset_registers(
@@ -72,7 +73,7 @@ machine reset_registers(
         false -> {
             |direct_probe|::direct_probe_u64_u32_clear(@mutable map.header, slots);
         }
-    }
+    };
 }
 
 machine lookup(
@@ -81,7 +82,7 @@ machine lookup(
     id: u64
 ) -> u64 {
     let found: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, slots, id);
-    match found.found {
+    transition found.found {
         true -> found.value as u64,
         false -> 0u64
     }
@@ -94,18 +95,18 @@ machine bind(
     previous: u64
 ) -> u64 {
     let count: u64 = map.count;
-    transition id == 0u64 || previous > count || (previous == 0u64 && count >= |ir|::MAX_ABSTRACT_VREGS - 1u64) {
+    let outcome: u64 = match id == 0u64 || previous > count || (previous == 0u64 && count >= |ir|::MAX_ABSTRACT_VREGS - 1u64) {
         true -> 0u64,
         false -> {
             let existing: |direct_probe|::DirectProbeLookupU32 = |direct_probe|::direct_probe_u64_u32_get(@map.header, @slots[..], id);
-            transition existing.found {
+            match existing.found {
                 true -> 0u64,
                 false -> {
                     let register: u64 = match previous != 0u64 {
                         true -> previous,
                         false -> count + 1u64
                     };
-                    transition register > 4294967295u64 {
+                    match register > 4294967295u64 {
                         true -> 0u64,
                         false -> {
                             let inserted: |direct_probe|::DirectProbeInsertU32 = |direct_probe|::direct_probe_u64_u32_insert(
@@ -114,7 +115,7 @@ machine bind(
                                 id,
                                 register as u32
                             );
-                            transition inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
+                            match inserted.status != |direct_probe|::DIRECT_PROBE_OK || inserted.replaced {
                                 true -> 0u64,
                                 false -> {
                                     match previous == 0u64 {
@@ -131,7 +132,8 @@ machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Forward fields by value only when the callee can observe neither
@@ -146,10 +148,11 @@ public machine by_address(
 public machine width(
     row: |inputs|::Input
 ) -> u64 {
-    match by_address(row) {
+    let outcome: u64 = match by_address(row) {
         true -> 1,
         false -> row.count
-    }
+    };
+    outcome
 }
 
 public machine arity(
@@ -166,15 +169,17 @@ public machine arity(
         remaining: u64,
         total: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 -> total,
             slot >= records.count || slot >= record_rows.length -> 18446744073709551615u64,
             _ -> {
                 let row: |inputs|::Input = record_rows[slot];
                 count(records, record_rows, slot + 1, remaining - 1, total +| width(row))
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -189,14 +194,15 @@ machine record_parameters(
     remaining: u64,
     first: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> first == map.count,
         slot >= rows.count || slot >= record_rows.length -> false,
         _ -> {
             let row: |inputs|::Input = record_rows[slot];
             let end: u64 = first +| width(row);
-            transition {
+            match {
                 row.place == 0 || row.place > map.inputs.length || end > map.count -> false,
                 _ -> {
                     match !by_address(row) {
@@ -209,7 +215,8 @@ machine record_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine input_register(
@@ -217,7 +224,7 @@ machine input_register(
     slots: @[|direct_probe|::DirectProbeSlotU64U32],
     operation: |body|::ScalarOperation
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         operation.left == 0 || operation.left > map.inputs.length -> 0,
         _ -> {
             let range: FieldRange = map.inputs[operation.left - 1];
@@ -226,7 +233,8 @@ machine input_register(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Scan all stores and mutable borrows before compaction. A field
@@ -242,8 +250,9 @@ machine mark_writes(
     index: u64
 )
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    match index < ops.length {
         false -> {},
         true -> {
             match ops[index].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
@@ -262,7 +271,7 @@ machine mark_writes(
             invalidate_inputs(map, slots, records, record_rows, span.first as u64, span.count as u64);
             mark_writes(map, slots, records, record_rows, ops, index + 1)
         }
-    }
+    };
 }
 
 machine invalidate_inputs(
@@ -273,8 +282,9 @@ machine invalidate_inputs(
     slot: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining != 0 && slot < records.count && slot < record_rows.length {
+    terminates by remaining
+{
+    match remaining != 0 && slot < records.count && slot < record_rows.length {
         false -> {},
         true -> {
             let row: |inputs|::Input = record_rows[slot];
@@ -286,7 +296,7 @@ machine invalidate_inputs(
             };
             invalidate_inputs(map, slots, records, record_rows, slot + 1, remaining - 1)
         }
-    }
+    };
 }
 
 machine unchanged_register(
@@ -309,18 +319,20 @@ machine parameters(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true -> {
             let register: u64 = bind(map, slots, values[index].id, 0);
             values[index].id = register;
-            transition register != 0 {
+            match register != 0 {
                 true -> parameters(map, slots, values, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_parameters(
@@ -331,21 +343,23 @@ machine block_parameters(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         index >= block_rows.length -> false,
         _ -> {
             let row: |body|::ScalarBlock = block_rows[index];
             let start: u64 = row.first_param;
             let count: u64 = row.param_count;
-            transition {
+            match {
                 start > block_params.length || count > block_params.length - start -> false,
                 !parameters(map, slots, @mutable block_params[start..start + count], 0) -> false,
                 _ -> block_parameters(map, slots, block_rows, block_params, index + 1, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_const_slots(
@@ -353,21 +367,22 @@ machine clear_const_slots(
     slot_index: u64
 )
     requires slot_index <= const_slots.length
-    terminates by const_slots.length - slot_index {
-    transition slot_index < const_slots.length {
+    terminates by const_slots.length - slot_index
+{
+    match slot_index < const_slots.length {
         false -> {},
         true -> {
             const_slots[slot_index].epoch = 0u32;
             clear_const_slots(const_slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine advance_const_epoch(
     map: @mutable Registers,
     const_slots: @mutable [IntegerConstSlot]
 ) -> u32 {
-    match map.const_epoch >= 4294967294u32 {
+    let outcome: u32 = match map.const_epoch >= 4294967294u32 {
         true -> {
             clear_const_slots(const_slots, 0u64);
             map.const_epoch = 1u32;
@@ -377,7 +392,8 @@ machine advance_const_epoch(
             map.const_epoch = map.const_epoch + 1u32;
             map.const_epoch
         }
-    }
+    };
+    outcome
 }
 
 machine hash_integer_constant(
@@ -404,18 +420,20 @@ machine lookup_prior_integer_fast(
     remaining_probes: u64
 ) -> u64
     requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> 0u64,
         false -> {
             let slot: IntegerConstSlot = const_slots[probe_index];
-            transition {
+            match {
                 slot.epoch != epoch -> 0u64,
                 const_slot_matches(slot, value) -> slot.reg as u64,
                 _ -> lookup_prior_integer_fast(const_slots, epoch, value, (probe_index + 1u64) & (INTEGER_CONST_PROBE_SLOTS - 1u64), remaining_probes - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_prior_integer_fast(
@@ -427,12 +445,13 @@ machine insert_prior_integer_fast(
     remaining_probes: u64
 ) -> bool8
     requires const_slots.length == INTEGER_CONST_PROBE_SLOTS && probe_index < INTEGER_CONST_PROBE_SLOTS
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 || reg > 4294967295u64 {
+    terminates by remaining_probes
+{
+    let outcome: bool8 = match remaining_probes == 0u64 || reg > 4294967295u64 {
         true -> false,
         false -> {
             let slot: IntegerConstSlot = const_slots[probe_index];
-            transition {
+            match {
                 slot.epoch != epoch -> {
                     const_slots[probe_index] = IntegerConstSlot {
                         epoch: epoch,
@@ -455,7 +474,8 @@ machine insert_prior_integer_fast(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Equal integer constants in one block have the same type, bits and
@@ -467,8 +487,9 @@ machine prior_integer(
     index: u64
 ) -> u64
     requires index <= earlier.length
-    terminates by earlier.length - index {
-    transition {
+    terminates by earlier.length - index
+{
+    let outcome: u64 = match {
         index == earlier.length -> 0,
         _ -> {
             let row: |body|::ScalarOperation = earlier[index];
@@ -478,7 +499,8 @@ machine prior_integer(
                 false -> prior_integer(earlier, value, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compact inside the original span. Type lookup still walks the complete
@@ -497,8 +519,9 @@ machine block_results(
     kept: u64
 ) -> u64
     requires kept <= index, index <= ops.length
-    terminates by ops.length - index {
-    transition {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match {
         index >= ops.length -> kept,
         // All uses were resolved to checked calls during inspection.
         // Descriptor values have no remaining register representation.
@@ -541,7 +564,7 @@ machine block_results(
                 record || wire == 0 -> 0,
                 _ -> bind(map, slots, wire, previous)
             };
-            transition {
+            match {
                 (wire != 0 || record) && register == 0 -> 18446744073709551615u64,
                 previous != 0 -> {
                     ops[index] = |body|::ScalarOperation { .. };
@@ -582,7 +605,8 @@ machine block_results(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine results(
@@ -599,12 +623,13 @@ machine results(
     requires index <=
     blocks.length, first <= ops.length
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> first == ops.length,
         true -> {
             let count: u64 = blocks[index].op_count;
-            transition {
+            match {
                 blocks[index].first_op != first || count > ops.length - first -> false,
                 _ -> {
                     let block_epoch: u32 = match const_slots.length == INTEGER_CONST_PROBE_SLOTS {
@@ -625,14 +650,15 @@ machine results(
                         0
                     );
                     blocks[index].op_count = kept;
-                    transition kept <= count {
+                    match kept <= count {
                         false -> false,
                         true -> results(map, slots, const_slots, record_results, rr_rows, blocks, ops, index + 1, first + count)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine optional_operand(
@@ -640,7 +666,7 @@ machine optional_operand(
     slots: @[|direct_probe|::DirectProbeSlotU64U32],
     value: u64
 ) -> u64 {
-    match value == 0 {
+    transition value == 0 {
         true -> 0,
         false -> lookup(map, slots, value)
     }
@@ -657,8 +683,9 @@ machine operands(
     entry_index: u64
 ) -> bool8
     requires entry_index <= ops.length
-    terminates by ops.length - entry_index {
-    transition entry_index < ops.length {
+    terminates by ops.length - entry_index
+{
+    let outcome: bool8 = match entry_index < ops.length {
         false -> arguments(map, slots, args, 0),
         true -> {
             let operation: |body|::ScalarOperation = ops[entry_index];
@@ -698,7 +725,7 @@ machine operands(
             let start: u64 = operation.argument_start -| base;
             let limit: u64 = start +| operation.argument_count;
             let kept: u64 = limit -| 1;
-            transition {
+            match {
                 !rt_ok || (old_end != 0 && end == 0) || (old_meas != 0 && measurement == 0) || (old_val != 0 && index == 0) || (old_outer_val != 0 && outer_index == 0) || (use_left && left == 0) || (use_right && right == 0) ->
                     false,
                 operation.callable_argument == 0 -> operands(map, slots, runtime_indices, rt_rows, ops, args, base, entry_index + 1),
@@ -710,22 +737,24 @@ machine operands(
                     shift(@mutable args[start..limit], operation.callable_argument);
                     ops[entry_index].argument_count = operation.argument_count -| 1;
                     ops[entry_index].callable_argument = 0;
-                    transition arguments(map, slots, @mutable args[..kept], 0) {
+                    match arguments(map, slots, @mutable args[..kept], 0) {
                         false -> false,
                         true -> operands(map, slots, runtime_indices, rt_rows, ops, @mutable args[limit..], base +| limit, entry_index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift(
         values: @mutable [u64],
         position: u64
     )
         requires position <= values.length
-        terminates by values.length - position {
-        transition {
+        terminates by values.length - position
+    {
+        match {
             position == 0 -> {},
             position == values.length -> {
                 values[position - 1] = 0;
@@ -734,7 +763,7 @@ machine operands(
                 values[position - 1] = values[position];
                 shift(values, position + 1)
             }
-        }
+        };
     }
 }
 
@@ -746,7 +775,7 @@ machine runtime_parameters(
     params: @mutable [|body|::ScalarValue],
     position: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         position == 0 -> parameters(map, slots, params, 0),
         position > params.length || params[position - 1].scalar_type.contract_id == 0 -> false,
         _ -> {
@@ -754,21 +783,23 @@ machine runtime_parameters(
             shift(params, position);
             parameters(map, slots, @mutable params[..count], 0)
         }
-    }
+    };
+    outcome
 
     machine shift(
         params: @mutable [|body|::ScalarValue],
         index: u64
     )
         requires index <= params.length
-        terminates by params.length - index {
-        transition index > 0 && index < params.length {
+        terminates by params.length - index
+    {
+        match index > 0 && index < params.length {
             false -> {},
             true -> {
                 params[index - 1] = params[index];
                 shift(params, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -781,18 +812,20 @@ machine arguments(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true -> {
             let register: u64 = lookup(map, slots, values[index]);
             values[index] = register;
-            transition register != 0 {
+            match register != 0 {
                 true -> arguments(map, slots, values, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exits(
@@ -802,8 +835,9 @@ machine exits(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         index >= block_rows.length -> false,
         _ -> {
@@ -835,12 +869,13 @@ machine exits(
                 |body|::ScalarExit::StructuralCase { .. } -> true,
                 |body|::ScalarExit::Crash { .. } -> true
             };
-            transition ok {
+            match ok {
                 true -> exits(map, slots, block_rows, index + 1, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Consume only the decoder-owned scratch rows. On failure the caller must
@@ -868,13 +903,13 @@ public machine compact_with_scratch(
 ) -> u64 {
     // Incoming record fields have registers but no wire ValueIds.
     reset_registers(map, slots, arity(@blocks.records, record_rows, records));
-    transition {
+    let outcome: u64 = match {
         map.count > |ir|::MAX_ABSTRACT_CALL_ARGS -> 0,
         !record_parameters(map, slots, @blocks.records, record_rows, records.first as u64, records.count as u64, 0) -> 0,
         first > block_rows.length || count > block_rows.length - first || !runtime_parameters(map, slots, params, callable_parameter) -> 0,
         _ -> {
             mark_writes(map, slots, @blocks.records, record_rows, @ops[..], 0);
-            transition {
+            match {
                 !block_parameters(map, slots, @block_rows[..], block_params, first, count) -> 0,
                 !results(map, slots, const_slots, @blocks.record_results, rr_rows, @mutable block_rows[first..first + count], ops, 0, 0) -> 0,
                 !operands(map, @slots[..], @mutable blocks.runtime_indices, rt_rows, ops, args, first_argument, 0) || !exits(map, @slots[..], block_rows, first, count) ->
@@ -883,7 +918,8 @@ public machine compact_with_scratch(
                 _ -> map.count + 1
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compact_with_registers(

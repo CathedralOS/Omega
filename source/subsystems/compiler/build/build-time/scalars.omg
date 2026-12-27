@@ -63,14 +63,15 @@ public machine validate_scope_preconditions(
 ) -> u8 {
     let bad_address_model: bool8 = address_model.present && (!has_deployment || address_model.target_hash != deployment_target_hash || !address_model.is_address_carrier
         || address_model.semantics_version == 0u32);
-    match bad_address_model {
+    let outcome: u8 = match bad_address_model {
         true -> SCALAR_ERR_ADDRESS_MODEL_MISMATCH,
         false ->
             match has_import_realizations && !has_deployment {
                 true -> SCALAR_ERR_IMPORTS_REQUIRE_DEPLOYMENT,
                 false -> SCALAR_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demand.rs::discover` provider, import-realization, and external-completion gates.
@@ -79,7 +80,7 @@ public machine check_entry_supply_requirements(
     unrealized_import_count: u64,
     external_completion_count: u64
 ) -> u8 {
-    match missing_provider_count > 0u64 {
+    let outcome: u8 = match missing_provider_count > 0u64 {
         true -> SCALAR_ERR_MISSING_PROVIDERS,
         false ->
             match unrealized_import_count > 0u64 {
@@ -90,7 +91,8 @@ public machine check_entry_supply_requirements(
                         false -> SCALAR_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demand.rs::retain_entry_results` decision for one observed `EntryResult`.
@@ -101,7 +103,7 @@ public machine classify_retained_entry_result(
     result_already_present: bool8,
     extends_completed_application: bool8
 ) -> u8 {
-    match !job_is_entry || !machine_matches {
+    let outcome: u8 = match !job_is_entry || !machine_matches {
         true -> RETAIN_ERR_WRONG_ROOT,
         false ->
             match !has_observed_value || result_already_present {
@@ -112,21 +114,23 @@ public machine classify_retained_entry_result(
                         false -> RETAIN_ERR_UNOBSERVED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalars.rs::evaluate_scope` per-job action decision (skip cached vs layout vs entry).
 public machine job_execution_action(
     job: |dm|::Job
 ) -> u8 {
-    match job.already_observed && !job.additional_results {
+    let outcome: u8 = match job.already_observed && !job.additional_results {
         true -> JOB_ACTION_SKIP,
         false ->
             match job.is_entry {
                 true -> JOB_ACTION_ENTRY,
                 false -> JOB_ACTION_LAYOUT
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalars.rs::evaluate_scope` topological scheduling and execution-action counting.
@@ -140,7 +144,7 @@ public machine plan_scope_execution(
     order_output: @mutable [u64],
     actions_output: @mutable [u8]
 ) -> ScalarScheduleResult {
-    match actions_output.length < jobs.length {
+    let outcome: ScalarScheduleResult = match actions_output.length < jobs.length {
         true -> ScalarScheduleResult {
                 status: SCALAR_ERR_ORDER_FAILED,
                 order_status: |dm|::ORDER_SCRATCH_TOO_SMALL,
@@ -168,7 +172,8 @@ public machine plan_scope_execution(
                 false -> tally(jobs, @order_output[0u64..order.count], actions_output, 0u64, 0u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine tally(
         jobs: @[|dm|::Job],
@@ -185,8 +190,9 @@ public machine plan_scope_execution(
         requires entries <= order_index
         requires layouts <= order_index
         requires skipped <= order_index
-        terminates by order.length - order_index {
-        transition order_index < order.length {
+        terminates by order.length - order_index
+    {
+        let outcome: ScalarScheduleResult = match order_index < order.length {
             true -> {
                 let job_index: u64 = order[order_index];
                 match job_index >= jobs.length {
@@ -218,7 +224,8 @@ public machine plan_scope_execution(
                     executed_layouts: layouts,
                     skipped_cached: skipped
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -228,7 +235,7 @@ public machine select_entry_work_budget(
     sponsor_remaining: u64,
     ceiling: u64
 ) -> MeterBudgetPlan {
-    match has_sponsor {
+    let outcome: MeterBudgetPlan = match has_sponsor {
         false -> MeterBudgetPlan {
                 ok: true,
                 status: SCALAR_OK,
@@ -256,7 +263,8 @@ public machine select_entry_work_budget(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Validates an entry execution receipt's work charge against `PURE_PSI_WORK_BUDGET`.

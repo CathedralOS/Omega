@@ -43,7 +43,8 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
-    reaches none {
+    reaches none
+{
     |cb|::u32_from_le_bytes(buffer[offset], buffer[offset + 1u64], buffer[offset + 2u64], buffer[offset + 3u64])
 }
 
@@ -52,7 +53,8 @@ machine read_le_u64(
     offset: u64
 ) -> u64
     requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
-    reaches none {
+    reaches none
+{
     |cb|::u64_from_le_bytes(
         buffer[offset],
         buffer[offset + 1u64],
@@ -71,7 +73,8 @@ machine put_le_u32(
     value: u32
 )
     requires destination.length >= 4u64 && offset <= destination.length - 4u64
-    reaches none {
+    reaches none
+{
     let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
     destination[offset] = bytes[0];
     destination[offset + 1u64] = bytes[1];
@@ -85,7 +88,8 @@ machine put_le_u64(
     value: u64
 )
     requires destination.length >= 8u64 && offset <= destination.length - 8u64
-    reaches none {
+    reaches none
+{
     let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
     destination[offset] = bytes[0];
     destination[offset + 1u64] = bytes[1];
@@ -106,8 +110,9 @@ public machine validate_call_site(
     reloc_offset: u64,
     byte_width: u64
 ) -> CallSiteResult
-    reaches none {
-    match byte_width != 4u64 || text.length < 4u64 || reloc_offset > text.length - 4u64 {
+    reaches none
+{
+    let outcome: CallSiteResult = match byte_width != 4u64 || text.length < 4u64 || reloc_offset > text.length - 4u64 {
         true -> CallSiteResult {
                 status: RELOC_ERR_INVALID,
                 instruction_offset: 0u64,
@@ -162,7 +167,8 @@ public machine validate_call_site(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validates an 8-byte-aligned general dynamic relocation slot in `.data`.
@@ -172,8 +178,9 @@ public machine validate_general_slot(
     offset: u64,
     byte_width: u64
 ) -> u8
-    reaches none {
-    match byte_width != 8u64 || (offset & 7u64) != 0u64 || data_len < 8u64 || offset > data_len - 8u64 {
+    reaches none
+{
+    transition byte_width != 8u64 || (offset & 7u64) != 0u64 || data_len < 8u64 || offset > data_len - 8u64 {
         true -> RELOC_ERR_INVALID,
         false -> RELOC_OK
     }
@@ -186,7 +193,8 @@ public machine encode_rela_table(
     entries: @[ElfRelaEntry]
 ) -> |cb|::WriteResult
     requires position <= out.length
-    reaches none {
+    reaches none
+{
     loop (out, position, entries, 0u64)
 
     machine loop(
@@ -197,8 +205,9 @@ public machine encode_rela_table(
     ) -> |cb|::WriteResult
         requires position <= out.length && index <= entries.length
         reaches none
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: |cb|::WriteResult = match index < entries.length {
             false -> |cb|::WriteResult { ok: true, next_pos: position },
             true ->
                 match out.length < 24u64 || position > out.length - 24u64 {
@@ -220,7 +229,8 @@ public machine encode_rela_table(
                         loop (out, position + 24u64, entries, index + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -234,8 +244,9 @@ public machine apply_elf_fixup(
     source_address: u64,
     target_address: u64
 ) -> u8
-    reaches none {
-    match kind == FIXUP_ABSOLUTE64 {
+    reaches none
+{
+    let outcome: u8 = match kind == FIXUP_ABSOLUTE64 {
         true ->
             match buffer.length < 8u64 || offset > buffer.length - 8u64 {
                 true -> RELOC_ERR_INVALID,
@@ -276,7 +287,8 @@ public machine apply_elf_fixup(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine patch_word32(
         buffer: @mutable [u8],
@@ -288,8 +300,9 @@ public machine apply_elf_fixup(
         target_address: u64
     ) -> u8
         requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
-        reaches none {
-        match kind {
+        reaches none
+    {
+        let outcome: u8 = match kind {
             0u8 ->
                 match source_address > 18446744073709551611u64 {
                     true -> RELOC_ERR_RANGE,
@@ -410,7 +423,8 @@ public machine apply_elf_fixup(
                         }
                 },
             _ -> RELOC_ERR_INVALID
-        }
+        };
+        outcome
     }
 }
 
@@ -485,7 +499,8 @@ public data DynamicTargetAddresses [copy] {
 public machine check_call_sites_non_overlapping(
     sorted_sites: @[DirectCallSiteSpan]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan_sites(sorted_sites, 0u64, false, 0u64)
 
     machine scan_sites(
@@ -496,8 +511,9 @@ public machine check_call_sites_non_overlapping(
     ) -> u8
         requires site_index <= sorted_sites.length
         reaches none
-        terminates by sorted_sites.length - site_index {
-        transition site_index < sorted_sites.length {
+        terminates by sorted_sites.length - site_index
+    {
+        let outcome: u8 = match site_index < sorted_sites.length {
             false -> RELOC_OK,
             true -> {
                 let site: DirectCallSiteSpan = sorted_sites[site_index];
@@ -514,7 +530,8 @@ public machine check_call_sites_non_overlapping(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -523,7 +540,8 @@ public machine check_call_sites_non_overlapping(
 public machine check_general_relocations_non_overlapping(
     sorted_offsets: @[u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan_slots(sorted_offsets, 0u64, false, 0u64)
 
     machine scan_slots(
@@ -534,8 +552,9 @@ public machine check_general_relocations_non_overlapping(
     ) -> u8
         requires slot_index <= sorted_offsets.length
         reaches none
-        terminates by sorted_offsets.length - slot_index {
-        transition slot_index < sorted_offsets.length {
+        terminates by sorted_offsets.length - slot_index
+    {
+        let outcome: u8 = match slot_index < sorted_offsets.length {
             false -> RELOC_OK,
             true -> {
                 let offset: u64 = sorted_offsets[slot_index];
@@ -548,7 +567,8 @@ public machine check_general_relocations_non_overlapping(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -561,8 +581,9 @@ public machine patch_binding_ordinal_bytes(
     operands: @[EncodedImportOperandSpec],
     logical_ordinal: u32
 ) -> u8
-    reaches none {
-    match arch == |tp|::ARCH_X86_64 {
+    reaches none
+{
+    let outcome: u8 = match arch == |tp|::ARCH_X86_64 {
         true ->
             match logical_ordinal > 2147483647u32 {
                 true -> RELOC_ERR_RANGE,
@@ -573,7 +594,8 @@ public machine patch_binding_ordinal_bytes(
                 true -> reject_any_ordinal(operands, 0u64),
                 false -> RELOC_ERR_INVALID
             }
-    }
+    };
+    outcome
 
     machine scan_x86(
         entry_bytes: @mutable [u8],
@@ -585,8 +607,9 @@ public machine patch_binding_ordinal_bytes(
     ) -> u8
         requires operand_index <= operands.length
         reaches none
-        terminates by operands.length - operand_index {
-        transition operand_index < operands.length {
+        terminates by operands.length - operand_index
+    {
+        let outcome: u8 = match operand_index < operands.length {
             true -> {
                 let operand: EncodedImportOperandSpec = operands[operand_index];
                 match operand.operand_target == OPERAND_TARGET_BINDING_ORDINAL {
@@ -610,7 +633,8 @@ public machine patch_binding_ordinal_bytes(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine reject_any_ordinal(
@@ -619,15 +643,17 @@ public machine patch_binding_ordinal_bytes(
     ) -> u8
         requires operand_index <= operands.length
         reaches none
-        terminates by operands.length - operand_index {
-        transition operand_index < operands.length {
+        terminates by operands.length - operand_index
+    {
+        let outcome: u8 = match operand_index < operands.length {
             true ->
                 match operands[operand_index].operand_target == OPERAND_TARGET_BINDING_ORDINAL {
                     true -> RELOC_ERR_INVALID,
                     false -> reject_any_ordinal(operands, operand_index + 1u64)
                 },
             false -> RELOC_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -638,8 +664,9 @@ public machine classify_plt_operand_fixup(
     is_entry_stub: bool8,
     logical_ordinal: u32
 ) -> PltOperandFixupResult
-    reaches none {
-    match operand.operand_target == OPERAND_TARGET_BINDING_ORDINAL {
+    reaches none
+{
+    let outcome: PltOperandFixupResult = match operand.operand_target == OPERAND_TARGET_BINDING_ORDINAL {
         true ->
             match !is_entry_stub || operand.operand_kind != OPERAND_KIND_X86_SIGNED_ORDINAL32 {
                 true -> invalid_result(),
@@ -726,11 +753,13 @@ public machine classify_plt_operand_fixup(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine invalid_result(
     ) -> PltOperandFixupResult
-        reaches none {
+        reaches none
+    {
         PltOperandFixupResult {
             status: RELOC_ERR_INVALID,
             skip_operand: false,
@@ -751,8 +780,9 @@ public machine resolve_fixup_target_address(
     image_section: u8,
     image_byte_offset: u64
 ) -> FixupAddressResult
-    reaches none {
-    match target_kind {
+    reaches none
+{
+    let outcome: FixupAddressResult = match target_kind {
         0u8 -> FixupAddressResult { status: RELOC_OK, address: addresses.dynamic_address },
         1u8 -> FixupAddressResult { status: RELOC_OK, address: addresses.plt_address },
         2u8 ->
@@ -833,7 +863,8 @@ public machine resolve_fixup_target_address(
                 }
             },
         _ -> FixupAddressResult { status: RELOC_ERR_INVALID, address: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `.got.plt` initial header & lazy-binding slot initialization for x86-64
@@ -845,8 +876,9 @@ public machine encode_got_plt_initial_words(
     addresses: DynamicTargetAddresses,
     plt_entry_offsets: @[u64]
 ) -> u8
-    reaches none {
-    match plt_entry_offsets.length > 18446744073709551615u64 / ELF64_GOT_WORD_SIZE - GOT_PLT_HEADER_WORDS {
+    reaches none
+{
+    let outcome: u8 = match plt_entry_offsets.length > 18446744073709551615u64 / ELF64_GOT_WORD_SIZE - GOT_PLT_HEADER_WORDS {
         true -> RELOC_ERR_RANGE,
         false -> {
             let required_bytes: u64 = (GOT_PLT_HEADER_WORDS + plt_entry_offsets.length) * ELF64_GOT_WORD_SIZE;
@@ -873,7 +905,8 @@ public machine encode_got_plt_initial_words(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine write_slots_loop(
         arch: u8,
@@ -886,8 +919,9 @@ public machine encode_got_plt_initial_words(
         requires slot_index <= plt_entry_offsets.length
         requires word_offset <= got_plt.length
         reaches none
-        terminates by plt_entry_offsets.length - slot_index {
-        transition slot_index < plt_entry_offsets.length {
+        terminates by plt_entry_offsets.length - slot_index
+    {
+        let outcome: u8 = match slot_index < plt_entry_offsets.length {
             true ->
                 match got_plt.length - word_offset < ELF64_GOT_WORD_SIZE {
                     true -> RELOC_ERR_INVALID,
@@ -925,6 +959,7 @@ public machine encode_got_plt_initial_words(
                     }
                 },
             false -> RELOC_OK
-        }
+        };
+        outcome
     }
 }

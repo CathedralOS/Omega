@@ -24,14 +24,15 @@ public data FloatMeaningSource [copy] {
 public machine float_meaning_source_format(
     source: FloatMeaningSource
 ) -> u8 {
-    match source.kind == FLOAT_SRC_EXACT_F32_LITERAL {
+    let outcome: u8 = match source.kind == FLOAT_SRC_EXACT_F32_LITERAL {
         true -> FLOAT_FMT_BINARY32,
         false ->
             match source.kind == FLOAT_SRC_EXACT_F64_LITERAL {
                 true -> FLOAT_FMT_BINARY64,
                 false -> source.declared_format
             }
-    }
+    };
+    outcome
 }
 
 public const TARGET_MACHINE: u8 = 0u8;

@@ -6,18 +6,18 @@ machine find_scalar(n: u64, hit: bool8) -> Lookup
     requires n > 0u64
     ensures !result.found || result.position < n
 {
-    match hit { true -> Lookup { found: true, position: n - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
+    transition hit { true -> Lookup { found: true, position: n - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
 }
 machine find_slice(items: @[u64], hit: bool8) -> Lookup
     requires items.length > 0u64
     ensures !result.found || result.position < items.length
 {
-    match hit { true -> Lookup { found: true, position: items.length - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
+    transition hit { true -> Lookup { found: true, position: items.length - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
 }
 machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool8) -> u64
     requires n <= 256u64 && x >= 24u64 && x <= 80u64 && items.length > 0u64 && items.length <= 256u64
 {
-    match n == 0u64 {
+    let outcome: u64 = match n == 0u64 {
         true -> 0u64,
         _ -> {
             let wc: u64 = (n + 63u64) / 64u64;
@@ -42,17 +42,19 @@ machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool8) -> u64
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 machine mut_scalar_step(ws: @mutable Workspace, walk_len: @mutable u64) -> bool8 {
-    transition $walk_len > 0u64 && $walk_len <= 64u64 {
+    let outcome: bool8 = match $walk_len > 0u64 && $walk_len <= 64u64 {
         true -> {
             ws.slot = 10u64;
             $walk_len = $walk_len - 1u64;
             ws.slot == 10u64 && $walk_len == 4u64
         },
         _ -> false
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     let arr: [u64; 3] = [1u64, 2u64, 3u64];
@@ -61,5 +63,5 @@ machine main() -> u8 {
     mutable ws: Workspace = Workspace { slot: 0u64 };
     mutable wl: u64 = 5u64;
     let c: bool8 = mut_scalar_step(@mutable ws, @mutable wl);
-    match a == 14u64 && b == 14u64 && c { true -> 42u8, _ -> 7u8 }
+    transition a == 14u64 && b == 14u64 && c { true -> 42u8, _ -> 7u8 }
 }

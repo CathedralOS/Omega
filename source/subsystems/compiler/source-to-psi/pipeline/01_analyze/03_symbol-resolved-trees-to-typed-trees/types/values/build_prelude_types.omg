@@ -15,7 +15,7 @@ public machine seed_build_prelude_types(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+    match |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
         false -> {},
         true -> {
             let byte_slice_ty: u32 = intern_byte_slice(typed);
@@ -32,7 +32,7 @@ public machine seed_build_prelude_types(
             seed_prelude_protocol_requirements(resolved, typed);
             seed_prelude_namespace_machines(resolved, typed, byte_slice_ty);
         }
-    }
+    };
 }
 
 machine intern_slice(
@@ -309,8 +309,9 @@ machine seed_prelude_data_lifetimes(
         limit: u64
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length
-        terminates by limit - slot {
-        transition slot < limit && |tside|::is_ok(typed) {
+        terminates by limit - slot
+    {
+        match slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 match slot < typed.data_parameters.length && slot < prelude_flags.length && slot < lifetime_counts.length && prelude_flags[slot]
@@ -325,7 +326,7 @@ machine seed_prelude_data_lifetimes(
                 };
                 walk(prelude_flags, kinds, lifetime_counts, typed, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -359,8 +360,9 @@ machine seed_prelude_variants(
             && limit <= kinds.length
             && limit <= decl_indices.length
             && limit <= parents.length
-        terminates by limit - slot {
-        transition slot < limit && |tside|::is_ok(typed) {
+        terminates by limit - slot
+    {
+        match slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 match kinds[slot] == |rside|::KIND_VARIANT && decl_indices[slot] == |rside|::NO_ROOT_DECLARATION {
@@ -394,7 +396,7 @@ machine seed_prelude_variants(
                 };
                 walk(resolved, kinds, decl_indices, parents, prelude_flags, typed, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -452,14 +454,15 @@ machine seed_prelude_target_constants(
         index: u64
     )
         requires index <= |rside|::BUILD_TARGET_COUNT
-        terminates by |rside|::BUILD_TARGET_COUNT - index {
-        transition index < |rside|::BUILD_TARGET_COUNT {
+        terminates by |rside|::BUILD_TARGET_COUNT - index
+    {
+        match index < |rside|::BUILD_TARGET_COUNT {
             false -> {},
             true -> {
                 set_type_if_absent(typed, resolved.build_targets[index].constant_symbol, target_ty);
                 seed(resolved, typed, target_ty, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -555,7 +558,7 @@ machine seed_prelude_protocol_requirements(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let proto: u32 = resolved.selection_protocol;
-    transition proto == |rside|::SYMBOL_NONE {
+    match proto == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
             let plan_ty: u32 = lookup_root_type(resolved, typed, resolved.build_names.type_build_plan);
@@ -632,7 +635,7 @@ machine seed_prelude_protocol_requirements(
             let select_opt_param: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, select_opt_sym, 0u32, 0u32);
             set_boundary_req_2(typed, proto, select_opt_sym, |tside|::TYPE_U64, select_opt_param, |tside|::TYPE_UNIT);
         }
-    }
+    };
 }
 
 machine seed_prelude_namespace_machines(
@@ -883,7 +886,7 @@ machine seed_payload_type(
     field_type: u32
 ) {
     let slot: u64 = (field -| 1u32) as u64;
-    transition {
+    match {
         field == |rside|::SYMBOL_NONE -> {},
         slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
@@ -894,7 +897,7 @@ machine seed_payload_type(
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
                 true -> {
                     let arity: u32 = |tside|::variant_arity_get(typed, variant_slot);
-                    transition {
+                    match {
                         |tside|::sym_types_get(typed, slot) != |tside|::TYPE_NONE -> {},
                         arity < 4294967295u32 -> {
                             |tside|::variant_arity_set(typed, variant_slot, arity + 1u32);
@@ -906,5 +909,5 @@ machine seed_payload_type(
                 }
             }
         }
-    }
+    };
 }

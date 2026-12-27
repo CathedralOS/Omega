@@ -16,14 +16,16 @@ public trait RuntimeSpillRecoveryTests {
 public data RuntimeSpillRecoveryTestFn = machine() crashes? Trap;
 
 public machine run_runtime_spill_recovery_test<const Test: RuntimeSpillRecoveryTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -33,14 +35,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_candidates_loop_weights_and_neighbors()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Loop depth weights: depth 0 -> 0, depth 1 -> 1, depth 2 -> 8, depth 3 -> 64, clamped at depth 17 -> 2^48.
     require_true(|cand|::loop_depth_weight(0u32) == 0u64);
     require_true(|cand|::loop_depth_weight(1u32) == 1u64);
@@ -103,7 +107,8 @@ public machine test_candidates_loop_weights_and_neighbors()
 
 public machine test_spill_widths_and_established_stores()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |u|::SPILL_WIDTH_PACKED128);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 256u16) == |u|::SPILL_WIDTH_PACKED256);
@@ -161,7 +166,8 @@ public machine test_spill_widths_and_established_stores()
 
 public machine test_next_use_pressure_site_and_dijkstra_distances()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exact 1:1 mirror of Rust `back_edge_reaches_an_earlier_read_but_a_redefinition_kills_that_path`.
     let doms1: [|nu|::BlockPointDomain; 1] = [|nu|::BlockPointDomain { block_id: 0u32, start: 0u32, end: 20u32 }];
     let site1: |nu|::PressureSite = |nu|::PressureSite {
@@ -317,7 +323,8 @@ public machine test_next_use_pressure_site_and_dijkstra_distances()
 
 public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Diamond CFG: B0 (0..10, site=6, rem=4) -> B1 (10..30, len=20) -> B3 (40..50)
     //                                         -> B2 (30..35, len=5)  -> B3 (40..50)
     // B0->B1->B3 reaches B3 at steps=4+20=24; B0->B2->B3 reaches B3 at steps=4+5=9 (triggers heap decrease-key!).
@@ -388,7 +395,8 @@ public machine test_next_use_multihop_heap_decrease_key_and_unsorted_fallback()
 
 public machine test_frontier_clique_witness_certify_and_route_choice()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `obstruction_requires_distinct_pairwise_edges_and_a_shortage`
     let k3: [u64; 3] = [6u64, 5u64, 3u64];
     let s01: [u64; 2] = [0u64, 1u64];
@@ -687,7 +695,7 @@ machine pick_min_traffic(
 ) -> |tr|::TrafficOptimumResult {
     let left_total: u64 = left.stores +% left.reloads;
     let right_total: u64 = right.stores +% right.reloads;
-    match left_total < right_total || (left_total == right_total && left.stores <= right.stores) {
+    transition left_total < right_total || (left_total == right_total && left.stores <= right.stores) {
         true -> left,
         _ -> right
     }
@@ -706,12 +714,13 @@ machine simulate_strategy_4(
     reloads: u64
 ) -> |tr|::TrafficOptimumResult
     requires requests.length == 4u64 && position <= 4u64
-    terminates by 4u64 - position {
+    terminates by 4u64 - position
+{
     let dirty: u64 = match has_carried && carried_dirty {
         true -> 1u64,
         _ -> 0u64
     };
-    transition position >= 4u64 {
+    let outcome: |tr|::TrafficOptimumResult = match position >= 4u64 {
         true -> |tr|::TrafficOptimumResult { supported: true, stores: stores +% dirty, reloads: reloads },
         _ -> {
             let req: |tr|::SpillRequest = requests[position];
@@ -765,7 +774,8 @@ machine simulate_strategy_4(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exhaustive_4_loop(
@@ -774,8 +784,9 @@ machine exhaustive_4_loop(
     best: |tr|::TrafficOptimumResult
 ) -> |tr|::TrafficOptimumResult
     requires requests.length == 4u64 && action_code <= 81u64
-    terminates by 81u64 - action_code {
-    transition action_code < 81u64 {
+    terminates by 81u64 - action_code
+{
+    let outcome: |tr|::TrafficOptimumResult = match action_code < 81u64 {
         true -> {
             let cand: |tr|::TrafficOptimumResult = simulate_strategy_4(requests, action_code, 0u64, false, 0u32, false, 0u64, 0u64);
             let next_best: |tr|::TrafficOptimumResult = match !best.supported {
@@ -785,7 +796,8 @@ machine exhaustive_4_loop(
             exhaustive_4_loop(requests, action_code + 1u64, next_best)
         },
         _ -> best
-    }
+    };
+    outcome
 }
 
 machine verify_all_4_request_patterns_loop(
@@ -795,8 +807,9 @@ machine verify_all_4_request_patterns_loop(
     pattern: u64
 ) -> bool8
     requires pattern <= 256u64
-    terminates by 256u64 - pattern {
-    transition pattern < 256u64 {
+    terminates by 256u64 - pattern
+{
+    let outcome: bool8 = match pattern < 256u64 {
         true -> {
             let reqs: [|tr|::SpillRequest; 4] = [
                 |tr|::SpillRequest {
@@ -828,7 +841,8 @@ machine verify_all_4_request_patterns_loop(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine fill_read_requests_loop(
@@ -836,19 +850,21 @@ machine fill_read_requests_loop(
     index: u64
 )
     requires index <= reqs.length
-    terminates by reqs.length - index {
-    transition index < reqs.length {
+    terminates by reqs.length - index
+{
+    match index < reqs.length {
         true -> {
             reqs[index] = |tr|::SpillRequest { slot: 0u32, writes: false };
             fill_read_requests_loop(reqs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_traffic_dp_writeback_and_block_measurement()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots_256: [u32; 256];
     mutable cur_513: [|tr|::TrafficEntry; 513];
     mutable next_513: [|tr|::TrafficEntry; 513];
@@ -1010,8 +1026,9 @@ machine fill_establishing_rows_loop(
     index: u64
 )
     requires index <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         true -> {
             rows[index] = |u|::MemoryAccessRow {
                 instruction_id: 10u32,
@@ -1023,12 +1040,13 @@ machine fill_establishing_rows_loop(
             fill_establishing_rows_loop(rows, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_frontier()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exceeding the caller scratch (32 entries) fails closed (some == false).
     mutable overflow_rows: [|u|::MemoryAccessRow; 33];
     fill_establishing_rows_loop(@mutable overflow_rows[..], 0u64);
@@ -1349,7 +1367,8 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
 
 public machine test_wired_all_runtime_spill_recovery_entrypoints()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. candidates.omg
     require_true(|rsre|::spill_recovery_loop_depth_weight(0u32) == 0u64);
     require_true(|rsre|::spill_recovery_loop_depth_weight(2u32) == 8u64);
@@ -1403,7 +1422,8 @@ public machine test_wired_all_runtime_spill_recovery_entrypoints()
 
 public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72-block CFG (> 64-block bitmask cap):
     // Spine 0 -> 1 -> ... -> 67 -> 68 (loop header, depth=2, has_call=true, dominates latch 70)
     // 68 -> 69 (cold-call side-branch, depth=2, has_call=true, does NOT dominate latch 70 -> discounted 2 -> 1)
@@ -1584,8 +1604,9 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
             && succ_offsets.length == 73u64
             && succ_targets.length == 72u64
             && index <= 68u64
-        terminates by 68u64 - index {
-        transition index < 68u64 {
+        terminates by 68u64 - index
+    {
+        match index < 68u64 {
             false -> {},
             true -> {
                 dom_tin[index] = index as u32;
@@ -1596,13 +1617,14 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
                 succ_targets[index] = (index + 1u64) as u32;
                 init_spine(dom_tin, dom_tout, has_call, depths, succ_offsets, succ_targets, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_frontier_bitset_over_64_peers()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80 palette peers (> legacy FRONTIER_MAX_PEERS = 64) using 2-word bitsets (words 0 & 1).
     let sorted_views: [u32; 2] = [1u32, 2u32];
     mutable domain_rows: [|fr|::FrontierDomainRow; 80];
@@ -1793,7 +1815,8 @@ public machine test_frontier_bitset_over_64_peers()
         index: u64
     )
         requires rows.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
+        terminates by 80u64 - index
+    {
         match index < 80u64 {
             false -> {},
             true -> {
@@ -1807,7 +1830,7 @@ public machine test_frontier_bitset_over_64_peers()
                 };
                 init_rows(rows, index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_words(
@@ -1815,20 +1838,22 @@ public machine test_frontier_bitset_over_64_peers()
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
+        terminates by buffer.length - index
+    {
         match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 0u64;
                 zero_words(buffer, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_heapsort_compaction_neighbors_and_established_stores()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. collect_sorted_neighbors: 72 pairs (48 unique reverse-ordered + 24 duplicates) into an exact 48-slot buffer.
     mutable pairs72: [|cand|::InterferencePair; 72];
     mutable neighbors48: [u32; 48];
@@ -1885,7 +1910,8 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
+        terminates by 72u64 - index
+    {
         match index < 72u64 {
             true -> {
                 let nb: u32 = match index < 48u64 {
@@ -1896,7 +1922,7 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
                 fill_pairs72(destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine verify_neighbors48(
@@ -1905,14 +1931,15 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     )
         requires source.length == 48u64 && index <= 48u64
         terminates by 48u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index < 48u64 {
             true -> {
                 require_true(source[index] == ((101u64 + index) as u32));
                 verify_neighbors48(source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine fill_accesses144(
@@ -1920,7 +1947,8 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
         index: u64
     )
         requires destination.length == 144u64 && index <= 144u64
-        terminates by 144u64 - index {
+        terminates by 144u64 - index
+    {
         match index < 144u64 {
             true -> {
                 match index < 72u64 {
@@ -1955,7 +1983,7 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
                 fill_accesses144(destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine verify_stores48(
@@ -1964,20 +1992,22 @@ public machine test_heapsort_compaction_neighbors_and_established_stores()
     )
         requires source.length == 48u64 && index <= 48u64
         terminates by 48u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index < 48u64 {
             true -> {
                 require_true(source[index] == ((500u64 + index) as u32));
                 verify_stores48(source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_traffic_dp_unbounded_slices()
     satisfies RuntimeSpillRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 260-request (> TRAFFIC_MAX_WINDOW = 256) write-then-read stream over 130 distinct slots
     //    in descending slot order (exercises heapsort > 256 and DP carry-register optimization).
     mutable reqs_260: [|tr|::SpillRequest; 260];
@@ -2082,8 +2112,9 @@ public machine test_traffic_dp_unbounded_slices()
         key: u64
     )
         requires destination.length == 260u64 && key <= 130u64
-        terminates by 130u64 - key {
-        transition key < 130u64 {
+        terminates by 130u64 - key
+    {
+        match key < 130u64 {
             true -> {
                 let slot: u32 = (129u64 - key) as u32;
                 let base: u64 = key + key;
@@ -2092,7 +2123,7 @@ public machine test_traffic_dp_unbounded_slices()
                 fill_pairs_260(destination, key + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_distinct_reads_270(
@@ -2100,14 +2131,15 @@ public machine test_traffic_dp_unbounded_slices()
         index: u64
     )
         requires destination.length == 270u64 && index <= 270u64
-        terminates by 270u64 - index {
-        transition index < 270u64 {
+        terminates by 270u64 - index
+    {
+        match index < 270u64 {
             true -> {
                 destination[index] = |tr|::SpillRequest { slot: (269u64 - index) as u32, writes: false };
                 fill_distinct_reads_270(destination, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_block_insts_260(
@@ -2115,8 +2147,9 @@ public machine test_traffic_dp_unbounded_slices()
         key: u64
     )
         requires destination.length == 260u64 && key <= 130u64
-        terminates by 130u64 - key {
-        transition key < 130u64 {
+        terminates by 130u64 - key
+    {
+        match key < 130u64 {
             true -> {
                 let slot: u32 = (129u64 - key) as u32;
                 let base: u64 = key + key;
@@ -2149,6 +2182,6 @@ public machine test_traffic_dp_unbounded_slices()
                 fill_block_insts_260(destination, key + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

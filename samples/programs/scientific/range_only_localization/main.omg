@@ -97,10 +97,10 @@ machine main(
         problem: @|model|::Problem
     )
         terminates? {
-        transition |parser|::valid(problem) {
+        match |parser|::valid(problem) {
             true -> search(problem, problem.values[0], problem.values[2], 0 as + |numeric_policy|::Wrapping),
             false -> invalid()
-        }
+        };
     }
 
     machine search(
@@ -110,7 +110,8 @@ machine main(
         count: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition |model|::feasible(problem, first_value, second_value) {
+        let selected_branch: bool8 = |model|::feasible(problem, first_value, second_value);
+        transition selected_branch {
             true -> candidate(problem, first_value, second_value, count),
             false -> advance(problem, first_value, second_value, count)
         }
@@ -157,12 +158,12 @@ machine main(
         |console|::Console::write("count ");
         |report|::number(count);
         |console|::Console::write_line("");
-        transition {
+        match {
             count == 0 -> inconsistent(),
             |model|::degenerate(problem) -> degenerate_result(),
             count == 1 -> unique(),
             _ -> ambiguous()
-        }
+        };
     }
 
     machine inconsistent()

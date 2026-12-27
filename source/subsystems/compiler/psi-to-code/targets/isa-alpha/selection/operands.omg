@@ -47,7 +47,7 @@ machine summarize_instruction(
         write_value: 0u64,
         is_call: false
     };
-    transition {
+    let outcome: OperandSummary = match {
         key == |ab|::INST_IMM || key == |ab|::INST_READ ->
             OperandSummary {
                 inst: AlphaScalarInstruction {
@@ -206,7 +206,8 @@ machine summarize_instruction(
                 has_successor: false,
                 successor_block: 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/selection/operands.rs::block`.
@@ -230,8 +231,9 @@ public machine describe_alpha_block(
         requires index <= items.length
         requires inst_written <= out_insts.length
         requires succ_written <= out_succs.length
-        terminates by items.length - index {
-        match index == items.length {
+        terminates by items.length - index
+    {
+        let outcome: AlphaBlockDescription = match index == items.length {
             true -> AlphaBlockDescription {
                     status: OPERANDS_OK,
                     source_block: src_block,
@@ -277,6 +279,7 @@ public machine describe_alpha_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

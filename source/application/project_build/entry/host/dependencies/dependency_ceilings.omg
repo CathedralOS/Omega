@@ -48,8 +48,9 @@ public data TableBuffersOutcome {
 
 public machine allocate_table_buffers(
 ) -> TableBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<Service>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: TableBuffersOutcome = match |db|::allocate::<Service>(0u64) {
         |db|::CreateOutcome::<Service>::Failed -> TableBuffersOutcome::Failed,
         |db|::CreateOutcome::<Service>::Ok { buffer as services } ->
             match |db|::allocate::<u8>(0u64) {
@@ -62,13 +63,15 @@ public machine allocate_table_buffers(
                         buffers: TableBuffers { services: move services, names: move names }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_table_buffers(
     buffers: TableBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { services, names } = move buffers;
     |db|::release::<u8>(move names);
     |db|::release::<Service>(move services);
@@ -103,7 +106,8 @@ public machine append_name_bytes(
     buffers: @mutable TableBuffers,
     text: @[u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |db|::extend_bytes_in_place(@mutable buffers.names, text)
 }
 
@@ -131,7 +135,7 @@ public machine declared_name(
     identity: u32
 ) -> |paths|::PathSpan {
     let count: u64 = host.roots.catalog.count;
-    transition {
+    let outcome: |paths|::PathSpan = match {
         identity == 0 || count > host.roots.catalog.services.length -> |paths|::PathSpan { .. },
         _ -> {
             let slot: u64 = |options|::lookup_service_slot(@host.roots.catalog.services[..], count, identity);
@@ -140,7 +144,8 @@ public machine declared_name(
                 false -> |paths|::PathSpan { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The requesting frame owns this interval until its children have
@@ -151,14 +156,15 @@ public machine capture(
     host: @|requests|::Host,
     host_bufs: @|requests|::HostBuffers
 ) -> Capture
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = host.registrations.count;
     let first: u64 = table.count;
     let used: u64 = table.used;
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
     let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_bufs);
-    transition {
+    let outcome: Capture = match {
         count == 0 || count > host_deps.length || first > table_bufs.services.length || used > table_bufs.names.length -> Capture::Invalid,
         _ -> {
             let last: |requests|::Dependency = host_deps[count - 1];
@@ -167,7 +173,7 @@ public machine capture(
             let length: u64 = declared +| deferred;
             let owner: |tickets|::Owner = host.roots.owner;
             let needed_services: u64 = first +| length;
-            transition {
+            match {
                 declared > host_service_ids.length || deferred > host_deferred.length || host.roots.service_bytes > host.roots.service_paths.length ->
                     Capture::Invalid,
                 length != 0 && (owner.invocation == 0 || owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner)) ->
@@ -191,7 +197,8 @@ public machine capture(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_names(
         table: @mutable Table,
@@ -207,9 +214,10 @@ public machine capture(
     ) -> Capture
         requires index <= count
         reaches |os_vm|::OsPageMemory
-        terminates by count - index {
+        terminates by count - index
+    {
         let slot: u64 = first +| index;
-        transition {
+        let outcome: Capture = match {
             index == count -> {
                 table.count = slot;
                 table.used = position;
@@ -224,7 +232,7 @@ public machine capture(
                     index >= identities.length && index - identities.length < deferred.length -> deferred[index - identities.length],
                     _ -> |paths|::PathSpan { .. }
                 };
-                transition {
+                match {
                     name.len == 0 || name.offset > names.length || name.len > names.length - name.offset -> Capture::Invalid,
                     !|db|::extend_bytes_in_place(@mutable table_bufs.names, @names[name.offset..name.offset + name.len]) -> Capture::Capacity,
                     _ -> {
@@ -242,7 +250,8 @@ public machine capture(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,7 +263,7 @@ public machine bind(
     alias_offset: u64
 ) -> bool8 {
     let services_mut: @mutable [Service] = |db|::as_mut_slice::<Service>(@mutable table_bufs.services);
-    transition {
+    let outcome: bool8 = match {
         batch.first > table.count || batch.count > table.count - batch.first || batch.declared > batch.count || table.count > services_mut.length -> false,
         _ -> {
             let pending: u64 = batch.first +| batch.declared;
@@ -268,7 +277,8 @@ public machine bind(
                 alias_offset
             )
         }
-    }
+    };
+    outcome
 
     machine bind_range(
         table: @mutable Table,
@@ -281,14 +291,15 @@ public machine bind(
     ) -> bool8 {
         let first: u64 = base +| start;
         let end: u64 = first +| count;
-        transition {
+        let outcome: bool8 = match {
             start > length || count > length - start || first > end || end > services.length -> false,
             !assign(@mutable services[first..end], alias_offset, 0) -> false,
             _ -> {
                 table.bound = table.bound +| count;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine assign(
@@ -297,8 +308,9 @@ public machine bind(
         index: u64
     ) -> bool8
         requires index <= services.length
-        terminates by services.length - index {
-        transition {
+        terminates by services.length - index
+    {
+        let outcome: bool8 = match {
             index == services.length -> true,
             services[index].bound -> false,
             _ -> {
@@ -306,6 +318,7 @@ public machine bind(
                 services[index].alias_offset = alias_offset;
                 assign(services, alias_offset, index + 1)
             }
-        }
+        };
+        outcome
     }
 }

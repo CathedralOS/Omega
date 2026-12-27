@@ -23,7 +23,7 @@ machine select(
     receiver: u64
 ) -> Selection {
     let field: |catalog|::NamedField = |catalog|::find_field(semantic, identities, records, receiver, "optimizations");
-    transition field in |catalog|::NamedField::Absent {
+    let outcome: Selection = match field in |catalog|::NamedField::Absent {
         true -> Selection::Absent,
         false -> {
             let owner: |record|::Member = |record|::structural(field);
@@ -34,7 +34,7 @@ machine select(
                 |rules|::OPT_COUNT
             );
             let selected: u64 = |record|::unsigned_array(8, semantic, records, array);
-            transition {
+            match {
                 owner.identity == 0 || report == 0 || selected == 0 -> Selection::Invalid,
                 _ -> {
                     let home: |storage|::PathKey = |record|::member(|storage|::empty_path(), owner.identity);
@@ -45,7 +45,8 @@ machine select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Byte [copy] {
@@ -59,12 +60,12 @@ machine read(
     selection: Selection,
     output: @mutable |opt|::OptimizationSlots
 ) -> bool8 {
-    transition selection {
+    let outcome: bool8 = match selection {
         Selection::Invalid -> false,
         Selection::Absent -> true,
         Selection::Declared { report, selected } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, report);
-            transition byte(cell, false) {
+            match byte(cell, false) {
                 Byte::Invalid -> false,
                 Byte::Read { value } -> {
                     output.human_report = value;
@@ -72,7 +73,8 @@ machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine byte(
         cell: |storage|::ScalarLookupResult,
@@ -98,13 +100,14 @@ machine read(
         index: u64
     ) -> bool8
         requires index <= output.length
-        terminates by output.length - index {
-        transition index == output.length {
+        terminates by output.length - index
+    {
+        let outcome: bool8 = match index == output.length {
             true -> true,
             false -> {
                 let path: |storage|::PathKey = |storage|::path_append(selected, |storage|::SEG_KIND_INDEX, index);
                 let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
-                transition byte(cell, true) {
+                match byte(cell, true) {
                     Byte::Invalid -> false,
                     Byte::Read { value } -> {
                         output[index] = value;
@@ -112,6 +115,7 @@ machine read(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

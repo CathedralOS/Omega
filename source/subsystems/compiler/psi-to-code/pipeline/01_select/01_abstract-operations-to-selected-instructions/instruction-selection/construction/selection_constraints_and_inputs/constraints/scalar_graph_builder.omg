@@ -420,7 +420,7 @@ public machine sync_address_table_block(
             table.block_id = block_id;
         },
         false -> {}
-    }
+    };
 }
 
 public machine init_builder_state(
@@ -454,7 +454,7 @@ machine fail_sg(
             st.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 // =========================================================================
@@ -468,7 +468,7 @@ public machine push_scalar_def(
     def_site: u64,
     scalar_type: u64
 ) -> bool8 {
-    match value_id < table.length {
+    let outcome: bool8 = match value_id < table.length {
         false -> false,
         true -> {
             let current: SgScalarDef = table[value_id];
@@ -486,14 +486,15 @@ public machine push_scalar_def(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine get_scalar_def(
     table: @[SgScalarDef],
     value_id: u64
 ) -> SgScalarDef {
-    match value_id < table.length {
+    transition value_id < table.length {
         true -> table[value_id],
         false -> SgScalarDef {
                 present: false,
@@ -512,7 +513,7 @@ public machine push_wide_def(
     def_site: u64,
     bit_width: u64
 ) -> bool8 {
-    match value_id < table.length {
+    let outcome: bool8 = match value_id < table.length {
         false -> false,
         true -> {
             let current: SgWideDef = table[value_id];
@@ -530,14 +531,15 @@ public machine push_wide_def(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine get_wide_def(
     table: @[SgWideDef],
     value_id: u64
 ) -> SgWideDef {
-    match value_id < table.length {
+    transition value_id < table.length {
         true -> table[value_id],
         false -> SgWideDef {
                 present: false,
@@ -556,7 +558,7 @@ public machine get_wide_def(
 public machine crash_form(
     cfg: SgBuilderConfig
 ) -> SgCrashForm {
-    match cfg.entry {
+    let outcome: SgCrashForm = match cfg.entry {
         InstalledEntry::Installed { target } ->
             match !|tp|::native_target_eq(target, cfg.target) || !cfg.keys.has_privileged_crash {
                 true -> SgCrashForm { ok: false, kind: SgInstKind::Crash, key: 0u64 },
@@ -567,7 +569,8 @@ public machine crash_form(
                     }
             },
         InstalledEntry::None -> SgCrashForm { ok: true, kind: SgInstKind::Crash, key: cfg.keys.crash }
-    }
+    };
+    outcome
 }
 
 machine find_edge_work_loop(
@@ -578,15 +581,17 @@ machine find_edge_work_loop(
 ) -> u64
     requires byte_length <= works.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> byte_length,
         false ->
             match works[index].edge_id == edge_id {
                 true -> index,
                 false -> find_edge_work_loop(works, byte_length, index + 1u64, edge_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine edge_work_at(
@@ -594,7 +599,7 @@ public machine edge_work_at(
     works: @mutable [SgEdgeWork],
     edge_id: u64
 ) -> u64 {
-    match st.edge_work_len <= works.length {
+    let outcome: u64 = match st.edge_work_len <= works.length {
         false -> {
             fail_sg(st, SG_ERR_CAPACITY);
             0u64
@@ -623,7 +628,8 @@ public machine edge_work_at(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_arr_loop(
@@ -637,8 +643,9 @@ machine append_u64_arr_loop(
     requires src_len <= source.length
     requires index <= src_len
     ensures result <= destination.length
-    terminates by src_len - index {
-    match index >= src_len {
+    terminates by src_len - index
+{
+    let outcome: u64 = match index >= src_len {
         true -> dst_len,
         false ->
             match dst_len < destination.length {
@@ -648,14 +655,15 @@ machine append_u64_arr_loop(
                 },
                 false -> dst_len
             }
-    }
+    };
+    outcome
 }
 
 public machine settle_provenance(
     st: @mutable SgBuilderState,
     incoming: SgProvenance
 ) -> SgProvenance {
-    match st.pending_prov.op_count == 0u64 {
+    let outcome: SgProvenance = match st.pending_prov.op_count == 0u64 {
         true -> incoming,
         false -> {
             mutable merged: SgProvenance = st.pending_prov;
@@ -692,20 +700,22 @@ public machine settle_provenance(
             };
             merged
         }
-    }
+    };
+    outcome
 }
 
 public machine max_add_shifted_left(
     target: |tp|::NativeTarget
 ) -> u8 {
-    match target.architecture == |tp|::ARCH_X86_64 {
+    let outcome: u8 = match target.architecture == |tp|::ARCH_X86_64 {
         true -> 3u8,
         false ->
             match target.architecture == |tp|::ARCH_AARCH64 {
                 true -> 63u8,
                 false -> 0u8
             }
-    }
+    };
+    outcome
 }
 
 // BlockAddressTable lookup & record helpers (block-synced).
@@ -719,8 +729,9 @@ machine lookup_scaled_index_loop(
 ) -> SgLookupReg
     requires byte_length <= entries.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SgLookupReg = match index >= byte_length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
             let entry: ScaledIndexEntry = entries[index];
@@ -729,7 +740,8 @@ machine lookup_scaled_index_loop(
                 false -> lookup_scaled_index_loop(entries, byte_length, index + 1u64, index_reg, stride)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_scaled_index(
@@ -738,7 +750,7 @@ public machine lookup_scaled_index(
     stride: u64
 ) -> SgLookupReg {
     sync_address_table_block(@mutable st.addrs, st.has_open_block, st.open_block_id);
-    match st.addrs.scaled_index_len <= 16u64 {
+    transition st.addrs.scaled_index_len <= 16u64 {
         true -> lookup_scaled_index_loop(@st.addrs.scaled_indices[..], st.addrs.scaled_index_len, 0u64, index_reg, stride),
         false -> SgLookupReg { found: false, reg_id: 0u64 }
     }
@@ -758,7 +770,7 @@ public machine record_scaled_index(
             st.addrs.scaled_index_len = index + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine lookup_indexed_addr_loop(
@@ -770,8 +782,9 @@ machine lookup_indexed_addr_loop(
 ) -> SgLookupReg
     requires byte_length <= entries.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SgLookupReg = match index >= byte_length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
             let entry: IndexedAddrEntry = entries[index];
@@ -780,7 +793,8 @@ machine lookup_indexed_addr_loop(
                 false -> lookup_indexed_addr_loop(entries, byte_length, index + 1u64, base_reg, offset_reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_indexed_address(
@@ -789,7 +803,7 @@ public machine lookup_indexed_address(
     offset_reg: u64
 ) -> SgLookupReg {
     sync_address_table_block(@mutable st.addrs, st.has_open_block, st.open_block_id);
-    match st.addrs.indexed_addr_len <= 16u64 {
+    transition st.addrs.indexed_addr_len <= 16u64 {
         true -> lookup_indexed_addr_loop(@st.addrs.indexed_addrs[..], st.addrs.indexed_addr_len, 0u64, base_reg, offset_reg),
         false -> SgLookupReg { found: false, reg_id: 0u64 }
     }
@@ -813,7 +827,7 @@ public machine record_indexed_address(
             st.addrs.indexed_addr_len = index + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine lookup_scaled_addr_loop(
@@ -826,8 +840,9 @@ machine lookup_scaled_addr_loop(
 ) -> SgLookupReg
     requires byte_length <= entries.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SgLookupReg = match index >= byte_length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
             let entry: ScaledAddrEntry = entries[index];
@@ -836,7 +851,8 @@ machine lookup_scaled_addr_loop(
                 false -> lookup_scaled_addr_loop(entries, byte_length, index + 1u64, base_reg, index_reg, stride)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_scaled_address(
@@ -846,7 +862,7 @@ public machine lookup_scaled_address(
     stride: u64
 ) -> SgLookupReg {
     sync_address_table_block(@mutable st.addrs, st.has_open_block, st.open_block_id);
-    match st.addrs.scaled_addr_len <= 16u64 {
+    transition st.addrs.scaled_addr_len <= 16u64 {
         true -> lookup_scaled_addr_loop(@st.addrs.scaled_addrs[..], st.addrs.scaled_addr_len, 0u64, base_reg, index_reg, stride),
         false -> SgLookupReg { found: false, reg_id: 0u64 }
     }
@@ -872,7 +888,7 @@ public machine record_scaled_address(
             st.addrs.scaled_addr_len = index + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine lookup_offset_addr_loop(
@@ -884,8 +900,9 @@ machine lookup_offset_addr_loop(
 ) -> SgLookupReg
     requires byte_length <= entries.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SgLookupReg = match index >= byte_length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
             let entry: OffsetAddrEntry = entries[index];
@@ -894,7 +911,8 @@ machine lookup_offset_addr_loop(
                 false -> lookup_offset_addr_loop(entries, byte_length, index + 1u64, base_reg, offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_offset_address(
@@ -903,7 +921,7 @@ public machine lookup_offset_address(
     offset: u64
 ) -> SgLookupReg {
     sync_address_table_block(@mutable st.addrs, st.has_open_block, st.open_block_id);
-    match st.addrs.offset_addr_len <= 16u64 {
+    transition st.addrs.offset_addr_len <= 16u64 {
         true -> lookup_offset_addr_loop(@st.addrs.offset_addrs[..], st.addrs.offset_addr_len, 0u64, base_reg, offset),
         false -> SgLookupReg { found: false, reg_id: 0u64 }
     }
@@ -923,7 +941,7 @@ public machine record_offset_address(
             st.addrs.offset_addr_len = index + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 // =========================================================================
@@ -938,7 +956,7 @@ public machine push_scratch(
     inst_id: u64,
     operand: u64
 ) -> u64 {
-    match st.reg_len < registers.length {
+    let outcome: u64 = match st.reg_len < registers.length {
         false -> {
             fail_sg(st, SG_ERR_CAPACITY);
             0u64
@@ -962,7 +980,8 @@ public machine push_scratch(
             st.reg_len = id + 1u64;
             id
         }
-    }
+    };
+    outcome
 }
 
 public machine alloc_result_register(
@@ -972,7 +991,7 @@ public machine alloc_result_register(
     def_site: u64,
     scalar_type: u64
 ) -> u64 {
-    match st.reg_len < registers.length && st.pending_origin_len < 32u64 {
+    let outcome: u64 = match st.reg_len < registers.length && st.pending_origin_len < 32u64 {
         false -> {
             fail_sg(st, SG_ERR_CAPACITY);
             0u64
@@ -999,13 +1018,14 @@ public machine alloc_result_register(
             st.pending_origin_len = p_idx + 1u64;
             id
         }
-    }
+    };
+    outcome
 }
 
 machine is_call_kind(
     key: SgInstKind
 ) -> bool8 {
-    match key {
+    transition key {
         SgInstKind::DirectCall -> true,
         SgInstKind::IndirectCall -> true,
         SgInstKind::TailCall -> true,
@@ -1016,7 +1036,7 @@ machine is_call_kind(
 machine is_clears_addr_kind(
     key: SgInstKind
 ) -> bool8 {
-    match key {
+    transition key {
         SgInstKind::DirectCall -> true,
         SgInstKind::IndirectCall -> true,
         SgInstKind::TailCall -> true,
@@ -1029,7 +1049,7 @@ machine is_clears_addr_kind(
 machine is_store64_kind(
     key: SgInstKind
 ) -> bool8 {
-    match key {
+    transition key {
         SgInstKind::Store64 -> true,
         _ -> false
     }
@@ -1038,7 +1058,7 @@ machine is_store64_kind(
 machine is_normalized_foreign_kind(
     key: SgInstKind
 ) -> bool8 {
-    match key {
+    transition key {
         SgInstKind::NormalizedForeignCall -> true,
         _ -> false
     }
@@ -1055,8 +1075,9 @@ machine lookup_catalog_loop(
     key: u64
 ) -> CatalogLookup
     requires index <= catalog.length
-    terminates by catalog.length - index {
-    match index >= catalog.length {
+    terminates by catalog.length - index
+{
+    let outcome: CatalogLookup = match index >= catalog.length {
         true -> {
             mutable third_value: SgConstraintRow;
             CatalogLookup { found: false, row: third_value }
@@ -1066,7 +1087,8 @@ machine lookup_catalog_loop(
                 true -> CatalogLookup { found: true, row: catalog[index] },
                 false -> lookup_catalog_loop(catalog, index + 1u64, key)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_foreign_loop(
@@ -1077,8 +1099,9 @@ machine lookup_foreign_loop(
     boundary_id: u64
 ) -> CatalogLookup
     requires index <= foreigns.length
-    terminates by foreigns.length - index {
-    match index >= foreigns.length {
+    terminates by foreigns.length - index
+{
+    let outcome: CatalogLookup = match index >= foreigns.length {
         true -> {
             mutable third_value: SgConstraintRow;
             CatalogLookup { found: false, row: third_value }
@@ -1097,7 +1120,8 @@ machine lookup_foreign_loop(
                 false -> lookup_foreign_loop(foreigns, index + 1u64, ordinal, inst_id, boundary_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_leading_uses_loop(
@@ -1108,15 +1132,17 @@ machine count_leading_uses_loop(
     requires byte_length <= ops.length
     requires index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> index,
         false ->
             match ops[index].access == |sci|::ACCESS_USE {
                 true -> count_leading_uses_loop(ops, byte_length, index + 1u64),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 machine insert_owner_spec_loop(
@@ -1131,7 +1157,8 @@ machine insert_owner_spec_loop(
     requires src_len < destination.length
     requires slot <= src_len
     requires index <= src_len + 1u64
-    terminates by src_len + 1u64 - index {
+    terminates by src_len + 1u64 - index
+{
     match index > src_len {
         true -> {},
         false -> {
@@ -1159,7 +1186,7 @@ machine insert_owner_spec_loop(
             };
             insert_owner_spec_loop(source, src_len, slot, owner_spec, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine insert_owner_reg_loop(
@@ -1174,7 +1201,8 @@ machine insert_owner_reg_loop(
     requires src_len < destination.length
     requires slot <= src_len
     requires index <= src_len + 1u64
-    terminates by src_len + 1u64 - index {
+    terminates by src_len + 1u64 - index
+{
     match index > src_len {
         true -> {},
         false -> {
@@ -1194,7 +1222,7 @@ machine insert_owner_reg_loop(
             };
             insert_owner_reg_loop(source, src_len, slot, owner_reg, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine inst_defines_vreg_loop(
@@ -1205,8 +1233,9 @@ machine inst_defines_vreg_loop(
 ) -> bool8
     requires byte_length <= ops.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let operation: |sci|::BoundOperandRow = ops[index];
@@ -1215,7 +1244,8 @@ machine inst_defines_vreg_loop(
                 false -> inst_defines_vreg_loop(ops, byte_length, index + 1u64, vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_pending_origin_loop(
@@ -1226,15 +1256,17 @@ machine find_pending_origin_loop(
 ) -> u64
     requires byte_length <= pending.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> byte_length,
         false ->
             match pending[index] == vreg {
                 true -> index,
                 false -> find_pending_origin_loop(pending, byte_length, index + 1u64, vreg)
             }
-    }
+    };
+    outcome
 }
 
 machine update_def_origins_loop(
@@ -1248,7 +1280,8 @@ machine update_def_origins_loop(
 )
     requires bound_len <= bound.length
     requires index <= bound_len
-    terminates by bound_len - index {
+    terminates by bound_len - index
+{
     match index >= bound_len || !st.ok {
         true -> {},
         false -> {
@@ -1342,7 +1375,7 @@ machine update_def_origins_loop(
             };
             update_def_origins_loop(st, registers, insts, bound, bound_len, index + 1u64, inst_id)
         }
-    }
+    };
 }
 
 public machine builder_emit(
@@ -1360,7 +1393,7 @@ public machine builder_emit(
     imm1: u64,
     prov: SgProvenance
 ) -> bool8 {
-    match !st.ok || st.inst_len >= insts.length {
+    let outcome: bool8 = match !st.ok || st.inst_len >= insts.length {
         true -> {
             fail_sg(st, SG_ERR_CAPACITY);
             false
@@ -1539,14 +1572,15 @@ public machine builder_emit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine word_binary_constraint(
     keys: SgKeys,
     kind: SgInstKind
 ) -> u64 {
-    match kind {
+    transition kind {
         SgInstKind::WrappingAddI64 -> keys.add_i64,
         SgInstKind::WrappingMultiplyI64 -> keys.multiply_i64,
         SgInstKind::WrappingSubtractI64 -> keys.subtract_i64,
@@ -1598,7 +1632,8 @@ machine copy_pinned_inputs_loop(
     requires row_len <= row_ops.length
     requires index <= row_len
     requires obs_len <= observed.length
-    terminates by row_len - index {
+    terminates by row_len - index
+{
     match index >= row_len || !st.ok {
         true -> {},
         false -> {
@@ -1717,7 +1752,7 @@ machine copy_pinned_inputs_loop(
             };
             copy_pinned_inputs_loop(st, registers, insts, catalog, calls, call_len, foreigns, row_ops, row_len, index + 1u64, observed, obs_len, prov)
         }
-    }
+    };
 }
 
 public machine builder_emit_integer(
@@ -1736,7 +1771,7 @@ public machine builder_emit_integer(
     prov: SgProvenance
 ) -> bool8 {
     let row_res: CatalogLookup = lookup_catalog_loop(catalog, 0u64, key);
-    match !row_res.found || row_res.row.op_count > 6u64 || operands.length > 6u64 {
+    let outcome: bool8 = match !row_res.found || row_res.row.op_count > 6u64 || operands.length > 6u64 {
         true -> {
             fail_sg(st, SG_ERR_CUSTODY);
             false
@@ -1764,7 +1799,8 @@ public machine builder_emit_integer(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1782,7 +1818,7 @@ public machine seq_take_provenance(
 machine uses_extend_key(
     kind: SgInstKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         SgInstKind::ExtendIntegerWord -> true,
         SgInstKind::TrailingZerosU64 -> true,
         SgInstKind::TrailingZerosU32 -> true,
@@ -1842,7 +1878,7 @@ public machine seq_word_binary(
     let out: u64 = alloc_result_register(st, registers, seq.value_id, seq.def_site, SCALAR_TYPE_U64);
     let prov: SgProvenance = seq_take_provenance(seq);
     let key: u64 = word_binary_constraint(st.cfg.keys, kind);
-    match key == |sci|::NO_VIEW {
+    let outcome: u64 = match key == |sci|::NO_VIEW {
         true -> {
             fail_sg(st, SG_ERR_CUSTODY);
             out
@@ -1852,7 +1888,8 @@ public machine seq_word_binary(
             _ = builder_emit_integer(st, registers, insts, catalog, calls, call_len, foreigns, kind, key, @ops[..], 0u64, 0u64, prov);
             out
         }
-    }
+    };
+    outcome
 }
 
 public machine seq_constant(
@@ -1911,7 +1948,7 @@ public machine resolve_or_materialize_gpr(
     value_id: u64
 ) -> SgScalarDef {
     let group: SgScalarDef = get_scalar_def(gpr_defs, value_id);
-    match group.present {
+    let outcome: SgScalarDef = match group.present {
         true -> group,
         false -> {
             let field_value: SgScalarDef = get_scalar_def(f64_defs, value_id);
@@ -1946,7 +1983,8 @@ public machine resolve_or_materialize_gpr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine builder_emit_frame_address(
@@ -2023,8 +2061,9 @@ machine collect_remainder_masks_loop(
     requires index <= ops.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match index >= ops.length {
         true -> out_len,
         false -> {
             let operation: SgSourceConstOp = ops[index];
@@ -2036,7 +2075,8 @@ machine collect_remainder_masks_loop(
                 false -> collect_remainder_masks_loop(ops, index + 1u64, out, out_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_remainder_masks(
@@ -2044,7 +2084,7 @@ public machine collect_remainder_masks(
     ops: @[SgSourceConstOp],
     out: @mutable [RemainderMaskEntry]
 ) -> u64 {
-    match enabled {
+    transition enabled {
         true -> collect_remainder_masks_loop(ops, 0u64, out, 0u64),
         false -> 0u64
     }
@@ -2056,15 +2096,17 @@ machine find_block_for_op_loop(
     op_id: u64
 ) -> SgLookupReg
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: SgLookupReg = match index >= ops.length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false ->
             match ops[index].op_id == op_id {
                 true -> SgLookupReg { found: true, reg_id: ops[index].block_id },
                 false -> find_block_for_op_loop(ops, index + 1u64, op_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine block_containing_operation(
@@ -2085,8 +2127,9 @@ machine bind_inputs(
     index: u64
 )
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length && st.ok {
+    terminates by params.length - index
+{
+    match index < params.length && st.ok {
         false -> {},
         true -> {
             let parameter: SgEntryParamSpec = params[index];
@@ -2130,7 +2173,7 @@ machine bind_inputs(
             };
             bind_inputs(st, params, syscall, views, registers, index + 1)
         }
-    }
+    };
 }
 
 data InputTransfer [copy] {
@@ -2195,8 +2238,9 @@ machine transfer_inputs(
 )
     requires input <= limit && limit <=
     registers.length
-    terminates by limit - input {
-    transition {
+    terminates by limit - input
+{
+    match {
         input == limit || !st.ok -> {},
         registers[input].param_index >= params.length -> fail_sg(st, SG_ERR_CUSTODY),
         _ -> {
@@ -2256,7 +2300,7 @@ machine transfer_inputs(
             };
             transfer_inputs(st, params, syscall, input + 1, limit, registers, insts, catalog, calls, call_len, foreigns, gpr_defs, f64_defs, live_floats)
         }
-    }
+    };
 }
 
 public machine select_entry_parameters(
@@ -2282,7 +2326,7 @@ public machine select_entry_parameters(
         syscall -> params.length == 0 || params.length == 3,
         _ -> false
     };
-    transition valid {
+    let outcome: bool8 = match valid {
         false -> {
             fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
             false
@@ -2325,7 +2369,8 @@ public machine select_entry_parameters(
             };
             st.ok
         }
-    }
+    };
+    outcome
 }
 
 machine register_block_params_loop(
@@ -2338,7 +2383,8 @@ machine register_block_params_loop(
     wide_defs: @mutable [SgWideDef]
 )
     requires index <= params.length
-    terminates by params.length - index {
+    terminates by params.length - index
+{
     match index >= params.length || !st.ok {
         true -> {},
         false -> {
@@ -2390,7 +2436,7 @@ machine register_block_params_loop(
             };
             register_block_params_loop(st, params, index + 1u64, registers, gpr_defs, f64_defs, wide_defs)
         }
-    }
+    };
 }
 
 public machine register_block_parameters(
@@ -2436,7 +2482,7 @@ public machine forward_dead_or_absorbed_operation(
             st.pending_prov.work_count = widx + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine check_block_ids_are_positions_loop(
@@ -2446,15 +2492,17 @@ machine check_block_ids_are_positions_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> true,
         false ->
             match blocks[index].id != index {
                 true -> false,
                 false -> check_block_ids_are_positions_loop(blocks, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_reg_ids_are_positions_loop(
@@ -2465,15 +2513,17 @@ machine check_reg_ids_are_positions_loop(
     requires byte_length <=
     registers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match registers[index].id != index {
                 true -> false,
                 false -> check_reg_ids_are_positions_loop(registers, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_ids_are_positions(
@@ -2481,10 +2531,11 @@ public machine verify_ids_are_positions(
     registers: @[SgReg],
     reg_len: u64
 ) -> bool8 {
-    match reg_len > registers.length {
+    let outcome: bool8 = match reg_len > registers.length {
         true -> false,
         false -> check_block_ids_are_positions_loop(blocks, 0u64) && check_reg_ids_are_positions_loop(registers, reg_len, 0u64)
-    }
+    };
+    outcome
 }
 
 machine check_strictly_increasing_u64_loop(
@@ -2492,15 +2543,17 @@ machine check_strictly_increasing_u64_loop(
     index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
-    match ids.length < 2u64 || index >= ids.length - 1u64 {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match ids.length < 2u64 || index >= ids.length - 1u64 {
         true -> true,
         false ->
             match ids[index] >= ids[index + 1u64] {
                 true -> false,
                 false -> check_strictly_increasing_u64_loop(ids, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_block_param_ids(
@@ -2513,7 +2566,7 @@ public machine plan_post_selection_passes(
     cfg: SgBuilderConfig,
     out_passes: @mutable [u64]
 ) -> u64 {
-    match out_passes.length < 13u64 {
+    let outcome: u64 = match out_passes.length < 13u64 {
         true -> 0u64,
         false -> {
             out_passes[0u64] = PASS_SHARE_PARAMS;
@@ -2539,5 +2592,6 @@ public machine plan_post_selection_passes(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -70,7 +70,7 @@ public machine require_identity(
 ) -> bool8
     reaches |proc_auth|::StandardError {
     mutable actual_hex: [u8; 64];
-    transition expected_digest_hex.length == 64u64 && |alpha_seed|::compute_sha256_hex(source_bytes, @mutable actual_hex) {
+    let outcome: bool8 = match expected_digest_hex.length == 64u64 && |alpha_seed|::compute_sha256_hex(source_bytes, @mutable actual_hex) {
         false -> {
             write_stderr_slice("identity check failed\n");
             false
@@ -84,7 +84,8 @@ public machine require_identity(
                     false
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine is_lower_hex(
@@ -104,11 +105,18 @@ machine all_lower_hex(
     transition index < slice.length {
         false -> true,
         true ->
-            match is_lower_hex(slice[index]) {
+            all_lower_hex_advance(slice, index)
+    }
+
+    machine all_lower_hex_advance(slice: @[u8], index: u64) -> bool8
+    requires index <= slice.length
+    terminates by slice.length - index
+    reaches none
+        requires index < slice.length { let selected_branch: bool8 = is_lower_hex(slice[index]);
+        transition selected_branch {
                 false -> false,
                 true -> all_lower_hex(slice, index + 1u64)
-            }
-    }
+            } }
 }
 
 machine parse_packed_pin_line(
@@ -116,11 +124,11 @@ machine parse_packed_pin_line(
 ) -> CompilerPin
     reaches none {
     mutable empty_digest: [u8; 64];
-    transition line.length >= 9u64 && |byte_buffer|::bytes_starts_with(line, "# packed ") {
+    let outcome: CompilerPin = match line.length >= 9u64 && |byte_buffer|::bytes_starts_with(line, "# packed ") {
         false -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
         true -> {
             let rest: @[u8] = @line[9..line.length];
-            transition |byte_buffer|::bytes_find_from(rest, " ", 0u64) {
+            match |byte_buffer|::bytes_find_from(rest, " ", 0u64) {
                 |byte_buffer|::FindOutcome::Missing -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
                 |byte_buffer|::FindOutcome::Found { offset as space_offset } ->
                     match space_offset > 0u64 && space_offset < rest.length {
@@ -128,7 +136,7 @@ machine parse_packed_pin_line(
                         true -> {
                             let len_slice: @[u8] = @rest[0..space_offset];
                             let hex_slice: @[u8] = @rest[space_offset + 1u64..rest.length];
-                            transition |byte_buffer|::parse_u64(len_slice) {
+                            match |byte_buffer|::parse_u64(len_slice) {
                                 |byte_buffer|::ParseU64Outcome::Invalid -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
                                 |byte_buffer|::ParseU64Outcome::Ok { value as parsed_len } ->
                                     match parsed_len > 0u64 && len_slice[0] != 48u8 && hex_slice.length == 64u64 && all_lower_hex(hex_slice, 0u64) {
@@ -148,7 +156,8 @@ machine parse_packed_pin_line(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine strip_cr(
@@ -165,7 +174,7 @@ machine valid_member_line(
     line: @[u8]
 ) -> bool8
     reaches none {
-    transition line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") {
+    let outcome: bool8 = match line.length > 7u64 && |byte_buffer|::bytes_starts_with(line, "member ") {
         false -> false,
         true ->
             match |byte_buffer|::bytes_find_from(line, " ", 7u64) {
@@ -184,7 +193,8 @@ machine valid_member_line(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_member_rows(
@@ -197,12 +207,36 @@ machine check_member_rows(
     transition position < bytes.length {
         false -> true,
         true ->
-            match |byte_buffer|::bytes_find_from(bytes, "\n", position) {
+            check_member_rows_finish(bytes, position)
+    }
+
+    machine check_member_rows_finish(bytes: @[u8], position: u64) -> bool8
+    requires position <= bytes.length
+    terminates by bytes.length - position
+    reaches none
+        requires position < bytes.length { let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(bytes, "\n", position);
+        transition selected_branch {
                 |byte_buffer|::FindOutcome::Missing -> check_tail_row(bytes, position, bytes.length, bytes.length),
                 |byte_buffer|::FindOutcome::Found { offset } ->
-                    match offset >= position && offset <= bytes.length {
+                    check_member_rows_step_2(bytes, position, offset)
+            }
+
+        machine check_member_rows_step_2(bytes: @[u8], position: u64, offset: u64) -> bool8
+    requires position <= bytes.length
+    terminates by bytes.length - position
+    reaches none
+        requires position < bytes.length { transition offset >= position && offset <= bytes.length {
                         true ->
-                            check_tail_row(
+                            check_member_rows_step_3(bytes, position, offset),
+                        false -> check_tail_row(bytes, position, bytes.length, bytes.length)
+                    }
+
+        machine check_member_rows_step_3(bytes: @[u8], position: u64, offset: u64) -> bool8
+    requires position <= bytes.length
+    terminates by bytes.length - position
+    reaches none
+        requires position < bytes.length
+            requires offset >= position && offset <= bytes.length { check_tail_row(
                                 bytes,
                                 position,
                                 offset,
@@ -210,11 +244,7 @@ machine check_member_rows(
                                     true -> offset + 1u64,
                                     false -> bytes.length
                                 }
-                            ),
-                        false -> check_tail_row(bytes, position, bytes.length, bytes.length)
-                    }
-            }
-    }
+                            ) } } }
 
     machine check_tail_row(
         bytes: @[u8],
@@ -226,7 +256,8 @@ machine check_member_rows(
         terminates by bytes.length - position
         reaches none {
         let line: @[u8] = strip_cr(@bytes[position..line_end]);
-        transition valid_member_line(line) {
+        let selected_branch: bool8 = valid_member_line(line);
+        transition selected_branch {
             false -> false,
             true -> check_member_rows(bytes, next_position)
         }
@@ -246,7 +277,7 @@ public machine parse_closure_manifest(
 ) -> CompilerPin
     reaches none {
     mutable empty_digest: [u8; 64];
-    transition |byte_buffer|::bytes_find_from(manifest_bytes, "\n", 0u64) {
+    let outcome: CompilerPin = match |byte_buffer|::bytes_find_from(manifest_bytes, "\n", 0u64) {
         |byte_buffer|::FindOutcome::Missing -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
         |byte_buffer|::FindOutcome::Found { offset as first_nl } ->
             match first_nl < manifest_bytes.length {
@@ -268,7 +299,7 @@ public machine parse_closure_manifest(
                                         true -> {
                                             let line1: @[u8] = strip_cr(@manifest_bytes[pos1..second_nl]);
                                             let rest_start: u64 = second_nl + 1u64;
-                                            transition rest_start < manifest_bytes.length && check_member_rows(manifest_bytes, rest_start) {
+                                            match rest_start < manifest_bytes.length && check_member_rows(manifest_bytes, rest_start) {
                                                 false -> CompilerPin { ok: false, expected_length: 0u64, digest_hex: empty_digest },
                                                 true -> parse_packed_pin_line(line1)
                                             }
@@ -278,7 +309,8 @@ public machine parse_closure_manifest(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine join_host_path(
@@ -301,7 +333,7 @@ public machine require_compiler_identity(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(repo_root.length +| 128u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(repo_root.length +| 128u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_compiler_id_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |source_lib|::join_path(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", move path_init) {
@@ -311,7 +343,7 @@ public machine require_compiler_identity(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as manifest_path } -> {
                     let path_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_path.run);
-                    transition manifest_path.length <= path_raw.length {
+                    match manifest_path.length <= path_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move manifest_path);
                             blocks? fail_compiler_id_blocking()
@@ -319,7 +351,7 @@ public machine require_compiler_identity(
                         true -> {
                             let read_outcome: |source_lib|::ReadFileOutcome = blocks? |proc_lib|::open_sized_host_file(@path_raw[0..manifest_path.length]);
                             |byte_buffer|::buffer_close(move manifest_path);
-                            transition read_outcome {
+                            match read_outcome {
                                 |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
                                     |byte_buffer|::buffer_close(move kept_buffer);
                                     write_stderr_slice("Omega compiler manifest: read failed\n");
@@ -327,7 +359,7 @@ public machine require_compiler_identity(
                                 },
                                 |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
                                     let manifest_raw: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
-                                    transition manifest_buffer.length <= manifest_raw.length {
+                                    match manifest_buffer.length <= manifest_raw.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move manifest_buffer);
                                             false
@@ -351,7 +383,8 @@ public machine require_compiler_identity(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine fail_compiler_id_blocking(
     ) -> bool8
@@ -377,14 +410,14 @@ machine read_dir_member(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(directory.length +| member.length +| 16u64) {
+    let outcome: |source_lib|::ReadFileOutcome = match |byte_buffer|::buffer_open(directory.length +| member.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_open_member_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |source_lib|::join_path(directory, member, move path_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_member_blocking(move kept_buffer),
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                     let path_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                    transition full_path.length <= path_raw.length {
+                    match full_path.length <= path_raw.length {
                         false -> blocks? fail_member_blocking(move full_path),
                         true -> {
                             let read_outcome: |source_lib|::ReadFileOutcome = blocks? |proc_lib|::open_sized_host_file(@path_raw[0..full_path.length]);
@@ -394,7 +427,8 @@ machine read_dir_member(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine fail_member_blocking(
         buffer: |byte_buffer|::ByteBuffer
@@ -418,12 +452,13 @@ machine read_dir_member(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -437,7 +472,7 @@ public machine require_rung_identities(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    transition blocks? read_dir_member(directory, "epsilon_compiler.delta") {
+    let outcome: RungIdentitiesOutcome = match blocks? read_dir_member(directory, "epsilon_compiler.delta") {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
             |byte_buffer|::buffer_close(move kept_buffer);
             write_stderr_slice("missing epsilon_compiler.delta\n");
@@ -449,7 +484,7 @@ public machine require_rung_identities(
                 false -> false,
                 true -> require_identity("Epsilon", @epsilon_raw[0..epsilon_buffer.length], EPSILON_COMPILER_LEN, epsilon_compiler_sha256_hex())
             };
-            transition epsilon_ok {
+            match epsilon_ok {
                 false -> {
                     |byte_buffer|::buffer_close(move epsilon_buffer);
                     blocks? fail_rung_blocking()
@@ -475,7 +510,7 @@ public machine require_rung_identities(
                                     )
                             };
                             |byte_buffer|::buffer_close(move adapter_buffer);
-                            transition adapter_ok {
+                            match adapter_ok {
                                 false -> {
                                     |byte_buffer|::buffer_close(move epsilon_buffer);
                                     blocks? fail_rung_blocking()
@@ -494,7 +529,7 @@ public machine require_rung_identities(
                                                 false -> blocks? fail_compiler_check_blocking(),
                                                 true -> blocks? require_compiler_identity(repo_root, @compiler_raw[0..compiler_buffer.length])
                                             };
-                                            transition compiler_ok {
+                                            match compiler_ok {
                                                 false -> {
                                                     |byte_buffer|::buffer_close(move compiler_buffer);
                                                     |byte_buffer|::buffer_close(move epsilon_buffer);
@@ -509,7 +544,8 @@ public machine require_rung_identities(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine fail_rung_blocking(
     ) -> RungIdentitiesOutcome

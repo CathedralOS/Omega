@@ -53,7 +53,8 @@ public trait OperationFactTransportTests {
 public data OperationFactTransportTestFn = machine(bufs: @mutable OperationFactTransportTestBufs) crashes? Trap;
 
 public machine with_operation_fact_transport_bufs<const Test: OperationFactTransportTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: OperationFactTransportTestBufs;
     Test(@mutable bufs);
 }
@@ -61,7 +62,8 @@ public machine with_operation_fact_transport_bufs<const Test: OperationFactTrans
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -71,7 +73,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -92,8 +95,9 @@ machine sample_digest(
         byte_index: u64
     )
         requires byte_index <= destination.length && destination.length <= 32u64
-        terminates by destination.length - byte_index {
-        transition byte_index < destination.length {
+        terminates by destination.length - byte_index
+    {
+        match byte_index < destination.length {
             true -> {
                 let raw: u8 = base +% (byte_index as u8);
                 destination[byte_index] = match raw == 0u8 {
@@ -103,7 +107,7 @@ machine sample_digest(
                 fill_loop(destination, base, byte_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -125,15 +129,17 @@ machine has_error_kind(
         err_index: u64
     ) -> bool8
         requires err_index <= limit && limit <= array.length
-        terminates by limit - err_index {
-        transition err_index < limit {
+        terminates by limit - err_index
+    {
+        let outcome: bool8 = match err_index < limit {
             true ->
                 match array[err_index].kind == kind {
                     true -> true,
                     _ -> scan(array, limit, kind, err_index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -151,7 +157,8 @@ public machine test_value_order_and_physical_carrier_encoding(
     bufs: @mutable OperationFactTransportTestBufs
 )
     satisfies OperationFactTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let less: |vr|::ValueOrder = |vr|::value_order_less();
     let reversed_less: |vr|::ValueOrder = |vr|::value_order_reversed(less);
     require_true(reversed_less.bits == |vr|::VALUE_ORDER_GREATER);
@@ -191,7 +198,8 @@ public machine test_entry_range_and_order_provenance_and_tampering(
     bufs: @mutable OperationFactTransportTestBufs
 )
     satisfies OperationFactTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let range_row: |oft|::EntryContractRangeProvenance = |oft|::entry_range_provenance_new(
         @mutable bufs.encoder,
         11u64,
@@ -297,7 +305,8 @@ public machine test_many_to_one_carrier_merge_and_drop(
     bufs: @mutable OperationFactTransportTestBufs
 )
     satisfies OperationFactTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_id: u64 = 1138u64;
     let carrier: |oft|::PhysicalCarrier = |oft|::physical_carrier_virtual_register(7u32);
     let carrier_id: u32 = |oft|::physical_carrier_encoded_id(carrier);
@@ -464,7 +473,8 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs: @mutable OperationFactTransportTestBufs
 )
     satisfies OperationFactTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_id: u64 = 1u64;
     let contract_id: u64 = 1u64;
     let param_value: u64 = 10u64;
@@ -628,7 +638,8 @@ public machine test_integrity_error_modes(
     bufs: @mutable OperationFactTransportTestBufs
 )
     satisfies OperationFactTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Duplicate machine facts.
     bufs.m_ranges_a.param_count = 1u64;
     bufs.m_ranges_a.params[0u64] = |vr|::ParamRangeEntry {

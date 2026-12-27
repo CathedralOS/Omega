@@ -86,13 +86,14 @@ public machine function_unwind_plan_is_frameless(
     plan: FunctionUnwindPlan,
     prologue_steps: @[|fu|::FrameProtocolStep]
 ) -> bool8 {
-    transition plan.frame.prologue_start <= prologue_steps.length && plan.frame.prologue_len <= prologue_steps.length - plan.frame.prologue_start {
+    let outcome: bool8 = match plan.frame.prologue_start <= prologue_steps.length && plan.frame.prologue_len <= prologue_steps.length - plan.frame.prologue_start {
         true -> {
             let end_index: u64 = plan.frame.prologue_start + plan.frame.prologue_len;
             |fu|::unwind_is_frameless(@prologue_steps[plan.frame.prologue_start..end_index])
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public data ObjectContainerOutputHeader [copy] {
@@ -154,7 +155,7 @@ public machine relocation_kind_tag(
 public machine relocation_kind_from_foreign_resolution(
     res_kind: u8
 ) -> u8 {
-    match res_kind {
+    transition res_kind {
         0u8 -> RELOC_KIND_X86_64_RELATIVE32,
         1u8 -> RELOC_KIND_AARCH64_BRANCH26,
         _ -> RELOC_KIND_INVALID
@@ -166,7 +167,7 @@ public machine invocation_relocation_origin(
     site_kind: u8,
     site_id: u64
 ) -> RelocationOrigin {
-    match site_kind {
+    let outcome: RelocationOrigin = match site_kind {
         0u8 -> RelocationOrigin {
                 kind: RELOC_ORIGIN_SEMANTIC_OPERATION,
                 symbol_handle: symbol,
@@ -185,7 +186,8 @@ public machine invocation_relocation_origin(
                         identity: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine relocation_origin_symbol_handle(
@@ -213,8 +215,9 @@ public machine digest32_cmp(
         index: u64
     ) -> i8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: i8 = match index < 32u64 {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -225,7 +228,8 @@ public machine digest32_cmp(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -241,15 +245,17 @@ machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -261,8 +267,9 @@ machine copy_digests_is_sorted(
 ) -> bool8
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: bool8 = match index < source.length {
         true -> {
             destination[index] = source[index];
             let next_sorted: bool8 = match sorted && index > 0u64 {
@@ -272,19 +279,20 @@ machine copy_digests_is_sorted(
             copy_digests_is_sorted(destination, source, index + 1u64, next_sorted)
         },
         false -> sorted
-    }
+    };
+    outcome
 }
 
 machine sort_digests(
     buffer: @mutable [[u8; 32]]
 ) {
-    transition buffer.length <= 1u64 {
+    match buffer.length <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(buffer, buffer.length, buffer.length / 2u64);
             extract_max_heap(buffer, buffer.length);
         }
-    }
+    };
 
     machine sift_down_digest(
         heap_digests: @mutable [[u8; 32]],
@@ -292,9 +300,10 @@ machine sort_digests(
         root_index: u64
     )
         requires heap_size <= heap_digests.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -309,7 +318,7 @@ machine sort_digests(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && digest32_cmp(
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && digest32_cmp(
                         @heap_digests[root_index],
                         @heap_digests[largest_child]
                     ) < 0i8 {
@@ -322,7 +331,7 @@ machine sort_digests(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -331,15 +340,16 @@ machine sort_digests(
         remaining: u64
     )
         requires heap_size <= heap_digests.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_digest(heap_digests, heap_size, start_index);
                 build_max_heap(heap_digests, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -347,8 +357,9 @@ machine sort_digests(
         heap_size: u64
     )
         requires heap_size <= heap_digests.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -358,7 +369,7 @@ machine sort_digests(
                 sift_down_digest(heap_digests, last_index, 0u64);
                 extract_max_heap(heap_digests, last_index)
             }
-        }
+        };
     }
 }
 
@@ -366,7 +377,7 @@ machine digests_equal_and_strictly_increasing(
     left_slice: @[[u8; 32]],
     bytes: @[[u8; 32]]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
@@ -378,8 +389,9 @@ machine digests_equal_and_strictly_increasing(
     ) -> bool8
         requires index <= left_slice.length
         requires left_slice.length == bytes.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match digest32_eq(@left_slice[index], @bytes[index]) {
                     true -> {
@@ -395,7 +407,8 @@ machine digests_equal_and_strictly_increasing(
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -403,7 +416,7 @@ machine u64_slices_eq(
     left_slice: @[u64],
     bytes: @[u64]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
@@ -415,15 +428,17 @@ machine u64_slices_eq(
     ) -> bool8
         requires index <= left_slice.length
         requires left_slice.length == bytes.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -432,15 +447,17 @@ machine u64s_is_sorted(
     item_index: u64
 ) -> bool8
     requires item_index <= source.length
-    terminates by source.length - item_index {
-    transition source.length > 1u64 && item_index < source.length - 1u64 {
+    terminates by source.length - item_index
+{
+    let outcome: bool8 = match source.length > 1u64 && item_index < source.length - 1u64 {
         true ->
             match source[item_index] <= source[item_index + 1u64] {
                 true -> u64s_is_sorted(source, item_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_u64s(
@@ -450,26 +467,27 @@ machine copy_u64s(
 )
     requires source.length <= destination.length
     requires item_index <= source.length
-    terminates by source.length - item_index {
-    transition item_index < source.length {
+    terminates by source.length - item_index
+{
+    match item_index < source.length {
         true -> {
             destination[item_index] = source[item_index];
             copy_u64s(destination, source, item_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_u64s(
     buffer: @mutable [u64]
 ) {
-    transition buffer.length <= 1u64 {
+    match buffer.length <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(buffer, buffer.length, buffer.length / 2u64);
             extract_max_heap(buffer, buffer.length);
         }
-    }
+    };
 
     machine sift_down_u64(
         heap_values: @mutable [u64],
@@ -477,9 +495,10 @@ machine sort_u64s(
         root_index: u64
     )
         requires heap_size <= heap_values.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -494,7 +513,7 @@ machine sort_u64s(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap_values[root_index] < heap_values[largest_child] {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap_values[root_index] < heap_values[largest_child] {
                     true -> {
                         let saved: u64 = heap_values[root_index];
                         heap_values[root_index] = heap_values[largest_child];
@@ -504,7 +523,7 @@ machine sort_u64s(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -513,15 +532,16 @@ machine sort_u64s(
         remaining: u64
     )
         requires heap_size <= heap_values.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_u64(heap_values, heap_size, start_index);
                 build_max_heap(heap_values, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -529,8 +549,9 @@ machine sort_u64s(
         heap_size: u64
     )
         requires heap_size <= heap_values.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -540,7 +561,7 @@ machine sort_u64s(
                 sift_down_u64(heap_values, last_index, 0u64);
                 extract_max_heap(heap_values, last_index)
             }
-        }
+        };
     }
 }
 
@@ -556,7 +577,7 @@ public machine check_bindings(
     scratch_refs: @mutable [u64]
 ) -> u8 {
     let n_imp: u64 = encoded_import_digests.length;
-    match n_imp == symbol_import_digests.length {
+    let outcome: u8 = match n_imp == symbol_import_digests.length {
         false -> BINDINGS_ERR_IMPORTS_MISMATCH,
         true -> {
             let imp_status: u8 = match n_imp {
@@ -600,7 +621,8 @@ public machine check_bindings(
                 true -> check_refs(function_ref_hashes, expected_private_refs, scratch_refs)
             }
         }
-    }
+    };
+    outcome
 
     machine check_refs(
         function_ref_hashes: @[u64],
@@ -608,7 +630,7 @@ public machine check_bindings(
         scratch_refs: @mutable [u64]
     ) -> u8 {
         let n_ref: u64 = function_ref_hashes.length;
-        match n_ref == expected_private_refs.length {
+        let outcome: u8 = match n_ref == expected_private_refs.length {
             false -> BINDINGS_ERR_PRIVATE_REFS_MISMATCH,
             true ->
                 match u64_slices_eq(function_ref_hashes, expected_private_refs) {
@@ -630,7 +652,8 @@ public machine check_bindings(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -655,9 +678,10 @@ public machine emit_import_relocations(
         next_written: u64
     ) -> ImportRelocationsResult
         requires next_written <= out_records.length
-        ensures result.record_count <= out_records.length {
+        ensures result.record_count <= out_records.length
+    {
         let import_symbol: |cb|::OptU64 = |nm|::find_unique_import_symbol(imports, symbols, call_view.locator_digest);
-        transition !import_symbol.some || import_symbol.value >= 4294967295u64 {
+        let outcome: ImportRelocationsResult = match !import_symbol.some || import_symbol.value >= 4294967295u64 {
             true -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: next_written },
             false ->
                 match next_written < out_records.length {
@@ -675,7 +699,8 @@ public machine emit_import_relocations(
                         ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: next_written + 1u64 }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_call_relocation_step(
@@ -688,10 +713,11 @@ public machine emit_import_relocations(
         written: u64
     ) -> ImportRelocationsResult
         requires written <= out_records.length
-        ensures result.record_count <= out_records.length {
+        ensures result.record_count <= out_records.length
+    {
         let caller_index: u64 = call_view.caller_symbol as u64;
         let caller_valid: bool8 = caller_index < symbols.length && symbols[caller_index].kind == |nm|::SYM_KIND_FUNCTION && symbols[caller_index].section == |nm|::SYM_SECT_TEXT;
-        transition caller_valid {
+        let outcome: ImportRelocationsResult = match caller_valid {
             false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
             true -> {
                 let caller_text_offset: u64 = symbols[caller_index].offset;
@@ -703,7 +729,7 @@ public machine emit_import_relocations(
                 let reloc_kind: u8 = relocation_kind_from_foreign_resolution(call_view.res_kind);
                 let shape_valid: bool8 = origin.kind != RELOC_ORIGIN_INVALID && reloc_kind != RELOC_KIND_INVALID && call_view.callbacks_start <= callbacks.length
                     && call_view.callbacks_len <= callbacks.length - call_view.callbacks_start;
-                transition shape_valid {
+                match shape_valid {
                     false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written },
                     true -> {
                         let out_len: u64 = out_records.length;
@@ -717,7 +743,7 @@ public machine emit_import_relocations(
                             0u64,
                             0u64
                         );
-                        transition callback_result.code == IMPORT_RELOC_OK && callback_result.record_count <= out_len - written {
+                        match callback_result.code == IMPORT_RELOC_OK && callback_result.record_count <= out_len - written {
                             false -> ImportRelocationsResult { code: callback_result.code, record_count: written },
                             true ->
                                 append_call_relocation_record(
@@ -733,7 +759,8 @@ public machine emit_import_relocations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_calls(
@@ -748,8 +775,9 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires call_index <= calls.length
         requires written <= out_records.length
-        terminates by calls.length - call_index {
-        transition call_index < calls.length {
+        terminates by calls.length - call_index
+    {
+        let outcome: ImportRelocationsResult = match call_index < calls.length {
             false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written },
             true -> {
                 let step_result: ImportRelocationsResult = emit_call_relocation_step(
@@ -766,7 +794,8 @@ public machine emit_import_relocations(
                     true -> walk_calls(calls, callbacks, symbols, function_symbols, imports, out_records, call_index + 1u64, step_result.record_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_callbacks(
@@ -781,8 +810,9 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires index <= cbs.length
         requires written <= destination.length
-        terminates by cbs.length - index {
-        transition index < cbs.length {
+        terminates by cbs.length - index
+    {
+        let outcome: ImportRelocationsResult = match index < cbs.length {
             true -> {
                 let cb_arg: PlacedCallbackArg = cbs[index];
                 let fn_opt: |cb|::OptU64 = |nm|::find_unique_function_symbol(
@@ -844,6 +874,7 @@ public machine emit_import_relocations(
                 }
             },
             false -> ImportRelocationsResult { code: IMPORT_RELOC_OK, record_count: written }
-        }
+        };
+        outcome
     }
 }

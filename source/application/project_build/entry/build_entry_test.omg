@@ -17,20 +17,23 @@ public trait BuildEntryTests {
 machine create_tables(
 ) -> |trees|::SyntaxTreeTables
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |trees|::syntax_tree_tables_create() {
+    crashes? Trap
+{
+    let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -42,7 +45,8 @@ machine make_source_ident(
     start_pos: u64,
     end_pos: u64
 ) -> |ids|::Identifier
-    requires start_pos <= 4294967295u64 && end_pos <= 4294967295u64 {
+    requires start_pos <= 4294967295u64 && end_pos <= 4294967295u64
+{
     |ids|::Identifier {
         kind: |ids|::IDENT_KIND_SOURCE_BACKED,
         source_span: |reloc|::SyntaxSourceSpan {
@@ -70,7 +74,8 @@ machine make_handle_span(
 public machine test_build_source_is_selected_before_product_configuration()
     satisfies BuildEntryTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine build() {} data BuildPlan {}";
     mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
@@ -97,7 +102,8 @@ public machine test_build_source_is_selected_before_product_configuration()
 public machine test_default_entry_requires_one_free_main()
     satisfies BuildEntryTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine main() {}";
     mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
@@ -118,7 +124,8 @@ public machine test_default_entry_requires_one_free_main()
 public machine test_only_a_free_build_overrides_main()
     satisfies BuildEntryTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "main build";
     mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
@@ -145,7 +152,8 @@ public machine test_only_a_free_build_overrides_main()
 public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     satisfies BuildEntryTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "BuildProduct::InterpretedBuild entry other";
     let decoded: @[u8] = "other.omgproduct.omg";
     mutable tables: |trees|::SyntaxTreeTables = create_tables();
@@ -201,7 +209,8 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
 
 public machine test_profiles_follow_free_declarations_in_source_order()
     satisfies BuildEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "build_profile_Zed build_helper build build_profile_ci";
     let members: [|ids|::Identifier; 4] = [
         make_source_ident(0, 17),
@@ -232,7 +241,8 @@ public machine test_profiles_follow_free_declarations_in_source_order()
 
 public machine test_profile_suffix_is_checked_only_in_an_authored_build()
     satisfies BuildEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reject_suffix("build build_profile_");
     reject_suffix("build build_profile_default");
 }
@@ -241,7 +251,8 @@ machine reject_suffix(
     source: @[u8]
 )
     requires source.length <= 4294967295u64
-    crashes? Trap {
+    crashes? Trap
+{
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
     mutable names: [|profiles|::Name; 2];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
@@ -261,16 +272,18 @@ machine listed(
     catalog: @|profiles|::Catalog,
     expected: u64
 ) -> bool8 {
-    match |profiles|::finish(catalog) {
+    let outcome: bool8 = match |profiles|::finish(catalog) {
         |profiles|::Listing::Ready { count } -> count == expected,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine test_named_profile_selects_the_full_declaration_before_planning()
     satisfies BuildEntryTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "build_profile_Zed build build_profile_ci";
     let members: [|ids|::Identifier; 3] = [
         make_source_ident(0, 17),
@@ -314,7 +327,7 @@ machine record_profile(
     catalog: @mutable |profiles|::Catalog
 ) -> bool8 {
     let slot: u64 = declaration.path.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !|entry|::is_free_machine(declaration) -> true,
         slot == 0 || slot > members.length -> false,
         _ -> {
@@ -328,5 +341,6 @@ machine record_profile(
                 catalog
             )
         }
-    }
+    };
+    outcome
 }

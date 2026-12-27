@@ -8,11 +8,12 @@ machine mark(trace: @mutable Trace, expected: u8, step: u8, answer: bool8) -> bo
 
 machine main() -> u8 {
     mutable trace: Trace;
-    transition (mark(@mutable trace, 0, 1, false) && mark(@mutable trace, 1, 2, true))
+    let outcome: u8 = match (mark(@mutable trace, 0, 1, false) && mark(@mutable trace, 1, 2, true))
         || !mark(@mutable trace, 1, 3, true) {
         false -> check(trace.step),
         _ -> 8
-    }
+    };
+    outcome
     machine check(step: u8) -> u8 {
         transition step == 3u8 { true -> 42, _ -> 9 }
     }

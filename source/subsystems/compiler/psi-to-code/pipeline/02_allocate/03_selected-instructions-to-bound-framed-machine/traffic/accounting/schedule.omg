@@ -45,7 +45,8 @@ public machine traffic_add(
     requires left.stores <= 9223372036854775807u64
         && right.stores <= 9223372036854775807u64
         && left.reloads <= 9223372036854775807u64
-        && right.reloads <= 9223372036854775807u64 {
+        && right.reloads <= 9223372036854775807u64
+{
     TrafficCount {
         stores: left.stores + right.stores,
         reloads: left.reloads + right.reloads
@@ -62,10 +63,11 @@ public machine traffic_better(
     requires cand_stores <= 9223372036854775807u64
         && cand_reloads <= 9223372036854775807u64
         && cur_stores <= 9223372036854775807u64
-        && cur_reloads <= 9223372036854775807u64 {
+        && cur_reloads <= 9223372036854775807u64
+{
     let cand_total: u64 = cand_stores + cand_reloads;
     let cur_total: u64 = cur_stores + cur_reloads;
-    match cand_total != cur_total {
+    transition cand_total != cur_total {
         true -> cand_total < cur_total,
         false -> cand_stores < cur_stores
     }
@@ -85,11 +87,12 @@ public machine minimum_spill_traffic_with_scratch(
     dp_a: @mutable [StateEntry],
     dp_b: @mutable [StateEntry]
 ) -> MinimumTrafficResult
-    requires request_count <= requests.length {
+    requires request_count <= requests.length
+{
     // Each distinct slot needs two states in addition to the empty state.
     // Each request can add one store or reload, including the final flush.
     let unsupported: MinimumTrafficResult = MinimumTrafficResult { supported: false, optimum: zero_traffic() };
-    match request_count == 0u64 {
+    let outcome: MinimumTrafficResult = match request_count == 0u64 {
         true -> MinimumTrafficResult { supported: true, optimum: zero_traffic() },
         false ->
             match request_count > 9223372036854775807u64 || request_count > slots.length {
@@ -111,7 +114,8 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_slot_index(
         slots: @[u32],
@@ -121,15 +125,17 @@ public machine minimum_spill_traffic_with_scratch(
     ) -> u64
         requires slot_count <= slots.length && index <= slot_count
         ensures result <= slot_count
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: u64 = match index < slot_count {
             false -> slot_count,
             true ->
                 match slots[index] == slot {
                     true -> index,
                     false -> find_slot_index(slots, slot_count, slot, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_unique_slots(
@@ -141,8 +147,9 @@ public machine minimum_spill_traffic_with_scratch(
     ) -> u64
         requires request_count <= requests.length && request_count <= slots.length && index <= request_count && slot_count <= index
         ensures result <= request_count
-        terminates by request_count - index {
-        transition index < request_count {
+        terminates by request_count - index
+    {
+        let outcome: u64 = match index < request_count {
             false -> slot_count,
             true -> {
                 let state: u32 = requests[index].slot;
@@ -155,7 +162,8 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_states(
@@ -164,14 +172,15 @@ public machine minimum_spill_traffic_with_scratch(
         index: u64
     )
         requires state_count <= table.length && index <= state_count
-        terminates by state_count - index {
-        transition index < state_count {
+        terminates by state_count - index
+    {
+        match index < state_count {
             false -> {},
             true -> {
                 table[index] = empty_entry();
                 clear_states(table, state_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine offer_state(
@@ -180,7 +189,8 @@ public machine minimum_spill_traffic_with_scratch(
         cand_stores: u64,
         cand_reloads: u64
     )
-        requires state_idx < table.length && cand_stores <= 9223372036854775807u64 && cand_reloads <= 9223372036854775807u64 {
+        requires state_idx < table.length && cand_stores <= 9223372036854775807u64 && cand_reloads <= 9223372036854775807u64
+    {
         let current: StateEntry = table[state_idx];
         let clamped_cur_s: u64 = match current.stores <= 9223372036854775807u64 {
             true -> current.stores,
@@ -195,7 +205,7 @@ public machine minimum_spill_traffic_with_scratch(
                 table[state_idx] = StateEntry { valid: true, stores: cand_stores, reloads: cand_reloads };
             },
             false -> {}
-        }
+        };
     }
 
     machine step_states(
@@ -211,8 +221,9 @@ public machine minimum_spill_traffic_with_scratch(
             && clean_state < 18446744073709551615u64
             && clean_state + 1u64 < state_count
             && state <= state_count
-        terminates by state_count - state {
-        transition state < state_count {
+        terminates by state_count - state
+    {
+        match state < state_count {
             false -> {},
             true -> {
                 let entry: StateEntry = cur_table[state];
@@ -239,11 +250,10 @@ public machine minimum_spill_traffic_with_scratch(
                                     true -> 1u64,
                                     false -> 0u64
                                 };
-                                let evict_dirty: u64 = match
-                                state != 0u64 && (state % 2u64) == 0u64 {
-                                    true -> 1u64, false -> 0u64
-                                }
-                                ;
+                                let evict_dirty: u64 = match state != 0u64 && (state % 2u64) == 0u64 {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                };
                                 let base_reloads: u64 = entry.reloads + reload_add;
                                 // Bypass carry register: write goes straight to memory.
                                 offer_state(next_table, state, entry.stores + write_add, base_reloads);
@@ -259,7 +269,7 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-        }
+        };
     }
 
     machine run_requests(
@@ -280,8 +290,9 @@ public machine minimum_spill_traffic_with_scratch(
             && state_count <= dp_a.length
             && state_count <= dp_b.length
             && req_idx <= request_count
-        terminates by request_count - req_idx {
-        transition req_idx < request_count {
+        terminates by request_count - req_idx
+    {
+        let outcome: bool8 = match req_idx < request_count {
             false -> a_is_current,
             true -> {
                 let req: SpillRequest = requests[req_idx];
@@ -309,7 +320,8 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pick_final_minimum(
@@ -321,8 +333,9 @@ public machine minimum_spill_traffic_with_scratch(
         best_reloads: u64
     ) -> MinimumTrafficResult
         requires state_count <= table.length && state <= state_count && best_stores <= 9223372036854775807u64 && best_reloads <= 9223372036854775807u64
-        terminates by state_count - state {
-        transition state < state_count {
+        terminates by state_count - state
+    {
+        let outcome: MinimumTrafficResult = match state < state_count {
             false -> MinimumTrafficResult {
                     supported: has_best,
                     optimum: TrafficCount { stores: best_stores, reloads: best_reloads }
@@ -332,11 +345,10 @@ public machine minimum_spill_traffic_with_scratch(
                 match !entry.valid || entry.stores > 9223372036854775806u64 || entry.reloads > 9223372036854775806u64 {
                     true -> pick_final_minimum(table, state_count, state + 1u64, has_best, best_stores, best_reloads),
                     false -> {
-                        let flush_dirty: u64 = match
-                        state != 0u64 && (state % 2u64) == 0u64 {
-                            true -> 1u64, false -> 0u64
-                        }
-                        ;
+                        let flush_dirty: u64 = match state != 0u64 && (state % 2u64) == 0u64 {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
                         let cand_s: u64 = entry.stores + flush_dirty;
                         let cand_r: u64 = entry.reloads;
                         match !has_best || traffic_better(cand_s, cand_r, best_stores, best_reloads) {
@@ -346,6 +358,7 @@ public machine minimum_spill_traffic_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

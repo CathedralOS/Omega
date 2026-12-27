@@ -658,7 +658,7 @@ machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bo
 
     machine verdict(ks: @mutable |evidence|::MathKernelState, source: @[u8], type_length: u32) -> u8 terminates? {
         let body: u64 = 3 + (type_length as u64);
-        transition body < source.length && source.length < 1024 {
+        let outcome: u8 = match body < source.length && source.length < 1024 {
             true -> {
                 mutable definition: |evidence|::MathDeclDesc = |evidence|::math_decl_theorem(0, 1, 2, type_length,
                     body as u32, (source.length - body) as u32);
@@ -672,7 +672,8 @@ machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bo
                 result.err
             },
             false -> |lvl|::ERR_DUMMY_TERM
-        }
+        };
+        outcome
     }
 }
 
@@ -680,45 +681,45 @@ machine test_authored_foundation(ks: @mutable |evidence|::MathKernelState) -> bo
 // Returns 0 on all groups passing, or 1..14 identifying the first failing group.
 public machine run_all_diag() -> u32 terminates? {
     mutable ks: |evidence|::MathKernelState;
-    transition test_g1_levels(@mutable ks) { true -> g2(@mutable ks), _ -> 1 }
+    let outcome: u32 = match test_g1_levels(@mutable ks) { true -> g2(@mutable ks), _ -> 1 }; outcome
     machine g2(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g2_term_and_subst(ks) { true -> g3(ks), _ -> 2 }
+        let outcome: u32 = match test_g2_term_and_subst(ks) { true -> g3(ks), _ -> 2 }; outcome
     }
     machine g3(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g3_whnf_and_budget(ks) { true -> g4(ks), _ -> 3 }
+        let outcome: u32 = match test_g3_whnf_and_budget(ks) { true -> g4(ks), _ -> 3 }; outcome
     }
     machine g4(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g4_typing_and_eta(ks) { true -> g5(ks), _ -> 4 }
+        let outcome: u32 = match test_g4_typing_and_eta(ks) { true -> g5(ks), _ -> 4 }; outcome
     }
     machine g5(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g5_strict_and_id(ks) { true -> g6(ks), _ -> 5 }
+        let outcome: u32 = match test_g5_strict_and_id(ks) { true -> g6(ks), _ -> 5 }; outcome
     }
     machine g6(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g6_signature_and_closure(ks) { true -> g7(ks), _ -> 6 }
+        let outcome: u32 = match test_g6_signature_and_closure(ks) { true -> g7(ks), _ -> 6 }; outcome
     }
     machine g7(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g7_nat_inductive(ks) { true -> g8(ks), _ -> 7 }
+        let outcome: u32 = match test_g7_nat_inductive(ks) { true -> g8(ks), _ -> 7 }; outcome
     }
     machine g8(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g8_mutual_even_odd(ks) { true -> g9(ks), _ -> 8 }
+        let outcome: u32 = match test_g8_mutual_even_odd(ks) { true -> g9(ks), _ -> 8 }; outcome
     }
     machine g9(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g9_quotient_scheme(ks) { true -> g10(ks), _ -> 9 }
+        let outcome: u32 = match test_g9_quotient_scheme(ks) { true -> g10(ks), _ -> 9 }; outcome
     }
     machine g10(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g10_well_founded_acc(ks) { true -> g11(ks), _ -> 10 }
+        let outcome: u32 = match test_g10_well_founded_acc(ks) { true -> g11(ks), _ -> 10 }; outcome
     }
     machine g11(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g11_retaining_and_cache(ks) { true -> g12(ks), _ -> 11 }
+        let outcome: u32 = match test_g11_retaining_and_cache(ks) { true -> g12(ks), _ -> 11 }; outcome
     }
     machine g12(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g12_proof_evidence_and_batch(ks) { true -> g13(ks), _ -> 12 }
+        let outcome: u32 = match test_g12_proof_evidence_and_batch(ks) { true -> g13(ks), _ -> 12 }; outcome
     }
     machine g13(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }
+        let outcome: u32 = match test_g13_ast_lowering_and_quotient_wiring(ks) { true -> g14(ks), _ -> 13 }; outcome
     }
     machine g14(ks: @mutable |evidence|::MathKernelState) -> u32 terminates? {
-        transition test_authored_foundation(ks) { true -> 0, _ -> 14 }
+        let outcome: u32 = match test_authored_foundation(ks) { true -> 0, _ -> 14 }; outcome
     }
 }
 

@@ -28,14 +28,15 @@ public machine validate_terminal_permissions_context(
     target_matches: bool8,
     has_nonempty_grants: bool8
 ) -> u8 {
-    match !has_package || !package_matches || !has_target || !target_matches {
+    let outcome: u8 = match !has_package || !package_matches || !has_target || !target_matches {
         true -> TP_ERR_CONTEXT_MISMATCH,
         false ->
             match !has_nonempty_grants {
                 true -> TP_OK_EMPTY,
                 false -> TP_OK
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -72,7 +73,7 @@ public machine validate_service_method_progress(
     method_premise_count: u32
 ) -> u8 {
     let bad: bool8 = sig_promises_termination != method_terminates_guarantee || method_premise_count != 0u32 || sig_premise_count != 0u32;
-    match bad {
+    transition bad {
         true -> TP_ERR_PROGRESS_CONTRACT,
         false -> TP_OK
     }
@@ -85,8 +86,9 @@ machine search_sorted_sig(
     span: u64
 ) -> u64
     requires lo <= sigs.length && span <= sigs.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -112,14 +114,15 @@ machine search_sorted_sig(
             }
         },
         false -> sigs.length
-    }
+    };
+    outcome
 }
 
 machine lookup_sorted_sig_fast(
     sigs: @[ServiceSignatureRow],
     key: u64
 ) -> u64 {
-    match sigs.length == 0u64 {
+    let outcome: u64 = match sigs.length == 0u64 {
         true -> 0u64,
         false -> {
             let first_key: u64 = sigs[0u64].callable_id_key;
@@ -152,7 +155,8 @@ machine lookup_sorted_sig_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_sig_key(
@@ -160,15 +164,17 @@ machine has_duplicate_sig_key(
     index: u64
 ) -> bool8
     requires index <= sigs.length
-    terminates by sigs.length - index {
-    transition sigs.length >= 2u64 && index < sigs.length - 1u64 {
+    terminates by sigs.length - index
+{
+    let outcome: bool8 = match sigs.length >= 2u64 && index < sigs.length - 1u64 {
         true ->
             match sigs[index].callable_id_key >= sigs[index + 1u64].callable_id_key {
                 true -> true,
                 false -> has_duplicate_sig_key(sigs, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine clear_used_flags(
@@ -177,14 +183,15 @@ machine clear_used_flags(
     index: u64
 )
     requires index <= count && count <= used.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             used[index] = false;
             clear_used_flags(used, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `terminal_permissions.rs::project_service`: verifies unique sorted
@@ -195,7 +202,7 @@ public machine validate_service_method_inventory(
     schema_methods: @[SchemaMethodRow],
     used_scratch: @mutable [bool8]
 ) -> u8 {
-    match has_duplicate_sig_key(sorted_signatures, 0u64) {
+    let outcome: u8 = match has_duplicate_sig_key(sorted_signatures, 0u64) {
         true -> TP_ERR_DUPLICATE_CALLABLE_ID,
         false ->
             match sorted_signatures.length != schema_methods.length {
@@ -209,7 +216,8 @@ public machine validate_service_method_inventory(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine walk_methods(
         sigs: @[ServiceSignatureRow],
@@ -218,8 +226,9 @@ public machine validate_service_method_inventory(
         index: u64
     ) -> u8
         requires index <= methods.length && sigs.length == methods.length && sigs.length <= used.length
-        terminates by methods.length - index {
-        transition index < methods.length {
+        terminates by methods.length - index
+    {
+        let outcome: u8 = match index < methods.length {
             true -> {
                 let mask: SchemaMethodRow = methods[index];
                 let slot: u64 = lookup_sorted_sig_fast(sigs, mask.requirement_id_key);
@@ -253,7 +262,8 @@ public machine validate_service_method_inventory(
                 }
             },
             false -> TP_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -289,8 +299,9 @@ public machine match_unique_calling_application(
         first_idx: u64
     ) -> CallingAppMatchResult
         requires index <= apps.length
-        terminates by apps.length - index {
-        transition index < apps.length {
+        terminates by apps.length - index
+    {
+        let outcome: CallingAppMatchResult = match index < apps.length {
             true -> {
                 let left: CallingApplicationSummary = apps[index];
                 let hit: bool8 = left.requirement_id_key == quotient.requirement_id_key && left.abi_tag == quotient.abi_tag && left.report_fingerprint == quotient.report_fingerprint
@@ -312,7 +323,8 @@ public machine match_unique_calling_application(
                     true -> CallingAppMatchResult { status: TP_OK, matched_index: first_idx },
                     false -> CallingAppMatchResult { status: TP_ERR_MISSING_CALLING_APP, matched_index: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -331,8 +343,9 @@ machine perms_sorted_loop(
     position: u64
 ) -> bool8
     requires count <= rows.length && position <= count
-    terminates by count - position {
-    transition position < count {
+    terminates by count - position
+{
+    let outcome: bool8 = match position < count {
         false -> true,
         true ->
             match position == 0u64 {
@@ -343,7 +356,8 @@ machine perms_sorted_loop(
                         false -> perms_sorted_loop(rows, count, position + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine perm_sift_down(
@@ -352,9 +366,10 @@ machine perm_sift_down(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -369,7 +384,7 @@ machine perm_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && rows[root_index].requirement_key < rows[largest_child].requirement_key {
+            match heap_size - largest_child < heap_size - root_index && rows[root_index].requirement_key < rows[largest_child].requirement_key {
                 false -> {},
                 true -> {
                     let saved_row: TerminalPermissionRow = rows[root_index];
@@ -379,7 +394,7 @@ machine perm_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine perm_heapify_loop(
@@ -388,15 +403,16 @@ machine perm_heapify_loop(
     heap_size: u64
 )
     requires heap_size <= rows.length && remaining_roots <= heap_size
-    terminates by remaining_roots {
-    transition remaining_roots > 0u64 {
+    terminates by remaining_roots
+{
+    match remaining_roots > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
             perm_sift_down(rows, root_index, heap_size);
             perm_heapify_loop(rows, root_index, heap_size)
         }
-    }
+    };
 }
 
 machine perm_extract_loop(
@@ -404,8 +420,9 @@ machine perm_extract_loop(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -415,7 +432,7 @@ machine perm_extract_loop(
             perm_sift_down(rows, 0u64, last_index);
             perm_extract_loop(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_permissions(
@@ -423,7 +440,8 @@ machine sort_permissions(
     count: u64,
     index: u64
 )
-    requires count <= rows.length && index <= count {
+    requires count <= rows.length && index <= count
+{
     match count > 1u64 && !perms_sorted_loop(@rows[..], count, 1u64) {
         true -> {
             perm_heapify_loop(rows, count / 2u64, count);
@@ -439,15 +457,17 @@ machine has_dup_permission(
     index: u64
 ) -> bool8
     requires index <= count && count <= rows.length
-    terminates by count - index {
-    transition count >= 2u64 && index < count - 1u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count >= 2u64 && index < count - 1u64 {
         true ->
             match rows[index].requirement_key == rows[index + 1u64].requirement_key {
                 true -> true,
                 false -> has_dup_permission(rows, count, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `terminal_permissions.rs::project` lines 109-123: sorts receiver
@@ -456,10 +476,12 @@ public machine sort_and_check_distinct_permissions(
     perms: @mutable [TerminalPermissionRow],
     count: u64
 ) -> u8
-    requires count <= perms.length {
+    requires count <= perms.length
+{
     sort_permissions(perms, count, 0u64);
-    match has_dup_permission(@perms[..], count, 0u64) {
+    let outcome: u8 = match has_dup_permission(@perms[..], count, 0u64) {
         true -> TP_ERR_DUPLICATE_PERMISSION,
         false -> TP_OK
-    }
+    };
+    outcome
 }

@@ -86,13 +86,15 @@ machine live_site(
     end: u64
 ) -> bool8
     requires end <= claims.length && end <= descriptors.length
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: bool8 = match {
         end == 0 -> false,
         !same_frame(descriptors[end - 1].frame, frame) -> false,
         claims[end - 1].site_id == site -> true,
         _ -> live_site(claims, descriptors, frame, site, end - 1)
-    }
+    };
+    outcome
 }
 
 public machine establish_activation_storage(
@@ -106,7 +108,7 @@ public machine establish_activation_storage(
     cases: ClaimCases
 ) -> ClaimResult {
     let end: u64 = state.live;
-    transition {
+    let outcome: ClaimResult = match {
         end > claims.length || end > descriptors.length -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         end > 0 && frame.depth <= descriptors[end - 1].frame.depth && !same_frame(frame, descriptors[end - 1].frame) -> failure(ACTIVATION_FRAME_MISMATCH),
         live_site(claims, descriptors, frame, site, end) -> failure(ACTIVATION_ALREADY_ESTABLISHED),
@@ -134,7 +136,8 @@ public machine establish_activation_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine descriptor_index(
@@ -143,7 +146,8 @@ machine descriptor_index(
     end: u64
 ) -> u64
     requires end <= descriptors.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end == 0 -> descriptors.length,
         descriptors[end - 1].id == id -> end - 1,
@@ -172,7 +176,7 @@ public machine split_activation_claim(
     cases: ClaimCases
 ) -> ClaimResult {
     let end: u64 = state.live;
-    transition {
+    let outcome: ClaimResult = match {
         end > claims.length || end > descriptors.length -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         end == 0 -> failure(ACTIVATION_CLAIM_UNKNOWN),
         !same_frame(frame, descriptors[end - 1].frame) -> failure(ACTIVATION_FRAME_MISMATCH),
@@ -211,7 +215,8 @@ public machine split_activation_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge_activation_claims(
@@ -224,7 +229,7 @@ public machine merge_activation_claims(
     cases: ClaimCases
 ) -> ClaimResult {
     let end: u64 = state.live;
-    transition {
+    let outcome: ClaimResult = match {
         end > claims.length || end > descriptors.length -> failure(ACTIVATION_CAPACITY_EXCEEDED),
         end < 2 -> rejected(cases),
         !same_frame(frame, descriptors[end - 1].frame) -> failure(ACTIVATION_FRAME_MISMATCH),
@@ -255,7 +260,8 @@ public machine merge_activation_claims(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Owned places are sorted by the caller's frontier. A current-frame binding
@@ -264,7 +270,7 @@ public machine contains_sorted_place(
     places: @[u64],
     place: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         places.length == 0 -> false,
         place < places[0] || place > places[places.length - 1] -> false,
         place == places[0] || place == places[places.length - 1] -> true,
@@ -275,7 +281,8 @@ public machine contains_sorted_place(
                 false -> search(places, place, 0, places.length)
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         places: @[u64],
@@ -284,8 +291,9 @@ public machine contains_sorted_place(
         end: u64
     ) -> bool8
         requires start <= end && end <= places.length
-        terminates by end - start {
-        transition {
+        terminates by end - start
+    {
+        let outcome: bool8 = match {
             start == end -> false,
             _ -> {
                 let mid: u64 = start + (end - start) / 2;
@@ -296,7 +304,8 @@ public machine contains_sorted_place(
                     _ -> search(places, target, start, mid)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -307,8 +316,9 @@ machine retained(
     index: u64
 ) -> bool8
     requires index <= loans.length
-    terminates by loans.length - index {
-    transition {
+    terminates by loans.length - index
+{
+    let outcome: bool8 = match {
         index >= loans.length -> false,
         _ -> {
             let loan: ByteLoan = loans[index];
@@ -321,7 +331,8 @@ machine retained(
                 false -> retained(loans, selected, owned, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine borrowed(
@@ -330,7 +341,8 @@ machine borrowed(
     index: u64
 ) -> bool8
     requires index <= loans.length
-    terminates by loans.length - index {
+    terminates by loans.length - index
+{
     transition {
         index >= loans.length -> false,
         loans[index].descriptor == selected -> true,
@@ -350,7 +362,7 @@ public machine release_activation_claim(
     owned: @[u64]
 ) -> u8 {
     let end: u64 = state.live;
-    transition {
+    let outcome: u8 = match {
         end > descriptors.length || end > claims.length -> ACTIVATION_CAPACITY_EXCEEDED,
         end == 0 -> ACTIVATION_CLAIM_UNKNOWN,
         _ -> {
@@ -375,7 +387,8 @@ public machine release_activation_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine complete_activation_storage(
@@ -384,10 +397,11 @@ public machine complete_activation_storage(
     frame: Frame
 ) -> u8 {
     let end: u64 = state.live;
-    transition {
+    let outcome: u8 = match {
         end > descriptors.length -> ACTIVATION_CAPACITY_EXCEEDED,
         end == 0 || descriptors[end - 1].frame.depth < frame.depth -> ACTIVATION_OK,
         !same_frame(descriptors[end - 1].frame, frame) -> ACTIVATION_FRAME_MISMATCH,
         _ -> ACTIVATION_UNRELEASED_ON_EXIT
-    }
+    };
+    outcome
 }

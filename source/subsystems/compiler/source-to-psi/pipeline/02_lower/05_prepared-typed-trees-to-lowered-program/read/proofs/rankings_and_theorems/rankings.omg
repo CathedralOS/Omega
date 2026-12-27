@@ -51,7 +51,7 @@ public machine is_supported_rank_integer(
     width_kind: u64,
     bits: u64
 ) -> bool8 {
-    match width_kind == WIDTH_BITS {
+    transition width_kind == WIDTH_BITS {
         true -> bits > 0u64,
         false -> width_kind == WIDTH_PARAMETER
     }
@@ -61,7 +61,7 @@ public machine plan_distance_operands(
     lower_anonymous: bool8,
     upper_anonymous: bool8
 ) -> DistanceOrderPlan {
-    match lower_anonymous && !upper_anonymous {
+    let outcome: DistanceOrderPlan = match lower_anonymous && !upper_anonymous {
         true -> DistanceOrderPlan {
                 eval_upper_first: true,
                 lower_context: CTX_FROM_UPPER,
@@ -82,7 +82,8 @@ public machine plan_distance_operands(
                 upper_context: upper_ctx
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-alloc path segment match: compares `owner_segments` against the prefix
@@ -94,22 +95,24 @@ machine match_segments_loop(
 ) -> bool8
     requires index <= owner_segments.length
     requires owner_segments.length <= measure_segments.length
-    terminates by owner_segments.length - index {
-    match index < owner_segments.length {
+    terminates by owner_segments.length - index
+{
+    let outcome: bool8 = match index < owner_segments.length {
         false -> true,
         true ->
             match measure_segments[index] == owner_segments[index] {
                 false -> false,
                 true -> match_segments_loop(measure_segments, owner_segments, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine measure_owner_prefix_matches(
     measure_segments: @[u64],
     owner_segments: @[u64]
 ) -> bool8 {
-    match measure_segments.length < 2u64 {
+    let outcome: bool8 = match measure_segments.length < 2u64 {
         true -> true,
         false -> {
             let prefix_len: u64 = measure_segments.length - 1u64;
@@ -118,7 +121,8 @@ public machine measure_owner_prefix_matches(
                 false -> match_segments_loop(measure_segments, owner_segments, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative single-pass O(N) measure slot substitution using an explicit frame
@@ -142,9 +146,10 @@ machine subst_loop(
     requires out_len <= out.length
     requires sp <= frames.length
     requires vp <= val_stack.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let fail: SubstResult = SubstResult { ok: false, root_id: 0u64, node_count: out_len };
-    match {
+    let outcome: SubstResult = match {
         remaining_steps == 0u64 -> fail,
         sp == 0u64 ->
             match vp > 0u64 {
@@ -221,7 +226,8 @@ machine subst_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine substitute_measure_slot(
@@ -235,7 +241,8 @@ public machine substitute_measure_slot(
     requires source.length > 0u64
     requires out.length > 0u64
     requires frames.length > 0u64
-    requires val_stack.length > 0u64 {
+    requires val_stack.length > 0u64
+{
     // Each emitted node needs at most three visits (both children and
     // completion). There is at most one extra slot leaf per binary node
     // plus the root leaf and the final empty-stack step.

@@ -3,7 +3,7 @@ data Answer {
 }
 
 machine select(enabled: bool8, left: bool8) -> u8 {
-    transition enabled {
+    let outcome: u8 = match enabled {
         true -> {
             let result: Answer = match left {
                 true -> {
@@ -18,7 +18,8 @@ machine select(enabled: bool8, left: bool8) -> u8 {
             result.value
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

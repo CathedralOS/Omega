@@ -28,7 +28,7 @@ public machine list_allocate(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: StringListCreateOutcome = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> StringListCreateOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer as text_buffer } ->
             match |bytes|::buffer_allocate(4096u64) {
@@ -45,7 +45,8 @@ public machine list_allocate(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine list_release(
@@ -115,7 +116,7 @@ public machine list_push(
         count as entry_count
     } = move list;
     let offset: u64 = text_buffer.length;
-    transition |bytes|::buffer_append_bytes(move text_buffer, item) {
+    let outcome: StringListAppendOutcome = match |bytes|::buffer_append_bytes(move text_buffer, item) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed_text } ->
             StringListAppendOutcome::Failed {
                 list: DynamicStringList {
@@ -147,7 +148,8 @@ public machine list_push(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data StringSpanRange [copy] {
@@ -166,7 +168,7 @@ public machine list_span(
     let safe_spans_len: u64 = |bytes|::min_u64(list.spans.length, raw_spans.length);
     let spans_slice: @[u8] = @raw_spans[0..safe_spans_len];
     let span_offset: u64 = index *| 16u64;
-    transition index < list.count && spans_slice.length >= 16u64 && span_offset <= spans_slice.length - 16u64 {
+    let outcome: StringSpanRange = match index < list.count && spans_slice.length >= 16u64 && span_offset <= spans_slice.length - 16u64 {
         false -> StringSpanRange { start: 0u64, end: 0u64 },
         true -> {
             let item_offset: u64 = read_u64_le_from_slice(spans_slice, span_offset);
@@ -183,7 +185,8 @@ public machine list_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine list_get<'list>(
@@ -213,7 +216,7 @@ public machine list_contains(
         requires remaining <= list.count && index == list.count - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let raw_text: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
@@ -224,7 +227,8 @@ public machine list_contains(
                     false -> step(list, needle, index + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -235,10 +239,11 @@ public machine list_push_unique(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition list_contains(@list, item) {
+    let outcome: StringListAppendOutcome = match list_contains(@list, item) {
         true -> StringListAppendOutcome::Ok { list: move list },
         false -> list_push(move list, item)
-    }
+    };
+    outcome
 }
 
 public machine compare_slices_lexicographical(
@@ -248,7 +253,7 @@ public machine compare_slices_lexicographical(
     reaches none {
     let min_length: u64 = |bytes|::min_u64(left.length, right.length);
     let prefix_cmp: i32 = step(left, right, 0u64, min_length);
-    transition prefix_cmp != 0i32 {
+    let outcome: i32 = match prefix_cmp != 0i32 {
         true -> prefix_cmp,
         false ->
             match left.length < right.length {
@@ -259,7 +264,8 @@ public machine compare_slices_lexicographical(
                         false -> 0i32
                     }
             }
-    }
+    };
+    outcome
 
     machine step(
         left: @[u8],
@@ -270,7 +276,7 @@ public machine compare_slices_lexicographical(
         requires remaining <= left.length && index <= left.length - remaining && remaining <= right.length && index <= right.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: i32 = match remaining > 0u64 {
             false -> 0i32,
             true ->
                 match left[index] < right[index] {
@@ -281,7 +287,8 @@ public machine compare_slices_lexicographical(
                             false -> step(left, right, index + 1u64, remaining - 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,7 +296,7 @@ public machine list_sort_lexicographical(
     list: @mutable DynamicStringList
 )
     reaches none {
-    transition {
+    match {
         list.count <= 1u64 -> {},
         list.count <= 16u64 -> insertion_sort(list, 1u64),
         _ -> {
@@ -297,7 +304,7 @@ public machine list_sort_lexicographical(
             heapify_spans(list, total, total / 2u64);
             heapsort_extract_spans(list, total);
         }
-    }
+    };
 
     machine span_cmp_at(
         list: @DynamicStringList,
@@ -342,7 +349,7 @@ public machine list_sort_lexicographical(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify_spans(
@@ -359,7 +366,7 @@ public machine list_sort_lexicographical(
                 sift_down_heap(list, heap_len, index, heap_len);
                 heapify_spans(list, heap_len, index)
             }
-        }
+        };
     }
 
     machine heapsort_extract_spans(
@@ -376,7 +383,7 @@ public machine list_sort_lexicographical(
                 sift_down_heap(list, last, 0u64, last);
                 heapsort_extract_spans(list, last)
             }
-        }
+        };
     }
 
     machine insertion_sort(
@@ -386,13 +393,13 @@ public machine list_sort_lexicographical(
         requires outer_index <= list.count
         reaches none
         terminates by list.count - outer_index {
-        transition outer_index >= list.count {
+        match outer_index >= list.count {
             true -> {},
             false -> {
                 sift_down(list, outer_index);
                 insertion_sort(list, outer_index + 1u64)
             }
-        }
+        };
     }
 
     machine sift_down(
@@ -402,7 +409,7 @@ public machine list_sort_lexicographical(
         requires index <= list.count
         reaches none
         terminates by index {
-        transition index == 0u64 {
+        match index == 0u64 {
             true -> {},
             false -> {
                 match span_cmp_at(list, index - 1u64, index) > 0i32 {
@@ -413,7 +420,7 @@ public machine list_sort_lexicographical(
                     }
                 }
             }
-        }
+        };
     }
 
     machine swap_spans(
@@ -440,7 +447,7 @@ public machine list_sort_lexicographical(
                 write_u64_le_to_slice(spans_mut, right_pos, left_off);
                 write_u64_le_to_slice(spans_mut, right_len_pos, left_len);
             }
-        }
+        };
     }
 }
 
@@ -459,14 +466,15 @@ public machine spawn_arena_from_list(
     reaches none {
     out_arena.bytes_used = 0u64;
     out_arena.count = 0u64;
-    transition list.count <= 127u64 {
+    let outcome: bool8 = match list.count <= 127u64 {
         false -> false,
         true -> {
             let raw_text: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
             let full_text: @[u8] = @raw_text[0..|bytes|::min_u64(list.text.length, raw_text.length)];
             copy_items(list, full_text, out_arena, 0u64, list.count)
         }
-    }
+    };
+    outcome
 
     machine copy_items(
         list: @DynamicStringList,
@@ -478,7 +486,7 @@ public machine spawn_arena_from_list(
         requires index <= limit && limit <= 127u64
         reaches none
         terminates by limit - index {
-        transition index < limit {
+        let outcome: bool8 = match index < limit {
             false -> true,
             true -> {
                 let item_span: StringSpanRange = list_span(list, index, full_text.length);
@@ -497,7 +505,8 @@ public machine spawn_arena_from_list(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -506,7 +515,7 @@ public machine spawn_arg_at<'a>(
     index: u64
 ) -> @'a [u8]
     reaches none {
-    transition index < arena.count && index < 127u64 {
+    let outcome: @'a [u8] = match index < arena.count && index < 127u64 {
         false -> @arena.bytes[0..0],
         true -> {
             let start_pos: u64 = arena.starts[index];
@@ -516,5 +525,6 @@ public machine spawn_arg_at<'a>(
                 false -> @arena.bytes[0..0]
             }
         }
-    }
+    };
+    outcome
 }

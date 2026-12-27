@@ -53,8 +53,9 @@ machine find_supplier_loop(
     remaining: u64
 ) -> SupplierLookupResult
     requires lo <= hi && hi <= suppliers.length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: SupplierLookupResult = match remaining > 0u64 && lo < hi {
         false -> SupplierLookupResult { found: false, component_id: 0u64 },
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -73,7 +74,8 @@ machine find_supplier_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PublishedComponentSuppliers::supplier` and `driver::inputs::components::supplier`.
@@ -89,14 +91,16 @@ machine clear_ordinals_loop(
     index: u64
 ) -> bool8
     requires index <= present.length
-    terminates by (present.length - index) {
-    match index < present.length {
+    terminates by (present.length - index)
+{
+    let outcome: bool8 = match index < present.length {
         false -> true,
         true -> {
             present[index] = false;
             clear_ordinals_loop(present, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine populate_ordinals_loop(
@@ -108,8 +112,9 @@ machine populate_ordinals_loop(
     index: u64
 ) -> u8
     requires index <= projections.length && formal_count <= present.length && formal_count <= native_out.length && populated <= formal_count
-    terminates by (projections.length - index) {
-    match index < projections.length {
+    terminates by (projections.length - index)
+{
+    let outcome: u8 = match index < projections.length {
         false ->
             match populated == formal_count {
                 true -> CS_OK,
@@ -138,7 +143,8 @@ machine populate_ordinals_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors dense O(1) `ordinals: Vec<Option<u32>>` mapping in `driver/image/components/components.rs`.
@@ -148,13 +154,14 @@ public machine map_component_entry_ordinals(
     present_scratch: @mutable [bool8],
     native_out: @mutable [u32]
 ) -> u8 {
-    match formal_count <= present_scratch.length && formal_count <= native_out.length {
+    let outcome: u8 = match formal_count <= present_scratch.length && formal_count <= native_out.length {
         false -> CS_ERR_CAPACITY,
         true -> {
             _ = clear_ordinals_loop(present_scratch, 0u64);
             populate_ordinals_loop(projections, formal_count, present_scratch, native_out, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_placement_loop(
@@ -165,8 +172,9 @@ machine upper_bound_placement_loop(
     remaining: u64
 ) -> u64
     requires lo <= hi && hi <= positions.length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 && lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -179,7 +187,8 @@ machine upper_bound_placement_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors last-entry-wins sorted `positions.partition_point` lookup in `callback_thunks.rs`.
@@ -188,7 +197,7 @@ public machine find_last_placement_body(
     placement: u32
 ) -> SupplierLookupResult {
     let end: u64 = upper_bound_placement_loop(positions, placement, 0u64, positions.length, positions.length);
-    match end > 0u64 && end <= positions.length {
+    let outcome: SupplierLookupResult = match end > 0u64 && end <= positions.length {
         false -> SupplierLookupResult { found: false, component_id: 0u64 },
         true -> {
             let row: PlacementBodyRow = positions[end - 1u64];
@@ -197,21 +206,23 @@ public machine find_last_placement_body(
                 false -> SupplierLookupResult { found: false, component_id: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assumption_key_less(
     left: AssumptionKey,
     right: AssumptionKey
 ) -> bool8 {
-    match left.entry_machine < right.entry_machine {
+    let outcome: bool8 = match left.entry_machine < right.entry_machine {
         true -> true,
         false ->
             match left.entry_machine > right.entry_machine {
                 true -> false,
                 false -> left.installation_op < right.installation_op
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_assumption_loop(
@@ -223,8 +234,9 @@ machine lower_bound_assumption_loop(
     remaining: u64
 ) -> u64
     requires lo <= hi && hi <= count && count <= keys.length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 && lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -237,7 +249,8 @@ machine lower_bound_assumption_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_right_assumption_loop(
@@ -246,14 +259,16 @@ machine shift_right_assumption_loop(
     current: u64
 ) -> bool8
     requires insert_pos <= current && current < keys.length
-    terminates by (current - insert_pos) {
-    match current > insert_pos {
+    terminates by (current - insert_pos)
+{
+    let outcome: bool8 = match current > insert_pos {
         false -> true,
         true -> {
             keys[current] = keys[current - 1u64];
             shift_right_assumption_loop(keys, insert_pos, current - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine validate_assumptions_loop(
@@ -265,8 +280,9 @@ machine validate_assumptions_loop(
     index: u64
 ) -> u8
     requires index <= assumptions.length && b_count <= bootstrap.length && d_count <= delivery.length
-    terminates by (assumptions.length - index) {
-    match index < assumptions.length {
+    terminates by (assumptions.length - index)
+{
+    let outcome: u8 = match index < assumptions.length {
         false -> CS_OK,
         true -> {
             let row: AssumptionRow = assumptions[index];
@@ -320,7 +336,8 @@ machine validate_assumptions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_installation_environment_inputs` per-kind uniqueness check in `driver/inputs/inputs.rs`.

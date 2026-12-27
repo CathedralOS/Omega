@@ -74,7 +74,7 @@ public machine parse_timeout_duration(
 ) -> TimeoutDurationOutcome
     reaches none {
     let parsed: DecimalFloatParts = parse_decimal_float(text);
-    transition parsed.valid {
+    let outcome: TimeoutDurationOutcome = match parsed.valid {
         false -> TimeoutDurationOutcome::Invalid,
         true ->
             match parsed.is_zero {
@@ -87,13 +87,14 @@ public machine parse_timeout_duration(
                         false -> scale_to_duration(parsed.mantissa, parsed.exponent_ten)
                     }
             }
-    }
+    };
+    outcome
 
     machine parse_decimal_float(
         text: @[u8]
     ) -> DecimalFloatParts
         reaches none {
-        transition text.length == 0 {
+        let outcome: DecimalFloatParts = match text.length == 0 {
             true -> invalid_parts(),
             false -> {
                 let first: u8 = text[0];
@@ -105,7 +106,8 @@ public machine parse_timeout_duration(
                 };
                 scan_mantissa(text, start, false, false, 0u64, 0u64, 0i64, false, negative)
             }
-        }
+        };
+        outcome
     }
 
     machine invalid_parts(
@@ -134,7 +136,7 @@ public machine parse_timeout_duration(
         requires position <= text.length && mantissa <= 999999999999999999u64
         reaches none
         terminates by text.length - position {
-        transition position >= text.length {
+        let outcome: DecimalFloatParts = match position >= text.length {
             true ->
                 match seen_digit {
                     false -> invalid_parts(),
@@ -201,7 +203,8 @@ public machine parse_timeout_duration(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_exponent(
@@ -214,7 +217,7 @@ public machine parse_timeout_duration(
     ) -> DecimalFloatParts
         requires position <= text.length
         reaches none {
-        transition position >= text.length {
+        let outcome: DecimalFloatParts = match position >= text.length {
             true -> invalid_parts(),
             false -> {
                 let first: u8 = text[position];
@@ -229,7 +232,8 @@ public machine parse_timeout_duration(
                     false -> read_exp_digits(text, digit_start, exp_negative, 0i64, mantissa, frac_exponent, has_nonzero_overflow, negative)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_exp_digits(
@@ -245,7 +249,7 @@ public machine parse_timeout_duration(
         requires position <= text.length && exp_abs >= 0i64
         reaches none
         terminates by text.length - position {
-        transition position >= text.length {
+        let outcome: DecimalFloatParts = match position >= text.length {
             true -> {
                 let signed_exp: i64 = match exp_negative {
                     true -> 0i64 - exp_abs,
@@ -271,7 +275,8 @@ public machine parse_timeout_duration(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_parts(
@@ -297,7 +302,7 @@ public machine parse_timeout_duration(
     ) -> TimeoutDurationOutcome
         reaches none {
         let nano_exponent: i64 = exponent_ten +| 9i64;
-        transition mantissa > 999999999999999999u64 || nano_exponent > 29i64 {
+        let outcome: TimeoutDurationOutcome = match mantissa > 999999999999999999u64 || nano_exponent > 29i64 {
             true -> TimeoutDurationOutcome::Invalid,
             false ->
                 match nano_exponent < -18i64 {
@@ -310,7 +315,8 @@ public machine parse_timeout_duration(
                             false -> scale_down_nanos(mantissa, (0i64 - nano_exponent) as u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scale_up_nanos(
@@ -353,7 +359,7 @@ public machine parse_timeout_duration(
             let secs: u64 = mantissa / divisor;
             let rem_units: u64 = mantissa % divisor;
             let nanos: u64 = rem_units * scale;
-            match nanos < 1000000000u64 {
+            transition nanos < 1000000000u64 {
                 true -> TimeoutDurationOutcome::Ok {
                         duration: TimeoutDuration { seconds: secs, subsec_nanos: nanos as u32 }
                     },
@@ -376,7 +382,7 @@ public machine parse_timeout_duration(
         ) -> TimeoutDurationOutcome
             reaches none
             terminates by remaining {
-            transition remaining == 0u64 {
+            let outcome: TimeoutDurationOutcome = match remaining == 0u64 {
                 true -> TimeoutDurationOutcome::Ok {
                         duration: TimeoutDuration { seconds: current, subsec_nanos: 0u32 }
                     },
@@ -385,7 +391,8 @@ public machine parse_timeout_duration(
                         true -> TimeoutDurationOutcome::Invalid,
                         false -> step(current * 10u64, remaining - 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -437,7 +444,7 @@ public machine parse_timeout_milliseconds(
     text: @[u8]
 ) -> TimeoutParseOutcome
     reaches none {
-    transition parse_timeout_duration(text) {
+    let outcome: TimeoutParseOutcome = match parse_timeout_duration(text) {
         TimeoutDurationOutcome::Invalid -> TimeoutParseOutcome::Invalid,
         TimeoutDurationOutcome::Ok { duration } -> {
             let extra_ms: u64 = (duration.subsec_nanos as u64) / 1000000u64;
@@ -458,7 +465,8 @@ public machine parse_timeout_milliseconds(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frame_request(
@@ -470,7 +478,7 @@ machine frame_request(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition source.length > 4294967295 {
+    let outcome: FrameOutcome = match source.length > 4294967295 {
         true -> FrameOutcome::SourceTooLarge { request: move request_buffer },
         false -> {
             let len_u32: u32 = source.length as u32;
@@ -504,7 +512,8 @@ machine frame_request(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_evaluator(
@@ -528,7 +537,7 @@ machine run_evaluator(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Inherit
     };
-    transition blocks? |console_process|::ConsoleProcessService::spawn(evaluator, @empty_args[..], "", @empty_env[..], stdio) {
+    let outcome: EvaluatorRunOutcome = match blocks? |console_process|::ConsoleProcessService::spawn(evaluator, @empty_args[..], "", @empty_env[..], stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } -> {
             |stderr|::ErrorConsole::write_line("gamma-invoke: failed to spawn evaluator");
             EvaluatorRunOutcome::Failed { output: move output_buffer }
@@ -582,7 +591,8 @@ machine run_evaluator(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine compute_deadline(
         start_ticks: u64,
@@ -591,7 +601,7 @@ machine run_evaluator(
     ) -> u64
         reaches none {
         let has_nonzero: bool8 = duration.seconds > 0u64 || duration.subsec_nanos > 0u32;
-        transition !has_nonzero || ticks_per_second == 0u64 {
+        let outcome: u64 = match !has_nonzero || ticks_per_second == 0u64 {
             true -> start_ticks,
             false -> {
                 let whole_ticks: u64 = duration.seconds *| ticks_per_second;
@@ -603,7 +613,8 @@ machine run_evaluator(
                 };
                 start_ticks +| effective_extra
             }
-        }
+        };
+        outcome
     }
 
     machine pump_stdin_nonblocking(
@@ -620,7 +631,7 @@ machine run_evaluator(
         crashes? Trap
         crashes? Abort
         reaches |launch_auth|::ProgramLaunch {
-        transition remaining_writes == 0u64 || !|console_process|::pipe_writer_is_open(stdin_pipe) || broken_pipe || write_error || request_offset >= request.length {
+        let selected_outcome: StdinPumpOutcome = match remaining_writes == 0u64 || !|console_process|::pipe_writer_is_open(stdin_pipe) || broken_pipe || write_error || request_offset >= request.length {
             true -> StdinPumpOutcome {
                     next_offset: request_offset,
                     broken_pipe: broken_pipe,
@@ -663,21 +674,22 @@ machine run_evaluator(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine close_writer_if_open(
         stdin_pipe: |console_process|::PipeWriter
     )
         reaches none {
-        transition |console_process|::pipe_writer_is_open(@stdin_pipe) {
+        match |console_process|::pipe_writer_is_open(@stdin_pipe) {
             true -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
             },
             false -> {
                 let |console_process|::PipeWriter { handle as _ } = move stdin_pipe;
             }
-        }
+        };
     }
 
     machine drive_loop(
@@ -722,7 +734,7 @@ machine run_evaluator(
             truncated as trunc_now,
             read_error as step_read_err
         } = move out_step;
-        transition step_read_err {
+        let outcome: EvaluatorRunOutcome = match step_read_err {
             true -> {
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
                 close_writer_if_open(move active_stdin);
@@ -856,7 +868,8 @@ machine run_evaluator(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine settle_stdin_after_exit(
@@ -878,7 +891,7 @@ machine run_evaluator(
             broken_pipe as broken_now,
             write_error as err_now
         } = pump_state;
-        transition {
+        let outcome: StdinDeliveryOutcome = match {
             err_now -> StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: true, delivered_all: false },
             broken_now -> StdinDeliveryOutcome::Settled { broken_pipe: true, write_error: false, delivered_all: false },
             next_request_offset >= request.length -> StdinDeliveryOutcome::Settled { broken_pipe: false, write_error: false, delivered_all: true },
@@ -894,14 +907,15 @@ machine run_evaluator(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_exit_status(
         status: |console_process|::ExitStatus
     ) -> i32
         reaches none {
-        transition status {
+        let outcome: i32 = match status {
             |console_process|::ExitStatus::Exited { code } ->
                 match code <= 2147483647u32 {
                     true -> code as i32,
@@ -913,7 +927,8 @@ machine run_evaluator(
                     false -> 1
                 },
             |console_process|::ExitStatus::Unknown -> 1
-        }
+        };
+        outcome
     }
 }
 
@@ -952,7 +967,7 @@ public machine run_cli(
             ),
         false -> false
     };
-    transition parse_ok {
+    let outcome: i32 = match parse_ok {
         false -> 2,
         true ->
             match !has_evaluator || !has_source || !has_output || evaluator_arg_position >= arguments.count || source_arg_position >= arguments.count
@@ -986,7 +1001,8 @@ public machine run_cli(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine print_usage(
     ) -> i32
@@ -1010,7 +1026,7 @@ public machine run_cli(
     ) -> bool8
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates? {
-        transition index < arguments.count {
+        let outcome: bool8 = match index < arguments.count {
             false -> true,
             true -> {
                 let list_full_text_5: @[u8] = |bytes|::buffer_slice(@arguments.text);
@@ -1141,7 +1157,8 @@ public machine run_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_parsed(
@@ -1156,7 +1173,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(65536) {
+        let outcome: i32 = match |bytes|::buffer_allocate(65536) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as source_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact(source_path, move source_buffer) {
@@ -1205,7 +1222,8 @@ public machine run_cli(
                         invocation_status
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_framed(
@@ -1221,7 +1239,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         mutable seed: [u8; 4096];
-        transition |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed[..]) {
+        let outcome: i32 = match |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed[..]) {
             |args_svc|::EnvironmentRead::Ok { length } ->
                 match length > 0u64 && length <= seed.length {
                     false -> 1,
@@ -1253,7 +1271,8 @@ public machine run_cli(
                 |stderr|::ErrorConsole::write_line("gamma-invoke: set OMEGA_ALPHA_SEED to the verified host seed");
                 1
             }
-        }
+        };
+        outcome
     }
 
     machine execute_tape(
@@ -1269,7 +1288,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition source_bytes.length <= 4294967295u64 && input_bytes.length <= 4294967295u64 {
+        let outcome: i32 = match source_bytes.length <= 4294967295u64 && input_bytes.length <= 4294967295u64 {
             false -> 3,
             true ->
                 match |bytes|::buffer_allocate(12u64 +| tape.length +| source_bytes.length +| input_bytes.length) {
@@ -1337,7 +1356,8 @@ public machine run_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_release(

@@ -26,13 +26,13 @@ machine encode_core_pair(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
             mutable enc: |wire|::PacketEncoder = move encoder;
             |wire|::encoder_reset(@mutable enc);
-            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+            match |wire|::encoder_add_package(move enc, "app", 0u32) {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -53,7 +53,8 @@ machine encode_core_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_with_edge(
         encoder: |wire|::PacketEncoder,
@@ -68,7 +69,7 @@ machine encode_core_pair(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |wire|::encoder_add_unit(move encoder, 0u32, driver, "main.omg") {
+        let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_unit(move encoder, 0u32, driver, "main.omg") {
             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
             |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
                 match |wire|::encoder_add_unit(move e4, 1u32, unit1_src, unit1_path) {
@@ -80,7 +81,7 @@ machine encode_core_pair(
                                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                             |wire|::EncodeOutcome::Ok { encoder as ready } -> {
                                 let add_res: |run|::StoreAddOutcome = add_ready_packet(@ready, move store, case_name, is_exit, expected_code);
-                                transition add_res {
+                                match add_res {
                                     |run|::StoreAddOutcome::Ok { store as ns } -> |run|::StoreAndEncoderOutcome::Ok { store: move ns, encoder: move ready },
                                     |run|::StoreAddOutcome::Failed { store as kept_store } ->
                                         |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move ready }
@@ -88,7 +89,8 @@ machine encode_core_pair(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine add_ready_packet(
@@ -102,14 +104,15 @@ machine encode_core_pair(
         crashes? Trap
         crashes? Abort {
         let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
-        transition ready.packet.length <= pkt_raw.length {
+        let outcome: |run|::StoreAddOutcome = match ready.packet.length <= pkt_raw.length {
             false -> |run|::StoreAddOutcome::Failed { store: move store },
             true ->
                 match is_exit {
                     true -> |run|::case_store_add_exit(move store, case_name, @pkt_raw[0..ready.packet.length], expected_code),
                     false -> |run|::case_store_add_refuse_status(move store, case_name, @pkt_raw[0..ready.packet.length], expected_code)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -162,15 +165,33 @@ machine push_byte_list(
     transition index < data_bytes.length {
         false -> |buf|::buffer_push_slice(move output, "];"),
         true ->
-            match index > 0u64 {
+            push_byte_list_finish(move output, data_bytes, index)
+    }
+
+    machine push_byte_list_finish(output: |buf|::ByteBuffer, data_bytes: @[u8], index: u64) -> |buf|::BufferGrowOutcome
+    requires index <= data_bytes.length
+    terminates by data_bytes.length - index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires index < data_bytes.length { transition index > 0u64 {
                 true ->
-                    match |buf|::buffer_push_byte(move output, 44u8) {
-                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_item(move b1, data_bytes, index)
-                    },
+                    push_byte_list_step_2(move output, data_bytes, index),
                 false -> push_item(move output, data_bytes, index)
             }
-    }
+
+        machine push_byte_list_step_2(output: |buf|::ByteBuffer, data_bytes: @[u8], index: u64) -> |buf|::BufferGrowOutcome
+    requires index <= data_bytes.length
+    terminates by data_bytes.length - index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires index < data_bytes.length
+            requires index > 0u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move output, 44u8);
+            transition selected_branch {
+                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
+                        |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_item(move b1, data_bytes, index)
+                    } } }
 
     machine push_item(
         output: |buf|::ByteBuffer,
@@ -181,7 +202,8 @@ machine push_byte_list(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_u64_decimal(move output, data_bytes[index] as u64) {
+        let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move output, data_bytes[index] as u64);
+        transition selected_branch {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> push_byte_list(move b2, data_bytes, index + 1u64)
         }
@@ -196,7 +218,7 @@ machine append_decl(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition data_bytes.length == 0u64 {
+    let outcome: |buf|::BufferGrowOutcome = match data_bytes.length == 0u64 {
         true -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
         false ->
             match |buf|::buffer_push_slice(move output, "let input") {
@@ -221,7 +243,8 @@ machine append_decl(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_pred(
@@ -242,7 +265,7 @@ machine append_pred(
         true -> "==true)",
         false -> "==false)"
     };
-    match |buf|::buffer_push_two(move output, prefix, operation) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_two(move output, prefix, operation) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
             match data_len == 0u64 {
@@ -257,7 +280,8 @@ machine append_pred(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_decls(
@@ -273,20 +297,38 @@ machine push_decls(
     crashes? Abort {
     transition row_index < rows.length {
         false -> |buf|::buffer_push_slice(move output, "match "),
-        true -> {
+        true -> push_decls_advance(move output, pool, rows, row_index)
+    }
+
+    machine push_decls_advance(output: |buf|::ByteBuffer, pool: @[u8], rows: @[CheckRow], row_index: u64) -> |buf|::BufferGrowOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires row_index < rows.length {
             let row: CheckRow = rows[row_index];
             transition row.data_start <= pool.length && row.data_len <= pool.length - row.data_start {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
-                true -> {
+                true -> push_decls_step_2(move output, pool, rows, row_index, row)
+            }
+
+            machine push_decls_step_2(output: |buf|::ByteBuffer, pool: @[u8], rows: @[CheckRow], row_index: u64, row: CheckRow) -> |buf|::BufferGrowOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires row_index < rows.length
+                requires row.data_start <= pool.length && row.data_len <= pool.length - row.data_start {
                     let end: u64 = row.data_start + row.data_len;
-                    match append_decl(move output, row_index, @pool[row.data_start..end]) {
+                    let selected_branch: |buf|::BufferGrowOutcome = append_decl(move output, row_index, @pool[row.data_start..end]);
+                    transition selected_branch {
                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_decls(move b1, pool, rows, row_index + 1u64)
                     }
                 }
-            }
         }
-    }
 }
 
 machine push_preds(
@@ -302,14 +344,23 @@ machine push_preds(
     crashes? Abort {
     transition row_index < rows.length {
         false -> |buf|::buffer_push_slice(move output, "{true->42,_->7}}"),
-        true -> {
+        true -> push_preds_advance(move output, operation, rows, row_index)
+    }
+
+    machine push_preds_advance(output: |buf|::ByteBuffer, operation: @[u8], rows: @[CheckRow], row_index: u64) -> |buf|::BufferGrowOutcome
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires row_index < rows.length {
             let row: CheckRow = rows[row_index];
-            match append_pred(move output, operation, row_index, row.data_len, row.expected) {
+            let selected_branch: |buf|::BufferGrowOutcome = append_pred(move output, operation, row_index, row.data_len, row.expected);
+            transition selected_branch {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> push_preds(move b1, operation, rows, row_index + 1u64)
             }
         }
-    }
 }
 
 machine add_checks_case(
@@ -323,7 +374,7 @@ machine add_checks_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -356,7 +407,8 @@ machine add_checks_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine submit_driver(
         drv_buf: @|buf|::ByteBuffer,
@@ -528,7 +580,7 @@ machine populate_all(
     let s12: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s11,
         "selected-subrange",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;4]=[255,104,105,0]; match |obs|::valid_utf8(@frame[1..3]) && |obs|::no_nul(@frame[1..3]) {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;4]=[255,104,105,0]; let selected_output: u8 = match |obs|::valid_utf8(@frame[1..3]) && |obs|::no_nul(@frame[1..3]) {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -540,14 +592,14 @@ machine populate_all(
     let s13: |run|::StoreAndEncoderOutcome = step_single_exit(
         move s12,
         "same-name-authored-body",
-        "machine valid_utf8(value:@[u8])->bool8{false} machine main()->u8{match valid_utf8(\"ascii\"){true->7,_->42}}"
+        "machine valid_utf8(value:@[u8])->bool8{false} machine main()->u8{let selected_output: u8 = match valid_utf8(\"ascii\"){true->7,_->42}; selected_output}"
     );
-    let demanded_driver: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}";
+    let demanded_driver: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8 {let selected_output: u8 = match |obs|::valid_utf8(\"a\"){true->42,_->7}; selected_output}";
     let s14: |run|::StoreAndEncoderOutcome = add_edited_catalog(move s13, demanded_driver, catalog);
     let s15: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s14,
         "uncatalogued-file",
-        "use {omega}/language/core/other.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}",
+        "use {omega}/language/core/other.omg as obs;machine main()->u8 {let selected_output: u8 = match |obs|::valid_utf8(\"a\"){true->42,_->7}; selected_output}",
         catalog,
         "other.omg",
         1u32,
@@ -559,7 +611,7 @@ machine populate_all(
     let s16: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s15,
         "uncatalogued-owner",
-        "use {dep}/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}",
+        "use {dep}/collections/byte_observation.omg as obs;machine main()->u8 {let selected_output: u8 = match |obs|::valid_utf8(\"a\"){true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         0u32,
@@ -585,7 +637,7 @@ machine populate_all(
         "boundary trait Fetch { machine get(x:u8)->u8 requires x < 5,; } machine main()->u8 {42}"
     );
 
-    let int_driver: @[u8] = "use {omega}/language/core/numeric/integer.omg as ints;\nmachine main() -> u8 terminates? {\n    let ok_ctz32: bool8 = |ints|::trailing_zeros_u32(0u32) == 32u32\n        && |ints|::trailing_zeros_u32(1u32) == 0u32\n        && |ints|::trailing_zeros_u32(16u32) == 4u32\n        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;\n    let ok_ctz64: bool8 = |ints|::trailing_zeros_u64(0u64) == 64u64\n        && |ints|::trailing_zeros_u64(1u64) == 0u64\n        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64\n        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_clz32: bool8 = |ints|::leading_zeros_u32(0u32) == 32u32\n        && |ints|::leading_zeros_u32(1u32) == 31u32\n        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;\n    let ok_clz64: bool8 = |ints|::leading_zeros_u64(0u64) == 64u64\n        && |ints|::leading_zeros_u64(1u64) == 63u64\n        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64\n        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_bswap32: bool8 = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32\n        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;\n    let ok_bswap64: bool8 = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64\n        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;\n    match ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n";
+    let int_driver: @[u8] = "use {omega}/language/core/numeric/integer.omg as ints;\nmachine main() -> u8 terminates? {\n    let ok_ctz32: bool8 = |ints|::trailing_zeros_u32(0u32) == 32u32\n        && |ints|::trailing_zeros_u32(1u32) == 0u32\n        && |ints|::trailing_zeros_u32(16u32) == 4u32\n        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;\n    let ok_ctz64: bool8 = |ints|::trailing_zeros_u64(0u64) == 64u64\n        && |ints|::trailing_zeros_u64(1u64) == 0u64\n        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64\n        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_clz32: bool8 = |ints|::leading_zeros_u32(0u32) == 32u32\n        && |ints|::leading_zeros_u32(1u32) == 31u32\n        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;\n    let ok_clz64: bool8 = |ints|::leading_zeros_u64(0u64) == 64u64\n        && |ints|::leading_zeros_u64(1u64) == 63u64\n        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64\n        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_bswap32: bool8 = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32\n        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;\n    let ok_bswap64: bool8 = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64\n        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;\n    transition ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n";
     let s21: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s20,
         "core-integer-bit-primitives",
@@ -601,7 +653,7 @@ machine populate_all(
     let s22: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s21,
         "integer-primitive-non-core-owner",
-        "use {dep}/numeric/integer.omg as ints; machine main()->u8 { match |ints|::trailing_zeros_u32(1u32) == 0u32 { true -> 42, _ -> 7 } }",
+        "use {dep}/numeric/integer.omg as ints; machine main()->u8 { let selected_output: u8 = match |ints|::trailing_zeros_u32(1u32) == 0u32 { true -> 42, _ -> 7 }; selected_output }",
         "public machine trailing_zeros_u32(value: u32) -> u32 reaches none;\n",
         "numeric/integer.omg",
         0u32,
@@ -613,7 +665,7 @@ machine populate_all(
     let s23: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s22,
         "load-u64-unaligned",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u64_le(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -625,7 +677,7 @@ machine populate_all(
     let s24: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s23,
         "load-u32-subview",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -637,7 +689,7 @@ machine populate_all(
     let s25: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s24,
         "load-past-view",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..8],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u64_le(@frame[..8],1u64) == 9801809734754566657u64 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -649,7 +701,7 @@ machine populate_all(
     let s26: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s25,
         "load-u32-past-end",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],1u64) == 2214789633u32 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u32_le(@frame[1..5],1u64) == 2214789633u32 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -661,7 +713,7 @@ machine populate_all(
     let s27: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s26,
         "load-offset-overflow",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u64_le(@frame[..],18446744073709551615u64) == 9801809734754566657u64 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u64_le(@frame[..],18446744073709551615u64) == 9801809734754566657u64 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -673,7 +725,7 @@ machine populate_all(
     let s28: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s27,
         "load-offset-unproved",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -685,7 +737,7 @@ machine populate_all(
     let s29: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s28,
         "load-from-wrong-file",
-        "use {omega}/language/core/other.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}}",
+        "use {omega}/language/core/other.omg as obs;machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match |obs|::load_u32_le(@frame[1..5],0u64) == 2214789633u32 {true->42,_->7}; selected_output}",
         catalog,
         "other.omg",
         1u32,
@@ -697,7 +749,7 @@ machine populate_all(
     let s30: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s29,
         "load-through-proved-offset",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 requires bytes.length >= 8u64, offset <= bytes.length - 8u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine read(bytes:@[u8],offset:u64)->u64 requires bytes.length >= 8u64, offset <= bytes.length - 8u64 {|obs|::load_u64_le(bytes,offset)}machine main()->u8{let frame:[u8;10]=[7,1,2,3,132,5,6,7,136,255]; let selected_output: u8 = match read(@frame[..9],1u64) == 9801809734754566657u64 {true->42,_->7}; selected_output}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -709,7 +761,7 @@ machine populate_all(
     let s31: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s30,
         "store-u64-unaligned",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@mutable frame[..9],1u64,9801809734754566657u64); match frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 5u8 && frame[6u64] == 6u8 && frame[7u64] == 7u8 && frame[8u64] == 136u8 && frame[9u64] == 255u8 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u64_le(@mutable frame[..9],1u64,9801809734754566657u64); transition frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 5u8 && frame[6u64] == 6u8 && frame[7u64] == 7u8 && frame[8u64] == 136u8 && frame[9u64] == 255u8 {true->42,_->7}}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -721,7 +773,7 @@ machine populate_all(
     let s32: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s31,
         "store-u32-subview",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u32_le(@mutable frame[1..5],0u64,2214789633u32); match frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 95u8 && frame[6u64] == 96u8 && frame[7u64] == 97u8 && frame[8u64] == 98u8 && frame[9u64] == 255u8 {true->42,_->7}}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8{mutable frame:[u8;10]=[7,91,92,93,94,95,96,97,98,255]; |obs|::store_u32_le(@mutable frame[1..5],0u64,2214789633u32); transition frame[0u64] == 7u8 && frame[1u64] == 1u8 && frame[2u64] == 2u8 && frame[3u64] == 3u8 && frame[4u64] == 132u8 && frame[5u64] == 95u8 && frame[6u64] == 96u8 && frame[7u64] == 97u8 && frame[8u64] == 98u8 && frame[9u64] == 255u8 {true->42,_->7}}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -734,7 +786,7 @@ machine populate_all(
     let s33: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s32,
         "store-packed-span",
-        "use {omega}/language/core/collections/byte_observation.omg as bytes;    machine write_packed_span(\n        packed_spans: @mutable [u8],\n        idx: u64,\n        span: u64\n    )\n        requires idx < 1073741824u64\n        reaches none {\n        let off: u64 = idx * 8u64;\n        transition packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {\n            true -> |bytes|::store_u64_le(packed_spans, off, span),\n            _ -> noop()\n        }\n\n        machine noop()\n            reaches none {\n        }\n    }\nmachine main()->u8{\n mutable frame:[u8;17]=[7,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,255];\n write_packed_span(@mutable frame[..],1u64,9801809734754566657u64);\n write_packed_span(@mutable frame[..],2u64,0u64);\n match frame[7u64]==7u8 && frame[8u64]==1u8 && frame[15u64]==136u8 && frame[16u64]==255u8 {true->42,_->7}\n}",
+        "use {omega}/language/core/collections/byte_observation.omg as bytes;    machine write_packed_span(\n        packed_spans: @mutable [u8],\n        idx: u64,\n        span: u64\n    )\n        requires idx < 1073741824u64\n        reaches none {\n        let off: u64 = idx * 8u64;\n        transition packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {\n            true -> |bytes|::store_u64_le(packed_spans, off, span),\n            _ -> noop()\n        }\n\n        machine noop()\n            reaches none {\n        }\n    }\nmachine main()->u8{\n mutable frame:[u8;17]=[7,1,2,3,4,5,6,7,0,0,0,0,0,0,0,0,255];\n write_packed_span(@mutable frame[..],1u64,9801809734754566657u64);\n write_packed_span(@mutable frame[..],2u64,0u64);\n transition frame[7u64]==7u8 && frame[8u64]==1u8 && frame[15u64]==136u8 && frame[16u64]==255u8 {true->42,_->7}\n}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -746,7 +798,7 @@ machine populate_all(
     let s34: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s33,
         "store-fresh-observation",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n transition |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);match |obs|::no_nul(path) {false->42,_->7}},_->9}\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n let selected_output: u8 = match |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);match |obs|::no_nul(path) {false->42,_->7}},_->9}; selected_output\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -818,7 +870,7 @@ machine populate_all(
     let s40: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s39,
         "store-stale-observation",
-        "use {omega}/language/core/collections/byte_observation.omg as obs;machine consume(path:@[u8])->u8 requires |obs|::no_nul(path){42}\nmachine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n transition |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);consume(path)},_->9}\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
+        "use {omega}/language/core/collections/byte_observation.omg as obs;machine consume(path:@[u8])->u8 requires |obs|::no_nul(path){42}\nmachine send(path:@mutable [u8])->u8 requires path.length >= 4u64 {\n let selected_output: u8 = match |obs|::no_nul(path) {true->{|obs|::store_u32_le(path,0u64,0u32);consume(path)},_->9}; selected_output\n}\nmachine main()->u8{mutable a:[u8;4]=[1,2,3,4];send(@mutable a[..])}",
         catalog,
         "collections/byte_observation.omg",
         1u32,
@@ -830,7 +882,7 @@ machine populate_all(
     let s41: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s40,
         "integer-primitive-wrong-signature",
-        "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 } }",
+        "use {omega}/language/core/numeric/integer.omg as ints;machine main()->u8 { let selected_output: u8 = match |ints|::trailing_zeros_u32(1u8) == 0u8 { true -> 42, _ -> 7 }; selected_output }",
         "public machine trailing_zeros_u32(value: u8) -> u8 reaches none;\n",
         "numeric/integer.omg",
         1u32,
@@ -843,7 +895,7 @@ machine populate_all(
         root,
         move s41,
         "feature-neon",
-        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{let selected_output: u8 = match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}; selected_output}",
         true,
         1u32,
         true,
@@ -853,7 +905,7 @@ machine populate_all(
         root,
         move s42,
         "feature-sse2",
-        "use {omega}/language/core/hardware/x86_64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Sse2) {true->7, false->42}}",
+        "use {omega}/language/core/hardware/x86_64.omg as chip;machine main()->u8{let selected_output: u8 = match |chip|::cpu_supports(|chip|::Feature::Sse2) {true->7, false->42}; selected_output}",
         false,
         1u32,
         true,
@@ -863,7 +915,7 @@ machine populate_all(
         root,
         move s43,
         "feature-wrong-argument",
-        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(0u8) {true->7, false->42}}",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{let selected_output: u8 = match |chip|::cpu_supports(0u8) {true->7, false->42}; selected_output}",
         true,
         1u32,
         false,
@@ -873,7 +925,7 @@ machine populate_all(
         root,
         move s44,
         "feature-other-owner",
-        "use {dep}/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        "use {dep}/hardware/aarch64.omg as chip;machine main()->u8{let selected_output: u8 = match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}; selected_output}",
         true,
         0u32,
         false,
@@ -882,7 +934,7 @@ machine populate_all(
     let s46: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s45,
         "feature-altered",
-        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
+        "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{let selected_output: u8 = match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}; selected_output}",
         "public data Feature [copy] { case Neon; } public machine cpu_supports(feature: Feature) -> bool8 reaches none;",
         "hardware/aarch64.omg",
         1u32,
@@ -894,7 +946,7 @@ machine populate_all(
     step_single_exit(
         move s46,
         "feature-authored",
-        "machine cpu_supports(f:u8)->bool8{f==3u8} machine main()->u8{match cpu_supports(3u8){true->42,false->7}}"
+        "machine cpu_supports(f:u8)->bool8{f==3u8} machine main()->u8{let selected_output: u8 = match cpu_supports(3u8){true->42,false->7}; selected_output}"
     )
 
     machine feature_case(
@@ -920,7 +972,7 @@ machine populate_all(
             true -> "hardware/aarch64.omg",
             false -> "hardware/x86_64.omg"
         };
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store, encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
                 match |buf|::buffer_open(4096u64) {
@@ -948,7 +1000,8 @@ machine populate_all(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_feature(
@@ -996,7 +1049,7 @@ machine populate_all(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -1015,7 +1068,8 @@ machine populate_all(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_edited(
             edited_buf: @|buf|::ByteBuffer,
@@ -1076,11 +1130,11 @@ public machine main()
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
         let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
-        transition root_buf.length <= root_raw.length {
+        let outcome: i32 = match root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {
                 let root: @[u8] = @root_raw[0..root_buf.length];
-                transition |buf|::buffer_open(8192u64) {
+                match |buf|::buffer_open(8192u64) {
                     |buf|::BufferOpenOutcome::Failed -> 1i32,
                     |buf|::BufferOpenOutcome::Ok { buffer as c_init } ->
                         match blocks? |src|::read_repo_file(root, "source/library/core/collections/byte_observation.omg", move c_init) {
@@ -1112,7 +1166,8 @@ public machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_cats(
@@ -1127,7 +1182,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
         let cat_raw: @[u8] = |pages|::as_slice::<u8>(@cat_buf.run);
         let int_raw: @[u8] = |pages|::as_slice::<u8>(@int_buf.run);
-        transition cat_buf.length <= cat_raw.length && int_buf.length <= int_raw.length {
+        let outcome: i32 = match cat_buf.length <= cat_raw.length && int_buf.length <= int_raw.length {
             false -> 1i32,
             true ->
                 match |run|::case_store_open() {
@@ -1154,6 +1209,7 @@ public machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

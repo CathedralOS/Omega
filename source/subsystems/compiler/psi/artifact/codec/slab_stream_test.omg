@@ -13,8 +13,9 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -32,14 +33,15 @@ machine write_section_frame(
 ) -> u64
     requires payload.length <= 1048576u64
     crashes? Trap
-    ensures result <= out_frame.length && result >= |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
+    ensures result <= out_frame.length && result >= |stream|::PSI_SECTION_FRAME_HEADER_BYTES
+{
     let remaining_count: u64 = payload.length & 7u64;
     let pad: u64 = match remaining_count == 0u64 {
         true -> 0u64,
         false -> 8u64 - remaining_count
     };
     let total: u64 = |stream|::PSI_SECTION_FRAME_HEADER_BYTES + payload.length + pad;
-    transition total > out_frame.length || total < |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
+    let outcome: u64 = match total > out_frame.length || total < |stream|::PSI_SECTION_FRAME_HEADER_BYTES {
         true -> {
             crash Trap;
         },
@@ -62,7 +64,8 @@ machine write_section_frame(
             require_ok(|slab|::slab_writer_finish(@writer).code == |slab|::SLAB_OK);
             total
         }
-    }
+    };
+    outcome
 
     machine write_zeros(
         writer: @mutable |slab|::FlatSlabWriter,
@@ -70,15 +73,16 @@ machine write_section_frame(
         remaining: u64
     )
         crashes? Trap
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let zero: [u8; 1] = [0u8];
                 require_ok(|slab|::slab_write_bytes(writer, out_frame, @zero[..]).code == |slab|::SLAB_OK);
                 write_zeros(writer, out_frame, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -131,7 +135,8 @@ machine sample_content_sha(
 
 public machine test_streamed_aligned_machines_round_trip_and_refusals()
     satisfies SlabStreamTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
     let semantic: |loading|::TerminalPsiIdentity = sample_semantic();
@@ -221,13 +226,14 @@ public machine test_streamed_aligned_machines_round_trip_and_refusals()
         index: u64
     )
         requires destination.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 destination[index] = source[index];
                 copy_digest(destination, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

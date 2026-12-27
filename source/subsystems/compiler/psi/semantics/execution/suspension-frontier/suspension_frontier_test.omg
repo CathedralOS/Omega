@@ -8,7 +8,8 @@ public trait SuspensionFrontierTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,14 +19,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_contracts_and_loans_predicates()
     satisfies SuspensionFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_NONE, true, true) == |sf|::SUSP_UNKNOWN);
     require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_DECLARED_MACHINE, false, false) == |sf|::SUSP_UNKNOWN);
     require_true(|sf|::call_may_suspend_from_contract(|sf|::CALL_DECLARED_MACHINE, true, false) == |sf|::SUSP_NO);
@@ -48,7 +51,8 @@ public machine test_contracts_and_loans_predicates()
 
 public machine test_block_transfer_liveness_and_parked_call()
     satisfies SuspensionFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let n0: u64 = |sf|::bit_u64(0u64); // entry param (used in block 3)
     let n1: u64 = |sf|::bit_u64(1u64); // defined in block 0, used after call in block 1
     let n2: u64 = |sf|::bit_u64(2u64); // result of parked call in block 1, used later in block 1
@@ -112,7 +116,8 @@ public machine test_block_transfer_liveness_and_parked_call()
 
 public machine test_worklist_liveness_nested_loop_and_diamond()
     satisfies SuspensionFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let n0: u64 = |sf|::bit_u64(0u64);
     let n1: u64 = |sf|::bit_u64(1u64);
     let n2: u64 = |sf|::bit_u64(2u64);
@@ -155,13 +160,14 @@ machine build_80_block_loop_cfg(
         && succ_counts.length == 80u64
         && succ_targets.length == 80u64
         && index <= 80u64
-    terminates by 80u64 - index {
+    terminates by 80u64 - index
+{
     // 80-block CFG (> MAX_BLOCKS = 64):
     //   0 -> 1 -> 2 -> ... -> 78 -> {79, 1} (loop backedge from 78 to 1!), 79 -> exit.
     //   Block 79 uses n0 (propagates all the way back through 78..0).
     //   Block 78 uses n1 (propagates back through 77..1; defined in block 0, so NOT live_in[0]).
     //   Block 40 uses n2 (defined in block 39, so live_in[40] has n2, live_in[39] does NOT).
-    transition index < 80u64 {
+    match index < 80u64 {
         true -> {
             block_uses[index] = match index == 79u64 {
                 true -> |sf|::bit_u64(0u64),
@@ -206,12 +212,13 @@ machine build_80_block_loop_cfg(
             build_80_block_loop_cfg(block_uses, block_defs, succ_starts, succ_counts, succ_targets, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_csr_liveness_past_64_blocks_and_multiword_loans()
     satisfies SuspensionFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let n0: u64 = |sf|::bit_u64(0u64);
     let n1: u64 = |sf|::bit_u64(1u64);
     let n2: u64 = |sf|::bit_u64(2u64);

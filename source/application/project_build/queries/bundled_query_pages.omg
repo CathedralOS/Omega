@@ -35,12 +35,12 @@ public machine installed<'library>(
     let sources_view: @'library [|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@buffers.batch_sources);
     let members_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.batch_members);
     let records_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
-    transition {
+    let outcome: Pinned<'library> = match {
         !workspace.opened || index >= count || count > sources_view.length || end > members_view.length -> Pinned::Unavailable,
         _ -> {
             let row: |bundled|::Source = sources_view[index];
             let first: u64 = row.first;
-            transition {
+            match {
                 row.slot != slot || first > end || row.count == 0 || row.count > end - first -> Pinned::Unavailable,
                 _ ->
                     match workspace.library {
@@ -65,7 +65,8 @@ public machine installed<'library>(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine join(
@@ -82,12 +83,13 @@ public machine join(
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
 ) -> |pages|::Pages {
-    transition installed(workspace, buffers, library_bytes, index, slot) {
+    let outcome: |pages|::Pages = match installed(workspace, buffers, library_bytes, index, slot) {
         Pinned::Unavailable -> {
             scratch.used = 0;
             |pages|::Pages::Refused
         },
         Pinned::Verified { directory } ->
             |pages|::join_pages(directory.binding, directory.bytes, directory.files, variant, name, selected, author, inputs, pool, scratch)
-    }
+    };
+    outcome
 }

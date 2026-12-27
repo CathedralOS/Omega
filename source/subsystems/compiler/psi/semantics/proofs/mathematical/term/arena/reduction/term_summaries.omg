@@ -6,7 +6,7 @@ machine u32_max(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -26,9 +26,10 @@ machine child_summary_at(
     handle: u32,
     built_len: u64
 ) -> |tw|::TermSummary
-    requires built_len <= summaries.length {
+    requires built_len <= summaries.length
+{
     let index: u64 = handle as u64;
-    match index < built_len {
+    transition index < built_len {
         true -> summaries[index],
         // A forward or malformed edge is unknown. Only traversal can
         // decide whether it is valid against the complete input arena.
@@ -40,7 +41,7 @@ machine combine(
     left: |lv|::LevelGraph,
     right: |lv|::LevelGraph
 ) -> |lv|::LevelGraph {
-    match {
+    transition {
         left.status != |lv|::LEVEL_OK -> left,
         right.status != |lv|::LEVEL_OK || right.arity > left.arity -> right,
         _ -> left
@@ -61,17 +62,19 @@ public machine universe_parameter_arity(
         answer: |lv|::LevelGraph
     ) -> |lv|::LevelGraph
         requires entry_index <= roots.length
-        terminates by roots.length - entry_index {
-        transition {
+        terminates by roots.length - entry_index
+    {
+        let outcome: |lv|::LevelGraph = match {
             entry_index == roots.length || answer.status != |lv|::LEVEL_OK -> answer,
             _ -> {
                 let index: u64 = roots[entry_index] as u64;
-                transition index < summaries.length {
+                match index < summaries.length {
                     false -> |lv|::LevelGraph { status: |lv|::LEVEL_ERR_INVALID_HANDLE, .. },
                     true -> collect(summaries, roots, entry_index + 1, combine(answer, summaries[index].levels))
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -83,8 +86,9 @@ machine term_summary_compute_node(
     level_len: u32,
     index_status: u8
 ) -> |tw|::TermSummary
-    requires built_len <= summaries.length {
-    match node.tag {
+    requires built_len <= summaries.length
+{
+    let outcome: |tw|::TermSummary = match node.tag {
         |tw|::TERM_DUMMY -> unknown(),
         |tw|::TERM_VARIABLE -> {
             let needed: u32 = match node.payload < |lv|::U32_MAX {
@@ -116,7 +120,8 @@ machine term_summary_compute_node(
                 false -> combine_children(node, summaries, built_len, arity, 0u64, 0u32, |lv|::LevelGraph { status: |lv|::LEVEL_OK,.. }, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine combine_children(
         node: |tw|::TermNode,
@@ -129,8 +134,9 @@ machine term_summary_compute_node(
         required: u64
     ) -> |tw|::TermSummary
         requires built_len <= summaries.length && arity <= 4u64 && slot <= arity
-        terminates by arity - slot {
-        transition slot < arity {
+        terminates by arity - slot
+    {
+        let outcome: |tw|::TermSummary = match slot < arity {
             true -> {
                 let child_handle: u32 = |tw|::term_child_at(node, slot);
                 let child_sum: |tw|::TermSummary = child_summary_at(summaries, child_handle, built_len);
@@ -158,7 +164,8 @@ machine term_summary_compute_node(
                     levels: needed,
                     required_declarations: required
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -169,12 +176,13 @@ public machine summary_count(
     capacity: u64,
     space: u64
 ) -> u64
-    ensures result <= capacity && result <= space {
+    ensures result <= capacity && result <= space
+{
     let available: u64 = match (term_len as u64) <= capacity {
         true -> term_len as u64,
         false -> capacity
     };
-    match available <= space {
+    transition available <= space {
         true -> available,
         false -> space
     }
@@ -188,7 +196,8 @@ public machine term_summaries_build(
     visits: @mutable [|lv|::LevelVisit],
     summaries: @mutable [|tw|::TermSummary]
 ) -> u64
-    ensures result <= summaries.length {
+    ensures result <= summaries.length
+{
     let eff_len: u64 = summary_count(term_len, nodes.length, summaries.length);
     let status: u8 = |lv|::index_arities(levels, level_len, visits);
     fill(nodes, summaries, eff_len, 0u64, @visits[..], level_len, status)
@@ -204,15 +213,17 @@ public machine term_summaries_build(
     ) -> u64
         requires eff_len <= nodes.length && eff_len <= summaries.length && node_index <= eff_len
         ensures result == eff_len
-        terminates by eff_len - node_index {
-        transition node_index < eff_len {
+        terminates by eff_len - node_index
+    {
+        let outcome: u64 = match node_index < eff_len {
             true -> {
                 let summary: |tw|::TermSummary = term_summary_compute_node(nodes[node_index], summaries, node_index, visits, level_len, status);
                 summaries[node_index] = summary;
                 fill(nodes, summaries, eff_len, node_index + 1u64, visits, level_len, status)
             },
             false -> eff_len
-        }
+        };
+        outcome
     }
 }
 

@@ -101,11 +101,11 @@ public machine check()
     satisfies PrivateRangeTests::run
     crashes? Trap
 {
-    transition extra(9, 1) == 1 && extra(10, 1) == 257 && extra(256, 1) == 1 && mix(9, 1) == 1 && control(9, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1
+    match extra(9, 1) == 1 && extra(10, 1) == 257 && extra(256, 1) == 1 && mix(9, 1) == 1 && control(9, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1
             && control(256, 1) == 257 && control(255, 23) == 23 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

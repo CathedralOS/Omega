@@ -30,7 +30,7 @@ public machine perm_key_cmp(
     b_schema: u64,
     b_req: u64
 ) -> i8 {
-    match a_schema < b_schema {
+    let outcome: i8 = match a_schema < b_schema {
         true -> CMP_LESS,
         false ->
             match a_schema > b_schema {
@@ -45,7 +45,8 @@ public machine perm_key_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine digest_pair_cmp(
@@ -54,7 +55,7 @@ public machine digest_pair_cmp(
     b_hi: u64,
     b_lo: u64
 ) -> i8 {
-    match a_hi < b_hi {
+    let outcome: i8 = match a_hi < b_hi {
         true -> CMP_LESS,
         false ->
             match a_hi > b_hi {
@@ -69,7 +70,8 @@ public machine digest_pair_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Verify sorted realized-permission rows contain no duplicate `(schema_tag, requirement_tag)` pairs.
@@ -77,7 +79,7 @@ public machine digest_pair_cmp(
 public machine realized_permissions_strictly_sorted(
     rows: @[RealizedPermissionRow]
 ) -> bool8 {
-    match rows.length <= 1u64 {
+    transition rows.length <= 1u64 {
         true -> true,
         false -> check_strict_order_loop(rows, 1u64)
     }
@@ -89,8 +91,9 @@ machine check_strict_order_loop(
 ) -> bool8
     requires index >= 1u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true -> {
             let prev: RealizedPermissionRow = rows[index - 1u64];
@@ -100,7 +103,8 @@ machine check_strict_order_loop(
                 true -> check_strict_order_loop(rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search for realized service permission disposition.
@@ -122,8 +126,9 @@ machine lookup_realized_permission_range(
 ) -> OptDisposition
     requires lo <= rows.length
     requires byte_length <= rows.length - lo
-    terminates by byte_length {
-    match byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: OptDisposition = match byte_length > 0u64 {
         false -> OptDisposition { found: false, disposition: 0u8 },
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -150,7 +155,8 @@ machine lookup_realized_permission_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search and bind count increment over a sorted assumption roster.
@@ -173,8 +179,9 @@ machine record_assumption_binding_range(
 ) -> bool8
     requires lo <= slots.length
     requires byte_length <= slots.length - lo
-    terminates by byte_length {
-    match byte_length > 0u64 {
+    terminates by byte_length
+{
+    let outcome: bool8 = match byte_length > 0u64 {
         false -> false,
         true -> {
             let half: u64 = byte_length / 2u64;
@@ -212,7 +219,8 @@ machine record_assumption_binding_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Confirm every declared assumption has at least one bound review row.
@@ -227,13 +235,15 @@ machine all_assumptions_bound_loop(
     index: u64
 ) -> bool8
     requires index <= slots.length
-    terminates by slots.length - index {
-    match index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: bool8 = match index < slots.length {
         false -> true,
         true ->
             match slots[index].bound_count == 0u32 {
                 true -> false,
                 false -> all_assumptions_bound_loop(slots, index + 1u64)
             }
-    }
+    };
+    outcome
 }

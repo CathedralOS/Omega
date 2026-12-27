@@ -22,7 +22,7 @@ public machine retain_application(
 ) -> Applied {
     let paths: u64 = table.path_count as u64;
     let members: u64 = table.static_count as u64;
-    transition paths <= table.path_members.length && members < table.static_arguments.length {
+    let outcome: Applied = match paths <= table.path_members.length && members < table.static_arguments.length {
         false -> Applied { .. },
         true -> {
             let name: |ids|::Identifier = |values|::selected_name(
@@ -33,7 +33,7 @@ public machine retain_application(
                 @|dyn|::as_slice::<|values|::StaticMachineArgument>(@table.static_arguments)[..members]
             );
             let selection: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
-            transition name.kind == |ids|::IDENT_KIND_MISSING || selection.arena_index == 0 {
+            match name.kind == |ids|::IDENT_KIND_MISSING || selection.arena_index == 0 {
                 true -> Applied { .. },
                 false -> {
                     let carrier: |types|::TypeReferenceNode = |types|::TypeReferenceNode::ConstructorCarrier { selection: selection };
@@ -46,7 +46,8 @@ public machine retain_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A grouped or compound expression cannot introduce a record pattern.
@@ -56,15 +57,16 @@ public machine is_head(
     start: u64
 ) -> bool8 {
     let slot: u64 = handle.arena_index as u64;
-    transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
+    let outcome: bool8 = match slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> false,
         true -> {
-            transition |values|::expr_nodes_get(table, slot - 1) {
+            match |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> |values|::name_identifier(table, members, extra).source_span.span.start == start,
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain_pattern(
@@ -74,23 +76,23 @@ public machine retain_pattern(
     head: |rel|::PageHandle
 ) -> |values|::TableDestructurePattern {
     let slot: u64 = head.arena_index as u64;
-    transition slot > 0 && slot <= table.count && slot <= table.nodes.length {
+    let outcome: |values|::TableDestructurePattern = match slot > 0 && slot <= table.count && slot <= table.nodes.length {
         false -> |values|::TableDestructurePattern { .. },
         true -> {
-            transition |values|::expr_nodes_get(table, slot - 1) {
+            match |values|::expr_nodes_get(table, slot - 1) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
-                    transition |values|::has_application(application) {
+                    match |values|::has_application(application) {
                         false -> |values|::TableDestructurePattern { head: head, .. },
                         true -> {
                             let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
                             let applied: Applied = retain_application(source, table, types, head.generation, root);
                             let path: |rel|::PageHandleSpan = |values|::insert_selected_members(table, applied.selection);
-                            transition applied.application_type.arena_index != 0 && path.count != 0 {
+                            match applied.application_type.arena_index != 0 && path.count != 0 {
                                 false -> |values|::TableDestructurePattern { .. },
                                 true -> {
                                     let next_extra: u32 = |values|::store_name_extra(table, applied.name, path, |values|::StaticSymbolApplication { .. });
-                                    transition next_extra == 4294967295u32 {
+                                    match next_extra == 4294967295u32 {
                                         true -> |values|::TableDestructurePattern { .. },
                                         false -> {
                                             |values|::expr_nodes_set(table, slot - 1, |values|::ExpressionNode::Name { members: path, extra: next_extra });
@@ -105,5 +107,6 @@ public machine retain_pattern(
                 _ -> |values|::TableDestructurePattern { .. }
             }
         }
-    }
+    };
+    outcome
 }

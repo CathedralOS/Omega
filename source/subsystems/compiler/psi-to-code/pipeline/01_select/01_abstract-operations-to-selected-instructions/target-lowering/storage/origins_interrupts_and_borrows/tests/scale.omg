@@ -2,7 +2,8 @@ use origins_interrupts_and_borrows.omg as origins;
 
 public machine tail_declaration(
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mutable operations: [|origins|::FloatOpRow; 33];
     mutable declarations: [|origins|::BoundaryDeclRow; 33];
     fill(@mutable operations[..], @mutable declarations[..], 0u64);
@@ -18,7 +19,8 @@ public machine tail_declaration(
     )
         requires index <= operations.length && operations.length == declarations.length
         reaches none
-        terminates by operations.length - index {
+        terminates by operations.length - index
+    {
         match index < operations.length {
             false -> {},
             true -> {
@@ -34,6 +36,6 @@ public machine tail_declaration(
                 };
                 fill(operations, declarations, index + 1u64)
             }
-        }
+        };
     }
 }

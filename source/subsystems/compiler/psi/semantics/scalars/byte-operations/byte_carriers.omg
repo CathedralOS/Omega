@@ -34,22 +34,23 @@ public machine leaf_scalar_carrier_bytes(
     has_bits: bool8,
     bits: u16
 ) -> CarrierLeafResult {
-    transition field_kind {
+    let outcome: CarrierLeafResult = match field_kind {
         0u8 -> {
-            transition has_bits && bits % 8u16 == 0u16 {
+            match has_bits && bits % 8u16 == 0u16 {
                 true -> CarrierLeafResult { ok: true, byte_width: (bits / 8u16) as u64 },
                 false -> CarrierLeafResult { ok: false, byte_width: 0u64 }
             }
         },
         1u8 -> CarrierLeafResult { ok: true, byte_width: 1u64 },
         2u8 -> {
-            transition has_bits && bits % 8u16 == 0u16 {
+            match has_bits && bits % 8u16 == 0u16 {
                 true -> CarrierLeafResult { ok: true, byte_width: (bits / 8u16) as u64 },
                 false -> CarrierLeafResult { ok: false, byte_width: 0u64 }
             }
         },
         _ -> CarrierLeafResult { ok: false, byte_width: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine check_carrier_fields_loop(
@@ -57,15 +58,16 @@ machine check_carrier_fields_loop(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         true -> {
             let field: CarrierFieldRow = fields[index];
-            transition field.is_erased {
+            match field.is_erased {
                 true -> false,
                 false -> {
                     let leaf: CarrierLeafResult = leaf_scalar_carrier_bytes(field.field_kind, field.has_bits, field.bits);
-                    transition leaf.ok && field.projection_found && field.logical_matches_stored {
+                    match leaf.ok && field.projection_found && field.logical_matches_stored {
                         true -> check_carrier_fields_loop(fields, index + 1u64),
                         false -> false
                     }
@@ -73,7 +75,8 @@ machine check_carrier_fields_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // 1:1 with `byte_carriers::byte_carrier_scalar_layout` validation pass.

@@ -15,7 +15,8 @@ ModuleAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(open)] });
         |access|::allow_writers(@mutable plan, schema, []);
         |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(symbol), |reflect|::callable(close)]);
@@ -57,7 +58,8 @@ public machine open(
     path: @[u8] in |paths|::Path
 ) -> LoadResult
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     let handle: u64 = blocks? NativeLoader::load(path);
     transition handle != 0 {
         true -> LoadResult::Ok {
@@ -74,19 +76,22 @@ public machine symbol(
     name: @[u8]
 ) -> u64
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     mutable terminated: [u8; 512];
-    transition name.length != 0 && name.length < 512 && |bytes|::no_nul(name) && |terminated|::copy_terminated(name, @mutable terminated[..]) {
+    let outcome: u64 = match name.length != 0 && name.length < 512 && |bytes|::no_nul(name) && |terminated|::copy_terminated(name, @mutable terminated[..]) {
         true -> blocks? NativeLoader::lookup(library.module.handle, @terminated),
         false -> 0
-    }
+    };
+    outcome
 }
 
 public machine close(
     library: Library
 ) -> bool8
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     let released: bool8 = blocks? NativeLoader::release(library.module.handle);
     let Library { module } = move library;
     released

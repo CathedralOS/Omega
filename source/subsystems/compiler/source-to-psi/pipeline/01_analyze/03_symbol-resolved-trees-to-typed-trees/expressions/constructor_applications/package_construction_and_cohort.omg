@@ -37,7 +37,7 @@ public data PackageWitnessRow [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -60,14 +60,16 @@ public machine collect_cohort_call_and_binary_operands(
         output_operands: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates by remaining_count {
-        transition remaining_count == 0u64 || argument_offset >= call_arguments.length || output_count >= output_operands.length {
+        terminates by remaining_count
+    {
+        let outcome: u64 = match remaining_count == 0u64 || argument_offset >= call_arguments.length || output_count >= output_operands.length {
             true -> output_count,
             false -> {
                 output_operands[output_count] = call_arguments[argument_offset];
                 append_call_arguments(call_arguments, argument_offset + 1u64, remaining_count - 1u64, output_operands, output_count + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_expressions(
@@ -78,8 +80,9 @@ public machine collect_cohort_call_and_binary_operands(
         output_count: u64
     ) -> u64
         requires expression_index <= expressions.length
-        terminates by expressions.length - expression_index {
-        transition expression_index >= expressions.length {
+        terminates by expressions.length - expression_index
+    {
+        let outcome: u64 = match expression_index >= expressions.length {
             true -> output_count,
             false -> {
                 let row: CohortExpressionRow = expressions[expression_index];
@@ -105,7 +108,8 @@ public machine collect_cohort_call_and_binary_operands(
                 };
                 scan_expressions(expressions, call_arguments, output_operands, expression_index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -116,9 +120,10 @@ public machine peel_recast_storage_root(
     root_expression: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let slot: u64 = root_expression as u64;
-    transition remaining_steps == 0u32 || slot >= expressions.length {
+    let outcome: u32 = match remaining_steps == 0u32 || slot >= expressions.length {
         true -> root_expression,
         false -> {
             let row: CohortExpressionRow = expressions[slot];
@@ -127,7 +132,8 @@ public machine peel_recast_storage_root(
                 false -> root_expression
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate package construction field ownership and witness determination/sizedness.
@@ -137,10 +143,11 @@ public machine validate_package_construction(
     fields: @[PackageFieldOwnerRow],
     witnesses: @[PackageWitnessRow]
 ) -> u32 {
-    match verify_fields(declaration_symbol, active_case_symbol, fields, 0u64) {
+    let outcome: u32 = match verify_fields(declaration_symbol, active_case_symbol, fields, 0u64) {
         false -> PACKAGE_VALIDATION_FOREIGN_FIELD,
         true -> verify_witnesses(witnesses, 0u64)
-    }
+    };
+    outcome
 
     machine verify_fields(
         declaration_symbol: u32,
@@ -149,8 +156,9 @@ public machine validate_package_construction(
         field_index: u64
     ) -> bool8
         requires field_index <= fields.length
-        terminates by fields.length - field_index {
-        transition field_index >= fields.length {
+        terminates by fields.length - field_index
+    {
+        let outcome: bool8 = match field_index >= fields.length {
             true -> true,
             false -> {
                 let row: PackageFieldOwnerRow = fields[field_index];
@@ -161,7 +169,8 @@ public machine validate_package_construction(
                     true -> verify_fields(declaration_symbol, active_case_symbol, fields, field_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_witnesses(
@@ -169,8 +178,9 @@ public machine validate_package_construction(
         witness_index: u64
     ) -> u32
         requires witness_index <= witnesses.length
-        terminates by witnesses.length - witness_index {
-        transition witness_index >= witnesses.length {
+        terminates by witnesses.length - witness_index
+    {
+        let outcome: u32 = match witness_index >= witnesses.length {
             true -> PACKAGE_VALIDATION_OK,
             false -> {
                 let row: PackageWitnessRow = witnesses[witness_index];
@@ -183,6 +193,7 @@ public machine validate_package_construction(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

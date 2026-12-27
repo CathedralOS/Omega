@@ -30,7 +30,7 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |companion_names|::companion_names_create() {
+    match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -70,7 +70,7 @@ public machine test_selectors_use_requirement_names_and_interleaved_execution_ta
             check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[..], 1) in |selection|::Selection::Skipped);
             check(|selection|::select_group(text, @table.groups[..3], @table.tags[..3], @filters[3..], 2) in |selection|::Selection::Selected);
         }
-    }
+    };
 }
 
 public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_live_result()
@@ -78,7 +78,7 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |companion_names|::companion_names_create() {
+    match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -111,7 +111,7 @@ public machine test_catalog_refuses_invalid_name_and_tag_references_without_a_li
             check(empty_catalog_accepted && empty_catalog_counts_match && missing_name_rejected && incomplete_name_rejected && registered_tag_accepted
                 && unknown_registration_rejected && failed_catalog_counts_reset && invalid_tag_span_rejected && excess_registrations_rejected);
         }
-    }
+    };
 }
 
 public machine test_selection_preserves_ordinals_and_validates_before_writing()

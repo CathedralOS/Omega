@@ -8,5 +8,5 @@ public machine main() -> u8 {
     let a: i128 = affine_add(2i64, 5i64, 8i64);
     let b: i128 = affine_sub(50i64, 2i64, 4i64);
     let _c: i128 = affine_add(9223372036854775807i64, -9223372036854775808i64, -9223372036854775808i64);
-    match a == 42i128 && b == 42i128 { true -> 42u8, false -> 1u8 }
+    transition a == 42i128 && b == 42i128 { true -> 42u8, false -> 1u8 }
 }

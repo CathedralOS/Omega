@@ -132,7 +132,8 @@ public machine accepted_obligation_fact_identity(
     has_scalar_receiving: bool8,
     receiving_bytes: @[u8]
 ) -> [u8; 32]
-    requires proposition.length <= 1048576u64 && receiving_bytes.length <= 1048576u64 {
+    requires proposition.length <= 1048576u64 && receiving_bytes.length <= 1048576u64
+{
     let outer_domain: [u8; 43] = "omega.accepted-obligation-fact-identity.v1\0";
     let fact_domain: [u8; 38] = "omega.psi-accepted-obligation-fact.v2\0";
     let recv_domain: [u8; 35] = "source-checked-scalar-receiving.v1\0";
@@ -205,18 +206,21 @@ machine fact_key_lt(
     left: AcceptedObligationFactRecord,
     right: AcceptedObligationFactRecord
 ) -> bool8 {
-    match left.machine != right.machine {
-        true -> left.machine < right.machine,
-        false ->
-            match left.owner_kind != right.owner_kind {
-                true -> left.owner_kind < right.owner_kind,
-                false ->
-                    match left.owner_id != right.owner_id {
-                        true -> left.owner_id < right.owner_id,
-                        false -> left.obligation < right.obligation
-                    }
+    let outcome: bool8 = match left.
+
+    machine != right.machine {
+        true -> left.
+
+        machine < right.machine, false -> match left.owner_kind != right.owner_kind {
+            true -> left.owner_kind < right.owner_kind, false -> match left.owner_id != right.owner_id {
+                true -> left.owner_id < right.owner_id,
+                false -> left.obligation < right.obligation
             }
+        }
     }
+
+    ;
+    outcome
 }
 
 machine fact_key_eq(
@@ -258,12 +262,13 @@ public machine retained_fact(
         remaining_span: u64
     ) -> ObligationLookup
         requires low_index <= facts.length && remaining_span <= facts.length - low_index
-        terminates by remaining_span {
-        transition remaining_span != 0 {
+        terminates by remaining_span
+    {
+        let outcome: ObligationLookup = match remaining_span != 0 {
             false -> ObligationLookup { .. },
             true -> {
                 let half_span: u64 = remaining_span / 2;
-                transition half_span < remaining_span && half_span < facts.length - low_index {
+                match half_span < remaining_span && half_span < facts.length - low_index {
                     false -> ObligationLookup { .. },
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -273,7 +278,7 @@ public machine retained_fact(
                             fact_key_lt(fact, key) -> {
                                 let next_low: u64 = mid + 1;
                                 let next_span: u64 = remaining_span - half_span - 1;
-                                transition next_low <= facts.length && next_span <= facts.length - next_low && next_span < remaining_span {
+                                match next_low <= facts.length && next_span <= facts.length - next_low && next_span < remaining_span {
                                     true -> search(facts, key, next_low, next_span),
                                     false -> ObligationLookup { .. }
                                 }
@@ -283,7 +288,8 @@ public machine retained_fact(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,8 +304,9 @@ machine validate_and_copy_facts(
     out_sorted: @mutable [AcceptedObligationFactRecord]
 ) -> u8
     requires count <= out_sorted.length && count == facts.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         true -> {
             let field_value: AcceptedObligationFactRecord = facts[index];
             match !|fi|::terminal_identity_equals(field_value.psi, unit_psi) {
@@ -350,7 +357,8 @@ machine validate_and_copy_facts(
             }
         },
         false -> ATTACH_OK
-    }
+    };
+    outcome
 }
 
 const FACTS_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
@@ -363,8 +371,9 @@ machine classify_facts_order(
     limit: u64
 ) -> u8
     requires limit < out_sorted.length && scan_index <= limit
-    terminates by limit - scan_index {
-    transition scan_index < limit {
+    terminates by limit - scan_index
+{
+    let outcome: u8 = match scan_index < limit {
         true -> {
             let left_fact: AcceptedObligationFactRecord = out_sorted[scan_index];
             let right_fact: AcceptedObligationFactRecord = out_sorted[scan_index + 1u64];
@@ -378,7 +387,8 @@ machine classify_facts_order(
             }
         },
         false -> FACTS_ORDER_STRICTLY_ASCENDING
-    }
+    };
+    outcome
 }
 
 machine sift_down_facts(
@@ -387,9 +397,10 @@ machine sift_down_facts(
     root_index: u64
 )
     requires heap_len <= out_sorted.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -403,7 +414,7 @@ machine sift_down_facts(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && fact_key_lt(
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && fact_key_lt(
                     out_sorted[root_index],
                     out_sorted[largest_child]
                 ) {
@@ -417,7 +428,7 @@ machine sift_down_facts(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_facts_heap(
@@ -426,15 +437,16 @@ machine build_facts_heap(
     remaining: u64
 )
     requires count <= out_sorted.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_facts(out_sorted, count, node_index);
             build_facts_heap(out_sorted, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_facts_heap(
@@ -442,8 +454,9 @@ machine extract_facts_heap(
     heap_len: u64
 )
     requires heap_len <= out_sorted.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_fact: AcceptedObligationFactRecord = out_sorted[0u64];
@@ -453,21 +466,22 @@ machine extract_facts_heap(
             extract_facts_heap(out_sorted, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_facts_heapsort(
     out_sorted: @mutable [AcceptedObligationFactRecord],
     count: u64
 )
-    requires count <= out_sorted.length {
+    requires count <= out_sorted.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_facts_heap(out_sorted, count, count / 2u64);
             extract_facts_heap(out_sorted, count)
         }
-    }
+    };
 }
 
 machine check_dup_facts(
@@ -476,15 +490,17 @@ machine check_dup_facts(
     limit: u64
 ) -> bool8
     requires limit < out_sorted.length && depth <= limit
-    terminates by limit - depth {
-    transition depth < limit {
+    terminates by limit - depth
+{
+    let outcome: bool8 = match depth < limit {
         true ->
             match fact_key_eq(out_sorted[depth], out_sorted[depth + 1u64]) {
                 true -> true,
                 false -> check_dup_facts(out_sorted, depth + 1u64, limit)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Validates, sorts by `(machine, owner, obligation)`, and rejects duplicate
@@ -498,7 +514,7 @@ public machine attach_accepted_obligation_facts(
     recv_arena: @[u8],
     out_sorted: @mutable [AcceptedObligationFactRecord]
 ) -> u8 {
-    match already_attached {
+    let outcome: u8 = match already_attached {
         true -> ATTACH_ALREADY_ATTACHED,
         false -> {
             let count: u64 = facts.length;
@@ -513,7 +529,8 @@ public machine attach_accepted_obligation_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Shared by validated input records and facts constructed at their
@@ -522,11 +539,11 @@ public machine order_accepted_facts(
     facts: @mutable [AcceptedObligationFactRecord]
 ) -> u8 {
     let count: u64 = facts.length;
-    transition count > 1 {
+    let outcome: u8 = match count > 1 {
         false -> ATTACH_OK,
         true -> {
             let order: u8 = classify_facts_order(@facts[..], 0, count - 1);
-            transition {
+            match {
                 order == FACTS_ORDER_STRICTLY_ASCENDING -> ATTACH_OK,
                 order == FACTS_ORDER_DUPLICATE -> ATTACH_DUPLICATE_OWNER,
                 _ -> {
@@ -538,7 +555,8 @@ public machine order_accepted_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_key_lt(
@@ -549,14 +567,15 @@ machine cleanup_key_lt(
     b_edge: u64,
     b_ord: u32
 ) -> bool8 {
-    match a_machine != b_machine {
+    let outcome: bool8 = match a_machine != b_machine {
         true -> a_machine < b_machine,
         false ->
             match a_edge != b_edge {
                 true -> a_edge < b_edge,
                 false -> a_ord < b_ord
             }
-    }
+    };
+    outcome
 }
 
 machine check_cleanup_order(
@@ -564,8 +583,9 @@ machine check_cleanup_order(
     index: u64
 ) -> bool8
     requires rows.length > 1u64 && index <= rows.length - 1u64
-    terminates by rows.length - 1u64 - index {
-    transition index < rows.length - 1u64 {
+    terminates by rows.length - 1u64 - index
+{
+    let outcome: bool8 = match index < rows.length - 1u64 {
         true -> {
             let left: SourceOwnedCleanupRow = rows[index];
             let right: SourceOwnedCleanupRow = rows[index + 1u64];
@@ -575,7 +595,8 @@ machine check_cleanup_order(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Verifies strict ascending order on `(machine, edge, action_ordinal)` for
@@ -585,14 +606,15 @@ public machine cleanup_catalog_valid(
     unit_psi: |fi|::TerminalPsiIdentity,
     rows: @[SourceOwnedCleanupRow]
 ) -> bool8 {
-    match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
+    let outcome: bool8 = match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
         true -> false,
         false ->
             match rows.length <= 1u64 {
                 true -> true,
                 false -> check_cleanup_order(rows, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine owns_cleanup_loop(
@@ -606,8 +628,9 @@ machine owns_cleanup_loop(
     remaining: u64
 ) -> bool8
     requires lo <= hi && hi <= rows.length
-    terminates by remaining {
-    transition lo < hi && remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match lo < hi && remaining > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let row: SourceOwnedCleanupRow = rows[mid];
@@ -621,7 +644,8 @@ machine owns_cleanup_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Binary-search lookup matching `RuntimeEvidenceCatalog::owns_cleanup`.
@@ -642,8 +666,9 @@ machine check_fn_blocks_sorted(
     b_idx: u64
 ) -> bool8
     requires count > 1u64 && offset <= all_blocks.length && count <= all_blocks.length - offset && b_idx <= count - 1u64
-    terminates by count - 1u64 - b_idx {
-    transition b_idx < count - 1u64 {
+    terminates by count - 1u64 - b_idx
+{
+    let outcome: bool8 = match b_idx < count - 1u64 {
         true -> {
             let index: u64 = offset + b_idx;
             let next_idx: u64 = index + 1u64;
@@ -657,7 +682,8 @@ machine check_fn_blocks_sorted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_seed_functions_loop(
@@ -666,8 +692,9 @@ machine check_seed_functions_loop(
     f_idx: u64
 ) -> u8
     requires f_idx <= functions.length
-    terminates by functions.length - f_idx {
-    transition f_idx < functions.length {
+    terminates by functions.length - f_idx
+{
+    let outcome: u8 = match f_idx < functions.length {
         true -> {
             let fh: SeedFunctionHeader = functions[f_idx];
             match fh.block_count == 0u64 || fh.block_offset > all_blocks.length || fh.block_count > all_blocks.length - fh.block_offset {
@@ -680,7 +707,8 @@ machine check_seed_functions_loop(
             }
         },
         false -> SEED_OK
-    }
+    };
+    outcome
 }
 
 machine check_machine_order_loop(
@@ -688,15 +716,17 @@ machine check_machine_order_loop(
     m_idx: u64
 ) -> u8
     requires functions.length > 1u64 && m_idx <= functions.length - 1u64
-    terminates by functions.length - 1u64 - m_idx {
-    transition m_idx < functions.length - 1u64 {
+    terminates by functions.length - 1u64 - m_idx
+{
+    let outcome: u8 = match m_idx < functions.length - 1u64 {
         true ->
             match functions[m_idx].machine >= functions[m_idx + 1u64].machine {
                 true -> SEED_UNORDERED_MACHINE,
                 false -> check_machine_order_loop(functions, m_idx + 1u64)
             },
         false -> SEED_OK
-    }
+    };
+    outcome
 }
 
 // Validates strictly increasing machine IDs and non-empty strictly increasing
@@ -706,14 +736,15 @@ public machine validate_unit_seed_order(
     all_blocks: @[u64]
 ) -> u8 {
     let fn_rc: u8 = check_seed_functions_loop(functions, all_blocks, 0u64);
-    match fn_rc != SEED_OK {
+    let outcome: u8 = match fn_rc != SEED_OK {
         true -> fn_rc,
         false ->
             match functions.length > 1u64 {
                 true -> check_machine_order_loop(functions, 0u64),
                 false -> SEED_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `unoptimized.rs::OptimizedAbstractProgram::unoptimized`.
@@ -724,14 +755,15 @@ public machine validate_unoptimized_admission(
     unit_entry: u64,
     plan_entry: u64
 ) -> u8 {
-    match psi_phase_selection_count > 0u64 {
+    let outcome: u8 = match psi_phase_selection_count > 0u64 {
         true -> UNOPT_UNCONSUMED_PSI_PHASE,
         false ->
             match !|fi|::terminal_identity_equals(unit_psi, plan_psi) || unit_entry != plan_entry {
                 true -> UNOPT_DETACHED_FROM_PLAN,
                 false -> UNOPT_OK
             }
-    }
+    };
+    outcome
 }
 
 machine find_structural_type_loop(
@@ -741,34 +773,38 @@ machine find_structural_type_loop(
 ) -> u64
     requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index < types.length {
         true ->
             match types[index].type_id == type_id {
                 true -> index,
                 false -> find_structural_type_loop(types, type_id, index + 1u64)
             },
         false -> types.length
-    }
+    };
+    outcome
 }
 
 machine find_structural_type(
     types: @[StructuralTypeEntry],
     type_id: u64
 ) -> u64
-    ensures result <= types.length {
-    transition {
+    ensures result <= types.length
+{
+    let outcome: u64 = match {
         types.length == 0u64 -> 0u64,
         types[0u64].type_id == type_id -> 0u64,
         type_id > 1u64 && type_id <= types.length && types[type_id - 1u64].type_id == type_id && types[type_id - 2u64].type_id < type_id -> type_id - 1u64,
         _ -> {
             let position: u64 = lower_bound(types, type_id, 0u64, types.length);
-            transition position < types.length && types[position].type_id == type_id {
+            match position < types.length && types[position].type_id == type_id {
                 true -> position,
                 false -> find_structural_type_loop(types, type_id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[StructuralTypeEntry],
@@ -777,18 +813,20 @@ machine find_structural_type(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].type_id < target -> lower_bound(rows, target, middle + 1u64, end),
                     _ -> lower_bound(rows, target, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -801,15 +839,17 @@ machine find_structural_field_loop(
 ) -> u64
     requires offset <= fields.length && count <= fields.length - offset && index <= count
     ensures result <= fields.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match fields[offset + index].field_id == field_id {
                 true -> offset + index,
                 false -> find_structural_field_loop(fields, offset, count, field_id, index + 1u64)
             },
         false -> fields.length
-    }
+    };
+    outcome
 }
 
 machine find_structural_field(
@@ -818,8 +858,9 @@ machine find_structural_field(
     count: u64,
     field_id: u64
 ) -> u64
-    ensures result <= fields.length {
-    match offset <= fields.length && count <= fields.length - offset {
+    ensures result <= fields.length
+{
+    transition offset <= fields.length && count <= fields.length - offset {
         true -> find_structural_field_loop(fields, offset, count, field_id, 0u64),
         false -> fields.length
     }
@@ -834,15 +875,17 @@ machine find_structural_case_loop(
 ) -> u64
     requires offset <= cases.length && count <= cases.length - offset && index <= count
     ensures result <= cases.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match cases[offset + index].case_id == case_id {
                 true -> offset + index,
                 false -> find_structural_case_loop(cases, offset, count, case_id, index + 1u64)
             },
         false -> cases.length
-    }
+    };
+    outcome
 }
 
 machine find_structural_case(
@@ -851,8 +894,9 @@ machine find_structural_case(
     count: u64,
     case_id: u64
 ) -> u64
-    ensures result <= cases.length {
-    match offset <= cases.length && count <= cases.length - offset {
+    ensures result <= cases.length
+{
+    transition offset <= cases.length && count <= cases.length - offset {
         true -> find_structural_case_loop(cases, offset, count, case_id, 0u64),
         false -> cases.length
     }
@@ -868,8 +912,9 @@ machine descend_path_loop(
     cases: @[StructuralCaseEntry]
 ) -> DescentResult
     requires state <= path.length
-    terminates by path.length - state {
-    transition state < path.length {
+    terminates by path.length - state
+{
+    let outcome: DescentResult = match state < path.length {
         true -> {
             let seg: PathSegment = path[state];
             match pos_kind == POS_TYPE {
@@ -938,7 +983,8 @@ machine descend_path_loop(
             }
         },
         false -> DescentResult { found: true, pos_kind: pos_kind, id_or_case_idx: cur_id }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_places.rs::Position::descend` along a canonical path.

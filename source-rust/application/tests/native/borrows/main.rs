@@ -269,7 +269,7 @@ machine inspect(location: address) -> u8 {{
 }}
 machine main() crashes? Trap {{
     mutable owned: u8 = 45u8;
-    transition inspect(address_of(@owned)) == 45u8 {{ true -> done(), false -> wrong() }}
+    match inspect(address_of(@owned)) == 45u8 {{ true -> done(), false -> wrong() }};
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
@@ -489,10 +489,10 @@ machine main() crashes? Trap {
     mutable owned: Counter = Counter { first: 11u8, count: 35u32, last: 91u8 };
     let location: address = address_of(@owned);
     update(location);
-    transition read(location) == 65793u32 && owned.count == 65793u32
+    match read(location) == 65793u32 && owned.count == 65793u32
         && owned.first == 11u8 && owned.last == 91u8 {
         true -> done(), false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes? Trap { crash Trap; }
 }
@@ -630,7 +630,7 @@ machine main() crashes? Trap {
     let values: [u64; 2] = [19u64, 31u64];
     let raw: address = address_of(@values);
     let table: Table = Table { tag: 3u8, pointer: raw };
-    transition element(field(address_of(@table))) == 31u64 { true -> {}, false -> wrong() }
+    match element(field(address_of(@table))) == 31u64 { true -> {}, false -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     Program::new(source, &[READ]).assert_native_returns();

@@ -72,7 +72,7 @@ public machine parse_native_publication(
         text: @[u8]
     ) -> ProcessExitAdmission
         reaches none {
-        transition |byte_text|::bytes_equal(text, "excluded") {
+        let outcome: ProcessExitAdmission = match |byte_text|::bytes_equal(text, "excluded") {
             true -> ProcessExitAdmission::Excluded,
             false ->
                 match |byte_text|::bytes_equal(text, "possible") {
@@ -83,7 +83,8 @@ public machine parse_native_publication(
                             false -> ProcessExitAdmission::Invalid
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_json_publication(
@@ -93,7 +94,7 @@ public machine parse_native_publication(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |json_codec|::json_parse(report_bytes) {
+        let outcome: NativePublicationOutcome = match |json_codec|::json_parse(report_bytes) {
             |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
                 let _unused_offset: u64 = parse_error_offset;
                 NativePublicationOutcome::Invalid
@@ -116,7 +117,7 @@ public machine parse_native_publication(
                     @document,
                     exit_node
                 ) == |json_codec|::JSON_STRING;
-                transition valid_shape {
+                match valid_shape {
                     false -> {
                         |json_codec|::json_document_close(move document);
                         NativePublicationOutcome::Invalid
@@ -124,7 +125,8 @@ public machine parse_native_publication(
                     true -> build_from_json_nodes(move document, exec_node, trap_node, exit_node)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_from_json_nodes(
@@ -150,13 +152,14 @@ public machine parse_native_publication(
             ProcessExitAdmission::Possible -> true,
             ProcessExitAdmission::Unknown -> true
         };
-        transition non_empty && is_valid_admission {
+        let outcome: NativePublicationOutcome = match non_empty && is_valid_admission {
             false -> {
                 |json_codec|::json_document_close(move document);
                 NativePublicationOutcome::Invalid
             },
             true -> build_json_publication_arenas(move document, exec_node, trap_node, admission)
-        }
+        };
+        outcome
     }
 
     machine build_json_publication_arenas(
@@ -168,7 +171,7 @@ public machine parse_native_publication(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition copy_json_text_exact(@document, exec_node) {
+        let outcome: NativePublicationOutcome = match copy_json_text_exact(@document, exec_node) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |json_codec|::json_document_close(move document);
                 NativePublicationOutcome::OutOfMemory
@@ -200,7 +203,8 @@ public machine parse_native_publication(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_json_text_exact(
@@ -219,7 +223,7 @@ public machine parse_native_publication(
             true -> 4096u64,
             false -> reserved_bytes
         };
-        transition |page_arena|::open_arena(initial_bytes) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(initial_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |json_codec|::json_node_push_text(document, node_id, move arena) {
@@ -229,7 +233,8 @@ public machine parse_native_publication(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_unique_prefixed_line(
@@ -249,7 +254,7 @@ public machine parse_native_publication(
             requires offset <= text.length
             terminates by text.length - offset
             reaches none {
-            transition offset >= text.length {
+            let outcome: |byte_text|::ByteSpan = match offset >= text.length {
                 true ->
                     match hits == 1u64 {
                         true -> found,
@@ -277,7 +282,8 @@ public machine parse_native_publication(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -318,7 +324,7 @@ public machine parse_native_publication(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition copy_slice_exact(exec_slice) {
+        let outcome: NativePublicationOutcome = match copy_slice_exact(exec_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> NativePublicationOutcome::OutOfMemory,
             |page_arena|::ArenaOpenOutcome::Ready { arena as exec_arena } ->
                 match copy_slice_exact(trap_slice) {
@@ -344,7 +350,8 @@ public machine parse_native_publication(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_slice_exact(
@@ -357,7 +364,7 @@ public machine parse_native_publication(
             true -> 4096u64,
             false -> source.length
         };
-        transition |page_arena|::open_arena(initial_bytes) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(initial_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, source) {
@@ -367,6 +374,7 @@ public machine parse_native_publication(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 }

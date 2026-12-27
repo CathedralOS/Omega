@@ -18,14 +18,15 @@ machine scan_sub(
 }
 
 machine bytes_contains(haystack: @[u8], needle: @[u8]) -> u8 {
-    match needle.length == 0u64 {
+    let outcome: u8 = match needle.length == 0u64 {
         true -> 0u8,
         false ->
             match needle.length > haystack.length {
                 true -> 0u8,
                 false -> scan_sub(haystack, needle, 0u64, haystack.length - needle.length + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

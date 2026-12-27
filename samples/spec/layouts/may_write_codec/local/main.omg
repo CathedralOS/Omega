@@ -51,10 +51,10 @@ machine encode_packet<const N: u64>(
 ) {
     mutable scratch: [u8; N];
     mutable fields: [|wire|::EncodedField; 1];
-    transition |compact_binary|::encode::<Value, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
+    match |compact_binary|::encode::<Value, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
-    }
+    };
 
     machine finish(
         written: @mutable u64,

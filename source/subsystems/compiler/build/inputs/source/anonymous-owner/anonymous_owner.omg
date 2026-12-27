@@ -59,7 +59,7 @@ public machine retain_revision_in_slice(
     revision: [u8; 32]
 ) -> bool8 {
     let total_count: u64 = $count;
-    transition total_count <= rows.length {
+    let outcome: bool8 = match total_count <= rows.length {
         false -> false,
         true -> {
             let at: u64 = lower_bound(@rows[..], 0u64, total_count, revision, total_count);
@@ -67,7 +67,7 @@ public machine retain_revision_in_slice(
                 true -> |tree|::cmp_bytes(@rows[at][..], @revision[..]) == 0i8,
                 false -> false
             };
-            transition {
+            match {
                 is_dup -> true,
                 total_count < rows.length -> {
                     shift(rows, at, total_count);
@@ -78,7 +78,8 @@ public machine retain_revision_in_slice(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[[u8; 32]],
@@ -89,8 +90,9 @@ public machine retain_revision_in_slice(
     ) -> u64
         requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
         ensures result >= low_index && result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -113,7 +115,8 @@ public machine retain_revision_in_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift(
@@ -122,15 +125,16 @@ public machine retain_revision_in_slice(
         index: u64
     )
         requires start <= index && index < rows.length
-        terminates by index - start {
-        transition index > start {
+        terminates by index - start
+    {
+        match index > start {
             true -> {
                 let prev: [u8; 32] = rows[index - 1u64];
                 rows[index] = prev;
                 shift(rows, start, index - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -165,13 +169,14 @@ machine hash_snapshot_entries(
     entries: @[|tree|::TreeEntryRef]
 ) -> u8 {
     let ord_status: u8 = check_order(pool, entries, 0u64);
-    transition ord_status != ANON_OWNER_OK {
+    let outcome: u8 = match ord_status != ANON_OWNER_OK {
         true -> ord_status,
         false -> {
             |dde|::dde_u64(enc, entries.length);
             emit_entries(enc, pool, entries, 0u64)
         }
-    }
+    };
+    outcome
 
     machine emit_entries(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -180,15 +185,16 @@ machine hash_snapshot_entries(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             true -> {
                 let row: |tree|::TreeEntryRef = rows[index];
                 let rs: u64 = row.path_start;
                 let rl: u64 = row.path_len;
                 let ps: u64 = row.payload_start;
                 let pl: u64 = row.payload_len;
-                transition rs <= pool.length && rl <= pool.length - rs && ps <= pool.length && pl <= pool.length - ps {
+                match rs <= pool.length && rl <= pool.length - rs && ps <= pool.length && pl <= pool.length - ps {
                     false -> ANON_OWNER_ERR_INVALID_SPAN,
                     true -> {
                         |dde|::dde_bytes(enc, @pool[rs..(rs + rl)]);
@@ -214,7 +220,8 @@ machine hash_snapshot_entries(
                 }
             },
             false -> ANON_OWNER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -228,7 +235,7 @@ public machine provisional_check_owner(
     |dde|::dde_init(enc, "");
     |dde|::dde_bytes(enc, "OMEGA-CHECK-ONLY-PROVISIONAL-OWNER-V1\0");
     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
-    transition snap_status != ANON_OWNER_OK {
+    let selected_outcome: OwnerDigestResult = match snap_status != ANON_OWNER_OK {
         true -> {
             outcome.status = snap_status;
             outcome
@@ -243,7 +250,8 @@ public machine provisional_check_owner(
                 false -> OwnerDigestResult { status: ANON_OWNER_OK, digest: dig }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // `anonymous_owner.rs::core_snapshot_identity` (`anonymous_owner.rs:257-262`).
@@ -256,13 +264,14 @@ public machine core_snapshot_identity(
     |dde|::dde_init(enc, "");
     |dde|::dde_bytes(enc, "OMEGA-ANONYMOUS-CORE-SNAPSHOT-V1\0");
     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
-    match snap_status != ANON_OWNER_OK {
+    let selected_outcome: OwnerDigestResult = match snap_status != ANON_OWNER_OK {
         true -> {
             outcome.status = snap_status;
             outcome
         },
         false -> OwnerDigestResult { status: ANON_OWNER_OK, digest: |dde|::dde_finish(enc) }
-    }
+    };
+    selected_outcome
 }
 
 // `anonymous_owner.rs::derive` (`anonymous_owner.rs:216-255`).
@@ -277,14 +286,14 @@ public machine derive_anonymous_content_owner(
 ) -> OwnerDigestResult {
     mutable outcome: OwnerDigestResult;
     let edge_status: u8 = check_edges(pool, edges, 0u64);
-    transition edge_status != ANON_OWNER_OK {
+    let selected_outcome: OwnerDigestResult = match edge_status != ANON_OWNER_OK {
         true -> {
             outcome.status = edge_status;
             outcome
         },
         false -> {
             let core_status: u8 = check_core(core_digests, 0u64);
-            transition core_status != ANON_OWNER_OK {
+            match core_status != ANON_OWNER_OK {
                 true -> {
                     outcome.status = core_status;
                     outcome
@@ -294,7 +303,7 @@ public machine derive_anonymous_content_owner(
                     |dde|::dde_bytes(enc, "OMEGA-ANONYMOUS-CONTENT-OWNER-V1\0");
                     |dde|::dde_bytes(enc, "OMEGA-LANGUAGE-DEFAULT-BUILD-SEMANTICS-V1\0");
                     let snap_status: u8 = hash_snapshot_entries(enc, pool, entries);
-                    transition snap_status != ANON_OWNER_OK {
+                    match snap_status != ANON_OWNER_OK {
                         true -> {
                             outcome.status = snap_status;
                             outcome
@@ -302,7 +311,7 @@ public machine derive_anonymous_content_owner(
                         false -> {
                             |dde|::dde_u64(enc, edges.length);
                             let emit_ok: bool8 = emit_edges(enc, pool, edges, 0u64);
-                            transition !emit_ok {
+                            match !emit_ok {
                                 true -> {
                                     outcome.status = ANON_OWNER_ERR_INVALID_SPAN;
                                     outcome
@@ -325,17 +334,19 @@ public machine derive_anonymous_content_owner(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine check_core(
         rows: @[[u8; 32]],
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             true -> {
-                transition index > 0u64 {
+                match index > 0u64 {
                     true -> {
                         let prev: [u8; 32] = rows[index - 1u64];
                         let current: [u8; 32] = rows[index];
@@ -348,7 +359,8 @@ public machine derive_anonymous_content_owner(
                 }
             },
             false -> ANON_OWNER_OK
-        }
+        };
+        outcome
     }
 
     machine emit_edges(
@@ -358,13 +370,14 @@ public machine derive_anonymous_content_owner(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: ResolvedDependencyEdgeRow = rows[index];
                 let state: u64 = row.alias_start;
                 let left_bound: u64 = row.alias_len;
-                transition state <= pool.length && left_bound <= pool.length - state {
+                match state <= pool.length && left_bound <= pool.length - state {
                     true -> {
                         |dde|::dde_byte(enc, row.purpose);
                         |dde|::dde_bytes(enc, @pool[state..(state + left_bound)]);
@@ -376,7 +389,8 @@ public machine derive_anonymous_content_owner(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine emit_core(
@@ -385,15 +399,16 @@ public machine derive_anonymous_content_owner(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        match index < rows.length {
             true -> {
                 let row: [u8; 32] = rows[index];
                 |dde|::dde_bytes(enc, @row[..]);
                 emit_core(enc, rows, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -423,7 +438,7 @@ public machine request_owner(
     let core: [u8; 32] = admitted.core;
     let revision: [u8; 32] = admitted.default_revision;
     let rejected: OwnerDigestResult = OwnerDigestResult { status: ANON_OWNER_ERR_PROVENANCE, .. };
-    transition {
+    let outcome: OwnerDigestResult = match {
         !owner.ok || !build.ok || prefix.length < 40 -> rejected,
         owner.value != 1 && owner.value != 2 -> rejected,
         owner.value == 1 && (named.length != 1 || is_zero_digest(named[0])) -> rejected,
@@ -448,7 +463,8 @@ public machine request_owner(
                 false -> derive_anonymous_content_owner(encoder, pool, entries, edges, @revisions[..])
             }
         }
-    }
+    };
+    outcome
 }
 
 // A failed lookup in an invalid table cannot prove absence.
@@ -460,14 +476,15 @@ machine snapshot_build(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match {
         index == entries.length -> found == local,
         _ -> {
             let entry: |tree|::TreeEntryRef = entries[index];
             let start: u64 = entry.path_start;
             let length: u64 = entry.path_len;
-            transition {
+            match {
                 length == 0 || start > pool.length || length > pool.length - start -> false,
                 !relative_path(@pool[start..start + length], 0, 0) -> false,
                 length != 9u64 || |tree|::cmp_bytes(@pool[start..start + length], "build.omg") != 0 -> snapshot_build(pool, entries, local, found, index + 1),
@@ -475,7 +492,8 @@ machine snapshot_build(
                 _ -> snapshot_build(pool, entries, local, true, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Aliases may converge on a key. A second resolution for the same key
@@ -485,18 +503,20 @@ machine shared_resolutions(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match {
         index == edges.length -> true,
         _ -> {
             let edge: ResolvedDependencyEdgeRow = edges[index];
-            transition edge.purpose <= DEP_PURPOSE_BUILD && edge.alias_len > 0 && !is_zero_digest(edge.owner_digest) && !is_zero_digest(edge.resolution_digest)
+            match edge.purpose <= DEP_PURPOSE_BUILD && edge.alias_len > 0 && !is_zero_digest(edge.owner_digest) && !is_zero_digest(edge.resolution_digest)
                     && agrees(@edges[..index], edge, 0) {
                 true -> shared_resolutions(edges, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine agrees(
         earlier: @[ResolvedDependencyEdgeRow],
@@ -504,17 +524,19 @@ machine shared_resolutions(
         previous: u64
     ) -> bool8
         requires previous <= earlier.length
-        terminates by earlier.length - previous {
-        transition {
+        terminates by earlier.length - previous
+    {
+        let outcome: bool8 = match {
             previous == earlier.length -> true,
             _ -> {
                 let other: ResolvedDependencyEdgeRow = earlier[previous];
-                transition {
+                match {
                     digest32_eq(@edge.owner_digest, @other.owner_digest) -> digest32_eq(@edge.resolution_digest, @other.resolution_digest),
                     _ -> agrees(earlier, edge, previous + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -525,7 +547,8 @@ machine relative_path(
     offset: u64
 ) -> bool8
     requires start <= offset && offset <= path.length
-    terminates by path.length - offset {
+    terminates by path.length - offset
+{
     transition {
         offset < path.length && (path[offset] == 0 || path[offset] == 92) -> false,
         offset < path.length && path[offset] != 47 -> relative_path(path, start, offset + 1),
@@ -542,26 +565,27 @@ machine check_order(
     index: u64
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index < rows.length {
         true -> {
             let current: |tree|::TreeEntryRef = rows[index];
             let cs: u64 = current.path_start;
             let cl: u64 = current.path_len;
             let ps: u64 = current.payload_start;
             let pl: u64 = current.payload_len;
-            transition current.kind > |tree|::ENTRY_SYMLINK {
+            match current.kind > |tree|::ENTRY_SYMLINK {
                 true -> ANON_OWNER_ERR_INVALID_ENTRY_KIND,
                 false -> {
-                    transition cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
+                    match cl > 0 && cs <= pool.length && cl <= pool.length - cs && ps <= pool.length && pl <= pool.length - ps {
                         false -> ANON_OWNER_ERR_INVALID_SPAN,
                         true -> {
-                            transition index > 0u64 {
+                            match index > 0u64 {
                                 true -> {
                                     let prev: |tree|::TreeEntryRef = rows[index - 1u64];
                                     let prs: u64 = prev.path_start;
                                     let prl: u64 = prev.path_len;
-                                    transition prs <= pool.length && prl <= pool.length - prs {
+                                    match prs <= pool.length && prl <= pool.length - prs {
                                         true ->
                                             match |tree|::cmp_bytes(@pool[prs..(prs + prl)], @pool[cs..(cs + cl)]) >= 0i8 {
                                                 true -> ANON_OWNER_ERR_UNORDERED_ENTRIES,
@@ -578,7 +602,8 @@ machine check_order(
             }
         },
         false -> ANON_OWNER_OK
-    }
+    };
+    outcome
 }
 
 machine check_edges(
@@ -587,27 +612,28 @@ machine check_edges(
     index: u64
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index < rows.length {
         true -> {
             let current: ResolvedDependencyEdgeRow = rows[index];
             let cs: u64 = current.alias_start;
             let cl: u64 = current.alias_len;
-            transition cs <= pool.length && cl <= pool.length - cs {
+            match cs <= pool.length && cl <= pool.length - cs {
                 false -> ANON_OWNER_ERR_INVALID_SPAN,
                 true -> {
-                    transition index > 0u64 {
+                    match index > 0u64 {
                         true -> {
                             let prev: ResolvedDependencyEdgeRow = rows[index - 1u64];
                             let ps: u64 = prev.alias_start;
                             let pl: u64 = prev.alias_len;
-                            transition ps <= pool.length && pl <= pool.length - ps {
+                            match ps <= pool.length && pl <= pool.length - ps {
                                 false -> ANON_OWNER_ERR_INVALID_SPAN,
                                 true -> {
-                                    transition prev.purpose > current.purpose {
+                                    match prev.purpose > current.purpose {
                                         true -> ANON_OWNER_ERR_UNORDERED_EDGES,
                                         false -> {
-                                            transition prev.purpose == current.purpose {
+                                            match prev.purpose == current.purpose {
                                                 true -> {
                                                     let ca: i8 = |tree|::cmp_bytes(@pool[ps..(ps + pl)], @pool[cs..(cs + cl)]);
                                                     match ca == 0i8 {
@@ -632,7 +658,8 @@ machine check_edges(
             }
         },
         false -> ANON_OWNER_OK
-    }
+    };
+    outcome
 }
 
 public machine require_canonical_mode(

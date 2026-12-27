@@ -23,10 +23,11 @@ machine build_two_snap_slice(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |builder_mod|::append_snap_file(move out_buf, path0, 0u32, body0) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |builder_mod|::append_snap_file(move out_buf, path0, 0u32, body0) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } -> |builder_mod|::append_snap_file(move s0, path1, 0u32, body1)
-    }
+    };
+    outcome
 }
 
 machine build_three_snap_slice(
@@ -41,10 +42,11 @@ machine build_three_snap_slice(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match build_two_snap_slice(path0, body0, path1, body1, move out_buf) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match build_two_snap_slice(path0, body0, path1, body1, move out_buf) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> |builder_mod|::append_snap_file(move s1, path2, 0u32, body2)
-    }
+    };
+    outcome
 }
 
 machine build_four_snap_slice(
@@ -61,10 +63,11 @@ machine build_four_snap_slice(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match build_three_snap_slice(path0, body0, path1, body1, path2, body2, move out_buf) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match build_three_snap_slice(path0, body0, path1, body1, path2, body2, move out_buf) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } -> |builder_mod|::append_snap_file(move s2, path3, 0u32, body3)
-    }
+    };
+    outcome
 }
 
 public machine push_spaces(
@@ -94,7 +97,7 @@ machine eval_single_file_ocreq(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(program_source.length +| 256u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(program_source.length +| 256u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as req_init } ->
             match |ocreq_mod|::build_single_file_ocreq(program_source, "program.omg", false, "", move req_init) {
@@ -120,7 +123,8 @@ machine eval_single_file_ocreq(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine run_inline_controls(
@@ -137,7 +141,7 @@ machine run_inline_controls(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition valid_req.length >= 4u64 {
+    let outcome: |runner_mod|::ControlEvalOutcome = match valid_req.length >= 4u64 {
         false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         true ->
             match blocks? |runner_mod|::evaluate_control_case(
@@ -220,7 +224,8 @@ machine run_inline_controls(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_mutated_inline(
         repo_root: @[u8],
@@ -237,7 +242,7 @@ machine run_inline_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(valid_req.length +| 4u64) {
+        let outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(valid_req.length +| 4u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as b_init } ->
                 match |bytes_mod|::buffer_push_byte(move b_init, 88u8) {
@@ -305,7 +310,8 @@ machine run_inline_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_tail(
@@ -324,7 +330,7 @@ machine run_inline_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(prefix.length +| 4u64) {
+        let outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(prefix.length +| 4u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as t_init } ->
                 match |bytes_mod|::buffer_push_slice(move t_init, prefix) {
@@ -357,7 +363,8 @@ machine run_inline_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -394,7 +401,16 @@ machine run_group_a(
         crashes? Abort {
         transition case_index >= 11u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
-            false -> {
+            false -> blocks? step_a_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_a_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 11u64 {
                 let label: @[u8] = match case_index {
                     0u64 -> "local-build-riscv-entry",
                     1u64 -> "refuse-local-build-riscv-entry-duplicate",
@@ -432,13 +448,12 @@ machine run_group_a(
                     move reports_json,
                     case_counter
                 );
-                match outcome {
+                transition outcome {
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
                         blocks? step_a(case_index + 1u64, repo_root, work_dir, omega_exe, workspace, host_kind, move next_json, case_counter)
                 }
             }
-        }
     }
 
     machine run_one_a(
@@ -475,7 +490,7 @@ machine run_group_a(
             _ -> ""
         };
         let hdr: @[u8] = "use a.omg as one; use other.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);";
-        match |bytes_mod|::buffer_open(1024u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as b_init } ->
                 match |bytes_mod|::buffer_push_slice(move b_init, hdr) {
@@ -523,7 +538,8 @@ machine run_group_a(
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine run_a_with_build(
@@ -545,7 +561,7 @@ machine run_group_a(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(1024u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } -> {
                 let snapshots: |bytes_mod|::BufferGrowOutcome = match has_expected {
@@ -627,7 +643,8 @@ machine run_group_a(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -665,12 +682,21 @@ machine run_group_b(
         transition case_index >= 13u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
             false ->
-                match blocks? run_one_b(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
+                blocks? step_b_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_b_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 13u64 { let selected_branch: |runner_mod|::ControlEvalOutcome = blocks? run_one_b(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter);
+            transition selected_branch {
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
                         blocks? step_b(case_index + 1u64, repo_root, work_dir, omega_exe, workspace, host_kind, move next_json, case_counter)
-                }
-        }
+                } }
     }
 
     machine run_one_b(
@@ -742,7 +768,7 @@ machine run_group_b(
         };
         let bld_prefix: @[u8] = "use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Target,|env|::First>(builder,linux_x86_64);";
         let bld_suffix: @[u8] = "Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
-        match |bytes_mod|::buffer_open(1024u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as b_init } ->
                 match |bytes_mod|::buffer_push_slice(move b_init, bld_prefix) {
@@ -785,7 +811,8 @@ machine run_group_b(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine run_b_with_build(
@@ -811,7 +838,7 @@ machine run_group_b(
         crashes? Abort {
         let br: @[u8] = |pages|::as_slice::<u8>(@bld_buf.run);
         let bld_slice: @[u8] = @br[0..|bytes_mod|::min_u64(bld_buf.length, br.length)];
-        match |bytes_mod|::buffer_open(defs_base.length +| 32770u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(defs_base.length +| 32770u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as d_init } ->
                 match |bytes_mod|::buffer_push_slice(move d_init, defs_base) {
@@ -872,7 +899,8 @@ machine run_group_b(
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine eval_b_snaps(
@@ -895,7 +923,7 @@ machine run_group_b(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(defs_slice.length +| bld_slice.length +| 512u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(defs_slice.length +| bld_slice.length +| 512u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match build_four_snap_slice("a.omg", "boundary trait Other{}", "build.omg", bld_slice, "env.omg", defs_slice, "run.omg", run_src, move s_init) {
@@ -927,7 +955,8 @@ machine run_group_b(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -945,11 +974,12 @@ machine run_group_c_and_d(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? step_c(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
+    let outcome: |runner_mod|::ControlEvalOutcome = match blocks? step_c(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
         |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
         |runner_mod|::ControlEvalOutcome::Ok { reports_json as after_c } ->
             blocks? step_d(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move after_c, case_counter)
-    }
+    };
+    outcome
 
     machine step_c(
         case_index: u64,
@@ -968,7 +998,16 @@ machine run_group_c_and_d(
         crashes? Abort {
         transition case_index >= 6u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
-            false -> {
+            false -> blocks? step_c_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_c_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 6u64 {
                 let label: @[u8] = match case_index {
                     0u64 -> "provider-cross-file",
                     1u64 -> "provider-cross-file-indexed",
@@ -1004,13 +1043,12 @@ machine run_group_c_and_d(
                     move reports_json,
                     case_counter
                 );
-                match outcome {
+                transition outcome {
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
                         blocks? step_c(case_index + 1u64, repo_root, work_dir, omega_exe, workspace, host_kind, move next_json, case_counter)
                 }
             }
-        }
     }
 
     machine run_one_c(
@@ -1034,7 +1072,7 @@ machine run_group_c_and_d(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(adapter_base.length +| 32770u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(adapter_base.length +| 32770u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as a_init } ->
                 match |bytes_mod|::buffer_push_slice(move a_init, adapter_base) {
@@ -1095,7 +1133,8 @@ machine run_group_c_and_d(
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine run_c_snaps(
@@ -1118,7 +1157,7 @@ machine run_group_c_and_d(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(adap_slice.length +| 1024u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(adap_slice.length +| 1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match build_four_snap_slice("adapter.omg", adap_slice, "build.omg", config, "env.omg", svc, "run.omg", call_src, move s_init) {
@@ -1150,7 +1189,8 @@ machine run_group_c_and_d(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine step_d(
@@ -1170,7 +1210,16 @@ machine run_group_c_and_d(
         crashes? Abort {
         transition case_index >= 7u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
-            false -> {
+            false -> blocks? step_d_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_d_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 7u64 {
                 let label: @[u8] = match case_index {
                     0u64 -> "staged-build",
                     1u64 -> "refuse-local-build-cycle",
@@ -1203,13 +1252,12 @@ machine run_group_c_and_d(
                     move reports_json,
                     case_counter
                 );
-                match outcome {
+                transition outcome {
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
                         blocks? step_d(case_index + 1u64, repo_root, work_dir, omega_exe, workspace, host_kind, move next_json, case_counter)
                 }
             }
-        }
     }
 
     machine run_one_d(
@@ -1231,7 +1279,7 @@ machine run_group_c_and_d(
         crashes? Abort {
         let bld0: @[u8] = "machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::InterpretedBuild{entry:\"config/next.omg\"};}";
         let prod: @[u8] = "use run.omg as app;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::start);}";
-        match |bytes_mod|::buffer_open(1024u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match |builder_mod|::append_snap_file(move s_init, "build.omg", 0u32, bld0) {
@@ -1287,7 +1335,8 @@ machine run_group_c_and_d(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -1305,7 +1354,7 @@ machine run_group_e(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? step_e_anon(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
+    let outcome: |runner_mod|::ControlEvalOutcome = match blocks? step_e_anon(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
         |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
         |runner_mod|::ControlEvalOutcome::Ok { reports_json as j0 } ->
             match blocks? step_e_cross(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move j0, case_counter) {
@@ -1313,7 +1362,8 @@ machine run_group_e(
                 |runner_mod|::ControlEvalOutcome::Ok { reports_json as j1 } ->
                     blocks? step_e_dep_build(0u64, repo_root, work_dir, omega_exe, workspace, host_kind, move j1, case_counter)
             }
-    }
+    };
+    outcome
 
     machine step_e_anon(
         case_index: u64,
@@ -1332,22 +1382,59 @@ machine run_group_e(
         crashes? Abort {
         transition case_index >= 4u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
-            false -> {
+            false -> blocks? step_e_anon_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_e_anon_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 4u64 {
                 let label: @[u8] = match case_index {
                     0u64 -> "multifile-same-pkg",
                     1u64 -> "refuse-unknown-pkg-alias",
                     2u64 -> "refuse-missing-same-pkg-file",
                     _ -> "refuse-unranked-cross-file-cycle"
                 };
-                match |bytes_mod|::buffer_open(512u64) {
+                let selected_branch: |bytes_mod|::BufferOpenOutcome = |bytes_mod|::buffer_open(512u64);
+                transition selected_branch {
                     |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                     |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                        match build_e_anon_snaps(case_index, move s_init) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        blocks? step_e_anon_step_2(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, move s_init, label)
+                }
+
+                machine step_e_anon_step_2(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, s_init: |bytes_mod|::ByteBuffer, label: @[u8]) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 4u64 { let selected_branch: |bytes_mod|::BufferGrowOutcome = build_e_anon_snaps(case_index, move s_init);
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? step_e_anon_step_3(case_index, move reports_json, move kept),
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as snap_buf } -> blocks? step_e_anon_step_4(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, label, move snap_buf)
+                        }
+
+            machine step_e_anon_step_3(case_index: u64, reports_json: |bytes_mod|::ByteBuffer, kept: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 4u64 {
                                 |bytes_mod|::buffer_close(move kept);
                                 |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                            },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as snap_buf } -> {
+                            }
+
+            machine step_e_anon_step_4(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, label: @[u8], snap_buf: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 4u64 {
                                 let sr: @[u8] = |pages|::as_slice::<u8>(@snap_buf.run);
                                 let sc: u32 = match case_index == 0u64 || case_index == 3u64 {
                                     true -> 2u32,
@@ -1370,7 +1457,7 @@ machine run_group_e(
                                     case_counter
                                 );
                                 |bytes_mod|::buffer_close(move snap_buf);
-                                match outcome {
+                                transition outcome {
                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } ->
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
@@ -1385,11 +1472,8 @@ machine run_group_e(
                                             case_counter
                                         )
                                 }
-                            }
-                        }
-                }
+                            } }
             }
-        }
 
         machine build_e_anon_snaps(
             case_index: u64,
@@ -1439,12 +1523,21 @@ machine run_group_e(
         transition case_index >= 4u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
             false ->
-                match blocks? run_one_e_cross(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter) {
+                blocks? step_e_cross_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_e_cross_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 4u64 { let selected_branch: |runner_mod|::ControlEvalOutcome = blocks? run_one_e_cross(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter);
+            transition selected_branch {
                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
                         blocks? step_e_cross(case_index + 1u64, repo_root, work_dir, omega_exe, workspace, host_kind, move next_json, case_counter)
-                }
-        }
+                } }
     }
 
     machine run_one_e_cross(
@@ -1463,7 +1556,7 @@ machine run_group_e(
         crashes? Trap
         crashes? Abort {
         // 0: multifile-cross-pkg-anon-root, 1: refuse-anon-build-only-import, 2: cross-pkg-named-subdir, 3: refuse-private-cross-pkg
-        match |bytes_mod|::buffer_open(512u64) {
+        let outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(512u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as d_init } ->
                 match |bytes_mod|::buffer_open(512u64) {
@@ -1485,7 +1578,8 @@ machine run_group_e(
                             case_counter
                         )
                 }
-        }
+        };
+        outcome
 
         machine build_e_cross_dep(
             case_index: u64,
@@ -1569,7 +1663,7 @@ machine run_group_e(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match dep_built {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match dep_built {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kd } -> {
                 |bytes_mod|::buffer_close(move kd);
                 match root_built {
@@ -1721,7 +1815,8 @@ machine run_group_e(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine step_e_dep_build(
@@ -1741,7 +1836,16 @@ machine run_group_e(
         crashes? Abort {
         transition case_index >= 3u64 {
             true -> |runner_mod|::ControlEvalOutcome::Ok { reports_json: move reports_json },
-            false -> {
+            false -> blocks? step_e_dep_build_advance(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter)
+        }
+
+        machine step_e_dep_build_advance(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 {
                 let label: @[u8] = match case_index {
                     0u64 -> "local-build-in-dep",
                     1u64 -> "refuse-local-build-wrong-package",
@@ -1752,33 +1856,97 @@ machine run_group_e(
                     1u64 -> "machine build(builder: @mutable BuildPlan) {builder.product = BuildProduct::Package { name: \"other\" };}\n",
                     _ -> "machine build(builder: @mutable BuildPlan) {}\n"
                 };
-                match |bytes_mod|::buffer_open(512u64) {
+                let selected_branch: |bytes_mod|::BufferOpenOutcome = |bytes_mod|::buffer_open(512u64);
+                transition selected_branch {
                     |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                     |bytes_mod|::BufferOpenOutcome::Ok { buffer as d_init } ->
-                        match build_two_snap_slice("build.omg", bld_src, "mod.omg", "public machine ok() -> u8 { 42 }\n", move d_init) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        blocks? step_e_dep_build_step_2(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, move d_init, bld_src, label)
+                }
+
+                machine step_e_dep_build_step_2(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, d_init: |bytes_mod|::ByteBuffer, bld_src: @[u8], label: @[u8]) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 { let selected_branch: |bytes_mod|::BufferGrowOutcome = build_two_snap_slice("build.omg", bld_src, "mod.omg", "public machine ok() -> u8 { 42 }\n", move d_init);
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? step_e_dep_build_step_3(case_index, move reports_json, move kept),
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as dep_buf } ->
+                                blocks? step_e_dep_build_step_4(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, label, move dep_buf)
+                        }
+
+            machine step_e_dep_build_step_3(case_index: u64, reports_json: |bytes_mod|::ByteBuffer, kept: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 {
                                 |bytes_mod|::buffer_close(move kept);
                                 |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                            },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as dep_buf } ->
-                                match |bytes_mod|::buffer_open(256u64) {
-                                    |bytes_mod|::BufferOpenOutcome::Failed -> {
+                            }
+
+            machine step_e_dep_build_step_4(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, label: @[u8], dep_buf: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 { let selected_branch: |bytes_mod|::BufferOpenOutcome = |bytes_mod|::buffer_open(256u64);
+            transition selected_branch {
+                                    |bytes_mod|::BufferOpenOutcome::Failed -> blocks? step_e_dep_build_step_5(case_index, move reports_json, move dep_buf),
+                                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as r_init } ->
+                                        blocks? step_e_dep_build_step_6(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, label, move dep_buf, move r_init)
+                                }
+
+            machine step_e_dep_build_step_5(case_index: u64, reports_json: |bytes_mod|::ByteBuffer, dep_buf: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 {
                                         |bytes_mod|::buffer_close(move dep_buf);
                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                                    },
-                                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as r_init } ->
-                                        match |builder_mod|::append_snap_file(
+                                    }
+
+            machine step_e_dep_build_step_6(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, label: @[u8], dep_buf: |bytes_mod|::ByteBuffer, r_init: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 { let selected_branch: |bytes_mod|::BufferGrowOutcome = |builder_mod|::append_snap_file(
                                                 move r_init,
                                                 "main.omg",
                                                 0u32,
                                                 "use {pkg}/mod.omg;\nmachine main() -> u8 { |mod|::ok() }\n"
-                                            ) {
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            );
+            transition selected_branch {
+                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? step_e_dep_build_step_7(case_index, move reports_json, move dep_buf, move kept),
+                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> blocks? step_e_dep_build_step_8(case_index, repo_root, work_dir, omega_exe, workspace, host_kind, move reports_json, case_counter, label, move dep_buf, move root_buf)
+                                        }
+
+            machine step_e_dep_build_step_7(case_index: u64, reports_json: |bytes_mod|::ByteBuffer, dep_buf: |bytes_mod|::ByteBuffer, kept: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 {
                                                 |bytes_mod|::buffer_close(move kept);
                                                 |bytes_mod|::buffer_close(move dep_buf);
                                                 |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
-                                            },
-                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                                            }
+
+            machine step_e_dep_build_step_8(case_index: u64, repo_root: @[u8], work_dir: @[u8], omega_exe: @[u8], workspace: @[u8; 32], host_kind: u8, reports_json: |bytes_mod|::ByteBuffer, case_counter: @mutable u64, label: @[u8], dep_buf: |bytes_mod|::ByteBuffer, root_buf: |bytes_mod|::ByteBuffer) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 3u64 {
                                                 let dr: @[u8] = |pages|::as_slice::<u8>(@dep_buf.run);
                                                 let rr: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
                                                 let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::eval_two_named_anon_root(
@@ -1808,7 +1976,7 @@ machine run_group_e(
                                                 );
                                                 |bytes_mod|::buffer_close(move root_buf);
                                                 |bytes_mod|::buffer_close(move dep_buf);
-                                                match outcome {
+                                                transition outcome {
                                                     |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } ->
                                                         |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
                                                     |runner_mod|::ControlEvalOutcome::Ok { reports_json as next_json } ->
@@ -1823,13 +1991,8 @@ machine run_group_e(
                                                             case_counter
                                                         )
                                                 }
-                                            }
-                                        }
-                                }
-                        }
-                }
+                                            } } } }
             }
-        }
     }
 }
 
@@ -1849,7 +2012,7 @@ public machine run_ocreq_controls_part1(
     crashes? Abort {
     mutable workspace: [u8; 32];
     |builder_mod|::fill_digest_32(@mutable workspace, 17u8);
-    match blocks? run_inline_controls(repo_root, work_dir, omega_exe, valid_req, host_kind, move reports_json, case_counter) {
+    let outcome: |runner_mod|::ControlEvalOutcome = match blocks? run_inline_controls(repo_root, work_dir, omega_exe, valid_req, host_kind, move reports_json, case_counter) {
         |runner_mod|::ControlEvalOutcome::Failed { reports_json as kept } -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move kept },
         |runner_mod|::ControlEvalOutcome::Ok { reports_json as j0 } ->
             match blocks? run_group_a(repo_root, work_dir, omega_exe, @workspace, host_kind, move j0, case_counter) {
@@ -1867,5 +2030,6 @@ public machine run_ocreq_controls_part1(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

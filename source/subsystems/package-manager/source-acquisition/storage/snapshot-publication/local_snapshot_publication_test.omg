@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -32,7 +34,8 @@ machine assert_true(
 
 public machine test_topology_short_circuit_and_finalize_precedence()
     satisfies LocalSnapshotPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Disjoint live root and cache store skips joining LOCAL_CACHE_SNAPSHOTS
     let disjoint: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, false, false);
     assert_eq_u64(disjoint.status, |lsp|::TOPOLOGY_OK);
@@ -77,7 +80,8 @@ public machine test_topology_short_circuit_and_finalize_precedence()
 
 public machine test_stage_allocation_retries_and_lazy_path_join()
     satisfies LocalSnapshotPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let retries: [u64; 8] = [
         |lsp|::CREATE_DIR_ALREADY_EXISTS,
         |lsp|::CREATE_DIR_ALREADY_EXISTS,
@@ -114,7 +118,8 @@ public machine test_stage_allocation_retries_and_lazy_path_join()
 
 public machine test_publication_lifecycle_and_snapshot_flow()
     satisfies LocalSnapshotPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unix publication happy path marks published & disables drop cleanup
     let pub_unix: |lsp|::PublicationOutcome = |lsp|::plan_snapshot_publication(true, true, true, false, true, true);
     assert_eq_u64(pub_unix.status, |lsp|::PUB_OK);
@@ -146,7 +151,8 @@ public machine test_publication_lifecycle_and_snapshot_flow()
 
 public machine test_fail_closed_topology_stage_inputs_and_existing_kind()
     satisfies LocalSnapshotPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Contradictory topology (live_under_snapshots without live_under_store) fails closed.
     let contradictory: |lsp|::TopologyOutcome = |lsp|::validate_snapshot_topology(false, false, true);
     assert_eq_u64(contradictory.status, |lsp|::TOPOLOGY_ERR_OVERLAP);
@@ -170,19 +176,21 @@ machine fill_exists_outcomes_loop(
     requires index <=
     outcomes.length
     terminates by
-    outcomes.length - index {
-    transition (index >= outcomes.length) {
+    outcomes.length - index
+{
+    match (index >= outcomes.length) {
         true -> {},
         false -> {
             outcomes[index] = |lsp|::CREATE_DIR_ALREADY_EXISTS;
             fill_exists_outcomes_loop(outcomes, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_stage_allocation_32()
     satisfies LocalSnapshotPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 31 ALREADY_EXISTS collisions followed by OK on attempt 32 (> legacy 8-attempt cap)
     mutable outcomes: [u64; 32];
     fill_exists_outcomes_loop(@mutable outcomes[..], 0u64);

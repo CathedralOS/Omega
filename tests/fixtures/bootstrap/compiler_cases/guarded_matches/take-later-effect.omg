@@ -3,5 +3,5 @@ data Cell { visited:bool8; }
     machine main()->u8 {
         mutable cell:Cell;
         let choice:u8 = match {false -> 41, mark(@mutable cell) -> 42, _ -> 1};
-        match cell.visited {true -> choice, _ -> 7}
+        transition cell.visited {true -> choice, _ -> 7}
     }

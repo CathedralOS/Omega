@@ -10,11 +10,17 @@ machine copy_and_index(
     terminates by locals.length - idx {
     transition idx < locals.length {
         false -> idx,
-        true -> {
+        true -> copy_and_index_advance(locals, out, slots, idx)
+    }
+
+    machine copy_and_index_advance(locals: @[u64], out: @mutable [u64], slots: @mutable [u64], idx: u64) -> u64
+    requires locals.length <= out.length && idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx
+        requires idx < locals.length {
             out[idx] = locals[idx];
             copy_and_index(locals, out, slots, idx + 1u64)
         }
-    }
 }
 
 machine merge_scopes(

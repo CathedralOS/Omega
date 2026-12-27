@@ -34,8 +34,9 @@ machine allocate_candidates_for(
     page: |syntax|::ParsedText,
     symbols: |resolve|::ResolvedSyntaxSideTable
 ) -> WorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|contracts|::BoundaryTraitCandidate>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match |dyn|::allocate::<|contracts|::BoundaryTraitCandidate>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |rside|::resolved_syntax_side_table_release(move symbols);
             |syntax|::parsed_text_release(move page);
@@ -74,16 +75,18 @@ machine allocate_candidates_for(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine workspace_create(
 ) -> WorkspaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as page } -> {
-            transition |rside|::resolved_syntax_side_table_create() {
+            match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move page);
                     WorkspaceCreateOutcome::Failed
@@ -91,13 +94,15 @@ public machine workspace_create(
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> allocate_candidates_for(move page, move symbols)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine workspace_release(
     workspace: Workspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         file_index as _,
         page,
@@ -129,27 +134,28 @@ public machine select_owned_entry(
     workspace: @mutable Workspace
 ) -> Selection
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
     let manifest_start: u64 = profile.entry_contract.manifest_identity.offset;
     let manifest_size: u64 = profile.entry_contract.manifest_identity.length;
-    transition {
+    let outcome: Selection = match {
         !profile.has_entry_contract || generation == 0 || file_index >= files.length -> Selection::InvalidSource,
         manifest_start > input.length || manifest_size > input.length - manifest_start -> Selection::InvalidSource,
         _ -> {
             let file: |targets|::EntryContractSourceFile = files[file_index];
             let start: u64 = file.source.offset;
             let size: u64 = file.source.length;
-            transition {
+            match {
                 file.source_id > 4294967295 || !unique_id(files, file_index, file.source_id, 0) -> Selection::InvalidSource,
                 start > input.length || size > input.length - start -> Selection::InvalidSource,
                 _ -> {
                     let source: @[u8] = @input[start..start + size];
                     workspace.file_index = file_index;
-                    transition |syntax|::parse_scalar_page(source, file.source_id as u32, generation, @mutable workspace.page) {
+                    match |syntax|::parse_scalar_page(source, file.source_id as u32, generation, @mutable workspace.page) {
                         |syntax|::ParseResult::Complete -> {
                             let leaf: u64 = schema_leaf(@input[manifest_start..manifest_start + manifest_size], schema);
-                            transition leaf < schema.length {
+                            match leaf < schema.length {
                                 false -> Selection::InvalidDeclaration,
                                 true -> select_declaration(profile, input, files, file.source_id, @schema[leaf..], source, workspace)
                             }
@@ -159,7 +165,8 @@ public machine select_owned_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine owned_file(
@@ -170,12 +177,13 @@ machine owned_file(
     selected: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index {
-    transition index < files.length {
+    terminates by files.length - index
+{
+    let outcome: u64 = match index < files.length {
         false -> selected,
         true -> {
             let file: |targets|::EntryContractSourceFile = files[index];
-            transition file.is_selected && |targets|::entry_contract_owns_file(contract, file, input) {
+            match file.is_selected && |targets|::entry_contract_owns_file(contract, file, input) {
                 false -> owned_file(contract, files, input, index + 1, selected),
                 true ->
                     match selected == files.length {
@@ -184,7 +192,8 @@ machine owned_file(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A source ID from another selected page cannot own this trait.
@@ -195,7 +204,8 @@ machine unique_id(
     index: u64
 ) -> bool8
     requires index <= files.length
-    terminates by files.length - index {
+    terminates by files.length - index
+{
     transition {
         index == files.length -> true,
         index != owner && files[index].is_selected && files[index].source_id == source_id -> false,
@@ -211,12 +221,12 @@ machine schema_leaf(
 ) -> u64 {
     let prefix: @[u8] = "omega::language::system::";
     let suffix: @[u8] = "entry";
-    transition {
+    let outcome: u64 = match {
         manifest.length < prefix.length + suffix.length -> schema.length,
         _ -> {
             let end: u64 = manifest.length - suffix.length;
             let size: u64 = end - prefix.length;
-            transition {
+            match {
                 size == 0 || size >= schema.length -> schema.length,
                 !|keywords|::lexeme_equals(@manifest[..prefix.length], prefix) -> schema.length,
                 !|keywords|::lexeme_equals(@manifest[end..], suffix) -> schema.length,
@@ -224,7 +234,8 @@ machine schema_leaf(
                 _ -> size
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_declaration(
@@ -237,7 +248,8 @@ machine select_declaration(
     workspace: @mutable Workspace
 ) -> Selection
     requires source_id <= 4294967295
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |resolve|::init_side_table(@mutable workspace.symbols);
     |rside|::begin_page(
         @mutable workspace.symbols,
@@ -250,7 +262,10 @@ machine select_declaration(
         )
     );
     |spelled_integers|::install(source, @workspace.page.roots.tables, @mutable workspace.symbols);
-    transition !|dyn|::ensure_len_zeroed_in_place::<|contracts|::BoundaryTraitCandidate>(@mutable workspace.candidates, workspace.page.roots.count) {
+    let outcome: Selection = match !|dyn|::ensure_len_zeroed_in_place::<|contracts|::BoundaryTraitCandidate>(
+            @mutable workspace.candidates,
+            workspace.page.roots.count
+        ) {
         true -> Selection::InvalidDeclaration,
         false -> {
             let count: u64 = index_traits(
@@ -264,7 +279,7 @@ machine select_declaration(
             );
             let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
             let cand_view: @[|contracts|::BoundaryTraitCandidate] = |dyn|::as_slice::<|contracts|::BoundaryTraitCandidate>(@workspace.candidates);
-            transition {
+            match {
                 count == 0 -> Selection::InvalidDeclaration,
                 count > cand_view.length -> Selection::InvalidDeclaration,
                 expected == 0 -> Selection::InvalidDeclaration,
@@ -292,7 +307,8 @@ machine select_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_traits(
@@ -305,8 +321,9 @@ machine index_traits(
     count: u64
 ) -> u64
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: u64 = match {
         index == roots.count -> count,
         index >= roots.items.length || index > 4294967295u64 -> 0,
         _ -> {
@@ -340,7 +357,8 @@ machine index_traits(
                 _ -> index_traits(source, source_id, roots, symbols, output, index + 1, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_import(

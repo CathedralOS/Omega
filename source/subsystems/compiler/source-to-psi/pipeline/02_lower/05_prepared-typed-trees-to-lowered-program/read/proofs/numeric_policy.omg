@@ -16,7 +16,8 @@ public machine policy_bytes_eq(
         index: u64
     ) -> bool8
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             index == left.length -> true,
             left[index] != right[index] -> false,
@@ -37,7 +38,7 @@ public machine establishes_entry(
 ) -> bool8 {
     let slot: u64 = (domain as u64) -| 1;
     let kind: u8 = |tside|::type_kind(@typed.pool, instance);
-    transition {
+    let outcome: bool8 = match {
         domain == 0 || domain > resolved.symbol_count -> false,
         slot >= |rside|::MAX_SYMBOLS -> false,
         |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_DOMAIN -> false,
@@ -46,13 +47,14 @@ public machine establishes_entry(
         _ -> {
             let owner: u32 = |rside|::symbol_parent_get(resolved, slot);
             let parent: u64 = (owner as u64) -| 1;
-            transition {
+            match {
                 owner == 0 || owner > resolved.symbol_count -> false,
                 parent >= |tside|::MAX_TYPED_SYMBOLS -> false,
                 _ -> |tside|::numeric_policy_modules_get(typed, parent)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data RuntimeValueType [copy] {
@@ -66,7 +68,7 @@ public machine lower_type(
 ) -> RuntimeValueType {
     let runtime: |tside|::RuntimeType = |tside|::runtime_type(@typed.pool, instance);
     let domain: u64 = runtime.domain as u64;
-    transition {
+    let outcome: RuntimeValueType = match {
         domain == 0 -> RuntimeValueType { carrier: runtime.carrier, policy: 0 },
         domain > typed.domain_predicates.length -> RuntimeValueType { .. },
         _ -> {
@@ -76,5 +78,6 @@ public machine lower_type(
                 false -> RuntimeValueType { .. }
             }
         }
-    }
+    };
+    outcome
 }

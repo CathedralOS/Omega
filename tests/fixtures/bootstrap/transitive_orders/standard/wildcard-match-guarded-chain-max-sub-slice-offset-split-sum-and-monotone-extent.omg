@@ -8,29 +8,31 @@ data Counter [copy] {
 }
 
 machine bump_and_tag(counter: @mutable Counter) -> u8 {
-    match counter.n < 100u64 {
+    let outcome: u8 = match counter.n < 100u64 {
         true -> {
             counter.n = counter.n + 1u64;
             1u8
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 machine wildcard_owner(counter: @mutable Counter) -> Atom {
-    match bump_and_tag(counter) {
+    let outcome: Atom = match bump_and_tag(counter) {
         _ -> Atom { tag: 7u8 }
-    }
+    };
+    outcome
 }
 
 machine wildcard_ordinal(member: u8) -> u64 {
-    match member {
+    transition member {
         _ -> 11u64
     }
 }
 
 machine guarded_chain_prefix(text: @[u8], base: u8) -> u64 {
-    match {
+    transition {
         base == 10u8 -> 0u64,
         text.length < 2u64 -> 99u64,
         text[0u64] != 48u8 -> 98u64,
@@ -41,7 +43,7 @@ machine guarded_chain_prefix(text: @[u8], base: u8) -> u64 {
 
 machine sat_add_u64(a: u64, b: u64) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match b <= max_u64 - a {
+    transition b <= max_u64 - a {
         true -> a + b,
         _ -> max_u64
     }
@@ -53,13 +55,14 @@ machine complement_u8(a: u8) -> u8 {
 }
 
 machine has_suffix_ok(s: @[u8]) -> bool8 {
-    transition s.length >= 6u64 {
+    let outcome: bool8 = match s.length >= 6u64 {
         false -> false,
         true -> {
             let suffix_start: u64 = s.length - 6u64;
             s[suffix_start] == 124u8 && s[suffix_start + 1u64] == 58u8 && s[suffix_start + 5u64] == 116u8
         }
-    }
+    };
+    outcome
 }
 
 machine pool_copy(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64
@@ -69,14 +72,15 @@ machine pool_copy(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) 
 }
 
 machine nested_match_pool(src_off: u64, src_len: u64, out: @mutable [u8], dst_pos: u64) -> u64 {
-    match src_off <= 945u64 && src_len <= 945u64 - src_off {
+    let outcome: u64 = match src_off <= 945u64 && src_len <= 945u64 - src_off {
         true ->
             match dst_pos <= out.length && src_len <= out.length - dst_pos {
                 true -> pool_copy(src_off, src_len, out, dst_pos),
                 _ -> dst_pos
             },
         _ -> dst_pos
-    }
+    };
+    outcome
 }
 
 machine split_target(low: u64, span: u64) -> u64
@@ -88,23 +92,24 @@ machine split_target(low: u64, span: u64) -> u64
 machine split_step(low: u64, span: u64) -> u64
     requires low <= 100u64 && span <= 100u64 - low
 {
-    transition span == 0u64 {
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let rem: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= rem && half <= 100u64 - low {
+            match half <= rem && half <= 100u64 - low {
                 false -> low,
                 true -> {
                     let mid: u64 = low + half;
-                    transition mid >= 100u64 {
+                    match mid >= 100u64 {
                         true -> low,
                         false -> split_target(mid + 1u64, rem - half)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_pair(a: @[u8], sa: u64, b: @[u8], sb: u64, len: u64) -> bool8

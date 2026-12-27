@@ -12,7 +12,7 @@ requires base_value >= 2000i64 && base_value <= 10000i64 && delta_value >= 1i64 
 machine main() crashes? Trap {
     let computed: i64 = duplicate_exact_adds(3000i64, 23i64);
     // first_sum = 3023, second_sum = 3023, shifted_down = 2000, combined = 5023
-    match computed == 5023i64 {
+    transition computed == 5023i64 {
         true -> {},
         false -> { crash Trap; },
     }

@@ -68,14 +68,15 @@ machine digest_error(
     crashes? Trap
     crashes? Abort {
     let reserve_size: u64 = |page_arena|::checked_add_u64(text.length, 16u64);
-    transition |page_arena|::open_arena(reserve_size) {
+    let outcome: TreeDigestOutcome = match |page_arena|::open_arena(reserve_size) {
         |page_arena|::ArenaOpenOutcome::Failed -> TreeDigestOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |page_arena|::arena_push_slice(move arena, text) {
                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> TreeDigestOutcome::Error { message: move kept },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> TreeDigestOutcome::Error { message: move ready }
             }
-    }
+    };
+    outcome
 }
 
 machine hex_nibble_lower(
@@ -83,7 +84,7 @@ machine hex_nibble_lower(
 ) -> u8
     reaches none {
     let low_bits: u8 = nibble & 15u8;
-    match low_bits < 10u8 {
+    transition low_bits < 10u8 {
         true -> 48u8 +% low_bits,
         false -> 87u8 +% low_bits
     }
@@ -95,10 +96,11 @@ public machine digest32_to_hex_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(64u64) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> write_hex_bytes(digest, 0u64, move arena)
-    }
+    };
+    outcome
 
     machine write_hex_bytes(
         bytes: @[u8; 32],
@@ -110,7 +112,7 @@ public machine digest32_to_hex_arena(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= 32u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match position >= 32u64 {
             true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move accumulator },
             false -> {
                 let current_byte: u8 = bytes[position];
@@ -125,7 +127,8 @@ public machine digest32_to_hex_arena(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> write_hex_bytes(bytes, position + 1u64, move ready)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -145,7 +148,7 @@ machine blake3_update_framed_bytes(
 )
     reaches none {
     blake3_update_u64_le(hasher, bytes.length);
-    match bytes.length > 0u64 {
+    transition bytes.length > 0u64 {
         true -> |blake3|::update_slice(hasher, bytes),
         false -> {}
     }
@@ -174,7 +177,7 @@ machine write_slot_u64(
     let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
     let safe_slot: u64 = |page_arena|::minimum_u64(slot_index, 1152921504606846975u64);
     let byte_offset: u64 = safe_slot * 8u64;
-    match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+    transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
         true -> |page_arena|::write_u64_le_at(slice, byte_offset, value),
         false -> {}
     }
@@ -199,7 +202,7 @@ public machine build_sorted_index_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition count == 0u64 {
+    let outcome: |page_arena|::ArenaOpenOutcome = match count == 0u64 {
         true -> |page_arena|::open_arena(64u64),
         false -> {
             let safe_bytes: u64 = match count <= 1152921504606846975u64 {
@@ -221,7 +224,8 @@ public machine build_sorted_index_arena(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine initialize_slots(
         order_arena: @mutable |page_arena|::PageArena,
@@ -231,13 +235,13 @@ public machine build_sorted_index_arena(
         requires position <= count
         terminates by count - position
         reaches none {
-        transition position >= count {
+        match position >= count {
             true -> {},
             false -> {
                 write_slot_u64(order_arena, position, position);
                 initialize_slots(order_arena, position + 1u64, count)
             }
-        }
+        };
     }
 
     machine heapsort_slots(
@@ -246,13 +250,13 @@ public machine build_sorted_index_arena(
         count: u64
     )
         reaches none {
-        transition count <= 1u64 {
+        match count <= 1u64 {
             true -> {},
             false -> {
                 heapify_down(paths, order_arena, count / 2u64, count);
                 extract_sorted(paths, order_arena, count);
             }
-        }
+        };
     }
 
     machine heapify_down(
@@ -264,14 +268,14 @@ public machine build_sorted_index_arena(
         requires remaining_roots <= count
         terminates by remaining_roots
         reaches none {
-        transition remaining_roots == 0u64 {
+        match remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down(paths, order_arena, root_index, count);
                 heapify_down(paths, order_arena, root_index, count)
             }
-        }
+        };
     }
 
     machine extract_sorted(
@@ -281,7 +285,7 @@ public machine build_sorted_index_arena(
     )
         terminates by heap_size
         reaches none {
-        transition heap_size <= 1u64 {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -292,7 +296,7 @@ public machine build_sorted_index_arena(
                 sift_down(paths, order_arena, 0u64, last_index);
                 extract_sorted(paths, order_arena, last_index)
             }
-        }
+        };
     }
 
     machine sift_down(
@@ -304,7 +308,7 @@ public machine build_sorted_index_arena(
         requires root_index <= heap_size
         terminates by heap_size - root_index
         reaches none {
-        transition root_index >= heap_size || root_index > 9223372036854775806u64 {
+        match root_index >= heap_size || root_index > 9223372036854775806u64 {
             true -> {},
             false -> {
                 let left_child: u64 = (root_index * 2u64) + 1u64;
@@ -339,7 +343,7 @@ public machine build_sorted_index_arena(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -354,7 +358,7 @@ public machine compute_tree_identity_memory_typed(
     crashes? Abort {
     let total: u64 = |page_arena|::text_list_count(entry_paths);
     let payload_total: u64 = |page_arena|::text_list_count(entry_payloads);
-    transition total != payload_total || total != entry_kinds.length || total != entry_executables.length || !all_kinds_valid(entry_kinds, 0u64) {
+    let outcome: TreeDigestOutcome = match total != payload_total || total != entry_kinds.length || total != entry_executables.length || !all_kinds_valid(entry_kinds, 0u64) {
         true -> digest_error("tree entry arrays invalid or length mismatch"),
         false ->
             match build_sorted_index_arena(entry_paths, total) {
@@ -372,7 +376,8 @@ public machine compute_tree_identity_memory_typed(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine all_kinds_valid(
         kinds: @[u8],
@@ -381,7 +386,7 @@ public machine compute_tree_identity_memory_typed(
         requires position <= kinds.length
         terminates by kinds.length - position
         reaches none {
-        transition position >= kinds.length {
+        let outcome: bool8 = match position >= kinds.length {
             true -> true,
             false -> {
                 let kind_byte: u8 = kinds[position];
@@ -390,7 +395,8 @@ public machine compute_tree_identity_memory_typed(
                     true -> all_kinds_valid(kinds, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine feed_sorted_memory(
@@ -406,7 +412,7 @@ public machine compute_tree_identity_memory_typed(
         requires position <= total, total == kinds.length, total == executables.length
         terminates by total - position
         reaches none {
-        transition position >= total {
+        match position >= total {
             true -> {},
             false -> {
                 let entry_slot: u64 = read_slot_u64(order_arena, position);
@@ -432,7 +438,7 @@ public machine compute_tree_identity_memory_typed(
                 };
                 feed_sorted_memory(hasher, order_arena, paths, kinds, executables, payloads, position + 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -448,20 +454,21 @@ public machine is_excluded_from_capture(
         candidate: @[u8]
     ) -> bool8
         reaches none {
-        transition candidate.length == 10u64 {
+        let outcome: bool8 = match candidate.length == 10u64 {
             false -> false,
             true ->
                 ascii_lower(candidate[0u64]) == 111u8 && ascii_lower(candidate[1u64]) == 109u8 && ascii_lower(candidate[2u64]) == 101u8 && ascii_lower(candidate[3u64]) == 103u8
                     && ascii_lower(candidate[4u64]) == 97u8 && candidate[5u64] == 46u8 && ascii_lower(candidate[6u64]) == 108u8 && ascii_lower(candidate[7u64]) == 111u8
                     && ascii_lower(candidate[8u64]) == 99u8 && ascii_lower(candidate[9u64]) == 107u8
-        }
+        };
+        outcome
     }
 
     machine ascii_lower(
         byte_value: u8
     ) -> u8
         reaches none {
-        match byte_value >= 65u8 && byte_value <= 90u8 {
+        transition byte_value >= 65u8 && byte_value <= 90u8 {
             true -> byte_value +% 32u8,
             false -> byte_value
         }
@@ -476,7 +483,7 @@ public machine compute_tree_identity_directory(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: TreeDigestOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> digest_error("out of memory opening tree list"),
         |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
             match |page_arena|::open_arena(128u64) {
@@ -527,7 +534,8 @@ public machine compute_tree_identity_directory(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine finish_disk_digest(
         library_dir: @[u8],
@@ -538,7 +546,7 @@ public machine compute_tree_identity_directory(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !collected.succeeded {
+        let outcome: TreeDigestOutcome = match !collected.succeeded {
             true -> {
                 close_collection(move collected);
                 digest_error("failed collecting staged toolchain library tree (symlink or I/O error)")
@@ -548,7 +556,8 @@ public machine compute_tree_identity_directory(
                 close_collection(move collected);
                 move digest_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine hash_collected_disk_tree(
@@ -561,7 +570,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let entry_total: u64 = |page_arena|::text_list_count(@collected.paths);
-        transition build_sorted_index_arena(@collected.paths, entry_total) {
+        let outcome: TreeDigestOutcome = match build_sorted_index_arena(@collected.paths, entry_total) {
             |page_arena|::ArenaOpenOutcome::Failed -> digest_error("out of memory sorting tree"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as order_arena } -> {
                 mutable hasher: |blake3|::Hasher = |blake3|::init();
@@ -589,7 +598,8 @@ public machine compute_tree_identity_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fail_walk_state(
@@ -615,7 +625,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let pending_total: u64 = |page_arena|::text_list_count(@pending_dirs);
-        transition !collection.succeeded || queue_cursor >= pending_total {
+        let outcome: TreeCollection = match !collection.succeeded || queue_cursor >= pending_total {
             true -> {
                 |page_arena|::text_list_close(move pending_dirs);
                 move collection
@@ -656,7 +666,8 @@ public machine compute_tree_identity_directory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_single_dir(
@@ -670,7 +681,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let dir_path_bytes: u64 = |page_arena|::checked_add_u64(root_dir.length, |page_arena|::checked_add_u64(relative_directory.length, 4u64));
-        transition !state.collection.succeeded {
+        let outcome: WalkQueueState = match !state.collection.succeeded {
             true -> move state,
             false ->
                 match |page_arena|::open_arena(dir_path_bytes) {
@@ -724,7 +735,8 @@ public machine compute_tree_identity_directory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_entries(
@@ -741,13 +753,13 @@ public machine compute_tree_identity_directory(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !state.collection.succeeded || position >= entry_count {
+        let outcome: WalkQueueState = match !state.collection.succeeded || position >= entry_count {
             true -> move state,
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@entries.payload.run);
                 let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(entries, position, backing.length);
                 let entry_name: @[u8] = @backing[span.start..span.end];
-                transition is_excluded_from_capture(relative_directory, entry_name) {
+                match is_excluded_from_capture(relative_directory, entry_name) {
                     true -> blocks? walk_entries(root_dir, relative_directory, entries, position + 1u64, entry_count, move state),
                     false -> {
                         let relative_bytes: u64 = |page_arena|::checked_add_u64(
@@ -780,7 +792,8 @@ public machine compute_tree_identity_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_posix_relative_join(
@@ -791,14 +804,15 @@ public machine compute_tree_identity_directory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::arena_push_slice(move arena, parent) {
+        let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move arena, parent) {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as with_parent } ->
                 match |page_arena|::arena_push_byte(move with_parent, 47u8) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as with_slash } -> |page_arena|::arena_push_slice(move with_slash, child)
                 }
-        }
+        };
+        outcome
     }
 
     machine inspect_and_add_entry(
@@ -812,7 +826,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let full_bytes: u64 = |page_arena|::checked_add_u64(root_dir.length, |page_arena|::checked_add_u64(relative_path.length, 4u64));
-        transition |page_arena|::open_arena(full_bytes) {
+        let outcome: WalkQueueState = match |page_arena|::open_arena(full_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> fail_walk_state(move state),
             |page_arena|::ArenaOpenOutcome::Ready { arena as full_arena_open } ->
                 match |host_io|::path_join_into(move full_arena_open, root_dir, relative_path) {
@@ -894,7 +908,8 @@ public machine compute_tree_identity_directory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine query_symlink_metadata(
@@ -902,10 +917,11 @@ public machine compute_tree_identity_directory(
     ) -> |filesystem|::MetadataResult
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(path_slice) {
+        let outcome: |filesystem|::MetadataResult = match |byte_observation|::no_nul(path_slice) {
             false -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> blocks? call_valid_symlink_metadata(path_slice)
-        }
+        };
+        outcome
 
         machine call_valid_symlink_metadata(
             valid_path: @[u8]
@@ -927,7 +943,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let TreeCollection { succeeded, paths, kinds, executables } = move collection;
-        transition !succeeded {
+        let outcome: TreeCollection = match !succeeded {
             true -> fail_collection(move paths, move kinds, move executables),
             false ->
                 match |page_arena|::text_list_push(move paths, relative_path) {
@@ -950,7 +966,8 @@ public machine compute_tree_identity_directory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine feed_sorted_disk(
@@ -969,7 +986,7 @@ public machine compute_tree_identity_directory(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let entry_slot: u64 = read_slot_u64(order_arena, position);
@@ -980,7 +997,7 @@ public machine compute_tree_identity_directory(
                 let kinds_slice: @[u8] = |pages|::as_slice::<u8>(@kinds.run);
                 let executables_slice: @[u8] = |pages|::as_slice::<u8>(@executables.run);
                 let out_of_range: bool8 = safe_index >= kinds_slice.length || safe_index >= executables_slice.length;
-                transition out_of_range {
+                match out_of_range {
                     true -> false,
                     false -> {
                         let kind_byte: u8 = kinds_slice[safe_index];
@@ -1003,7 +1020,8 @@ public machine compute_tree_identity_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_regular_file_entry(
@@ -1018,7 +1036,7 @@ public machine compute_tree_identity_directory(
         crashes? Trap
         crashes? Abort {
         let full_bytes: u64 = |page_arena|::checked_add_u64(library_dir.length, |page_arena|::checked_add_u64(relative_path.length, 4u64));
-        transition |page_arena|::open_arena(full_bytes) {
+        let outcome: bool8 = match |page_arena|::open_arena(full_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as full_open } ->
                 match |host_io|::path_join_into(move full_open, library_dir, relative_path) {
@@ -1045,6 +1063,7 @@ public machine compute_tree_identity_directory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

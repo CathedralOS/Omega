@@ -119,10 +119,10 @@ machine verify(
     reaches StatDelivery + StatExchange
     crashes? Trap {
     let transported: |macos_arm64_filesystem_abi|::DarwinStat = StatDelivery::value();
-    transition StatDelivery::marker() == expected_marker && observe(transported) {
+    match StatDelivery::marker() == expected_marker && observe(transported) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -16,14 +16,19 @@ machine same_path(
         terminates by left.length - index
     {
         transition index < left.length {
-            true -> {
+            true -> scan_advance(left, right, index),
+            _ -> true
+        }
+
+        machine scan_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+            requires index < left.length {
                 transition left[index] == right[index] {
                     true -> scan(left, right, index + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 }
 
@@ -43,21 +48,32 @@ machine relative_path_valid(
         terminates by path.length - index
     {
         transition index < path.length {
-            true -> {
+            true -> scan_advance(path, start, index),
+            _ -> component(@path[start..index])
+        }
+
+        machine scan_advance(path: @[u8], start: u64, index: u64) -> bool8
+        requires start <= index && index <= path.length
+        terminates by path.length - index
+            requires index < path.length {
                 transition path[index] {
                     0 -> false, // NUL
                     92 -> false, // Backslash
-                    47 -> {
-                        transition component(@path[start..index]) {
+                    47 -> scan_step_2(path, start, index), // Forward slash
+                    _ -> scan(path, start, index + 1)
+                }
+
+                machine scan_step_2(path: @[u8], start: u64, index: u64) -> bool8
+        requires start <= index && index <= path.length
+        terminates by path.length - index
+            requires index < path.length {
+                        let selected_branch: bool8 = component(@path[start..index]);
+                        transition selected_branch {
                             true -> scan(path, index + 1, index + 1),
                             _ -> false
                         }
-                    }, // Forward slash
-                    _ -> scan(path, start, index + 1)
-                }
-            },
-            _ -> component(@path[start..index])
-        }
+                    }
+            }
     }
 
     machine component(

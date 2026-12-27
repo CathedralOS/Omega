@@ -64,13 +64,8 @@ machine linux_arm64_entry_plan(
     machine cli_shape(
         shape: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        transition shape.class {
-            |abi|::ValueClass::Reference -> {
-                transition shape.byte_size == 16 && shape.alignment == 8 {
-                    true -> build_cli(),
-                    _ -> reject()
-                }
-            },
+        transition shape.class in |abi|::ValueClass::Reference && shape.byte_size == 16 && shape.alignment == 8 {
+            true -> build_cli(),
             _ -> reject()
         }
     }
@@ -107,7 +102,8 @@ machine linux_arm64_entry_plan(
         argc: |abi|::ValueShape,
         result: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_integer_shape(@argc, 8) && |shapes|::hosted_entry_integer_shape(@result, 4) {
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argc, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
+        transition valid {
             true -> build_physical(),
             _ -> reject()
         }

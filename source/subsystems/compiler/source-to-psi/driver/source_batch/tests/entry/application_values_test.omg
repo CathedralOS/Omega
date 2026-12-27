@@ -11,7 +11,8 @@ public trait ApplicationValueTests {
 
 public machine test_policy_paths_grow_and_reuse_storage()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |policy|::create_storage() {
         |policy|::StorageOutcome::Failed -> {
             crash Trap;
@@ -31,12 +32,13 @@ public machine test_policy_paths_grow_and_reuse_storage()
                 true -> {}
             };
         }
-    }
+    };
 }
 
 public machine test_policy_integer_local_carriers()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -64,7 +66,8 @@ public machine test_policy_integer_local_carriers()
 machine publish(
     source: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -93,31 +96,36 @@ machine publish(
 
 public machine test_comparison_uses_the_result_width()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("machine compare(a: u64, b: u64) -> bool24 { a != b } machine main() { let flag: bool24 = compare(1, 2); }");
 }
 
 public machine test_logical_result_has_its_own_carrier()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a } machine main() { let flag: bool24 = combine(false, true); }");
 }
 
 public machine test_boolean_constant_and_equal_operands()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("const READY: bool8 = true; machine check(flag: bool8) -> bool1 { flag == READY } machine main() { let flag: bool1 = check(false); }");
 }
 
 public machine test_default_and_store_keep_the_local_width()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("machine main() { mutable flag: bool24; flag = true; let value: bool24 = flag; }");
 }
 
 public machine test_unequal_storage_widths_stay_distinct()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -138,7 +146,8 @@ public machine test_unequal_storage_widths_stay_distinct()
 
 public machine test_closed_boolean_widths_reach_publication()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("machine fresh() -> bool8 { let flag: bool<2 + 3 + 3>; flag } machine main() {}");
     publish("machine fresh() -> bool8 { let flag: bool<(1 + 3) * 2>; flag } machine main() {}");
     publish("machine fresh() -> bool8 { let flag: bool<2 * 5 - 2>; flag } machine main() {}");
@@ -148,7 +157,8 @@ public machine test_closed_boolean_widths_reach_publication()
 
 public machine test_invalid_boolean_widths_fail_during_typing()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     refuse("machine main() { let flag: bool<4 - 4>; }");
     refuse("machine main() { let flag: bool<0 - 1>; }");
     refuse("machine main() { let flag: bool<8 / 0>; }");
@@ -158,7 +168,8 @@ public machine test_invalid_boolean_widths_fail_during_typing()
     machine refuse(
         source: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |frontend|::stage06_workspace_create() {
             |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                 crash Trap;
@@ -179,7 +190,8 @@ public machine test_invalid_boolean_widths_fail_during_typing()
 
 public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("machine main() ensures true {}");
     publish("machine main() ensures 1u32 == 1u32 {}");
     publish("machine main() ensures !false {}");
@@ -192,7 +204,8 @@ public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
     machine refuse(
         source: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |frontend|::stage06_workspace_create() {
             |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                 crash Trap;
@@ -213,7 +226,8 @@ public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
 
 public machine test_applied_case_constructor_requires_live_type_arguments()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -259,13 +273,15 @@ machine suffix_program(
 
 public machine test_suffix_accepts_the_end_of_a_borrowed_slice()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish(suffix_program());
 }
 
 public machine test_suffix_refuses_unrelated_bounds()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -302,44 +318,50 @@ public machine test_suffix_refuses_unrelated_bounds()
         work: @|frontend|::Stage06Workspace,
         count: u64
     ) -> u64
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: u64 = match {
             count == 0 || count > |checks|::MAX_CHECKED_VALUES -> |checks|::MAX_CHECKED_VALUES,
             |checks|::window_origin_at(@work.verdict, count - 1u64).start != 0u32 -> count - 1u64,
             _ -> suffix_slot(work, count - 1u64)
-        }
+        };
+        outcome
     }
 
     machine refuse(
         work: @|frontend|::Stage06Workspace
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable application: |frontend|::ApplicationPublicationWorkspace;
         mutable bytes: [u8; 32768];
-        transition |frontend|::publish_checked_application("main", 1, work, @mutable application, @mutable bytes[..]).ok {
+        match |frontend|::publish_checked_application("main", 1, work, @mutable application, @mutable bytes[..]).ok {
             true -> {
                 crash Trap;
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_borrowed_case_field_keeps_the_subject_reference()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("data Choice { case Some(value: u64); case Empty; } machine read(choice: @Choice) -> u64 { transition choice { Choice::Some { value } -> (value), Choice::Empty -> (0) } } machine main() { let choice: Choice = Choice::Some { value: 7 }; let result: u64 = read(@choice); }");
 }
 
 public machine test_case_numbers_are_independent_of_psi_case_ids()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     publish("data Choice { # 99 case Some(value: u64); # 7 case Empty; } machine main() { let choice: Choice = Choice::Some { value: 7 }; }");
 }
 
 public machine test_duplicate_case_numbers_are_refused_before_publication()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -360,7 +382,8 @@ public machine test_duplicate_case_numbers_are_refused_before_publication()
 
 public machine test_zeroed_first_case_requires_every_active_payload_bound()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -388,7 +411,8 @@ public machine test_zeroed_first_case_requires_every_active_payload_bound()
 
 public machine test_field_length_guard_must_select_the_required_slice()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -416,7 +440,8 @@ public machine test_field_length_guard_must_select_the_required_slice()
 
 public machine test_embedded_weight_must_cover_the_recursive_increment()
     satisfies ApplicationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;

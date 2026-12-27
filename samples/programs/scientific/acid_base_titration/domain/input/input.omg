@@ -79,7 +79,8 @@ public machine read_number(
         blocks?
         terminates? {
         let byte: i32 = blocks? character(reader);
-        transition whitespace(byte) {
+        let selected_branch: bool8 = whitespace(byte);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? first(reader, byte)
         }
@@ -304,10 +305,11 @@ public machine read_number(
         digits: i32 in |numeric_policy|::Wrapping
     ) -> Number
         terminates? {
-        transition digits > 0 && exponent <= 30 && (whitespace(byte) || byte == -1) {
+        let outcome: Number = match digits > 0 && exponent <= 30 && (whitespace(byte) || byte == -1) {
             true -> exponent_value(sign, accumulated, fractional, negative, exponent),
             _ -> Number { valid: false, ended: false, value: 0.0 }
-        }
+        };
+        outcome
     }
 
     machine exponent_value(
@@ -332,10 +334,11 @@ public machine read_number(
         fractional: i32 in |numeric_policy|::Wrapping
     ) -> Number
         terminates? {
-        transition digits > 0 && (whitespace(byte) || byte == -1) {
+        let outcome: Number = match digits > 0 && (whitespace(byte) || byte == -1) {
             true -> normalize(sign, accumulated, 0 - fractional),
             _ -> Number { valid: false, ended: false, value: 0.0 }
-        }
+        };
+        outcome
     }
 
     // Canonicalize decimal integer coefficient and combined exponent first.

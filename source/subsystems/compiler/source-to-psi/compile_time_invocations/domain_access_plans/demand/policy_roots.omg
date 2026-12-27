@@ -12,15 +12,17 @@ machine symbol_list_contains(
     reaches none
     requires symbol_count <= symbols.length
     requires entry_index <= symbol_count
-    terminates by symbol_count - entry_index {
-    transition entry_index < symbol_count {
+    terminates by symbol_count - entry_index
+{
+    let outcome: bool8 = match entry_index < symbol_count {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(symbols[entry_index], target_symbol) {
                 true -> true,
                 false -> symbol_list_contains(symbols, symbol_count, target_symbol, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine push_unique_symbol(
@@ -30,8 +32,9 @@ machine push_unique_symbol(
 ) -> u64
     reaches none
     requires current_count <= output_symbols.length
-    ensures result <= output_symbols.length {
-    match !|reflection|::symbol_key_is_valid(symbol) {
+    ensures result <= output_symbols.length
+{
+    let outcome: u64 = match !|reflection|::symbol_key_is_valid(symbol) {
         true -> current_count,
         false ->
             match symbol_list_contains(output_symbols, current_count, symbol, 0u64) {
@@ -45,7 +48,8 @@ machine push_unique_symbol(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_child_nodes_loop(
@@ -61,8 +65,9 @@ machine push_child_nodes_loop(
     requires child_offset <= children_length
     requires stack_length <= pending_stack.length
     ensures result <= pending_stack.length
-    terminates by children_length - child_offset {
-    transition child_offset < children_length {
+    terminates by children_length - child_offset
+{
+    let outcome: u64 = match child_offset < children_length {
         false -> stack_length,
         true ->
             match stack_length < pending_stack.length {
@@ -72,7 +77,8 @@ machine push_child_nodes_loop(
                     push_child_nodes_loop(child_indices, children_start, children_length, child_offset + 1u64, pending_stack, stack_length + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine policy_roots_dfs_loop(
@@ -89,8 +95,9 @@ machine policy_roots_dfs_loop(
     requires stack_length <= pending_stack.length
     requires root_count <= output_roots.length
     ensures result <= output_roots.length
-    terminates by remaining_steps {
-    transition stack_length > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match stack_length > 0u64 && remaining_steps > 0u64 {
         false -> root_count,
         true -> {
             let next_stack_length: u64 = stack_length - 1u64;
@@ -146,5 +153,6 @@ machine policy_roots_dfs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }

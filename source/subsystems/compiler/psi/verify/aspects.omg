@@ -63,7 +63,7 @@ public machine verify_identity_and_execution_surface(
                 portable_identity.length
             )
     };
-    transition portable_intern.status != |identity_table|::INTERN_OK {
+    let outcome: |refusals|::AspectVerifyOutcome = match portable_intern.status != |identity_table|::INTERN_OK {
         true -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::IdentityTableViolation { status: portable_intern.status }
             },
@@ -81,7 +81,7 @@ public machine verify_identity_and_execution_surface(
                     ).status,
                 false -> |identity_table|::INTERN_OK
             };
-            transition local_intern_status != |identity_table|::INTERN_OK {
+            match local_intern_status != |identity_table|::INTERN_OK {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::IdentityTableViolation { status: local_intern_status }
                     },
@@ -91,23 +91,23 @@ public machine verify_identity_and_execution_surface(
                         machines.length,
                         nominal_target_hash
                     );
-                    transition nominal.status != |execution_roots|::NOMINAL_OK {
+                    match nominal.status != |execution_roots|::NOMINAL_OK {
                         true -> |refusals|::AspectVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::RootResolutionFailed { status: nominal.status }
                             },
                         false -> {
                             let prepared: |execution_roots|::TerminalRootRequest = |execution_roots|::prepare_terminal_root_request(root_request);
                             let retained: |execution_roots|::RetainedRootResult = |execution_roots|::retained_root_resolve(prepared, machines, machines.length);
-                            transition retained.status != |execution_roots|::RETAINED_OK {
+                            match retained.status != |execution_roots|::RETAINED_OK {
                                 true ->
                                     |refusals|::AspectVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::RootResolutionFailed { status: retained.status }
                                     },
                                 false -> {
-                                    transition !|callable_reach|::invocation_summary_targets_are_resolved(invocation) {
+                                    match !|callable_reach|::invocation_summary_targets_are_resolved(invocation) {
                                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::CallableReachUnresolved },
                                         false -> {
-                                            transition !|service_contracts|::service_has_unique_declaration(services, services.length, required_service_id) {
+                                            match !|service_contracts|::service_has_unique_declaration(services, services.length, required_service_id) {
                                                 true ->
                                                     |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ServiceDeclarationInvalid },
                                                 false -> |refusals|::AspectVerifyOutcome::Admitted
@@ -121,7 +121,8 @@ public machine verify_identity_and_execution_surface(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify native target layout realization, overlay bit agreement, boundary
@@ -152,7 +153,7 @@ public machine verify_layout_type_and_scalar_invariants(
 ) -> |refusals|::AspectVerifyOutcome {
     let target_layout: |native_layouts|::ForTargetResult = |native_layouts|::native_layout_for_target(record_layout, realizations, target_tag);
     let layout_target_ok: bool8 = target_layout.status == |native_layouts|::FOR_TARGET_OK_NONE || target_layout.status == |native_layouts|::FOR_TARGET_OK_SOME;
-    transition !layout_target_ok {
+    let outcome: |refusals|::AspectVerifyOutcome = match !layout_target_ok {
         true -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: target_layout.status }
             },
@@ -164,7 +165,7 @@ public machine verify_layout_type_and_scalar_invariants(
                 },
                 false -> true
             };
-            transition !alignment_ok {
+            match !alignment_ok {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::LayoutNativeTargetFailed { status: 255u8 }
                     },
@@ -175,7 +176,7 @@ public machine verify_layout_type_and_scalar_invariants(
                         overlay_values,
                         overlay_values.length
                     );
-                    transition overlay_status != |layout_overlays|::OVERLAY_OK {
+                    match overlay_status != |layout_overlays|::OVERLAY_OK {
                         true -> |refusals|::AspectVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::LayoutOverlayConflict { status: overlay_status }
                             },
@@ -189,7 +190,7 @@ public machine verify_layout_type_and_scalar_invariants(
                                 declaration_owner,
                                 declaration_item
                             );
-                            transition sample_bit_address == |layout_overlays|::ADDR_INVALID || !boundary_authorized {
+                            match sample_bit_address == |layout_overlays|::ADDR_INVALID || !boundary_authorized {
                                 true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::QualificationUnauthorized },
                                 false -> {
                                     let param_index: u64 = |value_signatures|::find_param_by_place(
@@ -198,7 +199,7 @@ public machine verify_layout_type_and_scalar_invariants(
                                         required_parameter_place
                                     );
                                     let param_ok: bool8 = param_index < structural_parameters.length && |value_signatures|::param_is_unqualified_root(structural_parameters[param_index]);
-                                    transition !param_ok {
+                                    match !param_ok {
                                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::SignatureParameterInvalid },
                                         false ->
                                             verify_folded_scalar_closure(
@@ -220,7 +221,8 @@ public machine verify_layout_type_and_scalar_invariants(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine verify_folded_scalar_closure(
         has_target: bool8,
@@ -242,15 +244,15 @@ public machine verify_layout_type_and_scalar_invariants(
             candidates,
             candidates.length
         );
-        transition closure_status != |folded_constants|::FC_OK {
+        let outcome: |refusals|::AspectVerifyOutcome = match closure_status != |folded_constants|::FC_OK {
             true -> |refusals|::AspectVerifyOutcome::Refused {
                     reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: closure_status }
                 },
             false -> {
-                transition !has_target {
+                match !has_target {
                     true -> |refusals|::AspectVerifyOutcome::Admitted,
                     false -> {
-                        transition plan_lo.length != plan_hi.length {
+                        match plan_lo.length != plan_hi.length {
                             true ->
                                 |refusals|::AspectVerifyOutcome::Refused {
                                     reason: |refusals|::VerifyRefusal::ScalarClosureInvalid { status: |folded_constants|::FC_ERR_INCOMPLETE_OR_DUP_INPUT }
@@ -268,7 +270,7 @@ public machine verify_layout_type_and_scalar_invariants(
                                     expected_lo_buf,
                                     expected_hi_buf
                                 );
-                                transition plan_status == |folded_constants|::FC_OK {
+                                match plan_status == |folded_constants|::FC_OK {
                                     true -> |refusals|::AspectVerifyOutcome::Admitted,
                                     false ->
                                         |refusals|::AspectVerifyOutcome::Refused {
@@ -280,7 +282,8 @@ public machine verify_layout_type_and_scalar_invariants(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +320,7 @@ public machine verify_machine_access_and_semantics(
     referent_path: @[|referent_semantics|::PathSegment],
     referent_qualifications: @[u64]
 ) -> |refusals|::AspectVerifyOutcome {
-    transition !|cycle_ranking|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks.length, edge_rank_span) {
+    let outcome: |refusals|::AspectVerifyOutcome = match !|cycle_ranking|::cycle_rank_values_valid(rank_values, block_ranks, block_ranks.length, edge_rank_span) {
         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::RankingCycleInvalid },
         false -> {
             let effect_status: u8 = |effect_contracts|::validate_published_bool_dep(
@@ -326,19 +329,19 @@ public machine verify_machine_access_and_semantics(
                 effect_parameters.length,
                 effect_telescope_len
             );
-            transition effect_status != |effect_contracts|::EC_OK {
+            match effect_status != |effect_contracts|::EC_OK {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::EffectContractInvalid { status: effect_status }
                     },
                 false -> {
-                    transition !|atomic_primitives|::atomic_ordering_is_legal(atomic_event) {
+                    match !|atomic_primitives|::atomic_ordering_is_legal(atomic_event) {
                         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AtomicOrderingIllegal },
                         false -> {
                             let access_ok: bool8 = |access_capabilities|::access_tag_admits(requested_access_tag, granted_access_tag) && |access_capabilities|::access_tag_admits_referent(
                                 requested_referent_tag,
                                 granted_referent_tag
                             );
-                            transition !access_ok {
+                            match !access_ok {
                                 true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessCapabilityDenied },
                                 false -> {
                                     let placement: |validated_placements|::ValidatePlacementResult = |validated_placements|::validate_placement_summary(
@@ -348,7 +351,7 @@ public machine verify_machine_access_and_semantics(
                                         placement_slot_count,
                                         placement_reach_mask
                                     );
-                                    transition placement.status != |validated_placements|::VALIDATE_PLACEMENT_OK {
+                                    match placement.status != |validated_placements|::VALIDATE_PLACEMENT_OK {
                                         true ->
                                             |refusals|::AspectVerifyOutcome::Refused {
                                                 reason: |refusals|::VerifyRefusal::PlacementValidationFailed { status: placement.status }
@@ -362,7 +365,7 @@ public machine verify_machine_access_and_semantics(
                                                 lifecycle_region_carrier,
                                                 lifecycle_domains
                                             );
-                                            transition !lifecycle_ok {
+                                            match !lifecycle_ok {
                                                 true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::AccessLifecycleInvalid },
                                                 false -> {
                                                     let referent_status: u8 = |referent_semantics|::validate_access_view_referent(
@@ -373,7 +376,7 @@ public machine verify_machine_access_and_semantics(
                                                         referent_path,
                                                         referent_qualifications
                                                     );
-                                                    transition referent_status == |referent_semantics|::ERR_OK {
+                                                    match referent_status == |referent_semantics|::ERR_OK {
                                                         true -> |refusals|::AspectVerifyOutcome::Admitted,
                                                         false ->
                                                             |refusals|::AspectVerifyOutcome::Refused {
@@ -391,7 +394,8 @@ public machine verify_machine_access_and_semantics(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify proof evidence system marker, scalar predicate clause well-formedness,
@@ -411,8 +415,9 @@ public machine verify_proof_evidence_bundle(
     links: @mutable [u64]
 ) -> |refusals|::AspectVerifyOutcome
     requires scalar_param_count <= 1000000u64
-    requires type_params.length <= 1000000u64 {
-    transition !|proof_system|::accepts(proof_envelope.proof_system_marker) {
+    requires type_params.length <= 1000000u64
+{
+    let outcome: |refusals|::AspectVerifyOutcome = match !|proof_system|::accepts(proof_envelope.proof_system_marker) {
         true ->
             |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::ProofSystemMarkerUnsupported { marker: proof_envelope.proof_system_marker }
@@ -426,7 +431,7 @@ public machine verify_proof_evidence_bundle(
                 body_kind,
                 body_type_slot
             );
-            transition slot == |proof_declarations|::NO_SLOT || clause_kind == |proof_declarations|::CLAUSE_ERR {
+            match slot == |proof_declarations|::NO_SLOT || clause_kind == |proof_declarations|::CLAUSE_ERR {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::ProofPredicateClauseInvalid
                     },
@@ -438,7 +443,7 @@ public machine verify_proof_evidence_bundle(
                         expected_root_node,
                         links
                     );
-                    transition nodes_match {
+                    match nodes_match {
                         true -> |refusals|::AspectVerifyOutcome::Admitted,
                         false -> |refusals|::AspectVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::ProofNodeVerificationFailed
@@ -447,7 +452,8 @@ public machine verify_proof_evidence_bundle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify checked program-entry terminal receipt, published entry declaration
@@ -475,7 +481,7 @@ public machine verify_publication_records_aspect(
         terminal_entry,
         receipt_out
     );
-    transition !receipt_ok {
+    let outcome: |refusals|::AspectVerifyOutcome = match !receipt_ok {
         true -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PublicationReceiptInvalid },
         false -> {
             let declarations_ok: bool8 = |published_entry|::pub_validate_declarations(
@@ -490,7 +496,7 @@ public machine verify_publication_records_aspect(
                 false ->
                     entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN || entry_custody.custody.kind == |published_entry|::CUSTODY_TOOLCHAIN_CONTRACT
             };
-            transition !(declarations_ok && entry_custody.found && entry_custody.is_ok && custody_valid) {
+            match !(declarations_ok && entry_custody.found && entry_custody.is_ok && custody_valid) {
                 true -> |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::PublicationMetadataInvalid
                     },
@@ -501,12 +507,13 @@ public machine verify_publication_records_aspect(
 
                     machine == terminal_entry;
 
-                    transition provenance_ok {
+                    match provenance_ok {
                         true -> |refusals|::AspectVerifyOutcome::Admitted,
                         false -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

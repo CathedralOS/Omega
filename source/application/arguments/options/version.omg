@@ -23,7 +23,7 @@ public machine version_host_label(
     host_profile: u8
 ) -> @[u8] {
     let target_name: @[u8] = |targets|::profile_target_name(host_profile);
-    match target_name.length > 0u64 {
+    transition target_name.length > 0u64 {
         true -> target_name,
         false -> "hosted"
     }
@@ -46,7 +46,7 @@ machine copy_slice(
             destination[start + byte_index] = source[byte_index];
             copy_slice(destination, start, source, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine append_literal(
@@ -57,13 +57,14 @@ machine append_literal(
     requires position <= out.length
     ensures result.len <= out.length
 {
-    match text.length <= out.length - position && position <= U64_MAX - text.length {
+    let outcome: VersionWriteResult = match text.length <= out.length - position && position <= U64_MAX - text.length {
         false -> VersionWriteResult { ok: false, len: position },
         true -> {
             copy_slice(out, position, text, 0u64);
             VersionWriteResult { ok: true, len: position + text.length }
         }
-    }
+    };
+    outcome
 }
 
 machine append_if_ok(
@@ -74,7 +75,7 @@ machine append_if_ok(
     requires prior.len <= out.length
     ensures result.len <= out.length
 {
-    match prior.ok {
+    transition prior.ok {
         false -> prior,
         true -> append_literal(out, prior.len, text)
     }
@@ -92,7 +93,7 @@ public machine format_cli_version_line(
     let after_separator: VersionWriteResult = append_if_ok(out, after_commit, "; ");
     let after_host_label: VersionWriteResult = append_if_ok(out, after_separator, version_host_label(host_profile));
     let complete_line: VersionWriteResult = append_if_ok(out, after_host_label, ")");
-    match complete_line.ok {
+    transition complete_line.ok {
         true -> complete_line,
         false -> VersionWriteResult { ok: false, len: 0u64 }
     }

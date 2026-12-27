@@ -35,8 +35,9 @@ machine derive_loop(
     incomplete: bool8
 ) -> DeriveOutcome
     requires index <= end && end <= alts.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: DeriveOutcome = match index < end {
         true -> {
             let item: OptU64 = alts[index];
             match !item.some {
@@ -53,7 +54,8 @@ machine derive_loop(
                 true -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 },
                 false -> DeriveOutcome { status: DERIVE_OK, value: sel }
             }
-    }
+    };
+    outcome
 }
 
 public machine derive_interpretations(
@@ -61,7 +63,7 @@ public machine derive_interpretations(
     offset: u64,
     count: u64
 ) -> DeriveOutcome {
-    match offset <= alts.length && count <= alts.length - offset {
+    transition offset <= alts.length && count <= alts.length - offset {
         true -> derive_loop(alts, offset, offset + count, false, 0u64, false),
         false -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
     }
@@ -76,8 +78,9 @@ machine agree_loop(
     sel: u64
 ) -> OptU64
     requires index <= alts.length
-    terminates by alts.length - index {
-    transition index < alts.length {
+    terminates by alts.length - index
+{
+    let outcome: OptU64 = match index < alts.length {
         true -> {
             let item: OptU64 = alts[index];
             match !item.some {
@@ -90,7 +93,8 @@ machine agree_loop(
             }
         },
         false -> OptU64 { some: has_sel, value: sel }
-    }
+    };
+    outcome
 }
 
 public machine agree_interpretations(
@@ -104,7 +108,7 @@ public machine reconcile_interpretations(
     public_interp: OptU64,
     private_outcome: DeriveOutcome
 ) -> OptU64 {
-    match private_outcome.status != DERIVE_INCOMPLETE && private_outcome.status != DERIVE_OK {
+    let outcome: OptU64 = match private_outcome.status != DERIVE_INCOMPLETE && private_outcome.status != DERIVE_OK {
         true -> OptU64 { some: false, value: 0u64 },
         false ->
             match public_interp.some && private_outcome.status == DERIVE_OK {
@@ -123,7 +127,8 @@ public machine reconcile_interpretations(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access_results.rs::resolve`: finds the unique slot for `path_hash`.
@@ -135,8 +140,9 @@ machine find_unique_slot_loop(
     found_idx: u64
 ) -> DeriveOutcome
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: DeriveOutcome = match index < slots.length {
         true ->
             match slots[index].path_hash == path_hash {
                 true ->
@@ -151,7 +157,8 @@ machine find_unique_slot_loop(
                 true -> DeriveOutcome { status: DERIVE_OK, value: found_idx },
                 false -> DeriveOutcome { status: DERIVE_INCOMPLETE, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_result_slot(
@@ -160,13 +167,14 @@ public machine resolve_result_slot(
     path_hash: u64
 ) -> DeriveOutcome {
     let found: DeriveOutcome = find_unique_slot_loop(slots, path_hash, 0u64, 0u64, 0u64);
-    match found.status == DERIVE_OK && found.value < slots.length {
+    let outcome: DeriveOutcome = match found.status == DERIVE_OK && found.value < slots.length {
         true -> {
             let slot: SlotDescriptor = slots[found.value];
             derive_interpretations(sources, slot.source_offset, slot.source_count)
         },
         false -> found
-    }
+    };
+    outcome
 }
 
 // Iterative explicit-worklist case-condition tracer mirroring
@@ -239,8 +247,9 @@ machine visited_contains_slice_loop(
     node_idx: u64
 ) -> bool8
     requires byte_length <= visited.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let field_value: CaseWorkItem = visited[index];
             match field_value.value_id == value_id && field_value.block_id == block_id && field_value.node_idx == node_idx {
@@ -249,7 +258,8 @@ machine visited_contains_slice_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine interval_unchanged_loop(
@@ -260,8 +270,9 @@ machine interval_unchanged_loop(
     index: u64
 ) -> bool8
     requires index <= mutating.length
-    terminates by mutating.length - index {
-    transition index < mutating.length {
+    terminates by mutating.length - index
+{
+    let outcome: bool8 = match index < mutating.length {
         true -> {
             let mask: CaseMutatingNode = mutating[index];
             match mask.block_id == block_id && mask.node_idx >= start_node && mask.node_idx < end_node {
@@ -270,7 +281,8 @@ machine interval_unchanged_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine find_value_def_loop(
@@ -280,15 +292,17 @@ machine find_value_def_loop(
 ) -> u64
     requires index <= defs.length
     ensures result <= defs.length
-    terminates by defs.length - index {
-    transition index < defs.length {
+    terminates by defs.length - index
+{
+    let outcome: u64 = match index < defs.length {
         true ->
             match defs[index].value_id == value_id {
                 true -> index,
                 false -> find_value_def_loop(defs, value_id, index + 1u64)
             },
         false -> defs.length
-    }
+    };
+    outcome
 }
 
 machine push_incoming_edges_slice_loop(
@@ -303,8 +317,9 @@ machine push_incoming_edges_slice_loop(
 ) -> PushEdgesResult
     requires e_idx <= edges.length && sp <= worklist.length
     ensures result.new_sp <= worklist.length
-    terminates by edges.length - e_idx {
-    transition e_idx < edges.length {
+    terminates by edges.length - e_idx
+{
+    let outcome: PushEdgesResult = match e_idx < edges.length {
         true -> {
             let edge: CaseIncomingEdge = edges[e_idx];
             match edge.target_block == target_block {
@@ -329,7 +344,8 @@ machine push_incoming_edges_slice_loop(
             }
         },
         false -> PushEdgesResult { ok: matched > 0u64, new_sp: sp, matched_count: matched }
-    }
+    };
+    outcome
 }
 
 machine trace_worklist_slice_loop(
@@ -345,8 +361,9 @@ machine trace_worklist_slice_loop(
     visited: @mutable [CaseWorkItem]
 ) -> CapturedCaseTest
     requires sp <= worklist.length && vlen <= visited.length
-    terminates by remaining {
-    transition sp > 0u64 && remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: CapturedCaseTest = match sp > 0u64 && remaining > 0u64 {
         true -> {
             let item: CaseWorkItem = worklist[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
@@ -540,7 +557,8 @@ machine trace_worklist_slice_loop(
                         truth: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed case-condition tracer (lifts `MAX_CASE_STACK = 32`).
@@ -563,7 +581,7 @@ public machine trace_case_condition_slices(
         case_id: 0u64,
         truth: false
     };
-    match worklist_scratch.length == 0u64 || visited_scratch.length == 0u64 {
+    let outcome: CapturedCaseTest = match worklist_scratch.length == 0u64 || visited_scratch.length == 0u64 {
         true -> empty,
         false -> {
             worklist_scratch[0u64] = CaseWorkItem {
@@ -574,7 +592,8 @@ public machine trace_case_condition_slices(
             };
             trace_worklist_slice_loop(defs, edges, mutating, 1u64, 0u64, false, empty, visited_scratch.length, worklist_scratch, visited_scratch)
         }
-    }
+    };
+    outcome
 }
 
 // Flat sorted key-value tables mirroring `scalar_expressions.rs`
@@ -603,14 +622,15 @@ machine kv_slices_copy(
     index: u64
 )
     requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             destination[index] = source[index];
             kv_slices_copy(source, destination, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine kv_is_strictly_ascending(
@@ -619,11 +639,12 @@ machine kv_is_strictly_ascending(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let next: u64 = index + 1u64;
-            transition next < byte_length {
+            match next < byte_length {
                 true ->
                     match rows[index].key < rows[next].key {
                         true -> kv_is_strictly_ascending(rows, byte_length, next),
@@ -633,7 +654,8 @@ machine kv_is_strictly_ascending(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine kv_is_non_decreasing(
@@ -642,11 +664,12 @@ machine kv_is_non_decreasing(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let next: u64 = index + 1u64;
-            transition next < byte_length {
+            match next < byte_length {
                 true ->
                     match rows[index].key <= rows[next].key {
                         true -> kv_is_non_decreasing(rows, byte_length, next),
@@ -656,7 +679,8 @@ machine kv_is_non_decreasing(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine merge_two_kv_runs(
@@ -671,8 +695,9 @@ machine merge_two_kv_runs(
 )
     requires left_i <= left_end && left_end <= right_i && right_i <= right_end
     requires right_end <= source.length && right_end <= destination.length && out_i <= right_end
-    terminates by remaining {
-    transition remaining > 0u64 && out_i < right_end {
+    terminates by remaining
+{
+    match remaining > 0u64 && out_i < right_end {
         true ->
             match left_i < left_end && right_i < right_end {
                 true -> {
@@ -706,7 +731,7 @@ machine merge_two_kv_runs(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 machine add_clamped_kv(
@@ -715,8 +740,9 @@ machine add_clamped_kv(
     limit: u64
 ) -> u64
     requires base <= limit
-    ensures result >= base && result <= limit {
-    match delta <= limit - base {
+    ensures result >= base && result <= limit
+{
+    transition delta <= limit - base {
         true -> base + delta,
         false -> limit
     }
@@ -736,8 +762,9 @@ machine merge_pass_kv(
         && width >= 1u64
         && width <= 1000000u64
         && start <= byte_length
-    terminates by remaining {
-    transition start < byte_length && remaining > 0u64 {
+    terminates by remaining
+{
+    match start < byte_length && remaining > 0u64 {
         true -> {
             let mid: u64 = add_clamped_kv(start, width, byte_length);
             let right: u64 = add_clamped_kv(mid, width, byte_length);
@@ -745,7 +772,7 @@ machine merge_pass_kv(
             merge_pass_kv(source, destination, byte_length, width, right, remaining - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine stable_mergesort_kv_loop(
@@ -756,8 +783,9 @@ machine stable_mergesort_kv_loop(
     remaining: u64
 )
     requires byte_length <= 1000000u64 && byte_length <= out.length && byte_length <= scratch.length && width >= 1u64 && width <= 1000000u64
-    terminates by remaining {
-    transition width < byte_length && remaining > 0u64 {
+    terminates by remaining
+{
+    match width < byte_length && remaining > 0u64 {
         true -> {
             merge_pass_kv(@out[..], scratch, byte_length, width, 0u64, byte_length);
             kv_slices_copy(@scratch[..], out, byte_length, 0u64);
@@ -768,7 +796,7 @@ machine stable_mergesort_kv_loop(
             stable_mergesort_kv_loop(out, scratch, byte_length, next_w, remaining - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine compact_kv_slices_loop(
@@ -780,8 +808,9 @@ machine compact_kv_slices_loop(
 ) -> u64
     requires byte_length <= out.length && read_i <= byte_length && write_i <= read_i
     ensures result <= byte_length
-    terminates by byte_length - read_i {
-    transition read_i < byte_length {
+    terminates by byte_length - read_i
+{
+    let outcome: u64 = match read_i < byte_length {
         true -> {
             let current: KvPair = out[read_i];
             match write_i > 0u64 && out[write_i - 1u64].key == current.key {
@@ -801,7 +830,8 @@ machine compact_kv_slices_loop(
             }
         },
         false -> write_i
-    }
+    };
+    outcome
 }
 
 // Unbounded O(N log N) stable KV table builder mirroring `scalar_expressions.rs`
@@ -812,9 +842,10 @@ public machine build_kv_slices(
     out: @mutable [KvPair],
     scratch: @mutable [KvPair]
 ) -> KvBuildResult
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     let total_count: u64 = source.length;
-    match total_count <= 1000000u64 && total_count <= out.length && total_count <= scratch.length {
+    let outcome: KvBuildResult = match total_count <= 1000000u64 && total_count <= out.length && total_count <= scratch.length {
         true -> {
             kv_slices_copy(source, out, total_count, 0u64);
             match total_count <= 1u64 || kv_is_strictly_ascending(@out[..], total_count, 0u64) {
@@ -832,7 +863,8 @@ public machine build_kv_slices(
             }
         },
         false -> KvBuildResult { ok: false, count: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine lookup_kv_slices_binary(
@@ -843,8 +875,9 @@ machine lookup_kv_slices_binary(
     remaining: u64
 ) -> OptU64
     requires lo <= hi && hi <= rows.length
-    terminates by remaining {
-    transition lo < hi && remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: OptU64 = match lo < hi && remaining > 0u64 {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             let row: KvPair = rows[mid];
@@ -858,7 +891,8 @@ machine lookup_kv_slices_binary(
             }
         },
         false -> OptU64 { some: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_expressions.rs::lookup`: O(1) direct-index probe for 1-based
@@ -868,8 +902,9 @@ public machine lookup_kv_slices(
     count: u64,
     key: u64
 ) -> OptU64
-    requires count <= rows.length {
-    match key > 0u64 && key - 1u64 < count && rows[key - 1u64].key == key {
+    requires count <= rows.length
+{
+    transition key > 0u64 && key - 1u64 < count && rows[key - 1u64].key == key {
         true -> OptU64 { some: true, value: rows[key - 1u64].value },
         false -> lookup_kv_slices_binary(rows, key, 0u64, count, 64u64)
     }

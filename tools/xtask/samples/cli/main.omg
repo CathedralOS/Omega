@@ -46,14 +46,15 @@ public machine main()
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(source_arguments);
-        transition |page_arena|::text_list_open() {
+        let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match total <= 1u64 {
                     true -> |page_arena|::TextListOpenOutcome::Ready { list: move list },
                     false -> copy_from_second(source_arguments, 1u64, total, move list)
                 }
-        }
+        };
+        outcome
 
         machine copy_from_second(
             source: @|page_arena|::TextList,
@@ -66,7 +67,7 @@ public machine main()
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: |page_arena|::TextListOpenOutcome = match position >= total {
                 true -> |page_arena|::TextListOpenOutcome::Ready { list: move destination },
                 false -> {
                     let backing: @[u8] = |pages|::as_slice::<u8>(@source.payload.run);
@@ -82,7 +83,8 @@ public machine main()
                             copy_from_second(source, position + 1u64, total, move next_destination)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }

@@ -13,12 +13,13 @@ machine s06_test_make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
@@ -26,12 +27,13 @@ machine s06_test_make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |cverdict|::verdict_create() {
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_scratch(
@@ -39,12 +41,13 @@ machine s06_test_make_scratch(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |checker|::machine_check_scratch_create() {
+    let outcome: |checker|::MachineCheckScratch = match |checker|::machine_check_scratch_create() {
         |checker|::MachineCheckScratchCreateOutcome::Failed -> {
             crash Trap;
         },
         |checker|::MachineCheckScratchCreateOutcome::Ok { scratch } -> move scratch
-    }
+    };
+    outcome
 }
 
 public trait UnsafeAtomExportTests {
@@ -60,7 +63,7 @@ machine require_ok(
     crashes? Trap
     reaches |vm|::OsPageMemory
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -86,13 +89,13 @@ machine seed_core_vocab_symbol(
         true -> symbol as u64,
         false -> program.types.symbol_count
     };
-    transition max_sym <= 4294967295u64 {
+    match max_sym <= 4294967295u64 {
         true -> {
             program.types.symbol_count = max_sym;
             program.types.publication.symbol_count = max_sym as u32;
         },
         false -> {}
-    }
+    };
 }
 
 machine seed_boundary_req(
@@ -106,7 +109,7 @@ machine seed_boundary_req(
 {
     let sig_start: u32 = program.types.pool.args_count;
     let req_sig: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_MACHINE, sig_start, 0u32, |lowered_types|::TYPE_U64);
-    transition req_sig <= 65535u32 {
+    match req_sig <= 65535u32 {
         false -> {
             crash Trap;
         },
@@ -131,7 +134,7 @@ machine seed_boundary_req(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 machine add_const_machine(

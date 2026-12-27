@@ -19,10 +19,10 @@ public data IssuerRouteCheck [copy] {
 public machine issuer_route_authorizes(
     route: IssuerRouteCheck
 ) -> bool8 {
-    transition route.issuer_identity == 0u64 || route.route_target_identity == 0u64 || route.machine_callable_id == 0u64 {
+    let outcome: bool8 = match route.issuer_identity == 0u64 || route.route_target_identity == 0u64 || route.machine_callable_id == 0u64 {
         true -> false,
         _ -> {
-            transition route.route_kind {
+            match route.route_kind {
                 0u64 -> {
                     let plain: bool8 = !route.has_specialization && route.route_target_identity == route.machine_callable_id;
                     let direct: bool8 = route.issuer_identity == route.machine_semantic_decl && (plain || route.evidence_matches);
@@ -37,7 +37,8 @@ public machine issuer_route_authorizes(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_route_authorizes_loop(
@@ -47,16 +48,18 @@ machine any_route_authorizes_loop(
 ) -> bool8
     requires byte_length <= routes.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (issuer_route_authorizes(routes[index])) {
+            match (issuer_route_authorizes(routes[index])) {
                 true -> true,
                 false -> any_route_authorizes_loop(routes, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors domain_issuance::excludes_machine: only excludes when checked declaration is present
@@ -66,7 +69,8 @@ public machine excludes_machine(
     routes: @[IssuerRouteCheck],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= routes.length {
+    requires byte_length <= routes.length
+{
     has_checked_declaration && !any_route_authorizes_loop(routes, byte_length, 0u64)
 }
 
@@ -89,22 +93,24 @@ machine check_param_rows_loop(
 ) -> u64
     requires byte_length <= rows.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> 0u64,
         false -> {
             let row: FormalParamRow = rows[index];
-            transition (row.boundary_index != index || row.candidate_index != index) {
+            match (row.boundary_index != index || row.candidate_index != index) {
                 true -> 1u64,
                 false -> {
-                    transition (row.actual_type != row.boundary_type || row.actual_position != row.boundary_position) {
+                    match (row.actual_type != row.boundary_type || row.actual_position != row.boundary_position) {
                         true -> 2u64,
                         false -> check_param_rows_loop(rows, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_place_against_loop(
@@ -115,16 +121,18 @@ machine has_dup_place_against_loop(
 ) -> bool8
     requires byte_length <= rows.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (rows[index].boundary_place == target_place) {
+            match (rows[index].boundary_place == target_place) {
                 true -> true,
                 false -> has_dup_place_against_loop(rows, byte_length, index + 1u64, target_place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine places_unique_loop(
@@ -135,17 +143,19 @@ machine places_unique_loop(
 ) -> bool8
     requires byte_length <= rows.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
             let position: u64 = rows[index].boundary_place;
-            transition (position == result_place || has_dup_place_against_loop(rows, byte_length, index + 1u64, position)) {
+            match (position == result_place || has_dup_place_against_loop(rows, byte_length, index + 1u64, position)) {
                 true -> false,
                 false -> places_unique_loop(rows, byte_length, index + 1u64, result_place)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Status:
@@ -158,20 +168,22 @@ public machine validate_formal_places_mapping(
     boundary_result_type: u64,
     actual_result_type: u64
 ) -> u64
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     let param_status: u64 = check_param_rows_loop(rows, byte_length, 0u64);
-    transition (param_status != 0u64) {
+    let outcome: u64 = match (param_status != 0u64) {
         true -> param_status,
         false -> {
-            transition (boundary_result_type != actual_result_type) {
+            match (boundary_result_type != actual_result_type) {
                 true -> 3u64,
                 false -> {
-                    transition (!places_unique_loop(rows, byte_length, 0u64, result_place)) {
+                    match (!places_unique_loop(rows, byte_length, 0u64, result_place)) {
                         true -> 4u64,
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -9,15 +9,17 @@ public trait StructuralZeroFillAndTagsTests {
 public data StructuralZeroFillAndTagsTestFn = machine() crashes? Trap;
 
 public machine run_structural_zero_fill_and_tags_test<const Test: StructuralZeroFillAndTagsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine assert_true(
 
 public machine test_zero_fill_chunks_and_single_pass_flags()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|zt|::vector_zero_max_width(true, true, true) == 32u64);
     assert_true(|zt|::vector_zero_max_width(true, false, true) == 16u64);
     assert_true(|zt|::vector_zero_max_width(false, true, true) == 8u64);
@@ -79,7 +82,8 @@ public machine test_zero_fill_chunks_and_single_pass_flags()
 
 public machine test_tag_chunks_membership_and_indirect_results()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let third_value: |zt|::ZeroChunk = |zt|::ZeroChunk { offset: 0u64, width: 0u64 };
     mutable tchunks: [|zt|::ZeroChunk; 4] = [third_value, third_value, third_value, third_value];
     // 7-byte tag splits into (0, 4), (4, 2), (6, 1).
@@ -119,7 +123,8 @@ public machine test_tag_chunks_membership_and_indirect_results()
 
 public machine test_zeroed_establish_byte_copy_width_and_array_range_merge()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|zt|::plan_zeroed_structural_establish(true, 32u64, false, 16u64, true, 2u64) == |zt|::ZEROED_ESTABLISH_DEFERRED);
     assert_true(|zt|::plan_zeroed_structural_establish(false, 32u64, true, 16u64, true, 2u64) == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE);
     assert_true(|zt|::plan_zeroed_structural_establish(false, 0u64, false, 16u64, true, 0u64) == |zt|::ZEROED_ESTABLISH_SKIP_ZERO_WRITE);
@@ -219,7 +224,8 @@ machine test_keys(
 
 public machine test_zero_fill_and_zeroed_establish_lowering()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_X86_64, test_keys(true, true));
     mutable insts: [|ztl|::ZtInst; 64];
     mutable registers: [|ztl|::ZtVReg; 32];
@@ -468,7 +474,8 @@ public machine test_zero_fill_and_zeroed_establish_lowering()
 
 public machine test_tag_storage_case_membership_and_scalar_case_lowering()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_AARCH64, test_keys(true, false));
     mutable insts: [|ztl|::ZtInst; 64];
     mutable registers: [|ztl|::ZtVReg; 32];
@@ -759,7 +766,8 @@ public machine test_tag_storage_case_membership_and_scalar_case_lowering()
 
 public machine test_indirect_results_lowering()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |ztl|::ZtState = |ztl|::new_zt_state(|ztl|::ARCH_X86_64, test_keys(true, true));
     mutable insts: [|ztl|::ZtInst; 32];
     mutable registers: [|ztl|::ZtVReg; 16];
@@ -950,7 +958,8 @@ public machine test_indirect_results_lowering()
 
 public machine test_wired_zero_fill_and_tags_entrypoints()
     satisfies StructuralZeroFillAndTagsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|zt|::vector_zero_max_width(true, true, true) == 32u64);
     assert_true(|zt|::vector_zero_max_width(false, true, true) == 8u64);
     assert_true(|ztl|::status_is_ok(|ztl|::ZtStatus::Ok));

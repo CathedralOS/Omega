@@ -14,8 +14,9 @@ machine insert(
     site: |roots|::Site,
     index: u64
 ) -> bool8
-    terminates by index {
-    transition {
+    terminates by index
+{
+    let outcome: bool8 = match {
         index >= calls.length || site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         index != 0 && calls[index - 1].machine_id == site.machine_id && calls[index - 1].operation_id == site.operation_id -> false,
         index != 0 && (calls[index - 1].machine_id > site.machine_id || (calls[index - 1].machine_id == site.machine_id && calls[index - 1].operation_id > site.operation_id)) -> {
@@ -30,7 +31,8 @@ machine insert(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine site_less(
@@ -63,9 +65,10 @@ machine sift_down_sites(
 )
     requires heap_length <= calls.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1 {
+    match tail_count > root_index + 1 {
         false -> {},
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1);
@@ -80,7 +83,7 @@ machine sift_down_sites(
                 },
                 false -> left_child_index
             };
-            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && site_less(
+            match best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && site_less(
                     calls[root_index],
                     calls[best_child_index]
                 ) {
@@ -93,7 +96,7 @@ machine sift_down_sites(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_sites_loop(
@@ -103,7 +106,8 @@ machine heapify_sites_loop(
 )
     requires heap_length <= calls.length
     requires remaining_roots <= heap_length
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0 {
         true -> {},
         false -> {
@@ -111,7 +115,7 @@ machine heapify_sites_loop(
             sift_down_sites(calls, heap_length, root_index);
             heapify_sites_loop(calls, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine heapsort_sites_extract_loop(
@@ -119,7 +123,8 @@ machine heapsort_sites_extract_loop(
     heap_end: u64
 )
     requires heap_end <= calls.length
-    terminates by heap_end {
+    terminates by heap_end
+{
     match heap_end <= 1 {
         true -> {},
         false -> {
@@ -130,7 +135,7 @@ machine heapsort_sites_extract_loop(
             sift_down_sites(calls, last_index, 0);
             heapsort_sites_extract_loop(calls, last_index)
         }
-    }
+    };
 }
 
 public machine check_existing_sites_valid(
@@ -138,26 +143,29 @@ public machine check_existing_sites_valid(
     index: u64
 ) -> bool8
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match {
         index == calls.length -> true,
         !site_valid(calls[index]) -> false,
         _ -> check_existing_sites_valid(calls, index + 1)
-    }
+    };
+    outcome
 }
 
 public machine sort_and_verify_sites(
     calls: @mutable [|requests|::Site],
     total: u64
 ) -> bool8 {
-    transition total <= calls.length {
+    let outcome: bool8 = match total <= calls.length {
         false -> false,
         true -> {
             heapify_sites_loop(calls, total, total / 2);
             heapsort_sites_extract_loop(calls, total);
             check_strictly_sorted_sites(@calls[..total], 0)
         }
-    }
+    };
+    outcome
 }
 
 machine check_rows_valid(
@@ -167,12 +175,13 @@ machine check_rows_valid(
 ) -> bool8
     requires roots.count <= roots.rows.length
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         index == roots.count -> true,
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
-            transition {
+            match {
                 row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(root_names, row.request.slot).length == 0 || |roots|::path(root_names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
@@ -181,7 +190,8 @@ machine check_rows_valid(
                 _ -> check_rows_valid(roots, root_names, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_pairs_loop(
@@ -193,7 +203,8 @@ machine append_pairs_loop(
     requires roots.count <= roots.rows.length
     requires index <= roots.count
     requires count <= calls.length
-    terminates by roots.count - index {
+    terminates by roots.count - index
+{
     match {
         index == roots.count -> {},
         calls.length < 2 || count > calls.length - 2 -> {},
@@ -203,7 +214,7 @@ machine append_pairs_loop(
             calls[count + 1] = request_site(row.bind);
             append_pairs_loop(roots, calls, count + 2, index + 1)
         }
-    }
+    };
 }
 
 machine check_strictly_sorted_sites(
@@ -211,12 +222,14 @@ machine check_strictly_sorted_sites(
     index: u64
 ) -> bool8
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match {
         calls.length <= 1 || index >= calls.length - 1 -> true,
         !site_less(calls[index], calls[index + 1]) -> false,
         _ -> check_strictly_sorted_sites(calls, index + 1)
-    }
+    };
+    outcome
 }
 
 machine collect_small_loop(
@@ -227,14 +240,15 @@ machine collect_small_loop(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         count > calls.length || roots.count > roots.rows.length -> false,
         index == roots.count -> true,
         count > |publish|::BUILD_MAX_CALL_SITES - 2 || count >= calls.length || count + 1 >= calls.length -> false,
         _ -> {
             let row: |roots|::Binding = roots.rows[index];
-            transition {
+            match {
                 row.request.source_span.span.start >= row.request.source_span.span.end || |roots|::path(root_names, row.request.slot).length == 0 || |roots|::path(root_names, row.request.implementation).length == 0 ->
                     false,
                 row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
@@ -243,7 +257,8 @@ machine collect_small_loop(
                 _ -> collect_small_loop(roots, root_names, calls, count + 2, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect(
@@ -253,19 +268,20 @@ public machine collect(
     count: u64,
     index: u64
 ) -> bool8
-    requires index <= roots.count {
-    transition {
+    requires index <= roots.count
+{
+    let outcome: bool8 = match {
         count > calls.length || roots.count > roots.rows.length || count > |publish|::BUILD_MAX_CALL_SITES -> false,
         index == roots.count -> true,
         _ -> {
             let remaining: u64 = roots.count - index;
-            transition {
+            match {
                 remaining >(|publish|::BUILD_MAX_CALL_SITES - count) / 2 || remaining >(calls.length - count) / 2 -> false,
                 count + remaining * 2 <= 16 -> collect_small_loop(roots, root_names, calls, count, index),
                 !check_existing_sites_valid(@calls[..count], 0) || !check_rows_valid(roots, root_names, index) -> false,
                 _ -> {
                     let total: u64 = (count +| remaining) +| remaining;
-                    transition total <= calls.length {
+                    match total <= calls.length {
                         false -> false,
                         true -> {
                             append_pairs_loop(roots, calls, count, index);
@@ -277,7 +293,8 @@ public machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site(
@@ -297,8 +314,9 @@ machine install(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: |roots|::Binding = rows[index];
@@ -315,12 +333,13 @@ machine install(
                 prepare: site(row.prepare),
                 bind: site(row.bind)
             };
-            transition |tickets|::install(host, buffers, binding) {
+            match |tickets|::install(host, buffers, binding) {
                 false -> false,
                 true -> install(rows, host, buffers, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The interpreter supplies the root of the original entry, even if the
@@ -335,13 +354,14 @@ public machine start(
     receiver: u64,
     step: |engine|::RecordStart
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = roots.count;
-    transition {
+    let outcome: bool8 = match {
         count > roots.rows.length || count > host.roots.length -> false,
         count == 0 -> true,
         _ -> {
-            transition step {
+            match step {
                 |engine|::RecordStart::Finished { .. } -> true,
                 |engine|::RecordStart::Requested { call } -> {
                     let original: |tickets|::Receiver = |tickets|::Receiver { root: call.receiver_root, record_type: receiver };
@@ -351,5 +371,6 @@ public machine start(
                 }
             }
         }
-    }
+    };
+    outcome
 }

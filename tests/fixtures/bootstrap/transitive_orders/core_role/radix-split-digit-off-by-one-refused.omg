@@ -1,6 +1,6 @@
 machine main() -> u8 { 42u8 }
 machine bad(acc: u64, byte: u8) -> u64 {
-    match byte < 48u8 || byte > 57u8 {
+    let outcome: u64 = match byte < 48u8 || byte > 57u8 {
         true -> 0u64,
         false -> {
             let digit: u64 = (byte - 48u8) as u64;
@@ -9,5 +9,6 @@ machine bad(acc: u64, byte: u8) -> u64 {
                 false -> acc * 10u64 + digit
             }
         }
-    }
+    };
+    outcome
 }

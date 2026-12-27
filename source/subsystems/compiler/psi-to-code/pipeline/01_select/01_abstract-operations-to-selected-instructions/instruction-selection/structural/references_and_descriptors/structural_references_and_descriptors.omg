@@ -92,8 +92,9 @@ public machine plan_descriptor_table_op(
     entries: u64,
     has_x86_target: bool8
 ) -> DescriptorTablePlan
-    requires entries <= 8192u64 {
-    match has_x86_target {
+    requires entries <= 8192u64
+{
+    let outcome: DescriptorTablePlan = match has_x86_target {
         false ->
             DescriptorTablePlan {
                 valid: false,
@@ -157,7 +158,8 @@ public machine plan_descriptor_table_op(
                         memory_access_count: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_index_extension(
@@ -165,7 +167,7 @@ public machine classify_index_extension(
     bits: u64,
     type_matches_operand: bool8
 ) -> IndexExtensionKind {
-    match !type_matches_operand || bits > 64u64 {
+    let outcome: IndexExtensionKind = match !type_matches_operand || bits > 64u64 {
         true -> IndexExtensionKind::Invalid,
         false ->
             match bits == 64u64 {
@@ -188,7 +190,8 @@ public machine classify_index_extension(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_address_origin(
@@ -201,7 +204,7 @@ public machine classify_address_origin(
     first_scalar_descriptor: bool8
 ) -> AddressOriginKind {
     let root_view: bool8 = is_byte_view || is_element_view;
-    match root_view {
+    let outcome: AddressOriginKind = match root_view {
         true ->
             match slot_count == 0u64 {
                 true -> AddressOriginKind::RootViewNoSlot,
@@ -216,7 +219,8 @@ public machine classify_address_origin(
                 true -> AddressOriginKind::StoragePointerWithSlots,
                 false -> AddressOriginKind::BaseDirect
             }
-    }
+    };
+    outcome
 }
 
 machine validate_pointer_chase_loop(
@@ -226,8 +230,9 @@ machine validate_pointer_chase_loop(
     leaf_index: u64
 ) -> PointerChaseResult
     requires index <= slots.length
-    terminates by slots.length - index {
-    match index >= slots.length {
+    terminates by slots.length - index
+{
+    let outcome: PointerChaseResult = match index >= slots.length {
         true -> PointerChaseResult {
                 valid: true,
                 leaf_index_start: leaf_index,
@@ -239,7 +244,8 @@ machine validate_pointer_chase_loop(
                 true -> PointerChaseResult { valid: false, leaf_index_start: 0u64, load_count: 0u64 },
                 false -> validate_pointer_chase_loop(slots, index + 1u64, total_indices, slots[index].index_end)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_pointer_chase_slots(
@@ -253,7 +259,7 @@ public machine classify_footprint_role(
     index_count: u64,
     written: FootprintWriteKind
 ) -> MemoryAccessRoleKind {
-    match index_count == 0u64 {
+    let outcome: MemoryAccessRoleKind = match index_count == 0u64 {
         true ->
             match written {
                 FootprintWriteKind::None -> MemoryAccessRoleKind::ReadStorage,
@@ -266,7 +272,8 @@ public machine classify_footprint_role(
                 FootprintWriteKind::Scalar -> MemoryAccessRoleKind::WriteIndexedPrimitive,
                 FootprintWriteKind::Structural -> MemoryAccessRoleKind::WriteIndexedStructural
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_descriptor_backing(
@@ -281,8 +288,9 @@ public machine plan_descriptor_backing(
     displacement: u64
 ) -> DescriptorBackingPlan
     requires owned_elements_offset <= 65536u64
-    requires displacement <= 65536u64 {
-    match path_empty && has_completed_view {
+    requires displacement <= 65536u64
+{
+    let outcome: DescriptorBackingPlan = match path_empty && has_completed_view {
         true -> DescriptorBackingPlan {
                 kind: DescriptorBackingKind::CompletedViewFastPath,
                 address_width: 0u64,
@@ -334,13 +342,14 @@ public machine plan_descriptor_backing(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_descriptor_write(
     has_second_word: bool8
 ) -> DescriptorWriteLayout {
-    match has_second_word {
+    transition has_second_word {
         true -> DescriptorWriteLayout { byte_size: 16u64, alignment: 8u64, store_count: 2u64 },
         false -> DescriptorWriteLayout { byte_size: 8u64, alignment: 8u64, store_count: 1u64 }
     }
@@ -368,14 +377,15 @@ public machine validate_borrow_at_operands(
     count_is_unsigned: bool8,
     count_bits: u64
 ) -> bool8 {
-    match has_element_count {
+    let outcome: bool8 = match has_element_count {
         true -> {
             let addr_ok: bool8 = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
             let count_ok: bool8 = !count_is_address && count_is_unsigned && count_bits == 64u64;
             addr_ok && count_ok
         },
         false -> addr_is_address && addr_is_unsigned && addr_bits == 64u64
-    }
+    };
+    outcome
 }
 
 public data DisplacedPointerAction [copy] {
@@ -404,14 +414,15 @@ public machine classify_displaced_pointer_action(
     work_is_empty: bool8,
     has_existing_offset_address: bool8
 ) -> DisplacedPointerAction {
-    match admits_displacement {
+    let outcome: DisplacedPointerAction = match admits_displacement {
         true -> DisplacedPointerAction::AdmitDirect,
         false ->
             match work_is_empty && has_existing_offset_address {
                 true -> DisplacedPointerAction::ReuseBlockOffsetAddress,
                 false -> DisplacedPointerAction::EmitAddressOffset
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural.rs::add_scaled_stride_lazy` and `scale_by_stride_lazy`
@@ -422,7 +433,7 @@ public machine plan_scaled_stride_action(
     work_is_empty: bool8,
     has_existing_scaled_address: bool8
 ) -> ScaledStridePlan {
-    match work_is_empty && has_existing_scaled_address {
+    let outcome: ScaledStridePlan = match work_is_empty && has_existing_scaled_address {
         true -> ScaledStridePlan {
                 action: ScaledStrideAction::ReuseScaledAddress,
                 shift_amount: 0u64
@@ -463,7 +474,8 @@ public machine plan_scaled_stride_action(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine count_trailing_zeros_power_of_two(
         remaining_stride: u64,
@@ -473,14 +485,16 @@ public machine plan_scaled_stride_action(
         requires shift_count <= 64u64
         requires remaining_steps <= 64u64
         requires shift_count + remaining_steps <= 64u64
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps > 0u64 {
             false -> shift_count,
             true ->
                 match remaining_stride <= 1u64 || (remaining_stride & 1u64) != 0u64 {
                     true -> shift_count,
                     false -> count_trailing_zeros_power_of_two(remaining_stride >> 1u64, shift_count + 1u64, remaining_steps - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -6,7 +6,7 @@ machine min_visit_cap(node_len: u64, visited_len: u64) -> u64
         true -> node_len,
         false -> visited_len
     };
-    match bounded <= 100u64 {
+    transition bounded <= 100u64 {
         true -> bounded,
         false -> 102u64
     }

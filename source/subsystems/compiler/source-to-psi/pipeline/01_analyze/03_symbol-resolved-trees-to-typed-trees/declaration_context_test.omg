@@ -28,21 +28,23 @@ machine shrink_test_buf<T [copy]>(
 )
     requires slot.length <= 4294967294u64 && len <= 4294967294u64
     ensures slot.length <= 4294967294u64
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<T>(len) {
+    reaches |vm|::OsPageMemory
+{
+    match |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
             let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
             |dyn|::release::<T>(move old_buf);
         }
-    }
+    };
 
     machine swap_test_buf<E [copy]>(
         dst: @mutable |dyn|::DynamicBuffer<E>,
         replacement: |dyn|::DynamicBuffer<E>
     ) -> |dyn|::DynamicBuffer<E>
         ensures dst.length == replacement.length
-        reaches none {
+        reaches none
+    {
         let prior: |dyn|::DynamicBuffer<E> = move $dst;
         $dst = move replacement;
         move prior
@@ -54,7 +56,8 @@ machine shrink_test_tables_cap(
     expr_cap: u64
 )
     requires expr_cap <= 4294967294u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|expressions|::ExpressionNode>(@mutable tables.expressions.nodes, expr_cap);
     shrink_test_buf::<|expressions|::MatchPattern>(@mutable tables.expressions.patterns, 64u64);
     shrink_test_buf::<|expressions|::StaticMachineArgument>(@mutable tables.expressions.static_arguments, 64u64);
@@ -76,14 +79,16 @@ machine shrink_test_tables_cap(
 machine shrink_test_parameters(
     page: @mutable |machines|::ParameterPage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::StateParameterNode>(@mutable page.items, 128u64);
 }
 
 machine shrink_test_clauses(
     page: @mutable |machines|::ClausePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_buf::<|machines|::OperationalClause>(@mutable page.items, 128u64);
     shrink_test_buf::<|machines|::ProofFact>(@mutable page.facts, 128u64);
 }
@@ -91,7 +96,8 @@ machine shrink_test_clauses(
 machine shrink_test_tables(
     tables: @mutable |trees|::SyntaxTreeTables
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     shrink_test_tables_cap(tables, 128u64);
 }
 
@@ -116,7 +122,8 @@ public trait DeclarationContextTests {
 
 public machine test_type_zero_identity_definition_twins()
     satisfies MathIdentityDefTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "posneg";
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -409,7 +416,8 @@ machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -443,7 +451,8 @@ machine declare(
 
 public machine test_mathematical_identity_preserves_rigid_indices()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -551,7 +560,8 @@ public machine test_mathematical_identity_preserves_rigid_indices()
 
 public machine test_dependent_payload_keeps_its_subject_and_field()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -702,7 +712,8 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
 
 public machine test_member_inherits_const_array_carrier()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -804,7 +815,8 @@ public machine test_member_inherits_const_array_carrier()
 
 public machine test_data_predicate_embeds_only_integer_values()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -906,7 +918,8 @@ public machine test_data_predicate_embeds_only_integer_values()
 
 public machine test_open_values_distinguish_operands_and_operators()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1038,7 +1051,8 @@ public machine test_open_values_distinguish_operands_and_operators()
 // every nested sum has been compared. Each depth outgrows one more table.
 public machine test_deep_values_compare_every_operand()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1086,7 +1100,8 @@ machine check_depth(
     tables: @mutable |trees|::SyntaxTreeTables
 )
     requires depth <= 5000
-    crashes? Trap {
+    crashes? Trap
+{
     tables.text.sources[0].generation = 1;
     // Every pair costs one step, and shared leaves are compared repeatedly.
     tables.expressions.count = 2 * depth + 5;
@@ -1131,14 +1146,15 @@ machine check_depth(
         remaining: u64
     )
         requires remaining <= 5000 && nodes.length > 5004
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 nodes[remaining + 3] = sum(1, (remaining + 5) as u32);
                 nest(nodes, remaining - 1)
             }
-        }
+        };
     }
 
     machine sum(
@@ -1159,7 +1175,8 @@ machine check_depth(
 
 public machine test_empty_requirement_and_stored_fields()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // build_root_operands: empty application with zero member succeeds; non-zero member without application fails closed
     match |expressions|::expression_table_create() {
         |expressions|::ExpressionTableCreateOutcome::Failed -> {
@@ -1203,8 +1220,9 @@ machine fill_80_not_predicate_chain(
     index: u64
 )
     requires nodes.length >= 81u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         true -> {
             nodes[index] = |expressions|::ExpressionNode::Unary {
                 expression: |expressions|::TableUnaryExpression {
@@ -1217,12 +1235,13 @@ machine fill_80_not_predicate_chain(
         false -> {
             nodes[80u64] = |expressions|::ExpressionNode::Boolean { value: true };
         }
-    }
+    };
 }
 
 public machine test_check_predicate_above_64_depth_and_scratch_twins()
     satisfies DeclarationContextTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -1304,7 +1323,8 @@ public machine test_check_predicate_above_64_depth_and_scratch_twins()
 
 public machine test_domain_cast_and_element_policy_rules()
     satisfies DeclarationContextTests::wiring
-    crashes? Trap {
+    crashes? Trap
+{
     check(|casts|::dcq_domain_target_matches_scalar(true, 0u64, 7u64));
     check(!|casts|::dcq_domain_target_matches_scalar(false, 7u64, 8u64));
     check(|casts|::dcq_should_forward_plain_scalar_expected_type(true, true));
@@ -1320,7 +1340,8 @@ public machine test_domain_cast_and_element_policy_rules()
 
 public machine test_live_dependency_extends_typed_symbols()
     satisfies DeclarationContextTests::wiring
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1357,7 +1378,8 @@ public machine test_live_dependency_extends_typed_symbols()
 
 public machine test_const_implementation_literals_and_landings_twins()
     satisfies DeclarationContextTests::wiring
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1431,7 +1453,8 @@ public machine test_const_implementation_literals_and_landings_twins()
     machine run_with_resolved(
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                 crash Trap;
@@ -1456,7 +1479,8 @@ public machine test_const_implementation_literals_and_landings_twins()
         args: |rel|::PageHandleSpan,
         expect_ok: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |types|::typed_syntax_side_table_create() {
             |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                 crash Trap;
@@ -1483,7 +1507,8 @@ public machine test_const_implementation_literals_and_landings_twins()
         tables: @mutable |trees|::SyntaxTreeTables,
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let trait_sym: u32 = declare(resolved, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, "Trait", 0u32);
         let owner_sym: u32 = declare(resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "Foo", 1u32);
         let n_sym: u32 = declare(resolved, |symbols|::KIND_GENERIC_PARAM, owner_sym, "N", 0u32);
@@ -1693,7 +1718,8 @@ public machine test_const_implementation_literals_and_landings_twins()
 
 public machine test_proof_application_and_width_zero_carrier_twins()
     satisfies DeclarationContextTests::wiring
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1773,7 +1799,8 @@ public machine test_proof_application_and_width_zero_carrier_twins()
     machine run_with_resolved(
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                 crash Trap;
@@ -1799,7 +1826,8 @@ public machine test_proof_application_and_width_zero_carrier_twins()
         carrier_kind: u32,
         expect_ok: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |types|::typed_syntax_side_table_create() {
             |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                 crash Trap;
@@ -1839,7 +1867,8 @@ public machine test_proof_application_and_width_zero_carrier_twins()
         carrier_kind: u32,
         expect_ok: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |expressions|::expr_static_arguments_set(
             @mutable tables.expressions,
             0u64,
@@ -1882,7 +1911,8 @@ public machine test_proof_application_and_width_zero_carrier_twins()
         tables: @mutable |trees|::SyntaxTreeTables,
         resolved: @mutable |symbols|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let core_level: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Level", 0u32);
         let core_type: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Type", 1u32);
         let core_strict: u32 = declare(resolved, |symbols|::KIND_MATHEMATICAL_DEFINITION, |symbols|::ROOT_SYMBOL, "Strict", 2u32);

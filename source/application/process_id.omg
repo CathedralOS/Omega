@@ -10,9 +10,10 @@ use {system}/filesystem/filesystem_host.omg as paths;
 public machine current(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let host: u8 = |hosted|::HostTarget::profile();
-    match host == |profile|::PROFILE_LINUX_X64 || host == |profile|::PROFILE_LINUX_ARM64 {
+    transition host == |profile|::PROFILE_LINUX_X64 || host == |profile|::PROFILE_LINUX_ARM64 {
         true -> blocks? read_proc_self(),
         false -> 0u64
     }
@@ -21,7 +22,8 @@ public machine current(
 machine read_proc_self(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     mutable digits: [u8; 16];
     blocks? read_pid("/proc/self", @mutable digits[..])
 
@@ -31,16 +33,18 @@ machine read_proc_self(
     ) -> u64
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        requires |bytes|::no_nul(link) {
+        requires |bytes|::no_nul(link)
+    {
         let capacity: u64 = digits.length;
-        transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
+        let outcome: u64 = match blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, digits, capacity) {
             |fs|::IoResult::Ok { count } ->
                 match count < digits.length {
                     true -> decimal(@digits[..count], 0, 0),
                     false -> 0u64
                 },
             _ -> 0u64
-        }
+        };
+        outcome
     }
 
     machine decimal(
@@ -49,7 +53,8 @@ machine read_proc_self(
         value: u64
     ) -> u64
         requires index <= input.length
-        terminates by input.length - index {
+        terminates by input.length - index
+    {
         transition {
             index == input.length -> value,
             input[index] < 48u8 || input[index] > 57u8 || value > 429496729u64 -> 0u64,

@@ -1,6 +1,6 @@
 const MAX_U64: u64 = 18446744073709551615u64;
 machine bad(raw: u64) -> u8 {
-    match raw {
+    transition raw {
         MAX_U64 + 1u64 -> 1u8,
         _ -> 2u8
     }

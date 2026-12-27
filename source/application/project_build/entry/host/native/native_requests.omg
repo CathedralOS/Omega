@@ -52,7 +52,8 @@ public machine commit(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Result
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let at: u64 = host.native_count;
     let start: u64 = match at == 0 {
         true -> 0,
@@ -61,7 +62,7 @@ public machine commit(
     let call: |requests|::Pending = vm.waiting.call;
     let home: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let site: |tickets|::Site = published.site;
-    transition {
+    let outcome: |tickets|::Result = match {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> |tickets|::Result::Refused,
         call.site.machine_id != site.machine_id || call.site.operation_id != site.operation_id || call.site.boundary_id != site.boundary_id ->
             |tickets|::Result::Refused,
@@ -84,7 +85,7 @@ public machine commit(
             };
             let next: u64 = end_offset(value, start);
             let needed_rows: u64 = at +| 1u64;
-            transition {
+            match {
                 value in Locator::Invalid || next < start || next > pool_bytes.length -> |tickets|::Result::Refused,
                 needed_rows <= at -> |tickets|::Result::Refused,
                 rows.length < needed_rows && !|db|::resize_fill_in_place::<Locator>(rows, needed_rows, Locator::Invalid) -> |tickets|::Result::Refused,
@@ -95,10 +96,10 @@ public machine commit(
                         kind: kind,
                         locator_id: needed_rows
                     };
-                    transition |tickets|::dispatch(host, buffers, owner, site, args) {
+                    match |tickets|::dispatch(host, buffers, owner, site, args) {
                         |tickets|::Result::Unit -> {
                             let rows_mut: @mutable [Locator] = |db|::as_mut_slice::<Locator>(rows);
-                            transition at < rows_mut.length {
+                            match at < rows_mut.length {
                                 false -> |tickets|::Result::Refused,
                                 true -> {
                                     rows_mut[at] = value;
@@ -112,7 +113,8 @@ public machine commit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine end_offset(
@@ -137,22 +139,23 @@ machine read(
     pool_bytes: @mutable |db|::DynamicBuffer<u8>,
     start: u64
 ) -> Locator
-    reaches |os_vm|::OsPageMemory {
-    transition published {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: Locator = match published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length };
             let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
             let end: u64 = start +| budget.total_bytes;
-            transition {
+            match {
                 budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
                 pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
                     let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
-                    transition start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                    match start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
                         true -> Locator::Invalid,
                         false -> {
                             let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes_mut, start);
-                            transition value.status == |decoder|::LOC_OK {
+                            match value.status == |decoder|::LOC_OK {
                                 true -> Locator::Import { value: value },
                                 false -> Locator::Invalid
                             }
@@ -165,12 +168,12 @@ machine read(
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
             let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
             let end: u64 = start +| budget.total_bytes;
-            transition {
+            match {
                 budget.status != |snapshot|::SNAP_OK || end < start || end - start != budget.total_bytes -> Locator::Invalid,
                 pool_bytes.length < end && !|db|::resize_zeroed_in_place::<u8>(pool_bytes, end) -> Locator::Invalid,
                 _ -> {
                     let bytes_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(pool_bytes);
-                    transition start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
+                    match start > bytes_mut.length || budget.total_bytes > bytes_mut.length - start {
                         true -> Locator::Invalid,
                         false -> {
                             let value: |decoder|::DecodedExportLocator = |imports|::read_export(
@@ -183,7 +186,7 @@ machine read(
                                 bytes_mut,
                                 start
                             );
-                            transition value.status == |decoder|::LOC_OK {
+                            match value.status == |decoder|::LOC_OK {
                                 true -> Locator::Export { value: value, end: start +| budget.total_bytes },
                                 false -> Locator::Invalid
                             }
@@ -198,7 +201,8 @@ machine read(
                 _ -> Locator::Invalid
             },
         _ -> Locator::Invalid
-    }
+    };
+    outcome
 }
 
 machine read_import(
@@ -213,14 +217,14 @@ machine read_import(
 ) -> |decoder|::DecodedImportLocator {
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
-    transition {
+    let outcome: |decoder|::DecodedImportLocator = match {
         !active.found || active.case_id == 0 -> invalid,
         _ -> {
             let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, home.type_id, active.case_id);
-            transition selected {
+            match selected {
                 |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
                     let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
-                    transition {
+                    match {
                         field_count != 1 -> invalid,
                         |views|::view_bytes_equal(semantic, label, "DllImport") -> {
                             let path: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_CASE, active.case_id);
@@ -230,7 +234,7 @@ machine read_import(
                         _ -> {
                             let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
                             let cell: |storage|::ScalarLookupResult = number(vm, home, field);
-                            transition {
+                            match {
                                 !cell.found || !|binding|::unsigned(cell.val) -> invalid,
                                 _ -> {
                                     let empty: |decoder|::LocatorSpan = |decoder|::LocatorSpan { .. };
@@ -243,7 +247,8 @@ machine read_import(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine number(
@@ -252,14 +257,14 @@ machine number(
     field: |catalog|::NamedField
 ) -> |storage|::ScalarLookupResult {
     let absent: |storage|::ScalarLookupResult = |storage|::ScalarLookupResult { .. };
-    transition field {
+    let outcome: |storage|::ScalarLookupResult = match field {
         |catalog|::NamedField::Found { value } -> {
-            transition {
+            match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> absent,
                 _ ->
                     match value.field_type {
                         |fields|::FieldType::Scalar { value as scalar } -> {
-                            transition {
+                            match {
                                 scalar.tag != |places|::SCALAR_INTEGER || scalar.sub_tag != |places|::INT_WIRE_UNSIGNED || scalar.width_bits != 64 -> absent,
                                 _ -> {
                                     let member: |storage|::PathKey = |storage|::path_append(
@@ -276,5 +281,6 @@ machine number(
             }
         },
         _ -> absent
-    }
+    };
+    outcome
 }

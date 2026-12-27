@@ -23,7 +23,8 @@ public data PropositionsArenaTestFn = machine(bufs: @mutable PropositionsArenaTe
 
 public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |pa|::pa_rows_create() {
         |pa|::ArenaRowsCreateOutcome::Failed -> {
             crash Trap;
@@ -44,7 +45,7 @@ public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>
                         |pa|::ArenaSharedColumnCreateOutcome::Ok { column as col } -> run_with_graph_and_scratch::<Test>(move rows, move slices, move col)
                     }
             }
-    }
+    };
 
     machine run_with_graph_and_scratch<const Body: PropositionsArenaTestFn>(
         rows: |pa|::ArenaRows,
@@ -52,7 +53,8 @@ public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>
         col: |pa|::ArenaSharedColumn
     )
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         match |pa|::pa_postorder_graph_create() {
             |pa|::PostorderGraphCreateOutcome::Failed -> {
                 |pa|::pa_col_release(move col);
@@ -92,7 +94,7 @@ public machine with_propositions_arena_bufs<const Test: PropositionsArenaTestFn>
                         |pa|::pa_rows_release(move done_rows);
                     }
                 }
-        }
+        };
     }
 }
 
@@ -100,8 +102,9 @@ machine assert_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -114,7 +117,8 @@ public machine test_rows_collisions_body_phase_sharing_and_columns(
 )
     satisfies PropositionsArenaTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pa|::pa_rows_reset(@mutable bufs.rows);
 
     // Force identical hash 0x1234 for two distinct values to verify bucket chaining + exact equality.
@@ -160,7 +164,8 @@ public machine test_slices_interning_and_iterative_postorder(
 )
     satisfies PropositionsArenaTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pa|::pa_slices_reset(@mutable bufs.slices);
 
     let elem_a: [u32; 2] = [7u32, 8u32];
@@ -206,7 +211,8 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
 )
     satisfies PropositionsArenaTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pa|::pa_rows_reset(@mutable bufs.rows);
     |pa|::pa_slices_reset(@mutable bufs.slices);
     |pa|::pa_col_reset(@mutable bufs.col);
@@ -240,15 +246,16 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
         requires index <= limit && limit <= 1000u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 let id: u32 = |pa|::pa_rows_intern(rows, 1000u64 + index);
                 assert_ok(id == index as u32);
                 fill_rows(rows, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine fill_slices(
@@ -259,8 +266,9 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
         requires index <= limit && limit <= 1000u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 let pair: [u32; 2] = [(index * 2u64) as u32, (index * 2u64 + 1u64) as u32];
@@ -268,7 +276,7 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
                 assert_ok(sp.len == 2u32 && (sp.start as u64) == index * 2u64);
                 fill_slices(slices, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine fill_col(
@@ -279,14 +287,15 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
         requires index <= limit && limit <= 1000u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 assert_ok(|pa|::pa_col_push(col, (100u64 + index) as u32));
                 fill_col(col, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine build_chain(
@@ -297,8 +306,9 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
         requires index <= limit && limit <= 1000u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 let has_child: bool8 = index + 1u64 < limit;
@@ -324,6 +334,6 @@ public machine test_dynamic_growth_beyond_legacy_64_row_and_128_elem_caps(
                 ));
                 build_chain(graph, index + 1u64, limit)
             }
-        }
+        };
     }
 }

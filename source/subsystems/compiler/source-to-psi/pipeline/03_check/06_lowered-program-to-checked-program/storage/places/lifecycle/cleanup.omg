@@ -99,8 +99,9 @@ machine paths_overlap_step(
     requires rlen <= segments.length - rstart
     requires offset <= llen
     requires offset <= rlen
-    terminates by llen - offset {
-    match offset < llen && offset < rlen {
+    terminates by llen - offset
+{
+    let outcome: bool8 = match offset < llen && offset < rlen {
         false -> true,
         true -> {
             let ls: PathSeg = segments[lstart + offset];
@@ -112,7 +113,8 @@ machine paths_overlap_step(
                 false -> paths_overlap_step(segments, lstart, llen, rstart, rlen, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine backings_overlap(
@@ -120,7 +122,7 @@ public machine backings_overlap(
     right: BackingPlace,
     segments: @[PathSeg]
 ) -> bool8 {
-    match left.root == right.root {
+    let outcome: bool8 = match left.root == right.root {
         false -> false,
         true ->
             match left.path_start <= segments.length && right.path_start <= segments.length {
@@ -131,7 +133,8 @@ public machine backings_overlap(
                         true -> paths_overlap_step(segments, left.path_start, left.path_len, right.path_start, right.path_len, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // `outer` definitely contains `inner` iff same root, `outer` has no runtime index
@@ -148,8 +151,9 @@ machine definitely_contains_step(
     requires istart <= segments.length
     requires olen <= segments.length - istart
     requires offset <= olen
-    terminates by olen - offset {
-    match offset < olen {
+    terminates by olen - offset
+{
+    let outcome: bool8 = match offset < olen {
         false -> true,
         true -> {
             let os: PathSeg = segments[ostart + offset];
@@ -159,7 +163,8 @@ machine definitely_contains_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine backing_definitely_contains(
@@ -167,7 +172,7 @@ public machine backing_definitely_contains(
     inner: BackingPlace,
     segments: @[PathSeg]
 ) -> bool8 {
-    match outer.root == inner.root && outer.path_len <= inner.path_len {
+    let outcome: bool8 = match outer.root == inner.root && outer.path_len <= inner.path_len {
         false -> false,
         true ->
             match outer.path_start <= segments.length && inner.path_start <= segments.length {
@@ -178,7 +183,8 @@ public machine backing_definitely_contains(
                         true -> definitely_contains_step(segments, outer.path_start, outer.path_len, inner.path_start, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `cleanup.rs::cleanup_write_ends`.
@@ -188,7 +194,7 @@ public machine cleanup_write_ends(
     written: BackingPlace,
     segments: @[PathSeg]
 ) -> bool8 {
-    match asked == ASKED_CONTENTS {
+    let outcome: bool8 = match asked == ASKED_CONTENTS {
         true -> true,
         false ->
             match asked == ASKED_CASE {
@@ -199,7 +205,8 @@ public machine cleanup_write_ends(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -217,8 +224,9 @@ machine cleanup_untouched_step(
 ) -> bool8
     requires write_count <= writes.length
     requires index <= write_count
-    terminates by write_count - index {
-    match index < write_count {
+    terminates by write_count - index
+{
+    let outcome: bool8 = match index < write_count {
         false -> true,
         true -> {
             let writer: CleanupWriteRow = writes[index];
@@ -228,7 +236,8 @@ machine cleanup_untouched_step(
                 false -> cleanup_untouched_step(writes, write_count, index + 1u64, watched, edge, ordinal, segments)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cleanup_untouched(
@@ -239,7 +248,8 @@ public machine cleanup_untouched(
     ordinal: u64,
     segments: @[PathSeg]
 ) -> bool8
-    requires write_count <= writes.length {
+    requires write_count <= writes.length
+{
     cleanup_untouched_step(writes, write_count, 0u64, watched, edge, ordinal, segments)
 }
 
@@ -255,8 +265,9 @@ machine cleanup_at_point_step(
 ) -> u64
     requires write_count <= writes.length
     requires index <= write_count
-    terminates by write_count - index {
-    match index < write_count {
+    terminates by write_count - index
+{
+    let outcome: u64 = match index < write_count {
         false ->
             match changed {
                 false -> REACHED_NONE,
@@ -296,7 +307,8 @@ machine cleanup_at_point_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cleanup_at_point(
@@ -308,9 +320,10 @@ public machine cleanup_at_point(
     point: CleanupPoint,
     segments: @[PathSeg]
 ) -> u64
-    requires write_count <= writes.length {
+    requires write_count <= writes.length
+{
     let is_cleanup_point: bool8 = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
-    match write_count > 0u64 && is_cleanup_point && point.block_id == block_id {
+    transition write_count > 0u64 && is_cleanup_point && point.block_id == block_id {
         false -> REACHED_NONE,
         true -> cleanup_at_point_step(writes, write_count, 0u64, asked, watched, point, segments, false)
     }
@@ -330,8 +343,9 @@ machine edge_targets_block_idx(
     requires edge_count <= edges.length
     requires index <= edge_count
     ensures result <= edge_count
-    terminates by edge_count - index {
-    match index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: u64 = match index < edge_count {
         false -> edge_count,
         true -> {
             let edge_entry: SuccessorEdgeRow = edges[index];
@@ -340,7 +354,8 @@ machine edge_targets_block_idx(
                 false -> edge_targets_block_idx(edges, edge_count, index + 1u64, edge_id, target_block)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_bool_slice(
@@ -350,14 +365,16 @@ machine zero_bool_slice(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             buffer[index] = false;
             zero_bool_slice(buffer, count, index + 1u64)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine mark_matching_target_edges(
@@ -371,8 +388,9 @@ machine mark_matching_target_edges(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires index <= edge_count
-    terminates by edge_count - index {
-    match index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: u64 = match index < edge_count {
         false -> index,
         true -> {
             let edge_entry: SuccessorEdgeRow = edges[index];
@@ -385,7 +403,8 @@ machine mark_matching_target_edges(
             };
             mark_matching_target_edges(edges, edge_count, index + 1u64, edge_id, target_block, restored)
         }
-    }
+    };
+    outcome
 }
 
 machine all_target_edges_restored(
@@ -399,8 +418,9 @@ machine all_target_edges_restored(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires index <= edge_count
-    terminates by edge_count - index {
-    match index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index < edge_count {
         false -> saw_any,
         true -> {
             let edge: SuccessorEdgeRow = edges[index];
@@ -413,7 +433,8 @@ machine all_target_edges_restored(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_arrival_step(
@@ -433,8 +454,9 @@ machine cleanup_arrival_step(
     requires index <= write_count
     requires edge_count <= edges.length
     requires edge_count <= restored.length
-    terminates by write_count - index {
-    match index < write_count {
+    terminates by write_count - index
+{
+    let outcome: u64 = match index < write_count {
         false ->
             match asked == ASKED_WINDOW {
                 true ->
@@ -520,7 +542,8 @@ machine cleanup_arrival_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cleanup_arrival(
@@ -536,8 +559,9 @@ public machine cleanup_arrival(
 ) -> u64
     requires write_count <= writes.length
     requires edge_count <= edges.length
-    requires edge_count <= restored_scratch.length {
-    match write_count == 0u64 || edge_count == 0u64 {
+    requires edge_count <= restored_scratch.length
+{
+    let outcome: u64 = match write_count == 0u64 || edge_count == 0u64 {
         true -> REACHED_NONE,
         false -> {
             let _z: u64 = match asked == ASKED_WINDOW {
@@ -546,7 +570,8 @@ public machine cleanup_arrival(
             };
             cleanup_arrival_step(writes, write_count, 0u64, asked, watched, edges, edge_count, target_block, segments, restored_scratch, false)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -581,8 +606,9 @@ public machine validate_owned_cleanup_invocation(
     cleanup_machine_id: u64
 ) -> CleanupCatalogCheck
     requires type_count <= types.length
-    requires machine_count <= machines.length {
-    match structural_type_id > 0u64 && structural_type_id - 1u64 < type_count {
+    requires machine_count <= machines.length
+{
+    let outcome: CleanupCatalogCheck = match structural_type_id > 0u64 && structural_type_id - 1u64 < type_count {
         false -> CleanupCatalogCheck {
                 error_code: CAT_ERR_MISSING_TYPE,
                 requires_clause_count: 0u64
@@ -630,7 +656,8 @@ public machine validate_owned_cleanup_invocation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -655,8 +682,9 @@ machine lower_bound_edge_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -678,7 +706,8 @@ machine lower_bound_edge_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_edge_step(
@@ -692,8 +721,9 @@ machine upper_bound_edge_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -715,7 +745,8 @@ machine upper_bound_edge_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ordinal_bound_step(
@@ -730,8 +761,9 @@ machine ordinal_bound_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -757,7 +789,8 @@ machine ordinal_bound_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `places.rs::cleanup_writes_for_edge` over writes sorted by `(edge, action_ordinal)`.
@@ -766,7 +799,8 @@ public machine cleanup_write_span_for_edge(
     write_count: u64,
     edge: u64
 ) -> CleanupWriteSpan
-    requires write_count <= writes.length {
+    requires write_count <= writes.length
+{
     let start_pos: u64 = lower_bound_edge_step(writes, edge, 0u64, write_count, write_count);
     let end_pos: u64 = upper_bound_edge_step(writes, edge, start_pos, write_count, write_count - start_pos);
     CleanupWriteSpan { start_index: start_pos, end_index: end_pos }
@@ -780,9 +814,10 @@ public machine cleanup_write_span_on_edge_up_to(
     action_ordinal: u64,
     inclusive: bool8
 ) -> CleanupWriteSpan
-    requires write_count <= writes.length {
+    requires write_count <= writes.length
+{
     let edge_span: CleanupWriteSpan = cleanup_write_span_for_edge(writes, write_count, edge);
-    match edge_span.start_index <= edge_span.end_index && edge_span.end_index <= writes.length {
+    let outcome: CleanupWriteSpan = match edge_span.start_index <= edge_span.end_index && edge_span.end_index <= writes.length {
         false -> CleanupWriteSpan { start_index: 0u64, end_index: 0u64 },
         true -> {
             let end_pos: u64 = ordinal_bound_step(
@@ -795,7 +830,8 @@ public machine cleanup_write_span_on_edge_up_to(
             );
             CleanupWriteSpan { start_index: edge_span.start_index, end_index: end_pos }
         }
-    }
+    };
+    outcome
 }
 
 data EdgeArrivalEval [copy] {
@@ -814,8 +850,9 @@ machine eval_edge_writes_span(
 ) -> EdgeArrivalEval
     requires end_index <= writes.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    match cursor < end_index {
+    terminates by end_index - cursor
+{
+    let outcome: EdgeArrivalEval = match cursor < end_index {
         false -> EdgeArrivalEval { unestablished: false, ended: ended_so_far },
         true -> {
             let writer: CleanupWriteRow = writes[cursor];
@@ -834,7 +871,8 @@ machine eval_edge_writes_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors zero-scratch `cleanup.rs::cleanup_arrival` using O(log W) edge-sorted slicing.
@@ -849,7 +887,8 @@ public machine cleanup_arrival_indexed(
     segments: @[PathSeg]
 ) -> u64
     requires write_count <= writes.length
-    requires edge_count <= edges.length {
+    requires edge_count <= edges.length
+{
     eval_target_edges(writes, write_count, asked, watched, edges, edge_count, 0u64, target_block, segments, false, false, true)
 
     machine eval_target_edges(
@@ -869,8 +908,9 @@ public machine cleanup_arrival_indexed(
         requires write_count <= writes.length
         requires edge_count <= edges.length
         requires edge_index <= edge_count
-        terminates by edge_count - edge_index {
-        match edge_index < edge_count {
+        terminates by edge_count - edge_index
+    {
+        let selected_outcome: u64 = match edge_index < edge_count {
             false ->
                 match !saw_target_edge {
                     true -> REACHED_NONE,
@@ -933,7 +973,8 @@ public machine cleanup_arrival_indexed(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -981,16 +1022,17 @@ public machine build_recast_use_csr(
     requires pair_count <= pairs.length
     requires recast_count < offsets_out.length
     requires write_scratch.length >= recast_count
-    ensures result.total_points <= points_out.length {
-    transition pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
+    ensures result.total_points <= points_out.length
+{
+    let outcome: RecastUseCsrOutcome = match pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
         false -> {
             let begin_status: |csr|::CsrStatus = |csr|::csr_begin_count(recast_count as u32, offsets_out);
-            transition begin_status.code != |csr|::CSR_OK {
+            match begin_status.code != |csr|::CSR_OK {
                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                 false -> {
                     let counted_ok: bool8 = count_pass(recast_count, pairs, pair_count, offsets_out, 0u64);
-                    transition !counted_ok {
+                    match !counted_ok {
                         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                         false -> {
                             mutable csr_header: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
@@ -1001,7 +1043,7 @@ public machine build_recast_use_csr(
                                 pair_count,
                                 @mutable csr_header
                             );
-                            transition fill_status.code != |csr|::CSR_OK {
+                            match fill_status.code != |csr|::CSR_OK {
                                 true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
                                 false -> {
                                     scatter_pass(recast_count, pairs, pair_count, write_scratch, points_out, 0u64);
@@ -1015,7 +1057,8 @@ public machine build_recast_use_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_pass(
         recast_count: u64,
@@ -1026,17 +1069,19 @@ public machine build_recast_use_csr(
     ) -> bool8
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
         requires recast_count <= 4294967295u64 && recast_count < offsets.length && index <= pair_count
-        terminates by pair_count - index {
-        transition index < pair_count {
+        terminates by pair_count - index
+    {
+        let outcome: bool8 = match index < pair_count {
             false -> true,
             true -> {
                 let status: |csr|::CsrStatus = |csr|::csr_count(recast_count as u32, offsets, pairs[index].recast_index);
-                transition status.code == |csr|::CSR_OK {
+                match status.code == |csr|::CSR_OK {
                     false -> false,
                     true -> count_pass(recast_count, pairs, pair_count, offsets, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scatter_one(
@@ -1045,12 +1090,13 @@ public machine build_recast_use_csr(
         write: @mutable [u32],
         points: @mutable [RecastLocation]
     )
-        requires write.length >= recast_count {
+        requires write.length >= recast_count
+    {
         let slot: u64 = pair.recast_index as u64;
-        transition slot < recast_count {
+        match slot < recast_count {
             true -> {
                 let position: u64 = write [slot] as u64;
-                transition position < points.length {
+                match position < points.length {
                     true -> {
                         points[position] = pair.location;
                         write [slot] = write [slot] +| 1u32;
@@ -1059,7 +1105,7 @@ public machine build_recast_use_csr(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine scatter_pass(
@@ -1071,14 +1117,15 @@ public machine build_recast_use_csr(
         index: u64
     )
         requires pair_count <= pairs.length && write.length >= recast_count && index <= pair_count
-        terminates by pair_count - index {
-        transition index < pair_count {
+        terminates by pair_count - index
+    {
+        match index < pair_count {
             true -> {
                 scatter_one(recast_count, pairs[index], write, points);
                 scatter_pass(recast_count, pairs, pair_count, write, points, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine bucket_is_nondecreasing(
@@ -1086,15 +1133,17 @@ public machine build_recast_use_csr(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: bool8 = match index < slice.length {
             false -> true,
             true ->
                 match recast_location_lt(slice[index], slice[index - 1u64]) {
                     true -> false,
                     false -> bucket_is_nondecreasing(slice, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down_loc(
@@ -1103,9 +1152,10 @@ public machine build_recast_use_csr(
         end: u64
     )
         requires end <= slice.length && root < end
-        terminates by end - root {
+        terminates by end - root
+    {
         let remaining_after_root: u64 = (end - root) - 1u64;
-        transition root < remaining_after_root {
+        match root < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root;
@@ -1134,7 +1184,7 @@ public machine build_recast_use_csr(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine heapify_loc(
@@ -1142,15 +1192,16 @@ public machine build_recast_use_csr(
         remaining: u64
     )
         requires remaining <= slice.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let root: u64 = remaining - 1u64;
                 sift_down_loc(slice, root, slice.length);
                 heapify_loc(slice, root)
             }
-        }
+        };
     }
 
     machine drain_loc(
@@ -1158,8 +1209,9 @@ public machine build_recast_use_csr(
         end: u64
     )
         requires end <= slice.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = end - 1u64;
@@ -1169,7 +1221,7 @@ public machine build_recast_use_csr(
                 sift_down_loc(slice, 0u64, last);
                 drain_loc(slice, last)
             }
-        }
+        };
     }
 
     machine sort_bucket_loc(
@@ -1185,7 +1237,7 @@ public machine build_recast_use_csr(
                         drain_loc(slice, slice.length);
                     }
                 }
-        }
+        };
     }
 
     machine dedup_sorted_bucket(
@@ -1197,8 +1249,9 @@ public machine build_recast_use_csr(
     ) -> u64
         requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
         ensures result <= orig_end
-        terminates by orig_end - read_pos {
-        transition read_pos < orig_end {
+        terminates by orig_end - read_pos
+    {
+        let outcome: u64 = match read_pos < orig_end {
             false -> write_pos,
             true -> {
                 let item: RecastLocation = points[read_pos];
@@ -1211,7 +1264,8 @@ public machine build_recast_use_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compact_one_bucket(
@@ -1222,7 +1276,8 @@ public machine build_recast_use_csr(
         orig_end: u64
     ) -> u64
         requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
-        ensures result <= orig_end {
+        ensures result <= orig_end
+    {
         sort_bucket_loc(@mutable points[read_pos..orig_end]);
         dedup_sorted_bucket(points, bucket_start, write_pos, read_pos, orig_end)
     }
@@ -1241,13 +1296,14 @@ public machine build_recast_use_csr(
         requires slot <= recast_count
         requires write_pos <= prev_end && prev_end <= point_limit
         ensures result <= point_limit
-        terminates by recast_count - slot {
-        transition slot < recast_count {
+        terminates by recast_count - slot
+    {
+        let outcome: u64 = match slot < recast_count {
             false -> write_pos,
             true -> {
                 let orig_end: u64 = offsets[slot + 1u64] as u64;
                 offsets[slot] = write_pos as u32;
-                transition prev_end <= orig_end && orig_end <= point_limit {
+                match prev_end <= orig_end && orig_end <= point_limit {
                     false -> write_pos,
                     true -> {
                         let next_write: u64 = compact_one_bucket(points, write_pos, write_pos, prev_end, orig_end);
@@ -1255,6 +1311,7 @@ public machine build_recast_use_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

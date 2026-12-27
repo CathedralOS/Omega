@@ -51,7 +51,7 @@ public machine call_target_callable(
 public machine call_target_machine_id(
     target: AbstractCallTarget
 ) -> |cb|::OptU64 {
-    match target.kind == CALL_TARGET_MACHINE {
+    transition target.kind == CALL_TARGET_MACHINE {
         true -> |cb|::OptU64 { some: true, value: target.machine_id },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -60,7 +60,7 @@ public machine call_target_machine_id(
 public machine call_target_selector(
     target: AbstractCallTarget
 ) -> |cb|::OptU64 {
-    match target.kind == CALL_TARGET_CALLABLE {
+    transition target.kind == CALL_TARGET_CALLABLE {
         true -> |cb|::OptU64 { some: true, value: target.callee },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -69,7 +69,7 @@ public machine call_target_selector(
 public machine call_target_operand_type(
     target: AbstractCallTarget
 ) -> OptScalarTypeDesc {
-    match target.kind == CALL_TARGET_CALLABLE {
+    transition target.kind == CALL_TARGET_CALLABLE {
         true ->
             OptScalarTypeDesc {
                 some: true,
@@ -101,7 +101,7 @@ public machine call_target_canonical_bytes(
     target: AbstractCallTarget,
     out: @mutable [u8]
 ) -> CanonicalBytesResult {
-    match target.kind {
+    let outcome: CanonicalBytesResult = match target.kind {
         0u8 ->
             match out.length < 9u64 {
                 true -> CanonicalBytesResult { ok: false, len: 0u64 },
@@ -122,5 +122,6 @@ public machine call_target_canonical_bytes(
                 }
             },
         _ -> CanonicalBytesResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }

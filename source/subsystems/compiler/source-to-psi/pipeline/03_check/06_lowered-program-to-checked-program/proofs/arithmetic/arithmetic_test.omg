@@ -16,8 +16,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -80,7 +81,8 @@ machine mk_bin(
 
 public machine test_width_power_endpoints_and_monotonicity()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsigned u<N> upper = 2^N - 1; from N >= 1, 2 <= 2^N so 1 <= 2^N - 1 holds.
     let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
     let one: |wd|::WidthLinearBound = |wd|::literal_width_bound(1i64);
@@ -121,7 +123,8 @@ public machine test_width_power_endpoints_and_monotonicity()
 
 public machine test_offset_isolation_from_sums_and_differences()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|wd|::WidthTermNode; 32];
     mutable off_stack: [|wd|::FindOffsetFrame; 32];
     mutable off_steps: [|wd|::OffsetStep; 32];
@@ -203,12 +206,13 @@ public machine test_offset_isolation_from_sums_and_differences()
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_bitwise_prefix_and_chain_operands()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact spec example from `ranges.rs`: 112 <= raw <= 127 gives 48 <= raw & 63 <= 63.
     let and_r: |rg|::UnsignedRange = |rg|::bitwise_and_within_prefix(112u64, 127u64, 63u64);
     assert_true(and_r.valid);
@@ -233,7 +237,8 @@ public machine test_bitwise_prefix_and_chain_operands()
 
 public machine test_quotient_remainder_and_multiple_divisibility()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Remainder within dividend: positive dividend [5, 20] with divisor >= 1 -> [0, 20].
     let rem_pos: |rg|::SignedRange = |rg|::remainder_within_dividend_bounds(5i64, 20i64, 1i64, 10i64);
     assert_true(rem_pos.valid && rem_pos.low == 0i64 && rem_pos.high == 20i64);
@@ -267,7 +272,8 @@ public machine test_quotient_remainder_and_multiple_divisibility()
 
 public machine test_widths_fail_closed_on_unknown_tags()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unknown direction tag (> DIR_LOWER) must return ok: false for both unsigned and signed carriers.
     assert_true(!|wd|::carrier_endpoint_bound(false, 10u64, 99u8).ok);
     assert_true(!|wd|::carrier_endpoint_bound(true, 10u64, 99u8).ok);
@@ -286,7 +292,8 @@ public machine test_widths_fail_closed_on_unknown_tags()
 
 public machine test_wired_all_arithmetic_entrypoints()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero: |bi|::ExactInteger = |entry|::arithmetic_exact_zero();
     assert_true(|entry|::arithmetic_exact_is_zero(zero));
     assert_true(|entry|::arithmetic_carrier_is_computational(|lin|::CARRIER_UNSIGNED_COMPUTATIONAL));
@@ -299,14 +306,15 @@ machine dirty_bool_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = true;
             dirty_bool_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_add_chain_loop(
@@ -316,14 +324,15 @@ machine fill_add_chain_loop(
     rhs_lit: u64
 )
     requires end_idx <= nodes.length && index >= 2u64 && index <= end_idx
-    terminates by end_idx - index {
-    transition index < end_idx {
+    terminates by end_idx - index
+{
+    match index < end_idx {
         false -> {},
         true -> {
             nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, rhs_lit);
             fill_add_chain_loop(nodes, index + 1u64, end_idx, rhs_lit)
         }
-    }
+    };
 }
 
 machine fill_diamond_dag_loop(
@@ -332,19 +341,21 @@ machine fill_diamond_dag_loop(
     end_idx: u64
 )
     requires end_idx <= nodes.length && index >= 1u64 && index <= end_idx
-    terminates by end_idx - index {
-    transition index < end_idx {
+    terminates by end_idx - index
+{
+    match index < end_idx {
         false -> {},
         true -> {
             nodes[index] = mk_bin(|wd|::WT_ADD, index - 1u64, index - 1u64);
             fill_diamond_dag_loop(nodes, index + 1u64, end_idx)
         }
-    }
+    };
 }
 
 public machine test_unbounded_widths_and_exact_pow2_and_deep_offset_dag()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exact 2^exp lower bound for 16-bit widths (previously clamped to 32 for exp 9..30).
     let u_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(false, 10u64, |wd|::DIR_UPPER);
     let i_max: |wd|::WidthLinearBound = |wd|::carrier_endpoint_bound(true, 10u64, |wd|::DIR_UPPER);
@@ -458,19 +469,21 @@ machine fill_u8_loop(
     fill_value: u8
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = fill_value;
             fill_u8_loop(buffer, index + 1u64, fill_value)
         }
-    }
+    };
 }
 
 public machine test_wrapping_guard_chain_stays_direct_and_linear()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive (#22942): wrapping ops force GUARD_PROOF_MODE_DIRECT_ONLY (zero case-splitting).
     assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_ADD) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
     assert_true(|rg|::affine_wrapping_guard_mode(|rg|::OP_WRAP_SUB) == |rg|::GUARD_PROOF_MODE_DIRECT_ONLY);
@@ -537,7 +550,8 @@ machine mrz_bin(
 
 public machine test_math_remainder_zero_alignment_congruence_and_refusals()
     satisfies ArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Math terms:
     //  0: lit(0)
     //  1: lit(8)

@@ -78,8 +78,9 @@ machine partition_point_loop(
     requires lo <= hi
     requires hi <= entries.length
     ensures result <= entries.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let half: u64 = (hi - lo) / 2u64;
@@ -97,7 +98,8 @@ machine partition_point_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entries_sorted_by_instruction_id_loop(
@@ -105,15 +107,17 @@ machine entries_sorted_by_instruction_id_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index >= entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index >= entries.length {
         true -> true,
         false ->
             match index == 0u64 || entries[index - 1u64].instruction_id <= entries[index].instruction_id {
                 true -> entries_sorted_by_instruction_id_loop(entries, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine entries_sorted_by_instruction_id(
@@ -126,7 +130,7 @@ public machine lookup_unique_instruction(
     sorted_entries: @[InstructionSpanEntry],
     instruction_id: u64
 ) -> LookupResult {
-    match entries_sorted_by_instruction_id(sorted_entries) {
+    let outcome: LookupResult = match entries_sorted_by_instruction_id(sorted_entries) {
         false -> LookupResult {
                 status: ERR_UNSORTED,
                 row_index: 0u64,
@@ -177,7 +181,8 @@ public machine lookup_unique_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine gather_extents_loop(
@@ -191,8 +196,9 @@ machine gather_extents_loop(
 ) -> GatherStatus
     requires index <= extent_ids.length
     requires extent_ids.length <= out_spans.length
-    terminates by extent_ids.length - index {
-    match index >= extent_ids.length {
+    terminates by extent_ids.length - index
+{
+    let outcome: GatherStatus = match index >= extent_ids.length {
         true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
             let hit: LookupResult = lookup_unique_instruction(sorted_entries, extent_ids[index]);
@@ -216,7 +222,8 @@ machine gather_extents_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine byte_span_lt(
@@ -232,7 +239,8 @@ machine sift_down_spans(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -259,7 +267,7 @@ machine sift_down_spans(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_spans_heap(
@@ -268,7 +276,8 @@ machine build_spans_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -276,7 +285,7 @@ machine build_spans_heap(
             sift_down_spans(rows, root_index, row_count);
             build_spans_heap(rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_spans_heap(
@@ -284,7 +293,8 @@ machine drain_spans_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -295,21 +305,22 @@ machine drain_spans_heap(
             sift_down_spans(rows, 0u64, last_index);
             drain_spans_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_spans_heapsort(
     rows: @mutable [ByteSpan],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_spans_heap(rows, row_count / 2u64, row_count);
             drain_spans_heap(rows, row_count)
         }
-    }
+    };
 }
 
 machine check_monotone_spans_loop(
@@ -320,8 +331,9 @@ machine check_monotone_spans_loop(
 ) -> BoundCheck
     requires count <= rows.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: BoundCheck = match index >= count {
         true -> BoundCheck { status: STATUS_OK, end_offset: cur_end },
         false -> {
             let row: ByteSpan = rows[index];
@@ -334,7 +346,8 @@ machine check_monotone_spans_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine gather_transfers_loop(
@@ -347,8 +360,9 @@ machine gather_transfers_loop(
 ) -> GatherStatus
     requires index <= transfer_ids.length
     requires transfer_ids.length <= out_transfers.length
-    terminates by transfer_ids.length - index {
-    match index >= transfer_ids.length {
+    terminates by transfer_ids.length - index
+{
+    let outcome: GatherStatus = match index >= transfer_ids.length {
         true -> GatherStatus { status: STATUS_OK, sorted: sorted },
         false -> {
             let hit: LookupResult = lookup_unique_instruction(sorted_entries, transfer_ids[index]);
@@ -365,7 +379,8 @@ machine gather_transfers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_transfers(
@@ -374,7 +389,8 @@ machine sift_down_transfers(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -401,7 +417,7 @@ machine sift_down_transfers(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_transfers_heap(
@@ -410,7 +426,8 @@ machine build_transfers_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -418,7 +435,7 @@ machine build_transfers_heap(
             sift_down_transfers(rows, root_index, row_count);
             build_transfers_heap(rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_transfers_heap(
@@ -426,7 +443,8 @@ machine drain_transfers_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -437,21 +455,22 @@ machine drain_transfers_heap(
             sift_down_transfers(rows, 0u64, last_index);
             drain_transfers_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_transfers_heapsort(
     rows: @mutable [TransferRow],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_transfers_heap(rows, row_count / 2u64, row_count);
             drain_transfers_heap(rows, row_count)
         }
-    }
+    };
 }
 
 machine check_transfers_loop(
@@ -465,8 +484,9 @@ machine check_transfers_loop(
 ) -> TransferCheck
     requires count <= rows.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: TransferCheck = match index >= count {
         true -> TransferCheck {
                 status: STATUS_OK,
                 has_first: has_prev,
@@ -500,7 +520,8 @@ machine check_transfers_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_copy_argument_extent(
@@ -510,7 +531,7 @@ public machine compute_copy_argument_extent(
     scratch_extents: @mutable [ByteSpan],
     scratch_transfers: @mutable [TransferRow]
 ) -> ExtentResult {
-    match extent_ids.length == 0u64 {
+    let outcome: ExtentResult = match extent_ids.length == 0u64 {
         true -> ExtentResult {
                 status: ERR_INVALID_COPY,
                 start_offset: 0u64,
@@ -600,7 +621,8 @@ public machine compute_copy_argument_extent(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine next_data_reloc_loop(
@@ -609,15 +631,17 @@ machine next_data_reloc_loop(
 ) -> u64
     requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index >= rows.length {
         true -> rows.length,
         false ->
             match rows[index].is_data_section {
                 true -> index,
                 false -> next_data_reloc_loop(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine data_reloc_eq(
@@ -636,10 +660,11 @@ machine compare_data_relocs_loop(
 ) -> bool8
     requires exp_idx <= expected.length
     requires act_idx <= actual.length
-    terminates by expected.length - exp_idx {
+    terminates by expected.length - exp_idx
+{
     let next_exp: u64 = next_data_reloc_loop(expected, exp_idx);
     let next_act: u64 = next_data_reloc_loop(actual, act_idx);
-    match next_exp >= expected.length {
+    let outcome: bool8 = match next_exp >= expected.length {
         true -> next_act >= actual.length,
         false ->
             match next_act >= actual.length {
@@ -654,7 +679,8 @@ machine compare_data_relocs_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_streaming_data_relocations(
@@ -688,8 +714,9 @@ machine site_lower_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -711,7 +738,8 @@ machine site_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site_upper_bound(
@@ -725,8 +753,9 @@ machine site_upper_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -748,7 +777,8 @@ machine site_upper_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine row_index_lower_bound(
@@ -762,8 +792,9 @@ machine row_index_lower_bound(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -785,7 +816,8 @@ machine row_index_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site_entry_le(
@@ -800,15 +832,17 @@ machine site_entries_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index >= entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index >= entries.length {
         true -> true,
         false ->
             match index == 0u64 || site_entry_le(entries[index - 1u64], entries[index]) {
                 true -> site_entries_sorted_loop(entries, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_attribution_site_with_hint(
@@ -817,7 +851,7 @@ public machine lookup_attribution_site_with_hint(
     row_hint: u64,
     target_site: u64
 ) -> SiteLookupResult {
-    match site_entries_sorted_loop(sorted_entries, 0u64) {
+    let outcome: SiteLookupResult = match site_entries_sorted_loop(sorted_entries, 0u64) {
         false -> SiteLookupResult { found: false, row_index: 0u64 },
         true ->
             match row_hint < raw_row_sites.length && raw_row_sites[row_hint] == target_site {
@@ -842,5 +876,6 @@ public machine lookup_attribution_site_with_hint(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

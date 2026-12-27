@@ -6,11 +6,13 @@ machine candidate_index_entry_less(
     left_entry: |demanded|::CandidateIndexEntry,
     right_entry: |demanded|::CandidateIndexEntry
 ) -> bool8
-    reaches none {
-    match !|reflection|::symbol_key_equal(left_entry.symbol, right_entry.symbol) {
+    reaches none
+{
+    let outcome: bool8 = match !|reflection|::symbol_key_equal(left_entry.symbol, right_entry.symbol) {
         true -> |reflection|::symbol_key_less(left_entry.symbol, right_entry.symbol),
         false -> left_entry.candidate_position < right_entry.candidate_position
-    }
+    };
+    outcome
 }
 
 machine sift_down_candidate_index(
@@ -20,9 +22,10 @@ machine sift_down_candidate_index(
 )
     reaches none
     requires heap_size <= candidate_index.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -37,10 +40,7 @@ machine sift_down_candidate_index(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && candidate_index_entry_less(
-                    candidate_index[root_index],
-                    candidate_index[largest_child]
-                ) {
+            match heap_size - largest_child < heap_size - root_index && candidate_index_entry_less(candidate_index[root_index], candidate_index[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: |demanded|::CandidateIndexEntry = candidate_index[root_index];
@@ -50,7 +50,7 @@ machine sift_down_candidate_index(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_candidate_index_heap(
@@ -60,7 +60,8 @@ machine build_candidate_index_heap(
 )
     reaches none
     requires entry_count <= candidate_index.length && remaining_roots <= entry_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -68,7 +69,7 @@ machine build_candidate_index_heap(
             sift_down_candidate_index(candidate_index, root_index, entry_count);
             build_candidate_index_heap(candidate_index, root_index, entry_count)
         }
-    }
+    };
 }
 
 machine drain_candidate_index_heap(
@@ -77,7 +78,8 @@ machine drain_candidate_index_heap(
 )
     reaches none
     requires heap_size <= candidate_index.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -88,7 +90,7 @@ machine drain_candidate_index_heap(
             sift_down_candidate_index(candidate_index, 0u64, last_index);
             drain_candidate_index_heap(candidate_index, last_index)
         }
-    }
+    };
 }
 
 machine sort_candidate_index_heapsort(
@@ -96,14 +98,15 @@ machine sort_candidate_index_heapsort(
     entry_count: u64
 )
     reaches none
-    requires entry_count <= candidate_index.length {
+    requires entry_count <= candidate_index.length
+{
     match entry_count <= 1u64 {
         true -> {},
         false -> {
             build_candidate_index_heap(candidate_index, entry_count / 2u64, entry_count);
             drain_candidate_index_heap(candidate_index, entry_count)
         }
-    }
+    };
 }
 
 machine lower_bound_candidate_index_loop(
@@ -116,8 +119,9 @@ machine lower_bound_candidate_index_loop(
     reaches none
     requires high_index <= candidate_index.length && low_index <= high_index
     ensures result <= high_index
-    terminates by remaining_steps {
-    transition low_index < high_index && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match low_index < high_index && remaining_steps > 0u64 {
         false -> low_index,
         true -> {
             let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -130,7 +134,8 @@ machine lower_bound_candidate_index_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `DomainDemandCollector::new` candidate admission from `live_root_domain_handles`.
@@ -142,15 +147,17 @@ machine find_domain_entry_by_handle_loop(
     reaches none
     requires entry_index <= domain_arena.length
     ensures result <= domain_arena.length
-    terminates by domain_arena.length - entry_index {
-    transition entry_index < domain_arena.length {
+    terminates by domain_arena.length - entry_index
+{
+    let outcome: u64 = match entry_index < domain_arena.length {
         false -> domain_arena.length,
         true ->
             match domain_arena[entry_index].handle_index == target_handle {
                 true -> entry_index,
                 false -> find_domain_entry_by_handle_loop(domain_arena, target_handle, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_live_domain_by_symbol_loop(
@@ -162,8 +169,9 @@ machine find_live_domain_by_symbol_loop(
     reaches none
     requires root_index <= live_root_domain_handles.length
     ensures result <= domain_arena.length
-    terminates by live_root_domain_handles.length - root_index {
-    transition root_index < live_root_domain_handles.length {
+    terminates by live_root_domain_handles.length - root_index
+{
+    let outcome: u64 = match root_index < live_root_domain_handles.length {
         false -> domain_arena.length,
         true -> {
             let entry_index: u64 = find_domain_entry_by_handle_loop(domain_arena, live_root_domain_handles[root_index], 0u64);
@@ -172,7 +180,8 @@ machine find_live_domain_by_symbol_loop(
                 false -> find_live_domain_by_symbol_loop(domain_arena, live_root_domain_handles, target_symbol, root_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data CandidateAdmission [copy] {
@@ -199,8 +208,9 @@ machine admit_live_candidates_loop(
     requires root_index <= live_root_domain_handles.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     ensures result.count <= candidates.length && result.count <= candidate_index.length
-    terminates by live_root_domain_handles.length - root_index {
-    transition root_index < live_root_domain_handles.length {
+    terminates by live_root_domain_handles.length - root_index
+{
+    let outcome: CandidateAdmission = match root_index < live_root_domain_handles.length {
         false -> CandidateAdmission { count: candidate_count, status: |demanded|::DEMAND_OK },
         true -> {
             let arena_index: u64 = find_domain_entry_by_handle_loop(domain_arena, live_root_domain_handles[root_index], 0u64);
@@ -289,7 +299,8 @@ machine admit_live_candidates_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_matching_candidate_is_scalar_loop(
@@ -302,8 +313,9 @@ machine any_matching_candidate_is_scalar_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires scan_index <= candidate_count
-    terminates by candidate_count - scan_index {
-    transition scan_index < candidate_count {
+    terminates by candidate_count - scan_index
+{
+    let outcome: bool8 = match scan_index < candidate_count {
         false -> false,
         true ->
             match !|reflection|::symbol_key_equal(candidate_index[scan_index].symbol, target_symbol) {
@@ -316,7 +328,8 @@ machine any_matching_candidate_is_scalar_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_pending_root(
@@ -324,7 +337,8 @@ machine push_pending_root(
     pending_count: @mutable u64,
     symbol: |reflection|::SymbolKey
 )
-    reaches none {
+    reaches none
+{
     match |reflection|::symbol_key_is_valid(symbol) && $pending_count < pending_roots.length {
         true -> {
             let slot: u64 = $pending_count;
@@ -332,7 +346,7 @@ machine push_pending_root(
             $pending_count = slot + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine extend_pending_roots_loop(
@@ -345,14 +359,15 @@ machine extend_pending_roots_loop(
     reaches none
     requires source_count <= source_symbols.length
     requires entry_index <= source_count
-    terminates by source_count - entry_index {
-    transition entry_index < source_count {
+    terminates by source_count - entry_index
+{
+    match entry_index < source_count {
         false -> {},
         true -> {
             push_pending_root(pending_roots, pending_count, source_symbols[entry_index]);
             extend_pending_roots_loop(source_symbols, source_count, entry_index + 1u64, pending_roots, pending_count)
         }
-    }
+    };
 }
 
 // Mirrors `DomainDemandCollector::demand_domain`.
@@ -374,8 +389,9 @@ machine demand_domain_range_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires scan_index <= candidate_count
-    terminates by candidate_count - scan_index {
-    transition scan_index < candidate_count {
+    terminates by candidate_count - scan_index
+{
+    match scan_index < candidate_count {
         false -> {},
         true ->
             match !|reflection|::symbol_key_equal(candidate_index[scan_index].symbol, target_symbol) {
@@ -433,5 +449,5 @@ machine demand_domain_range_loop(
                     )
                 }
             }
-    }
+    };
 }

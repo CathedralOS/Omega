@@ -56,8 +56,9 @@ public machine build_single_kinds(
         byte: u64
     )
         requires byte <= 256
-        terminates by 256 - byte {
-        transition byte < 256 {
+        terminates by 256 - byte
+    {
+        match byte < 256 {
             true -> {
                 kinds[byte] = match {
                     |identifiers|::is_ident_start(byte as u8) -> |lex|::TOK_IDENT as u8,
@@ -67,7 +68,7 @@ public machine build_single_kinds(
                 mark_words(kinds, byte + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -106,8 +107,9 @@ public machine build_byte_classes(
         byte: u64
     )
         requires byte <= 256
-        terminates by 256 - byte {
-        transition byte < 256 {
+        terminates by 256 - byte
+    {
+        match byte < 256 {
             true -> {
                 let kind: u8 = classes[byte];
                 classes[byte] = match {
@@ -125,7 +127,7 @@ public machine build_byte_classes(
                 classify(classes, byte + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -176,7 +178,8 @@ machine prefix_slot(
     word: u64,
     width: u64
 ) -> u64
-    ensures result < 128 {
+    ensures result < 128
+{
     let key: u32 = ((word % 65536u64) as u32) | (((width % 256u64) as u32) <<% 16u32);
     (((key *% 2017311405u32) >> 25u32) as u64) % 128u64
 }
@@ -245,7 +248,8 @@ public machine build_prefixes(
         table: @mutable ShortPrefixes,
         spelling: @[u8]
     )
-        requires spelling.length >= 2, spelling.length <= 8 {
+        requires spelling.length >= 2, spelling.length <= 8
+    {
         let kind: u16 = |lex|::classify_keyword(spelling, 0, spelling.length);
         insert(table, spelling, kind)
     }
@@ -255,7 +259,8 @@ public machine build_prefixes(
         spelling: @[u8],
         kind: u16
     )
-        requires spelling.length >= 2, spelling.length <= 8 {
+        requires spelling.length >= 2, spelling.length <= 8
+    {
         let word: u64 = pack(spelling, 0, 0);
         let slot: u64 = prefix_slot(word, spelling.length);
         table.words[slot] = word;
@@ -271,7 +276,8 @@ machine pack(
     word: u64
 ) -> u64
     requires index <= spelling.length, spelling.length <= 8
-    terminates by spelling.length - index {
+    terminates by spelling.length - index
+{
     transition index < spelling.length {
         true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
         false -> word
@@ -286,7 +292,7 @@ public machine short_kind(
     let slot: u64 = prefix_slot(word, width);
     let shift: u64 = (PREFIX_SHIFTS[slot] as u64) % 64;
     let matched: bool8 = ((word ^ PREFIX_WORDS[slot]) <<% shift) == 0;
-    match matched && (PREFIX_WIDTHS[slot] as u64) == width {
+    transition matched && (PREFIX_WIDTHS[slot] as u64) == width {
         true -> PREFIX_KINDS[slot] as u16,
         false -> fallback
     }
@@ -307,39 +313,45 @@ public machine classify_keyword_fast(
     start: u64,
     width: u64
 ) -> u16
-    requires width <= source.length && start <= source.length - width {
-    transition {
+    requires width <= source.length && start <= source.length - width
+{
+    let outcome: u16 = match {
         width < 2 || width > 10 -> |lex|::TOK_IDENT,
         width > 8 -> |lex|::classify_keyword(@source[start..(start + width)], 0, width),
         source.length >= 8 && start <= source.length - 8 -> short_kind(|bytes|::load_u64_le(source, start), width, |lex|::TOK_IDENT),
         _ -> short_kind(pack(@source[start..(start + width)], 0, 0), width, |lex|::TOK_IDENT)
-    }
+    };
+    outcome
 }
 
 public machine prefix_word(
     slot: u64
 ) -> u64
-    requires slot < 128 {
+    requires slot < 128
+{
     PREFIX_WORDS[slot]
 }
 
 public machine prefix_width(
     slot: u64
 ) -> u8
-    requires slot < 128 {
+    requires slot < 128
+{
     PREFIX_WIDTHS[slot]
 }
 
 public machine prefix_shift(
     slot: u64
 ) -> u8
-    requires slot < 128 {
+    requires slot < 128
+{
     PREFIX_SHIFTS[slot]
 }
 
 public machine prefix_kind(
     slot: u64
 ) -> u8
-    requires slot < 128 {
+    requires slot < 128
+{
     PREFIX_KINDS[slot]
 }

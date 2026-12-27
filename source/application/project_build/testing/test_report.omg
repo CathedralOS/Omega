@@ -29,8 +29,9 @@ public machine discovery_failure(
     group_names: @|retained_inputs|::CompanionNames,
     target: u8
 )
-    reaches |process|::StandardError {
-    transition discovery {
+    reaches |process|::StandardError
+{
+    match discovery {
         |test_entries|::DiscoveryOutcome::AdmissionRefused { status } -> {
             |diagnostics|::source_error(command, "", display_path, "", ": ", |test_entries|::admission_message(status));
         },
@@ -50,7 +51,7 @@ public machine discovery_failure(
         |test_entries|::DiscoveryOutcome::Incomplete { group, reason } ->
             test_group_failure(command, display_path, groups, group_names, group, target, "", |preflight|::message(reason)),
         |test_entries|::DiscoveryOutcome::Ready -> {}
-    }
+    };
 }
 
 machine test_group_failure(
@@ -63,10 +64,11 @@ machine test_group_failure(
     test_name: @[u8],
     reason: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable context: [u8; 2048];
     let length: u64 = |test_notes|::failure_context(groups, group_names, ordinal, test_name, |targets|::profile_target_name(target), @mutable context[..]);
-    match length <= context.length {
+    transition length <= context.length {
         true -> |diagnostics|::source_error(command, "", path, @context[..length], ": ", reason),
         false -> |diagnostics|::source_error(command, "", path, "", ": ", reason)
     }
@@ -83,14 +85,15 @@ public machine finish(
     target: u8,
     outcome: |test_entries|::GroupRunResult
 ) -> Outcome
-    reaches |process|::StandardError {
-    transition outcome {
+    reaches |process|::StandardError
+{
+    let selected_outcome: Outcome = match outcome {
         |test_entries|::GroupRunResult::DiscoveryFailed -> {
             |diagnostics|::source_error(command, "", display_path, "", ": ", "could not execute the prepared test plan");
             Outcome::Failed
         },
         |test_entries|::GroupRunResult::Completed { admitted_groups, totals,.. } -> {
-            transition {
+            match {
                 // Skipped and empty registrations still have roster rows.
                 // An unprepared roster must never report a successful run.
                 admitted_groups == 0 || admitted_groups != groups.count || report.count != totals.executed || report.count > report.rows.length -> {
@@ -112,7 +115,8 @@ public machine finish(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Both runners have finished with their capture buffers. Resolve names
@@ -129,8 +133,9 @@ machine write_test_results(
 )
     reaches |process|::StandardError
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    match {
         index == rows.length -> {},
         _ -> {
             let row: |outcomes|::Row = rows[index];
@@ -146,7 +151,7 @@ machine write_test_results(
             };
             write_test_results(command, path, groups, group_names, product, target, rows, index + 1)
         }
-    }
+    };
 }
 
 // Build and run publish the same notes in plan and result order. The
@@ -159,7 +164,8 @@ public machine notes(
     compare: bool8,
     prefix: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let empty: bool8 = match outcome {
         Outcome::Empty -> true,
         Outcome::Disabled -> true,

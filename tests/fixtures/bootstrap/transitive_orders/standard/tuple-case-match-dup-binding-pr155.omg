@@ -3,9 +3,10 @@ data Kind [copy] {
     case Empty;
 }
 machine bad(a: Kind, b: Kind) -> u64 {
-    match (a, b) {
+    let selected: u64 = match (a, b) {
         (Kind::Lit { value as dup }, Kind::Lit { value as dup }) -> dup,
         _ -> 0u64
-    }
+    };
+    selected
 }
-public machine main() -> u8 { match bad(Kind::Empty, Kind::Empty) == 0u64 { true -> 42u8, _ -> 1u8 } }
+public machine main() -> u8 { let selected: u8 = match bad(Kind::Empty, Kind::Empty) == 0u64 { true -> 42u8, _ -> 1u8 }; selected }

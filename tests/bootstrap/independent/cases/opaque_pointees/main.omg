@@ -23,7 +23,7 @@ machine add_linux_args_case(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(8192u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(8192u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as init_buf } ->
             match blocks? |src|::read_repo_file(root, "source/library/system/arguments/platforms/linux/arguments.omg", move init_buf) {
@@ -37,7 +37,8 @@ machine add_linux_args_case(
                     res
                 }
             }
-    }
+    };
+    outcome
 
     machine run_with_args_buf(
         args_buf: @|buf|::ByteBuffer,
@@ -62,7 +63,7 @@ machine add_linux_args_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buf|::bytes_find_from(source, "public boundary data ArgumentTable;", 0u64) {
+        let outcome: |run|::StoreAndEncoderOutcome = match |buf|::bytes_find_from(source, "public boundary data ArgumentTable;", 0u64) {
             |buf|::FindOutcome::Missing -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             |buf|::FindOutcome::Found { offset as table_off } ->
                 match table_off <= source.length {
@@ -81,12 +82,12 @@ machine add_linux_args_case(
                                                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                                                     true -> {
                                                         let decl_end: u64 = close_off + 2u64;
-                                                        transition table_off <= decl_end && decl_end <= source.length {
+                                                        match table_off <= decl_end && decl_end <= source.length {
                                                             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                                                             true -> {
                                                                 mutable enc: |wire|::PacketEncoder = move encoder;
                                                                 |wire|::encoder_reset(@mutable enc);
-                                                                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                                                                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                                                                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                                                                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                                                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -134,7 +135,8 @@ machine add_linux_args_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_ready(
             ready: |wire|::PacketEncoder,

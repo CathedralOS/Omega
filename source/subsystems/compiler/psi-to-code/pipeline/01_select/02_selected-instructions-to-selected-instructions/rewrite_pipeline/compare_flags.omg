@@ -35,9 +35,9 @@ machine row_reads(
 
 // A call destroys the condition-code unit even when its implicit
 // clobber was not materialized as an explicit flag destination.
-public machine
-    clobbers(inst: |ir|::SelectedInstructionEntry)
-    -> bool8 {
+public machine clobbers(
+    inst: |ir|::SelectedInstructionEntry
+) -> bool8 {
     row_clobbers(@inst)
 }
 
@@ -72,13 +72,15 @@ machine first_effect(
     index: u64
 ) -> Input
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: Input = match {
         index == rows.length -> Input::Forwarded,
         row_reads(@rows[index]) -> Input::Read,
         row_clobbers(@rows[index]) -> Input::Defined,
         _ -> first_effect(rows, index + 1)
-    }
+    };
+    outcome
 }
 
 machine demand(
@@ -86,16 +88,18 @@ machine demand(
     f_queue: @mutable [u32],
     local: u64
 ) -> bool8
-    requires f_queue.length == BLOCKS && local < BLOCKS {
+    requires f_queue.length == BLOCKS && local < BLOCKS
+{
     let tail: u64 = flow.tail;
-    transition tail < BLOCKS {
+    let outcome: bool8 = match tail < BLOCKS {
         false -> false,
         true -> {
             f_queue[tail] = local as u32;
             flow.tail = tail + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine seed(
@@ -122,14 +126,15 @@ machine seed(
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by count - local {
-    transition local < count && local < BLOCKS && start + local < BLOCKS {
+    terminates by count - local
+{
+    let outcome: bool8 = match local < count && local < BLOCKS && start + local < BLOCKS {
         false -> true,
         true -> {
             let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
                     let input: Input = first_effect(@si_instructions[first..first + byte_length], 0);
@@ -140,7 +145,7 @@ machine seed(
                         live_out: fused,
                         passes_input: forwarded
                     };
-                    transition {
+                    match {
                         (input in Input::Read || (forwarded && fused)) && !demand(flow, f_queue, local) -> false,
                         _ ->
                             seed(
@@ -163,7 +168,8 @@ machine seed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine link(
@@ -173,12 +179,13 @@ machine link(
     count: u64,
     edge: u64
 ) -> bool8
-    requires f_blocks.length == BLOCKS && f_prev.length == EDGES {
-    transition {
+    requires f_blocks.length == BLOCKS && f_prev.length == EDGES
+{
+    let outcome: bool8 = match {
         edge >= EDGES || edge >= targets.length -> false,
         _ -> {
             let to: u64 = targets[edge] as u64;
-            transition to < count && to < BLOCKS {
+            match to < count && to < BLOCKS {
                 false -> false,
                 true -> {
                     f_prev[edge] = f_blocks[to].first_predecessor;
@@ -187,7 +194,8 @@ machine link(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_edges(
@@ -198,19 +206,21 @@ machine reverse_edges(
     index: u64
 ) -> bool8
     requires f_blocks.length == BLOCKS && f_prev.length == EDGES && index <= spans.length && spans.length <= BLOCKS
-    terminates by spans.length - index {
-    transition index < spans.length {
+    terminates by spans.length - index
+{
+    let outcome: bool8 = match index < spans.length {
         false -> true,
         true -> {
             let arms: u32 = spans[index].successor_count;
-            transition {
+            match {
                 arms > 2 -> false,
                 arms >= 1 && !link(f_blocks, f_prev, targets, spans.length, 2 * index) -> false,
                 arms == 2 && !link(f_blocks, f_prev, targets, spans.length, 2 * index + 1) -> false,
                 _ -> reverse_edges(f_blocks, f_prev, spans, targets, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate(
@@ -221,26 +231,28 @@ machine propagate(
     edge: u64
 ) -> bool8
     requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS
-    terminates by edge {
-    transition {
+    terminates by edge
+{
+    let outcome: bool8 = match {
         edge == 0 -> true,
         edge > EDGES -> false,
         _ -> {
             let previous: u64 = f_prev[edge - 1];
             let from: u64 = (edge - 1) / 2;
-            transition {
+            match {
                 previous >= edge || from >= BLOCKS -> false,
                 _ -> {
                     let block: Block = f_blocks[from];
                     f_blocks[from].live_out = true;
-                    transition {
+                    match {
                         !block.live_out && block.passes_input && !demand(flow, f_queue, from) -> false,
                         _ -> propagate(flow, f_blocks, f_prev, f_queue, previous)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine solve(
@@ -251,24 +263,26 @@ machine solve(
     head: u64
 ) -> bool8
     requires f_blocks.length == BLOCKS && f_prev.length == EDGES && f_queue.length == BLOCKS && head <= BLOCKS
-    terminates by BLOCKS - head {
-    transition {
+    terminates by BLOCKS - head
+{
+    let outcome: bool8 = match {
         head == flow.tail -> true,
         head >= BLOCKS -> false,
         _ -> {
             let block: u64 = f_queue[head] as u64;
-            transition {
+            match {
                 block >= BLOCKS -> false,
                 _ -> {
                     let first: u64 = f_blocks[block].first_predecessor;
-                    transition propagate(flow, f_blocks, f_prev, f_queue, first) {
+                    match propagate(flow, f_blocks, f_prev, f_queue, first) {
                         false -> false,
                         true -> solve(flow, f_blocks, f_prev, f_queue, head + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sweep(
@@ -277,8 +291,9 @@ machine sweep(
     live: bool8
 )
     requires end <= rows.length
-    terminates by end {
-    transition end > 0 {
+    terminates by end
+{
+    match end > 0 {
         false -> {},
         true -> {
             let inst: @|ir|::SelectedInstructionEntry = @rows[end - 1];
@@ -291,7 +306,7 @@ machine sweep(
             };
             sweep(rows, end - 1, live_before)
         }
-    }
+    };
 }
 
 machine sweep_blocks(
@@ -318,14 +333,15 @@ machine sweep_blocks(
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by
-    blocks.length - index {
-    transition index < blocks.length && start + index < BLOCKS {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length && start + index < BLOCKS {
         false -> true,
         true -> {
             let block: @|ir|::SelectedBlockEntry = @si_blocks[start + index];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= |ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
                     sweep(@mutable si_instructions[first..first + byte_length], byte_length, blocks[index].live_out);
@@ -345,7 +361,8 @@ machine sweep_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine remove_dead(
@@ -377,9 +394,10 @@ public machine remove_dead(
     requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+{
     flow.tail = 0;
-    transition {
+    let outcome: bool8 = match {
         !seed(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, 0, flow, f_blocks, f_queue) ->
             false,
         flow.tail > 0 && !reverse_edges(f_blocks, f_prev, spans, targets, 0) -> false,
@@ -398,5 +416,6 @@ public machine remove_dead(
                 @f_blocks[..spans.length],
                 0
             )
-    }
+    };
+    outcome
 }

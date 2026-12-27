@@ -24,13 +24,14 @@ public machine index_catalog(
         count: u64
     ) -> u64
         requires start <= bytes.length, count <= entries.length
-        terminates by entries.length - count {
-        transition {
+        terminates by entries.length - count
+    {
+        let outcome: u64 = match {
             start == bytes.length -> count,
             count >= entries.length -> 0,
             _ -> {
                 let tab: u64 = delimiter(bytes, start, 9u8);
-                transition tab >= start && tab < bytes.length && bytes[tab] == 9u8 {
+                match tab >= start && tab < bytes.length && bytes[tab] == 9u8 {
                     true -> {
                         let directory: u64 = tab + 1;
                         let newline: u64 = delimiter(bytes, directory, 10u8);
@@ -38,7 +39,7 @@ public machine index_catalog(
                             true -> newline - 1,
                             _ -> newline
                         };
-                        transition end > directory && end <= bytes.length && newline >= end && newline <= bytes.length && |names|::project_name_is_valid(@bytes[start..tab])
+                        match end > directory && end <= bytes.length && newline >= end && newline <= bytes.length && |names|::project_name_is_valid(@bytes[start..tab])
                                 && |paths|::valid_source_relative_path(@bytes[directory..end]) && unique(
                                 bytes,
                                 @entries[..count],
@@ -51,7 +52,7 @@ public machine index_catalog(
                                     name: |views|::FieldSpan { offset: start, length: tab - start },
                                     directory: |views|::FieldSpan { offset: directory, length: end - directory }
                                 };
-                                transition newline < bytes.length {
+                                match newline < bytes.length {
                                     true -> read(bytes, entries, newline + 1, count + 1),
                                     _ -> count + 1
                                 }
@@ -62,7 +63,8 @@ public machine index_catalog(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine delimiter(
@@ -71,15 +73,17 @@ public machine index_catalog(
         wanted: u8
     ) -> u64
         requires cursor <= bytes.length
-        ensures result >= cursor && result <= bytes.length {
+        ensures result >= cursor && result <= bytes.length
+    {
         let hit_wanted: u64 = |slice_ops|::find_byte(bytes, wanted, cursor);
-        transition wanted == 10u8 {
+        let outcome: u64 = match wanted == 10u8 {
             true -> hit_wanted,
             false -> {
                 let hit_nl: u64 = |slice_ops|::find_byte(@bytes[..hit_wanted], 10u8, cursor);
                 hit_nl
             }
-        }
+        };
+        outcome
     }
 
     machine span_eq(
@@ -101,12 +105,14 @@ public machine index_catalog(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match {
             index == entries.length -> true,
             span_eq(bytes, entries[index].name, name) || span_eq(bytes, entries[index].directory, directory) -> false,
             _ -> unique(bytes, entries, name, directory, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -124,12 +130,13 @@ public machine directory_for(
         index: u64
     ) -> |views|::FieldSpan
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index == entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: |views|::FieldSpan = match index == entries.length {
             true -> |views|::FieldSpan { .. },
             false -> {
                 let span: |views|::FieldSpan = entries[index].name;
-                transition span.offset <= bytes.length && span.length <= bytes.length - span.offset && |slice_ops|::bytes_equal(
+                match span.offset <= bytes.length && span.length <= bytes.length - span.offset && |slice_ops|::bytes_equal(
                         @bytes[span.offset..span.offset + span.length],
                         name
                     ) {
@@ -137,6 +144,7 @@ public machine directory_for(
                     false -> lookup(bytes, entries, name, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

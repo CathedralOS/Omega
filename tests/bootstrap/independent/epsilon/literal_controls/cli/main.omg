@@ -22,7 +22,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
-            transition args.count == 2u64 {
+            match args.count == 2u64 {
                 false -> {
                     |byte_buffer|::arg_list_close(move args);
                     _ = blocks? |byte_buffer|::write_stderr_line("usage: literal_controls <work_dir> <gamma_compiler>");
@@ -63,7 +63,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine launch_with_work(
         work_dir: @[u8],
@@ -74,7 +74,7 @@ public machine main()
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |byte_buffer|::find_repo_root(move root_init) {
@@ -90,7 +90,8 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine launch_with_delta(
@@ -103,7 +104,7 @@ public machine main()
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as delta_init } ->
                 match |byte_buffer|::join_path(work_dir, "delta", move delta_init) {
@@ -119,6 +120,7 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }

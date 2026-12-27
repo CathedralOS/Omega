@@ -32,16 +32,18 @@ machine lineage(
     depth: u64
 ) -> Lineage
     requires depth <= places.length
-    terminates by places.length - depth {
+    terminates by places.length - depth
+{
     let index: u64 = at as u64;
-    transition {
+    let outcome: Lineage = match {
         depth >= places.length || index >= places.length -> Lineage { .. },
         _ ->
             match places[index] {
                 ExactPlaceNode::Root { identifier } -> Lineage { valid: true, root: identifier, depth: depth },
                 ExactPlaceNode::Projection { parent, segment } -> lineage(places, parent, depth + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // The length is known before copying, so the first projection lands at zero.
@@ -52,9 +54,10 @@ machine write_path(
     depth: u64
 ) -> bool8
     requires depth <= segments.length
-    terminates by depth {
+    terminates by depth
+{
     let index: u64 = at as u64;
-    transition {
+    let outcome: bool8 = match {
         depth == 0u64 -> true,
         index >= places.length -> false,
         _ ->
@@ -65,7 +68,8 @@ machine write_path(
                     write_path(places, parent, segments, depth - 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine places_may_touch(
@@ -78,7 +82,7 @@ public machine places_may_touch(
     let first: Lineage = lineage(places, subject, 0u64);
     let second: Lineage = lineage(places, written, 0u64);
     let overlaps: [|path|::FieldOverlapPair; 0] = [];
-    transition {
+    let outcome: Relation = match {
         !first.valid || !second.valid -> Relation::Invalid,
         first.root != second.root -> Relation::Disjoint,
         subject == written || first.depth == 0u64 || second.depth == 0u64 -> Relation::Overlap,
@@ -86,7 +90,8 @@ public machine places_may_touch(
         !write_path(places, subject, left, first.depth) || !write_path(places, written, right, second.depth) -> Relation::Invalid,
         |path|::may_overlap(@overlaps[..], 0u64, @left[..], first.depth, @right[..], second.depth) -> Relation::Overlap,
         _ -> Relation::Disjoint
-    }
+    };
+    outcome
 }
 
 // A write invalidates the selected payload, not the dispatch itself.
@@ -109,13 +114,14 @@ public machine invalidate_touched_dispatches(
         index: u64
     ) -> bool8
         requires index <= selections.length
-        terminates by selections.length - index {
-        transition {
+        terminates by selections.length - index
+    {
+        let outcome: bool8 = match {
             index >= selections.length -> true,
             selections[index].payload_parameter_count == 0u32 -> scan(places, selections, written, left, right, index + 1u64),
             _ -> {
                 let subject: u32 = selections[index].subject_place;
-                transition places_may_touch(places, subject, written, left, right) {
+                match places_may_touch(places, subject, written, left, right) {
                     Relation::Invalid -> false,
                     Relation::Disjoint -> scan(places, selections, written, left, right, index + 1u64),
                     Relation::Overlap -> {
@@ -124,6 +130,7 @@ public machine invalidate_touched_dispatches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

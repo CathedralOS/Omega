@@ -55,14 +55,15 @@ machine copy_u8(
     byte_index: u64
 )
     requires position <= destination.length && source.length <= destination.length - position && byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
         true -> {
             destination[position + byte_index] = source[byte_index];
             copy_u8(destination, position, source, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_u16(
@@ -72,14 +73,15 @@ machine copy_u16(
     unit_index: u64
 )
     requires position <= destination.length && source.length <= destination.length - position && unit_index <= source.length
-    terminates by source.length - unit_index {
-    transition unit_index < source.length {
+    terminates by source.length - unit_index
+{
+    match unit_index < source.length {
         true -> {
             destination[position + unit_index] = source[unit_index];
             copy_u16(destination, position, source, unit_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 data AppendU16Out [copy] {
@@ -93,14 +95,16 @@ machine append_u16_slice(
     source: @[u16]
 ) -> AppendU16Out
     requires position <= destination.length
-    ensures result.next_pos <= destination.length {
-    transition source.length > destination.length - position {
+    ensures result.next_pos <= destination.length
+{
+    let outcome: AppendU16Out = match source.length > destination.length - position {
         true -> AppendU16Out { ok: false, next_pos: position },
         false -> {
             copy_u16(destination, position, source, 0u64);
             AppendU16Out { ok: true, next_pos: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine push_group(
@@ -123,8 +127,9 @@ machine push_group(
         && result.names <= name_pool_out.length
         && result.units <= unit_pool_out.length
         && result.groups <= 65535u64
-        && result.total_bytes <= 1000000u64 {
-    transition !current.ok || current.groups >= groups_out.length || current.groups >= 65535u64 || (view_id as u64) >= model_views.length {
+        && result.total_bytes <= 1000000u64
+{
+    let outcome: GroupBuildCursor = match !current.ok || current.groups >= groups_out.length || current.groups >= 65535u64 || (view_id as u64) >= model_views.length {
         true -> GroupBuildCursor {
                 ok: false,
                 groups: current.groups,
@@ -135,7 +140,7 @@ machine push_group(
         false -> {
             let value: |rv|::RegisterView = model_views[view_id as u64];
             let ur: |rv|::SliceRange = value.units;
-            transition ur.start > ur.end || ur.end > model_unit_pool.length {
+            match ur.start > ur.end || ur.end > model_unit_pool.length {
                 true -> GroupBuildCursor {
                         ok: false,
                         groups: current.groups,
@@ -146,7 +151,7 @@ machine push_group(
                 false -> {
                     let u_slice: @[u16] = model_unit_pool[ur.start..ur.end];
                     let nlen: u64 = name.length;
-                    transition nlen > name_pool_out.length - current.names {
+                    match nlen > name_pool_out.length - current.names {
                         true ->
                             GroupBuildCursor {
                                 ok: false,
@@ -157,7 +162,7 @@ machine push_group(
                             },
                         false -> {
                             let uapp: AppendU16Out = append_u16_slice(unit_pool_out, current.units, u_slice);
-                            transition !uapp.ok {
+                            match !uapp.ok {
                                 true ->
                                     GroupBuildCursor {
                                         ok: false,
@@ -201,7 +206,8 @@ machine push_group(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_system_v_groups(
@@ -211,7 +217,8 @@ machine build_system_v_groups(
     model_views: @[|rv|::RegisterView],
     model_unit_pool: @[u16]
 ) -> GroupBuildCursor
-    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length {
+    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length
+{
     let c0: GroupBuildCursor = GroupBuildCursor {
         ok: true,
         groups: 0u64,
@@ -234,7 +241,8 @@ machine build_microsoft_groups(
     model_views: @[|rv|::RegisterView],
     model_unit_pool: @[u16]
 ) -> GroupBuildCursor
-    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length {
+    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length
+{
     let c0: GroupBuildCursor = GroupBuildCursor {
         ok: true,
         groups: 0u64,
@@ -358,22 +366,22 @@ public machine x86_64_preservation_storage_catalog(
     group_name_pool_out: @mutable [u8],
     group_unit_pool_out: @mutable [u16]
 ) -> X86PreservationCatalogResult {
-    transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
+    let outcome: X86PreservationCatalogResult = match !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> fail_cat(X86_PRES_ERR_PHYSICAL_MODEL_MISMATCH, |ps|::PRES_STOR_OK),
         false -> {
             let conv_opt: |pm|::OptConventionIndex = |pm|::x86_64_preservation_convention_index_for_target(target);
-            transition !conv_opt.some || conv_opt.index >= model_conventions.length {
+            match !conv_opt.some || conv_opt.index >= model_conventions.length {
                 true -> fail_cat(X86_PRES_ERR_UNSUPPORTED_TARGET, |ps|::PRES_STOR_OK),
                 false -> {
                     let built: GroupBuildCursor = match conv_opt.index == |pm|::CONV_INDEX_SYSTEM_V {
                         true -> build_system_v_groups(groups_out, group_name_pool_out, group_unit_pool_out, model_views, model_unit_pool),
                         false -> build_microsoft_groups(groups_out, group_name_pool_out, group_unit_pool_out, model_views, model_unit_pool)
                     };
-                    transition !built.ok {
+                    match !built.ok {
                         true -> fail_cat(X86_PRES_ERR_BUFFER_TOO_SMALL, |ps|::PRES_STOR_OK),
                         false -> {
                             let cname_r: |rv|::SliceRange = model_conventions[conv_opt.index].name;
-                            transition cname_r.start > cname_r.end || cname_r.end > model_name_pool.length {
+                            match cname_r.start > cname_r.end || cname_r.end > model_name_pool.length {
                                 true -> fail_cat(X86_PRES_ERR_UNSUPPORTED_TARGET, |ps|::PRES_STOR_OK),
                                 false -> {
                                     let vr: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
@@ -392,7 +400,7 @@ public machine x86_64_preservation_storage_catalog(
                                         model_name_pool,
                                         model_unit_pool
                                     );
-                                    transition vr.error != |ps|::PRES_STOR_OK {
+                                    match vr.error != |ps|::PRES_STOR_OK {
                                         true -> fail_cat(X86_PRES_ERR_INVALID_CATALOG, vr.error),
                                         false ->
                                             X86PreservationCatalogResult {
@@ -410,5 +418,6 @@ public machine x86_64_preservation_storage_catalog(
                 }
             }
         }
-    }
+    };
+    outcome
 }

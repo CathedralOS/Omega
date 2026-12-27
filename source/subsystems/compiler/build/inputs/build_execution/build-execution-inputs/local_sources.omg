@@ -20,7 +20,7 @@ public machine begin_slices(
     header: @mutable |authored|::EntryImportsHeader,
     paths: @mutable [u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         header.count != 0 || header.local_count != 0 || header.package_count != 0 || header.used != 0 || header.entry_length != 0 -> false,
         path.length == 0 || path.length > paths.length || !|routes|::is_normal_relative_omg(path) -> false,
         _ -> {
@@ -29,7 +29,8 @@ public machine begin_slices(
             header.used = path.length;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine begin(
@@ -215,7 +216,7 @@ public machine assemble_product_slices(
     output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
-    transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
+    let outcome: bool8 = match packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
             clear_header(output);
             reject(fault, AssemblyFault::Package)
@@ -244,7 +245,8 @@ public machine assemble_product_slices(
                 files.length,
                 |authored|::INVALID_SLOT
             )
-    }
+    };
+    outcome
 }
 
 public machine assemble_product(
@@ -288,13 +290,14 @@ machine assemble_product_with_mode(
     preserve_implementations: bool8
 ) -> bool8 {
     let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: root.digest };
-    transition packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
+    let outcome: bool8 = match packages.length != 0 && |graph|::binary_search_package(packages, @key) == packages.length {
         true -> {
             clear_with_mode(output, preserve_implementations);
             false
         },
         false -> collect(Owner::Package { key: root }, packages, private_count, requests, files, count, bytes, used, output, preserve_implementations)
-    }
+    };
+    outcome
 }
 
 public machine assemble_slices(
@@ -384,17 +387,19 @@ machine installed_only(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: |authored|::Occurrence = edges[index];
-            transition !(edge.target in |authored|::Target::Installed) {
+            match !(edge.target in |authored|::Target::Installed) {
                 true -> false,
                 false -> installed_only(edges, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A bound Application has already captured one Product member. Only the
@@ -415,7 +420,7 @@ public machine assemble_member_slices(
     imports_out: @mutable [|sources|::SourceImportBinding],
     output: @mutable |prelude|::PreparedSourcesHeader
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > request_edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@request_edges[..requests.count], 0) -> {
             clear_header(output);
             false
@@ -451,7 +456,8 @@ public machine assemble_member_slices(
                 |authored|::INVALID_SLOT
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine assemble_member(
@@ -482,7 +488,7 @@ machine assemble_member_with_mode(
     output: @mutable |prelude|::PreparedSources,
     preserve_implementations: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         files.length == 0 || requests.entry_length == 0 || requests.capture_only || requests.count > requests.edges.length || requests.local_count != 0 || requests.package_count != 0 || !installed_only(@requests.edges[..requests.count], 0) -> {
             clear_with_mode(output, preserve_implementations);
             false
@@ -495,7 +501,8 @@ machine assemble_member_with_mode(
             mutable empty: [|graph|::PackageKeyDigest; 1];
             collect(owner, @empty[..0], 0, requests, files, 1, bytes, used, output, preserve_implementations)
         }
-    }
+    };
+    outcome
 }
 
 // The caller has captured the entry and each of its ordinary local files.
@@ -535,7 +542,7 @@ machine collect_core_into(
     mutable pages: InstalledPages;
     pages.count = count;
     pages.used = used;
-    transition {
+    let outcome: bool8 = match {
         count == 0 || count > files.length || count > max_files || used > bytes.length -> false,
         private_count > requests.local_count || requests.local_count != count - 1 || requests.local_count > request_local_paths.length || requests.used > request_paths.length ->
             false,
@@ -546,7 +553,7 @@ machine collect_core_into(
         chosen.count > selection_edges.length || chosen.count > imports_out.length -> false,
         _ -> {
             let edges: @[|authored|::Occurrence] = @selection_edges[..chosen.count];
-            transition {
+            match {
                 !append(fault, edges, files, bytes, @mutable pages, 0) -> false,
                 // Build-selected declaration pages precede local imports. They
                 // already own slots but have no authored use in the entry.
@@ -567,7 +574,8 @@ machine collect_core_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_core(
@@ -784,12 +792,13 @@ machine collect_large_edges(
     output: @mutable |prelude|::PreparedSources,
     preserve_implementations: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let edge_capacity: u64 = match requests.count > |authored|::IMPORT_CAPACITY {
         true -> requests.count,
         false -> |authored|::IMPORT_CAPACITY
     };
-    match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(edge_capacity) {
+    let outcome: bool8 = match |dynamic_buffer|::allocate_zeroed::<|authored|::Occurrence>(edge_capacity) {
         |dynamic_buffer|::CreateOutcome::Failed -> false,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
             mutable selection_edges: |dynamic_buffer|::DynamicBuffer<|authored|::Occurrence> = move edges_init;
@@ -827,7 +836,8 @@ machine collect_large_edges(
             |dynamic_buffer|::release::<|authored|::Occurrence>(move selection_edges);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -867,12 +877,13 @@ machine append(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: |authored|::Occurrence = edges[index];
-            transition edge.target {
+            match edge.target {
                 |authored|::Target::Entry -> append(fault, edges, files, bytes, pages, index + 1),
                 |authored|::Target::Local { .. } -> append(fault, edges, files, bytes, pages, index + 1),
                 |authored|::Target::Installed { slot } ->
@@ -882,7 +893,8 @@ machine append(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_page(
@@ -893,13 +905,13 @@ machine ensure_page(
 ) -> bool8 {
     let id: u64 = pages.count;
     let offset: u64 = pages.used;
-    transition {
+    let outcome: bool8 = match {
         slot >= pages.ids.length -> false,
         pages.ids[slot] != 0 -> true,
         id >= files.length -> false,
         _ -> {
             let end: u64 = |prelude|::append_unit(files, id, bytes, offset, slot, |provenance|::DEP_SCOPE_PRODUCT);
-            transition end == 0 {
+            match end == 0 {
                 true -> false,
                 false -> {
                     pages.ids[slot] = id;
@@ -909,7 +921,8 @@ machine ensure_page(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_fields(
@@ -972,7 +985,7 @@ machine prepare_core_into(
     mutable pages: InstalledPages;
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     let count: u64 = requests.count;
-    transition {
+    let outcome: bool8 = match {
         requests.used > request_paths.length || requests.local_count > request_local_paths.length -> false,
         files.length == 0 || files.length > max_files || requests.local_count != files.length - 1 -> false,
         count > request_edges.length || count > imports_out.length -> false,
@@ -985,7 +998,8 @@ machine prepare_core_into(
             $out_import_count = count;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_slices(
@@ -1050,10 +1064,10 @@ machine owned(
     entry_length: u64,
     slot: u64
 ) -> bool8 {
-    transition owner {
+    let outcome: bool8 = match owner {
         Owner::Standalone -> slot == 0 && !file.has_package_identity,
         Owner::Package { key } -> {
-            transition {
+            match {
                 entry_length == 0 || !|provenance|::package_key_is_valid(key) || !file.has_package_identity -> false,
                 slot == 0 -> |provenance|::package_key_eq(file.package_identity, key),
                 slot > packages.length || |provenance|::package_key_eq(file.package_identity, key) -> false,
@@ -1064,7 +1078,8 @@ machine owned(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admitted_slices(
@@ -1080,8 +1095,9 @@ machine admitted_slices(
     index: u64
 ) -> bool8
     requires index <= files.length
-    terminates by files.length - index {
-    transition index == files.length {
+    terminates by files.length - index
+{
+    let outcome: bool8 = match index == files.length {
         true -> true,
         false -> {
             let file: |custody|::SourceFile = files[index];
@@ -1089,7 +1105,7 @@ machine admitted_slices(
                 true -> request_owners[index - 1],
                 false -> 0
             };
-            transition {
+            match {
                 index > request_owners.length || file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, packages, file, requests.entry_length, slot) ->
                     reject(fault, AssemblyFault::Source { index: index }),
                 file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE ->
@@ -1110,7 +1126,8 @@ machine admitted_slices(
                 _ -> admitted_slices(fault, owner, packages, requests, request_local_paths, request_owners, request_paths, files, bytes, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // At each occurrence only pages already discovered can name an import.
@@ -1129,8 +1146,9 @@ machine bind_slices(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match {
         index == edges.length -> reached == total && index >= authored_count,
         index >= rows.length -> false,
         _ -> {
@@ -1164,7 +1182,7 @@ machine bind_slices(
                         false -> max_files
                     }
             };
-            transition {
+            match {
                 source >= max_files || target >= max_files || edge.ordinal >= max_ordinal ->
                     reject(fault, AssemblyFault::Binding { edge: index, source: source }),
                 index > 0 && |sources|::importer(rows[index - 1]) > source -> reject(fault, AssemblyFault::Binding { edge: index, source: source }),
@@ -1180,5 +1198,6 @@ machine bind_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -57,7 +57,8 @@ public machine is_word(
         slice: u64,
         end: u64
     ) -> bool8
-        requires slice < end, end < 2000000000, end <= source.length {
+        requires slice < end, end < 2000000000, end <= source.length
+    {
         let byte: u8 = source[slice];
         let ok0: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95;
         transition ok0 {
@@ -72,18 +73,20 @@ public machine is_word(
         end: u64
     ) -> bool8
         requires index <= end, end < 2000000000, end <= source.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             true -> {
                 let byte: u8 = source[index];
                 let ok: bool8 = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95;
-                transition ok {
+                match ok {
                     true -> walk(source, index + 1, end),
                     _ -> false
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -124,7 +127,8 @@ const KEYWORD_KINDS: [u8; 64] = [
 machine keyword_slot(
     word: u64
 ) -> u64
-    ensures result < 64 {
+    ensures result < 64
+{
     ((word *% 17622985709128128349u64) >> 58u64) % 64u64
 }
 
@@ -133,7 +137,7 @@ public machine short_word_kind(
     word: u64
 ) -> u8 {
     let slot: u64 = keyword_slot(word);
-    match KEYWORD_WORDS[slot] == word {
+    transition KEYWORD_WORDS[slot] == word {
         true -> KEYWORD_KINDS[slot],
         false -> IDENT
     }
@@ -144,7 +148,7 @@ public machine classify_keyword(
     start: u64,
     byte_length: u64
 ) -> u8 {
-    transition start <= source.length && byte_length <= source.length - start {
+    let outcome: u8 = match start <= source.length && byte_length <= source.length - start {
         false -> IDENT,
         true ->
             match byte_length {
@@ -154,24 +158,27 @@ public machine classify_keyword(
                 18 -> classify_eighteen(source, start),
                 _ -> classify_short(source, start, byte_length)
             }
-    }
+    };
+    outcome
 
     machine classify_short(
         source: @[u8],
         start: u64,
         byte_length: u64
     ) -> u8
-        requires start <= source.length, byte_length <= source.length - start {
-        transition byte_length <= 8 {
+        requires start <= source.length, byte_length <= source.length - start
+    {
+        let outcome: u8 = match byte_length <= 8 {
             true -> short_word_kind(|words|::load_short(source, start, byte_length)),
             false -> IDENT
-        }
+        };
+        outcome
     }
 
     machine classify_ten(
         spelling: @[u8]
     ) -> u8 {
-        transition spelling.length == 10 {
+        let outcome: u8 = match spelling.length == 10 {
             true -> {
                 let head: u64 = |byte_obs|::load_u64_le(spelling, 0u64);
                 let ninth: u8 = spelling[8u64];
@@ -183,16 +190,18 @@ public machine classify_keyword(
                 }
             },
             false -> IDENT
-        }
+        };
+        outcome
     }
 
     machine classify_eighteen(
         source: @[u8],
         start: u64
     ) -> u8 {
-        match span_eq_bytes(source, start, 18u64, "calling_convention") {
+        let outcome: u8 = match span_eq_bytes(source, start, 18u64, "calling_convention") {
             true -> KW_CALLING_CONVENTION,
             false -> IDENT
-        }
+        };
+        outcome
     }
 }

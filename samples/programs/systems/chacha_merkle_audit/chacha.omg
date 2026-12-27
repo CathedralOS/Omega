@@ -39,7 +39,13 @@ machine double_rounds(
 )
     terminates by remaining {
     transition remaining > 0 {
-        true -> {
+        true -> double_rounds_advance(words, remaining),
+        _ -> {}
+    }
+
+    machine double_rounds_advance(words: @mutable [u32; 16], remaining: u64)
+    terminates by remaining
+        requires remaining > 0 {
             quarter(words, 0, 4, 8, 12);
             quarter(words, 1, 5, 9, 13);
             quarter(words, 2, 6, 10, 14);
@@ -49,9 +55,7 @@ machine double_rounds(
             quarter(words, 2, 7, 8, 13);
             quarter(words, 3, 4, 9, 14);
             double_rounds(words, remaining - 1)
-        },
-        _ -> {}
-    }
+        }
 }
 
 machine combine(
@@ -63,16 +67,21 @@ machine combine(
     requires index <= 16
     terminates by 16u64 - index {
     transition index < 16 {
-        true -> {
+        true -> combine_advance(bytes, initial, words, index),
+        _ -> {}
+    }
+
+    machine combine_advance(bytes: @mutable [u8; 64], initial: @[u32; 16], words: @[u32; 16], index: u64)
+    requires index <= 16
+    terminates by 16u64 - index
+        requires index < 16 {
             let word: u32 in |policy|::Wrapping = (initial[index] as + |policy|::Wrapping) + (words[index] as + |policy|::Wrapping);
             let offset: u64 = index * 4;
             let input: u32 = |endian|::load_u32_le(@bytes[..], offset);
             let output: u32 = input ^ (word as - |policy|::Wrapping);
             |endian|::store_u32_le(@mutable bytes[..], offset, output);
             combine(bytes, initial, words, index + 1)
-        },
-        _ -> {}
-    }
+        }
 }
 
 // RFC 8439 section 2.4.2, counter 1. XOR applies in both directions.

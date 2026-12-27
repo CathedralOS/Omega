@@ -92,7 +92,7 @@ public machine operation_is_independent(
     op_kind: u8,
     uses_storage: bool8
 ) -> bool8 {
-    match op_kind == ACCESS_OP_BORROW_AT || op_kind == ACCESS_OP_BOUNDARY_CALL || op_kind == ACCESS_OP_CALL_MACHINE {
+    transition op_kind == ACCESS_OP_BORROW_AT || op_kind == ACCESS_OP_BOUNDARY_CALL || op_kind == ACCESS_OP_CALL_MACHINE {
         true -> false,
         _ -> !uses_storage
     }
@@ -105,17 +105,19 @@ machine path_has_index_segment(
 ) -> bool8
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor == end_index {
         true -> false,
         false -> {
             let seg_kind: u8 = segments[cursor].kind;
-            transition seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
+            match seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
                 true -> true,
                 false -> path_has_index_segment(segments, cursor + 1u64, end_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 data IndexPosOutcome [copy] {
@@ -130,17 +132,19 @@ machine find_first_index_segment(
 ) -> IndexPosOutcome
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: IndexPosOutcome = match cursor == end_index {
         true -> IndexPosOutcome { found: false, position: 0u64 },
         false -> {
             let seg_kind: u8 = segments[cursor].kind;
-            transition seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
+            match seg_kind == SEGMENT_RUNTIME_INDEX || seg_kind == SEGMENT_FIXED_INDEX {
                 true -> IndexPosOutcome { found: true, position: cursor },
                 false -> find_first_index_segment(segments, cursor + 1u64, end_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tail_only_field_or_fixed_index(
@@ -150,17 +154,19 @@ machine tail_only_field_or_fixed_index(
 ) -> bool8
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor == end_index {
         true -> true,
         false -> {
             let seg_kind: u8 = segments[cursor].kind;
-            transition seg_kind != SEGMENT_FIELD && seg_kind != SEGMENT_FIXED_INDEX {
+            match seg_kind != SEGMENT_FIELD && seg_kind != SEGMENT_FIXED_INDEX {
                 true -> false,
                 false -> tail_only_field_or_fixed_index(segments, cursor + 1u64, end_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data DirectBlockOpsOutcome [copy] {
@@ -204,7 +210,8 @@ machine segment_at_in_range(
     end_index: u64
 ) -> PathSegment
     requires end_index <= segments.length
-    requires position < end_index {
+    requires position < end_index
+{
     segments[position]
 }
 
@@ -214,13 +221,15 @@ machine suffix_starts_with_field_and_fixed_tail(
     end_index: u64
 ) -> bool8
     requires end_index <= segments.length
-    requires start <= end_index {
-    transition start == end_index {
+    requires start <= end_index
+{
+    let outcome: bool8 = match start == end_index {
         true -> false,
         false -> {
             segments[start].kind == SEGMENT_FIELD && tail_only_field_or_fixed_index(segments, start + 1u64, end_index)
         }
-    }
+    };
+    outcome
 }
 
 machine process_view_access_op(
@@ -229,19 +238,19 @@ machine process_view_access_op(
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    transition !operation.has_collection_element {
+    let outcome: SingleOpOutcome = match !operation.has_collection_element {
         true -> fail_op_outcome(),
         false -> {
-            transition operation.access_path_start <= segments.length {
+            match operation.access_path_start <= segments.length {
                 false -> fail_op_outcome(),
                 true -> {
-                    transition operation.access_path_count <= segments.length - operation.access_path_start {
+                    match operation.access_path_count <= segments.length - operation.access_path_start {
                         false -> fail_op_outcome(),
                         true -> {
-                            transition !operation.collection_is_record {
+                            match !operation.collection_is_record {
                                 true -> skip_op_outcome(),
                                 false -> {
-                                    transition operation.resolved_field_id == 0u64 {
+                                    match operation.resolved_field_id == 0u64 {
                                         true -> fail_op_outcome(),
                                         false -> {
                                             let site_has_loc: bool8 = operation.has_location || block_has_location;
@@ -259,16 +268,16 @@ machine process_view_access_op(
                                                 has_location: site_has_loc,
                                                 location: site_loc
                                             };
-                                            transition operation.access_path_count > 0u64 {
+                                            match operation.access_path_count > 0u64 {
                                                 true -> {
                                                     let path_end: u64 = operation.access_path_start + operation.access_path_count;
-                                                    transition suffix_starts_with_field_and_fixed_tail(segments, operation.access_path_start, path_end) {
+                                                    match suffix_starts_with_field_and_fixed_tail(segments, operation.access_path_start, path_end) {
                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                         false -> fail_op_outcome()
                                                     }
                                                 },
                                                 false -> {
-                                                    transition operation.has_explicit_field_id {
+                                                    match operation.has_explicit_field_id {
                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                         false -> fail_op_outcome()
                                                     }
@@ -283,7 +292,8 @@ machine process_view_access_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_scalar_access_op(
@@ -292,27 +302,27 @@ machine process_scalar_access_op(
     block_has_location: bool8,
     block_location: |model|::Location
 ) -> SingleOpOutcome {
-    transition operation.access_path_start <= segments.length {
+    let outcome: SingleOpOutcome = match operation.access_path_start <= segments.length {
         false -> fail_op_outcome(),
         true -> {
-            transition operation.access_path_count <= segments.length - operation.access_path_start {
+            match operation.access_path_count <= segments.length - operation.access_path_start {
                 false -> fail_op_outcome(),
                 true -> {
                     let path_end: u64 = operation.access_path_start + operation.access_path_count;
                     let index_pos: IndexPosOutcome = find_first_index_segment(segments, operation.access_path_start, path_end);
-                    transition !index_pos.found {
+                    match !index_pos.found {
                         true -> skip_op_outcome(),
                         false -> {
-                            transition index_pos.position < path_end {
+                            match index_pos.position < path_end {
                                 false -> skip_op_outcome(),
                                 true -> {
-                                    transition !operation.has_collection_element {
+                                    match !operation.has_collection_element {
                                         true -> fail_op_outcome(),
                                         false -> {
-                                            transition !operation.collection_is_record {
+                                            match !operation.collection_is_record {
                                                 true -> skip_op_outcome(),
                                                 false -> {
-                                                    transition operation.resolved_field_id == 0u64 {
+                                                    match operation.resolved_field_id == 0u64 {
                                                         true -> fail_op_outcome(),
                                                         false -> {
                                                             let suffix_start: u64 = index_pos.position +% 1u64;
@@ -333,15 +343,15 @@ machine process_scalar_access_op(
                                                                 has_location: site_has_loc,
                                                                 location: site_loc
                                                             };
-                                                            transition suffix_start < path_end {
+                                                            match suffix_start < path_end {
                                                                 true -> {
-                                                                    transition suffix_starts_with_field_and_fixed_tail(segments, suffix_start, path_end) {
+                                                                    match suffix_starts_with_field_and_fixed_tail(segments, suffix_start, path_end) {
                                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                                         false -> fail_op_outcome()
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    transition operation.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.has_explicit_field_id {
+                                                                    match operation.op_kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.has_explicit_field_id {
                                                                         true -> SingleOpOutcome { ok: true, added: true, access: emitted },
                                                                         false -> fail_op_outcome()
                                                                     }
@@ -360,7 +370,8 @@ machine process_scalar_access_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_single_access_op(
@@ -370,19 +381,19 @@ machine process_single_access_op(
     block_location: |model|::Location
 ) -> SingleOpOutcome {
     let kind: u8 = operation.op_kind;
-    transition kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && operation.source_path_count == 0u64 && operation.source_is_borrowed_descriptor {
+    let outcome: SingleOpOutcome = match kind == ACCESS_OP_STRUCTURAL_LEAF_COPY && operation.source_path_count == 0u64 && operation.source_is_borrowed_descriptor {
         true -> skip_op_outcome(),
         false -> {
             let is_len_op: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_LENGTH || kind == ACCESS_OP_FIXED_ARRAY_LENGTH;
-            transition is_len_op {
+            match is_len_op {
                 true -> {
-                    transition operation.source_path_start <= segments.length {
+                    match operation.source_path_start <= segments.length {
                         false -> fail_op_outcome(),
                         true -> {
-                            transition operation.source_path_count <= segments.length - operation.source_path_start {
+                            match operation.source_path_count <= segments.length - operation.source_path_start {
                                 false -> fail_op_outcome(),
                                 true -> {
-                                    transition !path_has_index_segment(
+                                    match !path_has_index_segment(
                                             segments,
                                             operation.source_path_start,
                                             operation.source_path_start + operation.source_path_count
@@ -399,13 +410,13 @@ machine process_single_access_op(
                     let is_view_access: bool8 = kind == ACCESS_OP_ELEMENT_VIEW_READ || kind == ACCESS_OP_ELEMENT_VIEW_WRITE;
                     let is_scalar_path_access: bool8 = kind == ACCESS_OP_PRIMITIVE_SCALAR_READ || kind == ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
                         || kind == ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE;
-                    transition is_view_access {
+                    match is_view_access {
                         true -> process_view_access_op(operation, segments, block_has_location, block_location),
                         false -> {
-                            transition is_scalar_path_access {
+                            match is_scalar_path_access {
                                 true -> process_scalar_access_op(operation, segments, block_has_location, block_location),
                                 false -> {
-                                    transition operation_is_independent(kind, operation.uses_storage) {
+                                    match operation_is_independent(kind, operation.uses_storage) {
                                         true -> skip_op_outcome(),
                                         false -> fail_op_outcome()
                                     }
@@ -416,7 +427,8 @@ machine process_single_access_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_block_direct_accesses(
@@ -432,19 +444,20 @@ machine scan_block_direct_accesses(
     requires end_index <= ops.length
     requires cursor <= end_index
     requires access_count <= accesses_out.length
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let selected_outcome: DirectBlockOpsOutcome = match cursor == end_index {
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
             let outcome: SingleOpOutcome = process_single_access_op(ops[cursor], segments, block_has_location, block_location);
-            transition !outcome.ok {
+            match !outcome.ok {
                 true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                 false -> {
-                    transition outcome.added {
+                    match outcome.added {
                         false ->
                             scan_block_direct_accesses(ops, cursor + 1u64, end_index, segments, block_has_location, block_location, accesses_out, access_count),
                         true -> {
-                            transition access_count < accesses_out.length {
+                            match access_count < accesses_out.length {
                                 false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                                 true -> {
                                     accesses_out[access_count] = outcome.access;
@@ -465,7 +478,8 @@ machine scan_block_direct_accesses(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine collect_direct_accesses(
@@ -482,19 +496,20 @@ public machine collect_direct_accesses(
     requires cursor <= block_count
     requires access_count <= accesses_out.length
     ensures result.access_count <= accesses_out.length
-    terminates by block_count - cursor {
-    transition cursor == block_count {
+    terminates by block_count - cursor
+{
+    let outcome: DirectBlockOpsOutcome = match cursor == block_count {
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
             let block: CycleAccessBlock = blocks[cursor];
             let valid_term: bool8 = (block.terminator_kind == ACCESS_TERM_JUMP || block.terminator_kind == ACCESS_TERM_CONDITIONAL) && !block.has_nonempty_storage_transfer_path;
-            transition !valid_term {
+            match !valid_term {
                 true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                 false -> {
-                    transition block.ops_start <= ops.length {
+                    match block.ops_start <= ops.length {
                         false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                         true -> {
-                            transition block.ops_count <= ops.length - block.ops_start {
+                            match block.ops_count <= ops.length - block.ops_start {
                                 false -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                                 true -> {
                                     let block_res: DirectBlockOpsOutcome = scan_block_direct_accesses(
@@ -507,7 +522,7 @@ public machine collect_direct_accesses(
                                         accesses_out,
                                         access_count
                                     );
-                                    transition !block_res.ok || block_res.access_count > accesses_out.length {
+                                    match !block_res.ok || block_res.access_count > accesses_out.length {
                                         true -> DirectBlockOpsOutcome { ok: false, access_count: access_count },
                                         false ->
                                             collect_direct_accesses(blocks, cursor + 1u64, block_count, ops, segments, accesses_out, block_res.access_count)
@@ -519,7 +534,8 @@ public machine collect_direct_accesses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accesses_non_decreasing_loop(
@@ -529,16 +545,18 @@ machine accesses_non_decreasing_loop(
 ) -> bool8
     requires count <= accesses.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && accesses[index].element_type_id < accesses[index - 1u64].element_type_id {
+            match index > 0u64 && accesses[index].element_type_id < accesses[index - 1u64].element_type_id {
                 true -> false,
                 false -> accesses_non_decreasing_loop(accesses, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_accesses_loop(
@@ -548,9 +566,10 @@ machine sift_down_accesses_loop(
 )
     requires heap_size <= accesses.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -565,7 +584,7 @@ machine sift_down_accesses_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && accesses[root_index].element_type_id < accesses[largest_child].element_type_id {
+            match heap_size - largest_child < heap_size - root_index && accesses[root_index].element_type_id < accesses[largest_child].element_type_id {
                 false -> {},
                 true -> {
                     let saved_access: DirectAccess = accesses[root_index];
@@ -575,7 +594,7 @@ machine sift_down_accesses_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_accesses_heap_loop(
@@ -585,15 +604,16 @@ machine build_accesses_heap_loop(
 )
     requires count <= accesses.length
     requires next_start <= count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_accesses_loop(accesses, root_index, count);
             build_accesses_heap_loop(accesses, count, root_index)
         }
-    }
+    };
 }
 
 machine drain_accesses_heap_loop(
@@ -601,8 +621,9 @@ machine drain_accesses_heap_loop(
     heap_size: u64
 )
     requires heap_size <= accesses.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -612,7 +633,7 @@ machine drain_accesses_heap_loop(
             sift_down_accesses_loop(accesses, 0u64, last_index);
             drain_accesses_heap_loop(accesses, last_index)
         }
-    }
+    };
 }
 
 machine sort_accesses_by_element(
@@ -621,15 +642,16 @@ machine sort_accesses_by_element(
     count: u64
 )
     requires count <= accesses.length
-    requires cursor <= count {
+    requires cursor <= count
+{
     let _unused_cursor: u64 = cursor;
-    transition count > 1u64 && !accesses_non_decreasing_loop(@accesses[..], count, 1u64) {
+    match count > 1u64 && !accesses_non_decreasing_loop(@accesses[..], count, 1u64) {
         true -> {
             build_accesses_heap_loop(accesses, count, count / 2u64);
             drain_accesses_heap_loop(accesses, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine find_group_end(
@@ -642,16 +664,18 @@ machine find_group_end(
     requires cursor <= count
     ensures result <= count
     ensures result >= cursor
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor == count {
         true -> count,
         false -> {
-            transition accesses[cursor].element_type_id != element_type_id {
+            match accesses[cursor].element_type_id != element_type_id {
                 true -> cursor,
                 false -> find_group_end(accesses, cursor + 1u64, count, element_type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SteppingSiteOutcome [copy] {
@@ -674,8 +698,9 @@ machine find_stepping_site(
     requires cursor <= group_end
     requires transfer_count <= transfers.length
     requires transfer_count <= seen_scratch.length
-    terminates by group_end - cursor {
-    transition cursor == group_end {
+    terminates by group_end - cursor
+{
+    let outcome: SteppingSiteOutcome = match cursor == group_end {
         true -> SteppingSiteOutcome {
                 found: false,
                 site_index: 0u64,
@@ -683,7 +708,7 @@ machine find_stepping_site(
             },
         false -> {
             let access: DirectAccess = accesses[cursor];
-            transition !access.has_index {
+            match !access.has_index {
                 true -> find_stepping_site(accesses, cursor + 1u64, group_end, transfers, transfer_count, pending_scratch, seen_scratch, peak_bytes),
                 false -> {
                     let stepped: |induction|::StepsOutcome = |induction|::transfers_steps(
@@ -694,7 +719,7 @@ machine find_stepping_site(
                         seen_scratch,
                         peak_bytes
                     );
-                    transition stepped.found {
+                    match stepped.found {
                         true -> SteppingSiteOutcome {
                                 found: true,
                                 site_index: cursor,
@@ -715,7 +740,8 @@ machine find_stepping_site(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_touches_field(
@@ -726,16 +752,18 @@ machine group_touches_field(
 ) -> bool8
     requires group_end <= accesses.length
     requires cursor <= group_end
-    terminates by group_end - cursor {
-    transition cursor == group_end {
+    terminates by group_end - cursor
+{
+    let outcome: bool8 = match cursor == group_end {
         true -> false,
         false -> {
-            transition accesses[cursor].field_id == field_id {
+            match accesses[cursor].field_id == field_id {
                 true -> true,
                 false -> group_touches_field(accesses, cursor + 1u64, group_end, field_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SummarizeFieldsOutcome [copy] {
@@ -768,8 +796,9 @@ machine summarize_record_fields(
     requires group_end <= accesses.length
     requires group_start <= group_end
     requires record_count <= records.length
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: SummarizeFieldsOutcome = match cursor == end_index {
         true -> SummarizeFieldsOutcome {
                 ok: true,
                 accessed_bytes: accessed_bytes,
@@ -778,7 +807,7 @@ machine summarize_record_fields(
             },
         false -> {
             let field: |layout|::FieldSpec = field_specs[cursor];
-            transition field.is_erased {
+            match field.is_erased {
                 true ->
                     summarize_record_fields(
                         field_specs,
@@ -799,7 +828,7 @@ machine summarize_record_fields(
                         written_names
                     ),
                 false -> {
-                    transition group_touches_field(accesses, group_start, group_end, field.field_id) {
+                    match group_touches_field(accesses, group_start, group_end, field.field_id) {
                         true -> {
                             let fsize: |layout|::SizeLookup = |layout|::layout_field_size(
                                 records,
@@ -814,7 +843,7 @@ machine summarize_record_fields(
                                 _ -> |ordering|::CheckedU32 { ok: false, value: 0u32 }
                             };
                             let write_pos: u64 = (sparse_fields_used as u64) + (written_names as u64);
-                            transition !summed.ok || written_names == 4294967295u32 || written_names >= 4294967295u32 - sparse_fields_used || write_pos >= sparse_fields_out.length {
+                            match !summed.ok || written_names == 4294967295u32 || written_names >= 4294967295u32 - sparse_fields_used || write_pos >= sparse_fields_out.length {
                                 true -> SummarizeFieldsOutcome {
                                         ok: false,
                                         accessed_bytes: 0u32,
@@ -867,7 +896,8 @@ machine summarize_record_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_decl_index_by_type_id(
@@ -879,16 +909,18 @@ machine find_decl_index_by_type_id(
     requires decl_count <= declarations.length
     requires cursor <= decl_count
     ensures result <= decl_count
-    terminates by decl_count - cursor {
-    transition cursor == decl_count {
+    terminates by decl_count - cursor
+{
+    let outcome: u64 = match cursor == decl_count {
         true -> decl_count,
         false -> {
-            transition declarations[cursor].type_id == target_type_id {
+            match declarations[cursor].type_id == target_type_id {
                 true -> cursor,
                 false -> find_decl_index_by_type_id(declarations, cursor + 1u64, decl_count, target_type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_single_access_group(
@@ -924,7 +956,8 @@ machine process_single_access_group(
     requires group_start <= group_end
     requires group_end <= access_count
     requires transfer_count <= transfers.length
-    requires transfer_count <= seen_scratch.length {
+    requires transfer_count <= seen_scratch.length
+{
     let stepping: SteppingSiteOutcome = find_stepping_site(
         accesses,
         group_start,
@@ -940,19 +973,19 @@ machine process_single_access_group(
         sparse_fields_used: sparse_fields_used,
         peak_scratch_bytes: stepping.peak_scratch_bytes
     };
-    transition !stepping.found || stepping.site_index >= access_count {
+    let outcome: SparseCollectOutcome = match !stepping.found || stepping.site_index >= access_count {
         true -> unchanged,
         false -> {
             let elem_size: |layout|::SizeLookup = |layout|::layout_record_size(records, record_count, first_type_id, element_type_id);
             let decl_idx: u64 = find_decl_index_by_type_id(declarations, 0u64, decl_count, element_type_id);
-            transition !elem_size.found || elem_size.size < config.min_element_size || decl_idx >= decl_count {
+            match !elem_size.found || elem_size.size < config.min_element_size || decl_idx >= decl_count {
                 true -> unchanged,
                 false -> {
                     let decl: |layout|::RecordDeclSpec = declarations[decl_idx];
-                    transition decl.fields_start <= field_specs.length {
+                    match decl.fields_start <= field_specs.length {
                         false -> unchanged,
                         true -> {
-                            transition decl.fields_count <= field_specs.length - decl.fields_start {
+                            match decl.fields_count <= field_specs.length - decl.fields_start {
                                 false -> unchanged,
                                 true -> {
                                     let summarized: SummarizeFieldsOutcome = summarize_record_fields(
@@ -976,7 +1009,7 @@ machine process_single_access_group(
                                     let passes_threshold: bool8 = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < elem_size.size
                                         && ((summarized.accessed_bytes as u64) *% 100u64) <= ((elem_size.size as u64) *% (config.max_access_percent as u64));
                                     let finding_slot: u64 = finding_count as u64;
-                                    transition !passes_threshold || finding_slot >= findings_out.length || finding_count == 4294967295u32 {
+                                    match !passes_threshold || finding_slot >= findings_out.length || finding_count == 4294967295u32 {
                                         true -> unchanged,
                                         false -> {
                                             let site: DirectAccess = accesses[stepping.site_index];
@@ -1014,7 +1047,8 @@ machine process_single_access_group(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_access_groups(
@@ -1049,8 +1083,9 @@ machine process_access_groups(
     requires group_start <= access_count
     requires transfer_count <= transfers.length
     requires transfer_count <= seen_scratch.length
-    terminates by remaining_groups {
-    transition group_start == access_count || remaining_groups == 0u64 {
+    terminates by remaining_groups
+{
+    let outcome: SparseCollectOutcome = match group_start == access_count || remaining_groups == 0u64 {
         true -> SparseCollectOutcome {
                 finding_count: finding_count,
                 sparse_fields_used: sparse_fields_used,
@@ -1113,7 +1148,8 @@ machine process_access_groups(
                 remaining_groups - 1u64
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access.rs::findings`.
@@ -1154,10 +1190,11 @@ public machine collect_sparse_findings(
     requires param_forward_count <= param_forwards.length
     requires cycle_id_count <= sorted_cycle_block_ids.length
     requires decl_count <= declarations.length
-    requires record_count <= records.length {
+    requires record_count <= records.length
+{
     let direct: DirectBlockOpsOutcome = collect_direct_accesses(cycle_blocks, 0u64, cycle_block_count, access_ops, segments, accesses_scratch, 0u64);
     let access_bytes: u64 = |timings|::buffer_scratch_bytes(direct.access_count, 64u64);
-    transition !direct.ok || direct.access_count == 0u64 || direct.access_count > accesses_scratch.length {
+    let outcome: SparseCollectOutcome = match !direct.ok || direct.access_count == 0u64 || direct.access_count > accesses_scratch.length {
         true -> SparseCollectOutcome {
                 finding_count: initial_finding_count,
                 sparse_fields_used: initial_sparse_fields_used,
@@ -1174,7 +1211,7 @@ public machine collect_sparse_findings(
                 units_scratch,
                 transfers_scratch
             );
-            transition collected_transfers.edge_count > transfers_scratch.length || collected_transfers.edge_count > seen_scratch.length {
+            match collected_transfers.edge_count > transfers_scratch.length || collected_transfers.edge_count > seen_scratch.length {
                 true ->
                     SparseCollectOutcome {
                         finding_count: initial_finding_count,
@@ -1217,5 +1254,6 @@ public machine collect_sparse_findings(
                 }
             }
         }
-    }
+    };
+    outcome
 }

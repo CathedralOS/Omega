@@ -606,7 +606,7 @@ ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
-    match selected {
+    transition selected {
         true -> Parts { left: left, right: right },
         false -> Parts { left: left, right: right },
     }

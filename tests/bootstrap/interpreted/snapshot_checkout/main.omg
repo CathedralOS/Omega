@@ -32,11 +32,12 @@ machine read_argument_checked(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |proc_lib|::read_argument_into(index, move output) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |proc_lib|::read_argument_into(index, move output) {
         |proc_lib|::ArgumentOutcome::Ok { buffer } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
-    }
+    };
+    outcome
 }
 
 machine ensure_no_extra_arguments(
@@ -46,7 +47,7 @@ machine ensure_no_extra_arguments(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(64u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as probe_init } ->
             match |proc_lib|::read_argument_into(index, move probe_init) {
@@ -63,7 +64,8 @@ machine ensure_no_extra_arguments(
                     false
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine parent_prefix_length(
@@ -81,7 +83,7 @@ machine parent_prefix_length(
     };
     let found_slash: bool8 = slash_offset < path.length;
     let found_backslash: bool8 = backslash_offset < path.length;
-    transition found_slash && found_backslash {
+    let outcome: u64 = match found_slash && found_backslash {
         true ->
             match slash_offset > backslash_offset {
                 true -> slash_offset,
@@ -96,7 +98,8 @@ machine parent_prefix_length(
                         false -> 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine ensure_parent_directory(
@@ -123,7 +126,7 @@ machine build_windows_path(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(base_root.length +| relative_path.length +| 16u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(base_root.length +| relative_path.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as joined_init } ->
             match |source_lib|::join_path(base_root, relative_path, move joined_init) {
@@ -134,7 +137,7 @@ machine build_windows_path(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as joined_buffer } -> {
                     let raw: @[u8] = |pages|::as_slice::<u8>(@joined_buffer.run);
                     let valid: bool8 = joined_buffer.length <= raw.length;
-                    transition valid {
+                    match valid {
                         false -> {
                             |byte_buffer|::buffer_close(move joined_buffer);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -147,7 +150,8 @@ machine build_windows_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine is_drive_letter(
         byte_value: u8
@@ -164,7 +168,7 @@ machine build_windows_path(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition is_windows {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match is_windows {
             false -> |byte_buffer|::buffer_push_slice(move output, joined),
             true ->
                 match |byte_buffer|::buffer_replace_all(joined, "/", "\\", move output) {
@@ -188,7 +192,8 @@ machine build_windows_path(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine prepend_extended_prefix(
@@ -197,10 +202,11 @@ machine build_windows_path(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(path_slice.length +| 8u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(path_slice.length +| 8u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_snapshot() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as prefixed_init } -> |byte_buffer|::buffer_push_two(move prefixed_init, "\\\\?\\", path_slice)
-        }
+        };
+        outcome
     }
 
     machine open_zero_snapshot(
@@ -208,12 +214,13 @@ machine build_windows_path(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(16u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
-        }
+        };
+        outcome
     }
 }
 
@@ -249,7 +256,7 @@ machine copy_one_entry(
     reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition relative_path.length == 0u64 {
+    let outcome: bool8 = match relative_path.length == 0u64 {
         true -> true,
         false ->
             match |byte_buffer|::buffer_open(source_root.length +| relative_path.length +| 24u64) {
@@ -293,7 +300,8 @@ machine copy_one_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine copy_resolved_paths(
         source_path: @[u8],
@@ -305,10 +313,11 @@ machine copy_one_entry(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path) {
             false -> false,
             true -> blocks? inspect_and_copy(source_path, destination_path, dir_ready)
-        }
+        };
+        outcome
     }
 
     machine inspect_and_copy(
@@ -322,7 +331,7 @@ machine copy_one_entry(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::symlink_metadata(source_path as + |fs_paths|::Path) {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::symlink_metadata(source_path as + |fs_paths|::Path) {
             |filesystem|::MetadataResult::Error { kind } ->
                 match is_not_found_error(kind) {
                     true -> true,
@@ -363,7 +372,8 @@ machine copy_one_entry(
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_symlink(
@@ -376,7 +386,7 @@ machine copy_one_entry(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? ensure_parent_directory(destination_path) {
+        let outcome: bool8 = match blocks? ensure_parent_directory(destination_path) {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(256u64) {
@@ -384,7 +394,8 @@ machine copy_one_entry(
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as target_buffer } ->
                         blocks? read_and_copy_link(source_path, destination_path, move target_buffer)
                 }
-        }
+        };
+        outcome
 
         machine read_and_copy_link(
             source_path: @[u8],
@@ -404,39 +415,104 @@ machine copy_one_entry(
                 @mutable writable[0..cap],
                 cap
             );
-            match link_res {
-                |filesystem|::IoResult::Error { .. } -> {
+            transition link_res {
+                |filesystem|::IoResult::Error { .. } -> blocks? read_and_copy_link_finish(source_path, destination_path, move target_buffer),
+                |filesystem|::IoResult::Ok { count } ->
+                    blocks? read_and_copy_link_advance(source_path, destination_path, move target_buffer, count, cap, writable)
+            }
+
+            machine read_and_copy_link_finish(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
                     |byte_buffer|::buffer_close(move target_buffer);
                     blocks? fallback_copy_symlink_target(source_path, destination_path)
-                },
-                |filesystem|::IoResult::Ok { count } ->
-                    match count >= cap {
+                }
+
+            machine read_and_copy_link_advance(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer, count: u64, cap: u64, writable: @mutable [u8]) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort { transition count >= cap {
                         true ->
-                            match cap > 9223372036854775807u64 {
-                                true -> {
+                            blocks? read_and_copy_link_step_2(source_path, destination_path, move target_buffer, count, cap),
+                        false -> blocks? read_and_copy_link_step_3(source_path, destination_path, move target_buffer, count, cap, writable)
+                    }
+
+            machine read_and_copy_link_step_2(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer, count: u64, cap: u64) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires count >= cap { transition cap > 9223372036854775807u64 {
+                                true -> blocks? read_and_copy_link_step_4(source_path, destination_path, move target_buffer, count, cap),
+                                false ->
+                                    blocks? read_and_copy_link_step_5(source_path, destination_path, move target_buffer, count, cap)
+                            }
+
+                machine read_and_copy_link_step_4(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer, count: u64, cap: u64) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires count >= cap
+                    requires cap > 9223372036854775807u64 {
                                     |byte_buffer|::buffer_close(move target_buffer);
                                     false
-                                },
-                                false ->
-                                    match |byte_buffer|::buffer_ensure_capacity(move target_buffer, cap *| 2u64) {
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                            |byte_buffer|::buffer_close(move kept_buffer);
-                                            false
-                                        },
+                                }
+
+                machine read_and_copy_link_step_5(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer, count: u64, cap: u64) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires count >= cap
+                    requires cap <= 9223372036854775807u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_ensure_capacity(move target_buffer, cap *| 2u64);
+                    transition selected_branch {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? read_and_copy_link_step_6(source_path, destination_path, count, cap, move kept_buffer),
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as bigger } ->
                                             blocks? read_and_copy_link(source_path, destination_path, move bigger)
                                     }
-                            },
-                        false -> {
+
+                    machine read_and_copy_link_step_6(source_path: @[u8], destination_path: @[u8], count: u64, cap: u64, kept_buffer: |byte_buffer|::ByteBuffer) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires count >= cap
+                    requires cap <= 9223372036854775807u64 {
+                                            |byte_buffer|::buffer_close(move kept_buffer);
+                                            false
+                                        } } }
+
+            machine read_and_copy_link_step_3(source_path: @[u8], destination_path: @[u8], target_buffer: |byte_buffer|::ByteBuffer, count: u64, cap: u64, writable: @mutable [u8]) -> bool8
+            requires |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(destination_path)
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires count < cap {
                             let created: bool8 = blocks? create_checked_symlink(@writable[0..count], destination_path);
                             |byte_buffer|::buffer_close(move target_buffer);
-                            match created {
+                            transition created {
                                 true -> true,
                                 false -> blocks? fallback_copy_symlink_target(source_path, destination_path)
                             }
-                        }
-                    }
-            }
+                        } }
         }
     }
 
@@ -450,7 +526,7 @@ machine copy_one_entry(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::metadata_path(source_path as + |fs_paths|::Path) {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(source_path as + |fs_paths|::Path) {
             |filesystem|::MetadataResult::Error { .. } -> {
                 |stderr_svc|::ErrorConsole::write("snapshot_checkout: symlink fallback failed: ");
                 |stderr_svc|::ErrorConsole::write_line(source_path);
@@ -471,7 +547,8 @@ machine copy_one_entry(
                     |filesystem|::FileKind::Fifo -> false,
                     |filesystem|::FileKind::Socket -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine create_checked_symlink(
@@ -481,10 +558,11 @@ machine copy_one_entry(
         requires |byte_obs|::no_nul(destination_path)
         blocks?
         reaches |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(target_slice) {
+        let outcome: bool8 = match |byte_obs|::no_nul(target_slice) {
             false -> false,
             true -> blocks? do_create_symlink(target_slice, destination_path)
-        }
+        };
+        outcome
     }
 
     machine do_create_symlink(
@@ -494,10 +572,11 @@ machine copy_one_entry(
         requires |byte_obs|::no_nul(target_slice) && |byte_obs|::no_nul(destination_path)
         blocks?
         reaches |fs_auth|::FilesystemNamespaceMutation {
-        transition blocks? |filesystem|::Filesystem::symlink(target_slice as + |fs_paths|::Path, destination_path as + |fs_paths|::Path) {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::symlink(target_slice as + |fs_paths|::Path, destination_path as + |fs_paths|::Path) {
             |filesystem|::UnitResult::Ok -> true,
             |filesystem|::UnitResult::Error { .. } -> false
-        }
+        };
+        outcome
     }
 
     machine copy_regular_file(
@@ -516,7 +595,7 @@ machine copy_one_entry(
             true -> true,
             false -> blocks? ensure_parent_directory(destination_path)
         };
-        transition ensured {
+        let outcome: bool8 = match ensured {
             false -> {
                 |stderr_svc|::ErrorConsole::write("snapshot_checkout: ensure_parent_directory failed: ");
                 |stderr_svc|::ErrorConsole::write_line(destination_path);
@@ -555,7 +634,8 @@ machine copy_one_entry(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -579,11 +659,18 @@ machine find_nul_from(
         transition position < bytes.length {
             false -> bytes.length,
             true ->
-                match bytes[position] == 0u8 {
+                loop_advance(bytes, position)
+        }
+
+        machine loop_advance(bytes: @[u8], position: u64) -> u64
+        requires position <= bytes.length
+        ensures result >= position && result <= bytes.length
+        terminates by bytes.length - position
+        reaches none
+            requires position < bytes.length { transition bytes[position] == 0u8 {
                     true -> position,
                     false -> loop (bytes, position + 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -607,7 +694,7 @@ machine update_parent_cache(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition relative_parent.length > 0u64 && !same_parent {
+    let outcome: ParentCacheState = match relative_parent.length > 0u64 && !same_parent {
         false -> ParentCacheState { buffer: move last_parent, valid: last_parent_valid },
         true -> {
             mutable next_parent: |byte_buffer|::ByteBuffer = move last_parent;
@@ -617,7 +704,8 @@ machine update_parent_cache(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_parent } -> ParentCacheState { buffer: move updated_parent, valid: true }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_listed_entries(
@@ -653,11 +741,30 @@ machine copy_listed_entries(
         crashes? Trap
         crashes? Abort {
         transition position < nul_listing.length {
-            false -> {
+            false -> blocks? loop_finish(nul_listing, position, move last_parent),
+            true -> blocks? loop_advance(source_root, destination_root, nul_listing, position, is_windows, move last_parent, last_parent_valid)
+        }
+
+        machine loop_finish(nul_listing: @[u8], position: u64, last_parent: |byte_buffer|::ByteBuffer) -> bool8
+        requires position <= nul_listing.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires position >= nul_listing.length {
                 |byte_buffer|::buffer_close(move last_parent);
                 true
-            },
-            true -> {
+            }
+
+        machine loop_advance(source_root: @[u8], destination_root: @[u8], nul_listing: @[u8], position: u64, is_windows: bool8, last_parent: |byte_buffer|::ByteBuffer, last_parent_valid: bool8) -> bool8
+        requires position <= nul_listing.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires position < nul_listing.length {
                 let end_offset: u64 = find_nul_from(nul_listing, position);
                 let rel_slice: @[u8] = @nul_listing[position..end_offset];
                 let rel_parent_len: u64 = parent_prefix_length(rel_slice);
@@ -668,14 +775,23 @@ machine copy_listed_entries(
                 let updated: ParentCacheState = update_parent_cache(move last_parent, last_parent_valid, rel_parent, same_parent);
                 let { buffer as next_parent, valid as next_valid } = move updated;
                 transition entry_ok && end_offset < nul_listing.length {
-                    false -> {
-                        |byte_buffer|::buffer_close(move next_parent);
-                        entry_ok
-                    },
+                    false -> blocks? loop_step_2(nul_listing, position, entry_ok, end_offset, move next_parent),
                     true -> blocks? loop (source_root, destination_root, nul_listing, end_offset + 1u64, is_windows, move next_parent, next_valid)
                 }
+
+                machine loop_step_2(nul_listing: @[u8], position: u64, entry_ok: bool8, end_offset: u64, next_parent: |byte_buffer|::ByteBuffer) -> bool8
+        requires position <= nul_listing.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires position < nul_listing.length
+                    requires !(entry_ok && end_offset < nul_listing.length) {
+                        |byte_buffer|::buffer_close(move next_parent);
+                        entry_ok
+                    }
             }
-        }
     }
 }
 
@@ -685,7 +801,7 @@ machine verify_source_directory(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(source_root) {
+    let outcome: bool8 = match |byte_obs|::no_nul(source_root) {
         false -> false,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(source_root as + |fs_paths|::Path) {
@@ -702,7 +818,8 @@ machine verify_source_directory(
                         |filesystem|::FileKind::Socket -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_snapshot(
@@ -715,7 +832,7 @@ machine run_snapshot(
     crashes? Trap
     crashes? Abort {
     let source_ok: bool8 = blocks? verify_source_directory(source_root);
-    transition source_ok {
+    let outcome: bool8 = match source_ok {
         false -> {
             |stderr_svc|::ErrorConsole::write("snapshot_checkout: invalid source directory: ");
             |stderr_svc|::ErrorConsole::write_line(source_root);
@@ -769,7 +886,8 @@ machine run_snapshot(
             |byte_buffer|::buffer_close(move result.stdout_buffer);
             copied_ok
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -832,5 +950,5 @@ public machine main()
                             }
                     }
             }
-    }
+    };
 }

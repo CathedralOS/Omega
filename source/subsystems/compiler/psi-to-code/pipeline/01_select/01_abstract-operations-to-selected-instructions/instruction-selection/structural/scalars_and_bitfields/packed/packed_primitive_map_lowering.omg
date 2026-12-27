@@ -1144,7 +1144,7 @@ machine lanes_eq_8(
 machine fast_pattern_for_index(
     index: u64
 ) -> PackedShuffleFastPattern {
-    match index {
+    transition index {
         0u64 -> PackedShuffleFastPattern::InterleaveLowWords,
         1u64 -> PackedShuffleFastPattern::InterleaveHighWords,
         2u64 -> PackedShuffleFastPattern::InterleaveLowDoublewords,
@@ -1164,16 +1164,18 @@ machine find_shuffle_fast_pattern_loop(
     index: u64
 ) -> PackedShuffleFastPattern
     requires index <= 10u64
-    terminates by 10u64 - index {
-    transition index == 10u64 {
+    terminates by 10u64 - index
+{
+    let outcome: PackedShuffleFastPattern = match index == 10u64 {
         true -> PackedShuffleFastPattern::None,
         false -> {
-            transition lanes_eq_8(lanes, SHUFFLE_FAST_PATTERNS[index]) {
+            match lanes_eq_8(lanes, SHUFFLE_FAST_PATTERNS[index]) {
                 true -> fast_pattern_for_index(index),
                 false -> find_shuffle_fast_pattern_loop(lanes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedShuffleFastPattern::from_lanes`.
@@ -1186,7 +1188,7 @@ public machine packed_shuffle_fast_pattern_from_lanes(
 public machine is_shuffle_fast_pattern(
     lanes: [u8; 8]
 ) -> bool8 {
-    match packed_shuffle_fast_pattern_from_lanes(lanes) {
+    let outcome: bool8 = match packed_shuffle_fast_pattern_from_lanes(lanes) {
         PackedShuffleFastPattern::None -> false,
         PackedShuffleFastPattern::InterleaveLowWords -> true,
         PackedShuffleFastPattern::InterleaveHighWords -> true,
@@ -1198,7 +1200,8 @@ public machine is_shuffle_fast_pattern(
         PackedShuffleFastPattern::LowPairDuplicateHigh -> true,
         PackedShuffleFastPattern::HighPairDuplicateLow -> true,
         PackedShuffleFastPattern::HighPairDuplicateHigh -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `is_f32x8_op` for dense packed op IDs.
@@ -1213,14 +1216,15 @@ public machine is_f32x8_op_id(
 public machine packed_instruction_primitive(
     op_id: u64
 ) -> u64 {
-    transition op_id >= MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
+    let outcome: u64 = match op_id >= MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
         true -> NO_PRIMITIVE,
         false ->
             match op_id == OP_AVG_U8X8 {
                 true -> OP_AVG_U8X16,
                 false -> op_id
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_reg_equivalent` (packed_primitive_map.rs lines 457-767).
@@ -1229,24 +1233,25 @@ public machine packed_reg_equivalent(
     reg_keys: @[u32]
 ) -> RegEquivResult {
     let index: u64 = sel_kind as u64;
-    transition index >= SEL_KIND_COUNT {
+    let outcome: RegEquivResult = match index >= SEL_KIND_COUNT {
         true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
         false -> {
             let entry: [u16; 2] = REG_EQUIV_TABLE[index];
             let reg_kind: u16 = entry[0u64];
             let key_slot: u64 = entry[1u64] as u64;
-            transition reg_kind == SK_NONE || key_slot >= reg_keys.length {
+            match reg_kind == SK_NONE || key_slot >= reg_keys.length {
                 true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
                 false -> {
                     let key: u32 = reg_keys[key_slot];
-                    transition key == 0u32 {
+                    match key == 0u32 {
                         true -> RegEquivResult { found: false, reg_kind: SK_NONE, reg_key: 0u32 },
                         false -> RegEquivResult { found: true, reg_kind: reg_kind, reg_key: key }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_register_path_supported` (packed_primitive_map.rs, `a0e107a8`),
@@ -1258,7 +1263,7 @@ public machine packed_register_path_supported(
     op_id: u64
 ) -> bool8 {
     let prim: u64 = packed_instruction_primitive(op_id);
-    transition prim >= NO_PRIMITIVE {
+    let outcome: bool8 = match prim >= NO_PRIMITIVE {
         true -> false,
         false ->
             match arch {
@@ -1270,7 +1275,8 @@ public machine packed_register_path_supported(
                 |ssb|::TargetArchKind::Wasm32 -> false,
                 |ssb|::TargetArchKind::Wasm64 -> false
             }
-    }
+    };
+    outcome
 }
 
 machine check_consumer_arg(
@@ -1279,7 +1285,7 @@ machine check_consumer_arg(
     target_bytes: u32,
     expected_bytes: u16
 ) -> bool8 {
-    match arg.place != target {
+    transition arg.place != target {
         true -> true,
         false -> arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.path_empty && (expected_bytes as u32) == target_bytes
     }
@@ -1294,12 +1300,13 @@ public machine packed_consumer_admits_vector(
     arch: |ssb|::TargetArchKind,
     x86_features: |xf|::X86FeatureSet
 ) -> bool8 {
-    transition !packed_register_path_supported(arch, x86_features, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= MAPPED_OPERATION_COUNT {
+    let outcome: bool8 = match !packed_register_path_supported(arch, x86_features, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target
+            || inst.op_id >= MAPPED_OPERATION_COUNT {
         true -> false,
         false -> {
             let row: [u16; 4] = CONSUMER_VECTOR_TABLE[inst.op_id];
             let base_sel_kind: u16 = row[0u64];
-            transition base_sel_kind == SK_NONE {
+            match base_sel_kind == SK_NONE {
                 true -> false,
                 false -> {
                     let sel_kind: u16 = match inst.op_id == OP_SHUFFLE_I16X8 {
@@ -1311,7 +1318,7 @@ public machine packed_consumer_admits_vector(
                             }
                     };
                     let eq: RegEquivResult = packed_reg_equivalent(sel_kind, reg_keys);
-                    transition !eq.found {
+                    match !eq.found {
                         true -> false,
                         false -> {
                             let ok0: bool8 = inst.arg_count < 1u8 || check_consumer_arg(inst.arg0, target, target_bytes, row[1u64]);
@@ -1323,7 +1330,8 @@ public machine packed_consumer_admits_vector(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_int_reduce_op` (packed_primitive_map.rs lines 1621-1641).

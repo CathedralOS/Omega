@@ -39,7 +39,14 @@ machine write_bytes_at(
         terminates by source.length - index {
         transition index == source.length {
             true -> {},
-            false -> {
+            false -> walk_advance(destination, offset, source, index)
+        }
+
+        machine walk_advance(destination: @mutable [u8], offset: u64, source: @[u8], index: u64)
+        requires source.length <= destination.length, offset <= destination.length - source.length, index <= source.length
+        reaches none
+        terminates by source.length - index
+            requires index != source.length {
                 let write_at: u64 = offset +% index;
                 let unused: bool8 = match write_at < destination.length {
                     true -> {
@@ -50,7 +57,6 @@ machine write_bytes_at(
                 };
                 walk(destination, offset, source, index + 1u64)
             }
-        }
     }
 }
 

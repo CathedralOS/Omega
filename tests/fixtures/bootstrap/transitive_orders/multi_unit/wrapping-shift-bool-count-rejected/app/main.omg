@@ -4,5 +4,5 @@ machine main() -> u8 terminates? {
     let xw: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
     let r: u64 in |numeric_policy|::Wrapping = xw << true;
     let v: u64 = r as - |numeric_policy|::Wrapping;
-    match v == 1u64 { true -> 42, _ -> 1 }
+    transition v == 1u64 { true -> 42, _ -> 1 }
 }

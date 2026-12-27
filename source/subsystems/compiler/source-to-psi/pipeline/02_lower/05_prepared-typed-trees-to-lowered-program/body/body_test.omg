@@ -18,8 +18,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -87,7 +88,8 @@ machine evaluate_graph(
     requires specs.length <= 257u64 && callees.length <= 257u64
     requires specs.length < offsets.length && specs.length <=
     outcomes.length
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reverse: [u32; 258];
     mutable sites: [|graph|::ReverseCallSite; 257];
     mutable owners: [u32; 257];
@@ -117,7 +119,7 @@ machine evaluate_graph(
         @mutable slots[..]
     );
     let count: u64 = summary.component_count as u64;
-    transition summary.ok && count <= total_count {
+    let outcome: |out|::SettleSummary = match summary.ok && count <= total_count {
         true -> {
             mutable reached: [|out|::ReachedRow; 257];
             |out|::settle_outcomes(
@@ -136,13 +138,15 @@ machine evaluate_graph(
         false -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine check_closed_contract_call(
     kind: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 1] = [default_spec()];
     specs[0].call_end = 1u32;
     mutable calls: [|out|::CallSiteSpec; 1] = [default_call()];
@@ -174,14 +178,16 @@ machine check_closed_contract_call(
 
 public machine test_declared_none_ignores_inactive_crash_masks()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_closed_contract_call(|out|::CALL_BOUNDARY);
     check_closed_contract_call(|out|::CALL_SELECTED);
 }
 
 public machine test_routed_calls_override_only_written_effects()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 2] = [default_spec(), default_spec()];
     specs[0].call_end = 1u32;
     specs[1].body_causes_mask = 1u8;
@@ -222,7 +228,8 @@ public machine test_routed_calls_override_only_written_effects()
 
 public machine test_formal_numbering_preserves_wide_proof_ranges()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let formals: [|sig|::FormalDescriptor; 4] = [
         |sig|::FormalDescriptor {
             value_kind: |sig|::VALUE_RECORD,
@@ -265,7 +272,8 @@ public machine test_formal_numbering_preserves_wide_proof_ranges()
 
 public machine test_signatures_formal_numbering_and_relaxation()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let formals: [|sig|::FormalDescriptor; 8] = [
         |sig|::FormalDescriptor {
             value_kind: 0u8,
@@ -376,7 +384,8 @@ public machine test_signatures_formal_numbering_and_relaxation()
 
 public machine test_inhabitation_incremental_cycles_and_errors()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable contracts: [|inh|::TypeContractRow; 8];
     mutable fields: [|inh|::OwnedFieldEdge; 5];
     contracts[0].type_id = 1u64;
@@ -559,7 +568,8 @@ machine check_single_outcome(
     expected_error: u8
 )
     requires capacity <= 1u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 1];
     specs[0].body_suspends = true;
     let count: u32 = match cyclic {
@@ -588,12 +598,13 @@ machine check_single_outcome(
             require_true(result.visit_count == 1u64 + (count as u64));
         },
         false -> require_true(result.visit_count == 0u64 && !outcomes[0].suspends && outcomes[0].blocks)
-    }
+    };
 }
 
 public machine test_outcome_visit_storage_is_only_needed_for_cycles()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_single_outcome(false, 0u64, |out|::SETTLE_OK);
     check_single_outcome(true, 0u64, |out|::SETTLE_ERR_INCOMPLETE);
     check_single_outcome(true, 1u64, |out|::SETTLE_OK);
@@ -607,8 +618,9 @@ machine initialize_outcome_cycle(
     index: u64
 )
     requires specs.length >= 257u64 && calls.length >= 257u64 && offsets.length >= 258u64 && callees.length >= 257u64 && index <= 257u64
-    terminates by 257u64 - index {
-    transition index < 257u64 {
+    terminates by 257u64 - index
+{
+    match index < 257u64 {
         false -> {
             offsets[257] = 257u32;
         },
@@ -626,12 +638,13 @@ machine initialize_outcome_cycle(
             callees[index] = next as u32;
             initialize_outcome_cycle(specs, calls, offsets, callees, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_outcome_propagates_around_long_cycle()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 257];
     mutable calls: [|out|::CallSiteSpec; 257];
     mutable offsets: [u32; 258];
@@ -648,7 +661,8 @@ public machine test_outcome_propagates_around_long_cycle()
 
 public machine test_inline_case_progress_needs_no_scratch()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let cases: [u32; 7] = [7u32, 2u32, 7u32, 5u32, 2u32, 0u32, 63u32];
     mutable words: [|progress|::CaseWord; 1];
     mutable progress: |progress|::CaseProgress = |progress|::init_case_progress(@cases[..], @mutable words[0u64..0u64]);
@@ -669,7 +683,8 @@ public machine test_inline_case_progress_needs_no_scratch()
 
 public machine test_sparse_case_progress_reuses_occupied_words()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let cases: [u32; 7] = [
         4294967295u32, 64u32, 127u32, 0u32, 63u32, 64u32, 4294967295u32
     ];
@@ -700,7 +715,8 @@ public machine test_sparse_case_progress_reuses_occupied_words()
 
 public machine test_callers_see_the_settled_cycle_and_other_callee()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ds: |out|::MachineOutcomeSpec = default_spec();
     mutable specs: [|out|::MachineOutcomeSpec; 4] = [ds, ds, ds, ds];
     let dc: |out|::CallSiteSpec = default_call();
@@ -748,7 +764,8 @@ public machine test_callers_see_the_settled_cycle_and_other_callee()
 
 public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ds: |out|::MachineOutcomeSpec = default_spec();
     mutable specs: [|out|::MachineOutcomeSpec; 3] = [ds, ds, ds];
     let dc: |out|::CallSiteSpec = default_call();
@@ -782,7 +799,8 @@ public machine test_outcome_local_nonlocal_and_deferred_entries_refusal()
 
 public machine test_late_refusal_preserves_all_previous_outcomes()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 3] = [default_spec(), default_spec(), default_spec()];
     specs[0].body_blocks = true;
     specs[1].is_requirement = true;
@@ -806,7 +824,8 @@ public machine test_late_refusal_preserves_all_previous_outcomes()
 
 public machine test_repeated_members_cannot_hide_an_unsettled_machine()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable specs: [|out|::MachineOutcomeSpec; 2];
     mutable calls: [|out|::CallSiteSpec; 0];
     let components: [|graph|::ComponentMeta; 1] = [|graph|::ComponentMeta { member_start: 0u32, member_len: 2u32, cyclic: true,.. }];
@@ -836,7 +855,8 @@ public machine test_repeated_members_cannot_hide_an_unsettled_machine()
 
 public machine test_domain_order_uses_generation_before_identity()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let key: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 2u64, identity: 3u64 };
     let earlier: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 1u64, identity: 9u64 };
     let later: |body_sig|::DomainKey = |body_sig|::DomainKey { index: 1u64, generation: 2u64, identity: 9u64 };
@@ -847,7 +867,8 @@ public machine test_domain_order_uses_generation_before_identity()
 
 public machine test_record_formal_is_a_place()
     satisfies Stage05LoweringBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let place_formal: |sig|::FormalDescriptor = |sig|::FormalDescriptor {
         value_kind: |sig|::VALUE_RECORD,
         is_erased: false,

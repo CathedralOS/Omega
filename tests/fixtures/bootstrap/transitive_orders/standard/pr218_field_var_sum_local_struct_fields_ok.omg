@@ -16,7 +16,7 @@ machine check_op(cat: @Cat, i: u64) -> u64
     requires cat.pos_pool_len <= 16u64
     requires i < 4u64 {
     let op: Op = cat.ops[i];
-    match op.input_start <= cat.pos_pool_len && op.input_len <= cat.pos_pool_len - op.input_start {
+    transition op.input_start <= cat.pos_pool_len && op.input_len <= cat.pos_pool_len - op.input_start {
         true -> use_slice(cat, op.input_start, op.input_len),
         false -> 0u64
     }
@@ -27,5 +27,5 @@ public machine main() -> u8 {
         ops: [Op { input_start: 3u64, input_len: 4u64 }, Op { input_start: 0u64, input_len: 0u64 },
               Op { input_start: 0u64, input_len: 0u64 }, Op { input_start: 0u64, input_len: 0u64 }]
     };
-    match cat.pos_pool_len <= 16u64 && check_op(@cat, 0u64) == 7u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match cat.pos_pool_len <= 16u64 && check_op(@cat, 0u64) == 7u64 { true -> 42u8, false -> 1u8 }; outcome
 }

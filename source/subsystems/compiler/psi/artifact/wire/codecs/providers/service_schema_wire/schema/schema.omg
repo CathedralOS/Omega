@@ -35,7 +35,7 @@ machine read_body(
     identities: @[|wire|::ByteSpan]
 ) -> Decoded {
     let count: u64 = head.value.receiver_count as u64;
-    transition {
+    let outcome: Decoded = match {
         head.code != |wire|::OK -> Decoded {
                 status: |method|::service_wire_status(head.code),
                 offset: offset,
@@ -50,11 +50,11 @@ machine read_body(
                 ..
             };
             let status: u8 = read_receivers(input, identities, count, @mutable row);
-            transition status != |codec|::CODEC_OK {
+            match status != |codec|::CODEC_OK {
                 true -> Decoded { status: status, offset: offset, .. },
                 false -> {
                     let methods: |wire|::ReadU32 = |wire|::read_u32_le(input, row.offset);
-                    transition methods.code == |wire|::OK && methods.offset <= input.length && (methods.value as u64) <= input.length - methods.offset {
+                    match methods.code == |wire|::OK && methods.offset <= input.length && (methods.value as u64) <= input.length - methods.offset {
                         false -> Decoded { status: |codec|::CODEC_ERR_UNEXPECTED_END, offset: offset, .. },
                         true -> {
                             row.method_count = methods.value;
@@ -70,7 +70,8 @@ machine read_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Entry schemas expose either one direct method or two bridged methods.
@@ -84,7 +85,7 @@ machine retain_requirements(
     let count: u64 = app.requirements.count as u64;
     let used: u64 = row.header.identity_count as u64;
     mutable requirements: [u32; 2];
-    transition {
+    match {
         count == 0 || count > requirements.length || used > identities.length -> {},
         |wire|::load_identity_values(input, app.requirements.start, @mutable requirements[..count], 0) != |wire|::OK -> {},
         _ -> {
@@ -93,7 +94,7 @@ machine retain_requirements(
                 true -> first,
                 false -> requirements[1] as u64
             };
-            transition first > 0 && first <= used && second > 0 && second <= used && (count == 1 || first != second) {
+            match first > 0 && first <= used && second > 0 && second <= used && (count == 1 || first != second) {
                 true -> {
                     row.first_requirement = identities[first - 1];
                     row.second_requirement = identities[second - 1];
@@ -101,7 +102,7 @@ machine retain_requirements(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine read_receivers(
@@ -110,12 +111,13 @@ machine read_receivers(
     remaining: u64,
     row: @mutable Decoded
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let app: |receiver|::Decoded = |receiver|::decode(input, row.offset);
-            transition app.code == |wire|::OK {
+            match app.code == |wire|::OK {
                 false -> |method|::service_wire_status(app.code),
                 true -> {
                     // Keep the first receiver's local, one-based application
@@ -140,7 +142,8 @@ machine read_receivers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_methods(
@@ -148,12 +151,13 @@ machine read_methods(
     remaining: u32,
     row: @mutable Decoded
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let item: |method|::Decoded = |method|::decode(input, row.offset);
-            transition item.status == |codec|::CODEC_OK {
+            match item.status == |codec|::CODEC_OK {
                 false -> item.status,
                 true -> {
                     let needed: u64 = item.header.parameter_types.count as u64;
@@ -168,7 +172,8 @@ machine read_methods(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reencode(
@@ -202,7 +207,7 @@ public machine encode_surface(
         ..
     };
     let start: u64 = surface.start;
-    transition {
+    let outcome: |method|::Written = match {
         start > text.length || surface.len > text.length - start -> bad,
         application_name.len == 0 || application_name.start > text.length || application_name.len > text.length - application_name.start -> bad,
         _ -> {
@@ -210,14 +215,15 @@ public machine encode_surface(
             let input: @[u8] = @text[..end];
             let head: |header|::Decoded = |header|::decode_surface(input, start, declaration, application, identities);
             let row: Decoded = read_body(input, start, head, @identities[..]);
-            transition {
+            match {
                 row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
                 row.offset != end || row.root_application.len != application_name.len -> bad,
                 !|wire|::spans_equal_loop(text, row.root_application.start, application_name.start, application_name.len) -> bad,
                 _ -> write_row(output, destination, input, start, row, true, @identities[..], indices)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_row(
@@ -235,7 +241,7 @@ machine write_row(
         false -> 0
     };
     let names: u64 = row.header.identity_count as u64;
-    transition {
+    let outcome: |method|::Written = match {
         row.status != |codec|::CODEC_OK -> |method|::Written { status: row.status, offset: destination, .. },
         names > identities.length || row.required_indices > indices.length ->
             |method|::Written {
@@ -257,7 +263,7 @@ machine write_row(
                 status: |method|::service_wire_status(head.code)
             };
             write_receivers(output, input, indices, row.header.value.receiver_count, @mutable cursor);
-            transition cursor.status != |codec|::CODEC_OK {
+            match cursor.status != |codec|::CODEC_OK {
                 true -> |method|::Written { status: cursor.status, offset: destination, .. },
                 false -> {
                     let wrote: |wire|::WireCursor = |wire|::write_u32_le(output, cursor.offset, row.method_count);
@@ -272,7 +278,8 @@ machine write_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_receivers(
@@ -282,15 +289,16 @@ machine write_receivers(
     remaining: u32,
     cursor: @mutable |method|::Written
 )
-    terminates by remaining {
-    transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
+    terminates by remaining
+{
+    match remaining > 0 && cursor.status == |codec|::CODEC_OK {
         false -> {},
         true -> {
             let app: |receiver|::Decoded = |receiver|::decode(input, cursor.source_end);
             let left: u64 = app.arguments.count as u64;
             let right: u64 = left + (app.lifetimes.count as u64);
             let third: u64 = right + (app.requirements.count as u64);
-            transition {
+            match {
                 app.code != |wire|::OK -> {
                     cursor.status = |method|::service_wire_status(app.code);
                 },
@@ -309,7 +317,7 @@ machine write_receivers(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_methods(
@@ -319,8 +327,9 @@ machine write_methods(
     remaining: u32,
     cursor: @mutable |method|::Written
 )
-    terminates by remaining {
-    transition remaining > 0 && cursor.status == |codec|::CODEC_OK {
+    terminates by remaining
+{
+    match remaining > 0 && cursor.status == |codec|::CODEC_OK {
         false -> {},
         true -> {
             let next: |method|::Written = |method|::reencode(output, cursor.offset, input, cursor.source_end, ids);
@@ -329,5 +338,5 @@ machine write_methods(
             cursor.status = next.status;
             write_methods(output, input, ids, remaining - 1, cursor)
         }
-    }
+    };
 }

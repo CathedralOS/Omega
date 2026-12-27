@@ -150,8 +150,9 @@ machine find_unique_vreg_index(
 ) -> u64
     requires index <= vregs.length && (matches == 0u64 || found_index < vregs.length)
     ensures result <= vregs.length
-    terminates by vregs.length - index {
-    transition index >= vregs.length {
+    terminates by vregs.length - index
+{
+    let outcome: u64 = match index >= vregs.length {
         true ->
             match matches == 1u64 {
                 true -> found_index,
@@ -166,7 +167,8 @@ machine find_unique_vreg_index(
                     },
                 false -> find_unique_vreg_index(vregs, vreg_id, index + 1u64, matches, found_index)
             }
-    }
+    };
+    outcome
 }
 
 machine has_unique_gpr_fragment_location(
@@ -177,8 +179,9 @@ machine has_unique_gpr_fragment_location(
     matches: u64
 ) -> bool8
     requires index <= locations.length
-    terminates by locations.length - index {
-    transition index >= locations.length {
+    terminates by locations.length - index
+{
+    let outcome: bool8 = match index >= locations.length {
         true -> matches == 1u64,
         false -> {
             let loc: ParameterLocationRow = locations[index];
@@ -192,7 +195,8 @@ machine has_unique_gpr_fragment_location(
                 false -> has_unique_gpr_fragment_location(locations, parameter_index, byte_offset, index + 1u64, matches)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine used_before_index(
@@ -202,8 +206,9 @@ machine used_before_index(
     index: u64
 ) -> bool8
     requires limit <= entry_insts.length && index <= limit
-    terminates by limit - index {
-    transition index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let row: SelectedCopyInst = entry_insts[index];
@@ -212,7 +217,8 @@ machine used_before_index(
                 false -> used_before_index(entry_insts, limit, vreg_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine redefined_elsewhere(
@@ -223,8 +229,9 @@ machine redefined_elsewhere(
     index: u64
 ) -> bool8
     requires index <= all_insts_and_terms.length
-    terminates by all_insts_and_terms.length - index {
-    transition index >= all_insts_and_terms.length {
+    terminates by all_insts_and_terms.length - index
+{
+    let outcome: bool8 = match index >= all_insts_and_terms.length {
         true -> false,
         false -> {
             let row: SelectedCopyInst = all_insts_and_terms[index];
@@ -234,7 +241,8 @@ machine redefined_elsewhere(
                 false -> redefined_elsewhere(all_insts_and_terms, copy_inst_id, input_vreg, output_vreg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `register_fields.rs::verified_parameter_fragment_copy`.
@@ -246,7 +254,8 @@ public machine verified_parameter_fragment_copy(
     parameters: @[StructuralParameterInfo],
     locations: @[ParameterLocationRow]
 ) -> ParameterFragmentCopyResult
-    requires at < entry_insts.length {
+    requires at < entry_insts.length
+{
     let invalid: ParameterFragmentCopyResult = ParameterFragmentCopyResult {
         valid: false,
         place: 0u64,
@@ -255,12 +264,13 @@ public machine verified_parameter_fragment_copy(
         register_id: 0u64
     };
     let copy: SelectedCopyInst = entry_insts[at];
-    transition !copy.is_copy_i64 || copy.use_count != 1u8 || copy.def_count != 1u8 || copy.use0 == copy.def0 || !copy.operand1_is_def {
+    let outcome: ParameterFragmentCopyResult = match !copy.is_copy_i64 || copy.use_count != 1u8 || copy.def_count != 1u8 || copy.use0 == copy.def0
+            || !copy.operand1_is_def {
         true -> invalid,
         false -> {
             let input_index: u64 = find_unique_vreg_index(vregs, copy.use0, 0u64, 0u64, 0u64);
             let output_index: u64 = find_unique_vreg_index(vregs, copy.def0, 0u64, 0u64, 0u64);
-            transition input_index >= vregs.length || output_index >= vregs.length {
+            match input_index >= vregs.length || output_index >= vregs.length {
                 true -> invalid,
                 false -> {
                     let input_reg: RegisterFieldVreg = vregs[input_index];
@@ -271,7 +281,7 @@ public machine verified_parameter_fragment_copy(
                     let origins_ok: bool8 = input_reg.origin_kind == VREG_ORIGIN_STRUCTURAL_PARAMETER && output_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT
                         && output_reg.origin_inst == copy.inst_id && output_reg.origin_place == place && output_reg.is_integer && output_reg.bit_width == 64u16
                         && !output_reg.is_address && param_index < parameters.length;
-                    transition !origins_ok {
+                    match !origins_ok {
                         true -> invalid,
                         false -> {
                             let param: StructuralParameterInfo = parameters[param_index];
@@ -296,7 +306,8 @@ public machine verified_parameter_fragment_copy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine args_preserve_place(
@@ -321,8 +332,9 @@ machine args_preserve_place(
         check_target: bool8
     ) -> bool8
         requires end <= rows.length && cursor <= end
-        terminates by end - cursor {
-        transition cursor >= end {
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor >= end {
             true -> true,
             false -> {
                 let arg: StructuralPlaceArg = rows[cursor];
@@ -341,7 +353,8 @@ machine args_preserve_place(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -350,7 +363,7 @@ machine instruction_preserves_place(
     args: @[StructuralPlaceArg],
     place: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         inst.kind == LEGAL_INST_PURE_SCALAR -> true,
         inst.kind == LEGAL_INST_STRUCTURAL_SCALAR_FIELD_READ -> inst.source_place != place || (inst.path_len == 0u64 && inst.ownership_len == 0u64),
         inst.kind == LEGAL_INST_PRIMITIVE_SCALAR_READ -> inst.source_place != place || (inst.indices_len == 0u64 && inst.ownership_len == 0u64),
@@ -371,7 +384,8 @@ machine instruction_preserves_place(
                 true
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine terminator_preserves_place(
@@ -379,7 +393,7 @@ machine terminator_preserves_place(
     args: @[StructuralPlaceArg],
     place: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         term.kind == TERM_PURE -> true,
         term.kind == TERM_RETURN_CLEANUP -> args_preserve_place(args, term.cleanups_start, term.cleanups_len, 0u64, place, true),
         term.kind == TERM_ELIMINATE_EMPTY -> term.source_place != place || term.ownership_len == 0u64,
@@ -394,7 +408,8 @@ machine terminator_preserves_place(
                 false
             ) && args_preserve_place(args, term.cleanups_start, term.cleanups_len, term.ownership_len, place, true),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `register_fields.rs::place_is_immutable`.
@@ -413,15 +428,17 @@ public machine place_is_immutable(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index >= rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index >= rows.length {
             true -> true,
             false ->
                 match instruction_preserves_place(rows[index], arg_pool, target_place) {
                     true -> check_insts(rows, arg_pool, target_place, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine check_terms(
@@ -431,15 +448,17 @@ public machine place_is_immutable(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index >= rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index >= rows.length {
             true -> true,
             false ->
                 match terminator_preserves_place(rows[index], arg_pool, target_place) {
                     true -> check_terms(rows, arg_pool, target_place, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -450,7 +469,7 @@ machine matching_full_word_field_read(
 ) -> bool8 {
     let header_ok: bool8 = inst.ownership_len == 0u64 && inst.has_result_value && inst.result_is_integer && inst.result_bits == 64u16 && !inst.result_is_address
         && inst.source_place == place && inst.geometry_ok && inst.geometry_byte_offset == byte_offset && inst.geometry_byte_size == 8u32;
-    transition !header_ok {
+    let outcome: bool8 = match !header_ok {
         true -> false,
         false ->
             match {
@@ -458,7 +477,8 @@ machine matching_full_word_field_read(
                 inst.kind == LEGAL_INST_PRIMITIVE_SCALAR_READ -> inst.indices_len == 0u64 && inst.path_len > 0u64 && inst.storage_matches_scalar,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `register_fields.rs::collect_register_fields`.
@@ -477,7 +497,8 @@ public machine collect_register_fields(
     forwarded_out: @mutable [ForwardedRegisterField]
 ) -> CollectRegisterFieldsResult
     ensures result.hoisted_count <= hoisted_out.length
-    ensures result.forwarded_count <= forwarded_out.length {
+    ensures result.forwarded_count <= forwarded_out.length
+{
     transition !entry_matches_source {
         true -> CollectRegisterFieldsResult { hoisted_count: 0u64, forwarded_count: 0u64 },
         false ->
@@ -517,12 +538,13 @@ public machine collect_register_fields(
     ) -> CollectRegisterFieldsResult
         requires index <= entries.length && h_count <= h_out.length && f_count <= f_out.length
         ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
-        terminates by entries.length - index {
-        transition index >= entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: CollectRegisterFieldsResult = match index >= entries.length {
             true -> CollectRegisterFieldsResult { hoisted_count: h_count, forwarded_count: f_count },
             false -> {
                 let copy: ParameterFragmentCopyResult = verified_parameter_fragment_copy(entries, index, all_rows, vs, params, locs);
-                transition !copy.valid || copy.parameter_index >= params.length {
+                match !copy.valid || copy.parameter_index >= params.length {
                     true -> scan_entry(mid, entries, all_rows, vs, params, locs, l_insts, l_terms, arg_pool, index + 1u64, h_out, h_count, f_out, f_count),
                     false -> {
                         let param_ok: bool8 = params[copy.parameter_index].module_type_matches_contract && place_is_immutable(
@@ -531,7 +553,7 @@ public machine collect_register_fields(
                             arg_pool,
                             copy.place
                         );
-                        transition !param_ok {
+                        match !param_ok {
                             true ->
                                 scan_entry(mid, entries, all_rows, vs, params, locs, l_insts, l_terms, arg_pool, index + 1u64, h_out, h_count, f_out, f_count),
                             false -> {
@@ -570,7 +592,8 @@ public machine collect_register_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_matching_reads(
@@ -589,12 +612,13 @@ public machine collect_register_fields(
     ) -> CollectRegisterFieldsResult
         requires index <= l_insts.length && h_count <= h_out.length && f_count <= f_out.length
         ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
-        terminates by l_insts.length - index {
-        transition index >= l_insts.length {
+        terminates by l_insts.length - index
+    {
+        let outcome: CollectRegisterFieldsResult = match index >= l_insts.length {
             true -> CollectRegisterFieldsResult { hoisted_count: h_count, forwarded_count: f_count },
             false -> {
                 let row: LegalPlaceUsageInst = l_insts[index];
-                transition !matching_full_word_field_read(row, place, byte_offset) {
+                match !matching_full_word_field_read(row, place, byte_offset) {
                     true ->
                         collect_matching_reads(
                             mid,
@@ -669,6 +693,7 @@ public machine collect_register_fields(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

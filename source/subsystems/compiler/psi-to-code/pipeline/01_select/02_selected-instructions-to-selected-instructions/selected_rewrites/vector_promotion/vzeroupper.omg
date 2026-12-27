@@ -28,17 +28,17 @@ public machine effect(
     item: |inst|::BlockInstructionItem,
     policies: @[|ym|::Policy]
 ) -> Effect {
-    transition {
+    let outcome: Effect = match {
         item.kind_tag == |inst|::INST_VZEROUPPER -> Effect::Clear,
         |inst|::foreign_boundary(item) -> Effect::Foreign,
         |inst|::is_call(item.kind_tag) -> {
             match item.target {
                 |inst|::Target::Direct { index } -> {
-                    transition index < policies.length {
+                    match index < policies.length {
                         false -> Effect::Invalid,
                         true -> {
                             let contract: |ym|::Policy = policies[index];
-                            transition {
+                            match {
                                 contract.requires_clean_entry -> Effect::CleanEntry,
                                 item.wide || (contract.may_dirty_ymm && !contract.emit_before_return) -> Effect::Dirty,
                                 _ -> Effect::Preserve
@@ -51,7 +51,8 @@ public machine effect(
         },
         item.wide -> Effect::Dirty,
         _ -> Effect::Preserve
-    }
+    };
+    outcome
 }
 
 const LIMIT: u64 = 4294967295u64;
@@ -66,23 +67,24 @@ public machine rewrite(
     positions: @mutable [Position]
 ) -> Result {
     let invalid: Result = Result { next_id: next_id, .. };
-    transition {
+    let outcome: Result = match {
         input.length > LIMIT || positions.length <= input.length -> invalid,
         _ -> {
             let plan: Result = scan(input, policies, positions, 0, 0, entry_dirty, clean_exit, 0);
-            transition {
+            match {
                 !plan.valid || plan.count > output.length || plan.count > LIMIT -> invalid,
                 plan.count < input.length || plan.count - input.length > LIMIT - (next_id as u64) -> invalid,
                 _ -> {
                     let result: Result = emit(input, positions, output, 0, 0, next_id, plan.exit_dirty);
-                    transition result.valid && result.count == plan.count {
+                    match result.valid && result.count == plan.count {
                         true -> result,
                         false -> invalid
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A matching save belongs to this call only if no intervening instruction
@@ -95,18 +97,20 @@ machine anchor(
     fallback: u64
 ) -> u64
     requires floor <= end && end <= input.length
-    terminates by end - floor {
-    transition end > floor {
+    terminates by end - floor
+{
+    let outcome: u64 = match end > floor {
         false -> fallback,
         true -> {
             let slot: u64 = end - 1;
             let item: |inst|::BlockInstructionItem = input[slot];
-            transition item.kind_tag == |inst|::INST_SAVE_FLOATING_CONTROL && item.has_boundary_operation && item.boundary_operation_id == operation {
+            match item.kind_tag == |inst|::INST_SAVE_FLOATING_CONTROL && item.has_boundary_operation && item.boundary_operation_id == operation {
                 true -> slot,
                 false -> anchor(input, floor, slot, operation, fallback)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan(
@@ -121,13 +125,14 @@ machine scan(
 ) -> Result
     requires floor <= index && index <= input.length && input.length < positions.length
     requires input.length <= LIMIT && added <= index
-    terminates by input.length - index {
+    terminates by input.length - index
+{
     positions[index] = Position { .. };
-    transition index < input.length {
+    let outcome: Result = match index < input.length {
         false -> {
             let clear: bool8 = dirty && clean_exit;
             positions[index].zero_before = clear;
-            transition clear {
+            match clear {
                 true -> Result { valid: true, count: index + added + 1, exit_dirty: false, .. },
                 false -> Result { valid: true, count: index + added, exit_dirty: dirty, .. }
             }
@@ -141,20 +146,20 @@ machine scan(
                 Effect::Dirty -> scan(input, policies, positions, index + 1, index + 1, true, clean_exit, added),
                 Effect::CleanEntry -> {
                     positions[index].zero_before = dirty;
-                    transition dirty {
+                    match dirty {
                         true -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added + 1),
                         false -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added)
                     }
                 },
                 Effect::Foreign -> {
-                    transition dirty {
+                    match dirty {
                         false -> scan(input, policies, positions, index + 1, index + 1, false, clean_exit, added),
                         true -> {
                             let slot: u64 = match item.kind_tag == |inst|::INST_NORMALIZED_FOREIGN_CALL && item.has_boundary_operation {
                                 true -> anchor(input, floor, index, item.boundary_operation_id, index),
                                 false -> index
                             };
-                            transition slot >= floor && slot <= index {
+                            match slot >= floor && slot <= index {
                                 false -> Result { .. },
                                 true -> {
                                     positions[slot].zero_before = true;
@@ -167,7 +172,8 @@ machine scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit(
@@ -180,9 +186,10 @@ machine emit(
     exit_dirty: bool8
 ) -> Result
     requires entry_index <= input.length && input.length < positions.length
-    terminates by input.length - entry_index {
+    terminates by input.length - entry_index
+{
     let clear: bool8 = positions[entry_index].zero_before;
-    transition {
+    let outcome: Result = match {
         clear && (cursor >= output.length || id == 4294967295u32) -> Result { .. },
         _ -> {
             let out: u64 = match clear && cursor < output.length {
@@ -196,11 +203,11 @@ machine emit(
                 true -> id + 1u32,
                 false -> id
             };
-            transition out <= 4294967295u64 {
+            match out <= 4294967295u64 {
                 false -> Result { .. },
                 true -> {
                     positions[entry_index].index = out as u32;
-                    transition {
+                    match {
                         entry_index == input.length -> Result {
                                 valid: true,
                                 count: out,
@@ -216,5 +223,6 @@ machine emit(
                 }
             }
         }
-    }
+    };
+    outcome
 }

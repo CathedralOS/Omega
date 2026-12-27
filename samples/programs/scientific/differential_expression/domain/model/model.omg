@@ -108,9 +108,14 @@ machine geometric(
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let value: f64 = count(study, gene, sample);
         transition value > 0.0 {
-            true -> scan(study, gene, sample + 1, sum + |math|::logarithm(value)),
+            true -> value_finish(study, gene, sample, sum, value),
             false -> 0.0
         }
+
+        machine value_finish(study: @Study, gene: u64, sample: u64, sum: f64, value: f64) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6)
+            requires value > 0.0 { scan(study, gene, sample + 1, sum + |math|::logarithm(value)) }
     }
 }
 
@@ -293,10 +298,16 @@ public machine average(
     ) -> f64
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition group(study, sample) == selected {
-            true -> scan(study, gene, selected, sample + 1, total + count(study, gene, sample) / factor(study, sample), size + 1.0),
+        let selected_branch: bool8 = group(study, sample) == selected;
+        transition selected_branch {
+            true -> add_finish(study, gene, selected, sample, total, size, selected_branch),
             false -> scan(study, gene, selected, sample + 1, total, size)
         }
+
+        machine add_finish(study: @Study, gene: u64, selected: i32, sample: u64, total: f64, size: f64, selected_branch: bool8) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6)
+            requires selected_branch { scan(study, gene, selected, sample + 1, total + count(study, gene, sample) / factor(study, sample), size + 1.0) }
     }
 
     machine finish(
@@ -350,7 +361,8 @@ public machine dispersion(
     ) -> f64
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition group(study, sample) == 0 {
+        let selected_branch: bool8 = group(study, sample) == 0;
+        transition selected_branch {
             true -> residual(study, gene, left, right, sample, numerator, denominator, left),
             false -> residual(study, gene, left, right, sample, numerator, denominator, right)
         }
@@ -435,10 +447,16 @@ machine score(
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let mu: f64 = factor(study, sample) * mean;
-        transition group(study, sample) == selected {
-            true -> scan(study, gene, selected, mean, alpha, sample + 1, total + (count(study, gene, sample) - mu) / (1.0 + alpha * mu)),
+        let selected_branch: bool8 = group(study, sample) == selected;
+        transition selected_branch {
+            true -> add_finish(study, gene, selected, mean, alpha, sample, total, selected_branch, mu),
             false -> scan(study, gene, selected, mean, alpha, sample + 1, total)
         }
+
+        machine add_finish(study: @Study, gene: u64, selected: i32, mean: f64, alpha: f64, sample: u64, total: f64, selected_branch: bool8, mu: f64) -> f64
+        requires sample < 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6)
+            requires selected_branch { scan(study, gene, selected, mean, alpha, sample + 1, total + (count(study, gene, sample) - mu) / (1.0 + alpha * mu)) }
     }
 }
 
@@ -482,7 +500,8 @@ public machine fit(
     ) -> f64
         requires iteration < 60
         terminates by iteration -> |nat|::Nat::IncreasingTo(60) {
-        transition score(study, gene, selected, middle, alpha) > 0.0 {
+        let selected_branch: bool8 = score(study, gene, selected, middle, alpha) > 0.0;
+        transition selected_branch {
             true -> bisect(study, gene, selected, alpha, middle, upper, iteration + 1),
             false -> bisect(study, gene, selected, alpha, lower, middle, iteration + 1)
         }
@@ -527,7 +546,8 @@ public machine information(
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         let mu: f64 = factor(study, sample) * mean;
-        transition group(study, sample) == selected {
+        let selected_branch: bool8 = group(study, sample) == selected;
+        transition selected_branch {
             true -> scan(study, selected, mean, alpha, sample + 1, total + mu / (1.0 + alpha * mu)),
             false -> scan(study, selected, mean, alpha, sample + 1, total)
         }
@@ -585,7 +605,8 @@ public machine log_likelihood(
     ) -> f64
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition group(study, sample) == 0 {
+        let selected_branch: bool8 = group(study, sample) == 0;
+        transition selected_branch {
             true -> add(study, gene, left, right, alpha, sample, total, left),
             false -> add(study, gene, left, right, alpha, sample, total, right)
         }
@@ -603,8 +624,6 @@ public machine log_likelihood(
     ) -> f64
         requires sample < 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
-        transition {
-            _ -> scan(study, gene, left, right, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha))
-        }
+        scan(study, gene, left, right, alpha, sample + 1, total + log_probability(count(study, gene, sample), factor(study, sample) * mean, alpha))
     }
 }

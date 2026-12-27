@@ -4,13 +4,14 @@ data Site {
 
 machine prev_pos(site: @mutable Site) -> u32 {
     let pos: u64 = site.position as u64;
-    transition pos > 0u64 {
+    let outcome: u32 = match pos > 0u64 {
         true -> {
             site.position = 0u32;
             site.position - 1u32
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

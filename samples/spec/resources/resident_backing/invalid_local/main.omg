@@ -86,7 +86,7 @@ machine main()
         lemma_no_wrap_lt(base, 32u64, length);
         let second_base: address = ((base as u64) + 32u64) as address;
         let align: u64 = align_of::<Word>();
-        transition align > 0u64 && (base as u64) % align == 0u64 && (second_base as u64) % align == 0u64 {
+        match align > 0u64 && (base as u64) % align == 0u64 && (second_base as u64) % align == 0u64 {
             true -> {
                 let half: u64 = 32u64;
                 let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, half, second_base, half> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, half, second_base, half>(move r);
@@ -102,7 +102,7 @@ machine main()
                 let {} = raw_discard;
                 bad()
             }
-        }
+        };
     }
 
     machine done(
@@ -165,11 +165,12 @@ machine exercise(
         move slack
     );
     let restored_window: BackingWindow = BackingWindow { base: base, length: length, region: move restored };
-    transition before == 17u64 && value.value == 29u64 && value.prefix == 101u64 && value.suffix == 103u64 {
+    let outcome: BackingWindow = match before == 17u64 && value.value == 29u64 && value.prefix == 101u64 && value.suffix == 103u64 {
         true -> move restored_window,
         false -> {
             discard_window(move restored_window);
             crash Trap;
         }
-    }
+    };
+    outcome
 }

@@ -9,10 +9,10 @@ machine guaranteed_feature()
     satisfies CpuQueries::check
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx) {
         true -> done(),
         false -> unexpected()
-    }
+    };
 
     machine done() {
     }
@@ -28,10 +28,10 @@ machine disabled_feature()
     satisfies CpuQueries::check
     crashes? Trap
 {
-    transition |x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes) {
+    match |x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes) {
         true -> unexpected(),
         false -> done()
-    }
+    };
 
     machine done() {
     }

@@ -28,15 +28,16 @@ machine ts_bytes_cmp(
 ) -> i8
     requires sa <= ea && ea <= a_buf.length && sb <= eb && eb <= b_buf.length
     reaches none
-    terminates by ea - sa {
-    transition sa < ea && sb < eb {
+    terminates by ea - sa
+{
+    let outcome: i8 = match sa < ea && sb < eb {
         true -> {
             let ba: u8 = a_buf[sa];
             let bb: u8 = b_buf[sb];
-            transition ba < bb {
+            match ba < bb {
                 true -> -1i8,
                 _ -> {
-                    transition ba > bb {
+                    match ba > bb {
                         true -> 1i8,
                         _ -> ts_bytes_cmp(a_buf, sa + 1u64, ea, b_buf, sb + 1u64, eb)
                     }
@@ -44,17 +45,18 @@ machine ts_bytes_cmp(
             }
         },
         _ -> {
-            transition sa < ea {
+            match sa < ea {
                 true -> 1i8,
                 _ -> {
-                    transition sb < eb {
+                    match sb < eb {
                         true -> -1i8,
                         _ -> 0i8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ts_cmp_row_to_slice(
@@ -64,7 +66,8 @@ machine ts_cmp_row_to_slice(
     q_start: u64,
     q_len: u64
 ) -> i8
-    reaches none {
+    reaches none
+{
     let rs: u64 = row.name_start as u64;
     let rl: u64 = row.name_len as u64;
     let r_ok: bool8 = rs <= pool.length && rl <= pool.length - rs;
@@ -85,7 +88,8 @@ machine ts_cmp_rows(
     right: TemplateSubjectRow,
     pool: @[u8]
 ) -> i8
-    reaches none {
+    reaches none
+{
     ts_cmp_row_to_slice(left, pool, pool, right.name_start as u64, right.name_len as u64)
 }
 
@@ -102,16 +106,17 @@ machine ts_lower_bound_slice(
     requires end_bound <= rows.length && low_index <= end_bound && remaining_span <= end_bound - low_index
     ensures result <= end_bound
     reaches none
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid && half_span <= end_bound - low_index {
+            match half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    transition mid < end_bound {
+                    match mid < end_bound {
                         true ->
                             match ts_cmp_row_to_slice(rows[mid], pool, query, q_start, q_len) < 0i8 {
                                 true -> ts_lower_bound_slice(rows, end_bound, pool, mid + 1u64, remaining_after_mid - half_span, query, q_start, q_len),
@@ -123,7 +128,8 @@ machine ts_lower_bound_slice(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ts_shift_right_slice(
@@ -133,14 +139,15 @@ machine ts_shift_right_slice(
 )
     requires position <= current && current < rows.length
     reaches none
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             rows[current] = rows[current - 1u64];
             ts_shift_right_slice(rows, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Insert or replace `(name, subject)` in caller-owned sorted `rows[0..len]` with
@@ -157,8 +164,9 @@ public machine ts_insert_slice(
 ) -> TemplateSubjectInsertResult
     requires byte_length <= rows.length
     ensures result.new_len <= rows.length
-    reaches none {
-    transition byte_length == 0u64 {
+    reaches none
+{
+    let outcome: TemplateSubjectInsertResult = match byte_length == 0u64 {
         true ->
             match rows.length > 0u64 {
                 true -> {
@@ -169,7 +177,7 @@ public machine ts_insert_slice(
             },
         false -> {
             let last_cmp: i8 = ts_cmp_row_to_slice(rows[byte_length - 1u64], pool, pool, name_start as u64, name_len as u64);
-            transition last_cmp < 0i8 {
+            match last_cmp < 0i8 {
                 true ->
                     match byte_length < rows.length {
                         true -> {
@@ -179,7 +187,7 @@ public machine ts_insert_slice(
                         false -> TemplateSubjectInsertResult { ok: false, new_len: byte_length }
                     },
                 false -> {
-                    transition last_cmp == 0i8 {
+                    match last_cmp == 0i8 {
                         true -> {
                             rows[byte_length - 1u64].subject = subject;
                             TemplateSubjectInsertResult { ok: true, new_len: byte_length }
@@ -190,7 +198,7 @@ public machine ts_insert_slice(
                                 true -> ts_cmp_row_to_slice(rows[position], pool, pool, name_start as u64, name_len as u64) == 0i8,
                                 false -> false
                             };
-                            transition hit {
+                            match hit {
                                 true -> {
                                     rows[position].subject = subject;
                                     TemplateSubjectInsertResult { ok: true, new_len: byte_length }
@@ -210,7 +218,8 @@ public machine ts_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ts_get_slice(
@@ -220,14 +229,15 @@ public machine ts_get_slice(
     query: @[u8]
 ) -> TemplateSubjectLookup
     requires byte_length <= rows.length
-    reaches none {
-    transition byte_length > 0u64 {
+    reaches none
+{
+    let outcome: TemplateSubjectLookup = match byte_length > 0u64 {
         true -> {
             let position: u64 = ts_lower_bound_slice(rows, byte_length, pool, 0u64, byte_length, query, 0u64, query.length);
-            transition position < byte_length {
+            match position < byte_length {
                 true -> {
                     let cmp: i8 = ts_cmp_row_to_slice(rows[position], pool, query, 0u64, query.length);
-                    transition cmp == 0i8 {
+                    match cmp == 0i8 {
                         true -> TemplateSubjectLookup { found: true, subject: rows[position].subject },
                         false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
                     }
@@ -236,7 +246,8 @@ public machine ts_get_slice(
             }
         },
         false -> TemplateSubjectLookup { found: false, subject: |dp|::sym_key_invalid() }
-    }
+    };
+    outcome
 }
 
 machine ts_is_strictly_sorted_slice(
@@ -247,8 +258,9 @@ machine ts_is_strictly_sorted_slice(
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -261,7 +273,8 @@ machine ts_is_strictly_sorted_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ts_copy_rows_range(
@@ -272,14 +285,15 @@ machine ts_copy_rows_range(
 )
     requires position <= end && end <= source.length && end <= destination.length
     reaches none
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    match position < end {
         false -> {},
         true -> {
             destination[position] = source[position];
             ts_copy_rows_range(source, destination, position + 1u64, end)
         }
-    }
+    };
 }
 
 machine ts_merge_run(
@@ -295,8 +309,9 @@ machine ts_merge_run(
     requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
-    terminates by right - out {
-    transition out < right {
+    terminates by right - out
+{
+    match out < right {
         false -> {},
         true ->
             match li < mid && ri < right {
@@ -327,7 +342,7 @@ machine ts_merge_run(
                             }
                     }
             }
-    }
+    };
 }
 
 machine ts_merge_pass(
@@ -341,16 +356,17 @@ machine ts_merge_pass(
     requires byte_length <= source.length && byte_length <= destination.length
     requires width > 0u64 && width <= byte_length && position <= byte_length
     reaches none
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     let remaining_after_pos: u64 = byte_length - position;
-    transition remaining_after_pos <= width {
+    match remaining_after_pos <= width {
         true -> ts_copy_rows_range(source, destination, position, byte_length),
         false -> {
             let tail_after_mid: u64 = remaining_after_pos - width;
             let mid: u64 = byte_length - tail_after_mid;
-            transition tail_after_mid <= width {
+            match tail_after_mid <= width {
                 true -> {
-                    transition position <= mid && mid <= byte_length {
+                    match position <= mid && mid <= byte_length {
                         true -> ts_merge_run(source, destination, pool, mid, byte_length, position, mid, position),
                         false -> {}
                     }
@@ -358,7 +374,7 @@ machine ts_merge_pass(
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    transition position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
                             ts_merge_run(source, destination, pool, mid, right, position, mid, position);
                             ts_merge_pass(source, destination, pool, byte_length, width, right)
@@ -368,7 +384,7 @@ machine ts_merge_pass(
                 }
             }
         }
-    }
+    };
 }
 
 machine ts_mergesort_rounds(
@@ -382,8 +398,9 @@ machine ts_mergesort_rounds(
     requires byte_length <= left_slice.length && byte_length <= bytes.length
     requires width > 0u64 && width <= byte_length
     reaches none
-    terminates by byte_length - width {
-    transition width >= byte_length {
+    terminates by byte_length - width
+{
+    match width >= byte_length {
         true ->
             match in_b {
                 true -> ts_copy_rows_range(@bytes[..], left_slice, 0u64, byte_length),
@@ -399,12 +416,12 @@ machine ts_mergesort_rounds(
                 true -> byte_length - (remaining_width - width),
                 false -> byte_length
             };
-            transition next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
+            match next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
                 true -> ts_mergesort_rounds(left_slice, bytes, pool, byte_length, next_width, !in_b),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine ts_dedup_last_wins_slice(
@@ -417,8 +434,9 @@ machine ts_dedup_last_wins_slice(
     requires byte_length <= rows.length && read_idx <= byte_length && write_idx <= read_idx
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx {
-    transition read_idx < byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx < byte_length {
         false -> write_idx,
         true -> {
             let next_idx: u64 = read_idx + 1u64;
@@ -434,7 +452,8 @@ machine ts_dedup_last_wins_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(N) strictly-sorted fast path + O(N log N) bottom-up stable mergesort +
@@ -448,8 +467,9 @@ public machine ts_finalize_slices(
 ) -> u64
     requires byte_length <= rows.length && byte_length <= scratch.length
     ensures result <= byte_length
-    reaches none {
-    transition byte_length > 1u64 {
+    reaches none
+{
+    let outcome: u64 = match byte_length > 1u64 {
         true ->
             match ts_is_strictly_sorted_slice(@rows[..], pool, 0u64, byte_length) {
                 true -> byte_length,
@@ -459,5 +479,6 @@ public machine ts_finalize_slices(
                 }
             },
         false -> byte_length
-    }
+    };
+    outcome
 }

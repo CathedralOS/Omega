@@ -21,13 +21,15 @@ machine covering_component(
     region: |sp|::PathSpan
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match {
         index == entries.length -> entries.length,
         entries[index].place != place -> entries.length,
         |sp|::structural_path_starts_with(path_steps, region, entries[index].path) -> index,
         _ -> covering_component(path_steps, entries, index + 1u64, place, region)
-    }
+    };
+    outcome
 }
 
 // Keep the whole-place count alongside the candidate count. A strict
@@ -44,8 +46,9 @@ machine count_claims(
 ) -> CompleteComponentPrefix
     requires index <= claims.length
     requires whole_count <= index && component_count <= index
-    terminates by claims.length - index {
-    transition {
+    terminates by claims.length - index
+{
+    let outcome: CompleteComponentPrefix = match {
         index == claims.length ->
             CompleteComponentPrefix {
                 ok: true,
@@ -64,7 +67,7 @@ machine count_claims(
         _ -> {
             let path: |sp|::PathSpan = claims[index].path;
             let covered: bool8 = has_component && !(path.len < prefix.len && |sp|::structural_path_starts_with(path_steps, prefix, path));
-            transition {
+            match {
                 claims[index].multiplicity != |af|::MULT_LINEAR ->
                     count_claims(path_steps, claims, index + 1u64, place, prefix, covered, whole_count, component_count),
                 covered && |sp|::structural_path_starts_with(path_steps, path, prefix) ->
@@ -72,7 +75,8 @@ machine count_claims(
                 _ -> count_claims(path_steps, claims, index + 1u64, place, prefix, covered, whole_count + 1u64, component_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_complete_component_prefix(
@@ -83,7 +87,8 @@ public machine resolve_complete_component_prefix(
     place: u64,
     region: |sp|::PathSpan
 ) -> CompleteComponentPrefix
-    requires frontier_count <= frontier_entries.length {
+    requires frontier_count <= frontier_entries.length
+{
     let start: u64 = |af|::lower_bound_place(@frontier_entries[..frontier_count], place);
     let slot: u64 = match start < frontier_count {
         true -> covering_component(path_steps, @frontier_entries[..frontier_count], start, place, region),

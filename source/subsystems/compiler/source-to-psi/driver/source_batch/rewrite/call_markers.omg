@@ -20,9 +20,10 @@ public machine collect(
     count: u64
 ) -> u64
     requires count <= candidates.length
-    ensures result <= candidates.length {
+    ensures result <= candidates.length
+{
     let expressions: u64 = roots.tables.expressions.count;
-    match {
+    transition {
         expressions > roots.tables.expressions.nodes.length || expressions > resolved.expr_syms.length || roots.count > roots.items.length -> count,
         _ -> scan(roots, resolved, headers, nodes, candidates, candidates.length, count, 0, expressions)
     }
@@ -44,8 +45,9 @@ machine scan(
     requires offset <= limit && limit <= roots.tables.expressions.nodes.length && limit <= resolved.expr_syms.length
     requires roots.count <= roots.items.length
     ensures result <= cap
-    terminates by limit - offset {
-    transition {
+    terminates by limit - offset
+{
+    let outcome: u64 = match {
         count >= cap -> cap,
         offset >= limit -> count,
         _ -> {
@@ -79,7 +81,8 @@ machine scan(
             };
             scan(roots, resolved, headers, nodes, candidates, cap, next, offset + 1, limit)
         }
-    }
+    };
+    outcome
 }
 
 // Ordinary free calls resolve the callee name. Other direct calls can
@@ -91,17 +94,18 @@ machine direct_symbol(
     selected: u32,
     call: |values|::TableCallExpression
 ) -> u32 {
-    transition selected != |symbols|::SYMBOL_NONE {
+    let outcome: u32 = match selected != |symbols|::SYMBOL_NONE {
         true -> selected,
         false -> {
             let slot: u64 = |values|::expression_slot(@roots.tables.expressions, call.callee, roots.tables.text.sources[0].generation);
-            transition {
+            match {
                 slot >= roots.tables.expressions.nodes.length || slot >= resolved.expr_syms.length -> |symbols|::SYMBOL_NONE,
                 |values|::expr_nodes_get(@roots.tables.expressions, slot) in |values|::ExpressionNode::Name -> |symbols|::expr_syms_get(resolved, slot),
                 _ -> |symbols|::SYMBOL_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_markers(
@@ -117,13 +121,13 @@ machine select_markers(
     let target: |spans|::SyntaxSourceSpan = call.target.source_span;
     let symbol: u32 = direct_symbol(roots, resolved, selected, call);
     let identifier: u64 = symbol as u64;
-    transition {
+    let outcome: |analysis|::CallMarkerStripDecision = match {
         acknowledgement.origin != |semantics|::ACK_ORIGIN_SOURCE || !|semantics|::ack_has_waiting_acknowledgement(acknowledgement) -> keep,
         !call.target_is_static || call.receiver.arena_index != 0 || target.source_id != 0 || target.span.start >= target.span.end -> keep,
         identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count || |symbols|::overloaded(resolved, symbol) -> keep,
         _ -> {
             let root: u64 = |symbols|::symbol_decl_index_get(resolved, identifier - 1) as u64;
-            transition root >= headers.length || headers[root].symbol != symbol || headers[root].has_type_parameters || headers[root].slot >= nodes.length {
+            match root >= headers.length || headers[root].symbol != symbol || headers[root].has_type_parameters || headers[root].slot >= nodes.length {
                 true -> keep,
                 false -> {
                     let required: |analysis|::MachineEffectNode = nodes[headers[root].slot];
@@ -139,7 +143,8 @@ machine select_markers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An instantiated callback cannot establish the generic caller's upper
@@ -150,8 +155,9 @@ machine ordinary_caller(
     offset: u64
 ) -> bool8
     requires offset <= roots.items.length
-    terminates by roots.items.length - offset {
-    transition offset >= roots.count || offset == roots.items.length {
+    terminates by roots.items.length - offset
+{
+    let outcome: bool8 = match offset >= roots.count || offset == roots.items.length {
         true -> false,
         false ->
             match |parser|::root_items_get(roots, offset) {
@@ -165,5 +171,6 @@ machine ordinary_caller(
                 },
                 _ -> ordinary_caller(roots, target, offset + 1)
             }
-    }
+    };
+    outcome
 }

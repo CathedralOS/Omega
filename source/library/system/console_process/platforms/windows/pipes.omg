@@ -23,7 +23,8 @@ public data StreamPair [copy] {
 machine close_if_valid(
     handle: u64
 )
-    reaches none {
+    reaches none
+{
     match handle != 0 && handle != INVALID_HANDLE_VALUE {
         true -> {
             _ = |windows_pipes_io|::PipeIo::close_handle(handle);
@@ -43,7 +44,8 @@ public machine pipe_pair(
     attributes: @[u64; 3]
 ) -> StreamPair
     blocks?
-    reaches none {
+    reaches none
+{
     let process: u32 = |windows_pipes_io|::PipeIo::process_id();
     mutable stamp: u64;
     let ok: i32 = |windows_pipes_io|::PipeIo::timestamp(@mutable stamp);
@@ -61,10 +63,11 @@ public machine pipe_pair(
     };
     // FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED, PIPE_REJECT_REMOTE_CLIENTS.
     let server: u64 = blocks? |windows_pipes_io|::PipeIo::server(@name, 1074266112 | direction, 8, 1, 65536, 65536, 0, 0);
-    transition server != INVALID_HANDLE_VALUE && ok != 0 {
+    let outcome: StreamPair = match server != INVALID_HANDLE_VALUE && ok != 0 {
         true -> blocks? connect(@name, server, process, input, inherit, attributes),
         false -> fail(server, 0, |windows_pipes_io|::PipeIo::get_last_error())
-    }
+    };
+    outcome
 
     machine digits(
         name: @mutable [u16; 48],
@@ -74,12 +77,16 @@ public machine pipe_pair(
     )
         requires index <= end && end <= 45
         terminates by end - index
-        reaches none {
-        transition index < end {
+        reaches none
+    {
+        match index < end {
             true -> {
                 name[index] = 48 + ((value % 10) as u16);
-                digits(name, value / 10, index + 1, end)
             },
+            false -> {}
+        };
+        transition index < end {
+            true -> digits(name, value / 10, index + 1, end),
             false -> {}
         }
     }
@@ -93,7 +100,8 @@ public machine pipe_pair(
         attributes: @[u64; 3]
     ) -> StreamPair
         blocks?
-        reaches none {
+        reaches none
+    {
         let access_mode: u32 = match input {
             true -> GENERIC_READ,
             false -> GENERIC_WRITE
@@ -106,7 +114,7 @@ public machine pipe_pair(
         };
         let client: u64 = blocks? |windows_pipes_io|::PipeIo::client(name, access_mode, 0, attributes, OPEN_EXISTING, flags, 0);
         mutable connected: u32;
-        transition client == INVALID_HANDLE_VALUE {
+        let outcome: StreamPair = match client == INVALID_HANDLE_VALUE {
             true -> fail(server, 0, |windows_pipes_io|::PipeIo::get_last_error()),
             false -> {
                 let verified: i32 = |windows_pipes_io|::PipeIo::client_pid(server, @mutable connected);
@@ -121,7 +129,8 @@ public machine pipe_pair(
                     false -> fail(server, client, |raw_cp|::WIN_ERR_INVALID_PARAMETER)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fail(
@@ -129,7 +138,8 @@ public machine pipe_pair(
         client: u64,
         code: u32
     ) -> StreamPair
-        reaches none {
+        reaches none
+    {
         close_if_valid(server);
         close_if_valid(client);
         StreamPair {
@@ -149,7 +159,8 @@ public machine set_mode(
     handle: u64,
     mode: u32
 ) -> i32
-    reaches none {
+    reaches none
+{
     mutable flags: u32 = mode;
     |windows_pipes_io|::PipeIo::set_named_pipe_handle_state(handle, @mutable flags, 0, 0)
 }
@@ -164,13 +175,15 @@ public machine read(
 ) -> i32
     requires length <= 4096
     blocks?
-    reaches none {
+    reaches none
+{
     mutable operation: [u64; 4];
     let status: i32 = blocks? |windows_pipes_io|::PipeIo::read(handle, buffer, length, transferred, @mutable operation);
-    transition status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
+    let outcome: i32 = match status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
         true -> blocks? |windows_pipes_io|::PipeIo::finish(handle, @mutable operation, transferred, 1),
         false -> status
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -181,13 +194,15 @@ public machine write(
 ) -> i32
     requires length <= 4096
     blocks?
-    reaches none {
+    reaches none
+{
     mutable operation: [u64; 4];
     let status: i32 = blocks? |windows_pipes_io|::PipeIo::write(handle, buffer, length, transferred, @mutable operation);
-    transition status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
+    let outcome: i32 = match status == 0 && |windows_pipes_io|::PipeIo::get_last_error() == IO_PENDING {
         true -> blocks? |windows_pipes_io|::PipeIo::finish(handle, @mutable operation, transferred, 1),
         false -> status
-    }
+    };
+    outcome
 }
 
 // FilePipeLocalInformation.WriteQuotaAvailable. Only the owning writer
@@ -197,15 +212,17 @@ public machine write_quota(
     handle: u64
 ) -> i64
     blocks?
-    reaches none {
+    reaches none
+{
     mutable status: [u64; 2];
     mutable info: [u32; 10];
     let result: i32 = blocks? |windows_pipes_io|::PipeIo::local_info(handle, @mutable status, @mutable info, 40, 24);
-    transition {
+    let outcome: i64 = match {
         result == 0 && status[1] == 40 -> info[7] as i64,
         result < 0 -> 0 - (|windows_pipes_io|::PipeIo::error_code(result) as i64),
         _ -> 0 - (|raw_cp|::WIN_ERR_INVALID_PARAMETER as i64)
-    }
+    };
+    outcome
 }
 
 // A zero-byte read waits for a nonempty byte pipe without consuming data.
@@ -217,19 +234,20 @@ machine arm_read(
     operation: @mutable [u64; 4]
 ) -> u64
     blocks?
-    reaches none {
-    transition pipe == 0 {
+    reaches none
+{
+    let outcome: u64 = match pipe == 0 {
         true -> 0,
         false -> {
             let event: u64 = |windows_pipes_io|::PipeIo::event(0, 1, 0, 0);
-            transition event == 0 {
+            match event == 0 {
                 true -> 1,
                 false -> {
                     operation[3] = event;
                     mutable count: u32;
                     let ready: i32 = blocks? |windows_pipes_io|::PipeIo::probe(pipe, scratch, 0, @mutable count, operation);
                     let code: u32 = |windows_pipes_io|::PipeIo::get_last_error();
-                    transition ready == 0 && code == IO_PENDING {
+                    match ready == 0 && code == IO_PENDING {
                         true -> event,
                         false -> {
                             close_if_valid(event);
@@ -242,7 +260,8 @@ machine arm_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Cancellation may lose the race to completion. Join either way and
@@ -253,8 +272,9 @@ machine settle(
     operation: @mutable [u64; 4]
 ) -> bool8
     blocks?
-    reaches none {
-    transition event > 1 {
+    reaches none
+{
+    let outcome: bool8 = match event > 1 {
         true -> {
             _ = |windows_pipes_io|::PipeIo::cancel(pipe, operation);
             mutable count: u32;
@@ -263,7 +283,8 @@ machine settle(
             finished != 0 && count == 1
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine wait_for_pipes(
@@ -275,7 +296,8 @@ public machine wait_for_pipes(
     timeout: u32
 ) -> bool8
     blocks?
-    reaches none {
+    reaches none
+{
     mutable first_read: [u64; 4];
     mutable second_read: [u64; 4];
     mutable sending: [u64; 4];
@@ -317,26 +339,29 @@ public machine wait_for_pipes(
     };
     _ = blocks? settle(first, left, @mutable first_read);
     _ = blocks? settle(second, right, @mutable second_read);
-    transition pending {
+    let outcome: bool8 = match pending {
         true -> blocks? settle(writer, event, @mutable sending),
         false -> {
             close_if_valid(event);
             started != 0 && count == 1
         }
-    }
+    };
+    outcome
 
     machine append(
         handles: @mutable [u64; 4],
         used: u32,
         handle: u64
     ) -> u32
-        reaches none {
-        transition handle != 0 && used < 4 {
+        reaches none
+    {
+        let outcome: u32 = match handle != 0 && used < 4 {
             true -> {
                 handles[used as u64] = handle;
                 used + 1
             },
             false -> used
-        }
+        };
+        outcome
     }
 }

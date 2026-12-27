@@ -40,7 +40,7 @@ machine push_source(
     value: u32
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0u64 || id > program.inst_count as u64 || id > program.insts.length || id > |lpir|::MAX_LOWERED_INSTS -> false,
         |lpir|::insts_at(program, id - 1u64).op == |lpir|::OP_CONST_BYTES -> true,
         lens.visited_len > visited.length -> false,
@@ -58,7 +58,8 @@ machine push_source(
             lens.stack_len = sslot + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Substitute actuals for every formal that can contribute to the result.
@@ -71,7 +72,7 @@ machine all_args_reference_free(
     requires index <= args.length
     terminates by args.length - index
 {
-    transition index == args.length {
+    let outcome: bool8 = match index == args.length {
         true -> true,
         false -> {
             let arg: u32 = args[index];
@@ -81,12 +82,13 @@ machine all_args_reference_free(
                 @program.types,
                 |lpir|::insts_at(program, slot).type_id as u32
             );
-            transition free {
+            match free {
                 true -> all_args_reference_free(program, args, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_dependencies(
@@ -103,7 +105,7 @@ machine call_dependencies(
         @program.types.pool,
         call.type_id as u32
     ) == |types|::REF_ACCESS_SHARED;
-    transition {
+    let outcome: bool8 = match {
         id == 0u64 || id > program.machines.length || id > program.machine_meta.length -> false,
         |lpir|::machines_at(program, id - 1u64).return_type != call.type_id || |lpir|::machines_at(program, id - 1u64).block_count == 0u32 -> false,
         start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != |lpir|::machines_at(program, id - 1u64).param_count as u64 ->
@@ -116,7 +118,8 @@ machine call_dependencies(
             let args_v1: @[u32] = |lpir|::args_slice(program);
             select_call_args(program, @args_v1[start..end], stack, visited, lens, |lpir|::machine_result_lifetime_params_at(program, id - 1u64), 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine select_call_args(
@@ -131,12 +134,13 @@ machine select_call_args(
     requires index <= args.length
     terminates by args.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         mask == 0u64 -> true,
         index == args.length -> false,
         (mask & 1u64) != 0u64 && !push_source(program, stack, visited, lens, args[index]) -> false,
         _ -> select_call_args(program, args, stack, visited, lens, mask >> 1u64, index + 1u64)
-    }
+    };
+    outcome
 }
 
 machine struct_init_dependencies(
@@ -149,13 +153,14 @@ machine struct_init_dependencies(
     let start: u64 = init.arg_a as u64;
     let count: u64 = init.arg_b as u64;
     let end: u64 = start +| count;
-    transition start > end || end > program.args.length || end >(program.arg_count as u64) {
+    let outcome: bool8 = match start > end || end > program.args.length || end >(program.arg_count as u64) {
         true -> false,
         false -> {
             let args_v2: @[u32] = |lpir|::args_slice(program);
             scan_fields(program, @args_v2[start..end], stack, visited, lens, 0u64)
         }
-    }
+    };
+    outcome
 
     machine scan_fields(
         program: @|lpir|::LoweredProgram,
@@ -168,12 +173,12 @@ machine struct_init_dependencies(
         requires index <= fields.length
         terminates by fields.length - index
     {
-        transition index == fields.length {
+        let outcome: bool8 = match index == fields.length {
             true -> true,
             false -> {
                 let field_val: u32 = fields[index];
                 let slot: u64 = (field_val as u64) -| 1u64;
-                transition field_val == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+                match field_val == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
                     true -> false,
                     false -> {
                         let ref_free: bool8 = |value_storage|::reference_free(program, @program.types, |lpir|::insts_at(program, slot).type_id as u32);
@@ -181,14 +186,15 @@ machine struct_init_dependencies(
                             true -> true,
                             false -> push_source(program, stack, visited, lens, field_val)
                         };
-                        transition pushed {
+                        match pushed {
                             true -> scan_fields(program, fields, stack, visited, lens, index + 1u64),
                             false -> false
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -201,13 +207,14 @@ machine boundary_call_dependencies(
 ) -> bool8 {
     let start: u64 = call.arg_b as u64;
     let end: u64 = start +| call.imm_u64;
-    transition start > end || end > program.args.length || end >(program.arg_count as u64) {
+    let outcome: bool8 = match start > end || end > program.args.length || end >(program.arg_count as u64) {
         true -> false,
         false -> {
             let args_v3: @[u32] = |lpir|::args_slice(program);
             scan_ref_args(program, @args_v3[start..end], stack, visited, lens, 0u64, false)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_ref_args(
@@ -222,7 +229,7 @@ machine scan_ref_args(
     requires index <= args.length
     terminates by args.length - index
 {
-    transition index == args.length {
+    let outcome: bool8 = match index == args.length {
         true -> found_ref,
         false -> {
             let arg: u32 = args[index];
@@ -231,12 +238,13 @@ machine scan_ref_args(
                 @program.types.pool,
                 |lpir|::insts_at(program, arg_slot).type_id as u32
             ) == |types|::TY_KIND_REFERENCE;
-            transition {
+            match {
                 is_ref && !push_source(program, stack, visited, lens, arg) -> false,
                 _ -> scan_ref_args(program, args, stack, visited, lens, index + 1u64, found_ref || is_ref)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_param_dependencies(
@@ -256,17 +264,18 @@ machine block_param_dependencies(
         false -> 0u64
     };
     let local_blk: u64 = def_block -| 1u64;
-    transition def_block == 0u64 || local_blk >= |check_workspace|::MAX_MACHINE_BLOCKS || local_blk + 1u64 >= workspace.pred_offsets.length {
+    let outcome: bool8 = match def_block == 0u64 || local_blk >= |check_workspace|::MAX_MACHINE_BLOCKS || local_blk + 1u64 >= workspace.pred_offsets.length {
         true -> false,
         false -> {
             let edge_start: u64 = |check_workspace|::pred_offsets_at(workspace, local_blk);
             let edge_end: u64 = |check_workspace|::pred_offsets_at(workspace, local_blk + 1u64);
-            transition edge_start >= edge_end || edge_end > |check_workspace|::MAX_MACHINE_EDGES {
+            match edge_start >= edge_end || edge_end > |check_workspace|::MAX_MACHINE_EDGES {
                 true -> false,
                 false -> scan_phi_preds(program, workspace, owner.block_start as u64, edge_start, edge_end, stack, visited, lens, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_phi_preds(
@@ -283,11 +292,11 @@ machine scan_phi_preds(
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
     terminates by end - edge
 {
-    transition edge == end {
+    let outcome: bool8 = match edge == end {
         true -> found_live,
         false -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            transition source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
+            match source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
                     workspace,
                     source
                 ) {
@@ -306,14 +315,15 @@ machine scan_phi_preds(
                             )
                         }
                     };
-                    transition ok {
+                    match ok {
                         false -> false,
                         true -> scan_phi_preds(program, workspace, first, edge + 1u64, end, stack, visited, lens, true)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_local_store(
@@ -325,16 +335,17 @@ machine find_block_local_store(
     requires start <= cursor && cursor <= program.insts.length
     terminates by cursor - start
 {
-    transition cursor == start {
+    let outcome: u32 = match cursor == start {
         true -> 0u32,
         false -> {
             let prev: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor - 1u64);
-            transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
+            match prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
                 true -> prev.arg_b,
                 false -> find_block_local_store(program, start, cursor - 1u64, local_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine local_load_dependencies(
@@ -353,7 +364,7 @@ machine local_load_dependencies(
 {
     let first_param: u64 = owner.param_start as u64;
     let local: u64 = local_id as u64;
-    transition {
+    let outcome: bool8 = match {
         local > first_param && local <= first_param + (owner.param_count as u64) -> {
             let position: u64 = local - first_param - 1u64;
             position < 64u64 && (mask & (1u64 << position)) != 0u64
@@ -376,7 +387,7 @@ machine local_load_dependencies(
                 true -> find_block_local_store(program, start, id - 1u64, local_id),
                 false -> 0u32
             };
-            transition {
+            match {
                 in_block != 0u32 -> push_source(program, stack, visited, lens, in_block),
                 !|lpir|::locals_at(program, local - 1u64).is_mutable -> {
                     let init_val: u32 = |value_origins|::unique_store(program, local_id);
@@ -385,7 +396,8 @@ machine local_load_dependencies(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_producer(
@@ -429,7 +441,7 @@ machine drain_worklist(
 ) -> bool8
     terminates by budget
 {
-    transition {
+    let outcome: bool8 = match {
         lens.stack_len == 0u64 -> true,
         budget == 0u64 -> {
             lens.overflowed = true;
@@ -441,12 +453,13 @@ machine drain_worklist(
             let value_id: u32 = stack[next_len];
             lens.stack_len = next_len;
             let id: u64 = value_id as u64;
-            transition id > 0u64 && id <= program.insts.length && check_producer(program, workspace, owner, fallback_start, mask, stack, visited, lens, id) {
+            match id > 0u64 && id <= program.insts.length && check_producer(program, workspace, owner, fallback_start, mask, stack, visited, lens, id) {
                 false -> false,
                 true -> drain_worklist(program, workspace, owner, fallback_start, mask, stack, visited, lens, budget - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine satisfies_binder(
@@ -459,7 +472,7 @@ public machine satisfies_binder(
 ) -> bool8 {
     let owner: u64 = machine_idx as u64;
     let block: u64 = block_id as u64;
-    transition owner == 0u64 || owner > program.machines.length || block == 0u64 || block > program.blocks.length {
+    let outcome: bool8 = match owner == 0u64 || owner > program.machines.length || block == 0u64 || block > program.blocks.length {
         true -> false,
         false -> {
             let row: |lpir|::LoweredMachine = |lpir|::machines_at(program, owner - 1u64);
@@ -482,7 +495,7 @@ public machine satisfies_binder(
                         SMALL_WORKLIST_CAP
                     )
             };
-            transition ok_small {
+            match ok_small {
                 true -> true,
                 false ->
                     match lens.overflowed {
@@ -491,7 +504,8 @@ public machine satisfies_binder(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine satisfies_binder_dynamic(
         program: @|lpir|::LoweredProgram,
@@ -505,11 +519,11 @@ public machine satisfies_binder(
         requires enter <= 1u8
         terminates by 1u8 - enter
     {
-        transition enter == 0u8 {
+        let outcome: bool8 = match enter == 0u8 {
             true -> satisfies_binder_dynamic(program, workspace, row, fallback_start, param_mask, value_id, 1u8),
             false -> {
                 let cap: u64 = (program.inst_count as u64) +| 1u64;
-                transition |dyn|::allocate_zeroed::<u32>(cap) {
+                match |dyn|::allocate_zeroed::<u32>(cap) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as stack_buf } -> {
                         mutable stack_dyn: |dyn|::DynamicBuffer<u32> = move stack_buf;
@@ -535,6 +549,7 @@ public machine satisfies_binder(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

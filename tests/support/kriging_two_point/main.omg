@@ -15,10 +15,10 @@ blocks? terminates? {
     }
     machine header() blocks? terminates? {
         let ok: bool8 = blocks? |stream|::literal("tatus ordinary-kriging; decimal scientific tokens");
-        transition ok {
+        match ok {
             true -> blocks? newline(blocks? |stream|::line_end(blocks? |stream|::next())),
             false -> bad()
-        }
+        };
     }
     machine newline(byte: i32) blocks? terminates? {
         transition byte == 10 { true -> blocks? rows(false), false -> bad() }
@@ -32,8 +32,11 @@ blocks? terminates? {
         let byte: i32 = blocks? |stream|::next();
         transition {
             byte == -1 && seen_query -> |exit|::ProcessExit::exit_process(0),
-            _ -> blocks? query(blocks? |stream|::skip_space(byte))
+            _ -> blocks? rows_finish(seen_query, byte)
         }
+
+        machine rows_finish(seen_query: bool8, byte: i32) blocks? terminates?
+            requires !(byte == -1 && seen_query) { blocks? query(blocks? |stream|::skip_space(byte)) }
     }
     machine query(byte: i32) blocks? terminates? {
         transition byte == 113 { true -> blocks? query_label(), false -> bad() }
@@ -74,10 +77,11 @@ blocks? terminates? {
 // Forward the original token bytes for the host's 80-digit Decimal comparison.
 machine copy_field(separator: i32) -> i32 reaches |process|::StandardInput + |process|::StandardOutput
 blocks? terminates? {
-    transition |stream|::horizontal(separator) {
+    let outcome: i32 = match |stream|::horizontal(separator) {
         true -> blocks? begin(blocks? |stream|::skip_space(separator)),
         false -> -3
-    }
+    };
+    outcome
     machine begin(byte: i32) -> i32 blocks? terminates? {
         transition byte > 32 && byte < 127 { true -> blocks? copy(byte), false -> -3 }
     }

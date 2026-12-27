@@ -23,13 +23,13 @@ public machine next_scalar(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool8 {
-    transition window.text_index < window.text_length {
+    let outcome: bool8 = match window.text_index < window.text_length {
         false -> false,
         true -> {
             let code: u64 = |cocoa|::ObjectiveC::send_scalar(window.text_string, window.selectors.character, window.text_index);
             window.text_index = window.text_index + 1;
             let scalar: u32 = |input|::utf16(@mutable window.input, |numeric|::narrow_u64_to_u32_wrapping(code) & 65535);
-            transition scalar != 0 && (scalar < 0xF700 || scalar > 0xF8FF) {
+            match scalar != 0 && (scalar < 0xF700 || scalar > 0xF8FF) {
                 true -> {
                     event.input.scalar = scalar;
                     event.input.timestamp_ms = window.input.pending_time_ms;
@@ -40,23 +40,25 @@ public machine next_scalar(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unmodified(
     string: u64,
     selectors: @|native|::Selectors
 ) -> u32 {
-    transition value(string, selectors.length) == 1 {
+    let outcome: u32 = match value(string, selectors.length) == 1 {
         true -> {
             let unit: u32 = |numeric|::narrow_u64_to_u32_wrapping(|cocoa|::ObjectiveC::send_scalar(string, selectors.character, 0)) & 65535;
-            transition unit >= 0xF700 && unit <= 0xF8FF {
+            match unit >= 0xF700 && unit <= 0xF8FF {
                 true -> 0,
                 false -> unit
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine key_event(
@@ -70,7 +72,7 @@ machine key_event(
     event.kind = |input|::KEY;
     event.input.native_code = code;
     event.input.physical = usage;
-    transition kind == 12 {
+    let outcome: bool8 = match kind == 12 {
         true -> {
             let mask: u32 = match code {
                 56 -> 1,
@@ -93,7 +95,7 @@ machine key_event(
             event.input.logical = |input|::logical(symbol, usage);
             event.input.pressed = kind == 10;
             event.input.repeated = kind == 10 && (value(record, window.selectors.repeat_key) & 255) != 0;
-            transition kind == 10 && (event.input.modifiers & |input|::SUPER) == 0 {
+            match kind == 10 && (event.input.modifiers & |input|::SUPER) == 0 {
                 true -> {
                     window.text_string = value(record, window.selectors.text);
                     window.text_length = value(window.text_string, window.selectors.length);
@@ -105,7 +107,8 @@ machine key_event(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pointer_button(
@@ -120,10 +123,11 @@ machine milliseconds(
     seconds: f64
 ) -> u64 {
     let value: f64 = seconds * 1000.0;
-    transition value == value && value >= 0.0 && value < 18446744073709551616.0 {
+    let outcome: u64 = match value == value && value >= 0.0 && value < 18446744073709551616.0 {
         true -> |floats|::U64::from_f64(value) & 0xFFFF_FFFF,
         false -> 0
-    }
+    };
+    outcome
 }
 
 public machine decode(
@@ -134,7 +138,7 @@ public machine decode(
     let kind: u64 = value(record, window.selectors.kind);
     event.input.timestamp_ms = milliseconds(|native|::AppKitInput::timestamp(record, window.selectors.timestamp));
     event.input.modifiers = flags(value(record, window.selectors.flags));
-    transition {
+    let outcome: bool8 = match {
         value(record, window.selectors.owner) != window.handle -> false,
         kind == 10 || kind == 11 || kind == 12 -> key_event(window, event, kind, record),
         kind == 22 -> {
@@ -156,7 +160,7 @@ public machine decode(
             let point: |native|::Point = |native|::AppKitInput::point(record, window.selectors.position);
             event.input.horizontal = point.horizontal;
             event.input.vertical = |floats|::F64::from_u32(window.client_height) - point.vertical;
-            transition kind == 5 || kind == 6 || kind == 7 || kind == 27 {
+            match kind == 5 || kind == 6 || kind == 7 || kind == 27 {
                 true -> {
                     // Use the dequeued event. A later mouse-up may already
                     // have changed the global button state.
@@ -187,5 +191,6 @@ public machine decode(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

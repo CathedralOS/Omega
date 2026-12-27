@@ -54,8 +54,9 @@ machine segments_equal_at(
     requires a_off <= pool.length && byte_length <= pool.length - a_off
     requires b_off <= pool.length && byte_length <= pool.length - b_off
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let left: PathSegment = pool[a_off + index];
@@ -65,7 +66,8 @@ machine segments_equal_at(
                 true -> segments_equal_at(pool, a_off, b_off, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine segments_starts_with(
@@ -75,7 +77,7 @@ public machine segments_starts_with(
     parent_off: u64,
     parent_len: u64
 ) -> bool8 {
-    match parent_len <= child_len && child_off <= pool.length && child_len <= pool.length - child_off && parent_len <= pool.length - child_off
+    transition parent_len <= child_len && child_off <= pool.length && child_len <= pool.length - child_off && parent_len <= pool.length - child_off
             && parent_off <= pool.length && parent_len <= pool.length - parent_off {
         false -> false,
         true -> segments_equal_at(pool, child_off, parent_off, parent_len, 0u64)
@@ -88,7 +90,7 @@ public machine segments_contains_kind(
     byte_length: u64,
     kind: u64
 ) -> bool8 {
-    match offset <= pool.length && byte_length <= pool.length - offset {
+    transition offset <= pool.length && byte_length <= pool.length - offset {
         false -> false,
         true -> segments_contains_kind_step(pool, offset, byte_length, kind, 0u64)
     }
@@ -102,15 +104,17 @@ machine segments_contains_kind_step(
     index: u64
 ) -> bool8
     requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match pool[offset + index].kind == kind {
                 true -> true,
                 false -> segments_contains_kind_step(pool, offset, byte_length, kind, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::enclosing_allocation` truncation point.
@@ -119,7 +123,7 @@ public machine enclosing_allocation_len(
     offset: u64,
     byte_length: u64
 ) -> u64 {
-    match offset <= pool.length && byte_length <= pool.length - offset {
+    transition offset <= pool.length && byte_length <= pool.length - offset {
         false -> 0u64,
         true -> last_referent_boundary(pool, offset, byte_length)
     }
@@ -132,8 +136,9 @@ machine last_referent_boundary(
 ) -> u64
     requires offset <= pool.length
     requires remaining <= pool.length - offset
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -147,7 +152,8 @@ machine last_referent_boundary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::single_inline_pair`.
@@ -182,8 +188,9 @@ machine first_diff_pos(
     requires a_off <= pool.length && min_len <= pool.length - a_off
     requires b_off <= pool.length && min_len <= pool.length - b_off
     requires index <= min_len
-    terminates by min_len - index {
-    match index < min_len {
+    terminates by min_len - index
+{
+    let outcome: u64 = match index < min_len {
         false -> NOT_FOUND,
         true -> {
             let left: PathSegment = pool[a_off + index];
@@ -193,7 +200,8 @@ machine first_diff_pos(
                 false -> first_diff_pos(pool, a_off, b_off, min_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_inline_prefix(
@@ -203,8 +211,9 @@ machine all_inline_prefix(
     index: u64
 ) -> bool8
     requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let key: u64 = pool[offset + index].kind;
@@ -213,7 +222,8 @@ machine all_inline_prefix(
                 true -> all_inline_prefix(pool, offset, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_fields_suffix(
@@ -223,15 +233,17 @@ machine all_fields_suffix(
     byte_length: u64
 ) -> bool8
     requires offset <= pool.length && byte_length <= pool.length - offset && start <= byte_length
-    terminates by byte_length - start {
-    match start < byte_length {
+    terminates by byte_length - start
+{
+    let outcome: bool8 = match start < byte_length {
         false -> true,
         true ->
             match pool[offset + start].kind == SEG_FIELD {
                 false -> false,
                 true -> all_fields_suffix(pool, offset, start + 1u64, byte_length)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::competing_indices`.
@@ -245,7 +257,7 @@ public machine competing_indices_pair(
     let basic_ok: bool8 = left.place_is_exact && right.place_is_exact && !left.native_storage && !right.native_storage && !left.index_can_change_on_reentry
         && !right.index_can_change_on_reentry && left.root == right.root && !has_native_operand && left.seg_offset <= pool.length && left.seg_len <= pool.length - left.seg_offset
         && right.seg_offset <= pool.length && right.seg_len <= pool.length - right.seg_offset;
-    match basic_ok {
+    let outcome: CompetingIndicesResult = match basic_ok {
         false -> CompetingIndicesResult {
                 found: false,
                 diff_pos: 0u64,
@@ -297,7 +309,8 @@ public machine competing_indices_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine no_runtime_or_referent_from(
@@ -307,8 +320,9 @@ machine no_runtime_or_referent_from(
     byte_length: u64
 ) -> bool8
     requires offset <= pool.length && byte_length <= pool.length - offset && start <= byte_length
-    terminates by byte_length - start {
-    match start < byte_length {
+    terminates by byte_length - start
+{
+    let outcome: bool8 = match start < byte_length {
         false -> true,
         true -> {
             let key: u64 = pool[offset + start].kind;
@@ -317,7 +331,8 @@ machine no_runtime_or_referent_from(
                 false -> no_runtime_or_referent_from(pool, offset, start + 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::current_subject_contains`.
@@ -335,7 +350,7 @@ public machine current_subject_contains(
 ) -> bool8 {
     let bounds_ok: bool8 = parent_owner == child_owner && parent_owner < crossed_entries.length && parent_root == child_root && parent_off <= pool.length
         && parent_len <= pool.length - parent_off && child_off <= pool.length && child_len <= pool.length - child_off;
-    match bounds_ok {
+    let outcome: bool8 = match bounds_ok {
         false -> false,
         true ->
             match !crossed_entries[parent_owner] && segments_starts_with(pool, child_off, child_len, parent_off, parent_len) {
@@ -360,7 +375,8 @@ public machine current_subject_contains(
                     no_runtime_or_referent_from(pool, parent_off, p_skip, parent_len) && no_runtime_or_referent_from(pool, child_off, c_skip, child_len)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::region_contains`.
@@ -371,7 +387,7 @@ public machine region_contains(
     comparison: u64,
     origin_capture_prefix_ok: bool8
 ) -> bool8 {
-    match comparison == COMPARE_INDEPENDENT || comparison == COMPARE_CHECKED_REBORROW {
+    let outcome: bool8 = match comparison == COMPARE_INDEPENDENT || comparison == COMPARE_CHECKED_REBORROW {
         false -> false,
         true ->
             match !parent.place_is_exact {
@@ -400,7 +416,8 @@ public machine region_contains(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::covers_whole_storage`.
@@ -409,7 +426,7 @@ public machine covers_whole_storage(
     parents: @[CapturedRegion],
     children: @[CapturedRegion]
 ) -> bool8 {
-    match parents.length > 0u64 && children.length > 0u64 {
+    transition parents.length > 0u64 && children.length > 0u64 {
         false -> false,
         true -> covers_whole_parents_step(pool, parents, children, 0u64)
     }
@@ -422,8 +439,9 @@ machine covers_whole_parents_step(
     p_idx: u64
 ) -> bool8
     requires p_idx <= parents.length
-    terminates by parents.length - p_idx {
-    match p_idx < parents.length {
+    terminates by parents.length - p_idx
+{
+    let outcome: bool8 = match p_idx < parents.length {
         false -> true,
         true -> {
             let position: CapturedRegion = parents[p_idx];
@@ -434,7 +452,8 @@ machine covers_whole_parents_step(
                 true -> covers_whole_parents_step(pool, parents, children, p_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine covers_whole_children_step(
@@ -444,8 +463,9 @@ machine covers_whole_children_step(
     c_idx: u64
 ) -> bool8
     requires c_idx <= children.length
-    terminates by children.length - c_idx {
-    match c_idx < children.length {
+    terminates by children.length - c_idx
+{
+    let outcome: bool8 = match c_idx < children.length {
         false -> true,
         true -> {
             let count: CapturedRegion = children[c_idx];
@@ -461,7 +481,8 @@ machine covers_whole_children_step(
                 true -> covers_whole_children_step(pool, parent, children, c_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::contains_expanded_indexed_reborrow`.
@@ -476,7 +497,7 @@ public machine contains_expanded_indexed_reborrow(
         parent.seg_len,
         SEG_RUNTIME_INDEX
     ) || segments_contains_kind(pool, parent.seg_offset, parent.seg_len, SEG_ANY_ELEMENT));
-    match parent_ok {
+    transition parent_ok {
         false -> false,
         true -> expanded_children_step(pool, parent, children, 0u64)
     }
@@ -489,8 +510,9 @@ machine expanded_children_step(
     c_idx: u64
 ) -> bool8
     requires c_idx <= children.length
-    terminates by children.length - c_idx {
-    match c_idx < children.length {
+    terminates by children.length - c_idx
+{
+    let outcome: bool8 = match c_idx < children.length {
         false -> true,
         true -> {
             let count: CapturedRegion = children[c_idx];
@@ -502,7 +524,8 @@ machine expanded_children_step(
                 true -> expanded_children_step(pool, parent, children, c_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expanded_seg_match_step(
@@ -515,8 +538,9 @@ machine expanded_seg_match_step(
     requires p_off <= pool.length && byte_length <= pool.length - p_off
     requires c_off <= pool.length && byte_length <= pool.length - c_off
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let ps: PathSegment = pool[p_off + index];
@@ -529,7 +553,8 @@ machine expanded_seg_match_step(
                 true -> expanded_seg_match_step(pool, p_off, c_off, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing.rs::Backing::covers_complete_fixed_array_reborrow` for
@@ -540,7 +565,7 @@ public machine covers_fixed_array_elements_mask(
     child: CapturedRegion,
     array_len: u64
 ) -> bool8 {
-    match array_len == 0u64 || array_len > 64u64 || parents.length < array_len || segments_contains_kind(
+    let outcome: bool8 = match array_len == 0u64 || array_len > 64u64 || parents.length < array_len || segments_contains_kind(
             pool,
             child.seg_offset,
             child.seg_len,
@@ -555,7 +580,8 @@ public machine covers_fixed_array_elements_mask(
             };
             mask == full_mask
         }
-    }
+    };
+    outcome
 }
 
 machine collect_fixed_array_mask(
@@ -568,8 +594,9 @@ machine collect_fixed_array_mask(
 ) -> u64
     requires array_len <= 64u64
     requires p_idx <= parents.length
-    terminates by parents.length - p_idx {
-    match p_idx < parents.length {
+    terminates by parents.length - p_idx
+{
+    let outcome: u64 = match p_idx < parents.length {
         false -> mask,
         true -> {
             let position: CapturedRegion = parents[p_idx];
@@ -594,7 +621,8 @@ machine collect_fixed_array_mask(
             };
             collect_fixed_array_mask(pool, parents, child, array_len, p_idx + 1u64, next_mask)
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded mirror of `backing.rs::Backing::covers_complete_fixed_array_reborrow`
@@ -606,7 +634,7 @@ public machine covers_fixed_array_elements_with_scratch(
     array_len: u64,
     seen: @mutable [bool8]
 ) -> bool8 {
-    match array_len == 0u64 || array_len > seen.length || parents.length < array_len || segments_contains_kind(
+    let outcome: bool8 = match array_len == 0u64 || array_len > seen.length || parents.length < array_len || segments_contains_kind(
             pool,
             child.seg_offset,
             child.seg_len,
@@ -618,7 +646,8 @@ public machine covers_fixed_array_elements_with_scratch(
             let covered: u64 = collect_fixed_array_seen(pool, parents, child, array_len, seen, 0u64, 0u64);
             covered == array_len
         }
-    }
+    };
+    outcome
 
     machine clear_seen_indices(
         seen: @mutable [bool8],
@@ -626,14 +655,15 @@ public machine covers_fixed_array_elements_with_scratch(
         index: u64
     )
         requires count <= seen.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 seen[index] = false;
                 clear_seen_indices(seen, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine collect_fixed_array_seen(
@@ -646,8 +676,9 @@ public machine covers_fixed_array_elements_with_scratch(
         covered: u64
     ) -> u64
         requires array_len <= seen.length && p_idx <= parents.length && covered <= array_len
-        terminates by parents.length - p_idx {
-        transition p_idx < parents.length {
+        terminates by parents.length - p_idx
+    {
+        let outcome: u64 = match p_idx < parents.length {
             false -> covered,
             true -> {
                 let position: CapturedRegion = parents[p_idx];
@@ -681,7 +712,8 @@ public machine covers_fixed_array_elements_with_scratch(
                 };
                 collect_fixed_array_seen(pool, parents, child, array_len, seen, p_idx + 1u64, next_covered)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -693,7 +725,8 @@ public machine carrier_strictly_above_referent(
     target_off: u64,
     target_len: u64
 ) -> bool8 {
-    match carrier_len < target_len && carrier_off <= pool.length && carrier_len <= pool.length - carrier_off && target_off <= pool.length && target_len <= pool.length - target_off {
+    let outcome: bool8 = match carrier_len < target_len && carrier_off <= pool.length && carrier_len <= pool.length - carrier_off && target_off <= pool.length
+            && target_len <= pool.length - target_off {
         false -> false,
         true ->
             !segments_contains_kind(pool, carrier_off, carrier_len, SEG_REPR_VIEW) && segments_contains_kind(
@@ -702,5 +735,6 @@ public machine carrier_strictly_above_referent(
                 target_len - carrier_len,
                 SEG_REFERENT
             )
-    }
+    };
+    outcome
 }

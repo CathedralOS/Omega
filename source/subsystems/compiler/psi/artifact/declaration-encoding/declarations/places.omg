@@ -109,17 +109,17 @@ public machine decode_integer_type_status(
     bytes: @[u8]
 ) -> u8 {
     let offset: u64 = reader.offset;
-    transition offset >= bytes.length {
+    let outcome: u8 = match offset >= bytes.length {
         true -> |err|::CODEC_ERR_UNEXPECTED_END,
         false -> {
             let kind_value: u8 = bytes[offset];
-            transition {
+            match {
                 kind_value < 1u8 || kind_value > 5u8 -> {
                     reader.offset = offset + 1u64;
                     |err|::CODEC_ERR_INVALID_TAG
                 },
                 kind_value <= 3u8 -> {
-                    transition bytes.length < 3u64 || offset > bytes.length - 3u64 {
+                    match bytes.length < 3u64 || offset > bytes.length - 3u64 {
                         true -> {
                             reader.offset = offset + 1u64;
                             |err|::CODEC_ERR_UNEXPECTED_END
@@ -127,7 +127,7 @@ public machine decode_integer_type_status(
                         false -> {
                             let width_value: u16 = (bytes[offset + 1u64] as u16) | ((bytes[offset + 2u64] as u16) << 8u16);
                             reader.offset = offset + 3u64;
-                            transition !|it|::valid_closed_width(kind_value == 3u8, width_value) {
+                            match !|it|::valid_closed_width(kind_value == 3u8, width_value) {
                                 true -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
                                 false -> |err|::CODEC_OK
                             }
@@ -140,7 +140,8 @@ public machine decode_integer_type_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_integer_type_wire(
@@ -149,17 +150,17 @@ public machine decode_integer_type_wire(
 ) -> ReadScalarTypeResult {
     let zero: ScalarTypeWire = ScalarTypeWire { tag: 0, sub_tag: 0, width_bits: 0, contract_id: 0 };
     let offset: u64 = reader.offset;
-    transition offset >= bytes.length {
+    let outcome: ReadScalarTypeResult = match offset >= bytes.length {
         true -> ReadScalarTypeResult { status: |err|::CODEC_ERR_UNEXPECTED_END, value: zero },
         false -> {
             let kind_value: u8 = bytes[offset];
-            transition {
+            match {
                 kind_value < 1u8 || kind_value > 5u8 -> {
                     reader.offset = offset + 1u64;
                     ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
                 },
                 kind_value <= 3u8 -> {
-                    transition bytes.length < 3u64 || offset > bytes.length - 3u64 {
+                    match bytes.length < 3u64 || offset > bytes.length - 3u64 {
                         true -> {
                             reader.offset = offset + 1u64;
                             ReadScalarTypeResult { status: |err|::CODEC_ERR_UNEXPECTED_END, value: zero }
@@ -167,7 +168,7 @@ public machine decode_integer_type_wire(
                         false -> {
                             let width_value: u16 = (bytes[offset + 1u64] as u16) | ((bytes[offset + 2u64] as u16) << 8u16);
                             reader.offset = offset + 3u64;
-                            transition !|it|::valid_closed_width(kind_value == 3u8, width_value) {
+                            match !|it|::valid_closed_width(kind_value == 3u8, width_value) {
                                 true -> ReadScalarTypeResult { status: |err|::CODEC_ERR_MALFORMED_PROPOSITION, value: zero },
                                 false ->
                                     ReadScalarTypeResult {
@@ -197,7 +198,8 @@ public machine decode_integer_type_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes the integer type payload without the enclosing SCALAR_INTEGER tag,
@@ -212,7 +214,7 @@ public machine encode_integer_type_wire(
         true -> 3u64,
         false -> 1u64
     };
-    transition {
+    let outcome: u8 = match {
         scalar.tag != SCALAR_INTEGER -> |err|::CODEC_ERR_INVALID_TAG,
         kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
         kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
@@ -225,7 +227,8 @@ public machine encode_integer_type_wire(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boolean_width(
@@ -244,20 +247,20 @@ public machine encode_scalar_type_wire(
     buffer: @mutable [u8],
     scalar: ScalarTypeWire
 ) -> u8 {
-    match scalar.tag {
+    let outcome: u8 = match scalar.tag {
         1u8 ->
             match scalar.width_bits == 0 && scalar.sub_tag == 0 && scalar.contract_id == 0 {
                 true -> |w|::write_u8(writer, buffer, SCALAR_BOOLEAN),
                 false -> |err|::CODEC_ERR_INVALID_TAG
             },
         5u8 -> {
-            transition {
+            match {
                 scalar.width_bits == 0 || scalar.width_bits > 4096 || scalar.width_bits == BOOLEAN_STORAGE_BITS || scalar.sub_tag != 0 || scalar.contract_id != 0 ->
                     |err|::CODEC_ERR_INVALID_TAG,
                 writer.offset > buffer.length || 3 > buffer.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     let status: u8 = |w|::write_u8(writer, buffer, SCALAR_BOOLEAN_BITS);
-                    transition status == |err|::CODEC_OK {
+                    match status == |err|::CODEC_OK {
                         true -> |w|::write_u16(writer, buffer, scalar.width_bits),
                         false -> status
                     }
@@ -270,7 +273,7 @@ public machine encode_scalar_type_wire(
                 true -> 4u64,
                 false -> 2u64
             };
-            transition {
+            match {
                 kind < INT_WIRE_SIGNED || kind > INT_WIRE_UNBOUNDED_UNSIGNED -> |err|::CODEC_ERR_INVALID_TAG,
                 kind <= INT_WIRE_ADDRESS && !|it|::valid_closed_width(kind == INT_WIRE_ADDRESS, scalar.width_bits) -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
                 kind > INT_WIRE_ADDRESS && scalar.width_bits != 0u16 -> |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
@@ -304,7 +307,8 @@ public machine encode_scalar_type_wire(
             }
         },
         _ -> |err|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine decode_scalar_type_wire(
@@ -313,7 +317,7 @@ public machine decode_scalar_type_wire(
 ) -> ReadScalarTypeResult {
     let zero: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-    match rtag.status != |err|::CODEC_OK {
+    let outcome: ReadScalarTypeResult = match rtag.status != |err|::CODEC_OK {
         true -> ReadScalarTypeResult { status: rtag.status, value: zero },
         false ->
             match rtag.value {
@@ -329,7 +333,7 @@ public machine decode_scalar_type_wire(
                     },
                 5u8 -> {
                     let width: |w|::ReadU16Result = |w|::read_u16(reader, bytes);
-                    transition {
+                    match {
                         width.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: width.status, value: zero },
                         width.value == 0 || width.value > 4096 || width.value == BOOLEAN_STORAGE_BITS ->
                             ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
@@ -378,7 +382,8 @@ public machine decode_scalar_type_wire(
                 },
                 _ -> ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_structural_place_kind(
@@ -386,7 +391,7 @@ public machine encode_structural_place_kind(
     buffer: @mutable [u8],
     place: StructuralPlaceWire
 ) -> u8 {
-    match place.tag {
+    let outcome: u8 = match place.tag {
         1u8 -> {
             let s1: u8 = |w|::write_u8(writer, buffer, PLACE_PARAMETER);
             match s1 != |err|::CODEC_OK {
@@ -492,7 +497,8 @@ public machine encode_structural_place_kind(
             }
         },
         _ -> |err|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_place_kind(
@@ -508,7 +514,7 @@ public machine decode_structural_place_kind(
         index: 0u64
     };
     let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-    match rtag.status != |err|::CODEC_OK {
+    let outcome: ReadPlaceResult = match rtag.status != |err|::CODEC_OK {
         true -> ReadPlaceResult { status: rtag.status, value: zero },
         false ->
             match rtag.value {
@@ -706,7 +712,8 @@ public machine decode_structural_place_kind(
                 },
                 _ -> ReadPlaceResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_path_segment(
@@ -714,7 +721,7 @@ public machine encode_path_segment(
     buffer: @mutable [u8],
     seg: StructuralPathSeg
 ) -> u8 {
-    match seg.tag {
+    let outcome: u8 = match seg.tag {
         1u8 -> {
             let s1: u8 = |w|::write_u8(writer, buffer, SEG_FIELD);
             match s1 != |err|::CODEC_OK {
@@ -788,7 +795,8 @@ public machine encode_path_segment(
         },
         10u8 -> |w|::write_u8(writer, buffer, SEG_ALL_ELEMENTS),
         _ -> |err|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine decode_path_segment_with_tag(
@@ -805,7 +813,7 @@ public machine decode_path_segment_with_tag(
         has_scalar: false,
         stored_scalar: zero_scalar
     };
-    match tag {
+    let outcome: ReadSegmentResult = match tag {
         1u8 -> {
             let rf: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
             match rf.status != |err|::CODEC_OK {
@@ -978,7 +986,8 @@ public machine decode_path_segment_with_tag(
                 }
             },
         _ -> ReadSegmentResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero }
-    }
+    };
+    outcome
 }
 
 machine pl_check_operand_loop(
@@ -987,17 +996,19 @@ machine pl_check_operand_loop(
     length: u64
 ) -> bool8
     requires index <= length && length <= PL_MAX_SEGMENTS
-    terminates by length - index {
-    transition index < length {
+    terminates by length - index
+{
+    let outcome: bool8 = match index < length {
         true -> {
             let tag: u8 = path.segments[index].tag;
-            transition tag == SEG_REPRESENTATION_VIEW || tag == SEG_ALL_ELEMENTS {
+            match tag == SEG_REPRESENTATION_VIEW || tag == SEG_ALL_ELEMENTS {
                 true -> false,
                 false -> pl_check_operand_loop(path, index + 1u64, length)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine pl_check_lifetime_loop(
@@ -1006,18 +1017,20 @@ machine pl_check_lifetime_loop(
     length: u64
 ) -> bool8
     requires index <= length && length <= PL_MAX_SEGMENTS
-    terminates by length - index {
-    transition index < length {
+    terminates by length - index
+{
+    let outcome: bool8 = match index < length {
         true -> {
             let tag: u8 = path.segments[index].tag;
             let ok: bool8 = tag == SEG_FIELD || tag == SEG_CASE || tag == SEG_FIXED_INDEX || tag == SEG_REFERENT || tag == SEG_ALL_ELEMENTS;
-            transition ok {
+            match ok {
                 true -> pl_check_lifetime_loop(path, index + 1u64, length),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine pl_encode_segs_loop(
@@ -1028,8 +1041,9 @@ machine pl_encode_segs_loop(
     length: u64
 ) -> u8
     requires index <= length && length <= PL_MAX_SEGMENTS
-    terminates by length - index {
-    transition index < length {
+    terminates by length - index
+{
+    let outcome: u8 = match index < length {
         true -> {
             let st: u8 = encode_path_segment(writer, buffer, path.segments[index]);
             match st != |err|::CODEC_OK {
@@ -1038,7 +1052,8 @@ machine pl_encode_segs_loop(
             }
         },
         false -> |err|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 machine pl_decode_segs_loop(
@@ -1049,8 +1064,9 @@ machine pl_decode_segs_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires index <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         true -> {
             let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             match rtag.status != |err|::CODEC_OK {
@@ -1068,7 +1084,8 @@ machine pl_decode_segs_loop(
             }
         },
         false -> |err|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 public machine encode_qualification_path(
@@ -1077,7 +1094,7 @@ public machine encode_qualification_path(
     path: @StructuralPathList
 ) -> u8 {
     let length: u64 = path.len;
-    match length <= PL_MAX_SEGMENTS {
+    let outcome: u8 = match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
             let s1: u8 = |w|::write_len(writer, buffer, length);
@@ -1086,7 +1103,8 @@ public machine encode_qualification_path(
                 false -> pl_encode_segs_loop(writer, buffer, path, 0u64, length)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_qualification_path(
@@ -1096,7 +1114,7 @@ public machine decode_qualification_path(
 ) -> u8 {
     out.len = 0u64;
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
-    match rcnt.status != |err|::CODEC_OK {
+    let outcome: u8 = match rcnt.status != |err|::CODEC_OK {
         true -> rcnt.status,
         false ->
             match rcnt.value <= PL_MAX_SEGMENTS {
@@ -1112,7 +1130,8 @@ public machine decode_qualification_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_structural_path(
@@ -1121,14 +1140,15 @@ public machine encode_structural_path(
     path: @StructuralPathList
 ) -> u8 {
     let length: u64 = path.len;
-    match length <= PL_MAX_SEGMENTS {
+    let outcome: u8 = match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
             match pl_check_operand_loop(path, 0u64, length) {
                 false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 true -> encode_qualification_path(writer, buffer, path)
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_path(
@@ -1137,7 +1157,7 @@ public machine decode_structural_path(
     out: @mutable StructuralPathList
 ) -> u8 {
     let st: u8 = decode_qualification_path(reader, bytes, out);
-    match st != |err|::CODEC_OK {
+    let outcome: u8 = match st != |err|::CODEC_OK {
         true -> st,
         false -> {
             let length: u64 = out.len;
@@ -1150,7 +1170,8 @@ public machine decode_structural_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_declared_lifetime_path(
@@ -1159,14 +1180,15 @@ public machine encode_declared_lifetime_path(
     path: @StructuralPathList
 ) -> u8 {
     let length: u64 = path.len;
-    match length <= PL_MAX_SEGMENTS {
+    let outcome: u8 = match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
             match pl_check_lifetime_loop(path, 0u64, length) {
                 false -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 true -> encode_qualification_path(writer, buffer, path)
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_declared_lifetime_path(
@@ -1175,7 +1197,7 @@ public machine decode_declared_lifetime_path(
     out: @mutable StructuralPathList
 ) -> u8 {
     let st: u8 = decode_qualification_path(reader, bytes, out);
-    match st != |err|::CODEC_OK {
+    let outcome: u8 = match st != |err|::CODEC_OK {
         true -> st,
         false -> {
             let length: u64 = out.len;
@@ -1188,7 +1210,8 @@ public machine decode_declared_lifetime_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pl_encode_origin_loop(
@@ -1199,8 +1222,9 @@ machine pl_encode_origin_loop(
     length: u64
 ) -> u8
     requires index <= length && length <= PL_MAX_SEGMENTS
-    terminates by length - index {
-    transition index < length {
+    terminates by length - index
+{
+    let outcome: u8 = match index < length {
         true -> {
             let seg: StructuralPathSeg = path.segments[index];
             match seg.tag == SEG_ALL_ELEMENTS {
@@ -1225,7 +1249,8 @@ machine pl_encode_origin_loop(
             }
         },
         false -> |err|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 machine pl_decode_origin_loop(
@@ -1236,9 +1261,10 @@ machine pl_decode_origin_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires index <= count && count <= PL_MAX_SEGMENTS
-    terminates by count - index {
+    terminates by count - index
+{
     let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition index < count {
+    let outcome: u8 = match index < count {
         true -> {
             let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
             match rtag.status != |err|::CODEC_OK {
@@ -1274,7 +1300,8 @@ machine pl_decode_origin_loop(
             }
         },
         false -> |err|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 public machine encode_reference_origin_path(
@@ -1283,7 +1310,7 @@ public machine encode_reference_origin_path(
     path: @StructuralPathList
 ) -> u8 {
     let length: u64 = path.len;
-    match length <= PL_MAX_SEGMENTS {
+    let outcome: u8 = match length <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
             let s1: u8 = |w|::write_len(writer, buffer, length);
@@ -1292,7 +1319,8 @@ public machine encode_reference_origin_path(
                 false -> pl_encode_origin_loop(writer, buffer, path, 0u64, length)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_reference_origin_path(
@@ -1302,7 +1330,7 @@ public machine decode_reference_origin_path(
 ) -> u8 {
     out.len = 0u64;
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
-    match rcnt.status != |err|::CODEC_OK {
+    let outcome: u8 = match rcnt.status != |err|::CODEC_OK {
         true -> rcnt.status,
         false ->
             match rcnt.value <= PL_MAX_SEGMENTS {
@@ -1318,5 +1346,6 @@ public machine decode_reference_origin_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

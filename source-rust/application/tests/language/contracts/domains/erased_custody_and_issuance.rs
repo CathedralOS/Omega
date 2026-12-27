@@ -345,10 +345,11 @@ boundary trait UnauthorizedAcquisition {
     let authorized = format!(
         r#"{prelude}
 machine use_authorized(size: u64) -> u64 {{
-    transition BackingAcquisition::acquire(size) {{
+    let outcome: u64 = match BackingAcquisition::acquire(size) {{
         BackingOutcome::Acquired {{ mapping }} -> consume(mapping),
         BackingOutcome::Failed {{ code }} -> code,
-    }}
+    }};
+    outcome
     machine consume(mapping: AcquiredRegion) -> u64 {{
         let {{ base, length, region, ticket }} = mapping;
         BackingAcquisition::release::<base, length>(move region);

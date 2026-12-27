@@ -3,17 +3,28 @@ machine bad(rows: @[u64], len: u64, lo: u64, span: u64) -> u64
     requires len <= rows.length && lo <= len && span <= len - lo
     terminates by span
 {
-    match span == 0u64 {
+    transition span == 0u64 {
         true -> lo,
-        false -> {
+        false -> bad_advance(rows, len, lo, span)
+    }
+
+    machine bad_advance(rows: @[u64], len: u64, lo: u64, span: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+        requires span > 0u64 {
             let half: u64 = span / 2u64;
-            match half < span && half < len - lo {
+            transition half < span && half < len - lo {
                 false -> lo,
-                true -> {
+                true -> bad_step_2(rows, len, lo, span, half)
+            }
+
+            machine bad_step_2(rows: @[u64], len: u64, lo: u64, span: u64, half: u64) -> u64
+    requires len <= rows.length && lo <= len && span <= len - lo
+    terminates by span
+        requires span > 0u64
+                requires half < span && half < len - lo {
                     let mid: u64 = lo + half;
                     bad(rows, len, mid + 1u64, span - half)
                 }
-            }
         }
-    }
 }

@@ -62,10 +62,10 @@ machine main()
         valid: true
     };
     |reflect|::inspect_record_fields::<Subject, describe>(once(@mutable counts));
-    transition valid(@counts) {
+    match valid(@counts) {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -42,7 +42,7 @@ All ten positive places produce `native exit 0` and `interp exit: 0`.
 
 ### The Oracle Discriminates
 
-The authored exit code `0` is not an unconstrained default. If the caller expectation in `local` is modified to `transition probe() == 1`, execution traps through `machine bad() { crash Trap; }` with `native signal 5` and `interp crash: Trap`, yielding exit code 255. The oracle therefore strictly discriminates between correct evaluation and faulty execution.
+The authored exit code `0` is not an unconstrained default. If the caller expectation in `local` is modified to `match probe() == 1`, execution traps through `machine bad() { crash Trap; }` with `native signal 5` and `interp crash: Trap`, yielding exit code 255. The oracle therefore strictly discriminates between correct evaluation and faulty execution.
 
 ### Reject Twins
 
@@ -116,8 +116,8 @@ row's boundary evidence is strongest on the x86_64 catalogued targets.
 - the native/Psi comparison on each of the root and nine places reports `native exit 0`
   and `interp exit: 0`.
 - **Discrimination.** The oracle is not an unconstrained default. Changing the
-  caller expectation in `local` from `transition probe() == 0` to
-  `transition probe() == 1` leaves the seven-argument call, the register/stack
+  caller expectation in `local` from `match probe() == 0` to
+  `match probe() == 1` leaves the seven-argument call, the register/stack
   placement and the arithmetic untouched, and the observed result changes:
   `native signal 5` and `interp crash: Trap (host presentation agrees)`. Both
   engines trap, so the recorded `exit 0` distinguishes correct execution from

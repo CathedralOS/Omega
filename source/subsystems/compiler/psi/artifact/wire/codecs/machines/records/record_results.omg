@@ -43,7 +43,7 @@ public machine prove(
     let root: u64 = locals.wire_base +| locals.result_place;
     mutable fields: [|predicates|::Field; 64];
     let bad: Span = Span { .. };
-    transition {
+    let outcome: Span = match {
         cursor_position.offset < 4 || cursor_position.offset > bytes.length || locals.result_place == 0 -> bad,
         source == 0 || source > locals.slots.length || count == 0 || count > fields.length -> bad,
         !bind(locals, table, block_rows, block_params, record_rows, rt_rows, rr_rows, params, prior, arguments, body, @mutable fields[..count], block, source, 0) ->
@@ -53,7 +53,7 @@ public machine prove(
             let consumed: u64 = |rules|::proves_return(@bytes[start..], root, @fields[..count]);
             let end: u64 = start +| consumed;
             let span: |inputs|::RequirementSpan = locals.slots[source - 1].requirements;
-            transition {
+            match {
                 consumed == 0 || end < start || end > bytes.length || end -| start != consumed -> bad,
                 span.start > span.end || span.end > bytes.length -> bad,
                 span.end != 0 && !|rules|::proves(@bytes[span.start..span.end], 0, @fields[..count]) -> bad,
@@ -72,7 +72,8 @@ public machine prove(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind(
@@ -93,10 +94,11 @@ machine bind(
     index: u64
 ) -> bool8
     requires index <= fields.length && source > 0 && source <= locals.slots.length
-    terminates by fields.length - index {
+    terminates by fields.length - index
+{
     let home: |homes|::Place = locals.slots[source - 1];
     let slot: u64 = home.first +| index;
-    transition {
+    let outcome: bool8 = match {
         index == fields.length -> true,
         home.count != fields.length || home.case_count != 0 || slot >= body.layout.field_keys.length -> false,
         body.layout.field_keys[slot].depth == 0 -> false,
@@ -105,7 +107,7 @@ machine bind(
             let term: |conditions|::Term = |sources|::source(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, prior, source, index, block);
             let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, block_rows, block_params, body, arguments, params, prior);
             fields[index] = |predicates|::Field { key: body.layout.field_keys[slot], value: value, .. };
-            transition value.valid && |scalar|::same_type(ty, value.ty) {
+            match value.valid && |scalar|::same_type(ty, value.ty) {
                 true ->
                     bind(
                         locals,
@@ -127,7 +129,8 @@ machine bind(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -139,8 +142,9 @@ machine publish(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match {
         index == fields.length -> true,
         index >= output.length -> false,
         _ -> {
@@ -152,10 +156,11 @@ machine publish(
             let ensured: |ranges|::ScalarInterval = |rules|::field_range(clauses, |predicates|::Subject { root: root,.. }, true, field.key, field.value.ty);
             let value: |ranges|::ScalarInterval = |ranges|::intersection(declared, ensured);
             output[index] = value;
-            transition value.valid && value.lo <= value.hi {
+            match value.valid && value.lo <= value.hi {
                 true -> publish(requirements, clauses, root, fields, output, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

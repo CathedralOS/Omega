@@ -14,12 +14,12 @@ public machine retain(
     profile: @mutable Requested,
     value: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         profile.length != 0 || !|validation|::take_value_admissible(value) -> false,
         !|bytes|::valid_utf8(value) || !|bytes|::no_nul(value) -> false,
         _ -> {
             let written: |storage|::WriteResult = |storage|::write_bytes(@mutable profile.bytes[..], 0, value);
-            transition written.ok {
+            match written.ok {
                 false -> false,
                 true -> {
                     profile.length = written.next_pos;
@@ -27,5 +27,6 @@ public machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -29,8 +29,9 @@ machine build_finite_sum_cases_step(
     requires case_offset <= case_count
     ensures result.next_node_count <= nodes.length
     ensures result.next_case_count <= cases_out.length
-    terminates by case_count - case_offset {
-    match case_offset < case_count {
+    terminates by case_count - case_offset
+{
+    let outcome: |ds|::FiniteSumBuildResult = match case_offset < case_count {
         false ->
             |ds|::FiniteSumBuildResult {
                 ok: true,
@@ -111,7 +112,8 @@ machine build_finite_sum_cases_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `finite_sum.rs::Sum::of`.
@@ -131,8 +133,9 @@ public machine build_finite_sum(
     requires case_count <= case_arities.length
     requires existing_case_count <= cases_out.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_case_count <= cases_out.length {
-    match case_count == 0u64 || !(case_count <= cases_out.length - existing_case_count) {
+    ensures result.next_case_count <= cases_out.length
+{
+    let outcome: |ds|::FiniteSumBuildResult = match case_count == 0u64 || !(case_count <= cases_out.length - existing_case_count) {
         true ->
             |ds|::FiniteSumBuildResult {
                 ok: false,
@@ -172,7 +175,8 @@ public machine build_finite_sum(
                 next_node_count: built.next_node_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rebuild_finite_sum_step(
@@ -192,8 +196,9 @@ machine rebuild_finite_sum_step(
     requires case_count <= observed_bits.length
     requires remaining_index <= case_count
     ensures result.next_len <= nodes.length
-    terminates by remaining_index {
-    match remaining_index == 0u64 {
+    terminates by remaining_index
+{
+    let outcome: |abstraction|::ArenaWriteResult = match remaining_index == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: selected, next_len: node_count },
         false -> {
             let current_index: u64 = remaining_index - 1u64;
@@ -248,7 +253,8 @@ machine rebuild_finite_sum_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `finite_sum.rs::Sum::rebuild`.
@@ -264,8 +270,9 @@ public machine rebuild_finite_sum_term(
     requires case_start <= cases.length
     requires case_count <= cases.length - case_start
     requires case_count <= observed_bits.length
-    ensures result.next_len <= nodes.length {
-    match case_count == 0u64 {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match case_count == 0u64 {
         true -> |abstraction|::ArenaWriteResult {
                 ok: false,
                 handle: |abstraction|::NO_TERM,
@@ -296,7 +303,8 @@ public machine rebuild_finite_sum_term(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prove_same_constructor_single_case(
@@ -313,9 +321,10 @@ machine prove_same_constructor_single_case(
 ) -> |ds|::EqualitySearchResult
     requires node_count <= nodes.length
     requires citation_count <= citations.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     let left_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(nodes, node_count, current_case.test_handle, left_term);
-    transition left_bit.ok {
+    let outcome: |ds|::EqualitySearchResult = match left_bit.ok {
         false ->
             |ds|::EqualitySearchResult {
                 status: |ds|::SEARCH_STATUS_NO_PROOF,
@@ -339,7 +348,7 @@ machine prove_same_constructor_single_case(
                 0u64,
                 search_steps
             );
-            transition left_member.status != |ds|::SEARCH_STATUS_PROVED {
+            match left_member.status != |ds|::SEARCH_STATUS_PROVED {
                 true -> left_member,
                 false -> {
                     let right_bit: |abstraction|::ArenaWriteResult = |ds|::insert_apply_node(
@@ -348,7 +357,7 @@ machine prove_same_constructor_single_case(
                         current_case.test_handle,
                         right_term
                     );
-                    transition right_bit.ok {
+                    match right_bit.ok {
                         false ->
                             |ds|::EqualitySearchResult {
                                 status: |ds|::SEARCH_STATUS_NO_PROOF,
@@ -388,7 +397,8 @@ machine prove_same_constructor_single_case(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prove_same_constructor_step(
@@ -413,8 +423,9 @@ machine prove_same_constructor_step(
     requires case_offset <= sum.case_count
     requires citation_count <= citations.length
     ensures result.next_node_count <= nodes.length
-    terminates by sum.case_count - case_offset {
-    transition case_offset < sum.case_count {
+    terminates by sum.case_count - case_offset
+{
+    let outcome: |ds|::EqualitySearchResult = match case_offset < sum.case_count {
         false ->
             |ds|::EqualitySearchResult {
                 status: |ds|::SEARCH_STATUS_NO_PROOF,
@@ -437,7 +448,7 @@ machine prove_same_constructor_step(
                 citation_count,
                 search_steps
             );
-            transition attempt.status == |ds|::SEARCH_STATUS_NO_PROOF {
+            match attempt.status == |ds|::SEARCH_STATUS_NO_PROOF {
                 false -> attempt,
                 true ->
                     prove_same_constructor_step(
@@ -457,7 +468,8 @@ machine prove_same_constructor_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `finite_sum.rs::Sum::prove_same_constructor`.
@@ -477,8 +489,9 @@ public machine prove_finite_sum_same_constructor(
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
     requires citation_count <= citations.length
-    ensures result.next_node_count <= nodes.length {
-    match sum.has_reconstruction && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
+    ensures result.next_node_count <= nodes.length
+{
+    let outcome: |ds|::EqualitySearchResult = match sum.has_reconstruction && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
         false ->
             |ds|::EqualitySearchResult {
                 status: |ds|::SEARCH_STATUS_NO_PROOF,
@@ -518,7 +531,8 @@ public machine prove_finite_sum_same_constructor(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prove_case_test_bits_step(
@@ -544,8 +558,9 @@ machine prove_case_test_bits_step(
     requires case_offset <= last_case_index
     requires citation_count <= citations.length
     ensures result.next_node_count <= nodes.length
-    terminates by last_case_index - case_offset {
-    match case_offset < last_case_index && case_offset < sum.case_count {
+    terminates by last_case_index - case_offset
+{
+    let outcome: |ds|::EqualitySearchResult = match case_offset < last_case_index && case_offset < sum.case_count {
         false ->
             |ds|::EqualitySearchResult {
                 status: |ds|::SEARCH_STATUS_PROVED,
@@ -635,7 +650,8 @@ machine prove_case_test_bits_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `finite_sum.rs::Sum::prove_from_case_tests`.
@@ -655,8 +671,9 @@ public machine prove_finite_sum_from_case_tests(
     requires node_count <= nodes.length
     requires total_case_count <= cases.length
     requires citation_count <= citations.length
-    ensures result.next_node_count <= nodes.length {
-    match sum.has_reconstruction && sum.case_count > 0u64 && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
+    ensures result.next_node_count <= nodes.length
+{
+    let outcome: |ds|::EqualitySearchResult = match sum.has_reconstruction && sum.case_count > 0u64 && sum.case_start <= total_case_count && sum.case_count <= total_case_count - sum.case_start {
         false ->
             |ds|::EqualitySearchResult {
                 status: |ds|::SEARCH_STATUS_NO_PROOF,
@@ -682,5 +699,6 @@ public machine prove_finite_sum_from_case_tests(
                 sum.case_count - 1u64,
                 search_steps
             )
-    }
+    };
+    outcome
 }

@@ -29,7 +29,7 @@ machine finalize_psi_inspect(
     state: @InspectParseState,
     verbose: bool8
 ) -> |request|::Invocation {
-    match state.help {
+    let outcome: |request|::Invocation = match state.help {
         true -> |request|::Invocation::InspectHelp,
         false ->
             match |policies|::validate_inspect_flag_combinations(
@@ -83,7 +83,8 @@ machine finalize_psi_inspect(
                 |policies|::InspectFlagValidation::MissingMachine ->
                     |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::MissingMachine }
             }
-    }
+    };
+    outcome
 }
 
 machine parse_psi_inspect_loop(
@@ -93,16 +94,17 @@ machine parse_psi_inspect_loop(
     state: @mutable InspectParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
-    transition next {
+    let outcome: |request|::Invocation = match next {
         |argv|::ArgumentRead::End -> finalize_psi_inspect(state, args.verbose),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @scratch[0..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "--artifact") -> {
                             match state.has_artifact {
                                 true -> |request|::Invocation::InspectUsage { reason: |request|::InspectUsageReason::DuplicateArtifact },
@@ -124,7 +126,7 @@ machine parse_psi_inspect_loop(
                                 false ->
                                     match |cursor|::take_option_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            transition val_len <= scratch.length {
+                                            match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
                                                     let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[0..val_len]);
@@ -257,7 +259,8 @@ machine parse_psi_inspect_loop(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine parse_psi_inspect(
@@ -265,7 +268,8 @@ machine parse_psi_inspect(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     mutable scratch: [u8; 4096];
     mutable state: InspectParseState = InspectParseState {
         help: false,
@@ -294,16 +298,17 @@ public machine psi_command(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition action {
+    let outcome: |request|::Invocation = match action {
         |argv|::ArgumentRead::End -> |request|::Invocation::MissingPsi,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "inspect") -> parse_psi_inspect(args, output),
                         |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::PsiHelp,
                         _ -> |request|::Invocation::UnknownPsi { length: length }
@@ -312,5 +317,6 @@ public machine psi_command(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }

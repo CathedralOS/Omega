@@ -10,5 +10,5 @@ machine size(length: u64) -> u64
     round_up(HEADER + length + 1u64, 8u64)
 }
 public machine main() -> u8 {
-    match size(17u64) == 42u64 { true -> 42u8, false -> 0u8 }
+    let outcome: u8 = match size(17u64) == 42u64 { true -> 42u8, false -> 0u8 }; outcome
 }

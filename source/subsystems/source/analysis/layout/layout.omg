@@ -95,8 +95,9 @@ machine measure_record_fields(
 ) -> RecordMeasurement
     requires cursor <= fields.length, written <= placements.length
     ensures result.end <= placements.length
-    terminates by fields.length - cursor {
-    transition {
+    terminates by fields.length - cursor
+{
+    let outcome: RecordMeasurement = match {
         cursor == fields.length -> {
             let size: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(offset, alignment);
             RecordMeasurement {
@@ -114,7 +115,7 @@ machine measure_record_fields(
             let field: FieldSpec = fields[cursor];
             let start: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(offset, field.alignment);
             let next: |ordering|::CheckedU32 = |ordering|::checked_add_u32(start.value, field.byte_size);
-            transition start.ok && next.ok {
+            match start.ok && next.ok {
                 false -> RecordMeasurement { .. },
                 true -> {
                     placements[written] = |ordering|::Placement {
@@ -132,7 +133,8 @@ machine measure_record_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The Rust geometry resolver builds IdTable::from_rows. A nonzero base
@@ -142,7 +144,8 @@ machine dense_type_ids(
     cursor: u64
 ) -> bool8
     requires cursor <= declarations.length
-    terminates by declarations.length - cursor {
+    terminates by declarations.length - cursor
+{
     transition {
         cursor == declarations.length -> true,
         declarations[cursor].type_id == 0 -> false,
@@ -161,8 +164,9 @@ machine build_layouts_step(
 ) -> BuildLayoutsOutcome
     requires declarations.length <= records.length, cursor <= declarations.length
     requires written <= placements.length
-    terminates by declarations.length - cursor {
-    transition cursor == declarations.length {
+    terminates by declarations.length - cursor
+{
+    let outcome: BuildLayoutsOutcome = match cursor == declarations.length {
         true -> {
             let first: u64 = match declarations.length == 0 {
                 true -> 0,
@@ -184,7 +188,7 @@ machine build_layouts_step(
                 start > fields.length || count > fields.length - start -> RecordMeasurement { .. },
                 _ -> measure_record_fields(@fields[start..start + count], 0, 0, 1, placements, written)
             };
-            transition {
+            match {
                 measured.capacity_exceeded -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
                 !measured.present || measured.end < written -> {
                     records[cursor] = MeasuredRecord {
@@ -210,7 +214,8 @@ machine build_layouts_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors layout.rs::Layouts::new. Validate only the active prefix before
@@ -223,14 +228,16 @@ public machine build_layouts(
     records_out: @mutable [MeasuredRecord],
     placements_out: @mutable [|ordering|::Placement]
 ) -> BuildLayoutsOutcome
-    requires decl_count <= declarations.length {
+    requires decl_count <= declarations.length
+{
     let active: @[RecordDeclSpec] = @declarations[..decl_count];
-    transition {
+    let outcome: BuildLayoutsOutcome = match {
         !target_is_hosted_native(target_family) -> BuildLayoutsOutcome { status: LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
         !dense_type_ids(active, 0) -> BuildLayoutsOutcome { status: LAYOUT_ERR_TYPE_IDS, .. },
         decl_count > records_out.length -> BuildLayoutsOutcome { status: LAYOUT_ERR_CAPACITY, .. },
         _ -> build_layouts_step(active, 0, field_specs, records_out, placements_out, 0)
-    }
+    };
+    outcome
 }
 
 // Mirrors Layouts::record. The active length is the missing slot.
@@ -253,7 +260,8 @@ public machine layout_record_size(
     first_type_id: u64,
     owner_type_id: u64
 ) -> SizeLookup
-    requires record_count <= records.length {
+    requires record_count <= records.length
+{
     let slot: u64 = record_position(@records[..record_count], first_type_id, owner_type_id);
     transition slot < record_count {
         true -> SizeLookup { found: true, size: records[slot].size },
@@ -269,18 +277,20 @@ public machine layout_field_size(
     owner_type_id: u64,
     field_id: u64
 ) -> SizeLookup
-    requires record_count <= records.length {
+    requires record_count <= records.length
+{
     let slot: u64 = record_position(@records[..record_count], first_type_id, owner_type_id);
-    transition slot >= record_count {
+    let outcome: SizeLookup = match slot >= record_count {
         true -> SizeLookup { .. },
         false -> {
             let start: u64 = records[slot].placements_start;
-            transition start <= placements.length {
+            match start <= placements.length {
                 true -> find_placement_size(@placements[start..], 0, records[slot].placements_count, field_id),
                 false -> SizeLookup { .. }
             }
         }
-    }
+    };
+    outcome
 
     machine find_placement_size(
         placements: @[|ordering|::Placement],
@@ -289,7 +299,8 @@ public machine layout_field_size(
         field_id: u64
     ) -> SizeLookup
         requires cursor <= count
-        terminates by count - cursor {
+        terminates by count - cursor
+    {
         transition {
             count > placements.length || cursor == count -> SizeLookup { .. },
             placements[cursor].field_id == field_id -> SizeLookup { found: true, size: placements[cursor].size },
@@ -304,17 +315,19 @@ machine sum_placement_sizes(
     running_total: u32
 ) -> |ordering|::CheckedU32
     requires cursor <= placements.length
-    terminates by placements.length - cursor {
-    transition cursor == placements.length {
+    terminates by placements.length - cursor
+{
+    let outcome: |ordering|::CheckedU32 = match cursor == placements.length {
         true -> |ordering|::CheckedU32 { ok: true, value: running_total },
         false -> {
             let next_sum: |ordering|::CheckedU32 = |ordering|::checked_add_u32(running_total, placements[cursor].size);
-            transition !next_sum.ok {
+            match !next_sum.ok {
                 true -> next_sum,
                 false -> sum_placement_sizes(placements, cursor + 1, next_sum.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine padding_meets_threshold(
@@ -322,13 +335,14 @@ public machine padding_meets_threshold(
     candidate_size: u32,
     config: |model|::Config
 ) -> bool8 {
-    transition candidate_size >= record_size {
+    let outcome: bool8 = match candidate_size >= record_size {
         true -> false,
         false -> {
             let savings: u32 = record_size - candidate_size;
             savings >= config.min_padding && (100u64 * (savings as u64)) >= ((config.min_padding_percent as u64) * (record_size as u64))
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors layout.rs::padding. The lower bound is a cheap rejection test.
@@ -349,13 +363,14 @@ machine padding_candidate(
     subsets: @mutable [|ordering|::SubsetBest],
     peak: u64
 ) -> PaddingCandidate
-    requires placements.length <= order.length {
+    requires placements.length <= order.length
+{
     let storage: |ordering|::CheckedU32 = sum_placement_sizes(placements, 0, 0);
     let lower_bound: |ordering|::CheckedU32 = match storage.ok {
         true -> |ordering|::checked_align_up_u32(storage.value, record.alignment),
         false -> |ordering|::CheckedU32 { .. }
     };
-    transition !lower_bound.ok || !padding_meets_threshold(record.size, lower_bound.value, config) {
+    let outcome: PaddingCandidate = match !lower_bound.ok || !padding_meets_threshold(record.size, lower_bound.value, config) {
         true -> PaddingCandidate { peak_scratch_bytes: peak, .. },
         false -> {
             let candidate: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
@@ -374,7 +389,8 @@ machine padding_candidate(
                 peak_scratch_bytes: candidate.peak_scratch_bytes
             }
         }
-    }
+    };
+    outcome
 }
 
 // Field names use the original declaration ordinal, including erased fields.
@@ -392,8 +408,9 @@ machine write_padding_evidence(
     requires cursor <= placements.length, placements.length <= order.length
     requires field_start <= output_fields.length, placements.length <= output_fields.length - field_start
     requires order_start <= output_order.length, placements.length <= output_order.length - order_start
-    terminates by placements.length - cursor {
-    transition cursor == placements.length {
+    terminates by placements.length - cursor
+{
+    match cursor == placements.length {
         true -> {},
         false -> {
             let placement: |ordering|::Placement = placements[cursor];
@@ -411,7 +428,7 @@ machine write_padding_evidence(
             output_order[order_start + cursor] = order[cursor];
             write_padding_evidence(fields, placements, order, cursor + 1, output_fields, field_start, output_order, order_start)
         }
-    }
+    };
 }
 
 // Validate the geometry and both output ranges before writing any evidence.
@@ -427,14 +444,15 @@ machine try_emit_padding_finding(
     output_order: @mutable [u32],
     progress: PaddingCollectOutcome
 ) -> PaddingCollectOutcome
-    requires placements.length > 0, placements.length <= order.length {
+    requires placements.length > 0, placements.length <= order.length
+{
     let count: u64 = placements.length;
     let last: |ordering|::Placement = placements[count - 1];
     let end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(last.offset, last.size);
     let field_start: u64 = progress.padding_fields_used as u64;
     let order_start: u64 = progress.padding_orders_used as u64;
     let finding_index: u64 = progress.finding_count as u64;
-    transition {
+    let outcome: PaddingCollectOutcome = match {
         !end.ok || end.value > record.size || end.value < candidate.storage -> progress,
         finding_index >= findings.length || progress.finding_count == 4294967295u32 -> progress,
         count > 4294967295u64 - field_start || count > 4294967295u64 - order_start -> progress,
@@ -477,7 +495,8 @@ machine try_emit_padding_finding(
                 peak_scratch_bytes: progress.peak_scratch_bytes
             }
         }
-    }
+    };
+    outcome
 }
 
 machine can_reorder(
@@ -504,8 +523,9 @@ machine collect_padding_step(
     progress: PaddingCollectOutcome
 ) -> PaddingCollectOutcome
     requires cursor <= records.length
-    terminates by records.length - cursor {
-    transition cursor == records.length {
+    terminates by records.length - cursor
+{
+    let outcome: PaddingCollectOutcome = match cursor == records.length {
         true -> progress,
         false -> {
             let record: MeasuredRecord = records[cursor];
@@ -561,7 +581,8 @@ machine collect_padding_step(
                 next
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `layout.rs::findings`.
@@ -584,7 +605,8 @@ public machine collect_padding_findings(
     initial_padding_orders_used: u32,
     initial_peak_bytes: u64
 ) -> PaddingCollectOutcome
-    requires record_count <= records.length {
+    requires record_count <= records.length
+{
     let effective_constrained_count: u64 = match constrained_count <= constrained.length {
         true -> constrained_count,
         false -> constrained.length

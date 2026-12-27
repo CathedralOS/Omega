@@ -90,10 +90,10 @@ machine exercise()
         Window { values: @mutable neighbor[..] }
     ];
     windows[selected].values = @mutable replacement[..];
-    transition check(@mutable windows[..], @mutable original) {
+    match check(@mutable windows[..], @mutable original) {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

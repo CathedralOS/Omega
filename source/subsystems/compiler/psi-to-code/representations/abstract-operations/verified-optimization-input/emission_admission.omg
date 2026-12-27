@@ -92,9 +92,10 @@ public machine owns_emission_admission(
     carried: EmissionAdmissionFacts
 ) -> bool8 {
     let same_scope: bool8 = carried.has_native_scope == owner.has_native_scope && (!owner.has_native_scope || carried.native_scope_owner_tag == owner.native_scope_owner_tag);
-    transition !same_scope || carried.entry_machine_id != owner.entry_machine_id || carried.terminal_digest != owner.terminal_digest || carried.has_provider_closure != owner.has_provider_closure
-            || (owner.has_provider_closure && carried.provider_closure_digest != owner.provider_closure_digest) {
+    let outcome: bool8 = match !same_scope || carried.entry_machine_id != owner.entry_machine_id || carried.terminal_digest != owner.terminal_digest
+            || carried.has_provider_closure != owner.has_provider_closure || (owner.has_provider_closure && carried.provider_closure_digest != owner.provider_closure_digest) {
         true -> false,
         _ -> emission_admission_eq(carried, build_emission_admission(owner))
-    }
+    };
+    outcome
 }

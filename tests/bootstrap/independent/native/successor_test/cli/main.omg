@@ -21,7 +21,7 @@ public machine main()
     crashes? Trap
     crashes? Abort {
     let options: |options_mod|::SuccessorOptions = |options_mod|::parse_successor_process_arguments();
-    transition !options.valid {
+    match !options.valid {
         true -> {
             let error_bytes: @[u8] = |pages|::as_slice::<u8>(@options.error_message.run);
             let error_slice: @[u8] = @error_bytes[0..|bytes_mod|::min_u64(options.error_message.length, error_bytes.length)];
@@ -32,7 +32,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(status);
         },
         false -> {
-            transition options.show_help {
+            match options.show_help {
                 true -> {
                     |console|::Console::write_line(|options_mod|::usage_text());
                     |options_mod|::close_successor_options(move options);
@@ -45,5 +45,5 @@ public machine main()
                 }
             }
         }
-    }
+    };
 }

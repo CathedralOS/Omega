@@ -13,22 +13,25 @@ machine find_value_row_step(
 ) -> u64
     requires row_index <= values.length
     ensures result < values.length || result == |model|::INVALID_INDEX
-    terminates by values.length - row_index {
-    match row_index < values.length {
+    terminates by values.length - row_index
+{
+    let outcome: u64 = match row_index < values.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match values[row_index].value_id == target_value_id {
                 true -> row_index,
                 false -> find_value_row_step(values, target_value_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_value_row(
     values: @[|model|::ValueTableRow],
     target_value_id: u64
 ) -> u64
-    ensures result < values.length || result == |model|::INVALID_INDEX {
+    ensures result < values.length || result == |model|::INVALID_INDEX
+{
     find_value_row_step(values, target_value_id, 0u64)
 }
 
@@ -41,16 +44,18 @@ machine find_rigid_type_binding_step(
     requires binding_count <= state.type_bindings.length
     requires binding_index <= binding_count
     ensures result < binding_count || result == |model|::INVALID_INDEX
-    terminates by binding_count - binding_index {
+    terminates by binding_count - binding_index
+{
     let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
-    match binding_index < binding_count {
+    let outcome: u64 = match binding_index < binding_count {
         false -> |model|::INVALID_INDEX,
         true ->
             match bindings[binding_index].rigid_ordinal == rigid_ordinal {
                 true -> binding_index,
                 false -> find_rigid_type_binding_step(state, binding_count, rigid_ordinal, binding_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::bind_type` (`specialization.rs:677-703`).
@@ -62,7 +67,7 @@ public machine instantiation_bind_type(
     let binding_count: u64 = state.type_bindings.length;
 
     let existing_slot: u64 = find_rigid_type_binding_step(state, binding_count, rigid_ordinal, 0u64);
-    match existing_slot < binding_count {
+    let outcome: bool8 = match existing_slot < binding_count {
         false ->
             |dyn|::push_in_place::<|model|::RigidTypeBinding>(
                 @mutable state.type_bindings,
@@ -98,7 +103,8 @@ public machine instantiation_bind_type(
                         && |terms_and_equality|::scalar_types_equal(known.scalar_type, argument.scalar_type)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::bind` (`specialization.rs:705-722`).
@@ -108,7 +114,7 @@ public machine instantiation_bind_value_parameter(
     scalar_type: |model|::ScalarTypeDesc,
     literal_value: |model|::IntegerLiteralValue
 ) -> bool8 {
-    match value_id >= 1u64 {
+    let outcome: bool8 = match value_id >= 1u64 {
         false -> false,
         true -> {
             let zero_based: u64 = value_id - 1u64;
@@ -141,7 +147,8 @@ public machine instantiation_bind_value_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::moved` (`specialization.rs:828-838`).
@@ -154,7 +161,7 @@ public machine instantiation_moved_value(
         value_id: 0u64,
         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
     };
-    match value_id >= 1u64 {
+    let outcome: |model|::MovedValueResult = match value_id >= 1u64 {
         false -> none_result,
         true -> {
             let zero_based: u64 = value_id - 1u64;
@@ -195,7 +202,8 @@ public machine instantiation_moved_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::scalar_type` (`specialization.rs:724-743`).
@@ -207,7 +215,7 @@ public machine instantiation_resolve_scalar_type(
         present: false,
         scalar_type: |terms_and_equality|::scalar_type_boolean()
     };
-    match scalar_type.kind == |model|::SCALAR_KIND_INTEGER && scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER {
+    let outcome: |model|::ScalarTypeLookup = match scalar_type.kind == |model|::SCALAR_KIND_INTEGER && scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER {
         false -> |model|::ScalarTypeLookup { present: true, scalar_type: scalar_type },
         true ->
             match scalar_type.width_owner_machine_id == state.owner_machine_id {
@@ -230,7 +238,8 @@ public machine instantiation_resolve_scalar_type(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::moved_as` (`specialization.rs:841-864`).
@@ -246,7 +255,7 @@ public machine instantiation_moved_value_as(
         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
     };
     let resolved_type: |model|::ScalarTypeLookup = instantiation_resolve_scalar_type(state, scalar_type);
-    match resolved_type.present {
+    let outcome: |model|::MovedValueResult = match resolved_type.present {
         false -> none_result,
         true -> {
             let moved: |model|::MovedValueResult = instantiation_moved_value(state, value_id);
@@ -272,7 +281,8 @@ public machine instantiation_moved_value_as(
                 _ -> none_result
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `transport.rs::formal_actual` (`transport.rs:226-234`).
@@ -286,7 +296,7 @@ public machine map_formal_to_actual(
         status: |model|::STATUS_FOREIGN_IDENTITY,
         actual_value_id: 0u64
     };
-    match formal_value_id >= 1u64 {
+    let outcome: |model|::FormalActualResult = match formal_value_id >= 1u64 {
         false -> missing,
         true -> {
             let formal_position: u64 = formal_value_id - 1u64;
@@ -306,7 +316,8 @@ public machine map_formal_to_actual(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `carry.rs::ScalarActuals::value` (`carry.rs:790-815`).
@@ -318,7 +329,7 @@ public machine substitute_scalar_actual_value(
     callee_value_id: u64,
     scalar_type: |model|::ScalarTypeDesc
 ) -> |model|::FormalActualResult {
-    match has_result_value && call_actuals.length < |model|::INVALID_INDEX {
+    let outcome: |model|::FormalActualResult = match has_result_value && call_actuals.length < |model|::INVALID_INDEX {
         true ->
             match callee_value_id == call_actuals.length + 1u64 {
                 true -> {
@@ -359,7 +370,8 @@ public machine substitute_scalar_actual_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_explicit_value_step(
@@ -368,15 +380,17 @@ machine lookup_explicit_value_step(
     mapping_index: u64
 ) -> u64
     requires mapping_index <= mappings.length
-    terminates by mappings.length - mapping_index {
-    match mapping_index < mappings.length {
+    terminates by mappings.length - mapping_index
+{
+    let outcome: u64 = match mapping_index < mappings.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match mappings[mapping_index].source_value_id == source_value_id {
                 true -> mappings[mapping_index].target_value_id,
                 false -> lookup_explicit_value_step(mappings, source_value_id, mapping_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine transport_resolve_scalar_type(
@@ -384,14 +398,15 @@ machine transport_resolve_scalar_type(
     instantiation: @|model|::InstantiationState,
     scalar_type: |model|::ScalarTypeDesc
 ) -> |model|::ScalarTypeLookup {
-    match policy.override_scalar_type {
+    let outcome: |model|::ScalarTypeLookup = match policy.override_scalar_type {
         true -> |model|::ScalarTypeLookup { present: true, scalar_type: policy.forced_scalar_type },
         false ->
             match policy.mode == |model|::TRANSPORT_MODE_INSTANTIATION {
                 true -> instantiation_resolve_scalar_type(instantiation, scalar_type),
                 false -> |model|::ScalarTypeLookup { present: true, scalar_type: scalar_type }
             }
-    }
+    };
+    outcome
 }
 
 machine transport_resolve_integer_type(
@@ -400,13 +415,14 @@ machine transport_resolve_integer_type(
     scalar_type: |model|::ScalarTypeDesc
 ) -> |model|::ScalarTypeLookup {
     let resolved: |model|::ScalarTypeLookup = transport_resolve_scalar_type(policy, instantiation, scalar_type);
-    match resolved.present && resolved.scalar_type.kind == |model|::SCALAR_KIND_INTEGER {
+    let outcome: |model|::ScalarTypeLookup = match resolved.present && resolved.scalar_type.kind == |model|::SCALAR_KIND_INTEGER {
         true -> resolved,
         false -> |model|::ScalarTypeLookup {
                 present: false,
                 scalar_type: |terms_and_equality|::scalar_type_boolean()
             }
-    }
+    };
+    outcome
 }
 
 machine moved_value_if_typed(
@@ -420,7 +436,7 @@ machine moved_value_if_typed(
         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
     };
     let spec_row_index: u64 = find_value_row(specialization_values, target_value_id);
-    match spec_row_index < specialization_values.length {
+    let outcome: |model|::MovedValueResult = match spec_row_index < specialization_values.length {
         false -> none_result,
         true ->
             match |terms_and_equality|::scalar_types_equal(specialization_values[spec_row_index].scalar_type, scalar_type) {
@@ -432,7 +448,8 @@ machine moved_value_if_typed(
                         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine transport_resolve_witness_value(
@@ -447,7 +464,7 @@ machine transport_resolve_witness_value(
         value_id: 0u64,
         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
     };
-    match value_id >= 1u64 {
+    let outcome: |model|::MovedValueResult = match value_id >= 1u64 {
         false -> none_result,
         true -> {
             let position: u64 = value_id - 1u64;
@@ -459,7 +476,8 @@ machine transport_resolve_witness_value(
                 _ -> none_result
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_resolve_value(
@@ -476,7 +494,7 @@ machine transport_resolve_value(
         value_id: 0u64,
         literal_value: |terms_and_equality|::integer_literal_unsigned(0u64)
     };
-    match {
+    let outcome: |model|::MovedValueResult = match {
         policy.mode == |model|::TRANSPORT_MODE_INSTANTIATION -> instantiation_moved_value_as(instantiation, specialization_values, value_id, scalar_type),
         policy.mode == |model|::TRANSPORT_MODE_WITNESS -> transport_resolve_witness_value(policy, specialization_values, call_actuals, value_id, scalar_type),
         policy.mode == |model|::TRANSPORT_MODE_FORMAL_ACTUAL -> {
@@ -503,7 +521,8 @@ machine transport_resolve_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_local_map_step(
@@ -514,15 +533,17 @@ public machine lookup_local_map_step(
 ) -> u64
     requires entry_count <= local_map.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u64 = match entry_index < entry_count {
         false -> |model|::INVALID_INDEX,
         true ->
             match local_map[entry_index].source_value_id == source_id {
                 true -> local_map[entry_index].target_value_id,
                 false -> lookup_local_map_step(local_map, entry_count, source_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data BuiltScalarTerm [copy] {
@@ -541,8 +562,9 @@ machine build_transported_scalar_term(
     local_map: @[|model|::ExplicitValueMapping],
     local_map_count: u64
 ) -> BuiltScalarTerm
-    requires local_map_count <= local_map.length {
-    match {
+    requires local_map_count <= local_map.length
+{
+    let outcome: BuiltScalarTerm = match {
         source_node.kind == |model|::SCALAR_TERM_VALUE -> {
             let moved: |model|::MovedValueResult = transport_resolve_value(
                 policy,
@@ -609,7 +631,8 @@ machine build_transported_scalar_term(
             }
         },
         _ -> BuiltScalarTerm { ok: false, node: source_node }
-    }
+    };
+    outcome
 }
 
 machine transport_scalar_term_one(
@@ -631,10 +654,11 @@ machine transport_scalar_term_one(
     requires local_map_count <= local_map.length
     ensures result.next_count <= dest_terms.length
     ensures result.next_depth <= work_stack.length
-    ensures result.next_map_count <= local_map.length {
+    ensures result.next_map_count <= local_map.length
+{
     let frame: |model|::WorkFrame = work_stack[top_index];
     let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
-    match already != |model|::INVALID_INDEX {
+    let outcome: TransportTermStep = match already != |model|::INVALID_INDEX {
         true -> transport_term_step_status(|model|::STATUS_OK, dest_term_count, top_index, local_map_count),
         false ->
             match frame.node_index < source_terms.length {
@@ -704,7 +728,8 @@ machine transport_scalar_term_one(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine transport_scalar_term_step(
@@ -726,7 +751,8 @@ machine transport_scalar_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let empty_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: 0u64,
@@ -738,7 +764,7 @@ machine transport_scalar_term_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match stack_depth == 0u64 {
+    let outcome: |model|::NodeTransportResult = match stack_depth == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: local_map_count,
@@ -792,7 +818,8 @@ machine transport_scalar_term_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::term` (`transport.rs:370-418`) over caller-owned scratch slices.
@@ -819,8 +846,9 @@ public machine transport_scalar_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    match work_stack.length == 0u64 {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
+    let outcome: |model|::NodeTransportResult = match work_stack.length == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
@@ -881,7 +909,8 @@ public machine transport_scalar_term_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::term` (`transport.rs:370-418`).
@@ -905,9 +934,10 @@ public machine local_transport_scalar_term(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     let slots: u64 = (source_terms.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -917,7 +947,7 @@ public machine local_transport_scalar_term(
         },
         |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
             mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
@@ -948,7 +978,8 @@ public machine local_transport_scalar_term(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 data BuiltMathTerm [copy] {
@@ -967,8 +998,9 @@ machine build_transported_math_term(
     local_map: @[|model|::ExplicitValueMapping],
     local_map_count: u64
 ) -> BuiltMathTerm
-    requires local_map_count <= local_map.length {
-    match {
+    requires local_map_count <= local_map.length
+{
+    let outcome: BuiltMathTerm = match {
         source_node.kind == |model|::MATH_TERM_LITERAL -> BuiltMathTerm { ok: true, node: source_node },
         source_node.kind == |model|::MATH_TERM_VALUE -> {
             let moved: |model|::MovedValueResult = transport_resolve_value(
@@ -1014,7 +1046,8 @@ machine build_transported_math_term(
             }
         },
         _ -> BuiltMathTerm { ok: false, node: source_node }
-    }
+    };
+    outcome
 }
 
 data TransportTermStep [copy] {
@@ -1032,7 +1065,8 @@ machine transport_term_step_status(
 ) -> TransportTermStep
     ensures result.next_count == dest_count
     ensures result.next_depth == top_index
-    ensures result.next_map_count == local_map_count {
+    ensures result.next_map_count == local_map_count
+{
     TransportTermStep {
         status: status,
         next_count: dest_count,
@@ -1060,10 +1094,11 @@ machine transport_math_term_one(
     requires local_map_count <= local_map.length
     ensures result.next_count <= dest_maths.length
     ensures result.next_depth <= work_stack.length
-    ensures result.next_map_count <= local_map.length {
+    ensures result.next_map_count <= local_map.length
+{
     let frame: |model|::WorkFrame = work_stack[top_index];
     let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
-    match already != |model|::INVALID_INDEX {
+    let outcome: TransportTermStep = match already != |model|::INVALID_INDEX {
         true -> transport_term_step_status(|model|::STATUS_OK, dest_math_count, top_index, local_map_count),
         false ->
             match frame.node_index < source_maths.length {
@@ -1133,7 +1168,8 @@ machine transport_math_term_one(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine transport_math_term_step(
@@ -1155,7 +1191,8 @@ machine transport_math_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let empty_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: dest_math_count,
@@ -1167,7 +1204,7 @@ machine transport_math_term_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match stack_depth == 0u64 {
+    let outcome: |model|::NodeTransportResult = match stack_depth == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: local_map_count,
@@ -1221,7 +1258,8 @@ machine transport_math_term_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::math` (`transport.rs:420-458`) over caller-owned scratch slices. Refuses `MATH_TERM_EMBED`.
@@ -1248,8 +1286,9 @@ public machine transport_integer_math_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    match work_stack.length == 0u64 {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
+    let outcome: |model|::NodeTransportResult = match work_stack.length == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
@@ -1310,7 +1349,8 @@ public machine transport_integer_math_term_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::math` (`transport.rs:420-458`). Refuses `MATH_TERM_EMBED`.
@@ -1334,9 +1374,10 @@ public machine local_transport_integer_math_term(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     let slots: u64 = (source_maths.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1346,7 +1387,7 @@ public machine local_transport_integer_math_term(
         },
         |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
             mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
@@ -1377,7 +1418,8 @@ public machine local_transport_integer_math_term(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine transport_float_source_list_step(
@@ -1403,7 +1445,8 @@ machine transport_float_source_list_step(
     requires dest_prop_child_count <= dest_prop_children.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by child_count - child_offset {
+    terminates by child_count - child_offset
+{
     let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: 0u64,
@@ -1415,7 +1458,7 @@ machine transport_float_source_list_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match child_offset < child_count {
+    let outcome: |model|::NodeTransportResult = match child_offset < child_count {
         false -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: 0u64,
@@ -1481,7 +1524,8 @@ machine transport_float_source_list_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_prop_work_children_step(
@@ -1495,8 +1539,9 @@ machine push_prop_work_children_step(
     requires remaining_children <= source_prop_children.length - child_start
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length || result == |model|::INVALID_INDEX
-    terminates by remaining_children {
-    match remaining_children == 0u64 {
+    terminates by remaining_children
+{
+    let outcome: u64 = match remaining_children == 0u64 {
         true -> stack_depth,
         false ->
             match stack_depth < work_stack.length {
@@ -1516,7 +1561,8 @@ machine push_prop_work_children_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_mapped_prop_children_step(
@@ -1535,8 +1581,9 @@ machine emit_mapped_prop_children_step(
     requires local_map_count <= local_map.length
     requires dest_child_count <= dest_prop_children.length
     ensures result <= dest_prop_children.length || result == |model|::INVALID_INDEX
-    terminates by child_count - child_offset {
-    match child_offset < child_count {
+    terminates by child_count - child_offset
+{
+    let outcome: u64 = match child_offset < child_count {
         false -> dest_child_count,
         true ->
             match dest_child_count < dest_prop_children.length {
@@ -1562,7 +1609,8 @@ machine emit_mapped_prop_children_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data BuiltPropositionNode [copy] {
@@ -1606,7 +1654,8 @@ machine prop_arena_counts(
 ) -> |model|::ArenaCounts
     ensures result.scalar_term_count == scalar_term_count
     ensures result.math_term_count == math_term_count
-    ensures result.prop_child_count == prop_child_count {
+    ensures result.prop_child_count == prop_child_count
+{
     |model|::ArenaCounts {
         scalar_term_count: scalar_term_count,
         math_term_count: math_term_count,
@@ -1636,7 +1685,8 @@ machine transport_build_scalar_rel_prop(
     requires dest_term_count <= dest_terms.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count == dest_prop_child_count {
+    ensures result.counts.prop_child_count == dest_prop_child_count
+{
     let moved_left: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
@@ -1648,7 +1698,7 @@ machine transport_build_scalar_rel_prop(
         dest_terms,
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
-    match moved_left.status == |model|::STATUS_OK {
+    let outcome: BuiltPropositionNode = match moved_left.status == |model|::STATUS_OK {
         false ->
             BuiltPropositionNode {
                 status: moved_left.status,
@@ -1686,7 +1736,8 @@ machine transport_build_scalar_rel_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_float_cmp_prop(
@@ -1705,7 +1756,8 @@ machine transport_build_float_cmp_prop(
     requires dest_term_count <= dest_terms.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count == dest_prop_child_count {
+    ensures result.counts.prop_child_count == dest_prop_child_count
+{
     let moved_left: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
@@ -1717,7 +1769,7 @@ machine transport_build_float_cmp_prop(
         dest_terms,
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
-    match moved_left.status == |model|::STATUS_OK {
+    let outcome: BuiltPropositionNode = match moved_left.status == |model|::STATUS_OK {
         false ->
             BuiltPropositionNode {
                 status: moved_left.status,
@@ -1785,7 +1837,8 @@ machine transport_build_float_cmp_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_int_math_rel_prop(
@@ -1804,7 +1857,8 @@ machine transport_build_int_math_rel_prop(
     requires dest_math_count <= dest_maths.length
     ensures result.counts.scalar_term_count == dest_term_count
     ensures result.counts.math_term_count <= dest_maths.length
-    ensures result.counts.prop_child_count == dest_prop_child_count {
+    ensures result.counts.prop_child_count == dest_prop_child_count
+{
     let moved_left: |model|::NodeTransportResult = local_transport_integer_math_term(
         policy,
         instantiation,
@@ -1816,7 +1870,7 @@ machine transport_build_int_math_rel_prop(
         dest_maths,
         prop_arena_counts(0u64, dest_math_count, 0u64)
     );
-    match moved_left.status == |model|::STATUS_OK {
+    let outcome: BuiltPropositionNode = match moved_left.status == |model|::STATUS_OK {
         false ->
             BuiltPropositionNode {
                 status: moved_left.status,
@@ -1850,7 +1904,8 @@ machine transport_build_int_math_rel_prop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_float_meaning_prop(
@@ -1872,10 +1927,11 @@ machine transport_build_float_meaning_prop(
     requires dest_prop_child_count <= dest_prop_children.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count <= dest_prop_children.length {
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+{
     let base_counts: |model|::ArenaCounts = prop_arena_counts(dest_term_count, dest_math_count, dest_prop_child_count);
     let bounds_ok: bool8 = source_prop.child_start <= source_prop_children.length && source_prop.child_count <= source_prop_children.length - source_prop.child_start;
-    match bounds_ok {
+    let outcome: BuiltPropositionNode = match bounds_ok {
         false -> BuiltPropositionNode {
                 status: |model|::STATUS_UNMAPPED_NODE,
                 prop: source_prop,
@@ -1922,7 +1978,8 @@ machine transport_build_float_meaning_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_float_int_conv_prop(
@@ -1941,7 +1998,8 @@ machine transport_build_float_int_conv_prop(
     requires dest_term_count <= dest_terms.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count == dest_prop_child_count {
+    ensures result.counts.prop_child_count == dest_prop_child_count
+{
     let moved_src: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
@@ -1953,7 +2011,7 @@ machine transport_build_float_int_conv_prop(
         dest_terms,
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
-    match moved_src.status == |model|::STATUS_OK {
+    let outcome: BuiltPropositionNode = match moved_src.status == |model|::STATUS_OK {
         false ->
             BuiltPropositionNode {
                 status: moved_src.status,
@@ -2005,7 +2063,8 @@ machine transport_build_float_int_conv_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_float_int_exact_prop(
@@ -2024,7 +2083,8 @@ machine transport_build_float_int_exact_prop(
     requires dest_term_count <= dest_terms.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count == dest_prop_child_count {
+    ensures result.counts.prop_child_count == dest_prop_child_count
+{
     let moved_src: |model|::NodeTransportResult = local_transport_scalar_term(
         policy,
         instantiation,
@@ -2037,7 +2097,7 @@ machine transport_build_float_int_exact_prop(
         prop_arena_counts(dest_term_count, 0u64, 0u64)
     );
     let after_src_counts: |model|::ArenaCounts = prop_arena_counts(moved_src.counts.scalar_term_count, dest_math_count, dest_prop_child_count);
-    match moved_src.status == |model|::STATUS_OK && moved_src.result_node_index < dest_terms.length {
+    let outcome: BuiltPropositionNode = match moved_src.status == |model|::STATUS_OK && moved_src.result_node_index < dest_terms.length {
         false -> BuiltPropositionNode {
                 status: |model|::STATUS_UNMAPPED_NODE,
                 prop: source_prop,
@@ -2064,7 +2124,8 @@ machine transport_build_float_int_exact_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_nary_prop(
@@ -2081,10 +2142,11 @@ machine transport_build_nary_prop(
     requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count == dest_term_count
     ensures result.counts.math_term_count == dest_math_count
-    ensures result.counts.prop_child_count <= dest_prop_children.length {
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+{
     let base_counts: |model|::ArenaCounts = prop_arena_counts(dest_term_count, dest_math_count, dest_prop_child_count);
     let bounds_ok: bool8 = source_prop.child_start <= source_prop_children.length && source_prop.child_count <= source_prop_children.length - source_prop.child_start;
-    match bounds_ok {
+    let outcome: BuiltPropositionNode = match bounds_ok {
         false -> BuiltPropositionNode {
                 status: |model|::STATUS_UNMAPPED_NODE,
                 prop: source_prop,
@@ -2120,7 +2182,8 @@ machine transport_build_nary_prop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_build_proposition_node(
@@ -2148,13 +2211,14 @@ machine transport_build_proposition_node(
     requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
-    ensures result.counts.prop_child_count <= dest_prop_children.length {
+    ensures result.counts.prop_child_count <= dest_prop_children.length
+{
     let base_counts: |model|::ArenaCounts = prop_arena_counts(dest_term_count, dest_math_count, dest_prop_child_count);
     let is_scalar_rel: bool8 = source_prop.kind == |model|::PROP_EQUAL || source_prop.kind == |model|::PROP_LESS_THAN || source_prop.kind == |model|::PROP_LESS_OR_EQUAL;
     let is_int_math_rel: bool8 = source_prop.kind == |model|::PROP_INT_MATH_EQUAL || source_prop.kind == |model|::PROP_INT_MATH_LESS_THAN || source_prop.kind == |model|::PROP_INT_MATH_LESS_OR_EQUAL;
     let is_float_exact: bool8 = source_prop.kind == |model|::PROP_IEEE_FLOAT_INT_EXACT || source_prop.kind == |model|::PROP_INT_IEEE_FLOAT_EXACT;
     let is_nary: bool8 = source_prop.kind == |model|::PROP_CONJUNCTION || source_prop.kind == |model|::PROP_DISJUNCTION;
-    match {
+    let outcome: BuiltPropositionNode = match {
         source_prop.kind == |model|::PROP_TRUTH || source_prop.kind == |model|::PROP_FALSEHOOD ->
             BuiltPropositionNode {
                 status: |model|::STATUS_OK,
@@ -2284,7 +2348,8 @@ machine transport_build_proposition_node(
                 prop: source_prop,
                 counts: base_counts
             }
-    }
+    };
+    outcome
 }
 
 data TransportPropStep [copy] {
@@ -2305,7 +2370,8 @@ machine transport_prop_step_fail(
     ensures result.counts.proposition_count == counts.proposition_count
     ensures result.counts.prop_child_count == counts.prop_child_count
     ensures result.next_depth == top_index
-    ensures result.next_map_count == local_map_count {
+    ensures result.next_map_count == local_map_count
+{
     TransportPropStep {
         status: status,
         counts: counts,
@@ -2345,10 +2411,11 @@ machine transport_proposition_one(
     ensures result.counts.proposition_count <= dest_props.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
     ensures result.next_depth <= work_stack.length
-    ensures result.next_map_count <= local_map.length {
+    ensures result.next_map_count <= local_map.length
+{
     let frame: |model|::WorkFrame = work_stack[top_index];
     let already: u64 = lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
-    match {
+    let outcome: TransportPropStep = match {
         already != |model|::INVALID_INDEX -> transport_prop_step_fail(|model|::STATUS_OK, entry_counts, top_index, local_map_count),
         frame.node_index >= source_props.length -> transport_prop_step_fail(|model|::STATUS_UNMAPPED_NODE, entry_counts, top_index, local_map_count),
         _ -> {
@@ -2476,7 +2543,8 @@ machine transport_proposition_one(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_proposition_step(
@@ -2513,7 +2581,8 @@ machine transport_proposition_step(
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -2525,7 +2594,7 @@ machine transport_proposition_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match stack_depth == 0u64 {
+    let outcome: |model|::NodeTransportResult = match stack_depth == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: local_map_count,
@@ -2594,7 +2663,8 @@ machine transport_proposition_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::proposition` (`transport.rs:460-550`) over caller-owned scratch slices.
@@ -2630,8 +2700,9 @@ public machine transport_proposition_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    match work_stack.length == 0u64 {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
+    let outcome: |model|::NodeTransportResult = match work_stack.length == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
@@ -2701,7 +2772,8 @@ public machine transport_proposition_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::proposition` (`transport.rs:460-550`).
@@ -2734,9 +2806,10 @@ public machine local_transport_proposition(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -2746,7 +2819,7 @@ public machine local_transport_proposition(
         },
         |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
             mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|model|::WorkFrame>(move work_stack);
                     |model|::NodeTransportResult {
@@ -2783,5 +2856,6 @@ public machine local_transport_proposition(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

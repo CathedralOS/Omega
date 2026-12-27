@@ -53,7 +53,7 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         true -> eq_loop(left_slice, bytes, 0u64)
     }
@@ -65,15 +65,17 @@ machine bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> eq_loop(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -93,8 +95,9 @@ public machine can_declare_image_residence_symbol(
     ) -> bool8
         requires index <= rows.length
         requires target.length == 28u64
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let span: NameSpan = rows[index];
                 match span.len == 28u64 && span.start <= pool.length && 28u64 <= pool.length - span.start {
@@ -107,6 +110,7 @@ public machine can_declare_image_residence_symbol(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

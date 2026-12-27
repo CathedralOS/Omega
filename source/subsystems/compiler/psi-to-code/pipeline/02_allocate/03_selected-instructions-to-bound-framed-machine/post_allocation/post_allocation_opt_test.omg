@@ -12,15 +12,17 @@ public trait PostAllocationOptTests {
 public data PostAllocationOptTestFn = machine() crashes? Trap;
 
 public machine run_post_allocation_opt_test<const Test: PostAllocationOptTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -30,7 +32,8 @@ machine require_ok(
 
 public machine test_extra_units_and_frame_address_preserve_clobbers()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let flags_bit: u64 = 1u64;
     let gpr_bit: u64 = 2u64;
     // Baseline writes GPR (bit 1); xor-zero form writes GPR + clobbers FLAGS (bits 0|1) => extra = FLAGS.
@@ -90,7 +93,8 @@ machine propagate(
 
 public machine test_worklist_liveness_propagates_through_transparent_and_stops_at_kill()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let effects: [u8; 5] = [
         |ul|::EFFECT_TRANSPARENT,
         |ul|::EFFECT_KILLS,
@@ -111,7 +115,8 @@ public machine test_worklist_liveness_propagates_through_transparent_and_stops_a
 
 public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let effects: [u8; 4] = [
         |ul|::EFFECT_TRANSPARENT,
         |ul|::EFFECT_TRANSPARENT,
@@ -130,7 +135,8 @@ public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
 
 public machine test_invalid_successors_and_effects_keep_units_live()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let offsets: [u32; 3] = [0, 1, 1];
     let good: [u32; 1] = [1];
     let bad: [u32; 1] = [7];
@@ -191,7 +197,8 @@ machine make_valid_roots(
 
 public machine test_validate_roots_checks_all_upstream_digests()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok: |pl|::PlanRootFacts = make_valid_roots();
     require_ok(|pl|::validate_roots(ok) == |pl|::PLAN_OK);
     mutable bad_sel: |pl|::PlanRootFacts = ok;
@@ -213,7 +220,8 @@ public machine test_validate_roots_checks_all_upstream_digests()
 
 public machine test_prepared_homes_stable_sort_and_first_match_lookup()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted with duplicate vreg 2 (first has view 10, second has view 11) and sparse vreg 42.
     mutable homes: [|pl|::VirtualRegisterHome; 5] = [
         |pl|::VirtualRegisterHome { virtual_register: 42u32, class_id: 0u16, view_id: 3u16 },
@@ -294,7 +302,8 @@ machine make_fp(
 
 public machine test_subtract_home_partition_and_opt_selected_exclusion()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
     let alts: [|pl|::AlternativeDesc; 4] = [
         |pl|::AlternativeDesc {
@@ -385,7 +394,8 @@ public machine test_subtract_home_partition_and_opt_selected_exclusion()
 
 public machine test_build_instruction_plan_and_address_classification()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
     let homes: [|pl|::VirtualRegisterHome; 3] = [
         |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
@@ -583,8 +593,9 @@ machine fixture(
         index: u64
     )
         requires index <= 5u64
-        terminates by 5u64 - index {
-        transition index < 5u64 {
+        terminates by 5u64 - index
+    {
+        match index < 5u64 {
             false -> {},
             true -> {
                 let id: u32 = (index + 1u64) as u32;
@@ -598,16 +609,17 @@ machine fixture(
                 };
                 fill(field_value, index + 1u64)
             }
-        }
+        };
     }
 }
 
 machine execute_fixture(
     field_value: Fixture
 ) -> Outcome
-    crashes? Trap {
-    transition field_value.instruction_count <= 5u64 && field_value.block_count <= 3u64 && field_value.effect_function_count <= 2u64 && field_value.action_capacity <= 5u64
-            && field_value.rule_count <= 1u64 {
+    crashes? Trap
+{
+    let outcome: Outcome = match field_value.instruction_count <= 5u64 && field_value.block_count <= 3u64 && field_value.effect_function_count <= 2u64
+            && field_value.action_capacity <= 5u64 && field_value.rule_count <= 1u64 {
         false -> {
             crash Trap;
         },
@@ -665,12 +677,14 @@ machine execute_fixture(
                 actions: actions
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture = fixture(2);
     let dead: Outcome = execute_fixture(field_value);
     require_ok(dead.run.status == |opt|::OPT_STATUS_OK && dead.run.execution_count == 1 && dead.execution.candidates == 1 && dead.execution.action_count == 1);
@@ -685,7 +699,8 @@ public machine test_opt_zero_materialization_dead_flags_and_later_reader()
 
 public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture = fixture(3);
     field_value.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_FRAME_ADDRESS, 0);
     field_value.instructions[2].unit_uses_mask = 1;
@@ -729,14 +744,16 @@ machine expect_actions(
     field_value: Fixture,
     count: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let result: Outcome = execute_fixture(field_value);
     require_ok(result.run.status == |opt|::OPT_STATUS_OK && result.execution.action_count == count && result.instructions[0].alternative_variant as u64 == count);
 }
 
 public machine test_store64_frame_preserves_live_condition_flags()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture = fixture(3);
     field_value.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_STORE64, 0);
     field_value.instructions[2] = make_opt_instruction(3, 1, 0, 0, |opt|::FAMILY_OTHER, 0);
@@ -748,7 +765,8 @@ public machine test_store64_frame_preserves_live_condition_flags()
 
 public machine test_opt_empty_extra_preserves_table_and_error_guards()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture = fixture(4);
     field_value.instructions[1].unit_defs_mask = 1;
     field_value.effects[1].immediate_value = 0;
@@ -776,7 +794,8 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
 
 public machine test_rejected_rules_rosters_and_output_capacity_roll_back()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture = fixture(2);
     field_value.effects[1].immediate_value = 0;
     field_value.action_capacity = 1;
@@ -815,7 +834,8 @@ public machine test_rejected_rules_rosters_and_output_capacity_roll_back()
         field_value: Fixture,
         status: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let result: Outcome = execute_fixture(field_value);
         require_ok(result.run.status == status && result.instructions[0].alternative_variant == 0);
     }
@@ -823,7 +843,8 @@ public machine test_rejected_rules_rosters_and_output_capacity_roll_back()
 
 public machine test_unknown_access_views_and_duplicate_operands()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unknown op.access fails closed in resolve_operand_footprint.
     let homes: [|pl|::VirtualRegisterHome; 1] = [|pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 1u16, view_id: 0u16 }];
     let views: [|pl|::PhysicalViewDesc; 1] = [|pl|::PhysicalViewDesc { view_id: 0u16, class_id: 1u16, storage_units_mask: 1u64, write_units_mask: 1u64, write_semantics: 0u8 }];
@@ -927,7 +948,8 @@ public machine test_unknown_access_views_and_duplicate_operands()
 
 public machine test_find_declared_form_wide_slice_and_single_rule_slice()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let flags_bit: u64 = 1u64;
     // The selected form is present only in the longer slice.
     mutable alts: [|opt|::AlternativeFormDesc; 6];
@@ -951,20 +973,23 @@ machine verify_live_range_loop(
     expected: bool8
 ) -> bool8
     requires index <= end && end <= live_in.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> true,
         true ->
             match live_in[index] == expected {
                 false -> false,
                 true -> verify_live_range_loop(live_in, index + 1u64, end, expected)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 20-block CFG (> old 16-block ceiling):
     //    Blocks 0..17: 18 transparent blocks chained 0 -> 1 -> ... -> 18.
     //    Block 18: reads FLAGS (1 instruction), no successors.
@@ -1155,7 +1180,8 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
 
 public machine test_initial_plan_and_clobber_predicates()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_FRAME_ADDRESS));
     let st: |pl|::PlanStatus = |pl|::plan_ok();
     require_ok(st.error_code == |pl|::PLAN_OK);
@@ -1164,7 +1190,8 @@ public machine test_initial_plan_and_clobber_predicates()
 
 public machine test_multiple_functions_rules_and_atomic_commit()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable functions: [|opt|::PostAllocationFunction; 6];
     mutable eff_functions: [|opt|::FunctionEffectsRow; 6];
     mutable blocks: [|opt|::PostAllocationBlock; 15];
@@ -1373,8 +1400,9 @@ public machine test_multiple_functions_rules_and_atomic_commit()
         index: u64
     )
         requires alts.length == 6u64 && index <= 6u64
-        terminates by 6u64 - index {
-        transition index < 6u64 {
+        terminates by 6u64 - index
+    {
+        match index < 6u64 {
             true -> {
                 alts[index] = match index == 5u64 {
                     true ->
@@ -1401,7 +1429,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                 init_alternatives(alts, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_functions(
@@ -1410,8 +1438,9 @@ public machine test_multiple_functions_rules_and_atomic_commit()
         index: u64
     )
         requires fns.length == 6u64 && efns.length == 6u64 && index <= 6u64
-        terminates by 6u64 - index {
-        transition index < 6u64 {
+        terminates by 6u64 - index
+    {
+        match index < 6u64 {
             true -> {
                 let b_start: u64 = match index == 0u64 {
                     true -> 0u64,
@@ -1427,7 +1456,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                 init_functions(fns, efns, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_fn0_blocks(
@@ -1436,8 +1465,9 @@ public machine test_multiple_functions_rules_and_atomic_commit()
         index: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && index <= 10u64
-        terminates by 10u64 - index {
-        transition index < 10u64 {
+        terminates by 10u64 - index
+    {
+        match index < 10u64 {
             true -> {
                 let i_start: u64 = match index == 0u64 {
                     true -> 0u64,
@@ -1467,7 +1497,7 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                 init_fn0_blocks(blks, eblks, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_other_fn_blocks(
@@ -1476,8 +1506,9 @@ public machine test_multiple_functions_rules_and_atomic_commit()
         index: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && index <= 5u64
-        terminates by 5u64 - index {
-        transition index < 5u64 {
+        terminates by 5u64 - index
+    {
+        match index < 5u64 {
             true -> {
                 let b_idx: u64 = 10u64 + index;
                 let i_start: u64 = 28u64 + index * 2u64;
@@ -1492,13 +1523,14 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                 init_other_fn_blocks(blks, eblks, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_fn0_edges(
         edges: @mutable [u32]
     )
-        requires edges.length == 18u64 {
+        requires edges.length == 18u64
+    {
         // Blocks 0..3 flow strictly into block 4 (which kills FLAGS).
         edges[0u64] = 1u32;
         edges[1u64] = 4u32;
@@ -1527,8 +1559,9 @@ public machine test_multiple_functions_rules_and_atomic_commit()
         index: u64
     )
         requires insts.length == 38u64 && einsts.length == 38u64 && index <= 38u64
-        terminates by 38u64 - index {
-        transition index < 38u64 {
+        terminates by 38u64 - index
+    {
+        match index < 38u64 {
             true -> {
                 let iid: u32 = 100u32 + (index as u32);
                 // Candidates:
@@ -1574,13 +1607,14 @@ public machine test_multiple_functions_rules_and_atomic_commit()
                 init_instructions(insts, einsts, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_home_sort_rejects_short_scratch()
     satisfies PostAllocationOptTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable homes: [|pl|::VirtualRegisterHome; 5];
     homes[0u64] = |pl|::VirtualRegisterHome { virtual_register: 30u32, class_id: 1u16, view_id: 10u16 };
     homes[1u64] = |pl|::VirtualRegisterHome { virtual_register: 10u32, class_id: 2u16, view_id: 20u16 };

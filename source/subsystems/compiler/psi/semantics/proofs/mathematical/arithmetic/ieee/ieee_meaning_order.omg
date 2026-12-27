@@ -24,7 +24,7 @@ public data IeeeOrderVal [copy] {
 public machine ieee_to_ord(
     first_value: IeeeMeaning
 ) -> IeeeOrderVal {
-    match first_value.tag {
+    transition first_value.tag {
         0u8 -> IeeeOrderVal { tag: 0u8, payload: 0i64 },
         1u8 -> IeeeOrderVal { tag: 1u8, payload: 0i64 },
         2u8 -> IeeeOrderVal { tag: 2u8, payload: 0i64 },
@@ -38,7 +38,7 @@ public machine ord_eq(
     left: IeeeOrderVal,
     right: IeeeOrderVal
 ) -> bool8 {
-    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
+    let outcome: bool8 = match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
             match left.tag == right.tag {
@@ -49,14 +49,15 @@ public machine ord_eq(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine ord_lt(
     left: IeeeOrderVal,
     right: IeeeOrderVal
 ) -> bool8 {
-    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
+    let outcome: bool8 = match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
             match left.tag {
@@ -69,14 +70,15 @@ public machine ord_lt(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine ord_le(
     left: IeeeOrderVal,
     right: IeeeOrderVal
 ) -> bool8 {
-    match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
+    let outcome: bool8 = match left.tag == 0u8 || right.tag == 0u8 || left.tag > 3u8 || right.tag > 3u8 {
         true -> false,
         false ->
             match left.tag {
@@ -89,7 +91,8 @@ public machine ord_le(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine ieee_eq(

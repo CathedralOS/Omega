@@ -256,7 +256,7 @@ public machine decode_prelude_and_proof_scope(
         true -> decode_scalar_applications(bytes, folded.next, identity_count, param_types_scratch),
         false -> |pre_wire|::failed_scalar_applications(folded.status, offset)
     };
-    match applications.status != |codec|::CODEC_OK {
+    transition applications.status != |codec|::CODEC_OK {
         true -> |pre_wire|::failed_prelude_and_proof_scope(applications.status, offset),
         false ->
             PreludeAndProofScopeResult {

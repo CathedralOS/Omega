@@ -42,9 +42,7 @@ public machine depth(
             true -> order.open_units,
             _ -> 0
         };
-        transition {
-            _ -> scan(ledger, buy, price, slot + 1, |book|::add(total, units))
-        }
+        scan(ledger, buy, price, slot + 1, |book|::add(total, units))
     }
 }
 

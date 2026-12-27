@@ -32,14 +32,15 @@ public machine join_handle_state(
     first_byte: u8,
     byte: u8
 ) -> u8 {
-    match first_byte > HANDLE_UNKNOWN || byte > HANDLE_UNKNOWN {
+    let outcome: u8 = match first_byte > HANDLE_UNKNOWN || byte > HANDLE_UNKNOWN {
         true -> HANDLE_UNKNOWN,
         _ ->
             match first_byte == byte {
                 true -> first_byte,
                 _ -> HANDLE_UNKNOWN
             }
-    }
+    };
+    outcome
 }
 
 // Sorted two-pointer merge of two handle maps (absent entries default to
@@ -54,8 +55,9 @@ machine join_handles_loop(
 ) -> u64
     requires li <= left.length && ri <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by out.length - written {
-    transition li < left.length || ri < right.length {
+    terminates by out.length - written
+{
+    let outcome: u64 = match li < left.length || ri < right.length {
         true -> {
             match written < out.length {
                 true -> {
@@ -117,7 +119,8 @@ machine join_handles_loop(
             }
         },
         _ -> written
-    }
+    };
+    outcome
 }
 
 public machine join_handle_maps(
@@ -125,7 +128,8 @@ public machine join_handle_maps(
     right: @[HandleEntry],
     out: @mutable [HandleEntry]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     join_handles_loop(left, right, 0u64, 0u64, out, 0u64)
 }
 
@@ -140,8 +144,9 @@ machine join_bits_clear_loop(
 ) -> u64
     requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64 && li <= left.length && ri <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by left.length - li + (right.length - ri) {
-    transition li < left.length && ri < right.length {
+    terminates by left.length - li + (right.length - ri)
+{
+    let outcome: u64 = match li < left.length && ri < right.length {
         true -> {
             let left_bound: BitClearEntry = left[li];
             let range_value: BitClearEntry = right[ri];
@@ -165,7 +170,8 @@ machine join_bits_clear_loop(
             }
         },
         _ -> written
-    }
+    };
+    outcome
 }
 
 public machine join_bits_clear_maps(
@@ -174,8 +180,9 @@ public machine join_bits_clear_maps(
     out: @mutable [BitClearEntry]
 ) -> u64
     requires left.length <= 4611686018427387903u64 && right.length <= 4611686018427387903u64
-    ensures result <= out.length {
-    match left.length == 0u64 || right.length == 0u64 {
+    ensures result <= out.length
+{
+    transition left.length == 0u64 || right.length == 0u64 {
         true -> 0u64,
         false -> join_bits_clear_loop(left, right, 0u64, 0u64, out, 0u64)
     }
@@ -203,8 +210,9 @@ machine u32_seen_earlier_boundary_id(
     scan: u64
 ) -> bool8
     requires limit <= rows.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
+    terminates by limit - scan
+{
+    let outcome: bool8 = match scan < limit {
         true -> {
             match rows[scan].boundary_id == target {
                 true -> true,
@@ -212,7 +220,8 @@ machine u32_seen_earlier_boundary_id(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine u32_seen_earlier_identity(
@@ -222,8 +231,9 @@ machine u32_seen_earlier_identity(
     scan: u64
 ) -> bool8
     requires limit <= rows.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
+    terminates by limit - scan
+{
+    let outcome: bool8 = match scan < limit {
         true -> {
             match rows[scan].identity_index == target {
                 true -> true,
@@ -231,7 +241,8 @@ machine u32_seen_earlier_identity(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine check_boundaries_loop(
@@ -239,8 +250,9 @@ machine check_boundaries_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         true -> {
             let row: BoundaryDeclRow = rows[index];
             let valid: bool8 = row.boundary_id != 0u32 && row.identity_index != 0u32 && !u32_seen_earlier_boundary_id(rows, row.boundary_id, index, 0u64)
@@ -251,7 +263,8 @@ machine check_boundaries_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine u32_in_prefix(
@@ -261,8 +274,9 @@ machine u32_in_prefix(
     scan: u64
 ) -> bool8
     requires limit <= values.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
+    terminates by limit - scan
+{
+    let outcome: bool8 = match scan < limit {
         true -> {
             match values[scan] == target {
                 true -> true,
@@ -270,7 +284,8 @@ machine u32_in_prefix(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // An empty identity outranks a duplicate, even when the duplicate comes first.
@@ -280,8 +295,9 @@ machine check_mechanisms(
     duplicate: bool8
 ) -> u32
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: u32 = match index < values.length {
         true ->
             match values[index] == 0u32 {
                 true -> CTX_DUP_OR_EMPTY_BOUNDARY,
@@ -292,7 +308,8 @@ machine check_mechanisms(
                 true -> CTX_DUP_MECHANISM,
                 false -> CTX_OK
             }
-    }
+    };
+    outcome
 }
 
 machine check_bindings_loop(
@@ -301,8 +318,9 @@ machine check_bindings_loop(
     index: u64
 ) -> u32
     requires index <= native_binding_boundaries.length
-    terminates by native_binding_boundaries.length - index {
-    transition index < native_binding_boundaries.length {
+    terminates by native_binding_boundaries.length - index
+{
+    let outcome: u32 = match index < native_binding_boundaries.length {
         true -> {
             let right: u32 = native_binding_boundaries[index];
             match right == 0u32 || !u32_in_prefix(mechanism_boundaries, right, mechanism_boundaries.length, 0u64) {
@@ -316,7 +334,8 @@ machine check_bindings_loop(
             }
         },
         false -> CTX_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors ReviewContext::new table uniqueness and native-binding admission
@@ -326,7 +345,7 @@ public machine validate_review_context_tables(
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32]
 ) -> u32 {
-    match check_boundaries_loop(boundaries, 0u64) {
+    let outcome: u32 = match check_boundaries_loop(boundaries, 0u64) {
         false -> CTX_DUP_OR_EMPTY_BOUNDARY,
         true -> {
             let status: u32 = check_mechanisms(mechanism_boundaries, 0u64, false);
@@ -335,7 +354,8 @@ public machine validate_review_context_tables(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -388,19 +408,22 @@ public machine is_admitted_interrupt_mechanism(
     boundary_id: u64,
     operation: u8
 ) -> bool8
-    reaches none {
-    match boundary_id == 0u64 || operation > |arch|::STATIC_INT_ARRIVAL_FRAME || !mechanisms_valid_and_strictly_sorted(mechanisms, 0u64) {
+    reaches none
+{
+    let outcome: bool8 = match boundary_id == 0u64 || operation > |arch|::STATIC_INT_ARRIVAL_FRAME || !mechanisms_valid_and_strictly_sorted(mechanisms, 0u64) {
         true -> false,
         false -> search_mechanism(mechanisms, 0u64, mechanisms.length, boundary_id, operation)
-    }
+    };
+    outcome
 
     machine mechanisms_valid_and_strictly_sorted(
         rows: @[|si|::ExecutionPair],
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let row: |si|::ExecutionPair = rows[index];
@@ -413,7 +436,8 @@ public machine is_admitted_interrupt_mechanism(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine search_mechanism(
@@ -424,8 +448,9 @@ public machine is_admitted_interrupt_mechanism(
         target_operation: u8
     ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let mid: u64 = low_index + (high_index - low_index) / 2u64;
@@ -449,7 +474,8 @@ public machine is_admitted_interrupt_mechanism(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -459,7 +485,8 @@ public machine is_admitted_interrupt_mechanism(
 public machine is_serial_compiler_builtin(
     builtin_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     builtin_kind == BUILTIN_ACCESS_LIFECYCLE || builtin_kind == BUILTIN_ACCESSOR_SCALAR_ACCESS || builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32
         || builtin_kind == BUILTIN_PROGRAM_IMAGE_RETAINED_SUFFIX_START || builtin_kind == BUILTIN_HOSTED_WRITE_BYTE_I32 || builtin_kind == BUILTIN_WASM_MEMORY_GROW
         || builtin_kind == BUILTIN_NEAREST_IEEE_FLOAT_ARITHMETIC || builtin_kind == BUILTIN_ALPHA_CONSOLE_READ_BYTE || builtin_kind == BUILTIN_ALPHA_CONSOLE_WRITE_BYTE
@@ -472,8 +499,9 @@ public machine admit_compiler_builtin_synchronization(
     request: BuiltinSyncAdmissionRequest,
     interrupt_mechanisms: @[|si|::ExecutionPair]
 ) -> bool8
-    reaches none {
-    match request.engine != ENGINE_NATIVE && request.engine != ENGINE_PSI {
+    reaches none
+{
+    let outcome: bool8 = match request.engine != ENGINE_NATIVE && request.engine != ENGINE_PSI {
         true -> false,
         false ->
             match is_serial_compiler_builtin(request.builtin_kind) {
@@ -504,7 +532,8 @@ public machine admit_compiler_builtin_synchronization(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `admit_providers.rs::settlement_allows_qualified_result`: only
@@ -514,7 +543,8 @@ public machine settlement_allows_qualified_result(
     realization_kind: u8,
     interrupt_operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     realization_kind == REALIZATION_CHECKED_COMPONENT || (realization_kind == REALIZATION_STATIC_INTERRUPT_BUILTIN && interrupt_operation == |arch|::STATIC_INT_CONTEXT)
 }
 

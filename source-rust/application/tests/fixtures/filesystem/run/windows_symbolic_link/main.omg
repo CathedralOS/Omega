@@ -12,14 +12,14 @@ public machine main()
         "link-directory" as + |paths|::Path,
         |win|::SymlinkTarget::Directory
     );
-    transition {
+    match {
         file == 0 && directory == 0 -> {
             let duplicate: i32 = blocks? |win|::WindowsFilesystemHost::symlink(
                 "different" as + |paths|::Path,
                 "link-file" as + |paths|::Path,
                 |win|::SymlinkTarget::File
             );
-            transition duplicate == -183 || duplicate == -80 {
+            match duplicate == -183 || duplicate == -80 {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -30,5 +30,5 @@ public machine main()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

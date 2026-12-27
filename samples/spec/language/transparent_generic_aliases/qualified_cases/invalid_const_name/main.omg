@@ -22,10 +22,10 @@ machine main()
     };
     let explicit: |choices|::Choice<u64> = PICKED;
     let alias_again: |choices|::Chosen<u64> = explicit;
-    transition inspect(alias_again) == 42u64 && inspect(EMPTY) == 17u64 && carried == 42u64 {
+    match inspect(alias_again) == 42u64 && inspect(EMPTY) == 17u64 && carried == 42u64 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

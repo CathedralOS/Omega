@@ -16,8 +16,8 @@ machine layer_14(flag: bool8) -> bool8 { transition flag { true -> layer_13(!fla
 machine layer_15(flag: bool8) -> bool8 { transition flag { true -> layer_14(!flag), _ -> layer_14(flag) } }
 machine layer_16(flag: bool8) -> bool8 { transition flag { true -> layer_15(!flag), _ -> layer_15(flag) } }
 machine main() crashes? Trap {
-    transition layer_16(false) {
+    match layer_16(false) {
         true -> { crash Trap; },
         _ -> {}
-    }
+    };
 }

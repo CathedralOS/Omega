@@ -18,7 +18,7 @@ machine release_if_failed(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    let selected_outcome: bool8 = match outcome {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |bytes_mod|::buffer_close(move kept);
             false
@@ -27,7 +27,8 @@ machine release_if_failed(
             |bytes_mod|::buffer_close(move kept);
             true
         }
-    }
+    };
+    selected_outcome
 }
 
 machine escape_delta_literal(
@@ -53,37 +54,90 @@ machine escape_delta_literal(
         crashes? Abort {
         transition byte_index >= raw.length {
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move output },
-            false -> {
-                let current_byte: u8 = raw[byte_index];
-                match current_byte {
-                    92u8 ->
-                        match |bytes_mod|::buffer_push_slice(move output, "\\\\") {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
-                        },
-                    34u8 ->
-                        match |bytes_mod|::buffer_push_slice(move output, "\\\"") {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
-                        },
-                    9u8 ->
-                        match |bytes_mod|::buffer_push_slice(move output, "\\t") {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
-                        },
-                    10u8 ->
-                        match |bytes_mod|::buffer_push_slice(move output, "\\n") {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
-                        },
-                    _ ->
-                        match |bytes_mod|::buffer_push_byte(move output, current_byte) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
-                        }
-                }
-            }
+            false -> step_advance(raw, byte_index, move output)
         }
+
+        machine step_advance(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length {
+                let current_byte: u8 = raw[byte_index];
+                transition current_byte {
+                    92u8 ->
+                        step_step_2(raw, byte_index, move output),
+                    34u8 ->
+                        step_step_3(raw, byte_index, move output),
+                    9u8 ->
+                        step_step_4(raw, byte_index, move output),
+                    10u8 ->
+                        step_step_5(raw, byte_index, move output),
+                    _ ->
+                        step_step_6(raw, byte_index, move output, current_byte)
+                }
+
+                machine step_step_2(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, "\\\\");
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
+                        } }
+
+                machine step_step_3(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, "\\\"");
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
+                        } }
+
+                machine step_step_4(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, "\\t");
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
+                        } }
+
+                machine step_step_5(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, "\\n");
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
+                        } }
+
+                machine step_step_6(raw: @[u8], byte_index: u64, output: |bytes_mod|::ByteBuffer, current_byte: u8) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_index <= raw.length
+        terminates by raw.length - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < raw.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_byte(move output, current_byte);
+            transition selected_branch {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(raw, byte_index + 1u64, move next_out)
+                        } }
+            }
     }
 }
 
@@ -109,11 +163,20 @@ machine build_byte_range_256(
         transition byte_value >= 256u64 {
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move output },
             false ->
-                match |bytes_mod|::buffer_push_byte(move output, byte_value as u8) {
+                step_advance(byte_value, move output)
+        }
+
+        machine step_advance(byte_value: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires byte_value <= 256u64
+        terminates by 256u64 - byte_value
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_value < 256u64 { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_byte(move output, byte_value as u8);
+            transition selected_branch {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(byte_value + 1u64, move next_out)
-                }
-        }
+                } }
     }
 }
 
@@ -183,7 +246,7 @@ machine compile_delta_source(
     crashes? Abort {
     mutable active_out: |bytes_mod|::ByteBuffer = move gamma_out;
     |bytes_mod|::buffer_clear(@mutable active_out);
-    transition |bytes_mod|::buffer_open(source.length +| support.length +| 64u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(source.length +| support.length +| 64u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move active_out },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as req_init } ->
             match |process_mod|::delta_request(source, support, profile, move req_init) {
@@ -221,7 +284,8 @@ machine compile_delta_source(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_word_spelling_controls(
@@ -244,7 +308,7 @@ machine run_word_spelling_controls(
     let group_4: @[u8] = "a\tbCdef";
     let group_5: @[u8] = "end";
     let groups: [@[u8]; 6] = [group_0, group_1, group_2, group_3, group_4, group_5];
-    transition |bytes_mod|::buffer_open(512u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(512u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as dec_init } ->
             match concat_groups(@groups[..], 0u64, move dec_init) {
@@ -270,7 +334,8 @@ machine run_word_spelling_controls(
                     res
                 }
             }
-    }
+    };
+    outcome
 
     machine concat_groups(
         groups: @[@[u8]],
@@ -285,11 +350,20 @@ machine run_word_spelling_controls(
         transition group_index >= groups.length {
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move output },
             false ->
-                match |bytes_mod|::buffer_push_slice(move output, groups[group_index]) {
+                concat_groups_advance(groups, group_index, move output)
+        }
+
+        machine concat_groups_advance(groups: @[@[u8]], group_index: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires group_index <= groups.length
+        terminates by groups.length - group_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires group_index < groups.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, groups[group_index]);
+            transition selected_branch {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> concat_groups(groups, group_index + 1u64, move next_out)
-                }
-        }
+                } }
     }
 
     machine compile_and_check_spellings(
@@ -307,7 +381,7 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(512u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(512u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as esc_init } ->
                 match escape_delta_literal(decoded, move esc_init) {
@@ -385,7 +459,8 @@ machine run_word_spelling_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_concat_source(
@@ -395,14 +470,15 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move output, "(def main ((in Bytes)) Bytes (bytes_concat \"") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move output, "(def main ((in Bytes)) Bytes (bytes_concat \"") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as p1 } ->
                 match |bytes_mod|::buffer_push_slice(move p1, escaped) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as p2 } -> |bytes_mod|::buffer_push_slice(move p2, "\" in))")
                 }
-        }
+        };
+        outcome
     }
 
     machine check_all_spellings(
@@ -417,7 +493,16 @@ machine run_word_spelling_controls(
         crashes? Abort {
         transition group_index >= groups.length {
             true -> true,
-            false -> {
+            false -> check_all_spellings_advance(lowered, groups, group_index)
+        }
+
+        machine check_all_spellings_advance(lowered: @[u8], groups: @[@[u8]], group_index: u64) -> bool8
+        requires group_index <= groups.length
+        terminates by groups.length - group_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires group_index < groups.length {
                 let group: @[u8] = groups[group_index];
                 let ok_one: bool8 = match |bytes_mod|::buffer_open(64u64) {
                     |bytes_mod|::BufferOpenOutcome::Failed -> false,
@@ -439,12 +524,11 @@ machine run_word_spelling_controls(
                             }
                         }
                 };
-                match ok_one {
+                transition ok_one {
                     false -> false,
                     true -> check_all_spellings(lowered, groups, group_index + 1u64)
                 }
             }
-        }
     }
 
     machine build_expected_call(
@@ -455,7 +539,7 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move output, "($dw ") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move output, "($dw ") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as p1 } ->
                 match group_index == 0u64 || group_index == 1u64 || group_index == 5u64 {
@@ -470,7 +554,8 @@ machine run_word_spelling_controls(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as p2 } -> finish_expected_call(group, move p2)
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_expected_call(
             group: @[u8],
@@ -479,14 +564,15 @@ machine run_word_spelling_controls(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_push_byte(move buffer, 32u8) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_byte(move buffer, 32u8) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as p3 } ->
                     match |bytes_mod|::buffer_push_u64_decimal(move p3, group.length) {
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as p4 } -> |bytes_mod|::buffer_push_byte(move p4, 41u8)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -497,14 +583,15 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_byte(move output, 39u8) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_byte(move output, 39u8) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as opened } ->
                 match push_rev_step(group, group.length, move opened) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as body } -> |bytes_mod|::buffer_push_byte(move body, 39u8)
                 }
-        }
+        };
+        outcome
 
         machine push_rev_step(
             group: @[u8],
@@ -518,22 +605,50 @@ machine run_word_spelling_controls(
             crashes? Abort {
             transition remaining == 0u64 {
                 true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move output },
-                false -> {
-                    let ch: u8 = group[remaining - 1u64];
-                    match ch == 10u8 {
-                        true ->
-                            match |bytes_mod|::buffer_push_slice(move output, "\\n") {
-                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> push_rev_step(group, remaining - 1u64, move next_out)
-                            },
-                        false ->
-                            match |bytes_mod|::buffer_push_byte(move output, ch) {
-                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
-                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> push_rev_step(group, remaining - 1u64, move next_out)
-                            }
-                    }
-                }
+                false -> push_rev_step_advance(group, remaining, move output)
             }
+
+            machine push_rev_step_advance(group: @[u8], remaining: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+            requires remaining <= group.length
+            terminates by remaining
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires remaining > 0u64 {
+                    let ch: u8 = group[remaining - 1u64];
+                    transition ch == 10u8 {
+                        true ->
+                            push_rev_step_2(group, remaining, move output, ch),
+                        false ->
+                            push_rev_step_3(group, remaining, move output, ch)
+                    }
+
+                    machine push_rev_step_2(group: @[u8], remaining: u64, output: |bytes_mod|::ByteBuffer, ch: u8) -> |bytes_mod|::BufferGrowOutcome
+            requires remaining <= group.length
+            terminates by remaining
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires remaining > 0u64
+                        requires ch == 10u8 { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, "\\n");
+                        transition selected_branch {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> push_rev_step(group, remaining - 1u64, move next_out)
+                            } }
+
+                    machine push_rev_step_3(group: @[u8], remaining: u64, output: |bytes_mod|::ByteBuffer, ch: u8) -> |bytes_mod|::BufferGrowOutcome
+            requires remaining <= group.length
+            terminates by remaining
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires remaining > 0u64
+                        requires ch != 10u8 { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_byte(move output, ch);
+                        transition selected_branch {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> push_rev_step(group, remaining - 1u64, move next_out)
+                            } }
+                }
         }
     }
 
@@ -564,7 +679,7 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as elf_init } ->
                 match blocks? |process_mod|::build_gamma_artifact(output_dir, gamma_exe, lowered, "mixed-word-spellings", host_kind, move elf_init) {
@@ -581,7 +696,8 @@ machine run_word_spelling_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_spelling_payload(
@@ -593,7 +709,7 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match make_binary_path(output_dir, "mixed-word-spellings", move path_init) {
@@ -650,7 +766,8 @@ machine run_word_spelling_controls(
                         verified
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine format_spellings_json(
@@ -661,7 +778,7 @@ machine run_word_spelling_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move json_out, "{\n") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move json_out, "{\n") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as j1 } ->
                 match |json_mod|::append_json_u64_field(move j1, 3u64, "decoded_bytes", decoded_bytes, true) {
@@ -676,7 +793,8 @@ machine run_word_spelling_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -696,7 +814,7 @@ machine run_rope_controls(
     crashes? Trap
     crashes? Abort {
     let source: @[u8] = "(def main ((in Bytes)) Bytes\n  (let left Bytes (bytes_concat (bytes_empty) in)\n    (let right Bytes (bytes_concat in (bytes_empty))\n      (let both Bytes (bytes_concat left (bytes_concat \"!\" right))\n        (if (bytes_length in)\n          (bytes_concat both (bytes_concat\n            (bytes_single (bytes_get both (- (bytes_length in) 1)))\n            (bytes_single (bytes_get both (+ (bytes_length in) 1)))))\n          both)))))";
-    transition |bytes_mod|::buffer_open(65536u64) {
+    let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> false,
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as low_init } ->
             match blocks? compile_delta_source(packed_compiler, packed_support, source, 2u32, move low_init) {
@@ -713,7 +831,8 @@ machine run_rope_controls(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine build_and_verify_rope(
         repo_root: @[u8],
@@ -733,7 +852,7 @@ machine run_rope_controls(
         let low_len: u64 = |bytes_mod|::min_u64(low_buf.length, low_raw.length);
         let lowered: @[u8] = @low_raw[0..low_len];
         let limit_outcome: |bytes_mod|::ParseU64Outcome = blocks? |wide_mod|::deployment_input_limit(repo_root);
-        transition limit_outcome {
+        let outcome: bool8 = match limit_outcome {
             |bytes_mod|::ParseU64Outcome::Invalid -> false,
             |bytes_mod|::ParseU64Outcome::Ok { value as limit_val } ->
                 match |bytes_mod|::buffer_open(lowered.length +| 1024u64) {
@@ -756,7 +875,8 @@ machine run_rope_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_rope_executables(
@@ -771,7 +891,7 @@ machine run_rope_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as e1_init } -> {
                 let b1: bool8 = release_if_failed(blocks? |process_mod|::build_gamma_artifact(output_dir, gamma_exe, lowered, "rope", host_kind, move e1_init));
@@ -792,7 +912,8 @@ machine run_rope_controls(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_and_test_rope_tape(
@@ -808,7 +929,7 @@ machine run_rope_controls(
         crashes? Abort {
         let no_args: [@[u8]; 0] = [];
         let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(alpha_producer, @no_args[..], lowered, 0u64);
-        transition res.ok && !res.timed_out && res.exit_code == 0u32 && res.stdout.length > 0u64 {
+        let outcome: bool8 = match res.ok && !res.timed_out && res.exit_code == 0u32 && res.stdout.length > 0u64 {
             false -> {
                 |process_mod|::release_process_result(move res);
                 false
@@ -833,7 +954,8 @@ machine run_rope_controls(
                 |bytes_mod|::buffer_close(move tape_buf);
                 passed
             }
-        }
+        };
+        outcome
     }
 
     machine test_all_rope_payloads(
@@ -845,7 +967,7 @@ machine run_rope_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p1_init } ->
                 match make_binary_path(output_dir, "rope", move p1_init) {
@@ -877,7 +999,8 @@ machine run_rope_controls(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine test_rope_matrix(
@@ -914,7 +1037,7 @@ machine run_rope_controls(
                 }
         };
         let mixed: [u8; 9] = [0u8, 255u8, 128u8, 0u8, 127u8, 254u8, 0u8, 128u8, 1u8];
-        match ok_256 {
+        transition ok_256 {
             false -> false,
             true -> blocks? check_mixed_prefixes(native_exe, wide_exe, tape, @mixed[..], 0u64)
         }
@@ -932,14 +1055,24 @@ machine run_rope_controls(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition blocks? check_one_rope_payload(native_exe, wide_exe, tape, @mixed[0..prefix_length]) {
+            let selected_branch: bool8 = blocks? check_one_rope_payload(native_exe, wide_exe, tape, @mixed[0..prefix_length]);
+            transition selected_branch {
                 false -> false,
                 true ->
-                    match prefix_length < mixed.length {
+                    blocks? check_mixed_prefixes_advance(native_exe, wide_exe, tape, mixed, prefix_length, selected_branch)
+            }
+
+            machine check_mixed_prefixes_advance(native_exe: @[u8], wide_exe: @[u8], tape: @[u8], mixed: @[u8], prefix_length: u64, selected_branch: bool8) -> bool8
+            requires prefix_length <= mixed.length
+            terminates?
+            blocks?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires selected_branch { transition prefix_length < mixed.length {
                         false -> true,
                         true -> blocks? check_mixed_prefixes(native_exe, wide_exe, tape, mixed, prefix_length + 1u64)
-                    }
-            }
+                    } }
         }
     }
 
@@ -955,7 +1088,7 @@ machine run_rope_controls(
         crashes? Trap
         crashes? Abort {
         let cap: u64 = (payload.length *| 2u64) +| 4u64;
-        transition |bytes_mod|::buffer_open(cap) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(cap) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as e0 } ->
                 match |bytes_mod|::buffer_push_slice(move e0, payload) {
@@ -998,7 +1131,8 @@ machine run_rope_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine verify_rope_buf(
             native_exe: @[u8],
@@ -1050,7 +1184,7 @@ machine run_rope_controls(
             "(def main ((in Bytes)) Bytes (bytes_single (bytes_get in (bytes_length in))))",
             host_kind
         );
-        match ok_end {
+        transition ok_end {
             false -> false,
             true ->
                 blocks? check_one_trap(
@@ -1078,7 +1212,7 @@ machine run_rope_controls(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_open(65536u64) {
+            let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                 |bytes_mod|::BufferOpenOutcome::Failed -> false,
                 |bytes_mod|::BufferOpenOutcome::Ok { buffer as low_init } ->
                     match blocks? compile_delta_source(packed_compiler, packed_support, source, 2u32, move low_init) {
@@ -1134,7 +1268,8 @@ machine run_rope_controls(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1159,7 +1294,7 @@ public machine run_full_controls(
     mutable active_json: |bytes_mod|::ByteBuffer = move controls_json_out;
     |bytes_mod|::buffer_clear(@mutable active_json);
     let lengths: [u64; 9] = [0u64, 1u64, 2u64, 7u64, 8u64, 14u64, 15u64, 255u64, 4097u64];
-    transition |bytes_mod|::buffer_open(4096u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move active_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as arr_init } ->
             match |bytes_mod|::buffer_push_slice(move arr_init, "[\n") {
@@ -1210,7 +1345,8 @@ public machine run_full_controls(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_length_loop(
         output_dir: @[u8],
@@ -1232,10 +1368,20 @@ public machine run_full_controls(
         crashes? Abort {
         transition length_index >= lengths.length {
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move cases_json },
-            false -> {
+            false -> blocks? run_length_loop_advance(output_dir, gamma_exe, original_compiler, packed_compiler, stock_support, packed_support, lengths, length_index, host_kind, move cases_json)
+        }
+
+        machine run_length_loop_advance(output_dir: @[u8], gamma_exe: @[u8], original_compiler: @[u8], packed_compiler: @[u8], stock_support: @[u8], packed_support: @[u8], lengths: @[u64], length_index: u64, host_kind: u8, cases_json: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        requires length_index <= lengths.length
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires length_index < lengths.length {
                 let target_length: u64 = lengths[length_index];
                 let has_next: bool8 = length_index + 1u64 < lengths.length;
-                match blocks? run_one_length_case(
+                let selected_branch: |bytes_mod|::BufferGrowOutcome = blocks? run_one_length_case(
                         output_dir,
                         gamma_exe,
                         original_compiler,
@@ -1246,7 +1392,8 @@ public machine run_full_controls(
                         has_next,
                         host_kind,
                         move cases_json
-                    ) {
+                    );
+                transition selected_branch {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_json } ->
                         blocks? run_length_loop(
@@ -1263,7 +1410,6 @@ public machine run_full_controls(
                         )
                 }
             }
-        }
     }
 
     machine run_one_length_case(
@@ -1283,7 +1429,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(target_length +| 64u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(target_length +| 64u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move cases_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as dec_init } ->
                 match build_repeating_literal(target_length, move dec_init) {
@@ -1311,7 +1457,8 @@ public machine run_full_controls(
                         res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_repeating_literal(
@@ -1337,18 +1484,36 @@ public machine run_full_controls(
             crashes? Abort {
             transition byte_index >= target_length {
                 true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move output },
-                false -> {
+                false -> step_advance(pattern, byte_index, target_length, move output)
+            }
+
+            machine step_advance(pattern: @[u8], byte_index: u64, target_length: u64, output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+            requires byte_index <= target_length
+            terminates by target_length - byte_index
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires byte_index < target_length {
                     let pattern_index: u64 = byte_index % 7u64;
-                    match pattern_index < pattern.length {
+                    transition pattern_index < pattern.length {
                         false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output },
                         true ->
-                            match |bytes_mod|::buffer_push_byte(move output, pattern[pattern_index]) {
+                            step_step_2(pattern, byte_index, target_length, move output, pattern_index)
+                    }
+
+                    machine step_step_2(pattern: @[u8], byte_index: u64, target_length: u64, output: |bytes_mod|::ByteBuffer, pattern_index: u64) -> |bytes_mod|::BufferGrowOutcome
+            requires byte_index <= target_length
+            terminates by target_length - byte_index
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires byte_index < target_length
+                        requires pattern_index < pattern.length { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_byte(move output, pattern[pattern_index]);
+                        transition selected_branch {
                                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_out } -> step(pattern, byte_index + 1u64, target_length, move next_out)
-                            }
-                    }
+                            } }
                 }
-            }
         }
     }
 
@@ -1370,7 +1535,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open((target_length *| 2u64) +| 128u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open((target_length *| 2u64) +| 128u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move cases_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as esc_init } ->
                 match escape_delta_literal(decoded, move esc_init) {
@@ -1419,7 +1584,8 @@ public machine run_full_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine make_lit_source(
@@ -1429,14 +1595,15 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move output, "(def main ((in Bytes)) Bytes (bytes_concat \"") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move output, "(def main ((in Bytes)) Bytes (bytes_concat \"") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as p1 } ->
                 match |bytes_mod|::buffer_push_slice(move p1, escaped) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as p2 } -> |bytes_mod|::buffer_push_slice(move p2, "\" in))")
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_pair_and_append(
@@ -1516,7 +1683,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as low_init } ->
                 match blocks? compile_delta_source(compiler, support, source, 2u32, move low_init) {
@@ -1542,7 +1709,8 @@ public machine run_full_controls(
                         built
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_and_verify_role_bin(
@@ -1560,7 +1728,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(64u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(64u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |bytes_mod|::buffer_push_slice(move name_init, name_prefix) {
@@ -1598,7 +1766,8 @@ public machine run_full_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine test_role_binary(
@@ -1611,7 +1780,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match make_binary_path(output_dir, art_name, move p_init) {
@@ -1666,7 +1835,8 @@ public machine run_full_controls(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_case_json(
@@ -1681,7 +1851,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move buffer, "      {\n") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, "      {\n") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as b1 } ->
                 match |json_mod|::append_json_u64_field(move b1, 4u64, "bytes", bytes_count, true) {
@@ -1712,7 +1882,8 @@ public machine run_full_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_remaining_controls(
@@ -1789,7 +1960,7 @@ public machine run_full_controls(
             false -> false,
             true -> blocks? compile_lookup_role(output_dir, gamma_exe, packed_compiler, packed_support, "packed-lookup", source, content, host_kind)
         };
-        match ok_packed {
+        transition ok_packed {
             false -> false,
             true -> blocks? run_alpha_lookup_check(repo_root, output_dir, gamma_exe, content, host_kind, lookup_hex_out)
         }
@@ -1810,7 +1981,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as low_init } ->
                 match blocks? compile_delta_source(compiler, support, source, 2u32, move low_init) {
@@ -1857,7 +2028,8 @@ public machine run_full_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine test_lookup_indices(
@@ -1873,20 +2045,40 @@ public machine run_full_controls(
         crashes? Abort {
         transition byte_index <= 255u64 {
             false -> false,
-            true -> {
+            true -> blocks? test_lookup_indices_advance(exe, content, byte_index)
+        }
+
+        machine test_lookup_indices_advance(exe: @[u8], content: @[u8], byte_index: u64) -> bool8
+        requires byte_index <= content.length
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires byte_index <= 255u64 {
                 let stdin_b: [u8; 1] = [byte_index as u8];
-                match byte_index >= content.length {
+                transition byte_index >= content.length {
                     true -> blocks? execute_expect(exe, @stdin_b[..], 249u32, ""),
-                    false -> {
+                    false -> blocks? test_lookup_indices_step_2(exe, content, byte_index, stdin_b)
+                }
+
+                machine test_lookup_indices_step_2(exe: @[u8], content: @[u8], byte_index: u64, stdin_b: [u8; 1]) -> bool8
+        requires byte_index <= content.length
+        terminates?
+        blocks?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires byte_index <= 255u64
+                    requires byte_index < content.length {
                         let exp_b: [u8; 1] = [content[byte_index]];
-                        match blocks? execute_expect(exe, @stdin_b[..], 0u32, @exp_b[..]) {
+                        let selected_branch: bool8 = blocks? execute_expect(exe, @stdin_b[..], 0u32, @exp_b[..]);
+                        transition selected_branch {
                             false -> false,
                             true -> blocks? test_lookup_indices(exe, content, byte_index + 1u64)
                         }
                     }
-                }
             }
-        }
     }
 
     machine run_alpha_lookup_check(
@@ -1902,7 +2094,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as asrc_init } ->
                 match blocks? |process_mod|::gamma_backend_source(repo_root, "alpha", move asrc_init) {
@@ -1932,7 +2124,8 @@ public machine run_full_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_lookup_tape_and_test(
@@ -1947,7 +2140,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match make_binary_path(output_dir, "gamma-to-alpha", move p_init) {
@@ -2033,7 +2226,8 @@ public machine run_full_controls(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_lookup(
@@ -2048,7 +2242,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as t_init } ->
                 match make_binary_path(output_dir, "lookup.tape", move t_init) {
@@ -2070,7 +2264,8 @@ public machine run_full_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine check_alpha_indices(
             repo_root: @[u8],
@@ -2088,11 +2283,32 @@ public machine run_full_controls(
             crashes? Abort {
             transition slot_index >= sample_indices.length {
                 true -> true,
-                false -> {
+                false -> blocks? check_alpha_indices_advance(repo_root, host_kind, tape, content, sample_indices, slot_index)
+            }
+
+            machine check_alpha_indices_advance(repo_root: @[u8], host_kind: u8, tape: @[u8], content: @[u8], sample_indices: @[u64], slot_index: u64) -> bool8
+            requires slot_index <= sample_indices.length
+            terminates?
+            blocks?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires slot_index < sample_indices.length {
                     let target_idx: u64 = sample_indices[slot_index];
-                    match target_idx <= 255u64 {
+                    transition target_idx <= 255u64 {
                         false -> false,
-                        true -> {
+                        true -> blocks? check_alpha_indices_step_2(repo_root, host_kind, tape, content, sample_indices, slot_index, target_idx)
+                    }
+
+                    machine check_alpha_indices_step_2(repo_root: @[u8], host_kind: u8, tape: @[u8], content: @[u8], sample_indices: @[u64], slot_index: u64, target_idx: u64) -> bool8
+            requires slot_index <= sample_indices.length
+            terminates?
+            blocks?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires slot_index < sample_indices.length
+                        requires target_idx <= 255u64 {
                             let stdin_b: [u8; 1] = [target_idx as u8];
                             let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape, @stdin_b[..], 30000u64);
                             let raw: @[u8] = |pages|::as_slice::<u8>(@result.stdout.run);
@@ -2112,14 +2328,12 @@ public machine run_full_controls(
                                 }
                             );
                             |process_mod|::release_process_result(move result);
-                            match ok_one {
+                            transition ok_one {
                                 false -> false,
                                 true -> blocks? check_alpha_indices(repo_root, host_kind, tape, content, sample_indices, slot_index + 1u64)
                             }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -2135,7 +2349,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition stock_support.length >= tail_size {
+        let outcome: bool8 = match stock_support.length >= tail_size {
             false -> false,
             true -> {
                 let before_tail: u64 = stock_support.length - tail_size;
@@ -2149,7 +2363,8 @@ public machine run_full_controls(
                     true -> blocks? check_altered_support_refusal(packed_compiler, packed_support, before_tail)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_p1_equal(
@@ -2163,7 +2378,7 @@ public machine run_full_controls(
         crashes? Trap
         crashes? Abort {
         let source_bytes: @[u8] = "(def main ((in Bytes)) Bytes \"unchanged\")";
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match blocks? compile_delta_source(original_compiler, p1_support, source_bytes, 1u32, move s_init) {
@@ -2195,7 +2410,8 @@ public machine run_full_controls(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_malformed_escape_refusal(
@@ -2213,7 +2429,7 @@ public machine run_full_controls(
             |bytes_mod|::FindOutcome::Missing -> 0u64
         };
         let expected: [u8; 40] = |wide_mod|::encode_dcout_frame(1u8, 1u8, 4u32, quote_pos, 0u64, 0u64);
-        match |bytes_mod|::buffer_open(bad_src.length +| packed_support.length +| 64u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(bad_src.length +| packed_support.length +| 64u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as r_init } ->
                 match |process_mod|::delta_request(bad_src, packed_support, 2u32, move r_init) {
@@ -2229,7 +2445,8 @@ public machine run_full_controls(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_altered_support_refusal(
@@ -2243,7 +2460,7 @@ public machine run_full_controls(
         crashes? Trap
         crashes? Abort {
         let bad_src: @[u8] = "(def main ((in Bytes)) Bytes \"bad\\q\")";
-        transition packed_support.length == 0u64 {
+        let outcome: bool8 = match packed_support.length == 0u64 {
             true -> false,
             false ->
                 match |bytes_mod|::buffer_open(packed_support.length +| 16u64) {
@@ -2288,7 +2505,8 @@ public machine run_full_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_rope_and_spellings_json(
@@ -2307,7 +2525,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move controls_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as ap_init } ->
                 match make_binary_path(output_dir, "gamma-to-alpha", move ap_init) {
@@ -2368,7 +2586,8 @@ public machine run_full_controls(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_controls_object(
@@ -2381,7 +2600,7 @@ public machine run_full_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move buffer, "{\n") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, "{\n") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as c1 } ->
                 match |json_mod|::append_json_string_field(move c1, 2u64, "rope_alpha_sha256", rope_hex, true) {
@@ -2417,6 +2636,7 @@ public machine run_full_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

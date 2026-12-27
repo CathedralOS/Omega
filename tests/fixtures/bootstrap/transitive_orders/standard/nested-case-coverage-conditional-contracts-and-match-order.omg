@@ -2,12 +2,13 @@ data Mode [copy] { case A; case B; case C; case D; }
 data Hit [copy] { found: bool8; index: u64; }
 // 1. Nested exhaustive transition on the same enum declaration
 machine mode_covers(a: Mode, b: Mode) -> u8 {
-    transition a {
+    let outcome: u8 = match a {
         Mode::A -> 1u8,
-        Mode::B -> { transition b { Mode::B -> 2u8, _ -> 3u8 } },
-        Mode::C -> { transition b { Mode::A -> 4u8, _ -> 5u8 } },
-        Mode::D -> { transition b { Mode::D -> 6u8, _ -> 7u8 } }
-    }
+        Mode::B -> { match b { Mode::B -> 2u8, _ -> 3u8 } },
+        Mode::C -> { match b { Mode::A -> 4u8, _ -> 5u8 } },
+        Mode::D -> { match b { Mode::D -> 6u8, _ -> 7u8 } }
+    };
+    outcome
 }
 // 2 & 3. Conditional requires + conditional ensures across recursion and caller
 machine find_last(bytes: @[u8], idx: u64, found: bool8, last_pos: u64, target: u8) -> Hit
@@ -16,24 +17,31 @@ machine find_last(bytes: @[u8], idx: u64, found: bool8, last_pos: u64, target: u
     ensures !result.found || result.index < bytes.length
     terminates by bytes.length - idx
 {
-    match idx < bytes.length {
+    transition idx < bytes.length {
         false -> Hit { found: found, index: last_pos },
-        true -> match bytes[idx] == target {
+        true -> find_last_advance(bytes, idx, found, last_pos, target)
+    }
+
+    machine find_last_advance(bytes: @[u8], idx: u64, found: bool8, last_pos: u64, target: u8) -> Hit
+    requires idx <= bytes.length
+    requires !found || last_pos < bytes.length
+    ensures !result.found || result.index < bytes.length
+    terminates by bytes.length - idx
+        requires idx < bytes.length { transition bytes[idx] == target {
             true -> find_last(bytes, idx + 1u64, true, idx, target),
             false -> find_last(bytes, idx + 1u64, found, last_pos, target)
-        }
-    }
+        } }
 }
 machine slice_tail_len(bytes: @[u8], start: u64) -> u64 requires start <= bytes.length { bytes.length - start }
 machine lookup_after(bytes: @[u8], target: u8) -> u8 {
     let hit: Hit = find_last(bytes, 0u64, false, 0u64, target);
     let byte_at: u8 = match !hit.found { true -> 0u8, false -> bytes[hit.index] };
     let rem: u64 = match hit.found { false -> 0u64, true -> slice_tail_len(bytes, hit.index + 1u64) };
-    match byte_at == 10u8 && rem == 2u64 { true -> 10u8, false -> 0u8 }
+    transition byte_at == 10u8 && rem == 2u64 { true -> 10u8, false -> 0u8 }
 }
 // 3b. Scalar conditional requires (`!ok || x <= limit`)
 machine check_scalar(ok: bool8, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
-    match ok { true -> limit - x, false -> 0u64 }
+    transition ok { true -> limit - x, false -> 0u64 }
 }
 machine relay_scalar(ok: bool8, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
     check_scalar(ok, x, limit)
@@ -41,7 +49,7 @@ machine relay_scalar(ok: bool8, x: u64, limit: u64) -> u64 requires !ok || x <= 
 // 4. MatchExpr left operand in prove_actual_scalar_order
 machine need_le(pos: u64, count: u64) -> u64 requires pos <= count { count - pos }
 machine match_order(count: u64, flag: bool8) -> u64 {
-    match count == 0u64 {
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let last: u64 = count - 1u64;
@@ -51,7 +59,8 @@ machine match_order(count: u64, flag: bool8) -> u64 {
             };
             need_le(pos, count)
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 reaches none {
     let m1: u8 = mode_covers(Mode::B, Mode::B);
@@ -62,7 +71,7 @@ machine main() -> u8 reaches none {
     let c: u64 = relay_scalar(true, 3u64, 15u64);
     let d: u64 = match_order(2u64, false);
     // m1=2, m2=6, a=10, b=0, c=12, d=1 -> m1+m2+a=18; b==0 && c==12 && d==1 => 42
-    match m1 == 2u8 && m2 == 6u8 && a == 10u8 && b == 0u64 && c == 12u64 && d == 1u64 {
+    transition m1 == 2u8 && m2 == 6u8 && a == 10u8 && b == 0u64 && c == 12u64 && d == 1u64 {
         true -> 42u8,
         false -> 1u8
     }

@@ -39,11 +39,11 @@ public data X86_64FrameProtocolPlanResult [copy] {
 public machine expected_stack_probe_touches(
     frame_size_bytes: u64
 ) -> u64 {
-    transition frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
+    let outcome: u64 = match frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
         true -> {
             let quotient: u64 = frame_size_bytes / X86_64_STACK_PROBE_INTERVAL_BYTES;
             let range_value: u64 = frame_size_bytes % X86_64_STACK_PROBE_INTERVAL_BYTES;
-            transition range_value == 0u64 {
+            match range_value == 0u64 {
                 true -> quotient,
                 false -> {
                     quotient + 1u64
@@ -51,7 +51,8 @@ public machine expected_stack_probe_touches(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine validate_x86_64_frame_protocol(
@@ -60,21 +61,22 @@ public machine validate_x86_64_frame_protocol(
     probe: X86_64StackProbe,
     slots: @[X86_64FrameSlot]
 ) -> u8 {
-    transition !model_matches {
+    let outcome: u8 = match !model_matches {
         true -> FRAME_ERR_MODEL_MISMATCH,
         false -> {
-            transition frame_size_bytes > 2147483647u64 {
+            match frame_size_bytes > 2147483647u64 {
                 true -> FRAME_ERR_INVALID_FRAME_SIZE,
                 false -> {
                     let expected: u64 = expected_stack_probe_touches(frame_size_bytes);
-                    transition probe.interval_bytes != X86_64_STACK_PROBE_INTERVAL_BYTES || (probe.touches as u64) != expected {
+                    match probe.interval_bytes != X86_64_STACK_PROBE_INTERVAL_BYTES || (probe.touches as u64) != expected {
                         true -> FRAME_ERR_NON_CANONICAL_PROBE,
                         false -> validate_slots(frame_size_bytes, slots, 0u64, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_slots(
         frame_size_bytes: u64,
@@ -83,16 +85,17 @@ public machine validate_x86_64_frame_protocol(
         prev_end: u64
     ) -> u8
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: u8 = match slot_index < slots.length {
             true -> {
                 let slot: X86_64FrameSlot = slots[slot_index];
-                transition slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
+                match slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
                     true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                     false -> {
                         let end: u64 = slot.offset_bytes + slot.size_bytes;
                         let valid_sa: bool8 = (slot.size_bytes == 8u64 && (slot.offset_bytes % 8u64) == 0u64) || (slot.size_bytes == 16u64 && (slot.offset_bytes % 16u64) == 0u64);
-                        transition !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
+                        match !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
                             true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                             false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                         }
@@ -100,7 +103,8 @@ public machine validate_x86_64_frame_protocol(
                 }
             },
             false -> FRAME_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -113,7 +117,7 @@ public machine plan_system_v_amd64_frame_protocol(
 ) -> X86_64FrameProtocolPlanResult {
     let model_matches: bool8 = |af|::digest32_eq(model_identity, canonical_identity);
     let err: u8 = validate_x86_64_frame_protocol(model_matches, frame_size_bytes, probe, slots);
-    transition err != FRAME_OK {
+    let outcome: X86_64FrameProtocolPlanResult = match err != FRAME_OK {
         true ->
             X86_64FrameProtocolPlanResult {
                 error: err,
@@ -136,7 +140,8 @@ public machine plan_system_v_amd64_frame_protocol(
                     use_vex_xmm_saves: false
                 }
             }
-    }
+    };
+    outcome
 
     machine copy_digest32(
         source: @[u8; 32]
@@ -152,14 +157,15 @@ public machine plan_system_v_amd64_frame_protocol(
         byte_index: u64
     )
         requires destination.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_loop(destination, source, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 

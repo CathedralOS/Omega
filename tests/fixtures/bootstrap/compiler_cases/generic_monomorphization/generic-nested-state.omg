@@ -2,13 +2,14 @@ machine copy_slice<Element [copy]>(
     input: @[Element],
     output: @mutable [Element]
 ) -> bool8 {
-    transition input.length == output.length {
+    let outcome: bool8 = match input.length == output.length {
         false -> false,
         true -> {
             copy_step::<Element>(input, output, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_step<Item [copy]>(
         source: @[Item],
@@ -17,11 +18,14 @@ machine copy_slice<Element [copy]>(
     ) {
         transition index < source.length {
             false -> {},
-            true -> {
+            true -> copy_step_advance(source, target, index)
+        }
+
+        machine copy_step_advance(source: @[Item], target: @mutable [Item], index: u64)
+            requires index < source.length {
                 target[index] = source[index];
                 copy_step::<Item>(source, target, index + 1u64)
             }
-        }
     }
 }
 

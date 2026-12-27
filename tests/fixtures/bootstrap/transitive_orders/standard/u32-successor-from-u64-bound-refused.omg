@@ -1,6 +1,6 @@
 
 machine bad(x: u32, lim: u64) -> u32 {
-    match (x as u64) < lim {
+    transition (x as u64) < lim {
         true -> x + 1u32,
         _ -> x
     }

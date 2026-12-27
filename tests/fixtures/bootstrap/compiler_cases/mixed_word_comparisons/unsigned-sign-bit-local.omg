@@ -3,5 +3,5 @@ machine negate(value: i64) -> i64 {
     transition { value != bound -> -value, _ -> 0 }
 }
 machine main() -> u8 {
-    transition negate(-42i64) == 42i64 { true -> 42, _ -> 7 }
+    let outcome: u8 = match negate(-42i64) == 42i64 { true -> 42, _ -> 7 }; outcome
 }

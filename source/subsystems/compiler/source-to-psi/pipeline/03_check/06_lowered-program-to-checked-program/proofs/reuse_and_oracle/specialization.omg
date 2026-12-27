@@ -19,15 +19,17 @@ machine find_structural_type_row_step(
 ) -> u64
     requires row_index <= types.length
     ensures result < types.length || result == |model|::INVALID_INDEX
-    terminates by types.length - row_index {
-    match row_index < types.length {
+    terminates by types.length - row_index
+{
+    let outcome: u64 = match row_index < types.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match types[row_index].type_id == target_type_id {
                 true -> row_index,
                 false -> find_structural_type_row_step(types, target_type_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_generic_storage_binding_step(
@@ -37,15 +39,17 @@ machine find_generic_storage_binding_step(
 ) -> u64
     requires binding_index <= bindings.length
     ensures result < bindings.length || result == |model|::INVALID_INDEX
-    terminates by bindings.length - binding_index {
-    match binding_index < bindings.length {
+    terminates by bindings.length - binding_index
+{
+    let outcome: u64 = match binding_index < bindings.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match bindings[binding_index].storage_type_id == storage_type_id {
                 true -> binding_index,
                 false -> find_generic_storage_binding_step(bindings, storage_type_id, binding_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine visited_contains_pair_step(
@@ -57,15 +61,17 @@ machine visited_contains_pair_step(
 ) -> bool8
     requires visited_count <= visited.length
     requires pair_index <= visited_count
-    terminates by visited_count - pair_index {
-    match pair_index < visited_count {
+    terminates by visited_count - pair_index
+{
+    let outcome: bool8 = match pair_index < visited_count {
         false -> false,
         true ->
             match visited[pair_index].generic_type_id == generic_type_id && visited[pair_index].specialization_type_id == specialization_type_id {
                 true -> true,
                 false -> visited_contains_pair_step(visited, visited_count, generic_type_id, specialization_type_id, pair_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data StructuralStepAction [copy] {
@@ -80,7 +86,7 @@ machine match_structural_type_parameter(
     mine: |model|::StructuralTypeRow
 ) -> bool8 {
     let binding_slot: u64 = find_generic_storage_binding_step(generic_storage, theirs.type_id, 0u64);
-    match binding_slot < generic_storage.length {
+    let outcome: bool8 = match binding_slot < generic_storage.length {
         false -> false,
         true -> {
             let binding: |model|::GenericStorageBinding = generic_storage[binding_slot];
@@ -110,7 +116,8 @@ machine match_structural_type_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_fixed_array_extent(
@@ -122,7 +129,7 @@ machine match_fixed_array_extent(
 ) -> bool8 {
     let is_param_extent: bool8 = theirs.array_extent_kind == |model|::ARRAY_EXTENT_PARAMETER && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL
         && theirs.array_extent_owner_machine_id == generic_machine_id;
-    match is_param_extent {
+    let outcome: bool8 = match is_param_extent {
         true -> {
             let param_row: u64 = |term_transport|::find_value_row(generic_values, theirs.array_extent_parameter_value_id);
             match param_row < generic_values.length {
@@ -141,7 +148,8 @@ machine match_fixed_array_extent(
         },
         false ->
             theirs.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL && mine.array_extent_kind == |model|::ARRAY_EXTENT_LITERAL && theirs.array_extent_literal == mine.array_extent_literal
-    }
+    };
+    outcome
 }
 
 machine match_structural_type_pair(
@@ -155,8 +163,9 @@ machine match_structural_type_pair(
     top_index: u64
 ) -> StructuralStepAction
     requires top_index < work_pairs.length
-    ensures result.next_depth <= work_pairs.length {
-    match theirs.shape_kind == |model|::STRUCT_SHAPE_TYPE_PARAMETER {
+    ensures result.next_depth <= work_pairs.length
+{
+    let outcome: StructuralStepAction = match theirs.shape_kind == |model|::STRUCT_SHAPE_TYPE_PARAMETER {
         true -> StructuralStepAction {
                 matched: match_structural_type_parameter(state, generic_storage, theirs, mine),
                 next_depth: top_index
@@ -204,7 +213,8 @@ machine match_structural_type_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_structural_type_step(
@@ -223,8 +233,9 @@ machine match_structural_type_step(
     requires visited_count <= visited.length
     requires work_depth <= work_pairs.length
     ensures result.next_visited_count <= visited.length
-    terminates by remaining_steps {
-    match work_depth == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: StructuralMatchResult = match work_depth == 0u64 {
         true -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
         false ->
             match remaining_steps == 0u64 {
@@ -300,7 +311,8 @@ machine match_structural_type_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::structural_type` (`specialization.rs:523-675`) over caller-owned scratch slices.
@@ -319,8 +331,9 @@ public machine instantiation_match_structural_type_slice(
     max_steps: u64
 ) -> StructuralMatchResult
     requires visited_count <= visited.length
-    ensures result.next_visited_count <= visited.length {
-    match work_pairs.length == 0u64 {
+    ensures result.next_visited_count <= visited.length
+{
+    let outcome: StructuralMatchResult = match work_pairs.length == 0u64 {
         true -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
         false -> {
             work_pairs[0u64] = |model|::StructuralTypePair {
@@ -341,7 +354,8 @@ public machine instantiation_match_structural_type_slice(
                 max_steps
             )
         }
-    }
+    };
+    outcome
 }
 
 machine unify_bind_leaf_pair(
@@ -351,7 +365,7 @@ machine unify_bind_leaf_pair(
     generic_id: u64,
     spec_id: u64
 ) -> bool8 {
-    match generic_id < generic_terms.length && spec_id < spec_terms.length {
+    let outcome: bool8 = match generic_id < generic_terms.length && spec_id < spec_terms.length {
         false -> false,
         true -> {
             let theirs: |model|::ScalarTermNode = generic_terms[generic_id];
@@ -382,7 +396,8 @@ machine unify_bind_leaf_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unify_bind_leaves_step(
@@ -397,15 +412,17 @@ machine unify_bind_leaves_step(
     requires leaf_count <= generic_leaves.length
     requires leaf_count <= spec_leaves.length
     requires leaf_index <= leaf_count
-    terminates by leaf_count - leaf_index {
-    match leaf_index < leaf_count {
+    terminates by leaf_count - leaf_index
+{
+    let outcome: bool8 = match leaf_index < leaf_count {
         false -> true,
         true ->
             match unify_bind_leaf_pair(state, generic_terms, spec_terms, generic_leaves[leaf_index], spec_leaves[leaf_index]) {
                 false -> false,
                 true -> unify_bind_leaves_step(state, generic_terms, spec_terms, generic_leaves, spec_leaves, leaf_count, leaf_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::unify` (`specialization.rs:775-825`) over caller-owned scratch slices.
@@ -452,7 +469,7 @@ public machine instantiation_unify_proposition_slice(
         cmp_right_stack,
         max_steps
     );
-    match generic_collected.succeeded && spec_collected.succeeded && generic_collected.leaf_count == spec_collected.leaf_count {
+    let outcome: bool8 = match generic_collected.succeeded && spec_collected.succeeded && generic_collected.leaf_count == spec_collected.leaf_count {
         false -> false,
         true ->
             match unify_bind_leaves_step(state, generic_terms, spec_terms, @generic_leaves[..], @spec_leaves[..], generic_collected.leaf_count, 0u64) {
@@ -527,7 +544,8 @@ public machine instantiation_unify_proposition_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::unify` (`specialization.rs:775-825`).
@@ -546,20 +564,20 @@ machine local_instantiation_unify_proposition(
     spec_prop_root: u64
 ) -> bool8 {
     let slots: u64 = (specialization_values.length +| generic_terms.length +| generic_maths.length +| generic_props.length +| generic_prop_children.length +| spec_terms.length +| spec_maths.length +| spec_props.length +| spec_prop_children.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<u64>(slots) {
+    let selected_outcome: bool8 = match |dyn|::allocate_zeroed::<u64>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as created_generic_leaves } -> {
             mutable generic_leaves: |dyn|::DynamicBuffer<u64> = move created_generic_leaves;
-            transition |dyn|::allocate_zeroed::<u64>(slots) {
+            match |dyn|::allocate_zeroed::<u64>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move generic_leaves);
                     false
                 },
                 |dyn|::CreateOutcome::Ok { buffer as created_spec_leaves } -> {
                     mutable spec_leaves: |dyn|::DynamicBuffer<u64> = move created_spec_leaves;
-                    transition |dyn|::allocate_zeroed::<|model|::ScalarTermNode>(slots) {
+                    match |dyn|::allocate_zeroed::<|model|::ScalarTermNode>(slots) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move spec_leaves);
                             |dyn|::release::<u64>(move generic_leaves);
@@ -567,7 +585,7 @@ machine local_instantiation_unify_proposition(
                         },
                         |dyn|::CreateOutcome::Ok { buffer as created_scratch_terms } -> {
                             mutable scratch_terms: |dyn|::DynamicBuffer<|model|::ScalarTermNode> = move created_scratch_terms;
-                            transition |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
+                            match |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
                                     |dyn|::release::<u64>(move spec_leaves);
@@ -576,7 +594,7 @@ machine local_instantiation_unify_proposition(
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
                                     mutable scratch_maths: |dyn|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
-                                    transition |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
+                                    match |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                                             |dyn|::release::<|model|::ScalarTermNode>(move scratch_terms);
@@ -586,7 +604,7 @@ machine local_instantiation_unify_proposition(
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
                                             mutable scratch_props: |dyn|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
-                                            transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                            match |dyn|::allocate_zeroed::<u64>(slots) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|model|::PropositionNode>(move scratch_props);
                                                     |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
@@ -597,7 +615,7 @@ machine local_instantiation_unify_proposition(
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as created_scratch_prop_children } -> {
                                                     mutable scratch_prop_children: |dyn|::DynamicBuffer<u64> = move created_scratch_prop_children;
-                                                    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+                                                    match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u64>(move scratch_prop_children);
                                                             |dyn|::release::<|model|::PropositionNode>(move scratch_props);
@@ -609,7 +627,7 @@ machine local_instantiation_unify_proposition(
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
                                                             mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-                                                            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                                                            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|model|::WorkFrame>(move work_stack);
                                                                     |dyn|::release::<u64>(move scratch_prop_children);
@@ -622,7 +640,7 @@ machine local_instantiation_unify_proposition(
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
                                                                     mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
-                                                                    transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                                                    match |dyn|::allocate_zeroed::<u64>(slots) {
                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                             |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
                                                                             |dyn|::release::<|model|::WorkFrame>(move work_stack);
@@ -636,7 +654,7 @@ machine local_instantiation_unify_proposition(
                                                                         },
                                                                         |dyn|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
                                                                             mutable cmp_left_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_left_stack;
-                                                                            transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                                                            match |dyn|::allocate_zeroed::<u64>(slots) {
                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                     |dyn|::release::<u64>(move cmp_left_stack);
                                                                                     |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
@@ -706,7 +724,8 @@ machine local_instantiation_unify_proposition(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine copy_bound_params_step(
@@ -718,14 +737,15 @@ machine copy_bound_params_step(
     requires slot_index <= count
     requires count <= source_bound.length
     requires count <= dest_bound.length
-    terminates by count - slot_index {
+    terminates by count - slot_index
+{
     match slot_index < count {
         false -> {},
         true -> {
             dest_bound[slot_index] = source_bound[slot_index];
             copy_bound_params_step(source_bound, dest_bound, count, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine pair_requires_try_candidate(
@@ -752,8 +772,9 @@ machine pair_requires_try_candidate(
     requires state.bound_parameters.length <= saved.length
     requires depth < generic_requires_count
     requires candidate < taken.length
-    ensures result <= generic_requires_count {
-    match taken[candidate] {
+    ensures result <= generic_requires_count
+{
+    let outcome: u64 = match taken[candidate] {
         true -> depth,
         false -> {
             let width: u64 = state.bound_parameters.length;
@@ -798,7 +819,8 @@ machine pair_requires_try_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_requires_backtrack_step(
@@ -832,8 +854,9 @@ machine pair_requires_backtrack_step(
     requires spec_requires_count <= spec_requires.length - spec_requires_start
     requires spec_requires_count <= taken.length
     requires depth <= generic_requires_count
-    terminates by remaining_steps {
-    match depth == generic_requires_count {
+    terminates by remaining_steps
+{
+    let outcome: u8 = match depth == generic_requires_count {
         true -> |model|::STATUS_OK,
         false ->
             match remaining_steps == 0u64 {
@@ -937,7 +960,8 @@ machine pair_requires_backtrack_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_taken_flags_step(
@@ -947,14 +971,15 @@ machine clear_taken_flags_step(
 )
     requires index <= count
     requires count <= taken.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
             taken[index] = false;
             clear_taken_flags_step(taken, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Pair clauses under the caller's explicit search budget. Each active choice
@@ -979,7 +1004,7 @@ public machine instantiation_pair_requires_clauses_slice(
     taken: @mutable [bool8],
     max_steps: u64
 ) -> u8 {
-    transition {
+    let selected_outcome: u8 = match {
         generic_requires_count > spec_requires_count -> |model|::STATUS_FOREIGN_IDENTITY,
         generic_requires_start > generic_requires.length || spec_requires_start > spec_requires.length || spec_requires_count > taken.length ->
             |model|::STATUS_CAPACITY_EXCEEDED,
@@ -991,13 +1016,13 @@ public machine instantiation_pair_requires_clauses_slice(
         },
         _ -> {
             let width: u64 = state.bound_parameters.length;
-            transition |dyn|::allocate_zeroed::<|model|::RequiresPairFrame>(generic_requires_count) {
+            match |dyn|::allocate_zeroed::<|model|::RequiresPairFrame>(generic_requires_count) {
                 |dyn|::CreateOutcome::Failed -> {
                     |model|::STATUS_CAPACITY_EXCEEDED
                 },
                 |dyn|::CreateOutcome::Ok { buffer as created_choices } -> {
                     mutable choices: |dyn|::DynamicBuffer<|model|::RequiresPairFrame> = move created_choices;
-                    transition |dyn|::allocate_zeroed::<|model|::BoundValueParameter>(generic_requires_count *| width) {
+                    match |dyn|::allocate_zeroed::<|model|::BoundValueParameter>(generic_requires_count *| width) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|model|::RequiresPairFrame>(move choices);
                             |model|::STATUS_CAPACITY_EXCEEDED
@@ -1040,7 +1065,8 @@ public machine instantiation_pair_requires_clauses_slice(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine bind_rigid_types_from_values_step(
@@ -1050,8 +1076,9 @@ machine bind_rigid_types_from_values_step(
     row_index: u64
 ) -> u8
     requires row_index <= generic_values.length
-    terminates by generic_values.length - row_index {
-    match row_index < generic_values.length {
+    terminates by generic_values.length - row_index
+{
+    let outcome: u8 = match row_index < generic_values.length {
         false -> |model|::STATUS_OK,
         true -> {
             let theirs: |model|::ValueTableRow = generic_values[row_index];
@@ -1083,7 +1110,8 @@ machine bind_rigid_types_from_values_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_width_from_spec_value(
@@ -1093,7 +1121,7 @@ machine bind_width_from_spec_value(
     u64_type: |model|::ScalarTypeDesc
 ) -> u8 {
     let moved: |model|::MovedValueResult = |term_transport|::instantiation_moved_value(state, theirs.value_id);
-    match moved.kind == |model|::MOVED_VALUE {
+    let outcome: u8 = match moved.kind == |model|::MOVED_VALUE {
         false -> |model|::STATUS_FOREIGN_IDENTITY,
         true -> {
             let spec_slot: u64 = |term_transport|::find_value_row(specialization_values, moved.value_id);
@@ -1117,7 +1145,8 @@ machine bind_width_from_spec_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_width_from_value_row(
@@ -1128,7 +1157,7 @@ machine bind_width_from_value_row(
     theirs: |model|::ValueTableRow
 ) -> u8 {
     let has_param_width: bool8 = theirs.scalar_type.kind == |model|::SCALAR_KIND_INTEGER && theirs.scalar_type.width_kind == |model|::INT_WIDTH_PARAMETER;
-    match has_param_width {
+    let outcome: u8 = match has_param_width {
         false -> |model|::STATUS_OK,
         true ->
             match theirs.scalar_type.width_owner_machine_id == generic_machine_id {
@@ -1148,7 +1177,8 @@ machine bind_width_from_value_row(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine bind_widths_from_values_step(
@@ -1159,8 +1189,9 @@ machine bind_widths_from_values_step(
     row_index: u64
 ) -> u8
     requires row_index <= generic_values.length
-    terminates by generic_values.length - row_index {
-    match row_index < generic_values.length {
+    terminates by generic_values.length - row_index
+{
+    let outcome: u8 = match row_index < generic_values.length {
         false -> |model|::STATUS_OK,
         true -> {
             let status: u8 = bind_width_from_value_row(state, generic_machine_id, generic_values, specialization_values, generic_values[row_index]);
@@ -1169,7 +1200,8 @@ machine bind_widths_from_values_step(
                 true -> bind_widths_from_values_step(state, generic_machine_id, generic_values, specialization_values, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_structural_params_step(
@@ -1193,8 +1225,9 @@ machine match_structural_params_step(
     requires param_index <= param_count
     requires visited_count <= visited.length
     ensures result.next_visited_count <= visited.length
-    terminates by param_count - param_index {
-    match param_index < param_count {
+    terminates by param_count - param_index
+{
+    let outcome: StructuralMatchResult = match param_index < param_count {
         false -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
         true -> {
             let theirs: |model|::StructuralParamRow = generic_structural_params[param_index];
@@ -1239,7 +1272,8 @@ machine match_structural_params_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unify_ensures_step(
@@ -1265,8 +1299,9 @@ machine unify_ensures_step(
     requires spec_ensures_start <= spec_ensures.length
     requires clause_count <= spec_ensures.length - spec_ensures_start
     requires clause_index <= clause_count
-    terminates by clause_count - clause_index {
-    match clause_index < clause_count {
+    terminates by clause_count - clause_index
+{
+    let outcome: bool8 = match clause_index < clause_count {
         false -> true,
         true ->
             match local_instantiation_unify_proposition(
@@ -1304,7 +1339,8 @@ machine unify_ensures_step(
                         clause_index + 1u64
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine instantiation_match_result_shape(
@@ -1320,8 +1356,9 @@ machine instantiation_match_result_shape(
     work_pairs: @mutable [|model|::StructuralTypePair],
     max_structural_steps: u64
 ) -> bool8
-    requires visited_count <= visited.length {
-    match generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL && spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL {
+    requires visited_count <= visited.length
+{
+    let outcome: bool8 = match generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL && spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL {
         true ->
             match generic_summary.result_metadata_fingerprint == spec_summary.result_metadata_fingerprint {
                 false -> false,
@@ -1344,7 +1381,8 @@ machine instantiation_match_result_shape(
                 }
             },
         false -> !(generic_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL || spec_summary.result_kind == |model|::RESULT_KIND_STRUCTURAL)
-    }
+    };
+    outcome
 }
 
 machine instantiation_match_structural_signature(
@@ -1363,7 +1401,7 @@ machine instantiation_match_structural_signature(
 ) -> bool8 {
     let counts_ok: bool8 = generic_summary.structural_parameter_count == spec_summary.structural_parameter_count && generic_summary.structural_parameter_count <= generic_structural_params.length
         && spec_summary.structural_parameter_count <= spec_structural_params.length;
-    match counts_ok {
+    let outcome: bool8 = match counts_ok {
         false -> false,
         true -> {
             let params_matched: StructuralMatchResult = match_structural_params_step(
@@ -1400,7 +1438,8 @@ machine instantiation_match_structural_signature(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine instantiation_unify_and_pair_contracts(
@@ -1423,7 +1462,7 @@ machine instantiation_unify_and_pair_contracts(
     taken: @mutable [bool8],
     max_pairing_steps: u64
 ) -> u8 {
-    match generic_summary.ensures_count > spec_summary.ensures_count || generic_summary.requires_count > spec_summary.requires_count {
+    let outcome: u8 = match generic_summary.ensures_count > spec_summary.ensures_count || generic_summary.requires_count > spec_summary.requires_count {
         true -> |model|::STATUS_FOREIGN_IDENTITY,
         false -> {
             let ensures_bounds_ok: bool8 = generic_summary.ensures_start <= generic_ensures.length && spec_summary.ensures_start <= spec_ensures.length
@@ -1476,7 +1515,8 @@ machine instantiation_unify_and_pair_contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Instantiation::of` (`specialization.rs:309-518`) over caller-owned scratch slices.
@@ -1514,7 +1554,7 @@ public machine instantiation_build_from_machines_slice(
     let rigid: u64 = generic_summary.rigid_value_parameter_count;
 
     let scalar_counts_ok: bool8 = rigid <= |model|::INVALID_INDEX - authored && authored <= |model|::MAX_PROOF_ARENA_CAPACITY && generic_summary.scalar_parameter_count == authored + rigid;
-    match scalar_counts_ok {
+    let outcome: u8 = match scalar_counts_ok {
         false -> |model|::STATUS_FOREIGN_IDENTITY,
         true -> {
             out_state.owner_machine_id = generic_summary.machine_id;
@@ -1589,7 +1629,8 @@ public machine instantiation_build_from_machines_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closed_operations_contains_step(
@@ -1599,15 +1640,17 @@ machine closed_operations_contains_step(
     pair_index: u64
 ) -> bool8
     requires pair_index <= operations.length
-    terminates by operations.length - pair_index {
-    match pair_index < operations.length {
+    terminates by operations.length - pair_index
+{
+    let outcome: bool8 = match pair_index < operations.length {
         false -> false,
         true ->
             match operations[pair_index].required_declaration_id == required_id && operations[pair_index].selected_declaration_id == selected_id {
                 true -> true,
                 false -> closed_operations_contains_step(operations, required_id, selected_id, pair_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine closed_scalars_matches_symbol_step(
@@ -1617,8 +1660,9 @@ machine closed_scalars_matches_symbol_step(
     scalar_index: u64
 ) -> bool8
     requires scalar_index <= closed_scalars.length
-    terminates by closed_scalars.length - scalar_index {
-    match scalar_index < closed_scalars.length {
+    terminates by closed_scalars.length - scalar_index
+{
+    let outcome: bool8 = match scalar_index < closed_scalars.length {
         false -> false,
         true -> {
             let candidate: |model|::IndexScalarBinding = closed_scalars[scalar_index];
@@ -1635,7 +1679,8 @@ machine closed_scalars_matches_symbol_step(
                 false -> closed_scalars_matches_symbol_step(closed_scalars, symbol_id, after, scalar_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine open_scalars_matches_value_step(
@@ -1646,8 +1691,9 @@ machine open_scalars_matches_value_step(
     scalar_index: u64
 ) -> bool8
     requires scalar_index <= open_scalars.length
-    terminates by open_scalars.length - scalar_index {
-    match scalar_index < open_scalars.length {
+    terminates by open_scalars.length - scalar_index
+{
+    let outcome: bool8 = match scalar_index < open_scalars.length {
         false -> false,
         true -> {
             let open_entry: |model|::IndexScalarBinding = open_scalars[scalar_index];
@@ -1660,7 +1706,8 @@ machine open_scalars_matches_value_step(
                 false -> open_scalars_matches_value_step(open_scalars, closed_scalars, before, after, scalar_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine specialized_index_operand_matches(
@@ -1670,7 +1717,7 @@ machine specialized_index_operand_matches(
     closed_scalars: @[|model|::IndexScalarBinding],
     closed_operations: @[|model|::IndexOperationPair]
 ) -> bool8 {
-    match before.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION && after.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION {
+    let outcome: bool8 = match before.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION && after.operand_kind == |model|::CLAUSE_OPERAND_APPLICATION {
         true ->
             before.arguments_hash == after.arguments_hash && closed_operations_contains_step(
                 closed_operations,
@@ -1696,7 +1743,8 @@ machine specialized_index_operand_matches(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine specialized_index_operands_step(
@@ -1715,8 +1763,9 @@ machine specialized_index_operands_step(
     requires goal_start <= goal_operands.length
     requires operand_count <= goal_operands.length - goal_start
     requires operand_offset <= operand_count
-    terminates by operand_count - operand_offset {
-    match operand_offset < operand_count {
+    terminates by operand_count - operand_offset
+{
+    let outcome: bool8 = match operand_offset < operand_count {
         false -> true,
         true -> {
             let before: |model|::ClauseIdentityOperand = template_operands[template_start + operand_offset];
@@ -1739,7 +1788,8 @@ machine specialized_index_operands_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `specialization.rs::specialized_index` (`specialization.rs:115-167`).
@@ -1752,7 +1802,7 @@ public machine check_specialized_index_identity(
     closed_scalars: @[|model|::IndexScalarBinding],
     closed_operations: @[|model|::IndexOperationPair]
 ) -> bool8 {
-    match template_clause.left_id == goal_clause.left_id && template_clause.right_id == goal_clause.right_id && template_clause.value_count == goal_clause.value_count
+    let outcome: bool8 = match template_clause.left_id == goal_clause.left_id && template_clause.right_id == goal_clause.right_id && template_clause.value_count == goal_clause.value_count
             && template_clause.value_start <= template_operands.length && goal_clause.value_start <= goal_operands.length {
         false -> false,
         true ->
@@ -1771,5 +1821,6 @@ public machine check_specialized_index_identity(
                         closed_operations
                     )
             }
-    }
+    };
+    outcome
 }

@@ -19,7 +19,7 @@ machine visit(graph: @Graph) -> u8 {
 machine reset(worker: @mutable Worker) { worker.current = State::Idle; }
 
 machine finish(worker: @mutable Worker) -> u8 {
-    transition worker.current in State::Active {
+    let outcome: u8 = match worker.current in State::Active {
         true -> {
             reset(worker);
             let result: u8 = visit(@worker.current.graph);
@@ -27,15 +27,17 @@ machine finish(worker: @mutable Worker) -> u8 {
             result
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable worker: Worker;
     worker.current = State::Active { graph: Graph { count: 42u8 } };
     let first: u8 = finish(@mutable worker);
-    match first == 42u8 && finish(@mutable worker) == 0u8 {
+    let outcome: u8 = match first == 42u8 && finish(@mutable worker) == 0u8 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

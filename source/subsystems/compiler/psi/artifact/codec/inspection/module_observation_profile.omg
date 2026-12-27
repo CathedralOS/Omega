@@ -119,7 +119,8 @@ machine find_machine_index(
     entry_index: u64
 ) -> LookupIndex
     requires entry_index <= machines.length
-    terminates by machines.length - entry_index {
+    terminates by machines.length - entry_index
+{
     transition {
         entry_index == 0u64 && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].body.machine_id == machine_id ->
             LookupIndex { found: true, index: machine_id - 1u64 },
@@ -135,7 +136,8 @@ machine find_boundary_index(
     entry_index: u64
 ) -> LookupIndex
     requires entry_index <= boundaries.length
-    terminates by boundaries.length - entry_index {
+    terminates by boundaries.length - entry_index
+{
     transition {
         entry_index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id ->
             LookupIndex { found: true, index: boundary_id - 1u64 },
@@ -151,7 +153,8 @@ machine find_service_index(
     entry_index: u64
 ) -> LookupIndex
     requires entry_index <= services.length
-    terminates by services.length - entry_index {
+    terminates by services.length - entry_index
+{
     transition {
         entry_index == 0u64 && service_id > 0u64 && service_id <= services.length && services[service_id - 1u64].service_id == service_id ->
             LookupIndex { found: true, index: service_id - 1u64 },
@@ -167,16 +170,18 @@ machine lookup_value_type_loop(
     index: u64
 ) -> ScalarLookup
     requires index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
-    terminates by ws.val_count - index {
+    terminates by ws.val_count - index
+{
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition index < ws.val_count {
+    let outcome: ScalarLookup = match index < ws.val_count {
         false -> ScalarLookup { found: false, ty: zero_ty },
         true ->
             match ws.val_ids[index] == value_id {
                 true -> ScalarLookup { found: true, ty: ws.val_types[index] },
                 false -> lookup_value_type_loop(ws, value_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_value_type(
@@ -197,7 +202,7 @@ machine record_value_type(
     ty: |places|::ScalarTypeWire
 ) -> u8 {
     let count: u64 = ws.val_count;
-    transition count < MAX_MACHINE_VALUES {
+    let outcome: u8 = match count < MAX_MACHINE_VALUES {
         false -> PROFILE_ERR_CAPACITY,
         true -> {
             let existing: ScalarLookup = lookup_value_type(ws, value_id, 0u64);
@@ -211,7 +216,8 @@ machine record_value_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_public_identity(
@@ -223,7 +229,7 @@ machine write_public_identity(
     destination: @mutable [u8]
 ) -> u8 {
     let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
-    transition slot.start < slot.end && slot.end <= semantic.length {
+    let outcome: u8 = match slot.start < slot.end && slot.end <= semantic.length {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let text: @[u8] = @semantic[slot.start..slot.end];
@@ -232,7 +238,8 @@ machine write_public_identity(
                 false -> PROFILE_ERR_CAPACITY
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -244,7 +251,7 @@ machine encode_scalar_schema_wire(
     writer: @mutable |wire|::WireWriter,
     destination: @mutable [u8]
 ) -> u8 {
-    transition is_observable_scalar_wire(ty) {
+    let outcome: u8 = match is_observable_scalar_wire(ty) {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
             let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
@@ -257,7 +264,8 @@ machine encode_scalar_schema_wire(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_strictly_increasing_quals(
@@ -269,12 +277,13 @@ machine copy_strictly_increasing_quals(
     has_prev: bool8,
     prev: u64
 ) -> u8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> PROFILE_OK,
         false -> {
             let dom: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition {
+            match {
                 dom.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                 has_prev && dom.value <= prev -> PROFILE_ERR_INVALID_SCHEMA,
                 _ ->
@@ -284,7 +293,8 @@ machine copy_strictly_increasing_quals(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_structural_schema_from_wire(
@@ -297,7 +307,7 @@ machine encode_structural_schema_from_wire(
     destination: @mutable [u8]
 ) -> u8 {
     let q_count: |wire|::ReadU64Result = |wire|::read_bounded_count(quals_reader, semantic, 8u64);
-    transition q_count.status == |codec|::CODEC_OK && q_count.value <= MAX_U32_AS_U64 {
+    let outcome: u8 = match q_count.status == |codec|::CODEC_OK && q_count.value <= MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
@@ -326,7 +336,7 @@ machine encode_structural_schema_from_wire(
                         false -> {
                             // Require zero projected qualifications.
                             let proj_count: |wire|::ReadU32Result = |wire|::read_u32(quals_reader, semantic);
-                            transition {
+                            match {
                                 proj_count.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                                 proj_count.value != 0u32 -> PROFILE_ERR_INVALID_SCHEMA,
                                 _ ->
@@ -340,7 +350,8 @@ machine encode_structural_schema_from_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_one_structural_param(
@@ -366,7 +377,7 @@ machine encode_one_structural_param(
         true -> |wire|::read_u8(struct_reader, semantic),
         false -> |wire|::ReadU8Result { status: mult.status, value: 0u8 }
     };
-    match accumulator.status != |codec|::CODEC_OK {
+    let outcome: u8 = match accumulator.status != |codec|::CODEC_OK {
         true -> PROFILE_ERR_MALFORMED_MODULE,
         false -> {
             match |wire|::write_u8(writer, destination, 2u8) != |codec|::CODEC_OK {
@@ -386,10 +397,10 @@ machine encode_one_structural_param(
                         false -> {
                             // Require zero additional input qualifications.
                             let add_count: |wire|::ReadU32Result = |wire|::read_u32(struct_reader, semantic);
-                            transition {
+                            match {
                                 add_count.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                                 _ -> {
-                                    transition add_count.value != 0u32 {
+                                    match add_count.value != 0u32 {
                                         true -> PROFILE_ERR_INVALID_SCHEMA,
                                         false -> PROFILE_OK
                                     }
@@ -400,7 +411,8 @@ machine encode_one_structural_param(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_inputs_loop(
@@ -415,8 +427,9 @@ machine encode_inputs_loop(
     remaining_scalars: u64,
     remaining_structs: u64
 ) -> u8
-    terminates by remaining_order {
-    match remaining_order == 0u64 {
+    terminates by remaining_order
+{
+    let outcome: u8 = match remaining_order == 0u64 {
         true ->
             match remaining_scalars == 0u64 && remaining_structs == 0u64 {
                 true -> PROFILE_OK,
@@ -424,10 +437,10 @@ machine encode_inputs_loop(
             },
         false -> {
             let kind: |wire|::ReadU8Result = |wire|::read_u8(order_reader, semantic);
-            transition {
+            match {
                 kind.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                 kind.value == |callable_contract|::PARAMETER_KIND_SCALAR -> {
-                    transition remaining_scalars > 0u64 {
+                    match remaining_scalars > 0u64 {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
                             let scalar_res: |places|::ReadScalarTypeResult = match scalars_are_decls {
@@ -471,7 +484,7 @@ machine encode_inputs_loop(
                     }
                 },
                 kind.value == |callable_contract|::PARAMETER_KIND_STRUCTURAL -> {
-                    transition remaining_structs > 0u64 {
+                    match remaining_structs > 0u64 {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
                             let st_status: u8 = encode_one_structural_param(struct_reader, semantic, writer, destination);
@@ -497,7 +510,8 @@ machine encode_inputs_loop(
                 _ -> PROFILE_ERR_MALFORMED_MODULE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_inputs_from_offsets(
@@ -515,7 +529,7 @@ machine encode_inputs_from_offsets(
     let order_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order_r, semantic, 1u64);
     let scalar_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable scalar_r, semantic, 1u64);
     let struct_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable struct_r, semantic, 1u64);
-    transition order_count.status == |codec|::CODEC_OK && scalar_count.status == |codec|::CODEC_OK && struct_count.status == |codec|::CODEC_OK
+    let outcome: u8 = match order_count.status == |codec|::CODEC_OK && scalar_count.status == |codec|::CODEC_OK && struct_count.status == |codec|::CODEC_OK
             && order_count.value <= MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
@@ -536,7 +550,8 @@ machine encode_inputs_from_offsets(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_result_from_offset(
@@ -548,7 +563,7 @@ machine encode_result_from_offset(
 ) -> u8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: result_start };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
         tag.value == |tags|::CALL_RESULT_UNIT ->
             match |wire|::write_u8(writer, destination, 1u8) == |codec|::CODEC_OK {
@@ -602,7 +617,8 @@ machine encode_result_from_offset(
             }
         },
         _ -> PROFILE_ERR_MALFORMED_MODULE
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -615,8 +631,9 @@ machine collect_value_decls_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> PROFILE_OK,
         false -> {
             let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(reader, semantic);
@@ -631,7 +648,8 @@ machine collect_value_decls_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_value_decls_list(
@@ -640,7 +658,7 @@ machine collect_value_decls_list(
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 10u64);
-    match count.status != |codec|::CODEC_OK {
+    transition count.status != |codec|::CODEC_OK {
         true -> PROFILE_ERR_MALFORMED_MODULE,
         false -> collect_value_decls_loop(reader, semantic, ws, count.value)
     }
@@ -652,8 +670,9 @@ machine collect_ops_values_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_ops: u64
 ) -> u8
-    terminates by remaining_ops {
-    transition remaining_ops == 0 {
+    terminates by remaining_ops
+{
+    let outcome: u8 = match remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
@@ -663,12 +682,13 @@ machine collect_ops_values_loop(
                 result.identity == 0 -> PROFILE_OK,
                 _ -> record_value_type(ws, result.identity, result.scalar_type)
             };
-            transition status == PROFILE_OK {
+            match status == PROFILE_OK {
                 true -> collect_ops_values_loop(reader, semantic, ws, remaining_ops - 1),
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_blocks_values_loop(
@@ -678,8 +698,9 @@ machine collect_blocks_values_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_blocks: u64
 ) -> u8
-    terminates by remaining_blocks {
-    match remaining_blocks == 0u64 {
+    terminates by remaining_blocks
+{
+    let outcome: u8 = match remaining_blocks == 0u64 {
         true -> PROFILE_OK,
         false -> {
             let block_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -735,7 +756,8 @@ machine collect_blocks_values_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_machine_scalar_values(
@@ -746,7 +768,7 @@ machine collect_machine_scalar_values(
     ws.val_count = 0u64;
     mutable param_r: |wire|::WireReader = |wire|::WireReader { offset: machine_row.contract.parameters_start };
     let p_status: u8 = collect_value_decls_list(@mutable param_r, semantic, ws);
-    match p_status != PROFILE_OK {
+    let outcome: u8 = match p_status != PROFILE_OK {
         true -> p_status,
         false -> {
             mutable blk_r: |wire|::WireReader = |wire|::WireReader { offset: machine_row.body.blocks_start };
@@ -756,7 +778,8 @@ machine collect_machine_scalar_values(
                 false -> collect_blocks_values_loop(@mutable blk_r, semantic, machine_row.body.entry_block, ws, block_count.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -775,17 +798,18 @@ machine emit_boundary_crash_routes_loop(
     remaining_routes: u64,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8
-    terminates by remaining_routes {
-    match remaining_routes == 0u64 {
+    terminates by remaining_routes
+{
+    let outcome: u8 = match remaining_routes == 0u64 {
         true -> PROFILE_OK,
         false -> {
             let bucket_start: u64 = cr_reader.offset;
             let cause: |wire|::ReadU8Result = |routes|::read_bucket(cr_reader, semantic);
             let bucket_end: u64 = cr_reader.offset;
-            transition cause.status == |codec|::CODEC_OK && bucket_start < bucket_end && bucket_end <= semantic.length {
+            match cause.status == |codec|::CODEC_OK && bucket_start < bucket_end && bucket_end <= semantic.length {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
                 true -> {
-                    transition (ws.g_bcrash_count as u64) < MAX_U32_AS_U64 {
+                    match (ws.g_bcrash_count as u64) < MAX_U32_AS_U64 {
                         false -> PROFILE_ERR_CAPACITY,
                         true -> {
                             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
@@ -851,7 +875,8 @@ machine emit_boundary_crash_routes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_boundary_call_rows(
@@ -866,11 +891,11 @@ machine emit_boundary_call_rows(
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     let found: LookupIndex = find_boundary_index(boundaries, boundary_id, 0u64);
-    transition found.found && found.index < boundaries.length {
+    let outcome: u8 = match found.found && found.index < boundaries.length {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let bm: |access_calling|::BoundaryMachineRow = boundaries[found.index];
-            transition bm.completion == |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN {
+            match bm.completion == |access_calling|::BOUNDARY_COMPLETION_NORMAL_RETURN {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
                 true -> {
                     // Emit Group 3 (BoundaryCrash) rows.
@@ -895,7 +920,7 @@ machine emit_boundary_call_rows(
                                 true -> cr_status,
                                 false -> {
                                     // Emit Group 5 (OrdinaryEvent::BoundaryCall) row.
-                                    transition (ws.g_event_count as u64) < MAX_U32_AS_U64 {
+                                    match (ws.g_event_count as u64) < MAX_U32_AS_U64 {
                                         false -> PROFILE_ERR_CAPACITY,
                                         true -> {
                                             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
@@ -977,7 +1002,8 @@ machine emit_boundary_call_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_port_write_row(
@@ -992,7 +1018,7 @@ machine emit_port_write_row(
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     let found: LookupIndex = find_service_index(services, service_id, 0u64);
-    transition found.found && found.index < services.length && (ws.g_event_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match found.found && found.index < services.length && (ws.g_event_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let svc: |service_reach|::ServiceDeclarationRow = services[found.index];
@@ -1079,7 +1105,8 @@ machine emit_port_write_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_trapping_integer_row(
@@ -1091,7 +1118,7 @@ machine emit_trapping_integer_row(
     res_ty: |places|::ScalarTypeWire,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
-    transition has_res_scalar && is_fixed_integer_wire(res_ty) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match has_res_scalar && is_fixed_integer_wire(res_ty) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
             // Rust failure_carriers uses the right operand, shift count or
@@ -1108,7 +1135,7 @@ machine emit_trapping_integer_row(
                     }
                 }
             };
-            transition op_ty_res.found && is_fixed_integer_wire(op_ty_res.ty) {
+            match op_ty_res.found && is_fixed_integer_wire(op_ty_res.ty) {
                 false -> PROFILE_ERR_INVALID_SCHEMA,
                 true -> {
                     mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_trap_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -1152,7 +1179,8 @@ machine emit_trapping_integer_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_trapping_float_row(
@@ -1165,7 +1193,7 @@ machine emit_trapping_float_row(
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     let raw_lookup: ScalarLookup = lookup_value_type(ws, raw_id, 0u64);
-    transition raw_lookup.found && raw_lookup.ty.tag == |places|::SCALAR_IEEE_FLOAT && has_res_scalar && scalar_type_eq(res_ty, raw_lookup.ty)
+    let outcome: u8 = match raw_lookup.found && raw_lookup.ty.tag == |places|::SCALAR_IEEE_FLOAT && has_res_scalar && scalar_type_eq(res_ty, raw_lookup.ty)
             && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
@@ -1204,7 +1232,8 @@ machine emit_trapping_float_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_crash_edge_row(
@@ -1214,7 +1243,7 @@ machine emit_crash_edge_row(
     cause: u8,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
-    transition (cause == |tags|::CRASH_CAUSE_TRAP || cause == |tags|::CRASH_CAUSE_ABORT) && (ws.g_crash_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match (cause == |tags|::CRASH_CAUSE_TRAP || cause == |tags|::CRASH_CAUSE_ABORT) && (ws.g_crash_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             mutable wr: |wire|::WireWriter = |wire|::WireWriter {
@@ -1247,14 +1276,15 @@ machine emit_crash_edge_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_has_single_i32_param(
     semantic: @[u8],
     bm: @|access_calling|::BoundaryMachineRow
 ) -> bool8 {
-    transition bm.completion == |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && bm.parameter_count == 1u64 && bm.scalar_parameter_count == 1u64
+    let outcome: bool8 = match bm.completion == |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && bm.parameter_count == 1u64 && bm.scalar_parameter_count == 1u64
             && bm.structural_parameter_count == 0u64 {
         false -> false,
         true -> {
@@ -1276,7 +1306,8 @@ machine boundary_has_single_i32_param(
             };
             ok0.status == |codec|::CODEC_OK && ok0.value == |callable_contract|::PARAMETER_KIND_SCALAR && st.status == |codec|::CODEC_OK && is_i32_wire(st.value)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_external_completion_row(
@@ -1294,16 +1325,17 @@ machine emit_external_completion_row(
 ) -> u8 {
     let arg_lookup: ScalarLookup = lookup_value_type(ws, arg0_id, 0u64);
     let b_found: LookupIndex = find_boundary_index(boundaries, boundary_id, 0u64);
-    transition kind == 1u8 && arg_lookup.found && is_i32_wire(arg_lookup.ty) && b_found.found && b_found.index < boundaries.length && (ws.g_exit_count as u64) < MAX_U32_AS_U64 {
+    let outcome: u8 = match kind == 1u8 && arg_lookup.found && is_i32_wire(arg_lookup.ty) && b_found.found && b_found.index < boundaries.length
+            && (ws.g_exit_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let bm: |access_calling|::BoundaryMachineRow = boundaries[b_found.index];
             let req_found: LookupIndex = find_boundary_index(boundaries, bm.external_completion_requirement, 0u64);
-            transition req_found.found && req_found.index < boundaries.length && boundary_has_single_i32_param(semantic, @bm) {
+            match req_found.found && req_found.index < boundaries.length && boundary_has_single_i32_param(semantic, @bm) {
                 false -> PROFILE_ERR_MALFORMED_MODULE,
                 true -> {
                     let req: |access_calling|::BoundaryMachineRow = boundaries[req_found.index];
-                    transition boundary_has_single_i32_param(semantic, @req) {
+                    match boundary_has_single_i32_param(semantic, @req) {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
                             mutable wr: |wire|::WireWriter = |wire|::WireWriter { offset: ws.g_exit_len, role: |wire|::ROLE_CLOSED_PUBLICATION };
@@ -1371,7 +1403,8 @@ machine emit_external_completion_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1383,8 +1416,9 @@ machine skip_value_decls_only_loop(
     semantic: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(reader, semantic);
@@ -1393,7 +1427,8 @@ machine skip_value_decls_only_loop(
                 false -> skip_value_decls_only_loop(reader, semantic, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_value_decls_only_list(
@@ -1401,7 +1436,7 @@ machine skip_value_decls_only_list(
     semantic: @[u8]
 ) -> u8 {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, semantic, 10u64);
-    match count.status != |codec|::CODEC_OK {
+    transition count.status != |codec|::CODEC_OK {
         true -> count.status,
         false -> skip_value_decls_only_loop(reader, semantic, count.value)
     }
@@ -1419,8 +1454,9 @@ machine emit_ops_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_ops: u64
 ) -> u8
-    terminates by remaining_ops {
-    transition remaining_ops == 0 {
+    terminates by remaining_ops
+{
+    let outcome: u8 = match remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
@@ -1438,12 +1474,13 @@ machine emit_ops_loop(
                 |operations|::Observation::TrappingFloat { raw } ->
                     emit_trapping_float_row(machine_id, block_id, operation.identity, has_scalar, operation.scalar.scalar_type, raw, ws)
             };
-            transition emitted == PROFILE_OK {
+            match emitted == PROFILE_OK {
                 true -> emit_ops_loop(reader, semantic, identities, identity_count, boundaries, services, machine_id, block_id, ws, remaining_ops - 1),
                 false -> emitted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_blocks_loop(
@@ -1458,8 +1495,9 @@ machine emit_blocks_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_blocks: u64
 ) -> u8
-    terminates by remaining_blocks {
-    match remaining_blocks == 0u64 {
+    terminates by remaining_blocks
+{
+    let outcome: u8 = match remaining_blocks == 0u64 {
         true -> PROFILE_OK,
         false -> {
             let block_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -1616,7 +1654,8 @@ machine emit_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_machines_loop(
@@ -1630,8 +1669,9 @@ machine scan_machines_loop(
     index: u64
 ) -> u8
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index < machines.length {
+    terminates by machines.length - index
+{
+    let outcome: u8 = match index < machines.length {
         false -> PROFILE_OK,
         true -> {
             let machine_entry: |catalog|::MachineEntryRow = machines[index];
@@ -1665,7 +1705,8 @@ machine scan_machines_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_group(
@@ -1679,7 +1720,7 @@ machine append_group(
         true -> |wire|::write_bytes(writer, destination, group_bytes),
         false -> s0
     };
-    match s1 == |codec|::CODEC_OK {
+    transition s1 == |codec|::CODEC_OK {
         true -> PROFILE_OK,
         false -> PROFILE_ERR_CAPACITY
     }
@@ -1705,7 +1746,7 @@ public machine derive_and_encode_observation_profile(
     let mc_count: u64 = counts.machine_count;
     let bm_count: u64 = counts.boundary_machine_count;
     let sv_count: u64 = counts.service_count;
-    transition {
+    let outcome: ObservationProfileResult = match {
         has_invocation_scope -> fail_profile(PROFILE_ERR_NON_PORTABLE),
         out.length < |obs|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
         id_count > identities.length || mc_count > machines.length || bm_count > boundary_machines.length || sv_count > tables.services.length ->
@@ -1714,14 +1755,14 @@ public machine derive_and_encode_observation_profile(
             match summary.entry {
                 |prefix|::CallableEntry::Machine { id as entry_id } -> {
                     let hdr_status: u8 = |obs|::obs_encode_header(summary.identity, out);
-                    transition hdr_status == |obs|::OBS_OK {
+                    match hdr_status == |obs|::OBS_OK {
                         false -> fail_profile(PROFILE_ERR_ZERO_COMMITMENT),
                         true -> {
                             let live_machines: @[|catalog|::MachineEntryRow] = @machines[0u64..mc_count];
                             let live_boundaries: @[|access_calling|::BoundaryMachineRow] = @boundary_machines[0u64..bm_count];
                             let live_services: @[|service_reach|::ServiceDeclarationRow] = @tables.services[0u64..sv_count];
                             let entry_lookup: LookupIndex = find_machine_index(live_machines, entry_id, 0u64);
-                            transition entry_lookup.found && entry_lookup.index < live_machines.length {
+                            match entry_lookup.found && entry_lookup.index < live_machines.length {
                                 false -> fail_profile(PROFILE_ERR_MISSING_ENTRY),
                                 true -> {
                                     let entry_row: |catalog|::MachineEntryRow = live_machines[entry_lookup.index];
@@ -1778,7 +1819,7 @@ public machine derive_and_encode_observation_profile(
                                                         ws,
                                                         0u64
                                                     );
-                                                    transition scan_status == PROFILE_OK && ws.g_crash_len <= ws.g_crash_buf.length && ws.g_bcrash_len <= ws.g_bcrash_buf.length
+                                                    match scan_status == PROFILE_OK && ws.g_crash_len <= ws.g_crash_buf.length && ws.g_bcrash_len <= ws.g_bcrash_buf.length
                                                             && ws.g_trap_len <= ws.g_trap_buf.length && ws.g_event_len <= ws.g_event_buf.length
                                                             && ws.g_exit_len <= ws.g_exit_buf.length {
                                                         false -> fail_profile(scan_status),
@@ -1818,7 +1859,8 @@ public machine derive_and_encode_observation_profile(
                 },
                 _ -> fail_profile(PROFILE_ERR_MISSING_ENTRY)
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal_loop(
@@ -1828,8 +1870,9 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice.length >= 8u64 && index <= left_slice.length - 8u64 {
@@ -1844,7 +1887,8 @@ machine bytes_equal_loop(
                         true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Verify a supplied observation profile against a validated Psi module:
@@ -1863,11 +1907,11 @@ public machine verify_module_observation_profile(
     scratch_out: @mutable [u8]
 ) -> u8 {
     let hdr: |obs|::ObservationHeaderDecode = |obs|::obs_decode_header(supplied);
-    transition hdr.status == |obs|::OBS_OK {
+    let outcome: u8 = match hdr.status == |obs|::OBS_OK {
         false -> PROFILE_ERR_HEADER,
         true -> {
             let cmp: u8 = |obs|::obs_compare_identities(hdr.identity, summary.identity);
-            transition cmp == |obs|::OBS_OK {
+            match cmp == |obs|::OBS_OK {
                 false -> PROFILE_ERR_MISMATCH,
                 true -> {
                     let derived: ObservationProfileResult = derive_and_encode_observation_profile(
@@ -1881,7 +1925,7 @@ public machine verify_module_observation_profile(
                         ws,
                         scratch_out
                     );
-                    transition derived.ok && derived.written <= scratch_out.length {
+                    match derived.ok && derived.written <= scratch_out.length {
                         false -> derived.status,
                         true ->
                             match derived.written == supplied.length && bytes_equal_loop(@scratch_out[0u64..derived.written], supplied, 0u64) {
@@ -1892,5 +1936,6 @@ public machine verify_module_observation_profile(
                 }
             }
         }
-    }
+    };
+    outcome
 }

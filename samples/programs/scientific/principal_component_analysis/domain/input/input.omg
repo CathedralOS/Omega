@@ -33,7 +33,8 @@ public machine read(
     )
         blocks?
         terminates? {
-        transition blocks? |console|::Console::read_byte() {
+        let selected_branch: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition selected_branch {
             |console|::ByteRead::Error -> invalid(input),
             |console|::ByteRead::Eof -> finish(input),
             |console|::ByteRead::Byte { value } -> blocks? bound(input, value as i32 + |numeric_policy|::Wrapping)
@@ -212,7 +213,7 @@ machine input_flush(
         digits: u64 in |numeric_policy|::Wrapping,
         fraction: u64 in |numeric_policy|::Wrapping
     ) {
-        transition digits > 0 {
+        match digits > 0 {
             true ->
                 scale(
                     input,
@@ -221,7 +222,7 @@ machine input_flush(
                     0 - (|numeric_conversion|::narrow_u64_to_i32_saturating(fraction as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping)
                 ),
             false -> invalid(input)
-        }
+        };
     }
 
     machine exponent_sign(
@@ -313,7 +314,7 @@ machine input_flush(
         minus: bool8,
         power: i32 in |numeric_policy|::Wrapping
     ) {
-        transition minus {
+        match minus {
             true ->
                 scale(
                     input,
@@ -328,7 +329,7 @@ machine input_flush(
                     negative,
                     power - (|numeric_conversion|::narrow_u64_to_i32_saturating(fraction as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping)
                 )
-        }
+        };
     }
 
     machine scale(
@@ -338,11 +339,11 @@ machine input_flush(
         power: i32 in |numeric_policy|::Wrapping
     ) {
         let exponent: i64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_i32_to_i64(power as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
-        transition exponent < 0 {
+        match exponent < 0 {
             true ->
                 scale_steps(input, value, negative, true, |numeric_conversion|::narrow_i64_to_u64_saturating((0 - exponent) as - |numeric_policy|::Wrapping)),
             false -> scale_steps(input, value, negative, false, |numeric_conversion|::narrow_i64_to_u64_saturating(exponent as - |numeric_policy|::Wrapping))
-        }
+        };
     }
 
     machine scale_steps(

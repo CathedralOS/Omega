@@ -97,7 +97,7 @@ public machine test_audit_rust_texts()
     let driver_source_text: @[u8] = "let pair = SemanticEmissionFacts::retain_target_operations;\nuse source_provider_publication::issue_target_provider_demand as forge;\n";
     let interpreter_source_file: @[u8] = "source-rust/subsystems/interpreter/other.rs";
     let interpreter_source_text: @[u8] = "fn other() { verify_execution_plan(); }";
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -126,7 +126,7 @@ public machine test_audit_rust_texts()
             |dependencies|::violations_release(move violations_step_three);
             |x4_tests_helpers|::require_true(matched);
         }
-    }
+    };
 }
 
 public machine test_driver_calls_audit()
@@ -142,7 +142,7 @@ public machine test_driver_calls_audit()
         "foo_bar ",
         0u64
     ) == 7u64 && |rust_lexer|::skip_quoted_string("abc\" rest", 0u64) == 4u64 && |driver_calls|::contains_any_watched_symbol(skipped_source);
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -168,7 +168,7 @@ public machine test_driver_calls_audit()
             |dependencies|::violations_release(move violations_step_two);
             |x4_tests_helpers|::require_true(lexer_matched && clean_skip && caught_bad);
         }
-    }
+    };
 }
 
 public machine test_psi_ir_audit()
@@ -204,7 +204,7 @@ public machine test_psi_ir_audit()
         "Psi",
         @record_fields[..]
     ) && |psi_ir|::has_top_level_pub_struct(ownership_valid_struct, "Psi", @record_fields[..]);
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -221,7 +221,7 @@ public machine test_psi_ir_audit()
             |dependencies|::violations_release(move violations_step_one);
             |x4_tests_helpers|::require_true(basic_matched && ownership_matched && bad_matched);
         }
-    }
+    };
 }
 
 public machine test_linear_pipeline_and_representations()
@@ -242,7 +242,7 @@ public machine test_linear_pipeline_and_representations()
         },
         |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_zero, package_index as _ } -> move metadata_step_zero
     };
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata_with_recycled);
             crash Trap;
@@ -270,7 +270,7 @@ public machine test_linear_pipeline_and_representations()
             |dependencies|::metadata_release(move metadata_with_recycled);
             |x4_tests_helpers|::require_true(linear_matched && representations_matched);
         }
-    }
+    };
 }
 
 public machine test_single_form_entry_and_layout_regressions()
@@ -370,7 +370,7 @@ public machine test_single_form_entry_and_layout_regressions()
             true -> |paths|::PSI_STAGES_COUNT,
             false -> |paths|::NATIVE_STAGES_COUNT
         };
-        transition stage_index < total {
+        match stage_index < total {
             false -> {},
             true -> {
                 let stage_path: @[u8] = match is_psi {
@@ -403,7 +403,7 @@ public machine test_single_form_entry_and_layout_regressions()
                     }
                 }
             }
-        }
+        };
     }
 
     machine run_single_form_audit(
@@ -414,13 +414,14 @@ public machine test_single_form_entry_and_layout_regressions()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::single_form_entry_violations(repository_root, move list))
-        }
+        };
+        outcome
     }
 
     machine run_layout_audit(
@@ -431,13 +432,14 @@ public machine test_single_form_entry_and_layout_regressions()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |linear_pipeline|::layout_violations(repository_root, move list))
-        }
+        };
+        outcome
     }
 }
 
@@ -553,7 +555,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |evaluated|::options_parse_slice(arguments) {
+        let outcome: |evaluated|::EvaluatedOptions = match |evaluated|::options_parse_slice(arguments) {
             |evaluated|::OptionsParseOutcome::Ok { options } -> move options,
             |evaluated|::OptionsParseOutcome::Error { message } -> {
                 match move message {
@@ -562,7 +564,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                 };
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 
     machine read_file_unwrap(
@@ -573,7 +576,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(1024u64) {
+        let outcome: |byte_buffers|::DynamicBytes = match |byte_buffers|::buffer_allocate(1024u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -585,7 +588,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                     },
                     |runtime|::FileReadOutcome::Ok { contents } -> move contents
                 }
-        }
+        };
+        outcome
     }
 
     machine normalize_to_forward_slashes(
@@ -595,7 +599,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(path.length +| 4u64) {
+        let outcome: |byte_buffers|::DynamicBytes = match |byte_buffers|::buffer_allocate(path.length +| 4u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -610,7 +614,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine join_absolute_entry_path(
@@ -621,7 +626,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(canonical_root_slash.length +| relative_suffix.length +| 4u64) {
+        let outcome: |byte_buffers|::DynamicBytes = match |byte_buffers|::buffer_allocate(canonical_root_slash.length +| relative_suffix.length +| 4u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -635,7 +640,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expect_entry_valid(
@@ -655,14 +661,15 @@ public machine test_evaluated_pipeline_stages_on_disk()
             @parsed_options
         );
         |evaluated|::options_release(move parsed_options);
-        transition move outcome {
+        let selected_outcome: bool8 = match move outcome {
             |evaluated|::EntryValidationOutcome::Valid -> true,
             |evaluated|::EntryValidationOutcome::Invalid { message } -> {
                 |byte_buffers|::buffer_release(move message);
                 false
             },
             |evaluated|::EntryValidationOutcome::Failed -> false
-        }
+        };
+        selected_outcome
     }
 
     machine expect_entry_invalid(
@@ -683,7 +690,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
             @parsed_options
         );
         |evaluated|::options_release(move parsed_options);
-        transition move outcome {
+        let selected_outcome: bool8 = match move outcome {
             |evaluated|::EntryValidationOutcome::Valid -> false,
             |evaluated|::EntryValidationOutcome::Failed -> false,
             |evaluated|::EntryValidationOutcome::Invalid { message } -> {
@@ -693,7 +700,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                 |byte_buffers|::buffer_release(move message);
                 matched
             }
-        }
+        };
+        selected_outcome
     }
 
     machine check_tsv_and_finish(
@@ -704,7 +712,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: bool8 = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> false,
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 match |evaluated|::process_tsv_output(tsv_bytes, options, 0u64, 0u64, 0u64, move list) {
@@ -726,7 +734,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_tsv_produces_violation(
@@ -738,7 +747,7 @@ public machine test_evaluated_pipeline_stages_on_disk()
         crashes? Abort
         terminates?
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: bool8 = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> false,
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 match |evaluated|::process_tsv_output(tsv_bytes, options, 0u64, 0u64, 0u64, move list) {
@@ -760,7 +769,8 @@ public machine test_evaluated_pipeline_stages_on_disk()
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -889,13 +899,14 @@ public machine test_image_production_replay_gateways_on_disk()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::source_rust_audit_violations(repository_root, move list))
-        }
+        };
+        outcome
     }
 }
 
@@ -998,13 +1009,14 @@ public machine test_unreadable_production_source_reported_by_both_audits()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |driver_calls|::violations(repository_root, move list))
-        }
+        };
+        outcome
     }
 
     machine run_spelling_audit_disk(
@@ -1015,13 +1027,14 @@ public machine test_unreadable_production_source_reported_by_both_audits()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 |x4_tests_helpers|::require_ok_violations(blocks? |rust_audit|::representation_spelling_violations(repository_root, move list))
-        }
+        };
+        outcome
     }
 }
 
@@ -1087,7 +1100,7 @@ public machine test_source_pipeline_canonical_root_layout_regression()
         crashes? Abort
         terminates?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let selected_outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -1103,6 +1116,7 @@ public machine test_source_pipeline_canonical_root_layout_regression()
                         |x4_tests_helpers|::require_ok_violations(outcome)
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }

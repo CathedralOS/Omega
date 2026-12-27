@@ -75,7 +75,7 @@ public machine binding_rejection_instance_closed(
 public machine binding_rejection_is_valid(
     record: BindingRejectionRecord
 ) -> bool8 {
-    match record.kind == BIND_REJ_INSTANCE_CLOSED {
+    transition record.kind == BIND_REJ_INSTANCE_CLOSED {
         true -> !record.has_boundary,
         false -> record.kind >= 1u8 && record.kind <= 9u8 && record.has_boundary
     }
@@ -84,7 +84,7 @@ public machine binding_rejection_is_valid(
 public machine instance_close_check(
     active_invocation_count: u64
 ) -> u8 {
-    match active_invocation_count > 0u64 {
+    transition active_invocation_count > 0u64 {
         true -> CLOSE_ERR_BUSY,
         false -> CLOSE_ERR_OK
     }
@@ -105,7 +105,7 @@ public machine instance_error_sponsor_exhaustion(
     chain: @[ExecutionErrorChainNode],
     root_index: u64
 ) -> SponsorExhaustionResult {
-    match instance_error_kind == INST_ERR_EXECUTION && root_index < chain.length {
+    transition instance_error_kind == INST_ERR_EXECUTION && root_index < chain.length {
         false -> SponsorExhaustionResult { found: false, exhaustion_code: 0u32, depth_traversed: 0u64 },
         true -> walk_chain(chain, root_index, chain.length)
     }
@@ -116,8 +116,9 @@ public machine instance_error_sponsor_exhaustion(
         remaining_steps: u64
     ) -> SponsorExhaustionResult
         requires current_index < nodes.length && remaining_steps <= nodes.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: SponsorExhaustionResult = match remaining_steps > 0u64 {
             true -> {
                 let next_remaining: u64 = remaining_steps - 1u64;
                 let traversed: u64 = nodes.length - next_remaining;
@@ -152,6 +153,7 @@ public machine instance_error_sponsor_exhaustion(
                     exhaustion_code: 0u32,
                     depth_traversed: nodes.length
                 }
-        }
+        };
+        outcome
     }
 }

@@ -15,10 +15,10 @@ machine main()
     let represented: |buffers|::Padded<3u64> = [17u8, 0u8, 0u8, 42u8];
     let forwarded: [u8; 4] = |buffers|::Selected::<4u64>::forward::<17u64>(represented);
     let alias_again: |buffers|::Padded<3u64> = forwarded;
-    transition observe(@alias_again) == 42u8 && forwarded[0u64] == 17u8 && Count == 17u64 && Bias == 9u64 {
+    match observe(@alias_again) == 42u8 && forwarded[0u64] == 17u8 && Count == 17u64 && Bias == 9u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

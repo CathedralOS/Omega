@@ -29,10 +29,11 @@ machine linear(
     let cb: f64 = 0.0 - step * newton.field.cb;
     let cc: f64 = 1.0 - step * newton.field.cc;
     let determinant: f64 = aa * (bb * cc - bc * cb) - ab * (ba * cc - bc * ca) + ac * (ba * cb - bb * ca);
-    transition |rates|::magnitude(determinant) > 1e-30 && |rates|::magnitude(determinant) < 1e100 {
+    let outcome: bool8 = match |rates|::magnitude(determinant) > 1e-30 && |rates|::magnitude(determinant) < 1e100 {
         true -> solve(newton, aa, ab, ac, ba, bb, bc, ca, cb, cc, determinant),
         false -> failed()
-    }
+    };
+    outcome
 
     machine solve(
         newton: @mutable Newton,
@@ -101,7 +102,8 @@ public machine implicit(
             b: next.value.b - initial.b - step * next.field.b,
             c: next.value.c - initial.c - step * next.field.c
         };
-        transition |rates|::norm(@next.residual, @next.value, problem) <= 0.01 && |rates|::physical(@next.value) {
+        let selected_branch: bool8 = |rates|::norm(@next.residual, @next.value, problem) <= 0.01 && |rates|::physical(@next.value);
+        transition selected_branch {
             true -> converged(next),
             false -> correction_guard(problem, initial, step, next)
         }
@@ -158,7 +160,8 @@ public machine implicit(
             b: next.value.b + next.damping * next.delta.b,
             c: next.value.c + next.damping * next.delta.c
         };
-        transition |rates|::physical(@next.candidate) {
+        let selected_branch: bool8 = |rates|::physical(@next.candidate);
+        transition selected_branch {
             true -> update(problem, initial, step, next),
             false -> retry(problem, initial, step, next)
         }

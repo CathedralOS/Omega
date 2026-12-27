@@ -7,9 +7,9 @@ machine main() crashes? Trap {
     let explicit: bool8 = match identity::<Pair>(pair) { (a, b) -> !a && b, };
     let inferred: bool8 = match identity(pair) { (a, b) -> !a && b, };
     let wrapped: bool8 = match identity(Wrapper { pair: pair }).pair { (a, b) -> !a && b, };
-    transition identity(pair) {
+    match identity(pair) {
         (a, b) -> check(!a && b && literal && explicit && inferred && wrapped),
-    }
+    };
     machine check(good: bool8) crashes? Trap { transition good { true -> done(), false -> wrong() } }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }

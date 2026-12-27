@@ -39,13 +39,13 @@ machine shrink_test_buf<T [copy]>(
     ensures slot.length <= 4294967294u64
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<T>(len) {
+    match |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
             let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
             |dyn|::release::<T>(move old_buf);
         }
-    }
+    };
 
     machine swap_test_buf<E [copy]>(
         dst: @mutable |dyn|::DynamicBuffer<E>,
@@ -169,12 +169,13 @@ machine test_make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine test_set_machine(
@@ -184,14 +185,15 @@ machine test_set_machine(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false ->
             |lpir|::set_machines_at(program, slot, value) && |dyn|::ensure_len_zeroed_in_place::<|lpir|::MachineContractRow>(
                 @mutable program.machine_meta,
                 slot + 1u64
             )
-    }
+    };
+    outcome
 }
 
 machine test_make_substitution(
@@ -199,12 +201,13 @@ machine test_make_substitution(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |instance_types|::substitution_create() {
+    let outcome: |instance_types|::Substitution = match |instance_types|::substitution_create() {
         |instance_types|::SubstitutionCreateOutcome::Failed -> {
             crash Trap;
         },
         |instance_types|::SubstitutionCreateOutcome::Ok { bindings } -> move bindings
-    }
+    };
+    outcome
 }
 
 public trait LowerSyntaxTests {
@@ -1074,6 +1077,18 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
                                                         }
                                                     };
 
+                                                    check_returned_match(
+                                                        @mutable tables,
+                                                        @mutable resolved,
+                                                        @mutable typed,
+                                                        @prepared,
+                                                        @params,
+                                                        @clauses,
+                                                        sel_sym,
+                                                        first_sym,
+                                                        @mutable program
+                                                    );
+
                                                     // Replace the Boolean selector with a domain over the first integer.
                                                     // The selected arm must branch on the predicate applied to that capture.
                                                     let ready_name: u32 = |rside|::intern_name(@mutable resolved.names, "u64::Ready");
@@ -1246,6 +1261,80 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
             |rside|::resolved_syntax_side_table_release(move resolved);
         }
     };
+}
+
+// Use the same typed match as the direct CFG test, with an immutable
+// binding and the ordinary final transition produced by the parser.
+machine check_returned_match(
+    tables: @mutable |trees|::SyntaxTreeTables,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    params: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    owner: u32,
+    other: u32,
+    program: @mutable |lpir|::LoweredProgram
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+{
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "outcome");
+    let symbol: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_LOCAL, owner, name, false, 1, 0, 0);
+    set_sym_type(typed, symbol, |tside|::TYPE_U64);
+    |rside|::local_syms_set(resolved, 1, symbol);
+    |rside|::expr_syms_set(resolved, 5, symbol);
+    |tside|::expr_types_set(typed, 5, |tside|::TYPE_U64);
+    |exprs|::expr_path_members_set(@mutable tables.expressions, 0, |ids|::ident_missing());
+    tables.expressions.path_count = 1;
+    |exprs|::expr_nodes_set(@mutable tables.expressions, 5, |exprs|::ExpressionNode::Name { members: make_span(0, 1), extra: 0 });
+    tables.expressions.count = 6;
+    |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { initial_value: make_handle(4),.. });
+    |flow|::stmt_statements_set(@mutable tables.statements, 1, |flow|::StatementNode::LocalData { slot: 0 });
+    |flow|::stmt_handles_set(@mutable tables.statements, 1, make_handle(1));
+    |flow|::stmt_targets_set(@mutable tables.statements, 0, |flow|::TransitionTargetNode::Value { expression: make_handle(5) });
+    |flow|::stmt_transitions_set(
+        @mutable tables.statements,
+        0,
+        |flow|::TableTransition {
+            target: make_handle(0),
+            guard: |flow|::TransitionGuardNode::Always,
+            exit: |flow|::TransitionExit::Ordinary,
+            ends_dispatch: true,
+            ..
+        }
+    );
+    |flow|::stmt_statements_set(@mutable tables.statements, 2, |flow|::StatementNode::Transition { slot: 0 });
+    |flow|::stmt_handles_set(@mutable tables.statements, 2, make_handle(2));
+    tables.statements.local_data_count = 1;
+    tables.statements.target_count = 1;
+    tables.statements.transition_count = 1;
+    tables.statements.count = 3;
+    tables.statements.handle_count = 3;
+    let declaration: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 3), statements: make_span(1, 2), .. };
+    |lowerer|::init_lowered_program(program);
+    |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, owner, program);
+    require_ok(|lowerer|::is_ok(program) && program.block_count == 4 && program.local_count == 3);
+    let join: |lpir|::LoweredBlock = |lpir|::blocks_at(program, 3);
+    require_ok(join.terminator_kind == |lpir|::TERM_RETURN && join.exit_origin.statement == 2);
+    require_ok(join.inst_count == 1 && join.term_val_a == join.inst_start +| 1 && |lpir|::insts_at(program, join.inst_start as u64).op == |lpir|::OP_BLOCK_PARAM);
+
+    // A mutable slot retains its normal storage even if returned immediately.
+    |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { initial_value: make_handle(4), is_mutable: true,.. });
+    |lowerer|::init_lowered_program(program);
+    |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, owner, program);
+    require_ok(|lowerer|::is_ok(program) && program.local_count == 4 && |lpir|::blocks_at(program, 3).inst_count == 3);
+    |flow|::stmt_local_data_set(@mutable tables.statements, 0, |flow|::TableLocalData { initial_value: make_handle(4),.. });
+
+    // A same-typed name resolving to another binding must keep the store.
+    |rside|::expr_syms_set(resolved, 5, other);
+    |lowerer|::init_lowered_program(program);
+    |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, owner, program);
+    require_ok(|lowerer|::is_ok(program) && program.block_count == 4 && program.local_count == 4);
+    let kept: |lpir|::LoweredBlock = |lpir|::blocks_at(program, 3);
+    require_ok(kept.inst_count == 3 && |lpir|::insts_at(program, (kept.inst_start as u64) + 1).op == |lpir|::OP_STORE_LOCAL);
+    let read: |lpir|::LoweredInst = |lpir|::insts_at(program, (kept.inst_start as u64) + 2);
+    require_ok(read.op == |lpir|::OP_LOAD_LOCAL && read.arg_a == 2);
 }
 
 machine set_sym_type(
@@ -3343,7 +3432,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             requires element_index <= 4096
             terminates by 4096 - element_index
         {
-            transition element_index < 4096 {
+            match element_index < 4096 {
                 false -> {},
                 true -> {
                     match element_index < nodes.length {
@@ -3354,7 +3443,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
                     };
                     fill_nodes(nodes, element_index + 1)
                 }
-            }
+            };
         }
 
         machine fill_handles(
@@ -3364,7 +3453,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             requires element_index <= 4096
             terminates by 4096 - element_index
         {
-            transition element_index < 4096 {
+            match element_index < 4096 {
                 false -> {},
                 true -> {
                     match element_index < handles.length {
@@ -3375,7 +3464,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
                     };
                     fill_handles(handles, element_index + 1)
                 }
-            }
+            };
         }
 
         machine fill_etypes(
@@ -3385,7 +3474,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
             requires element_index <= 4096
             terminates by 4096 - element_index
         {
-            transition element_index < 4096 {
+            match element_index < 4096 {
                 false -> {},
                 true -> {
                     match element_index < etypes.length {
@@ -3396,7 +3485,7 @@ public machine test_wide_array_lowers_siblings_in_argument_order()
                     };
                     fill_etypes(etypes, element_index + 1)
                 }
-            }
+            };
         }
     }
 }
@@ -4087,7 +4176,7 @@ machine check_i8_policy_default_local(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition carrier == |tside|::TYPE_I8 {
+    match carrier == |tside|::TYPE_I8 {
         false -> {},
         true -> {
             mutable row_w_1802: |tside|::DomainPredicate = |tside|::domain_predicates_get(typed, 6);
@@ -4114,7 +4203,7 @@ machine check_i8_policy_default_local(
             require_ok(|lpir|::insts_at(program, 0).op == constant && |lpir|::insts_at(program, 0).type_id == carrier);
             require_ok(|lpir|::insts_at(program, 1).op == |lpir|::OP_STORE_LOCAL && |lpir|::insts_at(program, 1).type_id == carrier);
         }
-    }
+    };
 }
 
 public machine test_refuses_unsupported_nodes_and_zero_handle_spans()
@@ -5629,7 +5718,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
         requires slot <= limit
         terminates by limit - slot
     {
-        transition slot < limit && slot < program.insts.length {
+        match slot < limit && slot < program.insts.length {
             false -> {},
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -5647,7 +5736,7 @@ public machine test_numeric_policy_propagation_and_removal_cast()
                 };
                 check_insts(program, slot + 1u64, limit, saw_mul, saw_add)
             }
-        }
+        };
     }
 }
 
@@ -6402,7 +6491,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         requires slot <= program.insts.length
         terminates by program.insts.length - slot
     {
-        transition {
+        let outcome: bool8 = match {
             slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
             |lpir|::insts_at(program, slot).op != |lpir|::OP_INDEX_READ -> indexed_count(program, slot + 1, widened),
             slot == 0 || (|lpir|::insts_at(program, slot).arg_b as u64) != slot -> false,
@@ -6414,7 +6503,8 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
                     program,
                     slot - 2
                 ).type_id == |tside|::TYPE_U32
-        }
+        };
+        outcome
     }
 
     machine check_insts(
@@ -6429,7 +6519,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
+        match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 match {
@@ -6450,7 +6540,7 @@ public machine test_float_literals_zero_value_and_mutable_window_lowering()
                 check_insts(program, mut_slice_ty, saw_f32_125, saw_f64_neg2, saw_f64_zero, saw_mut_window, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -7237,7 +7327,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
+        match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 match {
@@ -7261,7 +7351,7 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
                 check_ops(program, saw_asm, saw_size_of, saw_indirect, saw_atomic, saw_ordering, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -7938,7 +8028,7 @@ public machine test_guard_only_match_coverage()
         ensures embed(base) % embed(align) == 0
         reaches none
     {
-        match {
+        transition {
             align == 1u64 -> {},
             align == 2u64 -> {},
             align == 4u64 -> {},
@@ -9015,13 +9105,13 @@ machine dispatch_fixture(
     )
         terminates by remaining
     {
-        transition remaining == 0 {
+        match remaining == 0 {
             true -> {},
             false -> {
                 |exprs|::expr_arms_set(expressions, remaining - 1, arm);
                 fill_arms(expressions, arm, remaining - 1)
             }
-        }
+        };
     }
 
     machine record_arm(
@@ -9267,13 +9357,13 @@ public machine test_dispatch_compares_boolean_literals_on_one_subject()
         requires count <= arms.length
         terminates by count
     {
-        transition count > 0 {
+        match count > 0 {
             true -> {
                 arms[count - 1] = arm;
                 fill(arms, arm, count - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -11291,7 +11381,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         requires index <= program.insts.length
         terminates by program.insts.length - index
     {
-        transition index >= (program.inst_count as u64) || index >= program.insts.length {
+        match index >= (program.inst_count as u64) || index >= program.insts.length {
             true -> {},
             false -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -11335,7 +11425,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
                 };
                 scan_emitted(program, index + 1u64, app_sym, win_sym, git_sym, art_spec, saw_app, saw_target, saw_git, saw_call)
             }
-        }
+        };
     }
 }
 
@@ -12516,13 +12606,14 @@ public machine test_applied_results_match_a_complete_binding()
     ) -> u32
         terminates by remaining
     {
-        transition remaining > 0 {
+        let outcome: u32 = match remaining > 0 {
             false -> inner,
             true -> {
                 let outer: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_SLICE, inner, 0, 0);
                 wrap(pool, outer, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -12944,7 +13035,7 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
     {
         let start: u32 = pool.args_count;
         let at: u64 = start as u64;
-        transition start <= 4294967293u32 && at < pool.args.length && at + 1 < pool.args.length {
+        let outcome: u32 = match start <= 4294967293u32 && at < pool.args.length && at + 1 < pool.args.length {
             true -> {
                 |tside|::pool_args_set(pool, at, subject);
                 |tside|::pool_args_set(pool, at + 1, count);
@@ -12954,7 +13045,8 @@ public machine test_mixed_provider_arguments_close_in_their_own_specialization()
             false -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -13064,7 +13156,7 @@ machine lower_registrar(
                 }
             }
         }
-    }
+    };
 
     machine exercise(
         missing_callback: bool8,
@@ -13172,7 +13264,7 @@ machine lower_registrar(
         let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 3), .. };
         |lowerer|::init_lowered_program(program);
         |lowerer|::lower_machine("", tables, resolved, typed, prepared, params, clauses, declaration, caller, program);
-        transition missing_callback {
+        match missing_callback {
             true -> {
                 require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL && program.refusal.related_symbol == member);
                 require_ok(program.refusal.span_end == source.length && program.arg_count == 0);
@@ -13225,7 +13317,7 @@ machine lower_registrar(
                     bound
                 ) == 9);
             }
-        }
+        };
     }
 }
 
@@ -14293,13 +14385,13 @@ public machine test_predicate_bindings_restore_shadowed_values()
         terminates by limit - index
         crashes? Trap
     {
-        transition index == limit {
+        match index == limit {
             true -> {},
             false -> {
                 require_ok(|lowerer|::push_predicate_binding(values, (index + 1u64) as u32, (index + 1001u64) as u32));
                 push_many_bindings(values, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine pop_many_bindings(
@@ -14310,13 +14402,13 @@ public machine test_predicate_bindings_restore_shadowed_values()
         terminates by remaining
         crashes? Trap
     {
-        transition remaining == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 require_ok(|lowerer|::pop_predicate_binding(values, remaining as u32));
                 pop_many_bindings(values, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -14457,13 +14549,13 @@ public machine test_inductive_search_outgrows_its_small_table()
     )
         terminates by remaining
     {
-        transition remaining > 0 {
+        match remaining > 0 {
             false -> {},
             true -> {
                 _ = declare_symbol(resolved, parent, |rside|::KIND_VARIANT, "Case", index);
                 declare_variants(resolved, parent, index +| 1u32, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -14528,13 +14620,14 @@ public machine test_field_occurrences_outgrow_their_small_table()
     ) -> u32
         terminates by remaining
     {
-        transition remaining > 0 {
+        let outcome: u32 = match remaining > 0 {
             false -> inner,
             true -> {
                 let outer: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_SLICE, inner, 0, 0);
                 wrap(pool, outer, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 
     machine check_field(
@@ -15901,13 +15994,13 @@ public machine test_generic_field_write_substitutes_rhs_type()
         terminates by remaining
         crashes? Trap
     {
-        transition remaining == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 require_ok(|tside|::append_type_arg(pool, argument));
                 append_arguments(pool, argument, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine make_ident(
@@ -15936,7 +16029,7 @@ public machine test_generic_field_write_substitutes_rhs_type()
         terminates by remaining
         crashes? Trap
     {
-        transition remaining == 0u64 || index >= program.insts.length {
+        let outcome: bool8 = match remaining == 0u64 || index >= program.insts.length {
             true -> saw_write,
             false -> {
                 match |lpir|::insts_at(program, index).op == |lpir|::OP_FIELD_WRITE {
@@ -15947,7 +16040,8 @@ public machine test_generic_field_write_substitutes_rhs_type()
                     false -> scan_writes(program, index + 1u64, remaining - 1u64, saw_write)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -16056,7 +16150,7 @@ public machine test_service_parents_catalog_capacity_twins()
         requires index <= target && target <= 256u64
         terminates by target -index
     {
-        transition index == target {
+        match index == target {
             true -> {},
             false -> {
                 let slot: u64 = (resolved.symbol_count as u64);
@@ -16072,7 +16166,7 @@ public machine test_service_parents_catalog_capacity_twins()
                 };
                 seed_closed_boundary_traits(resolved, target, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -18652,7 +18746,7 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
                 }
             }
         }
-    }
+    };
 
     machine scan_nans(
         program: @|lpir|::LoweredProgram,
@@ -18663,7 +18757,7 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+        match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> {},
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -18678,7 +18772,7 @@ public machine test_undetermined_nan_and_requirement_binding_lowering_twins()
                 };
                 scan_nans(program, index + 1u64, saw_f32_nan, saw_f64_nan)
             }
-        }
+        };
     }
 }
 
@@ -18707,7 +18801,7 @@ machine run_atomic_case(
             run_with_tables(case_id, source, @mutable tables);
             |trees|::syntax_tree_tables_release(move tables);
         }
-    }
+    };
 
     machine ident_at(
         start: u32,
@@ -18867,7 +18961,7 @@ machine run_atomic_case(
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -18876,7 +18970,8 @@ machine run_atomic_case(
                     false -> has_atomic_op(program, expected_op, expected_args, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_any_atomic_op(
@@ -18886,7 +18981,7 @@ machine run_atomic_case(
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -18895,7 +18990,8 @@ machine run_atomic_case(
                     false -> has_any_atomic_op(program, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_u8_const(
@@ -18906,7 +19002,7 @@ machine run_atomic_case(
         requires index <= |lpir|::MAX_LOWERED_INSTS
         terminates by |lpir|::MAX_LOWERED_INSTS - index
     {
-        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
+        let outcome: bool8 = match index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS && index < program.insts.length {
             false -> false,
             true -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
@@ -18915,7 +19011,8 @@ machine run_atomic_case(
                     false -> has_u8_const(program, expected_val, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_all(
@@ -19122,7 +19219,7 @@ machine run_atomic_case(
                 run_with_resolved(case_id, source, tables, @mutable resolved);
                 |rside|::resolved_syntax_side_table_release(move resolved);
             }
-        }
+        };
     }
 
     machine run_with_resolved(
@@ -19142,7 +19239,7 @@ machine run_atomic_case(
                 run_with_typed(case_id, source, tables, resolved, @mutable typed);
                 |tside|::typed_syntax_side_table_release(move typed);
             }
-        }
+        };
     }
 
     machine run_with_typed(
@@ -19163,7 +19260,7 @@ machine run_atomic_case(
                 run_with_prepared(case_id, source, tables, resolved, typed, @mutable prepared);
                 |pside|::prepared_syntax_side_table_release(move prepared);
             }
-        }
+        };
     }
 
     machine run_with_prepared(
@@ -19198,7 +19295,7 @@ machine run_atomic_case(
                 };
                 |machines|::parameter_page_release(move params);
             }
-        }
+        };
     }
 }
 
@@ -19269,12 +19366,13 @@ machine test_resolved(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |rside|::resolved_syntax_side_table_create() {
+    let outcome: |rside|::ResolvedSyntaxSideTable = match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved
-    }
+    };
+    outcome
 }
 
 machine test_typed(
@@ -19282,12 +19380,13 @@ machine test_typed(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |tside|::typed_syntax_side_table_create() {
+    let outcome: |tside|::TypedSyntaxSideTable = match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
         |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed
-    }
+    };
+    outcome
 }
 
 public machine test_projected_natural_distance_and_policy_twins()
@@ -19491,13 +19590,13 @@ public machine test_large_call_graph_propagates_and_refuses_missing_target()
         crashes? Trap
         terminates by remaining
     {
-        transition remaining == 0 {
+        match remaining == 0 {
             true -> {},
             false -> {
                 require_ok(|lpir|::append_inst(program, block, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 257, 0, 0) != 0);
                 calls(program, block, remaining - 1)
             }
-        }
+        };
     }
 
     machine machines_until(
@@ -19510,13 +19609,13 @@ public machine test_large_call_graph_propagates_and_refuses_missing_target()
         requires next <= 258
         terminates by 258u32 - next
     {
-        transition next == 258 {
+        match next == 258 {
             true -> {},
             false -> {
                 require_ok(|lpir|::append_machine(program, |lpir|::LoweredMachine { sym_id: caller, spec_id: next,.. }) == next);
                 machines_until(program, caller, next + 1)
             }
-        }
+        };
     }
 }
 
@@ -19582,14 +19681,14 @@ public machine test_service_closure_and_propagation_above_inline_width()
         requires index <= 39
         terminates by 39u64 - index
     {
-        transition index == 39 {
+        match index == 39 {
             true -> {},
             false -> {
                 require_ok(index < entries.length);
                 entries[index] = |rside|::BoundaryParent { child: 2, parent: (index + 3) as u32 };
                 parents(entries, index + 1)
             }
-        }
+        };
     }
 
     machine check_symbols(
@@ -19601,7 +19700,7 @@ public machine test_service_closure_and_propagation_above_inline_width()
         requires index <= 40
         terminates by 40u64 - index
     {
-        transition index == 40 {
+        match index == 40 {
             true -> {},
             false -> {
                 let caller: u64 = |lpir|::service_row_base(@program.reach, 0) +| index;
@@ -19616,6 +19715,6 @@ public machine test_service_closure_and_propagation_above_inline_width()
                 require_ok(page.symbols[index % 32u64] == index + 2);
                 check_symbols(program, root, index + 1)
             }
-        }
+        };
     }
 }

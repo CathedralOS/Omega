@@ -32,7 +32,7 @@ machine check_const_extents(buf: @[u8], blocks: @[u64]) -> u64 {
         true -> need_eq_plus1(blocks, 3u64),
         false -> 0u64
     };
-    match !ok1 && ok2 {
+    transition !ok1 && ok2 {
         true -> v3,
         false -> 0u64
     }
@@ -50,7 +50,7 @@ machine extent_chain_idx(count: u64, out: @mutable [u64], i: u64) -> u64
         true -> out[i],
         _ -> 0u64
     };
-    match direct <= 100u64 && snap <= 100u64 {
+    transition direct <= 100u64 && snap <= 100u64 {
         true -> direct + snap,
         false -> 0u64
     }
@@ -69,7 +69,7 @@ machine need_strict_span(seg: @[u8], a_start: u64, len: u64) -> u64
 }
 
 machine sum_order_eq_field(seg: @[u8], a: PathRow, b: PathRow) -> u64 {
-    match a.path_start <= 4096u64 && a.path_len <= 4096u64 && b.path_len <= 4096u64 {
+    let outcome: u64 = match a.path_start <= 4096u64 && a.path_len <= 4096u64 && b.path_len <= 4096u64 {
         false -> 0u64,
         true -> {
             let ok: bool8 = a.path_len == b.path_len;
@@ -92,7 +92,8 @@ machine sum_order_eq_field(seg: @[u8], a: PathRow, b: PathRow) -> u64 {
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

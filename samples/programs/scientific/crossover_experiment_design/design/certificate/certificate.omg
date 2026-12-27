@@ -102,9 +102,13 @@ public machine certify(
     ) -> bool8
         terminates? {
         transition value >= 0 && value < request.treatments && value < 3 {
-            true -> unique(request, allocation, subject, period, seen, index, value, treatment_bit(value)),
+            true -> value_finish(request, allocation, subject, period, seen, index, value),
             false -> false
         }
+
+        machine value_finish(request: @|model|::Request, allocation: @mutable |model|::Allocation, subject: i32 in |numeric_policy|::Wrapping, period: i32 in |numeric_policy|::Wrapping, seen: i32 in |numeric_policy|::Wrapping, index: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool8
+        terminates?
+            requires value >= 0 && value < request.treatments && value < 3 { unique(request, allocation, subject, period, seen, index, value, treatment_bit(value)) }
     }
 
     machine unique(

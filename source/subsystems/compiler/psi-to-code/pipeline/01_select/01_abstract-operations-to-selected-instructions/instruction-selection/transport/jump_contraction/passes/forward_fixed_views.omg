@@ -117,8 +117,9 @@ public machine forward_fixed_views_in_block_with_scratch(
     rewrites_out: @mutable [ForwardRewrite]
 ) -> u64
     requires instructions.length <= 4294967295u64
-    requires vregs.length <= 4294967295u64 {
-    match instructions.length < 2u64 {
+    requires vregs.length <= 4294967295u64
+{
+    let outcome: u64 = match instructions.length < 2u64 {
         true -> 0u64,
         false -> {
             let initial_sources: u64 = match is_entry_block && entry_has_no_preds {
@@ -144,7 +145,8 @@ public machine forward_fixed_views_in_block_with_scratch(
             );
             final_counts.rewrite_count
         }
-    }
+    };
+    outcome
 
     machine source_conflicts(
         sources: @[FixedSourceEntry],
@@ -154,8 +156,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> bool8
         requires source_count <= sources.length && entry_index <= source_count
-        terminates by source_count - entry_index {
-        transition (entry_index < source_count) {
+        terminates by source_count - entry_index
+    {
+        let outcome: bool8 = match (entry_index < source_count) {
             false -> false,
             true -> {
                 let entry: FixedSourceEntry = sources[entry_index];
@@ -164,7 +167,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> source_conflicts(sources, source_count, register_id, view_mask, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine alias_conflicts(
@@ -175,8 +179,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> bool8
         requires alias_count <= aliases.length && entry_index <= alias_count
-        terminates by alias_count - entry_index {
-        transition (entry_index < alias_count) {
+        terminates by alias_count - entry_index
+    {
+        let outcome: bool8 = match (entry_index < alias_count) {
             false -> false,
             true -> {
                 let entry: FixedAliasEntry = aliases[entry_index];
@@ -185,7 +190,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> alias_conflicts(aliases, alias_count, source_register, view_mask, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seed_entry_sources(
@@ -198,8 +204,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires vregs.length <= 4294967295u64 && vreg_index <= vregs.length
         requires source_count <= sources.length
         ensures result <= sources.length
-        terminates by vregs.length - vreg_index {
-        transition (vreg_index < vregs.length) {
+        terminates by vregs.length - vreg_index
+    {
+        let outcome: u64 = match (vreg_index < vregs.length) {
             false -> source_count,
             true -> {
                 let info: ForwardVregInfo = vregs[vreg_index];
@@ -219,7 +226,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> seed_entry_sources(block_index, vregs, sources, vreg_index + 1u64, source_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_source(
@@ -229,8 +237,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> SourceLookupResult
         requires source_count <= sources.length && entry_index <= source_count
-        terminates by source_count - entry_index {
-        transition (entry_index < source_count) {
+        terminates by source_count - entry_index
+    {
+        let outcome: SourceLookupResult = match (entry_index < source_count) {
             false -> SourceLookupResult { found: false, fixed_view: 0u32, view_mask: 0u64 },
             true -> {
                 let entry: FixedSourceEntry = sources[entry_index];
@@ -243,7 +252,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> find_source(sources, source_count, register_id, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_alias(
@@ -253,8 +263,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> AliasLookupResult
         requires alias_count <= aliases.length && entry_index <= alias_count
-        terminates by alias_count - entry_index {
-        transition (entry_index < alias_count) {
+        terminates by alias_count - entry_index
+    {
+        let outcome: AliasLookupResult = match (entry_index < alias_count) {
             false ->
                 AliasLookupResult {
                     found: false,
@@ -274,7 +285,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> find_alias(aliases, alias_count, copy_register, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine path_is_clear(
@@ -285,8 +297,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         end_index: u64
     ) -> bool8
         requires mid_index <= end_index && end_index <= instructions.length
-        terminates by end_index - mid_index {
-        transition (mid_index < end_index) {
+        terminates by end_index - mid_index
+    {
+        let outcome: bool8 = match (mid_index < end_index) {
             false -> true,
             true -> {
                 let row: ForwardInstRow = instructions[mid_index];
@@ -301,7 +314,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     false -> path_is_clear(instructions, vregs, target_mask, mid_index + 1u64, end_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine remove_alias_at(
@@ -314,8 +328,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires alias_count <= aliases.length
         requires write_index <= read_index && read_index <= alias_count
         ensures result <= alias_count
-        terminates by alias_count - read_index {
-        transition (read_index < alias_count) {
+        terminates by alias_count - read_index
+    {
+        let outcome: u64 = match (read_index < alias_count) {
             false -> write_index,
             true -> {
                 match read_index == remove_index {
@@ -326,7 +341,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_sources_non_overlapping(
@@ -341,8 +357,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires source_count <= sources.length
         requires write_index <= read_index && read_index <= source_count
         ensures result <= source_count
-        terminates by source_count - read_index {
-        transition (read_index < source_count) {
+        terminates by source_count - read_index
+    {
+        let outcome: u64 = match (read_index < source_count) {
             false -> write_index,
             true -> {
                 let entry: FixedSourceEntry = sources[read_index];
@@ -355,7 +372,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_aliases_non_overlapping(
@@ -370,8 +388,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires alias_count <= aliases.length
         requires write_index <= read_index && read_index <= alias_count
         ensures result <= alias_count
-        terminates by alias_count - read_index {
-        transition (read_index < alias_count) {
+        terminates by alias_count - read_index
+    {
+        let outcome: u64 = match (read_index < alias_count) {
             false -> write_index,
             true -> {
                 let entry: FixedAliasEntry = aliases[read_index];
@@ -384,7 +403,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_copy_step(
@@ -405,10 +425,11 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires counts.source_count <= sources.length && counts.alias_count <= aliases.length && counts.rewrite_count <= max_rewrites
         ensures result.counts.source_count <= sources.length
         ensures result.counts.alias_count <= aliases.length
-        ensures result.counts.rewrite_count <= max_rewrites {
+        ensures result.counts.rewrite_count <= max_rewrites
+    {
         let src_slot: u64 = inst.copy_source_register as u64;
         let dst_slot: u64 = inst.copy_dest_register as u64;
-        match inst.is_pure_copy && src_slot < vregs.length && dst_slot < vregs.length {
+        let outcome: CopyStepResult = match inst.is_pure_copy && src_slot < vregs.length && dst_slot < vregs.length {
             false -> CopyStepResult {
                     counts: counts,
                     recorded_alias: false,
@@ -542,7 +563,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine maybe_retain_sources(
@@ -554,8 +576,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         evict_reg: u32
     ) -> u64
         requires source_count <= sources.length
-        ensures result <= sources.length {
-        match should_retain {
+        ensures result <= sources.length
+    {
+        transition should_retain {
             true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
             false -> source_count
         }
@@ -570,8 +593,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         evict_reg: u32
     ) -> u64
         requires alias_count <= aliases.length
-        ensures result <= aliases.length {
-        match should_retain {
+        ensures result <= aliases.length
+    {
+        transition should_retain {
             true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
             false -> alias_count
         }
@@ -586,8 +610,9 @@ public machine forward_fixed_views_in_block_with_scratch(
     ) -> BlockForwardCounts
         requires copy_step.counts.source_count <= sources.length && copy_step.counts.alias_count <= aliases.length
         ensures result.source_count <= sources.length && result.alias_count <= aliases.length
-        ensures result.rewrite_count == copy_step.counts.rewrite_count {
-        match inst.is_call {
+        ensures result.rewrite_count == copy_step.counts.rewrite_count
+    {
+        let outcome: BlockForwardCounts = match inst.is_call {
             true -> BlockForwardCounts {
                     source_count: 0u64,
                     alias_count: 0u64,
@@ -619,7 +644,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     rewrite_count: copy_step.counts.rewrite_count
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_fresh_def_step(
@@ -630,10 +656,11 @@ public machine forward_fixed_views_in_block_with_scratch(
         source_count: u64
     ) -> u64
         requires source_count <= sources.length
-        ensures result <= sources.length {
+        ensures result <= sources.length
+    {
         let def_slot: u64 = inst.def_register as u64;
-        match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_fixed_view_mask != 0u64 && inst.def_is_eligible_source
-                && def_slot < vregs.length && source_count < sources.length {
+        let outcome: u64 = match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_fixed_view_mask != 0u64
+                && inst.def_is_eligible_source && def_slot < vregs.length && source_count < sources.length {
             false -> source_count,
             true -> {
                 let def_info: ForwardVregInfo = vregs[def_slot];
@@ -657,7 +684,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_instructions(
@@ -677,8 +705,9 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires counts.source_count <= sources.length
         requires counts.alias_count <= aliases.length
         requires counts.rewrite_count <= max_rewrites
-        terminates by instructions.length - inst_index {
-        transition (inst_index < instructions.length) {
+        terminates by instructions.length - inst_index
+    {
+        let outcome: BlockForwardCounts = match (inst_index < instructions.length) {
             false -> counts,
             true -> {
                 let inst: ForwardInstRow = instructions[inst_index];
@@ -703,7 +732,8 @@ public machine forward_fixed_views_in_block_with_scratch(
                 };
                 scan_instructions(block_index, instructions, vregs, sources, aliases, rewrites_out, max_rewrites, inst_index + 1u64, next_counts)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -713,7 +743,8 @@ public machine compute_settlement_prefix_map(
     prefix_out: @mutable [u32]
 ) -> u32
     requires remove_indices.length <= 1048576u64
-    requires prefix_out.length == remove_indices.length + 1u64 {
+    requires prefix_out.length == remove_indices.length + 1u64
+{
     build(remove_indices, prefix_out, 0u64, 0u32)
 
     machine build(
@@ -726,8 +757,9 @@ public machine compute_settlement_prefix_map(
         requires prefix_out.length == remove_indices.length + 1u64
         requires inst_index <= remove_indices.length
         requires (kept_count as u64) <= inst_index
-        terminates by remove_indices.length - inst_index {
-        transition (inst_index < remove_indices.length) {
+        terminates by remove_indices.length - inst_index
+    {
+        let outcome: u32 = match (inst_index < remove_indices.length) {
             false -> {
                 prefix_out[inst_index] = kept_count;
                 kept_count
@@ -740,7 +772,8 @@ public machine compute_settlement_prefix_map(
                 };
                 build(remove_indices, prefix_out, inst_index + 1u64, next_kept)
             }
-        }
+        };
+        outcome
     }
 }
 

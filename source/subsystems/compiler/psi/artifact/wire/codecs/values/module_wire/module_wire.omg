@@ -96,7 +96,7 @@ public machine write_u16_le(
     offset: u64,
     value: u16
 ) -> WireCursor {
-    match buffer.length < 2u64 {
+    let outcome: WireCursor = match buffer.length < 2u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 2u64 {
@@ -107,7 +107,8 @@ public machine write_u16_le(
                     WireCursor { code: OK, offset: offset + 2u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -115,13 +116,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -129,20 +131,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u16_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU16 {
-    match buffer.length < 2u64 {
+    let outcome: ReadU16 = match buffer.length < 2u64 {
         true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
         false ->
             match offset > buffer.length - 2u64 {
@@ -153,35 +156,38 @@ public machine read_u16_le(
                     ReadU16 { code: OK, offset: offset + 2u64, value: b0 | b1 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_bounded_count(
@@ -189,9 +195,10 @@ public machine read_bounded_count(
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
-    requires min_elem_bytes > 0u64 {
+    requires min_elem_bytes > 0u64
+{
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU32 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.offset > buffer.length {
@@ -205,7 +212,8 @@ public machine read_bounded_count(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_assembly_linear_disposal(
@@ -213,7 +221,7 @@ public machine encode_assembly_linear_disposal(
     offset: u64,
     row: AssemblyLinearDisposalRow
 ) -> WireCursor {
-    match row.machine_id == 0u64 || row.parameter_id == 0u64 {
+    let outcome: WireCursor = match row.machine_id == 0u64 || row.parameter_id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let first_value: WireCursor = write_u64_le(buffer, offset, row.machine_id);
@@ -222,7 +230,8 @@ public machine encode_assembly_linear_disposal(
                 true -> write_u64_le(buffer, first_value.offset, row.parameter_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_assembly_linear_disposal(
@@ -231,7 +240,7 @@ public machine decode_assembly_linear_disposal(
 ) -> DecodeAssemblyLinearDisposal {
     let fallback: AssemblyLinearDisposalRow = AssemblyLinearDisposalRow { machine_id: 0u64, parameter_id: 0u64 };
     let first_value: ReadU64 = read_u64_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeAssemblyLinearDisposal = match first_value.code == OK {
         false -> DecodeAssemblyLinearDisposal { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == 0u64 {
@@ -256,7 +265,8 @@ public machine decode_assembly_linear_disposal(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_increasing_u32_loop(
@@ -264,8 +274,9 @@ public machine is_strictly_increasing_u32_loop(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match items.length < 2u64 {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match items.length < 2u64 {
         true -> true,
         false ->
             match index >= items.length - 1u64 {
@@ -276,7 +287,8 @@ public machine is_strictly_increasing_u32_loop(
                         true -> is_strictly_increasing_u32_loop(items, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_indexed_theorem_root(
@@ -284,14 +296,15 @@ public machine validate_indexed_theorem_root(
     assumptions: @[u32]
 ) -> u32 {
     // Cheap O(1) identity check before scanning the assumption closure.
-    match type_identity == 0u32 {
+    let outcome: u32 = match type_identity == 0u32 {
         true -> ERR_INVALID_INDEXED_THEOREM,
         false ->
             match is_strictly_increasing_u32_loop(assumptions, 0u64) {
                 true -> OK,
                 false -> ERR_INVALID_INDEXED_THEOREM
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `MathematicalCarrier::read` cheap-first validation order.
@@ -301,7 +314,7 @@ public machine validate_mathematical_carrier(
     context_len: u32,
     term_equals_expected: bool8
 ) -> u32 {
-    match type_identity == 0u32 || level_arity != 0u32 || context_len != 0u32 || !term_equals_expected {
+    transition type_identity == 0u32 || level_arity != 0u32 || context_len != 0u32 || !term_equals_expected {
         true -> ERR_INVALID_MATHEMATICAL_CARRIER,
         false -> OK
     }
@@ -313,7 +326,7 @@ public machine decode_mathematical_carrier_header(
 ) -> DecodeMathematicalCarrierHeader {
     let fallback: MathematicalCarrierHeader = MathematicalCarrierHeader { type_identity: 0u32, carrier_key_len: 0u32 };
     let r_id: ReadU32 = read_u32_le(buffer, offset);
-    match r_id.code == OK {
+    let outcome: DecodeMathematicalCarrierHeader = match r_id.code == OK {
         false -> DecodeMathematicalCarrierHeader { code: r_id.code, offset: offset, value: fallback },
         true -> {
             let r_len: ReadU32 = read_bounded_count(buffer, r_id.offset, 1u64);
@@ -335,7 +348,8 @@ public machine decode_mathematical_carrier_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_identity_formation_header(
@@ -344,7 +358,7 @@ public machine encode_identity_formation_header(
     hdr: IdentityFormationHeader
 ) -> WireCursor {
     let first_value: WireCursor = write_u32_le(buffer, offset, hdr.source_owner);
-    match first_value.code == OK {
+    let outcome: WireCursor = match first_value.code == OK {
         false -> first_value,
         true -> {
             let second_value: WireCursor = write_u32_le(buffer, first_value.offset, hdr.source_carrier);
@@ -359,7 +373,8 @@ public machine encode_identity_formation_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_identity_formation_header(
@@ -373,7 +388,7 @@ public machine decode_identity_formation_header(
         subject_origin_count: 0u32
     };
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeIdentityFormationHeader = match first_value.code == OK {
         false -> DecodeIdentityFormationHeader { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
@@ -404,7 +419,8 @@ public machine decode_identity_formation_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_vocabulary_marker(
@@ -413,7 +429,7 @@ public machine decode_vocabulary_marker(
     expected_marker: u16
 ) -> ReadU16 {
     let range_value: ReadU16 = read_u16_le(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU16 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == expected_marker {
@@ -424,5 +440,6 @@ public machine decode_vocabulary_marker(
                         value: range_value.value
                     }
             }
-    }
+    };
+    outcome
 }

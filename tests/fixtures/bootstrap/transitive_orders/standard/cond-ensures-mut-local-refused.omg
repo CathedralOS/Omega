@@ -4,6 +4,6 @@ machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.
 }
 machine bad(bytes: @[u8]) -> u8 {
     mutable hit: Hit = find(bytes);
-    match hit.found { true -> bytes[hit.index], false -> 0u8 }
+    transition hit.found { true -> bytes[hit.index], false -> 0u8 }
 }
 machine main() -> u8 { 42u8 }

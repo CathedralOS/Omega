@@ -13,8 +13,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine require_true(
 
 public machine test_driver_synchronization_admission_screen()
     satisfies DriverSynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable empty_bounds: [|codec_sync|::BoundaryDeclRow; 1];
     mutable empty_machines: [|codec_sync|::SyncMachineRow; 1];
     mutable empty_blocks: [|codec_sync|::SyncBlockRow; 1];
@@ -247,7 +249,8 @@ public machine test_driver_synchronization_admission_screen()
 
 public machine test_synchronization_engine_selection()
     satisfies DriverSynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let summary: |codec_sync|::SyncModuleSummary = |codec_sync|::SyncModuleSummary {
         entry_kind: |codec_sync|::ENTRY_MACHINE,
         entry_id: 1u64,

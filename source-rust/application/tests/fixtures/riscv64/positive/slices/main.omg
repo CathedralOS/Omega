@@ -10,12 +10,17 @@ machine sum_slice(
     terminates by values.length - index
 {
     transition index < values.length {
-        true -> {
-            let elem: i64 = values[index] as i64;
-            sum_slice(values, index + 1, total +% elem)
-        },
+        true -> sum_slice_advance(values, index, total),
         false -> total
     }
+
+    machine sum_slice_advance(values: @[i32], index: u64, total: i64) -> i64
+    requires index <= values.length
+    terminates by values.length - index
+        requires index < values.length {
+            let elem: i64 = values[index] as i64;
+            sum_slice(values, index + 1, total +% elem)
+        }
 }
 
 machine scale_slice(
@@ -27,12 +32,17 @@ machine scale_slice(
     terminates by values.length - index
 {
     transition index < values.length {
-        true -> {
-            values[index] = values[index] *% factor;
-            scale_slice(values, factor, index + 1)
-        },
+        true -> scale_slice_advance(values, factor, index),
         false -> {}
     }
+
+    machine scale_slice_advance(values: @mutable [i32], factor: i32, index: u64)
+    requires index <= values.length
+    terminates by values.length - index
+        requires index < values.length {
+            values[index] = values[index] *% factor;
+            scale_slice(values, factor, index + 1)
+        }
 }
 
 machine check(

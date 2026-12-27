@@ -37,10 +37,10 @@ machine roll_enemy_reward(
     random: @mutable |random_state|::RandomState,
     reward: @mutable |rewards|::Reward
 ) {
-    transition |random|::chance(@mutable reward_tables.rng, random, 1u32 as + |numeric_policy|::Wrapping, 4u32 as + |numeric_policy|::Wrapping) {
+    match |random|::chance(@mutable reward_tables.rng, random, 1u32 as + |numeric_policy|::Wrapping, 4u32 as + |numeric_policy|::Wrapping) {
         true -> enemy_item(reward_tables, enemy, random, reward),
         false -> enemy_gold(reward_tables, enemy, random, reward)
-    }
+    };
 
     machine enemy_item(
         reward_tables: @mutable RewardTables,

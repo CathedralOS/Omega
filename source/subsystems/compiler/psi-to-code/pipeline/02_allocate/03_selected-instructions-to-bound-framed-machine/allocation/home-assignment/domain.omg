@@ -88,10 +88,11 @@ public machine point_min(
     left: LiveRangePoint,
     right: LiveRangePoint
 ) -> LiveRangePoint {
-    match point_lt(left, right) {
+    let outcome: LiveRangePoint = match point_lt(left, right) {
         true -> left,
         _ -> right
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -110,15 +111,17 @@ machine regs_are_dense_identity_loop(
     requires index <=
     registers.length
     terminates by
-    registers.length - index {
-    transition index < registers.length {
+    registers.length - index
+{
+    let outcome: bool8 = match index < registers.length {
         false -> true,
         true ->
             match (registers[index].virtual_register as u64) == index {
                 true -> regs_are_dense_identity_loop(registers, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_vreg_pos_unique_loop(
@@ -131,8 +134,9 @@ machine find_vreg_pos_unique_loop(
     requires index <=
     registers.length
     terminates by
-    registers.length - index {
-    transition index < registers.length {
+    registers.length - index
+{
+    let outcome: PosLookup = match index < registers.length {
         true -> {
             match registers[index].virtual_register == vreg {
                 true ->
@@ -144,7 +148,8 @@ machine find_vreg_pos_unique_loop(
             }
         },
         _ -> PosLookup { found: found, pos: found_pos }
-    }
+    };
+    outcome
 }
 
 machine find_vreg_pos(
@@ -152,7 +157,7 @@ machine find_vreg_pos(
     vreg: u32,
     dense_identity: bool8
 ) -> PosLookup {
-    match dense_identity {
+    let outcome: PosLookup = match dense_identity {
         true -> {
             let dense: u64 = vreg as u64;
             match dense < registers.length && registers[dense].virtual_register == vreg {
@@ -161,7 +166,8 @@ machine find_vreg_pos(
             }
         },
         false -> find_vreg_pos_unique_loop(registers, vreg, 0u64, false, 0u64)
-    }
+    };
+    outcome
 }
 
 machine validate_ties_loop(
@@ -171,8 +177,9 @@ machine validate_ties_loop(
     index: u64
 ) -> DomainStatus
     requires index <= ties.length
-    terminates by ties.length - index {
-    transition index < ties.length {
+    terminates by ties.length - index
+{
+    let outcome: DomainStatus = match index < ties.length {
         true -> {
             let target: TiedPairDesc = ties[index];
             let up: PosLookup = find_vreg_pos(registers, target.use_vreg, dense_identity);
@@ -189,7 +196,8 @@ machine validate_ties_loop(
             }
         },
         _ -> dom_ok()
-    }
+    };
+    outcome
 }
 
 machine validate_edges_loop(
@@ -199,8 +207,9 @@ machine validate_edges_loop(
     index: u64
 ) -> DomainStatus
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: DomainStatus = match index < edges.length {
         true -> {
             let edge: EdgeTransferDesc = edges[index];
             let ap: PosLookup = find_vreg_pos(registers, edge.argument, dense_identity);
@@ -217,7 +226,8 @@ machine validate_edges_loop(
             }
         },
         _ -> dom_ok()
-    }
+    };
+    outcome
 }
 
 public machine validate_ties_and_edges(
@@ -227,7 +237,7 @@ public machine validate_ties_and_edges(
 ) -> DomainStatus {
     let dense_identity: bool8 = regs_are_dense_identity_loop(registers, 0u64);
     let ts: DomainStatus = validate_ties_loop(registers, ties, dense_identity, 0u64);
-    match ts.error_code != DOM_OK {
+    transition ts.error_code != DOM_OK {
         true -> ts,
         _ -> validate_edges_loop(registers, edges, dense_identity, 0u64)
     }
@@ -238,7 +248,7 @@ machine leader_of(
     vreg: u32
 ) -> u32 {
     let index: u64 = vreg as u64;
-    match index < leader_by_vreg.length {
+    transition index < leader_by_vreg.length {
         true -> leader_by_vreg[index],
         _ -> vreg
     }
@@ -252,8 +262,9 @@ machine same_component_interference_loop(
     index: u64
 ) -> bool8
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index < edges.length {
         true -> {
             let edge: InterferenceEdgeDesc = edges[index];
             let conflict: bool8 = edge.lower != edge.higher && leader_of(leader_by_vreg, edge.lower) == leader_of(leader_by_vreg, edge.higher);
@@ -263,7 +274,8 @@ machine same_component_interference_loop(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine has_same_component_interference(
@@ -289,14 +301,16 @@ machine intersect_masks_loop(
     any_empty: bool8
 ) -> IntersectAcc
     requires index <= masks.length
-    terminates by masks.length - index {
-    transition index < masks.length {
+    terminates by masks.length - index
+{
+    let outcome: IntersectAcc = match index < masks.length {
         true -> {
             let member: u64 = masks[index];
             intersect_masks_loop(masks, index + 1u64, acc_mask & member, any_empty || member == 0u64)
         },
         _ -> IntersectAcc { mask: acc_mask, any_empty_input: any_empty }
-    }
+    };
+    outcome
 }
 
 public data CommonCandidatesResult [copy] {
@@ -310,7 +324,7 @@ public machine common_candidates_for_register(
     early_clobber_masks: @[u64]
 ) -> CommonCandidatesResult {
     let ec_invalid: bool8 = register.early_clobber_start > register.early_clobber_end || register.early_clobber_end > early_clobber_masks.length;
-    match register.span_start >= register.span_end || register.span_end > span_candidate_masks.length || ec_invalid {
+    let outcome: CommonCandidatesResult = match register.span_start >= register.span_end || register.span_end > span_candidate_masks.length || ec_invalid {
         true -> CommonCandidatesResult {
                 status: dom_err(ERR_NO_LIVE_POINTS, register.virtual_register, 0u32),
                 candidates_mask: 0u64
@@ -335,7 +349,8 @@ public machine common_candidates_for_register(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -348,9 +363,10 @@ machine sift_down_members(
     heap_count: u64
 )
     requires heap_count <= members.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -365,7 +381,7 @@ machine sift_down_members(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && members[root_index].virtual_register < members[best_child].virtual_register {
+            match heap_count - best_child < heap_count - root_index && members[root_index].virtual_register < members[best_child].virtual_register {
                 false -> {},
                 true -> {
                     let saved_root: VirtualRegLegalityDesc = members[root_index];
@@ -375,7 +391,7 @@ machine sift_down_members(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_members_heap(
@@ -384,7 +400,8 @@ machine build_members_heap(
     member_count: u64
 )
     requires member_count <= members.length && remaining_roots <= member_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -392,7 +409,7 @@ machine build_members_heap(
             sift_down_members(members, root_index, member_count);
             build_members_heap(members, root_index, member_count)
         }
-    }
+    };
 }
 
 machine drain_members_heap(
@@ -400,7 +417,8 @@ machine drain_members_heap(
     heap_count: u64
 )
     requires heap_count <= members.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -411,7 +429,7 @@ machine drain_members_heap(
             sift_down_members(members, 0u64, last_index);
             drain_members_heap(members, last_index)
         }
-    }
+    };
 }
 
 public machine normalize_component_members(
@@ -424,7 +442,7 @@ public machine normalize_component_members(
             build_members_heap(members, member_count / 2u64, member_count);
             drain_members_heap(members, member_count)
         }
-    }
+    };
 }
 
 machine member_matches_edge_param_loop(
@@ -433,8 +451,9 @@ machine member_matches_edge_param_loop(
     index: u64
 ) -> bool8
     requires index <= members.length
-    terminates by members.length - index {
-    transition index < members.length {
+    terminates by members.length - index
+{
+    let outcome: bool8 = match index < members.length {
         true -> {
             match members[index].virtual_register == param {
                 true -> true,
@@ -442,7 +461,8 @@ machine member_matches_edge_param_loop(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 data OptEdgeId [copy] {
@@ -456,8 +476,9 @@ machine find_edge_transfer_for_component_loop(
     index: u64
 ) -> OptEdgeId
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: OptEdgeId = match index < edges.length {
         true -> {
             let edge: EdgeTransferDesc = edges[index];
             match member_matches_edge_param_loop(members, edge.parameter, 0u64) {
@@ -466,7 +487,8 @@ machine find_edge_transfer_for_component_loop(
             }
         },
         _ -> OptEdgeId { found: false, psi_edge: 0u32 }
-    }
+    };
+    outcome
 }
 
 machine empty_built_domain(
@@ -497,8 +519,9 @@ machine fold_component_members_loop(
     shared_mask: u64
 ) -> DomainFoldAcc
     requires index <= members.length
-    terminates by members.length - index {
-    transition index < members.length {
+    terminates by members.length - index
+{
+    let outcome: DomainFoldAcc = match index < members.length {
         true -> {
             let mask: VirtualRegLegalityDesc = members[index];
             match mask.entry_transition_count != 0u32 {
@@ -540,7 +563,8 @@ machine fold_component_members_loop(
                 first_point: first_point,
                 shared_mask: shared_mask
             }
-    }
+    };
+    outcome
 }
 
 machine members_strictly_increasing_loop(
@@ -548,15 +572,17 @@ machine members_strictly_increasing_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= members.length
-    terminates by members.length - index {
-    transition index < members.length {
+    terminates by members.length - index
+{
+    let outcome: bool8 = match index < members.length {
         false -> true,
         true ->
             match members[index - 1u64].virtual_register < members[index].virtual_register {
                 true -> members_strictly_increasing_loop(members, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine build_component_domain(
@@ -565,7 +591,7 @@ public machine build_component_domain(
     early_clobber_masks: @[u64],
     edge_transfers: @[EdgeTransferDesc]
 ) -> BuiltDomain {
-    transition members.length == 0u64 {
+    let outcome: BuiltDomain = match members.length == 0u64 {
         true -> empty_built_domain(dom_err(ERR_NO_LIVE_POINTS, 0u32, 0u32)),
         _ -> {
             normalize_component_members(members);
@@ -620,5 +646,6 @@ public machine build_component_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

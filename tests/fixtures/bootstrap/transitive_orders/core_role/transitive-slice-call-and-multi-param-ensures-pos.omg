@@ -13,14 +13,15 @@ machine use_transitive(src: @[u64], dst: @mutable [u64]) -> u64
     clear(dst, n);
     let v: u64 = dst[n];
     let b: Bucket = collect_cond(src);
-    match b.ok {
+    let outcome: u64 = match b.ok {
         true -> {
             clear(dst, b.count);
             let v2: u64 = dst[b.count];
             match v == v2 { true -> v, false -> 0u64 }
         },
         false -> v
-    }
+    };
+    outcome
 }
 machine min_u64(a: u64, b: u64) -> u64
     ensures result <= a
@@ -45,7 +46,7 @@ machine main() -> u8 {
     let r3: u64 = forward_second(50u64, 5u64);
     let r4: u64 = index_by_second(@dst[..], 99u64, 3u64);
     let r5: u64 = min_u64(99u64, 1000000u64) + 1u64;
-    match r1 == 7u64 && r2 == 8u64 && r3 == 5u64 && r4 == 9u64 && r5 == 100u64 {
+    transition r1 == 7u64 && r2 == 8u64 && r3 == 5u64 && r4 == 9u64 && r5 == 100u64 {
         true -> 42u8,
         false -> 1u8
     }

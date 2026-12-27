@@ -4,7 +4,7 @@ domain Header::Selected requires self.version >= 3u8;
 public domain Other::Selected requires self.version >= 3u8;
 
 machine choose(header: @Header) -> bool8 {
-    match header { Header::Selected -> true, _ -> false }
+    transition header { Header::Selected -> true, _ -> false }
 }
 machine route(header: @Header) -> bool8 {
     transition header {
@@ -17,9 +17,9 @@ machine route(header: @Header) -> bool8 {
 machine main() crashes? Trap {
     let below: Header = Header { version: 2u8 };
     let at: Header = Header { version: 3u8 };
-    transition !choose(@below) && !route(@below) && choose(@at) && route(@at) {
+    match !choose(@below) && !route(@below) && choose(@at) && route(@at) {
         true -> done(), false -> wrong(),
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

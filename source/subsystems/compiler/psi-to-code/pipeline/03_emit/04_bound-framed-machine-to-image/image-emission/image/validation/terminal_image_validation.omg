@@ -171,8 +171,9 @@ machine count_import_symbols_loop(
     accumulator: u64
 ) -> u64
     requires index <= symbol_kinds.length && accumulator <= index
-    terminates by symbol_kinds.length - index {
-    transition index < symbol_kinds.length {
+    terminates by symbol_kinds.length - index
+{
+    let outcome: u64 = match index < symbol_kinds.length {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match symbol_kinds[index] == |fit|::SYMBOL_IMPORT {
@@ -181,7 +182,8 @@ machine count_import_symbols_loop(
             };
             count_import_symbols_loop(symbol_kinds, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_compiler_regions_loop(
@@ -190,8 +192,9 @@ machine count_compiler_regions_loop(
     accumulator: u64
 ) -> u64
     requires index <= regions.length && accumulator <= index
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: u64 = match index < regions.length {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match regions[index].origin_kind == REGION_ORIGIN_COMPILER_FUNCTION {
@@ -200,7 +203,8 @@ machine count_compiler_regions_loop(
             };
             count_compiler_regions_loop(regions, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_compiler_region_loop(
@@ -212,8 +216,9 @@ machine count_matching_compiler_region_loop(
     accumulator: u64
 ) -> u64
     requires index <= regions.length && accumulator <= index
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: u64 = match index < regions.length {
         false -> accumulator,
         true -> {
             let row: PlacedExecutableRegionRow = regions[index];
@@ -225,7 +230,8 @@ machine count_matching_compiler_region_loop(
             };
             count_matching_compiler_region_loop(regions, symbol_id, section_offset, byte_count, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 data ExpectedRegionCountRes [copy] {
@@ -239,8 +245,9 @@ machine sum_private_expected_regions_loop(
     accumulator: u64
 ) -> ExpectedRegionCountRes
     requires index <= privates.length
-    terminates by privates.length - index {
-    transition index < privates.length {
+    terminates by privates.length - index
+{
+    let outcome: ExpectedRegionCountRes = match index < privates.length {
         false -> ExpectedRegionCountRes { ok: true, count: accumulator },
         true -> {
             let position: PrivateFunctionValidationRow = privates[index];
@@ -259,7 +266,8 @@ machine sum_private_expected_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_root_function_regions_loop(
@@ -268,8 +276,9 @@ machine validate_root_function_regions_loop(
     index: u64
 ) -> u8
     requires index <= root_functions.length
-    terminates by root_functions.length - index {
-    transition index < root_functions.length {
+    terminates by root_functions.length - index
+{
+    let outcome: u8 = match index < root_functions.length {
         false -> TIV_OK,
         true -> {
             let function: |fit|::ObjectFunctionRow = root_functions[index];
@@ -279,7 +288,8 @@ machine validate_root_function_regions_loop(
                 false -> validate_root_function_regions_loop(root_functions, regions, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_private_helpers_loop(
@@ -293,8 +303,9 @@ machine validate_private_helpers_loop(
     count: u64
 ) -> u8
     requires start <= helpers.length && count <= helpers.length - start && slot <= count
-    terminates by count - slot {
-    transition slot < count {
+    terminates by count - slot
+{
+    let outcome: u8 = match slot < count {
         false -> TIV_OK,
         true -> {
             let handle: PrivateHelperRow = helpers[start + slot];
@@ -336,7 +347,8 @@ machine validate_private_helpers_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_private_helpers(
@@ -344,7 +356,7 @@ machine validate_single_private_helpers(
     helpers: @[PrivateHelperRow],
     regions: @[PlacedExecutableRegionRow]
 ) -> u8 {
-    match position.helper_start <= helpers.length && position.helper_count <= helpers.length - position.helper_start {
+    transition position.helper_start <= helpers.length && position.helper_count <= helpers.length - position.helper_start {
         false -> TIV_ERR_PRIVATE_HELPER_REGION,
         true ->
             validate_private_helpers_loop(
@@ -367,8 +379,9 @@ machine validate_private_functions_loop(
     index: u64
 ) -> u8
     requires index <= privates.length
-    terminates by privates.length - index {
-    transition index < privates.length {
+    terminates by privates.length - index
+{
+    let outcome: u8 = match index < privates.length {
         false -> TIV_OK,
         true -> {
             let position: PrivateFunctionValidationRow = privates[index];
@@ -401,7 +414,8 @@ machine validate_private_functions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data TargetCheckStatus [copy] {
@@ -420,7 +434,7 @@ machine check_ns_code_descriptors(
     final_text: @[u8],
     final_data: @[u8]
 ) -> TargetCheckStatus {
-    match !ns.has_code_descriptor_pool {
+    let outcome: TargetCheckStatus = match !ns.has_code_descriptor_pool {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
             match ns.cd_addr_start <= cd_addrs.length && ns.cd_addr_count <= cd_addrs.length - ns.cd_addr_start && ns.cd_desc_start <= cd_descs.length
@@ -448,7 +462,8 @@ machine check_ns_code_descriptors(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_ns_native_layouts(
@@ -462,7 +477,7 @@ machine check_ns_native_layouts(
     final_text: @[u8],
     final_data: @[u8]
 ) -> TargetCheckStatus {
-    match !ns.has_native_layout_pool {
+    let outcome: TargetCheckStatus = match !ns.has_native_layout_pool {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
             match ns.nl_layout_start <= nl_layouts.length && ns.nl_layout_count <= nl_layouts.length - ns.nl_layout_start && ns.nl_addr_start <= nl_addrs.length
@@ -490,7 +505,8 @@ machine check_ns_native_layouts(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_ns_byte_literals(
@@ -500,7 +516,7 @@ machine check_ns_byte_literals(
     bl_addrs: @[|fit|::ByteLiteralAddressRow],
     exec_text_address: u64
 ) -> TargetCheckStatus {
-    match !ns.has_byte_literal_pool {
+    let outcome: TargetCheckStatus = match !ns.has_byte_literal_pool {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
             match ns.bl_addr_start <= bl_addrs.length && ns.bl_addr_count <= bl_addrs.length - ns.bl_addr_start {
@@ -524,7 +540,8 @@ machine check_ns_byte_literals(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_ns_callbacks(
@@ -536,7 +553,7 @@ machine check_ns_callbacks(
     exec_text_address: u64,
     final_text: @[u8]
 ) -> TargetCheckStatus {
-    match ns.cb_call_count == 0u64 {
+    let outcome: TargetCheckStatus = match ns.cb_call_count == 0u64 {
         true -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         false ->
             match ns.cb_call_start <= cb_calls.length && ns.cb_call_count <= cb_calls.length - ns.cb_call_start && ns.fn_start <= all_fns.length
@@ -561,7 +578,8 @@ machine check_ns_callbacks(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_namespaces_loop(
@@ -587,8 +605,9 @@ machine validate_namespaces_loop(
     index: u64
 ) -> TargetCheckStatus
     requires index <= namespaces.length
-    terminates by namespaces.length - index {
-    transition index < namespaces.length {
+    terminates by namespaces.length - index
+{
+    let outcome: TargetCheckStatus = match index < namespaces.length {
         false -> TargetCheckStatus { status: TIV_OK, sub_status: 0u8 },
         true -> {
             let ns: NamespaceTargetsSlice = namespaces[index];
@@ -648,7 +667,8 @@ machine validate_namespaces_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -674,7 +694,7 @@ machine tiv_result(
 machine validate_macho_flags(
     input: @TerminalImageValidationInput
 ) -> u8 {
-    match input.object_format == |fit|::FORMAT_MACHO {
+    let outcome: u8 = match input.object_format == |fit|::FORMAT_MACHO {
         false -> TIV_OK,
         true ->
             match !input.macho_loader_mapping_ok {
@@ -689,7 +709,8 @@ machine validate_macho_flags(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_terminal_image_after_regions(
@@ -720,7 +741,7 @@ machine validate_terminal_image_after_regions(
     import_seen_scratch: @mutable [u8]
 ) -> TerminalImageValidationResult {
     let root_st: u8 = validate_root_function_regions_loop(root_functions, placed_regions, 0u64);
-    match root_st != TIV_OK {
+    let outcome: TerminalImageValidationResult = match root_st != TIV_OK {
         true -> tiv_result(root_st, 0u8, expected_imports, exp_regions, 0u64),
         false -> {
             let priv_st: u8 = validate_private_functions_loop(private_functions, private_helpers, placed_regions, 0u64);
@@ -774,7 +795,8 @@ machine validate_terminal_image_after_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_terminal_image(
@@ -802,7 +824,7 @@ public machine validate_terminal_image(
     final_data: @[u8],
     import_seen_scratch: @mutable [u8]
 ) -> TerminalImageValidationResult {
-    match !input.is_ordinary_image_root {
+    let outcome: TerminalImageValidationResult = match !input.is_ordinary_image_root {
         true -> tiv_result(TIV_ERR_NOT_ORDINARY_ROOT, 0u8, 0u64, 0u64, 0u64),
         false -> {
             let expected_imports: u64 = count_import_symbols_loop(symbol_kinds, 0u64, 0u64);
@@ -883,5 +905,6 @@ public machine validate_terminal_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -10,20 +10,22 @@ machine scalar_leaf(
     expected: u32,
     expected_accessor: u64
 ) -> bool8 {
-    match result {
+    let outcome: bool8 = match result {
         |avp|::FieldLeafResult::Leaf { value, accessor } ->
             match value {
                 |avp|::FieldType::Scalar { tag } -> tag == expected && accessor == expected_accessor,
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -33,7 +35,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -58,7 +61,8 @@ machine plain_decl(
 
 public machine test_lifecycle_and_field_leaf()
     satisfies AccessViewPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let k1: |avp|::LifecyclePlanKey = |avp|::LifecyclePlanKey {
         schema: 1u64,
         schema_identity: 10u64,
@@ -195,7 +199,8 @@ public machine test_lifecycle_and_field_leaf()
 
 public machine test_signatures_order_and_carrier_reach()
     satisfies AccessViewPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Types:
     // 1: copyable plain record (mult=0)
     // 2: non-copyable affine record (mult=1)
@@ -440,14 +445,15 @@ public machine test_signatures_order_and_carrier_reach()
         index: u64
     )
         requires index <= array.length
-        terminates by array.length - index {
-        transition index < array.length {
+        terminates by array.length - index
+    {
+        match index < array.length {
             true -> {
                 array[index] = 1u64;
                 fill_wide_children(array, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -457,8 +463,9 @@ machine fill_unbounded_type_catalog80(
     index: u64
 )
     requires types.length == 80u64 && plan_carriers.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         true -> {
             plan_carriers[index] = false;
             types[index] = |avp|::TypeDecl {
@@ -477,7 +484,7 @@ machine fill_unbounded_type_catalog80(
             fill_unbounded_type_catalog80(types, plan_carriers, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_sequential_children70(
@@ -485,19 +492,21 @@ machine fill_sequential_children70(
     index: u64
 )
     requires children.length == 70u64 && index <= 70u64
-    terminates by 70u64 - index {
-    transition index < 70u64 {
+    terminates by 70u64 - index
+{
+    match index < 70u64 {
         true -> {
             children[index] = index + 1u64;
             fill_sequential_children70(children, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_access_view_plans_past_64_types()
     satisfies AccessViewPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-type catalog.
     mutable types80: [|avp|::TypeDecl; 80];
     mutable plan_carriers80: [bool8; 80];
@@ -587,7 +596,8 @@ public machine test_unbounded_access_view_plans_past_64_types()
 
 public machine test_target_sum_access_carrier_reach()
     satisfies AccessViewPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1: plain scalar
     // 2: AccessView record
     // 3: plain TargetSum referencing [1]

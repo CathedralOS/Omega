@@ -9,7 +9,7 @@
 public machine activation_exact_positions_mask(
     operation: u64
 ) -> u64 {
-    match operation {
+    transition operation {
         2u64 -> 1u64,
         3u64 -> 4u64,
         4u64 -> 3u64,
@@ -100,21 +100,23 @@ machine app_has_machine_loop(
     index: u64
 ) -> bool8
     requires index <= 6u64
-    terminates by 6u64 - index {
-    match (index < app.arg_count) && (index < 6u64) {
+    terminates by 6u64 - index
+{
+    let outcome: bool8 = match (index < app.arg_count) && (index < 6u64) {
         false -> false,
         true ->
             match app.args[index].kind == 3u64 {
                 true -> true,
                 false -> app_has_machine_loop(app, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine app_has_machine_arg(
     app: @ReqAppSource
 ) -> bool8 {
-    match app.arg_count == 0u64 {
+    transition app.arg_count == 0u64 {
         true -> false,
         false -> app_has_machine_loop(app, 0u64)
     }
@@ -127,8 +129,9 @@ machine header_args_loop(
     index: u64
 ) -> bool8
     requires index <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - index {
-    match (index < app.arg_count) && (index < 6u64) {
+    terminates by 6u64 - index
+{
+    let outcome: bool8 = match (index < app.arg_count) && (index < 6u64) {
         false -> true,
         true -> {
             let arg: ReqArgSource = app.args[index];
@@ -158,7 +161,8 @@ machine header_args_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Header arguments are self-contained (Type, Const, Conformance only).
@@ -168,7 +172,7 @@ public machine header_arguments(
     interner: @mutable InternTable
 ) -> PublishedArgsResult {
     mutable out: [ClosedReachArg; 6];
-    match (app.arg_count == 0u64) || app_has_machine_arg(app) {
+    let outcome: PublishedArgsResult = match (app.arg_count == 0u64) || app_has_machine_arg(app) {
         true -> PublishedArgsResult {
                 ok: true,
                 count: 0u64,
@@ -195,7 +199,8 @@ public machine header_arguments(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contracts_is_sorted_loop(
@@ -204,15 +209,17 @@ machine contracts_is_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index > 0u64 && rows[index].symbol_key < rows[index - 1u64].symbol_key {
                 true -> false,
                 false -> contracts_is_sorted_loop(rows, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contracts_sift_down(
@@ -221,9 +228,10 @@ machine contracts_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -237,7 +245,7 @@ machine contracts_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && rows[root_index].symbol_key < rows[largest_child].symbol_key {
+            match heap_len - largest_child < heap_len - root_index && rows[root_index].symbol_key < rows[largest_child].symbol_key {
                 true -> {
                     let saved_root: MachineContractRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
@@ -248,7 +256,7 @@ machine contracts_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine contracts_heapify_loop(
@@ -257,15 +265,16 @@ machine contracts_heapify_loop(
     count: u64
 )
     requires count <= rows.length && index <= count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             contracts_sift_down(rows, parent, count);
             contracts_heapify_loop(rows, parent, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine contracts_extract_loop(
@@ -273,8 +282,9 @@ machine contracts_extract_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: MachineContractRow = rows[0u64];
@@ -284,7 +294,7 @@ machine contracts_extract_loop(
             contracts_extract_loop(rows, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_contracts_insertion(
@@ -292,19 +302,21 @@ machine sort_contracts_insertion(
     byte_length: u64,
     _i: u64
 ) -> bool8
-    requires rows.length > 0u64 && _i <= rows.length {
+    requires rows.length > 0u64 && _i <= rows.length
+{
     let count: u64 = match byte_length <= rows.length {
         true -> byte_length,
         false -> rows.length
     };
-    match count > 1u64 && !contracts_is_sorted_loop(rows, count, 1u64) {
+    let outcome: bool8 = match count > 1u64 && !contracts_is_sorted_loop(rows, count, 1u64) {
         true -> {
             contracts_heapify_loop(rows, count / 2u64, count);
             contracts_extract_loop(rows, count);
             true
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine lower_bound_contract(
@@ -315,12 +327,13 @@ machine lower_bound_contract(
     remaining_span: u64
 ) -> u64
     requires upper_bound <= rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= upper_bound - low_index {
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -331,7 +344,8 @@ machine lower_bound_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Bounds admission check:
@@ -364,7 +378,7 @@ machine publish_callback_arg(
     entry_machine: @mutable u64,
     out_arg: @mutable ClosedReachArg
 ) -> u64 {
-    match arg.kind {
+    let outcome: u64 = match arg.kind {
         1u64 -> {
             $out_arg = ClosedReachArg {
                 kind: 1u64,
@@ -436,7 +450,8 @@ machine publish_callback_arg(
             }
         },
         _ -> 1u64
-    }
+    };
+    outcome
 }
 
 machine publish_callback_args_loop(
@@ -450,8 +465,9 @@ machine publish_callback_args_loop(
     index: u64
 ) -> u64
     requires index <= 6u64 && out.length >= 6u64
-    terminates by 6u64 - index {
-    match (index < app.arg_count) && (index < 6u64) {
+    terminates by 6u64 - index
+{
+    let outcome: u64 = match (index < app.arg_count) && (index < 6u64) {
         false -> 0u64,
         true -> {
             mutable single: ClosedReachArg = ClosedReachArg { kind: 0u64, identity: 0u64, extra: 0u64 };
@@ -464,7 +480,8 @@ machine publish_callback_args_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_boundary_has_machine_loop(
@@ -473,8 +490,9 @@ machine any_boundary_has_machine_loop(
     index: u64
 ) -> bool8
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    match (index < count) && (index < boundaries.length) {
+    terminates by boundaries.length - index
+{
+    let outcome: bool8 = match (index < count) && (index < boundaries.length) {
         false -> false,
         true -> {
             let row: BoundaryCallbackRow = boundaries[index];
@@ -483,7 +501,8 @@ machine any_boundary_has_machine_loop(
                 false -> any_boundary_has_machine_loop(boundaries, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine complete_boundaries_loop(
@@ -497,8 +516,9 @@ machine complete_boundaries_loop(
     index: u64
 ) -> u64
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    match (index < boundary_count) && (index < boundaries.length) {
+    terminates by boundaries.length - index
+{
+    let outcome: u64 = match (index < boundary_count) && (index < boundaries.length) {
         false -> 0u64,
         true -> {
             let row: BoundaryCallbackRow = boundaries[index];
@@ -576,7 +596,8 @@ machine complete_boundaries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Complete callback method_arguments for boundaries carrying Machine arguments.
@@ -592,7 +613,7 @@ public machine complete_callbacks(
     did_sort_contracts: @mutable bool8
 ) -> u64 {
     $did_sort_contracts = false;
-    match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@boundaries[..], boundary_count, 0u64)) {
+    let outcome: u64 = match (boundary_count == 0u64) || (!any_boundary_has_machine_loop(@boundaries[..], boundary_count, 0u64)) {
         true -> 0u64,
         false -> {
             match (contract_count > 1u64) && (contract_count <= contracts.length) {
@@ -604,5 +625,6 @@ public machine complete_callbacks(
             };
             complete_boundaries_loop(boundaries, boundary_count, @contracts[..], contract_count, interner, caller_entries, caller_entry_count, 0u64)
         }
-    }
+    };
+    outcome
 }

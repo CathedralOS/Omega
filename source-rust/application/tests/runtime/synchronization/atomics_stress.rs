@@ -508,7 +508,8 @@ terminates by retries_left {
 
     machine attempt(cell: @AtomicU8, expected: u8, desired: u8, delta: u8, retries_left: u32) -> u8
     requires retries_left > 0u32 {
-        match cell.compare_exchange(expected, desired, ReceivePublish, Receive) {
+        let selected_branch: |layout|::AtomicCompareExchangeOutcome = cell.compare_exchange(expected, desired, ReceivePublish, Receive);
+        transition selected_branch {
             |layout|::AtomicCompareExchangeOutcome::Exchanged -> desired,
             |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
                 cas_step_u8(cell, observed, delta, retries_left - 1u32),
@@ -526,7 +527,8 @@ terminates by retries_left {
 
     machine attempt_once(cell: @AtomicU32, expected: u32, desired: u32, mask: u32, retries_left: u32) -> u32
     requires retries_left > 0u32 {
-        match cell.compare_exchange_once(expected, desired, GlobalOrder, Receive) {
+        let selected_branch: |layout|::AtomicCompareExchangeOnceOutcome = cell.compare_exchange_once(expected, desired, GlobalOrder, Receive);
+        transition selected_branch {
             |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> desired,
             |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } ->
                 cas_once_toggle_u32(cell, observed, mask, retries_left - 1u32),
@@ -547,7 +549,8 @@ terminates by retries_left {
 
     machine try_raise(cell: @AtomicU64, expected: u64, candidate: u64, retries_left: u64) -> u64
     requires retries_left > 0u64 {
-        match cell.compare_exchange(expected, candidate, ReceivePublish, Receive) {
+        let selected_branch: |layout|::AtomicCompareExchangeOutcome = cell.compare_exchange(expected, candidate, ReceivePublish, Receive);
+        transition selected_branch {
             |layout|::AtomicCompareExchangeOutcome::Exchanged -> candidate,
             |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } ->
                 atomic_max_u64(cell, candidate, retries_left - 1u64),
@@ -884,8 +887,12 @@ machine sum_u64_stripes(registry: @SharedRegistry, slot: u64, acc: u64) -> u64
 terminates? {
     transition slot >= 8u64 {
         true -> acc,
-        false -> sum_u64_stripes(registry, slot +% 1u64, acc +% registry.counters_u64[slot].load(GlobalOrder))
+        false -> sum_u64_stripes_advance(registry, slot, acc)
     }
+
+    machine sum_u64_stripes_advance(registry: @SharedRegistry, slot: u64, acc: u64) -> u64
+terminates?
+        requires slot < 8u64 { sum_u64_stripes(registry, slot +% 1u64, acc +% registry.counters_u64[slot].load(GlobalOrder)) }
 }
 
 public machine main() terminates? crashes? Trap {

@@ -73,7 +73,8 @@ public const MEM_UNARY_NARROW_I16X8_TO_U8X4_SAT: u8 = 12u8;
 machine fail_at(
     position: u64
 ) -> |sfe|::AppendResult
-    ensures result.next_len == position {
+    ensures result.next_len == position
+{
     |sfe|::AppendResult { ok: false, next_len: position }
 }
 
@@ -86,8 +87,9 @@ machine copy_fixed_bytes_loop(
 ) -> |sfe|::AppendResult
     requires position <= output.length && byte_index <= byte_count && byte_count <= source.length
     ensures result.next_len <= output.length
-    terminates by byte_count - byte_index {
-    match byte_index < byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: |sfe|::AppendResult = match byte_index < byte_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true ->
             match position < output.length {
@@ -97,7 +99,8 @@ machine copy_fixed_bytes_loop(
                     copy_fixed_bytes_loop(output, position + 1u64, source, byte_index + 1u64, byte_count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_vex_sequence(
@@ -109,8 +112,9 @@ machine append_vex_sequence(
 ) -> |sfe|::AppendResult
     requires position <= output.length && spec_index <= spec_count && spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index {
-    match spec_index < spec_count {
+    terminates by spec_count - spec_index
+{
+    let outcome: |sfe|::AppendResult = match spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
             let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
@@ -119,7 +123,8 @@ machine append_vex_sequence(
                 true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine vex_vmovdqu_load(
@@ -148,7 +153,8 @@ machine append_legacy_movdqu(
     base_gpr: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length && xmm_reg < 16u8 && base_gpr < 16u8
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     mutable buffer: [u8; 8];
     buffer[0u64] = 243u8; // 0xf3
     let rex: u8 = 64u8 | ((xmm_reg >> 3u8) << 2u8) | (base_gpr >> 3u8);
@@ -210,8 +216,9 @@ public machine append_crypto_instruction(
     source_xmm: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    match operation <= CRYPTO_SHA256_MESSAGE2 && destination_xmm < 16u8 && source_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match operation <= CRYPTO_SHA256_MESSAGE2 && destination_xmm < 16u8 && source_xmm < 16u8 {
         false -> fail_at(position),
         true -> {
             mutable buffer: [u8; 8];
@@ -236,7 +243,8 @@ public machine append_crypto_instruction(
             buffer[second_param + 3u64] = 192u8 | ((destination_xmm & 7u8) << 3u8) | (source_xmm & 7u8);
             copy_fixed_bytes_loop(output, position, @buffer[..], 0u64, second_param + 4u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_crypto_binary(
@@ -246,10 +254,11 @@ public machine encode_packed_mem_crypto_binary(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let valid: bool8 = (operation <= CRYPTO_AES_DECRYPT_LAST_ROUND || operation == CRYPTO_SHA256_MESSAGE1 || operation == CRYPTO_SHA256_MESSAGE2)
         && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8;
-    match valid {
+    let outcome: |sfe|::AppendResult = match valid {
         false -> fail_at(0u64),
         true -> {
             let s0: |sfe|::AppendResult = append_legacy_movdqu(output, 0u64, true, 0u8, left_pointer);
@@ -270,7 +279,8 @@ public machine encode_packed_mem_crypto_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_sha256_rounds2(
@@ -280,8 +290,9 @@ public machine encode_packed_mem_sha256_rounds2(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match delayed_state_pointer < 16u8 && working_state_pointer < 16u8 && message_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match delayed_state_pointer < 16u8 && working_state_pointer < 16u8 && message_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let s0: |sfe|::AppendResult = append_legacy_movdqu(output, 0u64, true, 1u8, delayed_state_pointer);
@@ -308,7 +319,8 @@ public machine encode_packed_mem_sha256_rounds2(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -322,8 +334,9 @@ public machine encode_packed_mem_binary_vex(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -334,7 +347,8 @@ public machine encode_packed_mem_binary_vex(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_align_right_bytes(
@@ -344,8 +358,9 @@ public machine encode_packed_mem_align_right_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match byte_count < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match byte_count < 16u8 {
         false -> fail_at(0u64),
         true ->
             encode_packed_mem_binary_vex(
@@ -355,7 +370,8 @@ public machine encode_packed_mem_align_right_bytes(
                 destination_pointer,
                 output
             )
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -368,8 +384,9 @@ public machine encode_packed_mem_clmul_step(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 6] = [
@@ -382,7 +399,8 @@ public machine encode_packed_mem_clmul_step(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_abs_diff_i16x8(
@@ -391,8 +409,9 @@ public machine encode_packed_mem_abs_diff_i16x8(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 9] = [
@@ -408,7 +427,8 @@ public machine encode_packed_mem_abs_diff_i16x8(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 9u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_mul_high_round_scale_i16x8(
@@ -417,8 +437,9 @@ public machine encode_packed_mem_mul_high_round_scale_i16x8(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 8] = [
@@ -433,7 +454,8 @@ public machine encode_packed_mem_mul_high_round_scale_i16x8(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 8u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_udot_u8x16(
@@ -442,8 +464,9 @@ public machine encode_packed_mem_udot_u8x16(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 2] = [
@@ -473,7 +496,8 @@ public machine encode_packed_mem_udot_u8x16(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_integer.rs::emit_dot_add` (unsigned, signed, and mixed u8*i8 baseline VEX).
@@ -498,8 +522,9 @@ machine append_dot_add_core(
         && scratch1 < 16u8
         && scratch2 < 16u8
         && position <= output.length
-    ensures result.next_len <= output.length {
-    transition {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match {
         dot_kind == DOT_ADD_MIXED_UNSIGNED_SIGNED -> {
             let specs: [|ps|::VexSpec; 12] = [
                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 117u8, scratch0, scratch0, scratch0), // vpcmpeqw
@@ -571,7 +596,8 @@ machine append_dot_add_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_dot_add(
@@ -582,8 +608,10 @@ public machine encode_packed_mem_dot_add(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match dot_kind <= DOT_ADD_MIXED_UNSIGNED_SIGNED && pointer_a < 16u8 && pointer_b < 16u8 && pointer_acc < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match dot_kind <= DOT_ADD_MIXED_UNSIGNED_SIGNED && pointer_a < 16u8 && pointer_b < 16u8 && pointer_acc < 16u8
+            && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 3] = [
@@ -603,7 +631,8 @@ public machine encode_packed_mem_dot_add(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_table_selectors(
@@ -613,7 +642,8 @@ machine append_table_selectors(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires destination_xmm < 16u8 && indices_xmm < 16u8 && position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let pack: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, destination_xmm, destination_xmm);
     let specs: [|ps|::VexSpec; 6] = [
         |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 116u8, destination_xmm, indices_xmm, indices_xmm), // vpcmpeqb
@@ -632,8 +662,9 @@ public machine encode_packed_mem_tbl_u8x16(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match table_pointer < 16u8 && indices_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match table_pointer < 16u8 && indices_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let s0: |sfe|::AppendResult = |ps|::append_vex_spec(output, 0u64, vex_vmovdqu_load(1u8, indices_pointer));
@@ -655,7 +686,8 @@ public machine encode_packed_mem_tbl_u8x16(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_table_lookup_2_u8x16(
@@ -665,8 +697,9 @@ public machine encode_packed_mem_table_lookup_2_u8x16(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match table0_pointer < 16u8 && table1_pointer < 16u8 && indices_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match table0_pointer < 16u8 && table1_pointer < 16u8 && indices_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 3] = [
@@ -715,7 +748,8 @@ public machine encode_packed_mem_table_lookup_2_u8x16(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -729,8 +763,9 @@ public machine encode_packed_mem_movemask(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match lane_kind <= MOVEMASK_U64X2 && source_pointer < 16u8 && destination_pointer < 16u8 && scratch_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match lane_kind <= MOVEMASK_U64X2 && source_pointer < 16u8 && destination_pointer < 16u8 && scratch_gpr < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let s0: |sfe|::AppendResult = |ps|::append_vex_spec(output, 0u64, vex_vmovdqu_load(0u8, source_pointer));
@@ -760,7 +795,8 @@ public machine encode_packed_mem_movemask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_bit_select_f32x4(
@@ -770,8 +806,9 @@ public machine encode_packed_mem_bit_select_f32x4(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match mask_pointer < 16u8 && true_pointer < 16u8 && false_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match mask_pointer < 16u8 && true_pointer < 16u8 && false_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 7] = [
@@ -785,7 +822,8 @@ public machine encode_packed_mem_bit_select_f32x4(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 7u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_fma(
@@ -796,8 +834,9 @@ public machine encode_packed_mem_fma(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match pointer_a < 16u8 && pointer_b < 16u8 && pointer_c < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match pointer_a < 16u8 && pointer_b < 16u8 && pointer_c < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 5] = [
@@ -809,7 +848,8 @@ public machine encode_packed_mem_fma(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 5u64)
         }
-    }
+    };
+    outcome
 }
 
 machine append_fast_shuffle_body(
@@ -818,8 +858,9 @@ machine append_fast_shuffle_body(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match {
         pattern == FAST_SHUFFLE_INTERLEAVE_LO_WORDS ->
             |ps|::append_vex_spec(output, position, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 97u8, 0u8, 0u8, 1u8)),
         pattern == FAST_SHUFFLE_INTERLEAVE_HI_WORDS ->
@@ -847,7 +888,8 @@ machine append_fast_shuffle_body(
             ];
             append_vex_sequence(output, position, @pair_specs[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shuffle_fast_i16x8(
@@ -857,8 +899,9 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match pattern <= FAST_SHUFFLE_HI_PAIR_DUP_HI && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match pattern <= FAST_SHUFFLE_HI_PAIR_DUP_HI && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 2] = [
@@ -877,7 +920,8 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_mem_shuffle_general_loop(
@@ -889,8 +933,9 @@ machine append_mem_shuffle_general_loop(
 ) -> |sfe|::AppendResult
     requires lanes.length >= 8u64 && lane_index <= 8u64 && scratch_gpr < 16u8 && position <= output.length
     ensures result.next_len <= output.length
-    terminates by 8u64 - lane_index {
-    match lane_index < 8u64 {
+    terminates by 8u64 - lane_index
+{
+    let outcome: |sfe|::AppendResult = match lane_index < 8u64 {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
             let source_lane: u8 = lanes[lane_index];
@@ -915,7 +960,8 @@ machine append_mem_shuffle_general_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shuffle_general_i16x8(
@@ -926,8 +972,10 @@ public machine encode_packed_mem_shuffle_general_i16x8(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match lanes.length == 8u64 && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 && scratch_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match lanes.length == 8u64 && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8
+            && scratch_gpr < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 2] = [
@@ -946,7 +994,8 @@ public machine encode_packed_mem_shuffle_general_i16x8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shuffle_u32x4(
@@ -955,8 +1004,9 @@ public machine encode_packed_mem_shuffle_u32x4(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 3] = [
@@ -966,7 +1016,8 @@ public machine encode_packed_mem_shuffle_u32x4(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 machine shift_max_count(
@@ -1009,8 +1060,10 @@ public machine encode_packed_mem_shift_imm(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match shift_kind <= MEM_SHIFT_SRL_BYTES_U8X16 && shift_count < shift_max_count(shift_kind) && source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match shift_kind <= MEM_SHIFT_SRL_BYTES_U8X16 && shift_count < shift_max_count(shift_kind) && source_pointer < 16u8
+            && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let specs: [|ps|::VexSpec; 3] = [
@@ -1030,7 +1083,8 @@ public machine encode_packed_mem_shift_imm(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_unary(
@@ -1039,11 +1093,12 @@ public machine encode_packed_mem_unary(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    match operation_kind <= MEM_UNARY_NARROW_I16X8_TO_U8X4_SAT && source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match operation_kind <= MEM_UNARY_NARROW_I16X8_TO_U8X4_SAT && source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
-            transition {
+            match {
                 operation_kind == MEM_UNARY_NEG_F32X4 -> {
                     let specs: [|ps|::VexSpec; 5] = [
                         vex_vmovdqu_load(0u8, source_pointer),
@@ -1117,7 +1172,8 @@ public machine encode_packed_mem_unary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mem_unary_body_spec(
@@ -1143,8 +1199,9 @@ public machine encode_packed_float_minmax_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 2] = [
@@ -1152,16 +1209,17 @@ public machine encode_packed_float_minmax_mem(
                 vex_vmovdqu_load(1u8, right_pointer)
             ];
             let step_loads: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @loads[..], 0u64, 2u64);
-            transition step_loads.ok {
+            match step_loads.ok {
                 false -> fail_at(0u64),
                 true -> {
                     let step_minmax: |sfe|::AppendResult = |ps|::append_float_minmax_num_at(output, step_loads.next_len, is_max, is_f64, false, 0u8);
-                    transition step_minmax.ok {
+                    match step_minmax.ok {
                         false -> fail_at(0u64),
                         true -> |ps|::append_vex_spec(output, step_minmax.next_len, vex_vmovdqu_store(destination_pointer, 0u8))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

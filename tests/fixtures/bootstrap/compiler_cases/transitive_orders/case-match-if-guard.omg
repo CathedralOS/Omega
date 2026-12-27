@@ -4,7 +4,7 @@ data Origin [copy] {
 }
 
 machine classify(origin: Origin, enabled: bool8) -> u8 {
-    match origin {
+    transition origin {
         Origin::Bundled { file, .. } if file == 7u8 && enabled -> 42u8,
         Origin::Bundled { file, tag } if file == 7u8 && tag == 3u8 -> 19u8,
         Origin::Bundled { .. } -> 11u8,

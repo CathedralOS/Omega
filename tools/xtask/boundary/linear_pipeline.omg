@@ -71,7 +71,7 @@ public machine classify_stage(
     path: @[u8]
 ) -> StagePhase
     reaches none {
-    transition |byte_buffers|::slice_equal(path, |paths|::source_driver()) {
+    let outcome: StagePhase = match |byte_buffers|::slice_equal(path, |paths|::source_driver()) {
         true -> StagePhase {
                 has_phase: true,
                 group: 0u64,
@@ -90,7 +90,8 @@ public machine classify_stage(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine find_psi_stage(
         path: @[u8],
@@ -99,14 +100,15 @@ public machine classify_stage(
         requires index <= |paths|::PSI_STAGES_COUNT
         reaches none
         terminates by |paths|::PSI_STAGES_COUNT - index {
-        transition index < |paths|::PSI_STAGES_COUNT {
+        let outcome: |byte_buffers|::FindOutcome = match index < |paths|::PSI_STAGES_COUNT {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true ->
                 match |runtime|::under(path, |paths|::psi_stage_at(index)) {
                     true -> |byte_buffers|::FindOutcome::Found { index: index },
                     false -> find_psi_stage(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_native_stage(
@@ -116,14 +118,15 @@ public machine classify_stage(
         requires index <= |paths|::NATIVE_STAGES_COUNT
         reaches none
         terminates by |paths|::NATIVE_STAGES_COUNT - index {
-        transition index < |paths|::NATIVE_STAGES_COUNT {
+        let outcome: |byte_buffers|::FindOutcome = match index < |paths|::NATIVE_STAGES_COUNT {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true ->
                 match |runtime|::under(path, |paths|::native_stage_at(index)) {
                     true -> |byte_buffers|::FindOutcome::Found { index: index },
                     false -> find_native_stage(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -132,14 +135,15 @@ public machine phase_greater_than(
     right: StagePhase
 ) -> bool8
     reaches none {
-    transition left.has_phase && right.has_phase {
+    let outcome: bool8 = match left.has_phase && right.has_phase {
         false -> false,
         true ->
             match left.group != right.group {
                 true -> left.group > right.group,
                 false -> left.stage_number > right.stage_number
             }
-    }
+    };
+    outcome
 }
 
 public machine is_numbered_stage(
@@ -155,14 +159,15 @@ public machine is_numbered_stage(
         requires index <= |paths|::PSI_STAGES_COUNT
         reaches none
         terminates by |paths|::PSI_STAGES_COUNT - index {
-        transition index < |paths|::PSI_STAGES_COUNT {
+        let outcome: bool8 = match index < |paths|::PSI_STAGES_COUNT {
             false -> false,
             true ->
                 match |runtime|::under(path, |paths|::psi_stage_at(index)) {
                     true -> true,
                     false -> in_psi(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine in_native(
@@ -172,14 +177,15 @@ public machine is_numbered_stage(
         requires index <= |paths|::NATIVE_STAGES_COUNT
         reaches none
         terminates by |paths|::NATIVE_STAGES_COUNT - index {
-        transition index < |paths|::NATIVE_STAGES_COUNT {
+        let outcome: bool8 = match index < |paths|::NATIVE_STAGES_COUNT {
             false -> false,
             true ->
                 match |runtime|::under(path, |paths|::native_stage_at(index)) {
                     true -> true,
                     false -> in_native(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,7 +242,7 @@ public machine may_issue(
         requires index <= ISSUERS_COUNT
         reaches none
         terminates by ISSUERS_COUNT - index {
-        transition index < ISSUERS_COUNT {
+        let outcome: bool8 = match index < ISSUERS_COUNT {
             false -> true,
             true ->
                 match |byte_buffers|::slice_equal(issuer_crate_at(index), dependency) {
@@ -247,7 +253,8 @@ public machine may_issue(
                             |paths|::psi_stage_at(issuer_stage_at(index))
                         )
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -264,14 +271,15 @@ public machine source_stage_number(
         requires index <= |paths|::PSI_STAGES_COUNT
         reaches none
         terminates by |paths|::PSI_STAGES_COUNT - index {
-        transition index < |paths|::PSI_STAGES_COUNT {
+        let outcome: |byte_buffers|::FindOutcome = match index < |paths|::PSI_STAGES_COUNT {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true ->
                 match |runtime|::under(path, |paths|::psi_stage_at(index)) {
                     true -> |byte_buffers|::FindOutcome::Found { index: index },
                     false -> scan(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -282,7 +290,7 @@ public machine links_another_source_stage(
     reaches none {
     let reader: @[u8] = |paths|::text_reader();
     let owner_stage_number: |byte_buffers|::FindOutcome = source_stage_number(start);
-    transition |byte_buffers|::slice_equal(dependency, reader) {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(dependency, reader) {
         true ->
             match owner_stage_number {
                 |byte_buffers|::FindOutcome::Found { index as _ } -> true,
@@ -301,7 +309,8 @@ public machine links_another_source_stage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine source_representation_stage(
@@ -321,7 +330,7 @@ public machine source_representation_stage(
     let provider_choice: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/provider-choice-inputs";
     let evaluation_receipts: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts";
     let retained_selections: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/retained-product-selections";
-    transition |byte_buffers|::slice_equal(path, tokens) {
+    let outcome: |byte_buffers|::FindOutcome = match |byte_buffers|::slice_equal(path, tokens) {
         true -> |byte_buffers|::FindOutcome::Found { index: 0u64 },
         false ->
             match |runtime|::under(path, syntax) {
@@ -360,7 +369,8 @@ public machine source_representation_stage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine forbidden_frontend(
@@ -379,7 +389,7 @@ public machine forbidden_frontend(
     let lowered: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/lowered-program";
     let checked: @[u8] = "source-rust/subsystems/compiler/source-to-psi/representations/checked-program";
 
-    transition links_another_source_stage(start, dependency) {
+    let outcome: bool8 = match links_another_source_stage(start, dependency) {
         true -> true,
         false ->
             match |byte_buffers|::slice_equal(start, |paths|::text_reader()) {
@@ -401,7 +411,8 @@ public machine forbidden_frontend(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine source_level_representation_at(
         index: u64
@@ -430,14 +441,15 @@ public machine forbidden_frontend(
         requires index <= 11u64
         reaches none
         terminates by 11u64 - index {
-        transition index < 11u64 {
+        let outcome: bool8 = match index < 11u64 {
             false -> false,
             true ->
                 match |runtime|::under(dependency, source_level_representation_at(index)) {
                     true -> true,
                     false -> is_source_level_representation(dependency, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_representation_stage_order(
@@ -452,7 +464,7 @@ public machine forbidden_frontend(
         reaches none {
         let owner_stage: |byte_buffers|::FindOutcome = source_stage_number(start);
         let owner_representation: |byte_buffers|::FindOutcome = source_representation_stage(start);
-        transition source_representation_stage(dependency) {
+        let outcome: bool8 = match source_representation_stage(dependency) {
             |byte_buffers|::FindOutcome::NotFound -> false,
             |byte_buffers|::FindOutcome::Found { index as dependency_representation } -> {
                 let effective_owner: |byte_buffers|::FindOutcome = match owner_stage {
@@ -475,7 +487,8 @@ public machine forbidden_frontend(
                 let bad_symbol_table: bool8 = outcome_at_least(owner_stage, 6u64) && |runtime|::under(dependency, symbol_table);
                 exceeds_owner || bad_tokens || bad_tree || bad_symbol_table
             }
-        }
+        };
+        outcome
     }
 
     machine outcome_at_least(
@@ -495,14 +508,15 @@ public machine has_recycled_component(
     target: @[u8]
 ) -> bool8
     reaches none {
-    transition |runtime|::strip_relative_prefix(root, target) {
+    let outcome: bool8 = match |runtime|::strip_relative_prefix(root, target) {
         |byte_buffers|::FindOutcome::NotFound -> false,
         |byte_buffers|::FindOutcome::Found { index } ->
             match index <= target.length {
                 true -> contains_component(@target [index..target.length], "_recycling"),
                 false -> false
             }
-    }
+    };
+    outcome
 
     machine contains_component(
         relative: @[u8],
@@ -519,7 +533,7 @@ public machine has_recycled_component(
             requires position <= relative.length
             reaches none
             terminates by relative.length - position {
-            transition position < relative.length {
+            let outcome: bool8 = match position < relative.length {
                 false -> false,
                 true -> {
                     let separator_bytes: u64 = find_separator(relative, position);
@@ -534,7 +548,8 @@ public machine has_recycled_component(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_separator(
@@ -545,14 +560,15 @@ public machine has_recycled_component(
             reaches none
             terminates by text.length - position
             ensures result <= text.length {
-            transition position < text.length {
+            let outcome: u64 = match position < text.length {
                 false -> position,
                 true ->
                     match |byte_buffers|::is_path_separator(text[position]) {
                         true -> position,
                         false -> find_separator(text, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -573,7 +589,7 @@ public machine layout_violations(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? check_pipeline_layout(repository_root, source_pipeline_root(), 0u64, move violations_list) {
+    let outcome: |dependencies|::ViolationListOutcome = match blocks? check_pipeline_layout(repository_root, source_pipeline_root(), 0u64, move violations_list) {
         |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
         |dependencies|::ViolationListOutcome::Ok { list as after_source } -> {
             match blocks? check_pipeline_layout(repository_root, native_pipeline_root(), 1u64, move after_source) {
@@ -587,7 +603,8 @@ public machine layout_violations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // stage_kind: 0 = PSI_STAGES, 1 = NATIVE_STAGES
     machine check_pipeline_layout(
@@ -601,7 +618,7 @@ public machine layout_violations(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(4096u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(4096u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
             |runtime|::TextArenaCreateOutcome::Ok { arena as phases_arena } ->
                 match |runtime|::record_list_create(16u64, 16u64) {
@@ -612,7 +629,8 @@ public machine layout_violations(
                     |runtime|::RecordListCreateOutcome::Ok { list as phase_directories } ->
                         blocks? collect_and_check(repository_root, pipeline, stage_kind, move phases_arena, move phase_directories, move violations_list)
                 }
-        }
+        };
+        outcome
     }
 
     machine stage_by_kind(
@@ -652,7 +670,7 @@ public machine layout_violations(
         // Validate stage path nesting (1-level `pipeline/<NN_stage>` or
         // 2-level `pipeline/<NN_phase>/<NN_stage>`) and collect top-level dirs.
         let total: u64 = stage_count_by_kind(stage_kind);
-        transition check_stage_depths(pipeline, stage_kind, 0u64, total, move violations_list) {
+        let outcome: |dependencies|::ViolationListOutcome = match check_stage_depths(pipeline, stage_kind, 0u64, total, move violations_list) {
             |dependencies|::ViolationListOutcome::Failed { list as failed_depth_violations } -> {
                 |runtime|::arena_release(move phases_arena);
                 |runtime|::record_list_release(move phase_directories);
@@ -720,7 +738,8 @@ public machine layout_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_stage_depths(
@@ -735,7 +754,7 @@ public machine layout_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by total - index {
-        transition index < total {
+        let outcome: |dependencies|::ViolationListOutcome = match index < total {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let stage_path: @[u8] = stage_by_kind(stage_kind, index);
@@ -810,7 +829,8 @@ public machine layout_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_top_children(
@@ -828,7 +848,7 @@ public machine layout_violations(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(2048u64) {
+        let outcome: TopScanOutcome = match |runtime|::arena_create(2048u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> TopScanOutcome::Failed { seen_flags: move top_seen_flags, list: move violations_list },
             |runtime|::TextArenaCreateOutcome::Ok { arena as expected_arena } ->
                 match |runtime|::record_list_create(16u64, 16u64) {
@@ -854,7 +874,8 @@ public machine layout_violations(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine gather_phase_directories(
@@ -870,11 +891,11 @@ public machine layout_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by total - index {
-        transition index < total {
+        let outcome: |runtime|::TextArenaListOutcome = match index < total {
             false -> |runtime|::TextArenaListOutcome::Ok { arena: move arena, list: move phases },
             true -> {
                 let stage_path: @[u8] = stage_by_kind(stage_kind, index);
-                transition |byte_buffers|::starts_with(stage_path, pipeline) && stage_path.length > pipeline.length && stage_path[pipeline.length] == 47u8 {
+                match |byte_buffers|::starts_with(stage_path, pipeline) && stage_path.length > pipeline.length && stage_path[pipeline.length] == 47u8 {
                     false -> gather_phase_directories(pipeline, stage_kind, index + 1u64, total, move arena, move phases),
                     true -> {
                         let tail: @[u8] = @stage_path[(pipeline.length + 1u64)..stage_path.length];
@@ -910,7 +931,8 @@ public machine layout_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_each_phase_directory(
@@ -928,7 +950,7 @@ public machine layout_violations(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition phase_index < sorted_phases.count {
+        let outcome: |dependencies|::ViolationListOutcome = match phase_index < sorted_phases.count {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let phase_present: bool8 = phase_index < top_seen_flags.count && |runtime|::record_list_get_u64(top_seen_flags, phase_index, 0u64) != 0u64;
@@ -981,7 +1003,8 @@ public machine layout_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine check_one_phase_directory(
             repository_root: @[u8],
@@ -997,7 +1020,7 @@ public machine layout_violations(
             crashes? Trap
             crashes? Abort
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition has_substage_under(phase_directory, stage_kind, 0u64, stage_count_by_kind(stage_kind)) {
+            let outcome: |dependencies|::ViolationListOutcome = match has_substage_under(phase_directory, stage_kind, 0u64, stage_count_by_kind(stage_kind)) {
                 false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
                 true ->
                     blocks? verify_directory_children(
@@ -1010,7 +1033,8 @@ public machine layout_violations(
                         sorted_phases,
                         move violations_list
                     )
-            }
+            };
+            outcome
         }
 
         machine has_substage_under(
@@ -1022,7 +1046,7 @@ public machine layout_violations(
             requires index <= total
             reaches none
             terminates by total - index {
-            transition index < total {
+            let outcome: bool8 = match index < total {
                 false -> false,
                 true -> {
                     let stage_path: @[u8] = stage_by_kind(stage_kind, index);
@@ -1031,7 +1055,8 @@ public machine layout_violations(
                         false -> has_substage_under(phase_directory, stage_kind, index + 1u64, total)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1051,7 +1076,7 @@ public machine layout_violations(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         // Build expected child relative paths into a dynamic arena.
-        transition |runtime|::arena_create(2048u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(2048u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
             |runtime|::TextArenaCreateOutcome::Ok { arena as expected_arena } ->
                 match |runtime|::record_list_create(16u64, 16u64) {
@@ -1104,7 +1129,8 @@ public machine layout_violations(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_expected_children(
@@ -1119,10 +1145,11 @@ public machine layout_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition is_top_pipeline {
+        let outcome: |runtime|::TextArenaListOutcome = match is_top_pipeline {
             true -> copy_phases(phases_arena, sorted_phases, 0u64, move expected_arena, move expected_list),
             false -> collect_stages_under(relative_directory, stage_kind, 0u64, stage_count_by_kind(stage_kind), move expected_arena, move expected_list)
-        }
+        };
+        outcome
 
         machine copy_phases(
             source_arena: @|runtime|::TextArena,
@@ -1136,7 +1163,7 @@ public machine layout_violations(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by source_list.count - index {
-            transition index < source_list.count {
+            let outcome: |runtime|::TextArenaListOutcome = match index < source_list.count {
                 false -> |runtime|::TextArenaListOutcome::Ok { arena: move arena, list: move list },
                 true -> {
                     match |runtime|::arena_push_from_arena(move arena, source_arena, |runtime|::span_list_get(source_list, index)) {
@@ -1151,7 +1178,8 @@ public machine layout_violations(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_stages_under(
@@ -1167,7 +1195,7 @@ public machine layout_violations(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by total - index {
-            transition index < total {
+            let outcome: |runtime|::TextArenaListOutcome = match index < total {
                 false -> |runtime|::TextArenaListOutcome::Ok { arena: move arena, list: move list },
                 true -> {
                     let stage_path: @[u8] = stage_by_kind(stage_kind, index);
@@ -1189,7 +1217,8 @@ public machine layout_violations(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1207,7 +1236,7 @@ public machine layout_violations(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
-        transition |byte_buffers|::buffer_allocate(4096u64) {
+        let outcome: TopScanOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |runtime|::arena_release(move expected_arena);
                 |runtime|::record_list_release(move expected_list);
@@ -1243,17 +1272,19 @@ public machine layout_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine try_open(
             path: @[u8]
         ) -> |filesystem|::OpenDirResult
             blocks?
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery {
-            transition |byte_observation|::no_nul(path) {
+            let outcome: |filesystem|::OpenDirResult = match |byte_observation|::no_nul(path) {
                 false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
                 true -> blocks? |filesystem|::Filesystem::open_dir(path as + |filesystem_host|::Path)
-            }
+            };
+            outcome
         }
 
         machine read_entries(
@@ -1271,7 +1302,7 @@ public machine layout_violations(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
             mutable working_handle: |filesystem|::ReadDir = move directory_handle;
             let entry_result: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable working_handle);
-            transition entry_result {
+            let outcome: TopScanOutcome = match entry_result {
                 |filesystem|::DirEntryResult::Error { kind as _ } -> {
                     _ = blocks? |filesystem|::Filesystem::close_dir(move working_handle);
                     |runtime|::arena_release(move expected_arena);
@@ -1328,7 +1359,8 @@ public machine layout_violations(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine handle_one_entry(
@@ -1347,7 +1379,7 @@ public machine layout_violations(
             crashes? Trap
             crashes? Abort
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition |byte_buffers|::buffer_allocate(relative_directory.length +| 1u64 +| entry_name.length +| 1u64) {
+            let outcome: TopScanOutcome = match |byte_buffers|::buffer_allocate(relative_directory.length +| 1u64 +| entry_name.length +| 1u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> {
                     _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
                     |runtime|::arena_release(move expected_arena);
@@ -1442,7 +1474,8 @@ public machine layout_violations(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_expected(
@@ -1454,7 +1487,7 @@ public machine layout_violations(
             requires index <= list.count
             reaches none
             terminates by list.count - index {
-            transition index < list.count {
+            let outcome: |byte_buffers|::FindOutcome = match index < list.count {
                 false -> |byte_buffers|::FindOutcome::NotFound,
                 true -> {
                     match |runtime|::arena_equal_slice(arena, |runtime|::span_list_get(list, index), target) {
@@ -1462,7 +1495,8 @@ public machine layout_violations(
                         false -> find_expected(arena, list, target, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine ensure_seen_slot(
@@ -1473,14 +1507,15 @@ public machine layout_violations(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition target_index < list.count {
+            let outcome: |runtime|::RecordListPushOutcome = match target_index < list.count {
                 true -> |runtime|::RecordListPushOutcome::Ok { list: move list, index: target_index },
                 false ->
                     match |runtime|::record_list_push_zeroed(move list) {
                         |runtime|::RecordListPushOutcome::Failed { list as failed } -> |runtime|::RecordListPushOutcome::Failed { list: move failed },
                         |runtime|::RecordListPushOutcome::Ok { list as grown, index as _ } -> ensure_seen_slot(move grown, target_index)
                     }
-            }
+            };
+            outcome
         }
 
         machine emit_missing_directories(
@@ -1495,7 +1530,7 @@ public machine layout_violations(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by expected_list.count - index {
-            transition index < expected_list.count {
+            let outcome: |dependencies|::ViolationListOutcome = match index < expected_list.count {
                 false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
                 true -> {
                     let seen_now: bool8 = index < seen_flags.count && |runtime|::record_list_get_u64(seen_flags, index, 0u64) != 0u64;
@@ -1524,7 +1559,8 @@ public machine layout_violations(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1555,7 +1591,7 @@ public machine violations_in_memory(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_copy_to_new_buffer(@metadata.arena, metadata.workspace_root) {
+    let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_copy_to_new_buffer(@metadata.arena, metadata.workspace_root) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as root_buffer } -> {
             let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
@@ -1583,7 +1619,8 @@ public machine violations_in_memory(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_packages_and_dependencies(
         metadata: @|dependencies|::CargoMetadata,
@@ -1597,7 +1634,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let name_span: |runtime|::TextSpan = |dependencies|::metadata_package_name_span(metadata, package_index);
@@ -1635,7 +1672,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_package_dependencies(
@@ -1654,11 +1692,12 @@ public machine violations_in_memory(
         let dependency_count: u64 = |runtime|::record_list_get_u64(@metadata.packages, package_index, 56u64);
         let safe_start: u64 = |byte_buffers|::min_u64(dependency_start, metadata.dependencies.count);
         let safe_count: u64 = |byte_buffers|::min_u64(dependency_count, metadata.dependencies.count - safe_start);
-        match check_declared_dependencies(metadata, root_slice, package_index, safe_start, safe_count, move violations_list) {
+        let outcome: |dependencies|::ViolationListOutcome = match check_declared_dependencies(metadata, root_slice, package_index, safe_start, safe_count, move violations_list) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as updated } ->
                 check_packages_and_dependencies(metadata, root_slice, package_index + 1u64, remaining - 1u64, move updated)
-        }
+        };
+        outcome
     }
 
     machine check_declared_dependencies(
@@ -1676,7 +1715,7 @@ public machine violations_in_memory(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_cursor, 56u64);
@@ -1735,7 +1774,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_dependency_issue(
@@ -1770,7 +1810,7 @@ public machine violations_in_memory(
         let blocked: bool8 = !may_issue(owner_directory, dependency_directory);
         |byte_buffers|::buffer_release(move owner_directory_buffer);
         |byte_buffers|::buffer_release(move dependency_directory_buffer);
-        transition blocked {
+        let outcome: |dependencies|::ViolationListOutcome = match blocked {
             false ->
                 step_dependency_recycle(
                     metadata,
@@ -1805,7 +1845,8 @@ public machine violations_in_memory(
                             move after_first
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine step_dependency_recycle(
@@ -1832,7 +1873,7 @@ public machine violations_in_memory(
         let package_name: @[u8] = @package_name_slice_full[0..|byte_buffers|::min_u64(package_name_buffer.length, package_name_slice_full.length)];
         let dependency_name: @[u8] = @dependency_name_slice_full[0..|byte_buffers|::min_u64(dependency_name_buffer.length, dependency_name_slice_full.length)];
         let dependency_declared_path_span: |runtime|::TextSpan = |dependencies|::metadata_dep_path_span(metadata, dependency_cursor);
-        transition |runtime|::arena_copy_to_new_buffer(@metadata.arena, dependency_declared_path_span) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_copy_to_new_buffer(@metadata.arena, dependency_declared_path_span) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move package_name_buffer);
                 |byte_buffers|::buffer_release(move dependency_name_buffer);
@@ -1880,7 +1921,8 @@ public machine violations_in_memory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_dependency_test_support(
@@ -1906,7 +1948,7 @@ public machine violations_in_memory(
         let dependency_name_slice_full: @[u8] = |pages|::as_slice::<u8>(@dependency_name_buffer.run);
         let package_name: @[u8] = @package_name_slice_full[0..|byte_buffers|::min_u64(package_name_buffer.length, package_name_slice_full.length)];
         let dependency_name: @[u8] = @dependency_name_slice_full[0..|byte_buffers|::min_u64(dependency_name_buffer.length, dependency_name_slice_full.length)];
-        transition !is_dev && has_test_support {
+        let outcome: |dependencies|::ViolationListOutcome = match !is_dev && has_test_support {
             false -> {
                 |byte_buffers|::buffer_release(move package_name_buffer);
                 |byte_buffers|::buffer_release(move dependency_name_buffer);
@@ -1927,7 +1969,8 @@ public machine violations_in_memory(
                         check_declared_dependencies(metadata, root_slice, package_index, dependency_cursor + 1u64, remaining - 1u64, move updated)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_arrow_reason(
@@ -1939,7 +1982,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations_list, left, " -> ", right) {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations_list, left, " -> ", right) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -1975,7 +2018,8 @@ public machine violations_in_memory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_arrow_prefix(
@@ -1987,7 +2031,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations_list, prefix, left, " -> ") {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations_list, prefix, left, " -> ") {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -2023,7 +2067,8 @@ public machine violations_in_memory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     // 13 numbered pipeline owners: NATIVE_STAGES[0..5], SOURCE_DRIVER, PRODUCT_PUBLICATION, PSI_STAGES[2..8]
@@ -2059,7 +2104,7 @@ public machine violations_in_memory(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by metadata.packages.count - package_index {
-        transition package_index < metadata.packages.count {
+        let outcome: PackageUnderOutcome = match package_index < metadata.packages.count {
             false -> PackageUnderOutcome::NotFound,
             true -> {
                 let directory_span: |runtime|::TextSpan = |dependencies|::metadata_package_dir_span(metadata, package_index);
@@ -2079,7 +2124,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_required_pipeline_owners(
@@ -2092,7 +2138,7 @@ public machine violations_in_memory(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by 13u64 - index {
-        transition index < 13u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match index < 13u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let root: @[u8] = required_pipeline_owner_at(index);
@@ -2107,7 +2153,8 @@ public machine violations_in_memory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine required_frontend_at(
@@ -2134,7 +2181,7 @@ public machine violations_in_memory(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by 5u64 - index {
-        transition index < 5u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match index < 5u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let root: @[u8] = required_frontend_at(index);
@@ -2148,7 +2195,8 @@ public machine violations_in_memory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_in_retired(
@@ -2158,14 +2206,15 @@ public machine violations_in_memory(
         requires index <= RETIRED_COUNT
         reaches none
         terminates by RETIRED_COUNT - index {
-        transition index < RETIRED_COUNT {
+        let outcome: bool8 = match index < RETIRED_COUNT {
             false -> false,
             true ->
                 match |runtime|::under(path, retired_path_at(index)) {
                     true -> true,
                     false -> is_in_retired(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine is_in_frontend(
@@ -2203,7 +2252,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             true -> {
                 let start_span: |runtime|::TextSpan = |dependencies|::metadata_package_dir_span(metadata, package_index);
@@ -2267,7 +2316,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_walk_pipeline_package(
@@ -2289,7 +2339,7 @@ public machine violations_in_memory(
             start,
             |paths|::text_reader()
         );
-        transition skip_walk {
+        let outcome: |dependencies|::ViolationListOutcome = match skip_walk {
             true -> |dependencies|::ViolationListOutcome::Ok { list: move violations_list },
             false -> {
                 let start_name_span: |runtime|::TextSpan = |dependencies|::metadata_package_name_span(metadata, package_index);
@@ -2312,7 +2362,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_from_pipeline_package(
@@ -2328,7 +2379,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(4096u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(4096u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
             |runtime|::TextArenaCreateOutcome::Ok { arena as queue_arena } ->
                 match |runtime|::record_list_create(32u64, 64u64) {
@@ -2367,7 +2418,8 @@ public machine violations_in_memory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine enqueue_pipeline_node(
@@ -2381,7 +2433,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::string_map_lookup(@arena, @visited, path) {
+        let outcome: PipelineQueueOutcome = match |runtime|::string_map_lookup(@arena, @visited, path) {
             |byte_buffers|::FindOutcome::Found { index as _ } -> PipelineQueueOutcome::Ok { arena: move arena, queue: move queue, visited: move visited },
             |byte_buffers|::FindOutcome::NotFound ->
                 match |runtime|::arena_push_bytes(move arena, path) {
@@ -2431,7 +2483,8 @@ public machine violations_in_memory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine bfs_pipeline_loop(
@@ -2450,7 +2503,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < queue.count {
+        let outcome: |dependencies|::ViolationListOutcome = match cursor < queue.count {
             false -> {
                 |runtime|::arena_release(move arena);
                 |runtime|::record_list_release(move queue);
@@ -2540,7 +2593,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_edges(
@@ -2563,7 +2617,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: PipelineExpandOutcome = match remaining > 0u64 {
             false -> PipelineExpandOutcome::Ok {
                     arena: move arena,
                     queue: move queue,
@@ -2711,7 +2765,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine step_edges_with_here(
             metadata: @|dependencies|::CargoMetadata,
@@ -2732,7 +2787,7 @@ public machine violations_in_memory(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition is_representation && is_numbered_stage(next) {
+            let outcome: PipelineExpandOutcome = match is_representation && is_numbered_stage(next) {
                 true ->
                     match |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
                         |byte_buffers|::BufferCreateOutcome::Failed ->
@@ -2858,7 +2913,8 @@ public machine violations_in_memory(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2874,7 +2930,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
+        let outcome: PipelineQueueOutcome = match |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
             |byte_buffers|::BufferCreateOutcome::Failed -> PipelineQueueOutcome::Failed { arena: move arena, queue: move queue, visited: move visited },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as parent_buffer } -> {
                 let parent_slice_full: @[u8] = |pages|::as_slice::<u8>(@parent_buffer.run);
@@ -2911,7 +2967,8 @@ public machine violations_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_representation_stage_violation(
@@ -2923,7 +2980,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations_list, "representation links a numbered stage: ", chain_prefix, " -> ") {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations_list, "representation links a numbered stage: ", chain_prefix, " -> ") {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -2966,7 +3023,8 @@ public machine violations_in_memory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_forbidden_production_violation(
@@ -2978,7 +3036,7 @@ public machine violations_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations_list, "forbidden production dependency: ", chain_prefix, " -> ") {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations_list, "forbidden production dependency: ", chain_prefix, " -> ") {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -3021,7 +3079,8 @@ public machine violations_in_memory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3037,7 +3096,7 @@ public machine check_retired_cloned_asts_on_disk(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
     let retired_directory: @[u8] = "source-rust/subsystems/compiler/source-to-psi/driver/resolve_and_type";
-    transition |byte_buffers|::buffer_allocate(4096u64) {
+    let outcome: |dependencies|::ViolationListOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations_list },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
             match |byte_buffers|::path_join_to_buffer(move path_buffer, repository_root, retired_directory, is_windows) {
@@ -3067,21 +3126,23 @@ public machine check_retired_cloned_asts_on_disk(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_path_exists(
         path: @[u8]
     ) -> bool8
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
                     |filesystem|::MetadataResult::Ok { meta as _ } -> true,
                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine definition_relative_at(
@@ -3113,14 +3174,15 @@ public machine check_retired_cloned_asts_on_disk(
         needle: @[u8]
     ) -> bool8
         reaches none {
-        transition needle.length == 0u64 {
+        let outcome: bool8 = match needle.length == 0u64 {
             true -> true,
             false ->
                 match haystack.length >= needle.length {
                     false -> false,
                     true -> scan(haystack, needle, 0u64, haystack.length - needle.length)
                 }
-        }
+        };
+        outcome
 
         machine scan(
             haystack: @[u8],
@@ -3131,14 +3193,15 @@ public machine check_retired_cloned_asts_on_disk(
             requires limit <= haystack.length && haystack.length >= needle.length && limit == haystack.length - needle.length && position <= limit
             reaches none
             terminates by limit - position {
-            transition |byte_buffers|::slice_equal(@haystack[position..(position + needle.length)], needle) {
+            let outcome: bool8 = match |byte_buffers|::slice_equal(@haystack[position..(position + needle.length)], needle) {
                 true -> true,
                 false ->
                     match position < limit {
                         true -> scan(haystack, needle, position + 1u64, limit),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3154,14 +3217,15 @@ public machine check_retired_cloned_asts_on_disk(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::buffer_allocate(4096u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |byte_buffers|::buffer_release(move scratch);
                 |dependencies|::ViolationListOutcome::Failed { list: move violations_list }
             },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as content_buffer } ->
                 blocks? check_definition_index(repository_root, is_windows, metadata, 0u64, move scratch, move content_buffer, move violations_list)
-        }
+        };
+        outcome
     }
 
     machine check_definition_index(
@@ -3178,7 +3242,7 @@ public machine check_retired_cloned_asts_on_disk(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index < 3u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match index < 3u64 {
             false -> blocks? check_manifest_index(metadata, 0u64, move scratch, move content_buffer, move violations_list),
             true -> {
                 let relative_path: @[u8] = definition_relative_at(index);
@@ -3243,7 +3307,8 @@ public machine check_retired_cloned_asts_on_disk(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_retired_def_message(
@@ -3254,7 +3319,7 @@ public machine check_retired_cloned_asts_on_disk(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations_list, "retired cloned-AST representation `", marker, "` is forbidden in ") {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations_list, "retired cloned-AST representation `", marker, "` is forbidden in ") {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -3290,7 +3355,8 @@ public machine check_retired_cloned_asts_on_disk(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_manifest_index(
@@ -3305,7 +3371,7 @@ public machine check_retired_cloned_asts_on_disk(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition package_index < metadata.packages.count {
+        let outcome: |dependencies|::ViolationListOutcome = match package_index < metadata.packages.count {
             false -> {
                 |byte_buffers|::buffer_release(move scratch);
                 |byte_buffers|::buffer_release(move content_buffer);
@@ -3377,7 +3443,8 @@ public machine check_retired_cloned_asts_on_disk(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3391,8 +3458,9 @@ public machine violations(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? check_retired_cloned_asts_on_disk(repository_root, metadata, move violations_list) {
+    let outcome: |dependencies|::ViolationListOutcome = match blocks? check_retired_cloned_asts_on_disk(repository_root, metadata, move violations_list) {
         |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
         |dependencies|::ViolationListOutcome::Ok { list as after_retired } -> violations_in_memory(metadata, move after_retired)
-    }
+    };
+    outcome
 }

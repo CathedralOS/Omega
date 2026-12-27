@@ -1,15 +1,22 @@
 machine bad(idx: u64, end: u64) -> u64 requires idx <= end terminates by end - idx {
     transition idx < end {
-        true -> {
-            let nxt: u64 = end;
-            transition nxt <= end {
-                true -> {
-                    transition end - nxt < end - idx { true -> bad(idx, end), _ -> 0u64 }
-                },
-                _ -> 0u64
-            }
-        },
+        true -> bad_advance(idx, end),
         _ -> 0u64
     }
+
+    machine bad_advance(idx: u64, end: u64) -> u64 requires idx <= end terminates by end - idx
+        requires idx < end {
+            let nxt: u64 = end;
+            transition nxt <= end {
+                true -> bad_step_2(idx, end, nxt),
+                _ -> 0u64
+            }
+
+            machine bad_step_2(idx: u64, end: u64, nxt: u64) -> u64 requires idx <= end terminates by end - idx
+        requires idx < end
+                requires nxt <= end {
+                    transition end - nxt < end - idx { true -> bad(idx, end), _ -> 0u64 }
+                }
+        }
 }
-machine main() -> u8 { transition bad(0u64, 2u64) == 0u64 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let outcome: u8 = match bad(0u64, 2u64) == 0u64 { true -> 42, _ -> 1 }; outcome }

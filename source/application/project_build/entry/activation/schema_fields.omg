@@ -30,7 +30,7 @@ machine alternative(
     payload: bool8
 ) -> Alternative {
     let index: u64 = |catalog|::structural_type_position(records, owner);
-    transition {
+    let outcome: Alternative = match {
         index >= records.length -> Alternative { .. },
         records[index].header.shape.shape_tag != |types|::TAG_SUM || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
             Alternative { .. },
@@ -38,7 +38,7 @@ machine alternative(
             let row: |catalog|::StructuralRow = records[index];
             let lists: |catalog|::DeclarationFields = |catalog|::declaration_fields(semantic, row);
             let end: u64 = row.payload_end;
-            transition {
+            match {
                 lists.case_count != count || lists.cases_start == 0 || end > semantic.length -> Alternative { .. },
                 _ -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: lists.cases_start };
@@ -46,7 +46,8 @@ machine alternative(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         semantic: @[u8],
@@ -58,17 +59,18 @@ machine alternative(
         payload: bool8,
         found: Alternative
     ) -> Alternative
-        terminates by remaining {
+        terminates by remaining
+    {
         let invalid: Alternative = Alternative { .. };
-        transition {
+        let outcome: Alternative = match {
             remaining == 0 && reader.offset == bytes.length -> found,
             remaining == 0 -> invalid,
             _ -> {
                 let item: |catalog|::CaseDeclaration = |catalog|::read_case(reader, bytes);
-                transition item.selection {
+                match item.selection {
                     |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
                         let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
-                        transition {
+                        match {
                             label.length == 0 -> invalid,
                             !|views|::view_bytes_equal(semantic, label, name) -> scan(semantic, identities, bytes, reader, remaining - 1, name, payload, found),
                             found.id != 0 || (payload && field_count != 1) || (!payload && field_count != 0) -> invalid,
@@ -77,7 +79,7 @@ machine alternative(
                                     true -> |record|::unsigned(64, |catalog|::find_case_field(semantic, identities, item.selection, "value")),
                                     false -> 0
                                 };
-                                transition payload && value == 0 {
+                                match payload && value == 0 {
                                     true -> invalid,
                                     false ->
                                         scan(
@@ -97,7 +99,8 @@ machine alternative(
                     _ -> invalid
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -138,7 +141,7 @@ machine bind(
     records: @[|catalog|::StructuralRow],
     owner: u64
 ) -> Binding {
-    transition {
+    let outcome: Binding = match {
         !gated_record(records, owner, 6) -> Binding { .. },
         _ -> {
             let identity: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "identity"));
@@ -162,7 +165,8 @@ machine bind(
                 explicit_source: alternative(semantic, identities, records, source.type_id, 3, "Explicit", false).id
             }
         }
-    }
+    };
+    outcome
 }
 
 machine complete(
@@ -192,14 +196,15 @@ machine write_field(
         |layout|::FieldLayoutSource::Scalar -> binding.scalar_source,
         |layout|::FieldLayoutSource::Explicit -> binding.explicit_source
     };
-    transition {
+    let outcome: bool8 = match {
         !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.key), |values|::u64_val(field.key)) -> false,
         !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.size), |values|::u64_val(field.size)) -> false,
         !|storage|::append_initial_scalar(vm, root, |record|::member(path, binding.align), |values|::u64_val(field.align)) -> false,
         !|storage|::append_initial_case(vm, root, |record|::member(path, binding.kind), kind) -> false,
         !|storage|::append_initial_case(vm, root, |record|::member(path, binding.source), source) -> false,
         _ -> write_optional(vm, root, identity, binding.none, binding.some, @field.identity)
-    }
+    };
+    outcome
 }
 
 machine write_optional(
@@ -210,13 +215,14 @@ machine write_optional(
     some: Alternative,
     input: @|option|::Optional<u64>
 ) -> bool8 {
-    match input {
+    let outcome: bool8 = match input {
         |option|::Optional::None -> |storage|::append_initial_case(vm, root, path, none),
         |option|::Optional::Some { value } -> {
             let payload: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE_FIELD, some.payload);
             |storage|::append_initial_case(vm, root, path, some.id) && |storage|::append_initial_scalar(vm, root, payload, |values|::u64_val(value))
         }
-    }
+    };
+    outcome
 }
 
 // The caller owns a fresh, unpublished home and discards it on failure.
@@ -232,14 +238,15 @@ public machine write(
     input: @[|layout|::SchemaField]
 ) -> bool8 {
     let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, array_type);
-    transition {
+    let outcome: bool8 = match {
         root == 0 || root != vm.next_root_id || (array.len as u64) + 3 > |storage|::MAX_PATH_DEPTH -> false,
         shape.element == 0 || shape.extent != input.length -> false,
         _ -> {
             let binding: Binding = bind(semantic, identities, records, shape.element);
             complete(binding) && write_items(vm, root, array, binding, input, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine write_items(
@@ -251,10 +258,12 @@ machine write_items(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match {
         index >= input.length -> true,
         !write_field(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), binding, @input[index]) -> false,
         _ -> write_items(vm, root, array, binding, input, index + 1)
-    }
+    };
+    outcome
 }

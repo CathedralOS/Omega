@@ -22,7 +22,7 @@ machine intersect_bound(
     bound: |ranges|::ScalarInterval,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
-    match {
+    transition {
         !bound.valid -> known,
         !known.valid -> bound,
         _ -> |ranges|::intersection(bound, known)
@@ -39,17 +39,17 @@ machine sum_payload_range(
     ty: |scalar|::ScalarType,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         place == 0 || place > layout.place_requirements.length || place > layout.first.length -> known,
         _ -> {
             let clauses: |inputs|::RequirementSpan = layout.place_requirements[place - 1];
             let slot: u64 = (layout.first[place - 1] as u64) +| position;
-            transition {
+            match {
                 slot >= layout.field_cases.length || slot >= layout.field_keys.length -> known,
                 _ -> {
                     let case_id: u64 = layout.field_cases[slot];
                     let field_key: |local_records|::FieldKey = layout.field_keys[slot];
-                    transition {
+                    match {
                         case_id == 0 -> known,
                         clauses.start < clauses.end && clauses.end <= bytes.length && field_key.depth == 1 && field_key.ids[0] != 0 ->
                             intersect_bound(|record_rules|::payload_range(@bytes[clauses.start..clauses.end], case_id, field_key.ids[0], ty), known),
@@ -58,7 +58,8 @@ machine sum_payload_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Pick the innermost covering domain (strictly largest prefix) so a nested
@@ -74,19 +75,20 @@ machine nested_sum_payload_range(
     index: u64,
     best_index: u64
 ) -> |ranges|::ScalarInterval
-    terminates by layout.domains.count -| index {
-    transition {
+    terminates by layout.domains.count -| index
+{
+    let outcome: |ranges|::ScalarInterval = match {
         index >= layout.domains.count || index >= layout.domains.rows.length -> {
-            transition best_index < layout.domains.count && best_index < layout.domains.rows.length {
+            match best_index < layout.domains.count && best_index < layout.domains.rows.length {
                 false -> known,
                 true -> {
                     let chosen: |local_records|::Domain = layout.domains.rows[best_index];
                     let prefix: u64 = chosen.prefix;
-                    transition prefix >= field_key.depth || prefix >= field_key.ids.length || chosen.clauses.start >= chosen.clauses.end || chosen.clauses.end > bytes.length {
+                    match prefix >= field_key.depth || prefix >= field_key.ids.length || chosen.clauses.start >= chosen.clauses.end || chosen.clauses.end > bytes.length {
                         true -> known,
                         false -> {
                             let field_id: u64 = field_key.ids[prefix];
-                            transition field_id == 0 {
+                            match field_id == 0 {
                                 true -> known,
                                 false ->
                                     intersect_bound(
@@ -109,7 +111,8 @@ machine nested_sum_payload_range(
             };
             nested_sum_payload_range(bytes, layout, slot, case_id, field_key, ty, known, index + 1, next_best)
         }
-    }
+    };
+    outcome
 }
 
 // A shared parameter holds its declaration for the whole call. For a
@@ -139,7 +142,7 @@ public machine parameter_range(
         true -> declared_range(bytes, @body.layout, record_rows[at], place, position, ty, from_sum),
         false -> from_sum
     };
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         place == 0 || place > body.layout.first.length -> base,
         block >= table.count || block >= block_rows.length || table.records.count > record_rows.length -> base,
         _ -> {
@@ -163,7 +166,8 @@ public machine parameter_range(
             );
             intersect_bound(arrived, base)
         }
-    }
+    };
+    outcome
 }
 
 // Use the declaration of the exact input at block entry. The caller
@@ -196,7 +200,8 @@ public machine input_range(
         place: u64,
         remaining: u64
     ) -> |inputs|::Input
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = (span.first as u64) +| (remaining -| 1);
         transition {
             remaining == 0 || index >= records.length -> |inputs|::Input { .. },
@@ -215,11 +220,11 @@ machine declared_range(
     ty: |scalar|::ScalarType,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         place == 0 || place > layout.first.length || formal.place != place || field >= formal.count -> known,
         _ -> {
             let slot: u64 = (layout.first[place - 1] as u64) +| field;
-            transition slot >= layout.field_keys.length || slot >= layout.field_cases.length || layout.field_cases[slot] != 0 {
+            match slot >= layout.field_keys.length || slot >= layout.field_cases.length || layout.field_cases[slot] != 0 {
                 true -> known,
                 false -> {
                     let outer: |ranges|::ScalarInterval = declaration(bytes, formal.requirements, layout.field_keys[slot], ty, known);
@@ -227,7 +232,8 @@ machine declared_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine declaration(
@@ -237,10 +243,11 @@ machine declaration(
     ty: |scalar|::ScalarType,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
-    transition clauses.start < clauses.end && clauses.end <= bytes.length {
+    let outcome: |ranges|::ScalarInterval = match clauses.start < clauses.end && clauses.end <= bytes.length {
         false -> known,
         true -> intersect_bound(|record_rules|::field_range(@bytes[clauses.start..clauses.end], |predicates|::Subject { root: 1,.. }, false, key, ty), known)
-    }
+    };
+    outcome
 }
 
 // Nested declarations bind their own receiver. Use the same relative
@@ -254,8 +261,9 @@ machine nested(
     remaining: u64
 ) -> |ranges|::ScalarInterval
     requires slot < layout.field_keys.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |ranges|::ScalarInterval = match {
         remaining == 0 || remaining > layout.domains.rows.length -> known,
         _ -> {
             let domain: |local_records|::Domain = layout.domains.rows[remaining - 1];
@@ -268,7 +276,8 @@ machine nested(
             };
             nested(bytes, layout, slot, ty, current, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 // An indexed field can reach any element in the admitted span. Every
@@ -291,8 +300,9 @@ machine projected_range(
     remaining: u64,
     accumulated: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |ranges|::ScalarInterval = match {
         remaining == 0 -> accumulated,
         remaining > body.layout.fields.length -> |ranges|::ScalarInterval { .. },
         _ -> {
@@ -351,7 +361,7 @@ machine projected_range(
                 true -> |ranges|::hull(accumulated, value),
                 false -> value
             };
-            transition joined.valid {
+            match joined.valid {
                 false -> joined,
                 true ->
                     projected_range(
@@ -374,7 +384,8 @@ machine projected_range(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // An operation can combine two separately bounded block parameters.
@@ -394,11 +405,11 @@ machine arithmetic_input(
     slot: u64,
     id: u64
 ) -> |ranges|::ScalarInterval {
-    transition id == 0 {
+    let outcome: |ranges|::ScalarInterval = match id == 0 {
         true -> |ranges|::ScalarInterval { .. },
         false -> {
             let value: |ranges|::ScalarInterval = |operand_ranges|::of_value(body, table, blocks, block_params, arguments, params, prior, id);
-            transition {
+            match {
                 slot >= blocks.length -> value,
                 prior.length >= body.operation_count || body.operation_count > operations.length ->
                     guarded_range(table, blocks, block_params, body, prior, arguments, slot, id, value),
@@ -418,7 +429,8 @@ machine arithmetic_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine result_interval(
@@ -443,7 +455,7 @@ public machine result_interval(
     let projected: bool8 = operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
         && (index.field != 0 || (index.value == 0 && operation.left != 0 && operation.left <= body.layout.array_elements.length && body.layout.array_elements[operation.left - 1].tag != 0)));
     let ty: |scalar|::ScalarType = operation.result.scalar_type;
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         operation.result.id == 0 -> |ranges|::ScalarInterval { .. },
         operation.kind == |scalar|::INTEGER_CONSTANT -> literal_range(operation.constant, ty),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_READ && |scalar|::same_type(ty, |scalar|::unsigned_type(8)) -> byte_range(operation.read_predicates),
@@ -508,7 +520,7 @@ public machine result_interval(
                     }
                 }
             };
-            transition known.valid && |scalar|::same_type(known.ty, ty) {
+            match known.valid && |scalar|::same_type(known.ty, ty) {
                 true -> known,
                 false -> |ranges|::full_range(ty)
             }
@@ -562,7 +574,8 @@ public machine result_interval(
                 _ -> |ranges|::leaf(operation, left, right)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Standalone scalar proofs and structural return checks use only local
@@ -583,8 +596,9 @@ public machine local_ranges(
     index: u64
 )
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length && index < table.intervals.rows.length {
+    terminates by ops.length - index
+{
+    match index < ops.length && index < table.intervals.rows.length {
         false -> {},
         true -> {
             let operation: |scalar|::ScalarOperation = ops[index];
@@ -607,14 +621,14 @@ public machine local_ranges(
             table.intervals.rows[index] = value;
             local_ranges(parameter_facts, bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, ops, index + 1)
         }
-    }
+    };
 }
 
 public machine integer_literal(
     bits: u64,
     signed: bool8
 ) -> i128 {
-    match signed && bits > 9223372036854775807u64 {
+    transition signed && bits > 9223372036854775807u64 {
         true -> (bits as i128) - 18446744073709551616i128,
         false -> bits as i128
     }
@@ -646,7 +660,7 @@ public machine direct_range(
         true -> prior.length,
         false -> |crash_guards|::producer(prior, prior.length, id)
     };
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         id == 0 -> |ranges|::ScalarInterval { .. },
         source < prior.length && source < intervals.length -> intervals[source],
         _ -> {
@@ -654,7 +668,8 @@ public machine direct_range(
             let known: |ranges|::ScalarInterval = narrow(caller, |conditions|::Term::Value { id: id }, |ranges|::full_range(ty), caller.count);
             coupled(caller, id, known, caller.count)
         }
-    }
+    };
+    outcome
 }
 
 // Use the complete set of direct facts for the other operand. This
@@ -666,8 +681,9 @@ machine coupled(
     current: |ranges|::ScalarInterval,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |ranges|::ScalarInterval = match {
         !current.valid || remaining == 0 || remaining > facts.rows.length -> current,
         _ -> {
             let fact: |conditions|::Comparison = facts.rows[remaining - 1];
@@ -699,7 +715,8 @@ machine coupled(
             };
             coupled(facts, id, next, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine narrow(
@@ -736,8 +753,9 @@ public machine narrow_rows(
     range: |ranges|::ScalarInterval,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |ranges|::ScalarInterval = match {
         !range.valid || remaining == 0 -> range,
         remaining > facts.length -> |ranges|::ScalarInterval { .. },
         _ -> {
@@ -770,7 +788,8 @@ public machine narrow_rows(
             };
             narrow_rows(facts, subject, next, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 public data EdgeEvidence [copy] {
@@ -782,7 +801,7 @@ public machine edge_relation(
     kind: u8,
     expected: bool8
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         kind == |scalar|::INTEGER_EQUAL && expected -> |proposition|::EQUAL,
         kind == |scalar|::INTEGER_LESS_OR_EQUAL || kind == |scalar|::INTEGER_LESS_THAN ->
             match (kind == |scalar|::INTEGER_LESS_THAN) == expected {
@@ -790,7 +809,8 @@ public machine edge_relation(
                 false -> |proposition|::LESS_OR_EQUAL
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Trace only unambiguous incoming edges. A Boolean block parameter can
@@ -811,10 +831,11 @@ public machine guard_predecessor(
     row: |scalar|::ScalarBlock,
     wanted: |scalar|::BooleanGuard
 ) -> u64 {
-    transition !tests_parameter(parameters, param_count, row, wanted) {
+    let outcome: u64 = match !tests_parameter(parameters, param_count, row, wanted) {
         true -> |crash_guards|::unique_predecessor_span(cases_table, blocks, first, count, row.id),
         false -> scan(cases_table, blocks, arguments, first, count, row.id, wanted.expected, |scalar|::NO_BLOCK_SLOT)
-    }
+    };
+    outcome
 
     machine scan(
         cases_table: @|cases|::Table,
@@ -826,9 +847,10 @@ public machine guard_predecessor(
         expected: bool8,
         found: u64
     ) -> u64
-        terminates by count {
+        terminates by count
+    {
         let slot: u64 = |crash_guards|::predecessor_span(cases_table, blocks, first, target, count);
-        transition {
+        let outcome: u64 = match {
             slot == |scalar|::NO_BLOCK_SLOT -> found,
             slot >= blocks.length || slot < first || slot - first >= count -> |scalar|::NO_BLOCK_SLOT,
             _ -> {
@@ -844,13 +866,14 @@ public machine guard_predecessor(
                     },
                     _ -> false
                 };
-                transition {
+                match {
                     excluded -> scan(cases_table, blocks, arguments, first, slot - first, target, expected, found),
                     found != |scalar|::NO_BLOCK_SLOT -> |scalar|::NO_BLOCK_SLOT,
                     _ -> scan(cases_table, blocks, arguments, first, slot - first, target, expected, slot)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -872,18 +895,15 @@ public machine forwarded_guard(
     wanted: |scalar|::BooleanGuard,
     successor: |scalar|::ScalarSuccessor
 ) -> |scalar|::BooleanGuard {
-    match successor.target == row.id && successor.argument_count == 1 && successor.argument_start < arguments.length && tests_parameter(
-            parameters,
-            param_count,
-            row,
-            wanted
-        ) {
+    let outcome: |scalar|::BooleanGuard = match successor.target == row.id && successor.argument_count == 1 && successor.argument_start < arguments.length
+            && tests_parameter(parameters, param_count, row, wanted) {
         true -> |scalar|::BooleanGuard {
                 value: arguments[successor.argument_start],
                 expected: wanted.expected
             },
         false -> |scalar|::BooleanGuard { .. }
-    }
+    };
+    outcome
 }
 
 public machine incoming_edge(
@@ -905,7 +925,7 @@ public machine incoming_edge(
         true -> yes,
         false -> no
     };
-    transition {
+    let outcome: EdgeEvidence = match {
         yes.target != no.target ->
             EdgeEvidence {
                 branch: |scalar|::BooleanGuard { value: condition, expected: yes.target == row.id },
@@ -931,7 +951,8 @@ public machine incoming_edge(
                 branch: |scalar|::BooleanGuard { value: condition, expected: taken },
                 supplied: |scalar|::BooleanGuard { value: arguments[selected.argument_start], expected: taken }
             }
-    }
+    };
+    outcome
 }
 
 // A guard may compare a different read of the same storage. Verify
@@ -948,7 +969,7 @@ public machine same_observation(
     left: u64,
     right: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         left >= body.operation_count || right >= body.operation_count || left >= ops.length || right >= ops.length -> false,
         ops[left].kind != ops[right].kind || ops[left].left == 0 || ops[left].left != ops[right].left || ops[left].constant != ops[right].constant -> false,
         !|scalar|::same_qualified_type(ops[left].result.scalar_type, ops[right].result.scalar_type) -> false,
@@ -958,7 +979,7 @@ public machine same_observation(
             let indexed: bool8 = ops[left].runtime_index_slot != 0;
             let first: u64 = |scalar|::operation_block(blocks, body, left, body.block_count);
             let second: u64 = |scalar|::operation_block(blocks, body, right, body.block_count);
-            transition {
+            match {
                 ops[left].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && ops[left].kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> false,
                 indexed != (ops[right].runtime_index_slot != 0) || first >= blocks.length || second >= blocks.length -> false,
                 indexed && !same_index(|scalar|::get_runtime_index(@table.runtime_indices, indices, ops[left].runtime_index_slot), |scalar|::get_runtime_index(@table.runtime_indices, indices, ops[right].runtime_index_slot)) ->
@@ -968,7 +989,8 @@ public machine same_observation(
                         || stable(table, blocks, records, indices, results, body, ops, place, field, indexed, right, first, left, body.block_count)
             }
         }
-    }
+    };
+    outcome
 
     machine same_index(
         first: |scalar|::RuntimeIndex,
@@ -997,8 +1019,9 @@ public machine same_observation(
         end: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= blocks.length || slot >= table.count || end > ops.length -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = blocks[slot];
@@ -1007,14 +1030,14 @@ public machine same_observation(
                     true -> source +| 1,
                     false -> row.first_op
                 };
-                transition {
+                match {
                     start > end || !unchanged(@table.runtime_indices, indices, @table.records, records, @table.record_results, results, ops, start, end, place, field, indexed) ->
                         false,
                     found -> true,
                     row.id == body.entry_block || row.transfers.parameters.count != 0 -> false,
                     _ -> {
                         let prior: u64 = |crash_guards|::unique_predecessor(table, blocks, body, row.id);
-                        transition {
+                        match {
                             prior >= blocks.length || blocks[prior].exit in |scalar|::ScalarExit::StructuralCase -> false,
                             _ ->
                                 stable(
@@ -1037,7 +1060,8 @@ public machine same_observation(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1047,19 +1071,20 @@ machine same_value_or_field(
     candidate: u64,
     id: u64
 ) -> bool8 {
-    transition candidate == id {
+    let outcome: bool8 = match candidate == id {
         true -> true,
         false -> {
             let first: u64 = |crash_guards|::producer(ops, end, candidate);
             let second: u64 = |crash_guards|::producer(ops, ops.length, id);
-            transition {
+            match {
                 first >= ops.length || second >= ops.length || second <= first -> false,
                 ops[first].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[second].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD -> false,
                 ops[first].left == 0 || ops[first].left != ops[second].left || ops[first].constant != ops[second].constant -> false,
                 _ -> unchanged_between(ops, first + 1, second, ops[first].left, ops[first].constant)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unchanged_between(
@@ -1069,7 +1094,8 @@ public machine unchanged_between(
     place: u64,
     field: u64
 ) -> bool8
-    requires at <= end {
+    requires at <= end
+{
     let none: [|scalar|::RuntimeIndex; 0] = [];
     let empty: |scalar|::RuntimeIndexPool = |scalar|::RuntimeIndexPool { .. };
     let records: |inputs|::Table = |inputs|::Table { .. };
@@ -1088,7 +1114,7 @@ machine outside_store(
     place: u64,
     field: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         operation.kind != |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || place == 0 || operation.left != place -> false,
         _ -> {
             let projection: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(pool, rows, operation.runtime_index_slot);
@@ -1103,7 +1129,8 @@ machine outside_store(
             let offset: u64 = field -| (projection.field -| 1);
             projection.field != 0 && projection.value != 0 && width != 0 && step != 0 && (field < projection.field - 1 || offset % step != 0 || offset / step >= width)
         }
-    }
+    };
+    outcome
 }
 
 public machine unchanged_in_place(
@@ -1117,7 +1144,8 @@ public machine unchanged_in_place(
     place: u64,
     field: u64
 ) -> bool8
-    requires at <= end {
+    requires at <= end
+{
     unchanged(@table.runtime_indices, rt_rows, @table.records, record_rows, @table.record_results, rr_rows, ops, at, end, place, field, false)
 }
 
@@ -1136,8 +1164,9 @@ machine unchanged(
     indexed: bool8
 ) -> bool8
     requires at <= end
-    terminates by end - at {
-    transition {
+    terminates by end - at
+{
+    let outcome: bool8 = match {
         at == end -> true,
         at >= ops.length -> false,
         _ -> {
@@ -1150,12 +1179,13 @@ machine unchanged(
             let scalar_result: bool8 = kind == |structural|::OP_IEEE_FLOAT_CONSTANT || kind == |structural|::OP_IEEE_FLOAT_COMPARE || kind == |structural|::OP_PRIMITIVE_SCALAR_READ
                 || kind == |structural|::OP_INTEGER_BIT_OP;
             let preserves_field: bool8 = |field_sources|::preserves_field(records, record_rows, results, rr_rows, @ops[at], place, field);
-            transition pure_read || scalar_result || (!indexed && (sibling || preserves_field || outside_store(pool, rows, @ops[at], place, field))) {
+            match pure_read || scalar_result || (!indexed && (sibling || preserves_field || outside_store(pool, rows, @ops[at], place, field))) {
                 true -> unchanged(pool, rows, records, record_rows, results, rr_rows, ops, at + 1, end, place, field, indexed),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // A branch can establish a bound on a computed IEEE value. Only use the
@@ -1169,12 +1199,12 @@ machine ieee_guard(
     params: @[|scalar|::ScalarValue],
     expected: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         at >= ops.length || !|scalar|::is_boolean(ops[at].result.scalar_type) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = ops[at];
             let next: u64 = op.argument_start +| 1;
-            transition {
+            match {
                 op.kind == |structural|::OP_IEEE_FLOAT_COMPARE && op.constant <= (|structural|::FLOAT_CMP_GREATER_OR_EQUAL as u64) ->
                     matches(goal, ops, at, params, op.constant as u8, op.left, op.right, expected),
                 op.kind != |scalar|::SCALAR_CALL || op.argument_count != 2 -> false,
@@ -1194,7 +1224,8 @@ machine ieee_guard(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine matches(
         goal: |conditions|::Comparison,
@@ -1273,7 +1304,7 @@ public machine exact_cast_order(
     ) -> bool8 {
         let source: u64 = |conditions|::formal_id(input);
         let target: u64 = |conditions|::formal_id(output);
-        transition {
+        let outcome: bool8 = match {
             !(input in |conditions|::Term::Value || input in |conditions|::Term::Widened) -> false,
             !(output in |conditions|::Term::Value || output in |conditions|::Term::Widened) -> false,
             source == 0 || target == 0 || source == target -> false,
@@ -1289,7 +1320,8 @@ public machine exact_cast_order(
                         scalar_type: |conditions|::input_type(output, carrier)
                     }
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1299,7 +1331,7 @@ public machine converts_integer(
     target: |scalar|::ScalarValue
 ) -> bool8 {
     let slot: u64 = |crash_guards|::producer(prior, prior.length, target.id);
-    transition {
+    let outcome: bool8 = match {
         source.id == 0 || target.id == 0 || source.id == target.id || slot >= prior.length -> false,
         _ -> {
             let operation: |scalar|::ScalarOperation = prior[slot];
@@ -1309,7 +1341,8 @@ public machine converts_integer(
                 target.scalar_type
             ) && |leaf_checks|::valid_scalar_operation(@operation, source.scalar_type, |scalar|::ScalarType { .. })
         }
-    }
+    };
+    outcome
 }
 
 public machine guarded_comparison(
@@ -1346,7 +1379,7 @@ public machine guarded_comparison_with_records(
     let goal_left: u64 = |conditions|::value_id(goal.left);
     let goal_right: u64 = |conditions|::value_id(goal.right);
     let field: bool8 = goal.left in |conditions|::Term::Field || goal.right in |conditions|::Term::Field;
-    transition {
+    let outcome: bool8 = match {
         goal.relation == 0 -> false,
         !field && goal.relation != |ranges|::NOT_EQUAL && !|scalar|::is_float(goal.ty) && (goal_left == 0 || goal_right == 0) -> false,
         !field && goal.relation != |ranges|::NOT_EQUAL && !|scalar|::is_float(goal.ty) && (!(goal.left in |conditions|::Term::Value) || !(goal.right in |conditions|::Term::Value)) ->
@@ -1370,7 +1403,8 @@ public machine guarded_comparison_with_records(
                 |scalar|::BooleanGuard { .. },
                 body.block_count
             )
-    }
+    };
+    outcome
 
     machine walk(
         records: @[|inputs|::Input],
@@ -1390,13 +1424,14 @@ public machine guarded_comparison_with_records(
         wanted: |scalar|::BooleanGuard,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || block >= block_rows.length || block_rows[block].id == body.entry_block -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[block];
                 let from: u64 = |crash_guards|::unique_predecessor(table, block_rows, body, row.id);
-                transition from < block_rows.length {
+                match from < block_rows.length {
                     false -> false,
                     true -> {
                         let predecessor: |scalar|::ScalarBlock = block_rows[from];
@@ -1407,7 +1442,7 @@ public machine guarded_comparison_with_records(
                         };
                         let branch: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(prior, prior.length, edge.branch);
                         let supplied: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(prior, prior.length, edge.supplied);
-                        transition matches_fact(
+                        match matches_fact(
                                 records,
                                 indices,
                                 results,
@@ -1468,7 +1503,8 @@ public machine guarded_comparison_with_records(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches_fact(
@@ -1488,7 +1524,7 @@ public machine guarded_comparison_with_records(
         fact: |scalar|::BooleanGuard
     ) -> bool8 {
         let index: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
-        transition {
+        let outcome: bool8 = match {
             fact.value == 0 || index >= ops.length -> false,
             |scalar|::is_float(goal.ty) -> ieee_guard(goal, ops, index, arguments, params, fact.expected),
             _ -> {
@@ -1522,7 +1558,7 @@ public machine guarded_comparison_with_records(
                     ops,
                     operation.right
                 );
-                transition {
+                match {
                     !|scalar|::same_type(left_range.ty, goal.ty) || !|scalar|::same_type(right_range.ty, goal.ty) -> false,
                     goal.left in |conditions|::Term::Field || goal.right in |conditions|::Term::Field -> {
                         let left: |conditions|::Term = comparison_source(table, block_rows, records, indices, results, body, ops, arguments, index, fact_left);
@@ -1545,7 +1581,8 @@ public machine guarded_comparison_with_records(
                             && same_value_or_field(ops, index, fact_left, goal_right) && same_value_or_field(ops, index, fact_right, goal_left))
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Resolve the read at the guard, separately from the load at the
@@ -1564,7 +1601,7 @@ public machine guarded_comparison_with_records(
         value: u64
     ) -> |conditions|::Term {
         let at: u64 = |crash_guards|::producer(ops, end, value);
-        transition {
+        let outcome: |conditions|::Term = match {
             value == 0 -> |conditions|::Term::Invalid,
             at >= end || at >= ops.length -> |conditions|::Term::Value { id: value },
             ops[at].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Constant { bits: ops[at].constant },
@@ -1574,7 +1611,8 @@ public machine guarded_comparison_with_records(
                 let block: u64 = |scalar|::operation_block(blocks, body, at, body.block_count);
                 |field_sources|::source(table, blocks, records, indices, results, body, arguments, @ops[..at], ops[at].left, ops[at].constant, block)
             }
-        }
+        };
+        outcome
     }
 
     machine matches_operand(
@@ -1583,14 +1621,15 @@ public machine guarded_comparison_with_records(
         candidate: u64,
         term: |conditions|::Term
     ) -> bool8 {
-        transition term {
+        let outcome: bool8 = match term {
             |conditions|::Term::Value { id } -> id != 0 && same_value_or_field(ops, end, candidate, id),
             |conditions|::Term::Constant { bits } -> {
                 let index: u64 = |crash_guards|::producer(ops, end, candidate);
                 index < end && index < ops.length && ops[index].kind == |scalar|::INTEGER_CONSTANT && ops[index].constant == bits
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1637,7 +1676,7 @@ public machine order_premise(
     let invalid: |conditions|::Comparison = |conditions|::Comparison { .. };
     let left_id: u64 = |conditions|::value_id(goal.left);
     let right_id: u64 = |conditions|::value_id(goal.right);
-    transition {
+    let outcome: |conditions|::Comparison = match {
         !|scalar|::fixed_integer(goal.ty) || goal.ty.width > 64 -> invalid,
         goal.relation != |proposition|::LESS && goal.relation != |proposition|::LESS_OR_EQUAL -> invalid,
         left_id == 0 || !(goal.left in |conditions|::Term::Value) -> invalid,
@@ -1657,7 +1696,7 @@ public machine order_premise(
                 true -> Midpoint { .. },
                 false -> parse_midpoint(prior, goal.ty, right_id)
             };
-            transition {
+            match {
                 right_id != 0 && !goal.ty.signed && mid.valid && mid.upper == right_id ->
                     |conditions|::Comparison {
                         left: |conditions|::Term::Value { id: mid.lower },
@@ -1682,7 +1721,8 @@ public machine order_premise(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 
     machine parse_midpoint(
         ops: @[|scalar|::ScalarOperation],
@@ -1691,11 +1731,11 @@ public machine order_premise(
     ) -> Midpoint {
         let invalid: Midpoint = Midpoint { .. };
         let add_idx: u64 = |crash_guards|::producer(ops, ops.length, id);
-        transition add_idx >= ops.length {
+        let outcome: Midpoint = match add_idx >= ops.length {
             true -> invalid,
             false -> {
                 let add_op: |scalar|::ScalarOperation = ops[add_idx];
-                transition add_op.obligation == 0 || add_op.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(add_op.result.scalar_type, ty) {
+                match add_op.obligation == 0 || add_op.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(add_op.result.scalar_type, ty) {
                     true -> invalid,
                     false -> {
                         let first: Midpoint = try_sum(ops, add_idx, ty, add_op.left, add_op.right);
@@ -1706,7 +1746,8 @@ public machine order_premise(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_sum(
@@ -1716,16 +1757,17 @@ public machine order_premise(
         lower_id: u64,
         quot_id: u64
     ) -> Midpoint
-        requires add_idx <= ops.length {
+        requires add_idx <= ops.length
+    {
         let invalid: Midpoint = Midpoint { .. };
         let div_idx: u64 = |crash_guards|::producer(ops, add_idx, quot_id);
-        transition lower_id == 0 || div_idx >= add_idx || div_idx >= ops.length {
+        let outcome: Midpoint = match lower_id == 0 || div_idx >= add_idx || div_idx >= ops.length {
             true -> invalid,
             false -> {
                 let div_op: |scalar|::ScalarOperation = ops[div_idx];
                 let d_idx: u64 = |crash_guards|::producer(ops, div_idx, div_op.right);
                 let sub_idx: u64 = |crash_guards|::producer(ops, div_idx, div_op.left);
-                transition {
+                match {
                     div_op.obligation == 0 || div_op.kind != |structural|::OP_EXACT_INTEGER_DIVIDE || !|scalar|::same_type(div_op.result.scalar_type, ty) ->
                         invalid,
                     d_idx >= div_idx || sub_idx >= div_idx -> invalid,
@@ -1737,7 +1779,8 @@ public machine order_premise(
                     _ -> Midpoint { valid: true, lower: lower_id, upper: ops[sub_idx].left }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1747,14 +1790,11 @@ machine plus_one_source(
     id: u64
 ) -> u64 {
     let add_idx: u64 = |crash_guards|::producer(ops, ops.length, id);
-    transition add_idx >= ops.length {
+    let outcome: u64 = match add_idx >= ops.length {
         true -> 0u64,
         false -> {
             let operation: |scalar|::ScalarOperation = ops[add_idx];
-            transition operation.obligation == 0 || operation.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(
-                    operation.result.scalar_type,
-                    ty
-                ) {
+            match operation.obligation == 0 || operation.kind != |structural|::OP_EXACT_INTEGER_ADD || !|scalar|::same_type(operation.result.scalar_type, ty) {
                 true -> 0u64,
                 false -> {
                     let r_idx: u64 = |crash_guards|::producer(ops, add_idx, operation.right);
@@ -1769,7 +1809,8 @@ machine plus_one_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Removing an interior point does not change the interval hull.
@@ -1890,7 +1931,7 @@ public machine at_use_with_facts(
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
     let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         id == 0 || !full.valid || slot >= table.count || slot >= blocks.length || body.operation_count > operations.length || at > body.operation_count -> known,
         known.valid && !|scalar|::same_type(ty, known.ty) -> known,
         !|scalar|::same_type(ty, |value_checks|::visible_type(blocks, block_params, slot, params, body, operations, at, id)) -> known,
@@ -1922,7 +1963,8 @@ public machine at_use_with_facts(
                 false -> bound
             }
         }
-    }
+    };
+    outcome
 }
 
 // Follow a block parameter through the exact argument of the selected
@@ -1939,7 +1981,7 @@ machine supplied_value(
 ) -> u64 {
     let start: u64 = row.first_param;
     let count: u64 = row.param_count;
-    transition {
+    let outcome: u64 = match {
         start > param_count || count > param_count - start || param_count > block_params.length -> 0,
         _ -> {
             let formals: @[|scalar|::ScalarValue] = @block_params[start..start + count];
@@ -1962,7 +2004,8 @@ machine supplied_value(
                 _ -> arguments[position]
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_guards(
@@ -1983,19 +2026,20 @@ machine walk_guards(
     wanted: |scalar|::BooleanGuard,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
+    terminates by remaining
+{
     // Facts are scoped to the caller and use machine-local SSA IDs.
     // Reapply them when following a jump substitutes another value.
     let current: |ranges|::ScalarInterval = match exact && id != 0 && parameter_facts.length != 0 {
         true -> narrow_rows(parameter_facts, |conditions|::Term::Value { id: id }, incoming, parameter_facts.length),
         false -> incoming
     };
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         id == 0 || remaining == 0 || block >= block_rows.length || block_rows[block].id == entry_block -> current,
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[block];
             let from: u64 = guard_predecessor(cases_table, block_rows, block_params, param_count, arguments, first_block, block_count, row, wanted);
-            transition from < block_rows.length {
+            match from < block_rows.length {
                 false -> {
                     // At a join the selected arm is unknown. A fact that
                     // dominates the join can still constrain an SSA name
@@ -2003,7 +2047,7 @@ machine walk_guards(
                     let first: u64 = row.first_param;
                     let count: u64 = row.param_count;
                     let parent: u64 = row.parent;
-                    transition {
+                    match {
                         !exact || parent < first_block || parent - first_block >= block_count || parent >= block_rows.length || parent == block -> current,
                         first > block_params.length || count > block_params.length - first -> current,
                         |scalar|::parameter_position(@block_params[first..first + count], count, id) < count -> current,
@@ -2073,7 +2117,8 @@ machine walk_guards(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply(
@@ -2084,7 +2129,7 @@ machine apply(
     fact: |scalar|::BooleanGuard
 ) -> |ranges|::ScalarInterval {
     let index: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         id == 0 || fact.value == 0 || index >= ops.length -> range,
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
@@ -2104,7 +2149,7 @@ machine apply(
             let literal: u64 = |crash_guards|::producer(ops, index, other);
             let relation: u8 = edge_relation(operation.kind, fact.expected);
             let negated_equal: bool8 = operation.kind == |scalar|::INTEGER_EQUAL && !fact.expected;
-            transition {
+            match {
                 (relation == 0 && !negated_equal) || (!left && !right) || literal >= index -> range,
                 ops[literal].kind != |scalar|::INTEGER_CONSTANT || !|scalar|::fixed_integer(ops[literal].result.scalar_type) || !|scalar|::fixed_integer(range.ty) ->
                     range,
@@ -2123,7 +2168,8 @@ machine apply(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operand_range(
@@ -2137,7 +2183,7 @@ machine operand_range(
     ty: |scalar|::ScalarType,
     atom: |conditions|::Operand
 ) -> |ranges|::ScalarInterval {
-    match atom {
+    let outcome: |ranges|::ScalarInterval = match atom {
         |conditions|::Operand::Value { id } -> |operand_ranges|::of_value(caller, table, block_rows, block_params, arguments, params, prior, id),
         |conditions|::Operand::Constant { bits } -> literal_range(bits, ty),
         |conditions|::Operand::Widened { id, width } ->
@@ -2148,7 +2194,8 @@ machine operand_range(
             extended(narrow(@caller.requirements, field, |ranges|::full_range(actual), caller.requirements.count), width, ty)
         },
         _ -> |ranges|::ScalarInterval { .. }
-    }
+    };
+    outcome
 }
 
 machine extended(
@@ -2156,15 +2203,16 @@ machine extended(
     width: u16,
     target: |scalar|::ScalarType
 ) -> |ranges|::ScalarInterval {
-    transition source.valid && |scalar|::fixed_integer(source.ty) && |scalar|::fixed_integer(target) && source.ty.signed == target.signed && source.ty.width == width
-            && width <= target.width {
+    let outcome: |ranges|::ScalarInterval = match source.valid && |scalar|::fixed_integer(source.ty) && |scalar|::fixed_integer(target) && source.ty.signed == target.signed
+            && source.ty.width == width && width <= target.width {
         true -> {
             mutable result: |ranges|::ScalarInterval = source;
             result.ty = target;
             result
         },
         false -> |ranges|::ScalarInterval { .. }
-    }
+    };
+    outcome
 }
 
 public machine term_range(
@@ -2178,13 +2226,13 @@ public machine term_range(
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation]
 ) -> |ranges|::ScalarInterval {
-    transition term {
+    let outcome: |ranges|::ScalarInterval = match term {
         |conditions|::Term::Invalid -> |ranges|::ScalarInterval { .. },
         |conditions|::Term::Formula { .. } -> |ranges|::ScalarInterval { .. },
         |conditions|::Term::Children { .. } -> |ranges|::ScalarInterval { .. },
         |conditions|::Term::Widened { id, width } -> {
             mutable range: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, block_rows, block_params, arguments, params, prior, id);
-            transition range.valid && |scalar|::same_type(range.ty, |scalar|::unsigned_type(width)) && |scalar|::same_type(ty, |scalar|::unsigned_type(64)) {
+            match range.valid && |scalar|::same_type(range.ty, |scalar|::unsigned_type(width)) && |scalar|::same_type(ty, |scalar|::unsigned_type(64)) {
                 false -> |ranges|::ScalarInterval { .. },
                 true -> {
                     range.ty = ty;
@@ -2195,7 +2243,7 @@ public machine term_range(
         |conditions|::Term::Remainder { id, divisor } -> {
             let dividend: |ranges|::ScalarInterval = |operand_ranges|::of_value(caller, table, block_rows, block_params, arguments, params, prior, id);
             let modulus: |ranges|::ScalarInterval = literal_range(divisor, ty);
-            transition dividend.valid && |scalar|::same_type(dividend.ty, ty) && modulus.valid && modulus.lo > 0 {
+            match dividend.valid && |scalar|::same_type(dividend.ty, ty) && modulus.valid && modulus.lo > 0 {
                 true -> |ranges|::structural(|structural|::OP_EXACT_INTEGER_REMAINDER, 0, dividend, modulus, ty),
                 false -> |ranges|::ScalarInterval { .. }
             }
@@ -2214,7 +2262,7 @@ public machine term_range(
             let factor: |ranges|::ScalarInterval = literal_range(scale, original);
             let product: |ranges|::ScalarInterval = |ranges|::structural(|structural|::OP_EXACT_INTEGER_MULTIPLY, 0, source, factor, original);
             let total: |ranges|::ScalarInterval = |ranges|::exact_additive(product, literal_range(offset, original), original, false);
-            transition source.valid && |scalar|::same_type(source.ty, original) && factor.valid && total.valid {
+            match source.valid && |scalar|::same_type(source.ty, original) && factor.valid && total.valid {
                 true -> |ranges|::structural(|structural|::OP_INTEGER_EXACT_CAST, 0, total, total, ty),
                 false -> |ranges|::ScalarInterval { .. }
             }
@@ -2231,10 +2279,11 @@ public machine term_range(
         |conditions|::Term::Indexed { .. } -> narrow(@caller.requirements, term, |ranges|::full_range(ty), caller.requirements.count),
         |conditions|::Term::Field { place, slot } -> {
             let actual: |scalar|::ScalarType = |field_layout|::local_field_type(@caller.layout, place, slot);
-            transition |scalar|::same_type(ty, actual) {
+            match |scalar|::same_type(ty, actual) {
                 true -> narrow(@caller.requirements, term, |ranges|::full_range(actual), caller.requirements.count),
                 false -> |ranges|::ScalarInterval { .. }
             }
         }
-    }
+    };
+    outcome
 }

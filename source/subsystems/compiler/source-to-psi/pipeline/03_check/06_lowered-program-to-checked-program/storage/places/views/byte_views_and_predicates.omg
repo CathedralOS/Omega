@@ -888,7 +888,7 @@ machine saturating_add_u64(
     left_value: u64,
     right_value: u64
 ) -> u64 {
-    match left_value <= MAX_U64 - right_value {
+    transition left_value <= MAX_U64 - right_value {
         true -> left_value + right_value,
         false -> MAX_U64
     }
@@ -900,14 +900,16 @@ machine zero_bool_array_step(
     step_index: u64
 ) -> u64
     requires count <= buffer.length && step_index <= count
-    terminates by count - step_index {
-    match step_index < count {
+    terminates by count - step_index
+{
+    let outcome: u64 = match step_index < count {
         false -> step_index,
         true -> {
             buffer[step_index] = false;
             zero_bool_array_step(buffer, count, step_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u64_array_step(
@@ -916,14 +918,16 @@ machine zero_u64_array_step(
     step_index: u64
 ) -> u64
     requires count <= buffer.length && step_index <= count
-    terminates by count - step_index {
-    match step_index < count {
+    terminates by count - step_index
+{
+    let outcome: u64 = match step_index < count {
         false -> step_index,
         true -> {
             buffer[step_index] = 0u64;
             zero_u64_array_step(buffer, count, step_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -954,7 +958,7 @@ public machine structural_access_covers(
     available_access: u64,
     requested_access: u64
 ) -> bool8 {
-    match available_access == |view_cells|::ACCESS_OWNED {
+    let outcome: bool8 = match available_access == |view_cells|::ACCESS_OWNED {
         true -> true,
         false ->
             match available_access == |view_cells|::ACCESS_SHARED_BORROW {
@@ -965,7 +969,8 @@ public machine structural_access_covers(
                         false -> available_access == |view_cells|::ACCESS_WRITE_ONLY_BORROW && requested_access == |view_cells|::ACCESS_WRITE_ONLY_BORROW
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `StructuralAccess::admits`.
@@ -988,7 +993,7 @@ public machine checked_add_u64(
     left_value: u64,
     right_value: u64
 ) -> CheckedU64 {
-    match left_value <= MAX_U64 - right_value {
+    transition left_value <= MAX_U64 - right_value {
         true -> CheckedU64 { ok: true, value: left_value + right_value },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -998,7 +1003,7 @@ public machine checked_sub_u64(
     left_value: u64,
     right_value: u64
 ) -> CheckedU64 {
-    match right_value <= left_value {
+    transition right_value <= left_value {
         true -> CheckedU64 { ok: true, value: left_value - right_value },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -1008,21 +1013,22 @@ public machine checked_mul_u64(
     left_value: u64,
     right_value: u64
 ) -> CheckedU64 {
-    match left_value == 0u64 || right_value == 0u64 {
+    let outcome: CheckedU64 = match left_value == 0u64 || right_value == 0u64 {
         true -> CheckedU64 { ok: true, value: 0u64 },
         false ->
             match left_value <= MAX_U64 / right_value {
                 true -> CheckedU64 { ok: true, value: left_value *% right_value },
                 false -> CheckedU64 { ok: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine checked_div_u64(
     numerator: u64,
     denominator: u64
 ) -> CheckedU64 {
-    match denominator > 0u64 {
+    transition denominator > 0u64 {
         true -> CheckedU64 { ok: true, value: numerator / denominator },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -1034,7 +1040,7 @@ public machine check_subslice_bounds(
     end_offset: u64,
     source_length: u64
 ) -> SubsliceBoundsResult {
-    match start_offset <= end_offset && end_offset <= source_length {
+    transition start_offset <= end_offset && end_offset <= source_length {
         false -> SubsliceBoundsResult { valid: false, subslice_length: 0u64, is_whole_window: false },
         true ->
             SubsliceBoundsResult {
@@ -1076,7 +1082,7 @@ public machine projection_byte_span(
 ) -> ByteSpanResult {
     let start_delta: CheckedU64 = checked_mul_u64(start_index, element_size);
     let span_bytes: CheckedU64 = checked_mul_u64(element_count, element_size);
-    match start_delta.ok && span_bytes.ok {
+    let outcome: ByteSpanResult = match start_delta.ok && span_bytes.ok {
         false -> ByteSpanResult { valid: false, start_byte: 0u64, end_byte: 0u64 },
         true -> {
             let start_sum: CheckedU64 = checked_add_u64(base_offset, start_delta.value);
@@ -1095,7 +1101,8 @@ public machine projection_byte_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine layout_is_tightly_tiled_step(
@@ -1108,8 +1115,9 @@ machine layout_is_tightly_tiled_step(
 ) -> bool8
     requires leaf_offset <= leaves.length && leaf_count <= leaves.length - leaf_offset
     requires step_index <= leaf_count
-    terminates by leaf_count - step_index {
-    match step_index < leaf_count {
+    terminates by leaf_count - step_index
+{
+    let outcome: bool8 = match step_index < leaf_count {
         false -> running_end == expected_total_size,
         true -> {
             let leaf: ScalarLeafLayout = leaves[leaf_offset + step_index];
@@ -1130,7 +1138,8 @@ machine layout_is_tightly_tiled_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `representation_regions.rs::RepresentationElementLayout::is_tightly_tiled`
@@ -1139,7 +1148,7 @@ public machine layout_is_tightly_tiled(
     leaves: @[ScalarLeafLayout],
     layout: RepresentationLayoutSpec
 ) -> bool8 {
-    match layout.leaf_offset <= leaves.length && layout.leaf_count <= leaves.length - layout.leaf_offset {
+    transition layout.leaf_offset <= leaves.length && layout.leaf_count <= leaves.length - layout.leaf_offset {
         false -> false,
         true -> layout_is_tightly_tiled_step(leaves, layout.leaf_offset, layout.leaf_count, 0u64, 0u64, layout.size_bytes)
     }
@@ -1154,7 +1163,7 @@ public machine check_whole_representation_tiling(
 ) -> RepresentationTilingResult {
     let sizes_and_align_valid: bool8 = source_layout.size_bytes > 0u64 && target_layout.size_bytes > 0u64 && target_layout.alignment_bytes > 0u64
         && source_layout.alignment_bytes >= target_layout.alignment_bytes;
-    match sizes_and_align_valid {
+    let outcome: RepresentationTilingResult = match sizes_and_align_valid {
         false -> RepresentationTilingResult { valid: false, factor: 0u64, max_source_length: 0u64 },
         true -> {
             let divides_size: bool8 = (source_layout.size_bytes % target_layout.size_bytes) == 0u64;
@@ -1176,7 +1185,8 @@ public machine check_whole_representation_tiling(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `representation_regions.rs::whole_representation_count_goal`.
@@ -1184,14 +1194,15 @@ public machine check_representation_count_overflow(
     source_length: u64,
     factor: u64
 ) -> CheckedU64 {
-    match factor > 0u64 {
+    let outcome: CheckedU64 = match factor > 0u64 {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true ->
             match source_length <= MAX_U64 / factor {
                 false -> CheckedU64 { ok: false, value: 0u64 },
                 true -> CheckedU64 { ok: true, value: source_length *% factor }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1201,7 +1212,7 @@ public machine check_representation_count_overflow(
 public machine byte_predicate_mask_bit(
     predicate_kind: u64
 ) -> u64 {
-    match predicate_kind == BYTE_PRED_VALID_UTF8 {
+    let outcome: u64 = match predicate_kind == BYTE_PRED_VALID_UTF8 {
         true -> BYTE_PRED_BIT_VALID_UTF8,
         false ->
             match predicate_kind == BYTE_PRED_NO_NUL {
@@ -1216,7 +1227,8 @@ public machine byte_predicate_mask_bit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ByteSequencePredicate::is_subslice_preserving`.
@@ -1246,7 +1258,7 @@ public machine predicate_set_closed_bits(
     predicate_mask: u64
 ) -> u64 {
     let clamped: u64 = predicate_mask & BYTE_PRED_ALL_MASK;
-    match (clamped & BYTE_PRED_BIT_ASCII_ONLY) != 0u64 {
+    transition (clamped & BYTE_PRED_BIT_ASCII_ONLY) != 0u64 {
         true -> clamped | BYTE_PRED_BIT_VALID_UTF8,
         false -> clamped
     }
@@ -1290,28 +1302,30 @@ machine valid_utf8_second_for_3byte(
     lead_octet: u8,
     second_octet: u8
 ) -> bool8 {
-    match lead_octet == 224u8 {
+    let outcome: bool8 = match lead_octet == 224u8 {
         true -> second_octet >= 160u8 && second_octet <= 191u8,
         false ->
             match lead_octet == 237u8 {
                 true -> second_octet >= 128u8 && second_octet <= 159u8,
                 false -> is_utf8_continuation(second_octet)
             }
-    }
+    };
+    outcome
 }
 
 machine valid_utf8_second_for_4byte(
     lead_octet: u8,
     second_octet: u8
 ) -> bool8 {
-    match lead_octet == 240u8 {
+    let outcome: bool8 = match lead_octet == 240u8 {
         true -> second_octet >= 144u8 && second_octet <= 191u8,
         false ->
             match lead_octet == 244u8 {
                 true -> second_octet >= 128u8 && second_octet <= 143u8,
                 false -> is_utf8_continuation(second_octet)
             }
-    }
+    };
+    outcome
 }
 
 machine utf8_sequence_len(
@@ -1319,9 +1333,10 @@ machine utf8_sequence_len(
     max_remaining: u64
 ) -> u64
     requires max_remaining >= 1u64 && max_remaining <= remaining_slice.length
-    ensures result <= max_remaining {
+    ensures result <= max_remaining
+{
     let lead_octet: u8 = remaining_slice[0u64];
-    match 0u8 {
+    let outcome: u64 = match 0u8 {
         _ if lead_octet < 128u8 -> 1u64,
         _ if lead_octet >= 194u8 && lead_octet <= 223u8 ->
             match max_remaining >= 2u64 {
@@ -1350,7 +1365,8 @@ machine utf8_sequence_len(
                         false -> 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_are_valid_utf8_step(
@@ -1361,8 +1377,9 @@ machine bytes_are_valid_utf8_step(
 ) -> bool8
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index {
-    match step_index < byte_count {
+    terminates by byte_count - step_index
+{
+    let outcome: bool8 = match step_index < byte_count {
         false -> true,
         true -> {
             let base_pos: u64 = start_offset + step_index;
@@ -1373,7 +1390,8 @@ machine bytes_are_valid_utf8_step(
                 false -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, step_index + seq_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bytes_slice_is_valid_utf8(
@@ -1381,7 +1399,7 @@ public machine bytes_slice_is_valid_utf8(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    transition start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> false,
         true -> bytes_are_valid_utf8_step(bytes, start_offset, byte_count, 0u64)
     }
@@ -1401,15 +1419,17 @@ machine bytes_have_no_nul_step(
 ) -> bool8
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index {
-    match step_index < byte_count {
+    terminates by byte_count - step_index
+{
+    let outcome: bool8 = match step_index < byte_count {
         false -> true,
         true ->
             match bytes[start_offset + step_index] == 0u8 {
                 true -> false,
                 false -> bytes_have_no_nul_step(bytes, start_offset, byte_count, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine bytes_slice_has_no_nul(
@@ -1417,7 +1437,7 @@ public machine bytes_slice_has_no_nul(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    transition start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> false,
         true -> bytes_have_no_nul_step(bytes, start_offset, byte_count, 0u64)
     }
@@ -1437,15 +1457,17 @@ machine bytes_are_ascii_only_step(
 ) -> bool8
     requires start_offset <= bytes.length && byte_count <= bytes.length - start_offset
     requires step_index <= byte_count
-    terminates by byte_count - step_index {
-    match step_index < byte_count {
+    terminates by byte_count - step_index
+{
+    let outcome: bool8 = match step_index < byte_count {
         false -> true,
         true ->
             match bytes[start_offset + step_index] < 128u8 {
                 false -> false,
                 true -> bytes_are_ascii_only_step(bytes, start_offset, byte_count, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine bytes_slice_is_ascii_only(
@@ -1453,7 +1475,7 @@ public machine bytes_slice_is_ascii_only(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    transition start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> false,
         true -> bytes_are_ascii_only_step(bytes, start_offset, byte_count, 0u64)
     }
@@ -1472,7 +1494,7 @@ public machine byte_predicate_holds_for_slice(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    let outcome: bool8 = match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> false,
         true ->
             match predicate_kind == BYTE_PRED_VALID_UTF8 {
@@ -1487,7 +1509,8 @@ public machine byte_predicate_holds_for_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine byte_predicate_holds_for(
@@ -1504,7 +1527,7 @@ public machine predicate_set_holds_for_slice(
     start_offset: u64,
     byte_count: u64
 ) -> bool8 {
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    let outcome: bool8 = match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> false,
         true -> {
             let non_empty_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_NON_EMPTY) == 0u64 || byte_count > 0u64;
@@ -1518,7 +1541,8 @@ public machine predicate_set_holds_for_slice(
             let no_nul_ok: bool8 = (predicate_mask & BYTE_PRED_BIT_NO_NUL) == 0u64 || bytes_have_no_nul_step(bytes, start_offset, byte_count, 0u64);
             non_empty_ok && ascii_ok && utf8_ok && no_nul_ok
         }
-    }
+    };
+    outcome
 }
 
 public machine predicate_set_holds_for(
@@ -1531,14 +1555,15 @@ public machine predicate_set_holds_for(
 machine ascii_and_utf8_bits_for_bytes(
     bytes: @[u8]
 ) -> u64 {
-    match bytes_are_ascii_only(bytes) {
+    let outcome: u64 = match bytes_are_ascii_only(bytes) {
         true -> BYTE_PRED_BIT_ASCII_ONLY | BYTE_PRED_BIT_VALID_UTF8,
         false ->
             match bytes_are_valid_utf8(bytes) {
                 true -> BYTE_PRED_BIT_VALID_UTF8,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ByteSequencePredicateSet::holding`.
@@ -1565,7 +1590,7 @@ public machine holding_byte_predicates(
 public machine resolve_byte_operand_predicate_position(
     after_position: u64
 ) -> CheckedU64 {
-    match after_position > 0u64 {
+    transition after_position > 0u64 {
         true -> CheckedU64 { ok: true, value: after_position - 1u64 },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -1575,7 +1600,7 @@ public machine resolve_byte_operand_predicate_position(
 public machine evaluate_stable_byte_predicate_equation(
     input: StableBytePredicateEquationInput
 ) -> StableBytePredicateEquationResult {
-    match input.is_byte_predicate_op && input.has_leaf_observation && input.has_predicate_equation {
+    let outcome: StableBytePredicateEquationResult = match input.is_byte_predicate_op && input.has_leaf_observation && input.has_predicate_equation {
         false -> StableBytePredicateEquationResult {
                 status: VIEW_STATUS_OK,
                 emit_equation: false,
@@ -1627,7 +1652,8 @@ public machine evaluate_stable_byte_predicate_equation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_byte_read_condition(
@@ -1637,7 +1663,7 @@ machine resolve_byte_read_condition(
     known_predicate_mask: u64,
     required_bit: u64
 ) -> ByteSourceResult {
-    match source_status == VIEW_STATUS_OK {
+    let outcome: ByteSourceResult = match source_status == VIEW_STATUS_OK {
         true -> ByteSourceResult { status: VIEW_STATUS_OK, term: source_term },
         false ->
             match source_status == VIEW_STATUS_UNPROVED || source_status == VIEW_STATUS_UNPROVED_RETIRED {
@@ -1648,7 +1674,8 @@ machine resolve_byte_read_condition(
                         false -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine empty_byte_read_predicate_premises(
@@ -1675,7 +1702,7 @@ machine evaluate_u8_byte_read_predicate_premises(
         input.known_argument_predicate_mask,
         BYTE_PRED_BIT_ASCII_ONLY
     );
-    match ascii_res.status != VIEW_STATUS_OK && ascii_res.status != VIEW_STATUS_UNPROVED {
+    let outcome: ByteReadPredicatePremiseResult = match ascii_res.status != VIEW_STATUS_OK && ascii_res.status != VIEW_STATUS_UNPROVED {
         true -> empty_byte_read_predicate_premises(ascii_res.status),
         false -> {
             let no_nul_res: ByteSourceResult = resolve_byte_read_condition(
@@ -1708,7 +1735,8 @@ machine evaluate_u8_byte_read_predicate_premises(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::byte_read_predicate_premises`.
@@ -1720,7 +1748,7 @@ public machine evaluate_byte_read_predicate_premises(
     let is_u8: bool8 = is_plain_byte_carrier(input.result_is_integer, input.result_is_unsigned, input.result_is_address, input.result_bits);
     let is_wide_word: bool8 = is_byte_read && input.result_is_integer && input.result_is_unsigned && !input.result_is_address && (input.result_bits == 32u64
         || input.result_bits == 64u64);
-    match 0u8 {
+    let outcome: ByteReadPredicatePremiseResult = match 0u8 {
         _ if !is_byte_read && !is_field_read -> empty_byte_read_predicate_premises(VIEW_STATUS_OK),
         _ if (is_field_read && !input.field_declared) || !input.result_has_scalar -> empty_byte_read_predicate_premises(VIEW_STATUS_FOREIGN),
         _ if !is_u8 ->
@@ -1731,7 +1759,8 @@ public machine evaluate_byte_read_predicate_premises(
                 }
             ),
         _ -> evaluate_u8_byte_read_predicate_premises(input)
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::byte_shape`.
@@ -1741,21 +1770,22 @@ public machine resolve_byte_shape(
     has_field_byte_carrier: bool8,
     field_byte_carrier_kind: u64
 ) -> ByteShapeResult {
-    match has_path_tip {
+    let outcome: ByteShapeResult = match has_path_tip {
         true -> ByteShapeResult { status: VIEW_STATUS_OK, shape_kind: tip_shape_kind },
         false ->
             match has_field_byte_carrier {
                 true -> ByteShapeResult { status: VIEW_STATUS_OK, shape_kind: field_byte_carrier_kind },
                 false -> ByteShapeResult { status: VIEW_STATUS_FOREIGN, shape_kind: VIEW_SHAPE_OTHER }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::collection_backing_source`.
 public machine check_collection_backing_source(
     input: CollectionBackingSourceInput
 ) -> u64 {
-    match input.has_selected_tip && input.has_argument_source {
+    let outcome: u64 = match input.has_selected_tip && input.has_argument_source {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
             let producer_unclaimed: bool8 = !input.has_producing_operation || (input.producer_has_structural_result && input.producer_claims_empty
@@ -1767,14 +1797,15 @@ public machine check_collection_backing_source(
                 false -> VIEW_STATUS_VIOLATION
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::byte_array_presentation`.
 public machine check_byte_array_presentation(
     input: ByteArrayPresentationInput
 ) -> ByteArrayPresentationResult {
-    match input.has_selected_tip && input.selected_is_fixed_array && input.parameter_is_byte_sequence {
+    let outcome: ByteArrayPresentationResult = match input.has_selected_tip && input.selected_is_fixed_array && input.parameter_is_byte_sequence {
         false -> ByteArrayPresentationResult { status: VIEW_STATUS_OK, presented: false },
         true -> {
             let backing_status: u64 = check_collection_backing_source(input.backing_source);
@@ -1787,7 +1818,8 @@ public machine check_byte_array_presentation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine representation_count_err(
@@ -1812,7 +1844,7 @@ machine check_representation_count_after_backing(
     let preceding_is_len: bool8 = input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH || input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH;
     let measured_ok: bool8 = input.after_position >= 2u64 && preceding_is_len && input.preceding_same_coordinate && input.preceding_has_scalar_result
         && input.preceding_result_id == input.source_length_value && input.preceding_result_is_u64;
-    match plain_target_ok && quals_ok && borrowed_ok {
+    let outcome: RepresentationCountResult = match plain_target_ok && quals_ok && borrowed_ok {
         false -> representation_count_err(VIEW_STATUS_VIOLATION),
         true ->
             match measured_ok && tiling.factor > 0u64 {
@@ -1826,7 +1858,8 @@ machine check_representation_count_after_backing(
                         source_fixed_extent: input.backing_fixed_extent
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::representation_count`.
@@ -1835,7 +1868,8 @@ public machine check_representation_count(
     source_leaves: @[ScalarLeafLayout],
     target_leaves: @[ScalarLeafLayout]
 ) -> RepresentationCountResult {
-    match input.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && input.region_kind == REGION_WHOLE_REPRESENTATION && input.has_selected_tip {
+    let outcome: RepresentationCountResult = match input.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW && input.region_kind == REGION_WHOLE_REPRESENTATION
+            && input.has_selected_tip {
         false -> representation_count_err(VIEW_STATUS_FOREIGN),
         true -> {
             let tiling: RepresentationTilingResult = check_whole_representation_tiling(input.source_layout, input.target_layout, source_leaves, target_leaves);
@@ -1852,7 +1886,8 @@ public machine check_representation_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine array_view_formation_err(
@@ -1869,7 +1904,7 @@ machine check_owned_array_view_whole_collection(
     input: ArrayViewFormationInput,
     typed: bool8
 ) -> ArrayViewFormationResult {
-    match input.selected_shape_kind == VIEW_SHAPE_FIXED_ARRAY && input.selected_element_id == input.element_type_id {
+    let outcome: ArrayViewFormationResult = match input.selected_shape_kind == VIEW_SHAPE_FIXED_ARRAY && input.selected_element_id == input.element_type_id {
         false -> array_view_formation_err(VIEW_STATUS_FOREIGN),
         true ->
             match input.backing_extent_kind == EXTENT_PARAMETER || input.backing_extent_kind == EXTENT_APPLICATION {
@@ -1897,7 +1932,8 @@ machine check_owned_array_view_whole_collection(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_array_view_whole_collection(
@@ -1905,7 +1941,7 @@ machine check_array_view_whole_collection(
     access: u64,
     typed: bool8
 ) -> ArrayViewFormationResult {
-    match input.has_selected_tip && input.has_collection_backing {
+    let outcome: ArrayViewFormationResult = match input.has_selected_tip && input.has_collection_backing {
         false -> array_view_formation_err(VIEW_STATUS_FOREIGN),
         true -> {
             let backing_status: u64 = check_collection_backing_source(input.backing_source);
@@ -1928,7 +1964,8 @@ machine check_array_view_whole_collection(
                 _ -> check_owned_array_view_whole_collection(input, typed)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::array_view_formation`.
@@ -1939,7 +1976,7 @@ public machine check_array_view_formation(
 ) -> ArrayViewFormationResult {
     let is_shared_establish: bool8 = input.op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW;
     let is_mutable_establish: bool8 = input.op_kind == BYTE_OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
-    match (is_shared_establish || is_mutable_establish) && input.has_structural_result {
+    let outcome: ArrayViewFormationResult = match (is_shared_establish || is_mutable_establish) && input.has_structural_result {
         false -> ArrayViewFormationResult {
                 status: VIEW_STATUS_FOREIGN,
                 extent_kind: EXTENT_FIXED,
@@ -1993,7 +2030,8 @@ public machine check_array_view_formation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::representation_count_goal`.
@@ -2003,7 +2041,7 @@ public machine check_representation_count_goal(
     target_leaves: @[ScalarLeafLayout]
 ) -> RepresentationCountGoalResult {
     let formation: ArrayViewFormationResult = check_array_view_formation(formation_input, source_leaves, target_leaves);
-    match formation.status == VIEW_STATUS_OK {
+    let outcome: RepresentationCountGoalResult = match formation.status == VIEW_STATUS_OK {
         false -> RepresentationCountGoalResult {
                 status: formation.status,
                 source_length_value: 0u64,
@@ -2032,21 +2070,23 @@ public machine check_representation_count_goal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::byte_observation_operands`.
 public machine classify_byte_observation_operands(
     op_kind: u64
 ) -> ByteObservationOperandSummary {
-    match op_kind == BYTE_OP_BYTE_SEQUENCE_EQUAL {
+    let outcome: ByteObservationOperandSummary = match op_kind == BYTE_OP_BYTE_SEQUENCE_EQUAL {
         true -> ByteObservationOperandSummary { status: VIEW_STATUS_OK, operand_count: 2u64 },
         false ->
             match op_kind == BYTE_OP_BYTE_SEQUENCE_PREDICATE {
                 true -> ByteObservationOperandSummary { status: VIEW_STATUS_OK, operand_count: 1u64 },
                 false -> ByteObservationOperandSummary { status: VIEW_STATUS_FOREIGN, operand_count: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::byte_field_argument`.
@@ -2055,7 +2095,7 @@ public machine check_byte_field_argument(
     field_declared: bool8,
     field_has_byte_carrier: bool8
 ) -> u64 {
-    match carrier_is_record_or_payload && field_declared && field_has_byte_carrier {
+    transition carrier_is_record_or_payload && field_declared && field_has_byte_carrier {
         true -> VIEW_STATUS_OK,
         false -> VIEW_STATUS_FOREIGN
     }
@@ -2069,7 +2109,7 @@ public machine check_byte_operand_argument(
     field_declared: bool8,
     field_has_byte_carrier: bool8
 ) -> u64 {
-    match source_access == |view_cells|::ACCESS_SHARED_BORROW {
+    let outcome: u64 = match source_access == |view_cells|::ACCESS_SHARED_BORROW {
         false -> VIEW_STATUS_FOREIGN,
         true ->
             match operand_kind == OBS_OPERAND_WHOLE {
@@ -2080,7 +2120,8 @@ public machine check_byte_operand_argument(
                         false -> VIEW_STATUS_FOREIGN
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::readable_byte_view`.
@@ -2092,7 +2133,7 @@ public machine check_readable_byte_view(
 ) -> u64 {
     let readable_shape: bool8 = shape_kind == VIEW_SHAPE_BORROWED_BYTE_VIEW && (!has_declared_access || declared_access == |view_cells|::ACCESS_SHARED_BORROW
         || declared_access == |view_cells|::ACCESS_MUTABLE_BORROW);
-    match readable_shape && storage_access_shared_ok {
+    transition readable_shape && storage_access_shared_ok {
         true -> VIEW_STATUS_OK,
         false -> VIEW_STATUS_VIOLATION
     }
@@ -2105,7 +2146,8 @@ machine check_observed_operand_slot(
     ordinal: u64
 ) -> u64
     requires operand_count == 1u64 || operand_count == 2u64
-    requires ordinal < operand_count {
+    requires ordinal < operand_count
+{
     let arg_status: u64 = check_byte_operand_argument(
         slot.operand_kind,
         slot.source_access,
@@ -2113,7 +2155,7 @@ machine check_observed_operand_slot(
         slot.field_found,
         slot.field_has_byte_carrier
     );
-    match arg_status == VIEW_STATUS_OK {
+    let outcome: u64 = match arg_status == VIEW_STATUS_OK {
         false -> arg_status,
         true -> {
             let readable_status: u64 = check_readable_byte_view(
@@ -2139,7 +2181,8 @@ machine check_observed_operand_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::observed_byte_views`.
@@ -2147,7 +2190,7 @@ public machine check_observed_byte_views(
     input: ObservedByteViewsInput
 ) -> u64 {
     let summary: ByteObservationOperandSummary = classify_byte_observation_operands(input.op_kind);
-    match summary.status == VIEW_STATUS_OK {
+    let outcome: u64 = match summary.status == VIEW_STATUS_OK {
         false -> summary.status,
         true ->
             match input.result_has_scalar && input.result_is_boolean && input.result_qualifications_empty {
@@ -2164,7 +2207,8 @@ public machine check_observed_byte_views(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_rank_storage_kept_step(
@@ -2176,8 +2220,9 @@ machine check_rank_storage_kept_step(
     step_index: u64
 ) -> bool8
     requires step_index <= write_rows.length
-    terminates by write_rows.length - step_index {
-    match step_index < write_rows.length {
+    terminates by write_rows.length - step_index
+{
+    let outcome: bool8 = match step_index < write_rows.length {
         false -> true,
         true -> {
             let row: RankWriteLogRow = write_rows[step_index];
@@ -2200,7 +2245,8 @@ machine check_rank_storage_kept_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::rank_storage_kept`.
@@ -2238,7 +2284,7 @@ public machine check_rank_scalar_field_kept(
 public machine check_writable_byte_view(
     input: WritableByteViewInput
 ) -> u64 {
-    match input.has_argument_source {
+    let outcome: u64 = match input.has_argument_source {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
             let mutable_shape: bool8 = input.shape_kind == VIEW_SHAPE_BORROWED_BYTE_VIEW && ((input.has_declared_access && input.declared_access == |view_cells|::ACCESS_MUTABLE_BORROW)
@@ -2252,7 +2298,8 @@ public machine check_writable_byte_view(
                 false -> VIEW_STATUS_VIOLATION
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `is_descriptor` closure in `byte_views.rs::subslice` and `fixed_array_view`.
@@ -2267,7 +2314,7 @@ public machine descriptor_shape_admits(
     requested_access: u64
 ) -> bool8 {
     let referent_ok: bool8 = !has_declared_access || access_admits_referent(requested_access, declared_access);
-    match typed {
+    transition typed {
         true -> shape_kind == VIEW_SHAPE_ELEMENT_VIEW && has_expected_element && shape_element_id == expected_element_id && referent_ok,
         false -> shape_kind == VIEW_SHAPE_BORROWED_BYTE_VIEW && referent_ok
     }
@@ -2325,7 +2372,7 @@ public machine check_subslice_operation(
 ) -> u64 {
     let is_byte_subslice: bool8 = input.op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
     let is_elem_subslice: bool8 = input.op_kind == BYTE_OP_ELEMENT_VIEW_SUBSLICE;
-    match (is_byte_subslice || is_elem_subslice) && input.has_structural_result {
+    let outcome: u64 = match (is_byte_subslice || is_elem_subslice) && input.has_structural_result {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
             let access_valid: bool8 = input.has_descriptor_access && (input.descriptor_access == |view_cells|::ACCESS_SHARED_BORROW || input.descriptor_access == |view_cells|::ACCESS_MUTABLE_BORROW);
@@ -2382,7 +2429,8 @@ public machine check_subslice_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authenticate_backing_path_step(
@@ -2396,8 +2444,9 @@ machine authenticate_backing_path_step(
     converted_source: u64,
     hops_remaining: u64
 ) -> bool8
-    terminates by hops_remaining {
-    match hops_remaining == 0u64 || node_index >= path_nodes.length {
+    terminates by hops_remaining
+{
+    let outcome: bool8 = match hops_remaining == 0u64 || node_index >= path_nodes.length {
         true -> false,
         false -> {
             let hop: BackingPathHopNode = path_nodes[node_index];
@@ -2448,7 +2497,8 @@ machine authenticate_backing_path_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::authenticated_view_backing::authenticate_backing_path` (8-hop deref bound).
@@ -2488,7 +2538,7 @@ machine authenticate_projected_backing(
     current_machine_id: u64,
     converted_source: u64
 ) -> bool8 {
-    match origin.has_indexed_inline_window_array {
+    let outcome: bool8 = match origin.has_indexed_inline_window_array {
         true ->
             origin.root_storage_access_ok && array_extent_and_element_match(
                 origin.window_array_extent_kind,
@@ -2514,7 +2564,8 @@ machine authenticate_projected_backing(
                 converted_source,
                 MAX_REFERENCE_DEREF_HOPS
             )
-    }
+    };
+    outcome
 }
 
 machine authenticate_backing_argument_origin(
@@ -2538,7 +2589,7 @@ machine authenticate_backing_argument_origin(
         expected_element_id,
         requested_access
     );
-    match param_short_circuit {
+    transition param_short_circuit {
         true -> true,
         false ->
             authenticate_projected_backing(
@@ -2561,7 +2612,7 @@ machine authenticate_provider_origin(
     expected_element_id: u64,
     requested_access: u64
 ) -> bool8 {
-    match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_PROVIDER && origin.provider_has_boundary && origin.has_resolved_shape {
+    let outcome: bool8 = match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_PROVIDER && origin.provider_has_boundary && origin.has_resolved_shape {
         false -> false,
         true -> {
             let shape_ok: bool8 = descriptor_matches_with_arrival(
@@ -2584,7 +2635,8 @@ machine authenticate_provider_origin(
                     ) && shape_ok
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authenticate_single_origin(
@@ -2604,7 +2656,7 @@ machine authenticate_single_origin(
         true -> origin.converted_source_element,
         false -> 0u64
     };
-    match 0u8 {
+    let outcome: bool8 = match 0u8 {
         _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT ->
             authenticate_backing_argument_origin(
                 origin,
@@ -2661,7 +2713,8 @@ machine authenticate_single_origin(
             },
         _ if origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_OWNER_BACKING -> origin.incoming_view_backing_ok && origin.root_storage_access_ok,
         _ -> authenticate_provider_origin(origin, typed, has_expected_element, expected_element_id, requested_access)
-    }
+    };
+    outcome
 }
 
 machine authenticate_location_origins_step(
@@ -2679,8 +2732,9 @@ machine authenticate_location_origins_step(
 ) -> u64
     requires origin_offset <= origins.length && origin_count <= origins.length - origin_offset
     requires step_index <= origin_count
-    terminates by origin_count - step_index {
-    match step_index < origin_count {
+    terminates by origin_count - step_index
+{
+    let outcome: u64 = match step_index < origin_count {
         false ->
             match saw_live {
                 true -> VIEW_STATUS_OK,
@@ -2723,7 +2777,8 @@ machine authenticate_location_origins_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authenticate_all_locations_step(
@@ -2738,8 +2793,9 @@ machine authenticate_all_locations_step(
     current_machine_id: u64
 ) -> u64
     requires location_index <= locations.length
-    terminates by locations.length - location_index {
-    match location_index < locations.length {
+    terminates by locations.length - location_index
+{
+    let outcome: u64 = match location_index < locations.length {
         false -> VIEW_STATUS_OK,
         true -> {
             let location: BackingLocationSummary = locations[location_index];
@@ -2781,7 +2837,8 @@ machine authenticate_all_locations_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::authenticated_view_backing`.
@@ -2797,7 +2854,7 @@ public machine authenticate_view_backing_locations(
     has_locations: bool8,
     after_position: u64
 ) -> u64 {
-    match has_locations {
+    let outcome: u64 = match has_locations {
         false -> VIEW_STATUS_UNSUPPORTED,
         true ->
             match after_position > 0u64 && (after_position - 1u64) <= MAX_U32 {
@@ -2815,14 +2872,15 @@ public machine authenticate_view_backing_locations(
                         current_machine_id
                     )
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::fixed_array_view`.
 public machine check_fixed_array_view(
     input: FixedArrayViewInput
 ) -> u64 {
-    match input.has_structural_result && input.result_shape_kind == VIEW_SHAPE_REFERENCE {
+    let outcome: u64 = match input.has_structural_result && input.result_shape_kind == VIEW_SHAPE_REFERENCE {
         false -> VIEW_STATUS_FOREIGN,
         true -> {
             let ref_access_valid: bool8 = input.result_ref_access == |view_cells|::ACCESS_SHARED_BORROW || input.result_ref_access == |view_cells|::ACCESS_MUTABLE_BORROW;
@@ -2868,7 +2926,8 @@ public machine check_fixed_array_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::fixed_array_goal`.
@@ -2878,7 +2937,7 @@ public machine check_fixed_array_goal(
     let valid_measure_op: bool8 = input.preceding_op_kind == BYTE_OP_BYTE_SEQUENCE_LENGTH || input.preceding_op_kind == BYTE_OP_ELEMENT_VIEW_LENGTH;
     let measured_ok: bool8 = input.after_position >= 2u64 && valid_measure_op && input.preceding_source_matches && input.preceding_has_scalar_result
         && input.preceding_result_id == input.expected_length_id && input.length_type_is_u64 && input.has_canonical_safety_goal;
-    match measured_ok {
+    transition measured_ok {
         true -> VIEW_STATUS_OK,
         false -> VIEW_STATUS_FOREIGN
     }
@@ -2895,7 +2954,7 @@ public machine check_subslice_goal(
     let measured_ok: bool8 = input.after_position >= 2u64 && input.preceding_op_kind == expected_measure_op && input.preceding_source_matches
         && input.preceding_has_scalar_result && input.preceding_result_id == input.expected_length_id && input.start_type_is_u64 && input.end_type_is_u64
         && input.length_type_is_u64 && input.has_canonical_bounds_goal;
-    match measured_ok {
+    transition measured_ok {
         true -> VIEW_STATUS_OK,
         false -> VIEW_STATUS_FOREIGN
     }
@@ -2918,8 +2977,9 @@ machine push_cfg_predecessors_step(
     requires edge_start <= edge_end && edge_end <= pred_blocks.length && edge_cursor <= edge_end
     requires pending_count <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by edge_end - edge_cursor {
-    match edge_cursor < edge_end {
+    terminates by edge_end - edge_cursor
+{
+    let outcome: PredPushResult = match edge_cursor < edge_end {
         false -> PredPushResult { ok: true, len: pending_count },
         true -> {
             let pred_block: u64 = pred_blocks[edge_cursor];
@@ -2931,7 +2991,8 @@ machine push_cfg_predecessors_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_block_cfg_predecessors(
@@ -2945,11 +3006,12 @@ machine push_block_cfg_predecessors(
 ) -> PredPushResult
     requires current_block < block_count && block_count <= seen.length && block_count < pred_offsets.length
     requires top_index <= pending_stack.length
-    ensures result.len <= pending_stack.length {
+    ensures result.len <= pending_stack.length
+{
     seen[current_block] = true;
     let edge_start: u64 = pred_offsets[current_block];
     let edge_end: u64 = pred_offsets[current_block + 1u64];
-    match edge_start <= edge_end && edge_end <= pred_blocks.length {
+    transition edge_start <= edge_end && edge_end <= pred_blocks.length {
         false -> PredPushResult { ok: false, len: 0u64 },
         true -> push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_start, block_count, pending_stack, top_index)
     }
@@ -2967,8 +3029,9 @@ machine repeated_extent_dfs_step(
 ) -> bool8
     requires block_count <= seen.length && block_count < pred_offsets.length
     requires pending_count <= pending_stack.length
-    terminates by steps_remaining {
-    match 0u8 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match 0u8 {
         _ if pending_count == 0u64 -> false,
         _ if steps_remaining == 0u64 -> true,
         _ -> {
@@ -3005,7 +3068,8 @@ machine repeated_extent_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::repeated_extent`.
@@ -3019,8 +3083,9 @@ public machine is_repeated_extent_block(
     seen: @mutable [bool8],
     pending_stack: @mutable [u64]
 ) -> bool8
-    requires block_count <= seen.length && block_count < pred_offsets.length {
-    match origin_block < block_count {
+    requires block_count <= seen.length && block_count < pred_offsets.length
+{
+    let outcome: bool8 = match origin_block < block_count {
         false -> true,
         true -> {
             let _cleared: u64 = zero_bool_array_step(seen, block_count, 0u64);
@@ -3040,7 +3105,8 @@ public machine is_repeated_extent_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extent_contents_none(
@@ -3084,7 +3150,7 @@ machine extent_node_chains_previous_producer(
 machine resolve_element_view_extent_terminal(
     node: ExtentProducerNode
 ) -> ExtentContentsResult {
-    match node.formation_status == VIEW_STATUS_OK {
+    let outcome: ExtentContentsResult = match node.formation_status == VIEW_STATUS_OK {
         false -> extent_contents_none(node.formation_status),
         true ->
             match 0u8 {
@@ -3126,13 +3192,14 @@ machine resolve_element_view_extent_terminal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_extent_contents_terminal(
     node: ExtentProducerNode
 ) -> ExtentContentsResult {
-    match 0u8 {
+    let outcome: ExtentContentsResult = match 0u8 {
         _ if node.op_kind == BYTE_OP_ESTABLISH_BYTE_LITERAL ->
             ExtentContentsResult {
                 status: VIEW_STATUS_OK,
@@ -3178,7 +3245,8 @@ machine resolve_extent_contents_terminal(
                 true -> resolve_element_view_extent_terminal(node),
                 false -> extent_contents_none(VIEW_STATUS_OK)
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_extent_contents_step(
@@ -3186,8 +3254,9 @@ machine resolve_extent_contents_step(
     nodes: @[ExtentProducerNode],
     budget_remaining: u64
 ) -> ExtentContentsResult
-    terminates by budget_remaining {
-    match budget_remaining == 0u64 {
+    terminates by budget_remaining
+{
+    let outcome: ExtentContentsResult = match budget_remaining == 0u64 {
         true -> extent_contents_none(VIEW_STATUS_OK),
         false ->
             match producer_index < nodes.length {
@@ -3200,7 +3269,8 @@ machine resolve_extent_contents_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_views.rs::extent_contents` and `extent_equation`.
@@ -3212,7 +3282,7 @@ public machine resolve_extent_contents(
     scalar_is_u64: bool8,
     snapshot_budget: u64
 ) -> ExtentContentsResult {
-    match measurement_has_scalar_result {
+    let outcome: ExtentContentsResult = match measurement_has_scalar_result {
         false -> ExtentContentsResult {
                 status: VIEW_STATUS_FOREIGN,
                 term_kind: EXTENT_TERM_NONE,
@@ -3229,7 +3299,8 @@ public machine resolve_extent_contents(
                     },
                 true -> resolve_extent_contents_step(producer_start, nodes, snapshot_budget)
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -3241,7 +3312,7 @@ public machine check_byte_literal_establishment(
     input: ByteLiteralEstablishmentInput,
     literal_pool: @[u8]
 ) -> u64 {
-    match input.op_kind == BYTE_OP_ESTABLISH_BYTE_LITERAL {
+    let outcome: u64 = match input.op_kind == BYTE_OP_ESTABLISH_BYTE_LITERAL {
         false -> VIEW_STATUS_OK,
         true ->
             match input.destination_root_kind == ROOT_KIND_BYTE_LITERAL && input.qualifications_are_pure_byte_domains {
@@ -3252,7 +3323,8 @@ public machine check_byte_literal_establishment(
                         false -> VIEW_STATUS_UNESTABLISHED
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_byte_verdict(
@@ -3263,8 +3335,9 @@ machine append_byte_verdict(
     verdict_status: u64
 ) -> ByteEstablishmentsSummary
     requires verdict_count <= verdict_out.length
-    ensures result.verdict_count <= verdict_out.length {
-    match verdict_count < verdict_out.length {
+    ensures result.verdict_count <= verdict_out.length
+{
+    let outcome: ByteEstablishmentsSummary = match verdict_count < verdict_out.length {
         false -> ByteEstablishmentsSummary {
                 status: VIEW_STATUS_BUFFER_TOO_SMALL,
                 verdict_count: verdict_count
@@ -3277,7 +3350,8 @@ machine append_byte_verdict(
             };
             ByteEstablishmentsSummary { status: VIEW_STATUS_OK, verdict_count: verdict_count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine check_change_judgments_step(
@@ -3288,8 +3362,9 @@ machine check_change_judgments_step(
 ) -> ByteEstablishmentsSummary
     requires step_index <= change_judgments.length && verdict_count <= verdict_out.length
     ensures result.verdict_count <= verdict_out.length
-    terminates by change_judgments.length - step_index {
-    match step_index < change_judgments.length {
+    terminates by change_judgments.length - step_index
+{
+    let outcome: ByteEstablishmentsSummary = match step_index < change_judgments.length {
         false -> ByteEstablishmentsSummary { status: VIEW_STATUS_OK, verdict_count: verdict_count },
         true -> {
             let entry: ByteQualificationChangeEntry = change_judgments[step_index];
@@ -3310,7 +3385,8 @@ machine check_change_judgments_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_view_sources_for_operation_step(
@@ -3321,8 +3397,9 @@ machine check_view_sources_for_operation_step(
 ) -> bool8
     requires source_offset <= view_sources.length && source_count <= view_sources.length - source_offset
     requires step_index <= source_count
-    terminates by source_count - step_index {
-    match step_index < source_count {
+    terminates by source_count - step_index
+{
+    let outcome: bool8 = match step_index < source_count {
         false -> true,
         true -> {
             let source_entry: PredicateViewSourceEntry = view_sources[source_offset + step_index];
@@ -3335,20 +3412,22 @@ machine check_view_sources_for_operation_step(
                 true -> check_view_sources_for_operation_step(view_sources, source_offset, source_count, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transfer_qualification_status(
     transfer_state: u64
 ) -> u64 {
-    match transfer_state == TRANSFER_QUAL_NONE || transfer_state == TRANSFER_QUAL_HOLDS {
+    let outcome: u64 = match transfer_state == TRANSFER_QUAL_NONE || transfer_state == TRANSFER_QUAL_HOLDS {
         true -> VIEW_STATUS_OK,
         false ->
             match transfer_state == TRANSFER_QUAL_FAILED || transfer_state == TRANSFER_QUAL_ERR_UNAVAILABLE {
                 true -> VIEW_STATUS_UNESTABLISHED,
                 false -> VIEW_STATUS_FOREIGN
             }
-    }
+    };
+    outcome
 }
 
 machine check_operation_establishments_step(
@@ -3361,8 +3440,9 @@ machine check_operation_establishments_step(
 ) -> ByteEstablishmentsSummary
     requires step_index <= operation_checks.length && verdict_count <= verdict_out.length
     ensures result.verdict_count <= verdict_out.length
-    terminates by operation_checks.length - step_index {
-    match step_index < operation_checks.length {
+    terminates by operation_checks.length - step_index
+{
+    let outcome: ByteEstablishmentsSummary = match step_index < operation_checks.length {
         false -> ByteEstablishmentsSummary { status: VIEW_STATUS_OK, verdict_count: verdict_count },
         true -> {
             let entry: ByteOperationEstablishmentEntry = operation_checks[step_index];
@@ -3439,7 +3519,8 @@ machine check_operation_establishments_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::byte_predicate_establishments`.
@@ -3451,8 +3532,9 @@ public machine evaluate_byte_predicate_establishments(
     literal_pool: @[u8],
     verdict_out: @mutable [BytePredicateVerdict]
 ) -> ByteEstablishmentsSummary
-    ensures result.verdict_count <= verdict_out.length {
-    match change_error_kind == CHANGE_ERR_NONE {
+    ensures result.verdict_count <= verdict_out.length
+{
+    let outcome: ByteEstablishmentsSummary = match change_error_kind == CHANGE_ERR_NONE {
         false ->
             ByteEstablishmentsSummary {
                 status: match change_error_kind == CHANGE_ERR_NO_RECONSTRUCTED_SOURCE {
@@ -3468,7 +3550,8 @@ public machine evaluate_byte_predicate_establishments(
                 true -> check_operation_establishments_step(operation_checks, view_sources, literal_pool, 0u64, verdict_out, after_changes.verdict_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::produced_type`.
@@ -3476,7 +3559,7 @@ public machine resolve_produced_type(
     has_structural_result: bool8,
     structural_type_id: u64
 ) -> CheckedU64 {
-    match has_structural_result {
+    transition has_structural_result {
         true -> CheckedU64 { ok: true, value: structural_type_id },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -3488,8 +3571,9 @@ machine find_declared_field_predicate_step(
     step_index: u64
 ) -> CheckedU64
     requires step_index <= declared_fields.length
-    terminates by declared_fields.length - step_index {
-    match step_index < declared_fields.length {
+    terminates by declared_fields.length - step_index
+{
+    let outcome: CheckedU64 = match step_index < declared_fields.length {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true -> {
             let entry: DeclaredFieldEntry = declared_fields[step_index];
@@ -3498,7 +3582,8 @@ machine find_declared_field_predicate_step(
                 false -> find_declared_field_predicate_step(declared_fields, target_field_id, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_record_initializer_sources_step(
@@ -3510,8 +3595,9 @@ machine collect_record_initializer_sources_step(
 ) -> PredicateViewSourcesResult
     requires step_index <= initializers.length && emitted_count <= out_sources.length
     ensures result.source_count <= out_sources.length
-    terminates by initializers.length - step_index {
-    match step_index < initializers.length {
+    terminates by initializers.length - step_index
+{
+    let outcome: PredicateViewSourcesResult = match step_index < initializers.length {
         false -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: emitted_count },
         true ->
             match step_index < declared_fields.length {
@@ -3548,7 +3634,8 @@ machine collect_record_initializer_sources_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_store_predicate_view_source(
@@ -3558,8 +3645,9 @@ machine collect_store_predicate_view_source(
     store_source_place: u64,
     out_sources: @mutable [CollectedPredicateViewSource]
 ) -> PredicateViewSourcesResult
-    ensures result.source_count <= out_sources.length {
-    match carrier_is_record_or_payload {
+    ensures result.source_count <= out_sources.length
+{
+    let outcome: PredicateViewSourcesResult = match carrier_is_record_or_payload {
         false -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
         true -> {
             let found_field: CheckedU64 = find_declared_field_predicate_step(declared_fields, target_field_id, 0u64);
@@ -3576,7 +3664,8 @@ machine collect_store_predicate_view_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::predicate_view_sources`.
@@ -3591,8 +3680,9 @@ public machine collect_predicate_view_sources(
     store_source_place: u64,
     out_sources: @mutable [CollectedPredicateViewSource]
 ) -> PredicateViewSourcesResult
-    ensures result.source_count <= out_sources.length {
-    match op_kind == BYTE_OP_ESTABLISH_RECORD || op_kind == BYTE_OP_ESTABLISH_STRUCTURAL_CASE {
+    ensures result.source_count <= out_sources.length
+{
+    let outcome: PredicateViewSourcesResult = match op_kind == BYTE_OP_ESTABLISH_RECORD || op_kind == BYTE_OP_ESTABLISH_STRUCTURAL_CASE {
         true ->
             match has_structural_result && carrier_is_record_or_payload {
                 false -> PredicateViewSourcesResult { status: VIEW_STATUS_FOREIGN, source_count: 0u64 },
@@ -3603,7 +3693,8 @@ public machine collect_predicate_view_sources(
                 false -> PredicateViewSourcesResult { status: VIEW_STATUS_OK, source_count: 0u64 },
                 true -> collect_store_predicate_view_source(carrier_is_record_or_payload, declared_fields, target_field_id, store_source_place, out_sources)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::descriptor_position`.
@@ -3616,7 +3707,7 @@ public machine resolve_descriptor_position(
         true -> block_operation_count,
         false -> raw_position
     };
-    match resolved_before <= block_operation_count && resolved_before <= MAX_U32 {
+    transition resolved_before <= block_operation_count && resolved_before <= MAX_U32 {
         true -> DescriptorPositionResult {
                 valid: true,
                 block_id: block_id,
@@ -3635,8 +3726,9 @@ machine commit_byte_source_chain_step(
     cached_terms: @mutable [BytePredicateTerm]
 ) -> u64
     requires chain_len <= chain_places.length && step_index <= chain_len
-    terminates by chain_len - step_index {
-    match step_index < chain_len {
+    terminates by chain_len - step_index
+{
+    let outcome: u64 = match step_index < chain_len {
         false -> step_index,
         true -> {
             let place_index: u64 = chain_places[step_index];
@@ -3649,7 +3741,8 @@ machine commit_byte_source_chain_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_operation_result_byte_source(
@@ -3661,7 +3754,7 @@ machine evaluate_operation_result_byte_source(
         || node.producer_op_kind == BYTE_OP_ESTABLISH_ELEMENT_VIEW || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE || node.producer_op_kind == BYTE_OP_STRUCTURAL_LEAF_COPY
         || node.producer_op_kind == BYTE_OP_MOVE_STRUCTURAL_VALUE;
     let conditional_op: bool8 = node.producer_op_kind == BYTE_OP_BOUNDARY_CALL || node.producer_op_kind == BYTE_OP_BYTE_SEQUENCE_SUBSLICE;
-    match 0u8 {
+    let outcome: ByteSourceResult = match 0u8 {
         _ if !admitted_op -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
         _ if node.establishes_predicate -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
         _ if conditional_op && node.is_shared_readable_byte_view ->
@@ -3670,7 +3763,8 @@ machine evaluate_operation_result_byte_source(
                 term: symbolic_predicate_term(predicate_kind, place_index, false)
             },
         _ -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
-    }
+    };
+    outcome
 }
 
 machine evaluate_non_forwarding_byte_source(
@@ -3679,7 +3773,7 @@ machine evaluate_non_forwarding_byte_source(
     node: ByteSourcePlaceNode,
     literal_pool: @[u8]
 ) -> ByteSourceResult {
-    match 0u8 {
+    let outcome: ByteSourceResult = match 0u8 {
         _ if node.root_kind == ROOT_KIND_BYTE_LITERAL ->
             match node.has_exact_literal {
                 false -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
@@ -3709,7 +3803,8 @@ machine evaluate_non_forwarding_byte_source(
             },
         _ if node.root_kind == ROOT_KIND_OPERATION_RESULT -> evaluate_operation_result_byte_source(predicate_kind, place_index, node),
         _ -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() }
-    }
+    };
+    outcome
 }
 
 machine evaluate_and_commit_byte_source(
@@ -3722,15 +3817,17 @@ machine evaluate_and_commit_byte_source(
     chain_places: @[u64],
     next_chain_len: u64
 ) -> ByteSourceResult
-    requires next_chain_len <= chain_places.length {
+    requires next_chain_len <= chain_places.length
+{
     let evaluated: ByteSourceResult = evaluate_non_forwarding_byte_source(predicate_kind, current_place, node, literal_pool);
-    match evaluated.status == VIEW_STATUS_OK {
+    let outcome: ByteSourceResult = match evaluated.status == VIEW_STATUS_OK {
         false -> evaluated,
         true -> {
             let _committed: u64 = commit_byte_source_chain_step(chain_places, next_chain_len, 0u64, evaluated.term, place_states, cached_terms);
             evaluated
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_byte_source_chain_step(
@@ -3746,8 +3843,9 @@ machine resolve_byte_source_chain_step(
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
     requires chain_len <= chain_places.length
-    terminates by steps_remaining {
-    match 0u8 {
+    terminates by steps_remaining
+{
+    let outcome: ByteSourceResult = match 0u8 {
         _ if steps_remaining == 0u64 -> ByteSourceResult { status: VIEW_STATUS_UNPROVED, term: empty_predicate_term() },
         _ if current_place >= places.length -> ByteSourceResult { status: VIEW_STATUS_FOREIGN, term: empty_predicate_term() },
         _ -> {
@@ -3802,7 +3900,8 @@ machine resolve_byte_source_chain_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::byte_source_with` (memoized across calls with `place_states` & `cached_terms`).
@@ -3816,7 +3915,8 @@ public machine resolve_byte_source_with(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length {
+    requires places.length <= chain_scratch.length
+{
     let step_budget: u64 = saturating_add_u64(places.length, 1u64);
     resolve_byte_source_chain_step(predicate_kind, start_place, places, literal_pool, place_states, cached_terms, chain_scratch, 0u64, step_budget)
 }
@@ -3832,7 +3932,8 @@ public machine resolve_byte_source(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length {
+    requires places.length <= chain_scratch.length
+{
     let place_count: u64 = places.length;
     let _cleared: u64 = zero_u64_array_step(place_states, place_count, 0u64);
     resolve_byte_source_with(predicate_kind, start_place, places, literal_pool, place_states, cached_terms, chain_scratch)
@@ -3848,8 +3949,9 @@ public machine resolve_byte_source_from_contents(
     chain_scratch: @mutable [u64]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length {
-    match input.has_segments {
+    requires places.length <= chain_scratch.length
+{
+    let outcome: ByteSourceResult = match input.has_segments {
         true ->
             match input.reaching_predicate_outcome == REACHED_PRED_TRUE {
                 true -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
@@ -3884,7 +3986,8 @@ public machine resolve_byte_source_from_contents(
                 true -> ByteSourceResult { status: VIEW_STATUS_OK, term: boolean_predicate_term(true) },
                 false -> resolve_byte_source(input.predicate_kind, input.root_place, places, literal_pool, place_states, cached_terms, chain_scratch)
             }
-    }
+    };
+    outcome
 }
 
 data AliasTraceOutcome [copy] {
@@ -3899,8 +4002,9 @@ machine trace_saved_predicate_alias_step(
     used_reborrow_origin: bool8,
     hops_remaining: u64
 ) -> AliasTraceOutcome
-    terminates by hops_remaining {
-    match current_hop_index < alias_hops.length {
+    terminates by hops_remaining
+{
+    let outcome: AliasTraceOutcome = match current_hop_index < alias_hops.length {
         false -> AliasTraceOutcome {
                 matched_target: false,
                 used_reborrow_origin: used_reborrow_origin
@@ -3925,7 +4029,8 @@ machine trace_saved_predicate_alias_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SavedCandidateDecision [copy] {
@@ -3939,7 +4044,7 @@ machine classify_saved_predicate_candidate(
     candidate: SavedPredicateCandidate,
     alias_hops: @[AliasHopNode]
 ) -> SavedCandidateDecision {
-    match candidate.predicate_kind == predicate_kind && candidate.operand_argument_valid {
+    let outcome: SavedCandidateDecision = match candidate.predicate_kind == predicate_kind && candidate.operand_argument_valid {
         false -> SavedCandidateDecision { action: 0u64, status: VIEW_STATUS_OK },
         true -> {
             let trace: AliasTraceOutcome = trace_saved_predicate_alias_step(
@@ -3966,7 +4071,8 @@ machine classify_saved_predicate_candidate(
                 _ -> SavedCandidateDecision { action: 2u64, status: VIEW_STATUS_OK }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_saved_predicate_scan(
@@ -3975,7 +4081,7 @@ machine finalize_saved_predicate_scan(
     saved_operation_id: u64,
     retired: bool8
 ) -> SavedBytePredicateResult {
-    match has_saved {
+    let outcome: SavedBytePredicateResult = match has_saved {
         true ->
             SavedBytePredicateResult {
                 status: VIEW_STATUS_OK,
@@ -3993,7 +4099,8 @@ machine finalize_saved_predicate_scan(
                 saved_value_id: 0u64,
                 winning_operation_id: 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine scan_saved_predicate_candidates_step(
@@ -4009,8 +4116,9 @@ machine scan_saved_predicate_candidates_step(
     retired: bool8
 ) -> SavedBytePredicateResult
     requires step_index <= candidates.length
-    terminates by candidates.length - step_index {
-    match step_index < candidates.length {
+    terminates by candidates.length - step_index
+{
+    let outcome: SavedBytePredicateResult = match step_index < candidates.length {
         false -> finalize_saved_predicate_scan(has_saved, saved_value_id, saved_operation_id, retired),
         true -> {
             let candidate: SavedPredicateCandidate = candidates[step_index];
@@ -4065,7 +4173,8 @@ machine scan_saved_predicate_candidates_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::saved_byte_predicate`.
@@ -4091,9 +4200,10 @@ public machine resolve_byte_source_at(
     alias_hops: @[AliasHopNode]
 ) -> ByteSourceResult
     requires places.length <= place_states.length && places.length <= cached_terms.length
-    requires places.length <= chain_scratch.length {
+    requires places.length <= chain_scratch.length
+{
     let from_contents: ByteSourceResult = resolve_byte_source_from_contents(contents_input, places, literal_pool, place_states, cached_terms, chain_scratch);
-    match from_contents.status == VIEW_STATUS_UNPROVED {
+    let outcome: ByteSourceResult = match from_contents.status == VIEW_STATUS_UNPROVED {
         false -> from_contents,
         true -> {
             let saved: SavedBytePredicateResult = resolve_saved_byte_predicate(contents_input.predicate_kind, target_lineage_id, candidates, alias_hops);
@@ -4116,7 +4226,8 @@ public machine resolve_byte_source_at(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_subslice_premise(
@@ -4127,8 +4238,9 @@ machine append_subslice_premise(
     destination_place: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length {
-    match emitted_count < out_premises.length {
+    ensures result.emitted_count <= out_premises.length
+{
+    let outcome: SubslicePredicatePremisesResult = match emitted_count < out_premises.length {
         false -> SubslicePredicatePremisesResult {
                 status: VIEW_STATUS_BUFFER_TOO_SMALL,
                 emitted_count: emitted_count
@@ -4141,7 +4253,8 @@ machine append_subslice_premise(
             };
             SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: emitted_count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_append_utf8_premise(
@@ -4152,11 +4265,13 @@ machine maybe_append_utf8_premise(
     destination_place: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length {
-    match byte_predicate_implies(predicate_kind, BYTE_PRED_VALID_UTF8) {
+    ensures result.emitted_count <= out_premises.length
+{
+    let outcome: SubslicePredicatePremisesResult = match byte_predicate_implies(predicate_kind, BYTE_PRED_VALID_UTF8) {
         true -> append_subslice_premise(out_premises, emitted_count, source_term, BYTE_PRED_VALID_UTF8, destination_place),
         false -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: emitted_count }
-    }
+    };
+    outcome
 }
 
 machine emit_inherited_premises_for_predicate(
@@ -4169,8 +4284,9 @@ machine emit_inherited_premises_for_predicate(
     emitted_count: u64
 ) -> SubslicePredicatePremisesResult
     requires emitted_count <= out_premises.length
-    ensures result.emitted_count <= out_premises.length {
-    match !subslice_is_whole && !byte_predicate_is_subslice_preserving(predicate_kind) {
+    ensures result.emitted_count <= out_premises.length
+{
+    let outcome: SubslicePredicatePremisesResult = match !subslice_is_whole && !byte_predicate_is_subslice_preserving(predicate_kind) {
         true -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: emitted_count },
         false ->
             match source_status == VIEW_STATUS_OK {
@@ -4199,14 +4315,16 @@ machine emit_inherited_premises_for_predicate(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_all_subslice_predicate_premises(
     input: SubslicePredicatePremisesInput,
     out_premises: @mutable [SubslicePredicatePremise]
 ) -> SubslicePredicatePremisesResult
-    ensures result.emitted_count <= out_premises.length {
+    ensures result.emitted_count <= out_premises.length
+{
     let step_utf8: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
         BYTE_PRED_VALID_UTF8,
         input.subslice_is_whole,
@@ -4216,7 +4334,7 @@ machine emit_all_subslice_predicate_premises(
         out_premises,
         0u64
     );
-    match step_utf8.status == VIEW_STATUS_OK {
+    let outcome: SubslicePredicatePremisesResult = match step_utf8.status == VIEW_STATUS_OK {
         false -> step_utf8,
         true -> {
             let step_no_nul: SubslicePredicatePremisesResult = emit_inherited_premises_for_predicate(
@@ -4256,7 +4374,8 @@ machine emit_all_subslice_predicate_premises(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::subslice_predicate_premises`.
@@ -4264,8 +4383,9 @@ public machine collect_subslice_predicate_premises(
     input: SubslicePredicatePremisesInput,
     out_premises: @mutable [SubslicePredicatePremise]
 ) -> SubslicePredicatePremisesResult
-    ensures result.emitted_count <= out_premises.length {
-    match 0u8 {
+    ensures result.emitted_count <= out_premises.length
+{
+    transition 0u8 {
         _ if input.op_kind != BYTE_OP_BYTE_SEQUENCE_SUBSLICE -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
         _ if !input.has_structural_result -> SubslicePredicatePremisesResult { status: VIEW_STATUS_FOREIGN, emitted_count: 0u64 },
         _ if !input.result_is_shared_readable_byte_view -> SubslicePredicatePremisesResult { status: VIEW_STATUS_OK, emitted_count: 0u64 },
@@ -4283,8 +4403,9 @@ machine find_unique_literal_def_step(
     found_length: u64
 ) -> LiteralBytesRangeResult
     requires step_index <= literal_defs.length
-    terminates by literal_defs.length - step_index {
-    match step_index < literal_defs.length {
+    terminates by literal_defs.length - step_index
+{
+    let outcome: LiteralBytesRangeResult = match step_index < literal_defs.length {
         false ->
             match match_count == 1u64 {
                 true -> LiteralBytesRangeResult {
@@ -4305,7 +4426,8 @@ machine find_unique_literal_def_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::literal_bytes`.
@@ -4315,7 +4437,7 @@ public machine resolve_literal_bytes_slice(
     root_kind: u64,
     literal_defs: @[LiteralDefinitionEntry]
 ) -> LiteralBytesRangeResult {
-    match root_kind == ROOT_KIND_BYTE_LITERAL {
+    transition root_kind == ROOT_KIND_BYTE_LITERAL {
         false -> LiteralBytesRangeResult { found: false, byte_offset: 0u64, byte_length: 0u64 },
         true -> find_unique_literal_def_step(place_id, literal_defs, 0u64, 0u64, 0u64, 0u64)
     }
@@ -4330,7 +4452,8 @@ data LiteralDfsStepAction [copy] {
 
 machine literal_byte_dfs_fail(
 ) -> LiteralDfsStepAction
-    ensures result.next_depth == 0u64 {
+    ensures result.next_depth == 0u64
+{
     LiteralDfsStepAction {
         continue_dfs: false,
         next_depth: 0u64,
@@ -4352,10 +4475,11 @@ machine literal_byte_dfs_step_literal(
     agreed_byte: u8
 ) -> LiteralDfsStepAction
     requires current_place < node_state.length && top_index < places_len
-    ensures result.next_depth <= places_len {
+    ensures result.next_depth <= places_len
+{
     let range: LiteralBytesRangeResult = resolve_literal_bytes_slice(current_place, node.root_kind, literal_defs);
     let in_bounds: bool8 = range.found && byte_offset < range.byte_length && range.byte_offset <= literal_pool.length && range.byte_length <= literal_pool.length - range.byte_offset;
-    match in_bounds {
+    let outcome: LiteralDfsStepAction = match in_bounds {
         false -> literal_byte_dfs_fail(),
         true -> {
             let octet: u8 = literal_pool[range.byte_offset + byte_offset];
@@ -4372,7 +4496,8 @@ machine literal_byte_dfs_step_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine literal_byte_dfs_step_forward(
@@ -4388,10 +4513,11 @@ machine literal_byte_dfs_step_forward(
 ) -> LiteralDfsStepAction
     requires places_len <= node_state.length && places_len <= frame_place.length && places_len <= frame_cursor.length
     requires current_place < places_len && stack_depth > 0u64 && stack_depth <= places_len
-    ensures result.next_depth <= places_len {
+    ensures result.next_depth <= places_len
+{
     let top_index: u64 = stack_depth - 1u64;
     let cursor: u64 = frame_cursor[top_index];
-    match cursor != 0u64 {
+    let outcome: LiteralDfsStepAction = match cursor != 0u64 {
         true -> {
             node_state[current_place] = 2u64;
             LiteralDfsStepAction {
@@ -4435,7 +4561,8 @@ machine literal_byte_dfs_step_forward(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine literal_byte_dfs_step_block_param(
@@ -4452,9 +4579,10 @@ machine literal_byte_dfs_step_block_param(
 ) -> LiteralDfsStepAction
     requires places_len <= node_state.length && places_len <= frame_place.length && places_len <= frame_cursor.length
     requires current_place < places_len && stack_depth > 0u64 && stack_depth <= places_len
-    ensures result.next_depth <= places_len {
+    ensures result.next_depth <= places_len
+{
     let valid_arrivals: bool8 = node.arrival_count > 0u64 && node.arrival_offset <= arrival_edges.length && node.arrival_count <= arrival_edges.length - node.arrival_offset;
-    match valid_arrivals {
+    let outcome: LiteralDfsStepAction = match valid_arrivals {
         false -> literal_byte_dfs_fail(),
         true -> {
             let top_index: u64 = stack_depth - 1u64;
@@ -4506,7 +4634,8 @@ machine literal_byte_dfs_step_block_param(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Explicit DFS frame states for `resolve_literal_byte_at`:
@@ -4527,8 +4656,9 @@ machine literal_byte_dfs_step(
 ) -> LiteralByteResult
     requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length
     requires stack_depth <= places.length
-    terminates by steps_remaining {
-    match stack_depth == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: LiteralByteResult = match stack_depth == 0u64 {
         true -> LiteralByteResult { found: has_agreed, byte_value: agreed_byte },
         false ->
             match steps_remaining == 0u64 {
@@ -4603,7 +4733,8 @@ machine literal_byte_dfs_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `byte_predicates.rs::literal_byte_at` and `literal_byte_at_with`.
@@ -4620,8 +4751,9 @@ public machine resolve_literal_byte_at(
     frame_place: @mutable [u64],
     frame_cursor: @mutable [u64]
 ) -> LiteralByteResult
-    requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length {
-    match start_place < places.length {
+    requires places.length <= node_state.length && places.length <= frame_place.length && places.length <= frame_cursor.length
+{
+    let outcome: LiteralByteResult = match start_place < places.length {
         false -> LiteralByteResult { found: false, byte_value: 0u8 },
         true -> {
             let place_count: u64 = places.length;
@@ -4645,7 +4777,8 @@ public machine resolve_literal_byte_at(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -4704,7 +4837,7 @@ machine recast_field_step(
     packed: bool8,
     covered: u64
 ) -> RecastStep {
-    match field.is_fragmented_field {
+    let outcome: RecastStep = match field.is_fragmented_field {
         true -> {
             let width: u64 = field.fragmented_bit_width;
             match packed && width > 0u64 && field.fragmented_bit_offset == covered && covered <= MAX_U64 - width {
@@ -4728,7 +4861,8 @@ machine recast_field_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine recast_node_step(
@@ -4737,7 +4871,7 @@ machine recast_node_step(
     frame: RecastFrame,
     depth: u64
 ) -> RecastStep {
-    match frame.node_index < nodes.length {
+    let outcome: RecastStep = match frame.node_index < nodes.length {
         false -> RecastStep::Done { ok: false },
         true -> {
             let node: RecastStructuralNode = nodes[frame.node_index];
@@ -4781,7 +4915,8 @@ machine recast_node_step(
                 _ -> RecastStep::Done { ok: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_recast_stack(
@@ -4793,8 +4928,9 @@ machine verify_recast_stack(
     remaining: u64
 ) -> bool8
     requires depth < stack.length
-    terminates by (chunks, remaining) {
-    match remaining > 0u64 {
+    terminates by (chunks, remaining)
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false ->
             match chunks > 0u64 {
                 true -> verify_recast_stack(nodes, fields, stack, depth, chunks - 1u64, MAX_U64),
@@ -4831,7 +4967,8 @@ machine verify_recast_stack(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed readable byte-view recast check (`#23091`):
@@ -4846,7 +4983,7 @@ public machine check_readable_byte_recast_coverage(
     root_type_index: u64,
     requested_byte_length: u64
 ) -> ByteRecastCoverageResult {
-    match root_type_index < nodes.length && nodes[root_type_index].byte_size == requested_byte_length {
+    let outcome: ByteRecastCoverageResult = match root_type_index < nodes.length && nodes[root_type_index].byte_size == requested_byte_length {
         false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
         true -> {
             // The original bound is 64 edges plus the root. Each leaf accounts
@@ -4861,7 +4998,8 @@ public machine check_readable_byte_recast_coverage(
                 false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- #24272 Pointwise single-byte element write discharge for fixed byte arrays ---
@@ -4884,8 +5022,9 @@ public machine classify_pointwise_byte_element_write(
     has_sibling_ascii_requirement: bool8,
     has_overlapping_open_ascii_window: bool8
 ) -> u8
-    reaches none {
-    match predicate_kind {
+    reaches none
+{
+    let outcome: u8 = match predicate_kind {
         0u64 ->
             match byte_value <= 127u64 && has_sibling_ascii_requirement && !has_overlapping_open_ascii_window {
                 true -> BYTE_WRITE_PRESERVED,
@@ -4903,7 +5042,8 @@ public machine classify_pointwise_byte_element_write(
             },
         3u64 -> BYTE_WRITE_PRESERVED,
         _ -> BYTE_WRITE_REFUSED
-    }
+    };
+    outcome
 }
 
 // --- #24338 Inactive sum cases on reconvergence and fully vacated sums ---
@@ -4919,8 +5059,9 @@ public machine classify_sum_case_vacancy_equalization(
     has_active_case: bool8,
     vacancy_matches_active_case: bool8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         !has_active_case -> SUM_VACANCY_MISSING_ACTIVE_CASE,
         !vacancy_matches_active_case -> SUM_VACANCY_SKIP_INACTIVE,
         _ -> SUM_VACANCY_DISPOSE
@@ -4938,6 +5079,7 @@ public machine multi_case_sum_is_fully_vacated(
     all_declared_cases_have_payloads: bool8,
     remaining_residual_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !has_regions && max_residuals == 0u64 && !emit_cleanup && all_declared_cases_have_payloads && remaining_residual_count == 0u64
 }

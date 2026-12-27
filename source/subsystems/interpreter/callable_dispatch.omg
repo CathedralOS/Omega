@@ -20,7 +20,7 @@ machine scalar_payload(
     start: u64,
     end: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start > end || end > bytes.length -> false,
         _ -> {
             let payload: @[u8] = @bytes[..end];
@@ -36,7 +36,8 @@ machine scalar_payload(
                 1
             ) && reader.offset == end
         }
-    }
+    };
+    outcome
 
     machine empty_lists(
         reader: @mutable |wire|::WireReader,
@@ -44,17 +45,19 @@ machine scalar_payload(
         end: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> reader.offset <= end,
             false -> {
                 let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                transition {
+                match {
                     count.status != |codec|::CODEC_OK || count.value != 0 -> false,
                     _ -> empty_lists(reader, bytes, end, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -67,7 +70,8 @@ machine selected(
     found: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> found,
         rows[index].descriptor_id != value.lo -> selected(rows, value, index + 1, found),
@@ -86,11 +90,12 @@ data CallShape [copy] {
 machine supported_result(
     site: @|operations|::Operation
 ) -> bool8 {
-    transition site.place == 0 {
+    let outcome: bool8 = match site.place == 0 {
         true -> site.structural_type == 0,
         false ->
             site.scalar.identity == 0 && site.structural_type != 0 && site.qualification_start == 0 && site.claims.count == 0 && |tags|::decode_multiplicity_tag(site.multiplicity).status == |codec|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 // A machine declares a local output place before the structural type.
@@ -102,7 +107,7 @@ machine structural_result(
     end: u64,
     machine_result: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start >= end || end > semantic.length -> false,
         _ -> {
             let bytes: @[u8] = @semantic[..end];
@@ -116,7 +121,7 @@ machine structural_result(
             let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let whole: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
             let projected: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-            transition {
+            match {
                 tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_STRUCTURAL -> false,
                 !valid_place -> false,
                 ty.status != |codec|::CODEC_OK || ty.value != site.structural_type -> false,
@@ -129,7 +134,8 @@ machine structural_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accepts(
@@ -142,13 +148,14 @@ machine accepts(
     found: bool8
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> found,
         rows[index].contract_id != contract -> accepts(rows, contract, shape, semantic, site, index + 1, found),
         _ -> {
             let row: |callable|::CallableContractRow = rows[index];
-            transition {
+            match {
                 found || row.has_requirement || row.envelope.suspends || row.envelope.blocks -> false,
                 row.scalar_parameter_count != shape.scalars || row.structural_parameter_count != shape.structural || row.parameter_order_count != shape.scalars +| shape.structural ->
                     false,
@@ -160,7 +167,8 @@ machine accepts(
                 _ -> accepts(rows, contract, shape, semantic, site, index + 1, true)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve(
@@ -178,7 +186,7 @@ machine resolve(
     let cd_rows: @[|callable|::MachineDescriptorRow] = |st|::catalog_callable_descriptors(catalog_bufs);
     let cc_rows: @[|callable|::CallableContractRow] = |st|::catalog_callable_contracts(catalog_bufs);
     let m_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
-    transition {
+    let outcome: u64 = match {
         !supported_result(site) -> 0,
         value.tag != |vals|::VAL_CALLABLE || value.lo == 0 || contract == 0 || value.hi != contract -> 0,
         descriptors > cd_rows.length || contracts > cc_rows.length || machines > m_rows.length -> 0,
@@ -186,11 +194,11 @@ machine resolve(
         _ -> {
             let id: u64 = selected(@cd_rows[..descriptors], value, 0, 0);
             let target: |st|::IndexLookupResult = |st|::find_machine_index(@m_rows[..machines], id);
-            transition {
+            match {
                 id == 0 || !target.found || target.index >= machines || target.index >= m_rows.length -> 0,
                 _ -> {
                     let signature: |callable|::MachineContractSummary = m_rows[target.index].contract;
-                    transition {
+                    match {
                         signature.scalar_parameter_count != shape.scalars || signature.structural_parameter_count != shape.structural || signature.parameter_order_count != shape.scalars +| shape.structural ->
                             0,
                         signature.entry_claim_count != 0 || signature.content_entry_claim_count != 0 -> 0,
@@ -203,5 +211,6 @@ machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }

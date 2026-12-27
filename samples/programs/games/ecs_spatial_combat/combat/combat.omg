@@ -73,13 +73,13 @@ machine act(
     let goal: u64 = before.position[enemy];
     world.velocity[entity] = 0;
     world.backward[entity] = false;
-    transition {
+    match {
         before.health[entity] == 0 || before.health[enemy] == 0 -> {},
         before.ai_state[entity] == RECOVER -> ready(world, entity),
         !|space|::contact(cell, goal) && cell < 30 && goal < 30 -> pursue(world, before, entity, cell, goal, opening),
         before.ai_state[entity] == WINDUP -> attack(world, events, entity, enemy),
         _ -> prepare(world, entity)
-    }
+    };
 
     machine ready(
         world: @mutable World,

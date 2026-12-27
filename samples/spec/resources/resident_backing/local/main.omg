@@ -43,7 +43,7 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
         reaches none {
         let _host: @mutable BackingHost = host;
         let { base, length } = request;
-        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64> = match base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
                 let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
@@ -57,7 +57,8 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
                 }
             },
             false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,14 +102,14 @@ machine main()
         crashes? Trap
         crashes? Abort {
         mutable host: BackingHost = BackingHost {};
-        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
                 @mutable host,
                 BackingRequest { base: raw_address, length: CAPACITY }
             ) {
             |backing|::BackingOutcome::Acquired { mapping } -> {
                 let { base, length, region as r, ticket as _ } = move mapping;
                 let window: BackingWindow = BackingWindow { base: base, length: length, region: move r };
-                transition window.length == CAPACITY {
+                match window.length == CAPACITY {
                     true -> partition(move window, word_size),
                     false -> {
                         discard_window(move window);
@@ -120,7 +121,7 @@ machine main()
                 let { base, length, region as zeroed, ticket as _ } = move mapping;
                 let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
                 let window: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
-                transition window.length == CAPACITY {
+                match window.length == CAPACITY {
                     true -> partition(move window, word_size),
                     false -> {
                         discard_window(move window);
@@ -129,7 +130,7 @@ machine main()
                 }
             },
             |backing|::BackingOutcome::Failed { reason as _ } -> bad()
-        }
+        };
     }
 
     machine partition(
@@ -143,7 +144,7 @@ machine main()
         lemma_no_wrap_lt(base, 32u64, length);
         let second_base: address = ((base as u64) + 32u64) as address;
         let align: u64 = align_of::<Word>();
-        transition align > 0u64 && (base as u64) % align == 0u64 && (second_base as u64) % align == 0u64 {
+        match align > 0u64 && (base as u64) % align == 0u64 && (second_base as u64) % align == 0u64 {
             true -> {
                 let half: u64 = 32u64;
                 let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, half, second_base, half> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, half, second_base, half>(move r);
@@ -159,7 +160,7 @@ machine main()
                 let {} = raw_discard;
                 bad()
             }
-        }
+        };
     }
 
     machine done(
@@ -222,11 +223,12 @@ machine exercise(
         move slack
     );
     let restored_window: BackingWindow = BackingWindow { base: base, length: length, region: move restored };
-    transition before == 17u64 && value.value == 29u64 && value.prefix == 101u64 && value.suffix == 103u64 {
+    let outcome: BackingWindow = match before == 17u64 && value.value == 29u64 && value.prefix == 101u64 && value.suffix == 103u64 {
         true -> move restored_window,
         false -> {
             discard_window(move restored_window);
             crash Trap;
         }
-    }
+    };
+    outcome
 }

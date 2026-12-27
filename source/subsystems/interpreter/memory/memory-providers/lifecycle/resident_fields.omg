@@ -175,16 +175,18 @@ machine path_prefix_equal_slice_loop(
     requires prefix_len <= left.length
     requires prefix_len <= right.length
     requires segment_index <= prefix_len
-    terminates by prefix_len - segment_index {
-    transition (segment_index == prefix_len) {
+    terminates by prefix_len - segment_index
+{
+    let outcome: bool8 = match (segment_index == prefix_len) {
         true -> true,
         false -> {
-            transition (segments_equal(left[segment_index], right[segment_index])) {
+            match (segments_equal(left[segment_index], right[segment_index])) {
                 false -> false,
                 true -> path_prefix_equal_slice_loop(left, right, prefix_len, segment_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine structural_paths_equal(
@@ -194,7 +196,8 @@ public machine structural_paths_equal(
     right_length: u64
 ) -> bool8
     requires left_length <= left.length
-    requires right_length <= right.length {
+    requires right_length <= right.length
+{
     transition (left_length != right_length) {
         true -> false,
         false -> path_prefix_equal_slice_loop(left, right, left_length, 0u64)
@@ -210,7 +213,8 @@ public machine structural_paths_may_overlap(
     right_length: u64
 ) -> bool8
     requires left_length <= left.length
-    requires right_length <= right.length {
+    requires right_length <= right.length
+{
     let shared_len: u64 = match (left_length <= right_length) {
         true -> left_length,
         false -> right_length
@@ -229,17 +233,17 @@ public machine require_complete_resident(
     residents: @[|storage|::ResidentSlotMeta],
     vacancy_count: u64
 ) -> u8 {
-    transition (!binding.has_resident) {
+    let outcome: u8 = match (!binding.has_resident) {
         true -> RESIDENT_OK,
         false -> {
-            transition (binding.resident_slot < residents.length) {
+            match (binding.resident_slot < residents.length) {
                 false -> RESIDENT_ERR_MALFORMED,
                 true -> {
                     let slot: |storage|::ResidentSlotMeta = residents[binding.resident_slot];
-                    transition (!slot.live) {
+                    match (!slot.live) {
                         true -> RESIDENT_ERR_MALFORMED,
                         false -> {
-                            transition (vacancy_count == 0u64) {
+                            match (vacancy_count == 0u64) {
                                 true -> RESIDENT_OK,
                                 false -> RESIDENT_ERR_CONTENT_MISMATCH
                             }
@@ -248,7 +252,8 @@ public machine require_complete_resident(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FieldWindowRebaseResult [copy] {
@@ -271,10 +276,11 @@ machine rebase_field_window_loop(
     requires index <= entries.length
     requires count <= output.length
     ensures result.entry_count <= output.length
-    terminates by entries.length - index {
-    transition (index == entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: FieldWindowRebaseResult = match (index == entries.length) {
         true -> {
-            transition (count == 0u64) {
+            match (count == 0u64) {
                 true -> FieldWindowRebaseResult { status: RESIDENT_ERR_MALFORMED, align: 1u64, .. },
                 false -> FieldWindowRebaseResult {
                         status: RESIDENT_OK,
@@ -286,13 +292,13 @@ machine rebase_field_window_loop(
         },
         false -> {
             mutable entry: FieldWindowEntry = entries[index];
-            transition (entry.field_id == target) {
+            match (entry.field_id == target) {
                 false -> rebase_field_window_loop(entries, target, base, size, output, publish, index + 1u64, count),
                 true -> {
-                    transition (entry.offset_bytes < base) {
+                    match (entry.offset_bytes < base) {
                         true -> FieldWindowRebaseResult { status: RESIDENT_ERR_MALFORMED, align: 1u64, .. },
                         false -> {
-                            transition (count < output.length) {
+                            match (count < output.length) {
                                 false -> FieldWindowRebaseResult { status: RESIDENT_ERR_CAPACITY, align: 1u64, .. },
                                 true -> {
                                     match (publish) {
@@ -310,7 +316,8 @@ machine rebase_field_window_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirror field_access.rs::field_window. Preflight the same immutable layout
@@ -322,7 +329,8 @@ public machine rebase_field_window_entries(
     size: u64,
     output: @mutable [FieldWindowEntry]
 ) -> FieldWindowRebaseResult
-    ensures result.entry_count <= output.length {
+    ensures result.entry_count <= output.length
+{
     let checked: FieldWindowRebaseResult = rebase_field_window_loop(entries, target, base, size, output, false, 0u64, 0u64);
     transition (checked.status == RESIDENT_OK) {
         false -> checked,
@@ -341,31 +349,31 @@ machine validate_resident_window_geometry(
     let transfer_unit_bytes: u64 = (request.region_transfer_width_bits / 8u16) as u64;
     let size: u64 = request.value_layout_size;
     let start_in_region: u64 = request.selected_byte_offset;
-    transition (request.region_transfer_width_bits % 8u16 != 0u16 || transfer_unit_bytes == 0u64 || size == 0u64) {
+    let outcome: ResidentFieldWindowResult = match (request.region_transfer_width_bits % 8u16 != 0u16 || transfer_unit_bytes == 0u64 || size == 0u64) {
         true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
         false -> {
-            transition (start_in_region % transfer_unit_bytes != 0u64 || size % transfer_unit_bytes != 0u64) {
+            match (start_in_region % transfer_unit_bytes != 0u64 || size % transfer_unit_bytes != 0u64) {
                 true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                 false -> {
-                    transition (request.selected_byte_length != size || request.selected_is_scalar || request.field_type_byte_length != request.region_byte_length) {
+                    match (request.selected_byte_length != size || request.selected_is_scalar || request.field_type_byte_length != request.region_byte_length) {
                         true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                         false -> {
-                            transition (start_in_region <= U64_MAX_RESIDENT - size) {
+                            match (start_in_region <= U64_MAX_RESIDENT - size) {
                                 false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                 true -> {
                                     let region_end_rel: u64 = start_in_region + size;
-                                    transition (region_end_rel > request.region_byte_length) {
+                                    match (region_end_rel > request.region_byte_length) {
                                         true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                         false -> {
-                                            transition (request.region_byte_offset <= U64_MAX_RESIDENT - start_in_region) {
+                                            match (request.region_byte_offset <= U64_MAX_RESIDENT - start_in_region) {
                                                 false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                 true -> {
                                                     let offset: u64 = request.region_byte_offset + start_in_region;
-                                                    transition (offset <= U64_MAX_RESIDENT - size) {
+                                                    match (offset <= U64_MAX_RESIDENT - size) {
                                                         false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                         true -> {
                                                             let end: u64 = offset + size;
-                                                            transition (end > request.binding.length || end > request.supplied_byte_length) {
+                                                            match (end > request.binding.length || end > request.supplied_byte_length) {
                                                                 true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                                                 false -> validate_resident_window_auth(request, vacancies, spans, segments, path, offset, size)
                                                             }
@@ -382,7 +390,8 @@ machine validate_resident_window_geometry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_resident_window_auth(
@@ -396,22 +405,22 @@ machine validate_resident_window_auth(
 ) -> ResidentFieldWindowResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let valid_borrow: bool8 = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
-    transition (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
+    let outcome: ResidentFieldWindowResult = match (!valid_borrow || request.accessor_kind > ACCESSOR_SWAP) {
         true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
         false -> {
             let shared_mutation: bool8 = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
-            transition (shared_mutation || !request.region_projection_authorized || !request.stable_supply_authorized) {
+            match (shared_mutation || !request.region_projection_authorized || !request.stable_supply_authorized) {
                 true -> ResidentFieldWindowResult { status: RESIDENT_ERR_ACCESS_REF, change: default_change, .. },
                 false -> {
-                    transition (request.binding.offset <= U64_MAX_RESIDENT - offset) {
+                    match (request.binding.offset <= U64_MAX_RESIDENT - offset) {
                         false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                         true -> {
                             let absolute_start: u64 = request.binding.offset + offset;
-                            transition (absolute_start <= U64_MAX_RESIDENT - size) {
+                            match (absolute_start <= U64_MAX_RESIDENT - size) {
                                 false -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                                 true -> {
                                     let prepared: OccupancyPrepareResult = prepare_occupancy_change(vacancies, spans, segments, path, request.accessor_kind);
-                                    transition (prepared.status != RESIDENT_OK) {
+                                    match (prepared.status != RESIDENT_OK) {
                                         true -> ResidentFieldWindowResult { status: prepared.status, change: default_change, .. },
                                         false ->
                                             ResidentFieldWindowResult {
@@ -428,7 +437,8 @@ machine validate_resident_window_auth(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve the resident window and prepare any occupancy change against the same vacancy table.
@@ -443,19 +453,20 @@ public machine validate_resident_field_window(
 ) -> ResidentFieldWindowResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
     let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocations, residents, request.binding);
-    transition (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
+    let outcome: ResidentFieldWindowResult = match (!request.binding.has_resident || !live_check.live || !request.lifecycle_matches || !request.schema_matches) {
         true -> ResidentFieldWindowResult {
                 status: RESIDENT_ERR_CONTENT_MISMATCH,
                 change: default_change,
                 ..
             },
         false -> {
-            transition (request.region_observation != OBSERVATION_STABLE || !request.region_supplied || !request.image_field_matches) {
+            match (request.region_observation != OBSERVATION_STABLE || !request.region_supplied || !request.image_field_matches) {
                 true -> ResidentFieldWindowResult { status: RESIDENT_ERR_MALFORMED, change: default_change, .. },
                 false -> validate_resident_window_geometry(request, vacancies, spans, segments, path)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_scalar_field(
@@ -477,25 +488,27 @@ machine claim_field_fragments(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index == entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match (index == entries.length) {
         true -> true,
         false -> {
             let entry: |fw|::LayoutEntry = entries[index];
             let parsed: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, field.width_bits);
             let frag: |fw|::ScalarFragment = parsed.fragment;
-            transition (!parsed.ok || entry.field_key != field.field_key || !|fw|::validate_fragment(length, frag) || frag.width > U64_MAX_RESIDENT - frag.destination_lsb) {
+            match (!parsed.ok || entry.field_key != field.field_key || !|fw|::validate_fragment(length, frag) || frag.width > U64_MAX_RESIDENT - frag.destination_lsb) {
                 true -> false,
                 false -> {
                     let status: u8 = |mat|::claim_fragment_bits_loop(empty, masks, length, order, frag, frag.destination_lsb, frag.destination_lsb + frag.width);
-                    transition (status == |mat|::MAT_OK) {
+                    match (status == |mat|::MAT_OK) {
                         false -> false,
                         true -> claim_field_fragments(entries, field, length, order, empty, masks, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_scalar_access(
@@ -504,27 +517,27 @@ machine validate_scalar_access(
     request: ProviderScalarFieldRequest
 ) -> u8 {
     let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocs, residents, request.binding);
-    transition (!live_check.live) {
+    let outcome: u8 = match (!live_check.live) {
         true -> RESIDENT_ERR_CONTENT_MISMATCH,
         false -> {
             let valid_borrow: bool8 = request.source_access == |life|::ACCESS_SHARED_BORROW || request.source_access == |life|::ACCESS_MUTABLE_BORROW;
             let valid_tags: bool8 = request.accessor_kind <= ACCESSOR_SWAP && request.content_kind <= CONTENT_BORROWED && request.observation_model <= OBSERVATION_ATOMIC;
-            transition (!valid_borrow || !valid_tags) {
+            match (!valid_borrow || !valid_tags) {
                 true -> RESIDENT_ERR_MALFORMED,
                 false -> {
                     let shared_mutation: bool8 = request.accessor_kind != ACCESSOR_READ && request.source_access != |life|::ACCESS_MUTABLE_BORROW;
-                    transition (shared_mutation) {
+                    match (shared_mutation) {
                         true -> RESIDENT_ERR_ACCESS_REF,
                         false -> {
                             let is_ownership_transfer: bool8 = request.accessor_kind == ACCESSOR_TAKE || request.accessor_kind == ACCESSOR_SWAP;
                             let is_resident: bool8 = request.content_kind == CONTENT_RESIDENT;
-                            transition ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
+                            match ((is_resident || is_ownership_transfer) && request.observation_model != OBSERVATION_STABLE) {
                                 true -> RESIDENT_ERR_UNSUPPORTED,
                                 false -> {
-                                    transition (!is_resident && request.observation_model == OBSERVATION_STABLE && is_ownership_transfer) {
+                                    match (!is_resident && request.observation_model == OBSERVATION_STABLE && is_ownership_transfer) {
                                         true -> RESIDENT_ERR_CONTENT_MISMATCH,
                                         false -> {
-                                            transition (is_resident && (!request.binding.has_resident || !request.lifecycle_matches || !request.schema_matches)) {
+                                            match (is_resident && (!request.binding.has_resident || !request.lifecycle_matches || !request.schema_matches)) {
                                                 true -> RESIDENT_ERR_CONTENT_MISMATCH,
                                                 false -> validate_scalar_supply(request)
                                             }
@@ -537,7 +550,8 @@ machine validate_scalar_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine needs_scalar_read(
@@ -549,7 +563,7 @@ machine needs_scalar_read(
 machine validate_scalar_supply(
     request: ProviderScalarFieldRequest
 ) -> u8 {
-    transition (request.footprint_byte_offset <= U64_MAX_RESIDENT - request.footprint_length_bytes) {
+    let outcome: u8 = match (request.footprint_byte_offset <= U64_MAX_RESIDENT - request.footprint_length_bytes) {
         false -> RESIDENT_ERR_MALFORMED,
         true -> {
             let footprint_end: u64 = request.footprint_byte_offset + request.footprint_length_bytes;
@@ -561,12 +575,12 @@ machine validate_scalar_supply(
                     request.supply_kind == request.observation_model && request.supply_offset <= request.footprint_byte_offset && request.region_length <= U64_MAX_RESIDENT - request.supply_offset
                         && footprint_end <= request.supply_offset + request.region_length
             };
-            transition (!supplied || request.supply_key != request.field.field_key || request.footprint_length_bytes > U64_MAX_RESIDENT / 8u64
-                    || footprint_end > request.content_bytes || footprint_end > request.binding.length) {
+            match (!supplied || request.supply_key != request.field.field_key || request.footprint_length_bytes > U64_MAX_RESIDENT / 8u64 || footprint_end > request.content_bytes
+                    || footprint_end > request.binding.length) {
                 true -> RESIDENT_ERR_MALFORMED,
                 false -> {
                     let is_resident: bool8 = request.content_kind == CONTENT_RESIDENT;
-                    transition (is_resident && !request.image_field_matches) {
+                    match (is_resident && !request.image_field_matches) {
                         true -> RESIDENT_ERR_MALFORMED,
                         false -> {
                             let is_write_op: bool8 = request.accessor_kind == ACCESSOR_WRITE || request.accessor_kind == ACCESSOR_SWAP;
@@ -574,20 +588,20 @@ machine validate_scalar_supply(
                                 true -> request.has_write_value && request.write_value_valid,
                                 false -> !request.has_write_value
                             };
-                            transition (!args_ok) {
+                            match (!args_ok) {
                                 true -> RESIDENT_ERR_MALFORMED,
                                 false -> {
                                     let mutation_blocked: bool8 = request.accessor_kind != ACCESSOR_READ && is_resident && (request.has_root_qualifications
                                         || request.overlaps_projected_qualification || request.overlaps_resident_binding);
-                                    transition (mutation_blocked) {
+                                    match (mutation_blocked) {
                                         true -> RESIDENT_ERR_UNSUPPORTED,
                                         false -> {
                                             let needs_read: bool8 = needs_scalar_read(request);
                                             let external_rpw: bool8 = request.observation_model != OBSERVATION_STABLE && is_write_op && needs_read;
-                                            transition (external_rpw) {
+                                            match (external_rpw) {
                                                 true -> RESIDENT_ERR_UNSUPPORTED,
                                                 false -> {
-                                                    transition (request.observation_model == OBSERVATION_STABLE && !request.stable_supply_authorized) {
+                                                    match (request.observation_model == OBSERVATION_STABLE && !request.stable_supply_authorized) {
                                                         true -> RESIDENT_ERR_ACCESS_REF,
                                                         false -> {
                                                             RESIDENT_OK
@@ -604,7 +618,8 @@ machine validate_scalar_supply(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stage_scalar_field_io(
@@ -624,24 +639,24 @@ machine stage_scalar_field_io(
         true -> |fw|::BYTE_ORDER_LITTLE,
         false -> |fw|::BYTE_ORDER_BIG
     };
-    transition (length > window.length || length > masks.length || length == 0u64 || field.width_bits == 0u64 || field.width_bits > 64u64 || (is_write_op
-            && field.width_bits < 64u64 && (request.write_value_bits >> field.width_bits) != 0u64)) {
+    let outcome: ProviderScalarFieldResult = match (length > window.length || length > masks.length || length == 0u64 || field.width_bits == 0u64
+            || field.width_bits > 64u64 || (is_write_op && field.width_bits < 64u64 && (request.write_value_bits >> field.width_bits) != 0u64)) {
         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
         false -> {
             |mat|::zero_bytes_loop(window, length, 0u64);
             |mat|::zero_bytes_loop(masks, length, 0u64);
-            transition (!claim_field_fragments(entries, field, length, order, @window[..], masks, 0u64)) {
+            match (!claim_field_fragments(entries, field, length, order, @window[..], masks, 0u64)) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                 false -> {
                     let ready: bool8 = match (needs_scalar_read(request)) {
                         false -> true,
                         true -> |backing|::read_backing_bytes_into(header, @backing_bytes[..], start, length, window).ok
                     };
-                    transition (!ready) {
+                    match (!ready) {
                         true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                         false -> {
                             let decoded: |mat|::ScalarDecodeResult = |mat|::decode_scalar_field(entries, entries.length, length, field, order, @window[..]);
-                            transition (decoded.status != |mat|::MAT_OK) {
+                            match (decoded.status != |mat|::MAT_OK) {
                                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                 false -> {
                                     let staged: u8 = match (is_write_op) {
@@ -658,7 +673,7 @@ machine stage_scalar_field_io(
                                             ),
                                         false -> |mat|::MAT_OK
                                     };
-                                    transition (staged == |mat|::MAT_OK) {
+                                    match (staged == |mat|::MAT_OK) {
                                         false -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                         true ->
                                             ProviderScalarFieldResult {
@@ -678,7 +693,8 @@ machine stage_scalar_field_io(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Entries use offsets relative to the field footprint. Each scratch slice needs
@@ -700,10 +716,10 @@ public machine execute_provider_scalar_field(
 ) -> ProviderScalarFieldResult {
     let status: u8 = validate_scalar_access(allocs, residents, request);
     let length: u64 = request.footprint_length_bytes;
-    transition (status != RESIDENT_OK) {
+    let outcome: ProviderScalarFieldResult = match (status != RESIDENT_OK) {
         true -> fail_scalar_field(status, vacancies),
         false -> {
-            transition (request.binding.offset > U64_MAX_RESIDENT - request.footprint_byte_offset) {
+            match (request.binding.offset > U64_MAX_RESIDENT - request.footprint_byte_offset) {
                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                 false -> {
                     let start: u64 = request.binding.offset + request.footprint_byte_offset;
@@ -714,10 +730,10 @@ public machine execute_provider_scalar_field(
                                 change: OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 }
                             }
                     };
-                    transition (prep.status != RESIDENT_OK) {
+                    match (prep.status != RESIDENT_OK) {
                         true -> fail_scalar_field(prep.status, vacancies),
                         false -> {
-                            transition (header.retired || header.byte_length > backing_bytes.length || start > header.byte_length || length > header.byte_length - start
+                            match (header.retired || header.byte_length > backing_bytes.length || start > header.byte_length || length > header.byte_length - start
                                     || length > window.length) {
                                 true -> fail_scalar_field(RESIDENT_ERR_MALFORMED, vacancies),
                                 false -> {
@@ -733,7 +749,7 @@ public machine execute_provider_scalar_field(
                                         start,
                                         writes
                                     );
-                                    transition (staged.status == RESIDENT_OK) {
+                                    match (staged.status == RESIDENT_OK) {
                                         false -> staged,
                                         true -> {
                                             let change: FlatSpanMutationResult = commit_occupancy_change(
@@ -744,7 +760,7 @@ public machine execute_provider_scalar_field(
                                                 compact_scratch,
                                                 path
                                             );
-                                            transition (change.status == RESIDENT_OK) {
+                                            match (change.status == RESIDENT_OK) {
                                                 false -> fail_scalar_field(change.status, vacancies),
                                                 true -> {
                                                     match (writes) {
@@ -764,7 +780,8 @@ public machine execute_provider_scalar_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_stable_read_supply_loop(
@@ -776,19 +793,20 @@ machine check_stable_read_supply_loop(
 ) -> bool8
     requires region_count <= regions.length
     requires region_index <= region_count
-    terminates by region_count - region_index {
-    transition (covered == required_bytes) {
+    terminates by region_count - region_index
+{
+    let outcome: bool8 = match (covered == required_bytes) {
         true -> true,
         false -> {
-            transition (region_index == region_count) {
+            match (region_index == region_count) {
                 true -> false,
                 false -> {
                     let region: |prof|::ResourceRegion = regions[region_index];
                     let readable: bool8 = region.stable == |prof|::STABLE_READ || region.stable == |prof|::STABLE_READ_WRITE;
-                    transition (region.offset != covered || !readable) {
+                    match (region.offset != covered || !readable) {
                         true -> false,
                         false -> {
-                            transition (region.offset <= U64_MAX_RESIDENT - region.length) {
+                            match (region.offset <= U64_MAX_RESIDENT - region.length) {
                                 false -> false,
                                 true -> {
                                     let region_end: u64 = region.offset + region.length;
@@ -804,7 +822,8 @@ machine check_stable_read_supply_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_complete_stable_read_supply(
@@ -844,10 +863,11 @@ machine complete_extraction_transfer(
     extent_domain_count: u64,
     request: ResidentExtractionRequest
 ) -> ResidentExtractionResult
-    requires extent_domain_count <= extent_domains.length {
+    requires extent_domain_count <= extent_domains.length
+{
     let binding: |storage|::ProviderStorageBinding = request.binding;
     let slot: u64 = binding.resident_slot;
-    transition request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches {
+    let outcome: ResidentExtractionResult = match request.receipt_count != request.expected_receipt_count || !request.affine_frontier_matches {
         true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, binding),
         false -> {
             // A run can hold the resident qualification separately. In that
@@ -857,10 +877,10 @@ machine complete_extraction_transfer(
                 extent_domain_count,
                 request.resident_domain
             );
-            transition !room || request.required_bytes > extracted.length {
+            match !room || request.required_bytes > extracted.length {
                 true -> fail_extraction(RESIDENT_ERR_CAPACITY, extent_domain_count, binding),
                 false -> {
-                    transition slot < residents.length {
+                    match slot < residents.length {
                         false -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, binding),
                         true -> {
                             let read: |backing|::BackingSliceReadResult = |backing|::read_backing_bytes_into(
@@ -870,7 +890,7 @@ machine complete_extraction_transfer(
                                 request.required_bytes,
                                 extracted
                             );
-                            transition read.ok {
+                            match read.ok {
                                 false -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, binding),
                                 true -> {
                                     let without: u64 = |life|::domain_slice_remove(extent_domains, extent_domain_count, request.resident_domain);
@@ -892,7 +912,8 @@ machine complete_extraction_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `extraction.rs::extract_access_resident` over unbounded caller-owned allocation,
@@ -910,35 +931,36 @@ public machine execute_resident_extraction(
     regions: @[|prof|::ResourceRegion],
     request: ResidentExtractionRequest
 ) -> ResidentExtractionResult
-    requires extent_domain_count <= extent_domains.length {
+    requires extent_domain_count <= extent_domains.length
+{
     let owner_has_resident: bool8 = |life|::domain_slice_contains(owner_domains, owner_domains.length, request.resident_domain);
-    transition (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
+    let outcome: ResidentExtractionResult = match (request.owner_claim_count == 0u64 || !request.owner_claims_match_expected || !owner_has_resident) {
         true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
         false -> {
             let has_granted: bool8 = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.granted_domain);
             let has_vacant: bool8 = |life|::domain_slice_contains(@extent_domains[..], extent_domain_count, request.vacant_domain);
-            transition (!has_granted || has_vacant) {
+            match (!has_granted || has_vacant) {
                 true -> fail_extraction(RESIDENT_ERR_CLAIM_TRANSFER, extent_domain_count, request.binding),
                 false -> {
                     let live_check: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(allocations, @residents[..], request.binding);
-                    transition (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
+                    match (!request.binding.has_resident || !bindings_equal(request.binding, request.observed_binding) || !live_check.live) {
                         true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                         false -> {
                             let complete_status: u8 = require_complete_resident(request.binding, @residents[..], vacancy_count);
-                            transition (complete_status != RESIDENT_OK) {
+                            match (complete_status != RESIDENT_OK) {
                                 true -> fail_extraction(complete_status, extent_domain_count, request.binding),
                                 false -> {
-                                    transition (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
+                                    match (!request.schema_matches || !request.plan_matches || !request.geometry_matches) {
                                         true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                         false -> {
-                                            transition (!request.layout_size_matches || request.required_bytes > request.binding.length) {
+                                            match (!request.layout_size_matches || request.required_bytes > request.binding.length) {
                                                 true -> fail_extraction(RESIDENT_ERR_MALFORMED, extent_domain_count, request.binding),
                                                 false -> {
-                                                    transition (!request.profile_identity_matches) {
+                                                    match (!request.profile_identity_matches) {
                                                         true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                         false -> {
                                                             let supply_ok: bool8 = check_complete_stable_read_supply(regions, request.required_bytes);
-                                                            transition (!supply_ok) {
+                                                            match (!supply_ok) {
                                                                 true -> fail_extraction(RESIDENT_ERR_CONTENT_MISMATCH, extent_domain_count, request.binding),
                                                                 false ->
                                                                     complete_extraction_transfer(
@@ -964,7 +986,8 @@ public machine execute_resident_extraction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Vacancy paths share one segment pool. Removal can compact sparse storage.
@@ -1007,14 +1030,15 @@ machine copy_segments_loop(
     requires src_start <= source.length && byte_length <= source.length - src_start
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             destination[dst_start + index] = source[src_start + index];
             copy_segments_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `FlatSegmentSpans::push` (`owned_value.rs`).
@@ -1024,7 +1048,7 @@ public machine flat_spans_push(
     segments: @mutable [PathSegment],
     path: @[PathSegment]
 ) -> FlatSpanMutationResult {
-    transition state.span_count < spans.length && state.segment_count <= segments.length && path.length <= segments.length - state.segment_count {
+    let outcome: FlatSpanMutationResult = match state.span_count < spans.length && state.segment_count <= segments.length && path.length <= segments.length - state.segment_count {
         false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
         true -> {
             copy_segments_loop(path, 0u64, segments, state.segment_count, path.length, 0u64);
@@ -1037,7 +1061,8 @@ public machine flat_spans_push(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FlatSegmentSpans::push_joined` (`owned_value.rs`): appends
@@ -1053,11 +1078,11 @@ public machine flat_spans_push_joined(
     let seg_count: u64 = state.segment_count;
     let p_len: u64 = prefix.length;
     let s_len: u64 = suffix.length;
-    transition state.span_count < spans.length && seg_count <= segments.length && p_len <= segments.length - seg_count {
+    let outcome: FlatSpanMutationResult = match state.span_count < spans.length && seg_count <= segments.length && p_len <= segments.length - seg_count {
         false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
         true -> {
             let after_prefix: u64 = seg_count + p_len;
-            transition after_prefix <= segments.length && s_len <= segments.length - after_prefix && p_len <= U64_MAX_RESIDENT - s_len && s_len <= U64_MAX_RESIDENT - after_prefix {
+            match after_prefix <= segments.length && s_len <= segments.length - after_prefix && p_len <= U64_MAX_RESIDENT - s_len && s_len <= U64_MAX_RESIDENT - after_prefix {
                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_CAPACITY, state: state },
                 true -> {
                     let total_len: u64 = p_len + s_len;
@@ -1075,7 +1100,8 @@ public machine flat_spans_push_joined(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SurvivingSpansScan [copy] {
@@ -1094,15 +1120,15 @@ public machine flat_spans_swap_remove(
     compact_scratch: @mutable [PathSegment],
     index: u64
 ) -> FlatSpanMutationResult {
-    transition state.span_count <= spans.length && state.segment_count <= segments.length && index < state.span_count {
+    let outcome: FlatSpanMutationResult = match state.span_count <= spans.length && state.segment_count <= segments.length && index < state.span_count {
         false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
         true -> {
             let removed: SegmentSpan = spans[index];
-            transition removed.start <= state.segment_count && removed.len <= state.segment_count - removed.start {
+            match removed.start <= state.segment_count && removed.len <= state.segment_count - removed.start {
                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                 true -> {
                     let new_span_count: u64 = state.span_count - 1u64;
-                    transition new_span_count == 0u64 {
+                    match new_span_count == 0u64 {
                         true -> {
                             spans[index] = spans[new_span_count];
                             FlatSpanMutationResult {
@@ -1112,7 +1138,7 @@ public machine flat_spans_swap_remove(
                         },
                         false -> {
                             let is_tail: bool8 = removed.len == state.segment_count - removed.start;
-                            transition is_tail {
+                            match is_tail {
                                 true -> {
                                     spans[index] = spans[new_span_count];
                                     FlatSpanMutationResult {
@@ -1121,7 +1147,7 @@ public machine flat_spans_swap_remove(
                                     }
                                 },
                                 false -> {
-                                    transition state.segment_count > FLAT_SPANS_COMPACT_THRESHOLD {
+                                    match state.segment_count > FLAT_SPANS_COMPACT_THRESHOLD {
                                         false -> {
                                             spans[index] = spans[new_span_count];
                                             FlatSpanMutationResult {
@@ -1141,14 +1167,14 @@ public machine flat_spans_swap_remove(
                                                 0u64,
                                                 0u64
                                             );
-                                            transition scan.valid {
+                                            match scan.valid {
                                                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                                 true -> {
                                                     spans[index] = spans[new_span_count];
                                                     let live_segments: u64 = scan.live_segments;
                                                     let should_compact: bool8 = live_segments <= U64_MAX_RESIDENT / 2u64 && live_segments * 2u64 < state.segment_count
                                                         && live_segments <= compact_scratch.length && live_segments <= segments.length;
-                                                    transition should_compact {
+                                                    match should_compact {
                                                         false ->
                                                             FlatSpanMutationResult {
                                                                 status: RESIDENT_OK,
@@ -1167,7 +1193,7 @@ public machine flat_spans_swap_remove(
                                                                 0u64,
                                                                 0u64
                                                             );
-                                                            transition compacted_len == live_segments && compacted_len <= segments.length && compacted_len <= compact_scratch.length {
+                                                            match compacted_len == live_segments && compacted_len <= segments.length && compacted_len <= compact_scratch.length {
                                                                 false ->
                                                                     FlatSpanMutationResult {
                                                                         status: RESIDENT_ERR_MALFORMED,
@@ -1200,7 +1226,8 @@ public machine flat_spans_swap_remove(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_surviving_spans(
         sp: @[SegmentSpan],
@@ -1212,22 +1239,24 @@ public machine flat_spans_swap_remove(
     ) -> SurvivingSpansScan
         requires span_count <= sp.length
         requires index <= span_count
-        terminates by span_count - index {
-        transition index < span_count {
+        terminates by span_count - index
+    {
+        let outcome: SurvivingSpansScan = match index < span_count {
             false -> SurvivingSpansScan { valid: true, live_segments: accumulator },
             true -> {
-                transition index == removed_index {
+                match index == removed_index {
                     true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator),
                     false -> {
                         let span: SegmentSpan = sp[index];
-                        transition span.start <= segment_limit && span.len <= segment_limit - span.start && span.len <= U64_MAX_RESIDENT - accumulator {
+                        match span.start <= segment_limit && span.len <= segment_limit - span.start && span.len <= U64_MAX_RESIDENT - accumulator {
                             false -> SurvivingSpansScan { valid: false, live_segments: 0u64 },
                             true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator + span.len)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compact_into_scratch(
@@ -1243,12 +1272,13 @@ public machine flat_spans_swap_remove(
         requires seg_limit <= src_segs.length
         requires index <= count
         requires cursor <= dst_scratch.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> cursor,
             true -> {
                 let span: SegmentSpan = sp[index];
-                transition span.start <= seg_limit && span.start <= src_segs.length && span.len <= seg_limit - span.start && span.len <= src_segs.length - span.start
+                match span.start <= seg_limit && span.start <= src_segs.length && span.len <= seg_limit - span.start && span.len <= src_segs.length - span.start
                         && span.len <= dst_scratch.length - cursor {
                     false -> cursor,
                     true -> {
@@ -1258,7 +1288,8 @@ public machine flat_spans_swap_remove(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1272,16 +1303,16 @@ public machine prepare_occupancy_change(
     accessor_kind: u8
 ) -> OccupancyPrepareResult {
     let default_change: OccupancyChange = OccupancyChange { kind: OCCUPANCY_PRESERVE, refill_index: 0u64 };
-    transition state.span_count <= spans.length && state.segment_count <= segments.length && accessor_kind <= ACCESSOR_SWAP {
+    let outcome: OccupancyPrepareResult = match state.span_count <= spans.length && state.segment_count <= segments.length && accessor_kind <= ACCESSOR_SWAP {
         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
         true -> {
             let scan: OverlapScan = scan_csr_overlaps(spans, state.span_count, segments, state.segment_count, path, 0u64, 0u64, 0u64);
-            transition scan.overlap_count == U64_MAX_RESIDENT {
+            match scan.overlap_count == U64_MAX_RESIDENT {
                 true -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
                 false -> {
-                    transition scan.overlap_count == 0u64 {
+                    match scan.overlap_count == 0u64 {
                         true -> {
-                            transition accessor_kind == ACCESSOR_TAKE {
+                            match accessor_kind == ACCESSOR_TAKE {
                                 true -> OccupancyPrepareResult {
                                         status: RESIDENT_OK,
                                         change: OccupancyChange { kind: OCCUPANCY_TAKE, refill_index: 0u64 }
@@ -1290,7 +1321,7 @@ public machine prepare_occupancy_change(
                             }
                         },
                         false -> {
-                            transition scan.overlap_count == 1u64 && accessor_kind == ACCESSOR_WRITE && scan.first_index < state.span_count {
+                            match scan.overlap_count == 1u64 && accessor_kind == ACCESSOR_WRITE && scan.first_index < state.span_count {
                                 false -> OccupancyPrepareResult {
                                         status: RESIDENT_ERR_CONTENT_MISMATCH,
                                         change: default_change
@@ -1299,12 +1330,12 @@ public machine prepare_occupancy_change(
                                     let hole: SegmentSpan = spans[scan.first_index];
                                     let h_start: u64 = hole.start;
                                     let h_len: u64 = hole.len;
-                                    transition h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
+                                    match h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
                                             && h_len <= segments.length - h_start {
                                         false -> OccupancyPrepareResult { status: RESIDENT_ERR_MALFORMED, change: default_change },
                                         true -> {
                                             let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
-                                            transition structural_paths_equal(hole_slice, h_len, path, path.length) {
+                                            match structural_paths_equal(hole_slice, h_len, path, path.length) {
                                                 true ->
                                                     OccupancyPrepareResult {
                                                         status: RESIDENT_OK,
@@ -1324,7 +1355,8 @@ public machine prepare_occupancy_change(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_csr_overlaps(
         sp: @[SegmentSpan],
@@ -1339,16 +1371,17 @@ public machine prepare_occupancy_change(
         requires count <= sp.length
         requires seg_limit <= segs.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: OverlapScan = match index < count {
             false -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
             true -> {
                 let span: SegmentSpan = sp[index];
-                transition span.start <= seg_limit && span.len <= seg_limit - span.start {
+                match span.start <= seg_limit && span.len <= seg_limit - span.start {
                     false -> OverlapScan { overlap_count: U64_MAX_RESIDENT, first_index: 0u64 },
                     true -> {
                         let cand: @[PathSegment] = @segs[span.start..span.start + span.len];
-                        transition structural_paths_may_overlap(cand, span.len, target, target.length) {
+                        match structural_paths_may_overlap(cand, span.len, target, target.length) {
                             false -> scan_csr_overlaps(sp, count, segs, seg_limit, target, index + 1u64, overlap_count, first_index),
                             true -> {
                                 let next_first: u64 = match overlap_count == 0u64 {
@@ -1365,7 +1398,8 @@ public machine prepare_occupancy_change(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1379,24 +1413,23 @@ public machine commit_occupancy_change(
     compact_scratch: @mutable [PathSegment],
     path: @[PathSegment]
 ) -> FlatSpanMutationResult {
-    transition change.kind == OCCUPANCY_PRESERVE {
+    let outcome: FlatSpanMutationResult = match change.kind == OCCUPANCY_PRESERVE {
         true -> FlatSpanMutationResult { status: RESIDENT_OK, state: state },
         false -> {
-            transition change.kind == OCCUPANCY_TAKE {
+            match change.kind == OCCUPANCY_TAKE {
                 true -> flat_spans_push(state, spans, segments, path),
                 false -> {
-                    transition change.kind == OCCUPANCY_REFILL && state.span_count <= spans.length && state.segment_count <= segments.length && change.refill_index < state.span_count {
+                    match change.kind == OCCUPANCY_REFILL && state.span_count <= spans.length && state.segment_count <= segments.length && change.refill_index < state.span_count {
                         false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                         true -> {
                             let hole: SegmentSpan = spans[change.refill_index];
                             let h_start: u64 = hole.start;
                             let h_len: u64 = hole.len;
-                            transition h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start
-                                    && h_len <= segments.length - h_start {
+                            match h_start <= state.segment_count && h_start <= segments.length && h_len <= state.segment_count - h_start && h_len <= segments.length - h_start {
                                 false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                 true -> {
                                     let hole_slice: @[PathSegment] = @segments[h_start..h_start + h_len];
-                                    transition structural_paths_equal(hole_slice, h_len, path, path.length) {
+                                    match structural_paths_equal(hole_slice, h_len, path, path.length) {
                                         false -> FlatSpanMutationResult { status: RESIDENT_ERR_MALFORMED, state: state },
                                         true -> flat_spans_swap_remove(state, spans, segments, compact_scratch, change.refill_index)
                                     }
@@ -1407,5 +1440,6 @@ public machine commit_occupancy_change(
                 }
             }
         }
-    }
+    };
+    outcome
 }

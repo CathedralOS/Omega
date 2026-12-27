@@ -12,14 +12,15 @@ machine copy_alpha_tape_bytes(
     index: u64
 )
     requires index <= source.length && source.length <= destination.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             destination[index] = source[index];
             copy_alpha_tape_bytes(destination, source, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 const ALPHA_LABELS_SMALL: u64 = 64u64;
@@ -49,7 +50,8 @@ machine append_alpha_small(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     mutable alpha_labels: [u64; ALPHA_LABELS_SMALL];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_SMALL];
     |link|::append(
@@ -94,7 +96,8 @@ machine append_alpha_medium(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     mutable alpha_labels: [u64; ALPHA_LABELS_MEDIUM];
     mutable alpha_functions: [u64; ALPHA_FUNCTIONS_MEDIUM];
     |link|::append(
@@ -140,8 +143,9 @@ machine append_alpha_large(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |link|::Outcome = match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> |link|::Outcome::BufferTooSmall { site: 0u64, required: |bound_ir|::MAX_BOUND_BLOCKS },
         |dyn|::CreateOutcome::Ok { buffer as raw_labels } ->
             match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
@@ -175,7 +179,8 @@ machine append_alpha_large(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine emit_alpha_batched_image(
@@ -203,7 +208,8 @@ public machine emit_alpha_batched_image(
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // A hosted batch may be resumed with a different output buffer.
     // Keep the unfinished tape in the caller's persistent text store.
     let prior: |link|::Progress = |link|::Progress {
@@ -264,7 +270,7 @@ public machine emit_alpha_batched_image(
                 alpha_patches
             )
     };
-    transition outcome {
+    let selected_outcome: |pipeline|::EmittedNativeImage = match outcome {
         |link|::Outcome::Pending { next, progress } -> {
             workspace.pending_functions = next;
             workspace.pending_total = total;
@@ -279,7 +285,7 @@ public machine emit_alpha_batched_image(
         |link|::Outcome::Ready { progress } -> {
             let length: u64 = progress.length;
             workspace.call_patch_count = progress.patches;
-            transition length > text_store.length || length > image_output.length {
+            match length > text_store.length || length > image_output.length {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, length, selected_profile),
                 false -> {
                     copy_alpha_tape_bytes(@mutable image_output[..length], @text_store[..length], 0);
@@ -302,5 +308,6 @@ public machine emit_alpha_batched_image(
         |link|::Outcome::BufferTooSmall { site,.. } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site, selected_profile),
         |link|::Outcome::Unsupported { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, selected_profile),
         |link|::Outcome::EncodingFailure { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, selected_profile)
-    }
+    };
+    selected_outcome
 }

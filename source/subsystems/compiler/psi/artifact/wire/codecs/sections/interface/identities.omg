@@ -25,7 +25,7 @@ public machine scan(
     let total_count: |records|::ReadU32Result = |records|::read_u32(@mutable position, encoded);
     let count: u64 = total_count.value as u64;
     let size: u64 = count * 2;
-    transition {
+    let outcome: Scan = match {
         total_count.status != |err|::CODEC_OK || count == 0 || count - 1 > |records|::reader_remaining(@position, encoded) / 5 -> Scan { ok: false, .. },
         slots.length == 0 || size < count || size > slots.length -> Scan { ok: false, exhausted: true, count: count, .. },
         _ -> {
@@ -35,7 +35,8 @@ public machine scan(
             |de|::dde_len(enc, 0);
             read_names(encoded, @mutable position, @mutable slots[0..size], enc, work, count, 1)
         }
-    }
+    };
+    outcome
 }
 
 machine read_names(
@@ -48,8 +49,9 @@ machine read_names(
     index: u64
 ) -> Scan
     requires index <= count && count <= slots.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: Scan = match index < count {
         false -> Scan {
                 ok: true,
                 exhausted: false,
@@ -59,7 +61,7 @@ machine read_names(
         true -> {
             let span: |records|::ReadSpanResult = |records|::read_string_span(position, encoded);
             let end: u64 = position.offset;
-            transition {
+            match {
                 span.status != |err|::CODEC_OK || span.start >= end || end > encoded.length -> Scan { ok: false, .. },
                 _ -> {
                     slots[index] = |prefix|::IdentitySlot { start: span.start, end: end };
@@ -74,7 +76,8 @@ machine read_names(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -83,13 +86,14 @@ public machine write(
     pool: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> |cb|::WriteResult {
-    transition {
+    let outcome: |cb|::WriteResult = match {
         names.length == 0 || names.length > 4294967295 || names[0].start != names[0].end -> |cb|::WriteResult { ok: false, next_pos: position },
         _ -> {
             let head: |cb|::WriteResult = |cb|::write_u32(out, position, names.length as u32);
             write_names(out, head, pool, names, 1)
         }
-    }
+    };
+    outcome
 
     machine write_names(
         out: @mutable [u8],
@@ -99,17 +103,18 @@ public machine write(
         index: u64
     ) -> |cb|::WriteResult
         requires index <= names.length
-        terminates by names.length - index {
-        transition !previous.ok || index == names.length {
+        terminates by names.length - index
+    {
+        let outcome: |cb|::WriteResult = match !previous.ok || index == names.length {
             true -> previous,
             false -> {
                 let name: |prefix|::IdentitySlot = names[index];
-                transition {
+                match {
                     name.start >= name.end || name.end > pool.length || name.end - name.start > |records|::MAX_CONTENT_IDENTITY_BYTES ->
                         |cb|::WriteResult { ok: false, next_pos: previous.next_pos },
                     _ -> {
                         let byte_length: |cb|::WriteResult = |cb|::write_u32(out, previous.next_pos, (name.end - name.start) as u32);
-                        transition byte_length.ok {
+                        match byte_length.ok {
                             false -> byte_length,
                             true -> {
                                 let part: |cb|::WriteResult = |cb|::write_bytes(out, byte_length.next_pos, @pool[name.start..name.end]);
@@ -119,6 +124,7 @@ public machine write(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

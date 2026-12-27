@@ -9,12 +9,14 @@ public machine bottom(
     divisor: |nat|::Nat,
     offset: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth {
-    transition depth {
+    terminates by depth
+{
+    let outcome: |nat|::Nat = match depth {
         |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
         |nat|::Nat::Succ { prev } ->
             (|nat|::mul(|nat|::add(offset, |nat|::add(|nat|::add(factor, factor), factor)), bottom(prev, factor, divisor, |nat|::add(offset, divisor))))
-    }
+    };
+    outcome
 }
 
 public machine tail(
@@ -23,15 +25,17 @@ public machine tail(
     divisor: |nat|::Nat,
     offset: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth {
-    transition depth {
+    terminates by depth
+{
+    let outcome: |nat|::Nat = match depth {
         |nat|::Nat::Zero -> |nat|::Nat::Zero,
         |nat|::Nat::Succ { prev } ->
             (|nat|::mul(
                 factor,
                 |nat|::add(bottom(prev, factor, divisor, |nat|::add(offset, divisor)), tail(prev, factor, divisor, |nat|::add(offset, divisor)))
             ))
-    }
+    };
+    outcome
 }
 
 public machine slack(
@@ -40,15 +44,17 @@ public machine slack(
     divisor: |nat|::Nat,
     offset: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth {
-    transition depth {
+    terminates by depth
+{
+    let outcome: |nat|::Nat = match depth {
         |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
         |nat|::Nat::Succ { prev } ->
             (|nat|::add(
                 |nat|::mul(offset, bottom(prev, factor, divisor, |nat|::add(offset, divisor))),
                 |nat|::mul(factor, slack(prev, factor, divisor, |nat|::add(offset, divisor)))
             ))
-    }
+    };
+    outcome
 }
 
 // bottom = twice the tail plus a nonnegative remainder.
@@ -59,11 +65,12 @@ public machine bound(
     offset: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, offset), |nat|::add(|nat|::add(tail(depth, factor, divisor, offset), tail(depth, factor, divisor, offset)), slack(depth, factor, divisor, offset))) {
-    transition depth {
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, offset), |nat|::add(|nat|::add(tail(depth, factor, divisor, offset), tail(depth, factor, divisor, offset)), slack(depth, factor, divisor, offset)))
+{
+    match depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> bound(prev, factor, divisor, |nat|::add(offset, divisor))
-    }
+    };
 
     machine base() {
     }
@@ -77,7 +84,8 @@ public machine predecessor(
     divisor: |nat|::Nat,
     spare: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by depth {
+    terminates by depth
+{
     transition depth {
         |nat|::Nat::Zero -> |nat|::Nat::Zero,
         |nat|::Nat::Succ { prev } -> advance(prev, factor, divisor, spare)
@@ -102,11 +110,12 @@ public machine positive_bottom(
     spare: |nat|::Nat
 )
     terminates by depth
-    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, |nat|::Nat::Succ { prev: spare }), |nat|::Nat::Succ { prev: predecessor(depth, factor, divisor, spare) }) {
-    transition depth {
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, |nat|::Nat::Succ { prev: spare }), |nat|::Nat::Succ { prev: predecessor(depth, factor, divisor, spare) })
+{
+    match depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> positive_bottom(prev, factor, divisor, |nat|::add(spare, divisor))
-    }
+    };
 
     machine base() {
     }
@@ -121,7 +130,8 @@ public machine combine(
     residual: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(upper, |nat|::add(lower, width)), |proof|::Identity::<|nat|::Nat>(product, |nat|::add(|nat|::add(rest, rest), residual))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest))), |nat|::mul(width, residual))) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest))), |nat|::mul(width, residual)))
+{
 }
 
 public let Split(divisor: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(divisor, |nat|::add(factor, gap));
@@ -188,5 +198,6 @@ public machine first_ratio(
     gap: |nat|::Nat
 )
     requires Split(divisor, factor, gap)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap)), |nat|::add(|nat|::add(factor, factor), factor)), |nat|::add(|nat|::add(divisor, divisor), |nat|::add(divisor, divisor))) {
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap)), |nat|::add(|nat|::add(factor, factor), factor)), |nat|::add(|nat|::add(divisor, divisor), |nat|::add(divisor, divisor)))
+{
 }

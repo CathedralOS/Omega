@@ -44,7 +44,7 @@ public data LevelExpressionNode [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -65,7 +65,7 @@ machine compute_step_budget(
     };
     let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
     let max_u64: u64 = 18446744073709551615u64;
-    match initial_depth <= max_u64 - worst_pushes {
+    transition initial_depth <= max_u64 - worst_pushes {
         true -> initial_depth + worst_pushes,
         false -> max_u64
     }
@@ -75,7 +75,7 @@ machine sat_inc_u64(
     value: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match value < max_u64 {
+    transition value < max_u64 {
         true -> value + 1u64,
         false -> max_u64
     }
@@ -101,14 +101,16 @@ public machine collect_local_arrow_binders(
         root_index: u64
     ) -> u64
         requires root_index <= roots.length
-        terminates by roots.length - root_index {
-        transition root_index >= roots.length || root_index >= work_stack.length {
+        terminates by roots.length - root_index
+    {
+        let outcome: u64 = match root_index >= roots.length || root_index >= work_stack.length {
             true -> root_index,
             false -> {
                 work_stack[root_index] = roots[root_index];
                 seed_roots(roots, work_stack, root_index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_work_stack(
@@ -119,17 +121,18 @@ public machine collect_local_arrow_binders(
         write_count: u64,
         remaining_steps: u64
     ) -> u64
-        terminates by remaining_steps {
-        transition stack_depth == 0u64 || remaining_steps == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> write_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let next_steps: u64 = remaining_steps - 1u64;
-                transition popped_depth >= work_stack.length {
+                match popped_depth >= work_stack.length {
                     true -> write_count,
                     false -> {
                         let handle: u32 = work_stack[popped_depth];
-                        transition (handle as u64) >= type_nodes.length {
+                        match (handle as u64) >= type_nodes.length {
                             true -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count, next_steps),
                             false -> {
                                 let node: MathematicalTypeNode = type_nodes[handle as u64];
@@ -164,7 +167,8 @@ public machine collect_local_arrow_binders(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -175,8 +179,9 @@ machine find_innermost_level_binder(
     remaining_count: u64
 ) -> u32
     requires remaining_count <= binders.length
-    terminates by remaining_count {
-    transition remaining_count == 0u64 {
+    terminates by remaining_count
+{
+    let outcome: u32 = match remaining_count == 0u64 {
         true -> MATH_ABSENT,
         false -> {
             let binder_index: u64 = remaining_count - 1u64;
@@ -186,7 +191,8 @@ machine find_innermost_level_binder(
                 false -> find_innermost_level_binder(binders, target_name_hash, binder_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve a sort-level expression tree (`max`, `succ`, and level binder names)
@@ -200,7 +206,7 @@ public machine bind_sort_level_expression(
 ) -> u32 {
     let node_count: u64 = nodes.length;
     let stack_capacity: u64 = work_stack.length;
-    transition (root_expression as u64) >= node_count || stack_capacity == 0u64 {
+    let outcome: u32 = match (root_expression as u64) >= node_count || stack_capacity == 0u64 {
         true -> 0u32,
         false -> {
             work_stack[0u64] = root_expression;
@@ -208,7 +214,8 @@ public machine bind_sort_level_expression(
             let resolved_count: u64 = drain_level_stack(binders, call_arguments, nodes, work_stack, 1u64, 0u64, step_budget);
             clamp_u64_to_u32(resolved_count)
         }
-    }
+    };
+    outcome
 
     machine push_call_arguments(
         call_arguments: @[u32],
@@ -217,14 +224,16 @@ public machine bind_sort_level_expression(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates by argument_remaining {
-        transition argument_remaining == 0u64 || argument_offset >= call_arguments.length || stack_depth >= work_stack.length {
+        terminates by argument_remaining
+    {
+        let outcome: u64 = match argument_remaining == 0u64 || argument_offset >= call_arguments.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = call_arguments[argument_offset];
                 push_call_arguments(call_arguments, argument_offset + 1u64, argument_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_level_stack(
@@ -236,17 +245,18 @@ public machine bind_sort_level_expression(
         resolved_count: u64,
         remaining_steps: u64
     ) -> u64
-        terminates by remaining_steps {
-        transition stack_depth == 0u64 || remaining_steps == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match stack_depth == 0u64 || remaining_steps == 0u64 {
             true -> resolved_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let next_steps: u64 = remaining_steps - 1u64;
-                transition popped_depth >= work_stack.length {
+                match popped_depth >= work_stack.length {
                     true -> resolved_count,
                     false -> {
                         let expression_index: u32 = work_stack[popped_depth];
-                        transition (expression_index as u64) >= nodes.length {
+                        match (expression_index as u64) >= nodes.length {
                             true -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count, next_steps),
                             false -> {
                                 let node: LevelExpressionNode = nodes[expression_index as u64];
@@ -309,7 +319,8 @@ public machine bind_sort_level_expression(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -328,14 +339,15 @@ public machine select_contract_type_scope_mode(
     signature_parameter_count: u32,
     owner_parameter_count: u32
 ) -> u32 {
-    match signature_parameter_count == 0u32 {
+    let outcome: u32 = match signature_parameter_count == 0u32 {
         true -> CONTRACT_SCOPE_BORROW_OWNER,
         false ->
             match owner_parameter_count == 0u32 {
                 true -> CONTRACT_SCOPE_BORROW_SIGNATURE,
                 false -> CONTRACT_SCOPE_MERGE_OWNED
             }
-    }
+    };
+    outcome
 }
 
 public data MathDefScopePlan [copy] {
@@ -382,8 +394,9 @@ machine find_last_math_field_step(
     remaining: u64
 ) -> MathFieldCutoff
     requires remaining <= field_has_math_type.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: MathFieldCutoff = match remaining == 0u64 {
         true -> MathFieldCutoff { has_any: false, last_index: 0u64 },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -392,7 +405,8 @@ machine find_last_math_field_step(
                 false -> find_last_math_field_step(field_has_math_type, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*

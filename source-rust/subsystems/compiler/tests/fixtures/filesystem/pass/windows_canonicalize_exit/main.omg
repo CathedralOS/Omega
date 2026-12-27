@@ -54,7 +54,7 @@ blocks? {
     machine spelled(main: @mutable Main) {
         // Native: '\\' (92, the \\?\ prefix). Hermetic: 'o' (111, the key
         // verbatim). Anything else = the resolve never wrote the buffer.
-        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? make_dir(main), _ -> bad(main, 73) }
+        match canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? make_dir(main), _ -> bad(main, 73) };
     }
     machine make_dir(main: @mutable Main) {
         main.unit_result = blocks? |filesystem|::Filesystem::create_dir("omega_wcanon_dir" as + |filesystem_host|::Path);
@@ -65,7 +65,7 @@ blocks? {
         transition main.unit_result { |filesystem|::UnitResult::Ok -> blocks? spelled_dir(main), _ -> bad(main, 77) }
     }
     machine spelled_dir(main: @mutable Main) {
-        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? missing(main), _ -> bad(main, 78) }
+        match canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? missing(main), _ -> bad(main, 78) };
     }
     machine missing(main: @mutable Main) {
         let outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("omega_wcanon_missing.txt" as + |filesystem_host|::Path, @mutable main.canon[..]);

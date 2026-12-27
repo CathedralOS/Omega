@@ -28,7 +28,7 @@ asm machine answer() -> u32 {
 }
 
 public machine main() crashes? Trap {
-    transition answer() == 42u32 { true -> done(), false -> bad() }
+    match answer() == 42u32 { true -> done(), false -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -766,7 +766,7 @@ registers w0 = seed
 }
 
 public machine main() terminates? crashes? Trap {
-    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    match countdown(2u32) == 0u32 { true -> ok(), false -> bad() };
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -804,7 +804,7 @@ registers eax = seed
 }
 
 public machine main() terminates? crashes? Trap {
-    transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
+    match countdown(2u32) == 0u32 { true -> ok(), false -> bad() };
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }

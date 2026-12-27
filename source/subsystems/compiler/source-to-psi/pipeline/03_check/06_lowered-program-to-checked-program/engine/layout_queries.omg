@@ -17,22 +17,23 @@ machine align_up_checked(
     offset: u64,
     alignment: u64
 ) -> |lowered_types|::LayoutQueryResult {
-    transition alignment == 0u64 {
+    let outcome: |lowered_types|::LayoutQueryResult = match alignment == 0u64 {
         true -> |lowered_types|::LayoutQueryResult { .. },
         false -> {
             let remainder: u64 = offset % alignment;
-            transition remainder == 0u64 {
+            match remainder == 0u64 {
                 true -> |lowered_types|::LayoutQueryResult { known: true, bytes: offset },
                 false -> {
                     let padding: u64 = alignment - remainder;
-                    transition offset <= 18446744073709551615u64 - padding {
+                    match offset <= 18446744073709551615u64 - padding {
                         true -> |lowered_types|::LayoutQueryResult { known: true, bytes: offset + padding },
                         false -> |lowered_types|::LayoutQueryResult { .. }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const LAYOUT_FRAME_ARRAY: u8 = 1u8;
@@ -53,11 +54,11 @@ machine resolve_window_length(
     allow_scalar: bool8
 ) -> SymbolicLength {
     let unchanged: SymbolicLength = SymbolicLength { value: value, is_length: is_length };
-    transition !is_length || value == |lpir|::VALUE_NONE {
+    let outcome: SymbolicLength = match !is_length || value == |lpir|::VALUE_NONE {
         true -> unchanged,
         false -> {
             let win_id: u64 = |branch_bounds|::unique_immutable_init(program, value) as u64;
-            transition {
+            match {
                 win_id == 0u64 || win_id > program.insts.length || |lpir|::insts_at(program, win_id - 1u64).op != |lpir|::OP_COLLECTION_WINDOW -> unchanged,
                 _ -> {
                     let win: |lpir|::LoweredInst = |lpir|::insts_at(program, win_id - 1u64);
@@ -70,7 +71,7 @@ machine resolve_window_length(
                         verdict,
                         (start as u64) - 1u64
                     ).maximum == 0i128);
-                    transition {
+                    match {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
                         end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
                         !allow_scalar || end == 0u64 || end > program.insts.length || end > 4294967295u64 || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
@@ -85,7 +86,7 @@ machine resolve_window_length(
                             // Range `@col[start..start + delta]` (or `delta + start`) where `end`
                             // is a proved exact u64 `OP_ADD` has exact u64 length `delta`.
                             let end_init: u64 = |branch_bounds|::unique_immutable_init(program, end as u32) as u64;
-                            transition {
+                            match {
                                 end_init == 0u64 || end_init > program.insts.length || (end_init - 1u64) >= |cverdict|::exact_arithmetic_proved_len(verdict) ->
                                     unchanged,
                                 !|cverdict|::exact_arithmetic_proved_at(verdict, end_init - 1u64) || |lpir|::insts_at(program, end_init - 1u64).op != |lpir|::OP_ADD || |lpir|::insts_at(program, end_init - 1u64).imm_u64 != 0u64 || |lpir|::insts_at(program, end_init - 1u64).type_id != |lowered_types|::TYPE_U64 ->
@@ -131,7 +132,8 @@ machine resolve_window_length(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data LayoutFrame [copy] {
@@ -167,19 +169,20 @@ machine composite_geometry(
         fuel: u64
     ) -> |lowered_types|::PrimitiveGeometry
         requires frames.length == 16u64 && depth <= 16u64
-        terminates by fuel {
-        transition fuel == 0u64 {
+        terminates by fuel
+    {
+        let outcome: |lowered_types|::PrimitiveGeometry = match fuel == 0u64 {
             true -> |lowered_types|::PrimitiveGeometry::Unknown,
             false -> {
                 let prim: |lowered_types|::PrimitiveGeometry = |lowered_types|::primitive_geometry(pool, ty, depth > 0u64);
-                transition prim {
+                match prim {
                     |lowered_types|::PrimitiveGeometry::Known { size, align } -> apply_result(program, pool, frames, depth, size, align, fuel - 1u64),
                     |lowered_types|::PrimitiveGeometry::Unknown -> {
-                        transition depth < 16u64 {
+                        match depth < 16u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 let kind: u8 = |lowered_types|::type_kind(pool, ty);
-                                transition {
+                                match {
                                     kind == |lowered_types|::TY_KIND_ARRAY -> {
                                         let elem_ty: u32 = |lowered_types|::type_data_a(pool, ty);
                                         let length: u64 = |lowered_types|::type_data_b(pool, ty) as u64;
@@ -189,7 +192,7 @@ machine composite_geometry(
                                     },
                                     kind == |lowered_types|::TY_KIND_DATA -> {
                                         let owner: u32 = |lowered_types|::type_data_a(pool, ty);
-                                        transition |lpir|::record_for(program, owner) {
+                                        match |lpir|::record_for(program, owner) {
                                             |lpir|::SourceRecord::Fields { first, count } -> {
                                                 let next_frame: LayoutFrame = LayoutFrame {
                                                     kind: LAYOUT_FRAME_RECORD,
@@ -204,7 +207,7 @@ machine composite_geometry(
                                             |lpir|::SourceRecord::Cases { first, count } -> {
                                                 let case_start: u64 = first as u64;
                                                 let case_count: u64 = count as u64;
-                                                transition case_count >= 2u64 && case_start <= program.cases.length && case_count <= program.cases.length - case_start {
+                                                match case_count >= 2u64 && case_start <= program.cases.length && case_count <= program.cases.length - case_start {
                                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                                     true -> {
                                                         let tag_size: u64 = match case_count <= 256u64 {
@@ -235,7 +238,8 @@ machine composite_geometry(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_frame(
@@ -246,27 +250,28 @@ machine composite_geometry(
         fuel: u64
     ) -> |lowered_types|::PrimitiveGeometry
         requires frames.length == 16u64 && frame_idx < 16u64
-        terminates by fuel {
-        transition fuel == 0u64 {
+        terminates by fuel
+    {
+        let outcome: |lowered_types|::PrimitiveGeometry = match fuel == 0u64 {
             true -> |lowered_types|::PrimitiveGeometry::Unknown,
             false -> {
                 let frame: LayoutFrame = frames[frame_idx];
-                transition {
+                match {
                     frame.kind == LAYOUT_FRAME_RECORD -> {
-                        transition frame.field_rem == 0u64 {
+                        match frame.field_rem == 0u64 {
                             true -> {
                                 let final_size: |lowered_types|::LayoutQueryResult = align_up_checked(frame.offset, frame.max_align);
-                                transition final_size.known {
+                                match final_size.known {
                                     true -> apply_result(program, pool, frames, frame_idx, final_size.bytes, frame.max_align, fuel - 1u64),
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown
                                 }
                             },
                             false -> {
-                                transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
+                                match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
                                         let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
-                                        transition entry.erased {
+                                        match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
                                                 frames[frame_idx].field_rem = frame.field_rem - 1u64;
@@ -280,13 +285,13 @@ machine composite_geometry(
                         }
                     },
                     frame.kind == LAYOUT_FRAME_SUM_ALIGN -> {
-                        transition frame.in_case && frame.field_rem > 0u64 {
+                        match frame.in_case && frame.field_rem > 0u64 {
                             true -> {
-                                transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
+                                match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
                                         let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
-                                        transition entry.erased {
+                                        match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
                                                 frames[frame_idx].field_rem = frame.field_rem - 1u64;
@@ -298,10 +303,10 @@ machine composite_geometry(
                                 }
                             },
                             false -> {
-                                transition frame.case_pos < frame.case_count {
+                                match frame.case_pos < frame.case_count {
                                     true -> {
                                         let case_idx: u64 = frame.case_start +| frame.case_pos;
-                                        transition case_idx < program.cases.length && case_idx < program.case_count {
+                                        match case_idx < program.cases.length && case_idx < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
                                                 let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
@@ -315,7 +320,7 @@ machine composite_geometry(
                                     },
                                     false -> {
                                         let payload_offset: |lowered_types|::LayoutQueryResult = align_up_checked(frame.tag_size, frame.max_align);
-                                        transition payload_offset.known {
+                                        match payload_offset.known {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
                                                 let next_frame: LayoutFrame = LayoutFrame {
@@ -339,13 +344,13 @@ machine composite_geometry(
                         }
                     },
                     frame.kind == LAYOUT_FRAME_SUM_END -> {
-                        transition frame.in_case && frame.field_rem > 0u64 {
+                        match frame.in_case && frame.field_rem > 0u64 {
                             true -> {
-                                transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
+                                match frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
                                         let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
-                                        transition entry.erased {
+                                        match entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
                                                 frames[frame_idx].field_rem = frame.field_rem - 1u64;
@@ -361,10 +366,10 @@ machine composite_geometry(
                                     true -> frame.offset,
                                     false -> frame.max_end
                                 };
-                                transition frame.case_pos < frame.case_count {
+                                match frame.case_pos < frame.case_count {
                                     true -> {
                                         let case_idx: u64 = frame.case_start +| frame.case_pos;
-                                        transition case_idx < program.cases.length && case_idx < program.case_count {
+                                        match case_idx < program.cases.length && case_idx < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
                                                 let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
@@ -384,7 +389,7 @@ machine composite_geometry(
                                             false -> frame.max_align
                                         };
                                         let total_size: |lowered_types|::LayoutQueryResult = align_up_checked(updated_max_end, total_align);
-                                        transition total_size.known {
+                                        match total_size.known {
                                             true -> apply_result(program, pool, frames, frame_idx, total_size.bytes, total_align, fuel - 1u64),
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown
                                         }
@@ -396,7 +401,8 @@ machine composite_geometry(
                     _ -> |lowered_types|::PrimitiveGeometry::Unknown
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_result(
@@ -409,18 +415,19 @@ machine composite_geometry(
         fuel: u64
     ) -> |lowered_types|::PrimitiveGeometry
         requires frames.length == 16u64 && depth <= 16u64
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: |lowered_types|::PrimitiveGeometry = match {
             res_align == 0u64 -> |lowered_types|::PrimitiveGeometry::Unknown,
             depth == 0u64 -> |lowered_types|::PrimitiveGeometry::Known { size: res_size, align: res_align },
             fuel == 0u64 -> |lowered_types|::PrimitiveGeometry::Unknown,
             _ -> {
                 let parent: u64 = depth - 1u64;
                 let frame: LayoutFrame = frames[parent];
-                transition {
+                match {
                     frame.kind == LAYOUT_FRAME_ARRAY -> {
                         let stride: |lowered_types|::LayoutQueryResult = align_up_checked(res_size, res_align);
-                        transition {
+                        match {
                             !stride.known -> |lowered_types|::PrimitiveGeometry::Unknown,
                             frame.length == 0u64 -> apply_result(program, pool, frames, parent, 0u64, res_align, fuel - 1u64),
                             stride.bytes <= 4294967295u64 && frame.length <= 4294967295u64 ->
@@ -431,7 +438,7 @@ machine composite_geometry(
                     frame.kind == LAYOUT_FRAME_RECORD -> {
                         let aligned: |lowered_types|::LayoutQueryResult = align_up_checked(frame.offset, res_align);
                         let remaining: u64 = frame.field_rem;
-                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining > 0u64 {
+                        match aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining > 0u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 frames[parent].offset = aligned.bytes + res_size;
@@ -446,7 +453,7 @@ machine composite_geometry(
                         }
                     },
                     frame.kind == LAYOUT_FRAME_SUM_ALIGN -> {
-                        transition frame.field_rem > 0u64 {
+                        match frame.field_rem > 0u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 frames[parent].max_align = match res_align > frame.max_align {
@@ -462,7 +469,7 @@ machine composite_geometry(
                     frame.kind == LAYOUT_FRAME_SUM_END -> {
                         let aligned: |lowered_types|::LayoutQueryResult = align_up_checked(frame.offset, res_align);
                         let remaining_count: u64 = frame.field_rem;
-                        transition aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining_count > 0u64 {
+                        match aligned.known && aligned.bytes <= 18446744073709551615u64 - res_size && remaining_count > 0u64 {
                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                             true -> {
                                 frames[parent].offset = aligned.bytes + res_size;
@@ -475,7 +482,8 @@ machine composite_geometry(
                     _ -> |lowered_types|::PrimitiveGeometry::Unknown
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -486,7 +494,7 @@ machine layout_query_interval(
     queried_ty: u32
 ) -> |cverdict|::Interval {
     let alignment: bool8 = operation == |lpir|::OP_ALIGN_OF;
-    match composite_geometry(program, pool, queried_ty) {
+    let outcome: |cverdict|::Interval = match composite_geometry(program, pool, queried_ty) {
         |lowered_types|::PrimitiveGeometry::Known { size, align } -> {
             let bytes: u64 = match alignment {
                 true -> align,
@@ -499,5 +507,6 @@ machine layout_query_interval(
                 true -> |cverdict|::unsigned_interval(1, 18446744073709551615u64),
                 false -> |cverdict|::unsigned_interval(0, 18446744073709551615u64)
             }
-    }
+    };
+    outcome
 }

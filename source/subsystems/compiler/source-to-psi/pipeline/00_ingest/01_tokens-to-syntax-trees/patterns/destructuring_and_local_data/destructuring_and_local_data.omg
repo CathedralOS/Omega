@@ -52,8 +52,9 @@ public machine names_pattern_head(
     kinds: @[u8],
     start: u64
 ) -> bool8
-    requires start <= kinds.length {
-    match |cm|::code_at(kinds, start) == PUNCT_PIPE {
+    requires start <= kinds.length
+{
+    let outcome: bool8 = match |cm|::code_at(kinds, start) == PUNCT_PIPE {
         false -> scan(kinds, start, true),
         true -> {
             let alias: u64 = |cm|::following(kinds, start);
@@ -64,7 +65,8 @@ public machine names_pattern_head(
                 separator
             ) == PUNCT_COLON_COLON && scan(kinds, |cm|::following(kinds, separator), true)
         }
-    }
+    };
+    outcome
 
     machine scan(
         kinds: @[u8],
@@ -72,12 +74,13 @@ public machine names_pattern_head(
         expect_member: bool8
     ) -> bool8
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index < kinds.length {
             false -> false,
             true -> {
                 let code: u8 = kinds[index];
-                transition {
+                match {
                     |cm|::compact_is_trivia(code) -> scan(kinds, index + 1u64, expect_member),
                     expect_member && |cm|::compact_is_identifier_for_parser(code) -> scan(kinds, index + 1u64, false),
                     expect_member -> false,
@@ -85,7 +88,8 @@ public machine names_pattern_head(
                     _ -> code == PUNCT_LEFT_BRACE || code == PUNCT_LESS
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -96,10 +100,12 @@ machine is_binding_mutability(
     index: u64
 ) -> bool8 {
     let next: u8 = |cm|::code_at(kinds, |cm|::following(kinds, index));
-    match |cm|::code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next) || next == PUNCT_AT) {
+    let outcome: bool8 = match |cm|::code_at(kinds, index) == |cm|::KIND_IDENTIFIER && (next == |cm|::KIND_IDENTIFIER || |cm|::compact_is_keyword(next)
+            || next == PUNCT_AT) {
         false -> false,
         true -> |keywords|::lexeme_equals(|text|::spelling(source, |cm|::stream_span(stream, index)), "mutable")
-    }
+    };
+    outcome
 }
 
 // Classify only the current input range. Whitespace and comments can occur
@@ -110,10 +116,11 @@ public machine classify_let_statement_head(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
     let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
     let first: u64 = |cm|::stream_next_semantic(stream, start, end);
-    match |cm|::code_at(kinds, first) == KW_LET {
+    let outcome: u8 = match |cm|::code_at(kinds, first) == KW_LET {
         false ->
             match is_binding_mutability(source, stream, kinds, first) {
                 true -> LET_FORM_ORDINARY_LOCAL,
@@ -140,7 +147,8 @@ public machine classify_let_statement_head(
                 _ -> LET_FORM_ORDINARY_LOCAL
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.

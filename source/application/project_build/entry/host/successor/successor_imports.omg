@@ -24,7 +24,7 @@ public machine select(
     let used: u64 = input.used;
     let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
-    transition {
+    let outcome: Selection = match {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Invalid,
         count > plan_deps.length || size > plan_text.length -> Selection::Invalid,
         input.capture_only || input.entry_length != 0 || index >= input.package_count || input.package_count > input.packages.length || used > input.paths.length ->
@@ -34,13 +34,13 @@ public machine select(
             let start: u64 = request.root.start;
             let path: u64 = request.path.start;
             let length: u64 = request.path.len;
-            transition {
+            match {
                 request.generation == 0 || request.ordinal >= |imports|::IMPORT_CAPACITY -> Selection::Invalid,
                 start >= path || path > used || request.root.len != path - start || length <= 4 || length > used - path -> Selection::Invalid,
                 _ -> {
                     let alias: @[u8] = @input.paths[start..path];
                     let member: @[u8] = @input.paths[path..path + length];
-                    transition {
+                    match {
                         !|declarations|::project_name_is_valid(alias) || |bytes|::bytes_equal(alias, "omega") -> Selection::Invalid,
                         !|declarations|::source_snapshot_relative_is_canonical(member, false) -> Selection::Invalid,
                         member.length <= 4 || !|bytes|::bytes_equal(@member[member.length - 4..], ".omg") -> Selection::Invalid,
@@ -49,7 +49,8 @@ public machine select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the alias is visible here. The locator and a child's own name
@@ -63,13 +64,14 @@ machine lookup(
     selected: Selection
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: Selection = match index == rows.length {
         true -> selected,
         false -> {
             let row: |planner|::ResolvedDependencyPlan = rows[index];
             let name: |views|::FieldSpan = |views|::FieldSpan { offset: row.alias.offset, length: row.alias.length };
-            transition {
+            match {
                 row.purpose != |declarations|::PURPOSE_PRODUCT -> Selection::Invalid,
                 row.source_kind != |planner|::DEP_SOURCE_PATH && row.source_kind != |planner|::DEP_SOURCE_BUNDLED -> Selection::Invalid,
                 name.length == 0 || name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Invalid,
@@ -78,5 +80,6 @@ machine lookup(
                 _ -> lookup(rows, pool, alias, request, index + 1, Selection::Direct { dependency: index, request: request })
             }
         }
-    }
+    };
+    outcome
 }

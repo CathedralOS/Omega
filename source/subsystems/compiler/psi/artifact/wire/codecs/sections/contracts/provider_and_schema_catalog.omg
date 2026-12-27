@@ -325,8 +325,9 @@ machine all_zero_bytes(
     byte_index: u64
 ) -> bool8
     requires byte_index <= slice.length
-    terminates by slice.length - byte_index {
-    transition byte_index < slice.length {
+    terminates by slice.length - byte_index
+{
+    let outcome: bool8 = match byte_index < slice.length {
         false -> true,
         true ->
             match slice.length >= 8u64 && byte_index <= slice.length - 8u64 {
@@ -341,7 +342,8 @@ machine all_zero_bytes(
                         true -> all_zero_bytes(slice, byte_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine same_bytes_equal_length(
@@ -351,8 +353,9 @@ machine same_bytes_equal_length(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true ->
             match left.length >= 8u64 && byte_index <= left.length - 8u64 {
@@ -367,7 +370,8 @@ machine same_bytes_equal_length(
                         true -> same_bytes_equal_length(left, right, byte_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_byte_slices(
@@ -377,8 +381,9 @@ machine compare_byte_slices(
 ) -> u8
     requires byte_index <= left.length
     requires byte_index <= right.length
-    terminates by left.length - byte_index {
-    transition {
+    terminates by left.length - byte_index
+{
+    let outcome: u8 = match {
         byte_index == left.length ->
             match byte_index == right.length {
                 true -> ORDER_EQUAL,
@@ -388,7 +393,8 @@ machine compare_byte_slices(
         left[byte_index] < right[byte_index] -> ORDER_LESS,
         left[byte_index] > right[byte_index] -> ORDER_GREATER,
         _ -> compare_byte_slices(left, right, byte_index + 1u64)
-    }
+    };
+    outcome
 }
 
 machine compare_u32_values(
@@ -409,8 +415,9 @@ machine copy_digest_32(
 )
     requires source.length == DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index {
-    transition byte_index < DIGEST_BYTES {
+    terminates by DIGEST_BYTES - byte_index
+{
+    match byte_index < DIGEST_BYTES {
         false -> {},
         true ->
             match byte_index == 0u64 {
@@ -426,7 +433,7 @@ machine copy_digest_32(
                     copy_digest_32(source, destination, byte_index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine read_digest_32_into(
@@ -434,7 +441,7 @@ machine read_digest_32_into(
     bytes: @[u8],
     destination: @mutable [u8; 32]
 ) -> u8 {
-    match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
+    let outcome: u8 = match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
         false -> |codec|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let start_offset: u64 = wire_reader.offset;
@@ -443,14 +450,15 @@ machine read_digest_32_into(
             wire_reader.offset = end_offset;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine read_digest_32_nonzero(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> ReadDigestResult {
-    match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
+    let outcome: ReadDigestResult = match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
         false -> ReadDigestResult { status: |codec|::CODEC_ERR_UNEXPECTED_END, nonzero: false },
         true -> {
             let start_offset: u64 = wire_reader.offset;
@@ -459,20 +467,22 @@ machine read_digest_32_nonzero(
             let is_nonzero: bool8 = !all_zero_bytes(@bytes[start_offset..end_offset], 0u64);
             ReadDigestResult { status: |codec|::CODEC_OK, nonzero: is_nonzero }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_digest_32(
     wire_reader: @mutable |wire|::WireReader,
     bytes: @[u8]
 ) -> u8 {
-    match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
+    let outcome: u8 = match wire_reader.offset <= bytes.length && DIGEST_BYTES <= bytes.length - wire_reader.offset {
         false -> |codec|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             wire_reader.offset = wire_reader.offset + DIGEST_BYTES;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `BoundaryPackage`, `ExternalPackage`, or `ProviderPackage`:
@@ -482,7 +492,7 @@ machine read_optional_package(
     bytes: @[u8]
 ) -> OptionalPackageResult {
     let present: |wire|::ReadBoolResult = |wire|::read_bool(wire_reader, bytes);
-    transition {
+    let outcome: OptionalPackageResult = match {
         present.status != |codec|::CODEC_OK -> OptionalPackageResult { status: present.status, present: false, digest_offset: 0u64 },
         !present.value -> OptionalPackageResult {
                 status: |codec|::CODEC_OK,
@@ -512,7 +522,8 @@ machine read_optional_package(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_optional_package(
@@ -543,11 +554,11 @@ machine read_custody(
     bytes: @[u8]
 ) -> CustodyResult {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-    transition {
+    let outcome: CustodyResult = match {
         tag.status != |codec|::CODEC_OK -> custody_error(tag.status),
         tag.value == CUSTODY_PACKAGE -> {
             let package_read: OptionalPackageResult = read_optional_package(wire_reader, bytes);
-            transition {
+            match {
                 package_read.status != |codec|::CODEC_OK -> custody_error(package_read.status),
                 !package_read.present -> custody_error(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
                 _ -> CustodyResult {
@@ -564,7 +575,8 @@ machine read_custody(
                 digest_offset: 0u64
             },
         _ -> custody_error(|codec|::CODEC_ERR_INVALID_TAG)
-    }
+    };
+    outcome
 }
 
 machine skip_u32_entries(
@@ -572,8 +584,9 @@ machine skip_u32_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
+    terminates by remaining_entries
+{
+    let outcome: u8 = match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let entry: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
@@ -582,7 +595,8 @@ machine skip_u32_entries(
                 true -> skip_u32_entries(wire_reader, bytes, remaining_entries - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_u32_list(
@@ -590,7 +604,7 @@ machine skip_u32_list(
     bytes: @[u8]
 ) -> ReadCountResult {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 4u64);
-    match count_read.status == |codec|::CODEC_OK {
+    let outcome: ReadCountResult = match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
             let status: u8 = skip_u32_entries(wire_reader, bytes, count_read.value);
@@ -599,7 +613,8 @@ machine skip_u32_list(
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_id_entries(
@@ -607,8 +622,9 @@ machine skip_id_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
+    terminates by remaining_entries
+{
+    let outcome: u8 = match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let identity: |wire|::ReadU64Result = |wire|::read_id(wire_reader, bytes);
@@ -617,7 +633,8 @@ machine skip_id_entries(
                 true -> skip_id_entries(wire_reader, bytes, remaining_entries - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_id_list(
@@ -625,7 +642,7 @@ machine skip_id_list(
     bytes: @[u8]
 ) -> ReadCountResult {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 8u64);
-    match count_read.status == |codec|::CODEC_OK {
+    let outcome: ReadCountResult = match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
             let status: u8 = skip_id_entries(wire_reader, bytes, count_read.value);
@@ -634,7 +651,8 @@ machine skip_id_list(
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_sealed_intrinsic(
@@ -642,14 +660,15 @@ machine skip_sealed_intrinsic(
     bytes: @[u8]
 ) -> u8 {
     let decoded: |schema_wire|::DecodeSealedIntrinsic = |schema_wire|::decode_sealed_intrinsic(bytes, wire_reader.offset);
-    transition {
+    let outcome: u8 = match {
         decoded.code == |schema_wire|::OK -> {
             wire_reader.offset = decoded.offset;
             |codec|::CODEC_OK
         },
         decoded.code == |schema_wire|::ERR_UNEXPECTED_END -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -664,7 +683,7 @@ public machine decode_service_schema_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -682,7 +701,8 @@ public machine decode_service_schema_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_service_schema_rows(
@@ -694,8 +714,9 @@ machine decode_service_schema_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_service_schema_row(wire_reader, bytes, @mutable output[row_index], identity_scratch);
@@ -704,7 +725,8 @@ machine decode_service_schema_rows(
                 true -> decode_service_schema_rows(wire_reader, bytes, output, identity_scratch, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_service_schema_row(
@@ -715,7 +737,7 @@ machine decode_service_schema_row(
 ) -> u8 {
     let start: u64 = wire_reader.offset;
     let read: |service_schema|::Decoded = |service_schema|::decode(bytes, start, identity_scratch);
-    transition read.status == |codec|::CODEC_OK {
+    let outcome: u8 = match read.status == |codec|::CODEC_OK {
         false -> read.status,
         true -> {
             wire_reader.offset = read.offset;
@@ -733,7 +755,8 @@ machine decode_service_schema_row(
             row.method_count = read.method_count as u64;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -747,7 +770,7 @@ public machine decode_program_entry_contract_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -765,7 +788,8 @@ public machine decode_program_entry_contract_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_program_entry_contract_rows(
@@ -776,8 +800,9 @@ machine decode_program_entry_contract_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_program_entry_contract_row(wire_reader, bytes, @mutable output[row_index]);
@@ -786,7 +811,8 @@ machine decode_program_entry_contract_rows(
                 true -> decode_program_entry_contract_rows(wire_reader, bytes, output, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_program_entry_contract_row(
@@ -808,7 +834,7 @@ machine decode_program_entry_contract_row(
         true -> |wire|::read_u32(wire_reader, bytes),
         false -> fail_u32(schema_declaration.status)
     };
-    match schema_application.status == |codec|::CODEC_OK {
+    let outcome: u8 = match schema_application.status == |codec|::CODEC_OK {
         false -> schema_application.status,
         true -> {
             let digest_status: u8 = read_digest_32_into(wire_reader, bytes, @mutable row.physical_source_digest);
@@ -825,7 +851,8 @@ machine decode_program_entry_contract_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -839,7 +866,7 @@ public machine decode_provider_selection_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -857,7 +884,8 @@ public machine decode_provider_selection_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_provider_selection_rows(
@@ -868,8 +896,9 @@ machine decode_provider_selection_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_provider_selection_row(wire_reader, bytes, @mutable output[row_index]);
@@ -878,7 +907,8 @@ machine decode_provider_selection_rows(
                 true -> decode_provider_selection_rows(wire_reader, bytes, output, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_provider_selection_row(
@@ -892,7 +922,7 @@ machine decode_provider_selection_row(
         true -> |wire|::read_u8(wire_reader, bytes),
         false -> fail_u8(target.status)
     };
-    transition {
+    let outcome: u8 = match {
         composition_mode.status != |codec|::CODEC_OK -> composition_mode.status,
         composition_mode.value != |schema_wire|::TAG_COMPOSITION_FUSED && composition_mode.value != |schema_wire|::TAG_COMPOSITION_INDEPENDENT ->
             |codec|::CODEC_ERR_INVALID_TAG,
@@ -955,7 +985,8 @@ machine decode_provider_selection_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -970,7 +1001,7 @@ public machine decode_provider_export_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -988,7 +1019,8 @@ public machine decode_provider_export_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_export_order_increases(
@@ -1006,8 +1038,9 @@ machine decode_provider_export_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_provider_export_row(wire_reader, bytes, @mutable output[row_index]);
@@ -1027,7 +1060,8 @@ machine decode_provider_export_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_provider_export_row(
@@ -1053,7 +1087,7 @@ machine decode_provider_export_row(
         true -> |wire|::read_bounded_count(wire_reader, bytes, 16u64),
         false -> fail_u64(provider_identity.status)
     };
-    match member_count.status == |codec|::CODEC_OK {
+    let outcome: u8 = match member_count.status == |codec|::CODEC_OK {
         false -> member_count.status,
         true -> {
             let members_start: u64 = wire_reader.offset;
@@ -1072,7 +1106,8 @@ machine decode_provider_export_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_export_members(
@@ -1082,8 +1117,9 @@ machine decode_export_members(
     has_previous: bool8,
     previous_boundary: u64
 ) -> u8
-    terminates by remaining_members {
-    match remaining_members == 0u64 {
+    terminates by remaining_members
+{
+    let outcome: u8 = match remaining_members == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let boundary: |wire|::ReadU64Result = |wire|::read_id(wire_reader, bytes);
@@ -1091,13 +1127,14 @@ machine decode_export_members(
                 true -> |wire|::read_id(wire_reader, bytes),
                 false -> fail_u64(boundary.status)
             };
-            transition {
+            match {
                 machine_id.status != |codec|::CODEC_OK -> machine_id.status,
                 has_previous && boundary.value <= previous_boundary -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> decode_export_members(wire_reader, bytes, remaining_members - 1u64, true, boundary.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1113,7 +1150,7 @@ public machine decode_opaque_representation_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1131,7 +1168,8 @@ public machine decode_opaque_representation_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_opaque_representation_rows(
@@ -1142,8 +1180,9 @@ machine decode_opaque_representation_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_opaque_representation_row(wire_reader, bytes, @mutable output[row_index]);
@@ -1163,7 +1202,8 @@ machine decode_opaque_representation_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_opaque_representation_row(
@@ -1217,17 +1257,17 @@ machine decode_opaque_representation_row(
         true -> |wire|::read_u8(wire_reader, bytes),
         false -> fail_u8(schema_version.status)
     };
-    transition {
+    let outcome: u8 = match {
         origin.status != |codec|::CODEC_OK -> origin.status,
         origin.value != OPAQUE_ORIGIN_NAMED_CONFORMANCE -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let lifecycle: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-            transition {
+            match {
                 lifecycle.status != |codec|::CODEC_OK -> lifecycle.status,
                 lifecycle.value != OPAQUE_LIFECYCLE_INERT -> |codec|::CODEC_ERR_INVALID_TAG,
                 _ -> {
                     let copy_disposition: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-                    transition {
+                    match {
                         copy_disposition.status != |codec|::CODEC_OK -> copy_disposition.status,
                         copy_disposition.value != OPAQUE_COPY_PLACEMENT_ONLY && copy_disposition.value != OPAQUE_COPY_CHECKED_SEMANTIC ->
                             |codec|::CODEC_ERR_INVALID_TAG,
@@ -1256,7 +1296,8 @@ machine decode_opaque_representation_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1272,7 +1313,7 @@ public machine decode_unoptimized_behavior_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1290,7 +1331,8 @@ public machine decode_unoptimized_behavior_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_unoptimized_behavior_rows(
@@ -1301,8 +1343,9 @@ machine decode_unoptimized_behavior_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_unoptimized_behavior_row(wire_reader, bytes, @mutable output[row_index]);
@@ -1322,7 +1365,8 @@ machine decode_unoptimized_behavior_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_unoptimized_behavior_row(
@@ -1336,7 +1380,7 @@ machine decode_unoptimized_behavior_row(
         true -> |wire|::read_bounded_count(wire_reader, bytes, 1u64),
         false -> fail_u64(machine_id.status)
     };
-    match operation_count.status == |codec|::CODEC_OK {
+    let outcome: u8 = match operation_count.status == |codec|::CODEC_OK {
         false -> operation_count.status,
         true -> {
             row.operations_start = wire_reader.offset;
@@ -1351,7 +1395,8 @@ machine decode_unoptimized_behavior_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_unoptimized_operations(
@@ -1359,8 +1404,9 @@ machine decode_unoptimized_operations(
     bytes: @[u8],
     remaining_operations: u64
 ) -> u8
-    terminates by remaining_operations {
-    match remaining_operations == 0u64 {
+    terminates by remaining_operations
+{
+    let outcome: u8 = match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_unoptimized_operation(wire_reader, bytes);
@@ -1369,7 +1415,8 @@ machine decode_unoptimized_operations(
                 true -> decode_unoptimized_operations(wire_reader, bytes, remaining_operations - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_unoptimized_operation(
@@ -1377,16 +1424,16 @@ machine decode_unoptimized_operation(
     bytes: @[u8]
 ) -> u8 {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == UNOPTIMIZED_OP_INVOCATION || tag.value == UNOPTIMIZED_OP_BOUNDARY_INVOCATION -> {
-            transition wire_reader.offset <= bytes.length && bytes.length - wire_reader.offset >= 25u64 {
+            match wire_reader.offset <= bytes.length && bytes.length - wire_reader.offset >= 25u64 {
                 true -> {
                     let slice: @[u8] = @bytes[wire_reader.offset..wire_reader.offset + 25u64];
                     let b_nz: u8 = slice[0] | slice[1] | slice[2] | slice[3] | slice[4] | slice[5] | slice[6] | slice[7];
                     let o_nz: u8 = slice[9] | slice[10] | slice[11] | slice[12] | slice[13] | slice[14] | slice[15] | slice[16];
                     let t_nz: u8 = slice[17] | slice[18] | slice[19] | slice[20] | slice[21] | slice[22] | slice[23] | slice[24];
-                    transition slice[8] == 0u8 && b_nz != 0u8 && o_nz != 0u8 && t_nz != 0u8 {
+                    match slice[8] == 0u8 && b_nz != 0u8 && o_nz != 0u8 && t_nz != 0u8 {
                         true -> {
                             wire_reader.offset = wire_reader.offset + 25u64;
                             |codec|::CODEC_OK
@@ -1414,7 +1461,7 @@ machine decode_unoptimized_operation(
                 true -> |wire|::read_u8(wire_reader, bytes),
                 false -> fail_u8(block_id.status)
             };
-            transition {
+            match {
                 cause.status != |codec|::CODEC_OK -> cause.status,
                 cause.value == UNOPTIMIZED_CRASH_TRAP || cause.value == UNOPTIMIZED_CRASH_ABORT -> |codec|::CODEC_OK,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -1428,7 +1475,8 @@ machine decode_unoptimized_operation(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine decode_unoptimized_invocation_full(
@@ -1444,10 +1492,11 @@ machine decode_unoptimized_invocation_full(
                 value: |invocations|::InvocationSiteWire { tag: 0u8, identity: 0u64, action_ordinal: 0u32 }
             }
     };
-    match site.status == |codec|::CODEC_OK {
+    let outcome: u8 = match site.status == |codec|::CODEC_OK {
         false -> site.status,
         true -> |wire|::read_id(wire_reader, bytes).status
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1463,7 +1512,7 @@ public machine decode_external_provider_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1481,7 +1530,8 @@ public machine decode_external_provider_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine external_provider_order_valid(
@@ -1505,13 +1555,13 @@ machine external_provider_order_valid(
             ),
         false -> identity_order
     };
-    transition {
+    let outcome: bool8 = match {
         package_order == ORDER_LESS -> true,
         package_order == ORDER_GREATER -> false,
         previous_row.start <= previous_row.end && previous_row.end <= bytes.length && current_row.start <= current_row.end && current_row.end <= bytes.length && compare_byte_slices(@bytes[previous_row.start..previous_row.end], @bytes[current_row.start..current_row.end], 0u64) == ORDER_EQUAL ->
             false,
         _ -> {
-            transition !previous_row.has_numeric_intrinsic && !current_row.has_numeric_intrinsic && !previous_row.has_sealed_intrinsic && !current_row.has_sealed_intrinsic
+            match !previous_row.has_numeric_intrinsic && !current_row.has_numeric_intrinsic && !previous_row.has_sealed_intrinsic && !current_row.has_sealed_intrinsic
                     && !previous_row.has_requirement_schema && !current_row.has_requirement_schema {
                 true -> {
                     let target_order: u8 = compare_optional_text_span(
@@ -1528,7 +1578,8 @@ machine external_provider_order_valid(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_optional_text_span(
@@ -1558,8 +1609,9 @@ machine decode_external_provider_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_external_provider_row(wire_reader, bytes, @mutable output[row_index]);
@@ -1579,7 +1631,8 @@ machine decode_external_provider_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_external_provider_row(
@@ -1673,7 +1726,7 @@ machine decode_external_provider_row(
         true -> decode_external_binding(wire_reader, bytes),
         false -> fail_u8(owner_status)
     };
-    match binding.status == |codec|::CODEC_OK {
+    let outcome: u8 = match binding.status == |codec|::CODEC_OK {
         false -> binding.status,
         true -> {
             row.end = wire_reader.offset;
@@ -1694,7 +1747,8 @@ machine decode_external_provider_row(
             row.binding_tag = binding.value;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine decode_external_provider_owner(
@@ -1706,10 +1760,11 @@ machine decode_external_provider_owner(
         true -> |wire|::read_u32(wire_reader, bytes),
         false -> fail_u32(declaration.status)
     };
-    match identity.status == |codec|::CODEC_OK {
+    let outcome: u8 = match identity.status == |codec|::CODEC_OK {
         false -> identity.status,
         true -> read_optional_package(wire_reader, bytes).status
-    }
+    };
+    outcome
 }
 
 machine decode_external_binding(
@@ -1717,7 +1772,7 @@ machine decode_external_binding(
     bytes: @[u8]
 ) -> |wire|::ReadU8Result {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
-    transition {
+    let outcome: |wire|::ReadU8Result = match {
         tag.status != |codec|::CODEC_OK -> fail_u8(tag.status),
         tag.value == |external_wire|::TAG_BINDING_COMPILER_INTRINSIC -> |wire|::ReadU8Result { status: |codec|::CODEC_OK, value: tag.value },
         tag.value == |external_wire|::TAG_BINDING_SYSCALL -> {
@@ -1725,31 +1780,35 @@ machine decode_external_binding(
             |wire|::ReadU8Result { status: number_read.status, value: tag.value }
         },
         _ -> fail_u8(|codec|::CODEC_ERR_INVALID_TAG)
-    }
+    };
+    outcome
 }
 
 // Mirrors `numerics::intrinsics::NumericType::from_canonical_encoding`.
 machine valid_numeric_type_encoding(
     encoded: @[u8]
 ) -> bool8
-    requires encoded.length == NUMERIC_TYPE_BYTES {
-    transition {
+    requires encoded.length == NUMERIC_TYPE_BYTES
+{
+    let outcome: bool8 = match {
         encoded[0] == 0u8 -> (encoded[1] == 0u8 || encoded[1] == 1u8) && !all_zero_bytes(@encoded[2..10], 0u64),
         encoded[0] == 1u8 || encoded[0] == 2u8 -> all_zero_bytes(@encoded[1..10], 0u64),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `numerics::intrinsics::NumericIntrinsic::from_canonical_encoding`.
 machine valid_numeric_intrinsic_encoding(
     encoded: @[u8]
 ) -> bool8
-    requires encoded.length == NUMERIC_INTRINSIC_BYTES {
+    requires encoded.length == NUMERIC_INTRINSIC_BYTES
+{
     let kind: u8 = encoded[0];
     let first_tag: u8 = encoded[1];
     let second_tag: u8 = encoded[2];
     let reserved: u8 = encoded[3];
-    transition {
+    let outcome: bool8 = match {
         reserved != 0u8 -> false,
         kind == 0u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_BUILTIN_TAG && second_tag <= MAX_FLOAT_FORMAT_TAG),
         kind == 1u8 -> (all_zero_bytes(@encoded[4..24], 0u64) && first_tag <= MAX_FLOAT_BINARY_TAG && second_tag <= MAX_FLOAT_FORMAT_TAG),
@@ -1766,7 +1825,8 @@ machine valid_numeric_intrinsic_encoding(
             second_tag == 0u8 && domain_valid && types_valid && distinct_types && touches_float && target_float_exact
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine decode_external_numeric_intrinsic(
@@ -1774,7 +1834,7 @@ machine decode_external_numeric_intrinsic(
     bytes: @[u8]
 ) -> |wire|::ReadBoolResult {
     let present: |wire|::ReadBoolResult = |wire|::read_bool(wire_reader, bytes);
-    transition {
+    let outcome: |wire|::ReadBoolResult = match {
         present.status != |codec|::CODEC_OK -> fail_bool(present.status),
         !present.value -> |wire|::ReadBoolResult { status: |codec|::CODEC_OK, value: false },
         !(wire_reader.offset <= bytes.length && NUMERIC_INTRINSIC_BYTES <= bytes.length - wire_reader.offset) -> fail_bool(|codec|::CODEC_ERR_UNEXPECTED_END),
@@ -1787,7 +1847,8 @@ machine decode_external_numeric_intrinsic(
                 false -> fail_bool(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi_callable_encoding::machine_declarations::decode` with unbounded
@@ -1834,7 +1895,7 @@ machine decode_checked_machine_declaration(
         true -> |wire|::read_u8(wire_reader, bytes),
         false -> fail_u8(may_block.status)
     };
-    transition {
+    let outcome: ReadMachineDeclarationResult = match {
         extensions.status != |codec|::CODEC_OK -> ReadMachineDeclarationResult {
                 status: extensions.status,
                 machine_identity: 0u32,
@@ -1851,7 +1912,7 @@ machine decode_checked_machine_declaration(
                 true -> decode_machine_specialization(wire_reader, bytes),
                 false -> ReadDigestResult { status: |codec|::CODEC_OK, nonzero: true }
             };
-            transition {
+            match {
                 specialization.status != |codec|::CODEC_OK ->
                     ReadMachineDeclarationResult {
                         status: specialization.status,
@@ -1863,7 +1924,7 @@ machine decode_checked_machine_declaration(
                         false -> |codec|::CODEC_OK,
                         true -> decode_machine_crypto_round(wire_reader, bytes)
                     };
-                    transition {
+                    match {
                         crypto_status != |codec|::CODEC_OK ->
                             ReadMachineDeclarationResult {
                                 status: crypto_status,
@@ -1886,7 +1947,8 @@ machine decode_checked_machine_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_machine_crypto_round(
@@ -1926,7 +1988,7 @@ machine decode_machine_specialization(
         true -> |wire|::read_bool(wire_reader, bytes),
         false -> fail_bool(commitment.status)
     };
-    transition {
+    let outcome: ReadDigestResult = match {
         has_capture.status != |codec|::CODEC_OK -> ReadDigestResult { status: has_capture.status, nonzero: false },
         !has_capture.value -> {
             let valid: bool8 = commitment.nonzero && template_entry.value != 0u32 && template_callable.value != 0u32 && template_semantic.value != 0u32;
@@ -1951,7 +2013,8 @@ machine decode_machine_specialization(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1967,7 +2030,7 @@ public machine decode_provider_candidate_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1985,23 +2048,25 @@ public machine decode_provider_candidate_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_candidate_order_valid(
     previous_row: ProviderCandidateRow,
     current_row: ProviderCandidateRow
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         previous_row.boundary > current_row.boundary -> false,
         _ -> {
-            transition previous_row.boundary == current_row.boundary && previous_row.provider_identity == current_row.provider_identity && previous_row.provider_declaration == current_row.provider_declaration
+            match previous_row.boundary == current_row.boundary && previous_row.provider_identity == current_row.provider_identity && previous_row.provider_declaration == current_row.provider_declaration
                     && previous_row.candidate_identity == current_row.candidate_identity && previous_row.candidate >= current_row.candidate {
                 true -> false,
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_provider_candidate_rows(
@@ -2012,8 +2077,9 @@ machine decode_provider_candidate_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_provider_candidate_row(wire_reader, bytes, @mutable output[row_index]);
@@ -2033,7 +2099,8 @@ machine decode_provider_candidate_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_provider_candidate_row(
@@ -2111,7 +2178,7 @@ machine decode_provider_candidate_row(
         true -> skip_id_list(wire_reader, bytes),
         false -> required_domains
     };
-    match realized_ceiling.status == |codec|::CODEC_OK {
+    let outcome: u8 = match realized_ceiling.status == |codec|::CODEC_OK {
         false -> realized_ceiling.status,
         true -> {
             row.end = wire_reader.offset;
@@ -2138,7 +2205,8 @@ machine decode_provider_candidate_row(
             row.realized_service_ceiling_count = realized_ceiling.count;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine decode_signature_parameter_list(
@@ -2146,7 +2214,7 @@ machine decode_signature_parameter_list(
     bytes: @[u8]
 ) -> ReadCountResult {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
-    match count_read.status == |codec|::CODEC_OK {
+    let outcome: ReadCountResult = match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
             let status: u8 = decode_signature_parameters(wire_reader, bytes, count_read.value);
@@ -2155,7 +2223,8 @@ machine decode_signature_parameter_list(
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_signature_parameters(
@@ -2163,17 +2232,19 @@ machine decode_signature_parameters(
     bytes: @[u8],
     remaining_parameters: u64
 ) -> u8
-    terminates by remaining_parameters {
-    match remaining_parameters == 0u64 {
+    terminates by remaining_parameters
+{
+    let outcome: u8 = match remaining_parameters == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let parameter: ProviderParameter = decode_provider_parameter(wire_reader, bytes);
-            transition parameter.status == |codec|::CODEC_OK {
+            match parameter.status == |codec|::CODEC_OK {
                 false -> parameter.status,
                 true -> decode_signature_parameters(wire_reader, bytes, remaining_parameters - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reuse the wire decoder when resolving type and domain references.
@@ -2232,7 +2303,7 @@ machine decode_qualification_path(
     bytes: @[u8]
 ) -> u8 {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
-    match count_read.status == |codec|::CODEC_OK {
+    transition count_read.status == |codec|::CODEC_OK {
         false -> count_read.status,
         true -> decode_qualification_path_segments(wire_reader, bytes, count_read.value)
     }
@@ -2243,8 +2314,9 @@ machine decode_qualification_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
-    match remaining_segments == 0u64 {
+    terminates by remaining_segments
+{
+    let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(wire_reader, bytes);
@@ -2259,7 +2331,8 @@ machine decode_qualification_path_segments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_path_qualification_list(
@@ -2267,7 +2340,7 @@ machine decode_path_qualification_list(
     bytes: @[u8]
 ) -> u8 {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
-    match count_read.status == |codec|::CODEC_OK {
+    transition count_read.status == |codec|::CODEC_OK {
         false -> count_read.status,
         true -> decode_path_qualifications(wire_reader, bytes, count_read.value)
     }
@@ -2278,8 +2351,9 @@ machine decode_path_qualifications(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items {
-    match remaining_items == 0u64 {
+    terminates by remaining_items
+{
+    let outcome: u8 = match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let path_status: u8 = decode_qualification_path(wire_reader, bytes);
@@ -2292,7 +2366,8 @@ machine decode_path_qualifications(
                 true -> decode_path_qualifications(wire_reader, bytes, remaining_items - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_parameter_refinement_list(
@@ -2300,7 +2375,7 @@ machine decode_parameter_refinement_list(
     bytes: @[u8]
 ) -> ReadCountResult {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 8u64);
-    match count_read.status == |codec|::CODEC_OK {
+    let outcome: ReadCountResult = match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
             let status: u8 = decode_parameter_refinements(wire_reader, bytes, count_read.value);
@@ -2309,7 +2384,8 @@ machine decode_parameter_refinement_list(
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_parameter_refinements(
@@ -2317,8 +2393,9 @@ machine decode_parameter_refinements(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items {
-    match remaining_items == 0u64 {
+    terminates by remaining_items
+{
+    let outcome: u8 = match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let boundary_index: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
@@ -2331,7 +2408,8 @@ machine decode_parameter_refinements(
                 true -> decode_parameter_refinements(wire_reader, bytes, remaining_items - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_domain_requirement_list(
@@ -2339,7 +2417,7 @@ machine decode_domain_requirement_list(
     bytes: @[u8]
 ) -> ReadCountResult {
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(wire_reader, bytes, 1u64);
-    match count_read.status == |codec|::CODEC_OK {
+    let outcome: ReadCountResult = match count_read.status == |codec|::CODEC_OK {
         false -> ReadCountResult { status: count_read.status, count: 0u64 },
         true -> {
             let status: u8 = decode_domain_requirements(wire_reader, bytes, count_read.value);
@@ -2348,7 +2426,8 @@ machine decode_domain_requirement_list(
                 true -> ReadCountResult { status: |codec|::CODEC_OK, count: count_read.value }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_domain_requirements(
@@ -2356,8 +2435,9 @@ machine decode_domain_requirements(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items {
-    match remaining_items == 0u64 {
+    terminates by remaining_items
+{
+    let outcome: u8 = match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let argument_index: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
@@ -2374,7 +2454,8 @@ machine decode_domain_requirements(
                 true -> decode_domain_requirements(wire_reader, bytes, remaining_items - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2390,7 +2471,7 @@ public machine decode_provider_instance_requirements_catalog(
 ) -> CatalogResult {
     mutable wire_reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable wire_reader, bytes, 1u64);
-    transition {
+    let outcome: CatalogResult = match {
         count_read.status != |codec|::CODEC_OK -> CatalogResult { status: count_read.status, count: 0u64, next: offset },
         count_read.value > output.length -> CatalogResult {
                 status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -2408,7 +2489,8 @@ public machine decode_provider_instance_requirements_catalog(
                 false -> CatalogResult { status: status, count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_optional_u32(
@@ -2459,8 +2541,9 @@ machine compare_u32_wire_lists(
     right_offset: u64,
     remaining_right: u64
 ) -> u8
-    terminates by remaining_left {
-    transition {
+    terminates by remaining_left
+{
+    let outcome: u8 = match {
         remaining_left == 0u64 ->
             match remaining_right == 0u64 {
                 true -> ORDER_EQUAL,
@@ -2472,14 +2555,15 @@ machine compare_u32_wire_lists(
             mutable right_reader: |wire|::WireReader = |wire|::WireReader { offset: right_offset };
             let left_word: |wire|::ReadU32Result = |wire|::read_u32(@mutable left_reader, bytes);
             let right_word: |wire|::ReadU32Result = |wire|::read_u32(@mutable right_reader, bytes);
-            transition {
+            match {
                 left_word.status != |codec|::CODEC_OK || right_word.status != |codec|::CODEC_OK -> ORDER_EQUAL,
                 left_word.value < right_word.value -> ORDER_LESS,
                 left_word.value > right_word.value -> ORDER_GREATER,
                 _ -> compare_u32_wire_lists(bytes, left_reader.offset, remaining_left - 1u64, right_reader.offset, remaining_right - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine required_instance_increases(
@@ -2515,8 +2599,9 @@ machine decode_instance_requirements_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = decode_instance_requirements_row(wire_reader, bytes, @mutable output[row_index]);
@@ -2536,7 +2621,8 @@ machine decode_instance_requirements_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_instance_requirements_row(
@@ -2570,7 +2656,7 @@ machine decode_instance_requirements_row(
         true -> |wire|::read_bounded_count(wire_reader, bytes, 20u64),
         false -> fail_u64(source_candidate_identity.status)
     };
-    match instance_count.status == |codec|::CODEC_OK {
+    let outcome: u8 = match instance_count.status == |codec|::CODEC_OK {
         false -> instance_count.status,
         true -> {
             let empty_key: RequiredInstanceKey = RequiredInstanceKey {
@@ -2597,7 +2683,8 @@ machine decode_instance_requirements_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_required_instances(
@@ -2607,18 +2694,20 @@ machine decode_required_instances(
     has_previous: bool8,
     previous_key: RequiredInstanceKey
 ) -> u8
-    terminates by remaining_instances {
-    match remaining_instances == 0u64 {
+    terminates by remaining_instances
+{
+    let outcome: u8 = match remaining_instances == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let decoded: ReadRequiredInstanceResult = decode_required_instance(wire_reader, bytes);
-            transition {
+            match {
                 decoded.status != |codec|::CODEC_OK -> decoded.status,
                 has_previous && !required_instance_increases(bytes, previous_key, decoded.key) -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> decode_required_instances(wire_reader, bytes, remaining_instances - 1u64, true, decoded.key)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_required_instance(
@@ -2650,7 +2739,7 @@ machine decode_required_instance(
         true -> |wire|::read_bounded_count(wire_reader, bytes, 4u64),
         false -> fail_u64(receiving_application.status)
     };
-    match region_count.status == |codec|::CODEC_OK {
+    let outcome: ReadRequiredInstanceResult = match region_count.status == |codec|::CODEC_OK {
         false -> ReadRequiredInstanceResult { status: region_count.status, key: empty_key },
         true -> {
             let region_start: u64 = wire_reader.offset;
@@ -2671,7 +2760,8 @@ machine decode_required_instance(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2695,7 +2785,7 @@ public machine decode_provider_and_schema_catalogs(
 ) -> ProviderAndSchemaCatalogResult {
     let empty_counts: ProviderAndSchemaCatalogCounts = zero_catalog_counts();
     let schemas_result: CatalogResult = decode_service_schema_catalog(bytes, offset, service_schemas, identity_scratch);
-    match schemas_result.status == |codec|::CODEC_OK {
+    let outcome: ProviderAndSchemaCatalogResult = match schemas_result.status == |codec|::CODEC_OK {
         false -> ProviderAndSchemaCatalogResult {
                 status: schemas_result.status,
                 next: offset,
@@ -2816,5 +2906,6 @@ public machine decode_provider_and_schema_catalogs(
                 }
             }
         }
-    }
+    };
+    outcome
 }

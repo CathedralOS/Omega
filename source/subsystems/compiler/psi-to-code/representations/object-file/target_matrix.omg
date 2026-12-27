@@ -43,7 +43,7 @@ public machine object_target_policy(
     arch: u8,
     format: u8
 ) -> ObjectTargetPolicy {
-    match arch > ARCH_WASM64 || format > FMT_WASM_COMPONENT {
+    let outcome: ObjectTargetPolicy = match arch > ARCH_WASM64 || format > FMT_WASM_COMPONENT {
         true -> ObjectTargetPolicy {
                 entry_symbol: ENTRY_INVALID,
                 section_family: SECT_FAMILY_INVALID,
@@ -75,7 +75,8 @@ public machine object_target_policy(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -85,14 +86,15 @@ machine copy_bytes(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             destination[index] = source[index];
             copy_bytes(destination, source, index + 1u64)
         },
         false -> done()
-    }
+    };
 
     machine done() {
     }
@@ -102,13 +104,14 @@ public machine write_literal(
     source: @[u8],
     out: @mutable [u8]
 ) -> WriteNameResult {
-    match source.length <= out.length {
+    let outcome: WriteNameResult = match source.length <= out.length {
         true -> {
             copy_bytes(out, source, 0u64);
             WriteNameResult { ok: true, len: source.length }
         },
         false -> WriteNameResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine write_entry_symbol_name(
@@ -117,7 +120,7 @@ public machine write_entry_symbol_name(
     out: @mutable [u8]
 ) -> WriteNameResult {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
-    match policy.entry_symbol {
+    let outcome: WriteNameResult = match policy.entry_symbol {
         0u8 -> {
             let slice: [u8; 4] = "main";
             write_literal(@slice[..], out)
@@ -131,7 +134,8 @@ public machine write_entry_symbol_name(
             write_literal(@source_bytes[..], out)
         },
         _ -> WriteNameResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine write_section_name(
@@ -141,7 +145,7 @@ public machine write_section_name(
     out: @mutable [u8]
 ) -> WriteNameResult {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
-    match policy.section_family {
+    let outcome: WriteNameResult = match policy.section_family {
         1u8 ->
             match kind {
                 0u8 -> {
@@ -162,7 +166,7 @@ public machine write_section_name(
             match kind {
                 0u8 -> {
                     let state: [u8; 5] = ".text";
-                    write_literal(@state [..], out)
+                    write_literal(@state[..], out)
                 },
                 1u8 -> {
                     let size: [u8; 5] = ".data";
@@ -175,14 +179,15 @@ public machine write_section_name(
                 _ -> WriteNameResult { ok: false, len: 0u64 }
             },
         _ -> WriteNameResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         true -> eq_loop(left_slice, bytes, 0u64)
     }
@@ -194,15 +199,17 @@ public machine bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> eq_loop(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -212,7 +219,7 @@ public machine text_section_name_matches_policy(
     name: @[u8]
 ) -> bool8 {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
-    match policy.section_family {
+    let outcome: bool8 = match policy.section_family {
         1u8 -> {
             let expected: [u8; 13] = "__TEXT,__text";
             bytes_eq(name, @expected[..])
@@ -222,5 +229,6 @@ public machine text_section_name_matches_policy(
             bytes_eq(name, @expected[..])
         },
         _ -> false
-    }
+    };
+    outcome
 }

@@ -12,10 +12,11 @@ machine ensure_dir(
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
     terminates? {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         true -> blocks? do_mkdir(path),
         false -> false
-    }
+    };
+    outcome
 
     machine do_mkdir(
         path: @[u8]
@@ -25,7 +26,7 @@ machine ensure_dir(
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
         terminates? {
         let range_value: |fs|::UnitResult = blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path);
-        match range_value {
+        transition range_value {
             |fs|::UnitResult::Ok -> true,
             _ -> false
         }
@@ -39,10 +40,11 @@ machine write_file_checked(
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         true -> blocks? do_write(path, content),
         false -> false
-    }
+    };
+    outcome
 
     machine do_write(
         path: @[u8],
@@ -53,7 +55,7 @@ machine write_file_checked(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let range_value: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, content);
-        match range_value {
+        transition range_value {
             |fs|::UnitResult::Ok -> true,
             _ -> false
         }

@@ -22,7 +22,8 @@ public data BucketOutcome [copy] {
 
 machine refuse_capacity(
 ) -> BucketOutcome
-    reaches none {
+    reaches none
+{
     BucketOutcome { status: BUCKETS_ERR_CAPACITY, input_index: 0u64 }
 }
 
@@ -31,8 +32,9 @@ public machine bucket_indices_by_kind(
     offsets: @mutable [u32],
     items: @mutable [u32]
 ) -> BucketOutcome
-    reaches none {
-    transition offsets.length == 0u64 || kinds.length > items.length || kinds.length > MAX_ITEMS {
+    reaches none
+{
+    let outcome: BucketOutcome = match offsets.length == 0u64 || kinds.length > items.length || kinds.length > MAX_ITEMS {
         true -> refuse_capacity(),
         false -> {
             clear_offsets(offsets);
@@ -45,7 +47,8 @@ public machine bucket_indices_by_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Returns the first index whose kind has no row, or `kinds.length`.
     machine count_kinds(
@@ -55,8 +58,9 @@ public machine bucket_indices_by_kind(
     ) -> u64
         requires input_index <= kinds.length
         reaches none
-        terminates by kinds.length - input_index {
-        transition input_index < kinds.length {
+        terminates by kinds.length - input_index
+    {
+        let outcome: u64 = match input_index < kinds.length {
             false -> input_index,
             true -> {
                 let slot: u64 = (kinds[input_index] as u64) + 1u64;
@@ -68,7 +72,8 @@ public machine bucket_indices_by_kind(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scatter_indices(
@@ -79,15 +84,17 @@ public machine bucket_indices_by_kind(
     ) -> BucketOutcome
         requires input_index <= kinds.length && kinds.length <= MAX_ITEMS
         reaches none
-        terminates by kinds.length - input_index {
-        transition input_index < kinds.length {
+        terminates by kinds.length - input_index
+    {
+        let outcome: BucketOutcome = match input_index < kinds.length {
             false -> BucketOutcome { status: BUCKETS_OK, input_index: input_index },
             true ->
                 match scatter_item(offsets, items, kinds[input_index] as u32, input_index as u32) {
                     true -> scatter_indices(kinds, offsets, items, input_index + 1u64),
                     false -> refuse_capacity()
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -99,8 +106,9 @@ public machine bucket_edges_by_source(
     items: @mutable [u32]
 ) -> BucketOutcome
     requires sources.length == targets.length
-    reaches none {
-    transition offsets.length == 0u64 || sources.length > items.length || sources.length > MAX_ITEMS {
+    reaches none
+{
+    let outcome: BucketOutcome = match offsets.length == 0u64 || sources.length > items.length || sources.length > MAX_ITEMS {
         true -> refuse_capacity(),
         false -> {
             clear_offsets(offsets);
@@ -113,7 +121,8 @@ public machine bucket_edges_by_source(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_sources(
         sources: @[u32],
@@ -122,8 +131,9 @@ public machine bucket_edges_by_source(
     ) -> u64
         requires input_index <= sources.length
         reaches none
-        terminates by sources.length - input_index {
-        transition input_index < sources.length {
+        terminates by sources.length - input_index
+    {
+        let outcome: u64 = match input_index < sources.length {
             false -> input_index,
             true -> {
                 let slot: u64 = (sources[input_index] as u64) + 1u64;
@@ -135,7 +145,8 @@ public machine bucket_edges_by_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scatter_targets(
@@ -147,22 +158,25 @@ public machine bucket_edges_by_source(
     ) -> BucketOutcome
         requires sources.length == targets.length && input_index <= sources.length
         reaches none
-        terminates by sources.length - input_index {
-        transition input_index < sources.length {
+        terminates by sources.length - input_index
+    {
+        let outcome: BucketOutcome = match input_index < sources.length {
             false -> BucketOutcome { status: BUCKETS_OK, input_index: input_index },
             true ->
                 match scatter_item(offsets, items, sources[input_index], targets[input_index]) {
                     true -> scatter_targets(sources, targets, offsets, items, input_index + 1u64),
                     false -> refuse_capacity()
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine clear_offsets(
     offsets: @mutable [u32]
 )
-    reaches none {
+    reaches none
+{
     clear_from(offsets, 0u64)
 
     machine clear_from(
@@ -171,14 +185,15 @@ public machine clear_offsets(
     )
         requires slot <= offsets.length
         reaches none
-        terminates by offsets.length - slot {
-        transition slot < offsets.length {
+        terminates by offsets.length - slot
+    {
+        match slot < offsets.length {
             true -> {
                 offsets[slot] = 0u32;
                 clear_from(offsets, slot + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -187,7 +202,8 @@ public machine clear_offsets(
 public machine counts_to_starts(
     offsets: @mutable [u32]
 )
-    reaches none {
+    reaches none
+{
     transition offsets.length == 0u64 {
         true -> {},
         false -> accumulate(offsets, 1u64, 0u32)
@@ -200,15 +216,16 @@ public machine counts_to_starts(
     )
         requires slot <= offsets.length
         reaches none
-        terminates by offsets.length - slot {
-        transition slot < offsets.length {
+        terminates by offsets.length - slot
+    {
+        match slot < offsets.length {
             true -> {
                 let row_count: u32 = offsets[slot];
                 offsets[slot] = running;
                 accumulate(offsets, slot + 1u64, running +% row_count)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -220,9 +237,10 @@ public machine scatter_item(
     row: u32,
     item: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let slot: u64 = (row as u64) + 1u64;
-    transition slot < offsets.length {
+    let outcome: bool8 = match slot < offsets.length {
         false -> false,
         true -> {
             let position: u32 = offsets[slot];
@@ -235,5 +253,6 @@ public machine scatter_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -85,8 +85,9 @@ public data ByteSequenceArgumentRouteCheck [copy] {
 public machine validate_owned_cleanup_target(
     check: OwnedCleanupTargetCheck
 ) -> u8
-    reaches none {
-    match check.has_nominal_cleanup_selection {
+    reaches none
+{
+    let outcome: u8 = match check.has_nominal_cleanup_selection {
         false -> CLEANUP_NO_SELECTION,
         true -> {
             let selection_matches: bool8 = (check.selection_cleanup_machine_id == check.invocation_cleanup_machine_id) && (check.selection_declaration_identity == check.declaration_identity)
@@ -104,7 +105,8 @@ public machine validate_owned_cleanup_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `frames::begin_structural_result_call` opened callable-contract
@@ -112,8 +114,9 @@ public machine validate_owned_cleanup_target(
 public machine validate_opened_contract_result_remap(
     check: OpenedContractResultCheck
 ) -> u8
-    reaches none {
-    match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
+    reaches none
+{
+    let outcome: u8 = match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
         true -> OPENED_REMAP_SKIP,
         false -> {
             let valid: bool8 = (check.result_type_id == check.public_type_id) && (check.result_multiplicity <= MULT_LINEAR) && (check.result_multiplicity == check.public_multiplicity)
@@ -124,15 +127,17 @@ public machine validate_opened_contract_result_remap(
                 false -> OPENED_REMAP_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `frames::bind_byte_sequence_arguments` route selection.
 public machine classify_byte_sequence_argument_route(
     check: ByteSequenceArgumentRouteCheck
 ) -> u8
-    reaches none {
-    match check.is_byte_sequence_shape {
+    reaches none
+{
+    let outcome: u8 = match check.is_byte_sequence_shape {
         false -> BYTE_ARG_ROUTE_SKIP,
         true ->
             match check.is_borrowed_storage_parameter && check.has_stored_reference_access && (!check.has_borrowed_reference_ceiling) {
@@ -155,5 +160,6 @@ public machine classify_byte_sequence_argument_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -11,7 +11,7 @@ public machine get(
     types: @[|body|::ScalarType],
     id: u64
 ) -> |body|::ScalarType {
-    match id != 0 && id < types.length {
+    transition id != 0 && id < types.length {
         true -> types[id],
         false -> |body|::unknown_type()
     }
@@ -22,10 +22,10 @@ machine insert(
     value: |body|::ScalarValue
 ) -> bool8 {
     let id: u64 = value.id;
-    transition id < types.length {
+    let outcome: bool8 = match id < types.length {
         false -> false,
         true -> {
-            transition id == 0 || types[id].tag != 0 {
+            match id == 0 || types[id].tag != 0 {
                 true -> false,
                 false -> {
                     types[id] = value.scalar_type;
@@ -33,7 +33,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parameters(
@@ -42,13 +43,15 @@ machine parameters(
     entry_index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> entry_index <= values.length,
         entry_index >= values.length -> false,
         !insert(types, values[entry_index]) -> false,
         _ -> parameters(types, values, entry_index + 1, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine block_parameters(
@@ -58,18 +61,20 @@ machine block_parameters(
     entry_index: u64
 ) -> bool8
     requires entry_index <= block_rows.length
-    terminates by block_rows.length - entry_index {
-    transition entry_index < block_rows.length {
+    terminates by block_rows.length - entry_index
+{
+    let outcome: bool8 = match entry_index < block_rows.length {
         false -> true,
         true -> {
             let start: u64 = block_rows[entry_index].first_param;
             let count: u64 = block_rows[entry_index].param_count;
-            transition {
+            match {
                 !parameters(types, params, start, count) -> false,
                 _ -> block_parameters(types, block_rows, params, entry_index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine results(
@@ -81,12 +86,14 @@ machine results(
     entry_index: u64
 ) -> bool8
     requires entry_index <= ops.length
-    terminates by ops.length - entry_index {
-    transition {
+    terminates by ops.length - entry_index
+{
+    let outcome: bool8 = match {
         entry_index == ops.length -> true,
         !define_result(types, record_results, rr_rows, fields, ops[entry_index]) -> false,
         _ -> results(types, record_results, rr_rows, fields, ops, entry_index + 1)
-    }
+    };
+    outcome
 
     machine define_result(
         types: @mutable [|body|::ScalarType],
@@ -98,11 +105,12 @@ machine results(
         let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
         let first: u64 = rec_res.first;
         let count: u64 = rec_res.count;
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> operation.result.id == 0 || insert(types, operation.result),
             first > fields.length || count > fields.length - first -> false,
             _ -> record_fields(types, @fields[first..first + count], operation.result.id, 0)
-        }
+        };
+        outcome
     }
 }
 
@@ -115,13 +123,15 @@ machine record_fields(
     entry_index: u64
 ) -> bool8
     requires entry_index <= fields.length
-    terminates by fields.length - entry_index {
-    transition {
+    terminates by fields.length - entry_index
+{
+    let outcome: bool8 = match {
         entry_index == fields.length -> true,
         base == 0 || base >= types.length -> false,
         !insert(types, |body|::ScalarValue { id: base, scalar_type: fields[entry_index] }) -> false,
         _ -> record_fields(types, fields, base + 1, entry_index + 1)
-    }
+    };
+    outcome
 }
 
 machine clear_prefix(
@@ -130,14 +140,15 @@ machine clear_prefix(
     limit: u64
 )
     requires index <= limit && limit <= rows.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         true -> {
             rows[index] = |body|::ScalarType { .. };
             clear_prefix(rows, index + 1u64, limit)
         },
         false -> {}
-    }
+    };
 }
 
 public machine reset_and_index(

@@ -216,10 +216,11 @@ public machine decode(
 ) -> bool8
     terminates? {
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[0]);
-    transition count >= 3 && count <= 16 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && raw.count == 1 + (count as - |numeric_policy|::Saturating) * 7 {
+    let outcome: bool8 = match count >= 3 && count <= 16 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && raw.count == 1 + (count as - |numeric_policy|::Saturating) * 7 {
         true -> start(raw, problem, count as - |numeric_policy|::Saturating),
         false -> bad()
-    }
+    };
+    outcome
 
     machine start(
         raw: @Raw,
@@ -253,8 +254,9 @@ public machine decode(
         requires index < 16
         terminates? {
         let offset: u64 = 1 + index * 7;
-        transition raw.values[offset + 6] > 0.0 && raw.values[offset + 6] <= 1000.0 && bounded(raw.values[offset]) && bounded(raw.values[offset + 1])
-                && bounded(raw.values[offset + 2]) && bounded(raw.values[offset + 3]) && bounded(raw.values[offset + 4]) && bounded(raw.values[offset + 5]) {
+        let selected_branch: bool8 = raw.values[offset + 6] > 0.0 && raw.values[offset + 6] <= 1000.0 && bounded(raw.values[offset]) && bounded(raw.values[offset + 1])
+                && bounded(raw.values[offset + 2]) && bounded(raw.values[offset + 3]) && bounded(raw.values[offset + 4]) && bounded(raw.values[offset + 5]);
+        transition selected_branch {
             true -> save(raw, problem, index, offset),
             false -> bad()
         }

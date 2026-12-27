@@ -8,7 +8,8 @@ public trait BuildProviderClosureRecoveryTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_external_requirement_application_validation()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
         requirement_identity: 0u64,
         selected_requirement_identity: 0u64,
@@ -119,7 +121,8 @@ public machine test_external_requirement_application_validation()
 
 public machine test_checked_specialization_filter_and_sorted_reach_subset()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_spec: |closure_recovery|::SpecializationFilterRow = |closure_recovery|::SpecializationFilterRow {
         requirement_identity: 0u64,
         is_checked_adapter_binding: false
@@ -149,7 +152,8 @@ public machine test_checked_specialization_filter_and_sorted_reach_subset()
 
 public machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_fp: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
         requirement_identity: 10u64,
         selected_requirement_identity: 20u64,
@@ -192,8 +196,9 @@ machine fill_unbounded_external_apps(
     index: u64
 )
     requires index <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         true -> {
             rows[index] = |closure_recovery|::ExternalApplicationCheck {
                 requirement_identity: 100u64 + index,
@@ -209,7 +214,7 @@ machine fill_unbounded_external_apps(
             fill_unbounded_external_apps(rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_unbounded_specs(
@@ -217,8 +222,9 @@ machine fill_unbounded_specs(
     index: u64
 )
     requires index <= rows.length && rows.length <= 1024u64
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         true -> {
             rows[index] = |closure_recovery|::SpecializationFilterRow {
                 requirement_identity: 1u64 + index,
@@ -227,7 +233,7 @@ machine fill_unbounded_specs(
             fill_unbounded_specs(rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_u64_stride(
@@ -237,19 +243,21 @@ machine fill_u64_stride(
     index: u64
 )
     requires index <= destination.length && destination.length <= 1024u64 && base <= 1000000u64 && step <= 1000u64
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             destination[index] = base + index * step;
             fill_u64_stride(destination, base, step, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_unbounded_closure_recovery_slices()
     satisfies BuildProviderClosureRecoveryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable apps24: [|closure_recovery|::ExternalApplicationCheck; 24];
     fill_unbounded_external_apps(@mutable apps24[..], 0u64);
     assert_true(|closure_recovery|::validate_external_requirement_applications(@apps24[..]) == |closure_recovery|::EXTERNAL_APP_OK);

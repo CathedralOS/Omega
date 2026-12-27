@@ -21,7 +21,7 @@ machine require_true(
 )
     crashes? Trap
 {
-    match ok {
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -46,23 +46,24 @@ machine read_fixture(
 ) -> |evidence|::Receipt {
     mutable page: |prefix|::PageScratch;
     mutable companion_bytes: [u8; 8192];
-    transition data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data [..48]).ok {
+    let outcome: |evidence|::Receipt = match data.length < 48 || !|bytes|::write_bytes(@mutable companion_bytes[..], 0, @data[..48]).ok {
         true -> |evidence|::Receipt::Invalid,
         false -> {
             let length: u64 = |packed|::write(
-                @data [48..],
+                @data[48..],
                 @mutable companion_bytes[48..],
                 @mutable page.dictionary[..],
                 @mutable page.model[..],
                 @mutable page.stream[..]
             );
             work.limit = work.limit +| (data.length - 48);
-            transition length == 0 || length > companion_bytes.length - 48 {
+            match length == 0 || length > companion_bytes.length - 48 {
                 true -> |evidence|::Receipt::Invalid,
                 false -> |evidence|::read(@companion_bytes[..48 + length], module, slots, goals, work)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine limited(
@@ -82,22 +83,24 @@ machine limited(
 machine invalid(
     data: @[u8]
 ) -> bool8 {
-    match read(data) {
+    let outcome: bool8 = match read(data) {
         |evidence|::Receipt::Invalid -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine intact(
     data: @[u8],
     count: u64
 ) -> bool8 {
-    match read(data) {
+    let outcome: bool8 = match read(data) {
         |evidence|::Receipt::Intact { seal_count } -> {
             seal_count == count
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine seal_parts(
@@ -147,18 +150,18 @@ public machine test_seal_framing_and_module()
     crashes? Trap
 {
     mutable data: [u8; 233];
-    companion(@mutable data [..]);
-    require_true(intact(@data [0..232], 2));
-    require_true(invalid(@data [0..231]));
-    require_true(invalid(@data [..]));
-    data [44] = 1;
-    require_true(intact(@data [0..140], 1));
-    require_true(invalid(@data [0..232]));
-    data [44] = 0;
-    require_true(intact(@data [0..48], 0));
-    require_true(invalid(@data [0..140]));
-    data [43] = 1;
-    require_true(invalid(@data [0..48]));
+    companion(@mutable data[..]);
+    require_true(intact(@data[0..232], 2));
+    require_true(invalid(@data[0..231]));
+    require_true(invalid(@data[..]));
+    data[44] = 1;
+    require_true(intact(@data[0..140], 1));
+    require_true(invalid(@data[0..232]));
+    data[44] = 0;
+    require_true(intact(@data[0..48], 0));
+    require_true(invalid(@data[0..140]));
+    data[43] = 1;
+    require_true(invalid(@data[0..48]));
 }
 
 public machine test_seal_keys_are_unique_across_the_companion()
@@ -169,29 +172,29 @@ public machine test_seal_keys_are_unique_across_the_companion()
     companion(@mutable seed[..]);
     mutable data: [u8; 324];
     // Unsorted obligations 4, 2 of machine 1 are valid.
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..48]).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 48, @seed[140..]).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 140, @seed[48..140]).ok);
-    require_true(intact(@data [..232], 2));
+    require_true(|bytes|::write_bytes(@mutable data[..], 0, @seed[..48]).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 48, @seed[140..]).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 140, @seed[48..140]).ok);
+    require_true(intact(@data[..232], 2));
     mutable short: [|prefix|::IdentitySlot; 1];
     require_true(
-        match limited(@data [..232], @mutable short[..], 100) {
+        match limited(@data[..232], @mutable short[..], 100) {
             |evidence|::Receipt::ResourceLimit -> true,
             _ -> false
         }
     );
     // The third seal repeats the first with its intact fingerprint.
-    data [44] = 3;
-    require_true(|bytes|::write_bytes(@mutable data [..], 232, @seed[140..]).ok);
-    require_true(invalid(@data [..]));
+    data[44] = 3;
+    require_true(|bytes|::write_bytes(@mutable data[..], 232, @seed[140..]).ok);
+    require_true(invalid(@data[..]));
     // The same obligation on another machine is a separate claim.
-    data [236] = 1;
+    data[236] = 1;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [232..292]);
+    |digest|::dde_bytes(@mutable enc, @data[232..292]);
     let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
-    require_true(|bytes|::write_bytes(@mutable data [..], 292, @fingerprint[..]).ok);
-    require_true(intact(@data [..], 3));
+    require_true(|bytes|::write_bytes(@mutable data[..], 292, @fingerprint[..]).ok);
+    require_true(intact(@data[..], 3));
 }
 
 public machine test_seal_index_capacity_and_work()
@@ -199,24 +202,24 @@ public machine test_seal_index_capacity_and_work()
     crashes? Trap
 {
     mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    companion(@mutable data[..]);
     mutable slots: [|prefix|::IdentitySlot; 2];
     // Ordered streams still fit without an index.
     require_true(
-        match limited(@data [..], @mutable slots[..0], 0) {
+        match limited(@data[..], @mutable slots[..0], 0) {
             |evidence|::Receipt::Intact { seal_count } -> (seal_count == 2),
             _ -> false
         }
     );
     // Two clears and one insertion cannot cover both keys.
     require_true(
-        match limited(@data [..], @mutable slots[..], 3) {
+        match limited(@data[..], @mutable slots[..], 3) {
             |evidence|::Receipt::ResourceLimit -> true,
             _ -> false
         }
     );
     require_true(
-        match limited(@data [..], @mutable slots[..], 5) {
+        match limited(@data[..], @mutable slots[..], 5) {
             |evidence|::Receipt::Intact { seal_count } -> (seal_count == 2),
             _ -> false
         }
@@ -228,7 +231,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     crashes? Trap
 {
     mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    companion(@mutable data[..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
     mutable goals: [|evidence|::GoalLink; 4];
     let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
@@ -243,7 +246,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
     goals[1] = old;
     goals[2] = old;
     goals[3] = old;
-    require_true(read_fixture(@data [..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    require_true(read_fixture(@data[..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
     check(@slots[..], @goals[..], 0);
 
     machine check(
@@ -255,7 +258,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
         crashes? Trap
         terminates by keys.length - index
     {
-        transition index < keys.length {
+        match index < keys.length {
             false -> {},
             true -> {
                 let link: |evidence|::GoalLink = links[index];
@@ -271,7 +274,7 @@ public machine test_reused_seal_index_forgets_unoccupied_goals()
                 );
                 check(keys, links, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -280,35 +283,35 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     crashes? Trap
 {
     mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    companion(@mutable data[..]);
     mutable keys: [|prefix|::IdentitySlot; 2];
     mutable goals: [|evidence|::GoalLink; 2];
     let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
-    require_true(read_fixture(@data [..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    require_true(read_fixture(@data[..], module, @mutable keys[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
     // Receipt alone supplies no operation owner. Simulate the catalog
     // linking the second seal at a site with a full-width operation ID.
     let op_entry: u64 = 4294967299;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     let index: u64 = match keys[0].end == 4 {
         true -> 0,
         false -> 1
     };
     goals[index].psi_operation = op_entry;
     goals[index].site.operation = |scalar|::TAG_EXACT_ADD;
-    match |evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
+    match |evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) {
         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-            let expected: [u8; 32] = |loading|::read_bytes32_from(@data [200..232]);
+            let expected: [u8; 32] = |loading|::read_bytes32_from(@data[200..232]);
             require_true(|loading|::bytes32_eq(fingerprint, expected));
         },
         _ -> {
             crash Trap;
         }
     };
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [48..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, 3, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data[48..231], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 4294967297, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Unsealed);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, op_entry, 4294967300, @mutable work) in |evidence|::IntegerSeal::Unsealed);
     // A projection uses the same owner index but cannot reuse an
     // integer goal or the seal for a different SSA index.
     require_true(|evidence|::projection_goal(@keys[..], @goals[..], 1, op_entry, 5, 4, @mutable work).start == 0);
@@ -327,9 +330,9 @@ public machine test_seal_lookup_binds_the_machine_operation_and_obligation()
     require_true(|evidence|::transfer_goal(@keys[..], @goals[..], 1, op_entry, 6, 4, @mutable work).start == 0);
     goals[index].psi_block = 0;
     goals[index].psi_operation = op_entry;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable work) in |evidence|::IntegerSeal::Invalid);
     mutable spent: |loading|::LoadAccount;
-    require_true(|evidence|::integer_seal(@data [48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
+    require_true(|evidence|::integer_seal(@data[48..], @keys[..], @goals[..], 1, op_entry, 4, @mutable spent) in |evidence|::IntegerSeal::ResourceLimit);
 }
 
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
@@ -337,19 +340,19 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     crashes? Trap
 {
     mutable data: [u8; 232];
-    companion(@mutable data [..]);
-    require_true(intact(@data [..], 2));
-    let last: u8 = data [231];
-    let first: u8 = data [108];
-    data [231] = last ^ 1;
-    require_true(invalid(@data [..]));
-    data [231] = last;
-    data [108] = first ^ 1;
-    require_true(invalid(@data [..]));
-    data [108] = first;
-    require_true(intact(@data [..], 2));
-    data [148] = 5;
-    require_true(invalid(@data [..]));
+    companion(@mutable data[..]);
+    require_true(intact(@data[..], 2));
+    let last: u8 = data[231];
+    let first: u8 = data[108];
+    data[231] = last ^ 1;
+    require_true(invalid(@data[..]));
+    data[231] = last;
+    data[108] = first ^ 1;
+    require_true(invalid(@data[..]));
+    data[108] = first;
+    require_true(intact(@data[..], 2));
+    data[148] = 5;
+    require_true(invalid(@data[..]));
 }
 
 // These check framing, independently of the semantic validity of the rules.
@@ -367,29 +370,29 @@ public machine test_proof_rule_count_excludes_fixed_premises()
 {
     mutable data: [u8; 43];
     // Two rows. Transport with no equalities still takes its premise.
-    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 10, 2).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
-    require_true(envelope_consumed(@data [..35]));
-    data [21] = 8;
-    require_true(envelope_consumed(@data [..35]));
-    data [21] = 5;
-    require_true(!envelope_consumed(@data [..35]));
-    data [22] = 1;
-    require_true(envelope_consumed(@data [..35]));
+    require_true(|bytes|::write_u64(@mutable data[..], 0, 1).ok);
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data[..], 10, 2).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 14, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data[..35]));
+    data[21] = 8;
+    require_true(envelope_consumed(@data[..35]));
+    data[21] = 5;
+    require_true(!envelope_consumed(@data[..35]));
+    data[22] = 1;
+    require_true(envelope_consumed(@data[..35]));
     // Float conversion has one mandatory premise and a flagged second one.
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x1f\0\x01\0\0\0\x01\0\0\0\0").ok);
-    require_true(envelope_consumed(@data [..32]));
-    data [22] = 1;
-    require_true(!envelope_consumed(@data [..32]));
-    data [10] = 3;
-    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x1f\x01\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
-    require_true(envelope_consumed(@data [..]));
-    data [29] = 2;
-    require_true(!envelope_consumed(@data [..]));
+    require_true(|bytes|::write_bytes(@mutable data[..], 21, "\x1f\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data[..32]));
+    data[22] = 1;
+    require_true(!envelope_consumed(@data[..32]));
+    data[10] = 3;
+    require_true(|bytes|::write_bytes(@mutable data[..], 21, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 28, "\x1f\x01\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(envelope_consumed(@data[..]));
+    data[29] = 2;
+    require_true(!envelope_consumed(@data[..]));
 }
 
 public machine test_operation_citations_use_their_own_sealed_list()
@@ -399,29 +402,29 @@ public machine test_operation_citations_use_their_own_sealed_list()
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 147];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
-    data [44] = 1;
+    require_true(|bytes|::write_bytes(@mutable data[..], 0, @seed[..101]).ok);
+    data[44] = 1;
     // One Truth in each list. Cite semantic axiom zero for the Truth goal.
-    data [101] = 3;
-    require_true(|bytes|::write_u64(@mutable data [..], 102, 0).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 110, @seed[103..108]).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1));
-    data [102] = 1;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-    data [101] = 4;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
-    require_true(|bytes|::write_u64(@mutable data [..], 102, 18446744073709551615u64).ok);
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    data[101] = 3;
+    require_true(|bytes|::write_u64(@mutable data[..], 102, 0).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 110, @seed[103..108]).ok);
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1));
+    data[102] = 1;
+    reseal_first(@mutable data[..]);
+    require_true(invalid(@data[..]));
+    data[101] = 4;
+    reseal_first(@mutable data[..]);
+    require_true(invalid(@data[..]));
+    require_true(|bytes|::write_u64(@mutable data[..], 102, 18446744073709551615u64).ok);
+    reseal_first(@mutable data[..]);
+    require_true(invalid(@data[..]));
 
     // Keep the assumption and omit the axiom. Only assumption zero exists.
     mutable one: [u8; 142];
-    require_true(|bytes|::write_bytes(@mutable one[..], 0, @data [..78]).ok);
+    require_true(|bytes|::write_bytes(@mutable one[..], 0, @data[..78]).ok);
     require_true(|bytes|::write_u32(@mutable one[..], 78, 0).ok);
-    require_true(|bytes|::write_bytes(@mutable one[..], 82, @data [87..115]).ok);
+    require_true(|bytes|::write_bytes(@mutable one[..], 82, @data[87..115]).ok);
     require_true(|bytes|::write_u64(@mutable one[..], 97, 0).ok);
     reseal_first(@mutable one[..]);
     require_true(intact(@one[..], 1));
@@ -436,21 +439,21 @@ public machine test_proof_scope_is_local_to_each_branch()
     crashes? Trap
 {
     mutable data: [u8; 70];
-    require_true(|bytes|::write_u64(@mutable data [..], 0, 1).ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 10, 4).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 42, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 60, "\x09\x01\0\0\0\x01\x02\0\0\0").ok);
+    require_true(|bytes|::write_u64(@mutable data[..], 0, 1).ok);
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    require_true(|bytes|::write_u32(@mutable data[..], 10, 4).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 14, "\x04\x02\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 28, "\x04\x04\0\0\0\0\0\0\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 42, "\x08\x01\0\0\0\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 60, "\x09\x01\0\0\0\x01\x02\0\0\0").ok);
     // The branch has two local assumptions. The disjunction has only one.
-    check_scope(@data [..], 3, 0);
-    data [15] = 4;
-    check_scope(@data [..], 4, 0);
-    data [28] = 3;
-    check_scope(@data [..], 4, 5);
-    data [10] = 3;
-    check_scope(@data [..60], 5, 5);
+    check_scope(@data[..], 3, 0);
+    data[15] = 4;
+    check_scope(@data[..], 4, 0);
+    data[28] = 3;
+    check_scope(@data[..], 4, 5);
+    data[10] = 3;
+    check_scope(@data[..60], 5, 5);
 
     machine check_scope(
         data: @[u8],
@@ -479,9 +482,9 @@ machine write_relation(
     crashes? Trap
 {
     require_true(|bytes|::write_u32(data, 0, 1).ok);
-    data [4] = tag;
-    write_value(@mutable data [5..22], left, carrier);
-    write_value(@mutable data [22..39], right, carrier);
+    data[4] = tag;
+    write_value(@mutable data[5..22], left, carrier);
+    write_value(@mutable data[22..39], right, carrier);
 
     machine write_value(
         data: @mutable [u8],
@@ -493,8 +496,8 @@ machine write_relation(
     {
         require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x01").ok);
         require_true(|bytes|::write_u64(data, 5, id).ok);
-        data [13] = |places|::SCALAR_INTEGER;
-        data [14] = carrier;
+        data[13] = |places|::SCALAR_INTEGER;
+        data[14] = carrier;
         require_true(|bytes|::write_u16(data, 15, 32).ok);
     }
 }
@@ -517,26 +520,26 @@ public machine test_relation_proofs_preserve_entire_value_id()
     crashes? Trap
 {
     mutable data: [u8; 106];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 1;
-    data [14] = 2;
-    data [15] = 1;
-    write_relation(@mutable data [16..55], 4, 2, 1, 1);
-    require_true(rules_match(@data [..55]));
-    write_relation(@mutable data [16..55], 4, 2, 1, 4294967297);
-    require_true(!rules_match(@data [..55]));
+    data[0] = 1;
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    data[10] = 1;
+    data[14] = 2;
+    data[15] = 1;
+    write_relation(@mutable data[16..55], 4, 2, 1, 1);
+    require_true(rules_match(@data[..55]));
+    write_relation(@mutable data[16..55], 4, 2, 1, 4294967297);
+    require_true(!rules_match(@data[..55]));
 
     // From an assumed a == b derive b == a by symmetry.
-    data [10] = 2;
-    data [14] = 4;
-    require_true(|bytes|::write_u64(@mutable data [..], 15, 0).ok);
-    write_relation(@mutable data [23..62], 4, 2, 1, 4294967297);
-    data [62] = 12;
-    write_relation(@mutable data [63..102], 4, 2, 4294967297, 1);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [63..102], 4, 2, 1, 4294967297);
-    require_true(!rules_match(@data [..]));
+    data[10] = 2;
+    data[14] = 4;
+    require_true(|bytes|::write_u64(@mutable data[..], 15, 0).ok);
+    write_relation(@mutable data[23..62], 4, 2, 1, 4294967297);
+    data[62] = 12;
+    write_relation(@mutable data[63..102], 4, 2, 4294967297, 1);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[63..102], 4, 2, 1, 4294967297);
+    require_true(!rules_match(@data[..]));
 }
 
 public machine test_order_rules_check_middle_strictness_and_carrier()
@@ -544,34 +547,34 @@ public machine test_order_rules_check_middle_strictness_and_carrier()
     crashes? Trap
 {
     mutable data: [u8; 158];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 3;
-    data [14] = 4;
-    data [62] = 4;
-    data [63] = 1;
-    data [110] = 21;
-    data [154] = 1;
+    data[0] = 1;
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    data[10] = 3;
+    data[14] = 4;
+    data[62] = 4;
+    data[63] = 1;
+    data[110] = 21;
+    data[154] = 1;
     // a < b, b <= c implies a < c.
-    write_relation(@mutable data [23..62], 5, 2, 1, 2);
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    write_relation(@mutable data [111..150], 5, 2, 1, 3);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 4, 3);
-    require_true(!rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    write_relation(@mutable data [23..62], 6, 2, 1, 2);
-    require_true(!rules_match(@data [..]));
+    write_relation(@mutable data[23..62], 5, 2, 1, 2);
+    write_relation(@mutable data[71..110], 6, 2, 2, 3);
+    write_relation(@mutable data[111..150], 5, 2, 1, 3);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6, 2, 4, 3);
+    require_true(!rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6, 2, 2, 3);
+    write_relation(@mutable data[23..62], 6, 2, 1, 2);
+    require_true(!rules_match(@data[..]));
 
     // Opposite weak orders imply equality on u32 but not addresses.
-    data [110] = 16;
-    write_relation(@mutable data [71..110], 6, 2, 2, 1);
-    write_relation(@mutable data [111..150], 4, 2, 1, 2);
-    require_true(rules_match(@data [..]));
-    write_relation(@mutable data [23..62], 6, 3, 1, 2);
-    write_relation(@mutable data [71..110], 6, 3, 2, 1);
-    write_relation(@mutable data [111..150], 4, 3, 1, 2);
-    require_true(!rules_match(@data [..]));
+    data[110] = 16;
+    write_relation(@mutable data[71..110], 6, 2, 2, 1);
+    write_relation(@mutable data[111..150], 4, 2, 1, 2);
+    require_true(rules_match(@data[..]));
+    write_relation(@mutable data[23..62], 6, 3, 1, 2);
+    write_relation(@mutable data[71..110], 6, 3, 2, 1);
+    write_relation(@mutable data[111..150], 4, 3, 1, 2);
+    require_true(!rules_match(@data[..]));
 }
 
 public machine test_weakening_and_transitivity_lift_order_endpoints()
@@ -579,33 +582,33 @@ public machine test_weakening_and_transitivity_lift_order_endpoints()
     crashes? Trap
 {
     mutable data: [u8; 156];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 2;
-    data [14] = 4;
+    data[0] = 1;
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    data[10] = 2;
+    data[14] = 4;
     // The fixed and mathematical Value rows put the ID on opposite
     // sides of the integer type. Both the ID and type must survive.
-    write_relation(@mutable data [23..62], 5, 2, 1, 2);
-    data [62] = 13;
-    math_le(@mutable data [63..100], 1, 2);
-    require_true(rules_match(@data [..104]));
-    data [74] = 16;
-    require_true(!rules_match(@data [..104]));
+    write_relation(@mutable data[23..62], 5, 2, 1, 2);
+    data[62] = 13;
+    math_le(@mutable data[63..100], 1, 2);
+    require_true(rules_match(@data[..104]));
+    data[74] = 16;
+    require_true(!rules_match(@data[..104]));
 
     // Compose fixed a <= b and b <= c to mathematical a <= c.
-    data [10] = 3;
-    write_relation(@mutable data [23..62], 6, 2, 1, 2);
-    data [62] = 4;
-    require_true(|bytes|::write_u64(@mutable data [..], 63, 1).ok);
-    write_relation(@mutable data [71..110], 6, 2, 2, 3);
-    data [110] = 20;
-    math_le(@mutable data [111..148], 1, 3);
-    data [152] = 1;
-    require_true(rules_match(@data [..]));
-    math_le(@mutable data [111..148], 1, 2);
-    require_true(!rules_match(@data [..]));
-    write_relation(@mutable data [71..110], 6, 2, 4, 2);
-    require_true(!rules_match(@data [..]));
+    data[10] = 3;
+    write_relation(@mutable data[23..62], 6, 2, 1, 2);
+    data[62] = 4;
+    require_true(|bytes|::write_u64(@mutable data[..], 63, 1).ok);
+    write_relation(@mutable data[71..110], 6, 2, 2, 3);
+    data[110] = 20;
+    math_le(@mutable data[111..148], 1, 3);
+    data[152] = 1;
+    require_true(rules_match(@data[..]));
+    math_le(@mutable data[111..148], 1, 2);
+    require_true(!rules_match(@data[..]));
+    write_relation(@mutable data[71..110], 6, 2, 4, 2);
+    require_true(!rules_match(@data[..]));
 
     machine math_le(
         data: @mutable [u8],
@@ -628,27 +631,27 @@ public machine test_math_literal_weakening_preserves_both_words()
     // Weaken mathematical -2^64 < 0 into the equivalent i128 order.
     // Neither math literal alone names its carrier.
     mutable data: [u8; 132];
-    data [0] = 1;
-    require_true(|bytes|::write_u16(@mutable data [..], 8, |proof_system|::CURRENT).ok);
-    data [10] = 2;
-    data [14] = 4;
-    data [23] = 1;
-    data [27] = 15;
-    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x01\0\0\0\x01\x01").ok);
-    data [42] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 50, "\x01\0\0\0\x01").ok);
-    data [72] = 13;
-    data [73] = 1;
-    data [77] = 6;
-    require_true(|bytes|::write_bytes(@mutable data [..], 78, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
-    require_true(|bytes|::write_u64(@mutable data [..], 95, 18446744073709551615u64).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 103, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
-    require_true(rules_match(@data [..]));
-    data [42] = 2;
-    require_true(!rules_match(@data [..]));
-    data [42] = 1;
-    data [33] = 0;
-    require_true(!rules_match(@data [..]));
+    data[0] = 1;
+    require_true(|bytes|::write_u16(@mutable data[..], 8, |proof_system|::CURRENT).ok);
+    data[10] = 2;
+    data[14] = 4;
+    data[23] = 1;
+    data[27] = 15;
+    require_true(|bytes|::write_bytes(@mutable data[..], 28, "\x01\0\0\0\x01\x01").ok);
+    data[42] = 1;
+    require_true(|bytes|::write_bytes(@mutable data[..], 50, "\x01\0\0\0\x01").ok);
+    data[72] = 13;
+    data[73] = 1;
+    data[77] = 6;
+    require_true(|bytes|::write_bytes(@mutable data[..], 78, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(|bytes|::write_u64(@mutable data[..], 95, 18446744073709551615u64).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 103, "\x01\0\0\0\x03\x01\x80\0\x01").ok);
+    require_true(rules_match(@data[..]));
+    data[42] = 2;
+    require_true(!rules_match(@data[..]));
+    data[42] = 1;
+    data[33] = 0;
+    require_true(!rules_match(@data[..]));
 }
 
 // All six propositional rules. The second conjunct is itself an implication:
@@ -660,54 +663,54 @@ public machine test_nested_proposition_premises_survive_row_rebasing()
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 326];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..101]).ok);
-    data [44] = 1;
-    data [97] = 11;
+    require_true(|bytes|::write_bytes(@mutable data[..], 0, @seed[..101]).ok);
+    data[44] = 1;
+    data[97] = 11;
     // Truth, Truth, Truth implies Truth. Introduce the conjunction and project its implication.
-    require_true(|bytes|::write_bytes(@mutable data [..], 101, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 108, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 115, "\x09\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 101, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 108, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 115, "\x09\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x01\0\0\0").ok);
     require_true(|bytes|::write_bytes(
-        @mutable data [..],
+        @mutable data[..],
         135,
         "\x05\x02\0\0\0\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x07\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x02\0\0\0"
     ).ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 177, "\x06\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x03\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 177, "\x06\x01\0\0\0\0\0\0\0\x03\0\0\0\x01\x01\x08\0\0\0\0\x01\0\0\0\x03\0\0\0").ok);
     // Apply the implication and inject the result into Falsehood or Truth.
-    require_true(|bytes|::write_bytes(@mutable data [..], 205, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 212, "\x0a\x01\0\0\0\x01\x04\0\0\0\x05\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 226, "\x07\x01\0\0\0\0\0\0\0\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 205, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 212, "\x0a\x01\0\0\0\x01\x04\0\0\0\x05\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 226, "\x07\x01\0\0\0\0\0\0\0\x03\0\0\0\x02\x01\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\0\0\0").ok);
     // Both branches prove Truth.
-    require_true(|bytes|::write_bytes(@mutable data [..], 258, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 265, "\x02\0\x01\0\0\0\x01").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 272, "\x08\x02\0\0\0\x01\0\0\0\x01\x07\0\0\0\x08\0\0\0\x09\0\0\0").ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && |evidence|::check_publication_payload(@data [64..294]));
+    require_true(|bytes|::write_bytes(@mutable data[..], 258, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 265, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 272, "\x08\x02\0\0\0\x01\0\0\0\x01\x07\0\0\0\x08\0\0\0\x09\0\0\0").ok);
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && |evidence|::check_publication_payload(@data[64..294]));
     // Change the premise inside the nested implication.
-    data [120] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [120] = 1;
+    data[120] = 2;
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..294]));
+    data[120] = 1;
     // Change only the nested conclusion inside the conjunction.
-    data [146] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [146] = 1;
+    data[146] = 2;
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..294]));
+    data[146] = 1;
     // Project the other conjunct.
-    data [178] = 0;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [178] = 1;
+    data[178] = 0;
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..294]));
+    data[178] = 1;
     // Inject Truth into the Falsehood slot.
-    data [227] = 0;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [227] = 1;
+    data[227] = 0;
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..294]));
+    data[227] = 1;
     // Select a disjunct outside the list.
-    data [227] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..294]));
-    data [227] = 1;
+    data[227] = 2;
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..294]));
+    data[227] = 1;
     // Check the primitive even when both the root and its goal are changed.
     mutable single: [u8; 140];
     require_true(|bytes|::write_bytes(@mutable single[..], 0, @seed[..140]).ok);
@@ -727,18 +730,18 @@ public machine test_implication_body_requires_the_complete_child()
     mutable seed: [u8; 232];
     companion(@mutable seed[..]);
     mutable data: [u8; 180];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
-    data [44] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 89, "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_u16(@mutable data [..], 105, |proof_system|::CURRENT).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 0, @seed[..64]).ok);
+    data[44] = 1;
+    require_true(|bytes|::write_bytes(@mutable data[..], 64, "\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 89, "\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_u16(@mutable data[..], 105, |proof_system|::CURRENT).ok);
     require_true(|bytes|::write_bytes(
-        @mutable data [..],
+        @mutable data[..],
         107,
         "\x02\0\0\0\x02\0\x01\0\0\0\x01\x09\x05\0\0\0\x01\x01\x01\x08\x01\0\0\0\x02\0\0\0\x08\0\0\0\0\x03\0\0\0\0\0\0\0"
     ).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1) && !|evidence|::check_publication_payload(@data [64..148]));
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1) && !|evidence|::check_publication_payload(@data[64..148]));
 }
 
 public machine test_sealed_goal_must_equal_the_root_conclusion()
@@ -750,25 +753,25 @@ public machine test_sealed_goal_must_equal_the_root_conclusion()
     // The first leaf proves Truth. The final row introduces And([Truth]).
     // The proof handle follows the conclusion and is not part of it.
     mutable data: [u8; 172];
-    require_true(|bytes|::write_bytes(@mutable data [..], 0, @seed[..64]).ok);
-    data [44] = 1;
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 78, @seed[69..108]).ok);
-    data [106] = 2;
-    require_true(|bytes|::write_bytes(@mutable data [..], 117, "\x05\x01\0\0\0").ok);
-    require_true(|bytes|::write_bytes(@mutable data [..], 122, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
-    require_true(|bytes|::write_u32(@mutable data [..], 136, 0).ok);
-    reseal_first(@mutable data [..]);
-    require_true(intact(@data [..], 1));
+    require_true(|bytes|::write_bytes(@mutable data[..], 0, @seed[..64]).ok);
+    data[44] = 1;
+    require_true(|bytes|::write_bytes(@mutable data[..], 64, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 78, @seed[69..108]).ok);
+    data[106] = 2;
+    require_true(|bytes|::write_bytes(@mutable data[..], 117, "\x05\x01\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 122, "\x02\0\0\0\x01\x07\x01\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_u32(@mutable data[..], 136, 0).ok);
+    reseal_first(@mutable data[..]);
+    require_true(intact(@data[..], 1));
     // Keep the proof intact and change only the goal to And([Falsehood]).
-    data [68] = 2;
-    reseal_first(@mutable data [..]);
-    require_true(invalid(@data [..]));
+    data[68] = 2;
+    reseal_first(@mutable data[..]);
+    require_true(invalid(@data[..]));
     // A different claim can also have a different encoded length.
-    require_true(|bytes|::write_bytes(@mutable data [..], 64, @seed[64..69]).ok);
+    require_true(|bytes|::write_bytes(@mutable data[..], 64, @seed[64..69]).ok);
     mutable shorter: [u8; 163];
-    require_true(|bytes|::write_bytes(@mutable shorter[..], 0, @data [..69]).ok);
-    require_true(|bytes|::write_bytes(@mutable shorter[..], 69, @data [78..140]).ok);
+    require_true(|bytes|::write_bytes(@mutable shorter[..], 0, @data[..69]).ok);
+    require_true(|bytes|::write_bytes(@mutable shorter[..], 69, @data[78..140]).ok);
     reseal_first(@mutable shorter[..]);
     require_true(invalid(@shorter[..]));
 }
@@ -782,7 +785,7 @@ machine reseal_first(
     let end: u64 = data.length - 32;
     mutable enc: |digest|::DomainDigestEncoder;
     |digest|::dde_init(@mutable enc, "psi-obligation-evidence-fingerprint\0");
-    |digest|::dde_bytes(@mutable enc, @data [48..end]);
+    |digest|::dde_bytes(@mutable enc, @data[48..end]);
     let fingerprint: [u8; 32] = |digest|::dde_finish(@enc);
     require_true(|bytes|::write_bytes(data, end, @fingerprint[..]).ok);
 }
@@ -832,7 +835,7 @@ machine wide_assumption(
                 require_true(|bytes|::write_u32(data, 82 + width + index * 4, index as u32).ok);
                 children(data, width, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -841,10 +844,10 @@ public machine test_wide_assumption_still_requires_ordered_children()
     crashes? Trap
 {
     mutable data: [u8; 589];
-    wide_assumption(@mutable data [..], 89, false);
-    require_true(intact(@data [..], 1));
-    wide_assumption(@mutable data [..], 89, true);
-    require_true(invalid(@data [..]));
+    wide_assumption(@mutable data[..], 89, false);
+    require_true(intact(@data[..], 1));
+    wide_assumption(@mutable data[..], 89, true);
+    require_true(invalid(@data[..]));
     mutable large: [u8; 1429];
     wide_assumption(@mutable large[..], 257, false);
     require_true(
@@ -1005,7 +1008,7 @@ public machine test_dense_operation_owners_charge_once_per_id()
         requires operation <= 8192
         terminates by 8192 - operation
     {
-        transition operation < 8192 {
+        match operation < 8192 {
             true -> {
                 |evidence|::observe_operation(
                     sites,
@@ -1018,7 +1021,7 @@ public machine test_dense_operation_owners_charge_once_per_id()
                 observe_range(sites, ops_index, operation + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1110,9 +1113,9 @@ public machine test_finish_site_matches_unowned_seal_and_publication_error()
     crashes? Trap
 {
     mutable data: [u8; 232];
-    companion(@mutable data [..]);
+    companion(@mutable data[..]);
     mutable slots: [|prefix|::IdentitySlot; 4];
-    let receipt: |evidence|::Receipt = limited(@data [..], @mutable slots[..], 100);
+    let receipt: |evidence|::Receipt = limited(@data[..], @mutable slots[..], 100);
     let seal_count: u64 = match receipt {
         |evidence|::Receipt::Intact { seal_count } -> seal_count,
         _ -> 0

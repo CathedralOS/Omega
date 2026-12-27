@@ -14,14 +14,14 @@ machine check(ordinary: Record) crashes? Trap {
     record.last = Header { value: 21u16 };
     let same: |omega_layout|::OmegaLayout<Record> = explicit(record);
     let mapped: @Record = @same as @Record;
-    transition named.first == 17u8 && named.second == 42u64 && named.last.value == 9u16
+    match named.first == 17u8 && named.second == 42u64 && named.last.value == 9u16
         && mapped.first == 3u8 && mapped.second == 99u64 && mapped.last.value == 21u16
         && size_of::<Record>() == 24u64 && align_of::<Record>() == 8u64
         && size_of::<|omega_layout|::OmegaLayout<Record>>() == size_of::<Record>()
         && align_of::<|omega_layout|::OmegaLayout<Record>>() == align_of::<Record>() {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

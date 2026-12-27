@@ -34,7 +34,7 @@ machine main()
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
             let ok: bool8 = blocks? run_all_checks(@root_buffer);
             |buffer_lib|::buffer_close(move root_buffer);
-            transition ok {
+            match ok {
                 true -> {
                     |console|::Console::write_line("services_tests_cli: all 10 suites + fixtures + embedding passed");
                     |process_exit|::ProcessExit::exit_process(0)
@@ -45,7 +45,7 @@ machine main()
                 }
             }
         }
-    }
+    };
 
     machine run_all_checks(
         root_buffer: @|buffer_lib|::ByteBuffer
@@ -92,7 +92,16 @@ machine main()
         terminates by total_count - case_index {
         transition case_index == total_count {
             true -> true,
-            false -> {
+            false -> verify_all_deployment_cases_advance(bank, case_index, total_count)
+        }
+
+        machine verify_all_deployment_cases_advance(bank: @|runner|::HostFixtureBank, case_index: u64, total_count: u64) -> bool8
+        requires case_index <= total_count
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+        terminates by total_count - case_index
+            requires case_index != total_count {
                 let candidate: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, case_index);
                 let ok: bool8 = |runner|::verify_case_packet_invariants(@candidate);
                 match ok {
@@ -108,7 +117,6 @@ machine main()
                     true -> verify_all_deployment_cases(bank, case_index + 1u64, total_count)
                 }
             }
-        }
     }
 
     machine verify_embedding_and_lookup(
@@ -157,7 +165,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition |case_runner|::case_store_open() {
+        let outcome: bool8 = match |case_runner|::case_store_open() {
             |case_runner|::CaseStoreOutcome::Failed -> false,
             |case_runner|::CaseStoreOutcome::Ok { store as store_init } -> {
                 let first_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
@@ -206,6 +214,7 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

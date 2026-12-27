@@ -159,14 +159,15 @@ machine tuple2_lt(
     b0: u64,
     b1: u64
 ) -> bool8 {
-    match first_arg < b0 {
+    let outcome: bool8 = match first_arg < b0 {
         true -> true,
         false ->
             match first_arg > b0 {
                 true -> false,
                 false -> second_arg < b1
             }
-    }
+    };
+    outcome
 }
 
 machine tuple3_lt(
@@ -177,14 +178,15 @@ machine tuple3_lt(
     b1: u64,
     b2: u64
 ) -> bool8 {
-    match first_arg < b0 {
+    let outcome: bool8 = match first_arg < b0 {
         true -> true,
         false ->
             match first_arg > b0 {
                 true -> false,
                 false -> tuple2_lt(second_arg, a2, b1, b2)
             }
-    }
+    };
+    outcome
 }
 
 machine tuple4_lt(
@@ -197,14 +199,15 @@ machine tuple4_lt(
     b2: u64,
     b3: u64
 ) -> bool8 {
-    match first_arg < b0 {
+    let outcome: bool8 = match first_arg < b0 {
         true -> true,
         false ->
             match first_arg > b0 {
                 true -> false,
                 false -> tuple3_lt(second_arg, a2, a3, b1, b2, b3)
             }
-    }
+    };
+    outcome
 }
 
 machine has_method_requirement_prefix(
@@ -214,15 +217,17 @@ machine has_method_requirement_prefix(
     index: u64
 ) -> bool8
     requires limit <= methods.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         true ->
             match methods[index].requirement_id == req_id {
                 true -> true,
                 false -> has_method_requirement_prefix(methods, limit, req_id, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_row_requirement_prefix(
@@ -232,15 +237,17 @@ machine has_row_requirement_prefix(
     index: u64
 ) -> bool8
     requires limit <= rows.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         true ->
             match rows[index].requirement_id == req_id {
                 true -> true,
                 false -> has_row_requirement_prefix(rows, limit, req_id, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_entry_claims(
@@ -251,8 +258,9 @@ machine validate_entry_claims(
     index: u64
 ) -> u64
     requires total <= claims.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: EntryClaim = claims[index];
             match current.carrier_id == 0 || current.carry_valid != 1 {
@@ -271,7 +279,8 @@ machine validate_entry_claims(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_result_claims(
@@ -282,8 +291,9 @@ machine validate_result_claims(
     index: u64
 ) -> u64
     requires total <= claims.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: ResultClaim = claims[index];
             match current.carry_valid != 1 {
@@ -302,7 +312,8 @@ machine validate_result_claims(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine membership_has_subject(
@@ -310,14 +321,15 @@ machine membership_has_subject(
     parameter_count: u64,
     has_result: u64
 ) -> bool8 {
-    match mask.subject_kind == SUBJECT_NORMAL_RESULT {
+    let outcome: bool8 = match mask.subject_kind == SUBJECT_NORMAL_RESULT {
         true -> has_result == 1 && mask.subject_index == 0,
         false ->
             match mask.subject_kind == SUBJECT_INPUT || mask.subject_kind == SUBJECT_NORMAL_INPUT {
                 true -> mask.subject_index < parameter_count,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine validate_memberships(
@@ -330,8 +342,9 @@ machine validate_memberships(
     index: u64
 ) -> u64
     requires total <= memberships.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: DomainMembership = memberships[index];
             match current.domain_id == 0 || !membership_has_subject(current, parameter_count, has_result) {
@@ -359,14 +372,15 @@ machine validate_memberships(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine sync_invocation_lt(
     prev: SyncInvocation,
     current: SyncInvocation
 ) -> bool8 {
-    match prev.kind < current.kind {
+    let outcome: bool8 = match prev.kind < current.kind {
         true -> true,
         false ->
             match prev.kind > current.kind {
@@ -385,7 +399,8 @@ machine sync_invocation_lt(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_invocations(
@@ -397,8 +412,9 @@ machine validate_invocations(
     index: u64
 ) -> u64
     requires total <= invocations.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: SyncInvocation = invocations[index];
             let valid_item: bool8 = match current.kind == INVOCATION_PARAMETER {
@@ -429,7 +445,8 @@ machine validate_invocations(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_premises(
@@ -440,8 +457,9 @@ machine validate_premises(
     index: u64
 ) -> u64
     requires total <= premises.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: ProgressPremise = premises[index];
             match current.profile_id == 0 || current.subject_tag != 1 || current.routes_ordered != 1 {
@@ -467,7 +485,8 @@ machine validate_premises(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_calling_apps(
@@ -479,8 +498,9 @@ machine validate_calling_apps(
     index: u64
 ) -> u64
     requires total <= apps.length && start <= index && index <= end && end <= total
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
             let current: CallingApplication = apps[index];
             match current.actual_requirement != method_req || current.declaring_application == 0 || current.operands_valid != 1 || current.report_coordinate == 0
@@ -507,7 +527,8 @@ machine validate_calling_apps(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_method_claim_and_membership_subtables(
@@ -519,8 +540,9 @@ machine validate_method_claim_and_membership_subtables(
     memberships: @[DomainMembership],
     membership_total: u64
 ) -> u64
-    requires entry_claim_total <= entry_claims.length && result_claim_total <= result_claims.length && membership_total <= memberships.length {
-    match mask.claim_start <= entry_claim_total && mask.claim_count <= entry_claim_total - mask.claim_start {
+    requires entry_claim_total <= entry_claims.length && result_claim_total <= result_claims.length && membership_total <= memberships.length
+{
+    let outcome: u64 = match mask.claim_start <= entry_claim_total && mask.claim_count <= entry_claim_total - mask.claim_start {
         false -> ERR_ENTRY_CLAIM_ORDER,
         true -> {
             let entry_status: u64 = validate_entry_claims(
@@ -564,7 +586,8 @@ machine validate_method_claim_and_membership_subtables(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_method_invocation_and_tail_subtables(
@@ -576,8 +599,9 @@ machine validate_method_invocation_and_tail_subtables(
     calling_apps: @[CallingApplication],
     calling_app_total: u64
 ) -> u64
-    requires invocation_total <= invocations.length && premise_total <= premises.length && calling_app_total <= calling_apps.length {
-    match mask.invocation_start <= invocation_total && mask.invocation_count <= invocation_total - mask.invocation_start {
+    requires invocation_total <= invocations.length && premise_total <= premises.length && calling_app_total <= calling_apps.length
+{
+    let outcome: u64 = match mask.invocation_start <= invocation_total && mask.invocation_count <= invocation_total - mask.invocation_start {
         false -> ERR_INVOCATION_INVALID,
         true -> {
             let invocation_status: u64 = validate_invocations(
@@ -621,7 +645,8 @@ machine validate_method_invocation_and_tail_subtables(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_method_subtables(
@@ -644,7 +669,8 @@ machine validate_single_method_subtables(
         && membership_total <= memberships.length
         && invocation_total <= invocations.length
         && premise_total <= premises.length
-        && calling_app_total <= calling_apps.length {
+        && calling_app_total <= calling_apps.length
+{
     let prefix_status: u64 = validate_method_claim_and_membership_subtables(
         mask,
         entry_claims,
@@ -654,7 +680,7 @@ machine validate_single_method_subtables(
         memberships,
         membership_total
     );
-    match prefix_status != STATUS_OK {
+    transition prefix_status != STATUS_OK {
         true -> prefix_status,
         false -> validate_method_invocation_and_tail_subtables(mask, invocations, invocation_total, premises, premise_total, calling_apps, calling_app_total)
     }
@@ -663,7 +689,7 @@ machine validate_single_method_subtables(
 machine validate_binding(
     row: RawProviderRow
 ) -> u64 {
-    match row.binding_tag == BINDING_RETIRED || row.binding_tag == BINDING_INDEXED || row.binding_tag == BINDING_IMPORT_A || row.binding_tag == BINDING_IMPORT_B {
+    let outcome: u64 = match row.binding_tag == BINDING_RETIRED || row.binding_tag == BINDING_INDEXED || row.binding_tag == BINDING_IMPORT_A || row.binding_tag == BINDING_IMPORT_B {
         true -> ERR_RETIRED_BINDING_TAG,
         false ->
             match row.binding_tag > BINDING_CHECKED_ADAPTER {
@@ -686,7 +712,8 @@ machine validate_binding(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -726,7 +753,8 @@ public machine binary_search_method_unbounded(
     requirement_id: u64
 ) -> u64
     requires count <= methods.length
-    ensures result <= count {
+    ensures result <= count
+{
     rp_bsearch_method_range(methods, 0, count, count, name_id, requirement_id)
 }
 
@@ -740,8 +768,9 @@ machine rp_bsearch_method_range(
 ) -> u64
     requires lo <= hi && hi <= count && count <= methods.length
     ensures result <= count
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
@@ -760,7 +789,8 @@ machine rp_bsearch_method_range(
             }
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine rp_zero_u64(
@@ -769,14 +799,15 @@ machine rp_zero_u64(
     index: u64
 )
     requires limit <= array.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         true -> {
             array[index] = 0;
             rp_zero_u64(array, limit, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine rp_zero_u8(
@@ -785,14 +816,15 @@ machine rp_zero_u8(
     index: u64
 )
     requires limit <= array.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         true -> {
             array[index] = 0u8;
             rp_zero_u8(array, limit, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine rp_req_table_probe_insert(
@@ -803,8 +835,9 @@ machine rp_req_table_probe_insert(
     req_id: u64
 ) -> bool8
     requires capacity > 0 && capacity <= slots.length && position < capacity && steps <= capacity && req_id != 0
-    terminates by capacity - steps {
-    transition steps < capacity {
+    terminates by capacity - steps
+{
+    let outcome: bool8 = match steps < capacity {
         true -> {
             let existing: u64 = slots[position];
             match existing == 0 {
@@ -826,7 +859,8 @@ machine rp_req_table_probe_insert(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine rp_req_table_insert(
@@ -834,7 +868,8 @@ machine rp_req_table_insert(
     capacity: u64,
     req_id: u64
 ) -> bool8
-    requires capacity > 0 && capacity < 9223372036854775807 && capacity <= slots.length && req_id != 0 {
+    requires capacity > 0 && capacity < 9223372036854775807 && capacity <= slots.length && req_id != 0
+{
     let low: u64 = req_id % capacity;
     let high: u64 = (req_id / capacity) % capacity;
     let mixed: u64 = (low + high) % capacity;
@@ -870,8 +905,9 @@ machine rp_validate_methods_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && index <= method_count
-    terminates by method_count - index {
-    transition index < method_count {
+    terminates by method_count - index
+{
+    let outcome: u64 = match index < method_count {
         true -> {
             let mask: MethodSchema = methods[index];
             match mask.name_id == 0 || mask.requirement_id == 0 || mask.has_result > 1 {
@@ -933,7 +969,8 @@ machine rp_validate_methods_unbounded(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 data RowMethodLookup [copy] {
@@ -988,9 +1025,10 @@ machine rp_lookup_validated_row_method(
         && row_count <= out_rows.length
         && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
         && row_index < row_count
-    ensures result.status != STATUS_OK || result.method_index < method_count {
+    ensures result.status != STATUS_OK || result.method_index < method_count
+{
     let row: RawProviderRow = raw_rows[row_index];
-    match {
+    let outcome: RowMethodLookup = match {
         row.name_id == 0 || row.requirement_id == 0 || row.declared_requirement_id == 0 -> RowMethodLookup { status: ERR_ROW_ORDER_OR_SCHEMA, method_index: 0 },
         row.has_calling_signature > 1 || (row.has_calling_signature == 1 && row.calling_signature == 0) ->
             RowMethodLookup { status: ERR_CALLING_SIGNATURE_INVALID, method_index: 0 },
@@ -1031,7 +1069,8 @@ machine rp_lookup_validated_row_method(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rp_validate_rows_unbounded(
@@ -1054,8 +1093,9 @@ machine rp_validate_rows_unbounded(
         && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
         && index <= row_count
         && covered_count <= index
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    let outcome: u64 = match index < row_count {
         false ->
             match covered_count != method_count {
                 true -> ERR_INCOMPLETE_SCHEMA_COVERAGE,
@@ -1100,7 +1140,8 @@ machine rp_validate_rows_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_ok_provider_plan_summary(
@@ -1162,7 +1203,8 @@ machine rp_validate_plan_tables(
         && row_count <= raw_rows.length
         && row_count <= out_rows.length
         && (!use_method_table || (method_table_cap > 0 && method_table_cap < 9223372036854775807 && method_table_cap <= req_slots_scratch.length))
-        && (!use_row_table || (row_table_cap > 0 && row_table_cap < 9223372036854775807 && row_table_cap <= req_slots_scratch.length)) {
+        && (!use_row_table || (row_table_cap > 0 && row_table_cap < 9223372036854775807 && row_table_cap <= req_slots_scratch.length))
+{
     match use_method_table {
         true -> rp_zero_u64(req_slots_scratch, method_table_cap, 0),
         false -> {}
@@ -1187,7 +1229,7 @@ machine rp_validate_plan_tables(
         calling_app_total,
         0
     );
-    match method_status != STATUS_OK {
+    let outcome: u64 = match method_status != STATUS_OK {
         true -> method_status,
         false -> {
             rp_zero_u8(covered_scratch, method_count, 0);
@@ -1217,7 +1259,8 @@ machine rp_validate_plan_tables(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_provider_plan_input_unbounded(
@@ -1249,8 +1292,9 @@ public machine read_provider_plan_input_unbounded(
         && invocation_total <= invocations.length
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
-        && row_count <= raw_rows.length {
-    match {
+        && row_count <= raw_rows.length
+{
+    let outcome: ProviderPlanSummary = match {
         header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
         header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG || header.has_provider_package > 1 || header.has_origin_package > 1 ->
             fail_plan_summary(ERR_UNKNOWN_SCHEMA),
@@ -1303,5 +1347,6 @@ public machine read_provider_plan_input_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }

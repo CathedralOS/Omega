@@ -28,8 +28,9 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -42,7 +43,8 @@ machine copy_bytes_into(
     cursor: u64,
     source_bytes: @[u8]
 ) -> |reflection|::ByteSpan
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(cursor <= buffer.length && source_bytes.length <= buffer.length - cursor);
     copy_loop(buffer, cursor, source_bytes, 0u64);
     |reflection|::make_byte_span(cursor, source_bytes.length)
@@ -55,14 +57,15 @@ machine copy_bytes_into(
     )
         requires start_offset <= buffer.length && source_bytes.length <= buffer.length - start_offset
         requires byte_index <= source_bytes.length
-        terminates by source_bytes.length - byte_index {
-        transition byte_index < source_bytes.length {
+        terminates by source_bytes.length - byte_index
+    {
+        match byte_index < source_bytes.length {
             false -> {},
             true -> {
                 buffer[start_offset + byte_index] = source_bytes[byte_index];
                 copy_loop(buffer, start_offset, source_bytes, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -72,7 +75,8 @@ machine fill_array_elements_zero(
     count: u64,
     fill_node: u32
 )
-    requires start_offset <= array_elements.length && count <= array_elements.length - start_offset {
+    requires start_offset <= array_elements.length && count <= array_elements.length - start_offset
+{
     fill_loop(array_elements, start_offset, count, fill_node, 0u64)
 
     machine fill_loop(
@@ -84,19 +88,21 @@ machine fill_array_elements_zero(
     )
         requires start_offset <= array_elements.length && count <= array_elements.length - start_offset
         requires element_index <= count
-        terminates by count - element_index {
-        transition element_index < count {
+        terminates by count - element_index
+    {
+        match element_index < count {
             false -> {},
             true -> {
                 array_elements[start_offset + element_index] = fill_node;
                 fill_loop(array_elements, start_offset, count, fill_node, element_index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_authenticated_route_scopes_and_negative_twins()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable byte_pool: [u8; 64];
     let decl_text: [u8; 10] = "demo:stamp";
     let applied_text: [u8; 12] = "demo:stamp()";
@@ -204,7 +210,8 @@ public machine test_authenticated_route_scopes_and_negative_twins()
 }
 
 public machine test_subject_schema_fallback_and_negative_twins()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable byte_pool: [u8; 96];
     let storage_text: [u8; 7] = "storage";
     let image_text: [u8; 10] = "schema_img";
@@ -331,7 +338,8 @@ public machine test_subject_schema_fallback_and_negative_twins()
 }
 
 public machine test_callable_site_inventory_incremental_and_fatal_errors()
-    crashes? Trap {
+    crashes? Trap
+{
     let reflect_callable_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(100u32, 1u32);
     let reflect_callable_state: |reflection|::SymbolKey = |reflection|::make_symbol_key(101u32, 1u32);
     let other_machine: |reflection|::SymbolKey = |reflection|::make_symbol_key(102u32, 1u32);
@@ -648,7 +656,8 @@ public machine test_callable_site_inventory_incremental_and_fatal_errors()
 }
 
 public machine test_policy_roots_and_waits_for_itself()
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(!|access_plans|::access_plans_waits_for_itself());
 
     let policy_sym: |reflection|::SymbolKey = |reflection|::make_symbol_key(1u32, 1u32);
@@ -801,7 +810,8 @@ public machine test_policy_roots_and_waits_for_itself()
 }
 
 public machine test_plan_domain_call_all_six_preconditions()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable byte_pool: [u8; 96];
     let storage_text: [u8; 7] = "storage";
     let image_text: [u8; 6] = "ticket";
@@ -1062,7 +1072,8 @@ public machine test_plan_domain_call_all_six_preconditions()
 // Mirrors `selected_access_plan_family.omg` (`Ticket::Stamped access StampAccess`) plus
 // `Unrestricted` / deny-all `Only([])` inventory bypass and `Unjudged` vs `Fatal` writeback twins.
 public machine test_evaluate_domain_selected_family_and_negative_twins()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable byte_pool: [u8; 512];
     let text_schema: [u8; 6] = "schema";
     let text_issuance: [u8; 8] = "issuance";
@@ -1838,7 +1849,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
 
 public machine run_all_domain_access_plan_tests()
     satisfies DomainAccessPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_authenticated_route_scopes_and_negative_twins();
     test_subject_schema_fallback_and_negative_twins();
     test_callable_site_inventory_incremental_and_fatal_errors();
@@ -1849,7 +1861,8 @@ public machine run_all_domain_access_plan_tests()
 
 public machine test_domain_access_plans_entrypoints_wiring()
     satisfies DomainAccessPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(!|access_plans|::access_plans_waits_for_itself());
     let key: |reflection|::SymbolKey = |reflection|::make_symbol_key(7u32, 1u32);
     assert_true(|reflection|::symbol_key_equal(key, key));
@@ -1863,19 +1876,21 @@ machine fill_80_array_elements(
     value_node: u32
 )
     requires elems.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         true -> {
             elems[index] = value_node;
             fill_80_array_elements(elems, index + 1u64, value_node)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_values_equal_with_scratch_above_64_elements()
     satisfies DomainAccessPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_span: |reflection|::ByteSpan = |reflection|::make_byte_span(0u64, 0u64);
     mutable nodes: [|reflection|::ValueNode; 4];
     nodes[0u64] = |reflection|::ValueNode {

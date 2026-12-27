@@ -14,8 +14,9 @@ machine observed(
     supported: bool8,
     bit: u32
 ) -> u32
-    reaches none {
-    match supported {
+    reaches none
+{
+    transition supported {
         true -> bit,
         false -> 0u32
     }
@@ -24,7 +25,8 @@ machine observed(
 public X86HostCpu satisfies HostCpu {
     machine capture(
     ) -> |cpu|::CpuFeatureSet
-        reaches none {
+        reaches none
+    {
         mutable bits: u32 = 0u32;
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Sse3) == true, |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE3));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Ssse3) == true, |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSSE3));
@@ -53,7 +55,8 @@ public X86HostCpu satisfies HostCpu {
 public Aarch64HostCpu satisfies HostCpu {
     machine capture(
     ) -> |cpu|::CpuFeatureSet
-        reaches none {
+        reaches none
+    {
         mutable bits: u32 = 0u32;
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::DotProd) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_DOT_PROD));
         bits = bits | observed(|arm|::cpu_supports(|arm|::Feature::Pmull) == true, |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_PMULL));
@@ -69,7 +72,8 @@ public machine capture_x86(
     sse2: bool8,
     optional_bits: u32
 ) -> |cpu|::CpuFeatureSet
-    reaches none {
+    reaches none
+{
     let baseline: u32 = |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE2);
     let optional: u32 = optional_bits & |cpu|::X86_ALL_BITS & (~baseline);
     |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: optional | observed(sse2, baseline) })
@@ -79,7 +83,8 @@ public machine capture_aarch64(
     neon: bool8,
     optional_bits: u32
 ) -> |cpu|::CpuFeatureSet
-    reaches none {
+    reaches none
+{
     let baseline: u32 = |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_NEON);
     let optional: u32 = optional_bits & |cpu|::AARCH64_ALL_BITS & (~baseline);
     |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: optional | observed(neon, baseline) })
@@ -92,7 +97,8 @@ public trait HostCpuTests {
 
 public machine test_optional_features_do_not_supply_a_missing_baseline()
     satisfies HostCpuTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sse2: u32 = |cpu|::x86_feature_set_baseline_x86_64().bits;
     let neon: u32 = |cpu|::aarch64_feature_set_baseline_aarch64().bits;
     match capture_x86(false, ~0u32).bits == (|cpu|::X86_ALL_BITS & (~sse2)) && capture_aarch64(false, ~0u32).bits == (|cpu|::AARCH64_ALL_BITS & (~neon)) {
@@ -100,16 +106,17 @@ public machine test_optional_features_do_not_supply_a_missing_baseline()
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_capture_discards_reserved_bits()
     satisfies HostCpuTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match capture_x86(true, ~0u32).bits == |cpu|::X86_ALL_BITS && capture_aarch64(true, ~0u32).bits == |cpu|::AARCH64_ALL_BITS {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

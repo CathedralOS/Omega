@@ -31,7 +31,7 @@ machine inspect(value: ByKey<u8>) -> i32 {
 
 machine main() crashes? Trap {
     let a: Tagged<u8> = Tagged::<u8> { key: Key { value: 9 }, payload: 7u8 };
-    transition inspect(classify(a)) == 9 { true -> done(), false -> bad() }
+    match inspect(classify(a)) == 9 { true -> done(), false -> bad() };
     machine done() { }
     machine bad() crashes Trap { crash Trap; }
 }

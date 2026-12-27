@@ -39,7 +39,7 @@ public machine begin_primary(
             ),
         false -> |lookahead|::PRIMARY_DISPATCH_ERR
     };
-    transition head {
+    let outcome: |st|::Step = match head {
         |lookahead|::PRIMARY_DISPATCH_SELF -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
@@ -66,8 +66,10 @@ public machine begin_primary(
         |lookahead|::PRIMARY_DISPATCH_BARE_IDENT -> primary_identifier_head(source, stream, cursor, generation, table, stack, depth),
         |lookahead|::PRIMARY_DISPATCH_PATH_HEAD -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after)
-                    && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "zero_value") {
+            match |input|::cursor_code(stream, cursor) == |tokens|::KIND_IDENTIFIER && |generic|::at_expression_arguments(stream, after) && |keywords|::lexeme_equals(
+                    |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))),
+                    "zero_value"
+                ) {
                 true -> |st|::Step::ZeroValue {
                         cursor: |input|::cursor_advance(stream, |input|::cursor_advance(stream, after)),
                         depth: depth
@@ -102,7 +104,8 @@ public machine begin_primary(
                 result: primary(source, stream, cursor, generation, table, head),
                 depth: depth
             }
-    }
+    };
+    outcome
 }
 
 machine primary(
@@ -119,10 +122,10 @@ machine primary(
         source_id: cursor.source_id as u32,
         span: |rel|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
     };
-    transition {
+    let outcome: |st|::ExpressionResult = match {
         table.count >= table.nodes.length -> |st|::ExpressionResult::Incomplete,
         head == |lookahead|::PRIMARY_DISPATCH_INTEGER -> {
-            transition |literals|::take_integer_literal(source, stream, cursor) {
+            match |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Invalid -> |st|::ExpressionResult::Refused { error: |st|::ExpressionError::InvalidInteger, site: cursor },
                 |literals|::IntegerResult::UnknownSuffix -> |st|::ExpressionResult::Refused {
                         error: |st|::ExpressionError::UnknownIntegerSuffix,
@@ -138,7 +141,7 @@ machine primary(
             }
         },
         head == |lookahead|::PRIMARY_DISPATCH_FLOAT -> {
-            transition |literals|::take_float_text(
+            match |literals|::take_float_text(
                     source,
                     stream,
                     cursor,
@@ -163,7 +166,7 @@ machine primary(
             }
         },
         head == |lookahead|::PRIMARY_DISPATCH_STRING -> {
-            transition |input|::take_string_bytes(stream, cursor) {
+            match |input|::take_string_bytes(stream, cursor) {
                 |input|::StringResult::Taken { byte_start, byte_end, rest } ->
                     |st|::insert(table, generation, location, |values|::ExpressionNode::String { byte_start: byte_start, byte_end: byte_end }, rest),
                 |input|::StringResult::Refused { refusal } -> |st|::ExpressionResult::Incomplete
@@ -178,7 +181,8 @@ machine primary(
                 |input|::cursor_advance(stream, cursor)
             ),
         _ -> |st|::ExpressionResult::Incomplete
-    }
+    };
+    outcome
 }
 
 machine utf16_literal(
@@ -188,9 +192,9 @@ machine utf16_literal(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> |st|::ExpressionResult {
-    transition |input|::take_string(stream, quoted) {
+    let outcome: |st|::ExpressionResult = match |input|::take_string(stream, quoted) {
         |input|::StringResult::Refused { refusal } -> {
-            transition refusal.kind == |input|::REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED {
+            match refusal.kind == |input|::REFUSAL_RAW_BYTE_STRING_NOT_ALLOWED {
                 true -> |st|::ExpressionResult::Refused {
                         error: |st|::ExpressionError::RawByteStringNotAllowed,
                         site: quoted
@@ -202,7 +206,7 @@ machine utf16_literal(
             let first: u64 = byte_start as u64;
             let end: u64 = byte_end as u64;
             let base: u32 = table.handle_count;
-            transition {
+            match {
                 first > end || end > |tokens|::stream_decoded_bytes_len(stream) -> |st|::ExpressionResult::Incomplete,
                 !append_utf16(table, generation, |tokens|::stream_decoded_range(stream, first, end), 0, 0u32, 0u8) -> |st|::ExpressionResult::Incomplete,
                 table.handle_count < base || (table.handle_count - base) as u64 > 4294967295u64 - (base as u64) -> |st|::ExpressionResult::Incomplete,
@@ -222,7 +226,8 @@ machine utf16_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // take_string has validated the UTF-8. Accumulate each scalar's six-bit
@@ -238,11 +243,11 @@ machine append_utf16(
     requires index <= bytes.length
     terminates by bytes.length - index
 {
-    transition index == bytes.length {
+    let outcome: bool8 = match index == bytes.length {
         true -> remaining == 0u8,
         false -> {
             let byte: u32 = bytes[index] as u32;
-            transition {
+            match {
                 remaining == 0u8 && byte >= 240u32 -> append_utf16(table, generation, bytes, index + 1, byte % 8u32, 3u8),
                 remaining == 0u8 && byte >= 224u32 -> append_utf16(table, generation, bytes, index + 1, byte % 16u32, 2u8),
                 remaining == 0u8 && byte >= 192u32 -> append_utf16(table, generation, bytes, index + 1, byte % 32u32, 1u8),
@@ -253,21 +258,22 @@ machine append_utf16(
                         true -> byte,
                         false -> prefix * 64u32 + byte % 64u32
                     };
-                    transition emit_scalar(table, generation, scalar) {
+                    match emit_scalar(table, generation, scalar) {
                         true -> append_utf16(table, generation, bytes, index + 1, 0u32, 0u8),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_scalar(
         table: @mutable |values|::ExpressionTable,
         generation: u32,
         scalar: u32
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             scalar <= 0xFFFFu32 -> |values|::append_integer_element(table, generation, scalar as u16),
             scalar <= 0x10FFFFu32 -> {
                 let offset: u32 = scalar - 0x10000u32;
@@ -276,7 +282,8 @@ machine append_utf16(
                 |values|::append_integer_element(table, generation, high as u16) && |values|::append_integer_element(table, generation, low as u16)
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -291,12 +298,12 @@ machine primary_identifier_head(
     stack: @mutable |st|::ExpressionStack,
     depth: u64
 ) -> |st|::Step {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: |st|::Step = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> |st|::refuse(|st|::ExpressionError::ExpectedExpression, cursor),
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-            transition {
+            match {
                 code == |tokens|::KIND_STRING_LITERAL && |keywords|::lexeme_equals(|text|::spelling(source, span), "utf16") ->
                     |st|::Step::Value {
                         result: utf16_literal(stream, rest, span.start as u64, generation, table),
@@ -307,7 +314,8 @@ machine primary_identifier_head(
                 _ -> single_name(source, stream, cursor, rest, generation, table, stack, depth, member)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine single_name(
@@ -322,7 +330,7 @@ machine single_name(
     member: |identifiers|::Identifier
 ) -> |st|::Step {
     let slot: u32 = table.path_count;
-    transition slot < 4294967295u32 && |values|::ensure_path_slot(table, slot) {
+    let outcome: |st|::Step = match slot < 4294967295u32 && |values|::ensure_path_slot(table, slot) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             |values|::expr_path_members_set(table, slot as u64, member);
@@ -330,7 +338,8 @@ machine single_name(
             let members: |rel|::PageHandleSpan = |values|::appended_span(slot, generation, 1);
             primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, member, members)
         }
-    }
+    };
+    outcome
 }
 
 machine primary_path_head(
@@ -342,18 +351,19 @@ machine primary_path_head(
     stack: @mutable |st|::ExpressionStack,
     depth: u64
 ) -> |st|::Step {
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::FullName) {
+    let outcome: |st|::Step = match |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::FullName) {
         |paths|::PathResult::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         |paths|::PathResult::Expected { expected, site } -> |st|::Step::Stop {
                 result: |st|::ExpressionResult::Expected { code: expected, site: site }
             },
         |paths|::PathResult::Parsed { name, members, rest } -> {
-            transition starts_constructor(|input|::cursor_code(stream, rest), stack, depth) {
+            match starts_constructor(|input|::cursor_code(stream, rest), stack, depth) {
                 true -> begin_constructor(source, stream, rest, generation, table, stack, depth, name, |rel|::PageHandle { .. }),
                 false -> primary_name_value(source, stream, cursor, rest, generation, table, stack, depth, name, members)
             }
         }
-    }
+    };
+    outcome
 }
 
 // expressions/parse.rs::is_equality_operand. Parentheses can wrap one
@@ -368,12 +378,12 @@ public machine equality_operand(
 {
     let code: u8 = |input|::cursor_code(stream, rest);
     let frames: @[|st|::Frame] = |dyn|::as_slice::<|st|::Frame>(@stack.frames);
-    transition {
+    let outcome: bool8 = match {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL -> true,
         depth <= stack.base || depth > frames.length -> false,
         _ -> {
             let frame: |st|::Frame = frames[depth - 1];
-            transition frame {
+            match frame {
                 |st|::Frame::Binary { infix,.. } ->
                     (infix.operator in |values|::BinaryOperator::Equal) || (infix.operator in |values|::BinaryOperator::NotEqual),
                 |st|::Frame::Prefix { .. } -> equality_operand(stream, stack, depth - 1, rest),
@@ -388,7 +398,8 @@ public machine equality_operand(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The delimiter belongs to the surrounding expression or clause. A
@@ -401,7 +412,7 @@ public machine accepts_type_operand(
     rest: |input|::ParserCursor
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, rest);
-    transition {
+    let outcome: bool8 = match {
         !equality_operand(stream, stack, depth, rest) -> false,
         rest.pos >= rest.end -> true,
         code == |input|::PUNCT_LEFT_BRACE -> !allows_constructor(stack, depth),
@@ -423,7 +434,8 @@ public machine accepts_type_operand(
             code == |st|::ARROW || code == |input|::PUNCT_RIGHT_PAREN || code == |input|::PUNCT_RIGHT_BRACE || code == |input|::PUNCT_COMMA || code == |input|::PUNCT_SEMICOLON
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AND_AND || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE_PIPE
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL_EQUAL || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EXCLAMATION_EQUAL
-    }
+    };
+    outcome
 }
 
 public machine finish_type_operand(
@@ -434,7 +446,7 @@ public machine finish_type_operand(
     type_reference: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> |st|::Step {
-    transition rest.pos > start.pos && rest.pos <= |tokens|::COMPACT_MAX_TOKENS {
+    let outcome: |st|::Step = match rest.pos > start.pos && rest.pos <= |tokens|::COMPACT_MAX_TOKENS {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let first: |tokens|::TokenSpan = |tokens|::stream_span(stream, (start.pos as u64));
@@ -447,7 +459,8 @@ public machine finish_type_operand(
                 depth: depth
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation pre-check for `in <domain><...>`: skips optional `|alias|::`,
@@ -472,13 +485,14 @@ machine in_domain_may_have_type_args(
             }
         }
     };
-    transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after_qualifier)) {
+    let outcome: bool8 = match |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after_qualifier)) {
         false -> false,
         true -> {
             let tail: |input|::ParserCursor = |input|::cursor_advance(stream, after_qualifier);
             skip_members_to_less(stream, tail, less_code, |tokens|::COMPACT_MAX_TOKENS)
         }
-    }
+    };
+    outcome
 
     machine skip_members_to_less(
         stream: @|tokens|::CompactTokenStream,
@@ -489,17 +503,18 @@ machine in_domain_may_have_type_args(
         terminates by remaining
     {
         let code: u8 = |input|::cursor_code(stream, cursor);
-        transition {
+        let outcome: bool8 = match {
             code == less_code -> true,
             remaining == 0u64 || code != |input|::PUNCT_COLON_COLON -> false,
             _ -> {
                 let member: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-                transition |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) {
+                match |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) {
                     false -> false,
                     true -> skip_members_to_less(stream, |input|::cursor_advance(stream, member), less_code, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -512,7 +527,7 @@ machine probe_in_domain_opening(
     less_code: u8
 ) -> |input|::ParserCursor {
     let after_in: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-    match in_domain_may_have_type_args(stream, after_in, less_code) {
+    let outcome: |input|::ParserCursor = match in_domain_may_have_type_args(stream, after_in, less_code) {
         false -> rest,
         true -> {
             let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
@@ -523,7 +538,8 @@ machine probe_in_domain_opening(
                 _ -> rest
             }
         }
-    }
+    };
+    outcome
 }
 
 machine primary_name_value(
@@ -542,11 +558,11 @@ machine primary_name_value(
     let less_code: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
     // Fast path: only `<` (generic type operand) or `in <domain><...>` can
     // turn a name into a type operand. Everything else is an ordinary name.
-    transition (stack.goal in |st|::Goal::ConstInteger) || (code != less_code && code != |tokens|::KIND_IDENTIFIER) {
+    let outcome: |st|::Step = match (stack.goal in |st|::Goal::ConstInteger) || (code != less_code && code != |tokens|::KIND_IDENTIFIER) {
         true -> ordinary_name(rest, generation, table, depth, name, members),
         false -> {
             let is_in_keyword: bool8 = code == |tokens|::KIND_IDENTIFIER && |input|::at_contextual(source, stream, rest, "in");
-            transition code != less_code && !is_in_keyword {
+            match code != less_code && !is_in_keyword {
                 true -> ordinary_name(rest, generation, table, depth, name, members),
                 false -> {
                     // Only an applied domain can turn membership into a type operand.
@@ -563,7 +579,7 @@ machine primary_name_value(
                                 _ -> false
                             }
                     };
-                    transition candidate {
+                    match candidate {
                         true -> {
                             stack.pending_type_cursor = cursor;
                             stack.pending_type_depth = depth;
@@ -575,7 +591,8 @@ machine primary_name_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ordinary_name(
@@ -603,19 +620,19 @@ public machine at_pattern_head(
     stack: @|st|::ExpressionStack,
     depth: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         depth == stack.base && depth < |dyn|::len::<u32>(@stack.starts) && stack.goal in |st|::Goal::PatternComponent ->
             |records|::is_head(table, handle, |dyn|::as_slice::<u32>(@stack.starts)[depth] as u64),
         depth <= stack.base || depth > |dyn|::len::<|st|::Frame>(@stack.frames) -> false,
         _ -> {
             let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
-            transition frame_copy {
+            match frame_copy {
                 |st|::Frame::Match -> {
-                    transition depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
+                    match depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
                         false -> false,
                         true -> {
                             let state: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
-                            transition state.phase {
+                            match state.phase {
                                 |arms|::Phase::Condition ->
                                     state.subjects.count == 1 && |records|::is_head(
                                         table,
@@ -632,7 +649,8 @@ public machine at_pattern_head(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine begin_named_pattern(
@@ -651,19 +669,20 @@ public machine begin_named_pattern(
         false -> false,
         true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
     };
-    transition is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+    let outcome: |st|::Step = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let next: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
             let pattern: |values|::TableDestructurePattern = |records|::retain_pattern(source, table, types, handle);
             _ = |st|::set_decomp(@mutable stack.match_decompositions, depth - 1, pattern);
             let first: u64 = stack.match_fields.used;
-            transition pattern.head.arena_index != 0 {
+            match pattern.head.arena_index != 0 {
                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 true -> |mexpr|::named_pattern(source, stream, |input|::cursor_advance(stream, opening), table, stack, depth - 1, next, first, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine before_body(
@@ -695,11 +714,11 @@ public machine applied_constructor(
     opening: |input|::ParserCursor
 ) -> |st|::Step {
     let slot: u64 = head.arena_index as u64;
-    transition slot > 0 && slot == table.count {
+    let outcome: |st|::Step = match slot > 0 && slot == table.count {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let applied: |records|::Applied = |records|::retain_application(source, table, types, head.generation, root);
-            transition applied.application_type.arena_index != 0 {
+            match applied.application_type.arena_index != 0 {
                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 true -> {
                     table.count = slot - 1;
@@ -707,7 +726,8 @@ public machine applied_constructor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine begin_constructor(
@@ -741,7 +761,8 @@ public machine constructor_fields(
     depth: u64,
     frame: |constructors|::StructLiteralFrame
 ) -> |st|::Step {
-    transition cursor.pos <= cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && frame.field_base <= table.pending_fields && table.pending_fields <= table.fields.length {
+    let outcome: |st|::Step = match cursor.pos <= cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && frame.field_base <= table.pending_fields
+            && table.pending_fields <= table.fields.length {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let step: |constructors|::StructLiteralStep = |constructors|::fields(
@@ -750,15 +771,15 @@ public machine constructor_fields(
                 table,
                 generation
             );
-            transition step {
+            match step {
                 |constructors|::StructLiteralStep::Closed { literal, closing } -> {
                     let cur_pos: u64 = cursor.pos as u64;
                     let cur_end: u64 = cursor.end as u64;
-                    transition cur_pos <= cur_end && cur_end <= 4294967295u64 && closing < cur_end - cur_pos {
+                    match cur_pos <= cur_end && cur_end <= 4294967295u64 && closing < cur_end - cur_pos {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> {
                             let end_pos: u64 = cur_pos +% closing;
-                            transition end_pos < cur_end {
+                            match end_pos < cur_end {
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 true -> {
                                     mutable end: |input|::ParserCursor = cursor;
@@ -785,7 +806,7 @@ public machine constructor_fields(
                         result: |st|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor }
                     },
                 |constructors|::StructLiteralStep::Field -> {
-                    transition |paths|::field_name(source, stream, cursor, generation, |paths|::FieldSite::Literal, table) {
+                    match |paths|::field_name(source, stream, cursor, generation, |paths|::FieldSite::Literal, table) {
                         |paths|::FieldName::ExpectedIdentifier { site } ->
                             |st|::Step::Stop {
                                 result: |st|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site }
@@ -793,7 +814,7 @@ public machine constructor_fields(
                         |paths|::FieldName::Full -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         |paths|::FieldName::Parsed { qualifier, name, rest,.. } -> {
                             let colon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
-                            transition {
+                            match {
                                 |input|::cursor_code(stream, rest) != colon ->
                                     |st|::Step::Stop {
                                         result: |st|::ExpressionResult::Expected { code: colon, site: rest }
@@ -807,7 +828,8 @@ public machine constructor_fields(
                 _ -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The subject or guard owns the entire outer operator chain. A group,
@@ -818,11 +840,11 @@ public machine allows_constructor(
 ) -> bool8
     terminates by depth
 {
-    transition depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
+    let outcome: bool8 = match depth > stack.base && depth <= |dyn|::len::<|st|::Frame>(@stack.frames) {
         false -> !before_body(stack.goal),
         true -> {
             let frame_copy: |st|::Frame = |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1];
-            transition frame_copy {
+            match frame_copy {
                 |st|::Frame::Binary { .. } -> allows_constructor(stack, depth - 1),
                 |st|::Frame::Prefix -> allows_constructor(stack, depth - 1),
                 |st|::Frame::SimplePrefix { .. } -> allows_constructor(stack, depth - 1),
@@ -838,5 +860,6 @@ public machine allows_constructor(
                 |st|::Frame::IndexEnd -> true
             }
         }
-    }
+    };
+    outcome
 }

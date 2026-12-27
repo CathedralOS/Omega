@@ -8,14 +8,19 @@ machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool8
     terminates by a.length - i
 {
     transition i < a.length {
-        true -> {
+        true -> bytes_eq_loop_advance(a, b, i),
+        _ -> true
+    }
+
+    machine bytes_eq_loop_advance(a: @[u8], b: @[u8], i: u64) -> bool8
+    requires a.length == b.length && i <= a.length
+    terminates by a.length - i
+        requires i < a.length {
             transition a[i] == b[i] {
                 true -> bytes_eq_loop(a, b, i + 1u64),
                 _ -> false
             }
-        },
-        _ -> true
-    }
+        }
 }
 
 machine bytes_eq(a: @[u8], b: @[u8]) -> bool8 {
@@ -43,26 +48,44 @@ machine bsearch_const(arr: @[u8; 16], low: u64, span: u64, target: u8) -> u64
 {
     transition span == 0u64 {
         true -> low,
-        false -> {
+        false -> bsearch_const_advance(arr, low, span, target)
+    }
+
+    machine bsearch_const_advance(arr: @[u8; 16], low: u64, span: u64, target: u8) -> u64
+    requires low <= 16u64 && span <= 16u64 - low
+    terminates by span
+        requires span > 0u64 {
             let rem: u64 = span - 1u64;
             let half: u64 = span / 2u64;
             transition half <= rem && half <= 16u64 - low {
                 false -> low,
-                true -> {
+                true -> bsearch_const_step_2(arr, low, span, target, half, rem)
+            }
+
+            machine bsearch_const_step_2(arr: @[u8; 16], low: u64, span: u64, target: u8, half: u64, rem: u64) -> u64
+    requires low <= 16u64 && span <= 16u64 - low
+    terminates by span
+        requires span > 0u64
+                requires half <= rem && half <= 16u64 - low {
                     let mid: u64 = low + half;
                     transition mid >= 16u64 {
                         true -> low,
-                        false -> {
+                        false -> bsearch_const_step_3(arr, low, span, target, half, rem, mid)
+                    }
+
+                    machine bsearch_const_step_3(arr: @[u8; 16], low: u64, span: u64, target: u8, half: u64, rem: u64, mid: u64) -> u64
+    requires low <= 16u64 && span <= 16u64 - low
+    terminates by span
+        requires span > 0u64
+                requires half <= rem && half <= 16u64 - low
+                        requires mid < 16u64 {
                             transition arr[mid] < target {
                                 true -> bsearch_const(arr, mid + 1u64, rem - half, target),
                                 _ -> bsearch_const(arr, low, half, target)
                             }
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine bsearch_slice(s: @[u8], low: u64, span: u64, target: u8) -> Found
@@ -70,27 +93,40 @@ machine bsearch_slice(s: @[u8], low: u64, span: u64, target: u8) -> Found
     ensures result.pos <= s.length
     terminates by span
 {
-    match span == 0u64 {
+    transition span == 0u64 {
         true -> Found { pos: low },
-        false -> {
+        false -> bsearch_slice_advance(s, low, span, target)
+    }
+
+    machine bsearch_slice_advance(s: @[u8], low: u64, span: u64, target: u8) -> Found
+    requires low <= s.length && span <= s.length - low
+    ensures result.pos <= s.length
+    terminates by span
+        requires span > 0u64 {
             let rem: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= rem && half < s.length - low {
-                true -> {
+            transition half <= rem && half < s.length - low {
+                true -> bsearch_slice_step_2(s, low, span, target, half, rem),
+                false -> Found { pos: low }
+            }
+
+            machine bsearch_slice_step_2(s: @[u8], low: u64, span: u64, target: u8, half: u64, rem: u64) -> Found
+    requires low <= s.length && span <= s.length - low
+    ensures result.pos <= s.length
+    terminates by span
+        requires span > 0u64
+                requires half <= rem && half < s.length - low {
                     let mid: u64 = low + half;
                     transition s[mid] < target {
                         true -> bsearch_slice(s, mid + 1u64, rem - half, target),
                         _ -> bsearch_slice(s, low, half, target)
                     }
-                },
-                false -> Found { pos: low }
-            }
+                }
         }
-    }
 }
 
 machine check_width_start(text: @[u8], pos: u64) -> u8 {
-    match pos < text.length {
+    let outcome: u8 = match pos < text.length {
         false -> 0u8,
         true -> {
             let width_start: u64 = pos + 1u64;
@@ -99,7 +135,8 @@ machine check_width_start(text: @[u8], pos: u64) -> u8 {
                 false -> text[width_start]
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_zero_base(src: @[u8], dst: @mutable [u8], base: u64, idx: u64)
@@ -108,20 +145,25 @@ machine copy_zero_base(src: @[u8], dst: @mutable [u8], base: u64, idx: u64)
 {
     transition idx >= src.length {
         true -> {},
-        _ -> {
+        _ -> copy_zero_base_advance(src, dst, base, idx)
+    }
+
+    machine copy_zero_base_advance(src: @[u8], dst: @mutable [u8], base: u64, idx: u64)
+    requires base <= dst.length && src.length <= dst.length - base && idx <= src.length
+    terminates by src.length - idx
+        requires idx < src.length {
             dst[base + idx] = src[idx];
             copy_zero_base(src, dst, base, idx + 1u64)
         }
-    }
 }
 
 machine write_joined(root: @[u8], field: @[u8], out: @mutable [u8]) -> u64 {
-    transition root.length >= out.length {
+    let outcome: u64 = match root.length >= out.length {
         true -> 0u64,
         _ -> {
             let prefix: u64 = root.length + 1u64;
             let avail: u64 = out.length - prefix;
-            transition field.length > avail {
+            match field.length > avail {
                 true -> 0u64,
                 _ -> {
                     copy_zero_base(root, out, 0u64, 0u64);
@@ -131,7 +173,8 @@ machine write_joined(root: @[u8], field: @[u8], out: @mutable [u8]) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_subrange_end(pos: u64, count: u64) -> u64

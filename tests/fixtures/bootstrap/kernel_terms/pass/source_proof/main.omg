@@ -10,7 +10,7 @@ machine main() -> u8 terminates? {
     mutable parameters: [|dexpr|::MathParameter; 1];
     let accepted: u8 = |verifier|::verify_program_math_decls(source, @valid[0..1], @aliases[0..0], @parameters[0..0]);
     let rejected: u8 = |verifier|::verify_program_math_decls(source, @invalid[0..1], @aliases[0..0], @parameters[0..0]);
-    match accepted == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
+    transition accepted == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
         true -> 42, _ -> 7
     }
 }

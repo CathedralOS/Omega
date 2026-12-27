@@ -162,14 +162,15 @@ public data LookupResult [copy] {
 public machine direct_binding_source_from_execution(
     execution_kind: u8
 ) -> u8 {
-    match execution_kind == |sch|::EXEC_PROVIDER {
+    let outcome: u8 = match execution_kind == |sch|::EXEC_PROVIDER {
         true -> SOURCE_PROVIDER,
         false ->
             match execution_kind == |sch|::EXEC_HOSTED_PRIMITIVE || execution_kind == |sch|::EXEC_NUMERIC_PRIMITIVE {
                 true -> SOURCE_COMPILER_CATALOG,
                 false -> SOURCE_ERR_COMPILER_OWNED
             }
-    }
+    };
+    outcome
 }
 
 machine u64_in_slice_loop(
@@ -180,16 +181,18 @@ machine u64_in_slice_loop(
     index: u64
 ) -> bool8
     requires start <= array.length && byte_length <= array.length - start && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
-            transition array[start + index] == value {
+            match array[start + index] == value {
                 true -> true,
                 false -> u64_in_slice_loop(array, start, byte_length, value, index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine leaf_matches_any_requirement(
@@ -197,7 +200,8 @@ public machine leaf_matches_any_requirement(
     unbound: @[u64],
     unbound_len: u64
 ) -> bool8
-    requires unbound_len <= unbound.length {
+    requires unbound_len <= unbound.length
+{
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
         false -> u64_in_slice_loop(unbound, 0u64, unbound_len, leaf.row_requirement_identity, 0u64)
@@ -209,15 +213,17 @@ public machine leaf_matches_any_sorted_requirement(
     sorted_unbound: @[u64],
     unbound_len: u64
 ) -> bool8
-    requires unbound_len <= sorted_unbound.length {
-    transition leaf.row_count == 0u64 || unbound_len == 0u64 {
+    requires unbound_len <= sorted_unbound.length
+{
+    let outcome: bool8 = match leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
         false ->
             match unbound_len > 8u64 {
                 true -> |sch|::binary_search_u64_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity),
                 false -> u64_in_slice_loop(sorted_unbound, 0u64, unbound_len, leaf.row_requirement_identity, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_boundary_by_id_loop(
@@ -228,15 +234,16 @@ machine find_boundary_by_id_loop(
     first_idx: u64
 ) -> u64
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    transition id == 0u64 {
+    terminates by boundaries.length - index
+{
+    let outcome: u64 = match id == 0u64 {
         true -> boundaries.length,
         false -> {
-            transition index < boundaries.length {
+            match index < boundaries.length {
                 true -> {
-                    transition boundaries[index].id == id {
+                    match boundaries[index].id == id {
                         true -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> find_boundary_by_id_loop(boundaries, id, index + 1u64, 1u64, index),
                                 false -> boundaries.length
                             }
@@ -251,7 +258,8 @@ machine find_boundary_by_id_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_abi_by_boundary_loop(
@@ -262,15 +270,16 @@ machine find_abi_by_boundary_loop(
     first_idx: u64
 ) -> u64
     requires index <= abis.length
-    terminates by abis.length - index {
-    transition boundary_id == 0u64 {
+    terminates by abis.length - index
+{
+    let outcome: u64 = match boundary_id == 0u64 {
         true -> abis.length,
         false -> {
-            transition index < abis.length {
+            match index < abis.length {
                 true -> {
-                    transition abis[index].boundary_id == boundary_id {
+                    match abis[index].boundary_id == boundary_id {
                         true -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> find_abi_by_boundary_loop(abis, boundary_id, index + 1u64, 1u64, index),
                                 false -> abis.length
                             }
@@ -285,7 +294,8 @@ machine find_abi_by_boundary_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_ordinal_mask_loop(
@@ -297,8 +307,9 @@ machine mark_ordinal_mask_loop(
     mask: u64
 ) -> u64
     requires start <= array.length && byte_length <= array.length - start && index <= byte_length && limit <= 64u64
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             let ord: u64 = array[start + index];
             let next_mask: u64 = match ord < limit && ord < 64u64 {
@@ -308,7 +319,8 @@ machine mark_ordinal_mask_loop(
             mark_ordinal_mask_loop(array, start, byte_length, limit, index + 1u64, next_mask)
         },
         false -> mask
-    }
+    };
+    outcome
 }
 
 machine check_abi_operands_loop(
@@ -324,15 +336,16 @@ machine check_abi_operands_loop(
     requires op_start <= operands.length && op_len <= operands.length - op_start
     requires cb_start <= cb_formals.length && cb_len <= cb_formals.length - cb_start
     requires ord <= method_arg_count
-    terminates by method_arg_count - ord {
-    transition ord < method_arg_count {
+    terminates by method_arg_count - ord
+{
+    let outcome: bool8 = match ord < method_arg_count {
         true -> {
             let in_ops: bool8 = u64_in_slice_loop(operands, op_start, op_len, ord, 0u64);
-            transition in_ops {
+            match in_ops {
                 true -> check_abi_operands_loop(method_arg_count, operands, op_start, op_len, cb_formals, cb_start, cb_len, ord + 1u64),
                 false -> {
                     let is_cb: bool8 = u64_in_slice_loop(cb_formals, cb_start, cb_len, ord, 0u64);
-                    transition is_cb {
+                    match is_cb {
                         true -> check_abi_operands_loop(method_arg_count, operands, op_start, op_len, cb_formals, cb_start, cb_len, ord + 1u64),
                         false -> false
                     }
@@ -340,7 +353,8 @@ machine check_abi_operands_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine lookup_err(
@@ -359,8 +373,9 @@ machine abi_covers_all_method_arguments(
     cb_formals_len: u64
 ) -> bool8
     requires operands_start <= abi_operands.length && operands_len <= abi_operands.length - operands_start
-    requires cb_formals_start <= abi_cb_formals.length && cb_formals_len <= abi_cb_formals.length - cb_formals_start {
-    match {
+    requires cb_formals_start <= abi_cb_formals.length && cb_formals_len <= abi_cb_formals.length - cb_formals_start
+{
+    let outcome: bool8 = match {
         method_argument_count == 0u64 -> true,
         method_argument_count <= 64u64 -> {
             let mask_ops: u64 = mark_ordinal_mask_loop(abi_operands, operands_start, operands_len, method_argument_count, 0u64, 0u64);
@@ -369,7 +384,8 @@ machine abi_covers_all_method_arguments(
             mask_all == expected_mask
         },
         _ -> check_abi_operands_loop(method_argument_count, abi_operands, operands_start, operands_len, abi_cb_formals, cb_formals_start, cb_formals_len, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine declared_calling_abi(
@@ -380,7 +396,7 @@ public machine declared_calling_abi(
     boundary_id: u64
 ) -> LookupResult {
     let boundary_index: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
-    match boundary_index >= boundaries.length {
+    let outcome: LookupResult = match boundary_index >= boundaries.length {
         true -> lookup_err(DB_ERR_NO_CALLABLE_DECL),
         false -> {
             let boundary: |sch|::BoundaryDeclInput = boundaries[boundary_index];
@@ -406,7 +422,8 @@ public machine declared_calling_abi(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_service_loop(
@@ -417,12 +434,13 @@ machine find_unique_service_loop(
     first_idx: u64
 ) -> LookupResult
     requires entry_index <= services.length
-    terminates by services.length - entry_index {
-    transition entry_index < services.length {
+    terminates by services.length - entry_index
+{
+    let outcome: LookupResult = match entry_index < services.length {
         true -> {
-            transition services[entry_index].id == id {
+            match services[entry_index].id == id {
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> find_unique_service_loop(services, id, entry_index + 1u64, 1u64, entry_index),
                         false -> LookupResult { status: DB_ERR_NO_UNIQUE_SERVICE, index: 0u64 }
                     }
@@ -435,7 +453,8 @@ machine find_unique_service_loop(
                 true -> LookupResult { status: DB_OK, index: first_idx },
                 false -> LookupResult { status: DB_ERR_NO_UNIQUE_SERVICE, index: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_terminal_schema_loop(
@@ -447,16 +466,17 @@ machine find_terminal_schema_loop(
     first_idx: u64
 ) -> u64
     requires index <= schemas.length
-    terminates by schemas.length - index {
-    transition owner_id == 0u64 || svc_ident_id == 0u64 {
+    terminates by schemas.length - index
+{
+    let outcome: u64 = match owner_id == 0u64 || svc_ident_id == 0u64 {
         true -> schemas.length,
         false -> {
-            transition index < schemas.length {
+            match index < schemas.length {
                 true -> {
                     let state: TerminalServiceSchemaSpec = schemas[index];
-                    transition state.owner_id == owner_id && state.service_identity_id == svc_ident_id {
+                    match state.owner_id == owner_id && state.service_identity_id == svc_ident_id {
                         true -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> find_terminal_schema_loop(schemas, owner_id, svc_ident_id, index + 1u64, 1u64, index),
                                 false -> schemas.length
                             }
@@ -471,7 +491,8 @@ machine find_terminal_schema_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_method_loop(
@@ -484,12 +505,13 @@ machine find_unique_method_loop(
     first_idx: u64
 ) -> LookupResult
     requires start <= methods.length && byte_length <= methods.length - start && entry_index <= byte_length
-    terminates by byte_length - entry_index {
-    transition entry_index < byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: LookupResult = match entry_index < byte_length {
         true -> {
-            transition methods[start + entry_index].requirement_identity == req_id {
+            match methods[start + entry_index].requirement_identity == req_id {
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> find_unique_method_loop(methods, start, byte_length, req_id, entry_index + 1u64, 1u64, start + entry_index),
                         false -> LookupResult { status: DB_ERR_NO_UNIQUE_METHOD, index: 0u64 }
                     }
@@ -502,7 +524,8 @@ machine find_unique_method_loop(
                 true -> LookupResult { status: DB_OK, index: first_idx },
                 false -> LookupResult { status: DB_ERR_NO_UNIQUE_METHOD, index: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine declared_schema_check_abi_and_method(
@@ -516,9 +539,10 @@ machine declared_schema_check_abi_and_method(
     abi_cb_formals: @[u64],
     boundary_id: u64
 ) -> LookupResult
-    requires schema_index < terminal_schemas.length {
+    requires schema_index < terminal_schemas.length
+{
     let abi_result: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, boundary_id);
-    match abi_result.status != DB_OK || abi_result.index >= abis.length {
+    let outcome: LookupResult = match abi_result.status != DB_OK || abi_result.index >= abis.length {
         true -> abi_result,
         false -> {
             let abi: CallingAbiSpec = abis[abi_result.index];
@@ -547,7 +571,8 @@ machine declared_schema_check_abi_and_method(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declared_schema(
@@ -561,7 +586,7 @@ public machine declared_schema(
     boundary_id: u64
 ) -> LookupResult {
     let boundary_index: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
-    match boundary_index >= boundaries.length {
+    let outcome: LookupResult = match boundary_index >= boundaries.length {
         true -> lookup_err(DB_ERR_ABSENT_BOUNDARY),
         false -> {
             let boundary: |sch|::BoundaryDeclInput = boundaries[boundary_index];
@@ -593,7 +618,8 @@ public machine declared_schema(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_matches_leaf_source(
@@ -617,14 +643,15 @@ machine receiving_decl_loop(
     first_idx: u64
 ) -> LookupResult
     requires entry_index <= boundaries.length
-    terminates by boundaries.length - entry_index {
-    transition entry_index < boundaries.length {
+    terminates by boundaries.length - entry_index
+{
+    let outcome: LookupResult = match entry_index < boundaries.length {
         true -> {
             let right: |sch|::BoundaryDeclInput = boundaries[entry_index];
             let matched: bool8 = (!require_route || right.identity_id == route_id) && boundary_matches_leaf_source(right, leaf);
-            transition matched {
+            match matched {
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> receiving_decl_loop(boundaries, leaf, require_route, route_id, entry_index + 1u64, 1u64, entry_index),
                         false -> LookupResult { status: DB_ERR_MULTIPLE_TERMINAL_DECLS, index: 0u64 }
                     }
@@ -637,7 +664,8 @@ machine receiving_decl_loop(
                 true -> LookupResult { status: DB_OK, index: first_idx },
                 false -> LookupResult { status: DB_ERR_NO_RECEIVING_DECL, index: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine receiving_declaration(
@@ -656,8 +684,9 @@ machine count_calling_for_req_loop(
     accumulator: u64
 ) -> u64
     requires start <= apps.length && byte_length <= apps.length - start && index <= byte_length && accumulator <= index
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             let next_acc: u64 = match apps[start + index].requirement_identity == req_id {
                 true -> accumulator + 1u64,
@@ -666,7 +695,8 @@ machine count_calling_for_req_loop(
             count_calling_for_req_loop(apps, start, byte_length, req_id, index + 1u64, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine find_calling_by_abi_loop(
@@ -680,16 +710,17 @@ machine find_calling_by_abi_loop(
     first_idx: u64
 ) -> u64
     requires start <= apps.length && byte_length <= apps.length - start && index <= byte_length
-    terminates by byte_length - index {
-    transition req_id == 0u64 || abi_id == 0u64 {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match req_id == 0u64 || abi_id == 0u64 {
         true -> apps.length,
         false -> {
-            transition index < byte_length {
+            match index < byte_length {
                 true -> {
                     let row: CallingAppEntry = apps[start + index];
-                    transition row.requirement_identity == req_id && row.abi_id == abi_id {
+                    match row.requirement_identity == req_id && row.abi_id == abi_id {
                         true -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> find_calling_by_abi_loop(apps, start, byte_length, req_id, abi_id, index + 1u64, 1u64, start + index),
                                 false -> apps.length
                             }
@@ -704,7 +735,8 @@ machine find_calling_by_abi_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine calling_app_dup_before_loop(
@@ -715,16 +747,18 @@ machine calling_app_dup_before_loop(
     inner_index: u64
 ) -> bool8
     requires start <= apps.length && byte_length <= apps.length - start && index < byte_length && inner_index <= index
-    terminates by index - inner_index {
-    transition inner_index < index {
+    terminates by index - inner_index
+{
+    let outcome: bool8 = match inner_index < index {
         true -> {
-            transition apps[start + inner_index].abi_id == apps[start + index].abi_id {
+            match apps[start + inner_index].abi_id == apps[start + index].abi_id {
                 true -> true,
                 false -> calling_app_dup_before_loop(apps, start, byte_length, index, inner_index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_one_foreign_calling_app(
@@ -738,11 +772,12 @@ machine validate_one_foreign_calling_app(
     app_index: u64
 ) -> u8
     requires foreign_start <= calling_apps.length && foreign_len <= calling_apps.length - foreign_start && app_index < foreign_len
-    requires satisfied_start <= calling_apps.length && satisfied_len <= calling_apps.length - satisfied_start {
+    requires satisfied_start <= calling_apps.length && satisfied_len <= calling_apps.length - satisfied_start
+{
     let is_duplicate: bool8 = calling_app_dup_before_loop(calling_apps, foreign_start, foreign_len, app_index, 0u64);
     let app: CallingAppEntry = calling_apps[foreign_start + app_index];
     let app_invalid: bool8 = app.abi_id == 0u64 || app.commitment == 0u64 || app.requirement_identity != leaf.satisfied_requirement_identity || app.recomputed_commitment != app.commitment;
-    match {
+    let outcome: u8 = match {
         is_duplicate || app_invalid -> DB_ERR_CALLING_ROSTER_INVALID,
         expected_count == 0u64 -> DB_OK,
         _ -> {
@@ -767,7 +802,8 @@ machine validate_one_foreign_calling_app(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_foreign_calling_apps_loop(
@@ -782,8 +818,9 @@ machine validate_foreign_calling_apps_loop(
 ) -> u8
     requires foreign_start <= calling_apps.length && foreign_len <= calling_apps.length - foreign_start && app_index <= foreign_len
     requires satisfied_start <= calling_apps.length && satisfied_len <= calling_apps.length - satisfied_start
-    terminates by foreign_len - app_index {
-    match app_index >= foreign_len {
+    terminates by foreign_len - app_index
+{
+    let outcome: u8 = match app_index >= foreign_len {
         true -> DB_OK,
         false -> {
             let entry_status: u8 = validate_one_foreign_calling_app(
@@ -811,7 +848,8 @@ machine validate_foreign_calling_apps_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_foreign_custody_roster(
@@ -823,7 +861,7 @@ machine validate_foreign_custody_roster(
     let satisfied_len: u64 = leaf.satisfied_calling_len;
     let foreign_start: u64 = leaf.foreign_calling_start;
     let foreign_len: u64 = leaf.foreign_calling_len;
-    match {
+    let outcome: u8 = match {
         leaf.foreign_requirement_id != leaf.row_requirement_identity -> DB_ERR_CUSTODY_INVALID,
         satisfied_start > calling_apps.length || foreign_start > calling_apps.length -> DB_ERR_CALLING_ROSTER_INVALID,
         satisfied_len > calling_apps.length - satisfied_start || foreign_len > calling_apps.length - foreign_start -> DB_ERR_CALLING_ROSTER_INVALID,
@@ -835,7 +873,8 @@ machine validate_foreign_custody_roster(
                     validate_foreign_calling_apps_loop(leaf, calling_apps, foreign_start, foreign_len, satisfied_start, satisfied_len, expected_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_calling_custody(
@@ -855,7 +894,7 @@ public machine validate_calling_custody(
     };
     let methods_start: u64 = leaf.satisfied_methods_start;
     let methods_len: u64 = leaf.satisfied_methods_len;
-    match {
+    let outcome: u8 = match {
         basic_invalid || signature_invalid -> DB_ERR_CUSTODY_INVALID,
         methods_start > schema_methods.length -> DB_ERR_CUSTODY_INVALID,
         methods_len > schema_methods.length - methods_start -> DB_ERR_CUSTODY_INVALID,
@@ -882,7 +921,8 @@ public machine validate_calling_custody(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_float_entry_loop(
@@ -894,16 +934,17 @@ machine find_float_entry_loop(
     first_idx: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition target_id == 0u64 || route_id == 0u64 {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match target_id == 0u64 || route_id == 0u64 {
         true -> entries.length,
         false -> {
-            transition index < entries.length {
+            match index < entries.length {
                 true -> {
                     let entry: FloatTargetEntry = entries[index];
-                    transition entry.target_id == target_id && entry.route_id == route_id {
+                    match entry.target_id == target_id && entry.route_id == route_id {
                         true -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> find_float_entry_loop(entries, target_id, route_id, index + 1u64, 1u64, index),
                                 false -> entries.length
                             }
@@ -918,7 +959,8 @@ machine find_float_entry_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_numeric_primitive_leaf(
@@ -941,7 +983,7 @@ machine validate_numeric_primitive_leaf(
         sch_scratch
     );
     let float_index: u64 = find_float_entry_loop(float_entries, leaf.target_id, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
-    match {
+    let outcome: LookupResult = match {
         numeric_result.status != |sch|::SCH_OK || leaf.satisfied_schema_digest != numeric_result.schema.schema_fingerprint || !boundary.has_numeric_intrinsic ->
             lookup_err(DB_ERR_NUMERIC_DRIFT),
         float_index >= float_entries.length -> lookup_err(DB_ERR_NUMERIC_DRIFT),
@@ -973,7 +1015,8 @@ machine validate_numeric_primitive_leaf(
                 _ -> lookup_err(DB_ERR_NUMERIC_DRIFT)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_hosted_primitive_leaf(
@@ -999,7 +1042,7 @@ machine validate_hosted_primitive_leaf(
     );
     let hosted_ok: bool8 = host_result.status == |sch|::SCH_OK && boundary.hosted_op == |sch|::HOSTED_OP_PROCESS_EXIT && leaf.satisfied_schema_digest == host_result.schema.schema_fingerprint
         && leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id && leaf.intrinsic_id == INTRINSIC_HOSTED_EXIT_I32;
-    match hosted_ok {
+    transition hosted_ok {
         true -> LookupResult { status: DB_OK, index: boundary_index },
         false -> lookup_err(DB_ERR_HOSTED_DRIFT)
     }
@@ -1022,7 +1065,7 @@ public machine bound_calling_declaration(
     sch_scratch: @mutable |sch|::SchemaScratch
 ) -> LookupResult {
     let custody_status: u8 = validate_calling_custody(leaf, schema_methods, calling_apps);
-    match custody_status != DB_OK {
+    let outcome: LookupResult = match custody_status != DB_OK {
         true -> lookup_err(custody_status),
         false -> {
             let receiving_result: LookupResult = receiving_decl_loop(boundaries, leaf, true, leaf.row_requirement_identity, 0u64, 0u64, 0u64);
@@ -1076,7 +1119,8 @@ public machine bound_calling_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_trait_foreign_contract(
@@ -1094,7 +1138,7 @@ machine validate_trait_foreign_contract(
     abi_cb_formals: @[u64]
 ) -> LookupResult {
     let schema_result: LookupResult = declared_schema(boundaries, services, terminal_schemas, schema_methods, abis, abi_operands, abi_cb_formals, boundary.id);
-    match schema_result.status != DB_OK || schema_result.index >= terminal_schemas.length {
+    let outcome: LookupResult = match schema_result.status != DB_OK || schema_result.index >= terminal_schemas.length {
         true -> schema_result,
         false -> {
             let terminal_schema: TerminalServiceSchemaSpec = terminal_schemas[schema_result.index];
@@ -1112,7 +1156,8 @@ machine validate_trait_foreign_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_bound_provider_leaf(
@@ -1129,7 +1174,7 @@ machine validate_bound_provider_leaf(
     abi_cb_formals: @[u64]
 ) -> LookupResult {
     let need_abi: bool8 = leaf.has_row_calling_signature || boundary.kind == |sch|::BKIND_TRAIT;
-    match !need_abi {
+    let outcome: LookupResult = match !need_abi {
         true -> LookupResult { status: DB_OK, index: boundary_index },
         false -> {
             let abi_result: LookupResult = declared_calling_abi(boundaries, abis, abi_operands, abi_cb_formals, boundary.id);
@@ -1160,7 +1205,8 @@ machine validate_bound_provider_leaf(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_receipt_loop(
@@ -1172,15 +1218,16 @@ machine find_unique_receipt_loop(
     first_idx: u64
 ) -> LookupResult
     requires entry_index <= evaluated.length
-    terminates by evaluated.length - entry_index {
-    transition entry_index < evaluated.length {
+    terminates by evaluated.length - entry_index
+{
+    let outcome: LookupResult = match entry_index < evaluated.length {
         true -> {
             let range_value: EvaluatedReceiptSpec = evaluated[entry_index];
             let matched: bool8 = target_id != 0u64 && req_id != 0u64 && range_value.target_id == target_id && range_value.has_producer_package
                 && range_value.has_build_origin && range_value.origin_requirement_id == req_id;
-            transition matched {
+            match matched {
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> find_unique_receipt_loop(evaluated, target_id, req_id, entry_index + 1u64, 1u64, entry_index),
                         false -> LookupResult { status: DB_ERR_NO_UNIQUE_RECEIPT, index: 0u64 }
                     }
@@ -1193,7 +1240,8 @@ machine find_unique_receipt_loop(
                 true -> LookupResult { status: DB_OK, index: first_idx },
                 false -> LookupResult { status: DB_ERR_NO_UNIQUE_RECEIPT, index: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_plain_execution(
@@ -1230,7 +1278,7 @@ public machine validate_plain_execution(
         sch_scratch
     );
     let provider_drift: bool8 = leaf.foreign_target_id != leaf.target_id || leaf.has_provider_declaration || leaf.provider_type_id != 0u64 || leaf.foreign_provider_type_id != 0u64;
-    match {
+    let outcome: LookupResult = match {
         bound_result.status != DB_OK -> bound_result,
         leaf.execution_kind != LEAF_EXEC_FOREIGN_OK -> lookup_err(DB_ERR_NO_FOREIGN_EXEC),
         provider_drift -> lookup_err(DB_ERR_PLAIN_PROVIDER_DRIFT),
@@ -1251,7 +1299,8 @@ public machine validate_plain_execution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BindToTerminalResult [copy] {
@@ -1277,18 +1326,18 @@ public machine bind_to_terminal(
 ) -> BindToTerminalResult {
     let current: DirectBoundaryLeafSpec = $leaf;
     let record: LookupResult = receiving_declaration(current, boundaries);
-    transition record.status == DB_ERR_NO_RECEIVING_DECL {
+    let outcome: BindToTerminalResult = match record.status == DB_ERR_NO_RECEIVING_DECL {
         true -> BindToTerminalResult { status: DB_OK, bound: false },
         false -> {
-            transition record.status != DB_OK || record.index >= boundaries.length {
+            match record.status != DB_OK || record.index >= boundaries.length {
                 true -> BindToTerminalResult { status: record.status, bound: false },
                 false -> {
                     let c_st: u8 = validate_calling_custody(current, schema_methods, calling_apps);
-                    transition c_st != DB_OK {
+                    match c_st != DB_OK {
                         true -> BindToTerminalResult { status: c_st, bound: false },
                         false -> {
                             let right: |sch|::BoundaryDeclInput = boundaries[record.index];
-                            transition right.identity_id == 0u64 {
+                            match right.identity_id == 0u64 {
                                 true -> BindToTerminalResult { status: DB_ERR_CUSTODY_INVALID, bound: false },
                                 false -> {
                                     mutable updated: DirectBoundaryLeafSpec = current;
@@ -1328,7 +1377,7 @@ public machine bind_to_terminal(
                                         float_entries,
                                         sch_scratch
                                     );
-                                    transition bres.status != DB_OK {
+                                    match bres.status != DB_OK {
                                         true -> BindToTerminalResult { status: bres.status, bound: false },
                                         false -> {
                                             $leaf = updated;
@@ -1342,5 +1391,6 @@ public machine bind_to_terminal(
                 }
             }
         }
-    }
+    };
+    outcome
 }

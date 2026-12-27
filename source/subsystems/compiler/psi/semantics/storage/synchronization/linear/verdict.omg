@@ -72,7 +72,7 @@ public machine map_token_wait_status(
     status: u32,
     missing_import: bool8
 ) -> u8 {
-    match status {
+    let outcome: u8 = match status {
         |tw|::PROVED -> FAIL_NONE,
         |tw|::RECOVERABLE_CRASH -> FAIL_TOKEN_CRASH,
         |tw|::UNRANKED_BACK_EDGE -> FAIL_TOKEN_BACK_EDGE,
@@ -88,5 +88,6 @@ public machine map_token_wait_status(
                 true -> FAIL_UNPROVED_IMPORT,
                 false -> FAIL_TOKEN_ALIAS
             }
-    }
+    };
+    outcome
 }

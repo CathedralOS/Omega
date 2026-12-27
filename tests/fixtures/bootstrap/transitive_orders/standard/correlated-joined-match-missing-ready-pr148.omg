@@ -19,7 +19,7 @@ machine side_effect(out: @mutable [u8], value: u8) {
     match out.length > 0u64 {
         true -> { out[0] = value; },
         false -> {}
-    }
+    };
 }
 
 machine emit_op(out: @mutable [u8], op: @Op) -> u8 {
@@ -61,5 +61,5 @@ public machine main() -> u8 {
     bad.flag = 0u8;
     let a: u8 = emit_op(@mutable buf[..], @good);
     let b: u8 = emit_op(@mutable buf[..], @bad);
-    match a == 42u8 && b == 0u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
+    transition a == 42u8 && b == 0u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
 }

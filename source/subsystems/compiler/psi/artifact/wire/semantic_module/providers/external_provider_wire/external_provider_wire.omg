@@ -66,13 +66,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -80,13 +81,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -94,20 +96,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -117,28 +120,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine copy_bytes_loop(
@@ -148,8 +153,9 @@ public machine copy_bytes_loop(
     index: u64
 ) -> WireCursor
     requires index <= source_value.length
-    terminates by source_value.length - index {
-    transition {
+    terminates by source_value.length - index
+{
+    let outcome: WireCursor = match {
         index == source_value.length -> WireCursor { code: OK, offset: dst_offset },
         dst_offset > destination_value.length || source_value.length - index > destination_value.length - dst_offset ->
             WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: dst_offset },
@@ -158,7 +164,8 @@ public machine copy_bytes_loop(
             copy_words_loop(@mutable destination_value[dst_offset..dst_offset + byte_length], @source_value[index..source_value.length], 0u64);
             WireCursor { code: OK, offset: dst_offset + byte_length }
         }
-    }
+    };
+    outcome
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -166,8 +173,9 @@ public machine copy_bytes_loop(
         offset: u64
     )
         requires destination.length == source.length && offset <= source.length
-        terminates by source.length - offset {
-        transition source.length - offset >= 8u64 {
+        terminates by source.length - offset
+    {
+        match source.length - offset >= 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                 copy_words_loop(destination, source, offset + 8u64)
@@ -187,7 +195,7 @@ public machine copy_bytes_loop(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -197,7 +205,7 @@ public machine encode_requirement_schema(
     schema: ExternalRequirementSchema
 ) -> WireCursor {
     let first_value: WireCursor = write_u32_le(buffer, offset, schema.identity);
-    match first_value.code == OK {
+    let outcome: WireCursor = match first_value.code == OK {
         false -> first_value,
         true -> {
             let second_value: WireCursor = write_u32_le(buffer, first_value.offset, schema.method);
@@ -206,7 +214,8 @@ public machine encode_requirement_schema(
                 true -> write_u32_le(buffer, second_value.offset, schema.owner)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_requirement_schema(
@@ -215,7 +224,7 @@ public machine decode_requirement_schema(
 ) -> DecodeRequirementSchema {
     let fallback: ExternalRequirementSchema = ExternalRequirementSchema { identity: 0u32, method: 0u32, owner: 0u32 };
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeRequirementSchema = match first_value.code == OK {
         false -> DecodeRequirementSchema { code: first_value.code, offset: offset, value: fallback },
         true -> {
             let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
@@ -239,7 +248,8 @@ public machine decode_requirement_schema(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_external_binding(
@@ -248,7 +258,7 @@ public machine encode_external_binding(
     tag: u8,
     signed_bits: u64
 ) -> WireCursor {
-    match tag == TAG_BINDING_COMPILER_INTRINSIC {
+    let outcome: WireCursor = match tag == TAG_BINDING_COMPILER_INTRINSIC {
         true -> write_u8(buffer, offset, TAG_BINDING_COMPILER_INTRINSIC),
         false ->
             match tag == TAG_BINDING_SYSCALL {
@@ -261,7 +271,8 @@ public machine encode_external_binding(
                 },
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_external_binding(
@@ -270,7 +281,7 @@ public machine decode_external_binding(
 ) -> DecodeExternalBinding {
     let fallback: ExternalBindingRecord = ExternalBindingRecord { tag: 0u8, signed_bits: 0u64 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeExternalBinding = match first_value.code == OK {
         false -> DecodeExternalBinding { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value == TAG_BINDING_COMPILER_INTRINSIC {
@@ -297,7 +308,8 @@ public machine decode_external_binding(
                         false -> DecodeExternalBinding { code: ERR_INVALID_TAG, offset: offset, value: fallback }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Fail-fast zero-write guard mirroring Rust `ExternalNumeric::write`:
@@ -308,12 +320,13 @@ public machine encode_external_numeric_presence(
     has_meaning: bool8,
     encoding_valid: bool8
 ) -> WireCursor {
-    match has_meaning {
+    let outcome: WireCursor = match has_meaning {
         false -> write_u8(buffer, offset, 0u8),
         true ->
             match encoding_valid {
                 false -> WireCursor { code: ERR_INVALID_EXTERNAL_NUMERIC, offset: offset },
                 true -> write_u8(buffer, offset, 1u8)
             }
-    }
+    };
+    outcome
 }

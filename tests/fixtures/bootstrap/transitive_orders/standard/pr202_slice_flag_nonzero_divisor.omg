@@ -5,11 +5,17 @@ machine reduce(locals: @[u64], slots: @[u64], idx: u64, acc: u64) -> u64
     terminates by locals.length - idx {
     transition idx < locals.length {
         false -> acc,
-        true -> {
+        true -> reduce_advance(locals, slots, idx, acc)
+    }
+
+    machine reduce_advance(locals: @[u64], slots: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx
+        requires idx < locals.length {
             let rem: u64 = locals[idx] % slots.length;
             reduce(locals, slots, idx + 1u64, acc +% rem)
         }
-    }
 }
 
 public machine main() -> u8 {

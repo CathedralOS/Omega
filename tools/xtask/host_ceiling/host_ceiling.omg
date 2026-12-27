@@ -111,7 +111,7 @@ public machine build_check_entry(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let initial_cap: u64 = |bytes|::max_u64(source.length +| 1u64, 256u64);
-        transition |bytes|::buffer_allocate(initial_cap) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(initial_cap) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -120,7 +120,8 @@ public machine build_check_entry(
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -163,7 +164,7 @@ public machine evaluate_entry(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition expected.has_value {
+    let outcome: CheckEntry = match expected.has_value {
         false -> {
             let buffer_opt: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(256u64);
             match buffer_opt {
@@ -215,7 +216,8 @@ public machine evaluate_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine format_none_detail(
         buffer: |bytes|::DynamicBytes,
@@ -224,7 +226,7 @@ public machine evaluate_entry(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, "none: the mbx scheduler budget covers all ") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "none: the mbx scheduler budget covers all ") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
                 match |bytes|::buffer_append_u64(move with_prefix, logical_count) {
@@ -232,7 +234,8 @@ public machine evaluate_entry(
                     |bytes|::BufferAppendOutcome::Ok { buffer as with_count } ->
                         |bytes|::buffer_append_bytes(move with_count, " CPUs (set scheduler.reserve_cpus to keep CPUs free)")
                 }
-        }
+        };
+        outcome
     }
 
     machine format_unheld_detail(
@@ -244,7 +247,7 @@ public machine evaluate_entry(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, "the mbx scheduler budget is ") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "the mbx scheduler budget is ") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
                 match |bytes|::buffer_append_u64(move with_prefix, budget) {
@@ -270,7 +273,8 @@ public machine evaluate_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine format_applied_detail(
@@ -281,14 +285,15 @@ public machine evaluate_entry(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, applied_text) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, applied_text) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_applied } ->
                 match |bytes|::buffer_append_bytes(move with_applied, "; this process: ") {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as with_label } -> |bytes|::buffer_append_bytes(move with_label, observed_text)
                 }
-        }
+        };
+        outcome
     }
 
     machine format_overrun_fix(
@@ -298,7 +303,7 @@ public machine evaluate_entry(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, "mbx reported a ceiling of ") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "mbx reported a ceiling of ") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
                 match |bytes|::buffer_append_u64(move with_prefix, budget) {
@@ -306,7 +311,8 @@ public machine evaluate_entry(
                     |bytes|::BufferAppendOutcome::Ok { buffer as with_budget } ->
                         |bytes|::buffer_append_bytes(move with_budget, " CPUs, but this process may use more")
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_entry_from_buffer(
@@ -376,7 +382,7 @@ machine read_env_count(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(128u64) {
+    let outcome: OptionalCount = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> OptionalCount { has_value: false, value: 0u64 },
         |bytes|::BufferCreateOutcome::Ok { buffer as read_buffer } ->
             match |fs_helpers|::read_env_to_buffer(name, move read_buffer) {
@@ -403,7 +409,8 @@ machine read_env_count(
                     parsed
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_mbx_setting_count(
@@ -417,7 +424,7 @@ machine read_mbx_setting_count(
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let from_env: OptionalCount = read_env_count(env_name);
-    transition from_env.has_value {
+    let outcome: OptionalCount = match from_env.has_value {
         true -> from_env,
         false ->
             match |bytes|::buffer_allocate(128u64) {
@@ -473,7 +480,8 @@ machine read_mbx_setting_count(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine check(
@@ -529,10 +537,11 @@ machine append_text_detail(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    match |bytes|::buffer_append_bytes(move buffer, text) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
         |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-    }
+    };
+    outcome
 }
 
 machine append_u64_detail(
@@ -555,7 +564,7 @@ machine append_hex_u64_detail(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let with_prefix: |bytes|::DynamicBytes = append_text_detail(move buffer, "0x");
-    transition value == 0u64 {
+    let outcome: |bytes|::DynamicBytes = match value == 0u64 {
         true -> append_text_detail(move with_prefix, "0"),
         false -> {
             mutable reversed: [u8; 20];
@@ -564,7 +573,8 @@ machine append_hex_u64_detail(
             write_reversed_hex(@mutable ordered[..], @reversed[..], digit_count, 0u64);
             append_text_detail(move with_prefix, @ordered[0..digit_count])
         }
-    }
+    };
+    outcome
 
     machine collect_hex_digits(
         current: u64,
@@ -575,14 +585,15 @@ machine append_hex_u64_detail(
         ensures result <= 16u64
         reaches none
         terminates by 16u64 - written {
-        transition current > 0u64 && written < 16u64 {
+        let outcome: u64 = match current > 0u64 && written < 16u64 {
             false -> written,
             true -> {
                 let nibble: u8 = (current & 15u64) as u8;
                 out_digits[written] = |bytes|::lower_hex_digit(nibble);
                 collect_hex_digits(current >> 4u64, out_digits, written + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine write_reversed_hex(
@@ -594,13 +605,13 @@ machine append_hex_u64_detail(
         requires total <= destination.length && total <= reversed.length && written_index <= total
         reaches none
         terminates by total - written_index {
-        transition written_index < total {
+        match written_index < total {
             false -> {},
             true -> {
                 destination[written_index] = reversed[(total - 1u64) - written_index];
                 write_reversed_hex(destination, reversed, total, written_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -612,7 +623,7 @@ machine find_linux_cgroup_omega_slice_span(
     ensures result.start <= result.end && result.end <= text.length
     reaches none
     terminates by text.length - start {
-    transition start >= text.length {
+    let outcome: |bytes|::ByteSpan = match start >= text.length {
         true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
         false -> {
             let line_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -650,7 +661,8 @@ machine find_linux_cgroup_omega_slice_span(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_linux_cgroup_detail(
@@ -661,7 +673,7 @@ machine append_linux_cgroup_detail(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-    match |bytes|::buffer_allocate(4096u64) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> append_text_detail(move initial_detail, "cgroup cpu.max"),
         |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
             match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
@@ -764,7 +776,8 @@ machine append_linux_cgroup_detail(
                     append_text_detail(move initial_detail, "cgroup cpu.max")
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine build_observation_detail(
@@ -782,7 +795,7 @@ machine build_observation_detail(
         },
         |bytes|::BufferCreateOutcome::Ok { buffer } -> buffer
     };
-    transition observed.platform_kind == 1u8 {
+    let outcome: |bytes|::DynamicBytes = match observed.platform_kind == 1u8 {
         true -> {
             let after_affinity: |bytes|::DynamicBytes = match observed.affinity_ok {
                 false -> append_text_detail(move initial_detail, "affinity unreadable"),
@@ -836,5 +849,6 @@ machine build_observation_detail(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

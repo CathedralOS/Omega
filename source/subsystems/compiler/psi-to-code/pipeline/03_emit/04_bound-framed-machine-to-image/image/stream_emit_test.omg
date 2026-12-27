@@ -29,7 +29,8 @@ public trait StreamEmitTests {
 public data StreamEmitTestFn = machine(bufs: @mutable StreamEmitTestBufs) crashes? Trap;
 
 public machine with_stream_emit_bufs<const Test: StreamEmitTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: StreamEmitTestBufs;
     Test(@mutable bufs);
 }
@@ -38,8 +39,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -52,14 +54,15 @@ machine zero_bytes(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = 0u8;
             zero_bytes(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine bytes_eq(
@@ -68,15 +71,17 @@ machine bytes_eq(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    transition index < left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index < left.length {
         false -> true,
         true ->
             match left[index] == right[index] {
                 true -> bytes_eq(left, right, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine make_sym(
@@ -101,7 +106,8 @@ public machine test_stream_emit_x86_64_and_aarch64_parity(
     bufs: @mutable StreamEmitTestBufs
 )
     satisfies StreamEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     zero_bytes(@mutable bufs.bytes[..], 0u64);
     zero_bytes(@mutable bufs.ref_text[..], 0u64);
     zero_bytes(@mutable bufs.ref_data[..], 0u64);
@@ -261,7 +267,8 @@ public machine test_stream_emit_writers_and_fail_closed_refusals(
     bufs: @mutable StreamEmitTestBufs
 )
     satisfies StreamEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     zero_bytes(@mutable bufs.bytes[..], 0u64);
     mutable state: |se|::OutputBufferState = |se|::output_buffer_init();
     require_true(|se|::output_write_u8(@mutable state, @mutable bufs.bytes[..], 0xABu8) == |se|::STREAM_OK);

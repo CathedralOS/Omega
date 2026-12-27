@@ -12,14 +12,16 @@ X86Events satisfies |linux_watch_io|::Events {
         buffer: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::X86Io::drain(fd, buffer)
     }
 
     machine create(
     ) -> i32
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::X86Io::create(526336)
     }
 
@@ -28,7 +30,8 @@ X86Events satisfies |linux_watch_io|::Events {
         path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::X86Io::arm(fd, path, 16781248u32)
     }
 
@@ -37,7 +40,8 @@ X86Events satisfies |linux_watch_io|::Events {
         duration: @mutable |linux_watch_io|::Timeout
     ) -> i64
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::X86Io::wait(row, 1, duration, 0, 0)
     }
 }
@@ -48,14 +52,16 @@ Arm64Events satisfies |linux_watch_io|::Events {
         buffer: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::Arm64Io::drain(fd, buffer)
     }
 
     machine create(
     ) -> i32
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::Arm64Io::create(526336)
     }
 
@@ -64,7 +70,8 @@ Arm64Events satisfies |linux_watch_io|::Events {
         path: @[u8; 4096] in |linux_watch_io|::Terminated
     ) -> i32
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::Arm64Io::arm(fd, path, 16781248u32)
     }
 
@@ -73,7 +80,8 @@ Arm64Events satisfies |linux_watch_io|::Events {
         duration: @mutable |linux_watch_io|::Timeout
     ) -> i64
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? |linux_watch_io|::Arm64Io::wait(row, 1, duration, 0, 0)
     }
 }
@@ -83,39 +91,43 @@ public Notifications satisfies |watch|::DirectoryChanges {
         path: @[u8] in |paths|::Path
     ) -> |watch|::ArmResult
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         mutable bytes: [u8; 4096];
         let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
         let native_path: [u8; 4096] in |linux_watch_io|::Terminated = bytes as + |linux_watch_io|::Terminated;
-        transition encoded && path.length != 0 {
-            true -> { // IN_CLOEXEC | IN_NONBLOCK. Readability stays latched until close.
-                let fd: i32 = blocks? |linux_watch_io|::Events::create();
-                match fd >= 0 {
-                    true -> {
-                        let registered: i32 = blocks? |linux_watch_io|::Events::arm(fd, @native_path);
-                        match registered >= 0 {
-                            true ->
-                                |watch|::ArmResult::Ok {
-                                    watch: |watch|::Watch {
-                                        subscription: |watch|::Subscription {
-                                            request: 0,
-                                            handle: 0,
-                                            notification: fd,
-                                            directory: -1,
-                                            signalled: false
-                                        } as + |watch|::Subscription::Open
-                                    }
-                                },
-                            false -> {
-                                _ = |raw|::PosixFilesystemHost::close(fd);
-                                |watch|::ArmResult::Error
-                            }
-                        }
-                    },
-                    false -> |watch|::ArmResult::Error
+        // IN_CLOEXEC | IN_NONBLOCK. Readability stays latched until close.
+        let fd: i32 = match encoded && path.length != 0 {
+            true -> blocks? |linux_watch_io|::Events::create(),
+            false -> -1
+        };
+        let armed: bool8 = match fd >= 0 {
+            true -> {
+                let registered: i32 = blocks? |linux_watch_io|::Events::arm(fd, @native_path);
+                match registered >= 0 {
+                    true -> true,
+                    false -> {
+                        _ = |raw|::PosixFilesystemHost::close(fd);
+                        false
+                    }
                 }
             },
+            false -> false
+        };
+        transition armed {
+            true ->
+                |watch|::ArmResult::Ok {
+                    watch: |watch|::Watch {
+                        subscription: |watch|::Subscription {
+                            request: 0,
+                            handle: 0,
+                            notification: fd,
+                            directory: -1,
+                            signalled: false
+                        } as + |watch|::Subscription::Open
+                    }
+                },
             false -> |watch|::ArmResult::Error
         }
     }
@@ -125,8 +137,9 @@ public Notifications satisfies |watch|::DirectoryChanges {
         timeout_ms: u32
     ) -> |watch|::Change
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        transition {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        let change: |watch|::Change = match {
             watch.subscription.signalled -> |watch|::Change::Rescan,
             timeout_ms <= 2147483647 -> {
                 mutable duration: |linux_watch_io|::Timeout = |linux_watch_io|::Timeout {
@@ -150,7 +163,8 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             _ -> |watch|::Change::Error
-        }
+        };
+        change
     }
 
     machine advance(
@@ -158,8 +172,9 @@ public Notifications satisfies |watch|::DirectoryChanges {
         buffer: @mutable [u8]
     ) -> |watch|::Batch
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        transition watch.subscription.signalled && buffer.length >= 272 {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        let outcome: |watch|::Batch = match watch.subscription.signalled && buffer.length >= 272 {
             true -> {
                 let count: i64 = blocks? |linux_watch_io|::Events::drain(watch.subscription.notification, buffer);
                 match count > 0 && (count as u64) <= buffer.length {
@@ -171,14 +186,16 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             false -> |watch|::Batch::Error
-        }
+        };
+        outcome
     }
 
     machine close(
         watch: |watch|::Watch
     ) -> bool8
         blocks?
-        reaches none {
+        reaches none
+    {
         let descriptor: i32 = watch.subscription.notification;
         let |watch|::Watch { subscription } = move watch;
         |raw|::PosixFilesystemHost::close(descriptor) == 0

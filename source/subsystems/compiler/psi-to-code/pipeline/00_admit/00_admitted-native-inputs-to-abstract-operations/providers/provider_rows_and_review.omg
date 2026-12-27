@@ -131,14 +131,15 @@ data RequirementMatchSummary [copy] {
 public machine calling_custody_valid(
     method: ServiceSchemaMethodRecord
 ) -> bool8 {
-    transition method.has_result {
+    let outcome: bool8 = match method.has_result {
         true -> {
             method.result_type_identifier != 0u64
         },
         false -> {
             method.result_type_identifier == 0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine target_supports_linux_syscall(
@@ -159,13 +160,14 @@ machine find_duplicate_identifier_from(
 ) -> DuplicateCheck
     requires outer_index < identifiers.length
     requires inner_index <= identifiers.length
-    terminates by (identifiers.length - inner_index) -> |nat|::Nat::Descending {
-    transition inner_index >= identifiers.length {
+    terminates by (identifiers.length - inner_index) -> |nat|::Nat::Descending
+{
+    let outcome: DuplicateCheck = match inner_index >= identifiers.length {
         true -> {
             DuplicateCheck { found: false, identifier: 0u64 }
         },
         false -> {
-            transition identifiers[outer_index] == identifiers[inner_index] {
+            match identifiers[outer_index] == identifiers[inner_index] {
                 true -> {
                     DuplicateCheck { found: true, identifier: identifiers[outer_index] }
                 },
@@ -174,18 +176,21 @@ machine find_duplicate_identifier_from(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_duplicate_identifier(
     identifiers: @[u64],
     outer_index: u64
 ) -> DuplicateCheck
-    requires outer_index <= identifiers.length {
-    transition outer_index == 0u64 && strictly_increasing(identifiers, 0u64, 0u64) {
+    requires outer_index <= identifiers.length
+{
+    let outcome: DuplicateCheck = match outer_index == 0u64 && strictly_increasing(identifiers, 0u64, 0u64) {
         true -> DuplicateCheck { found: false, identifier: 0u64 },
         false -> scan_outer(identifiers, outer_index)
-    }
+    };
+    outcome
 
     machine strictly_increasing(
         items: @[u64],
@@ -193,8 +198,9 @@ machine find_duplicate_identifier(
         prev: u64
     ) -> bool8
         requires current <= items.length
-        terminates by (items.length - current) -> |nat|::Nat::Descending {
-        transition current < items.length {
+        terminates by (items.length - current) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match current < items.length {
             false -> true,
             true -> {
                 let id: u64 = items[current];
@@ -203,7 +209,8 @@ machine find_duplicate_identifier(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_outer(
@@ -211,23 +218,25 @@ machine find_duplicate_identifier(
         current: u64
     ) -> DuplicateCheck
         requires current <= items.length
-        terminates by (items.length - current) -> |nat|::Nat::Descending {
-        transition current >= items.length {
+        terminates by (items.length - current) -> |nat|::Nat::Descending
+    {
+        let outcome: DuplicateCheck = match current >= items.length {
             true -> DuplicateCheck { found: false, identifier: 0u64 },
             false -> {
                 let next_index: u64 = current + 1u64;
-                transition next_index >= items.length {
+                match next_index >= items.length {
                     true -> DuplicateCheck { found: false, identifier: 0u64 },
                     false -> {
                         let duplicate_found: DuplicateCheck = find_duplicate_identifier_from(items, current, next_index);
-                        transition duplicate_found.found {
+                        match duplicate_found.found {
                             true -> duplicate_found,
                             false -> scan_outer(items, next_index)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,7 +245,8 @@ machine lookup_boundary_index(
     boundary_identifier: u64,
     boundary_index: u64
 ) -> u64
-    requires boundary_index <= boundaries.length {
+    requires boundary_index <= boundaries.length
+{
     transition boundary_index == 0u64 && boundary_identifier > 0u64 && boundary_identifier <= boundaries.length && boundaries[boundary_identifier - 1u64].boundary_identifier == boundary_identifier {
         true -> boundary_identifier - 1u64,
         false -> scan(boundaries, boundary_identifier, boundary_index)
@@ -248,16 +258,18 @@ machine lookup_boundary_index(
         current: u64
     ) -> u64
         requires current <= boundaries.length
-        terminates by (boundaries.length - current) -> |nat|::Nat::Descending {
-        transition current >= boundaries.length {
+        terminates by (boundaries.length - current) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match current >= boundaries.length {
             true -> boundaries.length,
             false -> {
-                transition boundaries[current].boundary_identifier == boundary_identifier {
+                match boundaries[current].boundary_identifier == boundary_identifier {
                     true -> current,
                     false -> scan(boundaries, boundary_identifier, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -270,8 +282,9 @@ machine count_matching_schema_methods(
 ) -> SchemaMatchCount
     requires method_index <= schema_methods.length
     requires match_count <= method_index
-    terminates by (schema_methods.length - method_index) -> |nat|::Nat::Descending {
-    transition method_index >= schema_methods.length {
+    terminates by (schema_methods.length - method_index) -> |nat|::Nat::Descending
+{
+    let outcome: SchemaMatchCount = match method_index >= schema_methods.length {
         true -> {
             SchemaMatchCount {
                 match_count: match_count,
@@ -279,9 +292,9 @@ machine count_matching_schema_methods(
             }
         },
         false -> {
-            transition schema_methods[method_index].requirement_identifier == requirement_identifier {
+            match schema_methods[method_index].requirement_identifier == requirement_identifier {
                 true -> {
-                    transition match_count >= 1u64 {
+                    match match_count >= 1u64 {
                         true -> {
                             SchemaMatchCount {
                                 match_count: match_count + 1u64,
@@ -298,7 +311,8 @@ machine count_matching_schema_methods(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projection_status(
@@ -325,9 +339,10 @@ machine project_single_direct_boundary(
     intrinsic_count: u64,
     checked_machine_count: u64
 ) -> PrimitiveProjectionSummary
-    requires projected_leaf_count < 18446744073709551615u64 && intrinsic_count < 18446744073709551615u64 && checked_machine_count < 18446744073709551615u64 {
+    requires projected_leaf_count < 18446744073709551615u64 && intrinsic_count < 18446744073709551615u64 && checked_machine_count < 18446744073709551615u64
+{
     let boundary_index: u64 = lookup_boundary_index(boundaries, requested_identifier, 0u64);
-    match boundary_index < boundaries.length {
+    let outcome: PrimitiveProjectionSummary = match boundary_index < boundaries.length {
         false -> projection_status(PROJECTION_MISSING_BOUNDARY_DECLARATION, requested_identifier, projected_leaf_count, intrinsic_count, checked_machine_count),
         true -> {
             let boundary: DirectBoundaryRecord = boundaries[boundary_index];
@@ -400,7 +415,8 @@ machine project_single_direct_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_direct_primitives_loop(
@@ -416,8 +432,9 @@ machine project_direct_primitives_loop(
     requires projected_leaf_count <= request_index
     requires intrinsic_count <= request_index
     requires checked_machine_count <= request_index
-    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending {
-    transition request_index >= requested_boundaries.length {
+    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending
+{
+    let outcome: PrimitiveProjectionSummary = match request_index >= requested_boundaries.length {
         true -> projection_status(PROJECTION_ACCEPTED, 0u64, projected_leaf_count, intrinsic_count, checked_machine_count),
         false -> {
             let step: PrimitiveProjectionSummary = project_single_direct_boundary(
@@ -443,7 +460,8 @@ machine project_direct_primitives_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_direct_compiler_primitive_leaves(
@@ -452,7 +470,7 @@ public machine validate_direct_compiler_primitive_leaves(
     schema_methods: @[ServiceSchemaMethodRecord],
     requested_boundaries: @[u64]
 ) -> PrimitiveProjectionSummary {
-    transition target_identifier == TARGET_EMPTY {
+    let outcome: PrimitiveProjectionSummary = match target_identifier == TARGET_EMPTY {
         true -> {
             PrimitiveProjectionSummary {
                 status_code: PROJECTION_MISSING_TARGET,
@@ -463,7 +481,7 @@ public machine validate_direct_compiler_primitive_leaves(
             }
         },
         false -> {
-            transition requested_boundaries.length == 0u64 {
+            match requested_boundaries.length == 0u64 {
                 true -> {
                     PrimitiveProjectionSummary {
                         status_code: PROJECTION_ACCEPTED,
@@ -475,7 +493,7 @@ public machine validate_direct_compiler_primitive_leaves(
                 },
                 false -> {
                     let duplicate_boundary: DuplicateCheck = find_duplicate_identifier(requested_boundaries, 0u64);
-                    transition duplicate_boundary.found {
+                    match duplicate_boundary.found {
                         true -> {
                             PrimitiveProjectionSummary {
                                 status_code: PROJECTION_DUPLICATE_REQUESTED_BOUNDARY,
@@ -492,7 +510,8 @@ public machine validate_direct_compiler_primitive_leaves(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_retained_numeric_leaf(
@@ -500,7 +519,8 @@ machine find_retained_numeric_leaf(
     callable_identifier: u64,
     leaf_index: u64
 ) -> u64
-    requires leaf_index <= retained_leaves.length {
+    requires leaf_index <= retained_leaves.length
+{
     transition leaf_index == 0u64 && callable_identifier > 0u64 && callable_identifier <= retained_leaves.length && retained_leaves[callable_identifier - 1u64].has_target_realization
             && retained_leaves[callable_identifier - 1u64].callable_identifier == callable_identifier {
         true -> callable_identifier - 1u64,
@@ -513,17 +533,19 @@ machine find_retained_numeric_leaf(
         current: u64
     ) -> u64
         requires current <= retained_leaves.length
-        terminates by (retained_leaves.length - current) -> |nat|::Nat::Descending {
-        transition current >= retained_leaves.length {
+        terminates by (retained_leaves.length - current) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match current >= retained_leaves.length {
             true -> retained_leaves.length,
             false -> {
                 let leaf: NumericLeafRecord = retained_leaves[current];
-                transition leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
+                match leaf.has_target_realization && leaf.callable_identifier == callable_identifier {
                     true -> current,
                     false -> scan(retained_leaves, callable_identifier, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -534,14 +556,15 @@ machine has_duplicate_callable_among_requested(
     outer_callable_identifier: u64
 ) -> bool8
     requires inner_index <= requested_boundaries.length
-    terminates by (requested_boundaries.length - inner_index) -> |nat|::Nat::Descending {
-    transition inner_index >= requested_boundaries.length {
+    terminates by (requested_boundaries.length - inner_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match inner_index >= requested_boundaries.length {
         true -> {
             false
         },
         false -> {
             let inner_boundary_index: u64 = lookup_boundary_index(boundaries, requested_boundaries[inner_index], 0u64);
-            transition inner_boundary_index < boundaries.length && boundaries[inner_boundary_index].callable_identifier == outer_callable_identifier {
+            match inner_boundary_index < boundaries.length && boundaries[inner_boundary_index].callable_identifier == outer_callable_identifier {
                 true -> {
                     true
                 },
@@ -550,7 +573,8 @@ machine has_duplicate_callable_among_requested(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine review_numeric_bindings_loop(
@@ -565,8 +589,9 @@ machine review_numeric_bindings_loop(
     requires request_index <= requested_boundaries.length
     requires retained_count <= request_index
     requires additional_count <= request_index
-    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending {
-    transition request_index >= requested_boundaries.length {
+    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending
+{
+    let outcome: NumericReviewSummary = match request_index >= requested_boundaries.length {
         true -> {
             NumericReviewSummary {
                 status_code: NUMERIC_REVIEW_ACCEPTED,
@@ -578,7 +603,7 @@ machine review_numeric_bindings_loop(
         false -> {
             let requested_identifier: u64 = requested_boundaries[request_index];
             let boundary_index: u64 = lookup_boundary_index(boundaries, requested_identifier, 0u64);
-            transition boundary_index >= boundaries.length {
+            match boundary_index >= boundaries.length {
                 true -> {
                     NumericReviewSummary {
                         status_code: NUMERIC_REVIEW_MISSING_BOUNDARY,
@@ -589,7 +614,7 @@ machine review_numeric_bindings_loop(
                 },
                 false -> {
                     let boundary: DirectBoundaryRecord = boundaries[boundary_index];
-                    transition has_duplicate_callable_among_requested(boundaries, requested_boundaries, request_index + 1u64, boundary.callable_identifier) {
+                    match has_duplicate_callable_among_requested(boundaries, requested_boundaries, request_index + 1u64, boundary.callable_identifier) {
                         true -> {
                             NumericReviewSummary {
                                 status_code: NUMERIC_REVIEW_DUPLICATE_CALLABLE,
@@ -600,10 +625,10 @@ machine review_numeric_bindings_loop(
                         },
                         false -> {
                             let retained_leaf_index: u64 = find_retained_numeric_leaf(retained_leaves, boundary.callable_identifier, 0u64);
-                            transition retained_leaf_index < retained_leaves.length {
+                            match retained_leaf_index < retained_leaves.length {
                                 true -> {
                                     let retained_leaf: NumericLeafRecord = retained_leaves[retained_leaf_index];
-                                    transition !retained_leaf.is_numeric_primitive || retained_leaf.target_identifier != target_identifier {
+                                    match !retained_leaf.is_numeric_primitive || retained_leaf.target_identifier != target_identifier {
                                         true -> {
                                             NumericReviewSummary {
                                                 status_code: NUMERIC_REVIEW_INVALID_REALIZATION,
@@ -628,7 +653,7 @@ machine review_numeric_bindings_loop(
                                 false -> {
                                     let valid_additional: bool8 = boundary.execution_kind == EXECUTION_NUMERIC_CATALOG_INTRINSIC || (boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE
                                         && boundary.has_checked_float_candidate);
-                                    transition !valid_additional {
+                                    match !valid_additional {
                                         true -> {
                                             NumericReviewSummary {
                                                 status_code: NUMERIC_REVIEW_INVALID_REALIZATION,
@@ -656,7 +681,8 @@ machine review_numeric_bindings_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine review_package_numeric_bindings(
@@ -665,7 +691,7 @@ public machine review_package_numeric_bindings(
     retained_leaves: @[NumericLeafRecord],
     requested_boundaries: @[u64]
 ) -> NumericReviewSummary {
-    transition requested_boundaries.length == 0u64 {
+    let outcome: NumericReviewSummary = match requested_boundaries.length == 0u64 {
         true -> {
             NumericReviewSummary {
                 status_code: NUMERIC_REVIEW_ACCEPTED,
@@ -677,7 +703,8 @@ public machine review_package_numeric_bindings(
         false -> {
             review_numeric_bindings_loop(target_identifier, boundaries, retained_leaves, requested_boundaries, 0u64, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine check_reached_external_providers(
@@ -685,13 +712,14 @@ machine check_reached_external_providers(
     reached_index: u64
 ) -> DuplicateCheck
     requires reached_index <= reached_requirements.length
-    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending {
-    transition reached_index >= reached_requirements.length {
+    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending
+{
+    let outcome: DuplicateCheck = match reached_index >= reached_requirements.length {
         true -> {
             DuplicateCheck { found: false, identifier: 0u64 }
         },
         false -> {
-            transition reached_requirements[reached_index].has_non_intrinsic_external_provider {
+            match reached_requirements[reached_index].has_non_intrinsic_external_provider {
                 true -> {
                     DuplicateCheck {
                         found: true,
@@ -703,7 +731,8 @@ machine check_reached_external_providers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_reached_requirement(
@@ -715,8 +744,9 @@ machine match_reached_requirement(
 ) -> RequirementMatchSummary
     requires reached_index <= reached_requirements.length
     requires match_count <= reached_index
-    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending {
-    transition reached_index >= reached_requirements.length {
+    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending
+{
+    let outcome: RequirementMatchSummary = match reached_index >= reached_requirements.length {
         true -> {
             RequirementMatchSummary {
                 match_count: match_count,
@@ -724,9 +754,9 @@ machine match_reached_requirement(
             }
         },
         false -> {
-            transition reached_requirements[reached_index].requirement_identifier == requirement_identifier {
+            match reached_requirements[reached_index].requirement_identifier == requirement_identifier {
                 true -> {
-                    transition match_count >= 1u64 {
+                    match match_count >= 1u64 {
                         true -> {
                             RequirementMatchSummary {
                                 match_count: match_count + 1u64,
@@ -743,7 +773,8 @@ machine match_reached_requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binding_already_supplied_earlier(
@@ -754,13 +785,14 @@ machine binding_already_supplied_earlier(
 ) -> bool8
     requires earlier_index <= current_index
     requires current_index <= materializations.length
-    terminates by (current_index - earlier_index) -> |nat|::Nat::Descending {
-    transition earlier_index >= current_index {
+    terminates by (current_index - earlier_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match earlier_index >= current_index {
         true -> {
             false
         },
         false -> {
-            transition materializations[earlier_index].requirement_identifier == requirement_identifier {
+            match materializations[earlier_index].requirement_identifier == requirement_identifier {
                 true -> {
                     true
                 },
@@ -769,7 +801,8 @@ machine binding_already_supplied_earlier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_build_binding(
@@ -779,9 +812,10 @@ machine validate_single_build_binding(
     binding_index: u64,
     bound_count: u64
 ) -> ProviderInputValidationSummary
-    requires binding_index < materializations.length && bound_count <= binding_index {
+    requires binding_index < materializations.length && bound_count <= binding_index
+{
     let materialization: BuildBindingMaterializationRecord = materializations[binding_index];
-    match materialization.target_identifier != target_identifier {
+    let outcome: ProviderInputValidationSummary = match materialization.target_identifier != target_identifier {
         true ->
             ProviderInputValidationSummary {
                 status_code: INPUT_VALIDATION_WRONG_BINDING_TARGET,
@@ -845,7 +879,8 @@ machine validate_single_build_binding(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_build_bindings_loop(
@@ -857,8 +892,9 @@ machine validate_build_bindings_loop(
 ) -> ProviderInputValidationSummary
     requires binding_index <= materializations.length
     requires bound_count <= binding_index
-    terminates by (materializations.length - binding_index) -> |nat|::Nat::Descending {
-    transition binding_index >= materializations.length {
+    terminates by (materializations.length - binding_index) -> |nat|::Nat::Descending
+{
+    let outcome: ProviderInputValidationSummary = match binding_index >= materializations.length {
         true -> ProviderInputValidationSummary {
                 status_code: INPUT_VALIDATION_ACCEPTED,
                 detail_identifier: 0u64,
@@ -877,7 +913,8 @@ machine validate_build_bindings_loop(
                 true -> validate_build_bindings_loop(target_identifier, reached_requirements, materializations, binding_index + 1u64, step.bound_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_execution_inputs(
@@ -885,7 +922,7 @@ public machine validate_provider_execution_inputs(
     reached_requirements: @[ReachedRequirementRecord],
     materializations: @[BuildBindingMaterializationRecord]
 ) -> ProviderInputValidationSummary {
-    transition target_identifier == TARGET_EMPTY {
+    let outcome: ProviderInputValidationSummary = match target_identifier == TARGET_EMPTY {
         true -> {
             ProviderInputValidationSummary {
                 status_code: INPUT_VALIDATION_WRONG_BINDING_TARGET,
@@ -895,7 +932,7 @@ public machine validate_provider_execution_inputs(
         },
         false -> {
             let blocked: DuplicateCheck = check_reached_external_providers(reached_requirements, 0u64);
-            transition blocked.found {
+            match blocked.found {
                 true -> {
                     ProviderInputValidationSummary {
                         status_code: INPUT_VALIDATION_EXTERNAL_NEEDS_BUILD_BINDING,
@@ -908,7 +945,8 @@ public machine validate_provider_execution_inputs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Provider demand kinds (`providers/provider_selection.rs`).
@@ -976,7 +1014,7 @@ public machine admit_provider_demand_trust(
     check: ProviderDemandTrustCheck
 ) -> u64 {
     let valid_kind: bool8 = check.demand_kind == DEMAND_KIND_UNSCOPED || check.demand_kind == DEMAND_KIND_TARGET;
-    match valid_kind {
+    let outcome: u64 = match valid_kind {
         false -> PROVIDER_TRUST_ERR_INVALID_DEMAND_KIND,
         true -> {
             match check.requires_host_trust && !check.has_host_producer_trust {
@@ -989,7 +1027,8 @@ public machine admit_provider_demand_trust(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `providers/provider_selection.rs::plan_provider_inputs` refusal classification.
@@ -997,7 +1036,7 @@ public machine classify_target_preparation_outcome(
     demand_kind: u64,
     planning_result_kind: u64
 ) -> u64 {
-    match demand_kind {
+    let outcome: u64 = match demand_kind {
         1u64 -> {
             match planning_result_kind {
                 1u64 -> PREP_ADMIT_UNSCOPED,
@@ -1016,7 +1055,8 @@ public machine classify_target_preparation_outcome(
             }
         },
         _ -> PREP_ERR_INVALID_INPUT
-    }
+    };
+    outcome
 }
 
 // Mirrors `providers/package_review.rs::prepare` binding application and unused generic import checks.
@@ -1032,8 +1072,9 @@ public machine validate_review_native_bindings(
         index: u64
     ) -> ReviewBindingsValidationSummary
         requires index <= apps.length
-        terminates by apps.length - index {
-        transition index < apps.length {
+        terminates by apps.length - index
+    {
+        let outcome: ReviewBindingsValidationSummary = match index < apps.length {
             false -> scan_unused_imports(unused, 0u64, apps.length),
             true -> {
                 let row: ReviewBindingApplicationRow = apps[index];
@@ -1070,7 +1111,8 @@ public machine validate_review_native_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_unused_imports(
@@ -1079,8 +1121,9 @@ public machine validate_review_native_bindings(
         app_count: u64
     ) -> ReviewBindingsValidationSummary
         requires index <= unused.length
-        terminates by unused.length - index {
-        transition index < unused.length {
+        terminates by unused.length - index
+    {
+        let outcome: ReviewBindingsValidationSummary = match index < unused.length {
             false ->
                 ReviewBindingsValidationSummary {
                     status_code: REVIEW_BINDING_OK,
@@ -1112,6 +1155,7 @@ public machine validate_review_native_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

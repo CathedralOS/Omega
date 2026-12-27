@@ -24,11 +24,12 @@ machine flush_words(hasher: @mutable Hasher)
 }
 machine main() -> u8 {
     mutable h: Hasher = Hasher { block_len: 64u64, blocks_compressed: 15u64 };
-    match h.blocks_compressed < CHUNK_BLOCKS {
+    let outcome: u8 = match h.blocks_compressed < CHUNK_BLOCKS {
         true -> {
             flush_words(@mutable h);
             match h.block_len == 0u64 && h.blocks_compressed == 0u64 { true -> 42u8, false -> 1u8 }
         },
         false -> 1u8
-    }
+    };
+    outcome
 }

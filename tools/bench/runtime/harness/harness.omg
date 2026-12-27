@@ -129,13 +129,14 @@ public machine buf_push_u64(
     ) -> u64
         ensures result >= 1 && result <= 24
         terminates? {
-        transition value == 0 {
+        let outcome: u64 = match value == 0 {
             true -> {
                 digits[0] = 48;
                 1
             },
             false -> loop_d(value, digits, 0)
-        }
+        };
+        outcome
     }
 
     machine loop_d(

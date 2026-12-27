@@ -66,7 +66,7 @@ data BlockGenKill [copy] {
 machine bit_at_u64(
     bit_index: u64
 ) -> u64 {
-    match bit_index < 64u64 {
+    transition bit_index < 64u64 {
         true -> 1u64 << bit_index,
         _ -> 0u64
     }
@@ -78,8 +78,9 @@ machine range_mask_loop(
     acc_mask: u64
 ) -> u64
     requires remaining <= MAX_TRACKED_BYTES
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         true -> {
             let offset: u64 = remaining - 1u64;
             let next_mask: u64 = match start_byte <= 63u64 && offset <= 63u64 - start_byte {
@@ -89,7 +90,8 @@ machine range_mask_loop(
             range_mask_loop(start_byte, offset, next_mask)
         },
         _ -> acc_mask
-    }
+    };
+    outcome
 }
 
 public machine byte_range_mask(
@@ -108,7 +110,7 @@ machine slot_byte_range_mask(
     byte_offset: u64,
     byte_width: u64
 ) -> u64 {
-    match base_byte <= MAX_TRACKED_BYTES && byte_offset <= MAX_TRACKED_BYTES {
+    transition base_byte <= MAX_TRACKED_BYTES && byte_offset <= MAX_TRACKED_BYTES {
         true -> byte_range_mask(base_byte + byte_offset, byte_width),
         _ -> 0u64
     }
@@ -142,7 +144,7 @@ machine apply_inst_to_gen_kill(
     slots: @[SlotLayout],
     state: BlockGenKill
 ) -> BlockGenKill {
-    match inst.kind_tag == INST_STORE_RANGE {
+    let outcome: BlockGenKill = match inst.kind_tag == INST_STORE_RANGE {
         true -> {
             match inst.slot_index < slots.length {
                 true -> {
@@ -276,7 +278,8 @@ machine apply_inst_to_gen_kill(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_inst_backward_live(
@@ -304,8 +307,9 @@ machine find_last_transfer_host_rev_tier(
     require_non_flag_setter: bool8
 ) -> u64
     requires remaining <= insts.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
             let inst: StoreCleanInstruction = insts[index];
@@ -317,7 +321,8 @@ machine find_last_transfer_host_rev_tier(
             }
         },
         false -> insts.length
-    }
+    };
+    outcome
 }
 
 // Mirrors `dce_and_copy_prop.rs` (`ff2103da`) 3-tier host preference:
@@ -328,9 +333,10 @@ public machine find_last_transfer_host_rev(
     insts: @[StoreCleanInstruction],
     remaining: u64
 ) -> u64
-    requires remaining <= insts.length {
+    requires remaining <= insts.length
+{
     let tier1: u64 = find_last_transfer_host_rev_tier(insts, remaining, true, true);
-    match tier1 < insts.length {
+    let outcome: u64 = match tier1 < insts.length {
         true -> tier1,
         false -> {
             let tier2: u64 = find_last_transfer_host_rev_tier(insts, remaining, true, false);
@@ -339,7 +345,8 @@ public machine find_last_transfer_host_rev(
                 false -> find_last_transfer_host_rev_tier(insts, remaining, false, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `dce_and_copy_prop.rs` (`ff2103da`): keeps dead-instruction
@@ -353,7 +360,8 @@ public machine route_dce_transferred_provenance(
     has_edges: bool8,
     can_transfer_edges_to_term: bool8
 ) -> TransferRouteDecision
-    requires kept_count <= insts.length {
+    requires kept_count <= insts.length
+{
     let can_transfer_to_term: bool8 = terminator_kind == TERM_NORMAL_JUMP || terminator_kind == TERM_NORMAL_BRANCH_OR_RET || terminator_kind == TERM_CONDITIONAL_BRANCH;
     let is_conditional_branch: bool8 = terminator_kind == TERM_CONDITIONAL_BRANCH;
     let host_index: u64 = find_last_transfer_host_rev(insts, kept_count);
@@ -363,14 +371,15 @@ public machine route_dce_transferred_provenance(
         true -> can_transfer_to_term && !prefer_host,
         false -> can_transfer_edges_to_term
     };
-    match term_ok {
+    let outcome: TransferRouteDecision = match term_ok {
         true -> TransferRouteDecision { destination: ROUTE_TO_TERMINATOR, host_index: insts.length },
         false ->
             match has_host {
                 true -> TransferRouteDecision { destination: ROUTE_TO_HOST, host_index: host_index },
                 false -> TransferRouteDecision { destination: ROUTE_NONE, host_index: insts.length }
             }
-    }
+    };
+    outcome
 }
 
 machine tracked_slots_disjoint(
@@ -379,8 +388,9 @@ machine tracked_slots_disjoint(
     seen_mask: u64
 ) -> bool8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    match slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < slots.length {
         false -> true,
         true -> {
             let slot: SlotLayout = slots[slot_index];
@@ -395,7 +405,8 @@ machine tracked_slots_disjoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine summarize_instructions(
@@ -405,15 +416,17 @@ machine summarize_instructions(
     state: BlockGenKill
 ) -> BlockGenKill
     requires remaining <= insts.length
-    terminates by remaining {
-    match remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: BlockGenKill = match remaining > 0u64 {
         false -> state,
         true -> {
             let index: u64 = remaining - 1u64;
             let next_state: BlockGenKill = apply_inst_to_gen_kill(insts[index], slots, state);
             summarize_instructions(insts, slots, index, next_state)
         }
-    }
+    };
+    outcome
 }
 
 machine summarize(
@@ -428,14 +441,15 @@ machine summarize(
     blocks.length &&
     blocks.length <= transfers.length
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         true -> {
             let block: StoreCleanBlock = blocks[index];
             let start: u64 = block.inst_start;
             let count: u64 = block.inst_count;
-            transition {
+            match {
                 start > insts.length || count > insts.length - start -> false,
                 count > 0 && start < first_free -> false,
                 _ -> {
@@ -461,7 +475,8 @@ machine summarize(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_slice_has_non_store_transfer_host(
@@ -471,8 +486,9 @@ machine block_slice_has_non_store_transfer_host(
     offset: u64
 ) -> bool8
     requires start <= insts.length && count <= insts.length - start && offset <= count
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true -> {
             let inst: StoreCleanInstruction = insts[start + offset];
@@ -481,7 +497,8 @@ machine block_slice_has_non_store_transfer_host(
                 false -> block_slice_has_non_store_transfer_host(insts, start, count, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data MarkDeadStoresResult [copy] {
@@ -505,8 +522,9 @@ machine mark_dead_stores_rev(
 ) -> MarkDeadStoresResult
     requires inst_start <= insts.length && remaining <= insts.length - inst_start
     requires inst_start <= removed_flags.length && remaining <= removed_flags.length - inst_start
-    terminates by remaining {
-    match remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: MarkDeadStoresResult = match remaining > 0u64 {
         false ->
             MarkDeadStoresResult {
                 removed_count: removed_count,
@@ -588,7 +606,8 @@ machine mark_dead_stores_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_block_insts_in_place(
@@ -603,8 +622,9 @@ machine compact_block_insts_in_place(
     requires inst_start <= removed_flags.length && inst_count <= removed_flags.length - inst_start
     requires write_offset <= read_offset && read_offset <= inst_count
     ensures result <= inst_count
-    terminates by inst_count - read_offset {
-    match read_offset < inst_count {
+    terminates by inst_count - read_offset
+{
+    let outcome: u64 = match read_offset < inst_count {
         false -> write_offset,
         true ->
             match removed_flags[inst_start + read_offset] {
@@ -619,7 +639,8 @@ machine compact_block_insts_in_place(
                     compact_block_insts_in_place(insts, removed_flags, inst_start, inst_count, read_offset + 1u64, write_offset + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rewrite_blocks(
@@ -635,8 +656,9 @@ machine rewrite_blocks(
     blocks.length <= states.length && b_idx <=
     blocks.length && insts.length <= removed_flags.length
     terminates by
-    blocks.length - b_idx {
-    match b_idx < blocks.length {
+    blocks.length - b_idx
+{
+    let outcome: u64 = match b_idx < blocks.length {
         false -> total_removed,
         true -> {
             let block: StoreCleanBlock = blocks[b_idx];
@@ -717,7 +739,8 @@ machine rewrite_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine eliminate_dead_local_stores(
@@ -732,7 +755,7 @@ public machine eliminate_dead_local_stores(
 ) -> DeadStorePassResult {
     let invalid: DeadStorePassResult = DeadStorePassResult { valid: false, .. };
     let count: u64 = blocks.length;
-    transition {
+    let outcome: DeadStorePassResult = match {
         count == 0 || slots.length == 0 || count > transfers.length || count > states.length || insts.length > removed_flags.length -> invalid,
         !tracked_slots_disjoint(slots, 0, 0) -> invalid,
         !summarize(@blocks[..], @insts[..], slots, transfers, 0, 0) -> invalid,
@@ -745,5 +768,6 @@ public machine eliminate_dead_local_stores(
                 removed_count: removed
             }
         }
-    }
+    };
+    outcome
 }

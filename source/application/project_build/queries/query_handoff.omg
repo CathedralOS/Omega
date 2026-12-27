@@ -39,17 +39,20 @@ public data TraceBuffersOutcome {
 
 public machine allocate_trace_buffers(
 ) -> TraceBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<bool8>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: TraceBuffersOutcome = match |db|::allocate::<bool8>(0u64) {
         |db|::CreateOutcome::<bool8>::Failed -> TraceBuffersOutcome::Failed,
         |db|::CreateOutcome::<bool8>::Ok { buffer as seen } -> TraceBuffersOutcome::Ok { buffers: TraceBuffers { seen: move seen } }
-    }
+    };
+    outcome
 }
 
 public machine release_trace_buffers(
     buffers: TraceBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { seen } = move buffers;
     |db|::release::<bool8>(move seen);
 }
@@ -70,12 +73,13 @@ public machine observe(
     trace: @mutable Trace,
     trace_buffers: @mutable TraceBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = execution.dependencies.call_count;
     let owner: u64 = execution.dependencies.last_activation;
     let root: u64 = vm.waiting.call.receiver_root;
     let calls_view: @[|requests|::Site] = |installed|::calls_slice(session_buffers);
-    transition {
+    match {
         trace.invalid || count == 0 || count > calls_view.length || trace.count >= count -> {
             trace.invalid = true;
         },
@@ -84,9 +88,9 @@ public machine observe(
         },
         _ -> {
             let site: u64 = |roster|::ordinary(|build_publication|::sites(publication), @calls_view[..count], vm.waiting.call.site);
-            transition |queries|::select(|build_publication|::sites(publication), service_names, entry, @calls_view[..count], @vm.waiting) {
+            match |queries|::select(|build_publication|::sites(publication), service_names, entry, @calls_view[..count], @vm.waiting) {
                 |queries|::Selection::Selected { serial, query } -> {
-                    transition {
+                    match {
                         site == 0 || site > count -> {
                             trace.invalid = true;
                         },
@@ -99,7 +103,7 @@ public machine observe(
                         _ -> {
                             let seen_mut: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable trace_buffers.seen);
                             let index: u64 = site - 1;
-                            transition {
+                            match {
                                 index >= seen_mut.length || seen_mut[index] -> {
                                     trace.invalid = true;
                                 },
@@ -119,7 +123,7 @@ public machine observe(
                 }
             }
         }
-    }
+    };
 }
 
 machine additional(
@@ -130,7 +134,8 @@ machine additional(
     index: u64,
     count: u64
 ) -> bool8
-    requires index <= count {
+    requires index <= count
+{
     let additional_bindings: @[|resolver|::ResolvedPage] = @page_additional_bindings[..];
     let typed_pages: @|typing|::TypedBatch = page_typed_pages;
     additional_loop(@mutable scratch.parsed, page_additional, additional_bindings, typed_pages, index, count)
@@ -145,15 +150,17 @@ machine additional_loop(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, index +| 1);
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         !|packed|::read(|packed|::view(additional_pages), index, restored) || index >= additional_bindings.length || !owner.present -> false,
         !additional_bindings[index].headers_only || additional_bindings[index].member_owner != 0 || !owner.headers_only || owner.member_owner != 0 -> false,
         !|pages|::record_page(restored) -> false,
         _ -> additional_loop(restored, additional_pages, additional_bindings, typed_pages, index + 1, count)
-    }
+    };
+    outcome
 }
 
 public machine checked_pages(
@@ -167,7 +174,7 @@ public machine checked_pages(
 ) -> bool8 {
     let count: u64 = inputs.requests.local_count;
     let typed_pages: @|typing|::TypedBatch = page_typed_pages;
-    transition {
+    let outcome: bool8 = match {
         count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > product_pool.length || typed_pages.ranges.length == 0 ->
             false,
         // Only the entry can own the queried member. Imported
@@ -176,7 +183,8 @@ public machine checked_pages(
             false,
         inputs.requests.package_count != 0 || !|pages|::record_page(product) -> false,
         _ -> additional(page_additional, additional_bindings, page_typed_pages, scratch, 0, count)
-    }
+    };
+    outcome
 }
 
 public machine admitted(

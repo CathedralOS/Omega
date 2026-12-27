@@ -39,7 +39,7 @@ public machine validate_fixture_request(
     maximum_segment_length: u64,
     payload_length: u64
 ) -> u8 {
-    match setting > 6u64 {
+    let outcome: u8 = match setting > 6u64 {
         true -> FIXTURE_STATUS_UNKNOWN_SETTING,
         false ->
             match setting <= 2u64 {
@@ -59,7 +59,8 @@ public machine validate_fixture_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fixture_expectation_kind_is_valid(
@@ -75,11 +76,13 @@ machine locate(
     search: |settings|::Search
 ) -> |settings|::Search
     requires cursor <= rows.length
-    terminates by rows.length - cursor {
-    transition cursor == rows.length || search.invalid {
+    terminates by rows.length - cursor
+{
+    let outcome: |settings|::Search = match cursor == rows.length || search.invalid {
         true -> search,
         false -> locate(rows, target, cursor + 1, |settings|::observe(search, cursor + 1, rows[cursor].path_key, target))
-    }
+    };
+    outcome
 }
 
 machine shift_fixture_entries_right(
@@ -89,14 +92,15 @@ machine shift_fixture_entries_right(
 )
     requires cursor_index < entries.length
     requires insert_index <= cursor_index
-    terminates by cursor_index - insert_index {
+    terminates by cursor_index - insert_index
+{
     match cursor_index > insert_index {
         true -> {
             entries[cursor_index] = entries[cursor_index - 1u64];
             shift_fixture_entries_right(entries, insert_index, cursor_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine upsert_sorted_fixture_entry(
@@ -105,11 +109,12 @@ public machine upsert_sorted_fixture_entry(
     incoming: SortedFixtureEntry
 ) -> UpsertFixtureResult
     requires entry_count <= entries.length
-    ensures result.updated_count <= entries.length {
+    ensures result.updated_count <= entries.length
+{
     let refused: UpsertFixtureResult = UpsertFixtureResult { updated_count: entry_count, .. };
     let slot: |settings|::Search = locate(@entries[..entry_count], incoming.path_key, 0, |settings|::Search { .. });
     let index: u64 = slot.index;
-    transition {
+    let outcome: UpsertFixtureResult = match {
         !fixture_expectation_kind_is_valid(incoming.expectation_kind) || slot.invalid || index > entry_count -> refused,
         index < entry_count && entries[index].path_key == incoming.path_key -> {
             entries[index] = incoming;
@@ -121,5 +126,6 @@ public machine upsert_sorted_fixture_entry(
             entries[index] = incoming;
             UpsertFixtureResult { ok: true, updated_count: entry_count + 1, inserted_new: true }
         }
-    }
+    };
+    outcome
 }

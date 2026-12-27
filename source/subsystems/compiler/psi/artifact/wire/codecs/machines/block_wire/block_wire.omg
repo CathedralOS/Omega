@@ -212,7 +212,7 @@ public machine read_u64_le(
 public machine is_assigned_operation_tag(
     tag: u8
 ) -> bool8 {
-    match tag == 0u8 || tag > MAX_ASSIGNED_OP_TAG {
+    let outcome: bool8 = match tag == 0u8 || tag > MAX_ASSIGNED_OP_TAG {
         true -> false,
         false ->
             match tag == 48u8 || tag == 49u8 || (tag >= 51u8 && tag <= 57u8) || tag == 61u8 || tag == 63u8 || tag == 67u8 || (tag >= 71u8 && tag <= 74u8)
@@ -220,7 +220,8 @@ public machine is_assigned_operation_tag(
                 true -> false,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 // OperationRow starts with the operation identity, optional static reach
@@ -299,7 +300,7 @@ public machine select_paired_opcode(
     present_tag: u8,
     has_obligation: bool8
 ) -> u8 {
-    match has_obligation {
+    transition has_obligation {
         false -> absent_tag,
         true -> present_tag
     }
@@ -310,7 +311,7 @@ public machine decode_paired_tail_obligation(
     offset: u64,
     is_present: bool8
 ) -> PairedObligationResult {
-    match is_present {
+    let outcome: PairedObligationResult = match is_present {
         false -> PairedObligationResult {
                 code: OK,
                 offset: offset,
@@ -343,7 +344,8 @@ public machine decode_paired_tail_obligation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `TransformContent` tag-125 decode: validates `count == 1`
@@ -353,14 +355,15 @@ public machine decode_transform_content_payload_count(
     offset: u64
 ) -> WireCursor {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code == OK {
+    let outcome: WireCursor = match range_value.code == OK {
         false -> WireCursor { code: range_value.code, offset: offset },
         true ->
             match range_value.value != 1u32 {
                 true -> WireCursor { code: ERR_NEEDS_ONE_PAYLOAD, offset: offset },
                 false -> WireCursor { code: OK, offset: range_value.offset }
             }
-    }
+    };
+    outcome
 }
 
 // Only the identity and first list length precede the block parameters.
@@ -370,16 +373,17 @@ public machine encode_block_header(
     offset: u64,
     hdr: BlockHeader
 ) -> WireCursor {
-    transition hdr.block_id == 0 {
+    let outcome: WireCursor = match hdr.block_id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let id: WireCursor = write_u64_le(buffer, offset, hdr.block_id);
-            transition id.code == OK {
+            match id.code == OK {
                 true -> write_u32_le(buffer, id.offset, hdr.param_count),
                 false -> id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_block_header(
@@ -388,12 +392,12 @@ public machine decode_block_header(
 ) -> DecodeBlockHeader {
     let fallback: BlockHeader = BlockHeader { block_id: 0, param_count: 0 };
     let id: ReadU64 = read_u64_le(buffer, offset);
-    transition {
+    let outcome: DecodeBlockHeader = match {
         id.code != OK -> DecodeBlockHeader { code: id.code, offset: offset, value: fallback },
         id.value == 0 -> DecodeBlockHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
         _ -> {
             let count: ReadU32 = read_u32_le(buffer, id.offset);
-            transition count.code == OK {
+            match count.code == OK {
                 true -> DecodeBlockHeader {
                         code: OK,
                         offset: count.offset,
@@ -402,7 +406,8 @@ public machine decode_block_header(
                 false -> DecodeBlockHeader { code: count.code, offset: offset, value: fallback }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine codec_status_to_error(
@@ -424,7 +429,7 @@ machine write_path_qualifications(
     items: @[PathQualificationWire]
 ) -> u8 {
     let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(writer, buffer, items, 0u64)
     }
@@ -436,8 +441,9 @@ machine write_path_qualifications(
         index: u64
     ) -> u8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: u8 = match index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let item: PathQualificationWire = items[index];
@@ -451,7 +457,8 @@ machine write_path_qualifications(
                     true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -461,7 +468,7 @@ machine write_qualification_establishments(
     items: @[QualificationEstablishmentWire]
 ) -> u8 {
     let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(writer, buffer, items, 0u64)
     }
@@ -473,8 +480,9 @@ machine write_qualification_establishments(
         index: u64
     ) -> u8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: u8 = match index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let item: QualificationEstablishmentWire = items[index];
@@ -488,7 +496,8 @@ machine write_qualification_establishments(
                     true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -498,7 +507,7 @@ machine write_claim_bindings(
     items: @[ClaimBindingWire]
 ) -> u8 {
     let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(writer, buffer, items, 0u64)
     }
@@ -510,8 +519,9 @@ machine write_claim_bindings(
         index: u64
     ) -> u8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: u8 = match index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let item: ClaimBindingWire = items[index];
@@ -525,7 +535,8 @@ machine write_claim_bindings(
                     true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -539,7 +550,7 @@ public machine encode_block_structural_param(
     projected_qualifications: @[PathQualificationWire],
     additional_input_qualifications: @[PathQualificationWire]
 ) -> WireCursor {
-    transition {
+    let outcome: WireCursor = match {
         param.place_id == 0u64 || param.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
@@ -580,7 +591,8 @@ public machine encode_block_structural_param(
                 false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `StructuralOperationResult` payload without the leading result tag byte,
@@ -595,7 +607,7 @@ public machine encode_structural_operation_result_payload(
     establishments: @[QualificationEstablishmentWire],
     claims: @[ClaimBindingWire]
 ) -> WireCursor {
-    transition {
+    let outcome: WireCursor = match {
         header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         offset > buffer.length || buffer.length - offset < 37u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
@@ -635,7 +647,8 @@ public machine encode_structural_operation_result_payload(
                 false -> WireCursor { code: codec_status_to_error(s7), offset: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationResult::Structural` (result tag 2 + `StructuralOperationResult` payload),
@@ -650,7 +663,7 @@ public machine encode_structural_operation_result(
     establishments: @[QualificationEstablishmentWire],
     claims: @[ClaimBindingWire]
 ) -> WireCursor {
-    transition {
+    let outcome: WireCursor = match {
         header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         offset > buffer.length || buffer.length - offset < 38u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
@@ -676,5 +689,6 @@ public machine encode_structural_operation_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -142,8 +142,8 @@ mod shared_tests {
         }
         let snapshot = format!(
             "// Installed virtual sources. See hosted_build_prelude_matches_installed_sources.\npublic const UNIT_COUNT: u64 = {count};\n\n\
-             public machine unit_path(\n    slot: u64\n) -> @[u8] {{\n    match slot {{\n{paths}        _ -> \"\"\n    }}\n}}\n\n\
-             public machine unit_source(\n    slot: u64\n) -> @[u8] {{\n    match slot {{\n{sources}        _ -> \"\"\n    }}\n}}\n"
+             public machine unit_path(\n    slot: u64\n) -> @[u8] {{\n    transition slot {{\n{paths}        _ -> \"\"\n    }}\n}}\n\n\
+             public machine unit_source(\n    slot: u64\n) -> @[u8] {{\n    transition slot {{\n{sources}        _ -> \"\"\n    }}\n}}\n"
         );
         let hosted = include_str!(
             "../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_prelude.omg"

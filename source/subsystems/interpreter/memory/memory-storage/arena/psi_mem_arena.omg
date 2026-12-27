@@ -137,7 +137,7 @@ machine arena_checked_add(
     left: u64,
     right: u64
 ) -> CheckedArenaU64 {
-    match left <= U64_MAXIMUM - right {
+    transition left <= U64_MAXIMUM - right {
         true -> CheckedArenaU64 { ok: true, value: left + right },
         false -> CheckedArenaU64 { ok: false, value: 0u64 }
     }
@@ -153,11 +153,11 @@ public machine psi_mem_alloc(
     size: u64,
     align: u64
 ) -> MemAllocResult {
-    transition align == 0u64 {
+    let outcome: MemAllocResult = match align == 0u64 {
         true -> MemAllocResult { status: MEM_ERR_ALIGNMENT, .. },
         false -> {
             let mask: u64 = align - 1u64;
-            transition (align & mask) != 0u64 {
+            match (align & mask) != 0u64 {
                 true -> MemAllocResult { status: MEM_ERR_ALIGNMENT, .. },
                 false -> {
                     let used: u64 = arena.used_bytes;
@@ -171,7 +171,7 @@ public machine psi_mem_alloc(
                                 true -> {
                                     let end: u64 = end_sum.value;
                                     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_capacity;
-                                    transition end > total_capacity {
+                                    match end > total_capacity {
                                         true -> {
                                             let needed_spill: u64 = match end > PSI_MEM_INLINE_CAPACITY {
                                                 true -> end - PSI_MEM_INLINE_CAPACITY,
@@ -209,7 +209,8 @@ public machine psi_mem_alloc(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_byte_unchecked(
@@ -217,16 +218,17 @@ machine read_byte_unchecked(
     spill: @[u8],
     address: u64
 ) -> u8 {
-    transition address < PSI_MEM_INLINE_CAPACITY {
+    let outcome: u8 = match address < PSI_MEM_INLINE_CAPACITY {
         true -> arena.inline_slab[address],
         false -> {
             let spill_offset: u64 = address - PSI_MEM_INLINE_CAPACITY;
-            transition spill_offset < spill.length {
+            match spill_offset < spill.length {
                 true -> spill[spill_offset],
                 false -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_byte_unchecked(
@@ -235,20 +237,20 @@ machine write_byte_unchecked(
     address: u64,
     byte_value: u8
 ) {
-    transition address < PSI_MEM_INLINE_CAPACITY {
+    match address < PSI_MEM_INLINE_CAPACITY {
         true -> {
             arena.inline_slab[address] = byte_value;
         },
         false -> {
             let spill_offset: u64 = address - PSI_MEM_INLINE_CAPACITY;
-            transition spill_offset < spill.length {
+            match spill_offset < spill.length {
                 true -> {
                     spill[spill_offset] = byte_value;
                 },
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine check_access_range(
@@ -257,19 +259,21 @@ machine check_access_range(
     address: u64,
     width: u64
 ) -> u8
-    requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64 {
+    requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64
+{
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_len;
-    transition {
+    let outcome: u8 = match {
         (address % width) != 0u64 -> MEM_ERR_ALIGNMENT,
         width > U64_MAXIMUM - address -> MEM_ERR_OUT_OF_BOUNDS,
         _ -> {
             let end: u64 = address + width;
-            transition end > arena.used_bytes || end > total_capacity {
+            match end > arena.used_bytes || end > total_capacity {
                 true -> MEM_ERR_OUT_OF_BOUNDS,
                 false -> MEM_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_load_u8(
@@ -278,13 +282,14 @@ public machine psi_mem_load_u8(
     address: u64
 ) -> MemLoadResult {
     let status: u8 = check_access_range(arena, spill.length, address, 1u64);
-    transition status == MEM_OK {
+    let outcome: MemLoadResult = match status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> MemLoadResult {
                 status: MEM_OK,
                 value: read_byte_unchecked(arena, spill, address) as u64
             }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_store_u8(
@@ -294,14 +299,15 @@ public machine psi_mem_store_u8(
     byte_value: u8
 ) -> u8 {
     let status: u8 = check_access_range(arena, spill.length, address, 1u64);
-    transition status == MEM_OK {
+    let outcome: u8 = match status == MEM_OK {
         false -> status,
         true -> {
             write_byte_unchecked(arena, spill, address, byte_value);
             mark_dirty_end(arena, address +| 1u64);
             MEM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_load_u16(
@@ -310,14 +316,15 @@ public machine psi_mem_load_u16(
     address: u64
 ) -> MemLoadResult {
     let status: u8 = check_access_range(arena, spill.length, address, 2u64);
-    transition status == MEM_OK {
+    let outcome: MemLoadResult = match status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> {
             let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
             let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
             MemLoadResult { status: MEM_OK, value: b0 | (b1 << 8u64) }
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_store_u16(
@@ -327,7 +334,7 @@ public machine psi_mem_store_u16(
     value: u16
 ) -> u8 {
     let status: u8 = check_access_range(arena, spill.length, address, 2u64);
-    transition status == MEM_OK {
+    let outcome: u8 = match status == MEM_OK {
         false -> status,
         true -> {
             let wide: u64 = value as u64;
@@ -336,7 +343,8 @@ public machine psi_mem_store_u16(
             mark_dirty_end(arena, address +| 2u64);
             MEM_OK
         }
-    }
+    };
+    outcome
 }
 
 machine copy_region_words(
@@ -347,8 +355,9 @@ machine copy_region_words(
     remaining: u64
 )
     requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-    terminates by remaining {
-    transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
+    terminates by remaining
+{
+    match remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
         true -> {
             let w0: u64 = |byte_obs|::load_u64_le(source, src_off);
             let w1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
@@ -361,7 +370,7 @@ machine copy_region_words(
             copy_region_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
         },
         false -> copy_region_tail(destination, dst_off, source, src_off, remaining)
-    }
+    };
 
     machine copy_region_tail(
         destination: @mutable [u8],
@@ -371,8 +380,9 @@ machine copy_region_words(
         remaining: u64
     )
         requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-        terminates by remaining {
-        transition remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
+        terminates by remaining
+    {
+        match remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
                 copy_region_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
@@ -392,7 +402,7 @@ machine copy_region_words(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -402,8 +412,9 @@ machine zero_region_words(
     remaining: u64
 )
     requires offset <= destination.length, remaining <= destination.length - offset
-    terminates by remaining {
-    transition remaining >= 32u64 && destination.length >= 32u64 && offset <= destination.length - 32u64 {
+    terminates by remaining
+{
+    match remaining >= 32u64 && destination.length >= 32u64 && offset <= destination.length - 32u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, offset, 0u64);
             |byte_obs|::store_u64_le(destination, offset + 8u64, 0u64);
@@ -412,7 +423,7 @@ machine zero_region_words(
             zero_region_words(destination, offset + 32u64, remaining - 32u64)
         },
         false -> zero_region_tail(destination, offset, remaining)
-    }
+    };
 
     machine zero_region_tail(
         destination: @mutable [u8],
@@ -420,8 +431,9 @@ machine zero_region_words(
         remaining: u64
     )
         requires offset <= destination.length, remaining <= destination.length - offset
-        terminates by remaining {
-        transition remaining >= 8u64 && destination.length >= 8u64 && offset <= destination.length - 8u64 {
+        terminates by remaining
+    {
+        match remaining >= 8u64 && destination.length >= 8u64 && offset <= destination.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, offset, 0u64);
                 zero_region_tail(destination, offset + 8u64, remaining - 8u64)
@@ -441,7 +453,7 @@ machine zero_region_words(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -451,10 +463,10 @@ public machine psi_mem_load_u32(
     address: u64
 ) -> MemLoadResult {
     let status: u8 = check_access_range(arena, spill.length, address, 4u64);
-    transition status == MEM_OK {
+    let outcome: MemLoadResult = match status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> {
-            transition {
+            match {
                 address <= PSI_MEM_INLINE_CAPACITY - 4u64 ->
                     MemLoadResult {
                         status: MEM_OK,
@@ -477,7 +489,8 @@ public machine psi_mem_load_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_store_u32(
@@ -487,7 +500,7 @@ public machine psi_mem_store_u32(
     value: u32
 ) -> u8 {
     let status: u8 = check_access_range(arena, spill.length, address, 4u64);
-    transition status == MEM_OK {
+    let outcome: u8 = match status == MEM_OK {
         false -> status,
         true -> {
             match address <= PSI_MEM_INLINE_CAPACITY - 4u64 {
@@ -512,7 +525,8 @@ public machine psi_mem_store_u32(
             mark_dirty_end(arena, address +| 4u64);
             MEM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_load_u64(
@@ -521,10 +535,10 @@ public machine psi_mem_load_u64(
     address: u64
 ) -> MemLoadResult {
     let status: u8 = check_access_range(arena, spill.length, address, 8u64);
-    transition status == MEM_OK {
+    let outcome: MemLoadResult = match status == MEM_OK {
         false -> MemLoadResult { status: status, value: 0u64 },
         true -> {
-            transition {
+            match {
                 address <= PSI_MEM_INLINE_CAPACITY - 8u64 -> MemLoadResult {
                         status: MEM_OK,
                         value: |byte_obs|::load_u64_le(@arena.inline_slab[..], address)
@@ -548,7 +562,8 @@ public machine psi_mem_load_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_mem_store_u64(
@@ -558,7 +573,7 @@ public machine psi_mem_store_u64(
     value: u64
 ) -> u8 {
     let status: u8 = check_access_range(arena, spill.length, address, 8u64);
-    transition status == MEM_OK {
+    let outcome: u8 = match status == MEM_OK {
         false -> status,
         true -> {
             match address <= PSI_MEM_INLINE_CAPACITY - 8u64 {
@@ -586,7 +601,8 @@ public machine psi_mem_store_u64(
             mark_dirty_end(arena, address +| 8u64);
             MEM_OK
         }
-    }
+    };
+    outcome
 }
 
 // Write a byte slice starting at `address`, seamlessly crossing the 16 KiB inline/spill boundary.
@@ -597,11 +613,11 @@ public machine psi_mem_write_slice(
     bytes: @[u8]
 ) -> u8 {
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
-    transition bytes.length > U64_MAXIMUM - address {
+    let outcome: u8 = match bytes.length > U64_MAXIMUM - address {
         true -> MEM_ERR_OUT_OF_BOUNDS,
         false -> {
             let end: u64 = address + bytes.length;
-            transition end > arena.used_bytes || end > total_capacity {
+            match end > arena.used_bytes || end > total_capacity {
                 true -> MEM_ERR_OUT_OF_BOUNDS,
                 false -> {
                     match address < PSI_MEM_INLINE_CAPACITY {
@@ -638,7 +654,8 @@ public machine psi_mem_write_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read a byte slice starting at `address`, seamlessly crossing the 16 KiB inline/spill boundary.
@@ -649,11 +666,11 @@ public machine psi_mem_read_slice(
     destination: @mutable [u8]
 ) -> u8 {
     let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
-    transition destination.length > U64_MAXIMUM - address {
+    let outcome: u8 = match destination.length > U64_MAXIMUM - address {
         true -> MEM_ERR_OUT_OF_BOUNDS,
         false -> {
             let end: u64 = address + destination.length;
-            transition end > arena.used_bytes || end > total_capacity {
+            match end > arena.used_bytes || end > total_capacity {
                 true -> MEM_ERR_OUT_OF_BOUNDS,
                 false -> {
                     match address < PSI_MEM_INLINE_CAPACITY {
@@ -689,7 +706,8 @@ public machine psi_mem_read_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(dirty) reset: pure scalar machines (`!activated && dirty_bytes == 0`) clear 0 bytes
@@ -699,7 +717,7 @@ public machine psi_mem_reset(
     spill: @mutable [u8]
 ) {
     arena.reset_count = arena.reset_count +| 1u64;
-    transition !arena.activated && arena.dirty_bytes == 0u64 {
+    match !arena.activated && arena.dirty_bytes == 0u64 {
         true -> {},
         false -> {
             let inline_limit: u64 = match arena.inline_dirty <= PSI_MEM_INLINE_CAPACITY {
@@ -720,7 +738,7 @@ public machine psi_mem_reset(
             arena.spill_dirty = 0u64;
             arena.alloc_count = 0u64;
         }
-    }
+    };
 }
 
 // --- Live Extent Authority (issue_root, split_at, monotonic attenuate, sibling merge) ---
@@ -746,7 +764,7 @@ public machine psi_extent_split_at(
     offset: u64
 ) -> ExtentSplitResult {
     let empty: PsiExtent = PsiExtent { .. };
-    transition {
+    let outcome: ExtentSplitResult = match {
         !parent.alive -> ExtentSplitResult { status: EXTENT_ERR_DEAD, left: empty, right: empty },
         offset > parent.len || parent.len > U64_MAXIMUM - parent.base -> ExtentSplitResult { status: EXTENT_ERR_INVALID_SPLIT, left: empty, right: empty },
         parent.lineage_depth >= 63u8 -> ExtentSplitResult { status: EXTENT_ERR_DEPTH_LIMIT, left: empty, right: empty },
@@ -773,7 +791,8 @@ public machine psi_extent_split_at(
             };
             ExtentSplitResult { status: EXTENT_OK, left: left, right: right }
         }
-    }
+    };
+    outcome
 }
 
 public machine psi_extent_attenuate(
@@ -899,8 +918,9 @@ public machine psi_mem_mark_initialized(
     start_byte: u64,
     byte_len: u64
 ) -> u8
-    reaches none {
-    match byte_len > U64_MAXIMUM - start_byte {
+    reaches none
+{
+    let outcome: u8 = match byte_len > U64_MAXIMUM - start_byte {
         true -> MEM_ERR_OVERFLOW,
         false ->
             match byte_len == 0u64 {
@@ -914,7 +934,8 @@ public machine psi_mem_mark_initialized(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine mark_loop(
         bits: @mutable [u64],
@@ -922,8 +943,9 @@ public machine psi_mem_mark_initialized(
         end_byte: u64
     ) -> u8
         requires cursor <= end_byte
-        terminates by end_byte - cursor {
-        transition cursor < end_byte {
+        terminates by end_byte - cursor
+    {
+        let outcome: u8 = match cursor < end_byte {
             false -> MEM_OK,
             true -> {
                 let word_index: u64 = cursor / 64u64;
@@ -936,7 +958,8 @@ public machine psi_mem_mark_initialized(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -946,8 +969,9 @@ public machine psi_mem_is_range_initialized(
     start_byte: u64,
     byte_len: u64
 ) -> bool8
-    reaches none {
-    match byte_len > U64_MAXIMUM - start_byte {
+    reaches none
+{
+    transition byte_len > U64_MAXIMUM - start_byte {
         true -> false,
         false -> check_loop(init_bits, start_byte, start_byte + byte_len)
     }
@@ -958,8 +982,9 @@ public machine psi_mem_is_range_initialized(
         end_byte: u64
     ) -> bool8
         requires cursor <= end_byte
-        terminates by end_byte - cursor {
-        transition cursor < end_byte {
+        terminates by end_byte - cursor
+    {
+        let outcome: bool8 = match cursor < end_byte {
             false -> true,
             true -> {
                 let word_index: u64 = cursor / 64u64;
@@ -973,7 +998,8 @@ public machine psi_mem_is_range_initialized(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -989,8 +1015,9 @@ public machine psi_mem_check_extent_access(
     required_perm: u8
 ) -> ArenaAccessCheck
     requires extent_count <= extents.length
-    reaches none {
-    match extent_handle == 0u32 {
+    reaches none
+{
+    let outcome: ArenaAccessCheck = match extent_handle == 0u32 {
         true -> ArenaAccessCheck { status: MEM_ERR_INVALID_HANDLE, abs_address: 0u64 },
         false -> {
             let slot_index: u64 = (extent_handle - 1u32) as u64;
@@ -1030,7 +1057,8 @@ public machine psi_mem_check_extent_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiMemArena::has_active_borrows_or_loans`.
@@ -1043,11 +1071,13 @@ public machine psi_mem_has_active_borrows_or_loans(
 ) -> bool8
     requires ref_count <= refs.length
     requires loan_count <= loans.length
-    reaches none {
-    match scan_refs(refs, ref_count, 0u64, extent_handle) {
+    reaches none
+{
+    let outcome: bool8 = match scan_refs(refs, ref_count, 0u64, extent_handle) {
         true -> true,
         false -> scan_loans(loans, loan_count, 0u64, extent_handle)
-    }
+    };
+    outcome
 
     machine scan_refs(
         range_value: @[ArenaRefSlot],
@@ -1056,8 +1086,9 @@ public machine psi_mem_has_active_borrows_or_loans(
         target: u32
     ) -> bool8
         requires count <= range_value.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let slot: ArenaRefSlot = range_value[index];
@@ -1066,7 +1097,8 @@ public machine psi_mem_has_active_borrows_or_loans(
                     false -> scan_refs(range_value, count, index + 1u64, target)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_loans(
@@ -1076,8 +1108,9 @@ public machine psi_mem_has_active_borrows_or_loans(
         target: u32
     ) -> bool8
         requires count <= list.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let loan: ArenaLoanScope = list[index];
@@ -1086,7 +1119,8 @@ public machine psi_mem_has_active_borrows_or_loans(
                     false -> scan_loans(list, count, index + 1u64, target)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1104,8 +1138,9 @@ public machine psi_mem_free_extent(
     requires extent_count <= extents.length
     requires ref_count <= refs.length
     requires loan_count <= loans.length
-    reaches none {
-    match extent_handle == 0u32 {
+    reaches none
+{
+    let outcome: u8 = match extent_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {
             let slot_index: u64 = (extent_handle - 1u32) as u64;
@@ -1140,7 +1175,8 @@ public machine psi_mem_free_extent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiMemArena::create_ref`: validates permissions, bounds, and
@@ -1159,13 +1195,14 @@ public machine psi_mem_create_ref(
     requires extent_count <= extents.length
     requires ref_count <= refs.length
     ensures result.next_count <= refs.length
-    reaches none {
+    reaches none
+{
     let required_perm: u8 = match is_mutable {
         true -> EXTENT_PERM_RW,
         false -> EXTENT_PERM_READ
     };
     let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, byte_length, 1u64, required_perm);
-    match access.status != MEM_OK {
+    let outcome: ArenaHandleResult = match access.status != MEM_OK {
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: ref_count },
         false ->
             match byte_length > U64_MAXIMUM - offset {
@@ -1197,7 +1234,8 @@ public machine psi_mem_create_ref(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine has_aliasing_conflict(
         range_value: @[ArenaRefSlot],
@@ -1209,8 +1247,9 @@ public machine psi_mem_create_ref(
         new_mut: bool8
     ) -> bool8
         requires count <= range_value.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let existing: ArenaRefSlot = range_value[index];
@@ -1229,7 +1268,8 @@ public machine psi_mem_create_ref(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1241,8 +1281,9 @@ public machine psi_mem_check_return_ref(
     returning_frame_depth: u64
 ) -> u8
     requires ref_count <= refs.length
-    reaches none {
-    match ref_handle == 0u32 {
+    reaches none
+{
+    let outcome: u8 = match ref_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {
             let slot_index: u64 = (ref_handle - 1u32) as u64;
@@ -1257,7 +1298,8 @@ public machine psi_mem_check_return_ref(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiMemArena::release_frame_refs`: deactivates all refs at or deeper than `frame_depth`.
@@ -1267,7 +1309,8 @@ public machine psi_mem_release_frame_refs(
     frame_depth: u64
 )
     requires ref_count <= refs.length
-    reaches none {
+    reaches none
+{
     release_loop(refs, ref_count, 0u64, frame_depth)
 
     machine release_loop(
@@ -1277,8 +1320,9 @@ public machine psi_mem_release_frame_refs(
         depth: u64
     )
         requires count <= range_value.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let slot: ArenaRefSlot = range_value[index];
@@ -1297,7 +1341,7 @@ public machine psi_mem_release_frame_refs(
                 };
                 release_loop(range_value, count, index + 1u64, depth)
             }
-        }
+        };
     }
 }
 
@@ -1317,9 +1361,10 @@ public machine psi_mem_begin_loan(
     requires extent_count <= extents.length
     requires loan_count <= loans.length
     ensures result.next_count <= loans.length
-    reaches none {
+    reaches none
+{
     let access: ArenaAccessCheck = psi_mem_check_extent_access(extents, extent_count, extent_handle, offset, byte_length, 1u64, EXTENT_PERM_RW);
-    match access.status != MEM_OK {
+    let outcome: ArenaHandleResult = match access.status != MEM_OK {
         true -> ArenaHandleResult { status: access.status, handle: 0u32, next_count: loan_count },
         false ->
             match is_scalar && min_value > max_value {
@@ -1358,7 +1403,8 @@ public machine psi_mem_begin_loan(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiMemArena::write_scalar_loan`: enforces active scalar loan,
@@ -1373,8 +1419,9 @@ public machine psi_mem_validate_scalar_loan_write(
 ) -> LoanWritePlan
     requires extent_count <= extents.length
     requires loan_count <= loans.length
-    reaches none {
-    match loan_handle == 0u32 {
+    reaches none
+{
+    let outcome: LoanWritePlan = match loan_handle == 0u32 {
         true -> LoanWritePlan { status: MEM_ERR_INVALID_HANDLE, .. },
         false -> {
             let slot_index: u64 = (loan_handle - 1u32) as u64;
@@ -1434,7 +1481,8 @@ public machine psi_mem_validate_scalar_loan_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiMemArena::end_loan`: deactivates an active loan handle, refusing double-end.
@@ -1444,8 +1492,9 @@ public machine psi_mem_end_loan(
     loan_handle: u32
 ) -> u8
     requires loan_count <= loans.length
-    reaches none {
-    match loan_handle == 0u32 {
+    reaches none
+{
+    let outcome: u8 = match loan_handle == 0u32 {
         true -> MEM_ERR_INVALID_HANDLE,
         false -> {
             let slot_index: u64 = (loan_handle - 1u32) as u64;
@@ -1471,5 +1520,6 @@ public machine psi_mem_end_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

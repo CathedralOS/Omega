@@ -36,14 +36,15 @@ machine file_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(file_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(file_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::metadata_path(file_path as + |paths|::Path) {
                 |fs|::MetadataResult::Ok { .. } -> true,
                 |fs|::MetadataResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 machine ensure_directory_exists(
@@ -51,14 +52,15 @@ machine ensure_directory_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(directory_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
                 |fs|::UnitResult::Ok -> true,
                 |fs|::UnitResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 machine read_joined_file(
@@ -73,7 +75,7 @@ machine read_joined_file(
     crashes? Abort {
     mutable active: |bytes_mod|::ByteBuffer = move output;
     |bytes_mod|::buffer_clear(@mutable active);
-    transition |bytes_mod|::buffer_open(4096u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move active },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |bytes_mod|::join_path(directory, file_name, move path_init) {
@@ -89,7 +91,8 @@ machine read_joined_file(
                     loaded
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine try_resolve_candidate(
@@ -105,7 +108,7 @@ machine try_resolve_candidate(
     crashes? Abort {
     mutable active: |bytes_mod|::ByteBuffer = move output;
     |bytes_mod|::buffer_clear(@mutable active);
-    transition |bytes_mod|::join_path(directory, binary_name, move active) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::join_path(directory, binary_name, move active) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as joined } ->
             match with_exe {
@@ -116,7 +119,8 @@ machine try_resolve_candidate(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_suffix } -> blocks? check_candidate(move with_suffix)
                     }
             }
-    }
+    };
+    outcome
 
     machine check_candidate(
         candidate: |bytes_mod|::ByteBuffer
@@ -147,7 +151,7 @@ machine resolve_binary_pair(
     crashes? Trap
     crashes? Abort {
     let win: bool8 = host_kind == |process_mod|::HOST_WINDOWS_X64;
-    match blocks? try_resolve_candidate(primary_dir, primary_name, win, move output) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match blocks? try_resolve_candidate(primary_dir, primary_name, win, move output) {
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as found } -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move found },
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept0 } ->
             match blocks? try_resolve_candidate(secondary_dir, primary_name, win, move kept0) {
@@ -167,7 +171,8 @@ machine resolve_binary_pair(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine parse_decimal_trimmed(
@@ -195,11 +200,19 @@ machine parse_decimal_trimmed(
         transition scan_index >= slice.length {
             true -> slice.length,
             false ->
-                match is_ascii_ws(slice[scan_index]) {
+                find_start_advance(slice, scan_index)
+        }
+
+        machine find_start_advance(slice: @[u8], scan_index: u64) -> u64
+        requires scan_index <= slice.length
+        ensures result <= slice.length
+        terminates by slice.length - scan_index
+        reaches none
+            requires scan_index < slice.length { let selected_branch: bool8 = is_ascii_ws(slice[scan_index]);
+            transition selected_branch {
                     true -> find_start(slice, scan_index + 1u64),
                     false -> scan_index
-                }
-        }
+                } }
     }
 
     machine find_end(
@@ -214,11 +227,19 @@ machine parse_decimal_trimmed(
         transition end_index <= start_index {
             true -> start_index,
             false ->
-                match is_ascii_ws(slice[end_index - 1u64]) {
+                find_end_advance(slice, start_index, end_index)
+        }
+
+        machine find_end_advance(slice: @[u8], start_index: u64, end_index: u64) -> u64
+        requires start_index <= end_index && end_index <= slice.length
+        ensures start_index <= result && result <= slice.length
+        terminates by end_index - start_index
+        reaches none
+            requires end_index > start_index { let selected_branch: bool8 = is_ascii_ws(slice[end_index - 1u64]);
+            transition selected_branch {
                     true -> find_end(slice, start_index, end_index - 1u64),
                     false -> end_index
-                }
-        }
+                } }
     }
 
     machine trim_bounds(
@@ -255,11 +276,19 @@ machine count_delta_defs(
         transition scan_index >= bytes.length {
             true -> scan_index,
             false ->
-                match is_def_stop(bytes[scan_index]) {
+                skip_def_name_advance(bytes, scan_index)
+        }
+
+        machine skip_def_name_advance(bytes: @[u8], scan_index: u64) -> u64
+        requires scan_index <= bytes.length
+        ensures result >= scan_index && result <= bytes.length
+        terminates by bytes.length - scan_index
+        reaches none
+            requires scan_index < bytes.length { let selected_branch: bool8 = is_def_stop(bytes[scan_index]);
+            transition selected_branch {
                     true -> scan_index,
                     false -> skip_def_name(bytes, scan_index + 1u64)
-                }
-        }
+                } }
     }
 
     machine scan_defs(
@@ -270,31 +299,66 @@ machine count_delta_defs(
         requires cursor <= bytes.length
         terminates by bytes.length - cursor
         reaches none {
-        match |bytes_mod|::bytes_find_from(bytes, "(def ", cursor) {
+        let selected_branch: |bytes_mod|::FindOutcome = |bytes_mod|::bytes_find_from(bytes, "(def ", cursor);
+        transition selected_branch {
             |bytes_mod|::FindOutcome::Missing -> accumulated,
             |bytes_mod|::FindOutcome::Found { offset } ->
-                match bytes.length > 5u64 {
+                scan_defs_advance(bytes, cursor, accumulated, offset)
+        }
+
+        machine scan_defs_advance(bytes: @[u8], cursor: u64, accumulated: u64, offset: u64) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none { transition bytes.length > 5u64 {
                     false -> accumulated,
                     true ->
-                        match offset >= cursor && offset < bytes.length - 5u64 {
+                        scan_defs_step_2(bytes, cursor, accumulated, offset)
+                }
+
+        machine scan_defs_step_2(bytes: @[u8], cursor: u64, accumulated: u64, offset: u64) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+            requires bytes.length > 5u64 { transition offset >= cursor && offset < bytes.length - 5u64 {
                             false ->
-                                match offset >= cursor && offset < bytes.length {
+                                scan_defs_step_3(bytes, cursor, accumulated, offset),
+                            true -> scan_defs_step_4(bytes, cursor, accumulated, offset)
+                        }
+
+            machine scan_defs_step_3(bytes: @[u8], cursor: u64, accumulated: u64, offset: u64) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+            requires bytes.length > 5u64
+                requires !(offset >= cursor && offset < bytes.length - 5u64) { transition offset >= cursor && offset < bytes.length {
                                     false -> accumulated,
                                     true -> scan_defs(bytes, offset + 1u64, accumulated)
-                                },
-                            true -> {
+                                } }
+
+            machine scan_defs_step_4(bytes: @[u8], cursor: u64, accumulated: u64, offset: u64) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+            requires bytes.length > 5u64
+                requires offset >= cursor && offset < bytes.length - 5u64 {
                                 let after_prefix: u64 = offset + 5u64;
-                                match is_def_stop(bytes[after_prefix]) {
+                                let selected_branch: bool8 = is_def_stop(bytes[after_prefix]);
+                                transition selected_branch {
                                     true -> scan_defs(bytes, after_prefix, accumulated),
-                                    false -> {
+                                    false -> scan_defs_step_5(bytes, cursor, accumulated, offset, selected_branch, after_prefix)
+                                }
+
+                                machine scan_defs_step_5(bytes: @[u8], cursor: u64, accumulated: u64, offset: u64, selected_branch: bool8, after_prefix: u64) -> u64
+        requires cursor <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+            requires bytes.length > 5u64
+                requires offset >= cursor && offset < bytes.length - 5u64
+                                    requires !(selected_branch) {
                                         let name_end: u64 = skip_def_name(bytes, after_prefix);
                                         scan_defs(bytes, name_end, accumulated +| 1u64)
                                     }
-                                }
-                            }
-                        }
-                }
-        }
+                            } } }
     }
 }
 
@@ -329,10 +393,11 @@ machine append_fixed3_slice(
     let digit1: u8 = (48u64 +| ((frac_1000 / 10u64) % 10u64)) as u8;
     let digit0: u8 = (48u64 +| (frac_1000 % 10u64)) as u8;
     let frac_bytes: [u8; 4] = [46u8, digit2, digit1, digit0];
-    match |bytes_mod|::buffer_push_u64_decimal(move buffer, whole_seconds) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u64_decimal(move buffer, whole_seconds) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_whole } -> |bytes_mod|::buffer_push_slice(move with_whole, @frac_bytes[..])
-    }
+    };
+    outcome
 }
 
 machine append_fixed4_slice(
@@ -367,10 +432,11 @@ machine append_fixed4_slice(
     let digit1: u8 = (48u64 +| ((frac_10000 / 10u64) % 10u64)) as u8;
     let digit0: u8 = (48u64 +| (frac_10000 % 10u64)) as u8;
     let frac_bytes: [u8; 5] = [46u8, digit3, digit2, digit1, digit0];
-    match |bytes_mod|::buffer_push_u64_decimal(move buffer, whole_seconds) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u64_decimal(move buffer, whole_seconds) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_whole } -> |bytes_mod|::buffer_push_slice(move with_whole, @frac_bytes[..])
-    }
+    };
+    outcome
 }
 
 machine append_fixed3_field(
@@ -384,14 +450,15 @@ machine append_fixed3_field(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_mod|::append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, depth, key) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_key } ->
             match append_fixed3_slice(move with_key, ticks_delta, ticks_per_second) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as with_val } -> |json_mod|::append_json_field_end(move with_val, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 data StageCompileOutcome {
@@ -407,10 +474,11 @@ machine append_two_slices(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_slice(move buffer, first) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, first) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_one } -> |bytes_mod|::buffer_push_slice(move step_one, second)
-    }
+    };
+    outcome
 }
 
 machine compile_stage_p2(
@@ -427,7 +495,7 @@ machine compile_stage_p2(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? write_suffixed(work_dir, artifact_name, ".delta", delta_source) {
+    let outcome: StageCompileOutcome = match blocks? write_suffixed(work_dir, artifact_name, ".delta", delta_source) {
         false -> StageCompileOutcome::Failed,
         true ->
             match |bytes_mod|::buffer_open(delta_source.length +| support.length +| 128u64) {
@@ -492,7 +560,8 @@ machine compile_stage_p2(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine write_suffixed(
         directory: @[u8],
@@ -505,7 +574,7 @@ machine compile_stage_p2(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(stem.length +| suffix.length +| 16u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(stem.length +| suffix.length +| 16u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as n_init } ->
                 match append_two_slices(move n_init, stem, suffix) {
@@ -524,7 +593,8 @@ machine compile_stage_p2(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_gamma_binary(
@@ -548,7 +618,7 @@ machine compile_stage_p2(
         let t_gamma_end: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
         let dt_gamma_ticks: u64 = t_gamma_end -| t_gamma_start;
         let gamma_ok: bool8 = gamma_res.ok && gamma_res.exit_code == 0u32 && gamma_res.stdout.length > 0u64;
-        match gamma_ok {
+        let outcome: StageCompileOutcome = match gamma_ok {
             false -> {
                 |process_mod|::release_process_result(move gamma_res);
                 |bytes_mod|::buffer_close(move gamma_buf);
@@ -565,7 +635,8 @@ machine compile_stage_p2(
                 |bytes_mod|::buffer_close(move bin_stderr);
                 blocks? write_native_exe(work_dir, artifact_name, host_kind, move gamma_buf, move bin_stdout, dt_delta_ticks, dt_gamma_ticks)
             }
-        }
+        };
+        outcome
     }
 
     machine write_native_exe(
@@ -586,7 +657,7 @@ machine compile_stage_p2(
             true -> ".exe",
             false -> ""
         };
-        match |bytes_mod|::buffer_open(artifact_name.length +| 16u64) {
+        let outcome: StageCompileOutcome = match |bytes_mod|::buffer_open(artifact_name.length +| 16u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> {
                 |bytes_mod|::buffer_close(move image_buf);
                 |bytes_mod|::buffer_close(move gamma_buf);
@@ -650,7 +721,8 @@ machine compile_stage_p2(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -665,7 +737,7 @@ public machine run_omega_compiled(
     crashes? Trap
     crashes? Abort {
     let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-    transition |bytes_mod|::buffer_open(4096u64) {
+    let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> false,
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as work_init } ->
             match |bytes_mod|::join_path(work_base, "compiled-omega", move work_init) {
@@ -689,7 +761,8 @@ public machine run_omega_compiled(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine prepare_tools_and_run(
         repo_root: @[u8],
@@ -703,7 +776,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as d_init } ->
                 match blocks? resolve_binary_pair(work_base, stages_dir, "delta", "program", host_kind, move d_init) {
@@ -763,7 +836,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_support_bytes(
@@ -781,7 +855,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match blocks? resolve_support(repo_root, work_base, stages_dir, move s_init) {
@@ -804,7 +878,8 @@ public machine run_omega_compiled(
                         ok
                     }
                 }
-        }
+        };
+        outcome
 
         machine resolve_support(
             repo_root: @[u8],
@@ -817,7 +892,7 @@ public machine run_omega_compiled(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match blocks? read_joined_file(work_base, "support.bin", move output) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match blocks? read_joined_file(work_base, "support.bin", move output) {
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as loaded } -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move loaded },
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept0 } ->
                     match blocks? read_joined_file(stages_dir, "support.bin", move kept0) {
@@ -825,7 +900,8 @@ public machine run_omega_compiled(
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept1 } ->
                             blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/delta/compiler/support/support.gamma.sources", false, "", move kept1)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -843,7 +919,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as ed_init } ->
                 match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", false, "", move ed_init) {
@@ -877,7 +953,8 @@ public machine run_omega_compiled(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compose_and_build_stage1(
@@ -895,7 +972,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as cs_init } ->
                 match blocks? |composition_mod|::compiler_source(repo_root, true, eval_delta, move cs_init) {
@@ -921,7 +998,8 @@ public machine run_omega_compiled(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_stage1_with_buffers(
@@ -940,7 +1018,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, comp_src, "epsilon-compiler-p2", host_kind) {
+        let outcome: bool8 = match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, comp_src, "epsilon-compiler-p2", host_kind) {
             StageCompileOutcome::Failed -> false,
             StageCompileOutcome::Ok { gamma as ep_gamma, image as ep_image, exe_path as ep_exe, dt_delta_ticks as dt_c_delta_ticks, dt_gamma_ticks as dt_c_gamma_ticks } -> {
                 |bytes_mod|::buffer_close(move ep_gamma);
@@ -962,7 +1040,8 @@ public machine run_omega_compiled(
                 |bytes_mod|::buffer_close(move ep_image);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine run_stage2_omega_source(
@@ -984,7 +1063,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as cl_init } ->
                 match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", false, "", move cl_init) {
@@ -1043,7 +1122,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine combine_and_compile_omega(
@@ -1067,7 +1147,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(closure_slice.length +| entry_slice.length +| 64u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(closure_slice.length +| entry_slice.length +| 64u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match append_two_slices(move src_init, closure_slice, entry_slice) {
@@ -1108,7 +1188,8 @@ public machine run_omega_compiled(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_epsilon_to_observation(
@@ -1141,7 +1222,7 @@ public machine run_omega_compiled(
         let t_ep_end: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
         let dt_ep_ticks: u64 = t_ep_end -| t_ep_start;
         let ep_ok: bool8 = ep_res.ok && ep_res.exit_code == 0u32;
-        match ep_ok {
+        let outcome: bool8 = match ep_ok {
             false -> {
                 |process_mod|::release_process_result(move ep_res);
                 false
@@ -1187,7 +1268,8 @@ public machine run_omega_compiled(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine link_and_build_omega_native(
@@ -1213,7 +1295,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |composition_mod|::decode_module(obs_slice) {
+        let outcome: bool8 = match |composition_mod|::decode_module(obs_slice) {
             |composition_mod|::DecodeModuleOutcome::Invalid -> false,
             |composition_mod|::DecodeModuleOutcome::Refused { .. } -> false,
             |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } ->
@@ -1264,7 +1346,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_omega_native_image(
@@ -1291,7 +1374,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, linked_slice, "omega-ocreq", host_kind) {
+        let outcome: bool8 = match blocks? compile_stage_p2(work_dir, delta_exe, gamma_exe, support, linked_slice, "omega-ocreq", host_kind) {
             StageCompileOutcome::Failed -> false,
             StageCompileOutcome::Ok { gamma as omega_gamma, image as omega_image, exe_path as omega_exe_buf, dt_delta_ticks as dt_o_delta_ticks, dt_gamma_ticks as dt_o_gamma_ticks } -> {
                 let ok: bool8 = blocks? verify_program_omg_and_controls(
@@ -1320,7 +1403,8 @@ public machine run_omega_compiled(
                 |bytes_mod|::buffer_close(move omega_gamma);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine verify_program_omg_and_controls(
@@ -1349,7 +1433,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as prog_init } ->
                 match blocks? read_joined_file(repo_root, "tests/bootstrap/conformance/omega/program.omg", move prog_init) {
@@ -1419,7 +1503,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_program_omg_request(
@@ -1450,7 +1535,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(program_src.length +| 256u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(program_src.length +| 256u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as vr_init } ->
                 match |ocreq_mod|::build_single_file_ocreq(program_src, "program.omg", false, "", move vr_init) {
@@ -1488,7 +1573,8 @@ public machine run_omega_compiled(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_native_and_evaluator(
@@ -1527,7 +1613,7 @@ public machine run_omega_compiled(
         let t_run_end: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
         let dt_run_ticks: u64 = t_run_end -| t_run_start;
         let run_ok: bool8 = actual_res.ok && actual_res.exit_code == 0u32;
-        match run_ok {
+        let outcome: bool8 = match run_ok {
             false -> {
                 |process_mod|::release_process_result(move actual_res);
                 false
@@ -1582,7 +1668,8 @@ public machine run_omega_compiled(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_program(
@@ -1617,7 +1704,7 @@ public machine run_omega_compiled(
         crashes? Trap
         crashes? Abort {
         let wrote_tape: bool8 = blocks? |runner_mod|::write_artifact_in_dir(work_dir, "omega-ocreq.tape", tape_slice);
-        match wrote_tape {
+        let outcome: bool8 = match wrote_tape {
             false -> false,
             true -> {
                 let prog_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_slice, "", 0u64);
@@ -1654,7 +1741,8 @@ public machine run_omega_compiled(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_byte_exact_evaluator(
@@ -1688,7 +1776,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(source_slice.length +| valid_req.length +| 128u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(source_slice.length +| valid_req.length +| 128u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as er_init } ->
                 match |composition_mod|::epsilon_request(eval_delta, source_slice, valid_req, move er_init) {
@@ -1758,7 +1846,8 @@ public machine run_omega_compiled(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_all_controls_and_report(
@@ -1791,7 +1880,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as controls_init } -> {
                 mutable case_counter: u64 = 0u64;
@@ -1859,7 +1948,8 @@ public machine run_omega_compiled(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_report_and_summary(
@@ -1894,7 +1984,7 @@ public machine run_omega_compiled(
         let omega_image_slice: @[u8] = @oi_raw[0..|bytes_mod|::min_u64(omega_image_buf.length, oi_raw.length)];
         let ticks_per_sec: u64 = blocks? |time_host|::TimeHost::monotonic_ticks_per_second();
 
-        match |bytes_mod|::buffer_open(controls_slice.length +| 4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(controls_slice.length +| 4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as j_init } ->
                 match append_report_json_body(
@@ -1948,7 +2038,8 @@ public machine run_omega_compiled(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_report_json_body(
@@ -1972,7 +2063,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_slice(move buffer, "{\n") {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, "{\n") {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as f0 } ->
                 match |json_mod|::append_json_identity_field(move f0, 1u64, "source", source_slice, true) {
@@ -2024,7 +2115,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_timings_and_controls(
@@ -2041,7 +2133,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_indent(move buffer, 1u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_indent(move buffer, 1u64) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as t0 } ->
                 match |bytes_mod|::buffer_push_slice(move t0, "\"timings_seconds\": {\n") {
@@ -2084,7 +2176,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_controls_array_tail(
@@ -2094,7 +2187,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_indent(move buffer, 1u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_indent(move buffer, 1u64) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as c0 } ->
                 match |bytes_mod|::buffer_push_slice(move c0, "},\n") {
@@ -2118,7 +2211,8 @@ public machine run_omega_compiled(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_summary_line(
@@ -2140,7 +2234,7 @@ public machine run_omega_compiled(
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(1024u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(1024u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match append_summary_first_half(move s_init, source_bytes, linked_bytes, def_count, gamma_bytes, dt_ep_ticks, ticks_per_sec) {
@@ -2172,7 +2266,8 @@ public machine run_omega_compiled(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine append_summary_first_half(
             buffer: |bytes_mod|::ByteBuffer,
@@ -2186,7 +2281,7 @@ public machine run_omega_compiled(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_push_slice(move buffer, "Compiled Omega customer: ") {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, "Compiled Omega customer: ") {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as a0 } ->
                     match |bytes_mod|::buffer_push_u64_decimal(move a0, source_bytes) {
@@ -2228,7 +2323,8 @@ public machine run_omega_compiled(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_summary_second_half(
@@ -2245,7 +2341,7 @@ public machine run_omega_compiled(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_push_slice(move buffer, " Gamma B (") {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move buffer, " Gamma B (") {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as b0 } ->
                     match append_fixed3_slice(move b0, dt_o_delta_ticks, ticks_per_sec) {
@@ -2284,7 +2380,8 @@ public machine run_omega_compiled(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_summary_tail(
@@ -2298,7 +2395,7 @@ public machine run_omega_compiled(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_push_u64_decimal(move buffer, tape_bytes) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u64_decimal(move buffer, tape_bytes) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as c0 } ->
                     match |bytes_mod|::buffer_push_slice(move c0, " Alpha B -> exit ") {
@@ -2330,7 +2427,8 @@ public machine run_omega_compiled(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }

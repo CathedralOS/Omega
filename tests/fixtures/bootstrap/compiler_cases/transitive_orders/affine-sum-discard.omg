@@ -11,7 +11,7 @@ machine make_outcome(flag: bool8, n: u64) -> Outcome {
 }
 
 machine run_match(flag: bool8) -> u8 {
-    match flag {
+    let outcome: u8 = match flag {
         true -> {
             _ = make_outcome(true, 10u64);
             42u8
@@ -20,7 +20,8 @@ machine run_match(flag: bool8) -> u8 {
             _ = make_outcome(false, 20u64);
             7u8
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

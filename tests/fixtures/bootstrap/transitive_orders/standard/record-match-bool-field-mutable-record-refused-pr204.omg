@@ -13,7 +13,7 @@ machine check_open(schemas: @[u64], sidx: u64, erased: bool8) -> u64 {
         true -> helper(sidx),
         _ -> OpenOut { ok: true, needs_opening: false }
     };
-    match open_res.needs_opening {
+    transition open_res.needs_opening {
         true -> schemas[sidx],
         _ -> 0u64
     }

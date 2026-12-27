@@ -12,7 +12,7 @@ public machine select_profile_code(
     name: @[u8]
 ) -> u8
     reaches none {
-    transition |byte_buffer|::bytes_equal(name, "language") {
+    let outcome: u8 = match |byte_buffer|::bytes_equal(name, "language") {
         true -> 1u8,
         false ->
             match |byte_buffer|::bytes_equal(name, "envelope") {
@@ -27,7 +27,8 @@ public machine select_profile_code(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_profile_selection_and_historical_at()
@@ -64,5 +65,5 @@ public machine test_profile_selection_and_historical_at()
                     }
                 }
             }
-    }
+    };
 }

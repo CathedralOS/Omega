@@ -41,25 +41,28 @@ machine sub_sat_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    transition (right <= left) {
+    let outcome: u64 = match (right <= left) {
         true -> {
             left - right
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine inc_if_account(
     has_account: bool8,
     leased: u64
 ) -> u64
-    requires leased < 18446744073709551615u64 {
-    transition (has_account) {
+    requires leased < 18446744073709551615u64
+{
+    let outcome: u64 = match (has_account) {
         true -> {
             leased + 1u64
         },
         false -> leased
-    }
+    };
+    outcome
 }
 
 // Mirrors `RuntimeRows::validate_append`: empty `other` always succeeds;
@@ -68,15 +71,16 @@ public machine validate_append_accounts(
     left: LeaseState,
     right: LeaseState
 ) -> u8 {
-    transition (right.live_rows == 0u64) {
+    let outcome: u8 = match (right.live_rows == 0u64) {
         true -> APPEND_OK,
         false -> {
-            transition (left.has_account == right.has_account && (!left.has_account || left.invocation_id == right.invocation_id)) {
+            match (left.has_account == right.has_account && (!left.has_account || left.invocation_id == right.invocation_id)) {
                 true -> APPEND_OK,
                 false -> APPEND_ACCOUNT_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RuntimeRows::insert` lease reservation for a vacant vs occupied key.
@@ -85,13 +89,13 @@ public machine lease_on_insert(
     already_occupied: bool8,
     cell_limit: u64
 ) -> ReserveOutcome {
-    transition (already_occupied) {
+    let outcome: ReserveOutcome = match (already_occupied) {
         true -> ReserveOutcome { ok: true, state: state },
         false -> {
-            transition (state.has_account && state.leased_cells >= cell_limit) {
+            match (state.has_account && state.leased_cells >= cell_limit) {
                 true -> ReserveOutcome { ok: false, state: state },
                 false -> {
-                    transition (state.live_rows == 18446744073709551615u64 || state.leased_cells == 18446744073709551615u64) {
+                    match (state.live_rows == 18446744073709551615u64 || state.leased_cells == 18446744073709551615u64) {
                         true -> ReserveOutcome { ok: false, state: state },
                         false -> {
                             let next_leased: u64 = inc_if_account(state.has_account, state.leased_cells);
@@ -111,7 +115,8 @@ public machine lease_on_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RuntimeRows::remove` + `retire_removed_rows` (only when a row was actually removed).
@@ -119,7 +124,7 @@ public machine lease_on_remove(
     state: LeaseState,
     was_present: bool8
 ) -> LeaseState {
-    transition (!was_present || state.live_rows == 0u64) {
+    let outcome: LeaseState = match (!was_present || state.live_rows == 0u64) {
         true -> state,
         false -> {
             let next_live: u64 = state.live_rows - 1u64;
@@ -132,7 +137,8 @@ public machine lease_on_remove(
                 peak_cells: state.peak_cells
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RuntimeRows::append`: absorbs `other`'s lease, merges rows, and
@@ -142,10 +148,10 @@ public machine lease_after_append(
     right: LeaseState,
     overlap_count: u64
 ) -> LeaseState {
-    transition (right.live_rows == 0u64) {
+    let outcome: LeaseState = match (right.live_rows == 0u64) {
         true -> left,
         false -> {
-            transition (left.live_rows > 18446744073709551615u64 - right.live_rows || left.leased_cells > 18446744073709551615u64 - right.leased_cells) {
+            match (left.live_rows > 18446744073709551615u64 - right.live_rows || left.leased_cells > 18446744073709551615u64 - right.leased_cells) {
                 true -> left,
                 false -> {
                     let sum_live: u64 = left.live_rows + right.live_rows;
@@ -163,5 +169,6 @@ public machine lease_after_append(
                 }
             }
         }
-    }
+    };
+    outcome
 }

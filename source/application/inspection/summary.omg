@@ -205,7 +205,7 @@ machine append_byte_mode(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match position < output.length {
+    let outcome: SummaryWriteResult = match position < output.length {
         false -> fail_write(position),
         true -> {
             match write_output {
@@ -216,7 +216,8 @@ machine append_byte_mode(
             };
             ok_write(position + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -228,7 +229,7 @@ machine copy_bytes_loop(
     requires byte_index <= source.length
     terminates by source.length - byte_index
 {
-    transition {
+    match {
         source.length >= 32u64 && byte_index <= source.length - 32u64 -> {
             |byte_observation|::store_u64_le(output, byte_index, |byte_observation|::load_u64_le(source, byte_index));
             |byte_observation|::store_u64_le(output, byte_index + 8u64, |byte_observation|::load_u64_le(source, byte_index + 8u64));
@@ -245,7 +246,7 @@ machine copy_bytes_loop(
             copy_bytes_loop(output, source, byte_index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine append_bytes_mode(
@@ -257,7 +258,7 @@ machine append_bytes_mode(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match source.length <= output.length - position {
+    let outcome: SummaryWriteResult = match source.length <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
@@ -266,7 +267,8 @@ machine append_bytes_mode(
             };
             ok_write(position + source.length)
         }
-    }
+    };
+    outcome
 }
 
 // Append a complete field or leave the cursor and destination unchanged.
@@ -291,7 +293,7 @@ machine count_decimal_digits(
     ensures result <= 20u64
     terminates by 20u64 - digit_count
 {
-    match value >= 10u64 && digit_count < 20u64 {
+    transition value >= 10u64 && digit_count < 20u64 {
         false -> digit_count,
         true -> count_decimal_digits(value / 10u64, digit_count + 1u64)
     }
@@ -313,7 +315,7 @@ machine write_decimal_digits_backwards(
             output[digit_index] = digit_byte;
             write_decimal_digits_backwards(output, remaining_value / 10u64, digit_index)
         }
-    }
+    };
 }
 
 machine append_decimal_u64_mode(
@@ -326,7 +328,7 @@ machine append_decimal_u64_mode(
     ensures result.written <= output.length
 {
     let digit_count: u64 = count_decimal_digits(value, 1u64);
-    match digit_count <= output.length - position {
+    let outcome: SummaryWriteResult = match digit_count <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
@@ -335,7 +337,8 @@ machine append_decimal_u64_mode(
             };
             ok_write(position + digit_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine append_u64_dec(
@@ -353,7 +356,7 @@ machine lowercase_hex_digit(
     nibble: u8
 ) -> u8 {
     let digit_value: u8 = nibble & 15u8;
-    match digit_value < 10u8 {
+    transition digit_value < 10u8 {
         true -> digit_value + 48u8,
         false -> (digit_value - 10u8) + 97u8
     }
@@ -368,7 +371,7 @@ machine append_four_hex_digits_mode(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match 4u64 <= output.length - position {
+    let outcome: SummaryWriteResult = match 4u64 <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
@@ -387,7 +390,8 @@ machine append_four_hex_digits_mode(
             };
             ok_write(position + 4u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine append_hex_u16_4(
@@ -410,7 +414,7 @@ machine append_two_hex_digits_mode(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match 2u64 <= output.length - position {
+    let outcome: SummaryWriteResult = match 2u64 <= output.length - position {
         false -> fail_write(position),
         true -> {
             match write_output {
@@ -425,7 +429,8 @@ machine append_two_hex_digits_mode(
             };
             ok_write(position + 2u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine append_hex_u8_2(
@@ -449,7 +454,7 @@ machine then_byte(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_byte_mode(output, previous_write.written, byte, write_output)
     }
@@ -464,7 +469,7 @@ machine then_bytes(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_bytes_mode(output, previous_write.written, source, write_output)
     }
@@ -480,14 +485,15 @@ machine then_span(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match span.offset <= text_pool.length && span.length <= text_pool.length - span.offset {
                 false -> fail_write(previous_write.written),
                 true -> append_bytes_mode(output, previous_write.written, @text_pool[span.offset..span.offset + span.length], write_output)
             }
-    }
+    };
+    outcome
 }
 
 machine then_u64(
@@ -499,7 +505,7 @@ machine then_u64(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_decimal_u64_mode(output, previous_write.written, value, write_output)
     }
@@ -514,14 +520,15 @@ machine then_bool(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match value {
                 true -> append_bytes_mode(output, previous_write.written, "true", write_output),
                 false -> append_bytes_mode(output, previous_write.written, "false", write_output)
             }
-    }
+    };
+    outcome
 }
 
 machine then_four_hex_digits(
@@ -533,7 +540,7 @@ machine then_four_hex_digits(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_four_hex_digits_mode(output, previous_write.written, value, write_output)
     }
@@ -548,7 +555,7 @@ machine then_two_hex_digits(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true -> append_two_hex_digits_mode(output, previous_write.written, value, write_output)
     }
@@ -566,7 +573,7 @@ machine then_identity_or(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match identity_index < identity_spans.length {
@@ -585,7 +592,8 @@ machine then_identity_or(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine linear_search_structural_type(
@@ -597,14 +605,15 @@ machine linear_search_structural_type(
     ensures result <= types.length
     terminates by types.length - type_index
 {
-    match type_index < types.length {
+    let outcome: u64 = match type_index < types.length {
         false -> types.length,
         true ->
             match types[type_index].id == target_id {
                 true -> type_index,
                 false -> linear_search_structural_type(types, target_id, type_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine linear_search_service(
@@ -616,14 +625,15 @@ machine linear_search_service(
     ensures result <= services.length
     terminates by services.length - service_index
 {
-    match service_index < services.length {
+    let outcome: u64 = match service_index < services.length {
         false -> services.length,
         true ->
             match services[service_index].id == target_id {
                 true -> service_index,
                 false -> linear_search_service(services, target_id, service_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine linear_search_boundary(
@@ -635,14 +645,15 @@ machine linear_search_boundary(
     ensures result <= boundaries.length
     terminates by boundaries.length - boundary_index
 {
-    match boundary_index < boundaries.length {
+    let outcome: u64 = match boundary_index < boundaries.length {
         false -> boundaries.length,
         true ->
             match boundaries[boundary_index].id == target_id {
                 true -> boundary_index,
                 false -> linear_search_boundary(boundaries, target_id, boundary_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data SortedLookupFlags [copy] {
@@ -661,14 +672,15 @@ machine linear_search_machine(
     ensures result <= machines.length
     terminates by machines.length - machine_index
 {
-    match machine_index < machines.length {
+    let outcome: u64 = match machine_index < machines.length {
         false -> machines.length,
         true ->
             match machines[machine_index].id == target_id {
                 true -> machine_index,
                 false -> linear_search_machine(machines, target_id, machine_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine types_strictly_sorted_loop(
@@ -678,14 +690,15 @@ machine types_strictly_sorted_loop(
     requires type_index <= types.length
     terminates by types.length - type_index
 {
-    match types.length > 1u64 && type_index < types.length - 1u64 {
+    let outcome: bool8 = match types.length > 1u64 && type_index < types.length - 1u64 {
         false -> true,
         true ->
             match types[type_index].id < types[type_index + 1u64].id {
                 false -> false,
                 true -> types_strictly_sorted_loop(types, type_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine services_strictly_sorted_loop(
@@ -695,14 +708,15 @@ machine services_strictly_sorted_loop(
     requires service_index <= services.length
     terminates by services.length - service_index
 {
-    match services.length > 1u64 && service_index < services.length - 1u64 {
+    let outcome: bool8 = match services.length > 1u64 && service_index < services.length - 1u64 {
         false -> true,
         true ->
             match services[service_index].id < services[service_index + 1u64].id {
                 false -> false,
                 true -> services_strictly_sorted_loop(services, service_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine boundaries_strictly_sorted_loop(
@@ -712,14 +726,15 @@ machine boundaries_strictly_sorted_loop(
     requires boundary_index <= boundaries.length
     terminates by boundaries.length - boundary_index
 {
-    match boundaries.length > 1u64 && boundary_index < boundaries.length - 1u64 {
+    let outcome: bool8 = match boundaries.length > 1u64 && boundary_index < boundaries.length - 1u64 {
         false -> true,
         true ->
             match boundaries[boundary_index].id < boundaries[boundary_index + 1u64].id {
                 false -> false,
                 true -> boundaries_strictly_sorted_loop(boundaries, boundary_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine machines_strictly_sorted_loop(
@@ -729,14 +744,15 @@ machine machines_strictly_sorted_loop(
     requires machine_index <= machines.length
     terminates by machines.length - machine_index
 {
-    match machines.length > 1u64 && machine_index < machines.length - 1u64 {
+    let outcome: bool8 = match machines.length > 1u64 && machine_index < machines.length - 1u64 {
         false -> true,
         true ->
             match machines[machine_index].id < machines[machine_index + 1u64].id {
                 false -> false,
                 true -> machines_strictly_sorted_loop(machines, machine_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_structural_type(
@@ -749,7 +765,7 @@ machine binary_search_structural_type(
     ensures result <= types.length
     terminates by end_exclusive - start_index
 {
-    match start_index >= end_exclusive {
+    let outcome: u64 = match start_index >= end_exclusive {
         true -> types.length,
         false -> {
             let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
@@ -760,7 +776,8 @@ machine binary_search_structural_type(
                 _ -> binary_search_structural_type(types, target_id, start_index, middle_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_service(
@@ -773,7 +790,7 @@ machine binary_search_service(
     ensures result <= services.length
     terminates by end_exclusive - start_index
 {
-    match start_index >= end_exclusive {
+    let outcome: u64 = match start_index >= end_exclusive {
         true -> services.length,
         false -> {
             let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
@@ -784,7 +801,8 @@ machine binary_search_service(
                 _ -> binary_search_service(services, target_id, start_index, middle_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_boundary(
@@ -797,7 +815,7 @@ machine binary_search_boundary(
     ensures result <= boundaries.length
     terminates by end_exclusive - start_index
 {
-    match start_index >= end_exclusive {
+    let outcome: u64 = match start_index >= end_exclusive {
         true -> boundaries.length,
         false -> {
             let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
@@ -808,7 +826,8 @@ machine binary_search_boundary(
                 _ -> binary_search_boundary(boundaries, target_id, start_index, middle_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_machine(
@@ -821,7 +840,7 @@ machine binary_search_machine(
     ensures result <= machines.length
     terminates by end_exclusive - start_index
 {
-    match start_index >= end_exclusive {
+    let outcome: u64 = match start_index >= end_exclusive {
         true -> machines.length,
         false -> {
             let middle_index: u64 = start_index + ((end_exclusive - start_index) / 2u64);
@@ -832,7 +851,8 @@ machine binary_search_machine(
                 _ -> binary_search_machine(machines, target_id, start_index, middle_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_structural_type(
@@ -842,7 +862,7 @@ machine find_structural_type(
 ) -> u64
     ensures result <= types.length
 {
-    match is_sorted && types.length > 8u64 {
+    transition is_sorted && types.length > 8u64 {
         true -> binary_search_structural_type(types, target_id, 0u64, types.length),
         false -> linear_search_structural_type(types, target_id, 0u64)
     }
@@ -855,7 +875,7 @@ machine find_service(
 ) -> u64
     ensures result <= services.length
 {
-    match is_sorted && services.length > 8u64 {
+    transition is_sorted && services.length > 8u64 {
         true -> binary_search_service(services, target_id, 0u64, services.length),
         false -> linear_search_service(services, target_id, 0u64)
     }
@@ -868,7 +888,7 @@ machine find_boundary(
 ) -> u64
     ensures result <= boundaries.length
 {
-    match is_sorted && boundaries.length > 8u64 {
+    transition is_sorted && boundaries.length > 8u64 {
         true -> binary_search_boundary(boundaries, target_id, 0u64, boundaries.length),
         false -> linear_search_boundary(boundaries, target_id, 0u64)
     }
@@ -881,7 +901,7 @@ machine find_machine(
 ) -> u64
     ensures result <= machines.length
 {
-    match is_sorted && machines.length > 8u64 {
+    transition is_sorted && machines.length > 8u64 {
         true -> binary_search_machine(machines, target_id, 0u64, machines.length),
         false -> linear_search_machine(machines, target_id, 0u64)
     }
@@ -901,7 +921,7 @@ machine then_type_identity_or_fallback(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true -> {
             let type_index: u64 = find_structural_type(types, type_id, types_sorted);
@@ -910,7 +930,8 @@ machine then_type_identity_or_fallback(
                 true -> then_identity_or(output, previous_write, identity_bytes, identity_spans, types[type_index].identity, fallback, write_output)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine then_attachment_identity(
@@ -927,7 +948,7 @@ machine then_attachment_identity(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match has_attachment {
+    transition has_attachment {
         false -> then_bytes(output, previous_write, "none", write_output),
         true ->
             then_type_identity_or_fallback(
@@ -957,7 +978,7 @@ machine then_service_identity_with_sort_order(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true -> {
             let service_index: u64 = find_service(services, service_id, services_sorted);
@@ -966,7 +987,8 @@ machine then_service_identity_with_sort_order(
                 true -> then_identity_or(output, previous_write, identity_bytes, identity_spans, services[service_index].identity, "unknown", write_output)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine then_service_identity_or_unknown(
@@ -994,7 +1016,7 @@ machine format_type_shape_pass(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match shape.kind {
+    let outcome: SummaryWriteResult = match shape.kind {
         |diagnostics|::TypeShapeSummaryKind::TypeParameter -> append_bytes_mode(output, position, "unresolved type parameter", write_output),
         |diagnostics|::TypeShapeSummaryKind::Opaque -> append_bytes_mode(output, position, "opaque", write_output),
         |diagnostics|::TypeShapeSummaryKind::BorrowingOpaque -> {
@@ -1070,7 +1092,8 @@ machine format_type_shape_pass(
             let after_case_count: SummaryWriteResult = then_u64(output, after_cases_label, shape.count_b, write_output);
             then_byte(output, after_case_count, 41u8, write_output)
         }
-    }
+    };
+    outcome
 }
 
 public machine format_type_shape(
@@ -1083,7 +1106,7 @@ public machine format_type_shape(
     ensures result.written <= out.length
 {
     let preflight: SummaryWriteResult = format_type_shape_pass(out, position, text_pool, shape, false);
-    match preflight.ok {
+    transition preflight.ok {
         false -> fail_write(position),
         true -> format_type_shape_pass(out, position, text_pool, shape, true)
     }
@@ -1102,7 +1125,7 @@ machine append_prefixed_id_list_loop(
     ensures result.written <= output.length
     terminates by identifiers.length - identifier_index
 {
-    match previous_write.ok && identifier_index < identifiers.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && identifier_index < identifiers.length {
         false -> previous_write,
         true -> {
             let after_separator: SummaryWriteResult = match identifier_index == 0u64 {
@@ -1113,7 +1136,8 @@ machine append_prefixed_id_list_loop(
             let after_identifier: SummaryWriteResult = then_u64(output, after_identifier_prefix, identifiers[identifier_index], write_output);
             append_prefixed_id_list_loop(output, after_identifier, identifiers, identifier_index + 1u64, prefix, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine then_bracketed_prefixed_ids(
@@ -1128,7 +1152,7 @@ machine then_bracketed_prefixed_ids(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match start_index <= identifiers.length && identifier_count <= identifiers.length - start_index {
@@ -1146,7 +1170,8 @@ machine then_bracketed_prefixed_ids(
                     then_byte(output, after_identifiers, 93u8, write_output)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_service_ceiling_loop(
@@ -1164,7 +1189,7 @@ machine append_service_ceiling_loop(
     ensures result.written <= output.length
     terminates by service_ids.length - service_index
 {
-    match previous_write.ok && service_index < service_ids.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && service_index < service_ids.length {
         false -> previous_write,
         true -> {
             let service_id: u64 = service_ids[service_index];
@@ -1195,7 +1220,8 @@ machine append_service_ceiling_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine format_service_ceiling_pass(
@@ -1212,7 +1238,7 @@ machine format_service_ceiling_pass(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match start_index <= service_ids.length && service_count <= service_ids.length - start_index {
+    let outcome: SummaryWriteResult = match start_index <= service_ids.length && service_count <= service_ids.length - start_index {
         false -> fail_write(position),
         true -> {
             let after_opening_bracket: SummaryWriteResult = append_byte_mode(output, position, 91u8, write_output);
@@ -1228,7 +1254,8 @@ machine format_service_ceiling_pass(
             );
             then_byte(output, after_service_list, 93u8, write_output)
         }
-    }
+    };
+    outcome
 }
 
 public machine format_service_ceiling(
@@ -1255,7 +1282,7 @@ public machine format_service_ceiling(
         byte_length,
         false
     );
-    match preflight.ok {
+    transition preflight.ok {
         false -> fail_write(position),
         true -> format_service_ceiling_pass(out, position, identities_bytes, identities_spans, services, service_ids_pool, start, byte_length, true)
     }
@@ -1275,7 +1302,7 @@ machine then_service_ceiling(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true ->
             format_service_ceiling_pass(
@@ -1306,7 +1333,7 @@ machine append_proof_formals_loop(
     ensures result.written <= output.length
     terminates by formals.length - formal_index
 {
-    match previous_write.ok && formal_index < formals.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && formal_index < formals.length {
         false -> previous_write,
         true -> {
             let formal: ProofFormalRow = formals[formal_index];
@@ -1331,7 +1358,8 @@ machine append_proof_formals_loop(
             );
             append_proof_formals_loop(output, after_type_identity, identity_bytes, identity_spans, formals, formal_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine format_proof_formals_pass(
@@ -1347,7 +1375,7 @@ machine format_proof_formals_pass(
     requires position <= output.length
     ensures result.written <= output.length
 {
-    match start_index <= proof_formals.length && formal_count <= proof_formals.length - start_index {
+    let outcome: SummaryWriteResult = match start_index <= proof_formals.length && formal_count <= proof_formals.length - start_index {
         false -> fail_write(position),
         true -> {
             let after_opening_bracket: SummaryWriteResult = append_byte_mode(output, position, 91u8, write_output);
@@ -1362,7 +1390,8 @@ machine format_proof_formals_pass(
             );
             then_byte(output, after_proof_formals, 93u8, write_output)
         }
-    }
+    };
+    outcome
 }
 
 public machine format_proof_formals(
@@ -1378,7 +1407,7 @@ public machine format_proof_formals(
     ensures result.written <= out.length
 {
     let preflight: SummaryWriteResult = format_proof_formals_pass(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, false);
-    match preflight.ok {
+    transition preflight.ok {
         false -> fail_write(position),
         true -> format_proof_formals_pass(out, position, identities_bytes, identities_spans, formals_pool, start, byte_length, true)
     }
@@ -1397,7 +1426,7 @@ machine then_proof_formals(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    transition previous_write.ok {
         false -> previous_write,
         true ->
             format_proof_formals_pass(output, previous_write.written, identity_bytes, identity_spans, proof_formals, start_index, formal_count, write_output)
@@ -1416,7 +1445,7 @@ machine append_claim_transfers_loop(
     ensures result.written <= output.length
     terminates by transfers.length - transfer_index
 {
-    match previous_write.ok && transfer_index < transfers.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && transfer_index < transfers.length {
         false -> previous_write,
         true -> {
             let transfer: ClaimTransferRow = transfers[transfer_index];
@@ -1430,7 +1459,8 @@ machine append_claim_transfers_loop(
             let after_argument_index: SummaryWriteResult = then_u64(output, after_argument_label, transfer.argument_index, write_output);
             append_claim_transfers_loop(output, after_argument_index, transfers, transfer_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine then_bracketed_claim_transfers(
@@ -1444,7 +1474,7 @@ machine then_bracketed_claim_transfers(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match start_index <= claim_transfers.length && transfer_count <= claim_transfers.length - start_index {
@@ -1461,7 +1491,8 @@ machine then_bracketed_claim_transfers(
                     then_byte(output, after_transfers, 93u8, write_output)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_boundary_requirements_loop(
@@ -1477,7 +1508,7 @@ machine append_boundary_requirements_loop(
     ensures result.written <= output.length
     terminates by requirements.length - requirement_index
 {
-    match previous_write.ok && requirement_index < requirements.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && requirement_index < requirements.length {
         false -> previous_write,
         true -> {
             let requirement: BoundaryRequirementRow = requirements[requirement_index];
@@ -1493,7 +1524,8 @@ machine append_boundary_requirements_loop(
             let after_requirement_path: SummaryWriteResult = then_span(output, after_path_label, text_pool, requirement.path_span, write_output);
             append_boundary_requirements_loop(output, after_requirement_path, text_pool, requirements, requirement_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine then_bracketed_boundary_requirements(
@@ -1508,7 +1540,7 @@ machine then_bracketed_boundary_requirements(
     requires previous_write.written <= output.length
     ensures result.written <= output.length
 {
-    match previous_write.ok {
+    let outcome: SummaryWriteResult = match previous_write.ok {
         false -> previous_write,
         true ->
             match start_index <= requirements.length && requirement_count <= requirements.length - start_index {
@@ -1526,7 +1558,8 @@ machine then_bracketed_boundary_requirements(
                     then_byte(output, after_requirements, 93u8, write_output)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_operation_prefix(
@@ -1581,7 +1614,7 @@ machine write_operation_summary(
             then_byte(output, after_result_text, 10u8, write_output)
         }
     };
-    match operation.kind {
+    let outcome: SummaryWriteResult = match operation.kind {
         OperationSummaryKind::CallUnit -> {
             let after_call_lanes_prefix: SummaryWriteResult = then_bytes(output, after_structural_result_line, "call_lanes machine=machine:", write_output);
             let after_machine_id: SummaryWriteResult = then_u64(output, after_call_lanes_prefix, machine_id, write_output);
@@ -1730,7 +1763,8 @@ machine write_operation_summary(
             let after_operation_kind: SummaryWriteResult = then_span(output, after_kind_label, text_pool, operation.other_kind_span, write_output);
             then_byte(output, after_operation_kind, 10u8, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_block_operations_loop(
@@ -1757,7 +1791,7 @@ machine write_block_operations_loop(
     ensures result.written <= output.length
     terminates by operations.length - operation_index
 {
-    match previous_write.ok && operation_index < operations.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && operation_index < operations.length {
         false -> previous_write,
         true -> {
             let after_operation_summary: SummaryWriteResult = write_operation_summary(
@@ -1798,7 +1832,8 @@ machine write_block_operations_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_block_parameters_loop(
@@ -1816,7 +1851,7 @@ machine write_block_parameters_loop(
     ensures result.written <= output.length
     terminates by parameter_spans.length - parameter_index
 {
-    match previous_write.ok && parameter_index < parameter_spans.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && parameter_index < parameter_spans.length {
         false -> previous_write,
         true -> {
             let after_parameter_prefix: SummaryWriteResult = then_bytes(output, previous_write, "block_parameter machine=machine:", write_output);
@@ -1839,7 +1874,8 @@ machine write_block_parameters_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_blocks_loop(
@@ -1870,7 +1906,7 @@ machine write_blocks_loop(
     terminates by
     blocks.length - block_index
 {
-    match previous_write.ok && block_index < blocks.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && block_index < blocks.length {
         false -> previous_write,
         true -> {
             let block: BlockRow = blocks[block_index];
@@ -1987,7 +2023,8 @@ machine write_blocks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_control_cycles_loop(
@@ -2003,7 +2040,7 @@ machine write_control_cycles_loop(
     ensures result.written <= output.length
     terminates by cycles.length - cycle_index
 {
-    match previous_write.ok && cycle_index < cycles.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && cycle_index < cycles.length {
         false -> previous_write,
         true -> {
             let after_control_cycle_prefix: SummaryWriteResult = then_bytes(output, previous_write, "control_cycle machine=machine:", write_output);
@@ -2013,7 +2050,8 @@ machine write_control_cycles_loop(
             let after_control_cycle_line: SummaryWriteResult = then_bytes(output, after_component_id, " ranking=natural\n", write_output);
             write_control_cycles_loop(output, after_control_cycle_line, machine_id, cycles, cycle_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_machine_parameters_loop(
@@ -2035,7 +2073,7 @@ machine write_machine_parameters_loop(
     ensures result.written <= output.length
     terminates by parameters.length - parameter_index
 {
-    match previous_write.ok && parameter_index < parameters.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && parameter_index < parameters.length {
         false -> previous_write,
         true -> {
             let parameter: StructuralParameterRow = parameters[parameter_index];
@@ -2093,7 +2131,8 @@ machine write_machine_parameters_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_entry_claims_loop(
@@ -2109,7 +2148,7 @@ machine write_entry_claims_loop(
     ensures result.written <= output.length
     terminates by claims.length - claim_index
 {
-    match previous_write.ok && claim_index < claims.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && claim_index < claims.length {
         false -> previous_write,
         true -> {
             let claim: EntryClaimRow = claims[claim_index];
@@ -2122,7 +2161,8 @@ machine write_entry_claims_loop(
             let after_claim_line: SummaryWriteResult = then_byte(output, after_input_place_id, 10u8, write_output);
             write_entry_claims_loop(output, after_claim_line, machine_id, claims, claim_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_machine_summary(
@@ -2186,7 +2226,7 @@ machine write_machine_summary(
         write_output
     );
     let after_machine_header: SummaryWriteResult = then_byte(output, after_service_ceiling, 10u8, write_output);
-    match after_machine_header.ok {
+    let outcome: SummaryWriteResult = match after_machine_header.ok {
         false -> after_machine_header,
         true ->
             match machine_row.cycles_start <= control_cycles.length && machine_row.cycles_len <= control_cycles.length - machine_row.cycles_start
@@ -2278,7 +2318,8 @@ machine write_machine_summary(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_provider_candidates_loop(
@@ -2295,7 +2336,7 @@ machine write_provider_candidates_loop(
     ensures result.written <= output.length
     terminates by candidates.length - candidate_index
 {
-    match previous_write.ok && candidate_index < candidates.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && candidate_index < candidates.length {
         false -> previous_write,
         true -> {
             let candidate: ProviderCandidateRow = candidates[candidate_index];
@@ -2344,7 +2385,8 @@ machine write_provider_candidates_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_access_inputs_loop(
@@ -2360,7 +2402,7 @@ machine write_access_inputs_loop(
     ensures result.written <= output.length
     terminates by inputs.length - input_index
 {
-    match previous_write.ok && input_index < inputs.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && input_index < inputs.length {
         false -> previous_write,
         true -> {
             let after_access_input_prefix: SummaryWriteResult = then_bytes(output, previous_write, "access_input ", write_output);
@@ -2368,7 +2410,8 @@ machine write_access_inputs_loop(
             let after_access_input_line: SummaryWriteResult = then_byte(output, after_access_input, 10u8, write_output);
             write_access_inputs_loop(output, after_access_input_line, text_pool, inputs, input_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_structural_types_loop(
@@ -2386,7 +2429,7 @@ machine write_structural_types_loop(
     ensures result.written <= output.length
     terminates by types.length - type_index
 {
-    match previous_write.ok && type_index < types.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && type_index < types.length {
         false -> previous_write,
         true -> {
             let type_row: StructuralTypeRow = types[type_index];
@@ -2412,7 +2455,8 @@ machine write_structural_types_loop(
             let after_type_line: SummaryWriteResult = then_byte(output, after_copyable_flag, 10u8, write_output);
             write_structural_types_loop(output, after_type_line, identity_bytes, identity_spans, text_pool, types, type_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_structural_domains_loop(
@@ -2430,7 +2474,7 @@ machine write_structural_domains_loop(
     ensures result.written <= output.length
     terminates by domains.length - domain_index
 {
-    match previous_write.ok && domain_index < domains.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && domain_index < domains.length {
         false -> previous_write,
         true -> {
             let domain_row: StructuralDomainRow = domains[domain_index];
@@ -2459,7 +2503,8 @@ machine write_structural_domains_loop(
             let after_domain_line: SummaryWriteResult = then_byte(output, after_content_projection, 10u8, write_output);
             write_structural_domains_loop(output, after_domain_line, identity_bytes, identity_spans, text_pool, domains, domain_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_services_loop(
@@ -2477,7 +2522,7 @@ machine write_services_loop(
     ensures result.written <= output.length
     terminates by services.length - service_index
 {
-    match previous_write.ok && service_index < services.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && service_index < services.length {
         false -> previous_write,
         true -> {
             let service_row: ServiceRow = services[service_index];
@@ -2506,7 +2551,8 @@ machine write_services_loop(
             let after_service_line: SummaryWriteResult = then_byte(output, after_parent_services, 10u8, write_output);
             write_services_loop(output, after_service_line, identity_bytes, identity_spans, services, parent_service_ids, service_index + 1u64, write_output)
         }
-    }
+    };
+    outcome
 }
 
 machine write_boundaries_loop(
@@ -2529,7 +2575,7 @@ machine write_boundaries_loop(
     ensures result.written <= output.length
     terminates by boundaries.length - boundary_index
 {
-    match previous_write.ok && boundary_index < boundaries.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && boundary_index < boundaries.length {
         false -> previous_write,
         true -> {
             let boundary_row: BoundaryMachineRow = boundaries[boundary_index];
@@ -2596,7 +2642,8 @@ machine write_boundaries_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_machines_loop(
@@ -2629,7 +2676,7 @@ machine write_machines_loop(
     ensures result.written <= output.length
     terminates by machines.length - machine_index
 {
-    match previous_write.ok && machine_index < machines.length {
+    let outcome: SummaryWriteResult = match previous_write.ok && machine_index < machines.length {
         false -> previous_write,
         true -> {
             let after_machine_summary: SummaryWriteResult = write_machine_summary(
@@ -2683,7 +2730,8 @@ machine write_machines_loop(
                 write_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine format_terminal_summary_pass(
@@ -2869,7 +2917,7 @@ public machine format_terminal_summary(
         transfers_pool,
         false
     );
-    match preflight.ok {
+    transition preflight.ok {
         false -> fail_write(0u64),
         true ->
             format_terminal_summary_pass(

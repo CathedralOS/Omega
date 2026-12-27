@@ -11,14 +11,15 @@ public machine run(slots: @mutable [u64], row_count: u64, flag: bool8) -> u8
 {
     let next_count: u64 = row_count + 1u64;
     let needs_open: bool8 = flag || next_count > LIMIT;
-    match needs_open && slots.length < next_count {
+    let outcome: u8 = match needs_open && slots.length < next_count {
         true -> 1u8,
         false ->
             match next_count > LIMIT {
                 true -> need_pos(slots),
                 false -> 2u8
             }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable slots: [u64; 20];

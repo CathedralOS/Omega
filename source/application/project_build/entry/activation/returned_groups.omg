@@ -44,7 +44,8 @@ public machine clear(
     output_names: @mutable |companion_names|::CompanionNames,
     streams: @mutable |group_streams|::Expectations
 )
-    reaches none {
+    reaches none
+{
     output.owner = |tickets|::Owner { .. };
     output.package = CheckedPackage { .. };
     output.count = 0;
@@ -66,11 +67,12 @@ public machine retain(
     output_names: @mutable |companion_names|::CompanionNames,
     output_streams: @mutable |group_streams|::Expectations
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     clear(output, output_names, output_streams);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.group_count;
-    transition {
+    let outcome: bool8 = match {
         !|group_streams|::valid_for(host_streams, count) -> false,
         count == 0 -> host.tags.count == 0,
         host.tags.count > host.tags.rows.length || host.tags.used > host.tags.bytes.length -> false,
@@ -92,7 +94,8 @@ public machine retain(
             output.count = count;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -105,14 +108,15 @@ machine collect(
 ) -> bool8
     requires cursor <= executed.length
     reaches |os_vm|::OsPageMemory
-    terminates by executed.length - cursor {
-    transition {
+    terminates by executed.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == executed.length -> true,
         cursor >= output.rows.length -> false,
         _ -> {
             let group: |tickets|::Group = executed[cursor];
             let index: u64 = group.index;
-            transition {
+            match {
                 index >= publication.count || index >= publication.rows.length -> false,
                 _ -> {
                     mutable saved: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
@@ -124,7 +128,7 @@ machine collect(
                         },
                         false -> {}
                     };
-                    transition {
+                    match {
                         saved.subject.name == 0 || (fixture != 0 && saved.provider.name == 0) -> false,
                         _ -> {
                             output.rows[cursor] = Registration {
@@ -140,5 +144,6 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }

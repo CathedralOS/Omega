@@ -85,10 +85,10 @@ machine observe(value: EquivalenceClass) -> i32 {
 machine main() crashes? Trap {
     let first: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     let second: EquivalenceClass = Representative { value: 13 } as EquivalenceClass;
-    transition observe(admitted(first)) == 11 && observe(lifted(second)) == 13 {
+    match observe(admitted(first)) == 11 && observe(lifted(second)) == 13 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

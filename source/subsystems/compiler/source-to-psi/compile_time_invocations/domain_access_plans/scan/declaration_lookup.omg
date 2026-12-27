@@ -9,15 +9,17 @@ machine find_symbol_meta_loop(
     reaches none
     requires entry_index <= symbol_metas.length
     ensures result <= symbol_metas.length
-    terminates by symbol_metas.length - entry_index {
-    transition entry_index < symbol_metas.length {
+    terminates by symbol_metas.length - entry_index
+{
+    let outcome: u64 = match entry_index < symbol_metas.length {
         false -> symbol_metas.length,
         true ->
             match |reflection|::symbol_key_equal(symbol_metas[entry_index].symbol, target_symbol) {
                 true -> entry_index,
                 false -> find_symbol_meta_loop(symbol_metas, target_symbol, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_data_definition_loop(
@@ -28,15 +30,17 @@ machine find_data_definition_loop(
     reaches none
     requires data_index <= data_defs.length
     ensures result <= data_defs.length
-    terminates by data_defs.length - data_index {
-    transition data_index < data_defs.length {
+    terminates by data_defs.length - data_index
+{
+    let outcome: u64 = match data_index < data_defs.length {
         false -> data_defs.length,
         true ->
             match |reflection|::symbol_key_equal(data_defs[data_index].symbol, target_symbol) {
                 true -> data_index,
                 false -> find_data_definition_loop(data_defs, target_symbol, data_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_machine_by_symbol_or_state_loop(
@@ -48,8 +52,9 @@ machine find_machine_by_symbol_or_state_loop(
     reaches none
     requires machine_index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - machine_index {
-    transition machine_index < machines.length {
+    terminates by machines.length - machine_index
+{
+    let outcome: u64 = match machine_index < machines.length {
         false -> machines.length,
         true ->
             match |reflection|::symbol_key_equal(machines[machine_index].symbol, target_symbol) {
@@ -66,7 +71,8 @@ machine find_machine_by_symbol_or_state_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine states_contain_symbol_loop(
@@ -79,15 +85,17 @@ machine states_contain_symbol_loop(
     reaches none
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
-    terminates by states_length - state_offset {
-    transition state_offset < states_length {
+    terminates by states_length - state_offset
+{
+    let outcome: bool8 = match state_offset < states_length {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(states[states_start + state_offset].state_symbol, target_symbol) {
                 true -> true,
                 false -> states_contain_symbol_loop(states, states_start, states_length, state_offset + 1u64, target_symbol)
             }
-    }
+    };
+    outcome
 }
 
 machine find_trait_signature_loop(
@@ -98,15 +106,17 @@ machine find_trait_signature_loop(
     reaches none
     requires sig_index <= trait_sigs.length
     ensures result <= trait_sigs.length
-    terminates by trait_sigs.length - sig_index {
-    transition sig_index < trait_sigs.length {
+    terminates by trait_sigs.length - sig_index
+{
+    let outcome: u64 = match sig_index < trait_sigs.length {
         false -> trait_sigs.length,
         true ->
             match |reflection|::symbol_key_equal(trait_sigs[sig_index].signature_symbol, target_symbol) {
                 true -> sig_index,
                 false -> find_trait_signature_loop(trait_sigs, target_symbol, sig_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_const_declaration_loop(
@@ -117,15 +127,17 @@ machine find_const_declaration_loop(
     reaches none
     requires const_index <= const_decls.length
     ensures result <= const_decls.length
-    terminates by const_decls.length - const_index {
-    transition const_index < const_decls.length {
+    terminates by const_decls.length - const_index
+{
+    let outcome: u64 = match const_index < const_decls.length {
         false -> const_decls.length,
         true ->
             match |reflection|::symbol_key_equal(const_decls[const_index].symbol, target_symbol) {
                 true -> const_index,
                 false -> find_const_declaration_loop(const_decls, target_symbol, const_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_data_field_type_loop(
@@ -138,15 +150,17 @@ machine find_data_field_type_loop(
     reaches none
     requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
     requires field_offset <= fields_length
-    terminates by fields_length - field_offset {
-    transition field_offset < fields_length {
+    terminates by fields_length - field_offset
+{
+    let outcome: u32 = match field_offset < fields_length {
         false -> |demanded|::INVALID_HANDLE,
         true ->
             match |reflection|::symbol_key_equal(data_fields[fields_start + field_offset].field_symbol, target_field_symbol) {
                 true -> data_fields[fields_start + field_offset].type_reference,
                 false -> find_data_field_type_loop(data_fields, fields_start, fields_length, field_offset + 1u64, target_field_symbol)
             }
-    }
+    };
+    outcome
 }
 
 machine find_trait_definition_loop(
@@ -157,15 +171,17 @@ machine find_trait_definition_loop(
     reaches none
     requires trait_index <= trait_defs.length
     ensures result <= trait_defs.length
-    terminates by trait_defs.length - trait_index {
-    transition trait_index < trait_defs.length {
+    terminates by trait_defs.length - trait_index
+{
+    let outcome: u64 = match trait_index < trait_defs.length {
         false -> trait_defs.length,
         true ->
             match |reflection|::symbol_key_equal(trait_defs[trait_index].symbol, target_symbol) {
                 true -> trait_index,
                 false -> find_trait_definition_loop(trait_defs, target_symbol, trait_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_measure_loop(
@@ -176,15 +192,17 @@ machine find_measure_loop(
     reaches none
     requires measure_index <= measures.length
     ensures result <= measures.length
-    terminates by measures.length - measure_index {
-    transition measure_index < measures.length {
+    terminates by measures.length - measure_index
+{
+    let outcome: u64 = match measure_index < measures.length {
         false -> measures.length,
         true ->
             match |reflection|::symbol_key_equal(measures[measure_index].symbol, target_symbol) {
                 true -> measure_index,
                 false -> find_measure_loop(measures, target_symbol, measure_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_operator_loop(
@@ -195,13 +213,15 @@ machine find_operator_loop(
     reaches none
     requires operator_index <= operators.length
     ensures result <= operators.length
-    terminates by operators.length - operator_index {
-    transition operator_index < operators.length {
+    terminates by operators.length - operator_index
+{
+    let outcome: u64 = match operator_index < operators.length {
         false -> operators.length,
         true ->
             match |reflection|::symbol_key_equal(operators[operator_index].symbol, target_symbol) {
                 true -> operator_index,
                 false -> find_operator_loop(operators, target_symbol, operator_index + 1u64)
             }
-    }
+    };
+    outcome
 }

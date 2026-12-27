@@ -21,7 +21,7 @@ machine check_outer(cand: Outer) -> u64
 }
 
 machine use_nested(pair: Outer) -> u64 {
-    transition pair.inner.len <= 4u64 {
+    let outcome: u64 = match pair.inner.len <= 4u64 {
         false -> 0u64,
         true -> {
             let a: u64 = check_inner(pair.inner);
@@ -35,10 +35,11 @@ machine use_nested(pair: Outer) -> u64 {
                 false -> 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     let p: Outer = Outer { inner: Inner { len: 2u64 }, flag: false };
-    match use_nested(p) == 42u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match use_nested(p) == 42u64 { true -> 42u8, false -> 1u8 }; outcome
 }

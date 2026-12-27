@@ -18,7 +18,7 @@ machine touch(v: u64) -> u64 { v }
 // 1. Cast-subtraction ceiling in a statement match (`((ai - 1u32) as u64) < MAX_SLOTS`)
 //    + 2. Guarded indexed u32 increment (`gens[idx] < u32::MAX -> gens[idx] + 1u32`).
 machine alloc_and_bump(a: @mutable Arena, ai: u32) -> u32 {
-    match ai >= 1u32 && ((ai - 1u32) as u64) < MAX_SLOTS {
+    let outcome: u32 = match ai >= 1u32 && ((ai - 1u32) as u64) < MAX_SLOTS {
         true -> {
             let idx: u64 = (ai - 1u32) as u64;
             a.occ[idx] = true;
@@ -30,12 +30,13 @@ machine alloc_and_bump(a: @mutable Arena, ai: u32) -> u32 {
             next_g
         },
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 // 3. Field-to-field PlaceOrder in a statement match surviving an impure short-circuit LHS.
 machine span_len_ge4(span: Span) -> u64 {
-    match span.start <= span.end {
+    let outcome: u64 = match span.start <= span.end {
         true -> {
             let x: u64 = match touch(0u64) == 0u64 && span.end - span.start >= 4u64 {
                 true -> span.end - span.start,
@@ -44,7 +45,8 @@ machine span_len_ge4(span: Span) -> u64 {
             x
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 // 4. Forward-declared recursive transition-block sibling helper writing a disjoint array field.
@@ -60,12 +62,17 @@ machine fill_and_read(a: @mutable Arena) -> u64
         terminates?
     {
         transition i < 3u64 {
-            true -> {
-                a.arr[i] = 10u32;
-                fill(a, i + 1u64)
-            },
+            true -> fill_advance(a, i),
             _ -> {}
         }
+
+        machine fill_advance(a: @mutable Arena, i: u64)
+        requires i <= 3u64
+        terminates?
+            requires i < 3u64 {
+                a.arr[i] = 10u32;
+                fill(a, i + 1u64)
+            }
     }
 }
 
@@ -82,7 +89,7 @@ machine main() -> u8
         _ -> 0u64
     };
     // g = 21, d = 6, r = 5 + 10 = 15 => 21 + 6 + 15 = 42
-    match g == 21u32 && d == 6u64 && r == 15u64 && a.occ[2] {
+    transition g == 21u32 && d == 6u64 && r == 15u64 && a.occ[2] {
         true -> 42u8,
         _ -> 1u8
     }

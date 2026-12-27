@@ -47,7 +47,8 @@ machine name(
 )
     requires id < field_value.names.length
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = field_value.writer.offset;
     |imports|::check(|wire|::write_bytes(@mutable field_value.writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
     field_value.names[id] = |prefix|::IdentitySlot { start: start, end: field_value.writer.offset };
@@ -61,7 +62,8 @@ machine declaration(
     requires row < 3
     requires ids.length <= 11
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     field_value.records[row].header.type_id = 8 + row;
     field_value.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
     field_value.records[row].header.shape.offset = field_value.writer.offset;
@@ -79,8 +81,9 @@ machine encode(
     requires index <= ids.length && ids.length <= 11
     terminates by ids.length - index
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition index == ids.length {
+    crashes? Trap
+{
+    match index == ids.length {
         true -> {},
         false -> {
             let id: u32 = ids[index];
@@ -121,7 +124,7 @@ machine encode(
             |imports|::check(|fields|::encode_field(@mutable field_value.writer, @mutable field_value.bytes[..], @field) == |codec|::CODEC_OK);
             encode(field_value, ids, index + 1)
         }
-    }
+    };
 }
 
 machine path(
@@ -139,7 +142,8 @@ machine text(
     offset: u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
         type_id: 22,
         access: |tags|::ACCESS_SHARED_BORROW,
@@ -157,7 +161,8 @@ machine prepare(
     buffers: @mutable |tickets|::ActivationBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let issuer: |tickets|::Owner = host.owner;
     let site: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
@@ -169,7 +174,8 @@ machine stage(
     buffers: @mutable |fixtures|::Buffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     name(field_value, 1, "table");
     name(field_value, 2, "field");
     name(field_value, 3, "requirement_identity");
@@ -226,7 +232,8 @@ machine pause(
     vm: @mutable |storage|::InterpreterState
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     vm.next_root_id = 5;
     vm.waiting.serial = 3;
     vm.waiting.call = |pending|::Pending {
@@ -268,7 +275,8 @@ machine commit(
     field_value: @Fixture,
     buffers: @mutable |fixtures|::Buffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let issuer: u64 = buffers.session.last_activation;
     |sites|::commit(
         @mutable buffers.session.host.native_bindings,
@@ -289,7 +297,8 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     satisfies NativeFunctionFieldTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     stage(@mutable field_value, buffers);
     |imports|::check(commit(@field_value, buffers));
@@ -308,7 +317,7 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
     |imports|::check(ret_rows[0].target == |targets|::TARGET_UEFI_X86_64);
     |imports|::check(ret_pool[0] == 65 && ret_pool[11] == 90 && ret_pool[12] == 66);
     let second_locator: |requests|::Locator = ret_rows[1].locator;
-    transition second_locator {
+    match second_locator {
         |requests|::Locator::FunctionField { value, end } -> {
             |imports|::check(end == 24 && value.table.requirement_identity.start == 12 && value.field.source_revision.start == 23);
             |imports|::check(value.table.qualified_type.start == 15 && value.field.qualified_type.start == 22);
@@ -324,7 +333,7 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_function_field_commit_at_the_activation_byte_limit(
@@ -333,7 +342,8 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
     satisfies NativeFunctionFieldTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     stage(@mutable field_value, buffers);
     |imports|::check(commit(@field_value, buffers));
@@ -367,7 +377,8 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     satisfies NativeFunctionFieldTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     stage(@mutable field_value, buffers);
     let alias: |prefix|::IdentitySlot = field_value.names[3];

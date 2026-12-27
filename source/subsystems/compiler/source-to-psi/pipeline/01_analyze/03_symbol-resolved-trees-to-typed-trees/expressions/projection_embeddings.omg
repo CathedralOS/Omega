@@ -25,7 +25,7 @@ public machine subject(
 ) -> u32 {
     let clause: u64 = declaration.satisfies_clause.arena_index as u64;
     let core: |side|::ProjectionSymbols = typed.projection;
-    transition {
+    let outcome: u32 = match {
         clause == 0 || clause >(clauses.realization_count as u64) || clause > clauses.realizations.length -> 0,
         core.content == 0 || (core.interval == 0 && core.quantity == 0) || core.natural == 0 || declaration.parameters.count != 1 -> 0,
         declaration.statements.count != 1 || declaration.nested_machines.count != 0 || declaration.clauses.count != 0 -> 0,
@@ -33,7 +33,8 @@ public machine subject(
             let target: u64 = |machines|::clause_realizations_get(clauses, clause - 1).trait_reference.arena_index as u64;
             trait_application(tables, resolved, target, owner, typed)
         }
-    }
+    };
+    outcome
 }
 
 machine trait_application(
@@ -43,7 +44,7 @@ machine trait_application(
     owner: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    transition index > 0 && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length && index <= tables.type_references.count {
+    let outcome: u32 = match index > 0 && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length && index <= tables.type_references.count {
         false -> 0,
         true -> {
             let slot: u64 = index - 1;
@@ -58,7 +59,8 @@ machine trait_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine applied_subject(
@@ -75,7 +77,7 @@ machine applied_subject(
     let index: u64 = |side|::type_data_b(@typed.pool, result) as u64;
     let algebra: u32 = |side|::type_data_a(@typed.pool, result);
     let algebra_ok: bool8 = (typed.projection.interval != 0 && algebra == typed.projection.interval) || (typed.projection.quantity != 0 && algebra == typed.projection.quantity);
-    transition {
+    let outcome: u32 = match {
         arguments.count != 2 || first == 0 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> 0,
         |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 1 || start >= typed.pool.args.length ->
             0,
@@ -91,7 +93,7 @@ machine applied_subject(
                 resolved,
                 carrier_sym
             ) == |symbols|::KIND_DATA);
-            transition {
+            match {
                 |side|::type_kind(@typed.pool, parameter) != |side|::TY_KIND_REFERENCE || |side|::type_data_b(@typed.pool, parameter) != |side|::REF_ACCESS_SHARED ->
                     0,
                 !carrier_is_data || space == |side|::TYPE_NONE -> 0,
@@ -100,7 +102,8 @@ machine applied_subject(
                 _ -> carrier_sym
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selected(
@@ -135,7 +138,7 @@ public machine embedding(
         contract_embed != 0 -> integer_carrier(resolved, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), typed),
         _ -> subject_field(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, first - 1), typed)
     };
-    transition {
+    let outcome: u32 = match {
         !ok || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> {
             |side|::record_refusal(typed, |side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, start, end, 0, 0);
             0
@@ -149,7 +152,8 @@ public machine embedding(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 // Clause terms read a carrier scalar inside embed. The expression worklist
@@ -160,7 +164,7 @@ machine integer_carrier(
     typed: @|side|::TypedSyntaxSideTable
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
-    transition id > 0 && id <= typed.expr_types.length {
+    let outcome: bool8 = match id > 0 && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let ty: u32 = |side|::expr_types_get(typed, id - 1);
@@ -168,7 +172,8 @@ machine integer_carrier(
             let policy_int: bool8 = |side|::runtime_type(@typed.pool, ty).domain != 0;
             ty == |side|::TYPE_ADDRESS || kind == |side|::TY_KIND_INT || policy_int || |declared|::policy_integer_parameter(resolved, typed, ty)
         }
-    }
+    };
+    outcome
 }
 
 // read/clauses/contracts/bytes_and_comparisons.rs selects mathematical
@@ -182,7 +187,7 @@ public machine contract_operands(
     right: u32
 ) -> u32 {
     let need: u64 = tables.expressions.count +| 1u64;
-    transition need <= 512u64 {
+    let outcome: u32 = match need <= 512u64 {
         true -> {
             mutable pending: [u32; 512];
             contract_operands_into(tables, typed, expression, left, right, @mutable pending[..])
@@ -197,7 +202,8 @@ public machine contract_operands(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Caller-owned workstack variant of `contract_operands`, lifting the 512-entry
@@ -210,13 +216,14 @@ public machine contract_operands_into(
     right: u32,
     pending: @mutable [u32]
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         expression.policy != |numeric|::ARITH_EXACT || expression.negation -> 0u32,
         |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_MATHEMATICAL_INTEGER && (left == right || literals_into(tables, expression.right, pending)) ->
             left,
         |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_MATHEMATICAL_INTEGER && literals_into(tables, expression.left, pending) -> right,
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine integer_arithmetic(
@@ -235,13 +242,14 @@ public machine literals_into(
     handle: |spans|::PageHandle,
     pending: @mutable [u32]
 ) -> bool8 {
-    transition pending.length == 0u64 {
+    let outcome: bool8 = match pending.length == 0u64 {
         true -> false,
         false -> {
             pending[0] = handle.arena_index;
             visit(@tables.expressions, pending, 1u64, tables.expressions.count)
         }
-    }
+    };
+    outcome
 
     machine visit(
         table: @|exprs|::ExpressionTable,
@@ -249,24 +257,25 @@ public machine literals_into(
         top: u64,
         fuel: u64
     ) -> bool8
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
             top == 0u64 -> true,
             top > pending.length || fuel == 0u64 -> false,
             _ -> {
                 let id: u64 = pending[top - 1u64] as u64;
-                transition id > 0u64 && id <= table.count && id <= table.nodes.length {
+                match id > 0u64 && id <= table.count && id <= table.nodes.length {
                     false -> false,
                     true -> {
-                        transition |exprs|::expr_nodes_get(table, id - 1u64) {
+                        match |exprs|::expr_nodes_get(table, id - 1u64) {
                             |exprs|::ExpressionNode::Integer { slot as int_slot } -> {
-                                transition (int_slot as u64) < table.integer_expressions.length && |exprs|::expr_integer_expressions_get(table, int_slot as u64).value.has_landing {
+                                match (int_slot as u64) < table.integer_expressions.length && |exprs|::expr_integer_expressions_get(table, int_slot as u64).value.has_landing {
                                     true -> false,
                                     false -> visit(table, pending, top - 1u64, fuel - 1u64)
                                 }
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
-                                transition top < pending.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
+                                match top < pending.length && expression.policy == |numeric|::ARITH_EXACT && !expression.negation && integer_arithmetic(expression.operator) {
                                     false -> false,
                                     true -> {
                                         pending[top - 1u64] = expression.right.arena_index;
@@ -280,7 +289,8 @@ public machine literals_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -291,7 +301,7 @@ machine subject_field(
     typed: @|side|::TypedSyntaxSideTable
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.member_fields.length || id > typed.expr_types.length ->
             false,
         _ -> {
@@ -315,7 +325,8 @@ machine subject_field(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine generic_value_parameter(
@@ -323,13 +334,14 @@ machine generic_value_parameter(
     symbol: u32,
     owner: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
             |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_GENERIC_PARAM && |symbols|::symbol_parent_get(resolved, slot) == owner
         }
-    }
+    };
+    outcome
 }
 
 machine parameter(
@@ -337,13 +349,14 @@ machine parameter(
     symbol: u32,
     owner: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let slot: u64 = (symbol - 1) as u64;
             |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, slot) == owner
         }
-    }
+    };
+    outcome
 }
 
 public machine sum(

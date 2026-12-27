@@ -48,7 +48,7 @@ machine push_step(
     count: u64,
     row: AuxStepRow
 ) -> AuxExportResult {
-    match count < steps.length {
+    let outcome: AuxExportResult = match count < steps.length {
         false -> AuxExportResult {
                 status: WI_STATUS_CAPACITY_EXCEEDED,
                 step_count: count,
@@ -62,13 +62,14 @@ machine push_step(
                 effects: |he|::empty_effects()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_effect(
     row: AuxStepRow
 ) -> |he|::StateEffectsMask {
-    match row.step_kind {
+    let outcome: |he|::StateEffectsMask = match row.step_kind {
         0u64 -> |he|::StateEffectsMask {
                 reads_mask: |he|::reg_bit(row.dst_reg),
                 writes_mask: 0u64,
@@ -136,7 +137,8 @@ machine step_effect(
             }
         },
         _ -> |he|::empty_effects()
-    }
+    };
+    outcome
 }
 
 machine accumulate_aux_effects_step(
@@ -147,14 +149,16 @@ machine accumulate_aux_effects_step(
 ) -> |he|::StateEffectsMask
     requires end <= steps.length
     requires cursor <= end
-    terminates by end - cursor {
-    match cursor < end {
+    terminates by end - cursor
+{
+    let outcome: |he|::StateEffectsMask = match cursor < end {
         false -> accumulator,
         true -> {
             let next: |he|::StateEffectsMask = |he|::merge_effects(accumulator, step_effect(steps[cursor]));
             accumulate_aux_effects_step(steps, cursor + 1u64, end, next)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_make_class_branch(
@@ -176,7 +180,7 @@ machine emit_make_class_branch(
             cond_kind: 0u64
         }
     );
-    match first_value.status == WI_STATUS_OK {
+    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
         false -> first_value,
         true -> {
             let second_value: AuxExportResult = push_step(
@@ -286,14 +290,15 @@ machine emit_make_class_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_windows_internet_make_address(
     steps_out: @mutable [AuxStepRow]
 ) -> AuxExportResult {
     let first_value: AuxExportResult = emit_make_class_branch(steps_out, 0u64, 0u32, 128u32, 16777215u32, 24u32);
-    match first_value.status == WI_STATUS_OK {
+    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
         false -> first_value,
         true -> {
             let second_value: AuxExportResult = emit_make_class_branch(steps_out, first_value.step_count, 1u32, 65536u32, 65535u32, 16u32);
@@ -398,7 +403,8 @@ public machine plan_windows_internet_make_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_windows_internet_local_address(
@@ -415,7 +421,7 @@ public machine plan_windows_internet_local_address(
             cond_kind: 0u64
         }
     );
-    match first_value.status == WI_STATUS_OK {
+    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
         false -> first_value,
         true -> {
             let second_value: AuxExportResult = push_step(
@@ -514,7 +520,8 @@ public machine plan_windows_internet_local_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_local_address_tail(
@@ -532,7 +539,7 @@ machine plan_local_address_tail(
             cond_kind: 0u64
         }
     );
-    match first_value.status == WI_STATUS_OK {
+    let outcome: AuxExportResult = match first_value.status == WI_STATUS_OK {
         false -> first_value,
         true -> {
             let second_value: AuxExportResult = push_step(
@@ -689,5 +696,6 @@ machine plan_local_address_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }

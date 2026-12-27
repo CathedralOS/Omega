@@ -78,14 +78,15 @@ machine copy_service_rows(
     requires count <= source_rows.length
     requires count <= destination_rows.length
     requires row_index <= count
-    terminates by count - row_index {
-    transition row_index < count {
+    terminates by count - row_index
+{
+    match row_index < count {
         false -> {},
         true -> {
             destination_rows[row_index] = source_rows[row_index];
             copy_service_rows(source_rows, count, destination_rows, row_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_package_catalog_stage(
@@ -101,7 +102,7 @@ machine verify_package_catalog_stage(
     catalog_projected: @mutable [|package_catalog|::ProjectedOrigin]
 ) -> |refusals|::Verification {
     let catalog_status: u8 = |package_catalog|::validate_package_catalog(catalog_types, catalog_schemas, catalog_openings, catalog_sites, catalog_witness_ids);
-    match catalog_status != |package_catalog|::CAT_OK {
+    let outcome: |refusals|::Verification = match catalog_status != |package_catalog|::CAT_OK {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CATALOG_INVALID, catalog_status as u64),
         false -> {
             let subst_ok: bool8 = |package_catalog|::bind_witness_substitution(catalog_types, catalog_opened_witnesses, catalog_subst_pairs, catalog_bindings);
@@ -122,7 +123,8 @@ machine verify_package_catalog_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_package_construction_and_field_paths_stage(
@@ -143,7 +145,8 @@ machine verify_package_construction_and_field_paths_stage(
     field_path_common_domains_scratch: @mutable [bool8],
     field_path_index_domains_scratch: @mutable [bool8]
 ) -> |refusals|::Verification
-    requires construction_witnesses.length == construction_witness_resolved.length {
+    requires construction_witnesses.length == construction_witness_resolved.length
+{
     let tuple_result: |package_construction|::WitnessCheckResult = |package_construction|::validate_witness_tuple(
         config.construction_schema_witness_count,
         construction_witnesses,
@@ -158,7 +161,7 @@ machine verify_package_construction_and_field_paths_stage(
         tuple_result.repacked_count > 0u64
     );
     let store_status: u8 = |package_checked_store|::validate_checked_store(config.construction_checked_store);
-    match {
+    let outcome: |refusals|::Verification = match {
         tuple_result.status != |package_construction|::CONS_OK ->
             |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID, tuple_result.status as u64),
         fields_status != |package_construction|::CONS_OK -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CONSTRUCTION_FIELDS_INVALID, fields_status as u64),
@@ -191,7 +194,8 @@ machine verify_package_construction_and_field_paths_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 1–3: Package catalog, witness substitution (`_with_scratch`), package
@@ -225,7 +229,7 @@ public machine verify_catalog_construction_and_paths(
     field_path_common_domains_scratch: @mutable [bool8],
     field_path_index_domains_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
-    match construction_witnesses.length != construction_witness_resolved.length {
+    let outcome: |refusals|::Verification = match construction_witnesses.length != construction_witness_resolved.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
         false -> {
             let catalog_verdict: |refusals|::Verification = verify_package_catalog_stage(
@@ -263,7 +267,8 @@ public machine verify_catalog_construction_and_paths(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 4–6: Package opening, restoration field/home/write checks, and
@@ -314,7 +319,7 @@ public machine verify_opening_restoration_and_owned(
         config.restoration_any_home_runtime_index
     );
     let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(config.owned_write_spec);
-    match {
+    let outcome: |refusals|::Verification = match {
         !proj_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
         !arg_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
         !witness_preserved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
@@ -338,7 +343,8 @@ public machine verify_opening_restoration_and_owned(
                 false -> |refusals|::Verification::Admitted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_package_witnesses_stage(
@@ -365,7 +371,7 @@ machine verify_package_witnesses_stage(
         witness_states_scratch,
         witness_observations_scratch
     );
-    match build_result.error_code != |package_witnesses|::ERR_OK {
+    let outcome: |refusals|::Verification = match build_result.error_code != |package_witnesses|::ERR_OK {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_BINDERS_INVALID, build_result.error_code),
         false -> {
             let use_status: u64 = |package_witnesses|::check_witness_use(
@@ -398,7 +404,8 @@ machine verify_package_witnesses_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_supply_contracts_and_owned_stage(
@@ -413,10 +420,11 @@ machine verify_supply_contracts_and_owned_stage(
     supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
     supply_owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification
-    requires supply_machine_initial_rows.length <= supply_service_reach_rows_scratch.length {
+    requires supply_machine_initial_rows.length <= supply_service_reach_rows_scratch.length
+{
     let hierarchy_status: u8 = |supply_services|::validate_service_hierarchy(supply_services, supply_services.length);
     let mask_status: u8 = |supply_services|::validate_service_contract_mask(supply_services, supply_services.length, config.supply_contract_mask);
-    match {
+    let outcome: |refusals|::Verification = match {
         hierarchy_status != |supply_services|::BS_OK -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID, hierarchy_status as u64),
         mask_status != |supply_services|::BS_OK -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, mask_status as u64),
         _ -> {
@@ -463,7 +471,8 @@ machine verify_supply_contracts_and_owned_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 7–9: Package witness binders/uses/bindings/store, supply contract
@@ -494,7 +503,7 @@ public machine verify_witnesses_and_supply(
     supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
     supply_owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
-    match supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
+    let outcome: |refusals|::Verification = match supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 3u64),
         false -> {
             let witness_verdict: |refusals|::Verification = verify_package_witnesses_stage(
@@ -529,5 +538,6 @@ public machine verify_witnesses_and_supply(
                     )
             }
         }
-    }
+    };
+    outcome
 }

@@ -54,23 +54,26 @@ public machine loop_feature_availability_from_bits(
     block_x86_bits: u32,
     header_block: u32
 ) -> LoopFeatureAvailability
-    reaches none {
+    reaches none
+{
     let avx2_bit: u32 = |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX2);
-    match (block_x86_bits & avx2_bit) == 0u32 {
+    let outcome: LoopFeatureAvailability = match (block_x86_bits & avx2_bit) == 0u32 {
         true -> LoopFeatureAvailability::UnavailableAvx2,
         false ->
             match (deployment_x86_bits & avx2_bit) != 0u32 {
                 true -> LoopFeatureAvailability::GuaranteedAvx2,
                 false -> LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id: header_block }
             }
-    }
+    };
+    outcome
 }
 
 public machine feature_allows_avx2(
     availability: LoopFeatureAvailability
 ) -> bool8
-    reaches none {
-    match availability {
+    reaches none
+{
+    transition availability {
         LoopFeatureAvailability::GuaranteedAvx2 -> true,
         LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id as _ } -> true,
         LoopFeatureAvailability::UnavailableAvx2 -> false
@@ -80,8 +83,9 @@ public machine feature_allows_avx2(
 public machine feature_to_diagnostic_status(
     availability: LoopFeatureAvailability
 ) -> |ldg|::FeatureRequirementStatus
-    reaches none {
-    match availability {
+    reaches none
+{
+    transition availability {
         LoopFeatureAvailability::GuaranteedAvx2 -> |ldg|::FeatureRequirementStatus::Guaranteed { feature_tag: |fa|::X86_FEAT_AVX2 },
         LoopFeatureAvailability::EstablishedAvx2ByBlock { block_id } ->
             |ldg|::FeatureRequirementStatus::EstablishedByBlock { feature_tag: |fa|::X86_FEAT_AVX2, block_id: block_id },
@@ -91,7 +95,8 @@ public machine feature_to_diagnostic_status(
 
 machine zero_eval(
 ) -> |lc|::LoopCandidateEvaluation
-    reaches none {
+    reaches none
+{
     |lc|::LoopCandidateEvaluation {
         shape: |lc|::loop_shape_vector_group(1u32, 1u32, 1u32, false),
         gpr_pressure: 0u16,
@@ -110,7 +115,8 @@ machine empty_outcome(
     refusal_code: u8,
     out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
 ) -> LoopCandidateOutcome
-    reaches none {
+    reaches none
+{
     let empty_evals: [|lc|::LoopCandidateEvaluation; 1] = [zero_eval()];
     let dec: |ldg|::LoopOptimizationDecision = |ldg|::build_loop_optimization_decision(
         header_block,
@@ -143,8 +149,9 @@ machine all_footprints_have_nonzero_stride(
 ) -> bool8
     requires count <= footprints.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> count > 0u64,
         true -> {
             let disp: |af|::AffineByteOffset = footprints[index].displacement;
@@ -154,7 +161,8 @@ machine all_footprints_have_nonzero_stride(
                 true -> all_footprints_have_nonzero_stride(footprints, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_specs_widen_to_512(
@@ -168,8 +176,9 @@ machine all_specs_widen_to_512(
 ) -> bool8
     requires spec_count <= body_specs.length && inst_count <= body_insts.length && index <= spec_count
     reaches none
-    terminates by spec_count - index {
-    transition index < spec_count {
+    terminates by spec_count - index
+{
+    let outcome: bool8 = match index < spec_count {
         false -> true,
         true -> {
             let entry: |wid|::BodySpecEntry = body_specs[index];
@@ -185,7 +194,8 @@ machine all_specs_widen_to_512(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_spec_evex_vl(
@@ -195,15 +205,17 @@ machine any_spec_evex_vl(
 ) -> bool8
     requires spec_count <= body_specs.length && index <= spec_count
     reaches none
-    terminates by spec_count - index {
-    transition index < spec_count {
+    terminates by spec_count - index
+{
+    let outcome: bool8 = match index < spec_count {
         false -> spec_count > 0u64,
         true ->
             match body_specs[index].spec.supports_evex_vl {
                 false -> false,
                 true -> any_spec_evex_vl(body_specs, spec_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine make_paired_workload(
@@ -213,7 +225,8 @@ machine make_paired_workload(
     is_runtime_bound: bool8,
     include_indexed_addresses: bool8
 ) -> |lp|::PairedLoopWorkload
-    reaches none {
+    reaches none
+{
     let zero_cost: |sc|::OpCost = |sc|::op_cost(0u32, 0u16);
     let profile_copy: |lc|::LoopSimdProfile = |lc|::LoopSimdProfile {
         profile_id: profile.profile_id,
@@ -317,7 +330,8 @@ public machine evaluate_loop_candidate(
         && scratch_evals.length >= 4u64
         && scratch_joint.length >= 4u64
         && out_rows.length >= 4u64
-    reaches none {
+    reaches none
+{
     let is_runtime: bool8 = match candidate.bound {
         |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
         |cl|::LoopBound::Constant { limit as _ } -> false
@@ -365,7 +379,7 @@ public machine evaluate_loop_candidate(
             |ldg|::LoopIndependenceSummary::ExclusiveDestinationDistinctSources,
         |ld|::LoopDependenceVerdict::Refused { reason } -> |ldg|::LoopIndependenceSummary::Refused { reason: reason }
     };
-    match |ld|::verdict_is_disjoint(verdict) {
+    let outcome: LoopCandidateOutcome = match |ld|::verdict_is_disjoint(verdict) {
         false -> empty_outcome(candidate.header_block, iterations, feat_status, independence, init_topology, |ldg|::REFUSAL_STAGE03_DISJOINTNESS, out_rows),
         true ->
             check_footprints_and_score(
@@ -400,7 +414,8 @@ public machine evaluate_loop_candidate(
                 scratch_joint,
                 out_rows
             )
-    }
+    };
+    outcome
 
     machine check_footprints_and_score(
         candidate: @|cl|::CountedVectorLoop,
@@ -443,7 +458,8 @@ public machine evaluate_loop_candidate(
             && scratch_evals.length >= 4u64
             && scratch_joint.length >= 4u64
             && out_rows.length >= 4u64
-        reaches none {
+        reaches none
+    {
         let tracked_strided: bool8 = footprints_complete && all_footprints_have_nonzero_stride(footprints, footprint_count, 0u64);
         let fp_bad: bool8 = tracked_strided && !|af|::all_write_conflicts_disjoint_across_iterations(
             footprints,
@@ -455,7 +471,7 @@ public machine evaluate_loop_candidate(
             declared_places,
             declared_place_count
         );
-        match fp_bad {
+        let outcome: LoopCandidateOutcome = match fp_bad {
             true ->
                 empty_outcome(candidate.header_block, iterations, feat_status, independence, init_topology, |ldg|::REFUSAL_ACCESS_FOOTPRINT_OVERLAP, out_rows),
             false ->
@@ -511,7 +527,8 @@ public machine evaluate_loop_candidate(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine score_candidates(
@@ -541,7 +558,8 @@ public machine evaluate_loop_candidate(
             && scratch_evals.length >= 4u64
             && scratch_joint.length >= 4u64
             && out_rows.length >= 4u64
-        reaches none {
+        reaches none
+    {
         let workload: |lp|::PairedLoopWorkload = make_paired_workload(profile, plan, spec_count, is_runtime, true);
         let header_bits: u32 = |fa|::x86_features_at_block(availability, block_count, candidate.header_block);
         let has_avx512vl: bool8 = (header_bits & |fa|::x86_feature_bit(|fa|::X86_FEAT_AVX512VL)) != 0u32;
@@ -651,7 +669,8 @@ public machine evaluate_loop_candidate(
         out_rows: @mutable [|ldg|::CandidateDiagnosticRow]
     ) -> LoopCandidateOutcome
         requires cand_count <= evals.length && cand_count <= out_rows.length
-        reaches none {
+        reaches none
+    {
         let baseline_units: u32 = match explicit_ymm {
             true -> 2u32,
             false -> 1u32
@@ -718,8 +737,9 @@ public machine evaluate_loop_candidate(
     )
         requires count <= cands.length && count <= scratch_joint.length && count <= scratch_evals.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let joint: |lp|::JointShapeEvaluation = |lp|::evaluate_paired_shape(workload, target, profile, constraints, cands[index]);
@@ -727,7 +747,7 @@ public machine evaluate_loop_candidate(
                 scratch_evals[index] = joint.tier1;
                 fill_evaluations(cands, count, workload, target, profile, constraints, scratch_joint, scratch_evals, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -782,14 +802,15 @@ public machine evaluate_loop_candidate_with_versioning(
         && scratch_evals.length >= 4u64
         && scratch_joint.length >= 4u64
         && out_rows.length >= 4u64
-    reaches none {
+    reaches none
+{
     let is_contig64: bool8 = match candidate.topology {
         |cl|::LoopAccessTopology::Contiguous64 -> true,
         |cl|::LoopAccessTopology::Contiguous32 -> false,
         |cl|::LoopAccessTopology::Independent16 -> false
     };
     let use_direct: bool8 = is_contig64 || !allow_runtime_versioning || feature_allows_avx2(feature);
-    match use_direct {
+    let outcome: LoopCandidateOutcome = match use_direct {
         true ->
             evaluate_loop_candidate(
                 candidate,
@@ -878,7 +899,8 @@ public machine evaluate_loop_candidate_with_versioning(
                 true -> price_runtime_versioning(candidate, plan, spec_count, profile, machine_context, availability, block_count, trial)
             }
         }
-    }
+    };
+    outcome
 
     machine price_runtime_versioning(
         candidate: @|cl|::CountedVectorLoop,
@@ -891,7 +913,8 @@ public machine evaluate_loop_candidate_with_versioning(
         trial: LoopCandidateOutcome
     ) -> LoopCandidateOutcome
         requires block_count <= availability.length
-        reaches none {
+        reaches none
+    {
         let is_runtime: bool8 = match candidate.bound {
             |cl|::LoopBound::Runtime { limit_vreg as _ } -> true,
             |cl|::LoopBound::Constant { limit as _ } -> false
@@ -959,7 +982,7 @@ public machine evaluate_loop_candidate_with_versioning(
             known_groups,
             |lv|::x86_avx2_default_overhead()
         );
-        match vplan {
+        transition vplan {
             |lv|::VersioningDispatchPlan::StaticGuaranteed ->
                 LoopCandidateOutcome {
                     decision: trial.decision,
@@ -1012,8 +1035,9 @@ public machine dispatch_selected_loop_rewrite(
     next_block_id: u32,
     out_displacements: @mutable [i32]
 ) -> |ilv|::InterleaveCfgPlan
-    reaches none {
-    match shape.interleave > 1u32 || shape.iterations_per_vector == 4u32 {
+    reaches none
+{
+    transition shape.interleave > 1u32 || shape.iterations_per_vector == 4u32 {
         true -> |ilv|::plan_interleaved_loop(candidate, shape, has_widening_plan, has_fma_zmm_conversion, next_block_id, out_displacements),
         false ->
             |ilv|::InterleaveCfgPlan {

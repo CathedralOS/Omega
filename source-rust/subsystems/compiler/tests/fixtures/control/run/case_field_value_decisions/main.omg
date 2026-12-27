@@ -3,7 +3,7 @@ data Item { value: u32; }
 data Token { case Keyword(keyword: u8, item: Item); case Other; }
 machine inspect(item: @Item) -> u32 { item.value }
 machine classify(token: @Token) -> u32 {
-    match token {
+    transition token {
         Token::Keyword { keyword: 7, item as _ } -> 1,
         Token::Keyword { keyword: 8, item as _ } -> 2,
         Token::Keyword { keyword as _, item } -> inspect(@item),
@@ -19,56 +19,60 @@ machine select_transition(token: @Token) -> u32 {
     }
 }
 machine first_full_case(token: @Token) -> u32 {
-    match token {
+    transition token {
         Token::Keyword { keyword as _, item as _ } -> 5,
         Token::Keyword { keyword: 7, item as _ } -> 99,
         _ -> 4
     }
 }
 machine first_wildcard(token: @Token) -> u32 {
-    match token { _ -> 6, Token::Keyword { keyword: 7, item as _ } -> 99 }
+    transition token { _ -> 6, Token::Keyword { keyword: 7, item as _ } -> 99 }
 }
 machine touch(state: @mutable u32) -> u8 { $state = 9; 0 }
 machine field_test_effect(token: @Token) -> u32 {
     mutable state: u32 = 1;
-    match token {
+    let outcome: u32 = match token {
         Token::Keyword { keyword: touch(@mutable state), item as _ } -> 99,
         _ -> state
-    }
+    };
+    outcome
 }
 data Outer { case Hold(value: u32); case Empty; }
 machine nested_field_effect(outer: @mutable Outer, token: @Token) -> u32 {
-    match outer {
+    let outcome: u32 = match outer {
         Outer::Hold { value } -> match token {
             Token::Keyword { keyword: touch(@mutable outer.value), item as _ } -> 99,
             _ -> value
         },
         Outer::Empty -> 0
-    }
+    };
+    outcome
 }
 machine second(first: u32, second: u32) -> u32 { second }
 machine payload_after_match(outer: @mutable Outer, token: @Token) -> u32 {
-    match outer {
+    let outcome: u32 = match outer {
         Outer::Hold { value } -> second(match token {
             Token::Keyword { keyword: touch(@mutable outer.value), item as _ } -> 0,
             _ -> 1
         }, value),
         Outer::Empty -> 0
-    }
+    };
+    outcome
 }
 data Key [copy] { case A; case B; }
 machine == pattern_key_equal(left: Key, right: Key) -> bool8 { false }
 data EqualToken [copy] { case Held(key: Key); case Other; }
 machine declared_field_equality(token: @EqualToken) -> u32 {
-    match token { EqualToken::Held { key: Key::A } -> 99, _ -> 7 }
+    transition token { EqualToken::Held { key: Key::A } -> 99, _ -> 7 }
 }
 machine make_token() -> Token { Token::Keyword { keyword: 8, item: Item { value: 3 } } }
 machine temporary_subject() -> u32 {
-    match make_token() {
+    let outcome: u32 = match make_token() {
         Token::Keyword { keyword: 7, item as _ } -> 1,
         Token::Keyword { keyword: 8, item as _ } -> 2,
         _ -> 3
-    }
+    };
+    outcome
 }
 machine main() crashes? Trap {
     let seven: Token = Token::Keyword { keyword: 7, item: Item { value: 31 } };
@@ -79,7 +83,7 @@ machine main() crashes? Trap {
     mutable after: Outer = Outer::Hold { value: 41 };
     let held: EqualToken = EqualToken::Held { key: Key::A };
     let different: EqualToken = EqualToken::Held { key: Key::B };
-    transition nested_field_effect(@mutable outer, @other) == 31
+    match nested_field_effect(@mutable outer, @other) == 31
         && nested_field_effect(@mutable outer, @seven) == 9
         && payload_after_match(@mutable after, @other) == 41
         && payload_after_match(@mutable after, @seven) == 9
@@ -92,7 +96,7 @@ machine main() crashes? Trap {
         && field_test_effect(@other) == 1 && temporary_subject() == 2 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() { crash Trap; }
 }

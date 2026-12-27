@@ -17,7 +17,7 @@ machine main() crashes? Trap {
         Envelope::Body::Value { value } -> value,
         Envelope::Body::Empty -> 0u32,
     };
-    transition marked(@marker) && pair.second && value == 7u32 { true -> done(), false -> wrong() }
+    match marked(@marker) && pair.second && value == 7u32 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

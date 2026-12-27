@@ -74,7 +74,7 @@ public machine widening_output_span(
     extension: u8,
     destination_bytes: u8
 ) -> u64 {
-    match widen_op == WIDEN_OP_EXTEND && extension == EXT_UNSIGNED_BYTE {
+    transition widen_op == WIDEN_OP_EXTEND && extension == EXT_UNSIGNED_BYTE {
         true -> (destination_bytes / 2u8) as u64,
         false -> 1u64
     }
@@ -85,7 +85,7 @@ public machine widening_instruction_supported(
     extension: u8,
     caps: u32
 ) -> bool8 {
-    match extension == EXT_UNSIGNED_BYTE_TO_WORD {
+    let outcome: bool8 = match extension == EXT_UNSIGNED_BYTE_TO_WORD {
         true -> false,
         false ->
             match widen_op == WIDEN_OP_EXTEND {
@@ -124,7 +124,8 @@ public machine widening_instruction_supported(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine widening_half_instruction_supported(
@@ -133,7 +134,7 @@ public machine widening_half_instruction_supported(
     high: bool8,
     caps: u32
 ) -> bool8 {
-    match widening_instruction_supported(widen_op, extension, caps) {
+    let outcome: bool8 = match widening_instruction_supported(widen_op, extension, caps) {
         false -> false,
         true ->
             match !high {
@@ -160,7 +161,8 @@ public machine widening_half_instruction_supported(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine make_extend_node(
@@ -187,14 +189,15 @@ public machine widening_load_into(
     has_destination: bool8,
     destination_width: u8
 ) -> WideningAppendResult
-    requires dag_len >= 1u64 && dag_len <= dag.length {
+    requires dag_len >= 1u64 && dag_len <= dag.length
+{
     let input: u64 = dag_len - 1u64;
-    match !has_destination || bytes == destination_width {
+    let outcome: WideningAppendResult = match !has_destination || bytes == destination_width {
         true -> WideningAppendResult { ok: true, new_len: dag_len, result_idx: input },
         false ->
             match bytes == 1u8 && (destination_width == 2u8 || destination_width == 4u8) && !signed_load {
                 true -> {
-                    transition dag_len < dag.length {
+                    match dag_len < dag.length {
                         false -> WideningAppendResult { ok: false, new_len: dag_len, result_idx: 0u64 },
                         true -> {
                             dag[dag_len] = make_extend_node(EXT_UNSIGNED_BYTE, input);
@@ -202,7 +205,7 @@ public machine widening_load_into(
                             match destination_width == 2u8 {
                                 true -> WideningAppendResult { ok: true, new_len: after1, result_idx: dag_len },
                                 false -> {
-                                    transition after1 < dag.length {
+                                    match after1 < dag.length {
                                         false -> WideningAppendResult { ok: false, new_len: after1, result_idx: 0u64 },
                                         true -> {
                                             dag[after1] = make_extend_node(EXT_SIGNED_HALFWORD, dag_len);
@@ -217,7 +220,7 @@ public machine widening_load_into(
                 false ->
                     match bytes == 2u8 && destination_width == 4u8 && signed_load {
                         true -> {
-                            transition dag_len < dag.length {
+                            match dag_len < dag.length {
                                 false -> WideningAppendResult { ok: false, new_len: dag_len, result_idx: 0u64 },
                                 true -> {
                                     dag[dag_len] = make_extend_node(EXT_SIGNED_HALFWORD, input);
@@ -232,7 +235,8 @@ public machine widening_load_into(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine widening_normalize_into(
@@ -242,15 +246,16 @@ public machine widening_normalize_into(
     bits: u8,
     signed: bool8
 ) -> WideningAppendResult
-    requires dag_len <= dag.length && input < dag_len {
+    requires dag_len <= dag.length && input < dag_len
+{
     let n_kind: u8 = dag[input].node_kind;
     let n_bytes: u8 = dag[input].lane_bytes;
     let n_wop: u8 = dag[input].widen_op;
     let n_ext: u8 = dag[input].extension;
     let n_in0: u64 = dag[input].in0;
-    match n_kind == NODE_LOAD && n_bytes == 2u8 && bits == 16u8 && signed {
+    let outcome: WideningAppendResult = match n_kind == NODE_LOAD && n_bytes == 2u8 && bits == 16u8 && signed {
         true -> {
-            transition dag_len < dag.length {
+            match dag_len < dag.length {
                 false -> WideningAppendResult { ok: false, new_len: dag_len, result_idx: 0u64 },
                 true -> {
                     dag[dag_len] = make_extend_node(EXT_SIGNED_HALFWORD, input);
@@ -265,7 +270,7 @@ public machine widening_normalize_into(
                     match n_kind == NODE_WIDENING && n_wop == WIDEN_OP_EXTEND && n_ext == EXT_SIGNED_HALFWORD && (bits == 8u8 || bits == 16u8)
                             && !signed {
                         true -> {
-                            transition n_in0 < dag_len {
+                            match n_in0 < dag_len {
                                 false -> WideningAppendResult { ok: false, new_len: dag_len, result_idx: 0u64 },
                                 true ->
                                     match dag[n_in0].node_kind == NODE_WIDENING && dag[n_in0].widen_op == WIDEN_OP_EXTEND && dag[n_in0].extension == EXT_UNSIGNED_BYTE {
@@ -281,7 +286,8 @@ public machine widening_normalize_into(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine widening_try_fuse(
@@ -291,7 +297,8 @@ public machine widening_try_fuse(
     lhs: u64,
     rhs: u64
 ) -> WideningFuseResult
-    requires dag_len <= dag.length && lhs < dag_len && rhs < dag_len {
+    requires dag_len <= dag.length && lhs < dag_len && rhs < dag_len
+{
     let no_fuse: WideningFuseResult = WideningFuseResult {
         matched: false,
         widen_op: WIDEN_OP_EXTEND,
@@ -300,7 +307,7 @@ public machine widening_try_fuse(
         in1: 0u64,
         in2: 0u64
     };
-    match bin_op == BIN_MUL_I16X8 || bin_op == BIN_MUL_I32X4 {
+    let outcome: WideningFuseResult = match bin_op == BIN_MUL_I16X8 || bin_op == BIN_MUL_I32X4 {
         true -> {
             let l_is_ext: bool8 = dag[lhs].node_kind == NODE_WIDENING && dag[lhs].widen_op == WIDEN_OP_EXTEND;
             let r_is_ext: bool8 = dag[rhs].node_kind == NODE_WIDENING && dag[rhs].widen_op == WIDEN_OP_EXTEND;
@@ -350,7 +357,8 @@ public machine widening_try_fuse(
                 },
                 false -> no_fuse
             }
-    }
+    };
+    outcome
 }
 
 machine is_raw_narrow_load(
@@ -365,8 +373,9 @@ machine maybe_collapse_u8_to_word(
     index: u64,
     in0: u64
 )
-    requires index < dag.length {
-    transition in0 < index {
+    requires index < dag.length
+{
+    match in0 < index {
         true ->
             match dag[in0].node_kind == NODE_WIDENING && dag[in0].widen_op == WIDEN_OP_EXTEND && dag[in0].extension == EXT_UNSIGNED_BYTE {
                 true -> {
@@ -376,7 +385,7 @@ machine maybe_collapse_u8_to_word(
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 machine select_forward_pass(
@@ -388,8 +397,9 @@ machine select_forward_pass(
     allow_fused: bool8
 ) -> bool8
     requires dag_len <= dag.length && index <= dag_len
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    let outcome: bool8 = match index < dag_len {
         false -> true,
         true -> {
             let nk: u8 = dag[index].node_kind;
@@ -398,7 +408,7 @@ machine select_forward_pass(
             let in0: u64 = dag[index].in0;
             let in1: u64 = dag[index].in1;
             let bop: u8 = dag[index].bin_op;
-            transition {
+            match {
                 !allow_fused && nk == NODE_WIDENING && wop == WIDEN_OP_EXTEND && ext == EXT_SIGNED_HALFWORD -> {
                     maybe_collapse_u8_to_word(dag, index, in0);
                     select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
@@ -435,7 +445,8 @@ machine select_forward_pass(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_live_loop(
@@ -444,14 +455,15 @@ machine clear_live_loop(
     index: u64
 )
     requires dag_len <= live.length && index <= dag_len
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    match index < dag_len {
         false -> {},
         true -> {
             live[index] = false;
             clear_live_loop(live, dag_len, index + 1u64)
         }
-    }
+    };
 }
 
 machine mark_live_if_in_bounds(
@@ -459,13 +471,14 @@ machine mark_live_if_in_bounds(
     dag_len: u64,
     live: @mutable [bool8]
 )
-    requires dag_len <= live.length {
-    transition target < dag_len {
+    requires dag_len <= live.length
+{
+    match target < dag_len {
         true -> {
             live[target] = true;
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_node_inputs_live(
@@ -473,7 +486,8 @@ machine mark_node_inputs_live(
     dag_len: u64,
     live: @mutable [bool8]
 )
-    requires dag_len <= live.length {
+    requires dag_len <= live.length
+{
     match node.node_kind == NODE_BINARY {
         true -> {
             mark_live_if_in_bounds(node.in0, dag_len, live);
@@ -498,7 +512,7 @@ machine mark_node_inputs_live(
                         false -> {}
                     }
             }
-    }
+    };
 }
 
 data BackwardLivenessResult {
@@ -514,8 +528,9 @@ machine backward_liveness_loop(
     live_count: u64
 ) -> BackwardLivenessResult
     requires dag_len <= dag.length && dag_len <= live.length && remaining <= dag_len && live_count <= dag_len - remaining
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: BackwardLivenessResult = match remaining == 0u64 {
         true -> BackwardLivenessResult { ok: true, live_count: live_count },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -531,7 +546,8 @@ machine backward_liveness_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_pos_if_in_bounds(
@@ -539,7 +555,8 @@ machine lookup_pos_if_in_bounds(
     dag_len: u64,
     positions: @[u64]
 ) -> u64
-    requires dag_len <= positions.length {
+    requires dag_len <= positions.length
+{
     transition target < dag_len {
         true -> positions[target],
         false -> target
@@ -556,8 +573,9 @@ machine compact_live_dag_loop(
 ) -> u64
     requires dag_len <= dag.length && dag_len <= live.length && dag_len <= positions.length
     requires index <= dag_len && retained <= index
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    let outcome: u64 = match index < dag_len {
         false -> retained,
         true ->
             match live[index] {
@@ -600,7 +618,8 @@ machine compact_live_dag_loop(
                     compact_live_dag_loop(dag, dag_len, live, positions, index + 1u64, retained)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine widening_select_into(
@@ -614,8 +633,9 @@ public machine widening_select_into(
     pos_scratch: @mutable [u64]
 ) -> WideningSelectResult
     requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len
-    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length {
-    match is_raw_narrow_load(@dag[root], width) {
+    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length
+{
+    let outcome: WideningSelectResult = match is_raw_narrow_load(@dag[root], width) {
         true -> WideningSelectResult { ok: false, new_len: dag_len, new_root: 0u64 },
         false ->
             match select_forward_pass(dag, dag_len, 0u64, width, caps, allow_fused) {
@@ -637,5 +657,6 @@ public machine widening_select_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

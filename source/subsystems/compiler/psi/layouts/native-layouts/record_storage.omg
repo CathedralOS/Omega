@@ -50,17 +50,19 @@ machine find_app_step(
 ) -> u64
     requires app_index <= byte_length
     requires byte_length <= apps.length
-    terminates by byte_length - app_index {
-    transition app_index == byte_length {
+    terminates by byte_length - app_index
+{
+    let outcome: u64 = match app_index == byte_length {
         true -> byte_length,
         false -> {
             let left: TargetLayoutApplicationRow = apps[app_index];
-            transition left.application_id == app_id && left.record_id == record_id {
+            match left.application_id == app_id && left.record_id == record_id {
                 true -> app_index,
                 false -> find_app_step(apps, app_index + 1u64, byte_length, app_id, record_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_target_row_step(
@@ -71,16 +73,18 @@ machine find_target_row_step(
 ) -> u64
     requires row_index <= end_index
     requires end_index <= rows.length
-    terminates by end_index - row_index {
-    transition row_index == end_index {
+    terminates by end_index - row_index
+{
+    let outcome: u64 = match row_index == end_index {
         true -> end_index,
         false -> {
-            transition rows[row_index].target_tag == target_tag {
+            match rows[row_index].target_tag == target_tag {
                 true -> row_index,
                 false -> find_target_row_step(rows, row_index + 1u64, end_index, target_tag)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_target_realization(
@@ -90,9 +94,10 @@ machine lookup_target_realization(
     target_tag: u64
 ) -> ForeignRecordStorageResult
     requires start <= end
-    requires end <= rows.length {
+    requires end <= rows.length
+{
     let ridx: u64 = find_target_row_step(rows, start, end, target_tag);
-    transition ridx < end {
+    let outcome: ForeignRecordStorageResult = match ridx < end {
         false ->
             ForeignRecordStorageResult {
                 status: RES_ERR_MISSING_TARGET,
@@ -113,7 +118,8 @@ machine lookup_target_realization(
                 fields_len: row.fields_len
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-dispatch port of `record_storage.rs::foreign_record_storage`.
@@ -126,8 +132,9 @@ public machine resolve_foreign_record_storage(
     authored_or_app_id: u64,
     target_tag: u64
 ) -> ForeignRecordStorageResult
-    requires apps_len <= apps.length {
-    transition storage_kind == STORAGE_PACKED {
+    requires apps_len <= apps.length
+{
+    let outcome: ForeignRecordStorageResult = match storage_kind == STORAGE_PACKED {
         true -> ForeignRecordStorageResult {
                 status: RES_OK,
                 has_storage: false,
@@ -137,7 +144,7 @@ public machine resolve_foreign_record_storage(
                 fields_len: 0u64
             },
         false -> {
-            transition storage_kind == STORAGE_AUTHORED {
+            match storage_kind == STORAGE_AUTHORED {
                 true ->
                     ForeignRecordStorageResult {
                         status: RES_OK,
@@ -148,7 +155,7 @@ public machine resolve_foreign_record_storage(
                         fields_len: 0u64
                     },
                 false -> {
-                    transition storage_kind == STORAGE_TARGET_LAYOUT {
+                    match storage_kind == STORAGE_TARGET_LAYOUT {
                         false ->
                             ForeignRecordStorageResult {
                                 status: RES_ERR_PLACED_DATA,
@@ -160,7 +167,7 @@ public machine resolve_foreign_record_storage(
                             },
                         true -> {
                             let aidx: u64 = find_app_step(apps, 0u64, apps_len, authored_or_app_id, record_id);
-                            transition aidx < apps_len {
+                            match aidx < apps_len {
                                 false ->
                                     ForeignRecordStorageResult {
                                         status: RES_ERR_MISSING_APP,
@@ -174,7 +181,7 @@ public machine resolve_foreign_record_storage(
                                     let app: TargetLayoutApplicationRow = apps[aidx];
                                     let rs: u64 = app.realizations_start;
                                     let rl: u64 = app.realizations_len;
-                                    transition rs <= realizations.length {
+                                    match rs <= realizations.length {
                                         false ->
                                             ForeignRecordStorageResult {
                                                 status: RES_ERR_MISSING_TARGET,
@@ -185,7 +192,7 @@ public machine resolve_foreign_record_storage(
                                                 fields_len: 0u64
                                             },
                                         true -> {
-                                            transition rl <= realizations.length - rs {
+                                            match rl <= realizations.length - rs {
                                                 false ->
                                                     ForeignRecordStorageResult {
                                                         status: RES_ERR_MISSING_TARGET,
@@ -206,7 +213,8 @@ public machine resolve_foreign_record_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FieldStorageLookup [copy] {
@@ -223,8 +231,9 @@ machine find_field_storage_step(
 ) -> FieldStorageLookup
     requires field_index <= end_index
     requires end_index <= fields.length
-    terminates by end_index - field_index {
-    transition field_index == end_index {
+    terminates by end_index - field_index
+{
+    let outcome: FieldStorageLookup = match field_index == end_index {
         true -> FieldStorageLookup {
                 status: RES_ERR_MISSING_FIELD,
                 has_storage: false,
@@ -232,7 +241,7 @@ machine find_field_storage_step(
             },
         false -> {
             let field: TargetFieldStorage = fields[field_index];
-            transition field.field_id == field_id {
+            match field.field_id == field_id {
                 true -> FieldStorageLookup {
                         status: RES_OK,
                         has_storage: true,
@@ -241,7 +250,8 @@ machine find_field_storage_step(
                 false -> find_field_storage_step(fields, field_index + 1u64, end_index, field_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_foreign_field_storage(
@@ -251,7 +261,7 @@ public machine resolve_foreign_field_storage(
     decl_has_storage: bool8,
     decl_storage_tag: u64
 ) -> FieldStorageLookup {
-    transition !rec_storage.has_fields {
+    let outcome: FieldStorageLookup = match !rec_storage.has_fields {
         true -> FieldStorageLookup {
                 status: RES_OK,
                 has_storage: decl_has_storage,
@@ -260,14 +270,14 @@ public machine resolve_foreign_field_storage(
         false -> {
             let fs: u64 = rec_storage.fields_start;
             let fl: u64 = rec_storage.fields_len;
-            transition fs <= target_fields.length {
+            match fs <= target_fields.length {
                 false -> FieldStorageLookup {
                         status: RES_ERR_MISSING_FIELD,
                         has_storage: false,
                         storage_tag: 0u64
                     },
                 true -> {
-                    transition fl <= target_fields.length - fs {
+                    match fl <= target_fields.length - fs {
                         false -> FieldStorageLookup {
                                 status: RES_ERR_MISSING_FIELD,
                                 has_storage: false,
@@ -278,7 +288,8 @@ public machine resolve_foreign_field_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data OpaqueCarrierResult [copy] {
@@ -295,16 +306,18 @@ machine find_opaque_step(
 ) -> u64
     requires opaque_index <= byte_length
     requires byte_length <= opaque_ids.length
-    terminates by byte_length - opaque_index {
-    transition opaque_index == byte_length {
+    terminates by byte_length - opaque_index
+{
+    let outcome: u64 = match opaque_index == byte_length {
         true -> byte_length,
         false -> {
-            transition opaque_ids[opaque_index] == decl_id {
+            match opaque_ids[opaque_index] == decl_id {
                 true -> opaque_index,
                 false -> find_opaque_step(opaque_ids, opaque_index + 1u64, byte_length, decl_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `record_storage.rs::foreign_opaque_carrier`.
@@ -314,12 +327,13 @@ public machine resolve_foreign_opaque_carrier(
     decl_id: u64,
     has_quotient_carrier: bool8
 ) -> OpaqueCarrierResult
-    requires byte_length <= opaque_ids.length {
+    requires byte_length <= opaque_ids.length
+{
     let entry_index: u64 = find_opaque_step(opaque_ids, 0u64, byte_length, decl_id);
-    transition entry_index < byte_length {
+    let outcome: OpaqueCarrierResult = match entry_index < byte_length {
         true -> OpaqueCarrierResult { status: RES_OK, found: true, index: entry_index },
         false -> {
-            transition has_quotient_carrier {
+            match has_quotient_carrier {
                 true -> OpaqueCarrierResult {
                         status: RES_ERR_MISSING_OPAQUE_CARRIER,
                         found: false,
@@ -328,5 +342,6 @@ public machine resolve_foreign_opaque_carrier(
                 false -> OpaqueCarrierResult { status: RES_OK, found: false, index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -8,7 +8,8 @@ public trait MembershipStateTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,7 +19,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -92,7 +94,8 @@ machine loc3(
 
 public machine test_carrier_rewrites_and_dependency_transport()
     satisfies MembershipStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f1: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 1u32 };
     let f2: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_FIELD, id: 2u32 };
     let deref: |ms|::PathSeg = |ms|::PathSeg { kind: |ms|::SEG_REFERENT, id: 0u32 };
@@ -145,7 +148,8 @@ public machine test_carrier_rewrites_and_dependency_transport()
 
 public machine test_fact_meet_invalidation_and_domain_supply()
     satisfies MembershipStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // combine_dependencies: known union + unknown absorption.
     let c1: |ms|::CombinedDeps = |ms|::combine_dependencies(true, 1u64, true, 2u64);
     require_true(c1.known && c1.mask == 3u64 && c1.changed);
@@ -233,7 +237,8 @@ public machine test_fact_meet_invalidation_and_domain_supply()
 
 public machine test_membership_state_unbounded_slices()
     satisfies MembershipStateTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unbounded 12-segment paths (> 4 MAX_PATH):
     // Pool layout:
     // - [0..12]: 12-segment path with SEG_REFERENT at offset 7 (root 10)
@@ -307,8 +312,9 @@ public machine test_membership_state_unbounded_slices()
         index: u64
     )
         requires segs.length == 18u64 && index <= 18u64
-        terminates by 18u64 - index {
-        transition index < 18u64 {
+        terminates by 18u64 - index
+    {
+        match index < 18u64 {
             true -> {
                 match index < 12u64 {
                     true -> {
@@ -325,7 +331,7 @@ public machine test_membership_state_unbounded_slices()
                 init_18_segs(segs, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_80_edges(
@@ -333,8 +339,9 @@ public machine test_membership_state_unbounded_slices()
         index: u64
     )
         requires edges.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             true -> {
                 edges[index] = |ms|::DomainEdge {
                     domain_kind: |ms|::DOM_SCALAR,
@@ -344,6 +351,6 @@ public machine test_membership_state_unbounded_slices()
                 init_80_edges(edges, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

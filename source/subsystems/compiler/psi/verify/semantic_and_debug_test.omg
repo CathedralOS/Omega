@@ -29,8 +29,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -41,7 +42,8 @@ machine require_true(
 machine sample_fingerprint(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32] = |wire_loading|::bytes32_zero();
     fill(@mutable out, seed, 0u64);
     out
@@ -52,21 +54,22 @@ machine sample_fingerprint(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
                 fill(out, seed, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 machine outcome_is_admitted(
     outcome: |refusals|::AspectVerifyOutcome
 ) -> bool8 {
-    match outcome {
+    transition outcome {
         |refusals|::AspectVerifyOutcome::Admitted -> true,
         |refusals|::AspectVerifyOutcome::Refused { .. } -> false
     }
@@ -75,20 +78,21 @@ machine outcome_is_admitted(
 machine outcome_debug_status(
     outcome: |refusals|::AspectVerifyOutcome
 ) -> u8 {
-    match outcome {
+    let selected_outcome: u8 = match outcome {
         |refusals|::AspectVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::DebugMapInvalid { status } -> status,
                 _ -> 255u8
             },
         |refusals|::AspectVerifyOutcome::Admitted -> 255u8
-    }
+    };
+    selected_outcome
 }
 
 machine outcome_refusal_code(
     outcome: |refusals|::AspectVerifyOutcome
 ) -> u8 {
-    match outcome {
+    transition outcome {
         |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason),
         |refusals|::AspectVerifyOutcome::Admitted -> 0u8
     }
@@ -100,14 +104,15 @@ machine copy_prefix(
     byte_index: u64
 )
     requires source.length <= destination.length && byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
         true -> {
             destination[byte_index] = source[byte_index];
             copy_prefix(destination, source, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_debug_envelope_via_psiart(
@@ -116,7 +121,7 @@ machine verify_debug_envelope_via_psiart(
     mutable workspace: |verify|::VerificationState;
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     let result: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(artifact_bytes, @policy, @mutable workspace);
-    match result {
+    transition result {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason),
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> 0u8
     }
@@ -124,7 +129,8 @@ machine verify_debug_envelope_via_psiart(
 
 public machine test_psidbg_verification_roundtrip_and_refusals()
     satisfies SemanticAndDebugVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let semantic: |wire_loading|::TerminalPsiIdentity = |wire_loading|::TerminalPsiIdentity {
         vocabulary_marker: |wire_loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: sample_fingerprint(41u8)
@@ -316,7 +322,8 @@ public machine test_psidbg_verification_roundtrip_and_refusals()
 
 public machine test_ownership_and_callables_aspects()
     satisfies SemanticAndDebugVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ownership_and_sync_verifier: valid copyable parent holding copyable child.
     let perm_cfg: |affine_verifier|::AffineFencesAndPermissionsScalarConfig = |affine_verifier|::AffineFencesAndPermissionsScalarConfig {
         fence_has_checked_and_envelope: true,
@@ -454,7 +461,8 @@ public machine test_ownership_and_callables_aspects()
 
 public machine test_linear_flow_bounded_and_math_aspects()
     satisfies SemanticAndDebugVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. linear/flow: valid empty summary vs capacity error and out-of-bounds site span.
     let zero_path: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 0u64, start: 0u64, length: 0u64 };
     let empty_sites: [|sync_flow_state|::FlowSite; 0] = [];

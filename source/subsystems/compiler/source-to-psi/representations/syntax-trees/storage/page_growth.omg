@@ -10,17 +10,18 @@ public machine ensure_slot<Element [copy]>(
     requires buffer.length <= 4294967294u64
     ensures buffer.length <= 4294967294u64
     ensures !result || (slot as u64) < buffer.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let previous: u64 = buffer.length;
-    transition {
+    let outcome: bool8 = match {
         (slot as u64) < previous -> true,
         slot >= 4294967294u32 -> false,
         _ -> {
             let needed: u64 = (slot as u64) + 1u64;
-            transition |dyn|::resize_zeroed_in_place::<Element>(buffer, needed) {
+            match |dyn|::resize_zeroed_in_place::<Element>(buffer, needed) {
                 true -> true,
                 false -> {
-                    transition buffer.length > previous {
+                    match buffer.length > previous {
                         true -> {
                             buffer.length = previous;
                             false
@@ -30,5 +31,6 @@ public machine ensure_slot<Element [copy]>(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -28,7 +28,7 @@ machine bump_rev(
             arena.revision = arena.revision + 1u64;
         },
         _ -> {}
-    }
+    };
 }
 
 public machine ordered_roots_len(
@@ -58,7 +58,7 @@ public machine ordered_roots_revision(
 public machine ordered_roots_push(
     arena: @mutable OrderedRootArena
 ) -> |h|::OptHandle {
-    match arena.root_len < |sa|::ARENA_MAX_SLOTS {
+    let outcome: |h|::OptHandle = match arena.root_len < |sa|::ARENA_MAX_SLOTS {
         true -> {
             let allocated: |h|::OptHandle = |sa|::slot_arena_append(@mutable arena.slots);
             match allocated.some {
@@ -72,17 +72,19 @@ public machine ordered_roots_push(
             }
         },
         _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
-    }
+    };
+    outcome
 }
 
 public machine ordered_roots_get(
     arena: @OrderedRootArena,
     index: u64
 ) -> |h|::OptHandle {
-    match arena.root_len <= |sa|::ARENA_MAX_SLOTS && index < arena.root_len {
+    let outcome: |h|::OptHandle = match arena.root_len <= |sa|::ARENA_MAX_SLOTS && index < arena.root_len {
         true -> |h|::OptHandle { some: true, handle: arena.roots[index] },
         _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
-    }
+    };
+    outcome
 }
 
 public machine ordered_roots_first(
@@ -94,10 +96,11 @@ public machine ordered_roots_first(
 public machine ordered_roots_last(
     arena: @OrderedRootArena
 ) -> |h|::OptHandle {
-    match arena.root_len > 0u64 && arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+    let outcome: |h|::OptHandle = match arena.root_len > 0u64 && arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         true -> |h|::OptHandle { some: true, handle: arena.roots[arena.root_len - 1u64] },
         _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
-    }
+    };
+    outcome
 }
 
 public data RetainOutcome [copy] {
@@ -112,7 +115,7 @@ public machine ordered_roots_retain_with_stats(
     arena: @mutable OrderedRootArena,
     keep_flags: @[bool8]
 ) -> RetainOutcome {
-    transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+    let outcome: RetainOutcome = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> RetainOutcome {
                 kept_count: arena.root_len,
                 moved_handles: 0u64,
@@ -139,7 +142,8 @@ public machine ordered_roots_retain_with_stats(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine compact_stats(
         arena: @mutable OrderedRootArena,
@@ -154,25 +158,82 @@ public machine ordered_roots_retain_with_stats(
             && moved <= read_index
             && root_count <= |sa|::ARENA_MAX_SLOTS
             && root_count <= keep_flags.length
-        terminates by root_count - read_index {
+        terminates by root_count - read_index
+    {
         transition read_index < root_count {
-            true ->
-                match keep_flags[read_index] {
-                    true ->
-                        match write_index != read_index {
-                            true -> {
-                                arena.roots[write_index] = arena.roots[read_index];
-                                compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved + 1u64, root_count)
-                            },
-                            _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved, root_count)
-                        },
-                    _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index, moved, root_count)
-                },
+            true -> compact_stats_advance(arena, keep_flags, read_index, write_index, moved, root_count),
             _ -> RetainOutcome {
                     kept_count: write_index,
                     moved_handles: moved,
                     prefix_truncated: write_index < root_count && moved == 0u64
                 }
+        }
+
+        machine compact_stats_advance(
+            arena: @mutable OrderedRootArena,
+            keep_flags: @[bool8],
+            read_index: u64,
+            write_index: u64,
+            moved: u64,
+            root_count: u64
+        ) -> RetainOutcome
+            requires write_index <= read_index
+                && read_index <= root_count
+                && moved <= read_index
+                && root_count <= |sa|::ARENA_MAX_SLOTS
+                && root_count <= keep_flags.length
+            terminates by root_count - read_index
+            requires read_index < root_count
+        {
+            transition keep_flags[read_index] {
+                true -> compact_stats_step_2(arena, keep_flags, read_index, write_index, moved, root_count),
+                _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index, moved, root_count)
+            }
+
+            machine compact_stats_step_2(
+                arena: @mutable OrderedRootArena,
+                keep_flags: @[bool8],
+                read_index: u64,
+                write_index: u64,
+                moved: u64,
+                root_count: u64
+            ) -> RetainOutcome
+                requires write_index <= read_index
+                    && read_index <= root_count
+                    && moved <= read_index
+                    && root_count <= |sa|::ARENA_MAX_SLOTS
+                    && root_count <= keep_flags.length
+                terminates by root_count - read_index
+                requires read_index < root_count
+                requires keep_flags[read_index]
+            {
+                transition write_index != read_index {
+                    true -> compact_stats_step_3(arena, keep_flags, read_index, write_index, moved, root_count),
+                    _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved, root_count)
+                }
+
+                machine compact_stats_step_3(
+                    arena: @mutable OrderedRootArena,
+                    keep_flags: @[bool8],
+                    read_index: u64,
+                    write_index: u64,
+                    moved: u64,
+                    root_count: u64
+                ) -> RetainOutcome
+                    requires write_index <= read_index
+                        && read_index <= root_count
+                        && moved <= read_index
+                        && root_count <= |sa|::ARENA_MAX_SLOTS
+                        && root_count <= keep_flags.length
+                    terminates by root_count - read_index
+                    requires read_index < root_count
+                    requires keep_flags[read_index]
+                    requires write_index != read_index
+                {
+                    arena.roots[write_index] = arena.roots[read_index];
+                    compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved + 1u64, root_count)
+                }
+            }
         }
     }
 }
@@ -193,14 +254,28 @@ public machine ordered_roots_contains(
         root_count: u64
     ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index {
+        terminates by root_count - root_index
+    {
         transition root_index < root_count {
-            true ->
-                match |h|::handle_eq(arena.roots[root_index], handle) {
-                    true -> true,
-                    _ -> scan(arena, handle, root_index + 1u64, root_count)
-                },
+            true -> scan_advance(arena, move handle, root_index, root_count),
             _ -> false
+        }
+
+        machine scan_advance(
+            arena: @OrderedRootArena,
+            handle: |h|::Handle,
+            root_index: u64,
+            root_count: u64
+        ) -> bool8
+            requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+            terminates by root_count - root_index
+            requires root_index < root_count
+        {
+            let selected_branch: bool8 = |h|::handle_eq(arena.roots[root_index], handle);
+            transition selected_branch {
+                true -> true,
+                _ -> scan(arena, handle, root_index + 1u64, root_count)
+            }
         }
     }
 }
@@ -212,7 +287,7 @@ public machine ordered_roots_retain_flags(
     arena: @mutable OrderedRootArena,
     keep_flags: @[bool8]
 ) -> u64 {
-    transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+    let outcome: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> arena.root_len,
         true -> {
             let root_count: u64 = arena.root_len;
@@ -231,7 +306,8 @@ public machine ordered_roots_retain_flags(
                 _ -> arena.root_len
             }
         }
-    }
+    };
+    outcome
 
     machine compact(
         arena: @mutable OrderedRootArena,
@@ -242,22 +318,51 @@ public machine ordered_roots_retain_flags(
     ) -> u64
         requires write_index <= read_index && read_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS && root_count <= keep_flags.length
         ensures result <= root_count
-        terminates by root_count - read_index {
+        terminates by root_count - read_index
+    {
         transition read_index < root_count {
-            true ->
-                match keep_flags[read_index] {
-                    true -> {
-                        match write_index != read_index {
-                            true -> {
-                                arena.roots[write_index] = arena.roots[read_index];
-                            },
-                            _ -> {}
-                        };
-                        compact(arena, keep_flags, read_index + 1u64, write_index + 1u64, root_count)
-                    },
-                    _ -> compact(arena, keep_flags, read_index + 1u64, write_index, root_count)
-                },
+            true -> compact_advance(arena, keep_flags, read_index, write_index, root_count),
             _ -> write_index
+        }
+
+        machine compact_advance(
+            arena: @mutable OrderedRootArena,
+            keep_flags: @[bool8],
+            read_index: u64,
+            write_index: u64,
+            root_count: u64
+        ) -> u64
+            requires write_index <= read_index && read_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS && root_count <= keep_flags.length
+            ensures result <= root_count
+            terminates by root_count - read_index
+            requires read_index < root_count
+        {
+            transition keep_flags[read_index] {
+                true -> compact_step_2(arena, keep_flags, read_index, write_index, root_count),
+                _ -> compact(arena, keep_flags, read_index + 1u64, write_index, root_count)
+            }
+
+            machine compact_step_2(
+                arena: @mutable OrderedRootArena,
+                keep_flags: @[bool8],
+                read_index: u64,
+                write_index: u64,
+                root_count: u64
+            ) -> u64
+                requires write_index <= read_index && read_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS && root_count <= keep_flags.length
+                ensures result <= root_count
+                terminates by root_count - read_index
+                requires read_index < root_count
+                requires keep_flags[read_index]
+            {
+                match write_index != read_index {
+                    true -> {
+                        arena.roots[write_index] = arena.roots[read_index];
+                    },
+                    _ -> {}
+                };
+                compact(arena, keep_flags, read_index + 1u64, write_index + 1u64, root_count)
+            }
         }
     }
 }
@@ -269,7 +374,7 @@ public machine ordered_roots_validate(
     arena: @OrderedRootArena,
     seen: @mutable |hs|::HandleSet
 ) -> bool8 {
-    match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+    transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> false,
         true -> check_ascending(arena, seen, 0u64, 0u32, arena.root_len)
     }
@@ -282,26 +387,73 @@ public machine ordered_roots_validate(
         root_count: u64
     ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index {
+        terminates by root_count - root_index
+    {
         transition root_index < root_count {
-            true -> {
-                let root_handle: |h|::Handle = arena.roots[root_index];
-                match |sa|::slot_arena_is_valid(@arena.slots, root_handle) {
-                    true ->
-                        match root_handle.arena_index > prev_index {
-                            true -> check_ascending(arena, seen, root_index + 1u64, root_handle.arena_index, root_count),
-                            _ -> {
-                                |hs|::hset_reset(seen);
-                                match backfill(arena, seen, 0u64, root_index) {
-                                    true -> check_with_set(arena, seen, root_index, root_count),
-                                    _ -> false
-                                }
-                            }
-                        },
-                    _ -> false
-                }
-            },
+            true -> check_ascending_advance(arena, seen, root_index, prev_index, root_count),
             _ -> true
+        }
+
+        machine check_ascending_advance(
+            arena: @OrderedRootArena,
+            seen: @mutable |hs|::HandleSet,
+            root_index: u64,
+            prev_index: u32,
+            root_count: u64
+        ) -> bool8
+            requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+            terminates by root_count - root_index
+            requires root_index < root_count
+        {
+            let root_handle: |h|::Handle = arena.roots[root_index];
+            let selected_branch: bool8 = |sa|::slot_arena_is_valid(@arena.slots, root_handle);
+            transition selected_branch {
+                true -> check_ascending_step_2(arena, seen, root_index, prev_index, root_count, selected_branch, move root_handle),
+                _ -> false
+            }
+
+            machine check_ascending_step_2(
+                arena: @OrderedRootArena,
+                seen: @mutable |hs|::HandleSet,
+                root_index: u64,
+                prev_index: u32,
+                root_count: u64,
+                selected_branch: bool8,
+                root_handle: |h|::Handle
+            ) -> bool8
+                requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+                terminates by root_count - root_index
+                requires root_index < root_count
+                requires selected_branch
+            {
+                transition root_handle.arena_index > prev_index {
+                    true -> check_ascending(arena, seen, root_index + 1u64, root_handle.arena_index, root_count),
+                    _ -> check_ascending_step_3(arena, seen, root_index, prev_index, root_count, selected_branch, move root_handle)
+                }
+
+                machine check_ascending_step_3(
+                    arena: @OrderedRootArena,
+                    seen: @mutable |hs|::HandleSet,
+                    root_index: u64,
+                    prev_index: u32,
+                    root_count: u64,
+                    selected_branch: bool8,
+                    root_handle: |h|::Handle
+                ) -> bool8
+                    requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+                    terminates by root_count - root_index
+                    requires root_index < root_count
+                    requires selected_branch
+                    requires root_handle.arena_index <= prev_index
+                {
+                    |hs|::hset_reset(seen);
+                    let outcome: bool8 = match backfill(arena, seen, 0u64, root_index) {
+                        true -> check_with_set(arena, seen, root_index, root_count),
+                        _ -> false
+                    };
+                    outcome
+                }
+            }
         }
     }
 
@@ -312,16 +464,28 @@ public machine ordered_roots_validate(
         end: u64
     ) -> bool8
         requires index <= end && end <= |sa|::ARENA_MAX_SLOTS
-        terminates by end - index {
+        terminates by end - index
+    {
         transition index < end {
-            true -> {
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[index]);
-                match inserted.ok && inserted.inserted {
-                    true -> backfill(arena, seen, index + 1u64, end),
-                    _ -> false
-                }
-            },
+            true -> backfill_advance(arena, seen, index, end),
             _ -> true
+        }
+
+        machine backfill_advance(
+            arena: @OrderedRootArena,
+            seen: @mutable |hs|::HandleSet,
+            index: u64,
+            end: u64
+        ) -> bool8
+            requires index <= end && end <= |sa|::ARENA_MAX_SLOTS
+            terminates by end - index
+            requires index < end
+        {
+            let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[index]);
+            transition inserted.ok && inserted.inserted {
+                true -> backfill(arena, seen, index + 1u64, end),
+                _ -> false
+            }
         }
     }
 
@@ -332,17 +496,30 @@ public machine ordered_roots_validate(
         root_count: u64
     ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index {
+        terminates by root_count - root_index
+    {
         transition root_index < root_count {
-            true -> {
-                let root_handle: |h|::Handle = arena.roots[root_index];
-                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, root_handle);
-                match |sa|::slot_arena_is_valid(@arena.slots, root_handle) && inserted.ok && inserted.inserted {
-                    true -> check_with_set(arena, seen, root_index + 1u64, root_count),
-                    _ -> false
-                }
-            },
+            true -> check_with_set_advance(arena, seen, root_index, root_count),
             _ -> true
+        }
+
+        machine check_with_set_advance(
+            arena: @OrderedRootArena,
+            seen: @mutable |hs|::HandleSet,
+            root_index: u64,
+            root_count: u64
+        ) -> bool8
+            requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+            terminates by root_count - root_index
+            requires root_index < root_count
+        {
+            let root_handle: |h|::Handle = arena.roots[root_index];
+            let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, root_handle);
+            let selected_branch: bool8 = |sa|::slot_arena_is_valid(@arena.slots, root_handle) && inserted.ok && inserted.inserted;
+            transition selected_branch {
+                true -> check_with_set(arena, seen, root_index + 1u64, root_count),
+                _ -> false
+            }
         }
     }
 }

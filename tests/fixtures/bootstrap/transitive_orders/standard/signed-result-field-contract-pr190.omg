@@ -21,20 +21,21 @@ machine none_i64() -> OptI64
 machine checked_abs_i64(input_value: i64) -> OptI64
     ensures result.value >= 0i64
 {
-    match input_value >= 0i64 {
+    let outcome: OptI64 = match input_value >= 0i64 {
         true -> some_i64(input_value),
         false ->
             match input_value > MIN_I64 {
                 true -> some_i64(0i64 - input_value),
                 false -> none_i64()
             }
-    }
+    };
+    outcome
 }
 
 machine need_nonneg(v: i64) -> u8
     requires v >= 0i64
 {
-    match v == 42i64 {
+    transition v == 42i64 {
         true -> 42u8,
         false -> 1u8
     }

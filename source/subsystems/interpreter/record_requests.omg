@@ -29,7 +29,7 @@ machine supplies_services(
     let reach: u64 = contract.published_service_ceiling_count;
     let entries: u64 = contract.published_synchronous_entry_count;
     let start: u64 = contract.published_service_ceiling_start;
-    transition {
+    let outcome: bool8 = match {
         reach == 0 && entries == 0 -> true,
         reach > calls.length || entries > calls.length || reach > boundaries.length || entries > boundaries.length -> false,
         start < contract.start || start >= contract.end || contract.end > semantic.length -> false,
@@ -38,7 +38,8 @@ machine supplies_services(
             let bytes: @[u8] = @semantic[..contract.end];
             supplied(@mutable reader, bytes, boundaries, calls, reach) && supplied(@mutable reader, bytes, boundaries, calls, entries)
         }
-    }
+    };
+    outcome
 
     machine supplied(
         reader: @mutable |wire|::WireReader,
@@ -59,18 +60,20 @@ machine supplies_services(
         remaining: u64,
         prior: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let service: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                transition {
+                match {
                     service.status != |codec|::CODEC_OK || service.value <= prior -> false,
                     !present(boundaries, calls, service.value, 0) -> false,
                     _ -> services(reader, bytes, boundaries, calls, remaining - 1, service.value)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine present(
@@ -80,13 +83,14 @@ machine supplies_services(
         index: u64
     ) -> bool8
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index == calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: bool8 = match index == calls.length {
             true -> false,
             false -> {
                 let site: Site = calls[index];
                 let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundaries, site.boundary_id);
-                transition {
+                match {
                     !found.found || found.index >= boundaries.length -> false,
                     !boundaries[found.index].has_owning_service || boundaries[found.index].owning_service != service ->
                         present(boundaries, calls, service, index + 1),
@@ -94,7 +98,8 @@ machine supplies_services(
                         boundaries[found.index].role == |calling|::BOUNDARY_ROLE_CALLABLE && boundaries[found.index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,7 +154,7 @@ machine answers(
     call: Pending,
     response: Response
 ) -> bool8 {
-    match response {
+    transition response {
         Response::ScopedReference { serial, result_type } ->
             call.scoped_reference && !call.aggregate && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.serial == serial && result_type != 0
                 && call.result_type == result_type,
@@ -184,8 +189,9 @@ machine binding(
         index: u64
     )
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index == calls.length {
+        terminates by calls.length - index
+    {
+        match index == calls.length {
             true -> {},
             false -> {
                 let row: Site = calls[index];
@@ -194,7 +200,7 @@ machine binding(
                 |digest|::dde_u64(encoder, row.boundary_id);
                 append_sites(encoder, calls, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -218,19 +224,21 @@ public machine sites_strictly_ordered(
         index: u64
     ) -> bool8
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index >= calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: bool8 = match index >= calls.length {
             true -> true,
             false -> {
                 let row: Site = calls[index];
                 let valid_ids: bool8 = row.machine_id != 0u64 && row.operation_id != 0u64 && row.boundary_id != 0u64;
                 let ordered: bool8 = index == 0u64 || site_key_less(calls[index - 1u64], row);
-                transition valid_ids && ordered {
+                match valid_ids && ordered {
                     false -> false,
                     true -> scan_ordered(calls, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -239,10 +247,11 @@ public machine selected_fast(
     site: Site,
     ordered: bool8
 ) -> bool8 {
-    transition !ordered {
+    let outcome: bool8 = match !ordered {
         true -> selected(calls, site),
         false -> site.machine_id != 0u64 && site.operation_id != 0u64 && site.boundary_id != 0u64 && bsearch(calls, site, 0u64, calls.length)
-    }
+    };
+    outcome
 
     machine bsearch(
         calls: @[Site],
@@ -251,19 +260,21 @@ public machine selected_fast(
         hi: u64
     ) -> bool8
         requires lo <= hi && hi <= calls.length
-        terminates by hi - lo {
-        transition lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo >= hi {
             true -> false,
             false -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let row: Site = calls[mid];
-                transition {
+                match {
                     row.machine_id == site.machine_id && row.operation_id == site.operation_id -> row.boundary_id == site.boundary_id,
                     site_key_less(row, site) -> bsearch(calls, site, mid + 1u64, hi),
                     _ -> bsearch(calls, site, lo, mid)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -282,18 +293,20 @@ machine selected(
         found: bool8
     ) -> bool8
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index == calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: bool8 = match index == calls.length {
             true -> found,
             false -> {
                 let row: Site = calls[index];
-                transition {
+                match {
                     row.machine_id != site.machine_id || row.operation_id != site.operation_id -> scan(calls, site, index + 1, found),
                     found || row.boundary_id != site.boundary_id -> false,
                     _ -> scan(calls, site, index + 1, true)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -332,7 +345,7 @@ machine result_matches(
     multiplicity: u8,
     scoped_reference: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
         scoped_reference && multiplicity != |tags|::MULTIPLICITY_AFFINE -> false,
         multiplicity == |tags|::MULTIPLICITY_AFFINE && (result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.structural_parameter_count != 0) -> false,
@@ -346,7 +359,7 @@ machine result_matches(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
             let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-            transition {
+            match {
                 tag.status != |codec|::CODEC_OK || tag.value != result_tag -> false,
                 result_tag == |tags|::CALL_RESULT_UNIT -> reader.offset <= row.end,
                 result_tag == |tags|::CALL_RESULT_SCALAR -> {
@@ -366,5 +379,6 @@ machine result_matches(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

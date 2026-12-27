@@ -59,7 +59,7 @@ public machine call_access_covers(
     source_access: u32,
     required_access: u32
 ) -> bool8 {
-    match source_access <= ARG_ACCESS_WRITE_ONLY_BORROW && required_access <= ARG_ACCESS_WRITE_ONLY_BORROW {
+    let outcome: bool8 = match source_access <= ARG_ACCESS_WRITE_ONLY_BORROW && required_access <= ARG_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
             match source_access == required_access {
@@ -67,7 +67,8 @@ public machine call_access_covers(
                 false ->
                     source_access == ARG_ACCESS_MUTABLE_BORROW && (required_access == ARG_ACCESS_SHARED_BORROW || required_access == ARG_ACCESS_WRITE_ONLY_BORROW)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_carrier_partition(
@@ -78,8 +79,9 @@ machine scan_carrier_partition(
     descriptor_count: u64
 ) -> u32
     requires entry_index <= parameter_count
-    terminates by parameter_count - entry_index {
-    match entry_index == parameter_count {
+    terminates by parameter_count - entry_index
+{
+    let outcome: u32 = match entry_index == parameter_count {
         true ->
             match consumed_descriptors == descriptor_count {
                 true -> CALL_ARG_OK,
@@ -106,7 +108,8 @@ machine scan_carrier_partition(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_carrier_partition(
@@ -116,7 +119,7 @@ public machine validate_carrier_partition(
     scalar_array_count: u64,
     descriptor_count: u64
 ) -> u32 {
-    match parameter_count > entries.length || opaque_value_count > parameter_count || scalar_array_count != parameter_count - opaque_value_count
+    transition parameter_count > entries.length || opaque_value_count > parameter_count || scalar_array_count != parameter_count - opaque_value_count
             || descriptor_count != opaque_value_count {
         true -> CALL_ARG_ERR_MALFORMED,
         false -> scan_carrier_partition(entries, 0u64, parameter_count, 0u64, descriptor_count)
@@ -133,7 +136,7 @@ public machine classify_structural_call_argument(
     public_type_matches: bool8,
     public_access_matches_argument: bool8
 ) -> CallArgumentRouteOutcome {
-    match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
+    let outcome: CallArgumentRouteOutcome = match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> CallArgumentRouteOutcome {
                 status: CALL_ARG_ERR_MALFORMED,
                 carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
@@ -170,7 +173,8 @@ public machine classify_structural_call_argument(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_direct_borrowed_rebinding(
@@ -198,7 +202,7 @@ public machine resolve_element_view_argument_access(
     view_access: u32,
     direct_rebinding_valid: bool8
 ) -> ElementViewAccessOutcome {
-    match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
+    let outcome: ElementViewAccessOutcome = match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> ElementViewAccessOutcome {
                 status: CALL_ARG_ERR_MALFORMED,
                 skip_binding: false,
@@ -260,20 +264,22 @@ public machine resolve_element_view_argument_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_reference_return_header(
     check: ComponentReferenceHeaderCheck
 ) -> u32 {
-    match !check.has_reference_sources {
+    let outcome: u32 = match !check.has_reference_sources {
         true -> CALL_ARG_OK,
         false ->
             match !check.result_claims_empty || !check.result_projected_qualifications_empty || (!check.shape_is_reference && !check.zeroed_leaves_empty) {
                 true -> CALL_ARG_ERR_UNSUPPORTED_VARIANT,
                 false -> CALL_ARG_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_reference_actual_view(
@@ -283,7 +289,7 @@ public machine validate_component_reference_actual_view(
     has_byte_owner: bool8,
     has_collection_loan: bool8
 ) -> u32 {
-    match has_placed || has_aggregate_view || has_byte_region || has_byte_owner || has_collection_loan {
+    transition has_placed || has_aggregate_view || has_byte_region || has_byte_owner || has_collection_loan {
         true -> CALL_ARG_ERR_UNSUPPORTED_VARIANT,
         false -> CALL_ARG_OK
     }
@@ -296,8 +302,9 @@ machine scan_component_reference_candidates(
     required_access: u32
 ) -> ComponentReferenceSourceMatch
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index {
-    match candidate_index == candidate_count || candidate_index >= candidates.length {
+    terminates by candidate_count - candidate_index
+{
+    let outcome: ComponentReferenceSourceMatch = match candidate_index == candidate_count || candidate_index >= candidates.length {
         true -> ComponentReferenceSourceMatch { found: false, selected_candidate_index: 0u64 },
         false -> {
             let candidate: ComponentReferenceCandidate = candidates[candidate_index];
@@ -309,7 +316,8 @@ machine scan_component_reference_candidates(
                 false -> scan_component_reference_candidates(candidates, candidate_index + 1u64, candidate_count, required_access)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_component_reference_source(
@@ -317,7 +325,7 @@ public machine select_component_reference_source(
     candidate_count: u64,
     required_access: u32
 ) -> ComponentReferenceSourceMatch {
-    match candidate_count > candidates.length {
+    transition candidate_count > candidates.length {
         true -> ComponentReferenceSourceMatch { found: false, selected_candidate_index: 0u64 },
         false -> scan_component_reference_candidates(candidates, 0u64, candidate_count, required_access)
     }

@@ -87,7 +87,7 @@ public machine cmp_f64_ieee(
     left: u64,
     right: u64
 ) -> i8 {
-    match is_f64_nan(left) || is_f64_nan(right) {
+    let outcome: i8 = match is_f64_nan(left) || is_f64_nan(right) {
         true -> 2i8,
         false ->
             match is_f64_zero(left) && is_f64_zero(right) {
@@ -121,13 +121,14 @@ public machine cmp_f64_ieee(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_negated(
     kind: u8
 ) -> u8 {
-    match kind == CMP_NE {
+    let outcome: u8 = match kind == CMP_NE {
         true -> CMP_EQ,
         false ->
             match kind == CMP_NOT_LT {
@@ -138,7 +139,8 @@ public machine cmp_negated(
                         false -> 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_edge(
@@ -150,8 +152,9 @@ machine push_edge(
     cursor: u64,
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires cursor <= out_edges.length {
-    match cursor < out_edges.length {
+    requires cursor <= out_edges.length
+{
+    let outcome: u64 = match cursor < out_edges.length {
         true -> {
             out_edges[cursor] = OrderEdge {
                 from_term: from_t,
@@ -163,7 +166,8 @@ machine push_edge(
             cursor + 1u64
         },
         false -> cursor
-    }
+    };
+    outcome
 }
 
 machine emit_fact_order_edges(
@@ -177,8 +181,9 @@ machine emit_fact_order_edges(
     requires index <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - index {
-    match index >= fact_count {
+    terminates by fact_count - index
+{
+    let outcome: u64 = match index >= fact_count {
         true -> edge_cursor,
         false -> {
             let field_value: FloatFactRow = facts[index];
@@ -217,7 +222,8 @@ machine emit_fact_order_edges(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_literal_order_bridges_inner(
@@ -232,8 +238,9 @@ machine emit_literal_order_bridges_inner(
     requires inner_index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - inner_index {
-    match inner_index >= term_count {
+    terminates by term_count - inner_index
+{
+    let outcome: u64 = match inner_index >= term_count {
         true -> edge_cursor,
         false -> {
             let tb: FloatTermInfo = terms[inner_index];
@@ -266,7 +273,8 @@ machine emit_literal_order_bridges_inner(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_literal_order_bridges(
@@ -279,8 +287,9 @@ machine emit_literal_order_bridges(
     requires index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - index {
-    match index >= term_count {
+    terminates by term_count - index
+{
+    let outcome: u64 = match index >= term_count {
         true -> edge_cursor,
         false -> {
             let ta: FloatTermInfo = terms[index];
@@ -293,7 +302,8 @@ machine emit_literal_order_bridges(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build directed positive IEEE order graph from facts of `format` plus kernel-decided literal bridges.
@@ -306,9 +316,10 @@ public machine build_order_graph(
     out_edges: @mutable [OrderEdge]
 ) -> u64
     requires term_count <= terms.length
-    requires fact_count <= facts.length {
+    requires fact_count <= facts.length
+{
     let c1: u64 = emit_fact_order_edges(0u64, fact_count, format, 0u64, facts, out_edges);
-    match c1 <= out_edges.length {
+    transition c1 <= out_edges.length {
         true -> emit_literal_order_bridges(0u64, term_count, c1, terms, out_edges),
         false -> c1
     }
@@ -321,14 +332,15 @@ machine clear_seen(
 )
     requires index <= count
     requires count <= seen.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             seen[index] = false;
             clear_seen(index + 1u64, count, seen)
         }
-    }
+    };
 }
 
 machine count_chain_steps(
@@ -336,8 +348,9 @@ machine count_chain_steps(
     steps: u64,
     reached: @[BfsNode]
 ) -> u64
-    terminates by slot {
-    match slot >= reached.length {
+    terminates by slot
+{
+    let outcome: u64 = match slot >= reached.length {
         true -> steps,
         false -> {
             let count: BfsNode = reached[slot];
@@ -350,7 +363,8 @@ machine count_chain_steps(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ExpandOrderRes [copy] {
@@ -376,8 +390,9 @@ machine expand_order_edges(
     requires e_idx <= edge_count
     requires edge_count <= edges.length
     requires q_tail <= reached.length
-    terminates by edge_count - e_idx {
-    match e_idx >= edge_count {
+    terminates by edge_count - e_idx
+{
+    let outcome: ExpandOrderRes = match e_idx >= edge_count {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
             let edge: OrderEdge = edges[e_idx];
@@ -457,7 +472,8 @@ machine expand_order_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_order_loop(
@@ -474,8 +490,9 @@ machine bfs_order_loop(
     requires q_head <= q_tail
     requires q_tail <= reached.length
     requires edge_count <= edges.length
-    terminates by reached.length - q_head {
-    match q_head >= q_tail {
+    terminates by reached.length - q_head
+{
+    let outcome: ChainResult = match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
             let current: BfsNode = reached[q_head];
@@ -502,7 +519,8 @@ machine bfs_order_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Prove `left_term <= right_term` (or `<` when `want_strict`) from the prepared positive order graph.
@@ -516,12 +534,14 @@ public machine prove_order_from_graph(
     seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
-    requires edge_count <= edges.length {
+    requires edge_count <= edges.length
+{
     let need_seen: u64 = match term_count <= 9223372036854775807u64 {
         true -> term_count * 2u64,
         false -> seen.length
     };
-    match left_term >= term_count || left_term > 9223372036854775807u64 || right_term >= term_count || need_seen > seen.length || reached.length == 0u64 {
+    let outcome: ChainResult = match left_term >= term_count || left_term > 9223372036854775807u64 || right_term >= term_count || need_seen > seen.length
+            || reached.length == 0u64 {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
             clear_seen(0u64, need_seen, seen);
@@ -542,7 +562,8 @@ public machine prove_order_from_graph(
                 false -> ChainResult { proved: false, step_count: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build undirected equality graph from `CMP_EQ` facts + kernel-decided literal equalities (`-0.0 == +0.0`, `x == x` for non-NaN).
@@ -557,8 +578,9 @@ machine emit_eq_fact_edges(
     requires index <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - index {
-    match index >= fact_count {
+    terminates by fact_count - index
+{
+    let outcome: u64 = match index >= fact_count {
         true -> edge_cursor,
         false -> {
             let field_value: FloatFactRow = facts[index];
@@ -577,7 +599,8 @@ machine emit_eq_fact_edges(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_eq_lit_bridges_inner(
@@ -592,8 +615,9 @@ machine emit_eq_lit_bridges_inner(
     requires inner_index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - inner_index {
-    match inner_index >= term_count {
+    terminates by term_count - inner_index
+{
+    let outcome: u64 = match inner_index >= term_count {
         true -> edge_cursor,
         false -> {
             let tb: FloatTermInfo = terms[inner_index];
@@ -612,7 +636,8 @@ machine emit_eq_lit_bridges_inner(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_eq_lit_bridges(
@@ -625,8 +650,9 @@ machine emit_eq_lit_bridges(
     requires index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - index {
-    match index >= term_count {
+    terminates by term_count - index
+{
+    let outcome: u64 = match index >= term_count {
         true -> edge_cursor,
         false -> {
             let ta: FloatTermInfo = terms[index];
@@ -639,7 +665,8 @@ machine emit_eq_lit_bridges(
                 false -> edge_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 // Prove `left_term == right_term` through an IEEE equality chain only (order premises never supply equality; NaN never equals NaN).
@@ -656,13 +683,14 @@ public machine prove_ieee_equality(
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires term_count <= terms.length
-    requires fact_count <= facts.length {
+    requires fact_count <= facts.length
+{
     let c1: u64 = emit_eq_fact_edges(0u64, fact_count, format, 0u64, facts, eq_edges);
     let total_edges: u64 = match c1 <= eq_edges.length {
         true -> emit_eq_lit_bridges(0u64, term_count, c1, terms, eq_edges),
         false -> c1
     };
-    match total_edges <= eq_edges.length {
+    transition total_edges <= eq_edges.length {
         true -> prove_order_from_graph(left_term, right_term, false, term_count, total_edges, eq_edges, seen, reached),
         false -> ChainResult { proved: false, step_count: 0u64 }
     }
@@ -685,8 +713,9 @@ machine scan_refutations(
     requires fact_count <= facts.length
     requires term_count <= terms.length
     requires order_edge_count <= order_edges.length
-    terminates by fact_count - index {
-    match index >= fact_count {
+    terminates by fact_count - index
+{
+    let outcome: RefuteResult = match index >= fact_count {
         true -> RefuteResult {
                 kind: REFUTE_NONE,
                 witness_fact: 0u64,
@@ -823,7 +852,8 @@ machine scan_refutations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Refute IEEE premises via exact logical complement or strict literal cycle `lit < lit`.
@@ -839,9 +869,10 @@ public machine refute_ieee_relations(
     reached: @mutable [BfsNode]
 ) -> RefuteResult
     requires term_count <= terms.length
-    requires fact_count <= facts.length {
+    requires fact_count <= facts.length
+{
     let edge_count: u64 = build_order_graph(format, term_count, fact_count, terms, facts, order_edges);
-    match edge_count <= order_edges.length {
+    transition edge_count <= order_edges.length {
         true -> scan_refutations(0u64, fact_count, format, term_count, edge_count, terms, facts, order_edges, eq_edges, seen, reached),
         false -> RefuteResult {
                 kind: REFUTE_NONE,
@@ -859,14 +890,15 @@ machine zero_order_u64_slice(
 )
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             buffer[index] = 0u64;
             zero_order_u64_slice(index + 1u64, count, buffer)
         }
-    }
+    };
 }
 
 machine count_order_out_degrees(
@@ -879,7 +911,8 @@ machine count_order_out_degrees(
     requires edge_index <= edge_count
     requires edge_count <= raw_edges.length
     requires term_count < edge_offsets.length
-    terminates by edge_count - edge_index {
+    terminates by edge_count - edge_index
+{
     match edge_index >= edge_count {
         true -> {},
         false -> {
@@ -898,7 +931,7 @@ machine count_order_out_degrees(
             };
             count_order_out_degrees(edge_index + 1u64, edge_count, term_count, raw_edges, edge_offsets)
         }
-    }
+    };
 }
 
 machine prefix_sum_order_offsets(
@@ -908,8 +941,9 @@ machine prefix_sum_order_offsets(
 ) -> u64
     requires slot_index <= term_count
     requires term_count < edge_offsets.length
-    terminates by term_count - slot_index {
-    match slot_index >= term_count {
+    terminates by term_count - slot_index
+{
+    let outcome: u64 = match slot_index >= term_count {
         true -> edge_offsets[term_count],
         false -> {
             let prev: u64 = edge_offsets[slot_index];
@@ -922,7 +956,8 @@ machine prefix_sum_order_offsets(
             };
             prefix_sum_order_offsets(slot_index + 1u64, term_count, edge_offsets)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_order_cursors(
@@ -934,14 +969,15 @@ machine copy_order_cursors(
     requires index <= count
     requires count <= source.length
     requires count <= destination.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_order_cursors(index + 1u64, count, source, destination)
         }
-    }
+    };
 }
 
 machine scatter_order_csr_edges(
@@ -957,8 +993,9 @@ machine scatter_order_csr_edges(
     requires edge_count <= raw_edges.length
     requires term_count <= write_cursors.length
     requires written <= 1048576u64
-    terminates by edge_count - edge_index {
-    match edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: u64 = match edge_index >= edge_count {
         true -> written,
         false -> {
             let edge: OrderEdge = raw_edges[edge_index];
@@ -978,7 +1015,8 @@ machine scatter_order_csr_edges(
             };
             scatter_order_csr_edges(edge_index + 1u64, edge_count, term_count, next_written, raw_edges, write_cursors, csr_edges)
         }
-    }
+    };
+    outcome
 }
 
 // Build flat CSR outgoing adjacency (`edge_offsets`, `csr_edges`) from raw `OrderEdge`s
@@ -993,7 +1031,8 @@ public machine build_order_csr_from_edges(
 ) -> u64
     requires edge_count <= raw_edges.length
     requires term_count < edge_offsets.length
-    requires term_count <= write_cursors.length {
+    requires term_count <= write_cursors.length
+{
     zero_order_u64_slice(0u64, term_count + 1u64, edge_offsets);
     count_order_out_degrees(0u64, edge_count, term_count, raw_edges, edge_offsets);
     let _total: u64 = prefix_sum_order_offsets(0u64, term_count, edge_offsets);
@@ -1017,8 +1056,9 @@ machine expand_csr_order_edges(
     requires edge_index <= edge_end
     requires edge_end <= csr_edges.length
     requires q_tail <= reached.length
-    terminates by edge_end - edge_index {
-    match edge_index >= edge_end {
+    terminates by edge_end - edge_index
+{
+    let outcome: ExpandOrderRes = match edge_index >= edge_end {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
             let edge: OrderEdge = csr_edges[edge_index];
@@ -1096,7 +1136,8 @@ machine expand_csr_order_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_order_csr_loop(
@@ -1113,8 +1154,9 @@ machine bfs_order_csr_loop(
     requires q_head <= q_tail
     requires q_tail <= reached.length
     requires term_count < edge_offsets.length
-    terminates by reached.length - q_head {
-    match q_head >= q_tail {
+    terminates by reached.length - q_head
+{
+    let outcome: ChainResult = match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
             let current: BfsNode = reached[q_head];
@@ -1151,7 +1193,8 @@ machine bfs_order_csr_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(V + E) two-state `(term, strict)` BFS over flat CSR outgoing adjacency, mirroring
@@ -1166,12 +1209,14 @@ public machine prove_order_from_csr(
     seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> ChainResult
-    requires term_count < edge_offsets.length {
+    requires term_count < edge_offsets.length
+{
     let need_seen: u64 = match term_count <= 9223372036854775806u64 {
         true -> term_count * 2u64,
         false -> seen.length
     };
-    match start_term >= term_count || target_term >= term_count || term_count > 9223372036854775806u64 || need_seen > seen.length || reached.length == 0u64 {
+    let outcome: ChainResult = match start_term >= term_count || target_term >= term_count || term_count > 9223372036854775806u64 || need_seen > seen.length
+            || reached.length == 0u64 {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
             clear_seen(0u64, need_seen, seen);
@@ -1192,7 +1237,8 @@ public machine prove_order_from_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -1272,15 +1318,17 @@ machine find_inline_cycle_key_loop(
     entry_index: u64
 ) -> bool8
     requires count <= entries.length && entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> false,
         true ->
             match attempted_cycle_key_equal(entries[entry_index], key) {
                 true -> true,
                 false -> find_inline_cycle_key_loop(entries, count, key, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public const CYCLE_SET_DUPLICATE: u8 = 0u8;
@@ -1294,8 +1342,9 @@ machine insert_open_cycle_slot_loop(
     remaining_probes: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes {
-    match remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u8 = match remaining_probes == 0u64 {
         true -> CYCLE_SET_FULL,
         false -> {
             let current: AttemptedCycleSlot = slots[slot_index];
@@ -1317,14 +1366,16 @@ machine insert_open_cycle_slot_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_open_cycle_slot(
     slots: @mutable [AttemptedCycleSlot],
     key: AttemptedCycleKey
 ) -> u8
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let slot_count: u64 = slots.length;
     let start_slot: u64 = attempted_cycle_hash(key) % slot_count;
     insert_open_cycle_slot_loop(slots, key, start_slot, slot_count)
@@ -1337,8 +1388,9 @@ machine spill_inline_cycle_keys_loop(
     entry_index: u64
 ) -> bool8
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count {
         false -> true,
         true -> {
             let status: u8 = insert_open_cycle_slot(slots, entries[entry_index]);
@@ -1347,7 +1399,8 @@ machine spill_inline_cycle_keys_loop(
                 false -> spill_inline_cycle_keys_loop(entries, count, slots, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_open_cycle_and_count(
@@ -1355,7 +1408,8 @@ machine insert_open_cycle_and_count(
     overflow_slots: @mutable [AttemptedCycleSlot],
     key: AttemptedCycleKey
 ) -> u8
-    requires overflow_slots.length > 0u64 {
+    requires overflow_slots.length > 0u64
+{
     let status: u8 = insert_open_cycle_slot(overflow_slots, key);
     match status == CYCLE_SET_ADDED && set.occupied_count < 18446744073709551615u64 {
         true -> {
@@ -1371,8 +1425,9 @@ public machine attempted_cycle_set_insert(
     overflow_slots: @mutable [AttemptedCycleSlot],
     key: AttemptedCycleKey
 ) -> u8
-    requires overflow_slots.length > 0u64 {
-    match set.spilled {
+    requires overflow_slots.length > 0u64
+{
+    let outcome: u8 = match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_ATTEMPTED_CYCLE_LIMIT {
                 true -> set.inline_count,
@@ -1402,7 +1457,8 @@ public machine attempted_cycle_set_insert(
             }
         },
         true -> insert_open_cycle_and_count(set, overflow_slots, key)
-    }
+    };
+    outcome
 }
 
 // O(1) float-order pre-filter mirroring PR #21551 `Prover::ieee_float_order`:

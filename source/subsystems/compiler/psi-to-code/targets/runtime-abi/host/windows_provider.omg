@@ -21,7 +21,7 @@ public data WindowsImportView [copy] {
 machine ascii_lower(
     byte: u8
 ) -> u8 {
-    match byte >= 65u8 && byte <= 90u8 {
+    transition byte >= 65u8 && byte <= 90u8 {
         true -> byte + 32u8,
         false -> byte
     }
@@ -34,8 +34,9 @@ machine slice_eq(
     expected: @[u8]
 ) -> bool8
     requires start <= buffer.length
-    requires byte_length <= buffer.length - start {
-    match byte_length != expected.length {
+    requires byte_length <= buffer.length - start
+{
+    transition byte_length != expected.length {
         true -> false,
         false -> step(buffer, start, expected, 0u64)
     }
@@ -49,16 +50,18 @@ machine slice_eq(
         requires start <= buffer.length
         requires expected.length <= buffer.length - start
         requires byte_index <= expected.length
-        terminates by expected.length - byte_index {
-        transition byte_index < expected.length {
+        terminates by expected.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < expected.length {
             true -> {
-                transition buffer[start + byte_index] == expected[byte_index] {
+                match buffer[start + byte_index] == expected[byte_index] {
                     true -> step(buffer, start, expected, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -69,8 +72,9 @@ machine slice_eq_ignore_ascii_case(
     expected: @[u8]
 ) -> bool8
     requires start <= buffer.length
-    requires byte_length <= buffer.length - start {
-    match byte_length != expected.length {
+    requires byte_length <= buffer.length - start
+{
+    transition byte_length != expected.length {
         true -> false,
         false -> step(buffer, start, expected, 0u64)
     }
@@ -84,16 +88,18 @@ machine slice_eq_ignore_ascii_case(
         requires start <= buffer.length
         requires expected.length <= buffer.length - start
         requires byte_index <= expected.length
-        terminates by expected.length - byte_index {
-        transition byte_index < expected.length {
+        terminates by expected.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < expected.length {
             true -> {
-                transition ascii_lower(buffer[start + byte_index]) == ascii_lower(expected[byte_index]) {
+                match ascii_lower(buffer[start + byte_index]) == ascii_lower(expected[byte_index]) {
                     true -> step(buffer, start, expected, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -110,27 +116,28 @@ public machine needs_windows_internet_companion(
         requested: bool8
     ) -> bool8
         requires import_index <= imports.length
-        terminates by imports.length - import_index {
-        transition import_index < imports.length {
+        terminates by imports.length - import_index
+    {
+        let outcome: bool8 = match import_index < imports.length {
             true -> {
                 let imp: WindowsImportView = imports[import_index];
                 let lib_start: u64 = imp.lib_start;
                 let lib_len: u64 = imp.lib_len;
                 let exp_start: u64 = imp.export_start;
                 let exp_len: u64 = imp.export_len;
-                transition imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
+                match imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
                     true -> walk(imports, names, import_index + 1u64, requested),
                     false -> {
                         let is_pe_name: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
                         let is_pe_ord: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
-                        transition !(is_pe_name || is_pe_ord) {
+                        match !(is_pe_name || is_pe_ord) {
                             true -> walk(imports, names, import_index + 1u64, requested),
                             false -> {
-                                transition lib_start > names.length || lib_len > names.length - lib_start {
+                                match lib_start > names.length || lib_len > names.length - lib_start {
                                     true -> false,
                                     false -> {
                                         let provider: [u8; 14] = "omega_host.dll";
-                                        transition !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
+                                        match !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
                                             true -> walk(imports, names, import_index + 1u64, requested),
                                             false -> {
                                                 let exported: bool8 = match is_pe_ord {
@@ -150,7 +157,7 @@ public machine needs_windows_internet_companion(
                                                             false -> false
                                                         }
                                                 };
-                                                transition !exported {
+                                                match !exported {
                                                     true -> false,
                                                     false -> {
                                                         let exact: bool8 = slice_eq(names, lib_start, lib_len, @provider[..]);
@@ -167,6 +174,7 @@ public machine needs_windows_internet_companion(
                 }
             },
             false -> requested
-        }
+        };
+        outcome
     }
 }

@@ -21,10 +21,10 @@ machine main(
         values: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         count: 0
     };
-    transition blocks? |input|::read(@mutable main.raw) {
+    match blocks? |input|::read(@mutable main.raw) {
         true -> validate(main),
         false -> invalid()
-    }
+    };
 
     machine validate(
         main: @mutable Main
@@ -47,10 +47,10 @@ machine main(
             scale: 0.0,
             lattice: 0.0
         };
-        transition |indexing|::decode(@main.raw, @mutable main.problem) {
+        match |indexing|::decode(@main.raw, @mutable main.problem) {
             true -> solve(main),
             false -> invalid()
-        }
+        };
     }
 
     machine solve(

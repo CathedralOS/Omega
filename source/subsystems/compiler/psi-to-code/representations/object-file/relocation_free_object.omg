@@ -127,7 +127,7 @@ const FOREIGN_FIELD_WIDTH_UNKNOWN: u8 = 0u8;
 machine foreign_field_byte_width(
     kind: u8
 ) -> u8 {
-    match kind {
+    transition kind {
         0u8 -> 4u8,
         1u8 -> 4u8,
         _ -> FOREIGN_FIELD_WIDTH_UNKNOWN
@@ -141,7 +141,7 @@ machine check_requirements_and_images(
     fixed_activations_len: u64,
     image_addrs: @[RelocationFreeImageAddressView]
 ) -> u8 {
-    match hdr.relocation_requirements {
+    let outcome: u8 = match hdr.relocation_requirements {
         0u8 ->
             match hdr.relocation_record_count != 0u64 || imports_len != 0u64 || foreign_calls_len != 0u64 || fixed_activations_len != 0u64 || image_addrs.length != 0u64 {
                 true -> ERR_RELOCATIONS_PRESENT,
@@ -181,7 +181,8 @@ machine check_requirements_and_images(
                     }
             },
         _ -> ERR_NON_CANONICAL_TARGET
-    }
+    };
+    outcome
 
     machine check_images(
         addrs: @[RelocationFreeImageAddressView],
@@ -189,8 +190,9 @@ machine check_requirements_and_images(
         index: u64
     ) -> u8
         requires index <= addrs.length
-        terminates by addrs.length - index {
-        transition index < addrs.length {
+        terminates by addrs.length - index
+    {
+        let outcome: u8 = match index < addrs.length {
             true -> {
                 let offset: u64 = addrs[index].max_patch_offset;
                 match offset <= U64_MAX - 4u64 && (offset + 4u64) <= text_len {
@@ -199,7 +201,8 @@ machine check_requirements_and_images(
                 }
             },
             false -> ERR_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -218,15 +221,17 @@ machine check_symbols(
     ) -> bool8
         requires limit <= syms.length
         requires inner_index <= limit
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: bool8 = match inner_index < limit {
             true ->
                 match syms[inner_index].machine_id == target_m {
                     true -> true,
                     false -> has_dup_machine(syms, target_m, inner_index + 1u64, limit)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine has_dup_name(
@@ -238,8 +243,9 @@ machine check_symbols(
     ) -> bool8
         requires limit <= syms.length
         requires inner_index <= limit
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: bool8 = match inner_index < limit {
             true -> {
                 let state: RelocationFreeFunctionSymbolView = syms[inner_index];
                 match state.name_start <= pool.length && state.name_len <= pool.length - state.name_start && state.name_start <= U64_MAX - state.name_len {
@@ -252,7 +258,8 @@ machine check_symbols(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine validate_symbol_name(
@@ -261,13 +268,14 @@ machine check_symbols(
         symbol_index: u64,
         sym: RelocationFreeFunctionSymbolView
     ) -> u8
-        requires symbol_index < syms.length {
+        requires symbol_index < syms.length
+    {
         let name_span_ok: bool8 = sym.name_start <= pool.length && sym.name_len <= pool.length - sym.name_start && sym.name_start <= U64_MAX - sym.name_len;
-        transition name_span_ok {
+        let outcome: u8 = match name_span_ok {
             false -> ERR_NON_CANONICAL_SYMBOL_NAME,
             true -> {
                 let sym_name: @[u8] = @pool[sym.name_start..sym.name_start + sym.name_len];
-                transition has_dup_name(syms, pool, sym_name, 0u64, symbol_index) {
+                match has_dup_name(syms, pool, sym_name, 0u64, symbol_index) {
                     true -> ERR_DUPLICATE_SYMBOL_NAME,
                     false ->
                         match !|nm|::matches_canonical_private_machine_symbol_name(sym_name, sym.machine_id) {
@@ -280,7 +288,8 @@ machine check_symbols(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_symbol_identity_and_name(
@@ -288,10 +297,11 @@ machine check_symbols(
         pool: @[u8],
         symbol_index: u64
     ) -> u8
-        requires symbol_index < syms.length {
+        requires symbol_index < syms.length
+    {
         let sym: RelocationFreeFunctionSymbolView = syms[symbol_index];
         let ordinal: u64 = symbol_index + 1u64;
-        transition sym.symbol_id != ordinal {
+        let outcome: u8 = match sym.symbol_id != ordinal {
             true -> ERR_NON_CANONICAL_SYMBOL_ID,
             false ->
                 match sym.source_function_index != symbol_index {
@@ -302,7 +312,8 @@ machine check_symbols(
                             false -> validate_symbol_name(syms, pool, symbol_index, sym)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_symbol_layout_and_role(
@@ -310,14 +321,14 @@ machine check_symbols(
         sym: RelocationFreeFunctionSymbolView,
         cursor: u64
     ) -> u8 {
-        transition sym.section_offset != cursor {
+        let outcome: u8 = match sym.section_offset != cursor {
             true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
             false ->
                 match sym.byte_count > U64_MAX - cursor {
                     true -> ERR_SYMBOL_INTERVAL_OVERFLOW,
                     false -> {
                         let next_cursor: u64 = cursor + sym.byte_count;
-                        transition next_cursor > header.text_byte_count {
+                        match next_cursor > header.text_byte_count {
                             true -> ERR_SYMBOL_OUTSIDE_TEXT_SECTION,
                             false -> {
                                 let is_entry: bool8 = sym.machine_id == header.semantic_entry;
@@ -325,7 +336,7 @@ machine check_symbols(
                                     true -> ROLE_SEMANTIC_ENTRY_V1,
                                     false -> ROLE_PRIVATE_FUNCTION_V1
                                 };
-                                transition sym.role != expected_role {
+                                match sym.role != expected_role {
                                     true -> ERR_WRONG_SEMANTIC_ENTRY_ROLE,
                                     false ->
                                         match is_entry && sym.symbol_id != header.semantic_entry_symbol {
@@ -337,7 +348,8 @@ machine check_symbols(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -349,8 +361,9 @@ machine check_symbols(
         entry_count: u64
     ) -> u8
         requires symbol_index <= syms.length
-        terminates by syms.length - symbol_index {
-        transition symbol_index < syms.length {
+        terminates by syms.length - symbol_index
+    {
+        let outcome: u8 = match symbol_index < syms.length {
             false ->
                 match cursor != header.text_byte_count {
                     true -> ERR_NON_DENSE_SYMBOL_INTERVAL,
@@ -364,11 +377,11 @@ machine check_symbols(
             true -> {
                 let sym: RelocationFreeFunctionSymbolView = syms[symbol_index];
                 let identity_err: u8 = validate_symbol_identity_and_name(syms, pool, symbol_index);
-                transition identity_err != ERR_OK {
+                match identity_err != ERR_OK {
                     true -> identity_err,
                     false -> {
                         let layout_err: u8 = validate_symbol_layout_and_role(header, sym, cursor);
-                        transition layout_err != ERR_OK || sym.byte_count > U64_MAX - cursor {
+                        match layout_err != ERR_OK || sym.byte_count > U64_MAX - cursor {
                             true -> layout_err,
                             false -> {
                                 let is_entry: bool8 = sym.machine_id == header.semantic_entry;
@@ -382,7 +395,8 @@ machine check_symbols(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -395,13 +409,14 @@ machine check_imports_and_calls(
     name_pool: @[u8],
     used_scratch: @mutable [bool8]
 ) -> u8
-    requires imports.length <= used_scratch.length {
+    requires imports.length <= used_scratch.length
+{
     let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
-    transition imp_err != ERR_OK {
+    let outcome: u8 = match imp_err != ERR_OK {
         true -> imp_err,
         false -> {
             let fix_err: u8 = check_fixed(header, fixed_activations, 0u64);
-            transition fix_err != ERR_OK {
+            match fix_err != ERR_OK {
                 true -> fix_err,
                 false -> {
                     clear_used(used_scratch, imports.length, 0u64);
@@ -409,7 +424,8 @@ machine check_imports_and_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_import_entry(
         base_len: u64,
@@ -420,7 +436,7 @@ machine check_imports_and_calls(
         last_boundary_id: u64,
         last_ordinal: u32
     ) -> u8 {
-        transition base_len <= U64_MAX - import_index && (base_len + import_index) < U64_MAX {
+        let outcome: u8 = match base_len <= U64_MAX - import_index && (base_len + import_index) < U64_MAX {
             false -> ERR_LENGTH_OVERFLOW,
             true -> {
                 let expected_id: u64 = base_len + import_index + 1u64;
@@ -428,7 +444,7 @@ machine check_imports_and_calls(
                     && import_view.ordinal > last_ordinal);
                 let name_span_ok: bool8 = import_view.name_start <= pool.length && import_view.name_len <= pool.length - import_view.name_start
                     && import_view.name_start <= U64_MAX - import_view.name_len;
-                transition import_view.symbol_id != expected_id {
+                match import_view.symbol_id != expected_id {
                     true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ID,
                     false ->
                         match !ordered_ok {
@@ -447,7 +463,8 @@ machine check_imports_and_calls(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_imports(
@@ -460,8 +477,9 @@ machine check_imports_and_calls(
         last_ordinal: u32
     ) -> u8
         requires import_index <= imports.length
-        terminates by imports.length - import_index {
-        transition import_index < imports.length {
+        terminates by imports.length - import_index
+    {
+        let outcome: u8 = match import_index < imports.length {
             false -> ERR_OK,
             true -> {
                 let import_view: RelocationFreeImportView = imports[import_index];
@@ -471,7 +489,8 @@ machine check_imports_and_calls(
                     false -> scan_imports(base_len, imports, pool, import_index + 1u64, true, import_view.boundary_id, import_view.ordinal)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_fixed(
@@ -480,8 +499,9 @@ machine check_imports_and_calls(
         fixed_index: u64
     ) -> u8
         requires fixed_index <= fixed.length
-        terminates by fixed.length - fixed_index {
-        transition fixed_index < fixed.length {
+        terminates by fixed.length - fixed_index
+    {
+        let outcome: u8 = match fixed_index < fixed.length {
             true -> {
                 let expected_kind: u8 = match header.arch {
                     1u8 -> RES_KIND_X86_REL32,
@@ -497,7 +517,8 @@ machine check_imports_and_calls(
                 }
             },
             false -> ERR_OK
-        }
+        };
+        outcome
     }
 
     machine clear_used(
@@ -507,14 +528,15 @@ machine check_imports_and_calls(
     )
         requires byte_length <= buffer.length
         requires item_index <= byte_length
-        terminates by byte_length - item_index {
-        transition item_index < byte_length {
+        terminates by byte_length - item_index
+    {
+        match item_index < byte_length {
             true -> {
                 buffer[item_index] = false;
                 clear_used(buffer, byte_length, item_index + 1u64)
             },
             false -> done()
-        }
+        };
     }
 
     machine validate_foreign_call_field(
@@ -522,7 +544,7 @@ machine check_imports_and_calls(
         call_view: RelocationFreeForeignCallView
     ) -> u8 {
         let expected_width: u8 = foreign_field_byte_width(call_view.kind);
-        transition expected_width == 0u8 || call_view.field_byte_width != expected_width {
+        let outcome: u8 = match expected_width == 0u8 || call_view.field_byte_width != expected_width {
             true -> ERR_FOREIGN_FIELD_BYTE_WIDTH_MISMATCH,
             false -> {
                 let field_width: u64 = call_view.field_byte_width as u64;
@@ -531,7 +553,8 @@ machine check_imports_and_calls(
                     false -> ERR_FOREIGN_FIELD_OUTSIDE_TEXT_SECTION
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark_import_used(
@@ -539,8 +562,9 @@ machine check_imports_and_calls(
         import_index: u64,
         used_count: u64
     ) -> u64
-        requires import_index < used.length {
-        transition used[import_index] {
+        requires import_index < used.length
+    {
+        let outcome: u64 = match used[import_index] {
             true -> used_count,
             false -> {
                 used[import_index] = true;
@@ -549,7 +573,8 @@ machine check_imports_and_calls(
                     false -> used_count
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_calls(
@@ -563,8 +588,9 @@ machine check_imports_and_calls(
     ) -> u8
         requires imports.length <= used.length
         requires call_index <= calls.length
-        terminates by calls.length - call_index {
-        transition call_index < calls.length {
+        terminates by calls.length - call_index
+    {
+        let outcome: u8 = match call_index < calls.length {
             false ->
                 match used_count != imports.length {
                     true -> ERR_UNUSED_FOREIGN_IMPORT,
@@ -573,15 +599,15 @@ machine check_imports_and_calls(
             true -> {
                 let call_view: RelocationFreeForeignCallView = calls[call_index];
                 // O(1) direct index lookup into dense sequential import IDs `[base_len + 1 .. base_len + imports.length]`.
-                transition base_len < U64_MAX && call_view.symbol_id >= base_len + 1u64 {
+                match base_len < U64_MAX && call_view.symbol_id >= base_len + 1u64 {
                     false -> ERR_UNKNOWN_FOREIGN_IMPORT_SYMBOL,
                     true -> {
                         let import_index: u64 = call_view.symbol_id - (base_len + 1u64);
-                        transition import_index < imports.length && import_index < used.length {
+                        match import_index < imports.length && import_index < used.length {
                             false -> ERR_UNKNOWN_FOREIGN_IMPORT_SYMBOL,
                             true -> {
                                 let import_view: RelocationFreeImportView = imports[import_index];
-                                transition import_view.boundary_id != call_view.boundary_id || import_view.ordinal != call_view.ordinal {
+                                match import_view.boundary_id != call_view.boundary_id || import_view.ordinal != call_view.ordinal {
                                     true -> ERR_FOREIGN_IMPORT_COORDINATE_MISMATCH,
                                     false -> {
                                         let next_used: u64 = mark_import_used(used, import_index, used_count);
@@ -597,7 +623,8 @@ machine check_imports_and_calls(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine done() {
@@ -610,7 +637,7 @@ machine validate_header_and_text_section(
     symbol_count: u64
 ) -> u8 {
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(header.arch, header.object_format);
-    transition header.arch > 3u8 || header.object_format > 4u8 || header.pointer_size != 8u64 || header.pointer_alignment != 8u64 {
+    let outcome: u8 = match header.arch > 3u8 || header.object_format > 4u8 || header.pointer_size != 8u64 || header.pointer_alignment != 8u64 {
         true -> ERR_NON_CANONICAL_TARGET,
         false ->
             match !|tm|::text_section_name_matches_policy(header.arch, header.object_format, text_section_name) {
@@ -629,7 +656,8 @@ machine validate_header_and_text_section(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_relocation_free_object`.
@@ -644,22 +672,24 @@ public machine validate_relocation_free_object(
     name_pool: @[u8],
     used_scratch: @mutable [bool8]
 ) -> u8
-    requires imports.length <= used_scratch.length {
+    requires imports.length <= used_scratch.length
+{
     let header_err: u8 = validate_header_and_text_section(hdr, text_section_name, symbols.length);
-    transition header_err != ERR_OK {
+    let outcome: u8 = match header_err != ERR_OK {
         true -> header_err,
         false -> {
             let req_err: u8 = check_requirements_and_images(hdr, imports.length, foreign_calls.length, fixed_activations.length, image_addrs);
-            transition req_err != ERR_OK {
+            match req_err != ERR_OK {
                 true -> req_err,
                 false -> {
                     let sym_err: u8 = check_symbols(hdr, symbols, name_pool);
-                    transition sym_err != ERR_OK {
+                    match sym_err != ERR_OK {
                         true -> sym_err,
                         false -> check_imports_and_calls(hdr, symbols.length, imports, foreign_calls, fixed_activations, name_pool, used_scratch)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

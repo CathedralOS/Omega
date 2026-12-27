@@ -63,15 +63,17 @@ machine candidates_span_multiple_traits_loop(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 || index >= candidates.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || index >= candidates.length {
         true -> false,
         false ->
             match candidates[index].declaring_trait_id != first_trait {
                 true -> true,
                 false -> candidates_span_multiple_traits_loop(candidates, first_trait, index + 1u64, remaining - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Scan realizations matching a single candidate's result dispatch shape.
@@ -84,8 +86,9 @@ machine match_realizations_for_candidate_loop(
     selected_machine: u32,
     remaining: u64
 ) -> OverloadMatchSummary
-    terminates by remaining {
-    match remaining == 0u64 || index >= realizations.length {
+    terminates by remaining
+{
+    let selected_outcome: OverloadMatchSummary = match remaining == 0u64 || index >= realizations.length {
         true ->
             OverloadMatchSummary {
                 outcome: MATCH_OUTCOME_UNIQUE,
@@ -123,7 +126,8 @@ machine match_realizations_for_candidate_loop(
                     )
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine match_candidates_by_shape_loop(
@@ -135,8 +139,9 @@ machine match_candidates_by_shape_loop(
     selected_machine: u32,
     remaining: u64
 ) -> OverloadMatchSummary
-    terminates by remaining {
-    match remaining == 0u64 || cand_index >= candidates.length {
+    terminates by remaining
+{
+    let selected_outcome: OverloadMatchSummary = match remaining == 0u64 || cand_index >= candidates.length {
         true ->
             OverloadMatchSummary {
                 outcome: MATCH_OUTCOME_UNIQUE,
@@ -164,7 +169,8 @@ machine match_candidates_by_shape_loop(
                 remaining - 1u64
             )
         }
-    }
+    };
+    selected_outcome
 }
 
 // Match authored conformance candidates against realizations, using direct
@@ -175,7 +181,7 @@ public machine select_conformance_row_match(
     realizations: @[RealizationCandidate],
     declaring_trait_is_unqualified: bool8
 ) -> OverloadMatchSummary {
-    match candidates.length == 0u64 {
+    let selected_outcome: OverloadMatchSummary = match candidates.length == 0u64 {
         true -> OverloadMatchSummary {
                 outcome: MATCH_OUTCOME_NO_CANDIDATE,
                 matched_count: 0u32,
@@ -222,7 +228,8 @@ public machine select_conformance_row_match(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Check whether a normalized row table already fills (declaring_trait, requirement).
@@ -233,8 +240,9 @@ machine row_table_contains_loop(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 || index >= rows.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || index >= rows.length {
         true -> false,
         false -> {
             let row: NormalizedRowKey = rows[index];
@@ -243,7 +251,8 @@ machine row_table_contains_loop(
                 false -> row_table_contains_loop(rows, declaring_trait_id, requirement_id, index + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decide whether inserting an authored row succeeds, skips a shadowed trait
@@ -255,14 +264,15 @@ public machine classify_row_insertion(
     row_source: u8
 ) -> u8 {
     let already_filled: bool8 = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
-    match already_filled {
+    let outcome: u8 = match already_filled {
         false -> ROW_INSERT_OK,
         true ->
             match row_source == ROW_SOURCE_TRAIT_DEFAULT {
                 true -> ROW_INSERT_SKIP_DEFAULT,
                 false -> ROW_INSERT_DUPLICATE_ERROR
             }
-    }
+    };
+    outcome
 }
 
 // Decide whether a requirement from the closure is already filled, should
@@ -274,14 +284,15 @@ public machine classify_missing_requirement(
     requirement_is_default: bool8
 ) -> u8 {
     let already_filled: bool8 = row_table_contains_loop(existing_rows, declaring_trait_id, requirement_id, 0u64, existing_rows.length);
-    match already_filled {
+    let outcome: u8 = match already_filled {
         true -> MISSING_REQ_PRESENT,
         false ->
             match requirement_is_default {
                 true -> MISSING_REQ_SYNTHESIZE_DEFAULT,
                 false -> MISSING_REQ_INCOMPLETE_ERROR
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path eligibility gate for `bind_named_implementation_values`.
@@ -309,15 +320,17 @@ machine closure_contains_trait_step(
     index: u64
 ) -> bool8
     requires index <= closure_traits.length
-    terminates by closure_traits.length - index {
-    match index >= closure_traits.length {
+    terminates by closure_traits.length - index
+{
+    let outcome: bool8 = match index >= closure_traits.length {
         true -> false,
         false ->
             match closure_traits[index] == trait_id {
                 true -> true,
                 false -> closure_contains_trait_step(closure_traits, trait_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine any_qualifier_in_closure_step(
@@ -328,15 +341,17 @@ machine any_qualifier_in_closure_step(
 ) -> bool8
     requires byte_length <= qualifiers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match closure_contains_trait_step(closure_traits, qualifiers[index], 0u64) {
                 true -> true,
                 false -> any_qualifier_in_closure_step(qualifiers, byte_length, closure_traits, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine compact_inherited_qualifiers_step(
@@ -350,8 +365,9 @@ machine compact_inherited_qualifiers_step(
     requires read_idx <= byte_length
     requires write_idx <= read_idx
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length {
         true -> write_idx,
         false -> {
             let candidate: u32 = qualifiers[read_idx];
@@ -363,7 +379,8 @@ machine compact_inherited_qualifiers_step(
                 false -> compact_inherited_qualifiers_step(qualifiers, byte_length, closure_traits, read_idx + 1u64, write_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-buffer in-place qualifier filter mirroring `normalize_one`:
@@ -377,15 +394,17 @@ public machine filter_inherited_qualifiers_in_place(
     closure_traits: @[u32]
 ) -> u64
     requires byte_length <= qualifiers.length
-    ensures result <= byte_length {
-    match byte_length == 0u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> 0u64,
         false ->
             match any_qualifier_in_closure_step(qualifiers, byte_length, closure_traits, 0u64) {
                 false -> byte_length,
                 true -> compact_inherited_qualifiers_step(qualifiers, byte_length, closure_traits, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine overload_param_meta_step(
@@ -401,15 +420,17 @@ machine overload_param_meta_step(
     requires byte_length <= supplied_is_const.length
     requires byte_length <= supplied_relevance.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match expected_is_const[index] == supplied_is_const[index] && expected_relevance[index] == supplied_relevance[index] {
                 false -> false,
                 true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Precheck gating zero-clone `same_type_refs_in_binders` overload disambiguation:
@@ -421,7 +442,7 @@ public machine signature_overload_precheck_matches(
     supplied_relevance: @[u8]
 ) -> bool8 {
     let byte_length: u64 = expected_is_const.length;
-    match byte_length == expected_relevance.length && byte_length == supplied_is_const.length && byte_length == supplied_relevance.length {
+    transition byte_length == expected_relevance.length && byte_length == supplied_is_const.length && byte_length == supplied_relevance.length {
         false -> false,
         true -> overload_param_meta_step(expected_is_const, expected_relevance, supplied_is_const, supplied_relevance, byte_length, 0u64)
     }

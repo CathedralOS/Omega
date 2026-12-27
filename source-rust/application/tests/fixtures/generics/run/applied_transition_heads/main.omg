@@ -6,7 +6,7 @@ machine set(f: @Flag<u32>) -> bool8 {
     machine clear() -> bool8 { false }
 }
 machine matched(f: @Flag<u32>) -> bool8 {
-    match f {
+    transition f {
         Bits::<u32>::Set { value } -> value,
         Bits::<u32>::Clear -> false,
     }
@@ -14,7 +14,7 @@ machine matched(f: @Flag<u32>) -> bool8 {
 machine main() crashes? Trap {
     let f: Flag<u32> = Flag::<u32>::Set { value: true };
     let clear: Flag<u32> = Bits::<u32>::Clear;
-    transition set(@f) && !set(@clear) && matched(@f) && !matched(@clear) { true -> done(), false -> wrong() }
+    match set(@f) && !set(@clear) && matched(@f) && !matched(@clear) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

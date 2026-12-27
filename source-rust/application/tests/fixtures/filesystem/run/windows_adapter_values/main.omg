@@ -27,7 +27,7 @@ machine scalar_values() crashes? Trap {
     let maximum: u64 = |handles|::windows_filesystem_transfer_size(4294967295u64);
     let over: u64 = |handles|::windows_filesystem_transfer_size(4294967296u64);
     let all: u64 = |handles|::windows_filesystem_transfer_size(18446744073709551615u64);
-    transition zero == 0u64 && small == 31u64 && maximum == 4294967295u64
+    match zero == 0u64 && small == 31u64 && maximum == 4294967295u64
         && over == 4294967295u64 && all == 4294967295u64
         && unsupported(-11644473601i64) && unsupported(-11644473600i64)
         && unsupported(1833029933771i64)
@@ -36,7 +36,7 @@ machine scalar_values() crashes? Trap {
         && ticks(1833029933770i64, 18446744073700000000u64) {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
@@ -113,12 +113,12 @@ machine directory_values() crashes? Trap {
         }
     }
     machine checked(entry: |filesystem|::DirEntry) crashes? Trap {
-        transition entry.name_len == 511 && !entry.is_dir && !entry.is_file
+        match entry.name_len == 511 && !entry.is_dir && !entry.is_file
             && entry.name[3] == 128 && entry.name[510] == 128
             && invalid_length(0) && invalid_length(766) {
             true -> done(),
             false -> bad()
-        }
+        };
     }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
@@ -138,8 +138,8 @@ machine directory_pages() crashes? Trap {
     page[60] = 3;
     let odd: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 0);
     let truncated: |directory|::WindowsDirectoryRow = |directory|::windows_directory_row(@page, 960);
-    transition row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0) && tail_word == 0u32
-        && invalid(overlaps) && invalid(odd) && invalid(truncated) { true -> done(), false -> bad() }
+    match row(first, 72, 68, 1, 16) && row(last, 0, 140, 2, 0) && tail_word == 0u32
+        && invalid(overlaps) && invalid(odd) && invalid(truncated) { true -> done(), false -> bad() };
     machine row(value: |directory|::WindowsDirectoryRow, expected_next: u64, expected_name: u64, expected_units: u64, expected_attributes: u32) -> bool8 {
         transition value {
             |directory|::WindowsDirectoryRow::Entry { next, name, units, attributes } ->

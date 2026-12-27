@@ -17,9 +17,7 @@ machine verify(
 ) -> bool8 {
     let explicit: |choices|::Choice<u64> = value;
     let alias_again: |choices|::Chosen<u64> = explicit;
-    transition {
-        _ -> (inspect(alias_again) == 42u64 && inspect(empty) == 17u64)
-    }
+    (inspect(alias_again) == 42u64 && inspect(empty) == 17u64)
 }
 
 machine main()
@@ -28,10 +26,10 @@ machine main()
     let carried: u64 = match scalar {
         |choices|::Scalar { value } -> value
     };
-    transition verify(|choices|::Chosen::Some { value: carried }, |choices|::Chosen::Empty) {
+    match verify(|choices|::Chosen::Some { value: carried }, |choices|::Chosen::Empty) {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

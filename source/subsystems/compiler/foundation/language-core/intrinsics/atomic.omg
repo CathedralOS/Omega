@@ -5,13 +5,15 @@ use {omega}/language/core/collections/slice.omg as slice_ops;
 
 public machine atomic_fence_namespace(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "Atomic"
 }
 
 public machine atomic_fence_name(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "fence"
 }
 
@@ -32,28 +34,32 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 public machine memory_ordering_from_name(
     name: @[u8]
 ) -> MemoryOrderingResult
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: MemoryOrderingResult = match {
         bytes_eq(name, "NoOrdering") -> MemoryOrderingResult { found: true, ordering: MEM_NO_ORDERING },
         bytes_eq(name, "Receive") -> MemoryOrderingResult { found: true, ordering: MEM_RECEIVE },
         bytes_eq(name, "Publish") -> MemoryOrderingResult { found: true, ordering: MEM_PUBLISH },
         bytes_eq(name, "ReceivePublish") -> MemoryOrderingResult { found: true, ordering: MEM_RECEIVE_PUBLISH },
         bytes_eq(name, "GlobalOrder") -> MemoryOrderingResult { found: true, ordering: MEM_GLOBAL_ORDER },
         _ -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
-    }
+    };
+    outcome
 }
 
 public machine memory_ordering_name(
     ordering: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         ordering == MEM_NO_ORDERING -> "NoOrdering",
         ordering == MEM_RECEIVE -> "Receive",
@@ -67,14 +73,16 @@ public machine memory_ordering_name(
 public machine memory_ordering_valid_for_load(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == MEM_NO_ORDERING || ordering == MEM_RECEIVE || ordering == MEM_GLOBAL_ORDER
 }
 
 public machine memory_ordering_valid_for_store(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == MEM_NO_ORDERING || ordering == MEM_PUBLISH || ordering == MEM_GLOBAL_ORDER
 }
 
@@ -82,7 +90,8 @@ public machine memory_ordering_valid_compare_exchange_failure(
     failure: u8,
     success: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         success == MEM_NO_ORDERING -> (failure == MEM_NO_ORDERING),
         success == MEM_RECEIVE -> (failure == MEM_NO_ORDERING || failure == MEM_RECEIVE),
@@ -96,14 +105,16 @@ public machine memory_ordering_valid_compare_exchange_failure(
 public machine memory_ordering_publishes(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == MEM_PUBLISH || ordering == MEM_RECEIVE_PUBLISH || ordering == MEM_GLOBAL_ORDER
 }
 
 public machine memory_ordering_receives(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == MEM_RECEIVE || ordering == MEM_RECEIVE_PUBLISH || ordering == MEM_GLOBAL_ORDER
 }
 
@@ -116,14 +127,16 @@ public const FENCE_RECEIVE_PUBLISH: u8 = 2u8;
 public machine fence_ordering_publishes(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == FENCE_PUBLISH || ordering == FENCE_RECEIVE_PUBLISH
 }
 
 public machine fence_ordering_receives(
     ordering: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     ordering == FENCE_RECEIVE || ordering == FENCE_RECEIVE_PUBLISH
 }
 
@@ -146,7 +159,8 @@ public machine plan_single(
     tag: u8,
     ordering: u8
 ) -> AtomicOrderingPlan
-    reaches none {
+    reaches none
+{
     AtomicOrderingPlan { tag: tag, success: ordering, failure: MEM_NO_ORDERING }
 }
 
@@ -154,7 +168,8 @@ public machine plan_compare_exchange(
     success: u8,
     failure: u8
 ) -> AtomicOrderingPlan
-    reaches none {
+    reaches none
+{
     AtomicOrderingPlan {
         tag: PLAN_COMPARE_EXCHANGE,
         success: success,
@@ -166,7 +181,8 @@ public machine plan_compare_exchange_once(
     success: u8,
     failure: u8
 ) -> AtomicOrderingPlan
-    reaches none {
+    reaches none
+{
     AtomicOrderingPlan {
         tag: PLAN_COMPARE_EXCHANGE_ONCE,
         success: success,
@@ -178,21 +194,24 @@ public machine plan_same(
     left: AtomicOrderingPlan,
     right: AtomicOrderingPlan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.tag == right.tag && left.success == right.success && left.failure == right.failure
 }
 
 public machine plan_success(
     plan: AtomicOrderingPlan
 ) -> u8
-    reaches none {
+    reaches none
+{
     plan.success
 }
 
 public machine plan_failure(
     plan: AtomicOrderingPlan
 ) -> MemoryOrderingResult
-    reaches none {
+    reaches none
+{
     transition plan.tag == PLAN_COMPARE_EXCHANGE || plan.tag == PLAN_COMPARE_EXCHANGE_ONCE {
         true -> MemoryOrderingResult { found: true, ordering: plan.failure },
         false -> MemoryOrderingResult { found: false, ordering: MEM_NO_ORDERING }
@@ -214,7 +233,8 @@ public const OUTCOME_CASE_UNCOMMITTED: u8 = 2u8;
 public machine outcome_case_name(
     byte: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         byte == OUTCOME_CASE_MISMATCHED -> "Mismatched",
         byte == OUTCOME_CASE_EXCHANGED -> "Exchanged",
@@ -231,7 +251,8 @@ public const OUTCOME_PAYLOAD_DISPLACED: u8 = 3u8;
 public machine outcome_payload_field_name(
     payload: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         payload == OUTCOME_PAYLOAD_OBSERVED -> "observed",
         payload == OUTCOME_PAYLOAD_PROPOSED -> "proposed",
@@ -243,7 +264,8 @@ public machine outcome_payload_field_name(
 public machine outcome_payload_type_parameter_name(
     payload: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let _p: u8 = payload;
     "T"
 }
@@ -258,7 +280,8 @@ public machine outcome_case_schema_same(
     left: AtomicCompareExchangeOutcomeCaseSchema,
     right: AtomicCompareExchangeOutcomeCaseSchema
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.case_kind == right.case_kind && left.tag == right.tag && left.payload == right.payload
 }
 
@@ -276,21 +299,24 @@ public data OutcomeIdentityResult [copy] {
 public machine outcome_identity_from_member(
     name: @[u8]
 ) -> OutcomeIdentityResult
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: OutcomeIdentityResult = match {
         bytes_eq(name, "compare_exchange") -> OutcomeIdentityResult { found: true, identity: OUTCOME_COMPARE_EXCHANGE },
         bytes_eq(name, "try_exchange") -> OutcomeIdentityResult { found: true, identity: OUTCOME_TRY_EXCHANGE },
         bytes_eq(name, "compare_exchange_once") -> OutcomeIdentityResult { found: true, identity: OUTCOME_COMPARE_EXCHANGE_ONCE },
         bytes_eq(name, "try_exchange_once") -> OutcomeIdentityResult { found: true, identity: OUTCOME_TRY_EXCHANGE_ONCE },
         _ -> OutcomeIdentityResult { found: false, identity: OUTCOME_COMPARE_EXCHANGE }
-    }
+    };
+    outcome
 }
 
 public machine outcome_identity_from_axes(
     attempt: u8,
     observation: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         attempt == ATTEMPT_DECISIVE && observation == OBSERVATION_OBSERVING -> OUTCOME_COMPARE_EXCHANGE,
         attempt == ATTEMPT_SINGLE_ATTEMPT && observation == OBSERVATION_OBSERVING -> OUTCOME_COMPARE_EXCHANGE_ONCE,
@@ -302,7 +328,8 @@ public machine outcome_identity_from_axes(
 public machine outcome_identity_name(
     id: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         id == OUTCOME_COMPARE_EXCHANGE -> "AtomicCompareExchangeOutcome",
         id == OUTCOME_COMPARE_EXCHANGE_ONCE -> "AtomicCompareExchangeOnceOutcome",
@@ -315,7 +342,8 @@ public machine outcome_identity_name(
 public machine outcome_identity_attempt(
     id: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_TRY_EXCHANGE {
         true -> ATTEMPT_DECISIVE,
         false -> ATTEMPT_SINGLE_ATTEMPT
@@ -325,7 +353,8 @@ public machine outcome_identity_attempt(
 public machine outcome_identity_observation(
     id: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition id == OUTCOME_COMPARE_EXCHANGE || id == OUTCOME_COMPARE_EXCHANGE_ONCE {
         true -> OBSERVATION_OBSERVING,
         false -> OBSERVATION_NON_OBSERVING
@@ -335,11 +364,13 @@ public machine outcome_identity_observation(
 public machine outcome_identity_case_count(
     id: u8
 ) -> u64
-    reaches none {
-    transition outcome_identity_attempt(id) == ATTEMPT_DECISIVE {
+    reaches none
+{
+    let outcome: u64 = match outcome_identity_attempt(id) == ATTEMPT_DECISIVE {
         true -> 2u64,
         false -> 3u64
-    }
+    };
+    outcome
 }
 
 public machine outcome_identity_case_at(
@@ -347,7 +378,8 @@ public machine outcome_identity_case_at(
     index: u64
 ) -> AtomicCompareExchangeOutcomeCaseSchema
     requires index < 3u64
-    reaches none {
+    reaches none
+{
     let observing: bool8 = outcome_identity_observation(id) == OBSERVATION_OBSERVING;
     transition {
         index == 0u64 && observing -> AtomicCompareExchangeOutcomeCaseSchema {
@@ -404,8 +436,9 @@ public data AtomicCellMember [copy] {
 public machine cell_member_from_name(
     name: @[u8]
 ) -> AtomicCellMember
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: AtomicCellMember = match {
         bytes_eq(name, "load") -> AtomicCellMember { found: true, tag: CELL_MEMBER_LOAD, exchange_outcome: 0u8 },
         bytes_eq(name, "store") -> AtomicCellMember { found: true, tag: CELL_MEMBER_STORE, exchange_outcome: 0u8 },
         bytes_eq(name, "fetch_add") -> AtomicCellMember {
@@ -442,7 +475,8 @@ public machine cell_member_from_name(
                 exchange_outcome: ex.identity
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Observing Compare-Exchange Operation & Result Shape --------------------
@@ -456,7 +490,8 @@ public const OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED: u8 = 1u8;
 public machine observing_op_result_shape(
     operation: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition operation == OBSERVING_OP_DECISIVE {
         true -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED,
         false -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED
@@ -466,7 +501,8 @@ public machine observing_op_result_shape(
 public machine observing_op_outcome_identity(
     operation: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition operation == OBSERVING_OP_DECISIVE {
         true -> OUTCOME_COMPARE_EXCHANGE,
         false -> OUTCOME_COMPARE_EXCHANGE_ONCE
@@ -476,7 +512,8 @@ public machine observing_op_outcome_identity(
 public machine observing_shape_outcome_identity(
     shape: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition shape == OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED {
         true -> OUTCOME_COMPARE_EXCHANGE,
         false -> OUTCOME_COMPARE_EXCHANGE_ONCE
@@ -495,14 +532,16 @@ public data AtomicExpressionResultCustody [copy] {
 
 public machine custody_scalar(
 ) -> AtomicExpressionResultCustody
-    reaches none {
+    reaches none
+{
     AtomicExpressionResultCustody { tag: CUSTODY_SCALAR, outcome_identity: 0u8 }
 }
 
 public machine custody_exchange(
     identity: u8
 ) -> AtomicExpressionResultCustody
-    reaches none {
+    reaches none
+{
     AtomicExpressionResultCustody { tag: CUSTODY_EXCHANGE, outcome_identity: identity }
 }
 
@@ -510,21 +549,24 @@ public machine custody_is_valid_for(
     custody: AtomicExpressionResultCustody,
     ordering: AtomicOrderingPlan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let is_cx: bool8 = ordering.tag == PLAN_COMPARE_EXCHANGE;
     let is_cx_once: bool8 = ordering.tag == PLAN_COMPARE_EXCHANGE_ONCE;
-    transition {
+    let outcome: bool8 = match {
         custody.tag == CUSTODY_SCALAR -> (!is_cx && !is_cx_once),
         is_cx -> (outcome_identity_attempt(custody.outcome_identity) == ATTEMPT_DECISIVE),
         is_cx_once -> (outcome_identity_attempt(custody.outcome_identity) == ATTEMPT_SINGLE_ATTEMPT),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine custody_has_structural_result(
     custody: AtomicExpressionResultCustody
 ) -> bool8
-    reaches none {
+    reaches none
+{
     custody.tag == CUSTODY_EXCHANGE
 }
 
@@ -537,7 +579,8 @@ public data AtomicCompareExchangeOnceResultCustody [copy] {
 public machine cx_once_custody_for_observation(
     observation: u8
 ) -> AtomicCompareExchangeOnceResultCustody
-    reaches none {
+    reaches none
+{
     AtomicCompareExchangeOnceResultCustody {
         attempt: ATTEMPT_SINGLE_ATTEMPT,
         observation: observation,
@@ -548,7 +591,8 @@ public machine cx_once_custody_for_observation(
 public machine cx_once_custody_is_canonical(
     count: AtomicCompareExchangeOnceResultCustody
 ) -> bool8
-    reaches none {
+    reaches none
+{
     count.attempt == ATTEMPT_SINGLE_ATTEMPT && ((count.observation == OBSERVATION_OBSERVING && count.outcome_identity == OUTCOME_COMPARE_EXCHANGE_ONCE)
         || (count.observation == OBSERVATION_NON_OBSERVING && count.outcome_identity == OUTCOME_TRY_EXCHANGE_ONCE))
 }
@@ -561,7 +605,8 @@ public const ATOMIC_ORDERING_SCOPE_DEVICE_DMA: u8 = 2u8;
 
 public machine atomic_interruption_fence_name(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "interruption_fence"
 }
 
@@ -569,13 +614,15 @@ public machine is_atomic_interruption_fence(
     namespace_name: @[u8],
     operation_name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     bytes_eq(namespace_name, atomic_fence_namespace()) && bytes_eq(operation_name, atomic_interruption_fence_name())
 }
 
 public machine atomic_interruption_fence_scope_valid(
     scope: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scope == ATOMIC_ORDERING_SCOPE_INTERRUPTION_SAME_CONTEXT
 }

@@ -25,8 +25,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -44,7 +45,8 @@ machine push_u8(
     value: u8
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(builder.length < buffer.length);
     buffer[builder.length] = value;
     builder.length = builder.length + 1u64;
@@ -56,7 +58,8 @@ machine push_u16_le(
     value: u16
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u8(builder, buffer, (value & 255u16) as u8);
     push_u8(builder, buffer, ((value >> 8u16) & 255u16) as u8);
 }
@@ -67,7 +70,8 @@ machine push_u32_le(
     value: u32
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u8(builder, buffer, (value & 255u32) as u8);
     push_u8(builder, buffer, ((value >> 8u32) & 255u32) as u8);
     push_u8(builder, buffer, ((value >> 16u32) & 255u32) as u8);
@@ -80,7 +84,8 @@ machine push_u64_le(
     value: u64
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, (value & 4294967295u64) as u32);
     push_u32_le(builder, buffer, ((value >> 32u64) & 4294967295u64) as u32);
 }
@@ -92,7 +97,8 @@ machine push_whole_arg(
     access: u8
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u64_le(builder, buffer, place_id);
     push_u8(builder, buffer, access);
     push_u32_le(builder, buffer, 0u32);
@@ -103,7 +109,8 @@ machine push_empty_list(
     buffer: @mutable [u8]
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, 0u32);
 }
 
@@ -113,7 +120,8 @@ machine push_single_id_list(
     identifier: u64
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, 1u32);
     push_u64_le(builder, buffer, identifier);
 }
@@ -124,7 +132,8 @@ machine push_bool_scalar_term_table(
     value: bool8
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, 1u32);
     push_u8(builder, buffer, 2u8);
     push_u8(
@@ -143,7 +152,8 @@ machine push_formal_proof_term_table(
     position: u32
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, 1u32);
     push_u8(builder, buffer, 2u8);
     push_u32_le(builder, buffer, position);
@@ -154,7 +164,8 @@ machine push_single_prop_truth(
     buffer: @mutable [u8]
 )
     ensures builder.length <= buffer.length
-    crashes? Trap {
+    crashes? Trap
+{
     push_u32_le(builder, buffer, 1u32);
     push_u8(builder, buffer, 1u8);
 }
@@ -165,7 +176,8 @@ machine slices_equal(
     index: u64
 ) -> bool8
     requires index <= left.length
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition {
         left.length != right.length -> false,
         index == left.length -> true,
@@ -179,7 +191,8 @@ machine check_ext_op_exact(
     input: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 2048];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -194,7 +207,8 @@ machine check_ext_op_rejected(
     op_tag: u8,
     input: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 512];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -206,7 +220,8 @@ machine check_prop_exact(
     input: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 1024];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -220,7 +235,8 @@ machine check_prop_exact(
 machine check_prop_rejected(
     input: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 512];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -232,7 +248,8 @@ machine check_term_exact(
     input: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 2048];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -246,7 +263,8 @@ machine check_term_exact(
 machine check_term_rejected(
     input: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 512];
     mutable cursor: |fmt|::ReportCursor = |fmt|::ReportCursor { pos: 0u64, ok: true };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
@@ -256,7 +274,8 @@ machine check_term_rejected(
 
 public machine test_float_simd_bit_and_cpu_ops()
     satisfies ExtendedModuleReportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 256];
     mutable b: WireBuilder;
 
@@ -383,7 +402,8 @@ public machine test_float_simd_bit_and_cpu_ops()
 
 public machine test_atomics_registers_descriptors_and_calls()
     satisfies ExtendedModuleReportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 512];
     mutable b: WireBuilder;
 
@@ -505,7 +525,8 @@ public machine test_atomics_registers_descriptors_and_calls()
 
 public machine test_terminators_and_propositions()
     satisfies ExtendedModuleReportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 512];
     mutable b: WireBuilder;
 

@@ -65,13 +65,13 @@ machine u8_tight(n: u8) -> u8
 }
 
 machine nested_dispatch(x: u8, t: Tag) -> u8 reaches none {
-    transition x > 0u8 {
+    let outcome: u8 = match x > 0u8 {
         true -> {
             let y: u8 = x - 1u8;
-            transition y {
+            match y {
                 0u8 -> 10u8,
                 1u8 -> {
-                    transition t {
+                    match t {
                         Tag::A -> 20u8,
                         Tag::B -> 30u8
                     }
@@ -80,7 +80,8 @@ machine nested_dispatch(x: u8, t: Tag) -> u8 reaches none {
             }
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 reaches none {

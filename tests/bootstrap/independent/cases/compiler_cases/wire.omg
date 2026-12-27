@@ -46,23 +46,23 @@ public machine encoder_open(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: EncoderOpenOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> EncoderOpenOutcome::Failed,
         |buf|::BufferOpenOutcome::Ok { buffer as packages_buf } -> {
-            transition |buf|::buffer_open(4096u64) {
+            match |buf|::buffer_open(4096u64) {
                 |buf|::BufferOpenOutcome::Failed -> {
                     |buf|::buffer_close(move packages_buf);
                     EncoderOpenOutcome::Failed
                 },
                 |buf|::BufferOpenOutcome::Ok { buffer as edges_buf } -> {
-                    transition |buf|::buffer_open(8192u64) {
+                    match |buf|::buffer_open(8192u64) {
                         |buf|::BufferOpenOutcome::Failed -> {
                             |buf|::buffer_close(move edges_buf);
                             |buf|::buffer_close(move packages_buf);
                             EncoderOpenOutcome::Failed
                         },
                         |buf|::BufferOpenOutcome::Ok { buffer as units_buf } -> {
-                            transition |buf|::buffer_open(32768u64) {
+                            match |buf|::buffer_open(32768u64) {
                                 |buf|::BufferOpenOutcome::Failed -> {
                                     |buf|::buffer_close(move units_buf);
                                     |buf|::buffer_close(move edges_buf);
@@ -70,7 +70,7 @@ public machine encoder_open(
                                     EncoderOpenOutcome::Failed
                                 },
                                 |buf|::BufferOpenOutcome::Ok { buffer as staged } -> {
-                                    transition |buf|::buffer_open(32768u64) {
+                                    match |buf|::buffer_open(32768u64) {
                                         |buf|::BufferOpenOutcome::Failed -> {
                                             |buf|::buffer_close(move staged);
                                             |buf|::buffer_close(move units_buf);
@@ -79,7 +79,7 @@ public machine encoder_open(
                                             EncoderOpenOutcome::Failed
                                         },
                                         |buf|::BufferOpenOutcome::Ok { buffer as arena } -> {
-                                            transition |buf|::buffer_open(32768u64) {
+                                            match |buf|::buffer_open(32768u64) {
                                                 |buf|::BufferOpenOutcome::Failed -> {
                                                     |buf|::buffer_close(move arena);
                                                     |buf|::buffer_close(move staged);
@@ -112,7 +112,8 @@ public machine encoder_open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoder_close(
@@ -162,10 +163,11 @@ machine push_u32_word(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_push_u32_le(move buffer, word) {
+    let outcome: RetainOutcome = match |buf|::buffer_push_u32_le(move buffer, word) {
         |buf|::BufferGrowOutcome::Ok { buffer as next } -> RetainOutcome { ok: true, arena: move next },
         |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RetainOutcome { ok: false, arena: move kept }
-    }
+    };
+    outcome
 }
 
 machine push_u64_word(
@@ -175,10 +177,11 @@ machine push_u64_word(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_push_u64_le(move buffer, word) {
+    let outcome: RetainOutcome = match |buf|::buffer_push_u64_le(move buffer, word) {
         |buf|::BufferGrowOutcome::Ok { buffer as next } -> RetainOutcome { ok: true, arena: move next },
         |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RetainOutcome { ok: false, arena: move kept }
-    }
+    };
+    outcome
 }
 
 public machine encoder_add_package(
@@ -201,7 +204,7 @@ public machine encoder_add_package(
         unit_count
     } = move encoder;
     let name_start: u64 = staged.length;
-    transition |buf|::buffer_push_slice(move staged, name) {
+    let outcome: AddRowOutcome = match |buf|::buffer_push_slice(move staged, name) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_staged } ->
             AddRowOutcome::Failed {
                 encoder: PacketEncoder {
@@ -235,12 +238,13 @@ public machine encoder_add_package(
                 edge_count: edge_count,
                 unit_count: unit_count
             };
-            transition inc_ok {
+            match inc_ok {
                 true -> AddRowOutcome::Ok { encoder: move assembled, index: package_count },
                 false -> AddRowOutcome::Failed { encoder: move assembled }
             }
         }
-    }
+    };
+    outcome
 
     machine append_pkg_row(
         packages_buf: |buf|::ByteBuffer,
@@ -253,22 +257,22 @@ public machine encoder_add_package(
         crashes? Abort {
         let r0: RetainOutcome = push_u64_word(move packages_buf, name_start);
         let { ok as o0, arena as b0 } = move r0;
-        transition o0 {
+        let outcome: RetainOutcome = match o0 {
             false -> RetainOutcome { ok: false, arena: move b0 },
             true -> {
                 let r1: RetainOutcome = push_u64_word(move b0, name_len);
                 let { ok as o1, arena as b1 } = move r1;
-                transition o1 {
+                match o1 {
                     false -> RetainOutcome { ok: false, arena: move b1 },
                     true -> {
                         let r2: RetainOutcome = push_u32_word(move b1, role);
                         let { ok as o2, arena as b2 } = move r2;
-                        transition o2 {
+                        match o2 {
                             false -> RetainOutcome { ok: false, arena: move b2 },
                             true -> {
                                 let r3: RetainOutcome = push_u32_word(move b2, 0u32);
                                 let { ok as o3, arena as b3 } = move r3;
-                                transition o3 {
+                                match o3 {
                                     false -> RetainOutcome { ok: false, arena: move b3 },
                                     true -> push_u64_word(move b3, 0u64)
                                 }
@@ -277,7 +281,8 @@ public machine encoder_add_package(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -302,7 +307,7 @@ public machine encoder_add_edge(
         unit_count
     } = move encoder;
     let alias_start: u64 = staged.length;
-    transition |buf|::buffer_push_slice(move staged, alias) {
+    let outcome: EncodeOutcome = match |buf|::buffer_push_slice(move staged, alias) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_staged } ->
             EncodeOutcome::Failed {
                 encoder: PacketEncoder {
@@ -336,12 +341,13 @@ public machine encoder_add_edge(
                 edge_count: next_count,
                 unit_count: unit_count
             };
-            transition inc_ok {
+            match inc_ok {
                 true -> EncodeOutcome::Ok { encoder: move assembled },
                 false -> EncodeOutcome::Failed { encoder: move assembled }
             }
         }
-    }
+    };
+    outcome
 
     machine append_edge_row(
         edges_buf: |buf|::ByteBuffer,
@@ -355,22 +361,22 @@ public machine encoder_add_edge(
         crashes? Abort {
         let r0: RetainOutcome = push_u32_word(move edges_buf, requester);
         let { ok as o0, arena as b0 } = move r0;
-        transition o0 {
+        let outcome: RetainOutcome = match o0 {
             false -> RetainOutcome { ok: false, arena: move b0 },
             true -> {
                 let r1: RetainOutcome = push_u32_word(move b0, target);
                 let { ok as o1, arena as b1 } = move r1;
-                transition o1 {
+                match o1 {
                     false -> RetainOutcome { ok: false, arena: move b1 },
                     true -> {
                         let r2: RetainOutcome = push_u64_word(move b1, alias_start);
                         let { ok as o2, arena as b2 } = move r2;
-                        transition o2 {
+                        match o2 {
                             false -> RetainOutcome { ok: false, arena: move b2 },
                             true -> {
                                 let r3: RetainOutcome = push_u64_word(move b2, alias_len);
                                 let { ok as o3, arena as b3 } = move r3;
-                                transition o3 {
+                                match o3 {
                                     false -> RetainOutcome { ok: false, arena: move b3 },
                                     true -> push_u64_word(move b3, 0u64)
                                 }
@@ -379,7 +385,24 @@ public machine encoder_add_edge(
                     }
                 }
             }
-        }
+        };
+        outcome
+    }
+}
+
+public machine encoder_add_buffer_unit(
+    encoder: PacketEncoder,
+    package_index: u32,
+    unit: @|buf|::ByteBuffer,
+    path: @[u8]
+) -> AddRowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let raw: @[u8] = |pages|::as_slice::<u8>(@unit.run);
+    transition unit.length <= raw.length {
+        false -> AddRowOutcome::Failed { encoder: move encoder },
+        true -> encoder_add_unit(move encoder, package_index, @raw[0..unit.length], path)
     }
 }
 
@@ -405,7 +428,7 @@ public machine encoder_add_unit(
     } = move encoder;
     let data_start: u64 = staged.length;
     let staged_res: |buf|::BufferGrowOutcome = |buf|::buffer_push_two(move staged, source_data, path);
-    transition staged_res {
+    let outcome: AddRowOutcome = match staged_res {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_staged } ->
             AddRowOutcome::Failed {
                 encoder: PacketEncoder {
@@ -422,7 +445,7 @@ public machine encoder_add_unit(
             },
         |buf|::BufferGrowOutcome::Ok { buffer as next_staged } -> {
             let span_ok: bool8 = source_data.length <= 18446744073709551615u64 - data_start && unit_count < 1048576u64;
-            transition span_ok {
+            match span_ok {
                 false ->
                     AddRowOutcome::Failed {
                         encoder: PacketEncoder {
@@ -456,14 +479,15 @@ public machine encoder_add_unit(
                         edge_count: edge_count,
                         unit_count: next_count
                     };
-                    transition ok {
+                    match ok {
                         true -> AddRowOutcome::Ok { encoder: move assembled, index: unit_count },
                         false -> AddRowOutcome::Failed { encoder: move assembled }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_unit_row(
         units_buf: |buf|::ByteBuffer,
@@ -478,37 +502,37 @@ public machine encoder_add_unit(
         crashes? Abort {
         let r0: RetainOutcome = push_u32_word(move units_buf, package_index);
         let { ok as o0, arena as b0 } = move r0;
-        transition o0 {
+        let outcome: RetainOutcome = match o0 {
             false -> RetainOutcome { ok: false, arena: move b0 },
             true -> {
                 let r1: RetainOutcome = push_u32_word(move b0, 0u32);
                 let { ok as o1, arena as b1 } = move r1;
-                transition o1 {
+                match o1 {
                     false -> RetainOutcome { ok: false, arena: move b1 },
                     true -> {
                         let r2: RetainOutcome = push_u64_word(move b1, data_start);
                         let { ok as o2, arena as b2 } = move r2;
-                        transition o2 {
+                        match o2 {
                             false -> RetainOutcome { ok: false, arena: move b2 },
                             true -> {
                                 let r3: RetainOutcome = push_u64_word(move b2, data_len);
                                 let { ok as o3, arena as b3 } = move r3;
-                                transition o3 {
+                                match o3 {
                                     false -> RetainOutcome { ok: false, arena: move b3 },
                                     true -> {
                                         let r4: RetainOutcome = push_u64_word(move b3, path_start);
                                         let { ok as o4, arena as b4 } = move r4;
-                                        transition o4 {
+                                        match o4 {
                                             false -> RetainOutcome { ok: false, arena: move b4 },
                                             true -> {
                                                 let r5: RetainOutcome = push_u64_word(move b4, path_len);
                                                 let { ok as o5, arena as b5 } = move r5;
-                                                transition o5 {
+                                                match o5 {
                                                     false -> RetainOutcome { ok: false, arena: move b5 },
                                                     true -> {
                                                         let r6: RetainOutcome = push_u64_word(move b5, 0u64);
                                                         let { ok as o6, arena as b6 } = move r6;
-                                                        transition o6 {
+                                                        match o6 {
                                                             false -> RetainOutcome { ok: false, arena: move b6 },
                                                             true -> push_u64_word(move b6, 0u64)
                                                         }
@@ -523,7 +547,8 @@ public machine encoder_add_unit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -546,12 +571,12 @@ public machine encoder_unit_data_span(
 ) -> UnitDataSpan
     reaches none {
     let units_raw: @[u8] = |pages|::as_slice::<u8>(@encoder.units_buf.run);
-    transition unit_index < 1048576u64 && unit_index < encoder.unit_count && encoder.units_buf.length <= units_raw.length {
+    let outcome: UnitDataSpan = match unit_index < 1048576u64 && unit_index < encoder.unit_count && encoder.units_buf.length <= units_raw.length {
         false -> UnitDataSpan { ok: false, start: 0u64, len: 0u64 },
         true -> {
             let units_slice: @[u8] = @units_raw[0..encoder.units_buf.length];
             let offset: u64 = unit_index * UNIT_STRIDE;
-            transition units_slice.length >= UNIT_STRIDE && offset <= units_slice.length - UNIT_STRIDE {
+            match units_slice.length >= UNIT_STRIDE && offset <= units_slice.length - UNIT_STRIDE {
                 false -> UnitDataSpan { ok: false, start: 0u64, len: 0u64 },
                 true -> UnitDataSpan {
                         ok: true,
@@ -560,7 +585,8 @@ public machine encoder_unit_data_span(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoder_encode(
@@ -591,7 +617,7 @@ public machine encoder_encode(
     |buf|::buffer_clear(@mutable next_packet);
 
     let counts_ok: bool8 = package_count <= 1048576u64 && edge_count <= 1048576u64 && unit_count <= 1048576u64;
-    transition counts_ok {
+    let outcome: EncodeOutcome = match counts_ok {
         false ->
             EncodeOutcome::Failed {
                 encoder: PacketEncoder {
@@ -610,7 +636,7 @@ public machine encoder_encode(
             let pkgs_ok: bool8 = next_pkgs.length == package_count * PKG_STRIDE;
             let edges_ok: bool8 = next_edges.length == edge_count * EDGE_STRIDE;
             let units_ok: bool8 = next_units.length == unit_count * UNIT_STRIDE;
-            transition pkgs_ok && edges_ok && units_ok {
+            match pkgs_ok && edges_ok && units_ok {
                 false ->
                     EncodeOutcome::Failed {
                         encoder: PacketEncoder {
@@ -628,7 +654,7 @@ public machine encoder_encode(
                 true -> {
                     let ret1: RetainOutcome = retain_packages(@mutable next_pkgs, @staged, move next_arena, 0u64, package_count);
                     let { ok as ok1, arena as arena1 } = move ret1;
-                    transition ok1 {
+                    match ok1 {
                         false ->
                             EncodeOutcome::Failed {
                                 encoder: PacketEncoder {
@@ -646,7 +672,7 @@ public machine encoder_encode(
                         true -> {
                             let ret2: RetainOutcome = retain_edges(@mutable next_edges, @staged, move arena1, 0u64, edge_count);
                             let { ok as ok2, arena as arena2 } = move ret2;
-                            transition ok2 {
+                            match ok2 {
                                 false ->
                                     EncodeOutcome::Failed {
                                         encoder: PacketEncoder {
@@ -663,7 +689,7 @@ public machine encoder_encode(
                                     },
                                 true -> {
                                     let entry_start: u64 = arena2.length;
-                                    transition |buf|::buffer_push_slice(move arena2, entry_name) {
+                                    match |buf|::buffer_push_slice(move arena2, entry_name) {
                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_a2 } ->
                                             EncodeOutcome::Failed {
                                                 encoder: PacketEncoder {
@@ -680,7 +706,7 @@ public machine encoder_encode(
                                             },
                                         |buf|::BufferGrowOutcome::Ok { buffer as arena3 } -> {
                                             let entry_end: u64 = arena3.length;
-                                            transition entry_start <= 4294967295u64 && entry_end <= 4294967295u64 {
+                                            match entry_start <= 4294967295u64 && entry_end <= 4294967295u64 {
                                                 false ->
                                                     EncodeOutcome::Failed {
                                                         encoder: PacketEncoder {
@@ -698,7 +724,7 @@ public machine encoder_encode(
                                                 true -> {
                                                     let ret4: RetainOutcome = retain_unit_data(@mutable next_units, @staged, move arena3, 0u64, unit_count);
                                                     let { ok as ok4, arena as arena4 } = move ret4;
-                                                    transition ok4 {
+                                                    match ok4 {
                                                         false ->
                                                             EncodeOutcome::Failed {
                                                                 encoder: PacketEncoder {
@@ -722,7 +748,7 @@ public machine encoder_encode(
                                                                 unit_count
                                                             );
                                                             let { ok as ok5, arena as arena5 } = move ret5;
-                                                            transition ok5 && arena5.length <= 4294967295u64 {
+                                                            match ok5 && arena5.length <= 4294967295u64 {
                                                                 false ->
                                                                     EncodeOutcome::Failed {
                                                                         encoder: PacketEncoder {
@@ -763,7 +789,7 @@ public machine encoder_encode(
                                                                         edge_count: edge_count,
                                                                         unit_count: unit_count
                                                                     };
-                                                                    transition pkt_ok {
+                                                                    match pkt_ok {
                                                                         true -> EncodeOutcome::Ok { encoder: move assembled },
                                                                         false -> EncodeOutcome::Failed { encoder: move assembled }
                                                                     }
@@ -782,7 +808,8 @@ public machine encoder_encode(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine retain_from_staged(
         staged: @|buf|::ByteBuffer,
@@ -794,7 +821,7 @@ public machine encoder_encode(
         crashes? Trap
         crashes? Abort {
         let staged_raw: @[u8] = |pages|::as_slice::<u8>(@staged.run);
-        transition staged.length <= staged_raw.length && staged_start <= staged.length && staged_len <= staged.length - staged_start {
+        let outcome: RetainOutcome = match staged.length <= staged_raw.length && staged_start <= staged.length && staged_len <= staged.length - staged_start {
             false -> RetainOutcome { ok: false, arena: move arena },
             true -> {
                 let staged_end: u64 = staged_start + staged_len;
@@ -806,7 +833,8 @@ public machine encoder_encode(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_packages(
@@ -821,15 +849,15 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move arena },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * PKG_STRIDE;
                         let pkg_raw: @[u8] = |pages|::as_slice::<u8>(@pkgs_buf.run);
-                        transition pkgs_buf.length <= pkg_raw.length && pkgs_buf.length >= PKG_STRIDE && off <= pkgs_buf.length - PKG_STRIDE {
+                        match pkgs_buf.length <= pkg_raw.length && pkgs_buf.length >= PKG_STRIDE && off <= pkgs_buf.length - PKG_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
                                 let pkg_slice: @[u8] = @pkg_raw[0..pkgs_buf.length];
@@ -839,14 +867,14 @@ public machine encoder_encode(
                                 let ret: RetainOutcome = retain_from_staged(staged, move arena, name_start, name_len);
                                 let { ok, arena as next_arena } = move ret;
                                 let arena_end: u64 = next_arena.length;
-                                transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
+                                match ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
                                         let w0: bool8 = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 20u64, arena_start as u32);
                                         let w1: bool8 = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 24u64, arena_end as u32);
-                                        transition w0 && w1 {
+                                        match w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
-                                            true -> retain_packages(pkgs_buf, staged, move next_arena, index + 1u64, count)
+                                            true -> RetainOutcome { ok: true, arena: move next_arena }
                                         }
                                     }
                                 }
@@ -855,6 +883,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> retain_packages(pkgs_buf, staged, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -870,15 +903,15 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move arena },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * EDGE_STRIDE;
                         let edge_raw: @[u8] = |pages|::as_slice::<u8>(@edges_buf.run);
-                        transition edges_buf.length <= edge_raw.length && edges_buf.length >= EDGE_STRIDE && off <= edges_buf.length - EDGE_STRIDE {
+                        match edges_buf.length <= edge_raw.length && edges_buf.length >= EDGE_STRIDE && off <= edges_buf.length - EDGE_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
                                 let edge_slice: @[u8] = @edge_raw[0..edges_buf.length];
@@ -888,14 +921,14 @@ public machine encoder_encode(
                                 let ret: RetainOutcome = retain_from_staged(staged, move arena, alias_start, alias_len);
                                 let { ok, arena as next_arena } = move ret;
                                 let arena_end: u64 = next_arena.length;
-                                transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
+                                match ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
                                         let w0: bool8 = |buf|::buffer_write_u32_le_at(edges_buf, off + 24u64, arena_start as u32);
                                         let w1: bool8 = |buf|::buffer_write_u32_le_at(edges_buf, off + 28u64, arena_end as u32);
-                                        transition w0 && w1 {
+                                        match w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
-                                            true -> retain_edges(edges_buf, staged, move next_arena, index + 1u64, count)
+                                            true -> RetainOutcome { ok: true, arena: move next_arena }
                                         }
                                     }
                                 }
@@ -904,6 +937,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> retain_edges(edges_buf, staged, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -919,15 +957,15 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move arena },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * UNIT_STRIDE;
                         let unit_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
-                        transition units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
+                        match units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
                                 let unit_slice: @[u8] = @unit_raw[0..units_buf.length];
@@ -937,14 +975,14 @@ public machine encoder_encode(
                                 let ret: RetainOutcome = retain_from_staged(staged, move arena, data_start, data_len);
                                 let { ok, arena as next_arena } = move ret;
                                 let arena_end: u64 = next_arena.length;
-                                transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
+                                match ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
                                         let w0: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 40u64, arena_start as u32);
                                         let w1: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 44u64, arena_end as u32);
-                                        transition w0 && w1 {
+                                        match w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
-                                            true -> retain_unit_data(units_buf, staged, move next_arena, index + 1u64, count)
+                                            true -> RetainOutcome { ok: true, arena: move next_arena }
                                         }
                                     }
                                 }
@@ -953,6 +991,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> retain_unit_data(units_buf, staged, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -968,15 +1011,15 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move arena },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move arena },
                     true -> {
                         let off: u64 = index * UNIT_STRIDE;
                         let unit_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
-                        transition units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
+                        match units_buf.length <= unit_raw.length && units_buf.length >= UNIT_STRIDE && off <= units_buf.length - UNIT_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move arena },
                             true -> {
                                 let unit_slice: @[u8] = @unit_raw[0..units_buf.length];
@@ -986,14 +1029,14 @@ public machine encoder_encode(
                                 let ret: RetainOutcome = retain_from_staged(staged, move arena, path_start, path_len);
                                 let { ok, arena as next_arena } = move ret;
                                 let arena_end: u64 = next_arena.length;
-                                transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
+                                match ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
                                         let w0: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 48u64, arena_start as u32);
                                         let w1: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 52u64, arena_end as u32);
-                                        transition w0 && w1 {
+                                        match w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
-                                            true -> retain_unit_paths(units_buf, staged, move next_arena, index + 1u64, count)
+                                            true -> RetainOutcome { ok: true, arena: move next_arena }
                                         }
                                     }
                                 }
@@ -1002,6 +1045,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> retain_unit_paths(units_buf, staged, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -1024,7 +1072,7 @@ public machine encoder_encode(
         crashes? Abort {
         let word_count: u64 = 9u64 + (pkg_count * 3u64) + (edge_count * 4u64) + (unit_count * 5u64);
         let total_bytes: u64 = (word_count * 4u64) + arena.length;
-        transition |buf|::buffer_ensure_capacity(move packet, total_bytes) {
+        let outcome: RetainOutcome = match |buf|::buffer_ensure_capacity(move packet, total_bytes) {
             |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RetainOutcome { ok: false, arena: move kept },
             |buf|::BufferGrowOutcome::Ok { buffer as reserved } -> {
                 let h0: RetainOutcome = emit_header(
@@ -1038,29 +1086,29 @@ public machine encoder_encode(
                     arena.length as u32
                 );
                 let { ok as ok0, arena as pkt0 } = move h0;
-                transition ok0 {
+                match ok0 {
                     false -> RetainOutcome { ok: false, arena: move pkt0 },
                     true -> {
                         let pkgs_raw: @[u8] = |pages|::as_slice::<u8>(@pkgs_buf.run);
-                        transition pkgs_buf.length <= pkgs_raw.length {
+                        match pkgs_buf.length <= pkgs_raw.length {
                             false -> RetainOutcome { ok: false, arena: move pkt0 },
                             true -> {
                                 let h1: RetainOutcome = emit_package_words(@pkgs_raw[0..pkgs_buf.length], move pkt0, 0u64, pkg_count);
                                 let { ok as ok1, arena as pkt1 } = move h1;
-                                transition ok1 {
+                                match ok1 {
                                     false -> RetainOutcome { ok: false, arena: move pkt1 },
                                     true -> {
                                         let edges_raw: @[u8] = |pages|::as_slice::<u8>(@edges_buf.run);
-                                        transition edges_buf.length <= edges_raw.length {
+                                        match edges_buf.length <= edges_raw.length {
                                             false -> RetainOutcome { ok: false, arena: move pkt1 },
                                             true -> {
                                                 let h2: RetainOutcome = emit_edge_words(@edges_raw[0..edges_buf.length], move pkt1, 0u64, edge_count);
                                                 let { ok as ok2, arena as pkt2 } = move h2;
-                                                transition ok2 {
+                                                match ok2 {
                                                     false -> RetainOutcome { ok: false, arena: move pkt2 },
                                                     true -> {
                                                         let units_raw: @[u8] = |pages|::as_slice::<u8>(@units_buf.run);
-                                                        transition units_buf.length <= units_raw.length {
+                                                        match units_buf.length <= units_raw.length {
                                                             false -> RetainOutcome { ok: false, arena: move pkt2 },
                                                             true -> {
                                                                 let h3: RetainOutcome = emit_unit_words(
@@ -1070,11 +1118,11 @@ public machine encoder_encode(
                                                                     unit_count
                                                                 );
                                                                 let { ok as ok3, arena as pkt3 } = move h3;
-                                                                transition ok3 {
+                                                                match ok3 {
                                                                     false -> RetainOutcome { ok: false, arena: move pkt3 },
                                                                     true -> {
                                                                         let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arena.run);
-                                                                        transition arena.length <= arena_raw.length {
+                                                                        match arena.length <= arena_raw.length {
                                                                             false -> RetainOutcome { ok: false, arena: move pkt3 },
                                                                             true ->
                                                                                 match |buf|::buffer_push_slice(move pkt3, @arena_raw[0..arena.length]) {
@@ -1099,7 +1147,8 @@ public machine encoder_encode(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_header(
@@ -1117,42 +1166,42 @@ public machine encoder_encode(
         crashes? Abort {
         let s0: RetainOutcome = push_u32_word(move packet, 0u32);
         let { ok as o0, arena as p0 } = move s0;
-        transition o0 {
+        let outcome: RetainOutcome = match o0 {
             false -> RetainOutcome { ok: false, arena: move p0 },
             true -> {
                 let s1: RetainOutcome = push_u32_word(move p0, 1u32);
                 let { ok as o1, arena as p1 } = move s1;
-                transition o1 {
+                match o1 {
                     false -> RetainOutcome { ok: false, arena: move p1 },
                     true -> {
                         let s2: RetainOutcome = push_u32_word(move p1, pkg_count);
                         let { ok as o2, arena as p2 } = move s2;
-                        transition o2 {
+                        match o2 {
                             false -> RetainOutcome { ok: false, arena: move p2 },
                             true -> {
                                 let s3: RetainOutcome = push_u32_word(move p2, edge_count);
                                 let { ok as o3, arena as p3 } = move s3;
-                                transition o3 {
+                                match o3 {
                                     false -> RetainOutcome { ok: false, arena: move p3 },
                                     true -> {
                                         let s4: RetainOutcome = push_u32_word(move p3, unit_count);
                                         let { ok as o4, arena as p4 } = move s4;
-                                        transition o4 {
+                                        match o4 {
                                             false -> RetainOutcome { ok: false, arena: move p4 },
                                             true -> {
                                                 let s5: RetainOutcome = push_u32_word(move p4, entry_unit);
                                                 let { ok as o5, arena as p5 } = move s5;
-                                                transition o5 {
+                                                match o5 {
                                                     false -> RetainOutcome { ok: false, arena: move p5 },
                                                     true -> {
                                                         let s6: RetainOutcome = push_u32_word(move p5, entry_start);
                                                         let { ok as o6, arena as p6 } = move s6;
-                                                        transition o6 {
+                                                        match o6 {
                                                             false -> RetainOutcome { ok: false, arena: move p6 },
                                                             true -> {
                                                                 let s7: RetainOutcome = push_u32_word(move p6, entry_end);
                                                                 let { ok as o7, arena as p7 } = move s7;
-                                                                transition o7 {
+                                                                match o7 {
                                                                     false -> RetainOutcome { ok: false, arena: move p7 },
                                                                     true -> push_u32_word(move p7, arena_length)
                                                                 }
@@ -1169,7 +1218,8 @@ public machine encoder_encode(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_package_words(
@@ -1183,14 +1233,14 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move packet },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move packet },
                     true -> {
                         let off: u64 = index * PKG_STRIDE;
-                        transition pkg_slice.length >= PKG_STRIDE && off <= pkg_slice.length - PKG_STRIDE {
+                        match pkg_slice.length >= PKG_STRIDE && off <= pkg_slice.length - PKG_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move packet },
                             true -> {
                                 let name_start: u32 = |buf|::read_u32_le(pkg_slice, off + 20u64);
@@ -1198,19 +1248,19 @@ public machine encoder_encode(
                                 let role: u32 = |buf|::read_u32_le(pkg_slice, off + 16u64);
                                 let s0: RetainOutcome = push_u32_word(move packet, name_start);
                                 let { ok as o0, arena as p0 } = move s0;
-                                transition o0 {
+                                match o0 {
                                     false -> RetainOutcome { ok: false, arena: move p0 },
                                     true -> {
                                         let s1: RetainOutcome = push_u32_word(move p0, name_end);
                                         let { ok as o1, arena as p1 } = move s1;
-                                        transition o1 {
+                                        match o1 {
                                             false -> RetainOutcome { ok: false, arena: move p1 },
                                             true -> {
                                                 let s2: RetainOutcome = push_u32_word(move p1, role);
                                                 let { ok as o2, arena as p2 } = move s2;
-                                                transition o2 {
+                                                match o2 {
                                                     false -> RetainOutcome { ok: false, arena: move p2 },
-                                                    true -> emit_package_words(pkg_slice, move p2, index + 1u64, count)
+                                                    true -> RetainOutcome { ok: true, arena: move p2 }
                                                 }
                                             }
                                         }
@@ -1221,6 +1271,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> emit_package_words(pkg_slice, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -1235,14 +1290,14 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move packet },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move packet },
                     true -> {
                         let off: u64 = index * EDGE_STRIDE;
-                        transition edge_slice.length >= EDGE_STRIDE && off <= edge_slice.length - EDGE_STRIDE {
+                        match edge_slice.length >= EDGE_STRIDE && off <= edge_slice.length - EDGE_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move packet },
                             true -> {
                                 let req: u32 = |buf|::read_u32_le(edge_slice, off);
@@ -1251,24 +1306,24 @@ public machine encoder_encode(
                                 let alias_end: u32 = |buf|::read_u32_le(edge_slice, off + 28u64);
                                 let s0: RetainOutcome = push_u32_word(move packet, req);
                                 let { ok as o0, arena as p0 } = move s0;
-                                transition o0 {
+                                match o0 {
                                     false -> RetainOutcome { ok: false, arena: move p0 },
                                     true -> {
                                         let s1: RetainOutcome = push_u32_word(move p0, tgt);
                                         let { ok as o1, arena as p1 } = move s1;
-                                        transition o1 {
+                                        match o1 {
                                             false -> RetainOutcome { ok: false, arena: move p1 },
                                             true -> {
                                                 let s2: RetainOutcome = push_u32_word(move p1, alias_start);
                                                 let { ok as o2, arena as p2 } = move s2;
-                                                transition o2 {
+                                                match o2 {
                                                     false -> RetainOutcome { ok: false, arena: move p2 },
                                                     true -> {
                                                         let s3: RetainOutcome = push_u32_word(move p2, alias_end);
                                                         let { ok as o3, arena as p3 } = move s3;
-                                                        transition o3 {
+                                                        match o3 {
                                                             false -> RetainOutcome { ok: false, arena: move p3 },
-                                                            true -> emit_edge_words(edge_slice, move p3, index + 1u64, count)
+                                                            true -> RetainOutcome { ok: true, arena: move p3 }
                                                         }
                                                     }
                                                 }
@@ -1281,6 +1336,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> emit_edge_words(edge_slice, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 
@@ -1295,14 +1355,14 @@ public machine encoder_encode(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition index < count {
+        let stored: RetainOutcome = match index < count {
             false -> RetainOutcome { ok: true, arena: move packet },
             true -> {
-                transition index <= 1048576u64 {
+                match index <= 1048576u64 {
                     false -> RetainOutcome { ok: false, arena: move packet },
                     true -> {
                         let off: u64 = index * UNIT_STRIDE;
-                        transition unit_slice.length >= UNIT_STRIDE && off <= unit_slice.length - UNIT_STRIDE {
+                        match unit_slice.length >= UNIT_STRIDE && off <= unit_slice.length - UNIT_STRIDE {
                             false -> RetainOutcome { ok: false, arena: move packet },
                             true -> {
                                 let pkg_idx: u32 = |buf|::read_u32_le(unit_slice, off);
@@ -1312,29 +1372,29 @@ public machine encoder_encode(
                                 let path_end: u32 = |buf|::read_u32_le(unit_slice, off + 52u64);
                                 let s0: RetainOutcome = push_u32_word(move packet, pkg_idx);
                                 let { ok as o0, arena as p0 } = move s0;
-                                transition o0 {
+                                match o0 {
                                     false -> RetainOutcome { ok: false, arena: move p0 },
                                     true -> {
                                         let s1: RetainOutcome = push_u32_word(move p0, data_start);
                                         let { ok as o1, arena as p1 } = move s1;
-                                        transition o1 {
+                                        match o1 {
                                             false -> RetainOutcome { ok: false, arena: move p1 },
                                             true -> {
                                                 let s2: RetainOutcome = push_u32_word(move p1, data_end);
                                                 let { ok as o2, arena as p2 } = move s2;
-                                                transition o2 {
+                                                match o2 {
                                                     false -> RetainOutcome { ok: false, arena: move p2 },
                                                     true -> {
                                                         let s3: RetainOutcome = push_u32_word(move p2, path_start);
                                                         let { ok as o3, arena as p3 } = move s3;
-                                                        transition o3 {
+                                                        match o3 {
                                                             false -> RetainOutcome { ok: false, arena: move p3 },
                                                             true -> {
                                                                 let s4: RetainOutcome = push_u32_word(move p3, path_end);
                                                                 let { ok as o4, arena as p4 } = move s4;
-                                                                transition o4 {
+                                                                match o4 {
                                                                     false -> RetainOutcome { ok: false, arena: move p4 },
-                                                                    true -> emit_unit_words(unit_slice, move p4, index + 1u64, count)
+                                                                    true -> RetainOutcome { ok: true, arena: move p4 }
                                                                 }
                                                             }
                                                         }
@@ -1349,6 +1409,11 @@ public machine encoder_encode(
                     }
                 }
             }
+        };
+        let { ok as accepted, arena as retained } = move stored;
+        transition accepted && index < count {
+            true -> emit_unit_words(unit_slice, move retained, index + 1u64, count),
+            false -> RetainOutcome { ok: accepted, arena: move retained }
         }
     }
 }
@@ -1363,15 +1428,16 @@ public machine encode_single_application(
     crashes? Abort {
     mutable active_encoder: PacketEncoder = move encoder;
     encoder_reset(@mutable active_encoder);
-    transition encoder_add_package(move active_encoder, "app", role) {
+    let outcome: EncodeOutcome = match encoder_add_package(move active_encoder, "app", role) {
         AddRowOutcome::Failed { encoder as failed } -> EncodeOutcome::Failed { encoder: move failed },
         AddRowOutcome::Ok { encoder as after_pkg, index as _ } -> {
-            transition encoder_add_unit(move after_pkg, 0u32, source, "main.omg") {
+            match encoder_add_unit(move after_pkg, 0u32, source, "main.omg") {
                 AddRowOutcome::Failed { encoder as failed } -> EncodeOutcome::Failed { encoder: move failed },
                 AddRowOutcome::Ok { encoder as after_unit, index as _ } -> encoder_encode(move after_unit, 0u32, "main")
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoder_unit_offset(
@@ -1384,23 +1450,24 @@ public machine encoder_unit_offset(
     crashes? Trap {
     let raw: @[u8] = |pages|::as_slice::<u8>(@encoder.units_buf.run);
     let len: u64 = encoder.units_buf.length;
-    transition unit_index < encoder.unit_count && encoder.unit_count <= 1048576u64 && len <= raw.length && len >= UNIT_STRIDE {
+    let outcome: u32 = match unit_index < encoder.unit_count && encoder.unit_count <= 1048576u64 && len <= raw.length && len >= UNIT_STRIDE {
         false -> 0u32,
         true -> {
             let off: u64 = unit_index * UNIT_STRIDE;
-            transition off <= len - UNIT_STRIDE {
+            match off <= len - UNIT_STRIDE {
                 false -> 0u32,
                 true -> {
                     let read_off: u64 = off + field_offset;
                     let view: @[u8] = @raw[0..len];
-                    transition view.length >= 4u64 && read_off <= view.length - 4u64 {
+                    match view.length >= 4u64 && read_off <= view.length - 4u64 {
                         false -> 0u32,
                         true -> |buf|::read_u32_le(view, read_off)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoder_unit_data_start(

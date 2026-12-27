@@ -38,7 +38,8 @@ machine contains(
         value: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         let index: u64 = first +| (count -| 1);
         transition {
             count == 0 || index >= table.values.length || index >= table.count -> false,
@@ -62,12 +63,12 @@ public machine intersect(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start };
     let first: u64 = table.count;
     mutable interval: |ranges|::ScalarInterval;
-    transition {
+    let outcome: bool8 = match {
         result.id == 0 || !|scalar|::fixed_integer(result.scalar_type) || !bound.range.valid -> false,
         row.tag != |proposition|::DISJUNCTION || row.children == 0 || row.rows != row.children +| 1 -> false,
         row.start < bytes.length && bytes[row.start] == |proposition|::LESS -> {
             let claim: Span = exclusion(bytes, locals, row.start -| 4, row.end, result);
-            transition {
+            match {
                 !claim.excludes || bound.choices.count != 0 || (bound.choices.excludes && bound.choices.excluded != claim.excluded) -> false,
                 _ -> {
                     bound.choices = claim;
@@ -85,7 +86,8 @@ public machine intersect(
             bound.range = |ranges|::intersection(bound.range, interval);
             bound.range.valid && bound.range.lo <= bound.range.hi
         }
-    }
+    };
+    outcome
 }
 
 // Read the same closed three-row predicate for an issuance route,
@@ -99,7 +101,7 @@ public machine exclusion(
 ) -> Span {
     let invalid: Span = Span { .. };
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
-    transition {
+    let outcome: Span = match {
         start >= end || end > bytes.length || subject.id == 0 -> invalid,
         _ -> {
             let claim: |conditions|::Comparison = |conditions|::ordered_requirement(@bytes[..end], locals, 0, @mutable position);
@@ -111,7 +113,7 @@ public machine exclusion(
                         false -> |conditions|::Term::Invalid
                     }
             };
-            transition {
+            match {
                 claim.relation != |ranges|::NOT_EQUAL || position.offset != end || !|scalar|::same_type(claim.ty, subject.scalar_type) -> invalid,
                 _ ->
                     match other {
@@ -120,7 +122,8 @@ public machine exclusion(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -133,15 +136,16 @@ machine collect(
     interval: @mutable |ranges|::ScalarInterval,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let start: u64 = reader.offset;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         start >= bytes.length || bytes[start] != |proposition|::EQUAL -> false,
         _ -> {
             let value: |ranges|::ScalarInterval = alternative(bytes, reader, locals, result, start);
             let slot: u64 = table.count;
-            transition {
+            match {
                 !value.valid || slot >= table.values.length -> false,
                 previous.count != 0 && !contains (table, previous, |ranges|::word(value.lo)) ->
                     collect(bytes, reader, locals, result, table, previous, interval, remaining - 1),
@@ -156,7 +160,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alternative(
@@ -188,14 +193,15 @@ machine alternative(
         _ -> |conditions|::Term::Invalid
     };
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-    transition comparison.relation == |proposition|::EQUAL && |scalar|::same_type(comparison.ty, result.scalar_type) {
+    let outcome: |ranges|::ScalarInterval = match comparison.relation == |proposition|::EQUAL && |scalar|::same_type(comparison.ty, result.scalar_type) {
         false -> invalid,
         true ->
             match term {
                 |conditions|::Term::Constant { bits } -> |scalar|::literal_range(bits, result.scalar_type),
                 _ -> invalid
             }
-    }
+    };
+    outcome
 }
 
 // An actual singleton suffices even without an explicit set. Otherwise
@@ -206,7 +212,7 @@ public machine covers(
     actual: Span,
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         required.excludes -> {
             let omitted: |ranges|::ScalarInterval = |scalar|::literal_range(required.excluded, interval.ty);
             required.count == 0 && omitted.valid && interval.valid && interval.lo <= interval.hi && (omitted.hi < interval.lo || interval.hi < omitted.lo
@@ -217,7 +223,8 @@ public machine covers(
         interval.lo == interval.hi -> contains (table, required, |ranges|::word(interval.lo)),
         actual.count == 0 -> false,
         _ -> subset(table, required, actual.first, actual.count)
-    }
+    };
+    outcome
 
     machine subset(
         table: @Table,
@@ -225,13 +232,15 @@ public machine covers(
         first: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         let index: u64 = first +| (count -| 1);
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> true,
             index >= table.values.length || index >= table.count -> false,
             !contains (table, required, table.values[index]) -> false,
             _ -> subset(table, required, first, count - 1)
-        }
+        };
+        outcome
     }
 }

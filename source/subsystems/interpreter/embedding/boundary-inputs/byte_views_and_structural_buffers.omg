@@ -52,7 +52,8 @@ public data ReferenceStageResult [copy] {
 public machine validate_byte_view_capture_eligibility(
     spec: ByteViewCaptureSpec
 ) -> u8
-    reaches none {
+    reaches none
+{
     let readable_borrow: bool8 = spec.declared_access == BUFFER_ACCESS_SHARED_BORROW || spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW;
     let mutable_quals_ok: bool8 = match spec.declared_access == BUFFER_ACCESS_MUTABLE_BORROW {
         false -> true,
@@ -60,7 +61,7 @@ public machine validate_byte_view_capture_eligibility(
     };
     let eligible: bool8 = spec.parameter_type_matches_referent && readable_borrow && spec.declared_access == spec.source_access && spec.parameter_projected_qualifications_empty
         && mutable_quals_ok;
-    match eligible {
+    transition eligible {
         true -> BUFFER_STATUS_OK,
         false -> BUFFER_STATUS_ERR_CAPTURE_SCOPE
     }
@@ -70,8 +71,9 @@ public machine validate_byte_view_capture_eligibility(
 public machine acknowledge_byte_view_original_write(
     state: ByteViewBufferState
 ) -> ByteViewAckResult
-    reaches none {
-    match state.access != BUFFER_ACCESS_MUTABLE_BORROW || !state.has_original_storage || state.acknowledged {
+    reaches none
+{
+    transition state.access != BUFFER_ACCESS_MUTABLE_BORROW || !state.has_original_storage || state.acknowledged {
         true -> ByteViewAckResult { status: BUFFER_STATUS_ERR_ACK_DENIED, state: state },
         false ->
             ByteViewAckResult {
@@ -96,12 +98,13 @@ public machine validate_byte_view_completion_metadata(
     expected_access: u8,
     current_descriptor_length: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let readable_borrow: bool8 = expected_access == BUFFER_ACCESS_SHARED_BORROW || expected_access == BUFFER_ACCESS_MUTABLE_BORROW;
     let mismatch: bool8 = !readable_borrow || buffer.identity_token != expected_identity_token || buffer.argument_index != expected_argument_index
         || buffer.access != expected_access || !buffer.has_original_storage || buffer.byte_length != current_descriptor_length || (buffer.access == BUFFER_ACCESS_MUTABLE_BORROW
         && !buffer.acknowledged);
-    match mismatch {
+    transition mismatch {
         true -> BUFFER_STATUS_ERR_METADATA_MISMATCH,
         false -> BUFFER_STATUS_OK
     }
@@ -112,8 +115,9 @@ public machine verify_shared_byte_view_unchanged(
     original_bytes: @[u8],
     current_bytes: @[u8]
 ) -> u8
-    reaches none {
-    match original_bytes.length != current_bytes.length {
+    reaches none
+{
+    transition original_bytes.length != current_bytes.length {
         true -> BUFFER_STATUS_ERR_SHARED_MUTATED,
         false -> compare_bytes(original_bytes, current_bytes, 0u64)
     }
@@ -124,11 +128,12 @@ public machine verify_shared_byte_view_unchanged(
         byte_index: u64
     ) -> u8
         requires original.length == current.length && byte_index <= original.length
-        terminates by original.length - byte_index {
-        match byte_index == original.length {
+        terminates by original.length - byte_index
+    {
+        let outcome: u8 = match byte_index == original.length {
             true -> BUFFER_STATUS_OK,
             false -> {
-                transition {
+                match {
                     original.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(original, byte_index) == |byte_obs|::load_u64_le(current, byte_index) {
                             true -> compare_bytes(original, current, byte_index + 8u64),
@@ -146,7 +151,8 @@ public machine verify_shared_byte_view_unchanged(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,8 +160,9 @@ public machine verify_shared_byte_view_unchanged(
 public machine validate_structural_buffer_replace(
     buffer_access: u8
 ) -> u8
-    reaches none {
-    match buffer_access == BUFFER_ACCESS_MUTABLE_BORROW {
+    reaches none
+{
+    transition buffer_access == BUFFER_ACCESS_MUTABLE_BORROW {
         true -> BUFFER_STATUS_OK,
         false -> BUFFER_STATUS_ERR_NOT_MUTABLE
     }
@@ -170,8 +177,9 @@ public machine stage_structural_reference_replacement(
     new_path_hash: u64
 ) -> ReferenceStageResult
     requires active_count <= existing_path_hashes.length
-    reaches none {
-    match buffer_access != BUFFER_ACCESS_MUTABLE_BORROW {
+    reaches none
+{
+    let outcome: ReferenceStageResult = match buffer_access != BUFFER_ACCESS_MUTABLE_BORROW {
         true -> ReferenceStageResult {
                 status: BUFFER_STATUS_ERR_NOT_MUTABLE,
                 new_count: active_count
@@ -194,7 +202,8 @@ public machine stage_structural_reference_replacement(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine contains_path_hash(
         hashes: @[u64],
@@ -203,14 +212,16 @@ public machine stage_structural_reference_replacement(
         scan_index: u64
     ) -> bool8
         requires limit_count <= hashes.length && scan_index <= limit_count
-        terminates by limit_count - scan_index {
-        transition scan_index < limit_count {
+        terminates by limit_count - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_count {
             false -> false,
             true ->
                 match hashes[scan_index] == target_hash {
                     true -> true,
                     false -> contains_path_hash(hashes, limit_count, target_hash, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

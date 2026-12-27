@@ -8,7 +8,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 
 machine build_profile_shipping(builder: @mutable BuildPlan) {
-    transition |options|::parse_bool(builder.arguments, "cleanup") {
+    match |options|::parse_bool(builder.arguments, "cleanup") {
         |options|::BoolArgument::Parsed { value } -> {
             build(builder);
             match value {
@@ -20,5 +20,5 @@ machine build_profile_shipping(builder: @mutable BuildPlan) {
         },
         |options|::BoolArgument::Missing -> build(builder),
         _ -> {}
-    }
+    };
 }

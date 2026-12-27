@@ -107,7 +107,8 @@ public machine solve(
     ) -> bool8
         requires best < 4, index < 4
         terminates? {
-        transition index == best || problem.matrix.values[best * 4 + best] - problem.matrix.values[index * 4 + index] > 0.000000000001 * magnitude(problem.matrix.values[best * 4 + best]) {
+        let selected_branch: bool8 = index == best || problem.matrix.values[best * 4 + best] - problem.matrix.values[index * 4 + index] > 0.000000000001 * magnitude(problem.matrix.values[best * 4 + best]);
+        transition selected_branch {
             true -> gap(problem, best, index + 1),
             false -> bad()
         }
@@ -316,10 +317,10 @@ machine pair01(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[1];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[5])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[5])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,
@@ -372,10 +373,10 @@ machine pair02(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[2];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[10])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[10])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,
@@ -428,10 +429,10 @@ machine pair03(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[3];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[15])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[0]) + magnitude(problem.matrix.values[15])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,
@@ -484,10 +485,10 @@ machine pair12(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[6];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[10])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[10])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,
@@ -540,10 +541,10 @@ machine pair13(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[7];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[15])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[5]) + magnitude(problem.matrix.values[15])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,
@@ -596,10 +597,10 @@ machine pair23(
     problem: @mutable Problem
 ) {
     let offset: f64 = problem.matrix.values[11];
-    transition magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[10]) + magnitude(problem.matrix.values[15])) {
+    match magnitude(offset) > 0.000000000000001 * (magnitude(problem.matrix.values[10]) + magnitude(problem.matrix.values[15])) {
         true -> rotate(problem, offset),
         false -> done()
-    }
+    };
 
     machine rotate(
         problem: @mutable Problem,

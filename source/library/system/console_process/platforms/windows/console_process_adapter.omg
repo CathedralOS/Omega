@@ -10,7 +10,8 @@ machine clamp_u64(
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= value && result <= hi {
+    ensures result <= value && result <= hi
+{
     transition value <= hi {
         true -> value,
         false -> hi
@@ -20,7 +21,8 @@ machine clamp_u64(
 machine stream_mode_code(
     mask: |cp|::StreamMode
 ) -> i32
-    reaches none {
+    reaches none
+{
     transition mask {
         |cp|::StreamMode::Inherit -> 0,
         |cp|::StreamMode::Null -> 1,
@@ -31,7 +33,8 @@ machine stream_mode_code(
 machine err_from_i64(
     count: i64
 ) -> |cp|::ProcessErrorKind
-    reaches none {
+    reaches none
+{
     transition count < 0 && count >= -2147483647 {
         true -> |raw_cp|::windows_process_error_to_kind((0 - count) as u32),
         false -> |cp|::ProcessErrorKind::Other
@@ -41,7 +44,8 @@ machine err_from_i64(
 machine all_slices_no_nul(
     items: @[@[u8]]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     walk(items, items.length)
 
     machine walk(
@@ -49,14 +53,15 @@ machine all_slices_no_nul(
         remaining: u64
     ) -> bool8
         requires remaining <= items.length
-        terminates by remaining {
-        transition remaining > 0 {
-            true ->
-                match |cp|::has_no_nul(items[remaining - 1]) {
-                    true -> walk(items, remaining - 1),
-                    false -> false
-                },
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining > 0 {
+            true -> |cp|::has_no_nul(items[remaining - 1]),
             false -> true
+        };
+        transition remaining > 0 && valid {
+            true -> walk(items, remaining - 1),
+            false -> valid
         }
     }
 }
@@ -70,7 +75,8 @@ machine spawn_checked(
     cpu_seconds: u32
 ) -> |cp|::SpawnOutcome
     blocks?
-    reaches |authority|::ProgramLaunch {
+    reaches |authority|::ProgramLaunch
+{
     let valid: bool8 = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
         && environment.length <= |cp|::CONSOLE_MAX_ENV && all_slices_no_nul(arguments) && all_slices_no_nul(environment);
     transition valid {
@@ -87,7 +93,8 @@ machine spawn_checked(
         cpu_seconds: u32
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         let raw: |raw_cp|::WindowsSpawnRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::spawn_raw(
             executable,
             arguments,
@@ -98,7 +105,7 @@ machine spawn_checked(
             stream_mode_code(stdio.stderr),
             cpu_seconds
         );
-        transition raw.process_handle != 0 {
+        let outcome: |cp|::SpawnOutcome = match raw.process_handle != 0 {
             true ->
                 |cp|::SpawnOutcome::Ok {
                     child: |cp|::SpawnedChild {
@@ -115,7 +122,8 @@ machine spawn_checked(
                         false -> |cp|::ProcessErrorKind::StartFailed
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -123,16 +131,18 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
     machine create_pipe(
     ) -> |cp|::PipePairOutcome
         blocks?
-        reaches none {
+        reaches none
+    {
         mutable handles: [u64; 2];
         let status: u32 = blocks? |raw_cp|::WindowsConsoleProcessHost::create_pipe_raw(@mutable handles);
-        transition status == 0 {
+        let outcome: |cp|::PipePairOutcome = match status == 0 {
             true -> |cp|::PipePairOutcome::Ok {
                     reader: |cp|::PipeReader { handle: handles[0] },
                     writer: |cp|::PipeWriter { handle: handles[1] }
                 },
             false -> |cp|::PipePairOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(status) }
-        }
+        };
+        outcome
     }
 
     machine spawn_empty(
@@ -141,7 +151,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         stdio: |cp|::StdioConfig
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         let empty: [@[u8]; 0] = [];
         blocks? spawn_checked(executable, @empty[..], working_directory, @empty[..], stdio, 0)
     }
@@ -154,7 +165,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         stdio: |cp|::StdioConfig
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         blocks? spawn_checked(executable, arguments, working_directory, environment, stdio, 0)
     }
 
@@ -167,21 +179,24 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         cpu_seconds: u32
     ) -> |cp|::SpawnOutcome
         blocks?
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         blocks? spawn_checked(executable, arguments, working_directory, environment, stdio, cpu_seconds)
     }
 
     machine try_wait(
         child: |cp|::ChildProcess
     ) -> |cp|::WaitPollOutcome
-        reaches none {
+        reaches none
+    {
         try_wait_checked(child)
     }
 
     machine try_wait_launched(
         child: |cp|::ChildProcess
     ) -> |cp|::WaitPollOutcome
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         try_wait_checked(child)
     }
 
@@ -189,10 +204,11 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         child: |cp|::ChildProcess
     ) -> |cp|::WaitOutcome
         blocks?
-        reaches none {
+        reaches none
+    {
         let header: u64 = child.handle;
         let job: u64 = child.job_handle;
-        transition header != 0 {
+        let outcome: |cp|::WaitOutcome = match header != 0 {
             true -> {
                 let width: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::wait_blocking_raw(header, job);
                 match width.state == 1 {
@@ -203,17 +219,19 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
                 }
             },
             false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
-        }
+        };
+        outcome
     }
 
     machine terminate(
         child: |cp|::ChildProcess
     ) -> |cp|::WaitOutcome
         blocks?
-        reaches none {
+        reaches none
+    {
         let header: u64 = child.handle;
         let job: u64 = child.job_handle;
-        transition header != 0 {
+        let outcome: |cp|::WaitOutcome = match header != 0 {
             true -> {
                 let width: |raw_cp|::WindowsWaitRaw = blocks? |raw_cp|::WindowsConsoleProcessHost::terminate_and_wait_raw(header, job);
                 match width.state == 1 {
@@ -224,7 +242,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
                 }
             },
             false -> |cp|::WaitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
-        }
+        };
+        outcome
     }
 
     machine write_pipe(
@@ -232,7 +251,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         bytes: @[u8]
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none {
+        reaches none
+    {
         transition pipe.handle != 0 {
             true -> blocks? do_write(pipe.handle, bytes),
             false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
@@ -243,20 +263,23 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
             bytes: @[u8]
         ) -> |cp|::PipeTransferOutcome
             blocks?
-            reaches none {
+            reaches none
+        {
             let total_count: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_write_raw(handle, bytes);
-            transition total_count >= 0 {
+            let outcome: |cp|::PipeTransferOutcome = match total_count >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
                 false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(total_count) }
-            }
+            };
+            outcome
         }
     }
 
     machine set_writer_nonblocking(
         pipe: @|cp|::PipeWriter
     ) -> |cp|::ProcessUnitOutcome
-        reaches none {
-        transition pipe.handle != 0 {
+        reaches none
+    {
+        let outcome: |cp|::ProcessUnitOutcome = match pipe.handle != 0 {
             true -> {
                 let rc: i32 = |raw_cp|::WindowsConsoleProcessHost::pipe_set_nonblocking_raw(pipe.handle);
                 match rc == 0 {
@@ -271,7 +294,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
                 }
             },
             false -> |cp|::ProcessUnitOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
-        }
+        };
+        outcome
     }
 
     machine write_pipe_nonblocking(
@@ -279,7 +303,8 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         bytes: @[u8]
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches |authority|::ProgramLaunch {
+        reaches |authority|::ProgramLaunch
+    {
         transition pipe.handle != 0 {
             true -> blocks? do_write_nb(pipe.handle, bytes),
             false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
@@ -290,12 +315,14 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
             bytes: @[u8]
         ) -> |cp|::PipeTransferOutcome
             blocks?
-            reaches none {
+            reaches none
+        {
             let total_count: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_write_nonblocking_raw(handle, bytes);
-            transition total_count >= 0 {
+            let outcome: |cp|::PipeTransferOutcome = match total_count >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
                 false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(total_count) }
-            }
+            };
+            outcome
         }
     }
 
@@ -305,11 +332,13 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         count: u64
     ) -> |cp|::PipeTransferOutcome
         blocks?
-        reaches none {
-        transition pipe.handle != 0 {
+        reaches none
+    {
+        let outcome: |cp|::PipeTransferOutcome = match pipe.handle != 0 {
             true -> blocks? do_read(pipe.handle, buffer, clamp_u64(count, buffer.length)),
             false -> |cp|::PipeTransferOutcome::Error { kind: |cp|::ProcessErrorKind::Closed }
-        }
+        };
+        outcome
 
         machine do_read(
             handle: u64,
@@ -318,26 +347,30 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
         ) -> |cp|::PipeTransferOutcome
             requires want <= buffer.length
             blocks?
-            reaches none {
+            reaches none
+        {
             let total_count: i64 = blocks? |raw_cp|::WindowsConsoleProcessHost::pipe_read_raw(handle, buffer, want);
-            transition total_count >= 0 {
+            let outcome: |cp|::PipeTransferOutcome = match total_count >= 0 {
                 true -> |cp|::PipeTransferOutcome::Ok { count: total_count as u64 },
                 false -> |cp|::PipeTransferOutcome::Error { kind: err_from_i64(total_count) }
-            }
+            };
+            outcome
         }
     }
 
     machine close_writer(
         pipe: |cp|::PipeWriter
     ) -> |cp|::ProcessUnitOutcome
-        reaches none {
+        reaches none
+    {
         close_pipe_handle(pipe.handle)
     }
 
     machine close_reader(
         pipe: |cp|::PipeReader
     ) -> |cp|::ProcessUnitOutcome
-        reaches none {
+        reaches none
+    {
         close_pipe_handle(pipe.handle)
     }
 }
@@ -345,8 +378,9 @@ public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
 machine close_pipe_handle(
     handle: u64
 ) -> |cp|::ProcessUnitOutcome
-    reaches none {
-    transition handle != 0 {
+    reaches none
+{
+    let outcome: |cp|::ProcessUnitOutcome = match handle != 0 {
         true -> {
             let rc: i32 = |raw_cp|::WindowsConsoleProcessHost::close_handle_raw(handle);
             match rc == 0 {
@@ -361,13 +395,15 @@ machine close_pipe_handle(
             }
         },
         false -> |cp|::ProcessUnitOutcome::Ok
-    }
+    };
+    outcome
 }
 
 machine try_wait_checked(
     child: |cp|::ChildProcess
 ) -> |cp|::WaitPollOutcome
-    reaches none {
+    reaches none
+{
     let header: u64 = child.handle;
     let job: u64 = child.job_handle;
     transition header != 0 {
@@ -380,14 +416,16 @@ machine try_wait_checked(
         handle: u64,
         job: u64
     ) -> |cp|::WaitPollOutcome
-        reaches none {
+        reaches none
+    {
         let width: |raw_cp|::WindowsWaitRaw = |raw_cp|::WindowsConsoleProcessHost::wait_nonblocking_raw(handle, job);
-        transition width.state {
+        let outcome: |cp|::WaitPollOutcome = match width.state {
             0 -> |cp|::WaitPollOutcome::Running { child: child },
             1 -> |cp|::WaitPollOutcome::Exited { status: |cp|::ExitStatus::Exited { code: width.exit_code } },
             _ -> |cp|::WaitPollOutcome::Error {
                     kind: |raw_cp|::windows_process_error_to_kind(width.error_code)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -4,12 +4,12 @@ machine need_le(lo: i64, hi: i64) -> i64
 }
 
 machine caller(lo: i64, hi: i64) -> i64 {
-    match lo > hi {
+    transition lo > hi {
         true -> need_le(lo, hi),
         false -> 0i64
     }
 }
 
 public machine main() -> u8 {
-    match caller(1i64, 2i64) == 0i64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match caller(1i64, 2i64) == 0i64 { true -> 42u8, false -> 1u8 }; outcome
 }

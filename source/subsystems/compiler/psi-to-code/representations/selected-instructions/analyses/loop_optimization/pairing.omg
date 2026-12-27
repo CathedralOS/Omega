@@ -67,8 +67,9 @@ machine sat_add_u16(
     left: u16,
     right: u16
 ) -> u16
-    reaches none {
-    match left <= 65535u16 - right {
+    reaches none
+{
+    transition left <= 65535u16 - right {
         true -> left + right,
         false -> 65535u16
     }
@@ -78,8 +79,9 @@ machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left <= 4294967295u32 - right {
+    reaches none
+{
+    transition left <= 4294967295u32 - right {
         true -> left + right,
         false -> 4294967295u32
     }
@@ -89,8 +91,9 @@ machine sat_sub_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> 0u32
     }
@@ -100,9 +103,10 @@ machine sat_mul_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let product: u64 = (left as u64) * (right as u64);
-    match product <= 4294967295u64 {
+    transition product <= 4294967295u64 {
         true -> product as u32,
         false -> 4294967295u32
     }
@@ -112,7 +116,8 @@ machine sat_mul_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     left *| right
 }
 
@@ -120,8 +125,9 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -131,14 +137,15 @@ machine div_ceil_u64(
     numerator: u64,
     divisor: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let safe_divisor: u64 = match divisor == 0u64 {
         true -> 1u64,
         false -> divisor
     };
     let rem: u64 = numerator % safe_divisor;
     let quot: u64 = numerator / safe_divisor;
-    match rem == 0u64 || quot == 18446744073709551615u64 {
+    transition rem == 0u64 || quot == 18446744073709551615u64 {
         true -> quot,
         false -> quot + 1u64
     }
@@ -148,8 +155,9 @@ machine checked_add_i64(
     left: i64,
     right: i64
 ) -> |af|::CheckedI64Result
-    reaches none {
-    match right > 0i64 {
+    reaches none
+{
+    let outcome: |af|::CheckedI64Result = match right > 0i64 {
         true ->
             match left > I64_MAX_VAL - right {
                 true -> |af|::CheckedI64Result { ok: false, value: 0i64 },
@@ -164,27 +172,31 @@ machine checked_add_i64(
                     },
                 false -> |af|::CheckedI64Result { ok: true, value: left }
             }
-    }
+    };
+    outcome
 }
 
 machine abs_lt_16(
     stride: i64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     stride > - 16i64 && stride < 16i64
 }
 
 machine none_pair_access(
 ) -> PairAccessResult
-    reaches none {
+    reaches none
+{
     PairAccessResult { has_access: false, access: PairAccess::Contiguous32 }
 }
 
 public machine classify_pair_access(
     footprint: @|af|::AccessFootprint
 ) -> PairAccessResult
-    reaches none {
-    match footprint.width != 16u32 {
+    reaches none
+{
+    let outcome: PairAccessResult = match footprint.width != 16u32 {
         true -> none_pair_access(),
         false ->
             match footprint.displacement.has_stride && !footprint.displacement.has_symbolic_stride {
@@ -209,14 +221,16 @@ public machine classify_pair_access(
                         false -> none_pair_access()
                     }
             }
-    }
+    };
+    outcome
 
     machine classify_nonunit_stride(
         base_offset: i64,
         stride: i64
     ) -> PairAccessResult
-        reaches none {
-        match abs_lt_16(stride) {
+        reaches none
+    {
+        let outcome: PairAccessResult = match abs_lt_16(stride) {
             true -> none_pair_access(),
             false -> {
                 let sum: |af|::CheckedI64Result = checked_add_i64(base_offset, stride);
@@ -228,14 +242,16 @@ public machine classify_pair_access(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine joint_normalized_cycles_x100(
     evaluation: JointShapeEvaluation
 ) -> u64
-    reaches none {
+    reaches none
+{
     let iterations: u32 = |lc|::loop_shape_iterations_per_group(evaluation.shape);
     let divisor: u64 = match iterations == 0u32 {
         true -> 1u64,
@@ -247,8 +263,9 @@ public machine joint_normalized_cycles_x100(
 public machine joint_is_admissible(
     evaluation: JointShapeEvaluation
 ) -> bool8
-    reaches none {
-    match evaluation.tier2.status {
+    reaches none
+{
+    transition evaluation.tier2.status {
         |ll|::Tier2LegalityStatus::Feasible -> true,
         |ll|::Tier2LegalityStatus::SpillsRequired -> true,
         |ll|::Tier2LegalityStatus::UnsupportedWidth -> false,
@@ -263,7 +280,8 @@ public machine evaluate_paired_shape(
     constraints: @|ll|::LoopRegisterConstraints,
     shape: |lc|::LoopShape
 ) -> JointShapeEvaluation
-    reaches none {
+    reaches none
+{
     let streams: u32 = max_u32(shape.interleave, 1u32);
     let is_zmm: bool8 = shape.iterations_per_vector == 4u32;
     let is_paired: bool8 = shape.iterations_per_vector > 1u32;
@@ -368,7 +386,8 @@ public machine evaluate_paired_shape(
         unpack_ops: u32,
         cross_permutes: u32
     ) -> u32
-        reaches none {
+        reaches none
+    {
         mutable pressure: |pm|::PortPressure = |pm|::port_pressure_new();
         |pm|::port_pressure_add_entry_repeated(
             @mutable pressure,
@@ -411,10 +430,11 @@ public machine candidate_is_better(
     incumbent_ordinal: u64,
     compare_ops: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let cand_norm: u64 = joint_normalized_cycles_x100(candidate);
     let inc_norm: u64 = joint_normalized_cycles_x100(incumbent);
-    match cand_norm != inc_norm {
+    let outcome: bool8 = match cand_norm != inc_norm {
         true -> cand_norm < inc_norm,
         false -> {
             let cand_spills: u16 = |ll|::verdict_total_spills(candidate.tier2);
@@ -448,7 +468,8 @@ public machine candidate_is_better(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_paired_evaluation(
@@ -456,8 +477,9 @@ public machine select_paired_evaluation(
     count: u64
 ) -> SelectPairedResult
     requires count <= evaluated.length
-    reaches none {
-    match count == 0u64 {
+    reaches none
+{
+    let outcome: SelectPairedResult = match count == 0u64 {
         true -> empty_result(),
         false -> {
             let has_zmm: bool8 = any_admissible_zmm(evaluated, count, 0u64);
@@ -472,11 +494,13 @@ public machine select_paired_evaluation(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine empty_result(
     ) -> SelectPairedResult
-        reaches none {
+        reaches none
+    {
         let zero_shape: |lc|::LoopShape = |lc|::loop_shape_unroll(1u32, false);
         let zero_eval: JointShapeEvaluation = JointShapeEvaluation {
             shape: zero_shape,
@@ -522,8 +546,9 @@ public machine select_paired_evaluation(
     ) -> bool8
         requires count <= evaluated.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let item: JointShapeEvaluation = evaluated[index];
@@ -532,7 +557,8 @@ public machine select_paired_evaluation(
                     false -> any_admissible_zmm(evaluated, count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_smaller_baseline(
@@ -541,17 +567,19 @@ public machine select_paired_evaluation(
         incumbent: JointShapeEvaluation,
         incumbent_ordinal: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let cand_iters: u32 = |lc|::loop_shape_iterations_per_group(candidate.shape);
         let inc_iters: u32 = |lc|::loop_shape_iterations_per_group(incumbent.shape);
-        match cand_iters != inc_iters {
+        let outcome: bool8 = match cand_iters != inc_iters {
             true -> cand_iters < inc_iters,
             false ->
                 match candidate.shape.iterations_per_vector != incumbent.shape.iterations_per_vector {
                     true -> candidate.shape.iterations_per_vector < incumbent.shape.iterations_per_vector,
                     false -> candidate_ordinal < incumbent_ordinal
                 }
-        }
+        };
+        outcome
     }
 
     machine find_baseline(
@@ -563,8 +591,9 @@ public machine select_paired_evaluation(
         requires count <= evaluated.length && index <= count && best_idx <= count
         ensures result <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> best_idx,
             true -> {
                 let item: JointShapeEvaluation = evaluated[index];
@@ -578,7 +607,8 @@ public machine select_paired_evaluation(
                 };
                 find_baseline(evaluated, count, index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 
     machine pick_best(
@@ -594,8 +624,9 @@ public machine select_paired_evaluation(
     ) -> SelectPairedResult
         requires count <= evaluated.length && index <= count && best_idx < count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: SelectPairedResult = match index < count {
             false -> SelectPairedResult { has_selected: true, selected_index: best_idx, selected: best },
             true -> {
                 let item: JointShapeEvaluation = evaluated[index];
@@ -616,7 +647,8 @@ public machine select_paired_evaluation(
                 };
                 pick_best(evaluated, count, baseline_idx, baseline_norm, baseline_iters, compare_ops, index + 1u64, next_best_idx, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -630,7 +662,8 @@ public machine select_best_paired_shape(
     scratch_evaluated: @mutable [JointShapeEvaluation]
 ) -> SelectPairedResult
     requires candidate_count <= candidates.length && candidate_count <= scratch_evaluated.length
-    reaches none {
+    reaches none
+{
     eval_all(workload, target, profile, constraints, candidates, candidate_count, scratch_evaluated, 0u64);
     select_paired_evaluation(@scratch_evaluated[..], candidate_count)
 
@@ -646,13 +679,14 @@ public machine select_best_paired_shape(
     )
         requires candidate_count <= candidates.length && candidate_count <= out_evaluated.length && index <= candidate_count
         reaches none
-        terminates by candidate_count - index {
-        transition index < candidate_count {
+        terminates by candidate_count - index
+    {
+        match index < candidate_count {
             false -> {},
             true -> {
                 out_evaluated[index] = evaluate_paired_shape(workload, target, profile, constraints, candidates[index]);
                 eval_all(workload, target, profile, constraints, candidates, candidate_count, out_evaluated, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -62,7 +62,7 @@ public machine is_extended_struct_op_tag(
 machine map_atomic_error(
     code: u32
 ) -> u8 {
-    match {
+    transition {
         code == |atomic_wire|::OK -> |decl_err|::CODEC_OK,
         code == |atomic_wire|::ERR_BUFFER_TOO_SMALL || code == |atomic_wire|::ERR_UNEXPECTED_END -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         code == |atomic_wire|::ERR_INVALID_TAG -> |decl_err|::CODEC_ERR_INVALID_TAG,
@@ -74,7 +74,7 @@ machine map_atomic_error(
 machine map_call_ops_error(
     code: u32
 ) -> u8 {
-    match {
+    transition {
         code == |call_ops|::OK -> |decl_err|::CODEC_OK,
         code == |call_ops|::ERR_BUFFER_TOO_SMALL || code == |call_ops|::ERR_UNEXPECTED_END -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         code == |call_ops|::ERR_ZERO_IDENTITY -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
@@ -106,8 +106,9 @@ machine operand_path_wire_size(
         total: u64
     ) -> u64
         requires offset <= count && count <= |places|::PL_MAX_SEGMENTS && count <= 16u64 && total <= 4u64 + (offset * 17u64)
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset == count {
             true -> total,
             false -> {
                 let seg_tag: u8 = path.segments[offset].tag;
@@ -120,19 +121,20 @@ machine operand_path_wire_size(
                     seg_tag == |places|::SEG_CASE -> 9u64,
                     _ -> 0u64
                 };
-                transition seg_size == 0u64 {
+                match seg_size == 0u64 {
                     true -> 0u64,
                     false -> step(path, offset + 1u64, count, total + seg_size)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine atomic_event_wire_size(
     event_tag: u8
 ) -> u64 {
-    match {
+    transition {
         event_tag == |atomic_wire|::TAG_EVENT_LOAD -> 2u64,
         event_tag == |atomic_wire|::TAG_EVENT_STORE || event_tag == |atomic_wire|::TAG_EVENT_SWAP -> 10u64,
         event_tag == |atomic_wire|::TAG_EVENT_RMW -> 11u64,
@@ -188,7 +190,7 @@ machine atomic_result_kind_valid(
     event_tag: u8,
     result_kind: u8
 ) -> bool8 {
-    match {
+    transition {
         event_tag == |atomic_wire|::TAG_EVENT_STORE -> result_kind == |bwire|::TAG_OP_RESULT_UNIT,
         event_tag == |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE_ONCE -> result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
         event_tag == |atomic_wire|::TAG_EVENT_LOAD || event_tag == |atomic_wire|::TAG_EVENT_RMW || event_tag == |atomic_wire|::TAG_EVENT_SWAP || event_tag == |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE ->
@@ -202,11 +204,12 @@ machine validate_atomic_struct_op(
     sop: |canon|::PublishedStructOp,
     out_path: @mutable |places|::StructuralPathList
 ) -> u8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
+    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+{
     let restricted: bool8 = sop.op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED;
     let event: |atomic_wire|::AtomicEventRecord = unpack_atomic_event(sop);
     let event_status: u8 = map_atomic_error(|atomic_wire|::validate_atomic_event_for_encode(event));
-    transition {
+    let outcome: u8 = match {
         !atomic_result_kind_valid(event.tag, sop.result_kind) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         sop.id_a == 0u64 || (restricted && sop.id_d == 0u64) -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
         !restricted && sop.id_d != 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -217,7 +220,8 @@ machine validate_atomic_struct_op(
                 true -> |decl_err|::CODEC_OK,
                 false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
             }
-    }
+    };
+    outcome
 }
 
 machine encode_atomic_struct_op(
@@ -226,7 +230,8 @@ machine encode_atomic_struct_op(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
+    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+{
     mutable op_path: |places|::StructuralPathList;
     let valid_status: u8 = validate_atomic_struct_op(input, sop, @mutable op_path);
     let restricted: bool8 = sop.op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED;
@@ -238,7 +243,7 @@ machine encode_atomic_struct_op(
         false -> 9u64
     };
     let total_size: u64 = prefix_size +| path_size +| event_size;
-    transition {
+    let outcome: u8 = match {
         valid_status != |decl_err|::CODEC_OK -> valid_status,
         path_size == 0u64 || event_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
@@ -257,7 +262,7 @@ machine encode_atomic_struct_op(
                 true -> |places|::encode_structural_path(@mutable cursor, out, @op_path),
                 false -> st2
             };
-            transition st3 != |decl_err|::CODEC_OK {
+            match st3 != |decl_err|::CODEC_OK {
                 true -> st3,
                 false -> {
                     let ev_cursor: |atomic_wire|::WireCursor = |atomic_wire|::encode_atomic_event(out, cursor.offset, event);
@@ -272,7 +277,8 @@ machine encode_atomic_struct_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unpack_register_row(
@@ -293,7 +299,7 @@ machine unpack_register_row(
 machine register_operand_count(
     shape: u8
 ) -> u64 {
-    match {
+    transition {
         shape == |call_ops|::SHAPE_NONE -> 0u64,
         shape == |call_ops|::SHAPE_ONE_VALUE || shape == |call_ops|::SHAPE_PREFETCH_SOURCE -> 1u64,
         shape == |call_ops|::SHAPE_TWO_VALUES || shape == |call_ops|::SHAPE_MSR_ENTRY_TARGET -> 2u64,
@@ -310,7 +316,7 @@ machine validate_register_struct_op(
     let unused_ok: bool8 = !sop.flag && sop.sub_tag == 0u8 && sop.id_d == 0u64 && sop.count_a == 0u32 && sop.first_b == 0u32 && sop.count_b == 0u32
         && sop.first_a <= MAX_U16_AS_U32 && (shape_count >= 1u64 || sop.id_b == 0u64) && (shape_count >= 2u64 || sop.id_c == 0u64);
     let result_ok: bool8 = sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT || sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR;
-    transition {
+    let outcome: u8 = match {
         !result_ok || !unused_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         !info.known || info.descriptor_table || info.requires_service != row.has_service -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         row.has_service && row.service_id == 0u64 -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
@@ -321,7 +327,8 @@ machine validate_register_struct_op(
                 true -> |decl_err|::CODEC_ERR_ZERO_IDENTITY,
                 false -> |decl_err|::CODEC_OK
             }
-    }
+    };
+    outcome
 }
 
 machine encode_register_struct_op(
@@ -337,7 +344,7 @@ machine encode_register_struct_op(
         false -> 3u64
     };
     let total_size: u64 = head_size +| (register_operand_count(info.operand_shape) *| 8u64);
-    transition {
+    let outcome: u8 = match {
         valid_status != |decl_err|::CODEC_OK -> valid_status,
         !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -351,7 +358,8 @@ machine encode_register_struct_op(
                 false -> mapped
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_fixed_ids_slice(
@@ -361,8 +369,9 @@ machine write_fixed_ids_slice(
     offset: u64
 ) -> u8
     requires offset <= ids.length
-    terminates by ids.length - offset {
-    transition offset == ids.length {
+    terminates by ids.length - offset
+{
+    let outcome: u8 = match offset == ids.length {
         true -> |decl_err|::CODEC_OK,
         false -> {
             let st: u8 = |decl_wire|::write_id(cursor, out, ids[offset]);
@@ -371,7 +380,8 @@ machine write_fixed_ids_slice(
                 false -> st
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_nonzero_slice(
@@ -379,21 +389,23 @@ machine validate_nonzero_slice(
     offset: u64
 ) -> bool8
     requires offset <= ids.length
-    terminates by ids.length - offset {
-    transition offset == ids.length {
+    terminates by ids.length - offset
+{
+    let outcome: bool8 = match offset == ids.length {
         true -> true,
         false ->
             match ids[offset] != 0u64 {
                 true -> validate_nonzero_slice(ids, offset + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine byte_seq_field_trailing_count(
     op_tag: u8
 ) -> u64 {
-    match {
+    transition {
         op_tag == OP_STRUCTURAL_BYTE_SEQ_FIELD_LENGTH -> 1u64,
         op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE -> 3u64,
         op_tag == OP_STRUCTURAL_BYTE_SEQ_FIELD_STORE || op_tag == OP_STRUCTURAL_BYTE_SEQ_FIELD_READ -> 4u64,
@@ -408,7 +420,8 @@ machine encode_byte_seq_field_op(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS {
+    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+{
     let op_tag: u8 = sop.op_tag;
     let is_pred_store: bool8 = op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PREDICATE;
     let fb: u64 = sop.first_b as u64;
@@ -431,7 +444,7 @@ machine encode_byte_seq_field_op(
         is_pred_store -> sop.id_a != 0u64 && sop.id_c != 0u64 && sop.id_c != sop.id_a && sop.id_d != 0u64,
         _ -> sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64 && sop.id_d != 0u64
     };
-    transition {
+    let outcome: u8 = match {
         sop.result_kind != expected_result || sop.sub_tag != 0u8 || sop.flag -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         !core_ids_ok -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         !ids_in_bounds || (cb > 0u64 && !validate_nonzero_slice(@input.struct_ids[fb..fb + cb], 0u64)) -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -440,7 +453,7 @@ machine encode_byte_seq_field_op(
         _ -> {
             let path_size: u64 = operand_path_wire_size(@op_path);
             let total_size: u64 = 9u64 +| path_size +| (trailing_count *| 8u64);
-            transition {
+            match {
                 path_size == 0u64 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !has_capacity(writer.offset, out.length, total_size) -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
@@ -484,7 +497,8 @@ machine encode_byte_seq_field_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_simple_extended_op(
@@ -494,14 +508,14 @@ machine encode_simple_extended_op(
 ) -> u8 {
     let op_tag: u8 = sop.op_tag;
     let no_ranges: bool8 = !sop.flag && sop.count_a == 0u32 && sop.first_b == 0u32 && sop.count_b == 0u32;
-    transition {
+    let outcome: u8 = match {
         op_tag == |bwire|::OP_CPU_SUPPORTS -> {
             let pos: u64 = writer.offset;
-            transition !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_b != 0u64 || sop.id_c != 0u64
+            match !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_b != 0u64 || sop.id_c != 0u64
                     || sop.id_d != 0u64 || sop.id_a > MAX_U8_AS_U64 || !|cpu_tags|::is_valid(sop.sub_tag, sop.id_a as u8) {
                 true -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 false -> {
-                    transition pos <= out.length && 3u64 <= out.length - pos {
+                    match pos <= out.length && 3u64 <= out.length - pos {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: pos, role: writer.role };
@@ -529,11 +543,11 @@ machine encode_simple_extended_op(
         op_tag == OP_ATOMIC_FENCE -> {
             let pos: u64 = writer.offset;
             let fence_ok: bool8 = sop.sub_tag >= |atomic_wire|::TAG_FENCE_RECEIVE && sop.sub_tag <= |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH;
-            transition !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a != 0u64 || sop.id_b != 0u64
+            match !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a != 0u64 || sop.id_b != 0u64
                     || sop.id_c != 0u64 || sop.id_d != 0u64 || !fence_ok {
                 true -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 false -> {
-                    transition pos <= out.length && 2u64 <= out.length - pos {
+                    match pos <= out.length && 2u64 <= out.length - pos {
                         false -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
                         true -> {
                             mutable cursor: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: pos, role: writer.role };
@@ -555,7 +569,7 @@ machine encode_simple_extended_op(
             }
         },
         op_tag == OP_PORT_WRITE -> {
-            transition !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a == 0u64 || sop.id_b > MAX_U16_AS_U64
+            match !no_ranges || sop.first_a != 0u32 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a == 0u64 || sop.id_b > MAX_U16_AS_U64
                     || sop.id_c != 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
@@ -588,7 +602,7 @@ machine encode_simple_extended_op(
             }
         },
         op_tag == OP_NEAREST_IEEE_FLOAT_FMA -> {
-            transition !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
+            match !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
                     || sop.id_b == 0u64 || sop.id_c == 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
@@ -619,7 +633,7 @@ machine encode_simple_extended_op(
                 true -> 17u64,
                 false -> 9u64
             };
-            transition !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
+            match !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_SCALAR || sop.id_a == 0u64
                     || (has_landing && sop.id_b == 0u64) || (!has_landing && sop.id_b != 0u64) || sop.id_c != 0u64 || sop.id_d != 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
@@ -648,7 +662,7 @@ machine encode_simple_extended_op(
             }
         },
         op_tag == OP_BYTE_SEQUENCE_STORE -> {
-            transition !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a == 0u64
+            match !no_ranges || sop.first_a != 0u32 || sop.sub_tag != 0u8 || sop.result_kind != |bwire|::TAG_OP_RESULT_UNIT || sop.id_a == 0u64
                     || sop.id_b == 0u64 || sop.id_c == 0u64 || sop.id_d == 0u64 {
                 true -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false ->
@@ -674,17 +688,19 @@ machine encode_simple_extended_op(
             }
         },
         _ -> |decl_err|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine validate_extended_struct_op(
     input: @|canon|::CanonicalPublishInput,
     sop: |canon|::PublishedStructOp
 ) -> bool8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS {
+    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+{
     let op_tag: u8 = sop.op_tag;
     let no_ranges: bool8 = !sop.flag && sop.count_a == 0u32 && sop.first_b == 0u32 && sop.count_b == 0u32;
-    transition {
+    let outcome: bool8 = match {
         op_tag == |atomic_wire|::OP_ATOMIC_ACCESS || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED -> {
             mutable op_path: |places|::StructuralPathList;
             validate_atomic_struct_op(input, sop, @mutable op_path) == |decl_err|::CODEC_OK
@@ -743,7 +759,8 @@ public machine validate_extended_struct_op(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine encode_struct_op_extended(
@@ -752,9 +769,10 @@ public machine encode_struct_op_extended(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> u8
-    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS {
+    requires input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+{
     let op_tag: u8 = sop.op_tag;
-    transition {
+    let outcome: u8 = match {
         op_tag == |atomic_wire|::OP_ATOMIC_ACCESS || op_tag == |atomic_wire|::OP_ATOMIC_ACCESS_RESTRICTED -> encode_atomic_struct_op(input, out, writer, sop),
         op_tag == |call_ops|::OP_REGISTER_ACCESS_SERVICE || op_tag == |call_ops|::OP_REGISTER_ACCESS_UNPRIVILEGED -> encode_register_struct_op(out, writer, sop),
         |packed_desc|::is_packed_or_descriptor_op_tag(op_tag) ->
@@ -764,5 +782,6 @@ public machine encode_struct_op_extended(
             },
         byte_seq_field_trailing_count(op_tag) != 0u64 -> encode_byte_seq_field_op(input, out, writer, sop),
         _ -> encode_simple_extended_op(out, writer, sop)
-    }
+    };
+    outcome
 }

@@ -27,13 +27,15 @@ public machine structural_window_origins(
         index: u64
     ) -> bool8
         requires index <= origins.length
-        terminates by origins.length - index {
-        transition {
+        terminates by origins.length - index
+    {
+        let outcome: bool8 = match {
             index == origins.length -> true,
             origins[index].place == 0u64 -> false,
             !origins[index].is_live_storage && !parameter_admits_origin(parameters, origins[index].place, required_access, 0u64) -> false,
             _ -> check_origins(parameters, origins, required_access, index + 1u64)
-        }
+        };
+        outcome
     }
 
     machine parameter_admits_origin(
@@ -43,13 +45,15 @@ public machine structural_window_origins(
         index: u64
     ) -> bool8
         requires index <= parameters.length
-        terminates by parameters.length - index {
-        transition {
+        terminates by parameters.length - index
+    {
+        let outcome: bool8 = match {
             index == parameters.length -> false,
             parameters[index].place == place && |capabilities|::access_admits_referent(required_access, parameters[index].access) && |capabilities|::is_nonlinear_multiplicity(parameters[index].multiplicity) ->
                 true,
             _ -> parameter_admits_origin(parameters, place, required_access, index + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -64,18 +68,20 @@ public machine structural_window_selects_child(
         remaining: u64
     ) -> bool8
         requires remaining <= path.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
                 let kind: u8 = path[remaining - 1u64].kind;
-                transition {
+                match {
                     kind == |sp|::SP_SEG_REFERENT -> false,
                     kind == |sp|::SP_SEG_FIELD || kind == |sp|::SP_SEG_FIXED_INDEX || kind == |sp|::SP_SEG_RUNTIME_INDEX -> true,
                     _ -> selects_child(path, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -84,7 +90,7 @@ public machine structural_window_step_admitted(
     current_shape: u8,
     has_literal_length: bool8
 ) -> bool8 {
-    match {
+    transition {
         segment_kind == |sp|::SP_SEG_FIELD || segment_kind == |sp|::SP_SEG_CASE || segment_kind == |sp|::SP_SEG_REFERENT -> true,
         segment_kind == |sp|::SP_SEG_FIXED_INDEX -> current_shape == |sp|::SP_SHAPE_FIXED_ARRAY && has_literal_length,
         segment_kind == |sp|::SP_SEG_RUNTIME_INDEX -> current_shape == |sp|::SP_SHAPE_FIXED_ARRAY || current_shape == |sp|::SP_SHAPE_ELEMENT_VIEW,

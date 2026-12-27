@@ -123,7 +123,8 @@ machine cut(
     ) -> bool8
         terminates?
         requires index < 20 {
-        transition |geometry|::append(output, current) {
+        let selected_branch: bool8 = |geometry|::append(output, current);
+        transition selected_branch {
             true -> edge(subject, output, plane, current, index + 1),
             false -> false
         }

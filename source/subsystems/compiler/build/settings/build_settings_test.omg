@@ -28,7 +28,8 @@ public trait BuildSettingsTests {
 public data BuildSettingsTestFn = machine(bufs: @mutable BuildSettingsBufs) crashes? Trap;
 
 public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BuildSettingsBufs;
     Test(@mutable bufs);
 }
@@ -36,7 +37,8 @@ public machine with_build_settings_bufs<const Test: BuildSettingsTestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -46,7 +48,8 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -66,16 +69,18 @@ machine slice_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= left.length && left.length == right.length
-        terminates by left.length - byte_index {
-        transition byte_index < left.length {
+        terminates by left.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left.length {
             true -> {
-                transition left[byte_index] != right[byte_index] {
+                match left[byte_index] != right[byte_index] {
                     true -> false,
                     _ -> walk(left, right, byte_index + 1u64)
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -83,7 +88,8 @@ public machine test_normalized_settings_and_x86_claim(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Default EvaluatedBuildSettings contract.
     let defaults: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
     assert_true(defaults.application_intent == |tp|::INTENT_CONSOLE);
@@ -170,7 +176,8 @@ public machine test_optimization_rollback_and_display(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `exact_names_reject_aliases_and_duplicates`.
     let empty_request: |req|::OptimizationRollback = |req|::rollback_empty();
     let r_alias: |req|::OptimizationRollbackBuildResult = |req|::rollback_add_exact_name(empty_request, "control_flow_cleanup");
@@ -283,8 +290,9 @@ public machine test_optimization_rollback_and_display(
     )
         requires tag >= 1u8 && tag <= |req|::PAST_RULES
         terminates by |req|::PAST_RULES - tag
-        crashes? Trap {
-        transition tag <= |req|::LAST_RULE {
+        crashes? Trap
+    {
+        match tag <= |req|::LAST_RULE {
             true -> {
                 let one_tag: [u8; 1] = [tag];
                 let req_one: |req|::OptimizationRollback = |req|::rollback_from_tags(@one_tag[..]).rollback;
@@ -301,7 +309,7 @@ public machine test_optimization_rollback_and_display(
                 assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_CHECK, req_one).status == |req|::ROLLBACK_SCOPE_ERR_CHECK_REJECTS_ROLLBACK);
                 assert_true(|req|::rollback_scope_validate(|req|::ROLLBACK_SCOPE_NATIVE, req_one).status == |req|::ROLLBACK_SCOPE_OK);
                 let length: u64 = |cat|::opt_name_copy(tag, scratch);
-                transition length > 0 && length <= scratch.length {
+                match length > 0 && length <= scratch.length {
                     false -> {
                         crash Trap;
                     },
@@ -313,7 +321,7 @@ public machine test_optimization_rollback_and_display(
                 }
             },
             false -> assert_true(|osel|::opt_selections_eq(named.requested_disabled, |req|::rollback_disable_all().requested_disabled))
-        }
+        };
     }
 }
 
@@ -321,7 +329,8 @@ public machine test_settings_extract_rules(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|se|::classify_plain_setting_field("subsystem") == |se|::SETTING_FIELD_SUBSYSTEM);
     assert_true(|se|::classify_plain_setting_field("identifier") == |se|::SETTING_FIELD_IDENTIFIER);
     assert_true(|se|::classify_plain_setting_field("optimizations") == |se|::SETTING_FIELD_OPTIMIZATIONS);
@@ -400,7 +409,8 @@ public machine test_wired_build_settings_entrypoints(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_elf: |ns|::ElfInterpreterSelections = |entrypoints|::elf_selections_empty();
     assert_true(|entrypoints|::elf_selections_count(empty_elf) == 0u64);
 
@@ -417,7 +427,8 @@ public machine test_cpu_feature_rows_and_policies_for(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable settings: |ns|::EvaluatedBuildSettings = |ns|::evaluated_build_settings_default();
     settings.x86_deployment_claim = |ns|::X86_CLAIM_AVX_FMA3;
     settings.cpu_feature_row_count = 1u64;
@@ -469,7 +480,8 @@ public machine test_disabled_default_optimization_warning(
     bufs: @mutable BuildSettingsBufs
 )
     satisfies BuildSettingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let defaults: |osel|::OptimizationSelections = |osel|::opt_selections_default_enabled();
 
     // Empty rollback yields zero-length ok output.

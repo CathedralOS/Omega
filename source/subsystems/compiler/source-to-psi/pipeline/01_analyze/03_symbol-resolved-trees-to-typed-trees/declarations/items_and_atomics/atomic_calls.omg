@@ -65,7 +65,7 @@ public data AtomicPublishOutcome [copy] {
 public machine ordering_valid_for_load(
     order: u8
 ) -> bool8 {
-    match order {
+    transition order {
         0u8 -> true,
         1u8 -> true,
         4u8 -> true,
@@ -76,7 +76,7 @@ public machine ordering_valid_for_load(
 public machine ordering_valid_for_store(
     order: u8
 ) -> bool8 {
-    match order {
+    transition order {
         0u8 -> true,
         2u8 -> true,
         4u8 -> true,
@@ -88,7 +88,7 @@ public machine ordering_valid_compare_exchange_failure(
     success: u8,
     failure: u8
 ) -> bool8 {
-    match success {
+    transition success {
         0u8 -> failure == 0u8,
         1u8 -> failure == 0u8 || failure == 1u8,
         2u8 -> failure == 0u8,
@@ -128,7 +128,7 @@ machine select_args_and_ordering(
     let start: u64 = input.arg_start as u64;
     let count: u64 = input.arg_count as u64;
     let end: u64 = start + count;
-    match end <= args.length {
+    let outcome: AtomicSelectionResult = match end <= args.length {
         false -> empty_selection(2u8),
         true -> {
             let call_args: @[AtomicArgRow] = @args[start..end];
@@ -191,7 +191,8 @@ machine select_args_and_ordering(
                 _ -> empty_selection(0u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_rmw_or_swap(
@@ -199,7 +200,7 @@ machine select_rmw_or_swap(
     call_args: @[AtomicArgRow],
     plan_kind: u8
 ) -> AtomicSelectionResult {
-    match call_args.length == 2u64 {
+    let outcome: AtomicSelectionResult = match call_args.length == 2u64 {
         false -> empty_selection(2u8),
         true -> {
             let val_expr: u32 = call_args[0u64].expr_handle;
@@ -221,7 +222,8 @@ machine select_rmw_or_swap(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_compare_exchange(
@@ -229,7 +231,7 @@ machine select_compare_exchange(
     call_args: @[AtomicArgRow],
     plan_kind: u8
 ) -> AtomicSelectionResult {
-    match call_args.length == 4u64 {
+    let outcome: AtomicSelectionResult = match call_args.length == 4u64 {
         false -> empty_selection(2u8),
         true -> {
             let expected: u32 = call_args[0u64].expr_handle;
@@ -253,28 +255,30 @@ machine select_compare_exchange(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_parsed_atomic_call(
     input: AtomicCallInput,
     args: @[AtomicArgRow]
 ) -> AtomicSelectionResult {
-    match input.operation >= 1u8 && input.operation <= 10u8 && input.receiver_is_atomic {
+    let outcome: AtomicSelectionResult = match input.operation >= 1u8 && input.operation <= 10u8 && input.receiver_is_atomic {
         false -> empty_selection(0u8),
         true ->
             match input.has_machine_arguments || input.has_evidence_arguments || input.has_operational_ack {
                 true -> empty_selection(2u8),
                 false -> select_args_and_ordering(input, args)
             }
-    }
+    };
+    outcome
 }
 
 public machine select_update_initializer(
     input: AtomicCallInput,
     args: @[AtomicArgRow]
 ) -> AtomicSelectionResult {
-    match input.operation >= 3u8 && input.operation <= 8u8 {
+    transition input.operation >= 3u8 && input.operation <= 8u8 {
         false -> empty_selection(0u8),
         true -> select_parsed_atomic_call(input, args)
     }
@@ -284,20 +288,21 @@ public machine select_atomic_store_statement(
     input: AtomicCallInput,
     args: @[AtomicArgRow]
 ) -> AtomicSelectionResult {
-    match input.operation == 2u8 && input.receiver_is_atomic {
+    let outcome: AtomicSelectionResult = match input.operation == 2u8 && input.receiver_is_atomic {
         false -> empty_selection(0u8),
         true ->
             match input.discards_result || input.has_machine_arguments || input.has_evidence_arguments || input.has_operational_ack {
                 true -> empty_selection(2u8),
                 false -> select_args_and_ordering(input, args)
             }
-    }
+    };
+    outcome
 }
 
 machine saturating_inc_u32(
     value: u32
 ) -> u32 {
-    match value < 4294967295u32 {
+    transition value < 4294967295u32 {
         true -> value + 1u32,
         false -> value
     }
@@ -312,8 +317,9 @@ machine apply_atomic_selection_row(
     finalized: u32,
     attached: u32
 ) -> AtomicPublishOutcome
-    requires occ < selections.length {
-    match row.target_kind {
+    requires occ < selections.length
+{
+    let outcome: AtomicPublishOutcome = match row.target_kind {
         2u8 ->
             match row.intrinsic_op == operation {
                 true -> {
@@ -355,7 +361,8 @@ machine apply_atomic_selection_row(
                 finalized_count: finalized,
                 attached_count: attached
             }
-    }
+    };
+    outcome
 }
 
 public machine publish_atomic_call_selection(
@@ -378,8 +385,9 @@ public machine publish_atomic_call_selection(
         attached: u32
     ) -> AtomicPublishOutcome
         requires position <= occurrences.length
-        terminates by occurrences.length - position {
-        transition position < occurrences.length {
+        terminates by occurrences.length - position
+    {
+        let outcome: AtomicPublishOutcome = match position < occurrences.length {
             true -> {
                 let occ: u64 = occurrences[position] as u64;
                 match occ < selections.length {
@@ -418,6 +426,7 @@ public machine publish_atomic_call_selection(
                     finalized_count: finalized,
                     attached_count: attached
                 }
-        }
+        };
+        outcome
     }
 }

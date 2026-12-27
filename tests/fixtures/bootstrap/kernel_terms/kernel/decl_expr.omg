@@ -113,15 +113,21 @@ machine file_import(
     terminates by 128 - i
 {
     transition i < env.alias_count && i < 128 {
-        true -> {
+        true -> file_import_advance(src, env, start, len, i),
+        false -> 128
+    }
+
+    machine file_import_advance(src: @[u8], env: @MathNameEnv, start: u32, len: u32, i: u64) -> u64
+    requires i <= 128
+    terminates by 128 - i
+        requires i < env.alias_count && i < 128 {
             let alias: MathImport = env.aliases[i];
-            match alias.file_id == env.file_id && slice_eq_span(src, alias.name_start, alias.name_len, start, len) {
+            let selected_branch: bool8 = alias.file_id == env.file_id && slice_eq_span(src, alias.name_start, alias.name_len, start, len);
+            transition selected_branch {
                 true -> i,
                 false -> file_import(src, env, start, len, i + 1)
             }
-        },
-        false -> 128
-    }
+        }
 }
 
 public machine env_push_decl(
@@ -219,7 +225,8 @@ machine env_lookup_field(
     ) -> u32
         requires idx < 64
     {
-        transition env.field_owner[idx] == owner && slice_eq_span(src, ns, nl, env.field_start[idx], env.field_len[idx]) {
+        let selected_branch: bool8 = env.field_owner[idx] == owner && slice_eq_span(src, ns, nl, env.field_start[idx], env.field_len[idx]);
+        transition selected_branch {
             true -> env.field_proj[idx],
             _ -> walk(src, env, owner, ns, nl, idx)
         }
@@ -257,7 +264,8 @@ machine env_lookup_level(
     ) -> u32
         requires i < 4
     {
-        transition env.level_len[i] > 0 && slice_eq_span(src, ns, nl, env.level_start[i], env.level_len[i]) {
+        let selected_branch: bool8 = env.level_len[i] > 0 && slice_eq_span(src, ns, nl, env.level_start[i], env.level_len[i]);
+        transition selected_branch {
             true -> i,
             _ -> walk(src, env, ns, nl, i + 1)
         }
@@ -299,16 +307,22 @@ machine expr_owner_decl_id(
         let c0: u32 = ta.c0[cu];
         transition {
             tag == |tm|::T_APPLY && args < 16 -> peel_app(ta, sa, env, c0, args + 1),
-            tag == |tm|::T_VAR && args == 0 && c0 < env.bind_depth && env.bind_depth <= 16 -> {
-                let slot: u64 = ((env.bind_depth - 1) - c0) as u64;
-                ty_const_id(ta, env.parameter_domains[slot])
-            },
-            tag == |tm|::T_CONST -> {
-                let d: |tm|::Declaration = |tm|::sig_get_decl(sa, c0);
-                peel_pi(ta, d.ty, args)
-            },
+            tag == |tm|::T_VAR && args == 0 && c0 < env.bind_depth && env.bind_depth <= 16 -> step_finish(ta, env, cu, args, c0),
+            tag == |tm|::T_CONST -> step_finish_3(ta, sa, cu, args, c0),
             _ -> 65535
         }
+
+        machine step_finish(ta: @|tm|::TermArena, env: @MathNameEnv, cu: u64, args: u32, c0: u32) -> u32
+        requires cu < 16384, args <= 16 {
+                let slot: u64 = ((env.bind_depth - 1) - c0) as u64;
+                ty_const_id(ta, env.parameter_domains[slot])
+            }
+
+        machine step_finish_3(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, cu: u64, args: u32, c0: u32) -> u32
+        requires cu < 16384, args <= 16 {
+                let d: |tm|::Declaration = |tm|::sig_get_decl(sa, c0);
+                peel_pi(ta, d.ty, args)
+            }
     }
     machine peel_pi(
         ta: @|tm|::TermArena,
@@ -366,12 +380,15 @@ machine expected_param_domain(
         let c0: u32 = ta.c0[cu];
         transition {
             tag == |tm|::T_APPLY && args < 16 -> peel_app(ta, sa, c0, args + 1),
-            tag == |tm|::T_CONST -> {
-                let d: |tm|::Declaration = |tm|::sig_get_decl(sa, c0);
-                peel_pi_dom(ta, d.ty, args)
-            },
+            tag == |tm|::T_CONST -> step_finish(ta, sa, cu, args, c0),
             _ -> 0
         }
+
+        machine step_finish(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, cu: u64, args: u32, c0: u32) -> u32
+        requires cu < 16384, args <= 16 {
+                let d: |tm|::Declaration = |tm|::sig_get_decl(sa, c0);
+                peel_pi_dom(ta, d.ty, args)
+            }
     }
     machine peel_pi_dom(
         ta: @|tm|::TermArena,
@@ -382,12 +399,15 @@ machine expected_param_domain(
     {
         transition (ty as u64) < 16384 && ta.tag[ty as u64] == |tm|::T_PI {
             true ->
-                match rem == 0 {
-                    true -> ta.c0[ty as u64],
-                    false -> peel_pi_dom(ta, ta.c1[ty as u64], rem - 1)
-                },
+                peel_pi_dom_advance(ta, ty, rem),
             false -> 0
         }
+
+        machine peel_pi_dom_advance(ta: @|tm|::TermArena, ty: u32, rem: u32) -> u32
+        terminates by rem { transition rem == 0 {
+                    true -> ta.c0[ty as u64],
+                    false -> peel_pi_dom(ta, ta.c1[ty as u64], rem - 1)
+                } }
     }
 }
 
@@ -430,13 +450,13 @@ machine env_push_bind(
 machine env_pop_bind(
     env: @mutable MathNameEnv
 ) {
-    transition env.bind_depth > 0 {
+    match env.bind_depth > 0 {
         true -> {
             env.bind_depth = env.bind_depth - 1;
         },
         _ -> {
         }
-    }
+    };
 }
 
 machine slice_eq_span(
@@ -558,7 +578,7 @@ machine u32_inc(
     d: u32
 ) -> u32 {
     let lim: u32 = 4294967295 - d;
-    match x <= lim {
+    transition x <= lim {
         true -> x + d,
         _ -> 4294967295
     }
@@ -572,7 +592,8 @@ machine skip_ws(
     terminates by 4294967295u32 - pos
 {
     let pu: u64 = pos as u64;
-    transition pos < end && pu < src.length && is_ws(src[pu]) {
+    let selected_branch: bool8 = pos < end && pu < src.length && is_ws(src[pu]);
+    transition selected_branch {
         true -> skip_ws(src, pos + 1, end),
         _ -> pos
     }
@@ -586,7 +607,8 @@ machine scan_ident_end(
     terminates by 4294967295u32 - pos
 {
     let pu: u64 = pos as u64;
-    transition pos < end && pu < src.length && is_ident_cont(src[pu]) {
+    let selected_branch: bool8 = pos < end && pu < src.length && is_ident_cont(src[pu]);
+    transition selected_branch {
         true -> scan_ident_end(src, pos + 1, end),
         _ -> pos
     }
@@ -612,11 +634,15 @@ machine scan_u32(
         transition p < end && pu < src.length {
             true -> chk_digit(src, p, pu, end, acc, any),
             _ ->
-                match any {
+                walk_finish(src, p, end, acc, any, pu)
+        }
+
+        machine walk_finish(src: @[u8], p: u32, end: u32, acc: u32, any: bool8, pu: u64) -> ExprRes
+        terminates by 4294967295u32 - p
+            requires !(p < end && pu < src.length) { transition any {
                     true -> ExprRes { handle: acc, next_pos: p, err: |lvl|::ERR_OK },
                     _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
-                }
-        }
+                } }
     }
     machine chk_digit(
         src: @[u8],
@@ -632,11 +658,15 @@ machine scan_u32(
         transition ch >= 48 && ch <= 57 {
             true -> step(src, p, end, acc, ch - 48),
             _ ->
-                match any {
+                chk_digit_finish(src, p, pu, acc, any, ch)
+        }
+
+        machine chk_digit_finish(src: @[u8], p: u32, pu: u64, acc: u32, any: bool8, ch: u8) -> ExprRes
+        requires p < 4294967295, pu < src.length
+            requires !(ch >= 48 && ch <= 57) { transition any {
                     true -> ExprRes { handle: acc, next_pos: p, err: |lvl|::ERR_OK },
                     _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
-                }
-        }
+                } }
     }
     machine step(
         src: @[u8],
@@ -708,7 +738,8 @@ machine env_lookup_bind(
     ) -> u32
         requires idx < 16, depth <= 16, idx < depth
     {
-        transition env.bind_len[idx] > 0 && slice_eq_span(src, ns, nl, env.bind_start[idx], env.bind_len[idx]) {
+        let selected_branch: bool8 = env.bind_len[idx] > 0 && slice_eq_span(src, ns, nl, env.bind_start[idx], env.bind_len[idx]);
+        transition selected_branch {
             true -> (depth - 1) - idx,
             _ -> walk(src, env, ns, nl, idx, depth)
         }
@@ -752,13 +783,14 @@ machine env_lookup_decl(
     ) -> u32
         requires idx < 64
     {
-        transition (!env.authored || env.decl_file[idx] == file) && (!public_only || env.decl_exported[idx]) && slice_eq_span(
+        let selected_branch: bool8 = (!env.authored || env.decl_file[idx] == file) && (!public_only || env.decl_exported[idx]) && slice_eq_span(
                 src,
                 ns,
                 nl,
                 env.decl_start[idx],
                 env.decl_len[idx]
-            ) {
+            );
+        transition selected_branch {
             true -> env.decl_id[idx],
             _ -> walk(src, env, ns, nl, file, public_only, idx)
         }
@@ -836,7 +868,7 @@ machine bi_push_assumption(
 ) -> u32 {
     let idx: u32 = sa.count;
     let err: u8 = |tm|::sig_push_decl(sa, |tm|::decl_assumption(0, ty));
-    match err == |lvl|::ERR_OK && idx < 4294967295 {
+    transition err == |lvl|::ERR_OK && idx < 4294967295 {
         true -> idx + 1,
         false -> 0
     }
@@ -880,7 +912,7 @@ machine ensure_bi_ty_id(
         requires ku >= 1, ku <= 14
     {
         let cur: u32 = env.bi_ty[ku];
-        transition cur != 0 {
+        let outcome: u32 = match cur != 0 {
             true -> cur,
             false -> {
                 let s0: u32 = bi_type_sort0(la, ta);
@@ -888,7 +920,8 @@ machine ensure_bi_ty_id(
                 env.bi_ty[ku] = id1;
                 id1
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -900,7 +933,7 @@ machine ensure_bi_ty_term(
     kind: u8
 ) -> u32 {
     let id1: u32 = ensure_bi_ty_id(la, ta, sa, env, kind);
-    match id1 > 0 {
+    transition id1 > 0 {
         true -> |tm|::term_const0(ta, id1 - 1),
         false -> 0
     }
@@ -912,7 +945,7 @@ machine ensure_bi_addr_bound(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.bi_addr_bound != 0 {
+    let outcome: u32 = match env.bi_addr_bound != 0 {
         true -> |tm|::term_const0(ta, env.bi_addr_bound - 1),
         false -> {
             let int_t: u32 = ensure_bi_ty_term(la, ta, sa, env, BI_INT);
@@ -926,7 +959,8 @@ machine ensure_bi_addr_bound(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_lit_op(
@@ -935,7 +969,7 @@ machine ensure_bi_lit_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.bi_lit_op != 0 {
+    let outcome: u32 = match env.bi_lit_op != 0 {
         true -> |tm|::term_const0(ta, env.bi_lit_op - 1),
         false -> {
             let s0: u32 = bi_type_sort0(la, ta);
@@ -948,7 +982,8 @@ machine ensure_bi_lit_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_embed_op(
@@ -957,7 +992,7 @@ machine ensure_bi_embed_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.bi_embed_op != 0 {
+    let outcome: u32 = match env.bi_embed_op != 0 {
         true -> |tm|::term_const0(ta, env.bi_embed_op - 1),
         false -> {
             let int_t: u32 = ensure_bi_ty_term(la, ta, sa, env, BI_INT);
@@ -981,7 +1016,8 @@ machine ensure_bi_embed_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_arith_op(
@@ -990,7 +1026,7 @@ machine ensure_bi_arith_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.bi_arith_op != 0 {
+    let outcome: u32 = match env.bi_arith_op != 0 {
         true -> |tm|::term_const0(ta, env.bi_arith_op - 1),
         false -> {
             let s0: u32 = bi_type_sort0(la, ta);
@@ -1007,7 +1043,8 @@ machine ensure_bi_arith_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_neg_op(
@@ -1016,7 +1053,7 @@ machine ensure_bi_neg_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.bi_neg_op != 0 {
+    let outcome: u32 = match env.bi_neg_op != 0 {
         true -> |tm|::term_const0(ta, env.bi_neg_op - 1),
         false -> {
             let s0: u32 = bi_type_sort0(la, ta);
@@ -1031,7 +1068,8 @@ machine ensure_bi_neg_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_cmp_op(
@@ -1045,7 +1083,7 @@ machine ensure_bi_cmp_op(
         true -> env.bi_cmp_bool_op,
         false -> env.bi_cmp_prop_op
     };
-    transition cur != 0 {
+    let outcome: u32 = match cur != 0 {
         true -> |tm|::term_const0(ta, cur - 1),
         false -> {
             let s0: u32 = bi_type_sort0(la, ta);
@@ -1072,7 +1110,8 @@ machine ensure_bi_cmp_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_logic_op(
@@ -1086,7 +1125,7 @@ machine ensure_bi_logic_op(
         true -> env.bi_logic_bool_op,
         false -> env.bi_logic_prop_op
     };
-    transition cur != 0 {
+    let outcome: u32 = match cur != 0 {
         true -> |tm|::term_const0(ta, cur - 1),
         false -> {
             let rt: u32 = match as_bool {
@@ -1109,7 +1148,8 @@ machine ensure_bi_logic_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_bi_not_op(
@@ -1123,7 +1163,7 @@ machine ensure_bi_not_op(
         true -> env.bi_not_bool_op,
         false -> env.bi_not_prop_op
     };
-    transition cur != 0 {
+    let outcome: u32 = match cur != 0 {
         true -> |tm|::term_const0(ta, cur - 1),
         false -> {
             let rt: u32 = match as_bool {
@@ -1145,7 +1185,8 @@ machine ensure_bi_not_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_nat_core_bin_op(
@@ -1154,7 +1195,7 @@ machine ensure_nat_core_bin_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.nat_bin_op != 0 {
+    let outcome: u32 = match env.nat_bin_op != 0 {
         true -> |tm|::term_const0(ta, env.nat_bin_op - 1),
         false -> {
             let nt: u32 = ensure_bi_ty_term(la, ta, sa, env, BI_NAT);
@@ -1176,7 +1217,8 @@ machine ensure_nat_core_bin_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_nat_core_const_op(
@@ -1185,7 +1227,7 @@ machine ensure_nat_core_const_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.nat_const_op != 0 {
+    let outcome: u32 = match env.nat_const_op != 0 {
         true -> |tm|::term_const0(ta, env.nat_const_op - 1),
         false -> {
             let nt: u32 = ensure_bi_ty_term(la, ta, sa, env, BI_NAT);
@@ -1199,7 +1241,8 @@ machine ensure_nat_core_const_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_nat_core_le_op(
@@ -1208,7 +1251,7 @@ machine ensure_nat_core_le_op(
     sa: @mutable |tm|::SignatureArena,
     env: @mutable MathNameEnv
 ) -> u32 {
-    transition env.nat_le_op != 0 {
+    let outcome: u32 = match env.nat_le_op != 0 {
         true -> |tm|::term_const0(ta, env.nat_le_op - 1),
         false -> {
             let nt: u32 = ensure_bi_ty_term(la, ta, sa, env, BI_NAT);
@@ -1231,7 +1274,8 @@ machine ensure_nat_core_le_op(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bi_carrier_of_ty_term(
@@ -1269,12 +1313,17 @@ machine bi_carrier_of_ty_term(
     {
         transition k <= 14 {
             true ->
-                match env.bi_ty[k] == id1 {
-                    true -> (k as u8),
-                    false -> find_bi(env, id1, k + 1)
-                },
+                find_bi_advance(env, id1, k),
             false -> BI_NONE
         }
+
+        machine find_bi_advance(env: @MathNameEnv, id1: u32, k: u64) -> u8
+        requires k <= 15
+        terminates by 15 - k
+            requires k <= 14 { transition env.bi_ty[k] == id1 {
+                    true -> (k as u8),
+                    false -> find_bi(env, id1, k + 1)
+                } }
     }
 }
 
@@ -1299,7 +1348,7 @@ machine bi_carrier_of_expr(
         let tag: u8 = ta.tag[hu];
         let c0: u32 = ta.c0[hu];
         let c1: u32 = ta.c1[hu];
-        transition {
+        let outcome: u8 = match {
             tag == |tm|::T_TWO_ZERO || tag == |tm|::T_TWO_ONE -> BI_BOOL,
             tag == |tm|::T_ID || tag == |tm|::T_SQUASH -> BI_PROP,
             tag == |tm|::T_VAR && c0 < env.bind_depth && env.bind_depth <= 16 -> {
@@ -1309,7 +1358,8 @@ machine bi_carrier_of_expr(
             tag == |tm|::T_CONST -> chk_const(ta, sa, env, c0),
             tag == |tm|::T_APPLY -> chk_app(ta, sa, env, c0, c1),
             _ -> BI_NONE
-        }
+        };
+        outcome
     }
     machine chk_const(
         ta: @|tm|::TermArena,
@@ -1321,13 +1371,14 @@ machine bi_carrier_of_expr(
             true -> did + 1,
             false -> 0
         };
-        transition id1 != 0 && id1 == env.bi_addr_bound {
+        let outcome: u8 = match id1 != 0 && id1 == env.bi_addr_bound {
             true -> BI_INT,
             false -> {
                 let d: |tm|::Declaration = |tm|::sig_get_decl(sa, did);
                 bi_carrier_of_ty_term(ta, env, d.ty)
             }
-        }
+        };
+        outcome
     }
     machine chk_app(
         ta: @|tm|::TermArena,
@@ -1357,7 +1408,7 @@ machine bi_carrier_of_expr(
             true -> fc0 + 1,
             false -> 0
         };
-        transition {
+        let outcome: u8 = match {
             ft == |tm|::T_CONST && fc0_1 != 0 && fc0_1 == env.bi_lit_op -> {
                 let lk: u8 = bi_carrier_of_ty_term(ta, env, arg_h);
                 match lk == BI_INT {
@@ -1377,7 +1428,8 @@ machine bi_carrier_of_expr(
             },
             ft == |tm|::T_APPLY -> chk_app2(ta, env, fc0, fc1),
             _ -> BI_NONE
-        }
+        };
+        outcome
     }
     machine chk_app2(
         ta: @|tm|::TermArena,
@@ -1420,7 +1472,7 @@ machine bi_carrier_of_expr(
         f3: u32,
         ty_arg: u32
     ) -> u8 {
-        transition (f3 as u64) < 16384 && ta.tag[f3 as u64] == |tm|::T_CONST {
+        let outcome: u8 = match (f3 as u64) < 16384 && ta.tag[f3 as u64] == |tm|::T_CONST {
             true -> {
                 let raw: u32 = ta.c0[f3 as u64];
                 let id1: u32 = match raw < 4294967295 {
@@ -1435,7 +1487,8 @@ machine bi_carrier_of_expr(
                 }
             },
             false -> BI_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -1444,7 +1497,7 @@ machine bi_carrier_from_name(
     ns: u32,
     nl: u32
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         span_eq_lit(src, ns, nl, "Int") -> BI_INT,
         span_eq_lit(src, ns, nl, "Nat") -> BI_NAT,
         span_eq_lit(src, ns, nl, "Rat") -> BI_RAT,
@@ -1460,7 +1513,8 @@ machine bi_carrier_from_name(
         span_eq_lit(src, ns, nl, "f32") -> BI_F32,
         span_eq_lit(src, ns, nl, "f64") -> BI_F64,
         _ -> BI_NONE
-    }
+    };
+    outcome
 }
 
 data ParseStack [copy] {
@@ -1533,18 +1587,42 @@ machine lower_expr_iter(
         let p: u32 = skip_ws(src, pos, end);
         let c: u8 = byte_at(src, p, end);
         let allow_num: bool8 = env.authored && (!env.type_annotation || has_open_angle_frame(st, st.sp));
-        transition {
-            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_STEP_CEILING },
-            p >= end -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
-            c == 92 -> start_lam(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps + 1), // '\'
-            c == 40 -> start_lparen(la, ta, sa, env, st, src, p, end, steps + 1), // '('
-            env.authored && !env.type_annotation && c == 33 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 1, steps + 1), // '!'
-            env.authored && !env.type_annotation && c == 45 -> push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 2, steps + 1), // unary '-'
-            allow_num && c >= 48 && c <= 57 -> parse_num_lit(la, ta, sa, env, st, src, p, end, steps + 1),
-            env.authored && c == 124 -> qualified_member(la, ta, sa, env, st, src, p, end, steps + 1),
-            is_ident_start(c) -> parse_ident(la, ta, sa, env, st, src, p, end, steps + 1),
+        let chosen_arm: u32 = match {
+            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> 0u32,
+            p >= end -> 1u32,
+            c == 92 -> 2u32,
+            c == 40 -> 3u32,
+            env.authored && !env.type_annotation && c == 33 -> 4u32,
+            env.authored && !env.type_annotation && c == 45 -> 5u32,
+            allow_num && c >= 48 && c <= 57 -> 6u32,
+            env.authored && c == 124 -> 7u32,
+            is_ident_start(c) -> 8u32,
+            _ -> 9u32,
+        };
+        transition chosen_arm {
+            0u32 -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_STEP_CEILING },
+            1u32 -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM },
+            2u32 -> parse_expr_finish(la, ta, sa, env, st, src, end, steps, p), // '\'
+            3u32 -> start_lparen(la, ta, sa, env, st, src, p, end, steps + 1), // '('
+            4u32 -> parse_expr_finish_5(la, ta, sa, env, st, src, end, steps, p), // '!'
+            5u32 -> parse_expr_finish_6(la, ta, sa, env, st, src, end, steps, p), // unary '-'
+            6u32 -> parse_num_lit(la, ta, sa, env, st, src, p, end, steps + 1),
+            7u32 -> qualified_member(la, ta, sa, env, st, src, p, end, steps + 1),
+            8u32 -> parse_ident(la, ta, sa, env, st, src, p, end, steps + 1),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine parse_expr_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { start_lam(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps + 1) }
+
+        machine parse_expr_finish_5(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 1, steps + 1) }
+
+        machine parse_expr_finish_6(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_prefix(la, ta, sa, env, st, src, u32_inc(p, 1), end, 2, steps + 1) }
     }
     machine push_prefix(
         la: @mutable |lvl|::LevelArena,
@@ -1560,7 +1638,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, FRAME_PREFIX, op, 0, 0) {
+        let selected_branch: bool8 = ps_push(st, FRAME_PREFIX, op, 0, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -1598,12 +1677,16 @@ machine lower_expr_iter(
             false -> 0
         };
         transition lit_op != 0 && ty_t != 0 {
-            true -> {
-                let h: u32 = |tm|::term_app(ta, lit_op, ty_t);
-                after_atom(la, ta, sa, env, st, src, h, s_end, end, steps)
-            },
+            true -> parse_num_lit_finish(la, ta, sa, env, st, src, end, steps, ty_t, lit_op, s_end),
             false -> ExprRes { handle: 0, next_pos: p0, err: |lvl|::ERR_TYPE_MISMATCH }
         }
+
+        machine parse_num_lit_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, ty_t: u32, lit_op: u32, s_end: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires lit_op != 0 && ty_t != 0 {
+                let h: u32 = |tm|::term_app(ta, lit_op, ty_t);
+                after_atom(la, ta, sa, env, st, src, h, s_end, end, steps)
+            }
         machine scan_digits(
             src: @[u8],
             p: u32,
@@ -1637,18 +1720,23 @@ machine lower_expr_iter(
             true -> file_import(src, env, start, stop - start, 0),
             false -> 128
         };
-        transition alias < 128 && byte_at(src, stop, end) == 124 && byte_at(src, u32_inc(stop, 1), end) == 58 && byte_at(src, u32_inc(stop, 2), end) == 58 {
-            true -> {
+        let selected_branch: bool8 = alias < 128 && byte_at(src, stop, end) == 124 && byte_at(src, u32_inc(stop, 1), end) == 58 && byte_at(src, u32_inc(stop, 2), end) == 58;
+        transition selected_branch {
+            true -> qualified_member_finish(la, ta, sa, env, st, src, end, steps, selected_branch, alias, stop),
+            false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+
+        machine qualified_member_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, selected_branch: bool8, alias: u64, stop: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch {
                 let binding: MathImport = env.aliases[alias];
                 let member: u32 = u32_inc(stop, 3);
-                match {
+                transition {
                     binding.target_file == FOUNDATION_FILE -> foundation_member(la, ta, sa, env, st, src, member, end, steps),
                     binding.target_file == NAT_CORE_FILE -> nat_core_member(la, ta, sa, env, st, src, member, end, steps),
                     _ -> source_member(la, ta, sa, env, st, src, member, end, binding.target_file, binding.public_only, steps)
                 }
-            },
-            false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_VARIABLE }
-        }
+            }
     }
     machine nat_core_member(
         la: @mutable |lvl|::LevelArena,
@@ -1704,12 +1792,16 @@ machine lower_expr_iter(
         };
         let decl: u32 = env_lookup_decl(src, env, start, len, file, public_only);
         transition file > 0 && len > 0 && decl != 65535 {
-            true -> {
-                let h: u32 = |tm|::term_const0(ta, decl);
-                after_atom(la, ta, sa, env, st, src, h, stop, end, steps)
-            },
+            true -> source_member_finish(la, ta, sa, env, st, src, end, file, steps, decl, len, stop),
             false -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
+
+        machine source_member_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, file: u64, steps: u32, decl: u32, len: u32, stop: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires file > 0 && len > 0 && decl != 65535 {
+                let h: u32 = |tm|::term_const0(ta, decl);
+                after_atom(la, ta, sa, env, st, src, h, stop, end, steps)
+            }
     }
     machine foundation_member(
         la: @mutable |lvl|::LevelArena,
@@ -1732,27 +1824,41 @@ machine lower_expr_iter(
         let strict: bool8 = span_eq_lit(src, start, len, "Strict");
         let open: u32 = skip_ws(src, stop, end);
         let formation: u8 = foundation_formation(src, start, len);
-        transition {
-            env.type_annotation && (formation == FOUNDATION_SQUASH || formation == FOUNDATION_BOX) && byte_at(src, open, end) == 60 ->
-                push_call(la, ta, sa, env, st, src, u32_inc(open, 1), end, FRAME_FOUNDATION_ARGUMENT, formation, steps),
-            formation != 0 && (!env.type_annotation || formation == FOUNDATION_IDENTITY) && byte_at(src, open, end) == 58 && byte_at(src, u32_inc(open, 1), end) == 58 && byte_at(src, u32_inc(open, 2), end) == 60 ->
-                push_call(la, ta, sa, env, st, src, u32_inc(open, 3), end, FRAME_FOUNDATION_ARGUMENT, formation, steps),
-            (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60 ->
+        let condition_met: bool8 = env.type_annotation && (formation == FOUNDATION_SQUASH || formation == FOUNDATION_BOX) && byte_at(src, open, end) == 60;
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            formation != 0 && (!env.type_annotation || formation == FOUNDATION_IDENTITY) && byte_at(src, open, end) == 58 && byte_at(src, u32_inc(open, 1), end) == 58 && byte_at(src, u32_inc(open, 2), end) == 60 -> 1u32,
+            (strict || span_eq_lit(src, start, len, "Type")) && byte_at(src, open, end) == 60 -> 2u32,
+            _ -> 3u32,
+        };
+        transition chosen_arm {
+            0u32 ->
+                foundation_member_finish(la, ta, sa, env, st, src, end, steps, formation, open),
+            1u32 ->
+                foundation_member_finish_2(la, ta, sa, env, st, src, end, steps, formation, open),
+            2u32 ->
                 foundation_sort(la, ta, sa, env, st, src, open, end, strict, steps),
             _ -> ExprRes { handle: 0, next_pos: start, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
+
+        machine foundation_member_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, formation: u8, open: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS { push_call(la, ta, sa, env, st, src, u32_inc(open, 1), end, FRAME_FOUNDATION_ARGUMENT, formation, steps) }
+
+        machine foundation_member_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, formation: u8, open: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS { push_call(la, ta, sa, env, st, src, u32_inc(open, 3), end, FRAME_FOUNDATION_ARGUMENT, formation, steps) }
     }
     machine foundation_formation(
         src: @[u8],
         start: u32,
         len: u32
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             span_eq_lit(src, start, len, "Identity") -> FOUNDATION_IDENTITY,
             span_eq_lit(src, start, len, "Squash") -> FOUNDATION_SQUASH,
             span_eq_lit(src, start, len, "Box") -> FOUNDATION_BOX,
             _ -> 0
-        }
+        };
+        outcome
     }
     machine foundation_sort(
         la: @mutable |lvl|::LevelArena,
@@ -1770,7 +1876,8 @@ machine lower_expr_iter(
     {
         let p: u32 = skip_ws(src, u32_inc(open, 1), end);
         let ch: u8 = byte_at(src, p, end);
-        transition is_ident_start(ch) {
+        let selected_branch: bool8 = is_ident_start(ch);
+        transition selected_branch {
             true -> sort_param(la, ta, sa, env, st, src, p, end, strict, steps),
             false -> sort_const(la, ta, sa, env, st, src, open, p, end, strict, steps)
         }
@@ -1795,14 +1902,19 @@ machine lower_expr_iter(
             };
             let lidx: u32 = env_lookup_level(src, env, p, nl);
             let close: u32 = skip_ws(src, ne, end);
-            transition lidx < env.level_arity && lidx < 4 && byte_at(src, close, end) == 62 {
-                true -> {
+            let selected_branch: bool8 = lidx < env.level_arity && lidx < 4 && byte_at(src, close, end) == 62;
+            transition selected_branch {
+                true -> sort_param_finish(la, ta, sa, env, st, src, end, strict, steps, selected_branch, close, lidx),
+                false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_LEVEL_PARAM }
+            }
+
+            machine sort_param_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, strict: bool8, steps: u32, selected_branch: bool8, close: u32, lidx: u32) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires selected_branch {
                     let lv: u16 = |lvl|::level_param(la, lidx);
                     let h: u32 = |tm|::term_sort(la, ta, lv, strict);
                     after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, steps)
-                },
-                false -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_UNBOUND_LEVEL_PARAM }
-            }
+                }
         }
         machine sort_const(
             la: @mutable |lvl|::LevelArena,
@@ -1821,14 +1933,19 @@ machine lower_expr_iter(
         {
             let level: ExprRes = scan_u32(src, p, end);
             let close: u32 = skip_ws(src, level.next_pos, end);
-            transition level.err == |lvl|::ERR_OK && byte_at(src, close, end) == 62 {
-                true -> {
+            let selected_branch: bool8 = level.err == |lvl|::ERR_OK && byte_at(src, close, end) == 62;
+            transition selected_branch {
+                true -> sort_const_finish(la, ta, sa, env, st, src, end, strict, steps, selected_branch, close, level),
+                false -> ExprRes { handle: 0, next_pos: open, err: |lvl|::ERR_DUMMY_TERM }
+            }
+
+            machine sort_const_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, strict: bool8, steps: u32, selected_branch: bool8, close: u32, level: ExprRes) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires selected_branch {
                     let lv: u16 = |lvl|::level_const(la, level.handle);
                     let h: u32 = |tm|::term_sort(la, ta, lv, strict);
                     after_atom(la, ta, sa, env, st, src, h, u32_inc(close, 1), end, steps)
-                },
-                false -> ExprRes { handle: 0, next_pos: open, err: |lvl|::ERR_DUMMY_TERM }
-            }
+                }
         }
     }
     machine start_lam(
@@ -1851,10 +1968,15 @@ machine lower_expr_iter(
             _ -> 0
         };
         let col_p: u32 = skip_ws(src, ne, end);
-        transition nl > 0 && byte_at(src, col_p, end) == 58 { // ':'
-            true -> push_lam_dom(la, ta, sa, env, st, src, ns, nl, u32_inc(col_p, 1), end, steps),
+        let selected_branch: bool8 = nl > 0 && byte_at(src, col_p, end) == 58;
+        transition selected_branch { // ':'
+            true -> start_lam_finish(la, ta, sa, env, st, src, end, steps, selected_branch, col_p, nl, ns),
             _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine start_lam_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, selected_branch: bool8, col_p: u32, nl: u32, ns: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { push_lam_dom(la, ta, sa, env, st, src, ns, nl, u32_inc(col_p, 1), end, steps) }
     }
     machine push_lam_dom(
         la: @mutable |lvl|::LevelArena,
@@ -1871,7 +1993,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, 1, 0, ns, nl) {
+        let selected_branch: bool8 = ps_push(st, 1, 0, ns, nl);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -1897,10 +2020,15 @@ machine lower_expr_iter(
             _ -> ns
         };
         let col_p: u32 = skip_ws(src, ne, end);
-        transition ne > ns && byte_at(src, col_p, end) == 58 { // `(x : A) -> B`
-            true -> push_npi_dom(la, ta, sa, env, st, src, ns, ne - ns, u32_inc(col_p, 1), end, steps),
+        let selected_branch: bool8 = ne > ns && byte_at(src, col_p, end) == 58;
+        transition selected_branch { // `(x : A) -> B`
+            true -> start_lparen_finish(la, ta, sa, env, st, src, end, steps, selected_branch, col_p, ne, ns),
             _ -> push_group(la, ta, sa, env, st, src, p1, end, steps)
         }
+
+        machine start_lparen_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, selected_branch: bool8, col_p: u32, ne: u32, ns: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { push_npi_dom(la, ta, sa, env, st, src, ns, ne - ns, u32_inc(col_p, 1), end, steps) }
     }
     machine push_npi_dom(
         la: @mutable |lvl|::LevelArena,
@@ -1917,7 +2045,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, 3, 0, ns, nl) {
+        let selected_branch: bool8 = ps_push(st, 3, 0, ns, nl);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -1935,7 +2064,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, 6, 0, 0, 0) {
+        let selected_branch: bool8 = ps_push(st, 6, 0, 0, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -1960,12 +2090,16 @@ machine lower_expr_iter(
         };
         let b_idx: u32 = env_lookup_bind(src, env, ns, nl);
         transition b_idx != 65535 {
-            true -> {
-                let vh: u32 = |tm|::term_var(ta, b_idx);
-                after_atom(la, ta, sa, env, st, src, vh, ne, end, steps)
-            },
+            true -> parse_ident_finish(la, ta, sa, env, st, src, end, steps, b_idx, ne),
             _ -> parse_decl_or_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps)
         }
+
+        machine parse_ident_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, b_idx: u32, ne: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires b_idx != 65535 {
+                let vh: u32 = |tm|::term_var(ta, b_idx);
+                after_atom(la, ta, sa, env, st, src, vh, ne, end, steps)
+            }
     }
     machine parse_decl_or_builtin(
         la: @mutable |lvl|::LevelArena,
@@ -1984,12 +2118,16 @@ machine lower_expr_iter(
     {
         let d_idx: u32 = env_lookup_decl(src, env, ns, nl, env.file_id, false);
         transition d_idx != 65535 {
-            true -> {
-                let ch: u32 = |tm|::term_const0(ta, d_idx);
-                after_atom(la, ta, sa, env, st, src, ch, ne, end, steps)
-            },
+            true -> parse_decl_or_builtin_finish(la, ta, sa, env, st, src, ne, end, steps, d_idx),
             _ -> parse_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps)
         }
+
+        machine parse_decl_or_builtin_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32, d_idx: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires d_idx != 65535 {
+                let ch: u32 = |tm|::term_const0(ta, d_idx);
+                after_atom(la, ta, sa, env, st, src, ch, ne, end, steps)
+            }
     }
     machine parse_builtin(
         la: @mutable |lvl|::LevelArena,
@@ -2006,38 +2144,71 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition {
-            span_eq_lit(src, ns, nl, "bool8") -> {
-                let h: u32 = |tm|::term_two(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
-            },
-            span_eq_lit(src, ns, nl, "false") -> {
-                let h: u32 = |tm|::term_two_zero(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
-            },
-            span_eq_lit(src, ns, nl, "true") -> {
-                let h: u32 = |tm|::term_two_one(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
-            },
-            env.authored -> parse_authored_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps),
-            span_eq_lit(src, ns, nl, "Type") -> do_sort(la, ta, sa, env, st, src, ne, end, false, steps),
-            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> do_sort(la, ta, sa, env, st, src, ne, end, true, steps),
-            span_eq_lit(src, ns, nl, "Two") -> do_two(la, ta, sa, env, st, src, ne, end, steps),
-            span_eq_lit(src, ns, nl, "Empty") || span_eq_lit(src, ns, nl, "Never") -> {
-                let h: u32 = |tm|::term_empty(ta);
-                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
-            },
-            span_eq_lit(src, ns, nl, "Id") -> start_call(la, ta, sa, env, st, src, ne, end, 11, 1, steps),
-            span_eq_lit(src, ns, nl, "refl") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 1, steps),
-            span_eq_lit(src, ns, nl, "Squash") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 1, steps),
-            span_eq_lit(src, ns, nl, "squash") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 2, steps),
-            span_eq_lit(src, ns, nl, "Box") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 2, steps),
-            span_eq_lit(src, ns, nl, "box") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 3, steps),
-            span_eq_lit(src, ns, nl, "pair") -> start_call(la, ta, sa, env, st, src, ne, end, 9, 4, steps),
-            span_eq_lit(src, ns, nl, "fst") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 3, steps),
-            span_eq_lit(src, ns, nl, "snd") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 4, steps),
+        let condition_met: bool8 = span_eq_lit(src, ns, nl, "bool8");
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            span_eq_lit(src, ns, nl, "false") -> 1u32,
+            span_eq_lit(src, ns, nl, "true") -> 2u32,
+            env.authored -> 3u32,
+            span_eq_lit(src, ns, nl, "Type") -> 4u32,
+            span_eq_lit(src, ns, nl, "Strict") || span_eq_lit(src, ns, nl, "Prop") -> 5u32,
+            span_eq_lit(src, ns, nl, "Two") -> 6u32,
+            span_eq_lit(src, ns, nl, "Empty") || span_eq_lit(src, ns, nl, "Never") -> 7u32,
+            span_eq_lit(src, ns, nl, "Id") -> 8u32,
+            span_eq_lit(src, ns, nl, "refl") -> 9u32,
+            span_eq_lit(src, ns, nl, "Squash") -> 10u32,
+            span_eq_lit(src, ns, nl, "squash") -> 11u32,
+            span_eq_lit(src, ns, nl, "Box") -> 12u32,
+            span_eq_lit(src, ns, nl, "box") -> 13u32,
+            span_eq_lit(src, ns, nl, "pair") -> 14u32,
+            span_eq_lit(src, ns, nl, "fst") -> 15u32,
+            span_eq_lit(src, ns, nl, "snd") -> 16u32,
+            _ -> 17u32,
+        };
+        transition chosen_arm {
+            0u32 -> parse_builtin_finish(la, ta, sa, env, st, src, ne, end, steps),
+            1u32 -> parse_builtin_finish_2(la, ta, sa, env, st, src, ne, end, steps),
+            2u32 -> parse_builtin_finish_3(la, ta, sa, env, st, src, ne, end, steps),
+            3u32 -> parse_authored_builtin(la, ta, sa, env, st, src, ns, nl, ne, end, steps),
+            4u32 -> do_sort(la, ta, sa, env, st, src, ne, end, false, steps),
+            5u32 -> do_sort(la, ta, sa, env, st, src, ne, end, true, steps),
+            6u32 -> do_two(la, ta, sa, env, st, src, ne, end, steps),
+            7u32 -> parse_builtin_finish_8(la, ta, sa, env, st, src, ne, end, steps),
+            8u32 -> start_call(la, ta, sa, env, st, src, ne, end, 11, 1, steps),
+            9u32 -> start_call(la, ta, sa, env, st, src, ne, end, 9, 1, steps),
+            10u32 -> start_call(la, ta, sa, env, st, src, ne, end, 8, 1, steps),
+            11u32 -> start_call(la, ta, sa, env, st, src, ne, end, 9, 2, steps),
+            12u32 -> start_call(la, ta, sa, env, st, src, ne, end, 8, 2, steps),
+            13u32 -> start_call(la, ta, sa, env, st, src, ne, end, 9, 3, steps),
+            14u32 -> start_call(la, ta, sa, env, st, src, ne, end, 9, 4, steps),
+            15u32 -> start_call(la, ta, sa, env, st, src, ne, end, 8, 3, steps),
+            16u32 -> start_call(la, ta, sa, env, st, src, ne, end, 8, 4, steps),
             _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
         }
+
+        machine parse_builtin_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_two(ta);
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
+            }
+
+        machine parse_builtin_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_two_zero(ta);
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
+            }
+
+        machine parse_builtin_finish_3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_two_one(ta);
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
+            }
+
+        machine parse_builtin_finish_8(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_empty(ta);
+                after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
+            }
     }
     machine parse_authored_builtin(
         la: @mutable |lvl|::LevelArena,
@@ -2056,18 +2227,27 @@ machine lower_expr_iter(
     {
         let bk: u8 = bi_carrier_from_name(src, ns, nl);
         let is_addr_cc: bool8 = bk == BI_ADDRESS && !env.type_annotation && byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
+        let condition_met: bool8 = !env.type_annotation && span_eq_lit(src, ns, nl, "embed");
         transition {
-            !env.type_annotation && span_eq_lit(src, ns, nl, "embed") -> start_call(la, ta, sa, env, st, src, ne, end, 8, 5, steps),
-            is_addr_cc -> parse_addr_member(la, ta, sa, env, st, src, u32_inc(ne, 2), end, steps),
-            bk != BI_NONE -> {
+            condition_met -> start_call(la, ta, sa, env, st, src, ne, end, 8, 5, steps),
+            is_addr_cc -> parse_authored_builtin_finish(la, ta, sa, env, st, src, ne, end, steps, is_addr_cc),
+            bk != BI_NONE -> parse_authored_builtin_finish_3(la, ta, sa, env, st, src, ns, ne, end, steps, bk),
+            _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+
+        machine parse_authored_builtin_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32, is_addr_cc: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires is_addr_cc { parse_addr_member(la, ta, sa, env, st, src, u32_inc(ne, 2), end, steps) }
+
+        machine parse_authored_builtin_finish_3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ns: u32, ne: u32, end: u32, steps: u32, bk: u8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires bk != BI_NONE {
                 let h: u32 = ensure_bi_ty_term(la, ta, sa, env, bk);
-                match h != 0 {
+                transition h != 0 {
                     true -> after_atom(la, ta, sa, env, st, src, h, ne, end, steps),
                     false -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_ARENA_OVERFLOW }
                 }
-            },
-            _ -> ExprRes { handle: 0, next_pos: ns, err: |lvl|::ERR_UNBOUND_VARIABLE }
-        }
+            }
         machine parse_addr_member(
             la: @mutable |lvl|::LevelArena,
             ta: @mutable |tm|::TermArena,
@@ -2086,16 +2266,21 @@ machine lower_expr_iter(
                 true -> me - ms,
                 false -> 0
             };
-            transition span_eq_lit(src, ms, ml, "Bound") {
-                true -> {
+            let selected_branch: bool8 = span_eq_lit(src, ms, ml, "Bound");
+            transition selected_branch {
+                true -> parse_addr_member_finish(la, ta, sa, env, st, src, ms, end, steps, selected_branch, me),
+                false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_UNBOUND_VARIABLE }
+            }
+
+            machine parse_addr_member_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ms: u32, end: u32, steps: u32, selected_branch: bool8, me: u32) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires selected_branch {
                     let h: u32 = ensure_bi_addr_bound(la, ta, sa, env);
-                    match h != 0 {
+                    transition h != 0 {
                         true -> after_atom(la, ta, sa, env, st, src, h, me, end, steps),
                         false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_ARENA_OVERFLOW }
                     }
-                },
-                false -> ExprRes { handle: 0, next_pos: ms, err: |lvl|::ERR_UNBOUND_VARIABLE }
-            }
+                }
         }
     }
     machine do_sort(
@@ -2115,23 +2300,35 @@ machine lower_expr_iter(
         let p: u32 = skip_ws(src, ne, end);
         let c: u8 = byte_at(src, p, end);
         transition c >= 48 && c <= 57 {
-            true -> {
+            true -> do_sort_finish(la, ta, sa, env, st, src, end, is_strict, steps, c, p),
+            _ -> do_sort_finish_2(la, ta, sa, env, st, src, ne, end, is_strict, steps, c)
+        }
+
+        machine do_sort_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, is_strict: bool8, steps: u32, c: u8, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c >= 48 && c <= 57 {
                 let nr: ExprRes = scan_u32(src, p, end);
-                match nr.err == |lvl|::ERR_OK {
-                    true -> {
+                transition nr.err == |lvl|::ERR_OK {
+                    true -> do_sort_step_2(la, ta, sa, env, st, src, end, is_strict, steps, c, nr),
+                    _ -> nr
+                }
+
+                machine do_sort_step_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, is_strict: bool8, steps: u32, c: u8, nr: ExprRes) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c >= 48 && c <= 57 {
                         let lv: u16 = |lvl|::level_const(la, nr.handle);
                         let sh: u32 = |tm|::term_sort(la, ta, lv, is_strict);
                         after_atom(la, ta, sa, env, st, src, sh, nr.next_pos, end, steps)
-                    },
-                    _ -> nr
-                }
-            },
-            _ -> {
+                    }
+            }
+
+        machine do_sort_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, is_strict: bool8, steps: u32, c: u8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires !(c >= 48 && c <= 57) {
                 let lv0: u16 = |lvl|::level_const(la, 0);
                 let sh: u32 = |tm|::term_sort(la, ta, lv0, is_strict);
                 after_atom(la, ta, sa, env, st, src, sh, ne, end, steps)
             }
-        }
     }
     machine do_two(
         la: @mutable |lvl|::LevelArena,
@@ -2146,13 +2343,18 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58 { // "::"
+        let selected_branch: bool8 = byte_at(src, ne, end) == 58 && byte_at(src, u32_inc(ne, 1), end) == 58;
+        transition selected_branch { // "::"
             true -> do_two_ctor(la, ta, sa, env, st, src, ne, end, steps),
-            _ -> {
+            _ -> do_two_finish(la, ta, sa, env, st, src, ne, end, steps, selected_branch)
+        }
+
+        machine do_two_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], ne: u32, end: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires !(selected_branch) {
                 let h: u32 = |tm|::term_two(ta);
                 after_atom(la, ta, sa, env, st, src, h, ne, end, steps)
             }
-        }
         machine do_two_ctor(
             la: @mutable |lvl|::LevelArena,
             ta: @mutable |tm|::TermArena,
@@ -2175,16 +2377,24 @@ machine lower_expr_iter(
             let is_zero: bool8 = span_eq_lit(src, cs, cl, "Zero");
             let is_one: bool8 = !is_zero && span_eq_lit(src, cs, cl, "One");
             transition {
-                is_zero -> {
-                    let h: u32 = |tm|::term_two_zero(ta);
-                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
-                },
-                is_one -> {
-                    let h: u32 = |tm|::term_two_one(ta);
-                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
-                },
+                is_zero -> do_two_ctor_finish(la, ta, sa, env, st, src, end, steps, is_zero, ce),
+                is_one -> do_two_ctor_finish_2(la, ta, sa, env, st, src, end, steps, is_one, ce),
                 _ -> ExprRes { handle: 0, next_pos: cs, err: |lvl|::ERR_DUMMY_TERM }
             }
+
+            machine do_two_ctor_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, is_zero: bool8, ce: u32) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires is_zero {
+                    let h: u32 = |tm|::term_two_zero(ta);
+                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
+                }
+
+            machine do_two_ctor_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, is_one: bool8, ce: u32) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires is_one {
+                    let h: u32 = |tm|::term_two_one(ta);
+                    after_atom(la, ta, sa, env, st, src, h, ce, end, steps)
+                }
         }
     }
     machine start_call(
@@ -2203,10 +2413,15 @@ machine lower_expr_iter(
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         let lp: u32 = skip_ws(src, ne, end);
-        transition byte_at(src, lp, end) == 40 { // '('
-            true -> push_call(la, ta, sa, env, st, src, u32_inc(lp, 1), end, frame_k, op, steps),
+        let selected_branch: bool8 = byte_at(src, lp, end) == 40;
+        transition selected_branch { // '('
+            true -> start_call_finish(la, ta, sa, env, st, src, end, frame_k, op, steps, selected_branch, lp),
             _ -> ExprRes { handle: 0, next_pos: lp, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine start_call_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, frame_k: u8, op: u8, steps: u32, selected_branch: bool8, lp: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { push_call(la, ta, sa, env, st, src, u32_inc(lp, 1), end, frame_k, op, steps) }
     }
     machine push_call(
         la: @mutable |lvl|::LevelArena,
@@ -2223,7 +2438,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, frame_k, op, 0, 0) {
+        let selected_branch: bool8 = ps_push(st, frame_k, op, 0, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -2294,7 +2510,7 @@ machine lower_expr_iter(
     ) -> u32 {
         let k: u8 = bi_carrier_of_expr(ta, sa, env, val);
         let wb: bool8 = env.want_bool_result;
-        transition op {
+        let outcome: u32 = match op {
             1 -> { // '!'
                 let as_bool: bool8 = k == BI_BOOL || (k == BI_NONE && wb);
                 let nop: u32 = ensure_bi_not_op(la, ta, sa, env, as_bool);
@@ -2305,7 +2521,8 @@ machine lower_expr_iter(
             },
             2 -> build_prefix_neg(la, ta, sa, env, k, val),
             _ -> 0
-        }
+        };
+        outcome
     }
     machine build_prefix_neg(
         la: @mutable |lvl|::LevelArena,
@@ -2315,7 +2532,7 @@ machine lower_expr_iter(
         k: u8,
         val: u32
     ) -> u32 {
-        transition {
+        let outcome: u32 = match {
             k == BI_UNTYPED_LIT -> val,
             k == BI_INT || k == BI_RAT || (k >= BI_I8 && k <= BI_F64) -> {
                 let neg_op: u32 = ensure_bi_neg_op(la, ta, sa, env);
@@ -2329,7 +2546,8 @@ machine lower_expr_iter(
                 }
             },
             _ -> 0
-        }
+        };
+        outcome
     }
     machine rewrite_lit_for_carrier(
         la: @mutable |lvl|::LevelArena,
@@ -2342,7 +2560,7 @@ machine lower_expr_iter(
     ) -> u32 {
         let can_coerce: bool8 = cur_k == BI_UNTYPED_LIT && (target_k == BI_INT || target_k == BI_NAT || target_k == BI_RAT || (target_k >= BI_U8
             && target_k <= BI_I64));
-        transition can_coerce {
+        let outcome: u32 = match can_coerce {
             true -> {
                 let lit_op: u32 = ensure_bi_lit_op(la, ta, sa, env);
                 let ty_t: u32 = ensure_bi_ty_term(la, ta, sa, env, target_k);
@@ -2352,7 +2570,8 @@ machine lower_expr_iter(
                 }
             },
             false -> h
-        }
+        };
+        outcome
     }
     machine maybe_coerce_call_arg(
         la: @mutable |lvl|::LevelArena,
@@ -2363,14 +2582,15 @@ machine lower_expr_iter(
         arg: u32
     ) -> u32 {
         let ak: u8 = bi_carrier_of_expr(ta, sa, env, arg);
-        transition ak == BI_UNTYPED_LIT {
+        let outcome: u32 = match ak == BI_UNTYPED_LIT {
             true -> {
                 let dom: u32 = expected_param_domain(ta, sa, fn_h);
                 let dk: u8 = bi_carrier_of_ty_term(ta, env, dom);
                 rewrite_lit_for_carrier(la, ta, sa, env, arg, ak, dk)
             },
             false -> arg
-        }
+        };
+        outcome
     }
     machine build_infix_term(
         la: @mutable |lvl|::LevelArena,
@@ -2392,7 +2612,7 @@ machine lower_expr_iter(
         let lhs: u32 = rewrite_lit_for_carrier(la, ta, sa, env, lhs0, lk, base_k);
         let rhs: u32 = rewrite_lit_for_carrier(la, ta, sa, env, rhs0, rk, base_k);
         let wb: bool8 = env.want_bool_result;
-        transition {
+        let outcome: u32 = match {
             op == INFIX_OR || op == INFIX_AND -> {
                 let as_bool: bool8 = base_k == BI_BOOL || (base_k == BI_NONE && wb);
                 let lop: u32 = ensure_bi_logic_op(la, ta, sa, env, as_bool);
@@ -2447,7 +2667,8 @@ machine lower_expr_iter(
                     false -> 0
                 }
             }
-        }
+        };
+        outcome
     }
     machine has_open_angle_frame(
         st: @ParseStack,
@@ -2505,18 +2726,54 @@ machine lower_expr_iter(
         };
         let iprec: u32 = infix_prec(iop);
         let pop_inf: bool8 = iop != 0 && sp > 0 && sp <= 32 && st.kind[sp - 1] == FRAME_INFIX && st.h1[sp - 1] >= iprec;
-        transition {
-            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING },
-            env.authored && !env.type_annotation && byte_at(src, p, end) == 46 -> apply_field_proj(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '.'
-            is_ty_angle -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '<'
-            is_turbofish -> push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 3), end, steps + 1), // '::<'
-            byte_at(src, p, end) == 40 -> push_app(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1), // '('
-            sp > 0 && sp <= 32 && has_pfx -> reduce_prefix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
-            sp > 0 && sp <= 32 && pop_inf -> reduce_infix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
-            iop != 0 -> push_infix(la, ta, sa, env, st, src, iop, val, iprec, u32_inc(p, infix_len(iop)), end, steps + 1),
-            match_arrow(src, p, end) -> push_arrow(la, ta, sa, env, st, src, val, u32_inc(p, 2), end, steps + 1), // "->"
+        let chosen_arm: u32 = match {
+            steps >= |lvl|::DEFAULT_CONVERSION_STEPS -> 0u32,
+            env.authored && !env.type_annotation && byte_at(src, p, end) == 46 -> 1u32,
+            is_ty_angle -> 2u32,
+            is_turbofish -> 3u32,
+            byte_at(src, p, end) == 40 -> 4u32,
+            sp > 0 && sp <= 32 && has_pfx -> 5u32,
+            sp > 0 && sp <= 32 && pop_inf -> 6u32,
+            iop != 0 -> 7u32,
+            match_arrow(src, p, end) -> 8u32,
+            _ -> 9u32,
+        };
+        transition chosen_arm {
+            0u32 -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING },
+            1u32 -> after_atom_finish(la, ta, sa, env, st, src, val, end, steps, p), // '.'
+            2u32 -> after_atom_finish_3(la, ta, sa, env, st, src, val, end, steps, p), // '<'
+            3u32 -> after_atom_finish_4(la, ta, sa, env, st, src, val, end, steps, p), // '::<'
+            4u32 -> after_atom_finish_5(la, ta, sa, env, st, src, val, end, steps, p), // '('
+            5u32 -> reduce_prefix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
+            6u32 -> reduce_infix(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
+            7u32 -> after_atom_finish_8(la, ta, sa, env, st, src, val, end, steps, iprec, iop, p),
+            8u32 -> after_atom_finish_9(la, ta, sa, env, st, src, val, end, steps, p), // "->"
             _ -> unwind(la, ta, sa, env, st, src, val, pos, end, steps + 1)
         }
+
+        machine after_atom_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { apply_field_proj(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1) }
+
+        machine after_atom_finish_3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1) }
+
+        machine after_atom_finish_4(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_angle_arg(la, ta, sa, env, st, src, val, u32_inc(p, 3), end, steps + 1) }
+
+        machine after_atom_finish_5(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_app(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps + 1) }
+
+        machine after_atom_finish_8(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, iprec: u32, iop: u8, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_infix(la, ta, sa, env, st, src, iop, val, iprec, u32_inc(p, infix_len(iop)), end, steps + 1) }
+
+        machine after_atom_finish_9(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps { push_arrow(la, ta, sa, env, st, src, val, u32_inc(p, 2), end, steps + 1) }
     }
     machine reduce_prefix(
         la: @mutable |lvl|::LevelArena,
@@ -2581,7 +2838,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, FRAME_INFIX, op, lhs, prec) {
+        let selected_branch: bool8 = ps_push(st, FRAME_INFIX, op, lhs, prec);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -2600,7 +2858,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, 7, 0, fn_h, 0) {
+        let selected_branch: bool8 = ps_push(st, 7, 0, fn_h, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -2619,7 +2878,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, FRAME_ANGLE_ARG, 0, fn_h, 0) {
+        let selected_branch: bool8 = ps_push(st, FRAME_ANGLE_ARG, 0, fn_h, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -2656,13 +2916,17 @@ machine lower_expr_iter(
             false -> 65535
         };
         transition proj != 65535 {
-            true -> {
+            true -> apply_field_proj_finish(la, ta, sa, env, st, src, val, end, steps, proj, fe),
+            false -> ExprRes { handle: 0, next_pos: fs, err: |lvl|::ERR_UNBOUND_VARIABLE }
+        }
+
+        machine apply_field_proj_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, end: u32, steps: u32, proj: u32, fe: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires proj != 65535 {
                 let pc: u32 = |tm|::term_const0(ta, proj);
                 let ap: u32 = |tm|::term_app(ta, pc, val);
                 after_atom(la, ta, sa, env, st, src, ap, fe, end, steps)
-            },
-            false -> ExprRes { handle: 0, next_pos: fs, err: |lvl|::ERR_UNBOUND_VARIABLE }
-        }
+            }
     }
     machine push_arrow(
         la: @mutable |lvl|::LevelArena,
@@ -2678,7 +2942,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition env_push_bind(env, 0, 0) {
+        let selected_branch: bool8 = env_push_bind(env, 0, 0);
+        transition selected_branch {
             true -> push_pi_frame(la, ta, sa, env, st, src, dom, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
@@ -2697,7 +2962,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition ps_push(st, 5, 0, dom, 0) {
+        let selected_branch: bool8 = ps_push(st, 5, 0, dom, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_ARENA_OVERFLOW }
         }
@@ -2721,14 +2987,19 @@ machine lower_expr_iter(
     {
         let sp: u32 = st.sp;
         transition sp > 0 && sp <= 32 {
-            true -> {
+            true -> unwind_finish(la, ta, sa, env, st, src, val, pos, end, steps, sp),
+            _ -> ExprRes { handle: val, next_pos: pos, err: |lvl|::ERR_OK }
+        }
+
+        machine unwind_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, pos: u32, end: u32, steps: u32, sp: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+        terminates by |lvl|::DEFAULT_CONVERSION_STEPS - steps
+            requires sp > 0 && sp <= 32 {
                 transition steps < |lvl|::DEFAULT_CONVERSION_STEPS {
                     true -> pop_frame(la, ta, sa, env, st, src, val, pos, end, sp - 1, steps + 1),
                     _ -> ExprRes { handle: 0, next_pos: pos, err: |lvl|::ERR_STEP_CEILING }
                 }
-            },
-            _ -> ExprRes { handle: val, next_pos: pos, err: |lvl|::ERR_OK }
-        }
+            }
     }
     machine pop_frame(
         la: @mutable |lvl|::LevelArena,
@@ -2831,10 +3102,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 46 { // '.'
-            true -> cont_lam_push(la, ta, sa, env, st, src, dom, u32_inc(p, 1), end, ns, nl, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 46;
+        transition selected_branch { // '.'
+            true -> cont_lam_dom_finish(la, ta, sa, env, st, src, dom, p, end, ns, nl, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_lam_dom_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], dom: u32, p: u32, end: u32, ns: u32, nl: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { cont_lam_push(la, ta, sa, env, st, src, dom, u32_inc(p, 1), end, ns, nl, steps) }
     }
     machine cont_lam_push(
         la: @mutable |lvl|::LevelArena,
@@ -2852,7 +3128,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 2, 0, dom, 0) {
+        let selected_branch: bool8 = env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 2, 0, dom, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
@@ -2893,10 +3170,15 @@ machine lower_expr_iter(
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         let arr_p: u32 = skip_ws(src, u32_inc(p, 1), end);
-        transition byte_at(src, p, end) == 41 && match_arrow(src, arr_p, end) { // ") ->"
-            true -> cont_npi_push(la, ta, sa, env, st, src, dom, u32_inc(arr_p, 2), end, ns, nl, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 41 && match_arrow(src, arr_p, end);
+        transition selected_branch { // ") ->"
+            true -> cont_npi_dom_finish(la, ta, sa, env, st, src, dom, end, ns, nl, steps, selected_branch, arr_p),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_npi_dom_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], dom: u32, end: u32, ns: u32, nl: u32, steps: u32, selected_branch: bool8, arr_p: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { cont_npi_push(la, ta, sa, env, st, src, dom, u32_inc(arr_p, 2), end, ns, nl, steps) }
     }
     machine cont_npi_push(
         la: @mutable |lvl|::LevelArena,
@@ -2914,7 +3196,8 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 4, 0, dom, 0) {
+        let selected_branch: bool8 = env_push_bind_dom(env, ns, nl, dom) && ps_push(st, 4, 0, dom, 0);
+        transition selected_branch {
             true -> parse_expr(la, ta, sa, env, st, src, p, end, steps),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_CONTEXT_OVERFLOW }
         }
@@ -2971,10 +3254,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 41 { // ')'
-            true -> after_atom(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 41;
+        transition selected_branch { // ')'
+            true -> cont_group_finish(la, ta, sa, env, st, src, val, p, end, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_group_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], val: u32, p: u32, end: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { after_atom(la, ta, sa, env, st, src, val, u32_inc(p, 1), end, steps) }
     }
     machine cont_app_arg(
         la: @mutable |lvl|::LevelArena,
@@ -2995,10 +3283,18 @@ machine lower_expr_iter(
         let ap: u32 = |tm|::term_app(ta, fn_h, carg);
         let c: u8 = byte_at(src, p, end);
         transition {
-            c == 44 -> push_app(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ','
-            c == 41 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ')'
+            c == 44 -> cont_app_arg_finish(la, ta, sa, env, st, src, p, end, steps, c, ap), // ','
+            c == 41 -> cont_app_arg_finish_2(la, ta, sa, env, st, src, p, end, steps, c, ap), // ')'
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_app_arg_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, c: u8, ap: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c == 44 { push_app(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps) }
+
+        machine cont_app_arg_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, c: u8, ap: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c == 41 { after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps) }
     }
     machine cont_angle_arg(
         la: @mutable |lvl|::LevelArena,
@@ -3019,10 +3315,18 @@ machine lower_expr_iter(
         let ap: u32 = |tm|::term_app(ta, fn_h, carg);
         let c: u8 = byte_at(src, p, end);
         transition {
-            c == 44 -> push_angle_arg(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // ','
-            c == 62 -> after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps), // '>'
+            c == 44 -> cont_angle_arg_finish(la, ta, sa, env, st, src, p, end, steps, c, ap), // ','
+            c == 62 -> cont_angle_arg_finish_2(la, ta, sa, env, st, src, p, end, steps, c, ap), // '>'
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_angle_arg_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, c: u8, ap: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c == 44 { push_angle_arg(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps) }
+
+        machine cont_angle_arg_finish_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, c: u8, ap: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires c == 62 { after_atom(la, ta, sa, env, st, src, ap, u32_inc(p, 1), end, steps) }
     }
     machine cont_call1(
         la: @mutable |lvl|::LevelArena,
@@ -3039,11 +3343,29 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 41 { // ')'
-            true -> {
-                match op == 5 {
-                    true -> finish_embed(la, ta, sa, env, st, src, a1, u32_inc(p, 1), end, steps),
-                    false -> {
+        let selected_branch: bool8 = byte_at(src, p, end) == 41;
+        transition selected_branch { // ')'
+            true -> cont_call1_finish(la, ta, sa, env, st, src, a1, p, end, op, steps, selected_branch),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+
+        machine cont_call1_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], a1: u32, p: u32, end: u32, op: u8, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch {
+                transition op == 5 {
+                    true -> cont_call1_step_2(la, ta, sa, env, st, src, a1, p, end, op, steps, selected_branch),
+                    false -> cont_call1_step_3(la, ta, sa, env, st, src, a1, p, end, op, steps, selected_branch)
+                }
+
+                machine cont_call1_step_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], a1: u32, p: u32, end: u32, op: u8, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch
+                    requires op == 5 { finish_embed(la, ta, sa, env, st, src, a1, u32_inc(p, 1), end, steps) }
+
+                machine cont_call1_step_3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], a1: u32, p: u32, end: u32, op: u8, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch
+                    requires op != 5 {
                         let h: u32 = match op {
                             1 -> |tm|::term_squash(ta, a1),
                             2 -> |tm|::term_box(ta, a1),
@@ -3052,10 +3374,7 @@ machine lower_expr_iter(
                         };
                         after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
                     }
-                }
-            },
-            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
-        }
+            }
         machine finish_embed(
             la: @mutable |lvl|::LevelArena,
             ta: @mutable |tm|::TermArena,
@@ -3074,23 +3393,32 @@ machine lower_expr_iter(
             let can_embed: bool8 = k >= BI_INT && k <= BI_I64;
             transition {
                 k == BI_UNTYPED_LIT -> after_atom(la, ta, sa, env, st, src, arg, next_p, end, steps),
-                can_embed -> {
+                can_embed -> finish_embed_finish(la, ta, sa, env, st, src, arg, next_p, end, steps, can_embed, k),
+                _ -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_TYPE_MISMATCH }
+            }
+
+            machine finish_embed_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], arg: u32, next_p: u32, end: u32, steps: u32, can_embed: bool8, k: u8) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires can_embed {
                     let eop: u32 = ensure_bi_embed_op(la, ta, sa, env);
                     let ty_t: u32 = match eop != 0 {
                         true -> ensure_bi_ty_term(la, ta, sa, env, k),
                         false -> 0
                     };
-                    match eop != 0 && ty_t != 0 {
-                        true -> {
+                    transition eop != 0 && ty_t != 0 {
+                        true -> finish_embed_step_2(la, ta, sa, env, st, src, arg, next_p, end, steps, can_embed, ty_t, eop),
+                        false -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_ARENA_OVERFLOW }
+                    }
+
+                    machine finish_embed_step_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], arg: u32, next_p: u32, end: u32, steps: u32, can_embed: bool8, ty_t: u32, eop: u32) -> ExprRes
+            requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+                requires can_embed
+                        requires eop != 0 && ty_t != 0 {
                             let t1: u32 = |tm|::term_app(ta, eop, ty_t);
                             let h: u32 = |tm|::term_app(ta, t1, arg);
                             after_atom(la, ta, sa, env, st, src, h, next_p, end, steps)
-                        },
-                        false -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_ARENA_OVERFLOW }
-                    }
-                },
-                _ -> ExprRes { handle: 0, next_pos: next_p, err: |lvl|::ERR_TYPE_MISMATCH }
-            }
+                        }
+                }
         }
     }
     machine cont_c2_a1(
@@ -3108,10 +3436,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 44 && ps_push(st, 10, op, a1, 0) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 44 && ps_push(st, 10, op, a1, 0);
+        transition selected_branch { // ','
+            true -> cont_c2_a1_finish(la, ta, sa, env, st, src, p, end, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_c2_a1_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps) }
     }
     machine cont_c2_a2(
         la: @mutable |lvl|::LevelArena,
@@ -3129,8 +3462,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 41 { // ')'
-            true -> {
+        let selected_branch: bool8 = byte_at(src, p, end) == 41;
+        transition selected_branch { // ')'
+            true -> cont_c2_a2_finish(la, ta, sa, env, st, src, a2, p, end, op, a1, steps, selected_branch),
+            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
+        }
+
+        machine cont_c2_a2_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], a2: u32, p: u32, end: u32, op: u8, a1: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch {
                 let h: u32 = match op {
                     1 -> |tm|::term_refl(ta, a1, a2),
                     2 -> |tm|::term_squash_intro(ta, a1, a2),
@@ -3138,9 +3478,7 @@ machine lower_expr_iter(
                     _ -> |tm|::term_pair(ta, a1, a2)
                 };
                 after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
-            },
-            _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
-        }
+            }
     }
     machine finish_foundation_argument(
         la: @mutable |lvl|::LevelArena,
@@ -3158,20 +3496,37 @@ machine lower_expr_iter(
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
         let next: u32 = skip_ws(src, u32_inc(close, 1), end);
-        transition {
-            byte_at(src, close, end) != 62 -> ExprRes { handle: 0, next_pos: close, err: |lvl|::ERR_DUMMY_TERM },
-            formation == FOUNDATION_SQUASH -> {
-                let h: u32 = |tm|::term_squash(ta, argument);
-                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
-            },
-            formation == FOUNDATION_BOX -> {
-                let h: u32 = |tm|::term_box(ta, argument);
-                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
-            },
-            formation == FOUNDATION_IDENTITY && byte_at(src, next, end) == 40 && ps_push(st, 12, 0, argument, 0) ->
-                parse_expr(la, ta, sa, env, st, src, u32_inc(next, 1), end, steps),
+        let condition_met: bool8 = byte_at(src, close, end) != 62;
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            formation == FOUNDATION_SQUASH -> 1u32,
+            formation == FOUNDATION_BOX -> 2u32,
+            formation == FOUNDATION_IDENTITY && byte_at(src, next, end) == 40 && ps_push(st, 12, 0, argument, 0) -> 3u32,
+            _ -> 4u32,
+        };
+        transition chosen_arm {
+            0u32 -> ExprRes { handle: 0, next_pos: close, err: |lvl|::ERR_DUMMY_TERM },
+            1u32 -> finish_foundation_argument_finish(la, ta, sa, env, st, src, argument, end, steps, next),
+            2u32 -> finish_foundation_argument_finish_3(la, ta, sa, env, st, src, argument, end, steps, next),
+            3u32 ->
+                finish_foundation_argument_finish_4(la, ta, sa, env, st, src, end, steps, next),
             _ -> ExprRes { handle: 0, next_pos: next, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine finish_foundation_argument_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], argument: u32, end: u32, steps: u32, next: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_squash(ta, argument);
+                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
+            }
+
+        machine finish_foundation_argument_finish_3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], argument: u32, end: u32, steps: u32, next: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS {
+                let h: u32 = |tm|::term_box(ta, argument);
+                after_atom(la, ta, sa, env, st, src, h, next, end, steps)
+            }
+
+        machine finish_foundation_argument_finish_4(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], end: u32, steps: u32, next: u32) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS { parse_expr(la, ta, sa, env, st, src, u32_inc(next, 1), end, steps) }
     }
     machine cont_c3_a1(
         la: @mutable |lvl|::LevelArena,
@@ -3187,10 +3542,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 44 && ps_push(st, 12, 0, a1, 0) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 44 && ps_push(st, 12, 0, a1, 0);
+        transition selected_branch { // ','
+            true -> cont_c3_a1_finish(la, ta, sa, env, st, src, p, end, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_c3_a1_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps) }
     }
     machine cont_c3_a2(
         la: @mutable |lvl|::LevelArena,
@@ -3207,10 +3567,15 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 44 && ps_push(st, 13, 0, a1, a2) { // ','
-            true -> parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps),
+        let selected_branch: bool8 = byte_at(src, p, end) == 44 && ps_push(st, 13, 0, a1, a2);
+        transition selected_branch { // ','
+            true -> cont_c3_a2_finish(la, ta, sa, env, st, src, p, end, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_c3_a2_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], p: u32, end: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch { parse_expr(la, ta, sa, env, st, src, u32_inc(p, 1), end, steps) }
     }
     machine cont_c3_a3(
         la: @mutable |lvl|::LevelArena,
@@ -3228,13 +3593,18 @@ machine lower_expr_iter(
     ) -> ExprRes
         requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
     {
-        transition byte_at(src, p, end) == 41 { // ')'
-            true -> {
-                let h: u32 = |tm|::term_id(ta, a1, a2, a3);
-                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
-            },
+        let selected_branch: bool8 = byte_at(src, p, end) == 41;
+        transition selected_branch { // ')'
+            true -> cont_c3_a3_finish(la, ta, sa, env, st, src, a3, p, end, a1, a2, steps, selected_branch),
             _ -> ExprRes { handle: 0, next_pos: p, err: |lvl|::ERR_DUMMY_TERM }
         }
+
+        machine cont_c3_a3_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, st: @mutable ParseStack, src: @[u8], a3: u32, p: u32, end: u32, a1: u32, a2: u32, steps: u32, selected_branch: bool8) -> ExprRes
+        requires steps <= |lvl|::DEFAULT_CONVERSION_STEPS
+            requires selected_branch {
+                let h: u32 = |tm|::term_id(ta, a1, a2, a3);
+                after_atom(la, ta, sa, env, st, src, h, u32_inc(p, 1), end, steps)
+            }
     }
 }
 
@@ -3283,7 +3653,7 @@ public machine lower_math_span(
     ) -> |sub|::TermRes {
         let r: ExprRes = lower_expr_iter(la, ta, sa, env, src, start, end);
         let tail: u32 = skip_ws(src, r.next_pos, end);
-        transition r.err == |lvl|::ERR_OK && tail == end {
+        let outcome: |sub|::TermRes = match r.err == |lvl|::ERR_OK && tail == end {
             true -> |sub|::TermRes { handle: r.handle, err: |lvl|::ERR_OK },
             _ ->
                 |sub|::TermRes {
@@ -3293,7 +3663,8 @@ public machine lower_math_span(
                         _ -> |lvl|::ERR_DUMMY_TERM
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3373,14 +3744,18 @@ public machine read_math_parameters(
     {
         let l: u32 = env.level_arity;
         transition l < 4 && p_nl > 0 {
-            true -> {
+            true -> push_level_param_finish(la, ta, sa, env, src, parameters, i, end, p_ns, p_nl, l),
+            false -> |lvl|::ERR_CONTEXT_OVERFLOW
+        }
+
+        machine push_level_param_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, src: @[u8], parameters: @[MathParameter], i: u64, end: u64, p_ns: u32, p_nl: u32, l: u32) -> u8
+        requires i < parameters.length
+            requires l < 4 && p_nl > 0 {
                 env.level_start[l] = p_ns;
                 env.level_len[l] = p_nl;
                 env.level_arity = l + 1;
                 walk_params(la, ta, sa, env, src, parameters, i + 1, end)
-            },
-            false -> |lvl|::ERR_CONTEXT_OVERFLOW
-        }
+            }
     }
     machine push_term_param(
         la: @mutable |lvl|::LevelArena,
@@ -3403,14 +3778,22 @@ public machine read_math_parameters(
             false -> lower_math_span(la, ta, sa, env, src, p_ts, p_tl, 0, true)
         };
         let depth: u32 = env.bind_depth;
-        transition {
-            dom.err != |lvl|::ERR_OK -> dom.err,
-            depth < 16 && env_push_bind_dom(env, p_ns, p_nl, dom.handle) -> {
-                env.parameter_count = depth + 1;
-                walk_params(la, ta, sa, env, src, parameters, i + 1, end)
-            },
+        let chosen_arm: u32 = match {
+            dom.err != |lvl|::ERR_OK -> 0u32,
+            depth < 16 && env_push_bind_dom(env, p_ns, p_nl, dom.handle) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> dom.err,
+            1u32 -> push_term_param_finish(la, ta, sa, env, src, parameters, i, end, depth),
             _ -> |lvl|::ERR_CONTEXT_OVERFLOW
         }
+
+        machine push_term_param_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, env: @mutable MathNameEnv, src: @[u8], parameters: @[MathParameter], i: u64, end: u64, depth: u32) -> u8
+        requires i < parameters.length {
+                env.parameter_count = depth + 1;
+                walk_params(la, ta, sa, env, src, parameters, i + 1, end)
+            }
     }
 }
 
@@ -3424,14 +3807,18 @@ public machine close_math_parameters(
     terminates by count
 {
     transition count > 0 && count <= 16 {
-        true -> {
+        true -> close_math_parameters_advance(ta, env, body, count, definition),
+        false -> body
+    }
+
+    machine close_math_parameters_advance(ta: @mutable |tm|::TermArena, env: @MathNameEnv, body: u32, count: u32, definition: bool8) -> u32
+    terminates by count
+        requires count > 0 && count <= 16 {
             let dom: u32 = env.parameter_domains[count - 1];
             let closed: u32 = match definition {
                 true -> |tm|::term_lam(ta, dom, body),
                 false -> |tm|::term_pi(ta, dom, body)
             };
             close_math_parameters(ta, env, closed, count - 1, definition)
-        },
-        false -> body
-    }
+        }
 }

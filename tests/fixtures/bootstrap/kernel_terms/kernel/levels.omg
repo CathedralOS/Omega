@@ -537,14 +537,15 @@ public machine level_param_arity(
         t: u8,
         v: u32
     ) -> u32 {
-        transition t == LVL_PARAM {
+        let outcome: u32 = match t == LVL_PARAM {
             true ->
                 match v < 4294967295 {
                     true -> v + 1,
                     _ -> 4294967295
                 },
             _ -> run_walk(la, root)
-        }
+        };
+        outcome
     }
     machine run_walk(
         la: @LevelArena,
@@ -568,21 +569,54 @@ public machine level_param_arity(
     {
         transition sp > 0 {
             false -> arity,
-            true -> {
+            true -> walk_advance(la, stack, seen, sp, arity, rem_unseen)
+        }
+
+        machine walk_advance(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0 {
                 let nsp: u32 = sp - 1;
                 let h: u32 = stack[nsp as u64] as u32;
                 transition h < (la.count as u32) && h < 512 {
                     false -> walk(la, stack, seen, nsp, arity, rem_unseen),
-                    true -> {
+                    true -> walk_step_2(la, stack, seen, sp, arity, rem_unseen, h, nsp)
+                }
+
+                machine walk_step_2(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32, h: u32, nsp: u32) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0
+                    requires h < (la.count as u32) && h < 512 {
                         let byte_i: u32 = h >> 3;
                         let bit_m: u8 = ((1 as u32) << (h & 7)) as u8;
                         transition byte_i < 64 && (seen[byte_i as u64] & bit_m) == 0 && rem_unseen > 0 {
                             false -> walk(la, stack, seen, nsp, arity, rem_unseen),
-                            true -> {
+                            true -> walk_step_3(la, stack, seen, sp, arity, rem_unseen, h, nsp, bit_m, byte_i)
+                        }
+
+                        machine walk_step_3(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u8, byte_i: u32) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0
+                    requires h < (la.count as u32) && h < 512
+                            requires byte_i < 64 && (seen[byte_i as u64] & bit_m) == 0 && rem_unseen > 0 {
                                 seen[byte_i as u64] = seen[byte_i as u64] | bit_m;
                                 let t: u8 = la.tag[h as u64];
                                 transition {
-                                    t == LVL_PARAM -> {
+                                    t == LVL_PARAM -> walk_step_4(la, stack, seen, sp, arity, rem_unseen, h, nsp, bit_m, byte_i, t),
+                                    t == LVL_SUCC -> walk_step_5(la, stack, seen, sp, arity, rem_unseen, h, nsp, bit_m, byte_i, t),
+                                    t == LVL_MAX && nsp < 63 -> walk_step_6(la, stack, seen, sp, arity, rem_unseen, h, nsp, bit_m, byte_i, t),
+                                    _ -> walk(la, stack, seen, nsp, arity, rem_unseen - 1)
+                                }
+
+                                machine walk_step_4(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u8, byte_i: u32, t: u8) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0
+                    requires h < (la.count as u32) && h < 512
+                            requires byte_i < 64 && (seen[byte_i as u64] & bit_m) == 0 && rem_unseen > 0
+                                    requires t == LVL_PARAM {
                                         let p: u32 = la.val[h as u64];
                                         let req: u32 = match p < 4294967295 {
                                             true -> p + 1,
@@ -593,24 +627,33 @@ public machine level_param_arity(
                                             false -> arity
                                         };
                                         walk(la, stack, seen, nsp, na, rem_unseen - 1)
-                                    },
-                                    t == LVL_SUCC -> {
+                                    }
+
+                                machine walk_step_5(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u8, byte_i: u32, t: u8) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0
+                    requires h < (la.count as u32) && h < 512
+                            requires byte_i < 64 && (seen[byte_i as u64] & bit_m) == 0 && rem_unseen > 0
+                                    requires t == LVL_SUCC {
                                         stack[nsp as u64] = la.left[h as u64];
                                         walk(la, stack, seen, nsp + 1, arity, rem_unseen - 1)
-                                    },
-                                    t == LVL_MAX && nsp < 63 -> {
+                                    }
+
+                                machine walk_step_6(la: @LevelArena, stack: @mutable [u16; 64], seen: @mutable [u8; 64], sp: u32, arity: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u8, byte_i: u32, t: u8) -> u32
+        requires sp <= 64, rem_unseen <= 512
+        terminates by 65 * rem_unseen + sp
+            requires sp > 0
+                    requires h < (la.count as u32) && h < 512
+                            requires byte_i < 64 && (seen[byte_i as u64] & bit_m) == 0 && rem_unseen > 0
+                                    requires t == LVL_MAX && nsp < 63 {
                                         stack[nsp as u64] = la.right[h as u64];
                                         stack[(nsp + 1) as u64] = la.left[h as u64];
                                         walk(la, stack, seen, nsp + 2, arity, rem_unseen - 1)
-                                    },
-                                    _ -> walk(la, stack, seen, nsp, arity, rem_unseen - 1)
-                                }
+                                    }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -621,7 +664,7 @@ public machine level_check(
     root: u16
 ) -> u8 {
     let req: u32 = level_param_arity(la, root);
-    match req <= arity {
+    transition req <= arity {
         true -> ERR_OK,
         _ -> ERR_UNBOUND_LEVEL_PARAM
     }
@@ -809,13 +852,18 @@ public machine level_normalize(
     {
         transition sp == 0 {
             true -> finalize(nl),
-            _ -> {
+            _ -> walk_finish(la, nl, s_lvl, s_off, sp, steps)
+        }
+
+        machine walk_finish(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], sp: u32, steps: u32)
+        requires steps <= DEFAULT_CONVERSION_STEPS
+        terminates by DEFAULT_CONVERSION_STEPS - steps
+            requires sp != 0 {
                 transition steps < DEFAULT_CONVERSION_STEPS && sp <= 64 {
                     true -> pop(la, nl, s_lvl, s_off, sp - 1, steps + 1),
                     _ -> fill_ovf(nl)
                 }
             }
-        }
     }
     machine pop(
         la: @LevelArena,
@@ -866,14 +914,18 @@ public machine level_normalize(
     {
         transition v <= 18446744073709551615 - off {
             false -> fill_ovf(nl),
-            true -> {
+            true -> do_const_finish(la, nl, s_lvl, s_off, nsp, v, off, steps)
+        }
+
+        machine do_const_finish(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, v: u64, off: u64, steps: u32)
+        requires steps <= DEFAULT_CONVERSION_STEPS
+            requires v <= 18446744073709551615 - off {
                 let sum: u64 = v + off;
                 transition sum > nl.constant {
                     true -> upd_c(la, nl, s_lvl, s_off, nsp, sum, steps),
                     _ -> walk(la, nl, s_lvl, s_off, nsp, steps)
                 }
             }
-        }
     }
     machine upd_c(
         la: @LevelArena,
@@ -969,14 +1021,18 @@ public machine level_normalize(
         requires nsp < 64, h < 512, steps <= DEFAULT_CONVERSION_STEPS
     {
         transition t == LVL_SUCC {
-            true -> {
+            true -> check_succ_finish(la, nl, s_lvl, s_off, nsp, h, off, t, steps),
+            _ -> check_max(la, nl, s_lvl, s_off, nsp, h, off, t, steps)
+        }
+
+        machine check_succ_finish(la: @LevelArena, nl: @mutable NormalLevel, s_lvl: @mutable [u16; 64], s_off: @mutable [u64; 64], nsp: u32, h: u32, off: u64, t: u8, steps: u32)
+        requires nsp < 64, h < 512, steps <= DEFAULT_CONVERSION_STEPS
+            requires t == LVL_SUCC {
                 transition off < 18446744073709551615 {
                     true -> push_s(la, nl, s_lvl, s_off, nsp, la.left[h as u64], off + 1, steps),
                     _ -> fill_ovf(nl)
                 }
-            },
-            _ -> check_max(la, nl, s_lvl, s_off, nsp, h, off, t, steps)
-        }
+            }
     }
     machine push_s(
         la: @LevelArena,
@@ -1150,24 +1206,26 @@ public machine levels_equal(
     let li: u32 = left as u32;
     let ri: u32 = right as u32;
     let lim: u32 = la.count as u32;
-    transition li < lim && li < 512 && ri < lim && ri < 512 {
+    let outcome: bool8 = match li < lim && li < 512 && ri < lim && ri < 512 {
         false -> false,
         true -> {
-            transition left == right {
+            match left == right {
                 true -> true,
                 _ -> both_leq(la, left, right)
             }
         }
-    }
+    };
+    outcome
     machine both_leq(
         la: @LevelArena,
         left: u16,
         right: u16
     ) -> bool8 {
-        transition level_leq(la, left, right) {
+        let outcome: bool8 = match level_leq(la, left, right) {
             true -> level_leq(la, right, left),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1179,15 +1237,16 @@ public machine level_leq(
     let li: u32 = left as u32;
     let ri: u32 = right as u32;
     let lim: u32 = la.count as u32;
-    transition li < lim && li < 512 && ri < lim && ri < 512 {
+    let outcome: bool8 = match li < lim && li < 512 && ri < lim && ri < 512 {
         false -> false,
         true -> {
-            transition left == right {
+            match left == right {
                 true -> true,
                 _ -> leq_norm(la, left, right)
             }
         }
-    }
+    };
+    outcome
     machine leq_norm(
         la: @LevelArena,
         left: u16,
@@ -1195,17 +1254,18 @@ public machine level_leq(
     ) -> bool8 {
         let nl: NormalLevel = level_normalize(la, left);
         let nr: NormalLevel = level_normalize(la, right);
-        transition nl.overflow || nr.overflow {
+        let outcome: bool8 = match nl.overflow || nr.overflow {
             true -> false,
             _ -> {
                 let fl: u64 = norm_floor(@nl);
                 let fr: u64 = norm_floor(@nr);
-                transition fl <= fr {
+                match fl <= fr {
                     true -> check_all(@nl, @nr, 0, nl.param_len as u32),
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
     machine check_all(
         nl: @NormalLevel,
@@ -1336,14 +1396,19 @@ public machine level_instantiate(
         terminates by DEFAULT_CONVERSION_STEPS - steps
     {
         transition wp > 0 && wp <= 64 {
-            true -> {
+            true -> loop_w_finish(la, w_kind, w_arg, vals, wp, vp, args, steps),
+            _ -> finish_w(vals, vp)
+        }
+
+        machine loop_w_finish(la: @mutable LevelArena, w_kind: @mutable [u8; 64], w_arg: @mutable [u16; 64], vals: @mutable [u16; 64], wp: u32, vp: u32, args: @[u16], steps: u32) -> LevelRes
+        requires steps <= DEFAULT_CONVERSION_STEPS
+        terminates by DEFAULT_CONVERSION_STEPS - steps
+            requires wp > 0 && wp <= 64 {
                 transition steps < DEFAULT_CONVERSION_STEPS {
                     true -> pop_w(la, w_kind, w_arg, vals, wp - 1, vp, args, steps + 1),
                     _ -> LevelRes { handle: 0, err: ERR_STEP_CEILING }
                 }
-            },
-            _ -> finish_w(vals, vp)
-        }
+            }
     }
     machine finish_w(
         vals: @[u16; 64],

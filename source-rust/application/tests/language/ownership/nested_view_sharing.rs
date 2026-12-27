@@ -51,7 +51,7 @@ machine main() crashes? Trap {
     let first: [u8; 2] = [23u8, 47u8];
     let second: [u8; 2] = [13u8, 19u8];
     let both: Buffers = Buffers { first: @first[..], second: @second[1u64..] };
-    match both.first[1u64] == 47u8 && both.second[0u64] == 19u8 {
+    transition both.first[1u64] == 47u8 && both.second[0u64] == 19u8 {
         true -> {}, false -> { crash Trap; },
     }
 }";

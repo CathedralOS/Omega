@@ -47,7 +47,8 @@ machine location(
     first: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> |spans|::SyntaxSourceSpan
-    crashes? Trap {
+    crashes? Trap
+{
     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, first, rest);
     |spans|::SyntaxSourceSpan {
         source_id: span.source_id as u32,
@@ -63,11 +64,12 @@ public machine parse_machine_body(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |ir|::Checkpoint = table.statements.assembly.used;
     let index: u64 = first.graphs as u64;
     let slot: u64 = table.statements.count as u64;
-    transition index < table.statements.assembly.graphs.length && slot < table.statements.statements.length {
+    let outcome: Result = match index < table.statements.assembly.graphs.length && slot < table.statements.statements.length {
         false -> Result::Incomplete,
         true -> {
             // Register initializers, facts and instruction operands share
@@ -85,19 +87,27 @@ public machine parse_machine_body(
                     },
                 _ -> header
             };
-            transition result {
+            match result {
                 Result::Parsed { rest } -> {
                     let blocks: |spans|::PageHandleSpan = |spans|::page_handle_span(first.blocks, table.statements.assembly.used.blocks, generation);
-                    |ir|::asm_graphs_set(@mutable table.statements.assembly, index, |ir|::AuthoredAssembly {
-                        source_span: location(stream, cursor, rest),
-                        contract: contract,
-                        registers: |spans|::page_handle_span(first.registers, table.statements.assembly.used.registers, generation),
-                        blocks: blocks
-                    });
+                    |ir|::asm_graphs_set(
+                        @mutable table.statements.assembly,
+                        index,
+                        |ir|::AuthoredAssembly {
+                            source_span: location(stream, cursor, rest),
+                            contract: contract,
+                            registers: |spans|::page_handle_span(first.registers, table.statements.assembly.used.registers, generation),
+                            blocks: blocks
+                        }
+                    );
                     table.statements.assembly.used.graphs = (index + 1) as u32;
-                    |flow|::stmt_statements_set(@mutable table.statements, slot, |flow|::StatementNode::AuthoredAssembly {
-                        handle: |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation }
-                    });
+                    |flow|::stmt_statements_set(
+                        @mutable table.statements,
+                        slot,
+                        |flow|::StatementNode::AuthoredAssembly {
+                            handle: |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation }
+                        }
+                    );
                     table.statements.count = (slot + 1) as u32;
                     result
                 },
@@ -109,17 +119,19 @@ public machine parse_machine_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_semicolon(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> |input|::ParserCursor {
-    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
+    let outcome: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
-    }
+    };
+    outcome
 }
 
 data ContractOwner [copy] {
@@ -138,29 +150,34 @@ machine read_contract(
     owner: ContractOwner,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))));
-    transition {
+    let outcome: Result = match {
         remaining == 0 -> Result::Incomplete,
         code == |input|::PUNCT_LEFT_BRACE -> Result::Parsed { rest: after },
         clause == |rules|::ASSEMBLY_CLAUSE_REQUIRES || clause == |rules|::ASSEMBLY_CLAUSE_ENSURES -> {
             let goal: |expr_state|::Goal = |expr_state|::Goal::NoStructLiteral { logical: false };
-            transition |refs|::parse_expression_handle_with_stack(source, stream, after, generation, goal, table, stack) {
+            match |refs|::parse_expression_handle_with_stack(source, stream, after, generation, goal, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code as expected, site } -> Result::Expected { code: expected, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u64 = table.statements.assembly.used.facts as u64;
-                    transition slot < table.statements.assembly.facts.length && (contract.facts.count as u64) <= slot {
+                    match slot < table.statements.assembly.facts.length && (contract.facts.count as u64) <= slot {
                         false -> Result::Incomplete,
                         true -> {
                             let first: u32 = table.statements.assembly.used.facts - contract.facts.count;
-                            |ir|::asm_facts_set(@mutable table.statements.assembly, slot, |ir|::Fact {
-                                is_ensures: clause == |rules|::ASSEMBLY_CLAUSE_ENSURES,
-                                expression: handle
-                            });
+                            |ir|::asm_facts_set(
+                                @mutable table.statements.assembly,
+                                slot,
+                                |ir|::Fact {
+                                    is_ensures: clause == |rules|::ASSEMBLY_CLAUSE_ENSURES,
+                                    expression: handle
+                                }
+                            );
                             table.statements.assembly.used.facts = (slot + 1) as u32;
                             contract.facts = |spans|::page_handle_span(first, (slot + 1) as u32, generation);
                             let next: |input|::ParserCursor = skip_semicolon(stream, rest);
@@ -179,14 +196,14 @@ machine read_contract(
                     },
                 _ -> Result::Invalid { issue: Issue::Registers, site: cursor }
             };
-            transition bindings {
+            match bindings {
                 Result::Parsed { rest } -> read_contract(source, stream, skip_semicolon(stream, rest), generation, table, stack, contract, owner, remaining - 1),
                 _ -> bindings
             }
         },
         clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> {
             let parsed: Result = rank(source, stream, cursor, generation, table, stack, contract);
-            transition parsed {
+            match parsed {
                 Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, stack, contract, owner, remaining - 1),
                 _ -> parsed
             }
@@ -194,7 +211,8 @@ machine read_contract(
         clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> Result::Invalid { issue: Issue::RetiredClobbers, site: cursor },
         owner in ContractOwner::Entry -> Result::Invalid { issue: Issue::MachineClause, site: cursor },
         _ -> Result::Invalid { issue: Issue::Clause, site: cursor }
-    }
+    };
+    outcome
 }
 
 // A comma commits to another binding. Preserve the source order and
@@ -208,29 +226,34 @@ machine register_bindings(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let equal: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
         |input|::IdentifierResult::Taken { member, rest as assignment } -> {
-            transition {
+            match {
                 |input|::cursor_code(stream, assignment) != equal -> Result::Expected { code: equal, site: assignment },
                 remaining == 0 -> Result::Incomplete,
                 _ -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, assignment);
                     let goal: |expr_state|::Goal = |expr_state|::Goal::NoStructLiteral { logical: false };
-                    transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, goal, table, stack) {
+                    match |refs|::parse_expression_handle_with_stack(source, stream, start, generation, goal, table, stack) {
                         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                             let slot: u64 = table.statements.assembly.used.registers as u64;
-                            transition slot < table.statements.assembly.registers.length {
+                            match slot < table.statements.assembly.registers.length {
                                 false -> Result::Incomplete,
                                 true -> {
-                                    |ir|::asm_registers_set(@mutable table.statements.assembly, slot, |ir|::RegisterBinding { name: member, expression: handle });
+                                    |ir|::asm_registers_set(
+                                        @mutable table.statements.assembly,
+                                        slot,
+                                        |ir|::RegisterBinding { name: member, expression: handle }
+                                    );
                                     table.statements.assembly.used.registers = (slot + 1) as u32;
-                                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
+                                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                                         false -> Result::Parsed { rest: rest },
                                         true ->
                                             register_bindings(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, remaining - 1)
@@ -242,7 +265,8 @@ machine register_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The most recent open block is also the nesting stack. Its parent is a
@@ -259,17 +283,18 @@ machine read_blocks(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let index: u64 = table.statements.assembly.used.blocks as u64;
     let active: u64 = open.arena_index as u64;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let closing: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE;
-    transition {
+    let outcome: Result = match {
         remaining == 0 || active > index || index > table.statements.assembly.blocks.length -> Result::Incomplete,
         active > 0 && closing -> {
             let parent: |spans|::PageHandle = |ir|::asm_blocks_get(@table.statements.assembly, active - 1).parent;
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition parent.arena_index == 0 {
+            match parent.arena_index == 0 {
                 true -> Result::Parsed { rest: rest },
                 false -> read_blocks(source, stream, rest, generation, table, stack, parent, remaining - 1)
             }
@@ -281,7 +306,7 @@ machine read_blocks(
                 true -> open,
                 false -> |spans|::PageHandle { .. }
             };
-            transition {
+            match {
                 active > 0 && !child -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
                 _ -> {
                     mutable block: |ir|::Block = |ir|::Block { parent: parent, .. };
@@ -294,7 +319,7 @@ machine read_blocks(
                         Result::Parsed { rest } -> instructions(source, stream, rest, generation, table, stack, @mutable block, |tokens|::COMPACT_MAX_TOKENS),
                         _ -> header
                     };
-                    transition body {
+                    match body {
                         Result::Parsed { rest } -> {
                             block.instructions = |spans|::page_handle_span(first, table.statements.assembly.used.instructions, generation);
                             let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: (index + 1) as u32, generation: generation };
@@ -307,7 +332,8 @@ machine read_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_header(
@@ -321,11 +347,11 @@ machine block_header(
 ) -> Result {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let keyword: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
-    transition {
+    let outcome: Result = match {
         |input|::cursor_code(stream, after) != keyword -> Result::Expected { code: keyword, site: after },
         _ -> {
             let site: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-            transition |input|::take_identifier(stream, site, generation) {
+            match |input|::take_identifier(stream, site, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     block.label = member;
@@ -333,7 +359,8 @@ machine block_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine adjacency(
@@ -344,13 +371,13 @@ machine adjacency(
 ) -> Result {
     let arrow: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition |input|::cursor_code(stream, after) == arrow {
+    let outcome: Result = match |input|::cursor_code(stream, after) == arrow {
         false -> Result::Expected { code: arrow, site: after },
         true -> {
-            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, after), generation) {
+            match |input|::take_identifier(stream, |input|::cursor_advance(stream, after), generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
                         false -> Result::Expected { code: |input|::PUNCT_SEMICOLON, site: rest },
                         true -> {
                             block.adjacent = member;
@@ -360,7 +387,8 @@ machine adjacency(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine starts_label(
@@ -398,10 +426,11 @@ machine instructions(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = table.statements.assembly.used.instructions as u64;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-    transition {
+    let outcome: Result = match {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: cursor },
         |keywords|::lexeme_equals(word, "asm") -> Result::Parsed { rest: cursor },
         |keywords|::lexeme_equals(word, "transition") -> adjacency(stream, cursor, generation, block),
@@ -415,9 +444,9 @@ machine instructions(
                 Result::Parsed { rest } -> read_operands(source, stream, rest, generation, table, stack, word, @mutable item),
                 _ -> head
             };
-            transition result {
+            match result {
                 Result::Parsed { rest } -> {
-                    transition instruction_end(stream, rest) {
+                    match instruction_end(stream, rest) {
                         false -> Result::Invalid { issue: Issue::Separator, site: rest },
                         true -> {
                             item.source_span = location(stream, cursor, rest);
@@ -430,7 +459,8 @@ machine instructions(
                 _ -> result
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mnemonic(
@@ -439,14 +469,14 @@ machine mnemonic(
     generation: u32,
     item: @mutable |ir|::Instruction
 ) -> Result {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
         |input|::IdentifierResult::Taken { member, rest } -> {
             item.mnemonic = member;
-            transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT {
+            match |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT {
                 false -> Result::Parsed { rest: rest },
                 true -> {
-                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
+                    match |input|::take_identifier(stream, |input|::cursor_advance(stream, rest), generation) {
                         |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                         |input|::IdentifierResult::Taken { member as condition, rest as tail } -> {
                             item.condition = condition;
@@ -456,7 +486,8 @@ machine mnemonic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in parse_instruction, bare labels and dotted mnemonics take ordinary
@@ -477,19 +508,23 @@ machine read_operands(
     );
     let end: bool8 = instruction_end(stream, cursor);
     let transfer: u32 = |rules|::classify_assembly_transfer_operands(word, single_name, end);
-    transition {
+    let outcome: Result = match {
         end -> Result::Parsed { rest: cursor },
         item.condition.source_span.span.end == 0 && transfer == |rules|::ASSEMBLY_TRANSFER_TRANSITION_TARGET -> {
-            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+            match |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let slot: u32 = table.statements.target_count;
-                    transition (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
+                    match (slot as u64) < table.statements.targets.length && slot < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
-                            |flow|::stmt_targets_set(@mutable table.statements, slot as u64, |transitions|::target_node(source, stream, cursor, @table.expressions, handle));
+                            |flow|::stmt_targets_set(
+                                @mutable table.statements,
+                                slot as u64,
+                                |transitions|::target_node(source, stream, cursor, @table.expressions, handle)
+                            );
                             table.statements.target_count = slot + 1u32;
                             item.operands = |ir|::AssemblyOperands::Transition {
                                 target: |spans|::PageHandle { arena_index: slot + 1u32, generation: generation }
@@ -508,7 +543,8 @@ machine read_operands(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 machine expression_operands(
@@ -520,26 +556,28 @@ machine expression_operands(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = table.statements.assembly.used.operands as u64;
-    transition remaining == 0 || slot >= table.statements.assembly.operands.length {
+    let outcome: Result = match remaining == 0 || slot >= table.statements.assembly.operands.length {
         true -> Result::Incomplete,
         false -> {
-            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+            match |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     |ir|::asm_operands_set(@mutable table.statements.assembly, slot, handle);
                     table.statements.assembly.used.operands = (slot + 1) as u32;
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
+                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
                         true -> expression_operands(source, stream, |input|::cursor_advance(stream, rest), generation, table, stack, remaining - 1),
                         false -> Result::Parsed { rest: rest }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rank(
@@ -554,22 +592,22 @@ machine rank(
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, site);
     let keyword: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64)));
     let arrow: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW;
-    transition {
+    let outcome: Result = match {
         !|keywords|::lexeme_equals(keyword, "by") -> Result::Invalid { issue: Issue::ExpectedBy, site: after },
         contract.ranking.arena_index != 0 -> Result::Invalid { issue: Issue::DuplicateRank, site: site },
         _ -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
             let goal: |expr_state|::Goal = |expr_state|::Goal::NoStructLiteral { logical: false };
-            transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, goal, table, stack) {
+            match |refs|::parse_expression_handle_with_stack(source, stream, start, generation, goal, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site as at } -> Result::Expected { code: code, site: at },
                 |expr_state|::ExpressionResult::Refused { error, site as at } -> Result::Expression { error: error, site: at },
                 |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
                     let path: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition |input|::cursor_code(stream, rest) == arrow {
+                    match |input|::cursor_code(stream, rest) == arrow {
                         false -> Result::Expected { code: arrow, site: rest },
                         true -> {
-                            transition |paths|::parse_path_handle_span(
+                            match |paths|::parse_path_handle_span(
                                     source,
                                     stream,
                                     path,
@@ -580,7 +618,7 @@ machine rank(
                                 |paths|::PathResult::Full -> Result::Incomplete,
                                 |paths|::PathResult::Expected { expected, site as at } -> Result::Expected { code: expected, site: at },
                                 |paths|::PathResult::Parsed { members, rest as tail,.. } -> {
-                                    transition descending_view(source, table, members) {
+                                    match descending_view(source, table, members) {
                                         false -> Result::Invalid { issue: Issue::RankView, site: rest },
                                         true -> {
                                             contract.ranking = handle;
@@ -594,7 +632,8 @@ machine rank(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A file-qualified head is one path member. Use its normalized spelling
@@ -605,18 +644,19 @@ machine descending_view(
     path: |spans|::PageHandleSpan
 ) -> bool8 {
     let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
-    transition path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length && last - 2 < table.expressions.path_members.length {
+    let outcome: bool8 = match path.start.arena_index > 0 && path.count >= 2 && last >= 3 && last - 3 < table.expressions.path_members.length
+            && last - 2 < table.expressions.path_members.length {
         false -> false,
         true -> {
             let order: |ids|::Identifier = |exprs|::expr_path_members_get(@table.expressions, last - 3);
             let finish: |spans|::SyntaxSpan = |exprs|::expr_path_members_get(@table.expressions, last - 2).source_span.span;
             let prefix: |spans|::SyntaxSpan = order.source_span.span;
             let owned: @[u8] = @table.expressions.path_text.owned_bytes[..];
-            transition finish.start < finish.end && finish.end <= source.length {
+            match finish.start < finish.end && finish.end <= source.length {
                 false -> false,
                 true -> {
                     let name: @[u8] = @source[(finish.start as u64)..(finish.end as u64)];
-                    transition {
+                    match {
                         order.kind == |ids|::IDENT_KIND_OWNED && (order.owned_start as u64) <= owned.length && (order.owned_len as u64) <= owned.length - (order.owned_start as u64) ->
                             |rules|::is_descending_nat_view_tail(
                                 @owned[(order.owned_start as u64)..((order.owned_start as u64) + (order.owned_len as u64))],
@@ -629,5 +669,6 @@ machine descending_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -822,7 +822,7 @@ machine allocate_register(
     state: @mutable EmissionState
 ) -> u32 {
     let current_register: u32 = state.next_virtual_register;
-    match current_register < MAX_U32 {
+    let outcome: u32 = match current_register < MAX_U32 {
         true -> {
             state.next_virtual_register = current_register + 1u32;
             current_register
@@ -831,13 +831,14 @@ machine allocate_register(
             state.diagnostic = LoweringDiagnostic::OffsetOverflow;
             MAX_U32
         }
-    }
+    };
+    outcome
 }
 
 machine diagnostic_is_ok(
     diagnostic: LoweringDiagnostic
 ) -> bool8 {
-    match diagnostic {
+    transition diagnostic {
         LoweringDiagnostic::Ok -> true,
         _ -> false
     }
@@ -849,7 +850,7 @@ machine emit_instruction(
     instruction: EmittedInstruction
 ) -> bool8 {
     let prior_status: LoweringDiagnostic = state.diagnostic;
-    match diagnostic_is_ok(prior_status) {
+    let outcome: bool8 = match diagnostic_is_ok(prior_status) {
         false -> false,
         true -> {
             let current_count: u64 = state.instruction_count;
@@ -866,7 +867,8 @@ machine emit_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_memory_access(
@@ -875,7 +877,7 @@ machine emit_memory_access(
     access: EmittedMemoryAccess
 ) -> bool8 {
     let prior_status: LoweringDiagnostic = state.diagnostic;
-    match diagnostic_is_ok(prior_status) {
+    let outcome: bool8 = match diagnostic_is_ok(prior_status) {
         false -> false,
         true -> {
             let current_count: u64 = state.memory_access_count;
@@ -892,7 +894,8 @@ machine emit_memory_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_instruction_2(
@@ -965,7 +968,7 @@ machine make_instruction_4(
 public machine packed_lane_format_info(
     format: PackedLaneFormat
 ) -> PackedLaneFormatInfo {
-    match format {
+    transition format {
         PackedLaneFormat::I8x16 -> PackedLaneFormatInfo {
                 lane_bits: 8u32,
                 lane_count: 16u32,
@@ -1134,7 +1137,7 @@ machine lanes_match_8(
     lane_6: u8,
     lane_7: u8
 ) -> bool8 {
-    match lanes.length == 8u64 {
+    transition lanes.length == 8u64 {
         false -> false,
         true ->
             lanes[0u64] == lane_0 && lanes[1u64] == lane_1 && lanes[2u64] == lane_2 && lanes[3u64] == lane_3 && lanes[4u64] == lane_4 && lanes[5u64] == lane_5
@@ -1146,7 +1149,7 @@ machine lanes_match_8(
 public machine classify_i16x8_shuffle_pattern(
     lanes: @[u8]
 ) -> ShufflePatternKind {
-    match lanes_match_8(lanes, 0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8) {
+    let outcome: ShufflePatternKind = match lanes_match_8(lanes, 0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8) {
         true -> ShufflePatternKind::InterleaveLowWords,
         false ->
             match lanes_match_8(lanes, 4u8, 12u8, 5u8, 13u8, 6u8, 14u8, 7u8, 15u8) {
@@ -1185,13 +1188,14 @@ public machine classify_i16x8_shuffle_pattern(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine shuffle_pattern_is_fast(
     pattern: ShufflePatternKind
 ) -> bool8 {
-    match pattern {
+    transition pattern {
         ShufflePatternKind::GeneralShuffle -> false,
         ShufflePatternKind::InterleaveLowWords -> true,
         ShufflePatternKind::InterleaveHighWords -> true,
@@ -1210,7 +1214,7 @@ public machine check_packed_target_features(
     capabilities: TargetSimdCapabilities,
     requirement: PackedFeatureRequirement
 ) -> LoweringDiagnostic {
-    match capabilities.architecture {
+    let outcome: LoweringDiagnostic = match capabilities.architecture {
         TargetArchitecture::Wasm32 -> LoweringDiagnostic::MissingTargetFeature,
         TargetArchitecture::Wasm64 -> LoweringDiagnostic::MissingTargetFeature,
         TargetArchitecture::Aarch64 ->
@@ -1301,7 +1305,8 @@ public machine check_packed_target_features(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1312,7 +1317,7 @@ public machine packed_register_path_supported_for_target(
     capabilities: TargetSimdCapabilities,
     spec: PackedOpLoweringSpec
 ) -> bool8 {
-    match capabilities.architecture {
+    transition capabilities.architecture {
         TargetArchitecture::Aarch64 -> capabilities.has_neon,
         TargetArchitecture::X86_64 -> capabilities.has_sse2 && spec.x86_baseline_register_path,
         TargetArchitecture::Wasm32 -> false,
@@ -1325,7 +1330,7 @@ machine validate_packed_input_operand(
     result_place_id: u32,
     expected_bytes: u32
 ) -> LoweringDiagnostic {
-    match operand.is_shared_borrow {
+    let outcome: LoweringDiagnostic = match operand.is_shared_borrow {
         false -> LoweringDiagnostic::InvalidArgumentAccess,
         true ->
             match operand.place_id == result_place_id {
@@ -1336,7 +1341,8 @@ machine validate_packed_input_operand(
                         false -> LoweringDiagnostic::ByteSizeMismatch
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine adjust_input_pointer(
@@ -1344,7 +1350,7 @@ machine adjust_input_pointer(
     state: @mutable EmissionState,
     operand: PackedInputOperand
 ) -> u32 {
-    match operand.byte_offset == 0u32 {
+    let outcome: u32 = match operand.byte_offset == 0u32 {
         true -> operand.register_id,
         false -> {
             let adjusted_register: u32 = allocate_register(state);
@@ -1358,33 +1364,36 @@ machine adjust_input_pointer(
                 false -> operand.register_id
             }
         }
-    }
+    };
+    outcome
 }
 
 machine packed_load_tag_for_bytes(
     byte_size: u32
 ) -> SelectedOpTag {
-    match byte_size == 16u32 {
+    let outcome: SelectedOpTag = match byte_size == 16u32 {
         true -> SelectedOpTag::PackedLoad128,
         false ->
             match byte_size == 8u32 {
                 true -> SelectedOpTag::PackedLoad64ZeroExtend,
                 false -> SelectedOpTag::PackedLoad32ZeroExtend
             }
-    }
+    };
+    outcome
 }
 
 machine packed_store_tag_for_bytes(
     byte_size: u32
 ) -> SelectedOpTag {
-    match byte_size == 16u32 {
+    let outcome: SelectedOpTag = match byte_size == 16u32 {
         true -> SelectedOpTag::PackedStore128,
         false ->
             match byte_size == 8u32 {
                 true -> SelectedOpTag::PackedStore64,
                 false -> SelectedOpTag::PackedStore32
             }
-    }
+    };
+    outcome
 }
 
 machine load_packed_input_into_vector(
@@ -1394,7 +1403,7 @@ machine load_packed_input_into_vector(
     operand: PackedInputOperand,
     expected_bytes: u32
 ) -> u32 {
-    match operand.in_vector_register {
+    let outcome: u32 = match operand.in_vector_register {
         true -> operand.register_id,
         false -> {
             let pointer_register: u32 = adjust_input_pointer(instructions, state, operand);
@@ -1421,7 +1430,8 @@ machine load_packed_input_into_vector(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_packed_reg_tag(
@@ -1429,7 +1439,7 @@ machine select_packed_reg_tag(
     operation: Packed128OpKind,
     shuffle_is_fast: bool8
 ) -> SelectedOpTag {
-    match spec.is_int_reduction {
+    let outcome: SelectedOpTag = match spec.is_int_reduction {
         true -> SelectedOpTag::PackedReduceIntReg,
         false ->
             match spec.is_float_reduction {
@@ -1483,7 +1493,8 @@ machine select_packed_reg_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine select_packed_memory_tag(
@@ -1491,7 +1502,7 @@ machine select_packed_memory_tag(
     operation: Packed128OpKind,
     shuffle_is_fast: bool8
 ) -> SelectedOpTag {
-    match spec.is_float_op {
+    let outcome: SelectedOpTag = match spec.is_float_op {
         true -> SelectedOpTag::PackedFloat128Memory,
         false ->
             match operation {
@@ -1524,7 +1535,8 @@ machine select_packed_memory_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_packed_128_register_route(
@@ -1550,7 +1562,7 @@ machine emit_packed_128_register_route(
         false -> 0u32
     };
     let load_diagnostic: LoweringDiagnostic = state.diagnostic;
-    match diagnostic_is_ok(load_diagnostic) {
+    let outcome: LoweringDiagnostic = match diagnostic_is_ok(load_diagnostic) {
         false -> load_diagnostic,
         true -> {
             let output_register: u32 = allocate_register(state);
@@ -1704,7 +1716,8 @@ machine emit_packed_128_register_route(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_integer.rs::emit` for all 128-bit packed integer and float operations.
@@ -1717,7 +1730,7 @@ public machine lower_packed_128_instruction(
 ) -> LoweringDiagnostic {
     let spec: PackedOpLoweringSpec = |pif_spec128|::packed_128_operation_spec(request.operation, request.shuffle_is_fast);
     let feature_status: LoweringDiagnostic = check_packed_target_features(capabilities, spec.feature_requirement);
-    match diagnostic_is_ok(feature_status) {
+    let outcome: LoweringDiagnostic = match diagnostic_is_ok(feature_status) {
         false -> {
             state.diagnostic = feature_status;
             feature_status
@@ -1802,13 +1815,14 @@ public machine lower_packed_128_instruction(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine crypto_round_sub_opcode(
     round: |base_lowering|::CryptoRoundKind
 ) -> u32 {
-    match round {
+    transition round {
         |base_lowering|::CryptoRoundKind::AesEncrypt -> 1u32,
         |base_lowering|::CryptoRoundKind::AesEncryptLast -> 2u32,
         |base_lowering|::CryptoRoundKind::AesDecrypt -> 3u32,
@@ -1835,7 +1849,7 @@ public machine lower_checked_crypto_round(
         request.has_side_effects_or_claims,
         request.argument_count
     );
-    match plan.admitted {
+    let outcome: LoweringDiagnostic = match plan.admitted {
         false -> {
             state.diagnostic = LoweringDiagnostic::MissingTargetFeature;
             LoweringDiagnostic::MissingTargetFeature
@@ -1975,7 +1989,8 @@ public machine lower_checked_crypto_round(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1985,7 +2000,7 @@ public machine lower_checked_crypto_round(
 public machine is_wide_f32x16_operation(
     operation: PackedF32x8Operation
 ) -> bool8 {
-    match operation {
+    transition operation {
         PackedF32x8Operation::AddF32x16 -> true,
         PackedF32x8Operation::MulF32x16 -> true,
         PackedF32x8Operation::FmaF32x16 -> true,
@@ -2012,7 +2027,7 @@ public machine lower_packed_f32x8(
         PackedF32x8Operation::FmaF32x16 -> true,
         _ -> false
     };
-    match request.result_byte_size == spec.result_bytes {
+    let outcome: LoweringDiagnostic = match request.result_byte_size == spec.result_bytes {
         false -> {
             state.diagnostic = LoweringDiagnostic::ByteSizeMismatch;
             LoweringDiagnostic::ByteSizeMismatch
@@ -2134,7 +2149,8 @@ public machine lower_packed_f32x8(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2146,7 +2162,7 @@ public machine plan_mask_low_bits(
     architecture: TargetArchitecture,
     width: u64
 ) -> MaskLoweringPlan {
-    match width == 0u64 || width > 64u64 {
+    let outcome: MaskLoweringPlan = match width == 0u64 || width > 64u64 {
         true ->
             MaskLoweringPlan {
                 strategy: SelectedOpTag::NoOperation,
@@ -2226,7 +2242,8 @@ public machine plan_mask_low_bits(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::read` + `read_register`.
@@ -2241,7 +2258,7 @@ public machine lower_fragmented_scalar_read(
     memory_accesses: @mutable [EmittedMemoryAccess],
     state: @mutable EmissionState
 ) -> LoweringDiagnostic {
-    match carrier_kind {
+    let outcome: LoweringDiagnostic = match carrier_kind {
         ScalarCarrierKind::Unsupported -> {
             state.diagnostic = LoweringDiagnostic::UnsupportedScalarType;
             LoweringDiagnostic::UnsupportedScalarType
@@ -2266,7 +2283,8 @@ public machine lower_fragmented_scalar_read(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine read_fragment_loop(
         loop_arch: TargetArchitecture,
@@ -2281,8 +2299,9 @@ public machine lower_fragmented_scalar_read(
         loop_state: @mutable EmissionState
     ) -> LoweringDiagnostic
         requires fragment_index <= fragment_list.length
-        terminates by fragment_list.length - fragment_index {
-        transition (fragment_index < fragment_list.length) {
+        terminates by fragment_list.length - fragment_index
+    {
+        let outcome: LoweringDiagnostic = match (fragment_index < fragment_list.length) {
             false -> {
                 let raw_value_register: u32 = match has_value {
                     true -> accumulated_register,
@@ -2300,20 +2319,20 @@ public machine lower_fragmented_scalar_read(
             true -> {
                 let fragment: BitFragmentRecord = fragment_list[fragment_index];
                 let container_check: ContainerWidthCheck = |pif_mem_frag|::validate_fragment_container(fragment);
-                transition container_check.valid {
+                match container_check.valid {
                     false -> {
                         loop_state.diagnostic = container_check.diagnostic;
                         container_check.diagnostic
                     },
                     true -> {
-                        transition (fragment.container_byte_offset <= MAX_U32_AS_U64) {
+                        match (fragment.container_byte_offset <= MAX_U32_AS_U64) {
                             false -> {
                                 loop_state.diagnostic = LoweringDiagnostic::OffsetOverflow;
                                 LoweringDiagnostic::OffsetOverflow
                             },
                             true -> {
                                 let container_byte_offset_u32: u32 = fragment.container_byte_offset as u32;
-                                transition (prefix_bytes <= MAX_U32 - container_byte_offset_u32) {
+                                match (prefix_bytes <= MAX_U32 - container_byte_offset_u32) {
                                     false -> {
                                         loop_state.diagnostic = LoweringDiagnostic::OffsetOverflow;
                                         LoweringDiagnostic::OffsetOverflow
@@ -2328,7 +2347,7 @@ public machine lower_fragmented_scalar_read(
                                             loop_memory,
                                             loop_state
                                         );
-                                        transition diagnostic_is_ok(load_status) {
+                                        match diagnostic_is_ok(load_status) {
                                             false -> load_status,
                                             true -> {
                                                 let container_register: u32 = loop_state.result_register;
@@ -2365,7 +2384,7 @@ public machine lower_fragmented_scalar_read(
                                                         )
                                                 };
                                                 let step_status: LoweringDiagnostic = loop_state.diagnostic;
-                                                transition diagnostic_is_ok(step_status) {
+                                                match diagnostic_is_ok(step_status) {
                                                     false -> step_status,
                                                     true ->
                                                         read_fragment_loop(
@@ -2390,7 +2409,8 @@ public machine lower_fragmented_scalar_read(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2408,7 +2428,7 @@ public machine lower_fragmented_scalar_write(
     memory_accesses: @mutable [EmittedMemoryAccess],
     state: @mutable EmissionState
 ) -> LoweringDiagnostic {
-    match carrier_kind {
+    let outcome: LoweringDiagnostic = match carrier_kind {
         ScalarCarrierKind::Unsupported -> {
             state.diagnostic = LoweringDiagnostic::UnsupportedScalarType;
             LoweringDiagnostic::UnsupportedScalarType
@@ -2444,7 +2464,8 @@ public machine lower_fragmented_scalar_write(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_fragment_loop(
         loop_arch: TargetArchitecture,
@@ -2459,26 +2480,27 @@ public machine lower_fragmented_scalar_write(
         loop_state: @mutable EmissionState
     ) -> LoweringDiagnostic
         requires fragment_index <= fragment_list.length
-        terminates by fragment_list.length - fragment_index {
-        transition (fragment_index < fragment_list.length) {
+        terminates by fragment_list.length - fragment_index
+    {
+        let outcome: LoweringDiagnostic = match (fragment_index < fragment_list.length) {
             false -> loop_state.diagnostic,
             true -> {
                 let fragment: BitFragmentRecord = fragment_list[fragment_index];
                 let container_check: ContainerWidthCheck = |pif_mem_frag|::validate_fragment_container(fragment);
-                transition container_check.valid {
+                match container_check.valid {
                     false -> {
                         loop_state.diagnostic = container_check.diagnostic;
                         container_check.diagnostic
                     },
                     true -> {
-                        transition (fragment.container_byte_offset <= MAX_U32_AS_U64 && fragment.destination_lsb < 64u64) {
+                        match (fragment.container_byte_offset <= MAX_U32_AS_U64 && fragment.destination_lsb < 64u64) {
                             false -> {
                                 loop_state.diagnostic = LoweringDiagnostic::OffsetOverflow;
                                 LoweringDiagnostic::OffsetOverflow
                             },
                             true -> {
                                 let container_byte_offset_u32: u32 = fragment.container_byte_offset as u32;
-                                transition (prefix_bytes <= MAX_U32 - container_byte_offset_u32) {
+                                match (prefix_bytes <= MAX_U32 - container_byte_offset_u32) {
                                     false -> {
                                         loop_state.diagnostic = LoweringDiagnostic::OffsetOverflow;
                                         LoweringDiagnostic::OffsetOverflow
@@ -2493,7 +2515,7 @@ public machine lower_fragmented_scalar_write(
                                             loop_memory,
                                             loop_state
                                         );
-                                        transition diagnostic_is_ok(load_status) {
+                                        match diagnostic_is_ok(load_status) {
                                             false -> load_status,
                                             true -> {
                                                 let container_register: u32 = loop_state.result_register;
@@ -2546,7 +2568,7 @@ public machine lower_fragmented_scalar_write(
                                                     loop_memory,
                                                     loop_state
                                                 );
-                                                transition diagnostic_is_ok(store_status) {
+                                                match diagnostic_is_ok(store_status) {
                                                     false -> store_status,
                                                     true ->
                                                         write_fragment_loop(
@@ -2571,6 +2593,7 @@ public machine lower_fragmented_scalar_write(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

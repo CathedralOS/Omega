@@ -98,7 +98,7 @@ public machine is_valid_core_resident_project(
 public machine installation_operation(
     operation: @TargetUnitOperationDesc
 ) -> u64 {
-    match operation.kind == OP_INSTALL_STATIC_INTERRUPT {
+    transition operation.kind == OP_INSTALL_STATIC_INTERRUPT {
         true -> operation.psi_operation,
         _ -> 0u64
     }
@@ -118,13 +118,14 @@ machine has_structural_result_home(
 public machine structural_result_home(
     operation: @TargetUnitOperationDesc
 ) -> StructuralHomeQuery {
-    match has_structural_result_home(operation) {
+    let outcome: StructuralHomeQuery = match has_structural_result_home(operation) {
         true -> StructuralHomeQuery {
                 operation: operation.psi_operation,
                 home: operation.result_home
             },
         _ -> StructuralHomeQuery { .. }
-    }
+    };
+    outcome
 }
 
 public machine structural_result(
@@ -132,13 +133,13 @@ public machine structural_result(
 ) -> StructuralResultQuery {
     let kind: u8 = operation.kind;
     let producer: u64 = operation.psi_operation;
-    transition {
+    let outcome: StructuralResultQuery = match {
         producer == 0u64 -> StructuralResultQuery { .. },
         // A structural call always declares its own result. Its optional
         // storage home cannot supply a missing declaration.
         kind == OP_VIEW_SUBSLICE_OR_ESTABLISH || kind == OP_ESTABLISH_PRIMITIVE_OR_CONCAT || kind == OP_CALL_STRUCTURAL -> {
             let result: StructuralOperationResultDesc = operation.direct_result;
-            transition {
+            match {
                 result.place == 0u64 || result.structural_type == 0u64 -> StructuralResultQuery { .. },
                 kind == OP_VIEW_SUBSLICE_OR_ESTABLISH && operation.view_place != result.place -> StructuralResultQuery { .. },
                 _ -> StructuralResultQuery { operation: producer, result: result }
@@ -146,7 +147,7 @@ public machine structural_result(
         },
         _ -> {
             let home: @|tvops|::TargetStructuralHomeRequirement = @operation.result_home;
-            transition {
+            match {
                 !has_structural_result_home(operation) || home.origin_kind != |tvops|::HOME_ORIGIN_OP_RESULT -> StructuralResultQuery { .. },
                 // Classification takes its producer from the instruction.
                 kind != OP_IEEE_FLOAT_CLASSIFY && home.operation_or_block_id != producer -> StructuralResultQuery { .. },
@@ -161,5 +162,6 @@ public machine structural_result(
                     }
             }
         }
-    }
+    };
+    outcome
 }

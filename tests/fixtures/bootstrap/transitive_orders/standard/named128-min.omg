@@ -6,7 +6,8 @@ machine keep(value: i128) -> i128
 }
 
 public machine main() -> u8 {
-    match keep(42i128) == 42i128 {
+    let outcome: u8 = match keep(42i128) == 42i128 {
         true -> 42u8, false -> 1u8
-    }
+    };
+    outcome
 }

@@ -81,15 +81,17 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
-    match start <= limit {
+    ensures result <= limit
+{
+    let outcome: u64 = match start <= limit {
         true ->
             match offset < limit - start {
                 true -> start + offset,
                 _ -> limit
             },
         _ -> limit
-    }
+    };
+    outcome
 }
 
 machine operand_span_in_bounds(
@@ -108,8 +110,9 @@ machine inst_defines_reg_loop(
     offset: u64
 ) -> bool8
     requires offset <= olen
-    terminates by olen - offset {
-    transition offset < olen {
+    terminates by olen - offset
+{
+    let outcome: bool8 = match offset < olen {
         true -> {
             let position: u64 = index_in_bounds(ostart, offset, operands.length);
             match position < operands.length {
@@ -125,7 +128,8 @@ machine inst_defines_reg_loop(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 data DefWalkResult [copy] {
@@ -143,8 +147,9 @@ machine find_definition_budgeted_loop(
     ceiling: u64
 ) -> DefWalkResult
     requires remaining <= insts.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: DefWalkResult = match remaining > 0u64 {
         true ->
             match $steps == 18446744073709551615u64 {
                 true -> DefWalkResult { status: SNAP_STATUS_OVERFLOW, found: false, def_index: 0u64 },
@@ -178,7 +183,8 @@ machine find_definition_budgeted_loop(
                 }
             },
         _ -> DefWalkResult { status: SNAP_STATUS_OK, found: false, def_index: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine resolve_snapshot_copy_source_address(
@@ -191,10 +197,11 @@ machine resolve_snapshot_copy_source_address(
     steps: @mutable u64,
     ceiling: u64
 ) -> SnapshotSourceUseResult
-    requires copy_index <= insts.length {
+    requires copy_index <= insts.length
+{
     let unsupported: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_UNSUPPORTED_USE, use_index: 0u64 };
     let none_res: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_NONE, use_index: 0u64 };
-    match src_vreg == target_reg {
+    let outcome: SnapshotSourceUseResult = match src_vreg == target_reg {
         true ->
             match source_offset != 0u32 {
                 true -> unsupported,
@@ -227,7 +234,8 @@ machine resolve_snapshot_copy_source_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_snapshot_copy_count(
@@ -240,10 +248,11 @@ machine verify_snapshot_copy_count(
     steps: @mutable u64,
     ceiling: u64
 ) -> SnapshotSourceUseResult
-    requires copy_index <= insts.length {
+    requires copy_index <= insts.length
+{
     let unsupported: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_UNSUPPORTED_USE, use_index: 0u64 };
     let cnt_walk: DefWalkResult = find_definition_budgeted_loop(insts, operands, cnt_vreg, copy_index, steps, ceiling);
-    match {
+    let outcome: SnapshotSourceUseResult = match {
         cnt_walk.status != SNAP_STATUS_OK -> SnapshotSourceUseResult { status: cnt_walk.status, use_index: 0u64 },
         !cnt_walk.found || cnt_walk.def_index >= insts.length -> unsupported,
         _ -> {
@@ -255,7 +264,8 @@ machine verify_snapshot_copy_count(
                 true -> resolved
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_spill/snapshot_copy.rs::source_use` 1:1.
@@ -270,7 +280,7 @@ public machine snapshot_copy_source_use(
     ceiling: u64
 ) -> SnapshotSourceUseResult {
     let unsupported: SnapshotSourceUseResult = SnapshotSourceUseResult { status: SNAP_STATUS_UNSUPPORTED_USE, use_index: 0u64 };
-    match copy_index < insts.length {
+    let outcome: SnapshotSourceUseResult = match copy_index < insts.length {
         false -> unsupported,
         true -> {
             let copy_inst: SpillBlockInst = insts[copy_index];
@@ -305,7 +315,8 @@ public machine snapshot_copy_source_use(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- Case payload address correspondence (`case_payload_address.rs`) ----------
@@ -329,8 +340,9 @@ machine find_load_memory_access_loop(
     accumulator: AccessFindResult
 ) -> AccessFindResult
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index {
-    transition access_index < accesses.length {
+    terminates by accesses.length - access_index
+{
+    let outcome: AccessFindResult = match access_index < accesses.length {
         true -> {
             let next_acc: AccessFindResult = match accesses[access_index].inst_id == load_inst_id {
                 true -> {
@@ -348,7 +360,8 @@ machine find_load_memory_access_loop(
             find_load_memory_access_loop(accesses, load_inst_id, access_index + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 data UnbudgetedDefResult [copy] {
@@ -366,8 +379,9 @@ machine find_last_def_unbudgeted_loop(
 ) -> UnbudgetedDefResult
     requires limit <= insts.length && remaining <= limit
     ensures result.def_index <= limit
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: UnbudgetedDefResult = match remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
             let row: SpillBlockInst = insts[index];
@@ -383,7 +397,8 @@ machine find_last_def_unbudgeted_loop(
             }
         },
         _ -> UnbudgetedDefResult { ok: true, found: false, def_index: limit }
-    }
+    };
+    outcome
 }
 
 machine check_case_payload_frame_address(
@@ -397,7 +412,7 @@ machine check_case_payload_frame_address(
     offset: u32
 ) -> bool8 {
     let op0: u64 = index_in_bounds(producer.operands_start as u64, 0u64, operands.length);
-    match source.source_kind == CASE_SRC_LOCAL && frame_constraint.valid && producer.operands_len == 1u32 && op0 < operands.length {
+    let outcome: bool8 = match source.source_kind == CASE_SRC_LOCAL && frame_constraint.valid && producer.operands_len == 1u32 && op0 < operands.length {
         false -> false,
         true -> {
             let computed: SpillInstOperand = operands[op0];
@@ -406,7 +421,8 @@ machine check_case_payload_frame_address(
                 && frame_constraint.implicit_defs_mask == 0u64 && producer.slot_id == source.local_slot_id && computed.operand_ordinal == 0u16
                 && computed.access == SNAP_ACCESS_DEF && computed.virtual_register == pointer && offset == field_byte_offset
         }
-    }
+    };
+    outcome
 }
 
 machine walk_case_payload_address_loop(
@@ -421,11 +437,12 @@ machine walk_case_payload_address_loop(
     offset: u32
 ) -> bool8
     requires position <= insts.length
-    terminates by position {
+    terminates by position
+{
     let def_res: UnbudgetedDefResult = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
     let def_pos: u64 = def_res.def_index;
     let has_def: bool8 = def_res.found && def_pos < position;
-    match {
+    let selected_outcome: bool8 = match {
         !def_res.ok -> false,
         source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer -> !has_def && offset == field_byte_offset,
         _ ->
@@ -468,7 +485,8 @@ machine walk_case_payload_address_loop(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `runtime_spill/case_payload_address.rs::case_payload_address_corresponds` 1:1.
@@ -485,7 +503,7 @@ public machine case_payload_address_corresponds(
     displacement: u32
 ) -> bool8 {
     let source_ok: bool8 = source.has_place && (source.source_kind == CASE_SRC_BORROWED || (source.source_kind == CASE_SRC_LOCAL && source.local_slot_found));
-    match !source_ok || byte_count == 0u32 || load_index >= insts.length {
+    let outcome: bool8 = match !source_ok || byte_count == 0u32 || load_index >= insts.length {
         true -> false,
         _ ->
             match field_byte_offset <= 4294967295u32 - byte_count && field_byte_offset + byte_count <= source.byte_size && (field_byte_offset % byte_count) == 0u32 {
@@ -535,5 +553,6 @@ public machine case_payload_address_corresponds(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

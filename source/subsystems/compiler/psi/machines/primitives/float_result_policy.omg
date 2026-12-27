@@ -47,17 +47,18 @@ public machine float_policy_accepts_operand_types(
     raw_result_scalar: u8,
     eligible_scalar: u8
 ) -> bool8 {
-    transition raw_result_scalar != expected_float_scalar {
+    let outcome: bool8 = match raw_result_scalar != expected_float_scalar {
         true -> false,
         false -> {
-            transition policy.kind == FLOAT_POLICY_TRAPPING {
+            match policy.kind == FLOAT_POLICY_TRAPPING {
                 true -> true,
                 false -> {
                     eligible_scalar == SCALAR_BOOLEAN
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Value IDs index the substitution table directly. Missing rows and zero
@@ -76,7 +77,7 @@ public machine float_policy_map_operands(
         value: u64,
         replacements: @[u64]
     ) -> u64 {
-        transition value > 0u64 && value < replacements.length {
+        let outcome: u64 = match value > 0u64 && value < replacements.length {
             true -> {
                 let replacement: u64 = replacements[value];
                 match replacement == 0u64 {
@@ -85,6 +86,7 @@ public machine float_policy_map_operands(
                 }
             },
             false -> value
-        }
+        };
+        outcome
     }
 }

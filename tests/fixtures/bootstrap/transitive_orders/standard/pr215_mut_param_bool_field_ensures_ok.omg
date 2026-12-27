@@ -22,5 +22,5 @@ public machine main() -> u8 {
     outer_init(@mutable k);
     let cleared: bool8 = !k.has_shared_body && k.body_len == 0u64 && k.phase_len == 0u64;
     set_shared(@mutable k);
-    match cleared && k.has_shared_body { true -> 42u8, false -> 1u8 }
+    transition cleared && k.has_shared_body { true -> 42u8, false -> 1u8 }
 }

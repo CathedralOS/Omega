@@ -51,7 +51,7 @@ machine require_true(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -150,7 +150,7 @@ machine compile_image(
 {
     mutable request: |bridge|::SavedPsiRequest = |bridge|::saved_psi_request(profile);
     request.load_limits = limits;
-    match |target_profile_mod|::profile_is_wasm(profile) {
+    let outcome: |pipeline|::CanonicalNativeResult = match |target_profile_mod|::profile_is_wasm(profile) {
         true ->
             |bridge|::compile_saved_psi_wasm(
                 @bufs.artifact_bytes[..size],
@@ -170,7 +170,8 @@ machine compile_image(
                 @mutable bufs.identities[..],
                 @mutable bufs.inspection
             )
-    }
+    };
+    outcome
 }
 
 machine literal(
@@ -1228,7 +1229,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         requires image.length >= 131072u64 && text_off < 120000u64 && text_len <= 4096u64 && position <= text_len && found <= position
         terminates by text_len - position
     {
-        transition text_len - position < 4u64 {
+        let outcome: u64 = match text_len - position < 4u64 {
             true -> found,
             false -> {
                 let word: u32 = read_u32_le(image, text_off + position);
@@ -1250,7 +1251,8 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                 };
                 count_valid_arm64_bl_instructions(image, text_off, text_len, position + 4u64, next_found)
             }
-        }
+        };
+        outcome
     }
 
     machine verify_direct_calls_and_multi_machine_linking(
@@ -1605,7 +1607,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         requires total <= ops.length && index >= 2u64 && index <= total
         terminates by total - index
     {
-        transition index >= total {
+        match index >= total {
             true -> {},
             false -> {
                 let cur_id: u64 = index + 1u64;
@@ -1620,7 +1622,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                 };
                 fill_chain_ops(ops, wtype, index + 1u64, total)
             }
-        }
+        };
     }
 
     machine fill_live_constants(
@@ -1632,7 +1634,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         requires count <= ops.length && index <= count
         terminates by count - index
     {
-        transition index >= count {
+        match index >= count {
             true -> {},
             false -> {
                 ops[index] = |scalar_body|::ScalarOperation {
@@ -1646,7 +1648,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                 };
                 fill_live_constants(ops, wtype, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine fill_wide_adds(
@@ -1658,7 +1660,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
         requires ops.length >= 15u64 && count <= 7u64 && step <= count
         terminates by count - step
     {
-        transition step >= count {
+        match step >= count {
             true -> {},
             false -> {
                 let slot: u64 = 8u64 + step;
@@ -1678,7 +1680,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
                 };
                 fill_wide_adds(ops, wtype, step + 1u64, count)
             }
-        }
+        };
     }
 }
 
@@ -1743,7 +1745,7 @@ public machine test_saved_psi_dormant_blocking_contract(
                 require_true(!image.admitted && image.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && image.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
                 require_true(image.image_byte_length == 0 && buffers.image_output[0] == 91u8);
             }
-        }
+        };
     }
 }
 
@@ -2095,7 +2097,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         requires byte_length <= text.length && index <= byte_length
         terminates by byte_length - index
     {
-        transition byte_length < 4u64 || index > byte_length - 4u64 {
+        let outcome: bool8 = match byte_length < 4u64 || index > byte_length - 4u64 {
             true -> false,
             false -> {
                 let width: u32 = (text[index] as u32) | ((text[index + 1u64] as u32) << 8u32) | ((text[index + 2u64] as u32) << 16u32) | ((text[index + 3u64] as u32) << 24u32);
@@ -2104,7 +2106,8 @@ public machine test_saved_psi_saturating_integer_arithmetic(
                     false -> text_contains_arm64_word(text, byte_length, mask, expected, index + 4u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2117,13 +2120,14 @@ machine text_contains(
     requires index <= text.length
     terminates by text.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         sequence.length > text.length - index -> false,
         |target_profile_mod|::bytes_eq(@text[index..index + sequence.length], sequence) -> true,
         word_aligned && text.length - index >= 4 -> text_contains(text, sequence, true, index + 4),
         !word_aligned && index < text.length -> text_contains(text, sequence, false, index + 1),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine verify_narrow_integer_semantics(
@@ -2308,12 +2312,12 @@ machine verify_profiles(
     terminates by targets.length - index
     crashes? Trap
 {
-    transition index >= targets.length {
+    match index >= targets.length {
         true -> {},
         false -> {
             let outcome: |pipeline|::CanonicalNativeResult = compile_image(bufs, artifact_len, limits, targets[index]);
             require_true(outcome.admitted && outcome.abstract_operation_count == expected_ops && outcome.image_byte_length > 0u64);
             verify_profiles(bufs, targets, artifact_len, limits, expected_ops, index + 1u64)
         }
-    }
+    };
 }

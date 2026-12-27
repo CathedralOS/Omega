@@ -33,10 +33,10 @@ machine classify_payload(
     payload: @[u8]
 ) -> Observation {
     mutable reader: |wire|::WireReader;
-    transition {
+    let outcome: Observation = match {
         tag == |operations|::OP_BOUNDARY_CALL || tag == 36 -> {
             let target: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
-            transition {
+            match {
                 target.status != |codec|::CODEC_OK -> Observation::Malformed,
                 tag == |operations|::OP_BOUNDARY_CALL -> Observation::Boundary { identity: target.value },
                 _ -> Observation::PortWrite { service: target.value }
@@ -44,20 +44,20 @@ machine classify_payload(
         },
         tag == |operations|::OP_TRAPPING_INTEGER -> {
             let trap: |body|::TrappingIntegerRead = |body|::decode_trapping_integer(@mutable reader, payload);
-            transition trap.inputs.status == |codec|::CODEC_OK {
+            match trap.inputs.status == |codec|::CODEC_OK {
                 true -> Observation::TrappingInteger { trap: trap },
                 false -> Observation::Malformed
             }
         },
         tag == |operations|::OP_FLOAT_RESULT_POLICY -> {
             let policy: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, payload);
-            transition {
+            match {
                 policy.status != |codec|::CODEC_OK -> Observation::Malformed,
                 policy.value == 4 -> Observation::Internal,
                 policy.value != 1 -> Observation::Malformed,
                 _ -> {
                     let raw: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
-                    transition raw.status == |codec|::CODEC_OK {
+                    match raw.status == |codec|::CODEC_OK {
                         true -> Observation::TrappingFloat { raw: raw.value },
                         false -> Observation::Malformed
                     }
@@ -70,7 +70,7 @@ machine classify_payload(
                 false -> |codec|::CODEC_OK
             };
             let event: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, payload);
-            transition {
+            match {
                 service != |codec|::CODEC_OK || event.status != |codec|::CODEC_OK -> Observation::Malformed,
                 event.value == |registers|::TAG_CPU_PAUSE || event.value == |registers|::TAG_PREFETCH_READ || event.value == |registers|::TAG_PREFETCH_READ_STREAMING ->
                     Observation::Internal,
@@ -79,7 +79,8 @@ machine classify_payload(
         },
         is_internal_operation(tag) -> Observation::Internal,
         _ -> Observation::Unsupported
-    }
+    };
+    outcome
 }
 
 // The wire catalog contains holes. Only include contiguous runs of known

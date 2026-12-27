@@ -173,17 +173,18 @@ public machine producer_victim(
 ) -> OptionalU32 {
     let start: u64 = literal.ops_start as u64;
     let byte_length: u64 = literal.ops_len as u64;
-    transition byte_length != 1u64 || start >= ops.length {
+    let outcome: OptionalU32 = match byte_length != 1u64 || start >= ops.length {
         true -> OptionalU32 { some: false, value: 0u32 },
         false -> {
             let operation: SelectedOpRecord = ops[start];
             let ok: bool8 = operation.access == |pp|::ACCESS_DEF && !operation.has_fixed_view && !operation.has_tied_to && !operation.early_clobber;
-            transition ok {
+            match ok {
                 true -> OptionalU32 { some: true, value: operation.vreg },
                 false -> OptionalU32 { some: false, value: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `actions.rs::producer_record_admits`.
@@ -200,12 +201,12 @@ machine integer_admits_unsigned(
     bit_width: u16,
     value: u64
 ) -> bool8 {
-    transition bit_width == 0u16 || bit_width > 64u16 {
+    let outcome: bool8 = match bit_width == 0u16 || bit_width > 64u16 {
         true -> false,
         false -> {
-            transition !is_signed {
+            match !is_signed {
                 true -> {
-                    transition bit_width == 64u16 {
+                    match bit_width == 64u16 {
                         true -> true,
                         false -> {
                             let shift: u64 = bit_width as u64;
@@ -222,7 +223,8 @@ machine integer_admits_unsigned(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `actions.rs::register_admits`.
@@ -232,7 +234,7 @@ public machine register_admits(
     victim: u32
 ) -> bool8 {
     let v_idx: u64 = victim as u64;
-    transition v_idx >= vregs.length {
+    let outcome: bool8 = match v_idx >= vregs.length {
         true -> false,
         false -> {
             let register: VregRecord = vregs[v_idx];
@@ -243,7 +245,8 @@ public machine register_admits(
             ) && !register.has_entry_fixed_view && register.is_instruction_result && register.origin_instruction == literal.id && literal.prov_val_count == 1u16
                 && register.origin_source_value == literal.prov_first_val
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::SelectedInstructionPairRule::rewrite_consumer`.
@@ -256,39 +259,39 @@ public machine pair_rewrite_consumer(
     result_vreg: u32,
     vregs: @[VregRecord]
 ) -> RewrittenKindResult {
-    transition consumer_sem != rule.consumer || consumer_carrier != rule.consumer_carrier {
+    let outcome: RewrittenKindResult = match consumer_sem != rule.consumer || consumer_carrier != rule.consumer_carrier {
         true -> RewrittenKindResult { ok: false, rewritten_sem: |prc|::SEM_NONE, immediate: 0u64 },
         false -> {
             let rw: u8 = rule.rewritten;
-            transition rw == |prc|::SEM_EXACT_ADD_I64_IMM {
+            match rw == |prc|::SEM_EXACT_ADD_I64_IMM {
                 true -> RewrittenKindResult {
                         ok: consumer_sem == |prc|::SEM_EXACT_ADD_I64,
                         rewritten_sem: rw,
                         immediate: immediate
                     },
                 false -> {
-                    transition rw == |prc|::SEM_EXACT_SUB_I64_IMM {
+                    match rw == |prc|::SEM_EXACT_SUB_I64_IMM {
                         true -> RewrittenKindResult {
                                 ok: consumer_sem == |prc|::SEM_EXACT_SUB_I64,
                                 rewritten_sem: rw,
                                 immediate: immediate
                             },
                         false -> {
-                            transition rw == |prc|::SEM_WRAPPING_SUB_I64_IMM {
+                            match rw == |prc|::SEM_WRAPPING_SUB_I64_IMM {
                                 true -> RewrittenKindResult {
                                         ok: consumer_sem == |prc|::SEM_WRAPPING_SUB_I64,
                                         rewritten_sem: rw,
                                         immediate: immediate
                                     },
                                 false -> {
-                                    transition rw == |prc|::SEM_COMPARE_I64_IMM || rw == |prc|::SEM_COMPARE_I64_ZERO {
+                                    match rw == |prc|::SEM_COMPARE_I64_IMM || rw == |prc|::SEM_COMPARE_I64_ZERO {
                                         true -> RewrittenKindResult {
                                                 ok: consumer_sem == |prc|::SEM_COMPARE_I64,
                                                 rewritten_sem: rw,
                                                 immediate: immediate
                                             },
                                         false -> {
-                                            transition rw == |prc|::SEM_LOAD8 {
+                                            match rw == |prc|::SEM_LOAD8 {
                                                 true ->
                                                     RewrittenKindResult {
                                                         ok: consumer_sem == |prc|::SEM_LOAD8_INDEXED && immediate <= U32_MAX_U64,
@@ -296,7 +299,7 @@ public machine pair_rewrite_consumer(
                                                         immediate: immediate
                                                     },
                                                 false -> {
-                                                    transition rw == |prc|::SEM_ADDRESS_OFFSET {
+                                                    match rw == |prc|::SEM_ADDRESS_OFFSET {
                                                         true ->
                                                             RewrittenKindResult {
                                                                 ok: consumer_sem == |prc|::SEM_BYTE_VIEW_ADDRESS && immediate <= U32_MAX_U64,
@@ -304,7 +307,7 @@ public machine pair_rewrite_consumer(
                                                                 immediate: immediate
                                                             },
                                                         false -> {
-                                                            transition rw == |prc|::SEM_COPY_I64 {
+                                                            match rw == |prc|::SEM_COPY_I64 {
                                                                 true -> {
                                                                     let copy_ok: bool8 = consumer_sem == |prc|::SEM_EXACT_DIVIDE_U64 || consumer_sem == |prc|::SEM_BITWISE_XOR_I64
                                                                         || consumer_sem == |prc|::SEM_WRAPPING_ADD_I64 || consumer_sem == |prc|::SEM_BITWISE_AND_I64
@@ -313,7 +316,7 @@ public machine pair_rewrite_consumer(
                                                                     RewrittenKindResult { ok: copy_ok, rewritten_sem: rw, immediate: immediate }
                                                                 },
                                                                 false -> {
-                                                                    transition rw == |prc|::SEM_MATERIALIZE_I64 {
+                                                                    match rw == |prc|::SEM_MATERIALIZE_I64 {
                                                                         true -> {
                                                                             let mat_kind_ok: bool8 = consumer_sem == |prc|::SEM_ZERO_EXTEND_U8
                                                                                 || consumer_sem == |prc|::SEM_ZERO_EXTEND_U16 || consumer_sem == |prc|::SEM_ZERO_EXTEND_U32
@@ -323,7 +326,7 @@ public machine pair_rewrite_consumer(
                                                                                 || consumer_sem == |prc|::SEM_SATURATING_DIVIDE || consumer_sem == |prc|::SEM_SATURATING_SUBTRACT
                                                                                 || consumer_sem == |prc|::SEM_SATURATING_ADD || consumer_sem == |prc|::SEM_BITWISE_AND_I64;
                                                                             let r_idx: u64 = result_vreg as u64;
-                                                                            transition !mat_kind_ok || !has_result || r_idx >= vregs.length {
+                                                                            match !mat_kind_ok || !has_result || r_idx >= vregs.length {
                                                                                 true ->
                                                                                     RewrittenKindResult {
                                                                                         ok: false,
@@ -362,7 +365,8 @@ public machine pair_rewrite_consumer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether an instruction's operands contain a Def of `vreg`.
@@ -374,17 +378,19 @@ machine inst_defs_vreg_loop(
     vreg: u32
 ) -> bool8
     requires start <= index && index <= end && end <= ops.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> false,
         false -> {
             let operation: SelectedOpRecord = ops[index];
-            transition operation.access == |pp|::ACCESS_DEF && operation.vreg == vreg {
+            match operation.access == |pp|::ACCESS_DEF && operation.vreg == vreg {
                 true -> true,
                 false -> inst_defs_vreg_loop(ops, start, end, index + 1u64, vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `predicates.rs::auxiliary_zero_defined`: every definition of `vreg` is
@@ -397,25 +403,26 @@ machine auxiliary_zero_defined_loop(
     saw_def: bool8
 ) -> bool8
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: bool8 = match index >= insts.length {
         true -> saw_def,
         false -> {
             let inst: InstRecord = insts[index];
-            transition inst.removed {
+            match inst.removed {
                 true -> auxiliary_zero_defined_loop(insts, ops, vreg, index + 1u64, saw_def),
                 false -> {
                     let state: u64 = inst.ops_start as u64;
                     let left_bound: u64 = inst.ops_len as u64;
-                    transition state > ops.length || left_bound > ops.length - state {
+                    match state > ops.length || left_bound > ops.length - state {
                         true -> false,
                         false -> {
                             let defines: bool8 = inst_defs_vreg_loop(ops, state, state + left_bound, state, vreg);
-                            transition !defines {
+                            match !defines {
                                 true -> auxiliary_zero_defined_loop(insts, ops, vreg, index + 1u64, saw_def),
                                 false -> {
                                     let is_zero_mat: bool8 = inst.sem_kind == |prc|::SEM_MATERIALIZE_I64 && inst.literal_fits_u64 && inst.literal_value == 0u64;
-                                    transition !is_zero_mat {
+                                    match !is_zero_mat {
                                         true -> false,
                                         false -> auxiliary_zero_defined_loop(insts, ops, vreg, index + 1u64, true)
                                     }
@@ -426,7 +433,8 @@ machine auxiliary_zero_defined_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `predicates.rs::dropped_def_is_dead` (`register_occurs_once`):
@@ -436,13 +444,14 @@ machine dropped_def_is_dead(
     vreg: u32
 ) -> bool8 {
     let index: u64 = vreg as u64;
-    transition index >= summaries.length {
+    let outcome: bool8 = match index >= summaries.length {
         true -> false,
         false -> {
             let state: |ar|::RegUseSummary = summaries[index];
             !state.disqualified && state.defs == 1u32 && !state.has_use
         }
-    }
+    };
+    outcome
 }
 
 machine tail_custody_loop(
@@ -455,8 +464,9 @@ machine tail_custody_loop(
     summaries: @[|ar|::RegUseSummary]
 ) -> bool8
     requires start <= index && index <= end && end <= ops.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let operation: SelectedOpRecord = ops[index];
@@ -476,12 +486,13 @@ machine tail_custody_loop(
                             }
                     }
             };
-            transition !ok {
+            match !ok {
                 true -> false,
                 false -> tail_custody_loop(tail_kind, ops, start, end, index + 1u64, insts, summaries)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::PairTailCustody::admits`.
@@ -493,7 +504,8 @@ public machine tail_custody_admits(
     insts: @[InstRecord],
     summaries: @[|ar|::RegUseSummary]
 ) -> bool8
-    requires tail_start <= tail_end && tail_end <= ops.length {
+    requires tail_start <= tail_end && tail_end <= ops.length
+{
     transition tail_kind == |prc|::TAIL_BARE {
         true -> tail_start == tail_end,
         false -> tail_custody_loop(tail_kind, ops, tail_start, tail_end, tail_start, insts, summaries)
@@ -508,17 +520,19 @@ machine producer_ops_admitted_loop(
     index: u64
 ) -> bool8
     requires start <= index && index <= end && end <= ops.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let operation: SelectedOpRecord = ops[index];
-            transition operation.has_fixed_view || operation.has_tied_to || operation.early_clobber {
+            match operation.has_fixed_view || operation.has_tied_to || operation.early_clobber {
                 true -> false,
                 false -> producer_ops_admitted_loop(ops, start, end, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::PairUnitEffects::admits_consumer` directly on `SelectedOpRecord`.
@@ -530,19 +544,21 @@ machine consumer_ops_admitted_loop(
     index: u64
 ) -> bool8
     requires start <= index && index <= end && end <= ops.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let operation: SelectedOpRecord = ops[index];
             let fixed_bad: bool8 = operation.has_fixed_view && ue.consumer_fixed_view != |prc|::BIND_DROPPED_WITH_OPERAND_LIST;
             let early_bad: bool8 = operation.early_clobber && ue.consumer_early_clobber != |prc|::BIND_DROPPED_WITH_OPERAND_LIST;
-            transition fixed_bad || operation.has_tied_to || early_bad {
+            match fixed_bad || operation.has_tied_to || early_bad {
                 true -> false,
                 false -> consumer_ops_admitted_loop(ue, ops, start, end, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether any instruction in `insts` implicitly uses any unit bit in `unit_mask`.
@@ -552,17 +568,19 @@ machine any_inst_uses_unit_mask_loop(
     index: u64
 ) -> bool8
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: bool8 = match index >= insts.length {
         true -> false,
         false -> {
             let inst: InstRecord = insts[index];
-            transition !inst.removed && (inst.implicit_uses_mask & unit_mask) != 0u64 {
+            match !inst.removed && (inst.implicit_uses_mask & unit_mask) != 0u64 {
                 true -> true,
                 false -> any_inst_uses_unit_mask_loop(insts, unit_mask, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::PairMachineEffects::admits_dead_consumer_defs`.
@@ -571,12 +589,13 @@ public machine admits_dead_consumer_defs(
     consumer: InstRecord,
     insts: @[InstRecord]
 ) -> bool8 {
-    transition unit_defs != |prc|::UNIT_DEFS_RETIRED_WHEN_DEAD {
+    let outcome: bool8 = match unit_defs != |prc|::UNIT_DEFS_RETIRED_WHEN_DEAD {
         true -> true,
         false -> {
             consumer.implicit_uses_mask == 0u64 && !any_inst_uses_unit_mask_loop(insts, consumer.implicit_defs_mask, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Checks every set unit bit `0..64` in `defs_mask` with `swapped_unit_readers_equality_only`.
@@ -594,12 +613,13 @@ machine check_swapped_unit_bits_loop(
     requires bit_idx <= 64u64
     requires cfg_blocks.length <= visited.length
     requires cfg_blocks.length <= frontier.length
-    terminates by 64u64 - bit_idx {
-    transition bit_idx >= 64u64 {
+    terminates by 64u64 - bit_idx
+{
+    let outcome: bool8 = match bit_idx >= 64u64 {
         true -> true,
         false -> {
             let bit: u64 = 1u64 << bit_idx;
-            transition (defs_mask & bit) == 0u64 {
+            match (defs_mask & bit) == 0u64 {
                 true ->
                     check_swapped_unit_bits_loop(
                         defs_mask,
@@ -623,7 +643,7 @@ machine check_swapped_unit_bits_loop(
                         visited,
                         frontier
                     );
-                    transition !ok {
+                    match !ok {
                         true -> false,
                         false ->
                             check_swapped_unit_bits_loop(
@@ -641,7 +661,8 @@ machine check_swapped_unit_bits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::PairMachineEffects::admits_swapped_condition_defs`.
@@ -656,18 +677,19 @@ public machine admits_swapped_condition_defs(
     frontier: @mutable [u32]
 ) -> bool8
     requires cfg_blocks.length <= visited.length
-    requires cfg_blocks.length <= frontier.length {
-    transition unit_defs != |prc|::UNIT_DEFS_OPERAND_SWAPPED {
+    requires cfg_blocks.length <= frontier.length
+{
+    let outcome: bool8 = match unit_defs != |prc|::UNIT_DEFS_OPERAND_SWAPPED {
         true -> true,
         false -> {
             let state: u64 = consumer.ops_start as u64;
             let left_bound: u64 = consumer.ops_len as u64;
-            transition left_bound < 2u64 || state >= ops.length || state + 1u64 >= ops.length || left_bound > ops.length - state || consumer.implicit_uses_mask != 0u64 {
+            match left_bound < 2u64 || state >= ops.length || state + 1u64 >= ops.length || left_bound > ops.length - state || consumer.implicit_uses_mask != 0u64 {
                 true -> false,
                 false -> {
                     let left_vreg: u32 = ops[state].vreg;
                     let right_vreg: u32 = ops[state + 1u64].vreg;
-                    transition left_vreg == right_vreg {
+                    match left_vreg == right_vreg {
                         true -> true,
                         false ->
                             check_swapped_unit_bits_loop(
@@ -685,7 +707,8 @@ public machine admits_swapped_condition_defs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verifies sequential operand numbering `0..expected` on a target constraint row.
@@ -696,17 +719,19 @@ machine row_operands_sequential_loop(
     index: u64
 ) -> bool8
     requires start <= row_ops.length && count <= row_ops.length - start && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let ro: |pp|::RowOperand = row_ops[start + index];
-            transition (ro.operand as u64) != index {
+            match (ro.operand as u64) != index {
                 true -> false,
                 false -> row_operands_sequential_loop(row_ops, start, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `actions.rs::admit_candidate` (lines 315-445) 1:1.
@@ -731,8 +756,9 @@ public machine admit_candidate(
 ) -> AdmitCandidateResult
     requires pair_count <= pairs.length
     requires cfg_blocks.length <= visited.length
-    requires cfg_blocks.length <= frontier.length {
-    transition literal_inst_idx >= insts.length || consumer_inst_idx >= insts.length {
+    requires cfg_blocks.length <= frontier.length
+{
+    let outcome: AdmitCandidateResult = match literal_inst_idx >= insts.length || consumer_inst_idx >= insts.length {
         true -> AdmitCandidateResult { admitted: false, action: empty_action() },
         false -> {
             let literal: InstRecord = insts[literal_inst_idx];
@@ -745,7 +771,7 @@ public machine admit_candidate(
                 use_operand,
                 literal.literal_value
             );
-            transition !lookup.found || lookup.index >= pair_count {
+            match !lookup.found || lookup.index >= pair_count {
                 true -> AdmitCandidateResult { admitted: false, action: empty_action() },
                 false -> {
                     let pair: |drv|::AdmittedPair = pairs[lookup.index];
@@ -757,7 +783,7 @@ public machine admit_candidate(
                         && ops[lit_s].access == |pp|::ACCESS_DEF && literal.implicit_uses_mask == 0u64 && literal.implicit_defs_mask == 0u64 && literal.clobbers_mask == 0u64
                         && producer_ops_admitted_loop(ops, lit_s, lit_s + 1u64, lit_s);
                     let row_idx: u64 = pair.row_index as u64;
-                    transition !producer_basic_ok || row_idx >= rows.length {
+                    match !producer_basic_ok || row_idx >= rows.length {
                         true -> AdmitCandidateResult { admitted: false, action: empty_action() },
                         false -> {
                             let row: |drv|::TargetConstraintRow = rows[row_idx];
@@ -776,7 +802,7 @@ public machine admit_candidate(
                             let con_s: u64 = consumer.ops_start as u64;
                             let con_l: u64 = consumer.ops_len as u64;
                             let vic_pos: u64 = con_s + victim_op;
-                            transition con_l < roles_needed || con_s > ops.length || con_l > ops.length - con_s || vic_pos >= ops.length || literal_inst_idx > U32_MAX_U64
+                            match con_l < roles_needed || con_s > ops.length || con_l > ops.length - con_s || vic_pos >= ops.length || literal_inst_idx > U32_MAX_U64
                                     || consumer_inst_idx > U32_MAX_U64 || lookup.index > U32_MAX_U64 {
                                 true -> AdmitCandidateResult { admitted: false, action: empty_action() },
                                 false -> {
@@ -824,7 +850,7 @@ public machine admit_candidate(
                                     let ro_l: u64 = row.ops_len as u64;
                                     let row_shape_ok: bool8 = rr.valid && ro_l == expected_row_ops && ro_s <= row_ops.length && ro_l <= row_ops.length - ro_s
                                         && row_operands_sequential_loop(row_ops, ro_s, ro_l, 0u64);
-                                    transition !tail_ok || !victim_ok || !surv_access_ok || !res_access_ok || !row_shape_ok {
+                                    match !tail_ok || !victim_ok || !surv_access_ok || !res_access_ok || !row_shape_ok {
                                         true -> AdmitCandidateResult { admitted: false, action: empty_action() },
                                         false -> {
                                             let surv_class_ok: bool8 = match rr.has_surviving_use {
@@ -871,7 +897,7 @@ public machine admit_candidate(
                                                 frontier
                                             );
                                             let decl_eff_ok: bool8 = literal.producer_effect_admitted && consumer.consumer_effect_admitted;
-                                            transition !surv_class_ok || !swapped_eff_ok || !res_class_ok || !unit_eff_ok || !oblig_ok || !dead_defs_ok
+                                            match !surv_class_ok || !swapped_eff_ok || !res_class_ok || !unit_eff_ok || !oblig_ok || !dead_defs_ok
                                                     || !swapped_defs_ok || !decl_eff_ok {
                                                 true -> AdmitCandidateResult { admitted: false, action: empty_action() },
                                                 false -> {
@@ -911,7 +937,8 @@ public machine admit_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `function_rewrite.rs::rewritten_consumer` (lines 112-191) 1:1.
@@ -925,15 +952,16 @@ public machine rewritten_consumer(
     rows: @[|drv|::TargetConstraintRow],
     row_ops: @[|pp|::RowOperand]
 ) -> RewrittenConsumerResult
-    requires pair_count <= pairs.length {
+    requires pair_count <= pairs.length
+{
     let lit_idx: u64 = action.literal_inst_idx as u64;
     let con_idx: u64 = action.consumer_inst_idx as u64;
-    transition lit_idx >= insts.length || con_idx >= insts.length {
+    let outcome: RewrittenConsumerResult = match lit_idx >= insts.length || con_idx >= insts.length {
         true -> failed_rewrite(),
         false -> {
             let literal: InstRecord = insts[lit_idx];
             let consumer: InstRecord = insts[con_idx];
-            transition literal.removed || consumer.removed || literal.id != action.literal_id || consumer.id != action.consumer_id {
+            match literal.removed || consumer.removed || literal.id != action.literal_id || consumer.id != action.consumer_id {
                 true -> failed_rewrite(),
                 false -> {
                     let lookup: |drv|::AdmittedPairLookup = |drv|::admitted_pairs_for_consumer_row(
@@ -943,7 +971,7 @@ public machine rewritten_consumer(
                         consumer.carrier,
                         action.immediate_constraint
                     );
-                    transition !lookup.found || lookup.index >= pair_count {
+                    match !lookup.found || lookup.index >= pair_count {
                         true -> failed_rewrite(),
                         false -> {
                             let pair: |drv|::AdmittedPair = pairs[lookup.index];
@@ -959,17 +987,17 @@ public machine rewritten_consumer(
                             let row_idx: u64 = pair.row_index as u64;
                             let con_s: u64 = consumer.ops_start as u64;
                             let con_l: u64 = consumer.ops_len as u64;
-                            transition !rw_kind.ok || row_idx >= rows.length || con_s > ops.length || con_l > ops.length - con_s {
+                            match !rw_kind.ok || row_idx >= rows.length || con_s > ops.length || con_l > ops.length - con_s {
                                 true -> failed_rewrite(),
                                 false -> {
-                                    transition !consumer_ops_admitted_loop(pair.rule.unit_effects, ops, con_s, con_s + con_l, con_s) {
+                                    match !consumer_ops_admitted_loop(pair.rule.unit_effects, ops, con_s, con_s + con_l, con_s) {
                                         true -> failed_rewrite(),
                                         false -> {
                                             let row: |drv|::TargetConstraintRow = rows[row_idx];
                                             let ro_s: u64 = row.ops_start as u64;
                                             let ro_l: u64 = row.ops_len as u64;
                                             let ro_s1: u64 = ro_s + 1u64;
-                                            transition ro_l == 0u64 || ro_l > 2u64 || ro_s >= row_ops.length || ro_l > row_ops.length - ro_s || (ro_l == 2u64
+                                            match ro_l == 0u64 || ro_l > 2u64 || ro_s >= row_ops.length || ro_l > row_ops.length - ro_s || (ro_l == 2u64
                                                     && ro_s1 >= row_ops.length) {
                                                 true -> failed_rewrite(),
                                                 false -> {
@@ -979,7 +1007,7 @@ public machine rewritten_consumer(
                                                         true -> action.surviving,
                                                         false -> action.result_vreg
                                                     };
-                                                    transition !op0_ok {
+                                                    match !op0_ok {
                                                         true -> failed_rewrite(),
                                                         false -> {
                                                             let op1_ok: bool8 = match ro_l == 2u64 && ro_s1 < row_ops.length {
@@ -988,7 +1016,7 @@ public machine rewritten_consumer(
                                                                         && action.has_result),
                                                                 false -> ro_l != 2u64
                                                             };
-                                                            transition !op1_ok {
+                                                            match !op1_ok {
                                                                 true -> failed_rewrite(),
                                                                 false -> {
                                                                     let op1_vreg: u32 = match ro_l == 2u64 && ro_s1 < row_ops.length {
@@ -1045,7 +1073,8 @@ public machine rewritten_consumer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine actions_has_consumer_loop(
@@ -1055,16 +1084,18 @@ machine actions_has_consumer_loop(
     index: u64
 ) -> bool8
     requires count <= actions.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> false,
         false -> {
-            transition actions[index].consumer_id == consumer_id {
+            match actions[index].consumer_id == consumer_id {
                 true -> true,
                 false -> actions_has_consumer_loop(actions, count, consumer_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_inst_in_block_loop(
@@ -1074,17 +1105,19 @@ machine find_inst_in_block_loop(
     index: u64
 ) -> OptionalU32
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: OptionalU32 = match index >= insts.length {
         true -> OptionalU32 { some: false, value: 0u32 },
         false -> {
             let inst: InstRecord = insts[index];
-            transition !inst.removed && inst.block_index == block_index && inst.inst_index_in_block == inst_index_in_block && index <= U32_MAX_U64 {
+            match !inst.removed && inst.block_index == block_index && inst.inst_index_in_block == inst_index_in_block && index <= U32_MAX_U64 {
                 true -> OptionalU32 { some: true, value: index as u32 },
                 false -> find_inst_in_block_loop(insts, block_index, inst_index_in_block, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine derive_actions_loop(
@@ -1110,13 +1143,14 @@ machine derive_actions_loop(
     requires out_count <= out_actions.length
     requires cfg_blocks.length <= visited.length
     requires cfg_blocks.length <= frontier.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: DeriveActionsResult = match index >= insts.length {
         true -> DeriveActionsResult { count: out_count, truncated: false },
         false -> {
             let literal: InstRecord = insts[index];
             let is_candidate_lit: bool8 = !literal.removed && literal.sem_kind == |prc|::SEM_MATERIALIZE_I64 && literal.literal_fits_u64;
-            transition !is_candidate_lit {
+            match !is_candidate_lit {
                 true ->
                     derive_actions_loop(
                         insts,
@@ -1139,7 +1173,7 @@ machine derive_actions_loop(
                 false -> {
                     let vic: OptionalU32 = producer_victim(literal, ops);
                     let prod_ok: bool8 = vic.some && producer_record_admits(literal) && register_admits(vregs, literal, vic.value);
-                    transition !prod_ok {
+                    match !prod_ok {
                         true ->
                             derive_actions_loop(
                                 insts,
@@ -1161,7 +1195,7 @@ machine derive_actions_loop(
                             ),
                         false -> {
                             let site: |ar|::SoleUseResult = |ar|::sole_use(summaries, literal.block_index, literal.inst_index_in_block, vic.value);
-                            transition !site.found {
+                            match !site.found {
                                 true ->
                                     derive_actions_loop(
                                         insts,
@@ -1184,7 +1218,7 @@ machine derive_actions_loop(
                                 false -> {
                                     let con_loc: OptionalU32 = find_inst_in_block_loop(insts, literal.block_index, site.consumer_index, 0u64);
                                     let con_idx: u64 = con_loc.value as u64;
-                                    transition !con_loc.some || con_idx >= insts.length {
+                                    match !con_loc.some || con_idx >= insts.length {
                                         true ->
                                             derive_actions_loop(
                                                 insts,
@@ -1206,7 +1240,7 @@ machine derive_actions_loop(
                                             ),
                                         false -> {
                                             let dup: bool8 = actions_has_consumer_loop(out_actions, out_count, insts[con_idx].id, 0u64);
-                                            transition dup {
+                                            match dup {
                                                 true ->
                                                     derive_actions_loop(
                                                         insts,
@@ -1250,7 +1284,7 @@ machine derive_actions_loop(
                                                         true -> rewritten_consumer(insts, ops, vregs, cand.action, pairs, pair_count, rows, row_ops).ok,
                                                         false -> false
                                                     };
-                                                    transition !rw_ok {
+                                                    match !rw_ok {
                                                         true ->
                                                             derive_actions_loop(
                                                                 insts,
@@ -1271,7 +1305,7 @@ machine derive_actions_loop(
                                                                 out_count
                                                             ),
                                                         false -> {
-                                                            transition out_count >= out_actions.length {
+                                                            match out_count >= out_actions.length {
                                                                 true -> DeriveActionsResult { count: out_count, truncated: true },
                                                                 false -> {
                                                                     out_actions[out_count] = cand.action;
@@ -1308,7 +1342,8 @@ machine derive_actions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `actions.rs::derive_actions` (lines 185-240) 1:1.
@@ -1358,9 +1393,10 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -1375,7 +1411,7 @@ machine sift_down_u32(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+            match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
                     let saved_value: u32 = values[root_index];
@@ -1385,7 +1421,7 @@ machine sift_down_u32(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_u32(
@@ -1394,15 +1430,16 @@ machine heapify_u32(
     remaining: u64
 )
     requires byte_length <= values.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_u32(values, root_index, byte_length);
             heapify_u32(values, byte_length, root_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_u32(
@@ -1410,8 +1447,9 @@ machine extract_u32(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
             let max_val: u32 = values[0u64];
@@ -1421,7 +1459,7 @@ machine extract_u32(
             extract_u32(values, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 // Sorts `buf[0..count]` ascending in O(K log K) (with an O(K) already-strictly-sorted
@@ -1430,11 +1468,12 @@ machine sort_and_validate_unique_u32(
     buffer: @mutable [u32],
     count: u64
 ) -> bool8
-    requires count <= buffer.length {
-    transition count <= 1u64 {
+    requires count <= buffer.length
+{
+    let outcome: bool8 = match count <= 1u64 {
         true -> true,
         false -> {
-            transition |ar|::is_strictly_sorted_u32(@buffer[0u64..count]) {
+            match |ar|::is_strictly_sorted_u32(@buffer[0u64..count]) {
                 true -> true,
                 false -> {
                     heapify_u32(buffer, count, count / 2u64);
@@ -1443,7 +1482,8 @@ machine sort_and_validate_unique_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_removed_ids_loop(
@@ -1457,8 +1497,9 @@ machine collect_removed_ids_loop(
     requires action_count <= removed_insts.length
     requires action_count <= removed_vregs.length
     requires index <= action_count
-    terminates by action_count - index {
-    transition index >= action_count {
+    terminates by action_count - index
+{
+    match index >= action_count {
         true -> {},
         false -> {
             let act: LiteralFoldAction = actions[index];
@@ -1466,7 +1507,7 @@ machine collect_removed_ids_loop(
             removed_vregs[index] = act.victim;
             collect_removed_ids_loop(actions, action_count, removed_insts, removed_vregs, index + 1u64)
         }
-    }
+    };
 }
 
 machine maybe_write_second_op(
@@ -1477,10 +1518,10 @@ machine maybe_write_second_op(
     access: u8,
     reg_class: u16
 ) {
-    transition new_l == 2u64 && con_s <= U32_MAX_U64 {
+    match new_l == 2u64 && con_s <= U32_MAX_U64 {
         true -> {
             let second_index: u64 = con_s + 1u64;
-            transition second_index < ops.length {
+            match second_index < ops.length {
                 true -> {
                     ops[second_index].operand = 1u16;
                     ops[second_index].vreg = vreg;
@@ -1494,7 +1535,7 @@ machine maybe_write_second_op(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // Applies each action: rewrites consumer in-place and marks literal and victim removed.
@@ -1513,8 +1554,9 @@ machine apply_actions_rewrite_loop(
     requires action_count <= actions.length
     requires pair_count <= pairs.length
     requires index <= action_count
-    terminates by action_count - index {
-    transition index >= action_count {
+    terminates by action_count - index
+{
+    let outcome: bool8 = match index >= action_count {
         true -> true,
         false -> {
             let act: LiteralFoldAction = actions[index];
@@ -1522,12 +1564,12 @@ machine apply_actions_rewrite_loop(
             let lit_idx: u64 = act.literal_inst_idx as u64;
             let con_idx: u64 = act.consumer_inst_idx as u64;
             let vic_idx: u64 = act.victim as u64;
-            transition !rw.ok || lit_idx >= insts.length || con_idx >= insts.length || vic_idx >= vregs.length {
+            match !rw.ok || lit_idx >= insts.length || con_idx >= insts.length || vic_idx >= vregs.length {
                 true -> false,
                 false -> {
                     let con_s: u64 = insts[con_idx].ops_start as u64;
                     let new_l: u64 = rw.new_op_count as u64;
-                    transition new_l == 0u64 || new_l > 2u64 || con_s >= ops.length || new_l > ops.length - con_s || vregs[vic_idx].id != act.victim {
+                    match new_l == 0u64 || new_l > 2u64 || con_s >= ops.length || new_l > ops.length - con_s || vregs[vic_idx].id != act.victim {
                         true -> false,
                         false -> {
                             // Rewrite consumer in-place.
@@ -1554,7 +1596,8 @@ machine apply_actions_rewrite_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Counts removed literals strictly before `settlement.instruction_index` in `settlement.block_index`.
@@ -1566,8 +1609,9 @@ machine count_removed_before_in_block(
     accumulator: u32
 ) -> u32
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: u32 = match index >= insts.length {
         true -> accumulator,
         false -> {
             let inst: InstRecord = insts[index];
@@ -1578,7 +1622,8 @@ machine count_removed_before_in_block(
             };
             count_removed_before_in_block(insts, block_index, inst_index, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine shift_settlements_loop(
@@ -1587,13 +1632,14 @@ machine shift_settlements_loop(
     index: u64
 ) -> bool8
     requires index <= settlements.length
-    terminates by settlements.length - index {
-    transition index >= settlements.length {
+    terminates by settlements.length - index
+{
+    let outcome: bool8 = match index >= settlements.length {
         true -> true,
         false -> {
             let st: BoundarySettlement = settlements[index];
             let shift: u32 = count_removed_before_in_block(insts, st.block_index, st.instruction_index, 0u64, 0u32);
-            transition shift > st.instruction_index {
+            match shift > st.instruction_index {
                 true -> false,
                 false -> {
                     settlements[index].instruction_index = st.instruction_index - shift;
@@ -1601,7 +1647,8 @@ machine shift_settlements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine redensify_ops_range_loop(
@@ -1612,12 +1659,13 @@ machine redensify_ops_range_loop(
     removed_vregs: @[u32]
 ) -> bool8
     requires start <= index && index <= end && end <= ops.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let selected_outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let outcome: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(ops[index].vreg, removed_vregs);
-            transition !outcome.ok {
+            match !outcome.ok {
                 true -> false,
                 false -> {
                     ops[index].vreg = outcome.value;
@@ -1625,7 +1673,8 @@ machine redensify_ops_range_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine redensify_insts_loop(
@@ -1636,22 +1685,23 @@ machine redensify_insts_loop(
     index: u64
 ) -> bool8
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index >= insts.length {
+    terminates by insts.length - index
+{
+    let outcome: bool8 = match index >= insts.length {
         true -> true,
         false -> {
-            transition insts[index].removed {
+            match insts[index].removed {
                 true -> redensify_insts_loop(insts, ops, removed_insts, removed_vregs, index + 1u64),
                 false -> {
                     let lid: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(insts[index].id, removed_insts);
                     let state: u64 = insts[index].ops_start as u64;
                     let left_bound: u64 = insts[index].ops_len as u64;
-                    transition !lid.ok || state > ops.length || left_bound > ops.length - state {
+                    match !lid.ok || state > ops.length || left_bound > ops.length - state {
                         true -> false,
                         false -> {
                             insts[index].id = lid.value;
                             let ops_ok: bool8 = redensify_ops_range_loop(ops, state, state + left_bound, state, removed_vregs);
-                            transition !ops_ok {
+                            match !ops_ok {
                                 true -> false,
                                 false -> redensify_insts_loop(insts, ops, removed_insts, removed_vregs, index + 1u64)
                             }
@@ -1660,7 +1710,8 @@ machine redensify_insts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine redensify_vregs_loop(
@@ -1670,31 +1721,32 @@ machine redensify_vregs_loop(
     index: u64
 ) -> bool8
     requires index <= vregs.length
-    terminates by vregs.length - index {
-    transition index >= vregs.length {
+    terminates by vregs.length - index
+{
+    let outcome: bool8 = match index >= vregs.length {
         true -> true,
         false -> {
-            transition vregs[index].removed {
+            match vregs[index].removed {
                 true -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, index + 1u64),
                 false -> {
                     let lid: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[index].id, removed_vregs);
-                    transition !lid.ok {
+                    match !lid.ok {
                         true -> false,
                         false -> {
                             vregs[index].id = lid.value;
-                            transition vregs[index].is_instruction_result || vregs[index].is_spill_address {
+                            match vregs[index].is_instruction_result || vregs[index].is_spill_address {
                                 false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, index + 1u64),
                                 true -> {
                                     let li: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[index].origin_instruction, removed_insts);
-                                    transition !li.ok {
+                                    match !li.ok {
                                         true -> false,
                                         false -> {
                                             vregs[index].origin_instruction = li.value;
-                                            transition vregs[index].is_spill_address {
+                                            match vregs[index].is_spill_address {
                                                 false -> redensify_vregs_loop(vregs, removed_insts, removed_vregs, index + 1u64),
                                                 true -> {
                                                     let ls: |ar|::LowerIdResult = |ar|::lower_id_validated_sorted(vregs[index].spill_subject, removed_vregs);
-                                                    transition !ls.ok {
+                                                    match !ls.ok {
                                                         true -> false,
                                                         false -> {
                                                             vregs[index].spill_subject = ls.value;
@@ -1712,7 +1764,8 @@ machine redensify_vregs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `function_rewrite.rs::apply_actions` + `redensify` end-to-end.
@@ -1737,7 +1790,8 @@ public machine apply_actions(
         removed_inst_count: 0u64,
         removed_vreg_count: 0u64
     };
-    transition action_count > actions.length || action_count > removed_insts_scratch.length || action_count > removed_vregs_scratch.length || pair_count > pairs.length {
+    let outcome: ApplyActionsResult = match action_count > actions.length || action_count > removed_insts_scratch.length || action_count > removed_vregs_scratch.length
+            || pair_count > pairs.length {
         true -> fail_res,
         false -> {
             // Collect, heapsort, and validate strict uniqueness of removed literal and victim IDs
@@ -1745,11 +1799,11 @@ public machine apply_actions(
             collect_removed_ids_loop(actions, action_count, removed_insts_scratch, removed_vregs_scratch, 0u64);
             let ri_unique: bool8 = sort_and_validate_unique_u32(removed_insts_scratch, action_count);
             let rv_unique: bool8 = sort_and_validate_unique_u32(removed_vregs_scratch, action_count);
-            transition !ri_unique || !rv_unique {
+            match !ri_unique || !rv_unique {
                 true -> fail_res,
                 false -> {
                     let rw_ok: bool8 = apply_actions_rewrite_loop(insts, ops, vregs, actions, action_count, pairs, pair_count, rows, row_ops, 0u64);
-                    transition !rw_ok {
+                    match !rw_ok {
                         true -> fail_res,
                         false -> {
                             let st_ok: bool8 = shift_settlements_loop(insts, settlements, 0u64);
@@ -1758,7 +1812,7 @@ public machine apply_actions(
                             let inst_ok: bool8 = redensify_insts_loop(insts, ops, ri_slice, rv_slice, 0u64);
                             let vreg_ok: bool8 = redensify_vregs_loop(vregs, ri_slice, rv_slice, 0u64);
                             let spill_ok: bool8 = |ar|::redensify_spill_vregs(spill_slot_vregs, rv_slice);
-                            transition !st_ok || !inst_ok || !vreg_ok || !spill_ok {
+                            match !st_ok || !inst_ok || !vreg_ok || !spill_ok {
                                 true -> fail_res,
                                 false ->
                                     ApplyActionsResult {
@@ -1773,5 +1827,6 @@ public machine apply_actions(
                 }
             }
         }
-    }
+    };
+    outcome
 }

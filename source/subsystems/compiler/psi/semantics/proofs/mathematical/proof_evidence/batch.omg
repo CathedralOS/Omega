@@ -16,18 +16,20 @@ machine rebuild(
     mapping: @[u32],
     count: u64
 ) -> |tw|::TermNode
-    terminates by count {
-    transition count > 0 {
+    terminates by count
+{
+    let outcome: |tw|::TermNode = match count > 0 {
         false -> node,
         true -> {
             let index: u64 = count - 1;
             let child: u64 = |tw|::term_child_at(node, index) as u64;
-            transition child < mapping.length {
+            match child < mapping.length {
                 false -> |tw|::TermNode { .. },
                 true -> rebuild(|tw|::term_with_child(node, index, mapping[child]), mapping, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -43,8 +45,9 @@ machine publish(
     reused: u32
 ) -> Result
     requires position <= order.length
-    terminates by order.length - position {
-    transition {
+    terminates by order.length - position
+{
+    let outcome: Result = match {
         position == order.length && (root as u64) < mapping.length ->
             Result {
                 status: |tw|::KERNEL_OK,
@@ -67,7 +70,7 @@ machine publish(
             };
             let before: u64 = $used;
             let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, original);
-            transition {
+            match {
                 result.status != |tw|::KERNEL_OK -> Result { status: result.status, next_len: byte_length, .. },
                 slot >= mapping.length -> Result {
                         status: |tw|::KERNEL_ERR_INVALID_HANDLE,
@@ -84,7 +87,8 @@ machine publish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine share_term_in_place(
@@ -99,7 +103,7 @@ public machine share_term_in_place(
     steps: u64
 ) -> Result {
     let plan: |postorder|::Schedule = prepare(@nodes[..], byte_length, root, mapping.length, marks, pending, order, steps);
-    transition {
+    let outcome: Result = match {
         plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
         plan.count > order.length || plan.count > index.length -> Result {
                 status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
@@ -110,7 +114,8 @@ public machine share_term_in_place(
             mutable used: u64 = 0;
             publish(nodes, byte_length, root, mapping, @order[..plan.count], index, @mutable used, true, 0, 0)
         }
-    }
+    };
+    outcome
 }
 
 public machine import_term(
@@ -127,7 +132,7 @@ public machine import_term(
     steps: u64
 ) -> Result {
     let plan: |postorder|::Schedule = prepare(source, source_len, root, mapping.length, marks, pending, order, steps);
-    transition {
+    let outcome: Result = match {
         plan.status != |tw|::KERNEL_OK -> Result { status: plan.status, next_len: byte_length, .. },
         (byte_length as u64) > nodes.length -> Result {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
@@ -143,12 +148,13 @@ public machine import_term(
         _ -> {
             mutable used: u64 = 0;
             let status: u8 = seed(nodes, byte_length, index, @mutable used, 0);
-            transition status == |tw|::KERNEL_OK {
+            match status == |tw|::KERNEL_OK {
                 false -> Result { status: status, next_len: byte_length, .. },
                 true -> publish(nodes, byte_length, root, mapping, @order[..plan.count], index, @mutable used, false, 0, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine seed(
         nodes: @mutable [|tw|::TermNode],
@@ -158,18 +164,20 @@ public machine import_term(
         handle: u32
     ) -> u8
         requires handle <= byte_length && (byte_length as u64) <= nodes.length
-        terminates by byte_length - handle {
-        transition handle < byte_length && (handle as u64) < nodes.length {
+        terminates by byte_length - handle
+    {
+        let outcome: u8 = match handle < byte_length && (handle as u64) < nodes.length {
             false -> |tw|::KERNEL_OK,
             true -> {
                 let node: |tw|::TermNode = nodes[handle as u64];
                 let result: |tw|::TermOpResult = |syntax|::canonicalize(index, used, nodes, byte_length, node, handle);
-                transition result.status == |tw|::KERNEL_OK {
+                match result.status == |tw|::KERNEL_OK {
                     true -> seed(nodes, byte_length, index, used, handle + 1),
                     false -> result.status
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,11 +192,12 @@ machine prepare(
     steps: u64
 ) -> |postorder|::Schedule {
     let count: u64 = byte_length as u64;
-    transition {
+    let outcome: |postorder|::Schedule = match {
         count > capacity || count > marks.length -> |postorder|::Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             |postorder|::clear(marks, count);
             |postorder|::visit(nodes, byte_length, root, marks, pending, order, steps)
         }
-    }
+    };
+    outcome
 }

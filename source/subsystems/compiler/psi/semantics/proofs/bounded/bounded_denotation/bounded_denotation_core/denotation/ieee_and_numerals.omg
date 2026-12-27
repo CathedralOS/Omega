@@ -38,7 +38,7 @@ public machine classify_f32_parts(
     let exp_all_ones: bool8 = ((bits >> 23u8) & 255u32) == 255u32;
     let frac_nonzero: bool8 = (bits & 8388607u32) != 0u32;
     let mag: u64 = (bits & 2147483647u32) as u64;
-    match exp_all_ones {
+    let outcome: IeeeFloatParts = match exp_all_ones {
         true ->
             match frac_nonzero {
                 true -> IeeeFloatParts {
@@ -87,7 +87,8 @@ public machine classify_f32_parts(
                         finite_magnitude: mag
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_f64_parts(
@@ -97,7 +98,7 @@ public machine classify_f64_parts(
     let exp_all_ones: bool8 = ((bits >> 52u8) & 2047u64) == 2047u64;
     let frac_nonzero: bool8 = (bits & 4503599627370495u64) != 0u64;
     let mag: u64 = bits & 9223372036854775807u64;
-    match exp_all_ones {
+    let outcome: IeeeFloatParts = match exp_all_ones {
         true ->
             match frac_nonzero {
                 true -> IeeeFloatParts {
@@ -146,7 +147,8 @@ public machine classify_f64_parts(
                         finite_magnitude: mag
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine adopt_step(
@@ -155,7 +157,8 @@ machine adopt_step(
     index: u64
 )
     requires index <= decls.length && decls.length <= vals.length
-    terminates by decls.length - index {
+    terminates by decls.length - index
+{
     match index == decls.length {
         true -> {},
         false -> {
@@ -199,18 +202,19 @@ machine adopt_step(
             vals[index] = entry;
             adopt_step(decls, vals, index + 1u64)
         }
-    }
+    };
 }
 
 public machine adopt_numerals(
     decls: @[NumeralDecl],
     vals: @mutable [AdoptedNumeral]
 ) -> bool8 {
-    match decls.length > vals.length {
+    let outcome: bool8 = match decls.length > vals.length {
         true -> false,
         false -> {
             adopt_step(decls, vals, 0u64);
             true
         }
-    }
+    };
+    outcome
 }

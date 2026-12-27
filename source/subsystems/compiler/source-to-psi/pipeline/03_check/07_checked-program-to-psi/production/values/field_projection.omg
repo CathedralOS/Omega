@@ -27,15 +27,16 @@ public machine trace(
     slot: u64,
     path: @mutable Projection
 ) -> bool8
-    terminates by slot {
-    transition {
+    terminates by slot
+{
+    let outcome: bool8 = match {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
             let op: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let base: u64 = op.arg_a as u64;
             let write: bool8 = op.op == |ir|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
-            transition {
+            match {
                 // A deferred index carries only its checked segment. Its
                 // storage remains part of the parent, even for affine elements.
                 // A shared element has no addressable place. Its field
@@ -46,12 +47,12 @@ public machine trace(
                 },
                 op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
                     let segment: u64 = values[slot].first_seg as u64;
-                    transition {
+                    match {
                         base == 0 || base > slot || depth >= path.segments.length || values[slot].seg_count != 1 -> false,
                         segment >= input.path_seg_count || segment >= input.path_segs.length -> false,
                         _ -> {
                             let step: |codec|::PublishedPathSeg = input.path_segs[segment];
-                            transition step.tag == |tags|::SEG_FIXED_INDEX || step.tag == |tags|::SEG_RUNTIME_INDEX {
+                            match step.tag == |tags|::SEG_FIXED_INDEX || step.tag == |tags|::SEG_RUNTIME_INDEX {
                                 false -> false,
                                 true -> {
                                     path.segments[depth] = step;
@@ -76,7 +77,7 @@ public machine trace(
                         false -> op.arg_b as u64
                     };
                     let member: Member = field(typed, program, map, input, ty, ordinal, op, slot);
-                    transition {
+                    match {
                         member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
                         _ -> {
@@ -96,7 +97,8 @@ public machine trace(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Lifetime-only applications have a nominal declaration too. The storage
@@ -135,12 +137,12 @@ machine field(
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
-    transition {
+    let outcome: Member = match {
         ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> Member { .. },
         _ -> {
             let id: u64 = |storage|::id_at(map, slot);
             let index: u64 = id -| 1;
-            transition {
+            match {
                 id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
@@ -150,7 +152,7 @@ machine field(
                     };
                     let source: u64 = fields.source +| ordinal;
                     let at: u64 = fields.published +| ordinal;
-                    transition {
+                    match {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
                         source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
                         !|storage|::matches_field_value(typed, ty, |ir|::fields_at(program, source).symbol, op.type_id as u32) -> Member { .. },
@@ -160,7 +162,8 @@ machine field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_path(
@@ -169,9 +172,10 @@ public machine append_path(
     remaining: u64,
     omit_leaf: bool8
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let at: u64 = input.path_seg_count;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 || (remaining == 1 && omit_leaf) -> true,
         remaining > path.segments.length -> false,
         at >= input.path_segs.length -> {
@@ -183,7 +187,8 @@ public machine append_path(
             input.path_seg_count = at + 1;
             append_path(path, input, remaining - 1, omit_leaf)
         }
-    }
+    };
+    outcome
 }
 
 // A reference identifies the root place and the exact path lent to a call.
@@ -211,7 +216,7 @@ public data Place [copy] {
 public machine whole(
     value: Place
 ) -> u64 {
-    match value.seg_count == 0 {
+    transition value.seg_count == 0 {
         true -> value.id,
         false -> 0
     }
@@ -227,7 +232,7 @@ public machine projected_root(
 ) -> u64 {
     let at: u64 = value.first_seg as u64;
     let depth: u64 = path.count;
-    transition {
+    let outcome: u64 = match {
         value.seg_count == 0 -> value.id,
         value.id == 0 || value.resident_source == 0 || value.seg_count != 1 || depth >= path.segments.length -> 0,
         at >= input.path_seg_count || at >= input.path_segs.length || input.path_segs[at].tag != |tags|::SEG_REFERENT -> 0,
@@ -236,7 +241,8 @@ public machine projected_root(
             path.count = depth + 1;
             value.id
         }
-    }
+    };
+    outcome
 }
 
 // Stage 06 assigns a unique call argument to the field read. Capture
@@ -254,7 +260,7 @@ public machine transfer(
     let valid: bool8 = trace(typed, program, map, input, values, slot, @mutable path);
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
-    transition {
+    let outcome: Place = match {
         !valid || (path.count != 1 && !(path.count == 2 && path.segments[1].tag == |tags|::SEG_CASE)) || root >= values.length || root >= program.insts.length || slot >= program.insts.length ->
             invalid,
         _ -> {
@@ -266,12 +272,12 @@ public machine transfer(
             let local_root: bool8 = (base.op == |ir|::OP_LOAD_LOCAL || base.op == |ir|::OP_PARAM) && base.arg_a != 0 && local < program.locals.length;
             let rvalue_root: bool8 = base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
                 || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_BLOCK_PARAM || base.op == |ir|::OP_FIELD_READ;
-            transition {
+            match {
                 !local_root && !rvalue_root -> invalid,
                 parent.access != |tags|::ACCESS_OWNED || whole(parent) == 0 || key >= map.ids.length -> invalid,
                 _ -> {
                     let id: u64 = |storage|::id_at(map, key);
-                    transition id != 0 && append_path(@path, input, path.count, false) {
+                    match id != 0 && append_path(@path, input, path.count, false) {
                         false -> invalid,
                         true -> Place {
                                 id: |codec|::push_projected_move(input, producer, id, parent.id, first),
@@ -283,7 +289,8 @@ public machine transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A dereference used only to reborrow a write-only place has no value.
@@ -294,14 +301,15 @@ public machine write_reborrow(
     reference: u32
 ) -> bool8 {
     let next: u64 = slot +| 1;
-    transition next < program.insts.length && next < (program.inst_count as u64) {
+    let outcome: bool8 = match next < program.insts.length && next < (program.inst_count as u64) {
         false -> false,
         true -> {
             let loan: |ir|::LoweredInst = |ir|::insts_at(program, next);
             loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == |types|::REF_ACCESS_WRITE_ONLY && loan.type_id == reference
                 && loan.imm_u64 == 0 && loan.selection == 0
         }
-    }
+    };
+    outcome
 }
 
 // loans.rs::lent_from. The checked reference expression does not copy a
@@ -321,7 +329,7 @@ public machine lend(
     let key: u64 = (ty as u64) -| 1;
     let access: u8 = |storage|::borrow_access(loan.arg_b);
     let loan_storage_id: u64 = |storage|::id_at(map, key);
-    transition {
+    let outcome: Place = match {
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id as u32) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b ->
             invalid,
@@ -329,7 +337,7 @@ public machine lend(
         |ir|::insts_at(program, source - 1).op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
             let origin: u64 = |ir|::insts_at(program, source - 1).arg_a as u64;
             let position: u64 = origin -| 1;
-            transition {
+            match {
                 source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
                 |ir|::insts_at(program, position).type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
                 whole(values[position]) == 0 || values[position].access != access || values[position].storage != loan_storage_id -> invalid,
@@ -347,19 +355,19 @@ public machine lend(
             };
             let count: u64 = path.count;
             let first: u64 = input.path_seg_count;
-            transition {
+            match {
                 !valid || root >= slot || root >= values.length || count > 16 -> invalid,
                 first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
                 _ -> {
                     let base: |ir|::LoweredInst = |ir|::insts_at(program, root);
                     let local: u64 = base.arg_a as u64;
-                    transition {
+                    match {
                         place == 0 -> invalid,
                         // An immediately borrowed constructor already owns a
                         // whole place. Its operands are not local indices.
                         base.op == |ir|::OP_ARRAY_INIT || base.op == |ir|::OP_STRUCT_INIT || base.op == |ir|::OP_CASE_INIT -> {
                             let storage: u64 = values[root].storage;
-                            transition {
+                            match {
                                 count != 0 || root != slot -| 1 || access != |tags|::ACCESS_SHARED_BORROW -> invalid,
                                 values[root].access != |tags|::ACCESS_OWNED || storage != loan_storage_id -> invalid,
                                 storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> invalid,
@@ -386,16 +394,18 @@ public machine lend(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine permits_loan(
         typed: @|types|::LoweredTypes,
         local: |ir|::LoweredLocal,
         requested: u32
     ) -> bool8 {
-        match |types|::type_kind(@typed.pool, local.type_id as u32) == |types|::TY_KIND_REFERENCE {
+        let outcome: bool8 = match |types|::type_kind(@typed.pool, local.type_id as u32) == |types|::TY_KIND_REFERENCE {
             true -> |types|::reference_access_forms(|types|::type_data_b(@typed.pool, local.type_id as u32), requested),
             false -> requested == |types|::REF_ACCESS_SHARED || local.is_mutable
-        }
+        };
+        outcome
     }
 }

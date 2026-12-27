@@ -90,14 +90,15 @@ machine safe_mul_u64(
     right: u64
 ) -> u64
     reaches none {
-    transition right == 0u64 {
+    let outcome: u64 = match right == 0u64 {
         true -> 0u64,
         false ->
             match left <= 18446744073709551615u64 / right {
                 true -> left *% right,
                 false -> 18446744073709551615u64
             }
-    }
+    };
+    outcome
 }
 
 public machine app_manifest_close(
@@ -178,7 +179,7 @@ machine make_manifest_error(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 16u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: AppManifestOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> AppManifestOutcome::ErrorOutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |page_arena|::arena_push_slice(move arena, text) {
@@ -188,7 +189,8 @@ machine make_manifest_error(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> AppManifestOutcome::ErrorDynamic { message: move ready }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_arena_text(
@@ -198,7 +200,7 @@ machine allocate_arena_text(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match text.length == 0u64 {
@@ -212,7 +214,8 @@ machine allocate_arena_text(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine open_empty_summary(
@@ -222,7 +225,7 @@ machine open_empty_summary(
     crashes? Trap
     crashes? Abort {
     let flag_reserve: u64 = |page_arena|::checked_add_u64(expected_apps, 16u64);
-    transition |page_arena|::text_list_open() {
+    let outcome: AppManifestOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> make_manifest_error("out of memory allocating ids"),
         |page_arena|::TextListOpenOutcome::Ready { list as app_ids } ->
             match |page_arena|::text_list_open() {
@@ -232,7 +235,8 @@ machine open_empty_summary(
                 },
                 |page_arena|::TextListOpenOutcome::Ready { list as names } -> open_stage_two(expected_apps, flag_reserve, move app_ids, move names)
             }
-    }
+    };
+    outcome
 
     machine open_stage_two(
         expected_apps: u64,
@@ -244,7 +248,7 @@ machine open_empty_summary(
         crashes? Trap
         crashes? Abort {
         let _unused_expected: u64 = expected_apps;
-        transition |page_arena|::text_list_open() {
+        let outcome: AppManifestOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -261,7 +265,8 @@ machine open_empty_summary(
                     |page_arena|::TextListOpenOutcome::Ready { list as summaries } ->
                         open_stage_three(flag_reserve, move app_ids, move names, move manifests, move summaries)
                 }
-        }
+        };
+        outcome
     }
 
     machine open_stage_three(
@@ -274,7 +279,7 @@ machine open_empty_summary(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: AppManifestOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -295,7 +300,8 @@ machine open_empty_summary(
                     |page_arena|::TextListOpenOutcome::Ready { list as sources } ->
                         open_stage_four(flag_reserve, move app_ids, move names, move manifests, move summaries, move kinds, move sources)
                 }
-        }
+        };
+        outcome
     }
 
     machine open_stage_four(
@@ -310,7 +316,7 @@ machine open_empty_summary(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: AppManifestOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -345,7 +351,8 @@ machine open_empty_summary(
                             move https_repos
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine open_stage_five(
@@ -362,7 +369,7 @@ machine open_empty_summary(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: AppManifestOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -459,7 +466,8 @@ machine open_empty_summary(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -572,7 +580,7 @@ machine push_summary_entry(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition move ids_out {
+        let outcome: AppManifestOutcome = match move ids_out {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move kept);
                 close_list_outcome(move names_out);
@@ -644,7 +652,8 @@ machine push_summary_entry(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_step_two(
@@ -666,7 +675,7 @@ machine push_summary_entry(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition move summaries_out {
+        let outcome: AppManifestOutcome = match move summaries_out {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -738,7 +747,8 @@ machine push_summary_entry(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_step_three(
@@ -760,7 +770,7 @@ machine push_summary_entry(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition move repos_out {
+        let outcome: AppManifestOutcome = match move repos_out {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -851,7 +861,8 @@ machine push_summary_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_step_four(
@@ -873,7 +884,7 @@ machine push_summary_entry(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition move comparator_repos_out {
+        let outcome: AppManifestOutcome = match move comparator_repos_out {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move app_ids);
                 |page_arena|::text_list_close(move names);
@@ -947,7 +958,8 @@ machine push_summary_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -958,7 +970,7 @@ public machine parse_apps_manifest_bytes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_codec|::json_parse(json_bytes) {
+    let selected_outcome: AppManifestOutcome = match |json_codec|::json_parse(json_bytes) {
         |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> make_manifest_error("invalid JSON in apps.json"),
         |json_codec|::JsonParseOutcome::Ok { document } -> {
             let doc_full: @[u8] = arena_slice(@document.bytes);
@@ -980,7 +992,8 @@ public machine parse_apps_manifest_bytes(
             |json_codec|::json_document_close(move document);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine json_string_slice_or_empty(
         document: @|json_codec|::JsonDocument,
@@ -990,7 +1003,7 @@ public machine parse_apps_manifest_bytes(
     ) -> @[u8]
         reaches none {
         let field_node: u64 = |json_codec|::json_object_get(document, object_node, field_key);
-        transition |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
+        let outcome: @[u8] = match |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
             false -> @doc_full[0..0],
             true -> {
                 let span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, field_node);
@@ -998,7 +1011,8 @@ public machine parse_apps_manifest_bytes(
                 let bounded_start: u64 = |page_arena|::minimum_u64(span.start, bounded_end);
                 @doc_full[bounded_start..bounded_end]
             }
-        }
+        };
+        outcome
     }
 
     machine has_string_field(
@@ -1031,11 +1045,12 @@ public machine parse_apps_manifest_bytes(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |json_codec|::json_container_length(document, apps_node);
-        transition open_empty_summary(total) {
+        let outcome: AppManifestOutcome = match open_empty_summary(total) {
             AppManifestOutcome::ErrorOutOfMemory -> AppManifestOutcome::ErrorOutOfMemory,
             AppManifestOutcome::ErrorDynamic { message } -> AppManifestOutcome::ErrorDynamic { message: move message },
             AppManifestOutcome::Ready { summary } -> step_app_entries(document, doc_full, apps_node, 0u64, total, move summary)
-        }
+        };
+        outcome
     }
 
     machine step_app_entries(
@@ -1051,7 +1066,7 @@ public machine parse_apps_manifest_bytes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: AppManifestOutcome = match position >= total {
             true -> AppManifestOutcome::Ready { summary: move summary },
             false -> {
                 let entry_node: u64 = |json_codec|::json_array_get(document, apps_node, position);
@@ -1165,7 +1180,8 @@ public machine parse_apps_manifest_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,7 +1194,7 @@ public machine load_apps_manifest(
     crashes? Trap
     crashes? Abort {
     let path_reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, 32u64);
-    transition |page_arena|::open_arena(path_reserve) {
+    let outcome: AppManifestOutcome = match |page_arena|::open_arena(path_reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> make_manifest_error("out of memory allocating apps.json path"),
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |host_io|::path_join_into(move arena, repo_root, "tools/bench/apps.json") {
@@ -1199,7 +1215,8 @@ public machine load_apps_manifest(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine print_apps_listing(
@@ -1217,7 +1234,7 @@ public machine print_apps_listing(
         requires position <= total
         terminates by total - position
         reaches |process_authority|::StandardOutput {
-        transition position >= total {
+        match position >= total {
             true -> {},
             false -> {
                 let id_slice: @[u8] = list_slice_at(@summary.app_ids, position);
@@ -1270,7 +1287,7 @@ public machine print_apps_listing(
                 };
                 step_print(summary, position + 1u64, total)
             }
-        }
+        };
     }
 
     machine write_pad_spaces(
@@ -1278,13 +1295,13 @@ public machine print_apps_listing(
     )
         terminates by remaining
         reaches |process_authority|::StandardOutput {
-        transition remaining == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 |console|::Console::write(" ");
                 write_pad_spaces(remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1298,7 +1315,7 @@ public machine replace_app_revision_in_json(
     crashes? Trap
     crashes? Abort {
     let span: |byte_text|::ByteSpan = find_revision_value_span(manifest_source_json, target_id);
-    transition span.end <= span.start || span.end > manifest_source_json.length {
+    let outcome: |page_arena|::ArenaOpenOutcome = match span.end <= span.start || span.end > manifest_source_json.length {
         true -> |page_arena|::ArenaOpenOutcome::Failed,
         false -> {
             let reserve: u64 = |page_arena|::checked_add_u64(|page_arena|::checked_add_u64(manifest_source_json.length, new_revision.length), 32u64);
@@ -1321,7 +1338,8 @@ public machine replace_app_revision_in_json(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_revision_value_span(
         bytes: @[u8],
@@ -1339,7 +1357,7 @@ public machine replace_app_revision_in_json(
         ensures offset <= result && result <= bytes.length
         terminates by bytes.length - offset
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: u64 = match offset >= bytes.length {
             true -> bytes.length,
             false -> {
                 let current_byte: u8 = bytes[offset];
@@ -1352,7 +1370,8 @@ public machine replace_app_revision_in_json(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_array_objects(
@@ -1366,7 +1385,7 @@ public machine replace_app_revision_in_json(
         requires offset <= bytes.length, !has_object_start || current_object_start < offset
         terminates by bytes.length - offset
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: |byte_text|::ByteSpan = match offset >= bytes.length {
             true -> |byte_text|::ByteSpan { start: 0u64, end: 0u64 },
             false -> {
                 let current_byte: u8 = bytes[offset];
@@ -1416,7 +1435,8 @@ public machine replace_app_revision_in_json(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_whitespace_bounded(
@@ -1428,7 +1448,7 @@ public machine replace_app_revision_in_json(
         ensures offset <= result && result <= limit
         terminates by limit - offset
         reaches none {
-        transition offset >= limit {
+        let outcome: u64 = match offset >= limit {
             true -> limit,
             false -> {
                 let current_byte: u8 = bytes[offset];
@@ -1438,7 +1458,8 @@ public machine replace_app_revision_in_json(
                     false -> offset
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_field_string_span(
@@ -1464,7 +1485,7 @@ public machine replace_app_revision_in_json(
         requires offset <= limit, limit <= bytes.length
         terminates by limit - offset
         reaches none {
-        transition offset >= limit {
+        let outcome: |byte_text|::ByteSpan = match offset >= limit {
             true -> |byte_text|::ByteSpan { start: 0u64, end: 0u64 },
             false -> {
                 let current_byte: u8 = bytes[offset];
@@ -1519,7 +1540,8 @@ public machine replace_app_revision_in_json(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1533,7 +1555,7 @@ public machine roll_apps_pins(
     crashes? Trap
     crashes? Abort {
     let loaded: AppManifestOutcome = blocks? load_apps_manifest(repo_root);
-    transition move loaded {
+    let outcome: i32 = match move loaded {
         AppManifestOutcome::ErrorOutOfMemory -> {
             |stderr|::ErrorConsole::write_line("bench roll: out of memory loading apps.json");
             1i32
@@ -1549,7 +1571,8 @@ public machine roll_apps_pins(
             app_manifest_close(move summary);
             roll_exit
         }
-    }
+    };
+    outcome
 
     machine load_manifest_and_roll(
         repo_root: @[u8],
@@ -1563,7 +1586,7 @@ public machine roll_apps_pins(
         crashes? Abort {
         let roll_all: bool8 = only_id.length == 0u64 || |byte_text|::bytes_equal(only_id, "all");
         let matched: u64 = count_matching_apps(summary, only_id, roll_all, 0u64, summary.app_count, 0u64);
-        transition !roll_all && matched == 0u64 {
+        let outcome: i32 = match !roll_all && matched == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write("xtask bench roll: unknown app `");
                 |stderr|::ErrorConsole::write(only_id);
@@ -1606,7 +1629,8 @@ public machine roll_apps_pins(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_matching_apps(
@@ -1620,7 +1644,7 @@ public machine roll_apps_pins(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: u64 = match position >= total {
             true -> matched,
             false -> {
                 let id_slice: @[u8] = list_slice_at(@summary.app_ids, position);
@@ -1631,7 +1655,8 @@ public machine roll_apps_pins(
                 };
                 count_matching_apps(summary, only_id, roll_all, position + 1u64, total, next_matched)
             }
-        }
+        };
+        outcome
     }
 
     machine query_and_apply_all(
@@ -1651,7 +1676,7 @@ public machine roll_apps_pins(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: i32 = match position >= total {
             true ->
                 match updated_count > 0u64 {
                     false -> {
@@ -1794,7 +1819,8 @@ public machine roll_apps_pins(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine print_u64(
@@ -1813,7 +1839,7 @@ public machine roll_apps_pins(
                         |page_arena|::arena_close(move ready);
                     }
                 }
-        }
+        };
     }
 
     machine resolve_remote_head(
@@ -1825,10 +1851,11 @@ public machine roll_apps_pins(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? query_git_ref(repo_root, repo_url, "refs/heads/main") {
+        let outcome: |page_arena|::ArenaOpenOutcome = match blocks? query_git_ref(repo_root, repo_url, "refs/heads/main") {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> blocks? query_git_ref(repo_root, repo_url, "HEAD")
-        }
+        };
+        outcome
     }
 
     machine query_git_ref(
@@ -1841,7 +1868,7 @@ public machine roll_apps_pins(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as git_args } ->
                 match |page_arena|::text_list_open() {
@@ -1895,7 +1922,8 @@ public machine roll_apps_pins(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine extract_git_ls_remote_sha(
             exit_status: bool8,
@@ -1904,19 +1932,20 @@ public machine roll_apps_pins(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition exit_status {
+            let outcome: |page_arena|::ArenaOpenOutcome = match exit_status {
                 false -> |page_arena|::ArenaOpenOutcome::Failed,
                 true -> {
                     let tab_offset: u64 = |byte_text|::find_byte(output_slice, 9u8, 0u64);
                     let space_offset: u64 = |byte_text|::find_byte(output_slice, 32u8, 0u64);
                     let separator_offset: u64 = |page_arena|::minimum_u64(tab_offset, space_offset);
                     let long_enough: bool8 = separator_offset >= 40u64;
-                    transition long_enough {
+                    match long_enough {
                         false -> |page_arena|::ArenaOpenOutcome::Failed,
                         true -> allocate_arena_text(@output_slice[0..separator_offset])
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1941,12 +1970,12 @@ public machine sort_u64_words_range_and_summarize(
     let total_bytes: u64 = clamped_end - clamped_start;
     let available: u64 = total_bytes / 8u64;
     let effective_count: u64 = |page_arena|::minimum_u64(count, available);
-    transition effective_count == 0u64 || words_bytes.length < 8u64 || total_bytes < 8u64 || effective_count > 2305843009213693951u64 {
+    let outcome: SampleWallStats = match effective_count == 0u64 || words_bytes.length < 8u64 || total_bytes < 8u64 || effective_count > 2305843009213693951u64 {
         true -> SampleWallStats { wall_min: 0u64, wall_median: 0u64, wall_max: 0u64 },
         false -> {
             let max_offset: u64 = (effective_count - 1u64) * 8u64;
             let median_offset: u64 = (effective_count / 2u64) * 8u64;
-            transition max_offset <= total_bytes - 8u64 && median_offset <= max_offset {
+            match max_offset <= total_bytes - 8u64 && median_offset <= max_offset {
                 false -> SampleWallStats { wall_min: 0u64, wall_median: 0u64, wall_max: 0u64 },
                 true -> {
                     match effective_count > 16u64 {
@@ -1967,7 +1996,8 @@ public machine sort_u64_words_range_and_summarize(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_word_index(
         words_bytes: @mutable [u8],
@@ -1996,7 +2026,7 @@ public machine sort_u64_words_range_and_summarize(
         reaches none {
         let span_length: u64 = clamped_end - clamped_start;
         let relative_offset: u64 = safe_mul_u64(index, 8u64);
-        match span_length >= 8u64 && relative_offset <= span_length - 8u64 {
+        transition span_length >= 8u64 && relative_offset <= span_length - 8u64 {
             true -> write_word_checked(words_bytes, clamped_start +% relative_offset, value),
             false -> {}
         }
@@ -2047,7 +2077,7 @@ public machine sort_u64_words_range_and_summarize(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify_words(
@@ -2067,7 +2097,7 @@ public machine sort_u64_words_range_and_summarize(
                 sift_down_words(words_bytes, clamped_start, clamped_end, heap_len, index, heap_len);
                 heapify_words(words_bytes, clamped_start, clamped_end, heap_len, index)
             }
-        }
+        };
     }
 
     machine heapsort_extract_words(
@@ -2090,7 +2120,7 @@ public machine sort_u64_words_range_and_summarize(
                 sift_down_words(words_bytes, clamped_start, clamped_end, last, 0u64, last);
                 heapsort_extract_words(words_bytes, clamped_start, clamped_end, last)
             }
-        }
+        };
     }
 
     machine insertion_sort_words(
@@ -2103,7 +2133,7 @@ public machine sort_u64_words_range_and_summarize(
         requires outer_index <= total_count, clamped_start <= clamped_end, clamped_end <= words_bytes.length
         terminates by total_count - outer_index
         reaches none {
-        transition outer_index >= total_count {
+        match outer_index >= total_count {
             true -> {},
             false -> {
                 let relative_offset: u64 = safe_mul_u64(outer_index, 8u64);
@@ -2117,7 +2147,7 @@ public machine sort_u64_words_range_and_summarize(
                     }
                 }
             }
-        }
+        };
     }
 
     machine shift_words_right(
@@ -2130,7 +2160,7 @@ public machine sort_u64_words_range_and_summarize(
         requires clamped_start <= clamped_end, clamped_end <= words_bytes.length
         terminates by hole_index
         reaches none {
-        transition hole_index == 0u64 {
+        match hole_index == 0u64 {
             true -> write_word_checked(words_bytes, clamped_start, key_value),
             false -> {
                 let previous_relative: u64 = safe_mul_u64(hole_index - 1u64, 8u64);
@@ -2157,7 +2187,7 @@ public machine sort_u64_words_range_and_summarize(
                     }
                 }
             }
-        }
+        };
     }
 
     machine read_word_checked(
@@ -2177,7 +2207,7 @@ public machine sort_u64_words_range_and_summarize(
         value: u64
     )
         reaches none {
-        match words_bytes.length >= 8u64 && byte_offset <= words_bytes.length - 8u64 {
+        transition words_bytes.length >= 8u64 && byte_offset <= words_bytes.length - 8u64 {
             true -> |page_arena|::write_u64_le_at(words_bytes, byte_offset, value),
             false -> {}
         }
@@ -2202,7 +2232,7 @@ public machine resolve_shared_bench_cache_dir(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |host_io|::read_env_exact("OMEGA_BENCH_CACHE") {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("OMEGA_BENCH_CACHE") {
         |host_io|::EnvReadOutcome::Ready { arena as explicit_cache } ->
             match explicit_cache.used_bytes > 0u64 {
                 true -> {
@@ -2217,7 +2247,8 @@ public machine resolve_shared_bench_cache_dir(
             },
         |host_io|::EnvReadOutcome::Missing -> blocks? resolve_host_store_or_repo(repo_root),
         |host_io|::EnvReadOutcome::Failed -> blocks? resolve_host_store_or_repo(repo_root)
-    }
+    };
+    outcome
 
     machine resolve_host_store_or_repo(
         repo_root: @[u8]
@@ -2257,7 +2288,7 @@ public machine resolve_shared_bench_cache_dir(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(base.length, |page_arena|::checked_add_u64(leaf.length, 32u64));
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, base, leaf) {
@@ -2267,7 +2298,8 @@ public machine resolve_shared_bench_cache_dir(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_windows_local_appdata(
@@ -2276,7 +2308,7 @@ public machine resolve_shared_bench_cache_dir(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |host_io|::read_env_exact("LOCALAPPDATA") {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("LOCALAPPDATA") {
             |host_io|::EnvReadOutcome::Missing -> join_path_to_open(repo_root, ".agents/bench-apps"),
             |host_io|::EnvReadOutcome::Failed -> join_path_to_open(repo_root, ".agents/bench-apps"),
             |host_io|::EnvReadOutcome::Ready { arena as local_app_data } ->
@@ -2295,7 +2327,8 @@ public machine resolve_shared_bench_cache_dir(
                         move cache_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_unix_cache_base(
@@ -2306,7 +2339,7 @@ public machine resolve_shared_bench_cache_dir(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |host_io|::read_env_exact("HOME") {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("HOME") {
             |host_io|::EnvReadOutcome::Missing -> try_xdg_cache_home(repo_root),
             |host_io|::EnvReadOutcome::Failed -> try_xdg_cache_home(repo_root),
             |host_io|::EnvReadOutcome::Ready { arena as home_arena } -> {
@@ -2356,7 +2389,8 @@ public machine resolve_shared_bench_cache_dir(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine try_xdg_or_dot_cache(
             home_slice: @[u8],
@@ -2365,7 +2399,7 @@ public machine resolve_shared_bench_cache_dir(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition |host_io|::read_env_exact("XDG_CACHE_HOME") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("XDG_CACHE_HOME") {
                 |host_io|::EnvReadOutcome::Ready { arena as xdg_arena } -> {
                     let xdg_slice: @[u8] = arena_slice(@xdg_arena);
                     match xdg_slice.length > 0u64 && xdg_slice[0] == 47u8 {
@@ -2382,7 +2416,8 @@ public machine resolve_shared_bench_cache_dir(
                 },
                 |host_io|::EnvReadOutcome::Missing -> join_path_to_open(home_slice, ".cache/omega-bench-cache"),
                 |host_io|::EnvReadOutcome::Failed -> join_path_to_open(home_slice, ".cache/omega-bench-cache")
-            }
+            };
+            outcome
         }
 
         machine try_xdg_cache_home(
@@ -2391,7 +2426,7 @@ public machine resolve_shared_bench_cache_dir(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition |host_io|::read_env_exact("XDG_CACHE_HOME") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("XDG_CACHE_HOME") {
                 |host_io|::EnvReadOutcome::Ready { arena as xdg_arena } -> {
                     let xdg_slice: @[u8] = arena_slice(@xdg_arena);
                     match xdg_slice.length > 0u64 && xdg_slice[0] == 47u8 {
@@ -2408,7 +2443,8 @@ public machine resolve_shared_bench_cache_dir(
                 },
                 |host_io|::EnvReadOutcome::Missing -> join_path_to_open(repo_root, ".agents/bench-apps"),
                 |host_io|::EnvReadOutcome::Failed -> join_path_to_open(repo_root, ".agents/bench-apps")
-            }
+            };
+            outcome
         }
     }
 }
@@ -2448,7 +2484,7 @@ public machine ensure_git_checkout_for_repo(
                 }
             }
     };
-    transition !cloned_ok {
+    let outcome: bool8 = match !cloned_ok {
         true -> false,
         false -> {
             let _unused_config: bool8 = blocks? git_exec_three(cache_dir, "config", "core.autocrlf", "false");
@@ -2462,7 +2498,8 @@ public machine ensure_git_checkout_for_repo(
                 false -> blocks? git_checkout_detached_commit(cache_dir, revision_slice)
             }
         }
-    }
+    };
+    outcome
 
     machine check_repo_dot_git(
         cache_dir: @[u8]
@@ -2472,7 +2509,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(|page_arena|::checked_add_u64(cache_dir.length, 16u64)) {
+        let outcome: bool8 = match |page_arena|::open_arena(|page_arena|::checked_add_u64(cache_dir.length, 16u64)) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, cache_dir, ".git") {
@@ -2486,7 +2523,8 @@ public machine ensure_git_checkout_for_repo(
                         exists
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_clone_with_optional_ref(
@@ -2500,7 +2538,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match sibling_dir.length > 0u64 {
+        let outcome: bool8 = match sibling_dir.length > 0u64 {
             false -> blocks? run_git_clone_command(repo_root, clone_url, dest_dir, ""),
             true ->
                 match |page_arena|::open_arena(|page_arena|::checked_add_u64(repo_root.length, |page_arena|::checked_add_u64(sibling_dir.length, 32u64))) {
@@ -2523,7 +2561,8 @@ public machine ensure_git_checkout_for_repo(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_git_clone_command(
@@ -2537,7 +2576,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } -> {
                 let base_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
@@ -2551,7 +2590,8 @@ public machine ensure_git_checkout_for_repo(
                 let finished: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(|arithmetic|::push_list_step(move with_ref, clone_url), dest_dir);
                 blocks? run_git_args_status(working_dir, move finished)
             }
-        }
+        };
+        outcome
     }
 
     machine git_has_commit(
@@ -2564,7 +2604,7 @@ public machine ensure_git_checkout_for_repo(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(revision_slice.length, 16u64);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2583,7 +2623,8 @@ public machine ensure_git_checkout_for_repo(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine git_fetch_revision(
@@ -2595,7 +2636,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } -> {
                 let depth_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
@@ -2608,7 +2649,8 @@ public machine ensure_git_checkout_for_repo(
                     false -> blocks? git_exec_two(cache_dir, "fetch", "origin")
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine git_exec_two(
@@ -2621,11 +2663,12 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 blocks? run_git_args_status(working_dir, |arithmetic|::push_list_step(|page_arena|::text_list_push(move args, arg_one), arg_two))
-        }
+        };
+        outcome
     }
 
     machine git_exec_three(
@@ -2639,14 +2682,15 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 blocks? run_git_args_status(
                     working_dir,
                     |arithmetic|::push_list_step(|arithmetic|::push_list_step(|page_arena|::text_list_push(move args, arg_one), arg_two), arg_three)
                 )
-        }
+        };
+        outcome
     }
 
     machine git_checkout_detached_commit(
@@ -2658,7 +2702,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 blocks? run_git_args_status(
@@ -2677,7 +2721,8 @@ public machine ensure_git_checkout_for_repo(
                         revision_slice
                     )
                 )
-        }
+        };
+        outcome
     }
 
     machine run_git_args_status(
@@ -2689,7 +2734,7 @@ public machine ensure_git_checkout_for_repo(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition move args_out {
+        let outcome: bool8 = match move args_out {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move kept);
                 false
@@ -2726,7 +2771,8 @@ public machine ensure_git_checkout_for_repo(
                         succeeded
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2752,7 +2798,7 @@ public machine run_apps_benchmark(
     crashes? Trap
     crashes? Abort {
     let loaded: AppManifestOutcome = blocks? load_apps_manifest(repo_root);
-    transition move loaded {
+    let outcome: i32 = match move loaded {
         AppManifestOutcome::ErrorOutOfMemory -> {
             |stderr|::ErrorConsole::write_line("xtask bench apps: out of memory");
             1i32
@@ -2790,7 +2836,8 @@ public machine run_apps_benchmark(
             app_manifest_close(move summary);
             code
         }
-    }
+    };
+    outcome
 
     machine is_windows_host(
     ) -> bool8
@@ -2799,7 +2846,7 @@ public machine run_apps_benchmark(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_env_exact("OS") {
+        let outcome: bool8 = match blocks? |host_io|::read_env_exact("OS") {
             |host_io|::EnvReadOutcome::Missing -> false,
             |host_io|::EnvReadOutcome::Failed -> false,
             |host_io|::EnvReadOutcome::Ready { arena } -> {
@@ -2807,7 +2854,8 @@ public machine run_apps_benchmark(
                 |page_arena|::arena_close(move arena);
                 is_windows_target
             }
-        }
+        };
+        outcome
     }
 
     machine find_app_dir_override(
@@ -2829,7 +2877,7 @@ public machine run_apps_benchmark(
             requires position <= total
             terminates by total - position
             reaches none {
-            transition position >= total || total - position < 2u64 {
+            let outcome: @[u8] = match position >= total || total - position < 2u64 {
                 true -> empty_slice,
                 false -> {
                     let key_slice: @[u8] = list_slice_at(extra_key_values, position);
@@ -2844,7 +2892,8 @@ public machine run_apps_benchmark(
                         false -> scan_pairs(extra_key_values, app_id, position + 2u64, total, empty_slice)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2873,7 +2922,7 @@ public machine run_apps_benchmark(
             true -> count_exact_id(summary, only_filter, 0u64, summary.app_count, 0u64),
             false -> summary.app_count
         };
-        transition only_filter.length > 0u64 && matched_count == 0u64 {
+        let outcome: i32 = match only_filter.length > 0u64 && matched_count == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write("xtask bench apps: unknown app: ");
                 |stderr|::ErrorConsole::write_line(only_filter);
@@ -2909,7 +2958,8 @@ public machine run_apps_benchmark(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_exact_id(
@@ -2922,7 +2972,7 @@ public machine run_apps_benchmark(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: u64 = match position >= total {
             true -> hits,
             false -> {
                 let next_hits: u64 = match |byte_text|::bytes_equal(list_slice_at(@summary.app_ids, position), only_filter) {
@@ -2931,7 +2981,8 @@ public machine run_apps_benchmark(
                 };
                 count_exact_id(summary, only_filter, position + 1u64, total, next_hits)
             }
-        }
+        };
+        outcome
     }
 
     machine prepare_tsv_and_run(
@@ -2960,7 +3011,7 @@ public machine run_apps_benchmark(
             |page_arena|::checked_add_u64(output_dir_absolute.length, output_file.length),
             |page_arena|::checked_add_u64(mode_text.length, 64u64)
         );
-        transition |page_arena|::open_arena(file_name_reserve) {
+        let outcome: i32 = match |page_arena|::open_arena(file_name_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
             |page_arena|::ArenaOpenOutcome::Ready { arena as tsv_name_arena } -> {
                 let built_name: |page_arena|::ArenaGrowOutcome = match output_file.length > 0u64 {
@@ -3050,7 +3101,8 @@ public machine run_apps_benchmark(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_tsv_header(
@@ -3101,7 +3153,7 @@ public machine run_apps_benchmark(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: i32 = match position >= total {
             true -> {
                 let wrote: bool8 = blocks? |host_io|::write_file_exact(tsv_path, arena_slice(@tsv_arena));
                 |page_arena|::arena_close(move tsv_arena);
@@ -3312,7 +3364,8 @@ public machine run_apps_benchmark(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_single_app_root(
@@ -3333,7 +3386,7 @@ public machine run_apps_benchmark(
         crashes? Trap
         crashes? Abort {
         let _unused_private: bool8 = is_private;
-        transition explicit_root.length > 0u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match explicit_root.length > 0u64 {
             true -> blocks? resolve_explicit_app_dir(repo_root, explicit_root),
             false ->
                 match |byte_text|::bytes_equal(source_slice, "in_tree") {
@@ -3353,7 +3406,8 @@ public machine run_apps_benchmark(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine resolve_explicit_app_dir(
             repo_root: @[u8],
@@ -3364,14 +3418,15 @@ public machine run_apps_benchmark(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition strip_verbatim_prefix(explicit_root) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match strip_verbatim_prefix(explicit_root) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as plain_explicit } -> {
                     let result_outcome: |page_arena|::ArenaOpenOutcome = blocks? resolve_plain_explicit_dir(repo_root, arena_slice(@plain_explicit));
                     |page_arena|::arena_close(move plain_explicit);
                     move result_outcome
                 }
-            }
+            };
+            outcome
 
             machine resolve_plain_explicit_dir(
                 repo_root: @[u8],
@@ -3386,7 +3441,7 @@ public machine run_apps_benchmark(
                     true -> allocate_arena_text(plain_slice),
                     false -> join_path_to_open(repo_root, plain_slice)
                 };
-                transition target_outcome {
+                let outcome: |page_arena|::ArenaOpenOutcome = match target_outcome {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as candidate_arena } -> {
                         let is_directory: bool8 = match blocks? |host_io|::symlink_stat(arena_slice(@candidate_arena)) {
@@ -3416,7 +3471,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine is_absolute_path(
@@ -3435,7 +3491,7 @@ public machine run_apps_benchmark(
                 crashes? Trap
                 crashes? Abort {
                 let reserve: u64 = |page_arena|::checked_add_u64(base.length, |page_arena|::checked_add_u64(leaf.length, 32u64));
-                transition |page_arena|::open_arena(reserve) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                         match |host_io|::path_join_into(move arena, base, leaf) {
@@ -3445,7 +3501,8 @@ public machine run_apps_benchmark(
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -3459,7 +3516,7 @@ public machine run_apps_benchmark(
             crashes? Trap
             crashes? Abort {
             let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, |page_arena|::checked_add_u64(sibling_dir.length, 32u64));
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                     match |host_io|::path_join_into(move arena, repo_root, sibling_dir) {
@@ -3478,7 +3535,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3496,7 +3554,7 @@ public machine run_apps_benchmark(
         crashes? Trap
         crashes? Abort {
         let cache_root_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_shared_bench_cache_dir(repo_root);
-        transition move cache_root_open {
+        let outcome: |page_arena|::ArenaOpenOutcome = match move cache_root_open {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as cache_base } -> {
                 let apps_dir_open: |page_arena|::ArenaOpenOutcome = join_cache_subdir(arena_slice(@cache_base), "apps");
@@ -3538,7 +3596,8 @@ public machine run_apps_benchmark(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine join_cache_subdir(
             parent_dir: @[u8],
@@ -3548,7 +3607,7 @@ public machine run_apps_benchmark(
             crashes? Trap
             crashes? Abort {
             let child_reserve: u64 = |page_arena|::checked_add_u64(parent_dir.length, |page_arena|::checked_add_u64(child_name.length, 16u64));
-            transition |page_arena|::open_arena(child_reserve) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(child_reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as next_arena } ->
                     match |host_io|::path_join_into(move next_arena, parent_dir, child_name) {
@@ -3558,7 +3617,8 @@ public machine run_apps_benchmark(
                         },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3599,7 +3659,7 @@ public machine run_apps_benchmark(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(app_root.length, |page_arena|::checked_add_u64(manifest_relative.length, 32u64));
-        transition |page_arena|::open_arena(reserve) {
+        let selected_outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaGrowOutcome::Failed { arena: move tsv_arena },
             |page_arena|::ArenaOpenOutcome::Ready { arena as manifest_join } ->
                 match |host_io|::path_join_into(move manifest_join, app_root, manifest_relative) {
@@ -3626,7 +3686,8 @@ public machine run_apps_benchmark(
                         move outcome
                     }
                 }
-        }
+        };
+        selected_outcome
 
         machine run_manifest_if_file(
             repo_root: @[u8],
@@ -3648,7 +3709,7 @@ public machine run_apps_benchmark(
             crashes? Trap
             crashes? Abort {
             let is_file: bool8 = blocks? |host_io|::path_is_file(manifest_slice);
-            transition !is_file {
+            let outcome: |page_arena|::ArenaGrowOutcome = match !is_file {
                 true -> {
                     |stderr|::ErrorConsole::write("  [FAIL] manifest not found: ");
                     |stderr|::ErrorConsole::write_line(manifest_slice);
@@ -3669,7 +3730,8 @@ public machine run_apps_benchmark(
                         stage_runs,
                         move tsv_arena
                     )
-            }
+            };
+            outcome
         }
     }
 
@@ -3709,7 +3771,7 @@ public machine run_apps_benchmark(
             0u64,
             warmup
         );
-        transition !warmup_ok {
+        let outcome: |page_arena|::ArenaGrowOutcome = match !warmup_ok {
             true -> |page_arena|::ArenaGrowOutcome::Failed { arena: move tsv_arena },
             false ->
                 match |page_arena|::open_arena(|page_arena|::checked_add_u64(safe_mul_u64(runs, 8u64), 32u64)) {
@@ -3798,7 +3860,8 @@ public machine run_apps_benchmark(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_warmup_loop(
@@ -3819,7 +3882,7 @@ public machine run_apps_benchmark(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition iteration >= total {
+        let outcome: bool8 = match iteration >= total {
             true -> true,
             false ->
                 match blocks? invoke_omega_timed(repo_root, omega_bin, library_root, output_dir_absolute, app_id, manifest_path, mode_text, target_name, false) {
@@ -3838,7 +3901,8 @@ public machine run_apps_benchmark(
                             total
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine run_measured_loop(
@@ -3860,7 +3924,7 @@ public machine run_apps_benchmark(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition iteration >= total {
+        let outcome: |page_arena|::ArenaOpenOutcome = match iteration >= total {
             true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move samples_arena },
             false ->
                 match blocks? invoke_omega_timed(repo_root, omega_bin, library_root, output_dir_absolute, app_id, manifest_path, mode_text, target_name, false) {
@@ -3893,7 +3957,8 @@ public machine run_apps_benchmark(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compute_sorted_median_ns(
@@ -3901,7 +3966,7 @@ public machine run_apps_benchmark(
         count: u64
     ) -> u64
         reaches none {
-        transition count == 0u64 || bytes.length < 8u64 {
+        let outcome: u64 = match count == 0u64 || bytes.length < 8u64 {
             true -> 0u64,
             false -> {
                 let first_ns: u64 = |page_arena|::read_u64_le_at(bytes, 0u64);
@@ -3911,7 +3976,8 @@ public machine run_apps_benchmark(
                     false -> first_ns
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_stage_runs(
@@ -3938,7 +4004,7 @@ public machine run_apps_benchmark(
             compile_time_judgments: 0u64,
             lowered_machines: 0u64
         };
-        transition |page_arena|::text_list_open() {
+        let outcome: StageCollectionOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> StageCollectionOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as names } ->
                 match |page_arena|::text_list_open() {
@@ -3982,7 +4048,8 @@ public machine run_apps_benchmark(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine close_stage_collection(
             collection: StageSampleCollection
@@ -4022,7 +4089,7 @@ public machine run_apps_benchmark(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition run_index >= stage_runs {
+            let outcome: StageCollectionOutcome = match run_index >= stage_runs {
                 true -> StageCollectionOutcome::Ready { collection: move collection },
                 false ->
                     match blocks? invoke_omega_capture(
@@ -4046,7 +4113,7 @@ public machine run_apps_benchmark(
                         OmegaCaptureOutcome::Completed { result } -> {
                             let exit_status: bool8 = result.exited && result.exit_code == 0u32;
                             let stderr_slice: @[u8] = |process_runner|::completed_capture_stderr_slice(@result);
-                            transition exit_status {
+                            match exit_status {
                                 false -> {
                                     close_stage_collection(move collection);
                                     |stderr|::ErrorConsole::write("  [FAIL] ");
@@ -4079,7 +4146,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine ingest_timings_stderr(
@@ -4091,7 +4159,7 @@ public machine run_apps_benchmark(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match run_index == 0u64 {
+            let outcome: StageCollectionOutcome = match run_index == 0u64 {
                 true -> {
                     let line_stage_count: u64 = count_timings_stage_lines(bytes, 0u64, false, 0u64);
                     let needed_bytes: u64 = |page_arena|::checked_add_u64(safe_mul_u64(safe_mul_u64(line_stage_count, stage_runs), 8u64), 64u64);
@@ -4142,7 +4210,8 @@ public machine run_apps_benchmark(
                     };
                     scan_timings_lines(bytes, 0u64, false, false, run_index, stage_runs, 0u64, move updated)
                 }
-            }
+            };
+            outcome
 
             machine advance_line_cursor(
                 bytes: @[u8],
@@ -4185,7 +4254,7 @@ public machine run_apps_benchmark(
                 requires offset <= bytes.length
                 terminates by bytes.length - offset
                 reaches none {
-                transition offset >= bytes.length {
+                let outcome: u64 = match offset >= bytes.length {
                     true -> total_stages,
                     false -> {
                         let next_offset: u64 = advance_line_cursor(bytes, offset);
@@ -4210,7 +4279,8 @@ public machine run_apps_benchmark(
                         };
                         count_timings_stage_lines(bytes, next_offset, next_stages, next_total)
                     }
-                }
+                };
+                outcome
             }
 
             machine scan_timings_lines(
@@ -4228,7 +4298,7 @@ public machine run_apps_benchmark(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition offset >= bytes.length {
+                let outcome: StageCollectionOutcome = match offset >= bytes.length {
                     true -> StageCollectionOutcome::Ready { collection: move collection },
                     false -> {
                         let next_offset: u64 = advance_line_cursor(bytes, offset);
@@ -4333,7 +4403,8 @@ public machine run_apps_benchmark(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine update_counter_line(
@@ -4342,7 +4413,7 @@ public machine run_apps_benchmark(
             ) -> StageSampleCollection
                 reaches none {
                 let tab_position: u64 = |byte_text|::find_byte(line, 9u8, 0u64);
-                transition tab_position >= line.length {
+                let outcome: StageSampleCollection = match tab_position >= line.length {
                     true -> move collection,
                     false -> {
                         let counter_key: @[u8] = @line[0..tab_position];
@@ -4407,7 +4478,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine is_human_timing_stage_line(
@@ -4423,7 +4495,7 @@ public machine run_apps_benchmark(
                 reaches none {
                 let start: u64 = skip_leading_spaces(text, 0u64);
                 let dot: u64 = |byte_text|::find_byte(text, 46u8, start);
-                transition dot >= text.length || dot == start || dot +| 1u64 >= text.length {
+                let outcome: |byte_text|::ParsedU64 = match dot >= text.length || dot == start || dot +| 1u64 >= text.length {
                     true -> |byte_text|::ParsedU64::Invalid,
                     false ->
                         match |byte_text|::parse_u64_decimal(@text[start..dot]) {
@@ -4437,7 +4509,8 @@ public machine run_apps_benchmark(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
 
                 machine skip_leading_spaces(
                     bytes: @[u8],
@@ -4463,14 +4536,15 @@ public machine run_apps_benchmark(
                 ensures result <= haystack.length
                 terminates by haystack.length - position
                 reaches none {
-                transition needle.length == 0u64 || haystack.length < needle.length || position > haystack.length - needle.length {
+                let outcome: u64 = match needle.length == 0u64 || haystack.length < needle.length || position > haystack.length - needle.length {
                     true -> haystack.length,
                     false ->
                         match |byte_text|::starts_with(@haystack[position..haystack.length], needle) {
                             true -> position,
                             false -> find_subslice(haystack, needle, position + 1u64)
                         }
-                }
+                };
+                outcome
             }
 
             machine update_human_counters_line(
@@ -4488,7 +4562,7 @@ public machine run_apps_benchmark(
                     requires position <= text.length
                     terminates by text.length - position
                     reaches none {
-                    transition position >= text.length {
+                    let outcome: StageSampleCollection = match position >= text.length {
                         true -> move collection,
                         false -> {
                             let space: u64 = |byte_text|::find_byte(text, 32u8, position);
@@ -4500,7 +4574,8 @@ public machine run_apps_benchmark(
                             let updated: StageSampleCollection = apply_token_pair(token, move collection);
                             walk_pairs(text, next_position, move updated)
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine apply_token_pair(
@@ -4508,16 +4583,17 @@ public machine run_apps_benchmark(
                     collection: StageSampleCollection
                 ) -> StageSampleCollection
                     reaches none {
-                    transition token.length == 0u64 {
+                    let outcome: StageSampleCollection = match token.length == 0u64 {
                         true -> move collection,
                         false -> {
                             let eq_pos: u64 = |byte_text|::find_byte(token, 61u8, 0u64);
-                            transition eq_pos < token.length {
+                            match eq_pos < token.length {
                                 false -> move collection,
                                 true -> apply_counter_pair(@token[0..eq_pos], @token[eq_pos + 1u64..token.length], move collection)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine apply_counter_pair(
@@ -4603,7 +4679,7 @@ public machine run_apps_benchmark(
                     false -> line.length
                 };
                 let n_pos: u64 = find_subslice(line, "  [n=", after_slash);
-                transition ms_pos < line.length && slash_pos < line.length && n_pos < line.length && after_ms <= slash_pos && after_slash <= n_pos {
+                let outcome: StageLineOutcome = match ms_pos < line.length && slash_pos < line.length && n_pos < line.length && after_ms <= slash_pos && after_slash <= n_pos {
                     false -> StageLineOutcome::Next { next_cursor: stage_cursor, collection: move collection },
                     true ->
                         match parse_ms_to_us(@line[0..ms_pos]) {
@@ -4709,7 +4785,8 @@ public machine run_apps_benchmark(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
 
             machine apply_stage_line(
@@ -4742,7 +4819,7 @@ public machine run_apps_benchmark(
                     true -> |byte_text|::parse_u64_decimal(@line[column2_start..column2_tab]),
                     false -> |byte_text|::ParsedU64::Invalid
                 };
-                transition parsed_us {
+                let outcome: StageLineOutcome = match parsed_us {
                     |byte_text|::ParsedU64::Invalid -> StageLineOutcome::Next { next_cursor: stage_cursor, collection: move collection },
                     |byte_text|::ParsedU64::Ok { value as elapsed_us } -> {
                         let scope_and_stage: @[u8] = @line[0..column1_tab];
@@ -4811,7 +4888,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine write_matrix_word_if(
@@ -4834,7 +4912,7 @@ public machine run_apps_benchmark(
             )
                 reaches none {
                 let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
-                match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+                transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                     true -> |page_arena|::write_u64_le_at(slice, byte_offset, word),
                     false -> {}
                 }
@@ -4892,7 +4970,7 @@ public machine run_apps_benchmark(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition stage_index >= stage_count {
+            let outcome: |page_arena|::ArenaGrowOutcome = match stage_index >= stage_count {
                 true -> move tsv_outcome,
                 false -> {
                     let row_bytes_offset: u64 = safe_mul_u64(safe_mul_u64(stage_index, stage_runs), 8u64);
@@ -4911,7 +4989,8 @@ public machine run_apps_benchmark(
                     let completed_row: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_tails, "\n");
                     step_emit_stages(move completed_row, app_id, stage_runs, runs_recorded, stage_index + 1u64, stage_count, stage_names, stage_tails, matrix)
                 }
-            }
+            };
+            outcome
         }
 
         machine sort_matrix_row_median(
@@ -4922,13 +5001,14 @@ public machine run_apps_benchmark(
             reaches none {
             let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable matrix.run);
             let needed: u64 = safe_mul_u64(sample_count, 8u64);
-            transition sample_count == 0u64 || row_byte_offset > slice.length || needed > slice.length - row_byte_offset {
+            let outcome: u64 = match sample_count == 0u64 || row_byte_offset > slice.length || needed > slice.length - row_byte_offset {
                 true -> 0u64,
                 false -> {
                     let stats: SampleWallStats = sort_u64_words_range_and_summarize(slice, row_byte_offset, row_byte_offset + needed, sample_count);
                     stats.wall_median
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4982,7 +5062,7 @@ public machine run_apps_benchmark(
                 passed
             }
         };
-        transition invocation_passed {
+        let outcome: |byte_text|::ParsedU64 = match invocation_passed {
             true -> |byte_text|::ParsedU64::Ok { value: elapsed_ns },
             false -> {
                 |stderr|::ErrorConsole::write("  [FAIL] ");
@@ -4990,7 +5070,8 @@ public machine run_apps_benchmark(
                 |stderr|::ErrorConsole::write_line(" omega invocation failed");
                 |byte_text|::ParsedU64::Invalid
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_omega_capture(
@@ -5010,7 +5091,7 @@ public machine run_apps_benchmark(
         crashes? Trap
         crashes? Abort {
         let build_dir_reserve: u64 = |page_arena|::checked_add_u64(output_dir_absolute.length, |page_arena|::checked_add_u64(app_id.length, 32u64));
-        transition |page_arena|::open_arena(build_dir_reserve) {
+        let outcome: OmegaCaptureOutcome = match |page_arena|::open_arena(build_dir_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> OmegaCaptureOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as scratch_name_arena } -> {
                 let scratch_name_built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -5062,7 +5143,8 @@ public machine run_apps_benchmark(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine run_omega_with_build_dir(
             omega_bin: @[u8],
@@ -5079,7 +5161,7 @@ public machine run_apps_benchmark(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: OmegaCaptureOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> OmegaCaptureOutcome::Failed,
                 |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                     match |page_arena|::text_list_open() {
@@ -5140,7 +5222,8 @@ public machine run_apps_benchmark(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -5154,7 +5237,7 @@ machine strip_verbatim_prefix(
     let is_unc_path: bool8 = input_slice.length >= 8u64 && |byte_text|::starts_with(input_slice, "\\\\?\\UNC\\");
     let is_verbatim: bool8 = !is_unc_path && input_slice.length >= 4u64 && |byte_text|::starts_with(input_slice, "\\\\?\\");
     let reserve: u64 = |page_arena|::checked_add_u64(input_slice.length, 8u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as clean_arena } -> {
             let grown: |page_arena|::ArenaGrowOutcome = match is_unc_path {
@@ -5173,7 +5256,8 @@ machine strip_verbatim_prefix(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as stripped_arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move stripped_arena }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_plain_path(
@@ -5184,14 +5268,15 @@ public machine canonicalize_plain_path(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition blocks? |host_io|::canonicalize_exact(target_path) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::canonicalize_exact(target_path) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as input_arena } -> {
             let result: |page_arena|::ArenaOpenOutcome = strip_verbatim_prefix(arena_slice(@input_arena));
             |page_arena|::arena_close(move input_arena);
             move result
         }
-    }
+    };
+    outcome
 }
 
 public machine make_omega_library_environment(
@@ -5201,7 +5286,7 @@ public machine make_omega_library_environment(
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |host_io|::push_standard_inherited_env(move environment_list, "OMEGA_LIBRARY_ROOT", "", "") {
+    let outcome: |page_arena|::TextListOutcome = match |host_io|::push_standard_inherited_env(move environment_list, "OMEGA_LIBRARY_ROOT", "", "") {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list as ready_environment } ->
             match library_root.length == 0u64 {
@@ -5228,5 +5313,6 @@ public machine make_omega_library_environment(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

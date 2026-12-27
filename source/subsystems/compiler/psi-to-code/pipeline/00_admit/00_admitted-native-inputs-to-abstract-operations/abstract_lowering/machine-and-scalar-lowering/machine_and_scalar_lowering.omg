@@ -69,7 +69,7 @@ public machine check_successor_edge_arity(
     target_structural_parameter_count: u64,
     edge_structural_argument_count: u64
 ) -> u8 {
-    match target_block_exists {
+    let outcome: u8 = match target_block_exists {
         false -> TERMINATOR_BLOCK_MISSING,
         true -> {
             match target_scalar_parameter_count == edge_scalar_argument_count && target_structural_parameter_count == edge_structural_argument_count {
@@ -77,7 +77,8 @@ public machine check_successor_edge_arity(
                 false -> TERMINATOR_ARITY_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `machine/terminator.rs::lower_terminator` return-kind agreement.
@@ -85,7 +86,7 @@ public machine check_return_terminator_kind(
     machine_result_kind: u8,
     terminator_return_kind: u8
 ) -> u8 {
-    match machine_result_kind > MACHINE_RESULT_STRUCTURAL || terminator_return_kind > MACHINE_RESULT_STRUCTURAL {
+    let outcome: u8 = match machine_result_kind > MACHINE_RESULT_STRUCTURAL || terminator_return_kind > MACHINE_RESULT_STRUCTURAL {
         true -> TERMINATOR_RETURN_MISMATCH,
         false ->
             match terminator_return_kind == MACHINE_RESULT_UNIT {
@@ -102,7 +103,8 @@ public machine check_return_terminator_kind(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Binary search over strictly sorted `@[DenseIdEntry]` slice.
@@ -113,25 +115,26 @@ machine binary_search_dense_table(
     remaining_span: u64
 ) -> u64
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             let available_span: u64 = entries.length - low_index;
-            transition half_span < remaining_span && half_span < available_span {
+            match half_span < remaining_span && half_span < available_span {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     let tail_span: u64 = remaining_span - half_span;
-                    transition tail_span >= 1u64 && middle_index < entries.length {
+                    match tail_span >= 1u64 && middle_index < entries.length {
                         true -> {
                             let right_span: u64 = tail_span - 1u64;
                             let row: DenseIdEntry = entries[middle_index];
-                            transition row.identifier == target_identifier {
+                            match row.identifier == target_identifier {
                                 true -> {
                                     row.payload
                                 },
                                 false -> {
-                                    transition row.identifier < target_identifier {
+                                    match row.identifier < target_identifier {
                                         true -> {
                                             binary_search_dense_table(entries, target_identifier, middle_index + 1u64, right_span)
                                         },
@@ -155,7 +158,8 @@ machine binary_search_dense_table(
         false -> {
             ENTRY_NOT_FOUND
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether a `DenseIdEntry` slice is already strictly sorted by `identifier`
@@ -165,18 +169,19 @@ machine strictly_sorted_loop(
     entry_index: u64
 ) -> bool8
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index {
-    transition entry_index >= entries.length {
+    terminates by entries.length - entry_index
+{
+    let outcome: bool8 = match entry_index >= entries.length {
         true -> {
             true
         },
         false -> {
             let next_index: u64 = entry_index + 1u64;
-            transition next_index < entries.length {
+            match next_index < entries.length {
                 true -> {
                     let current_row: DenseIdEntry = entries[entry_index];
                     let next_row: DenseIdEntry = entries[next_index];
-                    transition current_row.identifier < next_row.identifier {
+                    match current_row.identifier < next_row.identifier {
                         true -> {
                             strictly_sorted_loop(entries, next_index)
                         },
@@ -190,7 +195,8 @@ machine strictly_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_sorted_dense_table(
@@ -205,16 +211,16 @@ public machine lookup_dense_id_table(
     entries: @[DenseIdEntry],
     target_identifier: u64
 ) -> u64 {
-    transition is_strictly_sorted_dense_table(entries) {
+    let outcome: u64 = match is_strictly_sorted_dense_table(entries) {
         false -> ENTRY_NOT_FOUND,
         true -> {
-            transition target_identifier >= 1u64 {
+            match target_identifier >= 1u64 {
                 true -> {
                     let direct_slot_index: u64 = target_identifier - 1u64;
-                    transition direct_slot_index < entries.length {
+                    match direct_slot_index < entries.length {
                         true -> {
                             let direct_row: DenseIdEntry = entries[direct_slot_index];
-                            transition direct_row.identifier == target_identifier {
+                            match direct_row.identifier == target_identifier {
                                 true -> {
                                     direct_row.payload
                                 },
@@ -233,7 +239,8 @@ public machine lookup_dense_id_table(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Counts unique merged completion-claim sources from entry claims + content entry claims
@@ -245,10 +252,11 @@ machine contains_claim(
     claim_index: u64
 ) -> bool8
     requires limit <= claim_identifiers.length && claim_index <= limit
-    terminates by limit - claim_index {
-    transition claim_index < limit {
+    terminates by limit - claim_index
+{
+    let outcome: bool8 = match claim_index < limit {
         true -> {
-            transition claim_identifiers[claim_index] == target_claim {
+            match claim_identifiers[claim_index] == target_claim {
                 true -> {
                     true
                 },
@@ -260,7 +268,8 @@ machine contains_claim(
         false -> {
             false
         }
-    }
+    };
+    outcome
 }
 
 machine count_unique_entry_claims(
@@ -270,8 +279,9 @@ machine count_unique_entry_claims(
 ) -> u64
     requires entry_index <= entry_claims.length && unique_count <= entry_index
     ensures result <= entry_claims.length
-    terminates by entry_claims.length - entry_index {
-    transition entry_index < entry_claims.length {
+    terminates by entry_claims.length - entry_index
+{
+    let outcome: u64 = match entry_index < entry_claims.length {
         false -> unique_count,
         true -> {
             let claim: u64 = entry_claims[entry_index];
@@ -282,7 +292,8 @@ machine count_unique_entry_claims(
             };
             count_unique_entry_claims(entry_claims, entry_index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine count_unmatched_content_claims(
@@ -293,8 +304,9 @@ machine count_unmatched_content_claims(
 ) -> u64
     requires content_index <= content_claims.length && extra_count <= content_index
     ensures result <= content_claims.length
-    terminates by content_claims.length - content_index {
-    transition content_index < content_claims.length {
+    terminates by content_claims.length - content_index
+{
+    let outcome: u64 = match content_index < content_claims.length {
         true -> {
             let content_claim: u64 = content_claims[content_index];
             let matched_entry: bool8 = contains_claim(entry_claims, entry_claims.length, content_claim, 0u64);
@@ -308,26 +320,28 @@ machine count_unmatched_content_claims(
         false -> {
             extra_count
         }
-    }
+    };
+    outcome
 }
 
 public machine merged_completion_claim_count(
     entry_claims: @[u64],
     content_claims: @[u64]
 ) -> u64 {
-    transition entry_claims.length == 0u64 && content_claims.length == 0u64 {
+    let outcome: u64 = match entry_claims.length == 0u64 && content_claims.length == 0u64 {
         true -> {
             0u64
         },
         false -> {
             let unique_entry_claims: u64 = count_unique_entry_claims(entry_claims, 0u64, 0u64);
             let extra_content_claims: u64 = count_unmatched_content_claims(entry_claims, content_claims, 0u64, 0u64);
-            transition extra_content_claims > ENTRY_NOT_FOUND - unique_entry_claims {
+            match extra_content_claims > ENTRY_NOT_FOUND - unique_entry_claims {
                 true -> ENTRY_NOT_FOUND,
                 false -> unique_entry_claims + extra_content_claims
             }
         }
-    }
+    };
+    outcome
 }
 
 // Scalar carrier kinds matching `semantic_vocabulary::ScalarType` for Stage 00 scalar lowering.
@@ -421,7 +435,7 @@ public machine classify_scalar_representation_view(
 ) -> u8 {
     let valid_float_bits_src: bool8 = source.bits == 32u32 || source.bits == 64u32;
     let valid_float_bits_dst: bool8 = target.bits == 32u32 || target.bits == 64u32;
-    match source.kind == SCALAR_CARRIER_IEEE_FLOAT && target.kind == SCALAR_CARRIER_INTEGER {
+    let outcome: u8 = match source.kind == SCALAR_CARRIER_IEEE_FLOAT && target.kind == SCALAR_CARRIER_INTEGER {
         true -> {
             match !target.is_address && valid_float_bits_src && target.bits == source.bits {
                 true -> VIEW_PAIR_FLOAT_BITS,
@@ -459,7 +473,8 @@ public machine classify_scalar_representation_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_representation_view_requires_landing(
@@ -478,7 +493,7 @@ public machine admit_trapping_integer(
     rhs_is_integer: bool8,
     rhs_int_type_id: u32
 ) -> bool8 {
-    match result_is_integer && lhs_is_integer {
+    let outcome: bool8 = match result_is_integer && lhs_is_integer {
         false -> false,
         true -> {
             match op_kind {
@@ -488,7 +503,8 @@ public machine admit_trapping_integer(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalars/scalar_applications.rs::lower`.
@@ -499,7 +515,7 @@ public machine classify_scalar_application_lowering(
     value_scalar_type_id: u32,
     value_kind: u8
 ) -> u8 {
-    match has_closed_value {
+    let outcome: u8 = match has_closed_value {
         false -> SCALAR_APP_ERR_UNCLOSED,
         true -> {
             match result_is_scalar && result_scalar_type_id == value_scalar_type_id {
@@ -518,7 +534,8 @@ public machine classify_scalar_application_lowering(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Call operation kinds (`operations/machine/operation/calls.rs`).
@@ -548,7 +565,7 @@ public machine admit_call_machine_opening(
     has_invocation_contract: bool8,
     has_admitted_contracts: bool8
 ) -> u8 {
-    match has_invocation_contract {
+    let outcome: u8 = match has_invocation_contract {
         false -> CALL_OPENING_NONE,
         true -> {
             match has_admitted_contracts {
@@ -556,7 +573,8 @@ public machine admit_call_machine_opening(
                 false -> CALL_OPENING_ERR_UNSUPPORTED_DISPATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations/machine/operation/calls.rs::lower` result-kind checks across all call forms.
@@ -565,7 +583,7 @@ public machine admit_call_operation_result(
     result_kind: u8
 ) -> bool8 {
     let valid_result: bool8 = result_kind == MACHINE_RESULT_UNIT || result_kind == MACHINE_RESULT_SCALAR || result_kind == MACHINE_RESULT_STRUCTURAL;
-    match valid_result {
+    let outcome: bool8 = match valid_result {
         false -> false,
         true -> {
             match call_kind {
@@ -579,7 +597,8 @@ public machine admit_call_operation_result(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations/machine/operation/routing.rs` unsigned scalar result checks.

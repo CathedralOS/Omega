@@ -4,7 +4,7 @@ machine bump(counter: @mutable u8) -> bool8 {
 }
 
 machine evaluate(flag: bool8) -> u8 {
-    transition flag {
+    let outcome: u8 = match flag {
         true -> {
             mutable count: u8 = 0u8;
             let first: u8 = match false && bump(@mutable count) {
@@ -22,7 +22,8 @@ machine evaluate(flag: bool8) -> u8 {
             third
         },
         _ -> 7u8
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

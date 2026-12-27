@@ -8,15 +8,17 @@ public trait ProviderCustodyTests {
 public data ProviderCustodyTestFn = machine() crashes? Trap;
 
 public machine run_provider_custody_test<const Test: ProviderCustodyTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_provider_execution_rejoin_and_port_custody()
     satisfies ProviderCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let expected: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
         requirement_id: 77u64,
         plan_report_id: 11u64,
@@ -125,7 +128,8 @@ public machine test_provider_execution_rejoin_and_port_custody()
 
 public machine test_direct_port_read_and_floating_control_custody()
     satisfies ProviderCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let environment: |pc|::DirectPortReadEnvelope = |pc|::DirectPortReadEnvelope {
         architecture: |pc|::ARCH_X86_64,
         scalar_arg_count: 0u64,
@@ -203,7 +207,8 @@ public machine test_direct_port_read_and_floating_control_custody()
 
 public machine test_provider_custody_fail_closed()
     satisfies ProviderCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. rejoin_admitted_provider_execution rejects requirement_id mismatch and zero IDs.
     let expected: |pc|::ProviderExecutionRow = |pc|::ProviderExecutionRow {
         requirement_id: 77u64,

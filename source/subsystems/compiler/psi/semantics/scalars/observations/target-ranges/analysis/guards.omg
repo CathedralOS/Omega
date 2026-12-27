@@ -64,16 +64,18 @@ machine count_incoming_loop(
 ) -> u64
     requires edge_len <= edges.length
     requires index <= edge_len
-    terminates by edge_len - index {
-    transition (index >= edge_len) {
+    terminates by edge_len - index
+{
+    let outcome: u64 = match (index >= edge_len) {
         true -> accumulator,
         false -> {
-            transition (edges[index] == target_block && accumulator < 18446744073709551615u64) {
+            match (edges[index] == target_block && accumulator < 18446744073709551615u64) {
                 true -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator + 1u64),
                 false -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_push_branch(
@@ -88,12 +90,13 @@ machine maybe_push_branch(
     out_len: u64
 ) -> u64
     requires target_len <= all_targets.length && out_len <= out.length
-    ensures result <= out.length {
-    transition (entered == entry_block || out_len >= out.length) {
+    ensures result <= out.length
+{
+    let outcome: u64 = match (entered == entry_block || out_len >= out.length) {
         true -> out_len,
         false -> {
             let incoming: u64 = count_incoming_loop(all_targets, target_len, 0u64, entered, 0u64);
-            transition (incoming != 1u64) {
+            match (incoming != 1u64) {
                 true -> out_len,
                 false -> {
                     out[out_len] = BranchRow {
@@ -106,7 +109,8 @@ machine maybe_push_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `guards::branches`: keeps only conditional edges whose target is not
@@ -125,8 +129,9 @@ machine extract_branches_loop(
     blocks.length && target_len <= all_targets.length && out_len <= out.length
     ensures result <= out.length
     requires index <= block_len
-    terminates by block_len - index {
-    transition (index >= block_len) {
+    terminates by block_len - index
+{
+    let outcome: u64 = match (index >= block_len) {
         true -> out_len,
         false -> {
             let block: ConditionalBlockRow = blocks[index];
@@ -144,7 +149,8 @@ machine extract_branches_loop(
             let l2: u64 = maybe_push_branch(all_targets, target_len, entry_block, block.block_id, block.condition_id, block.when_false_target, false, out, l1);
             extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, index + 1u64, out, l2)
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_unique_target_branches(
@@ -157,7 +163,8 @@ public machine extract_unique_target_branches(
 ) -> u64
     requires block_len <=
     blocks.length && target_len <= all_targets.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, 0u64, out, 0u64)
 }
 
@@ -169,9 +176,9 @@ public machine canonicalize_guard_op(
     const_val: bool8,
     positive: bool8
 ) -> CanonicalGuard {
-    transition (op_kind == OP_BOOL_CONST) {
+    let outcome: CanonicalGuard = match (op_kind == OP_BOOL_CONST) {
         true -> {
-            transition (const_val == positive) {
+            match (const_val == positive) {
                 true -> CanonicalGuard {
                         kind: GUARD_CONST_TRUE,
                         left_id: 0u64,
@@ -189,7 +196,7 @@ public machine canonicalize_guard_op(
             }
         },
         false -> {
-            transition (op_kind == OP_INT_EQUAL) {
+            match (op_kind == OP_INT_EQUAL) {
                 true -> CanonicalGuard {
                         kind: GUARD_COMPARISON,
                         left_id: left_id,
@@ -198,7 +205,7 @@ public machine canonicalize_guard_op(
                         positive: positive
                     },
                 false -> {
-                    transition (op_kind == OP_INT_LESS_THAN) {
+                    match (op_kind == OP_INT_LESS_THAN) {
                         true -> CanonicalGuard {
                                 kind: GUARD_COMPARISON,
                                 left_id: left_id,
@@ -207,7 +214,7 @@ public machine canonicalize_guard_op(
                                 positive: positive
                             },
                         false -> {
-                            transition (op_kind == OP_INT_LESS_OR_EQUAL) {
+                            match (op_kind == OP_INT_LESS_OR_EQUAL) {
                                 true ->
                                     CanonicalGuard {
                                         kind: GUARD_COMPARISON,
@@ -229,7 +236,8 @@ public machine canonicalize_guard_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emits guard indicator steps into `out`:
@@ -243,8 +251,9 @@ public machine emit_indicator_combinator(
     out_len: u64
 ) -> u64
     requires ind_len <= indicator_steps.length && out_len <= out.length
-    ensures result <= out.length {
-    transition (zero_admitted) {
+    ensures result <= out.length
+{
+    let outcome: u64 = match (zero_admitted) {
         true -> {
             let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
             push_step(out, l1, StepRow { kind: STEP_MULTIPLY, value: 0u64 })
@@ -257,7 +266,8 @@ public machine emit_indicator_combinator(
             let l5: u64 = push_step(out, l4, StepRow { kind: STEP_SUBTRACT, value: 0u64 });
             push_step(out, l5, StepRow { kind: STEP_ADD, value: 0u64 })
         }
-    }
+    };
+    outcome
 }
 
 machine push_step(
@@ -266,14 +276,16 @@ machine push_step(
     step: StepRow
 ) -> u64
     requires out_len <= out.length
-    ensures result <= out.length {
-    transition (out_len >= out.length) {
+    ensures result <= out.length
+{
+    let outcome: u64 = match (out_len >= out.length) {
         true -> out_len,
         false -> {
             out[out_len] = step;
             out_len + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine append_steps_loop(
@@ -286,12 +298,14 @@ machine append_steps_loop(
     requires src_len <= source.length && out_len <= out.length
     ensures result <= out.length
     requires index <= src_len
-    terminates by src_len - index {
-    transition (index >= src_len || out_len >= out.length) {
+    terminates by src_len - index
+{
+    let outcome: u64 = match (index >= src_len || out_len >= out.length) {
         true -> out_len,
         false -> {
             out[out_len] = source[index];
             append_steps_loop(source, src_len, index + 1u64, out, out_len + 1u64)
         }
-    }
+    };
+    outcome
 }

@@ -1,27 +1,29 @@
 
 machine claim_chunk(start: u64, total: u64, step: u64) -> u64 {
     let eff: u64 = match step == 0u64 { true -> 1u64, _ -> step };
-    match start >= total {
+    let outcome: u64 = match start >= total {
         true -> total,
         _ -> {
             let rem: u64 = total - start;
             let take: u64 = match eff < rem { true -> eff, _ -> rem };
             start + take
         }
-    }
+    };
+    outcome
 }
 machine claim_swapped(start: u64, total: u64, eff: u64) -> u64 {
-    match start >= total {
+    let outcome: u64 = match start >= total {
         true -> total,
         _ -> {
             let rem: u64 = total - start;
             let take: u64 = match rem <= eff { true -> rem, _ -> eff };
             take + start
         }
-    }
+    };
+    outcome
 }
 machine slice_tail_sum(src: @[u8], start: u64, step: u64) -> u64 {
-    match start <= src.length {
+    let outcome: u64 = match start <= src.length {
         true -> {
             let rem: u64 = src.length - start;
             let take: u64 = match step < rem { true -> step, _ -> rem };
@@ -31,7 +33,8 @@ machine slice_tail_sum(src: @[u8], start: u64, step: u64) -> u64 {
             match end_direct == src.length { true -> sub.length, _ -> 99u64 }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     let a: u64 = claim_chunk(0u64, 10u64, 4u64);
@@ -41,7 +44,7 @@ public machine main() -> u8 {
     let buf: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
     let e: u64 = slice_tail_sum(@buf[..], 2u64, 10u64);
     let f: u64 = slice_tail_sum(@buf[..], 1u64, 2u64);
-    match a == 4u64 && b == 10u64 && c == 10u64 && d == 5u64 && e == 3u64 && f == 2u64 {
+    transition a == 4u64 && b == 10u64 && c == 10u64 && d == 5u64 && e == 3u64 && f == 2u64 {
         true -> 42u8,
         _ -> 1u8
     }

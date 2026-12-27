@@ -66,21 +66,23 @@ machine push_op(
     operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
-    match cursor < out_ops.length {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
             out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine wasm_op_addr_const(
     value: u64,
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
         _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32)
     }
@@ -89,7 +91,7 @@ machine wasm_op_addr_const(
 machine wasm_op_addr_add(
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
         _ -> |am|::wasm_op_simple(|am|::OP_I32_ADD)
     }
@@ -99,7 +101,7 @@ machine wasm_op_addr_load(
     offset: u64,
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
         _ -> |am|::wasm_op_mem(|am|::OP_I32_LOAD, 0u32, offset)
     }
@@ -113,8 +115,9 @@ machine lookup_installed_call_loop(
     boundary_id: u64
 ) -> InstalledCallLookup
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: InstalledCallLookup = match index < entries.length {
         false -> InstalledCallLookup { found: false, callee_machine_id: 0u64 },
         _ -> {
             let entry: InstalledCallEntry = entries[index];
@@ -123,7 +126,8 @@ machine lookup_installed_call_loop(
                 _ -> lookup_installed_call_loop(entries, index + 1u64, caller_machine_id, invocation_site_id, boundary_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Resolves an installed boundary provider callee for `(caller, site, boundary)`.
@@ -146,7 +150,8 @@ public machine emit_boundary_memory_grow(
     spec: MemoryGrowBoundarySpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_grow: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(
         spec.is_memory64,
         spec.delta_local,
@@ -155,7 +160,7 @@ public machine emit_boundary_memory_grow(
         out_ops,
         start_cursor
     );
-    match r_grow.ok {
+    let outcome: |am|::EmitStreamResult = match r_grow.ok {
         false -> r_grow,
         _ ->
             match spec.has_scalar_result {
@@ -171,7 +176,8 @@ public machine emit_boundary_memory_grow(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 /// Lowers `WasmAtomicWait32`, `WasmAtomicWait64`, and `WasmAtomicNotify`
@@ -183,7 +189,8 @@ public machine emit_boundary_atomic_builtin(
     spec: AtomicBuiltinBoundarySpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_op: |am|::EmitStreamResult = match spec.builtin_kind == BUILTIN_ATOMIC_WAIT32 {
         true -> |am|::emit_atomic_wait32(spec.addr_local, spec.operand_local, spec.timeout_local, spec.is_memory64, out_ops, start_cursor),
         _ ->
@@ -196,7 +203,7 @@ public machine emit_boundary_atomic_builtin(
                     }
             }
     };
-    match r_op.ok {
+    let outcome: |am|::EmitStreamResult = match r_op.ok {
         false -> r_op,
         _ ->
             match spec.has_scalar_result {
@@ -212,7 +219,8 @@ public machine emit_boundary_atomic_builtin(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_drop_loop(
@@ -222,8 +230,9 @@ machine emit_drop_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: |am|::EmitStreamResult = match remaining > 0u64 {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
             let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
@@ -232,7 +241,8 @@ machine emit_drop_loop(
                 _ -> emit_drop_loop(out_ops, range_value.count, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Emits the direct call + scalar-bind or multi-result drop epilogue for an
@@ -246,16 +256,18 @@ public machine emit_boundary_direct_call_epilogue(
     callee_result_count: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_call: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_CALL, func_idx));
-    match r_call.ok {
+    let outcome: |am|::EmitStreamResult = match r_call.ok {
         false -> r_call,
         _ ->
             match has_scalar_result {
                 true -> push_op(out_ops, r_call.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, dst_local)),
                 _ -> emit_drop_loop(out_ops, r_call.count, callee_result_count)
             }
-    }
+    };
+    outcome
 }
 
 machine emit_record_field_init_step(
@@ -266,8 +278,9 @@ machine emit_record_field_init_step(
     field: RecordFieldInitSpec
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
-    match field.kind == FIELD_INIT_UNINITIALIZED {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match field.kind == FIELD_INIT_UNINITIALIZED {
         true -> |am|::EmitStreamResult { ok: true, count: cursor },
         false ->
             match field.kind == FIELD_INIT_SCALAR {
@@ -302,7 +315,8 @@ machine emit_record_field_init_step(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_record_field_inits_loop(
@@ -315,8 +329,9 @@ machine emit_record_field_inits_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && field_index <= fields.length
     ensures result.count <= out_ops.length
-    terminates by fields.length - field_index {
-    transition field_index < fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: |am|::EmitStreamResult = match field_index < fields.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         true -> {
             let step: |am|::EmitStreamResult = emit_record_field_init_step(out_ops, cursor, dst_ptr_local, is_memory64, fields[field_index]);
@@ -325,7 +340,8 @@ machine emit_record_field_inits_loop(
                 true -> emit_record_field_inits_loop(out_ops, step.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Emits field initializers for a record or sum-case payload, eliding
@@ -339,7 +355,8 @@ public machine emit_record_field_inits(
     fields: @[RecordFieldInitSpec]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     emit_record_field_inits_loop(out_ops, start_cursor, dst_ptr_local, is_memory64, fields, 0u64)
 }
 
@@ -353,7 +370,8 @@ public machine emit_resolve_sa_ptr(
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_off: |am|::EmitStreamResult = match offset == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -365,10 +383,11 @@ public machine emit_resolve_sa_ptr(
                 }
             }
     };
-    match r_off.ok {
+    let outcome: |am|::EmitStreamResult = match r_off.ok {
         false -> r_off,
         _ -> push_op(out_ops, r_off.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, ptr_local))
-    }
+    };
+    outcome
 }
 
 /// Resolves a borrowed structural-argument target address into `ptr_local`.
@@ -386,8 +405,9 @@ public machine emit_resolve_borrowed_target_ptr(
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFF00u64 && ref_addr_offset <= 255u64
-    ensures result.count <= out_ops.length {
-    match is_reference {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match is_reference {
         false -> emit_resolve_sa_ptr(out_ops, start_cursor, offset, ptr_local, is_memory64),
         _ ->
             match out_ops.length - start_cursor >= 2u64 {
@@ -397,7 +417,8 @@ public machine emit_resolve_borrowed_target_ptr(
                     push_op(out_ops, second_value.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, ptr_local))
                 }
             }
-    }
+    };
+    outcome
 }
 
 /// Loads `(ptr_local, len_local)` from a stack-top projection base address of a
@@ -415,8 +436,9 @@ public machine emit_resolve_slice_ptr_len(
     is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
-    ensures result.count <= out_ops.length {
-    match out_ops.length - start_cursor >= 6u64 {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match out_ops.length - start_cursor >= 6u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
             let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, desc_local));
@@ -426,7 +448,8 @@ public machine emit_resolve_slice_ptr_len(
             let r5: |am|::EmitStreamResult = push_op(out_ops, r4.count, wasm_op_addr_load(offset + pointer_size, is_memory64));
             push_op(out_ops, r5.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, len_local))
         }
-    }
+    };
+    outcome
 }
 
 // Both resident borrows produce a target-sized descriptor. The base is
@@ -447,12 +470,13 @@ public machine emit_resident_slice(
     view: ResidentSlice
 ) -> |am|::EmitStreamResult
     requires start <= out.length
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     let needed: u64 = match view.is_memory64 {
         true -> 6u64,
         false -> 16u64
     };
-    transition {
+    let outcome: |am|::EmitStreamResult = match {
         out.length - start < needed -> |am|::EmitStreamResult { ok: false, count: start },
         view.is_memory64 -> |lact|::emit_store_slice_field(out, start, view.descriptor, 0u64, view.base, view.count, true),
         _ -> {
@@ -464,5 +488,6 @@ public machine emit_resident_slice(
                 true -> |lact|::emit_store_slice_field(out, save.count, view.descriptor, 0u64, view.base, view.elements, false)
             }
         }
-    }
+    };
+    outcome
 }

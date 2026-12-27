@@ -431,7 +431,7 @@ machine fixed_type(
 machine math_operation(
     operation: u8
 ) -> u8 {
-    match operation {
+    transition operation {
         |wire|::OP_EXACT_INTEGER_ADD -> 3,
         |wire|::OP_EXACT_INTEGER_SUBTRACT -> 4,
         |wire|::OP_EXACT_INTEGER_MULTIPLY -> 5,
@@ -444,7 +444,7 @@ machine arithmetic_shape(
     operation_kind: u8,
     same: bool8
 ) -> u8 {
-    match operation_kind {
+    transition operation_kind {
         3 -> |goal|::exact_add_goal_shape(scalar_type, true, true, false, false),
         4 -> |goal|::exact_sub_goal_shape(scalar_type, true, false, same),
         _ -> |goal|::exact_mul_goal_shape(scalar_type, false, false, false)
@@ -456,7 +456,7 @@ machine division(
     operation: u8
 ) -> |goal|::DivisionGoal {
     let exact: bool8 = operation == |wire|::OP_EXACT_INTEGER_DIVIDE || operation == |wire|::OP_EXACT_INTEGER_REMAINDER;
-    match operation >= |wire|::OP_EXACT_INTEGER_DIVIDE && operation <= |wire|::OP_SATURATING_INTEGER_REMAINDER {
+    transition operation >= |wire|::OP_EXACT_INTEGER_DIVIDE && operation <= |wire|::OP_SATURATING_INTEGER_REMAINDER {
         true -> |goal|::fixed_division_goal(scalar_type, exact),
         false -> |goal|::DivisionGoal { .. }
     }
@@ -466,7 +466,7 @@ machine integer_type(
     sign: u8,
     width: u16
 ) -> |scalar|::ScalarType {
-    match sign {
+    transition sign {
         |places|::INT_WIRE_SIGNED -> |scalar|::signed_type(width),
         |places|::INT_WIRE_UNSIGNED -> |scalar|::unsigned_type(width),
         |places|::INT_WIRE_ADDRESS -> |scalar|::ScalarType {
@@ -561,7 +561,7 @@ machine received_arithmetic(
     operation: u8,
     shape: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         shape == |goal|::PROP_ERR || result.width == 0 || result.width > 128 -> false,
         _ -> {
             let magnitude: u16 = match result.signed {
@@ -585,15 +585,17 @@ machine received_arithmetic(
             );
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 machine signed_minimum(
     width: u16
 ) -> i128
-    requires width > 0 && width <= 128 {
+    requires width > 0 && width <= 128
+{
     let exponent: u64 = (width as u64) - 1;
-    match exponent < 64 {
+    transition exponent < 64 {
         true -> 0i128 -% ((1u64 << exponent) as i128),
         false -> (0i128 -% ((1u64 << (exponent - 64)) as i128)) *% 18446744073709551616i128
     }
@@ -607,7 +609,7 @@ machine received_division(
 ) -> |goal|::DivisionGoal {
     let meta: |goal|::IntegerTypeMeta = fixed_type(result);
     let invalid: |goal|::DivisionGoal = |goal|::DivisionGoal { .. };
-    transition {
+    let outcome: |goal|::DivisionGoal = match {
         result.width <= 64 -> division(meta, operation),
         result.width > 128 || operation < |wire|::OP_EXACT_INTEGER_DIVIDE || operation > |wire|::OP_SATURATING_INTEGER_REMAINDER -> invalid,
         _ -> {
@@ -641,7 +643,8 @@ machine received_division(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // A reader checks the canonical question independently of the producer's
@@ -658,7 +661,7 @@ public machine encode_goal(
     writer.carrier = scalar_type;
     writer.left = site.left;
     writer.right = site.right;
-    transition {
+    let outcome: bool8 = match {
         !|evidence|::admits_operands(site) -> false,
         scalar_type.is_address || source.is_address || site.first.sign == |places|::INT_WIRE_ADDRESS -> address_goal(writer, site, scalar_type, source),
         scalar_type.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
@@ -669,7 +672,7 @@ public machine encode_goal(
         },
         site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT || site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
             let goal_question: RangeGoal = shift_range(site.operation, scalar_type, source);
-            transition goal_question.formed {
+            match goal_question.formed {
                 false -> false,
                 true -> {
                     writer.carrier = source;
@@ -682,7 +685,7 @@ public machine encode_goal(
             received_arithmetic(writer, scalar_type, scalar_type, operation_kind, arithmetic_shape(meta, operation_kind, site.left == site.right)),
         _ -> {
             let goal_question: |goal|::DivisionGoal = received_division(scalar_type, site.operation);
-            transition goal_question.alternatives > 0 {
+            match goal_question.alternatives > 0 {
                 false -> false,
                 true -> {
                     question(writer, goal_question);
@@ -690,7 +693,8 @@ public machine encode_goal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode(
@@ -709,17 +713,18 @@ public machine encode(
     writer.carrier = scalar_type;
     writer.left = left;
     writer.right = right;
-    transition {
+    let outcome: bool8 = match {
         identity == 0 || left == 0 || right == 0 || scalar_type.tag != |places|::SCALAR_INTEGER -> false,
         math != 0 -> arithmetic(writer, identity, math, meta, left_side, right_side),
         _ -> {
             let goal_question: |goal|::DivisionGoal = division(meta, operation);
-            transition attempt(writer, identity, left_side, right_side, goal_question, 0) {
+            match attempt(writer, identity, left_side, right_side, goal_question, 0) {
                 true -> true,
                 false -> emit_nonzero_assumption(writer, identity, right_side, goal_question)
             }
         }
-    }
+    };
+    outcome
 
     // When Stage 06 proved `right != 0` via an entry guard or branch on a
     // signed wrapping/saturating division or remainder, discharge the two-way
@@ -732,7 +737,7 @@ public machine encode(
     ) -> bool8 {
         let known_zero: bool8 = (divisor.is_const || divisor.has_bounds) && divisor.lo_neg == 0u8 && divisor.lo_mag == 0u64 && divisor.hi_neg == 0u8
             && divisor.hi_mag == 0u64;
-        transition goal_question.alternatives == 2u32 && divisor.nonzero && !divisor.is_const && !known_zero {
+        let outcome: bool8 = match goal_question.alternatives == 2u32 && divisor.nonzero && !divisor.is_const && !known_zero {
             false -> false,
             true -> {
                 writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
@@ -747,7 +752,8 @@ public machine encode(
                 question(writer, goal_question);
                 writer.cursor.ok
             }
-        }
+        };
+        outcome
     }
 
     machine attempt(
@@ -759,7 +765,8 @@ public machine encode(
         index: u64
     ) -> bool8
         requires index <= 3
-        terminates by 3 - index {
+        terminates by 3 - index
+    {
         let part: |goal|::ScalarClause = match index {
             0 -> goal_question.first,
             1 -> goal_question.positive,
@@ -767,7 +774,7 @@ public machine encode(
         };
         let arithmetic_spec: Witness = witness(divisor, part.first, goal_question.minimum, goal_question.maximum);
         let bounds_spec: Witness = witness(dividend, part.second, goal_question.minimum, goal_question.maximum);
-        transition {
+        let outcome: bool8 = match {
             index >= 3 || index >= goal_question.alternatives as u64 -> false,
             !arithmetic_spec.known || (part.pair && !bounds_spec.known) -> attempt(writer, identity, dividend, divisor, goal_question, index + 1),
             _ -> {
@@ -820,7 +827,8 @@ public machine encode(
                 };
                 writer.cursor.ok
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1071,7 +1079,7 @@ machine arithmetic_bounds(
         left_value: i128,
         right_value: i128
     ) -> i128 {
-        match left_value < right_value {
+        transition left_value < right_value {
             true -> left_value,
             false -> right_value
         }
@@ -1081,7 +1089,7 @@ machine arithmetic_bounds(
         left_value: i128,
         right_value: i128
     ) -> i128 {
-        match left_value > right_value {
+        transition left_value > right_value {
             true -> left_value,
             false -> right_value
         }
@@ -1124,8 +1132,9 @@ machine operand_bounds(
     item_index: u32
 )
     requires item_index <= premise_count
-    terminates by premise_count - item_index {
-    transition item_index < premise_count {
+    terminates by premise_count - item_index
+{
+    match item_index < premise_count {
         false -> {},
         true -> {
             match use_as {
@@ -1144,7 +1153,7 @@ machine operand_bounds(
             operand_bound(writer, bounds_spec, operation_kind, upper, item_index);
             operand_bounds(writer, bounds_spec, operation_kind, upper, premise_count, use_as, item_index + 1)
         }
-    }
+    };
 }
 
 // CorrelatedAdd checks left <= MAX - right. Its root is the exact
@@ -1314,14 +1323,15 @@ machine affine_bound(
         offset_index: u32
     )
         requires offset_index <= size
-        terminates by size - offset_index {
-        transition offset_index < size {
+        terminates by size - offset_index
+    {
+        match offset_index < size {
             false -> {},
             true -> {
                 count(output_writer, first +% offset_index);
                 indices(output_writer, first, size, offset_index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1407,7 +1417,7 @@ machine arithmetic(
         right_type: writer.carrier,
         ..
     };
-    transition {
+    let outcome: bool8 = match {
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
             writer.cursor.ok = true;
@@ -1473,7 +1483,8 @@ machine arithmetic(
             };
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 // Rust checks an index against the extent and a shift count against
@@ -1498,7 +1509,7 @@ machine scalar_range(
     let upper: |goal|::ScalarBound = |goal|::ScalarBound { upper: true, strict: strict, limit: limit, .. };
     // The canonical index conjunction starts with the lower bound.
     // For shifts Rust constructs canonical_pair(upper, lower).
-    match shape {
+    let outcome: RangeGoal = match shape {
         |goal|::PROP_BOTH_BOUNDS ->
             match strict {
                 true -> RangeGoal {
@@ -1520,7 +1531,8 @@ machine scalar_range(
         |goal|::PROP_UPPER_ONLY -> RangeGoal { formed: true, scalar_count: 1, first: upper, .. },
         |goal|::PROP_TRUTH -> RangeGoal { formed: true, .. },
         _ -> RangeGoal { .. }
-    }
+    };
+    outcome
 }
 
 machine index_range(
@@ -1553,7 +1565,7 @@ public machine encode_receiving_goal(
     let nonzero: bool8 = (predicates & |domains|::BYTE_PREDICATE_NO_NUL) != 0;
     let selected: u8 = |domains|::BYTE_PREDICATE_ASCII_ONLY | |domains|::BYTE_PREDICATE_NO_NUL;
     writer.cursor = |bytes|::WriteResult { .. };
-    transition {
+    let outcome: bool8 = match {
         value == 0 || predicates == 0 || (predicates & selected) != predicates -> false,
         _ -> {
             let upper: i128 = match ascii {
@@ -1571,7 +1583,8 @@ public machine encode_receiving_goal(
             range_question(writer, bounds);
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_index_goal(
@@ -1582,13 +1595,14 @@ public machine encode_index_goal(
     writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
     writer.carrier = index.carrier;
     writer.right = index.value;
-    transition question_spec.formed {
+    let outcome: bool8 = match question_spec.formed {
         false -> false,
         true -> {
             range_question(writer, question_spec);
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_index(
@@ -1617,7 +1631,7 @@ machine shift_range(
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
     let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0);
     mutable question_spec: RangeGoal = scalar_range(shape, (scalar_type.width as i128) -% 1, false);
-    transition {
+    let outcome: RangeGoal = match {
         !bounds.valid || !|goal|::fixed_bounds(amount).valid || !question_spec.formed -> RangeGoal { .. },
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> question_spec,
         operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> {
@@ -1630,7 +1644,8 @@ machine shift_range(
             question_spec
         },
         _ -> RangeGoal { .. }
-    }
+    };
+    outcome
 }
 
 public machine encode_shift(
@@ -1649,7 +1664,7 @@ public machine encode_shift(
     writer.left = left;
     writer.right = right;
     mutable question_spec: RangeGoal = shift_range(operation, scalar_type, count_type);
-    transition {
+    let outcome: bool8 = match {
         !question_spec.formed || left == 0 || right == 0 -> false,
         scalar_type.tag != |places|::SCALAR_INTEGER || count_type.tag != |places|::SCALAR_INTEGER -> false,
         left == right && !|scalar|::same_type(scalar_type, count_type) -> false,
@@ -1662,14 +1677,14 @@ public machine encode_shift(
             let left_upper: Witness = checked_endpoint(left_side, true, bounds.minimum, bounds.maximum);
             let right_lower: Witness = checked_endpoint(right_side, false, count_bounds.minimum, count_bounds.maximum);
             let right_upper: Witness = checked_endpoint(right_side, true, count_bounds.minimum, count_bounds.maximum);
-            transition {
+            match {
                 !count_bounds.valid || !left_lower.known || !left_upper.known || !right_lower.known || !right_upper.known -> false,
                 left == right && (left_lower.endpoint != right_lower.endpoint || left_upper.endpoint != right_upper.endpoint) -> false,
                 right_lower.endpoint < 0 || right_upper.endpoint < right_lower.endpoint || right_upper.endpoint >= (scalar_type.width as i128) || right_upper.endpoint >= 64i128 ->
                     false,
                 left_lower.constant && right_lower.constant -> {
                     let shift: u64 = right_side.lo_mag;
-                    transition shift >= 64 {
+                    match shift >= 64 {
                         true -> false,
                         false -> {
                             // At most a 64-bit operand times 2^63, within i128.
@@ -1680,7 +1695,7 @@ public machine encode_shift(
                                 true -> 1,
                                 false -> 2
                             };
-                            transition result >= bounds.minimum && result <= bounds.maximum {
+                            match result >= bounds.minimum && result <= bounds.maximum {
                                 true -> encode_range(writer, identity, question_spec, right_side),
                                 false -> false
                             }
@@ -1701,7 +1716,7 @@ public machine encode_shift(
                     };
                     let min_result: i128 = left_lower.endpoint *% ((1u64 << lower_shift) as i128);
                     let max_result: i128 = left_upper.endpoint *% ((1u64 << upper_shift) as i128);
-                    transition min_result >= bounds.minimum && max_result <= bounds.maximum {
+                    match min_result >= bounds.minimum && max_result <= bounds.maximum {
                         true ->
                             encode_bounded_shift_left(
                                 writer,
@@ -1719,7 +1734,8 @@ public machine encode_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_bounded_shift_left(
@@ -1739,7 +1755,7 @@ machine encode_bounded_shift_left(
     let base: u32 = question_spec.scalar_count *% 3;
     let stride: u32 = 7;
     let rows: u32 = base +% stride *% question_spec.math_count;
-    transition {
+    let outcome: bool8 = match {
         !question_spec.formed || identity == 0 || question_spec.math_count == 0 -> false,
         _ -> {
             writer.cursor.ok = true;
@@ -1819,7 +1835,8 @@ machine encode_bounded_shift_left(
             };
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 
     machine shift_bound_proof(
         output_writer: @mutable Payload,
@@ -2013,7 +2030,7 @@ machine encode_range(
     let first_witness: Witness = witness(fact, range_spec.first, target_bounds.minimum, target_bounds.maximum);
     let second_witness: Witness = witness(fact, range_spec.second, target_bounds.minimum, target_bounds.maximum);
     let item_count: u32 = range_spec.scalar_count +% range_spec.math_count;
-    transition {
+    let outcome: bool8 = match {
         !range_spec.formed || !target_bounds.valid || identity == 0 || (range_spec.scalar_count > 0 && !first_witness.known) || (range_spec.scalar_count == 2 && !second_witness.known) ->
             false,
         _ -> {
@@ -2123,7 +2140,8 @@ machine encode_range(
             };
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 // IntegerExactCast bounds the source SSA value in mathematical integers.
@@ -2156,7 +2174,7 @@ public machine encode_cast(
         false -> {}
     };
     let shape: u8 = |goal|::exact_cast_goal_shape(input, output);
-    transition {
+    let outcome: bool8 = match {
         identity == 0 || operand == 0 || source.tag != |places|::SCALAR_INTEGER || target.tag != |places|::SCALAR_INTEGER -> false,
         shape == |goal|::PROP_TRUTH && (source.is_address != target.is_address) -> {
             writer.cursor.ok = true;
@@ -2188,7 +2206,7 @@ public machine encode_cast(
             let second: |goal|::ScalarBound = |goal|::ScalarBound { left: true, upper: true, limit: bounds.maximum, .. };
             let source_bounds: Witness = witness(fact, first, domain.minimum, domain.maximum);
             let target_bounds: Witness = witness(fact, second, domain.minimum, domain.maximum);
-            transition {
+            match {
                 !domain.valid || !bounds.valid || !source_bounds.known || (both && !target_bounds.known) -> false,
                 // Total conversions belong to IntegerWiden or reuse their operand.
                 !both && !upper && shape != |goal|::PROP_LOWER_ONLY -> false,
@@ -2237,7 +2255,8 @@ public machine encode_cast(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine prove_cast_bound(
         writer: @mutable Payload,
@@ -2303,20 +2322,22 @@ machine u64_le_less_at(
     shift: u64
 ) -> bool8
     requires shift <= 64u64
-    terminates by 64u64 - shift {
-    transition shift >= 64u64 {
+    terminates by 64u64 - shift
+{
+    let outcome: bool8 = match shift >= 64u64 {
         true -> false,
         false -> {
             let first_byte: u64 = (first >>(shift & 63u64)) & 255u64;
             let second_byte: u64 = (second >>(shift & 63u64)) & 255u64;
-            transition {
+            match {
                 first_byte < second_byte -> true,
                 first_byte > second_byte -> false,
                 shift <= 56u64 -> u64_le_less_at(first, second, shift + 8u64),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine canonical_contract_prop(
@@ -2326,7 +2347,7 @@ machine canonical_contract_prop(
     // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
     let swap_eq: bool8 = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
         && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
-    match swap_eq {
+    transition swap_eq {
         false -> prop,
         true ->
             ScalarContractProp {
@@ -2366,9 +2387,9 @@ public machine encode_scalar_contract_prop(
     let bounds: |goal|::FixedBounds = scalar_carrier_bounds(prop.carrier);
     let left_ok: bool8 = prop.left_value_id != 0u64 || (prop.left_literal >= bounds.minimum && prop.left_literal <= bounds.maximum);
     let right_ok: bool8 = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
-    transition {
+    let outcome: bool8 = match {
         prop.relation_tag == SCALAR_PROP_MATH_LESS_OR_EQUAL -> {
-            transition prop.carrier.tag != |places|::SCALAR_INTEGER || prop.carrier.signed || prop.carrier.width == 0u16 || prop.carrier.width > 64u16
+            match prop.carrier.tag != |places|::SCALAR_INTEGER || prop.carrier.signed || prop.carrier.width == 0u16 || prop.carrier.width > 64u16
                     || !bounds.valid || prop.left_value_id == 0u64 || prop.right_value_id == 0u64 || prop.left_value_id == prop.right_value_id
                     || prop.left_literal <= 0i128 || prop.left_literal >(18446744073709551615u64 as i128) || prop.right_literal < 0i128 || prop.right_literal >(18446744073709551615u64 as i128) {
                 true -> false,
@@ -2405,7 +2426,8 @@ public machine encode_scalar_contract_prop(
             term(writer, ordered.right_value_id, ordered.right_literal);
             writer.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 machine lex_compare_slices_at(
@@ -2414,7 +2436,8 @@ machine lex_compare_slices_at(
     index: u64
 ) -> i8
     requires index <= first.length, index <= second.length
-    terminates by first.length - index {
+    terminates by first.length - index
+{
     transition {
         index == first.length && index == second.length -> 0i8,
         index == first.length -> -1i8,
@@ -2436,14 +2459,15 @@ machine compare_prop_slots(
     left_slot: u64,
     right_slot: u64
 ) -> i8
-    requires left_slot < starts.length && left_slot < lengths.length && right_slot < starts.length && right_slot < lengths.length {
+    requires left_slot < starts.length && left_slot < lengths.length && right_slot < starts.length && right_slot < lengths.length
+{
     let left_start: u64 = starts[left_slot];
     let left_length: u64 = lengths[left_slot];
     let right_start: u64 = starts[right_slot];
     let right_length: u64 = lengths[right_slot];
     let left_end: u64 = left_start +| left_length;
     let right_end: u64 = right_start +| right_length;
-    match left_end >= left_start && left_end <= pool.length && right_end >= right_start && right_end <= pool.length {
+    transition left_end >= left_start && left_end <= pool.length && right_end >= right_start && right_end <= pool.length {
         false -> 0i8,
         true -> lex_compare_slices_at(@pool[left_start..left_end], @pool[right_start..right_end], 0u64)
     }
@@ -2461,8 +2485,9 @@ machine encode_props_into_pool(
 ) -> bool8
     requires props.length <= starts.length && props.length <= lengths.length && props.length <= order.length
     requires index <= props.length && pool_position <= pool.length
-    terminates by props.length - index {
-    transition index < props.length {
+    terminates by props.length - index
+{
+    let outcome: bool8 = match index < props.length {
         false -> true,
         true -> {
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
@@ -2484,7 +2509,8 @@ machine encode_props_into_pool(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_prop_order(
@@ -2496,8 +2522,9 @@ machine classify_prop_order(
     index: u64
 ) -> u8
     requires item_count <= starts.length && item_count <= lengths.length && item_count <= order.length && item_count > 1u64 && index <= item_count - 1u64
-    terminates by item_count - 1u64 - index {
-    transition index < item_count - 1u64 {
+    terminates by item_count - 1u64 - index
+{
+    let outcome: u8 = match index < item_count - 1u64 {
         false -> PROP_ORDER_STRICTLY_ASCENDING,
         true -> {
             let left_slot: u64 = order[index];
@@ -2517,7 +2544,8 @@ machine classify_prop_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_prop_order(
@@ -2531,9 +2559,10 @@ machine sift_down_prop_order(
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
     requires heap_length <= proposition_count && root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_length - remaining_after_left;
@@ -2562,7 +2591,7 @@ machine sift_down_prop_order(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_prop_heap(
@@ -2574,15 +2603,16 @@ machine build_prop_heap(
     remaining: u64
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && remaining <= proposition_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_prop_order(pool, starts, lengths, order, proposition_count, proposition_count, node_index);
             build_prop_heap(pool, starts, lengths, order, proposition_count, node_index)
         }
-    }
+    };
 }
 
 machine extract_prop_heap(
@@ -2594,8 +2624,9 @@ machine extract_prop_heap(
     heap_length: u64
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && heap_length <= proposition_count
-    terminates by heap_length {
-    transition heap_length > 1u64 {
+    terminates by heap_length
+{
+    match heap_length > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_length - 1u64;
@@ -2605,7 +2636,7 @@ machine extract_prop_heap(
             sift_down_prop_order(pool, starts, lengths, order, proposition_count, last_index, 0u64);
             extract_prop_heap(pool, starts, lengths, order, proposition_count, last_index)
         }
-    }
+    };
 }
 
 machine sort_prop_order_heapsort(
@@ -2615,14 +2646,15 @@ machine sort_prop_order_heapsort(
     order: @mutable [u64],
     proposition_count: u64
 )
-    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length {
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
+{
     match proposition_count <= 1u64 {
         true -> {},
         false -> {
             build_prop_heap(pool, starts, lengths, order, proposition_count, proposition_count / 2u64);
             extract_prop_heap(pool, starts, lengths, order, proposition_count, proposition_count)
         }
-    }
+    };
 }
 
 machine has_duplicate_prop_order(
@@ -2638,8 +2670,9 @@ machine has_duplicate_prop_order(
         && proposition_count <= order.length
         && proposition_count > 1u64
         && index <= proposition_count - 1u64
-    terminates by proposition_count - 1u64 - index {
-    transition index < proposition_count - 1u64 {
+    terminates by proposition_count - 1u64 - index
+{
+    let outcome: bool8 = match index < proposition_count - 1u64 {
         false -> false,
         true -> {
             let left_slot: u64 = order[index];
@@ -2653,7 +2686,8 @@ machine has_duplicate_prop_order(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_sorted_props_slice_loop(
@@ -2667,8 +2701,9 @@ machine write_sorted_props_slice_loop(
     index: u64
 ) -> |bytes|::WriteResult
     requires count <= starts.length && count <= lengths.length && count <= order.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: |bytes|::WriteResult = match index < count {
         false -> |bytes|::WriteResult { ok: true, next_pos: offset },
         true -> {
             let slot: u64 = order[index];
@@ -2691,7 +2726,8 @@ machine write_sorted_props_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded canonical contract-requires writer using caller-provided scratch
@@ -2708,7 +2744,7 @@ public machine write_contract_requires_list_with_scratch(
     order: @mutable [u64]
 ) -> |bytes|::WriteResult {
     let proposition_count: u64 = props.length;
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         proposition_count == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
         proposition_count > 4294967295u64 || proposition_count > starts.length || proposition_count > lengths.length || proposition_count > order.length ->
             |bytes|::WriteResult { ok: false, next_pos: offset },
@@ -2758,7 +2794,8 @@ public machine write_contract_requires_list_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_contract_requires_list(
@@ -2766,7 +2803,7 @@ public machine write_contract_requires_list(
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
         props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
@@ -2784,7 +2821,8 @@ public machine write_contract_requires_list(
                 @mutable order[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_contract_ensures_loop(
@@ -2795,22 +2833,23 @@ machine write_contract_ensures_loop(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= props.length && props.length <= 4294967295u64
-    terminates by props.length - index {
-    transition index == props.length {
+    terminates by props.length - index
+{
+    let outcome: |bytes|::WriteResult = match index == props.length {
         true -> |bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
             scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
             let encoded: bool8 = encode_scalar_contract_prop(scratch, props[index]);
             let size: u64 = scratch.cursor.next_pos;
-            transition encoded && size > 0u64 && size <= scratch.bytes.length {
+            match encoded && size > 0u64 && size <= scratch.bytes.length {
                 false -> |bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let obligation_id: |bytes|::WriteResult = |bytes|::write_u64(output_writer, offset, index + 1u64);
-                    transition obligation_id.ok {
+                    match obligation_id.ok {
                         false -> obligation_id,
                         true -> {
                             let body: |bytes|::WriteResult = |bytes|::write_bytes(output_writer, obligation_id.next_pos, @scratch.bytes[..size]);
-                            transition body.ok {
+                            match body.ok {
                                 true -> write_contract_ensures_loop(output_writer, body.next_pos, props, scratch, index + 1u64),
                                 false -> body
                             }
@@ -2819,7 +2858,8 @@ machine write_contract_ensures_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded canonical contract-ensures writer, lifting `MAX_MACHINE_CONTRACT_PROPS = 32`
@@ -2829,7 +2869,7 @@ public machine write_contract_ensures_list_unbounded(
     offset: u64,
     props: @[ScalarContractProp]
 ) -> |bytes|::WriteResult {
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         props.length == 0u64 -> |bytes|::write_u32(output_writer, offset, 0u32),
         props.length > 4294967295u64 -> |bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
@@ -2842,7 +2882,8 @@ public machine write_contract_ensures_list_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_contract_ensures_list(

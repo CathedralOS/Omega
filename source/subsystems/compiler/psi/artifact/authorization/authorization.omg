@@ -76,8 +76,9 @@ public machine artifact_identity_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true -> {
                 let left_byte: u8 = left[byte_index];
                 let right_byte: u8 = right[byte_index];
@@ -87,7 +88,8 @@ public machine artifact_identity_eq(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -101,15 +103,17 @@ public machine artifact_identity_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> scan_zero(bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -131,7 +135,7 @@ public machine host_trust_accept(
     out: @mutable HostProducerTrust
 ) -> bool8 {
     let token: u64 = issuer.next_token;
-    match token != 0u64 && token < 18446744073709551615u64 && description.length > 0u64 && description.length <= TRUST_MAX_DESC {
+    let outcome: bool8 = match token != 0u64 && token < 18446744073709551615u64 && description.length > 0u64 && description.length <= TRUST_MAX_DESC {
         true -> {
             issuer.next_token = token + 1u64;
             out.token = token;
@@ -140,7 +144,8 @@ public machine host_trust_accept(
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine copy_desc(
         out: @mutable HostProducerTrust,
@@ -148,14 +153,15 @@ public machine host_trust_accept(
         byte_index: u64
     )
         requires byte_index <= source.length && source.length <= TRUST_MAX_DESC
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
             true -> {
                 out.desc[byte_index] = source[byte_index];
                 copy_desc(out, source, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -186,13 +192,13 @@ public machine authorize_terminal_artifact(
     has_producer: bool8,
     producer: @HostProducerTrust
 ) -> AuthorizeResult {
-    match !has_producer || !host_trust_is_valid(producer) {
+    let outcome: AuthorizeResult = match !has_producer || !host_trust_is_valid(producer) {
         true -> AuthorizeResult {
                 status: TRUST_ERR_PRODUCER_REQUIRED,
                 artifact: empty_authorized()
             },
         false -> {
-            transition {
+            match {
                 artifact.prep_status == PREP_OK ->
                     match artifact_identity_is_zero(@artifact.identity) {
                         true -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() },
@@ -217,13 +223,14 @@ public machine authorize_terminal_artifact(
                 _ -> AuthorizeResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_authorized() }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_contained_interpretation(
     artifact: ReceivedArtifactHandle
 ) -> ContainedResult {
-    transition {
+    let outcome: ContainedResult = match {
         artifact.prep_status == PREP_OK ->
             match artifact_identity_is_zero(@artifact.identity) {
                 true -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
@@ -238,7 +245,8 @@ public machine admit_contained_interpretation(
             },
         artifact.prep_status == PREP_ERR_VALIDATION -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() },
         _ -> ContainedResult { status: TRUST_ERR_EXEC_PREP, artifact: empty_contained() }
-    }
+    };
+    outcome
 }
 
 public machine authorized_by(
@@ -259,26 +267,28 @@ public machine authorized_require_artifact(
     auth: @AuthorizedTerminalArtifact,
     requested: @TerminalArtifactIdentity
 ) -> u8 {
-    match !artifact_identity_is_zero(@auth.identity) && host_trust_is_valid(@auth.producer) && artifact_identity_eq(@auth.identity, requested) {
+    let outcome: u8 = match !artifact_identity_is_zero(@auth.identity) && host_trust_is_valid(@auth.producer) && artifact_identity_eq(@auth.identity, requested) {
         true -> TRUST_OK,
         false -> TRUST_ERR_ARTIFACT_MISMATCH
-    }
+    };
+    outcome
 }
 
 public machine contained_require_artifact(
     cont: @ContainedTerminalArtifact,
     requested: @TerminalArtifactIdentity
 ) -> u8 {
-    match !artifact_identity_is_zero(@cont.identity) && artifact_identity_eq(@cont.identity, requested) {
+    let outcome: u8 = match !artifact_identity_is_zero(@cont.identity) && artifact_identity_eq(@cont.identity, requested) {
         true -> TRUST_OK,
         false -> TRUST_ERR_ARTIFACT_MISMATCH
-    }
+    };
+    outcome
 }
 
 public machine admitted_identity(
     admitted: AdmittedTerminalArtifact
 ) -> TerminalArtifactIdentity {
-    match admitted {
+    transition admitted {
         AdmittedTerminalArtifact::Authorized { artifact } -> artifact.identity,
         AdmittedTerminalArtifact::Contained { artifact } -> artifact.identity
     }
@@ -287,7 +297,7 @@ public machine admitted_identity(
 public machine admitted_is_contained(
     admitted: AdmittedTerminalArtifact
 ) -> bool8 {
-    match admitted {
+    transition admitted {
         AdmittedTerminalArtifact::Authorized { artifact } -> false,
         AdmittedTerminalArtifact::Contained { artifact } -> true
     }
@@ -297,7 +307,7 @@ public machine admitted_require_artifact(
     admitted: AdmittedTerminalArtifact,
     requested: @TerminalArtifactIdentity
 ) -> u8 {
-    match admitted {
+    transition admitted {
         AdmittedTerminalArtifact::Authorized { artifact } -> authorized_require_artifact(@artifact, requested),
         AdmittedTerminalArtifact::Contained { artifact } -> contained_require_artifact(@artifact, requested)
     }
@@ -307,7 +317,7 @@ public machine admitted_require_artifact(
 public machine admitted_authorized(
     admitted: AdmittedTerminalArtifact
 ) -> AuthorizeResult {
-    match admitted {
+    let outcome: AuthorizeResult = match admitted {
         AdmittedTerminalArtifact::Authorized { artifact } ->
             match host_trust_is_valid(@artifact.producer) && !artifact_identity_is_zero(@artifact.identity) {
                 true -> AuthorizeResult { status: TRUST_OK, artifact: artifact },
@@ -320,5 +330,6 @@ public machine admitted_authorized(
                 status: TRUST_ERR_PRODUCER_REQUIRED,
                 artifact: empty_authorized()
             }
-    }
+    };
+    outcome
 }

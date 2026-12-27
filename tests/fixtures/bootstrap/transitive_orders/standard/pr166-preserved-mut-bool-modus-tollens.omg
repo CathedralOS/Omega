@@ -11,7 +11,7 @@ machine probe_slot(
     key: u64
 ) -> u64 {
     let entry_count: u64 = state.entry_count;
-    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+    let outcome: u64 = match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> 0u64,
         false ->
             match !state.promoted {
@@ -21,7 +21,8 @@ machine probe_slot(
                     slots[start]
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -29,7 +30,7 @@ public machine main() -> u8 {
     mutable entries: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     mutable slots: [u64; 4] = [7u64, 42u64, 9u64, 11u64];
     let got: u64 = probe_slot(@mutable st, @mutable entries[..], @mutable slots[..], 5u64);
-    match got == 42u64 {
+    transition got == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

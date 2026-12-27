@@ -378,7 +378,7 @@ public machine decode_float_meaning_catalogs(
 ) -> FloatMeaningCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let projection_count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match projection_count_result.status != |codec|::CODEC_OK {
+    let outcome: FloatMeaningCatalogResult = match projection_count_result.status != |codec|::CODEC_OK {
         true -> FloatMeaningCatalogResult {
                 status: projection_count_result.status,
                 projection_count: 0u64,
@@ -427,7 +427,8 @@ public machine decode_float_meaning_catalogs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `proposition_declarations`, `scalar_predicate_definitions`,
@@ -443,7 +444,7 @@ public machine decode_proof_declarations_and_evidence(
         true -> declaration_count.status,
         false -> |pc_fp|::decode_proposition_declarations_loop(@mutable reader, bytes, 0u64, declaration_count.value, 0u64)
     };
-    transition {
+    let outcome: ProofDeclarationsAndEvidenceResult = match {
         declaration_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(declaration_status, offset),
         _ -> {
             mutable declarations: |wire|::WireReader = |wire|::WireReader { offset: $predicates };
@@ -453,7 +454,7 @@ public machine decode_proof_declarations_and_evidence(
                 false -> |pc_fp|::decode_scalar_predicates_loop(@mutable declarations, bytes, 0u64, predicate_count.value, 0u32)
             };
             $predicates = declarations.offset;
-            transition {
+            match {
                 predicate_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(predicate_status, offset),
                 _ -> {
                     let application_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 16u64);
@@ -461,7 +462,7 @@ public machine decode_proof_declarations_and_evidence(
                         true -> application_count.status,
                         false -> |pc_fp|::decode_proposition_applications_loop(@mutable reader, bytes, 0u64, application_count.value, 0u64)
                     };
-                    transition {
+                    match {
                         application_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(application_status, offset),
                         _ -> {
                             let evidence_term_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 16u64);
@@ -469,7 +470,7 @@ public machine decode_proof_declarations_and_evidence(
                                 true -> evidence_term_count.status,
                                 false -> |pc_fp|::decode_evidence_terms_loop(@mutable reader, bytes, 0u64, evidence_term_count.value, 0u64)
                             };
-                            transition {
+                            match {
                                 evidence_term_status != |codec|::CODEC_OK -> |pc_wire|::failed_proof_declarations_result(evidence_term_status, offset),
                                 _ -> {
                                     let lane_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -497,7 +498,8 @@ public machine decode_proof_declarations_and_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `proof_output_calls` (`proof_output_wire::Call`).
@@ -507,7 +509,7 @@ public machine decode_proof_output_calls(
 ) -> ProofOutputCallsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let call_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match call_count.status != |codec|::CODEC_OK {
+    let outcome: ProofOutputCallsResult = match call_count.status != |codec|::CODEC_OK {
         true -> ProofOutputCallsResult {
                 status: call_count.status,
                 call_count: 0u64,
@@ -524,7 +526,8 @@ public machine decode_proof_output_calls(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `proof_recursive_components` (`recursive_component_wire::Component`).
@@ -534,7 +537,7 @@ public machine decode_proof_recursive_components(
 ) -> ProofRecursiveComponentsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let component_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match component_count.status != |codec|::CODEC_OK {
+    let outcome: ProofRecursiveComponentsResult = match component_count.status != |codec|::CODEC_OK {
         true -> ProofRecursiveComponentsResult {
                 status: component_count.status,
                 component_count: 0u64,
@@ -551,7 +554,8 @@ public machine decode_proof_recursive_components(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `closed_conformance_applications` and indexes each application row into `out_rows`.
@@ -562,7 +566,7 @@ public machine decode_closed_conformance_catalog(
 ) -> ClosedConformanceCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let application_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: ClosedConformanceCatalogResult = match {
         application_count.status != |codec|::CODEC_OK ->
             ClosedConformanceCatalogResult {
                 status: application_count.status,
@@ -586,7 +590,8 @@ public machine decode_closed_conformance_catalog(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `suspension_call_plan_count`, `suspension_call_sites`, and `suspension_call_plans`.
@@ -596,7 +601,7 @@ public machine decode_suspension_catalogs(
 ) -> SuspensionCatalogsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let declared_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-    match declared_count.status != |codec|::CODEC_OK {
+    let outcome: SuspensionCatalogsResult = match declared_count.status != |codec|::CODEC_OK {
         true -> |pc_wire|::failed_suspension_catalogs_result(declared_count.status, offset),
         false -> {
             let site_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -626,7 +631,8 @@ public machine decode_suspension_catalogs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `scalar_block_invariants` (`scalar_block_invariant_wire::Invariant`).
@@ -654,7 +660,7 @@ machine index_invariants(
 ) -> ScalarBlockInvariantsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let invariant_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    match invariant_count.status != |codec|::CODEC_OK {
+    let outcome: ScalarBlockInvariantsResult = match invariant_count.status != |codec|::CODEC_OK {
         true ->
             ScalarBlockInvariantsResult {
                 status: invariant_count.status,
@@ -695,7 +701,8 @@ machine index_invariants(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `operation_crash_contracts` and indexes each contract row into `out_rows`.
@@ -707,7 +714,7 @@ public machine decode_operation_crash_contracts(
 ) -> OperationCrashContractsResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let contract_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: OperationCrashContractsResult = match {
         contract_count.status != |codec|::CODEC_OK -> OperationCrashContractsResult {
                 status: contract_count.status,
                 contract_count: 0u64,
@@ -739,7 +746,8 @@ public machine decode_operation_crash_contracts(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sequential reader covering `module_wire.rs` lines 218-232 in exact wire order
@@ -762,32 +770,32 @@ public machine index_proof_and_crash_catalogs(
     spans: @mutable [InvariantSpan]
 ) -> ProofAndCrashCatalogsResult {
     let float_result: FloatMeaningCatalogResult = decode_float_meaning_catalogs(bytes, offset);
-    transition {
+    let outcome: ProofAndCrashCatalogsResult = match {
         float_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(float_result.status, offset, 0u64),
         _ -> {
             mutable predicates: u64 = float_result.next_offset;
             let proof_decl_result: ProofDeclarationsAndEvidenceResult = decode_proof_declarations_and_evidence(bytes, $proof, @mutable predicates);
-            transition {
+            match {
                 proof_decl_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(proof_decl_result.status, offset, 0u64),
                 _ -> {
                     let output_calls_result: ProofOutputCallsResult = decode_proof_output_calls(bytes, proof_decl_result.next_offset);
-                    transition {
+                    match {
                         output_calls_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(output_calls_result.status, offset, 0u64),
                         _ -> {
                             let recursive_result: ProofRecursiveComponentsResult = decode_proof_recursive_components(bytes, output_calls_result.next_offset);
-                            transition {
+                            match {
                                 recursive_result.status != |codec|::CODEC_OK -> |pc_wire|::failed_combined_result(recursive_result.status, offset, 0u64),
                                 _ -> {
                                     let conformance_result: ClosedConformanceCatalogResult = |pc_oc|::stream_closed_conformance_catalog(
                                         bytes,
                                         recursive_result.next_offset
                                     );
-                                    transition {
+                                    match {
                                         conformance_result.status != |codec|::CODEC_OK ->
                                             |pc_wire|::failed_combined_result(conformance_result.status, offset, 0u64),
                                         _ -> {
                                             let suspension_result: SuspensionCatalogsResult = decode_suspension_catalogs(bytes, predicates);
-                                            transition {
+                                            match {
                                                 suspension_result.status != |codec|::CODEC_OK ->
                                                     |pc_wire|::failed_combined_result(suspension_result.status, offset, 0u64),
                                                 _ -> {
@@ -797,7 +805,7 @@ public machine index_proof_and_crash_catalogs(
                                                         scratch,
                                                         spans
                                                     );
-                                                    transition {
+                                                    match {
                                                         invariant_result.status != |codec|::CODEC_OK ->
                                                             |pc_wire|::failed_combined_result(
                                                                 invariant_result.status,
@@ -855,7 +863,8 @@ public machine index_proof_and_crash_catalogs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -872,25 +881,25 @@ machine decode_float_meaning_projections_loop(
     requires projection_index <= projection_count
     terminates by projection_count - projection_index
 {
-    match projection_index == projection_count {
+    let outcome: u8 = match projection_index == projection_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let result_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            transition {
+            match {
                 result_id.status != |codec|::CODEC_OK -> result_id.status,
                 (result_id.value as u64) != projection_index -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                 _ -> {
                     let value_type: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         value_type.status != |codec|::CODEC_OK -> value_type.status,
                         value_type.value != TAG_PROOF_VALUE_FLOAT_MEANING -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
                             let source_result: |wire|::ReadU32Result = |pc_fp|::decode_float_meaning_source(reader, bytes, next_transitional_source_id);
-                            transition {
+                            match {
                                 source_result.status != |codec|::CODEC_OK -> source_result.status,
                                 _ -> {
                                     let operation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                                    transition {
+                                    match {
                                         operation_tag.status != |codec|::CODEC_OK -> operation_tag.status,
                                         operation_tag.value != TAG_FLOAT_OP_MEANING32 && operation_tag.value != TAG_FLOAT_OP_MEANING64 ->
                                             |codec|::CODEC_ERR_INVALID_TAG,
@@ -916,7 +925,8 @@ machine decode_float_meaning_projections_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_suspension_loans(
@@ -925,7 +935,7 @@ public machine decode_suspension_loans(
     live_values: ReadLiveValuesResult
 ) -> u8 {
     let paths_result: |wire|::ReadU64Result = |pc_wire|::decode_operand_structural_path(reader, bytes);
-    match paths_result.status != |codec|::CODEC_OK {
+    let outcome: u8 = match paths_result.status != |codec|::CODEC_OK {
         true -> paths_result.status,
         false -> {
             let value_links_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
@@ -934,7 +944,7 @@ public machine decode_suspension_loans(
                 true -> value_links_count.status,
                 false -> |pc_sc|::decode_handle_stream(reader, bytes, 0u64, value_links_count.value)
             };
-            transition {
+            match {
                 value_links_status != |codec|::CODEC_OK -> value_links_status,
                 _ -> {
                     let supplier_links_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
@@ -943,7 +953,7 @@ public machine decode_suspension_loans(
                         true -> supplier_links_count.status,
                         false -> |pc_sc|::decode_handle_stream(reader, bytes, 0u64, supplier_links_count.value)
                     };
-                    transition {
+                    match {
                         supplier_links_status != |codec|::CODEC_OK -> supplier_links_status,
                         _ -> {
                             let input_links_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
@@ -952,7 +962,7 @@ public machine decode_suspension_loans(
                                 true -> input_links_count.status,
                                 false -> |pc_sc|::decode_handle_stream(reader, bytes, 0u64, input_links_count.value)
                             };
-                            transition {
+                            match {
                                 input_links_status != |codec|::CODEC_OK -> input_links_status,
                                 _ -> {
                                     let occurrences_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -972,7 +982,7 @@ public machine decode_suspension_loans(
                                     };
                                     let all_empty: bool8 = occurrences_count.value == 0u64 && value_links_count.value == 0u64 && supplier_links_count.value == 0u64
                                         && input_links_count.value == 0u64;
-                                    transition {
+                                    match {
                                         occurrences_status != |codec|::CODEC_OK -> occurrences_status,
                                         all_empty && live_values.any_retained -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                                         all_empty -> |codec|::CODEC_OK,
@@ -1013,7 +1023,8 @@ public machine decode_suspension_loans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1035,7 +1046,7 @@ machine decode_scalar_block_invariants_loop(
     requires invariant_index <= invariant_count
     terminates by invariant_count - invariant_index
 {
-    match invariant_index == invariant_count {
+    let outcome: ScalarInvariantsLoopResult = match invariant_index == invariant_count {
         true -> ScalarInvariantsLoopResult {
                 status: |codec|::CODEC_OK,
                 total_arrivals: accumulated_arrivals,
@@ -1048,7 +1059,7 @@ machine decode_scalar_block_invariants_loop(
                 true -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 },
                 false -> |wire|::read_id(reader, bytes)
             };
-            transition {
+            match {
                 header_id.status != |codec|::CODEC_OK -> ScalarInvariantsLoopResult {
                         status: header_id.status,
                         total_arrivals: 0u64,
@@ -1070,7 +1081,7 @@ machine decode_scalar_block_invariants_loop(
                             },
                         false -> {
                             let arrival_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                            transition {
+                            match {
                                 arrival_count.status != |codec|::CODEC_OK ->
                                     ScalarInvariantsLoopResult {
                                         status: arrival_count.status,
@@ -1128,5 +1139,6 @@ machine decode_scalar_block_invariants_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }

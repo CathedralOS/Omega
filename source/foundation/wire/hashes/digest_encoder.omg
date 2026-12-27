@@ -19,7 +19,7 @@ public machine dde_init(
     domain: @[u8]
 ) {
     |blake3|::reset(@mutable enc.hasher);
-    match domain.length > 0u64 {
+    transition domain.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, domain),
         _ -> {}
     }
@@ -82,7 +82,7 @@ public machine dde_raw(
     enc: @mutable DomainDigestEncoder,
     bytes: @[u8]
 ) {
-    match bytes.length > 0u64 {
+    transition bytes.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
         _ -> {}
     }
@@ -94,7 +94,7 @@ public machine dde_bytes(
     bytes: @[u8]
 ) {
     dde_len(enc, bytes.length);
-    match bytes.length > 0u64 {
+    transition bytes.length > 0u64 {
         true -> |blake3|::update_slice(@mutable enc.hasher, bytes),
         _ -> {}
     }
@@ -116,7 +116,7 @@ public machine dde_strings(
     starts: @[u64],
     lengths: @[u64]
 ) -> bool8 {
-    transition starts.length == lengths.length {
+    let outcome: bool8 = match starts.length == lengths.length {
         false -> false,
         true ->
             match spans_valid(pool.length, starts, lengths, 0u64) {
@@ -127,7 +127,8 @@ public machine dde_strings(
                     true
                 }
             }
-    }
+    };
+    outcome
 
     machine spans_valid(
         pool_len: u64,
@@ -136,17 +137,29 @@ public machine dde_strings(
         item_index: u64
     ) -> bool8
         requires starts.length == lengths.length && item_index <= starts.length
-        terminates by starts.length - item_index {
+        terminates by starts.length - item_index
+    {
         transition item_index < starts.length {
-            true -> {
-                let start_offset: u64 = starts[item_index];
-                let item_len: u64 = lengths[item_index];
-                match start_offset <= pool_len && item_len <= pool_len - start_offset {
-                    true -> spans_valid(pool_len, starts, lengths, item_index + 1u64),
-                    _ -> false
-                }
-            },
+            true -> spans_valid_advance(pool_len, starts, lengths, item_index),
             _ -> true
+        }
+
+        machine spans_valid_advance(
+            pool_len: u64,
+            starts: @[u64],
+            lengths: @[u64],
+            item_index: u64
+        ) -> bool8
+            requires starts.length == lengths.length && item_index <= starts.length
+            terminates by starts.length - item_index
+            requires item_index < starts.length
+        {
+            let start_offset: u64 = starts[item_index];
+            let item_len: u64 = lengths[item_index];
+            transition start_offset <= pool_len && item_len <= pool_len - start_offset {
+                true -> spans_valid(pool_len, starts, lengths, item_index + 1u64),
+                _ -> false
+            }
         }
     }
 
@@ -158,26 +171,70 @@ public machine dde_strings(
         item_index: u64
     )
         requires starts.length == lengths.length && item_index <= starts.length
-        terminates by starts.length - item_index {
+        terminates by starts.length - item_index
+    {
         transition item_index < starts.length {
-            true -> {
-                let start_offset: u64 = starts[item_index];
-                let item_len: u64 = lengths[item_index];
-                transition start_offset <= pool.length {
-                    true -> {
-                        let available: u64 = pool.length - start_offset;
-                        transition item_len <= available {
-                            true -> {
-                                feed_one(enc, pool, start_offset, item_len);
-                                feed_strings(enc, pool, starts, lengths, item_index + 1u64)
-                            },
-                            _ -> {}
-                        }
-                    },
+            true -> feed_strings_advance(enc, pool, starts, lengths, item_index),
+            _ -> {}
+        }
+
+        machine feed_strings_advance(
+            enc: @mutable DomainDigestEncoder,
+            pool: @[u8],
+            starts: @[u64],
+            lengths: @[u64],
+            item_index: u64
+        )
+            requires starts.length == lengths.length && item_index <= starts.length
+            terminates by starts.length - item_index
+            requires item_index < starts.length
+        {
+            let start_offset: u64 = starts[item_index];
+            let item_len: u64 = lengths[item_index];
+            transition start_offset <= pool.length {
+                true -> feed_strings_step_2(enc, pool, starts, lengths, item_index, item_len, start_offset),
+                _ -> {}
+            }
+
+            machine feed_strings_step_2(
+                enc: @mutable DomainDigestEncoder,
+                pool: @[u8],
+                starts: @[u64],
+                lengths: @[u64],
+                item_index: u64,
+                item_len: u64,
+                start_offset: u64
+            )
+                requires starts.length == lengths.length && item_index <= starts.length
+                terminates by starts.length - item_index
+                requires item_index < starts.length
+                requires start_offset <= pool.length
+            {
+                let available: u64 = pool.length - start_offset;
+                transition item_len <= available {
+                    true -> feed_strings_step_3(enc, pool, starts, lengths, item_index, item_len, start_offset),
                     _ -> {}
                 }
-            },
-            _ -> {}
+
+                machine feed_strings_step_3(
+                    enc: @mutable DomainDigestEncoder,
+                    pool: @[u8],
+                    starts: @[u64],
+                    lengths: @[u64],
+                    item_index: u64,
+                    item_len: u64,
+                    start_offset: u64
+                )
+                    requires starts.length == lengths.length && item_index <= starts.length
+                    terminates by starts.length - item_index
+                    requires item_index < starts.length
+                    requires start_offset <= pool.length
+                    requires item_len <= pool.length - start_offset
+                {
+                    feed_one(enc, pool, start_offset, item_len);
+                    feed_strings(enc, pool, starts, lengths, item_index + 1u64)
+                }
+            }
         }
     }
 
@@ -187,7 +244,8 @@ public machine dde_strings(
         start_offset: u64,
         item_len: u64
     )
-        requires start_offset <= pool.length && item_len <= pool.length - start_offset {
+        requires start_offset <= pool.length && item_len <= pool.length - start_offset
+    {
         dde_len(enc, item_len);
         feed_bytes(enc, pool, start_offset, item_len, 0u64)
     }
@@ -201,13 +259,27 @@ public machine dde_strings(
     )
         requires byte_index <= item_len
         requires start_offset <= pool.length && item_len <= pool.length - start_offset
-        terminates by item_len - byte_index {
+        terminates by item_len - byte_index
+    {
         transition byte_index < item_len {
-            true -> {
-                dde_byte(enc, pool[start_offset + byte_index]);
-                feed_bytes(enc, pool, start_offset, item_len, byte_index + 1u64)
-            },
+            true -> feed_bytes_advance(enc, pool, start_offset, item_len, byte_index),
             _ -> {}
+        }
+
+        machine feed_bytes_advance(
+            enc: @mutable DomainDigestEncoder,
+            pool: @[u8],
+            start_offset: u64,
+            item_len: u64,
+            byte_index: u64
+        )
+            requires byte_index <= item_len
+            requires start_offset <= pool.length && item_len <= pool.length - start_offset
+            terminates by item_len - byte_index
+            requires byte_index < item_len
+        {
+            dde_byte(enc, pool[start_offset + byte_index]);
+            feed_bytes(enc, pool, start_offset, item_len, byte_index + 1u64)
         }
     }
 }
@@ -223,7 +295,7 @@ public machine dde_optional_bytes(
             dde_bytes(enc, bytes);
         },
         _ -> dde_byte(enc, 0u8)
-    }
+    };
 }
 
 public machine dde_bool(
@@ -257,8 +329,9 @@ public machine content_identity(
 machine hex_nibble(
     count: u8
 ) -> u8
-    requires count < 16u8 {
-    match count < 10u8 {
+    requires count < 16u8
+{
+    transition count < 10u8 {
         true -> 48u8 + count,
         _ -> 87u8 + count
     }
@@ -268,7 +341,7 @@ public machine hex_encode(
     bytes: @[u8],
     out: @mutable [u8]
 ) -> HexEncodeResult {
-    match bytes.length == 0u64 {
+    let outcome: HexEncodeResult = match bytes.length == 0u64 {
         true -> HexEncodeResult { ok: true, out_len: 0u64 },
         _ ->
             match bytes.length <= out.length && bytes.length <= out.length - bytes.length {
@@ -279,7 +352,8 @@ public machine hex_encode(
                 },
                 _ -> HexEncodeResult { ok: false, out_len: 0u64 }
             }
-    }
+    };
+    outcome
 
     machine encode_loop(
         source: @[u8],
@@ -292,15 +366,31 @@ public machine hex_encode(
         requires out.length >= 2u64
         requires last_pair_offset == out.length - 2u64
         requires output_pos <= out.length
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         transition byte_index < source.length && output_pos <= last_pair_offset {
-            true -> {
-                let byte_value: u8 = source[byte_index];
-                out[output_pos] = hex_nibble((byte_value >> 4) & 15u8);
-                out[output_pos + 1u64] = hex_nibble(byte_value & 15u8);
-                encode_loop(source, byte_index + 1u64, out, output_pos + 2u64, last_pair_offset)
-            },
+            true -> encode_loop_advance(source, byte_index, out, output_pos, last_pair_offset),
             _ -> {}
+        }
+
+        machine encode_loop_advance(
+            source: @[u8],
+            byte_index: u64,
+            out: @mutable [u8],
+            output_pos: u64,
+            last_pair_offset: u64
+        )
+            requires byte_index <= source.length
+            requires out.length >= 2u64
+            requires last_pair_offset == out.length - 2u64
+            requires output_pos <= out.length
+            terminates by source.length - byte_index
+            requires byte_index < source.length && output_pos <= last_pair_offset
+        {
+            let byte_value: u8 = source[byte_index];
+            out[output_pos] = hex_nibble((byte_value >> 4) & 15u8);
+            out[output_pos + 1u64] = hex_nibble(byte_value & 15u8);
+            encode_loop(source, byte_index + 1u64, out, output_pos + 2u64, last_pair_offset)
         }
     }
 }

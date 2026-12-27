@@ -30,7 +30,7 @@ public machine prepare(
     let names: u64 = registration_names.byte_len as u64;
     let name_bytes: @[u8] = |companion_names|::raw_bytes(registration_names);
     let bytes: u64 = registrations.tags.used;
-    transition {
+    let outcome: bool8 = match {
         operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
         !|companion_names|::bounded(registration_names) || names > name_bytes.length || names > output.text.length - operands.length -> false,
         tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
@@ -39,7 +39,7 @@ public machine prepare(
             let base: u64 = operands.length + names;
             mutable sizes: [u64; 512];
             let rows: @[|tickets|::GroupTag] = @registrations.tags.rows[..tags];
-            transition {
+            match {
                 !count_tags(rows, @mutable sizes[..count], 0) -> false,
                 !index_groups(registrations, registration_names, @sizes[..count], operands.length, names, @mutable output.groups[..count], 0, 0) -> false,
                 !index_tags(rows, base, bytes, @mutable output.groups[..count], @mutable output.tags[..tags], 0) -> false,
@@ -54,7 +54,8 @@ public machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_text(
@@ -72,8 +73,9 @@ machine count_tags(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> true,
         rows[index].registration >= sizes.length -> false,
         _ -> {
@@ -81,7 +83,8 @@ machine count_tags(
             sizes[group] = sizes[group] +| 1;
             count_tags(rows, sizes, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine index_groups(
@@ -95,15 +98,16 @@ machine index_groups(
     first: u64
 ) -> bool8
     requires index <= groups.length
-    terminates by groups.length - index {
-    transition {
+    terminates by groups.length - index
+{
+    let outcome: bool8 = match {
         index == groups.length -> first == registrations.tags.count,
         index >= sizes.length || index >= registrations.rows.length || base > 196607 || name_limit > 327678 - base -> false,
         first > registrations.tags.count || sizes[index] > registrations.tags.count - first -> false,
         _ -> {
             let row: |returned|::Registration = registrations.rows[index];
             let name: |selection|::Text = requirement(registration_names, row.request.subject.name);
-            transition row.request.subject.applied || name.start >= name.end || name.end > name_limit {
+            match row.request.subject.applied || name.start >= name.end || name.end > name_limit {
                 true -> false,
                 false -> {
                     groups[index] = |selection|::Group {
@@ -115,7 +119,8 @@ machine index_groups(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build retains the import path, but the CLI names the final Trait::method.
@@ -127,17 +132,18 @@ public machine requirement(
     let starts: @[u32] = |companion_names|::raw_starts(names);
     let lengths: @[u16] = |companion_names|::raw_lengths(names);
     let slot: u64 = (id as u64) -| 1;
-    transition {
+    let outcome: |selection|::Text = match {
         id == 0 || id > names.count || slot >= starts.length || slot >= lengths.length -> |selection|::Text { .. },
         _ -> {
             let start: u64 = starts[slot] as u64;
             let end: u64 = start + (lengths[slot] as u64);
-            transition start >= end || end >(names.byte_len as u64) || end > raw.length {
+            match start >= end || end >(names.byte_len as u64) || end > raw.length {
                 true -> |selection|::Text { .. },
                 false -> components(raw, end, start, start, start)
             }
         }
-    }
+    };
+    outcome
 
     machine components(
         path: @[u8],
@@ -147,7 +153,8 @@ public machine requirement(
         index: u64
     ) -> |selection|::Text
         requires index <= end && end <= path.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition {
             index == end && previous < current && current < index -> |selection|::Text { start: previous, end: index },
             index == end -> |selection|::Text { .. },
@@ -168,14 +175,15 @@ machine index_tags(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> true,
         base > 262142 || bytes > 65536 -> false,
         _ -> {
             let tag: |tickets|::GroupTag = rows[index];
             let group: u64 = tag.registration;
-            transition {
+            match {
                 group >= groups.length || tag.start > bytes || tag.length == 0 || tag.length > bytes - tag.start -> false,
                 groups[group].tag_end >= tags.length -> false,
                 _ -> {
@@ -187,5 +195,6 @@ machine index_tags(
                 }
             }
         }
-    }
+    };
+    outcome
 }

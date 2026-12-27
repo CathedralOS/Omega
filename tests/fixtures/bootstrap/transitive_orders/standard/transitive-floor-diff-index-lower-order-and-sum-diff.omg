@@ -1,50 +1,52 @@
 
 machine step_floor(a: u64, b: u64) -> u64 requires a >= 1u64 {
-    match b > a { true -> b - 2u64, false -> 0u64 }
+    transition b > a { true -> b - 2u64, false -> 0u64 }
 }
 
 machine pick_diff_a(s: @[u8], cur: u64, k: u64) -> u8 requires cur < s.length {
-    match k <= cur { true -> s[cur - k], false -> 0u8 }
+    transition k <= cur { true -> s[cur - k], false -> 0u8 }
 }
 
 machine pick_diff_b(s: @[u8], cur: u64) -> u8 requires cur <= s.length {
-    match cur > 0u64 { true -> s[cur - 1u64], false -> 0u8 }
+    transition cur > 0u64 { true -> s[cur - 1u64], false -> 0u8 }
 }
 
 machine lower_p1(s: @[u8], pos: u64, cur: u64) -> u8 {
-    match pos > cur {
+    let outcome: u8 = match pos > cur {
         true -> 0u8,
         false -> match cur < s.length { true -> s[pos], false -> 0u8 }
-    }
+    };
+    outcome
 }
 
 machine lower_p2(s: @[u8], pos: u64, cur: u64) -> u8 {
-    match cur < s.length {
+    let outcome: u8 = match cur < s.length {
         false -> 0u8,
         true -> match pos <= cur { true -> s[pos], false -> 0u8 }
-    }
+    };
+    outcome
 }
 
 machine lower_p3(s: @[u8], pos: u64, cur: u64) -> u8 requires pos <= cur {
-    match cur < s.length { true -> s[pos], false -> 0u8 }
+    transition cur < s.length { true -> s[pos], false -> 0u8 }
 }
 
 machine lower_p4(s: @[u8], pos: u64, cur: u64) -> u8 requires pos < cur {
-    match cur <= s.length { true -> s[pos], false -> 0u8 }
+    transition cur <= s.length { true -> s[pos], false -> 0u8 }
 }
 
 machine sum_diff_p1(s: @[u8], split: u64, total: u64, idx: u64) -> u8
     requires total <= s.length
     requires split <= total
 {
-    match idx < total - split { true -> s[split + idx], false -> 0u8 }
+    transition idx < total - split { true -> s[split + idx], false -> 0u8 }
 }
 
 machine sum_diff_p2(s: @[u8], split: u64, total: u64, idx: u64) -> u8
     requires total < s.length
     requires split <= total
 {
-    match idx <= total - split { true -> s[split + idx], false -> 0u8 }
+    transition idx <= total - split { true -> s[split + idx], false -> 0u8 }
 }
 
 machine main() -> u8 terminates? {
@@ -62,7 +64,7 @@ machine main() -> u8 terminates? {
         (lower_p4(@arr[0..4], 2u64, 4u64) == 22u8);
     let ok_sum_diff: bool8 = (sum_diff_p1(@arr[0..4], 1u64, 4u64, 1u64) == 22u8) &&
         (sum_diff_p2(@arr[0..4], 1u64, 3u64, 2u64) == 30u8);
-    match ok_floor && ok_diff && ok_lower && ok_sum_diff {
+    transition ok_floor && ok_diff && ok_lower && ok_sum_diff {
         true -> 42u8,
         false -> 1u8
     }

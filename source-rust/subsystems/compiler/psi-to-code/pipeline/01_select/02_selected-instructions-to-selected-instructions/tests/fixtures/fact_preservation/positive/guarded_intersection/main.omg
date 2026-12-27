@@ -34,10 +34,10 @@ public machine check()
 {
     let low: bool8 = guarded(255, 255) == 255 && wider(255, 255) == 255;
     let boundary: bool8 = guarded(256, 3) == 257 && wider(256, 3) == 259 && wider(256, 2) == 2;
-    transition low && boundary && guarded(258, 7) == 259 && wider(258, 7) == 259 {
+    match low && boundary && guarded(258, 7) == 259 && wider(258, 7) == 259 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

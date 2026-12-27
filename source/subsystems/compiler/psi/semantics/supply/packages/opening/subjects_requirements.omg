@@ -17,17 +17,18 @@ public machine observations_same_value(
     left: ObservationPoint,
     right: ObservationPoint
 ) -> bool8 {
-    transition left.home_id != right.home_id {
+    let outcome: bool8 = match left.home_id != right.home_id {
         true -> false,
         false -> {
-            transition left.pos_id == right.pos_id {
+            match left.pos_id == right.pos_id {
                 true -> true,
                 false -> {
                     left.unchanged_with_same_home && right.unchanged_with_same_home
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine right_matches_left_loop(
@@ -36,16 +37,18 @@ machine right_matches_left_loop(
     ridx: u64
 ) -> bool8
     requires ridx <= right.length
-    terminates by right.length - ridx {
-    transition ridx < right.length {
+    terminates by right.length - ridx
+{
+    let outcome: bool8 = match ridx < right.length {
         true -> {
-            transition observations_same_value(left_item, right[ridx]) {
+            match observations_same_value(left_item, right[ridx]) {
                 true -> true,
                 false -> right_matches_left_loop(left_item, right, ridx + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine related_pairs_loop(
@@ -54,16 +57,18 @@ machine related_pairs_loop(
     right: @[ObservationPoint]
 ) -> bool8
     requires lidx <= left.length
-    terminates by left.length - lidx {
-    transition lidx < left.length {
+    terminates by left.length - lidx
+{
+    let outcome: bool8 = match lidx < left.length {
         true -> {
-            transition right_matches_left_loop(left[lidx], right, 0u64) {
+            match right_matches_left_loop(left[lidx], right, 0u64) {
                 true -> true,
                 false -> related_pairs_loop(left, lidx + 1u64, right)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // 1:1 with `subjects::StorageHistory::related`.
@@ -72,15 +77,16 @@ public machine observations_related(
     right: @[ObservationPoint],
     requires_copy: bool8
 ) -> bool8 {
-    transition left.length == 0u64 || right.length == 0u64 {
+    let outcome: bool8 = match left.length == 0u64 || right.length == 0u64 {
         true -> false,
         false -> {
-            transition requires_copy && left[0u64].home_id == right[0u64].home_id {
+            match requires_copy && left[0u64].home_id == right[0u64].home_id {
                 true -> false,
                 false -> related_pairs_loop(left, 0u64, right)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_ids_identical_loop(
@@ -90,16 +96,18 @@ machine field_ids_identical_loop(
 ) -> bool8
     requires fields.length == supplied.length
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         true -> {
-            transition fields[index] == supplied[index] {
+            match fields[index] == supplied[index] {
                 true -> field_ids_identical_loop(fields, supplied, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine clauses_equal_direct_loop(
@@ -109,18 +117,20 @@ machine clauses_equal_direct_loop(
 ) -> bool8
     requires public_clauses.length == actual_clauses.length
     requires index <= public_clauses.length
-    terminates by public_clauses.length - index {
-    transition index < public_clauses.length {
+    terminates by public_clauses.length - index
+{
+    let outcome: bool8 = match index < public_clauses.length {
         true -> {
             let position: ClauseFieldRef = public_clauses[index];
             let left: ClauseFieldRef = actual_clauses[index];
-            transition position.root_place == left.root_place && position.first_field_id == left.first_field_id && position.clause_body_tag == left.clause_body_tag {
+            match position.root_place == left.root_place && position.first_field_id == left.first_field_id && position.clause_body_tag == left.clause_body_tag {
                 true -> clauses_equal_direct_loop(public_clauses, actual_clauses, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine find_field_index_loop(
@@ -130,16 +140,18 @@ machine find_field_index_loop(
 ) -> u64
     requires index <= fields.length
     ensures result <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: u64 = match index < fields.length {
         true -> {
-            transition fields[index] == target {
+            match fields[index] == target {
                 true -> index,
                 false -> find_field_index_loop(fields, target, index + 1u64)
             }
         },
         false -> fields.length
-    }
+    };
+    outcome
 }
 
 data MappedClauseResult [copy] {
@@ -154,14 +166,14 @@ machine rebind_clause(
     fields: @[u64],
     supplied: @[u64]
 ) -> MappedClauseResult {
-    transition count.root_place == 1u64 {
+    let outcome: MappedClauseResult = match count.root_place == 1u64 {
         false -> MappedClauseResult { ok: true, clause: count },
         true -> {
             let position: u64 = find_field_index_loop(fields, count.first_field_id, 0u64);
-            transition position < fields.length {
+            match position < fields.length {
                 false -> MappedClauseResult { ok: false, clause: count },
                 true -> {
-                    transition position < supplied.length {
+                    match position < supplied.length {
                         false -> MappedClauseResult { ok: false, clause: count },
                         true ->
                             MappedClauseResult {
@@ -176,7 +188,8 @@ machine rebind_clause(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_used_loop(
@@ -186,14 +199,15 @@ machine clear_used_loop(
 )
     requires count <= used.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             used[index] = false;
             clear_used_loop(used, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine consume_matching_actual_loop(
@@ -204,11 +218,12 @@ machine consume_matching_actual_loop(
 ) -> bool8
     requires actual.length <= used.length
     requires index <= actual.length
-    terminates by actual.length - index {
-    transition index < actual.length {
+    terminates by actual.length - index
+{
+    let outcome: bool8 = match index < actual.length {
         true -> {
             let left: ClauseFieldRef = actual[index];
-            transition !used[index] && left.root_place == target.root_place && left.first_field_id == target.first_field_id && left.clause_body_tag == target.clause_body_tag {
+            match !used[index] && left.root_place == target.root_place && left.first_field_id == target.first_field_id && left.clause_body_tag == target.clause_body_tag {
                 true -> {
                     used[index] = true;
                     true
@@ -217,7 +232,8 @@ machine consume_matching_actual_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine match_rebound_clauses_loop(
@@ -230,14 +246,15 @@ machine match_rebound_clauses_loop(
 ) -> bool8
     requires index <= public_clauses.length
     requires actual_clauses.length <= used.length
-    terminates by public_clauses.length - index {
-    transition index < public_clauses.length {
+    terminates by public_clauses.length - index
+{
+    let outcome: bool8 = match index < public_clauses.length {
         true -> {
             let mapped: MappedClauseResult = rebind_clause(public_clauses[index], fields, supplied);
-            transition mapped.ok {
+            match mapped.ok {
                 false -> false,
                 true -> {
-                    transition consume_matching_actual_loop(actual_clauses, used, 0u64, mapped.clause) {
+                    match consume_matching_actual_loop(actual_clauses, used, 0u64, mapped.clause) {
                         true -> match_rebound_clauses_loop(public_clauses, index + 1u64, actual_clauses, fields, supplied, used),
                         false -> false
                     }
@@ -245,7 +262,8 @@ machine match_rebound_clauses_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // 1:1 with `requirements::same`.
@@ -256,15 +274,16 @@ public machine requirements_same_with_rebind(
     supplied: @[u64],
     used_scratch: @mutable [bool8]
 ) -> bool8
-    requires actual_clauses.length <= used_scratch.length {
-    transition public_clauses.length != actual_clauses.length {
+    requires actual_clauses.length <= used_scratch.length
+{
+    let outcome: bool8 = match public_clauses.length != actual_clauses.length {
         true -> false,
         false -> {
-            transition public_clauses.length == 0u64 {
+            match public_clauses.length == 0u64 {
                 true -> true,
                 false -> {
                     let same_field_ids: bool8 = fields.length == supplied.length && field_ids_identical_loop(fields, supplied, 0u64);
-                    transition same_field_ids {
+                    match same_field_ids {
                         true -> clauses_equal_direct_loop(public_clauses, actual_clauses, 0u64),
                         false -> {
                             clear_used_loop(used_scratch, actual_clauses.length, 0u64);
@@ -274,7 +293,8 @@ public machine requirements_same_with_rebind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Clause remapping modes mirroring `PlaceFields` and `MemberFields` in
@@ -346,7 +366,7 @@ machine resolve_clause_leading_field(
         first_field_id: leading_field_id,
         clause_body_tag: 0u64
     };
-    match {
+    let outcome: MappedClauseResult = match {
         bindings_kind == BINDINGS_PLACE_FIELDS ->
             match leading_field_id == 0u64 {
                 true -> MappedClauseResult { ok: true, clause: fallback },
@@ -372,7 +392,8 @@ machine resolve_clause_leading_field(
                 true -> rebind_clause(fallback, public_fields, supplied_fields)
             },
         _ -> MappedClauseResult { ok: false, clause: fallback }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClauseBindings` for `PlaceFields` and `MemberFields` (`requirements.rs`):
@@ -385,7 +406,7 @@ public machine remap_contract_clause_term(
     public_fields: @[u64],
     supplied_fields: @[u64]
 ) -> RemappedClauseTerm {
-    match bindings_kind != BINDINGS_PLACE_FIELDS && bindings_kind != BINDINGS_MEMBER_FIELDS {
+    let outcome: RemappedClauseTerm = match bindings_kind != BINDINGS_PLACE_FIELDS && bindings_kind != BINDINGS_MEMBER_FIELDS {
         true -> remapped_term_error(REMAP_ERR_INVALID_BINDINGS_KIND),
         false ->
             match {
@@ -395,7 +416,8 @@ public machine remap_contract_clause_term(
                 input.term_kind == CLAUSE_TERM_STRUCTURAL_READ -> remap_structural_read_term(bindings_kind, input, public_fields, supplied_fields),
                 _ -> remapped_term_error(REMAP_ERR_INVALID_TERM_KIND)
             }
-    }
+    };
+    outcome
 
     machine remap_path_term(
         bindings_kind: u8,
@@ -403,7 +425,7 @@ public machine remap_contract_clause_term(
         public_fields: @[u64],
         supplied_fields: @[u64]
     ) -> RemappedClauseTerm {
-        match input.root_place == 0u64 {
+        let outcome: RemappedClauseTerm = match input.root_place == 0u64 {
             true -> remapped_term_error(REMAP_ERR_INVALID_PATH),
             false -> {
                 let resolved: MappedClauseResult = resolve_clause_leading_field(
@@ -430,7 +452,8 @@ public machine remap_contract_clause_term(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine remap_structural_read_term(
@@ -439,7 +462,7 @@ public machine remap_contract_clause_term(
         public_fields: @[u64],
         supplied_fields: @[u64]
     ) -> RemappedClauseTerm {
-        match {
+        transition {
             input.scalar_kind == CLAUSE_SCALAR_CALLABLE -> remapped_term_error(REMAP_ERR_NONNUMERIC_STRUCTURAL_READ),
             input.scalar_kind == CLAUSE_SCALAR_BOOLEAN_BITS || input.scalar_kind == CLAUSE_SCALAR_INTEGER || input.scalar_kind == CLAUSE_SCALAR_FLOAT ->
                 remap_path_term(bindings_kind, input, public_fields, supplied_fields),

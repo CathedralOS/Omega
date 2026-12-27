@@ -74,7 +74,7 @@ public machine shift(
         true -> |linear|::checked_sub_i64(term.offset, delta),
         false -> |linear|::checked_add_i64(term.offset, delta)
     };
-    match translated.present {
+    transition translated.present {
         true -> Endpoint { subject: term.subject, offset: translated.value },
         false -> point(INVALID)
     }
@@ -114,7 +114,7 @@ machine relax(
 ) -> bool8 {
     let source: u64 = left.subject as u64;
     let target: u64 = right.subject as u64;
-    transition {
+    let outcome: bool8 = match {
         source >= rows.length || target >= rows.length -> false,
         !rows[source].reached -> false,
         _ -> {
@@ -129,7 +129,8 @@ machine relax(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear(
@@ -137,14 +138,15 @@ machine clear(
     remaining: u64
 )
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             rows[remaining - 1u64].reached = false;
             clear(rows, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine scan(
@@ -153,8 +155,9 @@ machine scan(
     changed: bool8
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> changed,
         true -> {
             let row: Cell = rows[index];
@@ -163,15 +166,18 @@ machine scan(
             let reverse: bool8 = active && row.node.kind == |tables|::PROP_EQUAL && relax(rows, row.node.right, row.node.left, false);
             scan(rows, index + 1u64, changed || forward || reverse)
         }
-    }
+    };
+    outcome
 }
 
 machine close_paths(
     rows: @mutable [Cell],
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0u64 && scan(rows, 0u64, false) {
+    terminates by remaining
+{
+    let selected_branch: bool8 = remaining > 0u64 && scan(rows, 0u64, false);
+    transition selected_branch {
         true -> close_paths(rows, remaining - 1u64),
         false -> {}
     }
@@ -186,7 +192,7 @@ public machine distance(
 ) -> |order|::OptI64 {
     let start: u64 = source as u64;
     let finish: u64 = target as u64;
-    transition start < rows.length && finish < rows.length {
+    let outcome: |order|::OptI64 = match start < rows.length && finish < rows.length {
         false -> |order|::OptI64 { .. },
         true -> {
             clear(rows, rows.length);
@@ -195,7 +201,8 @@ public machine distance(
             close_paths(rows, rows.length);
             |order|::OptI64 { present: rows[finish].reached, value: rows[finish].distance }
         }
-    }
+    };
+    outcome
 }
 
 public machine proves_order(

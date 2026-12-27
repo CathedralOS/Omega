@@ -3,4 +3,4 @@ machine accept(value:u32)->u32 requires value>=3 {value}
             let shifted:u32=3+index;
             accept(shifted)
         }
-        machine main()->u8 {match offset(39)==42 {true->42,_->7}}
+        machine main()->u8 {let outcome: u8 = match offset(39)==42 {true->42,_->7}; outcome}

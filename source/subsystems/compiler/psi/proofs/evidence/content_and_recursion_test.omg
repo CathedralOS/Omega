@@ -9,8 +9,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_content_map_places_and_canonical_sort()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable inputs: [|cr|::ContentClaimProjection; 2];
     mutable outputs: [|cr|::ContentClaimProjection; 1];
     mutable addresses: [|cr|::ContentBackingAddressTransport; 2];
@@ -98,7 +100,8 @@ public machine test_content_map_places_and_canonical_sort()
 
 public machine test_recursion_crash_contracts_and_theorems()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let cc: |cr|::OperationCrashContractHeader = |cr|::OperationCrashContractHeader {
         machine_id: 1u64,
         operation_id: 2u64,
@@ -169,7 +172,8 @@ machine fill_content_slices_48(
 )
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && mapping.length == 48u64 && index <= 48u64
     reaches none
-    terminates by 48u64 - index {
+    terminates by 48u64 - index
+{
     match index < 48u64 {
         true -> {
             let root_id: u64 = index + 1u64;
@@ -196,7 +200,7 @@ machine fill_content_slices_48(
             fill_content_slices_48(inputs, outputs, addrs, mapping, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_sorted_content_slices_48(
@@ -207,8 +211,9 @@ machine verify_sorted_content_slices_48(
 ) -> bool8
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && index <= 48u64
     reaches none
-    terminates by 48u64 - index {
-    match index < 48u64 {
+    terminates by 48u64 - index
+{
+    let outcome: bool8 = match index < 48u64 {
         false -> true,
         true -> {
             let expected: u64 = index + 1u64;
@@ -218,12 +223,14 @@ machine verify_sorted_content_slices_48(
                 true -> verify_sorted_content_slices_48(inputs, outputs, addrs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_content_derivation_map_places_unbounded_slices()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48 inputs, 48 outputs, 48 boundary addresses.
     mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
         algebra: 7u64,

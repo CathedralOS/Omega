@@ -104,10 +104,10 @@ machine observe(
 machine main()
     crashes? Trap {
     let item: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
-    transition observe(item) == 3 {
+    match observe(item) == 3 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

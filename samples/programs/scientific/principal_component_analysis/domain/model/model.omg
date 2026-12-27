@@ -26,7 +26,7 @@ public data Analysis {
 public machine absolute(
     value: f64
 ) -> f64 {
-    match value < 0.0 {
+    transition value < 0.0 {
         true -> 0.0 - value,
         false -> value
     }
@@ -36,7 +36,7 @@ public machine maximum(
     left: f64,
     right: f64
 ) -> f64 {
-    match left > right {
+    transition left > right {
         true -> left,
         false -> right
     }

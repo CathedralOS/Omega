@@ -49,7 +49,7 @@ public machine validate_component_product_body(
     image_target: u32,
     application_target: u32
 ) -> u8 {
-    match image_psi != selection_provider || image_entry != selection_candidate || image_target != application_target {
+    transition image_psi != selection_provider || image_entry != selection_candidate || image_target != application_target {
         true -> ERR_BODY_MISMATCH,
         false -> ERR_OK
     }
@@ -60,7 +60,7 @@ public machine validate_component_receipt(
     recomputed_locator: u64,
     expected_locator: u64
 ) -> u8 {
-    match !filename_matches || recomputed_locator != expected_locator {
+    transition !filename_matches || recomputed_locator != expected_locator {
         true -> ERR_RECEIPT_MISMATCH,
         false -> ERR_OK
     }
@@ -74,7 +74,7 @@ public machine validate_cohort_fragment_request(
     has_program_entry: bool8,
     has_physical_entry: bool8
 ) -> u8 {
-    match has_program_entry || has_physical_entry {
+    transition has_program_entry || has_physical_entry {
         true -> ERR_COHORT_ENTRY_FORBIDDEN,
         false -> ERR_OK
     }
@@ -98,8 +98,9 @@ machine check_access_view_pairs_loop(
     remaining: u64
 ) -> u8
     requires remaining <= loans.length && remaining <= recipes.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -110,7 +111,8 @@ machine check_access_view_pairs_loop(
                 false -> check_access_view_pairs_loop(loans, recipes, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_access_view_custody(
@@ -120,7 +122,7 @@ public machine validate_access_view_custody(
     realization_matches_object: bool8
 ) -> u8 {
     // O(1) length and hosted-receiver profile guards run before scanning loan/recipe pairs.
-    match (loans.length != recipes.length || (recipes.length > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
+    transition (loans.length != recipes.length || (recipes.length > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
         true -> ERR_ACCESS_VIEW_CUSTODY,
         false -> check_access_view_pairs_loop(loans, recipes, loans.length)
     }
@@ -143,7 +145,7 @@ public data EmittedReceiverSpec [copy] {
 public machine validate_emitted_receiver_binding(
     spec: EmittedReceiverSpec
 ) -> u8 {
-    match !spec.has_admitted_settlement {
+    let outcome: u8 = match !spec.has_admitted_settlement {
         true ->
             match !spec.has_hosted_binding && !spec.has_physical_binding {
                 true -> ERR_OK,
@@ -164,7 +166,8 @@ public machine validate_emitted_receiver_binding(
                     },
                 _ -> ERR_RECEIVER_BINDING
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_runtime_matches_entry(
@@ -177,7 +180,7 @@ public machine validate_runtime_matches_entry(
     checked_slot: u64,
     ram_matches: bool8
 ) -> u8 {
-    match (!has_runtime || runtime_entry != checked_entry || runtime_sig != checked_sig || runtime_slot != checked_slot || !ram_matches) {
+    transition (!has_runtime || runtime_entry != checked_entry || runtime_sig != checked_sig || runtime_slot != checked_slot || !ram_matches) {
         true -> ERR_RUNTIME_MISMATCH,
         false -> ERR_OK
     }
@@ -200,7 +203,7 @@ public machine validate_fragment_scope_headers(
     projection_terminal: u64,
     object_psi: u64
 ) -> u8 {
-    match (origins_psi != text_psi || plans_psi != text_psi || origins_target != text_target || plans_target != text_target || origins_phys_id != plans_phys_id
+    transition (origins_psi != text_psi || plans_psi != text_psi || origins_target != text_target || plans_target != text_target || origins_phys_id != plans_phys_id
             || final_plan_psi != projection_terminal || object_psi != projection_terminal) {
         true -> ERR_FRAGMENT_DETACHED,
         false -> ERR_OK
@@ -219,8 +222,9 @@ machine replay_foreign_calls_loop(
     all_matched: bool8
 ) -> u8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: u8 = match index < plans.length {
         false ->
             match all_matched {
                 true -> ERR_OK,
@@ -239,7 +243,8 @@ machine replay_foreign_calls_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine replay_foreign_call_custody(
@@ -263,7 +268,7 @@ public data SettlementFraming [copy] {
 public machine classify_settlement_framing(
     kind: u8
 ) -> SettlementFraming {
-    match kind {
+    transition kind {
         1u8 -> SettlementFraming { valid: true, domain_version: 1u8, family_tag: 1u8 },
         2u8 -> SettlementFraming { valid: true, domain_version: 3u8, family_tag: 1u8 },
         3u8 -> SettlementFraming { valid: true, domain_version: 7u8, family_tag: 2u8 },
@@ -277,7 +282,7 @@ public machine validate_hosted_builtin_i32_immediate(
     is_signed: bool8,
     value: i64
 ) -> u8 {
-    match !is_signed || value < -2147483648i64 || value > 2147483647i64 {
+    transition !is_signed || value < -2147483648i64 || value > 2147483647i64 {
         true -> ERR_SETTLEMENT_IMMEDIATE_RANGE,
         false -> ERR_OK
     }
@@ -308,8 +313,9 @@ machine check_receipts_match_loop(
     remaining: u64
 ) -> u8
     requires remaining <= receipts.length && remaining <= components.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -327,7 +333,8 @@ machine check_receipts_match_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_component_publications(
@@ -335,7 +342,7 @@ public machine record_component_publications(
     receipts: @[ComponentReceiptRow],
     components: @[ComponentProductRow]
 ) -> u8 {
-    match already_recorded || receipts.length != components.length {
+    transition already_recorded || receipts.length != components.length {
         true -> ERR_COMPONENT_ROSTER_MISMATCH,
         false -> check_receipts_match_loop(receipts, components, receipts.length)
     }
@@ -349,8 +356,9 @@ machine count_matching_products_loop(
     found_one: bool8
 ) -> bool8
     requires remaining <= components.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> found_one,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -364,7 +372,8 @@ machine count_matching_products_loop(
                 false -> count_matching_products_loop(components, index, locator, object_psi, found_one)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_imports_loop(
@@ -374,8 +383,9 @@ machine check_imports_loop(
     object_psi: u64
 ) -> u8
     requires remaining <= import_locators.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -384,7 +394,8 @@ machine check_imports_loop(
                 false -> ERR_COMPONENT_IMPORT_NON_UNIQUE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -393,8 +404,9 @@ machine contains_u64_loop(
     needle: u64
 ) -> bool8
     requires remaining <= items.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -403,7 +415,8 @@ machine contains_u64_loop(
                 false -> contains_u64_loop(items, index, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_calls_loop(
@@ -412,8 +425,9 @@ machine check_calls_loop(
     host_bindings: @[u64]
 ) -> u8
     requires remaining <= call_bindings.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -422,7 +436,8 @@ machine check_calls_loop(
                 false -> ERR_COMPONENT_CALL_UNSETTLED
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_imports(
@@ -433,7 +448,7 @@ public machine validate_component_imports(
     components: @[ComponentProductRow]
 ) -> u8 {
     let imp_status: u8 = check_imports_loop(import_locators, import_locators.length, components, object_psi);
-    match imp_status != ERR_OK {
+    transition imp_status != ERR_OK {
         true -> imp_status,
         false -> check_calls_loop(call_bindings, call_bindings.length, host_bindings)
     }
@@ -445,8 +460,9 @@ machine check_process_receipts_loop(
     root_dir_id: u64
 ) -> u8
     requires remaining <= receipts.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -456,7 +472,8 @@ machine check_process_receipts_loop(
                 false -> check_process_receipts_loop(receipts, index, root_dir_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_process_inputs(
@@ -464,12 +481,13 @@ public machine validate_component_process_inputs(
     receipts: @[ComponentReceiptRow],
     root_dir_id: u64
 ) -> u8 {
-    match receipts.length != component_count {
+    let outcome: u8 = match receipts.length != component_count {
         true -> ERR_COMPONENT_ROSTER_MISMATCH,
         false ->
             match component_count == 0u64 {
                 true -> ERR_OK,
                 false -> check_process_receipts_loop(receipts, receipts.length, root_dir_id)
             }
-    }
+    };
+    outcome
 }

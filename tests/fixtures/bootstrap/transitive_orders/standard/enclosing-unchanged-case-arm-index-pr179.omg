@@ -26,7 +26,7 @@ machine swap_remove(st: @mutable St, regs: @mutable [Reg], pos: u64, vreg: u64, 
             }
         },
         false -> {}
-    }
+    };
 }
 public machine main() -> u8 {
     mutable st: St = St { pending: [10u64, 42u64, 0u64, 0u64], len: 2u64 };
@@ -34,7 +34,7 @@ public machine main() -> u8 {
     st.pending[1u64] = 42u64;
     mutable regs: [Reg; 1] = [Reg { inst: 0u64 }];
     swap_remove(@mutable st, @mutable regs[..], 0u64, 0u64, 9u64, Kind::A);
-    match st.pending[0u64] == 42u64 && st.len == 1u64 && regs[0u64].inst == 9u64 {
+    transition st.pending[0u64] == 42u64 && st.len == 1u64 && regs[0u64].inst == 9u64 {
         true -> 42u8,
         false -> 1u8
     }

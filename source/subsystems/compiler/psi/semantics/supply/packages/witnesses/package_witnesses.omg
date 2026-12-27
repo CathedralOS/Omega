@@ -86,7 +86,7 @@ machine occurrence_less(
     left: WitnessOccurrence,
     right: WitnessOccurrence
 ) -> bool8 {
-    match left.witness_id < right.witness_id {
+    let outcome: bool8 = match left.witness_id < right.witness_id {
         true -> true,
         false ->
             match left.witness_id > right.witness_id {
@@ -105,7 +105,8 @@ machine occurrence_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_occurrences(
@@ -115,9 +116,10 @@ machine sift_down_occurrences(
 )
     requires heap_length <= items.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -142,7 +144,7 @@ machine sift_down_occurrences(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_occurrences_heap(
@@ -152,7 +154,8 @@ machine build_occurrences_heap(
 )
     requires heap_length <= items.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -160,7 +163,7 @@ machine build_occurrences_heap(
             sift_down_occurrences(items, heap_length, root_index);
             build_occurrences_heap(items, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_occurrences_heap(
@@ -168,7 +171,8 @@ machine extract_occurrences_heap(
     heap_length: u64
 )
     requires heap_length <= items.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -179,21 +183,22 @@ machine extract_occurrences_heap(
             sift_down_occurrences(items, last_index, 0u64);
             extract_occurrences_heap(items, last_index)
         }
-    }
+    };
 }
 
 machine sort_occurrences_heapsort(
     items: @mutable [WitnessOccurrence],
     occurrence_count: u64
 )
-    requires occurrence_count <= items.length {
+    requires occurrence_count <= items.length
+{
     match occurrence_count <= 1u64 {
         true -> {},
         false -> {
             build_occurrences_heap(items, occurrence_count, occurrence_count / 2u64);
             extract_occurrences_heap(items, occurrence_count);
         }
-    }
+    };
 }
 
 machine collect_schema_witnesses(
@@ -205,8 +210,9 @@ machine collect_schema_witnesses(
     out_len: u64
 ) -> CollectResult
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: CollectResult = match offset == byte_length {
         true -> CollectResult { ok: true, len: out_len },
         false ->
             match start <= witness_pool.length && offset < witness_pool.length - start && out_len < out.length {
@@ -221,7 +227,8 @@ machine collect_schema_witnesses(
                 },
                 false -> CollectResult { ok: false, len: out_len }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_all_schemas(
@@ -232,8 +239,9 @@ machine collect_all_schemas(
     out_len: u64
 ) -> CollectResult
     requires index <= schemas.length
-    terminates by schemas.length - index {
-    match index == schemas.length {
+    terminates by schemas.length - index
+{
+    let outcome: CollectResult = match index == schemas.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
             let row: SchemaRow = schemas[index];
@@ -243,7 +251,8 @@ machine collect_all_schemas(
                 false -> step
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_opening_witnesses(
@@ -256,8 +265,9 @@ machine collect_opening_witnesses(
     out_len: u64
 ) -> CollectResult
     requires slot <= byte_length
-    terminates by byte_length - slot {
-    match slot == byte_length {
+    terminates by byte_length - slot
+{
+    let outcome: CollectResult = match slot == byte_length {
         true -> CollectResult { ok: true, len: out_len },
         false ->
             match start <= witness_pool.length && slot < witness_pool.length - start && out_len < out.length {
@@ -272,7 +282,8 @@ machine collect_opening_witnesses(
                 },
                 false -> CollectResult { ok: false, len: out_len }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_all_openings(
@@ -283,8 +294,9 @@ machine collect_all_openings(
     out_len: u64
 ) -> CollectResult
     requires index <= openings.length
-    terminates by openings.length - index {
-    match index == openings.length {
+    terminates by openings.length - index
+{
+    let outcome: CollectResult = match index == openings.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
             let row: OpeningRow = openings[index];
@@ -294,7 +306,8 @@ machine collect_all_openings(
                 false -> step
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_opening_states(
@@ -304,8 +317,9 @@ machine init_opening_states(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> 0u64,
         false ->
             match index < states.length && index < observations.length {
@@ -316,7 +330,8 @@ machine init_opening_states(
                 },
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine process_groups(
@@ -330,8 +345,9 @@ machine process_groups(
     states: @mutable [OpeningWitnessState]
 ) -> WitnessBuildResult
     requires occ_len <= occurrences.length && index <= occ_len
-    terminates by occ_len - index {
-    match index == occ_len {
+    terminates by occ_len - index
+{
+    let outcome: WitnessBuildResult = match index == occ_len {
         true -> WitnessBuildResult { error_code: ERR_OK, type_count: type_count },
         false -> {
             let current: WitnessOccurrence = occurrences[index];
@@ -372,7 +388,8 @@ machine process_groups(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine witness_tuples_equal(
@@ -383,8 +400,9 @@ machine witness_tuples_equal(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false ->
             match a_start <= witness_pool.length && offset < witness_pool.length - a_start && b_start <= witness_pool.length && offset < witness_pool.length - b_start {
@@ -395,7 +413,8 @@ machine witness_tuples_equal(
                         true -> witness_tuples_equal(witness_pool, a_start, b_start, byte_length, offset + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_shared_opening_tuples(
@@ -405,8 +424,9 @@ machine verify_shared_opening_tuples(
     index: u64
 ) -> u64
     requires index <= openings.length
-    terminates by openings.length - index {
-    match index == openings.length {
+    terminates by openings.length - index
+{
+    let outcome: u64 = match index == openings.length {
         true -> ERR_OK,
         false ->
             match index < states.length {
@@ -434,7 +454,8 @@ machine verify_shared_opening_tuples(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors WitnessBinders::from_catalog in witnesses.rs
@@ -447,7 +468,7 @@ public machine build_witness_binders(
     states_out: @mutable [OpeningWitnessState],
     observations_out: @mutable [AnchorObservation]
 ) -> WitnessBuildResult {
-    match openings.length <= states_out.length && openings.length <= observations_out.length {
+    let selected_outcome: WitnessBuildResult = match openings.length <= states_out.length && openings.length <= observations_out.length {
         false -> WitnessBuildResult { error_code: ERR_CAPACITY, type_count: 0u64 },
         true -> {
             _ = init_opening_states(states_out, observations_out, openings.length, 0u64);
@@ -489,7 +510,8 @@ public machine build_witness_binders(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors WitnessBinders::check_use in witnesses.rs
@@ -501,7 +523,7 @@ public machine check_witness_use(
     operation_id: u64,
     copy_observed_ok: bool8
 ) -> u64 {
-    match opening_idx < opening_count && opening_idx < states.length {
+    let outcome: u64 = match opening_idx < opening_count && opening_idx < states.length {
         false -> ERR_ABSENT_OPENING,
         true -> {
             let st: OpeningWitnessState = states[opening_idx];
@@ -535,7 +557,8 @@ public machine check_witness_use(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors WitnessBinders::require_copy_evidence in witnesses.rs
@@ -545,8 +568,9 @@ machine check_copy_evidence_loop(
     index: u64
 ) -> bool8
     requires index <= opening_count
-    terminates by opening_count - index {
-    match index == opening_count {
+    terminates by opening_count - index
+{
+    let outcome: bool8 = match index == opening_count {
         true -> true,
         false ->
             match index < states.length {
@@ -559,7 +583,8 @@ machine check_copy_evidence_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine require_copy_evidence(
@@ -576,15 +601,17 @@ machine slice_contains_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match index == items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
         true -> false,
         false ->
             match items[index] == target {
                 true -> true,
                 false -> slice_contains_u64(items, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_binding_index(
@@ -594,8 +621,9 @@ machine find_binding_index(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> count,
         false ->
             match index < bindings.length {
@@ -606,7 +634,8 @@ machine find_binding_index(
                         false -> find_binding_index(bindings, count, formal, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bind_opened_witnesses_loop(
@@ -619,8 +648,9 @@ machine bind_opened_witnesses_loop(
     binding_count: u64
 ) -> CallableBindResult
     requires index <= required_params.length
-    terminates by required_params.length - index {
-    match index == required_params.length {
+    terminates by required_params.length - index
+{
+    let outcome: CallableBindResult = match index == required_params.length {
         true -> CallableBindResult { admitted: true, binding_count: binding_count },
         false ->
             match index < supplied_params.length {
@@ -685,7 +715,8 @@ machine bind_opened_witnesses_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 const PW_PROBE_LINEAR: u64 = 12u64;
@@ -699,7 +730,8 @@ machine hash_pw_u64_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let l0: u64 = value & 65535u64;
     let l1: u64 = (value >> 16u64) & 65535u64;
     let l2: u64 = (value >> 32u64) & 65535u64;
@@ -715,7 +747,8 @@ machine pw_u64_probe_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires index < items.length && index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires index < items.length && index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let value: u64 = items[index];
     let start: u64 = hash_pw_u64_slot(value, mask);
     step(items, index, value, slots, mask, start, 0u64);
@@ -735,8 +768,9 @@ machine pw_u64_probe_insert(
             && mask == slots.length - 1u64
             && slot < slots.length
             && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -753,7 +787,7 @@ machine pw_u64_probe_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -764,14 +798,15 @@ machine pw_u64_probe_build(
     mask: u64
 )
     requires index <= items.length && items.length <= PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    match index < items.length {
         true -> {
             pw_u64_probe_insert(items, index, slots, mask);
             pw_u64_probe_build(items, index + 1u64, slots, mask)
         },
         false -> {}
-    }
+    };
 }
 
 machine pw_u64_probe_contains(
@@ -780,7 +815,8 @@ machine pw_u64_probe_contains(
     mask: u64,
     target: u64
 ) -> bool8
-    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_pw_u64_slot(target, mask);
     step(items, slots, mask, target, start, 0u64)
 
@@ -793,8 +829,9 @@ machine pw_u64_probe_contains(
         probes: u64
     ) -> bool8
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: bool8 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -809,7 +846,8 @@ machine pw_u64_probe_contains(
                 }
             },
             false -> slice_contains_u64(items, target, 0u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -820,7 +858,8 @@ machine pw_binding_lookup(
     mask: u64,
     formal: u64
 ) -> u64
-    requires count <= bindings.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires count <= bindings.length && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_pw_u64_slot(formal, mask);
     step(bindings, count, slots, mask, formal, start, 0u64)
 
@@ -834,8 +873,9 @@ machine pw_binding_lookup(
         probes: u64
     ) -> u64
         requires count <= bindings.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: u64 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -850,7 +890,8 @@ machine pw_binding_lookup(
                 }
             },
             false -> find_binding_index(bindings, count, formal, 0u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -860,7 +901,8 @@ machine pw_binding_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_pw_u64_slot(formal, mask);
     step(entry_index, slots, mask, start, 0u64);
 
@@ -872,8 +914,9 @@ machine pw_binding_insert(
         probes: u64
     )
         requires entry_index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -884,7 +927,7 @@ machine pw_binding_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -904,7 +947,8 @@ machine bind_opened_witnesses_with_slots(
     requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP
     requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
     requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
-    requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64 {
+    requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
+{
     pw_u64_probe_build(opened_witnesses, 0u64, opened_slots, opened_mask);
     pw_u64_probe_build(known_types, 0u64, known_slots, known_mask);
     bind_loop(
@@ -933,9 +977,10 @@ machine bind_opened_witnesses_with_slots(
     ) -> CallableBindResult
         requires bindings_out.length <= PW_PROBE_WIDE_CAP && binding_count <= bindings_out.length
         requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
-        ensures result.binding_count <= bindings_out.length {
+        ensures result.binding_count <= bindings_out.length
+    {
         let found: u64 = pw_binding_lookup(@bindings_out[..], binding_count, @binding_slots[..], binding_mask, from);
-        match found < binding_count && found < bindings_out.length {
+        let outcome: CallableBindResult = match found < binding_count && found < bindings_out.length {
             true ->
                 match bindings_out[found].actual == to {
                     false -> CallableBindResult { admitted: false, binding_count: binding_count },
@@ -950,7 +995,8 @@ machine bind_opened_witnesses_with_slots(
                         CallableBindResult { admitted: true, binding_count: binding_count + 1u64 }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine bind_loop(
@@ -973,8 +1019,9 @@ machine bind_opened_witnesses_with_slots(
         requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
         requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
         requires index <= required_params.length
-        terminates by required_params.length - index {
-        match index == required_params.length {
+        terminates by required_params.length - index
+    {
+        let outcome: CallableBindResult = match index == required_params.length {
             true -> CallableBindResult { admitted: true, binding_count: binding_count },
             false ->
                 match index < supplied_params.length {
@@ -1039,7 +1086,8 @@ machine bind_opened_witnesses_with_slots(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1050,7 +1098,8 @@ machine bind_opened_witnesses_wide(
     supplied_params: @[u64],
     bindings_out: @mutable [WitnessBinding]
 ) -> CallableBindResult
-    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP {
+    requires opened_witnesses.length <= PW_PROBE_WIDE_CAP && known_types.length <= PW_PROBE_WIDE_CAP && bindings_out.length <= PW_PROBE_WIDE_CAP
+{
     mutable opened_slots: [u16; 4096];
     mutable known_slots: [u16; 4096];
     mutable binding_slots: [u16; 4096];
@@ -1076,7 +1125,7 @@ public machine bind_opened_witnesses(
     supplied_params: @[u64],
     bindings_out: @mutable [WitnessBinding]
 ) -> CallableBindResult {
-    match required_params.length != supplied_params.length {
+    let outcome: CallableBindResult = match required_params.length != supplied_params.length {
         true -> CallableBindResult { admitted: false, binding_count: 0u64 },
         false ->
             match required_params.length > PW_PROBE_LINEAR && opened_witnesses.length <= PW_PROBE_SMALL_CAP && known_types.length <= PW_PROBE_SMALL_CAP
@@ -1106,7 +1155,8 @@ public machine bind_opened_witnesses(
                         false -> bind_opened_witnesses_loop(opened_witnesses, known_types, required_params, supplied_params, 0u64, bindings_out, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors checked_store field-match & witness checks in store.rs
@@ -1129,7 +1179,7 @@ public machine validate_package_store(
                     }
             }
     };
-    match field_err != ERR_OK {
+    let outcome: u64 = match field_err != ERR_OK {
         true -> field_err,
         false ->
             match input.source_record != input.opened_record || !input.same_witnesses || !input.same_storage_version {
@@ -1140,5 +1190,6 @@ public machine validate_package_store(
                         false -> ERR_OK
                     }
             }
-    }
+    };
+    outcome
 }

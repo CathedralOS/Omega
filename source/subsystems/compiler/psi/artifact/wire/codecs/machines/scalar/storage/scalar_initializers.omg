@@ -37,13 +37,14 @@ public machine read_initializers(
     values: @mutable [u64],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let skipped: u64 = operation.record_arguments.fields as u64;
     let index: u64 = operation.argument_start +| operation.argument_count;
     let offset: u64 = operation.argument_count +| skipped;
     let first: u64 = base +| offset;
     let slot: u64 = |local_records|::member_start(locals, first);
-    transition {
+    let outcome: bool8 = match {
         index > values.length || skipped > values.length - index -> false,
         remaining == 0 -> skipped == values.length - index,
         slot >= locals.member_count || slot >= locals.members.length -> false,
@@ -51,7 +52,7 @@ public machine read_initializers(
             let member: |local_records|::Member = locals.members[slot];
             let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let tagged: bool8 = operation.kind != |structural|::OP_ESTABLISH_SCALAR_CASE;
-            transition {
+            match {
                 !field.ok || field.value == 0 || member.id != field.value || member.first != first -> false,
                 member.width == 0 || member.width > values.length - index - skipped -> false,
                 member.storage == 0 && !scalar_value(bytes, cursor_position, tagged, values, index) -> false,
@@ -68,7 +69,8 @@ public machine read_initializers(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scalar_value(
         bytes: @[u8],
@@ -77,14 +79,15 @@ public machine read_initializers(
         values: @mutable [u64],
         index: u64
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             index >= values.length || (tagged && !|row_fields|::byte_is(bytes, cursor_position, |structural|::RECORD_FIELD_SCALAR)) -> false,
             _ -> {
                 let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                 values[index] = value.value;
                 value.ok && value.value != 0 && |row_fields|::byte_is(bytes, cursor_position, 0)
             }
-        }
+        };
+        outcome
     }
 
     machine aggregate(
@@ -99,7 +102,7 @@ public machine read_initializers(
         values: @mutable [u64],
         index: u64
     ) -> bool8 {
-        transition |row_fields|::byte_is(bytes, cursor_position, |structural|::RECORD_FIELD_STRUCTURAL) {
+        let outcome: bool8 = match |row_fields|::byte_is(bytes, cursor_position, |structural|::RECORD_FIELD_STRUCTURAL) {
             false -> false,
             true -> {
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
@@ -107,12 +110,12 @@ public machine read_initializers(
                 let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
                 cursor_position.offset = reader.offset;
                 let place: u64 = source.place;
-                transition {
+                match {
                     status != |err|::CODEC_OK || source.access != |tags|::ACCESS_OWNED || source.path.len != 0 -> false,
                     place == 0 || place > locals.slots.length || place == operation.left -> false,
                     _ -> {
                         let home: |local_records|::Place = locals.slots[place - 1];
-                        transition {
+                        match {
                             !home.live || home.storage != member.storage -> false,
                             member.nested -> {
                                 let source_width: u64 = match home.record_element != 0 && home.rank <= 1 && home.extent > 0 {
@@ -160,7 +163,8 @@ public machine read_initializers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy(
@@ -169,14 +173,16 @@ public machine read_initializers(
         dest: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             source >= dest || dest >= values.length -> false,
             _ -> {
                 values[dest] = values[source];
                 copy(values, source + 1, dest + 1, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }

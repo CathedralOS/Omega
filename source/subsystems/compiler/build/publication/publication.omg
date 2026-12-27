@@ -82,7 +82,7 @@ public machine has_valid_components_sidecar_header(
     contents: @[u8]
 ) -> bool8 {
     let expected: [u8; 27] = components_sidecar_header();
-    match contents.length < expected.length {
+    transition contents.length < expected.length {
         true -> false,
         false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
     }
@@ -109,7 +109,7 @@ public machine has_valid_symbols_sidecar_header(
     contents: @[u8]
 ) -> bool8 {
     let expected: [u8; 76] = symbols_sidecar_header();
-    match contents.length < expected.length {
+    transition contents.length < expected.length {
         true -> false,
         false -> |cw|::bytes_eq(@contents[0u64..expected.length], @expected[..])
     }
@@ -122,8 +122,9 @@ machine copy_bytes(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index {
-    transition {
+    terminates by source.length - index
+{
+    match {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
             |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
             |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
@@ -140,7 +141,7 @@ machine copy_bytes(
             copy_bytes(destination, source, index + 1u64)
         },
         _ -> done()
-    }
+    };
 
     machine done() {
     }
@@ -157,15 +158,17 @@ public machine requirement_is_tsv_safe(
         index: u64
     ) -> bool8
         requires index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: bool8 = match index < slice.length {
             true ->
                 match slice[index] == 9u8 || slice[index] == 10u8 || slice[index] == 13u8 {
                     true -> false,
                     false -> scan(slice, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -177,13 +180,14 @@ public machine format_component_export_index(
     out: @mutable [u8]
 ) -> FormatIndexResult {
     let hdr: [u8; 27] = index_header();
-    match out.length < 27u64 {
+    let outcome: FormatIndexResult = match out.length < 27u64 {
         true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
         false -> {
             copy_bytes(@mutable out[0u64..27u64], @hdr[..], 0u64);
             loop_rows(expected_target, rows, pool, out, 0u64, 27u64)
         }
-    }
+    };
+    outcome
 
     // Returns 0 = no prior locator, 1 = prior locator matches description, 2 = prior locator disagrees.
     machine check_prior(
@@ -195,8 +199,9 @@ public machine format_component_export_index(
     ) -> u8
         requires limit <= rows.length
         requires inner_index <= limit
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: u8 = match inner_index < limit {
             true ->
                 match rows[inner_index].locator_hash == loc {
                     true ->
@@ -207,7 +212,8 @@ public machine format_component_export_index(
                     false -> check_prior(rows, loc, desc, inner_index + 1u64, limit)
                 },
             false -> 0u8
-        }
+        };
+        outcome
     }
 
     machine append_span(
@@ -216,8 +222,9 @@ public machine format_component_export_index(
         out: @mutable [u8],
         position: u64
     ) -> FormatIndexResult
-        requires position <= out.length {
-        match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
+        requires position <= out.length
+    {
+        let outcome: FormatIndexResult = match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
             false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: position },
             true ->
                 match span.len <= out.length - position && position <= U64_MAX - span.len {
@@ -227,14 +234,15 @@ public machine format_component_export_index(
                         FormatIndexResult { status: PUB_OK, len: position + span.len }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine span_is_tsv_safe(
         pool: @[u8],
         span: TextSpan
     ) -> bool8 {
-        match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
+        transition span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
             true -> requirement_is_tsv_safe(@pool[span.start..span.start + span.len]),
             false -> false
         }
@@ -262,8 +270,9 @@ public machine format_component_export_index(
     ) -> FormatIndexResult
         requires index <= rows.length
         requires position <= out.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: FormatIndexResult = match index < rows.length {
             true -> {
                 let row: ComponentExportRow = rows[index];
                 match row.target_tag != exp_t {
@@ -309,7 +318,8 @@ public machine format_component_export_index(
                 }
             },
             false -> FormatIndexResult { status: PUB_OK, len: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -320,10 +330,11 @@ public machine check_companion_files(
     companions: @[CompanionFileRow],
     pool: @[u8]
 ) -> u8 {
-    match component_spans_valid(component_filenames, pool, 0u64) {
+    let outcome: u8 = match component_spans_valid(component_filenames, pool, 0u64) {
         false -> PUB_ERR_COMPANION_COLLISION,
         true -> scan(output_filename, component_filenames, companions, pool, 0u64)
-    }
+    };
+    outcome
 
     machine component_spans_valid(
         comp_names: @[TextSpan],
@@ -331,8 +342,9 @@ public machine check_companion_files(
         inner_index: u64
     ) -> bool8
         requires inner_index <= comp_names.length
-        terminates by comp_names.length - inner_index {
-        transition inner_index < comp_names.length {
+        terminates by comp_names.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < comp_names.length {
             true -> {
                 let span: TextSpan = comp_names[inner_index];
                 match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
@@ -341,7 +353,8 @@ public machine check_companion_files(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine collides_with_components(
@@ -351,8 +364,9 @@ public machine check_companion_files(
         inner_index: u64
     ) -> bool8
         requires inner_index <= comp_names.length
-        terminates by comp_names.length - inner_index {
-        transition inner_index < comp_names.length {
+        terminates by comp_names.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < comp_names.length {
             true -> {
                 let span: TextSpan = comp_names[inner_index];
                 match span.len == name.length && span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
@@ -365,7 +379,8 @@ public machine check_companion_files(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine prior_disagrees(
@@ -378,8 +393,9 @@ public machine check_companion_files(
     ) -> bool8
         requires limit <= comps.length
         requires inner_index <= limit
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: bool8 = match inner_index < limit {
             true -> {
                 let span: TextSpan = comps[inner_index].filename;
                 match comps[inner_index].contents_hash != hash && span.len == name.length && span.start <= pool.length && span.len <= pool.length - span.start
@@ -393,7 +409,8 @@ public machine check_companion_files(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -404,8 +421,9 @@ public machine check_companion_files(
         index: u64
     ) -> u8
         requires index <= comps.length
-        terminates by comps.length - index {
-        transition index < comps.length {
+        terminates by comps.length - index
+    {
+        let outcome: u8 = match index < comps.length {
             true -> {
                 let count: CompanionFileRow = comps[index];
                 match count.filename.start <= pool.length && count.filename.len <= pool.length - count.filename.start && count.filename.start <= U64_MAX - count.filename.len {
@@ -424,7 +442,8 @@ public machine check_companion_files(
                 }
             },
             false -> PUB_OK
-        }
+        };
+        outcome
     }
 }
 

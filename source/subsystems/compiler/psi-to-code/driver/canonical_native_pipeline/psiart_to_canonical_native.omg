@@ -49,15 +49,17 @@ data AdmittedInputBuffersOutcome {
 machine ad_release(
     bufs: AdmittedInputBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let AdmittedInputBuffers { slab } = move bufs;
     |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
 }
 
 machine ad_alloc(
 ) -> AdmittedInputBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AdmittedInputBuffersOutcome = match |page_slab|::alloc_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(
             65536u64,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
             |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
@@ -69,7 +71,8 @@ machine ad_alloc(
         ) {
         |page_slab|::PageHetero8Outcome::Failed -> AdmittedInputBuffersOutcome::Failed,
         |page_slab|::PageHetero8Outcome::Ok { slab } -> AdmittedInputBuffersOutcome::Ok { bufs: AdmittedInputBuffers { slab: move slab } }
-    }
+    };
+    outcome
 }
 
 machine failed_bridge(
@@ -165,8 +168,9 @@ machine uses_exit(
     index: u64
 ) -> bool8
     requires index <= block_rows.length
-    terminates by block_rows.length - index {
-    transition {
+    terminates by block_rows.length - index
+{
+    let outcome: bool8 = match {
         index >= table.count || index >= block_rows.length -> false,
         _ -> {
             let row: |scalar_body|::ScalarBlock = block_rows[index];
@@ -175,7 +179,8 @@ machine uses_exit(
                 false -> uses_exit(table, block_rows, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SavedBlockBuffers [linear] {
@@ -191,7 +196,8 @@ data SavedBlockBuffersOutcome {
 machine release_saved_block_bufs(
     bufs: SavedBlockBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let SavedBlockBuffers { block_rows, slab } = move bufs;
     |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
     |page_slab|::release_hetero8::<|scalar_body|::ScalarValue, u8, |inputs|::Input, [u64; 4], |scalar_body|::RuntimeIndex, |inputs|::RecordResult, u8, u8>(move slab);
@@ -199,8 +205,9 @@ machine release_saved_block_bufs(
 
 machine alloc_saved_block_bufs(
 ) -> SavedBlockBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SavedBlockBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> SavedBlockBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
             match |page_slab|::alloc_hetero8::<|scalar_body|::ScalarValue,
@@ -222,7 +229,8 @@ machine alloc_saved_block_bufs(
                 bufs: SavedBlockBuffers { block_rows: move br_buf, slab: move slab }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SavedPsiRequest {
@@ -270,8 +278,9 @@ data RowsOutcome {
 
 machine allocate_rows(
 ) -> RowsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: RowsOutcome = match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
         |dyn|::CreateOutcome::Failed -> RowsOutcome::Failed { code: BRIDGE_ERR_INVALID_PSIART, site: 0u64 },
         |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
             match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
@@ -298,7 +307,8 @@ machine allocate_rows(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine allocate_blocks(
         m_ready: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
@@ -306,8 +316,9 @@ machine allocate_rows(
         o_ready: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation>,
         a_ready: |dyn|::DynamicBuffer<u64>
     ) -> RowsOutcome
-        reaches |vm|::OsPageMemory {
-        match alloc_saved_block_bufs() {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: RowsOutcome = match alloc_saved_block_bufs() {
             SavedBlockBuffersOutcome::Failed -> {
                 |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_ready);
                 |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
@@ -337,14 +348,16 @@ machine allocate_rows(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine release_rows(
     rows: SavedRows
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let SavedRows {
         machines,
         parameters,
@@ -368,7 +381,8 @@ machine inspect_rows(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     rows: @mutable SavedRows
 ) -> |admitted_bridge|::BlockTranslationStatus
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |psiart_storage|::inspect_saved_program_dynamic(
         artifact_bytes,
         request.load_limits,
@@ -397,8 +411,9 @@ machine load_rows(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> RowsOutcome
-    reaches |vm|::OsPageMemory {
-    match allocate_rows() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: RowsOutcome = match allocate_rows() {
         RowsOutcome::Failed { code, site } -> RowsOutcome::Failed { code: code, site: site },
         RowsOutcome::Ok { rows as storage } -> {
             mutable rows: SavedRows = move storage;
@@ -411,7 +426,8 @@ machine load_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compile_saved_psi(
@@ -422,8 +438,9 @@ public machine compile_saved_psi(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match load_rows(artifact_bytes, @request, ids, scratch) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |driver|::CanonicalNativeResult = match load_rows(artifact_bytes, @request, ids, scratch) {
         RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
         RowsOutcome::Ok { rows as storage } -> {
             mutable rows: SavedRows = move storage;
@@ -458,7 +475,8 @@ public machine compile_saved_psi(
             release_rows(move rows);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine compile_saved_psi_with_ad(
@@ -477,8 +495,9 @@ public machine compile_saved_psi_with_ad(
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    reaches |vm|::OsPageMemory {
-    transition image_output.length == 0u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |driver|::CanonicalNativeResult = match image_output.length == 0u64 {
         true ->
             |driver|::CanonicalNativeResult {
                 admitted: false,
@@ -530,7 +549,8 @@ public machine compile_saved_psi_with_ad(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_inspected_program_with_caller_ad(
@@ -566,8 +586,9 @@ machine emit_inspected_program_with_caller_ad(
         && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    reaches |vm|::OsPageMemory {
-    match ad_alloc() {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: |driver|::CanonicalNativeResult = match ad_alloc() {
         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
             mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
@@ -616,7 +637,8 @@ machine emit_inspected_program_with_caller_ad(
             ad_release(move ad_bufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine compile_saved_psi_wasm(
@@ -628,8 +650,9 @@ public machine compile_saved_psi_wasm(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match load_rows(artifact_bytes, @request, ids, scratch) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |driver|::CanonicalNativeResult = match load_rows(artifact_bytes, @request, ids, scratch) {
         RowsOutcome::Failed { code, site } -> failed_bridge(code, site, request.selected_profile),
         RowsOutcome::Ok { rows as storage } -> {
             mutable rows: SavedRows = move storage;
@@ -664,7 +687,8 @@ public machine compile_saved_psi_wasm(
             release_rows(move rows);
             result
         }
-    }
+    };
+    outcome
 }
 
 // Compiles a verified in-memory `ScalarProgram` directly into a caller-mapped
@@ -694,7 +718,8 @@ public machine compile_program_into_mapped_slice_with_imports_and_optimizations(
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     mapped_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition mapped_output.length == 0u64 {
         true ->
             |driver|::CanonicalNativeResult {
@@ -807,8 +832,9 @@ machine emit_inspected_program(
     pipeline_workspace: @mutable |driver|::CanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
-    match ad_alloc() {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: |driver|::CanonicalNativeResult = match ad_alloc() {
         AdmittedInputBuffersOutcome::Failed -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } -> {
             mutable ad_bufs: AdmittedInputBuffers = move ad_raw;
@@ -862,7 +888,8 @@ machine emit_inspected_program(
             ad_release(move ad_bufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_inspected_program_with_ad(
@@ -905,9 +932,10 @@ machine emit_inspected_program_with_ad(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable declarations: |publication|::ExternalImportTable = imports.table;
-    transition program.blocks.count <= block_rows.length && |admission|::complete_imports(
+    let outcome: |driver|::CanonicalNativeResult = match program.blocks.count <= block_rows.length && |admission|::complete_imports(
             @mutable declarations,
             profile,
             uses_exit(@program.blocks, @block_rows[..], 0)
@@ -944,7 +972,7 @@ machine emit_inspected_program_with_ad(
                 ad_blks,
                 ad_ops
             );
-            transition lowered.ok {
+            match lowered.ok {
                 false -> failed_bridge(lowered.error_code, lowered.error_site, profile),
                 true ->
                     |driver|::run_canonical_native_pipeline(
@@ -964,7 +992,8 @@ machine emit_inspected_program_with_ad(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compile_program_wasm_with_imports(
@@ -991,10 +1020,11 @@ public machine compile_program_wasm_with_imports(
     wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     workspace.pipeline_workspace.completed = |driver|::AllocationSummary { .. };
     mutable declarations: |publication|::ExternalImportTable = imports.table;
-    transition program.blocks.count <= block_rows.length && |admission|::complete_imports(
+    let selected_outcome: |driver|::CanonicalNativeResult = match program.blocks.count <= block_rows.length && |admission|::complete_imports(
             @mutable declarations,
             selected_profile,
             uses_exit(@program.blocks, @block_rows[..], 0)
@@ -1074,7 +1104,8 @@ public machine compile_program_wasm_with_imports(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine compile_program_wasm(
@@ -1100,7 +1131,8 @@ public machine compile_program_wasm(
     wasm_workspace: @mutable |driver|::WasmCompileWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     compile_program_wasm_with_imports(
         selected_profile,
         no_imports(),
@@ -1181,9 +1213,10 @@ machine compile_saved_psi_incremental_with_bufs(
     ad_ops: @mutable [|abstract_ir|::AdmittedOpInput],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |t6b|::Tier6bRunResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let profile: u8 = request.saved.selected_profile;
-    match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
+    let outcome: |t6b|::Tier6bRunResult = match |psiart_storage|::alloc_default_dynamic_inspection_buffers() {
         |psiart_storage|::DynamicInspectionBuffersOutcome::Failed -> failed_inc_capacity(0u64, profile),
         |psiart_storage|::DynamicInspectionBuffersOutcome::Ok { bufs as dyn_raw } -> {
             mutable dyn_bufs: |psiart_storage|::DynamicInspectionBuffers = move dyn_raw;
@@ -1221,7 +1254,8 @@ machine compile_saved_psi_incremental_with_bufs(
             |psiart_storage|::release_dynamic_inspection_buffers(move dyn_bufs);
             res
         }
-    }
+    };
+    outcome
 }
 
 machine compile_saved_psi_incremental_with_dyn(
@@ -1255,7 +1289,8 @@ machine compile_saved_psi_incremental_with_dyn(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     dyn_bufs: @mutable |psiart_storage|::DynamicInspectionBuffers
 ) -> |t6b|::Tier6bRunResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let profile: u8 = request.saved.selected_profile;
     let inspected: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::inspect_saved_program_dynamic(
         artifact_bytes,
@@ -1277,7 +1312,7 @@ machine compile_saved_psi_incremental_with_dyn(
         scratch,
         dyn_bufs
     );
-    transition !inspected.ok {
+    let outcome: |t6b|::Tier6bRunResult = match !inspected.ok {
         true ->
             |t6b|::Tier6bRunResult {
                 native: failed_bridge(inspected.error_code, inspected.error_site, profile),
@@ -1293,7 +1328,7 @@ machine compile_saved_psi_incremental_with_dyn(
             },
         false -> {
             mutable declarations: |publication|::ExternalImportTable = request.saved.imports.table;
-            transition scratch.summary.blocks.count > block_rows.length || !|admission|::complete_imports(
+            match scratch.summary.blocks.count > block_rows.length || !|admission|::complete_imports(
                     @mutable declarations,
                     profile,
                     uses_exit(@scratch.summary.blocks, @block_rows[..], 0u64)
@@ -1350,7 +1385,7 @@ machine compile_saved_psi_incremental_with_dyn(
                                 ad_ops
                             )
                     };
-                    transition !lowered.ok {
+                    match !lowered.ok {
                         true ->
                             |t6b|::Tier6bRunResult {
                                 native: failed_bridge(lowered.error_code, lowered.error_site, profile),
@@ -1366,7 +1401,7 @@ machine compile_saved_psi_incremental_with_dyn(
                             },
                         false -> {
                             let fn_count: u64 = workspace.input_program.function_count;
-                            transition fn_count == 0u64 {
+                            match fn_count == 0u64 {
                                 true -> failed_inc_capacity(fn_count, profile),
                                 false ->
                                     run_incremental_summary_phase(
@@ -1393,7 +1428,8 @@ machine compile_saved_psi_incremental_with_dyn(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_incremental_summary_phase(
@@ -1414,8 +1450,9 @@ machine run_incremental_summary_phase(
     ad_blks: @[|abstract_ir|::AdmittedBlockInput],
     ad_ops: @[|abstract_ir|::AdmittedOpInput]
 ) -> |t6b|::Tier6bRunResult
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|sec6|::MachineSummary>(fn_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |t6b|::Tier6bRunResult = match |dyn|::allocate_zeroed::<|sec6|::MachineSummary>(fn_count) {
         |dyn|::CreateOutcome::Failed -> failed_inc_capacity(fn_count, profile),
         |dyn|::CreateOutcome::Ok { buffer as sums_buf } ->
             match |dyn|::allocate_zeroed::<[u8; 32]>(fn_count) {
@@ -1449,7 +1486,7 @@ machine run_incremental_summary_phase(
                                 @mutable digs_m,
                                 @mutable dirty_m
                             );
-                            transition !summarized {
+                            match !summarized {
                                 true -> {
                                     |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
                                     |dyn|::release::<[u8; 32]>(move digs_m);
@@ -1514,7 +1551,8 @@ machine run_incremental_summary_phase(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine failed_inc_decode(
@@ -1545,9 +1583,10 @@ public machine compile_saved_psi_incremental(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |t6b|::Tier6bRunResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let profile: u8 = request.saved.selected_profile;
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
+    let outcome: |t6b|::Tier6bRunResult = match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical_publish|::CANONICAL_MAX_MACHINES) {
         |dyn|::CreateOutcome::Failed -> failed_inc_decode(profile),
         |dyn|::CreateOutcome::Ok { buffer as m_ready } ->
             match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
@@ -1600,7 +1639,8 @@ public machine compile_saved_psi_incremental(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_inc_with_ad_alloc(
@@ -1619,8 +1659,9 @@ machine run_inc_with_ad_alloc(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     profile: u8
 ) -> |t6b|::Tier6bRunResult
-    reaches |vm|::OsPageMemory {
-    match ad_alloc() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |t6b|::Tier6bRunResult = match ad_alloc() {
         AdmittedInputBuffersOutcome::Failed -> failed_inc_decode(profile),
         AdmittedInputBuffersOutcome::Ok { bufs as ad_raw } ->
             match alloc_saved_block_bufs() {
@@ -1666,7 +1707,8 @@ machine run_inc_with_ad_alloc(
                     ir
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data InspectionWorkspaceOutcome {
@@ -1677,17 +1719,20 @@ public data InspectionWorkspaceOutcome {
 // Allocate one demand-zeroed InspectionWorkspace off stack via OS virtual pages.
 public machine alloc_inspection_workspace(
 ) -> InspectionWorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |pages|::allocate_zeroed::<|scalar_inspection|::InspectionWorkspace>(1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: InspectionWorkspaceOutcome = match |pages|::allocate_zeroed::<|scalar_inspection|::InspectionWorkspace>(1u64) {
         |pages|::ZeroedAllocation::Failed -> InspectionWorkspaceOutcome::Failed,
         |pages|::ZeroedAllocation::Ready { storage } -> InspectionWorkspaceOutcome::Ok { buffer: move storage }
-    }
+    };
+    outcome
 }
 
 public machine release_inspection_workspace(
     buffer: |pages|::PageBuffer<|scalar_inspection|::InspectionWorkspace>
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |pages|::release_plain::<|scalar_inspection|::InspectionWorkspace>(move buffer);
 }
 

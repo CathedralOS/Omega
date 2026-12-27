@@ -14,13 +14,14 @@ machine pack_guarded(
     requires limit <= signatures.length
     requires out_params.length >= 16u64
     requires idx <= limit {
-    match limit <= 5u64 && idx != limit {
+    let outcome: u64 = match limit <= 5u64 && idx != limit {
         true -> {
             let sp: Span = pack_one(@signatures[idx], out_params, idx * 4u64);
             sp.v
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable sigs: [Sig; 2];
@@ -28,7 +29,7 @@ public machine main() -> u8 {
     sigs[1u64] = Sig { v: 99u64 };
     mutable params: [u64; 16];
     let pos: u64 = pack_guarded(@sigs[..], 2u64, @mutable params[..], 0u64);
-    match pos == 0u64 && params[0u64] == 42u64 {
+    transition pos == 0u64 && params[0u64] == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

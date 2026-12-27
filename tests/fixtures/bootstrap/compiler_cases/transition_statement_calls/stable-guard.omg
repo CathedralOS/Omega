@@ -1,8 +1,9 @@
 machine needs_positive(value: u32) requires value > 0 {}
 machine run(value: u32) -> u8 {
-    transition value > 0 {
+    let outcome: u8 = match value > 0 {
         true -> { needs_positive(value); 42 },
         _ -> 7
-    }
+    };
+    outcome
 }
 machine main() -> u8 { run(3) }

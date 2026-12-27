@@ -50,8 +50,9 @@ machine collect_receiver_chain_rev_loop(
     written: u64,
     remaining_budget: u32
 ) -> ReceiverChainResult
-    terminates by remaining_budget {
-    match remaining_budget == 0u32 {
+    terminates by remaining_budget
+{
+    let outcome: ReceiverChainResult = match remaining_budget == 0u32 {
         true -> ReceiverChainResult { valid: false, len: 0u64 },
         false -> {
             let index: u64 = current as u64;
@@ -89,7 +90,8 @@ machine collect_receiver_chain_rev_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_segments_loop(
@@ -98,8 +100,9 @@ machine reverse_segments_loop(
     right: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    match remaining == 0u64 || left >= right || right >= segments.length {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 || left >= right || right >= segments.length {
         true -> 0u64,
         false -> {
             let temporary: u32 = segments[left];
@@ -107,7 +110,8 @@ machine reverse_segments_loop(
             segments[right] = temporary;
             reverse_segments_loop(segments, left + 1u64, right - 1u64, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_spelled_receiver_chain(
@@ -116,13 +120,14 @@ public machine extract_spelled_receiver_chain(
     out_segments: @mutable [u32]
 ) -> ReceiverChainResult {
     let rev: ReceiverChainResult = collect_receiver_chain_rev_loop(nodes, root, out_segments, 0u64, 32u32);
-    match !rev.valid || rev.len <= 1u64 {
+    let outcome: ReceiverChainResult = match !rev.valid || rev.len <= 1u64 {
         true -> rev,
         false -> {
             let _done: u64 = reverse_segments_loop(out_segments, 0u64, rev.len - 1u64, rev.len);
             rev
         }
-    }
+    };
+    outcome
 }
 
 // Nested `self`-rooted receiver fallback applies only for chains of length >= 3
@@ -153,7 +158,7 @@ public machine classify_match_pattern_rewrite(
     is_domain_head: bool8,
     already_has_leading_membership: bool8
 ) -> u8 {
-    match pattern_kind == PATTERN_KIND_WILDCARD {
+    let outcome: u8 = match pattern_kind == PATTERN_KIND_WILDCARD {
         true -> PATTERN_REWRITE_KEEP,
         false ->
             match pattern_kind == PATTERN_KIND_VALUE && !has_static_application && is_payload_free_variant {
@@ -164,7 +169,8 @@ public machine classify_match_pattern_rewrite(
                         false -> PATTERN_REWRITE_KEEP
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path check for alias declaration-reference scope override.
@@ -192,7 +198,7 @@ public machine plan_member_symbol_resolution(
     member_symbol_valid: bool8,
     receiver_is_saved_subject_variant: bool8
 ) -> u8 {
-    match already_has_case_variant {
+    let outcome: u8 = match already_has_case_variant {
         true -> MEMBER_ACTION_KEEP_CASE_VARIANT,
         false ->
             match has_qualifier {
@@ -207,7 +213,8 @@ public machine plan_member_symbol_resolution(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const NAME_MEMBERS_DIRECT_LEXICAL_SINGLE: u8 = 0u8;
@@ -225,7 +232,7 @@ public machine plan_name_member_symbols(
     member_count: u64,
     scoped_symbol_valid: bool8
 ) -> u8 {
-    match lexical_hit {
+    let outcome: u8 = match lexical_hit {
         true ->
             match member_count <= 1u64 {
                 true -> NAME_MEMBERS_DIRECT_LEXICAL_SINGLE,
@@ -236,7 +243,8 @@ public machine plan_name_member_symbols(
                 true -> NAME_MEMBERS_RESOLVE_SCOPED_PATH,
                 false -> NAME_MEMBERS_DEFER_TO_FALLBACKS
             }
-    }
+    };
+    outcome
 }
 
 // Unified package entrypoints.

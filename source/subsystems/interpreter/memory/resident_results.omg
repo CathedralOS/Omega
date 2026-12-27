@@ -28,17 +28,17 @@ machine target(
     reference: u64
 ) -> u64 {
     let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, reference, 0);
-    transition {
+    let outcome: u64 = match {
         reference == 0 || !found.found || found.index >= rows.length -> 0,
         _ -> {
             let loan: |records|::StructuralRow = rows[found.index];
             let referent: |st|::IndexLookupResult = |idx|::find_structural_row_loop(rows, loan.target_type, 0);
-            transition {
+            match {
                 !plain(loan) || loan.header.shape.shape_tag != |types|::TAG_REFERENCE || loan.header.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
                 loan.target_access != |tags|::ACCESS_MUTABLE_BORROW || loan.target_type == 0 || !referent.found || referent.index >= rows.length -> 0,
                 _ -> {
                     let row: |records|::StructuralRow = rows[referent.index];
-                    transition {
+                    match {
                         !plain(row) -> 0,
                         row.header.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED && row.header.multiplicity != |tags|::MULTIPLICITY_AFFINE -> 0,
                         row.header.shape.shape_tag != |types|::TAG_RECORD_PACKED && row.header.shape.shape_tag != |types|::TAG_RECORD_AUTHORED -> 0,
@@ -47,7 +47,8 @@ machine target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A loan stays in this block and cannot cross a suspension site. Count
@@ -67,21 +68,22 @@ machine release_distance(
         place: u64,
         prior: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             place == 0 || remaining == 0 || offset >= semantic.length -> 0,
             _ -> {
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
                 let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
                 let next: u64 = reader.offset;
-                transition {
+                match {
                     site.error != |codec|::CODEC_OK || site.crossing || next <= offset || (site.place != 0 && site.place == place) -> 0,
                     site.tag != |ops|::OP_RELEASE_REFERENCE -> scan(semantic, next, remaining - 1, place, prior +| 1),
                     site.scalar.identity != 0 || site.place != 0 -> 0,
                     _ -> {
                         reader.offset = site.payload_start;
                         let operand: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-                        transition {
+                        match {
                             operand.status != |codec|::CODEC_OK || reader.offset != site.payload_end -> 0,
                             operand.value == place -> prior +| 1,
                             _ -> scan(semantic, next, remaining - 1, place, prior +| 1)
@@ -89,7 +91,8 @@ machine release_distance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -104,14 +107,15 @@ machine supply(
     serial: u64,
     reference: u64
 ) -> |eng|::OpOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let count: u64 = summary.counts.structural_type_count;
     let depth: u64 = vm.frame_depth;
     let call: |requests|::Pending = vm.waiting.call;
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
     let st_rows: @[|records|::StructuralRow] = |st|::catalog_structural_types(catalog_bufs);
-    transition {
+    let outcome: |eng|::OpOutcome = match {
         call.available || serial == 0 || serial != vm.waiting.serial || serial != call.serial || reference != call.result_type -> refused,
         depth == 0 || depth > frames_ro.length || depth != vm.waiting.depth || count > st_rows.length -> refused,
         _ -> {
@@ -120,7 +124,7 @@ machine supply(
             let ty: u64 = target (rows, reference);
             let prior: u64 = vm.place_top;
             let distance: u64 = release_distance(semantic, frame.op_offset, frame.ops_remaining, call.result_place);
-            transition {
+            match {
                 ty == 0 || frame.machine_id != call.site.machine_id || frame.op_offset != vm.waiting.offset || vm.work.usage.total_units != vm.waiting.used ->
                     refused,
                 distance == 0 -> refused,
@@ -177,5 +181,6 @@ machine supply(
                 }
             }
         }
-    }
+    };
+    outcome
 }

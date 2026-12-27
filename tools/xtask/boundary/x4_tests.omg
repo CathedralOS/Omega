@@ -136,7 +136,7 @@ machine check_arena_roundtrip(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(4096u64) {
+    let outcome: u64 = match |runtime|::arena_create(4096u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> 1u64,
         |runtime|::TextArenaCreateOutcome::Ok { arena as arena_initial } ->
             match |runtime|::arena_push_bytes(move arena_initial, "hello world") {
@@ -186,7 +186,8 @@ machine check_arena_roundtrip(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_arena_and_slab_spill_test()
@@ -198,7 +199,7 @@ public machine run_arena_and_slab_spill_test()
     |x4_tests_helpers|::require_true(check_arena_roundtrip() == 0u64);
 
     let paged_outcome: |byte_buffers|::PagedCreateOutcome = |byte_buffers|::paged_create(65536u64);
-    transition paged_outcome {
+    match paged_outcome {
         |byte_buffers|::PagedCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -253,7 +254,7 @@ public machine run_arena_and_slab_spill_test()
                     }
                 }
             }
-    }
+    };
 
     machine append_spill_slabs(
         paged: |byte_buffers|::PagedBytes,
@@ -265,7 +266,7 @@ public machine run_arena_and_slab_spill_test()
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition slab_index < total_slabs {
+        let outcome: |byte_buffers|::PagedModifyOutcome = match slab_index < total_slabs {
             false -> |byte_buffers|::PagedModifyOutcome::Ok { paged: move paged },
             true -> {
                 let backing_bytes: @[u8] = |pages|::as_slice::<u8>(@chunk_buffer.run);
@@ -277,7 +278,8 @@ public machine run_arena_and_slab_spill_test()
                         append_spill_slabs(move next_paged, chunk_buffer, slab_index +| 1u64, total_slabs)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,12 +291,12 @@ public machine run_slab_rollover_test()
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::paged_create(1u64) {
+    match |byte_buffers|::paged_create(1u64) {
         |byte_buffers|::PagedCreateOutcome::Failed -> {
             crash Trap;
         },
         |byte_buffers|::PagedCreateOutcome::Ok { paged } -> spill(move paged, 9u64)
-    }
+    };
 
     machine spill(
         paged: |byte_buffers|::PagedBytes,
@@ -304,7 +306,7 @@ public machine run_slab_rollover_test()
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |byte_buffers|::paged_append_bytes(move paged, "x", 1u64) {
+        match |byte_buffers|::paged_append_bytes(move paged, "x", 1u64) {
             |byte_buffers|::PagedModifyOutcome::Failed { paged as failed } -> {
                 |byte_buffers|::paged_release(move failed);
                 crash Trap;
@@ -334,7 +336,7 @@ public machine run_slab_rollover_test()
                         }
                     }
                 }
-        }
+        };
     }
 }
 
@@ -420,7 +422,7 @@ public machine run_evaluated_options_tests()
         terminates?
         reaches |virtual_memory|::OsPageMemory {
         let arguments: [@[u8]; 3] = ["a/build.omg", "--target", target_name];
-        transition |evaluated|::options_parse_slice(@arguments[..]) {
+        let outcome: bool8 = match |evaluated|::options_parse_slice(@arguments[..]) {
             |evaluated|::OptionsParseOutcome::Ok { options } -> {
                 |evaluated|::options_release(move options);
                 true
@@ -432,7 +434,8 @@ public machine run_evaluated_options_tests()
                 };
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine expect_options_error(
@@ -443,7 +446,7 @@ public machine run_evaluated_options_tests()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |evaluated|::options_parse_slice(arguments) {
+        let outcome: bool8 = match |evaluated|::options_parse_slice(arguments) {
             |evaluated|::OptionsParseOutcome::Ok { options } -> {
                 |evaluated|::options_release(move options);
                 false
@@ -459,7 +462,8 @@ public machine run_evaluated_options_tests()
                         matched
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -628,7 +632,7 @@ machine phase_code_for_tag(
     tag: u64
 ) -> u64
     reaches none {
-    match tag {
+    transition tag {
         1u64 -> 0u64,
         2u64 -> 0u64,
         3u64 -> 0u64,
@@ -681,7 +685,7 @@ machine phase_name_for_code(
     phase_code: u64
 ) -> @[u8]
     reaches none {
-    match phase_code {
+    transition phase_code {
         0u64 -> "Psi",
         2u64 -> "TargetOperations",
         3u64 -> "SelectedLowering",
@@ -696,21 +700,22 @@ machine applicability_for_tag(
     tag: u64
 ) -> @[u8]
     reaches none {
-    match tag == 8u64 || tag == 12u64 || tag == 48u64 || tag == 51u64 || tag == 52u64 {
+    let outcome: @[u8] = match tag == 8u64 || tag == 12u64 || tag == 48u64 || tag == 51u64 || tag == 52u64 {
         true -> "x86-64",
         false ->
             match tag >= 58u64 && tag <= 61u64 {
                 true -> "x86-64 and AArch64",
                 false -> "Target-independent"
             }
-    }
+    };
+    outcome
 }
 
 machine psi_tag_for_tag(
     tag: u64
 ) -> u64
     reaches none {
-    match tag <= 6u64 {
+    let outcome: u64 = match tag <= 6u64 {
         true -> tag,
         false ->
             match tag {
@@ -719,7 +724,8 @@ machine psi_tag_for_tag(
                 44u64 -> 9u64,
                 _ -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine append_u64_decimal(
@@ -740,7 +746,7 @@ machine append_uppercase_constant_name(
     requires position <= variant_name.length
     reaches none
     terminates by variant_name.length - position {
-    transition position < variant_name.length {
+    let outcome: bool8 = match position < variant_name.length {
         false -> true,
         true -> {
             let current_byte: u8 = variant_name[position];
@@ -759,7 +765,8 @@ machine append_uppercase_constant_name(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_rust_fixture(
@@ -783,7 +790,7 @@ machine append_rust_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let name: @[u8] = |optimization_inventory|::expected_variant_name(tag);
@@ -795,7 +802,8 @@ machine append_rust_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_default_entries(
@@ -805,7 +813,7 @@ machine append_rust_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let ok: bool8 = match |optimization_inventory|::expected_default_enabled(tag) {
@@ -817,7 +825,8 @@ machine append_rust_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -841,7 +850,7 @@ machine append_rules_fixture(
         requires row_index >= 1u64 && row_index <= 78u64
         terminates by 78u64 - row_index
         reaches none {
-        transition row_index <= 77u64 {
+        let outcome: bool8 = match row_index <= 77u64 {
             false -> true,
             true -> {
                 let tag: u64 = match swap_first_two && row_index == 1u64 {
@@ -874,7 +883,8 @@ machine append_rules_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -958,7 +968,7 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let name: @[u8] = |optimization_inventory|::expected_variant_name(tag);
@@ -972,7 +982,8 @@ machine append_catalog_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_name_pool(
@@ -982,14 +993,15 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true ->
                 match |byte_buffers|::buffer_write_bytes(buffer, |optimization_inventory|::expected_variant_name(tag)) {
                     true -> append_name_pool(buffer, tag + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine append_name_starts(
@@ -1001,7 +1013,7 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let name_length: u64 = |optimization_inventory|::expected_variant_name(tag).length;
@@ -1018,7 +1030,8 @@ machine append_catalog_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_name_lengths(
@@ -1029,7 +1042,7 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let name_length: u64 = |optimization_inventory|::expected_variant_name(tag).length;
@@ -1046,7 +1059,8 @@ machine append_catalog_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_phase_entries(
@@ -1057,7 +1071,7 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let phase_code: u64 = match mutate_tag_seven && tag == 7u64 {
@@ -1073,7 +1087,8 @@ machine append_catalog_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_psi_tag_entries(
@@ -1084,7 +1099,7 @@ machine append_catalog_fixture(
         requires tag >= 1u64 && tag <= 78u64
         terminates by 78u64 - tag
         reaches none {
-        transition tag <= 77u64 {
+        let outcome: bool8 = match tag <= 77u64 {
             false -> true,
             true -> {
                 let psi_tag: u64 = match mutate_first && tag == 1u64 {
@@ -1100,7 +1115,8 @@ machine append_catalog_fixture(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1111,7 +1127,7 @@ machine run_generated_inventory_fixture(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(16384u64) {
+    let outcome: |dependencies|::ViolationList = match |byte_buffers|::buffer_allocate(16384u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1161,7 +1177,8 @@ machine run_generated_inventory_fixture(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_check_contents(
@@ -1173,13 +1190,14 @@ machine run_check_contents(
     crashes? Abort
     terminates?
     reaches |virtual_memory|::OsPageMemory {
-    transition |dependencies|::violations_create() {
+    let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             crash Trap;
         },
         |dependencies|::ViolationCreateOutcome::Ok { list } ->
             |x4_tests_helpers|::require_ok_violations(|optimization_inventory|::check_contents(catalog_bytes, rules_bytes, rust_bytes, move list))
-    }
+    };
+    outcome
 }
 
 public machine run_evaluated_tsv_tests()
@@ -1236,7 +1254,7 @@ public machine run_evaluated_tsv_tests()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition outcome {
+        let selected_outcome: bool8 = match outcome {
             |evaluated|::BatchParseResult::ResetAndContinue { next_entry_index, reused_total, target_count, violations } -> {
                 let text_matched: bool8 = |x4_tests_helpers|::violations_count_matching(@violations, "a/build.omg: syntax\terror") == 1u64;
                 |dependencies|::violations_release(move violations);
@@ -1254,7 +1272,8 @@ public machine run_evaluated_tsv_tests()
                 };
                 false
             }
-        }
+        };
+        selected_outcome
     }
 
     machine check_tsv_completed(
@@ -1270,7 +1289,7 @@ public machine run_evaluated_tsv_tests()
         crashes? Abort
         terminates?
         reaches |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: bool8 = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> false,
             |dependencies|::ViolationCreateOutcome::Ok { list } ->
                 match |evaluated|::process_tsv_output(tsv_bytes, options, start_entry_index, 0u64, 0u64, move list) {
@@ -1296,7 +1315,8 @@ public machine run_evaluated_tsv_tests()
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1401,12 +1421,13 @@ public machine stage_representation_boundaries_lock_source_and_native_stages()
         crashes? Abort
         terminates?
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_create() {
+        let outcome: |dependencies|::ViolationList = match |dependencies|::violations_create() {
             |dependencies|::ViolationCreateOutcome::Failed -> {
                 crash Trap;
             },
             |dependencies|::ViolationCreateOutcome::Ok { list } -> move list
-        }
+        };
+        outcome
     }
 
     machine check_import_unwrap(

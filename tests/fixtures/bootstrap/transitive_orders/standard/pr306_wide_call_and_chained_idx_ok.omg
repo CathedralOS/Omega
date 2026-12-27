@@ -3,7 +3,7 @@ const MAX_ABS: i64 = 1073741824i64;
 machine clamp_aligned(flag: bool8, bytes: i64) -> i64
     requires bytes >= -MAX_ABS && bytes <= MAX_ABS
     ensures result >= -MAX_ABS - 16i64 && result <= MAX_ABS + 16i64 {
-    match flag {
+    transition flag {
         true -> bytes + 16i64,
         false -> bytes
     }
@@ -15,14 +15,15 @@ machine aligned_diff(flag: bool8, a: i64, b: i64) -> i64
 }
 
 machine read_third(bytes: @[u8], escape_idx: u64) -> u8 {
-    match bytes.length >= 3u64 && escape_idx <= bytes.length - 3u64 {
+    let outcome: u8 = match bytes.length >= 3u64 && escape_idx <= bytes.length - 3u64 {
         true -> {
             let opcode_idx: u64 = escape_idx + 1u64;
             let modrm_idx: u64 = opcode_idx + 1u64;
             bytes[modrm_idx]
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

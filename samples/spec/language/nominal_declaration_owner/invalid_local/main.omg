@@ -11,10 +11,10 @@ machine transported(
 
 machine main()
     crashes? Trap {
-    transition transported() == 7 {
+    match transported() == 7 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

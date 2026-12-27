@@ -139,25 +139,26 @@ public machine authored_field_status(
     field: @FieldDeclSpec,
     record_byte_size: u64
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         !field.has_storage && !field.is_erased_relevance -> ERR_AUTHORED_MISSING_STORAGE,
         !field.has_storage -> ERR_OK,
         field.is_erased_relevance -> ERR_AUTHORED_INVALID_FIELD,
         field.has_byte_offset && field.byte_offset > record_byte_size -> ERR_AUTHORED_INVALID_FIELD,
         _ -> {
-            transition field.has_element_stride && field.element_stride == 0 {
+            match field.has_element_stride && field.element_stride == 0 {
                 true -> ERR_AUTHORED_INVALID_FIELD,
                 false -> ERR_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_sorted(
     sorted: @[u64],
     needle: u64
 ) -> bool8 {
-    match sorted.length == 0u64 {
+    let outcome: bool8 = match sorted.length == 0u64 {
         true -> false,
         false -> {
             let first: u64 = sorted[0u64];
@@ -185,7 +186,8 @@ machine contains_u64_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         sorted: @[u64],
@@ -194,8 +196,9 @@ machine contains_u64_sorted(
         hi: u64
     ) -> bool8
         requires lo <= hi
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo >= hi {
             true -> false,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -214,7 +217,8 @@ machine contains_u64_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -225,29 +229,32 @@ public machine validate_field_storage_envelope(
     direct_fields: @[FieldDeclSpec],
     case_fields: @[FieldDeclSpec]
 ) -> u32 {
-    match shape_kind == SHAPE_RECORD && (record_storage_kind == REC_STORAGE_AUTHORED || record_storage_kind == REC_STORAGE_ACCESS_VIEW) {
+    let outcome: u32 = match shape_kind == SHAPE_RECORD && (record_storage_kind == REC_STORAGE_AUTHORED || record_storage_kind == REC_STORAGE_ACCESS_VIEW) {
         true -> ERR_OK,
         false ->
             match any_field_storage(direct_fields, 0u64) || any_field_storage(case_fields, 0u64) {
                 true -> ERR_FIELD_STORAGE_ENVELOPE,
                 false -> ERR_OK
             }
-    }
+    };
+    outcome
 
     machine any_field_storage(
         fields: @[FieldDeclSpec],
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
-        match index >= fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: bool8 = match index >= fields.length {
             true -> false,
             false ->
                 match fields[index].has_storage {
                     true -> true,
                     false -> any_field_storage(fields, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -257,8 +264,9 @@ public machine has_conflicting_bit_ranges(
     ranges: @[BitRangeSpec],
     count: u64
 ) -> bool8
-    requires count <= ranges.length {
-    match count <= 1u64 {
+    requires count <= ranges.length
+{
+    transition count <= 1u64 {
         true -> false,
         false -> outer(ranges, count, 0u64)
     }
@@ -270,15 +278,17 @@ public machine has_conflicting_bit_ranges(
     ) -> bool8
         requires count <= ranges.length
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false ->
                 match inner(ranges, count, index, index + 1u64) {
                     true -> true,
                     false -> outer(ranges, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine inner(
@@ -290,8 +300,9 @@ public machine has_conflicting_bit_ranges(
         requires count <= ranges.length
         requires index < count
         requires inner_index <= count
-        terminates by count - inner_index {
-        match inner_index >= count {
+        terminates by count - inner_index
+    {
+        let outcome: bool8 = match inner_index >= count {
             true -> false,
             false -> {
                 let left: BitRangeSpec = ranges[index];
@@ -304,7 +315,8 @@ public machine has_conflicting_bit_ranges(
                     false -> inner(ranges, count, index, inner_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +329,8 @@ public machine low_byte_transfer_bit_range(
 ) -> BitRangeSpec
     requires container_width_bytes >= 1u64
     requires container_byte_offset <= 1000000u64
-    requires container_width_bytes <= 16u64 {
+    requires container_width_bytes <= 16u64
+{
     let byte_pos: u64 = match little_endian {
         true -> container_byte_offset,
         false -> container_byte_offset + (container_width_bytes - 1u64)
@@ -342,7 +355,7 @@ public machine validate_catalog_type_shape(
     case_fields: @[FieldDeclSpec],
     scratch_bits: @mutable [BitRangeSpec]
 ) -> u32 {
-    match decl.shape_kind == SHAPE_TARGET_SUM && decl.target_sum_resolved {
+    let outcome: u32 = match decl.shape_kind == SHAPE_TARGET_SUM && decl.target_sum_resolved {
         true -> ERR_RESOLVED_TARGET_SUM,
         false ->
             match decl.multiplicity > MULT_LINEAR || (decl.owns_linear_claim && decl.multiplicity != MULT_LINEAR) {
@@ -385,7 +398,8 @@ public machine validate_catalog_type_shape(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine is_valid_borrow_access(
         access: u32
@@ -403,7 +417,7 @@ public machine validate_catalog_type_shape(
         case_fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec]
     ) -> u32 {
-        match decl.shape_kind == SHAPE_TYPE_PARAM {
+        let outcome: u32 = match decl.shape_kind == SHAPE_TYPE_PARAM {
             true ->
                 match decl.declaration_identity != decl.identity || decl.has_quotient_carrier || decl.has_scalar_restriction || decl.owns_linear_claim
                         || decl.no_code_affine_cleanup || decl.descriptor_cleanup || decl.has_nominal_cleanup || decl.has_requires {
@@ -486,7 +500,8 @@ public machine validate_catalog_type_shape(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine unique_nonempty_field_ids(
@@ -498,8 +513,9 @@ public machine validate_catalog_type_shape(
         requires start <= index
         requires index <= end
         requires end <= fields.length
-        terminates by end - index {
-        match index >= end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index >= end {
             true -> true,
             false -> {
                 let id: u32 = fields[index].identity;
@@ -508,7 +524,8 @@ public machine validate_catalog_type_shape(
                     false -> unique_nonempty_field_ids(fields, start, end, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_prior_field_id(
@@ -519,15 +536,17 @@ public machine validate_catalog_type_shape(
     ) -> bool8
         requires index <= limit
         requires limit <= fields.length
-        terminates by limit - index {
-        match index >= limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
             true -> false,
             false ->
                 match fields[index].identity == needle {
                     true -> true,
                     false -> has_prior_field_id(fields, index + 1u64, limit, needle)
                 }
-        }
+        };
+        outcome
     }
 
     machine unique_nonempty_case_ids(
@@ -535,8 +554,9 @@ public machine validate_catalog_type_shape(
         index: u64
     ) -> bool8
         requires index <= cases.length
-        terminates by cases.length - index {
-        match index >= cases.length {
+        terminates by cases.length - index
+    {
+        let outcome: bool8 = match index >= cases.length {
             true -> true,
             false -> {
                 let id: u32 = cases[index].identity;
@@ -545,7 +565,8 @@ public machine validate_catalog_type_shape(
                     false -> unique_nonempty_case_ids(cases, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_prior_case_id(
@@ -556,15 +577,17 @@ public machine validate_catalog_type_shape(
     ) -> bool8
         requires index <= limit
         requires limit <= cases.length
-        terminates by limit - index {
-        match index >= limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
             true -> false,
             false ->
                 match cases[index].identity == needle {
                     true -> true,
                     false -> has_prior_case_id(cases, index + 1u64, limit, needle)
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_one_field(
@@ -572,7 +595,7 @@ public machine validate_catalog_type_shape(
         field: FieldDeclSpec,
         allow_attachment_erased: bool8
     ) -> u32 {
-        match field.field_kind > FIELD_ERASED {
+        let outcome: u32 = match field.field_kind > FIELD_ERASED {
             true -> ERR_INVALID_FIELD_KIND,
             false ->
                 match field.field_kind == FIELD_ATOMIC && !field.has_valid_atomic_scalar {
@@ -595,7 +618,8 @@ public machine validate_catalog_type_shape(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_record(
@@ -605,7 +629,7 @@ public machine validate_catalog_type_shape(
         fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec]
     ) -> u32 {
-        match decl.record_storage_kind > REC_STORAGE_ACCESS_VIEW {
+        let outcome: u32 = match decl.record_storage_kind > REC_STORAGE_ACCESS_VIEW {
             true -> ERR_FIELD_STORAGE_ENVELOPE,
             false -> {
                 let is_authored: bool8 = decl.record_storage_kind == REC_STORAGE_AUTHORED;
@@ -655,7 +679,8 @@ public machine validate_catalog_type_shape(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_record_fields(
@@ -671,8 +696,9 @@ public machine validate_catalog_type_shape(
     ) -> u32
         requires dest_count.length >= 1u64
         requires index <= fields.length
-        terminates by fields.length - index {
-        match index >= fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: u32 = match index >= fields.length {
             true -> ERR_OK,
             false -> {
                 let field: FieldDeclSpec = fields[index];
@@ -726,7 +752,8 @@ public machine validate_catalog_type_shape(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_sum_or_mixed(
@@ -736,7 +763,7 @@ public machine validate_catalog_type_shape(
         cases: @[CaseDeclSpec],
         case_fields: @[FieldDeclSpec]
     ) -> u32 {
-        match cases.length == 0u64 {
+        let outcome: u32 = match cases.length == 0u64 {
             true -> ERR_EMPTY_SUM_CASES,
             false ->
                 match shape_kind != SHAPE_SUM && !unique_nonempty_field_ids(direct_fields, 0u64, direct_fields.length, 0u64) {
@@ -762,7 +789,8 @@ public machine validate_catalog_type_shape(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_cases_field_ids(
@@ -771,8 +799,9 @@ public machine validate_catalog_type_shape(
         index: u64
     ) -> u32
         requires index <= cases.length
-        terminates by cases.length - index {
-        match index >= cases.length {
+        terminates by cases.length - index
+    {
+        let outcome: u32 = match index >= cases.length {
             true -> ERR_OK,
             false -> {
                 let count: CaseDeclSpec = cases[index];
@@ -785,7 +814,8 @@ public machine validate_catalog_type_shape(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_field_slice(
@@ -794,8 +824,9 @@ public machine validate_catalog_type_shape(
         index: u64
     ) -> u32
         requires index <= fields.length
-        terminates by fields.length - index {
-        match index >= fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: u32 = match index >= fields.length {
             true -> ERR_OK,
             false -> {
                 let error: u32 = validate_one_field(sorted_type_ids, fields[index], false);
@@ -804,6 +835,7 @@ public machine validate_catalog_type_shape(
                     false -> check_field_slice(sorted_type_ids, fields, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

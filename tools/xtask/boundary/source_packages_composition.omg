@@ -108,7 +108,7 @@ public machine permits(
     dependency: @[u8]
 ) -> u64
     reaches none {
-    transition is_own_tree_listed(owner) {
+    let outcome: u64 = match is_own_tree_listed(owner) {
         true -> bool_to_grant(|runtime|::under(dependency, owner)),
         false ->
             match |byte_buffers|::slice_equal(owner, wire_root()) || |byte_buffers|::slice_equal(owner, codec_root()) {
@@ -147,5 +147,6 @@ public machine permits(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

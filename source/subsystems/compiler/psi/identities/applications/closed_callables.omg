@@ -36,8 +36,9 @@ machine formals(
     index: u64
 )
     requires index <= parameters.length
-    terminates by parameters.length - index {
-    transition {
+    terminates by parameters.length - index
+{
+    match {
         index == parameters.length || !writer.ok -> {},
         _ -> {
             |encoding|::append(output, writer, ",callable-record(kind(parameter),callable-atom(kind(mutable),encoding(no))");
@@ -47,7 +48,7 @@ machine formals(
             |encoding|::append(output, writer, "))");
             formals(output, writer, parameters, index + 1)
         }
-    }
+    };
 }
 
 machine scalar(
@@ -55,13 +56,13 @@ machine scalar(
     writer: @mutable |encoding|::Writer,
     ty: Scalar
 ) {
-    transition ty {
+    match ty {
         Scalar::Unit -> {
             writer.ok = false;
         },
         Scalar::Boolean -> |encoding|::append(output, writer, "named(name(bool))"),
         Scalar::Integer { signed, width } -> {
-            transition width > 0 && width <= 64 {
+            match width > 0 && width <= 64 {
                 false -> {
                     writer.ok = false;
                 },
@@ -75,7 +76,7 @@ machine scalar(
                 }
             }
         }
-    }
+    };
 }
 
 // The static application contains the synthetic entry coordinate. Both
@@ -89,7 +90,7 @@ public machine selection(
     signature: @[u8],
     callable: @[u8]
 ) {
-    transition {
+    match {
         nominal.length == 0 || entry.length == 0 || signature.length == 0 || callable.length == 0 -> {
             writer.ok = false;
         },
@@ -108,5 +109,5 @@ public machine selection(
             |encoding|::atom(output, writer, "symbol", nominal);
             |encoding|::append(output, writer, "),callable-record(kind(application))))");
         }
-    }
+    };
 }

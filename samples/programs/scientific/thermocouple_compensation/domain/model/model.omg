@@ -42,11 +42,8 @@ public machine valid(
     // bounds, while remaining far below that discrete nonzero quantum.
     let left: f64 = segment.b + 2.0 * segment.c * segment.low;
     let right: f64 = segment.b + 2.0 * segment.c * segment.high;
-    transition {
-        _ ->
-            (segment.low >= -100.0 && segment.high <= 200.0 && segment.low < segment.high && magnitude(segment.a) <= 100.0 && magnitude(segment.b) <= 1.0
+    (segment.low >= -100.0 && segment.high <= 200.0 && segment.low < segment.high && magnitude(segment.a) <= 100.0 && magnitude(segment.b) <= 1.0
                 && magnitude(segment.c) <= 0.01 && ((left > 0.000000000001 && right > 0.000000000001) || (left < -0.000000000001 && right < -0.000000000001)))
-    }
 }
 
 public machine inside(
@@ -129,10 +126,11 @@ public machine candidate(
         terminates? {
         let left: f64 = voltage(segment, low);
         // Endpoint snapping absorbs only 1e-12 mV of evaluation roundoff.
-        transition magnitude(left - target) <= 0.000000000001 {
+        let outcome: Estimate = match magnitude(left - target) <= 0.000000000001 {
             true -> Estimate { count: 1, temperature: low, residual: left - target },
             _ -> high_endpoint(segment, target, low, high, left)
-        }
+        };
+        outcome
     }
 
     machine high_endpoint(
@@ -144,10 +142,11 @@ public machine candidate(
     ) -> Estimate
         terminates? {
         let right: f64 = voltage(segment, high);
-        transition magnitude(right - target) <= 0.000000000001 {
+        let outcome: Estimate = match magnitude(right - target) <= 0.000000000001 {
             true -> Estimate { count: 1, temperature: high, residual: right - target },
             _ -> interior(segment, target, low, high, left, right)
-        }
+        };
+        outcome
     }
 
     machine interior(
@@ -159,10 +158,11 @@ public machine candidate(
         right: f64
     ) -> Estimate
         terminates? {
-        transition target >= minimum(left, right) && target <= maximum(left, right) {
+        let outcome: Estimate = match target >= minimum(left, right) && target <= maximum(left, right) {
             true -> solve(segment, target, low, high),
             _ -> Estimate { count: 0, temperature: 0.0, residual: 0.0 }
-        }
+        };
+        outcome
     }
 
     machine solve(
@@ -173,13 +173,11 @@ public machine candidate(
     ) -> Estimate
         terminates? {
         let temperature: f64 = bisect(segment, target, low, high);
-        transition {
-            _ -> Estimate {
+        Estimate {
                     count: 1,
                     temperature: temperature,
                     residual: voltage(segment, temperature) - target
                 }
-        }
     }
 }
 
@@ -202,10 +200,11 @@ public machine enumerate(
         left: Estimate,
         right: Estimate
     ) -> Estimate {
-        transition right.count == 0 || magnitude(left.temperature - right.temperature) < 0.00000001 {
+        let outcome: Estimate = match right.count == 0 || magnitude(left.temperature - right.temperature) < 0.00000001 {
             true -> left,
             _ -> Estimate { count: 2, temperature: 0.0, residual: 0.0 }
-        }
+        };
+        outcome
     }
 }
 

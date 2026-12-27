@@ -113,7 +113,7 @@ public machine structural_access_covers(
     have: u64,
     need: u64
 ) -> bool8 {
-    match have <= |base|::ACCESS_WRITE_ONLY && need <= |base|::ACCESS_WRITE_ONLY {
+    let outcome: bool8 = match have <= |base|::ACCESS_WRITE_ONLY && need <= |base|::ACCESS_WRITE_ONLY {
         false -> false,
         true ->
             match have == need {
@@ -132,7 +132,8 @@ public machine structural_access_covers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join.rs::Storage::entry_reads`, writing directly into `out`.
@@ -152,8 +153,9 @@ machine collect_entry_reads_step(
     written: u64
 ) -> u64
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match index < ops.length {
         false -> written,
         true -> {
             let operation: JoinOpSummary = ops[index];
@@ -178,7 +180,8 @@ machine collect_entry_reads_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join.rs::Storage::edge_cleanup_writes`.
@@ -195,15 +198,17 @@ machine edge_cleanup_writes_step(
     index: u64
 ) -> bool8
     requires index <= cleanup_writes.length
-    terminates by cleanup_writes.length - index {
-    match index < cleanup_writes.length {
+    terminates by cleanup_writes.length - index
+{
+    let outcome: bool8 = match index < cleanup_writes.length {
         false -> false,
         true ->
             match cleanup_writes[index].edge_id == edge_id {
                 true -> true,
                 false -> edge_cleanup_writes_step(cleanup_writes, edge_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join.rs::AtJoin::preserves_entry_storage`.
@@ -215,14 +220,15 @@ public machine preserves_entry_storage(
     cleanup_writes: @[CleanupWrite],
     entry_ops: @[JoinOpSummary]
 ) -> bool8 {
-    match block_id == entry_block_id && entry_predecessor_count == 0u64 {
+    let outcome: bool8 = match block_id == entry_block_id && entry_predecessor_count == 0u64 {
         false -> false,
         true ->
             match edge_cleanup_writes(cleanup_writes, edge_id) {
                 true -> false,
                 false -> no_op_changes_storage(entry_ops, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine no_op_changes_storage(
@@ -230,15 +236,17 @@ machine no_op_changes_storage(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         false -> true,
         true ->
             match ops[index].changes_storage {
                 true -> false,
                 false -> no_op_changes_storage(ops, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine apply_value_renaming(
@@ -254,15 +262,17 @@ machine apply_value_renaming_step(
     index: u64
 ) -> u64
     requires index <= renaming.length
-    terminates by renaming.length - index {
-    match index < renaming.length {
+    terminates by renaming.length - index
+{
+    let outcome: u64 = match index < renaming.length {
         false -> value_id,
         true ->
             match renaming[index].from_id == value_id {
                 true -> renaming[index].to_id,
                 false -> apply_value_renaming_step(renaming, value_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join.rs::AtJoin::value` entry-read and renaming dispatch.
@@ -274,7 +284,7 @@ public machine at_join_resolve_value(
     expected_type: |base|::ScalarTypeDesc
 ) -> JoinValueOutcome {
     let read_idx: u64 = find_entry_read(entry_reads, value_id, 0u64);
-    match read_idx < entry_reads.length {
+    let outcome: JoinValueOutcome = match read_idx < entry_reads.length {
         true ->
             match |base|::scalar_types_equal(entry_reads[read_idx].scalar_type, expected_type) {
                 false -> JoinValueOutcome {
@@ -301,7 +311,8 @@ public machine at_join_resolve_value(
                 value_id: apply_value_renaming(renaming, value_id),
                 entry_read_index: |base|::NOT_FOUND
             }
-    }
+    };
+    outcome
 }
 
 machine find_entry_read(
@@ -310,15 +321,17 @@ machine find_entry_read(
     index: u64
 ) -> u64
     requires index <= entry_reads.length
-    terminates by entry_reads.length - index {
-    match index < entry_reads.length {
+    terminates by entry_reads.length - index
+{
+    let outcome: u64 = match index < entry_reads.length {
         false -> |base|::NOT_FOUND,
         true ->
             match entry_reads[index].value_id == value_id {
                 true -> index,
                 false -> find_entry_read(entry_reads, value_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join.rs::AtJoin::incoming_snapshot` segment rebinding.
@@ -329,14 +342,15 @@ public machine rebind_incoming_snapshot_segments(
     renaming: @[ValueRename],
     out: @mutable [IncomingSegmentRebind]
 ) -> u64 {
-    match path.length <= out.length {
+    let outcome: u64 = match path.length <= out.length {
         false -> |base|::NOT_FOUND,
         true ->
             match path.length == 0u64 {
                 true -> 0u64,
                 false -> rebind_snapshot_rev(path, renaming, out, path.length, false)
             }
-    }
+    };
+    outcome
 }
 
 machine rebind_snapshot_rev(
@@ -347,8 +361,9 @@ machine rebind_snapshot_rev(
     seen_referent: bool8
 ) -> u64
     requires remaining <= path.length && path.length <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> path.length,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -365,7 +380,8 @@ machine rebind_snapshot_rev(
             let next_seen: bool8 = seen_referent || seg.kind == |base|::SEG_REFERENT;
             rebind_snapshot_rev(path, renaming, out, index, next_seen)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call.rs::AtCall::readable_actual` / `contract_actual`.
@@ -382,15 +398,17 @@ machine find_formal_by_place_step(
     index: u64
 ) -> u64
     requires index <= formals.length
-    terminates by formals.length - index {
-    match index < formals.length {
+    terminates by formals.length - index
+{
+    let outcome: u64 = match index < formals.length {
         false -> |base|::NOT_FOUND,
         true ->
             match formals[index].place_id == place_id {
                 true -> index,
                 false -> find_formal_by_place_step(formals, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine at_call_readable_actual_position(
@@ -399,7 +417,7 @@ public machine at_call_readable_actual_position(
     formal_place: u64
 ) -> u64 {
     let index: u64 = find_formal_by_place(formals, formal_place);
-    match index < formals.length {
+    let outcome: u64 = match index < formals.length {
         false -> |base|::NOT_FOUND,
         true -> {
             let field_value: StructuralFormal = formals[index];
@@ -408,7 +426,8 @@ public machine at_call_readable_actual_position(
                 false -> |base|::NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call.rs::AtCall::entry_input_read` two-hop input-root policy.
@@ -425,7 +444,7 @@ public machine at_call_entry_input_read_policy(
         true -> ENTRY_CONTENTS_UNWRITTEN,
         false -> ENTRY_CONTENTS_MAYBE_WRITTEN
     };
-    match direct_entry_read_ok {
+    let outcome: EntryInputReadDecision = match direct_entry_read_ok {
         true -> EntryInputReadDecision {
                 found: true,
                 root_place: actual_root,
@@ -453,7 +472,8 @@ public machine at_call_entry_input_read_policy(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call.rs::AtCall::supplied_identity` decision matrix.
@@ -465,7 +485,7 @@ public machine at_call_supplied_identity_policy(
     callee_is_shared_borrow: bool8,
     indexed_scalar_decl_matches: bool8
 ) -> u64 {
-    match reached_kind == |base|::REACHED_INPUT {
+    let outcome: u64 = match reached_kind == |base|::REACHED_INPUT {
         true -> CALL_ID_WHOLE_INPUT,
         false ->
             match reached_kind == |base|::REACHED_INPUT_PROJ {
@@ -488,7 +508,8 @@ public machine at_call_supplied_identity_policy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call.rs::TheoremSubjects::value`.
@@ -498,7 +519,7 @@ public machine theorem_subjects_value_dispatch(
     value_id: u64,
     expected_type: |base|::ScalarTypeDesc
 ) -> TheoremDispatchOutcome {
-    match value_id == 0u64 {
+    let outcome: TheoremDispatchOutcome = match value_id == 0u64 {
         true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
         false -> {
             let position: u64 = value_id - 1u64;
@@ -529,7 +550,8 @@ public machine theorem_subjects_value_dispatch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call.rs::TheoremSubjects::sum`.
@@ -546,15 +568,17 @@ machine theorem_subjects_sum_lookup_step(
     index: u64
 ) -> u64
     requires index <= sums.length
-    terminates by sums.length - index {
-    match index < sums.length {
+    terminates by sums.length - index
+{
+    let outcome: u64 = match index < sums.length {
         false -> |base|::NOT_FOUND,
         true ->
             match sums[index].contract_place == contract_place {
                 true -> sums[index].actual_place,
                 false -> theorem_subjects_sum_lookup_step(sums, contract_place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned.rs::Returned::result_place` matching predicate.
@@ -575,7 +599,7 @@ public machine returned_field_policy(
     formal_access: u64,
     version: u64
 ) -> u64 {
-    match is_result {
+    let outcome: u64 = match is_result {
         true ->
             match version == |base|::VERSION_CURRENT {
                 true -> RET_ROUTE_RESULT_COMPLETION,
@@ -590,7 +614,8 @@ public machine returned_field_policy(
                         false -> RET_ROUTE_INPUT_COMPLETION
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned.rs::Returned::structural_read` routing (non-alignment).
@@ -599,7 +624,7 @@ public machine returned_structural_read_policy(
     has_formal: bool8,
     formal_access: u64
 ) -> u64 {
-    match is_result {
+    let outcome: u64 = match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
             match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
@@ -614,7 +639,8 @@ public machine returned_structural_read_policy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned.rs::Returned::byte_predicate` routing.
@@ -623,7 +649,7 @@ public machine returned_byte_predicate_policy(
     has_formal: bool8,
     formal_access: u64
 ) -> u64 {
-    match is_result {
+    let outcome: u64 = match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
             match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
@@ -634,7 +660,8 @@ public machine returned_byte_predicate_policy(
                         false -> RET_ROUTE_INPUT_COMPLETION
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned.rs::Returned::extent` and `Returned::case` routing.
@@ -643,7 +670,7 @@ public machine returned_extent_or_case_policy(
     has_formal: bool8,
     formal_access: u64
 ) -> u64 {
-    match is_result {
+    let outcome: u64 = match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
             match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
@@ -654,5 +681,6 @@ public machine returned_extent_or_case_policy(
                         false -> RET_ROUTE_INPUT_COMPLETION
                     }
             }
-    }
+    };
+    outcome
 }

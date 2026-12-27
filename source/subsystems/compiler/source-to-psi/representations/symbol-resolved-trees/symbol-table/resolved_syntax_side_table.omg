@@ -120,7 +120,7 @@ public machine is_data_layout_query(
 ) -> bool8 {
     let route_kind: u8 = route.kind;
     let route_operation: u8 = route.operation;
-    match route_kind == CALL_DATA_LAYOUT {
+    transition route_kind == CALL_DATA_LAYOUT {
         false -> false,
         true -> route_operation == DATA_LAYOUT_SIZE_OF || route_operation == DATA_LAYOUT_ALIGN_OF
     }
@@ -274,7 +274,7 @@ public data CapacityDetail [copy] {
 public machine capacity_label(
     table: CapacityTable
 ) -> @[u8] {
-    match table {
+    transition table {
         CapacityTable::Symbols -> "omega: source name resolution failed (REFUSAL_CAPACITY: symbols)",
         CapacityTable::Names -> "omega: source name resolution failed (REFUSAL_CAPACITY: names)",
         CapacityTable::NameBytes -> "omega: source name resolution failed (REFUSAL_CAPACITY: name_bytes)",
@@ -343,7 +343,7 @@ public machine record_capacity(
             resolved.refusal.capacity = CapacityDetail { table: table, live: live, requested: requested };
         },
         false -> {}
-    }
+    };
 }
 
 public machine record_name_capacity(
@@ -475,17 +475,18 @@ public machine name_path(
     let starts: @[u32] = name_starts_slice(pool);
     let lengths: @[u16] = name_lengths_slice(pool);
     let index: u64 = (id as u64) -| 1;
-    transition {
+    let outcome: @[u8] = match {
         id == 0 || id > pool.count || index >= starts.length || index >= lengths.length -> @bytes[..0],
         _ -> {
             let start: u64 = starts[index] as u64;
             let end: u64 = start + (lengths[index] as u64);
-            transition start < end && end <= (pool.byte_len as u64) && end <= bytes.length {
+            match start < end && end <= (pool.byte_len as u64) && end <= bytes.length {
                 true -> @bytes[start..end],
                 false -> @bytes[..0]
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only ordinary free machines from the same file can share this group.
@@ -622,23 +623,23 @@ public machine seeded_snapshot_create(
 ) -> SeededSnapshotCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<SeededPair>(SEEDED_SNAP_CAP) {
+    let outcome: SeededSnapshotCreateOutcome = match |dyn|::allocate::<SeededPair>(SEEDED_SNAP_CAP) {
         |dyn|::CreateOutcome::Failed -> SeededSnapshotCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as names } -> {
-            transition |dyn|::allocate::<SeededBucketLast>(SEEDED_SNAP_CAP) {
+            match |dyn|::allocate::<SeededBucketLast>(SEEDED_SNAP_CAP) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<SeededPair>(move names);
                     SeededSnapshotCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as pn } -> {
-                    transition |dyn|::allocate::<SeededPair>(SEEDED_PDK_SNAP_CAP) {
+                    match |dyn|::allocate::<SeededPair>(SEEDED_PDK_SNAP_CAP) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<SeededBucketLast>(move pn);
                             |dyn|::release::<SeededPair>(move names);
                             SeededSnapshotCreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as pdk } -> {
-                            transition |dyn|::allocate::<SeededPair>(SEEDED_OWNER_SNAP_CAP) {
+                            match |dyn|::allocate::<SeededPair>(SEEDED_OWNER_SNAP_CAP) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<SeededPair>(move pdk);
                                     |dyn|::release::<SeededBucketLast>(move pn);
@@ -646,7 +647,7 @@ public machine seeded_snapshot_create(
                                     SeededSnapshotCreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as blooms } -> {
-                                    transition |dyn|::allocate::<SeededChild>(SEEDED_OWNER_SNAP_CAP) {
+                                    match |dyn|::allocate::<SeededChild>(SEEDED_OWNER_SNAP_CAP) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<SeededPair>(move blooms);
                                             |dyn|::release::<SeededPair>(move pdk);
@@ -655,7 +656,7 @@ public machine seeded_snapshot_create(
                                             SeededSnapshotCreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as children } -> {
-                                            transition |dyn|::allocate::<SeededLinks>(SEEDED_SNAP_CAP) {
+                                            match |dyn|::allocate::<SeededLinks>(SEEDED_SNAP_CAP) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<SeededChild>(move children);
                                                     |dyn|::release::<SeededPair>(move blooms);
@@ -683,7 +684,7 @@ public machine seeded_snapshot_create(
                                                         SEEDED_OWNER_SNAP_CAP
                                                     );
                                                     let ok_links: bool8 = |dyn|::ensure_len_zeroed_in_place::<SeededLinks>(@mutable links_mut, SEEDED_SNAP_CAP);
-                                                    transition ok_names && ok_pn && ok_pdk && ok_blooms && ok_children && ok_links {
+                                                    match ok_names && ok_pn && ok_pdk && ok_blooms && ok_children && ok_links {
                                                         true ->
                                                             SeededSnapshotCreateOutcome::Ok {
                                                                 snap: SeededSnapshot {
@@ -716,7 +717,8 @@ public machine seeded_snapshot_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine seeded_snapshot_release(
@@ -990,7 +992,7 @@ public machine resolved_syntax_side_table_set_occurrence(
             routes[slot] = route;
         },
         false -> {}
-    }
+    };
 }
 
 public machine domains_slice(
@@ -1043,10 +1045,10 @@ public machine domain_push(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = resolved.domain_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<MembershipDomain>(@mutable resolved.domains, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<MembershipDomain>(@mutable resolved.domains, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [MembershipDomain] = |dyn|::as_mut_slice::<MembershipDomain>(@mutable resolved.domains);
@@ -1056,7 +1058,8 @@ public machine domain_push(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- DynamicBuffer column bundles for ResolvedSyntaxSideTable ---
@@ -1079,25 +1082,25 @@ machine rsidecolgroup0_create(
 ) -> RsideColGroup0CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideColGroup0CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup0CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as static_syms } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move static_syms);
                     RsideColGroup0CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as type_syms } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move type_syms);
                             |dyn|::release::<u32>(move static_syms);
                             RsideColGroup0CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as local_syms } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move local_syms);
                                     |dyn|::release::<u32>(move type_syms);
@@ -1105,7 +1108,7 @@ machine rsidecolgroup0_create(
                                     RsideColGroup0CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as result_owner } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    match |dyn|::allocate::<u32>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move result_owner);
                                             |dyn|::release::<u32>(move local_syms);
@@ -1114,7 +1117,7 @@ machine rsidecolgroup0_create(
                                             RsideColGroup0CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as expr_syms } -> {
-                                            transition |dyn|::allocate::<CallRoute>(0u64) {
+                                            match |dyn|::allocate::<CallRoute>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u32>(move expr_syms);
                                                     |dyn|::release::<u32>(move result_owner);
@@ -1124,7 +1127,7 @@ machine rsidecolgroup0_create(
                                                     RsideColGroup0CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as call_routes } -> {
-                                                    transition |dyn|::allocate::<u32>(0u64) {
+                                                    match |dyn|::allocate::<u32>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<CallRoute>(move call_routes);
                                                             |dyn|::release::<u32>(move expr_syms);
@@ -1159,7 +1162,8 @@ machine rsidecolgroup0_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup0_release(
@@ -1204,25 +1208,25 @@ machine rsidecolgroup1_create(
 ) -> RsideColGroup1CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideColGroup1CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup1CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as fact_syms } -> {
-            transition |dyn|::allocate::<FileAlias>(0u64) {
+            match |dyn|::allocate::<FileAlias>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move fact_syms);
                     RsideColGroup1CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as file_aliases } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<FileAlias>(move file_aliases);
                             |dyn|::release::<u32>(move fact_syms);
                             RsideColGroup1CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as first_file_alias } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move first_file_alias);
                                     |dyn|::release::<FileAlias>(move file_aliases);
@@ -1230,7 +1234,7 @@ machine rsidecolgroup1_create(
                                     RsideColGroup1CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as next_file_alias } -> {
-                                    transition |dyn|::allocate::<u8>(0u64) {
+                                    match |dyn|::allocate::<u8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move next_file_alias);
                                             |dyn|::release::<u32>(move first_file_alias);
@@ -1239,7 +1243,7 @@ machine rsidecolgroup1_create(
                                             RsideColGroup1CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as symbol_kind } -> {
-                                            transition |dyn|::allocate::<u32>(0u64) {
+                                            match |dyn|::allocate::<u32>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u8>(move symbol_kind);
                                                     |dyn|::release::<u32>(move next_file_alias);
@@ -1249,7 +1253,7 @@ machine rsidecolgroup1_create(
                                                     RsideColGroup1CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as symbol_parent } -> {
-                                                    transition |dyn|::allocate::<u32>(0u64) {
+                                                    match |dyn|::allocate::<u32>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u32>(move symbol_parent);
                                                             |dyn|::release::<u8>(move symbol_kind);
@@ -1284,7 +1288,8 @@ machine rsidecolgroup1_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup1_release(
@@ -1329,25 +1334,25 @@ machine rsidecolgroup2_create(
 ) -> RsideColGroup2CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideColGroup2CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup2CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as parent_name_next } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move parent_name_next);
                     RsideColGroup2CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as parent_name_prev } -> {
-                    transition |dyn|::allocate::<u64>(0u64) {
+                    match |dyn|::allocate::<u64>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move parent_name_prev);
                             |dyn|::release::<u32>(move parent_name_next);
                             RsideColGroup2CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as parent_child_first } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u64>(move parent_child_first);
                                     |dyn|::release::<u32>(move parent_name_prev);
@@ -1355,7 +1360,7 @@ machine rsidecolgroup2_create(
                                     RsideColGroup2CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as parent_child_last } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    match |dyn|::allocate::<u32>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move parent_child_last);
                                             |dyn|::release::<u64>(move parent_child_first);
@@ -1364,7 +1369,7 @@ machine rsidecolgroup2_create(
                                             RsideColGroup2CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as parent_child_next } -> {
-                                            transition |dyn|::allocate::<u64>(0u64) {
+                                            match |dyn|::allocate::<u64>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u32>(move parent_child_next);
                                                     |dyn|::release::<u32>(move parent_child_last);
@@ -1374,7 +1379,7 @@ machine rsidecolgroup2_create(
                                                     RsideColGroup2CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as symbol_child_bloom } -> {
-                                                    transition |dyn|::allocate::<u64>(0u64) {
+                                                    match |dyn|::allocate::<u64>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u64>(move symbol_child_bloom);
                                                             |dyn|::release::<u32>(move parent_child_next);
@@ -1409,7 +1414,8 @@ machine rsidecolgroup2_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup2_release(
@@ -1454,25 +1460,25 @@ machine rsidecolgroup3_create(
 ) -> RsideColGroup3CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideColGroup3CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup3CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as parent_name_last } -> {
-            transition |dyn|::allocate::<u64>(0u64) {
+            match |dyn|::allocate::<u64>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move parent_name_last);
                     RsideColGroup3CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as parent_decl_kind_first } -> {
-                    transition |dyn|::allocate::<bool8>(0u64) {
+                    match |dyn|::allocate::<bool8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move parent_decl_kind_first);
                             |dyn|::release::<u32>(move parent_name_last);
                             RsideColGroup3CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as module_is_toolchain } -> {
-                            transition |dyn|::allocate::<bool8>(0u64) {
+                            match |dyn|::allocate::<bool8>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move module_is_toolchain);
                                     |dyn|::release::<u64>(move parent_decl_kind_first);
@@ -1480,7 +1486,7 @@ machine rsidecolgroup3_create(
                                     RsideColGroup3CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as module_is_foundation } -> {
-                                    transition |dyn|::allocate::<u8>(0u64) {
+                                    match |dyn|::allocate::<u8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<bool8>(move module_is_foundation);
                                             |dyn|::release::<bool8>(move module_is_toolchain);
@@ -1489,7 +1495,7 @@ machine rsidecolgroup3_create(
                                             RsideColGroup3CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as module_intrinsic_file } -> {
-                                            transition |dyn|::allocate::<u32>(0u64) {
+                                            match |dyn|::allocate::<u32>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u8>(move module_intrinsic_file);
                                                     |dyn|::release::<bool8>(move module_is_foundation);
@@ -1499,7 +1505,7 @@ machine rsidecolgroup3_create(
                                                     RsideColGroup3CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as module_filename } -> {
-                                                    transition |dyn|::allocate::<ModuleFile>(0u64) {
+                                                    match |dyn|::allocate::<ModuleFile>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u32>(move module_filename);
                                                             |dyn|::release::<u8>(move module_intrinsic_file);
@@ -1534,7 +1540,8 @@ machine rsidecolgroup3_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup3_release(
@@ -1579,25 +1586,25 @@ machine rsidecolgroup4_create(
 ) -> RsideColGroup4CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: RsideColGroup4CreateOutcome = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup4CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as module_contract } -> {
-            transition |dyn|::allocate::<bool8>(0u64) {
+            match |dyn|::allocate::<bool8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<bool8>(move module_contract);
                     RsideColGroup4CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as build_prelude_data } -> {
-                    transition |dyn|::allocate::<bool8>(0u64) {
+                    match |dyn|::allocate::<bool8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<bool8>(move build_prelude_data);
                             |dyn|::release::<bool8>(move module_contract);
                             RsideColGroup4CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as module_in_build_scope } -> {
-                            transition |dyn|::allocate::<bool8>(0u64) {
+                            match |dyn|::allocate::<bool8>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move module_in_build_scope);
                                     |dyn|::release::<bool8>(move build_prelude_data);
@@ -1605,7 +1612,7 @@ machine rsidecolgroup4_create(
                                     RsideColGroup4CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as symbol_is_public } -> {
-                                    transition |dyn|::allocate::<bool8>(0u64) {
+                                    match |dyn|::allocate::<bool8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<bool8>(move symbol_is_public);
                                             |dyn|::release::<bool8>(move module_in_build_scope);
@@ -1614,7 +1621,7 @@ machine rsidecolgroup4_create(
                                             RsideColGroup4CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as symbol_is_boundary_trait } -> {
-                                            transition |dyn|::allocate::<bool8>(0u64) {
+                                            match |dyn|::allocate::<bool8>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<bool8>(move symbol_is_boundary_trait);
                                                     |dyn|::release::<bool8>(move symbol_is_public);
@@ -1624,7 +1631,7 @@ machine rsidecolgroup4_create(
                                                     RsideColGroup4CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as has_applied_boundary_parent } -> {
-                                                    transition |dyn|::allocate::<bool8>(0u64) {
+                                                    match |dyn|::allocate::<bool8>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<bool8>(move has_applied_boundary_parent);
                                                             |dyn|::release::<bool8>(move symbol_is_boundary_trait);
@@ -1659,7 +1666,8 @@ machine rsidecolgroup4_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup4_release(
@@ -1704,25 +1712,25 @@ machine rsidecolgroup5_create(
 ) -> RsideColGroup5CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<GenericBinders>(0u64) {
+    let outcome: RsideColGroup5CreateOutcome = match |dyn|::allocate::<GenericBinders>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup5CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as generic_binders } -> {
-            transition |dyn|::allocate::<u8>(0u64) {
+            match |dyn|::allocate::<u8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<GenericBinders>(move generic_binders);
                     RsideColGroup5CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as parameter_role } -> {
-                    transition |dyn|::allocate::<bool8>(0u64) {
+                    match |dyn|::allocate::<bool8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move parameter_role);
                             |dyn|::release::<GenericBinders>(move generic_binders);
                             RsideColGroup5CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as width_parameter } -> {
-                            transition |dyn|::allocate::<bool8>(0u64) {
+                            match |dyn|::allocate::<bool8>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move width_parameter);
                                     |dyn|::release::<u8>(move parameter_role);
@@ -1730,7 +1738,7 @@ machine rsidecolgroup5_create(
                                     RsideColGroup5CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as type_field } -> {
-                                    transition |dyn|::allocate::<bool8>(0u64) {
+                                    match |dyn|::allocate::<bool8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<bool8>(move type_field);
                                             |dyn|::release::<bool8>(move width_parameter);
@@ -1739,7 +1747,7 @@ machine rsidecolgroup5_create(
                                             RsideColGroup5CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as erased_field } -> {
-                                            transition |dyn|::allocate::<ImplementationHead>(0u64) {
+                                            match |dyn|::allocate::<ImplementationHead>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<bool8>(move erased_field);
                                                     |dyn|::release::<bool8>(move type_field);
@@ -1749,7 +1757,7 @@ machine rsidecolgroup5_create(
                                                     RsideColGroup5CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as implementation_heads } -> {
-                                                    transition |dyn|::allocate::<ProviderAlias>(0u64) {
+                                                    match |dyn|::allocate::<ProviderAlias>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<ImplementationHead>(move implementation_heads);
                                                             |dyn|::release::<bool8>(move erased_field);
@@ -1784,7 +1792,8 @@ machine rsidecolgroup5_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup5_release(
@@ -1829,25 +1838,25 @@ machine rsidecolgroup6_create(
 ) -> RsideColGroup6CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideColGroup6CreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup6CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as symbol_decl_index } -> {
-            transition |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
+            match |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move symbol_decl_index);
                     RsideColGroup6CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as machine_name_spans } -> {
-                    transition |dyn|::allocate::<bool8>(0u64) {
+                    match |dyn|::allocate::<bool8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|rel|::SyntaxSourceSpan>(move machine_name_spans);
                             |dyn|::release::<u32>(move symbol_decl_index);
                             RsideColGroup6CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as installed_machine_header } -> {
-                            transition |dyn|::allocate::<|vocabulary|::CoreVocabularyResult>(0u64) {
+                            match |dyn|::allocate::<|vocabulary|::CoreVocabularyResult>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move installed_machine_header);
                                     |dyn|::release::<|rel|::SyntaxSourceSpan>(move machine_name_spans);
@@ -1855,7 +1864,7 @@ machine rsidecolgroup6_create(
                                     RsideColGroup6CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as core_vocabulary } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    match |dyn|::allocate::<u32>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
                                             |dyn|::release::<bool8>(move installed_machine_header);
@@ -1864,7 +1873,7 @@ machine rsidecolgroup6_create(
                                             RsideColGroup6CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as machine_attached_data } -> {
-                                            transition |dyn|::allocate::<MachineBody>(0u64) {
+                                            match |dyn|::allocate::<MachineBody>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u32>(move machine_attached_data);
                                                     |dyn|::release::<|vocabulary|::CoreVocabularyResult>(move core_vocabulary);
@@ -1874,7 +1883,7 @@ machine rsidecolgroup6_create(
                                                     RsideColGroup6CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as machine_bodies } -> {
-                                                    transition |dyn|::allocate::<bool8>(0u64) {
+                                                    match |dyn|::allocate::<bool8>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<MachineBody>(move machine_bodies);
                                                             |dyn|::release::<u32>(move machine_attached_data);
@@ -1909,7 +1918,8 @@ machine rsidecolgroup6_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup6_release(
@@ -1954,25 +1964,25 @@ machine rsidecolgroup7_create(
 ) -> RsideColGroup7CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: RsideColGroup7CreateOutcome = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup7CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as expression_references } -> {
-            transition |dyn|::allocate::<bool8>(0u64) {
+            match |dyn|::allocate::<bool8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<bool8>(move expression_references);
                     RsideColGroup7CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as invoked_requirements } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<bool8>(move invoked_requirements);
                             |dyn|::release::<bool8>(move expression_references);
                             RsideColGroup7CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as operator_next } -> {
-                            transition |dyn|::allocate::<MachineOverload>(0u64) {
+                            match |dyn|::allocate::<MachineOverload>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move operator_next);
                                     |dyn|::release::<bool8>(move invoked_requirements);
@@ -1980,7 +1990,7 @@ machine rsidecolgroup7_create(
                                     RsideColGroup7CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as machine_overloads } -> {
-                                    transition |dyn|::allocate::<u8>(0u64) {
+                                    match |dyn|::allocate::<u8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<MachineOverload>(move machine_overloads);
                                             |dyn|::release::<u32>(move operator_next);
@@ -1989,7 +1999,7 @@ machine rsidecolgroup7_create(
                                             RsideColGroup7CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as checked_termination_kind } -> {
-                                            transition |dyn|::allocate::<RankingViewSelection>(0u64) {
+                                            match |dyn|::allocate::<RankingViewSelection>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u8>(move checked_termination_kind);
                                                     |dyn|::release::<MachineOverload>(move machine_overloads);
@@ -1999,7 +2009,7 @@ machine rsidecolgroup7_create(
                                                     RsideColGroup7CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as ranking_views } -> {
-                                                    transition |dyn|::allocate::<u32>(0u64) {
+                                                    match |dyn|::allocate::<u32>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<RankingViewSelection>(move ranking_views);
                                                             |dyn|::release::<u8>(move checked_termination_kind);
@@ -2034,7 +2044,8 @@ machine rsidecolgroup7_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolgroup7_release(
@@ -2079,25 +2090,25 @@ machine rsidecolgroup8_create(
 ) -> RsideColGroup8CreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<AliasTarget>(0u64) {
+    let outcome: RsideColGroup8CreateOutcome = match |dyn|::allocate::<AliasTarget>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideColGroup8CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as alias_targets } -> {
-            transition |dyn|::allocate::<u8>(0u64) {
+            match |dyn|::allocate::<u8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<AliasTarget>(move alias_targets);
                     RsideColGroup8CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as layout_types } -> {
-                    transition |dyn|::allocate::<bool8>(0u64) {
+                    match |dyn|::allocate::<bool8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move layout_types);
                             |dyn|::release::<AliasTarget>(move alias_targets);
                             RsideColGroup8CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as callable_alias } -> {
-                            transition |dyn|::allocate::<|rel|::PageHandleSpan>(0u64) {
+                            match |dyn|::allocate::<|rel|::PageHandleSpan>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move callable_alias);
                                     |dyn|::release::<u8>(move layout_types);
@@ -2105,7 +2116,7 @@ machine rsidecolgroup8_create(
                                     RsideColGroup8CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as type_parameters } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    match |dyn|::allocate::<u32>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|rel|::PageHandleSpan>(move type_parameters);
                                             |dyn|::release::<bool8>(move callable_alias);
@@ -2114,7 +2125,7 @@ machine rsidecolgroup8_create(
                                             RsideColGroup8CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as data_lifetime_count } -> {
-                                            transition |dyn|::allocate::<u32>(0u64) {
+                                            match |dyn|::allocate::<u32>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u32>(move data_lifetime_count);
                                                     |dyn|::release::<|rel|::PageHandleSpan>(move type_parameters);
@@ -2124,7 +2135,7 @@ machine rsidecolgroup8_create(
                                                     RsideColGroup8CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as stored_view_owner } -> {
-                                                    transition |dyn|::allocate::<u8>(0u64) {
+                                                    match |dyn|::allocate::<u8>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u32>(move stored_view_owner);
                                                             |dyn|::release::<u32>(move data_lifetime_count);
@@ -2159,7 +2170,8 @@ machine rsidecolgroup8_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- DynamicBuffer slice accessors for ResolvedSyntaxSideTable ---
@@ -2197,7 +2209,7 @@ public machine static_syms_set(
             resolved.dirty_syntax.static_arguments = larger(resolved.dirty_syntax.static_arguments, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine static_syms_get(
@@ -2247,7 +2259,7 @@ public machine type_syms_set(
             resolved.dirty_syntax.type_references = larger(resolved.dirty_syntax.type_references, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine type_syms_get(
@@ -2297,7 +2309,7 @@ public machine local_syms_set(
             resolved.dirty_syntax.statements = larger(resolved.dirty_syntax.statements, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine local_syms_get(
@@ -2347,7 +2359,7 @@ public machine result_owner_set(
             resolved.dirty_result_owner_end = larger(resolved.dirty_result_owner_end, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine result_owner_get(
@@ -2397,7 +2409,7 @@ public machine expr_syms_set(
             resolved.dirty_expr_syms_end = larger(resolved.dirty_expr_syms_end, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_syms_get(
@@ -2447,7 +2459,7 @@ public machine call_routes_set(
             resolved.dirty_call_routes_end = larger(resolved.dirty_call_routes_end, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine call_routes_get(
@@ -2497,7 +2509,7 @@ public machine scalar_guarantee_owner_set(
             resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine scalar_guarantee_owner_get(
@@ -2547,7 +2559,7 @@ public machine fact_syms_set(
             resolved.dirty_syntax.facts = larger(resolved.dirty_syntax.facts, slot + 1u64);
         },
         false -> {}
-    }
+    };
 }
 
 public machine fact_syms_get(
@@ -2588,7 +2600,7 @@ public machine file_aliases_set(
 )
     reaches |vm|::OsPageMemory
 {
-    transition slot < MAX_FILE_ALIASES && ensure_file_alias_len(resolved, slot + 1u64) {
+    match slot < MAX_FILE_ALIASES && ensure_file_alias_len(resolved, slot + 1u64) {
         true -> {
             let rows: @mutable [FileAlias] = |dyn|::as_mut_slice::<FileAlias>(@mutable resolved.file_aliases);
             match slot < rows.length {
@@ -2599,7 +2611,7 @@ public machine file_aliases_set(
             }
         },
         false -> record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, slot +| 1, 0, 0, 0, 0)
-    }
+    };
 }
 
 public machine file_aliases_get(
@@ -2647,7 +2659,7 @@ public machine first_file_alias_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine first_file_alias_get(
@@ -2695,7 +2707,7 @@ public machine next_file_alias_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine next_file_alias_get(
@@ -2743,7 +2755,7 @@ public machine symbol_kind_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_kind_get(
@@ -2791,7 +2803,7 @@ public machine symbol_parent_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_parent_get(
@@ -2839,7 +2851,7 @@ public machine symbol_name_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_name_get(
@@ -2887,7 +2899,7 @@ public machine parent_name_next_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_name_next_get(
@@ -2935,7 +2947,7 @@ public machine parent_name_prev_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_name_prev_get(
@@ -2983,7 +2995,7 @@ public machine parent_child_first_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_child_first_get(
@@ -3031,7 +3043,7 @@ public machine parent_child_last_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_child_last_get(
@@ -3079,7 +3091,7 @@ public machine parent_child_next_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_child_next_get(
@@ -3127,7 +3139,7 @@ public machine symbol_child_bloom_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_child_bloom_get(
@@ -3175,7 +3187,7 @@ public machine parent_name_first_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_name_first_get(
@@ -3223,7 +3235,7 @@ public machine parent_name_last_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_name_last_get(
@@ -3271,7 +3283,7 @@ public machine parent_decl_kind_first_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parent_decl_kind_first_get(
@@ -3319,7 +3331,7 @@ public machine module_is_toolchain_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_is_toolchain_get(
@@ -3367,7 +3379,7 @@ public machine module_is_foundation_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_is_foundation_get(
@@ -3415,7 +3427,7 @@ public machine module_intrinsic_file_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_intrinsic_file_get(
@@ -3463,7 +3475,7 @@ public machine module_filename_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_filename_get(
@@ -3511,7 +3523,7 @@ public machine imported_files_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine imported_files_get(
@@ -3559,7 +3571,7 @@ public machine module_contract_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_contract_get(
@@ -3607,7 +3619,7 @@ public machine build_prelude_data_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine build_prelude_data_get(
@@ -3655,7 +3667,7 @@ public machine module_in_build_scope_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_in_build_scope_get(
@@ -3703,7 +3715,7 @@ public machine symbol_is_public_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_is_public_get(
@@ -3751,7 +3763,7 @@ public machine symbol_is_boundary_trait_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_is_boundary_trait_get(
@@ -3799,7 +3811,7 @@ public machine has_applied_boundary_parent_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine has_applied_boundary_parent_get(
@@ -3847,7 +3859,7 @@ public machine symbol_non_inheritable_data_value_param_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_non_inheritable_data_value_param_get(
@@ -3895,7 +3907,7 @@ public machine generic_binders_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine generic_binders_get(
@@ -3943,7 +3955,7 @@ public machine parameter_role_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine parameter_role_get(
@@ -3991,7 +4003,7 @@ public machine width_parameter_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine width_parameter_get(
@@ -4039,7 +4051,7 @@ public machine type_field_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine type_field_get(
@@ -4087,7 +4099,7 @@ public machine erased_field_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine erased_field_get(
@@ -4135,7 +4147,7 @@ public machine implementation_heads_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine implementation_heads_get(
@@ -4183,7 +4195,7 @@ public machine provider_aliases_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine provider_aliases_get(
@@ -4231,7 +4243,7 @@ public machine symbol_decl_index_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine symbol_decl_index_get(
@@ -4279,7 +4291,7 @@ public machine machine_name_spans_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine machine_name_spans_get(
@@ -4327,7 +4339,7 @@ public machine installed_machine_header_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine installed_machine_header_get(
@@ -4375,7 +4387,7 @@ public machine core_vocabulary_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine core_vocabulary_get(
@@ -4423,7 +4435,7 @@ public machine machine_attached_data_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine machine_attached_data_get(
@@ -4471,7 +4483,7 @@ public machine machine_bodies_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine machine_bodies_get(
@@ -4519,7 +4531,7 @@ public machine call_demanded_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine call_demanded_get(
@@ -4567,7 +4579,7 @@ public machine expression_references_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expression_references_get(
@@ -4615,7 +4627,7 @@ public machine invoked_requirements_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine invoked_requirements_get(
@@ -4663,7 +4675,7 @@ public machine operator_next_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine operator_next_get(
@@ -4711,7 +4723,7 @@ public machine machine_overloads_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine machine_overloads_get(
@@ -4759,7 +4771,7 @@ public machine checked_termination_kind_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine checked_termination_kind_get(
@@ -4807,7 +4819,7 @@ public machine ranking_views_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine ranking_views_get(
@@ -4855,7 +4867,7 @@ public machine natural_ranking_view_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine natural_ranking_view_get(
@@ -4903,7 +4915,7 @@ public machine alias_targets_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine alias_targets_get(
@@ -4951,7 +4963,7 @@ public machine layout_types_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine layout_types_get(
@@ -4999,7 +5011,7 @@ public machine callable_alias_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine callable_alias_get(
@@ -5047,7 +5059,7 @@ public machine type_parameters_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine type_parameters_get(
@@ -5096,7 +5108,7 @@ public machine data_lifetime_count_set(
             mark_cold(resolved, COLD_DATA_LIFETIME_COUNT, slot);
         },
         false -> {}
-    }
+    };
 }
 
 public machine data_lifetime_count_get(
@@ -5144,7 +5156,7 @@ public machine stored_view_owner_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine stored_view_owner_get(
@@ -5192,7 +5204,7 @@ public machine multiplicity_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine multiplicity_get(
@@ -5293,7 +5305,7 @@ machine record_hash_capacity(
     resolved: @mutable ResolvedSyntaxSideTable,
     needed: u64
 ) {
-    match {
+    transition {
         resolved.parent_name_first.length < needed ->
             record_capacity(resolved, CapacityTable::ParentNameFirst, resolved.parent_name_first.length, needed, 0, 0, 0, 0),
         resolved.parent_name_last.length < needed ->
@@ -5380,13 +5392,13 @@ public machine ensure_file_alias_len(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition needed <= MAX_FILE_ALIASES && |dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
+    let outcome: bool8 = match needed <= MAX_FILE_ALIASES && |dyn|::ensure_len_zeroed_in_place::<FileAlias>(@mutable resolved.file_aliases, needed) {
         false -> {
             record_capacity(resolved, CapacityTable::FileAliases, resolved.file_alias_count, needed, 0, 0, 0, 0);
             false
         },
         true -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.next_file_alias, needed) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.next_file_alias, needed) {
                 false -> {
                     record_capacity(resolved, CapacityTable::NextFileAlias, resolved.next_file_alias.length, needed, 0, 0, 0, 0);
                     false
@@ -5394,7 +5406,8 @@ public machine ensure_file_alias_len(
                 true -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 public data NamePoolCreateOutcome {
@@ -5406,23 +5419,23 @@ public machine name_pool_create(
 ) -> NamePoolCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u8>(0u64) {
+    let outcome: NamePoolCreateOutcome = match |dyn|::allocate::<u8>(0u64) {
         |dyn|::CreateOutcome::Failed -> NamePoolCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bytes } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move bytes);
                     NamePoolCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as starts } -> {
-                    transition |dyn|::allocate::<u16>(0u64) {
+                    match |dyn|::allocate::<u16>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move starts);
                             |dyn|::release::<u8>(move bytes);
                             NamePoolCreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as lengths } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u16>(move lengths);
                                     |dyn|::release::<u32>(move starts);
@@ -5430,7 +5443,7 @@ public machine name_pool_create(
                                     NamePoolCreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as hashes } -> {
-                                    transition |dyn|::allocate::<u64>(0u64) {
+                                    match |dyn|::allocate::<u64>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<u32>(move hashes);
                                             |dyn|::release::<u16>(move lengths);
@@ -5457,7 +5470,8 @@ public machine name_pool_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine name_pool_release(
@@ -5537,12 +5551,12 @@ public machine name_starts_set(
     ensures pool.starts.length == old(pool.starts.length)
 {
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.starts);
-    transition slot < rows.length {
+    match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine name_lengths_slice(
@@ -5580,12 +5594,12 @@ public machine name_lengths_set(
     ensures pool.lengths.length == old(pool.lengths.length)
 {
     let rows: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable pool.lengths);
-    transition slot < rows.length {
+    match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine name_hashes_slice(
@@ -5623,12 +5637,12 @@ public machine name_hashes_set(
     ensures pool.hashes.length == old(pool.hashes.length)
 {
     let rows: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.hashes);
-    transition slot < rows.length {
+    match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine name_buckets_slice(
@@ -5666,12 +5680,12 @@ public machine name_buckets_set(
     ensures pool.buckets.length == old(pool.buckets.length)
 {
     let rows: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable pool.buckets);
-    transition slot < rows.length {
+    match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine name_pool_clear(
@@ -5722,23 +5736,24 @@ public machine resolved_syntax_side_table_create(
 ) -> ResolvedSyntaxSideTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition seeded_snapshot_create() {
+    let outcome: ResolvedSyntaxSideTableCreateOutcome = match seeded_snapshot_create() {
         SeededSnapshotCreateOutcome::Failed -> ResolvedSyntaxSideTableCreateOutcome::Failed,
         SeededSnapshotCreateOutcome::Ok { snap } -> {
-            transition name_pool_create() {
+            match name_pool_create() {
                 NamePoolCreateOutcome::Failed -> {
                     seeded_snapshot_release(move snap);
                     ResolvedSyntaxSideTableCreateOutcome::Failed
                 },
                 NamePoolCreateOutcome::Ok { pool as names } -> {
-                    transition create_base_groups(move snap, move names) {
+                    match create_base_groups(move snap, move names) {
                         ResolvedSyntaxSideTableCreateOutcome::Failed -> ResolvedSyntaxSideTableCreateOutcome::Failed,
                         ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> ResolvedSyntaxSideTableCreateOutcome::Ok { resolved: move resolved }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RsideDynBase [linear] {
@@ -5758,25 +5773,25 @@ machine rside_dyn_base_create(
 ) -> RsideDynBaseCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: RsideDynBaseCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             RsideDynBaseCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as occurrence_symbols } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move occurrence_symbols);
                     RsideDynBaseCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as occurrence_owners } -> {
-                    transition |dyn|::allocate::<CallRoute>(0u64) {
+                    match |dyn|::allocate::<CallRoute>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move occurrence_owners);
                             |dyn|::release::<u32>(move occurrence_symbols);
                             RsideDynBaseCreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as occurrence_routes } -> {
-                            transition |dyn|::allocate::<BoundaryParent>(0u64) {
+                            match |dyn|::allocate::<BoundaryParent>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<CallRoute>(move occurrence_routes);
                                     |dyn|::release::<u32>(move occurrence_owners);
@@ -5784,7 +5799,7 @@ machine rside_dyn_base_create(
                                     RsideDynBaseCreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as boundary_parents } -> {
-                                    transition |dyn|::allocate::<u32>(0u64) {
+                                    match |dyn|::allocate::<u32>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<BoundaryParent>(move boundary_parents);
                                             |dyn|::release::<CallRoute>(move occurrence_routes);
@@ -5793,7 +5808,7 @@ machine rside_dyn_base_create(
                                             RsideDynBaseCreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as non_inheritable_data_value_params } -> {
-                                            transition |dyn|::allocate::<MembershipDomain>(0u64) {
+                                            match |dyn|::allocate::<MembershipDomain>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u32>(move non_inheritable_data_value_params);
                                                     |dyn|::release::<BoundaryParent>(move boundary_parents);
@@ -5824,7 +5839,8 @@ machine rside_dyn_base_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rside_dyn_base_release(
@@ -5864,25 +5880,25 @@ machine rsidecolhalfa_create(
 ) -> RsideColHalfACreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition rsidecolgroup0_create() {
+    let outcome: RsideColHalfACreateOutcome = match rsidecolgroup0_create() {
         RsideColGroup0CreateOutcome::Failed -> {
             RsideColHalfACreateOutcome::Failed
         },
         RsideColGroup0CreateOutcome::Ok { group as rsidecolgroup0 } -> {
-            transition rsidecolgroup1_create() {
+            match rsidecolgroup1_create() {
                 RsideColGroup1CreateOutcome::Failed -> {
                     rsidecolgroup0_release(move rsidecolgroup0);
                     RsideColHalfACreateOutcome::Failed
                 },
                 RsideColGroup1CreateOutcome::Ok { group as rsidecolgroup1 } -> {
-                    transition rsidecolgroup2_create() {
+                    match rsidecolgroup2_create() {
                         RsideColGroup2CreateOutcome::Failed -> {
                             rsidecolgroup1_release(move rsidecolgroup1);
                             rsidecolgroup0_release(move rsidecolgroup0);
                             RsideColHalfACreateOutcome::Failed
                         },
                         RsideColGroup2CreateOutcome::Ok { group as rsidecolgroup2 } -> {
-                            transition rsidecolgroup3_create() {
+                            match rsidecolgroup3_create() {
                                 RsideColGroup3CreateOutcome::Failed -> {
                                     rsidecolgroup2_release(move rsidecolgroup2);
                                     rsidecolgroup1_release(move rsidecolgroup1);
@@ -5890,7 +5906,7 @@ machine rsidecolhalfa_create(
                                     RsideColHalfACreateOutcome::Failed
                                 },
                                 RsideColGroup3CreateOutcome::Ok { group as rsidecolgroup3 } -> {
-                                    transition rsidecolgroup4_create() {
+                                    match rsidecolgroup4_create() {
                                         RsideColGroup4CreateOutcome::Failed -> {
                                             rsidecolgroup3_release(move rsidecolgroup3);
                                             rsidecolgroup2_release(move rsidecolgroup2);
@@ -5917,7 +5933,8 @@ machine rsidecolhalfa_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rsidecolhalfa_release(
@@ -5954,25 +5971,25 @@ machine rsidecolhalfb_create(
 ) -> RsideColHalfBCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition rsidecolgroup5_create() {
+    let outcome: RsideColHalfBCreateOutcome = match rsidecolgroup5_create() {
         RsideColGroup5CreateOutcome::Failed -> {
             RsideColHalfBCreateOutcome::Failed
         },
         RsideColGroup5CreateOutcome::Ok { group as rsidecolgroup5 } -> {
-            transition rsidecolgroup6_create() {
+            match rsidecolgroup6_create() {
                 RsideColGroup6CreateOutcome::Failed -> {
                     rsidecolgroup5_release(move rsidecolgroup5);
                     RsideColHalfBCreateOutcome::Failed
                 },
                 RsideColGroup6CreateOutcome::Ok { group as rsidecolgroup6 } -> {
-                    transition rsidecolgroup7_create() {
+                    match rsidecolgroup7_create() {
                         RsideColGroup7CreateOutcome::Failed -> {
                             rsidecolgroup6_release(move rsidecolgroup6);
                             rsidecolgroup5_release(move rsidecolgroup5);
                             RsideColHalfBCreateOutcome::Failed
                         },
                         RsideColGroup7CreateOutcome::Ok { group as rsidecolgroup7 } -> {
-                            transition rsidecolgroup8_create() {
+                            match rsidecolgroup8_create() {
                                 RsideColGroup8CreateOutcome::Failed -> {
                                     rsidecolgroup7_release(move rsidecolgroup7);
                                     rsidecolgroup6_release(move rsidecolgroup6);
@@ -5995,7 +6012,8 @@ machine rsidecolhalfb_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine create_base_groups(
@@ -6004,14 +6022,14 @@ machine create_base_groups(
 ) -> ResolvedSyntaxSideTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition rside_dyn_base_create() {
+    let outcome: ResolvedSyntaxSideTableCreateOutcome = match rside_dyn_base_create() {
         RsideDynBaseCreateOutcome::Failed -> {
             name_pool_release(move names);
             seeded_snapshot_release(move seeded_snap);
             ResolvedSyntaxSideTableCreateOutcome::Failed
         },
         RsideDynBaseCreateOutcome::Ok { base } -> {
-            transition rsidecolhalfa_create() {
+            match rsidecolhalfa_create() {
                 RsideColHalfACreateOutcome::Failed -> {
                     rside_dyn_base_release(move base);
                     name_pool_release(move names);
@@ -6019,7 +6037,7 @@ machine create_base_groups(
                     ResolvedSyntaxSideTableCreateOutcome::Failed
                 },
                 RsideColHalfACreateOutcome::Ok { half as half_a } -> {
-                    transition rsidecolhalfb_create() {
+                    match rsidecolhalfb_create() {
                         RsideColHalfBCreateOutcome::Failed -> {
                             rsidecolhalfa_release(move half_a);
                             rside_dyn_base_release(move base);
@@ -6035,7 +6053,8 @@ machine create_base_groups(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assemble_rside(
@@ -6384,7 +6403,7 @@ public machine bundled_layout_type(
     name: @[u8]
 ) -> u8 {
     let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-    match {
+    transition {
         !intrinsic.found -> LAYOUT_TYPE_NONE,
         intrinsic.intrinsic.tag == |sealed|::SI_LAYOUT_STORAGE_DATA -> LAYOUT_STORAGE,
         intrinsic.intrinsic.tag == |sealed|::SI_PLACED_ACCESSOR_TEMPLATE -> LAYOUT_ACCESSOR,
@@ -6397,11 +6416,12 @@ public machine layout_type(
     symbol: u32
 ) -> u8 {
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: u8 = match {
         id == 0 || symbol > resolved.symbol_count || id > resolved.layout_types.length || id > resolved.symbol_kind.length -> LAYOUT_TYPE_NONE,
         symbol_kind_get(resolved, id - 1) != KIND_DATA -> LAYOUT_TYPE_NONE,
         _ -> layout_types_get(resolved, id - 1)
-    }
+    };
+    outcome
 }
 
 public machine symbol_vocabulary(
@@ -6448,7 +6468,7 @@ public machine record_refusal(
     existing_symbol: u32,
     related_symbol: u32
 ) {
-    transition resolved.refusal.kind == REFUSAL_NONE {
+    match resolved.refusal.kind == REFUSAL_NONE {
         true -> {
             resolved.refusal = ResolveRefusal {
                 kind: kind,
@@ -6460,7 +6480,7 @@ public machine record_refusal(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine file_scope(
@@ -6468,10 +6488,11 @@ machine file_scope(
     module_symbol: u32
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         slot >= MAX_SYMBOLS || module_symbol <= ROOT_SYMBOL || module_symbol > resolved.symbol_count -> false,
         _ -> symbol_kind_get(resolved, slot) == KIND_MODULE && symbol_name_get(resolved, slot) == 0 && symbol_parent_get(resolved, slot) == SYMBOL_NONE
-    }
+    };
+    outcome
 }
 
 public machine contract_module(
@@ -6479,10 +6500,11 @@ public machine contract_module(
     module_symbol: u32
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
-    transition slot < MAX_SYMBOLS {
+    let outcome: bool8 = match slot < MAX_SYMBOLS {
         true -> module_contract_get(resolved, slot) && file_scope(resolved, module_symbol),
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine retain_contract_module(
@@ -6490,7 +6512,7 @@ public machine retain_contract_module(
     module_symbol: u32
 ) -> bool8 {
     let slot: u64 = (module_symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         slot >= MAX_SYMBOLS -> false,
         !file_scope(resolved, module_symbol) || isa_module_prefix(resolved, module_symbol).length != 0 -> false,
         _ -> {
@@ -6498,7 +6520,8 @@ public machine retain_contract_module(
             module_contract_set(resolved, slot, true);
             true
         }
-    }
+    };
+    outcome
 }
 
 // The module's catalog identity survives page changes. Only bodyless
@@ -6509,11 +6532,12 @@ public machine installed_intrinsic(
 ) -> |sealed|::SealedIntrinsicResult {
     let missing: |sealed|::SealedIntrinsicResult = |sealed|::SealedIntrinsicResult { .. };
     let index: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: |sealed|::SealedIntrinsicResult = match {
         symbol == 0 || symbol > resolved.symbol_count || index >= MAX_SYMBOLS -> missing,
         !installed_machine_header_get(resolved, index) || symbol_kind_get(resolved, index) != KIND_MACHINE -> missing,
         _ -> classify(resolved, symbol_parent_get(resolved, index), symbol_name_get(resolved, index), missing)
-    }
+    };
+    outcome
 
     machine classify(
         resolved: @ResolvedSyntaxSideTable,
@@ -6523,19 +6547,20 @@ public machine installed_intrinsic(
     ) -> |sealed|::SealedIntrinsicResult {
         let module: u64 = (owner as u64) -| 1;
         let slot: u64 = (name as u64) -| 1;
-        transition {
+        let outcome: |sealed|::SealedIntrinsicResult = match {
             module >= MAX_SYMBOLS || !file_scope(resolved, owner) || module_intrinsic_file_get(resolved, module) == 0 -> missing,
             name == 0 || name > resolved.names.count || slot >= MAX_NAMES -> missing,
             _ -> {
                 let start: u64 = name_starts_get(@resolved.names, slot) as u64;
                 let end: u64 = start + (name_lengths_get(@resolved.names, slot) as u64);
-                transition end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
+                match end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
                     true ->
                         |sealed|::sealed_intrinsic_classify_bundled(module_intrinsic_file_get(resolved, module), @name_bytes_slice(@resolved.names)[start..end]),
                     false -> missing
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -6546,12 +6571,13 @@ public machine isa_module_prefix(
     module_symbol: u32
 ) -> @[u8] {
     let slot: u64 = (module_symbol as u64) -| 1;
-    transition {
+    let outcome: @[u8] = match {
         !file_scope(resolved, module_symbol) || slot >= MAX_SYMBOLS -> "",
         module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_X86_64 -> "x86_64::",
         module_intrinsic_file_get(resolved, slot) == |core_files|::BF_CORE_AARCH64 -> "aarch64::",
         _ -> ""
-    }
+    };
+    outcome
 }
 
 machine copy_slice_into_slice(
@@ -6562,7 +6588,7 @@ machine copy_slice_into_slice(
     requires destination.length == source.length && offset <= source.length
     terminates by source.length - offset
 {
-    transition {
+    match {
         source.length - offset >= 8u64 -> {
             |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
             copy_slice_into_slice(destination, source, offset + 8u64)
@@ -6576,7 +6602,7 @@ machine copy_slice_into_slice(
             destination[offset] = source[offset];
             copy_slice_into_slice(destination, source, offset + 1u64)
         }
-    }
+    };
 }
 
 public machine name_equals(
@@ -6584,17 +6610,17 @@ public machine name_equals(
     name_id: u32,
     target: @[u8]
 ) -> bool8 {
-    transition name_id == 0u32 {
+    let outcome: bool8 = match name_id == 0u32 {
         true -> false,
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
-            transition slot < (pool.count as u64) && slot < MAX_NAMES {
+            match slot < (pool.count as u64) && slot < MAX_NAMES {
                 true -> {
                     let start: u64 = name_starts_get(pool, slot) as u64;
                     let length: u64 = name_lengths_get(pool, slot) as u64;
                     let end: u64 = start + length;
                     let bytes_view: @[u8] = name_bytes_slice(pool);
-                    transition length == target.length && start <= end && end <= bytes_view.length {
+                    match length == target.length && start <= end && end <= bytes_view.length {
                         true -> spelling_equals(@bytes_view[start..end], target),
                         false -> false
                     }
@@ -6602,7 +6628,8 @@ public machine name_equals(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mix_u64(
@@ -6649,7 +6676,7 @@ machine hash_name_bytes(
         requires offset <= bytes.length
         terminates by bytes.length - offset
     {
-        transition {
+        let outcome: u64 = match {
             bytes.length - offset >= 16u64 && offset <= 18446744073709551599u64 -> {
                 let word_a: u64 = |byte_obs|::load_u64_le(bytes, offset);
                 let word_b: u64 = |byte_obs|::load_u64_le(bytes, offset + 8u64);
@@ -6660,7 +6687,8 @@ machine hash_name_bytes(
                 ((acc_a +% acc_b) ^ word) *% 5871781006564002453u64
             },
             _ -> acc_a +% acc_b
-        }
+        };
+        outcome
     }
 }
 
@@ -6864,7 +6892,7 @@ machine probe_name_text(
         requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        let outcome: NameProbeResult = match steps >= bucket_cap {
             true -> NameProbeResult { found: false, name_id: 0u32, bucket: NAME_HASH_BUCKETS },
             false -> {
                 let word: u64 = name_buckets_get(pool, bucket);
@@ -6872,11 +6900,11 @@ machine probe_name_text(
                     true -> (word & NAME_BUCKET_ID_MASK) as u32,
                     false -> 0u32
                 };
-                transition entry == 0u32 {
+                match entry == 0u32 {
                     true -> NameProbeResult { found: false, name_id: 0u32, bucket: bucket },
                     false -> {
                         let slot: u64 = (entry as u64) - 1u64;
-                        transition (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && name_hashes_get(pool, slot) == hash && name_slot_matches(
+                        match (word & NAME_BUCKET_TAG_MASK) == want_tag && slot < limit && name_hashes_get(pool, slot) == hash && name_slot_matches(
                                 pool,
                                 slot,
                                 text
@@ -6888,7 +6916,8 @@ machine probe_name_text(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -6930,7 +6959,7 @@ public machine rebuild_name_index(
         requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 let start: u64 = name_starts_get(pool, slot) as u64;
@@ -6948,7 +6977,7 @@ public machine rebuild_name_index(
                 };
                 insert_all(pool, epoch, epoch_u64, mask, bucket_cap, slot + 1u64, limit)
             }
-        }
+        };
     }
 
     machine place_slot(
@@ -6967,7 +6996,7 @@ public machine rebuild_name_index(
         requires slot < MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        match steps >= bucket_cap {
             true -> {},
             false -> {
                 let word: u64 = name_buckets_get(pool, bucket);
@@ -6975,7 +7004,7 @@ public machine rebuild_name_index(
                     true -> (word & NAME_BUCKET_ID_MASK) as u32,
                     false -> 0u32
                 };
-                transition entry == 0u32 {
+                match entry == 0u32 {
                     true -> {
                         name_buckets_set(pool, bucket, pack_name_bucket(epoch, hash, length, (slot + 1u64) as u32));
                     },
@@ -7012,7 +7041,7 @@ public machine rebuild_name_index(
                             },
                             false -> false
                         };
-                        transition duplicate {
+                        match duplicate {
                             true -> {},
                             false ->
                                 place_slot(
@@ -7032,7 +7061,7 @@ public machine rebuild_name_index(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -7052,11 +7081,12 @@ public machine lookup_name_id(
     text: @[u8]
 ) -> u32 {
     let limit: u64 = pool.count as u64;
-    transition {
+    let outcome: u32 = match {
         limit == 0u64 || limit > MAX_NAMES -> 0u32,
         name_index_fresh(pool) -> probe_name_text(pool, text, hash_name_bytes(text), limit).name_id,
         _ -> scan(pool, text, 0u64, limit)
-    }
+    };
+    outcome
 
     machine scan(
         pool: @NamePool,
@@ -7067,15 +7097,16 @@ public machine lookup_name_id(
         requires slot <= limit && limit <= MAX_NAMES
         terminates by limit - slot
     {
-        transition slot < limit {
+        let outcome: u32 = match slot < limit {
             true -> {
-                transition name_slot_matches(pool, slot, text) {
+                match name_slot_matches(pool, slot, text) {
                     true -> (slot + 1u64) as u32,
                     false -> scan(pool, text, slot + 1u64, limit)
                 }
             },
             false -> 0u32
-        }
+        };
+        outcome
     }
 }
 
@@ -7088,7 +7119,7 @@ public machine intern_name(
     let slot: u64 = pool.count as u64;
     sync_name_index(pool);
     let buckets: u64 = active_name_buckets(pool);
-    transition {
+    let outcome: u32 = match {
         !name_index_fresh(pool) -> 0u32,
         !ensure_name_buckets_len(pool, buckets) -> name_failure(pool, CapacityTable::NameBuckets, pool.buckets.length, buckets),
         _ -> {
@@ -7097,7 +7128,7 @@ public machine intern_name(
             let base: u64 = pool.byte_len as u64;
             let needed: u64 = base +| text.length;
             let grow: bool8 = slot >= buckets / 2u64;
-            transition {
+            match {
                 probe.found -> probe.name_id,
                 slot >= MAX_NAMES -> name_failure(pool, CapacityTable::Names, slot, slot + 1),
                 text.length > 65535u64 -> name_failure(pool, CapacityTable::NameLengths, 65535, text.length),
@@ -7107,7 +7138,7 @@ public machine intern_name(
                     name_failure(pool, CapacityTable::NameBuckets, buckets, buckets * 2),
                 _ -> {
                     let bytes_mut: @mutable [u8] = name_bytes_mut_slice(pool);
-                    transition base <= needed && needed <= bytes_mut.length && needed - base == text.length {
+                    match base <= needed && needed <= bytes_mut.length && needed - base == text.length {
                         false -> name_failure(pool, CapacityTable::NameBytes, base, needed),
                         true -> {
                             copy_slice_into_slice(@mutable bytes_mut[base..needed], text, 0u64);
@@ -7131,7 +7162,8 @@ public machine intern_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const KIND_BITS_TYPE: u32 = 6960u32;
@@ -7142,11 +7174,11 @@ public machine kind_in_namespace(
     kind: u8,
     namespace_mask: u32
 ) -> bool8 {
-    transition kind < 32u8 {
+    let outcome: bool8 = match kind < 32u8 {
         false -> false,
         true -> {
             let bit: u32 = 1u32 << (kind as u32);
-            transition {
+            match {
                 namespace_mask == (NS_VALUE | NS_TYPE) -> (bit & KIND_BITS_VALUE_OR_TYPE) != 0u32,
                 namespace_mask == NS_VALUE -> (bit & KIND_BITS_VALUE) != 0u32,
                 namespace_mask == NS_TYPE -> (bit & KIND_BITS_TYPE) != 0u32,
@@ -7187,7 +7219,8 @@ public machine kind_in_namespace(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast single-call resolver for plain unqualified source-backed value/type
@@ -7225,10 +7258,11 @@ public machine resolve_source_type_fast(
     end: u64,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    transition scope_symbol > 0u32 && (scope_symbol as u64) <= MAX_SYMBOLS && symbol_kind_get(resolved, (scope_symbol - 1u32) as u64) == KIND_DATA {
+    let outcome: u32 = match scope_symbol > 0u32 && (scope_symbol as u64) <= MAX_SYMBOLS && symbol_kind_get(resolved, (scope_symbol - 1u32) as u64) == KIND_DATA {
         true -> SYMBOL_NONE,
         false -> resolve_source_in_kind_fast(source, scope_symbol, start, end, KIND_BITS_TYPE, false, false, resolved)
-    }
+    };
+    outcome
 }
 
 machine resolve_source_in_kind_fast(
@@ -7262,7 +7296,7 @@ machine resolve_source_in_kind_fast(
         requires !resolved.symbol_index_wide && (resolved.symbol_count as u64) <= MAX_SYMBOLS && (resolved.names.count as u64) <= MAX_NAMES
     {
         let size: u64 = text.length;
-        transition size == 0u64 || size > 65535u64 {
+        let outcome: u32 = match size == 0u64 || size > 65535u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let seed: u64 = size *% 5871781006564002453u64;
@@ -7306,7 +7340,7 @@ machine resolve_source_in_kind_fast(
                     ((hash as u64) & name_mask) & NAME_HASH_MASK,
                     0u64
                 );
-                transition name_id == 0u32 {
+                match name_id == 0u32 {
                     true -> SYMBOL_NONE,
                     false -> {
                         let sym_limit: u64 = resolved.symbol_count as u64;
@@ -7323,14 +7357,15 @@ machine resolve_source_in_kind_fast(
                             allow_runtime,
                             resolved.symbol_count as u64
                         );
-                        transition found == SYMBOL_NONE || (check_overload && overloaded(resolved, found)) {
+                        match found == SYMBOL_NONE || (check_overload && overloaded(resolved, found)) {
                             true -> SYMBOL_NONE,
                             false -> found
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_name_fast(
@@ -7348,11 +7383,11 @@ machine resolve_source_in_kind_fast(
         requires limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        let outcome: u32 = match steps >= bucket_cap {
             true -> 0u32,
             false -> {
                 let word: u64 = name_buckets_get(pool, bucket);
-                transition (word >> 48u64) != epoch_u64 || (word & NAME_BUCKET_ID_MASK) == 0u64 {
+                match (word >> 48u64) != epoch_u64 || (word & NAME_BUCKET_ID_MASK) == 0u64 {
                     true -> 0u32,
                     false -> {
                         let entry: u32 = (word & NAME_BUCKET_ID_MASK) as u32;
@@ -7361,7 +7396,7 @@ machine resolve_source_in_kind_fast(
                             false -> false,
                             true -> name_slot_fast_matches(pool, slot, hash, text)
                         };
-                        transition hit {
+                        match hit {
                             true -> entry,
                             false ->
                                 find_name_fast(
@@ -7380,7 +7415,8 @@ machine resolve_source_in_kind_fast(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine name_slot_fast_matches(
@@ -7391,18 +7427,19 @@ machine resolve_source_in_kind_fast(
     ) -> bool8
         requires slot < MAX_NAMES
     {
-        transition name_hashes_get(pool, slot) != hash {
+        let outcome: bool8 = match name_hashes_get(pool, slot) != hash {
             true -> false,
             false -> {
                 let start: u64 = name_starts_get(pool, slot) as u64;
                 let length: u64 = name_lengths_get(pool, slot) as u64;
                 let bytes_view: @[u8] = name_bytes_slice(pool);
-                transition length == text.length && start <= bytes_view.length && length <= bytes_view.length - start {
+                match length == text.length && start <= bytes_view.length && length <= bytes_view.length - start {
                     false -> false,
                     true -> bytes_fast_equal(@bytes_view[start..start + length], text)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bytes_fast_equal(
@@ -7412,7 +7449,7 @@ machine resolve_source_in_kind_fast(
         requires stored.length == text.length
     {
         let size: u64 = stored.length;
-        transition {
+        let outcome: bool8 = match {
             size >= 8u64 && size <= 16u64 ->
                 |byte_obs|::load_u64_le(stored, 0u64) == |byte_obs|::load_u64_le(text, 0u64) && |byte_obs|::load_u64_le(stored, size - 8u64) == |byte_obs|::load_u64_le(
                     text,
@@ -7425,7 +7462,8 @@ machine resolve_source_in_kind_fast(
                 ),
             size > 0u64 && size < 4u64 -> stored[0u64] == text[0u64] && stored[size - 1u64] == text[size - 1u64] && stored[size / 2u64] == text[size / 2u64],
             _ -> spelling_equals(stored, text)
-        }
+        };
+        outcome
     }
 
     machine walk_fast(
@@ -7442,11 +7480,11 @@ machine resolve_source_in_kind_fast(
         requires name_id != 0u32 && limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition fuel == 0u64 || current_scope == SYMBOL_NONE {
+        let outcome: u32 = match fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
                 let p_slot: u64 = (current_scope as u64) - 1u64;
-                transition p_slot >= MAX_SYMBOLS {
+                match p_slot >= MAX_SYMBOLS {
                     true -> SYMBOL_NONE,
                     false -> {
                         let bloom_hit: bool8 = (symbol_child_bloom_get(resolved, p_slot) & bloom_mask) == bloom_mask;
@@ -7470,11 +7508,11 @@ machine resolve_source_in_kind_fast(
                                 }
                             }
                         };
-                        transition found != SYMBOL_NONE {
+                        match found != SYMBOL_NONE {
                             true -> found,
                             false -> {
                                 let pk: u8 = symbol_kind_get(resolved, p_slot);
-                                transition pk == KIND_MODULE && resolved.has_file_selection {
+                                match pk == KIND_MODULE && resolved.has_file_selection {
                                     true -> SYMBOL_NONE,
                                     false -> {
                                         let next_allow: bool8 = allow_runtime && pk != KIND_MACHINE && pk != KIND_STATE;
@@ -7487,7 +7525,8 @@ machine resolve_source_in_kind_fast(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine probe_pn_fast(
@@ -7502,15 +7541,15 @@ machine resolve_source_in_kind_fast(
         requires bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps
     {
-        transition steps >= SMALL_SYMBOL_HASH_BUCKETS {
+        let outcome: u64 = match steps >= SMALL_SYMBOL_HASH_BUCKETS {
             true -> SYMBOL_HASH_BUCKETS,
             false -> {
                 let word: u64 = parent_name_first_get(resolved, bucket);
-                transition (word >> 48u64) != epoch_u64 || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
+                match (word >> 48u64) != epoch_u64 || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
                     true -> SYMBOL_HASH_BUCKETS,
                     false -> {
                         let slot: u64 = (word & SYMBOL_BUCKET_ID_MASK) - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
                                 && symbol_name_get(resolved, slot) == name_id {
                             true -> bucket,
                             false ->
@@ -7527,7 +7566,8 @@ machine resolve_source_in_kind_fast(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pick_rev_fast(
@@ -7541,24 +7581,25 @@ machine resolve_source_in_kind_fast(
         requires limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition cursor == 0u32 || fuel == 0u64 {
+        let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let slot: u64 = (cursor as u64) - 1u64;
-                transition slot < limit {
+                match slot < limit {
                     false -> SYMBOL_NONE,
                     true -> {
                         let kind: u8 = symbol_kind_get(resolved, slot);
                         let allowed: bool8 = kind < 32u8 && ((1u32 << (kind as u32)) & kind_bits) != 0u32 && (allow_runtime || (kind != KIND_PARAMETER
                             && kind != KIND_LOCAL && kind != KIND_PATTERN_BINDING));
-                        transition allowed {
+                        match allowed {
                             true -> cursor,
                             false -> pick_rev_fast(resolved, parent_name_prev_get(resolved, slot), kind_bits, allow_runtime, limit, fuel - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -7599,7 +7640,7 @@ machine active_symbol_buckets(
     ensures result > 0 && result <= SYMBOL_HASH_BUCKETS
 {
     let length: u64 = resolved.parent_name_first.length;
-    match resolved.symbol_index_wide && length > SMALL_SYMBOL_HASH_BUCKETS && length <= SYMBOL_HASH_BUCKETS {
+    transition resolved.symbol_index_wide && length > SMALL_SYMBOL_HASH_BUCKETS && length <= SYMBOL_HASH_BUCKETS {
         true -> length,
         false -> SMALL_SYMBOL_HASH_BUCKETS
     }
@@ -7619,7 +7660,7 @@ machine active_name_buckets(
     ensures result > 0 && result <= NAME_HASH_BUCKETS
 {
     let length: u64 = pool.buckets.length;
-    match pool.index_wide && length > SMALL_NAME_HASH_BUCKETS && length <= NAME_HASH_BUCKETS {
+    transition pool.index_wide && length > SMALL_NAME_HASH_BUCKETS && length <= NAME_HASH_BUCKETS {
         true -> length,
         false -> SMALL_NAME_HASH_BUCKETS
     }
@@ -7657,13 +7698,14 @@ machine claim_symbol_bucket(
     requires bucket < rows.length
 {
     let word: u64 = rows[bucket];
-    transition (word >> 48u64) != (packed >> 48u64) || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
+    let outcome: u64 = match (word >> 48u64) != (packed >> 48u64) || (word & SYMBOL_BUCKET_ID_MASK) == 0u64 {
         true -> {
             rows[bucket] = packed;
             0u64
         },
         false -> word
-    }
+    };
+    outcome
 }
 
 machine symbol_bucket_first(
@@ -7725,11 +7767,12 @@ public machine named_declaration(
         terminates by remaining
     {
         let id: u64 = symbol as u64;
-        transition {
+        let outcome: u32 = match {
             remaining == 0 || id == 0 || symbol > resolved.symbol_count || id > resolved.symbol_kind.length -> SYMBOL_NONE,
             symbol_kind_get(resolved, id - 1) != KIND_TYPE_ALIAS -> symbol,
             _ -> follow(resolved, alias_targets_get(resolved, id - 1).named_symbol, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -7744,10 +7787,11 @@ public machine first_child_symbol(
     parent_symbol: u32
 ) -> u32 {
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
-    transition parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
         true -> parent_child_head(resolved, parent_slot),
         false -> SYMBOL_NONE
-    }
+    };
+    outcome
 }
 
 public machine next_sibling_symbol(
@@ -7755,10 +7799,11 @@ public machine next_sibling_symbol(
     symbol: u32
 ) -> u32 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    transition symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
         true -> parent_child_next_get(resolved, slot),
         false -> SYMBOL_NONE
-    }
+    };
+    outcome
 }
 
 // Children come in declaration order. Zero starts at the first one. Tables
@@ -7768,12 +7813,13 @@ public machine next_child_symbol(
     parent_symbol: u32,
     previous: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         parent_symbol == SYMBOL_NONE -> SYMBOL_NONE,
         !symbol_index_fresh(resolved) -> scan(resolved, parent_symbol, previous as u64),
         previous == SYMBOL_NONE -> first_child_symbol(resolved, parent_symbol),
         _ -> next_sibling_symbol(resolved, previous)
-    }
+    };
+    outcome
 
     machine scan(
         resolved: @ResolvedSyntaxSideTable,
@@ -7782,11 +7828,12 @@ public machine next_child_symbol(
     ) -> u32
         terminates by 18446744073709551615 - slot
     {
-        transition {
+        let outcome: u32 = match {
             slot >= MAX_SYMBOLS || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
             symbol_parent_get(resolved, slot) == parent_symbol -> (slot + 1) as u32,
             _ -> scan(resolved, parent_symbol, slot + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -7795,16 +7842,17 @@ public machine first_parent_name_symbol(
     parent_symbol: u32,
     name_id: u32
 ) -> u32 {
-    transition name_id == 0u32 || !symbol_index_fresh(resolved) {
+    let outcome: u32 = match name_id == 0u32 || !symbol_index_fresh(resolved) {
         true -> SYMBOL_NONE,
         false -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
-            transition bucket < SYMBOL_HASH_BUCKETS {
+            match bucket < SYMBOL_HASH_BUCKETS {
                 true -> symbol_bucket_first(resolved, bucket),
                 false -> SYMBOL_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine next_parent_name_symbol(
@@ -7812,10 +7860,11 @@ public machine next_parent_name_symbol(
     symbol: u32
 ) -> u32 {
     let slot: u64 = (symbol as u64) -| 1u64;
-    transition symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
+    let outcome: u32 = match symbol > 0u32 && slot < MAX_SYMBOLS && symbol_index_fresh(resolved) {
         true -> parent_name_next_get(resolved, slot),
         false -> SYMBOL_NONE
-    }
+    };
+    outcome
 }
 
 machine lookup_parent_name_bucket(
@@ -7834,7 +7883,7 @@ machine lookup_parent_name_bucket_with_bloom(
 ) -> u64 {
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
     let bloom_miss: bool8 = parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS && (symbol_child_bloom_get(resolved, parent_slot) & bloom_mask) != bloom_mask;
-    transition bloom_miss {
+    let outcome: u64 = match bloom_miss {
         true -> SYMBOL_HASH_BUCKETS,
         false -> {
             let hash: u64 = hash_parent_name(parent_symbol, name_id);
@@ -7844,7 +7893,8 @@ machine lookup_parent_name_bucket_with_bloom(
             let bucket_cap: u64 = active_symbol_buckets(resolved);
             probe(resolved, parent_symbol, name_id, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64)
         }
-    }
+    };
+    outcome
 
     machine probe(
         resolved: @ResolvedSyntaxSideTable,
@@ -7860,7 +7910,7 @@ machine lookup_parent_name_bucket_with_bloom(
         requires mask <= SYMBOL_HASH_MASK && bucket_cap <= SYMBOL_HASH_BUCKETS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        let outcome: u64 = match steps >= bucket_cap {
             true -> SYMBOL_HASH_BUCKETS,
             false -> {
                 let word: u64 = parent_name_first_get(resolved, bucket);
@@ -7868,11 +7918,11 @@ machine lookup_parent_name_bucket_with_bloom(
                     true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
                     false -> 0u32
                 };
-                transition first == 0u32 {
+                match first == 0u32 {
                     true -> SYMBOL_HASH_BUCKETS,
                     false -> {
                         let slot: u64 = (first as u64) - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < MAX_SYMBOLS && symbol_parent_get(resolved, slot) == parent_symbol
                                 && symbol_name_get(resolved, slot) == name_id {
                             true -> bucket,
                             false ->
@@ -7891,7 +7941,8 @@ machine lookup_parent_name_bucket_with_bloom(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -7922,16 +7973,16 @@ machine link_symbol_decl_kind(
         requires mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining
     {
-        transition remaining == 0u64 || bucket >= resolved.parent_decl_kind_first.length {
+        match remaining == 0u64 || bucket >= resolved.parent_decl_kind_first.length {
             true -> record_capacity(resolved, CapacityTable::ParentDeclKindFirst, resolved.parent_decl_kind_first.length, bucket + 1, 0, 0, 0, 0),
             false -> {
                 let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_decl_kind_first), bucket, packed);
                 let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
-                transition first == 0u64 {
+                match first == 0u64 {
                     true -> {},
                     false -> {
                         let existing_slot: u64 = first - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS && symbol_parent_get(
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && existing_slot < MAX_SYMBOLS && symbol_parent_get(
                                 resolved,
                                 existing_slot
                             ) == parent_symbol && symbol_decl_index_get(resolved, existing_slot) == decl_index && symbol_kind_get(resolved, existing_slot) == kind {
@@ -7942,7 +7993,7 @@ machine link_symbol_decl_kind(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -8035,17 +8086,17 @@ machine link_symbol_into_index(
         requires slot < MAX_SYMBOLS && mask <= SYMBOL_HASH_MASK && bucket < SYMBOL_HASH_BUCKETS && remaining <= SYMBOL_HASH_BUCKETS
         terminates by remaining
     {
-        transition remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
+        match remaining == 0u64 || bucket >= resolved.parent_name_first.length || bucket >= resolved.parent_name_last.length {
             true -> record_capacity(resolved, CapacityTable::ParentNameFirst, resolved.parent_name_first.length, bucket + 1, 0, 0, 0, 0),
             false -> {
                 let word: u64 = claim_symbol_bucket(|dyn|::as_mut_slice::<u64>(@mutable resolved.parent_name_first), bucket, packed);
                 let first: u64 = word & SYMBOL_BUCKET_ID_MASK;
                 let one_based: u32 = (slot + 1u64) as u32;
-                transition first == 0u64 {
+                match first == 0u64 {
                     true -> parent_name_last_set(resolved, bucket, one_based),
                     false -> {
                         let head_slot: u64 = first - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS && symbol_parent_get(
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == (packed & SYMBOL_BUCKET_TAG_MASK) && head_slot < MAX_SYMBOLS && symbol_parent_get(
                                 resolved,
                                 head_slot
                             ) == parent_symbol && symbol_name_get(resolved, head_slot) == name_id {
@@ -8065,7 +8116,7 @@ machine link_symbol_into_index(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -8103,13 +8154,13 @@ public machine rebuild_symbol_index(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 symbol_child_bloom_set(resolved, slot, 0u64);
                 clear_blooms(resolved, slot + 1u64, limit)
             }
-        }
+        };
     }
 
     machine link_all(
@@ -8120,7 +8171,7 @@ public machine rebuild_symbol_index(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 let parent_symbol: u32 = symbol_parent_get(resolved, slot);
@@ -8130,7 +8181,7 @@ public machine rebuild_symbol_index(
                 link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
                 link_all(resolved, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -8145,7 +8196,7 @@ machine index_file_aliases(
     requires remaining <= MAX_FILE_ALIASES && buckets > 0
     terminates by remaining
 {
-    transition remaining > 0 {
+    match remaining > 0 {
         true -> {
             let slot: u64 = remaining - 1;
             let bucket: u64 = file_aliases_get(resolved, slot).importer % buckets;
@@ -8155,7 +8206,7 @@ machine index_file_aliases(
             index_file_aliases(resolved, slot, buckets)
         },
         false -> {}
-    }
+    };
 }
 
 public machine sync_symbol_index(
@@ -8197,17 +8248,18 @@ public machine find_direct_child_in_namespace(
     namespace_mask: u32
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition {
+    let outcome: u32 = match {
         limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
-            transition bucket < SYMBOL_HASH_BUCKETS {
+            match bucket < SYMBOL_HASH_BUCKETS {
                 true -> walk_forward(resolved, symbol_bucket_first(resolved, bucket), namespace_mask, limit, limit),
                 false -> SYMBOL_NONE
             }
         },
         _ -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit)
-    }
+    };
+    outcome
 
     machine walk_forward(
         resolved: @ResolvedSyntaxSideTable,
@@ -8219,21 +8271,22 @@ public machine find_direct_child_in_namespace(
         requires limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition cursor == 0u32 || fuel == 0u64 {
+        let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let slot: u64 = (cursor as u64) - 1u64;
-                transition slot < limit {
+                match slot < limit {
                     false -> SYMBOL_NONE,
                     true -> {
-                        transition kind_in_namespace(symbol_kind_get(resolved, slot), namespace_mask) {
+                        match kind_in_namespace(symbol_kind_get(resolved, slot), namespace_mask) {
                             true -> cursor,
                             false -> walk_forward(resolved, parent_name_next_get(resolved, slot), namespace_mask, limit, fuel - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -8247,9 +8300,9 @@ public machine find_direct_child_in_namespace(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        let outcome: u32 = match slot < limit {
             true -> {
-                transition symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && kind_in_namespace(
+                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && kind_in_namespace(
                         symbol_kind_get(resolved, slot),
                         namespace_mask
                     ) {
@@ -8258,7 +8311,8 @@ public machine find_direct_child_in_namespace(
                 }
             },
             false -> SYMBOL_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -8285,10 +8339,10 @@ public machine record_non_inheritable_data_value_param(
     reaches |vm|::OsPageMemory
 {
     let count: u64 = resolved.non_inheritable_data_value_param_count;
-    transition count == 18446744073709551615u64 {
+    let outcome: bool8 = match count == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.non_inheritable_data_value_params, count + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable resolved.non_inheritable_data_value_params, count + 1u64) {
                 false -> false,
                 true -> {
                     let params: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable resolved.non_inheritable_data_value_params);
@@ -8306,7 +8360,8 @@ public machine record_non_inheritable_data_value_param(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_non_inheritable_data_value_param(
@@ -8333,16 +8388,17 @@ machine find_lexical_child_in_scope_with_limit(
 ) -> u32
     requires limit > 0u64 && limit <= MAX_SYMBOLS && name_id != 0u32
 {
-    transition index_fresh {
+    let outcome: u32 = match index_fresh {
         true -> {
             let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, parent_symbol, name_id, bloom_mask);
-            transition bucket < SYMBOL_HASH_BUCKETS {
+            match bucket < SYMBOL_HASH_BUCKETS {
                 true -> walk_reverse(resolved, parent_name_last_get(resolved, bucket), namespace_mask, allow_runtime, crossed_data_boundary, limit, limit),
                 false -> SYMBOL_NONE
             }
         },
         false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, limit)
-    }
+    };
+    outcome
 
     machine walk_reverse(
         resolved: @ResolvedSyntaxSideTable,
@@ -8356,16 +8412,16 @@ machine find_lexical_child_in_scope_with_limit(
         requires limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition cursor == 0u32 || fuel == 0u64 {
+        let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let slot: u64 = (cursor as u64) - 1u64;
-                transition slot < limit {
+                match slot < limit {
                     false -> SYMBOL_NONE,
                     true -> {
                         let kind: u8 = symbol_kind_get(resolved, slot);
                         let blocked_by_data: bool8 = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, cursor);
-                        transition !blocked_by_data && (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
+                        match !blocked_by_data && (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
                             true -> cursor,
                             false ->
                                 walk_reverse(
@@ -8381,7 +8437,8 @@ machine find_lexical_child_in_scope_with_limit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_reverse(
@@ -8396,20 +8453,21 @@ machine find_lexical_child_in_scope_with_limit(
         requires remaining <= MAX_SYMBOLS
         terminates by remaining
     {
-        transition remaining > 0u64 {
+        let outcome: u32 = match remaining > 0u64 {
             true -> {
                 let slot: u64 = remaining - 1u64;
                 let kind: u8 = symbol_kind_get(resolved, slot);
                 let candidate: u32 = (slot + 1u64) as u32;
                 let blocked_by_data: bool8 = crossed_data_boundary && is_non_inheritable_data_value_param(resolved, candidate);
-                transition !blocked_by_data && symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id
-                        && (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
+                match !blocked_by_data && symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && (allow_runtime
+                        || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
                     true -> candidate,
                     false -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, crossed_data_boundary, slot)
                 }
             },
             false -> SYMBOL_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -8423,11 +8481,12 @@ public machine live_binding(
     name_id: u32
 ) -> u32 {
     let count: u64 = resolved.symbol_count as u64;
-    transition {
+    let outcome: u32 = match {
         count > MAX_SYMBOLS || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
         symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, name_bloom_mask(name_id), count + 1u64, count, count),
         _ -> scan(resolved, scope, name_id, count)
-    }
+    };
+    outcome
 
     machine walk_blocks(
         resolved: @ResolvedSyntaxSideTable,
@@ -8441,7 +8500,7 @@ public machine live_binding(
         requires count <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
+        let outcome: u32 = match fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
             true -> SYMBOL_NONE,
             false -> {
                 let bucket: u64 = lookup_parent_name_bucket_with_bloom(resolved, cur_scope, name_id, bloom_mask);
@@ -8449,15 +8508,15 @@ public machine live_binding(
                     true -> walk_chain(resolved, parent_name_last_get(resolved, bucket), cur_scope as u64, upper, count, count),
                     false -> SYMBOL_NONE
                 };
-                transition found != SYMBOL_NONE {
+                match found != SYMBOL_NONE {
                     true -> found,
                     false -> {
                         let scope_slot: u64 = (cur_scope as u64) - 1u64;
-                        transition symbol_kind_get(resolved, scope_slot) == KIND_BLOCK_SCOPE {
+                        match symbol_kind_get(resolved, scope_slot) == KIND_BLOCK_SCOPE {
                             false -> SYMBOL_NONE,
                             true -> {
                                 let parent: u32 = symbol_parent_get(resolved, scope_slot);
-                                transition parent < cur_scope {
+                                match parent < cur_scope {
                                     true -> walk_blocks(resolved, parent, name_id, bloom_mask, cur_scope as u64, count, fuel - 1u64),
                                     false -> scan(resolved, parent, name_id, scope_slot)
                                 }
@@ -8466,7 +8525,8 @@ public machine live_binding(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_chain(
@@ -8480,22 +8540,23 @@ public machine live_binding(
         requires count <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition cursor == 0u32 || fuel == 0u64 {
+        let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let id: u64 = cursor as u64;
                 let slot: u64 = id - 1u64;
-                transition slot < count {
+                match slot < count {
                     false -> SYMBOL_NONE,
                     true -> {
-                        transition id > lower_exclusive && id < upper_exclusive && is_live_value_binding(resolved, slot) {
+                        match id > lower_exclusive && id < upper_exclusive && is_live_value_binding(resolved, slot) {
                             true -> cursor,
                             false -> walk_chain(resolved, parent_name_prev_get(resolved, slot), lower_exclusive, upper_exclusive, count, fuel - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -8507,20 +8568,21 @@ public machine live_binding(
         requires remaining <= MAX_SYMBOLS
         terminates by remaining
     {
-        transition remaining > 0u64 {
+        let outcome: u32 = match remaining > 0u64 {
             false -> SYMBOL_NONE,
             true -> {
                 let slot: u64 = remaining - 1u64;
                 let kind: u8 = symbol_kind_get(resolved, slot);
                 let parent: u32 = symbol_parent_get(resolved, slot);
-                transition {
+                match {
                     remaining == (scope as u64) && kind == KIND_BLOCK_SCOPE -> scan(resolved, parent, name_id, slot),
                     remaining == (scope as u64) -> SYMBOL_NONE,
                     parent == scope && symbol_name_get(resolved, slot) == name_id && is_live_value_binding(resolved, slot) -> remaining as u32,
                     _ -> scan(resolved, scope, name_id, slot)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -8550,10 +8612,11 @@ public machine lookup_lexical(
     namespace_mask: u32
 ) -> u32 {
     let candidate: u32 = lexical_candidate(resolved, scope_symbol, name_id, namespace_mask);
-    transition overloaded(resolved, candidate) {
+    let outcome: u32 = match overloaded(resolved, candidate) {
         true -> SYMBOL_NONE,
         false -> candidate
-    }
+    };
+    outcome
 }
 
 // For a diagnostic the resolver needs to distinguish ambiguity from absence.
@@ -8581,11 +8644,12 @@ public machine collides_with_visible_machine(
 ) -> bool8 {
     let limit: u64 = resolved.symbol_count as u64;
     let slot: u64 = (binding_symbol as u64) -| 1u64;
-    transition binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > MAX_SYMBOLS || slot >= limit || slot >= resolved.symbol_parent.length
+    let outcome: bool8 = match binding_symbol == SYMBOL_NONE || limit == 0u64 || limit > MAX_SYMBOLS || slot >= limit || slot >= resolved.symbol_parent.length
             || slot >= resolved.symbol_name.length {
         true -> false,
         false -> walk_parents(resolved, symbol_parent_get(resolved, slot), symbol_name_get(resolved, slot), resolved.symbol_count as u64)
-    }
+    };
+    outcome
 
     machine walk_parents(
         resolved: @ResolvedSyntaxSideTable,
@@ -8595,7 +8659,7 @@ public machine collides_with_visible_machine(
     ) -> bool8
         terminates by fuel
     {
-        transition fuel == 0u64 || current_scope == SYMBOL_NONE || name_id == 0u32 {
+        let outcome: bool8 = match fuel == 0u64 || current_scope == SYMBOL_NONE || name_id == 0u32 {
             true -> false,
             false ->
                 match find_child_by_name_and_kind(resolved, current_scope, name_id, KIND_MACHINE) != SYMBOL_NONE {
@@ -8612,7 +8676,8 @@ public machine collides_with_visible_machine(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -8624,7 +8689,7 @@ machine lexical_candidate_with_runtime(
     initial_allow_runtime: bool8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition name_id == 0u32 || limit == 0u64 || limit > MAX_SYMBOLS {
+    let outcome: u32 = match name_id == 0u32 || limit == 0u64 || limit > MAX_SYMBOLS {
         true -> SYMBOL_NONE,
         false ->
             walk_scopes(
@@ -8639,7 +8704,8 @@ machine lexical_candidate_with_runtime(
                 symbol_index_fresh(resolved),
                 resolved.symbol_count as u64
             )
-    }
+    };
+    outcome
 
     machine walk_scopes(
         resolved: @ResolvedSyntaxSideTable,
@@ -8656,7 +8722,7 @@ machine lexical_candidate_with_runtime(
         requires name_id != 0u32 && limit > 0u64 && limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition fuel == 0u64 || current_scope == SYMBOL_NONE {
+        let outcome: u32 = match fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
                 let found: u32 = find_lexical_child_in_scope_with_limit(
@@ -8670,11 +8736,11 @@ machine lexical_candidate_with_runtime(
                     limit,
                     index_fresh
                 );
-                transition found != SYMBOL_NONE {
+                match found != SYMBOL_NONE {
                     true -> found,
                     false -> {
                         let scope_index: u64 = (current_scope - 1u32) as u64;
-                        transition scope_index < limit {
+                        match scope_index < limit {
                             true -> {
                                 // Helpers inherit static declarations, including generics
                                 // and sibling machines, but never enclosing runtime bindings.
@@ -8684,12 +8750,12 @@ machine lexical_candidate_with_runtime(
                                 // Named prelude modules and Build imports see the
                                 // shared declarations indexed after the entry file.
                                 // Product imports still inherit only builtins.
-                                transition kind == KIND_MODULE && resolved.has_file_selection {
+                                match kind == KIND_MODULE && resolved.has_file_selection {
                                     true -> {
                                         let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
                                         let prelude: bool8 = symbol_name_get(resolved, scope_index) != 0 || module_in_build_scope_get(resolved, scope_index);
                                         let shared: bool8 = prelude && seed > resolved.entry_end && seed <= resolved.shared_end;
-                                        transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || symbol_decl_index_get(resolved, (seed - 1) as u64) == NO_ROOT_DECLARATION) {
+                                        match seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || symbol_decl_index_get(resolved, (seed - 1) as u64) == NO_ROOT_DECLARATION) {
                                             true -> seed,
                                             false -> SYMBOL_NONE
                                         }
@@ -8714,7 +8780,8 @@ machine lexical_candidate_with_runtime(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -8725,17 +8792,18 @@ public machine find_child_by_name_and_kind(
     kind: u8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition {
+    let outcome: u32 = match {
         limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
-            transition bucket < SYMBOL_HASH_BUCKETS {
+            match bucket < SYMBOL_HASH_BUCKETS {
                 true -> walk_forward(resolved, symbol_bucket_first(resolved, bucket), kind, limit, limit),
                 false -> SYMBOL_NONE
             }
         },
         _ -> scan(resolved, parent_symbol, name_id, kind, 0u64, limit)
-    }
+    };
+    outcome
 
     machine walk_forward(
         resolved: @ResolvedSyntaxSideTable,
@@ -8747,21 +8815,22 @@ public machine find_child_by_name_and_kind(
         requires limit <= MAX_SYMBOLS
         terminates by fuel
     {
-        transition cursor == 0u32 || fuel == 0u64 {
+        let outcome: u32 = match cursor == 0u32 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
                 let slot: u64 = (cursor as u64) - 1u64;
-                transition slot < limit {
+                match slot < limit {
                     false -> SYMBOL_NONE,
                     true -> {
-                        transition symbol_kind_get(resolved, slot) == kind {
+                        match symbol_kind_get(resolved, slot) == kind {
                             true -> cursor,
                             false -> walk_forward(resolved, parent_name_next_get(resolved, slot), kind, limit, fuel - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -8775,15 +8844,16 @@ public machine find_child_by_name_and_kind(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        let outcome: u32 = match slot < limit {
             true -> {
-                transition symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && symbol_kind_get(resolved, slot) == kind {
+                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_name_get(resolved, slot) == name_id && symbol_kind_get(resolved, slot) == kind {
                     true -> (slot + 1u64) as u32,
                     false -> scan(resolved, parent_symbol, name_id, kind, slot + 1u64, limit)
                 }
             },
             false -> SYMBOL_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -8794,17 +8864,18 @@ public machine formal_binder(
     offset: u32
 ) -> u32 {
     let owner: u64 = target as u64;
-    transition owner > 0 && owner <= MAX_SYMBOLS {
+    let outcome: u32 = match owner > 0 && owner <= MAX_SYMBOLS {
         false -> 0,
         true -> {
             let formals: |rel|::PageHandleSpan = type_parameters_get(resolved, owner - 1);
             let first: u32 = formals.start.arena_index;
-            transition {
+            match {
                 first == 0 || offset >= formals.count || offset > 4294967295 - first -> 0,
                 _ -> find_child_by_decl_and_kind(resolved, target, first - 1 + offset, KIND_GENERIC_PARAM)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Return the one-based position within this owner's declaration, or zero
@@ -8815,25 +8886,26 @@ public machine type_parameter_position(
     name: u32
 ) -> u32 {
     let id: u64 = owner as u64;
-    transition {
+    let outcome: u32 = match {
         id == 0 || id > MAX_SYMBOLS || name == 0 -> 0,
         _ -> {
             let parameter: u64 = find_child_by_name_and_kind(resolved, owner, name, KIND_GENERIC_PARAM) as u64;
             let formals: |rel|::PageHandleSpan = type_parameters_get(resolved, id - 1);
             let first: u32 = formals.start.arena_index;
-            transition {
+            match {
                 first == 0 || parameter == 0 || parameter > MAX_SYMBOLS || parameter_role_get(resolved, parameter - 1) != PARAMETER_TYPE -> 0,
                 _ -> {
                     let slot: u32 = symbol_decl_index_get(resolved, parameter - 1);
                     let offset: u32 = slot -| (first - 1);
-                    transition {
+                    match {
                         slot < first - 1 || offset == 4294967295 || offset >= formals.count -> 0,
                         _ -> offset + 1
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Count the public arguments preceding a declaration position. A full
@@ -8845,11 +8917,12 @@ public machine public_parameter_count(
     limit: u32
 ) -> u32 {
     let start: u32 = parameters.start.arena_index;
-    transition {
+    let outcome: u32 = match {
         limit == 0 || start == 0 || limit > parameters.count -> 0,
         owner > 0 && (owner as u64) <= MAX_SYMBOLS && generic_binders_get(resolved, (owner - 1) as u64).plain_types -> limit,
         _ -> count(resolved, owner, start - 1, limit, limit)
-    }
+    };
+    outcome
 
     machine count(
         resolved: @ResolvedSyntaxSideTable,
@@ -8861,7 +8934,7 @@ public machine public_parameter_count(
         requires remaining <= public_count
         terminates by remaining
     {
-        transition {
+        let outcome: u32 = match {
             remaining == 0 -> public_count,
             remaining - 1 > 4294967295 - start -> 0,
             _ -> {
@@ -8872,7 +8945,8 @@ public machine public_parameter_count(
                     false -> count(resolved, owner, start, remaining - 1, public_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -8883,7 +8957,7 @@ public machine find_child_by_decl_and_kind(
     kind: u8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition {
+    let outcome: u32 = match {
         limit == 0u64 || limit > MAX_SYMBOLS -> SYMBOL_NONE,
         symbol_index_fresh(resolved) -> {
             let hash: u64 = hash_parent_decl_kind(parent_symbol, decl_index, kind);
@@ -8894,7 +8968,8 @@ public machine find_child_by_decl_and_kind(
             probe(resolved, parent_symbol, decl_index, kind, want_tag, epoch_u64, mask, bucket_cap, (hash & mask) & SYMBOL_HASH_MASK, 0u64, limit)
         },
         _ -> scan(resolved, parent_symbol, decl_index, kind, 0u64, limit)
-    }
+    };
+    outcome
 
     machine probe(
         resolved: @ResolvedSyntaxSideTable,
@@ -8916,7 +8991,7 @@ public machine find_child_by_decl_and_kind(
             && steps <= SYMBOL_HASH_BUCKETS
         terminates by SYMBOL_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        let outcome: u32 = match steps >= bucket_cap {
             true -> SYMBOL_NONE,
             false -> {
                 let word: u64 = parent_decl_kind_first_get(resolved, bucket);
@@ -8924,11 +8999,11 @@ public machine find_child_by_decl_and_kind(
                     true -> (word & SYMBOL_BUCKET_ID_MASK) as u32,
                     false -> 0u32
                 };
-                transition first == 0u32 {
+                match first == 0u32 {
                     true -> SYMBOL_NONE,
                     false -> {
                         let slot: u64 = (first as u64) - 1u64;
-                        transition (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < limit && symbol_parent_get(resolved, slot) == parent_symbol
+                        match (word & SYMBOL_BUCKET_TAG_MASK) == want_tag && slot < limit && symbol_parent_get(resolved, slot) == parent_symbol
                                 && symbol_decl_index_get(resolved, slot) == decl_index && symbol_kind_get(resolved, slot) == kind {
                             true -> first,
                             false ->
@@ -8949,7 +9024,8 @@ public machine find_child_by_decl_and_kind(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -8963,9 +9039,9 @@ public machine find_child_by_decl_and_kind(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        let outcome: u32 = match slot < limit {
             true -> {
-                transition symbol_parent_get(resolved, slot) == parent_symbol && symbol_decl_index_get(resolved, slot) == decl_index && symbol_kind_get(
+                match symbol_parent_get(resolved, slot) == parent_symbol && symbol_decl_index_get(resolved, slot) == decl_index && symbol_kind_get(
                         resolved,
                         slot
                     ) == kind {
@@ -8974,7 +9050,8 @@ public machine find_child_by_decl_and_kind(
                 }
             },
             false -> SYMBOL_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -9007,7 +9084,7 @@ public machine insert_symbol_raw(
         true -> hash_capacity(slot + 1, buckets),
         false -> buckets
     };
-    transition {
+    let outcome: u32 = match {
         slot >= MAX_SYMBOLS || !ensure_symbol_len(resolved, slot + 1u64) -> {
             record_capacity(resolved, CapacityTable::Symbols, slot, slot + 1, span_start, span_end, 0, 0);
             SYMBOL_NONE
@@ -9047,7 +9124,7 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.symbol_count = new_id;
-            transition grow {
+            match grow {
                 true -> {
                     rebuild_symbol_index(resolved);
                     new_id
@@ -9059,7 +9136,8 @@ public machine insert_symbol_raw(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rebind_symbol_kind_and_decl(
@@ -9165,12 +9243,12 @@ machine seed_builtin_types(
     requires ordinal <= |builtin|::BUILTIN_TYPE_COUNT
     terminates by |builtin|::BUILTIN_TYPE_COUNT - ordinal
 {
-    transition ordinal < |builtin|::BUILTIN_TYPE_COUNT && is_ok(resolved) {
+    match ordinal < |builtin|::BUILTIN_TYPE_COUNT && is_ok(resolved) {
         true -> {
             let row: |builtin|::AtomResult = |builtin|::atom_from_ordinal(ordinal);
             mutable spelling: [u8; 32];
             let byte_length: u64 = |builtin|::atom_symbol_name(row.atom, @mutable spelling[..]);
-            transition row.found && byte_length > 0 && byte_length <= spelling.length {
+            match row.found && byte_length > 0 && byte_length <= spelling.length {
                 true -> {
                     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, @spelling[..byte_length]);
                     seed_builtin_types(resolved, ordinal + 1)
@@ -9179,7 +9257,7 @@ machine seed_builtin_types(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_non_inheritable_flags(
@@ -9189,7 +9267,7 @@ machine clear_non_inheritable_flags(
     terminates by remaining
 {
     let params: @[u32] = |dyn|::as_slice::<u32>(@resolved.non_inheritable_data_value_params);
-    transition remaining > 0u64 && remaining <= params.length {
+    match remaining > 0u64 && remaining <= params.length {
         true -> {
             let sym: u32 = params[remaining - 1u64];
             let slot: u64 = (sym as u64) -| 1u64;
@@ -9202,7 +9280,7 @@ machine clear_non_inheritable_flags(
             clear_non_inheritable_flags(resolved, remaining - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine mark_cold(
@@ -9279,13 +9357,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 generic_binders_set(resolved, slot, GenericBinders { .. });
                 clear_generic_binders(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_implementation_heads(
@@ -9296,13 +9374,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 implementation_heads_set(resolved, slot, ImplementationHead { .. });
                 clear_implementation_heads(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_type_parameters(
@@ -9313,13 +9391,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 type_parameters_set(resolved, slot, |rel|::PageHandleSpan { .. });
                 clear_type_parameters(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_data_lifetime_count(
@@ -9330,13 +9408,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 data_lifetime_count_set(resolved, slot, 0);
                 clear_data_lifetime_count(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_core_vocabulary(
@@ -9347,13 +9425,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 core_vocabulary_set(resolved, slot, |vocabulary|::CoreVocabularyResult { found: false,.. });
                 clear_core_vocabulary(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_machine_bodies(
@@ -9364,13 +9442,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 machine_bodies_set(resolved, slot, MachineBody::Complete);
                 clear_machine_bodies(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_call_demanded(
@@ -9381,13 +9459,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 call_demanded_set(resolved, slot, false);
                 clear_call_demanded(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_machine_overloads(
@@ -9398,13 +9476,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 machine_overloads_set(resolved, slot, MachineOverload { .. });
                 clear_machine_overloads(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_machine_name_spans(
@@ -9415,13 +9493,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 machine_name_spans_set(resolved, slot, |rel|::SyntaxSourceSpan { .. });
                 clear_machine_name_spans(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_alias_targets(
@@ -9432,13 +9510,13 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             true -> {
                 alias_targets_set(resolved, slot, AliasTarget { .. });
                 clear_alias_targets(resolved, slot + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk(
@@ -9450,7 +9528,7 @@ machine clear_dirty_cold(
         requires slot <= limit && limit <= MAX_SYMBOLS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 match (mask & COLD_NON_INHERITABLE_VALUE_PARAM) != 0u64 {
@@ -9599,7 +9677,7 @@ machine clear_dirty_cold(
                 };
                 walk(resolved, mask, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -9637,7 +9715,7 @@ public machine record_builtin_seed(
         let sym_lim: u64 = resolved.seeded_symbol_count as u64;
         let name_lim: u64 = resolved.seeded_name_count as u64;
         resolved.seeded_snap_valid = false;
-        transition resolved.names.index_wide || resolved.symbol_index_wide || sym_lim > SEEDED_SNAP_CAP || name_lim > SEEDED_SNAP_CAP || !name_index_fresh(@resolved.names)
+        match resolved.names.index_wide || resolved.symbol_index_wide || sym_lim > SEEDED_SNAP_CAP || name_lim > SEEDED_SNAP_CAP || !name_index_fresh(@resolved.names)
                 || !symbol_index_fresh(resolved) {
             true -> {},
             false -> {
@@ -9662,7 +9740,7 @@ public machine record_builtin_seed(
                     }
                 };
             }
-        }
+        };
     }
 
     machine snap_name_buckets(
@@ -9674,7 +9752,7 @@ public machine record_builtin_seed(
         requires index <= SMALL_NAME_HASH_BUCKETS
         terminates by SMALL_NAME_HASH_BUCKETS - index
     {
-        transition index >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+        let outcome: u64 = match index >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
             true -> out_len,
             false -> {
                 let word: u64 = name_buckets_get(@resolved.names, index);
@@ -9697,7 +9775,8 @@ public machine record_builtin_seed(
                     false -> snap_name_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine snap_pn_buckets(
@@ -9709,7 +9788,7 @@ public machine record_builtin_seed(
         requires index <= SMALL_SYMBOL_HASH_BUCKETS
         terminates by SMALL_SYMBOL_HASH_BUCKETS - index
     {
-        transition index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+        let outcome: u64 = match index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
             true -> out_len,
             false -> {
                 let word: u64 = parent_name_first_get(resolved, index);
@@ -9737,7 +9816,8 @@ public machine record_builtin_seed(
                     false -> snap_pn_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine snap_pdk_buckets(
@@ -9749,7 +9829,7 @@ public machine record_builtin_seed(
         requires index <= SMALL_SYMBOL_HASH_BUCKETS
         terminates by SMALL_SYMBOL_HASH_BUCKETS - index
     {
-        transition index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
+        let outcome: u64 = match index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
             true -> out_len,
             false -> {
                 let word: u64 = parent_decl_kind_first_get(resolved, index);
@@ -9772,7 +9852,8 @@ public machine record_builtin_seed(
                     false -> snap_pdk_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine snap_blooms(
@@ -9784,7 +9865,7 @@ public machine record_builtin_seed(
         requires slot <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - slot
     {
-        transition slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
+        let outcome: u64 = match slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
             true -> out_len,
             false -> {
                 let value: u64 = symbol_child_bloom_get(resolved, slot);
@@ -9807,7 +9888,8 @@ public machine record_builtin_seed(
                     false -> snap_blooms(resolved, slot + 1u64, limit, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine snap_children(
@@ -9820,7 +9902,7 @@ public machine record_builtin_seed(
         requires slot <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - slot
     {
-        transition slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
+        let outcome: u64 = match slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
             true -> out_len,
             false -> {
                 let word: u64 = parent_child_first_get(resolved, slot);
@@ -9848,7 +9930,8 @@ public machine record_builtin_seed(
                     false -> snap_children(resolved, epoch_u64, slot + 1u64, limit, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_links(
@@ -9859,7 +9942,7 @@ public machine record_builtin_seed(
         requires slot <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 let pn_next_val: u32 = parent_name_next_get(resolved, slot);
@@ -9878,7 +9961,7 @@ public machine record_builtin_seed(
                 };
                 copy_links(resolved, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -9912,7 +9995,7 @@ machine restore_seeded_name_index(
         requires slot <= limit && limit <= MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 let length: u64 = name_lengths_get(pool, slot) as u64;
@@ -9920,7 +10003,7 @@ machine restore_seeded_name_index(
                 place_one(pool, epoch, epoch_u64, mask, bucket_cap, slot, length, hash, ((hash as u64) & mask) & NAME_HASH_MASK, 0u64);
                 place_all(pool, epoch, epoch_u64, mask, bucket_cap, slot + 1u64, limit)
             }
-        }
+        };
     }
 
     machine place_one(
@@ -9938,18 +10021,18 @@ machine restore_seeded_name_index(
         requires slot < MAX_NAMES && mask <= NAME_HASH_MASK && bucket_cap <= NAME_HASH_BUCKETS && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
         terminates by NAME_HASH_BUCKETS - steps
     {
-        transition steps >= bucket_cap {
+        match steps >= bucket_cap {
             true -> {},
             false -> {
                 let entry: u64 = name_buckets_get(pool, bucket);
-                transition entry != 0u64 && (entry >> 48u64) == epoch_u64 {
+                match entry != 0u64 && (entry >> 48u64) == epoch_u64 {
                     false -> {
                         name_buckets_set(pool, bucket, pack_name_bucket(epoch, hash, length, (slot + 1u64) as u32));
                     },
                     true -> place_one(pool, epoch, epoch_u64, mask, bucket_cap, slot, length, hash, ((bucket + 1u64) & mask) & NAME_HASH_MASK, steps + 1u64)
                 }
             }
-        }
+        };
     }
 }
 
@@ -10107,7 +10190,7 @@ public machine reset_preserving_builtins(
         requires index <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let src: @[SeededPair] = |dyn|::as_slice::<SeededPair>(@resolved.seeded_snap.names);
@@ -10121,7 +10204,7 @@ public machine reset_preserving_builtins(
                 };
                 replay_names(resolved, epoch_hi, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine replay_pn(
@@ -10133,7 +10216,7 @@ public machine reset_preserving_builtins(
         requires index <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let src: @[SeededBucketLast] = |dyn|::as_slice::<SeededBucketLast>(@resolved.seeded_snap.pn);
@@ -10148,7 +10231,7 @@ public machine reset_preserving_builtins(
                 };
                 replay_pn(resolved, epoch_hi, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine replay_pdk(
@@ -10160,7 +10243,7 @@ public machine reset_preserving_builtins(
         requires index <= limit && limit <= SEEDED_PDK_SNAP_CAP
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let src: @[SeededPair] = |dyn|::as_slice::<SeededPair>(@resolved.seeded_snap.pdk);
@@ -10174,7 +10257,7 @@ public machine reset_preserving_builtins(
                 };
                 replay_pdk(resolved, epoch_hi, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine replay_blooms(
@@ -10185,7 +10268,7 @@ public machine reset_preserving_builtins(
         requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let src: @[SeededPair] = |dyn|::as_slice::<SeededPair>(@resolved.seeded_snap.blooms);
@@ -10199,7 +10282,7 @@ public machine reset_preserving_builtins(
                 };
                 replay_blooms(resolved, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine replay_children(
@@ -10211,7 +10294,7 @@ public machine reset_preserving_builtins(
         requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let src: @[SeededChild] = |dyn|::as_slice::<SeededChild>(@resolved.seeded_snap.children);
@@ -10226,7 +10309,7 @@ public machine reset_preserving_builtins(
                 };
                 replay_children(resolved, epoch_hi32, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine restore_links(
@@ -10237,7 +10320,7 @@ public machine reset_preserving_builtins(
         requires slot <= limit && limit <= SEEDED_SNAP_CAP
         terminates by limit - slot
     {
-        transition slot < limit {
+        match slot < limit {
             false -> {},
             true -> {
                 let src: @[SeededLinks] = |dyn|::as_slice::<SeededLinks>(@resolved.seeded_snap.links);
@@ -10252,7 +10335,7 @@ public machine reset_preserving_builtins(
                 };
                 restore_links(resolved, slot + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -10366,7 +10449,7 @@ machine ensure_syntax_rows(
                 true -> {},
                 false -> record_capacity(resolved, CapacityTable::Facts, resolved.fact_syms.length, rows.facts, 0, 0, 0, 0)
             }
-    }
+    };
 }
 
 machine ensure_expression_rows(
@@ -10378,7 +10461,7 @@ machine ensure_expression_rows(
     match ensure_expr_len(resolved, expressions) {
         true -> {},
         false -> record_capacity(resolved, CapacityTable::Expressions, resolved.expr_syms.length, expressions, 0, 0, 0, 0)
-    }
+    };
 }
 
 public machine begin_page(
@@ -10474,7 +10557,7 @@ machine larger(
     left: u64,
     right: u64
 ) -> u64 {
-    match left < right {
+    transition left < right {
         true -> right,
         false -> left
     }
@@ -10549,7 +10632,7 @@ public machine clear_u32_rows(
         requires index <= limit && limit <= rows.length
         terminates by limit - index
     {
-        transition {
+        match {
             limit >= 8u64 && index <= limit - 8u64 -> {
                 rows[index] = 0u32;
                 rows[index + 1u64] = 0u32;
@@ -10573,7 +10656,7 @@ public machine clear_u32_rows(
                 rows[index] = 0u32;
                 clear_u32_prefix(rows, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -10584,7 +10667,7 @@ public machine clear_u64_rows(
     requires end <= rows.length
     terminates by end
 {
-    transition {
+    match {
         end >= 8u64 -> {
             rows[end - 1u64] = 0u64;
             rows[end - 2u64] = 0u64;
@@ -10601,7 +10684,7 @@ public machine clear_u64_rows(
             clear_u64_rows(rows, end - 1u64)
         },
         end == 0u64 -> {}
-    }
+    };
 }
 
 // Empty the first count rows. A longer count clears nothing and returns
@@ -10610,13 +10693,14 @@ public machine clear_ids(
     ids: @mutable [u32],
     count: u64
 ) -> bool8 {
-    transition count > ids.length {
+    let outcome: bool8 = match count > ids.length {
         true -> false,
         false -> {
             clear_u32_rows(ids, count);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Record the rows a page may write before it writes them. The extent only
@@ -10711,7 +10795,7 @@ public machine clear_expressions(
         terminates by end
     {
         let empty: CallRoute = CallRoute { kind: CALL_ORDINARY, operation: 0 };
-        transition {
+        match {
             end >= 4u64 -> {
                 rows[end - 1u64] = empty;
                 rows[end - 2u64] = empty;
@@ -10724,7 +10808,7 @@ public machine clear_expressions(
                 rows[end - 1u64] = empty;
                 clear_routes(rows, end - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -10733,14 +10817,15 @@ public machine without_checked_termination(
     symbol: u32
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= (resolved.symbol_count as u64) && id <= MAX_SYMBOLS {
+    let outcome: bool8 = match id > 0 && id <= (resolved.symbol_count as u64) && id <= MAX_SYMBOLS {
         true ->
             (symbol_kind_get(resolved, id - 1) == KIND_MACHINE || symbol_kind_get(resolved, id - 1) == KIND_STATE) && checked_termination_kind_get(
                 resolved,
                 id - 1
             ) == |contracts|::TERM_NO_GUARANTEE,
         false -> false
-    }
+    };
+    outcome
 }
 
 // Only a selected root builtin has intrinsic semantics. An ordinary
@@ -10809,7 +10894,7 @@ public machine spelling_equals(
     reaches none
 {
     let size: u64 = left.length;
-    transition size != right.length {
+    let outcome: bool8 = match size != right.length {
         true -> false,
         false ->
             match {
@@ -10829,7 +10914,8 @@ public machine spelling_equals(
                 size == 0u64 -> true,
                 _ -> left[0u64] == right[0u64] && left[size - 1u64] == right[size - 1u64] && left[size / 2u64] == right[size / 2u64]
             }
-    }
+    };
+    outcome
 
     machine compare_middle(
         left: @[u8],
@@ -10841,7 +10927,7 @@ public machine spelling_equals(
         reaches none
         terminates by end_index - byte_index
     {
-        transition {
+        let outcome: bool8 = match {
             byte_index >= end_index -> true,
             end_index - byte_index >= 8u64 && byte_index <= 18446744073709551607u64 ->
                 match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
@@ -10853,7 +10939,8 @@ public machine spelling_equals(
                     true -> true,
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -10863,7 +10950,7 @@ public machine build_call_from_member(
 ) -> BuildCallResult
     reaches none
 {
-    transition {
+    let outcome: BuildCallResult = match {
         spelling_equals(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
         spelling_equals(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
         spelling_equals(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
@@ -10886,7 +10973,8 @@ public machine build_call_from_member(
         spelling_equals(member_name, "await_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AWAIT_PROVIDER },
         spelling_equals(member_name, "export_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_PROVIDER },
         _ -> BuildCallResult { found: false, call_kind: 0u8 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `symbol-resolved-trees/side_table.rs::BuildCall::selection`.
@@ -10931,7 +11019,7 @@ public machine retain_file(
 {
     let count: u64 = resolved.imported_file_count;
     let slot: u64 = (file.scope as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         count == 18446744073709551615u64 || !ensure_file_len(resolved, count + 1u64) -> {
             record_capacity(resolved, CapacityTable::ImportedFiles, count, count +| 1, 0, 0, 0, 0);
             false
@@ -10944,7 +11032,8 @@ public machine retain_file(
             resolved.imported_file_count = count + 1;
             true
         }
-    }
+    };
+    outcome
 
     machine duplicate(
         files: @[ModuleFile],
@@ -10954,26 +11043,28 @@ public machine retain_file(
         requires at <= files.length
         terminates by files.length - at
     {
-        transition {
+        let outcome: bool8 = match {
             at == files.length -> false,
             files[at].scope == file.scope -> true,
             files[at].filename == file.filename && same_root(files[at].owner, file.owner) -> true,
             _ -> duplicate(files, file, at + 1)
-        }
+        };
+        outcome
     }
 
     machine same_root(
         left: FileOwner,
         right: FileOwner
     ) -> bool8 {
-        match left {
+        let outcome: bool8 = match left {
             FileOwner::Toolchain { .. } -> right in FileOwner::Toolchain,
             FileOwner::Package { key } ->
                 match right {
                     FileOwner::Package { key as other } -> |provenance|::package_key_eq(key, other),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -10984,7 +11075,7 @@ public machine declaration_file(
 ) -> ModuleFile {
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = resolved.imported_file_count;
-    transition {
+    let outcome: ModuleFile = match {
         scope == 0 || scope > resolved.symbol_count || slot >= resolved.module_filename.length -> ModuleFile { .. },
         module_filename_get(resolved, slot) != 0 ->
             ModuleFile {
@@ -10994,7 +11085,8 @@ public machine declaration_file(
             },
         count > resolved.imported_files.length -> ModuleFile { .. },
         _ -> find_file(@imported_files_slice(resolved)[..count], scope, 0)
-    }
+    };
+    outcome
 
     machine find_file(
         files: @[ModuleFile],

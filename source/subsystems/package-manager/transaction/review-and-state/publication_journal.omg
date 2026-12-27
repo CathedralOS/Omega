@@ -145,15 +145,17 @@ machine matches_prefix_loop(
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && prefix.length <= input.length - offset
     requires prefix_index <= prefix.length
-    terminates by prefix.length - prefix_index {
-    transition prefix_index >= prefix.length {
+    terminates by prefix.length - prefix_index
+{
+    let outcome: bool8 = match prefix_index >= prefix.length {
         true -> true,
         false ->
             match input[offset + prefix_index] == prefix[prefix_index] {
                 true -> matches_prefix_loop(input, offset, prefix, prefix_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine has_prefix_at(
@@ -161,7 +163,7 @@ machine has_prefix_at(
     offset: u64,
     prefix: @[u8]
 ) -> bool8 {
-    match input.length <= MAX_SAFE_BUFFER_BYTES && offset <= input.length && prefix.length <= input.length - offset {
+    transition input.length <= MAX_SAFE_BUFFER_BYTES && offset <= input.length && prefix.length <= input.length - offset {
         false -> false,
         true -> matches_prefix_loop(input, offset, prefix, 0u64)
     }
@@ -181,15 +183,17 @@ machine verify_hex_digest_loop(
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && 64u64 <= input.length - offset
     requires hex_index <= 64u64
-    terminates by 64u64 - hex_index {
-    transition hex_index >= 64u64 {
+    terminates by 64u64 - hex_index
+{
+    let outcome: bool8 = match hex_index >= 64u64 {
         true -> true,
         false ->
             match is_lowercase_hex_byte(input[offset + hex_index]) {
                 true -> verify_hex_digest_loop(input, offset, hex_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_newline_loop(
@@ -198,15 +202,17 @@ machine find_newline_loop(
 ) -> u64
     requires cursor_offset <= input.length
     ensures result >= cursor_offset && result <= input.length
-    terminates by input.length - cursor_offset {
-    transition cursor_offset >= input.length {
+    terminates by input.length - cursor_offset
+{
+    let outcome: u64 = match cursor_offset >= input.length {
         true -> input.length,
         false ->
             match input[cursor_offset] == NEWLINE_BYTE {
                 true -> cursor_offset,
                 false -> find_newline_loop(input, cursor_offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Single-pass canonical unsigned decimal length parser (matches Rust `journal.rs::read_payload`).
@@ -217,8 +223,9 @@ machine parse_decimal_digits_loop(
     accumulated: u64
 ) -> DecimalParseResult
     requires end_offset <= input.length && digit_offset <= end_offset
-    terminates by end_offset - digit_offset {
-    transition digit_offset >= end_offset {
+    terminates by end_offset - digit_offset
+{
+    let outcome: DecimalParseResult = match digit_offset >= end_offset {
         true -> DecimalParseResult { status: JOURNAL_OK, value: accumulated },
         false -> {
             let byte_value: u8 = input[digit_offset];
@@ -233,7 +240,8 @@ machine parse_decimal_digits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data JournalHeaderParse [copy] {
@@ -254,7 +262,8 @@ machine payload_parse_error(
     status: u64,
     next_offset: u64
 ) -> PayloadParseResult
-    ensures result.next_offset == next_offset {
+    ensures result.next_offset == next_offset
+{
     PayloadParseResult { status: status, span: empty_span(), next_offset: next_offset }
 }
 
@@ -264,19 +273,21 @@ machine read_payload_span(
     maximum_file_bytes: u64
 ) -> PayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
-    ensures result.next_offset <= input.length {
-    transition offset > input.length {
+    ensures result.next_offset <= input.length
+{
+    let outcome: PayloadParseResult = match offset > input.length {
         true -> payload_parse_error(JOURNAL_ERR_MISSING_TERMINATOR, input.length),
         false -> {
             let newline_offset: u64 = find_newline_loop(input, offset);
-            transition {
+            match {
                 newline_offset >= input.length -> payload_parse_error(JOURNAL_ERR_MISSING_TERMINATOR, offset),
                 newline_offset <= offset -> payload_parse_error(JOURNAL_ERR_NONCANONICAL_LENGTH, offset),
                 newline_offset - offset > 1u64 && input[offset] == ASCII_ZERO -> payload_parse_error(JOURNAL_ERR_NONCANONICAL_LENGTH, offset),
                 _ -> read_payload_bytes_after_length(input, offset, newline_offset, maximum_file_bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_payload_bytes_after_length(
@@ -287,10 +298,11 @@ machine read_payload_bytes_after_length(
 ) -> PayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset < newline_offset && newline_offset < input.length
-    ensures result.next_offset <= input.length {
+    ensures result.next_offset <= input.length
+{
     let parsed: DecimalParseResult = parse_decimal_digits_loop(input, offset, newline_offset, 0u64);
     let payload_offset: u64 = newline_offset + 1u64;
-    transition {
+    let outcome: PayloadParseResult = match {
         parsed.status != JOURNAL_OK -> payload_parse_error(parsed.status, offset),
         parsed.value > maximum_file_bytes -> payload_parse_error(JOURNAL_ERR_BYTE_LIMIT, offset),
         parsed.value > input.length - payload_offset -> payload_parse_error(JOURNAL_ERR_TRUNCATED_PAYLOAD, offset),
@@ -306,7 +318,8 @@ machine read_payload_bytes_after_length(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_prefixed_payload_span(
@@ -317,11 +330,13 @@ machine read_prefixed_payload_span(
 ) -> PayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length
-    ensures result.next_offset <= input.length {
-    match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
+    ensures result.next_offset <= input.length
+{
+    let outcome: PayloadParseResult = match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
         true -> payload_parse_error(JOURNAL_ERR_UNEXPECTED_ROW, offset),
         false -> read_payload_span(input, offset + prefix.length, maximum_file_bytes)
-    }
+    };
+    outcome
 }
 
 machine read_optional_prefixed_payload_span(
@@ -332,8 +347,9 @@ machine read_optional_prefixed_payload_span(
 ) -> OptionalPayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length
-    ensures result.next_offset <= input.length {
-    match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
+    ensures result.next_offset <= input.length
+{
+    let outcome: OptionalPayloadParseResult = match prefix.length > input.length - offset || !has_prefix_at(input, offset, prefix) {
         true -> OptionalPayloadParseResult {
                 status: JOURNAL_ERR_UNEXPECTED_ROW,
                 is_present: false,
@@ -361,20 +377,22 @@ machine read_optional_prefixed_payload_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_journal_header_and_digest(
     input: @[u8]
 ) -> JournalHeaderParse
     requires input.length <= MAX_SAFE_BUFFER_BYTES
-    ensures result.rows_offset <= input.length {
+    ensures result.rows_offset <= input.length
+{
     let header: [u8; 28] = header_bytes();
     let install_prefix: [u8; 8] = install_prefix_bytes();
     let update_prefix: [u8; 7] = update_prefix_bytes();
     let is_install: bool8 = has_prefix_at(input, 28u64, @install_prefix[..]);
     let is_update: bool8 = !is_install && has_prefix_at(input, 28u64, @update_prefix[..]);
-    transition {
+    let outcome: JournalHeaderParse = match {
         !has_prefix_at(input, 0u64, @header[..]) ->
             JournalHeaderParse {
                 status: JOURNAL_ERR_INVALID_HEADER,
@@ -398,7 +416,7 @@ machine parse_journal_header_and_digest(
                 true -> 36u64,
                 false -> 35u64
             };
-            transition {
+            match {
                 digest_offset > input.length || 65u64 > input.length - digest_offset ->
                     JournalHeaderParse {
                         status: JOURNAL_ERR_INVALID_DIGEST,
@@ -428,7 +446,8 @@ machine parse_journal_header_and_digest(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recover_journal_rows(
@@ -437,10 +456,11 @@ machine recover_journal_rows(
     maximum_file_bytes: u64
 ) -> RecoveredJournalView
     requires input.length <= MAX_SAFE_BUFFER_BYTES
-    requires header.rows_offset <= input.length {
+    requires header.rows_offset <= input.length
+{
     let before_build_prefix: [u8; 13] = before_build_prefix_bytes();
     let before_build_row: PayloadParseResult = read_prefixed_payload_span(input, header.rows_offset, @before_build_prefix[..], maximum_file_bytes);
-    match before_build_row.status != JOURNAL_OK {
+    let outcome: RecoveredJournalView = match before_build_row.status != JOURNAL_OK {
         true -> invalid_recovered_journal(before_build_row.status),
         false -> {
             let after_build_prefix: [u8; 12] = after_build_prefix_bytes();
@@ -455,7 +475,8 @@ machine recover_journal_rows(
                 false -> recover_journal_lock_rows(input, header, before_build_row.span, after_build_row, maximum_file_bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recover_journal_lock_rows(
@@ -466,7 +487,8 @@ machine recover_journal_lock_rows(
     maximum_file_bytes: u64
 ) -> RecoveredJournalView
     requires input.length <= MAX_SAFE_BUFFER_BYTES
-    requires after_build_row.next_offset <= input.length {
+    requires after_build_row.next_offset <= input.length
+{
     let before_lock_prefix: [u8; 12] = before_lock_prefix_bytes();
     let before_lock_row: OptionalPayloadParseResult = read_optional_prefixed_payload_span(
         input,
@@ -474,12 +496,12 @@ machine recover_journal_lock_rows(
         @before_lock_prefix[..],
         maximum_file_bytes
     );
-    match before_lock_row.status != JOURNAL_OK {
+    let outcome: RecoveredJournalView = match before_lock_row.status != JOURNAL_OK {
         true -> invalid_recovered_journal(before_lock_row.status),
         false -> {
             let after_lock_prefix: [u8; 11] = after_lock_prefix_bytes();
             let after_lock_row: PayloadParseResult = read_prefixed_payload_span(input, before_lock_row.next_offset, @after_lock_prefix[..], maximum_file_bytes);
-            transition {
+            match {
                 after_lock_row.status != JOURNAL_OK -> invalid_recovered_journal(after_lock_row.status),
                 after_lock_row.next_offset != input.length -> invalid_recovered_journal(JOURNAL_ERR_TRAILING_BYTES),
                 _ ->
@@ -495,7 +517,8 @@ machine recover_journal_lock_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recover_publication_journal(
@@ -503,7 +526,7 @@ public machine recover_publication_journal(
     maximum_file_bytes: u64,
     maximum_journal_bytes: u64
 ) -> RecoveredJournalView {
-    match input.length > maximum_journal_bytes || input.length > MAX_SAFE_BUFFER_BYTES {
+    let outcome: RecoveredJournalView = match input.length > maximum_journal_bytes || input.length > MAX_SAFE_BUFFER_BYTES {
         true -> invalid_recovered_journal(JOURNAL_ERR_BYTE_LIMIT),
         false -> {
             let header: JournalHeaderParse = parse_journal_header_and_digest(input);
@@ -512,7 +535,8 @@ public machine recover_publication_journal(
                 false -> recover_journal_rows(input, header, maximum_file_bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -524,14 +548,15 @@ machine copy_bytes_loop(
     requires destination.length <= MAX_SAFE_BUFFER_BYTES
     requires destination_offset <= destination.length && source.length <= destination.length - destination_offset
     requires source_index <= source.length
-    terminates by source.length - source_index {
-    transition source_index >= source.length {
+    terminates by source.length - source_index
+{
+    match source_index >= source.length {
         true -> {},
         false -> {
             destination[destination_offset + source_index] = source[source_index];
             copy_bytes_loop(source, source_index + 1u64, destination, destination_offset)
         }
-    }
+    };
 }
 
 machine append_bytes(
@@ -539,13 +564,14 @@ machine append_bytes(
     cursor_offset: u64,
     source: @[u8]
 ) -> u64 {
-    match destination.length <= MAX_SAFE_BUFFER_BYTES && cursor_offset <= destination.length && source.length <= destination.length - cursor_offset {
+    let outcome: u64 = match destination.length <= MAX_SAFE_BUFFER_BYTES && cursor_offset <= destination.length && source.length <= destination.length - cursor_offset {
         false -> cursor_offset,
         true -> {
             copy_bytes_loop(source, 0u64, destination, cursor_offset);
             cursor_offset + source.length
         }
-    }
+    };
+    outcome
 }
 
 machine fill_decimal_digits_loop(
@@ -555,8 +581,9 @@ machine fill_decimal_digits_loop(
 ) -> u64
     requires write_cursor <= 20u64
     ensures result <= 20u64
-    terminates by write_cursor {
-    transition write_cursor == 0u64 {
+    terminates by write_cursor
+{
+    let outcome: u64 = match write_cursor == 0u64 {
         true -> write_cursor,
         false -> {
             let next_cursor: u64 = write_cursor - 1u64;
@@ -568,13 +595,15 @@ machine fill_decimal_digits_loop(
                 false -> fill_decimal_digits_loop(quotient, scratch, next_cursor)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decimal_digit_count(
     value: u64
 ) -> u64
-    ensures result <= 20u64 {
+    ensures result <= 20u64
+{
     mutable scratch: [u8; 20];
     let start_index: u64 = fill_decimal_digits_loop(value, @mutable scratch, 20u64);
     20u64 - start_index
@@ -618,16 +647,17 @@ machine measure_payload_row_budget(
 ) -> JournalBudget {
     let digits: u64 = decimal_digit_count(payload_len);
     let s1: JournalBudget = consume_journal_budget(remaining, prefix_len);
-    transition s1.fits {
+    let outcome: JournalBudget = match s1.fits {
         false -> s1,
         true -> {
             let s2: JournalBudget = consume_journal_budget(s1.remaining, digits + 2u64);
-            transition s2.fits {
+            match s2.fits {
                 false -> s2,
                 true -> consume_journal_budget(s2.remaining, payload_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_journal_within_limit(
@@ -640,29 +670,30 @@ machine measure_journal_within_limit(
     after_lock_len: u64
 ) -> JournalBudget
     requires command_length <= 8u64
-    ensures result.remaining <= effective_limit {
+    ensures result.remaining <= effective_limit
+{
     // 28-byte header + command prefix (7 or 8) + 64-byte hex digest + 1-byte newline
     let s0: JournalBudget = consume_journal_budget(effective_limit, 93u64 + command_length);
-    transition s0.fits && s0.remaining <= effective_limit {
+    let outcome: JournalBudget = match s0.fits && s0.remaining <= effective_limit {
         false -> JournalBudget { fits: false, remaining: 0u64 },
         true -> {
             let s1: JournalBudget = measure_payload_row_budget(s0.remaining, 13u64, before_build_len);
-            transition s1.fits && s1.remaining <= effective_limit {
+            match s1.fits && s1.remaining <= effective_limit {
                 false -> JournalBudget { fits: false, remaining: 0u64 },
                 true -> {
                     let s2: JournalBudget = measure_payload_row_budget(s1.remaining, 12u64, after_build_len);
-                    transition s2.fits && s2.remaining <= effective_limit {
+                    match s2.fits && s2.remaining <= effective_limit {
                         false -> JournalBudget { fits: false, remaining: 0u64 },
                         true -> {
                             let s3: JournalBudget = match has_before_lock {
                                 true -> measure_payload_row_budget(s2.remaining, 12u64, before_lock_len),
                                 false -> consume_journal_budget(s2.remaining, 19u64)
                             };
-                            transition s3.fits && s3.remaining <= effective_limit {
+                            match s3.fits && s3.remaining <= effective_limit {
                                 false -> JournalBudget { fits: false, remaining: 0u64 },
                                 true -> {
                                     let s4: JournalBudget = measure_payload_row_budget(s3.remaining, 11u64, after_lock_len);
-                                    transition s4.fits && s4.remaining <= effective_limit {
+                                    match s4.fits && s4.remaining <= effective_limit {
                                         false -> JournalBudget { fits: false, remaining: 0u64 },
                                         true -> s4
                                     }
@@ -673,7 +704,8 @@ machine measure_journal_within_limit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_publication_journal(
@@ -688,7 +720,7 @@ public machine encode_publication_journal(
     maximum_journal_bytes: u64,
     output: @mutable [u8]
 ) -> JournalEncodeResult {
-    match command_kind != COMMAND_INSTALL && command_kind != COMMAND_UPDATE {
+    let outcome: JournalEncodeResult = match command_kind != COMMAND_INSTALL && command_kind != COMMAND_UPDATE {
         true -> JournalEncodeResult { status: JOURNAL_ERR_UNEXPECTED_ROW, bytes_written: 0u64 },
         false ->
             match proposal_digest_hex.length != 64u64 || !verify_hex_digest_loop(proposal_digest_hex, 0u64, 0u64) {
@@ -715,7 +747,7 @@ public machine encode_publication_journal(
                                 before_lock.length,
                                 after_lock.length
                             );
-                            transition budget.fits {
+                            match budget.fits {
                                 false -> JournalEncodeResult { status: JOURNAL_ERR_BYTE_LIMIT, bytes_written: 0u64 },
                                 true -> {
                                     let total_bytes: u64 = effective_limit - budget.remaining;
@@ -754,5 +786,6 @@ public machine encode_publication_journal(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

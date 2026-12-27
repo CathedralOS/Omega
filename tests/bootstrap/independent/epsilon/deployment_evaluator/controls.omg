@@ -28,7 +28,7 @@ machine read_joined_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |bytes_mod|::buffer_open(4096u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |bytes_mod|::join_path(directory, relative, move path_init) {
@@ -44,7 +44,8 @@ machine read_joined_file(
                     loaded
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_control_entry(
@@ -57,7 +58,7 @@ machine append_control_entry(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |bytes_mod|::buffer_push_slice(move json_out, "    {\n") {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move json_out, "    {\n") {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step1 } ->
             match |json_mod|::append_json_string_field(move step1, 3u64, "case", case_label, true) {
@@ -76,7 +77,8 @@ machine append_control_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_both_evaluators_and_record(
@@ -94,7 +96,7 @@ machine verify_both_evaluators_and_record(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition envelope.length <= input_limit {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match envelope.length <= input_limit {
         false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
         true -> {
             let no_args: [@[u8]; 0] = [];
@@ -128,7 +130,8 @@ machine verify_both_evaluators_and_record(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_product_header_and_arena(
@@ -136,7 +139,7 @@ machine verify_product_header_and_arena(
     arena_size_out: @mutable u64
 ) -> bool8
     reaches none {
-    transition product.length >= 40u64 {
+    let outcome: bool8 = match product.length >= 40u64 {
         false -> false,
         true -> {
             let magic_ver_0: u32 = |bytes_mod|::read_u32_le(product, 0u64);
@@ -150,7 +153,8 @@ machine verify_product_header_and_arena(
             $arena_size_out = arena_size;
             magic_ver_0 == 0u32 && magic_ver_1 == 2u32 && arena_size > 0u64 && product.length == expected_length
         }
-    }
+    };
+    outcome
 }
 
 machine append_declaration_slice(
@@ -161,7 +165,7 @@ machine append_declaration_slice(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::bytes_find_from(source, signature, 0u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::bytes_find_from(source, signature, 0u64) {
         |bytes_mod|::FindOutcome::Missing -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move output },
         |bytes_mod|::FindOutcome::Found { offset as decl_start } ->
             match decl_start <= source.length {
@@ -182,7 +186,8 @@ machine append_declaration_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_source_payload_case(
@@ -201,7 +206,7 @@ machine run_source_payload_case(
     crashes? Trap
     crashes? Abort {
     mutable arena_size: u64 = 0u64;
-    transition verify_product_header_and_arena(product, @mutable arena_size) && product.length <= 4294967295u64 {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match verify_product_header_and_arena(product, @mutable arena_size) && product.length <= 4294967295u64 {
         false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
         true ->
             match |bytes_mod|::buffer_open(16384u64) {
@@ -252,7 +257,8 @@ machine run_source_payload_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine assemble_and_execute_probe(
         closure: @[u8],
@@ -276,7 +282,7 @@ machine run_source_payload_case(
         let co_raw: @[u8] = |pages|::as_slice::<u8>(@co_buf.run);
         let co_len: u64 = |bytes_mod|::min_u64(co_buf.length, co_raw.length);
         let co_slice: @[u8] = @co_raw[0..co_len];
-        match |bytes_mod|::buffer_open(di_len +| 8192u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(di_len +| 8192u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as probe_init } ->
                 match |bytes_mod|::buffer_push_slice(move probe_init, @di_raw[0..di_len]) {
@@ -328,7 +334,8 @@ machine run_source_payload_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_probe_with_buf(
@@ -350,7 +357,7 @@ machine run_source_payload_case(
         let probe_raw: @[u8] = |pages|::as_slice::<u8>(@probe_buf.run);
         let probe_len: u64 = |bytes_mod|::min_u64(probe_buf.length, probe_raw.length);
         let probe_slice: @[u8] = @probe_raw[0..probe_len];
-        match product.length >= 40u64 && product.length <= 4294967295u64 {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match product.length >= 40u64 && product.length <= 4294967295u64 {
             false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             true ->
                 match |bytes_mod|::buffer_open(64u64 +| probe_len +| product.length) {
@@ -433,7 +440,8 @@ machine run_source_payload_case(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_optional_tail(
@@ -465,7 +473,7 @@ machine run_directory_deployment_cases(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(closure.length +| 64u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(closure.length +| 64u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as ev_init } ->
             match blocks? read_joined_file(prepared_dir, "evaluator.delta", move ev_init) {
@@ -484,7 +492,8 @@ machine run_directory_deployment_cases(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine load_prepared_product_and_request(
         repo_root: @[u8],
@@ -500,7 +509,7 @@ machine run_directory_deployment_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as prod_init } ->
                 match blocks? read_joined_file(prepared_dir, "product.bin", move prod_init) {
@@ -566,7 +575,8 @@ machine run_directory_deployment_cases(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_prepared_and_identity(
@@ -594,7 +604,7 @@ machine run_directory_deployment_cases(
         let r_raw: @[u8] = |pages|::as_slice::<u8>(@req_buf.run);
         let r_len: u64 = |bytes_mod|::min_u64(req_buf.length, r_raw.length);
         let whole_req: @[u8] = @r_raw[0..r_len];
-        match product.length >= 8u64 && |bytes_mod|::read_u32_le(product, 0u64) == 0u32 && |bytes_mod|::read_u32_le(product, 4u64) == 2u32 && whole_req.length >= 21u64 {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match product.length >= 8u64 && |bytes_mod|::read_u32_le(product, 0u64) == 0u32 && |bytes_mod|::read_u32_le(product, 4u64) == 2u32 && whole_req.length >= 21u64 {
             false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             true ->
                 match |bytes_mod|::buffer_open(64u64 +| whole_eps.length +| product.length) {
@@ -632,7 +642,8 @@ machine run_directory_deployment_cases(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_identity_tamper_case(
@@ -648,7 +659,7 @@ machine run_directory_deployment_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(whole_req.length) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(whole_req.length) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as alt_init } ->
                 match |bytes_mod|::buffer_push_slice(move alt_init, @whole_req[0..20u64]) {
@@ -691,7 +702,8 @@ machine run_directory_deployment_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -708,7 +720,7 @@ machine run_literal_index_cases(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(4096u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as tmpl_init } ->
             match blocks? read_joined_file(repo_root, "tests/bootstrap/conformance/epsilon/literal_index.epsilon", move tmpl_init) {
@@ -729,7 +741,8 @@ machine run_literal_index_cases(
                     ok_res
                 }
             }
-    }
+    };
+    outcome
 
     machine repeat_slice(
         unit_slice: @[u8],
@@ -757,12 +770,21 @@ machine run_literal_index_cases(
             transition rep_index >= repetitions {
                 true -> |bytes_mod|::buffer_push_slice(move output, tail_slice),
                 false ->
-                    match |bytes_mod|::buffer_push_slice(move output, unit_slice) {
+                    step_rep_advance(unit_slice, rep_index, repetitions, tail_slice, move output)
+            }
+
+            machine step_rep_advance(unit_slice: @[u8], rep_index: u64, repetitions: u64, tail_slice: @[u8], output: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+            requires rep_index <= repetitions
+            terminates by repetitions - rep_index
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires rep_index < repetitions { let selected_branch: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move output, unit_slice);
+                transition selected_branch {
                         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_buf } ->
                             step_rep(unit_slice, rep_index + 1u64, repetitions, tail_slice, move next_buf)
-                    }
-            }
+                    } }
         }
     }
 
@@ -781,7 +803,7 @@ machine run_literal_index_cases(
         crashes? Abort {
         let escaped_unit: @[u8] = "A\\xff\\x00\\\"\\\\\\nZ";
         let raw_unit: [u8; 7] = [65u8, 255u8, 0u8, 34u8, 92u8, 10u8, 90u8];
-        match |bytes_mod|::buffer_open(16384u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(16384u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as esc_init } ->
                 match repeat_slice(escaped_unit, 586u64, "end", move esc_init) {
@@ -820,7 +842,8 @@ machine run_literal_index_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_with_replaced_template(
@@ -845,7 +868,7 @@ machine run_literal_index_cases(
         let cont_raw: @[u8] = |pages|::as_slice::<u8>(@content_buf.run);
         let cont_len: u64 = |bytes_mod|::min_u64(content_buf.length, cont_raw.length);
         let content: @[u8] = @cont_raw[0..cont_len];
-        match |bytes_mod|::buffer_open(tmpl_len +| esc_len +| 64u64) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(tmpl_len +| esc_len +| 64u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match |wide_mod|::replace_member(@tmpl_raw[0..tmpl_len], "@PAYLOAD@", @esc_raw[0..esc_len], move src_init) {
@@ -867,7 +890,8 @@ machine run_literal_index_cases(
                         ok_res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_one_literal_variant(
@@ -887,7 +911,7 @@ machine run_literal_index_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(64u64 +| source.length +| stdin_bytes.length) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(64u64 +| source.length +| stdin_bytes.length) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as env_init } ->
                 match |composition_mod|::epsilon_request(closure, source, stdin_bytes, move env_init) {
@@ -913,7 +937,8 @@ machine run_literal_index_cases(
                         out_res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_toggled_variant(
@@ -933,7 +958,7 @@ machine run_literal_index_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(content.length) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(content.length) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as mod_init } ->
                 match |bytes_mod|::buffer_push_slice(move mod_init, @content[0..toggle_offset]) {
@@ -974,7 +999,8 @@ machine run_literal_index_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_five_literal_variants(
@@ -994,7 +1020,7 @@ machine run_literal_index_cases(
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_len: u64 = |bytes_mod|::min_u64(src_buf.length, s_raw.length);
         let source: @[u8] = @s_raw[0..s_len];
-        transition content.length >= 1u64 {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match content.length >= 1u64 {
             false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             true ->
                 match blocks? run_one_literal_variant(
@@ -1067,7 +1093,8 @@ machine run_literal_index_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1085,7 +1112,7 @@ public machine run_evaluator_controls(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_slice(move json_out, "[\n") {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_slice(move json_out, "[\n") {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as started } ->
             match blocks? step_control_paths(repo_root, closure, input_limit, stock_exe, wide_exe, controls_paths_nul, move started) {
@@ -1096,7 +1123,8 @@ public machine run_evaluator_controls(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as after_lit } -> |bytes_mod|::buffer_push_slice(move after_lit, "  ]")
                     }
             }
-    }
+    };
+    outcome
 
     machine step_control_paths(
         repo_root: @[u8],
@@ -1114,7 +1142,16 @@ public machine run_evaluator_controls(
         crashes? Abort {
         transition remaining_paths.length == 0u64 {
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move json_out },
-            false -> {
+            false -> blocks? step_control_paths_advance(repo_root, closure, input_limit, stock_exe, wide_exe, remaining_paths, move json_out)
+        }
+
+        machine step_control_paths_advance(repo_root: @[u8], closure: @[u8], input_limit: u64, stock_exe: @[u8], wide_exe: @[u8], remaining_paths: @[u8], json_out: |bytes_mod|::ByteBuffer) -> |bytes_mod|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires remaining_paths.length > 0u64 {
                 let nul_found: |bytes_mod|::FindOutcome = |bytes_mod|::bytes_find_from(remaining_paths, "\x00", 0u64);
                 let path_end: u64 = match nul_found {
                     |bytes_mod|::FindOutcome::Missing -> remaining_paths.length,
@@ -1136,17 +1173,26 @@ public machine run_evaluator_controls(
                     true -> @remaining_paths[next_start..remaining_paths.length],
                     false -> @remaining_paths[0..0]
                 };
-                match one_path.length == 0u64 {
+                transition one_path.length == 0u64 {
                     true -> blocks? step_control_paths(repo_root, closure, input_limit, stock_exe, wide_exe, rest, move json_out),
                     false ->
-                        match blocks? process_one_control_path(repo_root, closure, one_path, input_limit, stock_exe, wide_exe, move json_out) {
+                        blocks? step_control_paths_step_2(repo_root, closure, input_limit, stock_exe, wide_exe, remaining_paths, move json_out, rest, one_path)
+                }
+
+                machine step_control_paths_step_2(repo_root: @[u8], closure: @[u8], input_limit: u64, stock_exe: @[u8], wide_exe: @[u8], remaining_paths: @[u8], json_out: |bytes_mod|::ByteBuffer, rest: @[u8], one_path: @[u8]) -> |bytes_mod|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires remaining_paths.length > 0u64
+                    requires one_path.length > 0u64 { let selected_branch: |bytes_mod|::BufferGrowOutcome = blocks? process_one_control_path(repo_root, closure, one_path, input_limit, stock_exe, wide_exe, move json_out);
+                    transition selected_branch {
                             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_json } ->
                                 blocks? step_control_paths(repo_root, closure, input_limit, stock_exe, wide_exe, rest, move next_json)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine process_one_control_path(
@@ -1163,7 +1209,7 @@ public machine run_evaluator_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_obs|::no_nul(control_path) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |byte_obs|::no_nul(control_path) {
             false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
             true ->
                 match blocks? |fs|::Filesystem::metadata_path(control_path as + |paths|::Path) {
@@ -1200,6 +1246,7 @@ public machine run_evaluator_controls(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

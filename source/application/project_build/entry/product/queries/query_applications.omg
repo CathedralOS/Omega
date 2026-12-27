@@ -31,7 +31,8 @@ public machine parameter(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> |records|::ByteSpan
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     parameter_reason(file, source, reference, generation, qualified, tables, product, typed, expected, output, writer).span
 }
 
@@ -48,21 +49,22 @@ public machine parameter_reason(
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> ParamResult
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     let index: u64 = (reference.arena_index as u64) -| 1;
-    transition {
+    let outcome: ParamResult = match {
         reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
             ParamResult { span: empty, err: 1u8 },
         index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 2u8 },
         _ -> {
-            transition |types|::tref_nodes_get(@tables.type_references, index) {
+            match |types|::tref_nodes_get(@tables.type_references, index) {
                 |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                     let start: u64 = writer.length;
                     |encoding|::append(output, writer, "constrained(");
                     let base: Base = simple(file, base_type, generation, qualified, tables, product, typed, expected, output, writer);
                     let carrier: u32 = base.carrier;
-                    transition {
+                    match {
                         base.spelling.len == 0 -> ParamResult { span: empty, err: 3u8 },
                         carrier == 0 -> ParamResult { span: empty, err: 4u8 },
                         !|domains|::append(file, source, product, @tables.type_references, generation, carrier, qualified, constraints, output, writer) ->
@@ -88,7 +90,8 @@ public machine parameter_reason(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An installed alias expands into a data application and one constant
@@ -101,7 +104,7 @@ machine installed(
     arity: u32
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_kind_get(product, slot) != kind || |symbols|::type_parameters_get(product, slot).count != arity || |symbols|::generic_binders_get(product, slot).lifetimes != 0 ->
             false,
@@ -114,7 +117,8 @@ machine installed(
                 at
             )
         }
-    }
+    };
+    outcome
 }
 
 machine checked_subject(
@@ -126,7 +130,7 @@ machine checked_subject(
     let slot: u64 = (template as u64) -| 1;
     let start: u64 = |typing|::type_data_b(@typed.pool, instance) as u64;
     let count: u64 = typed.pool.args_count as u64;
-    transition {
+    let outcome: u32 = match {
         slot >= |symbols|::MAX_SYMBOLS || slot >= product.provider_aliases.length || !installed(product, template, |symbols|::KIND_TYPE_ALIAS, 1) -> 0,
         |typing|::type_kind(@typed.pool, instance) != |typing|::TY_KIND_GENERIC_INSTANCE || |typing|::type_data_c(@typed.pool, instance) != 2 -> 0,
         count > typed.pool.args.length || start >= count || start +| 1 >= count || start +| 1 >= typed.pool.args.length -> 0,
@@ -137,7 +141,7 @@ machine checked_subject(
             let implementation: u32 = |typing|::pool_args_get(@typed.pool, start +| 1);
             let subject: u32 = |typing|::type_data_a(@typed.pool, argument);
             let id: u64 = (subject as u64) -| 1;
-            transition {
+            match {
                 !installed(product, proof.owner, |symbols|::KIND_DATA, 2) || !installed(product, proof.provider, |symbols|::KIND_CONFORMANCE, 1) || !installed(product, proof.requirement, |symbols|::KIND_TRAIT, 1) ->
                     0,
                 at >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_parent_get(product, at) != |symbols|::symbol_parent_get(product, slot) || |typing|::type_data_a(@typed.pool, instance) != proof.owner ->
@@ -154,7 +158,8 @@ machine checked_subject(
                 _ -> subject
             }
         }
-    }
+    };
+    outcome
 }
 
 machine begin_application(
@@ -165,7 +170,7 @@ machine begin_application(
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         symbol == 0 || symbol > product.symbol_count || slot >= product.symbol_name.length -> false,
         _ -> {
             let label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
@@ -174,7 +179,7 @@ machine begin_application(
             |encoding|::append(@mutable nominal[..], @mutable value, "nominal(toolchain-owner,");
             |encoding|::atom(@mutable nominal[..], @mutable value, "path", label);
             |encoding|::append(@mutable nominal[..], @mutable value, ")");
-            transition {
+            match {
                 label.length == 0 || !value.ok || value.length > nominal.length -> false,
                 _ -> {
                     match static_value {
@@ -192,7 +197,8 @@ machine begin_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expansion(
@@ -205,18 +211,18 @@ machine expansion(
     writer: @mutable |encoding|::Writer
 ) -> bool8 {
     let slot: u64 = (subject as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         subject == 0 || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ -> {
             let id: u32 = |nominal_type|::filename(file, product, |symbols|::symbol_parent_get(product, slot));
             let path: @[u8] = |symbols|::name_path(@product.names, id);
             let label: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
-            transition {
+            match {
                 !begin_application(product, proof.owner, false, output, writer) -> false,
                 |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
                 _ -> {
                     |encoding|::append(output, writer, ",");
-                    transition {
+                    match {
                         !begin_application(product, proof.provider, qualified, output, writer) -> false,
                         |nominal_type|::write_name(file, path, label, output, writer).len == 0 -> false,
                         _ -> {
@@ -227,7 +233,8 @@ machine expansion(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Base [copy] {
@@ -251,7 +258,7 @@ machine simple(
     let index: u64 = (reference.arena_index as u64) -| 1;
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     let absent: Base = Base { .. };
-    transition {
+    let outcome: Base = match {
         kind != |typing|::TY_KIND_GENERIC_INSTANCE -> {
             let value: |nominal_type|::ParamResult = |nominal_type|::parameter_reason(
                 file,
@@ -284,7 +291,7 @@ machine simple(
         _ -> {
             let alias: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (alias as u64) -| 1;
-            transition {
+            match {
                 alias <= |symbols|::ROOT_SYMBOL || alias > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.provider_alias_targets.length || slot >= typed.direct_provider_targets.length ->
                     Base { carrier: 0, spelling: absent.spelling, err: 5u8 },
                 |typing|::direct_provider_targets_get(typed, slot) != 0 || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_TYPE_ALIAS || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, slot) != expected ->
@@ -296,7 +303,7 @@ machine simple(
                     let at: u64 = (template as u64) -| 1;
                     let subject: u32 = checked_subject(product, typed, expected, template);
                     let start: u64 = writer.length;
-                    transition {
+                    match {
                         subject == 0 -> Base { carrier: 0, spelling: absent.spelling, err: 8u8 },
                         at >= product.provider_aliases.length -> Base { carrier: 0, spelling: absent.spelling, err: 9u8 },
                         !expansion(file, product, |symbols|::provider_aliases_get(product, at), subject, qualified, output, writer) ->
@@ -310,5 +317,6 @@ machine simple(
                 }
             }
         }
-    }
+    };
+    outcome
 }

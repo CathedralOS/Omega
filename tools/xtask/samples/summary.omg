@@ -55,7 +55,7 @@ public machine push_normalized_diagnostic(
         requires start_offset <= end_offset, end_offset <= bytes.length
         ensures start_offset <= result, result <= end_offset
         reaches none {
-        transition end_offset >= prefix.length {
+        let outcome: u64 = match end_offset >= prefix.length {
             false -> start_offset,
             true ->
                 match start_offset <= end_offset - prefix.length {
@@ -66,7 +66,8 @@ public machine push_normalized_diagnostic(
                             false -> start_offset
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_error_line(
@@ -76,7 +77,7 @@ public machine push_normalized_diagnostic(
         requires offset <= text.length
         terminates by text.length - offset
         reaches none {
-        transition offset >= text.length {
+        let outcome: ErrorLineMatch = match offset >= text.length {
             true -> ErrorLineMatch { matched: false, start_offset: 0u64, end_offset: 0u64 },
             false -> {
                 let line_end: u64 = |byte_text|::find_byte(text, 10u8, offset);
@@ -107,7 +108,8 @@ public machine push_normalized_diagnostic(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine normalize_backticks(
@@ -121,7 +123,7 @@ public machine push_normalized_diagnostic(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= line_bytes.length {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= line_bytes.length {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move arena },
             false -> {
                 let tick_pos: u64 = |byte_text|::find_byte(line_bytes, 96u8, position);
@@ -148,7 +150,8 @@ public machine push_normalized_diagnostic(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -159,7 +162,7 @@ public machine is_valid_report_json(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_codec|::json_parse(report_bytes) {
+    let outcome: bool8 = match |json_codec|::json_parse(report_bytes) {
         |json_codec|::JsonParseOutcome::Error { offset as parse_error_offset } -> {
             let _unused_offset: u64 = parse_error_offset;
             false
@@ -169,7 +172,8 @@ public machine is_valid_report_json(
             |json_codec|::json_document_close(move document);
             valid
         }
-    }
+    };
+    outcome
 }
 
 machine validate_report_schema(
@@ -195,7 +199,7 @@ machine validate_report_schema(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let row: u64 = |json_codec|::json_array_get(document, samples_node, position);
@@ -210,7 +214,8 @@ machine validate_report_schema(
                     true -> validate_sample_rows(document, samples_node, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -222,7 +227,7 @@ public machine summarize_report_file(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
     crashes? Trap
     crashes? Abort {
-    transition blocks? |host_io|::read_file_exact(report_path) {
+    let outcome: bool8 = match blocks? |host_io|::read_file_exact(report_path) {
         |host_io|::FileReadOutcome::Failed { kind as read_error } -> {
             let _unused_read_error: |filesystem|::ErrorKind = read_error;
             write_summary_error(report_path, "failed reading report");
@@ -246,7 +251,8 @@ public machine summarize_report_file(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_summary_error(
         report_path: @[u8],
@@ -267,7 +273,7 @@ public machine summarize_report_file(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition validate_report_schema(document) {
+        let outcome: bool8 = match validate_report_schema(document) {
             false -> {
                 write_summary_error(report_path, "invalid sample gate report schema");
                 false
@@ -286,7 +292,8 @@ public machine summarize_report_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine print_summary(
@@ -302,7 +309,7 @@ public machine summarize_report_file(
         crashes? Abort {
         let total_samples: u64 = |json_codec|::json_container_length(document, samples_node);
         let failure_count: u64 = count_failures(document, samples_node, 0u64, total_samples, 0u64);
-        match |page_arena|::open_arena(4096u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as header_arena } -> {
                 let with_commit: |page_arena|::ArenaGrowOutcome = |json_codec|::json_node_push_text(document, commit_node, move header_arena);
@@ -328,7 +335,8 @@ public machine summarize_report_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_header_tail(
@@ -342,7 +350,7 @@ public machine summarize_report_file(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |page_arena|::ArenaGrowOutcome = match state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as target_arena } ->
                 match |page_arena|::arena_push_slice(move target_arena, " ") {
@@ -383,7 +391,8 @@ public machine summarize_report_file(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine count_failures(
@@ -396,7 +405,7 @@ public machine summarize_report_file(
         requires position <= total, accumulated <= position
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: u64 = match position >= total {
             true -> accumulated,
             false -> {
                 let row: u64 = |json_codec|::json_array_get(document, samples_node, position);
@@ -407,7 +416,8 @@ public machine summarize_report_file(
                 };
                 count_failures(document, samples_node, position + 1u64, total, next_accumulated)
             }
-        }
+        };
+        outcome
     }
 
     machine print_failure_clusters(
@@ -419,7 +429,7 @@ public machine summarize_report_file(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as init_keys } ->
                 match |page_arena|::text_list_open() {
@@ -438,7 +448,8 @@ public machine summarize_report_file(
                                 collect_and_emit(document, samples_node, 0u64, total_samples, move init_keys, move init_examples, move init_counts)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_and_emit(
@@ -455,7 +466,7 @@ public machine summarize_report_file(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> {
                 let emitted: bool8 = emit_sorted_clusters(@keys, @examples, @counts);
                 |page_arena|::text_list_close(move keys);
@@ -471,7 +482,8 @@ public machine summarize_report_file(
                     true -> record_failure(document, samples_node, position, total, row, move keys, move examples, move counts)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_failure(
@@ -500,7 +512,7 @@ public machine summarize_report_file(
             true -> 4096u64,
             false -> detail_slice.length
         };
-        transition |page_arena|::open_arena(reserve_bytes) {
+        let outcome: bool8 = match |page_arena|::open_arena(reserve_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move keys);
                 |page_arena|::text_list_close(move examples);
@@ -580,7 +592,8 @@ public machine summarize_report_file(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_cluster_index(
@@ -593,14 +606,15 @@ public machine summarize_report_file(
         ensures result <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: u64 = match position >= total {
             true -> total,
             false ->
                 match |page_arena|::text_list_item_equals(keys, position, needle) {
                     true -> position,
                     false -> find_cluster_index(keys, needle, position + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine increment_count_slot(
@@ -611,7 +625,7 @@ public machine summarize_report_file(
         let clamped: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
         let byte_offset: u64 = clamped * 8u64;
         let view_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable counts.run);
-        transition slot <= 1152921504606846975u64 && view_mut.length >= 8u64 && byte_offset <= view_mut.length - 8u64 {
+        match slot <= 1152921504606846975u64 && view_mut.length >= 8u64 && byte_offset <= view_mut.length - 8u64 {
             false -> {},
             true -> {
                 let current_count: u64 = |page_arena|::read_u64_le_at(@view_mut[..], byte_offset);
@@ -621,7 +635,7 @@ public machine summarize_report_file(
                 };
                 write_u64_le(view_mut, byte_offset, next_count);
             }
-        }
+        };
     }
 
     machine write_u64_le(
@@ -651,7 +665,7 @@ public machine summarize_report_file(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(keys);
-        transition total == 0u64 {
+        let outcome: bool8 = match total == 0u64 {
             true -> true,
             false -> {
                 let order_bytes: u64 = match total <= 1152921504606846975u64 {
@@ -683,7 +697,8 @@ public machine summarize_report_file(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine write_cluster_index_at(
             order_arena: @mutable |page_arena|::PageArena,
@@ -694,7 +709,7 @@ public machine summarize_report_file(
             let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable order_arena.run);
             let safe_slot: u64 = |page_arena|::minimum_u64(slot, 1152921504606846975u64);
             let byte_offset: u64 = safe_slot * 8u64;
-            match slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
+            transition slice.length >= 8u64 && byte_offset <= slice.length - 8u64 {
                 true -> |page_arena|::write_u64_le_at(slice, byte_offset, item_index),
                 false -> {}
             }
@@ -709,7 +724,7 @@ public machine summarize_report_file(
             reaches none {
             let candidate_count: u64 = read_count_at(count_view, candidate_slot);
             let best_count: u64 = read_count_at(count_view, best_slot);
-            transition candidate_count != best_count {
+            let outcome: bool8 = match candidate_count != best_count {
                 true -> candidate_count > best_count,
                 false -> {
                     let backing: @[u8] = |pages|::as_slice::<u8>(@keys.payload.run);
@@ -722,7 +737,8 @@ public machine summarize_report_file(
                     let cmp: i8 = |byte_text|::compare_lex(@backing[candidate_start..candidate_end], @backing[best_start..best_end]);
                     cmp < 0i8 || (cmp == 0i8 && candidate_slot < best_slot)
                 }
-            }
+            };
+            outcome
         }
 
         machine sift_down_cluster(
@@ -770,7 +786,7 @@ public machine summarize_report_file(
                         }
                     }
                 }
-            }
+            };
         }
 
         machine heapify_cluster(
@@ -789,7 +805,7 @@ public machine summarize_report_file(
                     sift_down_cluster(keys, count_view, order_arena, heap_len, index, heap_len);
                     heapify_cluster(keys, count_view, order_arena, heap_len, index)
                 }
-            }
+            };
         }
 
         machine heapsort_extract_cluster(
@@ -811,7 +827,7 @@ public machine summarize_report_file(
                     sift_down_cluster(keys, count_view, order_arena, last, 0u64, last);
                     heapsort_extract_cluster(keys, count_view, order_arena, last)
                 }
-            }
+            };
         }
 
         machine sort_cluster_indices(
@@ -821,13 +837,13 @@ public machine summarize_report_file(
             count: u64
         )
             reaches none {
-            transition count > 1u64 {
+            match count > 1u64 {
                 false -> {},
                 true -> {
                     heapify_cluster(keys, count_view, order_arena, count, count / 2u64);
                     heapsort_extract_cluster(keys, count_view, order_arena, count);
                 }
-            }
+            };
         }
 
         machine emit_sorted_order(
@@ -843,7 +859,7 @@ public machine summarize_report_file(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: bool8 = match position >= total {
                 true -> true,
                 false -> {
                     let slot: u64 = |host_io|::read_sort_index_at(order_arena, position);
@@ -853,7 +869,8 @@ public machine summarize_report_file(
                         true -> emit_sorted_order(keys, examples, count_view, order_arena, position + 1u64, total)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine emit_single_cluster(
@@ -874,7 +891,7 @@ public machine summarize_report_file(
             let example_end: u64 = |page_arena|::minimum_u64(example_span.end, example_full.length);
             let example_start: u64 = |page_arena|::minimum_u64(example_span.start, example_end);
             let needed_bytes: u64 = |page_arena|::checked_add_u64(key_end - key_start, |page_arena|::checked_add_u64(example_end - example_start, 32u64));
-            match |page_arena|::open_arena(needed_bytes) {
+            let outcome: bool8 = match |page_arena|::open_arena(needed_bytes) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as line_arena } -> {
                     let with_count: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_u64_decimal(move line_arena, cluster_count);
@@ -895,7 +912,8 @@ public machine summarize_report_file(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine append_slice_step(

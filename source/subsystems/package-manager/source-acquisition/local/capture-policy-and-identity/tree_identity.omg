@@ -23,10 +23,10 @@ machine stage_bytes(
     state: @mutable TreeIdentity,
     bytes: @[u8]
 ) {
-    transition bytes.length == 0u64 {
+    match bytes.length == 0u64 {
         true -> {},
         false -> {
-            transition state.stage_len < TREE_STAGE_BYTES && bytes.length <= TREE_STAGE_BYTES - state.stage_len {
+            match state.stage_len < TREE_STAGE_BYTES && bytes.length <= TREE_STAGE_BYTES - state.stage_len {
                 true -> {
                     _ = |slice_ops|::copy_bytes_range(bytes, @mutable state.stage[..], 0u64, state.stage_len, bytes.length);
                     state.stage_len = state.stage_len + bytes.length;
@@ -34,7 +34,7 @@ machine stage_bytes(
                 false -> feed(state, bytes, 0u64)
             }
         }
-    }
+    };
 
     machine feed(
         state: @mutable TreeIdentity,
@@ -42,8 +42,9 @@ machine stage_bytes(
         pos: u64
     )
         requires pos <= bytes.length
-        terminates by bytes.length - pos {
-        transition pos < bytes.length {
+        terminates by bytes.length - pos
+    {
+        match pos < bytes.length {
             false -> {},
             true -> {
                 match state.stage_len == TREE_STAGE_BYTES {
@@ -54,10 +55,10 @@ machine stage_bytes(
                     false -> {}
                 };
                 let rem: u64 = bytes.length - pos;
-                transition state.stage_len == 0u64 && rem > TREE_STAGE_BYTES {
+                match state.stage_len == 0u64 && rem > TREE_STAGE_BYTES {
                     true -> {
                         let span_len: u64 = ((rem - 1u64) / TREE_STAGE_BYTES) *| TREE_STAGE_BYTES;
-                        transition span_len > 0u64 && span_len < rem {
+                        match span_len > 0u64 && span_len < rem {
                             true -> {
                                 |blake3|::update_nonfinal_group(@mutable state.encoder.hasher, @bytes[pos..pos + span_len]);
                                 feed(state, bytes, pos + span_len)
@@ -69,17 +70,16 @@ machine stage_bytes(
                         }
                     },
                     false -> {
-                        let used: u64 = match
-                        state.stage_len <= TREE_STAGE_BYTES {
-                            true -> state.stage_len, false -> TREE_STAGE_BYTES
-                        }
-                        ;
+                        let used: u64 = match state.stage_len <= TREE_STAGE_BYTES {
+                            true -> state.stage_len,
+                            false -> TREE_STAGE_BYTES
+                        };
                         let avail: u64 = TREE_STAGE_BYTES - used;
                         let take: u64 = match rem <= avail {
                             true -> rem,
                             false -> avail
                         };
-                        transition take > 0u64 && take <= rem && take <= avail {
+                        match take > 0u64 && take <= rem && take <= avail {
                             true -> {
                                 _ = |slice_ops|::copy_bytes_range(bytes, @mutable state.stage[..], pos, used, take);
                                 state.stage_len = used + take;
@@ -90,7 +90,7 @@ machine stage_bytes(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -197,11 +197,10 @@ public machine add_symlink(
 public machine finish(
     state: @TreeIdentity
 ) -> [u8; 32] {
-    let tail_len: u64 = match
-    state.stage_len <= TREE_STAGE_BYTES {
-        true -> state.stage_len, false -> TREE_STAGE_BYTES
-    }
-    ;
+    let tail_len: u64 = match state.stage_len <= TREE_STAGE_BYTES {
+        true -> state.stage_len,
+        false -> TREE_STAGE_BYTES
+    };
     |blake3|::finalize_with_tail(@state.encoder.hasher, @state.stage[..tail_len])
 }
 

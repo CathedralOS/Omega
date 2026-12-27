@@ -9,8 +9,9 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -22,8 +23,9 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -33,7 +35,8 @@ machine assert_eq_u64(
 
 public machine test_round_trip_valid_predicate_graph()
     satisfies ScalarPredicateWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build: (true || (leaf(19) == 24))
     let nodes: [|spw|::PredicateNodeRec; 5] = [
         |spw|::PredicateNodeRec {
@@ -91,7 +94,8 @@ public machine test_round_trip_valid_predicate_graph()
 
 public machine test_reject_forward_edges_missing_roots_and_ill_typed_operands()
     satisfies ScalarPredicateWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_eq_u32(|spw|::validate_operator_tag(|spw|::OP_AND), |spw|::OK);
     assert_eq_u32(|spw|::validate_operator_tag(9u8), |spw|::ERR_INVALID_OP_TAG);
 

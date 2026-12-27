@@ -100,7 +100,7 @@ public machine match_8byte_store_pair(
         vec_src: no_coalesced_source()
     };
     let basic_ok: bool8 = left.width == 8u32 && right.width == 8u32 && !left.has_obligations && !right.has_obligations && left.base_vreg == right.base_vreg;
-    match basic_ok {
+    let outcome: PairCoalesceMatch = match basic_ok {
         false -> no_match,
         _ -> {
             let a_before_b: bool8 = left.offset <= 4294967287u32 && (left.offset + 8u32) == right.offset;
@@ -153,13 +153,15 @@ public machine match_8byte_store_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bit_u64(
     index: u64
 ) -> u64
-    requires index < 64u64 {
+    requires index < 64u64
+{
     1u64 << index
 }
 
@@ -175,7 +177,8 @@ public machine match_4x4_store_group(
     barrier_mask: u64,
     arch: u8
 ) -> QuadCoalesceMatch
-    requires count <= stores.length && start_pos < count && count <= 64u64 {
+    requires count <= stores.length && start_pos < count && count <= 64u64
+{
     let no_match: QuadCoalesceMatch = QuadCoalesceMatch {
         matched: false,
         slot0_idx: 0u64,
@@ -187,7 +190,7 @@ public machine match_4x4_store_group(
     let info0: ExtStoreInfo = stores[start_pos];
     let ok0: bool8 = (barrier_mask & bit_u64(start_pos)) == 0u64 && |mode|::offset_admitted(arch, low_off, 16u32, |mode|::OffsetUse::Packed) && info0.width == 4u32
         && !info0.has_obligations && info0.offset >= low_off;
-    match ok0 {
+    let outcome: QuadCoalesceMatch = match ok0 {
         false -> no_match,
         _ -> {
             let rel0: u32 = info0.offset - low_off;
@@ -226,14 +229,15 @@ public machine match_4x4_store_group(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine source_matches(
         vec_src: CoalescedVecSource,
         mid: ExtStoreInfo,
         rel: u32
     ) -> bool8 {
-        match vec_src.kind {
+        transition vec_src.kind {
             1u32 -> mid.source_kind == EXT_SRC_VEC_SLICE && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == rel,
             2u32 -> mid.source_kind == EXT_SRC_ZERO,
             3u32 -> mid.source_kind == EXT_SRC_GPR_SPLAT && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == vec_src.lane_bytes,
@@ -257,7 +261,8 @@ public machine match_4x4_store_group(
         s3: u64
     ) -> QuadCoalesceMatch
         requires count <= stores.length && position <= count && count <= 64u64
-        terminates by count - position {
+        terminates by count - position
+    {
         let none: QuadCoalesceMatch = QuadCoalesceMatch {
             matched: false,
             slot0_idx: 0u64,
@@ -266,7 +271,7 @@ public machine match_4x4_store_group(
             slot3_idx: 0u64,
             low_offset: 0u32
         };
-        transition position < count {
+        let outcome: QuadCoalesceMatch = match position < count {
             true -> {
                 let mid: ExtStoreInfo = stores[position];
                 let in_window: bool8 = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
@@ -355,7 +360,8 @@ public machine match_4x4_store_group(
                 }
             },
             _ -> none
-        }
+        };
+        outcome
     }
 }
 
@@ -363,7 +369,7 @@ public machine match_4x4_store_group(
 public machine packed_dest_copy_spec(
     op_tag: u32
 ) -> PackedDestCopySpec {
-    match op_tag {
+    transition op_tag {
         1u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 48u32 },
         2u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 48u32 },
         3u32 -> PackedDestCopySpec { recognized: true, dest_op: 1u32, n_bytes: 64u32 },
@@ -401,7 +407,7 @@ public machine copy_quad_non_overlapping(
     local_non_escaping: bool8,
     local_slot_size: u32
 ) -> bool8 {
-    match source.is_frame && destination.is_frame {
+    let outcome: bool8 = match source.is_frame && destination.is_frame {
         true ->
             (source.is_local_frame != destination.is_local_frame) || (source.slot_or_base != destination.slot_or_base) || ranges_disjoint_16(
                 source.offset,
@@ -426,7 +432,8 @@ public machine copy_quad_non_overlapping(
                     local_side_ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `external_coalescing.rs::coalesce_16byte_vector_copies` (`#19232`):
@@ -446,15 +453,17 @@ public machine can_coalesce_copy_half_vreg(
         index: u64
     ) -> bool8
         requires index <= vregs.length
-        terminates by vregs.length - index {
-        transition index < vregs.length {
+        terminates by vregs.length - index
+    {
+        let outcome: bool8 = match index < vregs.length {
             false -> false,
             true ->
                 match vregs[index] == target {
                     true -> true,
                     false -> contains_u32(vregs, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -478,7 +487,7 @@ public machine match_16byte_copy_quad(
         _ -> hb.store_idx
     };
     let window_ok: bool8 = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= MAX_EXTERNAL_COALESCE_WINDOW;
-    match window_ok {
+    let outcome: CopyQuadCheck = match window_ok {
         false -> no_match,
         _ -> {
             let asc: bool8 = copy_addrs_contiguous(ha.src, hb.src, 8u32) && copy_addrs_contiguous(ha.dst, hb.dst, 8u32);
@@ -522,7 +531,8 @@ public machine match_16byte_copy_quad(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -578,15 +588,17 @@ machine u32_slice_contains(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         false -> false,
         true ->
             match items[index] == target {
                 true -> true,
                 false -> u32_slice_contains(items, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine vreg_is_multi_def_fail_closed(
@@ -594,7 +606,7 @@ machine vreg_is_multi_def_fail_closed(
     vreg: u32
 ) -> bool8 {
     let index: u64 = vreg as u64;
-    match index < is_multi_def.length {
+    transition index < is_multi_def.length {
         true -> is_multi_def[index],
         false -> true
     }
@@ -611,10 +623,11 @@ public machine collect_slot_ptrs_in_block_into(
     is_multi_def: @[bool8],
     out_ptrs: @mutable [u32]
 ) -> CollectSlotPtrsResult
-    ensures result.count <= out_ptrs.length {
+    ensures result.count <= out_ptrs.length
+{
     let capacity: u64 = out_ptrs.length;
     let seeded: CollectSlotPtrsResult = seed_frame_addrs(insts, slot, is_multi_def, out_ptrs, 0u64, 0u64);
-    match seeded.ok {
+    transition seeded.ok {
         false -> seeded,
         true -> fixpoint_aliases(insts, is_multi_def, out_ptrs, seeded.count, capacity)
     }
@@ -625,8 +638,9 @@ public machine collect_slot_ptrs_in_block_into(
         vreg: u32
     ) -> SlotPtrAliasStep
         requires count <= out_ptrs.length
-        ensures result.count <= out_ptrs.length {
-        match u32_slice_contains(@out_ptrs[..count], vreg, 0u64) {
+        ensures result.count <= out_ptrs.length
+    {
+        let outcome: SlotPtrAliasStep = match u32_slice_contains(@out_ptrs[..count], vreg, 0u64) {
             true -> SlotPtrAliasStep { ok: true, grew: false, count: count },
             false ->
                 match count < out_ptrs.length {
@@ -636,7 +650,8 @@ public machine collect_slot_ptrs_in_block_into(
                     },
                     false -> SlotPtrAliasStep { ok: false, grew: false, count: count }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_frame_addrs(
@@ -649,8 +664,9 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> CollectSlotPtrsResult
         requires position <= insts.length && count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by insts.length - position {
-        transition position < insts.length {
+        terminates by insts.length - position
+    {
+        let outcome: CollectSlotPtrsResult = match position < insts.length {
             false -> CollectSlotPtrsResult { ok: true, count: count },
             true -> {
                 let ins: PackedSlotInst = insts[position];
@@ -669,7 +685,8 @@ public machine collect_slot_ptrs_in_block_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_op_in_ptrs(
@@ -690,8 +707,9 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> SlotPtrAliasStep
         requires position <= insts.length && count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by insts.length - position {
-        transition position < insts.length {
+        terminates by insts.length - position
+    {
+        let outcome: SlotPtrAliasStep = match position < insts.length {
             false -> SlotPtrAliasStep { ok: true, grew: grew, count: count },
             true -> {
                 let ins: PackedSlotInst = insts[position];
@@ -722,7 +740,8 @@ public machine collect_slot_ptrs_in_block_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fixpoint_aliases(
@@ -734,22 +753,24 @@ public machine collect_slot_ptrs_in_block_into(
     ) -> CollectSlotPtrsResult
         requires count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
-        terminates by budget {
+        terminates by budget
+    {
         let step: SlotPtrAliasStep = propagate_round(insts, is_multi_def, out_ptrs, 0u64, count, false);
-        transition !step.ok {
+        let outcome: CollectSlotPtrsResult = match !step.ok {
             true -> CollectSlotPtrsResult { ok: false, count: step.count },
             false -> {
-                transition !step.grew {
+                match !step.grew {
                     true -> CollectSlotPtrsResult { ok: true, count: step.count },
                     false -> {
-                        transition budget == 0u64 {
+                        match budget == 0u64 {
                             true -> CollectSlotPtrsResult { ok: false, count: step.count },
                             false -> fixpoint_aliases(insts, is_multi_def, out_ptrs, step.count, budget - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -784,7 +805,7 @@ public machine inst_escapes_slot_ptr(
         ins.op1_access,
         slot_ptrs
     ) || op_reads_from_set(ins.op_count >= 3u8, ins.op2_vreg, ins.op2_access, slot_ptrs);
-    match !uses_ptr {
+    let outcome: bool8 = match !uses_ptr {
         true -> false,
         false ->
             match ins.kind == PACKED_INST_COPY_OR_ADDR_OFFSET || ins.kind == PACKED_INST_NON_ESCAPING_PACKED_OR_COPY_BYTES {
@@ -801,7 +822,8 @@ public machine inst_escapes_slot_ptr(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `external_coalescing.rs::packed_dest_slot_or_regs_live_outside` (`#18932`):
@@ -824,7 +846,7 @@ public machine packed_dest_slot_or_regs_live_outside(
     dead_copy_regs: @[u32]
 ) -> bool8 {
     let bounds_ok: bool8 = packed_idx < copy_start && copy_start <= copy_end_exclusive && copy_end_exclusive <= insts.length;
-    match !bounds_ok || u32_slice_contains(slot_ptrs, dst_reg, 0u64) {
+    let outcome: bool8 = match !bounds_ok || u32_slice_contains(slot_ptrs, dst_reg, 0u64) {
         true -> true,
         false ->
             scan_earlier_escapes(insts, 0u64, packed_idx, slot_ptrs) || scan_intervening(insts, packed_idx + 1u64, copy_start, slot, slot_ptrs, dst_reg)
@@ -841,7 +863,8 @@ public machine packed_dest_slot_or_regs_live_outside(
                 slot_ptrs,
                 dead_copy_regs
             )
-    }
+    };
+    outcome
 
     machine scan_earlier_escapes(
         rows: @[PackedSlotInst],
@@ -850,15 +873,17 @@ public machine packed_dest_slot_or_regs_live_outside(
         ptrs: @[u32]
     ) -> bool8
         requires position <= limit && limit <= rows.length
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: bool8 = match position < limit {
             false -> false,
             true ->
                 match inst_escapes_slot_ptr(rows[position], ptrs) {
                     true -> true,
                     false -> scan_earlier_escapes(rows, position + 1u64, limit, ptrs)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_intervening(
@@ -870,8 +895,9 @@ public machine packed_dest_slot_or_regs_live_outside(
         destination: u32
     ) -> bool8
         requires position <= limit && limit <= rows.length
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: bool8 = match position < limit {
             false -> false,
             true -> {
                 let ins: PackedSlotInst = rows[position];
@@ -892,7 +918,8 @@ public machine packed_dest_slot_or_regs_live_outside(
                     false -> scan_intervening(rows, position + 1u64, limit, slot_id, ptrs, destination)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inst_reads_forbidden(
@@ -928,15 +955,17 @@ public machine packed_dest_slot_or_regs_live_outside(
         dead_regs: @[u32]
     ) -> bool8
         requires position <= limit && limit <= rows.length
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: bool8 = match position < limit {
             false -> false,
             true ->
                 match inst_reads_forbidden(rows[position], slot_id, ptrs, dead_regs) {
                     true -> true,
                     false -> scan_reads_or_slot(rows, position + 1u64, limit, slot_id, ptrs, dead_regs)
                 }
-        }
+        };
+        outcome
     }
 
     machine reg_in_either(
@@ -965,8 +994,9 @@ public machine packed_dest_slot_or_regs_live_outside(
         dead_regs: @[u32]
     ) -> bool8
         requires position <= bindings.length
-        terminates by bindings.length - position {
-        transition position < bindings.length {
+        terminates by bindings.length - position
+    {
+        let outcome: bool8 = match position < bindings.length {
             false -> false,
             true -> {
                 let right: PackedSuccBinding = bindings[position];
@@ -976,7 +1006,8 @@ public machine packed_dest_slot_or_regs_live_outside(
                     false -> scan_succ_bindings(bindings, position + 1u64, slot_id, ptrs, dead_regs)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1024,8 +1055,9 @@ public machine count_block_external_store_candidates(
         ext4: u64
     ) -> ExternalStoreCandidateCounts
         requires index <= rows.length && ext8 <= index && ext4 <= index
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: ExternalStoreCandidateCounts = match index < rows.length {
             false -> ExternalStoreCandidateCounts { ext8_count: ext8, ext4_count: ext4 },
             true -> {
                 let row: ExternalStorePrecheckRow = rows[index];
@@ -1039,7 +1071,8 @@ public machine count_block_external_store_candidates(
                 };
                 scan(rows, index + 1u64, next8, next4)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1068,8 +1101,9 @@ public machine update_copy_quad_precheck_for_block(
         has_quad: u32
     ) -> CopyQuadPrecheckSummary
         requires index <= kinds.length && loads <= index && stores <= index
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: CopyQuadPrecheckSummary = match index < kinds.length {
             false -> CopyQuadPrecheckSummary { has_vector_op: has_vec, has_copy_quad_block: has_quad },
             true -> {
                 let key: u32 = kinds[index];
@@ -1094,6 +1128,7 @@ public machine update_copy_quad_precheck_for_block(
                     false -> scan(kinds, index + 1u64, next_loads, next_stores, next_vec, next_quad)
                 }
             }
-        }
+        };
+        outcome
     }
 }

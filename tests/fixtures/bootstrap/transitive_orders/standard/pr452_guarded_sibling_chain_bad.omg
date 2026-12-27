@@ -6,7 +6,7 @@ data Bounds [copy] {
 }
 
 machine narrow(bounds: Bounds) -> u8 {
-    match bounds.size < 20u64 || bounds.size > 276u64
+    transition bounds.size < 20u64 || bounds.size > 276u64
         || bounds.position > bounds.start || bounds.start > bounds.limit
         || bounds.limit > bounds.size - 20u64 {
         true -> 0u8,
@@ -15,8 +15,9 @@ machine narrow(bounds: Bounds) -> u8 {
 }
 
 public machine main() -> u8 {
-    match narrow(Bounds { size: 275u64, limit: 255u64, start: 255u64, position: 255u64 }) == 255u8 {
+    let outcome: u8 = match narrow(Bounds { size: 275u64, limit: 255u64, start: 255u64, position: 255u64 }) == 255u8 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

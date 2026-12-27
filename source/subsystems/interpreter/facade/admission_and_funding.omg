@@ -160,7 +160,7 @@ public machine admit_embedded_instance_entry(
     request: @InstanceAdmissionRequest
 ) -> InstanceAdmissionOutcome {
     let entry_result: |prog_facade|::EntryResolutionResult = |prog_facade|::resolve_program_entry(request.entry_input);
-    match entry_result.status != |prog_facade|::PROGRAM_ENTRY_OK {
+    let outcome: InstanceAdmissionOutcome = match entry_result.status != |prog_facade|::PROGRAM_ENTRY_OK {
         true ->
             InstanceAdmissionOutcome {
                 status: ADMISSION_ERR_ENTRY_REJECTED,
@@ -250,7 +250,8 @@ public machine admit_embedded_instance_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates activation backing capacity, step activation routing, park/answer
@@ -260,7 +261,7 @@ public machine fund_and_admit_activation(
 ) -> ActivationFundingOutcome {
     let entry_params: [|funding|::TaskValueRow; 1] = [|funding|::TaskValueRow { kind: |funding|::VALUE_SCALAR_INT, size_or_bits: request.entry_scalar_bits, known: true, is_opaque: false }];
     let entry_prepare: |funding|::SizeOption = |funding|::entry_prepare_bytes(@entry_params[..]);
-    match !entry_prepare.valid {
+    let outcome: ActivationFundingOutcome = match !entry_prepare.valid {
         true ->
             ActivationFundingOutcome {
                 status: ADMISSION_ERR_FUNDING_EXHAUSTED,
@@ -425,7 +426,8 @@ public machine fund_and_admit_activation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Authorizes an operation against installed execution capabilities, boundary call
@@ -434,7 +436,7 @@ public machine authorize_execution_operation(
     request: @ExecutionCapabilityRequest
 ) -> ExecutionCapabilityOutcome {
     let capability_status: u32 = |caps|::validate_operation_capability(request.operation_kind, request.installed_capabilities);
-    match capability_status != |caps|::CAP_OK {
+    let outcome: ExecutionCapabilityOutcome = match capability_status != |caps|::CAP_OK {
         true ->
             ExecutionCapabilityOutcome {
                 status: ADMISSION_ERR_CAPABILITY_DENIED,
@@ -514,7 +516,8 @@ public machine authorize_execution_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Marshals and validates boundary inputs, scalar adapter contracts, access views,
@@ -526,7 +529,7 @@ public machine admit_boundary_marshaling_and_effect(
     let expected_carriers: [u32; 1] = [request.expected_scalar_carrier];
     let actual_carriers: [u32; 1] = [request.actual_scalar_carrier];
     let carriers_match: bool8 = |bvalues_adapt|::check_scalar_arguments_match_signature(@expected_carriers[..], 1u64, @actual_carriers[..], 1u64);
-    match adapter_status != |bvalues_adapt|::ADAPTER_CONTRACT_OK || !carriers_match {
+    let outcome: BoundaryMarshalingOutcome = match adapter_status != |bvalues_adapt|::ADAPTER_CONTRACT_OK || !carriers_match {
         true ->
             BoundaryMarshalingOutcome {
                 status: ADMISSION_ERR_ADAPTER_REJECTED,
@@ -651,7 +654,8 @@ public machine admit_boundary_marshaling_and_effect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data EmbeddingBoundarySubsystemSummary [copy] {
@@ -690,7 +694,7 @@ public machine verify_embedding_boundary_subsystems(
     let totals: |bvalues_custody|::CustodyTotals = |bvalues_ep|::bv_add_custody_payload_bytes(|bvalues_custody|::new_custody_totals(), payload_bytes);
     let all_ok: bool8 = covers && ref_sel == 0u8 && rep_status == 0u8 && flags_res.status == |beffects_proc|::STATE_OK && arr_sum.has_count && ord_opt.has_environment
         && totals.status == |bvalues_custody|::CUSTODY_STATUS_OK;
-    match all_ok {
+    transition all_ok {
         true ->
             EmbeddingBoundarySubsystemSummary {
                 status: ADMISSION_OK,

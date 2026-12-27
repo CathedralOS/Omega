@@ -37,17 +37,17 @@ public machine mark_projections(
     requires end <= marks.length && end <= program.insts.length
     terminates by end
 {
-    transition end == 0 {
+    match end == 0 {
         true -> {},
         false -> {
             let slot: u64 = end - 1;
             let row: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
-            transition record_uses(typed, program, marks, slot, row) {
+            match record_uses(typed, program, marks, slot, row) {
                 true -> mark_projections(typed, program, marks, slot),
                 false -> invalidate_prefix(marks, slot)
             }
         }
-    }
+    };
 
     machine invalidate_prefix(
         marks: @mutable [u8],
@@ -56,13 +56,13 @@ public machine mark_projections(
         requires left <= marks.length
         terminates by left
     {
-        transition left == 0 {
+        match left == 0 {
             true -> {},
             false -> {
                 marks[left - 1] = OTHER_USE;
                 invalidate_prefix(marks, left - 1)
             }
-        }
+        };
     }
 }
 
@@ -71,14 +71,15 @@ machine invalid_use(
     slot: u64,
     value: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         value == 0 || value > slot -> true,
         value > marks.length -> false,
         _ -> {
             marks[value - 1] = OTHER_USE;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine field_use(
@@ -88,7 +89,7 @@ machine field_use(
     row: |lowered_ir|::LoweredInst
 ) -> bool8 {
     let value: u64 = row.arg_a as u64;
-    transition {
+    let outcome: bool8 = match {
         value == 0 || value > slot -> true,
         slot >= marks.length || value > marks.length -> false,
         marks[value - 1] == OTHER_USE -> true,
@@ -104,7 +105,8 @@ machine field_use(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine mark_args(
@@ -116,12 +118,13 @@ machine mark_args(
 ) -> bool8
     terminates by count
 {
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         start >= program.arg_count as u64 || start >= program.args.length -> false,
         !invalid_use(marks, slot, |lowered_ir|::args_at(program, start) as u64) -> false,
         _ -> mark_args(program, marks, slot, start + 1, count - 1)
-    }
+    };
+    outcome
 }
 
 machine record_uses(
@@ -131,7 +134,7 @@ machine record_uses(
     slot: u64,
     row: |lowered_ir|::LoweredInst
 ) -> bool8 {
-    match row.op {
+    let outcome: bool8 = match row.op {
         |lowered_ir|::OP_NONE -> true,
         |lowered_ir|::OP_CONST_UINT -> true,
         |lowered_ir|::OP_CONST_INT -> true,
@@ -200,7 +203,8 @@ machine record_uses(
         |lowered_ir|::OP_ARRAY_INIT -> mark_args(program, marks, slot, row.arg_a as u64, row.arg_b as u64),
         |lowered_ir|::OP_CASE_INIT -> mark_args(program, marks, slot, row.arg_a as u64, row.arg_b as u64),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine has_projected_scalar_field_use(
@@ -219,12 +223,13 @@ machine should_defer_record_projection(
     workspace: @|publisher|::CanonicalPsiPublishWorkspace,
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> bool8 {
-    match read && !projected && !|arenas_mod|::needs_value_at(arenas, slot) && record > 0 && record <= workspace.input.structural_types.length {
+    let outcome: bool8 = match read && !projected && !|arenas_mod|::needs_value_at(arenas, slot) && record > 0 && record <= workspace.input.structural_types.length {
         false -> false,
         true ->
             workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE || workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_LINEAR
                 || has_projected_scalar_field_use(arenas, slot)
-    }
+    };
+    outcome
 }
 
 machine defer_record_element_projection(
@@ -233,13 +238,14 @@ machine defer_record_element_projection(
     work_state: |block_state|::MachineBlockState,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) -> |block_state|::MachineBlockState {
-    match has_projected_scalar_field_use(arenas, slot) {
+    let outcome: |block_state|::MachineBlockState = match has_projected_scalar_field_use(arenas, slot) {
         false -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         true -> {
             |arenas_mod|::set_value_places(arenas, slot, |projection|::Place { storage: record, access: |declaration|::ACCESS_SHARED_BORROW,.. });
             work_state
         }
-    }
+    };
+    outcome
 }
 
 machine emit_projected_element_view_write(
@@ -258,7 +264,7 @@ machine emit_projected_element_view_write(
     let a: u64 = index_inst.arg_a as u64;
     let b: u64 = index_inst.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    transition a == 0 || a > root || b == 0 || b > root || write_inst.arg_b == 0 || (write_inst.arg_b as u64) > write_slot {
+    let outcome: |block_state|::MachineBlockState = match a == 0 || a > root || b == 0 || b > root || write_inst.arg_b == 0 || (write_inst.arg_b as u64) > write_slot {
         true -> invalid,
         false -> {
             let ty: u32 = |lowered_ir|::insts_at(program, a - 1).type_id as u32;
@@ -277,7 +283,7 @@ machine emit_projected_element_view_write(
             let stored: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), write_inst.arg_b);
             let field_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, write_inst.type_id as u32);
             let index_val: u64 = |arenas_mod|::val_remap_at(arenas, b - 1);
-            transition {
+            match {
                 declared == 0 || |collection_views|::scalar_slice(@typed.pool, ty) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
                 index_inst.type_id != |typed_table|::runtime_carrier(typed, |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
@@ -320,7 +326,8 @@ machine emit_projected_element_view_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_view_write(
@@ -336,7 +343,7 @@ machine emit_scalar_view_write(
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    transition a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 {
+    let outcome: |block_state|::MachineBlockState = match a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 {
         true -> invalid,
         false -> {
             let ty: u32 = |lowered_ir|::insts_at(program, a - 1).type_id as u32;
@@ -359,7 +366,7 @@ machine emit_scalar_view_write(
                 false -> 0
             };
             let index_val: u64 = |arenas_mod|::val_remap_at(arenas, b - 1);
-            transition {
+            match {
                 bytes && tag != |structural|::OP_BYTE_SEQUENCE_LENGTH -> invalid,
                 !bytes && (declared == 0 || !|collection_views|::scalar_slice(@typed.pool, ty)) -> invalid,
                 source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
@@ -371,7 +378,7 @@ machine emit_scalar_view_write(
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 _ -> {
                     let value: u64 = |place_uses|::element_value(typed, program, arenas, slot, inst);
-                    transition value == 0 {
+                    match value == 0 {
                         true -> invalid,
                         false -> {
                             let bound: |facts|::OperandFact = |evidence|::fact(
@@ -387,7 +394,7 @@ machine emit_scalar_view_write(
                                 |block_state|::increment_u64_clamped(state.next_op_id),
                                 |block_state|::increment_u64_clamped(state.next_value_id)
                             );
-                            transition bytes {
+                            match bytes {
                                 true ->
                                     |indexed_access|::emit_measured_byte_write(
                                         source,
@@ -425,7 +432,8 @@ machine emit_scalar_view_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_record_view_write(
@@ -441,7 +449,7 @@ machine emit_record_view_write(
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
-    transition a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 || inst.imm_u64 > slot {
+    let outcome: |block_state|::MachineBlockState = match a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 || inst.imm_u64 > slot {
         true -> invalid,
         false -> {
             let ty: u32 = |lowered_ir|::insts_at(program, a - 1).type_id as u32;
@@ -459,7 +467,7 @@ machine emit_record_view_write(
                 false -> 0
             };
             let index_val: u64 = |arenas_mod|::val_remap_at(arenas, b - 1);
-            transition {
+            match {
                 declared == 0 || declared > workspace.input.structural_types.length || |collection_views|::scalar_slice(@typed.pool, ty) || !|projection|::nominal(@typed.pool, inst.type_id as u32) ->
                     invalid,
                 workspace.input.structural_types[declared - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
@@ -481,7 +489,7 @@ machine emit_record_view_write(
                         state.first_op
                     );
                     let obligation: u64 = state.next_obligation_id;
-                    transition !|measured_index|::prove_element(
+                    match !|measured_index|::prove_element(
                             @mutable workspace.input,
                             state.machine_id,
                             index_val,
@@ -513,5 +521,6 @@ machine emit_record_view_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }

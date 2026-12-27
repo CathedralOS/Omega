@@ -531,7 +531,8 @@ public machine check_catalog_construction_and_paths(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.catalog_type_count <= bundle.catalog_types.length && bundle.catalog_schema_count <= bundle.catalog_schemas.length
         && bundle.catalog_opening_count <= bundle.catalog_openings.length && bundle.catalog_site_count <= bundle.catalog_sites.length && bundle.catalog_witness_id_count <= bundle.catalog_witness_ids.length
         && bundle.catalog_opened_witness_count <= bundle.catalog_opened_witnesses.length && bundle.catalog_subst_pair_count <= bundle.catalog_subst_pairs.length
@@ -540,7 +541,7 @@ public machine check_catalog_construction_and_paths(
         && bundle.construction_opening_count <= bundle.construction_openings.length && bundle.construction_declared_field_count <= bundle.construction_declared_fields.length
         && bundle.construction_supplied_init_count <= bundle.construction_supplied_inits.length && bundle.field_path_type_count <= bundle.field_path_types.length
         && bundle.field_path_field_count <= bundle.field_path_fields.length && bundle.field_path_array_qual_count <= bundle.field_path_array_quals.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -589,16 +590,18 @@ public machine check_catalog_construction_and_paths(
                 @mutable index_domains[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_opening_restoration_and_owned(
     bundle: @Fixture
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.opening_between_op_count <= bundle.opening_between_ops.length && bundle.restoration_storage_use_count <= bundle.restoration_storage_uses.length
         && bundle.restoration_establish_site_count <= bundle.restoration_establish_sites.length && bundle.restoration_call_write_arg_count <= bundle.restoration_call_write_args.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -643,21 +646,23 @@ public machine check_opening_restoration_and_owned(
                 @mutable owned_seen[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_witnesses_and_supply(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.witness_schema_count <= bundle.witness_schemas.length && bundle.witness_opening_count <= bundle.witness_openings.length
         && bundle.witness_pool_count <= bundle.witness_pool.length && bundle.witness_opened_list_count <= bundle.witness_opened_list.length && bundle.witness_known_type_count <= bundle.witness_known_types.length
         && bundle.witness_param_count <= bundle.witness_required_params.length && bundle.witness_param_count <= bundle.witness_supplied_params.length
         && bundle.supply_service_count <= bundle.supply_services.length && bundle.supply_call_edge_count <= bundle.supply_call_edges.length && bundle.supply_machine_count <= bundle.supply_machine_initial_rows.length
         && bundle.supply_conformance_count <= bundle.supply_conformances.length && bundle.supply_candidate_count <= bundle.supply_candidates.length
         && bundle.supply_formal_row_count <= bundle.supply_formal_rows.length && bundle.supply_owned_node_count <= bundle.supply_owned_nodes.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -702,5 +707,6 @@ public machine check_witnesses_and_supply(
                 @mutable supply_owned_seen[..]
             )
         }
-    }
+    };
+    outcome
 }

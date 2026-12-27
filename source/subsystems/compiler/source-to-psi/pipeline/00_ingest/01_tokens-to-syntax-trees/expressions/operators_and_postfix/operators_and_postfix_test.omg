@@ -15,7 +15,8 @@ public trait Stage01OperatorsAndPostfixTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -29,10 +30,11 @@ machine assert_true(
 machine scan_punctuation(
     source: @[u8]
 ) -> |operators|::OperatorSliceResult
-    crashes? Trap {
+    crashes? Trap
+{
     mutable kinds: [u8; 4];
     mutable starts: [u32; 5];
-    match source.length <= 4u64 {
+    transition source.length <= 4u64 {
         true -> scan(source, @mutable kinds[..], @mutable starts[..], 0u64, 0u64),
         false -> {
             crash Trap;
@@ -48,9 +50,10 @@ machine scan_punctuation(
     ) -> |operators|::OperatorSliceResult
         requires 4u64 <= codes.length, 5u64 <= offsets.length, index <= text.length, text.length <= 4u64, count <= 4u64
         crashes? Trap
-        terminates by 4u64 - count {
+        terminates by 4u64 - count
+    {
         offsets[count] = index as u32;
-        transition {
+        let outcome: |operators|::OperatorSliceResult = match {
             index == text.length -> |operators|::scan_operator_spelling(text, @codes[..count], @offsets[..count + 1u64]),
             count == 4u64 -> {
                 crash Trap;
@@ -67,13 +70,15 @@ machine scan_punctuation(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_operator_spelling_catalog()
     satisfies Stage01OperatorsAndPostfixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_catalog(0u64);
     assert_true(scan_punctuation("!").classification == |operators|::OPERATOR_KIND_UNKNOWN);
     assert_true(scan_punctuation("&&").classification == |operators|::OPERATOR_KIND_UNKNOWN);
@@ -86,8 +91,9 @@ public machine test_operator_spelling_catalog()
     )
         requires index <= |semantics|::OP_COUNT
         crashes? Trap
-        terminates by |semantics|::OP_COUNT - index {
-        transition index < |semantics|::OP_COUNT {
+        terminates by |semantics|::OP_COUNT - index
+    {
+        match index < |semantics|::OP_COUNT {
             false -> {},
             true -> {
                 let spelling: u8 = index as u8;
@@ -97,13 +103,14 @@ public machine test_operator_spelling_catalog()
                 assert_true(result.byte_start == 0u64 && result.byte_end == symbol.length);
                 check_catalog(index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_operator_spelling_zero_alloc_scanning()
     satisfies Stage01OperatorsAndPostfixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: |operators|::OperatorSliceResult = scan_punctuation(">>|");
     assert_true(policy.classification == |operators|::OPERATOR_KIND_POLICY_SUFFIXED);
     assert_true(policy.tokens_consumed == 3u64 && policy.byte_start == 0u64 && policy.byte_end == 3u64);
@@ -131,7 +138,8 @@ public machine test_operator_spelling_zero_alloc_scanning()
 
 public machine test_range_separators()
     satisfies Stage01OperatorsAndPostfixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT) == |operators|::RANGE_SEP_EXCLUSIVE);
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_DOT_DOT_EQUAL) == |operators|::RANGE_SEP_INCLUSIVE);
     assert_true(|operators|::classify_range_separator(|punctuation|::PUNCT_PLUS) == |operators|::RANGE_SEP_NONE);
@@ -139,7 +147,8 @@ public machine test_range_separators()
 
 public machine test_call_path_target_and_receiver()
     satisfies Stage01OperatorsAndPostfixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable text: |identifiers|::IdentifierTextArena;
     |identifiers|::ident_text_arena_init(@mutable text);
     let source: @[u8] = "owner::tests::group";
@@ -180,7 +189,8 @@ public machine test_call_path_target_and_receiver()
         start: u64,
         end: u64
     ) -> |identifiers|::Identifier
-        requires start <= 4294967295u64 && end <= 4294967295u64 {
+        requires start <= 4294967295u64 && end <= 4294967295u64
+    {
         |identifiers|::ident_source_backed(
             5u32,
             |relocation|::SyntaxSourceSpan {

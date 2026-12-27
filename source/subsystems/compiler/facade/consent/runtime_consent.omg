@@ -196,7 +196,8 @@ public data ConsentComparisonResult [copy] {
 
 public machine digest32_zero(
 ) -> Digest32
-    reaches none {
+    reaches none
+{
     Digest32 {
         bytes: [
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
@@ -208,7 +209,8 @@ public machine digest32_zero(
 public machine digest32_filled(
     fill_byte: u8
 ) -> Digest32
-    reaches none {
+    reaches none
+{
     Digest32 {
         bytes: [
             fill_byte,
@@ -250,7 +252,8 @@ public machine digest32_filled(
 public machine digest32_is_zero(
     digest: Digest32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (|byte_obs|::load_u64_le(@digest.bytes[..], 0u64) | |byte_obs|::load_u64_le(@digest.bytes[..], 8u64) | |byte_obs|::load_u64_le(@digest.bytes[..], 16u64) | |byte_obs|::load_u64_le(
         @digest.bytes[..],
         24u64
@@ -261,7 +264,8 @@ public machine compare_digest32(
     left: Digest32,
     right: Digest32
 ) -> u8
-    reaches none {
+    reaches none
+{
     compare_words(@left.bytes[..], @right.bytes[..], 0u64)
 
     machine compare_words(
@@ -272,15 +276,17 @@ public machine compare_digest32(
         reaches none
         requires left_bytes.length == 32u64 && right_bytes.length == 32u64
         requires word_offset <= 32u64
-        terminates by 32u64 - word_offset {
-        transition word_offset <= 24u64 {
+        terminates by 32u64 - word_offset
+    {
+        let outcome: u8 = match word_offset <= 24u64 {
             false -> ORDERING_EQUAL,
             true ->
                 match |byte_obs|::load_u64_le(left_bytes, word_offset) == |byte_obs|::load_u64_le(right_bytes, word_offset) {
                     true -> compare_words(left_bytes, right_bytes, word_offset + 8u64),
                     false -> compare_bytes(left_bytes, right_bytes, word_offset, word_offset + 8u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_bytes(
@@ -292,8 +298,9 @@ public machine compare_digest32(
         reaches none
         requires left_bytes.length == 32u64 && right_bytes.length == 32u64
         requires byte_index <= limit && limit <= 32u64
-        terminates by limit - byte_index {
-        match byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: u8 = match byte_index < limit {
             false -> ORDERING_EQUAL,
             true -> {
                 let left_byte: u8 = left_bytes[byte_index];
@@ -307,7 +314,8 @@ public machine compare_digest32(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -315,7 +323,8 @@ public machine digest32_equals(
     left: Digest32,
     right: Digest32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |byte_obs|::load_u64_le(@left.bytes[..], 0u64) == |byte_obs|::load_u64_le(@right.bytes[..], 0u64) && |byte_obs|::load_u64_le(@left.bytes[..], 8u64) == |byte_obs|::load_u64_le(
         @right.bytes[..],
         8u64
@@ -331,14 +340,15 @@ public machine compare_text_spans(
     right_pool: @[u8],
     right_span: TextSpan
 ) -> u8
-    reaches none {
+    reaches none
+{
     let left_offset: u64 = left_span.offset as u64;
     let left_length: u64 = left_span.length as u64;
     let right_offset: u64 = right_span.offset as u64;
     let right_length: u64 = right_span.length as u64;
     let left_valid: bool8 = left_offset <= left_pool.length && left_length <= left_pool.length - left_offset;
     let right_valid: bool8 = right_offset <= right_pool.length && right_length <= right_pool.length - right_offset;
-    match left_valid && right_valid {
+    let outcome: u8 = match left_valid && right_valid {
         false ->
             match left_valid == right_valid {
                 true -> ORDERING_EQUAL,
@@ -358,7 +368,8 @@ public machine compare_text_spans(
                 false -> ORDERING_EQUAL
             }
         }
-    }
+    };
+    outcome
 
     machine compare_loop(
         left_bytes: @[u8],
@@ -374,7 +385,8 @@ public machine compare_text_spans(
         requires position <= common_length
         requires left_start <= left_bytes.length && common_length <= left_bytes.length - left_start
         requires right_start <= right_bytes.length && common_length <= right_bytes.length - right_start
-        terminates by common_length - position {
+        terminates by common_length - position
+    {
         compare_sliced(
             @left_bytes[left_start..left_start + common_length],
             left_total,
@@ -394,8 +406,9 @@ public machine compare_text_spans(
         ) -> u8
             reaches none
             requires position <= common_length && common_length <= left_slice.length && common_length <= right_slice.length
-            terminates by common_length - position {
-            transition {
+            terminates by common_length - position
+        {
+            let outcome: u8 = match {
                 common_length >= 8u64 && position <= common_length - 8u64 && |byte_obs|::load_u64_le(left_slice, position) == |byte_obs|::load_u64_le(right_slice, position) ->
                     compare_sliced(left_slice, left_total, right_slice, right_total, common_length, position + 8u64),
                 position < common_length -> {
@@ -419,7 +432,8 @@ public machine compare_text_spans(
                                 false -> ORDERING_EQUAL
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -430,20 +444,23 @@ public machine text_spans_equal(
     right_pool: @[u8],
     right_span: TextSpan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     compare_text_spans(left_pool, left_span, right_pool, right_span) == ORDERING_EQUAL
 }
 
 machine consent_error_diagnostic(
     message_code: u32
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
+    reaches none
+{
     |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID)
 }
 
 public machine nominal_identity_empty(
 ) -> PackageReviewNominalIdentity
-    reaches none {
+    reaches none
+{
     PackageReviewNominalIdentity {
         owner_kind: NOMINAL_OWNER_PACKAGE,
         owner_digest: digest32_zero(),
@@ -457,7 +474,8 @@ public machine nominal_identity_equals(
     right: PackageReviewNominalIdentity,
     right_pool: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.owner_kind == right.owner_kind && digest32_equals(left.owner_digest, right.owner_digest) && text_spans_equal(
         left_pool,
         left.path,
@@ -474,7 +492,8 @@ public machine reviewed_service_declaration_from(
     binding: AcceptedSemanticBindingSlice,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
-    reaches none {
+    reaches none
+{
     scan_candidates(candidates, candidate_text_pool, binding, binding_text_pool, 0u64, 0u64, 0u64)
 
     machine scan_candidates(
@@ -488,8 +507,9 @@ public machine reviewed_service_declaration_from(
     ) -> ReviewedServiceDeclarationResult
         reaches none
         requires candidate_index <= entries.length
-        terminates by entries.length - candidate_index {
-        match candidate_index < entries.length {
+        terminates by entries.length - candidate_index
+    {
+        let selected_outcome: ReviewedServiceDeclarationResult = match candidate_index < entries.length {
             false ->
                 match match_count == 1u64 {
                     true -> ReviewedServiceDeclarationResult {
@@ -530,7 +550,8 @@ public machine reviewed_service_declaration_from(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -541,9 +562,10 @@ public machine reviewed_nominal_identity_from(
     owner_digest: Digest32,
     authored_path: TextSpan
 ) -> ReviewedNominalIdentityResult
-    reaches none {
+    reaches none
+{
     let valid_owner: bool8 = owner_kind == NOMINAL_OWNER_PACKAGE || owner_kind == NOMINAL_OWNER_TOOLCHAIN_SOURCE;
-    match valid_owner {
+    let selected_outcome: ReviewedNominalIdentityResult = match valid_owner {
         false ->
             ReviewedNominalIdentityResult {
                 ok: false,
@@ -569,7 +591,8 @@ public machine reviewed_nominal_identity_from(
                         diagnostic: |outcome|::diagnostic_note(CONSENT_OK)
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Review and locked execution resolve the same Product declaration. Core declares
@@ -580,7 +603,8 @@ public machine reviewed_service_declaration(
     binding: AcceptedSemanticBindingSlice,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
-    reaches none {
+    reaches none
+{
     scan_traits(traits, source_text_pool, binding, binding_text_pool, 0u64, 0u64, 0u64)
 
     machine scan_traits(
@@ -594,8 +618,9 @@ public machine reviewed_service_declaration(
     ) -> ReviewedServiceDeclarationResult
         reaches none
         requires trait_index <= entries.length
-        terminates by entries.length - trait_index {
-        match trait_index < entries.length {
+        terminates by entries.length - trait_index
+    {
+        let selected_outcome: ReviewedServiceDeclarationResult = match trait_index < entries.length {
             false ->
                 match match_count == 1u64 {
                     true -> ReviewedServiceDeclarationResult {
@@ -636,7 +661,8 @@ public machine reviewed_service_declaration(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -644,8 +670,9 @@ public machine reviewed_service_declaration(
 public machine reviewed_nominal_identity(
     custody: SymbolCustodyRecord
 ) -> ReviewedNominalIdentityResult
-    reaches none {
-    match custody.symbol_valid {
+    reaches none
+{
+    let outcome: ReviewedNominalIdentityResult = match custody.symbol_valid {
         false ->
             ReviewedNominalIdentityResult {
                 ok: false,
@@ -681,7 +708,8 @@ public machine reviewed_nominal_identity(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine finalize_nominal_identity(
         owner_kind: u8,
@@ -689,8 +717,9 @@ public machine reviewed_nominal_identity(
         authored_path_ok: bool8,
         authored_path: TextSpan
     ) -> ReviewedNominalIdentityResult
-        reaches none {
-        match authored_path_ok {
+        reaches none
+    {
+        let outcome: ReviewedNominalIdentityResult = match authored_path_ok {
             false ->
                 ReviewedNominalIdentityResult {
                     ok: false,
@@ -698,7 +727,8 @@ public machine reviewed_nominal_identity(
                     diagnostic: consent_error_diagnostic(CONSENT_ERROR_AUTHORED_PATH_FAILED)
                 },
             true -> reviewed_nominal_identity_from(owner_kind, owner_digest, authored_path)
-        }
+        };
+        outcome
     }
 }
 
@@ -707,9 +737,10 @@ machine compare_realized_rows(
     right: RealizedPermissionRow,
     text_pool: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let schema_order: u8 = compare_digest32(left.service_schema, right.service_schema);
-    match schema_order == ORDERING_EQUAL {
+    transition schema_order == ORDERING_EQUAL {
         false -> schema_order,
         true -> compare_text_spans(text_pool, left.requirement_text, text_pool, right.requirement_text)
     }
@@ -725,9 +756,10 @@ public machine realized_service_permissions_new_slice(
     output: @mutable [RealizedPermissionRow],
     out_count: @mutable u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     $out_count = 0u64;
-    match rows.length <= output.length {
+    let outcome: u32 = match rows.length <= output.length {
         false -> CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED,
         true -> {
             let copy_status: u32 = populate_rows(rows, identities, 0u64, output);
@@ -752,7 +784,8 @@ public machine realized_service_permissions_new_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine populate_rows(
         input_rows: @[ServiceTerminalAuthorityPermission],
@@ -762,8 +795,9 @@ public machine realized_service_permissions_new_slice(
     ) -> u32
         reaches none
         requires row_index <= input_rows.length && input_rows.length <= destination.length
-        terminates by input_rows.length - row_index {
-        match row_index < input_rows.length {
+        terminates by input_rows.length - row_index
+    {
+        let outcome: u32 = match row_index < input_rows.length {
             false -> CONSENT_OK,
             true -> {
                 let permission: ServiceTerminalAuthorityPermission = input_rows[row_index];
@@ -786,7 +820,8 @@ public machine realized_service_permissions_new_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sort_rows(
@@ -795,7 +830,8 @@ public machine realized_service_permissions_new_slice(
         total_count: u64
     )
         reaches none
-        requires total_count <= table.length {
+        requires total_count <= table.length
+    {
         match total_count > 1u64 {
             false -> {},
             true -> {
@@ -803,7 +839,7 @@ public machine realized_service_permissions_new_slice(
                 build_rows_max_heap(table, text_pool, total_count, last_parent);
                 drain_rows_max_heap(table, text_pool, total_count);
             }
-        }
+        };
     }
 
     machine build_rows_max_heap(
@@ -814,9 +850,10 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires heap_size <= table.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_rows_heap_down(table, text_pool, heap_size, parent_index);
-        match parent_index == 0u64 {
+        transition parent_index == 0u64 {
             true -> {},
             false -> build_rows_max_heap(table, text_pool, heap_size, parent_index - 1u64)
         }
@@ -829,7 +866,8 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires remaining_size <= table.length
-        terminates by remaining_size {
+        terminates by remaining_size
+    {
         match remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -840,7 +878,7 @@ public machine realized_service_permissions_new_slice(
                 sift_rows_heap_down(table, text_pool, swap_index, 0u64);
                 drain_rows_max_heap(table, text_pool, swap_index)
             }
-        }
+        };
     }
 
     machine sift_rows_heap_down(
@@ -851,7 +889,8 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires heap_size <= table.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -879,7 +918,7 @@ public machine realized_service_permissions_new_slice(
                     }
                 }
             }
-        }
+        };
     }
 
     machine check_duplicates(
@@ -890,8 +929,9 @@ public machine realized_service_permissions_new_slice(
     ) -> u32
         reaches none
         requires total_count <= table.length && pair_index >= 1u64 && pair_index <= total_count
-        terminates by total_count - pair_index {
-        match pair_index < total_count {
+        terminates by total_count - pair_index
+    {
+        let outcome: u32 = match pair_index < total_count {
             false -> CONSENT_OK,
             true -> {
                 let first_row: RealizedPermissionRow = table[pair_index - 1u64];
@@ -901,7 +941,8 @@ public machine realized_service_permissions_new_slice(
                     false -> check_duplicates(table, text_pool, pair_index + 1u64, total_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -915,8 +956,9 @@ public machine lookup_realized_permission_slice(
     target_requirement_pool: @[u8],
     target_requirement_span: TextSpan
 ) -> RealizedPermissionLookup
-    reaches none {
-    match count == 0u64 || count > rows.length {
+    reaches none
+{
+    let outcome: RealizedPermissionLookup = match count == 0u64 || count > rows.length {
         true -> RealizedPermissionLookup {
                 found: false,
                 permitted: TerminalAuthorityDisposition { authority_mask: TERMINAL_AUTHORITY_NONE }
@@ -975,7 +1017,8 @@ public machine lookup_realized_permission_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine compare_row_against_target(
         candidate: RealizedPermissionRow,
@@ -984,9 +1027,10 @@ public machine lookup_realized_permission_slice(
         requirement_pool: @[u8],
         requirement_span: TextSpan
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let schema_order: u8 = compare_digest32(candidate.service_schema, schema_key);
-        match schema_order == ORDERING_EQUAL {
+        transition schema_order == ORDERING_EQUAL {
             false -> schema_order,
             true -> compare_text_spans(candidate_text_pool, candidate.requirement_text, requirement_pool, requirement_span)
         }
@@ -1003,15 +1047,16 @@ public machine lookup_realized_permission_slice(
     ) -> RealizedPermissionLookup
         reaches none
         requires lower_bound <= upper_bound && upper_bound < table.length
-        terminates by upper_bound - lower_bound {
-        transition lower_bound < upper_bound {
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: RealizedPermissionLookup = match lower_bound < upper_bound {
             false -> RealizedPermissionLookup {
                     found: false,
                     permitted: TerminalAuthorityDisposition { authority_mask: TERMINAL_AUTHORITY_NONE }
                 },
             true -> {
                 let middle_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-                transition middle_index >= lower_bound && middle_index < upper_bound {
+                match middle_index >= lower_bound && middle_index < upper_bound {
                     false -> RealizedPermissionLookup {
                             found: false,
                             permitted: TerminalAuthorityDisposition { authority_mask: TERMINAL_AUTHORITY_NONE }
@@ -1040,7 +1085,8 @@ public machine lookup_realized_permission_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1055,8 +1101,9 @@ public machine realized_supplied_requirement_slice(
     binding_text_pool: @[u8],
     grant: ServiceTerminalAuthorityPermission
 ) -> SuppliedRequirementResult
-    reaches none {
-    match digest32_equals(grant.service_schema, normalized_schema_digest) {
+    reaches none
+{
+    let outcome: SuppliedRequirementResult = match digest32_equals(grant.service_schema, normalized_schema_digest) {
         false ->
             SuppliedRequirementResult {
                 ok: false,
@@ -1108,16 +1155,18 @@ public machine realized_supplied_requirement_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_component_assumptions(
     left: PackagePolicyComponentAssumption,
     right: PackagePolicyComponentAssumption
 ) -> u8
-    reaches none {
+    reaches none
+{
     let component_order: u8 = compare_digest32(left.component, right.component);
-    match component_order == ORDERING_EQUAL {
+    let outcome: u8 = match component_order == ORDERING_EQUAL {
         false -> component_order,
         true ->
             match left.assumption_id < right.assumption_id {
@@ -1136,7 +1185,8 @@ public machine compare_component_assumptions(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Project scoped, verified supplier premises into a caller-owned canonically
@@ -1147,9 +1197,10 @@ public machine collect_component_assumptions_slice(
     output: @mutable [PackagePolicyComponentAssumption],
     out_count: @mutable u64
 ) -> |outcome|::DiagnosticRecord
-    reaches none {
+    reaches none
+{
     $out_count = 0u64;
-    match inputs.length <= output.length {
+    let selected_outcome: |outcome|::DiagnosticRecord = match inputs.length <= output.length {
         false -> consent_error_diagnostic(CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY),
         true -> {
             let status: u32 = copy_assumptions(inputs, 0u64, output);
@@ -1166,7 +1217,8 @@ public machine collect_component_assumptions_slice(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine copy_assumptions(
         entries: @[ComponentAssumptionInput],
@@ -1175,8 +1227,9 @@ public machine collect_component_assumptions_slice(
     ) -> u32
         reaches none
         requires entry_index <= entries.length && entries.length <= destination.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: u32 = match entry_index < entries.length {
             false -> CONSENT_OK,
             true -> {
                 let row: ComponentAssumptionInput = entries[entry_index];
@@ -1192,7 +1245,8 @@ public machine collect_component_assumptions_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sort_assumptions(
@@ -1200,7 +1254,8 @@ public machine collect_component_assumptions_slice(
         total_count: u64
     )
         reaches none
-        requires total_count <= list.length {
+        requires total_count <= list.length
+    {
         match total_count > 1u64 {
             false -> {},
             true -> {
@@ -1208,7 +1263,7 @@ public machine collect_component_assumptions_slice(
                 build_assumptions_max_heap(list, total_count, last_parent);
                 drain_assumptions_max_heap(list, total_count);
             }
-        }
+        };
     }
 
     machine build_assumptions_max_heap(
@@ -1218,9 +1273,10 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires heap_size <= list.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_assumptions_heap_down(list, heap_size, parent_index);
-        match parent_index == 0u64 {
+        transition parent_index == 0u64 {
             true -> {},
             false -> build_assumptions_max_heap(list, heap_size, parent_index - 1u64)
         }
@@ -1232,7 +1288,8 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires remaining_size <= list.length
-        terminates by remaining_size {
+        terminates by remaining_size
+    {
         match remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -1243,7 +1300,7 @@ public machine collect_component_assumptions_slice(
                 sift_assumptions_heap_down(list, swap_index, 0u64);
                 drain_assumptions_max_heap(list, swap_index)
             }
-        }
+        };
     }
 
     machine sift_assumptions_heap_down(
@@ -1253,7 +1310,8 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires heap_size <= list.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -1280,7 +1338,7 @@ public machine collect_component_assumptions_slice(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -1290,7 +1348,8 @@ public machine verify_selected_provider_grants(
     authored_grants: @[RootProviderGrantRow],
     target_profile_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check_authored(selected_grants, authored_grants, target_profile_id, 0u64)
 
     machine check_authored(
@@ -1301,8 +1360,9 @@ public machine verify_selected_provider_grants(
     ) -> bool8
         reaches none
         requires authored_index <= authored.length
-        terminates by authored.length - authored_index {
-        match authored_index < authored.length {
+        terminates by authored.length - authored_index
+    {
+        let outcome: bool8 = match authored_index < authored.length {
             false -> true,
             true -> {
                 let grant: RootProviderGrantRow = authored[authored_index];
@@ -1311,7 +1371,8 @@ public machine verify_selected_provider_grants(
                     true -> check_authored(selected, authored, profile_id, authored_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_matching_selected(
@@ -1321,8 +1382,9 @@ public machine verify_selected_provider_grants(
     ) -> bool8
         reaches none
         requires selected_index <= selected.length
-        terminates by selected.length - selected_index {
-        match selected_index < selected.length {
+        terminates by selected.length - selected_index
+    {
+        let outcome: bool8 = match selected_index < selected.length {
             false -> false,
             true -> {
                 let candidate: RootProviderGrantRow = selected[selected_index];
@@ -1335,14 +1397,16 @@ public machine verify_selected_provider_grants(
                     false -> has_matching_selected(selected, expected, selected_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine consent_comparison_failure(
     error_code: u32
 ) -> ConsentComparisonResult
-    reaches none {
+    reaches none
+{
     ConsentComparisonResult {
         ok: false,
         matched_permission_count: 0u64,
@@ -1364,10 +1428,11 @@ machine verify_lock_match_slices(
     actual_pool: @[u8],
     actual_assumptions: @[PackagePolicyComponentAssumption]
 ) -> ConsentComparisonResult
-    reaches none {
+    reaches none
+{
     let header_ok: bool8 = digest32_equals(lock_expected_package, package_id) && lock_expected_target_profile_id == profile_id && lock_permissions.length == actual_permission_count
         && actual_permission_count <= actual_permissions.length && lock_assumptions.length == actual_assumptions.length;
-    match header_ok {
+    let selected_outcome: ConsentComparisonResult = match header_ok {
         false -> consent_comparison_failure(CONSENT_ERROR_ACCEPTED_LOCK_MISMATCH),
         true -> {
             let permissions_match: bool8 = match_all_permissions(lock_permissions, lock_pool, actual_permissions, actual_pool, 0u64, actual_permission_count);
@@ -1383,7 +1448,8 @@ machine verify_lock_match_slices(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine match_all_permissions(
         lock_rows: @[RuntimeServicePermission],
@@ -1397,8 +1463,9 @@ machine verify_lock_match_slices(
         requires permission_index <= total_permissions
         requires total_permissions <= lock_rows.length
         requires total_permissions <= actual_rows.length
-        terminates by total_permissions - permission_index {
-        match permission_index < total_permissions {
+        terminates by total_permissions - permission_index
+    {
+        let outcome: bool8 = match permission_index < total_permissions {
             false -> true,
             true -> {
                 let actual_row: RuntimeServicePermission = actual_rows[permission_index];
@@ -1410,7 +1477,8 @@ machine verify_lock_match_slices(
                     true -> match_all_permissions(lock_rows, lock_pool, actual_rows, actual_pool, permission_index + 1u64, total_permissions)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_all_assumptions(
@@ -1423,8 +1491,9 @@ machine verify_lock_match_slices(
         requires assumption_index <= total_assumptions
         requires total_assumptions <= lock_rows.length
         requires total_assumptions <= actual_rows.length
-        terminates by total_assumptions - assumption_index {
-        match assumption_index < total_assumptions {
+        terminates by total_assumptions - assumption_index
+    {
+        let outcome: bool8 = match assumption_index < total_assumptions {
             false -> true,
             true -> {
                 let actual_row: PackagePolicyComponentAssumption = actual_rows[assumption_index];
@@ -1434,7 +1503,8 @@ machine verify_lock_match_slices(
                     true -> match_all_assumptions(lock_rows, actual_rows, assumption_index + 1u64, total_assumptions)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1467,8 +1537,9 @@ public machine compare_runtime_consent_slices(
     realized_scratch: @mutable [RealizedPermissionRow],
     collected_scratch: @mutable [RuntimeServicePermission]
 ) -> ConsentComparisonResult
-    reaches none {
-    match has_product_package {
+    reaches none
+{
+    let outcome: ConsentComparisonResult = match has_product_package {
         false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
         true ->
             match verify_selected_provider_grants(selected_grants, authored_root_grants, target_profile_id) {
@@ -1522,7 +1593,8 @@ public machine compare_runtime_consent_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_service_declaration_slice(
         declarations: @[RuntimeServiceDeclarationSlice],
@@ -1533,8 +1605,9 @@ public machine compare_runtime_consent_slices(
     ) -> u64
         reaches none
         requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index {
-        match declaration_index < declarations.length {
+        terminates by declarations.length - declaration_index
+    {
+        let outcome: u64 = match declaration_index < declarations.length {
             false -> declarations.length,
             true -> {
                 let candidate: RuntimeServiceDeclarationSlice = declarations[declaration_index];
@@ -1548,7 +1621,8 @@ public machine compare_runtime_consent_slices(
                     false -> find_service_declaration_slice(declarations, declaration_pool, binding, binding_pool, declaration_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_requirement_identity_slice(
@@ -1560,8 +1634,9 @@ public machine compare_runtime_consent_slices(
     ) -> u64
         reaches none
         requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index {
-        match requirement_index < requirements.length {
+        terminates by requirements.length - requirement_index
+    {
+        let outcome: u64 = match requirement_index < requirements.length {
             false -> requirements.length,
             true -> {
                 let requirement_row: RuntimeServiceRequirementRow = requirements[requirement_index];
@@ -1570,7 +1645,8 @@ public machine compare_runtime_consent_slices(
                     false -> find_requirement_identity_slice(requirements, declaration_pool, callable_pool, callable_span, requirement_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_grants_for_binding_slice(
@@ -1590,8 +1666,9 @@ public machine compare_runtime_consent_slices(
     ) -> u32
         reaches none
         requires grant_index <= grants.length
-        terminates by grants.length - grant_index {
-        match grant_index < grants.length {
+        terminates by grants.length - grant_index
+    {
+        let outcome: u32 = match grant_index < grants.length {
             false -> CONSENT_OK,
             true -> {
                 let grant: ServiceTerminalAuthorityPermission = grants[grant_index];
@@ -1650,7 +1727,8 @@ public machine compare_runtime_consent_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_binding_permissions_slice(
@@ -1670,8 +1748,9 @@ public machine compare_runtime_consent_slices(
     ) -> u32
         reaches none
         requires binding_index <= binding_entries.length
-        terminates by binding_entries.length - binding_index {
-        match binding_index < binding_entries.length {
+        terminates by binding_entries.length - binding_index
+    {
+        let outcome: u32 = match binding_index < binding_entries.length {
             false -> CONSENT_OK,
             true -> {
                 let binding: AcceptedSemanticBindingSlice = binding_entries[binding_index];
@@ -1748,6 +1827,7 @@ public machine compare_runtime_consent_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -34,8 +34,9 @@ public machine extract_qualified_alias(
         state: u8
     ) -> AliasSpanResult
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: AliasSpanResult = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
                 let next_idx: u64 = index + 1u64;
@@ -57,7 +58,7 @@ public machine extract_qualified_alias(
                     _ ->
                         match byte == 58u8 {
                             true -> {
-                                transition index >= 3u64 {
+                                match index >= 3u64 {
                                     true -> AliasSpanResult { has_alias: true, start: 1u64, len: index - 3u64 },
                                     false -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
                                 }
@@ -71,7 +72,8 @@ public machine extract_qualified_alias(
                 }
             },
             false -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -90,15 +92,17 @@ machine slice_eq(
         index: u64
     ) -> bool8
         requires first_value.length == second_value.length && index <= first_value.length
-        terminates by first_value.length - index {
-        transition index < first_value.length {
+        terminates by first_value.length - index
+    {
+        let outcome: bool8 = match index < first_value.length {
             true ->
                 match first_value[index] == second_value[index] {
                     true -> walk(first_value, second_value, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -109,19 +113,19 @@ public machine declaration_lookup_eq(
     right: DeclarationLookupRow,
     pool: @[u8]
 ) -> bool8 {
-    transition left.author_source_id != right.author_source_id || left.has_alias != right.has_alias {
+    let outcome: bool8 = match left.author_source_id != right.author_source_id || left.has_alias != right.has_alias {
         true -> false,
         false -> {
-            transition !left.has_alias {
+            match !left.has_alias {
                 true -> true,
                 false -> {
                     let ls: u64 = left.alias_start;
                     let ll: u64 = left.alias_len;
                     let rs: u64 = right.alias_start;
                     let rl: u64 = right.alias_len;
-                    transition ls <= pool.length && ll <= pool.length - ls {
+                    match ls <= pool.length && ll <= pool.length - ls {
                         true -> {
-                            transition rs <= pool.length && rl <= pool.length - rs {
+                            match rs <= pool.length && rl <= pool.length - rs {
                                 true -> slice_eq(@pool[ls..(ls + ll)], @pool[rs..(rs + rl)]),
                                 false -> false
                             }
@@ -131,7 +135,8 @@ public machine declaration_lookup_eq(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CountResult [copy] {
@@ -155,12 +160,13 @@ public machine insert_unique_declaration_lookup(
     count: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition !declaration_alias_span_valid(row, pool) {
+    ensures result <= out.length
+{
+    let outcome: u64 = match !declaration_alias_span_valid(row, pool) {
         true -> count,
         false -> {
             let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
-            transition dup || count >= out.length {
+            match dup || count >= out.length {
                 true -> count,
                 false -> {
                     out[count] = row;
@@ -168,7 +174,8 @@ public machine insert_unique_declaration_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine contains_row(
         rows: @[DeclarationLookupRow],
@@ -177,15 +184,17 @@ public machine insert_unique_declaration_lookup(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match declaration_lookup_eq(rows[index], target, pool) {
                     true -> true,
                     false -> contains_row(rows, target, pool, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -196,15 +205,16 @@ public machine try_insert_unique_declaration_lookup(
     out: @mutable [DeclarationLookupRow],
     count: u64
 ) -> CountResult
-    requires count <= out.length {
-    transition !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
+    requires count <= out.length
+{
+    let outcome: CountResult = match !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
         true -> CountResult { ok: false, count: count },
         false -> {
             let dup: bool8 = contains_row(@out[0u64..count], row, pool, 0u64);
-            transition dup {
+            match dup {
                 true -> CountResult { ok: true, count: count },
                 false -> {
-                    transition count >= out.length {
+                    match count >= out.length {
                         true -> CountResult { ok: false, count: count },
                         false -> {
                             out[count] = row;
@@ -214,7 +224,8 @@ public machine try_insert_unique_declaration_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_spans_valid(
         rows: @[DeclarationLookupRow],
@@ -222,15 +233,17 @@ public machine try_insert_unique_declaration_lookup(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true ->
                 match declaration_alias_span_valid(rows[index], pool) {
                     true -> all_spans_valid(rows, pool, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine contains_row(
@@ -240,15 +253,17 @@ public machine try_insert_unique_declaration_lookup(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match declaration_lookup_eq(rows[index], target, pool) {
                     true -> true,
                     false -> contains_row(rows, target, pool, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -257,7 +272,8 @@ public machine dedup_source_target_profiles(
     profiles: @[u8],
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     walk(profiles, out, 0u64, 0u64)
 
     machine contains_u8(
@@ -266,15 +282,17 @@ public machine dedup_source_target_profiles(
         index: u64
     ) -> bool8
         requires index <= xs.length
-        terminates by xs.length - index {
-        transition index < xs.length {
+        terminates by xs.length - index
+    {
+        let outcome: bool8 = match index < xs.length {
             true ->
                 match xs[index] == target {
                     true -> true,
                     false -> contains_u8(xs, target, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -285,12 +303,13 @@ public machine dedup_source_target_profiles(
     ) -> u64
         requires index <= source.length && count <= destination.length
         ensures result <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: u64 = match index < source.length {
             true -> {
                 let position: u8 = source[index];
                 let seen: bool8 = contains_u8(@destination[0u64..count], position, 0u64);
-                transition seen || count >= destination.length {
+                match seen || count >= destination.length {
                     true -> walk(source, destination, index + 1u64, count),
                     false -> {
                         destination[count] = position;
@@ -299,7 +318,8 @@ public machine dedup_source_target_profiles(
                 }
             },
             false -> count
-        }
+        };
+        outcome
     }
 }
 
@@ -308,13 +328,14 @@ public machine try_dedup_source_target_profiles(
     profiles: @[u8],
     out: @mutable [u8]
 ) -> CountResult {
-    transition fits_unique(profiles, out.length, 0u64, 0u64) {
+    let outcome: CountResult = match fits_unique(profiles, out.length, 0u64, 0u64) {
         false -> CountResult { ok: false, count: 0u64 },
         true -> {
             let written: u64 = dedup_source_target_profiles(profiles, out);
             CountResult { ok: true, count: written }
         }
-    }
+    };
+    outcome
 
     machine seen_before(
         source: @[u8],
@@ -323,15 +344,17 @@ public machine try_dedup_source_target_profiles(
         index: u64
     ) -> bool8
         requires index <= limit && limit <= source.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> false,
             true ->
                 match source[index] == target {
                     true -> true,
                     false -> seen_before(source, limit, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine fits_unique(
@@ -341,8 +364,9 @@ public machine try_dedup_source_target_profiles(
         accumulator: u64
     ) -> bool8
         requires index <= source.length && accumulator <= capacity
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: bool8 = match index < source.length {
             false -> true,
             true ->
                 match seen_before(source, index, source[index], 0u64) {
@@ -353,6 +377,7 @@ public machine try_dedup_source_target_profiles(
                             true -> fits_unique(source, capacity, index + 1u64, accumulator + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }

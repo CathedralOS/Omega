@@ -10,7 +10,8 @@ public trait StreamSettingsTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -22,8 +23,9 @@ machine check(
 public machine test_binary_expectations_follow_registration_and_stream()
     satisfies StreamSettingsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |streams|::allocate(4u64, 16u64) {
+    crashes? Trap
+{
+    match |streams|::allocate(4u64, 16u64) {
         |streams|::ExpectationsOutcome::Failed -> {
             crash Trap;
         },
@@ -52,14 +54,15 @@ public machine test_binary_expectations_follow_registration_and_stream()
             check(|streams|::matches(@expected, 511u64, 2u64, "last"));
             |streams|::release(move expected);
         }
-    }
+    };
 }
 
 public machine test_overlapping_replacements_reclaim_bytes_and_preserve_other_groups()
     satisfies StreamSettingsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |streams|::allocate(4u64, 16u64) {
+    crashes? Trap
+{
+    match |streams|::allocate(4u64, 16u64) {
         |streams|::ExpectationsOutcome::Failed -> {
             crash Trap;
         },
@@ -78,14 +81,15 @@ public machine test_overlapping_replacements_reclaim_bytes_and_preserve_other_gr
             check(|streams|::bytes_slice(@expected).length == 5u64 && |streams|::valid_for(@expected, 3u64));
             |streams|::release(move expected);
         }
-    }
+    };
 }
 
 public machine test_invalid_set_keeps_prior_expectations()
     satisfies StreamSettingsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |streams|::allocate(4u64, 16u64) {
+    crashes? Trap
+{
+    match |streams|::allocate(4u64, 16u64) {
         |streams|::ExpectationsOutcome::Failed -> {
             crash Trap;
         },
@@ -107,5 +111,5 @@ public machine test_invalid_set_keeps_prior_expectations()
             check(!|streams|::valid_for(@expected, 600u64));
             |streams|::release(move expected);
         }
-    }
+    };
 }

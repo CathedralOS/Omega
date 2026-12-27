@@ -47,7 +47,7 @@ public machine block_exists(
     spec: @InvariantSpec,
     id: u64
 ) -> bool8 {
-    match (id > 0u64) && (id <= spec.block_count) && (id <= 8u64) {
+    transition (id > 0u64) && (id <= spec.block_count) && (id <= 8u64) {
         false -> false,
         true -> spec.block_ids[id - 1u64] == id
     }
@@ -58,8 +58,9 @@ machine check_pred_scope_loop(
     index: u64
 ) -> bool8
     requires index <= 8u64
-    terminates by 8u64 - index {
-    match (index < spec.pred_value_count) && (index < 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < spec.pred_value_count) && (index < 8u64) {
         false -> true,
         true -> {
             let vid: u64 = spec.pred_values[index];
@@ -82,7 +83,8 @@ machine check_pred_scope_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edges_eq_in_order(
@@ -90,8 +92,9 @@ machine edges_eq_in_order(
     index: u64
 ) -> bool8
     requires index <= 8u64
-    terminates by 8u64 - index {
-    match (index < spec.incoming_count) && (index < 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < spec.incoming_count) && (index < 8u64) {
         false -> true,
         true ->
             match spec.arrivals[index].edge_id == spec.incoming_edges[index] {
@@ -102,7 +105,8 @@ machine edges_eq_in_order(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine arr_u64_is_sorted(
@@ -113,15 +117,17 @@ machine arr_u64_is_sorted(
     requires count <= array.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match array[index - 1u64] <= array[index] {
                 false -> false,
                 true -> arr_u64_is_sorted(array, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_arr_u64(
@@ -130,9 +136,10 @@ machine sift_down_arr_u64(
     root_index: u64
 )
     requires heap_count <= array.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -147,7 +154,7 @@ machine sift_down_arr_u64(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
+            match heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
                 true -> {
                     let saved_root: u64 = array[root_index];
                     array[root_index] = array[largest_child];
@@ -157,7 +164,7 @@ machine sift_down_arr_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_arr_u64_heap(
@@ -167,15 +174,16 @@ machine build_arr_u64_heap(
 )
     requires heap_count <= array.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_arr_u64(array, heap_count, root);
             build_arr_u64_heap(array, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_arr_u64_heap(
@@ -183,8 +191,9 @@ machine drain_arr_u64_heap(
     remaining: u64
 )
     requires remaining <= array.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -194,7 +203,7 @@ machine drain_arr_u64_heap(
             sift_down_arr_u64(array, last, 0u64);
             drain_arr_u64_heap(array, last)
         }
-    }
+    };
 }
 
 machine sort_u64_loop(
@@ -206,7 +215,7 @@ machine sort_u64_loop(
         true -> byte_length,
         false -> array.length
     };
-    match count <= 1u64 {
+    let outcome: bool8 = match count <= 1u64 {
         true -> true,
         false ->
             match arr_u64_is_sorted(@array[..], count, 1u64) {
@@ -217,7 +226,8 @@ machine sort_u64_loop(
                     true
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_arrival_edges(
@@ -226,14 +236,16 @@ machine copy_arrival_edges(
     index: u64
 ) -> bool8
     requires index <= 8u64 && index <= out.length
-    terminates by 8u64 - index {
-    match (index < spec.arrival_count) && (index < 8u64) && (index < out.length) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < spec.arrival_count) && (index < 8u64) && (index < out.length) {
         false -> true,
         true -> {
             out[index] = spec.arrivals[index].edge_id;
             copy_arrival_edges(spec, out, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_u64(
@@ -243,8 +255,9 @@ machine partition_point_u64(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= array.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let diff: u64 = hi - lo;
@@ -259,7 +272,8 @@ machine partition_point_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_incoming_exact_once(
@@ -269,8 +283,9 @@ machine verify_incoming_exact_once(
     index: u64
 ) -> bool8
     requires sorted_len <= sorted.length && index <= 8u64
-    terminates by 8u64 - index {
-    match (index < spec.incoming_count) && (index < 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < spec.incoming_count) && (index < 8u64) {
         false -> true,
         true -> {
             let edge: u64 = spec.incoming_edges[index];
@@ -286,7 +301,8 @@ machine verify_incoming_exact_once(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_arrival_rows(
@@ -294,8 +310,9 @@ machine verify_arrival_rows(
     index: u64
 ) -> bool8
     requires index <= 8u64
-    terminates by 8u64 - index {
-    match (index < spec.arrival_count) && (index < 8u64) {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match (index < spec.arrival_count) && (index < 8u64) {
         false -> true,
         true -> {
             let left: ArrivalRow = spec.arrivals[index];
@@ -308,14 +325,16 @@ machine verify_arrival_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admit_sorted_arrivals(
     spec: @InvariantSpec
 ) -> AdmitOutcome
-    requires spec.incoming_count <= 8u64 && spec.arrival_count <= 8u64 {
-    match spec.arrival_count < spec.incoming_count {
+    requires spec.incoming_count <= 8u64 && spec.arrival_count <= 8u64
+{
+    let outcome: AdmitOutcome = match spec.arrival_count < spec.incoming_count {
         // Fail fast before allocating/sorting when fewer arrivals than incoming edges.
         true -> AdmitOutcome { status: 3u64, did_sort: false },
         false -> {
@@ -331,13 +350,14 @@ machine admit_sorted_arrivals(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_invariant(
     spec: @InvariantSpec
 ) -> AdmitOutcome {
-    match spec.block_count > 8u64 || !block_exists(spec, spec.header) || (spec.header == spec.entry_block) {
+    let outcome: AdmitOutcome = match spec.block_count > 8u64 || !block_exists(spec, spec.header) || (spec.header == spec.entry_block) {
         true -> AdmitOutcome { status: 1u64, did_sort: false },
         false ->
             match spec.pred_value_count > 8u64 || spec.value_count > 8u64 || !check_pred_scope_loop(spec, 0u64) {
@@ -358,5 +378,6 @@ public machine admit_invariant(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

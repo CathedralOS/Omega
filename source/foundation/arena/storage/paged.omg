@@ -47,7 +47,7 @@ public machine frontier_contains(
     frontier: PagedArenaFrontier,
     handle: |h|::Handle
 ) -> bool8 {
-    match handle.generation > frontier.generation {
+    transition handle.generation > frontier.generation {
         true -> true,
         false -> handle.generation == frontier.generation && handle.arena_index >= frontier.next_arena_index
     }
@@ -58,7 +58,7 @@ public machine span_since_frontier(
     frontier: PagedArenaFrontier,
     end: PagedArenaFrontier
 ) -> |h|::HandleSpan {
-    match frontier_is_valid(frontier) && frontier_is_valid(end) && frontier.generation <= end.generation {
+    let outcome: |h|::HandleSpan = match frontier_is_valid(frontier) && frontier_is_valid(end) && frontier.generation <= end.generation {
         false -> |h|::span_empty(),
         true -> {
             let start: u32 = match frontier.generation == end.generation {
@@ -73,7 +73,8 @@ public machine span_since_frontier(
                 false -> |h|::span_empty()
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PagedArenaSet::page_count`.
@@ -81,7 +82,7 @@ public machine paged_page_count(
     first_generation: u32,
     current_generation: u32
 ) -> u64 {
-    match current_generation >= first_generation {
+    transition current_generation >= first_generation {
         true -> 1u64 + ((current_generation - first_generation) as u64),
         false -> 0u64
     }
@@ -93,7 +94,7 @@ public machine latest_generation(
     additional_count: u64,
     current_generation: u32
 ) -> u32 {
-    match additional_count > 0u64 {
+    let outcome: u32 = match additional_count > 0u64 {
         false -> current_generation,
         true -> {
             let last_idx: u64 = additional_count - 1u64;
@@ -108,7 +109,8 @@ public machine latest_generation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) lookup in the dense `page_positions` directory spanning `page_base..=last_gen`.
@@ -119,7 +121,7 @@ public machine lookup_page_position(
     page_base: u32,
     generation: u32
 ) -> u64 {
-    match page_base == 0u32 {
+    let outcome: u64 = match page_base == 0u32 {
         true -> NO_PAGE_POSITION,
         false ->
             match generation >= page_base {
@@ -142,7 +144,8 @@ public machine lookup_page_position(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine zero_u32_loop(
@@ -151,13 +154,24 @@ machine zero_u32_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= buffer.length
-    terminates by count - entry_index {
-    match entry_index < count {
-        true -> {
-            buffer[entry_index] = 0u32;
-            zero_u32_loop(buffer, count, entry_index + 1u64)
-        },
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        true -> zero_u32_loop_advance(buffer, count, entry_index),
         false -> {}
+    }
+
+    machine zero_u32_loop_advance(
+        buffer: @mutable [u32],
+        count: u64,
+        entry_index: u64
+    )
+        requires entry_index <= count && count <= buffer.length
+        terminates by count - entry_index
+        requires entry_index < count
+    {
+        buffer[entry_index] = 0u32;
+        zero_u32_loop(buffer, count, entry_index + 1u64)
     }
 }
 
@@ -171,26 +185,95 @@ machine fill_positions_loop(
 ) -> bool8
     requires page_index <= additional_count && additional_count <= additional_pages.length
     requires span <= page_positions.length
-    terminates by additional_count - page_index {
-    match page_index < additional_count {
+    terminates by additional_count - page_index
+{
+    transition page_index < additional_count {
         false -> true,
-        true -> {
-            let generation: u32 = additional_pages[page_index].generation;
-            match generation >= first_gen {
+        true -> fill_positions_loop_advance(additional_pages, additional_count, first_gen, page_positions, span, page_index)
+    }
+
+    machine fill_positions_loop_advance(
+        additional_pages: @[PageEntry],
+        additional_count: u64,
+        first_gen: u32,
+        page_positions: @mutable [u32],
+        span: u64,
+        page_index: u64
+    ) -> bool8
+        requires page_index <= additional_count && additional_count <= additional_pages.length
+        requires span <= page_positions.length
+        terminates by additional_count - page_index
+        requires page_index < additional_count
+    {
+        let generation: u32 = additional_pages[page_index].generation;
+        transition generation >= first_gen {
+            false -> false,
+            true -> fill_positions_loop_step_2(additional_pages, additional_count, first_gen, page_positions, span, page_index, generation)
+        }
+
+        machine fill_positions_loop_step_2(
+            additional_pages: @[PageEntry],
+            additional_count: u64,
+            first_gen: u32,
+            page_positions: @mutable [u32],
+            span: u64,
+            page_index: u64,
+            generation: u32
+        ) -> bool8
+            requires page_index <= additional_count && additional_count <= additional_pages.length
+            requires span <= page_positions.length
+            terminates by additional_count - page_index
+            requires page_index < additional_count
+            requires generation >= first_gen
+        {
+            let offset: u64 = (generation - first_gen) as u64;
+            transition offset < span {
                 false -> false,
-                true -> {
-                    let offset: u64 = (generation - first_gen) as u64;
-                    match offset < span {
-                        false -> false,
-                        true ->
-                            match page_index < 0xFFFF_FFFEu64 {
-                                false -> false,
-                                true -> {
-                                    page_positions[offset] = (page_index + 1u64) as u32;
-                                    fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, page_index + 1u64)
-                                }
-                            }
-                    }
+                true -> fill_positions_loop_step_3(additional_pages, additional_count, first_gen, page_positions, span, page_index, generation, offset)
+            }
+
+            machine fill_positions_loop_step_3(
+                additional_pages: @[PageEntry],
+                additional_count: u64,
+                first_gen: u32,
+                page_positions: @mutable [u32],
+                span: u64,
+                page_index: u64,
+                generation: u32,
+                offset: u64
+            ) -> bool8
+                requires page_index <= additional_count && additional_count <= additional_pages.length
+                requires span <= page_positions.length
+                terminates by additional_count - page_index
+                requires page_index < additional_count
+                requires generation >= first_gen
+                requires offset < span
+            {
+                transition page_index < 0xFFFF_FFFEu64 {
+                    false -> false,
+                    true -> fill_positions_loop_step_4(additional_pages, additional_count, first_gen, page_positions, span, page_index, generation, offset)
+                }
+
+                machine fill_positions_loop_step_4(
+                    additional_pages: @[PageEntry],
+                    additional_count: u64,
+                    first_gen: u32,
+                    page_positions: @mutable [u32],
+                    span: u64,
+                    page_index: u64,
+                    generation: u32,
+                    offset: u64
+                ) -> bool8
+                    requires page_index <= additional_count && additional_count <= additional_pages.length
+                    requires span <= page_positions.length
+                    terminates by additional_count - page_index
+                    requires page_index < additional_count
+                    requires generation >= first_gen
+                    requires offset < span
+                    requires page_index < 0xFFFF_FFFEu64
+                {
+                    page_positions[offset] = (page_index + 1u64) as u32;
+                    fill_positions_loop(additional_pages, additional_count, first_gen, page_positions, span, page_index + 1u64)
                 }
             }
         }
@@ -204,15 +287,27 @@ machine validate_strictly_ascending_pages(
     previous_generation: u32
 ) -> bool8
     requires page_index <= additional_count && additional_count <= additional_pages.length
-    terminates by additional_count - page_index {
+    terminates by additional_count - page_index
+{
     transition page_index < additional_count {
         false -> true,
-        true -> {
-            let generation: u32 = additional_pages[page_index].generation;
-            match generation > previous_generation {
-                false -> false,
-                true -> validate_strictly_ascending_pages(additional_pages, additional_count, page_index + 1u64, generation)
-            }
+        true -> validate_strictly_ascending_pages_advance(additional_pages, additional_count, page_index, previous_generation)
+    }
+
+    machine validate_strictly_ascending_pages_advance(
+        additional_pages: @[PageEntry],
+        additional_count: u64,
+        page_index: u64,
+        previous_generation: u32
+    ) -> bool8
+        requires page_index <= additional_count && additional_count <= additional_pages.length
+        terminates by additional_count - page_index
+        requires page_index < additional_count
+    {
+        let generation: u32 = additional_pages[page_index].generation;
+        transition generation > previous_generation {
+            false -> false,
+            true -> validate_strictly_ascending_pages(additional_pages, additional_count, page_index + 1u64, generation)
         }
     }
 }
@@ -226,7 +321,7 @@ public machine index_page_positions(
     positions_len_out: @mutable u64,
     page_base_out: @mutable u32
 ) -> bool8 {
-    match additional_count == 0u64 {
+    let outcome: bool8 = match additional_count == 0u64 {
         true -> {
             $positions_len_out = 0u64;
             $page_base_out = 0u32;
@@ -256,7 +351,8 @@ public machine index_page_positions(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine partition_generation_loop(
@@ -266,26 +362,27 @@ machine partition_generation_loop(
     target_generation: u32
 ) -> u64
     requires low <= high && high <= additional_pages.length
-    terminates by high - low {
-    match low < high {
+    terminates by high - low
+{
+    transition low < high {
         false -> low,
-        true -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            match additional_pages[mid].generation < target_generation {
-                true -> {
-                    let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
-                        true -> partition_generation_loop(additional_pages, next_low, high, target_generation),
-                        _ -> next_low
-                    }
-                },
-                false -> {
-                    transition mid - low < high - low {
-                        true -> partition_generation_loop(additional_pages, low, mid, target_generation),
-                        _ -> mid
-                    }
-                }
-            }
+        true -> partition_generation_loop_advance(additional_pages, low, high, target_generation)
+    }
+
+    machine partition_generation_loop_advance(
+        additional_pages: @[PageEntry],
+        low: u64,
+        high: u64,
+        target_generation: u32
+    ) -> u64
+        requires low <= high && high <= additional_pages.length
+        terminates by high - low
+        requires low < high
+    {
+        let mid: u64 = low + ((high - low) / 2u64);
+        transition additional_pages[mid].generation < target_generation {
+            true -> partition_generation_loop(additional_pages, mid + 1u64, high, target_generation),
+            false -> partition_generation_loop(additional_pages, low, mid, target_generation)
         }
     }
 }
@@ -296,7 +393,7 @@ public machine first_page_at_or_after(
     additional_count: u64,
     target_generation: u32
 ) -> u64 {
-    match additional_count <= additional_pages.length {
+    let outcome: u64 = match additional_count <= additional_pages.length {
         false -> 0u64,
         true ->
             match additional_count == 0u64 {
@@ -321,7 +418,8 @@ public machine first_page_at_or_after(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine shift_pages_right(
@@ -330,14 +428,25 @@ machine shift_pages_right(
     current_index: u64
 )
     requires insert_position <= current_index && current_index < pages.length
-    terminates by current_index - insert_position {
-    match current_index > insert_position {
-        true -> {
-            let previous_index: u64 = current_index - 1u64;
-            pages[current_index] = pages[previous_index];
-            shift_pages_right(pages, insert_position, previous_index)
-        },
+    terminates by current_index - insert_position
+{
+    transition current_index > insert_position {
+        true -> shift_pages_right_advance(pages, insert_position, current_index),
         false -> {}
+    }
+
+    machine shift_pages_right_advance(
+        pages: @mutable [PageEntry],
+        insert_position: u64,
+        current_index: u64
+    )
+        requires insert_position <= current_index && current_index < pages.length
+        terminates by current_index - insert_position
+        requires current_index > insert_position
+    {
+        let previous_index: u64 = current_index - 1u64;
+        pages[current_index] = pages[previous_index];
+        shift_pages_right(pages, insert_position, previous_index)
     }
 }
 
@@ -347,13 +456,24 @@ machine zero_u32_range(
     end: u64
 )
     requires start <= end && end <= buffer.length
-    terminates by end - start {
-    match start < end {
-        true -> {
-            buffer[start] = 0u32;
-            zero_u32_range(buffer, start + 1u64, end)
-        },
+    terminates by end - start
+{
+    transition start < end {
+        true -> zero_u32_range_advance(buffer, start, end),
         false -> {}
+    }
+
+    machine zero_u32_range_advance(
+        buffer: @mutable [u32],
+        start: u64,
+        end: u64
+    )
+        requires start <= end && end <= buffer.length
+        terminates by end - start
+        requires start < end
+    {
+        buffer[start] = 0u32;
+        zero_u32_range(buffer, start + 1u64, end)
     }
 }
 
@@ -366,7 +486,7 @@ public machine remember_page_position(
     generation: u32,
     page_index: u64
 ) -> bool8 {
-    match page_base > 0u32 && generation >= page_base && page_index < 0xFFFF_FFFEu64 && $positions_len <= page_positions.length {
+    let outcome: bool8 = match page_base > 0u32 && generation >= page_base && page_index < 0xFFFF_FFFEu64 && $positions_len <= page_positions.length {
         false -> false,
         true -> {
             let offset: u64 = (generation - page_base) as u64;
@@ -389,7 +509,8 @@ public machine remember_page_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Inserts a page in ascending generation order (rejecting duplicates or `<= first_generation`).
@@ -405,7 +526,7 @@ public machine insert_page_sorted(
     entry: PageEntry
 ) -> bool8 {
     let count: u64 = $additional_count;
-    match first_generation > 0u32 && entry.generation > first_generation && entry.live_count <= entry.storage_len && $positions_len <= page_positions.length {
+    let outcome: bool8 = match first_generation > 0u32 && entry.generation > first_generation && entry.live_count <= entry.storage_len && $positions_len <= page_positions.length {
         false -> false,
         true ->
             match count < additional_pages.length {
@@ -495,7 +616,8 @@ public machine insert_page_sorted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_taken_pages_loop(
@@ -510,19 +632,36 @@ machine copy_taken_pages_loop(
     requires taken_count <= source.length - split_index
     requires taken_count <= destination.length
     requires entry_index <= taken_count
-    terminates by taken_count - entry_index {
-    match entry_index < taken_count {
+    terminates by taken_count - entry_index
+{
+    transition entry_index < taken_count {
         false -> active_accumulator,
-        true -> {
-            let entry: PageEntry = source[split_index + entry_index];
-            destination[entry_index] = entry;
-            let room: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - active_accumulator;
-            let next_active: u64 = match entry.live_count <= room {
-                true -> active_accumulator + entry.live_count,
-                false -> 0xFFFF_FFFF_FFFF_FFFFu64
-            };
-            copy_taken_pages_loop(source, destination, split_index, taken_count, entry_index + 1u64, next_active)
-        }
+        true -> copy_taken_pages_loop_advance(source, destination, split_index, taken_count, entry_index, active_accumulator)
+    }
+
+    machine copy_taken_pages_loop_advance(
+        source: @[PageEntry],
+        destination: @mutable [PageEntry],
+        split_index: u64,
+        taken_count: u64,
+        entry_index: u64,
+        active_accumulator: u64
+    ) -> u64
+        requires split_index <= source.length
+        requires taken_count <= source.length - split_index
+        requires taken_count <= destination.length
+        requires entry_index <= taken_count
+        terminates by taken_count - entry_index
+        requires entry_index < taken_count
+    {
+        let entry: PageEntry = source[split_index + entry_index];
+        destination[entry_index] = entry;
+        let room: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 - active_accumulator;
+        let next_active: u64 = match entry.live_count <= room {
+            true -> active_accumulator + entry.live_count,
+            false -> 0xFFFF_FFFF_FFFF_FFFFu64
+        };
+        copy_taken_pages_loop(source, destination, split_index, taken_count, entry_index + 1u64, next_active)
     }
 }
 
@@ -542,7 +681,7 @@ public machine take_pages_from(
     taken_page_base: @mutable u32
 ) -> SplitPagesResult {
     let count: u64 = $additional_count;
-    match first_generation > 0u32 && split_generation > first_generation {
+    let outcome: SplitPagesResult = match first_generation > 0u32 && split_generation > first_generation {
         false -> SplitPagesResult {
                 ok: false,
                 kept_count: count,
@@ -703,7 +842,8 @@ public machine take_pages_from(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_pages_loop(
@@ -716,18 +856,50 @@ machine validate_pages_loop(
 ) -> bool8
     requires page_index <= count && count <= pages.length
     requires live_accumulator <= expected_live
-    terminates by count - page_index {
-    match page_index < count {
+    terminates by count - page_index
+{
+    transition page_index < count {
         false -> live_accumulator == expected_live,
-        true -> {
-            let entry: PageEntry = pages[page_index];
-            match entry.generation > previous_generation && entry.live_count <= entry.storage_len {
+        true -> validate_pages_loop_advance(pages, count, page_index, previous_generation, live_accumulator, expected_live)
+    }
+
+    machine validate_pages_loop_advance(
+        pages: @[PageEntry],
+        count: u64,
+        page_index: u64,
+        previous_generation: u32,
+        live_accumulator: u64,
+        expected_live: u64
+    ) -> bool8
+        requires page_index <= count && count <= pages.length
+        requires live_accumulator <= expected_live
+        terminates by count - page_index
+        requires page_index < count
+    {
+        let entry: PageEntry = pages[page_index];
+        transition entry.generation > previous_generation && entry.live_count <= entry.storage_len {
+            false -> false,
+            true -> validate_pages_loop_step_2(pages, count, page_index, previous_generation, live_accumulator, expected_live, entry)
+        }
+
+        machine validate_pages_loop_step_2(
+            pages: @[PageEntry],
+            count: u64,
+            page_index: u64,
+            previous_generation: u32,
+            live_accumulator: u64,
+            expected_live: u64,
+            entry: PageEntry
+        ) -> bool8
+            requires page_index <= count && count <= pages.length
+            requires live_accumulator <= expected_live
+            terminates by count - page_index
+            requires page_index < count
+            requires entry.generation > previous_generation && entry.live_count <= entry.storage_len
+        {
+            transition entry.live_count <= expected_live - live_accumulator {
                 false -> false,
-                true ->
-                    match entry.live_count <= expected_live - live_accumulator {
-                        false -> false,
-                        true -> validate_pages_loop(pages, count, page_index + 1u64, entry.generation, live_accumulator + entry.live_count, expected_live)
-                    }
+                true -> validate_pages_loop(pages, count, page_index + 1u64, entry.generation, live_accumulator + entry.live_count, expected_live)
             }
         }
     }
@@ -744,7 +916,7 @@ public machine validate_decoded_pages(
     additional_count: u64,
     expected_active_count: u64
 ) -> bool8 {
-    match first_generation == 0u32 {
+    let outcome: bool8 = match first_generation == 0u32 {
         true -> false,
         false ->
             match current_generation < first_generation {
@@ -759,7 +931,8 @@ public machine validate_decoded_pages(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine locate_nth_additional(
@@ -769,25 +942,37 @@ machine locate_nth_additional(
     skip_count: u64
 ) -> PagedLocateResult
     requires page_index <= additional_count && additional_count <= additional_pages.length
-    terminates by additional_count - page_index {
-    match page_index < additional_count {
+    terminates by additional_count - page_index
+{
+    transition page_index < additional_count {
         false -> PagedLocateResult {
                 found: false,
                 in_first: false,
                 additional_index: 0u64,
                 offset_in_page: 0u64
             },
-        true -> {
-            let live: u64 = additional_pages[page_index].live_count;
-            match skip_count < live {
-                true -> PagedLocateResult {
-                        found: true,
-                        in_first: false,
-                        additional_index: page_index,
-                        offset_in_page: skip_count
-                    },
-                false -> locate_nth_additional(additional_pages, additional_count, page_index + 1u64, skip_count - live)
-            }
+        true -> locate_nth_additional_advance(additional_pages, additional_count, page_index, skip_count)
+    }
+
+    machine locate_nth_additional_advance(
+        additional_pages: @[PageEntry],
+        additional_count: u64,
+        page_index: u64,
+        skip_count: u64
+    ) -> PagedLocateResult
+        requires page_index <= additional_count && additional_count <= additional_pages.length
+        terminates by additional_count - page_index
+        requires page_index < additional_count
+    {
+        let live: u64 = additional_pages[page_index].live_count;
+        transition skip_count < live {
+            true -> PagedLocateResult {
+                    found: true,
+                    in_first: false,
+                    additional_index: page_index,
+                    offset_in_page: skip_count
+                },
+            false -> locate_nth_additional(additional_pages, additional_count, page_index + 1u64, skip_count - live)
         }
     }
 }
@@ -799,7 +984,7 @@ public machine paged_locate_nth(
     additional_count: u64,
     skip_count: u64
 ) -> PagedLocateResult {
-    match skip_count < first_live {
+    let outcome: PagedLocateResult = match skip_count < first_live {
         true -> PagedLocateResult {
                 found: true,
                 in_first: true,
@@ -816,14 +1001,16 @@ public machine paged_locate_nth(
                     },
                 true -> locate_nth_additional(additional_pages, additional_count, 0u64, skip_count - first_live)
             }
-    }
+    };
+    outcome
 }
 
 machine reverse_offset(
     live: u64,
     skip_count: u64
 ) -> u64
-    requires skip_count < live {
+    requires skip_count < live
+{
     let last: u64 = live - 1u64;
     last - skip_count
 }
@@ -835,34 +1022,74 @@ machine locate_nth_back_additional(
     skip_count: u64
 ) -> PagedLocateResult
     requires remaining_pages <= additional_pages.length
-    terminates by remaining_pages {
-    match remaining_pages == 0u64 {
-        true ->
-            match skip_count < first_live {
-                true -> PagedLocateResult {
-                        found: true,
-                        in_first: true,
-                        additional_index: 0u64,
-                        offset_in_page: reverse_offset(first_live, skip_count)
-                    },
-                false -> PagedLocateResult {
-                        found: false,
-                        in_first: false,
-                        additional_index: 0u64,
-                        offset_in_page: 0u64
-                    }
-            },
-        false -> {
-            let page_index: u64 = remaining_pages - 1u64;
-            let live: u64 = additional_pages[page_index].live_count;
-            match skip_count < live {
-                true -> PagedLocateResult {
-                        found: true,
-                        in_first: false,
-                        additional_index: page_index,
-                        offset_in_page: reverse_offset(live, skip_count)
-                    },
-                false -> locate_nth_back_additional(first_live, additional_pages, page_index, skip_count - live)
+    terminates by remaining_pages
+{
+    transition remaining_pages == 0u64 {
+        true -> locate_nth_back_additional_finish(first_live, additional_pages, remaining_pages, skip_count),
+        false -> locate_nth_back_additional_advance(first_live, additional_pages, remaining_pages, skip_count)
+    }
+
+    machine locate_nth_back_additional_finish(
+        first_live: u64,
+        additional_pages: @[PageEntry],
+        remaining_pages: u64,
+        skip_count: u64
+    ) -> PagedLocateResult
+        requires remaining_pages <= additional_pages.length
+        terminates by remaining_pages
+        requires remaining_pages == 0u64
+    {
+        let outcome: PagedLocateResult = match skip_count < first_live {
+            true -> PagedLocateResult {
+                    found: true,
+                    in_first: true,
+                    additional_index: 0u64,
+                    offset_in_page: reverse_offset(first_live, skip_count)
+                },
+            false -> PagedLocateResult {
+                    found: false,
+                    in_first: false,
+                    additional_index: 0u64,
+                    offset_in_page: 0u64
+                }
+        };
+        outcome
+    }
+
+    machine locate_nth_back_additional_advance(
+        first_live: u64,
+        additional_pages: @[PageEntry],
+        remaining_pages: u64,
+        skip_count: u64
+    ) -> PagedLocateResult
+        requires remaining_pages <= additional_pages.length
+        terminates by remaining_pages
+        requires remaining_pages > 0u64
+    {
+        let page_index: u64 = remaining_pages - 1u64;
+        let live: u64 = additional_pages[page_index].live_count;
+        transition skip_count < live {
+            true -> locate_nth_back_additional_step_2(additional_pages, remaining_pages, skip_count, live, page_index),
+            false -> locate_nth_back_additional(first_live, additional_pages, page_index, skip_count - live)
+        }
+
+        machine locate_nth_back_additional_step_2(
+            additional_pages: @[PageEntry],
+            remaining_pages: u64,
+            skip_count: u64,
+            live: u64,
+            page_index: u64
+        ) -> PagedLocateResult
+            requires remaining_pages <= additional_pages.length
+            terminates by remaining_pages
+            requires remaining_pages > 0u64
+            requires skip_count < live
+        {
+            PagedLocateResult {
+                found: true,
+                in_first: false,
+                additional_index: page_index,
+                offset_in_page: reverse_offset(live, skip_count)
             }
         }
     }
@@ -875,7 +1102,7 @@ public machine paged_locate_nth_back(
     additional_count: u64,
     skip_count: u64
 ) -> PagedLocateResult {
-    match additional_count <= additional_pages.length {
+    transition additional_count <= additional_pages.length {
         false -> PagedLocateResult {
                 found: false,
                 in_first: false,

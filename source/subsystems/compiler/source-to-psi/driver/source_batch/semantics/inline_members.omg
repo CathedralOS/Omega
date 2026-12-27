@@ -33,7 +33,7 @@ machine member_at(
     generation: u32,
     slot: u64
 ) -> Member {
-    transition {
+    let outcome: Member = match {
         slot >= roots.conformances.items.length || slot >= (roots.conformances.used as u64) -> Member::Invalid,
         _ ->
             match |machines|::conf_items_get(@roots.conformances, slot) {
@@ -48,7 +48,8 @@ machine member_at(
                         false -> Member::Invalid
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine symbol(
@@ -56,9 +57,10 @@ public machine symbol(
     owner: u32,
     slot: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> |rside|::SYMBOL_NONE,
         |rside|::symbol_kind_get(resolved, (owner - 1) as u64) != |rside|::KIND_CONFORMANCE -> |rside|::SYMBOL_NONE,
         _ -> |rside|::find_child_by_decl_and_kind(resolved, owner, slot, |rside|::KIND_MACHINE)
-    }
+    };
+    outcome
 }

@@ -23,7 +23,8 @@ public data FloatSpellingTestFn = machine(bufs: @mutable FloatSpellingTestBufs) 
 
 public machine with_float_spelling_bufs<const Test: FloatSpellingTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |own|::owner_create() {
         |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
             crash Trap;
@@ -52,13 +53,14 @@ public machine with_float_spelling_bufs<const Test: FloatSpellingTestFn>()
                     |own|::owner_release(move done_left);
                 }
             }
-    }
+    };
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -68,7 +70,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -78,7 +81,8 @@ public machine test_float_spelling_equivalence_negation_and_nan_payload(
 )
     satisfies FloatSpellingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Left slab: "1.25f32" at offset 0 (len 7).
     bufs.left_slab[0u64] = 49u8;
     bufs.left_slab[1u64] = 46u8;

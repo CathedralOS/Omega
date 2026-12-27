@@ -48,15 +48,17 @@ public machine digest_is_zero(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match digest[index] == 0u8 {
                     true -> walk(digest, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -72,15 +74,17 @@ public machine digest_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> walk(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -96,8 +100,9 @@ public machine digest_cmp(
         index: u64
     ) -> i8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: i8 = match index < 32u64 {
             true ->
                 match {
                     left_slice[index] < bytes[index] -> -1i8,
@@ -105,7 +110,8 @@ public machine digest_cmp(
                     _ -> walk(left_slice, bytes, index + 1u64)
                 },
             _ -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -148,7 +154,7 @@ public machine admit_same_stack_contribution(
     let sel_zero: bool8 = digest_is_zero(selected_provider_plan_commitment);
     let cand_zero: bool8 = digest_is_zero(@candidate.provider_plan_commitment);
     let comm_eq: bool8 = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
-    transition {
+    let outcome: u8 = match {
         selected_provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
         sel_zero -> ERR_ZERO_SELECTED_COMMITMENT,
         candidate.provider_plan_report_identity != selected_provider_plan_report_identity -> ERR_REPORT_IDENTITY_MISMATCH,
@@ -164,7 +170,8 @@ public machine admit_same_stack_contribution(
             out.hosted_foreign_frame_count = 0u64;
             ERR_OK
         }
-    }
+    };
+    outcome
 }
 
 data DigestAppendResult [copy] {
@@ -179,14 +186,15 @@ machine copy_digests_loop(
     count: u64
 )
     requires index <= count && count <= destination.length && count <= source.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index];
             copy_digests_loop(destination, source, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine sift_down_digests(
@@ -195,9 +203,10 @@ machine sift_down_digests(
     root_index: u64
 )
     requires heap_len <= array.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -222,7 +231,7 @@ machine sift_down_digests(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_digests_heap(
@@ -231,15 +240,16 @@ machine build_digests_heap(
     remaining: u64
 )
     requires count <= array.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_digests(array, count, node_index);
             build_digests_heap(array, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_digests_heap(
@@ -247,8 +257,9 @@ machine extract_digests_heap(
     heap_len: u64
 )
     requires heap_len <= array.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_digest: [u8; 32] = array[0u64];
@@ -258,7 +269,7 @@ machine extract_digests_heap(
             extract_digests_heap(array, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_sorted_digests_loop(
@@ -269,8 +280,9 @@ machine dedup_sorted_digests_loop(
 ) -> u64
     requires count <= array.length && read_index <= count && write_index <= read_index && write_index > 0u64
     ensures result <= count
-    terminates by count - read_index {
-    transition read_index < count {
+    terminates by count - read_index
+{
+    let outcome: u64 = match read_index < count {
         true -> {
             let current: [u8; 32] = array[read_index];
             let prev: [u8; 32] = array[write_index - 1u64];
@@ -283,7 +295,8 @@ machine dedup_sorted_digests_loop(
             }
         },
         false -> write_index
-    }
+    };
+    outcome
 }
 
 machine sort_dedup_digests(
@@ -291,15 +304,17 @@ machine sort_dedup_digests(
     count: u64
 ) -> u64
     requires count <= array.length
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             build_digests_heap(array, count, count / 2u64);
             extract_digests_heap(array, count);
             dedup_sorted_digests_loop(array, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine digest_present_sorted_loop(
@@ -309,8 +324,9 @@ machine digest_present_sorted_loop(
     target: @[u8; 32]
 ) -> bool8
     requires low_index <= high_index && high_index <= array.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -326,7 +342,8 @@ machine digest_present_sorted_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Once a compacted buffer is full, duplicates are still legal. Search the
@@ -337,15 +354,17 @@ machine all_present(
     index: u64
 ) -> bool8
     requires index <= receipts.length
-    terminates by receipts.length - index {
-    transition index < receipts.length {
+    terminates by receipts.length - index
+{
+    let outcome: bool8 = match index < receipts.length {
         true ->
             match digest_present_sorted_loop(frames, 0u64, frames.length, @receipts[index]) {
                 true -> all_present(frames, receipts, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine collect_unique_digests_loop(
@@ -356,14 +375,15 @@ machine collect_unique_digests_loop(
 ) -> DigestAppendResult
     requires index <= receipts.length && item_count <= destination.length
     ensures result.count <= destination.length
-    terminates by receipts.length - index {
-    transition index < receipts.length {
+    terminates by receipts.length - index
+{
+    let outcome: DigestAppendResult = match index < receipts.length {
         true -> {
             let next: u64 = match item_count < destination.length {
                 true -> item_count,
                 false -> sort_dedup_digests(destination, item_count)
             };
-            transition next < destination.length {
+            match next < destination.length {
                 true -> {
                     destination[next] = receipts[index];
                     collect_unique_digests_loop(receipts, index + 1u64, destination, next + 1u64)
@@ -375,7 +395,8 @@ machine collect_unique_digests_loop(
             }
         },
         false -> DigestAppendResult { ok: true, count: sort_dedup_digests(destination, item_count) }
-    }
+    };
+    outcome
 }
 
 machine hash_unique_digests_loop(
@@ -385,14 +406,15 @@ machine hash_unique_digests_loop(
     u_cnt: u64
 )
     requires index <= u_cnt && u_cnt <= unique.length
-    terminates by u_cnt - index {
-    transition index < u_cnt {
+    terminates by u_cnt - index
+{
+    match index < u_cnt {
         true -> {
             |de|::dde_raw(enc, @unique[index][..]);
             hash_unique_digests_loop(enc, unique, index + 1u64, u_cnt)
         },
         false -> {}
-    }
+    };
 }
 
 machine ordered_frames(
@@ -400,15 +422,17 @@ machine ordered_frames(
     count: u64
 ) -> bool8
     requires count <= frames.length
-    terminates by count {
-    transition count > 1u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 1u64 {
         true ->
             match digest_cmp(@frames[count - 2u64], @frames[count - 1u64]) < 0i8 {
                 true -> ordered_frames(frames, count - 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine frame_commitment(
@@ -417,8 +441,9 @@ machine frame_commitment(
     frames: @[[u8; 32]],
     count: u64
 ) -> [u8; 32]
-    requires count <= frames.length {
-    transition count == 0u64 {
+    requires count <= frames.length
+{
+    let outcome: [u8; 32] = match count == 0u64 {
         true -> base,
         false -> {
             let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
@@ -428,7 +453,8 @@ machine frame_commitment(
             hash_unique_digests_loop(enc, frames, 0u64, count);
             |de|::dde_finish(enc)
         }
-    }
+    };
+    outcome
 }
 
 // The caller owns the backing storage. Authenticate its published prefix
@@ -441,7 +467,7 @@ public machine with_hosted_foreign_frames(
     staged: @mutable [[u8; 32]]
 ) -> u8 {
     let count: u64 = admitted.hosted_foreign_frame_count;
-    transition {
+    let outcome: u8 = match {
         admitted.report_identity == 0u64 || admitted.candidate.provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
         digest_is_zero(@admitted.candidate.provider_plan_commitment) -> ERR_ZERO_SELECTED_COMMITMENT,
         admitted.candidate.requirement_identity == 0u32 -> ERR_ABSENT_REQUIREMENT_IDENTITY,
@@ -452,14 +478,14 @@ public machine with_hosted_foreign_frames(
         _ -> {
             let base: [u8; 32] = admitted_contribution_commitment(enc, @admitted.candidate);
             let prior: [u8; 32] = frame_commitment(enc, base, @frames[..], count);
-            transition {
+            match {
                 !digest_eq(@prior, @admitted.commitment) || !ordered_frames(@frames[..], count) -> ERR_COMMITMENT_MISMATCH,
                 receipts.length == 0u64 -> ERR_OK,
                 count > staged.length -> ERR_HOSTED_FRAMES_CAPACITY,
                 _ -> {
                     copy_digests_loop(staged, @frames[..], 0u64, count);
                     let merged: DigestAppendResult = collect_unique_digests_loop(receipts, 0u64, staged, count);
-                    transition {
+                    match {
                         !merged.ok || merged.count > frames.length -> ERR_HOSTED_FRAMES_CAPACITY,
                         merged.count == count -> ERR_OK,
                         _ -> {
@@ -473,5 +499,6 @@ public machine with_hosted_foreign_frames(
                 }
             }
         }
-    }
+    };
+    outcome
 }

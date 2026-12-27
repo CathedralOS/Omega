@@ -110,8 +110,9 @@ public data SymbolLookupOutcome [copy] {
 machine symbol_kind_is_unknown(
     kind: SymbolKind
 ) -> bool8
-    reaches none {
-    match kind {
+    reaches none
+{
+    transition kind {
         SymbolKind::Unknown -> true,
         _ -> false
     }
@@ -120,8 +121,9 @@ machine symbol_kind_is_unknown(
 public machine typed_invocation_refusal_is_none(
     refusal: TypedInvocationRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         TypedInvocationRefusal::None -> true,
         _ -> false
     }
@@ -133,7 +135,8 @@ public machine find_symbol_entry(
     target_symbol: |demand_types|::SymbolKey
 ) -> SymbolLookupOutcome
     reaches none
-    requires symbol_count <= symbols.length {
+    requires symbol_count <= symbols.length
+{
     scan(symbols, symbol_count, 0u64, target_symbol)
 
     machine scan(
@@ -145,15 +148,17 @@ public machine find_symbol_entry(
         reaches none
         requires symbol_count <= symbols.length
         requires entry_index <= symbol_count
-        terminates by symbol_count - entry_index {
-        transition entry_index < symbol_count {
+        terminates by symbol_count - entry_index
+    {
+        let outcome: SymbolLookupOutcome = match entry_index < symbol_count {
             false -> SymbolLookupOutcome { found: false, entry_index: 0u64 },
             true ->
                 match |demand_types|::symbol_key_equals(symbols[entry_index].symbol, target_symbol) {
                     true -> SymbolLookupOutcome { found: true, entry_index: entry_index },
                     false -> scan(symbols, symbol_count, entry_index + 1u64, target_symbol)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -167,7 +172,8 @@ public machine begin_typed_invocation(
 ) -> TypedInvocationDeclarationOutcome
     reaches none
     requires symbol_count <= symbols.length
-    ensures result.next_symbol_count <= symbols.length {
+    ensures result.next_symbol_count <= symbols.length
+{
     let empty_declaration: TypedInvocationDeclaration = TypedInvocationDeclaration {
         symbol: |demand_types|::NO_SYMBOL_KEY,
         state_symbol: |demand_types|::NO_SYMBOL_KEY,
@@ -176,7 +182,7 @@ public machine begin_typed_invocation(
     let found_requester: SymbolLookupOutcome = find_symbol_entry(symbols, symbol_count, requester);
     let requester_valid: bool8 = |demand_types|::symbol_key_is_valid(requester) && found_requester.found && found_requester.entry_index < symbol_count
         && !symbol_kind_is_unknown(symbols[found_requester.entry_index].kind);
-    match requester_valid {
+    let outcome: TypedInvocationDeclarationOutcome = match requester_valid {
         false ->
             TypedInvocationDeclarationOutcome {
                 refusal: TypedInvocationRefusal::InvalidRequesterOrigin,
@@ -228,7 +234,8 @@ public machine begin_typed_invocation(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Phase 2: 1:1 port of `TypedInvocationDeclaration::define`.
@@ -243,7 +250,8 @@ public machine define_typed_invocation(
 ) -> TypedInvocationBodyOutcome
     reaches none
     requires machine_count <= machines.length
-    ensures result.next_machine_count <= machines.length {
+    ensures result.next_machine_count <= machines.length
+{
     let machine_entry: GeneratedMachineEntry = GeneratedMachineEntry {
         symbol: declaration.symbol,
         name_id: declaration.name_id,
@@ -260,7 +268,7 @@ public machine define_typed_invocation(
         statement_count: 0u64
     };
     let body: TypedInvocationBody = TypedInvocationBody { machine: machine_entry, state: state_entry };
-    match machine_count < machines.length {
+    let outcome: TypedInvocationBodyOutcome = match machine_count < machines.length {
         false -> TypedInvocationBodyOutcome {
                 refusal: TypedInvocationRefusal::MachineTableCapacityExceeded,
                 body: body,
@@ -274,7 +282,8 @@ public machine define_typed_invocation(
                 next_machine_count: machine_count + 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 data MachinePositionScan [copy] {
@@ -288,7 +297,8 @@ machine scan_machine_positions_for_symbol(
     owner_symbol: |demand_types|::SymbolKey
 ) -> MachinePositionScan
     reaches none
-    requires machine_count <= machines.length {
+    requires machine_count <= machines.length
+{
     walk(machines, machine_count, 0u64, owner_symbol, 0u64, 0u64)
 
     machine walk(
@@ -303,8 +313,9 @@ machine scan_machine_positions_for_symbol(
         requires machine_count <= machines.length
         requires entry_index <= machine_count
         requires match_count <= entry_index
-        terminates by machine_count - entry_index {
-        transition entry_index < machine_count {
+        terminates by machine_count - entry_index
+    {
+        let outcome: MachinePositionScan = match entry_index < machine_count {
             false -> MachinePositionScan { match_count: match_count, first_position: first_position },
             true ->
                 match |demand_types|::symbol_key_equals(machines[entry_index].symbol, owner_symbol) {
@@ -322,7 +333,8 @@ machine scan_machine_positions_for_symbol(
                             }
                         )
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -348,13 +360,14 @@ public machine finalize_return_expression(
     requires statement_count <= statements.length
     ensures result.next_state_count <= states.length
     ensures result.next_target_count <= targets.length
-    ensures result.next_statement_count <= statements.length {
+    ensures result.next_statement_count <= statements.length
+{
     let owner_symbol: |demand_types|::SymbolKey = body.
 
     machine.symbol;
 
     let scan_result: MachinePositionScan = scan_machine_positions_for_symbol(machines, machine_count, owner_symbol);
-    match scan_result.match_count == 0u64 {
+    let outcome: TypedInvocationReturnOutcome = match scan_result.match_count == 0u64 {
         true ->
             TypedInvocationReturnOutcome {
                 refusal: TypedInvocationRefusal::MissingGeneratedCaller,
@@ -419,16 +432,14 @@ public machine finalize_return_expression(
                                                         target_index: target_count,
                                                         source_span: source_span
                                                     };
-                                                    let updated_statement_start: u64 = match body.
-                                                    state.statement_count == 0u64 {
-                                                        true -> statement_count, false -> body.state.statement_start
-                                                    }
-                                                    ;
-                                                    let next_state_statement_count: u64 = match body.
-                                                    state.statement_count < 18446744073709551615u64 {
-                                                        true -> body.state.statement_count + 1u64, false -> body.state.statement_count
-                                                    }
-                                                    ;
+                                                    let updated_statement_start: u64 = match body.state.statement_count == 0u64 {
+                                                        true -> statement_count,
+                                                        false -> body.state.statement_start
+                                                    };
+                                                    let next_state_statement_count: u64 = match body.state.statement_count < 18446744073709551615u64 {
+                                                        true -> body.state.statement_count + 1u64,
+                                                        false -> body.state.statement_count
+                                                    };
                                                     let finalized_state: GeneratedStateEntry = GeneratedStateEntry {
                                                         symbol: body.state.symbol,
                                                         name_id: body.state.name_id,
@@ -476,5 +487,6 @@ public machine finalize_return_expression(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

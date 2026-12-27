@@ -23,7 +23,8 @@ public machine as_slice<'view>(
     buffer: @'view Buffer
 ) -> @'view [u8]
     reaches none
-    ensures result.length == buffer.storage.count {
+    ensures result.length == buffer.storage.count
+{
     |vm_pages|::as_slice::<u8>(@buffer.storage)
 }
 
@@ -31,7 +32,8 @@ public machine as_mut_slice<'view>(
     buffer: @'view mutable Buffer
 ) -> @'view mutable [u8]
     reaches none
-    ensures result.length == buffer.storage.count {
+    ensures result.length == buffer.storage.count
+{
     |vm_pages|::as_mut_slice::<u8>(@mutable buffer.storage)
 }
 
@@ -40,7 +42,8 @@ public machine release(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |vm_pages|::release_plain::<u8>(move buffer.storage);
 }
 
@@ -51,14 +54,15 @@ machine copy_prefix(
 )
     requires source.length <= destination.length
     requires position <= source.length
-    terminates by source.length - position {
-    transition position < source.length {
+    terminates by source.length - position
+{
+    match position < source.length {
         true -> {
             destination[position] = source[position];
             copy_prefix(destination, source, position + 1)
         },
         false -> {}
-    }
+    };
 }
 
 public data Allocation {
@@ -72,11 +76,13 @@ public machine allocate(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    transition |vm_pages|::allocate_bytes(size) {
+    crashes? Abort
+{
+    let outcome: Allocation = match |vm_pages|::allocate_bytes(size) {
         |vm_pages|::ZeroedAllocation::Ready { storage } -> Allocation::Ready { buffer: Buffer { storage: move storage } },
         |vm_pages|::ZeroedAllocation::Failed -> Allocation::Failed
-    }
+    };
+    outcome
 }
 
 // A short read does not imply EOF. Keep one descriptor across buffer growth.
@@ -89,7 +95,8 @@ public machine read_chunk(
 ) -> |fs|::IoResult
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates? {
+    terminates?
+{
     blocks? fill(file, output, 0u64, stop)
 }
 
@@ -101,8 +108,9 @@ machine fill(
 ) -> |fs|::IoResult
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: |fs|::IoResult = match {
         position > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         position == output.length || position >= stop -> |fs|::IoResult::Ok { count: position },
         _ -> {
@@ -115,15 +123,15 @@ machine fill(
                 false -> 65536
             };
             let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[position..output.length], left);
-            transition next {
+            match next {
                 |fs|::IoResult::Error { kind } -> {
-                    transition kind {
+                    match kind {
                         |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, position, stop),
                         _ -> |fs|::IoResult::Error { kind: kind }
                     }
                 },
                 |fs|::IoResult::Ok { count } -> {
-                    transition {
+                    match {
                         count == 0 -> |fs|::IoResult::Ok { count: position },
                         count <= left && count <= output.length - position -> blocks? fill(file, output, position + count, stop),
                         _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
@@ -131,7 +139,8 @@ machine fill(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transfer(
@@ -139,13 +148,14 @@ machine transfer(
     old: @Buffer
 ) -> bool8 {
     let source: @[u8] = as_slice(old);
-    transition source.length < destination.length {
+    let outcome: bool8 = match source.length < destination.length {
         true -> {
             copy_prefix(destination, source, 0);
             (true)
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // A full buffer transfers its prefix and gives up its pages on every exit.
@@ -154,15 +164,16 @@ machine grow(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let capacity: u64 = buffer.storage.count;
-    transition capacity > 0 && capacity <= 9223372036854775807u64 {
+    let outcome: Allocation = match capacity > 0 && capacity <= 9223372036854775807u64 {
         false -> {
             release(move buffer);
             Allocation::Failed
         },
         true -> {
-            transition allocate(capacity * 2) {
+            match allocate(capacity * 2) {
                 Allocation::Failed -> {
                     release(move buffer);
                     Allocation::Failed
@@ -171,7 +182,7 @@ machine grow(
                     mutable larger: Buffer = move fresh;
                     let copied: bool8 = transfer(as_mut_slice(@mutable larger), @buffer);
                     release(move buffer);
-                    transition copied {
+                    match copied {
                         true -> Allocation::Ready { buffer: move larger },
                         false -> {
                             release(move larger);
@@ -181,7 +192,8 @@ machine grow(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_stdin(
@@ -190,11 +202,13 @@ public machine read_stdin(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate(65536) {
+    crashes? Abort
+{
+    let outcome: Result = match allocate(65536) {
         Allocation::Ready { buffer } -> blocks? read_stdin_to_end(move buffer, 0),
         Allocation::Failed -> Result::OutOfMemory
-    }
+    };
+    outcome
 }
 
 machine read_stdin_to_end(
@@ -205,26 +219,27 @@ machine read_stdin_to_end(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable buffer: Buffer = move owned;
     let output: @mutable [u8] = as_mut_slice(@mutable buffer);
     let capacity: u64 = output.length;
-    transition {
+    let outcome: Result = match {
         filled >= capacity -> {
-            transition grow(move buffer) {
+            match grow(move buffer) {
                 Allocation::Ready { buffer as larger } -> blocks? read_stdin_to_end(move larger, filled),
                 Allocation::Failed -> Result::OutOfMemory
             }
         },
         _ -> {
             let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable output[filled..]);
-            transition read {
+            match read {
                 |fs|::IoResult::Error { kind } -> {
                     release(move buffer);
                     Result::Failed { kind: kind }
                 },
                 |fs|::IoResult::Ok { count } -> {
-                    transition {
+                    match {
                         count == 0 -> Result::Loaded { buffer: move buffer, length: filled },
                         count <= capacity - filled -> blocks? read_stdin_to_end(move buffer, filled + count),
                         _ -> {
@@ -235,7 +250,8 @@ machine read_stdin_to_end(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // stop includes the single byte used to distinguish exact fit from excess.
@@ -249,27 +265,29 @@ public machine read_to_end(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable buffer: Buffer = move owned;
     let capacity: u64 = buffer.storage.count;
     let got: |fs|::IoResult = blocks? fill(file, as_mut_slice(@mutable buffer), start, stop);
-    transition got {
+    let outcome: Result = match got {
         |fs|::IoResult::Error { kind } -> {
             release(move buffer);
             Result::Failed { kind: kind }
         },
         |fs|::IoResult::Ok { count } -> {
-            transition {
+            match {
                 count < capacity || count == stop -> Result::Loaded { buffer: move buffer, length: count },
                 _ -> {
-                    transition grow(move buffer) {
+                    match grow(move buffer) {
                         Allocation::Ready { buffer as larger } -> blocks? read_to_end(file, move larger, count, stop),
                         Allocation::Failed -> Result::OutOfMemory
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine open(
@@ -277,11 +295,13 @@ public machine open(
 ) -> |fs|::OpenResult
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: |fs|::OpenResult = match |bytes|::no_nul(path) {
         false -> |fs|::OpenResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? open_path(path)
-    }
+    };
+    outcome
 
     machine open_path(
         path: @[u8]
@@ -289,7 +309,8 @@ public machine open(
         requires |bytes|::no_nul(path)
         reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |fs|::Filesystem::open(path as + |paths|::Path)
     }
 }
@@ -302,11 +323,13 @@ machine read_open(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate(8192) {
+    crashes? Abort
+{
+    let outcome: Result = match allocate(8192) {
         Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, stop),
         Allocation::Failed -> Result::OutOfMemory
-    }
+    };
+    outcome
 }
 
 machine read_and_close(
@@ -317,7 +340,8 @@ machine read_and_close(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let result: Result = blocks? read_open(file, stop);
     _ = blocks? |fs|::Filesystem::close(file);
     result
@@ -330,7 +354,8 @@ public machine read(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? read_prefix(path, 18446744073709551615u64)
 }
 
@@ -344,11 +369,13 @@ public machine read_prefix(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition blocks? open(path) {
+    crashes? Abort
+{
+    let outcome: Result = match blocks? open(path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
         |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file, stop)
-    }
+    };
+    outcome
 }
 
 // The selected source tree commits the mode together with the bytes.
@@ -361,11 +388,12 @@ public machine read_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition blocks? open(path) {
+    crashes? Abort
+{
+    let outcome: Result = match blocks? open(path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
         |fs|::OpenResult::Ok { file } -> {
-            transition blocks? |fs|::Filesystem::metadata(file) {
+            match blocks? |fs|::Filesystem::metadata(file) {
                 |fs|::MetadataResult::Error { kind } -> {
                     _ = blocks? |fs|::Filesystem::close(file);
                     Result::Failed { kind: kind }
@@ -379,5 +407,6 @@ public machine read_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }

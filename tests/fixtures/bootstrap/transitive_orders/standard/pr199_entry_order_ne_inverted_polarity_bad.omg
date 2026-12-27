@@ -14,17 +14,18 @@ machine pack_inverted(
     requires machine_count <= 4u64
     requires out_params.length >= 16u64
     requires idx <= machine_count {
-    match idx != machine_count {
+    let outcome: u64 = match idx != machine_count {
         true -> 0u64,
         false -> {
             let sp: Span = pack_one(sig, out_params, idx * 4u64);
             sp.v
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     let sig: Sig = Sig { v: 42u64 };
     mutable params: [u64; 16];
     let pos: u64 = pack_inverted(@sig, 4u64, @mutable params[..], 4u64);
-    match pos == 0u64 { true -> 42u8, _ -> 1u8 }
+    transition pos == 0u64 { true -> 42u8, _ -> 1u8 }
 }

@@ -59,21 +59,22 @@ public machine resolve_run_work_budget(
     explicit_budget: u64,
     is_contained: bool8
 ) -> u64 {
-    match has_explicit_budget {
+    let outcome: u64 = match has_explicit_budget {
         true -> explicit_budget,
         false ->
             match is_contained {
                 true -> DEFAULT_PSI_WORK_ALLOWANCE,
                 false -> UNBOUNDED_PSI_WORK_ALLOWANCE
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_cases_work_budget(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
-    match has_explicit_budget {
+    transition has_explicit_budget {
         true -> explicit_budget,
         false -> DEFAULT_PSI_WORK_ALLOWANCE
     }
@@ -90,21 +91,22 @@ public machine classify_terminal_outcome(
     succeeded: bool8,
     unavailable_before_guest_effects: bool8
 ) -> TerminalOutcomeKind {
-    match succeeded {
+    let outcome: TerminalOutcomeKind = match succeeded {
         true -> TerminalOutcomeKind::Completed,
         false ->
             match unavailable_before_guest_effects {
                 true -> TerminalOutcomeKind::Unavailable,
                 false -> TerminalOutcomeKind::Failed
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_psi_termination(
     outcome: TerminalOutcomeKind,
     status: ExecutionStatusKind
 ) -> PsiTerminationKind {
-    match outcome {
+    let selected_outcome: PsiTerminationKind = match outcome {
         TerminalOutcomeKind::Unavailable -> PsiTerminationKind::Unavailable,
         TerminalOutcomeKind::Failed -> PsiTerminationKind::Failed,
         TerminalOutcomeKind::Completed ->
@@ -117,13 +119,14 @@ public machine classify_psi_termination(
                 ExecutionStatusKind::AwaitingEffect -> PsiTerminationKind::Incomplete,
                 ExecutionStatusKind::HostComputationPending -> PsiTerminationKind::Incomplete
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine is_termination_complete(
     kind: PsiTerminationKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         PsiTerminationKind::Returned -> true,
         PsiTerminationKind::Exited -> true,
         PsiTerminationKind::Crashed -> true,
@@ -136,7 +139,7 @@ public machine is_termination_complete(
 public machine observation_record_has_detail_column(
     kind: PsiTerminationKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         PsiTerminationKind::Returned -> false,
         PsiTerminationKind::Exited -> true,
         PsiTerminationKind::Crashed -> true,
@@ -157,15 +160,17 @@ machine contains_tsv_control_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    match index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         false -> false,
         true ->
             match is_tsv_control_byte(bytes[index]) {
                 true -> true,
                 false -> contains_tsv_control_loop(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine needs_tsv_field_sanitization(
@@ -177,19 +182,21 @@ public machine needs_tsv_field_sanitization(
 public machine is_valid_case_name(
     bytes: @[u8]
 ) -> bool8 {
-    match bytes.length == 0u64 {
+    let outcome: bool8 = match bytes.length == 0u64 {
         true -> false,
         false -> !contains_tsv_control_loop(bytes, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine sanitize_tsv_byte(
     byte: u8
 ) -> u8 {
-    match is_tsv_control_byte(byte) {
+    let outcome: u8 = match is_tsv_control_byte(byte) {
         true -> 32u8,
         false -> byte
-    }
+    };
+    outcome
 }
 
 public machine contained_limits_consistent(
@@ -203,7 +210,7 @@ public machine validate_work_budget(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> bool8 {
-    match has_explicit_budget {
+    transition has_explicit_budget {
         false -> true,
         true -> explicit_budget > 0u64
     }

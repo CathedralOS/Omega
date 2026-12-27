@@ -130,7 +130,7 @@ public machine admits_address_operands(
 public machine row_for_tag(
     tag: u8
 ) -> ProofBearingRow {
-    transition {
+    let outcome: ProofBearingRow = match {
         tag == TAG_EXACT_SHR -> integer_row(tag, |policy|::PRIM_SHIFT_RIGHT, |arithmetic|::ARITH_EXACT),
         tag == TAG_EXACT_SHL -> integer_row(tag, |policy|::PRIM_SHIFT_LEFT, |arithmetic|::ARITH_EXACT),
         tag == TAG_EXACT_ADD -> integer_row(tag, |policy|::PRIM_ADD, |arithmetic|::ARITH_EXACT),
@@ -157,7 +157,8 @@ public machine row_for_tag(
                     policy: |arithmetic|::ARITH_NONE
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_cohort_tag(
@@ -195,8 +196,9 @@ machine validate_step(
     seen: u64
 ) -> u8
     requires at <= rows.length
-    terminates by rows.length - at {
-    transition at < rows.length {
+    terminates by rows.length - at
+{
+    let outcome: u8 = match at < rows.length {
         false ->
             match rows.length == 12 {
                 true -> COHORT_OK,
@@ -205,12 +207,12 @@ machine validate_step(
         true -> {
             let row: ProofBearingRow = rows[at];
             let expected: ProofBearingRow = row_for_tag(row.tag);
-            transition {
+            match {
                 !expected.valid || row.tag < TAG_INTEGER_EXACT_CAST || row.tag > TAG_SAT_REM -> COHORT_UNEXPECTED,
                 _ -> {
                     let slot: u64 = (row.tag as u64) - (TAG_INTEGER_EXACT_CAST as u64);
                     let bit: u64 = 1u64 << slot;
-                    transition {
+                    match {
                         (seen & bit) != 0 -> COHORT_DUPLICATE,
                         !row.valid || row.operands != expected.operands || row.goal_shape != expected.goal_shape || row.binding.has_binding != expected.binding.has_binding || row.binding.primitive != expected.binding.primitive || row.binding.policy != expected.binding.policy ->
                             COHORT_SCHEMA_MISMATCH,
@@ -219,5 +221,6 @@ machine validate_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }

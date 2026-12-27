@@ -39,10 +39,10 @@ machine build(plan: @mutable BuildPlan) blocks? {
         |files|::IoResult::Error { kind } -> refused(plan, kind)
     }
     machine matched(plan: @mutable BuildPlan, count: u64, value: u8) {
-        transition count == 1u64 && value == |grammar|::expected() {
+        match count == 1u64 && value == |grammar|::expected() {
             true -> selected(plan),
             false -> wrong(plan)
-        }
+        };
     }
     machine selected(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "read_grammar" }; }
     machine refused(plan: @mutable BuildPlan, kind: |files|::ErrorKind) {
@@ -123,10 +123,10 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
         let end: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable second[..], 1u64);
         let closed: |files|::UnitResult = blocks? |files|::Filesystem::close(file);
         let duplicate: |files|::UnitResult = blocks? |files|::Filesystem::close(file);
-        transition closed_again(duplicate) && read_count(a, 1u64) && read_count(b, 1u64) && read_count(end, 0u64) && first[0] == 65u8 && second[0] == 66u8 {
+        match closed_again(duplicate) && read_count(a, 1u64) && read_count(b, 1u64) && read_count(end, 0u64) && first[0] == 65u8 && second[0] == 66u8 {
             true -> finish(plan, closed),
             _ -> failed()
-        }
+        };
     }
     machine closed_again(value: |files|::UnitResult) -> bool8 {
         transition value {
@@ -138,13 +138,13 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
         }
     }
     machine read_count(value: |files|::IoResult, expected: u64) -> bool8 {
-        transition value { |files|::IoResult::Ok { count } -> { count == expected }, _ -> false }
+        let outcome: bool8 = match value { |files|::IoResult::Ok { count } -> { count == expected }, _ -> false }; outcome
     }
     machine finish(plan: @mutable BuildPlan, closed: |files|::UnitResult) crashes? Trap {
-        transition closed {
+        match closed {
             |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "stream_reader" }; },
             _ -> failed()
-        }
+        };
     }
     machine failed() crashes Trap { crash Trap; }
 }
@@ -156,15 +156,15 @@ use {system}/filesystem/filesystem_host.omg as paths;
 machine build(plan: @mutable BuildPlan) blocks? {
     let made: |files|::UnitResult = blocks? |files|::Filesystem::create_dir(
         "/grammar/generated" as + |paths|::Path);
-    transition made {
+    match made {
         |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "created" }; },
         |files|::UnitResult::Error { kind } -> refused(plan, kind)
-    }
+    };
     machine refused(plan: @mutable BuildPlan, kind: |files|::ErrorKind) {
-        transition kind {
+        match kind {
             |files|::ErrorKind::PermissionDenied -> { plan.product = BuildProduct::Package { name: "denied" }; },
             _ -> { plan.product = BuildProduct::Package { name: "unexpected_error" }; }
-        }
+        };
     }
 }"#).unwrap();
     run(granted, "denied");

@@ -3,9 +3,9 @@
 // native_bindings/fields.omg delegates wire reads to record-storage.
 // native_bindings/evaluation.omg checks shared BER3 receipts and Build usage.
 use {omega_record_storage}/reader.omg as rr;
-use {omega_record_storage}/limits.omg as limits;
+use {omega_record_storage}/limits.omg;
 use native_bindings/fields.omg as f;
-use native_bindings/evaluation.omg as evaluation;
+use native_bindings/evaluation.omg;
 
 const BINDING_BYTES: u64 = 224u64;
 const FUNCTION_FIELD_BYTES: u64 = 320u64;
@@ -64,8 +64,14 @@ machine import_locator(
         true -> |f|::Span { .. },
         false -> |f|::blob(cursor, bytes)
     };
-    let ordinal: u16 = match kind == 1 { true -> |f|::short(cursor, bytes), false -> 0 };
-    let version: |f|::Span = match kind == 2 { true -> |f|::blob(cursor, bytes), false -> |f|::Span { .. } };
+    let ordinal: u16 = match kind == 1 {
+        true -> |f|::short(cursor, bytes),
+        false -> 0
+    };
+    let version: |f|::Span = match kind == 2 {
+        true -> |f|::blob(cursor, bytes),
+        false -> |f|::Span { .. }
+    };
     imported(kind, name, symbol, version, ordinal)
 }
 
@@ -76,7 +82,7 @@ public machine imported(
     version: |f|::Span,
     ordinal: u16
 ) -> Locator {
-    match kind {
+    transition kind {
         0u8 -> Locator::PeByName { library: name, symbol: symbol },
         1u8 -> Locator::PeByOrdinal { library: name, ordinal: ordinal },
         2u8 -> Locator::ElfVersioned { object: name, symbol: symbol, version: version },
@@ -123,12 +129,13 @@ machine read_locator(
     cursor: @mutable |f|::Cursor,
     bytes: @[u8]
 ) -> Locator {
-    match |f|::byte(cursor, bytes) {
+    let outcome: Locator = match |f|::byte(cursor, bytes) {
         0u8 -> import_locator(cursor, bytes),
         1u8 -> Locator::Syscall { number: |f|::wide(cursor, bytes) },
         2u8 -> function_field(cursor, bytes),
         _ -> Locator::Invalid
-    }
+    };
+    outcome
 }
 
 machine equal(
@@ -137,7 +144,8 @@ machine equal(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition {
         index == left.length -> true,
         left[index] != right[index] -> false,
@@ -150,8 +158,7 @@ machine matches_field(
     span: |f|::Span,
     expected: @[u8]
 ) -> bool8 {
-    span.start <= span.end && span.end <= bytes.length && span.end - span.start == expected.length
-        && equal(@bytes[span.start..span.end], expected, 0u64)
+    span.start <= span.end && span.end <= bytes.length && span.end - span.start == expected.length && equal(@bytes[span.start..span.end], expected, 0u64)
 }
 
 machine read_rows(
@@ -165,8 +172,9 @@ machine read_rows(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length && cursor.status.code == |limits|::REC_OK {
+    terminates by rows.length - index
+{
+    match index < rows.length && cursor.status.code == |limits|::REC_OK {
         false -> {},
         true -> {
             mutable row: Binding;
@@ -186,7 +194,7 @@ machine read_rows(
             rows[index] = row;
             read_rows(cursor, bytes, frame_offset, supplier, target, slots, rows, index + 1u64)
         }
-    }
+    };
 }
 
 // Absence is represented by the compilation omitting its native section.
@@ -201,25 +209,36 @@ public machine recover(
     slots: @mutable [|rr|::SharedSlot],
     rows: @mutable [Binding]
 ) -> Recovery
-    ensures result.binding_count <= rows.length {
+    ensures result.binding_count <= rows.length
+{
     mutable cursor: |f|::Cursor;
     cursor.status = |rr|::rr_init(@mutable cursor.reader, bytes.length, $budget);
     let count: u64 = match cursor.status.code == |limits|::REC_OK {
         true -> |f|::sequence(@mutable cursor, bytes, BINDING_BYTES),
         false -> 0u64
     };
-    match {
+    let outcome: Recovery = match {
         cursor.status.code != |limits|::REC_OK -> Recovery { status: cursor.status, binding_count: 0u64 },
-        count == 0u64 -> Recovery { status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64), binding_count: 0u64 },
-        count > rows.length -> Recovery { status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, 0u64), binding_count: 0u64 },
+        count == 0u64 -> Recovery {
+                status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64),
+                binding_count: 0u64
+            },
+        count > rows.length -> Recovery {
+                status: |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, 0u64),
+                binding_count: 0u64
+            },
         _ -> {
             read_rows(@mutable cursor, bytes, frame_offset, supplier, target, slots, @mutable rows[..count], 0u64);
             let status: |limits|::RecordStatus = match cursor.status.code == |limits|::REC_OK {
                 true -> |rr|::rr_commit_budget(@cursor.reader, bytes, budget),
                 false -> cursor.status
             };
-            let used: u64 = match status.code == |limits|::REC_OK { true -> count, false -> 0u64 };
+            let used: u64 = match status.code == |limits|::REC_OK {
+                true -> count,
+                false -> 0u64
+            };
             Recovery { status: status, binding_count: used }
         }
-    }
+    };
+    outcome
 }

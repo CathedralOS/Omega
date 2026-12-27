@@ -75,7 +75,7 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
         reaches none {
         let _host: @mutable BackingHost = host;
         let { base, length } = request;
-        transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64> = match base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
                 let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
@@ -89,7 +89,8 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
                 }
             },
             false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -102,7 +103,7 @@ machine split_vacant(
     reaches none {
     let { base, length, region as r } = move whole;
     let rest_length: u64 = length - requested;
-    match requested == length {
+    let outcome: VacantParts = match requested == length {
         true -> {
             let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length, requested, base, rest_length>(move r);
             let { left, right } = move parts;
@@ -131,7 +132,8 @@ machine split_vacant(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine to_read_only(
@@ -174,7 +176,7 @@ machine initialize_cell<T>(
     reaches none {
     let element_size: u64 = size_of::<T>();
     let element_align: u64 = align_of::<T>();
-    match storage.length == element_size && element_align > 0u64 && (storage.base as u64) % element_align == 0u64 {
+    let outcome: CellOutcome<CellRun<T>, CellReturn<Vacant, T>> = match storage.length == element_size && element_align > 0u64 && (storage.base as u64) % element_align == 0u64 {
         true -> {
             let ready: CellOutcome<CellRun<T>, CellReturn<Vacant, T>> = CellOutcome::Ready { view: initialize_cell_checked::<T>(move storage, move value) };
             move ready
@@ -185,7 +187,8 @@ machine initialize_cell<T>(
             };
             move rejected
         }
-    }
+    };
+    outcome
 }
 
 machine relocate_cell<T>(
@@ -195,7 +198,7 @@ machine relocate_cell<T>(
     reaches none {
     let element_size: u64 = size_of::<T>();
     let element_align: u64 = align_of::<T>();
-    match run.count == 1u64 && destination.length == element_size && element_align > 0u64 && (destination.base as u64) % element_align == 0u64 {
+    let outcome: CellOutcome<CellRelocation<T>, CellReturn<CellRun<T>, Vacant>> = match run.count == 1u64 && destination.length == element_size && element_align > 0u64 && (destination.base as u64) % element_align == 0u64 {
         true ->
             match element_size == 0u64 {
                 true ->
@@ -244,7 +247,8 @@ machine relocate_cell<T>(
             };
             move rejected
         }
-    }
+    };
+    outcome
 }
 
 machine relocate_to_read_only<T>(
@@ -302,7 +306,7 @@ machine round_trip<T>(
     second: Vacant
 ) -> Recovered<T>
     crashes? Trap {
-    match initialize_cell::<T>(move first, move value) {
+    let outcome: Recovered<T> = match initialize_cell::<T>(move first, move value) {
         CellOutcome::Ready { view as live } -> {
             match relocate_cell::<T>(move live, move second) {
                 CellOutcome::Ready { view as relocated } -> {
@@ -332,7 +336,8 @@ machine round_trip<T>(
         CellOutcome::Rejected { returned as _ } -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 const MAX_BASE: address = 18446744073708503039;
@@ -368,14 +373,14 @@ machine acquire_vacant(
         crashes? Trap
         crashes? Abort {
         mutable host: BackingHost = BackingHost {};
-        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+        let outcome: Vacant = match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
                 @mutable host,
                 BackingRequest { base: addr, length: bytes }
             ) {
             |backing|::BackingOutcome::Acquired { mapping } -> {
                 let { base, length, region as r, ticket as _ } = move mapping;
                 let vacant: Vacant = Vacant { base: base, length: length, region: move r };
-                transition vacant.length == bytes && vacant.base <= MAX_BASE {
+                match vacant.length == bytes && vacant.base <= MAX_BASE {
                     true -> move vacant,
                     false -> fail_vacant(move vacant)
                 }
@@ -384,13 +389,14 @@ machine acquire_vacant(
                 let { base, length, region as zeroed, ticket as _ } = move mapping;
                 let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
                 let vacant: Vacant = Vacant { base: base, length: length, region: move unknown };
-                transition vacant.length == bytes && vacant.base <= MAX_BASE {
+                match vacant.length == bytes && vacant.base <= MAX_BASE {
                     true -> move vacant,
                     false -> fail_vacant(move vacant)
                 }
             },
             |backing|::BackingOutcome::Failed { reason as _ } -> fail()
-        }
+        };
+        outcome
     }
 
     machine fail_vacant(

@@ -1210,50 +1210,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
                         if !matches!(subject_expr.kind, ExpressionKind::Slot(_)) {
                             let subject_type = subject_expr.result.expect("record result type");
-                            let borrow_access = match &subject_expr.kind {
-                                ExpressionKind::Borrow { access, place, .. } => {
-                                    if *access == language_core::ReferenceAccess::WriteOnly {
-                                        return Err(crate::reject(
-                                            self.machine_id,
-                                            subject_expr.source,
-                                            "reference capture of a write-only borrow",
-                                        ));
-                                    }
-                                    if *access == language_core::ReferenceAccess::Mutable
-                                        && !self.writable_window_backing(place)
-                                    {
-                                        return Err(crate::reject(
-                                            self.machine_id,
-                                            subject_expr.source,
-                                            "cannot borrow immutable or shared storage mutably",
-                                        ));
-                                    }
-                                    Some(*access)
-                                }
-                                _ => None,
-                            };
-                            let (slot_type, bind_value) = if let Some(access) = borrow_access {
-                                let structural_access =
-                                    crate::lower::places::borrowed_access(access);
-                                let ref_record_id = self.context.intern_reference_record(
-                                    self.machine_id,
-                                    subject_type,
-                                    structural_access,
-                                )?;
-                                let ref_regions = match subject_type {
-                                    ValueType::Record(_, _, regions) => regions,
-                                    _ => Default::default(),
-                                };
-                                let ref_type = ValueType::Record(
-                                    ref_record_id,
-                                    subject_type.qualification(),
-                                    ref_regions,
-                                );
-                                subject_expr.result = Some(ref_type);
-                                (ref_type, subject_expr)
-                            } else {
-                                (subject_type, subject_expr)
-                            };
+                            let borrow_access = self.prepare_record_subject(&mut subject_expr)?;
+                            let slot_type = subject_expr.result.expect("record subject type");
+                            let bind_value = subject_expr;
                             let temp_slot = self.scope.push_local(
                                 slot_type,
                                 None,
@@ -1727,10 +1686,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                                 Some(MatchPattern::Destructure(_)) => {
                                     self.saved_subjects.truncate(saved_subjects_len);
-                                    return Err(Unserved::Transition(
+                                    let mut error = Unserved::Transition(
                                         "destructure pattern on scalar dispatch",
                                     )
-                                    .at_machine(self.machine_id));
+                                    .at_machine(self.machine_id);
+                                    error.source_span = arm_origin.span();
+                                    return Err(error);
                                 }
                             }
                         };

@@ -77,7 +77,8 @@ public machine load_overlaps_pending(
     byte_offset: u32,
     byte_length: u32
 ) -> bool8
-    requires pending_count <= pending_entries.length {
+    requires pending_count <= pending_entries.length
+{
     let start64: u64 = byte_offset as u64;
     let end64: u64 = start64 + (byte_length as u64);
     scan_pending_overlap(pending_entries, pending_count, slot_id, start64, end64, 0u64)
@@ -93,8 +94,9 @@ machine scan_pending_overlap(
 ) -> bool8
     requires pending_count <= pending_entries.length
     requires entry_index <= pending_count
-    terminates by pending_count - entry_index {
-    transition (entry_index < pending_count) {
+    terminates by pending_count - entry_index
+{
+    let outcome: bool8 = match (entry_index < pending_count) {
         false -> false,
         true -> {
             let entry: PendingVecWrite = pending_entries[entry_index];
@@ -105,7 +107,8 @@ machine scan_pending_overlap(
                 false -> scan_pending_overlap(pending_entries, pending_count, slot_id, start64, end64, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_ptr(
@@ -113,7 +116,7 @@ machine lookup_ptr(
     vreg: u32
 ) -> LocalPtrEntry {
     let slot: u64 = vreg as u64;
-    match slot < block_local_ptrs.length {
+    transition slot < block_local_ptrs.length {
         true -> block_local_ptrs[slot],
         false -> LocalPtrEntry { kind: PTR_KIND_NONE, slot_id: 0u32, byte_offset: 0u32 }
     }
@@ -133,7 +136,7 @@ machine inst_reads_slot_raw(
     block_local_ptrs: @[LocalPtrEntry],
     target_slot: u32
 ) -> bool8 {
-    match inst.kind > LATER_INST_STORE_GENERIC || inst.operand_count > 3u8 {
+    let outcome: bool8 = match inst.kind > LATER_INST_STORE_GENERIC || inst.operand_count > 3u8 {
         true -> true,
         false ->
             match inst.kind == LATER_INST_CALL_LIKE {
@@ -180,7 +183,8 @@ machine inst_reads_slot_raw(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine slot_read_raw_later(
@@ -193,8 +197,9 @@ public machine slot_read_raw_later(
     target_slot: u32
 ) -> bool8
     requires inst_count <= later_insts.length
-    requires start_index <= inst_count {
-    match structural_edge_reads_slot || other_block_reads_slot_raw {
+    requires start_index <= inst_count
+{
+    transition structural_edge_reads_slot || other_block_reads_slot_raw {
         true -> true,
         false -> scan_slot_read_raw_later(later_insts, start_index, inst_count, block_local_ptrs, target_slot)
     }
@@ -209,15 +214,17 @@ machine scan_slot_read_raw_later(
 ) -> bool8
     requires inst_count <= later_insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index {
-    transition (inst_index < inst_count) {
+    terminates by inst_count - inst_index
+{
+    let outcome: bool8 = match (inst_index < inst_count) {
         false -> false,
         true ->
             match inst_reads_slot_raw(later_insts[inst_index], block_local_ptrs, target_slot) {
                 true -> true,
                 false -> scan_slot_read_raw_later(later_insts, inst_index + 1u64, inst_count, block_local_ptrs, target_slot)
             }
-    }
+    };
+    outcome
 }
 
 machine tracked_contains(
@@ -228,15 +235,17 @@ machine tracked_contains(
 ) -> bool8
     requires tracked_len <= tracked.length
     requires scan_index <= tracked_len
-    terminates by tracked_len - scan_index {
-    transition (scan_index < tracked_len) {
+    terminates by tracked_len - scan_index
+{
+    let outcome: bool8 = match (scan_index < tracked_len) {
         false -> false,
         true ->
             match tracked[scan_index] == vreg {
                 true -> true,
                 false -> tracked_contains(tracked, tracked_len, vreg, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine inst_uses_any_tracked(
@@ -244,7 +253,8 @@ machine inst_uses_any_tracked(
     tracked: @[u32],
     tracked_len: u64
 ) -> bool8
-    requires tracked_len <= tracked.length {
+    requires tracked_len <= tracked.length
+{
     let u0: bool8 = inst.operand_count >= 1u8 && tracked_contains(tracked, tracked_len, inst.op0_vreg, 0u64);
     let u1: bool8 = inst.operand_count >= 2u8 && tracked_contains(tracked, tracked_len, inst.op1_vreg, 0u64);
     let u2: bool8 = inst.operand_count >= 3u8 && tracked_contains(tracked, tracked_len, inst.op2_vreg, 0u64);
@@ -261,15 +271,17 @@ machine any_later_uses_tracked(
     requires inst_count <= rest_insts.length
     requires inst_index <= inst_count
     requires tracked_len <= tracked.length
-    terminates by inst_count - inst_index {
-    transition (inst_index < inst_count) {
+    terminates by inst_count - inst_index
+{
+    let outcome: bool8 = match (inst_index < inst_count) {
         false -> false,
         true ->
             match inst_uses_any_tracked(rest_insts[inst_index], tracked, tracked_len) {
                 true -> true,
                 false -> any_later_uses_tracked(rest_insts, inst_index + 1u64, inst_count, tracked, tracked_len)
             }
-    }
+    };
+    outcome
 }
 
 // Fail closed when a vreg or slot index falls outside the conservative flag table.
@@ -278,7 +290,7 @@ machine flag_at(
     vreg: u32
 ) -> bool8 {
     let slot: u64 = vreg as u64;
-    match slot < flags.length {
+    transition slot < flags.length {
         true -> flags[slot],
         false -> true
     }
@@ -293,14 +305,16 @@ data DstConsumeStep [copy] {
 machine dst_consume_done(
     ok: bool8
 ) -> DstConsumeStep
-    ensures result.done {
+    ensures result.done
+{
     DstConsumeStep { done: true, result_ok: ok, next_tracked_len: 0u64 }
 }
 
 machine dst_consume_continue(
     next_tracked_len: u64
 ) -> DstConsumeStep
-    ensures !result.done && result.next_tracked_len == next_tracked_len {
+    ensures !result.done && result.next_tracked_len == next_tracked_len
+{
     DstConsumeStep {
         done: false,
         result_ok: true,
@@ -323,10 +337,11 @@ machine check_generic_store_consumption(
 ) -> bool8
     requires inst_count <= rest_insts.length
     requires next_inst_index <= inst_count
-    requires tracked_len <= tracked_scratch.length {
+    requires tracked_len <= tracked_scratch.length
+{
     let addr_tracked: bool8 = tracked_contains(tracked_scratch, tracked_len, inst.op0_vreg, 0u64);
     let val_tracked: bool8 = tracked_contains(tracked_scratch, tracked_len, inst.op1_vreg, 0u64);
-    match {
+    let outcome: bool8 = match {
         addr_tracked -> false,
         !val_tracked -> true,
         _ -> {
@@ -345,7 +360,8 @@ machine check_generic_store_consumption(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dst_consumed_inst(
@@ -366,14 +382,15 @@ machine step_dst_consumed_inst(
     requires inst_count <= rest_insts.length
     requires inst_index < inst_count
     requires tracked_len <= tracked_scratch.length
-    ensures result.done || result.next_tracked_len <= tracked_scratch.length {
+    ensures result.done || result.next_tracked_len <= tracked_scratch.length
+{
     let is_tracked_copy: bool8 = inst.kind == LATER_INST_COPY_I64 && inst.operand_count == 2u8 && !inst.op0_is_def && inst.op1_is_def && tracked_contains(
         @tracked_scratch[..],
         tracked_len,
         inst.op0_vreg,
         0u64
     );
-    match {
+    let outcome: DstConsumeStep = match {
         inst.kind > LATER_INST_STORE_GENERIC || inst.operand_count > 3u8 -> dst_consume_done(false),
         inst.kind == LATER_INST_CALL_LIKE -> dst_consume_done(!any_later_uses_tracked(rest_insts, inst_index, inst_count, @tracked_scratch[..], tracked_len)),
         is_tracked_copy -> {
@@ -427,7 +444,8 @@ machine step_dst_consumed_inst(
             },
         inst_uses_any_tracked(inst, @tracked_scratch[..], tracked_len) -> dst_consume_done(false),
         _ -> dst_consume_continue(tracked_len)
-    }
+    };
+    outcome
 }
 
 machine scan_dst_consumed_symbolically(
@@ -447,8 +465,9 @@ machine scan_dst_consumed_symbolically(
     requires inst_count <= rest_insts.length
     requires inst_index <= inst_count
     requires tracked_len <= tracked_scratch.length
-    terminates by inst_count - inst_index {
-    transition (inst_index < inst_count) {
+    terminates by inst_count - inst_index
+{
+    let outcome: bool8 = match (inst_index < inst_count) {
         false -> true,
         true -> {
             let step: DstConsumeStep = step_dst_consumed_inst(
@@ -485,7 +504,8 @@ machine scan_dst_consumed_symbolically(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dst_consumed_only_symbolically(
@@ -502,8 +522,9 @@ public machine dst_consumed_only_symbolically(
     tracked_scratch: @mutable [u32]
 ) -> bool8
     requires inst_count <= rest_insts.length
-    requires tracked_scratch.length >= 1u64 {
-    transition (flag_at(multi_def_vregs, loaded_vreg) || flag_at(escapes_block_vregs, loaded_vreg)) {
+    requires tracked_scratch.length >= 1u64
+{
+    let outcome: bool8 = match (flag_at(multi_def_vregs, loaded_vreg) || flag_at(escapes_block_vregs, loaded_vreg)) {
         true -> false,
         false -> {
             let is_low_vec: bool8 = match loaded_width == 4u8 {
@@ -530,7 +551,8 @@ public machine dst_consumed_only_symbolically(
                 1u64
             )
         }
-    }
+    };
+    outcome
 }
 
 machine ext_store_vec_decision(
@@ -555,7 +577,7 @@ machine ext_store_fallback_decision(
     splat_gpr_vreg: u32,
     splat_lane_bytes: u8
 ) -> ExternalStoreDecision {
-    match {
+    let outcome: ExternalStoreDecision = match {
         |sym|::word_is_all_zero(src_word, byte_size) -> ext_store_vec_decision(EXT_STORE_RECORD_ZERO, 0u32, 0u8),
         has_broadcast_gpr && has_gpr_splat ->
             ExternalStoreDecision {
@@ -566,7 +588,8 @@ machine ext_store_fallback_decision(
                 splat_lane_bytes: splat_lane_bytes
             },
         _ -> ext_store_vec_decision(EXT_STORE_PLAIN, 0u32, 0u8)
-    }
+    };
+    outcome
 }
 
 public machine classify_external_store(
@@ -578,7 +601,7 @@ public machine classify_external_store(
     splat_gpr_vreg: u32,
     splat_lane_bytes: u8
 ) -> ExternalStoreDecision {
-    match {
+    let outcome: ExternalStoreDecision = match {
         byte_size == 4u8 -> {
             let vec0: |sym|::OptionalVreg = |sym|::match_vec_lanes_4(src_word, 0u8);
             let vec4: |sym|::OptionalVreg = |sym|::match_vec_lanes_4(src_word, 4u8);
@@ -604,7 +627,8 @@ public machine classify_external_store(
             }
         },
         _ -> ext_store_vec_decision(EXT_STORE_PLAIN, 0u32, 0u8)
-    }
+    };
+    outcome
 }
 
 public machine is_specializable_inline_codec(
@@ -619,7 +643,7 @@ public machine classify_encoded_scalar_load_ext(
 ) -> u8 {
     let byte_size: u64 = codec & 255u64;
     let is_signed: bool8 = (codec & 256u64) != 0u64 && byte_size < 8u64;
-    match byte_size == 8u64 {
+    let outcome: u8 = match byte_size == 8u64 {
         true -> ENCODED_EXT_COPY_I64,
         false ->
             match is_signed {
@@ -650,5 +674,6 @@ public machine classify_encoded_scalar_load_ext(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

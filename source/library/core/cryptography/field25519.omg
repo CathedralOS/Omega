@@ -137,7 +137,8 @@ public machine fe_cmov_mask(
 machine bound_limb(
     first_value: i64
 ) -> i64
-    ensures result >= -134217728i64 && result <= 134217727i64 {
+    ensures result >= -134217728i64 && result <= 134217727i64
+{
     (first_value <<% 36i64) >> 36i64
 }
 
@@ -298,13 +299,24 @@ public machine fe_mul_shared(
         out: @mutable [i64; 10],
         key: u64
     )
-        terminates by key {
+        terminates by key
+    {
         transition (key > 0u64) {
-            true -> {
-                fe_mul(field_value, group, out);
-                step(field_value, group, out, key - 1u64)
-            },
+            true -> step_advance(field_value, group, out, key),
             false -> field25519_done()
+        }
+
+        machine step_advance(
+            field_value: @[i64; 10],
+            group: @[i64; 10],
+            out: @mutable [i64; 10],
+            key: u64
+        )
+            terminates by key
+            requires (key > 0u64)
+        {
+            fe_mul(field_value, group, out);
+            step(field_value, group, out, key - 1u64)
         }
     }
 }
@@ -411,18 +423,37 @@ machine fe_sq_n(
         temporary: @mutable [i64; 10],
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
-            remaining >= 2u64 -> {
-                fe_sq(first_value, temporary);
-                fe_sq(temporary, first_value);
-                sq_pair(first_value, temporary, remaining - 2u64)
-            },
-            remaining == 1u64 -> {
-                fe_sq(first_value, temporary);
-                fe_copy(first_value, temporary);
-            },
+            remaining >= 2u64 -> sq_pair_advance(first_value, temporary, remaining),
+            remaining == 1u64 -> sq_pair_finish(first_value, temporary, remaining),
             _ -> field25519_done()
+        }
+
+        machine sq_pair_advance(
+            first_value: @mutable [i64; 10],
+            temporary: @mutable [i64; 10],
+            remaining: u64
+        )
+            terminates by remaining
+            requires remaining >= 2u64
+        {
+            fe_sq(first_value, temporary);
+            fe_sq(temporary, first_value);
+            sq_pair(first_value, temporary, remaining - 2u64)
+        }
+
+        machine sq_pair_finish(
+            first_value: @mutable [i64; 10],
+            temporary: @mutable [i64; 10],
+            remaining: u64
+        )
+            terminates by remaining
+            requires remaining == 1u64
+        {
+            fe_sq(first_value, temporary);
+            fe_copy(first_value, temporary);
         }
     }
 }

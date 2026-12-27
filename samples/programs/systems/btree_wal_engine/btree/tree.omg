@@ -50,8 +50,13 @@ public machine get(
         let entry: |page|::Entry = |page|::at_slot(@tree.pages[index], slot);
         transition entry.key == key {
             true -> entry.value,
-            _ -> descend(tree, |page|::child(@tree.pages[index], slot), key)
+            _ -> inspect_finish(tree, index, key, move entry, slot)
         }
+
+        machine inspect_finish(tree: @Tree, index: u64, key: u64, entry: |page|::Entry, slot: u64) -> u64
+        terminates?
+        requires index < 64
+            requires entry.key != key { descend(tree, |page|::child(@tree.pages[index], slot), key) }
     }
 }
 
@@ -91,11 +96,12 @@ public machine put(
     ) -> bool8
         terminates?
         requires root < 64 {
-        transition {
+        let outcome: bool8 = match {
             !|page|::full(@tree.pages[root]) -> visit(tree, root, key, value),
             tree.next < 63 -> grow(tree, root, tree.next, key, value),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine grow(
@@ -166,8 +172,9 @@ public machine put(
     ) -> bool8
         terminates?
         requires parent < 64 && child < 64 {
+        let condition_met: bool8 = !|page|::full(@tree.pages[child]);
         transition {
-            !|page|::full(@tree.pages[child]) -> visit(tree, child, key, value),
+            condition_met -> visit(tree, child, key, value),
             tree.next < 64 -> divide(tree, parent, slot, child, tree.next, key, value),
             _ -> false
         }
@@ -203,11 +210,12 @@ machine balance(
 ) -> u64
     requires parent < 64 && left < 64 && right < 64 {
     let separator: |page|::Entry = |page|::at_slot(@tree.pages[parent], slot);
-    transition {
+    let outcome: u64 = match {
         |page|::spare(@tree.pages[left]) -> from_left(tree, parent, slot, left, right, separator),
         |page|::spare(@tree.pages[right]) -> from_right(tree, parent, slot, left, right, separator),
         _ -> combine(tree, parent, slot, left, right, separator)
-    }
+    };
+    outcome
 
     machine from_left(
         tree: @mutable Tree,
@@ -346,11 +354,17 @@ public machine erase(
     ) -> bool8
         terminates?
         requires parent < 64 && child < 64 {
+        let condition_met: bool8 = entry.key != key && |page|::spare(@tree.pages[child]);
         transition {
-            entry.key != key && |page|::spare(@tree.pages[child]) -> visit(tree, child, key),
-            entry.key == 0 && slot > 0 -> pair(tree, parent, slot - 1, |page|::child(@tree.pages[parent], slot - 1), child, key, false),
+            condition_met -> visit(tree, child, key),
+            entry.key == 0 && slot > 0 -> branch_finish(tree, parent, slot, child, move entry, key),
             _ -> pair(tree, parent, slot, child, entry.right, key, entry.key == key)
         }
+
+        machine branch_finish(tree: @mutable Tree, parent: u64, slot: u64, child: u64, entry: |page|::Entry, key: u64) -> bool8
+        terminates?
+        requires parent < 64 && child < 64
+            requires entry.key == 0 && slot > 0 { pair(tree, parent, slot - 1, |page|::child(@tree.pages[parent], slot - 1), child, key, false) }
     }
 
     machine pair(
@@ -381,9 +395,15 @@ public machine erase(
     ) -> bool8
         terminates?
         requires parent < 64 && left < 64 && right < 64 {
-        transition {
-            found && |page|::spare(@tree.pages[left]) -> substitute(tree, parent, slot, left, right, true),
-            found && |page|::spare(@tree.pages[right]) -> substitute(tree, parent, slot, right, right, false),
+        let condition_met: bool8 = found && |page|::spare(@tree.pages[left]);
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            found && |page|::spare(@tree.pages[right]) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> substitute(tree, parent, slot, left, right, true),
+            1u32 -> substitute(tree, parent, slot, right, right, false),
             _ -> descend(tree, parent, slot, left, right, key)
         }
     }

@@ -42,7 +42,8 @@ public trait SpecComplianceTests {
 machine expect_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -246,7 +247,8 @@ machine write_bounded_bytes_type(
     capacity: u64
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], capacity);
@@ -272,7 +274,8 @@ machine write_borrowed_bytes_type(
     access: u8
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
@@ -298,7 +301,8 @@ machine write_ref_type(
     target_access: u8
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_285: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
     cat_285[row_index].header.type_id = type_id;
     let cat_286: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -316,7 +320,8 @@ machine write_empty_record_type(
     type_id: u64
 )
     requires row_index < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 0u32);
     let cat_300: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
@@ -342,7 +347,8 @@ machine register_machine_row(
     end_off: u64
 )
     requires slot < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_319: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
     cat_319[slot].body.machine_id = machine_id;
     let cat_320: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
@@ -378,7 +384,8 @@ machine write_literal_place_table(
     p2: u64
 )
     requires machine_slot < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = writer.offset;
     let count: u32 = match p2 != 0u64 {
         true -> 2u32,
@@ -440,9 +447,10 @@ machine step_loop(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
-    terminates? {
+    terminates?
+{
     let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
+    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
         true -> |eng|::RunEvent::CompleteUnit,
         false -> {
             let fidx: u64 = vm.frame_depth - 1u64;
@@ -452,12 +460,13 @@ machine step_loop(
                 active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
-            transition outcome.kind == 2u8 {
+            match outcome.kind == 2u8 {
                 true -> outcome.event,
                 false -> step_loop(semantic, summary, tables, catalog_bufs, vm)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine run_program(
@@ -468,21 +477,23 @@ machine run_program(
     struct_type_count: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
-    transition semantic_len <= 4096u64 {
+    crashes? Trap
+{
+    let outcome: |eng|::RunEvent = match semantic_len <= 4096u64 {
         false -> {
             crash Trap;
         },
         true -> {
             let summary: |mi|::ModuleSummary = make_summary(machine_count, boundary_count, struct_type_count);
             let status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_len], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
-            transition {
+            match {
                 status == |eng|::INIT_ERR_UNAVAILABLE -> |eng|::RunEvent::Unavailable,
                 status != |eng|::INIT_OK -> |eng|::RunEvent::Malformed { code: status },
                 _ -> step_loop(@bufs.semantic[0u64..semantic_len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -501,7 +512,8 @@ machine run_concat_and_store_case(
     subslice_src_access: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -588,7 +600,8 @@ public machine test_aud3_05_byte_sequence_capacity_access_and_subslice(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive: BoundedOwned(cap=8), concat(5+1=6 <= 8), store 1 byte, store 5 bytes (cap preserved=8!), mutable subslice of owned arena p3.
     expect_true(run_concat_and_store_case(bufs, 22u64, 8u64, 2u64, 5u64, |tags|::MULTIPLICITY_AFFINE, 21u64, 3u64, |tags|::ACCESS_MUTABLE_BORROW) in |eng|::RunEvent::CompleteUnit);
     // Positive: shared subslice of shared literal p1 succeeds.
@@ -615,7 +628,8 @@ machine run_release_108_case(
     use_referent_segment: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -668,7 +682,7 @@ machine run_release_108_case(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 0u64, 2u64);
     let len: u64 = w.offset;
-    transition len <= 4096u64 {
+    let outcome: |eng|::RunEvent = match len <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -695,7 +709,8 @@ machine run_release_108_case(
             expect_true(|st|::byte_field_set(@mutable bufs.vm, p1.binding.root_id, fpath, view_binding));
             step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
-    }
+    };
+    outcome
 }
 
 machine run_decompose_140_case(
@@ -704,7 +719,8 @@ machine run_decompose_140_case(
     double_decompose: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -746,7 +762,8 @@ public machine test_aud3_05_projected_release_and_decompose(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Tag 108 positive + negative twins (double release, Referent crossing)
     expect_true(run_release_108_case(bufs, false, false) in |eng|::RunEvent::CompleteUnit);
     expect_true(bufs.vm.byte_field_count == 0u64);
@@ -771,7 +788,8 @@ machine run_upgrade_146_case(
     result_mult: u8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -798,7 +816,7 @@ machine run_upgrade_146_case(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 0u64, 7u64);
     let len: u64 = w.offset;
-    transition len <= 4096u64 {
+    let outcome: |eng|::RunEvent = match len <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -819,7 +837,8 @@ machine run_upgrade_146_case(
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, seed));
             step_loop(@bufs.semantic[0u64..len], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_aud2_p1_5_upgrade_mutability(
@@ -827,7 +846,8 @@ public machine test_aud2_p1_5_upgrade_mutability(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive 1: Ref<Shared, 30> -> Ref<Mut, 30> (Affine)
     expect_true(run_upgrade_146_case(bufs, |st|::PLACE_HOME, 32u64, 33u64, |tags|::MULTIPLICITY_AFFINE) in |eng|::RunEvent::CompleteUnit);
     // Positive 2: SharedByteView (arena) -> MutByteView (Affine)
@@ -849,7 +869,8 @@ public machine test_aud3_03_wide_and_unbounded_integers_fail_closed(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Negative 1: u256 IntegerConstant fails closed Unavailable before execution (never truncates to 64).
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
@@ -905,7 +926,8 @@ machine run_cleanup_return_case(
     cleanup_returns_scalar: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -985,7 +1007,8 @@ public machine test_aud3_04_ordered_cleanup_action_streams(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive 1: ReturnUnit runs InvokeOwned(m2) then DiscardRoot(p2) and completes cleanly.
     expect_true(run_cleanup_return_case(bufs, false, false) in |eng|::RunEvent::CompleteUnit);
     // Sentinel 777u64 written inside cleanup machine 2 proves InvokeOwned actually executed!
@@ -1058,7 +1081,8 @@ public machine test_aud3_01_trusted_vs_contained_artifact_split(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable metadata: |mi|::EntryMetadataBuffer;
     mutable scratch: [u8; 16];
     let limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
@@ -1165,7 +1189,8 @@ public machine test_aud3_02_exact_boundary_slots_stdin_and_crash_routes(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Negative 1: Boundary 700 named "Console::write" with NO installed slot fails closed Unavailable (never substring-dispatched!).
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let id_start: u64 = w.offset;
@@ -1327,7 +1352,8 @@ machine run_scalar_formal_case(
     formal_qual: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -1382,7 +1408,8 @@ machine run_struct_qual_case(
     supply_carried_qual: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable w: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = w.offset;
     _ = |wire|::write_u32(@mutable w, @mutable bufs.semantic[..], 0u32);
@@ -1431,7 +1458,7 @@ machine run_struct_qual_case(
     register_machine_row(bufs, 1u64, 2u64, 20u64, empty_off, 0u64, m2_sparams_off, 1u64, m2_blocks_off, m2_end_off);
 
     let summary: |mi|::ModuleSummary = make_summary(2u64, 0u64, 1u64);
-    transition m2_end_off <= 4096u64 {
+    let outcome: |eng|::RunEvent = match m2_end_off <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -1467,7 +1494,8 @@ machine run_struct_qual_case(
             };
             step_loop(@bufs.semantic[0u64..m2_end_off], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_aud3_14_formal_scalar_and_structural_qualifications(
@@ -1475,7 +1503,8 @@ public machine test_aud3_14_formal_scalar_and_structural_qualifications(
 )
     satisfies SpecComplianceTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive 1: Matching scalar type (u64) and matching scalar qualification (7) succeeds.
     expect_true(run_scalar_formal_case(bufs, u64_type(), 7u64, u64_type(), 7u64) in |eng|::RunEvent::CompleteNonUnit);
     expect_true(

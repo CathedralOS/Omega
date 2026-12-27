@@ -10,8 +10,9 @@ public trait Stage05TypingTypesTests {
 machine expect_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine expect_true(
 
 public machine test_closed_scalar_equality_and_static_truth_bindings()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
         id: 1u64,
         is_integer: true,
@@ -59,7 +61,8 @@ public machine test_closed_scalar_equality_and_static_truth_bindings()
 
 public machine test_type_truth_dag_kleene_logic_and_guarded_false()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // DAG:
     // 0: TypeEq(KnownFalse)   (e.g. T == u8 when T=u16)
     // 1: Other (non-static, e.g. result == 7u8) -> TRUTH_NONE
@@ -156,7 +159,8 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
 
 public machine test_truth_combinators()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_TRUE) == |tt|::TRUTH_KNOWN_FALSE);
     expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
     expect_true(|tt|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);

@@ -134,8 +134,9 @@ public machine arguments_match_own_binders(
         offset: u64
     ) -> bool8
         requires parameter_start <= 4294967295u64 && argument_start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             true ->
                 match parameter_start + offset < parameter_symbols.length && argument_start + offset < argument_pool.length {
                     false -> false,
@@ -154,7 +155,8 @@ public machine arguments_match_own_binders(
                     }
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -171,7 +173,7 @@ machine substitute_target_type(
     count: u32
 ) -> u32 {
     let target_index: u64 = target_type as u64;
-    match target_index < type_references.length && type_references[target_index].tag == |ifam|::TY_NAMED {
+    transition target_index < type_references.length && type_references[target_index].tag == |ifam|::TY_NAMED {
         false -> target_type,
         _ ->
             find_parameter(
@@ -197,8 +199,9 @@ machine substitute_target_type(
         offset: u64
     ) -> u32
         requires parameter_start <= 4294967295u64 && argument_start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u32 = match offset < count {
             true ->
                 match parameter_start + offset < parameter_symbols.length && argument_start + offset < argument_pool.length {
                     true ->
@@ -209,7 +212,8 @@ machine substitute_target_type(
                     _ -> fallback
                 },
             _ -> fallback
-        }
+        };
+        outcome
     }
 }
 
@@ -219,8 +223,9 @@ machine find_domain_decl(
     offset: u64
 ) -> u64
     requires offset <= declarations.length
-    ensures result <= declarations.length {
-    match offset == 0u64 && declarations.length > 0u64 {
+    ensures result <= declarations.length
+{
+    let outcome: u64 = match offset == 0u64 && declarations.length > 0u64 {
         true -> {
             let s64: u64 = symbol as u64;
             match s64 > 0u64 && s64 - 1u64 < declarations.length && declarations[s64 - 1u64].symbol == symbol {
@@ -245,7 +250,8 @@ machine find_domain_decl(
             }
         },
         false -> scan(declarations, symbol, offset)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[DomainDecl],
@@ -254,15 +260,17 @@ machine find_domain_decl(
     ) -> u64
         requires position <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: u64 = match position < rows.length {
             true ->
                 match rows[position].symbol == wanted {
                     true -> position,
                     false -> scan(rows, wanted, position + 1u64)
                 },
             false -> rows.length
-        }
+        };
+        outcome
     }
 }
 
@@ -284,7 +292,7 @@ machine apply_access_policy(
     let bindings: |spans|::SpanSlice = original.lifetime_bindings;
     let argument_end: u64 = result.access_policy_argument_count;
     let binding_end: u64 = result.lifetime_binding_count;
-    transition {
+    let outcome: bool8 = match {
         argument_end > policy_arguments.length || operands.start > argument_end || operands.len > argument_end - operands.start || operands.len > policy_arguments.length - argument_end ->
             false,
         binding_end > lifetime_bindings.length || bindings.start > binding_end || bindings.len > binding_end - bindings.start || bindings.len > lifetime_bindings.length - bindings.start || bindings.len > lifetime_bindings.length - binding_end ->
@@ -313,7 +321,8 @@ machine apply_access_policy(
             result.lifetime_binding_count = snapshot.arena_len;
             true
         }
-    }
+    };
+    outcome
 
     machine substitute_arguments(
         arena: @mutable [u32],
@@ -328,8 +337,9 @@ machine apply_access_policy(
     )
         requires source <= destination && destination <= arena.length
         requires remaining <= arena.length - destination
-        terminates by remaining {
-        transition remaining > 0 && source < arena.length && destination < arena.length {
+        terminates by remaining
+    {
+        match remaining > 0 && source < arena.length && destination < arena.length {
             false -> {},
             true -> {
                 let argument: u32 = arena[source];
@@ -344,7 +354,7 @@ machine apply_access_policy(
                 );
                 substitute_arguments(arena, source + 1, destination + 1, remaining - 1, type_references, parameters, arguments, declaration, row)
             }
-        }
+        };
     }
 }
 
@@ -377,8 +387,9 @@ public machine prepare_pending_domains(
         result: @mutable DomainPrepResult
     )
         requires position <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        match position < rows.length {
             false -> {},
             true -> {
                 let row: AppliedDomainRow = rows[position];
@@ -408,7 +419,7 @@ public machine prepare_pending_domains(
                 };
                 walk(declarations, type_references, parameters, arguments, rows, cleanup_arguments, lifetime_bindings, position + 1, result)
             }
-        }
+        };
     }
 
     machine apply(
@@ -422,7 +433,7 @@ public machine prepare_pending_domains(
         result: @mutable DomainPrepResult
     ) -> AppliedDomainRow {
         let index: u64 = find_domain_decl(declarations, row.declaration, 0);
-        transition {
+        let outcome: AppliedDomainRow = match {
             index >= declarations.length -> refused(row, DOMAIN_ERR_LOST_DECL),
             !declarations[index].has_direct_index_telescope -> refused(row, DOMAIN_ERR_NOT_DIRECT_TELESCOPE),
             declarations[index].param_len != row.arg_len -> refused(row, DOMAIN_ERR_INCOMPLETE_TELESCOPE),
@@ -452,7 +463,7 @@ public machine prepare_pending_domains(
                             @mutable policy
                         )
                 };
-                transition retained {
+                match retained {
                     false -> refused(row, DOMAIN_ERR_ACCESS_POLICY_STORAGE),
                     true -> {
                         let target: u32 = match own_binders {
@@ -496,7 +507,8 @@ public machine prepare_pending_domains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine refused(

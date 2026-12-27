@@ -274,7 +274,8 @@ machine find_free_node(
     ) -> u64
         terminates?
         requires node_index < end_index && end_index <= 15 {
-        transition pool.nodes[node_index] == 0 && ancestors_clear(pool, node_index) {
+        let selected_branch: bool8 = pool.nodes[node_index] == 0 && ancestors_clear(pool, node_index);
+        transition selected_branch {
             true -> node_index,
             false -> find_free_node(pool, node_index + 1, end_index)
         }

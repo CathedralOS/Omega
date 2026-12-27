@@ -52,7 +52,8 @@ public data VerifyTestBuffers {
 public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes? Trap;
 
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffers: VerifyTestBuffers;
     Test(@mutable buffers);
 }
@@ -68,8 +69,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -125,14 +127,15 @@ machine copy_bytes_slice(
     requires byte_count <= source.length
     requires byte_count <= destination.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
-    transition byte_index == byte_count {
+    terminates by byte_count - byte_index
+{
+    match byte_index == byte_count {
         true -> {},
         false -> {
             destination[byte_index] = source[byte_index];
             copy_bytes_slice(source, destination, byte_index + 1u64, byte_count)
         }
-    }
+    };
 }
 
 machine scalar_operation(
@@ -425,7 +428,7 @@ machine publish_direct_call_module(
 machine outcome_refusal_code(
     outcome: |refusals|::ArtifactVerifyOutcome
 ) -> u8 {
-    match outcome {
+    transition outcome {
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> 0u8,
         |refusals|::ArtifactVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason)
     }
@@ -434,7 +437,7 @@ machine outcome_refusal_code(
 machine aspect_refusal_code(
     outcome: |refusals|::AspectVerifyOutcome
 ) -> u8 {
-    match outcome {
+    transition outcome {
         |refusals|::AspectVerifyOutcome::Admitted -> 0u8,
         |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason)
     }
@@ -444,7 +447,8 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(publish_arithmetic_module(buffers, 40, 2, true).ok);
     mutable operation: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
     require_true(|verify|::operation_is_admitted(@operation, true));
@@ -469,7 +473,8 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable blocks: |scalar_body|::ScalarBlocks;
     mutable block_rows: [|scalar_body|::ScalarBlock; 8];
     blocks.count = 2u64;
@@ -545,7 +550,8 @@ public machine test_positive_psiart_v4_modules(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Arithmetic scalar return module: verify under Host and Contained modes with pinned manifest.
     let arith_pub: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19u64, 23u64, true);
     let arith_len: u64 = arith_pub.written;
@@ -757,7 +763,8 @@ public machine test_negative_psiart_v4_refusals(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 7u64, 35u64, true);
     let artifact_len: u64 = published.written;
     require_true(published.ok && artifact_len > 64u64 && artifact_len < 16380u64);
@@ -913,7 +920,8 @@ public machine test_identity_execution_and_interface_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let portable_name: [u8; 10] = "pkg::entry";
     let local_name: [u8; 10] = "inv::local";
     let valid_decl: |execution_roots|::CheckedMachineDeclaration = |execution_roots|::CheckedMachineDeclaration {
@@ -1066,7 +1074,8 @@ public machine test_layout_type_and_scalar_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let record_layout: |native_layouts|::NativeRecordLayout = |native_layouts|::NativeRecordLayout {
         record_id: 1u64,
         data_identity: 1u32,
@@ -1285,7 +1294,8 @@ public machine test_machine_access_semantics_and_proof_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rank_values: [|cycle_ranking|::TerminalIntegerRankValue; 2] = [
         |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 10u64 },
         |cycle_ranking|::TerminalIntegerRankValue { integer_type: 1u8, value_id: 11u64 }
@@ -1705,7 +1715,8 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let original: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 19, 23, true);
     require_true(original.ok);
     buffers.publish_input.blocks.rows[64] = buffers.publish_input.blocks.rows[0];
@@ -1816,14 +1827,15 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     )
         requires index <= 64 &&
         blocks.length >= 65
-        terminates by 64 - index {
-        transition index < 64 {
+        terminates by 64 - index
+    {
+        match index < 64 {
             false -> {},
             true -> {
                 blocks[index] = |scalar_body|::ScalarBlock { id: index + 1, exit: jump(index + 1, index + 2), .. };
                 chain(blocks, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1831,7 +1843,8 @@ public machine test_wired_publication_records_aspect_twins(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let signature_id: [u8; 32] = sample_package_key(0x21u8);
     let fingerprint: [u8; 32] = sample_package_key(0x42u8);
     let package_digest: [u8; 32] = sample_package_key(0x77u8);
@@ -1938,7 +1951,8 @@ public machine test_minimal_graph_and_missing_verification_inputs(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PublicationSectionRequired) == |refusals|::REFUSAL_PUBLICATION_REQUIRED);
     require_true(|refusals|::refusal_code(|refusals|::VerifyRefusal::PortableScopeRequired) == |refusals|::REFUSAL_PORTABLE_SCOPE);
 
@@ -2003,7 +2017,8 @@ public machine test_large_graph_and_folded_scalar_closure(
     buffers: @mutable VerifyTestBuffers
 )
     satisfies PsiVerifyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // All 80 blocks are reachable along one chain.
     mutable block_ids: [u64; 80];
     mutable offsets: [u64; 81];
@@ -2188,8 +2203,9 @@ public machine test_large_graph_and_folded_scalar_closure(
         index: u64
     )
         requires ids_out.length == 80u64 && off_out.length == 81u64 && tgt_out.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 ids_out[index] = 100u64 + index;
@@ -2200,7 +2216,7 @@ public machine test_large_graph_and_folded_scalar_closure(
                 };
                 fill_cfg_80(ids_out, off_out, tgt_out, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_folded_40(
@@ -2210,8 +2226,9 @@ public machine test_large_graph_and_folded_scalar_closure(
         index: u64
     )
         requires deps_out.length == 40u64 && lo_out.length == 40u64 && hi_out.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             false -> {},
             true -> {
                 let lo_val: u64 = 1000u64 + index;
@@ -2230,6 +2247,6 @@ public machine test_large_graph_and_folded_scalar_closure(
                 hi_out[index] = hi_val;
                 fill_folded_40(deps_out, lo_out, hi_out, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -111,7 +111,7 @@ public data CheckRequestOutcome [copy] {
 public machine validator_stage(
     validator: u8
 ) -> u8 {
-    transition validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+    let outcome: u8 = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
         true -> STAGE_TARGET_OPERATIONS,
         false ->
             match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
@@ -122,13 +122,14 @@ public machine validator_stage(
                         _ -> STAGE_INVALID
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine roster_validator_at(
     roster_index: u64
 ) -> u8 {
-    match roster_index == 0u64 {
+    let outcome: u8 = match roster_index == 0u64 {
         true -> VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
         _ ->
             match roster_index == 1u64 {
@@ -139,7 +140,8 @@ public machine roster_validator_at(
                         _ -> VALIDATOR_INVALID
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine span_equals_literal_step(
@@ -151,16 +153,18 @@ machine span_equals_literal_step(
     requires offset <= pool.length
     requires lit.length <= pool.length - offset
     requires index <= lit.length
-    terminates by lit.length - index {
-    transition index == lit.length {
+    terminates by lit.length - index
+{
+    let outcome: bool8 = match index == lit.length {
         true -> true,
         false -> {
-            transition pool[offset + index] != lit[index] {
+            match pool[offset + index] != lit[index] {
                 true -> false,
                 false -> span_equals_literal_step(pool, offset, lit, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine span_equals_literal(
@@ -178,42 +182,44 @@ public machine validator_from_exact_name(
     pool: @[u8],
     name: NameSpan
 ) -> ValidatorLookup {
-    transition span_equals_literal(pool, name, "TargetOperationCorrespondence") {
+    let outcome: ValidatorLookup = match span_equals_literal(pool, name, "TargetOperationCorrespondence") {
         true -> ValidatorLookup {
                 found: true,
                 validator: VALIDATOR_TARGET_OPERATION_CORRESPONDENCE
             },
         false -> {
-            transition span_equals_literal(pool, name, "FixedFrameCorrespondence") {
+            match span_equals_literal(pool, name, "FixedFrameCorrespondence") {
                 true -> ValidatorLookup { found: true, validator: VALIDATOR_FIXED_FRAME_CORRESPONDENCE },
                 false -> {
-                    transition span_equals_literal(pool, name, "FactTransportAccounting") {
+                    match span_equals_literal(pool, name, "FactTransportAccounting") {
                         true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
                         false -> ValidatorLookup { found: false, validator: VALIDATOR_INVALID }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validator_bit(
     validator: u8
 ) -> u8 {
-    transition validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+    let outcome: u8 = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
         true -> 1u8,
         false -> {
-            transition validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+            match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
                 true -> 2u8,
                 false -> {
-                    transition validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
+                    match validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
                         true -> 4u8,
                         false -> 0u8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine request_enumerates_every(
@@ -238,23 +244,24 @@ public machine request_has_named(
 public machine request_first_named(
     req: StageValidatorRequest
 ) -> ValidatorLookup {
-    transition (req.named_mask & 1u8) != 0u8 {
+    let outcome: ValidatorLookup = match (req.named_mask & 1u8) != 0u8 {
         true -> ValidatorLookup {
                 found: true,
                 validator: VALIDATOR_TARGET_OPERATION_CORRESPONDENCE
             },
         false -> {
-            transition (req.named_mask & 2u8) != 0u8 {
+            match (req.named_mask & 2u8) != 0u8 {
                 true -> ValidatorLookup { found: true, validator: VALIDATOR_FIXED_FRAME_CORRESPONDENCE },
                 false -> {
-                    transition (req.named_mask & 4u8) != 0u8 {
+                    match (req.named_mask & 4u8) != 0u8 {
                         true -> ValidatorLookup { found: true, validator: VALIDATOR_FACT_TRANSPORT_ACCOUNTING },
                         false -> ValidatorLookup { found: false, validator: VALIDATOR_INVALID }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_names_step(
@@ -267,8 +274,9 @@ machine parse_names_step(
 ) -> RequestParseOutcome
     requires name_count <= names.length
     requires index <= name_count
-    terminates by name_count - index {
-    transition index == name_count {
+    terminates by name_count - index
+{
+    let outcome: RequestParseOutcome = match index == name_count {
         true -> RequestParseOutcome {
                 status: ERR_NONE,
                 request: StageValidatorRequest { named_mask: mask, every: every },
@@ -276,7 +284,7 @@ machine parse_names_step(
             },
         false -> {
             let found: ValidatorLookup = validator_from_exact_name(pool, names[index]);
-            transition !found.found {
+            match !found.found {
                 true ->
                     RequestParseOutcome {
                         status: ERR_UNKNOWN_VALIDATOR,
@@ -286,7 +294,8 @@ machine parse_names_step(
                 false -> parse_names_step(pool, names, index + 1u64, name_count, mask | validator_bit(found.validator), every)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine request_from_exact_names(
@@ -295,7 +304,8 @@ public machine request_from_exact_names(
     name_count: u64,
     every: bool8
 ) -> RequestParseOutcome
-    requires name_count <= names.length {
+    requires name_count <= names.length
+{
     parse_names_step(pool, names, 0u64, name_count, 0u8, every)
 }
 
@@ -308,15 +318,16 @@ machine emit_inapplicable_roster(
 ) -> StagesNotProducedOutcome
     requires written <= out_rows.length
     requires roster_idx <= VALIDATOR_ROSTER_COUNT
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx {
-    transition roster_idx == VALIDATOR_ROSTER_COUNT {
+    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
+{
+    let outcome: StagesNotProducedOutcome = match roster_idx == VALIDATOR_ROSTER_COUNT {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
                 row_count: written,
                 unavailable_validator: 0u8
             },
         false -> {
-            transition written >= out_rows.length {
+            match written >= out_rows.length {
                 true -> StagesNotProducedOutcome {
                         status: ERR_CAPACITY,
                         row_count: written,
@@ -338,7 +349,8 @@ machine emit_inapplicable_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_inapplicable_targets(
@@ -351,8 +363,9 @@ machine emit_inapplicable_targets(
     requires target_count <= target_ids.length
     requires index <= target_count
     requires written <= out_rows.length
-    terminates by target_count - index {
-    transition index == target_count {
+    terminates by target_count - index
+{
+    let outcome: StagesNotProducedOutcome = match index == target_count {
         true -> StagesNotProducedOutcome {
                 status: ERR_NONE,
                 row_count: written,
@@ -360,10 +373,10 @@ machine emit_inapplicable_targets(
             },
         false -> {
             let emitted: StagesNotProducedOutcome = emit_inapplicable_roster(true, target_ids[index], out_rows, written, 0u64);
-            transition emitted.status != ERR_NONE {
+            match emitted.status != ERR_NONE {
                 true -> emitted,
                 false -> {
-                    transition emitted.row_count > out_rows.length {
+                    match emitted.row_count > out_rows.length {
                         true -> StagesNotProducedOutcome {
                                 status: ERR_CAPACITY,
                                 row_count: written,
@@ -374,13 +387,14 @@ machine emit_inapplicable_targets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selected_validator_count(
     req: StageValidatorRequest
 ) -> u64 {
-    match req.every {
+    let outcome: u64 = match req.every {
         true -> VALIDATOR_ROSTER_COUNT,
         false -> {
             let b0: u64 = match (req.named_mask & 1u8) != 0u8 {
@@ -397,7 +411,8 @@ machine selected_validator_count(
             };
             b0 + b1 + b2
         }
-    }
+    };
+    outcome
 }
 
 public machine stages_not_produced(
@@ -406,8 +421,9 @@ public machine stages_not_produced(
     target_count: u64,
     out_rows: @mutable [StageValidationRow]
 ) -> StagesNotProducedOutcome
-    requires target_count <= target_ids.length {
-    transition (req.named_mask & 248u8) != 0u8 {
+    requires target_count <= target_ids.length
+{
+    let outcome: StagesNotProducedOutcome = match (req.named_mask & 248u8) != 0u8 {
         true -> StagesNotProducedOutcome {
                 status: ERR_UNKNOWN_VALIDATOR,
                 row_count: 0u64,
@@ -415,23 +431,23 @@ public machine stages_not_produced(
             },
         false -> {
             let first: ValidatorLookup = request_first_named(req);
-            transition first.found {
+            match first.found {
                 true -> StagesNotProducedOutcome {
                         status: ERR_UNAVAILABLE,
                         row_count: 0u64,
                         unavailable_validator: first.validator
                     },
                 false -> {
-                    transition !req.every {
+                    match !req.every {
                         true -> StagesNotProducedOutcome {
                                 status: ERR_NONE,
                                 row_count: 0u64,
                                 unavailable_validator: 0u8
                             },
                         false -> {
-                            transition target_count == 0u64 {
+                            match target_count == 0u64 {
                                 true -> {
-                                    transition out_rows.length < VALIDATOR_ROSTER_COUNT {
+                                    match out_rows.length < VALIDATOR_ROSTER_COUNT {
                                         true -> StagesNotProducedOutcome {
                                                 status: ERR_CAPACITY,
                                                 row_count: 0u64,
@@ -441,7 +457,7 @@ public machine stages_not_produced(
                                     }
                                 },
                                 false -> {
-                                    transition target_count > out_rows.length / VALIDATOR_ROSTER_COUNT {
+                                    match target_count > out_rows.length / VALIDATOR_ROSTER_COUNT {
                                         true -> StagesNotProducedOutcome {
                                                 status: ERR_CAPACITY,
                                                 row_count: 0u64,
@@ -456,7 +472,8 @@ public machine stages_not_produced(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_components_step(
@@ -467,8 +484,9 @@ machine check_components_step(
 ) -> SingleCheckOutcome
     requires component_count <= components.length
     requires index <= component_count
-    terminates by component_count - index {
-    transition index == component_count {
+    terminates by component_count - index
+{
+    let outcome: SingleCheckOutcome = match index == component_count {
         true -> SingleCheckOutcome {
                 result: RESULT_PASSED,
                 failure_kind: FAIL_NONE,
@@ -477,7 +495,7 @@ machine check_components_step(
             },
         false -> {
             let comp: ComponentProductCheck = components[index];
-            transition !comp.has_retained_originals {
+            match !comp.has_retained_originals {
                 true ->
                     SingleCheckOutcome {
                         result: RESULT_FAILED,
@@ -486,9 +504,9 @@ machine check_components_step(
                         failing_component_index: index
                     },
                 false -> {
-                    transition validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                    match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
                         true -> {
-                            transition !comp.target_op_ok {
+                            match !comp.target_op_ok {
                                 true ->
                                     SingleCheckOutcome {
                                         result: RESULT_FAILED,
@@ -500,9 +518,9 @@ machine check_components_step(
                             }
                         },
                         false -> {
-                            transition validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
+                            match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
                                 true -> {
-                                    transition !comp.fixed_frame_ok {
+                                    match !comp.fixed_frame_ok {
                                         true ->
                                             SingleCheckOutcome {
                                                 result: RESULT_FAILED,
@@ -514,9 +532,9 @@ machine check_components_step(
                                     }
                                 },
                                 false -> {
-                                    transition validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
+                                    match validator == VALIDATOR_FACT_TRANSPORT_ACCOUNTING {
                                         true -> {
-                                            transition !comp.fact_transport_ok {
+                                            match !comp.fact_transport_ok {
                                                 true ->
                                                     SingleCheckOutcome {
                                                         result: RESULT_FAILED,
@@ -542,7 +560,8 @@ machine check_components_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_single_validator(
@@ -554,8 +573,9 @@ public machine check_single_validator(
     components: @[ComponentProductCheck],
     component_count: u64
 ) -> SingleCheckOutcome
-    requires component_count <= components.length {
-    transition validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_ALPHA {
+    requires component_count <= components.length
+{
+    let outcome: SingleCheckOutcome = match validator > VALIDATOR_FACT_TRANSPORT_ACCOUNTING || artifact_kind > ARTIFACT_ALPHA {
         true ->
             SingleCheckOutcome {
                 result: RESULT_FAILED,
@@ -564,7 +584,7 @@ public machine check_single_validator(
                 failing_component_index: 0u64
             },
         false -> {
-            transition artifact_kind == ARTIFACT_WASM || artifact_kind == ARTIFACT_ALPHA {
+            match artifact_kind == ARTIFACT_WASM || artifact_kind == ARTIFACT_ALPHA {
                 true ->
                     SingleCheckOutcome {
                         result: RESULT_INAPPLICABLE,
@@ -584,7 +604,7 @@ public machine check_single_validator(
                                 _ -> root_fact_transport_ok
                             }
                     };
-                    transition !root_ok {
+                    match !root_ok {
                         true ->
                             SingleCheckOutcome {
                                 result: RESULT_FAILED,
@@ -604,7 +624,8 @@ public machine check_single_validator(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_roster_step(
@@ -627,10 +648,11 @@ machine run_roster_step(
     requires roster_idx <= VALIDATOR_ROSTER_COUNT
     requires written <= out_rows.length
     requires failed_count <= written
-    terminates by VALIDATOR_ROSTER_COUNT - roster_idx {
-    transition roster_idx == VALIDATOR_ROSTER_COUNT {
+    terminates by VALIDATOR_ROSTER_COUNT - roster_idx
+{
+    let outcome: CheckRequestOutcome = match roster_idx == VALIDATOR_ROSTER_COUNT {
         true -> {
-            transition failed_count > 0u64 {
+            match failed_count > 0u64 {
                 true -> CheckRequestOutcome {
                         status: ERR_FAILED,
                         row_count: written,
@@ -638,7 +660,7 @@ machine run_roster_step(
                         unavailable_validator: 0u8
                     },
                 false -> {
-                    transition has_unavail {
+                    match has_unavail {
                         true ->
                             CheckRequestOutcome {
                                 status: ERR_UNAVAILABLE,
@@ -659,7 +681,7 @@ machine run_roster_step(
         false -> {
             let validator: u8 = roster_validator_at(roster_idx);
             let selected: bool8 = req.every || request_has_named(req, validator);
-            transition !selected {
+            match !selected {
                 true ->
                     run_roster_step(
                         req,
@@ -678,7 +700,7 @@ machine run_roster_step(
                         unavail_validator
                     ),
                 false -> {
-                    transition written >= out_rows.length {
+                    match written >= out_rows.length {
                         true -> CheckRequestOutcome {
                                 status: ERR_CAPACITY,
                                 row_count: written,
@@ -736,7 +758,8 @@ machine run_roster_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_request(
@@ -750,8 +773,9 @@ public machine check_request(
     component_count: u64,
     out_rows: @mutable [StageValidationRow]
 ) -> CheckRequestOutcome
-    requires component_count <= components.length {
-    transition (req.named_mask & 248u8) != 0u8 {
+    requires component_count <= components.length
+{
+    let outcome: CheckRequestOutcome = match (req.named_mask & 248u8) != 0u8 {
         true -> CheckRequestOutcome {
                 status: ERR_UNKNOWN_VALIDATOR,
                 row_count: 0u64,
@@ -759,7 +783,7 @@ public machine check_request(
                 unavailable_validator: VALIDATOR_INVALID
             },
         false -> {
-            transition artifact_kind > ARTIFACT_ALPHA {
+            match artifact_kind > ARTIFACT_ALPHA {
                 true -> CheckRequestOutcome {
                         status: ERR_INVALID_ARTIFACT,
                         row_count: 0u64,
@@ -767,7 +791,7 @@ public machine check_request(
                         unavailable_validator: 0u8
                     },
                 false -> {
-                    transition selected_validator_count(req) > out_rows.length {
+                    match selected_validator_count(req) > out_rows.length {
                         true -> CheckRequestOutcome {
                                 status: ERR_CAPACITY,
                                 row_count: 0u64,
@@ -795,5 +819,6 @@ public machine check_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }

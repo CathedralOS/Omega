@@ -14,8 +14,9 @@ public data PreparedTestFn = machine(bufs: @mutable PreparedTestBufs) reaches |v
 
 public machine with_prepared_bufs<const Test: PreparedTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |pst|::prepared_syntax_side_table_create() {
+    crashes? Trap
+{
+    match |pst|::prepared_syntax_side_table_create() {
         |pst|::PreparedCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -25,7 +26,7 @@ public machine with_prepared_bufs<const Test: PreparedTestFn>()
             let { side_table } = move bufs;
             |pst|::prepared_syntax_side_table_release(move side_table);
         }
-    }
+    };
 }
 
 public trait PreparedValuesTests {
@@ -45,7 +46,8 @@ machine require_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -105,7 +107,8 @@ machine make_view(
 
 public machine test_entry_application_and_prepared_snapshot()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let view: |val|::ProgramValidationView = make_view(42u64);
     let e_app: |ps|::EntryApplication = |ps|::entry_application_new(42u64, 7u32);
     require_ok(|ps|::entry_application_in_source(e_app, 42u64, 10u32) == 7u32);
@@ -212,7 +215,8 @@ public machine test_entry_application_and_prepared_snapshot()
 
 public machine test_constant_inputs_streaming_dedup_and_order()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let view: |val|::ProgramValidationView = make_view(77u64);
     let decls: [|val|::ConstDeclEntry; 4] = [
         |val|::ConstDeclEntry { handle: 40u32, symbol: sym(40u32, 1u32) },
@@ -286,7 +290,8 @@ public machine test_constant_inputs_streaming_dedup_and_order()
 
 public machine test_constant_reads_toolchain_literal_filter()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let tc_file: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
         has_package_identity: false,
@@ -390,7 +395,8 @@ public machine test_default_specialization_distinguishes_identical_provider_argu
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let actual: [u32; 1] = [12u32];
     let empty_flags: [bool8; 0] = [];
     let empty_values: [u64; 0] = [];
@@ -420,7 +426,8 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ZII side table activates O(1) indexing on first registration without explicit init.
     let zii_mono: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 11u32, 3u32, false);
     require_ok(zii_mono == 1u32);
@@ -503,7 +510,8 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     let s1: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 10u32, 0u32, false);
     let s2: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 20u32, 1u32, false);
@@ -585,7 +593,8 @@ public machine test_open_call_per_caller_index_epoch_and_fallback(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(|pst|::open_call_index_ready(@bufs.side_table));
 
@@ -656,7 +665,8 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.specs.mono_buckets, 1024u64));
     require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.side_table.specs.app_buckets, 1024u64));
@@ -735,7 +745,8 @@ public machine test_prepared_index_epochs_wrap_to_empty_columns(
 
 public machine test_wired_finite_family_roster_membership_and_refusals()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Positive: valid 3-entry roster admits present values and rejects absent or past-count values.
     mutable roster: |ff|::FiniteFamilyRoster;
     roster.count = 3u64;
@@ -762,7 +773,8 @@ public machine test_wired_finite_family_roster_membership_and_refusals()
 
 public machine test_wired_all_prepared_source_entrypoints()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let meta: |cr|::SourceFileMeta = |cr|::SourceFileMeta {
         origin: |cr|::ORIGIN_TOOLCHAIN,
         has_package_identity: false,
@@ -822,8 +834,9 @@ machine fill_pure_literal_leaves(
     leaf_count: u64
 )
     requires exprs.length >= 1u64 && leaf_count <= exprs.length - 1u64 && leaf_count <= children.length && leaf_index <= leaf_count
-    terminates by leaf_count - leaf_index {
-    transition leaf_index < leaf_count {
+    terminates by leaf_count - leaf_index
+{
+    match leaf_index < leaf_count {
         false -> {},
         true -> {
             let expr_slot: u64 = leaf_index + 1u64;
@@ -839,7 +852,7 @@ machine fill_pure_literal_leaves(
             children[leaf_index] = expr_slot;
             fill_pure_literal_leaves(exprs, children, leaf_index + 1u64, leaf_count)
         }
-    }
+    };
 }
 
 machine poison_visited_scratch(
@@ -847,19 +860,21 @@ machine poison_visited_scratch(
     expr_index: u64
 )
     requires expr_index <= visited.length
-    terminates by visited.length - expr_index {
-    transition expr_index < visited.length {
+    terminates by visited.length - expr_index
+{
+    match expr_index < visited.length {
         false -> {},
         true -> {
             visited[expr_index] = 1u8;
             poison_visited_scratch(visited, expr_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_constant_reads_unbounded_scratch_exceeds_legacy_cap()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72 expressions: root array literal (0) referencing 71 literal leaves (1..71) (> legacy 64 cap).
     mutable exprs: [|cr|::ExprNodeDesc; 72];
     mutable children: [u64; 71];
@@ -930,8 +945,9 @@ machine fill_reverse_const_inputs(
     source_id: u64
 )
     requires item_count <= 1024u64 && item_count <= values.length && item_count <= const_decls.length && item_index <= item_count
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         false -> {},
         true -> {
             let reverse_rank: u64 = item_count - item_index;
@@ -952,7 +968,7 @@ machine fill_reverse_const_inputs(
             const_decls[item_index] = |val|::ConstDeclEntry { handle: handle_value, symbol: sym(symbol_index, 1u32) };
             fill_reverse_const_inputs(values, const_decls, item_index + 1u64, item_count, source_id)
         }
-    }
+    };
 }
 
 machine fill_entries_and_schemas(
@@ -963,8 +979,9 @@ machine fill_entries_and_schemas(
     source_id: u64
 )
     requires entry_count <= 1024u64 && entry_count <= entries.length && entry_count <= schemas.length && entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
         false -> {},
         true -> {
             let app_handle: u32 = (entry_index + 1u64) as u32;
@@ -981,7 +998,7 @@ machine fill_entries_and_schemas(
             };
             fill_entries_and_schemas(entries, schemas, entry_index + 1u64, entry_count, source_id)
         }
-    }
+    };
 }
 
 machine verify_sorted_constant_handles(
@@ -991,20 +1008,22 @@ machine verify_sorted_constant_handles(
 )
     requires handle_count <= 1024u64 && handle_count <= handles.length && handle_index <= handle_count
     terminates by handle_count - handle_index
-    crashes? Trap {
-    transition handle_index < handle_count {
+    crashes? Trap
+{
+    match handle_index < handle_count {
         false -> {},
         true -> {
             let expected: u32 = (handle_index + 1001u64) as u32;
             require_ok(handles[handle_index] == expected);
             verify_sorted_constant_handles(handles, handle_index + 1u64, handle_count)
         }
-    }
+    };
 }
 
 public machine test_prepared_source_values_and_snapshot_unbounded_slices()
     satisfies PreparedValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let view: |val|::ProgramValidationView = make_view(88u64);
 
     // 72 distinct constants (> legacy 64 cap) supplied in reverse symbol order,
@@ -1132,7 +1151,8 @@ public machine test_prepared_side_table_prefix_reset(
     bufs: @mutable PreparedTestBufs
 )
     satisfies PreparedResetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Bounded prefix reuse: expose 6 symbols, populate all 13 symbol columns at
     // slot 5 and spec_hashes[0], plus untouched sentinels at symbol slot 6 and spec slot 1.
     // Leave `runtime_value_binder` unmarked in `sym_dirty` on this first reset to verify
@@ -1336,7 +1356,8 @@ public machine test_prepared_reset_clears_the_active_page(
 )
     satisfies PreparedResetTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let last: u64 = 127u64;
     require_ok(|pst|::ensure_expr_len(@mutable bufs.side_table, last + 1u64));
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
@@ -1390,7 +1411,8 @@ public machine test_specialization_ids_and_spans_cross_u16(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |pst|::init_prepared_side_table(@mutable bufs.side_table);
     register_rows(@mutable bufs.side_table, 1u32);
     let actual: [u32; 2] = [14u32, 19u32];
@@ -1411,8 +1433,9 @@ public machine test_specialization_ids_and_spans_cross_u16(
         reaches |vm|::OsPageMemory
         crashes? Trap
         requires symbol <= 65536u32
-        terminates by 65536u32 - symbol {
-        transition symbol < 65536u32 {
+        terminates by 65536u32 - symbol
+    {
+        match symbol < 65536u32 {
             true -> {
                 require_ok(|pst|::register_monomorphic_spec(prepared, symbol, symbol, false) == symbol);
                 register_rows(prepared, symbol + 1u32)
@@ -1421,7 +1444,7 @@ public machine test_specialization_ids_and_spans_cross_u16(
                 require_ok(|pst|::ensure_spec_args_len(@mutable prepared.specs, 65535u64));
                 prepared.specs.type_args_count = 65535u32;
             }
-        }
+        };
     }
 }
 
@@ -1430,8 +1453,9 @@ public machine test_value_inputs_accept_large_constant_spans(
 )
     satisfies PreparedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |dyn|::allocate::<|val|::SymbolKey>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate::<|val|::SymbolKey>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1472,7 +1496,7 @@ public machine test_value_inputs_accept_large_constant_spans(
             ) == |val|::PREP_ERR_CAPACITY_EXCEEDED);
             |dyn|::release::<|val|::SymbolKey>(move extras);
         }
-    }
+    };
 
     machine append_constants(
         extras: @mutable |dyn|::DynamicBuffer<|val|::SymbolKey>,
@@ -1482,13 +1506,14 @@ public machine test_value_inputs_accept_large_constant_spans(
         reaches |vm|::OsPageMemory
         crashes? Trap
         requires index <= values.length
-        terminates by values.length - index {
-        transition index < values.length {
+        terminates by values.length - index
+    {
+        match index < values.length {
             false -> {},
             true -> {
                 require_ok(|dyn|::push_in_place::<|val|::SymbolKey>(extras, values[index].constant_symbol));
                 append_constants(extras, values, index + 1u64)
             }
-        }
+        };
     }
 }

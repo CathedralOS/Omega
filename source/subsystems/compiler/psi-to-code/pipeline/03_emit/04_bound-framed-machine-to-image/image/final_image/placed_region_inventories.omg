@@ -171,15 +171,17 @@ machine digest32_eq_loop(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> digest32_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine inv_digest32_eq(
@@ -226,14 +228,15 @@ machine init_order_loop(
     index: u64
 )
     requires count <= order.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             order[index] = index;
             init_order_loop(order, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine gap_matches_exact(
@@ -247,8 +250,9 @@ machine gap_matches_exact(
     gap_index: u64,
     gaps_ok: bool8
 ) -> u8
-    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset {
-    match section_offset > U64_MAX - base_address {
+    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset
+{
+    let outcome: u8 = match section_offset > U64_MAX - base_address {
         true -> INV_ERR_ADDRESS_OVERFLOW,
         false ->
             match !gaps_ok || gap_index >= gaps.length {
@@ -274,7 +278,8 @@ machine gap_matches_exact(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_gap_slice(
@@ -288,8 +293,9 @@ machine push_gap_slice(
     gap_count: u64
 ) -> u8
     requires offset <= bytes.length && byte_length <= bytes.length - offset
-    requires gap_count <= out_gaps.length {
-    match gap_count >= out_gaps.length {
+    requires gap_count <= out_gaps.length
+{
+    let outcome: u8 = match gap_count >= out_gaps.length {
         true -> INV_ERR_CAPACITY,
         false ->
             match offset > U64_MAX - base_address {
@@ -306,7 +312,8 @@ machine push_gap_slice(
                     INV_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine feed_gaps_evidence_loop(
@@ -316,8 +323,9 @@ machine feed_gaps_evidence_loop(
     index: u64
 )
     requires index <= gaps.length
-    terminates by gaps.length - index {
-    transition index < gaps.length {
+    terminates by gaps.length - index
+{
+    match index < gaps.length {
         false -> {},
         true -> {
             let group: PlacedRegionGapRow = gaps[index];
@@ -332,7 +340,7 @@ machine feed_gaps_evidence_loop(
             |fnv|::fnv1a_u64(fp, group.byte_report_fingerprint);
             feed_gaps_evidence_loop(enc, fp, gaps, index + 1u64)
         }
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -344,8 +352,9 @@ machine exec_specs_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= specs.length
-    terminates by specs.length - index {
-    transition index < specs.length {
+    terminates by specs.length - index
+{
+    let outcome: bool8 = match index < specs.length {
         false -> true,
         true -> {
             let next_idx: u64 = index + 1u64;
@@ -358,7 +367,8 @@ machine exec_specs_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_order_gt(
@@ -366,14 +376,15 @@ machine exec_order_gt(
     a_idx: u64,
     b_idx: u64
 ) -> bool8 {
-    match a_idx < specs.length && b_idx < specs.length {
+    let outcome: bool8 = match a_idx < specs.length && b_idx < specs.length {
         true -> {
             let a_off: u64 = specs[a_idx].section_offset;
             let b_off: u64 = specs[b_idx].section_offset;
             a_off > b_off || (a_off == b_off && a_idx > b_idx)
         },
         false -> a_idx > b_idx
-    }
+    };
+    outcome
 }
 
 machine exec_sift_down_order(
@@ -383,9 +394,10 @@ machine exec_sift_down_order(
     heap_len: u64
 )
     requires heap_len <= order.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -399,7 +411,7 @@ machine exec_sift_down_order(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && exec_order_gt(specs, order[largest_child], order[root_index]) {
+            match heap_len - largest_child < heap_len - root_index && exec_order_gt(specs, order[largest_child], order[root_index]) {
                 true -> {
                     let temporary: u64 = order[root_index];
                     order[root_index] = order[largest_child];
@@ -410,7 +422,7 @@ machine exec_sift_down_order(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine exec_heapify_order(
@@ -420,7 +432,8 @@ machine exec_heapify_order(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -428,7 +441,7 @@ machine exec_heapify_order(
             exec_sift_down_order(specs, order, root, count);
             exec_heapify_order(specs, order, count, root)
         }
-    }
+    };
 }
 
 machine exec_drain_heap_order(
@@ -437,7 +450,8 @@ machine exec_drain_heap_order(
     heap_len: u64
 )
     requires heap_len <= order.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -448,7 +462,7 @@ machine exec_drain_heap_order(
             exec_sift_down_order(specs, order, 0u64, last);
             exec_drain_heap_order(specs, order, last)
         }
-    }
+    };
 }
 
 machine exec_heapsort_order(
@@ -456,14 +470,15 @@ machine exec_heapsort_order(
     order: @mutable [u64],
     count: u64
 )
-    requires count <= specs.length && count <= order.length {
+    requires count <= specs.length && count <= order.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             exec_heapify_order(specs, order, count, count / 2u64);
             exec_drain_heap_order(specs, order, count)
         }
-    }
+    };
 }
 
 machine place_exec_walk_loop(
@@ -486,8 +501,9 @@ machine place_exec_walk_loop(
     requires index <= specs.length && cursor <= text_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - index {
-    transition index < specs.length {
+    terminates by specs.length - index
+{
+    let outcome: PlaceWalkState = match index < specs.length {
         false ->
             match cursor < text_bytes.length {
                 false -> PlaceWalkState {
@@ -636,7 +652,8 @@ machine place_exec_walk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine feed_exec_regions_evidence_loop(
@@ -647,8 +664,9 @@ machine feed_exec_regions_evidence_loop(
     index: u64
 )
     requires index <= regions.length
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    match index < regions.length {
         false -> {},
         true -> {
             let row: PlacedExecutableRegionRow = regions[index];
@@ -701,7 +719,7 @@ machine feed_exec_regions_evidence_loop(
             };
             feed_exec_regions_evidence_loop(enc, fp, regions, symbol_pool, index + 1u64)
         }
-    }
+    };
 }
 
 machine compute_exec_inventory_evidence(
@@ -747,7 +765,7 @@ public machine place_executable_regions(
     out_regions: @mutable [PlacedExecutableRegionRow],
     out_gaps: @mutable [PlacedRegionGapRow]
 ) -> PlacedInventorySummary {
-    match specs.length > out_regions.length {
+    let outcome: PlacedInventorySummary = match specs.length > out_regions.length {
         true -> summary_err(INV_ERR_CAPACITY),
         false -> {
             let already_sorted: bool8 = exec_specs_sorted_loop(specs, 0u64);
@@ -815,7 +833,8 @@ public machine place_executable_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replay_exec_regions_loop(
@@ -833,8 +852,9 @@ machine replay_exec_regions_loop(
     gaps_ok: bool8
 ) -> ReplayWalkState
     requires index <= regions.length && cursor <= text_bytes.length
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: ReplayWalkState = match index < regions.length {
         false ->
             match cursor < text_bytes.length {
                 false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
@@ -958,7 +978,8 @@ machine replay_exec_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate the published summary and the complete byte extent before
@@ -970,14 +991,15 @@ machine check_extent(
     region_count: u64,
     bytes: @[u8]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         summary.status != INV_OK -> summary.status,
         summary.region_count != region_count -> INV_ERR_REGION_COUNT_MISMATCH,
         summary.byte_count != bytes.length -> INV_ERR_BYTE_COUNT_MISMATCH,
         !inv_digest32_eq(summary.extent_digest, digest_domain_bytes(enc, domain, bytes)) -> INV_ERR_EXTENT_DIGEST_MISMATCH,
         summary.extent_report_fingerprint == byte_report_fp(bytes) -> INV_OK,
         _ -> INV_ERR_EXTENT_FP_MISMATCH
-    }
+    };
+    outcome
 }
 
 machine check_partition(
@@ -996,11 +1018,12 @@ machine check_inventory(
     summary: @PlacedInventorySummary,
     evidence: InventoryEvidenceResult
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         summary.inventory_report_fingerprint != evidence.fingerprint -> INV_ERR_INVENTORY_FP_MISMATCH,
         inv_digest32_eq(summary.inventory_digest, evidence.digest) -> INV_OK,
         _ -> INV_ERR_INVENTORY_DIGEST_MISMATCH
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `validate_placed_executable_region_inventory`.
@@ -1016,7 +1039,7 @@ public machine validate_placed_executable_region_inventory(
     let region_domain: [u8; 47] = "omega.placed-executable-region-bytes.blake3.v1\0";
     let gap_domain: [u8; 44] = "omega.placed-executable-gap-bytes.blake3.v1\0";
     let status: u8 = check_extent(enc, @extent_domain[..], summary, regions.length, final_text_bytes);
-    transition status != INV_OK {
+    let outcome: u8 = match status != INV_OK {
         true -> status,
         false -> {
             let walked: ReplayWalkState = replay_exec_regions_loop(
@@ -1034,7 +1057,7 @@ public machine validate_placed_executable_region_inventory(
                 true
             );
             let partition: u8 = check_partition(summary, walked, gaps.length);
-            transition partition != INV_OK {
+            match partition != INV_OK {
                 true -> partition,
                 false ->
                     check_inventory(
@@ -1052,7 +1075,8 @@ public machine validate_placed_executable_region_inventory(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,8 +1088,9 @@ machine data_specs_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= specs.length
-    terminates by specs.length - index {
-    transition index < specs.length {
+    terminates by specs.length - index
+{
+    let outcome: bool8 = match index < specs.length {
         false -> true,
         true -> {
             let next_idx: u64 = index + 1u64;
@@ -1078,7 +1103,8 @@ machine data_specs_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine data_order_gt(
@@ -1086,14 +1112,15 @@ machine data_order_gt(
     a_idx: u64,
     b_idx: u64
 ) -> bool8 {
-    match a_idx < specs.length && b_idx < specs.length {
+    let outcome: bool8 = match a_idx < specs.length && b_idx < specs.length {
         true -> {
             let a_off: u64 = specs[a_idx].section_offset;
             let b_off: u64 = specs[b_idx].section_offset;
             a_off > b_off || (a_off == b_off && a_idx > b_idx)
         },
         false -> a_idx > b_idx
-    }
+    };
+    outcome
 }
 
 machine data_sift_down_order(
@@ -1103,9 +1130,10 @@ machine data_sift_down_order(
     heap_len: u64
 )
     requires heap_len <= order.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -1119,7 +1147,7 @@ machine data_sift_down_order(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && data_order_gt(specs, order[largest_child], order[root_index]) {
+            match heap_len - largest_child < heap_len - root_index && data_order_gt(specs, order[largest_child], order[root_index]) {
                 true -> {
                     let temporary: u64 = order[root_index];
                     order[root_index] = order[largest_child];
@@ -1130,7 +1158,7 @@ machine data_sift_down_order(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine data_heapify_order(
@@ -1140,7 +1168,8 @@ machine data_heapify_order(
     remaining: u64
 )
     requires count <= order.length && remaining <= count
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -1148,7 +1177,7 @@ machine data_heapify_order(
             data_sift_down_order(specs, order, root, count);
             data_heapify_order(specs, order, count, root)
         }
-    }
+    };
 }
 
 machine data_drain_heap_order(
@@ -1157,7 +1186,8 @@ machine data_drain_heap_order(
     heap_len: u64
 )
     requires heap_len <= order.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1168,7 +1198,7 @@ machine data_drain_heap_order(
             data_sift_down_order(specs, order, 0u64, last);
             data_drain_heap_order(specs, order, last)
         }
-    }
+    };
 }
 
 machine data_heapsort_order(
@@ -1176,14 +1206,15 @@ machine data_heapsort_order(
     order: @mutable [u64],
     count: u64
 )
-    requires count <= specs.length && count <= order.length {
+    requires count <= specs.length && count <= order.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             data_heapify_order(specs, order, count, count / 2u64);
             data_drain_heap_order(specs, order, count)
         }
-    }
+    };
 }
 
 machine place_data_walk_loop(
@@ -1206,8 +1237,9 @@ machine place_data_walk_loop(
     requires index <= specs.length && cursor <= data_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - index {
-    transition index < specs.length {
+    terminates by specs.length - index
+{
+    let outcome: PlaceWalkState = match index < specs.length {
         false ->
             match cursor < data_bytes.length {
                 false -> PlaceWalkState {
@@ -1351,7 +1383,8 @@ machine place_data_walk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine feed_data_regions_evidence_loop(
@@ -1362,8 +1395,9 @@ machine feed_data_regions_evidence_loop(
     index: u64
 )
     requires index <= regions.length
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    match index < regions.length {
         false -> {},
         true -> {
             let row: PlacedDataRegionRow = regions[index];
@@ -1390,7 +1424,7 @@ machine feed_data_regions_evidence_loop(
             |fnv|::fnv1a_byte(fp, 0u8);
             feed_data_regions_evidence_loop(enc, fp, regions, symbol_pool, index + 1u64)
         }
-    }
+    };
 }
 
 machine compute_data_inventory_evidence(
@@ -1468,7 +1502,7 @@ public machine place_data_regions(
     out_regions: @mutable [PlacedDataRegionRow],
     out_gaps: @mutable [PlacedRegionGapRow]
 ) -> PlacedInventorySummary {
-    match specs.length > out_regions.length {
+    let outcome: PlacedInventorySummary = match specs.length > out_regions.length {
         true -> summary_err(INV_ERR_CAPACITY),
         false -> {
             let already_sorted: bool8 = data_specs_sorted_loop(specs, 0u64);
@@ -1536,7 +1570,8 @@ public machine place_data_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replay_data_regions_loop(
@@ -1554,8 +1589,9 @@ machine replay_data_regions_loop(
     gaps_ok: bool8
 ) -> ReplayWalkState
     requires index <= regions.length && cursor <= data_bytes.length
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: ReplayWalkState = match index < regions.length {
         false ->
             match cursor < data_bytes.length {
                 false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
@@ -1679,7 +1715,8 @@ machine replay_data_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `validate_placed_data_region_inventory`.
@@ -1695,7 +1732,7 @@ public machine validate_placed_data_region_inventory(
     let region_domain: [u8; 41] = "omega.placed-data-region-bytes.blake3.v1\0";
     let gap_domain: [u8; 38] = "omega.placed-data-gap-bytes.blake3.v1\0";
     let status: u8 = check_extent(enc, @extent_domain[..], summary, regions.length, final_data_bytes);
-    transition status != INV_OK {
+    let outcome: u8 = match status != INV_OK {
         true -> status,
         false -> {
             let walked: ReplayWalkState = replay_data_regions_loop(
@@ -1713,7 +1750,7 @@ public machine validate_placed_data_region_inventory(
                 true
             );
             let partition: u8 = check_partition(summary, walked, gaps.length);
-            transition partition != INV_OK {
+            match partition != INV_OK {
                 true -> partition,
                 false ->
                     check_inventory(
@@ -1731,5 +1768,6 @@ public machine validate_placed_data_region_inventory(
                     )
             }
         }
-    }
+    };
+    outcome
 }

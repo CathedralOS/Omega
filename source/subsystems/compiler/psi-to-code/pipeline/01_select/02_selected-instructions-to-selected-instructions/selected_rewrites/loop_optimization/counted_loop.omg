@@ -120,15 +120,17 @@ machine find_block_index(
     blocks.length && index <= count
     ensures result <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match blocks[index].block_id == block_id {
                 true -> index,
                 false -> find_block_index(blocks, count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_contains(
@@ -140,15 +142,17 @@ machine u64_slice_contains(
 ) -> bool8
     requires start <= values.length && count <= values.length - start && offset <= count
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true ->
             match values[start + offset] == needle {
                 true -> true,
                 false -> u64_slice_contains(values, start, count, needle, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u32_slice_contains(
@@ -159,15 +163,17 @@ machine u32_slice_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u32_slice_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine range_contains_u32(
@@ -180,8 +186,9 @@ machine range_contains_u32(
 ) -> bool8
     requires total <= values.length && offset <= count
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true ->
             match start <= total && offset < total - start {
@@ -192,7 +199,8 @@ machine range_contains_u32(
                         false -> range_contains_u32(values, total, start, count, needle, offset + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_base_place(
@@ -204,9 +212,10 @@ machine resolve_base_place(
     base_vreg: u32
 ) -> CountedVregRow
     requires mem_count <= mem_accesses.length && vreg_count <= vregs.length
-    reaches none {
+    reaches none
+{
     let mem_idx: u64 = find_mem(mem_accesses, mem_count, instruction_id, 0u64);
-    match mem_idx < mem_count {
+    transition mem_idx < mem_count {
         true -> CountedVregRow {
                 vreg: base_vreg,
                 has_structural_place: true,
@@ -224,15 +233,17 @@ machine resolve_base_place(
         requires count <= rows.length && index <= count
         ensures result <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> count,
             true ->
                 match rows[index].instruction_id == inst_id {
                     true -> index,
                     false -> find_mem(rows, count, inst_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_vreg(
@@ -243,21 +254,24 @@ machine resolve_base_place(
     ) -> CountedVregRow
         requires count <= rows.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: CountedVregRow = match index < count {
             false -> CountedVregRow { vreg: vreg, has_structural_place: false, place: 0u64 },
             true ->
                 match rows[index].vreg == vreg {
                     true -> rows[index],
                     false -> find_vreg(rows, count, vreg, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine no_header_match(
 ) -> HeaderMatch
-    reaches none {
+    reaches none
+{
     HeaderMatch {
         matched: false,
         induction_variable: 0u32,
@@ -273,8 +287,9 @@ machine match_header_branch(
     inst_count: u64
 ) -> HeaderMatch
     requires inst_count <= insts.length
-    reaches none {
-    match header.inst_count == 1u64 && header.inst_start < inst_count {
+    reaches none
+{
+    let outcome: HeaderMatch = match header.inst_count == 1u64 && header.inst_start < inst_count {
         false -> no_header_match(),
         true -> {
             let cmp_inst: CountedInstRow = insts[header.inst_start];
@@ -293,7 +308,8 @@ machine match_header_branch(
                 CountedTermKind::Other -> no_header_match()
             }
         }
-    }
+    };
+    outcome
 
     machine match_compare(
         kind: CountedInstKind,
@@ -301,8 +317,9 @@ machine match_header_branch(
         body_blk: u32,
         exit_blk: u32
     ) -> HeaderMatch
-        reaches none {
-        match kind {
+        reaches none
+    {
+        let outcome: HeaderMatch = match kind {
             CountedInstKind::CompareI64 { left_vreg, right_vreg } -> {
                 let iv: u32 = match reversed {
                     true -> right_vreg,
@@ -342,7 +359,8 @@ machine match_header_branch(
             CountedInstKind::PackedLoad256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, dest_vreg as _ } -> no_header_match(),
             CountedInstKind::PackedStore256Indexed { scale as _, byte_offset as _, base_vreg as _, index_vreg as _, value_vreg as _ } -> no_header_match(),
             CountedInstKind::Other -> no_header_match()
-        }
+        };
+        outcome
     }
 }
 
@@ -355,7 +373,8 @@ machine find_induction_step(
     iv: u32
 ) -> StepMatch
     requires inst_count <= insts.length && def_total <= defs.length
-    reaches none {
+    reaches none
+{
     scan(body.inst_start, body.inst_count, insts, inst_count, defs, def_total, iv, 0u64, false, 0u64, 0u32, 0u64)
 
     machine scan(
@@ -374,8 +393,9 @@ machine find_induction_step(
     ) -> StepMatch
         requires inst_count <= insts.length && def_total <= defs.length && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: StepMatch = match offset < count {
             false -> StepMatch {
                     matched: found,
                     step_offset: found_offset,
@@ -402,7 +422,8 @@ machine find_induction_step(
                             insts[start + offset]
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_row(
@@ -421,8 +442,9 @@ machine find_induction_step(
         row: CountedInstRow
     ) -> StepMatch
         requires inst_count <= insts.length && def_total <= defs.length && offset < count
-        reaches none {
-        match range_contains_u32(defs, def_total, row.def_start, row.def_count, iv, 0u64) {
+        reaches none
+    {
+        let outcome: StepMatch = match range_contains_u32(defs, def_total, row.def_start, row.def_count, iv, 0u64) {
             false -> scan(start, count, insts, inst_count, defs, def_total, iv, offset + 1u64, found, found_offset, found_dest, found_step),
             true ->
                 match found {
@@ -449,7 +471,8 @@ machine find_induction_step(
                             CountedInstKind::Other -> StepMatch { matched: false, step_offset: 0u64, next_iv: 0u32, step: 0u64 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -482,7 +505,8 @@ public machine discover_counted_vector_loops(
         && mem_count <= mem_accesses.length
         && vreg_count <= vregs.length
         && block_count <= scratch_pred_counts.length
-    reaches none {
+    reaches none
+{
     zero_preds(scratch_pred_counts, block_count, 0u64);
     count_preds(blocks, block_count, scratch_pred_counts, 0u64);
     scan_headers(
@@ -516,14 +540,15 @@ public machine discover_counted_vector_loops(
     )
         requires count <= buf.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buf[index] = 0u64;
                 zero_preds(buf, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine bump_pred(
@@ -534,14 +559,15 @@ public machine discover_counted_vector_loops(
     )
         requires block_count <=
         blocks.length && block_count <= pred_counts.length
-        reaches none {
+        reaches none
+    {
         let idx: u64 = find_block_index(blocks, block_count, target_id, 0u64);
         match idx < block_count {
             true -> {
                 pred_counts[idx] = pred_counts[idx] +| 1u64;
             },
             false -> {}
-        }
+        };
     }
 
     machine count_preds(
@@ -553,8 +579,9 @@ public machine discover_counted_vector_loops(
         requires block_count <=
         blocks.length && block_count <= pred_counts.length && index <= block_count
         reaches none
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        match index < block_count {
             false -> {},
             true -> {
                 match blocks[index].term_kind {
@@ -571,7 +598,7 @@ public machine discover_counted_vector_loops(
                 };
                 count_preds(blocks, block_count, pred_counts, index + 1u64)
             }
-        }
+        };
     }
 
     machine find_preheader_block(
@@ -585,8 +612,9 @@ public machine discover_counted_vector_loops(
         blocks.length && index <= block_count
         ensures result <= block_count
         reaches none
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        let outcome: u64 = match index < block_count {
             false -> block_count,
             true -> {
                 let row: CountedBlockRow = blocks[index];
@@ -603,7 +631,8 @@ public machine discover_counted_vector_loops(
                     false -> find_preheader_block(blocks, block_count, header_id, body_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_no_escape(
@@ -632,8 +661,9 @@ public machine discover_counted_vector_loops(
             && body_def_count <= body_defs.length
             && blk_idx <= block_count
         reaches none
-        terminates by block_count - blk_idx {
-        transition blk_idx < block_count {
+        terminates by block_count - blk_idx
+    {
+        let outcome: bool8 = match blk_idx < block_count {
             false -> true,
             true -> {
                 let row: CountedBlockRow = blocks[blk_idx];
@@ -704,7 +734,8 @@ public machine discover_counted_vector_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine check_block_insts(
             insts: @[CountedInstRow],
@@ -722,8 +753,9 @@ public machine discover_counted_vector_loops(
         ) -> bool8
             requires inst_count <= insts.length && def_total <= defs.length && use_total <= uses.length && body_def_count <= body_defs.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset < count {
                 false -> true,
                 true ->
                     match start <= inst_count && offset < inst_count - start {
@@ -752,7 +784,8 @@ public machine discover_counted_vector_loops(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine any_overlap(
@@ -766,8 +799,9 @@ public machine discover_counted_vector_loops(
         ) -> bool8
             requires range_total <= range_buf.length && body_def_count <= body_defs.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset < count {
                 false -> false,
                 true ->
                     match start <= range_total && offset < range_total - start {
@@ -778,7 +812,8 @@ public machine discover_counted_vector_loops(
                                 false -> any_overlap(range_buf, range_total, start, count, body_defs, body_def_count, offset + 1u64)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine check_bindings(
@@ -792,8 +827,9 @@ public machine discover_counted_vector_loops(
         ) -> bool8
             requires binding_total <= bindings.length && body_def_count <= body_defs.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset < count {
                 false -> true,
                 true ->
                     match start <= binding_total && offset < binding_total - start {
@@ -812,7 +848,8 @@ public machine discover_counted_vector_loops(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -849,7 +886,8 @@ public machine discover_counted_vector_loops(
             && mem_count <= mem_accesses.length
             && vreg_count <= vregs.length
             && source_base <= out_sources.length
-        reaches none {
+        reaches none
+    {
         walk_body(
             blocks,
             block_count,
@@ -888,7 +926,8 @@ public machine discover_counted_vector_loops(
 
         machine fail_body(
         ) -> BodyVerifyResult
-            reaches none {
+            reaches none
+        {
             BodyVerifyResult {
                 ok: false,
                 topology: LoopAccessTopology::Contiguous32,
@@ -910,8 +949,9 @@ public machine discover_counted_vector_loops(
         ) -> u64
             requires def_total <= defs.length && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: u64 = match offset < count {
                 false -> body_def_count,
                 true ->
                     match start <= def_total && offset < def_total - start {
@@ -927,7 +967,8 @@ public machine discover_counted_vector_loops(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine walk_body(
@@ -977,8 +1018,9 @@ public machine discover_counted_vector_loops(
                 && src_count <= out_sources.length - source_base
                 && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count && start <= inst_count && offset < inst_count - start {
+            terminates by count - offset
+        {
+            let outcome: BodyVerifyResult = match offset < count && start <= inst_count && offset < inst_count - start {
                 false -> {
                     let counts_ok: bool8 = load_count > 0u64 && store_count == 1u64 && body_def_count <= body_defs.length;
                     match counts_ok {
@@ -1110,7 +1152,8 @@ public machine discover_counted_vector_loops(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine step_transfer(
@@ -1160,8 +1203,9 @@ public machine discover_counted_vector_loops(
                 && source_base <= out_sources.length
                 && src_count <= out_sources.length - source_base
                 && offset < count
-            reaches none {
-            match row.kind {
+            reaches none
+        {
+            transition row.kind {
                 CountedInstKind::PackedLoad128Indexed { scale, byte_offset as _, base_vreg, index_vreg, dest_vreg as _ } ->
                     handle_mem(
                         blocks,
@@ -1529,7 +1573,8 @@ public machine discover_counted_vector_loops(
                 && source_base <= out_sources.length
                 && src_count <= out_sources.length - source_base
                 && offset < count
-            reaches none {
+            reaches none
+        {
             let scale_u64: u64 = scale as u64;
             let stride: u64 = scale_u64 *| step;
             let stride_ok: bool8 = scale_u64 == 0u64 || step <= 18446744073709551615u64 / scale_u64;
@@ -1537,7 +1582,7 @@ public machine discover_counted_vector_loops(
             let width_ok: bool8 = transfer_bytes == 0u32 || transfer_bytes == bytes;
             let mem_ok: bool8 = stride_ok && offset <= step_offset && width_ok && stride >= bytes_u64 && (bytes != 32u32 || stride == bytes_u64)
                 && index_vreg == iv;
-            match mem_ok {
+            let outcome: BodyVerifyResult = match mem_ok {
                 false -> fail_body(),
                 true -> {
                     let resolved: CountedVregRow = resolve_base_place(mem_accesses, mem_count, vregs, vreg_count, inst_id, base_vreg);
@@ -1627,7 +1672,8 @@ public machine discover_counted_vector_loops(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine handle_mem_load(
@@ -1677,8 +1723,9 @@ public machine discover_counted_vector_loops(
                 && source_base <= out_sources.length
                 && src_count <= out_sources.length - source_base
                 && offset < count
-            reaches none {
-            match u64_slice_contains(@out_sources[..], source_base, src_count, place, 0u64) {
+            reaches none
+        {
+            let outcome: BodyVerifyResult = match u64_slice_contains(@out_sources[..], source_base, src_count, place, 0u64) {
                 true ->
                     walk_body(
                         blocks,
@@ -1762,7 +1809,8 @@ public machine discover_counted_vector_loops(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1801,8 +1849,9 @@ public machine discover_counted_vector_loops(
             && hdr_idx <= block_count
             && source_used <= out_sources.length
         reaches none
-        terminates by block_count - hdr_idx {
-        transition hdr_idx < block_count {
+        terminates by block_count - hdr_idx
+    {
+        let outcome: DiscoverLoopsResult = match hdr_idx < block_count {
             false -> DiscoverLoopsResult { loop_count: loop_count, source_place_count: source_used },
             true -> {
                 let header: CountedBlockRow = blocks[hdr_idx];
@@ -1866,7 +1915,8 @@ public machine discover_counted_vector_loops(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_header(
@@ -1907,7 +1957,8 @@ public machine discover_counted_vector_loops(
             && block_count <= pred_counts.length
             && hdr_idx < block_count
             && source_used <= out_sources.length
-        reaches none {
+        reaches none
+    {
         let latch_ok: bool8 = match body.term_kind {
             CountedTermKind::Jump { target_block, has_bindings } -> target_block == header.block_id && !has_bindings,
             CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
@@ -1918,7 +1969,7 @@ public machine discover_counted_vector_loops(
         };
         let smatch: StepMatch = find_induction_step(body, insts, inst_count, defs, def_total, hmatch.induction_variable);
         let step_ok: bool8 = latch_ok && smatch.matched && smatch.next_iv == hmatch.induction_variable && smatch.step > 0u64 && smatch.step <= 9223372036854775807u64;
-        match step_ok {
+        let outcome: DiscoverLoopsResult = match step_ok {
             false ->
                 scan_headers(
                     blocks,
@@ -2039,6 +2090,7 @@ public machine discover_counted_vector_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

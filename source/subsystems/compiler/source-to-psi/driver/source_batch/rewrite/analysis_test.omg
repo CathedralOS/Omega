@@ -35,7 +35,8 @@ public data AnalysisTest = machine(workspace: @mutable TestWorkspace) reaches |v
 
 public machine with_workspace<const Test: AnalysisTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -76,7 +77,8 @@ public machine with_workspace<const Test: AnalysisTest>()
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -108,7 +110,8 @@ machine set_helper_declaration(
 machine prepare_helper(
     workspace: @mutable TestWorkspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     _ = |symbols|::ensure_symbol_len(@mutable workspace.resolved, 64u64);
     workspace.parsed.roots.count = 1;
     set_helper_declaration(workspace, |machines|::Machine { .. });
@@ -138,7 +141,8 @@ machine prepare_helper(
 machine plan_helper(
     workspace: @mutable TestWorkspace
 ) -> |analysis|::Outcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |analysis|::plan(
         "machine helper() terminates? { }",
         |source|::REWRITE_MASK_TERMINATES,
@@ -156,12 +160,13 @@ public machine test_checked_body(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
-    transition plan_helper(workspace) {
+    match plan_helper(workspace) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 1 && written_length == 20);
-            transition written_length <= workspace.replacement.length {
+            match written_length <= workspace.replacement.length {
                 true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() { }")),
                 false -> {
                     crash Trap;
@@ -171,7 +176,7 @@ public machine test_checked_body(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_protected_declarations(
@@ -179,7 +184,8 @@ public machine test_protected_declarations(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
     require_protected(workspace, |machines|::Machine { satisfies_clause: first,.. });
@@ -197,7 +203,8 @@ public machine test_protected_declarations(
         workspace: @mutable TestWorkspace,
         declaration: |machines|::Machine
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         set_helper_declaration(workspace, declaration);
         require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
     }
@@ -208,7 +215,8 @@ public machine test_name_must_belong_to_the_writable_declaration(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     mutable mns0: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
     mns0.source_id = 1;
@@ -236,7 +244,8 @@ public machine test_same_spelling_on_an_imported_page(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     workspace.resolved.symbol_count = 2;
     |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MACHINE);
@@ -280,7 +289,8 @@ public machine test_ambiguous_declaration_across_machine_pages(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     // A duplicate beyond the former 512-machine cutoff makes this declaration ambiguous.
     workspace.program.machine_count = 513;
@@ -296,7 +306,8 @@ public machine test_ambiguous_declaration_across_machine_pages(
 machine prepare_call(
     workspace: @mutable TestWorkspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     prepare_helper(workspace);
     mutable updated_row_265: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
     updated_row_265.spec_id = 19;
@@ -332,7 +343,8 @@ public machine test_direct_calls_use_specialization_identity(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_call(workspace);
     // Specialization 1 belongs to the second machine. A slot lookup would
     // mistake the call for a self-edge and miss the callee's effect.
@@ -363,7 +375,8 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_call(workspace);
     mutable updated_row_306: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
     updated_row_306.block_count = 0;
@@ -391,7 +404,8 @@ machine plan_crash_clauses(
     workspace: @mutable TestWorkspace
 ) -> |analysis|::Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     plan_header(workspace, "machine helper() crashes? Trap crashes? Abort { }", |source|::REWRITE_MASK_EFFECT_CLAUSES)
 }
 
@@ -401,7 +415,8 @@ machine plan_header(
     rule_mask: u8
 ) -> |analysis|::Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|syntax|::parse_text(header, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |analysis|::plan(
         header,
@@ -424,7 +439,8 @@ machine plan_marker(
     callee: u32
 ) -> |analysis|::Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|syntax|::parse_text(program_text, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
     _ = |symbols|::ensure_expr_len(@mutable workspace.resolved, count);
@@ -454,11 +470,12 @@ machine require_replacement(
     count: u64,
     expected: @[u8]
 )
-    crashes? Trap {
-    transition outcome {
+    crashes? Trap
+{
+    match outcome {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == count);
-            transition written_length <= workspace.replacement.length {
+            match written_length <= workspace.replacement.length {
                 true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], expected)),
                 false -> {
                     crash Trap;
@@ -468,7 +485,7 @@ machine require_replacement(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 // Exercise real resolver bindings. Manually writing the symbol on the
@@ -478,7 +495,8 @@ public machine test_free_call_uses_resolved_callee(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine helper() {}\nmachine main() blocks? { blocks? helper(); }\n";
     require_true(|syntax|::parse_text(source, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |resolver|::resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
@@ -515,7 +533,8 @@ public machine test_call_markers_follow_the_remaining_contract(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
     let combined: u8 = markers | |source|::REWRITE_MASK_EFFECT_CLAUSES;
@@ -564,7 +583,8 @@ public machine test_call_markers_require_a_resolved_ordinary_call(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
     let program_text: @[u8] = "machine helper() suspends? { }\nmachine caller() suspends? { suspends? blocks? helper(); }";
@@ -584,7 +604,8 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_call(workspace);
     let header: @[u8] = "machine helper() invokes Notice { }";
     let rule: u8 = |source|::REWRITE_MASK_INVOKES;
@@ -605,10 +626,10 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
     // The caller's own clause and the callee's reach grant no entry.
     _ = |lowered|::set_callback_symbol(@mutable workspace.program, 0, 0);
     _ = |lowered|::set_service_row_count(@mutable workspace.program.reach, 1, 1);
-    transition plan_header(workspace, header, rule) {
+    match plan_header(workspace, header, rule) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 1);
-            transition written_length <= workspace.replacement.length {
+            match written_length <= workspace.replacement.length {
                 true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() { }")),
                 false -> {
                     crash Trap;
@@ -618,18 +639,19 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine require_one_crash_clause(
     workspace: @mutable TestWorkspace,
     expected: @[u8]
 )
-    crashes? Trap {
-    transition plan_crash_clauses(workspace) {
+    crashes? Trap
+{
+    match plan_crash_clauses(workspace) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 1 && written_length == expected.length);
-            transition written_length <= workspace.replacement.length {
+            match written_length <= workspace.replacement.length {
                 true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], expected)),
                 false -> {
                     crash Trap;
@@ -639,7 +661,7 @@ machine require_one_crash_clause(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_only_unreachable_crash_causes_are_removed(
@@ -647,7 +669,8 @@ public machine test_only_unreachable_crash_causes_are_removed(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_call(workspace);
     mutable updated_row_563: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
     updated_row_563.terminator_kind = |lowered|::TERM_CRASH;
@@ -678,13 +701,14 @@ public machine test_guarantees_survive_redundant_effects(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     let header: @[u8] = "machine helper() blocks suspends? crashes Trap crashes? Abort { }";
-    transition plan_header(workspace, header, |source|::REWRITE_MASK_EFFECT_CLAUSES) {
+    match plan_header(workspace, header, |source|::REWRITE_MASK_EFFECT_CLAUSES) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 2);
-            transition written_length <= workspace.replacement.length {
+            match written_length <= workspace.replacement.length {
                 true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], "machine helper() blocks crashes Trap { }")),
                 false -> {
                     crash Trap;
@@ -694,7 +718,7 @@ public machine test_guarantees_survive_redundant_effects(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_trapping_arithmetic_keeps_trap_only(
@@ -702,7 +726,8 @@ public machine test_trapping_arithmetic_keeps_trap_only(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     workspace.program.inst_count = 1;
     mutable updated_row_607: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
@@ -718,12 +743,12 @@ public machine test_trapping_arithmetic_keeps_trap_only(
     mutable updated_row_611: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
     updated_row_611.op = |lowered|::OP_CONST_UINT;
     _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_611);
-    transition plan_crash_clauses(workspace) {
+    match plan_crash_clauses(workspace) {
         |analysis|::Outcome::Changed { edit_count,.. } -> require_true(edit_count == 2),
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_refuse_incomplete_analysis(
@@ -731,19 +756,20 @@ public machine test_refuse_incomplete_analysis(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     mutable updated_row_627: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
     updated_row_627.block_count = 0;
     _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_627);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
     workspace.program.machine_count = (|lowered|::MAX_LOWERED_MACHINES + 1u64) as u32;
-    transition plan_helper(workspace) {
+    match plan_helper(workspace) {
         |analysis|::Outcome::Refused { reason } -> require_true(reason in |analysis|::Refusal::MachineCapacity),
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 // A synthetic header stresses the collector directly. At the first extra
@@ -753,7 +779,8 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |text|::append_bytes(@mutable header[..], 0, "machine helper() ");
@@ -793,8 +820,9 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     ) -> u64
         requires offset <= header.length && header.length <= 4294967289u64
         ensures result <= header.length
-        terminates by remaining {
-        transition remaining == 0 || (page.used as u64) >= page.items.length {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0 || (page.used as u64) >= page.items.length {
             true -> offset,
             false -> {
                 let next: u64 = |text|::append_bytes(header, offset, "blocks? ");
@@ -813,7 +841,8 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
                 page.used = page.used +| 1;
                 repeat_clause(header, page, next, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -822,7 +851,8 @@ public machine test_direct_call_does_not_hide_later_effects(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_call(workspace);
     workspace.program.inst_count = 2;
     mutable updated_row_717: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
@@ -846,7 +876,8 @@ public machine test_marker_scan_continues_after_unmarked_calls(
 )
     satisfies AnalysisTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     prepare_helper(workspace);
     let program_text: @[u8] = "machine helper() { }\nmachine caller() blocks? { helper(); blocks? helper(); }";
     let outcome: |analysis|::Outcome = plan_marker(workspace, program_text, |source|::REWRITE_MASK_CALL_MARKERS, 1);

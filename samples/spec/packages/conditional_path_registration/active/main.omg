@@ -3,10 +3,10 @@ use {selected}/value.omg;
 
 machine main()
     crashes? Trap {
-    transition |value|::read() == 23u64 {
+    match |value|::read() == 23u64 {
         true -> {},
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

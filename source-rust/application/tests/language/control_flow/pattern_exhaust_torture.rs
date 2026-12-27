@@ -105,7 +105,7 @@ fn assert_soundly_rejected_no_ice(case: &str, source: &str, expected_any: &[&str
 fn scalar_binding_precedes_later_literal_and_wildcard() {
     const SOURCE: &str = r#"
 machine choose(value: u8) -> u8 {
-    match value {
+    transition value {
         0 -> 5,
         captured -> captured,
         1 -> 9,
@@ -114,10 +114,10 @@ machine choose(value: u8) -> u8 {
 }
 
 machine main() crashes? Trap {
-    transition choose(0) == 5 && choose(1) == 1 && choose(71) == 71 {
+    match choose(0) == 5 && choose(1) == 1 && choose(71) == 71 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }
 "#;
     assert_native_matches_psi_with_every_validator("first-scalar-binding", SOURCE);
@@ -157,7 +157,7 @@ data Envelope [copy] {
 }
 
 machine score_leaf_tag(tag: LeafTag, weight: u16, active: bool8) -> u64 {
-    match (active, tag) {
+    transition (active, tag) {
         (false, _) -> 1u64,
         (true, LeafTag::Zero) -> 3u64,
         (true, LeafTag::Scalar { val }) if val > 100u64 -> val +% 10u64,
@@ -177,7 +177,7 @@ machine score_envelope(envelope: Envelope) -> u64 {
     machine inspect_outer(outer: OuterRecord) -> u64 {
         let OuterRecord { channel, seq, body } = outer;
         let base: u64 = (channel as u64) *% 100u64 +% (seq as u64);
-        match body {
+        let outcome: u64 = match body {
             MidSum::Empty -> base +% 1u64,
             MidSum::Direct { code } if code == 42u32 -> base +% 420u64,
             MidSum::Direct { code } -> base +% (code as u64),
@@ -185,7 +185,8 @@ machine score_envelope(envelope: Envelope) -> u64 {
                 let LeafRecord { weight, active, tag } = record;
                 base +% score_leaf_tag(tag, weight, active)
             },
-        }
+        };
+        outcome
     }
     machine done(result: u64) -> u64 { result }
 }
@@ -299,7 +300,7 @@ data Frame [copy] {
 }
 
 machine classify_named(frame: @Frame) -> u64 {
-    match frame {
+    let outcome: u64 = match frame {
         Frame { a: 0u8, b: 0u16, .. } -> 10u64,
         Frame { a: 1u8, b as beta, c as _, d, flag: true, kind as _ } if beta > 5u16 -> d +% (beta as u64),
         Frame { a: 1u8, b as beta, .. } -> (beta as u64) *% 2u64,
@@ -311,7 +312,8 @@ machine classify_named(frame: @Frame) -> u64 {
             let f: u64 = match flag { true -> 100u64, false -> 0u64 };
             (a as u64) +% (b as u64) +% (c as u64) +% d +% f +% k
         },
-    }
+    };
+    outcome
 }
 
 machine route_positional(frame: Frame) -> u64 {
@@ -378,7 +380,7 @@ machine bump(counter: @mutable u32, pass: bool8) -> bool8 {
 }
 
 machine dispatch_event(event: @Event, checks: @mutable u32) -> u32 {
-    match event {
+    let outcome: u32 = match event {
         Event::Close -> 1u32,
         Event::Key { code, mods } if code == 13u32 && bump(checks, mods == 1u8) -> 100u32,
         Event::Key { code, mods as _ } if bump(checks, code < 32u32) -> 200u32 +% code,
@@ -387,11 +389,12 @@ machine dispatch_event(event: @Event, checks: @mutable u32) -> u32 {
         Event::Click { x, y } -> 500u32 +% x +% y,
         Event::Resize { w, h } if w == 0u32 || h == 0u32 -> 600u32,
         _ -> 700u32,
-    }
+    };
+    outcome
 }
 
 machine bool_tuple_matrix(a: bool8, b: bool8, tag: u8) -> u32 {
-    match (a, b, tag) {
+    transition (a, b, tag) {
         (true, true, 0u8) -> 1u32,
         (true, true, _) -> 2u32,
         (true, false, x) if x > 10u8 -> 3u32,
@@ -402,7 +405,7 @@ machine bool_tuple_matrix(a: bool8, b: bool8, tag: u8) -> u32 {
 }
 
 machine complementary_no_wildcard(left: u64, right: u64) -> u64 {
-    match {
+    transition {
         left == right -> 11u64,
         left != right -> 22u64,
     }
@@ -547,32 +550,33 @@ data BufferHolder<'a> {
 }
 
 machine build_aggregate(selector: u8, seed: u64) -> Wrapper {
-    match selector {
+    let outcome: Wrapper = match selector {
         0u8 -> Wrapper::Left { item: Item { id: seed, weight: 1u32 } },
         1u8 -> Wrapper::Right { tag: 9u32, item: Item { id: seed +% 10u64, weight: 2u32 } },
         _ -> match seed > 5u64 {
             true -> Wrapper::Left { item: Item { id: seed *% 2u64, weight: 3u32 } },
             false -> Wrapper::Right { tag: 4u32, item: Item { id: 99u64, weight: 4u32 } },
         },
-    }
+    };
+    outcome
 }
 
 machine select_item_view<'a>(flag: bool8, first: @'a Item, second: @'a Item) -> @'a Item {
-    match flag {
+    transition flag {
         true -> first,
         false -> second,
     }
 }
 
 machine select_nested_view<'a>(wrapper: @'a Wrapper) -> @'a Item {
-    match wrapper {
+    transition wrapper {
         Wrapper::Left { item } -> item,
         Wrapper::Right { tag as _, item } -> item,
     }
 }
 
 machine select_slice_view<'a>(holder: @'a BufferHolder<'a>, prefer_fallback: bool8) -> @'a[u8] {
-    match holder {
+    transition holder {
         BufferHolder::Primary { bytes } -> bytes,
         BufferHolder::Fallback { tag, bytes } if prefer_fallback && tag > 0u8 -> bytes,
         BufferHolder::Fallback { tag as _, bytes } -> bytes,
@@ -649,7 +653,7 @@ machine swap_boxed(boxed: Boxed) -> Boxed {
 }
 
 machine process_job(job: Job, keep_first: bool8) -> Token {
-    match job {
+    let outcome: Token = match job {
         Job::Single { token } -> token,
         Job::Pair { first, second as _ } if keep_first -> first,
         Job::Pair { first as _, second } -> second,
@@ -659,11 +663,12 @@ machine process_job(job: Job, keep_first: bool8) -> Token {
             primary
         },
         Job::Empty -> Token { id: 0u64, weight: 0u32 },
-    }
+    };
+    outcome
 }
 
 machine process_envelope(envelope: Envelope) -> u64 {
-    transition envelope {
+    let outcome: u64 = match envelope {
         Envelope::Idle -> finish(1u64),
         Envelope::Direct { priority, job } if priority >= 5u8 -> {
             let chosen: Token = process_job(job, true);
@@ -673,7 +678,8 @@ machine process_envelope(envelope: Envelope) -> u64 {
             let chosen: Token = process_job(job, false);
             finish(consume_token(chosen) +% (priority as u64))
         },
-    }
+    };
+    outcome
     machine finish(v: u64) -> u64 { v }
 }
 
@@ -747,7 +753,7 @@ data Command {
 }
 
 machine inspect_borrowed(cmd: @Command) -> u64 {
-    match (cmd.id, cmd.op) {
+    transition (cmd.id, cmd.op) {
         (0u64, _) -> 1u64,
         (_, Op::Reset) -> 2u64,
         (id, Op::Read { payload }) -> id +% payload.value,
@@ -758,7 +764,7 @@ machine inspect_borrowed(cmd: @Command) -> u64 {
 
 machine make_command(evals: @mutable u32, mode: u8) -> Command {
     $evals = $evals +% 1u32;
-    match mode {
+    transition mode {
         0u8 -> Command { id: 10u64, op: Op::Read { payload: Payload { value: 7u64 } } },
         1u8 -> Command { id: 20u64, op: Op::Write { slot: 12u32, payload: Payload { value: 3u64 } } },
         _ -> Command { id: 30u64, op: Op::Reset },
@@ -809,7 +815,7 @@ data Tri [copy] {
     case C;
 }
 machine pick(t: Tri) -> u64 {
-    match t {
+    transition t {
         Tri::A -> 1u64,
         Tri::B { v } -> v,
     }
@@ -873,7 +879,7 @@ data Reply [copy] {
     case Ready(code: u8);
 }
 machine pick(reply: Reply) -> u8 {
-    match reply {
+    transition reply {
         Reply::Ready { code } if code == 7u8 -> 3u8,
         Reply::Busy -> 0u8,
     }
@@ -889,7 +895,7 @@ machine main() { let _: u8 = pick(Reply::Busy); }
     const RECORD_GUARD_NO_FALLBACK: &str = r#"
 data Header [copy] { ok: u8; version: u8; }
 machine pick(h: Header) -> u8 {
-    match h {
+    transition h {
         Header { ok: 0u8, version } -> version,
         Header { ok as _, version } if version == 3u8 -> 19u8,
     }
@@ -920,7 +926,7 @@ machine main() { let _: u64 = route(7u64); }
 
     const SUBJECTLESS_MATCH_GAP: &str = r#"
 machine pick(a: u64, b: u64) -> u64 {
-    match {
+    transition {
         a > b -> a,
         a < b -> b,
     }
@@ -941,14 +947,15 @@ data Token { id: u64; }
 data Job { case One(token: Token); case Empty; }
 machine consume(token: Token) -> u64 { token.id }
 machine bad(job: Job) -> u64 {
-    match job {
+    let outcome: u64 = match job {
         Job::One { token } -> {
             let a: u64 = consume(token);
             let b: u64 = consume(token);
             a + b
         },
         Job::Empty -> 0u64,
-    }
+    };
+    outcome
 }
 machine main() { let _: u64 = bad(Job::Empty); }
 "#;
@@ -982,10 +989,11 @@ data Job { case One(token: Token); case Empty; }
 machine consume_bool(token: Token) -> bool8 { token.id > 0u64 }
 machine consume(token: Token) -> u64 { token.id }
 machine bad(job: Job) -> u64 {
-    match job {
+    let outcome: u64 = match job {
         Job::One { token } if consume_bool(token) -> consume(token),
         _ -> 0u64,
-    }
+    };
+    outcome
 }
 machine main() { let _: u64 = bad(Job::Empty); }
 "#;
@@ -1085,7 +1093,7 @@ machine main() { let _: u64 = bad(Pair { left: 1u64, right: 2u64 }); }
 
     const BARE_BINDING_SHADOWS_PARAM: &str = r#"
 machine bad(received: u64, target: u64) -> u64 {
-    match received {
+    transition received {
         target -> target,
     }
 }
@@ -1107,7 +1115,7 @@ machine main() { let _: u64 = bad(1u64, 2u64); }
     const INCOMPLETE_RECORD_WITHOUT_REST: &str = r#"
 data Triple [copy] { a: u64; b: u64; c: u64; }
 machine bad(t: Triple) -> u64 {
-    match t {
+    transition t {
         Triple { a, b } -> a +% b,
     }
 }
@@ -1125,7 +1133,7 @@ data PairSum [copy] {
     case Empty;
 }
 machine bad(s: PairSum) -> u64 {
-    match s {
+    transition s {
         PairSum::Both { left } -> left,
         PairSum::Empty -> 0u64,
     }

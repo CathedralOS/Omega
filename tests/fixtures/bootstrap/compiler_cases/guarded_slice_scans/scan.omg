@@ -12,7 +12,7 @@ machine is_ident_cont(c: u8) -> bool8 terminates? {
 
 machine u32_inc(x: u32, d: u32) -> u32 terminates? {
     let lim: u32 = 4294967295 - d;
-    match x <= lim {
+    transition x <= lim {
         true -> x + d,
         _ -> 4294967295
     }
@@ -21,24 +21,33 @@ machine u32_inc(x: u32, d: u32) -> u32 terminates? {
 machine skip_ws(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
     let pu: u64 = pos as u64;
     let eu: u64 = end as u64;
-    transition pu < eu && pu < src.length && is_ws(src[pu]) {
-        true -> skip_ws(src, u32_inc(pos, 1), end),
+    let selected_branch: bool8 = pu < eu && pu < src.length && is_ws(src[pu]);
+    transition selected_branch {
+        true -> skip_ws_advance(src, pos, end, selected_branch),
         _ -> pos
     }
+
+    machine skip_ws_advance(src: @[u8], pos: u32, end: u32, selected_branch: bool8) -> u32 terminates?
+        requires selected_branch { skip_ws(src, u32_inc(pos, 1), end) }
 }
 
 machine scan_ident_end(src: @[u8], pos: u32, end: u32) -> u32 terminates? {
     let pu: u64 = pos as u64;
     let eu: u64 = end as u64;
-    transition pu < eu && pu < src.length && is_ident_cont(src[pu]) {
-        true -> scan_ident_end(src, u32_inc(pos, 1), end),
+    let selected_branch: bool8 = pu < eu && pu < src.length && is_ident_cont(src[pu]);
+    transition selected_branch {
+        true -> scan_ident_end_advance(src, pos, end, selected_branch),
         _ -> pos
     }
+
+    machine scan_ident_end_advance(src: @[u8], pos: u32, end: u32, selected_branch: bool8) -> u32 terminates?
+        requires selected_branch { scan_ident_end(src, u32_inc(pos, 1), end) }
 }
 
 machine main() -> u8 terminates? {
-    match skip_ws("  abc!", 0, 6) == 2 && scan_ident_end("  abc!", 2, 6) == 5 &&
+    let outcome: u8 = match skip_ws("  abc!", 0, 6) == 2 && scan_ident_end("  abc!", 2, 6) == 5 &&
         skip_ws("", 0, 0) == 0 && scan_ident_end("abc!", 0, 2) == 2 {
         true -> 42, _ -> 7
-    }
+    };
+    outcome
 }

@@ -25,7 +25,8 @@ machine clamp_saturating_word(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let signed: bool8 = |ir|::signed_integer(ty);
     let bits: u64 = |ir|::integer_bits(ty) as u64;
     mutable next: u64 = first;
@@ -62,7 +63,7 @@ machine clamp_saturating_word(
         true -> 13,
         false -> 7
     };
-    transition {
+    let outcome: bool8 = match {
         left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> false,
         bits == 0 || bits >= 64 || raw > |selected|::MAX_SELECTED_VREGS || needed > |selected|::MAX_SELECTED_VREGS - raw -> false,
         _ -> {
@@ -72,17 +73,8 @@ machine clamp_saturating_word(
             physical.destination_vreg = (raw) as u16;
             let zero: u64 = raw + 1;
             let maximum: u64 = |policies|::saturation_maximum(signed, bits);
-            transition |word|::append(
-                    program,
-                    si_functions,
-                    si_blocks,
-                    si_instructions,
-                    si_terminators,
-                    si_trapping,
-                    si_arg_vregs,
-                    si_arg_param_bits,
-                    @physical
-                ) && constant(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, zero, 0) {
+            match |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @physical)
+                    && constant(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, zero, 0) {
                 false -> false,
                 true ->
                     match signed {
@@ -141,7 +133,8 @@ machine clamp_saturating_word(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine constant(
@@ -162,8 +155,9 @@ machine constant(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    match result < |selected|::MAX_SELECTED_VREGS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
+    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
@@ -174,7 +168,8 @@ machine constant(
             };
             |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
         }
-    }
+    };
+    outcome
 }
 
 machine binary(
@@ -197,8 +192,9 @@ machine binary(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
+    let outcome: bool8 = match result < |selected|::MAX_SELECTED_VREGS && left < |selected|::MAX_SELECTED_VREGS && right < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
@@ -210,7 +206,8 @@ machine binary(
             };
             |word|::append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)
         }
-    }
+    };
+    outcome
 }
 
 machine choose_bound(
@@ -236,8 +233,9 @@ machine choose_bound(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
-    transition bound > |selected|::MAX_SELECTED_VREGS - 5 {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
+    let outcome: bool8 = match bound > |selected|::MAX_SELECTED_VREGS - 5 {
         true -> false,
         false -> {
             let left: u64 = match minimum {
@@ -321,5 +319,6 @@ machine choose_bound(
                 selected_bits
             )
         }
-    }
+    };
+    outcome
 }

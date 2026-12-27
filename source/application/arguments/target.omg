@@ -17,22 +17,25 @@ machine try_write_target_refusal_in(
     verbose: bool8,
     message: @mutable [u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let written: u64 = |compile|::render_target_refusal(name, false, verbose, message);
-    transition written > 0 && written <= message.length {
+    let outcome: bool8 = match written > 0 && written <= message.length {
         true -> {
             |err|::ErrorConsole::write_line(@message[..written]);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine try_write_target_refusal_small(
     name: @[u8],
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; TARGET_MSG_SMALL];
     try_write_target_refusal_in(name, verbose, @mutable message[..])
 }
@@ -41,7 +44,8 @@ machine try_write_target_refusal_medium(
     name: @[u8],
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; TARGET_MSG_MEDIUM];
     try_write_target_refusal_in(name, verbose, @mutable message[..])
 }
@@ -50,31 +54,34 @@ machine write_target_refusal_large(
     name: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 18432];
-    transition try_write_target_refusal_in(name, verbose, @mutable message[..]) {
+    match try_write_target_refusal_in(name, verbose, @mutable message[..]) {
         true -> {},
         false -> |diagnostics|::report_error("invalid target profile", verbose)
-    }
+    };
 }
 
 machine write_target_refusal(
     name: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
-    transition {
+    reaches |process|::StandardError
+{
+    match {
         name.length <= 128u64 && try_write_target_refusal_small(name, verbose) -> {},
         name.length <= 1024u64 && try_write_target_refusal_medium(name, verbose) -> {},
         _ -> write_target_refusal_large(name, verbose)
-    }
+    };
 }
 
 machine explicit_profile(
     name: @[u8],
     verbose: bool8
 ) -> u8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let profile: u8 = |targets|::profile_from_target_name(name);
     match profile == |targets|::PROFILE_NONE {
         true -> write_target_refusal(name, verbose),
@@ -88,14 +95,15 @@ public machine resolve(
     target_arg_index: u64,
     verbose: bool8
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError {
-    transition has_target {
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
+    let outcome: u8 = match has_target {
         false -> |hosted|::HostTarget::profile(),
         true -> {
             mutable text: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable text[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= text.length {
+                    match length <= text.length {
                         true -> explicit_profile(@text[..length], verbose),
                         false -> {
                             |diagnostics|::report_error("target argument exceeds buffer", verbose);
@@ -109,5 +117,6 @@ public machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }

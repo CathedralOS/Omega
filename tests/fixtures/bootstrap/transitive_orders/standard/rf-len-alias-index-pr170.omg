@@ -18,13 +18,14 @@ machine write_slot(entries: @mutable [u64], count: u64, key: u64, val: u64) -> u
 {
     let pos: Pos = find_pos(@entries[0..count], key);
     let idx: u64 = pos.index;
-    match count < entries.length {
+    let outcome: u64 = match count < entries.length {
         true -> {
             entries[idx] = val;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

@@ -12,10 +12,11 @@ machine difference(a: i128, b: i128) -> i128
 }
 
 public machine main() -> u8 {
-    match sum(LOWER, LOWER) == -170141183460469231731687303715884105728i128 &&
+    let outcome: u8 = match sum(LOWER, LOWER) == -170141183460469231731687303715884105728i128 &&
         difference(UPPER, LOWER) == 170141183460469231731687303715884105727i128 &&
         sum(UPPER, UPPER) == 170141183460469231731687303715884105726i128 &&
         difference(LOWER, UPPER) == -170141183460469231731687303715884105727i128 {
         true -> 42u8, false -> 1u8
-    }
+    };
+    outcome
 }

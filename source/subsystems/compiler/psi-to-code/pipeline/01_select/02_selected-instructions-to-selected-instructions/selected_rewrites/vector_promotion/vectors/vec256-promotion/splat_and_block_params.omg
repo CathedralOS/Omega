@@ -84,7 +84,7 @@ machine saturating_add_u32(
     right: u32
 ) -> u32 {
     let limit: u32 = 4294967295u32 - right;
-    match left <= limit {
+    transition left <= limit {
         true -> left + right,
         false -> 4294967295u32
     }
@@ -93,7 +93,7 @@ machine saturating_add_u32(
 machine low_bits_u64_wide(
     bit_count: u32
 ) -> u64 {
-    match bit_count == 0u32 {
+    let outcome: u64 = match bit_count == 0u32 {
         true -> 0u64,
         false -> {
             match bit_count >= 64u32 {
@@ -101,7 +101,8 @@ machine low_bits_u64_wide(
                 false -> (18446744073709551615u64 >>((64u32 - bit_count) as u64))
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Rust `overlap_mask(chunk_offset, offset, length, vector_bytes)` supporting
@@ -122,20 +123,21 @@ public machine overlap_mask_wide(
         true -> chunk_end,
         false -> access_end
     };
-    match start_offset >= end_offset {
+    let outcome: u64 = match start_offset >= end_offset {
         true -> 0u64,
         false -> {
             let low_bit: u32 = start_offset - chunk_offset;
             let high_bit: u32 = end_offset - chunk_offset;
             low_bits_u64_wide(high_bit) ^ low_bits_u64_wide(low_bit)
         }
-    }
+    };
+    outcome
 }
 
 public machine splat_lane_mask(
     lane_bytes: u8
 ) -> u64 {
-    match lane_bytes == 1u8 {
+    let outcome: u64 = match lane_bytes == 1u8 {
         true -> 255u64,
         false -> {
             match lane_bytes == 2u8 {
@@ -153,13 +155,14 @@ public machine splat_lane_mask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine splat_full_mask(
     lane_bytes: u8
 ) -> u32 {
-    match lane_bytes == 1u8 {
+    let outcome: u32 = match lane_bytes == 1u8 {
         true -> 4294967295u32,
         false -> {
             match lane_bytes == 2u8 {
@@ -177,7 +180,8 @@ public machine splat_full_mask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_splat_run(
@@ -198,7 +202,7 @@ public machine empty_splat_run(
 machine bit_u32_lane(
     lane_index: u32
 ) -> u32 {
-    match lane_index < 32u32 {
+    transition lane_index < 32u32 {
         true -> 1u32 << lane_index,
         false -> 0u32
     }
@@ -216,8 +220,9 @@ machine find_matching_splat_run(
     run_index: u64
 ) -> u64
     requires run_index <= runs.length
-    terminates by runs.length - run_index {
-    transition (run_index < runs.length) {
+    terminates by runs.length - run_index
+{
+    let outcome: u64 = match (run_index < runs.length) {
         false -> runs.length,
         true -> {
             let run: SlotSplatRun = runs[run_index];
@@ -245,7 +250,8 @@ machine find_matching_splat_run(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate_overlapping_splat_runs(
@@ -257,8 +263,9 @@ machine invalidate_overlapping_splat_runs(
     run_index: u64
 )
     requires run_index <= runs.length
-    terminates by runs.length - run_index {
-    transition (run_index < runs.length) {
+    terminates by runs.length - run_index
+{
+    match (run_index < runs.length) {
         false -> {},
         true -> {
             let run: SlotSplatRun = runs[run_index];
@@ -272,7 +279,7 @@ machine invalidate_overlapping_splat_runs(
             };
             invalidate_overlapping_splat_runs(runs, slot_id, start_offset, length_bytes, vector_bytes, run_index + 1u64)
         }
-    }
+    };
 }
 
 machine find_free_or_same_key_splat_slot(
@@ -283,8 +290,9 @@ machine find_free_or_same_key_splat_slot(
     first_free: u64
 ) -> u64
     requires run_index <= runs.length
-    terminates by runs.length - run_index {
-    transition (run_index < runs.length) {
+    terminates by runs.length - run_index
+{
+    let outcome: u64 = match (run_index < runs.length) {
         false -> first_free,
         true -> {
             let run: SlotSplatRun = runs[run_index];
@@ -299,7 +307,8 @@ machine find_free_or_same_key_splat_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate_slot_splat_runs(
@@ -308,8 +317,9 @@ machine invalidate_slot_splat_runs(
     run_index: u64
 )
     requires run_index <= runs.length
-    terminates by runs.length - run_index {
-    transition (run_index < runs.length) {
+    terminates by runs.length - run_index
+{
+    match (run_index < runs.length) {
         false -> {},
         true -> {
             let run: SlotSplatRun = runs[run_index];
@@ -321,7 +331,7 @@ machine invalidate_slot_splat_runs(
             };
             invalidate_slot_splat_runs(runs, slot_id, run_index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of Rust `record_splat_store` in `vec256_promotion.rs`.
@@ -344,7 +354,7 @@ public machine record_splat_store(
         true -> 64u32,
         false -> 32u32
     };
-    match use_zmm || !valid_lane {
+    let outcome: SplatStoreOutcome = match use_zmm || !valid_lane {
         true -> {
             match !valid_lane {
                 true -> {
@@ -492,7 +502,8 @@ public machine record_splat_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_incoming_edges_for_block(
@@ -502,8 +513,9 @@ machine count_incoming_edges_for_block(
     accumulated_count: u32
 ) -> u32
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index {
-    transition (edge_index < edges.length) {
+    terminates by edges.length - edge_index
+{
+    let outcome: u32 = match (edge_index < edges.length) {
         false -> accumulated_count,
         true -> {
             let edge: IncomingEdgeSpec = edges[edge_index];
@@ -513,7 +525,8 @@ machine count_incoming_edges_for_block(
             };
             count_incoming_edges_for_block(edges, target_block, edge_index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine init_u32_array(
@@ -522,14 +535,15 @@ machine init_u32_array(
     fill_value: u32
 )
     requires element_index <= values.length
-    terminates by values.length - element_index {
-    transition (element_index < values.length) {
+    terminates by values.length - element_index
+{
+    match (element_index < values.length) {
         false -> {},
         true -> {
             values[element_index] = fill_value;
             init_u32_array(values, element_index + 1u64, fill_value)
         }
-    }
+    };
 }
 
 machine fill_predecessor_inheritance(
@@ -540,8 +554,9 @@ machine fill_predecessor_inheritance(
     edge_index: u64
 )
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index {
-    transition (edge_index < edges.length) {
+    terminates by edges.length - edge_index
+{
+    match (edge_index < edges.length) {
         false -> {},
         true -> {
             let edge: IncomingEdgeSpec = edges[edge_index];
@@ -564,7 +579,7 @@ machine fill_predecessor_inheritance(
             };
             fill_predecessor_inheritance(blocks, edges, entry_block, inherits_from_predecessor, edge_index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of Rust `inherits_from_pred` computation in `promote_wide_vectors`.
@@ -593,8 +608,9 @@ machine verify_block_incoming_edges(
     base_binding_length: u32
 ) -> EdgeConsistencyResult
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index {
-    transition (edge_index < edges.length) {
+    terminates by edges.length - edge_index
+{
+    let outcome: EdgeConsistencyResult = match (edge_index < edges.length) {
         false -> EdgeConsistencyResult {
                 all_edges_ok: has_base_length,
                 has_base_length: has_base_length,
@@ -623,7 +639,8 @@ machine verify_block_incoming_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parameter rows stay in (block, chunk) order. A missing input or short
@@ -644,11 +661,12 @@ public machine plan_wide_block_parameters(
     parameters: @mutable [PlannedWideParameter]
 ) -> ParameterPlan {
     let stride: u64 = |wide|::word_stride(chunks.length);
-    transition {
+    let outcome: ParameterPlan = match {
         blocks.length > 4294967295u64 || chunks.length > 4294967295u64 || inherits.length != blocks.length -> ParameterPlan { .. },
         !|wide|::valid_shape(blocks.length, stride, words.length) || !ordered_writes(writes, blocks.length, 0) -> ParameterPlan { .. },
         _ -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine ordered_writes(
@@ -657,7 +675,8 @@ machine ordered_writes(
     index: u64
 ) -> bool8
     requires index <= writes.length
-    terminates by writes.length - index {
+    terminates by writes.length - index
+{
     transition {
         index == writes.length -> true,
         writes[index].block >= blocks -> false,
@@ -683,8 +702,9 @@ machine plan_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition {
+    blocks.length - index
+{
+    let outcome: ParameterPlan = match {
         index == blocks.length -> ParameterPlan { valid: true, count: cursor },
         index >= inherits.length || index >= 4294967295u64 -> ParameterPlan { .. },
         _ -> {
@@ -705,7 +725,8 @@ machine plan_blocks(
                 true -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, index + 1, next.count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_chunks(
@@ -721,9 +742,10 @@ machine append_chunks(
     cursor: u64
 ) -> ParameterPlan
     requires entry_index <= chunks.length
-    terminates by chunks.length - entry_index {
+    terminates by chunks.length - entry_index
+{
     let index: u64 = (block_id as u64) *% stride +% (entry_index / 64);
-    transition {
+    let outcome: ParameterPlan = match {
         entry_index == chunks.length || added >= MAX_WIDE_PARAMETERS_PER_BLOCK -> ParameterPlan { valid: true, count: cursor },
         index >= words.length -> ParameterPlan { .. },
         (words[index].live & |wide|::chunk_bit(entry_index)) == 0 || has_sparse_block_slot(writes, block_id, chunks[entry_index].slot_id) ->
@@ -737,7 +759,8 @@ machine append_chunks(
             };
             append_chunks(block_id, chunks, words, stride, writes, parameters, entry_index + 1, position + 1, added + 1, cursor + 1)
         }
-    }
+    };
+    outcome
 }
 
 // A structural read observes memory even when every successor inherits.
@@ -754,12 +777,13 @@ public machine chunk_needs_exit_flush(
     let stride: u64 = |wide|::word_stride(chunks.length);
     let entry_index: u64 = chunk as u64;
     let index: u64 = (block_id as u64) *% stride +% (entry_index / 64);
-    transition {
+    let outcome: bool8 = match {
         entry_index >= chunks.length || block_id == NO_BLOCK || index >= words.length -> true,
         !|wide|::valid_shape(inherits.length, stride, words.length) -> true,
         (words[index].edge_reads & |wide|::chunk_bit(entry_index)) != 0 -> true,
         _ -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, 0)
-    }
+    };
+    outcome
 }
 
 machine flush_for_successor(
@@ -773,8 +797,9 @@ machine flush_for_successor(
     entry_index: u64
 ) -> bool8
     requires entry_index <= successors.length
-    terminates by successors.length - entry_index {
-    transition entry_index < successors.length {
+    terminates by successors.length - entry_index
+{
+    let outcome: bool8 = match entry_index < successors.length {
         false -> false,
         true -> {
             let successor: u32 = successors[entry_index];
@@ -787,7 +812,8 @@ machine flush_for_successor(
                 false -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, entry_index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_parameter(
@@ -798,13 +824,14 @@ machine has_parameter(
     byte_length: u64
 ) -> bool8
     requires start <= parameters.length && byte_length <= parameters.length - start
-    terminates by byte_length {
-    transition byte_length == 0 {
+    terminates by byte_length
+{
+    let outcome: bool8 = match byte_length == 0 {
         true -> false,
         false -> {
             let rest: u64 = byte_length - 1;
             let half: u64 = byte_length / 2;
-            transition half <= rest && half < parameters.length - start {
+            match half <= rest && half < parameters.length - start {
                 false -> false,
                 true -> {
                     let mid: u64 = start + half;
@@ -818,7 +845,8 @@ machine has_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Rust edge-argument copy-insertion classifier (`dup_other_chunk ||
@@ -826,7 +854,7 @@ machine has_parameter(
 public machine classify_edge_argument_copy(
     check: EdgeArgumentCheck
 ) -> u8 {
-    match check.duplicate_other_chunk {
+    let outcome: u8 = match check.duplicate_other_chunk {
         true -> COPY_REASON_DUPLICATE_OTHER_CHUNK,
         false -> {
             match check.is_parameter_owner_mismatch {
@@ -866,7 +894,8 @@ public machine classify_edge_argument_copy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the `vec256_promotion.rs::promote_wide_vectors` liveness-skip gate:
@@ -879,10 +908,11 @@ public machine can_skip_wide_chunk_liveness(
     incoming_edge_counts: @[u32],
     entry_block: u32
 ) -> bool8 {
-    match !has_local_slot_pointers {
+    let outcome: bool8 = match !has_local_slot_pointers {
         true -> true,
         false -> !has_any_parameter_candidate(blocks, inherits_from_predecessor, incoming_edge_counts, entry_block, 0u64)
-    }
+    };
+    outcome
 
     machine has_any_parameter_candidate(
         blocks: @[BlockParamEligibility],
@@ -894,8 +924,9 @@ public machine can_skip_wide_chunk_liveness(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index {
-        transition block_index < blocks.length {
+        blocks.length - block_index
+    {
+        let outcome: bool8 = match block_index < blocks.length {
             false -> false,
             true -> {
                 let info: BlockParamEligibility = blocks[block_index];
@@ -914,7 +945,8 @@ public machine can_skip_wide_chunk_liveness(
                     false -> has_any_parameter_candidate(blocks, inherits_from_predecessor, incoming_edge_counts, entry_block, block_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -935,13 +967,14 @@ public machine has_sparse_block_slot(
         span_length: u64
     ) -> bool8
         requires lower_bound <= entries.length && span_length <= entries.length - lower_bound
-        terminates by span_length {
-        match span_length == 0u64 {
+        terminates by span_length
+    {
+        let outcome: bool8 = match span_length == 0u64 {
             true -> false,
             false -> {
                 let span_minus_one: u64 = span_length - 1u64;
                 let half_span: u64 = span_length / 2u64;
-                transition half_span <= span_minus_one && half_span < entries.length - lower_bound {
+                match half_span <= span_minus_one && half_span < entries.length - lower_bound {
                     false -> false,
                     true -> {
                         let mid_index: u64 = lower_bound + half_span;
@@ -959,7 +992,8 @@ public machine has_sparse_block_slot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

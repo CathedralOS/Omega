@@ -1102,7 +1102,7 @@ machine plugin_init(seed: u64) -> u64
     satisfies ClapInit::init
     reaches none
 {
-    match seed < 18446744073709551600u64 {
+    transition seed < 18446744073709551600u64 {
         true -> seed + 10u64,
         _ -> 0u64
     }
@@ -1641,7 +1641,7 @@ public EntryLayout satisfies |layout|::Layout<Entry> {
 }
 
 machine trapping_init(x: i32) -> i32 satisfies PluginInit::init reaches none crashes? Trap {
-    match x == 0i32 {
+    transition x == 0i32 {
         true -> { crash Trap; },
         _ -> x
     }
@@ -1682,7 +1682,7 @@ public boundary trait PluginInit {
 
 public TrapProvider satisfies PluginInit {
     machine init(x: i32) -> i32 reaches none crashes? Trap {
-        match x == 0i32 {
+        transition x == 0i32 {
             true -> { crash Trap; },
             _ -> x
         }
@@ -1727,7 +1727,7 @@ machine build(builder: @mutable BuildPlan) {
         "exported-function-trap",
         r#"
 public machine trapping_export(x: i32) -> i32 reaches none crashes? Trap {
-    match x == 0i32 {
+    transition x == 0i32 {
         true -> { crash Trap; },
         _ -> x
     }

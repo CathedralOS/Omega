@@ -20,15 +20,17 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 public machine asm_scratch_name(
     slot: u64
 ) -> @[u8]
-    reaches none {
-    match slot {
+    reaches none
+{
+    transition slot {
         0u64 -> "eax",
         1u64 -> "ebx",
         2u64 -> "ecx",
@@ -87,8 +89,9 @@ public machine asm_scratch_name(
 public machine asm_scratch_clobber_name(
     slot: u64
 ) -> @[u8]
-    reaches none {
-    match slot {
+    reaches none
+{
+    transition slot {
         0u64 -> "rax",
         1u64 -> "rbx",
         2u64 -> "rcx",
@@ -142,18 +145,19 @@ machine parse_small_reg_num(
     max_val: u64
 ) -> u64
     requires start <= bytes.length
-    reaches none {
-    transition start >= bytes.length {
+    reaches none
+{
+    let outcome: u64 = match start >= bytes.length {
         true -> 999u64,
         false -> {
             let d0: u8 = bytes[start];
             let i1: u64 = start + 1u64;
-            transition i1 >= bytes.length {
+            match i1 >= bytes.length {
                 true -> {
-                    transition d0 >= 48u8 && d0 <= 57u8 {
+                    match d0 >= 48u8 && d0 <= 57u8 {
                         true -> {
                             let value: u64 = (d0 - 48u8) as u64;
-                            transition value <= max_val {
+                            match value <= max_val {
                                 true -> value,
                                 false -> 999u64
                             }
@@ -163,14 +167,14 @@ machine parse_small_reg_num(
                 },
                 false -> {
                     let i2: u64 = i1 + 1u64;
-                    transition i2 != bytes.length {
+                    match i2 != bytes.length {
                         true -> 999u64,
                         false -> {
                             let d1: u8 = bytes[i1];
-                            transition d0 >= 48u8 && d0 <= 57u8 && d1 >= 48u8 && d1 <= 57u8 {
+                            match d0 >= 48u8 && d0 <= 57u8 && d1 >= 48u8 && d1 <= 57u8 {
                                 true -> {
                                     let entry_value: u64 = ((d0 - 48u8) as u64) * 10u64 + ((d1 - 48u8) as u64);
-                                    transition entry_value <= max_val {
+                                    match entry_value <= max_val {
                                         true -> entry_value,
                                         false -> 999u64
                                     }
@@ -182,21 +186,23 @@ machine parse_small_reg_num(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scratch_register(
     name: @[u8]
 ) -> ScratchRegisterResult
-    reaches none {
+    reaches none
+{
     let miss: ScratchRegisterResult = ScratchRegisterResult { found: false, slot: 0u64, target: ASM_TARGET_X86_64 };
-    transition name.length < 2u64 || name.length > 4u64 {
+    let outcome: ScratchRegisterResult = match name.length < 2u64 || name.length > 4u64 {
         true -> miss,
         false ->
             match name[0] {
                 101u8 -> {
                     // 'e': eax, ebx, ecx, edx, esi, edi (length 3)
-                    transition name.length == 3u64 {
+                    match name.length == 3u64 {
                         true ->
                             match name[1] {
                                 97u8 ->
@@ -232,7 +238,7 @@ public machine scratch_register(
                 },
                 114u8 -> {
                     // 'r': r8d..r15d
-                    transition name.length == 3u64 {
+                    match name.length == 3u64 {
                         true ->
                             match name[2] == 100u8 {
                                 true ->
@@ -244,7 +250,7 @@ public machine scratch_register(
                                 false -> miss
                             },
                         false -> {
-                            transition name.length == 4u64 && name[1] == 49u8 && name[3] == 100u8 {
+                            match name.length == 4u64 && name[1] == 49u8 && name[3] == 100u8 {
                                 true ->
                                     match name[2] {
                                         48u8 -> ScratchRegisterResult { found: true, slot: 8u64, target: ASM_TARGET_X86_64 },
@@ -262,11 +268,11 @@ public machine scratch_register(
                 },
                 119u8 -> {
                     // 'w': exact canonical `w0`..`w28` (no leading zero like `w00`).
-                    transition name.length <= 3u64 {
+                    match name.length <= 3u64 {
                         true -> {
                             let has_leading_zero: bool8 = name.length == 3u64 && name[1] == 48u8;
                             let reg_num: u64 = parse_small_reg_num(name, 1u64, 28u64);
-                            transition !has_leading_zero && reg_num <= 28u64 {
+                            match !has_leading_zero && reg_num <= 28u64 {
                                 true -> ScratchRegisterResult {
                                         found: true,
                                         slot: ASM_ARM_REGISTER_START + reg_num,
@@ -280,14 +286,16 @@ public machine scratch_register(
                 },
                 _ -> miss
             }
-    }
+    };
+    outcome
 }
 
 public machine is_unmodeled_x86_scratch_view(
     name: @[u8]
 ) -> bool8
-    reaches none {
-    match name.length {
+    reaches none
+{
+    let outcome: bool8 = match name.length {
         2u64 -> {
             let b0: u8 = name[0];
             let b1: u8 = name[1];
@@ -331,14 +339,16 @@ public machine is_unmodeled_x86_scratch_view(
         5u64 -> bytes_eq(name, "flags"),
         6u64 -> bytes_eq(name, "rflags") || bytes_eq(name, "eflags"),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine is_unmodeled_aarch64_scratch_view(
     name: @[u8]
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         bytes_eq(name, "wsp") || bytes_eq(name, "xzr") || bytes_eq(name, "wzr") || bytes_eq(name, "x31") || bytes_eq(name, "w31") || bytes_eq(name, "w29") || bytes_eq(name, "w30") ->
             true,
         name.length >= 2u64 && name[0] == 120u8 -> {
@@ -346,5 +356,6 @@ public machine is_unmodeled_aarch64_scratch_view(
             reg_num <= 30u64
         },
         _ -> false
-    }
+    };
+    outcome
 }

@@ -57,8 +57,9 @@ machine bind(
     index: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match {
         index == bodies.length -> true,
         index >= boundary_machines.length || counts.machine_count > machine_rows.length || counts.provider_candidate_count > tables.provider_candidates.length ->
             false,
@@ -76,8 +77,7 @@ machine bind(
             // This is the provider's final transfer to the simulated process.
             // Its public requirement must have its own checked provider.
             let primitive: |calling|::BoundaryMachineRow = boundary_machines[index];
-            transition primitive.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && primitive.external_completion_requirement != 0u64
-                    && primitive.external_completion_requirement != primitive.boundary_id {
+            match primitive.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT && primitive.external_completion_requirement != 0u64 && primitive.external_completion_requirement != primitive.boundary_id {
                 false -> false,
                 true -> {
                     bodies[index] = 0u64;
@@ -89,12 +89,10 @@ machine bind(
             let boundary: |calling|::BoundaryMachineRow = boundary_machines[index];
             let member: u64 = choose(semantic, target, tables, counts, @tables.provider_candidates[..counts.provider_candidate_count], @boundary, 0, 0);
             let slot: u64 = |catalog|::retained_machine_index(@machine_rows[..counts.machine_count], member);
-            transition {
+            match {
                 boundary.boundary_id == 0 || boundary.role != |calling|::BOUNDARY_ROLE_CALLABLE || boundary.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT ->
                     false,
-                member == 0 && boundary.has_declaration && boundary.execution.tag == |execution|::PROVIDER
-                        && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
-                        && !has_candidate(@tables.provider_candidates[..counts.provider_candidate_count], boundary.boundary_id, 0) -> {
+                member == 0 && boundary.has_declaration && boundary.execution.tag == |execution|::PROVIDER && boundary.completion == |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN && !has_candidate(@tables.provider_candidates[..counts.provider_candidate_count], boundary.boundary_id, 0) -> {
                     bodies[index] = 0;
                     bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1)
                 },
@@ -104,7 +102,7 @@ machine bind(
                     // lanes to the same call frame used for a direct machine call.
                     let body: |contracts|::MachineContractSummary = machine_rows[slot].contract;
                     let exits: bool8 = boundary.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT;
-                    transition {
+                    match {
                         boundary.scalar_parameter_count != body.scalar_parameter_count || boundary.structural_parameter_count != body.structural_parameter_count ->
                             false,
                         boundary.result_tag != body.result_tag -> false,
@@ -121,7 +119,8 @@ machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An installed call needs exactly one candidate under a unique selection.
@@ -137,8 +136,9 @@ machine choose(
     selected: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match {
         index == rows.length -> selected,
         counts.provider_selection_count > tables.provider_selections.length -> 0,
         rows[index].boundary != boundary.boundary_id -> choose(semantic, target, tables, counts, rows, boundary, index + 1, selected),
@@ -146,7 +146,7 @@ machine choose(
             let row: |providers|::ProviderCandidateRow = rows[index];
             let choices: @[|providers|::ProviderSelectionRow] = @tables.provider_selections[..counts.provider_selection_count];
             let slot: u64 = selection(semantic, target, choices, row.receiving_application, 0, choices.length);
-            transition {
+            match {
                 slot >= choices.length -> 0,
                 choices[slot].provider_identity != row.provider_identity || choices[slot].provider_declaration != row.provider_declaration ->
                     choose(semantic, target, tables, counts, rows, boundary, index + 1, selected),
@@ -157,7 +157,8 @@ machine choose(
                 _ -> choose(semantic, target, tables, counts, rows, boundary, index + 1, row.candidate)
             }
         }
-    }
+    };
+    outcome
 }
 
 // For fused scalar calls the selected receiver names the service. The
@@ -186,14 +187,15 @@ public machine arguments_satisfy(
     arguments: @[|st|::ArgumentQualifications],
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !boundary.has_contract_clauses -> true,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: boundary.clauses_start };
             let required: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 16);
             required.status == |codec|::CODEC_OK && check_requirements(semantic, @mutable reader, arguments, count, required.value)
         }
-    }
+    };
+    outcome
 }
 
 machine check_requirements(
@@ -203,19 +205,21 @@ machine check_requirements(
     count: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
             let arg: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             let index: u64 = arg.value as u64;
-            transition {
+            match {
                 arg.status != |codec|::CODEC_OK || index >= count || index >= arguments.length -> false,
                 arguments[index].cast_destination != 0 || !|domains|::satisfies(semantic, reader, arguments[index], true) -> false,
                 _ -> check_requirements(semantic, reader, arguments, count, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine owns_application(
@@ -226,7 +230,8 @@ machine owns_application(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         service == 0 || index == count || count > tables.services.length -> false,
         tables.services[index].service_id == service -> tables.services[index].identity == application,
@@ -243,20 +248,22 @@ machine selection(
     found: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index == rows.length {
         true -> found,
         false -> {
             let row: |providers|::ProviderSelectionRow = rows[index];
             let name: |views|::FieldSpan = |views|::FieldSpan { offset: row.target_start, length: row.target_length };
-            transition {
+            match {
                 row.schema_application != application || !|views|::view_bytes_equal(semantic, name, target) ->
                     selection(semantic, target, rows, application, index + 1, found),
                 found != rows.length || row.composition_mode != FUSED_COMPOSITION -> rows.length,
                 _ -> selection(semantic, target, rows, application, index + 1, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A standalone guest exits its own simulated process. A checked provider
@@ -267,13 +274,13 @@ public machine install_process_exits(
     vm: @mutable |st|::InterpreterState
 ) -> bool8 {
     let count: u64 = summary.counts.boundary_machine_count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 || count > boundaries.length || vm.process_domain_id == |st|::MAX_U64 -> false,
         vm.provider_count != count || count > |st|::opt_len::<u64>(@vm.provider_machines) -> false,
         _ -> {
             let domain: u64 = vm.process_domain_id + 1u64;
             |st|::set_process_exit_context(vm, summary.identity.program_fingerprint, true, domain);
-            transition bind_exits(@boundaries[..count], vm, 0u64) && vm.external_grant_count != 0u64 {
+            match bind_exits(@boundaries[..count], vm, 0u64) && vm.external_grant_count != 0u64 {
                 true -> true,
                 false -> {
                     |st|::retire_process(vm);
@@ -281,7 +288,8 @@ public machine install_process_exits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_exits(
@@ -290,12 +298,13 @@ machine bind_exits(
     index: u64
 ) -> bool8
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    transition index == boundaries.length {
+    terminates by boundaries.length - index
+{
+    let outcome: bool8 = match index == boundaries.length {
         true -> true,
         false -> {
             let row: |calling|::BoundaryMachineRow = boundaries[index];
-            transition {
+            match {
                 row.execution.tag != |execution|::HOSTED_PRIMITIVE -> bind_exits(boundaries, vm, index + 1u64),
                 !valid_exit_pair(row, boundaries, |st|::opt_as_slice::<u64>(@vm.provider_machines)) -> false,
                 |st|::admits_external_completion_vm(vm, row.external_completion_requirement, |st|::EXTERNAL_COMPLETION_PROCESS_EXIT) ->
@@ -309,14 +318,15 @@ machine bind_exits(
                         has_process_domain: vm.has_process_domain,
                         process_domain_id: vm.process_domain_id
                     };
-                    transition |st|::install_external_completion_grant(vm, grant) {
+                    match |st|::install_external_completion_grant(vm, grant) {
                         true -> bind_exits(boundaries, vm, index + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_exit_pair(
@@ -325,7 +335,7 @@ machine valid_exit_pair(
     providers: @[u64]
 ) -> bool8 {
     let requirement: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(boundaries, primitive.external_completion_requirement);
-    transition requirement.found && requirement.index < boundaries.length && requirement.index < providers.length {
+    let outcome: bool8 = match requirement.found && requirement.index < boundaries.length && requirement.index < providers.length {
         false -> false,
         true -> {
             let row: |calling|::BoundaryMachineRow = boundaries[requirement.index];
@@ -334,7 +344,8 @@ machine valid_exit_pair(
                 && primitive.completion == row.completion && row.parameter_count == 1 && row.scalar_parameter_count == 1 && row.structural_parameter_count == 0
                 && primitive.parameter_count == 1 && primitive.scalar_parameter_count == 1 && primitive.structural_parameter_count == 0
         }
-    }
+    };
+    outcome
 }
 
 // The entry machine has already been indexed. Follow its direct calls and
@@ -347,15 +358,25 @@ machine confirm_calls(
     buffers: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> bool8
-    terminates? {
+    terminates?
+{
     let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(buffers);
     let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
     let descriptors: @[|contracts|::MachineDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
     transition {
         counts.machine_count > machines.length || counts.boundary_machine_count > rows.length -> false,
         counts.callable_descriptor_count > descriptors.length || vm.frame_depth == 0 || !vm.all_machines_indexed -> false,
-        _ -> follow(semantic, @machines[..counts.machine_count], @rows[..counts.boundary_machine_count],
-            @descriptors[..counts.callable_descriptor_count], vm, 0, 0, false)
+        _ ->
+            follow(
+                semantic,
+                @machines[..counts.machine_count],
+                @rows[..counts.boundary_machine_count],
+                @descriptors[..counts.callable_descriptor_count],
+                vm,
+                0,
+                0,
+                false
+            )
     }
 }
 
@@ -372,16 +393,17 @@ machine follow(
     block: u64,
     expanded: bool8
 ) -> bool8
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: bool8 = match {
         index == vm.indexed_op_total && block == vm.block_total -> true,
         index == vm.indexed_op_total -> {
             let blocks: @[|st|::IndexedBlock] = |st|::opt_as_slice::<|st|::IndexedBlock>(@vm.blocks);
-            transition {
+            match {
                 block >= vm.block_total || block >= blocks.length -> false,
                 _ -> {
                     let meta: |st|::BlockMeta = blocks[block].meta;
-                    transition follow_terminator(semantic, machines, rows, vm, meta.term_offset, meta.term_tag) {
+                    match follow_terminator(semantic, machines, rows, vm, meta.term_offset, meta.term_tag) {
                         false -> false,
                         true -> follow(semantic, machines, rows, descriptors, vm, index, block + 1, expanded)
                     }
@@ -391,25 +413,25 @@ machine follow(
         index > vm.indexed_op_total -> false,
         _ -> {
             let ops: @[|st|::IndexedOp] = |st|::opt_as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
-            transition index < ops.length {
+            match index < ops.length {
                 false -> false,
                 true -> {
                     let site: |st|::IndexedOp = ops[index];
                     let catalog_call: bool8 = site.op.tag == 139u8;
                     let valid: bool8 = match {
                         catalog_call -> expanded || expand_catalog(semantic, machines, descriptors, vm, 0),
-                        site.op.tag == 35u8 || |idx|::direct_operation(site.op.tag) ->
-                            follow_call(semantic, machines, rows, vm, site),
+                        site.op.tag == 35u8 || |idx|::direct_operation(site.op.tag) -> follow_call(semantic, machines, rows, vm, site),
                         _ -> site.op.tag == 122u8 || |idx|::local_operation(site.op.tag)
                     };
-                    transition valid {
+                    match valid {
                         false -> false,
                         true -> follow(semantic, machines, rows, descriptors, vm, index + 1, block, expanded || catalog_call)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine follow_call(
@@ -421,19 +443,19 @@ machine follow_call(
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.op.payload_start };
     let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-    transition {
+    let outcome: bool8 = match {
         id.status != |codec|::CODEC_OK || reader.offset > site.op.payload_end -> false,
         site.op.tag != 35u8 -> expand(semantic, machines, vm, id.value),
         _ -> {
             let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, id.value);
             let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
-            transition {
+            match {
                 !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
                 _ -> {
                     let body: u64 = bodies[slot.index];
                     let internal: bool8 = body != 0 || rows[slot.index].execution.tag == |execution|::NUMERIC_PRIMITIVE;
                     let adapter: bool8 = |st|::find_host_boundary_slot(vm, id.value).found;
-                    transition {
+                    match {
                         internal == adapter -> false,
                         body == 0 -> true,
                         _ -> expand(semantic, machines, vm, body)
@@ -441,7 +463,8 @@ machine follow_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand(
@@ -462,7 +485,7 @@ machine follow_terminator(
     offset: u64,
     tag: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         offset >= semantic.length -> false,
         tag == 17 -> {
             // A public exit may invoke a selected provider before the primitive.
@@ -471,7 +494,7 @@ machine follow_terminator(
             let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             let slot: |lookup|::BoundaryLookup = |lookup|::find_boundary_row(rows, boundary.value);
             let bodies: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
-            transition {
+            match {
                 edge.status != |codec|::CODEC_OK || boundary.status != |codec|::CODEC_OK -> false,
                 !slot.found || slot.index >= rows.length || slot.index >= bodies.length -> false,
                 _ -> {
@@ -483,18 +506,23 @@ machine follow_terminator(
         _ -> {
             mutable small: [u64; 4];
             let count: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, @mutable small[..]);
-            transition {
+            match {
                 count.status != |codec|::CODEC_OK -> false,
                 count.value <= small.length -> expand_all(semantic, machines, vm, @small[..count.value], 0),
                 _ -> {
-                    transition |dyn|::allocate_zeroed::<u64>(count.value) {
+                    match |dyn|::allocate_zeroed::<u64>(count.value) {
                         |dyn|::CreateOutcome::Failed -> false,
                         |dyn|::CreateOutcome::Ok { buffer } -> {
                             mutable owned: |dyn|::DynamicBuffer<u64> = move buffer;
                             let all: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable owned);
                             let read: |wire|::ReadU64Result = |body_wire|::terminator_callees(semantic, offset, tag, all);
-                            let valid: bool8 = read.status == |codec|::CODEC_OK && read.value == count.value && count.value <= all.length
-                                && expand_all(semantic, machines, vm, @all[..count.value], 0);
+                            let valid: bool8 = read.status == |codec|::CODEC_OK && read.value == count.value && count.value <= all.length && expand_all(
+                                semantic,
+                                machines,
+                                vm,
+                                @all[..count.value],
+                                0
+                            );
                             |dyn|::release::<u64>(move owned);
                             valid
                         }
@@ -502,19 +530,26 @@ machine follow_terminator(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_all(
-    semantic: @[u8], machines: @[|catalog|::MachineEntryRow], vm: @mutable |st|::InterpreterState, ids: @[u64], index: u64
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    vm: @mutable |st|::InterpreterState,
+    ids: @[u64],
+    index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
-    transition {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match {
         index == ids.length -> true,
         !expand(semantic, machines, vm, ids[index]) -> false,
         _ -> expand_all(semantic, machines, vm, ids, index + 1)
-    }
+    };
+    outcome
 }
 
 machine expand_catalog(
@@ -525,13 +560,15 @@ machine expand_catalog(
     index: u64
 ) -> bool8
     requires index <= descriptors.length
-    terminates by descriptors.length - index {
-    transition {
+    terminates by descriptors.length - index
+{
+    let outcome: bool8 = match {
         descriptors.length == 0 -> false,
         index == descriptors.length -> true,
         !expand(semantic, machines, vm, descriptors[index].machine_id) -> false,
         _ -> expand_catalog(semantic, machines, descriptors, vm, index + 1)
-    }
+    };
+    outcome
 }
 
 machine has_candidate(
@@ -540,7 +577,8 @@ machine has_candidate(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> false,
         rows[index].boundary == id -> true,

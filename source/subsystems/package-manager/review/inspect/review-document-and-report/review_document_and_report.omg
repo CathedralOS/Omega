@@ -56,8 +56,9 @@ machine eq_bytes_loop(
     index: u64
 ) -> bool8
     requires sa <= left_slice.length, byte_length <= left_slice.length - sa, sb <= bytes.length, byte_length <= bytes.length - sb, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             match left_slice[sa + index] == bytes[sb + index] {
                 true -> eq_bytes_loop(left_slice, sa, bytes, sb, byte_length, index + 1u64),
@@ -65,7 +66,8 @@ machine eq_bytes_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine span_starts_with(
@@ -74,7 +76,8 @@ machine span_starts_with(
     left_bound: u64,
     prefix: @[u8]
 ) -> bool8
-    requires slice <= buffer.length, left_bound <= buffer.length - slice {
+    requires slice <= buffer.length, left_bound <= buffer.length - slice
+{
     transition prefix.length <= left_bound && prefix.length <= buffer.length - slice {
         true -> eq_bytes_loop(buffer, slice, prefix, 0u64, prefix.length, 0u64),
         false -> false
@@ -87,14 +90,16 @@ machine span_ends_with(
     left_bound: u64,
     suffix: @[u8]
 ) -> bool8
-    requires slice <= buffer.length, left_bound <= buffer.length - slice {
-    transition suffix.length <= left_bound {
+    requires slice <= buffer.length, left_bound <= buffer.length - slice
+{
+    let outcome: bool8 = match suffix.length <= left_bound {
         true -> {
             let offset: u64 = left_bound - suffix.length;
             eq_bytes_loop(buffer, slice + offset, suffix, 0u64, suffix.length, 0u64)
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine span_eq_span(
@@ -105,7 +110,8 @@ machine span_eq_span(
     sb: u64,
     lb: u64
 ) -> bool8
-    requires sa <= left_slice.length, la <= left_slice.length - sa, sb <= bytes.length, lb <= bytes.length - sb {
+    requires sa <= left_slice.length, la <= left_slice.length - sa, sb <= bytes.length, lb <= bytes.length - sb
+{
     transition la == lb {
         true -> eq_bytes_loop(left_slice, sa, bytes, sb, la, 0u64),
         false -> false
@@ -117,8 +123,9 @@ machine contains_cr_loop(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         true -> {
             match buffer[index] == 13u8 {
                 true -> true,
@@ -126,7 +133,8 @@ machine contains_cr_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 data SplitLinesResult [copy] {
@@ -143,13 +151,14 @@ machine split_lf_lines_slice_loop(
 ) -> SplitLinesResult
     requires index <= buffer.length, start <= index, count <= out.length
     ensures result.count <= out.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: SplitLinesResult = match index < buffer.length {
         false -> SplitLinesResult { ok: start == buffer.length, count: count },
         true -> {
             match buffer[index] == 10u8 {
                 true -> {
-                    transition count < out.length {
+                    match count < out.length {
                         true -> {
                             out[count] = LineSpan { start: start, len: index - start };
                             split_lf_lines_slice_loop(buffer, index + 1u64, index + 1u64, count + 1u64, out)
@@ -160,7 +169,8 @@ machine split_lf_lines_slice_loop(
                 false -> split_lf_lines_slice_loop(buffer, index + 1u64, start, count, out)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eq_prefix_checked(
@@ -192,10 +202,11 @@ machine recover_lines_slice_loop(
 ) -> RecoveryResult
     requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, index <= tmpl_count, dec_idx <= index, dec_count <= dispositions_out.length
     ensures result.decision_count <= dispositions_out.length
-    terminates by tmpl_count - index {
-    transition index < tmpl_count {
+    terminates by tmpl_count - index
+{
+    let outcome: RecoveryResult = match index < tmpl_count {
         false -> {
-            transition edit_count != tmpl_count {
+            match edit_count != tmpl_count {
                 true -> RecoveryResult {
                         err: ERR_CHANGED_FINDINGS,
                         decision_count: 0,
@@ -218,7 +229,7 @@ machine recover_lines_slice_loop(
             }
         },
         true -> {
-            transition index < edit_count {
+            match index < edit_count {
                 false -> RecoveryResult {
                         err: ERR_CHANGED_FINDINGS,
                         decision_count: 0,
@@ -231,7 +242,7 @@ machine recover_lines_slice_loop(
                     let tlen: u64 = tl.len;
                     let es: u64 = element.start;
                     let elen: u64 = element.len;
-                    transition ts <= tmpl.length && tlen <= tmpl.length - ts && es <= edited.length && elen <= edited.length - es {
+                    match ts <= tmpl.length && tlen <= tmpl.length - ts && es <= edited.length && elen <= edited.length - es {
                         false -> RecoveryResult {
                                 err: ERR_CHANGED_FINDINGS,
                                 decision_count: 0,
@@ -275,7 +286,7 @@ machine recover_lines_slice_loop(
                                             }
                                         },
                                         true -> {
-                                            transition span_ends_with(tmpl, ts, tlen, "pending") && tlen >= 7u64 {
+                                            match span_ends_with(tmpl, ts, tlen, "pending") && tlen >= 7u64 {
                                                 false -> RecoveryResult {
                                                         err: ERR_CHANGED_FINDINGS,
                                                         decision_count: 0,
@@ -283,7 +294,7 @@ machine recover_lines_slice_loop(
                                                     },
                                                 true -> {
                                                     let plen: u64 = tlen - 7u64;
-                                                    transition plen <= elen && plen <= edited.length - es && eq_prefix_checked(tmpl, ts, edited, es, plen) {
+                                                    match plen <= elen && plen <= edited.length - es && eq_prefix_checked(tmpl, ts, edited, es, plen) {
                                                         false -> RecoveryResult {
                                                                 err: ERR_CHANGED_FINDINGS,
                                                                 decision_count: 0,
@@ -295,7 +306,7 @@ machine recover_lines_slice_loop(
                                                             let next_dec_idx: u64 = dec_idx + 1u64;
                                                             match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "accept", 0u64, 6u64) {
                                                                 true -> {
-                                                                    transition dec_count < dispositions_out.length {
+                                                                    match dec_count < dispositions_out.length {
                                                                         true -> {
                                                                             dispositions_out[dec_count] = DISP_ACCEPT;
                                                                             recover_lines_slice_loop(
@@ -324,7 +335,7 @@ machine recover_lines_slice_loop(
                                                                 false -> {
                                                                     match rem_len == 6u64 && eq_prefix_checked(edited, rem_start, "reject", 0u64, 6u64) {
                                                                         true -> {
-                                                                            transition dec_count < dispositions_out.length {
+                                                                            match dec_count < dispositions_out.length {
                                                                                 true -> {
                                                                                     dispositions_out[dec_count] = DISP_REJECT;
                                                                                     recover_lines_slice_loop(
@@ -396,7 +407,8 @@ machine recover_lines_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recover_review_document_into(
@@ -407,15 +419,16 @@ public machine recover_review_document_into(
     edit_lines_scratch: @mutable [LineSpan],
     dispositions_out: @mutable [u8]
 ) -> RecoveryResult
-    ensures result.decision_count <= dispositions_out.length {
-    transition edited.length > maximum_bytes {
+    ensures result.decision_count <= dispositions_out.length
+{
+    let outcome: RecoveryResult = match edited.length > maximum_bytes {
         true -> RecoveryResult {
                 err: ERR_BYTE_LIMIT,
                 decision_count: 0,
                 first_unresolved_idx: 0
             },
         false -> {
-            transition edited.length == 0u64 || edited[edited.length - 1u64] != 10u8 || contains_cr_loop(edited, 0u64) {
+            match edited.length == 0u64 || edited[edited.length - 1u64] != 10u8 || contains_cr_loop(edited, 0u64) {
                 true -> RecoveryResult {
                         err: ERR_CHANGED_FINDINGS,
                         decision_count: 0,
@@ -424,7 +437,7 @@ public machine recover_review_document_into(
                 false -> {
                     let t_split: SplitLinesResult = split_lf_lines_slice_loop(tmpl, 0u64, 0u64, 0u64, tmpl_lines_scratch);
                     let e_split: SplitLinesResult = split_lf_lines_slice_loop(edited, 0u64, 0u64, 0u64, edit_lines_scratch);
-                    transition t_split.ok && e_split.ok {
+                    match t_split.ok && e_split.ok {
                         true ->
                             recover_lines_slice_loop(
                                 tmpl,
@@ -449,7 +462,8 @@ public machine recover_review_document_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -476,7 +490,7 @@ public data ReportCheckInput [copy] {
 public machine validate_report_inputs(
     inp: ReportCheckInput
 ) -> u8 {
-    transition inp.has_accepted && inp.accepted_target != inp.requested_target {
+    let outcome: u8 = match inp.has_accepted && inp.accepted_target != inp.requested_target {
         true -> ERR_ACCEPTED_TARGET_MISMATCH,
         false -> {
             match inp.has_fresh && inp.has_unavailable {
@@ -502,7 +516,8 @@ public machine validate_report_inputs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PackageSummary [copy] {
@@ -520,8 +535,9 @@ machine package_name_needs_disambiguation_loop(
     index: u64
 ) -> bool8
     requires byte_length <= pkgs.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let position: PackageSummary = pkgs[index];
             match position.name_id == name_id && position.identity_id != owner_identity {
@@ -530,7 +546,8 @@ machine package_name_needs_disambiguation_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine package_name_needs_disambiguation(
@@ -539,7 +556,8 @@ public machine package_name_needs_disambiguation(
     name_id: u64,
     owner_identity: u64
 ) -> bool8
-    requires byte_length <= pkgs.length {
+    requires byte_length <= pkgs.length
+{
     package_name_needs_disambiguation_loop(pkgs, byte_length, name_id, owner_identity, 0u64)
 }
 
@@ -560,23 +578,26 @@ machine review_keys_nondecreasing_loop(
     requires review_count <= review_keys.length
     requires review_count >= 2u64
     requires entry_index <= review_count - 1u64
-    terminates by review_count - entry_index {
-    transition entry_index < review_count - 1u64 {
+    terminates by review_count - entry_index
+{
+    let outcome: bool8 = match entry_index < review_count - 1u64 {
         false -> true,
         true -> {
-            transition review_keys[entry_index] <= review_keys[entry_index + 1u64] {
+            match review_keys[entry_index] <= review_keys[entry_index + 1u64] {
                 true -> review_keys_nondecreasing_loop(review_keys, review_count, entry_index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reviews_sorted_by_key(
     review_keys: @[u64],
     review_count: u64
 ) -> bool8
-    requires review_count <= review_keys.length {
+    requires review_count <= review_keys.length
+{
     transition review_count <= 1u64 {
         true -> true,
         false -> review_keys_nondecreasing_loop(review_keys, review_count, 0u64)
@@ -594,20 +615,21 @@ machine review_lower_bound(
     requires low_index <= review_count
     requires remaining_span <= review_count - low_index
     ensures result <= review_count
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= review_count - low_index {
+            match half_span < remaining_span && half_span <= review_count - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     let tail_span: u64 = remaining_span - half_span;
-                    transition tail_span >= 1u64 {
+                    match tail_span >= 1u64 {
                         false -> low_index,
                         true -> {
-                            transition review_keys[middle_index] < target_key {
+                            match review_keys[middle_index] < target_key {
                                 true -> review_lower_bound(review_keys, review_count, target_key, middle_index + 1u64, tail_span - 1u64),
                                 false -> review_lower_bound(review_keys, review_count, target_key, low_index, half_span)
                             }
@@ -616,7 +638,8 @@ machine review_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_reviews(
@@ -632,16 +655,18 @@ machine count_matching_reviews(
     requires available_count == review_count - start_index
     requires matched_count <= available_count
     ensures result <= available_count
-    terminates by available_count - matched_count {
-    transition matched_count < available_count {
+    terminates by available_count - matched_count
+{
+    let outcome: u64 = match matched_count < available_count {
         false -> matched_count,
         true -> {
-            transition review_keys[start_index + matched_count] == target_key {
+            match review_keys[start_index + matched_count] == target_key {
                 false -> matched_count,
                 true -> count_matching_reviews(review_keys, review_count, target_key, start_index, available_count, matched_count + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `report.rs::ReviewLookup::DirectSorted`: O(log N) range lookup directly
@@ -653,7 +678,8 @@ public machine find_review_range_direct_sorted(
 ) -> ReviewKeyRange
     requires review_count <= review_keys.length
     ensures result.start_index <= review_count
-    ensures result.match_count <= review_count - result.start_index {
+    ensures result.match_count <= review_count - result.start_index
+{
     let start_index: u64 = review_lower_bound(review_keys, review_count, target_key, 0u64, review_count);
     let match_count: u64 = count_matching_reviews(review_keys, review_count, target_key, start_index, review_count - start_index, 0u64);
     ReviewKeyRange { start_index: start_index, match_count: match_count }

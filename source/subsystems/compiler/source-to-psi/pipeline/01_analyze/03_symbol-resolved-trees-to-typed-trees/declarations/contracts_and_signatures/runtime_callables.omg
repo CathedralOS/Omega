@@ -66,7 +66,7 @@ public machine classify_named_requirement_contract_eligibility(
     has_lifetime_parameters: bool8,
     trait_type_param_kinds: @[u32]
 ) -> u32 {
-    match !owner_matches_lexical_owner {
+    let outcome: u32 = match !owner_matches_lexical_owner {
         true -> REQ_CONTRACT_OWNER_MISMATCH,
         false ->
             match has_lifetime_parameters {
@@ -77,15 +77,17 @@ public machine classify_named_requirement_contract_eligibility(
                         false -> REQ_CONTRACT_NEEDS_CLOSED_TRAIT_APP
                     }
             }
-    }
+    };
+    outcome
 
     machine all_const_or_value(
         kinds: @[u32],
         cursor: u64
     ) -> bool8
         requires cursor <= kinds.length
-        terminates by kinds.length - cursor {
-        transition cursor >= kinds.length {
+        terminates by kinds.length - cursor
+    {
+        let outcome: bool8 = match cursor >= kinds.length {
             true -> true,
             false -> {
                 let kind: u32 = kinds[cursor];
@@ -94,7 +96,8 @@ public machine classify_named_requirement_contract_eligibility(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -107,12 +110,12 @@ public machine classify_runtime_boundary_slot_view(
     carrier_nodes: @[CallableCarrierNode],
     destination_index: u32
 ) -> u32 {
-    transition owner_is_const || !source_names_boundary_slot {
+    let outcome: u32 = match owner_is_const || !source_names_boundary_slot {
         true -> BOUNDARY_VIEW_ALLOW,
         false -> {
             let carrier: CalleeContractPeelOutcome = peel_runtime_callee_contract(carrier_nodes, destination_index);
             // Only a resolved, ordinary non-callable can accept the view.
-            transition carrier.status != CALLEE_PEEL_NOT_CALLABLE || (carrier.carrier_index as u64) >= carrier_nodes.length {
+            match carrier.status != CALLEE_PEEL_NOT_CALLABLE || (carrier.carrier_index as u64) >= carrier_nodes.length {
                 true -> BOUNDARY_VIEW_REJECT,
                 false ->
                     match carrier_nodes[carrier.carrier_index as u64].node_kind == CALLABLE_NODE_STATIC_RECORD_SCHEMA {
@@ -121,7 +124,8 @@ public machine classify_runtime_boundary_slot_view(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_named_value` finite-family parameter validation: verifies
@@ -132,14 +136,15 @@ public machine check_finite_callable_family_parameters(
     machine_parameters: @[MachineFamilyParamRow],
     family_parameters: @[FamilySignatureParamRow]
 ) -> u32 {
-    transition static_argument_count > machine_parameters.length {
+    let outcome: u32 = match static_argument_count > machine_parameters.length {
         true -> FAMILY_CHECK_ARITY_MISMATCH,
         false ->
             match machine_parameters.length - static_argument_count != family_parameters.length {
                 true -> FAMILY_CHECK_ARITY_MISMATCH,
                 false -> scan_family_parameters(machine_parameters, family_parameters, static_argument_count, 0u64)
             }
-    }
+    };
+    outcome
 
     machine scan_family_parameters(
         machine_parameters: @[MachineFamilyParamRow],
@@ -149,11 +154,12 @@ public machine check_finite_callable_family_parameters(
     ) -> u32
         requires machine_index <= machine_parameters.length
         requires family_index <= family_parameters.length
-        terminates by family_parameters.length - family_index {
-        transition family_index >= family_parameters.length {
+        terminates by family_parameters.length - family_index
+    {
+        let outcome: u32 = match family_index >= family_parameters.length {
             true -> FAMILY_CHECK_OK,
             false -> {
-                transition machine_index >= machine_parameters.length {
+                match machine_index >= machine_parameters.length {
                     true -> FAMILY_CHECK_ARITY_MISMATCH,
                     false -> {
                         let machine_parameter: MachineFamilyParamRow = machine_parameters[machine_index];
@@ -174,7 +180,8 @@ public machine check_finite_callable_family_parameters(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -192,8 +199,9 @@ public machine peel_runtime_callee_contract(
         steps: u64
     ) -> CalleeContractPeelOutcome
         requires steps <= nodes.length
-        terminates by nodes.length - steps {
-        transition steps >= nodes.length || (current as u64) >= nodes.length {
+        terminates by nodes.length - steps
+    {
+        let outcome: CalleeContractPeelOutcome = match steps >= nodes.length || (current as u64) >= nodes.length {
             true -> CalleeContractPeelOutcome {
                     status: CALLEE_PEEL_STALE_OR_CYCLIC,
                     carrier_index: current,
@@ -230,7 +238,8 @@ public machine peel_runtime_callee_contract(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,7 +249,7 @@ public machine operator_parameter_modes_equal(
     earlier: @[OperatorParamModeRow],
     later: @[OperatorParamModeRow]
 ) -> bool8 {
-    match earlier.length != later.length {
+    transition earlier.length != later.length {
         true -> false,
         false -> scan_modes(earlier, later, 0u64)
     }
@@ -252,8 +261,9 @@ public machine operator_parameter_modes_equal(
     ) -> bool8
         requires earlier.length == later.length
         requires cursor <= earlier.length
-        terminates by earlier.length - cursor {
-        transition cursor >= earlier.length {
+        terminates by earlier.length - cursor
+    {
+        let outcome: bool8 = match cursor >= earlier.length {
             true -> true,
             false -> {
                 let earlier_mode: OperatorParamModeRow = earlier[cursor];
@@ -263,6 +273,7 @@ public machine operator_parameter_modes_equal(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

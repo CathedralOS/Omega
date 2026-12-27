@@ -11,7 +11,7 @@ public machine message_for_family(
     fallback: @[u8]
 ) -> @[u8] {
     let posix: bool8 = family == |targets|::FAMILY_LINUX || family == |targets|::FAMILY_MACOS;
-    match kind {
+    let outcome: @[u8] = match kind {
         |fs|::ErrorKind::AlreadyExists ->
             match posix {
                 true -> "File exists (os error 17)",
@@ -29,7 +29,8 @@ public machine message_for_family(
             },
         |fs|::ErrorKind::PermissionDenied -> "Permission denied",
         _ -> fallback
-    }
+    };
+    outcome
 }
 
 public machine message(

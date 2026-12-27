@@ -657,7 +657,7 @@ const INFIX_POLICY_BY_PUNCT: [u8; |punct|::PUNCT_COUNT] = [
 machine operator_from_tag(
     tag: u8
 ) -> |values|::BinaryOperator {
-    match tag {
+    transition tag {
         0u8 -> |values|::BinaryOperator::Add,
         1u8 -> |values|::BinaryOperator::And,
         2u8 -> |values|::BinaryOperator::BitwiseAnd,
@@ -683,7 +683,7 @@ public machine infix_for_code(
     code: u8
 ) -> Infix {
     let offset: u8 = code -% |tokens|::PUNCT_BASE;
-    match offset < |punct|::PUNCT_COUNT {
+    let outcome: Infix = match offset < |punct|::PUNCT_COUNT {
         true ->
             Infix {
                 operator: operator_from_tag(INFIX_OP_TAG_BY_PUNCT[offset as u64]),
@@ -691,7 +691,8 @@ public machine infix_for_code(
                 policy: INFIX_POLICY_BY_PUNCT[offset as u64]
             },
         false -> Infix { .. }
-    }
+    };
+    outcome
 }
 
 public machine is_comparison(
@@ -713,7 +714,7 @@ machine infix(
 public machine compound_operator(
     code: u8
 ) -> Infix {
-    transition code >= |tokens|::PUNCT_BASE {
+    let outcome: Infix = match code >= |tokens|::PUNCT_BASE {
         false -> Infix { .. },
         true ->
             match code - |tokens|::PUNCT_BASE {
@@ -745,7 +746,8 @@ public machine compound_operator(
                     },
                 _ -> Infix { .. }
             }
-    }
+    };
+    outcome
 }
 
 public machine binary_node(
@@ -778,7 +780,7 @@ public machine next_operator(
     cursor: |input|::ParserCursor
 ) -> Operator {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition INFIX_PRECEDENCE_BY_CODE[code as u64] == 0u8 || code < |tokens|::PUNCT_BASE || code >= |input|::PUNCT_COMMA {
+    let outcome: Operator = match INFIX_PRECEDENCE_BY_CODE[code as u64] == 0u8 || code < |tokens|::PUNCT_BASE || code >= |input|::PUNCT_COMMA {
         true -> Operator { rest: cursor, .. },
         false -> {
             let candidate: Infix = infix_for_code(code);
@@ -788,7 +790,7 @@ public machine next_operator(
                 span: |rel|::SyntaxSpan { start: first.start as u32, end: first.end as u32 }
             };
             let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
-            transition code == greater && (cursor.pos as u64) < |tokens|::COMPACT_MAX_TOKENS - 1u64 && (cursor.pos as u64) + 1u64 < (cursor.end as u64)
+            match code == greater && (cursor.pos as u64) < |tokens|::COMPACT_MAX_TOKENS - 1u64 && (cursor.pos as u64) + 1u64 < (cursor.end as u64)
                     && (cursor.pos as u64) + 1u64 < stream.token_len && |tokens|::stream_kind(stream, (cursor.pos as u64) + 1u64) == greater {
                 true -> take_right_shift(stream, cursor, span),
                 false -> Operator {
@@ -799,7 +801,8 @@ public machine next_operator(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The policy suffix belongs to the spelling. Only the two angles
@@ -809,7 +812,8 @@ machine take_right_shift(
     cursor: |input|::ParserCursor,
     first: |rel|::SyntaxSourceSpan
 ) -> Operator
-    requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64 {
+    requires cursor.pos < |tokens|::COMPACT_MAX_TOKENS - 1u64
+{
     let suffix_pos: u64 = (cursor.pos as u64) + 2u64;
     let suffix_code: u8 = match suffix_pos < cursor.end && suffix_pos < stream.token_len && suffix_pos < |tokens|::COMPACT_MAX_TOKENS {
         true -> |tokens|::stream_kind(stream, suffix_pos),

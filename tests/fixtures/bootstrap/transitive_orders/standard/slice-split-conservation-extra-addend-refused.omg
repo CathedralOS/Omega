@@ -1,6 +1,6 @@
 machine scan(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low { low }
 machine bad(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && span <= s.length - low {
-    match span == 0u64 {
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let rem: u64 = span - 1u64;
@@ -16,6 +16,7 @@ machine bad(s: @[u8], low: u64, span: u64) -> u64 requires low <= s.length && sp
                 _ -> low
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { let a: [u8; 4] = [0u8,0u8,0u8,0u8]; let _r: u64 = bad(@a[..], 0u64, 4u64); 42 }

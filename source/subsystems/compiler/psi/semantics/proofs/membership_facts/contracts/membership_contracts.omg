@@ -102,14 +102,15 @@ public machine is_result_subject(
     result: SubjectBinding,
     row: ContractRow
 ) -> bool8 {
-    match result.kind == BIND_SCALAR && row.kind == ROW_SCALAR_VALUE {
+    let outcome: bool8 = match result.kind == BIND_SCALAR && row.kind == ROW_SCALAR_VALUE {
         true -> result.formal_id == row.root_id,
         _ ->
             match result.kind == BIND_STRUCTURAL && (row.kind == ROW_STRUCTURAL || row.kind == ROW_SCALAR_FIELD) {
                 true -> result.formal_id == row.root_id,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `bind_result`: aligns formal contract result with checked
@@ -127,7 +128,7 @@ public machine bind_result(
             actual_id: 0u64
         }
     };
-    match formal.kind == BIND_UNIT && actual.kind == BIND_UNIT {
+    let outcome: BindResultOut = match formal.kind == BIND_UNIT && actual.kind == BIND_UNIT {
         true -> BindResultOut {
                 ok: true,
                 binding: SubjectBinding {
@@ -151,7 +152,8 @@ public machine bind_result(
                     },
                 _ -> invalid
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `SubjectBinding::membership`: validates domain declaration,
@@ -173,7 +175,7 @@ public machine bind_membership_fact(
         domain_kind: DOM_SCALAR,
         domain_id: 0u64
     };
-    match row.kind == ROW_SCALAR_VALUE {
+    let outcome: BoundFactOut = match row.kind == ROW_SCALAR_VALUE {
         true ->
             match binding.kind == BIND_SCALAR && row.root_id == binding.formal_id && row.subject_carrier_id == binding.carrier_id {
                 false -> invalid,
@@ -233,7 +235,8 @@ public machine bind_membership_fact(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `structural_declaration`: emits whole-place facts followed by
@@ -246,7 +249,7 @@ public machine collect_structural_declarations(
     out: @mutable [EmittedFact]
 ) -> u64 {
     let after_whole: u64 = emit_whole_loop(root_place, whole_domains, out, 0u64, 0u64);
-    match after_whole <= out.length {
+    transition after_whole <= out.length {
         true -> emit_projected_loop(root_place, projected, path_pool, out, 0u64, after_whole),
         _ -> after_whole
     }
@@ -273,8 +276,9 @@ machine find_domain_carrier(
     index: u64
 ) -> u64
     requires index <= domains.length
-    terminates by domains.length - index {
-    match index >= domains.length {
+    terminates by domains.length - index
+{
+    let outcome: u64 = match index >= domains.length {
         true -> domains.length,
         _ -> {
             let depth: DomainCarrier = domains[index];
@@ -283,7 +287,8 @@ machine find_domain_carrier(
                 _ -> find_domain_carrier(domains, kind, id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u64(
@@ -293,14 +298,16 @@ machine copy_u64(
     offset: u64
 ) -> u64
     requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
-    terminates by source.length - index {
-    match index >= source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index >= source.length {
         true -> 0u64,
         _ -> {
             destination[offset + index] = source[index];
             copy_u64(source, destination, index + 1u64, offset)
         }
-    }
+    };
+    outcome
 }
 
 machine has_all_elements(
@@ -309,15 +316,17 @@ machine has_all_elements(
     end: u64
 ) -> bool8
     requires current <= end && end <= pool.length
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: bool8 = match current >= end {
         true -> false,
         _ ->
             match pool[current].kind == SEG_ALL_ELEMENTS {
                 true -> true,
                 _ -> has_all_elements(pool, current + 1u64, end)
             }
-    }
+    };
+    outcome
 }
 
 machine emit_whole_loop(
@@ -328,8 +337,9 @@ machine emit_whole_loop(
     count: u64
 ) -> u64
     requires index <= whole.length && count <= out.length
-    terminates by whole.length - index {
-    match index >= whole.length {
+    terminates by whole.length - index
+{
+    let outcome: u64 = match index >= whole.length {
         true -> count,
         _ ->
             match count < out.length {
@@ -345,7 +355,8 @@ machine emit_whole_loop(
                 },
                 _ -> count
             }
-    }
+    };
+    outcome
 }
 
 machine emit_projected_loop(
@@ -357,8 +368,9 @@ machine emit_projected_loop(
     count: u64
 ) -> u64
     requires index <= projected.length && count <= out.length
-    terminates by projected.length - index {
-    match index >= projected.length {
+    terminates by projected.length - index
+{
+    let outcome: u64 = match index >= projected.length {
         true -> count,
         _ -> {
             let position: ProjectedQual = projected[index];
@@ -392,7 +404,8 @@ machine emit_projected_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_pair_loop(
@@ -405,8 +418,9 @@ machine restore_pair_loop(
     count: u64
 ) -> u64
     requires index <= pairs.length && count <= out.length
-    terminates by pairs.length - index {
-    match index >= pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u64 = match index >= pairs.length {
         true -> count,
         _ -> {
             let pair: MutableParamPair = pairs[index];
@@ -426,7 +440,8 @@ machine restore_pair_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_whole_range(
@@ -438,8 +453,9 @@ machine restore_whole_range(
     count: u64
 ) -> u64
     requires offset <= pair.whole_len && count <= out.length
-    terminates by pair.whole_len - offset {
-    match offset >= pair.whole_len {
+    terminates by pair.whole_len - offset
+{
+    let outcome: u64 = match offset >= pair.whole_len {
         true -> count,
         _ -> {
             let w_ok: bool8 = pair.whole_start <= whole_pool.length && offset < whole_pool.length - pair.whole_start;
@@ -466,7 +482,8 @@ machine restore_whole_range(
                 _ -> restore_whole_range(pair, whole_pool, path_pool, out, offset + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_proj_range(
@@ -478,8 +495,9 @@ machine restore_proj_range(
     count: u64
 ) -> u64
     requires offset <= pair.proj_len && count <= out.length
-    terminates by pair.proj_len - offset {
-    transition {
+    terminates by pair.proj_len - offset
+{
+    let outcome: u64 = match {
         offset >= pair.proj_len -> count,
         pair.proj_start > proj_pool.length || offset >= proj_pool.length - pair.proj_start ->
             restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count),
@@ -509,7 +527,8 @@ machine restore_proj_range(
                 _ -> restore_proj_range(pair, proj_pool, path_pool, out, offset + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine first_path_seg(
@@ -533,7 +552,8 @@ machine last_path_seg(
     actual_start: u64,
     actual_len: u64
 ) -> u64
-    requires actual_start <= path_pool.length && actual_len <= path_pool.length - actual_start {
+    requires actual_start <= path_pool.length && actual_len <= path_pool.length - actual_start
+{
     transition {
         pos_len > 0u64 && pos_end > 0u64 && pos_end - 1u64 < path_pool.length -> path_pool[pos_end - 1u64].value,
         actual_len > 0u64 && actual_start + actual_len - 1u64 < path_pool.length -> path_pool[actual_start + actual_len - 1u64].value,

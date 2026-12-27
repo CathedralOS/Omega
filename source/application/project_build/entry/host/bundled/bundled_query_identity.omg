@@ -28,7 +28,7 @@ public machine matches(
 ) -> bool8 {
     let start: u64 = directory.start;
     let end: u64 = directory.end;
-    transition {
+    let outcome: bool8 = match {
         !package_receiver(variant, name) -> false,
         !directory.directory || start >= end || end > bytes.length -> false,
         _ -> {
@@ -36,5 +36,6 @@ public machine matches(
             let expected: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, name, library, @bytes[start..end]);
             |views|::view_bytes_equal(@key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected[..])
         }
-    }
+    };
+    outcome
 }

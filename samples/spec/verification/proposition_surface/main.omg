@@ -47,10 +47,10 @@ machine exercise(
     main: @mutable Main
 ) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    transition terminal_constant() == 7 && narrow_literal() == 127 {
+    match terminal_constant() == 7 && narrow_literal() == 127 {
         true -> pass(main),
         _ -> fail(main)
-    }
+    };
 
     machine pass(
         main: @mutable Main

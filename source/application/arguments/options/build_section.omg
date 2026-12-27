@@ -34,14 +34,14 @@ public machine take(
 ) -> Step {
     let index: u64 = cursor.count;
     let start: u64 = cursor.used;
-    transition {
+    let outcome: Step = match {
         stop_at_guest && token.length == 2 && token[0] == 45u8 && token[1] == 45u8 -> Step::Guest,
         !|observation|::valid_utf8(token) -> Step::Refused { issue: Issue::InvalidUtf8 },
         !|observation|::no_nul(token) -> Step::Refused { issue: Issue::Nul },
         index >= spans.length -> Step::Refused { issue: Issue::Capacity },
         _ -> {
             let written: |storage|::WriteResult = |storage|::write_bytes(pool, start, token);
-            transition written.ok {
+            match written.ok {
                 false -> Step::Refused { issue: Issue::Capacity },
                 true -> {
                     spans[index] = |views|::FieldSpan { offset: start, length: token.length };
@@ -51,13 +51,14 @@ public machine take(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine diagnostic(
     issue: Issue
 ) -> @[u8] {
-    match issue {
+    let outcome: @[u8] = match issue {
         Issue::BeforeRoot { short } ->
             match short {
                 true -> "-- must follow the Build source path",
@@ -67,5 +68,6 @@ public machine diagnostic(
         Issue::InvalidUtf8 -> "Build arguments must be UTF-8",
         Issue::Nul -> "Build arguments cannot contain NUL",
         Issue::Capacity -> "Build arguments exceed hosted storage"
-    }
+    };
+    outcome
 }

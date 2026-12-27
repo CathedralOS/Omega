@@ -159,7 +159,7 @@ public machine test_statement_tail_and_block_value_admission()
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Call, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Expression, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::LocalData, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
-    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Dispatch, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
+    assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::Dispatch, false) == |statements|::BLOCK_STATEMENT_REFUSED);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::CrashTransition, false) == |statements|::BLOCK_STATEMENT_ALLOWED);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::BareValueTransition, true) == |statements|::BLOCK_STATEMENT_TAIL_VALUE);
     assert_true(|statements|::classify_block_value_statement(|statements|::BlockStatementKind::BareValueTransition, false) == |statements|::BLOCK_STATEMENT_REFUSED);
@@ -324,11 +324,14 @@ machine header(
         terminates by kinds.length - index
         crashes? Trap
     {
-        transition index < kinds.length {
+        match index < kinds.length {
             true -> {
                 assert_true(|tokens|::stream_push_raw(stream, kinds[index], index as u32));
-                push(stream, kinds, index + 1u64)
             },
+            false -> {}
+        };
+        transition index < kinds.length {
+            true -> push(stream, kinds, index + 1u64),
             false -> {}
         }
     }
@@ -342,7 +345,7 @@ machine expression_frame(
 ) -> |subjects|::SubjectFrame
     crashes? Trap
 {
-    match step {
+    let accepted: |subjects|::SubjectFrame = match step {
         |subjects|::SubjectStep::Expression { frame, context } -> {
             assert_true(context == |context|::CTX_NO_STRUCT_LITERAL);
             assert_true(frame.cursor.pos == position && frame.cursor.end == end && frame.list == list);
@@ -351,7 +354,8 @@ machine expression_frame(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    accepted
 }
 
 machine expect_captures(
@@ -949,7 +953,7 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                     // sequence: empty block parses zero statements cleanly through entrypoints.
                     assert_true(|entry|::parse_statements(source, @stream, |input|::cursor_advance(@stream, cursor), 1u32, false, @mutable tables) in |sequence|::Result::Parsed);
 
-                    // sequence (#23958): `asm` inside a block value reports Issue::BlockStatement
+                    // sequence (#23958): an arm block is rejected at its opening brace
                     // before retired-statement rejection; top-level `asm` still reports RetiredStatement.
                     let block_asm_source: @[u8] = "transition{_->{asm;}}";
                     match |tokens|::compact_token_stream_create() {
@@ -972,7 +976,7 @@ public machine test_statements_and_transitions_entrypoints_wiring()
                             |trees|::clear(@mutable tables);
                             let block_asm_cursor: |input|::ParserCursor = |input|::cursor_new(@block_asm_stream, 1u32);
                             match |sequence|::parse_statements(block_asm_source, @block_asm_stream, block_asm_cursor, 1u32, false, @mutable tables) {
-                                |sequence|::Result::Refused { issue,.. } -> assert_true(issue in |sequence|::Issue::BlockStatement),
+                                |sequence|::Result::Refused { issue,.. } -> assert_true(issue in |sequence|::Issue::TransitionArmBlock),
                                 _ -> {
                                     crash Trap;
                                 }
@@ -1084,7 +1088,7 @@ machine fill_135_member_chain(
     requires index <= 135u64
     terminates by 135u64 - index
 {
-    transition index < 135u64 {
+    match index < 135u64 {
         true -> {
             let member_slot: u32 = |values|::store_member(
                 exprs,
@@ -1094,8 +1098,11 @@ machine fill_135_member_chain(
                 }
             );
             |values|::expr_nodes_set(exprs, index + 1u64, |values|::ExpressionNode::Member { slot: member_slot });
-            fill_135_member_chain(exprs, index + 1u64)
         },
+        false -> {}
+    };
+    transition index < 135u64 {
+        true -> fill_135_member_chain(exprs, index + 1u64),
         false -> {}
     }
 }

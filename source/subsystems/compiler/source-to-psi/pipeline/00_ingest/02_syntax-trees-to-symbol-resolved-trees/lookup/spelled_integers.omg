@@ -17,14 +17,15 @@ machine builtin(
 ) -> u32 {
     let name: u32 = |side|::intern_name(@mutable resolved.names, spelling);
     let known: u32 = |side|::find_direct_child_in_namespace(resolved, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE);
-    transition {
+    let outcome: u32 = match {
         name == 0 -> {
             |side|::record_name_capacity(resolved, 0, 0, 0, 0);
             |side|::SYMBOL_NONE
         },
         known != |side|::SYMBOL_NONE -> known,
         _ -> |side|::insert_symbol_raw(resolved, |side|::KIND_BUILTIN_TYPE, |side|::ROOT_SYMBOL, name, true, |side|::NO_ROOT_DECLARATION, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine record(
@@ -33,7 +34,7 @@ machine record(
 ) {
     // The fixed integer root roster is present on every page. Boolean
     // widths have no fixed slots, including those used by the roster.
-    transition spelling.length >= 2u64 {
+    match spelling.length >= 2u64 {
         false -> {},
         true -> {
             let lead: u8 = spelling[0u64];
@@ -48,14 +49,14 @@ machine record(
                 },
                 _ -> false
             };
-            transition additional {
+            match additional {
                 true -> {
                     _ = builtin(spelling, resolved);
                 },
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine names(
@@ -66,8 +67,9 @@ machine names(
     resolved: @mutable |side|::ResolvedSyntaxSideTable
 )
     requires index <= path.length
-    terminates by path.length - index {
-    transition index < path.length && |side|::is_ok(resolved) {
+    terminates by path.length - index
+{
+    match index < path.length && |side|::is_ok(resolved) {
         true -> {
             let id: |ids|::Identifier = path[index];
             let start: u64 = id.source_span.span.start as u64;
@@ -98,7 +100,7 @@ machine names(
             names(source, arena, path, index + 1, resolved)
         },
         false -> {}
-    }
+    };
 }
 
 machine selection(
@@ -110,7 +112,7 @@ machine selection(
 ) {
     let first: u64 = path.start.arena_index as u64;
     let count: u64 = path.count as u64;
-    transition first > 0 && count > 0 && first <= table.path_members.length && count <= table.path_members.length - (first - 1) {
+    match first > 0 && count > 0 && first <= table.path_members.length && count <= table.path_members.length - (first - 1) {
         true -> {
             let used: u64 = match include_last {
                 true -> count,
@@ -119,7 +121,7 @@ machine selection(
             names(source, @table.path_text, @|values|::expr_path_members_slice(table)[(first - 1)..(first - 1 + used)], 0, resolved);
         },
         false -> {}
-    }
+    };
 }
 
 public machine ensure_expression_name(
@@ -174,8 +176,9 @@ public machine install_types_and_static_args(
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires index <= limit && limit <= table.static_arguments.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let keep_going: bool8 = match |values|::expr_static_arguments_get(table, index) {
                     |values|::StaticMachineArgument::Name { path,.. } -> {
@@ -186,13 +189,13 @@ public machine install_types_and_static_args(
                     |values|::StaticMachineArgument::EvidenceProjection -> true,
                     |values|::StaticMachineArgument::ConstLiteral -> true
                 };
-                transition keep_going {
+                match keep_going {
                     true -> arguments(source, table, index + 1, limit, resolved),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -226,8 +229,9 @@ public machine install(
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires index <= limit && limit <= table.nodes.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let keep_going: bool8 = match |values|::expr_nodes_get(table, index) {
                     |values|::ExpressionNode::Name { members, extra } -> {
@@ -277,13 +281,13 @@ public machine install(
                     |values|::ExpressionNode::Unary -> true,
                     |values|::ExpressionNode::Binary -> true
                 };
-                transition keep_going {
+                match keep_going {
                     true -> expressions(source, table, index + 1, limit, resolved),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine arguments(
@@ -294,8 +298,9 @@ public machine install(
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires index <= limit && limit <= table.static_arguments.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let keep_going: bool8 = match |values|::expr_static_arguments_get(table, index) {
                     |values|::StaticMachineArgument::Name { path,.. } -> {
@@ -306,13 +311,13 @@ public machine install(
                     |values|::StaticMachineArgument::EvidenceProjection -> true,
                     |values|::StaticMachineArgument::ConstLiteral -> true
                 };
-                transition keep_going {
+                match keep_going {
                     true -> arguments(source, table, index + 1, limit, resolved),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -328,7 +333,7 @@ public machine literal_application(
 ) -> u32 {
     let first: u64 = base.path.start.arena_index as u64;
     let at: u64 = arguments.start.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         base.qualifier.kind != |ids|::IDENT_KIND_MISSING || base.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
             0,
         arguments.count != 1 || at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
@@ -336,14 +341,14 @@ public machine literal_application(
             let head: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, first - 1);
             let start: u64 = head.source_span.span.start as u64;
             let end: u64 = head.source_span.span.end as u64;
-            transition {
+            match {
                 head.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start >= end || end > source.length -> 0,
                 _ -> {
                     let family: @[u8] = @source[start..end];
                     let integer: bool8 = family.length == 1 && (family[0] == 117 || family[0] == 105);
                     let argument: |rel|::PageHandle = |types|::tref_arguments_get(@tables.type_references, at - 1);
                     let width: u64 = literal_width(tables, argument);
-                    transition {
+                    match {
                         width == 0 || (!integer && !|side|::spelling_equals(family, "bool")) -> 0,
                         integer && width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
                             |side|::record_capacity(
@@ -362,7 +367,7 @@ public machine literal_application(
                             // Four bytes for "bool" plus at most twenty decimal digits.
                             mutable text: [u8; 24];
                             let size: u64 = |carrier|::format_width_spelling(family, width, @mutable text[..]);
-                            transition size > 0 && size <= text.length {
+                            match size > 0 && size <= text.length {
                                 true -> builtin(@text[..size], resolved),
                                 false -> 0
                             }
@@ -371,21 +376,22 @@ public machine literal_application(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine literal_width(
         tables: @|trees|::SyntaxTreeTables,
         argument: |rel|::PageHandle
     ) -> u64 {
         let index: u64 = argument.arena_index as u64;
-        transition index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
+        let outcome: u64 = match index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
             false -> 0,
             true -> {
                 let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, index - 1);
-                transition node {
+                match node {
                     |types|::TypeReferenceNode::ConstExpression { expression } -> {
                         let slot: u64 = expression.arena_index as u64;
-                        transition slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length {
+                        match slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length {
                             false -> 0,
                             true -> {
                                 let literal: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, slot - 1);
@@ -405,6 +411,7 @@ public machine literal_application(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }

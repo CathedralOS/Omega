@@ -22,7 +22,8 @@ public data Classification<Payload [copy]> [copy] {
 public machine from_bits(
     bits: u32
 ) -> f32
-    ensures to_bits(result) == bits {
+    ensures to_bits(result) == bits
+{
     let view: @f32 = @bits as @f32;
     let value: f32 = $view;
     value
@@ -31,7 +32,8 @@ public machine from_bits(
 public machine from_bits(
     bits: u64
 ) -> f64
-    ensures to_bits(result) == bits {
+    ensures to_bits(result) == bits
+{
     let view: @f64 = @bits as @f64;
     let value: f64 = $view;
     value
@@ -40,21 +42,24 @@ public machine from_bits(
 public machine to_bits(
     value: f32
 ) -> u32
-    ensures result == $(@value as @u32) {
+    ensures result == $(@value as @u32)
+{
     $(@value as @u32)
 }
 
 public machine to_bits(
     value: f64
 ) -> u64
-    ensures result == $(@value as @u64) {
+    ensures result == $(@value as @u64)
+{
     $(@value as @u64)
 }
 
 public machine min<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0xFF7FFFFFu32) || (T == f64 && to_bits(result) == 0xFFEFFFFFFFFFFFFFu64) {
+    ensures (T == f32 && to_bits(result) == 0xFF7FFFFFu32) || (T == f64 && to_bits(result) == 0xFFEFFFFFFFFFFFFFu64)
+{
     transition T == f32 {
         true -> from_bits(0xFF7FFFFFu32),
         _ -> from_bits(0xFFEFFFFFFFFFFFFFu64)
@@ -64,7 +69,8 @@ public machine min<T>(
 public machine max<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x7F7FFFFFu32) || (T == f64 && to_bits(result) == 0x7FEFFFFFFFFFFFFFu64) {
+    ensures (T == f32 && to_bits(result) == 0x7F7FFFFFu32) || (T == f64 && to_bits(result) == 0x7FEFFFFFFFFFFFFFu64)
+{
     transition T == f32 {
         true -> from_bits(0x7F7FFFFFu32),
         _ -> from_bits(0x7FEFFFFFFFFFFFFFu64)
@@ -74,7 +80,8 @@ public machine max<T>(
 public machine min_positive_normal<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x00800000u32) || (T == f64 && to_bits(result) == 0x0010000000000000u64) {
+    ensures (T == f32 && to_bits(result) == 0x00800000u32) || (T == f64 && to_bits(result) == 0x0010000000000000u64)
+{
     transition T == f32 {
         true -> from_bits(0x00800000u32),
         _ -> from_bits(0x0010000000000000u64)
@@ -84,7 +91,8 @@ public machine min_positive_normal<T>(
 public machine min_positive_subnormal<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x00000001u32) || (T == f64 && to_bits(result) == 0x0000000000000001u64) {
+    ensures (T == f32 && to_bits(result) == 0x00000001u32) || (T == f64 && to_bits(result) == 0x0000000000000001u64)
+{
     transition T == f32 {
         true -> from_bits(0x00000001u32),
         _ -> from_bits(0x0000000000000001u64)
@@ -94,7 +102,8 @@ public machine min_positive_subnormal<T>(
 public machine max_subnormal<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x007FFFFFu32) || (T == f64 && to_bits(result) == 0x000FFFFFFFFFFFFFu64) {
+    ensures (T == f32 && to_bits(result) == 0x007FFFFFu32) || (T == f64 && to_bits(result) == 0x000FFFFFFFFFFFFFu64)
+{
     transition T == f32 {
         true -> from_bits(0x007FFFFFu32),
         _ -> from_bits(0x000FFFFFFFFFFFFFu64)
@@ -104,7 +113,8 @@ public machine max_subnormal<T>(
 public machine epsilon<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x34000000u32) || (T == f64 && to_bits(result) == 0x3CB0000000000000u64) {
+    ensures (T == f32 && to_bits(result) == 0x34000000u32) || (T == f64 && to_bits(result) == 0x3CB0000000000000u64)
+{
     transition T == f32 {
         true -> from_bits(0x34000000u32),
         _ -> from_bits(0x3CB0000000000000u64)
@@ -114,7 +124,8 @@ public machine epsilon<T>(
 public machine infinity<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x7F800000u32) || (T == f64 && to_bits(result) == 0x7FF0000000000000u64) {
+    ensures (T == f32 && to_bits(result) == 0x7F800000u32) || (T == f64 && to_bits(result) == 0x7FF0000000000000u64)
+{
     transition T == f32 {
         true -> from_bits(0x7F800000u32),
         _ -> from_bits(0x7FF0000000000000u64)
@@ -124,7 +135,8 @@ public machine infinity<T>(
 public machine negative_infinity<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0xFF800000u32) || (T == f64 && to_bits(result) == 0xFFF0000000000000u64) {
+    ensures (T == f32 && to_bits(result) == 0xFF800000u32) || (T == f64 && to_bits(result) == 0xFFF0000000000000u64)
+{
     transition T == f32 {
         true -> from_bits(0xFF800000u32),
         _ -> from_bits(0xFFF0000000000000u64)
@@ -134,7 +146,8 @@ public machine negative_infinity<T>(
 public machine quiet_nan<T>(
 ) -> T
     requires T == f32 || T == f64
-    ensures (T == f32 && to_bits(result) == 0x7FC00000u32) || (T == f64 && to_bits(result) == 0x7FF8000000000000u64) {
+    ensures (T == f32 && to_bits(result) == 0x7FC00000u32) || (T == f64 && to_bits(result) == 0x7FF8000000000000u64)
+{
     transition T == f32 {
         true -> from_bits(0x7FC00000u32),
         _ -> from_bits(0x7FF8000000000000u64)
@@ -144,7 +157,8 @@ public machine quiet_nan<T>(
 public machine radix<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 2u64) || (T == f64 && result == 2u64) {
+    ensures (T == f32 && result == 2u64) || (T == f64 && result == 2u64)
+{
     transition T == f32 {
         true -> (2u64),
         _ -> (2u64)
@@ -154,7 +168,8 @@ public machine radix<T>(
 public machine precision_bits<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 24u64) || (T == f64 && result == 53u64) {
+    ensures (T == f32 && result == 24u64) || (T == f64 && result == 53u64)
+{
     transition T == f32 {
         true -> (24u64),
         _ -> (53u64)
@@ -164,7 +179,8 @@ public machine precision_bits<T>(
 public machine fraction_bits<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 23u64) || (T == f64 && result == 52u64) {
+    ensures (T == f32 && result == 23u64) || (T == f64 && result == 52u64)
+{
     transition T == f32 {
         true -> (23u64),
         _ -> (52u64)
@@ -174,7 +190,8 @@ public machine fraction_bits<T>(
 public machine exponent_bits<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 8u64) || (T == f64 && result == 11u64) {
+    ensures (T == f32 && result == 8u64) || (T == f64 && result == 11u64)
+{
     transition T == f32 {
         true -> (8u64),
         _ -> (11u64)
@@ -184,7 +201,8 @@ public machine exponent_bits<T>(
 public machine min_normal_exponent<T>(
 ) -> i64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == -126i64) || (T == f64 && result == -1022i64) {
+    ensures (T == f32 && result == -126i64) || (T == f64 && result == -1022i64)
+{
     transition T == f32 {
         true -> (-126i64),
         _ -> (-1022i64)
@@ -194,7 +212,8 @@ public machine min_normal_exponent<T>(
 public machine max_normal_exponent<T>(
 ) -> i64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 127i64) || (T == f64 && result == 1023i64) {
+    ensures (T == f32 && result == 127i64) || (T == f64 && result == 1023i64)
+{
     transition T == f32 {
         true -> (127i64),
         _ -> (1023i64)
@@ -204,7 +223,8 @@ public machine max_normal_exponent<T>(
 public machine min_subnormal_exponent<T>(
 ) -> i64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == -149i64) || (T == f64 && result == -1074i64) {
+    ensures (T == f32 && result == -149i64) || (T == f64 && result == -1074i64)
+{
     transition T == f32 {
         true -> (-149i64),
         _ -> (-1074i64)
@@ -214,7 +234,8 @@ public machine min_subnormal_exponent<T>(
 public machine decimal_digits<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 6u64) || (T == f64 && result == 15u64) {
+    ensures (T == f32 && result == 6u64) || (T == f64 && result == 15u64)
+{
     transition T == f32 {
         true -> (6u64),
         _ -> (15u64)
@@ -224,7 +245,8 @@ public machine decimal_digits<T>(
 public machine roundtrip_decimal_digits<T>(
 ) -> u64
     requires T == f32 || T == f64
-    ensures (T == f32 && result == 9u64) || (T == f64 && result == 17u64) {
+    ensures (T == f32 && result == 9u64) || (T == f64 && result == 17u64)
+{
     transition T == f32 {
         true -> (9u64),
         _ -> (17u64)
@@ -234,18 +256,21 @@ public machine roundtrip_decimal_digits<T>(
 public machine sign<T>(
     value: f32
 ) -> Sign
-    requires T == f32 {
-    match (to_bits(value) & 0x8000_0000u32) != 0u32 {
+    requires T == f32
+{
+    let outcome: Sign = match (to_bits(value) & 0x8000_0000u32) != 0u32 {
         true -> Sign::Negative {},
         false -> Sign::Positive {}
-    }
+    };
+    outcome
 }
 
 public machine is_nan<T>(
     value: f32
 ) -> bool8
     requires T == f32
-    ensures (result && value != value) || (!result && value == value) {
+    ensures (result && value != value) || (!result && value == value)
+{
     value != value
 }
 
@@ -253,7 +278,8 @@ public machine is_finite<T>(
     value: f32
 ) -> bool8
     requires T == f32
-    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {
+    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>())
+{
     value > negative_infinity::<T>() && value < infinity::<T>()
 }
 
@@ -262,14 +288,16 @@ public machine is_signaling_nan<T>(
 ) -> bool8
     requires T == f32
     ensures (result && value != value && (to_bits(value) & 0x0040_0000u32) == 0u32)
-        || (!result && (value == value || (to_bits(value) & 0x0040_0000u32) != 0u32)) {
+        || (!result && (value == value || (to_bits(value) & 0x0040_0000u32) != 0u32))
+{
     is_nan::<T>(value) && (to_bits(value) & 0x0040_0000u32) == 0u32
 }
 
 public machine classify<T>(
     value: f32
 ) -> Classification<u32>
-    requires T == f32 {
+    requires T == f32
+{
     let bits: u32 = to_bits(value);
     let value_sign: Sign = sign::<T>(value);
     let exponent: u32 = bits & 0x7F80_0000u32;
@@ -293,7 +321,8 @@ public machine quiet_nan<T>(
 ) -> f32
     requires T == f32
     requires payload <= 0x003F_FFFFu32
-    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0x0040_0000u32 | payload) {
+    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0x0040_0000u32 | payload)
+{
     let sign_bits: u32 = match value_sign {
         Sign::Positive -> 0u32,
         Sign::Negative -> 0x8000_0000u32
@@ -307,7 +336,8 @@ public machine signaling_nan<T>(
 ) -> f32
     requires T == f32
     requires payload <= 0x003F_FFFFu32 && payload != 0u32
-    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0u32 | payload) {
+    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u32, Sign::Negative -> 0x8000_0000u32 }) | 0x7F80_0000u32 | 0u32 | payload)
+{
     let sign_bits: u32 = match value_sign {
         Sign::Positive -> 0u32,
         Sign::Negative -> 0x8000_0000u32
@@ -318,17 +348,20 @@ public machine signaling_nan<T>(
 public machine quiet<T>(
     value: f32
 ) -> f32
-    requires T == f32 {
-    transition is_nan::<T>(value) {
+    requires T == f32
+{
+    let outcome: f32 = match is_nan::<T>(value) {
         true -> from_bits(to_bits(value) | 0x0040_0000u32),
         _ -> (value)
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_nan<T>(
     value: f32
 ) -> f32
-    requires T == f32 {
+    requires T == f32
+{
     transition value != value {
         true -> quiet_nan::<T>(),
         _ -> (value)
@@ -338,18 +371,21 @@ public machine canonicalize_nan<T>(
 public machine sign<T>(
     value: f64
 ) -> Sign
-    requires T == f64 {
-    match (to_bits(value) & 0x8000_0000_0000_0000u64) != 0u64 {
+    requires T == f64
+{
+    let outcome: Sign = match (to_bits(value) & 0x8000_0000_0000_0000u64) != 0u64 {
         true -> Sign::Negative {},
         false -> Sign::Positive {}
-    }
+    };
+    outcome
 }
 
 public machine is_nan<T>(
     value: f64
 ) -> bool8
     requires T == f64
-    ensures (result && value != value) || (!result && value == value) {
+    ensures (result && value != value) || (!result && value == value)
+{
     value != value
 }
 
@@ -357,7 +393,8 @@ public machine is_finite<T>(
     value: f64
 ) -> bool8
     requires T == f64
-    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>()) {
+    ensures result == (value > negative_infinity::<T>() && value < infinity::<T>())
+{
     value > negative_infinity::<T>() && value < infinity::<T>()
 }
 
@@ -366,14 +403,16 @@ public machine is_signaling_nan<T>(
 ) -> bool8
     requires T == f64
     ensures (result && value != value && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64)
-        || (!result && (value == value || (to_bits(value) & 0x0008_0000_0000_0000u64) != 0u64)) {
+        || (!result && (value == value || (to_bits(value) & 0x0008_0000_0000_0000u64) != 0u64))
+{
     is_nan::<T>(value) && (to_bits(value) & 0x0008_0000_0000_0000u64) == 0u64
 }
 
 public machine classify<T>(
     value: f64
 ) -> Classification<u64>
-    requires T == f64 {
+    requires T == f64
+{
     let bits: u64 = to_bits(value);
     let value_sign: Sign = sign::<T>(value);
     let exponent: u64 = bits & 0x7FF0_0000_0000_0000u64;
@@ -397,7 +436,8 @@ public machine quiet_nan<T>(
 ) -> f64
     requires T == f64
     requires payload <= 0x0007_FFFF_FFFF_FFFFu64
-    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0x0008_0000_0000_0000u64 | payload) {
+    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0x0008_0000_0000_0000u64 | payload)
+{
     let sign_bits: u64 = match value_sign {
         Sign::Positive -> 0u64,
         Sign::Negative -> 0x8000_0000_0000_0000u64
@@ -411,7 +451,8 @@ public machine signaling_nan<T>(
 ) -> f64
     requires T == f64
     requires payload <= 0x0007_FFFF_FFFF_FFFFu64 && payload != 0u64
-    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0u64 | payload) {
+    ensures to_bits(result) == ((match value_sign { Sign::Positive -> 0u64, Sign::Negative -> 0x8000_0000_0000_0000u64 }) | 0x7FF0_0000_0000_0000u64 | 0u64 | payload)
+{
     let sign_bits: u64 = match value_sign {
         Sign::Positive -> 0u64,
         Sign::Negative -> 0x8000_0000_0000_0000u64
@@ -422,17 +463,20 @@ public machine signaling_nan<T>(
 public machine quiet<T>(
     value: f64
 ) -> f64
-    requires T == f64 {
-    transition is_nan::<T>(value) {
+    requires T == f64
+{
+    let outcome: f64 = match is_nan::<T>(value) {
         true -> from_bits(to_bits(value) | 0x0008_0000_0000_0000u64),
         _ -> (value)
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_nan<T>(
     value: f64
 ) -> f64
-    requires T == f64 {
+    requires T == f64
+{
     transition value != value {
         true -> quiet_nan::<T>(),
         _ -> (value)

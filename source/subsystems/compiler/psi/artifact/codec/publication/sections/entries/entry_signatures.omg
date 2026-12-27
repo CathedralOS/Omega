@@ -47,13 +47,13 @@ public machine prepare(
     mutable names: [|wire|::ByteSpan; 256];
     let decoded: |header|::Decoded = |header|::decode_surface(surface, 0, 0, 0, @mutable names[..]);
     let count: u64 = decoded.identity_count as u64;
-    transition {
+    let outcome: Pair = match {
         decoded.code != |wire|::OK || count > names.length || decoded.value.receiver_count == 0 -> Pair { .. },
         base > 18446744073709551615u64 - surface.length -> Pair { .. },
         _ -> {
             let root: |receiver|::Decoded = |receiver|::decode(surface, decoded.offset);
             mutable requirements: [u32; 2];
-            transition {
+            match {
                 root.code != |wire|::OK || root.requirements.count != 2 -> Pair { .. },
                 |wire|::load_identity_values(surface, root.requirements.start, @mutable requirements[..], 0) != |wire|::OK -> Pair { .. },
                 requirements[0] == requirements[1] -> Pair { .. },
@@ -72,7 +72,8 @@ public machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Owners [copy] {
@@ -88,18 +89,19 @@ machine resolve(
     remaining: u64,
     owners: Owners
 ) -> Owners
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: Owners = match remaining == 0 {
         true -> Owners { first: owners.first, second: owners.second, end: offset },
         false -> {
             let row: |receiver|::Decoded = |receiver|::decode(surface, offset);
-            transition {
+            match {
                 row.code != |wire|::OK || row.requirements.count > 1 -> Owners { .. },
                 row.requirements.count == 0 -> resolve(surface, requirements, row.offset, remaining - 1, owners),
                 row.value.application == 0 || row.arguments.count != 0 || row.lifetimes.count != 0 -> Owners { .. },
                 _ -> {
                     let inherited: |wire|::ReadU32 = |wire|::read_u32_le(surface, row.requirements.start);
-                    transition {
+                    match {
                         inherited.code != |wire|::OK -> Owners { .. },
                         inherited.value == requirements[0] && owners.first == 0 ->
                             resolve(surface, requirements, row.offset, remaining - 1, Owners { first: row.value.application, second: owners.second,.. }),
@@ -110,7 +112,8 @@ machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine text(
@@ -140,7 +143,7 @@ machine signature(
     requirement: u64,
     owner: u64
 ) -> Signature {
-    transition {
+    let outcome: Signature = match {
         requirement == 0 || requirement > names.length || owner == 0 || owner > names.length -> Signature { .. },
         _ -> {
             let method: |wire|::ByteSpan = names[requirement - 1];
@@ -149,7 +152,7 @@ machine signature(
             let declaring: @[u8] = text(surface, application);
             let requirement_span: |wire|::ByteSpan = relocate(base, method);
             let application_span: |wire|::ByteSpan = relocate(base, application);
-            transition {
+            match {
                 callable.length == 0 || declaring.length == 0 -> Signature { .. },
                 requirement_span.len == 0 || application_span.len == 0 -> Signature { .. },
                 _ -> {
@@ -164,7 +167,8 @@ machine signature(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The encoder emits physical and storage methods in source order. Join
@@ -181,14 +185,14 @@ machine attach_layouts(
     second: @mutable Signature
 ) -> bool8 {
     let count: |wire|::ReadU32 = |wire|::read_u32_le(surface, offset);
-    transition count.code == |wire|::OK && count.value == 2 {
+    let outcome: bool8 = match count.code == |wire|::OK && count.value == 2 {
         false -> false,
         true -> {
             let entry: |method_body|::Decoded = |method_body|::decode(surface, count.offset);
             let inherited: |method_body|::Decoded = |method_body|::decode(surface, entry.offset);
             let left: u32 = entry.header.value.requirement_identity;
             let right: u32 = inherited.header.value.requirement_identity;
-            transition {
+            match {
                 entry.status != |codec|::CODEC_OK || inherited.status != |codec|::CODEC_OK || inherited.offset != surface.length -> false,
                 left == requirements[0] && right == requirements[1] ->
                     bind(surface, base, names, entry, physical, true, first) && bind(surface, base, names, inherited, storage, false, second),
@@ -197,7 +201,8 @@ machine attach_layouts(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind(
@@ -211,7 +216,7 @@ machine bind(
 ) -> bool8 {
     let result_id: u64 = row.result_type as u64;
     mutable types: [u32; 4];
-    transition {
+    let outcome: bool8 = match {
         formals.count > types.length || formals.count != row.header.value.parameter_count as u64 || formals.count != row.header.parameter_types.count as u64 ->
             false,
         !|closed|::digest32_eq(@formals.declared, @row.header.value.declared_type_signature) -> false,
@@ -229,7 +234,8 @@ machine bind(
             };
             (!row.has_result || output.result_type.len != 0) && parameters(base, names, types, formals, output, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine parameters(
@@ -241,26 +247,28 @@ machine parameters(
     ordinal: u64
 ) -> bool8
     requires ordinal <= 4
-    terminates by 4 - ordinal {
-    transition {
+    terminates by 4 - ordinal
+{
+    let outcome: bool8 = match {
         ordinal == formals.count -> true,
         ordinal >= 4 -> false,
         _ -> {
             let index: u64 = types[ordinal] as u64;
             let identity: u64 = formals.identities[ordinal];
-            transition {
+            match {
                 index == 0 || index > names.length || identity == 0 -> false,
                 _ -> {
                     let name: |wire|::ByteSpan = relocate(base, names[index - 1]);
                     output.parameters[ordinal] = Parameter { identity: identity, type_name: name };
-                    transition name.len == 0 {
+                    match name.len == 0 {
                         true -> false,
                         false -> parameters(base, names, types, formals, output, ordinal + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A schema keeps its two references in local order. ABI definitions are
@@ -286,8 +294,9 @@ machine include(
     slot: u64
 ) -> bool8
     requires slot <= 256
-    terminates by 256 - slot {
-    transition {
+    terminates by 256 - slot
+{
+    let outcome: bool8 = match {
         slot >= catalog.rows.length || catalog.count > catalog.rows.length -> false,
         slot == catalog.count -> {
             catalog.rows[slot] = key;
@@ -296,7 +305,7 @@ machine include(
         },
         _ -> {
             let current: Signature = catalog.rows[slot];
-            transition {
+            match {
                 current.id == key.id -> agrees(pool, current, key),
                 current.id < key.id -> include(catalog, pool, key, slot + 1),
                 _ -> {
@@ -305,7 +314,8 @@ machine include(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An ID identifies the declaration and receiver. Reject disagreement in
@@ -333,14 +343,16 @@ machine parameters_agree(
     ordinal: u64
 ) -> bool8
     requires ordinal <= 4
-    terminates by 4 - ordinal {
-    transition {
+    terminates by 4 - ordinal
+{
+    let outcome: bool8 = match {
         ordinal == left.parameter_count -> true,
         ordinal >= 4 -> false,
         left.parameters[ordinal].identity != right.parameters[ordinal].identity -> false,
         !same(pool, left.parameters[ordinal].type_name, right.parameters[ordinal].type_name) -> false,
         _ -> parameters_agree(pool, left, right, ordinal + 1)
-    }
+    };
+    outcome
 }
 
 machine same(

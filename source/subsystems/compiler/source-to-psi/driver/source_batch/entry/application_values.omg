@@ -112,7 +112,7 @@ machine supported_boolean_operation(
     let logical: bool8 = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool8 = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
         || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
-    transition {
+    let outcome: bool8 = match {
         (!equality && !order && !logical) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
@@ -141,7 +141,8 @@ machine supported_boolean_operation(
                 _ -> local_integer(typed, lhs) && local_integer(typed, rhs)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Source-side eligibility uses the effective carrier, before publication.
@@ -168,11 +169,12 @@ machine shared_element(
     ty: u32
 ) -> u32 {
     let slice: u32 = |tside|::type_data_a(pool, ty);
-    transition {
+    let outcome: u32 = match {
         |tside|::type_kind(pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(pool, ty) != |tside|::REF_ACCESS_SHARED -> |tside|::TYPE_NONE,
         |tside|::type_kind(pool, slice) != |tside|::TY_KIND_SLICE -> |tside|::TYPE_NONE,
         _ -> |tside|::type_data_a(pool, slice)
-    }
+    };
+    outcome
 }
 
 public machine shared_bytes(

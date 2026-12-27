@@ -30,12 +30,17 @@ machine scale_add(
         terminates?
     {
         transition index < stop {
-            true -> {
-                output[index] = source[index] * factor + bias[index];
-                visit(source, bias, output, factor, index + 1, stop)
-            },
+            true -> visit_advance(source, bias, output, factor, index, stop),
             false -> {}
         }
+
+        machine visit_advance(source: @[f32; 25], bias: @[f32; 25], output: @mutable [f32; 25], factor: f32, index: u64, stop: u64)
+        requires stop <= 25
+        terminates?
+            requires index < stop {
+                output[index] = source[index] * factor + bias[index];
+                visit(source, bias, output, factor, index + 1, stop)
+            }
     }
 }
 
@@ -61,12 +66,17 @@ machine add_left(
         terminates?
     {
         transition index < stop {
-            true -> {
-                output[index] = offset + source[index];
-                visit(source, output, offset, index + 1, stop)
-            },
+            true -> visit_advance(source, output, offset, index, stop),
             false -> {}
         }
+
+        machine visit_advance(source: @[f32; 25], output: @mutable [f32; 25], offset: f32, index: u64, stop: u64)
+        requires stop <= 25
+        terminates?
+            requires index < stop {
+                output[index] = offset + source[index];
+                visit(source, output, offset, index + 1, stop)
+            }
     }
 }
 
@@ -81,7 +91,7 @@ machine check_bits(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine separate_rounding()
@@ -134,7 +144,7 @@ machine scalar_nan_bits(
     crashes? Trap
 {
     let sum: f32 = offset + operand;
-    match sum != sum {
+    transition sum != sum {
         true -> |float|::to_bits(sum),
         false -> {
             crash Trap;

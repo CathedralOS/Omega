@@ -58,15 +58,17 @@ machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -87,8 +89,9 @@ machine bytes_cmp(
         index: u64
     ) -> i8
         requires count <= left_slice.length && count <= bytes.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: i8 = match index < count {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -107,7 +110,8 @@ machine bytes_cmp(
                             _ -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -115,15 +119,16 @@ machine add_grant_measure(
     accumulator: |ren|::RenderMeasureResult,
     delta: u64
 ) -> |ren|::RenderMeasureResult {
-    transition accumulator.status != |ren|::RENDER_OK {
+    let outcome: |ren|::RenderMeasureResult = match accumulator.status != |ren|::RENDER_OK {
         true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+            match delta <= 18446744073709551615u64 - accumulator.bytes {
                 true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_span_raw(
@@ -131,7 +136,7 @@ machine measure_span_raw(
     pool: @[u8],
     span: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
-    match span.start <= pool.length && span.len <= pool.length - span.start {
+    transition span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
         _ -> add_grant_measure(accumulator, span.len)
     }
@@ -142,7 +147,7 @@ machine measure_span_quoted(
     pool: @[u8],
     span: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
-    match span.start <= pool.length && span.len <= pool.length - span.start {
+    let outcome: |ren|::RenderMeasureResult = match span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
         _ -> {
             let quotient: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(@pool[span.start..span.start + span.len]);
@@ -151,7 +156,8 @@ machine measure_span_quoted(
                 _ -> add_grant_measure(accumulator, quotient.bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_steps(
@@ -161,8 +167,9 @@ machine measure_steps(
     index: u64
 ) -> |ren|::RenderMeasureResult
     requires index <= sub.length
-    terminates by sub.length - index {
-    transition index < sub.length && accumulator.status == |ren|::RENDER_OK {
+    terminates by sub.length - index
+{
+    let outcome: |ren|::RenderMeasureResult = match index < sub.length && accumulator.status == |ren|::RENDER_OK {
         true -> {
             // " -> " (4) + quoted(alias) + " " (1) + hex(32 bytes = 64)
             let m0: |ren|::RenderMeasureResult = add_grant_measure(accumulator, 4u64 + 1u64 + 64u64);
@@ -170,7 +177,8 @@ machine measure_steps(
             measure_steps(m1, pool, sub, index + 1u64)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine measure_ungranted_restricted_build_request(
@@ -197,7 +205,7 @@ machine measure_ungranted_restricted_build_request(
         false -> m3,
         _ -> measure_span_raw(add_grant_measure(m3, 15u64 + 1u64), pool, req.build_host)
     };
-    match !req.has_request_path {
+    let outcome: |ren|::RenderMeasureResult = match !req.has_request_path {
         true -> add_grant_measure(m4, 13u64),
         _ ->
             match req.path_steps_start <= steps.length && req.path_steps_len <= steps.length - req.path_steps_start {
@@ -207,7 +215,8 @@ machine measure_ungranted_restricted_build_request(
                     measure_steps(m5, pool, @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len], 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_span(
@@ -216,7 +225,7 @@ machine write_span(
     pool: @[u8],
     span: |ren|::TextSpan
 ) -> u8 {
-    match span.start <= pool.length && span.len <= pool.length - span.start {
+    transition span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RENDER_ERR_CAPACITY,
         _ -> |ren|::writer_push(writer, buffer, @pool[span.start..span.start + span.len])
     }
@@ -228,7 +237,7 @@ machine write_span_quoted(
     pool: @[u8],
     span: |ren|::TextSpan
 ) -> u8 {
-    match span.start <= pool.length && span.len <= pool.length - span.start {
+    transition span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RENDER_ERR_CAPACITY,
         _ -> |ren|::writer_push_quoted(writer, buffer, @pool[span.start..span.start + span.len])
     }
@@ -274,7 +283,7 @@ machine render_request_summary_line(
         true -> write_span(writer, buffer, pool, request.meaning),
         false -> status_occurrence
     };
-    match status_meaning == |ren|::RENDER_OK {
+    transition status_meaning == |ren|::RENDER_OK {
         true -> |ren|::writer_push_byte(writer, buffer, 10u8),
         false -> status_meaning
     }
@@ -286,7 +295,7 @@ machine render_request_call_path(
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView
 ) -> u8 {
-    match !request.has_call_path {
+    let outcome: u8 = match !request.has_call_path {
         true -> |ren|::RENDER_OK,
         false -> {
             let call_path_prefix: [u8; 15] = "    call path: ";
@@ -300,7 +309,8 @@ machine render_request_call_path(
                 false -> status_value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render_request_build_host(
@@ -309,7 +319,7 @@ machine render_request_build_host(
     pool: @[u8],
     request: @UngrantedRestrictedBuildRequestView
 ) -> u8 {
-    match !request.has_build_host {
+    let outcome: u8 = match !request.has_build_host {
         true -> |ren|::RENDER_OK,
         false -> {
             let build_host_prefix: [u8; 15] = "    build host ";
@@ -323,7 +333,8 @@ machine render_request_build_host(
                 false -> status_value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render_request_path_steps(
@@ -334,8 +345,9 @@ machine render_request_path_steps(
     step_index: u64
 ) -> u8
     requires step_index <= path_steps.length
-    terminates by path_steps.length - step_index {
-    transition step_index < path_steps.length {
+    terminates by path_steps.length - step_index
+{
+    let outcome: u8 = match step_index < path_steps.length {
         false -> |ren|::RENDER_OK,
         true -> {
             let arrow_sep: [u8; 4] = " -> ";
@@ -357,7 +369,8 @@ machine render_request_path_steps(
                 false -> status_target
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render_request_path_section(
@@ -369,7 +382,7 @@ machine render_request_path_section(
 ) -> u8 {
     let path_none_line: [u8; 13] = "    path none";
     let path_prefix: [u8; 9] = "    path ";
-    transition {
+    let outcome: u8 = match {
         !request.has_request_path -> |ren|::writer_push(writer, buffer, @path_none_line[..]),
         request.path_steps_start > steps.length || request.path_steps_len > steps.length - request.path_steps_start -> |ren|::RENDER_ERR_CAPACITY,
         _ -> {
@@ -386,7 +399,8 @@ machine render_request_path_section(
                 false -> status_root
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `UngrantedRestrictedBuildRequest::fmt` in `restricted_build_grants.rs:50-79` atomically.
@@ -398,7 +412,7 @@ public machine render_ungranted_restricted_build_request(
     steps: @[RequestPathStep]
 ) -> u8 {
     let total: |ren|::RenderMeasureResult = measure_ungranted_restricted_build_request(pool, request, steps);
-    match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
+    let outcome: u8 = match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
         true -> |ren|::RENDER_ERR_CAPACITY,
         false -> {
             let status_summary: u8 = render_request_summary_line(writer, buffer, pool, request);
@@ -415,7 +429,8 @@ public machine render_ungranted_restricted_build_request(
                 false -> status_host
             }
         }
-    }
+    };
+    outcome
 }
 
 machine candidate_matches_expected_name(
@@ -458,8 +473,9 @@ public machine match_unique_source_origin(
         found_index: u64
     ) -> OriginMatchResult
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        transition candidate_index < candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: OriginMatchResult = match candidate_index < candidates.length {
             false ->
                 match found {
                     true -> OriginMatchResult { status: ORIGIN_MATCH_OK, matched_index: found_index },
@@ -471,7 +487,7 @@ public machine match_unique_source_origin(
                     @candidate.resolution_digest,
                     origin_resolution
                 ) && digest32_eq(@candidate.navigation_digest, origin_navigation);
-                transition {
+                match {
                     !matches_origin ->
                         scan_candidates(
                             candidates,
@@ -509,7 +525,8 @@ public machine match_unique_source_origin(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -524,15 +541,17 @@ machine compare_row_span(
     row_index: u64,
     needle: @[u8]
 ) -> SpanCompareResult
-    requires row_index < rows.length {
+    requires row_index < rows.length
+{
     let row_span: |ren|::TextSpan = rows[row_index];
-    match row_span.start <= pool.length && row_span.len <= pool.length - row_span.start {
+    let outcome: SpanCompareResult = match row_span.start <= pool.length && row_span.len <= pool.length - row_span.start {
         false -> SpanCompareResult { valid: false, ordering: 0i8 },
         true -> SpanCompareResult {
                 valid: true,
                 ordering: bytes_cmp(@pool[row_span.start..row_span.start + row_span.len], needle)
             }
-    }
+    };
+    outcome
 }
 
 // Binary search over a sorted slice of canonical accepted-row text spans.
@@ -541,18 +560,18 @@ machine sorted_rows_contains(
     pool: @[u8],
     needle: @[u8]
 ) -> bool8 {
-    match rows.length == 0u64 {
+    let outcome: bool8 = match rows.length == 0u64 {
         true -> false,
         false -> {
             let first_cmp: SpanCompareResult = compare_row_span(rows, pool, 0u64, needle);
             let last_index: u64 = rows.length - 1u64;
-            transition {
+            match {
                 !first_cmp.valid || first_cmp.ordering > 0i8 -> false,
                 first_cmp.ordering == 0i8 -> true,
                 last_index == 0u64 -> false,
                 _ -> {
                     let last_cmp: SpanCompareResult = compare_row_span(rows, pool, last_index, needle);
-                    transition {
+                    match {
                         !last_cmp.valid || last_cmp.ordering < 0i8 -> false,
                         last_cmp.ordering == 0i8 -> true,
                         last_index <= 1u64 -> false,
@@ -561,7 +580,8 @@ machine sorted_rows_contains(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search_rows(
         rows: @[|ren|::TextSpan],
@@ -571,8 +591,9 @@ machine sorted_rows_contains(
         span_length: u64
     ) -> bool8
         requires low_index <= rows.length && span_length <= rows.length - low_index
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: bool8 = match span_length > 0u64 {
             false -> false,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -582,7 +603,7 @@ machine sorted_rows_contains(
                     true -> {
                         let mid_index: u64 = low_index + half_span;
                         let mid_cmp: SpanCompareResult = compare_row_span(rows, pool, mid_index, needle);
-                        transition {
+                        match {
                             !mid_cmp.valid -> false,
                             mid_cmp.ordering == 0i8 -> true,
                             mid_cmp.ordering < 0i8 -> binary_search_rows(rows, pool, needle, mid_index + 1u64, remaining_span - 1u64),
@@ -591,7 +612,8 @@ machine sorted_rows_contains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -619,8 +641,9 @@ public machine admits_across_deployments(
         deployment_index: u64
     ) -> bool8
         requires deployment_index <= deployments.length
-        terminates by deployments.length - deployment_index {
-        transition deployment_index < deployments.length {
+        terminates by deployments.length - deployment_index
+    {
+        let outcome: bool8 = match deployment_index < deployments.length {
             false -> true,
             true -> {
                 let deployment: DeploymentGrantSlice = deployments[deployment_index];
@@ -635,6 +658,7 @@ public machine admits_across_deployments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

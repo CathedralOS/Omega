@@ -96,15 +96,16 @@ machine word_at(
     kinds: @[u8],
     index: u64
 ) -> u8 {
-    transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
+    let outcome: u8 = match |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> OTHER,
         true -> classify(|text|::spelling(source, |tokens|::stream_span(stream, index)))
-    }
+    };
+    outcome
 
     machine classify(
         word: @[u8]
     ) -> u8 {
-        match word.length {
+        let outcome: u8 = match word.length {
             4u64 ->
                 match {
                     |keywords|::lexeme_equals(word, "move") -> MOVE,
@@ -147,7 +148,8 @@ machine word_at(
                     _ -> OTHER
                 },
             _ -> OTHER
-        }
+        };
+        outcome
     }
 }
 
@@ -158,7 +160,7 @@ machine starts_non_clause_call_target(
     index: u64
 ) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, index);
-    transition {
+    let outcome: bool8 = match {
         kind == LEFT_PAREN -> {
             let closing: u64 = |delimiters|::closing_parenthesis(kinds, index);
             |tokens|::code_at(kinds, |tokens|::following(kinds, closing)) == LEFT_PAREN
@@ -171,7 +173,8 @@ machine starts_non_clause_call_target(
         _ ->
             |tokens|::compact_is_numeric(kind) || kind == |tokens|::KIND_STRING_LITERAL || kind == TILDE || kind == EXCLAMATION || kind == DOLLAR
                 || kind == AT || kind == PIPE
-    }
+    };
+    outcome
 }
 
 // Mirrors expressions/operators.rs::take_unary_prefix. No prefix leaves the
@@ -183,11 +186,12 @@ public machine classify_unary_prefix(
     end: u64,
     allows_type_expression: bool8
 ) -> UnaryPrefixResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
     let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
     let index: u64 = |tokens|::stream_next_semantic(stream, start, end);
     let kind: u8 = |tokens|::code_at(kinds, index);
-    transition {
+    let outcome: UnaryPrefixResult = match {
         kind == AT -> {
             let next: u64 = |tokens|::following(kinds, index);
             let access: u8 = word_at(source, stream, kinds, next);
@@ -237,14 +241,16 @@ public machine classify_unary_prefix(
             }
         },
         _ -> prefix_none(index)
-    }
+    };
+    outcome
 }
 
 public machine starts_named_transition_target(
     kinds: @[u8],
     prefix: UnaryPrefixResult
 ) -> bool8
-    requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length {
+    requires prefix.status == PREFIX_OK, prefix.next_index <= kinds.length
+{
     let head: u8 = |tokens|::code_at(kinds, prefix.next_index);
     |tokens|::compact_is_identifier_for_parser(head) && (prefix.prefix_kind == PREFIX_ACKNOWLEDGE || (prefix.prefix_kind == PREFIX_NONE && !|tokens|::compact_is_boolean_literal(head)))
 }
@@ -273,7 +279,7 @@ machine classify_acknowledgement(
         true -> |tokens|::following(kinds, after_second),
         false -> after_second
     };
-    transition {
+    let outcome: UnaryPrefixResult = match {
         !starts_non_clause_call_target(source, stream, kinds, target) -> prefix_none(index),
         first_word == SUSPENDS && second_word == SUSPENDS -> prefix_error(PREFIX_ERR_DUPLICATE_SUSPENDS, second_index),
         first_word == BLOCKS && second_word == BLOCKS -> prefix_error(PREFIX_ERR_DUPLICATE_BLOCKS, second_index),
@@ -289,13 +295,14 @@ machine classify_acknowledgement(
                 },
                 next_index: target
             }
-    }
+    };
+    outcome
 
     machine modality(
         present: bool8,
         optional: bool8
     ) -> u8 {
-        match {
+        transition {
             !present -> MODALITY_NEVER,
             optional -> MODALITY_MAY,
             _ -> MODALITY_MUST

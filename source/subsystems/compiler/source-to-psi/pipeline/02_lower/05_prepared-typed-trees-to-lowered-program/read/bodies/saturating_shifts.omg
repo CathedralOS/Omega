@@ -14,7 +14,7 @@ public machine emit_left(
     count: u32
 ) -> u32 {
     let width: u64 = |types|::type_data_b(@typed.pool, carrier) as u64;
-    transition {
+    let outcome: u32 = match {
         !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
         |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || width == 0 || width > 64 -> refused(program, carrier),
         _ -> {
@@ -26,7 +26,8 @@ public machine emit_left(
             values[1] = count;
             emit_nodes(program, block, carrier, signed, width, @nodes[..], plan, @mutable values[..], 0)
         }
-    }
+    };
+    outcome
 }
 
 machine refused(
@@ -50,10 +51,11 @@ machine emit_nodes(
 ) -> u32
     requires width > 0 && width <= 64
     requires nodes.length <= 16 && index <= nodes.length
-    terminates by nodes.length - index {
+    terminates by nodes.length - index
+{
     let slot: u64 = index + 2;
     let result: u64 = plan.result_slot as u64;
-    transition {
+    let outcome: u32 = match {
         !|ir|::is_ok(program) -> |ir|::VALUE_NONE,
         index == (plan.node_count as u64) && result >= 2 && result < slot && result < values.length -> values[result],
         index >= nodes.length || index >= (plan.node_count as u64) || slot >= values.length -> refused(program, carrier),
@@ -61,7 +63,7 @@ machine emit_nodes(
             let node: |policy|::ShiftDagNode = nodes[index];
             let first: u64 = node.left as u64;
             let second: u64 = node.right as u64;
-            transition first < slot && second < slot && first < values.length && second < values.length {
+            match first < slot && second < slot && first < values.length && second < values.length {
                 false -> refused(program, carrier),
                 true -> {
                     let left: u32 = values[first];
@@ -94,5 +96,6 @@ machine emit_nodes(
                 }
             }
         }
-    }
+    };
+    outcome
 }

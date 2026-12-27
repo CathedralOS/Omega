@@ -25,13 +25,14 @@ machine finish_arena_grow(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    let selected_outcome: |page_arena|::ArenaOpenOutcome = match outcome {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
             |page_arena|::arena_close(move kept);
             |page_arena|::ArenaOpenOutcome::Failed
         },
         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
-    }
+    };
+    selected_outcome
 }
 
 machine close_two_arenas(
@@ -148,10 +149,11 @@ machine push_arena_from_slice(
         true -> 64u64,
         false -> bytes.length
     };
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|page_arena|::arena_push_slice(move arena, bytes))
-    }
+    };
+    outcome
 }
 
 machine join_two_paths(
@@ -162,10 +164,11 @@ machine join_two_paths(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(child_name.length, 8u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|host_io|::path_join_into(move arena, base_dir, child_name))
-    }
+    };
+    outcome
 }
 
 machine run_git_capture(
@@ -181,7 +184,7 @@ machine run_git_capture(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition blocks? |repository|::discover_tool_path("git") {
+    let outcome: |process_runner|::CommandCapture = match blocks? |repository|::discover_tool_path("git") {
         |page_arena|::ArenaOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound },
         |page_arena|::ArenaOpenOutcome::Ready { arena as git_path_arena } -> {
             let capture: |process_runner|::CommandCapture = blocks? invoke_git_resolved(
@@ -196,7 +199,8 @@ machine run_git_capture(
             |page_arena|::arena_close(move git_path_arena);
             capture
         }
-    }
+    };
+    outcome
 
     machine invoke_git_resolved(
         git_executable: @[u8],
@@ -212,7 +216,7 @@ machine run_git_capture(
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: |process_runner|::CommandCapture = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::Other },
             |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
                 match |page_arena|::text_list_open() {
@@ -260,7 +264,8 @@ machine run_git_capture(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_nonempty_arg(
@@ -284,7 +289,7 @@ machine copy_capture_stdout_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition move capture {
+    let outcome: |page_arena|::ArenaOpenOutcome = match move capture {
         |process_runner|::CommandCapture::Failed { kind as _unused } -> |page_arena|::ArenaOpenOutcome::Failed,
         |process_runner|::CommandCapture::Completed { result } -> {
             let command_succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
@@ -292,7 +297,8 @@ machine copy_capture_stdout_arena(
             |process_runner|::completed_capture_close(move result);
             copied
         }
-    }
+    };
+    outcome
 
     machine copy_completed_capture_if(
         command_succeeded: bool8,
@@ -302,14 +308,15 @@ machine copy_capture_stdout_arena(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !command_succeeded {
+        let outcome: |page_arena|::ArenaOpenOutcome = match !command_succeeded {
             true -> |page_arena|::ArenaOpenOutcome::Failed,
             false ->
                 match trim_output {
                     true -> push_arena_from_slice(trim_slice(arena_slice(@result.stdout_arena))),
                     false -> push_arena_from_slice(arena_slice(@result.stdout_arena))
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -360,7 +367,7 @@ public machine capture_source_identity(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition blocks? run_git_trimmed_arena(repo_root, "rev-parse", "HEAD", "") {
+    let outcome: SourceIdentityOutcome = match blocks? run_git_trimmed_arena(repo_root, "rev-parse", "HEAD", "") {
         |page_arena|::ArenaOpenOutcome::Failed -> SourceIdentityOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as revision_arena } ->
             match blocks? run_git_trimmed_arena(repo_root, "rev-parse", "HEAD^{tree}", "") {
@@ -417,7 +424,8 @@ public machine capture_source_identity(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data DirtyRepoStack [linear] {
@@ -474,14 +482,15 @@ machine push_u64_le_into(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition byte_index >= 8u64 {
+    let selected_outcome: |page_arena|::ArenaGrowOutcome = match byte_index >= 8u64 {
         true -> move outcome,
         false -> {
             let shifted: u64 = number_value >>% (byte_index * 8u64);
             let byte_part: u8 = (shifted & 255u64) as u8;
             push_u64_le_into(push_arena_byte_checked(move outcome, byte_part), number_value, byte_index + 1u64)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine read_u64_le_at(
@@ -493,13 +502,14 @@ machine read_u64_le_at(
     requires offset <= bytes.length, byte_index <= 8u64
     terminates by 8u64 - byte_index
     reaches none {
-    transition byte_index >= 8u64 || offset >= bytes.length {
+    let outcome: u64 = match byte_index >= 8u64 || offset >= bytes.length {
         true -> accumulated,
         false -> {
             let lane_value: u64 = (bytes[offset] as u64) <<% (byte_index * 8u64);
             read_u64_le_at(bytes, offset + 1u64, byte_index + 1u64, accumulated | lane_value)
         }
-    }
+    };
+    outcome
 }
 
 machine push_dirty_frame_meta(
@@ -524,7 +534,7 @@ machine read_top_dirty_frame_meta(
 ) -> DirtyFrameMetaOutcome
     reaches none {
     let bytes: @[u8] = arena_slice(meta_arena);
-    transition bytes.length < 64u64 {
+    let outcome: DirtyFrameMetaOutcome = match bytes.length < 64u64 {
         true -> DirtyFrameMetaOutcome::Missing,
         false -> {
             let base_offset: u64 = bytes.length - 64u64;
@@ -541,7 +551,8 @@ machine read_top_dirty_frame_meta(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_by_start_length(
@@ -564,7 +575,7 @@ machine replace_top_dirty_frame_meta(
     crashes? Trap
     crashes? Abort {
     let current_used: u64 = |page_arena|::arena_used_bytes(@stack.meta_arena);
-    transition current_used < 64u64 {
+    let outcome: DirtyFramePushOutcome = match current_used < 64u64 {
         true -> DirtyFramePushOutcome::Failed { stack: move stack },
         false -> {
             mutable next_meta: |page_arena|::PageArena = move stack.meta_arena;
@@ -595,7 +606,8 @@ machine replace_top_dirty_frame_meta(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_dirty_frame(
@@ -611,7 +623,7 @@ machine push_dirty_frame(
     let entries_start: u64 = |page_arena|::checked_add_u64(repo_root_start, repo_root.length);
     let with_repo: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move stack.bytes_arena, repo_root);
     let with_entries: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_repo, entries_bytes);
-    transition with_entries {
+    let outcome: DirtyFramePushOutcome = match with_entries {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept_bytes } ->
             DirtyFramePushOutcome::Failed {
                 stack: DirtyRepoStack {
@@ -644,7 +656,8 @@ machine push_dirty_frame(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine nth_space_tail(
@@ -666,7 +679,7 @@ machine nth_space_tail(
         requires position <= bytes.length, seen_spaces < needed_spaces
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: @[u8] = match position >= bytes.length {
             true -> @bytes[0..0],
             false ->
                 match bytes[position] == 32u8 {
@@ -677,7 +690,8 @@ machine nth_space_tail(
                             false -> scan_spaces(bytes, position + 1u64, seen_spaces + 1u64, needed_spaces)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -697,14 +711,15 @@ machine compute_dirty_inputs_digest(
         "--no-renames",
         "--untracked-files=all"
     );
-    transition copy_capture_stdout_arena(move capture, false) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match copy_capture_stdout_arena(move capture, false) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as root_entries_arena } -> {
             let initial_step: DirtyStepOutcome = start_dirty_stack(repo_root, arena_slice(@root_entries_arena));
             |page_arena|::arena_close(move root_entries_arena);
             blocks? step_dirty_stack(move initial_step)
         }
-    }
+    };
+    outcome
 }
 
 data DirtyStepOutcome {
@@ -720,7 +735,7 @@ machine start_dirty_stack(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(512u64) {
+    let outcome: DirtyStepOutcome = match |page_arena|::open_arena(512u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> DirtyStepOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as meta_arena } ->
             match |page_arena|::open_arena(4096u64) {
@@ -747,7 +762,8 @@ machine start_dirty_stack(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine step_dirty_stack(
@@ -758,14 +774,15 @@ machine step_dirty_stack(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition step_state {
+    let outcome: |page_arena|::ArenaOpenOutcome = match step_state {
         DirtyStepOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         DirtyStepOutcome::Finished { hex_arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move hex_arena },
         DirtyStepOutcome::Continue { stack, current_accum } -> {
             let next_step: DirtyStepOutcome = blocks? step_dirty_frame_once(move stack, move current_accum);
             blocks? step_dirty_stack(move next_step)
         }
-    }
+    };
+    outcome
 }
 
 machine step_dirty_frame_once(
@@ -778,7 +795,7 @@ machine step_dirty_frame_once(
     crashes? Trap
     crashes? Abort {
     let top_meta_used: u64 = |page_arena|::arena_used_bytes(@stack.meta_arena);
-    transition top_meta_used < 64u64 {
+    let outcome: DirtyStepOutcome = match top_meta_used < 64u64 {
         true -> {
             fail_dirty_step(move stack, move current_accum)
         },
@@ -793,7 +810,8 @@ machine step_dirty_frame_once(
                         false -> blocks? advance_current_frame(move stack, move current_accum, current_frame)
                     }
             }
-    }
+    };
+    outcome
 
     machine fail_dirty_step(
         stack: DirtyRepoStack,
@@ -817,7 +835,7 @@ machine step_dirty_frame_once(
         crashes? Abort {
         let hex_outcome: |page_arena|::ArenaOpenOutcome = hash_accum_hex(arena_slice(@current_accum));
         |page_arena|::arena_close(move current_accum);
-        transition hex_outcome {
+        let outcome: DirtyStepOutcome = match hex_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_dirty_stack(move stack);
                 DirtyStepOutcome::Failed
@@ -896,7 +914,8 @@ machine step_dirty_frame_once(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine hash_accum_hex(
             input_bytes: @[u8]
@@ -904,10 +923,11 @@ machine step_dirty_frame_once(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as hex_buf } -> finish_arena_grow(|host_io|::push_sha256_hex(move hex_buf, input_bytes))
-            }
+            };
+            outcome
         }
     }
 
@@ -922,14 +942,15 @@ machine step_dirty_frame_once(
         let bytes_full: @[u8] = arena_slice(bytes_arena);
         let saved_parent_bytes: @[u8] = slice_by_start_length(bytes_full, parent_frame.saved_accum_start, parent_frame.saved_accum_length);
         let reserve: u64 = |page_arena|::checked_add_u64(saved_parent_bytes.length, |page_arena|::checked_add_u64(arena_slice(hex_arena).length, 4096u64));
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as base_accum } ->
                 finish_arena_grow(|arithmetic|::push_arena_slice_checked(
                     |page_arena|::arena_push_slice(move base_accum, saved_parent_bytes),
                     arena_slice(hex_arena)
                 ))
-        }
+        };
+        outcome
     }
 
     machine advance_current_frame(
@@ -943,7 +964,7 @@ machine step_dirty_frame_once(
         crashes? Trap
         crashes? Abort {
         let copy_outcome: |page_arena|::ArenaOpenOutcome = extract_packed_frame_entry(@stack.bytes_arena, current_frame);
-        transition copy_outcome {
+        let outcome: DirtyStepOutcome = match copy_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 fail_dirty_step(move stack, move current_accum)
             },
@@ -986,7 +1007,8 @@ machine step_dirty_frame_once(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine extract_packed_frame_entry(
@@ -1008,7 +1030,7 @@ machine step_dirty_frame_once(
             true -> bounded_nul + 1u64,
             false -> bounded_nul
         };
-        transition entry_slice.length == 0u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match entry_slice.length == 0u64 {
             true ->
                 match |page_arena|::open_arena(8u64) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -1035,7 +1057,8 @@ machine step_dirty_frame_once(
                     false -> pack_entry_and_full_path(repo_slice, entry_slice, entry_path, next_offset)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pack_entry_and_full_path(
@@ -1048,7 +1071,7 @@ machine step_dirty_frame_once(
         crashes? Trap
         crashes? Abort {
         let path_reserve: u64 = |page_arena|::checked_add_u64(repo_slice.length, |page_arena|::checked_add_u64(entry_path.length, 8u64));
-        transition |page_arena|::open_arena(path_reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(path_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_base } ->
                 match |host_io|::path_join_into(move path_base, repo_slice, entry_path) {
@@ -1062,7 +1085,8 @@ machine step_dirty_frame_once(
                         packed
                     }
                 }
-        }
+        };
+        outcome
 
         machine build_packed_entry_arena(
             next_offset: u64,
@@ -1073,7 +1097,7 @@ machine step_dirty_frame_once(
             crashes? Trap
             crashes? Abort {
             let pack_reserve: u64 = |page_arena|::checked_add_u64(16u64, |page_arena|::checked_add_u64(entry_slice.length, full_path.length));
-            transition |page_arena|::open_arena(pack_reserve) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(pack_reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as pack_buf } -> {
                     let with_next_offset: |page_arena|::ArenaGrowOutcome = push_u64_le_into(
@@ -1086,7 +1110,8 @@ machine step_dirty_frame_once(
                     let with_full_path: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_entry_bytes, full_path);
                     finish_arena_grow(with_full_path)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1113,7 +1138,7 @@ machine step_dirty_frame_once(
         let full_path: @[u8] = slice_by_start_length(packed_bytes, full_path_start, full_path_len);
         let with_entry: |page_arena|::ArenaGrowOutcome = push_arena_byte_checked(|page_arena|::arena_push_slice(move current_accum, entry_bytes), 0u8);
         let stat: |host_io|::FileStatInfo = blocks? |host_io|::symlink_stat(full_path);
-        transition stat {
+        let outcome: DirtyStepOutcome = match stat {
             |host_io|::FileStatInfo::Missing -> {
                 |page_arena|::arena_close(move packed_arena);
                 append_flat_and_continue(move stack, |arithmetic|::push_arena_slice_checked(move with_entry, "deleted"), current_frame, next_offset)
@@ -1185,7 +1210,8 @@ machine step_dirty_frame_once(
                         DirtyStepOutcome::Failed
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_flat_and_continue(
@@ -1197,7 +1223,7 @@ machine step_dirty_frame_once(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition accum_outcome {
+        let outcome: DirtyStepOutcome = match accum_outcome {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
                 |page_arena|::arena_close(move kept);
                 close_dirty_stack(move stack);
@@ -1222,7 +1248,8 @@ machine step_dirty_frame_once(
                         DirtyStepOutcome::Continue { stack: move next_stack, current_accum: move updated_accum }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_symlink_entry(
@@ -1235,7 +1262,7 @@ machine step_dirty_frame_once(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_outcome {
+        let outcome: DirtyStepOutcome = match target_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_grow_if(move accum_outcome);
                 close_dirty_stack(move stack);
@@ -1251,7 +1278,8 @@ machine step_dirty_frame_once(
                     next_offset
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine read_symlink_target_arena(
@@ -1262,14 +1290,15 @@ machine step_dirty_frame_once(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_observation|::no_nul(link_path) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |byte_observation|::no_nul(link_path) {
             false -> |page_arena|::ArenaOpenOutcome::Failed,
             true ->
                 match |page_arena|::open_arena(4096u64) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as initial_arena } -> blocks? read_symlink_loop(link_path, 4096u64, move initial_arena)
                 }
-        }
+        };
+        outcome
 
         machine read_symlink_loop(
             valid_path: @[u8],
@@ -1290,7 +1319,7 @@ machine step_dirty_frame_once(
                 @mutable mut_slice[0..bound],
                 bound
             );
-            transition io_result {
+            let outcome: |page_arena|::ArenaOpenOutcome = match io_result {
                 |filesystem|::IoResult::Error { kind as _unused_error } -> {
                     |page_arena|::arena_close(move target_arena);
                     |page_arena|::ArenaOpenOutcome::Failed
@@ -1324,7 +1353,8 @@ machine step_dirty_frame_once(
                                 true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move target_arena }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1357,7 +1387,7 @@ machine step_dirty_frame_once(
                 empty_prefix
             }
         };
-        transition !is_repo_root {
+        let outcome: DirtyStepOutcome = match !is_repo_root {
             true -> {
                 |page_arena|::arena_close(move packed_arena);
                 close_grow_if(move accum_outcome);
@@ -1475,7 +1505,8 @@ machine step_dirty_frame_once(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine close_grow_if(
@@ -1510,7 +1541,7 @@ public machine push_source_identity_json(
         |arithmetic|::push_arena_slice_checked(move with_tree, ",\"tracked_changes\":"),
         arena_slice(@identity.tracked_changes)
     );
-    transition identity.has_dirty_digest {
+    let selected_outcome: |page_arena|::ArenaGrowOutcome = match identity.has_dirty_digest {
         false -> |arithmetic|::push_arena_slice_checked(move with_changes, "}"),
         true ->
             |arithmetic|::push_arena_slice_checked(
@@ -1520,7 +1551,8 @@ public machine push_source_identity_json(
                 ),
                 "}"
             )
-    }
+    };
+    selected_outcome
 }
 
 public machine write_source_identity_json_file(
@@ -1533,7 +1565,7 @@ public machine write_source_identity_json_file(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(512u64) {
+    let outcome: bool8 = match |page_arena|::open_arena(512u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
             let built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1552,7 +1584,8 @@ public machine write_source_identity_json_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine audit_and_emit_inventory_file(
@@ -1570,7 +1603,7 @@ public machine audit_and_emit_inventory_file(
         repo_root,
         "source-rust/subsystems/compiler/foundation/optimization-selections/optimization_selections.rs"
     );
-    transition rules_path {
+    let outcome: bool8 = match rules_path {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             close_open_outcome(move catalog_path);
             close_open_outcome(move rust_path);
@@ -1600,7 +1633,8 @@ public machine audit_and_emit_inventory_file(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine close_open_outcome(
         outcome: |page_arena|::ArenaOpenOutcome
@@ -1637,7 +1671,7 @@ public machine audit_and_emit_inventory_file(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition move rules_read {
+        let outcome: bool8 = match move rules_read {
             |host_io|::FileReadOutcome::Failed { kind as _unused } -> {
                 close_file_read_outcome(move catalog_read);
                 close_file_read_outcome(move rust_read);
@@ -1679,7 +1713,8 @@ public machine audit_and_emit_inventory_file(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1693,7 +1728,7 @@ public machine archive_head_and_write_metadata(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition join_two_paths(output_directory, "source.zip") {
+    let outcome: bool8 = match join_two_paths(output_directory, "source.zip") {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as archive_path_arena } -> {
             let archive_path: @[u8] = arena_slice(@archive_path_arena);
@@ -1714,7 +1749,8 @@ public machine archive_head_and_write_metadata(
             |page_arena|::arena_close(move archive_path_arena);
             metadata_ok
         }
-    }
+    };
+    outcome
 
     machine write_archive_metadata(
         output_directory: @[u8],
@@ -1726,7 +1762,7 @@ public machine archive_head_and_write_metadata(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_file_exact(archive_path) {
+        let outcome: bool8 = match blocks? |host_io|::read_file_exact(archive_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused } -> false,
             |host_io|::FileReadOutcome::Ready { arena as zip_bytes } ->
                 match |page_arena|::open_arena(64u64) {
@@ -1782,7 +1818,8 @@ public machine archive_head_and_write_metadata(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1822,7 +1859,7 @@ public machine verify_prepared_producer(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_file_exact(file_path) {
+        let outcome: bool8 = match blocks? |host_io|::read_file_exact(file_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused } -> false,
             |host_io|::FileReadOutcome::Ready { arena as file_bytes } ->
                 match |page_arena|::open_arena(64u64) {
@@ -1846,7 +1883,8 @@ public machine verify_prepared_producer(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1894,7 +1932,7 @@ machine append_optional_env_var(
     reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    let selected_outcome: |page_arena|::TextListOutcome = match outcome {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list as ready_list } ->
             match |host_io|::read_env_exact(env_key_name) {
@@ -1902,7 +1940,8 @@ machine append_optional_env_var(
                 |host_io|::EnvReadOutcome::Failed -> |page_arena|::TextListOutcome::Failed { list: move ready_list },
                 |host_io|::EnvReadOutcome::Ready { arena as value_arena } -> append_key_value_entry(move ready_list, env_key_name, move value_arena)
             }
-    }
+    };
+    selected_outcome
 }
 
 machine append_key_value_entry(
@@ -1915,7 +1954,7 @@ machine append_key_value_entry(
     crashes? Abort {
     let value_slice: @[u8] = arena_slice(@value_arena);
     let pair_reserve: u64 = |page_arena|::checked_add_u64(env_key_name.length, |page_arena|::checked_add_u64(value_slice.length, 4u64));
-    transition |page_arena|::open_arena(pair_reserve) {
+    let outcome: |page_arena|::TextListOutcome = match |page_arena|::open_arena(pair_reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             |page_arena|::arena_close(move value_arena);
             |page_arena|::TextListOutcome::Failed { list: move env_list }
@@ -1939,7 +1978,8 @@ machine append_key_value_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_and_retain_fixture_host(
@@ -1951,14 +1991,15 @@ public machine build_and_retain_fixture_host(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition blocks? |repository|::discover_tool_path("mbx") {
+    let outcome: |foreign_fixture|::PreparedLibraryOutcome = match blocks? |repository|::discover_tool_path("mbx") {
         |page_arena|::ArenaOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as mbx_path_arena } -> {
             let built_outcome: |foreign_fixture|::PreparedLibraryOutcome = blocks? run_fixture_host_build(arena_slice(@mbx_path_arena), repo_root, evidence_dir);
             |page_arena|::arena_close(move mbx_path_arena);
             built_outcome
         }
-    }
+    };
+    outcome
 
     machine run_fixture_host_build(
         mbx_executable: @[u8],
@@ -1970,7 +2011,7 @@ public machine build_and_retain_fixture_host(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let selected_outcome: |foreign_fixture|::PreparedLibraryOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
                 match |page_arena|::text_list_open() {
@@ -2047,7 +2088,8 @@ public machine build_and_retain_fixture_host(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine run_fixture_host_if_ok(
@@ -2078,7 +2120,7 @@ public machine build_and_retain_fixture_host(
         let host_match: ArtifactMatch = find_compiler_artifact(ndjson_bytes, 0u64, "sample_fixture_host", true);
         let retained_outcome: RetainedArtifactReceipt = blocks? retain_and_authenticate_artifact(evidence_dir, @host_match);
         close_artifact_match(move host_match);
-        transition move retained_outcome {
+        let outcome: |foreign_fixture|::PreparedLibraryOutcome = match move retained_outcome {
             RetainedArtifactReceipt::Invalid -> |foreign_fixture|::PreparedLibraryOutcome::Failed,
             RetainedArtifactReceipt::Ready { retained_path, sha256_hex, receipt_json } -> {
                 let wrote_receipt: bool8 = blocks? |arithmetic|::write_rel_file(evidence_dir, "fixture-host.json", @receipt_json);
@@ -2094,7 +2136,8 @@ public machine build_and_retain_fixture_host(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2109,7 +2152,7 @@ public machine prepare_pinned_producer(
     crashes? Trap
     crashes? Abort {
     let directory_ready: bool8 = blocks? |arithmetic|::ensure_directory_path(producer_dir);
-    transition !directory_ready {
+    let selected_outcome: PreparedProducerOutcome = match !directory_ready {
         true -> PreparedProducerOutcome::Failed,
         false ->
             match blocks? capture_source_identity(repo_root) {
@@ -2120,7 +2163,8 @@ public machine prepare_pinned_producer(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine run_pinned_build_with_before_source(
         repo_root: @[u8],
@@ -2134,7 +2178,7 @@ public machine prepare_pinned_producer(
         crashes? Trap
         crashes? Abort {
         let wrote_before: bool8 = blocks? write_source_identity_json_file(producer_dir, "source-before.json", before_source);
-        transition !wrote_before {
+        let outcome: PreparedProducerOutcome = match !wrote_before {
             true -> PreparedProducerOutcome::Failed,
             false -> {
                 let rustc_ok: bool8 = blocks? run_identity_tool(repo_root, producer_dir, "rustc", "-vV", "rustc");
@@ -2151,7 +2195,8 @@ public machine prepare_pinned_producer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_identity_tool(
@@ -2166,7 +2211,7 @@ public machine prepare_pinned_producer(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
                 match |page_arena|::text_list_open() {
@@ -2222,7 +2267,8 @@ public machine prepare_pinned_producer(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_build_inputs_receipt(
@@ -2244,7 +2290,7 @@ public machine prepare_pinned_producer(
             "RUSTFLAGS",
             "RUST_MIN_STACK"
         ];
-        transition |page_arena|::open_arena(1024u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(1024u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } -> {
                 let prefix: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2272,7 +2318,8 @@ public machine prepare_pinned_producer(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine append_env_entries(
             outcome: |page_arena|::ArenaGrowOutcome,
@@ -2284,7 +2331,7 @@ public machine prepare_pinned_producer(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition index >= keys.length {
+            let selected_outcome: |page_arena|::ArenaGrowOutcome = match index >= keys.length {
                 true -> move outcome,
                 false -> {
                     let env_key_name: @[u8] = keys[index];
@@ -2307,7 +2354,8 @@ public machine prepare_pinned_producer(
                         }
                     }
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine fail_grow_env(
@@ -2332,7 +2380,7 @@ public machine prepare_pinned_producer(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let selected_outcome: PreparedProducerOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> PreparedProducerOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
                 match |page_arena|::text_list_open() {
@@ -2412,7 +2460,8 @@ public machine prepare_pinned_producer(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
 
         machine run_process_build_if_ok(
             build_succeeded: bool8,
@@ -2452,13 +2501,13 @@ machine close_artifact_match(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition move item {
+    match move item {
         ArtifactMatch::Missing -> {},
         ArtifactMatch::Found { artifact_json, artifact_file, target_name, opt_level, is_binary as _unused_binary } -> {
             close_two_arenas(move artifact_json, move artifact_file);
             close_two_arenas(move target_name, move opt_level);
         }
-    }
+    };
 }
 
 machine retained_receipt_ready(
@@ -2477,13 +2526,13 @@ machine close_retained_receipt(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition move receipt {
+    match move receipt {
         RetainedArtifactReceipt::Invalid -> {},
         RetainedArtifactReceipt::Ready { retained_path, sha256_hex, receipt_json } -> {
             close_two_arenas(move retained_path, move sha256_hex);
             |page_arena|::arena_close(move receipt_json);
         }
-    }
+    };
 }
 
 machine process_build_ndjson(
@@ -2500,7 +2549,7 @@ machine process_build_ndjson(
     crashes? Abort {
     let omega_match: ArtifactMatch = find_compiler_artifact(ndjson_bytes, 0u64, "omega", true);
     let compiler_match: ArtifactMatch = find_compiler_artifact(ndjson_bytes, 0u64, "compiler", false);
-    match !artifact_match_found(@omega_match) || !artifact_match_found(@compiler_match) {
+    let outcome: PreparedProducerOutcome = match !artifact_match_found(@omega_match) || !artifact_match_found(@compiler_match) {
         true -> {
             close_artifact_match(move omega_match);
             close_artifact_match(move compiler_match);
@@ -2584,7 +2633,8 @@ machine process_build_ndjson(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_compiler_artifact(
@@ -2598,7 +2648,7 @@ machine find_compiler_artifact(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition offset >= ndjson.length {
+    let outcome: ArtifactMatch = match offset >= ndjson.length {
         true -> ArtifactMatch::Missing,
         false -> {
             let newline_pos: u64 = |byte_text|::find_byte(ndjson, 10u8, offset);
@@ -2625,7 +2675,8 @@ machine find_compiler_artifact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_parse_artifact_line(
@@ -2637,7 +2688,7 @@ machine try_parse_artifact_line(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_codec|::json_parse(line) {
+    let outcome: ArtifactMatch = match |json_codec|::json_parse(line) {
         |json_codec|::JsonParseOutcome::Error { offset as _unused } -> ArtifactMatch::Missing,
         |json_codec|::JsonParseOutcome::Ok { document } -> {
             let reason_node: u64 = |json_codec|::json_object_get(@document, document.root_node, "reason");
@@ -2657,7 +2708,8 @@ machine try_parse_artifact_line(
             |json_codec|::json_document_close(move document);
             result
         }
-    }
+    };
+    outcome
 
     machine extract_artifact_if_matched(
         name_matches: bool8,
@@ -2691,7 +2743,7 @@ machine extract_artifact_details(
     let executable_node: u64 = |json_codec|::json_object_get(document, document.root_node, "executable");
     let has_opt: bool8 = |json_codec|::json_node_kind(document, opt_node) == |json_codec|::JSON_STRING;
     let has_filenames: bool8 = |json_codec|::json_node_kind(document, filenames_node) == |json_codec|::JSON_ARRAY;
-    transition !has_opt || !has_filenames {
+    let outcome: ArtifactMatch = match !has_opt || !has_filenames {
         true -> ArtifactMatch::Missing,
         false -> {
             let chosen_file_outcome: |page_arena|::ArenaOpenOutcome = choose_artifact_file_arena(document, filenames_node, executable_node, want_executable);
@@ -2744,7 +2796,8 @@ machine extract_artifact_details(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine json_node_equals(
@@ -2755,14 +2808,15 @@ machine json_node_equals(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition extract_json_string_arena(document, node_id) {
+    let outcome: bool8 = match extract_json_string_arena(document, node_id) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let matched: bool8 = |byte_text|::bytes_equal(arena_slice(@arena), expected);
             |page_arena|::arena_close(move arena);
             matched
         }
-    }
+    };
+    outcome
 }
 
 machine extract_json_string_arena(
@@ -2772,10 +2826,11 @@ machine extract_json_string_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(64u64) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|json_codec|::json_node_push_text(document, node_id, move arena))
-    }
+    };
+    outcome
 }
 
 machine choose_artifact_file_arena(
@@ -2787,14 +2842,15 @@ machine choose_artifact_file_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition want_executable {
+    let outcome: |page_arena|::ArenaOpenOutcome = match want_executable {
         true ->
             match |json_codec|::json_node_kind(document, executable_node) == |json_codec|::JSON_STRING {
                 false -> |page_arena|::ArenaOpenOutcome::Failed,
                 true -> extract_json_string_arena(document, executable_node)
             },
         false -> find_rlib_filename_arena(document, filenames_node, 0u64, |json_codec|::json_container_length(document, filenames_node))
-    }
+    };
+    outcome
 }
 
 machine normalize_target_name_arena(
@@ -2803,7 +2859,7 @@ machine normalize_target_name_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition push_arena_from_slice(name) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match push_arena_from_slice(name) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             mutable mut_arena: |page_arena|::PageArena = move arena;
@@ -2812,7 +2868,8 @@ machine normalize_target_name_arena(
             replace_hyphen_loop(bytes_mut, 0u64, used);
             |page_arena|::ArenaOpenOutcome::Ready { arena: move mut_arena }
         }
-    }
+    };
+    outcome
 
     machine replace_hyphen_loop(
         bytes: @mutable [u8],
@@ -2822,7 +2879,7 @@ machine normalize_target_name_arena(
         requires position <= total, total <= bytes.length
         terminates by total - position
         reaches none {
-        transition position >= total {
+        match position >= total {
             true -> {},
             false -> {
                 match bytes[position] == 45u8 {
@@ -2833,7 +2890,7 @@ machine normalize_target_name_arena(
                 };
                 replace_hyphen_loop(bytes, position + 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -2848,7 +2905,7 @@ machine find_rlib_filename_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition position >= total {
+    let outcome: |page_arena|::ArenaOpenOutcome = match position >= total {
         true -> |page_arena|::ArenaOpenOutcome::Failed,
         false -> {
             let item_node: u64 = |json_codec|::json_array_get(document, filenames_node, position);
@@ -2868,7 +2925,8 @@ machine find_rlib_filename_arena(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine filenames_contains_exact(
@@ -2883,7 +2941,7 @@ machine filenames_contains_exact(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition position >= total {
+    let outcome: bool8 = match position >= total {
         true -> false,
         false -> {
             let item_node: u64 = |json_codec|::json_array_get(document, filenames_node, position);
@@ -2897,7 +2955,8 @@ machine filenames_contains_exact(
                 false -> filenames_contains_exact(document, filenames_node, position + 1u64, total, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_and_authenticate_artifact(
@@ -2909,7 +2968,7 @@ machine retain_and_authenticate_artifact(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition artifact {
+    let outcome: RetainedArtifactReceipt = match artifact {
         ArtifactMatch::Missing -> RetainedArtifactReceipt::Invalid,
         ArtifactMatch::Found { artifact_json as found_json, artifact_file as found_file, target_name as found_target, opt_level as found_opt, is_binary as found_is_binary } -> {
             let source_path: @[u8] = arena_slice(found_file);
@@ -2967,7 +3026,8 @@ machine retain_and_authenticate_artifact(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_parent_slice(
@@ -3000,7 +3060,7 @@ machine rfind_sep(
     ensures result <= path.length
     terminates by limit
     reaches none {
-    transition limit == 0u64 {
+    let outcome: u64 = match limit == 0u64 {
         true -> path.length,
         false -> {
             let byte_val: u8 = path[limit - 1u64];
@@ -3009,7 +3069,8 @@ machine rfind_sep(
                 false -> rfind_sep(path, limit - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_fingerprint_and_copy(
@@ -3027,7 +3088,7 @@ machine verify_fingerprint_and_copy(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition blocks? |host_io|::read_file_exact(fingerprint_path) {
+    let outcome: RetainedArtifactReceipt = match blocks? |host_io|::read_file_exact(fingerprint_path) {
         |host_io|::FileReadOutcome::Failed { kind as _unused } -> RetainedArtifactReceipt::Invalid,
         |host_io|::FileReadOutcome::Ready { arena as fp_bytes_arena } -> {
             let fp_slice: @[u8] = arena_slice(@fp_bytes_arena);
@@ -3061,7 +3122,8 @@ machine verify_fingerprint_and_copy(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_copy_and_build_receipt(
@@ -3080,7 +3142,7 @@ machine retain_copy_and_build_receipt(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition join_two_paths(producer_dir, base_name) {
+    let outcome: RetainedArtifactReceipt = match join_two_paths(producer_dir, base_name) {
         |page_arena|::ArenaOpenOutcome::Failed -> RetainedArtifactReceipt::Invalid,
         |page_arena|::ArenaOpenOutcome::Ready { arena as dest_path_arena } -> {
             let dest_path: @[u8] = arena_slice(@dest_path_arena);
@@ -3129,7 +3191,8 @@ machine retain_copy_and_build_receipt(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_source_permissions(
         source_path: @[u8],
@@ -3137,10 +3200,11 @@ machine retain_copy_and_build_receipt(
     ) -> bool8
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(dest_path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(source_path) && |byte_observation|::no_nul(dest_path) {
             false -> false,
             true -> blocks? copy_valid_permissions(source_path, dest_path)
-        }
+        };
+        outcome
 
         machine copy_valid_permissions(
             valid_source: @[u8],
@@ -3149,14 +3213,15 @@ machine retain_copy_and_build_receipt(
             requires |byte_observation|::no_nul(valid_source), |byte_observation|::no_nul(valid_dest)
             blocks?
             reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery {
-            transition blocks? |filesystem|::Filesystem::metadata_path(valid_source as + |filesystem_host|::Path) {
+            let outcome: bool8 = match blocks? |filesystem|::Filesystem::metadata_path(valid_source as + |filesystem_host|::Path) {
                 |filesystem|::MetadataResult::Error { kind as _unused_meta_err } -> false,
                 |filesystem|::MetadataResult::Ok { meta } ->
                     match blocks? |filesystem|::Filesystem::set_permissions(valid_dest as + |filesystem_host|::Path, meta.permissions) {
                         |filesystem|::UnitResult::Error { kind as _unused_perm_err } -> false,
                         |filesystem|::UnitResult::Ok -> true
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3170,7 +3235,7 @@ machine verify_written_digest(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition blocks? |host_io|::read_file_exact(file_path) {
+    let outcome: bool8 = match blocks? |host_io|::read_file_exact(file_path) {
         |host_io|::FileReadOutcome::Failed { kind as _unused } -> false,
         |host_io|::FileReadOutcome::Ready { arena as bytes } ->
             match compute_hex_sha256_arena(arena_slice(@bytes)) {
@@ -3184,7 +3249,8 @@ machine verify_written_digest(
                     matched
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine compute_hex_sha256_arena(
@@ -3193,10 +3259,11 @@ machine compute_hex_sha256_arena(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(64u64) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> finish_arena_grow(|host_io|::push_sha256_hex(move arena, bytes))
-    }
+    };
+    outcome
 }
 
 machine build_artifact_receipt_json(
@@ -3211,7 +3278,7 @@ machine build_artifact_receipt_json(
     crashes? Trap
     crashes? Abort {
     let rustflags_slice: @[u8] = extract_rustflags_array_slice(fp_contents);
-    transition |page_arena|::open_arena(2048u64) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(2048u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as receipt_arena } -> {
             let with_path: |page_arena|::ArenaGrowOutcome = push_json_string_checked(
@@ -3244,7 +3311,8 @@ machine build_artifact_receipt_json(
             );
             finish_arena_grow(with_fp_rustflags)
         }
-    }
+    };
+    outcome
 }
 
 machine extract_rustflags_array_slice(
@@ -3252,7 +3320,7 @@ machine extract_rustflags_array_slice(
 ) -> @[u8]
     reaches none {
     let key_pos: u64 = |byte_text|::find_subslice(fp_contents, "\"rustflags\":[", 0u64);
-    transition fp_contents.length < 13u64 || key_pos > fp_contents.length - 13u64 {
+    let outcome: @[u8] = match fp_contents.length < 13u64 || key_pos > fp_contents.length - 13u64 {
         true -> "[]",
         false -> {
             let start: u64 = key_pos + 12u64;
@@ -3262,7 +3330,8 @@ machine extract_rustflags_array_slice(
                 false -> "[]"
             }
         }
-    }
+    };
+    outcome
 
     machine find_array_end(
         bytes: @[u8],
@@ -3273,7 +3342,7 @@ machine extract_rustflags_array_slice(
         ensures position <= result, result <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: u64 = match position >= bytes.length {
             true -> bytes.length,
             false -> {
                 let current_byte: u8 = bytes[position];
@@ -3290,7 +3359,8 @@ machine extract_rustflags_array_slice(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3302,7 +3372,7 @@ machine authenticate_fingerprint_contents(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition !is_valid_opt_level(opt_level) {
+    let outcome: bool8 = match !is_valid_opt_level(opt_level) {
         true -> false,
         false ->
             match |json_codec|::json_parse(fp_bytes) {
@@ -3317,7 +3387,8 @@ machine authenticate_fingerprint_contents(
                     flags_valid
                 }
             }
-    }
+    };
+    outcome
 
     machine is_valid_opt_level(
         level: @[u8]
@@ -3348,14 +3419,15 @@ machine authenticate_fingerprint_contents(
                 }
         };
         let bad_opt_level: bool8 = |byte_text|::starts_with(option_slice, "opt-level=") && option_slice.length >= 10u64 && !is_valid_opt_level(@option_slice[10..option_slice.length]);
-        transition is_response_file || bad_opt_level {
+        let outcome: u8 = match is_response_file || bad_opt_level {
             true -> 0u8,
             false ->
                 match |byte_text|::bytes_equal(flag, "-C") || |byte_text|::bytes_equal(flag, "--codegen") {
                     true -> 2u8,
                     false -> 1u8
                 }
-        }
+        };
+        outcome
     }
 
     machine check_rustflags_array(
@@ -3370,7 +3442,7 @@ machine authenticate_fingerprint_contents(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let elem_node: u64 = |json_codec|::json_array_get(document, flags_node, position);
@@ -3390,7 +3462,8 @@ machine authenticate_fingerprint_contents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3407,7 +3480,7 @@ machine discover_unique_fingerprint_path(
     crashes? Abort {
     let dir_path: @[u8] = path_parent_slice(file_path);
     let dir_name: @[u8] = path_basename_slice(dir_path);
-    transition |byte_text|::bytes_equal(dir_name, "out") {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |byte_text|::bytes_equal(dir_name, "out") {
         true -> {
             let unit_dir: @[u8] = path_parent_slice(dir_path);
             match join_two_paths(unit_dir, "fingerprint") {
@@ -3446,7 +3519,8 @@ machine discover_unique_fingerprint_path(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine pick_unique_fp_match(
         matches: @|page_arena|::TextList
@@ -3455,10 +3529,11 @@ machine discover_unique_fingerprint_path(
         crashes? Trap
         crashes? Abort {
         let count: u64 = |page_arena|::text_list_count(matches);
-        transition count == 1u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match count == 1u64 {
             true -> push_arena_from_slice(list_item(matches, 0u64)),
             false -> |page_arena|::ArenaOpenOutcome::Failed
-        }
+        };
+        outcome
     }
 }
 
@@ -3471,7 +3546,7 @@ machine single_unit_fingerprint(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as empty_list } ->
             match blocks? |host_io|::list_dir_sorted(fp_dir, move empty_list) {
@@ -3486,7 +3561,8 @@ machine single_unit_fingerprint(
                     found
                 }
             }
-    }
+    };
+    outcome
 
     machine pick_single_fp_json(
         fp_dir: @[u8],
@@ -3502,7 +3578,7 @@ machine single_unit_fingerprint(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::ArenaOpenOutcome = match position >= total {
             true ->
                 match hit_count == 1u64 && hit_index < total {
                     true -> join_two_paths(fp_dir, list_item(names, hit_index)),
@@ -3521,7 +3597,8 @@ machine single_unit_fingerprint(
                 };
                 pick_single_fp_json(fp_dir, normalized_target, names, position + 1u64, total, next_hits, next_idx)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3531,13 +3608,14 @@ machine is_target_fp_filename(
 ) -> bool8
     reaches none {
     // Expect `*-<normalized_target>.json` (or `<hash>-<normalized_target>.json`).
-    transition entry_name.length < 6u64 || normalized_target.length >= entry_name.length - 5u64 || !|byte_text|::ends_with(entry_name, ".json") {
+    let outcome: bool8 = match entry_name.length < 6u64 || normalized_target.length >= entry_name.length - 5u64 || !|byte_text|::ends_with(entry_name, ".json") {
         true -> false,
         false -> {
             let prefix_end: u64 = entry_name.length - 5u64 - normalized_target.length;
             entry_name[prefix_end - 1u64] == 45u8 && |byte_text|::bytes_equal(@entry_name[prefix_end..(entry_name.length - 5u64)], normalized_target)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_profile_fingerprints(
@@ -3561,14 +3639,15 @@ machine collect_profile_fingerprints(
         examples_mode,
         move matches
     );
-    match after_cargo_fp {
+    let outcome: |page_arena|::TextListOpenOutcome = match after_cargo_fp {
         |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as ready_matches } ->
             match is_binary && !|byte_text|::bytes_equal(path_basename_slice(path_parent_slice(file_path)), "deps") {
                 false -> |page_arena|::TextListOpenOutcome::Ready { list: move ready_matches },
                 true -> blocks? scan_build_out_fingerprints(profile_dir, path_basename_slice(file_path), normalized_target, expected_sha256, move ready_matches)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_cargo_fingerprint_dir(
@@ -3583,7 +3662,7 @@ machine scan_cargo_fingerprint_dir(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition join_two_paths(profile_dir, ".fingerprint") {
+    let outcome: |page_arena|::TextListOpenOutcome = match join_two_paths(profile_dir, ".fingerprint") {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             |page_arena|::text_list_close(move matches);
             |page_arena|::TextListOpenOutcome::Failed
@@ -3600,7 +3679,8 @@ machine scan_cargo_fingerprint_dir(
             |page_arena|::arena_close(move fp_root);
             fp_list_outcome
         }
-    }
+    };
+    outcome
 
     machine scan_fp_root_if_dir(
         profile_dir: @[u8],
@@ -3615,7 +3695,7 @@ machine scan_cargo_fingerprint_dir(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? path_is_directory(fp_root_slice) {
+        let outcome: |page_arena|::TextListOpenOutcome = match blocks? path_is_directory(fp_root_slice) {
             false -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             true ->
                 match |page_arena|::text_list_open() {
@@ -3647,7 +3727,8 @@ machine scan_cargo_fingerprint_dir(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_fp_units(
@@ -3667,7 +3748,7 @@ machine scan_cargo_fingerprint_dir(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::TextListOpenOutcome = match position >= total {
             true -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             false -> {
                 let unit_name: @[u8] = list_item(units, position);
@@ -3729,7 +3810,8 @@ machine scan_cargo_fingerprint_dir(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rfind_byte(
@@ -3741,14 +3823,15 @@ machine scan_cargo_fingerprint_dir(
         ensures result <= bytes.length
         terminates by limit
         reaches none {
-        transition limit == 0u64 {
+        let outcome: u64 = match limit == 0u64 {
             true -> bytes.length,
             false ->
                 match bytes[limit - 1u64] == target_byte {
                     true -> limit - 1u64,
                     false -> rfind_byte(bytes, target_byte, limit - 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_fp_unit_candidates(
@@ -3770,7 +3853,7 @@ machine scan_cargo_fingerprint_dir(
             true -> "examples",
             false -> "deps"
         };
-        transition join_two_paths(profile_dir, sub_folder) {
+        let outcome: |page_arena|::TextListOpenOutcome = match join_two_paths(profile_dir, sub_folder) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move matches);
                 |page_arena|::TextListOpenOutcome::Failed
@@ -3819,7 +3902,8 @@ machine scan_cargo_fingerprint_dir(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_candidate_file_digest(
@@ -3835,7 +3919,7 @@ machine scan_cargo_fingerprint_dir(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition format_candidate_digest_path(deps_dir, prefix, target_name, hash_part, suffix) {
+        let outcome: bool8 = match format_candidate_digest_path(deps_dir, prefix, target_name, hash_part, suffix) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as cand_path } -> {
                 let file_matches: bool8 = blocks? |host_io|::path_is_file(arena_slice(@cand_path)) && blocks? verify_written_digest(
@@ -3845,7 +3929,8 @@ machine scan_cargo_fingerprint_dir(
                 |page_arena|::arena_close(move cand_path);
                 file_matches
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3863,7 +3948,7 @@ public machine format_candidate_digest_path(
         prefix.length,
         |page_arena|::checked_add_u64(target_name.length, |page_arena|::checked_add_u64(hash_part.length, |page_arena|::checked_add_u64(suffix.length, 8u64)))
     );
-    transition |page_arena|::open_arena(filename_reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(filename_reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as filename_open } -> {
             let filename_grow: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -3888,7 +3973,8 @@ public machine format_candidate_digest_path(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine join_candidate_path_with_filename(
         deps_dir: @[u8],
@@ -3898,11 +3984,12 @@ public machine format_candidate_digest_path(
         crashes? Trap
         crashes? Abort {
         let path_reserve: u64 = |page_arena|::checked_add_u64(deps_dir.length, |page_arena|::checked_add_u64(filename_slice.length, 8u64));
-        transition |page_arena|::open_arena(path_reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(path_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_open } ->
                 finish_arena_grow(|host_io|::path_join_into(move path_open, deps_dir, filename_slice))
-        }
+        };
+        outcome
     }
 }
 
@@ -3918,7 +4005,7 @@ machine scan_build_out_fingerprints(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition join_two_paths(profile_dir, "build") {
+    let outcome: |page_arena|::TextListOpenOutcome = match join_two_paths(profile_dir, "build") {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             |page_arena|::text_list_close(move matches);
             |page_arena|::TextListOpenOutcome::Failed
@@ -3934,7 +4021,8 @@ machine scan_build_out_fingerprints(
             |page_arena|::arena_close(move build_dir);
             result
         }
-    }
+    };
+    outcome
 
     machine scan_build_root_if_dir(
         build_slice: @[u8],
@@ -3948,7 +4036,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? path_is_directory(build_slice) {
+        let outcome: |page_arena|::TextListOpenOutcome = match blocks? path_is_directory(build_slice) {
             false -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             true ->
                 match |page_arena|::text_list_open() {
@@ -3979,7 +4067,8 @@ machine scan_build_out_fingerprints(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_build_packages(
@@ -3998,7 +4087,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::TextListOpenOutcome = match position >= total {
             true -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             false ->
                 match join_two_paths(build_dir, list_item(pkgs, position)) {
@@ -4031,7 +4120,8 @@ machine scan_build_out_fingerprints(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_build_pkg_if_dir(
@@ -4046,7 +4136,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? path_is_directory(pkg_slice) {
+        let outcome: |page_arena|::TextListOpenOutcome = match blocks? path_is_directory(pkg_slice) {
             false -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             true ->
                 match |page_arena|::text_list_open() {
@@ -4077,7 +4167,8 @@ machine scan_build_out_fingerprints(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_pkg_units(
@@ -4096,7 +4187,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::TextListOpenOutcome = match position >= total {
             true -> |page_arena|::TextListOpenOutcome::Ready { list: move matches },
             false ->
                 match join_two_paths(pkg_dir, list_item(units, position)) {
@@ -4120,7 +4211,8 @@ machine scan_build_out_fingerprints(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_unit_output_dir_helper(
@@ -4135,7 +4227,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_two_paths(unit_slice, "out") {
+        let outcome: |page_arena|::TextListOpenOutcome = match join_two_paths(unit_slice, "out") {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move matches);
                 |page_arena|::TextListOpenOutcome::Failed
@@ -4152,7 +4244,8 @@ machine scan_build_out_fingerprints(
                 |page_arena|::arena_close(move output_directory);
                 checked
             }
-        }
+        };
+        outcome
     }
 
     machine check_unit_output_dir(
@@ -4168,7 +4261,7 @@ machine scan_build_out_fingerprints(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_two_paths(output_directory, bin_filename) {
+        let outcome: |page_arena|::TextListOpenOutcome = match join_two_paths(output_directory, bin_filename) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move matches);
                 |page_arena|::TextListOpenOutcome::Failed
@@ -4210,7 +4303,8 @@ machine scan_build_out_fingerprints(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4226,7 +4320,7 @@ machine write_producer_manifest_json(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(4096u64) {
+    let outcome: bool8 = match |page_arena|::open_arena(4096u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as manifest_arena } -> {
             let with_source: |page_arena|::ArenaGrowOutcome = push_source_identity_json(
@@ -4257,7 +4351,8 @@ machine write_producer_manifest_json(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_is_directory(
@@ -4265,7 +4360,7 @@ machine path_is_directory(
 ) -> bool8
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery {
-    transition blocks? |host_io|::symlink_stat(path) {
+    let outcome: bool8 = match blocks? |host_io|::symlink_stat(path) {
         |host_io|::FileStatInfo::Missing -> false,
         |host_io|::FileStatInfo::Error { kind as _unused_stat_error } -> false,
         |host_io|::FileStatInfo::Ok { kind, byte_count as _unused_byte_count } ->
@@ -4279,5 +4374,6 @@ machine path_is_directory(
                 |filesystem|::FileKind::Socket -> false,
                 |filesystem|::FileKind::Other -> false
             }
-    }
+    };
+    outcome
 }

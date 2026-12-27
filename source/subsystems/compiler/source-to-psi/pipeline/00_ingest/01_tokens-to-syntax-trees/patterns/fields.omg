@@ -20,8 +20,9 @@ public machine has_duplicate_binding(
     earlier: @[|values|::TableMatchField],
     name: |tokens|::TokenSpan
 ) -> bool8
-    terminates by earlier.length {
-    transition earlier.length == 0 {
+    terminates by earlier.length
+{
+    let outcome: bool8 = match earlier.length == 0 {
         true -> false,
         false -> {
             let action: |values|::MatchFieldAction = earlier[0].action;
@@ -36,10 +37,11 @@ public machine has_duplicate_binding(
                 },
                 _ -> false
             };
-            transition duplicate {
+            match duplicate {
                 true -> true,
                 false -> has_duplicate_binding(source, @earlier[1..], name)
             }
         }
-    }
+    };
+    outcome
 }

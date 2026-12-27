@@ -75,22 +75,24 @@ machine all_surviving_births_emitted(
 ) -> bool8
     requires birth_count <= birth_emitted.length
     requires index <= surviving.length
-    terminates by surviving.length - index {
-    transition index == surviving.length {
+    terminates by surviving.length - index
+{
+    let outcome: bool8 = match index == surviving.length {
         true -> true,
         false -> {
             let b_idx: u64 = surviving[index].birth_idx;
-            transition b_idx < birth_count {
+            match b_idx < birth_count {
                 false -> false,
                 true -> {
-                    transition birth_emitted[b_idx] {
+                    match birth_emitted[b_idx] {
                         false -> false,
                         true -> all_surviving_births_emitted(surviving, birth_emitted, birth_count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_materialized_loans_backed(
@@ -100,16 +102,18 @@ machine all_materialized_loans_backed(
 ) -> bool8
     requires loan_count <= loans.length
     requires loan_index <= loan_count
-    terminates by loan_count - loan_index {
-    transition loan_index == loan_count {
+    terminates by loan_count - loan_index
+{
+    let outcome: bool8 = match loan_index == loan_count {
         true -> true,
         false -> {
-            transition loans[loan_index].backing.kind == |suspension_loans|::BACKING_UNRESOLVED {
+            match loans[loan_index].backing.kind == |suspension_loans|::BACKING_UNRESOLVED {
                 true -> false,
                 false -> all_materialized_loans_backed(loans, loan_count, loan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_escaping_returned_storage(
@@ -118,17 +122,19 @@ machine find_escaping_returned_storage(
 ) -> u8
     requires returned.storage_count <= 8u64
     requires storage_index <= returned.storage_count
-    terminates by returned.storage_count - storage_index {
-    transition storage_index == returned.storage_count {
+    terminates by returned.storage_count - storage_index
+{
+    let outcome: u8 = match storage_index == returned.storage_count {
         true -> |returned_addresses|::STORAGE_BORROWED,
         false -> {
             let entry_kind: u8 = returned.storage[storage_index].kind;
-            transition entry_kind != |returned_addresses|::STORAGE_BORROWED {
+            match entry_kind != |returned_addresses|::STORAGE_BORROWED {
                 true -> entry_kind,
                 false -> find_escaping_returned_storage(returned, storage_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stage 1: Linear-token synchronization and unified Token-Wait DAG verification
@@ -140,7 +146,8 @@ public machine verify_linear_sync_slices(
     interrupt_locks: @[|token_wait|::PlacePath],
     wait_edges: @mutable [|token_wait|::WaitEdge]
 ) -> |refusals|::PillarVerifyOutcome
-    requires live_tokens.length == sites.length {
+    requires live_tokens.length == sites.length
+{
     let outcome: |sync_verdict|::PrivateWaitFailure = |sync_linear|::verify_token_summary(live_tokens, sites, projections, interrupt_locks, wait_edges);
     transition outcome.failed {
         true -> |refusals|::PillarVerifyOutcome::Refused {
@@ -164,8 +171,8 @@ public machine verify_suspension_loans_and_frontier_slices(
     frontier_op_defs: @[u64],
     frontier_op_uses: @[u64]
 ) -> |refusals|::PillarVerifyOutcome {
-    transition config.loan_surviving_count > loan_surviving.length || birth_handles_scratch.length < loan_births.length || birth_emitted_scratch.length < loan_births.length
-            || parent_handles_scratch.length < loan_births.length {
+    let outcome: |refusals|::PillarVerifyOutcome = match config.loan_surviving_count > loan_surviving.length || birth_handles_scratch.length < loan_births.length
+            || birth_emitted_scratch.length < loan_births.length || parent_handles_scratch.length < loan_births.length {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: |suspension_loans|::ORIGIN_INVALID }
@@ -206,13 +213,13 @@ public machine verify_suspension_loans_and_frontier_slices(
             };
             let loans_ok: bool8 = arg_origin.kind != |suspension_loans|::ORIGIN_INVALID && (!config.require_surviving_birth || has_surviving)
                 && loans_backed;
-            transition !loans_ok {
+            match !loans_ok {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::SuspensionLoanDangling { origin_kind: arg_origin.kind }
                     },
                 false -> {
-                    transition config.frontier_op_count > frontier_op_defs.length || config.frontier_op_count > frontier_op_uses.length || config.frontier_call_pos >= config.frontier_op_count {
+                    match config.frontier_op_count > frontier_op_defs.length || config.frontier_op_count > frontier_op_uses.length || config.frontier_call_pos >= config.frontier_op_count {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
                                 reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: |suspension_frontier|::SUSP_UNKNOWN }
@@ -237,7 +244,7 @@ public machine verify_suspension_loans_and_frontier_slices(
                                 config.frontier_any_arg_non_owned_or_borrows
                             );
                             let frontier_unsafe: bool8 = suspension_kind != |suspension_frontier|::SUSP_NO && needs_loans && !config.frontier_loans_materialized_for_suspension;
-                            transition frontier_unsafe {
+                            match frontier_unsafe {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
                                         reason: |refusals|::SemanticVerifyRefusal::SuspensionFrontierUnsafe { suspension_kind: suspension_kind }
@@ -249,7 +256,8 @@ public machine verify_suspension_loans_and_frontier_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 8–10: Build-admitted native borrows, returned-address escape checking,
@@ -277,7 +285,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
 ) -> |refusals|::PillarVerifyOutcome {
     let required_authority: u64 = |native_borrows|::required_authority_kind(config.native_op_kind, config.native_result_is_ref, config.native_result_access);
     let authority_admitted: bool8 = native_authority_is_admitted(required_authority, config.build_admitted_native_borrow_mask);
-    transition !authority_admitted {
+    let outcome: |refusals|::PillarVerifyOutcome = match !authority_admitted {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::NativeBorrowUnadmitted { authority_kind: required_authority }
@@ -292,7 +300,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
             );
             let native_return_escapes: bool8 = config.require_non_escaping_native_return && (classified_return.kind != |native_borrows|::RET_BORROWED
                 || !classified_return.exact);
-            transition native_return_escapes {
+            match native_return_escapes {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: |returned_addresses|::STORAGE_LOCAL }
@@ -317,7 +325,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                     };
                     let address_escapes: bool8 = resolved_actuals.expired || resolved_actuals.opaque || escaped_kind != |returned_addresses|::STORAGE_BORROWED
                         || (config.require_exact_returned_addresses && !resolved_actuals.exact);
-                    transition address_escapes {
+                    match address_escapes {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
                                 reason: |refusals|::SemanticVerifyRefusal::ReturnedAddressEscapesLocal { storage_kind: escaped_kind }
@@ -339,7 +347,7 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                             );
                             let mutation_conflict: bool8 = mutation_kind == |shared_mutation|::MUT_UNBOUNDED || (!config.allow_inline_shared_mutation
                                 && mutation_kind == |shared_mutation|::MUT_INLINE) || carrier_result.status != |inline_carriers|::IC_OK;
-                            transition mutation_conflict {
+                            match mutation_conflict {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
                                         reason: |refusals|::SemanticVerifyRefusal::SharedMutationConflict {
@@ -354,5 +362,6 @@ public machine verify_native_borrows_escape_and_shared_mutation_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

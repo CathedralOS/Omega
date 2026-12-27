@@ -22,12 +22,16 @@ machine clamp_sum(
     terminates? {
     transition slice.length > 0 {
         true ->
-            clamp_sum(
-                slice[1..],
-                accumulator + (|math|::max_i32(0, |math|::min_i32(slice[0] as - |numeric_policy|::Wrapping, 60)) as i32 + |numeric_policy|::Wrapping)
-            ),
+            clamp_sum_advance(slice, accumulator),
         false -> (accumulator)
     }
+
+    machine clamp_sum_advance(slice: @[i32 in |numeric_policy|::Wrapping], accumulator: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
+    terminates?
+        requires slice.length > 0 { clamp_sum(
+                slice[1..],
+                accumulator + (|math|::max_i32(0, |math|::min_i32(slice[0] as - |numeric_policy|::Wrapping, 60)) as i32 + |numeric_policy|::Wrapping)
+            ) }
 }
 
 data Main {}

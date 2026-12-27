@@ -173,14 +173,15 @@ public machine value_kind_eq(
     left: FloatSemanticValueKind,
     right: FloatSemanticValueKind
 ) -> bool8 {
-    match left.tag == right.tag {
+    let outcome: bool8 = match left.tag == right.tag {
         false -> false,
         true ->
             match left.tag == VALUE_KIND_INTEGER {
                 true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FloatSemanticComparison::unordered_truth`.
@@ -195,7 +196,7 @@ public machine comparison_same_meaning_truth(
     cmp_tag: u8,
     nan_state: u8
 ) -> u8 {
-    match cmp_tag > CMP_GREATER_OR_EQUAL {
+    let outcome: u8 = match cmp_tag > CMP_GREATER_OR_EQUAL {
         true -> OPT_BOOL_NONE,
         false ->
             match cmp_tag == CMP_LESS || cmp_tag == CMP_GREATER {
@@ -218,21 +219,23 @@ public machine comparison_same_meaning_truth(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FloatSemantics::apply_trapping_policy` over float class tags.
 public machine apply_trapping_policy_class(
     class_tag: u8
 ) -> u8 {
-    match class_tag == FLOAT_CLASS_NAN {
+    let outcome: u8 = match class_tag == FLOAT_CLASS_NAN {
         true -> FLOAT_TRAP_NAN,
         false ->
             match class_tag == FLOAT_CLASS_INFINITY {
                 true -> FLOAT_TRAP_INFINITY,
                 false -> FLOAT_TRAP_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FloatSemantics::integer_endpoint` required-bits calculation (`required_bits > maximum_bits`).
@@ -242,7 +245,7 @@ public machine integer_endpoint_fits_budget(
     maximum_bits: u64
 ) -> bool8 {
     let is_signed: bool8 = |ic|::fixed_int_is_signed(carrier);
-    match is_minimum && !is_signed {
+    let outcome: bool8 = match is_minimum && !is_signed {
         true -> true,
         false -> {
             let signed_sub: u64 = match is_signed {
@@ -261,7 +264,8 @@ public machine integer_endpoint_fits_budget(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FloatSemanticPredicate::ordered_interval` over float class tags.
@@ -272,7 +276,7 @@ public machine predicate_ordered_interval(
     ordered_le: bool8,
     endpoints_equal: bool8
 ) -> u8 {
-    match !ordered_le || pred_tag > PRED_INFINITE || min_class > FLOAT_CLASS_ZERO || max_class > FLOAT_CLASS_ZERO {
+    let outcome: u8 = match !ordered_le || pred_tag > PRED_INFINITE || min_class > FLOAT_CLASS_ZERO || max_class > FLOAT_CLASS_ZERO {
         true -> OPT_BOOL_NONE,
         false ->
             match pred_tag == PRED_NAN {
@@ -306,7 +310,8 @@ public machine predicate_ordered_interval(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq_slice(
@@ -324,7 +329,7 @@ public machine value_kind_from_spelling(
     let k_mean: [u8; 12] = "FloatMeaning";
     let k_cls: [u8; 10] = "FloatClass";
     let k_bool: [u8; 4] = "bool";
-    match bytes_eq_slice(spelling, @k_fmt[..]) {
+    let outcome: OptValueKind = match bytes_eq_slice(spelling, @k_fmt[..]) {
         true -> OptValueKind { some: true, value: value_kind_simple(VALUE_KIND_FORMAT) },
         false ->
             match bytes_eq_slice(spelling, @k_mean[..]) {
@@ -345,7 +350,8 @@ public machine value_kind_from_spelling(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Returns the signature of fixed catalog row `0..41` (mirroring `FLOAT_SEMANTIC_OPERATIONS`).
@@ -357,7 +363,7 @@ public machine fixed_operation_signature(
     let cls: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_CLASS);
     let right: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_BOOL);
     // Binary (Format, Meaning, Meaning) -> Meaning: rows 0..3, 23..34
-    match row <= 3u8 || (row >= 23u8 && row <= 34u8) {
+    let outcome: FloatSemanticSignature = match row <= 3u8 || (row >= 23u8 && row <= 34u8) {
         true -> FloatSemanticSignature {
                 param_count: 3u8,
                 p0: fmt,
@@ -449,13 +455,14 @@ public machine fixed_operation_signature(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine float_semantic_op_is_valid(
     operation: FloatSemanticOpIdentity
 ) -> bool8 {
-    match operation.tag {
+    transition operation.tag {
         0u8 -> operation.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
         1u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
         2u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
@@ -470,7 +477,7 @@ public machine operation_signature(
     let fmt: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_FORMAT);
     let mean: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_MEANING);
     let int_k: FloatSemanticValueKind = value_kind_integer(id.carrier);
-    match id.tag {
+    let outcome: FloatSemanticSignature = match id.tag {
         0u8 ->
             match id.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT {
                 true -> fixed_operation_signature(id.fixed_row),
@@ -515,7 +522,8 @@ public machine operation_signature(
                 p3: mean,
                 result: mean
             }
-    }
+    };
+    outcome
 }
 
 machine write_fixed_op_name_part1(
@@ -546,7 +554,7 @@ machine write_fixed_op_name_part1(
     let n20: [u8; 11] = "is_infinite";
     let n21: [u8; 9] = "is_normal";
     let n22: [u8; 12] = "is_subnormal";
-    match row {
+    transition row {
         0u8 -> |cb|::write_bytes(out, position, @n0[..]),
         1u8 -> |cb|::write_bytes(out, position, @n1[..]),
         2u8 -> |cb|::write_bytes(out, position, @n2[..]),
@@ -597,7 +605,7 @@ machine write_fixed_op_name_part2(
     let n38: [u8; 30] = "fused_multiply_add_toward_zero";
     let n39: [u8; 34] = "fused_multiply_add_toward_positive";
     let n40: [u8; 34] = "fused_multiply_add_toward_negative";
-    match row {
+    transition row {
         23u8 -> |cb|::write_bytes(out, position, @n23[..]),
         24u8 -> |cb|::write_bytes(out, position, @n24[..]),
         25u8 -> |cb|::write_bytes(out, position, @n25[..]),
@@ -625,7 +633,7 @@ public machine fixed_op_write_name(
     out: @mutable [u8],
     position: u64
 ) -> |cb|::WriteResult {
-    match row <= 22u8 {
+    transition row <= 22u8 {
         true -> write_fixed_op_name_part1(row, out, position),
         false -> write_fixed_op_name_part2(row, out, position)
     }
@@ -634,7 +642,7 @@ public machine fixed_op_write_name(
 machine fixed_op_from_name_short(
     name: @[u8]
 ) -> u8 {
-    match name.length {
+    let outcome: u8 = match name.length {
         3u64 -> {
             let n0: [u8; 3] = "add";
             match bytes_eq_slice(name, @n0[..]) {
@@ -770,13 +778,14 @@ machine fixed_op_from_name_short(
             }
         },
         _ -> NO_FIXED_OP
-    }
+    };
+    outcome
 }
 
 machine fixed_op_from_name_long(
     name: @[u8]
 ) -> u8 {
-    match name.length {
+    let outcome: u8 = match name.length {
         17u64 -> {
             let n7: [u8; 17] = "multiply_then_add";
             match bytes_eq_slice(name, @n7[..]) {
@@ -893,14 +902,15 @@ machine fixed_op_from_name_long(
             }
         },
         _ -> NO_FIXED_OP
-    }
+    };
+    outcome
 }
 
 // Looks up a fixed catalog operation by source name (`0..41`, or `NO_FIXED_OP`).
 public machine fixed_op_from_name(
     name: @[u8]
 ) -> u8 {
-    match name.length <= 16u64 {
+    transition name.length <= 16u64 {
         true -> fixed_op_from_name_short(name),
         false -> fixed_op_from_name_long(name)
     }
@@ -927,7 +937,7 @@ machine hash_value_kind(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // Bit-exact port of `FloatSemanticOperation::contract_identity` (SHA-256 domain commitment).

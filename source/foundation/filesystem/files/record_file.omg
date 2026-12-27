@@ -40,16 +40,26 @@ machine scan_single_name_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= path.length
-    terminates by path.length - byte_index {
+    terminates by path.length - byte_index
+{
     transition byte_index < path.length {
-        true -> {
-            let current_byte: u8 = path[byte_index];
-            match current_byte == 0u8 || current_byte == 47u8 || current_byte == 92u8 {
-                true -> false,
-                false -> scan_single_name_loop(path, byte_index + 1u64)
-            }
-        },
+        true -> scan_single_name_loop_advance(path, byte_index),
         false -> true
+    }
+
+    machine scan_single_name_loop_advance(
+        path: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires byte_index <= path.length
+        terminates by path.length - byte_index
+        requires byte_index < path.length
+    {
+        let current_byte: u8 = path[byte_index];
+        transition current_byte == 0u8 || current_byte == 47u8 || current_byte == 92u8 {
+            true -> false,
+            false -> scan_single_name_loop(path, byte_index + 1u64)
+        }
     }
 }
 
@@ -57,7 +67,7 @@ machine scan_single_name_loop(
 public machine is_single_file_name(
     path: @[u8]
 ) -> bool8 {
-    match path.length == 0u64 {
+    let outcome: bool8 = match path.length == 0u64 {
         true -> false,
         false ->
             match path.length == 1u64 {
@@ -76,14 +86,15 @@ public machine is_single_file_name(
                         false -> scan_single_name_loop(path, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine enforce_record_byte_limit(
     actual: u64,
     limits: RecordFileLimits
 ) -> u8 {
-    match actual > limits.maximum_bytes {
+    transition actual > limits.maximum_bytes {
         true -> REC_FILE_ERR_BYTE_LIMIT,
         false -> REC_FILE_OK
     }
@@ -94,7 +105,7 @@ public machine bounded_read_reserve_hint(
     reported_len: u64,
     limits: RecordFileLimits
 ) -> BoundedReserveResult {
-    match reported_len > limits.maximum_bytes {
+    transition reported_len > limits.maximum_bytes {
         true -> BoundedReserveResult { status: REC_FILE_ERR_BYTE_LIMIT, reserve_bytes: 0u64 },
         false -> BoundedReserveResult { status: REC_FILE_OK, reserve_bytes: reported_len }
     }
@@ -108,7 +119,7 @@ public machine verify_regular_file_identity(
     handle_id: FileIdentity
 ) -> u8 {
     let matches_identity: bool8 = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
-    match matches_identity {
+    transition matches_identity {
         true -> REC_FILE_OK,
         false -> REC_FILE_ERR_NOT_REGULAR
     }
@@ -121,24 +132,63 @@ machine bytes_equal_loop(
 ) -> bool8
     requires expected_bytes.length == actual_bytes.length
     requires byte_index <= expected_bytes.length
-    terminates by expected_bytes.length - byte_index {
+    terminates by expected_bytes.length - byte_index
+{
     transition {
-        expected_bytes.length - byte_index >= 8u64 ->
-            match |byte_obs|::load_u64_le(expected_bytes, byte_index) == |byte_obs|::load_u64_le(actual_bytes, byte_index) {
-                true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 8u64),
-                false -> false
-            },
-        expected_bytes.length - byte_index >= 4u64 ->
-            match |byte_obs|::load_u32_le(expected_bytes, byte_index) == |byte_obs|::load_u32_le(actual_bytes, byte_index) {
-                true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 4u64),
-                false -> false
-            },
-        byte_index < expected_bytes.length ->
-            match expected_bytes[byte_index] == actual_bytes[byte_index] {
-                true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 1u64),
-                false -> false
-            },
+        expected_bytes.length - byte_index >= 8u64 -> bytes_equal_loop_advance(expected_bytes, actual_bytes, byte_index),
+        expected_bytes.length - byte_index >= 4u64 -> bytes_equal_loop_advance_2(expected_bytes, actual_bytes, byte_index),
+        byte_index < expected_bytes.length -> bytes_equal_loop_advance_3(expected_bytes, actual_bytes, byte_index),
         _ -> true
+    }
+
+    machine bytes_equal_loop_advance(
+        expected_bytes: @[u8],
+        actual_bytes: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires expected_bytes.length == actual_bytes.length
+        requires byte_index <= expected_bytes.length
+        terminates by expected_bytes.length - byte_index
+        requires expected_bytes.length - byte_index >= 8u64
+    {
+        let selected_branch: bool8 = |byte_obs|::load_u64_le(expected_bytes, byte_index) == |byte_obs|::load_u64_le(actual_bytes, byte_index);
+        transition selected_branch {
+            true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 8u64),
+            false -> false
+        }
+    }
+
+    machine bytes_equal_loop_advance_2(
+        expected_bytes: @[u8],
+        actual_bytes: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires expected_bytes.length == actual_bytes.length
+        requires byte_index <= expected_bytes.length
+        terminates by expected_bytes.length - byte_index
+        requires expected_bytes.length - byte_index >= 4u64
+    {
+        let selected_branch: bool8 = |byte_obs|::load_u32_le(expected_bytes, byte_index) == |byte_obs|::load_u32_le(actual_bytes, byte_index);
+        transition selected_branch {
+            true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 4u64),
+            false -> false
+        }
+    }
+
+    machine bytes_equal_loop_advance_3(
+        expected_bytes: @[u8],
+        actual_bytes: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires expected_bytes.length == actual_bytes.length
+        requires byte_index <= expected_bytes.length
+        terminates by expected_bytes.length - byte_index
+        requires byte_index < expected_bytes.length
+    {
+        transition expected_bytes[byte_index] == actual_bytes[byte_index] {
+            true -> bytes_equal_loop(expected_bytes, actual_bytes, byte_index + 1u64),
+            false -> false
+        }
     }
 }
 
@@ -148,7 +198,7 @@ public machine verify_exact_replay_bytes(
     limits: RecordFileLimits
 ) -> u8 {
     let expected_limit_status: u8 = enforce_record_byte_limit(expected.length, limits);
-    match expected_limit_status != REC_FILE_OK {
+    let outcome: u8 = match expected_limit_status != REC_FILE_OK {
         true -> expected_limit_status,
         false -> {
             let actual_limit_status: u8 = enforce_record_byte_limit(actual.length, limits);
@@ -165,7 +215,8 @@ public machine verify_exact_replay_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_slice_bytes(
@@ -175,21 +226,55 @@ public machine copy_slice_bytes(
 )
     requires destination.length == source.length
     requires byte_index <= source.length
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     transition {
-        source.length - byte_index >= 8u64 -> {
-            |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
-            copy_slice_bytes(destination, source, byte_index + 8u64)
-        },
-        source.length - byte_index >= 4u64 -> {
-            |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
-            copy_slice_bytes(destination, source, byte_index + 4u64)
-        },
-        byte_index < source.length -> {
-            destination[byte_index] = source[byte_index];
-            copy_slice_bytes(destination, source, byte_index + 1u64)
-        },
+        source.length - byte_index >= 8u64 -> copy_slice_bytes_advance(destination, source, byte_index),
+        source.length - byte_index >= 4u64 -> copy_slice_bytes_advance_2(destination, source, byte_index),
+        byte_index < source.length -> copy_slice_bytes_advance_3(destination, source, byte_index),
         _ -> {}
+    }
+
+    machine copy_slice_bytes_advance(
+        destination: @mutable [u8],
+        source: @[u8],
+        byte_index: u64
+    )
+        requires destination.length == source.length
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        requires source.length - byte_index >= 8u64
+    {
+        |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
+        copy_slice_bytes(destination, source, byte_index + 8u64)
+    }
+
+    machine copy_slice_bytes_advance_2(
+        destination: @mutable [u8],
+        source: @[u8],
+        byte_index: u64
+    )
+        requires destination.length == source.length
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        requires source.length - byte_index >= 4u64
+    {
+        |byte_obs|::store_u32_le(destination, byte_index, |byte_obs|::load_u32_le(source, byte_index));
+        copy_slice_bytes(destination, source, byte_index + 4u64)
+    }
+
+    machine copy_slice_bytes_advance_3(
+        destination: @mutable [u8],
+        source: @[u8],
+        byte_index: u64
+    )
+        requires destination.length == source.length
+        requires byte_index <= source.length
+        terminates by source.length - byte_index
+        requires byte_index < source.length
+    {
+        destination[byte_index] = source[byte_index];
+        copy_slice_bytes(destination, source, byte_index + 1u64)
     }
 }
 
@@ -199,7 +284,8 @@ public machine count_u64_digits(
 ) -> u64
     requires digit_count >= 1u64 && digit_count <= 20u64
     ensures result >= 1u64 && result <= 20u64
-    terminates by 20u64 - digit_count {
+    terminates by 20u64 - digit_count
+{
     transition value >= 10u64 && digit_count < 20u64 {
         true -> count_u64_digits(value / 10u64, digit_count + 1u64),
         false -> digit_count
@@ -212,7 +298,8 @@ public machine write_u64_digits_reverse(
     write_index: u64
 )
     requires write_index < output.length
-    terminates by write_index {
+    terminates by write_index
+{
     let digit: u64 = value % 10u64;
     output[write_index] = (48u64 + digit) as u8;
     let remaining: u64 = value / 10u64;
@@ -228,7 +315,7 @@ public machine append_u64_decimal(
     value: u64
 ) -> FormatNameResult {
     let digit_count: u64 = count_u64_digits(value, 1u64);
-    match write_offset <= output.length {
+    let outcome: FormatNameResult = match write_offset <= output.length {
         true ->
             match digit_count <= output.length - write_offset {
                 true -> {
@@ -239,7 +326,8 @@ public machine append_u64_decimal(
                 false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
             },
         false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Format `.omega-record-stage-<pid>-<stage_id>` atomically without heap allocation.
@@ -253,7 +341,7 @@ public machine format_record_stage_name(
     let pid_end: u64 = 20u64 + pid_digits;
     let stage_start: u64 = pid_end + 1u64;
     let total_length: u64 = stage_start + stage_digits;
-    match total_length <= output.length {
+    let outcome: FormatNameResult = match total_length <= output.length {
         false -> FormatNameResult { status: REC_FILE_ERR_CAPACITY, len: 0u64 },
         true -> {
             let prefix: [u8; 20] = ".omega-record-stage-";
@@ -264,7 +352,8 @@ public machine format_record_stage_name(
             write_u64_digits_reverse(@mutable output[stage_start..total_length], stage_id, stage_digits - 1u64);
             FormatNameResult { status: REC_FILE_OK, len: total_length }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors same-directory fsync deduplication in `RecordFileRoot::write_new_in`
@@ -282,7 +371,7 @@ public machine needs_second_directory_sync(
 public machine classify_replay_read_error(
     is_unexpected_eof: bool8
 ) -> u8 {
-    match is_unexpected_eof {
+    transition is_unexpected_eof {
         true -> REC_FILE_ERR_CONTENTS_CHANGED,
         false -> REC_FILE_ERR_UNCONFIRMED
     }
@@ -336,7 +425,7 @@ public machine evaluate_record_file_lock_attempt(
     relative_path: @[u8],
     attempt: RecordLockAttempt
 ) -> u8 {
-    match !is_single_file_name(relative_path) {
+    let outcome: u8 = match !is_single_file_name(relative_path) {
         true -> LOCK_RESULT_INVALID_DESTINATION,
         false ->
             match attempt.path_exists && (attempt.pre_open_is_symlink || !attempt.pre_open_is_file) {
@@ -356,7 +445,8 @@ public machine evaluate_record_file_lock_attempt(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `record_file/output.rs::digest_file_contents` byte-count verification:
@@ -365,7 +455,7 @@ public machine verify_digested_byte_count(
     digested_bytes: u64,
     expected_bytes: u64
 ) -> u8 {
-    match digested_bytes == expected_bytes {
+    transition digested_bytes == expected_bytes {
         true -> REC_FILE_OK,
         false -> REC_FILE_ERR_CONTENTS_CHANGED
     }
@@ -379,7 +469,7 @@ public machine evaluate_publish_output_route(
     relative_output_path: @[u8],
     attempt: OutputPublicationAttempt
 ) -> u8 {
-    match !is_single_file_name(relative_output_path) {
+    let outcome: u8 = match !is_single_file_name(relative_output_path) {
         true -> PUBLISH_ROUTE_ERR_INVALID_DEST,
         false ->
             match !attempt.destination_exists {
@@ -399,7 +489,8 @@ public machine evaluate_publish_output_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `record_file.rs::unconfirmed_at`: any verification or directory-sync
@@ -408,14 +499,15 @@ public machine map_publication_stage_error(
     publication_phase: u8,
     underlying_status: u8
 ) -> u8 {
-    match underlying_status == REC_FILE_OK {
+    let outcome: u8 = match underlying_status == REC_FILE_OK {
         true -> REC_FILE_OK,
         false ->
             match publication_phase == PUBLICATION_PHASE_POST_MUTATION {
                 true -> REC_FILE_ERR_UNCONFIRMED,
                 false -> underlying_status
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `record_file.rs::write_new_in` hard-link error mapping (`AlreadyExists`
@@ -424,12 +516,13 @@ public machine classify_hard_link_outcome(
     linked_ok: bool8,
     already_exists: bool8
 ) -> u8 {
-    match linked_ok {
+    let outcome: u8 = match linked_ok {
         true -> REC_FILE_OK,
         false ->
             match already_exists {
                 true -> REC_FILE_ERR_DEST_EXISTS,
                 false -> REC_FILE_ERR_UNCONFIRMED
             }
-    }
+    };
+    outcome
 }

@@ -10,7 +10,7 @@ public machine normalize_lifetime_partition(
     raw: @[u32],
     out: @mutable [u32]
 ) -> bool8 {
-    match raw.length > out.length {
+    let outcome: bool8 = match raw.length > out.length {
         true -> false,
         false ->
             match raw.length == 0u64 {
@@ -23,7 +23,8 @@ public machine normalize_lifetime_partition(
                     walk(raw, out, @mutable reps[..], 0u64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine walk(
         raw: @[u32],
@@ -36,8 +37,9 @@ public machine normalize_lifetime_partition(
         requires index <= raw.length
         requires rep_len <= reps.length
         requires reps.length <= 4294967295u64
-        terminates by raw.length - index {
-        transition index < raw.length {
+        terminates by raw.length - index
+    {
+        let outcome: bool8 = match index < raw.length {
             false -> true,
             true -> {
                 let ord: u32 = raw[index];
@@ -60,7 +62,8 @@ public machine normalize_lifetime_partition(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_rep(
@@ -69,7 +72,8 @@ public machine normalize_lifetime_partition(
         byte_length: u64
     ) -> u64
         requires byte_length <= reps.length
-        ensures result <= byte_length {
+        ensures result <= byte_length
+    {
         scan(reps, needle, byte_length, 0u64)
 
         machine scan(
@@ -81,15 +85,17 @@ public machine normalize_lifetime_partition(
             requires byte_length <= reps.length
             requires position <= byte_length
             ensures result <= byte_length
-            terminates by byte_length - position {
-            transition position < byte_length {
+            terminates by byte_length - position
+        {
+            let outcome: u64 = match position < byte_length {
                 false -> byte_length,
                 true ->
                     match reps[position] == needle {
                         true -> position,
                         false -> scan(reps, needle, byte_length, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -109,7 +115,7 @@ public machine scan_raw_framed_value(
     bytes: @[u8],
     position: u64
 ) -> RawFramedScanResult {
-    match position >= bytes.length || bytes[position] != 40u8 {
+    let outcome: RawFramedScanResult = match position >= bytes.length || bytes[position] != 40u8 {
         true -> RawFramedScanResult {
                 ok: false,
                 raw_start: 0u64,
@@ -121,7 +127,8 @@ public machine scan_raw_framed_value(
             let start: u64 = position + 1u64;
             scan(bytes, start, start, 0u64)
         }
-    }
+    };
+    outcome
 
     machine scan(
         bytes: @[u8],
@@ -130,8 +137,9 @@ public machine scan_raw_framed_value(
         decoded: u64
     ) -> RawFramedScanResult
         requires current <= bytes.length
-        terminates by bytes.length - current {
-        transition current < bytes.length {
+        terminates by bytes.length - current
+    {
+        let outcome: RawFramedScanResult = match current < bytes.length {
             false -> RawFramedScanResult {
                     ok: false,
                     raw_start: 0u64,
@@ -191,7 +199,8 @@ public machine scan_raw_framed_value(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -209,7 +218,7 @@ public machine validate_hex_byte_atom(
     position: u64
 ) -> HexAtomResult {
     let raw: RawFramedScanResult = scan_raw_framed_value(bytes, position);
-    match !raw.ok || raw.raw_end > bytes.length || raw.raw_start > raw.raw_end {
+    transition !raw.ok || raw.raw_end > bytes.length || raw.raw_start > raw.raw_end {
         true -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
         false -> parse_prefix(bytes, raw.raw_start, raw.raw_start, raw.raw_end, raw.next_pos, 0u64)
     }
@@ -223,8 +232,9 @@ public machine validate_hex_byte_atom(
         accumulator: u64
     ) -> HexAtomResult
         requires current <= end && end <= bytes.length
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        let outcome: HexAtomResult = match current < end {
             false -> HexAtomResult { ok: false, hex_start: 0u64, hex_len: 0u64, next_pos: 0u64 },
             true -> {
                 let byte: u8 = bytes[current];
@@ -266,7 +276,8 @@ public machine validate_hex_byte_atom(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_lower_hex(
@@ -275,8 +286,9 @@ public machine validate_hex_byte_atom(
         end: u64
     ) -> bool8
         requires current <= end && end <= bytes.length
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        let outcome: bool8 = match current < end {
             false -> true,
             true -> {
                 let byte: u8 = bytes[current];
@@ -286,6 +298,7 @@ public machine validate_hex_byte_atom(
                     false -> all_lower_hex(bytes, current + 1u64, end)
                 }
             }
-        }
+        };
+        outcome
     }
 }

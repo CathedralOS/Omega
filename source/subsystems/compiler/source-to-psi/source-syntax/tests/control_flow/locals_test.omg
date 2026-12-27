@@ -20,8 +20,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -33,7 +34,8 @@ machine binding(
     statements: @|flow|::StatementTable,
     statement: |flow|::StatementNode
 ) -> |flow|::TableLocalData
-    crashes? Trap {
+    crashes? Trap
+{
     transition statement {
         |flow|::StatementNode::LocalData { slot as stmt_slot } if (stmt_slot as u64) < statements.local_data.length ->
             |flow|::stmt_local_data_get(statements, stmt_slot as u64),
@@ -45,7 +47,8 @@ machine binding(
 
 public machine test_typed_locals_share_statement_and_expression_pages()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -72,7 +75,8 @@ public machine test_typed_locals_share_statement_and_expression_pages()
 
 public machine test_local_relevance_and_qualified_initializer()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -98,7 +102,8 @@ public machine test_local_relevance_and_qualified_initializer()
 
 public machine test_local_diagnostics_and_reuse()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -170,7 +175,8 @@ public machine test_local_diagnostics_and_reuse()
         end: u64,
         message: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -188,7 +194,8 @@ public machine test_local_diagnostics_and_reuse()
 
 public machine test_failed_sequence_preserves_earlier_type_and_expression_handles()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -211,7 +218,8 @@ public machine test_failed_sequence_preserves_earlier_type_and_expression_handle
 
 public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -266,7 +274,8 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
         statements: @|flow|::StatementTable,
         node: |flow|::StatementNode
     ) -> |flow|::TableProofOutputBindingStatement
-        crashes? Trap {
+        crashes? Trap
+    {
         transition node {
             |flow|::StatementNode::ProofOutputBindingStatement { slot as stmt_slot } if (stmt_slot as u64) < statements.proof_output_bindings.length ->
                 |flow|::stmt_proof_output_bindings_get(statements, stmt_slot as u64),
@@ -279,7 +288,8 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
 
 public machine test_failed_proof_output_sequence_restores_selector_page()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -312,7 +322,8 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
 
 public machine test_positional_pattern_retries_in_the_last_free_field()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -346,7 +357,8 @@ public machine test_positional_pattern_retries_in_the_last_free_field()
 
 public machine test_positional_binding_captures_computed_subject_once()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -398,7 +410,8 @@ public machine test_positional_binding_captures_computed_subject_once()
         node: |values|::ExpressionNode,
         position: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match node {
             |values|::ExpressionNode::Member { slot as member_slot } -> {
                 let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
@@ -408,13 +421,14 @@ public machine test_positional_binding_captures_computed_subject_once()
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
 public machine test_named_patterns_compare_only_bound_names_in_the_current_pattern()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -435,7 +449,8 @@ public machine test_named_patterns_compare_only_bound_names_in_the_current_patte
 
 public machine test_named_binding_keeps_type_and_projects_the_original_member()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -471,7 +486,8 @@ public machine test_named_binding_keeps_type_and_projects_the_original_member()
 
 public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -502,7 +518,8 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
 
 public machine test_record_pattern_around_a_block_keeps_separate_statement_lists()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -544,19 +561,22 @@ machine write_statements(
 ) -> u64
     requires offset <= bytes.length
     ensures result <= bytes.length
-    terminates by remaining {
+    terminates by remaining
+{
+    let next: u64 = match remaining == 0 {
+        true -> offset,
+        false -> |src|::append_bytes(bytes, offset, "0;")
+    };
     transition remaining == 0 {
         true -> offset,
-        false -> {
-            let next: u64 = |src|::append_bytes(bytes, offset, "0;");
-            write_statements(bytes, next, remaining - 1)
-        }
+        false -> write_statements(bytes, next, remaining - 1)
     }
 }
 
 public machine test_statement_handles_across_machine_bodies()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -595,7 +615,8 @@ public machine test_statement_handles_across_machine_bodies()
 
 public machine test_large_nested_block_keeps_its_own_statement_range()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -603,9 +624,9 @@ public machine test_large_nested_block_keeps_its_own_statement_range()
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             mutable source: [u8; 360];
-            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
+            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; match x { _ -> {");
             let end: u64 = write_statements(@mutable source[..], first, 129);
-            let length: u64 = |src|::append_bytes(@mutable source[..], end, "} } }");
+            let length: u64 = |src|::append_bytes(@mutable source[..], end, "} }; }");
             check(|syntax|::parse_text(@source[..length], @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.statements.count == 131 && file.roots.tables.statements.handle_count == 2);
             check(file.roots.tables.statements.block_count == 129 && |flow|::stmt_block_statements_get(@file.roots.tables.statements, 0).arena_index == 2);
@@ -618,7 +639,8 @@ public machine test_large_nested_block_keeps_its_own_statement_range()
 
 public machine test_operator_span_at_the_end_of_the_expression_page()
     satisfies LocalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

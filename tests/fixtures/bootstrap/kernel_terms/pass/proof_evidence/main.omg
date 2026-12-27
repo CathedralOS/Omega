@@ -11,7 +11,7 @@ machine main() -> u8 terminates? {
     let checked: u8 = |evidence|::verify_mathematical_proof_evidence(@mutable kernel, @mutable input, @mutable steps);
     mutable invalid: |evidence|::MathematicalProofEvidence = |evidence|::closed_proof_evidence(two, two);
     let rejected: u8 = |evidence|::verify_mathematical_proof_evidence(@mutable kernel, @mutable invalid, @mutable steps);
-    match checked == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
+    transition checked == |levels|::ERR_OK && rejected == |levels|::ERR_TYPE_MISMATCH {
         true -> 42, _ -> 7
     }
 }

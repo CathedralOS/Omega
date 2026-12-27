@@ -20,7 +20,7 @@ public machine validate_foreign_locator(
     part3: @[u8],
     ordinal: u16
 ) -> bool8 {
-    match locator_kind == 0u8 {
+    let outcome: bool8 = match locator_kind == 0u8 {
         true -> (target_profile == 4u8 || target_profile == 5u8) && is_valid_c_bytes(part1) && is_valid_c_bytes(part2),
         false ->
             match locator_kind == 1u8 {
@@ -40,12 +40,13 @@ public machine validate_foreign_locator(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine is_valid_c_bytes(
         bytes: @[u8]
     ) -> bool8 {
-        match bytes.length == 0u64 {
+        transition bytes.length == 0u64 {
             true -> false,
             false -> no_nul(bytes, 0u64)
         }
@@ -55,15 +56,17 @@ public machine validate_foreign_locator(
             position: u64
         ) -> bool8
             requires position <= bytes.length
-            terminates by bytes.length - position {
-            transition position < bytes.length {
+            terminates by bytes.length - position
+        {
+            let outcome: bool8 = match position < bytes.length {
                 false -> true,
                 true ->
                     match bytes[position] == 0u8 {
                         true -> false,
                         false -> no_nul(bytes, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -84,7 +87,7 @@ public machine compare_permission_rows(
     checked_scratch: @mutable [PermissionRowKey],
     accepted_scratch: @mutable [PermissionRowKey]
 ) -> u8 {
-    match checked.length == 0u64 && accepted.length == 0u64 {
+    let outcome: u8 = match checked.length == 0u64 && accepted.length == 0u64 {
         true -> 0u8,
         false ->
             match has_unaccepted_component(checked, accepted, 0u64) {
@@ -127,7 +130,8 @@ public machine compare_permission_rows(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine row_eq(
         left: PermissionRowKey,
@@ -149,8 +153,9 @@ public machine compare_permission_rows(
         position: u64
     ) -> bool8
         requires position <= checked.length
-        terminates by checked.length - position {
-        transition position < checked.length {
+        terminates by checked.length - position
+    {
+        let outcome: bool8 = match position < checked.length {
             false -> false,
             true -> {
                 let row: PermissionRowKey = checked[position];
@@ -159,7 +164,8 @@ public machine compare_permission_rows(
                     false -> has_unaccepted_component(checked, accepted, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_row(
@@ -168,15 +174,17 @@ public machine compare_permission_rows(
         position: u64
     ) -> bool8
         requires position <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: bool8 = match position < rows.length {
             false -> false,
             true ->
                 match row_eq(rows[position], target) {
                     true -> true,
                     false -> contains_row(rows, target, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine slices_equal(
@@ -186,15 +194,17 @@ public machine compare_permission_rows(
     ) -> bool8
         requires left_slice.length == bytes.length
         requires position <= left_slice.length
-        terminates by left_slice.length - position {
-        transition position < left_slice.length {
+        terminates by left_slice.length - position
+    {
+        let outcome: bool8 = match position < left_slice.length {
             false -> true,
             true ->
                 match !row_eq(left_slice[position], bytes[position]) {
                     true -> false,
                     false -> slices_equal(left_slice, bytes, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine prefix_equal(
@@ -203,7 +213,8 @@ public machine compare_permission_rows(
         byte_length: u64
     ) -> bool8
         requires byte_length <= left_slice.length
-        requires byte_length <= bytes.length {
+        requires byte_length <= bytes.length
+    {
         step(left_slice, bytes, byte_length, 0u64)
 
         machine step(
@@ -215,15 +226,17 @@ public machine compare_permission_rows(
             requires byte_length <= left_slice.length
             requires byte_length <= bytes.length
             requires position <= byte_length
-            terminates by byte_length - position {
-            transition position < byte_length {
+            terminates by byte_length - position
+        {
+            let outcome: bool8 = match position < byte_length {
                 false -> true,
                 true ->
                     match !row_eq(left_slice[position], bytes[position]) {
                         true -> false,
                         false -> step(left_slice, bytes, byte_length, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -233,7 +246,8 @@ public machine compare_permission_rows(
         byte_length: u64
     ) -> bool8
         requires byte_length <= left_slice.length
-        requires byte_length <= bytes.length {
+        requires byte_length <= bytes.length
+    {
         step(left_slice, bytes, byte_length, 0u64)
 
         machine step(
@@ -245,22 +259,24 @@ public machine compare_permission_rows(
             requires byte_length <= left_slice.length
             requires byte_length <= bytes.length
             requires position <= byte_length
-            terminates by byte_length - position {
-            transition position < byte_length {
+            terminates by byte_length - position
+        {
+            let outcome: bool8 = match position < byte_length {
                 false -> true,
                 true ->
                     match !row_eq(left_slice[position], bytes[position]) {
                         true -> false,
                         false -> step(left_slice, bytes, byte_length, position + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
     machine is_sorted_rows(
         rows: @[PermissionRowKey]
     ) -> bool8 {
-        match rows.length <= 1u64 {
+        transition rows.length <= 1u64 {
             true -> true,
             false -> step(rows, rows.length - 1u64)
         }
@@ -270,8 +286,9 @@ public machine compare_permission_rows(
             index: u64
         ) -> bool8
             requires index < rows.length
-            terminates by index {
-            transition index > 0u64 {
+            terminates by index
+        {
+            let outcome: bool8 = match index > 0u64 {
                 false -> true,
                 true -> {
                     let prev: u64 = index - 1u64;
@@ -280,7 +297,8 @@ public machine compare_permission_rows(
                         false -> step(rows, prev)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -290,7 +308,8 @@ public machine compare_permission_rows(
         byte_length: u64
     )
         requires byte_length <= source.length
-        requires byte_length <= destination.length {
+        requires byte_length <= destination.length
+    {
         step(source, destination, byte_length, 0u64)
 
         machine step(
@@ -302,14 +321,15 @@ public machine compare_permission_rows(
             requires byte_length <= source.length
             requires byte_length <= destination.length
             requires position <= byte_length
-            terminates by byte_length - position {
-            transition position < byte_length {
+            terminates by byte_length - position
+        {
+            match position < byte_length {
                 false -> {},
                 true -> {
                     destination[position] = source[position];
                     step(source, destination, byte_length, position + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -317,8 +337,9 @@ public machine compare_permission_rows(
         buffer: @mutable [PermissionRowKey],
         byte_length: u64
     )
-        requires byte_length <= buffer.length {
-        match byte_length <= 1u64 {
+        requires byte_length <= buffer.length
+    {
+        transition byte_length <= 1u64 {
             true -> {},
             false -> sort_pass(buffer, byte_length, 1u64)
         }
@@ -330,15 +351,16 @@ public machine compare_permission_rows(
         )
             requires byte_length <= buffer.length
             requires index <= byte_length
-            terminates by byte_length - index {
-            transition index < byte_length {
+            terminates by byte_length - index
+        {
+            match index < byte_length {
                 false -> {},
                 true -> {
                     let key: PermissionRowKey = buffer[index];
                     insert_down(buffer, index, key);
                     sort_pass(buffer, byte_length, index + 1u64)
                 }
-            }
+            };
         }
 
         machine insert_down(
@@ -347,8 +369,9 @@ public machine compare_permission_rows(
             key: PermissionRowKey
         )
             requires position < buffer.length
-            terminates by position {
-            transition position > 0u64 {
+            terminates by position
+        {
+            match position > 0u64 {
                 false -> {
                     buffer[0u64] = key;
                 },
@@ -365,7 +388,7 @@ public machine compare_permission_rows(
                         }
                     }
                 }
-            }
+            };
         }
     }
 }

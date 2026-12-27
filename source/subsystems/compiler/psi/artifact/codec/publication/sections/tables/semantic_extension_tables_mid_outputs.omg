@@ -227,7 +227,7 @@ machine write_invocation_site_checked(
 ) -> |ext|::ExtensionWriteStatus {
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: 0u8 };
     let status: u8 = |decl_inv|::encode_invocation_site(@mutable writer, out, site);
-    match {
+    transition {
         status == |decl_err|::CODEC_OK -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: writer.offset },
         status == |decl_err|::CODEC_ERR_UNEXPECTED_END -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset },
         status == |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_ZERO_IDENTITY, next_pos: offset },
@@ -243,7 +243,7 @@ public machine encode_proof_output_calls_section(
     outputs: @[ProofOutputEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match calls.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match calls.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, calls.length as u32);
@@ -252,7 +252,8 @@ public machine encode_proof_output_calls_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_ev_args(
         out: @mutable [u8],
@@ -261,7 +262,7 @@ public machine encode_proof_output_calls_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= evidence_args.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= evidence_args.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= evidence_args.length - start {
@@ -278,7 +279,8 @@ public machine encode_proof_output_calls_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_ev_arg_loop(
@@ -292,8 +294,9 @@ public machine encode_proof_output_calls_section(
         requires start <= evidence_args.length
         requires count <= evidence_args.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ProofOutputEvidenceArgEntry = evidence_args[start + index];
@@ -315,7 +318,8 @@ public machine encode_proof_output_calls_section(
                     false -> i_res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_outputs(
@@ -326,7 +330,7 @@ public machine encode_proof_output_calls_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= outputs.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= outputs.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= outputs.length - start {
@@ -343,7 +347,8 @@ public machine encode_proof_output_calls_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_output_loop(
@@ -358,8 +363,9 @@ public machine encode_proof_output_calls_section(
         requires start <= outputs.length
         requires count <= outputs.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ProofOutputEntry = outputs[start + index];
@@ -398,7 +404,8 @@ public machine encode_proof_output_calls_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -413,8 +420,9 @@ public machine encode_proof_output_calls_section(
         prev_ordinal: u32
     ) -> |ext|::ExtensionWriteStatus
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index >= calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= calls.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ProofOutputCallEntry = calls[index];
@@ -458,7 +466,8 @@ public machine encode_proof_output_calls_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_opt_dispatch(
@@ -467,7 +476,7 @@ public machine encode_proof_output_calls_section(
         entry: ProofOutputCallEntry,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match entry.has_dispatch {
+        let outcome: |ext|::ExtensionWriteStatus = match entry.has_dispatch {
             false -> |ext|::write_byte_checked(out, cursor, 0u8),
             true -> {
                 let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
@@ -480,7 +489,8 @@ public machine encode_proof_output_calls_section(
                     false -> px
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_opt_runtime_result(
@@ -488,7 +498,7 @@ public machine encode_proof_output_calls_section(
         cursor: u64,
         entry: ProofOutputCallEntry
     ) -> |ext|::ExtensionWriteStatus {
-        match entry.has_runtime_result {
+        let outcome: |ext|::ExtensionWriteStatus = match entry.has_runtime_result {
             false -> |ext|::write_byte_checked(out, cursor, 0u8),
             true -> {
                 let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
@@ -513,7 +523,8 @@ public machine encode_proof_output_calls_section(
                     _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: fl.next_pos }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_opt_runtime_call(
@@ -521,7 +532,7 @@ public machine encode_proof_output_calls_section(
         cursor: u64,
         entry: ProofOutputCallEntry
     ) -> |ext|::ExtensionWriteStatus {
-        match entry.has_runtime_call {
+        let outcome: |ext|::ExtensionWriteStatus = match entry.has_runtime_call {
             false -> |ext|::write_byte_checked(out, cursor, 0u8),
             true -> {
                 let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
@@ -552,7 +563,8 @@ public machine encode_proof_output_calls_section(
                     _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: st.next_pos }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -571,7 +583,7 @@ public machine encode_proof_recursive_components_section(
     text_spans: @[|ext|::ExtensionByteSpan],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match components.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match components.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, components.length as u32);
@@ -580,7 +592,8 @@ public machine encode_proof_recursive_components_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_fields(
         out: @mutable [u8],
@@ -589,7 +602,7 @@ public machine encode_proof_recursive_components_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= rec_fields.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= rec_fields.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= rec_fields.length - start {
@@ -606,7 +619,8 @@ public machine encode_proof_recursive_components_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_field_loop(
@@ -620,8 +634,9 @@ public machine encode_proof_recursive_components_section(
         requires start <= rec_fields.length
         requires count <= rec_fields.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: RecursiveFieldEntry = rec_fields[start + index];
@@ -635,7 +650,8 @@ public machine encode_proof_recursive_components_section(
                     false -> b_res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_types(
@@ -646,7 +662,7 @@ public machine encode_proof_recursive_components_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= rec_types.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= rec_types.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= rec_types.length - start {
@@ -663,7 +679,8 @@ public machine encode_proof_recursive_components_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_type_loop(
@@ -678,8 +695,9 @@ public machine encode_proof_recursive_components_section(
         requires start <= rec_types.length
         requires count <= rec_types.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: RecursiveTypeEntry = rec_types[start + index];
@@ -693,7 +711,8 @@ public machine encode_proof_recursive_components_section(
                     false -> fld
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_members(
@@ -703,7 +722,7 @@ public machine encode_proof_recursive_components_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= rec_members.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= rec_members.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= rec_members.length - start {
@@ -720,7 +739,8 @@ public machine encode_proof_recursive_components_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_member_loop(
@@ -734,8 +754,9 @@ public machine encode_proof_recursive_components_section(
         requires start <= rec_members.length
         requires count <= rec_members.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: RecursiveMemberEntry = rec_members[start + index];
@@ -753,7 +774,8 @@ public machine encode_proof_recursive_components_section(
                     false -> i2
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_edges(
@@ -765,7 +787,7 @@ public machine encode_proof_recursive_components_section(
         text_spans: @[|ext|::ExtensionByteSpan],
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= rec_edges.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= rec_edges.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= rec_edges.length - start {
@@ -782,7 +804,8 @@ public machine encode_proof_recursive_components_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_edge_loop(
@@ -798,8 +821,9 @@ public machine encode_proof_recursive_components_section(
         requires start <= rec_edges.length
         requires count <= rec_edges.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: RecursiveEdgeEntry = rec_edges[start + index];
@@ -851,7 +875,8 @@ public machine encode_proof_recursive_components_section(
                     false -> pt
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -867,8 +892,9 @@ public machine encode_proof_recursive_components_section(
         index: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= components.length
-        terminates by components.length - index {
-        transition index >= components.length {
+        terminates by components.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= components.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: RecursiveComponentEntry = components[index];
@@ -900,7 +926,8 @@ public machine encode_proof_recursive_components_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -923,7 +950,7 @@ public machine encode_closed_conformance_applications_section(
     text_spans: @[|ext|::ExtensionByteSpan],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match applications.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match applications.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, applications.length as u32);
@@ -951,7 +978,8 @@ public machine encode_closed_conformance_applications_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_u32_slice(
         out: @mutable [u8],
@@ -960,7 +988,7 @@ public machine encode_closed_conformance_applications_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= values.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= values.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= values.length - start {
@@ -977,7 +1005,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_u32_loop(
@@ -991,8 +1020,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= values.length
         requires count <= values.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, values[start + index]);
@@ -1001,7 +1031,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_target_callable(
@@ -1010,7 +1041,7 @@ public machine encode_closed_conformance_applications_section(
         tag: u8,
         target_id: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match tag == 1u8 || tag == 2u8 {
+        let outcome: |ext|::ExtensionWriteStatus = match tag == 1u8 || tag == 2u8 {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
             true -> {
                 let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, tag);
@@ -1019,7 +1050,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> tg
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_telescopes(
@@ -1030,7 +1062,7 @@ public machine encode_closed_conformance_applications_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= telescopes.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= telescopes.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= telescopes.length - start {
@@ -1047,7 +1079,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_tel_loop(
@@ -1062,8 +1095,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= telescopes.length
         requires count <= telescopes.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceTelescopeEntry = telescopes[start + index];
@@ -1086,7 +1120,8 @@ public machine encode_closed_conformance_applications_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_callables(
@@ -1096,7 +1131,7 @@ public machine encode_closed_conformance_applications_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= callables.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= callables.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= callables.length - start {
@@ -1113,7 +1148,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_call_loop(
@@ -1127,8 +1163,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= callables.length
         requires count <= callables.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceCallableEntry = callables[start + index];
@@ -1161,7 +1198,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> rs
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_schemas(
@@ -1174,7 +1212,7 @@ public machine encode_closed_conformance_applications_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= schemas.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= schemas.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= schemas.length - start {
@@ -1191,7 +1229,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_opt_tuples(
@@ -1203,7 +1242,7 @@ public machine encode_closed_conformance_applications_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match present {
+        let outcome: |ext|::ExtensionWriteStatus = match present {
             false -> |ext|::write_byte_checked(out, cursor, 0u8),
             true ->
                 match start <= tuples.length {
@@ -1228,7 +1267,8 @@ public machine encode_closed_conformance_applications_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_tuple_loop(
@@ -1243,8 +1283,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= tuples.length
         requires count <= tuples.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let slice_spec: ConformanceTupleSlice = tuples[start + index];
@@ -1254,7 +1295,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_schema_loop(
@@ -1271,8 +1313,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= schemas.length
         requires count <= schemas.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceSchemaEntry = schemas[start + index];
@@ -1323,7 +1366,8 @@ public machine encode_closed_conformance_applications_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_reach_args(
@@ -1334,7 +1378,7 @@ public machine encode_closed_conformance_applications_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= reach_args.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= reach_args.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= reach_args.length - start {
@@ -1351,7 +1395,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_reach_loop(
@@ -1366,8 +1411,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= reach_args.length
         requires count <= reach_args.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceReachArgEntry = reach_args[start + index];
@@ -1400,7 +1446,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_static_apps(
@@ -1412,7 +1459,7 @@ public machine encode_closed_conformance_applications_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= static_apps.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= static_apps.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= static_apps.length - start {
@@ -1429,7 +1476,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_static_loop(
@@ -1445,8 +1493,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= static_apps.length
         requires count <= static_apps.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceStaticAppEntry = static_apps[start + index];
@@ -1483,7 +1532,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> ra
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_table_rows(
@@ -1494,7 +1544,7 @@ public machine encode_closed_conformance_applications_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= table_rows.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= table_rows.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= table_rows.length - start {
@@ -1511,7 +1561,8 @@ public machine encode_closed_conformance_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_table_row_loop(
@@ -1526,8 +1577,9 @@ public machine encode_closed_conformance_applications_section(
         requires start <= table_rows.length
         requires count <= table_rows.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ConformanceTableRowEntry = table_rows[start + index];
@@ -1561,7 +1613,8 @@ public machine encode_closed_conformance_applications_section(
                     false -> ci
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_apps(
@@ -1584,8 +1637,9 @@ public machine encode_closed_conformance_applications_section(
         prev_fp: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= applications.length
-        terminates by applications.length - index {
-        transition index >= applications.length {
+        terminates by applications.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= applications.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ClosedConformanceAppEntry = applications[index];
@@ -1673,6 +1727,7 @@ public machine encode_closed_conformance_applications_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

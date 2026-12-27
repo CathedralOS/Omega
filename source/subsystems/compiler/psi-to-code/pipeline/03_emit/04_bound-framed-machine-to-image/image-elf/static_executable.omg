@@ -77,7 +77,7 @@ public machine elf_page_size(
     arch: u8
 ) -> u64 {
     // configuration.md:57: every Linux ELF target aligns PT_LOAD segments to 64 KiB.
-    match arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 || arch == |tp|::ARCH_RISCV64 {
+    transition arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 || arch == |tp|::ARCH_RISCV64 {
         true -> 65536u64,
         false -> 0u64
     }
@@ -86,7 +86,7 @@ public machine elf_page_size(
 public machine elf_machine_for_arch(
     arch: u8
 ) -> u16 {
-    match arch == |tp|::ARCH_X86_64 {
+    let outcome: u16 = match arch == |tp|::ARCH_X86_64 {
         true -> EM_X86_64,
         false ->
             match arch == |tp|::ARCH_AARCH64 {
@@ -97,13 +97,14 @@ public machine elf_machine_for_arch(
                         false -> 0u16
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -113,7 +114,7 @@ public machine checked_align_u64(
     value: u64,
     alignment: u64
 ) -> |cb|::OptU64 {
-    match alignment == 0u64 {
+    let outcome: |cb|::OptU64 = match alignment == 0u64 {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false ->
             match alignment == 1u64 {
@@ -133,7 +134,8 @@ public machine checked_align_u64(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_elf_sections(
@@ -154,7 +156,7 @@ public machine plan_elf_sections(
         page_size: 0u64,
         total_file_size: 0u64
     };
-    match elf_machine_for_arch(arch) == 0u16 {
+    let outcome: ElfSections = match elf_machine_for_arch(arch) == 0u16 {
         true -> empty,
         false -> {
             let page_size: u64 = elf_page_size(arch);
@@ -175,7 +177,8 @@ public machine plan_elf_sections(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine plan_data_and_bss(
         empty: ElfSections,
@@ -187,8 +190,9 @@ public machine plan_elf_sections(
         bss_size: u64,
         bss_alignment: u64
     ) -> ElfSections
-        requires text_end <= 18446744073709551615u64 - IMAGE_BASE {
-        match data_len == 0u64 {
+        requires text_end <= 18446744073709551615u64 - IMAGE_BASE
+    {
+        let outcome: ElfSections = match data_len == 0u64 {
             true -> {
                 let da_opt: |cb|::OptU64 = checked_align_u64(IMAGE_BASE + text_end, page_size);
                 match !da_opt.some {
@@ -221,7 +225,8 @@ public machine plan_elf_sections(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_bss(
@@ -236,7 +241,7 @@ public machine plan_elf_sections(
         bss_size: u64,
         bss_alignment: u64
     ) -> ElfSections {
-        match data_len > 18446744073709551615u64 - data_address {
+        let outcome: ElfSections = match data_len > 18446744073709551615u64 - data_address {
             true -> empty,
             false -> {
                 let bss_opt: |cb|::OptU64 = checked_align_u64(data_address + data_len, bss_alignment);
@@ -262,7 +267,8 @@ public machine plan_elf_sections(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -284,7 +290,7 @@ public machine write_elf_header_with_flags(
         127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     let first_value: |cb|::WriteResult = |cb|::write_bytes(out, position, @ident[..]);
-    match !first_value.ok {
+    let outcome: |cb|::WriteResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |cb|::WriteResult = |cb|::write_u16(out, first_value.next_pos, elf_type);
@@ -305,7 +311,8 @@ public machine write_elf_header_with_flags(
                 next_pos: r13.next_pos
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_elf_header(
@@ -356,8 +363,9 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= out.length
-    terminates by end - start {
-    transition end >= 16u64 && start <= end - 16u64 {
+    terminates by end - start
+{
+    match end >= 16u64 && start <= end - 16u64 {
         true -> {
             // Zero 16 bytes per step with two u64 stores over 64 KiB ELF padding.
             |byte_obs|::store_u64_le(out, start, 0u64);
@@ -365,7 +373,7 @@ machine zero_range(
             zero_range(out, start + 16u64, end)
         },
         false -> {
-            transition start < end {
+            match start < end {
                 true -> {
                     out[start] = 0u8;
                     zero_range(out, start + 1u64, end)
@@ -373,7 +381,7 @@ machine zero_range(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine elf_entry_instruction_valid(
@@ -381,7 +389,7 @@ machine elf_entry_instruction_valid(
     text: @[u8],
     entry_offset: u64
 ) -> bool8 {
-    transition entry_offset >= text.length {
+    let outcome: bool8 = match entry_offset >= text.length {
         true -> false,
         false ->
             match {
@@ -391,7 +399,8 @@ machine elf_entry_instruction_valid(
                     (entry_offset & 3u64) == 0u64 && text.length - entry_offset >= 4u64 && (text[entry_offset] & 3u8) == 3u8 && (text[entry_offset] & 31u8) != 31u8,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine emit_static_elf_executable(
@@ -405,7 +414,7 @@ public machine emit_static_elf_executable(
 ) -> StaticEmitResult {
     let machine_id: u16 = elf_machine_for_arch(arch);
     let sections: ElfSections = plan_elf_sections(arch, text.length, data.length, bss_size, bss_alignment);
-    match machine_id == 0u16 {
+    let outcome: StaticEmitResult = match machine_id == 0u16 {
         true -> StaticEmitResult {
                 status: ELF_ERR_UNSUPPORTED_TARGET,
                 total_bytes: 0u64,
@@ -503,17 +512,16 @@ public machine emit_static_elf_executable(
                                                         false -> {}
                                                     };
                                                     let wt: |cb|::WriteResult = |cb|::write_bytes(out, sections.text_offset, text);
-                                                    let wd: |cb|::WriteResult = match
-                                                    data.length > 0u64 {
+                                                    let wd: |cb|::WriteResult = match data.length > 0u64 {
                                                         true -> {
                                                             match wt.next_pos <= sections.data_offset && sections.data_offset <= out.length {
                                                                 true -> zero_range(out, wt.next_pos, sections.data_offset),
                                                                 false -> {}
                                                             };
                                                             |cb|::write_bytes(out, sections.data_offset, data)
-                                                        }, false -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
-                                                    }
-                                                    ;
+                                                        },
+                                                        false -> |cb|::WriteResult { ok: true, next_pos: wt.next_pos }
+                                                    };
                                                     match h0.ok && h1.ok && h2.ok && wt.ok && wd.ok {
                                                         true ->
                                                             StaticEmitResult {
@@ -536,7 +544,8 @@ public machine emit_static_elf_executable(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `static_executable::emit_riscv64_executable`: rejects short text,
@@ -551,7 +560,7 @@ public machine emit_riscv64_executable(
         true -> false,
         false -> (text[0u64] & 3u8) == 3u8 && (text[0u64] & 31u8) != 31u8
     };
-    match !valid_entry {
+    transition !valid_entry {
         true -> StaticEmitResult {
                 status: ELF_ERR_INVALID_ENTRY,
                 total_bytes: 0u64,
@@ -588,14 +597,14 @@ public machine emit_linux_framed_executable(
         |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
         |tp|::LOADER_STACK_HEADROOM_BYTES
     );
-    transition {
+    let outcome: StaticEmitResult = match {
         !stack.ok -> invalid,
         architecture != |tp|::ARCH_X86_64 && architecture != |tp|::ARCH_AARCH64 -> StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
         function_size == 0u64 || function_size > text.length -> invalid,
         _ -> {
             let prefix: |enc|::EncodeResult = |enc|::encode_linux_stack(architecture, stack.mapping_bytes, text, function_size);
             let stub_offset: u64 = prefix.next_pos;
-            transition {
+            match {
                 !prefix.ok || stub_offset > text.length || text.length - stub_offset < 16 -> StaticEmitResult { status: ELF_ERR_BUFFER_TOO_SMALL, .. },
                 x86 && stub_offset > 2147483643u64 -> invalid,
                 _ -> {
@@ -623,14 +632,15 @@ public machine emit_linux_framed_executable(
                             ) == |rel|::RELOC_OK
                         }
                     };
-                    transition linked {
+                    match linked {
                         false -> invalid,
                         true -> emit_static_elf_executable(output, architecture, @text[..stub_offset + 16u64], data, function_size, bss_size, bss_alignment)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Appends `.symtab` (`Elf64_Sym` 24 B), `.strtab`, `.shstrtab`, and 5 `Elf64_Shdr`
@@ -650,35 +660,35 @@ public machine append_elf64_local_symtab(
         0u8, 46u8, 116u8, 101u8, 120u8, 116u8, 0u8, 46u8, 115u8, 121u8, 109u8, 116u8, 97u8, 98u8, 0u8, 46u8, 115u8, 116u8, 114u8, 116u8, 97u8, 98u8, 0u8, 46u8,
         115u8, 104u8, 115u8, 116u8, 114u8, 116u8, 97u8, 98u8, 0u8
     ];
-    transition base_size < ELF_HEADER_SIZE || base_size > out.length || text_offset > base_size || text_len > base_size - text_offset || nsyms == 0u64
-            || symtab.length == 0u64 || strtab.length == 0u64 || nsyms > 4294967295u64 || symtab.length != nsyms * ELF64_SYMBOL_SIZE {
+    let outcome: u64 = match base_size < ELF_HEADER_SIZE || base_size > out.length || text_offset > base_size || text_len > base_size - text_offset
+            || nsyms == 0u64 || symtab.length == 0u64 || strtab.length == 0u64 || nsyms > 4294967295u64 || symtab.length != nsyms * ELF64_SYMBOL_SIZE {
         true -> base_size,
         false -> {
-            transition strtab[0u64] != 0u8 || strtab[strtab.length - 1u64] != 0u8 {
+            match strtab[0u64] != 0u8 || strtab[strtab.length - 1u64] != 0u8 {
                 true -> base_size,
                 false -> {
                     let sym_off_opt: |cb|::OptU64 = checked_align_u64(base_size, 8u64);
                     let sym_off: u64 = sym_off_opt.value;
-                    transition !sym_off_opt.some || sym_off < base_size || symtab.length > 18446744073709551615u64 - sym_off {
+                    match !sym_off_opt.some || sym_off < base_size || symtab.length > 18446744073709551615u64 - sym_off {
                         true -> base_size,
                         false -> {
                             let str_off: u64 = sym_off + symtab.length;
-                            transition strtab.length > 18446744073709551615u64 - str_off {
+                            match strtab.length > 18446744073709551615u64 - str_off {
                                 true -> base_size,
                                 false -> {
                                     let shstr_off: u64 = str_off + strtab.length;
                                     let shstr_len: u64 = 33u64;
-                                    transition shstr_len > 18446744073709551615u64 - shstr_off {
+                                    match shstr_len > 18446744073709551615u64 - shstr_off {
                                         true -> base_size,
                                         false -> {
                                             let shoff_opt: |cb|::OptU64 = checked_align_u64(shstr_off + shstr_len, 8u64);
                                             let shoff: u64 = shoff_opt.value;
                                             let shdrs_bytes: u64 = 5u64 * ELF64_SECTION_HEADER_SIZE;
-                                            transition !shoff_opt.some || shoff < shstr_off + shstr_len || shdrs_bytes > 18446744073709551615u64 - shoff {
+                                            match !shoff_opt.some || shoff < shstr_off + shstr_len || shdrs_bytes > 18446744073709551615u64 - shoff {
                                                 true -> base_size,
                                                 false -> {
                                                     let total: u64 = shoff + shdrs_bytes;
-                                                    transition total > out.length {
+                                                    match total > out.length {
                                                         true -> base_size,
                                                         false -> {
                                                             zero_range(out, base_size, sym_off);
@@ -765,7 +775,8 @@ public machine append_elf64_local_symtab(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_elf64_shdr(
         buffer: @mutable [u8],

@@ -65,9 +65,10 @@ public machine align_up_u64(
 ) -> u64
     requires align >= 1u64 && align <= 65536u64
     requires value <= 1073741824u64
-    ensures result >= value && result <= value + align {
+    ensures result >= value && result <= value + align
+{
     let remaining: u64 = value % align;
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (align - remaining)
     }
@@ -80,7 +81,8 @@ public machine finalize_memory_layout(
     req_max_pages: u64,
     static_len: u64
 ) -> WasmMemoryLayout
-    requires static_len <= 16777216u64 {
+    requires static_len <= 16777216u64
+{
     let data_start: u64 = NULL_GUARD_END;
     let data_end: u64 = NULL_GUARD_END + static_len;
     let flag_reserve_end: u64 = match is_shared {
@@ -131,15 +133,17 @@ machine find_blob_loop(
 ) -> u64
     requires count <= blobs.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         _ ->
             match blobs[index].content_hash == content_hash && blobs[index].byte_len == byte_len {
                 true -> index,
                 false -> find_blob_loop(blobs, count, content_hash, byte_len, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine intern_static_blob(
@@ -152,7 +156,8 @@ public machine intern_static_blob(
 ) -> StaticInternResult
     requires blob_count <= blobs.length
     requires static_len <= 16777216u64 && byte_len <= 1048576u64
-    requires raw_align <= 65536u64 {
+    requires raw_align <= 65536u64
+{
     let align: u64 = match raw_align == 0u64 {
         true -> 1u64,
         false -> raw_align
@@ -161,7 +166,7 @@ public machine intern_static_blob(
         true -> find_blob_loop(@blobs[..], blob_count, content_hash, byte_len, 0u64),
         false -> blob_count
     };
-    match found < blob_count && blobs[found].addr % align == 0u64 {
+    let outcome: StaticInternResult = match found < blob_count && blobs[found].addr % align == 0u64 {
         true -> StaticInternResult {
                 ok: true,
                 addr: blobs[found].addr,
@@ -204,7 +209,8 @@ public machine intern_static_blob(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen_hash_before(
@@ -214,15 +220,17 @@ machine seen_hash_before(
     inner_index: u64
 ) -> bool8
     requires limit <= exports.length && inner_index <= limit
-    terminates by limit - inner_index {
-    transition inner_index < limit {
+    terminates by limit - inner_index
+{
+    let outcome: bool8 = match inner_index < limit {
         false -> false,
         _ ->
             match exports[inner_index].name_hash == target {
                 true -> true,
                 false -> seen_hash_before(exports, target, limit, inner_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_export_row_bounds(
@@ -232,7 +240,7 @@ machine validate_export_row_bounds(
     total_memories: u32,
     total_globals: u32
 ) -> u8 {
-    match row.kind == EXPORT_FUNC {
+    let outcome: u8 = match row.kind == EXPORT_FUNC {
         true ->
             match row.index < total_funcs {
                 true -> EXP_OK,
@@ -263,7 +271,8 @@ machine validate_export_row_bounds(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_exports_loop(
@@ -275,8 +284,9 @@ machine validate_exports_loop(
     entry_index: u64
 ) -> u8
     requires entry_index <= exports.length
-    terminates by exports.length - entry_index {
-    transition entry_index < exports.length {
+    terminates by exports.length - entry_index
+{
+    let outcome: u8 = match entry_index < exports.length {
         false -> EXP_OK,
         true -> {
             let row: WasmExportRow = exports[entry_index];
@@ -291,7 +301,8 @@ machine validate_exports_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_export_table(
@@ -310,15 +321,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= vals.length
-    terminates by vals.length - index {
-    transition index < vals.length {
+    terminates by vals.length - index
+{
+    let outcome: bool8 = match index < vals.length {
         false -> false,
         _ ->
             match vals[index] == target {
                 true -> true,
                 false -> contains_u64(vals, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_ambient_imports(
@@ -327,15 +340,17 @@ machine check_ambient_imports(
     index: u64
 ) -> bool8
     requires index <= seen.length
-    terminates by seen.length - index {
-    transition index < seen.length {
+    terminates by seen.length - index
+{
+    let outcome: bool8 = match index < seen.length {
         false -> false,
         _ ->
             match !contains_u64(allowed, seen[index], 0u64) {
                 true -> true,
                 false -> check_ambient_imports(seen, allowed, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_missing_imports(
@@ -344,15 +359,17 @@ machine check_missing_imports(
     index: u64
 ) -> bool8
     requires index <= allowed.length
-    terminates by allowed.length - index {
-    transition index < allowed.length {
+    terminates by allowed.length - index
+{
+    let outcome: bool8 = match index < allowed.length {
         false -> false,
         _ ->
             match !contains_u64(seen, allowed[index], 0u64) {
                 true -> true,
                 false -> check_missing_imports(seen, allowed, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_imports(
@@ -360,7 +377,7 @@ public machine validate_component_imports(
     allowed: @[u64],
     require_exact: bool8
 ) -> u8 {
-    match require_exact {
+    let outcome: u8 = match require_exact {
         false -> COMP_IMP_OK,
         _ ->
             match check_ambient_imports(seen, allowed, 0u64) {
@@ -371,7 +388,8 @@ public machine validate_component_imports(
                         false -> COMP_IMP_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Shared memories require an additional initialization flag and a start
@@ -383,7 +401,7 @@ machine encode_private_memory(
     scratch: @mutable [u8]
 ) -> |leb|::EncodeResult {
     let memory64: bool8 = layout.is_memory64;
-    transition {
+    let outcome: |leb|::EncodeResult = match {
         layout.is_shared || (!memory64 && (layout.stack_base > 0xFFFFFFFFu64 || layout.heap_base > 0xFFFFFFFFu64)) ->
             |leb|::EncodeResult {
                 status: |module_codec|::CODEC_ERR_INVALID_ENCODING,
@@ -392,7 +410,7 @@ machine encode_private_memory(
         _ -> {
             let memories: [|module_codec|::WasmLimits; 1] = [|module_codec|::WasmLimits { min: layout.initial_pages, max: layout.max_pages, has_max: layout.has_max_pages, is_memory64: layout.is_memory64, is_shared: layout.is_shared }];
             let memory: |leb|::EncodeResult = |module_codec|::encode_memory_section(bytes, cursor, scratch, @memories[..], 1);
-            transition memory.status == |leb|::CODEC_OK {
+            match memory.status == |leb|::CODEC_OK {
                 false -> memory,
                 true -> {
                     let globals: [|module_codec|::WasmGlobal; 2] = [
@@ -403,7 +421,8 @@ machine encode_private_memory(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Mirror MemoryArena::globals. The two mutable addresses must have
     // the same carrier as the module's linear memory.
@@ -411,7 +430,8 @@ machine encode_private_memory(
         memory64: bool8,
         address: u64
     ) -> |module_codec|::WasmGlobal
-        requires memory64 || address <= 0xFFFFFFFFu64 {
+        requires memory64 || address <= 0xFFFFFFFFu64
+    {
         let value_type: u8 = |atomics|::memory64_addr_val_type(|atomics|::Memory64Config { is_memory64: memory64,.. });
         let init: |module_codec|::WasmConstOp = match memory64 {
             true -> |module_codec|::WasmConstOp {

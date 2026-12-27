@@ -55,7 +55,7 @@ public machine valid(
     let result: |catalog|::IntegerDomain = |policies|::issued(rows, body.result.scalar_type.qualifications);
     let first: u64 = body.first_block;
     let count: u64 = body.block_count;
-    transition {
+    let outcome: bool8 = match {
         rows.returns_start > rows.returns_end || rows.returns_end > bytes.length -> false,
         first > blocks.length || count > blocks.length - first || bindings.total > bindings.changes.length -> false,
         body.operation_count > operations.length || !supported(bytes, locals, rows, rows.domain_count) || !producers(rows, operations, body.operation_count) ->
@@ -71,7 +71,7 @@ public machine valid(
                 false -> 0
             };
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: rows.returns_start };
-            transition {
+            match {
                 result.id != 0 && (!expected.excludes || !outgoing.excludes || outgoing.excluded != expected.excluded || returns == 0) -> false,
                 introductions > 0 && (invariant.start >= invariant.end || invariant.end > bytes.length) -> false,
                 _ ->
@@ -92,7 +92,8 @@ public machine valid(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the exact typed predicate understood here can be used for issuance.
@@ -103,13 +104,15 @@ machine supported(
     rows: @|catalog|::QualificationRows,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > rows.domains.length -> false,
         rows.domains[remaining - 1].issuer_declaration != 0 && !predicate(bytes, locals, rows.domains[remaining - 1]).excludes -> false,
         _ -> supported(bytes, locals, rows, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine producers(
@@ -118,13 +121,15 @@ machine producers(
     remaining: u64
 ) -> bool8
     requires remaining <= operations.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         operations[remaining - 1].kind != |scalar|::SCALAR_CALL && |policies|::issued(rows, operations[remaining - 1].result.scalar_type.qualifications).id != 0 ->
             false,
         _ -> producers(rows, operations, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine issued_changes(
@@ -134,8 +139,9 @@ machine issued_changes(
     total: u64
 ) -> u64
     requires remaining <= changes.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         remaining == 0 -> total,
         _ -> {
             let introduced: bool8 = |policies|::issued(rows, changes[remaining - 1].destination_set).id != 0;
@@ -145,7 +151,8 @@ machine issued_changes(
             };
             issued_changes(rows, changes, remaining - 1, total +| count)
         }
-    }
+    };
+    outcome
 }
 
 machine exits(
@@ -155,8 +162,9 @@ machine exits(
 ) -> u64
     requires remaining <=
     blocks.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         remaining == 0 -> total,
         _ -> {
             let count: u64 = match blocks[remaining - 1].exit in |scalar|::ScalarExit::Return {
@@ -165,7 +173,8 @@ machine exits(
             };
             exits(blocks, remaining - 1, total +| count)
         }
-    }
+    };
+    outcome
 }
 
 // Rows are strictly ordered by owner, edge and domain. This prevents two
@@ -185,14 +194,15 @@ machine check_rows(
     pending: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let start: u64 = reader.offset;
-    transition {
+    let outcome: bool8 = match {
         start == rows.returns_end -> pending == 0,
         start > rows.returns_end || rows.returns_end > bytes.length || remaining == 0 -> false,
         _ -> {
             let row: |catalog|::MembershipReturn = |catalog|::read_membership_return(reader, @bytes[..rows.returns_end]);
-            transition {
+            match {
                 row.status != 0 || reader.offset <= start -> false,
                 row.machine_id > owner -> pending == 0,
                 row.machine_id < owner ->
@@ -204,7 +214,8 @@ machine check_rows(
                 _ -> check_rows(bytes, reader, rows, owner, locals, body, blocks, parameters, changes, invariant, result_domain, pending - 1, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine forwarded(
@@ -214,20 +225,22 @@ machine forwarded(
 ) -> bool8
     requires remaining <=
     blocks.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> false,
         _ -> {
             let found: bool8 = match blocks[remaining - 1].exit {
                 |scalar|::ScalarExit::Return { value, edge } -> edge == row.edge && value == row.source,
                 _ -> false
             };
-            transition found {
+            match found {
                 true -> true,
                 false -> forwarded(blocks, row, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine completion(
@@ -243,20 +256,22 @@ machine completion(
     remaining: u64
 ) -> bool8
     requires remaining <= changes.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 || invariant.start >= invariant.end || invariant.end > bytes.length -> false,
         _ -> {
             let change: |catalog|::Coercion = changes[remaining - 1];
             let domain: |catalog|::IntegerDomain = |policies|::issued(rows, change.destination_set);
-            transition {
+            match {
                 change.edge != row.edge || change.ordinal != row.ordinal ->
                     completion(bytes, rows, locals, body, blocks, parameters, changes, invariant, row, remaining - 1),
                 !authorized(domain, body.semantic_declaration, body.direct_callable, change, row) -> false,
                 _ -> arrival(@bytes[invariant.start..invariant.end], locals, blocks, parameters, row, predicate(bytes, locals, domain), blocks.length)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The transfer checker has matched the jump to its argument and destination.
@@ -272,14 +287,15 @@ machine arrival(
 ) -> bool8
     requires remaining <=
     blocks.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 || !expected.excludes -> false,
         _ -> {
             let header: |scalar|::ScalarBlock = blocks[remaining - 1];
             let ordinal: u64 = row.ordinal as u64;
             let index: u64 = header.first_param +| ordinal;
-            transition {
+            match {
                 ordinal >= header.param_count || index >= parameters.length || parameters[index].id != row.result ->
                     arrival(bytes, locals, blocks, parameters, row, expected, remaining - 1),
                 _ -> {
@@ -291,5 +307,6 @@ machine arrival(
                 }
             }
         }
-    }
+    };
+    outcome
 }

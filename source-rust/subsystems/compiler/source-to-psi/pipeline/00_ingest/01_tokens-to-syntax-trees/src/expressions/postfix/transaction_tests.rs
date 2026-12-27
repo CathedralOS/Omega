@@ -498,7 +498,7 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
     assert!(names.next().is_none());
 
     let parsed = crate::tests::parse_source(
-        "machine process_batch() { match encode::<Entry> { _ -> record } }",
+        "machine process_batch() { match encode::<Entry> { _ -> record }; }",
     );
     assert!(parsed.expressions.iter_expressions().any(|(_, node)| {
         matches!(

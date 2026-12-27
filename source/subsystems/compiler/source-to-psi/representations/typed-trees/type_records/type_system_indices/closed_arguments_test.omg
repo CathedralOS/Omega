@@ -11,7 +11,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -23,7 +24,8 @@ machine require_true(
 // Exercise both the indexed walk and the checked prefix on the same pool.
 public machine test_closed_dependencies_and_duplicate_receivers()
     satisfies ClosedArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -50,7 +52,7 @@ public machine test_closed_dependencies_and_duplicate_receivers()
             };
             |symbols|::resolved_syntax_side_table_release(move resolved);
         }
-    }
+    };
 
     machine application(
         pool: @mutable |side|::TypePool,
@@ -58,7 +60,8 @@ public machine test_closed_dependencies_and_duplicate_receivers()
         first: u32,
         second: u32
     ) -> u32
-        crashes? Trap {
+        crashes? Trap
+    {
         let start: u32 = pool.args_count;
         require_true(|side|::append_type_arg(pool, first));
         require_true(|side|::append_type_arg(pool, second));
@@ -71,7 +74,8 @@ public machine test_closed_dependencies_and_duplicate_receivers()
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         pool: @mutable |side|::TypePool
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_true(|side|::ensure_type_buckets(pool));
         |side|::rebuild_type_index(pool);
         let scalar: u32 = |side|::intern_type(pool, |side|::TY_KIND_INT, 32, 0, 0);

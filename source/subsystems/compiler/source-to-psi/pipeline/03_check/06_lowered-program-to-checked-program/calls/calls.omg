@@ -66,7 +66,8 @@ public machine calls_validate_generic_storage(
 ) -> u8
     requires type_count <= types.length
     requires source_count <= sources.length
-    requires binder_count <= generic_binders.length {
+    requires binder_count <= generic_binders.length
+{
     |c_gen|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
 }
 
@@ -83,7 +84,8 @@ public machine calls_prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires source_count <= sources.length
     requires req_count <= requirements.length
-    requires carried_count <= carried_specializations.length {
+    requires carried_count <= carried_specializations.length
+{
     |c_min|::prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
 }
 
@@ -92,7 +94,8 @@ public machine calls_lookup_machine_input(
     machine_count: u64,
     inputs: @[|c_min|::MachineInputRow]
 ) -> |c_min|::MachineInputLookup
-    requires machine_count <= inputs.length {
+    requires machine_count <= inputs.length
+{
     |c_min|::lookup_machine_input(machine_id, machine_count, inputs)
 }
 
@@ -110,7 +113,8 @@ public machine calls_validate_nominal_calls(
 ) -> |c_nom|::NominalValidationResult
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
-    requires call_count <= nominal_calls.length {
+    requires call_count <= nominal_calls.length
+{
     |c_nom|::validate_nominal_calls(machine_count, type_count, call_count, machines, formals, sites, actual_args, nominal_types, nominal_calls, const_args)
 }
 
@@ -266,7 +270,8 @@ machine find_domain_index_loop(
 ) -> u64
     requires domain_index <= domains.length
     ensures result <= domains.length
-    terminates by domains.length - domain_index {
+    terminates by domains.length - domain_index
+{
     transition {
         domain_index >= domains.length -> domains.length,
         domains[domain_index].domain_id == domain_id -> domain_index,
@@ -281,7 +286,8 @@ machine find_type_index_loop(
 ) -> u64
     requires type_index <= structural_types.length
     ensures result <= structural_types.length
-    terminates by structural_types.length - type_index {
+    terminates by structural_types.length - type_index
+{
     transition {
         type_index >= structural_types.length -> structural_types.length,
         structural_types[type_index].type_id == type_id -> type_index,
@@ -297,7 +303,8 @@ machine u64_range_contains_loop(
 ) -> bool8
     requires range_end <= values.length
     requires cursor <= range_end
-    terminates by range_end - cursor {
+    terminates by range_end - cursor
+{
     transition {
         cursor >= range_end -> false,
         values[cursor] == needle -> true,
@@ -333,8 +340,9 @@ machine route_authorizes_core_primitive_loop(
     route_index: u64
 ) -> bool8
     requires route_index <= routes.length
-    terminates by routes.length - route_index {
-    transition route_index < routes.length {
+    terminates by routes.length - route_index
+{
+    let outcome: bool8 = match route_index < routes.length {
         false -> false,
         true -> {
             let route: |c_captured|::EstablishmentRouteRow = routes[route_index];
@@ -342,12 +350,13 @@ machine route_authorizes_core_primitive_loop(
                 || route.identity_id == boundary_identity);
             let boundary_ok: bool8 = route.route_kind == |c_captured|::ROUTE_BOUNDARY_REQUIREMENT && (route.identity_id == identity || route.identity_id == boundary_identity);
             let matched: bool8 = route.domain_id == domain_id && (exact_ok || boundary_ok);
-            transition matched {
+            match matched {
                 true -> true,
                 false -> route_authorizes_core_primitive_loop(domain_id, issuer, identity, boundary_identity, routes, route_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_authorizes_domain(
@@ -355,7 +364,7 @@ machine provider_authorizes_domain(
     boundary: @BoundaryContractSpec,
     routes: @[|c_captured|::EstablishmentRouteRow]
 ) -> bool8 {
-    transition domain.authorizes_boundary_direct {
+    let outcome: bool8 = match domain.authorizes_boundary_direct {
         true -> true,
         false -> {
             let specialization: |c_captured|::TemplateSpecializationContext = |c_captured|::TemplateSpecializationContext {
@@ -364,7 +373,8 @@ machine provider_authorizes_domain(
             };
             |c_captured|::domain_authorizes_via_template_routes(domain.domain_id, @specialization, routes, routes.length)
         }
-    }
+    };
+    outcome
 }
 
 // Keep traversal frames, visit marks and the ordered output in separate
@@ -385,7 +395,7 @@ machine collect_required_domains(
     rows: @mutable [DomainWalkRow]
 ) -> u64 {
     let slot: u64 = find_domain_index_loop(domains, root, 0u64);
-    transition {
+    let outcome: u64 = match {
         rows.length != domains.length || slot >= domains.length || slot >= rows.length || rows.length == 0u64 -> 0u64,
         find_domain_index_loop(domains, root, slot + 1u64) < domains.length -> 0u64,
         _ -> {
@@ -397,7 +407,8 @@ machine collect_required_domains(
             let remaining: u64 = domains.length *| (required_domains.length +| 1u64);
             walk(domains, required_domains, domains[slot].carrier_type, rows, 1u64, 1u64, remaining)
         }
-    }
+    };
+    outcome
 
     machine walk(
         domains: @[StructuralDomainSpec],
@@ -408,21 +419,22 @@ machine collect_required_domains(
         count: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             depth == 0u64 -> count,
             remaining == 0u64 || depth > rows.length -> 0u64,
             _ -> {
                 let frame: u64 = depth - 1u64;
                 let current: u64 = rows[frame].frame_domain;
                 let next: u64 = rows[frame].frame_next;
-                transition current >= domains.length || current >= rows.length {
+                match current >= domains.length || current >= rows.length {
                     true -> 0u64,
                     false -> {
                         let domain: StructuralDomainSpec = domains[current];
                         let start: u64 = domain.required_domain_start;
                         let length: u64 = domain.required_domain_count;
-                        transition {
+                        match {
                             start > required_domains.length || length > required_domains.length - start || next > length -> 0u64,
                             next == length -> {
                                 rows[current].active = false;
@@ -434,7 +446,7 @@ machine collect_required_domains(
                                 let dependency: u64 = required_domains[edge];
                                 let target: u64 = find_domain_index_loop(domains, dependency, 0u64);
                                 rows[frame].frame_next = next + 1u64;
-                                transition {
+                                match {
                                     next > 0u64 && required_domains[edge - 1u64] >= dependency -> 0u64,
                                     target >= domains.length || target >= rows.length -> 0u64,
                                     domains[target].carrier_type != carrier || rows[target].active -> 0u64,
@@ -454,7 +466,8 @@ machine collect_required_domains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -468,13 +481,14 @@ machine domain_closure(
     domains: @[StructuralDomainSpec],
     required_domains: @[u64]
 ) -> DomainClosure
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<DomainWalkRow>(domains.length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DomainClosure = match |dyn|::allocate_zeroed::<DomainWalkRow>(domains.length) {
         |dyn|::CreateOutcome::Failed -> DomainClosure::Invalid,
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable rows: |dyn|::DynamicBuffer<DomainWalkRow> = move buffer;
             let count: u64 = collect_required_domains(domains, required_domains, domain_id, |dyn|::as_mut_slice::<DomainWalkRow>(@mutable rows));
-            transition count == 0u64 || count > rows.length {
+            match count == 0u64 || count > rows.length {
                 true -> {
                     |dyn|::release::<DomainWalkRow>(move rows);
                     DomainClosure::Invalid
@@ -482,7 +496,8 @@ machine domain_closure(
                 false -> DomainClosure::Valid { rows: move rows, count: count }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closure_all_present_in_root_loop(
@@ -495,12 +510,14 @@ machine closure_all_present_in_root_loop(
 ) -> bool8
     requires closure_count <= closure.length
     requires cursor <= closure_count
-    terminates by closure_count - cursor {
-    transition {
+    terminates by closure_count - cursor
+{
+    let outcome: bool8 = match {
         cursor >= closure_count -> true,
         !u64_range_contains(present_quals, present_start, present_count, closure[cursor].ordered_id) -> false,
         _ -> closure_all_present_in_root_loop(closure, closure_count, cursor + 1u64, present_quals, present_start, present_count)
-    }
+    };
+    outcome
 }
 
 machine domain_prerequisites_covered_in_root(
@@ -511,8 +528,9 @@ machine domain_prerequisites_covered_in_root(
     present_start: u64,
     present_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition domain_closure(domain_id, domains, required_domains) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match domain_closure(domain_id, domains, required_domains) {
         DomainClosure::Invalid -> false,
         DomainClosure::Valid { rows, count } -> {
             let covered: bool8 = match count > 0u64 && count <= rows.length {
@@ -522,7 +540,8 @@ machine domain_prerequisites_covered_in_root(
             |dyn|::release::<DomainWalkRow>(move rows);
             covered
         }
-    }
+    };
+    outcome
 }
 
 machine closure_unconditional_no_projection_loop(
@@ -534,23 +553,25 @@ machine closure_unconditional_no_projection_loop(
 ) -> bool8
     requires closure_count <= closure.length
     requires cursor <= closure_count
-    terminates by closure_count - cursor {
-    transition cursor < closure_count {
+    terminates by closure_count - cursor
+{
+    let outcome: bool8 = match cursor < closure_count {
         false -> true,
         true -> {
             let domain_slot: u64 = find_domain_index_loop(domains, closure[cursor].ordered_id, 0u64);
-            transition domain_slot >= domains.length {
+            match domain_slot >= domains.length {
                 true -> false,
                 false -> {
                     let row: StructuralDomainSpec = domains[domain_slot];
-                    transition is_unconditional_domain(row, expected_carrier) && !row.has_content_projection {
+                    match is_unconditional_domain(row, expected_carrier) && !row.has_content_projection {
                         false -> false,
                         true -> closure_unconditional_no_projection_loop(closure, closure_count, cursor + 1u64, domains, expected_carrier)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_closure_unconditional_without_projection(
@@ -559,8 +580,9 @@ machine domain_closure_unconditional_without_projection(
     required_domains: @[u64],
     expected_carrier: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition domain_closure(domain_id, domains, required_domains) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match domain_closure(domain_id, domains, required_domains) {
         DomainClosure::Invalid -> false,
         DomainClosure::Valid { rows, count } -> {
             let covered: bool8 = match count > 0u64 && count <= rows.length {
@@ -570,7 +592,8 @@ machine domain_closure_unconditional_without_projection(
             |dyn|::release::<DomainWalkRow>(move rows);
             covered
         }
-    }
+    };
+    outcome
 }
 
 machine path_segments_equal_loop(
@@ -585,18 +608,20 @@ machine path_segments_equal_loop(
     requires path_len <= path_segments.length - start_left
     requires path_len <= path_segments.length - start_right
     requires offset <= path_len
-    terminates by path_len - offset {
-    transition offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: bool8 = match offset < path_len {
         false -> true,
         true -> {
             let left_seg: PathSegmentRow = path_segments[start_left + offset];
             let right_seg: PathSegmentRow = path_segments[start_right + offset];
-            transition left_seg.segment_kind == right_seg.segment_kind && left_seg.identity == right_seg.identity {
+            match left_seg.segment_kind == right_seg.segment_kind && left_seg.identity == right_seg.identity {
                 false -> false,
                 true -> path_segments_equal_loop(path_segments, start_left, start_right, path_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_segments_equal(
@@ -625,8 +650,9 @@ machine same_path_contains_domain_loop(
 ) -> bool8
     requires proj_end <= projected_quals.length
     requires cursor <= proj_end
-    terminates by proj_end - cursor {
-    transition cursor < proj_end {
+    terminates by proj_end - cursor
+{
+    let outcome: bool8 = match cursor < proj_end {
         false -> false,
         true -> {
             let other: ProjectedQualificationRow = projected_quals[cursor];
@@ -637,13 +663,14 @@ machine same_path_contains_domain_loop(
                 target_path_start,
                 target_path_len
             );
-            transition matched {
+            match matched {
                 true -> true,
                 false ->
                     same_path_contains_domain_loop(projected_quals, path_segments, proj_end, cursor + 1u64, target_path_start, target_path_len, needed_domain)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closure_all_present_on_same_path_loop(
@@ -661,8 +688,9 @@ machine closure_all_present_on_same_path_loop(
     requires cursor <= closure_count
     requires proj_start <= proj_end
     requires proj_end <= projected_quals.length
-    terminates by closure_count - cursor {
-    transition {
+    terminates by closure_count - cursor
+{
+    let outcome: bool8 = match {
         cursor >= closure_count -> true,
         !same_path_contains_domain_loop(projected_quals, path_segments, proj_end, proj_start, target_path_start, target_path_len, closure[cursor].ordered_id) ->
             false,
@@ -678,7 +706,8 @@ machine closure_all_present_on_same_path_loop(
                 target_path_start,
                 target_path_len
             )
-    }
+    };
+    outcome
 }
 
 machine domain_prerequisites_covered_on_same_path(
@@ -692,11 +721,12 @@ machine domain_prerequisites_covered_on_same_path(
     target_path_start: u64,
     target_path_len: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition proj_start <= projected_quals.length && proj_count <= projected_quals.length - proj_start {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match proj_start <= projected_quals.length && proj_count <= projected_quals.length - proj_start {
         false -> false,
         true -> {
-            transition domain_closure(domain_id, domains, required_domains) {
+            match domain_closure(domain_id, domains, required_domains) {
                 DomainClosure::Invalid -> false,
                 DomainClosure::Valid { rows, count } -> {
                     let covered: bool8 = match count > 0u64 && count <= rows.length {
@@ -719,7 +749,8 @@ machine domain_prerequisites_covered_on_same_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_has_case_loop(
@@ -729,17 +760,19 @@ machine type_has_case_loop(
     case_index: u64
 ) -> bool8
     requires case_index <= type_cases.length
-    terminates by type_cases.length - case_index {
-    transition case_index < type_cases.length {
+    terminates by type_cases.length - case_index
+{
+    let outcome: bool8 = match case_index < type_cases.length {
         false -> false,
         true -> {
             let row: StructuralCaseSpec = type_cases[case_index];
-            transition row.owner_type == owner_type && row.case_id == case_id {
+            match row.owner_type == owner_type && row.case_id == case_id {
                 true -> true,
                 false -> type_has_case_loop(type_cases, owner_type, case_id, case_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_structural_field_loop(
@@ -751,17 +784,19 @@ machine find_structural_field_loop(
 ) -> u64
     requires field_index <= type_fields.length
     ensures result <= type_fields.length
-    terminates by type_fields.length - field_index {
-    transition field_index < type_fields.length {
+    terminates by type_fields.length - field_index
+{
+    let outcome: u64 = match field_index < type_fields.length {
         false -> type_fields.length,
         true -> {
             let row: StructuralFieldSpec = type_fields[field_index];
-            transition row.owner_type == owner_type && row.case_id == active_case && row.field_identity == field_identity {
+            match row.owner_type == owner_type && row.case_id == active_case && row.field_identity == field_identity {
                 true -> field_index,
                 false -> find_structural_field_loop(type_fields, owner_type, active_case, field_identity, field_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_projected_tip_carrier_loop(
@@ -775,14 +810,15 @@ machine resolve_projected_tip_carrier_loop(
 ) -> TipCarrierLookup
     requires path_end <= path_segments.length
     requires cursor <= path_end
-    terminates by path_end - cursor {
-    transition cursor < path_end {
+    terminates by path_end - cursor
+{
+    let outcome: TipCarrierLookup = match cursor < path_end {
         false -> TipCarrierLookup { valid: current_type != 0u64, carrier_type: current_type },
         true -> {
             let segment: PathSegmentRow = path_segments[cursor];
-            transition {
+            match {
                 segment.segment_kind == PATH_SEGMENT_CASE && segment.identity != 0u64 -> {
-                    transition type_has_case_loop(type_cases, current_type, segment.identity, 0u64) {
+                    match type_has_case_loop(type_cases, current_type, segment.identity, 0u64) {
                         false -> TipCarrierLookup { valid: false, carrier_type: 0u64 },
                         true ->
                             resolve_projected_tip_carrier_loop(path_segments, type_cases, type_fields, path_end, cursor + 1u64, current_type, segment.identity)
@@ -790,11 +826,11 @@ machine resolve_projected_tip_carrier_loop(
                 },
                 segment.segment_kind == PATH_SEGMENT_FIELD -> {
                     let field_slot: u64 = find_structural_field_loop(type_fields, current_type, active_case, segment.identity, 0u64);
-                    transition field_slot >= type_fields.length {
+                    match field_slot >= type_fields.length {
                         true -> TipCarrierLookup { valid: false, carrier_type: 0u64 },
                         false -> {
                             let field_row: StructuralFieldSpec = type_fields[field_slot];
-                            transition field_row.is_structural && field_row.field_type != 0u64 {
+                            match field_row.is_structural && field_row.field_type != 0u64 {
                                 false -> TipCarrierLookup { valid: false, carrier_type: 0u64 },
                                 true ->
                                     resolve_projected_tip_carrier_loop(
@@ -813,7 +849,8 @@ machine resolve_projected_tip_carrier_loop(
                 _ -> TipCarrierLookup { valid: false, carrier_type: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine projected_tip_carrier(
@@ -840,8 +877,9 @@ machine formal_forwards_root_domain_loop(
 ) -> bool8
     requires formal_count <= formals.length
     requires formal_index <= formal_count
-    terminates by formal_count - formal_index {
-    transition formal_index < formal_count {
+    terminates by formal_count - formal_index
+{
+    let outcome: bool8 = match formal_index < formal_count {
         false -> false,
         true -> {
             let formal: BoundaryFormalSpec = formals[formal_index];
@@ -852,12 +890,13 @@ machine formal_forwards_root_domain_loop(
                 formal.qual_count,
                 domain_id
             );
-            transition matched {
+            match matched {
                 true -> true,
                 false -> formal_forwards_root_domain_loop(formals, formal_count, formal_index + 1u64, formal_quals, result_type, domain_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projected_range_contains_domain_loop(
@@ -868,7 +907,8 @@ machine projected_range_contains_domain_loop(
 ) -> bool8
     requires proj_end <= projected_quals.length
     requires cursor <= proj_end
-    terminates by proj_end - cursor {
+    terminates by proj_end - cursor
+{
     transition {
         cursor >= proj_end -> false,
         projected_quals[cursor].domain_id == domain_id -> true,
@@ -886,8 +926,9 @@ machine formal_forwards_projected_domain_loop(
 ) -> bool8
     requires formal_count <= formals.length
     requires formal_index <= formal_count
-    terminates by formal_count - formal_index {
-    transition formal_index < formal_count {
+    terminates by formal_count - formal_index
+{
+    let outcome: bool8 = match formal_index < formal_count {
         false -> false,
         true -> {
             let formal: BoundaryFormalSpec = formals[formal_index];
@@ -897,12 +938,13 @@ machine formal_forwards_projected_domain_loop(
                 true -> projected_range_contains_domain_loop(projected_quals, formal.proj_start + formal.proj_count, formal.proj_start, domain_id),
                 false -> false
             };
-            transition access_ok && (has_root || has_proj) {
+            match access_ok && (has_root || has_proj) {
                 true -> true,
                 false -> formal_forwards_projected_domain_loop(formals, formal_count, formal_index + 1u64, formal_quals, projected_quals, domain_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_check_root_quals_loop(
@@ -921,13 +963,14 @@ machine provider_check_root_quals_loop(
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
     reaches |vm|::OsPageMemory
-    terminates by qual_end - cursor {
-    transition cursor < qual_end {
+    terminates by qual_end - cursor
+{
+    let outcome: bool8 = match cursor < qual_end {
         false -> true,
         true -> {
             let domain_id: u64 = result_quals[cursor];
             let domain_slot: u64 = find_domain_index_loop(domains, domain_id, 0u64);
-            transition domain_slot >= domains.length {
+            match domain_slot >= domains.length {
                 true -> false,
                 false -> {
                     let domain: StructuralDomainSpec = domains[domain_slot];
@@ -958,7 +1001,7 @@ machine provider_check_root_quals_loop(
                         required_domains,
                         result_spec.structural_type
                     );
-                    transition forwarded || direct_auth || checked_ok {
+                    match forwarded || direct_auth || checked_ok {
                         false -> false,
                         true ->
                             provider_check_root_quals_loop(
@@ -977,7 +1020,8 @@ machine provider_check_root_quals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_check_projected_quals_loop(
@@ -999,8 +1043,9 @@ machine provider_check_projected_quals_loop(
     requires proj_end <= projected_quals.length
     requires cursor <= proj_end
     reaches |vm|::OsPageMemory
-    terminates by proj_end - cursor {
-    transition cursor < proj_end {
+    terminates by proj_end - cursor
+{
+    let outcome: bool8 = match cursor < proj_end {
         false -> true,
         true -> {
             let projected: ProjectedQualificationRow = projected_quals[cursor];
@@ -1013,7 +1058,7 @@ machine provider_check_projected_quals_loop(
                 type_cases,
                 type_fields
             );
-            transition domain_slot >= domains.length || !tip.valid {
+            match domain_slot >= domains.length || !tip.valid {
                 true -> false,
                 false -> {
                     let domain: StructuralDomainSpec = domains[domain_slot];
@@ -1047,7 +1092,7 @@ machine provider_check_projected_quals_loop(
                         required_domains,
                         tip.carrier_type
                     );
-                    transition direct_auth || forwarded || checked_ok {
+                    match direct_auth || forwarded || checked_ok {
                         false -> false,
                         true ->
                             provider_check_projected_quals_loop(
@@ -1069,7 +1114,8 @@ machine provider_check_projected_quals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine provider_forwards_result_memberships(
@@ -1086,8 +1132,9 @@ public machine provider_forwards_result_memberships(
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_PROVIDER -> false,
         boundary.formal_count > formals.length -> false,
         result_spec.qual_start > result_quals.length || result_spec.qual_count > result_quals.length - result_spec.qual_start -> false,
@@ -1105,7 +1152,7 @@ public machine provider_forwards_result_memberships(
                 result_spec.qual_start + result_spec.qual_count,
                 result_spec.qual_start
             );
-            transition root_ok {
+            match root_ok {
                 false -> false,
                 true ->
                     provider_check_projected_quals_loop(
@@ -1125,7 +1172,8 @@ public machine provider_forwards_result_memberships(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine core_resident_operation_mode(
@@ -1158,13 +1206,14 @@ machine core_resident_check_quals_loop(
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
     reaches |vm|::OsPageMemory
-    terminates by qual_end - cursor {
-    transition cursor < qual_end {
+    terminates by qual_end - cursor
+{
+    let outcome: bool8 = match cursor < qual_end {
         false -> true,
         true -> {
             let domain_id: u64 = result_quals[cursor];
             let domain_slot: u64 = find_domain_index_loop(domains, domain_id, 0u64);
-            transition domain_slot >= domains.length {
+            match domain_slot >= domains.length {
                 true -> false,
                 false -> {
                     let domain: StructuralDomainSpec = domains[domain_slot];
@@ -1179,7 +1228,7 @@ machine core_resident_check_quals_loop(
                         result_spec.qual_start,
                         result_spec.qual_count
                     );
-                    transition carrier_ok && predicate_ok && authorized && prereqs_ok {
+                    match carrier_ok && predicate_ok && authorized && prereqs_ok {
                         false -> false,
                         true ->
                             core_resident_check_quals_loop(
@@ -1199,7 +1248,8 @@ machine core_resident_check_quals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine core_resident_returns_memberships(
@@ -1210,9 +1260,10 @@ public machine core_resident_returns_memberships(
     routes: @[|c_captured|::EstablishmentRouteRow],
     result_quals: @[u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let mode: u8 = core_resident_operation_mode(boundary.execution_op);
-    transition {
+    let outcome: bool8 = match {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_CORE_RESIDENT || mode == RESIDENT_MODE_DENIED -> false,
         result_spec.qual_start > result_quals.length || result_spec.qual_count > result_quals.length - result_spec.qual_start -> false,
         _ -> {
@@ -1238,7 +1289,8 @@ public machine core_resident_returns_memberships(
                 result_spec.qual_start
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine core_resident_pinned_field_mut_valid(
@@ -1272,24 +1324,26 @@ machine core_each_check_extract_quals_loop(
 ) -> bool8
     requires qual_end <= result_quals.length
     requires cursor <= qual_end
-    terminates by qual_end - cursor {
-    transition cursor < qual_end {
+    terminates by qual_end - cursor
+{
+    let outcome: bool8 = match cursor < qual_end {
         false -> true,
         true -> {
             let domain_slot: u64 = find_domain_index_loop(domains, result_quals[cursor], 0u64);
-            transition domain_slot >= domains.length {
+            match domain_slot >= domains.length {
                 true -> false,
                 false -> {
                     let carrier: u64 = domains[domain_slot].carrier_type;
                     let carrier_matches: bool8 = carrier == result_type || (has_referent && carrier == referent_type);
-                    transition carrier_matches {
+                    match carrier_matches {
                         false -> false,
                         true -> core_each_check_extract_quals_loop(result_type, has_referent, referent_type, domains, result_quals, qual_end, cursor + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine core_each_returns_memberships(
@@ -1302,14 +1356,15 @@ public machine core_each_returns_memberships(
     formals: @[BoundaryFormalSpec],
     result_quals: @[u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let mode: u8 = core_each_operation_mode(boundary.execution_op);
-    transition {
+    let outcome: bool8 = match {
         !boundary.has_declaration || boundary.execution_tag != BOUNDARY_EXEC_CORE_EACH || mode == EACH_MODE_DENIED -> false,
         boundary.formal_count > formals.length -> false,
         result_spec.qual_start > result_quals.length || result_spec.qual_count > result_quals.length - result_spec.qual_start -> false,
         mode == EACH_MODE_EXTRACT_OR_BORROW -> {
-            transition boundary.formal_count != 1u64 || formals.length == 0u64 {
+            match boundary.formal_count != 1u64 || formals.length == 0u64 {
                 true -> false,
                 false -> {
                     let each_param: BoundaryFormalSpec = formals[0u64];
@@ -1357,7 +1412,8 @@ public machine core_each_returns_memberships(
                 result_spec.qual_start
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary_result_memberships_admitted(
@@ -1375,8 +1431,9 @@ public machine boundary_result_memberships_admitted(
     result_quals: @[u64],
     projected_quals: @[ProjectedQualificationRow]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         result_spec.qual_count == 0u64 && result_spec.proj_count == 0u64 -> true,
         result_spec.qual_count == 0u64 ->
             provider_forwards_result_memberships(
@@ -1417,7 +1474,8 @@ public machine boundary_result_memberships_admitted(
                 result_quals,
                 projected_quals
             )
-    }
+    };
+    outcome
 }
 
 // Re-exports for `contract_validation` (AUD3-07 and AUD3-09).

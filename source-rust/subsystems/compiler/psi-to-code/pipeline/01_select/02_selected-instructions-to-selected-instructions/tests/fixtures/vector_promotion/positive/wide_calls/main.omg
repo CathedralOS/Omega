@@ -14,13 +14,18 @@ machine vector_helper(
     crashes? Trap
     terminates by remaining {
     transition remaining > 0u64 {
-        true -> {
+        true -> vector_helper_advance(value, remaining),
+        false -> value
+    }
+
+    machine vector_helper_advance(value: i32, remaining: u64) -> i32
+    crashes? Trap
+    terminates by remaining
+        requires remaining > 0u64 {
             let lanes: |simd|::Lanes<i32, 8> = |i32x8|::splat(value);
             let doubled: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@lanes, @lanes);
             vector_helper(doubled.values[7], remaining - 1u64)
-        },
-        false -> value
-    }
+        }
 }
 
 machine accumulate_vector(
@@ -31,12 +36,23 @@ machine accumulate_vector(
     crashes? Trap
     terminates by remaining {
     transition remaining > 0u64 {
-        true -> {
+        true -> accumulate_vector_advance(accumulator, seed, remaining),
+        false -> accumulate_vector_finish(accumulator, seed, remaining)
+    }
+
+    machine accumulate_vector_advance(accumulator: |simd|::Lanes<i32, 8>, seed: i32, remaining: u64)
+    crashes? Trap
+    terminates by remaining
+        requires remaining > 0u64 {
             let next: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@accumulator, @accumulator);
             let updated: i32 = vector_helper(seed, 2u64);
             accumulate_vector(next, updated, remaining - 1u64)
-        },
-        false -> {
+        }
+
+    machine accumulate_vector_finish(accumulator: |simd|::Lanes<i32, 8>, seed: i32, remaining: u64)
+    crashes? Trap
+    terminates by remaining
+        requires remaining <= 0u64 {
             transition seed == 64i32 && accumulator.values[0] == 64i32 && accumulator.values[1] == 128i32 && accumulator.values[2] == 192i32 && accumulator.values[3] == 256i32
                     && accumulator.values[4] == 320i32 && accumulator.values[5] == 384i32 && accumulator.values[6] == 448i32 && accumulator.values[7] == 512i32 {
                 true -> {},
@@ -45,7 +61,6 @@ machine accumulate_vector(
                 }
             }
         }
-    }
 }
 
 machine scalar_helper(
@@ -67,12 +82,23 @@ machine accumulate_scalar(
     crashes? Trap
     terminates by remaining {
     transition remaining > 0u64 {
-        true -> {
+        true -> accumulate_scalar_advance(accumulator, seed, remaining),
+        false -> accumulate_scalar_finish(accumulator, seed, remaining)
+    }
+
+    machine accumulate_scalar_advance(accumulator: |simd|::Lanes<i32, 8>, seed: i32, remaining: u64)
+    crashes? Trap
+    terminates by remaining
+        requires remaining > 0u64 {
             let next: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@accumulator, @accumulator);
             let updated: i32 = scalar_helper(seed, 2u64);
             accumulate_scalar(next, updated, remaining - 1u64)
-        },
-        false -> {
+        }
+
+    machine accumulate_scalar_finish(accumulator: |simd|::Lanes<i32, 8>, seed: i32, remaining: u64)
+    crashes? Trap
+    terminates by remaining
+        requires remaining <= 0u64 {
             transition seed == 7i32 {
                 true -> accumulate_vector(accumulator, 1i32, 3u64),
                 false -> {
@@ -80,7 +106,6 @@ machine accumulate_scalar(
                 }
             }
         }
-    }
 }
 
 public machine main()

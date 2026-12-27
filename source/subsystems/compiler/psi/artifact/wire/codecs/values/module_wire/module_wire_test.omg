@@ -8,8 +8,9 @@ public trait ModuleWireTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_disposals_vocabulary_and_identity_formation_headers()
     satisfies ModuleWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // AssemblyLinearDisposalRow round-trip and zero-id rejection.
@@ -63,7 +65,8 @@ public machine test_disposals_vocabulary_and_identity_formation_headers()
 
 public machine test_indexed_theorem_and_mathematical_carrier_validation()
     satisfies ModuleWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 32];
 
     let inc: [u32; 3] = [1u32, 4u32, 9u32];

@@ -72,7 +72,7 @@ public data ChunkDesc [copy] {
 machine low_bits_u64(
     count: u64
 ) -> u64 {
-    match count >= 32u64 {
+    let outcome: u64 = match count >= 32u64 {
         true -> 4294967295u64,
         false -> {
             let right: u64 = 1u64 << count;
@@ -81,7 +81,8 @@ machine low_bits_u64(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine overlap_mask_32(
@@ -89,7 +90,7 @@ public machine overlap_mask_32(
     access_offset: u32,
     access_size: u32
 ) -> u32 {
-    match access_size == 0u32 {
+    let outcome: u32 = match access_size == 0u32 {
         true -> 0u32,
         false -> {
             let chunk_start: u64 = chunk_offset as u64;
@@ -114,7 +115,8 @@ public machine overlap_mask_32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare_slots(
@@ -123,8 +125,9 @@ machine prepare_slots(
     index: u64
 )
     requires index <= specs.length && specs.length <= slots.length
-    terminates by specs.length - index {
-    transition index < specs.length {
+    terminates by specs.length - index
+{
+    match index < specs.length {
         false -> {},
         true -> {
             let spec: SlotSpec = specs[index];
@@ -137,7 +140,7 @@ machine prepare_slots(
             };
             prepare_slots(specs, slots, index + 1)
         }
-    }
+    };
 }
 
 machine reset_origins(
@@ -145,14 +148,15 @@ machine reset_origins(
     index: u64
 )
     requires index <= origins.length
-    terminates by origins.length - index {
-    transition index < origins.length {
+    terminates by origins.length - index
+{
+    match index < origins.length {
         false -> {},
         true -> {
             origins[index] = |sa|::PtrOriginEntry { slot: |sa|::NO_SLOT, offset: 0 };
             reset_origins(origins, index + 1)
         }
-    }
+    };
 }
 
 machine pointer_edges(
@@ -165,12 +169,13 @@ machine pointer_edges(
     count: u64
 ) -> u64
     requires index <= insts.length && count <= index
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: u64 = match index < insts.length {
         false -> count,
         true -> {
             let operation: InstOp = insts[index];
-            transition {
+            match {
                 operation.kind == OP_LOCAL_ADDR -> {
                     let root: |sa|::PtrOriginEntry = |sa|::PtrOriginEntry {
                         slot: operation.slot_id as u64,
@@ -195,7 +200,8 @@ machine pointer_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_register(
@@ -217,8 +223,9 @@ machine collect_escape_uses(
     index: u64
 )
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    match index < insts.length {
         false -> {},
         true -> {
             let operation: InstOp = insts[index];
@@ -240,7 +247,7 @@ machine collect_escape_uses(
             };
             collect_escape_uses(insts, slots, origins, index + 1)
         }
-    }
+    };
 }
 
 // Consume the same origin graph as ordinary promotion. Edge escapes are
@@ -256,16 +263,16 @@ public machine analyze_vec256_slots(
     heads: @mutable [u64],
     links: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slots.length != specs.length || multi.length != origins.length -> false,
         _ -> {
             prepare_slots(specs, slots, 0);
             reset_origins(origins, 0);
-            transition |sa|::slots_ordered(slots) {
+            match |sa|::slots_ordered(slots) {
                 false -> false,
                 true -> {
                     let count: u64 = pointer_edges(insts, slots, origins, multi, edges, 0, 0);
-                    transition {
+                    match {
                         count > edges.length -> false,
                         !|sa|::propagate_local_ptrs(@edges[0..count], slots, multi, origins, queue, heads, links) -> false,
                         _ -> {
@@ -276,7 +283,8 @@ public machine analyze_vec256_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SortedSlotVectorEntry [copy] {
@@ -296,7 +304,7 @@ machine slot_vector_key_less(
     slot_id: u32,
     chunk_offset: u32
 ) -> bool8 {
-    match entry.slot_id != slot_id {
+    transition entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false -> entry.chunk_offset < chunk_offset
     }
@@ -308,23 +316,26 @@ machine slot_vectors_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index >= 1u64 && index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true ->
             match slot_vector_key_less(entries[index - 1u64], entries[index].slot_id, entries[index].chunk_offset) {
                 false -> false,
                 true -> slot_vectors_strictly_sorted_loop(entries, entry_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine slot_vectors_strictly_sorted(
     entries: @[SortedSlotVectorEntry],
     entry_count: u64
 ) -> bool8
-    requires entry_count <= entries.length {
-    match entry_count <= 1u64 {
+    requires entry_count <= entries.length
+{
+    transition entry_count <= 1u64 {
         true -> true,
         false -> slot_vectors_strictly_sorted_loop(entries, entry_count, 1u64)
     }
@@ -337,7 +348,8 @@ machine lower_bound_slot_vector(
     min_chunk_offset: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     search_span(entries, entry_count, slot_id, min_chunk_offset, 0u64, entry_count)
 
     machine search_span(
@@ -350,8 +362,9 @@ machine lower_bound_slot_vector(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -372,7 +385,8 @@ machine lower_bound_slot_vector(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -385,8 +399,9 @@ public machine find_covering_slot_vector_qword(
     total_offset: u32,
     vector_bytes: u32
 ) -> CoveringVectorQwordMatch
-    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32 {
-    match slot_vectors_strictly_sorted(entries, entry_count) {
+    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32
+{
+    let outcome: CoveringVectorQwordMatch = match slot_vectors_strictly_sorted(entries, entry_count) {
         false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
         true -> {
             let max_delta: u32 = vector_bytes - 1u32;
@@ -397,7 +412,8 @@ public machine find_covering_slot_vector_qword(
             let start_index: u64 = lower_bound_slot_vector(entries, entry_count, slot_id, min_chunk_offset);
             scan_window(entries, entry_count, slot_id, total_offset, vector_bytes, start_index)
         }
-    }
+    };
+    outcome
 
     machine scan_window(
         rows: @[SortedSlotVectorEntry],
@@ -408,8 +424,9 @@ public machine find_covering_slot_vector_qword(
         entry_index: u64
     ) -> CoveringVectorQwordMatch
         requires limit_count <= rows.length && entry_index <= limit_count && vector_bytes <= 64u32
-        terminates by limit_count - entry_index {
-        transition entry_index < limit_count {
+        terminates by limit_count - entry_index
+    {
+        let outcome: CoveringVectorQwordMatch = match entry_index < limit_count {
             false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
             true -> {
                 let entry: SortedSlotVectorEntry = rows[entry_index];
@@ -429,7 +446,8 @@ public machine find_covering_slot_vector_qword(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -442,8 +460,9 @@ public machine find_covering_slot_vector_half(
     total_offset: u32,
     vector_bytes: u32
 ) -> CoveringVectorQwordMatch
-    requires entry_count <= entries.length && vector_bytes >= 16u32 && vector_bytes <= 64u32 {
-    match slot_vectors_strictly_sorted(entries, entry_count) {
+    requires entry_count <= entries.length && vector_bytes >= 16u32 && vector_bytes <= 64u32
+{
+    let outcome: CoveringVectorQwordMatch = match slot_vectors_strictly_sorted(entries, entry_count) {
         false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
         true -> {
             let max_delta: u32 = vector_bytes - 1u32;
@@ -454,7 +473,8 @@ public machine find_covering_slot_vector_half(
             let start_index: u64 = lower_bound_slot_vector(entries, entry_count, slot_id, min_chunk_offset);
             scan_half_window(entries, entry_count, slot_id, total_offset, vector_bytes, start_index)
         }
-    }
+    };
+    outcome
 
     machine scan_half_window(
         rows: @[SortedSlotVectorEntry],
@@ -465,8 +485,9 @@ public machine find_covering_slot_vector_half(
         entry_index: u64
     ) -> CoveringVectorQwordMatch
         requires limit_count <= rows.length && entry_index <= limit_count && vector_bytes >= 16u32 && vector_bytes <= 64u32
-        terminates by limit_count - entry_index {
-        transition entry_index < limit_count {
+        terminates by limit_count - entry_index
+    {
+        let outcome: CoveringVectorQwordMatch = match entry_index < limit_count {
             false -> CoveringVectorQwordMatch { matched: false, vector_vreg: 0u32, qword_index: 0u8 },
             true -> {
                 let entry: SortedSlotVectorEntry = rows[entry_index];
@@ -486,6 +507,7 @@ public machine find_covering_slot_vector_half(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

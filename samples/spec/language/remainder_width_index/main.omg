@@ -13,10 +13,10 @@ machine pick(
 machine main()
     crashes? Trap {
     let buckets: [u8; 4] = [7, 8, 9, 6];
-    transition pick(10, @buckets[..]) == 9 && pick(15, @buckets[..]) == 6 {
+    match pick(10, @buckets[..]) == 9 && pick(15, @buckets[..]) == 6 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

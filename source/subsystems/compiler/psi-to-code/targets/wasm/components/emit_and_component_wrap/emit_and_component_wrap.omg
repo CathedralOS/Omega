@@ -76,9 +76,10 @@ public machine align_up_8(
     value: u64
 ) -> u64
     reaches none
-    requires value <= 1000000000u64 {
+    requires value <= 1000000000u64
+{
     let remaining: u64 = value % 8u64;
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (8u64 - remaining)
     }
@@ -89,9 +90,10 @@ public machine align_up_16(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
-    ensures result >= value && result <= value + 16u64 {
+    ensures result >= value && result <= value + 16u64
+{
     let remaining: u64 = value % 16u64;
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (16u64 - remaining)
     }
@@ -103,9 +105,10 @@ public machine align_up_bounded(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
-    requires alignment >= 1u64 && alignment <= 4096u64 {
+    requires alignment >= 1u64 && alignment <= 4096u64
+{
     let remaining: u64 = value % alignment;
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (alignment - remaining)
     }
@@ -118,8 +121,9 @@ public machine decide_entry_wrapper_policy(
     entry_has_result: bool8,
     has_proc_exit_import: bool8
 ) -> u64
-    reaches none {
-    match is_foreign_shared_library || !has_entry_machine {
+    reaches none
+{
+    let outcome: u64 = match is_foreign_shared_library || !has_entry_machine {
         true -> ENTRY_WRAPPER_NONE,
         false ->
             match is_component_target {
@@ -134,15 +138,17 @@ public machine decide_entry_wrapper_policy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_indirect_call_table(
     table_entry_count: u64
 ) -> IndirectCallTablePlan
     reaches none
-    requires table_entry_count <= 1000000u64 {
-    match table_entry_count == 0u64 {
+    requires table_entry_count <= 1000000u64
+{
+    transition table_entry_count == 0u64 {
         true -> IndirectCallTablePlan {
                 emitted: false,
                 table_length: 0u64,
@@ -166,7 +172,8 @@ public machine plan_materialized_entry_slots_into(
     reaches none
     requires struct_params.length <= 1000000u64
     requires trailing_addr_param_count <= 1000000u64
-    requires sret_size_bytes <= 1000000u64 {
+    requires sret_size_bytes <= 1000000u64
+{
     out_summary.slot_count = 0u64;
     out_summary.frame_bytes = 0u64;
     match struct_params.length > out_slots.length || trailing_addr_param_count > out_slots.length - struct_params.length {
@@ -200,7 +207,8 @@ public machine plan_materialized_entry_slots_into(
     )
         reaches none
         requires param_index <= params.length
-        terminates by params.length - param_index {
+        terminates by params.length - param_index
+    {
         match param_index < params.length && summary.ok {
             false -> {},
             true -> {
@@ -241,7 +249,7 @@ public machine plan_materialized_entry_slots_into(
                     }
                 }
             }
-        }
+        };
     }
 
     machine walk_trailing_sret(
@@ -256,7 +264,8 @@ public machine plan_materialized_entry_slots_into(
         requires trailing_count <= 1000000u64
         requires raw_sret_size <= 1000000u64
         requires trailing_index <= trailing_count
-        terminates by trailing_count - trailing_index {
+        terminates by trailing_count - trailing_index
+    {
         match trailing_index < trailing_count && summary.ok {
             false -> {},
             true ->
@@ -289,7 +298,7 @@ public machine plan_materialized_entry_slots_into(
                         }
                     }
                 }
-        }
+        };
     }
 }
 
@@ -297,7 +306,8 @@ public machine partition_component_core_imports(
     import_kinds: @[u64]
 ) -> ComponentImportPartition
     reaches none
-    requires import_kinds.length <= 1000000u64 {
+    requires import_kinds.length <= 1000000u64
+{
     walk_kinds(import_kinds, 0u64, 0u64, 0u64, 0u64)
 
     machine walk_kinds(
@@ -313,8 +323,9 @@ public machine partition_component_core_imports(
         requires direct_count <= kind_index
         requires memory_shim_count <= kind_index
         requires cabi_bridge_count <= kind_index
-        terminates by kinds.length - kind_index {
-        match kind_index < kinds.length {
+        terminates by kinds.length - kind_index
+    {
+        let outcome: ComponentImportPartition = match kind_index < kinds.length {
             false -> {
                 let total_shims: u64 = memory_shim_count + cabi_bridge_count;
                 ComponentImportPartition {
@@ -349,7 +360,8 @@ public machine partition_component_core_imports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -361,7 +373,8 @@ public machine toposort_wit_records_csr(
     out_emitted_order: @mutable [u64],
     out_summary: @mutable WitRecordTopoSummary
 )
-    reaches none {
+    reaches none
+{
     out_summary.emitted_count = 0u64;
     match dep_starts.length != record_ids.length || dep_counts.length != record_ids.length {
         true -> {
@@ -395,8 +408,9 @@ public machine toposort_wit_records_csr(
         reaches none
         requires starts.length == counts.length
         requires record_index <= starts.length
-        terminates by starts.length - record_index {
-        match record_index < starts.length {
+        terminates by starts.length - record_index
+    {
+        let outcome: bool8 = match record_index < starts.length {
             false -> true,
             true -> {
                 let dep_start: u64 = starts[record_index];
@@ -406,7 +420,8 @@ public machine toposort_wit_records_csr(
                     true -> validate_dep_ranges(starts, counts, dep_pool_length, record_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_emitted(
@@ -418,15 +433,17 @@ public machine toposort_wit_records_csr(
         reaches none
         requires bounded_emitted <= emitted_order.length
         requires emitted_index <= bounded_emitted
-        terminates by bounded_emitted - emitted_index {
-        match emitted_index < bounded_emitted {
+        terminates by bounded_emitted - emitted_index
+    {
+        let outcome: bool8 = match emitted_index < bounded_emitted {
             false -> false,
             true ->
                 match emitted_order[emitted_index] == target_id {
                     true -> true,
                     false -> is_emitted(emitted_order, bounded_emitted, target_id, emitted_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_deps_emitted(
@@ -442,15 +459,17 @@ public machine toposort_wit_records_csr(
         requires dep_count <= deps.length - dep_start
         requires dep_index <= dep_count
         requires bounded_emitted <= emitted_order.length
-        terminates by dep_count - dep_index {
-        match dep_index < dep_count {
+        terminates by dep_count - dep_index
+    {
+        let outcome: bool8 = match dep_index < dep_count {
             false -> true,
             true ->
                 match is_emitted(emitted_order, bounded_emitted, deps[dep_start + dep_index], 0u64) {
                     false -> false,
                     true -> all_deps_emitted(deps, dep_start, dep_count, dep_index + 1u64, emitted_order, bounded_emitted)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_one_round(
@@ -470,7 +489,8 @@ public machine toposort_wit_records_csr(
         requires total_count <= counts.length
         requires total_count <= emitted_order.length
         requires record_index <= total_count
-        terminates by total_count - record_index {
+        terminates by total_count - record_index
+    {
         match record_index < total_count {
             false -> {},
             true -> {
@@ -505,7 +525,7 @@ public machine toposort_wit_records_csr(
                 };
                 scan_one_round(ids, starts, counts, deps, total_count, record_index + 1u64, emitted_order, summary, progressed_ref)
             }
-        }
+        };
     }
 
     machine run_rounds(
@@ -523,7 +543,8 @@ public machine toposort_wit_records_csr(
         requires total_count <= starts.length
         requires total_count <= counts.length
         requires total_count <= emitted_order.length
-        terminates by remaining_rounds {
+        terminates by remaining_rounds
+    {
         match summary.emitted_count >= total_count {
             true -> {},
             false ->
@@ -542,7 +563,7 @@ public machine toposort_wit_records_csr(
                         }
                     }
                 }
-        }
+        };
     }
 }
 
@@ -606,7 +627,7 @@ public data CanonicalValueLowering [copy] {
 machine lower_canonical_value_spec(
     spec: CanonicalAbiValueSpec
 ) -> CanonicalValueLowering {
-    match spec.kind {
+    let outcome: CanonicalValueLowering = match spec.kind {
         0u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
         1u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
         2u8 -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 1u64, needs_realloc: false },
@@ -645,7 +666,8 @@ machine lower_canonical_value_spec(
                 flat_slots: 0u64,
                 needs_realloc: false
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_canonical_abi_entry_signature(
@@ -655,21 +677,21 @@ public machine plan_canonical_abi_entry_signature(
     has_result: bool8,
     result_spec: CanonicalAbiValueSpec
 ) -> CanonicalAbiFlatPlan {
-    transition policy_tag != POLICY_WASM_CANONICAL_ABI_TAG {
+    let outcome: CanonicalAbiFlatPlan = match policy_tag != POLICY_WASM_CANONICAL_ABI_TAG {
         true -> canonical_abi_fail(CANON_ABI_ERR_WRONG_POLICY),
         false -> {
-            transition param_count > params.length {
+            match param_count > params.length {
                 true -> canonical_abi_fail(CANON_ABI_ERR_OVERFLOW),
                 false -> {
                     let accum: CanonicalValueLowering = accumulate_params(params, param_count, 0u64, 0u64, false);
-                    transition accum.status != CANON_ABI_OK {
+                    match accum.status != CANON_ABI_OK {
                         true -> canonical_abi_fail(accum.status),
                         false -> {
                             let res_lower: CanonicalValueLowering = match has_result {
                                 false -> CanonicalValueLowering { status: CANON_ABI_OK, flat_slots: 0u64, needs_realloc: false },
                                 true -> lower_canonical_value_spec(result_spec)
                             };
-                            transition res_lower.status != CANON_ABI_OK {
+                            match res_lower.status != CANON_ABI_OK {
                                 true -> canonical_abi_fail(res_lower.status),
                                 false -> {
                                     let params_indirect: bool8 = accum.flat_slots > CANON_ABI_MAX_FLAT_PARAMS;
@@ -701,7 +723,8 @@ public machine plan_canonical_abi_entry_signature(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine accumulate_params(
         specs: @[CanonicalAbiValueSpec],
@@ -711,8 +734,9 @@ public machine plan_canonical_abi_entry_signature(
         needs_realloc: bool8
     ) -> CanonicalValueLowering
         requires count <= specs.length && cursor <= count
-        terminates by count - cursor {
-        transition cursor < count {
+        terminates by count - cursor
+    {
+        let outcome: CanonicalValueLowering = match cursor < count {
             false -> CanonicalValueLowering {
                     status: CANON_ABI_OK,
                     flat_slots: total_slots,
@@ -720,10 +744,10 @@ public machine plan_canonical_abi_entry_signature(
                 },
             true -> {
                 let lowered: CanonicalValueLowering = lower_canonical_value_spec(specs[cursor]);
-                transition lowered.status != CANON_ABI_OK {
+                match lowered.status != CANON_ABI_OK {
                     true -> lowered,
                     false -> {
-                        transition total_slots > 1000000u64 || lowered.flat_slots > 1000000u64 {
+                        match total_slots > 1000000u64 || lowered.flat_slots > 1000000u64 {
                             true -> CanonicalValueLowering {
                                     status: CANON_ABI_ERR_OVERFLOW,
                                     flat_slots: 0u64,
@@ -734,6 +758,7 @@ public machine plan_canonical_abi_entry_signature(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

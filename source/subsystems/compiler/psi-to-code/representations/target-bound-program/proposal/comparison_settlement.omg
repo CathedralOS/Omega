@@ -95,16 +95,18 @@ machine check_strictly_increasing_loop(
     index: u64
 ) -> bool8
     requires byte_length <= ids.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (ids[index - 1u64] >= ids[index]) {
+            match (ids[index - 1u64] >= ids[index]) {
                 true -> false,
                 false -> check_strictly_increasing_loop(ids, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_nondecreasing_u64_loop(
@@ -113,21 +115,23 @@ machine is_nondecreasing_u64_loop(
     index: u64
 ) -> bool8
     requires byte_length <= ids.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> is_nondecreasing_u64_loop(ids, byte_length, 1u64),
                 false -> {
-                    transition (ids[index - 1u64] > ids[index]) {
+                    match (ids[index - 1u64] > ids[index]) {
                         true -> false,
                         false -> is_nondecreasing_u64_loop(ids, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_contains_u64_loop(
@@ -138,20 +142,21 @@ machine bsearch_contains_u64_loop(
     span: u64
 ) -> bool8
     requires byte_length <= ids.length && low <= byte_length && span <= byte_length - low
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: bool8 = match (span == 0u64) {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
-            transition (half < span && half <= byte_length - low) {
+            match (half < span && half <= byte_length - low) {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
                     let current: u64 = ids[mid];
-                    transition (current == target) {
+                    match (current == target) {
                         true -> true,
                         false -> {
-                            transition (current < target) {
+                            match (current < target) {
                                 true -> bsearch_contains_u64_loop(ids, byte_length, target, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_contains_u64_loop(ids, byte_length, target, low, half)
                             }
@@ -160,7 +165,8 @@ machine bsearch_contains_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_contains_u64(
@@ -168,23 +174,25 @@ machine bsearch_contains_u64(
     byte_length: u64,
     target: u64
 ) -> bool8
-    requires byte_length <= ids.length {
-    transition (byte_length == 0u64) {
+    requires byte_length <= ids.length
+{
+    let outcome: bool8 = match (byte_length == 0u64) {
         true -> false,
         false -> {
             let first: u64 = ids[0u64];
-            transition (target < first) {
+            match (target < first) {
                 true -> false,
                 false -> {
                     let delta: u64 = target -first;
-                    transition (delta < byte_length && ids[delta] == target) {
+                    match (delta < byte_length && ids[delta] == target) {
                         true -> true,
                         false -> bsearch_contains_u64_loop(ids, byte_length, target, 0u64, byte_length)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -194,16 +202,18 @@ machine contains_u64_loop(
     index: u64
 ) -> bool8
     requires byte_length <= ids.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (ids[index] == target) {
+            match (ids[index] == target) {
                 true -> true,
                 false -> contains_u64_loop(ids, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_in_module_loop(
@@ -215,20 +225,22 @@ machine check_all_in_module_loop(
     index: u64
 ) -> bool8
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length && index <= scope_len
-    terminates by scope_len - index {
-    transition (index >= scope_len) {
+    terminates by scope_len - index
+{
+    let outcome: bool8 = match (index >= scope_len) {
         true -> true,
         false -> {
             let present: bool8 = match mod_sorted {
                 true -> bsearch_contains_u64(module_machines, mod_len, scope_machines[index]),
                 false -> contains_u64_loop(module_machines, mod_len, scope_machines[index], 0u64)
             };
-            transition (!present) {
+            match (!present) {
                 true -> false,
                 false -> check_all_in_module_loop(module_machines, mod_len, mod_sorted, scope_machines, scope_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_comparison_scope(
@@ -237,18 +249,20 @@ public machine validate_comparison_scope(
     scope_machines: @[u64],
     scope_len: u64
 ) -> bool8
-    requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
+    requires mod_len <= module_machines.length && scope_len <= scope_machines.length
+{
     let ordered: bool8 = match scope_len <= 1u64 {
         true -> true,
         false -> check_strictly_increasing_loop(scope_machines, scope_len, 1u64)
     };
-    transition (!ordered) {
+    let outcome: bool8 = match (!ordered) {
         true -> false,
         false -> {
             let mod_sorted: bool8 = is_nondecreasing_u64_loop(module_machines, mod_len, 0u64);
             check_all_in_module_loop(module_machines, mod_len, mod_sorted, scope_machines, scope_len, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 data RealizationLookup [copy] {
@@ -262,21 +276,23 @@ machine reals_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires row_count <= rows.length && index <= row_count
-    terminates by row_count - index {
-    transition (index >= row_count) {
+    terminates by row_count - index
+{
+    let outcome: bool8 = match (index >= row_count) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> reals_strictly_sorted_loop(rows, row_count, 1u64),
                 false -> {
-                    transition (rows[index - 1u64].terminal_operation >= rows[index].terminal_operation) {
+                    match (rows[index - 1u64].terminal_operation >= rows[index].terminal_operation) {
                         true -> false,
                         false -> reals_strictly_sorted_loop(rows, row_count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_realization_loop(
@@ -287,20 +303,21 @@ machine bsearch_realization_loop(
     span: u64
 ) -> RealizationLookup
     requires row_count <= rows.length && low <= row_count && span <= row_count - low
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: RealizationLookup = match (span == 0u64) {
         true -> RealizationLookup { count: 0u64, index: row_count },
         false -> {
             let half: u64 = span / 2u64;
-            transition (half < span && half <= row_count - low) {
+            match (half < span && half <= row_count - low) {
                 false -> RealizationLookup { count: 0u64, index: row_count },
                 true -> {
                     let mid: u64 = low + half;
                     let current: u64 = rows[mid].terminal_operation;
-                    transition (current == op_id) {
+                    match (current == op_id) {
                         true -> RealizationLookup { count: 1u64, index: mid },
                         false -> {
-                            transition (current < op_id) {
+                            match (current < op_id) {
                                 true -> bsearch_realization_loop(rows, row_count, op_id, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_realization_loop(rows, row_count, op_id, low, half)
                             }
@@ -309,7 +326,8 @@ machine bsearch_realization_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_realization_for_op(
@@ -321,16 +339,18 @@ machine find_unique_realization_for_op(
     found_idx: u64
 ) -> RealizationLookup
     requires row_count <= rows.length && entry_index <= row_count && found_count <= entry_index && found_idx <= row_count
-    terminates by row_count - entry_index {
-    transition (entry_index >= row_count) {
+    terminates by row_count - entry_index
+{
+    let outcome: RealizationLookup = match (entry_index >= row_count) {
         true -> RealizationLookup { count: found_count, index: found_idx },
         false -> {
-            transition (rows[entry_index].terminal_operation == op_id) {
+            match (rows[entry_index].terminal_operation == op_id) {
                 true -> find_unique_realization_for_op(rows, row_count, op_id, entry_index + 1u64, found_count + 1u64, entry_index),
                 false -> find_unique_realization_for_op(rows, row_count, op_id, entry_index + 1u64, found_count, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_unique_realization(
@@ -339,8 +359,9 @@ machine lookup_unique_realization(
     reals_sorted: bool8,
     op_id: u64
 ) -> RealizationLookup
-    requires row_count <= rows.length {
-    match reals_sorted {
+    requires row_count <= rows.length
+{
+    transition reals_sorted {
         true -> bsearch_realization_loop(rows, row_count, op_id, 0u64, row_count),
         false -> find_unique_realization_for_op(rows, row_count, op_id, 0u64, 0u64, row_count)
     }
@@ -354,20 +375,21 @@ machine bsearch_plan_digest_loop(
     span: u64
 ) -> u64
     requires plan_count <= digests.length && low <= plan_count && span <= plan_count - low
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> plan_count,
         false -> {
             let half: u64 = span / 2u64;
-            transition (half < span && half <= plan_count - low) {
+            match (half < span && half <= plan_count - low) {
                 false -> plan_count,
                 true -> {
                     let mid: u64 = low + half;
                     let current: u64 = digests[mid];
-                    transition (current == target) {
+                    match (current == target) {
                         true -> mid,
                         false -> {
-                            transition (current < target) {
+                            match (current < target) {
                                 true -> bsearch_plan_digest_loop(digests, plan_count, target, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_plan_digest_loop(digests, plan_count, target, low, half)
                             }
@@ -376,7 +398,8 @@ machine bsearch_plan_digest_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_plan_digest(
@@ -388,21 +411,23 @@ machine find_unique_plan_digest(
     found_idx: u64
 ) -> u64
     requires plan_count <= digests.length && index <= plan_count && found_count <= index && found_idx <= plan_count
-    terminates by plan_count - index {
-    transition (index >= plan_count) {
+    terminates by plan_count - index
+{
+    let outcome: u64 = match (index >= plan_count) {
         true -> {
-            transition (found_count == 1u64) {
+            match (found_count == 1u64) {
                 true -> found_idx,
                 false -> plan_count
             }
         },
         false -> {
-            transition (digests[index] == target) {
+            match (digests[index] == target) {
                 true -> find_unique_plan_digest(digests, plan_count, target, index + 1u64, found_count + 1u64, index),
                 false -> find_unique_plan_digest(digests, plan_count, target, index + 1u64, found_count, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_unique_plan_digest(
@@ -411,8 +436,9 @@ machine lookup_unique_plan_digest(
     plans_sorted: bool8,
     target: u64
 ) -> u64
-    requires plan_count <= digests.length {
-    match plans_sorted {
+    requires plan_count <= digests.length
+{
+    transition plans_sorted {
         true -> bsearch_plan_digest_loop(digests, plan_count, target, 0u64, plan_count),
         false -> find_unique_plan_digest(digests, plan_count, target, 0u64, 0u64, plan_count)
     }
@@ -427,8 +453,9 @@ machine count_scoped_float_ops_loop(
     accumulator: u64
 ) -> u64
     requires op_count <= ops.length && scope_len <= scope_machines.length && index <= op_count && accumulator <= index
-    terminates by op_count - index {
-    transition (index >= op_count) {
+    terminates by op_count - index
+{
+    let outcome: u64 = match (index >= op_count) {
         true -> accumulator,
         false -> {
             let operation: ComparisonOpRecord = ops[index];
@@ -439,7 +466,8 @@ machine count_scoped_float_ops_loop(
             };
             count_scoped_float_ops_loop(ops, op_count, scope_machines, scope_len, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine pair_less_u64(
@@ -457,23 +485,25 @@ machine ops_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires op_count <= ops.length && index <= op_count
-    terminates by op_count - index {
-    transition (index >= op_count) {
+    terminates by op_count - index
+{
+    let outcome: bool8 = match (index >= op_count) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> ops_strictly_sorted_loop(ops, op_count, 1u64),
                 false -> {
                     let prev: ComparisonOpRecord = ops[index - 1u64];
                     let current: ComparisonOpRecord = ops[index];
-                    transition (!pair_less_u64(prev.machine_id, prev.operation_id, current.machine_id, current.operation_id)) {
+                    match (!pair_less_u64(prev.machine_id, prev.operation_id, current.machine_id, current.operation_id)) {
                         true -> false,
                         false -> ops_strictly_sorted_loop(ops, op_count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine float_occs_strictly_sorted_loop(
@@ -482,23 +512,25 @@ machine float_occs_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires occ_len <= occs.length && index <= occ_len
-    terminates by occ_len - index {
-    transition (index >= occ_len) {
+    terminates by occ_len - index
+{
+    let outcome: bool8 = match (index >= occ_len) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> float_occs_strictly_sorted_loop(occs, occ_len, 1u64),
                 false -> {
                     let prev: FloatComparisonOccurrence = occs[index - 1u64];
                     let current: FloatComparisonOccurrence = occs[index];
-                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
+                    match (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
                         true -> false,
                         false -> float_occs_strictly_sorted_loop(occs, occ_len, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine int_occs_strictly_sorted_loop(
@@ -507,23 +539,25 @@ machine int_occs_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires occ_len <= occs.length && index <= occ_len
-    terminates by occ_len - index {
-    transition (index >= occ_len) {
+    terminates by occ_len - index
+{
+    let outcome: bool8 = match (index >= occ_len) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> int_occs_strictly_sorted_loop(occs, occ_len, 1u64),
                 false -> {
                     let prev: IntegerComparisonOccurrence = occs[index - 1u64];
                     let current: IntegerComparisonOccurrence = occs[index];
-                    transition (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
+                    match (!pair_less_u64(prev.terminal_machine, prev.terminal_operation, current.terminal_machine, current.terminal_operation)) {
                         true -> false,
                         false -> int_occs_strictly_sorted_loop(occs, occ_len, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_earlier_float_dup_loop(
@@ -534,16 +568,18 @@ machine has_earlier_float_dup_loop(
     scan: u64
 ) -> bool8
     requires index < occs.length && scan <= index
-    terminates by index - scan {
-    transition (scan >= index) {
+    terminates by index - scan
+{
+    let outcome: bool8 = match (scan >= index) {
         true -> false,
         false -> {
-            transition (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
+            match (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
                 true -> true,
                 false -> has_earlier_float_dup_loop(occs, index, machine_id, op_id, scan + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_earlier_int_dup_loop(
@@ -554,16 +590,18 @@ machine has_earlier_int_dup_loop(
     scan: u64
 ) -> bool8
     requires index < occs.length && scan <= index
-    terminates by index - scan {
-    transition (scan >= index) {
+    terminates by index - scan
+{
+    let outcome: bool8 = match (scan >= index) {
         true -> false,
         false -> {
-            transition (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
+            match (occs[scan].terminal_machine == machine_id && occs[scan].terminal_operation == op_id) {
                 true -> true,
                 false -> has_earlier_int_dup_loop(occs, index, machine_id, op_id, scan + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_unique_op_loop(
@@ -575,20 +613,21 @@ machine bsearch_unique_op_loop(
     span: u64
 ) -> u64
     requires op_count <= ops.length && low <= op_count && span <= op_count - low
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> op_count,
         false -> {
             let half: u64 = span / 2u64;
-            transition (half < span && half <= op_count - low) {
+            match (half < span && half <= op_count - low) {
                 false -> op_count,
                 true -> {
                     let mid: u64 = low + half;
                     let current: ComparisonOpRecord = ops[mid];
-                    transition (current.machine_id == machine_id && current.operation_id == op_id) {
+                    match (current.machine_id == machine_id && current.operation_id == op_id) {
                         true -> mid,
                         false -> {
-                            transition (pair_less_u64(current.machine_id, current.operation_id, machine_id, op_id)) {
+                            match (pair_less_u64(current.machine_id, current.operation_id, machine_id, op_id)) {
                                 true -> bsearch_unique_op_loop(ops, op_count, machine_id, op_id, mid + 1u64, (span - half) - 1u64),
                                 false -> bsearch_unique_op_loop(ops, op_count, machine_id, op_id, low, half)
                             }
@@ -597,7 +636,8 @@ machine bsearch_unique_op_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_op_loop(
@@ -610,21 +650,23 @@ machine find_unique_op_loop(
     found_idx: u64
 ) -> u64
     requires op_count <= ops.length && index <= op_count && found_count <= index && found_idx <= op_count
-    terminates by op_count - index {
-    transition (index >= op_count) {
+    terminates by op_count - index
+{
+    let outcome: u64 = match (index >= op_count) {
         true -> {
-            transition (found_count == 1u64) {
+            match (found_count == 1u64) {
                 true -> found_idx,
                 false -> op_count
             }
         },
         false -> {
-            transition (ops[index].machine_id == machine_id && ops[index].operation_id == op_id) {
+            match (ops[index].machine_id == machine_id && ops[index].operation_id == op_id) {
                 true -> find_unique_op_loop(ops, op_count, machine_id, op_id, index + 1u64, found_count + 1u64, index),
                 false -> find_unique_op_loop(ops, op_count, machine_id, op_id, index + 1u64, found_count, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_unique_op(
@@ -634,8 +676,9 @@ machine lookup_unique_op(
     machine_id: u64,
     op_id: u64
 ) -> u64
-    requires op_count <= ops.length {
-    match ops_sorted {
+    requires op_count <= ops.length
+{
+    transition ops_sorted {
         true -> bsearch_unique_op_loop(ops, op_count, machine_id, op_id, 0u64, op_count),
         false -> find_unique_op_loop(ops, op_count, machine_id, op_id, 0u64, 0u64, op_count)
     }
@@ -661,33 +704,34 @@ machine validate_float_roster_loop(
     index: u64
 ) -> u32
     requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && index <= occ_len
-    terminates by occ_len - index {
-    transition (index >= occ_len) {
+    terminates by occ_len - index
+{
+    let outcome: u32 = match (index >= occ_len) {
         true -> CMP_OK,
         false -> {
             let occ: FloatComparisonOccurrence = occs[index];
-            transition (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
+            match (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
                 true -> CMP_ERR_OCC_OUT_OF_SCOPE,
                 false -> {
                     let is_dup: bool8 = !occs_sorted && has_earlier_float_dup_loop(occs, index, occ.terminal_machine, occ.terminal_operation, 0u64);
-                    transition (is_dup) {
+                    match (is_dup) {
                         true -> CMP_ERR_DUPLICATE_OCC,
                         false -> {
-                            transition (occ.provider_plan_index >= plan_count || plan_digests[occ.provider_plan_index] != occ.provider_plan_commitment) {
+                            match (occ.provider_plan_index >= plan_count || plan_digests[occ.provider_plan_index] != occ.provider_plan_commitment) {
                                 true -> CMP_ERR_PLAN_COMMITMENT_DRIFT,
                                 false -> {
                                     let op_idx: u64 = lookup_unique_op(ops, op_count, ops_sorted, occ.terminal_machine, occ.terminal_operation);
-                                    transition (op_idx >= op_count) {
+                                    match (op_idx >= op_count) {
                                         true -> CMP_ERR_OP_NOT_UNIQUE,
                                         false -> {
                                             let operation: ComparisonOpRecord = ops[op_idx];
-                                            transition (operation.op_kind != CMP_OP_IEEE_FLOAT || occ.comparison > CMP_REL_GE || operation.comparison_rel != occ.comparison) {
+                                            match (operation.op_kind != CMP_OP_IEEE_FLOAT || occ.comparison > CMP_REL_GE || operation.comparison_rel != occ.comparison) {
                                                 true -> CMP_ERR_OP_KIND_CHANGED,
                                                 false -> {
-                                                    transition (operation.result_scalar != CMP_SCALAR_BOOL) {
+                                                    match (operation.result_scalar != CMP_SCALAR_BOOL) {
                                                         true -> CMP_ERR_RESULT_NOT_BOOL,
                                                         false -> {
-                                                            transition (!is_float_scalar(occ.format_scalar) || operation.left_scalar != occ.format_scalar
+                                                            match (!is_float_scalar(occ.format_scalar) || operation.left_scalar != occ.format_scalar
                                                                     || operation.right_scalar != occ.format_scalar) {
                                                                 true -> CMP_ERR_OPERAND_TYPE_MISMATCH,
                                                                 false ->
@@ -718,7 +762,8 @@ machine validate_float_roster_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_ieee_float_comparison_roster(
@@ -737,15 +782,16 @@ public machine validate_ieee_float_comparison_roster(
         && op_count <= ops.length
         && plan_count <= plan_digests.length
         && occ_len <= occs.length
-        && scope_len <= scope_machines.length {
-    transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
+        && scope_len <= scope_machines.length
+{
+    let outcome: u32 = match (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
         true -> CMP_ERR_INVALID_SCOPE,
         false -> {
             let expected: u64 = count_scoped_float_ops_loop(ops, op_count, scope_machines, scope_len, 0u64, 0u64);
-            transition (expected != occ_len) {
+            match (expected != occ_len) {
                 true -> CMP_ERR_FLOAT_ROSTER_COUNT,
                 false -> {
-                    transition (occ_len == 0u64) {
+                    match (occ_len == 0u64) {
                         true -> CMP_OK,
                         false -> {
                             let ops_sorted: bool8 = ops_strictly_sorted_loop(ops, op_count, 0u64);
@@ -768,24 +814,25 @@ public machine validate_ieee_float_comparison_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine integer_rel_matches_op_kind(
     rel: u8,
     op_kind: u8
 ) -> bool8 {
-    transition (rel == CMP_REL_EQ || rel == CMP_REL_NE) {
+    let outcome: bool8 = match (rel == CMP_REL_EQ || rel == CMP_REL_NE) {
         true -> {
             op_kind == CMP_OP_INT_EQ
         },
         false -> {
-            transition (rel == CMP_REL_LT || rel == CMP_REL_GT) {
+            match (rel == CMP_REL_LT || rel == CMP_REL_GT) {
                 true -> {
                     op_kind == CMP_OP_INT_LT
                 },
                 false -> {
-                    transition (rel == CMP_REL_LE || rel == CMP_REL_GE) {
+                    match (rel == CMP_REL_LE || rel == CMP_REL_GE) {
                         true -> {
                             op_kind == CMP_OP_INT_LE
                         },
@@ -794,7 +841,8 @@ machine integer_rel_matches_op_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_integer_scalar(
@@ -817,36 +865,37 @@ machine validate_int_roster_loop(
     index: u64
 ) -> u32
     requires op_count <= ops.length && plan_count <= plan_digests.length && occ_len <= occs.length && scope_len <= scope_machines.length && index <= occ_len
-    terminates by occ_len - index {
-    transition (index >= occ_len) {
+    terminates by occ_len - index
+{
+    let outcome: u32 = match (index >= occ_len) {
         true -> CMP_OK,
         false -> {
             let occ: IntegerComparisonOccurrence = occs[index];
-            transition (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
+            match (!bsearch_contains_u64(scope_machines, scope_len, occ.terminal_machine)) {
                 true -> CMP_ERR_OCC_OUT_OF_SCOPE,
                 false -> {
                     let is_dup: bool8 = !occs_sorted && has_earlier_int_dup_loop(occs, index, occ.terminal_machine, occ.terminal_operation, 0u64);
-                    transition (is_dup) {
+                    match (is_dup) {
                         true -> CMP_ERR_DUPLICATE_OCC,
                         false -> {
-                            transition (occ.provider_plan_index >= plan_count || plan_digests[occ.provider_plan_index] != occ.provider_plan_commitment) {
+                            match (occ.provider_plan_index >= plan_count || plan_digests[occ.provider_plan_index] != occ.provider_plan_commitment) {
                                 true -> CMP_ERR_PLAN_COMMITMENT_DRIFT,
                                 false -> {
                                     let op_idx: u64 = lookup_unique_op(ops, op_count, ops_sorted, occ.terminal_machine, occ.terminal_operation);
-                                    transition (op_idx >= op_count) {
+                                    match (op_idx >= op_count) {
                                         true -> CMP_ERR_OP_NOT_UNIQUE,
                                         false -> {
                                             let operation: ComparisonOpRecord = ops[op_idx];
-                                            transition (!integer_rel_matches_op_kind(occ.comparison, operation.op_kind)) {
+                                            match (!integer_rel_matches_op_kind(occ.comparison, operation.op_kind)) {
                                                 true -> CMP_ERR_OP_KIND_CHANGED,
                                                 false -> {
-                                                    transition (operation.result_scalar != CMP_SCALAR_BOOL) {
+                                                    match (operation.result_scalar != CMP_SCALAR_BOOL) {
                                                         true -> CMP_ERR_RESULT_NOT_BOOL,
                                                         false -> {
-                                                            transition (occ.comparison == CMP_REL_NE && operation.boolean_not_count != 1u32) {
+                                                            match (occ.comparison == CMP_REL_NE && operation.boolean_not_count != 1u32) {
                                                                 true -> CMP_ERR_NOT_EQUAL_NEGATION_COUNT,
                                                                 false -> {
-                                                                    transition (!is_integer_scalar(occ.integer_scalar) || operation.left_scalar != occ.integer_scalar
+                                                                    match (!is_integer_scalar(occ.integer_scalar) || operation.left_scalar != occ.integer_scalar
                                                                             || operation.right_scalar != occ.integer_scalar) {
                                                                         true -> CMP_ERR_OPERAND_TYPE_MISMATCH,
                                                                         false ->
@@ -879,7 +928,8 @@ machine validate_int_roster_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_integer_comparison_roster(
@@ -898,11 +948,12 @@ public machine validate_integer_comparison_roster(
         && op_count <= ops.length
         && plan_count <= plan_digests.length
         && occ_len <= occs.length
-        && scope_len <= scope_machines.length {
-    transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
+        && scope_len <= scope_machines.length
+{
+    let outcome: u32 = match (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
         true -> CMP_ERR_INVALID_SCOPE,
         false -> {
-            transition (occ_len == 0u64) {
+            match (occ_len == 0u64) {
                 true -> CMP_OK,
                 false -> {
                     let ops_sorted: bool8 = ops_strictly_sorted_loop(ops, op_count, 0u64);
@@ -911,7 +962,8 @@ public machine validate_integer_comparison_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settle_one_comparison(
@@ -925,17 +977,18 @@ machine settle_one_comparison(
     float_occs: @mutable [FloatComparisonOccurrence],
     int_occs: @mutable [IntegerComparisonOccurrence]
 ) -> ComparisonSettlementOutcome
-    requires plan_count <= plan_digests.length && p_idx < plan_count && float_len <= float_occs.length && int_len <= int_occs.length {
-    transition (operation.op_kind == CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_FLOAT_CMP) {
+    requires plan_count <= plan_digests.length && p_idx < plan_count && float_len <= float_occs.length && int_len <= int_occs.length
+{
+    let outcome: ComparisonSettlementOutcome = match (operation.op_kind == CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_FLOAT_CMP) {
         true -> {
-            transition (row.exec_rel != operation.comparison_rel) {
+            match (row.exec_rel != operation.comparison_rel) {
                 true -> ComparisonSettlementOutcome {
                         status: CMP_ERR_FLOAT_MEANING_CHANGED,
                         float_len: float_len,
                         int_len: int_len
                     },
                 false -> {
-                    transition (float_len >= float_occs.length) {
+                    match (float_len >= float_occs.length) {
                         true -> ComparisonSettlementOutcome {
                                 status: CMP_ERR_CAPACITY,
                                 float_len: float_len,
@@ -961,9 +1014,9 @@ machine settle_one_comparison(
             }
         },
         false -> {
-            transition (operation.op_kind != CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_INT_CMP) {
+            match (operation.op_kind != CMP_OP_IEEE_FLOAT && row.exec_family == CMP_EXEC_INT_CMP) {
                 true -> {
-                    transition (int_len >= int_occs.length) {
+                    match (int_len >= int_occs.length) {
                         true -> ComparisonSettlementOutcome {
                                 status: CMP_ERR_CAPACITY,
                                 float_len: float_len,
@@ -993,7 +1046,8 @@ machine settle_one_comparison(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SettleSortFlags [copy] {
@@ -1027,8 +1081,9 @@ machine settle_comparisons_loop(
         && entry_index <= op_count
         && float_len <= float_occs.length
         && int_len <= int_occs.length
-    terminates by op_count - entry_index {
-    transition (entry_index >= op_count) {
+    terminates by op_count - entry_index
+{
+    let outcome: ComparisonSettlementOutcome = match (entry_index >= op_count) {
         true -> {
             let f_status: u32 = validate_ieee_float_comparison_roster(
                 module_machines,
@@ -1042,7 +1097,7 @@ machine settle_comparisons_loop(
                 scope_machines,
                 scope_len
             );
-            transition (f_status != CMP_OK) {
+            match (f_status != CMP_OK) {
                 true -> ComparisonSettlementOutcome { status: f_status, float_len: float_len, int_len: int_len },
                 false -> {
                     let i_status: u32 = validate_integer_comparison_roster(
@@ -1066,7 +1121,7 @@ machine settle_comparisons_loop(
             let in_scope: bool8 = bsearch_contains_u64(scope_machines, scope_len, operation.machine_id);
             let is_cmp: bool8 = operation.op_kind == CMP_OP_IEEE_FLOAT || operation.op_kind == CMP_OP_INT_EQ || operation.op_kind == CMP_OP_INT_LT
                 || operation.op_kind == CMP_OP_INT_LE;
-            transition (!in_scope || !is_cmp) {
+            match (!in_scope || !is_cmp) {
                 true ->
                     settle_comparisons_loop(
                         module_machines,
@@ -1088,16 +1143,16 @@ machine settle_comparisons_loop(
                     ),
                 false -> {
                     let real_hit: RealizationLookup = lookup_unique_realization(realizations, real_count, flags.reals_sorted, operation.operation_id);
-                    transition (real_hit.count > 1u64) {
+                    match (real_hit.count > 1u64) {
                         true -> ComparisonSettlementOutcome {
                                 status: CMP_ERR_OP_NOT_UNIQUE,
                                 float_len: float_len,
                                 int_len: int_len
                             },
                         false -> {
-                            transition (real_hit.count == 0u64 || real_hit.index >= real_count) {
+                            match (real_hit.count == 0u64 || real_hit.index >= real_count) {
                                 true -> {
-                                    transition (operation.op_kind == CMP_OP_IEEE_FLOAT) {
+                                    match (operation.op_kind == CMP_OP_IEEE_FLOAT) {
                                         true -> ComparisonSettlementOutcome {
                                                 status: CMP_ERR_MISSING_FLOAT_EXECUTION,
                                                 float_len: float_len,
@@ -1126,7 +1181,7 @@ machine settle_comparisons_loop(
                                 },
                                 false -> {
                                     let row: RealizationRow = realizations[real_hit.index];
-                                    transition (!row.has_plan_digest) {
+                                    match (!row.has_plan_digest) {
                                         true -> ComparisonSettlementOutcome {
                                                 status: CMP_ERR_NO_PLAN_DIGEST,
                                                 float_len: float_len,
@@ -1134,7 +1189,7 @@ machine settle_comparisons_loop(
                                             },
                                         false -> {
                                             let p_idx: u64 = lookup_unique_plan_digest(plan_digests, plan_count, flags.plans_sorted, row.plan_digest);
-                                            transition (p_idx >= plan_count) {
+                                            match (p_idx >= plan_count) {
                                                 true ->
                                                     ComparisonSettlementOutcome {
                                                         status: CMP_ERR_ABSENT_OR_DUP_PLAN,
@@ -1142,7 +1197,7 @@ machine settle_comparisons_loop(
                                                         int_len: int_len
                                                     },
                                                 false -> {
-                                                    transition (!row.is_exact_intrinsic) {
+                                                    match (!row.is_exact_intrinsic) {
                                                         true ->
                                                             ComparisonSettlementOutcome {
                                                                 status: CMP_ERR_NOT_EXACT_INTRINSIC,
@@ -1161,7 +1216,7 @@ machine settle_comparisons_loop(
                                                                 float_occs,
                                                                 int_occs
                                                             );
-                                                            transition (step.status != CMP_OK || step.float_len > float_occs.length || step.int_len > int_occs.length) {
+                                                            match (step.status != CMP_OK || step.float_len > float_occs.length || step.int_len > int_occs.length) {
                                                                 true -> step,
                                                                 false ->
                                                                     settle_comparisons_loop(
@@ -1196,7 +1251,8 @@ machine settle_comparisons_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine settle_comparison_occurrences(
@@ -1217,8 +1273,9 @@ public machine settle_comparison_occurrences(
         && op_count <= ops.length
         && plan_count <= plan_digests.length
         && real_count <= realizations.length
-        && scope_len <= scope_machines.length {
-    transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
+        && scope_len <= scope_machines.length
+{
+    let outcome: ComparisonSettlementOutcome = match (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
         true -> ComparisonSettlementOutcome {
                 status: CMP_ERR_INVALID_SCOPE,
                 float_len: 0u64,
@@ -1252,5 +1309,6 @@ public machine settle_comparison_occurrences(
                 out_int_occs
             )
         }
-    }
+    };
+    outcome
 }

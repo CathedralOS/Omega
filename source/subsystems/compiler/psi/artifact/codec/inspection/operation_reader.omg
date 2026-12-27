@@ -37,7 +37,7 @@ public machine scalar_literal(
     let missing: |integer_values|::IntegerValue = |integer_values|::IntegerValue { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
     let result_type: u8 = operation.scalar.scalar_type.tag;
-    transition {
+    let outcome: |integer_values|::IntegerValue = match {
         operation.identity == 0 || operation.scalar.identity == 0 || operation.payload_end > semantic.length -> missing,
         operation.tag == |scalar|::INTEGER_CONSTANT && result_type == |places|::SCALAR_INTEGER -> {
             mutable literal: |integer_values|::IntegerValue;
@@ -63,7 +63,8 @@ public machine scalar_literal(
             }
         },
         _ -> missing
-    }
+    };
+    outcome
 }
 
 public machine read_operation(
@@ -71,7 +72,7 @@ public machine read_operation(
     semantic: @[u8]
 ) -> Operation {
     let header: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(semantic, reader.offset);
-    transition {
+    let outcome: Operation = match {
         header.code == |blocks|::ERR_UNEXPECTED_END -> Operation { error: |codec|::CODEC_ERR_UNEXPECTED_END, .. },
         header.code == |blocks|::ERR_ZERO_IDENTITY -> Operation { error: |codec|::CODEC_ERR_ZERO_IDENTITY, .. },
         header.code == |blocks|::ERR_INVALID_BOOLEAN -> Operation { error: |codec|::CODEC_ERR_INVALID_BOOLEAN, .. },
@@ -100,7 +101,7 @@ public machine read_operation(
                 true -> read_payload(reader, semantic, @mutable operation),
                 false -> result_status
             };
-            transition status == |codec|::CODEC_OK {
+            match status == |codec|::CODEC_OK {
                 false -> Operation { error: status, .. },
                 true -> {
                     operation.identity = header.value.operation_id;
@@ -108,7 +109,8 @@ public machine read_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_payload(
@@ -124,14 +126,15 @@ machine read_payload(
         false -> tag.status
     };
     operation.payload_end = reader.offset;
-    transition status == |codec|::CODEC_OK {
+    let outcome: u8 = match status == |codec|::CODEC_OK {
         true -> {
             let trailer: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, semantic);
             operation.crossing = trailer.present;
             trailer.status
         },
         false -> status
-    }
+    };
+    outcome
 }
 
 public machine skip_operations(
@@ -139,15 +142,17 @@ public machine skip_operations(
     semantic: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
             let operation: Operation = read_operation(reader, semantic);
-            transition operation.identity == 0 {
+            match operation.identity == 0 {
                 true -> operation.error,
                 false -> skip_operations(reader, semantic, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }

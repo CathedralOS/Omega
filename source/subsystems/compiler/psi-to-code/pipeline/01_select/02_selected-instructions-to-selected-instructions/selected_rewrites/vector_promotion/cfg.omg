@@ -80,13 +80,14 @@ public machine analyze_cfg(
             }
         }
     };
-    transition result.valid {
+    let outcome: Analysis = match result.valid {
         true -> result,
         false -> {
             reject(blocks, 0u64);
             invalid
         }
-    }
+    };
+    outcome
 }
 
 // A reachable cycle is either a self-edge or a nontrivial component.
@@ -101,8 +102,9 @@ machine promotion_order(
     has_backedge: bool8
 ) -> Analysis
     requires reachable <= order.length && index <= work.length
-    terminates by work.length - index {
-    transition {
+    terminates by work.length - index
+{
+    let outcome: Analysis = match {
         index == work.length -> Analysis {
                 valid: tail == work.length,
                 reachable: reachable,
@@ -118,7 +120,8 @@ machine promotion_order(
             promotion_order(work, order, reachable, index + 1u64, tail + 1u64, has_backedge)
         },
         _ -> Analysis { has_backedge: true, .. }
-    }
+    };
+    outcome
 }
 
 // Refusal must not leave positive promotion evidence in reused rows.
@@ -129,14 +132,15 @@ machine reject(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    match index < blocks.length {
         false -> {},
         true -> {
             blocks[index] = Block { in_call_cycle: true, .. };
             reject(blocks, index + 1u64)
         }
-    }
+    };
 }
 
 machine reset(
@@ -150,8 +154,9 @@ machine reset(
     blocks.length && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition {
+    blocks.length - index
+{
+    let outcome: bool8 = match {
         index == blocks.length -> true,
         offsets[index] > offsets[index + 1u64] -> false,
         _ -> {
@@ -159,7 +164,8 @@ machine reset(
             work[index] = Work { idom: NONE, child: NONE, sibling: NONE, .. };
             reset(offsets, blocks, work, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine count_edges(
@@ -168,14 +174,15 @@ machine count_edges(
     index: u64
 ) -> bool8
     requires index <= targets.length
-    terminates by targets.length - index {
-    transition {
+    terminates by targets.length - index
+{
+    let outcome: bool8 = match {
         index == targets.length -> true,
         targets[index] >= blocks.length -> false,
         _ -> {
             let target: u64 = targets[index];
             let count: u64 = blocks[target].pred_end;
-            transition count < NONE {
+            match count < NONE {
                 false -> false,
                 true -> {
                     blocks[target].pred_end = count + 1u64;
@@ -183,7 +190,8 @@ machine count_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix(
@@ -196,8 +204,9 @@ machine prefix(
     blocks.length && work.length ==
     blocks.length
     terminates by
-    blocks.length - index {
-    transition {
+    blocks.length - index
+{
+    let outcome: bool8 = match {
         index >= blocks.length -> true,
         total > NONE - blocks[index].pred_end -> false,
         _ -> {
@@ -207,7 +216,8 @@ machine prefix(
             blocks[index].pred_end = next;
             prefix(blocks, work, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 machine scatter(
@@ -222,18 +232,19 @@ machine scatter(
     requires
     blocks.length == work.length && source <=
     blocks.length && index <= targets.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: bool8 = match {
         index == targets.length -> true,
         budget == 0u64 || source >= blocks.length -> false,
         index >= blocks[source].end -> scatter(blocks, targets, incoming, work, source + 1u64, index, budget - 1u64),
         _ -> {
             let target: u64 = targets[index];
-            transition target < blocks.length {
+            match target < blocks.length {
                 false -> false,
                 true -> {
                     let dest: u64 = work[target].cursor;
-                    transition dest < incoming.length {
+                    match dest < incoming.length {
                         false -> false,
                         true -> {
                             incoming[dest] = source;
@@ -244,7 +255,8 @@ machine scatter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine discover(
@@ -256,7 +268,8 @@ machine discover(
     number: u64
 )
     requires node <
-    blocks.length && node < work.length {
+    blocks.length && node < work.length
+{
     work[node].parent = parent;
     work[node].previous = previous;
     // Rust pushes successors in source order onto a LIFO stack.
@@ -281,7 +294,8 @@ machine visit(
     blocks.length &&
     blocks.length == work.length &&
     blocks.length == calls.length &&
-    blocks.length <= order.length {
+    blocks.length <= order.length
+{
     discover(@blocks[..], work, start, NONE, NONE, done + 1u64);
     dfs(blocks, targets, calls, order, work, start, start, done + 1u64, done, budget)
 }
@@ -302,8 +316,9 @@ machine other_roots(
     blocks.length == calls.length &&
     blocks.length <= order.length
     terminates by
-    blocks.length - index {
-    transition {
+    blocks.length - index
+{
+    let outcome: bool8 = match {
         done == blocks.length -> true,
         index >= blocks.length || done > blocks.length -> false,
         work[index].discovery != 0u64 -> other_roots(blocks, targets, calls, order, work, index + 1u64, done, budget),
@@ -311,7 +326,8 @@ machine other_roots(
             let next: u64 = visit(blocks, targets, calls, order, work, index, done, budget);
             other_roots(blocks, targets, calls, order, work, index + 1u64, next, budget)
         }
-    }
+    };
+    outcome
 }
 
 // Each step consumes a successor or finishes a block.
@@ -331,13 +347,14 @@ machine dfs(
     blocks.length == work.length &&
     blocks.length == calls.length &&
     blocks.length <= order.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         node == NONE -> done,
         remaining == 0u64 || node >= blocks.length || done >= order.length -> NONE,
         _ -> {
             let row: Work = work[node];
-            transition {
+            match {
                 row.cursor <= blocks[node].first -> {
                     order[done] = node;
                     work[node].rank = done;
@@ -357,7 +374,7 @@ machine dfs(
                 _ -> {
                     let target: u64 = targets[row.cursor - 1u64];
                     work[node].cursor = row.cursor - 1u64;
-                    transition {
+                    match {
                         target >= work.length || discovered == NONE -> NONE,
                         work[target].discovery == 0u64 -> {
                             discover(@blocks[..], work, target, node, top, discovered + 1u64);
@@ -377,7 +394,8 @@ machine dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_component(
@@ -388,7 +406,8 @@ machine finish_component(
     root: u64
 ) -> u64
     requires root < work.length &&
-    blocks.length == work.length && calls.length == work.length {
+    blocks.length == work.length && calls.length == work.length
+{
     let after: u64 = work[root].previous;
     let cycle: bool8 = top != root || work[root].self_edge;
     let marked: bool8 = cycle && contains_call(calls, @work[..], top, after, work.length);
@@ -404,7 +423,8 @@ machine contains_call(
     remaining: u64
 ) -> bool8
     requires calls.length == work.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         node == after || node >= work.length || remaining == 0u64 -> false,
         calls[node] -> true,
@@ -422,8 +442,9 @@ machine pop(
 )
     requires
     blocks.length == work.length
-    terminates by remaining {
-    transition node != after && node < work.length && remaining > 0u64 {
+    terminates by remaining
+{
+    match node != after && node < work.length && remaining > 0u64 {
         true -> {
             let previous: u64 = work[node].previous;
             work[node].active = false;
@@ -431,7 +452,7 @@ machine pop(
             pop(blocks, work, previous, after, marked, remaining - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Cooper-Harvey-Kennedy in reverse postorder. In postorder a parent
@@ -445,13 +466,15 @@ machine dominators(
     count: u64
 ) -> bool8
     requires root < work.length && work.length ==
-    blocks.length && count > 0u64 && count <= order.length && count <= NONE / 2u64 {
+    blocks.length && count > 0u64 && count <= order.length && count <= NONE / 2u64
+{
     work[root].idom = root;
-    transition {
+    let outcome: bool8 = match {
         !converge(@blocks[..], incoming, order, work, count - 1u64, count) -> false,
         !link_children(order, work, count - 1u64) -> false,
         _ -> tour(blocks, work, root, 1u64, count * 2u64)
-    }
+    };
+    outcome
 }
 
 machine converge(
@@ -464,12 +487,14 @@ machine converge(
 ) -> bool8
     requires size <= order.length &&
     blocks.length == work.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0u64 -> false,
         !update(blocks, incoming, order, work, size, false) -> true,
         _ -> converge(blocks, incoming, order, work, size, remaining - 1u64)
-    }
+    };
+    outcome
 }
 
 machine update(
@@ -482,12 +507,13 @@ machine update(
 ) -> bool8
     requires count <= order.length &&
     blocks.length == work.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 0u64 {
         false -> changed,
         true -> {
             let node: u64 = order[count - 1u64];
-            transition node < blocks.length {
+            match node < blocks.length {
                 false -> true,
                 true -> {
                     let row: Block = blocks[node];
@@ -501,7 +527,8 @@ machine update(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine meet(
@@ -512,8 +539,9 @@ machine meet(
     parent: u64
 ) -> u64
     requires index <= incoming.length
-    terminates by incoming.length - index {
-    transition {
+    terminates by incoming.length - index
+{
+    let outcome: u64 = match {
         index >= end || index >= incoming.length -> parent,
         _ -> {
             let position: u64 = incoming[index];
@@ -524,7 +552,8 @@ machine meet(
             };
             meet(incoming, work, index + 1u64, end, next)
         }
-    }
+    };
+    outcome
 }
 
 machine intersect(
@@ -533,7 +562,8 @@ machine intersect(
     right: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         left == right -> left,
         left >= work.length || right >= work.length || remaining == 0u64 -> NONE,
@@ -548,16 +578,17 @@ machine link_children(
     count: u64
 ) -> bool8
     requires count <= order.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 0u64 {
         false -> true,
         true -> {
             let node: u64 = order[count - 1u64];
-            transition {
+            match {
                 node >= work.length -> false,
                 _ -> {
                     let parent: u64 = work[node].idom;
-                    transition parent < work.length {
+                    match parent < work.length {
                         false -> false,
                         true -> {
                             work[node].sibling = work[parent].child;
@@ -568,7 +599,8 @@ machine link_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emit Euler intervals without another edge arena. The first child and
@@ -582,8 +614,9 @@ machine tour(
 ) -> bool8
     requires work.length ==
     blocks.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         node >= blocks.length || remaining == 0u64 || time == NONE -> false,
         blocks[node].tin == 0u64 -> {
             blocks[node].tin = time;
@@ -597,11 +630,12 @@ machine tour(
         _ -> {
             blocks[node].tout = time;
             let row: Work = work[node];
-            transition {
+            match {
                 node == row.idom -> remaining == 1u64,
                 row.sibling != NONE -> tour(blocks, work, row.sibling, time + 1u64, remaining - 1u64),
                 _ -> tour(blocks, work, row.idom, time + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }

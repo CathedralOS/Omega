@@ -99,7 +99,7 @@ public data TargetFunctionDesc [copy] {
 public machine case_source_place(
     source: TargetStructuralCaseSource
 ) -> u64 {
-    match source.kind == CASE_SRC_HOME {
+    transition source.kind == CASE_SRC_HOME {
         true -> source.home.place_id,
         _ -> source.param_place
     }
@@ -109,7 +109,7 @@ public machine case_source_place(
 public machine case_source_structural_type(
     source: TargetStructuralCaseSource
 ) -> u64 {
-    match source.kind == CASE_SRC_HOME {
+    transition source.kind == CASE_SRC_HOME {
         true -> source.home.structural_type_id,
         _ -> source.param_structural_type
     }
@@ -119,7 +119,7 @@ public machine case_source_structural_type(
 public machine case_source_layout(
     source: TargetStructuralCaseSource
 ) -> |tvops|::TargetStructuralHomeLayout {
-    match source.kind == CASE_SRC_HOME {
+    transition source.kind == CASE_SRC_HOME {
         true -> source.home.layout,
         _ -> source.param_layout
     }
@@ -133,7 +133,8 @@ public machine structural_parameter(
     parameters: @[StructuralParameterDesc],
     place: u64
 ) -> u64
-    ensures result <= parameters.length {
+    ensures result <= parameters.length
+{
     let start: u64 = block.struct_param_start;
     let count: u64 = block.struct_param_len;
     transition {
@@ -150,7 +151,8 @@ public machine structural_parameter(
     ) -> u64
         requires index <= end && end <= parameters.length
         ensures result <= end && result <= parameters.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition {
             index == end -> 0u64,
             parameters[index].place != place -> scan(parameters, index + 1u64, end, place),
@@ -166,7 +168,8 @@ public machine structural_binding(
     bindings: @[StructuralBindingDesc],
     parameter: u64
 ) -> u64
-    ensures result <= bindings.length {
+    ensures result <= bindings.length
+{
     let start: u64 = successor.binding_start;
     let count: u64 = successor.binding_len;
     transition {
@@ -183,7 +186,8 @@ public machine structural_binding(
     ) -> u64
         requires index <= end && end <= bindings.length
         ensures result <= end && result <= bindings.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition {
             index == end -> 0u64,
             bindings[index].parameter != parameter -> scan(bindings, index + 1u64, end, parameter),
@@ -199,15 +203,16 @@ public machine graph_operation_count(
     block_start: u64,
     block_len: u64
 ) -> u64 {
-    transition block_start > blocks.length {
+    let outcome: u64 = match block_start > blocks.length {
         true -> 0u64,
         _ -> {
-            transition block_len > blocks.length - block_start {
+            match block_len > blocks.length - block_start {
                 true -> 0u64,
                 _ -> sum_ops(blocks, block_start, block_start + block_len, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine sum_ops(
         blocks: @[TargetControlBlock],
@@ -217,16 +222,18 @@ public machine graph_operation_count(
     ) -> u64
         requires index <= end && end <=
         blocks.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: u64 = match index < end {
             true -> {
                 let count: u64 = blocks[index].op_len;
-                transition count > 18446744073709551615u64 - accumulator {
+                match count > 18446744073709551615u64 - accumulator {
                     true -> 18446744073709551615u64,
                     _ -> sum_ops(blocks, index + 1u64, end, accumulator + count)
                 }
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }

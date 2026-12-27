@@ -1,8 +1,9 @@
 data Row [copy] { place: u64; }
 machine bad(actions: @[Row], index: u64) -> u64 requires index < actions.length {
-    transition actions[index].place >= 64u64 {
+    let outcome: u64 = match actions[index].place >= 64u64 {
         true -> 0u64,
         false -> { mutable action: Row = actions[index]; 1u64 << action.place }
-    }
+    };
+    outcome
 }
 machine main() -> u8 reaches none { 42u8 }

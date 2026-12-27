@@ -72,9 +72,9 @@ fn wide_table(guard: &str) -> String {
          {{ TABLE[position] }}\n\
          \n\
          machine main() crashes? Trap {{\n    \
-             transition read(0u64) == 4000000000u32 && read(3071u64) == 3999996929u32 {{\n        \
+             match read(0u64) == 4000000000u32 && read(3071u64) == 3999996929u32 {{\n        \
                  true -> done(), false -> bad()\n    \
-             }}\n    \
+             }};\n    \
              machine done() {{}}\n    \
              machine bad() crashes Trap {{ crash Trap; }}\n\
          }}\n"

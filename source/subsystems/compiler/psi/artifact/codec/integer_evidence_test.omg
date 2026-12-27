@@ -15,8 +15,9 @@ machine require_ok(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -30,15 +31,17 @@ machine contract_bytes_eq(
     index: u64
 ) -> bool8
     requires left_slice.length == right_slice.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == right_slice[index] {
                 true -> contract_bytes_eq(left_slice, right_slice, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine fill_contract_props_48(
@@ -47,8 +50,9 @@ machine fill_contract_props_48(
     index: u64
 )
     requires out.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         false -> {},
         true -> {
             let val_id: u64 = match reverse {
@@ -65,12 +69,13 @@ machine fill_contract_props_48(
             };
             fill_contract_props_48(out, reverse, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_address_cast_uses_the_selected_model()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let address: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64 };
     let count: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
     mutable site: |sites|::IntegerSite = |sites|::IntegerSite {
@@ -101,7 +106,8 @@ public machine test_address_cast_uses_the_selected_model()
 
 public machine test_address_goals_preserve_operand_types_and_result_bounds()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let address: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 32 };
     let count: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
     mutable site: |sites|::IntegerSite = |sites|::IntegerSite {
@@ -150,7 +156,8 @@ public machine test_address_goals_preserve_operand_types_and_result_bounds()
 
 public machine test_contract_prop_lists_unbounded_heapsort()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48 propositions (48 * 47 = 2256 bytes) exceed both MAX_MACHINE_CONTRACT_PROPS (32)
     // and the legacy 2048-byte pool.
     mutable rev_props: [|evidence|::ScalarContractProp; 48];
@@ -247,7 +254,8 @@ public machine test_contract_prop_lists_unbounded_heapsort()
 
 public machine test_embedded_sum_prop_encoding_and_refusals()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload: |evidence|::Payload;
     payload.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
     let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
@@ -284,7 +292,8 @@ public machine test_embedded_sum_prop_encoding_and_refusals()
 
 public machine test_receiving_range_orders_and_binds_both_byte_limits()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable goal: |evidence|::Payload;
     // Rust emits value <= maximum before minimum <= value, then the
     // conjunction referencing those two comparisons in order.
@@ -303,7 +312,8 @@ public machine test_receiving_range_orders_and_binds_both_byte_limits()
 
 public machine test_wide_goals_preserve_both_endpoint_words()
     satisfies IntegerEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let signed: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_SIGNED, width: 128 };
     let unsigned: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 128 };
     mutable site: |sites|::IntegerSite = |sites|::IntegerSite {

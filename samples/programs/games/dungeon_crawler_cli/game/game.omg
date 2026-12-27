@@ -80,7 +80,8 @@ machine run_game_loop(
         terminates?
         blocks? {
         |game_view|::render_prompt();
-        transition blocks? |console|::Console::read_line(@mutable game.input[..]) {
+        let selected_branch: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable game.input[..]);
+        transition selected_branch {
             |console|::LineReadResult::Error { count } -> |process_exit|::ProcessExit::exit_process(74),
             |console|::LineReadResult::LineComplete { count } -> blocks? received_command(game, count),
             |console|::LineReadResult::EndOfInput { count } -> blocks? received_command(game, count),
@@ -310,10 +311,10 @@ machine run_game_loop(
         blocks? {
         let destination: |map|::CellId = game.dungeon.navigation.destination;
 
-        transition |dungeon|::can_travel_to(destination) {
+        match |dungeon|::can_travel_to(destination) {
             true -> blocks? move_player(game),
             false -> blocks? blocked_by_enemy(game)
-        }
+        };
     }
 
     machine move_player(

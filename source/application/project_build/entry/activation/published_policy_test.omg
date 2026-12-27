@@ -18,7 +18,8 @@ const PLAN_PLACE: u64 = 4;
 machine declare_plan(
     input: @mutable |publish|::CanonicalPublishInput
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |schema|::declare(input, "FieldPlan", |publish|::PublishedStructuralTypeSpec { id: FIELD_PLAN, shape_tag: |types|::TAG_SUM, case_count: 6,.. });
     |schema|::variant(input, 10, "At", 1);
     |schema|::member(input, 23, "offset", 0);
@@ -72,10 +73,11 @@ machine emit(
     operation: |publish|::PublishedStructOp,
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
-    transition slot < input.ops.length && index < input.struct_ops.length {
+    match slot < input.ops.length && index < input.struct_ops.length {
         false -> {
             crash Trap;
         },
@@ -94,7 +96,7 @@ machine emit(
             };
             input.op_count = slot + 1;
         }
-    }
+    };
 }
 
 machine read_schema(
@@ -104,7 +106,8 @@ machine read_schema(
     count: u32,
     result: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     emit(
         input,
         |publish|::PublishedStructOp {
@@ -127,7 +130,8 @@ machine store(
     count: u32,
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     emit(
         input,
         |publish|::PublishedStructOp {
@@ -151,7 +155,8 @@ machine write_entry(
     tag: u64
 )
     requires slot <= 1
-    crashes? Trap {
+    crashes? Trap
+{
     // Each constructor consumes three field initializers. Scalar values
     // 3 and 4 hold the shared tag offset and width.
     let first: u64 = slot * 3;
@@ -176,7 +181,7 @@ machine write_entry(
     input.record_field_init_count = first + 3;
     let producer: u64 = input.op_count +| 1;
     let place: u64 = |publish|::push_constructor(input, producer, FIELD_PLAN, CASE_TAG, first, 3);
-    transition place == 0 {
+    match place == 0 {
         true -> {
             crash Trap;
         },
@@ -201,13 +206,14 @@ machine write_entry(
             );
             store(input, 35, path, 2, key);
         }
-    }
+    };
 }
 
 public machine emit_plan(
     input: @mutable |publish|::CanonicalPublishInput
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     declare_plan(input);
     let plan: u64 = |publish|::push_zeroed_storage(input, 1, PLAN);
     match plan != PLAN_PLACE {

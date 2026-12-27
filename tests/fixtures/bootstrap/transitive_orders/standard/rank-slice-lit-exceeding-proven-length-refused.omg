@@ -1,7 +1,10 @@
 machine bad(bytes: @[u8], idx: u64) -> u64 requires idx <= bytes.length terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> idx,
-        true -> match idx == 0u64 { true -> bad(bytes, 2u64), false -> idx }
+        true -> bad_advance(bytes, idx)
     }
+
+    machine bad_advance(bytes: @[u8], idx: u64) -> u64 requires idx <= bytes.length terminates by bytes.length - idx
+        requires idx < bytes.length { transition idx == 0u64 { true -> bad(bytes, 2u64), false -> idx } }
 }
 machine main() -> u8 { let b: [u8; 2] = [1u8, 2u8]; let _r: u64 = bad(@b[..], 0u64); 42 }

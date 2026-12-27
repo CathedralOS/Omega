@@ -9,7 +9,7 @@ machine from_local<'row>(
 ) -> @'row mutable [u8]
     ensures result.length == 2 {
     let index: i64 = which;
-    match index {
+    transition index {
         0 -> @mutable items[0..index + 2],
         _ -> @mutable items[2..4]
     }

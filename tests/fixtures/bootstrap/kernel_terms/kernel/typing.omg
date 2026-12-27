@@ -634,13 +634,14 @@ machine infer_leaf(
         lh: u16
     ) -> |sub|::TermRes {
         let sr: |lvl|::LevelRes = |lvl|::level_succ(la, lh);
-        transition sr.err == |lvl|::ERR_OK {
+        let outcome: |sub|::TermRes = match sr.err == |lvl|::ERR_OK {
             true -> |sub|::TermRes {
                     handle: |tm|::term_sort(la, ta, sr.handle, false),
                     err: |lvl|::ERR_OK
                 },
             _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: sr.err }
-        }
+        };
+        outcome
     }
     machine chk_two(
         la: @mutable |lvl|::LevelArena,
@@ -679,10 +680,11 @@ machine infer_leaf(
         a1: u32,
         a2: u32
     ) -> |sub|::TermRes {
-        transition t == |tm|::T_TWO_ZERO || t == |tm|::T_TWO_ONE {
+        let outcome: |sub|::TermRes = match t == |tm|::T_TWO_ZERO || t == |tm|::T_TWO_ONE {
             true -> |sub|::TermRes { handle: |tm|::term_two(ta), err: |lvl|::ERR_OK },
             _ -> chk_empty(la, ta, sa, rs, ts, t, a0, a1, a2)
-        }
+        };
+        outcome
     }
     machine chk_empty(
         la: @mutable |lvl|::LevelArena,
@@ -861,10 +863,11 @@ machine infer_leaf(
         requires decl < 64, llen <= 8
     {
         let dty: u32 = sa.ty[decl];
-        transition llen == 0 || (dty < |tm|::MAX_TERMS && read_lp(ta, dty) == 0) {
+        let outcome: |sub|::TermRes = match llen == 0 || (dty < |tm|::MAX_TERMS && read_lp(ta, dty) == 0) {
             true -> |sub|::TermRes { handle: dty, err: |lvl|::ERR_OK },
             _ -> |sub|::instantiate_levels(la, ta, rs, dty, @buf[0..(llen as u64)])
-        }
+        };
+        outcome
     }
     machine read_lp(
         ta: @|tm|::TermArena,
@@ -1133,13 +1136,18 @@ machine drive_loop(
 {
     transition st.kind == 6 {
         true -> DriveRes { val: st.p0, err: st.err },
-        _ -> {
+        _ -> drive_loop_finish(la, ta, sa, rs, ws, ts, inf, budget, st, step, max_steps)
+    }
+
+    machine drive_loop_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable TypingScratch, inf: @mutable InferredTypes, budget: @mutable |lvl|::Budget, st: StepOut, step: u64, max_steps: u64) -> DriveRes
+    requires step <= max_steps
+    terminates by max_steps - step
+        requires st.kind != 6 {
             transition step < max_steps {
                 true -> cont(la, ta, sa, rs, ws, ts, inf, budget, st, step + 1, max_steps),
                 _ -> DriveRes { val: 0, err: |lvl|::ERR_STEP_CEILING }
             }
         }
-    }
     machine cont(
         la: @mutable |lvl|::LevelArena,
         ta: @mutable |tm|::TermArena,
@@ -1219,10 +1227,11 @@ machine op_convert(
     right: u32,
     shared_ty: u32
 ) -> StepOut {
-    transition |tm|::term_structurally_equal(la, ta, left, right) {
+    let outcome: StepOut = match |tm|::term_structurally_equal(la, ta, left, right) {
         true -> tr_resume(VAL_CONVERTED, 1),
         _ -> do_conv(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty)
-    }
+    };
+    outcome
 }
 machine do_conv(
     la: @mutable |lvl|::LevelArena,
@@ -2106,7 +2115,7 @@ machine k_chk_exp(
     inferred: u32
 ) -> StepOut {
     let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
-    transition sr.err == |lvl|::ERR_OK {
+    let outcome: StepOut = match sr.err == |lvl|::ERR_OK {
         true ->
             tr_check_formed(
                 term,
@@ -2118,7 +2127,8 @@ machine k_chk_exp(
                 sr.level as u32
             ),
         _ -> tr_done(0, sr.err)
-    }
+    };
+    outcome
 }
 machine k_chk_act(
     la: @mutable |lvl|::LevelArena,
@@ -2214,10 +2224,11 @@ machine k_lam_chk_dom3(
     exp_dom: u32,
     shared_dom: u32
 ) -> StepOut {
-    transition |tm|::term_structurally_equal(la, ta, dom, exp_dom) {
+    let outcome: StepOut = match |tm|::term_structurally_equal(la, ta, dom, exp_dom) {
         true -> tr_resume(VAL_CHECKED, 0),
         _ -> tr_check(dom, shared_dom)
-    }
+    };
+    outcome
 }
 machine k_lam_ann(
     la: @mutable |lvl|::LevelArena,
@@ -2370,7 +2381,7 @@ machine k_form_cod(
 ) -> StepOut {
     let sr: SortRes = inferred_sort_from_ty(la, ta, sa, rs, ws, inferred, budget);
     ctx_restore_len(ts, pfx);
-    transition sr.err == |lvl|::ERR_OK && dlvl < |lvl|::MAX_LEVELS {
+    let outcome: StepOut = match sr.err == |lvl|::ERR_OK && dlvl < |lvl|::MAX_LEVELS {
         true -> k_form_cod2(la, ta, sa, rs, ws, ts, inf, budget, is_sig, dlvl, dstrict, sr.level, sr.is_strict),
         _ ->
             tr_done(
@@ -2380,7 +2391,8 @@ machine k_form_cod(
                     _ -> sr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_form_cod2(
     la: @mutable |lvl|::LevelArena,
@@ -2770,7 +2782,7 @@ machine k_proj(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_proj2(la, ta, sa, rs, ws, ts, inf, budget, is_fst, pair, _hrh),
         _ ->
             tr_done(
@@ -2780,7 +2792,8 @@ machine k_proj(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_proj2(
     la: @mutable |lvl|::LevelArena,
@@ -3143,7 +3156,7 @@ machine k_mot_ty(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_mot_ty2(la, ta, sa, rs, ws, ts, inf, budget, motive, scr_ty, ukind, d, e, f, _hrh),
         _ ->
             tr_done(
@@ -3153,7 +3166,8 @@ machine k_mot_ty(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_mot_ty2(
     la: @mutable |lvl|::LevelArena,
@@ -3287,7 +3301,7 @@ machine k_cmp_mot2(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, cod, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_mot3(la, ta, sa, rs, ws, ts, inf, budget, motive, ukind, d, e, f, _hrh),
         _ ->
             tr_done(
@@ -3297,7 +3311,8 @@ machine k_cmp_mot2(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_mot3(
     la: @mutable |lvl|::LevelArena,
@@ -3569,7 +3584,7 @@ machine k_box_scr(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_box_scr2(la, ta, sa, rs, ws, ts, inf, budget, motive, body, scr, _hrh),
         _ ->
             tr_done(
@@ -3579,7 +3594,8 @@ machine k_box_scr(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_box_scr2(
     la: @mutable |lvl|::LevelArena,
@@ -3619,7 +3635,7 @@ machine k_sq_scr(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_sq_scr2(la, ta, sa, rs, ws, ts, inf, budget, prop, func, _hrh),
         _ ->
             tr_done(
@@ -3629,7 +3645,8 @@ machine k_sq_scr(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_sq_scr2(
     la: @mutable |lvl|::LevelArena,
@@ -3730,7 +3747,7 @@ machine k_id_proof(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, inferred, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_id_proof2(la, ta, sa, rs, ws, ts, inf, budget, motive, base, endpt, proof, _hrh),
         _ ->
             tr_done(
@@ -3740,7 +3757,8 @@ machine k_id_proof(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_id_proof2(
     la: @mutable |lvl|::LevelArena,
@@ -3914,7 +3932,7 @@ machine k_cmp_idm2(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize(la, ta, sa, rs, ws, mot_cod, budget);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_idm3(la, ta, sa, rs, ws, ts, inf, budget, motive, ty, fixed, base, _hrh),
         _ ->
             tr_done(
@@ -3924,7 +3942,8 @@ machine k_cmp_idm2(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_idm3(
     la: @mutable |lvl|::LevelArena,
@@ -4043,10 +4062,11 @@ machine k_cmp_shared2(
     is_strict: bool8
 ) -> StepOut {
     // Strict definitional proof irrelevance gated solely on the shared type's Strict sort!
-    transition is_strict || |tm|::term_structurally_equal(la, ta, left, right) {
+    let outcome: StepOut = match is_strict || |tm|::term_structurally_equal(la, ta, left, right) {
         true -> tr_resume(VAL_CONVERTED, 1),
         _ -> k_cmp_whnf(la, ta, sa, rs, ws, ts, inf, budget, left, right, shared_ty)
-    }
+    };
+    outcome
 }
 machine k_cmp_whnf(
     la: @mutable |lvl|::LevelArena,
@@ -4101,10 +4121,11 @@ machine k_cmp_heads(
     r: u32,
     shared_ty: u32
 ) -> StepOut {
-    transition |tm|::term_structurally_equal(la, ta, l, r) {
+    let outcome: StepOut = match |tm|::term_structurally_equal(la, ta, l, r) {
         true -> tr_resume(VAL_CONVERTED, 1),
         _ -> enter_heads(la, ta, sa, rs, ws, ts, inf, budget, l, r, shared_ty)
-    }
+    };
+    outcome
 }
 
 // enter_heads: exact port of Rust comparison::enter_heads (structural + typed Lambda/Pair eta).
@@ -4177,7 +4198,7 @@ machine eh_lambda(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> eh_lam2(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, lb, rb, _hrh),
         _ ->
             tr_done(
@@ -4187,7 +4208,8 @@ machine eh_lambda(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine eh_lam2(
     la: @mutable |lvl|::LevelArena,
@@ -4256,7 +4278,7 @@ machine eh_lam4(
     rb: u32,
     cod: u32
 ) -> StepOut {
-    transition lt == |tm|::T_LAMBDA && rt == |tm|::T_LAMBDA {
+    let outcome: StepOut = match lt == |tm|::T_LAMBDA && rt == |tm|::T_LAMBDA {
         true -> tr_convert(lb, rb, cod),
         _ ->
             eh_lam_eta(
@@ -4278,7 +4300,8 @@ machine eh_lam4(
                 },
                 cod
             )
-    }
+    };
+    outcome
 }
 machine eh_lam_eta(
     la: @mutable |lvl|::LevelArena,
@@ -4349,7 +4372,7 @@ machine eh_pair(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> eh_pair2(la, ta, sa, rs, ws, ts, inf, budget, l, r, lt, rt, l0, l1, r0, r1, _hrh),
         _ ->
             tr_done(
@@ -4359,7 +4382,8 @@ machine eh_pair(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine eh_pair2(
     la: @mutable |lvl|::LevelArena,
@@ -4575,7 +4599,7 @@ machine eh_intro(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, shared_ty, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> eh_intro2(la, ta, sa, rs, ws, ts, inf, budget, t, lv, rv, _hrh),
         _ ->
             tr_done(
@@ -4585,7 +4609,8 @@ machine eh_intro(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine eh_intro2(
     la: @mutable |lvl|::LevelArena,
@@ -4905,7 +4930,7 @@ machine k_cmp_fty(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, fty, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_fty2(la, ta, sa, rs, ws, ts, inf, budget, lf, rf, la_, ra, fty, _hrh),
         _ ->
             tr_done(
@@ -4915,7 +4940,8 @@ machine k_cmp_fty(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_fty2(
     la: @mutable |lvl|::LevelArena,
@@ -4979,7 +5005,7 @@ machine k_cmp_pty(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_pty2(la, ta, sa, rs, ws, ts, inf, budget, lp, rp, _hrh),
         _ ->
             tr_done(
@@ -4989,7 +5015,8 @@ machine k_cmp_pty(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_pty2(
     la: @mutable |lvl|::LevelArena,
@@ -5126,7 +5153,7 @@ machine k_cmp_sqty(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_sqty2(la, ta, sa, rs, ws, ts, inf, budget, prop, lf, rf, ls, rs_, _hrh),
         _ ->
             tr_done(
@@ -5136,7 +5163,8 @@ machine k_cmp_sqty(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_sqty2(
     la: @mutable |lvl|::LevelArena,
@@ -5376,7 +5404,7 @@ machine k_cmp_idpt(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_idpt2(la, ta, sa, rs, ws, ts, inf, budget, le, re, lp, rp, _hrh),
         _ ->
             tr_done(
@@ -5386,7 +5414,8 @@ machine k_cmp_idpt(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_idpt2(
     la: @mutable |lvl|::LevelArena,
@@ -5545,7 +5574,7 @@ machine k_cmp_bxty(
     let hr: |sub|::TermRes = |whnf|::weak_head_normalize_retaining(la, ta, sa, rs, ws, inferred, budget, ts.retained_mask);
     let _hre: u8 = hr.err;
     let _hrh: u32 = hr.handle;
-    transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
+    let outcome: StepOut = match _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
         true -> k_cmp_bxty2(la, ta, sa, rs, ws, ts, inf, budget, lm, lb, rb, ls, rs_, _hrh),
         _ ->
             tr_done(
@@ -5555,7 +5584,8 @@ machine k_cmp_bxty(
                     _ -> hr.err
                 }
             )
-    }
+    };
+    outcome
 }
 machine k_cmp_bxty2(
     la: @mutable |lvl|::LevelArena,

@@ -115,14 +115,15 @@ machine clear_trace_slots(
     position: u64
 )
     requires position <= slots.length
-    terminates by slots.length - position {
-    transition position == slots.length {
+    terminates by slots.length - position
+{
+    match position == slots.length {
         true -> {},
         false -> {
             slots[position] = TraceSlot { .. };
             clear_trace_slots(slots, position + 1u64)
         }
-    }
+    };
 }
 
 machine record_operand(
@@ -133,7 +134,7 @@ machine record_operand(
     edges: @mutable [DepEdgeRow],
     state: WalkState
 ) -> WalkState {
-    transition {
+    let outcome: WalkState = match {
         state.failed || operand >= slots.length || state.edge_count >= edges.length -> WalkState { failed: true, .. },
         slots[operand].state == UNSEEN && state.queued >= queue.length -> WalkState { failed: true, .. },
         _ -> {
@@ -151,7 +152,8 @@ machine record_operand(
             };
             next
         }
-    }
+    };
+    outcome
 }
 
 machine record_incoming(
@@ -164,14 +166,16 @@ machine record_incoming(
     state: WalkState
 ) -> WalkState
     requires position <= incoming.length
-    terminates by incoming.length - position {
-    transition state.failed || position == incoming.length {
+    terminates by incoming.length - position
+{
+    let outcome: WalkState = match state.failed || position == incoming.length {
         true -> state,
         false -> {
             let next: WalkState = record_operand(incoming[position], result_value, queue, slots, edges, state);
             record_incoming(incoming, position + 1u64, result_value, queue, slots, edges, next)
         }
-    }
+    };
+    outcome
 }
 
 // Discovery only appends to the queue. Its consumed prefix has room for
@@ -186,12 +190,13 @@ machine trace_values(
     state: WalkState
 ) -> WalkState
     requires position <= queue.length
-    terminates by queue.length - position {
+    terminates by queue.length - position
+{
     let value: u64 = match position < queue.length {
         true -> queue[position],
         false -> definitions.length
     };
-    transition {
+    let outcome: WalkState = match {
         state.failed || position == state.queued -> state,
         position >= queue.length || value >= definitions.length || value >= slots.length -> WalkState { failed: true, .. },
         state.source_count > position || state.param_count > position || state.opaque_count > position -> WalkState { failed: true, .. },
@@ -230,7 +235,8 @@ machine trace_values(
             };
             trace_values(definitions, incoming, queue, slots, edges, position + 1u64, advanced)
         }
-    }
+    };
+    outcome
 }
 
 // An adjustment can lose its backing only when both operands are opaque.
@@ -239,7 +245,7 @@ machine loses_backing(
     definition: AddressDefRow,
     slots: @[TraceSlot]
 ) -> bool8 {
-    match {
+    transition {
         definition.kind != DEF_ADJUST -> true,
         definition.left_val >= slots.length || definition.right_val >= slots.length -> false,
         _ -> slots[definition.left_val].state == OPAQUE && slots[definition.right_val].state == OPAQUE
@@ -254,14 +260,15 @@ machine queue_dependents(
     queue: @mutable [u64],
     queued: u64
 ) -> u64
-    terminates by handle {
-    transition {
+    terminates by handle
+{
+    let outcome: u64 = match {
         handle == 0u64 -> queued,
         handle > edges.length -> 0u64,
         _ -> {
             let edge: DepEdgeRow = edges[handle - 1u64];
             let value: u64 = edge.result;
-            transition {
+            match {
                 edge.next >= handle || value >= slots.length || value >= definitions.length -> 0u64,
                 slots[value].state == OPAQUE || !loses_backing(definitions[value], slots) ->
                     queue_dependents(definitions, edges, edge.next, slots, queue, queued),
@@ -273,7 +280,8 @@ machine queue_dependents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_opaque(
@@ -285,23 +293,25 @@ machine propagate_opaque(
     queued: u64
 ) -> bool8
     requires position <= queue.length
-    terminates by queue.length - position {
+    terminates by queue.length - position
+{
     let operand: u64 = match position < queue.length {
         true -> queue[position],
         false -> slots.length
     };
-    transition {
+    let outcome: bool8 = match {
         position == queued -> true,
         position >= queue.length || operand >= slots.length -> false,
         _ -> {
             let first: u64 = slots[operand].first_dependent;
             let next: u64 = queue_dependents(definitions, edges, first, slots, queue, queued);
-            transition next == 0u64 {
+            match next == 0u64 {
                 true -> false,
                 false -> propagate_opaque(definitions, edges, slots, queue, position + 1u64, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Supply one slot per definition, one queue entry per reachable value,
@@ -315,7 +325,7 @@ public machine trace_local_address(
     edges: @mutable [DepEdgeRow]
 ) -> TraceResult {
     let unknown: TraceResult = TraceResult { opaque: true, .. };
-    transition {
+    let outcome: TraceResult = match {
         root >= definitions.length || slots.length < definitions.length || queue.length == 0u64 -> unknown,
         _ -> {
             clear_trace_slots(@mutable slots[..definitions.length], 0u64);
@@ -323,7 +333,7 @@ public machine trace_local_address(
             queue[0u64] = root;
             let initial: WalkState = WalkState { queued: 1u64, exact: true, .. };
             let walked: WalkState = trace_values(definitions, incoming, queue, @mutable slots[..definitions.length], edges, 0u64, initial);
-            transition {
+            match {
                 walked.failed || walked.edge_count > edges.length -> unknown,
                 !propagate_opaque(definitions, @edges[..walked.edge_count], slots, queue, 0u64, walked.opaque_count) -> unknown,
                 _ ->
@@ -336,7 +346,8 @@ public machine trace_local_address(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -358,13 +369,14 @@ machine prepend_projection(
     suffix: Projection
 ) -> Projection
     requires remaining <= path.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: Projection = match remaining == 0u64 {
         true -> suffix,
         false -> {
             let position: u64 = remaining - 1u64;
             let kind: u64 = path[position].kind;
-            transition {
+            match {
                 suffix.referents == 18446744073709551615u64 || suffix.portable_len == 18446744073709551615u64 -> Projection { overflow: true, .. },
                 kind == SEG_REFERENT ->
                     prepend_projection(
@@ -393,7 +405,8 @@ machine prepend_projection(
                 _ -> prepend_projection(path, position, Projection { .. })
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_storage_loop(
@@ -405,16 +418,17 @@ machine classify_storage_loop(
     suffix: Projection,
     remaining: u64
 ) -> ClassifyStorageResult
-    terminates by remaining {
+    terminates by remaining
+{
     let opaque: ClassifyStorageResult = ClassifyStorageResult { kind: RET_OPAQUE, .. };
-    transition {
+    let outcome: ClassifyStorageResult = match {
         remaining == 0u64 || root >= homes.length || start > segments.length -> opaque,
         length > segments.length - start -> opaque,
         _ -> {
             let home: HomeRow = homes[root];
             let path: Projection = prepend_projection(@segments[start..start + length], length, suffix);
             let empty: bool8 = path.referents == 0u64 && path.portable_len == 0u64 && path.exact_tail;
-            transition {
+            match {
                 path.overflow -> opaque,
                 home.kind == HOME_FRESH_REF && path.referents > 0u64 -> {
                     let rest: Projection = Projection {
@@ -438,7 +452,8 @@ machine classify_storage_loop(
                 _ -> opaque
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_returned_storage(
@@ -463,8 +478,9 @@ machine common_prefix_len_loop(
 ) -> u64
     requires offset <= min_len
     ensures result <= min_len
-    terminates by min_len - offset {
-    match offset == min_len {
+    terminates by min_len - offset
+{
+    let outcome: u64 = match offset == min_len {
         true -> min_len,
         false -> {
             let ai: u64 = a_start +% offset;
@@ -474,7 +490,8 @@ machine common_prefix_len_loop(
                 true -> common_prefix_len_loop(segs, a_start, b_start, min_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine common_storage_prefix_len(
@@ -511,8 +528,9 @@ machine visit_predecessors(
     depth: u64
 ) -> WorklistUpdate
     requires position <= end && end <= predecessors.length
-    terminates by end - position {
-    transition position == end {
+    terminates by end - position
+{
+    let outcome: WorklistUpdate = match position == end {
         true -> WorklistUpdate { depth: depth, .. },
         false -> {
             let source: u64 = predecessors[position];
@@ -520,12 +538,12 @@ machine visit_predecessors(
                 true -> remaining[source],
                 false -> 0u64
             };
-            transition {
+            match {
                 source >= remaining.length || outstanding == 0u64 -> visit_predecessors(entry, predecessors, position + 1u64, end, remaining, required, depth),
                 _ -> {
                     let count: u64 = outstanding - 1u64;
                     remaining[source] = count;
-                    transition {
+                    match {
                         count > 0u64 -> visit_predecessors(entry, predecessors, position + 1u64, end, remaining, required, depth),
                         source == entry -> WorklistUpdate { found_entry: true, .. },
                         depth >= required.length -> WorklistUpdate { .. },
@@ -537,7 +555,8 @@ machine visit_predecessors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only a transition from one outstanding successor to zero enqueues a
@@ -551,8 +570,9 @@ machine drain_required_blocks(
     depth: u64,
     steps: u64
 ) -> bool8
-    terminates by steps {
-    transition {
+    terminates by steps
+{
+    let outcome: bool8 = match {
         steps == 0u64 || depth == 0u64 || depth > required.length -> false,
         _ -> {
             let top: u64 = depth - 1u64;
@@ -562,12 +582,13 @@ machine drain_required_blocks(
                 offsets[known] > offsets[known + 1u64] || offsets[known + 1u64] > predecessors.length -> WorklistUpdate { .. },
                 _ -> visit_predecessors(entry, predecessors, offsets[known], offsets[known + 1u64], remaining, required, top)
             };
-            transition update.found_entry {
+            match update.found_entry {
                 true -> true,
                 false -> drain_required_blocks(entry, offsets, predecessors, remaining, required, update.depth, steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller supplies the packed predecessor rows and one outgoing edge
@@ -581,7 +602,7 @@ public machine necessary_block_csr(
     remaining: @mutable [u64],
     required: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         entry_block >= block_count || target_block >= block_count -> false,
         entry_block == target_block -> true,
         block_count >= predecessor_offsets.length || block_count > remaining.length || required.length == 0u64 -> false,
@@ -590,7 +611,8 @@ public machine necessary_block_csr(
             required[0u64] = target_block;
             drain_required_blocks(entry_block, predecessor_offsets, predecessor_slots, @mutable remaining[..block_count], required, 1u64, block_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine required_authority_kind(
@@ -598,7 +620,7 @@ public machine required_authority_kind(
     result_is_ref: bool8,
     result_access: u64
 ) -> u64 {
-    match op_kind {
+    let outcome: u64 = match op_kind {
         1u64 -> AUTH_UPGRADE_MUT,
         2u64 ->
             match !result_is_ref {
@@ -612,7 +634,8 @@ public machine required_authority_kind(
             },
         3u64 -> AUTH_NONE,
         _ -> AUTH_ERR_INVALID
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -661,15 +684,17 @@ machine visited_call_input_scan_inline(
     position: u64
 ) -> bool8
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
+    terminates by entry_count - position
+{
+    let outcome: bool8 = match position == entry_count {
         true -> false,
         false ->
             match call_input_key_eq(entries[position], key) {
                 true -> true,
                 false -> visited_call_input_scan_inline(entries, entry_count, key, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine visited_call_input_next_slot(
@@ -677,8 +702,9 @@ machine visited_call_input_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_position < slot_count
-    ensures result < slot_count {
-    match slot_position + 1u64 < slot_count {
+    ensures result < slot_count
+{
+    transition slot_position + 1u64 < slot_count {
         true -> slot_position + 1u64,
         false -> 0u64
     }
@@ -689,14 +715,15 @@ machine visited_call_input_clear_slots_u64(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index == slots.length {
+    terminates by slots.length - index
+{
+    match index == slots.length {
         true -> {},
         false -> {
             slots[index] = 0u64;
             visited_call_input_clear_slots_u64(slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine visited_call_input_probe_slot_u64(
@@ -709,8 +736,9 @@ machine visited_call_input_probe_slot_u64(
 ) -> u64
     requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
             let encoded: u64 = slots[slot_position];
@@ -728,7 +756,8 @@ machine visited_call_input_probe_slot_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visited_call_input_place_slot_u64(
@@ -738,8 +767,9 @@ machine visited_call_input_place_slot_u64(
     remaining_probes: u64
 )
     requires entry_index < 18446744073709551615u64 && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
         true -> {},
         false ->
             match slots[slot_position] == 0u64 {
@@ -751,7 +781,7 @@ machine visited_call_input_place_slot_u64(
                     visited_call_input_place_slot_u64(slots, entry_index, next_slot, remaining_probes - 1u64)
                 }
             }
-    }
+    };
 }
 
 machine visited_call_input_promote_slice_loop(
@@ -761,15 +791,16 @@ machine visited_call_input_promote_slice_loop(
     entry_index: u64
 )
     requires entry_count <= entries.length && entry_index <= entry_count && slots.length > 0u64
-    terminates by entry_count - entry_index {
-    transition entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
         true -> {},
         false -> {
             let start_slot: u64 = hash_call_input_key(entries[entry_index]) % slots.length;
             visited_call_input_place_slot_u64(slots, entry_index, start_slot, slots.length);
             visited_call_input_promote_slice_loop(entries, entry_count, slots, entry_index + 1u64)
         }
-    }
+    };
 }
 
 /// Caller-owned unbounded slice variant of `visited_call_input_set_contains`,
@@ -781,7 +812,7 @@ public machine visited_call_input_set_contains_slice(
     key: VisitedCallInputKey
 ) -> bool8 {
     let entry_count: u64 = state.entry_count;
-    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+    let outcome: bool8 = match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
         false ->
             match !state.promoted {
@@ -795,7 +826,8 @@ public machine visited_call_input_set_contains_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine visited_call_input_insert_inline(
@@ -805,14 +837,15 @@ machine visited_call_input_insert_inline(
     entry_count: u64,
     key: VisitedCallInputKey
 ) -> bool8
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let duplicate: bool8 = visited_call_input_scan_inline(@entries[..], entry_count, key, 0u64);
-    transition duplicate || entry_count >= entries.length {
+    let outcome: bool8 = match duplicate || entry_count >= entries.length {
         true -> false,
         false -> {
             let next_count: u64 = entry_count + 1u64;
             let needs_promote: bool8 = next_count > VISITED_CALL_INPUT_INLINE_LIMIT;
-            transition needs_promote && slots.length <= next_count {
+            match needs_promote && slots.length <= next_count {
                 true -> false,
                 false -> {
                     entries[entry_count] = key;
@@ -829,7 +862,8 @@ machine visited_call_input_insert_inline(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visited_call_input_insert_promoted(
@@ -839,14 +873,15 @@ machine visited_call_input_insert_promoted(
     entry_count: u64,
     key: VisitedCallInputKey
 ) -> bool8
-    requires entry_count <= entries.length && slots.length > 0u64 {
+    requires entry_count <= entries.length && slots.length > 0u64
+{
     let start_slot: u64 = hash_call_input_key(key) % slots.length;
     let slot: u64 = visited_call_input_probe_slot_u64(@entries[..], entry_count, @slots[..], key, start_slot, slots.length);
-    transition slot < slots.length && entry_count < entries.length {
+    let outcome: bool8 = match slot < slots.length && entry_count < entries.length {
         false -> false,
         true -> {
             let next_count: u64 = entry_count + 1u64;
-            transition slots[slot] != 0u64 || slots.length <= next_count {
+            match slots[slot] != 0u64 || slots.length <= next_count {
                 true -> false,
                 false -> {
                     entries[entry_count] = key;
@@ -856,7 +891,8 @@ machine visited_call_input_insert_promoted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned unbounded slice variant of `visited_call_input_set_insert`,
@@ -870,12 +906,13 @@ public machine visited_call_input_set_insert_slice(
     key: VisitedCallInputKey
 ) -> bool8 {
     let entry_count: u64 = state.entry_count;
-    transition entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+    let outcome: bool8 = match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> false,
         false ->
             match !state.promoted {
                 true -> visited_call_input_insert_inline(state, entries, slots, entry_count, key),
                 false -> visited_call_input_insert_promoted(state, entries, slots, entry_count, key)
             }
-    }
+    };
+    outcome
 }

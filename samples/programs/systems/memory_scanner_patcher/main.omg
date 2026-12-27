@@ -20,9 +20,7 @@ machine digest(
     response: @|scanner|::Response
 ) -> u64
     terminates? {
-    transition {
-        _ -> fold(mix(seed, response.count), response, 0)
-    }
+    fold(mix(seed, response.count), response, 0)
 
     machine fold(
         seed: u64,
@@ -44,9 +42,7 @@ machine digest(
         terminates?
         requires index < 96 {
         let hit: |scanner|::Hit = response.rows[index];
-        transition {
-            _ -> fold(mix(mix(mix(seed, hit.address), hit.previous), hit.current), response, index + 1)
-        }
+        fold(mix(mix(mix(seed, hit.address), hit.previous), hit.current), response, index + 1)
     }
 }
 
@@ -92,14 +88,14 @@ machine entry_start()
     let move: bool8 = |memory|::write(@mutable image, address, 4900);
     let narrowed: |scanner|::Response = |cli|::scan(@image, "decreased", 0, @changed);
     let filtered: u64 = digest(digest(digest(digest(digest(initial, @changed), @stable), @increased), @decreased), @narrowed);
-    transition full.count == 96 && full.rows[95].address == 4127 && link && leaf && first && second && edge && address == 1034 && missing == 0
+    match full.count == 96 && full.rows[95].address == 4127 && link && leaf && first && second && edge && address == 1034 && missing == 0
             && !split && !protected && |memory|::read(@image, 1055, 1) == 0 && |memory|::read(@image, 4096, 1) == 0 && bytes.count == 4 && words.count == 4
             && pattern.count == 2 && odd.count == 1 && odd.rows[0].address == 1041 && rise && fall && move && changed.count == 2 && stable.count == 2
             && increased.count == 1 && decreased.count == 1 && narrowed.count == 1 && narrowed.rows[0].previous == 5000 && narrowed.rows[0].current == 4900
             && filtered == 80649648 {
         true -> exercise(@mutable image, address, filtered),
         false -> fail(1)
-    }
+    };
 
     machine exercise(
         image: @mutable |memory|::Image,

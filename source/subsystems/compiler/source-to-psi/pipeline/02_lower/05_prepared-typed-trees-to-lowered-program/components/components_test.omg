@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -26,7 +27,8 @@ machine reaches_3(
     unit_value: u64,
     value: u64
 ) -> bool8
-    requires unit_value < 3u64 && value < 3u64 {
+    requires unit_value < 3u64 && value < 3u64
+{
     let direct: bool8 = (edges & (1u64 << (unit_value * 3u64 + value))) != 0u64;
     let via0: bool8 = (edges & (1u64 << (unit_value * 3u64 + 0u64))) != 0u64 && (edges & (1u64 << (0u64 * 3u64 + value))) != 0u64;
     let via1: bool8 = (edges & (1u64 << (unit_value * 3u64 + 1u64))) != 0u64 && (edges & (1u64 << (1u64 * 3u64 + value))) != 0u64;
@@ -44,7 +46,8 @@ machine verify_three_node_graph(
     edges: u64
 )
     requires edges < 512u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable call_offsets: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable call_callees: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let edge_count: u64 = fill_edges(edges, @mutable call_offsets[..], @mutable call_callees[..], 0u64, 0u64);
@@ -104,8 +107,9 @@ machine verify_three_node_graph(
     ) -> u64
         requires unit_value < 3u64 && value <= 3u64 && cursor <= 9u64 && call_callees.length >= 9u64
         ensures result <= 9u64
-        terminates by 3u64 - value {
-        transition value < 3u64 {
+        terminates by 3u64 - value
+    {
+        let outcome: u64 = match value < 3u64 {
             true ->
                 match (edges & (1u64 << (unit_value * 3u64 + value))) != 0u64 && cursor < 9u64 {
                     true -> {
@@ -115,7 +119,8 @@ machine verify_three_node_graph(
                     false -> fill_node_edges(edges, unit_value, value + 1u64, call_callees, cursor)
                 },
             _ -> cursor
-        }
+        };
+        outcome
     }
 
     machine fill_edges(
@@ -127,8 +132,9 @@ machine verify_three_node_graph(
     ) -> u64
         requires unit_value <= 3u64 && cursor <= 9u64 && call_offsets.length >= 4u64 && call_callees.length >= 9u64
         ensures result <= 9u64
-        terminates by 3u64 - unit_value {
-        transition unit_value < 3u64 {
+        terminates by 3u64 - unit_value
+    {
+        let outcome: u64 = match unit_value < 3u64 {
             true -> {
                 call_offsets[unit_value] = cursor as u32;
                 let next_cursor: u64 = fill_node_edges(edges, unit_value, 0u64, call_callees, cursor);
@@ -138,7 +144,8 @@ machine verify_three_node_graph(
                 call_offsets[3] = cursor as u32;
                 cursor
             }
-        }
+        };
+        outcome
     }
 
     machine check_node(
@@ -148,7 +155,8 @@ machine verify_three_node_graph(
         unit_value: u64
     )
         requires unit_value < 3u64 && machine_components.length >= 3u64 && components.length >= 3u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let comp: u64 = machine_components[unit_value] as u64;
         require_true(comp < 3u64 && comp < components.length);
         let meta: |gr|::ComponentMeta = components[comp];
@@ -169,7 +177,8 @@ machine verify_three_node_graph(
 
 public machine test_all_512_three_machine_graphs()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     sweep_graphs(0u64)
 
     machine sweep_graphs(
@@ -177,20 +186,22 @@ public machine test_all_512_three_machine_graphs()
     )
         requires edges <= 512u64
         crashes? Trap
-        terminates by 512u64 - edges {
-        transition edges < 512u64 {
+        terminates by 512u64 - edges
+    {
+        match edges < 512u64 {
             true -> {
                 verify_three_node_graph(edges);
                 sweep_graphs(edges + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_missing_rankings_propagation_and_unranked_witness()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact 7-machine graph from `graph.rs::missing_rankings_propagate_through_shared_callees_and_whole_components`:
     // 0 -> [1, 2], 1 -> [3], 2 -> [3, 4], 3 -> [3], 4 -> [5], 5 -> [4], 6 -> [6].
     let call_offsets: [u32; 8] = [0u32, 2u32, 3u32, 5u32, 6u32, 7u32, 8u32, 9u32];
@@ -312,7 +323,8 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
 
 public machine test_cycle_invariant_const_inputs()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 2-machine cycle: 0 -> 1 (edge 0), 1 -> 0 (edge 1).
     let members: [u32; 2] = [0u32, 1u32];
     let machine_components: [u32; 2] = [0u32, 0u32];
@@ -392,7 +404,8 @@ public machine test_cycle_invariant_const_inputs()
 
 public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Reverse graph: 2 <- 1 <- 0, and 3 isolated. Duplicate push (2 <- 1) is deduped at head.
     mutable rev_heads: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let empty_edge: |gr|::IntrusiveRevEdge = |gr|::IntrusiveRevEdge { predecessor: 0u32, next_handle: 0u32 };
@@ -410,7 +423,8 @@ public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
 
 public machine test_wired_components_subpackages()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // machine_conformers (`stage05_machine_conformers`)
     require_true(!|comp_ep|::components_inherit_requires_for_clause(0u64, true));
     require_true(|comp_ep|::components_inherit_requires_for_clause(0u64, false));
@@ -434,7 +448,8 @@ public machine test_wired_components_subpackages()
 
 public machine test_wired_components_sibling_modules()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // constant_inputs.omg
     require_true(|comp_ep|::components_should_run_cycle_const_discovery(true, true));
     require_true(!|comp_ep|::components_should_run_cycle_const_discovery(true, false));
@@ -450,19 +465,21 @@ machine init_empty_args_loop(
     index: u64
 )
     requires limit <= args.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true -> {
             args[index] = |ci|::empty_call_site_arg();
             init_empty_args_loop(args, limit, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 2-machine cycle (0 <-> 1) preserving formal slot 70 of machine 0 <-> formal slot 80 of machine 1 (>64-slot cap!).
     let members: [u32; 2] = [0u32, 1u32];
     let machine_components: [u32; 2] = [0u32, 0u32];
@@ -531,7 +548,8 @@ public machine test_cycle_invariant_const_inputs_csr_past_64_slots()
 
 public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
     satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1,100-node call graph (> legacy 1,024-node cap):
     // 0 -> 1 -> ... -> 1097 -> 1098 <-> 1099 (1,100 nodes, 1,100 edges; 1,098 singletons + 1 2-node cycle).
     mutable call_offsets: [u32; 1101];
@@ -685,8 +703,9 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         requires offsets_out.length == 1101u64
         requires callees_out.length == 1100u64
         requires index <= 1100u64
-        terminates by 1100u64 - index {
-        transition index == 1100u64 {
+        terminates by 1100u64 - index
+    {
+        match index == 1100u64 {
             true -> {},
             false -> {
                 offsets_out[index] = index as u32;
@@ -696,7 +715,7 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
                 };
                 init_1100_graph(offsets_out, callees_out, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_1100_const_csr(
@@ -709,8 +728,9 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
         requires s_args.length == 162u64
         requires stat_offs.length == 1101u64
         requires index <= 1101u64
-        terminates by 1101u64 - index {
-        transition index == 1101u64 {
+        terminates by 1101u64 - index
+    {
+        match index == 1101u64 {
             true -> {},
             false -> {
                 site_offs[index] = 0u32;
@@ -723,6 +743,6 @@ public machine test_components_1100_nodes_unbounded_scc_rank_and_const()
                 };
                 init_1100_const_csr(site_offs, s_args, stat_offs, index + 1u64)
             }
-        }
+        };
     }
 }

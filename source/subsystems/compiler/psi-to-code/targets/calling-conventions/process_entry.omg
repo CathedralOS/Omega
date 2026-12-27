@@ -77,7 +77,7 @@ public machine physical_arrival(
     let third_value: |voc|::ValueShape = zero_shape();
     let i32s: |voc|::ValueShape = int32_shape();
     let addr: |voc|::ValueShape = int64_shape();
-    match pkg {
+    transition pkg {
         // ENTRY_PKG_UEFI_X64 = 1
         1u8 ->
             PhysicalArrival {

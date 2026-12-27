@@ -42,8 +42,9 @@ machine visit(
     slot: u64,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot >= roots.clauses.fact_count as u64 || slot >= roots.clauses.facts.length -> false,
         _ -> {
@@ -51,12 +52,13 @@ machine visit(
                 |machines|::ProofFact::Expression { value } -> proven_fact(roots, pool, fact_values, expr_types, expr_const, slot, value),
                 _ -> false
             };
-            transition accepted {
+            match accepted {
                 true -> visit(roots, pool, fact_values, expr_types, expr_const, slot + 1, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The runner has no caller facts. A bodyless requirement can have a
@@ -72,7 +74,7 @@ machine proven_fact(
     value: |syntax|::PageHandle
 ) -> bool8 {
     let id: u64 = value.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         value.generation != roots.tables.text.sources[0].generation || id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length ->
             false,
         _ ->
@@ -83,5 +85,6 @@ machine proven_fact(
                         && id <= expr_types.length && |types|::is_boolean_type(pool, expr_types[id - 1]) && id <= expr_const.length && expr_const[id - 1].kind == |preparation|::CONST_BOOL
                         && expr_const[id - 1].bool_val
             }
-    }
+    };
+    outcome
 }

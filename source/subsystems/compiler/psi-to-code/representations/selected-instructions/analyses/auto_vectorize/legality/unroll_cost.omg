@@ -129,7 +129,7 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -241,7 +241,7 @@ machine consider_width(
         true -> score_u,
         false -> doubled
     };
-    match !pairs {
+    let outcome: LayoutStepState = match !pairs {
         true -> LayoutStepState { layout: best1_layout, score: best1_score },
         false -> {
             let cand_p: UnrollLayout = UnrollLayout { vectors: vectors, paired: true };
@@ -251,7 +251,8 @@ machine consider_width(
                 false -> LayoutStepState { layout: best1_layout, score: best1_score }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unroll_select_layout(
@@ -261,13 +262,13 @@ public machine unroll_select_layout(
     pairs: bool8
 ) -> UnrollLayout {
     let base: UnrollLayout = UnrollLayout { vectors: 1u32, paired: false };
-    transition max_vectors < 2u64 {
+    let outcome: UnrollLayout = match max_vectors < 2u64 {
         true -> base,
         false -> {
             let base_score: UnrollScore = unroll_demand_cost(profile, demand, @base);
             let s1: LayoutStepState = LayoutStepState { layout: base, score: base_score };
             let s2: LayoutStepState = consider_width(profile, demand, @s1, 2u32, pairs);
-            transition max_vectors < 4u64 {
+            match max_vectors < 4u64 {
                 true -> s2.layout,
                 false -> {
                     let s4: LayoutStepState = consider_width(profile, demand, @s2, 4u32, pairs);
@@ -275,7 +276,8 @@ public machine unroll_select_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine x86_select_width_plan(
@@ -283,7 +285,7 @@ public machine x86_select_width_plan(
 ) -> u8 {
     let features_ok: bool8 = (!spec.needs_sse4_1 || (spec.features & X86_FEAT_SSE4_1) != 0u32) && (!spec.needs_ssse3 || (spec.features & X86_FEAT_SSSE3) != 0u32)
         && (!spec.widening || spec.has_widen_load64_zext) && (!spec.has_narrow || (spec.narrow_is_wrapping && (!spec.narrow_has_shift || spec.has_narrow_shift_keys)));
-    match !features_ok {
+    let outcome: u8 = match !features_ok {
         true -> X86_PLAN_REJECT,
         false -> {
             let lanes_256: u64 = match spec.vector_lanes_128 <= 9223372036854775807u64 {
@@ -302,5 +304,6 @@ public machine x86_select_width_plan(
                     }
             }
         }
-    }
+    };
+    outcome
 }

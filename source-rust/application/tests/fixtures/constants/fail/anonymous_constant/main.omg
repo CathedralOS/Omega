@@ -6,7 +6,8 @@ machine byte(value: u8) -> u8 { value }
 machine signed(value: i32) -> i32 { value }
 machine wide(value: u64) -> u64 { value }
 machine main() crashes? Trap {
-    transition byte(LIMIT) == 7 && signed(OFFSET) == -3 && READY && wide(WIDE) == 300 {
+    let valid: bool8 = byte(LIMIT) == 7 && signed(OFFSET) == -3 && READY && wide(WIDE) == 300;
+    transition valid {
         true -> done(),
         false -> failed(),
     }

@@ -48,7 +48,7 @@ public machine partial(
 machine psi_report(
     result: Failure
 ) -> |streams|::Report {
-    match result {
+    transition result {
         Failure::Expectations { psi,.. } -> psi,
         Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
@@ -61,7 +61,7 @@ machine psi_report(
 machine native_report(
     result: Failure
 ) -> |streams|::Report {
-    match result {
+    let outcome: |streams|::Report = match result {
         Failure::Expectations { native,.. } -> native,
         Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
@@ -79,7 +79,8 @@ machine native_report(
         Failure::NativeEmissionFailed -> |streams|::Report { termination: |streams|::End::EmissionFailed, .. },
         Failure::NativeStageFailed -> |streams|::Report { termination: |streams|::End::StageFailed, .. },
         _ -> |streams|::Report { termination: |streams|::End::Incomplete, .. }
-    }
+    };
+    outcome
 }
 
 public machine from_verdict(
@@ -93,7 +94,7 @@ machine difference(
     verdict: u8,
     offset: u64
 ) -> Failure {
-    match verdict {
+    transition verdict {
         |assess|::OBS_CMP_TERMINATION_DIFFERS -> Failure::TerminationDiffers,
         |assess|::OBS_CMP_STDOUT_DIFFERS -> Failure::StdoutDiffers { offset: offset },
         |assess|::OBS_CMP_STDERR_DIFFERS -> Failure::StderrDiffers { offset: offset },
@@ -109,11 +110,12 @@ public machine write(
     reason: Failure,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
-    match reason {
+    ensures result <= output.length
+{
+    let outcome: u64 = match reason {
         Failure::Expectations { psi, native, compared, verdict, offset } -> {
             let end: u64 = |streams|::write(output, psi, native);
-            transition compared {
+            match compared {
                 false -> end,
                 true -> {
                     let start: u64 = match end == 0 {
@@ -128,7 +130,8 @@ public machine write(
             }
         },
         _ -> append_reason(reason, output, 0)
-    }
+    };
+    outcome
 }
 
 machine append_reason(
@@ -137,15 +140,17 @@ machine append_reason(
     start: u64
 ) -> u64
     requires start <= output.length
-    ensures result <= output.length {
-    match reason {
+    ensures result <= output.length
+{
+    let outcome: u64 = match reason {
         Failure::TerminationDiffers -> format_comparison(output, start, |assess|::OBS_CMP_TERMINATION_DIFFERS, 0u64),
         Failure::StdoutDiffers { offset } -> format_comparison(output, start, |assess|::OBS_CMP_STDOUT_DIFFERS, offset),
         Failure::StderrDiffers { offset } -> format_comparison(output, start, |assess|::OBS_CMP_STDERR_DIFFERS, offset),
         Failure::TerminationUnverified -> format_comparison(output, start, |assess|::OBS_CMP_TERMINATION_UNVERIFIED, 0u64),
         Failure::MissingObservation -> format_comparison(output, start, |assess|::OBS_CMP_MISSING_OBSERVATION, 0u64),
         _ -> |text|::append_bytes(output, start, description(reason))
-    }
+    };
+    outcome
 
     machine format_comparison(
         buffer: @mutable [u8],
@@ -154,7 +159,8 @@ machine append_reason(
         offset: u64
     ) -> u64
         requires position <= buffer.length
-        ensures result <= buffer.length {
+        ensures result <= buffer.length
+    {
         let formatted: |files|::ObsFormatResult = |assess|::format_compare_observations_message(
             buffer,
             position,
@@ -165,7 +171,7 @@ machine append_reason(
             |files|::FILE_OBS_ABSENT,
             ""
         );
-        match formatted.status == |files|::OBS_FMT_OK {
+        transition formatted.status == |files|::OBS_FMT_OK {
             true -> formatted.len,
             false -> position
         }
@@ -175,7 +181,7 @@ machine append_reason(
 machine description(
     reason: Failure
 ) -> @[u8] {
-    match reason {
+    let outcome: @[u8] = match reason {
         Failure::PsiInvalid -> "invalid Psi execution state while running a registered test",
         Failure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
         Failure::PsiIncomplete -> "registered test has an incomplete result on the Psi interpreter",
@@ -195,5 +201,6 @@ machine description(
         Failure::Disabled -> "has no runnable engine (Psi interpreter: explicitly disabled by the Build group); the test run is incomplete",
         Failure::RequiresBuild -> |streams|::requires_build(),
         _ -> "registered test comparison failed"
-    }
+    };
+    outcome
 }

@@ -128,7 +128,8 @@ machine probe<K, V, const H: KeyHash<K>, const E: KeyEquality<K>>(
         requires slot < 16
         requires seen < 16
         requires reusable <= 16 {
-        transition E(@table.slots[slot].key, key) && table.slots[slot].tag == 1 {
+        let selected_branch: bool8 = E(@table.slots[slot].key, key) && table.slots[slot].tag == 1;
+        transition selected_branch {
             true -> slot,
             _ -> dead(table, key, slot, seen, reusable)
         }

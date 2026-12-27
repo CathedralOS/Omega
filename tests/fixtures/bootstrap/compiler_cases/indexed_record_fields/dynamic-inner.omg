@@ -6,5 +6,5 @@ machine set(batch:@mutable [Record; 3], slot:u32) requires slot < 2 {
 machine main() -> u8 {
     mutable batch: [Record; 3];
     set(@mutable batch, 1);
-    match batch[1].slots[1].left == 42 && batch[1].slots[0].left == 0 { true -> 42, _ -> 1 }
+    transition batch[1].slots[1].left == 42 && batch[1].slots[0].left == 0 { true -> 42, _ -> 1 }
 }

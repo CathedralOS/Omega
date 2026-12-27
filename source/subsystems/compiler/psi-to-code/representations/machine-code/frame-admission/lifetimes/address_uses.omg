@@ -22,7 +22,7 @@ public const ADDR_OP_INTERNAL_CALL_SRET: u8 = 6u8;
 public machine is_confined_direct_access_op(
     op_kind: u8
 ) -> bool8 {
-    match op_kind {
+    transition op_kind {
         1u8 -> true,
         3u8 -> true,
         4u8 -> true,
@@ -119,14 +119,15 @@ machine csr_zero_u8(
     index: u64
 )
     requires limit <= buffer.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         true -> {
             buffer[index] = 0u8;
             csr_zero_u8(buffer, limit, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine csr_is_pointer_overwritten(
@@ -134,7 +135,7 @@ machine csr_is_pointer_overwritten(
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
 ) -> bool8 {
-    match inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
+    transition inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
         false -> false,
         true -> scan_ops(operands, inst.operand_start, inst.operand_count, 0u64, pointer)
     }
@@ -147,19 +148,21 @@ machine csr_is_pointer_overwritten(
         pointer: CsrAddressOperand
     ) -> bool8
         requires start <= operands.length && count <= operands.length - start && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let operation: CsrAddressOperand = operands[start + index];
                 let full_overwrite: bool8 = operation.view_id == pointer.view_id && operation.write_units_mask == pointer.storage_units_mask && (operation.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
                     || operation.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
-                transition full_overwrite {
+                match full_overwrite {
                     true -> true,
                     false -> scan_ops(operands, start, count, index + 1u64, pointer)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -168,11 +171,12 @@ machine csr_is_direct_load_through_pointer(
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
 ) -> bool8 {
-    match inst.address_op_kind <= 255u32 && is_confined_direct_access_op(inst.address_op_kind as u8) && inst.operand_start <= operands.length
+    let outcome: bool8 = match inst.address_op_kind <= 255u32 && is_confined_direct_access_op(inst.address_op_kind as u8) && inst.operand_start <= operands.length
             && inst.operand_count <= operands.length - inst.operand_start {
         false -> false,
         true -> check_ops(operands, inst.operand_start, inst.operand_count, 0u64, inst.load_base_operand_id, pointer, false)
-    }
+    };
+    outcome
 
     machine check_ops(
         operands: @[CsrAddressOperand],
@@ -184,8 +188,9 @@ machine csr_is_direct_load_through_pointer(
         found_base: bool8
     ) -> bool8
         requires start <= operands.length && count <= operands.length - start && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> found_base,
             true -> {
                 let operation: CsrAddressOperand = operands[start + index];
@@ -204,7 +209,8 @@ machine csr_is_direct_load_through_pointer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -221,8 +227,9 @@ machine csr_scan_origin_block(
 ) -> CsrOriginScanOutcome
     requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count && read_count <= out_reads.length
     ensures result.read_count <= out_reads.length
-    terminates by block_count - local_idx {
-    transition local_idx < block_count {
+    terminates by block_count - local_idx
+{
+    let outcome: CsrOriginScanOutcome = match local_idx < block_count {
         false -> CsrOriginScanOutcome {
                 status: CSR_ADDR_CONFINED,
                 read_count: read_count,
@@ -342,7 +349,8 @@ machine csr_scan_origin_block(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine csr_scan_successor_block(
@@ -355,8 +363,9 @@ machine csr_scan_successor_block(
     remaining_budget: u64
 ) -> CsrBlockScanOutcome
     requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count
-    terminates by block_count - local_idx {
-    transition local_idx < block_count {
+    terminates by block_count - local_idx
+{
+    let outcome: CsrBlockScanOutcome = match local_idx < block_count {
         false -> CsrBlockScanOutcome {
                 status: CSR_ADDR_CONFINED,
                 remaining_budget: remaining_budget,
@@ -398,7 +407,8 @@ machine csr_scan_successor_block(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine csr_enqueue_successors(
@@ -413,8 +423,9 @@ machine csr_enqueue_successors(
     pending_count: u64
 ) -> CsrEnqueueOutcome
     requires (use_inline_visited || block_count <= visited.length) && pending_count <= pending.length
-    ensures result.pending_count <= pending.length {
-    match block.terminator_kind == (TERM_RETURN_UNIT_OR_SCALAR as u64) {
+    ensures result.pending_count <= pending.length
+{
+    let outcome: CsrEnqueueOutcome = match block.terminator_kind == (TERM_RETURN_UNIT_OR_SCALAR as u64) {
         true -> CsrEnqueueOutcome {
                 status: CSR_ADDR_CONFINED,
                 pending_count: pending_count,
@@ -442,7 +453,8 @@ machine csr_enqueue_successors(
                         pending_count
                     )
             }
-    }
+    };
+    outcome
 
     machine enqueue_loop(
         edges: @[CsrAddressEdge],
@@ -463,8 +475,9 @@ machine csr_enqueue_successors(
             && (use_inline_visited || block_count <= visited.length)
             && pending_count <= pending.length
         ensures result.pending_count <= pending.length
-        terminates by edge_count - index {
-        transition index < edge_count {
+        terminates by edge_count - index
+    {
+        let outcome: CsrEnqueueOutcome = match index < edge_count {
             false -> CsrEnqueueOutcome {
                     status: CSR_ADDR_CONFINED,
                     pending_count: pending_count,
@@ -580,7 +593,8 @@ machine csr_enqueue_successors(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -599,8 +613,9 @@ machine csr_drain_pending_blocks(
     remaining_pops: u64
 ) -> u64
     requires (use_inline_visited || blocks.length <= visited.length) && pending_count <= pending.length
-    terminates by remaining_pops {
-    transition pending_count > 0u64 {
+    terminates by remaining_pops
+{
+    let outcome: u64 = match pending_count > 0u64 {
         false -> CSR_ADDR_CONFINED,
         true ->
             match remaining_pops == 0u64 {
@@ -682,7 +697,8 @@ machine csr_drain_pending_blocks(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Flat-CSR zero-ceiling mirror of `address_uses.rs::confined_reads`.
@@ -700,8 +716,9 @@ public machine analyze_confined_address_reads_csr(
     visited: @mutable [u8],
     pending: @mutable [u64]
 ) -> CsrConfinedReadsResult
-    ensures result.read_count <= out_reads.length {
-    match origin_block >= blocks.length {
+    ensures result.read_count <= out_reads.length
+{
+    let outcome: CsrConfinedReadsResult = match origin_block >= blocks.length {
         true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
         false -> {
             let origin: CsrAddressBlock = blocks[origin_block];
@@ -788,5 +805,6 @@ public machine analyze_confined_address_reads_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }

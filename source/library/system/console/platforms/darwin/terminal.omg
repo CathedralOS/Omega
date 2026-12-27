@@ -41,23 +41,27 @@ boundary trait Io {
 ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
     ) -> bool8
-        reaches |process|::StandardInput {
+        reaches |process|::StandardInput
+    {
         mutable state: |terminal|::State;
         Io::input_mode(0, @mutable state) == 0
     }
 
     machine output_is_terminal(
     ) -> bool8
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable state: |terminal|::State;
         Io::output_mode(1, @mutable state) == 0
     }
 
     machine output_size(
     ) -> |terminal|::Size
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable size: [u16; 4];
-        transition Io::dimensions(1, 1074295912, @mutable size) == 0 {
+        let ok: bool8 = Io::dimensions(1, 1074295912, @mutable size) == 0;
+        transition ok {
             true -> |terminal|::Size { columns: size[1] as u32, rows: size[0] as u32 },
             false -> |terminal|::Size { columns: 0, rows: 0 }
         }
@@ -68,21 +72,24 @@ ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         Io::input_mode(0, state) == 0
     }
 
     machine make_raw(
         state: @mutable |terminal|::State
     )
-        reaches none {
+        reaches none
+    {
         Io::raw(state);
     }
 
     machine apply(
         state: @|terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         Io::set_input(0, 0, state) == 0
     }
 }

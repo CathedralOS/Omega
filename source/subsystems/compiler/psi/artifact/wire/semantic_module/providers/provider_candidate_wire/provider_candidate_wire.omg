@@ -200,13 +200,14 @@ machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buffer.length {
+    let outcome: WireCursor = match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u16_le(
@@ -214,7 +215,7 @@ machine write_u16_le(
     offset: u64,
     value: u16
 ) -> WireCursor {
-    match buffer.length < 2u64 {
+    let outcome: WireCursor = match buffer.length < 2u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 2u64 {
@@ -225,7 +226,8 @@ machine write_u16_le(
                     WireCursor { code: OK, offset: offset + 2u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_u32_le(
@@ -233,7 +235,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match buffer.length < 4u64 {
+    let outcome: WireCursor = match buffer.length < 4u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 4u64 {
@@ -246,7 +248,8 @@ machine write_u32_le(
                     WireCursor { code: OK, offset: offset + 4u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_id(
@@ -254,7 +257,7 @@ machine write_id(
     offset: u64,
     id: u32
 ) -> WireCursor {
-    match id == 0u32 {
+    transition id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> write_u32_le(buffer, offset, id)
     }
@@ -264,7 +267,7 @@ machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buffer.length {
+    transition offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -274,7 +277,7 @@ machine read_u16_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU16 {
-    match buffer.length < 2u64 {
+    let outcome: ReadU16 = match buffer.length < 2u64 {
         true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
         false ->
             match offset > buffer.length - 2u64 {
@@ -285,14 +288,15 @@ machine read_u16_le(
                     ReadU16 { code: OK, offset: offset + 2u64, value: b0 | (b1 << 8u16) }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match buffer.length < 4u64 {
+    let outcome: ReadU32 = match buffer.length < 4u64 {
         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         false ->
             match offset > buffer.length - 4u64 {
@@ -309,7 +313,8 @@ machine read_u32_le(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_id(
@@ -317,14 +322,15 @@ machine read_id(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 machine read_bounded_count(
@@ -333,7 +339,7 @@ machine read_bounded_count(
     min_elem_bytes: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false -> {
             let next_off: u64 = range_value.offset;
@@ -357,7 +363,8 @@ machine read_bounded_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_parameter_refinement(
@@ -366,7 +373,7 @@ public machine encode_parameter_refinement(
     row: ParameterRefinementRow
 ) -> WireCursor {
     let c0: WireCursor = write_u32_le(buffer, offset, row.boundary_index);
-    match c0.code != OK {
+    transition c0.code != OK {
         true -> c0,
         false -> write_u32_le(buffer, c0.offset, row.candidate_index)
     }
@@ -377,7 +384,7 @@ public machine decode_parameter_refinement(
     offset: u64
 ) -> DecodedParameterRefinement {
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedParameterRefinement = match first_value.code != OK {
         true -> DecodedParameterRefinement {
                 code: first_value.code,
                 offset: offset,
@@ -402,7 +409,8 @@ public machine decode_parameter_refinement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_signature_parameter(
@@ -410,7 +418,7 @@ public machine encode_signature_parameter(
     offset: u64,
     row: SignatureParameterRow
 ) -> WireCursor {
-    match row.structural_type_id == 0u32 {
+    let outcome: WireCursor = match row.structural_type_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match row.multiplicity < MULT_UNRESTRICTED || row.multiplicity > MULT_LINEAR || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
@@ -447,7 +455,8 @@ public machine encode_signature_parameter(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_signature_parameter(
@@ -455,7 +464,7 @@ public machine decode_signature_parameter(
     offset: u64
 ) -> DecodedSignatureParameter {
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedSignatureParameter = match first_value.code != OK {
         true -> DecodedSignatureParameter {
                 code: first_value.code,
                 offset: offset,
@@ -541,7 +550,8 @@ public machine decode_signature_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_required_instance(
@@ -550,7 +560,7 @@ public machine encode_required_instance(
     row: RequiredInstanceRow
 ) -> WireCursor {
     let c0: WireCursor = write_u32_le(buffer, offset, row.requirement_identity);
-    match c0.code != OK {
+    let outcome: WireCursor = match c0.code != OK {
         true -> c0,
         false -> {
             let c1: WireCursor = write_u32_le(buffer, c0.offset, row.candidate_identity);
@@ -571,7 +581,8 @@ public machine encode_required_instance(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_required_instance(
@@ -579,7 +590,7 @@ public machine decode_required_instance(
     offset: u64
 ) -> DecodedRequiredInstance {
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedRequiredInstance = match first_value.code != OK {
         true -> DecodedRequiredInstance {
                 code: first_value.code,
                 offset: offset,
@@ -637,7 +648,8 @@ public machine decode_required_instance(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_instance_requirements(
@@ -646,7 +658,7 @@ public machine encode_instance_requirements(
     row: InstanceRequirementsRow
 ) -> WireCursor {
     let c0: WireCursor = write_u32_le(buffer, offset, row.template);
-    match c0.code != OK {
+    let outcome: WireCursor = match c0.code != OK {
         true -> c0,
         false -> {
             let c1: WireCursor = write_u32_le(buffer, c0.offset, row.package_index);
@@ -676,7 +688,8 @@ public machine encode_instance_requirements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_instance_requirements(
@@ -684,7 +697,7 @@ public machine decode_instance_requirements(
     offset: u64
 ) -> DecodedInstanceRequirements {
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedInstanceRequirements = match first_value.code != OK {
         true -> DecodedInstanceRequirements {
                 code: first_value.code,
                 offset: offset,
@@ -766,7 +779,8 @@ public machine decode_instance_requirements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes a standalone provider-candidate record:
@@ -775,7 +789,7 @@ public machine encode_provider_candidate_record(
     buffer: @mutable [u8],
     row: CandidateRecordHead
 ) -> WireCursor {
-    match row.boundary_id == 0u32 || row.candidate_id == 0u32 {
+    let outcome: WireCursor = match row.boundary_id == 0u32 || row.candidate_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: 0u64 },
         false ->
             match row.receiving_region_arg_count != 0u32 || row.signature_param_count != 0u32 || row.positional_param_count != 0u32 || row.required_domain_count != 0u32
@@ -795,7 +809,8 @@ public machine encode_provider_candidate_record(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_candidate_fields(
@@ -804,7 +819,7 @@ machine encode_candidate_fields(
     row: CandidateRecordHead
 ) -> WireCursor {
     let c0: WireCursor = write_id(buffer, offset, row.boundary_id);
-    match c0.code != OK {
+    let outcome: WireCursor = match c0.code != OK {
         true -> c0,
         false -> {
             let c1: WireCursor = write_u32_le(buffer, c0.offset, row.requirement_identity);
@@ -837,7 +852,8 @@ machine encode_candidate_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_candidate_fields_tail(
@@ -846,7 +862,7 @@ machine encode_candidate_fields_tail(
     row: CandidateRecordHead
 ) -> WireCursor {
     let c6: WireCursor = write_u32_le(buffer, offset, row.provider_identity);
-    match c6.code != OK {
+    let outcome: WireCursor = match c6.code != OK {
         true -> c6,
         false -> {
             let c7: WireCursor = write_u32_le(buffer, c6.offset, row.provider_declaration);
@@ -879,7 +895,8 @@ machine encode_candidate_fields_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_candidate_counts(
@@ -888,7 +905,7 @@ machine encode_candidate_counts(
     row: CandidateRecordHead
 ) -> WireCursor {
     let c12: WireCursor = write_u32_le(buffer, offset, row.signature_param_count);
-    match c12.code != OK {
+    let outcome: WireCursor = match c12.code != OK {
         true -> c12,
         false -> {
             let c13: WireCursor = write_u32_le(buffer, c12.offset, row.positional_param_count);
@@ -903,7 +920,8 @@ machine encode_candidate_counts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes a standalone provider-candidate record, validating FORMAT_MARKER,
@@ -913,7 +931,7 @@ public machine decode_provider_candidate_record(
     buffer: @[u8]
 ) -> DecodedCandidateRecord {
     let r_fmt: ReadU16 = read_u16_le(buffer, 0u64);
-    match r_fmt.code != OK {
+    let outcome: DecodedCandidateRecord = match r_fmt.code != OK {
         true -> DecodedCandidateRecord {
                 code: r_fmt.code,
                 offset: 0u64,
@@ -971,14 +989,15 @@ public machine decode_provider_candidate_record(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine first_err_code(
     left: u32,
     right: u32
 ) -> u32 {
-    match left != OK {
+    transition left != OK {
         true -> left,
         false -> right
     }
@@ -989,7 +1008,7 @@ machine decode_candidate_fields(
     offset: u64
 ) -> DecodedCandidateRecord {
     let first_value: ReadU32 = read_id(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedCandidateRecord = match first_value.code != OK {
         true -> DecodedCandidateRecord {
                 code: first_value.code,
                 offset: offset,
@@ -1067,5 +1086,6 @@ machine decode_candidate_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }

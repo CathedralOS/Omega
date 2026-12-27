@@ -37,7 +37,7 @@ machine current(
     let activation: u64 = session.last_activation;
     let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
     let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
-    transition {
+    let outcome: bool8 = match {
         activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.native.owner.invocation -> false,
         index >= count || count != session.host.roots.native_count || count > native_rows.length -> false,
         !|tickets|::returned_to(@session.host.roots, session.native.owner) || !|tickets|::returned_to(@session.host.roots, session.host.native_bindings.owner) ->
@@ -52,7 +52,7 @@ machine current(
                 |requests|::Locator::FunctionField { .. } -> issued.kind == |vocabulary|::EXT_BIND_FUNCTION_FIELD,
                 _ -> false
             };
-            transition {
+            match {
                 site >= session.host.native_bindings.count || site >= selections_view.length -> false,
                 issued.locator_id != index + 1 || issued.target != row.target || !matches -> false,
                 _ -> {
@@ -66,7 +66,8 @@ machine current(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -86,7 +87,7 @@ public machine select(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     let rows_view: @[|returned|::Binding] = |returned|::rows_slice(@buffers.returned_native);
-    transition {
+    let outcome: |deferred|::Selection = match {
         index >= session.native.count || session.native.count > rows_view.length -> |deferred|::Selection::Refused,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             |deferred|::Selection::Refused,
@@ -97,7 +98,7 @@ public machine select(
             let author: |syntax|::SyntaxSourceSpan = row.declaration.selecting_machine;
             let call: |syntax|::SyntaxSourceSpan = row.declaration.operand.source_span;
             let path: @[u8] = |deferred|::text(source, |deferred|::spelling(source, row.declaration.operand.subject, @buffers.native_names));
-            transition {
+            match {
                 !current(session, buffers, index, row, path) -> |deferred|::Selection::Refused,
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start ->
                     |deferred|::Selection::Refused,
@@ -108,5 +109,6 @@ public machine select(
                 _ -> |deferred|::select_operand(source, call.source_id as u64, generation, items, members, path, output)
             }
         }
-    }
+    };
+    outcome
 }

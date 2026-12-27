@@ -9,7 +9,8 @@ machine assert_eq(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -38,19 +39,21 @@ machine fill_hex64_loop(
     end: u64
 )
     requires index <= end
-    terminates by end - index {
-    transition (index < end && index < 64u64) {
+    terminates by end - index
+{
+    match (index < end && index < 64u64) {
         true -> {
             buffer[index] = ch;
             fill_hex64_loop(buffer, ch, index + 1u64, end)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_revision_and_commit_header_validation()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exact Git revision verification: branch name passes; OID matches case-insensitively; mismatch fails.
     let sha1_lower: @[u8] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let sha1_upper: @[u8] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -97,7 +100,8 @@ public machine test_revision_and_commit_header_validation()
 
 public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Canonical mode lengths and binary tree entry wire sizes.
     assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::Tree), 5u64);
     assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::FileReadOnly), 6u64);
@@ -213,14 +217,15 @@ machine fill_slice_bytes_loop(
     count: u64
 )
     requires index <= count && start <= buffer.length && count <= buffer.length - start
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    match (index < count) {
         true -> {
             buffer[start + index] = ch;
             fill_slice_bytes_loop(buffer, ch, start, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_ascending_even_32_loop(
@@ -230,8 +235,9 @@ machine insert_ascending_even_32_loop(
 ) -> |auth|::DirectoryTableHeader
     requires index <= 32u64
     terminates by 32u64 - index
-    crashes? Trap {
-    transition (index < 32u64) {
+    crashes? Trap
+{
+    let selected_outcome: |auth|::DirectoryTableHeader = match (index < 32u64) {
         false -> hdr,
         true -> {
             let key: u64 = (index + 1u64) * 10u64;
@@ -241,7 +247,8 @@ machine insert_ascending_even_32_loop(
             assert_eq(outcome.found_index, index);
             insert_ascending_even_32_loop(slots, outcome.header, index + 1u64)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine insert_interleaved_8_loop(
@@ -251,8 +258,9 @@ machine insert_interleaved_8_loop(
 ) -> |auth|::DirectoryTableHeader
     requires index <= 8u64
     terminates by 8u64 - index
-    crashes? Trap {
-    transition (index < 8u64) {
+    crashes? Trap
+{
+    let selected_outcome: |auth|::DirectoryTableHeader = match (index < 8u64) {
         false -> hdr,
         true -> {
             let key: u64 = ((index + 1u64) * 10u64) + 5u64;
@@ -260,7 +268,8 @@ machine insert_interleaved_8_loop(
             assert_eq(outcome.err, |auth|::AUTH_OK);
             insert_interleaved_8_loop(slots, outcome.header, index + 1u64)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_strictly_ascending_40_loop(
@@ -269,8 +278,9 @@ machine verify_strictly_ascending_40_loop(
 )
     requires slots.length >= 40u64 && index <= 39u64
     terminates by 39u64 - index
-    crashes? Trap {
-    transition (index < 39u64) {
+    crashes? Trap
+{
+    match (index < 39u64) {
         false -> {},
         true -> {
             match slots[index].key < slots[index + 1u64].key {
@@ -280,12 +290,13 @@ machine verify_strictly_ascending_40_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_commit_and_directory_table_40()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Long branch ref name (> 64 bytes) passes verify_exact_git_revision_slice; SHA-256 matches case-insensitively.
     mutable long_ref: [u8; 80];
     fill_slice_bytes_loop(@mutable long_ref[..], 114u8, 0u64, 0u64, 80u64);
@@ -351,7 +362,8 @@ public machine test_unbounded_slice_commit_and_directory_table_40()
 
 public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Bulk O(N log N) heapsort builder on 40 reverse-ordered entries.
     mutable rev_slots: [|auth|::DirectorySlot; 40] = zero_value::<[|auth|::DirectorySlot; 40]>();
     seed_rev_40(@mutable rev_slots[..], 0u64, 40u64);
@@ -421,15 +433,16 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
         count: u64
     )
         requires count <= 40u64 && index <= count && destination.length >= 40u64
-        terminates by count - index {
-        transition (index < count) {
+        terminates by count - index
+    {
+        match (index < count) {
             false -> {},
             true -> {
                 let kind: u64 = 49u64 - index;
                 destination[index] = |auth|::DirectorySlot { key: kind, is_tree: (kind % 2u64) == 0u64 };
                 seed_rev_40(destination, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine verify_asc_40(
@@ -439,8 +452,9 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     )
         requires count <= 40u64 && index <= count && source.length >= 40u64
         crashes? Trap
-        terminates by count - index {
-        transition (index < count) {
+        terminates by count - index
+    {
+        match (index < count) {
             false -> {},
             true -> {
                 let expected: u64 = 10u64 + index;
@@ -452,6 +466,6 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
                     }
                 }
             }
-        }
+        };
     }
 }

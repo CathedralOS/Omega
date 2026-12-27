@@ -21,7 +21,7 @@ pub(super) fn declarations() -> String {
         .unwrap();
     }
     declarations.push_str(
-        "public machine build_selection_target(target: BuildTarget) -> u64 {\n    match target {\n",
+        "public machine build_selection_target(target: BuildTarget) -> u64 {\n    transition target {\n",
     );
     for target in ProductTarget::ALL {
         writeln!(

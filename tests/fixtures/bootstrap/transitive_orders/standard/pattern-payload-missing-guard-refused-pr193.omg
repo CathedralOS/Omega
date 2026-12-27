@@ -16,20 +16,29 @@ machine bad_walk(arena: @mutable [u8], sel: Sel, remaining: u64) -> u64
     terminates by remaining
 {
     transition sel {
-        Sel::Name { application } -> {
+        Sel::Name { application } -> bad_walk_advance(arena, sel, remaining, application),
+        _ -> 0u64
+    }
+
+    machine bad_walk_advance(arena: @mutable [u8], sel: Sel, remaining: u64, application: App) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining {
             let next: u64 = application.member.arena_index as u64;
-            transition touch_arena(arena, remaining) {
+            let selected_branch: Res = touch_arena(arena, remaining);
+            transition selected_branch {
                 Res::Bad -> 0u64,
-                Res::Ok { v } -> {
+                Res::Ok { v } -> bad_walk_step_2(arena, sel, remaining, next)
+            }
+
+            machine bad_walk_step_2(arena: @mutable [u8], sel: Sel, remaining: u64, next: u64) -> u64
+    requires arena.length >= 1u64
+    terminates by remaining {
                     transition next == 0u64 {
                         true -> 1u64,
                         false -> bad_walk(arena, sel, remaining - 1u64)
                     }
                 }
-            }
-        },
-        _ -> 0u64
-    }
+        }
 }
 
 public machine main() -> u8 { 42u8 }

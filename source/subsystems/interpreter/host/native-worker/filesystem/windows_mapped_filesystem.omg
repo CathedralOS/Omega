@@ -79,15 +79,17 @@ machine find_nul_or_end_loop(
 ) -> u64
     requires byte_index <= raw_bytes.length
     ensures result <= raw_bytes.length
-    terminates by raw_bytes.length - byte_index {
-    match byte_index < raw_bytes.length {
+    terminates by raw_bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < raw_bytes.length {
         true ->
             match raw_bytes[byte_index] == 0u8 {
                 true -> byte_index,
                 false -> find_nul_or_end_loop(raw_bytes, byte_index + 1u64)
             },
         false -> byte_index
-    }
+    };
+    outcome
 }
 
 machine contains_colon_loop(
@@ -97,15 +99,17 @@ machine contains_colon_loop(
 ) -> bool8
     requires effective_length <= raw_bytes.length
     requires byte_index <= effective_length
-    terminates by effective_length - byte_index {
-    match byte_index < effective_length {
+    terminates by effective_length - byte_index
+{
+    let outcome: bool8 = match byte_index < effective_length {
         true ->
             match raw_bytes[byte_index] == 58u8 {
                 true -> true,
                 false -> contains_colon_loop(raw_bytes, effective_length, byte_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_next_separator_loop(
@@ -117,15 +121,17 @@ machine find_next_separator_loop(
     requires scan_index <= end_offset
     ensures result >= scan_index
     ensures result <= end_offset
-    terminates by end_offset - scan_index {
-    match scan_index < end_offset {
+    terminates by end_offset - scan_index
+{
+    let outcome: u64 = match scan_index < end_offset {
         true ->
             match is_windows_path_separator(raw_bytes[scan_index]) {
                 true -> scan_index,
                 false -> find_next_separator_loop(raw_bytes, end_offset, scan_index + 1u64)
             },
         false -> end_offset
-    }
+    };
+    outcome
 }
 
 machine copy_component_bytes_loop(
@@ -139,14 +145,16 @@ machine copy_component_bytes_loop(
     requires component_end <= raw_bytes.length
     requires destination_index <= output_buffer.length
     ensures result <= output_buffer.length
-    terminates by component_end - source_index {
-    match source_index < component_end && destination_index < output_buffer.length {
+    terminates by component_end - source_index
+{
+    let outcome: u64 = match source_index < component_end && destination_index < output_buffer.length {
         true -> {
             output_buffer[destination_index] = raw_bytes[source_index];
             copy_component_bytes_loop(raw_bytes, source_index + 1u64, component_end, output_buffer, destination_index + 1u64)
         },
         false -> destination_index
-    }
+    };
+    outcome
 }
 
 machine validate_windows_components_loop(
@@ -158,10 +166,11 @@ machine validate_windows_components_loop(
 ) -> u32
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
-    terminates by trimmed_end - component_start {
+    terminates by trimmed_end - component_start
+{
     let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
     let component_length: u64 = component_end - component_start;
-    match component_start >= component_end {
+    let outcome: u32 = match component_start >= component_end {
         true -> WIN32_ERROR_INVALID_NAME,
         false -> {
             let is_dot: bool8 = component_length == 1u64 && raw_bytes[component_start] == 46u8;
@@ -204,7 +213,8 @@ machine validate_windows_components_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine normalize_windows_components_loop(
@@ -217,10 +227,11 @@ machine normalize_windows_components_loop(
     requires trimmed_end <= raw_bytes.length
     requires component_start <= trimmed_end
     requires output_length <= output_buffer.length
-    terminates by trimmed_end - component_start {
+    terminates by trimmed_end - component_start
+{
     let component_end: u64 = find_next_separator_loop(raw_bytes, trimmed_end, component_start);
     let component_length: u64 = component_end - component_start;
-    match component_start >= component_end {
+    let outcome: WindowsPathNormResult = match component_start >= component_end {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_INVALID_NAME, output_length: 0u64 },
         false -> {
             let is_dot: bool8 = component_length == 1u64 && raw_bytes[component_start] == 46u8;
@@ -273,7 +284,8 @@ machine normalize_windows_components_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine normalize_windows_guest_path(
@@ -281,7 +293,7 @@ public machine normalize_windows_guest_path(
     output_buffer: @mutable [u8]
 ) -> WindowsPathNormResult {
     let effective_length: u64 = find_nul_or_end_loop(raw_bytes, 0u64);
-    match effective_length == 0u64 {
+    let outcome: WindowsPathNormResult = match effective_length == 0u64 {
         true -> WindowsPathNormResult { error_code: WIN32_ERROR_PATH_NOT_FOUND, output_length: 0u64 },
         false -> {
             let starts_with_double_sep: bool8 = effective_length >= 2u64 && is_windows_path_separator(raw_bytes[0u64]) && is_windows_path_separator(raw_bytes[1u64]);
@@ -316,7 +328,8 @@ public machine normalize_windows_guest_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine translate_windows_generic_access(
@@ -336,7 +349,7 @@ public machine translate_windows_generic_access(
         true -> with_write | FILE_GENERIC_EXECUTE,
         false -> with_write
     };
-    match (desired_access & GENERIC_ALL) != 0u32 {
+    transition (desired_access & GENERIC_ALL) != 0u32 {
         true -> with_exec | FILE_ALL_ACCESS,
         false -> with_exec
     }
@@ -345,7 +358,7 @@ public machine translate_windows_generic_access(
 public machine win32_to_nt_status(
     error_code: u32
 ) -> i32 {
-    match error_code == WIN32_ERROR_FILE_NOT_FOUND {
+    let outcome: i32 = match error_code == WIN32_ERROR_FILE_NOT_FOUND {
         true -> NT_STATUS_OBJECT_NAME_NOT_FOUND,
         false ->
             match error_code == WIN32_ERROR_PATH_NOT_FOUND {
@@ -368,7 +381,8 @@ public machine win32_to_nt_status(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_windows_create_file_policy(
@@ -378,7 +392,7 @@ public machine evaluate_windows_create_file_policy(
     is_read_only_mount: bool8,
     is_mount_root: bool8
 ) -> WindowsCreateFilePolicyResult {
-    match (flags_and_attributes & FILE_FLAG_OVERLAPPED_BIT) != 0u32 {
+    let outcome: WindowsCreateFilePolicyResult = match (flags_and_attributes & FILE_FLAG_OVERLAPPED_BIT) != 0u32 {
         true -> WindowsCreateFilePolicyResult {
                 error_code: WIN32_ERROR_INVALID_PARAMETER,
                 requests_write: false,
@@ -412,7 +426,8 @@ public machine evaluate_windows_create_file_policy(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const WIN32_ERROR_GEN_FAILURE: u32 = 31u32;
@@ -515,7 +530,7 @@ public machine build_windows_create_file_nt_params(
         is_read_only_mount,
         is_mount_root
     );
-    match policy.error_code != WIN32_ERROR_NONE {
+    let outcome: WindowsCreateFileNtParams = match policy.error_code != WIN32_ERROR_NONE {
         true ->
             WindowsCreateFileNtParams {
                 error_code: policy.error_code,
@@ -578,7 +593,8 @@ public machine build_windows_create_file_nt_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_free_win_handle_loop(
@@ -589,15 +605,17 @@ machine find_free_win_handle_loop(
     requires active_len <= slots.length
     requires index <= active_len
     ensures result <= active_len
-    terminates by active_len - index {
-    match index >= active_len {
+    terminates by active_len - index
+{
+    let outcome: u64 = match index >= active_len {
         true -> active_len,
         false ->
             match slots[index].state == WIN_HANDLE_STATE_FREE {
                 true -> index,
                 false -> find_free_win_handle_loop(slots, active_len, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::issue` with O(1) lowest-free-slot cursor reuse.
@@ -610,9 +628,10 @@ public machine issue_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
     let free_idx: u64 = find_free_win_handle_loop(@slots[..], table_state.active_length, table_state.first_free_slot);
-    match free_idx < table_state.active_length {
+    let outcome: WindowsHandleIssueResult = match free_idx < table_state.active_length {
         true ->
             match free_idx > 9223372036854775804u64 {
                 true -> WindowsHandleIssueResult {
@@ -658,7 +677,8 @@ public machine issue_windows_guest_handle(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::lookup` and `lookup_writable_raw`.
@@ -668,8 +688,9 @@ public machine lookup_windows_guest_handle(
     guest_handle: i64,
     require_writable: bool8
 ) -> WindowsHandleLookupResult
-    requires active_length <= slots.length {
-    match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
+    requires active_length <= slots.length
+{
+    let outcome: WindowsHandleLookupResult = match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
         true -> WindowsHandleLookupResult {
                 error_code: WIN32_ERROR_INVALID_HANDLE,
                 slot_index: 0u64,
@@ -716,7 +737,8 @@ public machine lookup_windows_guest_handle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::close_handle` (including `Uncertain` tombstones on OS close failure).
@@ -729,8 +751,9 @@ public machine close_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    let outcome: WindowsHandleCloseResult = match guest_handle < FIRST_WINDOWS_GUEST_HANDLE {
         true -> WindowsHandleCloseResult {
                 ok: false,
                 error_code: WIN32_ERROR_INVALID_HANDLE,
@@ -788,7 +811,8 @@ public machine close_windows_guest_handle(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::duplicate_handle` parameter admission.
@@ -799,7 +823,7 @@ public machine validate_windows_duplicate_handle_request(
     inherit: i32,
     options: u32
 ) -> u32 {
-    match source_process != -1i64 || target_process != -1i64 || desired_access != 0u32 || inherit != 0i32 || options != DUPLICATE_SAME_ACCESS_OPTION {
+    transition source_process != -1i64 || target_process != -1i64 || desired_access != 0u32 || inherit != 0i32 || options != DUPLICATE_SAME_ACCESS_OPTION {
         true -> WIN32_ERROR_INVALID_PARAMETER,
         false -> WIN32_ERROR_NONE
     }
@@ -810,7 +834,7 @@ public machine validate_windows_reopen_file_request(
     handle_is_read_write: bool8,
     desired_access: u32
 ) -> u32 {
-    match (desired_access & WRITE_ACCESS_MASK) != 0u32 && !handle_is_read_write {
+    transition (desired_access & WRITE_ACCESS_MASK) != 0u32 && !handle_is_read_write {
         true -> WIN32_ERROR_ACCESS_DENIED,
         false -> WIN32_ERROR_NONE
     }
@@ -823,7 +847,7 @@ public machine validate_windows_set_file_info_request(
     info_class: u32,
     input_byte_len: u64
 ) -> u32 {
-    match !handle_is_read_write {
+    let outcome: u32 = match !handle_is_read_write {
         true -> WIN32_ERROR_ACCESS_DENIED,
         false ->
             match info_class == FILE_DISPOSITION_INFO_CLASS_ID && handle_is_mount_root {
@@ -834,7 +858,8 @@ public machine validate_windows_set_file_info_request(
                         false -> WIN32_ERROR_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine child_name_has_forbidden_char_loop(
@@ -842,8 +867,9 @@ machine child_name_has_forbidden_char_loop(
     index: u64
 ) -> bool8
     requires index <= child_bytes.length
-    terminates by child_bytes.length - index {
-    match index >= child_bytes.length {
+    terminates by child_bytes.length - index
+{
+    let outcome: bool8 = match index >= child_bytes.length {
         true -> false,
         false -> {
             let byte: u8 = child_bytes[index];
@@ -852,7 +878,8 @@ machine child_name_has_forbidden_char_loop(
                 false -> child_name_has_forbidden_char_loop(child_bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::nt_open_file_relative` confinement checks.
@@ -865,14 +892,15 @@ public machine validate_windows_nt_open_relative_child(
 ) -> i32 {
     let is_dot: bool8 = child_bytes.length == 1u64 && child_bytes[0u64] == 46u8;
     let is_dotdot: bool8 = child_bytes.length == 2u64 && child_bytes[0u64] == 46u8 && child_bytes[1u64] == 46u8;
-    match child_bytes.length == 0u64 || is_dot || is_dotdot || child_name_has_forbidden_char_loop(child_bytes, 0u64) {
+    let outcome: i32 = match child_bytes.length == 0u64 || is_dot || is_dotdot || child_name_has_forbidden_char_loop(child_bytes, 0u64) {
         true -> NT_STATUS_ACCESS_DENIED,
         false ->
             match target_is_root || ((access & WRITE_ACCESS_MASK) != 0u32 && !target_is_read_write) || !parent_identity_matches {
                 true -> NT_STATUS_ACCESS_DENIED,
                 false -> 0i32
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsFilesystem::move_or_link_inner` flags, writable-name, and same-mount guards.
@@ -886,7 +914,7 @@ public machine validate_windows_move_or_link_request(
     same_mapping: bool8
 ) -> u32 {
     let disallowed_flags: u32 = flags & (4294967295u32 - ALLOWED_MOVE_FLAGS_MASK);
-    match !is_hard_link && disallowed_flags != 0u32 {
+    let outcome: u32 = match !is_hard_link && disallowed_flags != 0u32 {
         true -> WIN32_ERROR_ACCESS_DENIED,
         false ->
             match !from_is_read_write || from_is_root || !to_is_read_write || to_is_root {
@@ -897,7 +925,8 @@ public machine validate_windows_move_or_link_request(
                         false -> WIN32_ERROR_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `verify_opened_object`: requires FILE_TYPE_DISK and refuses reparse points
@@ -908,14 +937,15 @@ public machine verify_windows_opened_object(
     file_attributes: u32,
     allow_reparse_metadata: bool8
 ) -> u32 {
-    match file_type != FILE_TYPE_DISK_KIND || !tag_query_succeeded {
+    let outcome: u32 = match file_type != FILE_TYPE_DISK_KIND || !tag_query_succeeded {
         true -> WIN32_ERROR_ACCESS_DENIED,
         false ->
             match (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT_BIT) != 0u32 && !allow_reparse_metadata {
                 true -> WIN32_ERROR_ACCESS_DENIED,
                 false -> WIN32_ERROR_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine zero_bytes_loop(
@@ -923,14 +953,15 @@ machine zero_bytes_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index >= buffer.length {
         true -> {},
         false -> {
             buffer[index] = 0u8;
             zero_bytes_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `set_file_attributes_inner` 40-byte `FILE_BASIC_INFO` encoding.
@@ -956,7 +987,7 @@ public machine encode_windows_rename_or_link_info_header(
     leaf_utf16_units: u64,
     out_header: @mutable [u8; 20]
 ) -> u32 {
-    match leaf_utf16_units > 2147483637u64 {
+    let outcome: u32 = match leaf_utf16_units > 2147483637u64 {
         true -> WIN32_ERROR_INVALID_NAME,
         false -> {
             zero_bytes_loop(@mutable out_header[..], 0u64);
@@ -979,7 +1010,8 @@ public machine encode_windows_rename_or_link_info_header(
             out_header[19u64] = ((name_bytes >> 24u32) & 255u32) as u8;
             WIN32_ERROR_NONE
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `io_error_to_win32` and `parent_io_to_win32` (including ERROR_STOPPED_ON_SYMLINK -> ERROR_ACCESS_DENIED).
@@ -989,7 +1021,7 @@ public machine map_windows_io_error_to_win32(
     io_error_kind: u8,
     is_parent_lookup: bool8
 ) -> u32 {
-    match is_parent_lookup && io_error_kind == WIN_IO_ERR_NOT_FOUND {
+    let outcome: u32 = match is_parent_lookup && io_error_kind == WIN_IO_ERR_NOT_FOUND {
         true -> WIN32_ERROR_PATH_NOT_FOUND,
         false ->
             match has_raw_os_error && raw_os_error > 0i32 {
@@ -1018,5 +1050,6 @@ public machine map_windows_io_error_to_win32(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

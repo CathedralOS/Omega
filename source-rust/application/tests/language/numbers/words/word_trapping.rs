@@ -111,7 +111,7 @@ machine main() crashes? Trap {
     let ok_63: bool8 = add_u63(9223372036854775806u63, 1u63) == 9223372036854775807u63
         && sub_i63(-4611686018427387903i63, 1i63) == -4611686018427387904i63;
 
-    match ok_u1 && ok_i1 && ok_u13 && ok_i13 && ok_63 {
+    transition ok_u1 && ok_i1 && ok_u13 && ok_i13 && ok_63 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -186,7 +186,7 @@ machine main() crashes? Trap {
         && shl_u13(1u13, 12i13) == 4096u13 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }
 ";
     for target in [

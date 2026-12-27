@@ -105,10 +105,10 @@ public machine evaluate_cache_custody_policy(
         policy_input.fallback_absolute
     );
     let storage_base_ok: bool8 = storage_base.kind == |artifact_store|::STORAGE_BASE_USE_OVERRIDE || storage_base.kind == |artifact_store|::STORAGE_BASE_USE_FALLBACK;
-    transition !storage_base_ok {
+    let outcome: CacheCustodyPolicySummary = match !storage_base_ok {
         true -> failed_cache_policy_summary(CACHE_POLICY_STORAGE_BASE_REJECTED),
         false -> {
-            transition !is_safe_direct_cache_child_name(child_entry_name) {
+            match !is_safe_direct_cache_child_name(child_entry_name) {
                 true -> failed_cache_policy_summary(CACHE_POLICY_INVALID_CHILD_NAME),
                 false -> {
                     let ancestor_status: u64 = |cache_custody|::verify_unix_ancestor_custody(
@@ -118,7 +118,7 @@ public machine evaluate_cache_custody_policy(
                         policy_input.effective_uid,
                         policy_input.ancestor_mode
                     );
-                    transition policy_input.is_unix && ancestor_status != |cache_custody|::ANCESTOR_OK {
+                    match policy_input.is_unix && ancestor_status != |cache_custody|::ANCESTOR_OK {
                         true -> failed_cache_policy_summary(CACHE_POLICY_ANCESTOR_UNSAFE),
                         false -> {
                             let retain_plan: |cache_custody|::RetainPrivateDirResult = |cache_custody|::retain_private_cache_directory_plan(
@@ -128,7 +128,7 @@ public machine evaluate_cache_custody_policy(
                                 policy_input.private_dir_identity_matches,
                                 policy_input.private_dir_mode
                             );
-                            transition retain_plan.err != |cache_custody|::RETAIN_OK {
+                            match retain_plan.err != |cache_custody|::RETAIN_OK {
                                 true -> failed_cache_policy_summary(CACHE_POLICY_PRIVATE_DIR_UNSAFE),
                                 false -> {
                                     let owner_mode_status: u64 = |cache_locks|::verify_owner_and_mode(
@@ -138,7 +138,7 @@ public machine evaluate_cache_custody_policy(
                                         policy_input.lock_mode,
                                         policy_input.lock_is_symlink
                                     );
-                                    transition owner_mode_status != |cache_locks|::OWNER_MODE_OK {
+                                    match owner_mode_status != |cache_locks|::OWNER_MODE_OK {
                                         true -> failed_cache_policy_summary(CACHE_POLICY_OWNER_OR_MODE_UNSAFE),
                                         false -> {
                                             let acl_status: u64 = match !policy_input.has_extended_acl {
@@ -153,7 +153,7 @@ public machine evaluate_cache_custody_policy(
                                                         false -> |cache_locks|::ACL_ERR_UNKNOWN_TAG
                                                     }
                                             };
-                                            transition acl_status != |cache_locks|::ACL_OK {
+                                            match acl_status != |cache_locks|::ACL_OK {
                                                 true -> failed_cache_policy_summary(CACHE_POLICY_ACL_UNSAFE),
                                                 false -> {
                                                     let lock_status: u64 = |cache_locks|::verify_lock_open_and_identity(
@@ -166,10 +166,10 @@ public machine evaluate_cache_custody_policy(
                                                         true,
                                                         policy_input.parent_identity_matches
                                                     );
-                                                    transition lock_status != |cache_locks|::LOCK_VERIFY_OK {
+                                                    match lock_status != |cache_locks|::LOCK_VERIFY_OK {
                                                         true -> failed_cache_policy_summary(CACHE_POLICY_LOCK_IDENTITY_UNSAFE),
                                                         false -> {
-                                                            transition !|cache_custody|::cache_custody_has_capacity(
+                                                            match !|cache_custody|::cache_custody_has_capacity(
                                                                     policy_input.observed_entries,
                                                                     policy_input.pending_entries
                                                                 ) {
@@ -195,7 +195,8 @@ public machine evaluate_cache_custody_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Evaluates reviewed host package lock/provider admission and restricted Build

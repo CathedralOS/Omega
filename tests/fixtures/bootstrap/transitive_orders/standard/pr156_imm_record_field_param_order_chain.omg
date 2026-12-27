@@ -19,5 +19,5 @@ machine step_order(tarjan_top: u64, limit: u64, raw: u64) -> u64
 }
 
 public machine main() -> u8 {
-    match step_order(5u64, 10u64, 2u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match step_order(5u64, 10u64, 2u64) == 2u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

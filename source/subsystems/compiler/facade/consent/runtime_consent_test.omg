@@ -10,8 +10,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -25,8 +26,9 @@ machine fill_consent_req_names(
     index: u64
 )
     requires pool.length == 160u64 && spans.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         true -> {
             // 4-byte ASCII name "r00_" .. "r39_" at offset i * 4.
             let byte_offset: u64 = index * 4u64;
@@ -40,7 +42,7 @@ machine fill_consent_req_names(
             fill_consent_req_names(pool, spans, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_consent_permissions_and_reqs(
@@ -60,8 +62,9 @@ machine fill_consent_permissions_and_reqs(
         && svc_reqs.length == 40u64
         && accepted_perms.length == 40u64
         && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         true -> {
             let rev: u64 = 39u64 - index;
             let disp_rev: |consent|::TerminalAuthorityDisposition = |consent|::TerminalAuthorityDisposition { authority_mask: 1u64 + (rev % 2u64) };
@@ -91,7 +94,7 @@ machine fill_consent_permissions_and_reqs(
             fill_consent_permissions_and_reqs(schema, pkg_digest, spans, svc_id, proposal_perms, binding_perms, svc_reqs, accepted_perms, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_consent_assumptions(
@@ -100,8 +103,9 @@ machine fill_consent_assumptions(
     index: u64
 )
     requires inputs.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         true -> {
             let rev: u64 = 39u64 - index;
             inputs[index] = |consent|::ComponentAssumptionInput {
@@ -113,12 +117,13 @@ machine fill_consent_assumptions(
             fill_consent_assumptions(comp, inputs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_runtime_consent_slices_and_csr()
     satisfies RuntimeConsentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 permissions + 40 component assumptions + 1 binding with 40 grants
     // (exceeding legacy 8-grant / 32-row fixed caps).
     let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
@@ -343,20 +348,22 @@ machine verify_all_assumptions_ascending(
     requires count <= sorted_assumptions.length
     requires index <= count
     terminates by count - index
-    crashes? Trap {
-    transition index < count {
+    crashes? Trap
+{
+    match index < count {
         false -> {},
         true -> {
             require_true(sorted_assumptions[index].assumption_id == 100u64 + index);
             require_true(sorted_assumptions[index].bound_rows_hash == 500u64 + index);
             verify_all_assumptions_ascending(sorted_assumptions, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_runtime_consent_heapsort_order_and_duplicate_rejection()
     satisfies RuntimeConsentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let schema: |consent|::Digest32 = |consent|::digest32_filled(0x21u8);
     let pkg: |consent|::Digest32 = |consent|::digest32_filled(0x33u8);
     let comp: |consent|::Digest32 = |consent|::digest32_filled(0x55u8);

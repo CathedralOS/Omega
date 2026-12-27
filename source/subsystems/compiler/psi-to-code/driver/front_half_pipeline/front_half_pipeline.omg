@@ -58,7 +58,7 @@ public machine alloc_front_half_buffers(
 ) -> FrontHalfBuffersOutcome
     reaches |vm|::OsPageMemory
 {
-    match |select_storage|::alloc_select_buffers() {
+    let outcome: FrontHalfBuffersOutcome = match |select_storage|::alloc_select_buffers() {
         |select_storage|::SelectBuffersOutcome::Failed -> FrontHalfBuffersOutcome::Failed,
         |select_storage|::SelectBuffersOutcome::Ok { buffers as sel_bufs } ->
             match |stage02_rewrite|::alloc_rewrite_buffers() {
@@ -71,7 +71,8 @@ public machine alloc_front_half_buffers(
                         buffers: FrontHalfBuffers { select_bufs: move sel_bufs, rewrite_bufs: move rew_bufs }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_front_half_buffers(
@@ -224,7 +225,7 @@ public machine run_batch_with_buffers(
                 false -> |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN
             }
     };
-    match admit_status != |abstract_ir|::ADMIT_OK {
+    let outcome: FrontHalfPipelineResult = match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_batch.admitted = false;
             FrontHalfPipelineResult {
@@ -336,7 +337,8 @@ public machine run_batch_with_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_batch_with_workspace(
@@ -381,7 +383,7 @@ public machine run_batch_with_workspace(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    match alloc_front_half_buffers() {
+    let outcome: FrontHalfPipelineResult = match alloc_front_half_buffers() {
         FrontHalfBuffersOutcome::Failed ->
             FrontHalfPipelineResult {
                 admitted: false,
@@ -430,7 +432,8 @@ public machine run_batch_with_workspace(
             release_front_half_buffers(move bufs);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine run_front_half_pipeline(
@@ -646,7 +649,7 @@ public machine run_first_batch_with_workspace(
         ab_facts,
         ab_types
     );
-    match admit_status != |abstract_ir|::ADMIT_OK {
+    let outcome: FrontHalfPipelineResult = match admit_status != |abstract_ir|::ADMIT_OK {
         true -> {
             abstract_out.admitted = false;
             FrontHalfPipelineResult {
@@ -691,7 +694,8 @@ public machine run_first_batch_with_workspace(
                 limit,
                 workspace
             )
-    }
+    };
+    outcome
 }
 
 public machine select_batch(
@@ -810,7 +814,7 @@ public machine select_batch_with_workspace(
         limit,
         @mutable workspace.selection
     );
-    match select_status != |selected_ir|::SELECT_OK {
+    let outcome: FrontHalfPipelineResult = match select_status != |selected_ir|::SELECT_OK {
         true -> {
             selected_out.admitted = false;
             FrontHalfPipelineResult {
@@ -885,5 +889,6 @@ public machine select_batch_with_workspace(
                     }
             }
         }
-    }
+    };
+    outcome
 }

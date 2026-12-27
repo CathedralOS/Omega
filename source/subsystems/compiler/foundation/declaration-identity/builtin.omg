@@ -22,26 +22,30 @@ public data ParseFixedInt [copy] {
 public machine fixed_int_signed(
     width: u16
 ) -> FixedInteger
-    reaches none {
+    reaches none
+{
     FixedInteger { width: width, signed: true }
 }
 
 public machine fixed_int_unsigned(
     width: u16
 ) -> FixedInteger
-    reaches none {
+    reaches none
+{
     FixedInteger { width: width, signed: false }
 }
 
 public machine fixed_int_u8(
 ) -> FixedInteger
-    reaches none {
+    reaches none
+{
     FixedInteger { width: 8u16, signed: false }
 }
 
 public machine fixed_int_u64(
 ) -> FixedInteger
-    reaches none {
+    reaches none
+{
     FixedInteger { width: 64u16, signed: false }
 }
 
@@ -49,8 +53,9 @@ public machine fixed_int_u64(
 public machine fixed_int_native_scalar_bytes(
     carrier: FixedInteger
 ) -> u64
-    reaches none {
-    match carrier.width {
+    reaches none
+{
+    transition carrier.width {
         8u16 -> 1u64,
         16u16 -> 2u64,
         32u16 -> 4u64,
@@ -62,7 +67,8 @@ public machine fixed_int_native_scalar_bytes(
 public machine fixed_int_from_decimal_spelling(
     name: @[u8]
 ) -> ParseFixedInt
-    reaches none {
+    reaches none
+{
     let invalid: ParseFixedInt = ParseFixedInt {
         found: false,
         carrier: FixedInteger { width: 0u16, signed: false }
@@ -78,9 +84,10 @@ public machine fixed_int_from_decimal_spelling(
         invalid: ParseFixedInt
     ) -> ParseFixedInt
         requires name.length >= 2u64, name.length <= 6u64
-        reaches none {
+        reaches none
+    {
         let d0: u8 = name[1];
-        transition d0 >= 49u8 && d0 <= 57u8 {
+        let outcome: ParseFixedInt = match d0 >= 49u8 && d0 <= 57u8 {
             true -> {
                 let first_value: u64 = (d0 - 48u8) as u64;
                 match name.length {
@@ -90,7 +97,7 @@ public machine fixed_int_from_decimal_spelling(
                         },
                     3u64 -> {
                         let d1: u8 = name[2];
-                        transition d1 >= 48u8 && d1 <= 57u8 {
+                        match d1 >= 48u8 && d1 <= 57u8 {
                             true ->
                                 ParseFixedInt {
                                     found: true,
@@ -106,7 +113,8 @@ public machine fixed_int_from_decimal_spelling(
                 }
             },
             false -> invalid
-        }
+        };
+        outcome
     }
 
     machine parse_digits(
@@ -118,14 +126,15 @@ public machine fixed_int_from_decimal_spelling(
     ) -> ParseFixedInt
         requires byte_index >= 2u64, byte_index <= name.length, name.length <= 6u64
         reaches none
-        terminates by name.length - byte_index {
-        transition byte_index < name.length {
+        terminates by name.length - byte_index
+    {
+        let outcome: ParseFixedInt = match byte_index < name.length {
             true -> {
                 let byte: u8 = name[byte_index];
-                transition byte >= 48u8 && byte <= 57u8 && accumulator <= 6553u64 {
+                match byte >= 48u8 && byte <= 57u8 && accumulator <= 6553u64 {
                     true -> {
                         let next: u64 = accumulator * 10u64 + ((byte - 48u8) as u64);
-                        transition next <= 65535u64 {
+                        match next <= 65535u64 {
                             true -> parse_digits(name, signed, byte_index + 1u64, next, invalid),
                             false -> invalid
                         }
@@ -134,7 +143,8 @@ public machine fixed_int_from_decimal_spelling(
                 }
             },
             false -> finish(signed, accumulator, invalid)
-        }
+        };
+        outcome
     }
 
     machine finish(
@@ -142,7 +152,8 @@ public machine fixed_int_from_decimal_spelling(
         accumulator: u64,
         invalid: ParseFixedInt
     ) -> ParseFixedInt
-        reaches none {
+        reaches none
+    {
         transition accumulator >= 1u64 && accumulator <= 65535u64 {
             true -> ParseFixedInt {
                     found: true,
@@ -157,7 +168,8 @@ public machine fixed_int_format_spelling(
     carrier: FixedInteger,
     out: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition out.length >= 6u64 {
         true -> do_fmt(carrier, out),
         false -> 0u64
@@ -168,19 +180,20 @@ public machine fixed_int_format_spelling(
         out: @mutable [u8]
     ) -> u64
         requires out.length >= 6u64
-        reaches none {
+        reaches none
+    {
         out[0] = match carrier.signed {
             true -> 105u8,
             false -> 117u8
         };
         let width: u64 = carrier.width as u64;
-        transition width < 10u64 {
+        let outcome: u64 = match width < 10u64 {
             true -> {
                 out[1] = (48u64 + width) as u8;
                 2u64
             },
             false -> {
-                transition width < 100u64 {
+                match width < 100u64 {
                     true -> {
                         out[1] = (48u64 + ((width / 10u64) & 15u64)) as u8;
                         out[2] = (48u64 + (width % 10u64)) as u8;
@@ -193,7 +206,8 @@ public machine fixed_int_format_spelling(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine loop_d(
@@ -204,14 +218,16 @@ public machine fixed_int_format_spelling(
         requires digit_count <= digits.length
         ensures result <= digits.length
         reaches none
-        terminates by digits.length - digit_count {
-        transition value > 0u64 && digit_count < digits.length {
+        terminates by digits.length - digit_count
+    {
+        let outcome: u64 = match value > 0u64 && digit_count < digits.length {
             true -> {
                 digits[digit_count] = (48u64 + (value % 10u64)) as u8;
                 loop_d(value / 10u64, digits, digit_count + 1u64)
             },
             false -> digit_count
-        }
+        };
+        outcome
     }
 
     machine copy_rev(
@@ -222,15 +238,17 @@ public machine fixed_int_format_spelling(
     ) -> u64
         requires remaining <= digits.length, position <= 6u64, out.length >= 6u64
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 && position < 6u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 && position < 6u64 {
             true -> {
                 let digit_index: u64 = remaining - 1u64;
                 out[position] = digits[digit_index];
                 copy_rev(digits, digit_index, out, position + 1u64)
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -278,14 +296,16 @@ public data AtomResult [copy] {
 public machine atom_simple(
     tag: u8
 ) -> BuiltinTypeAtom
-    reaches none {
+    reaches none
+{
     BuiltinTypeAtom { tag: tag, int_width: 0u16, int_signed: false }
 }
 
 public machine atom_integer(
     carrier: FixedInteger
 ) -> BuiltinTypeAtom
-    reaches none {
+    reaches none
+{
     BuiltinTypeAtom {
         tag: ATOM_INTEGER,
         int_width: carrier.width,
@@ -296,7 +316,8 @@ public machine atom_integer(
 public machine atom_unbounded_integer(
     signed: bool8
 ) -> BuiltinTypeAtom
-    reaches none {
+    reaches none
+{
     BuiltinTypeAtom {
         tag: ATOM_UNBOUNDED_INTEGER,
         int_width: 0u16,
@@ -306,13 +327,15 @@ public machine atom_unbounded_integer(
 
 public machine atom_u8(
 ) -> BuiltinTypeAtom
-    reaches none {
+    reaches none
+{
     BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 8u16, int_signed: false }
 }
 
 public machine atom_u64(
 ) -> BuiltinTypeAtom
-    reaches none {
+    reaches none
+{
     BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 64u16, int_signed: false }
 }
 
@@ -320,8 +343,9 @@ public machine atom_same(
     left: BuiltinTypeAtom,
     right: BuiltinTypeAtom
 ) -> bool8
-    reaches none {
-    match left.tag == right.tag {
+    reaches none
+{
+    let outcome: bool8 = match left.tag == right.tag {
         false -> false,
         true ->
             match left.tag == ATOM_INTEGER {
@@ -332,15 +356,17 @@ public machine atom_same(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // O(1) direct root-slot ordinal lookup matching `BuiltinTypeAtom::ALL` order.
 public machine atom_roster_ordinal(
     atom: BuiltinTypeAtom
 ) -> OrdinalResult
-    reaches none {
-    match atom.tag {
+    reaches none
+{
+    let outcome: OrdinalResult = match atom.tag {
         0u8 -> OrdinalResult { found: true, ordinal: 0u64 },
         1u8 -> {
             let base: u64 = match atom.int_signed {
@@ -361,14 +387,16 @@ public machine atom_roster_ordinal(
                 true -> OrdinalResult { found: true, ordinal: (atom.tag as u64) + 7u64 },
                 false -> OrdinalResult { found: false, ordinal: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine atom_from_ordinal(
     ordinal: u64
 ) -> AtomResult
-    reaches none {
-    match ordinal {
+    reaches none
+{
+    let outcome: AtomResult = match ordinal {
         0u64 -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
         1u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
         2u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(16u16)) },
@@ -398,20 +426,23 @@ public machine atom_from_ordinal(
         26u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC) },
         27u64 -> AtomResult { found: true, atom: atom_simple(ATOM_ATOMIC_U128) },
         _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
-    }
+    };
+    outcome
 }
 
 public machine atom_is_fixed_integer(
     atom: BuiltinTypeAtom
 ) -> bool8
-    reaches none {
+    reaches none
+{
     atom.tag == ATOM_INTEGER
 }
 
 public machine atom_fixed_integer(
     atom: BuiltinTypeAtom
 ) -> ParseFixedInt
-    reaches none {
+    reaches none
+{
     transition atom.tag == ATOM_INTEGER {
         true -> ParseFixedInt {
                 found: true,
@@ -427,15 +458,17 @@ public machine atom_fixed_integer(
 public machine atom_is_atomic(
     atom: BuiltinTypeAtom
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC) || atom.tag == ATOM_ATOMIC_U128
 }
 
 public machine atom_atomic_shorthand_resident(
     atom: BuiltinTypeAtom
 ) -> AtomResult
-    reaches none {
-    match atom.tag {
+    reaches none
+{
+    let outcome: AtomResult = match atom.tag {
         10u8 -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
         11u8 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
         12u8 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(16u16)) },
@@ -447,13 +480,15 @@ public machine atom_atomic_shorthand_resident(
         18u8 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(64u16)) },
         21u8 -> AtomResult { found: true, atom: atom_integer(fixed_int_unsigned(128u16)) },
         _ -> AtomResult { found: false, atom: atom_simple(ATOM_BOOL) }
-    }
+    };
+    outcome
 }
 
 public machine atom_is_canonical_const_scalar(
     atom: BuiltinTypeAtom
 ) -> bool8
-    reaches none {
+    reaches none
+{
     atom.tag == ATOM_BOOL || atom.tag == ATOM_ADDRESS || atom.tag == ATOM_UNBOUNDED_INTEGER || atom.tag == ATOM_INTEGER
 }
 
@@ -461,7 +496,8 @@ machine str_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
@@ -469,11 +505,13 @@ machine copy_lit(
     lit: @[u8],
     out: @mutable [u8]
 ) -> u64
-    reaches none {
-    transition |slice_ops|::copy_bytes_range(lit, out, 0u64, 0u64, lit.length) {
+    reaches none
+{
+    let outcome: u64 = match |slice_ops|::copy_bytes_range(lit, out, 0u64, 0u64, lit.length) {
         true -> lit.length,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine all_ascii_digits(
@@ -482,23 +520,26 @@ machine all_ascii_digits(
 ) -> bool8
     requires byte_index <= slice.length
     reaches none
-    terminates by slice.length - byte_index {
-    transition byte_index < slice.length {
+    terminates by slice.length - byte_index
+{
+    let outcome: bool8 = match byte_index < slice.length {
         true -> {
-            transition slice[byte_index] >= 48u8 && slice[byte_index] <= 57u8 {
+            match slice[byte_index] >= 48u8 && slice[byte_index] <= 57u8 {
                 true -> all_ascii_digits(slice, byte_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuiltinTypeAtom::is_builtin_type_spelling` 1:1.
 public machine atom_is_builtin_type_spelling(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition name.length == 0u64 {
         true -> false,
         false -> check_nonempty(name)
@@ -508,10 +549,11 @@ public machine atom_is_builtin_type_spelling(
         name: @[u8]
     ) -> bool8
         requires name.length > 0u64
-        reaches none {
+        reaches none
+    {
         let b0: u8 = name[0];
         let is_int_fam: bool8 = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
-        transition is_int_fam {
+        let outcome: bool8 = match is_int_fam {
             true -> true,
             false ->
                 match b0 {
@@ -539,7 +581,8 @@ public machine atom_is_builtin_type_spelling(
                     85u8 -> str_eq(name, "UInt"),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -547,8 +590,9 @@ public machine atom_identity(
     atom: BuiltinTypeAtom,
     out: @mutable [u8]
 ) -> u64
-    reaches none {
-    match atom.tag {
+    reaches none
+{
+    let outcome: u64 = match atom.tag {
         0u8 -> copy_lit("bool", out),
         1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
         2u8 -> copy_lit("address", out),
@@ -576,15 +620,17 @@ public machine atom_identity(
             },
         21u8 -> copy_lit("atomic-u128", out),
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine atom_symbol_name(
     atom: BuiltinTypeAtom,
     out: @mutable [u8]
 ) -> u64
-    reaches none {
-    match atom.tag {
+    reaches none
+{
+    let outcome: u64 = match atom.tag {
         0u8 -> copy_lit("bool", out),
         1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
         2u8 -> copy_lit("address", out),
@@ -612,7 +658,8 @@ public machine atom_symbol_name(
             },
         21u8 -> copy_lit("AtomicU128", out),
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 // --- BuiltinType (`UInt` / `Int`) -------------------------------------------
@@ -624,8 +671,9 @@ public const BUILTIN_TYPE_INT: u8 = 2u8;
 public machine builtin_type_from_name(
     name: @[u8]
 ) -> u8
-    reaches none {
-    match name.length {
+    reaches none
+{
+    let outcome: u8 = match name.length {
         3u64 ->
             match str_eq(name, "Int") {
                 true -> BUILTIN_TYPE_INT,
@@ -637,14 +685,16 @@ public machine builtin_type_from_name(
                 false -> BUILTIN_TYPE_NONE
             },
         _ -> BUILTIN_TYPE_NONE
-    }
+    };
+    outcome
 }
 
 public machine builtin_type_name(
     kind: u8
 ) -> @[u8]
-    reaches none {
-    match kind {
+    reaches none
+{
+    transition kind {
         1u8 -> "UInt",
         2u8 -> "Int",
         _ -> ""
@@ -654,8 +704,9 @@ public machine builtin_type_name(
 public machine builtin_type_ordinal(
     kind: u8
 ) -> OrdinalResult
-    reaches none {
-    match kind {
+    reaches none
+{
+    transition kind {
         1u8 -> OrdinalResult { found: true, ordinal: 15u64 },
         2u8 -> OrdinalResult { found: true, ordinal: 16u64 },
         _ -> OrdinalResult { found: false, ordinal: 0u64 }
@@ -676,8 +727,9 @@ public const CORE_BOX: u8 = 5u8;
 public machine core_decl_identity(
     decl: u8
 ) -> @[u8]
-    reaches none {
-    match decl {
+    reaches none
+{
+    transition decl {
         0u8 -> "proof-level",
         1u8 -> "proof-type",
         2u8 -> "proof-strict",
@@ -691,8 +743,9 @@ public machine core_decl_identity(
 public machine core_decl_name(
     decl: u8
 ) -> @[u8]
-    reaches none {
-    match decl {
+    reaches none
+{
+    transition decl {
         0u8 -> "core::Level",
         1u8 -> "core::Type",
         2u8 -> "core::Strict",
@@ -706,7 +759,8 @@ public machine core_decl_name(
 public machine core_decl_ordinal(
     decl: u8
 ) -> OrdinalResult
-    reaches none {
+    reaches none
+{
     transition decl < 6u8 {
         true -> OrdinalResult { found: true, ordinal: decl as u64 },
         false -> OrdinalResult { found: false, ordinal: 0u64 }
@@ -716,7 +770,8 @@ public machine core_decl_ordinal(
 public machine core_decl_from_ordinal(
     ordinal: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition ordinal < CORE_DECL_COUNT {
         true -> ordinal as u8,
         false -> CORE_DECL_NONE
@@ -726,8 +781,9 @@ public machine core_decl_from_ordinal(
 public machine core_decl_from_foundation_member(
     member: @[u8]
 ) -> u8
-    reaches none {
-    match member.length {
+    reaches none
+{
+    let outcome: u8 = match member.length {
         3u64 ->
             match str_eq(member, "Box") {
                 true -> CORE_BOX,
@@ -758,7 +814,8 @@ public machine core_decl_from_foundation_member(
                 false -> CORE_DECL_NONE
             },
         _ -> CORE_DECL_NONE
-    }
+    };
+    outcome
 }
 
 // --- BuiltinTypeMember ------------------------------------------------------
@@ -768,8 +825,9 @@ public const MEMBER_ADDRESS_BOUND: u8 = 0u8;
 public machine builtin_member_owner(
     member: u8
 ) -> BuiltinTypeAtom
-    reaches none {
-    match member {
+    reaches none
+{
+    transition member {
         _ -> atom_simple(ATOM_ADDRESS)
     }
 }
@@ -777,8 +835,9 @@ public machine builtin_member_owner(
 public machine builtin_member_ordinal(
     member: u8
 ) -> u64
-    reaches none {
-    match member {
+    reaches none
+{
+    transition member {
         _ -> 0u64
     }
 }

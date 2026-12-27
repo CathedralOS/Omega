@@ -115,14 +115,15 @@ public machine has_case_step(
     start: u64,
     count: u64
 ) -> bool8 {
-    match start > steps.length {
+    let outcome: bool8 = match start > steps.length {
         true -> false,
         false ->
             match count > steps.length - start {
                 true -> false,
                 false -> walk(steps, start, count, 0u64)
             }
-    }
+    };
+    outcome
 
     machine walk(
         steps: @[StepEntry],
@@ -133,8 +134,9 @@ public machine has_case_step(
         requires start <= steps.length
         requires count <= steps.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false -> {
                 let entry: StepEntry = steps[start + index];
@@ -143,7 +145,8 @@ public machine has_case_step(
                     false -> walk(steps, start, count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -151,7 +154,7 @@ public machine is_case_release(
     operation: OpRecord,
     steps: @[StepEntry]
 ) -> bool8 {
-    match operation.is_release_reference {
+    transition operation.is_release_reference {
         false -> false,
         true -> has_case_step(steps, operation.step_start, operation.step_count)
     }
@@ -163,7 +166,7 @@ public machine scan_machine(
     ops: @[OpRecord],
     steps: @[StepEntry]
 ) -> MachineScan {
-    match mach.block_start > blocks.length {
+    let outcome: MachineScan = match mach.block_start > blocks.length {
         true -> MachineScan {
                 relevant: false,
                 has_eliminate_empty: false,
@@ -178,7 +181,8 @@ public machine scan_machine(
                     },
                 false -> walk_blocks(blocks, ops, steps, mach.block_start, mach.block_count, 0u64, false, false)
             }
-    }
+    };
+    outcome
 
     machine scan_ops(
         ops: @[OpRecord],
@@ -190,8 +194,9 @@ public machine scan_machine(
         requires op_start <= ops.length
         requires op_count <= ops.length - op_start
         requires index <= op_count
-        terminates by op_count - index {
-        match index >= op_count {
+        terminates by op_count - index
+    {
+        let outcome: bool8 = match index >= op_count {
             true -> false,
             false -> {
                 let operation: OpRecord = ops[op_start + index];
@@ -200,7 +205,8 @@ public machine scan_machine(
                     false -> scan_ops(ops, steps, op_start, op_count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_blocks(
@@ -218,8 +224,9 @@ public machine scan_machine(
         requires block_count <=
         blocks.length - block_start
         requires index <= block_count
-        terminates by block_count - index {
-        match index >= block_count {
+        terminates by block_count - index
+    {
+        let outcome: MachineScan = match index >= block_count {
             true -> MachineScan {
                     relevant: has_elim || needs_desc,
                     has_eliminate_empty: has_elim,
@@ -247,7 +254,8 @@ public machine scan_machine(
                 let next_needs_desc: bool8 = needs_desc || elim_needs_desc || ops_need_desc;
                 walk_blocks(blocks, ops, steps, block_start, block_count, index + 1u64, next_has_elim, next_needs_desc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -256,14 +264,15 @@ public machine lookup_slot_type(
     slots: @[SlotBinding],
     slot_id: u64
 ) -> SlotLookup {
-    match mach.slot_start > slots.length {
+    let outcome: SlotLookup = match mach.slot_start > slots.length {
         true -> SlotLookup { found: false, structural_type: 0u64 },
         false ->
             match mach.slot_count > slots.length - mach.slot_start {
                 true -> SlotLookup { found: false, structural_type: 0u64 },
                 false -> walk(slots, mach.slot_start, mach.slot_count, 0u64, slot_id)
             }
-    }
+    };
+    outcome
 
     machine walk(
         slots: @[SlotBinding],
@@ -275,8 +284,9 @@ public machine lookup_slot_type(
         requires start <= slots.length
         requires count <= slots.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: SlotLookup = match index >= count {
             true -> SlotLookup { found: false, structural_type: 0u64 },
             false -> {
                 let binding: SlotBinding = slots[start + index];
@@ -285,7 +295,8 @@ public machine lookup_slot_type(
                     false -> walk(slots, start, count, index + 1u64, slot_id)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -294,14 +305,15 @@ public machine is_write_only_slot(
     slots: @[SlotBinding],
     slot_id: u64
 ) -> bool8 {
-    match mach.slot_start > slots.length {
+    let outcome: bool8 = match mach.slot_start > slots.length {
         true -> false,
         false ->
             match mach.slot_count > slots.length - mach.slot_start {
                 true -> false,
                 false -> walk(slots, mach.slot_start, mach.slot_count, 0u64, slot_id)
             }
-    }
+    };
+    outcome
 
     machine walk(
         slots: @[SlotBinding],
@@ -313,8 +325,9 @@ public machine is_write_only_slot(
         requires start <= slots.length
         requires count <= slots.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false -> {
                 let binding: SlotBinding = slots[start + index];
@@ -323,7 +336,8 @@ public machine is_write_only_slot(
                     false -> walk(slots, start, count, index + 1u64, slot_id)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,14 +352,15 @@ public machine cases_established_with_root(
     step_start: u64,
     step_count: u64
 ) -> bool8 {
-    match step_start > steps.length {
+    let outcome: bool8 = match step_start > steps.length {
         true -> false,
         false ->
             match step_count > steps.length - step_start {
                 true -> false,
                 false -> walk_steps(facts, steps, machine_id, block_id, ordinal, source_slot, root_type, step_start, step_count, 0u64)
             }
-    }
+    };
+    outcome
 
     machine fact_matches(
         facts: @[EstablishedCaseFact],
@@ -359,8 +374,9 @@ public machine cases_established_with_root(
         case_id: u64
     ) -> bool8
         requires index <= facts.length
-        terminates by facts.length - index {
-        match index >= facts.length {
+        terminates by facts.length - index
+    {
+        let outcome: bool8 = match index >= facts.length {
             true -> false,
             false -> {
                 let field_value: EstablishedCaseFact = facts[index];
@@ -370,7 +386,8 @@ public machine cases_established_with_root(
                     false -> fact_matches(facts, index + 1u64, machine_id, block_id, ordinal, source_slot, root_type, prefix_len, case_id)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_steps(
@@ -388,8 +405,9 @@ public machine cases_established_with_root(
         requires step_start <= steps.length
         requires step_count <= steps.length - step_start
         requires index <= step_count
-        terminates by step_count - index {
-        match index >= step_count {
+        terminates by step_count - index
+    {
+        let outcome: bool8 = match index >= step_count {
             true -> true,
             false -> {
                 let step: StepEntry = steps[step_start + index];
@@ -402,7 +420,8 @@ public machine cases_established_with_root(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -426,8 +445,9 @@ public machine validate_case_path_foundations(
         index: u64
     ) -> bool8
         requires index <= machines.length
-        terminates by machines.length - index {
-        match index >= machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: bool8 = match index >= machines.length {
             true -> false,
             false -> {
                 let scan: MachineScan = scan_machine(machines[index], blocks, ops, steps);
@@ -436,7 +456,8 @@ public machine validate_case_path_foundations(
                     false -> module_needs_descriptor(machines, blocks, ops, steps, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_block_ops(
@@ -454,8 +475,9 @@ public machine validate_case_path_foundations(
         requires op_start <= ops.length
         requires op_count <= ops.length - op_start
         requires index <= op_count
-        terminates by op_count - index {
-        match index >= op_count {
+        terminates by op_count - index
+    {
+        let outcome: ValidationOutcome = match index >= op_count {
             true -> outcome_ok(desc_used),
             false -> {
                 let operation: OpRecord = ops[op_start + index];
@@ -501,7 +523,8 @@ public machine validate_case_path_foundations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_machine_blocks(
@@ -522,8 +545,9 @@ public machine validate_case_path_foundations(
         requires block_count <=
         blocks.length - block_start
         requires index <= block_count
-        terminates by block_count - index {
-        match index >= block_count {
+        terminates by block_count - index
+    {
+        let outcome: ValidationOutcome = match index >= block_count {
             true -> outcome_ok(desc_used),
             false -> {
                 let block: BlockRecord = blocks[block_start + index];
@@ -614,7 +638,8 @@ public machine validate_case_path_foundations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_machines(
@@ -629,8 +654,9 @@ public machine validate_case_path_foundations(
         index: u64
     ) -> ValidationOutcome
         requires index <= machines.length
-        terminates by machines.length - index {
-        match index >= machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: ValidationOutcome = match index >= machines.length {
             true -> outcome_ok(desc_used),
             false -> {
                 let mach: MachineRecord = machines[index];
@@ -689,6 +715,7 @@ public machine validate_case_path_foundations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

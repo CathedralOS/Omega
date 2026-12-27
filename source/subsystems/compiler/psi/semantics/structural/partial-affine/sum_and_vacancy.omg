@@ -42,7 +42,8 @@ public machine compare_path_slices(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> i8
-    reaches none {
+    reaches none
+{
     |core|::compare_paths(segments, left, right).order
 }
 
@@ -50,7 +51,8 @@ public machine is_strictly_sorted_prefix_free(
     segments: @[|core|::PathSeg],
     paths: @[|core|::PathSlice]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |core|::is_prefix_free_sorted(segments, paths)
 }
 
@@ -60,7 +62,8 @@ public machine static_paths_overlap(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |core|::compare_paths(segments, left, right).prefix_overlap
 }
 
@@ -71,7 +74,8 @@ public machine check_region_vacancy_preflight(
     missing_paths: @[|core|::PathSlice],
     region: |core|::PathSlice
 ) -> u32
-    reaches none {
+    reaches none
+{
     transition {
         region.start > segments.length -> VACANCY_REFUSED_OVERLAP,
         region.len > segments.length - region.start -> VACANCY_REFUSED_OVERLAP,
@@ -88,16 +92,17 @@ public machine check_region_vacancy_preflight(
         requires path_index <= missing_paths.length
         requires region.start <= segments.length && region.len <= segments.length - region.start
         reaches none
-        terminates by missing_paths.length - path_index {
-        transition {
+        terminates by missing_paths.length - path_index
+    {
+        let outcome: u32 = match {
             path_index < missing_paths.length -> {
                 let absent: |core|::PathSlice = missing_paths[path_index];
-                transition {
+                match {
                     absent.start > segments.length -> VACANCY_REFUSED_OVERLAP,
                     absent.len > segments.length - absent.start -> VACANCY_REFUSED_OVERLAP,
                     _ -> {
                         let coverage: u32 = classify_path(segments, region, absent, 0u64);
-                        transition coverage == VACANCY_REFUSED_OVERLAP {
+                        match coverage == VACANCY_REFUSED_OVERLAP {
                             true -> VACANCY_REFUSED_OVERLAP,
                             _ -> scan_missing(segments, missing_paths, region, path_index + 1u64, exact_match || coverage == VACANCY_EXACT_MATCH)
                         }
@@ -106,7 +111,8 @@ public machine check_region_vacancy_preflight(
             },
             exact_match -> VACANCY_EXACT_MATCH,
             _ -> VACANCY_CHECK_CHILDREN
-        }
+        };
+        outcome
     }
 
     machine classify_path(
@@ -119,22 +125,24 @@ public machine check_region_vacancy_preflight(
         requires absent.start <= segments.length && absent.len <= segments.length - absent.start
         requires depth <= region.len && depth <= absent.len
         reaches none
-        terminates by region.len - depth {
-        transition {
+        terminates by region.len - depth
+    {
+        let outcome: u32 = match {
             depth == region.len && depth == absent.len -> VACANCY_EXACT_MATCH,
             depth == absent.len -> VACANCY_REFUSED_OVERLAP,
             depth == region.len -> VACANCY_CHECK_CHILDREN,
             _ -> {
                 let selected: |core|::PathSeg = segments[region.start + depth];
                 let missing: |core|::PathSeg = segments[absent.start + depth];
-                transition {
+                match {
                     selected.kind != missing.kind -> VACANCY_CHECK_CHILDREN,
                     selected.id == missing.id -> classify_path(segments, region, absent, depth + 1u64),
                     selected.kind == |core|::SEG_CASE -> VACANCY_REFUSED_OVERLAP,
                     _ -> VACANCY_CHECK_CHILDREN
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -146,16 +154,18 @@ machine find_case_index_by_id(
     requires case_index <= cases.length
     reaches none
     ensures result <= cases.length
-    terminates by cases.length - case_index {
-    transition case_index < cases.length {
+    terminates by cases.length - case_index
+{
+    let outcome: u64 = match case_index < cases.length {
         true -> {
-            transition cases[case_index].case_id == target_case_id {
+            match cases[case_index].case_id == target_case_id {
                 true -> case_index,
                 _ -> find_case_index_by_id(cases, target_case_id, case_index + 1u64)
             }
         },
         _ -> cases.length
-    }
+    };
+    outcome
 }
 
 /// Unbounded multi-word bitset variant of active-case selection for `Sum` /
@@ -167,7 +177,8 @@ public machine select_active_sum_case_slices(
     has_direct_fields: bool8,
     admitted_case_words: @[u64]
 ) -> CaseSelectionResult
-    reaches none {
+    reaches none
+{
     // Zero means no move has selected a payload. Common fields preserve
     // the one-based case position without another declaration lookup.
     scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, 0u64, 0u64)
@@ -183,21 +194,22 @@ public machine select_active_sum_case_slices(
     ) -> CaseSelectionResult
         requires path_index <= moved_paths.length && selected <= cases.length
         reaches none
-        terminates by moved_paths.length - path_index {
+        terminates by moved_paths.length - path_index
+    {
         let invalid: CaseSelectionResult = CaseSelectionResult {
             status: CASE_SELECT_INVALID_MOVE,
             selected_case_id: 0u64,
             selected_case_index: cases.length
         };
-        transition {
+        let outcome: CaseSelectionResult = match {
             path_index < moved_paths.length -> {
                 let path: |core|::PathSlice = moved_paths[path_index];
-                transition {
+                match {
                     path.len == 0u64 || path.start >= segments.length -> invalid,
                     path.len > segments.length - path.start -> invalid,
                     _ -> {
                         let head: |core|::PathSeg = segments[path.start];
-                        transition {
+                        match {
                             head.kind == |core|::SEG_FIELD && has_direct_fields ->
                                 scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, path_index + 1u64, selected),
                             head.kind != |core|::SEG_CASE -> invalid,
@@ -227,14 +239,16 @@ public machine select_active_sum_case_slices(
                     selected_case_id: cases[selected - 1u64].case_id,
                     selected_case_index: selected - 1u64
                 }
-        }
+        };
+        outcome
     }
 
     machine select_unique_admitted_case_slices(
         cases: @[SumCaseDescriptor],
         admitted_case_words: @[u64]
     ) -> CaseSelectionResult
-        reaches none {
+        reaches none
+    {
         let needed_words: u64 = |core|::bitset_words_needed(cases.length);
         let scan_limit: u64 = match admitted_case_words.length < needed_words {
             true -> admitted_case_words.length,
@@ -253,13 +267,14 @@ public machine select_active_sum_case_slices(
             requires word_index <= scan_limit && scan_limit <= admitted_case_words.length
             requires (!found) || found_index < cases.length
             reaches none
-            terminates by scan_limit - word_index {
+            terminates by scan_limit - word_index
+        {
             let ambiguous: CaseSelectionResult = CaseSelectionResult {
                 status: CASE_SELECT_AMBIGUOUS_OR_NONE,
                 selected_case_id: 0u64,
                 selected_case_index: cases.length
             };
-            transition word_index < scan_limit {
+            let outcome: CaseSelectionResult = match word_index < scan_limit {
                 false ->
                     match found && found_index < cases.length {
                         true -> CaseSelectionResult {
@@ -271,17 +286,17 @@ public machine select_active_sum_case_slices(
                     },
                 true -> {
                     let admitted: u64 = |core|::requested_word(cases.length, word_index, true, admitted_case_words);
-                    transition admitted == 0u64 {
+                    match admitted == 0u64 {
                         true -> scan_admitted_words(cases, admitted_case_words, scan_limit, word_index + 1u64, found, found_index),
                         false -> {
-                            transition found {
+                            match found {
                                 true -> ambiguous,
                                 false -> {
                                     let bit: u64 = |integer|::trailing_zeros_u64(admitted);
-                                    transition bit < 64u64 && admitted == |core|::bit_u64(bit) && word_index <= 0x03FF_FFFF_FFFF_FFFFu64 {
+                                    match bit < 64u64 && admitted == |core|::bit_u64(bit) && word_index <= 0x03FF_FFFF_FFFF_FFFFu64 {
                                         true -> {
                                             let base: u64 = word_index * 64u64;
-                                            transition base < cases.length && bit < cases.length - base {
+                                            match base < cases.length && bit < cases.length - base {
                                                 true -> scan_admitted_words(cases, admitted_case_words, scan_limit, word_index + 1u64, true, base + bit),
                                                 false -> ambiguous
                                             }
@@ -293,7 +308,8 @@ public machine select_active_sum_case_slices(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -320,7 +336,8 @@ public machine sum_and_mixed_residuals_slices(
     output_residuals: @mutable [SumResidualItem]
 ) -> |core|::ResidualResult
     requires max_residuals <= output_residuals.length
-    reaches none {
+    reaches none
+{
     let needs_payload: bool8 = (!has_regions) || requests_payload_region;
     let payload_result: |core|::ResidualResult = match needs_payload {
         false -> |core|::ResidualResult { status: |core|::PART_OK, count: 0u64 },
@@ -354,13 +371,13 @@ public machine sum_and_mixed_residuals_slices(
             }
         }
     };
-    transition payload_result.status != |core|::PART_OK {
+    let outcome: |core|::ResidualResult = match payload_result.status != |core|::PART_OK {
         true -> payload_result,
         _ -> {
-            transition has_direct_fields {
+            match has_direct_fields {
                 false -> payload_result,
                 true -> {
-                    transition payload_result.count <= max_residuals {
+                    match payload_result.count <= max_residuals {
                         false -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: payload_result.count },
                         _ ->
                             emit_fields_reverse(
@@ -379,7 +396,8 @@ public machine sum_and_mixed_residuals_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_fields_reverse(
         fields: @[|core|::RecordFieldDesc],
@@ -395,14 +413,15 @@ public machine sum_and_mixed_residuals_slices(
     ) -> |core|::ResidualResult
         requires remaining_fields <= fields.length && max_residuals <= output_residuals.length && emitted_count <= max_residuals
         reaches none
-        terminates by remaining_fields {
+        terminates by remaining_fields
+    {
         let position: u64 = |core|::next_cleanup_field_slices(fields, remaining_fields, moved_words, has_regions, region_words);
-        transition {
+        let outcome: |core|::ResidualResult = match {
             position > remaining_fields -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
             position > 0u64 -> {
                 let index: u64 = position - 1u64;
                 let field: |core|::RecordFieldDesc = fields[index];
-                transition {
+                match {
                     field.is_erased -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
                     emitted_count == max_residuals -> |core|::ResidualResult { status: |core|::PART_ERR_LIMIT, count: emitted_count },
                     _ -> {
@@ -428,6 +447,7 @@ public machine sum_and_mixed_residuals_slices(
                 }
             },
             _ -> |core|::ResidualResult { status: |core|::PART_OK, count: emitted_count }
-        }
+        };
+        outcome
     }
 }

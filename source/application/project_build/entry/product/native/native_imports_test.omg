@@ -45,7 +45,8 @@ data Page [linear] {
 machine page_create(
 ) -> Page
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -65,7 +66,8 @@ machine page_create(
 machine page_release(
     input: Page
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { file as _, items as _, members as _, resolved } = move input;
     |symbols|::resolved_syntax_side_table_release(move resolved);
 }
@@ -108,7 +110,8 @@ machine author(
     position: |syntax|::SyntaxSourceSpan
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let key: u32 = |symbols|::intern_name(@mutable input.resolved.names, name);
     let id: u32 = |symbols|::insert_symbol_raw(
         @mutable input.resolved,
@@ -132,7 +135,8 @@ machine install(
     path: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable operand: |published_types|::ProductOperands;
     operand.source_span = |published|::Origin {
         source_id: call.source_id as u64,
@@ -182,7 +186,8 @@ machine selects(
     expected: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: |authored|::EntryImports;
     output.count = 1;
     output.local_count = 1;
@@ -202,14 +207,14 @@ machine selects(
         @mutable output
     );
     |pages|::check(output.package_count == 0);
-    transition result {
+    match result {
         |deferred|::Selection::Refused -> |pages|::check(expected.length == 0 && output.local_count == 0 && output.used == 0 && output.count == 0),
         |deferred|::Selection::Local { ordinal } -> {
             |pages|::check(ordinal == 1 && output.count == 1 && output.local_count == 1 && output.edges[0].ordinal == 1);
             |pages|::check(output.used == expected.length && output.used <= output.paths.length);
             |pages|::check(|bytes|::bytes_equal(@output.paths[..output.used], expected));
         }
-    }
+    };
 }
 
 public machine test_clock_import_follows_the_executed_binding_and_refuses_another_checked_author(
@@ -218,7 +223,8 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     satisfies NativeImportSelectionTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // The Linux poll binding from source/library/system/build.omg.
     let pool: @[u8] = |declarations|::clock_build();
     let text: @[u8] = @pool[2..];
@@ -282,7 +288,8 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
         buffers: @mutable |fixtures|::Buffers,
         span: |syntax|::SyntaxSourceSpan
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows_mut: @mutable [|returned_native|::Binding] = |returned_native|::rows_mut_slice(@mutable buffers.session_buffers.returned_native);
         |pages|::check(rows_mut.length > 0u64);
         rows_mut[0].declaration.selecting_machine = span;
@@ -295,7 +302,8 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     satisfies NativeImportSelectionTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     // The UEFI binding, reduced to take its reflected locator as an argument.
     let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse firmware/platforms/uefi/x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
     mutable input: Page = page_create();

@@ -6,7 +6,7 @@ machine bad_read(
     requires items.length <= 65536u64
 {
     let n: u32 = items.length as u32;
-    match idx <= n {
+    transition idx <= n {
         true -> items[idx as u64],
         false -> 0u64
     }

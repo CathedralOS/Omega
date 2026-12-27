@@ -15,7 +15,8 @@ machine find_machine_block_by_id(
     blocks.count - first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    ensures result <= block_count {
+    ensures result <= block_count
+{
     |machine_graph|::find_machine_block_by_id_top(input, first_block, block_count, block_id, index)
 }
 
@@ -27,17 +28,19 @@ machine validate_rank_value_slice(
 ) -> bool8
     requires offset <= count, first <= input.rank_value_count, count <= input.rank_value_count - first
     requires input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let rv: |canon|::PublishedRankValue = input.rank_values[first + offset];
-            transition rv.value_id != 0u64 && |canon|::is_valid_rank_scalar_spec(rv.spec) {
+            match rv.value_id != 0u64 && |canon|::is_valid_rank_scalar_spec(rv.spec) {
                 true -> validate_rank_value_slice(input, first, count, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine comp_has_block_id(
@@ -49,7 +52,8 @@ machine comp_has_block_id(
 ) -> bool8
     requires offset <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
     requires input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition {
         offset == count -> false,
         input.ranked_blocks[first + offset].block_id == block_id -> true,
@@ -66,7 +70,8 @@ machine comp_has_edge_id(
 ) -> bool8
     requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
     requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition {
         offset == count -> false,
         input.ranked_edges[first + offset].edge_id == edge_id -> true,
@@ -88,8 +93,9 @@ machine validate_ranked_blocks_in_comp(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block, input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let rb: |canon|::PublishedRankedBlock = input.ranked_blocks[first + offset];
@@ -101,12 +107,13 @@ machine validate_ranked_blocks_in_comp(
                 rb.value_count,
                 0u64
             );
-            transition ok {
+            match ok {
                 true -> validate_ranked_blocks_in_comp(input, spec, first, count, expected_width, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_has_cfg_edge(
@@ -120,9 +127,10 @@ machine block_has_cfg_edge(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block, input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
+    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+{
     let src_slot: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, source_block, 0u64);
-    match src_slot < spec.block_count {
+    let outcome: bool8 = match src_slot < spec.block_count {
         false -> false,
         true -> {
             let bslot: u64 = spec.first_block + src_slot;
@@ -153,7 +161,8 @@ machine block_has_cfg_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine case_has_edge(
         input: @|canon|::CanonicalPublishInput,
@@ -165,7 +174,8 @@ machine block_has_cfg_edge(
     ) -> bool8
         requires offset <= cnt_cs, first_cs <= input.case_succ_count, cnt_cs <= input.case_succ_count - first_cs
         requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by cnt_cs - offset {
+        terminates by cnt_cs - offset
+    {
         transition {
             offset == cnt_cs -> false,
             input.case_succs[first_cs + offset].edge_id == edge_id && input.case_succs[first_cs + offset].target_block == target_block -> true,
@@ -193,8 +203,9 @@ machine validate_ranked_edges_in_comp(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block, input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by edge_count - offset {
-    transition offset == edge_count {
+    terminates by edge_count - offset
+{
+    let outcome: bool8 = match offset == edge_count {
         true -> true,
         false -> {
             let re: |canon|::PublishedRankedEdge = input.ranked_edges[edge_first + offset];
@@ -209,12 +220,13 @@ machine validate_ranked_edges_in_comp(
                 re.target_block
             ) && re.value_count == expected_width && re.first_value <= input.rank_value_count && re.value_count <= input.rank_value_count - re.first_value
                 && validate_rank_value_slice(input, re.first_value, re.value_count, 0u64);
-            transition ok {
+            match ok {
                 true -> validate_ranked_edges_in_comp(input, spec, blk_first, blk_count, edge_first, edge_count, expected_width, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_ranked_components(
@@ -232,8 +244,9 @@ machine validate_ranked_components(
     blocks.count, spec.block_count <= input.
     blocks.count - spec.first_block, input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let comp: |canon|::PublishedRankedComponent = input.ranked_components[first + offset];
@@ -241,12 +254,12 @@ machine validate_ranked_components(
             let bc: u64 = comp.block_rank_count;
             let ef: u64 = comp.first_edge;
             let ec: u64 = comp.edge_count;
-            transition bc > 0u64 && bf < |canon|::CANONICAL_MAX_RANKED_BLOCKS && bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf
+            match bc > 0u64 && bf < |canon|::CANONICAL_MAX_RANKED_BLOCKS && bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf
                     && ef <= input.ranked_edge_count && ec <= input.ranked_edge_count - ef {
                 false -> false,
                 true -> {
                     let expected_width: u64 = input.ranked_blocks[bf].value_count;
-                    transition expected_width > 0u64 && expected_width <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && validate_ranked_blocks_in_comp(
+                    match expected_width > 0u64 && expected_width <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && validate_ranked_blocks_in_comp(
                             input,
                             spec,
                             bf,
@@ -260,7 +273,8 @@ machine validate_ranked_components(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strict_edge_in_comp(
@@ -274,17 +288,19 @@ machine is_strict_edge_in_comp(
 ) -> bool8
     requires offset <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
     requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> false,
         false -> {
             let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + offset];
-            transition re.comparison == |canon|::RANK_CMP_STRICT && re.edge_id == edge_id && re.source_block == source && re.target_block == destination {
+            match re.comparison == |canon|::RANK_CMP_STRICT && re.edge_id == edge_id && re.source_block == source && re.target_block == destination {
                 true -> true,
                 false -> is_strict_edge_in_comp(input, first, count, edge_id, source, destination, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strict_ranked_edge(
@@ -299,8 +315,9 @@ machine is_strict_ranked_edge(
     requires spec.first_ranked_component <= input.ranked_component_count
     requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
     requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-    terminates by spec.ranked_component_count - comp_offset {
-    transition comp_offset == spec.ranked_component_count {
+    terminates by spec.ranked_component_count - comp_offset
+{
+    let outcome: bool8 = match comp_offset == spec.ranked_component_count {
         true -> false,
         false -> {
             let comp: |canon|::PublishedRankedComponent = input.ranked_components[spec.first_ranked_component + comp_offset];
@@ -313,12 +330,13 @@ machine is_strict_ranked_edge(
                 destination,
                 0u64
             );
-            transition hit {
+            match hit {
                 true -> true,
                 false -> is_strict_ranked_edge(input, spec, edge_id, source, destination, comp_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_strict_edges_cut_all_cycles(
@@ -333,14 +351,16 @@ machine validate_strict_edges_cut_all_cycles(
     requires spec.first_ranked_component <= input.ranked_component_count
     requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
     requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
+    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+{
     mutable indegree: [u16; |scalar|::MAX_BLOCKS_PER_MACHINE];
     mutable peeled: [bool8; |scalar|::MAX_BLOCKS_PER_MACHINE];
     init_kahn(@mutable indegree[..], @mutable peeled[..], spec.block_count);
-    match build_indegrees(input, spec, @mutable indegree[..], 0u64) {
+    let outcome: bool8 = match build_indegrees(input, spec, @mutable indegree[..], 0u64) {
         false -> false,
         true -> peel_kahn(input, spec, @mutable indegree[..], @mutable peeled[..], spec.block_count)
-    }
+    };
+    outcome
 
     machine init_kahn(
         indegree: @mutable [u16],
@@ -348,15 +368,16 @@ machine validate_strict_edges_cut_all_cycles(
         count: u64
     )
         requires count <= indegree.length, count <= peeled.length
-        terminates by count {
-        transition count > 0u64 {
+        terminates by count
+    {
+        match count > 0u64 {
             true -> {
                 indegree[count - 1u64] = 0u16;
                 peeled[count - 1u64] = false;
                 init_kahn(indegree, peeled, count - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine add_edge_indegree(
@@ -374,8 +395,9 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
-        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES {
-        match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
+        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
+    {
+        let outcome: bool8 = match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
             true -> true,
             false -> {
                 let target: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
@@ -387,7 +409,8 @@ machine validate_strict_edges_cut_all_cycles(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_case_indegrees(
@@ -409,17 +432,19 @@ machine validate_strict_edges_cut_all_cycles(
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-        terminates by cnt_cs - offset {
-        transition offset == cnt_cs {
+        terminates by cnt_cs - offset
+    {
+        let outcome: bool8 = match offset == cnt_cs {
             true -> true,
             false -> {
                 let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + offset];
-                transition add_edge_indegree(input, spec, indegree, cs.edge_id, src_block, cs.target_block) {
+                match add_edge_indegree(input, spec, indegree, cs.edge_id, src_block, cs.target_block) {
                     true -> add_case_indegrees(input, spec, indegree, src_block, first_cs, cnt_cs, offset + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_indegrees(
@@ -437,8 +462,9 @@ machine validate_strict_edges_cut_all_cycles(
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by spec.block_count - index {
-        transition index == spec.block_count {
+        terminates by spec.block_count - index
+    {
+        let outcome: bool8 = match index == spec.block_count {
             true -> true,
             false -> {
                 let bslot: u64 = spec.first_block + index;
@@ -480,12 +506,13 @@ machine validate_strict_edges_cut_all_cycles(
                             |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                         }
                 };
-                transition ok {
+                match ok {
                     true -> build_indegrees(input, spec, indegree, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dec_edge_indegree(
@@ -503,7 +530,8 @@ machine validate_strict_edges_cut_all_cycles(
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indegree.length
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
-        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES {
+        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
+    {
         match is_strict_ranked_edge(input, spec, edge_id, src_block, dst_block, 0u64) {
             true -> {},
             false -> {
@@ -515,7 +543,7 @@ machine validate_strict_edges_cut_all_cycles(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine dec_case_indegrees(
@@ -537,15 +565,16 @@ machine validate_strict_edges_cut_all_cycles(
         requires spec.first_ranked_component <= input.ranked_component_count
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
-        terminates by cnt_cs - offset {
-        transition offset < cnt_cs {
+        terminates by cnt_cs - offset
+    {
+        match offset < cnt_cs {
             true -> {
                 let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + offset];
                 dec_edge_indegree(input, spec, indegree, cs.edge_id, src_block, cs.target_block);
                 dec_case_indegrees(input, spec, indegree, src_block, first_cs, cnt_cs, offset + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine find_zero_indegree(
@@ -556,7 +585,8 @@ machine validate_strict_edges_cut_all_cycles(
     ) -> u64
         requires index <= count, count <= indegree.length, count <= peeled.length
         ensures result <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index == count -> count,
             !peeled[index] && indegree[index] == 0u16 -> index,
@@ -580,12 +610,13 @@ machine validate_strict_edges_cut_all_cycles(
         requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
         requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let unit_value: u64 = find_zero_indegree(@indegree[..], @peeled[..], spec.block_count, 0u64);
-                transition unit_value == spec.block_count || unit_value >= peeled.length {
+                match unit_value == spec.block_count || unit_value >= peeled.length {
                     true -> false,
                     false -> {
                         peeled[unit_value] = true;
@@ -627,6 +658,7 @@ machine validate_strict_edges_cut_all_cycles(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

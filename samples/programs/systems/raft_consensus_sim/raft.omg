@@ -107,10 +107,10 @@ public machine propose(
     command: u64
 )
     crashes? Trap {
-    transition is_leader(node) && node.last < 3 {
+    match is_leader(node) && node.last < 3 {
         true -> append(node, node.last + 1, command),
         false -> failed()
-    }
+    };
 
     machine append(
         node: @mutable Node,
@@ -274,8 +274,21 @@ machine broadcast(
     crashes? Trap {
     transition {
         peer >= 5 -> done(),
-        peer != round.source && connected(cluster.split, round.source, peer) -> send(cluster, round, peer),
+        _ -> broadcast_otherwise(cluster, round, peer)
+    }
+
+    machine broadcast_otherwise(
+    cluster: @mutable Cluster,
+    round: @mutable Round,
+    peer: u64
+)
+    terminates?
+    crashes? Trap requires peer < 5 {
+        let condition_met: bool8 = peer != round.source && connected(cluster.split, round.source, peer);
+        transition {
+            condition_met -> send(cluster, round, peer),
         _ -> broadcast(cluster, round, peer + 1)
+    }
     }
 
     machine send(

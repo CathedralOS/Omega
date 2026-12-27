@@ -60,7 +60,8 @@ public data ExecutionDeclarationsHeader [copy] {
 public machine execution_declarations_consistent(
     handle: ExecutionDeclarationsHeader
 ) -> bool8
-    reaches none {
+    reaches none
+{
     handle.suspension_call_plan_count == handle.suspension_call_plans_len
 }
 
@@ -84,61 +85,69 @@ machine cmp_u32(
     left: u32,
     right: u32
 ) -> i8
-    reaches none {
-    match left < right {
+    reaches none
+{
+    let outcome: i8 = match left < right {
         true -> -1i8,
         _ ->
             match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u64(
     left: u64,
     right: u64
 ) -> i8
-    reaches none {
-    match left < right {
+    reaches none
+{
+    let outcome: i8 = match left < right {
         true -> -1i8,
         _ ->
             match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u8(
     first_byte: u8,
     byte: u8
 ) -> i8
-    reaches none {
-    match first_byte < byte {
+    reaches none
+{
+    let outcome: i8 = match first_byte < byte {
         true -> -1i8,
         _ ->
             match first_byte > byte {
                 true -> 1i8,
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 public machine dynamic_origin_cmp(
     left: TerminalDynamicReferenceOrigin,
     right: TerminalDynamicReferenceOrigin
 ) -> i8
-    reaches none {
+    reaches none
+{
     let kc: i8 = cmp_u8(left.kind, right.kind);
-    match kc != 0i8 {
+    let outcome: i8 = match kc != 0i8 {
         true -> kc,
         _ ->
             match left.kind {
                 0u8 -> cmp_u32(left.argument_index, right.argument_index),
                 _ -> cmp_u64(left.carrier_type, right.carrier_type)
             }
-    }
+    };
+    outcome
 }
 
 // ---- static_reach.rs ----
@@ -169,9 +178,10 @@ public machine static_reach_param_cmp(
     left: StaticReachParameter,
     right: StaticReachParameter
 ) -> i8
-    reaches none {
+    reaches none
+{
     let oc: i8 = cmp_u64(left.owner, right.owner);
-    match oc != 0i8 {
+    let outcome: i8 = match oc != 0i8 {
         true -> oc,
         _ -> {
             let pc: i8 = cmp_u32(left.parameter, right.parameter);
@@ -180,7 +190,8 @@ public machine static_reach_param_cmp(
                 _ -> cmp_u64(left.requirement, right.requirement)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SortedU64SetSliceInsertResult [copy] {
@@ -226,12 +237,13 @@ machine sorted_u64_lower_bound_loop(
     requires upper_bound <= items.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
     reaches none
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < upper_bound - low_index {
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
@@ -239,7 +251,7 @@ machine sorted_u64_lower_bound_loop(
                         true -> {
                             let next_low: u64 = middle_index + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
-                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> sorted_u64_lower_bound_loop(items, target_value, next_low, upper_bound, next_span),
                                 false -> low_index
                             }
@@ -249,7 +261,8 @@ machine sorted_u64_lower_bound_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_set_shift_right_slice_loop(
@@ -259,15 +272,16 @@ machine sorted_set_shift_right_slice_loop(
 )
     requires insert_position <= cursor_index && cursor_index < items.length
     reaches none
-    terminates by cursor_index - insert_position {
-    transition cursor_index <= insert_position {
+    terminates by cursor_index - insert_position
+{
+    match cursor_index <= insert_position {
         true -> {},
         false -> {
             let previous_index: u64 = cursor_index - 1u64;
             items[cursor_index] = items[previous_index];
             sorted_set_shift_right_slice_loop(items, insert_position, previous_index)
         }
-    }
+    };
 }
 
 // Unbounded caller-slice sorted u64 set insertion using O(log N) lower-bound search.
@@ -277,15 +291,16 @@ public machine sorted_set_insert_slice(
     value: u64
 ) -> SortedU64SetSliceInsertResult
     ensures result.length <= items.length
-    reaches none {
-    transition current_length > items.length {
+    reaches none
+{
+    let outcome: SortedU64SetSliceInsertResult = match current_length > items.length {
         true -> SortedU64SetSliceInsertResult { length: items.length, inserted: false, overflowed: true },
         false -> {
             let insert_position: u64 = sorted_u64_lower_bound_loop(@items[..], value, 0u64, current_length, current_length);
-            transition insert_position < current_length && items[insert_position] == value {
+            match insert_position < current_length && items[insert_position] == value {
                 true -> SortedU64SetSliceInsertResult { length: current_length, inserted: false, overflowed: false },
                 false -> {
-                    transition current_length >= items.length {
+                    match current_length >= items.length {
                         true -> SortedU64SetSliceInsertResult { length: current_length, inserted: false, overflowed: true },
                         false -> {
                             sorted_set_shift_right_slice_loop(items, insert_position, current_length);
@@ -300,7 +315,8 @@ public machine sorted_set_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_set_merge_slices_loop(
@@ -323,20 +339,21 @@ machine sorted_set_merge_slices_loop(
     requires output_length <= output_items.length
     ensures result.length <= output_items.length
     reaches none
-    terminates by left_length - left_index + right_length - right_index {
+    terminates by left_length - left_index + right_length - right_index
+{
     let has_left: bool8 = left_index < left_length;
     let has_right: bool8 = right_index < right_length;
-    transition !has_left && !has_right {
+    let outcome: SortedU64SetSliceUnionResult = match !has_left && !has_right {
         true -> SortedU64SetSliceUnionResult { length: output_length, overflowed: overflowed },
         false -> {
-            transition output_length >= output_items.length {
+            match output_length >= output_items.length {
                 true -> SortedU64SetSliceUnionResult { length: output_length, overflowed: true },
                 false -> {
-                    transition has_left && has_right {
+                    match has_left && has_right {
                         true -> {
                             let left_value: u64 = left_items[left_index];
                             let right_value: u64 = right_items[right_index];
-                            transition left_value == right_value {
+                            match left_value == right_value {
                                 true -> {
                                     output_items[output_length] = left_value;
                                     sorted_set_merge_slices_loop(
@@ -352,7 +369,7 @@ machine sorted_set_merge_slices_loop(
                                     )
                                 },
                                 false -> {
-                                    transition left_value < right_value {
+                                    match left_value < right_value {
                                         true -> {
                                             output_items[output_length] = left_value;
                                             sorted_set_merge_slices_loop(
@@ -386,7 +403,7 @@ machine sorted_set_merge_slices_loop(
                             }
                         },
                         false -> {
-                            transition has_left {
+                            match has_left {
                                 true -> {
                                     output_items[output_length] = left_items[left_index];
                                     sorted_set_merge_slices_loop(
@@ -421,7 +438,8 @@ machine sorted_set_merge_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice O(N + M) sorted set union.
@@ -435,7 +453,8 @@ public machine sorted_set_union_slices(
     output_items: @mutable [u64]
 ) -> SortedU64SetSliceUnionResult
     ensures result.length <= output_items.length
-    reaches none {
+    reaches none
+{
     let bounded_left_length: u64 = match left_length <= left_items.length {
         true -> left_length,
         false -> left_items.length
@@ -462,14 +481,15 @@ machine copy_u64_prefix_loop(
     requires count <= destination_items.length
     requires cursor_index <= count
     reaches none
-    terminates by count - cursor_index {
-    transition cursor_index < count {
+    terminates by count - cursor_index
+{
+    match cursor_index < count {
         false -> {},
         true -> {
             destination_items[cursor_index] = source_items[cursor_index];
             copy_u64_prefix_loop(source_items, count, cursor_index + 1u64, destination_items)
         }
-    }
+    };
 }
 
 public machine static_reach_term_union_slices(
@@ -490,7 +510,8 @@ public machine static_reach_term_union_slices(
 ) -> StaticReachTermUnionSlicesResult
     ensures result.services_length <= output_services.length
     ensures result.parameters_length <= output_parameters.length
-    reaches none {
+    reaches none
+{
     let services_union: SortedU64SetSliceUnionResult = sorted_set_union_slices(
         left_services,
         left_services_length,
@@ -525,14 +546,16 @@ public machine static_operational_term_normalize_slices(
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
-    reaches none {
-    transition concrete || parameters_overflowed || parameters_length > parameters.length || parameters_length > output_parameters.length {
+    reaches none
+{
+    let outcome: StaticOperationalTermSlicesResult = match concrete || parameters_overflowed || parameters_length > parameters.length || parameters_length > output_parameters.length {
         true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
         false -> {
             copy_u64_prefix_loop(parameters, parameters_length, 0u64, output_parameters);
             StaticOperationalTermSlicesResult { concrete: false, parameters_length: parameters_length }
         }
-    }
+    };
+    outcome
 }
 
 public machine static_operational_term_union_slices(
@@ -547,8 +570,9 @@ public machine static_operational_term_union_slices(
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
-    reaches none {
-    transition left_concrete || right_concrete {
+    reaches none
+{
+    let outcome: StaticOperationalTermSlicesResult = match left_concrete || right_concrete {
         true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
         false -> {
             let merged: SortedU64SetSliceUnionResult = sorted_set_union_slices(
@@ -565,7 +589,8 @@ public machine static_operational_term_union_slices(
                 false -> StaticOperationalTermSlicesResult { concrete: false, parameters_length: merged.length }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine static_reach_summary_merge_slices(
@@ -637,7 +662,8 @@ public machine static_reach_summary_merge_slices(
     ensures result.crash_trap.parameters_length <= output_crash_trap_parameters.length
     ensures result.crash_abort.parameters_length <= output_crash_abort_parameters.length
     ensures result.termination.parameters_length <= output_termination_parameters.length
-    reaches none {
+    reaches none
+{
     let merged_term: StaticReachTermUnionSlicesResult = static_reach_term_union_slices(
         left_services,
         left_services_length,
@@ -771,8 +797,9 @@ public data TerminalTaskActivationDemandHeader [copy] {
 public machine activation_origin_storage(
     origin: TerminalActivationOrigin
 ) -> u8
-    reaches none {
-    match origin.kind {
+    reaches none
+{
+    transition origin.kind {
         0u8 -> origin.task_runtime.storage,
         _ -> origin.caller.storage
     }
@@ -781,7 +808,8 @@ public machine activation_origin_storage(
 public machine task_activation_demand_storage(
     demand: TerminalTaskActivationDemandHeader
 ) -> u8
-    reaches none {
+    reaches none
+{
     activation_origin_storage(demand.origin)
 }
 
@@ -790,7 +818,8 @@ public machine prepared_activation_selected_body_ok(
     entry: TerminalPreparedActivationEntry,
     desc: BoundaryPrepareDescriptor
 ) -> bool8
-    reaches none {
+    reaches none
+{
     desc.boundary_id == entry.preparation && desc.has_declaration && desc.execution_kind == 1u8 && desc.arg_count == 4u32 && desc.arg0_kind == 0u8
         && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && (entry.storage == STORAGE_FIXED
         || entry.storage == STORAGE_SPLIT) && desc.arg3_storage == entry.storage && desc.arg2_machine == entry.entry_machine

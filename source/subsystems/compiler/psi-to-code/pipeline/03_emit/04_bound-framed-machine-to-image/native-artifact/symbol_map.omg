@@ -50,7 +50,8 @@ machine row_less_than(
     left: SymbolMapRow,
     right: SymbolMapRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.text_offset < right.text_offset || (left.text_offset == right.text_offset && left.machine_id < right.machine_id)
 }
 
@@ -60,15 +61,17 @@ machine rows_sorted_by_text_offset(
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
     reaches none
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match rows[index].text_offset < rows[index - 1u64].text_offset {
                 true -> false,
                 false -> rows_sorted_by_text_offset(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine init_order_indices(
@@ -78,14 +81,15 @@ machine init_order_indices(
 )
     requires row_count <= order.length && index <= row_count
     reaches none
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    match index < row_count {
         false -> {},
         true -> {
             order[index] = index;
             init_order_indices(order, row_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine sort_order_indices(
@@ -94,27 +98,30 @@ machine sort_order_indices(
     row_count: u64
 )
     requires row_count == rows.length && row_count <= order.length
-    reaches none {
-    transition row_count > 1u64 {
+    reaches none
+{
+    match row_count > 1u64 {
         true -> {
             build_heap(rows, order, row_count, row_count / 2u64);
             drain_heap(rows, order, row_count)
         },
         false -> {}
-    }
+    };
 
     machine order_entry_less(
         rows: @[SymbolMapRow],
         left_index: u64,
         right_index: u64
     ) -> bool8
-        reaches none {
-        match left_index < rows.length && right_index < rows.length {
+        reaches none
+    {
+        let outcome: bool8 = match left_index < rows.length && right_index < rows.length {
             true ->
                 row_less_than(rows[left_index], rows[right_index]) || (rows[left_index].text_offset == rows[right_index].text_offset && rows[left_index].machine_id == rows[right_index].machine_id
                     && left_index < right_index),
             false -> left_index < right_index
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -125,9 +132,10 @@ machine sort_order_indices(
     )
         requires heap_count <= order.length && root_index < heap_count
         reaches none
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_count - tail_count;
@@ -141,7 +149,7 @@ machine sort_order_indices(
                     },
                     false -> left_child
                 };
-                transition heap_count - best_child < heap_count - root_index && order_entry_less(rows, order[root_index], order[best_child]) {
+                match heap_count - best_child < heap_count - root_index && order_entry_less(rows, order[root_index], order[best_child]) {
                     true -> {
                         let saved_entry: u64 = order[root_index];
                         order[root_index] = order[best_child];
@@ -152,7 +160,7 @@ machine sort_order_indices(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -163,15 +171,16 @@ machine sort_order_indices(
     )
         requires heap_count <= order.length && cursor <= heap_count
         reaches none
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
                 sift_down(rows, order, heap_count, next_root);
                 build_heap(rows, order, heap_count, next_root)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -181,8 +190,9 @@ machine sort_order_indices(
     )
         requires remaining <= order.length
         reaches none
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let top_entry: u64 = order[0u64];
@@ -192,7 +202,7 @@ machine sort_order_indices(
                 drain_heap(rows, order, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -207,14 +217,16 @@ machine write_byte(
     value: u8
 ) -> WriteCursor
     ensures result.position <= output.length
-    reaches none {
-    match position < output.length {
+    reaches none
+{
+    let outcome: WriteCursor = match position < output.length {
         true -> {
             output[position] = value;
             WriteCursor { ok: true, position: position + 1u64 }
         },
         false -> WriteCursor { ok: false, position: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine write_raw_bytes(
@@ -223,14 +235,16 @@ machine write_raw_bytes(
     position: u64
 ) -> WriteCursor
     ensures result.position <= output.length
-    reaches none {
-    match source.length <= output.length && position <= output.length - source.length {
+    reaches none
+{
+    let outcome: WriteCursor = match source.length <= output.length && position <= output.length - source.length {
         false -> WriteCursor { ok: false, position: 0u64 },
         true -> {
             copy_loop(source, @mutable output[position..position + source.length], 0u64);
             WriteCursor { ok: true, position: position + source.length }
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         source: @[u8],
@@ -240,14 +254,15 @@ machine write_raw_bytes(
         requires source.length == destination.length
         requires byte_index <= source.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_loop(source, destination, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -259,8 +274,9 @@ machine write_tsv_field(
     position: u64
 ) -> WriteCursor
     ensures result.position <= output.length
-    reaches none {
-    transition raw_bytes.length == 0u64 {
+    reaches none
+{
+    let outcome: WriteCursor = match raw_bytes.length == 0u64 {
         true -> write_byte(output, position, 45u8),
         false ->
             match raw_bytes.length <= output.length && position <= output.length - raw_bytes.length {
@@ -270,7 +286,8 @@ machine write_tsv_field(
                     WriteCursor { ok: true, position: position + raw_bytes.length }
                 }
             }
-    }
+    };
+    outcome
 
     machine sanitize_loop(
         source: @[u8],
@@ -280,8 +297,9 @@ machine write_tsv_field(
         requires source.length == destination.length
         requires byte_index <= source.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
             true -> {
                 let raw_byte: u8 = source[byte_index];
                 let sanitized_byte: u8 = match raw_byte == 9u8 || raw_byte == 10u8 || raw_byte == 13u8 {
@@ -292,7 +310,7 @@ machine write_tsv_field(
                 sanitize_loop(source, destination, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -302,8 +320,9 @@ machine write_u64_decimal(
     position: u64
 ) -> WriteCursor
     ensures result.position <= output.length
-    reaches none {
-    transition value == 0u64 {
+    reaches none
+{
+    let outcome: WriteCursor = match value == 0u64 {
         true -> write_byte(output, position, 48u8),
         false -> {
             mutable reversed_digits: [u8; 24];
@@ -316,7 +335,8 @@ machine write_u64_decimal(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_digits(
         remaining: u64,
@@ -326,14 +346,16 @@ machine write_u64_decimal(
         requires written <= digits.length
         ensures result <= digits.length
         reaches none
-        terminates by digits.length - written {
-        transition remaining == 0u64 || written >= digits.length {
+        terminates by digits.length - written
+    {
+        let outcome: u64 = match remaining == 0u64 || written >= digits.length {
             true -> written,
             false -> {
                 digits[written] = (48u64 + (remaining % 10u64)) as u8;
                 collect_digits(remaining / 10u64, digits, written + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_reversed(
@@ -346,14 +368,15 @@ machine write_u64_decimal(
         requires digit_count == destination.length
         requires digit_index <= digit_count
         reaches none
-        terminates by digit_count - digit_index {
-        transition digit_index < digit_count {
+        terminates by digit_count - digit_index
+    {
+        match digit_index < digit_count {
             true -> {
                 destination[digit_index] = digits[digit_count - 1u64 - digit_index];
                 emit_reversed(digits, digit_count, destination, digit_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -363,17 +386,19 @@ machine write_u64_then_tab(
     cursor: WriteCursor
 ) -> WriteCursor
     ensures result.position <= output.length
-    reaches none {
-    transition !cursor.ok {
+    reaches none
+{
+    let outcome: WriteCursor = match !cursor.ok {
         true -> WriteCursor { ok: false, position: 0u64 },
         false -> {
             let number: WriteCursor = write_u64_decimal(value, output, cursor.position);
-            transition !number.ok {
+            match !number.ok {
                 true -> WriteCursor { ok: false, position: 0u64 },
                 false -> write_byte(output, number.position, 9u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_single_row(
@@ -384,9 +409,11 @@ machine write_single_row(
     start_position: u64
 ) -> SymbolMapRenderResult
     ensures result.bytes_written <= output.length
-    reaches none {
-    transition row.symbol_name.len <= text_pool.length && row.symbol_name.start <= text_pool.length - row.symbol_name.len && row.label.len <= text_pool.length
-            && row.label.start <= text_pool.length - row.label.len && row.declaration.len <= text_pool.length && row.declaration.start <= text_pool.length - row.declaration.len {
+    reaches none
+{
+    let outcome: SymbolMapRenderResult = match row.symbol_name.len <= text_pool.length && row.symbol_name.start <= text_pool.length - row.symbol_name.len
+            && row.label.len <= text_pool.length && row.label.start <= text_pool.length - row.label.len && row.declaration.len <= text_pool.length
+            && row.declaration.start <= text_pool.length - row.declaration.len {
         false -> SymbolMapRenderResult {
                 status: SYMBOL_MAP_ERR_INVALID_SPAN,
                 bytes_written: 0u64,
@@ -404,17 +431,19 @@ machine write_single_row(
             let after_machine_id: WriteCursor = write_u64_then_tab(row.machine_id, output, after_symbol_tab);
             let after_offset: WriteCursor = write_u64_then_tab(row.text_offset, output, after_machine_id);
             let after_bytes: WriteCursor = write_u64_then_tab(row.byte_count, output, after_offset);
-            transition after_bytes.ok {
+            match after_bytes.ok {
                 false -> capacity_error(),
                 true -> write_label_and_declaration(row.machine_id, label_slice, declaration_slice, use_fallback_label, output, after_bytes.position)
             }
         }
-    }
+    };
+    outcome
 
     machine capacity_error(
     ) -> SymbolMapRenderResult
         ensures result.bytes_written == 0u64
-        reaches none {
+        reaches none
+    {
         SymbolMapRenderResult {
             status: SYMBOL_MAP_ERR_CAPACITY,
             bytes_written: 0u64,
@@ -431,7 +460,8 @@ machine write_single_row(
         position: u64
     ) -> SymbolMapRenderResult
         ensures result.bytes_written <= output.length
-        reaches none {
+        reaches none
+    {
         let step_label: WriteCursor = match use_fallback_label && label_slice.length == 0u64 {
             true -> {
                 let prefix_cursor: WriteCursor = write_raw_bytes("Terminal machine ", output, position);
@@ -442,19 +472,19 @@ machine write_single_row(
             },
             false -> write_tsv_field(label_slice, output, position)
         };
-        transition step_label.ok {
+        let outcome: SymbolMapRenderResult = match step_label.ok {
             false -> capacity_error(),
             true -> {
                 let step_tab_five: WriteCursor = write_byte(output, step_label.position, 9u8);
-                transition step_tab_five.ok {
+                match step_tab_five.ok {
                     false -> capacity_error(),
                     true -> {
                         let step_decl: WriteCursor = write_tsv_field(declaration_slice, output, step_tab_five.position);
-                        transition step_decl.ok {
+                        match step_decl.ok {
                             false -> capacity_error(),
                             true -> {
                                 let step_newline: WriteCursor = write_byte(output, step_decl.position, 10u8);
-                                transition step_newline.ok {
+                                match step_newline.ok {
                                     false -> capacity_error(),
                                     true -> SymbolMapRenderResult {
                                             status: SYMBOL_MAP_OK,
@@ -467,7 +497,8 @@ machine write_single_row(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -479,10 +510,11 @@ machine render_impl(
     output: @mutable [u8]
 ) -> SymbolMapRenderResult
     ensures result.bytes_written <= output.length
-    reaches none {
+    reaches none
+{
     let header: [u8; 76] = symbol_map_header();
     let header_cursor: WriteCursor = write_raw_bytes(@header[..], output, 0u64);
-    transition header_cursor.ok {
+    let outcome: SymbolMapRenderResult = match header_cursor.ok {
         false -> SymbolMapRenderResult {
                 status: SYMBOL_MAP_ERR_CAPACITY,
                 bytes_written: 0u64,
@@ -493,7 +525,7 @@ machine render_impl(
                 true -> true,
                 false -> rows_sorted_by_text_offset(rows, 1u64)
             };
-            transition already_sorted {
+            match already_sorted {
                 true -> emit_rows_direct(text_pool, rows, use_fallback_label, output, 0u64, header_cursor.position),
                 false ->
                     match rows.length <= order_scratch.length {
@@ -510,7 +542,8 @@ machine render_impl(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_rows_direct(
         text_pool: @[u8],
@@ -523,8 +556,9 @@ machine render_impl(
         requires row_index <= rows.length && position <= output.length
         ensures result.bytes_written <= output.length
         reaches none
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: SymbolMapRenderResult = match row_index < rows.length {
             false -> SymbolMapRenderResult {
                     status: SYMBOL_MAP_OK,
                     bytes_written: position,
@@ -532,12 +566,13 @@ machine render_impl(
                 },
             true -> {
                 let row_result: SymbolMapRenderResult = write_single_row(text_pool, rows[row_index], use_fallback_label, output, position);
-                transition row_result.status == SYMBOL_MAP_OK {
+                match row_result.status == SYMBOL_MAP_OK {
                     false -> row_result,
                     true -> emit_rows_direct(text_pool, rows, use_fallback_label, output, row_index + 1u64, row_result.bytes_written)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_rows_ordered(
@@ -552,8 +587,9 @@ machine render_impl(
         requires rows.length <= order.length && cursor_index <= rows.length && position <= output.length
         ensures result.bytes_written <= output.length
         reaches none
-        terminates by rows.length - cursor_index {
-        transition cursor_index < rows.length {
+        terminates by rows.length - cursor_index
+    {
+        let outcome: SymbolMapRenderResult = match cursor_index < rows.length {
             false -> SymbolMapRenderResult {
                     status: SYMBOL_MAP_OK,
                     bytes_written: position,
@@ -561,7 +597,7 @@ machine render_impl(
                 },
             true -> {
                 let row_index: u64 = order[cursor_index];
-                transition row_index < rows.length {
+                match row_index < rows.length {
                     false -> SymbolMapRenderResult {
                             status: SYMBOL_MAP_ERR_INVALID_INPUT,
                             bytes_written: 0u64,
@@ -569,14 +605,15 @@ machine render_impl(
                         },
                     true -> {
                         let row_result: SymbolMapRenderResult = write_single_row(text_pool, rows[row_index], use_fallback_label, output, position);
-                        transition row_result.status == SYMBOL_MAP_OK {
+                        match row_result.status == SYMBOL_MAP_OK {
                             false -> row_result,
                             true -> emit_rows_ordered(text_pool, rows, order, use_fallback_label, output, cursor_index + 1u64, row_result.bytes_written)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -588,7 +625,8 @@ public machine render_symbol_map_rows(
     output: @mutable [u8]
 ) -> SymbolMapRenderResult
     ensures result.bytes_written <= output.length
-    reaches none {
+    reaches none
+{
     render_impl(text_pool, rows, false, order_scratch, output)
 }
 
@@ -602,6 +640,7 @@ public machine render_machine_symbol_map(
     output: @mutable [u8]
 ) -> SymbolMapRenderResult
     ensures result.bytes_written <= output.length
-    reaches none {
+    reaches none
+{
     render_impl(text_pool, rows, !has_provenance, order_scratch, output)
 }

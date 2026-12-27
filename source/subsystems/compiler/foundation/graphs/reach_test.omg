@@ -36,7 +36,8 @@ public trait ReachTests {
 public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap;
 
 public machine with_reach_workspace<const Test: ReachTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReachTestBufs;
     Test(@mutable bufs);
 }
@@ -44,7 +45,8 @@ public machine with_reach_workspace<const Test: ReachTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -54,7 +56,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -74,13 +77,25 @@ machine copy_u32_into(
     index: u64
 )
     requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index < source.length {
-        true -> {
-            destination[base + index] = source[index];
-            copy_u32_into(destination, source, base, index + 1u64)
-        },
+        true -> copy_u32_into_advance(destination, source, base, index),
         _ -> {}
+    }
+
+    machine copy_u32_into_advance(
+        destination: @mutable [u32],
+        source: @[u32],
+        base: u64,
+        index: u64
+    )
+        requires index <= source.length && base <= destination.length && source.length <= destination.length - base
+        terminates by source.length - index
+        requires index < source.length
+    {
+        destination[base + index] = source[index];
+        copy_u32_into(destination, source, base, index + 1u64)
     }
 }
 
@@ -89,7 +104,8 @@ machine test_reach_add_row(
     fixed: @[u32],
     deps: @[u32]
 ) -> bool8 {
-    match bufs.row_count < 16u64 && bufs.in_fixed_len <= 64u64 && fixed.length <= 64u64 - bufs.in_fixed_len && bufs.in_deps_len <= 64u64 && deps.length <= 64u64 - bufs.in_deps_len {
+    let outcome: bool8 = match bufs.row_count < 16u64 && bufs.in_fixed_len <= 64u64 && fixed.length <= 64u64 - bufs.in_fixed_len && bufs.in_deps_len <= 64u64
+            && deps.length <= 64u64 - bufs.in_deps_len {
         true -> {
             let row: u64 = bufs.row_count;
             let fstart: u64 = bufs.in_fixed_len;
@@ -110,7 +126,8 @@ machine test_reach_add_row(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine test_reach_resolve(
@@ -149,7 +166,8 @@ public machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_reach_reset(buffers);
     let empty_result: |rch|::ReachCsrResult = test_reach_resolve(buffers);
     require_true(empty_result.status == |rch|::REACH_OK && empty_result.out_items_len == 0u64);
@@ -171,7 +189,8 @@ public machine test_staggered_children_keep_earlier_contribution(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 2] = [1u32, 2u32];
@@ -200,7 +219,8 @@ public machine test_shared_children_and_duplicate_edges(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let f0: [u32; 1] = [3u32];
@@ -227,7 +247,8 @@ public machine test_resolved_edges_leave_each_missing_dependency_outstanding(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_reach_reset(buffers);
     let first: [u32; 1] = [11u32];
     let last: [u32; 1] = [22u32];
@@ -258,7 +279,8 @@ public machine test_cycles_missing_and_invalid_dependencies(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u32; 1] = [0u32];
 
     // 2-cycle: 0 -> 1, 1 -> 0
@@ -290,7 +312,8 @@ public machine test_pass_through_chain_aliases_canonical_child_output(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_reach_reset(bufs);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 1] = [1u32];
@@ -325,14 +348,28 @@ machine csr_slice_matches_step(
     exp_idx: u64
 ) -> bool8
     requires cursor <= end && end <= out_items.length && exp_idx <= expected.length
-    terminates by end - cursor {
+    terminates by end - cursor
+{
     transition cursor == end {
         true -> exp_idx == expected.length,
-        false ->
-            match exp_idx < expected.length && out_items[cursor] == expected[exp_idx] {
-                false -> false,
-                true -> csr_slice_matches_step(cursor + 1u64, end, out_items, expected, exp_idx + 1u64)
-            }
+        false -> csr_slice_matches_step_advance(cursor, end, out_items, expected, exp_idx)
+    }
+
+    machine csr_slice_matches_step_advance(
+        cursor: u64,
+        end: u64,
+        out_items: @[u32],
+        expected: @[u32],
+        exp_idx: u64
+    ) -> bool8
+        requires cursor <= end && end <= out_items.length && exp_idx <= expected.length
+        terminates by end - cursor
+        requires cursor != end
+    {
+        transition exp_idx < expected.length && out_items[cursor] == expected[exp_idx] {
+            false -> false,
+            true -> csr_slice_matches_step(cursor + 1u64, end, out_items, expected, exp_idx + 1u64)
+        }
     }
 }
 
@@ -343,7 +380,7 @@ machine csr_row_matches(
     row: u64,
     expected: @[u32]
 ) -> bool8 {
-    match row < out_start.length && row < out_end.length {
+    let outcome: bool8 = match row < out_start.length && row < out_end.length {
         false -> false,
         true -> {
             let slice: u64 = out_start[row] as u64;
@@ -353,7 +390,8 @@ machine csr_row_matches(
                 true -> csr_slice_matches_step(slice, entry, out_items, expected, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_eighty_chain_step(
@@ -367,26 +405,42 @@ machine init_eighty_chain_step(
     requires 1u64 <= index && index <= 78u64
     requires 80u64 <= row_fixed_start.length && 80u64 <= row_fixed_end.length
     requires 82u64 <= in_deps.length && 80u64 <= row_dep_start.length && 80u64 <= row_dep_end.length
-    terminates by 78u64 - index {
+    terminates by 78u64 - index
+{
     transition index == 78u64 {
         true -> {},
-        false -> {
-            match index == 40u64 {
-                true -> {
-                    row_fixed_start[index] = 1u32;
-                    row_fixed_end[index] = 2u32;
-                },
-                false -> {
-                    row_fixed_start[index] = 0u32;
-                    row_fixed_end[index] = 0u32;
-                }
-            };
-            let dep_slot: u64 = 2u64 + index;
-            in_deps[dep_slot] = (index + 1u64) as u32;
-            row_dep_start[index] = dep_slot as u32;
-            row_dep_end[index] = (dep_slot + 1u64) as u32;
-            init_eighty_chain_step(index + 1u64, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
-        }
+        false -> init_eighty_chain_step_advance(index, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
+    }
+
+    machine init_eighty_chain_step_advance(
+        index: u64,
+        row_fixed_start: @mutable [u32],
+        row_fixed_end: @mutable [u32],
+        in_deps: @mutable [u32],
+        row_dep_start: @mutable [u32],
+        row_dep_end: @mutable [u32]
+    )
+        requires 1u64 <= index && index <= 78u64
+        requires 80u64 <= row_fixed_start.length && 80u64 <= row_fixed_end.length
+        requires 82u64 <= in_deps.length && 80u64 <= row_dep_start.length && 80u64 <= row_dep_end.length
+        terminates by 78u64 - index
+        requires index != 78u64
+    {
+        match index == 40u64 {
+            true -> {
+                row_fixed_start[index] = 1u32;
+                row_fixed_end[index] = 2u32;
+            },
+            false -> {
+                row_fixed_start[index] = 0u32;
+                row_fixed_end[index] = 0u32;
+            }
+        };
+        let dep_slot: u64 = 2u64 + index;
+        in_deps[dep_slot] = (index + 1u64) as u32;
+        row_dep_start[index] = dep_slot as u32;
+        row_dep_end[index] = (dep_slot + 1u64) as u32;
+        init_eighty_chain_step(index + 1u64, row_fixed_start, row_fixed_end, in_deps, row_dep_start, row_dep_end)
     }
 }
 
@@ -394,7 +448,8 @@ public machine test_reach_resolve_csr_eighty_rows_and_fail_closed_twins(
     _bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-row DAG (exceeding REACH_MAX_ROWS=64):
     // - row 0: fixed [900], deps [1, 78, 1] (duplicate dep on row 1)
     // - rows 1..77: pass-through chain idx -> idx+1, with row 40 adding fixed [400]

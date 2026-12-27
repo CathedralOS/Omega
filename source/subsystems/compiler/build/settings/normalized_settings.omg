@@ -101,7 +101,8 @@ public machine elf_selections_empty(
 public machine elf_selections_count(
     selections: ElfInterpreterSelections
 ) -> u64
-    ensures result <= 2u64 {
+    ensures result <= 2u64
+{
     let arm64_count: u64 = match selections.has_linux_arm64 {
         true -> 1u64,
         _ -> 0u64
@@ -117,7 +118,7 @@ public machine elf_selections_explicit(
     selections: ElfInterpreterSelections,
     target: u8
 ) -> OptElfInterpreterPlan {
-    match target {
+    let outcome: OptElfInterpreterPlan = match target {
         1u8 -> {
             match selections.has_linux_arm64 {
                 true -> OptElfInterpreterPlan { some: true, plan: selections.linux_arm64 },
@@ -131,7 +132,8 @@ public machine elf_selections_explicit(
             }
         },
         _ -> OptElfInterpreterPlan { some: false, plan: empty_elf_plan() }
-    }
+    };
+    outcome
 }
 
 public machine elf_selections_effective(
@@ -139,7 +141,7 @@ public machine elf_selections_effective(
     target: u8
 ) -> OptElfInterpreterPlan {
     let explicit_plan: OptElfInterpreterPlan = elf_selections_explicit(selections, target);
-    transition explicit_plan.some {
+    let outcome: OptElfInterpreterPlan = match explicit_plan.some {
         true -> explicit_plan,
         _ -> {
             let default_plan: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(target);
@@ -148,14 +150,15 @@ public machine elf_selections_effective(
                 _ -> OptElfInterpreterPlan { some: false, plan: default_plan }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine elf_selections_set_explicit(
     selections: ElfInterpreterSelections,
     plan: |el|::NormalizedElfInterpreterPlan
 ) -> ElfInterpreterSelections {
-    transition plan.error != |el|::ELF_LOADER_OK {
+    let outcome: ElfInterpreterSelections = match plan.error != |el|::ELF_LOADER_OK {
         true -> selections,
         _ -> {
             match plan.target {
@@ -176,7 +179,8 @@ public machine elf_selections_set_explicit(
                 _ -> selections
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluated_build_settings_default(
@@ -200,11 +204,11 @@ public machine x86_deployment_claim_features(
     profile: u8
 ) -> |xf|::X86FeatureSet {
     let has_native: bool8 = |tp|::profile_has_native_realization(profile);
-    transition !has_native {
+    let outcome: |xf|::X86FeatureSet = match !has_native {
         true -> |xf|::x86_set_empty(),
         _ -> {
             let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
-            transition native_target.architecture != |tp|::ARCH_X86_64 {
+            match native_target.architecture != |tp|::ARCH_X86_64 {
                 true -> |xf|::x86_set_empty(),
                 _ ->
                     match claim {
@@ -222,7 +226,8 @@ public machine x86_deployment_claim_features(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_row_policies(
@@ -230,7 +235,8 @@ public machine cpu_feature_row_policies(
     preset: u8,
     overrides: @[|cfp|::CpuFeatureOverride]
 ) -> |cfp|::TargetCpuFeaturePoliciesResult {
-    transition preset > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(row.profile) || row.override_count > overrides.length || row.override_start > overrides.length - row.override_count {
+    let outcome: |cfp|::TargetCpuFeaturePoliciesResult = match preset > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(row.profile) || row.override_count > overrides.length
+            || row.override_start > overrides.length - row.override_count {
         true ->
             |cfp|::TargetCpuFeaturePoliciesResult {
                 error: |cfp|::CPU_POLICY_ERR_CONFLICT,
@@ -243,7 +249,8 @@ public machine cpu_feature_row_policies(
                 x86_deployment_claim_features(preset, row.profile),
                 @overrides[row.override_start..row.override_start + row.override_count]
             )
-    }
+    };
+    outcome
 }
 
 public machine cpu_feature_policies_for(
@@ -252,7 +259,7 @@ public machine cpu_feature_policies_for(
     overrides: @[|cfp|::CpuFeatureOverride],
     profile: u8
 ) -> CpuFeaturePoliciesLookupResult {
-    transition settings.x86_deployment_claim > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(profile) {
+    let outcome: CpuFeaturePoliciesLookupResult = match settings.x86_deployment_claim > X86_CLAIM_AVX512F || !|tp|::profile_is_valid(profile) {
         true ->
             CpuFeaturePoliciesLookupResult {
                 error: |cfp|::CPU_POLICY_ERR_CONFLICT,
@@ -261,7 +268,8 @@ public machine cpu_feature_policies_for(
                 policies: |cfp|::TargetCpuFeaturePolicies { .. }
             },
         false -> find_row(settings.x86_deployment_claim, rows, overrides, profile, 0u64)
-    }
+    };
+    outcome
 
     machine find_row(
         preset: u8,
@@ -271,8 +279,9 @@ public machine cpu_feature_policies_for(
         row_index: u64
     ) -> CpuFeaturePoliciesLookupResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: CpuFeaturePoliciesLookupResult = match row_index < rows.length {
             true ->
                 match rows[row_index].profile == profile {
                     true -> {
@@ -300,7 +309,8 @@ public machine cpu_feature_policies_for(
                     policies: resolved.policies
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -312,7 +322,7 @@ public machine x86_deployment_claim_admit_for(
 ) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
     let invalid_profile: bool8 = has_profile && !|tp|::profile_is_valid(profile);
-    transition claim > X86_CLAIM_AVX512F || invalid_profile {
+    let outcome: X86DeploymentAdmitResult = match claim > X86_CLAIM_AVX512F || invalid_profile {
         true -> X86DeploymentAdmitResult {
                 status: X86_CLAIM_ADMIT_ERR,
                 error_code: |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE,
@@ -320,7 +330,7 @@ public machine x86_deployment_claim_admit_for(
             },
         _ -> {
             let admits_scalar_fma: bool8 = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
-            transition !admits_scalar_fma || !has_profile || !|tp|::profile_has_native_realization(profile) {
+            match !admits_scalar_fma || !has_profile || !|tp|::profile_has_native_realization(profile) {
                 true -> X86DeploymentAdmitResult {
                         status: X86_CLAIM_ADMIT_NONE,
                         error_code: |xf|::X86_FMA_OK,
@@ -328,7 +338,7 @@ public machine x86_deployment_claim_admit_for(
                     },
                 _ -> {
                     let native_target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_arm64());
-                    transition native_target.architecture != |tp|::ARCH_X86_64 {
+                    match native_target.architecture != |tp|::ARCH_X86_64 {
                         true -> X86DeploymentAdmitResult {
                                 status: X86_CLAIM_ADMIT_NONE,
                                 error_code: |xf|::X86_FMA_OK,
@@ -358,5 +368,6 @@ public machine x86_deployment_claim_admit_for(
                 }
             }
         }
-    }
+    };
+    outcome
 }

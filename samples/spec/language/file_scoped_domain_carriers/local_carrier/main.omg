@@ -3,10 +3,10 @@ use actual.omg;
 
 public machine main()
     crashes? Trap {
-    transition |decoy|::unrelated() && |actual|::read() == 73 {
+    match |decoy|::unrelated() && |actual|::read() == 73 {
         true -> {},
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

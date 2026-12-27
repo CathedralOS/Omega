@@ -211,7 +211,8 @@ machine main(
     )
         requires index < 8
         terminates by index -> |nat|::Nat::IncreasingTo(8) {
-        transition total_count(@main.study, index) < 10.0 {
+        let selected_branch: bool8 = total_count(@main.study, index) < 10.0;
+        transition selected_branch {
             true -> exclude(main, index, 2),
             false -> zero_group(main, index, left, right)
         }
@@ -460,9 +461,14 @@ machine base_mean(
         requires sample <= 6
         terminates by sample -> |nat|::Nat::IncreasingTo(6) {
         transition sample < 6 {
-            true -> scan(study, gene, sample + 1, total + |model|::count(study, gene, sample) / |model|::factor(study, sample)),
+            true -> scan_advance(study, gene, sample, total),
             false -> (total / 6.0)
         }
+
+        machine scan_advance(study: @|model|::Study, gene: u64, sample: u64, total: f64) -> f64
+        requires sample <= 6
+        terminates by sample -> |nat|::Nat::IncreasingTo(6)
+            requires sample < 6 { scan(study, gene, sample + 1, total + |model|::count(study, gene, sample) / |model|::factor(study, sample)) }
     }
 }
 
@@ -543,9 +549,7 @@ machine adjustment(
     study: @|model|::Study,
     gene: u64
 ) -> f64 {
-    transition {
-        _ -> scan(study, rank(study, gene), tested(study), 0, 1.0)
-    }
+    scan(study, rank(study, gene), tested(study), 0, 1.0)
 
     machine scan(
         study: @|model|::Study,

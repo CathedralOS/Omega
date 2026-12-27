@@ -65,7 +65,8 @@ public data SelectedMemoryFootprint [copy] {
 machine failed_footprint(
     status: MemoryValidationStatus
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64 {
+    ensures result.encoded_length == 0u64
+{
     SelectedMemoryFootprint {
         status: status,
         encoded_length: 0u64,
@@ -87,15 +88,17 @@ machine bytes_equal_loop(
     byte_count: u64
 ) -> bool8
     requires byte_index <= byte_count && byte_count <= left.length && byte_count <= right.length
-    terminates by byte_count - byte_index {
-    match byte_index < byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: bool8 = match byte_index < byte_count {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 false -> false,
                 true -> bytes_equal_loop(left, right, byte_index + 1u64, byte_count)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `request_validation.rs::validate_return_home`.
@@ -104,12 +107,12 @@ public machine validate_x86_64_return_home(
     fragment_count: u8,
     register_codes: @[u8]
 ) -> bool8 {
-    match !is_aggregate {
+    let outcome: bool8 = match !is_aggregate {
         true -> {
             register_codes.length == 1u64 && register_codes[0u64] == 0u8
         },
         false -> {
-            transition {
+            match {
                 fragment_count == 1u8 -> {
                     register_codes.length == 1u64 && register_codes[0u64] == 0u8
                 },
@@ -119,7 +122,8 @@ public machine validate_x86_64_return_home(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `request_validation.rs::validate_alias_partition`.
@@ -145,7 +149,7 @@ machine frame_slot_policy_ok(
     displacement: i64,
     alignment_bytes: u16
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         is_address -> {
             !is_activation_base || (member_offset == 0u32 && displacement == 0i64 && alignment_bytes == 1u16)
         },
@@ -153,7 +157,8 @@ machine frame_slot_policy_ok(
             !is_activation_base && !is_incoming
         },
         _ -> !is_activation_base
-    }
+    };
+    outcome
 }
 
 // Mirrors `memory/frame.rs::parse_request` + `check_activation_base` + `finish` policy & footprint classification.
@@ -168,7 +173,8 @@ public machine classify_x86_64_frame_memory_request(
     first_operand: u8,
     second_operand: u8
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length == 0u64 {
+    ensures result.encoded_length == 0u64
+{
     let is_address: bool8 = match access {
         FrameAccessKind::FrameAddressAccess -> true,
         _ -> false
@@ -212,7 +218,7 @@ public machine classify_x86_64_frame_memory_request(
         FrameAccessKind::PackedLoad512Access -> true,
         FrameAccessKind::PackedStore512Access -> true
     };
-    transition {
+    let outcome: SelectedMemoryFootprint = match {
         !slot_policy_ok || !width_ok -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         _ -> {
@@ -406,7 +412,8 @@ public machine classify_x86_64_frame_memory_request(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `memory/memory.rs::ordinary_request` + `validate_x86_64_selected_memory_form` byte verification.
@@ -421,9 +428,10 @@ public machine encode_and_validate_ordinary_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
+    ensures result.encoded_length <= output.length
+{
     let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
-    transition {
+    let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         operation_kind != |mbl|::MEM_ADDRESS_OFFSET && !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -486,7 +494,8 @@ public machine encode_and_validate_ordinary_memory(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `memory/indexed.rs::request` + `finish` + `validate`.
@@ -504,9 +513,10 @@ public machine encode_and_validate_indexed_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
+    ensures result.encoded_length <= output.length
+{
     let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
-    transition {
+    let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || index_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
         (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -569,7 +579,8 @@ public machine encode_and_validate_indexed_memory(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `memory/packed.rs::request` + `encode` + `validate`.
@@ -585,11 +596,12 @@ public machine encode_and_validate_packed_memory(
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
-    ensures result.encoded_length <= output.length {
+    ensures result.encoded_length <= output.length
+{
     let width_ok: bool8 = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
     let disp_nonneg: bool8 = displacement >= 0i64 && displacement <= 2147483647i64;
     let disp_fits: bool8 = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
-    transition {
+    let outcome: SelectedMemoryFootprint = match {
         base_reg >= 16u8 || value_reg >= 16u8 || scratch_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         !disp_fits || (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         _ -> {
@@ -633,5 +645,6 @@ public machine encode_and_validate_packed_memory(
                 }
             }
         }
-    }
+    };
+    outcome
 }

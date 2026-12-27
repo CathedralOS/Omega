@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_retain_entries_and_deployment_targets()
     satisfies CompileTimeConstantsInitializersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Retain skips already-evaluated and already-present entries, dedups new entries,
     // and rejects invalid evaluation_entry handles.
     let decls: [|init|::ConstDeclRow; 4] = [
@@ -161,7 +163,8 @@ public machine test_retain_entries_and_deployment_targets()
 
 public machine test_demanded_initializers_deferral_and_outcome_folding()
     satisfies CompileTimeConstantsInitializersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let decls: [|init|::ConstDeclRow; 3] = [
         |init|::ConstDeclRow {
             handle_id: 11u64,
@@ -243,8 +246,9 @@ machine fill_csr_scopes_loop(
 )
     requires count <= 68u64 && count <= scopes.length && count + 1u64 <= reached.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let tid: u64 = 1000u64 - index;
@@ -274,7 +278,7 @@ machine fill_csr_scopes_loop(
             };
             fill_csr_scopes_loop(scopes, reached, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine dirty_last_scratch_loop(
@@ -284,8 +288,9 @@ machine dirty_last_scratch_loop(
     index: u64
 )
     requires index <= last_has.length && last_has.length == last_target.length && last_has.length == last_facts.length
-    terminates by last_has.length - index {
-    transition index < last_has.length {
+    terminates by last_has.length - index
+{
+    match index < last_has.length {
         false -> {},
         true -> {
             last_has[index] = true;
@@ -293,7 +298,7 @@ machine dirty_last_scratch_loop(
             last_facts[index] = 999999u64;
             dirty_last_scratch_loop(last_has, last_target, last_facts, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_csr_assignments_loop(
@@ -303,8 +308,9 @@ machine verify_csr_assignments_loop(
 )
     requires count <= assigns.length && index <= count
     crashes? Trap
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             match index > 0u64 {
@@ -315,7 +321,7 @@ machine verify_csr_assignments_loop(
             };
             verify_csr_assignments_loop(assigns, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_reversed_decls_loop(
@@ -323,8 +329,9 @@ machine fill_reversed_decls_loop(
     index: u64
 )
     requires decls.length <= 128u64 && index <= decls.length
-    terminates by decls.length - index {
-    transition index < decls.length {
+    terminates by decls.length - index
+{
+    match index < decls.length {
         false -> {},
         true -> {
             let rev_rank: u64 = decls.length - index;
@@ -341,7 +348,7 @@ machine fill_reversed_decls_loop(
             };
             fill_reversed_decls_loop(decls, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_values_loop(
@@ -351,19 +358,21 @@ machine verify_sorted_values_loop(
 )
     requires count <= 128u64 && count <= vals.length && index <= count
     crashes? Trap
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             require_true(vals[index].symbol_key == (index + 1u64) * 10u64);
             verify_sorted_values_loop(vals, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_unbounded_deployment_targets_csr_and_demanded_initializers()
     satisfies CompileTimeConstantsInitializersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80 constants (> 64) and 70 CSR scopes (> 64) in reversed target_id order,
     // including an empty scope (skipped) and a matching duplicate on constant 75.
     mutable scopes: [|init|::LayoutScopeCsrRow; 70];

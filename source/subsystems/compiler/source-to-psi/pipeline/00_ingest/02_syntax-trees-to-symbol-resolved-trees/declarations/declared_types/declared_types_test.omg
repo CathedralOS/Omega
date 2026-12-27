@@ -14,8 +14,9 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -25,7 +26,8 @@ machine assert_true(
 
 public machine test_alias_application_and_binders()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let roles: [|declared_types|::GenericParamRole; 3] = [
         |declared_types|::GenericParamRole::TypeParam,
         |declared_types|::GenericParamRole::PackageWitness,
@@ -138,7 +140,8 @@ public machine test_alias_application_and_binders()
 
 public machine test_header_reference_marking()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Cyclic graph with alias origin back-edge: 0 -> (1, 2), 1 -> (3, origin 4), 4 -> (0)
     let nodes: [|declared_types|::TypeRefNode; 6] = [
         |declared_types|::TypeRefNode {
@@ -214,7 +217,8 @@ public machine test_header_reference_marking()
 
 public machine test_bindings_and_static_operands()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bindings: [u32; 2] = [10u32, 20u32];
     assert_true(
         match |declared_types|::classify_alias_expression_use(true, true, false, @bindings[0..0], 10u32, true, true, true) {
@@ -275,7 +279,8 @@ public machine test_bindings_and_static_operands()
 
 public machine test_hoisted_bound_stack_and_constrained_domain_arg_precheck()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable stack: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let outer_names: [u32; 2] = [10u32, 20u32];
     let inner_names: [u32; 2] = [30u32, 40u32];
@@ -309,7 +314,8 @@ public machine test_hoisted_bound_stack_and_constrained_domain_arg_precheck()
 
 public machine test_trait_const_param_promotion_plan()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bound_stack: [u32; 1] = [100u32];
 
     // Trait with no Const params short-circuits immediately.
@@ -359,7 +365,8 @@ public machine test_trait_const_param_promotion_plan()
 
 public machine test_only_named_call_operands_need_alias_rewrites()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let members: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan {
         start: |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 },
         count: 1u32
@@ -394,7 +401,8 @@ machine applied_pattern(
 
 public machine test_applied_match_patterns_follow_source_order()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let components: [|values|::MatchPattern; 5] = [
         |values|::MatchPattern::Destructure { pattern: |values|::TableDestructurePattern { .. } },
         |values|::MatchPattern::Destructure { pattern: applied_pattern(2u32, 7u32) },
@@ -413,7 +421,8 @@ public machine test_applied_match_patterns_follow_source_order()
 
 public machine test_applied_transition_patterns_skip_plain_rows()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|control_flow|::TransitionPattern; 3] = [
         |control_flow|::TransitionPattern { .. },
         |control_flow|::TransitionPattern { is_structural: true, pattern: applied_pattern(6u32, 8u32), .. },
@@ -427,7 +436,8 @@ public machine test_applied_transition_patterns_skip_plain_rows()
 
 public machine test_static_operands_predicate_alias_gate()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(!|static_operands|::predicate_alias_needs_expansion(false, 1u64, false, true));
     assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 0u64, false, true));
     assert_true(!|static_operands|::predicate_alias_needs_expansion(true, 2u64, true, true));
@@ -437,7 +447,8 @@ public machine test_static_operands_predicate_alias_gate()
 
 public machine test_wired_all_declared_types_entrypoints()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let stack: [u32; 2] = [10u32, 20u32];
     assert_true(|bound_names|::bound_stack_contains(@stack[..], 2u64, 20u32));
     assert_true(!|bound_names|::bound_stack_contains(@stack[..], 2u64, 30u32));
@@ -452,8 +463,9 @@ machine build_dense_cyclic_typeref_dag_128(
     index: u64
 )
     requires nodes.length == 128u64 && index <= 128u64
-    terminates by 128u64 - index {
-    transition index < 128u64 {
+    terminates by 128u64 - index
+{
+    match index < 128u64 {
         true -> {
             // 384 edges with dense diamonds and back-edges: (idx+1)%128, (idx+2)%128, alias (idx+7)%128.
             nodes[index] = |declared_types|::TypeRefNode {
@@ -467,7 +479,7 @@ machine build_dense_cyclic_typeref_dag_128(
             build_dense_cyclic_typeref_dag_128(nodes, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine build_half_component_dag_128(
@@ -475,8 +487,9 @@ machine build_half_component_dag_128(
     index: u64
 )
     requires nodes.length == 128u64 && index <= 128u64
-    terminates by 128u64 - index {
-    transition index < 128u64 {
+    terminates by 128u64 - index
+{
+    match index < 128u64 {
         true -> {
             match index < 64u64 {
                 true -> {
@@ -503,7 +516,7 @@ machine build_half_component_dag_128(
             build_half_component_dag_128(nodes, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine dirty_bools_true_loop(
@@ -511,14 +524,15 @@ machine dirty_bools_true_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = true;
             dirty_bools_true_loop(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_sorted_0_to_n(
@@ -529,8 +543,9 @@ machine verify_sorted_0_to_n(
     total_limit: u64
 ) -> bool8
     requires reachable_limit <= seen.length && total_limit <= marked.length && reachable_limit <= total_limit && index <= total_limit
-    terminates by total_limit - index {
-    transition index < total_limit {
+    terminates by total_limit - index
+{
+    let outcome: bool8 = match index < total_limit {
         false -> true,
         true ->
             match index < reachable_limit {
@@ -545,12 +560,14 @@ machine verify_sorted_0_to_n(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_header_reference_marking_dense_dag_scaling_and_fail_closed()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 128-node, 384-edge dense cyclic diamond DAG on exact 128-slot stack & seen buffers
     // with dirty `marked` scratch (all pre-set to `true`), starting at node 63 so DFS visits out of order.
     mutable nodes: [|declared_types|::TypeRefNode; 128] = zero_value::<[|declared_types|::TypeRefNode; 128]>();
@@ -623,14 +640,15 @@ machine init_constraints_4200(
     index: u64
 )
     requires rows.length == 4200u64 && index <= 4200u64
-    terminates by 4200u64 - index {
-    transition index < 4200u64 {
+    terminates by 4200u64 - index
+{
+    match index < 4200u64 {
         false -> {},
         true -> {
             rows[index] = |bound_names|::ConstraintArgRow { is_domain: (index % 2u64) == 0u64, arg_count: 0u32 };
             init_constraints_4200(rows, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_sorted_bounds_4200(
@@ -638,14 +656,15 @@ machine init_sorted_bounds_4200(
     index: u64
 )
     requires bounds.length == 4200u64 && index <= 4200u64
-    terminates by 4200u64 - index {
-    transition index < 4200u64 {
+    terminates by 4200u64 - index
+{
+    match index < 4200u64 {
         false -> {},
         true -> {
             bounds[index] = (index * 2u64) as u32;
             init_sorted_bounds_4200(bounds, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_trait_params_4200(
@@ -653,8 +672,9 @@ machine init_trait_params_4200(
     index: u64
 )
     requires params.length == 4200u64 && index <= 4200u64
-    terminates by 4200u64 - index {
-    transition index < 4200u64 {
+    terminates by 4200u64 - index
+{
+    match index < 4200u64 {
         false -> {},
         true -> {
             let bucket: u64 = index % 4u64;
@@ -691,7 +711,7 @@ machine init_trait_params_4200(
             params[index] = row;
             init_trait_params_4200(params, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_descending_bounds_24(
@@ -699,19 +719,21 @@ machine init_descending_bounds_24(
     index: u64
 )
     requires bounds.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             bounds[index] = (100u64 - index) as u32;
             init_descending_bounds_24(bounds, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_path()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `constrained_has_domain_args` beyond old 4,096 cap (negative then positive twin).
     mutable constraints: [|bound_names|::ConstraintArgRow; 4200];
     init_constraints_4200(@mutable constraints[..], 0u64);
@@ -797,7 +819,8 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
 // and duplicate named conformance alias twins.
 public machine test_some_opening_conformance_alias_and_static_call_owner()
     satisfies DeclaredTypesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(
         match |declared_types|::validate_some_opening_package_name(false) {
             |declared_types|::SomeOpeningNameOutcome::Allowed -> true,

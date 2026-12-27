@@ -6,7 +6,7 @@ machine inner(span: @SliceSpan, pool: @[u8]) -> u8
 { 0u8 }
 machine bad(pool: @[u8], s: u64, n: u64) -> u8 {
     mutable rec: SliceSpan = SliceSpan { start: s, len: n };
-    match rec.start <= pool.length && rec.len <= pool.length - rec.start {
+    transition rec.start <= pool.length && rec.len <= pool.length - rec.start {
         true -> inner(@rec, pool),
         false -> 0u8
     }

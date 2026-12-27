@@ -35,8 +35,9 @@ public data CrCreateOutcome {
 
 public machine cr_create(
 ) -> CrCreateOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(CR_INITIAL_CAPACITY) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CrCreateOutcome = match |dyn|::allocate_zeroed::<u32>(CR_INITIAL_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> CrCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } ->
             CrCreateOutcome::Ok {
@@ -47,13 +48,15 @@ public machine cr_create(
                     discarded_count: 0u32
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine cr_release(
     plan: RetentionPlan
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let RetentionPlan {
         ordinals,
         machine_count as _,
@@ -67,7 +70,8 @@ public machine cr_ordinal_at(
     plan: @RetentionPlan,
     index: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let ordinals: @[u32] = |dyn|::as_slice::<u32>(@plan.ordinals);
     transition index < ordinals.length {
         true -> ordinals[index],
@@ -82,14 +86,15 @@ machine cr_fill_identity(
 )
     requires count <= ordinals.length && count <= 4294967294u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             ordinals[index] = index as u32;
             cr_fill_identity(ordinals, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine cr_collect_discarded_roots(
@@ -100,12 +105,13 @@ machine cr_collect_discarded_roots(
 ) -> bool8
     requires index <= candidates.length
     reaches |vm|::OsPageMemory
-    terminates by candidates.length - index {
-    transition index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index < candidates.length {
         false -> true,
         true -> {
             let sym: |seh|::ExprHandleKey = candidates[index];
-            transition !|seh|::seh_contains(selected, sym) {
+            match !|seh|::seh_contains(selected, sym) {
                 true ->
                     match |seh|::seh_push_raw(discarded_roots, sym) {
                         true -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots),
@@ -114,7 +120,8 @@ machine cr_collect_discarded_roots(
                 _ -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cr_assign_ordinals(
@@ -133,11 +140,12 @@ machine cr_assign_ordinals(
         && (retained as u64) <= index
         && (discarded as u64) <= index
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: [u32; 2] = match index < count {
         true -> {
             let root: |seh|::ExprHandleKey = machines[index].lexical_root;
-            transition |seh|::seh_contains(discarded_roots, root) {
+            match |seh|::seh_contains(discarded_roots, root) {
                 true -> {
                     ordinals[index] = ORDINAL_DISCARDED;
                     cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, ordinals, retained, discarded + 1u32)
@@ -149,7 +157,8 @@ machine cr_assign_ordinals(
             }
         },
         _ -> [retained, discarded]
-    }
+    };
+    outcome
 }
 
 // Compute retained machine ordinals after discarding unselected synthesized
@@ -161,13 +170,14 @@ public machine cr_plan_retention(
     discarded_roots_scratch: @mutable |seh|::SortedExpressionHandles,
     plan: @mutable RetentionPlan
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = machines.length;
-    transition count <= 4294967294u64 && |dyn|::resize_zeroed_in_place::<u32>(@mutable plan.ordinals, count) {
+    let outcome: bool8 = match count <= 4294967294u64 && |dyn|::resize_zeroed_in_place::<u32>(@mutable plan.ordinals, count) {
         false -> false,
         true -> {
             let ordinals: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable plan.ordinals);
-            transition count <= ordinals.length {
+            match count <= ordinals.length {
                 false -> false,
                 true ->
                     match synthesized_candidates.length == 0u64 {
@@ -180,11 +190,11 @@ public machine cr_plan_retention(
                         },
                         false -> {
                             |seh|::seh_reset(discarded_roots_scratch);
-                            transition cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch) {
+                            match cr_collect_discarded_roots(synthesized_candidates, 0u64, selected_realizations, discarded_roots_scratch) {
                                 false -> false,
                                 true -> {
                                     |seh|::seh_finalize(discarded_roots_scratch);
-                                    transition discarded_roots_scratch.len == 0u64 {
+                                    match discarded_roots_scratch.len == 0u64 {
                                         true -> {
                                             cr_fill_identity(ordinals, 0u64, count);
                                             plan.machine_count = count;
@@ -206,5 +216,6 @@ public machine cr_plan_retention(
                     }
             }
         }
-    }
+    };
+    outcome
 }

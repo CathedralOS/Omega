@@ -12,7 +12,8 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> {},
         _ -> {
@@ -30,8 +31,9 @@ machine check_ordering_inner(
     requires left_index < item_count
     requires right_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - right_index {
-    transition right_index == item_count {
+    terminates by item_count - right_index
+{
+    let outcome: bool8 = match right_index == item_count {
         true -> true,
         false -> {
             let expected: i8 = match left_index < right_index {
@@ -44,12 +46,13 @@ machine check_ordering_inner(
             };
             let actual: i8 = |pl|::resolved_segment_cmp(items[left_index], items[right_index]);
             let eq_ok: bool8 = |pl|::resolved_segment_eq(items[left_index], items[right_index]) == (expected == 0i8);
-            transition actual == expected && eq_ok {
+            match actual == expected && eq_ok {
                 false -> false,
                 true -> check_ordering_inner(items, left_index, right_index + 1u64, item_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_ordering_outer(
@@ -59,22 +62,25 @@ machine check_ordering_outer(
 ) -> bool8
     requires left_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - left_index {
-    transition left_index == item_count {
+    terminates by item_count - left_index
+{
+    let outcome: bool8 = match left_index == item_count {
         true -> true,
         false -> {
-            transition check_ordering_inner(items, left_index, 0u64, item_count) {
+            match check_ordering_inner(items, left_index, 0u64, item_count) {
                 false -> false,
                 true -> check_ordering_outer(items, left_index + 1u64, item_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `values.rs::resolved_structural_path_segment_ordering_and_equality` (all 18 segments, 18x18 matrix).
 public machine resolved_segment_ordering_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ordered: [|pl|::ResolvedSegment; 18];
     ordered[0u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 1u64, b: 0u64, has_b: false };
     ordered[1u64] = |pl|::ResolvedSegment { kind: |pl|::RSEG_FIELD, a: 2u64, b: 0u64, has_b: false };
@@ -117,7 +123,8 @@ public machine resolved_segment_ordering_test()
 // and `static_store_paths_compose_fields_and_literal_indices`.
 public machine path_predicates_and_runtime_indexes_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable p_static: [|pl|::StructuralPathSeg; 3];
     p_static[0u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIELD, a: 1u64, b: 0u64 };
     p_static[1u64] = |pl|::StructuralPathSeg { kind: |pl|::PSEG_FIXED_INDEX, a: 2u64, b: 0u64 };
@@ -146,7 +153,8 @@ public machine path_predicates_and_runtime_indexes_test()
 
 public machine signatures_and_opaque_storage_roundtrip_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable params: [|sig|::StructuralParamDecl; 2];
     params[0u64] = |sig|::StructuralParamDecl {
         place: 10u64,
@@ -328,7 +336,8 @@ public machine signatures_and_opaque_storage_roundtrip_test()
 
 public machine test_wired_all_values_entrypoints()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable no_types: [|opq|::StructuralTypeRow; 0] = [];
     let no_ids: [u64; 0] = [];
     mutable no_saved: [|opq|::SavedOpaqueShape; 0] = [];
@@ -358,8 +367,9 @@ machine fill_opaque_fixture(
     requires index <= count
     requires count <= types.length
     requires count <= ids.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let is_even: bool8 = (index % 2u64) == 0u64;
@@ -380,7 +390,7 @@ machine fill_opaque_fixture(
             ids[index] = index + 1u64;
             fill_opaque_fixture(types, ids, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_bool_true(
@@ -390,14 +400,15 @@ machine fill_bool_true(
 )
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             buffer[index] = true;
             fill_bool_true(buffer, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine all_types_opaque(
@@ -407,16 +418,18 @@ machine all_types_opaque(
 ) -> bool8
     requires index <= count
     requires count <= types.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
-            transition types[index].shape_kind == |opq|::SHAPE_OPAQUE && !types[index].has_scalar_restriction {
+            match types[index].shape_kind == |opq|::SHAPE_OPAQUE && !types[index].has_scalar_restriction {
                 false -> false,
                 true -> all_types_opaque(types, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_types_restored(
@@ -426,8 +439,9 @@ machine all_types_restored(
 ) -> bool8
     requires index <= count
     requires count <= types.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let is_even: bool8 = (index % 2u64) == 0u64;
@@ -439,17 +453,19 @@ machine all_types_restored(
                 true -> 5u32,
                 false -> 0u32
             };
-            transition types[index].shape_kind == expected_shape && types[index].has_scalar_restriction == is_even && types[index].restriction_tag == expected_tag {
+            match types[index].shape_kind == expected_shape && types[index].has_scalar_restriction == is_even && types[index].restriction_tag == expected_tag {
                 false -> false,
                 true -> all_types_restored(types, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine opaque_storage_into_beyond_16_and_linear_restore_test()
     satisfies PsiTypesValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types_24: [|opq|::StructuralTypeRow; 24];
     mutable ids_24: [u64; 24];
     fill_opaque_fixture(@mutable types_24[..], @mutable ids_24[..], 0u64, 24u64);

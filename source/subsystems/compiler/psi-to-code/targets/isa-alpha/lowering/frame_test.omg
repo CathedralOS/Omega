@@ -287,13 +287,13 @@ machine expect_tape_result(
 )
     crashes? Trap
 {
-    transition byte_length <= code_buf.length {
+    match byte_length <= code_buf.length {
         false -> require_true(false),
         true -> {
             let outcome: AlphaRunOutcome = eval_alpha_tape(code_buf, byte_length, first_arg, second_arg, result_reg);
             require_true(outcome.ok && outcome.value == expected);
         }
-    }
+    };
 }
 
 machine sat_form(
@@ -559,7 +559,7 @@ machine require_true(
 )
     crashes? Trap
 {
-    match ok {
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -784,7 +784,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
         requires bf_args.length == |bound|::MAX_BOUND_INSTRUCTIONS
         terminates by 513 - index
     {
-        transition index < 513 {
+        match index < 513 {
             false -> {},
             true -> {
                 match index < 9 {
@@ -797,7 +797,7 @@ public machine test_ninth_function_and_late_block_have_distinct_targets()
                 bf_terms[index].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
                 populate(rows, bf_fns, bf_pms, bf_blks, bf_insts, bf_terms, bf_traps, bf_args, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -929,7 +929,7 @@ machine eval_alpha_tape(
     ) -> AlphaRunOutcome {
         let sign: u64 = 9223372036854775808u64;
         let all_ones: u64 = 18446744073709551615u64;
-        match right == 0u64 || (left == sign && right == all_ones) {
+        let selected_outcome: AlphaRunOutcome = match right == 0u64 || (left == sign && right == all_ones) {
             true -> AlphaRunOutcome { ok: false, value: 0u64 },
             false -> {
                 let a_neg: bool8 = (left & sign) != 0u64;
@@ -956,13 +956,14 @@ machine eval_alpha_tape(
                 };
                 AlphaRunOutcome { ok: true, value: outcome }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine map_addr(
         raw: u64
     ) -> u64 {
-        match raw >= 268435456u64 {
+        transition raw >= 268435456u64 {
             true -> 256u64 +% (raw - 268435456u64),
             false -> raw
         }
@@ -981,11 +982,11 @@ machine eval_alpha_tape(
         requires limit <= buffer.length && range_value.length == 256u64 && mask.length == 512u64
         terminates by budget
     {
-        transition budget == 0u64 || pc >= limit {
+        let outcome: AlphaRunOutcome = match budget == 0u64 || pc >= limit {
             true -> AlphaRunOutcome { ok: false, value: 0u64 },
             false -> {
                 let operation: u8 = buffer[pc];
-                transition {
+                match {
                     operation == |tape|::HALT ->
                         match pc + 1u64 < limit && (out_reg as u64) < range_value.length {
                             true -> AlphaRunOutcome { ok: true, value: range_value[out_reg as u64] },
@@ -1171,7 +1172,8 @@ machine eval_alpha_tape(
                     _ -> AlphaRunOutcome { ok: false, value: 0u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1279,7 +1281,7 @@ public machine test_saturating_mul_64_executes_all_boundaries()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(code, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -1414,7 +1416,7 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 
     machine check_traps(
@@ -1433,7 +1435,7 @@ public machine test_neg_and_div_rem_executes_all_modes_and_traps()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(!range_value.ok);
             }
-        }
+        };
     }
 }
 
@@ -1549,7 +1551,7 @@ public machine test_shifts_execute_all_directions_and_counts()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -2016,7 +2018,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 
     machine check_traps(
@@ -2035,7 +2037,7 @@ public machine test_trapping_integer_executes_all_operations_and_traps()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(!range_value.ok);
             }
-        }
+        };
     }
 }
 
@@ -2211,7 +2213,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(@out_buf[..], total, base_addr, stored_val, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 
     machine check_ok(
@@ -2231,7 +2233,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 
     machine check_traps(
@@ -2250,7 +2252,7 @@ public machine test_saturating_div_rem_and_memory_load_store()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(!range_value.ok);
             }
-        }
+        };
     }
 }
 
@@ -2386,7 +2388,7 @@ public machine test_bitwise_or_xor_ror_and_mneg()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -2527,7 +2529,7 @@ public machine test_bitfield_extract_mul_add_and_shifted_alu()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, left, right, 17);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -2816,7 +2818,7 @@ public machine test_test_bit_branch_encodes_and_executes_all_bits()
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -3298,7 +3300,7 @@ public machine test_scalar_bit_ops_execute_all_widths_and_reject_invalid()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, input, 0u64, 17u8);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -3459,7 +3461,7 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
                     }
                 };
             }
-        }
+        };
     }
 }
 
@@ -3687,7 +3689,7 @@ public machine test_atomics_and_storage_alignment_execute_on_alpha_vm()
                 let range_value: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, in_r16, in_r17, out_reg);
                 require_true(range_value.ok && range_value.value == expected);
             }
-        }
+        };
     }
 }
 
@@ -3799,7 +3801,7 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
         requires index <= bytes.length
         terminates by bytes.length - index
     {
-        transition index < bytes.length {
+        match index < bytes.length {
             true -> {
                 |tape|::immediate(table, out, 3u8, base_addr +% index);
                 |tape|::immediate(table, out, 4u8, bytes[index] as u64);
@@ -3807,7 +3809,7 @@ public machine test_write_concat_equal_and_byte_predicates_execute_on_alpha_vm()
                 emit_store_bytes(table, out, base_addr, bytes, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_concat_eq(
@@ -3959,7 +3961,7 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
         requires index <= count
         terminates by count - index
     {
-        transition index < count {
+        match index < count {
             true -> {
                 |tape|::immediate(table, out, 3u8, base +% index);
                 |tape|::immediate(table, out, 4u8, ((index % 200u64) + 17u64));
@@ -3967,7 +3969,7 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
                 emit_fill_nonzero(table, out, base, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_zero_words(
@@ -4442,7 +4444,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         tape_state.writing = true;
         emit_packed_prog(@mutable tape_state, code_buf, byte_size);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let packed_outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 16u8);
@@ -4451,7 +4453,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
                 let sentinel_outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 22u8);
                 require_true(sentinel_outcome.ok && sentinel_outcome.value == 238u64);
             }
-        }
+        };
 
         machine emit_packed_prog(
             tape_state: @mutable |tape|::Tape,
@@ -4495,7 +4497,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         emit_tagged_prog(@mutable pass2, code_buf, stored_tag, @mutable arm_offsets[..]);
         let code_len: u64 = pass2.length;
         require_true(pass1.length == code_len);
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 0u8);
@@ -4504,7 +4506,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
                     false -> require_true(outcome.ok && outcome.value == expected_value)
                 };
             }
-        }
+        };
 
         machine emit_tagged_prog(
             tape_state: @mutable |tape|::Tape,
@@ -4559,7 +4561,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         emit_sentinel_prog(@mutable pass2, code_buf, stored_word, only_zero_arm, @mutable arm_offsets[..]);
         let code_len: u64 = pass2.length;
         require_true(pass1.length == code_len);
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 0u8);
@@ -4568,7 +4570,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
                     false -> require_true(outcome.ok && outcome.value == expected_value)
                 };
             }
-        }
+        };
 
         machine emit_sentinel_prog(
             tape_state: @mutable |tape|::Tape,
@@ -4626,7 +4628,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         tape_state.writing = true;
         emit_view_prog(@mutable tape_state, code_buf, sub_start, sub_end);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 0u8);
@@ -4635,7 +4637,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
                     false -> require_true(outcome.ok && outcome.value == expected_result)
                 };
             }
-        }
+        };
 
         machine emit_view_prog(
             tape_state: @mutable |tape|::Tape,
@@ -4767,7 +4769,7 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
         tape_state.writing = true;
         emit_swap_prog(@mutable tape_state, code_buf);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Verify owned_a now holds owned_b's original value (2000, 200, 20)
@@ -4783,7 +4785,7 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
                 // -321i64 as u64 == 18446744073709551295u64
                 require_true(scalar_outcome.ok && scalar_outcome.value == 18446744073709551295u64);
             }
-        }
+        };
 
         machine emit_swap_prog(
             tape_state: @mutable |tape|::Tape,
@@ -4930,7 +4932,7 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
         tape_state.writing = true;
         emit_call_stage_prog(@mutable tape_state, code_buf);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Direct 5B arg staged into R18 and direct return into R0 (saved to R25):
@@ -4949,7 +4951,7 @@ public machine test_structural_bindings_swaps_and_call_return_staging_on_alpha_v
                 let caller_orig: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 27u8);
                 require_true(caller_orig.ok && caller_orig.value == 999u64);
             }
-        }
+        };
 
         machine emit_call_stage_prog(
             tape_state: @mutable |tape|::Tape,
@@ -5026,7 +5028,7 @@ public machine test_raw_borrows_execute_on_alpha_vm()
         tape_state.writing = true;
         emit_raw_borrows_prog(@mutable tape_state, code_buf);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Scalar @i32 upgrade write (-42) read back via shared ref == -42u64 (R24).
@@ -5044,7 +5046,7 @@ public machine test_raw_borrows_execute_on_alpha_vm()
                 let struct_direct_ptr: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 28u8);
                 require_true(struct_direct_ptr.ok && struct_direct_ptr.value == 48u64);
             }
-        }
+        };
 
         machine emit_raw_borrows_prog(
             tape_state: @mutable |tape|::Tape,
@@ -5138,7 +5140,7 @@ public machine test_activation_claims_execute_and_fail_closed()
         tape_state.writing = true;
         emit_establish_prog(@mutable tape_state, code_buf, committed_val);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Tag (R24), data_ptr (R25 == 64 + 32 == 96), desc_len (R26), backing_len (R27), payload words (R28, R29 == 0).
@@ -5155,7 +5157,7 @@ public machine test_activation_claims_execute_and_fail_closed()
                 let word1: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
                 require_true(word1.ok && word1.value == 0u64);
             }
-        }
+        };
 
         machine emit_establish_prog(
             tape_state: @mutable |tape|::Tape,
@@ -5195,7 +5197,7 @@ public machine test_activation_claims_execute_and_fail_closed()
         tape_state.writing = true;
         emit_divide_prog(@mutable tape_state, code_buf);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Split: tag=0 (R24), left=(0x10002000, 64) (R25, R26), right=(0x10002000, 64) (R27, R28).
@@ -5217,7 +5219,7 @@ public machine test_activation_claims_execute_and_fail_closed()
                 let m_len: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 31u8);
                 require_true(m_len.ok && m_len.value == 64u64);
             }
-        }
+        };
 
         machine emit_divide_prog(
             tape_state: @mutable |tape|::Tape,
@@ -5359,7 +5361,7 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
         tape_state.writing = true;
         emit_refs_prog(@mutable tape_state, code_buf);
         let code_len: u64 = tape_state.length;
-        transition code_len <= code_buf.length {
+        match code_len <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // 1. Byte-window @u32 at offset 4 == 0x12345678 (305419896, R24).
@@ -5381,7 +5383,7 @@ public machine test_storage_and_access_references_execute_and_fail_closed()
                 let res_u32: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], code_len, 0u64, 0u64, 29u8);
                 require_true(res_u32.ok && res_u32.value == 3203351329u64);
             }
-        }
+        };
 
         machine emit_refs_prog(
             tape_state: @mutable |tape|::Tape,
@@ -5668,13 +5670,13 @@ public machine test_ieee_float_compare_classify_and_policy_on_alpha_vm()
         |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
         |tape|::byte(@mutable tape_state, code_buf, 16u8);
         let byte_length: u64 = tape_state.length;
-        transition byte_length <= code_buf.length {
+        match byte_length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], byte_length, raw, 0u64, 16u8);
                 require_true(!outcome.ok);
             }
-        }
+        };
     }
 }
 
@@ -6160,13 +6162,13 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
         |tape|::byte(@mutable tape_state, code_buf, |tape|::HALT);
         |tape|::byte(@mutable tape_state, code_buf, 16u8);
         let byte_length: u64 = tape_state.length;
-        transition byte_length <= code_buf.length {
+        match byte_length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], byte_length, bits, 0u64, 16u8);
                 require_true(!outcome.ok);
             }
-        }
+        };
     }
 }
 
@@ -7084,7 +7086,7 @@ public machine test_projected_cases_initializers_and_byte_operands()
         emit_dispatch_prog(@mutable pass2, code_buf, @mutable arm_offsets[..]);
         let byte_length: u64 = pass2.length;
         require_true(pass1.length == byte_length);
-        transition byte_length <= code_buf.length {
+        match byte_length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], byte_length, 64u64, index, 0u8);
@@ -7093,7 +7095,7 @@ public machine test_projected_cases_initializers_and_byte_operands()
                     false -> require_true(outcome.ok && outcome.value == expected)
                 };
             }
-        }
+        };
 
         machine emit_dispatch_prog(
             table: @mutable |tape|::Tape,
@@ -7552,7 +7554,7 @@ machine eval_alpha_with_heap(
         requires code_len <= code_buf.length
     {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
-        transition {
+        let outcome: bool8 = match {
             addr < code_len -> {
                 $out_val = code_buf[addr] as u64;
                 true
@@ -7566,7 +7568,8 @@ machine eval_alpha_with_heap(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine store_byte_addr(
@@ -7576,7 +7579,7 @@ machine eval_alpha_with_heap(
         value: u8
     ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
-        transition {
+        let outcome: bool8 = match {
             addr >= frame_base && addr - frame_base < fmem.length -> {
                 fmem[addr - frame_base] = value;
                 true
@@ -7586,7 +7589,8 @@ machine eval_alpha_with_heap(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine load_word_addr(
@@ -7596,7 +7600,7 @@ machine eval_alpha_with_heap(
         out_val: @mutable u64
     ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
-        transition {
+        let outcome: bool8 = match {
             addr >= frame_base && fmem.length >= 8u64 && addr - frame_base <= fmem.length - 8u64 -> {
                 $out_val = read_word_le(fmem, addr - frame_base);
                 true
@@ -7606,7 +7610,8 @@ machine eval_alpha_with_heap(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine store_word_addr(
@@ -7616,7 +7621,7 @@ machine eval_alpha_with_heap(
         value: u64
     ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
-        transition {
+        let outcome: bool8 = match {
             addr >= frame_base && fmem.length >= 8u64 && addr - frame_base <= fmem.length - 8u64 -> {
                 write_word_le(fmem, addr - frame_base, value);
                 true
@@ -7626,7 +7631,8 @@ machine eval_alpha_with_heap(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine full_trap(
@@ -7662,13 +7668,13 @@ machine eval_alpha_with_heap(
             requires slice.length == 32u64 && depth.length == 32u64 && index <= 32u64
             terminates by 32u64 - index
         {
-            transition index >= 32u64 || index >= limit {
+            match index >= 32u64 || index >= limit {
                 true -> {},
                 false -> {
                     depth[index] = slice[index];
                     copy_loop(slice, depth, index + 1u64, limit)
                 }
-            }
+            };
         }
     }
 
@@ -7689,11 +7695,11 @@ machine eval_alpha_with_heap(
         requires limit <= buffer.length && out_buf.length == 32u64 && range_value.length == 256u64
         terminates by budget
     {
-        transition budget == 0u64 || pc >= limit {
+        let outcome: AlphaFullRunOutcome = match budget == 0u64 || pc >= limit {
             true -> full_trap(@out_buf[..], out_len),
             false -> {
                 let operation: u8 = buffer[pc];
-                transition {
+                match {
                     operation == |tape|::HALT ->
                         match limit >= 2u64 && pc <= limit - 2u64 {
                             false -> full_trap(@out_buf[..], out_len),
@@ -7724,7 +7730,7 @@ machine eval_alpha_with_heap(
                             true -> {
                                 let depth: u64 = buffer[pc + 1u64] as u64;
                                 let slice: u64 = buffer[pc + 2u64] as u64;
-                                transition {
+                                match {
                                     operation == |tape|::MOV -> {
                                         range_value[depth] = range_value[slice];
                                         step_full(buffer, limit, in_bytes, in_pos, out_buf, out_len, range_value, fmem, hmem, sp, pc + 3u64, budget - 1u64)
@@ -7940,7 +7946,8 @@ machine eval_alpha_with_heap(
                     _ -> full_trap(@out_buf[..], out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -9032,7 +9039,7 @@ public machine test_alpha_relocatable_forward_call_patching()
         }
     };
 
-    transition pkg_a_len > 0u64 && pkg_a_len <= 4000u64 && pkg_a_patches == 2u64 {
+    match pkg_a_len > 0u64 && pkg_a_len <= 4000u64 && pkg_a_patches == 2u64 {
         false -> {
             crash Trap;
         },
@@ -9066,7 +9073,7 @@ public machine test_alpha_relocatable_forward_call_patching()
                 }
             };
 
-            transition pkg_b_len > 0u64 && pkg_b_len <= 4096u64 - pkg_b_base && pkg_b_patches == 1u64 {
+            match pkg_b_len > 0u64 && pkg_b_len <= 4096u64 - pkg_b_base && pkg_b_patches == 1u64 {
                 false -> {
                     crash Trap;
                 },
@@ -9110,7 +9117,7 @@ public machine test_alpha_relocatable_forward_call_patching()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_alpha_console_read_slice_service()
@@ -9164,7 +9171,7 @@ public machine test_alpha_console_read_slice_service()
     mutable code: [u8; 2048];
     match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
-            transition length > 0u64 && length <= 2048u64 {
+            match length > 0u64 && length <= 2048u64 {
                 false -> {
                     crash Trap;
                 },
@@ -9208,7 +9215,7 @@ public machine test_alpha_console_read_slice_service()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
@@ -9302,7 +9309,7 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
     mutable code: [u8; 2048];
     match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
-            transition length > 0u64 && length <= 2048u64 {
+            match length > 0u64 && length <= 2048u64 {
                 false -> {
                     crash Trap;
                 },
@@ -9317,7 +9324,7 @@ public machine test_alpha_compaction_stepping_fallthrough_and_parallel_copies()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_alpha_direct_register_ops_and_aliasing()
@@ -9448,7 +9455,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
     )
         crashes? Trap
     {
-        transition byte_length <= buffer.length {
+        match byte_length <= buffer.length {
             false -> {
                 crash Trap;
             },
@@ -9456,7 +9463,7 @@ public machine test_alpha_direct_register_ops_and_aliasing()
                 let run: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, r16_val, r17_val, out_reg);
                 require_true(run.ok && run.value == expected);
             }
-        }
+        };
     }
 
     machine emit_single(
@@ -9506,13 +9513,13 @@ public machine test_alpha_direct_register_ops_and_aliasing()
             terminates by rows.length - inst_index
             crashes? Trap
         {
-            transition inst_index < rows.length {
+            match inst_index < rows.length {
                 false -> {},
                 true -> {
                     require_true(emit_no_trap(tape_ref, buffer, func_ref, @rows[inst_index]));
                     emit_loop(tape_ref, buffer, func_ref, rows, inst_index + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -9667,7 +9674,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
     )
         crashes? Trap
     {
-        transition byte_length <= buffer.length {
+        match byte_length <= buffer.length {
             false -> {
                 crash Trap;
             },
@@ -9675,7 +9682,7 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
                 let run: AlphaRunOutcome = eval_alpha_tape(buffer, byte_length, r16_val, r17_val, out_reg);
                 require_true(run.ok && run.value == expected);
             }
-        }
+        };
     }
 
     machine emit_one(
@@ -9725,13 +9732,13 @@ public machine test_alpha_direct_mem_offsets_compares_and_mul_add_shifted()
             terminates by rows.length - inst_index
             crashes? Trap
         {
-            transition inst_index < rows.length {
+            match inst_index < rows.length {
                 false -> {},
                 true -> {
                     require_true(emit_no_trap(tape_ref, buffer, func_ref, @rows[inst_index]));
                     step_emit(tape_ref, buffer, func_ref, rows, inst_index + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -9866,7 +9873,7 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
     mutable code: [u8; 1024];
     match test_alpha_encode(@prog, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], @mutable code[..]) {
         |encoding|::Outcome::Ready { length } -> {
-            transition length > 31u64 && length <= 1024u64 {
+            match length > 31u64 && length <= 1024u64 {
                 false -> {
                     crash Trap;
                 },
@@ -9882,7 +9889,7 @@ public machine test_alpha_const_tracking_r2_stepping_and_direct_cond_branch()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_alpha_frame_cases()
@@ -10010,13 +10017,13 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         ) {
         |encoding|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
             let f3_addr: u64 = exports[2u64].address;
-            transition symbol_count == 3u64 && patch_count == 0u64 && length > 0u64 && length <= out.length && f3_addr >= |tape|::ENTRY_STUB_BYTES {
+            match symbol_count == 3u64 && patch_count == 0u64 && length > 0u64 && length <= out.length && f3_addr >= |tape|::ENTRY_STUB_BYTES {
                 false -> {
                     crash Trap;
                 },
                 true -> {
                     let f3_off: u64 = f3_addr - |tape|::ENTRY_STUB_BYTES;
-                    transition f3_off <= length && f3_off <= 2045u64 && length - f3_off == 7u64 {
+                    match f3_off <= length && f3_off <= 2045u64 && length - f3_off == 7u64 {
                         false -> {
                             crash Trap;
                         },
@@ -10031,7 +10038,7 @@ public machine test_alpha_subword_store_preserves_const_tracking()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_bulk_copy_zero_and_scan_byte_sequence()
@@ -11169,13 +11176,13 @@ public machine test_byte_sequence_register_overlap()
     |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable program, @mutable code[..], 13u8);
     let empty: [u8; 0] = [];
-    transition program.length <= code.length {
+    match program.length <= code.length {
         false -> require_true(false),
         true -> {
             let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
             require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 0u64);
         }
-    }
+    };
 }
 
 public machine test_memory_operands_in_scratch_registers()
@@ -11238,13 +11245,13 @@ public machine test_memory_operands_in_scratch_registers()
     |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable program, @mutable code[..], 17u8);
     let empty: [u8; 0] = [];
-    transition program.length <= code.length {
+    match program.length <= code.length {
         false -> require_true(false),
         true -> {
             let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
             require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 47u64);
         }
-    }
+    };
 }
 
 public machine test_element_view_register_overlap()
@@ -11305,13 +11312,13 @@ public machine test_element_view_register_overlap()
     |tape|::byte(@mutable program, @mutable code[..], |tape|::HALT);
     |tape|::byte(@mutable program, @mutable code[..], 11u8);
     let empty: [u8; 0] = [];
-    transition program.length <= code.length {
+    match program.length <= code.length {
         false -> require_true(false),
         true -> {
             let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], program.length, @empty[..]);
             require_true(outcome.halted && !outcome.trapped && outcome.exit_code == 42u64);
         }
-    }
+    };
 }
 
 // Saving start in R13 used to overwrite the end in R13. An invalid
@@ -11360,13 +11367,13 @@ public machine test_element_view_overlapping_range_traps()
         |tape|::byte(target, output, 0u8);
         let empty: [u8; 0] = [];
         let size: u64 = target.length;
-        transition size <= output.length {
+        match size <= output.length {
             false -> require_true(false),
             true -> {
                 let outcome: AlphaFullRunOutcome = eval_alpha_full_tape(@output[..], size, @empty[..]);
                 require_true(outcome.trapped && !outcome.halted);
             }
-        }
+        };
     }
 }
 
@@ -11936,13 +11943,13 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
         require_true(target.const_tracking);
         |tape|::byte(@mutable target, code_buf, |tape|::HALT);
         |tape|::byte(@mutable target, code_buf, 18u8);
-        transition target.length <= code_buf.length {
+        match target.length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, left_val, right_val, 18u8);
                 require_true(ran.ok && ran.value == expected);
             }
-        }
+        };
     }
 
     machine check_bin_and_cmp(
@@ -12079,7 +12086,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
         bf_terms[0] = term_cond(|machine_forms|::TERM_RETURN_VALUE, 16u8);
         match test_alpha_encode(@program, @bf_fns[..], @bf_pms[..], @bf_blks[..], @bf_insts[..], @bf_terms[..], @bf_traps[..], @bf_args[..], code_buf) {
             |encoding|::Outcome::Ready { length } -> {
-                transition length <= code_buf.length {
+                match length <= code_buf.length {
                     false -> require_true(false),
                     true -> {
                         let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code_buf[..], length, @stdin[..0]);
@@ -12088,7 +12095,7 @@ public machine test_alpha_scalar_float_dispatch_and_rejections()
                 }
             },
             _ -> require_true(false)
-        }
+        };
     }
 
     machine check_rejections(
@@ -12185,13 +12192,13 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         };
         |tape|::byte(@mutable target, code_buf, |tape|::HALT);
         |tape|::byte(@mutable target, code_buf, dst_reg);
-        transition target.length <= code_buf.length {
+        match target.length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, input_val, 0u64, dst_reg);
                 require_true(ran.ok && ran.value == expected);
             }
-        }
+        };
     }
 
     machine check_extensions(
@@ -12245,15 +12252,16 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         requires length <= bytes.length && index <= length
         terminates by length - index
     {
-        transition length < 3u64 || index > length - 3u64 {
+        let outcome: bool8 = match length < 3u64 || index > length - 3u64 {
             true -> false,
             false -> {
-                transition bytes[index] == first && bytes[index + 1u64] == second && bytes[index + 2u64] == third {
+                match bytes[index] == first && bytes[index + 1u64] == second && bytes[index + 2u64] == third {
                     true -> true,
                     false -> has_triple(bytes, length, first, second, third, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_bit_branch_case(
@@ -12301,7 +12309,7 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
         let stdin: [u8; 1] = [0u8];
         match encode_bit_branch_case(code_buf, val, cond_kind, 16u8) {
             |encoding|::Outcome::Ready { length } -> {
-                transition length <= code_buf.length {
+                match length <= code_buf.length {
                     false -> require_true(false),
                     true -> {
                         let has_r5_bounce: bool8 = has_triple(@code_buf[..], length, |tape|::MOV, 5u8, 16u8, 0u64);
@@ -12316,7 +12324,7 @@ public machine test_alpha_direct_extensions_masks_and_sign_bit_branch()
                 }
             },
             _ -> require_true(false)
-        }
+        };
     }
 
     machine check_sign_bit_branch(
@@ -12422,7 +12430,7 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         require_true(emit_no_trap(@mutable target, code_buf, @func, @store_inst));
         let store_end: u64 = target.length;
         require_true(target.const_tracking);
-        transition store_end > 0u64 && store_end <= code_buf.length {
+        match store_end > 0u64 && store_end <= code_buf.length {
             false -> require_true(false),
             true -> {
                 // Direct 2/4-byte store_mem must be branchless (no JZ/JNZ/JLT/JEQ opcodes).
@@ -12430,7 +12438,7 @@ public machine test_alpha_direct_subword_load_and_store_mem()
                 require_true(emit_no_trap(@mutable target, code_buf, @func, @load_inst));
                 let load_end: u64 = target.length;
                 require_true(target.const_tracking);
-                transition load_end > store_end && load_end <= code_buf.length {
+                match load_end > store_end && load_end <= code_buf.length {
                     false -> require_true(false),
                     true -> {
                         // Direct 2/4-byte load_mem loads byte 0 directly into load_dst without staging via R7.
@@ -12444,7 +12452,7 @@ public machine test_alpha_direct_subword_load_and_store_mem()
                         };
                         |tape|::byte(@mutable target, code_buf, |tape|::HALT);
                         |tape|::byte(@mutable target, code_buf, load_dst);
-                        transition target.length <= code_buf.length {
+                        match target.length <= code_buf.length {
                             false -> require_true(false),
                             true -> {
                                 let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, 64u64, input_val, load_dst);
@@ -12454,7 +12462,7 @@ public machine test_alpha_direct_subword_load_and_store_mem()
                     }
                 }
             }
-        }
+        };
     }
 
     machine run_packed_fallback(
@@ -12477,13 +12485,13 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         require_true(target.const_tracking);
         |tape|::byte(@mutable target, code_buf, |tape|::HALT);
         |tape|::byte(@mutable target, code_buf, 18u8);
-        transition target.length <= code_buf.length {
+        match target.length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, 64u64, input_val, 18u8);
                 require_true(ran.ok && ran.value == expected);
             }
-        }
+        };
     }
 
     machine check_width_isolation(
@@ -12503,13 +12511,13 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         require_true(emit_no_trap(@mutable target, code_buf, @func, @load_qword));
         |tape|::byte(@mutable target, code_buf, |tape|::HALT);
         |tape|::byte(@mutable target, code_buf, 18u8);
-        transition target.length <= code_buf.length {
+        match target.length <= code_buf.length {
             false -> require_true(false),
             true -> {
                 let ran: AlphaRunOutcome = eval_alpha_tape(@code_buf[..], target.length, 64u64, input_val, 18u8);
                 require_true(ran.ok && ran.value == expected_qword);
             }
-        }
+        };
     }
 
     machine check_subword_rejections(
@@ -12540,18 +12548,19 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         requires cursor <= bytes.length
         terminates by bytes.length - cursor
     {
-        transition cursor >= bytes.length {
+        let outcome: bool8 = match cursor >= bytes.length {
             true -> false,
             false -> {
                 let op: u8 = bytes[cursor];
                 let step: u64 = instruction_length(op);
-                transition {
+                match {
                     op == |tape|::JMP || op == |tape|::JZ || op == |tape|::JNZ || op == |tape|::JLT || op == |tape|::JEQ -> true,
                     step > bytes.length - cursor -> false,
                     _ -> has_branch_byte(bytes, cursor + step)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_imm_byte(
@@ -12563,18 +12572,19 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         requires limit <= bytes.length && cursor <= limit
         terminates by limit - cursor
     {
-        transition limit < 2u64 || cursor > limit - 2u64 {
+        let outcome: bool8 = match limit < 2u64 || cursor > limit - 2u64 {
             true -> false,
             false -> {
                 let op: u8 = bytes[cursor];
                 let step: u64 = instruction_length(op);
-                transition {
+                match {
                     op == |tape|::IMM && bytes[cursor + 1u64] == reg -> true,
                     step > limit - cursor -> false,
                     _ -> has_imm_byte(bytes, limit, reg, cursor + step)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_triple(
@@ -12588,15 +12598,16 @@ public machine test_alpha_direct_subword_load_and_store_mem()
         requires length <= bytes.length && index <= length
         terminates by length - index
     {
-        transition length < 3u64 || index > length - 3u64 {
+        let outcome: bool8 = match length < 3u64 || index > length - 3u64 {
             true -> false,
             false -> {
-                transition bytes[index] == first && bytes[index + 1u64] == second && bytes[index + 2u64] == third {
+                match bytes[index] == first && bytes[index + 1u64] == second && bytes[index + 2u64] == third {
                     true -> true,
                     false -> has_triple(bytes, length, first, second, third, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine instruction_length(
@@ -12604,7 +12615,7 @@ public machine test_alpha_direct_subword_load_and_store_mem()
     ) -> u64
         ensures result >= 1u64
     {
-        match {
+        transition {
             op == |tape|::IMM -> 10u64,
             op == |tape|::MOV || op == |tape|::ADD || op == |tape|::SUB || op == |tape|::MUL || op == |tape|::DIV || op == |tape|::MOD || op == |tape|::LOADB || op == |tape|::STOREB || op == |tape|::LOAD || op == |tape|::STORE ->
                 3u64,

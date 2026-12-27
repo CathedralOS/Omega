@@ -38,13 +38,14 @@ public machine compute_chunk_liveness(
             columns(blocks, targets, incoming, order, analysis.reachable, stride, chunks, pending, 0u64, count +% (targets.length *% 64u64))
         }
     };
-    transition ok {
+    let outcome: bool8 = match ok {
         true -> true,
         false -> {
             fill(chunks, NONE, 0u64);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine fill(
@@ -53,14 +54,15 @@ machine fill(
     entry_index: u64
 )
     requires entry_index <= chunks.length
-    terminates by chunks.length - entry_index {
-    transition entry_index < chunks.length {
+    terminates by chunks.length - entry_index
+{
+    match entry_index < chunks.length {
         true -> {
             chunks[entry_index].live = value;
             fill(chunks, value, entry_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Each bit can become live once per block. Every newly set bit can
@@ -79,19 +81,21 @@ machine columns(
 ) -> bool8
     requires word <= stride && count <= order.length && pending.length ==
     blocks.length
-    terminates by stride - word {
-    transition word < stride {
+    terminates by stride - word
+{
+    let outcome: bool8 = match word < stride {
         false -> true,
         true -> {
             reset_queue(pending, 0u64);
             let first: u64 = seed(pending, @order[..count], 0u64, NONE);
-            transition {
+            match {
                 count != 0u64 && first == NONE -> false,
                 !drain(blocks, targets, incoming, stride, word, chunks, pending, first, budget) -> false,
                 _ -> columns(blocks, targets, incoming, order, count, stride, chunks, pending, word + 1u64, budget)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset_queue(
@@ -99,14 +103,15 @@ machine reset_queue(
     entry_index: u64
 )
     requires entry_index <= pending.length
-    terminates by pending.length - entry_index {
-    transition entry_index < pending.length {
+    terminates by pending.length - entry_index
+{
+    match entry_index < pending.length {
         false -> {},
         true -> {
             pending[entry_index].queued = false;
             reset_queue(pending, entry_index + 1u64)
         }
-    }
+    };
 }
 
 // Prepend the reachable RPO prefix so successors run before predecessors.
@@ -117,12 +122,13 @@ machine seed(
     head: u64
 ) -> u64
     requires entry_index <= order.length
-    terminates by order.length - entry_index {
-    transition entry_index < order.length {
+    terminates by order.length - entry_index
+{
+    let outcome: u64 = match entry_index < order.length {
         false -> head,
         true -> {
             let node: u64 = order[entry_index];
-            transition {
+            match {
                 node >= pending.length || pending[node].queued -> NONE,
                 _ -> {
                     pending[node] = Pending { queued: true, next: head };
@@ -130,7 +136,8 @@ machine seed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index(
@@ -138,7 +145,7 @@ machine index(
     stride: u64,
     word: u64
 ) -> u64 {
-    match stride != 0u64 && node <= (NONE - word) / stride {
+    transition stride != 0u64 && node <= (NONE - word) / stride {
         true -> (node *% stride) +% word,
         false -> NONE
     }
@@ -159,17 +166,19 @@ machine read_successors(
     bits: u64
 ) -> Reads
     requires entry_index <= end && end <= targets.length
-    terminates by end - entry_index {
-    transition entry_index < end {
+    terminates by end - entry_index
+{
+    let outcome: Reads = match entry_index < end {
         false -> Reads { valid: true, bits: bits },
         true -> {
             let slot: u64 = index(targets[entry_index], stride, word);
-            transition slot < chunks.length {
+            match slot < chunks.length {
                 false -> Reads { .. },
                 true -> read_successors(targets, stride, word, chunks, entry_index + 1u64, end, bits | chunks[slot].live)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue(
@@ -182,12 +191,13 @@ machine enqueue(
 ) -> u64
     requires
     blocks.length == pending.length && entry_index <= end && end <= incoming.length
-    terminates by end - entry_index {
-    transition entry_index < end {
+    terminates by end - entry_index
+{
+    let outcome: u64 = match entry_index < end {
         false -> head,
         true -> {
             let position: u64 = incoming[entry_index];
-            transition {
+            match {
                 position >= blocks.length -> blocks.length,
                 blocks[position].tin == 0u64 || pending[position].queued -> enqueue(blocks, incoming, pending, head, entry_index + 1u64, end),
                 _ -> {
@@ -196,7 +206,8 @@ machine enqueue(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain(
@@ -212,8 +223,9 @@ machine drain(
 ) -> bool8
     requires
     blocks.length == pending.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         head == NONE -> true,
         head >= blocks.length || remaining == 0u64 -> false,
         _ -> {
@@ -221,14 +233,14 @@ machine drain(
             let slot: u64 = index(head, stride, word);
             let rest: u64 = pending[head].next;
             pending[head].queued = false;
-            transition {
+            match {
                 slot >= chunks.length || node.first > node.end || node.end > targets.length -> false,
                 node.pred_first > node.pred_end || node.pred_end > incoming.length -> false,
                 _ -> {
                     let row: ChunkWord = chunks[slot];
                     let output: Reads = read_successors(targets, stride, word, @chunks[..], node.first, node.end, row.edge_reads);
                     let bits: u64 = row.used | (output.bits & ~row.killed);
-                    transition {
+                    match {
                         !output.valid -> false,
                         bits == row.live -> drain(blocks, targets, incoming, stride, word, chunks, pending, rest, remaining - 1u64),
                         _ -> {
@@ -240,5 +252,6 @@ machine drain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

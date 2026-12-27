@@ -179,7 +179,7 @@ machine contract_i128_sub_one(
     value_hi: i64,
     value_lo: u64
 ) -> OptionalRange {
-    transition value_hi == I128_MIN_HI && value_lo == 0u64 {
+    let outcome: OptionalRange = match value_hi == I128_MIN_HI && value_lo == 0u64 {
         true -> OptionalRange { present: false, range: zero_contract_range() },
         false -> {
             let next_hi: i64 = match value_lo == 0u64 {
@@ -200,14 +200,15 @@ machine contract_i128_sub_one(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contract_i128_add_one(
     value_hi: i64,
     value_lo: u64
 ) -> OptionalRange {
-    transition value_hi == I128_MAX_HI && value_lo == U64_MAX_VALUE {
+    let outcome: OptionalRange = match value_hi == I128_MAX_HI && value_lo == U64_MAX_VALUE {
         true -> OptionalRange { present: false, range: zero_contract_range() },
         false -> {
             let next_hi: i64 = match value_lo == U64_MAX_VALUE {
@@ -228,7 +229,8 @@ machine contract_i128_add_one(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contract_range_intersect(
@@ -253,7 +255,7 @@ machine contract_range_intersect(
         true -> right.max_lo,
         false -> left.max_lo
     };
-    transition contract_i128_less(max_hi, max_lo, min_hi, min_lo) {
+    let outcome: OptionalRange = match contract_i128_less(max_hi, max_lo, min_hi, min_lo) {
         true -> OptionalRange { present: false, range: zero_contract_range() },
         false -> OptionalRange {
                 present: true,
@@ -264,7 +266,8 @@ machine contract_range_intersect(
                     max_lo: max_lo
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine carrier_range_from_scalar(
@@ -272,7 +275,7 @@ public machine carrier_range_from_scalar(
     is_signed: bool8,
     bit_width: u16
 ) -> OptionalRange {
-    transition {
+    let outcome: OptionalRange = match {
         scalar_class == SCALAR_CLASS_BOOLEAN ->
             OptionalRange {
                 present: true,
@@ -280,14 +283,16 @@ public machine carrier_range_from_scalar(
             },
         scalar_class == SCALAR_CLASS_INTEGER && bit_width >= 1u16 && bit_width <= 128u16 -> integer_carrier_range(is_signed, bit_width),
         _ -> OptionalRange { present: false, range: zero_contract_range() }
-    }
+    };
+    outcome
 
     machine integer_carrier_range(
         signed: bool8,
         bits: u16
     ) -> OptionalRange
-        requires bits >= 1u16 && bits <= 128u16 {
-        transition {
+        requires bits >= 1u16 && bits <= 128u16
+    {
+        let outcome: OptionalRange = match {
             signed && bits == 128u16 ->
                 OptionalRange {
                     present: true,
@@ -362,7 +367,8 @@ public machine carrier_range_from_scalar(
                     range: ContractRange128 { min_hi: 0i64, min_lo: 0u64, max_hi: 0i64, max_lo: max_lo }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -371,8 +377,9 @@ machine resolve_scalar_operand(
     index: u64,
     fuel: u64
 ) -> ContractOperand
-    terminates by fuel {
-    transition fuel == 0u64 || index >= terms.length {
+    terminates by fuel
+{
+    let outcome: ContractOperand = match fuel == 0u64 || index >= terms.length {
         true -> ContractOperand {
                 kind: OPERAND_NONE,
                 value_id: 0u64,
@@ -381,7 +388,7 @@ machine resolve_scalar_operand(
             },
         false -> {
             let node: ContractTermNode = terms[index];
-            transition {
+            match {
                 node.kind == TERM_SCALAR_VALUE -> ContractOperand {
                         kind: OPERAND_VALUE,
                         value_id: node.value_id,
@@ -414,7 +421,8 @@ machine resolve_scalar_operand(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_math_operand(
@@ -422,8 +430,9 @@ machine resolve_math_operand(
     index: u64,
     fuel: u64
 ) -> ContractOperand
-    terminates by fuel {
-    transition fuel == 0u64 || index >= terms.length {
+    terminates by fuel
+{
+    let outcome: ContractOperand = match fuel == 0u64 || index >= terms.length {
         true -> ContractOperand {
                 kind: OPERAND_NONE,
                 value_id: 0u64,
@@ -432,7 +441,7 @@ machine resolve_math_operand(
             },
         false -> {
             let node: ContractTermNode = terms[index];
-            transition {
+            match {
                 node.kind == TERM_MATH_VALUE -> ContractOperand {
                         kind: OPERAND_VALUE,
                         value_id: node.value_id,
@@ -455,7 +464,8 @@ machine resolve_math_operand(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_bound_slot(
@@ -467,8 +477,9 @@ machine find_bound_slot(
 ) -> u64
     requires bound_count <= bounds.length && lo <= hi && hi <= bound_count
     ensures result <= bound_count
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> bound_count,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -481,7 +492,8 @@ machine find_bound_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_bound_slots_sorted(
@@ -491,7 +503,8 @@ machine insert_bound_slots_sorted(
     range: ContractRange128
 ) -> u64
     requires count < slots.length
-    ensures result == count + 1u64 {
+    ensures result == count + 1u64
+{
     shift_right(slots, count, value_id, range);
     count + 1u64
 
@@ -502,8 +515,9 @@ machine insert_bound_slots_sorted(
         rng: ContractRange128
     )
         requires pos < buf.length
-        terminates by pos {
-        transition pos == 0u64 || buf[pos - 1u64].value_id <= vid {
+        terminates by pos
+    {
+        match pos == 0u64 || buf[pos - 1u64].value_id <= vid {
             true -> {
                 buf[pos] = ContractBoundSlot { value_id: vid, present: true, range: rng };
             },
@@ -512,7 +526,7 @@ machine insert_bound_slots_sorted(
                 buf[pos] = prev;
                 shift_right(buf, pos - 1u64, vid, rng)
             }
-        }
+        };
     }
 }
 
@@ -524,13 +538,14 @@ machine populate_parameter_bounds(
 ) -> u64
     requires index <= params.length && written <= slots.length
     ensures result <= slots.length
-    terminates by params.length - index {
-    transition index >= params.length {
+    terminates by params.length - index
+{
+    let outcome: u64 = match index >= params.length {
         true -> written,
         false -> {
             let param: ContractParameterDecl = params[index];
             let carrier: OptionalRange = carrier_range_from_scalar(param.scalar_class, param.is_signed, param.bit_width);
-            transition carrier.present && written < slots.length {
+            match carrier.present && written < slots.length {
                 true -> {
                     let next_w: u64 = insert_bound_slots_sorted(slots, written, param.value_id, carrier.range);
                     populate_parameter_bounds(params, index + 1u64, slots, next_w)
@@ -538,7 +553,8 @@ machine populate_parameter_bounds(
                 false -> populate_parameter_bounds(params, index + 1u64, slots, written)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_comparison(
@@ -551,14 +567,15 @@ machine apply_comparison(
     order_count: u64
 ) -> u64
     requires bound_count <= bounds.length && order_count <= orders_out.length
-    ensures result <= orders_out.length {
-    transition {
+    ensures result <= orders_out.length
+{
+    let outcome: u64 = match {
         left.kind == OPERAND_VALUE && right.kind == OPERAND_VALUE -> {
             let left_id: u64 = left.value_id;
             let right_id: u64 = right.value_id;
             let has_left: bool8 = find_bound_slot(@bounds[..], bound_count, left_id, 0u64, bound_count) < bound_count;
             let has_right: bool8 = find_bound_slot(@bounds[..], bound_count, right_id, 0u64, bound_count) < bound_count;
-            transition left_id != right_id && has_left && has_right && order_count < orders_out.length {
+            match left_id != right_id && has_left && has_right && order_count < orders_out.length {
                 true -> {
                     let first_id: u64 = match left_id <= right_id {
                         true -> left_id,
@@ -591,7 +608,8 @@ machine apply_comparison(
             order_count
         },
         _ -> order_count
-    }
+    };
+    outcome
 
     machine narrow_bound(
         target_id: u64,
@@ -601,7 +619,8 @@ machine apply_comparison(
         slots: @mutable [ContractBoundSlot],
         slot_count: u64
     )
-        requires slot_count <= slots.length {
+        requires slot_count <= slots.length
+    {
         let narrowed: OptionalRange = match {
             resolved_order == ORDER_LESS -> contract_i128_sub_one(const_hi, const_lo),
             resolved_order == ORDER_LESS_OR_EQUAL ->
@@ -637,11 +656,11 @@ machine apply_comparison(
                 },
             _ -> OptionalRange { present: false, range: zero_contract_range() }
         };
-        transition narrowed.present {
+        match narrowed.present {
             false -> {},
             true -> {
                 let pos: u64 = find_bound_slot(@slots[..], slot_count, target_id, 0u64, slot_count);
-                transition pos < slot_count && slots[pos].present {
+                match pos < slot_count && slots[pos].present {
                     true -> {
                         let intersected: OptionalRange = contract_range_intersect(slots[pos].range, narrowed.range);
                         slots[pos].present = intersected.present;
@@ -650,7 +669,7 @@ machine apply_comparison(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -666,12 +685,13 @@ machine ingest_boolean_scalar(
 ) -> u64
     requires bound_count <= bounds.length && order_count <= orders_out.length
     ensures result <= orders_out.length
-    terminates by fuel {
-    transition fuel == 0u64 || term_index >= terms.length {
+    terminates by fuel
+{
+    let outcome: u64 = match fuel == 0u64 || term_index >= terms.length {
         true -> order_count,
         false -> {
             let node: ContractTermNode = terms[term_index];
-            transition {
+            match {
                 node.kind == TERM_SCALAR_BOOLEAN_NOT ->
                     ingest_boolean_scalar(terms, node.left_index, !expected_flag, fuel - 1u64, bounds, bound_count, orders_out, order_count),
                 node.kind == TERM_SCALAR_INT_LESS_THAN || node.kind == TERM_SCALAR_INT_LESS_OR_EQUAL || node.kind == TERM_SCALAR_INT_EQUAL -> {
@@ -691,7 +711,8 @@ machine ingest_boolean_scalar(
                 _ -> order_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_children_to_stack(
@@ -703,14 +724,16 @@ machine push_children_to_stack(
 ) -> u64
     requires end <= children.length && cursor <= end && stack_top <= stack.length
     ensures result <= stack.length
-    terminates by end - cursor {
-    transition cursor >= end || stack_top >= stack.length {
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor >= end || stack_top >= stack.length {
         true -> stack_top,
         false -> {
             stack[stack_top] = children[cursor];
             push_children_to_stack(children, cursor + 1u64, end, stack, stack_top + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine ingest_proposition_worklist(
@@ -727,13 +750,14 @@ machine ingest_proposition_worklist(
 ) -> u64
     requires stack_top <= stack.length && bound_count <= bounds.length && order_count <= orders_out.length
     ensures result <= orders_out.length
-    terminates by fuel {
-    transition fuel == 0u64 || stack_top == 0u64 {
+    terminates by fuel
+{
+    let outcome: u64 = match fuel == 0u64 || stack_top == 0u64 {
         true -> order_count,
         false -> {
             let next_top: u64 = stack_top - 1u64;
             let prop_index: u64 = stack[next_top];
-            transition prop_index >= propositions.length {
+            match prop_index >= propositions.length {
                 true ->
                     ingest_proposition_worklist(
                         propositions,
@@ -749,7 +773,7 @@ machine ingest_proposition_worklist(
                     ),
                 false -> {
                     let prop: ContractPropositionNode = propositions[prop_index];
-                    transition {
+                    match {
                         prop.kind == PROP_CONJUNCTION -> {
                             let pushed_top: u64 = match prop.children_start <= conjunction_children.length && prop.children_len <= conjunction_children.length - prop.children_start {
                                 true ->
@@ -847,7 +871,8 @@ machine ingest_proposition_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ingest_equal_booleans(
         ts: @[ContractTermNode],
@@ -859,7 +884,8 @@ machine ingest_proposition_worklist(
         cur_orders: u64
     ) -> u64
         requires slot_count <= slots.length && cur_orders <= out_orders.length
-        ensures result <= out_orders.length {
+        ensures result <= out_orders.length
+    {
         transition {
             left_index < ts.length && ts[left_index].kind == TERM_SCALAR_BOOLEAN ->
                 ingest_boolean_scalar(ts, right_index, ts[left_index].bool_flag, ts.length, slots, slot_count, out_orders, cur_orders),
@@ -882,14 +908,16 @@ machine sort_and_dedup_orders(
     count: u64
 ) -> u64
     requires count <= orders.length
-    ensures result <= count {
-    transition count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             sort_prefix(orders, count, 1u64);
             dedup_sorted(orders, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sort_prefix(
         buf: @mutable [ExpectedParameterOrder],
@@ -897,15 +925,16 @@ machine sort_and_dedup_orders(
         index: u64
     )
         requires total <= buf.length && index <= total
-        terminates by total - index {
-        transition index >= total {
+        terminates by total - index
+    {
+        match index >= total {
             true -> {},
             false -> {
                 let key: ExpectedParameterOrder = buf[index];
                 insert_one(buf, index, key);
                 sort_prefix(buf, total, index + 1u64)
             }
-        }
+        };
     }
 
     machine insert_one(
@@ -914,8 +943,9 @@ machine sort_and_dedup_orders(
         key: ExpectedParameterOrder
     )
         requires pos < buf.length
-        terminates by pos {
-        transition pos == 0u64 || !order_pair_less(key, buf[pos - 1u64]) {
+        terminates by pos
+    {
+        match pos == 0u64 || !order_pair_less(key, buf[pos - 1u64]) {
             true -> {
                 buf[pos] = key;
             },
@@ -924,7 +954,7 @@ machine sort_and_dedup_orders(
                 buf[pos] = prev;
                 insert_one(buf, pos - 1u64, key)
             }
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -935,13 +965,14 @@ machine sort_and_dedup_orders(
     ) -> u64
         requires total <= buf.length && write_index >= 1u64 && write_index <= read_index && read_index <= total
         ensures result <= total
-        terminates by total - read_index {
-        transition read_index >= total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index >= total {
             true -> write_index,
             false -> {
                 let cur: ExpectedParameterOrder = buf[read_index];
                 let prev: ExpectedParameterOrder = buf[write_index - 1u64];
-                transition cur.first_value_id == prev.first_value_id && cur.second_value_id == prev.second_value_id {
+                match cur.first_value_id == prev.first_value_id && cur.second_value_id == prev.second_value_id {
                     true -> {
                         buf[write_index - 1u64].order = order_intersect(prev.order, cur.order);
                         dedup_sorted(buf, total, read_index + 1u64, write_index)
@@ -952,7 +983,8 @@ machine sort_and_dedup_orders(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -972,8 +1004,10 @@ public machine independent_extract_machine_facts(
     param_orders_out: @mutable [ExpectedParameterOrder]
 ) -> ExpectedMachineFactsResult
     ensures result.parameter_count <= param_ranges_out.length
-    ensures result.order_count <= param_orders_out.length {
-    transition params.length > bound_slots_scratch.length || requires_roots.length > pending_props_scratch.length || ensures_roots.length > pending_props_scratch.length {
+    ensures result.order_count <= param_orders_out.length
+{
+    let outcome: ExpectedMachineFactsResult = match params.length > bound_slots_scratch.length || requires_roots.length > pending_props_scratch.length
+            || ensures_roots.length > pending_props_scratch.length {
         true -> ExpectedMachineFactsResult {
                 ok: false,
                 parameter_count: 0u64,
@@ -1050,7 +1084,8 @@ public machine independent_extract_machine_facts(
                 return_range: final_return.range
             }
         }
-    }
+    };
+    outcome
 
     machine emit_present_ranges(
         slots: @[ContractBoundSlot],
@@ -1061,8 +1096,9 @@ public machine independent_extract_machine_facts(
     ) -> u64
         requires slot_count <= slots.length && written <= out_ranges.length && cursor <= slot_count
         ensures result <= out_ranges.length
-        terminates by slot_count - cursor {
-        transition cursor >= slot_count {
+        terminates by slot_count - cursor
+    {
+        let outcome: u64 = match cursor >= slot_count {
             true -> written,
             false ->
                 match slots[cursor].present && written < out_ranges.length {
@@ -1072,6 +1108,7 @@ public machine independent_extract_machine_facts(
                     },
                     false -> emit_present_ranges(slots, slot_count, cursor + 1u64, out_ranges, written)
                 }
-        }
+        };
+        outcome
     }
 }

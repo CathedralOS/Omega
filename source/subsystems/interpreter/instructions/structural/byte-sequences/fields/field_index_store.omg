@@ -58,7 +58,7 @@ public machine execute_structural_byte_sequence_field_length_header(
     result_kind: u8,
     field_header: @StructuralByteFieldHeader
 ) -> FieldLengthOutcome {
-    match result_kind != RESULT_KIND_SCALAR_U64 {
+    let outcome: FieldLengthOutcome = match result_kind != RESULT_KIND_SCALAR_U64 {
         true -> FieldLengthOutcome { status: FIELD_INDEX_MALFORMED, length: 0u64 },
         false ->
             match !field_header.present {
@@ -69,7 +69,8 @@ public machine execute_structural_byte_sequence_field_length_header(
                         false -> FieldLengthOutcome { status: FIELD_INDEX_OK, length: field_header.byte_length }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine execute_structural_byte_sequence_field_byte_store_slice(
@@ -80,7 +81,7 @@ public machine execute_structural_byte_sequence_field_byte_store_slice(
     live_length: u64,
     byte_value: u64
 ) -> u8 {
-    match result_kind != RESULT_KIND_UNIT {
+    let outcome: u8 = match result_kind != RESULT_KIND_UNIT {
         true -> FIELD_INDEX_MALFORMED,
         false ->
             match !field_header.present {
@@ -104,7 +105,8 @@ public machine execute_structural_byte_sequence_field_byte_store_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine execute_structural_byte_sequence_field_read_slice(
@@ -114,7 +116,7 @@ public machine execute_structural_byte_sequence_field_read_slice(
     byte_index: u64,
     live_length: u64
 ) -> FieldByteReadOutcome {
-    match result_kind != RESULT_KIND_SCALAR_U8 {
+    let outcome: FieldByteReadOutcome = match result_kind != RESULT_KIND_SCALAR_U8 {
         true -> FieldByteReadOutcome { status: FIELD_INDEX_MALFORMED, byte_value: 0u8 },
         false ->
             match !field_header.present {
@@ -130,5 +132,6 @@ public machine execute_structural_byte_sequence_field_read_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -20,7 +20,8 @@ public machine epoch_marks_init(
     marks: @mutable [u32],
     active_len: u64
 ) -> EpochMarksHeader
-    requires active_len <= marks.length {
+    requires active_len <= marks.length
+{
     zero_marks(marks, active_len, 0u64);
     EpochMarksHeader { active_len: active_len, epoch: 1u32 }
 }
@@ -41,7 +42,7 @@ public machine epoch_marks_clear(
         false -> header.epoch
     };
     let next_epoch: u32 = current_epoch +% 1u32;
-    transition next_epoch == 0u32 {
+    match next_epoch == 0u32 {
         true -> {
             let clear_len: u64 = match header.active_len <= marks.length {
                 true -> header.active_len,
@@ -53,7 +54,7 @@ public machine epoch_marks_clear(
         false -> {
             header.epoch = next_epoch;
         }
-    }
+    };
 }
 
 // Clears the set and updates `active_len` so one scratch array serves callers
@@ -63,7 +64,7 @@ public machine epoch_marks_clear_and_resize(
     marks: @mutable [u32],
     new_len: u64
 ) -> bool8 {
-    transition new_len > marks.length {
+    let outcome: bool8 = match new_len > marks.length {
         true -> false,
         false -> {
             let previous_len: u64 = header.active_len;
@@ -77,7 +78,8 @@ public machine epoch_marks_clear_and_resize(
             header.active_len = new_len;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Marks `id` and reports whether it was unmarked before.
@@ -88,7 +90,7 @@ public machine epoch_marks_mark(
     id: u32
 ) -> EpochMarkOutcome {
     let slot_index: u64 = id as u64;
-    transition slot_index >= header.active_len || slot_index >= marks.length {
+    let outcome: EpochMarkOutcome = match slot_index >= header.active_len || slot_index >= marks.length {
         true -> EpochMarkOutcome { ok: false, newly_marked: false },
         false -> {
             let live_epoch: u32 = match header.epoch == 0u32 {
@@ -101,7 +103,8 @@ public machine epoch_marks_mark(
             marks[slot_index] = live_epoch;
             EpochMarkOutcome { ok: true, newly_marked: newly_marked }
         }
-    }
+    };
+    outcome
 }
 
 // Whether `id` is marked in the current epoch. Out-of-range IDs report `false`.
@@ -111,7 +114,7 @@ public machine epoch_marks_is_marked(
     id: u32
 ) -> bool8 {
     let slot_index: u64 = id as u64;
-    match header.epoch != 0u32 && slot_index < header.active_len && slot_index < marks.length {
+    transition header.epoch != 0u32 && slot_index < header.active_len && slot_index < marks.length {
         true -> marks[slot_index] == header.epoch,
         false -> false
     }
@@ -123,12 +126,23 @@ machine zero_marks(
     index: u64
 )
     requires limit <= marks.length && index <= limit
-    terminates by limit - index {
+    terminates by limit - index
+{
     transition index < limit {
-        true -> {
-            marks[index] = 0u32;
-            zero_marks(marks, limit, index + 1u64)
-        },
+        true -> zero_marks_advance(marks, limit, index),
         false -> {}
+    }
+
+    machine zero_marks_advance(
+        marks: @mutable [u32],
+        limit: u64,
+        index: u64
+    )
+        requires limit <= marks.length && index <= limit
+        terminates by limit - index
+        requires index < limit
+    {
+        marks[index] = 0u32;
+        zero_marks(marks, limit, index + 1u64)
     }
 }

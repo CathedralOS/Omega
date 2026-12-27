@@ -20,8 +20,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -31,7 +32,8 @@ machine check(
 
 public machine test_constraint_order_and_qualified_names()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -63,7 +65,8 @@ public machine test_constraint_order_and_qualified_names()
 
 public machine test_nested_type_suffixes_bind_before_borrows()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -98,7 +101,8 @@ public machine test_nested_type_suffixes_bind_before_borrows()
 
 public machine test_failed_suffixes_leave_no_stale_constraints()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -126,7 +130,8 @@ public machine test_failed_suffixes_leave_no_stale_constraints()
 
 public machine test_domain_refinement_keeps_parent_before_written_facts()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -175,7 +180,8 @@ public machine test_domain_refinement_keeps_parent_before_written_facts()
 
 public machine test_domain_refinement_paths_follow_nested_argument_paths()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -206,7 +212,8 @@ public machine test_domain_refinement_paths_follow_nested_argument_paths()
 
 public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -238,7 +245,8 @@ public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
 
 public machine test_domain_predicates_share_the_file_fact_page()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -275,7 +283,8 @@ public machine test_domain_predicates_share_the_file_fact_page()
 
 public machine test_contextual_domain_after_a_fact_separator()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -298,7 +307,8 @@ public machine test_contextual_domain_after_a_fact_separator()
 
 public machine test_bracketed_domain_labels_preserve_target_bounds()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -347,7 +357,8 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
 
 public machine test_domain_target_label_commits_only_when_the_member_fits()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -401,7 +412,8 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
 
 public machine test_array_domain_paths_and_failed_target_cleanup()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -421,7 +433,8 @@ public machine test_array_domain_paths_and_failed_target_cleanup()
 
 public machine test_domain_selections_retain_arguments_alongside_predicates()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -454,7 +467,8 @@ public machine test_domain_selections_retain_arguments_alongside_predicates()
 
 public machine test_invalid_policy_rewinds_facts()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -474,7 +488,8 @@ public machine test_invalid_policy_rewinds_facts()
 
 public machine test_domain_clauses_follow_the_declaration_head()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -504,7 +519,8 @@ public machine test_domain_clauses_follow_the_declaration_head()
 
 public machine test_domain_tail_uses_the_real_item_boundary()
     satisfies DomainSuffixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

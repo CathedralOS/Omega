@@ -60,16 +60,18 @@ machine targets_match(
     index: u64
 ) -> bool8
     requires index <= inputs.length
-    terminates by inputs.length - index {
-    transition index < inputs.length {
+    terminates by inputs.length - index
+{
+    let outcome: bool8 = match index < inputs.length {
         false -> true,
         true -> {
-            transition |tp|::native_target_eq(target, inputs[index].target) {
+            match |tp|::native_target_eq(target, inputs[index].target) {
                 false -> false,
                 true -> targets_match(target, inputs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_slots(
@@ -77,14 +79,15 @@ machine clear_slots(
     count: u64
 )
     requires count <= slots.length
-    terminates by count {
-    transition count == 0u64 {
+    terminates by count
+{
+    match count == 0u64 {
         true -> {},
         false -> {
             slots[count - 1u64] = 0u64;
             clear_slots(slots, count - 1u64)
         }
-    }
+    };
 }
 
 // Slots store one plus a retained index. Probe the entire table if needed
@@ -96,17 +99,18 @@ machine find_slot(
     slot: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         remaining == 0u64 || slot >= slots.length -> slots.length,
         _ -> {
             let key: u64 = slots[slot];
-            transition {
+            match {
                 key == 0u64 -> slot,
                 key - 1u64 >= retained.length -> slots.length,
                 _ -> {
                     let existing: ImportLocatorEntry = retained[key - 1u64];
-                    transition entry.digest_hi == existing.digest_hi && entry.digest_lo == existing.digest_lo && entry.symbol_tag == existing.symbol_tag {
+                    match entry.digest_hi == existing.digest_hi && entry.digest_lo == existing.digest_lo && entry.symbol_tag == existing.symbol_tag {
                         true -> slot,
                         false -> {
                             let next: u64 = match slot + 1u64 == slots.length {
@@ -119,7 +123,8 @@ machine find_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain(
@@ -131,8 +136,9 @@ machine retain(
     program: |physical|::PhysicalImportProgram
 ) -> ImportPlan
     requires index <= inputs.length && count <= retained.length && slots.length > 0u64
-    terminates by inputs.length - index {
-    transition index < inputs.length {
+    terminates by inputs.length - index
+{
+    let outcome: ImportPlan = match index < inputs.length {
         false -> {
             mutable planned: |physical|::PhysicalImportProgram = program;
             planned.import_count = count;
@@ -141,7 +147,7 @@ machine retain(
         true -> {
             let entry: ImportLocatorEntry = inputs[index];
             let slot: u64 = find_slot(entry, @retained[0u64..count], @slots[..], entry.digest_lo % slots.length, slots.length);
-            transition {
+            match {
                 slot >= slots.length -> ImportPlan::CapacityError,
                 slots[slot] != 0u64 -> retain(inputs, retained, slots, index + 1u64, count, program),
                 count >= retained.length -> ImportPlan::CapacityError,
@@ -152,7 +158,8 @@ machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_import_program(
@@ -164,7 +171,7 @@ public machine plan_import_program(
     let arch: u8 = target.architecture;
     let fmt: u8 = target.object_format;
     let wasm: bool8 = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64 || fmt == |tp|::FMT_WASM_MODULE || fmt == |tp|::FMT_WASM_COMPONENT;
-    transition {
+    let outcome: ImportPlan = match {
         !targets_match(target, inputs, 0u64) -> ImportPlan::TargetMismatch,
         fmt > |tp|::FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 -> ImportPlan::UnsupportedTarget,
         inputs.length == 0u64 -> ImportPlan::Planned { program: empty_program(target) },
@@ -206,5 +213,6 @@ public machine plan_import_program(
             clear_slots(slots, slots.length);
             retain(inputs, retained, slots, 0u64, 0u64, program)
         }
-    }
+    };
+    outcome
 }

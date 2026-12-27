@@ -4,11 +4,16 @@ machine bad(src: @[u8], i: u64) -> u64
     terminates by src.length - i
 {
     transition i < src.length {
-        true -> {
-            let local_arr: [u8; 2] = [1u8, 2u8];
-            bad(@local_arr[..], 0u64)
-        },
+        true -> bad_advance(src, i),
         _ -> 0u64
     }
+
+    machine bad_advance(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+        requires i < src.length {
+            let local_arr: [u8; 2] = [1u8, 2u8];
+            bad(@local_arr[..], 0u64)
+        }
 }
 public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[..], 0u64); 42u8 }

@@ -71,7 +71,7 @@ public machine work_combine(
     let entry_value: CheckedU64 = checked_add_u64(left.validation_steps, right.validation_steps);
     let mask: CheckedU64 = checked_add_u64(left.commits, right.commits);
     let index: CheckedU64 = checked_add_u64(left.iterations, right.iterations);
-    transition (!range_value.ok || !count.ok || !entry_value.ok || !mask.ok || !index.ok) {
+    let outcome: WorkOutcome = match (!range_value.ok || !count.ok || !entry_value.ok || !mask.ok || !index.ok) {
         true -> WorkOutcome { status: WORK_ERR_OVERFLOW, usage: zero_work_usage() },
         false ->
             WorkOutcome {
@@ -84,17 +84,19 @@ public machine work_combine(
                     iterations: index.value
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine work_admit(
     usage: WorkUsage,
     budget: WorkBudget
 ) -> WorkOutcome {
-    transition (work_within(usage, budget)) {
+    let outcome: WorkOutcome = match (work_within(usage, budget)) {
         true -> WorkOutcome { status: WORK_OK, usage: usage },
         false -> WorkOutcome { status: WORK_ERR_BUDGET_EXCEEDED, usage: usage }
-    }
+    };
+    outcome
 }
 
 public machine charge_work_step(

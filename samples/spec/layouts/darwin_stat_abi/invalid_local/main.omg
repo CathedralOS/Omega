@@ -63,7 +63,7 @@ machine main()
     record.spare[1] = 0i64;
     StatExchange::fill(@mutable record);
     let transported: |layout|::LayoutStorage<|macos_arm64_filesystem_abi|::DarwinStatRecord, OtherPolicy> = record;
-    transition transported.dev == -2147483647i32 && transported.mode == 33188u16 && transported.nlink == 3u16 && transported.ino == 4294967298u64
+    match transported.dev == -2147483647i32 && transported.mode == 33188u16 && transported.nlink == 3u16 && transported.ino == 4294967298u64
             && transported.uid == 123u32 && transported.gid == 456u32 && transported.rdev == -123456789i32 && transported.atime.seconds == -17i64
             && transported.atime.nanoseconds == 123456789i64 && transported.mtime.seconds == 42i64 && transported.mtime.nanoseconds == 987654321i64
             && transported.ctime.seconds == -9i64 && transported.ctime.nanoseconds == 111111111i64 && transported.btime.seconds == 77i64 && transported.btime.nanoseconds == 222222222i64
@@ -74,7 +74,7 @@ machine main()
             && |numeric_conversion|::widen_u32_to_u64(|numeric_conversion|::narrow_i32_to_u32_wrapping(transported.dev)) == 2147483649u64 && |numeric_conversion|::widen_u32_to_u64(|numeric_conversion|::narrow_i32_to_u32_wrapping(transported.rdev)) == 4171510507u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

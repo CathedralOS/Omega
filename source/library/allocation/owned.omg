@@ -22,7 +22,8 @@ public data ResidentFailure [copy] {
 public data ResidentOwner<Pool, T> [linear]
     requires self.align > 0u64, |region|::no_wrap(self.base, self.length), embed(size_of::<T>()) <= embed(self.length), embed(self.tail_length) == embed(self.length) - embed(size_of::<T>()), embed(self.base) % embed(align_of::<T>()) == 0, self.tail_length == 0u64
         || embed(self.tail_base) == embed(self.base) + embed(size_of::<T>()), self.tail_length != 0u64
-        || self.tail_base == self.base {
+        || self.tail_base == self.base
+{
     base: address;
     length: u64;
     align: u64;
@@ -38,7 +39,8 @@ public data ResidentOutcome<Pool, T> {
 }
 
 public data RetiredResident<Pool, T> [linear]
-    requires self.align > 0u64 {
+    requires self.align > 0u64
+{
     storage: |ext|::Extent;
     align: u64;
     value: T;
@@ -51,7 +53,8 @@ machine establish_checked<Pool, T>(
 ) -> ResidentOwner<Pool, T>
     reaches none
     requires align > 0u64, embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0
-    ensures result.base == storage.base, result.length == storage.length, result.align == align {
+    ensures result.base == storage.base, result.length == storage.length, result.align == align
+{
     let { base, length, region as whole } = move storage;
     let elem_size: u64 = size_of::<T>();
     let tail_length: u64 = length - elem_size;
@@ -84,10 +87,11 @@ public machine establish_resident<Pool, T>(
 ) -> ResidentOutcome<Pool, T>
     reaches none
     requires align > 0u64
-    ensures (match result { ResidentOutcome::Ready { owner } -> owner.base == storage.base && owner.length == storage.length && owner.align == align, ResidentOutcome::Rejected { storage as out, align as _, value as _, reason as _ } -> out.base == storage.base && out.length == storage.length, }) {
+    ensures (match result { ResidentOutcome::Ready { owner } -> owner.base == storage.base && owner.length == storage.length && owner.align == align, ResidentOutcome::Rejected { storage as out, align as _, value as _, reason as _ } -> out.base == storage.base && out.length == storage.length, })
+{
     let elem_size: u64 = size_of::<T>();
     let elem_align: u64 = align_of::<T>();
-    transition {
+    let outcome: ResidentOutcome<Pool, T> = match {
         storage.length < elem_size -> ResidentOutcome::<Pool,
         T>::Rejected { storage: move storage, align: align, value: move value, reason: ResidentFailure::SizeTooSmall }, elem_align == 0u64 || (storage.base as u64) % elem_align != 0u64 ->
             ResidentOutcome::<Pool,
@@ -95,13 +99,15 @@ public machine establish_resident<Pool, T>(
         T>::Ready {
             owner: establish_checked::<Pool, T>(move storage, align, move value)
         }
-    }
+    };
+    outcome
 }
 
 public machine borrow_resident<'view, Pool, T>(
     owner: @'view ResidentOwner<Pool, T>
 ) -> @'view T
-    reaches none {
+    reaches none
+{
     let base: address = owner.base;
     |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
 }
@@ -109,7 +115,8 @@ public machine borrow_resident<'view, Pool, T>(
 public machine borrow_resident_mut<'view, Pool, T>(
     owner: @'view mutable ResidentOwner<Pool, T>
 ) -> @'view mutable T
-    reaches none {
+    reaches none
+{
     let base: address = owner.base;
     |resident|::borrow_resident_mut::<T, base>(base, @mutable owner.resident)
 }
@@ -118,7 +125,8 @@ public machine retire_resident<Pool, T>(
     owner: ResidentOwner<Pool, T>
 ) -> RetiredResident<Pool, T>
     ensures result.storage.base == owner.base, result.storage.length == owner.length, result.align == owner.align
-    reaches none {
+    reaches none
+{
     let {
         base,
         length,
@@ -145,7 +153,8 @@ public machine retire_resident<Pool, T>(
 public data Owned<'lifetime, Backing, Rights, Reclamation, T> [linear]
     requires self.align > 0u64, |region|::no_wrap(self.base, self.length), embed(size_of::<T>()) <= embed(self.length), embed(self.tail_length) == embed(self.length) - embed(size_of::<T>()), embed(self.base) % embed(align_of::<T>()) == 0, self.tail_length == 0u64
         || embed(self.tail_base) == embed(self.base) + embed(size_of::<T>()), self.tail_length != 0u64
-        || self.tail_base == self.base {
+        || self.tail_base == self.base
+{
     base: address;
     length: u64;
     align: u64;
@@ -171,7 +180,8 @@ machine establish_owned_checked<'lifetime, Backing, Rights, Reclamation, T>(
     value: T
 ) -> Owned<'lifetime, Backing, Rights, Reclamation, T>
     reaches none
-    requires align > 0u64, embed(size_of::<T>()) <= embed(extent.length), embed(extent.base) % embed(align_of::<T>()) == 0 {
+    requires align > 0u64, embed(size_of::<T>()) <= embed(extent.length), embed(extent.base) % embed(align_of::<T>()) == 0
+{
     let { base, length, region as whole } = move extent;
     let elem_size: u64 = size_of::<T>();
     let tail_length: u64 = length - elem_size;
@@ -204,11 +214,12 @@ public machine establish<'lifetime, Backing, Rights, Reclamation, T>(
     allocation: |alloc|::Allocation<'lifetime, Backing, Rights, Reclamation>,
     value: T
 ) -> OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T>
-    reaches none {
+    reaches none
+{
     let { extent, align } = move allocation;
     let elem_size: u64 = size_of::<T>();
     let elem_align: u64 = align_of::<T>();
-    transition {
+    let outcome: OwnedOutcome<'lifetime, Backing, Rights, Reclamation, T> = match {
         extent.length < elem_size -> OwnedOutcome::<'lifetime,
         Backing, Rights, Reclamation, T>::Rejected { allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> { extent: move extent, align: align }, value: move value, reason: ResidentFailure::SizeTooSmall }, elem_align == 0u64 || (extent.base as u64) % elem_align != 0u64 ->
             OwnedOutcome::<'lifetime,
@@ -217,13 +228,15 @@ public machine establish<'lifetime, Backing, Rights, Reclamation, T>(
         Backing, Rights, Reclamation, T>::Ready {
             owner: establish_owned_checked::<'lifetime, Backing, Rights, Reclamation, T>(move extent, align, move value)
         }
-    }
+    };
+    outcome
 }
 
 public machine borrow<'view, 'lifetime, Backing, Rights, Reclamation, T>(
     owner: @'view Owned<'lifetime, Backing, Rights, Reclamation, T>
 ) -> @'view T
-    reaches none {
+    reaches none
+{
     let base: address = owner.base;
     |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Movable, T, base>(base, @owner.resident)
 }
@@ -231,7 +244,8 @@ public machine borrow<'view, 'lifetime, Backing, Rights, Reclamation, T>(
 public machine borrow_mut<'view, 'lifetime, Backing, Rights, Reclamation, T>(
     owner: @'view mutable Owned<'lifetime, Backing, Rights, Reclamation, T>
 ) -> @'view mutable T
-    reaches none {
+    reaches none
+{
     let base: address = owner.base;
     |resident|::borrow_resident_mut::<T, base>(base, @mutable owner.resident)
 }
@@ -242,7 +256,8 @@ public machine borrow_mut<'view, 'lifetime, Backing, Rights, Reclamation, T>(
 public machine retire<'lifetime, Backing, Rights, Reclamation, T>(
     owner: Owned<'lifetime, Backing, Rights, Reclamation, T>
 ) -> RetiredOwned<'lifetime, Backing, Rights, Reclamation, T>
-    reaches none {
+    reaches none
+{
     let {
         base,
         length,

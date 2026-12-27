@@ -17,9 +17,10 @@ machine rigid_binding_matches_scalar_step(
 ) -> bool8
     requires binding_count <= state.type_bindings.length
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index {
+    terminates by binding_count - binding_index
+{
     let bindings: @[|model|::RigidTypeBinding] = |dyn|::as_slice::<|model|::RigidTypeBinding>(@state.type_bindings);
-    match binding_index < binding_count {
+    let outcome: bool8 = match binding_index < binding_count {
         false -> false,
         true -> {
             let entry: |model|::RigidTypeBinding = bindings[binding_index];
@@ -31,7 +32,8 @@ machine rigid_binding_matches_scalar_step(
                 false -> rigid_binding_matches_scalar_step(state, binding_count, rigid_ordinal, target_scalar, binding_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::same_value` (`carry.rs:130-152`).
@@ -41,7 +43,7 @@ public machine carry_same_value_row(
     mine: |model|::ValueTableRow
 ) -> bool8 {
     let origin_matches: bool8 = !mine.has_rigid_type && mine.origin_kind == theirs.origin_kind && mine.origin_position == theirs.origin_position;
-    match origin_matches {
+    let outcome: bool8 = match origin_matches {
         false -> false,
         true ->
             match theirs.has_rigid_type {
@@ -51,7 +53,8 @@ public machine carry_same_value_row(
                 },
                 true -> rigid_binding_matches_scalar_step(state, state.type_bindings.length, theirs.rigid_type_ordinal, mine.scalar_type, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine trailing_storage_observations_only_step(
@@ -59,8 +62,9 @@ machine trailing_storage_observations_only_step(
     row_index: u64
 ) -> bool8
     requires row_index <= specialization_values.length
-    terminates by specialization_values.length - row_index {
-    match row_index < specialization_values.length {
+    terminates by specialization_values.length - row_index
+{
+    let outcome: bool8 = match row_index < specialization_values.length {
         false -> true,
         true -> {
             let row: |model|::ValueTableRow = specialization_values[row_index];
@@ -69,7 +73,8 @@ machine trailing_storage_observations_only_step(
                 true -> trailing_storage_observations_only_step(specialization_values, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine template_values_correspond_step(
@@ -79,8 +84,9 @@ machine template_values_correspond_step(
     row_index: u64
 ) -> bool8
     requires row_index <= template_values.length
-    terminates by template_values.length - row_index {
-    match row_index < template_values.length {
+    terminates by template_values.length - row_index
+{
+    let outcome: bool8 = match row_index < template_values.length {
         false -> true,
         true -> {
             let theirs: |model|::ValueTableRow = template_values[row_index];
@@ -104,7 +110,8 @@ machine template_values_correspond_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invocation_actuals_correspond_step(
@@ -121,8 +128,9 @@ machine invocation_actuals_correspond_step(
     requires template_start <= template_actuals.length
     requires actual_count <= template_actuals.length - template_start
     requires actual_offset <= actual_count
-    terminates by actual_count - actual_offset {
-    match actual_offset < actual_count {
+    terminates by actual_count - actual_offset
+{
+    let outcome: bool8 = match actual_offset < actual_count {
         false -> true,
         true -> {
             let mine: |model|::InvocationActualRow = spec_actuals[spec_start + actual_offset];
@@ -160,7 +168,8 @@ machine invocation_actuals_correspond_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invocations_correspond_step(
@@ -175,8 +184,9 @@ machine invocations_correspond_step(
     requires invocation_count <= spec_invocations.length
     requires invocation_count <= template_invocations.length
     requires invocation_index <= invocation_count
-    terminates by invocation_count - invocation_index {
-    match invocation_index < invocation_count {
+    terminates by invocation_count - invocation_index
+{
+    let outcome: bool8 = match invocation_index < invocation_count {
         false -> true,
         true -> {
             let mine: |model|::InvocationTableRow = spec_invocations[invocation_index];
@@ -213,7 +223,8 @@ machine invocations_correspond_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::corresponds` (`carry.rs:158-217`).
@@ -226,7 +237,7 @@ public machine carry_verify_correspondence(
     spec_invocations: @[|model|::InvocationTableRow],
     spec_actuals: @[|model|::InvocationActualRow]
 ) -> u8 {
-    match template_values.length >= state.rigid_value_parameter_count {
+    let outcome: u8 = match template_values.length >= state.rigid_value_parameter_count {
         false -> |model|::STATUS_FOREIGN_IDENTITY,
         true -> {
             let matched_count: u64 = template_values.length - state.rigid_value_parameter_count;
@@ -255,7 +266,8 @@ public machine carry_verify_correspondence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_contains_step(
@@ -264,15 +276,17 @@ machine u64_slice_contains_step(
     item_index: u64
 ) -> bool8
     requires item_index <= items.length
-    terminates by items.length - item_index {
-    match item_index < items.length {
+    terminates by items.length - item_index
+{
+    let outcome: bool8 = match item_index < items.length {
         false -> false,
         true ->
             match items[item_index] == target {
                 true -> true,
                 false -> u64_slice_contains_step(items, target, item_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_invocation_row_step(
@@ -282,15 +296,17 @@ machine find_invocation_row_step(
 ) -> u64
     requires row_index <= invocations.length
     ensures result < invocations.length || result == |model|::INVALID_INDEX
-    terminates by invocations.length - row_index {
-    match row_index < invocations.length {
+    terminates by invocations.length - row_index
+{
+    let outcome: u64 = match row_index < invocations.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match invocations[row_index].invocation_id == invocation_id {
                 true -> row_index,
                 false -> find_invocation_row_step(invocations, invocation_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_selection_for_requirement_step(
@@ -300,15 +316,17 @@ machine find_selection_for_requirement_step(
 ) -> u64
     requires selection_index <= selections.length
     ensures result < selections.length || result == |model|::INVALID_INDEX
-    terminates by selections.length - selection_index {
-    match selection_index < selections.length {
+    terminates by selections.length - selection_index
+{
+    let outcome: u64 = match selection_index < selections.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match selections[selection_index].requirement_machine_id == requirement_machine_id {
                 true -> selection_index,
                 false -> find_selection_for_requirement_step(selections, requirement_machine_id, selection_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::selection` (`carry.rs:220-251`).
@@ -332,7 +350,7 @@ public machine carry_find_selection(
         witness_index: |model|::INVALID_INDEX
     };
     let row_slot: u64 = find_invocation_row_step(template_invocations, invocation_id, 0u64);
-    match row_slot < template_invocations.length {
+    let outcome: |model|::SelectionLookupResult = match row_slot < template_invocations.length {
         false -> foreign,
         true -> {
             let row: |model|::InvocationTableRow = template_invocations[row_slot];
@@ -360,7 +378,8 @@ public machine carry_find_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ForwardCheckResult [copy] {
@@ -379,8 +398,9 @@ machine witness_forwards_formals_step(
     requires actual_count <= actuals.length - actual_start
     requires actual_offset <= actual_count
     requires scalar_position <= actual_offset
-    terminates by actual_count - actual_offset {
-    match actual_offset < actual_count {
+    terminates by actual_count - actual_offset
+{
+    let outcome: ForwardCheckResult = match actual_offset < actual_count {
         false -> ForwardCheckResult { forwards: true, scalar_formal_count: scalar_position },
         true -> {
             let entry: |model|::InvocationActualRow = actuals[actual_start + actual_offset];
@@ -393,7 +413,8 @@ machine witness_forwards_formals_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::witness` (`carry.rs:253-303`).
@@ -408,7 +429,8 @@ public machine carry_validate_witness(
         has_result_value: false,
         result_value_id: 0u64
     };
-    match witness.valid_machine && witness.checked_verdicts && witness.invocation_count == 1u64 && witness.actual_start <= witness_actuals.length {
+    let outcome: |model|::WitnessValidationResult = match witness.valid_machine && witness.checked_verdicts && witness.invocation_count == 1u64
+            && witness.actual_start <= witness_actuals.length {
         false -> foreign,
         true ->
             match witness.actual_count <= witness_actuals.length - witness.actual_start {
@@ -439,14 +461,15 @@ public machine carry_validate_witness(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine obligation_row_matches_target(
     target: |model|::ObligationRow,
     candidate: |model|::ObligationRow
 ) -> bool8 {
-    match target.kind == |model|::OBLIGATION_NORMAL_GUARANTEE {
+    let outcome: bool8 = match target.kind == |model|::OBLIGATION_NORMAL_GUARANTEE {
         true -> candidate.kind == |model|::OBLIGATION_NORMAL_GUARANTEE && candidate.exit_id == target.exit_id && candidate.clause_index == target.clause_index,
         false ->
             match target.kind == |model|::OBLIGATION_OPERATION_SAFETY || target.kind == |model|::OBLIGATION_ASSEMBLY_CONTRACT || target.kind == |model|::OBLIGATION_COLLECTION_REQUIREMENT
@@ -456,7 +479,8 @@ machine obligation_row_matches_target(
                         && candidate.detail_tag == target.detail_tag,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_obligation_step(
@@ -468,8 +492,9 @@ machine find_unique_obligation_step(
 ) -> |model|::ObligationEvidenceLookup
     requires row_index <= obligations.length
     requires matched_slot < obligations.length || matched_slot == |model|::INVALID_INDEX
-    terminates by obligations.length - row_index {
-    match row_index < obligations.length {
+    terminates by obligations.length - row_index
+{
+    let outcome: |model|::ObligationEvidenceLookup = match row_index < obligations.length {
         false ->
             match match_count == 1u64 && matched_slot < obligations.length {
                 false ->
@@ -510,7 +535,8 @@ machine find_unique_obligation_step(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::proof_evidence` and `Carry::proof` kind selection (`carry.rs:306-372`).
@@ -521,7 +547,7 @@ public machine carry_find_unique_obligation_evidence(
     let supported_kind: bool8 = target_obligation.kind == |model|::OBLIGATION_NORMAL_GUARANTEE || target_obligation.kind == |model|::OBLIGATION_OPERATION_SAFETY
         || target_obligation.kind == |model|::OBLIGATION_ASSEMBLY_CONTRACT || target_obligation.kind == |model|::OBLIGATION_COLLECTION_REQUIREMENT
         || target_obligation.kind == |model|::OBLIGATION_DATA_DOMAIN || target_obligation.kind == |model|::OBLIGATION_RECORD_INDEX_COMPATIBILITY;
-    match supported_kind {
+    transition supported_kind {
         false -> |model|::ObligationEvidenceLookup {
                 status: |model|::STATUS_FOREIGN_IDENTITY,
                 obligation_id: 0u64,
@@ -546,15 +572,17 @@ machine find_knowledge_row_step(
 ) -> u64
     requires row_index <= knowledge.length
     ensures result < knowledge.length || result == |model|::INVALID_INDEX
-    terminates by knowledge.length - row_index {
-    match row_index < knowledge.length {
+    terminates by knowledge.length - row_index
+{
+    let outcome: u64 = match row_index < knowledge.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match knowledge[row_index].knowledge_id == target_id {
                 true -> row_index,
                 false -> find_knowledge_row_step(knowledge, target_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine count_matching_justification_before_step(
@@ -566,8 +594,9 @@ machine count_matching_justification_before_step(
 ) -> u64
     requires row_index <= knowledge.length
     requires ordinal <= row_index
-    terminates by knowledge.length - row_index {
-    match row_index < knowledge.length {
+    terminates by knowledge.length - row_index
+{
+    let outcome: u64 = match row_index < knowledge.length {
         false -> |model|::INVALID_INDEX,
         true -> {
             let current: |model|::KnowledgeRow = knowledge[row_index];
@@ -580,7 +609,8 @@ machine count_matching_justification_before_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_nth_matching_justification_step(
@@ -592,8 +622,9 @@ machine find_nth_matching_justification_step(
 ) -> u64
     requires row_index <= knowledge.length
     requires seen_ordinal <= row_index
-    terminates by knowledge.length - row_index {
-    match row_index < knowledge.length {
+    terminates by knowledge.length - row_index
+{
+    let outcome: u64 = match row_index < knowledge.length {
         false -> |model|::INVALID_INDEX,
         true -> {
             let current: |model|::KnowledgeRow = knowledge[row_index];
@@ -606,7 +637,8 @@ machine find_nth_matching_justification_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_u64_position_step(
@@ -616,15 +648,17 @@ machine find_u64_position_step(
 ) -> u64
     requires row_index <= rows.length
     ensures result < rows.length || result == |model|::INVALID_INDEX
-    terminates by rows.length - row_index {
-    match row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: u64 = match row_index < rows.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match rows[row_index] == target_id {
                 true -> row_index,
                 false -> find_u64_position_step(rows, target_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::position` (`carry.rs:485-523`).
@@ -639,7 +673,7 @@ public machine carry_find_knowledge_position(
         position: |model|::INVALID_INDEX
     };
     let template_slot: u64 = find_knowledge_row_step(template_knowledge, generic_knowledge_id, 0u64);
-    match template_slot < template_knowledge.length {
+    let outcome: |model|::KnowledgePositionResult = match template_slot < template_knowledge.length {
         false -> unavailable,
         true -> {
             let reference_row: |model|::KnowledgeRow = template_knowledge[template_slot];
@@ -661,7 +695,8 @@ public machine carry_find_knowledge_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine min_u64(
@@ -669,8 +704,9 @@ machine min_u64(
     right_value: u64
 ) -> u64
     ensures result <= left_value
-    ensures result <= right_value {
-    match left_value < right_value {
+    ensures result <= right_value
+{
+    transition left_value < right_value {
         true -> left_value,
         false -> right_value
     }
@@ -691,8 +727,9 @@ machine find_entry_requirement_step(
     requires assumption_count <= target_assumption_rows.length
     requires assumption_count <= target_assumption_props.length
     requires assumption_index <= assumption_count
-    terminates by assumption_count - assumption_index {
-    match assumption_index < assumption_count {
+    terminates by assumption_count - assumption_index
+{
+    let outcome: |model|::KnowledgePositionResult = match assumption_index < assumption_count {
         false -> |model|::KnowledgePositionResult {
                 status: |model|::STATUS_UNPROVED_NO_DERIVATION,
                 position: |model|::INVALID_INDEX
@@ -745,7 +782,8 @@ machine find_entry_requirement_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::entry_requirement` (`carry.rs:456-481`).
@@ -777,14 +815,15 @@ public machine carry_find_entry_requirement_assumption(
 machine exact_arith_math_kind(
     scalar_term_kind: u8
 ) -> u8 {
-    match scalar_term_kind == |model|::SCALAR_TERM_EXACT_ADD {
+    let outcome: u8 = match scalar_term_kind == |model|::SCALAR_TERM_EXACT_ADD {
         true -> |model|::MATH_TERM_ADD,
         false ->
             match scalar_term_kind == |model|::SCALAR_TERM_EXACT_SUBTRACT {
                 true -> |model|::MATH_TERM_SUBTRACT,
                 false -> |model|::MATH_TERM_MULTIPLY
             }
-    }
+    };
+    outcome
 }
 
 data LiftedMathBuild [copy] {
@@ -798,7 +837,8 @@ machine build_lifted_integer_math_node(
     local_map: @[|model|::ExplicitValueMapping],
     local_map_count: u64
 ) -> LiftedMathBuild
-    requires local_map_count <= local_map.length {
+    requires local_map_count <= local_map.length
+{
     let empty_node: |model|::IntegerMathTermNode = |model|::IntegerMathTermNode {
         kind: |model|::MATH_TERM_VALUE,
         source_type: node.scalar_type,
@@ -807,7 +847,7 @@ machine build_lifted_integer_math_node(
         left_term: 0u64,
         right_term: 0u64
     };
-    match {
+    let outcome: LiftedMathBuild = match {
         node.kind == |model|::SCALAR_TERM_VALUE ->
             LiftedMathBuild {
                 ok: true,
@@ -852,7 +892,8 @@ machine build_lifted_integer_math_node(
             }
         },
         _ -> LiftedMathBuild { ok: false, node: empty_node }
-    }
+    };
+    outcome
 }
 
 data LiftTermStep [copy] {
@@ -870,7 +911,8 @@ machine lift_term_step_err(
 ) -> LiftTermStep
     ensures result.next_math_count == dest_math_count
     ensures result.next_depth == top_index
-    ensures result.next_map_count == local_map_count {
+    ensures result.next_map_count == local_map_count
+{
     LiftTermStep {
         status: status,
         next_math_count: dest_math_count,
@@ -893,10 +935,11 @@ machine lift_fixed_integer_term_one(
     requires local_map_count <= local_map.length
     ensures result.next_math_count <= dest_maths.length
     ensures result.next_depth <= work_stack.length
-    ensures result.next_map_count <= local_map.length {
+    ensures result.next_map_count <= local_map.length
+{
     let frame: |model|::WorkFrame = work_stack[top_index];
     let already: u64 = |term_transport|::lookup_local_map_step(@local_map[..], local_map_count, frame.node_index, 0u64);
-    match {
+    let outcome: LiftTermStep = match {
         already != |model|::INVALID_INDEX -> lift_term_step_err(|model|::STATUS_OK, dest_math_count, top_index, local_map_count),
         frame.node_index >= source_terms.length -> lift_term_step_err(|model|::STATUS_UNMAPPED_NODE, dest_math_count, top_index, local_map_count),
         _ -> {
@@ -952,7 +995,8 @@ machine lift_fixed_integer_term_one(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `proof_admission::lift_fixed_integer_relation` (`integer_math_normalization.rs:5-25`).
@@ -970,7 +1014,8 @@ machine lift_fixed_integer_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let empty_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: dest_math_count,
@@ -982,7 +1027,7 @@ machine lift_fixed_integer_term_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match stack_depth == 0u64 {
+    let outcome: |model|::NodeTransportResult = match stack_depth == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: local_map_count,
@@ -1026,7 +1071,8 @@ machine lift_fixed_integer_term_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lift_relation_unmapped(
@@ -1040,7 +1086,8 @@ machine lift_relation_unmapped(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     |model|::NodeTransportResult {
         status: |model|::STATUS_UNMAPPED_NODE,
         result_node_index: |model|::INVALID_INDEX,
@@ -1070,7 +1117,8 @@ machine finish_lifted_fixed_integer_relation(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     mutable final_left: u64 = lifted_left;
     mutable final_right: u64 = lifted_right;
     mutable lifted_kind: u8 = |model|::PROP_INT_MATH_LESS_OR_EQUAL;
@@ -1156,8 +1204,9 @@ public machine lift_fixed_integer_relation_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    match prop_index < source_props.length && counts.proposition_count < dest_props.length && work_stack.length > 0u64 {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
+    let outcome: |model|::NodeTransportResult = match prop_index < source_props.length && counts.proposition_count < dest_props.length && work_stack.length > 0u64 {
         false -> lift_relation_unmapped(counts),
         true -> {
             let prop: |model|::PropositionNode = source_props[prop_index];
@@ -1229,7 +1278,8 @@ public machine lift_fixed_integer_relation_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `carry.rs::same_relation` (`carry.rs:844-848`) over caller-owned scratch slices.
@@ -1248,7 +1298,7 @@ public machine carry_same_relation_slice(
     cmp_right_stack: @mutable [u64],
     max_steps: u64
 ) -> bool8 {
-    match |terms_and_equality|::propositions_equal_slice(
+    let outcome: bool8 = match |terms_and_equality|::propositions_equal_slice(
             terms,
             maths,
             props,
@@ -1338,7 +1388,8 @@ public machine carry_same_relation_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `carry.rs::same_relation` (`carry.rs:844-848`).
@@ -1351,20 +1402,20 @@ machine local_carry_same_relation(
     right_prop: u64
 ) -> bool8 {
     let slots: u64 = (terms.length +| maths.length +| props.length +| prop_children.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
+    let selected_outcome: bool8 = match |dyn|::allocate_zeroed::<|model|::IntegerMathTermNode>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as created_scratch_maths } -> {
             mutable scratch_maths: |dyn|::DynamicBuffer<|model|::IntegerMathTermNode> = move created_scratch_maths;
-            transition |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
+            match |dyn|::allocate_zeroed::<|model|::PropositionNode>(slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
                     false
                 },
                 |dyn|::CreateOutcome::Ok { buffer as created_scratch_props } -> {
                     mutable scratch_props: |dyn|::DynamicBuffer<|model|::PropositionNode> = move created_scratch_props;
-                    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+                    match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|model|::PropositionNode>(move scratch_props);
                             |dyn|::release::<|model|::IntegerMathTermNode>(move scratch_maths);
@@ -1372,7 +1423,7 @@ machine local_carry_same_relation(
                         },
                         |dyn|::CreateOutcome::Ok { buffer as created_work_stack } -> {
                             mutable work_stack: |dyn|::DynamicBuffer<|model|::WorkFrame> = move created_work_stack;
-                            transition |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
+                            match |dyn|::allocate_zeroed::<|model|::ExplicitValueMapping>(slots) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|model|::WorkFrame>(move work_stack);
                                     |dyn|::release::<|model|::PropositionNode>(move scratch_props);
@@ -1381,7 +1432,7 @@ machine local_carry_same_relation(
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as created_local_map } -> {
                                     mutable local_map: |dyn|::DynamicBuffer<|model|::ExplicitValueMapping> = move created_local_map;
-                                    transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                    match |dyn|::allocate_zeroed::<u64>(slots) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
                                             |dyn|::release::<|model|::WorkFrame>(move work_stack);
@@ -1391,7 +1442,7 @@ machine local_carry_same_relation(
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as created_cmp_left_stack } -> {
                                             mutable cmp_left_stack: |dyn|::DynamicBuffer<u64> = move created_cmp_left_stack;
-                                            transition |dyn|::allocate_zeroed::<u64>(slots) {
+                                            match |dyn|::allocate_zeroed::<u64>(slots) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u64>(move cmp_left_stack);
                                                     |dyn|::release::<|model|::ExplicitValueMapping>(move local_map);
@@ -1435,7 +1486,8 @@ machine local_carry_same_relation(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `proof_admission::restate_integer_relation` (`bounded.rs:127-160`).
@@ -1457,8 +1509,9 @@ public machine restate_integer_relation(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
-    match source_proof_index < counts.proof_node_count && source_proof_index < dest_proofs.length {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
+    let outcome: |model|::NodeTransportResult = match source_proof_index < counts.proof_node_count && source_proof_index < dest_proofs.length {
         false -> |model|::NodeTransportResult {
                 status: |model|::STATUS_UNMAPPED_NODE,
                 result_node_index: |model|::INVALID_INDEX,
@@ -1569,7 +1622,8 @@ public machine restate_integer_relation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_call_assumption_step(
@@ -1588,8 +1642,9 @@ machine find_call_assumption_step(
     requires assumption_count <= target_assumption_rows.length
     requires assumption_count <= target_assumption_props.length
     requires assumption_index <= assumption_count
-    terminates by assumption_count - assumption_index {
-    match assumption_index < assumption_count {
+    terminates by assumption_count - assumption_index
+{
+    let outcome: |model|::KnowledgePositionResult = match assumption_index < assumption_count {
         false -> |model|::KnowledgePositionResult {
                 status: |model|::STATUS_UNPROVED_NO_DERIVATION,
                 position: |model|::INVALID_INDEX
@@ -1634,7 +1689,8 @@ machine find_call_assumption_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::call_assumption` (`carry.rs:593-611`).
@@ -1703,7 +1759,7 @@ machine carry_resolve_callee_guarantee_assumption(
         call_invocation_id,
         concluded_prop
     );
-    match direct_hit.status == |model|::STATUS_OK {
+    let outcome: |model|::CitedResolutionResult = match direct_hit.status == |model|::STATUS_OK {
         true ->
             |model|::CitedResolutionResult {
                 status: |model|::STATUS_OK,
@@ -1742,7 +1798,8 @@ machine carry_resolve_callee_guarantee_assumption(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::carried`'s assumption resolution (`carry.rs:397-434`).
@@ -1764,7 +1821,7 @@ public machine carry_resolve_carried_assumption(
     concluded_prop: u64
 ) -> |model|::CitedResolutionResult {
     let target_len: u64 = target_assumption_props.length;
-    match source_assumption_index >= evidence_assumptions.length {
+    let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
             match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY && local_offset <= |model|::MAX_PROOF_ARENA_CAPACITY {
@@ -1826,7 +1883,8 @@ public machine carry_resolve_carried_assumption(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::moved_from_witness`'s assumption resolution (`carry.rs:718-766`).
@@ -1846,7 +1904,7 @@ public machine carry_resolve_witness_assumption(
     concluded_prop: u64
 ) -> |model|::CitedResolutionResult {
     let target_len: u64 = target_assumption_props.length;
-    match source_assumption_index >= evidence_assumptions.length {
+    let outcome: |model|::CitedResolutionResult = match source_assumption_index >= evidence_assumptions.length {
         true -> {
             let local_offset: u64 = source_assumption_index - evidence_assumptions.length;
             match target_len <= |model|::MAX_PROOF_ARENA_CAPACITY {
@@ -1937,7 +1995,8 @@ public machine carry_resolve_witness_assumption(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CandidateMatchStep [copy] {
@@ -1956,7 +2015,8 @@ machine candidate_match_noop(
 ) -> CandidateMatchStep
     ensures result.counts.math_term_count == counts.math_term_count
     ensures result.counts.proposition_count == counts.proposition_count
-    ensures result.counts.proof_node_count == counts.proof_node_count {
+    ensures result.counts.proof_node_count == counts.proof_node_count
+{
     CandidateMatchStep {
         abort: false,
         abort_status: |model|::STATUS_OK,
@@ -1994,7 +2054,8 @@ machine candidate_match_try_lifted(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length {
+    ensures result.counts.proof_node_count <= proofs.length
+{
     // Check whether the proof's fixed-width relation lifts exactly to `goal_prop`.
     let zero_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: 0u64,
@@ -2035,7 +2096,7 @@ machine candidate_match_try_lifted(
         cmp_right_stack,
         max_steps
     );
-    match lift_matches {
+    let outcome: CandidateMatchStep = match lift_matches {
         false -> candidate_match_noop(counts),
         true ->
             match has_matched {
@@ -2085,7 +2146,8 @@ machine candidate_match_try_lifted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine evaluate_unique_proof_candidate(
@@ -2112,8 +2174,9 @@ machine evaluate_unique_proof_candidate(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length {
-    match candidate.discharged {
+    ensures result.counts.proof_node_count <= proofs.length
+{
+    let outcome: CandidateMatchStep = match candidate.discharged {
         false -> candidate_match_noop(counts),
         true ->
             match candidate.transported_status == |model|::STATUS_OK {
@@ -2198,7 +2261,8 @@ machine evaluate_unique_proof_candidate(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine match_unique_proof_step(
@@ -2232,8 +2296,9 @@ machine match_unique_proof_step(
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
     ensures result.counts.proof_node_count <= proofs.length
-    terminates by candidates.length - candidate_index {
-    match candidate_index < candidates.length {
+    terminates by candidates.length - candidate_index
+{
+    let outcome: |model|::UniqueProofMatchResult = match candidate_index < candidates.length {
         false ->
             match has_matched {
                 true ->
@@ -2318,7 +2383,8 @@ machine match_unique_proof_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Carry::matching_proof` (`carry.rs:614-668`) over caller-owned scratch slices.
@@ -2345,7 +2411,8 @@ public machine carry_match_unique_proof_slice(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length {
+    ensures result.counts.proof_node_count <= proofs.length
+{
     match_unique_proof_step(
         candidates,
         0u64,

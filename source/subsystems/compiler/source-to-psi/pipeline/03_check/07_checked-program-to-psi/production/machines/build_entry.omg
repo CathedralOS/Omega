@@ -15,13 +15,14 @@ machine original_parameter(
     borrow: u32
 ) -> bool8 {
     let slot: u64 = (local.sym_id as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         !local.is_param || local.type_id != borrow || local.sym_id == 0 || local.sym_id > resolved.symbol_count -> false,
         slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length -> false,
         _ ->
             |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_at(resolved, slot) == machine_symbol
                 && |types|::sym_type_at(typed, slot) == borrow
-    }
+    };
+    outcome
 }
 
 // Return the nominal type of the borrowed plan, or TYPE_NONE on mismatch.
@@ -35,7 +36,7 @@ public machine receiver_type(
 ) -> u32 {
     let index: u64 = (machine_id as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         !|ir|::is_ok(program) -> |types|::TYPE_NONE,
         machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length -> |types|::TYPE_NONE,
         symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length -> |types|::TYPE_NONE,
@@ -47,7 +48,7 @@ public machine receiver_type(
             let parameter: u64 = row.param_start as u64;
             let signature: u32 = |types|::sym_type_at(typed, slot) as u32;
             let argument: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
-            transition {
+            match {
                 row.sym_id != symbol || row.return_type != |types|::TYPE_UNIT || row.param_count != 1 -> |types|::TYPE_NONE,
                 row.param_start != row.local_start || row.local_count == 0 || parameter >= (program.local_count as u64) || parameter >= program.locals.length ->
                     |types|::TYPE_NONE,
@@ -60,7 +61,7 @@ public machine receiver_type(
                     let borrow: u32 = |types|::pool_arg_at(@typed.pool, argument);
                     let record: u32 = |types|::type_data_a(@typed.pool, borrow);
                     let kind: u8 = |types|::type_kind(@typed.pool, record);
-                    transition {
+                    match {
                         !original_parameter(resolved, typed, |ir|::locals_at(program, parameter), symbol, borrow) -> |types|::TYPE_NONE,
                         |types|::type_kind(@typed.pool, borrow) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, borrow) != |types|::REF_ACCESS_MUTABLE ->
                             |types|::TYPE_NONE,
@@ -73,7 +74,8 @@ public machine receiver_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check the translated parameter before the encoder seals the module.
@@ -85,12 +87,12 @@ public machine matches_parameter(
     record: u32
 ) -> bool8 {
     let ty: u64 = record as u64;
-    transition {
+    let outcome: bool8 = match {
         entry == 0 || entry > input.machine_count || entry > input.machines.length || ty == 0 || ty > map.ids.length -> false,
         _ -> {
             let row: |codec|::PublishedMachineSpec = input.machines[entry - 1];
             let first: u64 = row.first_structural_param as u64;
-            transition {
+            match {
                 row.param_count != 0 || row.structural_param_count != 1 || row.param_order_count != 1 -> false,
                 first >= input.structural_param_count || first >= input.structural_params.length -> false,
                 _ -> {
@@ -102,5 +104,6 @@ public machine matches_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }

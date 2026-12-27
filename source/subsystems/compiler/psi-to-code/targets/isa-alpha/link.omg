@@ -44,14 +44,15 @@ public machine append(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     let cursor: Progress = match first == 0 {
         true -> Progress { length: |tape|::ENTRY_STUB_BYTES, .. },
         false -> prior
     };
     let base: u64 = cursor.length;
     let patch_base: u64 = cursor.patches;
-    transition {
+    let outcome: Outcome = match {
         total == 0 || total > symbols.length || first > total || bound.function_count == 0 || bound.function_count > total - first || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count == 0 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS ->
             Outcome::EmptyProgram,
         base < |tape|::ENTRY_STUB_BYTES -> Outcome::InvalidSpan { site: base },
@@ -77,13 +78,13 @@ public machine append(
                 labels,
                 functions
             );
-            transition encoded {
+            match encoded {
                 |alpha|::RelocatablePackageOutcome::BufferTooSmall { required } -> Outcome::BufferTooSmall { site: base, required: required },
                 |alpha|::RelocatablePackageOutcome::Unsupported -> Outcome::Unsupported { site: first },
                 |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> Outcome::InvalidSpan { site: first },
                 |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> Outcome::EncodingFailure { site: patch_base },
                 |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
-                    transition symbol_count != bound.function_count || length > output.length - base || patch_count > patches.length - patch_base {
+                    match symbol_count != bound.function_count || length > output.length - base || patch_count > patches.length - patch_base {
                         true -> Outcome::EncodingFailure { site: first },
                         false -> {
                             let progress: Progress = Progress {
@@ -107,7 +108,8 @@ public machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -118,7 +120,7 @@ machine finish(
     progress: Progress
 ) -> Outcome {
     let entry: u64 = entry_address(symbols, entry_machine_id, 0);
-    transition {
+    let outcome: Outcome = match {
         entry < |tape|::ENTRY_STUB_BYTES || entry >= output.length || !|alpha|::patch_package_calls(output, 0, patches, symbols) ->
             Outcome::InvalidSpan { site: patches.length },
         _ ->
@@ -131,7 +133,8 @@ machine finish(
                         false -> Outcome::EncodingFailure { site: length }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine entry_address(
@@ -140,15 +143,17 @@ machine entry_address(
     index: u64
 ) -> u64
     requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index >= symbols.length {
+    terminates by symbols.length - index
+{
+    let outcome: u64 = match index >= symbols.length {
         true -> 0u64,
         false -> {
             let sym: |alpha|::AlphaPackageSymbol = symbols[index];
-            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u8 && !sym.indirect_result {
+            match sym.machine_id == entry_machine_id && sym.parameter_count == 0u8 && !sym.indirect_result {
                 true -> sym.address,
                 false -> entry_address(symbols, entry_machine_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }

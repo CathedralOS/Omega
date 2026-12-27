@@ -47,10 +47,10 @@ machine consider_edge(
     requires cell < 30
     requires goal < 30 {
     let cost: u64 = search.cost[cell];
-    transition {
+    match {
         neighbor < 30 && !wall(neighbor) && !search.closed[neighbor] && cost < 31 -> visit(search, start, goal, cell, neighbor, cost + 1),
         _ -> {}
-    }
+    };
 
     machine visit(
         search: @mutable Frontier,
@@ -66,7 +66,7 @@ machine consider_edge(
         requires candidate <= 31 {
         let known: u64 = search.cost[neighbor];
         let estimate: u64 = distance(neighbor, goal);
-        transition (known == 0 || candidate < known) && estimate < 30 {
+        match (known == 0 || candidate < known) && estimate < 30 {
             true ->
                 improve(
                     search,
@@ -79,7 +79,7 @@ machine consider_edge(
                     }
                 ),
             _ -> {}
-        }
+        };
     }
 
     machine improve(

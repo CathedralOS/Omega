@@ -11,7 +11,7 @@ machine assert_true(
 )
     crashes? Trap
 {
-    match cond {
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -28,14 +28,15 @@ machine bytes_equal_loop(
     requires index <= left_slice.length
     terminates by left_slice.length - index
 {
-    match index < left_slice.length {
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine assert_bytes_eq(
@@ -50,7 +51,7 @@ machine assert_bytes_eq(
             crash Trap;
         },
         true -> assert_true(bytes_equal_loop(actual, expected, 0u64))
-    }
+    };
 }
 
 machine assert_shape_eq(
@@ -570,7 +571,7 @@ machine fill_byte_loop(
             buffer[index] = value;
             fill_byte_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine all_byte_loop(
@@ -581,14 +582,15 @@ machine all_byte_loop(
     requires index <= buffer.length
     terminates by buffer.length - index
 {
-    match index < buffer.length {
+    let outcome: bool8 = match index < buffer.length {
         false -> true,
         true ->
             match buffer[index] == expected {
                 false -> false,
                 true -> all_byte_loop(buffer, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_summary_atomicity_and_corrupt_identity_spans()

@@ -54,7 +54,8 @@ public machine flat_id_position(
     entries: @[FlatIdEntry],
     key: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     search(entries, key, 0, entries.length)
 
     machine search(
@@ -65,16 +66,17 @@ public machine flat_id_position(
     ) -> u64
         reaches none
         requires low <= high && high <= rows.length
-        terminates by high - low {
-        transition low == high {
+        terminates by high - low
+    {
+        let outcome: u64 = match low == high {
             true -> low,
             false -> {
                 let mid: u64 = low + (high - low) / 2;
                 let next: u64 = mid + 1;
-                transition {
+                match {
                     rows[mid].key == wanted -> mid,
                     rows[mid].key < wanted -> {
-                        transition high - next < high - low {
+                        match high - next < high - low {
                             true -> search(rows, wanted, next, high),
                             false -> next
                         }
@@ -83,7 +85,8 @@ public machine flat_id_position(
                     _ -> mid
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -100,14 +103,15 @@ public machine insert_id(
     value: u64
 ) -> IdInsertion
     reaches none
-    requires count <= entries.length {
+    requires count <= entries.length
+{
     // IDs usually arrive in declaration order.
     let at: u64 = match {
         count == 0 || entries[count - 1].key < key -> count,
         entries[count - 1].key == key -> count - 1,
         _ -> flat_id_position(@entries[..count], key)
     };
-    transition {
+    let outcome: IdInsertion = match {
         at < count && entries[at].key == key -> {
             let old: u64 = entries[at].value;
             entries[at].value = value;
@@ -119,7 +123,8 @@ public machine insert_id(
             entries[at] = FlatIdEntry { key: key, value: value };
             IdInsertion::Inserted
         }
-    }
+    };
+    outcome
 
     machine shift_right(
         rows: @mutable [FlatIdEntry],
@@ -128,14 +133,15 @@ public machine insert_id(
     )
         reaches none
         requires first <= cursor && cursor < rows.length
-        terminates by cursor - first {
-        transition cursor == first {
+        terminates by cursor - first
+    {
+        match cursor == first {
             true -> {},
             false -> {
                 rows[cursor] = rows[cursor - 1];
                 shift_right(rows, first, cursor - 1)
             }
-        }
+        };
     }
 }
 
@@ -146,13 +152,14 @@ public machine flat_id_map_get_slice(
     found_ref: @mutable bool8,
     value_ref: @mutable u64
 )
-    reaches none {
+    reaches none
+{
     let count: u64 = match entry_count <= entries.length {
         true -> entry_count,
         false -> entries.length
     };
     let at: u64 = flat_id_position(@entries[..count], target_key);
-    transition at < count && entries[at].key == target_key {
+    match at < count && entries[at].key == target_key {
         true -> {
             $found_ref = true;
             $value_ref = entries[at].value;
@@ -161,7 +168,7 @@ public machine flat_id_map_get_slice(
             $found_ref = false;
             $value_ref = 0;
         }
-    }
+    };
 }
 
 public machine flat_id_map_insert_slice(
@@ -172,14 +179,15 @@ public machine flat_id_map_insert_slice(
     replaced_ref: @mutable bool8,
     previous_value_ref: @mutable u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let count: u64 = match $entry_count_ref <= entries.length {
         true -> $entry_count_ref,
         false -> entries.length
     };
     $replaced_ref = false;
     $previous_value_ref = 0;
-    match insert_id(entries, count, key, value) {
+    let outcome: bool8 = match insert_id(entries, count, key, value) {
         IdInsertion::Inserted ->
             match count < entries.length {
                 true -> {
@@ -194,14 +202,16 @@ public machine flat_id_map_insert_slice(
             true
         },
         IdInsertion::Full -> false
-    }
+    };
+    outcome
 }
 
 public machine flat_set_position(
     items: @[u64],
     value: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     search_set(items, value, 0u64, items.length)
 
     machine search_set(
@@ -212,16 +222,17 @@ public machine flat_set_position(
     ) -> u64
         reaches none
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index {
-        transition low_index == high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: u64 = match low_index == high_index {
             true -> low_index,
             false -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 let next_low: u64 = midpoint + 1u64;
-                transition {
+                match {
                     rows[midpoint] == wanted -> midpoint,
                     rows[midpoint] < wanted -> {
-                        transition high_index - next_low < high_index - low_index {
+                        match high_index - next_low < high_index - low_index {
                             true -> search_set(rows, wanted, next_low, high_index),
                             false -> next_low
                         }
@@ -230,7 +241,8 @@ public machine flat_set_position(
                     _ -> midpoint
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -239,9 +251,10 @@ public machine flat_set_insert_slice(
     count: @mutable u64,
     value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let current_count: u64 = $count;
-    match current_count > items.length {
+    let outcome: bool8 = match current_count > items.length {
         true -> false,
         false -> {
             let at: u64 = match {
@@ -249,7 +262,7 @@ public machine flat_set_insert_slice(
                 items[current_count - 1u64] == value -> current_count - 1u64,
                 _ -> flat_set_position(@items[..current_count], value)
             };
-            transition {
+            match {
                 at < current_count && items[at] == value -> false,
                 current_count >= items.length || at > current_count -> false,
                 _ -> {
@@ -260,7 +273,8 @@ public machine flat_set_insert_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift_set_right(
         rows: @mutable [u64],
@@ -269,14 +283,15 @@ public machine flat_set_insert_slice(
     )
         reaches none
         requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos {
-        transition cursor == insert_pos {
+        terminates by cursor - insert_pos
+    {
+        match cursor == insert_pos {
             true -> {},
             false -> {
                 rows[cursor] = rows[cursor - 1u64];
                 shift_set_right(rows, insert_pos, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -287,7 +302,8 @@ public machine import_plan_find_module_name_slice(
     found_ref: @mutable bool8,
     position_ref: @mutable u64
 )
-    reaches none {
+    reaches none
+{
     search_keys(by_module_name, module_id, name_id, 0u64, by_module_name.length, found_ref, position_ref);
 
     machine search_keys(
@@ -301,7 +317,8 @@ public machine import_plan_find_module_name_slice(
     )
         reaches none
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index {
+        terminates by high_index - low_index
+    {
         match low_index < high_index {
             false -> {
                 $found_flag = false;
@@ -341,7 +358,7 @@ public machine import_plan_find_module_name_slice(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -356,11 +373,12 @@ public machine import_plan_push_slice(
     module_id: u64,
     name_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let boundary_cnt: u64 = $by_boundary_count;
     let unique_cnt: u64 = $unique_import_count;
     let current_entry_cnt: u64 = $entry_count;
-    match boundary_cnt > by_boundary_entries.length || unique_cnt > by_module_name.length || current_entry_cnt > entry_func_indices.length {
+    let outcome: bool8 = match boundary_cnt > by_boundary_entries.length || unique_cnt > by_module_name.length || current_entry_cnt > entry_func_indices.length {
         true -> false,
         false -> {
             let existing_at: u64 = flat_id_position(@by_boundary_entries[..boundary_cnt], boundary_id);
@@ -409,7 +427,8 @@ public machine import_plan_push_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift_keys_right(
         rows: @mutable [WasmImportKeyEntry],
@@ -418,14 +437,15 @@ public machine import_plan_push_slice(
     )
         reaches none
         requires insert_pos <= cursor && cursor < rows.length
-        terminates by cursor - insert_pos {
-        transition cursor == insert_pos {
+        terminates by cursor - insert_pos
+    {
+        match cursor == insert_pos {
             true -> {},
             false -> {
                 rows[cursor] = rows[cursor - 1u64];
                 shift_keys_right(rows, insert_pos, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -434,7 +454,8 @@ public machine import_plan_proc_exit_func_slice(
     found_ref: @mutable bool8,
     func_index_ref: @mutable u64
 )
-    reaches none {
+    reaches none
+{
     mutable position: u64 = 0u64;
     import_plan_find_module_name_slice(by_module_name, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable position);
     match $found_ref && position < by_module_name.length {
@@ -453,7 +474,7 @@ public machine import_plan_proc_exit_func_slice(
                 }
             }
         }
-    }
+    };
 }
 
 public machine plan_boundary_func_signature_slice(
@@ -465,7 +486,8 @@ public machine plan_boundary_func_signature_slice(
     out_param_types: @mutable [u64],
     out_header: @mutable LoweredBoundarySignatureHeader
 )
-    reaches none {
+    reaches none
+{
     let addr_ty: u64 = match is_memory64 {
         true -> VAL_TYPE_I64,
         false -> VAL_TYPE_I32
@@ -529,7 +551,8 @@ public machine plan_boundary_func_signature_slice(
     )
         reaches none
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
+        terminates by rows.length - row_index
+    {
         match row_index < rows.length && header.ok {
             false -> {},
             true -> {
@@ -561,6 +584,6 @@ public machine plan_boundary_func_signature_slice(
                         }
                 }
             }
-        }
+        };
     }
 }

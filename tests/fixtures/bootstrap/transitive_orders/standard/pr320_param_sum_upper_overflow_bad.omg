@@ -5,8 +5,9 @@ machine add_over_bad(value: u64, alignment: u64) -> u64
 }
 
 public machine main() -> u8 {
-    match add_over_bad(10u64, 4u64) == 15u64 {
+    let outcome: u8 = match add_over_bad(10u64, 4u64) == 15u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

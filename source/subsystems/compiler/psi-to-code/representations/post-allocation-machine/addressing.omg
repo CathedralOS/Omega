@@ -50,7 +50,7 @@ public machine resolve(
 ) -> Resolution {
     let tag: u16 = desc.tag;
     let slot: |ii|::InstructionSlotRef = |ii|::slot_ref(desc);
-    transition {
+    let outcome: Resolution = match {
         !|ii|::known_instruction_tag(tag) -> Resolution::Invalid,
         slot.kind == |ii|::SLOT_REF_FRAME -> frame(slot.frame_access),
         slot.kind == |ii|::SLOT_REF_DEDICATED_LOCAL -> dedicated(tag, desc.slot),
@@ -105,7 +105,7 @@ public machine resolve(
             valid(PhysicalAddressOperation { kind: AddressKind::AddMemI64, base_operand: 1, byte_offset: desc.displacement as i64, byte_size: 8,.. }),
         _ -> {
             let access: |indexed|::IndexedMemory = |indexed|::indexed_memory(desc);
-            transition {
+            match {
                 access.present ->
                     valid(
                         PhysicalAddressOperation {
@@ -124,7 +124,8 @@ public machine resolve(
                 _ -> valid(PhysicalAddressOperation { kind: AddressKind::Absent,.. })
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid(
@@ -149,11 +150,12 @@ machine frame(
         access.access.kind == |ii|::SLOT_ACCESS_STORE -> AddressKind::StoreFrame,
         _ -> AddressKind::LoadFrame
     };
-    match |ii|::valid_frame_access(access) {
+    let outcome: Resolution = match |ii|::valid_frame_access(access) {
         true ->
             valid(PhysicalAddressOperation { kind: kind, slot: access.slot, byte_offset: access.byte_offset as i64, byte_size: access.access.byte_width,.. }),
         false -> Resolution::Invalid
-    }
+    };
+    outcome
 }
 
 machine dedicated(
@@ -165,7 +167,7 @@ machine dedicated(
         tag == |ii|::SIK_RESTORE_FLOATING_CONTROL -> AddressKind::RestoreFloatingControl,
         _ -> AddressKind::HostedWriteByteI32
     };
-    match slot.kind == |ii|::FRAME_SLOT_LOCAL {
+    transition slot.kind == |ii|::FRAME_SLOT_LOCAL {
         true -> valid(PhysicalAddressOperation { kind: kind, slot: slot,.. }),
         false -> Resolution::Invalid
     }

@@ -26,7 +26,8 @@ public trait PatternsTests {
 public data PatternsTestFn = machine(bufs: @mutable PatternsTestBufs) crashes? Trap;
 
 public machine with_patterns_bufs<const Test: PatternsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     match |cm|::compact_token_stream_create() {
         |cm|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -43,7 +44,8 @@ public machine with_patterns_bufs<const Test: PatternsTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -53,7 +55,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -63,7 +66,8 @@ machine push(
     kind: u8,
     start: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|cm|::stream_push_raw(stream, kind, start));
 }
 
@@ -74,8 +78,9 @@ machine check_pattern(
     status: u8,
     next: u64
 ) -> |pos|::PositionalPatternResult
-    crashes? Trap {
-    match bufs.stream.finished && end <= bufs.stream.token_len && bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    crashes? Trap
+{
+    let outcome: |pos|::PositionalPatternResult = match bufs.stream.finished && end <= bufs.stream.token_len && bufs.stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         false -> {
             crash Trap;
         },
@@ -85,14 +90,16 @@ machine check_pattern(
             require_true(status == |pos|::POS_OK || parsed.row_len == 0u64);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine test_positional_refusal_sites_and_resume_after_trivia(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |cm|::stream_init(@mutable bufs.stream, 12u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
     push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
@@ -134,7 +141,8 @@ public machine test_starts_positional_arm_disambiguation(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pair: [u8; 6] = [
         |delimiters|::LEFT_PAREN,
         |cm|::KIND_IDENTIFIER,
@@ -249,7 +257,8 @@ public machine test_starts_positional_arm_and_parse(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |cm|::stream_init(@mutable bufs.stream, 14u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
     push(@mutable bufs.stream, |cm|::KIND_IDENTIFIER, 1u32);
@@ -340,7 +349,8 @@ public machine test_positional_rows_reuse_only_the_refused_span(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "(item,)(item,item)(item,)";
     |cm|::stream_init(@mutable bufs.stream, 25u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_PAREN, 0u32);
@@ -401,7 +411,8 @@ public machine test_positional_rows_keep_long_source_offsets(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sixteen waived positions and a rest marker after 520 bytes of trivia.
     mutable source: [u8; 556];
     spaces(@mutable source[..520u64], 0u64);
@@ -442,14 +453,15 @@ public machine test_positional_rows_keep_long_source_offsets(
         index: u64
     )
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        match index < bytes.length {
             true -> {
                 bytes[index] = 32u8;
                 spaces(bytes, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine fill(
@@ -460,8 +472,9 @@ public machine test_positional_rows_keep_long_source_offsets(
         requires 555u64 <= source.length
         requires offset <= 554u64
         terminates by 554u64 - offset
-        crashes? Trap {
-        transition offset < 553u64 {
+        crashes? Trap
+    {
+        match offset < 553u64 {
             true -> {
                 source[offset] = 95u8;
                 source[offset + 1u64] = 44u8;
@@ -470,7 +483,7 @@ public machine test_positional_rows_keep_long_source_offsets(
                 fill(stream, source, offset + 2u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -482,7 +495,8 @@ machine check_properties(
     multiplicity: u8,
     next: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match stream.finished && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> {
             let parsed: |prop|::DataPropertiesResult = |prop|::parse_property_brackets(stream, source, 0u64, end);
@@ -498,7 +512,8 @@ public machine test_type_properties(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |cm|::stream_init(@mutable bufs.stream, 4u32);
     push(@mutable bufs.stream, |delimiters|::LEFT_BRACKET, 0u32);
     push(@mutable bufs.stream, |delimiters|::RIGHT_BRACKET, 1u32);
@@ -559,7 +574,8 @@ public machine test_type_properties(
         next: u64
     )
         requires source.length >= 3u64 && source.length <= 4294967295u64
-        crashes? Trap {
+        crashes? Trap
+    {
         |cm|::stream_init(stream, source.length as u32);
         push(stream, |delimiters|::LEFT_BRACKET, 0u32);
         push(stream, kind, 1u32);
@@ -573,7 +589,8 @@ public machine test_wired_stage01_patterns_subpackages(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |cm|::stream_init(@mutable bufs.stream, 0u32);
 
     // 1. destructuring_and_local_data
@@ -605,7 +622,8 @@ public machine test_wired_all_patterns_entrypoints(
     bufs: @mutable PatternsTestBufs
 )
     satisfies PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // fields: location preserves source_id and span bounds
     let loc: |spans|::SyntaxSourceSpan = |pe|::pat_field_location(9u32, |cm|::TokenSpan { start: 3u32, end: 8u32 });
     require_true(loc.source_id == 9u64 && loc.span.start == 3u64 && loc.span.end == 8u64);
@@ -650,5 +668,5 @@ public machine test_wired_all_patterns_entrypoints(
             );
             require_true(pos_fail.status == |pos|::POS_ERR_EXPECTED_OPEN);
         }
-    }
+    };
 }

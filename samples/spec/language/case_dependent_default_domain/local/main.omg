@@ -26,26 +26,28 @@ domain < const Bound: u64 > u64::AtMost<Bound> requires self <= Bound;
 machine pick<T>(
     value: Value<T>
 ) -> T {
-    match value {
+    let selected: T = match value {
         Value::Integer { value as inner } -> inner,
         Value::Boolean { value as inner } -> inner
-    }
+    };
+    selected
 }
 
 machine pick_named<T>(
     value: NamedValue in Typed<T>
 ) -> T {
-    match value {
+    let selected: T = match value {
         NamedValue::Integer { value as inner } -> inner,
         NamedValue::Boolean { value as inner } -> inner
-    }
+    };
+    selected
 }
 
 machine width(
     span: Interval<32>
 ) -> u64 {
     mutable current: Interval<32> = span;
-    match current {
+    transition current {
         Interval::Empty -> 77,
         Interval::Range { .. } -> both_widths(@mutable current)
     }
@@ -57,7 +59,7 @@ machine both_widths(
     requires span in Interval::Range {
     let saved: u64 = restored_width(span);
     let upper: u64 = upper_width(span);
-    match saved == upper {
+    transition saved == upper {
         true -> saved,
         false -> 79
     }
@@ -83,7 +85,7 @@ machine restored_width(
     let intermediate: u64 = span.hi;
     span.hi = previous_hi;
     let result: u64 = width_range(span.lo, span.hi);
-    match intermediate == 0 && span.lo == previous_lo {
+    transition intermediate == 0 && span.lo == previous_lo {
         true -> result,
         false -> 78
     }
@@ -92,7 +94,7 @@ machine restored_width(
 machine width_named(
     span: NamedInterval in Ordered<32>
 ) -> u64 {
-    match span {
+    transition span {
         NamedInterval::Empty -> 77,
         NamedInterval::Range { lo, hi } -> width_range(lo, hi)
     }
@@ -163,7 +165,7 @@ machine second(
 machine raw_case(
     value: NamedValue
 ) -> u64 {
-    match value {
+    transition value {
         NamedValue::Integer { .. } -> 1,
         NamedValue::Boolean { .. } -> 2
     }
@@ -180,10 +182,10 @@ machine main()
     crashes? Trap {
     let left: Bundle = transport(first());
     let right: Bundle = transport(second());
-    transition observe(left, 42, true, 4, -7, false, 6) && observe(right, -13, false, 77, 23, true, 77) {
+    match observe(left, 42, true, 4, -7, false, 6) && observe(right, -13, false, 77, 23, true, 77) {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

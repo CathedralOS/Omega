@@ -22,7 +22,8 @@ public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSide
 
 public machine with_product<const Test: MemberTest>()
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -38,8 +39,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -53,7 +55,8 @@ machine declare(
     source: u64,
     parent: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
     check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && source <= 4294967295u64 && (8 +| name.length) <= 4294967295u64);
@@ -123,7 +126,8 @@ machine collect(
     missing: @mutable |imported|::MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let bound: [|imported|::Page; 3] = pages(member, 3);
     |imported|::collect_local(roots, build_file, "app", @bound[..], product, missing, output)
 }
@@ -133,7 +137,8 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
 )
     satisfies ImportedMemberTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let main: u32 = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     _ = declare(product, "start", 0, main);
     _ = declare(product, "start", 8, |symbols|::ROOT_SYMBOL);
@@ -169,7 +174,8 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
 )
     satisfies ImportedMemberTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let primary: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
     let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     let secondary: u32 = declare(product, "start", 1, scope);
@@ -204,7 +210,8 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
 )
     satisfies ImportedMemberTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     _ = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     mutable roots: |executed|::Executed;
     mutable build_file: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);

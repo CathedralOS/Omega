@@ -3,8 +3,9 @@ machine value() -> u8 {
 }
 
 machine main() -> u8 {
-    transition {
+    let outcome: u8 = match {
         value() == 85 -> { value() % 43 },
         _ -> 7
-    }
+    };
+    outcome
 }

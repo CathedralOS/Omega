@@ -48,13 +48,28 @@ machine verify_ocreq_framing(
         reaches none {
         transition case_index >= total {
             true -> true,
-            false -> {
+            false -> walk_advance(list, case_index, total)
+        }
+
+        machine walk_advance(list: @|case_table|::OcreqCaseList, case_index: u64, total: u64) -> bool8
+        requires case_index <= total
+        terminates by total - case_index
+        reaches none
+            requires case_index < total {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
                 let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.request_start <= raw.length && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {
                     false -> false,
-                    true -> {
+                    true -> walk_step_2(list, case_index, total, bounds_ok, raw, meta)
+                }
+
+                machine walk_step_2(list: @|case_table|::OcreqCaseList, case_index: u64, total: u64, bounds_ok: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> bool8
+        requires case_index <= total
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok {
                         let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
                         let magic_ok: bool8 = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00");
                         let subject_len: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
@@ -64,9 +79,7 @@ machine verify_ocreq_framing(
                             true -> walk(list, case_index + 1u64, total)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -88,7 +101,7 @@ machine verify_gamma()
                     require_true(count == |gamma_vec|::GAMMA_CASE_COUNT);
                 }
             }
-    }
+    };
 }
 
 machine verify_epsilon()
@@ -107,7 +120,7 @@ machine verify_epsilon()
                 |case_table|::ProgramCaseListStepOutcome::Ok { list as progs } -> {
                     let prog_count: u64 = |case_table|::program_case_list_count(@progs);
                     |case_table|::program_case_list_close(move progs);
-                    transition prog_count == |epsilon_vec|::EPSILON_PROGRAM_CASE_COUNT {
+                    match prog_count == |epsilon_vec|::EPSILON_PROGRAM_CASE_COUNT {
                         false -> require_true(false),
                         true ->
                             match |case_table|::observation_list_open() {
@@ -127,7 +140,7 @@ machine verify_epsilon()
                                                 |case_table|::ObservationListStepOutcome::Ok { list as obs_env } -> {
                                                     let total: u64 = |case_table|::observation_list_count(@obs_env);
                                                     |case_table|::observation_list_close(move obs_env);
-                                                    transition total == 54u64 {
+                                                    match total == 54u64 {
                                                         false -> require_true(false),
                                                         true -> verify_epsilon_syntax_inputs(@empty_digest[..])
                                                     }
@@ -138,7 +151,7 @@ machine verify_epsilon()
                     }
                 }
             }
-    }
+    };
 
     machine verify_epsilon_syntax_inputs(
         empty_digest: @[u8]
@@ -164,7 +177,7 @@ machine verify_epsilon()
                     |case_table|::ProgramCaseListStepOutcome::Ok { list as done_views } -> {
                         let view_count: u64 = |case_table|::program_case_list_count(@done_views);
                         |case_table|::program_case_list_close(move done_views);
-                        transition view_count == 6u64 {
+                        match view_count == 6u64 {
                             false -> require_true(false),
                             true ->
                                 match |case_table|::observation_list_open() {
@@ -183,7 +196,7 @@ machine verify_epsilon()
                                             |case_table|::ObservationListStepOutcome::Ok { list as done_lit } -> {
                                                 let lit_count: u64 = |case_table|::observation_list_count(@done_lit);
                                                 |case_table|::observation_list_close(move done_lit);
-                                                transition lit_count == 5u64 {
+                                                match lit_count == 5u64 {
                                                     false -> require_true(false),
                                                     true -> {}
                                                 }
@@ -193,7 +206,7 @@ machine verify_epsilon()
                         }
                     }
                 }
-        }
+        };
     }
 }
 
@@ -212,13 +225,13 @@ machine verify_ocreq_suites()
                 |case_table|::OcreqCaseListStepOutcome::Ok { list as prov_done } -> {
                     let prov_ok: bool8 = |case_table|::ocreq_case_list_count(@prov_done) == 29u64 && verify_ocreq_framing(@prov_done);
                     |case_table|::ocreq_case_list_close(move prov_done);
-                    transition prov_ok {
+                    match prov_ok {
                         false -> require_true(false),
                         true -> verify_lineage_and_phase3()
                     }
                 }
             }
-    }
+    };
 
     machine verify_lineage_and_phase3()
         reaches |virtual_memory|::OsPageMemory
@@ -235,7 +248,7 @@ machine verify_ocreq_suites()
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as pay_done } -> {
                         let pay_count: u64 = |case_table|::ocreq_case_list_count(@pay_done);
                         |case_table|::ocreq_case_list_close(move pay_done);
-                        transition pay_count == 18u64 {
+                        match pay_count == 18u64 {
                             false -> require_true(false),
                             true ->
                                 match |case_table|::ocreq_case_list_open() {
@@ -249,7 +262,7 @@ machine verify_ocreq_suites()
                                             |case_table|::OcreqCaseListStepOutcome::Ok { list as lin_done } -> {
                                                 let lin_ok: bool8 = |case_table|::ocreq_case_list_count(@lin_done) == 20u64 && verify_ocreq_framing(@lin_done);
                                                 |case_table|::ocreq_case_list_close(move lin_done);
-                                                transition lin_ok {
+                                                match lin_ok {
                                                     false -> require_true(false),
                                                     true -> verify_phase3_and_service()
                                                 }
@@ -259,7 +272,7 @@ machine verify_ocreq_suites()
                         }
                     }
                 }
-        }
+        };
     }
 
     machine verify_phase3_and_service()
@@ -277,7 +290,7 @@ machine verify_ocreq_suites()
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as p3_done } -> {
                         let p3_ok: bool8 = |case_table|::ocreq_case_list_count(@p3_done) == 28u64 && verify_ocreq_framing(@p3_done);
                         |case_table|::ocreq_case_list_close(move p3_done);
-                        transition p3_ok {
+                        match p3_ok {
                             false -> require_true(false),
                             true -> {
                                 mutable ws_11: [u8; 32];
@@ -293,7 +306,7 @@ machine verify_ocreq_suites()
                                             |case_table|::OcreqCaseListStepOutcome::Ok { list as svc_done } -> {
                                                 let svc_ok: bool8 = |case_table|::ocreq_case_list_count(@svc_done) == 8u64 && verify_ocreq_framing(@svc_done);
                                                 |case_table|::ocreq_case_list_close(move svc_done);
-                                                transition svc_ok {
+                                                match svc_ok {
                                                     false -> require_true(false),
                                                     true -> verify_facade_multifile_smoke()
                                                 }
@@ -304,7 +317,7 @@ machine verify_ocreq_suites()
                         }
                     }
                 }
-        }
+        };
     }
 
     machine verify_facade_multifile_smoke()
@@ -322,13 +335,13 @@ machine verify_ocreq_suites()
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as mf_done } -> {
                         let mf_ok: bool8 = |case_table|::ocreq_case_list_count(@mf_done) == 11u64 && verify_ocreq_framing(@mf_done);
                         |case_table|::ocreq_case_list_close(move mf_done);
-                        transition mf_ok {
+                        match mf_ok {
                             false -> require_true(false),
                             true -> {}
                         }
                     }
                 }
-        }
+        };
     }
 }
 

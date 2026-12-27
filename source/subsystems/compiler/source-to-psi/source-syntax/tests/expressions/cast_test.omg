@@ -13,8 +13,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine check(
 
 public machine test_cast_reuses_type_and_retains_target_spelling()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -60,7 +62,8 @@ public machine test_cast_reuses_type_and_retains_target_spelling()
 
 public machine test_cast_after_borrow_before_infix()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -88,7 +91,8 @@ public machine test_cast_after_borrow_before_infix()
 
 public machine test_cast_preserves_each_entry_and_sign()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -143,7 +147,8 @@ public machine test_cast_preserves_each_entry_and_sign()
 
 public machine test_cast_resumes_expression_inside_type_inside_expression()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -165,7 +170,8 @@ public machine test_cast_resumes_expression_inside_type_inside_expression()
 
 public machine test_cast_labels_cover_the_complete_consumed_spelling()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -212,7 +218,8 @@ public machine test_cast_labels_cover_the_complete_consumed_spelling()
 
 public machine test_value_casts_require_explicit_domain_entries()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -241,7 +248,8 @@ public machine test_value_casts_require_explicit_domain_entries()
 
 public machine test_cast_refusal_rewinds_both_pages()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -261,7 +269,8 @@ public machine test_cast_refusal_rewinds_both_pages()
 
 public machine test_cast_records_file_qualifiers_and_rewinds_on_refusal()
     satisfies CastTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

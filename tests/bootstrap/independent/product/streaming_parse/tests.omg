@@ -18,7 +18,7 @@ public machine build_product_stdin_header(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as arena_init } ->
             match |byte_buffer|::buffer_push_slice(move arena_init, "prod") {
@@ -36,7 +36,8 @@ public machine build_product_stdin_header(
                             build_header_and_arena(logical_paths, file_contents, move header_init, move arena_seeded, move output)
                     }
             }
-    }
+    };
+    outcome
 
     machine build_header_and_arena(
         logical_paths: @[@[u8]],
@@ -50,7 +51,7 @@ public machine build_product_stdin_header(
         crashes? Trap
         crashes? Abort {
         let count: u64 = logical_paths.length;
-        transition count > 4294967295u64 {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match count > 4294967295u64 {
             true -> {
                 |byte_buffer|::buffer_close(move header_init);
                 |byte_buffer|::buffer_close(move arena_seeded);
@@ -66,7 +67,8 @@ public machine build_product_stdin_header(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as header_prefix } ->
                         append_unit_rows(logical_paths, file_contents, 0u64, move header_prefix, move arena_seeded, move output)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_three_words(
@@ -78,14 +80,15 @@ public machine build_product_stdin_header(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_u32_le(move buffer, word0) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, word0) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after0 } ->
                 match |byte_buffer|::buffer_push_u32_le(move after0, word1) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after1 } -> |byte_buffer|::buffer_push_u32_le(move after1, word2)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_four_words(
@@ -98,10 +101,11 @@ public machine build_product_stdin_header(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_three_words(move buffer, word0, word1, word2) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match push_three_words(move buffer, word0, word1, word2) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after3 } -> |byte_buffer|::buffer_push_u32_le(move after3, word3)
-        }
+        };
+        outcome
     }
 
     machine append_unit_rows(
@@ -119,38 +123,97 @@ public machine build_product_stdin_header(
         crashes? Abort {
         transition index < logical_paths.length {
             false -> combine_header_and_arena(move header_buffer, move arena_buffer, move output),
-            true -> {
+            true -> append_unit_rows_advance(logical_paths, file_contents, index, move header_buffer, move arena_buffer, move output)
+        }
+
+        machine append_unit_rows_advance(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, arena_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                 let path_start: u64 = arena_buffer.length;
-                match |byte_buffer|::buffer_push_slice(move arena_buffer, logical_paths[index]) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move arena_buffer, logical_paths[index]);
+                transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> append_unit_rows_step_2(logical_paths, file_contents, index, move header_buffer, move output, move kept_buffer),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_path } -> append_unit_rows_step_3(logical_paths, file_contents, index, move header_buffer, move output, move arena_after_path, path_start)
+                }
+
+                machine append_unit_rows_step_2(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, kept_buffer: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         |byte_buffer|::buffer_close(move header_buffer);
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_path } -> {
+                    }
+
+                machine append_unit_rows_step_3(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, arena_after_path: |byte_buffer|::ByteBuffer, path_start: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                         let path_end: u64 = arena_after_path.length;
                         let src_start: u64 = path_end;
-                        match |byte_buffer|::buffer_push_slice(move arena_after_path, file_contents[index]) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move arena_after_path, file_contents[index]);
+                        transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> append_unit_rows_step_4(logical_paths, file_contents, index, move header_buffer, move output, move kept_buffer),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_src } -> append_unit_rows_step_5(logical_paths, file_contents, index, move header_buffer, move output, path_start, move arena_after_src, src_start, path_end)
+                        }
+
+                        machine append_unit_rows_step_4(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, kept_buffer: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                                 |byte_buffer|::buffer_close(move kept_buffer);
                                 |byte_buffer|::buffer_close(move header_buffer);
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as arena_after_src } -> {
+                            }
+
+                        machine append_unit_rows_step_5(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, path_start: u64, arena_after_src: |byte_buffer|::ByteBuffer, src_start: u64, path_end: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                                 let src_end: u64 = arena_after_src.length;
-                                match path_start > 4294967295u64 || path_end > 4294967295u64 || src_start > 4294967295u64 || src_end > 4294967295u64 {
-                                    true -> {
+                                transition path_start > 4294967295u64 || path_end > 4294967295u64 || src_start > 4294967295u64 || src_end > 4294967295u64 {
+                                    true -> append_unit_rows_step_6(logical_paths, file_contents, index, move header_buffer, move output, move arena_after_src),
+                                    false ->
+                                        append_unit_rows_step_7(logical_paths, file_contents, index, move header_buffer, move output, path_start, move arena_after_src, src_start, path_end, src_end)
+                                }
+
+                                machine append_unit_rows_step_6(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, arena_after_src: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
                                         |byte_buffer|::buffer_close(move arena_after_src);
                                         |byte_buffer|::buffer_close(move header_buffer);
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                    },
-                                    false ->
-                                        match push_four_words(move header_buffer, path_start as u32, path_end as u32, src_start as u32, src_end as u32) {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                                |byte_buffer|::buffer_close(move kept_buffer);
-                                                |byte_buffer|::buffer_close(move arena_after_src);
-                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
-                                            },
+                                    }
+
+                                machine append_unit_rows_step_7(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, header_buffer: |byte_buffer|::ByteBuffer, output: |byte_buffer|::ByteBuffer, path_start: u64, arena_after_src: |byte_buffer|::ByteBuffer, src_start: u64, path_end: u64, src_end: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = push_four_words(move header_buffer, path_start as u32, path_end as u32, src_start as u32, src_end as u32);
+            transition selected_branch {
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> append_unit_rows_step_8(logical_paths, file_contents, index, move output, move arena_after_src, move kept_buffer),
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_header } ->
                                                 append_unit_rows(
                                                     logical_paths,
@@ -161,13 +224,21 @@ public machine build_product_stdin_header(
                                                     move output
                                                 )
                                         }
-                                }
+
+            machine append_unit_rows_step_8(logical_paths: @[@[u8]], file_contents: @[@[u8]], index: u64, output: |byte_buffer|::ByteBuffer, arena_after_src: |byte_buffer|::ByteBuffer, kept_buffer: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires logical_paths.length == file_contents.length && index <= logical_paths.length
+        terminates by logical_paths.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < logical_paths.length {
+                                                |byte_buffer|::buffer_close(move kept_buffer);
+                                                |byte_buffer|::buffer_close(move arena_after_src);
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                            } }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine combine_header_and_arena(
@@ -180,7 +251,7 @@ public machine build_product_stdin_header(
         crashes? Abort {
         let head_raw: @[u8] = |pages|::as_slice::<u8>(@header_buffer.run);
         let arena_raw: @[u8] = |pages|::as_slice::<u8>(@arena_buffer.run);
-        match header_buffer.length <= head_raw.length && arena_buffer.length <= arena_raw.length {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match header_buffer.length <= head_raw.length && arena_buffer.length <= arena_raw.length {
             false -> {
                 |byte_buffer|::buffer_close(move arena_buffer);
                 |byte_buffer|::buffer_close(move header_buffer);
@@ -200,7 +271,8 @@ public machine build_product_stdin_header(
                         result
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -245,5 +317,5 @@ public machine test_product_stdin_header()
                     }
                 }
             }
-    }
+    };
 }

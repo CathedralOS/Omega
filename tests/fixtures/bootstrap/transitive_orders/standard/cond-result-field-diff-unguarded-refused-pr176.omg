@@ -7,7 +7,7 @@ public data SpanMatch [copy] {
 machine find_span(s: @[u8], off: u64) -> SpanMatch
     ensures !result.found || (result.start <= s.length && result.len <= s.length - result.start)
 {
-    match off < s.length {
+    transition off < s.length {
         true -> SpanMatch { found: true, start: off, len: 1u64 },
         false -> SpanMatch { found: false, start: 0u64, len: 0u64 }
     }

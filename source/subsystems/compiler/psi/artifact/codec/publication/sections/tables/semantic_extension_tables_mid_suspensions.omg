@@ -192,7 +192,7 @@ machine pair_strictly_greater(
 public machine map_decl_error(
     status: u8
 ) -> u8 {
-    match status {
+    transition status {
         |decl_err|::CODEC_OK -> |ext|::EXT_OK,
         |decl_err|::CODEC_ERR_UNEXPECTED_END -> |ext|::EXT_ERR_TRAILING_OR_TRUNCATED,
         |decl_err|::CODEC_ERR_NON_CANONICAL_ORDER -> |ext|::EXT_ERR_NON_CANONICAL_ORDER,
@@ -207,7 +207,7 @@ machine write_access_checked(
     offset: u64,
     access: u8
 ) -> |ext|::ExtensionWriteStatus {
-    match access >= ACCESS_OWNED && access <= ACCESS_WRITE_ONLY_BORROW {
+    transition access >= ACCESS_OWNED && access <= ACCESS_WRITE_ONLY_BORROW {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset },
         true -> |ext|::write_byte_checked(out, offset, access)
     }
@@ -219,7 +219,7 @@ machine write_raw_digest32(
     digest: @[u8; 32]
 ) -> |ext|::ExtensionWriteStatus {
     let res: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @digest[..]);
-    match res.ok {
+    transition res.ok {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: res.next_pos },
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
     }
@@ -248,12 +248,13 @@ machine span_fits_arena(
     span: ArenaSpanEntry,
     arena_len: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !span_is_canonical(span) -> false,
         span.count == 0u32 -> true,
         span.start.slot == 0u32 -> false,
         _ -> ((span.start.slot as u64) - 1u64) + (span.count as u64) <= arena_len
-    }
+    };
+    outcome
 }
 
 machine write_arena_handle(
@@ -261,7 +262,7 @@ machine write_arena_handle(
     offset: u64,
     handle: ArenaHandleEntry
 ) -> |ext|::ExtensionWriteStatus {
-    match handle_is_canonical(handle) {
+    let outcome: |ext|::ExtensionWriteStatus = match handle_is_canonical(handle) {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: offset },
         true -> {
             let slot_res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, handle.slot);
@@ -270,7 +271,8 @@ machine write_arena_handle(
                 false -> slot_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_arena_span(
@@ -278,7 +280,7 @@ machine write_arena_span(
     offset: u64,
     span: ArenaSpanEntry
 ) -> |ext|::ExtensionWriteStatus {
-    match span_is_canonical(span) {
+    let outcome: |ext|::ExtensionWriteStatus = match span_is_canonical(span) {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: offset },
         true -> {
             let start_res: |ext|::ExtensionWriteStatus = write_arena_handle(out, offset, span.start);
@@ -287,7 +289,8 @@ machine write_arena_span(
                 false -> start_res
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_operand_path(
@@ -297,7 +300,7 @@ machine write_operand_path(
     start: u64,
     count: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= segments.length && count <= segments.length - start {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= segments.length && count <= segments.length - start {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= 4294967295u64 {
@@ -310,7 +313,8 @@ machine write_operand_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_segments(
         out: @mutable [u8],
@@ -323,8 +327,9 @@ machine write_operand_path(
         requires start <= segments.length
         requires count <= segments.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let seg: |decl_places|::StructuralPathSeg = segments[start + index];
@@ -340,7 +345,8 @@ machine write_operand_path(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -358,7 +364,7 @@ machine write_structural_argument(
         true -> write_access_checked(out, place_res.next_pos, access),
         false -> place_res
     };
-    match access_res.code == |ext|::EXT_OK {
+    transition access_res.code == |ext|::EXT_OK {
         true -> write_operand_path(out, access_res.next_pos, segments, path_start, path_len),
         false -> access_res
     }
@@ -370,7 +376,7 @@ machine write_call_target(
     target: SuspensionCallTargetEntry
 ) -> |ext|::ExtensionWriteStatus {
     let tag: u8 = target.tag;
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         tag == SUSP_TARGET_MACHINE || tag == SUSP_TARGET_BOUNDARY -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
             match tag_res.code == |ext|::EXT_OK {
@@ -401,7 +407,8 @@ machine write_call_target(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -425,7 +432,7 @@ public machine encode_suspension_call_sites_section(
     offset: u64,
     sites: @[SuspensionCallSiteEntry]
 ) -> |ext|::ExtensionWriteStatus {
-    match sites.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match sites.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, sites.length as u32);
@@ -434,7 +441,8 @@ public machine encode_suspension_call_sites_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_sites(
         out: @mutable [u8],
@@ -445,8 +453,9 @@ public machine encode_suspension_call_sites_section(
         previous_crossing: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index >= sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= sites.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let site: SuspensionCallSiteEntry = sites[index];
@@ -474,7 +483,8 @@ public machine encode_suspension_call_sites_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -488,7 +498,7 @@ machine write_live_value_place(
     entry: SuspensionLiveValueEntry,
     path_segments: @[|decl_places|::StructuralPathSeg]
 ) -> |ext|::ExtensionWriteStatus {
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         entry.place_tag == SUSP_PLACE_SCALAR -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, entry.place_tag);
             match tag_res.code == |ext|::EXT_OK {
@@ -513,7 +523,8 @@ machine write_live_value_place(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine write_live_value_type(
@@ -521,7 +532,7 @@ machine write_live_value_type(
     offset: u64,
     entry: SuspensionLiveValueEntry
 ) -> |ext|::ExtensionWriteStatus {
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         entry.value_type_tag == SUSP_TYPE_SCALAR -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, entry.value_type_tag);
             match tag_res.code == |ext|::EXT_OK {
@@ -537,7 +548,8 @@ machine write_live_value_type(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine write_plan_live_values(
@@ -550,7 +562,7 @@ machine write_plan_live_values(
 ) -> |ext|::ExtensionWriteStatus {
     let start: u64 = plan.live_value_start;
     let count: u64 = plan.live_value_len;
-    match start <= live_values.length && count <= live_values.length - start {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= live_values.length && count <= live_values.length - start {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= 4294967295u64 {
@@ -563,7 +575,8 @@ machine write_plan_live_values(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -577,8 +590,9 @@ machine write_plan_live_values(
         requires plan.live_value_start <= live_values.length
         requires plan.live_value_len <= live_values.length - plan.live_value_start
         requires index <= plan.live_value_len
-        terminates by plan.live_value_len - index {
-        transition index >= plan.live_value_len {
+        terminates by plan.live_value_len - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= plan.live_value_len {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: SuspensionLiveValueEntry = live_values[plan.live_value_start + index];
@@ -613,7 +627,8 @@ machine write_plan_live_values(
                     false -> loans_res
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -624,7 +639,7 @@ machine write_increasing_claim_ids(
     start: u64,
     count: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= ids.length && count <= ids.length - start {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= ids.length && count <= ids.length - start {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= 4294967295u64 {
@@ -637,7 +652,8 @@ machine write_increasing_claim_ids(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_ids(
         out: @mutable [u8],
@@ -651,8 +667,9 @@ machine write_increasing_claim_ids(
         requires start <= ids.length
         requires count <= ids.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let current_id: u64 = ids[start + index];
@@ -667,7 +684,8 @@ machine write_increasing_claim_ids(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -677,7 +695,7 @@ machine write_value_loans(
     entry: SuspensionLiveValueEntry,
     value_link_len: u64
 ) -> |ext|::ExtensionWriteStatus {
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         entry.loans_tag == SUSP_VALUE_LOANS_UNRESOLVED || entry.loans_tag == SUSP_VALUE_LOANS_VIEW_FREE ->
             |ext|::write_byte_checked(out, offset, entry.loans_tag),
         entry.loans_tag == SUSP_VALUE_LOANS_RETAINED -> {
@@ -694,7 +712,8 @@ machine write_value_loans(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine is_physical_loan(
@@ -713,7 +732,7 @@ machine loan_target_resource_matches(
     require_completed_output: bool8
 ) -> bool8 {
     let target_offset: u64 = (handle.slot as u64) -| 1u64;
-    match handle.slot != 0u32 && handle.generation == 1u32 && (handle.slot as u64) <= loan_len {
+    let outcome: bool8 = match handle.slot != 0u32 && handle.generation == 1u32 && (handle.slot as u64) <= loan_len {
         false -> false,
         true ->
             match loan_start <= loans.length {
@@ -736,7 +755,8 @@ machine loan_target_resource_matches(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine write_handle_list_checked(
@@ -751,7 +771,7 @@ machine write_handle_list_checked(
     require_physical: bool8,
     require_output_input: bool8
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= handles.length && count <= handles.length - start {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= handles.length && count <= handles.length - start {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= 4294967295u64 {
@@ -764,7 +784,8 @@ machine write_handle_list_checked(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_items(
         out: @mutable [u8],
@@ -782,8 +803,9 @@ machine write_handle_list_checked(
         requires start <= handles.length
         requires count <= handles.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let handle: ArenaHandleEntry = handles[start + index];
@@ -812,7 +834,8 @@ machine write_handle_list_checked(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -825,7 +848,8 @@ machine any_live_value_retained(
     requires start <= live_values.length
     requires count <= live_values.length - start
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     transition {
         index >= count -> false,
         live_values[start + index].loans_tag == SUSP_VALUE_LOANS_RETAINED -> true,
@@ -843,7 +867,7 @@ machine retained_live_value_valid(
     let idx: u64 = live_index as u64;
     let full_index: u64 = live_start +| idx;
     // `full_index < live_values.length <= u64::MAX` rules out saturation and bounds the read.
-    match idx < live_len && full_index < live_values.length {
+    let outcome: bool8 = match idx < live_len && full_index < live_values.length {
         false -> false,
         true -> {
             let live: SuspensionLiveValueEntry = live_values[full_index];
@@ -853,7 +877,8 @@ machine retained_live_value_valid(
             };
             live.place_tag == SUSP_PLACE_STRUCTURAL && live.storage_tag == expected_storage
         }
-    }
+    };
+    outcome
 }
 
 machine loan_role_valid(
@@ -909,12 +934,13 @@ machine validate_loan_coordinates(
         || entry.resource_tag == LOAN_RES_REBORROW || entry.resource_tag == LOAN_RES_DESCRIPTOR_TRANSFER))) && (entry.backing_tag != LOAN_BACK_COMPLETED_OUTPUT
         || loan_target_resource_matches(loans, plan.loan_start, plan.loan_len, entry.backing_output_loan, false, false, true)) && (entry.backing_tag != LOAN_BACK_RETAINED_OWNER
         || (entry.backing_live_value as u64) < plan.live_value_len);
-    transition {
+    let outcome: u8 = match {
         entry.capture_tag > LOAN_CAP_DESCRIPTOR_TRANSFER || entry.backing_tag > LOAN_BACK_CAPTURED_INPUT || entry.resource_tag > LOAN_RES_DESCRIPTOR_TRANSFER ->
             |ext|::EXT_ERR_INVALID_TAG,
         basic_ok && capture_path_ok && incoming_ok && loan_role_valid(entry) && backing_ok -> |ext|::EXT_OK,
         _ -> |ext|::EXT_ERR_NON_CANONICAL_ORDER
-    }
+    };
+    outcome
 }
 
 machine write_loan_capture(
@@ -924,7 +950,7 @@ machine write_loan_capture(
     path_segments: @[|decl_places|::StructuralPathSeg]
 ) -> |ext|::ExtensionWriteStatus {
     let tag: u8 = entry.capture_tag;
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         tag == LOAN_CAP_UNRESOLVED || tag == LOAN_CAP_INPUT_DEPS || tag == LOAN_CAP_DESCRIPTOR_TRANSFER -> |ext|::write_byte_checked(out, offset, tag),
         tag == LOAN_CAP_REFERENCE -> {
             let t_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
@@ -990,7 +1016,8 @@ machine write_loan_capture(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine write_loan_backing(
@@ -1000,7 +1027,7 @@ machine write_loan_backing(
     path_segments: @[|decl_places|::StructuralPathSeg]
 ) -> |ext|::ExtensionWriteStatus {
     let tag: u8 = entry.backing_tag;
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         tag == LOAN_BACK_UNRESOLVED || tag == LOAN_BACK_INPUT_DEPS || tag == LOAN_BACK_CAPTURED_INPUT -> |ext|::write_byte_checked(out, offset, tag),
         tag == LOAN_BACK_RETAINED_OWNER -> {
             let t_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
@@ -1033,7 +1060,8 @@ machine write_loan_backing(
             }
         },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
-    }
+    };
+    outcome
 }
 
 machine write_plan_loans(
@@ -1050,7 +1078,7 @@ machine write_plan_loans(
     let all_empty: bool8 = plan.loan_len == 0u64 && plan.value_link_len == 0u64 && plan.supplier_link_len == 0u64 && plan.input_link_len == 0u64;
     let live_ok: bool8 = plan.live_value_start <= live_values.length && plan.live_value_len <= live_values.length - plan.live_value_start;
     let loans_ok: bool8 = plan.loan_start <= loans.length && plan.loan_len <= loans.length - plan.loan_start;
-    transition {
+    let outcome: |ext|::ExtensionWriteStatus = match {
         !live_ok || !loans_ok -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         plan.loan_len > 4294967295u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         all_empty && any_live_value_retained(live_values, plan.live_value_start, plan.live_value_len, 0u64) ->
@@ -1114,7 +1142,8 @@ machine write_plan_loans(
                 false -> cnt_res
             }
         }
-    }
+    };
+    outcome
 
     machine write_occurrences(
         out: @mutable [u8],
@@ -1128,8 +1157,9 @@ machine write_plan_loans(
         requires plan.loan_start <= loans.length
         requires plan.loan_len <= loans.length - plan.loan_start
         requires index <= plan.loan_len
-        terminates by plan.loan_len - index {
-        transition index >= plan.loan_len {
+        terminates by plan.loan_len - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= plan.loan_len {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: SuspensionLoanEntry = loans[plan.loan_start + index];
@@ -1173,7 +1203,8 @@ machine write_plan_loans(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1189,7 +1220,7 @@ public machine encode_suspension_call_plans_section(
     loans: @[SuspensionLoanEntry],
     path_segments: @[|decl_places|::StructuralPathSeg]
 ) -> |ext|::ExtensionWriteStatus {
-    match plans.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match plans.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, plans.length as u32);
@@ -1213,7 +1244,8 @@ public machine encode_suspension_call_plans_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_plans(
         out: @mutable [u8],
@@ -1231,8 +1263,9 @@ public machine encode_suspension_call_plans_section(
         previous_crossing: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= plans.length
-        terminates by plans.length - index {
-        transition index >= plans.length {
+        terminates by plans.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= plans.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let plan: SuspensionCallPlanEntry = plans[index];
@@ -1283,7 +1316,8 @@ public machine encode_suspension_call_plans_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1297,19 +1331,20 @@ machine validate_and_write_canonical_proposition(
     payload_pool: @[u8],
     span: |ext|::ExtensionByteSpan
 ) -> |ext|::ExtensionWriteStatus {
-    match span.start <= payload_pool.length && span.len <= payload_pool.length - span.start && span.len > 0u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match span.start <= payload_pool.length && span.len <= payload_pool.length - span.start && span.len > 0u64 {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true -> {
             let end: u64 = span.start + span.len;
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: span.start };
             let status: u8 = |prop_reader|::read(@mutable reader, payload_pool, |prop_reader|::Mode::Canonical).status;
-            transition {
+            match {
                 status != |decl_err|::CODEC_OK -> |ext|::ExtensionWriteStatus { code: map_decl_error(status), next_pos: offset },
                 reader.offset != end -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_TRAILING_OR_TRUNCATED, next_pos: offset },
                 _ -> |pre_thm|::write_raw_span(out, offset, payload_pool, span, true)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_invariant_arrivals(
@@ -1319,7 +1354,7 @@ machine write_invariant_arrivals(
     start: u64,
     count: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= arrivals.length && count <= arrivals.length - start {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= arrivals.length && count <= arrivals.length - start {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= 4294967295u64 {
@@ -1332,7 +1367,8 @@ machine write_invariant_arrivals(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -1346,8 +1382,9 @@ machine write_invariant_arrivals(
         requires start <= arrivals.length
         requires count <= arrivals.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let arrival: ScalarBlockInvariantArrivalEntry = arrivals[start + index];
@@ -1366,7 +1403,8 @@ machine write_invariant_arrivals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1377,7 +1415,7 @@ public machine encode_scalar_block_invariants_section(
     arrivals: @[ScalarBlockInvariantArrivalEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match invariants.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match invariants.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, invariants.length as u32);
@@ -1386,7 +1424,8 @@ public machine encode_scalar_block_invariants_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -1399,8 +1438,9 @@ public machine encode_scalar_block_invariants_section(
         previous_header: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= invariants.length
-        terminates by invariants.length - index {
-        transition index >= invariants.length {
+        terminates by invariants.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= invariants.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ScalarBlockInvariantEntry = invariants[index];
@@ -1428,7 +1468,8 @@ public machine encode_scalar_block_invariants_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1443,20 +1484,21 @@ public machine validate_and_write_crash_routes(
     span: |ext|::ExtensionByteSpan,
     require_nonempty: bool8
 ) -> |ext|::ExtensionWriteStatus {
-    match span.start <= payload_pool.length && span.len <= payload_pool.length - span.start && span.len >= 4u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match span.start <= payload_pool.length && span.len <= payload_pool.length - span.start && span.len >= 4u64 {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true -> {
             let end: u64 = span.start + span.len;
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: span.start };
             let read_res: |decl_wire|::ReadU64Result = |decl_routes|::read(@mutable reader, payload_pool);
-            transition {
+            match {
                 read_res.status != |decl_err|::CODEC_OK -> |ext|::ExtensionWriteStatus { code: map_decl_error(read_res.status), next_pos: offset },
                 reader.offset != end -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_TRAILING_OR_TRUNCATED, next_pos: offset },
                 require_nonempty && read_res.value == 0u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: offset },
                 _ -> |pre_thm|::write_raw_span(out, offset, payload_pool, span, true)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_operation_crash_contracts_section(
@@ -1465,7 +1507,7 @@ public machine encode_operation_crash_contracts_section(
     contracts: @[OperationCrashContractEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match contracts.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match contracts.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, contracts.length as u32);
@@ -1474,7 +1516,8 @@ public machine encode_operation_crash_contracts_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -1486,8 +1529,9 @@ public machine encode_operation_crash_contracts_section(
         previous_operation: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= contracts.length
-        terminates by contracts.length - index {
-        transition index >= contracts.length {
+        terminates by contracts.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= contracts.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: OperationCrashContractEntry = contracts[index];
@@ -1515,6 +1559,7 @@ public machine encode_operation_crash_contracts_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

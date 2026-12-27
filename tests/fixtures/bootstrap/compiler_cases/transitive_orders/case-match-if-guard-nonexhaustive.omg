@@ -4,7 +4,7 @@ data Pick [copy] {
 }
 
 machine bad(p: Pick) -> u8 {
-    match p {
+    transition p {
         Pick::Index { idx } if idx > 0u64 -> 1u8,
         Pick::None -> 2u8
     }

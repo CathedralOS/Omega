@@ -71,7 +71,7 @@ public machine offset_admitted(
     scale: u32,
     form: OffsetUse
 ) -> bool8 {
-    match {
+    transition {
         scale == 0u32 -> false,
         arch == ARCH_X86_64 -> combined <= I32_MAX_U32,
         arch != ARCH_AARCH64 -> false,
@@ -93,7 +93,7 @@ public machine in_frame_range(
         true -> end64 <= (slot_size as u64),
         _ -> end64 <= (I32_MAX_U32 as u64)
     };
-    match arch == ARCH_AARCH64 {
+    transition arch == ARCH_AARCH64 {
         true -> within_size,
         _ -> arch == ARCH_X86_64 && within_size && sum <= I32_MAX_U32
     }
@@ -106,14 +106,15 @@ public machine frame_store8_admitted(
     sum: u32,
     preserve_outgoing_for_pair: bool8
 ) -> bool8 {
-    match preserve_outgoing_for_pair {
+    let outcome: bool8 = match preserve_outgoing_for_pair {
         true -> false,
         _ ->
             match arch == ARCH_X86_64 {
                 true -> slot_align > 0u16 && slot_align <= 16u16,
                 _ -> arch == ARCH_AARCH64 && slot_align >= 8u16 && (sum % 8u32 == 0u32)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shift_admitted` for indexed addressing mode folding.
@@ -122,7 +123,7 @@ public machine indexed_shift_admitted(
     mem_kind: u8,
     shift: u8
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true -> mem_kind <= MEM_PACKED_STORE_128 && shift <= 3u8,
         _ ->
             match arch == ARCH_AARCH64 {
@@ -145,7 +146,8 @@ public machine indexed_shift_admitted(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aarch64_pair_mate_mask` bit selection in `address_mode_fold.rs`.
@@ -155,7 +157,7 @@ public machine aarch64_pair_mate_bit(
     byte_offset: u32
 ) -> u8 {
     let sum64: u64 = (eff_base_off as u64) + (byte_offset as u64);
-    match mem_kind == MEM_SCALAR_LOAD_8 && sum64 == 8u64 {
+    let outcome: u8 = match mem_kind == MEM_SCALAR_LOAD_8 && sum64 == 8u64 {
         true -> 1u8,
         false ->
             match mem_kind == MEM_SCALAR_STORE_8 && sum64 == 8u64 {
@@ -170,7 +172,8 @@ public machine aarch64_pair_mate_bit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors rule 5 x86-64 indexed displacement accumulation:
@@ -181,11 +184,12 @@ public machine compute_x86_indexed_disp(
     idx_delta: i32,
     scale: u8
 ) -> DispFoldResult
-    requires scale <= 8u8 {
+    requires scale <= 8u8
+{
     let valid_scale: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let scaled: i64 = (idx_delta as i64) * (scale as i64);
     let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
-    match valid_scale && total >= -2147483648i64 && total <= 2147483647i64 {
+    transition valid_scale && total >= -2147483648i64 && total <= 2147483647i64 {
         true -> DispFoldResult { valid: true, disp: total as i32 },
         _ -> DispFoldResult { valid: false, disp: 0i32 }
     }
@@ -197,7 +201,8 @@ public machine propagate_copy_addr_off(
     copy_count: u64,
     table: @mutable [AddrOffEntry]
 )
-    requires copy_count <= copies.length {
+    requires copy_count <= copies.length
+{
     run_rounds(copies, copy_count, table, 2u64);
 
     machine pass_once(
@@ -208,8 +213,9 @@ public machine propagate_copy_addr_off(
         changed: bool8
     ) -> bool8
         requires count <= copies.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let edge: CopyEdge = copies[index];
                 let src_idx: u64 = edge.src as u64;
@@ -234,7 +240,8 @@ public machine propagate_copy_addr_off(
                 pass_once(copies, count, table, index + 1u64, changed || did_set)
             },
             _ -> changed
-        }
+        };
+        outcome
     }
 
     machine run_rounds(
@@ -244,15 +251,16 @@ public machine propagate_copy_addr_off(
         remaining: u64
     )
         requires count <= copies.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true ->
                 match pass_once(copies, count, table, 0u64, false) {
                     true -> run_rounds(copies, count, table, remaining - 1u64),
                     false -> {}
                 },
             false -> {}
-        }
+        };
     }
 }
 
@@ -264,8 +272,9 @@ public machine check_x86_load8_cmp_imm_flags_safe(
     start_idx: u64,
     term_is_unsigned_or_eq_branch: bool8
 ) -> bool8
-    requires start_idx <= after_effects.length {
-    match !fits_u8 {
+    requires start_idx <= after_effects.length
+{
+    transition !fits_u8 {
         true -> false,
         _ -> scan(after_effects, start_idx, term_is_unsigned_or_eq_branch)
     }
@@ -276,8 +285,9 @@ public machine check_x86_load8_cmp_imm_flags_safe(
         term_ok: bool8
     ) -> bool8
         requires index <= effects.length
-        terminates by effects.length - index {
-        transition index < effects.length {
+        terminates by effects.length - index
+    {
+        let outcome: bool8 = match index < effects.length {
             true -> {
                 let row: FlagEffect = effects[index];
                 match row.removed {
@@ -294,7 +304,8 @@ public machine check_x86_load8_cmp_imm_flags_safe(
                 }
             },
             _ -> term_ok
-        }
+        };
+        outcome
     }
 }
 
@@ -305,7 +316,8 @@ public machine check_x86_add_mem_flags_dead(
     term_reads_flags: bool8,
     term_is_return: bool8
 ) -> bool8
-    requires start_idx <= after_effects.length {
+    requires start_idx <= after_effects.length
+{
     scan(after_effects, start_idx, term_reads_flags, term_is_return)
 
     machine scan(
@@ -315,8 +327,9 @@ public machine check_x86_add_mem_flags_dead(
         term_ret: bool8
     ) -> bool8
         requires index <= effects.length
-        terminates by effects.length - index {
-        transition index < effects.length {
+        terminates by effects.length - index
+    {
+        let outcome: bool8 = match index < effects.length {
             true -> {
                 let row: FlagEffect = effects[index];
                 match row.removed {
@@ -333,7 +346,8 @@ public machine check_x86_add_mem_flags_dead(
                 }
             },
             _ -> !term_reads && term_ret
-        }
+        };
+        outcome
     }
 }
 
@@ -349,7 +363,8 @@ public machine compute_live_implicit_after_masks(
     terminator_implicit_uses_mask: u64,
     live_after_out: @mutable [u64]
 )
-    requires instructions.length == live_after_out.length {
+    requires instructions.length == live_after_out.length
+{
     sweep_backward(instructions, live_after_out, instructions.length, terminator_implicit_uses_mask);
 
     machine sweep_backward(
@@ -359,8 +374,9 @@ public machine compute_live_implicit_after_masks(
         live_mask: u64
     )
         requires remaining_count <= instructions.length && instructions.length == live_after_out.length
-        terminates by remaining_count {
-        transition remaining_count > 0u64 {
+        terminates by remaining_count
+    {
+        match remaining_count > 0u64 {
             false -> {},
             true -> {
                 let inst_index: u64 = remaining_count - 1u64;
@@ -370,7 +386,7 @@ public machine compute_live_implicit_after_masks(
                 let next_live_mask: u64 = cleared_mask | effects.implicit_uses_mask;
                 sweep_backward(instructions, live_after_out, inst_index, next_live_mask)
             }
-        }
+        };
     }
 }
 

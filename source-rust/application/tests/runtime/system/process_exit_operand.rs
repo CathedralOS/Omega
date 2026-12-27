@@ -263,10 +263,10 @@ fn conditional_exit_abandons_linear_value_while_returning_branch_must_consume_it
 data Ticket [linear] {{ id: u32; }}
 machine consume(ticket: Ticket) {{ let {{ id }} = move ticket; let ignored: u32 = id; }}
 machine step(abort_now: bool8, token: Ticket) reaches |process_exit|::ProcessExit {{
-    transition abort_now {{
+    match abort_now {{
         true -> {{ |process_exit|::ProcessExit::exit_process(11); }},
         false -> {{ {return_arm} }}
-    }}
+    }};
 }}
 machine main() reaches |process_exit|::ProcessExit {{
     let token: Ticket = Ticket {{ id: 1u32 }};

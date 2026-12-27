@@ -98,7 +98,7 @@ public machine clock_selector_is_valid(
     selector_bits: u64
 ) -> bool8 {
     let valid_namespace: bool8 = (namespace == CLOCK_NAMESPACE_DARWIN) || (namespace == CLOCK_NAMESPACE_LINUX) || (namespace == CLOCK_NAMESPACE_WINDOWS);
-    match valid_namespace {
+    let outcome: bool8 = match valid_namespace {
         false -> false,
         true ->
             match selector_bits == 0u64 {
@@ -114,7 +114,8 @@ public machine clock_selector_is_valid(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_clock_snapshot(
@@ -122,7 +123,7 @@ public machine read_clock_snapshot(
     namespace: u8,
     selector_bits: u64
 ) -> ClockReadingResult {
-    match clock_selector_is_valid(namespace, selector_bits) {
+    let outcome: ClockReadingResult = match clock_selector_is_valid(namespace, selector_bits) {
         false -> ClockReadingResult { status: CLOCK_STATUS_INVALID_SELECTOR, nanoseconds: 0u64 },
         true ->
             match selector_bits == 0u64 {
@@ -132,14 +133,15 @@ public machine read_clock_snapshot(
                         nanoseconds: state.monotonic_nanoseconds
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine advance_clock_with_wait(
     state: @mutable ClockSnapshotState,
     wait_nanoseconds: u64
 ) -> u8 {
-    match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
+    let outcome: u8 = match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
         true -> CLOCK_STATUS_CEILING_EXCEEDED,
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
@@ -160,7 +162,8 @@ public machine advance_clock_with_wait(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::wait_timer`: refuses a busy clock immediately without parking
@@ -170,7 +173,7 @@ public machine advance_clock_with_timer_wait(
     clock_is_busy: bool8,
     wait_nanoseconds: u64
 ) -> u8 {
-    match clock_is_busy {
+    transition clock_is_busy {
         true -> CLOCK_STATUS_UNAVAILABLE,
         false -> advance_clock_with_wait(state, wait_nanoseconds)
     }
@@ -181,8 +184,9 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> u64
-    terminates by right {
-    match right == 0u64 {
+    terminates by right
+{
+    let outcome: u64 = match right == 0u64 {
         true -> accumulator,
         false -> {
             let is_odd: bool8 = (right % 2u64) == 1u64;
@@ -206,7 +210,8 @@ machine checked_mul_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_nanosleep_timespec(
@@ -215,7 +220,7 @@ public machine decode_nanosleep_timespec(
     nanoseconds: i64
 ) -> TimespecDurationResult {
     let invalid_fields: bool8 = (seconds < 0i64) || (nanoseconds < 0i64) || (nanoseconds >= 1000000000i64);
-    match invalid_fields {
+    let outcome: TimespecDurationResult = match invalid_fields {
         true ->
             match namespace == CLOCK_NAMESPACE_DARWIN {
                 true -> TimespecDurationResult { status: TIMESPEC_STATUS_DARWIN_REJECT, .. },
@@ -244,7 +249,8 @@ public machine decode_nanosleep_timespec(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unix_nanoseconds_to_windows_filetime(
@@ -260,7 +266,7 @@ public machine unix_nanoseconds_to_windows_filetime(
 public machine windows_sleep_milliseconds_to_nanoseconds(
     milliseconds: u64
 ) -> SleepDurationResult {
-    match milliseconds == WINDOWS_SLEEP_INFINITE {
+    let outcome: SleepDurationResult = match milliseconds == WINDOWS_SLEEP_INFINITE {
         true -> SleepDurationResult { status: SLEEP_STATUS_INFINITE_REJECTED, .. },
         false ->
             match milliseconds > 18446744073709u64 {
@@ -271,7 +277,8 @@ public machine windows_sleep_milliseconds_to_nanoseconds(
                         duration_nanoseconds: checked_mul_u64_loop(milliseconds, NANOSECONDS_PER_MILLISECOND, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine cabi_bump_allocate(
@@ -288,7 +295,7 @@ public machine cabi_bump_allocate(
         true -> 0u64,
         false -> alignment - remainder
     };
-    match cursor > CABI_HEAP_LIMIT || padding >(CABI_HEAP_LIMIT - cursor) {
+    let outcome: CabiBumpResult = match cursor > CABI_HEAP_LIMIT || padding >(CABI_HEAP_LIMIT - cursor) {
         true -> CabiBumpResult { status: CABI_ALLOC_EXHAUSTED, next_cursor: cursor, .. },
         false -> {
             let base_address: u64 = cursor + padding;
@@ -305,7 +312,8 @@ public machine cabi_bump_allocate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_cabi_span_upper_bound_loop(
@@ -318,8 +326,9 @@ machine find_cabi_span_upper_bound_loop(
     requires count <= spans.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low_index,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -335,7 +344,8 @@ machine find_cabi_span_upper_bound_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_cabi_span_for_range(
@@ -344,7 +354,7 @@ public machine find_cabi_span_for_range(
     address: u64,
     byte_length: u64
 ) -> u64 {
-    match span_count == 0u64 || span_count > spans.length || byte_length >(18446744073709551615u64 - address) {
+    let outcome: u64 = match span_count == 0u64 || span_count > spans.length || byte_length >(18446744073709551615u64 - address) {
         true -> CABI_SPAN_NOT_FOUND,
         false -> {
             let first: CabiAllocationSpan = spans[0u64];
@@ -388,7 +398,8 @@ public machine find_cabi_span_for_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decide_wasm_atomic_wait(
@@ -396,14 +407,15 @@ public machine decide_wasm_atomic_wait(
     expected_word: u64,
     timeout_nanoseconds: i64
 ) -> i32 {
-    match current_word != expected_word {
+    let outcome: i32 = match current_word != expected_word {
         true -> WASM_WAIT_NOT_EQUAL,
         false ->
             match timeout_nanoseconds < 0i64 {
                 true -> WASM_WAIT_REJECTED_INFINITE,
                 false -> WASM_WAIT_TIMED_OUT
             }
-    }
+    };
+    outcome
 }
 
 public machine map_linux_errno_to_wasi(
@@ -417,7 +429,7 @@ public machine map_linux_errno_to_wasi(
             },
         false -> raw_errno as u64
     };
-    match absolute_code {
+    transition absolute_code {
         0u64 -> 0i32,
         1u64 -> WASI_EPERM,
         2u64 -> WASI_ENOENT,
@@ -544,22 +556,24 @@ machine clock_bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index {
-    match index < left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index < left.length {
         true ->
             match left[index] == right[index] {
                 true -> clock_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine clock_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> clock_bytes_equal_loop(left, right, 0u64),
         false -> false
     }
@@ -574,18 +588,18 @@ public machine select_clock_implementation(
     library_or_install: @[u8],
     symbol_or_export: @[u8]
 ) -> ClockSelectResult {
-    transition (is_syscall) {
+    let outcome: ClockSelectResult = match (is_syscall) {
         true -> {
             let is_read_ts: bool8 = (target_profile == CLOCK_TARGET_LINUX_X64 && syscall_number == 228u64) || (target_profile == CLOCK_TARGET_LINUX_ARM64
                 && syscall_number == 113u64);
-            transition (is_read_ts) {
+            match (is_read_ts) {
                 true -> ClockSelectResult {
                         matched: true,
                         namespace: CLOCK_NAMESPACE_LINUX,
                         implementation: CLOCK_IMPL_READ_TIMESPEC
                     },
                 false -> {
-                    transition (target_profile == CLOCK_TARGET_LINUX_X64 && syscall_number == 7u64) {
+                    match (target_profile == CLOCK_TARGET_LINUX_X64 && syscall_number == 7u64) {
                         true -> ClockSelectResult {
                                 matched: true,
                                 namespace: CLOCK_NAMESPACE_LINUX,
@@ -613,7 +627,7 @@ public machine select_clock_implementation(
         },
         false -> {
             let is_windows: bool8 = target_profile == CLOCK_TARGET_WINDOWS_X64 || target_profile == CLOCK_TARGET_WINDOWS_ARM64;
-            transition (is_windows && locator_kind == CLOCK_LOCATOR_PE_BY_NAME && clock_bytes_equal(library_or_install, "kernel32.dll")) {
+            match (is_windows && locator_kind == CLOCK_LOCATOR_PE_BY_NAME && clock_bytes_equal(library_or_install, "kernel32.dll")) {
                 true ->
                     match clock_bytes_equal(symbol_or_export, "QueryPerformanceCounter") {
                         true -> ClockSelectResult {
@@ -655,7 +669,7 @@ public machine select_clock_implementation(
                     },
                 false -> {
                     let is_macos: bool8 = target_profile == CLOCK_TARGET_MACOS_ARM64 || target_profile == CLOCK_TARGET_MACOS_X64;
-                    transition (is_macos && locator_kind == CLOCK_LOCATOR_MACHO_DYLIB && clock_bytes_equal(library_or_install, "/usr/lib/libSystem.B.dylib")) {
+                    match (is_macos && locator_kind == CLOCK_LOCATOR_MACHO_DYLIB && clock_bytes_equal(library_or_install, "/usr/lib/libSystem.B.dylib")) {
                         true ->
                             match clock_bytes_equal(symbol_or_export, "_clock_gettime_nsec_np") {
                                 true -> ClockSelectResult {
@@ -703,7 +717,8 @@ public machine select_clock_implementation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalClockEnvironment::is_live`.
@@ -802,7 +817,7 @@ public machine admit_clock_import(
         library_or_install,
         symbol_or_export
     );
-    transition (!sel.matched) {
+    let outcome: ClockAdmitResult = match (!sel.matched) {
         true -> ClockAdmitResult {
                 status: CLOCK_ADMIT_NOT_APPLICABLE,
                 namespace: CLOCK_NAMESPACE_DARWIN,
@@ -887,7 +902,7 @@ public machine admit_clock_import(
                             }
                     }
             };
-            transition (!shape_and_order_ok || !input.exact_foreign_call_valid) {
+            match (!shape_and_order_ok || !input.exact_foreign_call_valid) {
                 true -> ClockAdmitResult {
                         status: CLOCK_ADMIT_ERR_CONTRACT,
                         namespace: sel.namespace,
@@ -895,7 +910,7 @@ public machine admit_clock_import(
                         ..
                     },
                 false -> {
-                    transition (!input.has_clock_supply) {
+                    match (!input.has_clock_supply) {
                         true -> ClockAdmitResult {
                                 status: CLOCK_ADMIT_ERR_NO_CLOCK,
                                 namespace: sel.namespace,
@@ -904,7 +919,7 @@ public machine admit_clock_import(
                             },
                         false -> {
                             let live_mismatch: bool8 = clock_env_is_live(input.clock_env_kind) && (!input.has_host_target || input.target_profile != input.host_target);
-                            transition (live_mismatch) {
+                            match (live_mismatch) {
                                 true ->
                                     ClockAdmitResult {
                                         status: CLOCK_ADMIT_ERR_LIVE_TARGET_MISMATCH,
@@ -925,7 +940,8 @@ public machine admit_clock_import(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::selector`: exact closed 32-bit non-address integer, preserving
@@ -938,18 +954,18 @@ public machine extract_clock_selector_bits(
     signed_val: i64,
     unsigned_val: u64
 ) -> ClockSelectorExtractResult {
-    transition (arg_count != 1u64 || !is_closed_32bit_non_address_int || !matches_signature) {
+    let outcome: ClockSelectorExtractResult = match (arg_count != 1u64 || !is_closed_32bit_non_address_int || !matches_signature) {
         true -> ClockSelectorExtractResult { ok: false, selector_bits: 0u64 },
         false -> {
-            transition (is_signed) {
+            match (is_signed) {
                 false -> {
-                    transition (unsigned_val > 4294967295u64) {
+                    match (unsigned_val > 4294967295u64) {
                         true -> ClockSelectorExtractResult { ok: false, selector_bits: 0u64 },
                         false -> ClockSelectorExtractResult { ok: true, selector_bits: unsigned_val }
                     }
                 },
                 true -> {
-                    transition (signed_val < -2147483648i64 || signed_val > 2147483647i64) {
+                    match (signed_val < -2147483648i64 || signed_val > 2147483647i64) {
                         true -> ClockSelectorExtractResult { ok: false, selector_bits: 0u64 },
                         false -> {
                             let bits: u64 = match signed_val >= 0i64 {
@@ -962,7 +978,8 @@ public machine extract_clock_selector_bits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::status_result`.
@@ -970,15 +987,16 @@ public machine validate_clock_status_result(
     result_kind: u8,
     status_value: i64
 ) -> bool8 {
-    transition (result_kind == CLOCK_RESULT_UNIT || result_kind == CLOCK_RESULT_I64) {
+    let outcome: bool8 = match (result_kind == CLOCK_RESULT_UNIT || result_kind == CLOCK_RESULT_I64) {
         true -> true,
         false -> {
-            transition (result_kind == CLOCK_RESULT_I32) {
+            match (result_kind == CLOCK_RESULT_I32) {
                 true -> status_value >= -2147483648i64 && status_value <= 2147483647i64,
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::timer_duration`.
@@ -986,11 +1004,11 @@ public machine compute_poll_timer_duration(
     descriptor_count: u64,
     milliseconds: i64
 ) -> SleepDurationResult {
-    transition (descriptor_count != 0u64 || milliseconds < 0i64) {
+    let outcome: SleepDurationResult = match (descriptor_count != 0u64 || milliseconds < 0i64) {
         true -> SleepDurationResult { status: SLEEP_STATUS_INFINITE_REJECTED, .. },
         false -> {
             let ms_u64: u64 = milliseconds as u64;
-            transition (ms_u64 > 18446744073709u64) {
+            match (ms_u64 > 18446744073709u64) {
                 true -> SleepDurationResult { status: SLEEP_STATUS_OVERFLOW, duration_nanoseconds: 0u64 },
                 false -> SleepDurationResult {
                         status: SLEEP_STATUS_OK,
@@ -998,7 +1016,8 @@ public machine compute_poll_timer_duration(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClockImport::handle_effect` buffer count validation.
@@ -1007,12 +1026,12 @@ public machine validate_clock_effect_buffers(
     byte_buffer_count: u64,
     storage_buffer_count: u64
 ) -> u8 {
-    transition (byte_buffer_count != 0u64) {
+    let outcome: u8 = match (byte_buffer_count != 0u64) {
         true -> CLOCK_EXEC_ERR_BYTE_VIEW_UNEXPECTED,
         false -> {
             let needs_storage: bool8 = impl_kind == CLOCK_IMPL_READ_TIMESPEC || impl_kind == CLOCK_IMPL_NANOSLEEP || impl_kind == CLOCK_IMPL_WINDOWS_COUNTER
                 || impl_kind == CLOCK_IMPL_WINDOWS_FREQUENCY || impl_kind == CLOCK_IMPL_WINDOWS_FILETIME;
-            transition (needs_storage) {
+            match (needs_storage) {
                 true ->
                     match storage_buffer_count == 0u64 {
                         true -> CLOCK_EXEC_ERR_STORAGE_REQUIRED,
@@ -1029,7 +1048,8 @@ public machine validate_clock_effect_buffers(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_le_u64_at(
@@ -1038,14 +1058,15 @@ machine write_le_u64_at(
     offset: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition (remaining == 0u64 || offset >= out.length) {
+    terminates by remaining
+{
+    match (remaining == 0u64 || offset >= out.length) {
         true -> {},
         false -> {
             out[offset] = (value % 256u64) as u8;
             write_le_u64_at(value / 256u64, out, offset + 1u64, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine read_le_u64_end_loop(
@@ -1054,27 +1075,30 @@ machine read_le_u64_end_loop(
     remaining: u64,
     accumulator: u64
 ) -> u64
-    terminates by remaining {
-    transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
             let prev: u64 = end_pos - 1u64;
             let right: u64 = bytes[prev] as u64;
             read_le_u64_end_loop(bytes, prev, remaining - 1u64, accumulator * 256u64 + right)
         }
-    }
+    };
+    outcome
 }
 
 machine u64_bits_to_i64(
     bits: u64
 ) -> i64 {
-    transition (bits <= 9223372036854775807u64) {
+    let outcome: i64 = match (bits <= 9223372036854775807u64) {
         true -> bits as i64,
         false -> {
             let offset_from_min: u64 = bits - 9223372036854775808u64;
             (-9223372036854775807i64 - 1i64) + (offset_from_min as i64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::timespec::read` 16-byte LE encoding `(seconds: i64, nanoseconds: i64)`.
@@ -1082,7 +1106,7 @@ public machine encode_clock_timespec_bytes(
     reading_nanoseconds: u64,
     out_bytes: @mutable [u8]
 ) -> bool8 {
-    transition (out_bytes.length < 16u64) {
+    let outcome: bool8 = match (out_bytes.length < 16u64) {
         true -> false,
         false -> {
             let seconds: u64 = reading_nanoseconds / NANOSECONDS_PER_SECOND;
@@ -1091,7 +1115,8 @@ public machine encode_clock_timespec_bytes(
             write_le_u64_at(nanos, out_bytes, 8u64, 8u64);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::timespec::sleep` 16-byte LE decoding + validation.
@@ -1099,14 +1124,15 @@ public machine decode_clock_timespec_bytes(
     namespace: u8,
     bytes: @[u8]
 ) -> TimespecDurationResult {
-    transition (bytes.length < 16u64) {
+    let outcome: TimespecDurationResult = match (bytes.length < 16u64) {
         true -> TimespecDurationResult { status: TIMESPEC_STATUS_DARWIN_REJECT, .. },
         false -> {
             let sec_bits: u64 = read_le_u64_end_loop(bytes, 8u64, 8u64, 0u64);
             let ns_bits: u64 = read_le_u64_end_loop(bytes, 16u64, 8u64, 0u64);
             decode_nanosleep_timespec(namespace, u64_bits_to_i64(sec_bits), u64_bits_to_i64(ns_bits))
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clock::windows::write_word` 8-byte LE encoding for Counter, Frequency, and FileTime.
@@ -1116,12 +1142,12 @@ public machine encode_windows_clock_word_bytes(
     unix_nanoseconds: u64,
     out_bytes: @mutable [u8]
 ) -> u8 {
-    transition (out_bytes.length < 8u64) {
+    let outcome: u8 = match (out_bytes.length < 8u64) {
         true -> CLOCK_EXEC_ERR_INVALID_OPERANDS,
         false -> {
-            transition (impl_kind == CLOCK_IMPL_WINDOWS_COUNTER) {
+            match (impl_kind == CLOCK_IMPL_WINDOWS_COUNTER) {
                 true -> {
-                    transition (monotonic_nanoseconds > 9223372036854775807u64) {
+                    match (monotonic_nanoseconds > 9223372036854775807u64) {
                         true -> CLOCK_EXEC_ERR_OVERFLOW,
                         false -> {
                             write_le_u64_at(monotonic_nanoseconds, out_bytes, 0u64, 8u64);
@@ -1130,13 +1156,13 @@ public machine encode_windows_clock_word_bytes(
                     }
                 },
                 false -> {
-                    transition (impl_kind == CLOCK_IMPL_WINDOWS_FREQUENCY) {
+                    match (impl_kind == CLOCK_IMPL_WINDOWS_FREQUENCY) {
                         true -> {
                             write_le_u64_at(NANOSECONDS_PER_SECOND, out_bytes, 0u64, 8u64);
                             CLOCK_EXEC_OK
                         },
                         false -> {
-                            transition (impl_kind == CLOCK_IMPL_WINDOWS_FILETIME) {
+                            match (impl_kind == CLOCK_IMPL_WINDOWS_FILETIME) {
                                 true -> {
                                     let intervals: u64 = unix_nanoseconds / 100u64;
                                     write_le_u64_at(intervals + FILETIME_UNIX_EPOCH_INTERVALS, out_bytes, 0u64, 8u64);
@@ -1149,5 +1175,6 @@ public machine encode_windows_clock_word_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }

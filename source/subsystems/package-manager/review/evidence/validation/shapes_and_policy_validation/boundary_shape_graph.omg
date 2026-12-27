@@ -55,7 +55,7 @@ machine sort_and_check_disjoint(
     occupied: @mutable [ByteRange],
     byte_length: u64
 ) -> bool8 {
-    match byte_length > occupied.length {
+    let outcome: bool8 = match byte_length > occupied.length {
         true -> false,
         false ->
             match byte_length <= 1u64 {
@@ -66,7 +66,8 @@ machine sort_and_check_disjoint(
                     check_adjacent(occupied, byte_length - 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine sift_down(
         occupied: @mutable [ByteRange],
@@ -75,9 +76,10 @@ machine sort_and_check_disjoint(
     )
         requires heap_size <= occupied.length
         requires root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -92,7 +94,7 @@ machine sort_and_check_disjoint(
                         }
                     }
                 };
-                transition heap_size - largest_child < heap_size - root_index && byte_range_less(occupied[root_index], occupied[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && byte_range_less(occupied[root_index], occupied[largest_child]) {
                     false -> {},
                     true -> {
                         let saved_range: ByteRange = occupied[root_index];
@@ -102,7 +104,7 @@ machine sort_and_check_disjoint(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -112,15 +114,16 @@ machine sort_and_check_disjoint(
     )
         requires byte_length <= occupied.length
         requires remaining_roots <= byte_length
-        terminates by remaining_roots {
-        transition remaining_roots == 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down(occupied, byte_length, root_index);
                 build_heap(occupied, byte_length, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -128,8 +131,9 @@ machine sort_and_check_disjoint(
         heap_size: u64
     )
         requires heap_size <= occupied.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -139,7 +143,7 @@ machine sort_and_check_disjoint(
                 sift_down(occupied, last_index, 0u64);
                 drain_heap(occupied, last_index)
             }
-        }
+        };
     }
 
     machine check_adjacent(
@@ -147,8 +151,9 @@ machine sort_and_check_disjoint(
         index: u64
     ) -> bool8
         requires index < occupied.length
-        terminates by index {
-        transition index > 0u64 {
+        terminates by index
+    {
+        let outcome: bool8 = match index > 0u64 {
             false -> true,
             true -> {
                 let prev: u64 = index - 1u64;
@@ -157,7 +162,8 @@ machine sort_and_check_disjoint(
                     false -> check_adjacent(occupied, prev)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -171,14 +177,15 @@ machine validate_record_fields(
     field_count: u64,
     occupied: @mutable [ByteRange]
 ) -> u8 {
-    match first_field > fields.length || fields.length - first_field < field_count {
+    let outcome: u8 = match first_field > fields.length || fields.length - first_field < field_count {
         true -> 2u8,
         false ->
             match field_count > occupied.length {
                 true -> 1u8,
                 false -> collect(shapes, fields, parent_size, first_field, first_field + field_count, occupied, 0u64, 0u32, true)
             }
-    }
+    };
+    outcome
 
     machine collect(
         shapes: @[BoundaryShape],
@@ -194,8 +201,9 @@ machine validate_record_fields(
         requires f_idx <= end_idx
         requires end_idx <= fields.length
         requires occ_len <= occupied.length
-        terminates by end_idx - f_idx {
-        transition f_idx < end_idx {
+        terminates by end_idx - f_idx
+    {
+        let outcome: u8 = match f_idx < end_idx {
             false ->
                 match in_order || occ_len <= 1u64 {
                     true -> 0u8,
@@ -234,7 +242,8 @@ machine validate_record_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -250,15 +259,17 @@ machine check_roots(
         index: u64
     ) -> bool8
         requires index <= roots.length
-        terminates by roots.length - index {
-        transition index < roots.length {
+        terminates by roots.length - index
+    {
+        let outcome: bool8 = match index < roots.length {
             false -> true,
             true ->
                 match roots[index] >= shape_count {
                     true -> false,
                     false -> walk(roots, shape_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -270,7 +281,7 @@ public machine validate_boundary_shape_graph(
     frames: @mutable [ShapeFrame],
     occupied: @mutable [ByteRange]
 ) -> u8 {
-    match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_FIELDS || shapes.length > colors.length || shapes.length > frames.length {
+    let outcome: u8 = match shapes.length > MAX_BOUNDARY_SHAPES || fields.length > MAX_BOUNDARY_FIELDS || shapes.length > colors.length || shapes.length > frames.length {
         true -> 1u8,
         false -> {
             clear_colors(colors, shapes.length, 0u64);
@@ -284,7 +295,8 @@ public machine validate_boundary_shape_graph(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_colors(
         colors: @mutable [u8],
@@ -293,14 +305,15 @@ public machine validate_boundary_shape_graph(
     )
         requires byte_length <= colors.length
         requires index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 colors[index] = 0u8;
                 clear_colors(colors, byte_length, index + 1u64)
             }
-        }
+        };
     }
 
     machine visit_all(
@@ -316,8 +329,9 @@ public machine validate_boundary_shape_graph(
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
         requires start_idx <= shapes.length
-        terminates by shapes.length - start_idx {
-        transition start_idx < shapes.length {
+        terminates by shapes.length - start_idx
+    {
+        let outcome: u8 = match start_idx < shapes.length {
             false -> 0u8,
             true ->
                 match colors[start_idx] == 2u8 {
@@ -330,7 +344,8 @@ public machine validate_boundary_shape_graph(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine find_next_unvisited_field(
@@ -345,8 +360,9 @@ public machine validate_boundary_shape_graph(
         requires first_field <= fields.length
         requires field_count <= fields.length - first_field
         requires child_pos <= field_count
-        terminates by field_count - child_pos {
-        transition child_pos < field_count {
+        terminates by field_count - child_pos
+    {
+        let outcome: NextFieldResult = match child_pos < field_count {
             false -> NextFieldResult { status: 0u8, next_pos: child_pos, child_idx: 0u64 },
             true -> {
                 let f_idx: u64 = first_field + child_pos;
@@ -370,7 +386,8 @@ public machine validate_boundary_shape_graph(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dfs_from(
@@ -385,16 +402,18 @@ public machine validate_boundary_shape_graph(
         requires fields.length <= MAX_BOUNDARY_FIELDS
         requires shapes.length <= colors.length
         requires shapes.length <= frames.length
-        requires root_idx < shapes.length {
+        requires root_idx < shapes.length
+    {
         let s0: BoundaryShape = shapes[root_idx];
-        match !is_power_of_two_u32(s0.alignment) {
+        let outcome: u8 = match !is_power_of_two_u32(s0.alignment) {
             true -> 4u8,
             false -> {
                 colors[root_idx] = 1u8;
                 frames[0u64] = ShapeFrame { shape_idx: root_idx, child_pos: 0u64 };
                 step(shapes, fields, colors, frames, occupied, 1u64, shapes.length - 1u64, shapes.length)
             }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -414,8 +433,9 @@ public machine validate_boundary_shape_graph(
         requires sp <= frames.length
         requires unvisited <= shapes.length
         requires unfinished <= shapes.length
-        terminates by unvisited + unfinished {
-        transition sp > 0u64 {
+        terminates by unvisited + unfinished
+    {
+        let outcome: u8 = match sp > 0u64 {
             false -> 0u8,
             true -> {
                 let top: u64 = sp - 1u64;
@@ -571,6 +591,7 @@ public machine validate_boundary_shape_graph(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

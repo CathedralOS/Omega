@@ -4,10 +4,11 @@ machine clear_box(b: @mutable Box) -> bool8 terminates? { b.count = 0; true }
 machine need_pos(n: u64) -> u8 requires n >= 1 terminates? { 42 }
 
 machine bad(b: @mutable Box) -> u8 terminates? {
-    transition {
+    let outcome: u8 = match {
         b.count > 0 && clear_box(b) -> need_pos(b.count),
         _ -> 1
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 terminates? {

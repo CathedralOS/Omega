@@ -54,7 +54,7 @@ public data OriginTraceResult [copy] {
 public machine classify_owner_write_op(
     operation: OwnerWriteOp
 ) -> OwnerWriteResult {
-    transition operation.is_opening_producer {
+    let outcome: OwnerWriteResult = match operation.is_opening_producer {
         true ->
             OwnerWriteResult {
                 kind: SOURCE_OPENING,
@@ -64,9 +64,9 @@ public machine classify_owner_write_op(
                 producer_op: operation.producer_op
             },
         false -> {
-            transition operation.op_kind == OP_CALL_MACHINE {
+            match operation.op_kind == OP_CALL_MACHINE {
                 true -> {
-                    transition operation.arg_access == ACCESS_MUTABLE_BORROW && operation.arg_path_empty {
+                    match operation.arg_access == ACCESS_MUTABLE_BORROW && operation.arg_path_empty {
                         true ->
                             OwnerWriteResult {
                                 kind: SOURCE_MOVE,
@@ -86,7 +86,7 @@ public machine classify_owner_write_op(
                 },
                 false -> {
                     let is_move_or_store: bool8 = operation.op_kind == OP_MOVE_VALUE || operation.op_kind == OP_STORE_FIELD_TO_LOCAL;
-                    transition is_move_or_store && operation.arg_access == ACCESS_OWNED && operation.arg_path_empty && operation.dest_and_input_same_type {
+                    match is_move_or_store && operation.arg_access == ACCESS_OWNED && operation.arg_path_empty && operation.dest_and_input_same_type {
                         true ->
                             OwnerWriteResult {
                                 kind: SOURCE_MOVE,
@@ -106,7 +106,8 @@ public machine classify_owner_write_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen_contains_loop(
@@ -120,16 +121,18 @@ machine seen_contains_loop(
     requires count <= seen_places.length
     requires count <= seen_cuts.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
-            transition seen_places[index] == place && seen_cuts[index] == cut {
+            match seen_places[index] == place && seen_cuts[index] == cut {
                 true -> true,
                 false -> seen_contains_loop(seen_places, seen_cuts, count, index + 1u64, place, cut)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_edge_loop(
@@ -143,13 +146,14 @@ machine find_edge_loop(
     requires index <= edges.length
     requires !found_any || found_idx < edges.length
     ensures result <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: u64 = match index < edges.length {
         true -> {
             let edge: ReachingEdge = edges[index];
-            transition edge.place == place && edge.cut_pos == cut {
+            match edge.place == place && edge.cut_pos == cut {
                 true -> {
-                    transition found_any {
+                    match found_any {
                         true -> edges.length,
                         false -> find_edge_loop(edges, index + 1u64, place, cut, true, index)
                     }
@@ -158,12 +162,13 @@ machine find_edge_loop(
             }
         },
         false -> {
-            transition found_any {
+            match found_any {
                 true -> found_idx,
                 false -> edges.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trace_origin_loop(
@@ -177,30 +182,31 @@ machine trace_origin_loop(
 ) -> OriginTraceResult
     requires seen_len <= seen_places.length
     requires seen_len <= seen_cuts.length
-    terminates by budget {
-    transition budget == 0u64 {
+    terminates by budget
+{
+    let outcome: OriginTraceResult = match budget == 0u64 {
         true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
         false -> {
-            transition seen_contains_loop(@seen_places[..], @seen_cuts[..], seen_len, 0u64, place, cut) {
+            match seen_contains_loop(@seen_places[..], @seen_cuts[..], seen_len, 0u64, place, cut) {
                 true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                 false -> {
-                    transition seen_len < seen_places.length {
+                    match seen_len < seen_places.length {
                         false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                         true -> {
-                            transition seen_len < seen_cuts.length {
+                            match seen_len < seen_cuts.length {
                                 false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                                 true -> {
                                     seen_places[seen_len] = place;
                                     seen_cuts[seen_len] = cut;
                                     let position: u64 = find_edge_loop(edges, 0u64, place, cut, false, 0u64);
-                                    transition position < edges.length {
+                                    match position < edges.length {
                                         false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                                         true -> {
                                             let edge: ReachingEdge = edges[position];
-                                            transition edge.unique_source {
+                                            match edge.unique_source {
                                                 false -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
                                                 true -> {
-                                                    transition edge.source_kind == SOURCE_OPENING {
+                                                    match edge.source_kind == SOURCE_OPENING {
                                                         true ->
                                                             OriginTraceResult {
                                                                 found: true,
@@ -208,7 +214,7 @@ machine trace_origin_loop(
                                                                 producer_op: edge.producer_op
                                                             },
                                                         false -> {
-                                                            transition edge.source_kind == SOURCE_MOVE {
+                                                            match edge.source_kind == SOURCE_MOVE {
                                                                 true ->
                                                                     trace_origin_loop(
                                                                         edges,
@@ -234,7 +240,8 @@ machine trace_origin_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `owned::origin` reaching-definition walk with cycle detection.

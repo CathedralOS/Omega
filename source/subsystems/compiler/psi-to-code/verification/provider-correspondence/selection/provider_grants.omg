@@ -30,7 +30,7 @@ machine cmp_plan_key(
     type_id: u32,
     app_id: u32
 ) -> i8 {
-    match position.provider_type_id < type_id {
+    let outcome: i8 = match position.provider_type_id < type_id {
         true -> -1i8,
         _ ->
             match position.provider_type_id > type_id {
@@ -45,7 +45,8 @@ machine cmp_plan_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // O(log n) lower_bound + narrowed upper_bound on a sorted `SelectedPlanKey` slice.
@@ -55,13 +56,14 @@ public machine lookup_plan_range(
     app_id: u32
 ) -> PlanRange {
     let first: u64 = lower_bound(plans, type_id, app_id, 0u64, plans.length);
-    match first <= plans.length {
+    let outcome: PlanRange = match first <= plans.length {
         true -> {
             let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length - first);
             PlanRange { start: first, end: last }
         },
         _ -> PlanRange { start: 0u64, end: 0u64 }
-    }
+    };
+    outcome
 
     machine lower_bound(
         ps: @[SelectedPlanKey],
@@ -72,8 +74,9 @@ public machine lookup_plan_range(
     ) -> u64
         requires low_index <= ps.length
         requires remaining_span <= ps.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span < remaining_span && half_span < ps.length - low_index {
@@ -95,7 +98,8 @@ public machine lookup_plan_range(
                 }
             },
             _ -> low_index
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -107,8 +111,9 @@ public machine lookup_plan_range(
     ) -> u64
         requires low_index <= ps.length
         requires remaining_span <= ps.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 match half_span < remaining_span && half_span < ps.length - low_index {
@@ -130,7 +135,8 @@ public machine lookup_plan_range(
                 }
             },
             _ -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -147,8 +153,9 @@ machine scan_plans(
     accumulator: LinearPlanScan
 ) -> LinearPlanScan
     requires index <= plans.length && accumulator.count <= index
-    terminates by plans.length - index {
-    transition index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: LinearPlanScan = match index < plans.length {
         false -> accumulator,
         true -> {
             let plan: SelectedPlanKey = plans[index];
@@ -158,7 +165,8 @@ machine scan_plans(
             };
             scan_plans(plans, declaration, application, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 public machine match_provider_grant(
@@ -176,7 +184,7 @@ public machine match_provider_grant(
         false -> 0u32
     };
     let scan: LinearPlanScan = scan_plans(plans, decl_id, application, 0u64, LinearPlanScan { count: 0u64, match_idx: 0u64 });
-    match scan.count == 0 && has_target_filter && !target_matches {
+    let outcome: GrantMatchResult = match scan.count == 0 && has_target_filter && !target_matches {
         true -> GrantMatchResult { status: GRANT_SKIPPED_TARGET, plan_index: 0, match_count: 0 },
         _ ->
             match scan.count == 1 && scan.match_idx < plans.length {
@@ -202,5 +210,6 @@ public machine match_provider_grant(
                         match_count: scan.count
                     }
             }
-    }
+    };
+    outcome
 }

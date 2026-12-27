@@ -37,7 +37,7 @@ machine check(
 )
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -980,7 +980,7 @@ public machine test_layout_policy_returns_case_tags(
     let owner: u64 = |declarations|::SCHEMA;
     let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, |tagged_policy|::PLAN, |types|::TAG_OPAQUE);
     let size: u64 = published.written;
-    transition size <= buffers.artifact.length {
+    match size <= buffers.artifact.length {
         false -> {
             crash Trap;
         },
@@ -1014,7 +1014,7 @@ public machine test_layout_policy_returns_case_tags(
                 }
             );
         }
-    }
+    };
 }
 
 public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
@@ -1029,7 +1029,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
     let owner: u64 = |declarations|::SCHEMA;
     let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, owner, |types|::TAG_OPAQUE);
     let size: u64 = published.written;
-    transition size <= buffers.artifact.length {
+    match size <= buffers.artifact.length {
         false -> {
             crash Trap;
         },
@@ -1053,7 +1053,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                     let names: u64 = summary.identity_count;
                     let count: u64 = summary.counts.structural_type_count;
                     let st_rows: @[|catalog|::StructuralRow] = |storage|::catalog_structural_types(@buffers.session_buffers.catalog_bufs);
-                    transition {
+                    match {
                         start > size || length > size - start || names > buffers.identities.length || count != owner + 1 || count > st_rows.length -> {
                             crash Trap;
                         },
@@ -1083,7 +1083,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                 }
             }
         }
-    }
+    };
 }
 
 // Storage paths use the published name identities. The bound propositions
@@ -1121,7 +1121,7 @@ machine check_returned_schema(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine word_input(
@@ -1133,7 +1133,7 @@ machine word_input(
     value: @u64
 ) -> u64 {
     let field: u64 = |record|::unsigned(64, |catalog|::find_field(semantic, identities, records, owner, "payload"));
-    transition {
+    let outcome: u64 = match {
         field == 0 -> 0,
         _ -> {
             let root: u64 = |storage|::fresh_root_id(vm);
@@ -1143,7 +1143,8 @@ machine word_input(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
@@ -1155,7 +1156,7 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
 {
     let published: |publish|::CanonicalPublishResult = returning_word(buffers);
     let size: u64 = published.written;
-    transition size <= buffers.artifact.length {
+    match size <= buffers.artifact.length {
         false -> {
             crash Trap;
         },
@@ -1228,7 +1229,7 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
             };
             reject_policy_input(buffers, size, published.fingerprint);
         }
-    }
+    };
 }
 
 public machine test_layout_policy_rejects_record_in_place_of_opaque_target(
@@ -1252,7 +1253,7 @@ machine reject_policy_input(
     terminates?
     crashes? Trap
 {
-    transition size <= buffers.artifact.length {
+    match size <= buffers.artifact.length {
         false -> {
             crash Trap;
         },
@@ -1266,5 +1267,5 @@ machine reject_policy_input(
             check(buffers.vm.prepared_record.machine_id == 0 && buffers.vm.frame_depth == 0 && buffers.vm.next_root_id == 0);
             check(plan.align == 0 && plan.entry_count == 0 && buffers.vm.entry_result in |storage|::EntryResult::Absent);
         }
-    }
+    };
 }

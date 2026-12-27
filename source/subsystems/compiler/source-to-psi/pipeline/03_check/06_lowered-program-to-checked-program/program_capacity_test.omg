@@ -23,12 +23,13 @@ machine s06_test_make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |ir|::lowered_program_create() {
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 public machine test_high_block_definition_must_reach_both_predecessors()
@@ -86,14 +87,15 @@ public machine test_high_block_definition_must_reach_both_predecessors()
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u32 = match remaining == 0u64 {
             true -> previous,
             false -> {
                 let next: u32 = |ir|::append_block(program);
                 |ir|::set_block_terminator(program, previous, |ir|::TERM_JUMP, 0u32, 0u32, next, 0u32);
                 extend_path(program, next, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -102,12 +104,13 @@ machine s06_test_make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |verdict|::verdict_create() {
+    let outcome: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
         |verdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |verdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 public trait ProgramCapacityTests {
@@ -135,12 +138,13 @@ machine make_workspace(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |workspace|::workspace_create() {
+    let outcome: |workspace|::MachineCheckWorkspace = match |workspace|::workspace_create() {
         |workspace|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
         |workspace|::WorkspaceCreateOutcome::Ok { workspace as created } -> move created
-    }
+    };
+    outcome
 }
 
 public machine test_block_call_sites_follow_prepared_storage()
@@ -219,7 +223,7 @@ public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
         requires index <= 530u32
         terminates by 530u32 - index
     {
-        transition index == 530u32 {
+        match index == 530u32 {
             true -> {},
             false -> {
                 check(|workspace|::reserve_call_facts(scratch));
@@ -234,7 +238,7 @@ public machine test_growing_call_facts_preserves_ids_and_rewinds_live_marks()
                 |workspace|::append_established_embed(scratch, |workspace|::EstablishedEmbed { guard_value: index,.. });
                 fill(scratch, index + 1u32)
             }
-        }
+        };
     }
 }
 
@@ -294,7 +298,7 @@ machine append_comparisons(
     crashes? Trap
     terminates by remaining
 {
-    transition remaining == 0u32 {
+    let outcome: CountChain = match remaining == 0u32 {
         true -> chain,
         false -> {
             let local: u32 = |ir|::append_local(program, remaining, |types|::TYPE_U64, true, false);
@@ -307,7 +311,8 @@ machine append_comparisons(
             check(local != 0u32 && next != 0u32 && comparison != 0u32 && combined != 0u32);
             append_comparisons(program, block, CountChain { predicate: combined, high: next }, remaining - 1u32)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_compound_guard_establishes_each_projection_edge()
@@ -392,7 +397,7 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
         requires slot <= 65u64
         terminates by 65u64 - slot
     {
-        transition slot == 65u64 {
+        match slot == 65u64 {
             true -> |workspace|::set_dominator_effect(scratch, slot, |projections|::join(0, preserved, 66)),
             false -> {
                 let effect: u32 = match slot == 0 {
@@ -404,7 +409,7 @@ public machine test_wide_join_checks_every_predecessor_and_rejects_back_edges()
                 |workspace|::set_block_checked(scratch, slot, true);
                 seed_predecessors(scratch, slot + 1u64, preserved)
             }
-        }
+        };
     }
 }
 
@@ -446,13 +451,14 @@ public machine test_deep_restoration_requires_a_distinct_root()
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: u32 = match remaining == 0 {
             true -> previous,
             false -> {
                 let value: u32 = |ir|::append_inst(program, block, |ir|::OP_FIELD_READ, record, previous, 0, 0);
                 project(program, block, record, value, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -495,13 +501,14 @@ public machine test_last_derived_reference_keeps_the_loan_live()
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: u32 = match remaining == 0 {
             true -> previous,
             false -> {
                 let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CAST, reference, previous, 0, 0);
                 derive_references(program, block, reference, value, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -549,17 +556,18 @@ machine append_records(
     terminates by remaining
     reaches |vm|::OsPageMemory
 {
-    transition remaining == 0 {
+    let outcome: u32 = match remaining == 0 {
         true -> program.inst_count,
         false -> {
             let value: u32 = |ir|::append_inst(program, block, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 11);
             let first: u32 = program.arg_count;
-            transition value != 0 && |ir|::append_arg(program, value) && |ir|::append_inst(program, block, |ir|::OP_STRUCT_INIT, record, first, 1, 0) != 0 {
+            match value != 0 && |ir|::append_arg(program, value) && |ir|::append_inst(program, block, |ir|::OP_STRUCT_INIT, record, first, 1, 0) != 0 {
                 false -> 0,
                 true -> append_records(program, record, block, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_program_limits_refuse_overflow_and_clear_the_last_value()
@@ -729,7 +737,7 @@ public machine test_entry_order_follows_long_chains_and_stops_at_cycles()
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        transition remaining == 0u32 {
+        let outcome: |ir|::GuardSubject = match remaining == 0u32 {
             true -> lower,
             false -> {
                 let upper: |ir|::GuardSubject = |ir|::GuardSubject {
@@ -739,7 +747,8 @@ public machine test_entry_order_follows_long_chains_and_stops_at_cycles()
                 edge(program, lower, upper);
                 chain(program, upper, remaining - 1u32)
             }
-        }
+        };
+        outcome
     }
 
     machine edge(

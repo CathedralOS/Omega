@@ -9,7 +9,7 @@ machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, p
 machine collect_bad(parser: @mutable Parser, table: @mutable Table) -> u64 {
     let count: u64 = parser.lists.pending_count;
     let used: u64 = table.handle_count as u64;
-    transition count <= parser.pending.length && used <= table.handles.length &&
+    let outcome: u64 = match count <= parser.pending.length && used <= table.handles.length &&
         count <= table.handles.length - used && count <= 4294967295u64 - used {
         false -> 0u64,
         true -> {
@@ -17,6 +17,7 @@ machine collect_bad(parser: @mutable Parser, table: @mutable Table) -> u64 {
             parser.lists.pending_count = 100u64;
             finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 42u8 }

@@ -76,7 +76,7 @@ machine append_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition source.length <= 255u64 {
+    let outcome: BatchOutcome = match source.length <= 255u64 {
         false -> {
             |bytes_mod|::buffer_close(move request);
             |bytes_mod|::buffer_close(move expected);
@@ -128,7 +128,8 @@ machine append_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine open_batch_buffers(
@@ -138,7 +139,7 @@ machine open_batch_buffers(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |bytes_mod|::buffer_open(initial_request_capacity) {
+    let outcome: BatchOutcome = match |bytes_mod|::buffer_open(initial_request_capacity) {
         |bytes_mod|::BufferOpenOutcome::Failed -> BatchOutcome::Failed,
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as req_buf } ->
             match |bytes_mod|::buffer_open(initial_expected_capacity) {
@@ -158,7 +159,8 @@ machine open_batch_buffers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_accepted_lexical(
@@ -170,7 +172,7 @@ machine push_accepted_lexical(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: BatchOutcome = match state {
         BatchOutcome::Failed -> BatchOutcome::Failed,
         BatchOutcome::Ok { request, expected } ->
             match source.length <= 255u64 {
@@ -181,7 +183,8 @@ machine push_accepted_lexical(
                 },
                 true -> append_case(move request, move expected, source, cursor, selected, complete_frame(source.length as u8), true)
             }
-    }
+    };
+    outcome
 }
 
 machine push_refused_lexical(
@@ -209,10 +212,11 @@ machine push_string_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: BatchOutcome = match state {
         BatchOutcome::Failed -> BatchOutcome::Failed,
         BatchOutcome::Ok { request, expected } -> append_case(move request, move expected, source, cursor, selected, complete_frame(0u8), false)
-    }
+    };
+    outcome
 }
 
 machine keyword_word_at(
@@ -263,10 +267,28 @@ machine append_keyword_pairs(
     crashes? Abort {
     transition keyword_index >= 30u64 {
         true -> state,
-        false -> {
+        false -> append_keyword_pairs_advance(move state, keyword_index)
+    }
+
+    machine append_keyword_pairs_advance(state: BatchOutcome, keyword_index: u64) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires keyword_index < 30u64 {
             let word: @[u8] = keyword_word_at(keyword_index);
             transition word.length <= 255u64 && word.length >= 1u64 {
-                false -> {
+                false -> append_keyword_pairs_step_2(state, keyword_index, word),
+                true -> append_keyword_pairs_step_3(move state, keyword_index, word)
+            }
+
+            machine append_keyword_pairs_step_2(state: BatchOutcome, keyword_index: u64, word: @[u8]) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires keyword_index < 30u64
+                requires !(word.length <= 255u64 && word.length >= 1u64) {
                     match state {
                         BatchOutcome::Failed -> {},
                         BatchOutcome::Ok { request, expected } -> {
@@ -275,11 +297,16 @@ machine append_keyword_pairs(
                         }
                     };
                     BatchOutcome::Failed
-                },
-                true -> append_keyword_pairs(append_one_keyword_and_near(move state, word), keyword_index + 1u64)
-            }
+                }
+
+            machine append_keyword_pairs_step_3(state: BatchOutcome, keyword_index: u64, word: @[u8]) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires keyword_index < 30u64
+                requires word.length <= 255u64 && word.length >= 1u64 { append_keyword_pairs(append_one_keyword_and_near(move state, word), keyword_index + 1u64) }
         }
-    }
 
     machine append_one_keyword_and_near(
         state: BatchOutcome,
@@ -291,7 +318,7 @@ machine append_keyword_pairs(
         crashes? Abort {
         let word_len_u8: u8 = word.length as u8;
         let s1: BatchOutcome = push_accepted_lexical(move state, word, 0u8, token_frame(5u8, 0u8, word_len_u8, word_len_u8, 0u8));
-        match s1 {
+        let outcome: BatchOutcome = match s1 {
             BatchOutcome::Failed -> BatchOutcome::Failed,
             BatchOutcome::Ok { request, expected } ->
                 match |bytes_mod|::buffer_open(64u64) {
@@ -334,7 +361,8 @@ machine append_keyword_pairs(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -349,7 +377,15 @@ machine append_separator_pairs(
     let separators: [u8; 9] = [44u8, 40u8, 41u8, 59u8, 123u8, 125u8, 91u8, 93u8, 64u8];
     transition sep_index >= 9u64 {
         true -> state,
-        false -> {
+        false -> append_separator_pairs_advance(move state, sep_index, separators)
+    }
+
+    machine append_separator_pairs_advance(state: BatchOutcome, sep_index: u64, separators: [u8; 9]) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires sep_index < 9u64 {
             let sep_byte: u8 = separators[sep_index];
             let one_byte: [u8; 1] = [sep_byte];
             let with_comment: [u8; 3] = [sep_byte, 47u8, 42u8];
@@ -363,7 +399,6 @@ machine append_separator_pairs(
             );
             append_separator_pairs(move s2, sep_index + 1u64)
         }
-    }
 }
 
 public machine build_lexical_batch(
@@ -551,12 +586,19 @@ public machine build_punctuation_batch(
         let total: u64 = 46u64;
         transition spelling_index >= total {
             true -> state,
-            false -> {
+            false -> append_punctuation_advance(move state, spelling_index, total)
+        }
+
+        machine append_punctuation_advance(state: BatchOutcome, spelling_index: u64, total: u64) -> BatchOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires spelling_index < total {
                 let spelling: @[u8] = punctuation_spelling_at(spelling_index);
                 let next_state: BatchOutcome = append_punc_pair(move state, spelling);
                 append_punctuation(move next_state, spelling_index + 1u64)
             }
-        }
     }
 
     machine append_punc_pair(
@@ -566,7 +608,7 @@ public machine build_punctuation_batch(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: BatchOutcome = match state {
             BatchOutcome::Failed -> BatchOutcome::Failed,
             BatchOutcome::Ok { request, expected } ->
                 match spelling.length <= 250u64 {
@@ -577,7 +619,8 @@ public machine build_punctuation_batch(
                     },
                     true -> append_both_probes(move request, move expected, spelling)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_both_probes(
@@ -591,7 +634,7 @@ public machine build_punctuation_batch(
         crashes? Abort {
         let sp_len: u8 = spelling.length as u8;
         let wrap_len: u8 = (spelling.length + 2u64) as u8;
-        match |bytes_mod|::buffer_push_byte(move request, sp_len) {
+        let outcome: BatchOutcome = match |bytes_mod|::buffer_push_byte(move request, sp_len) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move kept);
                 |bytes_mod|::buffer_close(move expected);
@@ -655,7 +698,8 @@ public machine build_punctuation_batch(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_expected_twice(
@@ -667,7 +711,7 @@ public machine build_punctuation_batch(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_byte(move expected, sp_len) {
+        let outcome: BatchOutcome = match |bytes_mod|::buffer_push_byte(move expected, sp_len) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move next_req);
                 |bytes_mod|::buffer_close(move kept);
@@ -715,7 +759,8 @@ public machine build_punctuation_batch(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -728,14 +773,15 @@ public machine dump_batches(
     crashes? Trap
     crashes? Abort {
     let lex: BatchOutcome = build_lexical_batch();
-    transition blocks? write_batch_pair(output_dir, "lexical.input", "lexical.expected", move lex) {
+    let outcome: bool8 = match blocks? write_batch_pair(output_dir, "lexical.input", "lexical.expected", move lex) {
         false -> false,
         true ->
             match blocks? write_batch_pair(output_dir, "string.input", "string.expected", build_string_batch()) {
                 false -> false,
                 true -> blocks? write_batch_pair(output_dir, "punctuation.input", "punctuation.expected", build_punctuation_batch())
             }
-    }
+    };
+    outcome
 
     machine write_batch_pair(
         output_dir: @[u8],
@@ -748,7 +794,7 @@ public machine dump_batches(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition outcome {
+        let selected_outcome: bool8 = match outcome {
             BatchOutcome::Failed -> false,
             BatchOutcome::Ok { request, expected } -> {
                 let e_ok: bool8 = blocks? write_both_buffers(output_dir, req_name, exp_name, @request, @expected);
@@ -756,7 +802,8 @@ public machine dump_batches(
                 |bytes_mod|::buffer_close(move expected);
                 e_ok
             }
-        }
+        };
+        selected_outcome
     }
 
     machine write_both_buffers(
@@ -771,10 +818,11 @@ public machine dump_batches(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? write_buffer_file(output_dir, req_name, request) {
+        let outcome: bool8 = match blocks? write_buffer_file(output_dir, req_name, request) {
             false -> false,
             true -> blocks? write_buffer_file(output_dir, exp_name, expected)
-        }
+        };
+        outcome
     }
 
     machine write_buffer_file(
@@ -789,7 +837,7 @@ public machine dump_batches(
         crashes? Abort {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@source_buf.run);
         let s_length: u64 = |bytes_mod|::min_u64(source_buf.length, s_raw.length);
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |bytes_mod|::join_path(dir, name, move p_init) {
@@ -805,6 +853,7 @@ public machine dump_batches(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
     }
 }

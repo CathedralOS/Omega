@@ -51,5 +51,5 @@ machine main() crashes? Trap {
         && remainder_u48(31u48, 7u48) == 3u48 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }

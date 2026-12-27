@@ -390,7 +390,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -701,7 +701,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
         requires index <= calls.length && calls.length <= |publish|::BUILD_MAX_CALL_SITES
         terminates by calls.length - index
     {
-        transition index < calls.length {
+        match index < calls.length {
             true -> {
                 let id: u64 = index + 1;
                 let occurrence: u32 = (index as u32) / 2 + 1;
@@ -720,7 +720,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
                 fill(calls, registrations, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 

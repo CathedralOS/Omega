@@ -160,8 +160,9 @@ machine unique_decl_loop(
     found_idx: u64
 ) -> OptIndex
     requires entry_index <= decls.length
-    terminates by decls.length - entry_index {
-    match entry_index < decls.length {
+    terminates by decls.length - entry_index
+{
+    let outcome: OptIndex = match entry_index < decls.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->
             match decls[entry_index].id == target_id {
@@ -172,7 +173,8 @@ machine unique_decl_loop(
                     },
                 _ -> unique_decl_loop(decls, target_id, entry_index + 1u64, seen, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 // First-match lookup by StructuralTypeId (mirrors `find_structural_type`).
@@ -189,15 +191,17 @@ machine find_decl_loop(
     entry_index: u64
 ) -> OptIndex
     requires entry_index <= decls.length
-    terminates by decls.length - entry_index {
-    match entry_index < decls.length {
+    terminates by decls.length - entry_index
+{
+    let outcome: OptIndex = match entry_index < decls.length {
         false -> OptIndex { found: false, index: 0u64 },
         _ ->
             match decls[entry_index].id == target_id {
                 true -> OptIndex { found: true, index: entry_index },
                 _ -> find_decl_loop(decls, target_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unique lookup of a `SHAPE_BYTE_BOUNDED_OWNED` declaration with matching capacity.
@@ -216,8 +220,9 @@ machine unique_owned_byte_loop(
     found_id: u64
 ) -> OptTypeId
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: OptTypeId = match index < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
             let depth: StructuralTypeDesc = decls[index];
@@ -230,7 +235,8 @@ machine unique_owned_byte_loop(
                 _ -> unique_owned_byte_loop(decls, capacity, index + 1u64, seen, found_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unique lookup of a `SHAPE_PRIMITIVE_SCALAR` declaration with matching scalar_code.
@@ -249,8 +255,9 @@ machine unique_scalar_loop(
     found_id: u64
 ) -> OptTypeId
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: OptTypeId = match index < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
             let depth: StructuralTypeDesc = decls[index];
@@ -263,7 +270,8 @@ machine unique_scalar_loop(
                 _ -> unique_scalar_loop(decls, scalar_code, index + 1u64, seen, found_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Find the unique live (non-erased) field by identity within a field slice.
@@ -282,8 +290,9 @@ machine live_field_loop(
     found_idx: u64
 ) -> OptIndex
     requires entry_index <= fields.length
-    terminates by fields.length - entry_index {
-    match entry_index < fields.length {
+    terminates by fields.length - entry_index
+{
+    let outcome: OptIndex = match entry_index < fields.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ -> {
             let field: StructuralFieldDesc = fields[entry_index];
@@ -296,7 +305,8 @@ machine live_field_loop(
                 _ -> live_field_loop(fields, identity, entry_index + 1u64, seen, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Find the unique sum case by case_id within a case slice.
@@ -315,8 +325,9 @@ machine find_case_loop(
     found_idx: u64
 ) -> OptIndex
     requires entry_index <= cases.length
-    terminates by cases.length - entry_index {
-    match entry_index < cases.length {
+    terminates by cases.length - entry_index
+{
+    let outcome: OptIndex = match entry_index < cases.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->
             match cases[entry_index].id == case_id {
@@ -327,5 +338,6 @@ machine find_case_loop(
                     },
                 _ -> find_case_loop(cases, case_id, entry_index + 1u64, seen, found_idx)
             }
-    }
+    };
+    outcome
 }

@@ -97,7 +97,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -1603,7 +1603,7 @@ public machine test_streamed_call_images(
                 |dyn|::release::<u8>(move output);
                 require_ok(equal);
             }
-        }
+        };
     }
 
     machine same_image(
@@ -1815,7 +1815,7 @@ machine test_call_targets_follow_machine_identity(
                 check_target(@buffers.workspace, 1, helper_id, 2);
                 require_ok(buffers.workspace.function_offsets[1] < buffers.workspace.function_offsets[2]);
             }
-        }
+        };
     }
 
     machine check_target(
@@ -2506,13 +2506,13 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
         terminates by expected.length - index
         crashes? Trap
     {
-        transition index < expected.length && index < bytes.length {
+        match index < expected.length && index < bytes.length {
             true -> {
                 require_ok(bytes[index] == expected[index]);
                 check_form(bytes, expected, index + 1)
             },
             false -> require_ok(index == expected.length && index == bytes.length)
-        }
+        };
     }
 }
 
@@ -2646,7 +2646,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         terminates by x64_jccs.length - index
         crashes? Trap
     {
-        transition index < x64_jccs.length {
+        match index < x64_jccs.length {
             false -> {},
             true -> {
                 let cond_kind: u64 = index + 2u64;
@@ -2696,7 +2696,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                 require_ok((buffer.workspace.text_bytes[4] & 15u8) == arm_conds[index]);
                 verify_all_conds(buffer, x64_jccs, arm_conds, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -4879,14 +4879,14 @@ machine check_shift_series(
     )
         crashes? Trap
     {
-        transition index < bytes.length {
+        match index < bytes.length {
             false -> {
                 crash Trap;
             },
             true -> {
                 bytes[index] = bytes[index] ^ 64u8;
             }
-        }
+        };
     }
 
     machine fill_series(
@@ -4900,7 +4900,7 @@ machine check_shift_series(
         requires index <= count && count <= 64u64 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by count - index
     {
-        transition index < count {
+        match index < count {
             false -> {},
             true -> {
                 bf_instructions[index] = |bound_ir|::BoundInstructionEntry {
@@ -4914,7 +4914,7 @@ machine check_shift_series(
                 };
                 fill_series(bound, bf_instructions, operation, first_encoding, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine matches_series(
@@ -4925,17 +4925,18 @@ machine check_shift_series(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0u64 -> true,
             bytes.length < 4u64 || offset > bytes.length - 4u64 -> false,
             _ -> {
                 let word: u32 = (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32);
-                transition word == expected {
+                match word == expected {
                     false -> false,
                     true -> matches_series(bytes, expected +% 1024u32, remaining - 1u64, offset + 4u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4949,7 +4950,7 @@ machine fill_page(
     requires index <= 412 && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by 412 - index
 {
-    transition index < 412 {
+    match index < 412 {
         true -> {
             bf_instructions[index] = |bound_ir|::BoundInstructionEntry {
                 opcode: match index < 409 {
@@ -4965,7 +4966,7 @@ machine fill_page(
             fill_page(bound, bf_instructions, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_jump_patch_crosses_text_page(
@@ -5095,7 +5096,7 @@ public machine test_aarch64_trapping_shift_image_words(
         terminates by words.length - index
         crashes? Trap
     {
-        transition index < words.length {
+        match index < words.length {
             false -> {},
             true -> {
                 require_ok(bytes.length >= 4u64 && offset <= bytes.length - 4u64);
@@ -5103,7 +5104,7 @@ public machine test_aarch64_trapping_shift_image_words(
                 require_ok(word == words[index]);
                 check_words(bytes, offset + 4u64, words, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -5239,10 +5240,10 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
         terminates by words.length - index
         crashes? Trap
     {
-        transition index < words.length {
+        match index < words.length {
             false -> {},
             true -> {
-                transition bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+                match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
                     false -> {
                         crash Trap;
                     },
@@ -5253,7 +5254,7 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -5797,7 +5798,7 @@ machine seed_alpha_chain_batch(
             && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
         terminates by count - local_idx
     {
-        transition local_idx < count {
+        match local_idx < count {
             false -> {
                 prog.instruction_count = inst_cursor;
             },
@@ -5853,7 +5854,7 @@ machine seed_alpha_chain_batch(
                     bf_arg_rows
                 )
             }
-        }
+        };
     }
 }
 
@@ -6273,16 +6274,17 @@ machine bytes_contain_at(
     requires needle.length <= haystack.length, start <= haystack.length - needle.length
     terminates by haystack.length - start
 {
-    transition match_here(haystack, needle, start, 0u64) {
+    let outcome: bool8 = match match_here(haystack, needle, start, 0u64) {
         true -> true,
         false -> {
             let max_start: u64 = haystack.length - needle.length;
-            transition start < max_start && needle.length <= haystack.length && start + 1u64 <= haystack.length - needle.length {
+            match start < max_start && needle.length <= haystack.length && start + 1u64 <= haystack.length - needle.length {
                 true -> bytes_contain_at(haystack, needle, start + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine match_here(
         hay: @[u8],
@@ -6293,14 +6295,15 @@ machine bytes_contain_at(
         requires index <= ndl.length && offset <= hay.length && ndl.length <= hay.length - offset
         terminates by ndl.length - index
     {
-        transition index < ndl.length {
+        let outcome: bool8 = match index < ndl.length {
             false -> true,
             true ->
                 match hay[offset + index] == ndl[index] {
                     true -> match_here(hay, ndl, offset, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -6454,7 +6457,7 @@ public machine test_emit_windows_import_calls(
                 fill_calls(instructions, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_slot(
@@ -6475,7 +6478,7 @@ public machine test_emit_windows_import_calls(
                 require_ok((checked_word(image, offset) & 0xffff) == 0x15ff);
                 require_ok(address + 6 + (checked_word(image, offset +| 2) as u64) == slot);
             }
-        }
+        };
     }
 }
 
@@ -6646,14 +6649,15 @@ public machine test_emit_macho_external_imports_and_refusals(
         requires position <= end, end <= bytes.length
         terminates by end - position
     {
-        transition position < end && end - position >= 6u64 && bytes.length >= 2u64 && position <= bytes.length - 2u64 {
+        let outcome: u64 = match position < end && end - position >= 6u64 && bytes.length >= 2u64 && position <= bytes.length - 2u64 {
             false -> end,
             true ->
                 match bytes[position] == 255u8 && bytes[position + 1u64] == 21u8 {
                     true -> position,
                     false -> find_call_ind(bytes, position + 1u64, end)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_load_cmd(
@@ -6664,7 +6668,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     ) -> bool8
         terminates by remaining as u64
     {
-        transition remaining == 0u32 || bytes.length < 8u64 || position > bytes.length - 8u64 {
+        let outcome: bool8 = match remaining == 0u32 || bytes.length < 8u64 || position > bytes.length - 8u64 {
             true -> false,
             false -> {
                 let cmd: u32 = read_le_u32_test(bytes, position);
@@ -6678,7 +6682,8 @@ public machine test_emit_macho_external_imports_and_refusals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_build_version_platform(
@@ -6688,7 +6693,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     ) -> u32
         terminates by remaining as u64
     {
-        transition remaining == 0u32 || bytes.length < 12u64 || position > bytes.length - 12u64 {
+        let outcome: u32 = match remaining == 0u32 || bytes.length < 12u64 || position > bytes.length - 12u64 {
             true -> 0u32,
             false -> {
                 let cmd: u32 = read_le_u32_test(bytes, position);
@@ -6702,7 +6707,8 @@ public machine test_emit_macho_external_imports_and_refusals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_segment_vmaddr(
@@ -6714,7 +6720,7 @@ public machine test_emit_macho_external_imports_and_refusals(
         requires segname.length == 6u64
         terminates by remaining as u64
     {
-        transition remaining == 0u32 || bytes.length < 32u64 || position > bytes.length - 32u64 {
+        let outcome: u64 = match remaining == 0u32 || bytes.length < 32u64 || position > bytes.length - 32u64 {
             true -> 0u64,
             false -> {
                 let cmd: u32 = read_le_u32_test(bytes, position);
@@ -6731,7 +6737,8 @@ public machine test_emit_macho_external_imports_and_refusals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -6994,14 +7001,14 @@ public machine test_caller_sized_hosted_rows(
         terminates by 256 - index
         crashes? Trap
     {
-        transition index < 256 {
+        match index < 256 {
             true -> {
                 let row: |physical|::PhysicalStackFunction = |hosted_stack|::frame(index + 2, 32, 0);
                 require_ok(|hosted_stack|::insert_function(functions, offsets, index, row, 5126 + index));
                 leaves(functions, offsets, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine forward_calls(
@@ -7015,7 +7022,7 @@ public machine test_caller_sized_hosted_rows(
         terminates by 1025 - index
         crashes? Trap
     {
-        transition index < 1025 {
+        match index < 1025 {
             true -> {
                 let start: u64 = index * 5;
                 let call: [u8; 5] = [0xe8, 0, 0, 0, 0];
@@ -7024,7 +7031,7 @@ public machine test_caller_sized_hosted_rows(
                 forward_calls(state, code, sites, calls, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -8166,13 +8173,13 @@ public machine test_x86_peephole_reuses_rows_across_large_functions(
         requires index <= instructions.length
         terminates by instructions.length - index
     {
-        transition index < instructions.length {
+        match index < instructions.length {
             false -> {},
             true -> {
                 instructions[index] = instruction;
                 fill_and(instructions, index + 1u64, instruction)
             }
-        }
+        };
     }
 }
 

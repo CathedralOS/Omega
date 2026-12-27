@@ -34,10 +34,11 @@ public machine can_reuse_single_domain_segment_identifier(
 public machine classify_domain_classification_word(
     word_bytes: @[u8]
 ) -> u32 {
-    match |keywords|::lexeme_equals(word_bytes, "ProgressProfile") {
+    let outcome: u32 = match |keywords|::lexeme_equals(word_bytes, "ProgressProfile") {
         true -> DOMAIN_CLASSIFICATION_PROGRESS_PROFILE,
         false -> DOMAIN_CLASSIFICATION_UNKNOWN
-    }
+    };
+    outcome
 }
 
 // Mirrors `traits.rs::parse_trait_definition` single-check `requires` gate and

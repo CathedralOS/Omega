@@ -46,16 +46,18 @@ machine rank_types_match_step(
     requires value_count <= rank_values.length - signature_start
     requires candidate_start <= rank_values.length
     requires value_count <= rank_values.length - candidate_start
-    terminates by value_count - value_index {
-    transition value_index == value_count {
+    terminates by value_count - value_index
+{
+    let outcome: bool8 = match value_index == value_count {
         true -> true,
         false -> {
-            transition rank_values[candidate_start + value_index].integer_type != rank_values[signature_start + value_index].integer_type {
+            match rank_values[candidate_start + value_index].integer_type != rank_values[signature_start + value_index].integer_type {
                 true -> false,
                 false -> rank_types_match_step(rank_values, signature_start, candidate_start, value_index + 1u64, value_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cycle_rank_values_valid(
@@ -64,24 +66,25 @@ public machine cycle_rank_values_valid(
     block_ranks_count: u64,
     values: RankSpan
 ) -> bool8
-    requires block_ranks_count <= block_ranks.length {
-    transition block_ranks_count == 0u64 {
+    requires block_ranks_count <= block_ranks.length
+{
+    let outcome: bool8 = match block_ranks_count == 0u64 {
         true -> false,
         false -> {
             let signature_span: RankSpan = block_ranks[0u64].values;
             let signature_start: u64 = signature_span.start;
             let signature_length: u64 = signature_span.len;
             let candidate_start: u64 = values.start;
-            transition signature_length == 0u64 || values.len != signature_length {
+            match signature_length == 0u64 || values.len != signature_length {
                 true -> false,
                 false -> {
-                    transition signature_start <= rank_values.length && candidate_start <= rank_values.length {
+                    match signature_start <= rank_values.length && candidate_start <= rank_values.length {
                         false -> false,
                         true -> {
-                            transition signature_length <= rank_values.length - signature_start && signature_length <= rank_values.length - candidate_start {
+                            match signature_length <= rank_values.length - signature_start && signature_length <= rank_values.length - candidate_start {
                                 false -> false,
                                 true -> {
-                                    transition signature_start == candidate_start {
+                                    match signature_start == candidate_start {
                                         true -> true,
                                         false -> rank_types_match_step(rank_values, signature_start, candidate_start, 0u64, signature_length)
                                     }
@@ -92,7 +95,8 @@ public machine cycle_rank_values_valid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cycle_scalar_rank_value_valid(
@@ -101,7 +105,8 @@ public machine cycle_scalar_rank_value_valid(
     block_ranks_count: u64,
     values: RankSpan
 ) -> bool8
-    requires block_ranks_count <= block_ranks.length {
+    requires block_ranks_count <= block_ranks.length
+{
     values.len == 1u64 && cycle_rank_values_valid(rank_values, block_ranks, block_ranks_count, values)
 }
 
@@ -118,18 +123,20 @@ machine rank_value_spans_equal_step(
     requires value_count <= left_values.length - left_start
     requires right_start <= right_values.length
     requires value_count <= right_values.length - right_start
-    terminates by value_count - value_index {
-    transition value_index == value_count {
+    terminates by value_count - value_index
+{
+    let outcome: bool8 = match value_index == value_count {
         true -> true,
         false -> {
             let left_value: TerminalIntegerRankValue = left_values[left_start + value_index];
             let right_value: TerminalIntegerRankValue = right_values[right_start + value_index];
-            transition left_value.integer_type != right_value.integer_type || left_value.value_id != right_value.value_id {
+            match left_value.integer_type != right_value.integer_type || left_value.value_id != right_value.value_id {
                 true -> false,
                 false -> rank_value_spans_equal_step(left_values, left_start, right_values, right_start, value_index + 1u64, value_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rank_value_spans_equal(
@@ -144,19 +151,19 @@ machine rank_value_spans_equal(
     let right_length: u64 = right_span.len;
     let left_in_bounds: bool8 = span_in_bounds(left_span, left_values.length);
     let right_in_bounds: bool8 = span_in_bounds(right_span, right_values.length);
-    transition left_in_bounds != right_in_bounds {
+    let outcome: bool8 = match left_in_bounds != right_in_bounds {
         true -> false,
         false -> {
-            transition !left_in_bounds {
+            match !left_in_bounds {
                 true -> true,
                 false -> {
-                    transition left_length != right_length {
+                    match left_length != right_length {
                         true -> false,
                         false -> {
-                            transition left_start <= left_values.length && right_start <= right_values.length {
+                            match left_start <= left_values.length && right_start <= right_values.length {
                                 false -> false,
                                 true -> {
-                                    transition left_length <= left_values.length - left_start && left_length <= right_values.length - right_start {
+                                    match left_length <= left_values.length - left_start && left_length <= right_values.length - right_start {
                                         false -> false,
                                         true -> rank_value_spans_equal_step(left_values, left_start, right_values, right_start, 0u64, left_length)
                                     }
@@ -167,7 +174,8 @@ machine rank_value_spans_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_ranks_equal_step(
@@ -181,18 +189,20 @@ machine block_ranks_equal_step(
     requires rank_index <= ranks_count
     requires ranks_count <= left_ranks.length
     requires ranks_count <= right_ranks.length
-    terminates by ranks_count - rank_index {
-    transition rank_index == ranks_count {
+    terminates by ranks_count - rank_index
+{
+    let outcome: bool8 = match rank_index == ranks_count {
         true -> true,
         false -> {
             let left_rank: TerminalBlockNaturalRank = left_ranks[rank_index];
             let right_rank: TerminalBlockNaturalRank = right_ranks[rank_index];
-            transition left_rank.block != right_rank.block || !rank_value_spans_equal(left_values, left_rank.values, right_values, right_rank.values) {
+            match left_rank.block != right_rank.block || !rank_value_spans_equal(left_values, left_rank.values, right_values, right_rank.values) {
                 true -> false,
                 false -> block_ranks_equal_step(left_values, left_ranks, right_values, right_ranks, rank_index + 1u64, ranks_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rank_edges_equal_step(
@@ -206,19 +216,21 @@ machine rank_edges_equal_step(
     requires edge_index <= edges_count
     requires edges_count <= left_edges.length
     requires edges_count <= right_edges.length
-    terminates by edges_count - edge_index {
-    transition edge_index == edges_count {
+    terminates by edges_count - edge_index
+{
+    let outcome: bool8 = match edge_index == edges_count {
         true -> true,
         false -> {
             let left_edge: TerminalNaturalRankEdge = left_edges[edge_index];
             let right_edge: TerminalNaturalRankEdge = right_edges[edge_index];
-            transition left_edge.edge != right_edge.edge || left_edge.source != right_edge.source || left_edge.target != right_edge.target || left_edge.comparison != right_edge.comparison
+            match left_edge.edge != right_edge.edge || left_edge.source != right_edge.source || left_edge.target != right_edge.target || left_edge.comparison != right_edge.comparison
                     || !rank_value_spans_equal(left_values, left_edge.successor_ranks, right_values, right_edge.successor_ranks) {
                 true -> false,
                 false -> rank_edges_equal_step(left_values, left_edges, right_values, right_edges, edge_index + 1u64, edges_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine natural_cycle_eq(
@@ -236,8 +248,9 @@ public machine natural_cycle_eq(
     requires left_ranks_count <= left_ranks.length
     requires right_ranks_count <= right_ranks.length
     requires left_edges_count <= left_edges.length
-    requires right_edges_count <= right_edges.length {
-    transition left_ranks_count != right_ranks_count || left_edges_count != right_edges_count {
+    requires right_edges_count <= right_edges.length
+{
+    let outcome: bool8 = match left_ranks_count != right_ranks_count || left_edges_count != right_edges_count {
         true -> false,
         false -> {
             block_ranks_equal_step(left_values, left_ranks, right_values, right_ranks, 0u64, left_ranks_count) && rank_edges_equal_step(
@@ -249,5 +262,6 @@ public machine natural_cycle_eq(
                 left_edges_count
             )
         }
-    }
+    };
+    outcome
 }

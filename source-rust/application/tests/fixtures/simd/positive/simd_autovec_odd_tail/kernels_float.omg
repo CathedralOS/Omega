@@ -26,12 +26,17 @@ public machine f32_scale_add(
         terminates?
     {
         transition index < limit {
-            true -> {
-                destination[index] = source[index] * factor + bias[index];
-                walk(source, bias, destination, factor, index + 1u64, limit)
-            },
+            true -> walk_advance(source, bias, destination, factor, index, limit),
             false -> {}
         }
+
+        machine walk_advance(source: @[f32; 144], bias: @[f32; 144], destination: @mutable [f32; 144], factor: f32, index: u64, limit: u64)
+        requires limit <= 144u64
+        terminates?
+            requires index < limit {
+                destination[index] = source[index] * factor + bias[index];
+                walk(source, bias, destination, factor, index + 1u64, limit)
+            }
     }
 }
 
@@ -83,14 +88,24 @@ public machine f32_min_max(
         terminates?
     {
         transition index < limit {
-            true -> {
+            true -> walk_advance(source, index, limit, minimum, maximum),
+            false -> walk_finish(index, limit, minimum, maximum)
+        }
+
+        machine walk_advance(source: @[f32; 144], index: u64, limit: u64, minimum: f32, maximum: f32) -> u64
+        requires limit <= 144u64
+        terminates?
+            requires index < limit {
                 let value: f32 = source[index];
                 let next_min: f32 = match value < minimum { true -> value, false -> minimum };
                 let next_max: f32 = match value > maximum { true -> value, false -> maximum };
                 walk(source, index + 1u64, limit, next_min, next_max)
-            },
-            false -> (|flt|::to_bits(minimum) as u64) | ((|flt|::to_bits(maximum) as u64) << 32u64)
-        }
+            }
+
+        machine walk_finish(index: u64, limit: u64, minimum: f32, maximum: f32) -> u64
+        requires limit <= 144u64
+        terminates?
+            requires index >= limit { (|flt|::to_bits(minimum) as u64) | ((|flt|::to_bits(maximum) as u64) << 32u64) }
     }
 }
 
@@ -120,12 +135,17 @@ public machine f64_scale_add(
         terminates?
     {
         transition index < limit {
-            true -> {
-                destination[index] = source[index] * factor + bias[index];
-                walk(source, bias, destination, factor, index + 1u64, limit)
-            },
+            true -> walk_advance(source, bias, destination, factor, index, limit),
             false -> {}
         }
+
+        machine walk_advance(source: @[f64; 144], bias: @[f64; 144], destination: @mutable [f64; 144], factor: f64, index: u64, limit: u64)
+        requires limit <= 144u64
+        terminates?
+            requires index < limit {
+                destination[index] = source[index] * factor + bias[index];
+                walk(source, bias, destination, factor, index + 1u64, limit)
+            }
     }
 }
 
@@ -177,13 +197,23 @@ public machine f64_min_max(
         terminates?
     {
         transition index < limit {
-            true -> {
+            true -> walk_advance(source, index, limit, minimum, maximum),
+            false -> walk_finish(index, limit, minimum, maximum)
+        }
+
+        machine walk_advance(source: @[f64; 144], index: u64, limit: u64, minimum: f64, maximum: f64) -> u64
+        requires limit <= 144u64
+        terminates?
+            requires index < limit {
                 let value: f64 = source[index];
                 let next_min: f64 = match value < minimum { true -> value, false -> minimum };
                 let next_max: f64 = match value > maximum { true -> value, false -> maximum };
                 walk(source, index + 1u64, limit, next_min, next_max)
-            },
-            false -> (|flt|::to_bits(minimum) +% 0x9E3779B97F4A7C15u64) ^ |flt|::to_bits(maximum)
-        }
+            }
+
+        machine walk_finish(index: u64, limit: u64, minimum: f64, maximum: f64) -> u64
+        requires limit <= 144u64
+        terminates?
+            requires index >= limit { (|flt|::to_bits(minimum) +% 0x9E3779B97F4A7C15u64) ^ |flt|::to_bits(maximum) }
     }
 }

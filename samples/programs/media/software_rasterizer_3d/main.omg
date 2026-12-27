@@ -173,7 +173,8 @@ machine verify(
     ) -> bool8
         requires pixels.length == 64, depths.length == 64, index < 64
         terminates? {
-        transition pixels[index] == colors[index] && |math|::abs_f32(depths[index] - distances[index]) <= 0.000051 {
+        let selected_branch: bool8 = pixels[index] == colors[index] && |math|::abs_f32(depths[index] - distances[index]) <= 0.000051;
+        transition selected_branch {
             true -> check(pixels, depths, colors, distances, index + 1),
             _ -> false
         }

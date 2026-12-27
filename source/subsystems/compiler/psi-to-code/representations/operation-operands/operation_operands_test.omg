@@ -15,14 +15,16 @@ public trait OperationOperandsTests {
 public data OperationOperandsTestFn = machine() crashes? Trap;
 
 public machine run_operation_operands_test<const Test: OperationOperandsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -32,14 +34,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_values_calls_and_integer_arithmetic()
     satisfies OperationOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Values & function result accessors.
     let res_scalar: |val|::AbstractFunctionResult = |val|::func_result_scalar(|val|::AbstractResult {
         value: 7u64,
@@ -92,7 +96,8 @@ public machine test_values_calls_and_integer_arithmetic()
 
 public machine test_stores_references_and_lifecycles()
     satisfies OperationOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // InstantiatedFieldTypes canonicalization + binary search + duplicate rejection.
     mutable fields: [|ss|::InstantiatedFieldEntry; 3] = [
         |ss|::InstantiatedFieldEntry {
@@ -202,18 +207,20 @@ public machine test_stores_references_and_lifecycles()
 machine retains_view(
     args: @[|al|::StructuralArgRef]
 ) -> bool8 {
-    match |al|::access_lifecycle_from_arguments(args) {
+    let outcome: bool8 = match |al|::access_lifecycle_from_arguments(args) {
         |al|::AccessLifecycleOperands::Refused -> false,
         |al|::AccessLifecycleOperands::View { storage, profile } ->
             args.length == 2u64 && storage.place == args[0u64].place && storage.access == args[0u64].access && storage.path_start == args[0u64].path_start
                 && storage.path_len == args[0u64].path_len && profile.place == args[1u64].place && profile.access == args[1u64].access && profile.path_start == args[1u64].path_start
                 && profile.path_len == args[1u64].path_len
-    }
+    };
+    outcome
 }
 
 public machine test_reference_call_arithmetic_and_store_operands()
     satisfies OperationOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let comm: [u8; 32] = "0123456789abcdef0123456789abcdef";
     let bak: |ar|::AccessReferenceBacking = |ar|::backing_ordinary_ram(10u64, 20u64, comm);
     require_true(bak.schema == 10u64 && bak.carrier == 20u64);
@@ -238,7 +245,8 @@ public machine test_reference_call_arithmetic_and_store_operands()
 
 public machine test_place_facts_and_inlined_origins()
     satisfies OperationOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f32_desc: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
         kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
         float_format: |sc|::IEEE_FMT_BINARY32,

@@ -46,7 +46,8 @@ boundary trait ToolHelpIo {
 
 public machine get_current_process_id(
 ) -> u32
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     ToolHelpIo::get_current_process_id()
 }
 
@@ -56,21 +57,23 @@ public machine read_processes(
     entries: @mutable [|listing|::ProcessEntry],
     names: @mutable [u8]
 ) -> |listing|::ProcessListResult
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     let handle: u64 = ToolHelpIo::create_toolhelp32_snapshot(SNAP_PROCESS, 0);
-    transition handle == 18446744073709551615u64 {
+    let outcome: |listing|::ProcessListResult = match handle == 18446744073709551615u64 {
         true -> |listing|::ProcessListResult::Error { code: ToolHelpIo::get_last_error() },
         false -> {
             mutable record: [u64; 71];
             record[0] = ENTRY_BYTES;
             let first: i32 = ToolHelpIo::process32_first_w(handle, @mutable record);
             let result: |listing|::ProcessListResult = collect(handle, @mutable record, first, entries, names, 0, 0);
-            transition ToolHelpIo::close_handle(handle) == 0 {
+            match ToolHelpIo::close_handle(handle) == 0 {
                 true -> |listing|::ProcessListResult::Error { code: ToolHelpIo::get_last_error() },
                 false -> result
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read one record past the end of a full output buffer so an exact fit
@@ -85,11 +88,15 @@ machine collect(
     used: u64
 ) -> |listing|::ProcessListResult
     reaches |listing|::ProcessListHost
-    terminates by (count, entries.length) -> |nat|::Nat::BoundedDistance {
-    transition {
+    terminates by (count, entries.length) -> |nat|::Nat::BoundedDistance
+{
+    mutable next: i32 = 0;
+    mutable next_used: u64 = used;
+    mutable advance: bool8 = false;
+    let outcome: |listing|::ProcessListResult = match {
         status == 0 -> {
             let error: u32 = ToolHelpIo::get_last_error();
-            transition error == NO_MORE_FILES {
+            match error == NO_MORE_FILES {
                 true -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
                 false -> |listing|::ProcessListResult::Error { code: error }
             }
@@ -98,9 +105,9 @@ machine collect(
         _ -> {
             let capacity: u64 = names.length;
             let encoded: |utf16|::Conversion = encode_name(record, @mutable names[used..capacity]);
-            transition encoded {
+            match encoded {
                 |utf16|::Conversion::Ok { length as name_length } -> {
-                    transition name_length <= capacity - used {
+                    match name_length <= capacity - used {
                         true -> {
                             let end: u64 = used + name_length;
                             entries[count] = |listing|::ProcessEntry {
@@ -110,8 +117,10 @@ machine collect(
                                 has_visible_window: false
                             };
                             record[0] = ENTRY_BYTES;
-                            let next: i32 = ToolHelpIo::process32_next_w(handle, record);
-                            collect(handle, record, next, entries, names, count + 1, end)
+                            next = ToolHelpIo::process32_next_w(handle, record);
+                            next_used = end;
+                            advance = true;
+                            |listing|::ProcessListResult::Complete { count: count + 1, bytes: end }
                         },
                         false -> |listing|::ProcessListResult::Error { code: INVALID_DATA }
                     }
@@ -120,6 +129,10 @@ machine collect(
                 _ -> |listing|::ProcessListResult::Error { code: INVALID_DATA }
             }
         }
+    };
+    transition count < entries.length && advance {
+        true -> collect(handle, record, next, entries, names, count + 1, next_used),
+        false -> outcome
     }
 }
 
@@ -139,8 +152,9 @@ machine encode_name(
         units: @mutable [u16; 260],
         index: u64
     ) -> u64
-        terminates by (index, 260u64) -> |nat|::Nat::BoundedDistance {
-        transition index < 260 {
+        terminates by (index, 260u64) -> |nat|::Nat::BoundedDistance
+    {
+        let more: bool8 = match index < 260 {
             true -> {
                 let position: u64 = index + 22;
                 let slot: u64 = position / 4;
@@ -152,15 +166,19 @@ machine encode_name(
                     _ -> packed >> 48u64
                 };
                 let unit: u16 = (part & 65535u64) as u16;
-                transition unit == 0 {
-                    true -> index,
+                match unit == 0 {
+                    true -> false,
                     false -> {
                         units[index] = unit;
-                        unpack(record, units, index + 1)
+                        true
                     }
                 }
             },
-            false -> 260
+            false -> false
+        };
+        transition index < 260 && more {
+            true -> unpack(record, units, index + 1),
+            false -> index
         }
     }
 }

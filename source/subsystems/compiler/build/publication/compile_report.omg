@@ -28,15 +28,17 @@ public data ReportWriteResult [copy] {
 machine fail_result(
     status: u8
 ) -> ReportWriteResult
-    ensures result.len == 0u64 {
+    ensures result.len == 0u64
+{
     ReportWriteResult { status: status, len: 0u64 }
 }
 
 machine lower_hex_digit(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8 {
-    match nibble < 10u8 {
+    requires nibble < 16u8
+{
+    transition nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
     }
@@ -51,14 +53,15 @@ machine copy_bytes_loop(
     requires destination_offset <= destination.length
     requires source.length <= destination.length - destination_offset
     requires source_index <= source.length
-    terminates by source.length - source_index {
-    transition source_index < source.length {
+    terminates by source.length - source_index
+{
+    match source_index < source.length {
         false -> {},
         true -> {
             destination[destination_offset + source_index] = source[source_index];
             copy_bytes_loop(destination, destination_offset, source, source_index + 1u64)
         }
-    }
+    };
 }
 
 machine append_slice(
@@ -67,14 +70,16 @@ machine append_slice(
     source: @[u8]
 ) -> ReportWriteResult
     requires position <= output.length
-    ensures result.len <= output.length {
-    match source.length <= output.length - position {
+    ensures result.len <= output.length
+{
+    let outcome: ReportWriteResult = match source.length <= output.length - position {
         false -> fail_result(REPORT_ERR_BUFFER_SMALL),
         true -> {
             copy_bytes_loop(output, position, source, 0u64);
             ReportWriteResult { status: REPORT_OK, len: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine append_two_slices(
@@ -84,9 +89,10 @@ machine append_two_slices(
     second: @[u8]
 ) -> ReportWriteResult
     requires position <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_first: ReportWriteResult = append_slice(output, position, first);
-    match after_first.status != REPORT_OK || after_first.len > output.length {
+    transition after_first.status != REPORT_OK || after_first.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> append_slice(output, after_first.len, second)
     }
@@ -98,8 +104,9 @@ machine append_hex_u64_count(
 ) -> u64
     requires digits >= 1u64 && digits <= 16u64
     ensures result >= 1u64 && result <= 16u64
-    terminates by value {
-    match value >= 16u64 && digits < 16u64 {
+    terminates by value
+{
+    transition value >= 16u64 && digits < 16u64 {
         true -> append_hex_u64_count(value / 16u64, digits + 1u64),
         false -> digits
     }
@@ -111,10 +118,11 @@ machine write_hex_u64_rev(
     value: u64
 )
     requires write_index < output.length
-    terminates by value {
+    terminates by value
+{
     let nibble: u8 = (value & 15u64) as u8;
     output[write_index] = lower_hex_digit(nibble);
-    match value >= 16u64 && write_index > 0u64 {
+    transition value >= 16u64 && write_index > 0u64 {
         true -> write_hex_u64_rev(output, write_index - 1u64, value / 16u64),
         false -> {}
     }
@@ -129,8 +137,9 @@ machine append_hex_bytes_loop(
     requires position <= output.length
     requires byte_index <= digest.length
     ensures result.len <= output.length
-    terminates by digest.length - byte_index {
-    transition byte_index < digest.length {
+    terminates by digest.length - byte_index
+{
+    let outcome: ReportWriteResult = match byte_index < digest.length {
         false -> ReportWriteResult { status: REPORT_OK, len: position },
         true ->
             match output.length >= 2u64 && position <= output.length - 2u64 {
@@ -142,7 +151,8 @@ machine append_hex_bytes_loop(
                     append_hex_bytes_loop(output, position + 2u64, digest, byte_index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine format_process_exit_admission_line(
@@ -151,8 +161,9 @@ public machine format_process_exit_admission_line(
     admission_state: u8
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
-    match {
+    ensures result.len <= output.length
+{
+    transition {
         admission_state == EXIT_ADMISSION_UNKNOWN -> append_slice(output, start, "process-exit-unknown\n"),
         admission_state == EXIT_ADMISSION_EXCLUDED -> append_slice(output, start, "process-exit-excluded\n"),
         admission_state == EXIT_ADMISSION_POSSIBLE -> append_slice(output, start, "process-exit-possible\n"),
@@ -165,7 +176,8 @@ public machine format_unit_return_excluded_line(
     start: u64
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     append_slice(output, start, "unit-return-excluded\n")
 }
 
@@ -174,7 +186,8 @@ public machine format_zero_exit_status_excluded_line(
     start: u64
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     append_slice(output, start, "zero-exit-status-excluded\n")
 }
 
@@ -186,9 +199,10 @@ public machine format_float_realization_line(
     summary: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_prefix: ReportWriteResult = append_two_slices(output, start, "float-realization ", operation);
-    match after_prefix.status != REPORT_OK || after_prefix.len > output.length {
+    let outcome: ReportWriteResult = match after_prefix.status != REPORT_OK || after_prefix.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> {
             let after_sep: ReportWriteResult = append_two_slices(output, after_prefix.len, ": ", summary);
@@ -197,7 +211,8 @@ public machine format_float_realization_line(
                 false -> append_slice(output, after_sep.len, "\n")
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `linux-exit-return 0x<lowercase hex>\n` (`project_build.rs:1219`).
@@ -207,9 +222,10 @@ public machine format_linux_exit_return_line(
     address: u64
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_prefix: ReportWriteResult = append_slice(output, start, "linux-exit-return 0x");
-    match after_prefix.status != REPORT_OK || after_prefix.len > output.length {
+    let outcome: ReportWriteResult = match after_prefix.status != REPORT_OK || after_prefix.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> {
             let digit_count: u64 = append_hex_u64_count(address, 1u64);
@@ -227,7 +243,8 @@ public machine format_linux_exit_return_line(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `<projection> scope=<scope>\n` (`compile.rs:215-220`).
@@ -238,9 +255,10 @@ public machine format_synchronization_projection_line(
     scope: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_proj: ReportWriteResult = append_two_slices(output, start, projection, " scope=");
-    match after_proj.status != REPORT_OK || after_proj.len > output.length {
+    let outcome: ReportWriteResult = match after_proj.status != REPORT_OK || after_proj.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> {
             let after_scope: ReportWriteResult = append_slice(output, after_proj.len, scope);
@@ -249,7 +267,8 @@ public machine format_synchronization_projection_line(
                 false -> append_slice(output, after_scope.len, "\n")
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `validated package <name> (<purpose>, <target_name>)\n` (`compile.rs:257-262`).
@@ -261,9 +280,10 @@ public machine format_validated_package_line(
     target_name: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_name: ReportWriteResult = append_two_slices(output, start, "validated package ", package_name);
-    match after_name.status != REPORT_OK || after_name.len > output.length {
+    let outcome: ReportWriteResult = match after_name.status != REPORT_OK || after_name.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> {
             let after_purpose: ReportWriteResult = append_two_slices(output, after_name.len, " (", purpose);
@@ -278,7 +298,8 @@ public machine format_validated_package_line(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine format_published_with_prefix(
@@ -288,9 +309,10 @@ machine format_published_with_prefix(
     artifact_path: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_path: ReportWriteResult = append_two_slices(output, start, prefix, artifact_path);
-    match after_path.status != REPORT_OK || after_path.len > output.length {
+    transition after_path.status != REPORT_OK || after_path.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> append_slice(output, after_path.len, "\n")
     }
@@ -304,8 +326,9 @@ public machine format_published_artifact_line(
     artifact_path: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
-    match {
+    ensures result.len <= output.length
+{
+    transition {
         artifact_kind == PUBLISHED_ARTIFACT_NATIVE_OUTPUT -> format_published_with_prefix(output, start, "published native output to ", artifact_path),
         artifact_kind == PUBLISHED_ARTIFACT_ALPHA_TAPE -> format_published_with_prefix(output, start, "published Alpha tape to ", artifact_path),
         artifact_kind == PUBLISHED_ARTIFACT_MACOS_PACKAGE -> format_published_with_prefix(output, start, "published macOS package to ", artifact_path),
@@ -323,9 +346,10 @@ public machine format_optimizer_rollback_line(
     receipt: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
+    ensures result.len <= output.length
+{
     let after_receipt: ReportWriteResult = append_two_slices(output, start, "optimizer rollback: ", receipt);
-    match after_receipt.status != REPORT_OK || after_receipt.len > output.length {
+    transition after_receipt.status != REPORT_OK || after_receipt.len > output.length {
         true -> fail_result(REPORT_ERR_BUFFER_SMALL),
         false -> append_slice(output, after_receipt.len, "\n")
     }
@@ -338,8 +362,9 @@ public machine format_psi_manifest_line(
     manifest_digest: @[u8]
 ) -> ReportWriteResult
     requires start <= output.length
-    ensures result.len <= output.length {
-    match manifest_digest.length != 32u64 {
+    ensures result.len <= output.length
+{
+    let outcome: ReportWriteResult = match manifest_digest.length != 32u64 {
         true -> fail_result(REPORT_ERR_INVALID_KIND),
         false -> {
             let after_prefix: ReportWriteResult = append_slice(output, start, "Psi manifest ");
@@ -354,7 +379,8 @@ public machine format_psi_manifest_line(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine line_matches(

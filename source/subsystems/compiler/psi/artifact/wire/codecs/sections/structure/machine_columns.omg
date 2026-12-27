@@ -30,7 +30,7 @@ public machine split(
     mutable children: |fields|::WireWriter;
     mutable leaves: |fields|::WireWriter;
     let count: |fields|::ReadU32Result = |fields|::read_u32(@mutable source, input);
-    transition {
+    let outcome: Rows = match {
         count.status != |err|::CODEC_OK || |fields|::write_u32(@mutable parents, machines, count.value) != |err|::CODEC_OK -> Rows { .. },
         !split_machines(input, @mutable source, machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, count.value as u64, 0) || source.offset != input.length ->
             Rows { .. },
@@ -40,7 +40,8 @@ public machine split(
                 blocks: children.offset,
                 operations: leaves.offset
             }
-    }
+    };
+    outcome
 }
 
 public machine join(
@@ -54,13 +55,14 @@ public machine join(
     mutable leaves: |fields|::WireReader;
     mutable destination: |fields|::WireWriter;
     let count: |fields|::ReadU32Result = |fields|::read_u32(@mutable parents, machines);
-    transition {
+    let outcome: u64 = match {
         count.status != |err|::CODEC_OK || |fields|::write_u32(@mutable destination, output, count.value) != |err|::CODEC_OK -> 0u64,
         !join_machines(machines, @mutable parents, blocks, @mutable children, rows, @mutable leaves, output, @mutable destination, count.value as u64, 0) ->
             0u64,
         parents.offset != machines.length || children.offset != blocks.length || leaves.offset != rows.length -> 0u64,
         _ -> destination.offset
-    }
+    };
+    outcome
 }
 
 data Parent [copy] {
@@ -91,7 +93,7 @@ machine machine_header(
     let target: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
     mutable sites: |evidence|::SiteMatches;
     mutable keys: [|prefix|::IdentitySlot; 0];
-    transition {
+    let outcome: Parent = match {
         identity.status != |err|::CODEC_OK || target.status != |err|::CODEC_OK || target.value > |catalog|::ASSEMBLY_TARGET_AARCH64 -> Parent { .. },
         |fields|::read_optional_id(reader, input).status != |err|::CODEC_OK || |body|::decode_ranked_scc(reader, input) != |err|::CODEC_OK -> Parent { .. },
         |body|::decode_structural_places(reader, input).status != |err|::CODEC_OK || |body|::decode_entry_claims(reader, input, @keys[..], @mutable sites) != |err|::CODEC_OK ->
@@ -111,7 +113,8 @@ machine machine_header(
                 count: count.value as u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contract(
@@ -134,7 +137,7 @@ machine block_header(
 ) -> Parent {
     let start: u64 = reader.offset;
     let identity: |fields|::ReadU64Result = |fields|::read_id(reader, input);
-    transition {
+    let outcome: Parent = match {
         identity.status != |err|::CODEC_OK || |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK -> Parent { .. },
         |body|::skip_value_declarations(reader, input) != |err|::CODEC_OK || |body|::skip_proof_formals(reader, input) != |err|::CODEC_OK -> Parent { .. },
         |catalog|::skip_block_structural_params_pub(reader, input, identity.value == entry) != |err|::CODEC_OK -> Parent { .. },
@@ -148,7 +151,8 @@ machine block_header(
                 count: count.value as u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exit_fields(
@@ -176,13 +180,14 @@ machine payload(
         2u8 -> |catalog|::read_structural_result(reader, input).status,
         _ -> |err|::CODEC_ERR_INVALID_TAG
     };
-    transition status != |err|::CODEC_OK {
+    let outcome: bool8 = match status != |err|::CODEC_OK {
         true -> false,
         false -> {
             let kind: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
             kind.status == |err|::CODEC_OK && |catalog|::skip_operation_kind_payload_pub(reader, input, kind.value) == |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine split_operation(
@@ -201,7 +206,7 @@ machine split_operation(
     let tag: |fields|::ReadU8Result = |fields|::read_u8(reader, input);
     let start: u64 = reader.offset;
     let offset: u64 = writer.offset;
-    transition {
+    let outcome: bool8 = match {
         identity.status != |err|::CODEC_OK || bound.status != |err|::CODEC_OK || binding.status != |err|::CODEC_OK -> false,
         required.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK || offset >= output.length || !payload(input, reader, tag.value) -> false,
         _ -> {
@@ -216,7 +221,7 @@ machine split_operation(
                 crossing: crossing.value
             };
             let length: u64 = |operations|::write(header, @mutable output[offset..]);
-            transition crossing.status != |err|::CODEC_OK || length == 0 || length > output.length - offset {
+            match crossing.status != |err|::CODEC_OK || length == 0 || length > output.length - offset {
                 true -> false,
                 false -> {
                     writer.offset = offset + length;
@@ -224,7 +229,8 @@ machine split_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_operation(
@@ -234,12 +240,12 @@ machine join_operation(
     writer: @mutable |fields|::WireWriter
 ) -> bool8 {
     let offset: u64 = reader.offset;
-    transition offset >= input.length {
+    let outcome: bool8 = match offset >= input.length {
         true -> false,
         false -> {
             let header: |operations|::Decoded = |operations|::read(@input[offset..]);
             let row: |operations|::OperationHeader = header.row;
-            transition {
+            match {
                 !header.ok || header.next > input.length - offset -> false,
                 |fields|::write_id(writer, output, row.identity) != |err|::CODEC_OK || |fields|::write_bool(writer, output, row.has_binding) != |err|::CODEC_OK ->
                     false,
@@ -258,7 +264,8 @@ machine join_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_machines(
@@ -275,18 +282,19 @@ machine split_machines(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let parent: Parent = machine_header(input, source, machines, parents);
-            transition {
+            match {
                 !parent.valid || parent.identity <= previous -> false,
                 !split_blocks(input, source, blocks, children, rows, leaves, parent.entry, parent.count, 0) -> false,
                 !contract(input, source, machines, parents) -> false,
                 _ -> split_machines(input, source, machines, parents, blocks, children, rows, leaves, remaining - 1, parent.identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_blocks(
@@ -302,18 +310,19 @@ machine split_blocks(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let block: Parent = block_header(input, source, blocks, children, entry);
-            transition {
+            match {
                 !block.valid || block.identity <= previous -> false,
                 !split_operations(input, source, rows, leaves, block.count) -> false,
                 !exit_fields(input, source, blocks, children) -> false,
                 _ -> split_blocks(input, source, blocks, children, rows, leaves, entry, remaining - 1, block.identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_operations(
@@ -325,11 +334,12 @@ machine split_operations(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         !split_operation(input, source, rows, leaves) -> false,
         _ -> split_operations(input, source, rows, leaves, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine join_machines(
@@ -346,18 +356,19 @@ machine join_machines(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let parent: Parent = machine_header(machines, parents, output, destination);
-            transition {
+            match {
                 !parent.valid || parent.identity <= previous -> false,
                 !join_blocks(blocks, children, rows, leaves, output, destination, parent.entry, parent.count, 0) -> false,
                 !contract(machines, parents, output, destination) -> false,
                 _ -> join_machines(machines, parents, blocks, children, rows, leaves, output, destination, remaining - 1, parent.identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_blocks(
@@ -373,18 +384,19 @@ machine join_blocks(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let block: Parent = block_header(blocks, children, output, destination, entry);
-            transition {
+            match {
                 !block.valid || block.identity <= previous -> false,
                 !join_operations(rows, leaves, output, destination, block.count) -> false,
                 !exit_fields(blocks, children, output, destination) -> false,
                 _ -> join_blocks(blocks, children, rows, leaves, output, destination, entry, remaining - 1, block.identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_operations(
@@ -396,9 +408,10 @@ machine join_operations(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         !join_operation(rows, leaves, output, destination) -> false,
         _ -> join_operations(rows, leaves, output, destination, remaining - 1)
-    }
+    };
+    outcome
 }

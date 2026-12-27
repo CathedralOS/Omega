@@ -398,13 +398,19 @@ machine check_phase5_evidence_and_boundaries(
     };
     mutable child91_bad: |pm_sub_91|::BundledChildInfo = child91_ok;
     child91_bad.backing.has_network = true;
-    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && bud74.maximum_bytes == 128u64
-        && |pm_sub_75|::validate_git_pin_updates_in_slice(@accepted75[..], 1u64, @updates75[..], 1u64) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..])
-        && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version) && |pm_sub_78|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_78|::REC_OK
-        && |pm_sub_79|::binary_search_u64_slice(@pool79[..], 0u64, 2u64, 20u64) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(
+    |pm_sub_72|::require_programs_satisfied(3u64, 1u64) && bud74.maximum_bytes == 128u64 && |pm_sub_75|::validate_git_pin_updates_in_slice(
+        @accepted75[..],
         1u64,
-        @empty_carried81[..]
-    ) == |pm_sub_81|::BASELINE_OK && scan82.unique && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
+        @updates75[..],
+        1u64
+    ) == |pm_sub_75|::UPD_OK && !|pm_sub_76|::is_network_source(@empty_bytes[..]) && |pm_sub_77|::is_current_schema_version(spec.policy_row_schema_version)
+        && |pm_sub_78|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_78|::REC_OK && |pm_sub_79|::binary_search_u64_slice(
+        @pool79[..],
+        0u64,
+        2u64,
+        20u64
+    ) && wb80.max_bytes == 128u64 && |pm_sub_81|::validate_carried_type_dependencies(1u64, @empty_carried81[..]) == |pm_sub_81|::BASELINE_OK && scan82.unique
+        && scan82.strictly_ascending && |pm_sub_83|::has_unique_keys_monotonic(@keys82[..], 2u64) && |pm_sub_84|::find_earliest_duplicate_coordinate(
         @empty_coords84[..],
         0u64
     ) == |pm_sub_84|::NO_DUPLICATE_FOUND && |pm_sub_85|::slice_cursor_finish(@empty_bytes[..], 0u64) == |pm_sub_85|::REC_OK && |pm_sub_86|::opaque_occurrences_strictly_ascending(@empty_occ86[..])
@@ -426,31 +432,31 @@ machine check_phase5_evidence_and_boundaries(
 public machine admit_package_manager_closure(
     spec: PackageManagerClosureSpec
 ) -> PackageManagerEnvelopeResult {
-    transition !check_phase1_git_and_cache(spec) {
+    let outcome: PackageManagerEnvelopeResult = match !check_phase1_git_and_cache(spec) {
         true -> PackageManagerEnvelopeResult {
                 status: PM_ENVELOPE_ERR_GIT_AND_CACHE,
                 checked_subpackages: 0u64
             },
         false -> {
-            transition !check_phase2_resolution_and_review(spec) {
+            match !check_phase2_resolution_and_review(spec) {
                 true -> PackageManagerEnvelopeResult {
                         status: PM_ENVELOPE_ERR_RESOLUTION_AND_REVIEW,
                         checked_subpackages: 18u64
                     },
                 false -> {
-                    transition !check_phase3_acquisition_and_closure(spec) {
+                    match !check_phase3_acquisition_and_closure(spec) {
                         true -> PackageManagerEnvelopeResult {
                                 status: PM_ENVELOPE_ERR_ACQUISITION_AND_CLOSURE,
                                 checked_subpackages: 36u64
                             },
                         false -> {
-                            transition !check_phase4_lockfile_and_policy(spec) {
+                            match !check_phase4_lockfile_and_policy(spec) {
                                 true -> PackageManagerEnvelopeResult {
                                         status: PM_ENVELOPE_ERR_LOCKFILE_AND_POLICY,
                                         checked_subpackages: 54u64
                                     },
                                 false -> {
-                                    transition !check_phase5_evidence_and_boundaries(spec) {
+                                    match !check_phase5_evidence_and_boundaries(spec) {
                                         true -> PackageManagerEnvelopeResult {
                                                 status: PM_ENVELOPE_ERR_EVIDENCE_AND_BOUNDARIES,
                                                 checked_subpackages: 72u64
@@ -464,16 +470,18 @@ public machine admit_package_manager_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_package_manager_envelope(
     enabled: bool8
 ) -> PackageManagerEnvelopeResult {
-    transition !enabled {
+    let outcome: PackageManagerEnvelopeResult = match !enabled {
         true -> PackageManagerEnvelopeResult { status: PM_ENVELOPE_ERR_DISABLED, checked_subpackages: 0u64 },
         false -> admit_package_manager_closure(default_package_manager_closure_spec())
-    }
+    };
+    outcome
 }
 
 public machine package_manager_is_network_source(
@@ -505,7 +513,8 @@ public machine package_manager_targets_already_canonical(
     targets: @[u32],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= targets.length {
+    requires byte_length <= targets.length
+{
     |pm_sub_91|::targets_already_canonical(targets, byte_length)
 }
 
@@ -617,6 +626,6 @@ public machine verify_all_package_manager_submodules_wired(
     ];
     let ok_tx: bool8 = |pm_w_tx|::tx_is_network_source(@https_src[..]);
 
-    ok_cat && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm
-        && ok_ev && ok_elp && ok_insp && ok_acq && ok_smc && ok_gtp && ok_tx
+    ok_cat && ok_scon && ok_sreq && ok_sval && ok_swlk && ok_gsf && ok_saf && ok_lock && ok_snap && ok_cand && ok_cmp && ok_dec && ok_perm && ok_ev
+        && ok_elp && ok_insp && ok_acq && ok_smc && ok_gtp && ok_tx
 }

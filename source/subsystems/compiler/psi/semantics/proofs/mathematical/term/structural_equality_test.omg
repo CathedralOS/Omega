@@ -20,8 +20,9 @@ machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -34,7 +35,8 @@ machine push_term(
     length: u32,
     node: |tw|::TermNode
 ) -> |tw|::TermOpResult
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |tw|::TermOpResult = |tw|::term_push(terms, length, node);
     assert_check(outcome.status == |tw|::KERNEL_OK);
     outcome
@@ -43,7 +45,8 @@ machine push_term(
 // Mirrors `shifted_comparison_matches_capture_avoiding_shift_on_shared_scopes` 1:1.
 public machine test_shifted_correspondence_shared_scopes()
     satisfies StructuralEqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
     mutable remap_slots: [|rm|::RemapSlot; 96];
@@ -246,7 +249,8 @@ public machine test_shifted_correspondence_shared_scopes()
 // Mirrors `a_binder_cycle_is_not_correspondence_at_any_offset` 1:1.
 public machine test_binder_cycle_rejected_at_any_offset()
     satisfies StructuralEqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
@@ -325,7 +329,8 @@ public machine test_binder_cycle_rejected_at_any_offset()
 // Negative twin: `TERM_DUMMY` is never structurally equal to itself, and out-of-bounds handles fail closed.
 public machine test_dummy_and_oob_fail_closed()
     satisfies StructuralEqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
@@ -551,7 +556,8 @@ public machine test_dummy_and_oob_fail_closed()
 // Positive & negative twins for DAG memoization and sort/constant payload equality.
 public machine test_dag_memoization_and_sort_payloads()
     satisfies StructuralEqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;
@@ -727,8 +733,9 @@ machine build_lambda_chain(
     remaining: u32
 ) -> ChainResult
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u32 {
+    crashes? Trap
+{
+    let outcome: ChainResult = match remaining == 0u32 {
         true -> ChainResult { handle: body, next_len: length },
         _ -> {
             let step: |tw|::TermOpResult = push_term(
@@ -745,13 +752,15 @@ machine build_lambda_chain(
             );
             build_lambda_chain(terms, step.next_len, dom, step.handle, remaining - 1u32)
         }
-    }
+    };
+    outcome
 }
 
 // Exercise binder scope, memoization and storage reuse on deep inputs.
 public machine test_deep_comparisons_share_one_visit_table()
     satisfies StructuralEqualityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable level_visits: [|lv|::LevelVisit; 32];
     mutable normal_params: [|lv|::NormalParameter; 64];
     mutable storage: SeqTestBufs;

@@ -48,10 +48,11 @@ machine push_string(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_push(move list, text) {
+    let outcome: |page_arena|::TextListOutcome = match |page_arena|::text_list_push(move list, text) {
         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
         |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::TextListOutcome::Ready { list: move ready }
-    }
+    };
+    outcome
 }
 
 machine build_single_sample_inventory(
@@ -60,7 +61,7 @@ machine build_single_sample_inventory(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: InventoryBuildOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> InventoryBuildOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
             match |page_arena|::text_list_push(move initial_paths, sample_path) {
@@ -70,7 +71,8 @@ machine build_single_sample_inventory(
                 },
                 |page_arena|::TextListOutcome::Ready { list as relative_paths } -> finish_inventory(move relative_paths, 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_five_sample_inventory(
@@ -78,7 +80,7 @@ machine build_five_sample_inventory(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: InventoryBuildOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> InventoryBuildOutcome::Failed,
         |page_arena|::TextListOpenOutcome::Ready { list as initial_paths } ->
             match push_string(move initial_paths, "samples/programs/arithmetic/wrapping_square_sum") {
@@ -116,7 +118,8 @@ machine build_five_sample_inventory(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data InventoryBuildOutcome {
@@ -131,7 +134,7 @@ machine finish_inventory(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let outcome: InventoryBuildOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> {
             |page_arena|::text_list_close(move relative_paths);
             InventoryBuildOutcome::Failed
@@ -163,7 +166,8 @@ machine finish_inventory(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine pack_one_report_for_test(
@@ -178,7 +182,7 @@ machine pack_one_report_for_test(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    let selected_outcome: |status|::SnapshotPackOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |status|::SnapshotPackOutcome::OutOfMemory,
         |page_arena|::TextListOpenOutcome::Ready { list as initial_reports } ->
             match |page_arena|::text_list_push(move initial_reports, report_payload) {
@@ -202,7 +206,8 @@ machine pack_one_report_for_test(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine gate_target_matches(
@@ -222,7 +227,7 @@ machine gate_target_matches(
             }
     };
     let start_index: u64 = |byte_text|::find_subslice(snapshot_json, gate_prefix, 0u64);
-    transition start_index < snapshot_json.length {
+    let outcome: bool8 = match start_index < snapshot_json.length {
         false -> false,
         true -> {
             let next_row: u64 = |byte_text|::find_subslice(snapshot_json, "{\"id\":\"RC-", start_index + 1u64);
@@ -237,7 +242,8 @@ machine gate_target_matches(
             };
             target_field.length > 0u64 && |byte_text|::contains_bytes(row_slice, target_field)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_outcome_classification_mapping()
@@ -351,26 +357,11 @@ public machine test_cluster_sorting_top_20()
         crashes? Trap
         crashes? Abort {
         mutable bytes: [u8; 16] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         |page_arena|::write_u64_le_at(@mutable bytes[..], 0u64, first_count);
         |page_arena|::write_u64_le_at(@mutable bytes[..], 8u64, second_count);
-        transition |page_arena|::open_arena(16u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(16u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, @bytes[..]) {
@@ -380,7 +371,8 @@ public machine test_cluster_sorting_top_20()
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -503,7 +495,7 @@ machine expect_report_failure(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, allow_dirty, canonical) {
+    let outcome: bool8 = match |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, allow_dirty, canonical) {
         |report_pack|::ReportLoadOutcome::Failed { message } -> {
             |page_arena|::arena_close(move message);
             true
@@ -513,7 +505,8 @@ machine expect_report_failure(
             |report_pack|::host_summary_close(move summary);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine expect_valid_flagship_report(
@@ -526,7 +519,7 @@ machine expect_valid_flagship_report(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
+    let outcome: bool8 = match |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
         |report_pack|::ReportLoadOutcome::Failed { message } -> {
             |page_arena|::arena_close(move message);
             false
@@ -539,7 +532,8 @@ machine expect_valid_flagship_report(
             |report_pack|::host_summary_close(move summary);
             is_valid
         }
-    }
+    };
+    outcome
 }
 
 public machine test_report_validation_fail_closed()
@@ -636,7 +630,7 @@ public machine test_valid_flagship_report_summary()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
+        let outcome: bool8 = match |report_pack|::summarize_report_bytes(report_json, "synthetic.json", expected_commit, clean_revision, false, canonical) {
             |report_pack|::ReportLoadOutcome::Failed { message } -> {
                 |page_arena|::arena_close(move message);
                 false
@@ -646,7 +640,8 @@ public machine test_valid_flagship_report_summary()
                 |report_pack|::host_summary_close(move summary);
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -742,7 +737,7 @@ public machine test_only_complete_full_runs_can_close_sample_gates()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition pack_one_report_for_test(report_json, "", clean_revision, true, false, canonical) {
+        let outcome: bool8 = match pack_one_report_for_test(report_json, "", clean_revision, true, false, canonical) {
             |status|::SnapshotPackOutcome::OutOfMemory -> false,
             |status|::SnapshotPackOutcome::Failed { message } -> {
                 |page_arena|::arena_close(move message);
@@ -756,7 +751,8 @@ public machine test_only_complete_full_runs_can_close_sample_gates()
                 |page_arena|::arena_close(move json_arena);
                 native_ok && programs_ok && diagnostics_ok
             }
-        }
+        };
+        outcome
     }
 }
 

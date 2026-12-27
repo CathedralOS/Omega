@@ -20,7 +20,8 @@ public trait MachineValuesTests {
 public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) crashes? Trap;
 
 public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: MachineValuesTestBufs;
     Test(@mutable bufs);
 }
@@ -28,7 +29,8 @@ public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -38,7 +40,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -47,7 +50,8 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
     bufs: @mutable MachineValuesTestBufs
 )
     satisfies MachineValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|mv|::mv_pool_slices_init(@mutable bufs.meta, @mutable bufs.sections[..], @mutable bufs.intern_slots[..]));
 
     // Default MachineValues share the empty singleton without interning
@@ -117,7 +121,8 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     bufs: @mutable MachineValuesTestBufs
 )
     satisfies MachineValuesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exceed both legacy 16-row section cap (40 produced + 24 observation_tail = 64 rows in one machine)
     // and legacy 16-section pool cap (23 distinct interned sections filling a 23-slot prime table to 100% load).
     mutable meta: |mv|::ValuePoolSliceMeta;
@@ -202,14 +207,15 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
+        terminates by buffer.length - index
+    {
         match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 555u64;
                 fill_dirty_u64(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_produced_range(
@@ -222,7 +228,8 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -234,7 +241,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
                 require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) == step + 1u64);
                 push_produced_range(mask, secs, rws, target, step + 1u64, limit)
             }
-        }
+        };
     }
 
     machine push_tail_range(
@@ -247,7 +254,8 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 24u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -259,7 +267,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
                 require_true(|lpe|::lp_mv_push_slices(mask, secs, rws, target, row) > 0u64);
                 push_tail_range(mask, secs, rws, target, step + 1u64, limit)
             }
-        }
+        };
     }
 
     machine intern_distinct_sections(
@@ -272,7 +280,8 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 20u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -286,6 +295,6 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
                 |lpe|::lp_mv_share_slices(mask, secs, @rws[..], islots, @mutable current);
                 intern_distinct_sections(mask, secs, rws, islots, step + 1u64, limit)
             }
-        }
+        };
     }
 }

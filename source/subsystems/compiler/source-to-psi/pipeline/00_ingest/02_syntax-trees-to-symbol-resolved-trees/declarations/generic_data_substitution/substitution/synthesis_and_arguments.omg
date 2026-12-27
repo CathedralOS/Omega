@@ -49,8 +49,9 @@ machine has_blocked_param_step(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index >= params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index >= params.length {
         true -> false,
         false -> {
             let kind: DataParamKind = params[index];
@@ -64,7 +65,8 @@ machine has_blocked_param_step(
                 false -> has_blocked_param_step(params, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_const_or_value_param_step(
@@ -72,8 +74,9 @@ machine has_const_or_value_param_step(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index >= params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index >= params.length {
         true -> false,
         false -> {
             let kind: DataParamKind = params[index];
@@ -87,7 +90,8 @@ machine has_const_or_value_param_step(
                 false -> has_const_or_value_param_step(params, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -98,7 +102,7 @@ public machine is_synthesizable_generic_data(
     has_conformance_bounds: bool8,
     is_core_content_builtin_algebra: bool8
 ) -> bool8 {
-    match params.length == 0u64 {
+    let outcome: bool8 = match params.length == 0u64 {
         true -> false,
         false -> {
             match has_conformance_bounds {
@@ -111,7 +115,8 @@ public machine is_synthesizable_generic_data(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -124,7 +129,7 @@ public machine classify_domain_index_telescope(
     target_is_named: bool8,
     target_name_hash: u64
 ) -> DomainIndexTelescope {
-    match params.length == 0u64 {
+    let outcome: DomainIndexTelescope = match params.length == 0u64 {
         true -> DomainIndexTelescope { index_start: 0u64, generic_carrier: false },
         false -> {
             let first_kind: DataParamKind = params[0u64];
@@ -146,7 +151,8 @@ public machine classify_domain_index_telescope(
                 false -> DomainIndexTelescope { index_start: 0u64, generic_carrier: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lifetimes_equal_step(
@@ -155,8 +161,9 @@ machine lifetimes_equal_step(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> true,
         false -> {
             match left[index] == right[index] {
@@ -164,7 +171,8 @@ machine lifetimes_equal_step(
                 true -> lifetimes_equal_step(left, right, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -179,7 +187,7 @@ public machine plan_lifetime_canonicalization(
     outer_lifetime_params: @[u64],
     outer_lifetime_args: @[u64]
 ) -> LifetimeCanonOutcome {
-    match is_synthesized_lifetime_instance {
+    let outcome: LifetimeCanonOutcome = match is_synthesized_lifetime_instance {
         false -> LifetimeCanonOutcome::Unchanged,
         true -> {
             match outer_lifetime_params.length != outer_lifetime_args.length {
@@ -202,7 +210,8 @@ public machine plan_lifetime_canonicalization(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_prior_instance_step(
@@ -213,8 +222,9 @@ machine find_prior_instance_step(
 ) -> u64
     requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index >= rows.length {
         true -> rows.length,
         false -> {
             let row: SynthesizedInstanceRow = rows[index];
@@ -227,7 +237,8 @@ machine find_prior_instance_step(
                 false -> find_prior_instance_step(rows, template_id, arg_identity_hash, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_display_name_step(
@@ -236,8 +247,9 @@ machine has_display_name_step(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index >= rows.length {
         true -> false,
         false -> {
             let row: SynthesizedInstanceRow = rows[index];
@@ -246,7 +258,8 @@ machine has_display_name_step(
                 false -> has_display_name_step(rows, display_name_hash, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -266,7 +279,7 @@ public machine plan_closed_instance_rewrite(
     let prior_idx: u64 = find_prior_instance_step(existing, template_id, arg_identity_hash, 0u64);
     let needs_const: bool8 = has_const_or_value_param_step(template_params, 0u64);
     let needs_facts: bool8 = requires_fact_count > 0u64;
-    match prior_idx < existing.length {
+    let outcome: InstanceSynthesisPlan = match prior_idx < existing.length {
         true ->
             InstanceSynthesisPlan {
                 action: InstanceRewriteAction::ReusePrior,
@@ -303,7 +316,8 @@ public machine plan_closed_instance_rewrite(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data InstanceMaterializationTables [copy] {
@@ -349,14 +363,15 @@ public machine classify_round_storage_demand(
     identity_positions_count: u64,
     has_unseen_application: bool8
 ) -> RoundStorageDemand {
-    match identity_positions_count == 0u64 {
+    let outcome: RoundStorageDemand = match identity_positions_count == 0u64 {
         true -> RoundStorageDemand::BreakEmptyRound,
         false ->
             match has_unseen_application {
                 false -> RoundStorageDemand::ReuseOnlySkipStorageSet,
                 true -> RoundStorageDemand::MaterializeStorageSet
             }
-    }
+    };
+    outcome
 }
 
 public data PostSynthesisRelabelPlan [copy] {

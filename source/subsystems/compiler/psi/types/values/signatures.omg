@@ -39,16 +39,18 @@ machine find_param_step(
 ) -> u64
     requires parameter_index <= parameter_count
     requires parameter_count <= parameters.length
-    terminates by parameter_count - parameter_index {
-    transition parameter_index == parameter_count {
+    terminates by parameter_count - parameter_index
+{
+    let outcome: u64 = match parameter_index == parameter_count {
         true -> NOT_FOUND,
         false -> {
-            transition parameters[parameter_index].place == place {
+            match parameters[parameter_index].place == place {
                 true -> parameter_index,
                 false -> find_param_step(parameters, parameter_index + 1u64, parameter_count, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_param_by_place(
@@ -56,7 +58,8 @@ public machine find_param_by_place(
     parameter_count: u64,
     place: u64
 ) -> u64
-    requires parameter_count <= parameters.length {
+    requires parameter_count <= parameters.length
+{
     find_param_step(parameters, 0u64, parameter_count, place)
 }
 
@@ -76,7 +79,7 @@ public machine ref_origin_has_parameter(
 public machine ref_origin_access(
     offset: StructuralRefOrigin
 ) -> u8 {
-    match offset.kind == ORIGIN_UPGRADED_PARAMETER {
+    transition offset.kind == ORIGIN_UPGRADED_PARAMETER {
         true -> ACCESS_MUTABLE,
         false -> offset.access
     }

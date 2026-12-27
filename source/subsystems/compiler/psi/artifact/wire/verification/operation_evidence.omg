@@ -110,27 +110,28 @@ machine read_bundle(
     let fingerprint: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, @mutable position, 32);
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable position);
     let start: u64 = position.offset;
-    transition {
+    let outcome: Receipt = match {
         header.status != |cursor|::HEADER_OK || !fingerprint.ok || !count.ok || start >= bytes.length -> Receipt::Invalid,
         module.vocabulary_marker != 143u16 || !matches_digest(bytes, fingerprint.start, @module.program_fingerprint[..]) -> Receipt::Invalid,
         _ -> {
             let table: @[u8] = @bytes[start..];
             let size: |varint|::Number = |varint|::get(table, 0);
             let seals: u64 = count.value as u64;
-            transition {
+            match {
                 !size.ok || seals > size.value / 48 || (seals == 0 && size.value != 0) -> Receipt::Invalid,
                 size.value > rows.length || !charge(work, size.value) -> Receipt::ResourceLimit,
                 _ -> {
                     let decoded: |packed|::Read = |packed|::read(table, rows, dictionary, model, stream);
                     let end: u64 = decoded.length;
-                    transition !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
+                    match !decoded.ok || decoded.next != table.length || end != size.value || end > rows.length {
                         true -> Receipt::Invalid,
                         false -> receive_rows(@rows[..end], machines, seals, scratch, goals, work)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine receive_rows(
@@ -182,7 +183,7 @@ machine clear_index(
     requires index <= keys.length
     terminates by keys.length - index
 {
-    transition index < keys.length {
+    match index < keys.length {
         false -> {},
         true -> {
             keys[index] = |prefix|::IdentitySlot { .. };
@@ -194,7 +195,7 @@ machine clear_index(
             };
             clear_index(keys, goals, index + 1)
         }
-    }
+    };
 }
 
 machine matches_digest(
@@ -210,29 +211,31 @@ machine owns_record(
     owner: u64,
     ordinal: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > machines.length / 128 -> false,
         _ -> {
             let offset: u64 = (owner - 1) *% 128;
-            transition offset <= machines.length {
+            match offset <= machines.length {
                 false -> false,
                 true -> includes(@machines[offset..], ordinal)
             }
         }
-    }
+    };
+    outcome
 
     machine includes(
         row: @[u8],
         record: u64
     ) -> bool8 {
-        transition row.length >= 128 {
+        let outcome: bool8 = match row.length >= 128 {
             false -> false,
             true -> {
                 let first: u64 = |bytes_le|::load_u32_le(row, 8) as u64;
                 let length: u64 = |bytes_le|::load_u32_le(row, 12) as u64;
                 record >= first && record -% first < length
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -253,13 +256,13 @@ machine read_seals(
     terminates by remaining
 {
     let start: u64 = reader.offset;
-    transition {
+    let outcome: u8 = match {
         remaining == 0 && start == bytes.length -> |codec|::CODEC_OK,
         remaining == 0 -> |codec|::CODEC_ERR_TRAILING_BYTES,
         _ -> {
             let status: u8 = read_parts(reader, bytes, proof_scratch, slots, goals, previous, work);
             let end: u64 = reader.offset;
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 machines.length != 0 && !owns_record(machines, previous.start, count - remaining) -> |codec|::CODEC_ERR_NON_CANONICAL_ENCODING,
                 end < start || end > bytes.length || bytes.length - end < 32 -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -279,7 +282,8 @@ machine read_seals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_parts(
@@ -293,12 +297,12 @@ machine read_parts(
 ) -> u8 {
     let owner: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         owner.status != |codec|::CODEC_OK -> owner.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
         _ -> {
             let key: |wire|::ReadU64Result = remember(slots, previous, owner.value, obligation.value, work);
-            transition key.status == |codec|::CODEC_OK {
+            match key.status == |codec|::CODEC_OK {
                 false -> key.status,
                 true -> {
                     let start: u64 = reader.offset;
@@ -315,7 +319,8 @@ machine read_parts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_payload_framed(
@@ -334,10 +339,10 @@ machine read_payload_framed(
         true -> |tables|::read_list_framed_with_scratch(reader, bytes, @mutable proof_scratch.prop),
         false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
     };
-    match axioms.status == |codec|::CODEC_OK {
+    let outcome: u8 = match axioms.status == |codec|::CODEC_OK {
         true -> {
             let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope_framed(reader, bytes, proof_scratch);
-            transition {
+            match {
                 proof.status != |codec|::CODEC_OK -> proof.status,
                 proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
@@ -348,7 +353,8 @@ machine read_payload_framed(
             }
         },
         false -> axioms.status
-    }
+    };
+    outcome
 }
 
 // The producer checks its proof bytes before fingerprinting them. Receipt
@@ -378,12 +384,12 @@ machine read_payload(
         true -> |tables|::read_list(reader, bytes, |tables|::ListKind::Claims),
         false -> |wire|::ReadU64Result { status: assumptions.status, value: 0 }
     };
-    match axioms.status == |codec|::CODEC_OK {
+    let outcome: u8 = match axioms.status == |codec|::CODEC_OK {
         true -> {
             // Match Rust bounded/proof::check_proof_evidence on the root
             // statement. Both propositions have canonical table encodings.
             let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(reader, bytes, check_steps);
-            transition {
+            match {
                 proof.status != |codec|::CODEC_OK -> proof.status,
                 proof.required.assumptions > assumptions.value || proof.required.axioms > axioms.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 start > end || end > bytes.length || proof.conclusion_start > proof.conclusion_end || proof.conclusion_end > bytes.length ->
@@ -394,7 +400,8 @@ machine read_payload(
             }
         },
         false -> axioms.status
-    }
+    };
+    outcome
 }
 
 // Index full-width pairs in the prefix reader's retired hash slots.
@@ -407,9 +414,9 @@ machine remember(
     obligation: u64,
     work: @mutable |loading|::LoadAccount
 ) -> |wire|::ReadU64Result {
-    transition {
+    let outcome: |wire|::ReadU64Result = match {
         slots.length == 0 -> {
-            transition {
+            match {
                 owner == previous.start && obligation == previous.end -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
                 owner < previous.start || (owner == previous.start && obligation < previous.end) ->
                     |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 },
@@ -423,7 +430,7 @@ machine remember(
         _ -> {
             let position: ProbeResult = bucket(slots, owner, obligation, false, work);
             let index: u64 = position.index;
-            transition {
+            match {
                 position.exhausted || index >= slots.length -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, value: 0 },
                 slots[index].start != 0 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ENCODING, value: 0 },
                 _ -> {
@@ -433,7 +440,8 @@ machine remember(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProbeResult [copy] {
@@ -466,7 +474,7 @@ machine hash_bucket_start(
 ) -> u64
     requires capacity > 0u64
 {
-    match (capacity & (capacity - 1u64)) == 0u64 {
+    transition (capacity & (capacity - 1u64)) == 0u64 {
         true -> hash & (capacity - 1u64),
         false -> hash % capacity
     }
@@ -482,10 +490,11 @@ machine bucket(
     work: @mutable |loading|::LoadAccount
 ) -> ProbeResult {
     let capacity: u64 = slots.length;
-    transition {
+    let outcome: ProbeResult = match {
         capacity == 0 -> ProbeResult { index: capacity, exhausted: false },
         _ -> probe(slots, owner, identity, machine_local, hash_bucket_start(identity_hash(owner, identity), capacity), capacity, work)
-    }
+    };
+    outcome
 
     machine probe(
         slots: @[|prefix|::IdentitySlot],
@@ -498,7 +507,7 @@ machine bucket(
     ) -> ProbeResult
         terminates by remaining
     {
-        transition {
+        let outcome: ProbeResult = match {
             remaining == 0 || index >= slots.length -> ProbeResult { index: slots.length, exhausted: false },
             !charge(work, 1) -> ProbeResult { index: slots.length, exhausted: true },
             slots[index].start == 0 || (machine_local && slots[index].start != owner) || (slots[index].start == owner && slots[index].end == identity) ->
@@ -510,7 +519,8 @@ machine bucket(
                 };
                 probe(slots, owner, identity, machine_local, next, remaining - 1, work)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -590,13 +600,13 @@ machine clear_site_u64_slice(
     requires index <= words.length
     terminates by words.length - index
 {
-    transition index < words.length {
+    match index < words.length {
         true -> {
             words[index] = 0u64;
             clear_site_u64_slice(words, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Reset a reused SiteMatches summary (scalars + 1 KiB seen table).
@@ -640,13 +650,13 @@ public machine reset_site_operation_index(
         requires index <= words.length
         terminates by words.length - index
     {
-        transition index < words.length {
+        match index < words.length {
             true -> {
                 words[index].owner = 0u64;
                 clear_dense_ops(words, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_sparse_ops(
@@ -656,13 +666,13 @@ public machine reset_site_operation_index(
         requires index <= slots.length
         terminates by slots.length - index
     {
-        transition index < slots.length {
+        match index < slots.length {
             true -> {
                 slots[index].start = 0u64;
                 clear_sparse_ops(slots, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -683,13 +693,14 @@ machine value_slot(
     identity: u64
 ) -> u64 {
     let capacity: u64 = values.length;
-    match capacity == 0 {
+    let outcome: u64 = match capacity == 0 {
         true -> capacity,
         false -> {
             let start: u64 = hash_bucket_start(identity_hash(sites.owner, identity), capacity);
             probe(values, sites, identity, start, capacity)
         }
-    }
+    };
+    outcome
 
     machine probe(
         values: @[ValueSlot],
@@ -700,7 +711,7 @@ machine value_slot(
     ) -> u64
         terminates by remaining
     {
-        transition {
+        let outcome: u64 = match {
             remaining == 0 || index >= values.length -> values.length,
             !charge(@mutable sites.work, 1) -> {
                 sites.exhausted = true;
@@ -714,7 +725,8 @@ machine value_slot(
                 };
                 probe(values, sites, identity, next, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -724,11 +736,11 @@ public machine declare_value(
     identity: u64,
     scalar: |places|::ScalarTypeWire
 ) {
-    transition {
+    match {
         sites.owner == 0 || values.length == 0 || sites.exhausted || sites.duplicate_value -> {},
         _ -> {
             let index: u64 = value_slot(@values[..], sites, identity);
-            transition {
+            match {
                 index >= values.length -> {
                     sites.exhausted = true;
                 },
@@ -753,7 +765,7 @@ public machine declare_value(
                 }
             }
         }
-    }
+    };
 }
 
 machine same_type(
@@ -773,13 +785,13 @@ public machine require_scalar(
     expected: |places|::ScalarTypeWire
 ) -> u8 {
     sites.uses_call_operands = true;
-    transition {
+    let outcome: u8 = match {
         sites.exhausted -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
         identity == 0 || expected.tag == 0 || (expected.tag == |places|::SCALAR_CALLABLE && expected.contract_id == 0) || sites.owner == 0 || sites.duplicate_value ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let index: u64 = value_slot(@values[..], sites, identity);
-            transition {
+            match {
                 index >= values.length -> |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
                 values[index].owner == sites.owner && !same_type(values[index].scalar_type, expected) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 values[index].owner == sites.owner -> |codec|::CODEC_OK,
@@ -797,7 +809,8 @@ public machine require_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Link only this machine's matched goals. A machine with no such goal
@@ -811,7 +824,7 @@ public machine bind_operands(
     terminates by remaining
 {
     let head: u64 = sites.goal_head;
-    transition {
+    match {
         head == 0 || sites.exhausted || sites.ambiguous -> {},
         head > goals.length || remaining == 0 || sites.duplicate_value -> {
             sites.ambiguous = true;
@@ -824,7 +837,7 @@ public machine bind_operands(
                 true -> left,
                 false -> value_slot(values, sites, link.site.right)
             };
-            transition {
+            match {
                 left >= values.length || last >= values.length -> {
                     sites.ambiguous = true;
                 },
@@ -840,7 +853,7 @@ public machine bind_operands(
                         sign: second.scalar_type.sub_tag,
                         width: second.scalar_type.width_bits
                     };
-                    transition {
+                    match {
                         first.owner != sites.owner || second.owner != sites.owner || first.pending || second.pending -> {
                             sites.ambiguous = true;
                         },
@@ -856,7 +869,7 @@ public machine bind_operands(
                 }
             }
         }
-    }
+    };
 }
 
 // Use the same count and address rules as scalar term formation. Equal
@@ -866,7 +879,7 @@ public machine admits_operands(
 ) -> bool8 {
     let row: |scalar|::ProofBearingRow = |scalar|::row_for_tag(site.operation);
     let result: IntegerCarrier = IntegerCarrier { sign: site.sign, width: site.width };
-    transition {
+    let outcome: bool8 = match {
         !row.valid || site.first.sign == 0 || site.last.sign == 0 -> false,
         row.operands == |scalar|::OPERANDS_EXACT_CAST && (site.right != 0 || site.first.sign != site.last.sign || site.first.width != site.last.width) -> false,
         site.sign == |places|::INT_WIRE_ADDRESS || site.first.sign == |places|::INT_WIRE_ADDRESS || site.last.sign == |places|::INT_WIRE_ADDRESS ->
@@ -875,7 +888,8 @@ public machine admits_operands(
         site.first.sign != site.sign || site.first.width != site.width -> false,
         row.operands == |scalar|::OPERANDS_SHIFT -> true,
         _ -> site.last.sign == site.sign && site.last.width == site.width
-    }
+    };
+    outcome
 }
 
 machine operand_type(
@@ -905,7 +919,7 @@ public machine observe_operation(
 ) {
     let word: u64 = operation / 64;
     let sealed: bool8 = sites.matched > matched_before;
-    transition {
+    match {
         sites.owner == 0 || sites.exhausted || sites.ambiguous -> {},
         word >= dense_ops.length -> observe_sparse_operation(sites, sparse_ops, sparse_sealed, operation, sealed),
         !charge(@mutable sites.work, 1) -> {
@@ -918,7 +932,7 @@ public machine observe_operation(
                 true -> bit,
                 false -> 0
             };
-            transition {
+            match {
                 previous.owner != sites.owner -> {
                     dense_ops[word] = OperationWord { owner: sites.owner, present: bit, sealed: seal };
                 },
@@ -931,7 +945,7 @@ public machine observe_operation(
                 }
             }
         }
-    }
+    };
 
     machine observe_sparse_operation(
         sites: @mutable SiteMatches,
@@ -946,7 +960,7 @@ public machine observe_operation(
         let slot: u64 = position.index;
         let word: u64 = slot / 64;
         let bit: u64 = 1u64 << (slot % 64);
-        transition {
+        match {
             position.exhausted || slot >= sparse_ops.length || word >= sparse_sealed.length -> {
                 sites.exhausted = true;
             },
@@ -960,7 +974,7 @@ public machine observe_operation(
                     false -> sparse_sealed[word] & ~bit
                 };
             }
-        }
+        };
     }
 }
 
@@ -985,18 +999,18 @@ public machine integer_seal(
     obligation: u64,
     work: @mutable |loading|::LoadAccount
 ) -> IntegerSeal {
-    transition {
+    let outcome: IntegerSeal = match {
         owner == 0 || operation == 0 || obligation == 0 || keys.length > goals.length -> IntegerSeal::Invalid,
         _ -> {
             let position: ProbeResult = seal_position(keys, owner, obligation, work);
             let index: u64 = position.index;
-            transition {
+            match {
                 position.exhausted -> IntegerSeal::ResourceLimit,
                 index >= keys.length -> IntegerSeal::Unsealed,
                 _ -> {
                     let link: GoalLink = goals[index];
                     let start: u64 = link.fingerprint_start;
-                    transition {
+                    match {
                         link.psi_block != 0 || link.psi_operation != operation || link.site.operation == 0 || link.start >= start -> IntegerSeal::Invalid,
                         start > section.length || section.length - start < 32 -> IntegerSeal::Invalid,
                         _ -> IntegerSeal::Sealed {
@@ -1006,7 +1020,8 @@ public machine integer_seal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Runtime projections are matched by the structural path reader. They
@@ -1100,14 +1115,14 @@ public machine match_index(
     sites: @mutable SiteMatches,
     obligation: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         sites.owner == 0 || keys.length == 0 || sites.exhausted -> keys.length,
         _ -> {
             let owner: u64 = sites.owner;
             let position: ProbeResult = seal_position(keys, owner, obligation, @mutable sites.work);
             let index: u64 = position.index;
             let word: u64 = index / 64;
-            transition {
+            match {
                 position.exhausted -> {
                     sites.exhausted = true;
                     keys.length
@@ -1120,7 +1135,7 @@ public machine match_index(
                 _ -> {
                     let bit: u64 = 1u64 << (index % 64);
                     let previous: u64 = sites.seen[word];
-                    transition {
+                    match {
                         (previous & bit) != 0 -> {
                             sites.ambiguous = true;
                             keys.length
@@ -1135,7 +1150,8 @@ public machine match_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine charge(
@@ -1189,7 +1205,7 @@ public machine finish_site_matches(
         requires index <= keys.length
         terminates by keys.length - index
     {
-        transition index < keys.length {
+        let outcome: SealAttachmentOutcome = match index < keys.length {
             false ->
                 match sites.matched == expected_seals {
                     true -> SealAttachmentOutcome {
@@ -1212,7 +1228,7 @@ public machine finish_site_matches(
                     true -> scan_unowned(keys, sites, expected_seals, index + 1),
                     false -> {
                         let word: u64 = index / 64;
-                        transition word >= sites.seen.length {
+                        match word >= sites.seen.length {
                             true ->
                                 SealAttachmentOutcome {
                                     status: |codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED,
@@ -1237,6 +1253,7 @@ public machine finish_site_matches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

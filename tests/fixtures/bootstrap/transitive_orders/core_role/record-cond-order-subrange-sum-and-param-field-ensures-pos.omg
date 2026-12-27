@@ -19,18 +19,19 @@ machine push_item(items: @mutable [u64], meta: Meta, id: u64) -> Meta
     ensures result.depth == meta.depth
     ensures meta.depth == 0u64 || result.count == meta.count + 1u64
 {
-    match meta.depth == 0u64 {
+    let outcome: Meta = match meta.depth == 0u64 {
         true -> meta,
         false -> {
             items[meta.count] = id;
             Meta { depth: meta.depth, count: meta.count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 machine shrink(buf: @mutable [u64]) -> u64
     ensures result <= buf.length
 {
-    match buf.length > 0u64 { true -> buf.length - 1u64, false -> 0u64 }
+    transition buf.length > 0u64 { true -> buf.length - 1u64, false -> 0u64 }
 }
 machine compact_span(items: @mutable [u64], start: u64, meta: Meta) -> Span
     requires start < meta.count && meta.count <= items.length
@@ -43,7 +44,7 @@ machine pop_frame(meta: Meta) -> Meta
     ensures result.depth <= meta.depth
     ensures result.count <= meta.count
 {
-    match meta.depth > 0u64 {
+    transition meta.depth > 0u64 {
         true -> Meta { depth: meta.depth - 1u64, count: meta.count },
         false -> meta
     }
@@ -54,7 +55,7 @@ machine main() -> u8 {
     let m0: Meta = Meta { depth: 0u64, count: 0u64 };
     let noop: Meta = push_item(@mutable items[..], m0, 99u64);
     let m1: Meta = push_frame(@mutable starts[..], m0);
-    match m1.count < 4u64 {
+    let outcome: u8 = match m1.count < 4u64 {
         false -> 2u8,
         true -> {
             let m2: Meta = push_item(@mutable items[..], m1, 11u64);
@@ -76,5 +77,6 @@ machine main() -> u8 {
                 }
             }
         }
-    }
+    };
+    outcome
 }

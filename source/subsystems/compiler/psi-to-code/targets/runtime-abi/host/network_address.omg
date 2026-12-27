@@ -38,14 +38,15 @@ public machine classful_local_address(
     stored: u32
 ) -> u32 {
     let value: u32 = swap_bytes_u32(stored);
-    match (value & 2147483648u32) == 0u32 {
+    let outcome: u32 = match (value & 2147483648u32) == 0u32 {
         true -> value & 16777215u32,
         _ ->
             match (value & 3221225472u32) == 2147483648u32 {
                 true -> value & 65535u32,
                 _ -> value & 255u32
             }
-    }
+    };
+    outcome
 }
 
 public machine host_internet_address_make(

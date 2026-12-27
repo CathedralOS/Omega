@@ -17,7 +17,7 @@ public machine emit_structural_scalar_field_read(
     signed: bool8,
     dst_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 12u8, base_ptr_reg);
@@ -36,7 +36,8 @@ public machine emit_structural_scalar_field_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19883` `StructuralScalarFieldStore`: writes a 1/2/4/8-byte LE scalar
@@ -50,7 +51,7 @@ public machine emit_structural_scalar_field_store(
     value_reg: u8,
     width_bytes: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || value_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || value_reg >= 32u8 || |mem|::atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 13u8, value_reg);
@@ -64,7 +65,8 @@ public machine emit_structural_scalar_field_store(
             };
             |mem|::store_le_from_reg(table, out, 12u8, 13u8, width_bytes)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19897` `establish_case` prefix: zeroes `total_byte_size` bytes at
@@ -83,16 +85,16 @@ public machine emit_sum_establish_tag(
     case_ordinal: u64,
     case_selector: u64
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL {
         true -> false,
         false -> {
             let tag_width_u64: u64 = tag_byte_size as u64;
             let tag_end: u64 = tag_byte_offset +| tag_width_u64;
             let tag_bounds_ok: bool8 = |mem|::atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size
                 && tag_end - tag_byte_offset == tag_width_u64;
-            transition discriminant_kind == ALPHA_SUM_TAGGED {
+            match discriminant_kind == ALPHA_SUM_TAGGED {
                 true -> {
-                    transition !tag_bounds_ok {
+                    match !tag_bounds_ok {
                         true -> false,
                         false -> {
                             match |mem|::emit_zero_words(table, out, base_ptr_reg, total_byte_size) {
@@ -107,14 +109,15 @@ public machine emit_sum_establish_tag(
                 },
                 false -> {
                     // ALPHA_SUM_ZERO_SENTINEL: only ordinals 0 (zero sentinel) and 1 (non-zero payload) are valid.
-                    transition case_ordinal > 1u64 || !tag_bounds_ok {
+                    match case_ordinal > 1u64 || !tag_bounds_ok {
                         true -> false,
                         false -> |mem|::emit_zero_words(table, out, base_ptr_reg, total_byte_size)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19897` `case_membership`: evaluates whether the sum at `base_ptr_reg`
@@ -131,16 +134,16 @@ public machine emit_sum_case_membership(
     case_tag: u64,
     dst_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
-            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
+            match discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
                 true -> false,
                 false -> {
                     match emit_structural_scalar_field_read(table, out, base_ptr_reg, tag_byte_offset, tag_byte_size, false, 13u8) {
                         false -> false,
                         true -> {
-                            transition discriminant_kind == ALPHA_SUM_TAGGED {
+                            match discriminant_kind == ALPHA_SUM_TAGGED {
                                 true -> {
                                     |tape|::immediate(table, out, dst_reg, 0u64);
                                     |tape|::immediate(table, out, 3u8, case_tag);
@@ -154,7 +157,7 @@ public machine emit_sum_case_membership(
                                     true
                                 },
                                 false -> {
-                                    transition case_tag == 0u64 {
+                                    match case_tag == 0u64 {
                                         true -> {
                                             |tape|::immediate(table, out, dst_reg, 0u64);
                                             |tape|::byte(table, out, |tape|::JZ);
@@ -187,7 +190,8 @@ public machine emit_sum_case_membership(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data AlphaCaseArm [copy] {
@@ -201,16 +205,18 @@ machine validate_sum_case_arms_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= arms.length
-    terminates by arms.length - cursor {
-    transition cursor == arms.length {
+    terminates by arms.length - cursor
+{
+    let outcome: bool8 = match cursor == arms.length {
         true -> true,
         false -> {
-            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && arms[cursor].case_tag > 1u64 {
+            match discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && arms[cursor].case_tag > 1u64 {
                 true -> false,
                 false -> validate_sum_case_arms_loop(discriminant_kind, arms, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_sum_case_arms_loop(
@@ -221,8 +227,9 @@ machine emit_sum_case_arms_loop(
     cursor: u64
 )
     requires cursor <= arms.length
-    terminates by arms.length - cursor {
-    transition cursor == arms.length {
+    terminates by arms.length - cursor
+{
+    match cursor == arms.length {
         true -> {},
         false -> {
             let arm: AlphaCaseArm = arms[cursor];
@@ -252,7 +259,7 @@ machine emit_sum_case_arms_loop(
             };
             emit_sum_case_arms_loop(table, out, discriminant_kind, arms, cursor + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `#19897` `emit_case_dispatch` branch table: loads the unsigned LE sum
@@ -269,10 +276,10 @@ public machine emit_sum_case_dispatch(
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
-            transition !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
+            match !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
                 true -> false,
                 false -> {
                     match emit_structural_scalar_field_read(table, out, base_ptr_reg, tag_byte_offset, tag_byte_size, false, 13u8) {
@@ -286,7 +293,8 @@ public machine emit_sum_case_dispatch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -321,7 +329,8 @@ data BindingValidationSummary [copy] {
 machine word_aligned_bytes(
     byte_size: u64
 ) -> u64
-    requires byte_size <= 18446744073709551608u64 {
+    requires byte_size <= 18446744073709551608u64
+{
     let words: u64 = (byte_size + 7u64) / 8u64;
     words * 8u64
 }
@@ -336,8 +345,9 @@ machine validate_structural_bindings_loop(
     requires cursor <= bindings.length
     requires owned_count <= 2u64
     requires staging_regs <= 256u64
-    terminates by bindings.length - cursor {
-    transition cursor == bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: BindingValidationSummary = match cursor == bindings.length {
         true -> BindingValidationSummary {
                 ok: true,
                 owned_count: owned_count,
@@ -346,7 +356,7 @@ machine validate_structural_bindings_loop(
             },
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
-            transition binding.dst_slot_ptr_reg >= 32u8 || binding.src_ptr_reg >= 32u8 {
+            match binding.dst_slot_ptr_reg >= 32u8 || binding.src_ptr_reg >= 32u8 {
                 true -> BindingValidationSummary {
                         ok: false,
                         owned_count: 0u64,
@@ -354,13 +364,13 @@ machine validate_structural_bindings_loop(
                         required_staging_regs: 0u64
                     },
                 false -> {
-                    transition {
+                    match {
                         binding.binding_kind == ALPHA_BIND_OWNED -> {
                             let next_owned: u64 = match owned_count < 2u64 {
                                 true -> owned_count + 1u64,
                                 false -> 2u64
                             };
-                            transition binding.byte_size == 0u64 {
+                            match binding.byte_size == 0u64 {
                                 true -> validate_structural_bindings_loop(bindings, cursor + 1u64, next_owned, scratch_bytes, staging_regs),
                                 false -> {
                                     let too_large: bool8 = binding.byte_size > 18446744073709551608u64;
@@ -368,7 +378,7 @@ machine validate_structural_bindings_loop(
                                         true -> 0u64,
                                         false -> word_aligned_bytes(binding.byte_size)
                                     };
-                                    transition too_large || aligned > 18446744073709551615u64 - scratch_bytes {
+                                    match too_large || aligned > 18446744073709551615u64 - scratch_bytes {
                                         true ->
                                             BindingValidationSummary {
                                                 ok: false,
@@ -382,7 +392,7 @@ machine validate_structural_bindings_loop(
                             }
                         },
                         binding.binding_kind == ALPHA_BIND_BORROWED -> {
-                            transition (binding.dst_requires_mutable && binding.src_is_readonly) || staging_regs >= 256u64 {
+                            match (binding.dst_requires_mutable && binding.src_is_readonly) || staging_regs >= 256u64 {
                                 true -> BindingValidationSummary {
                                         ok: false,
                                         owned_count: 0u64,
@@ -394,7 +404,7 @@ machine validate_structural_bindings_loop(
                         },
                         binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
                             let scalar_invalid: bool8 = !binding.src_is_scalar_descriptor && |mem|::atomic_width_bits(binding.scalar_width_bytes) == 0u16;
-                            transition (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_regs > 254u64 {
+                            match (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_regs > 254u64 {
                                 true -> BindingValidationSummary {
                                         ok: false,
                                         owned_count: 0u64,
@@ -414,7 +424,8 @@ machine validate_structural_bindings_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_stage_borrowed_bindings_loop(
@@ -425,14 +436,15 @@ machine emit_stage_borrowed_bindings_loop(
     next_staging: u64
 ) -> bool8
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor {
-    transition cursor == bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: bool8 = match cursor == bindings.length {
         true -> true,
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
-            transition {
+            match {
                 binding.binding_kind == ALPHA_BIND_BORROWED -> {
-                    transition next_staging >= 256u64 {
+                    match next_staging >= 256u64 {
                         true -> false,
                         false -> {
                             let stage_reg: u8 = next_staging as u8;
@@ -442,7 +454,7 @@ machine emit_stage_borrowed_bindings_loop(
                     }
                 },
                 binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
-                    transition next_staging > 254u64 {
+                    match next_staging > 254u64 {
                         true -> false,
                         false -> {
                             let stage_addr: u8 = next_staging as u8;
@@ -468,7 +480,8 @@ machine emit_stage_borrowed_bindings_loop(
                 _ -> emit_stage_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_single_owned_binding_loop(
@@ -478,12 +491,13 @@ machine emit_single_owned_binding_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor {
-    transition cursor == bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: bool8 = match cursor == bindings.length {
         true -> true,
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
-            transition binding.binding_kind == ALPHA_BIND_OWNED {
+            match binding.binding_kind == ALPHA_BIND_OWNED {
                 false -> emit_single_owned_binding_loop(table, out, bindings, cursor + 1u64),
                 true -> {
                     match binding.byte_size > 0u64 && binding.dst_slot_ptr_reg != binding.src_ptr_reg {
@@ -493,7 +507,8 @@ machine emit_single_owned_binding_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_owned_scratch_pass_loop(
@@ -509,19 +524,20 @@ machine emit_owned_scratch_pass_loop(
     requires cursor <= bindings.length
     requires scratch_ptr_reg < 32u8
     requires scratch_cursor <= scratch_capacity
-    terminates by bindings.length - cursor {
-    transition cursor == bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: bool8 = match cursor == bindings.length {
         true -> true,
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
-            transition binding.binding_kind != ALPHA_BIND_OWNED || binding.byte_size == 0u64 {
+            match binding.binding_kind != ALPHA_BIND_OWNED || binding.byte_size == 0u64 {
                 true -> emit_owned_scratch_pass_loop(table, out, bindings, cursor + 1u64, scratch_ptr_reg, scratch_cursor, scratch_capacity, copy_into_scratch),
                 false -> {
-                    transition binding.byte_size > 18446744073709551608u64 {
+                    match binding.byte_size > 18446744073709551608u64 {
                         true -> false,
                         false -> {
                             let aligned: u64 = word_aligned_bytes(binding.byte_size);
-                            transition aligned > scratch_capacity - scratch_cursor {
+                            match aligned > scratch_capacity - scratch_cursor {
                                 true -> false,
                                 false -> {
                                     |tape|::pair(table, out, |tape|::MOV, 14u8, scratch_ptr_reg);
@@ -536,7 +552,7 @@ machine emit_owned_scratch_pass_loop(
                                         true -> |mem|::emit_copy_ptr_bytes(table, out, 14u8, binding.src_ptr_reg, binding.byte_size),
                                         false -> |mem|::emit_copy_ptr_bytes(table, out, binding.dst_slot_ptr_reg, 14u8, binding.byte_size)
                                     };
-                                    transition !copied {
+                                    match !copied {
                                         true -> false,
                                         false ->
                                             emit_owned_scratch_pass_loop(
@@ -557,7 +573,8 @@ machine emit_owned_scratch_pass_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_commit_borrowed_bindings_loop(
@@ -568,14 +585,15 @@ machine emit_commit_borrowed_bindings_loop(
     next_staging: u64
 ) -> bool8
     requires cursor <= bindings.length
-    terminates by bindings.length - cursor {
-    transition cursor == bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: bool8 = match cursor == bindings.length {
         true -> true,
         false -> {
             let binding: AlphaStructuralBinding = bindings[cursor];
-            transition {
+            match {
                 binding.binding_kind == ALPHA_BIND_BORROWED -> {
-                    transition next_staging >= 256u64 {
+                    match next_staging >= 256u64 {
                         true -> false,
                         false -> {
                             let stage_reg: u8 = next_staging as u8;
@@ -585,7 +603,7 @@ machine emit_commit_borrowed_bindings_loop(
                     }
                 },
                 binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
-                    transition next_staging > 254u64 {
+                    match next_staging > 254u64 {
                         true -> false,
                         false -> {
                             let stage_addr: u8 = next_staging as u8;
@@ -602,7 +620,8 @@ machine emit_commit_borrowed_bindings_loop(
                 _ -> emit_commit_borrowed_bindings_loop(table, out, bindings, cursor + 1u64, next_staging)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19956` / `#19974` `emit_structural_bindings`: stages all borrowed
@@ -620,14 +639,14 @@ public machine emit_structural_bindings(
     scratch_ptr_reg: u8,
     scratch_byte_capacity: u64
 ) -> bool8 {
-    transition bindings.length == 0u64 {
+    let outcome: bool8 = match bindings.length == 0u64 {
         true -> true,
         false -> {
             let summary: BindingValidationSummary = validate_structural_bindings_loop(bindings, 0u64, 0u64, 0u64, 0u64);
             let start_staging: u64 = (ALPHA_FIRST_STAGING_REG as u64) + (staging_offset as u64);
             let staging_fits: bool8 = start_staging <= 256u64 && summary.required_staging_regs <= 256u64 - start_staging;
             let scratch_fits: bool8 = summary.owned_count < 2u64 || (scratch_ptr_reg < 32u8 && summary.required_scratch_bytes <= scratch_byte_capacity);
-            transition !summary.ok || !staging_fits || !scratch_fits {
+            match !summary.ok || !staging_fits || !scratch_fits {
                 true -> false,
                 false -> {
                     match emit_stage_borrowed_bindings_loop(table, out, bindings, 0u64, start_staging) {
@@ -651,7 +670,8 @@ public machine emit_structural_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19964` owned structural call argument staging:
@@ -669,18 +689,18 @@ public machine emit_structural_arg_stage(
     caller_copy_ptr_reg: u8,
     is_indirect: bool8
 ) -> bool8 {
-    transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 {
+    let outcome: bool8 = match src_ptr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
-            transition is_indirect {
+            match is_indirect {
                 false -> {
-                    transition byte_size > 8u64 {
+                    match byte_size > 8u64 {
                         true -> false,
                         false -> |mem|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, dst_reg)
                     }
                 },
                 true -> {
-                    transition caller_copy_ptr_reg >= 32u8 {
+                    match caller_copy_ptr_reg >= 32u8 {
                         true -> false,
                         false -> {
                             match |mem|::emit_copy_ptr_bytes(table, out, caller_copy_ptr_reg, src_ptr_reg, byte_size) {
@@ -695,7 +715,8 @@ public machine emit_structural_arg_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19964` structural function return lowering:
@@ -711,18 +732,18 @@ public machine emit_structural_return(
     sret_ptr_reg: u8,
     is_indirect: bool8
 ) -> bool8 {
-    transition src_ptr_reg >= 32u8 {
+    let outcome: bool8 = match src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            transition is_indirect {
+            match is_indirect {
                 false -> {
-                    transition byte_size > 8u64 {
+                    match byte_size > 8u64 {
                         true -> false,
                         false -> |mem|::emit_load_packed_bytes(table, out, src_ptr_reg, byte_size as u8, 0u8)
                     }
                 },
                 true -> {
-                    transition sret_ptr_reg >= 32u8 {
+                    match sret_ptr_reg >= 32u8 {
                         true -> false,
                         false -> {
                             match |mem|::emit_copy_ptr_bytes(table, out, sret_ptr_reg, src_ptr_reg, byte_size) {
@@ -737,7 +758,8 @@ public machine emit_structural_return(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -763,16 +785,18 @@ machine validate_case_indices_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= indices.length
-    terminates by indices.length - cursor {
-    transition cursor == indices.length {
+    terminates by indices.length - cursor
+{
+    let outcome: bool8 = match cursor == indices.length {
         true -> true,
         false -> {
-            transition indices[cursor].index_reg >= 32u8 {
+            match indices[cursor].index_reg >= 32u8 {
                 true -> false,
                 false -> validate_case_indices_loop(indices, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_case_pointer_slots_loop(
@@ -782,17 +806,19 @@ machine validate_case_pointer_slots_loop(
     leaf_index: u64
 ) -> bool8
     requires cursor <= pointer_slots.length && leaf_index <= index_count
-    terminates by pointer_slots.length - cursor {
-    transition cursor == pointer_slots.length {
+    terminates by pointer_slots.length - cursor
+{
+    let outcome: bool8 = match cursor == pointer_slots.length {
         true -> true,
         false -> {
             let slot: AlphaCasePointerSlot = pointer_slots[cursor];
-            transition slot.scalar_descriptor || slot.index_start < leaf_index || slot.index_start > slot.index_end || slot.index_end > index_count {
+            match slot.scalar_descriptor || slot.index_start < leaf_index || slot.index_start > slot.index_end || slot.index_end > index_count {
                 true -> false,
                 false -> validate_case_pointer_slots_loop(pointer_slots, index_count, cursor + 1u64, slot.index_end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scale_case_indices_range(
@@ -803,8 +829,9 @@ machine emit_scale_case_indices_range(
     end: u64
 )
     requires cursor <= end && end <= indices.length
-    terminates by end - cursor {
-    transition cursor == end {
+    terminates by end - cursor
+{
+    match cursor == end {
         true -> {},
         false -> {
             let index: AlphaRuntimeIndex = indices[cursor];
@@ -824,7 +851,7 @@ machine emit_scale_case_indices_range(
             };
             emit_scale_case_indices_range(table, out, indices, cursor + 1u64, end)
         }
-    }
+    };
 }
 
 machine emit_case_pointer_slots_loop(
@@ -837,12 +864,13 @@ machine emit_case_pointer_slots_loop(
 ) -> u64
     requires cursor <= pointer_slots.length && leaf_index <= indices.length
     ensures result <= indices.length
-    terminates by pointer_slots.length - cursor {
-    transition cursor == pointer_slots.length {
+    terminates by pointer_slots.length - cursor
+{
+    let outcome: u64 = match cursor == pointer_slots.length {
         true -> leaf_index,
         false -> {
             let slot: AlphaCasePointerSlot = pointer_slots[cursor];
-            transition slot.index_start <= slot.index_end && slot.index_end <= indices.length {
+            match slot.index_start <= slot.index_end && slot.index_end <= indices.length {
                 true -> {
                     emit_scale_case_indices_range(table, out, indices, slot.index_start, slot.index_end);
                     |views|::emit_flush_static_offset(table, out, 11u8, slot.byte_offset);
@@ -852,7 +880,8 @@ machine emit_case_pointer_slots_loop(
                 false -> leaf_index
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `emit_case_base_address`: starting from
@@ -869,10 +898,10 @@ public machine emit_case_base_address(
     indices: @[AlphaRuntimeIndex],
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            transition !validate_case_indices_loop(indices, 0u64) || !validate_case_pointer_slots_loop(pointer_slots, indices.length, 0u64, 0u64) {
+            match !validate_case_indices_loop(indices, 0u64) || !validate_case_pointer_slots_loop(pointer_slots, indices.length, 0u64, 0u64) {
                 true -> false,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, 11u8, base_ptr_reg);
@@ -883,7 +912,8 @@ public machine emit_case_base_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `case_membership_projected`: chases
@@ -902,10 +932,10 @@ public machine emit_sum_case_membership_projected(
     case_tag: u64,
     dst_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
-            transition discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
+            match discriminant_kind == ALPHA_SUM_ZERO_SENTINEL && case_tag > 1u64 {
                 true -> false,
                 false -> {
                     match emit_case_base_address(table, out, base_ptr_reg, pointer_slots, indices, 15u8) {
@@ -915,7 +945,8 @@ public machine emit_sum_case_membership_projected(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `emit_case_dispatch_projected`: chases
@@ -934,10 +965,10 @@ public machine emit_sum_case_dispatch_projected(
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || |mem|::atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
-            transition !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
+            match !validate_sum_case_arms_loop(discriminant_kind, arms, 0u64) {
                 true -> false,
                 false -> {
                     match emit_case_base_address(table, out, base_ptr_reg, pointer_slots, indices, 15u8) {
@@ -947,7 +978,8 @@ public machine emit_sum_case_dispatch_projected(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `copy_projected_into_local`: resolves
@@ -962,7 +994,7 @@ public machine emit_copy_projected_bytes(
     src_steps: @[|views|::AlphaPathStep],
     byte_size: u64
 ) -> bool8 {
-    transition dst_ptr_reg >= 32u8 || src_base_ptr_reg >= 32u8 {
+    let outcome: bool8 = match dst_ptr_reg >= 32u8 || src_base_ptr_reg >= 32u8 {
         true -> false,
         false -> {
             match |views|::emit_projected_path(table, out, src_base_ptr_reg, src_steps, 15u8) {
@@ -970,5 +1002,6 @@ public machine emit_copy_projected_bytes(
                 true -> |mem|::emit_copy_ptr_bytes(table, out, dst_ptr_reg, 15u8, byte_size)
             }
         }
-    }
+    };
+    outcome
 }

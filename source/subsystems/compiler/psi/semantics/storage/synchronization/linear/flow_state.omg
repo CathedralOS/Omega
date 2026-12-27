@@ -263,14 +263,15 @@ public machine path_eq(
     right: |tw|::PlacePath,
     projections: @[|tw|::Projection]
 ) -> bool8 {
-    match left.root != right.root || left.length != right.length {
+    let outcome: bool8 = match left.root != right.root || left.length != right.length {
         true -> false,
         false ->
             match left.length == 0u64 {
                 true -> true,
                 false -> |tw|::must_equal(left, right, projections)
             }
-    }
+    };
+    outcome
 }
 
 public machine projections_equal_slice(
@@ -281,8 +282,9 @@ public machine projections_equal_slice(
     cursor: u64
 ) -> bool8
     requires cursor <= length
-    terminates by length - cursor {
-    transition cursor >= length {
+    terminates by length - cursor
+{
+    let outcome: bool8 = match cursor >= length {
         true -> true,
         false ->
             match left_start <= projections.length && cursor < projections.length - left_start && right_start <= projections.length && cursor < projections.length - right_start {
@@ -296,7 +298,8 @@ public machine projections_equal_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine projections_start_with(
@@ -304,7 +307,7 @@ public machine projections_start_with(
     full: |tw|::PlacePath,
     prefix: |tw|::PlacePath
 ) -> bool8 {
-    match full.root != prefix.root || prefix.length > full.length {
+    transition full.root != prefix.root || prefix.length > full.length {
         true -> false,
         false -> projections_equal_slice(projections, full.start, prefix.start, prefix.length, 0u64)
     }
@@ -316,8 +319,9 @@ public machine path_is_portable_fixed_indices(
     cursor: u64
 ) -> bool8
     requires cursor <= path.length
-    terminates by path.length - cursor {
-    transition cursor >= path.length {
+    terminates by path.length - cursor
+{
+    let outcome: bool8 = match cursor >= path.length {
         true -> true,
         false ->
             match path.start <= projections.length && cursor < projections.length - path.start {
@@ -330,7 +334,8 @@ public machine path_is_portable_fixed_indices(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_exact_equal(
@@ -348,15 +353,17 @@ public machine find_machine_slot(
 ) -> u64
     requires cursor <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - cursor {
-    transition cursor >= machines.length {
+    terminates by machines.length - cursor
+{
+    let outcome: u64 = match cursor >= machines.length {
         true -> machines.length,
         false ->
             match machines[cursor].machine_id == machine_id {
                 true -> cursor,
                 false -> find_machine_slot(machines, machine_id, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_boundary_slot(
@@ -366,15 +373,17 @@ public machine find_boundary_slot(
 ) -> u64
     requires cursor <= boundaries.length
     ensures result <= boundaries.length
-    terminates by boundaries.length - cursor {
-    transition cursor >= boundaries.length {
+    terminates by boundaries.length - cursor
+{
+    let outcome: u64 = match cursor >= boundaries.length {
         true -> boundaries.length,
         false ->
             match boundaries[cursor].boundary_id == boundary_id {
                 true -> cursor,
                 false -> find_boundary_slot(boundaries, boundary_id, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_place_row(
@@ -385,15 +394,17 @@ public machine find_place_row(
 ) -> u64
     requires place_start <= place_end && place_end <= places.length
     ensures result <= place_end
-    terminates by place_end - place_start {
-    transition place_start >= place_end {
+    terminates by place_end - place_start
+{
+    let outcome: u64 = match place_start >= place_end {
         true -> place_end,
         false ->
             match places[place_start].place_id == place_id {
                 true -> place_start,
                 false -> find_place_row(places, place_start + 1u64, place_end, place_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine first_operation_id(
@@ -401,7 +412,7 @@ public machine first_operation_id(
     blocks: @[FlowBlockRow],
     ops: @[FlowOpRow]
 ) -> u64 {
-    match mach.block_start <= blocks.length && mach.block_len <= blocks.length - mach.block_start {
+    transition mach.block_start <= blocks.length && mach.block_len <= blocks.length - mach.block_start {
         true -> scan_blocks(blocks, ops, mach.block_start, mach.block_start + mach.block_len),
         false -> 1u64
     }
@@ -414,8 +425,9 @@ public machine first_operation_id(
     ) -> u64
         requires cursor <= limit && limit <=
         blocks.length
-        terminates by limit - cursor {
-        transition cursor >= limit {
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor >= limit {
             true -> 1u64,
             false -> {
                 let blk: FlowBlockRow = blocks[cursor];
@@ -424,7 +436,8 @@ public machine first_operation_id(
                     false -> scan_blocks(blocks, ops, cursor + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -445,15 +458,17 @@ public machine contains_live_token(
     offset: u64
 ) -> bool8
     requires start <= live.length && len <= live.length - start && offset <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: bool8 = match offset >= len {
         true -> false,
         false ->
             match live_token_eq(live[start + offset], needle, projections) {
                 true -> true,
                 false -> contains_live_token(live, start, len, needle, projections, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_origin_index(
@@ -465,15 +480,17 @@ public machine find_origin_index(
 ) -> u64
     requires start <= origins.length && len <= origins.length - start && offset <= len
     ensures result <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: u64 = match offset >= len {
         true -> len,
         false ->
             match origins[start + offset].place_id == place_id {
                 true -> offset,
                 false -> find_origin_index(origins, start, len, place_id, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_occupancy_index(
@@ -486,15 +503,17 @@ public machine find_occupancy_index(
 ) -> u64
     requires start <= occupancy.length && len <= occupancy.length - start && offset <= len
     ensures result <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: u64 = match offset >= len {
         true -> len,
         false ->
             match path_exact_equal(occupancy[start + offset].path, target, projections) {
                 true -> offset,
                 false -> find_occupancy_index(occupancy, start, len, target, projections, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_task_pool_index(
@@ -507,15 +526,17 @@ public machine find_task_pool_index(
 ) -> u64
     requires start <= task_pools.length && len <= task_pools.length - start && offset <= len
     ensures result <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: u64 = match offset >= len {
         true -> len,
         false ->
             match path_exact_equal(task_pools[start + offset].task_path, task_path, projections) {
                 true -> offset,
                 false -> find_task_pool_index(task_pools, start, len, task_path, projections, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Appends a segment slice onto `proj_pool` and returns the extended `PlacePath`.
@@ -528,7 +549,7 @@ public machine append_path_segments(
     extra_len: u64,
     status: @mutable u8
 ) -> |tw|::PlacePath {
-    match base.root == |tw|::UNKNOWN_ROOT || extra_len == 0u64 {
+    let outcome: |tw|::PlacePath = match base.root == |tw|::UNKNOWN_ROOT || extra_len == 0u64 {
         true -> base,
         false ->
             match $proj_used <= proj_pool.length {
@@ -566,7 +587,8 @@ public machine append_path_segments(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine copy_slice(
         proj_pool: @mutable [|tw|::Projection],
@@ -578,14 +600,15 @@ public machine append_path_segments(
         requires src_start <= proj_pool.length && count <= proj_pool.length - src_start
         requires dst_start <= proj_pool.length && count <= proj_pool.length - dst_start
         requires offset <= count
-        terminates by count - offset {
-        transition offset >= count {
+        terminates by count - offset
+    {
+        match offset >= count {
             true -> {},
             false -> {
                 proj_pool[dst_start + offset] = proj_pool[src_start + offset];
                 copy_slice(proj_pool, src_start, dst_start, count, offset + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -598,7 +621,7 @@ public machine substitute_flow_path(
     resource: |tw|::PlacePath,
     status: @mutable u8
 ) -> |tw|::PlacePath {
-    match resource.root == |tw|::UNKNOWN_ROOT {
+    let outcome: |tw|::PlacePath = match resource.root == |tw|::UNKNOWN_ROOT {
         true -> unknown_path(),
         false ->
             match resource.root >= summary_inputs {
@@ -620,7 +643,8 @@ public machine substitute_flow_path(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_field_binding(
@@ -634,8 +658,9 @@ public machine resolve_field_binding(
     status: @mutable u8
 ) -> |tw|::PlacePath
     requires field_len <= fields.length
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 || field_len == 0u64 || input_path.root == |tw|::UNKNOWN_ROOT {
+    terminates by remaining_steps
+{
+    let outcome: |tw|::PlacePath = match remaining_steps == 0u64 || field_len == 0u64 || input_path.root == |tw|::UNKNOWN_ROOT {
         true -> input_path,
         false -> {
             let best_idx: u64 = find_best_field(fields, field_len, @proj_pool[..], input_path, last_seq, 0u64, field_len);
@@ -664,7 +689,8 @@ public machine resolve_field_binding(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_best_field(
         fields: @[FlowFieldEntry],
@@ -677,8 +703,9 @@ public machine resolve_field_binding(
     ) -> u64
         requires field_len <= fields.length && cursor <= field_len && best <= field_len
         ensures result <= field_len
-        terminates by field_len - cursor {
-        transition cursor >= field_len {
+        terminates by field_len - cursor
+    {
+        let outcome: u64 = match cursor >= field_len {
             true -> best,
             false -> {
                 let candidate: FlowFieldEntry = fields[cursor];
@@ -689,7 +716,8 @@ public machine resolve_field_binding(
                 };
                 find_best_field(fields, field_len, projections, input_path, last_seq, cursor + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -701,7 +729,7 @@ public machine site_eq(
 ) -> bool8 {
     let header_ok: bool8 = left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.action == right.action && left.wait_role == right.wait_role
         && left.spawned == right.spawned && left.live_len == right.live_len && path_exact_equal(left.wait_target, right.wait_target, projections);
-    match !header_ok {
+    transition !header_ok {
         true -> false,
         false -> live_ranges_subset(live_pool, left.live_start, left.live_len, right.live_start, right.live_len, projections, 0u64)
     }
@@ -716,8 +744,9 @@ public machine site_eq(
         offset: u64
     ) -> bool8
         requires offset <= left_len
-        terminates by left_len - offset {
-        transition offset >= left_len {
+        terminates by left_len - offset
+    {
+        let outcome: bool8 = match offset >= left_len {
             true -> true,
             false ->
                 match left_start <= live_pool.length && offset < live_pool.length - left_start && right_start <= live_pool.length && right_len <= live_pool.length - right_start {
@@ -728,7 +757,8 @@ public machine site_eq(
                             true -> live_ranges_subset(live_pool, left_start, left_len, right_start, right_len, projections, offset + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -760,7 +790,7 @@ public machine append_live_unique(
                         }
                     }
             }
-    }
+    };
 }
 
 public machine site_exists_in_range(
@@ -773,15 +803,17 @@ public machine site_exists_in_range(
     offset: u64
 ) -> bool8
     requires start <= sites.length && len <= sites.length - start && offset <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: bool8 = match offset >= len {
         true -> false,
         false ->
             match site_eq(sites[start + offset], candidate, live_pool, projections) {
                 true -> true,
                 false -> site_exists_in_range(sites, start, len, candidate, live_pool, projections, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine push_site_dedup(
@@ -812,7 +844,7 @@ public machine push_site_dedup(
                         }
                     }
             }
-    }
+    };
 }
 
 public machine push_live_snapshot(
@@ -823,7 +855,7 @@ public machine push_live_snapshot(
     status: @mutable u8
 ) -> FlowRange {
     let used: u64 = $out_live_used;
-    match src_len <= src_live.length && used <= out_live.length && src_len <= out_live.length - used {
+    let outcome: FlowRange = match src_len <= src_live.length && used <= out_live.length && src_len <= out_live.length - used {
         false -> {
             $status = FLOW_STATUS_CAPACITY_EXHAUSTED;
             FlowRange { start: 0u64, len: 0u64 }
@@ -833,7 +865,8 @@ public machine push_live_snapshot(
             $out_live_used = used + src_len;
             FlowRange { start: used, len: src_len }
         }
-    }
+    };
+    outcome
 
     machine copy_live(
         out_live: @mutable [FlowLiveToken],
@@ -844,14 +877,15 @@ public machine push_live_snapshot(
     )
         requires dst_start <= out_live.length && src_len <= out_live.length - dst_start
         requires src_len <= src_live.length && offset <= src_len
-        terminates by src_len - offset {
-        transition offset >= src_len {
+        terminates by src_len - offset
+    {
+        match offset >= src_len {
             true -> {},
             false -> {
                 out_live[dst_start + offset] = src_live[offset];
                 copy_live(out_live, dst_start, src_live, src_len, offset + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -891,7 +925,7 @@ public machine retain_live_drop_place(
             let new_len: u64 = compact(live, cur_len, drop_place_id, drop_all, drop_kinds, 0u64, 0u64);
             $live_len = new_len;
         }
-    }
+    };
 
     machine kind_matches(
         kind: u64,
@@ -911,8 +945,9 @@ public machine retain_live_drop_place(
     ) -> u64
         requires len <= live.length && write_idx <= read_idx && read_idx <= len
         ensures result <= len
-        terminates by len - read_idx {
-        transition read_idx >= len {
+        terminates by len - read_idx
+    {
+        let outcome: u64 = match read_idx >= len {
             true -> write_idx,
             false -> {
                 let item: FlowLiveToken = live[read_idx];
@@ -925,7 +960,8 @@ public machine retain_live_drop_place(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -959,7 +995,7 @@ public machine bind_origin(
                     }
             }
         }
-    }
+    };
 }
 
 public machine bind_occupancy(
@@ -997,7 +1033,7 @@ public machine bind_occupancy(
                     }
                 }
             }
-    }
+    };
 }
 
 public machine get_occupancy(
@@ -1006,7 +1042,7 @@ public machine get_occupancy(
     path: |tw|::PlacePath,
     projections: @[|tw|::Projection]
 ) -> u8 {
-    match path.root == |tw|::UNKNOWN_ROOT || occ_len > occupancy.length {
+    let outcome: u8 = match path.root == |tw|::UNKNOWN_ROOT || occ_len > occupancy.length {
         true -> OCC_UNKNOWN,
         false -> {
             let idx: u64 = find_occupancy_index(occupancy, 0u64, occ_len, path, projections, 0u64);
@@ -1015,7 +1051,8 @@ public machine get_occupancy(
                 false -> OCC_UNKNOWN
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine degrade_occupancy_for(
@@ -1023,7 +1060,7 @@ public machine degrade_occupancy_for(
     occ_len: u64,
     path: |tw|::PlacePath
 ) {
-    match occ_len <= occupancy.length {
+    transition occ_len <= occupancy.length {
         false -> {},
         true -> scan(occupancy, occ_len, path.root, 0u64)
     }
@@ -1035,8 +1072,9 @@ public machine degrade_occupancy_for(
         cursor: u64
     )
         requires occ_len <= occupancy.length && cursor <= occ_len
-        terminates by occ_len - cursor {
-        transition cursor >= occ_len {
+        terminates by occ_len - cursor
+    {
+        match cursor >= occ_len {
             true -> {},
             false -> {
                 match target_root == |tw|::UNKNOWN_ROOT || occupancy[cursor].path.root == target_root {
@@ -1047,7 +1085,7 @@ public machine degrade_occupancy_for(
                 };
                 scan(occupancy, occ_len, target_root, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1086,7 +1124,7 @@ public machine bind_field_entry(
                     }
             }
         }
-    }
+    };
 
     machine find_key(
         fields: @[FlowFieldEntry],
@@ -1097,15 +1135,17 @@ public machine bind_field_entry(
     ) -> u64
         requires len <= fields.length && cursor <= len
         ensures result <= len
-        terminates by len - cursor {
-        transition cursor >= len {
+        terminates by len - cursor
+    {
+        let outcome: u64 = match cursor >= len {
             true -> len,
             false ->
                 match path_exact_equal(fields[cursor].key, key, projections) {
                     true -> cursor,
                     false -> find_key(fields, len, key, projections, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1140,7 +1180,7 @@ public machine bind_task_pool_entry(
                     }
             }
         }
-    }
+    };
 }
 
 public machine record_paired_channel_slots_flag(

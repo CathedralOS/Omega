@@ -19,7 +19,7 @@ public machine main() -> u8 terminates? {
     let fl: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize("3_1.4f64", @mutable fout[0..64]);
     mutable nout: [u8; 64];
     let nf: |cb|::WriteResult = |nl|::negated_float_spelling("3.14", @mutable nout[0..64]);
-    match a_mode == |arith|::ARITH_WRAPPING &&
+    transition a_mode == |arith|::ARITH_WRAPPING &&
           fi_u64.some && fi_u64.carrier.width == 64u64 &&
           fi_i128.some && fi_i128.carrier.width == 128u64 &&
           p_hex.ok && p_hex.literal.magnitude == 42u64 &&

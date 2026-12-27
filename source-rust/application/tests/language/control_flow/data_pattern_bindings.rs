@@ -206,9 +206,15 @@ fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
 #[test]
 fn dispatch_in_a_value_and_a_transition_evaluates_the_same_subjects_once() {
     let source = MULTI_SUBJECT
-        .replace("transition (", "match (")
-        .replace("    machine answer(v: u64) -> u64 { v }", "")
-        .replace("    machine answer(value: u64) -> u64 { value }", "");
+        .replace("transition (", "let selected: u64 = match (")
+        .replace(
+            "    }\n    machine answer(v: u64) -> u64 { v }",
+            "    };\n    selected",
+        )
+        .replace(
+            "    }\n    machine answer(value: u64) -> u64 { value }",
+            "    };\n    selected",
+        );
     program::assert_silent_return(&source.replace("answer(", "("));
 }
 
@@ -258,19 +264,21 @@ fn scalar_transition_evaluates_its_subject_once_before_testing_arms() {
 machine consume(
     seen: @mutable bool8
 ) -> u64 {
-    transition $seen {
+    let outcome: u64 = match $seen {
         true -> 0,
         false -> {
             $seen = true;
             1
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
     crashes? Trap {
     mutable seen: bool8 = false;
-    transition consume(@mutable seen) {
+    let consumed: u64 = consume(@mutable seen);
+    transition consumed {
         0 -> { crash Trap; },
         1 -> {},
         _ -> { crash Trap; }
@@ -294,12 +302,15 @@ machine touch(
 public machine main()
     crashes? Trap {
     mutable seen: bool8 = false;
-    transition touch(@mutable seen) {
-        _ -> {
-            transition seen {
-                true -> {},
-                false -> { crash Trap; }
-            }
+    let touched: u64 = touch(@mutable seen);
+    transition touched {
+        _ -> verify(seen)
+    }
+
+    machine verify(observed: bool8) crashes? Trap {
+        transition observed {
+            true -> {},
+            false -> { crash Trap; }
         }
     }
 }

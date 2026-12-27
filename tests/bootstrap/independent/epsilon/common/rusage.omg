@@ -107,7 +107,7 @@ machine assemble_linux_rusage(
     usage: PosixRusage
 ) -> ChildRusage
     reaches none {
-    transition status != 0i32 {
+    let outcome: ChildRusage = match status != 0i32 {
         true -> ChildRusage {
                 supported: false,
                 user_microseconds: 0u64,
@@ -124,7 +124,8 @@ machine assemble_linux_rusage(
                 max_rss_kib: non_negative_i64(usage.ru_maxrss)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assemble_darwin_rusage(
@@ -132,7 +133,7 @@ machine assemble_darwin_rusage(
     usage: PosixRusage
 ) -> ChildRusage
     reaches none {
-    transition status != 0i32 {
+    let outcome: ChildRusage = match status != 0i32 {
         true -> ChildRusage {
                 supported: false,
                 user_microseconds: 0u64,
@@ -154,7 +155,8 @@ machine assemble_darwin_rusage(
                 max_rss_kib: max_rss_bytes / 1024u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public LinuxX64ChildResourceUsage satisfies ChildResourceUsage {

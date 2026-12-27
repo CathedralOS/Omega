@@ -249,13 +249,14 @@ machine alloc_vreg(
     st: @mutable StorageEmitState
 ) -> u32 {
     let id: u32 = st.next_vreg;
-    transition id < 4294967295u32 {
+    let outcome: u32 = match id < 4294967295u32 {
         true -> {
             st.next_vreg = id + 1u32;
             id
         },
         false -> id
-    }
+    };
+    outcome
 }
 
 machine push_slot(
@@ -266,14 +267,15 @@ machine push_slot(
     alignment: u16
 ) -> u8 {
     let index: u64 = st.slot_len;
-    transition index >= slots.length {
+    let outcome: u8 = match index >= slots.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             slots[index] = SelectedLocalSlot { id: id, byte_size: byte_size, alignment: alignment };
             st.slot_len = index + 1u64;
             ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -282,14 +284,15 @@ machine push_inst(
     inst: StorageEmittedInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_fp(
@@ -303,7 +306,7 @@ machine push_fp(
     has_runtime_indices: bool8
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             fps[index] = StorageFootprint {
@@ -317,7 +320,8 @@ machine push_fp(
             st.fp_len = index + 1u64;
             ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_ptr(
@@ -327,14 +331,15 @@ machine push_ptr(
     vreg: u32
 ) -> u8 {
     let index: u64 = st.ptr_len;
-    transition index >= ptrs.length {
+    let outcome: u8 = match index >= ptrs.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             ptrs[index] = StoragePointerEntry { place: place, vreg: vreg };
             st.ptr_len = index + 1u64;
             ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_pending(
@@ -344,14 +349,15 @@ machine push_pending(
     work_count: u32
 ) -> u8 {
     let index: u64 = st.pending_len;
-    transition index >= pending.length {
+    let outcome: u8 = match index >= pending.length {
         true -> ST_ERR_CAPACITY,
         false -> {
             pending[index] = PendingProvenanceEntry { operation: operation, work_count: work_count };
             st.pending_len = index + 1u64;
             ST_OK
         }
-    }
+    };
+    outcome
 }
 
 machine find_slot_loop(
@@ -362,16 +368,18 @@ machine find_slot_loop(
 ) -> bool8
     requires count <= slots.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> false,
         false -> {
-            transition slot_ids_equal(slots[index].id, target) {
+            match slot_ids_equal(slots[index].id, target) {
                 true -> true,
                 false -> find_slot_loop(slots, count, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PtrLookup [copy] {
@@ -385,18 +393,20 @@ machine find_ptr_rev_loop(
     place: u64
 ) -> PtrLookup
     requires remaining <= ptrs.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: PtrLookup = match remaining == 0u64 {
         true -> PtrLookup { found: false, vreg: 0u32 },
         false -> {
             let index: u64 = remaining - 1u64;
             let entry: StoragePointerEntry = ptrs[index];
-            transition entry.place == place {
+            match entry.place == place {
                 true -> PtrLookup { found: true, vreg: entry.vreg },
                 false -> find_ptr_rev_loop(ptrs, index, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -410,7 +420,7 @@ public machine storage_origin_place(
     site_id: u64,
     arg_places: @[u64]
 ) -> PlaceOriginLookup {
-    match slot.kind {
+    let outcome: PlaceOriginLookup = match slot.kind {
         LocalSlotKind::StructuralCallArgument ->
             match site_kind {
                 InvocationSiteKind::Operation ->
@@ -431,7 +441,8 @@ public machine storage_origin_place(
             },
         LocalSlotKind::StructuralLocal -> PlaceOriginLookup { found: true, place: slot.place_or_arg },
         LocalSlotKind::Boundary -> PlaceOriginLookup { found: false, place: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call_arguments::argument_slot` used by `fixed_array_argument`.
@@ -440,7 +451,7 @@ public machine argument_slot_id(
     site_id: u64,
     argument_index: u32
 ) -> SelectedLocalSlotId {
-    match site_kind {
+    transition site_kind {
         InvocationSiteKind::Operation ->
             SelectedLocalSlotId {
                 kind: LocalSlotKind::StructuralCallArgument,
@@ -470,11 +481,11 @@ public machine emit_local_store(
 ) -> u8 {
     let origin: PlaceOriginLookup = storage_origin_place(slot, site_kind, site_id, arg_places);
     let k_store: u32 = st.keys.store64_local;
-    transition !origin.found || k_store == 0u32 {
+    let outcome: u8 = match !origin.found || k_store == 0u32 {
         true -> ST_ERR_INVALID,
         false -> {
             let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, origin.place, slot, byte_offset, 8u32, false);
-            transition s_fp != ST_OK {
+            match s_fp != ST_OK {
                 true -> s_fp,
                 false ->
                     push_inst(
@@ -495,7 +506,8 @@ public machine emit_local_store(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_storage::address` (local_storage.rs lines 201-225).
@@ -513,12 +525,12 @@ public machine emit_local_address(
 ) -> VregEmitResult {
     let origin: PlaceOriginLookup = storage_origin_place(slot, site_kind, site_id, arg_places);
     let k_fa: u32 = st.keys.frame_address;
-    transition !origin.found || k_fa == 0u32 {
+    let outcome: VregEmitResult = match !origin.found || k_fa == 0u32 {
         true -> VregEmitResult { status: ST_ERR_INVALID, vreg: 0u32 },
         false -> {
             let register: u32 = alloc_vreg(st);
             let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::AddressLocal, origin.place, slot, byte_offset, byte_count, false);
-            transition s_fp != ST_OK {
+            match s_fp != ST_OK {
                 true -> VregEmitResult { status: s_fp, vreg: 0u32 },
                 false -> {
                     let s_i: u8 = push_inst(
@@ -541,7 +553,8 @@ public machine emit_local_address(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_storage::boundary_scratch` (local_storage.rs lines 11-50).
@@ -562,7 +575,7 @@ public machine emit_boundary_scratch(
     };
     let slot_count: u64 = st.slot_len;
     let k_fa: u32 = st.keys.frame_address;
-    transition byte_size == 0u32 || slot_count > slots.length {
+    let outcome: BoundaryScratchResult = match byte_size == 0u32 || slot_count > slots.length {
         true -> BoundaryScratchResult {
                 status: ST_ERR_DUPLICATE_BOUNDARY,
                 slot: slot,
@@ -570,23 +583,23 @@ public machine emit_boundary_scratch(
             },
         false -> {
             let dup: bool8 = find_slot_loop(slots, slot_count, slot, 0u64);
-            transition dup {
+            match dup {
                 true -> BoundaryScratchResult {
                         status: ST_ERR_DUPLICATE_BOUNDARY,
                         slot: slot,
                         pointer_vreg: 0u32
                     },
                 false -> {
-                    transition k_fa == 0u32 {
+                    match k_fa == 0u32 {
                         true -> BoundaryScratchResult { status: ST_ERR_INVALID, slot: slot, pointer_vreg: 0u32 },
                         false -> {
                             let s_sl: u8 = push_slot(st, slots, slot, byte_size, alignment);
-                            transition s_sl != ST_OK {
+                            match s_sl != ST_OK {
                                 true -> BoundaryScratchResult { status: s_sl, slot: slot, pointer_vreg: 0u32 },
                                 false -> {
                                     let pointer: u32 = alloc_vreg(st);
                                     let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::AddressLocal, anchor_place, slot, 0u32, byte_size, false);
-                                    transition s_fp != ST_OK {
+                                    match s_fp != ST_OK {
                                         true -> BoundaryScratchResult { status: s_fp, slot: slot, pointer_vreg: 0u32 },
                                         false -> {
                                             let s_i: u8 = push_inst(
@@ -615,7 +628,8 @@ public machine emit_boundary_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_storage::descriptor` (local_storage.rs lines 86-104).
@@ -632,22 +646,23 @@ public machine emit_local_descriptor(
     second_word: u32
 ) -> VregEmitResult {
     let s_sl: u8 = push_slot(st, slots, slot, 16u32, 8u16);
-    transition s_sl != ST_OK {
+    let outcome: VregEmitResult = match s_sl != ST_OK {
         true -> VregEmitResult { status: s_sl, vreg: 0u32 },
         false -> {
             let s0: u8 = emit_local_store(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, first_word);
-            transition s0 != ST_OK {
+            match s0 != ST_OK {
                 true -> VregEmitResult { status: s0, vreg: 0u32 },
                 false -> {
                     let s1: u8 = emit_local_store(st, insts, fps, slot, site_kind, site_id, arg_places, 8u32, second_word);
-                    transition s1 != ST_OK {
+                    match s1 != ST_OK {
                         true -> VregEmitResult { status: s1, vreg: 0u32 },
                         false -> emit_local_address(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, 16u32, false)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_storage::fixed_array_argument` (local_storage.rs lines 106-148).
@@ -664,10 +679,10 @@ public machine emit_fixed_array_argument(
     array_length: u64,
     descriptor_byte_size: u32
 ) -> PresentedDescriptorResult {
-    transition descriptor_byte_size == 16u32 {
+    let outcome: PresentedDescriptorResult = match descriptor_byte_size == 16u32 {
         true -> {
             let k_mat: u32 = st.keys.materialize_i64;
-            transition k_mat == 0u32 {
+            match k_mat == 0u32 {
                 true -> PresentedDescriptorResult {
                         status: ST_ERR_INVALID,
                         kind: PresentedDescriptorKind::Invalid,
@@ -692,7 +707,7 @@ public machine emit_fixed_array_argument(
                             settles_work: false
                         }
                     );
-                    transition s_i != ST_OK {
+                    match s_i != ST_OK {
                         true -> PresentedDescriptorResult {
                                 status: s_i,
                                 kind: PresentedDescriptorKind::Invalid,
@@ -710,11 +725,11 @@ public machine emit_fixed_array_argument(
             }
         },
         false -> {
-            transition descriptor_byte_size == 8u32 {
+            match descriptor_byte_size == 8u32 {
                 true -> {
                     let slot: SelectedLocalSlotId = argument_slot_id(site_kind, site_id, argument_index);
                     let s_sl: u8 = push_slot(st, slots, slot, 8u32, 8u16);
-                    transition s_sl != ST_OK {
+                    match s_sl != ST_OK {
                         true -> PresentedDescriptorResult {
                                 status: s_sl,
                                 kind: PresentedDescriptorKind::Invalid,
@@ -723,7 +738,7 @@ public machine emit_fixed_array_argument(
                             },
                         false -> {
                             let s_st: u8 = emit_local_store(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, backing_vreg);
-                            transition s_st != ST_OK {
+                            match s_st != ST_OK {
                                 true -> PresentedDescriptorResult {
                                         status: s_st,
                                         kind: PresentedDescriptorKind::Invalid,
@@ -732,7 +747,7 @@ public machine emit_fixed_array_argument(
                                     },
                                 false -> {
                                     let addr: VregEmitResult = emit_local_address(st, insts, fps, slot, site_kind, site_id, arg_places, 0u32, 8u32, false);
-                                    transition addr.status != ST_OK {
+                                    match addr.status != ST_OK {
                                         true ->
                                             PresentedDescriptorResult {
                                                 status: addr.status,
@@ -761,7 +776,8 @@ public machine emit_fixed_array_argument(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_storage::byte_field_argument` (local_storage.rs lines 150-176).
@@ -776,7 +792,7 @@ public machine emit_byte_field_argument(
 ) -> PresentedDescriptorResult {
     let k_ld: u32 = st.keys.load64;
     let k_off: u32 = st.keys.address_offset;
-    transition k_ld == 0u32 || k_off == 0u32 || field_offset > 4294967287u32 {
+    let outcome: PresentedDescriptorResult = match k_ld == 0u32 || k_off == 0u32 || field_offset > 4294967287u32 {
         true -> PresentedDescriptorResult {
                 status: ST_ERR_INVALID,
                 kind: PresentedDescriptorKind::Invalid,
@@ -790,7 +806,7 @@ public machine emit_byte_field_argument(
                 false -> StorageFootprintRole::ReadPlace
             };
             let s_fp: u8 = push_fp(st, fps, role, place, zero_slot_id(), field_offset, 8u32, has_runtime_indices);
-            transition s_fp != ST_OK {
+            match s_fp != ST_OK {
                 true -> PresentedDescriptorResult {
                         status: s_fp,
                         kind: PresentedDescriptorKind::Invalid,
@@ -814,7 +830,7 @@ public machine emit_byte_field_argument(
                             settles_work: false
                         }
                     );
-                    transition s_ld != ST_OK {
+                    match s_ld != ST_OK {
                         true -> PresentedDescriptorResult {
                                 status: s_ld,
                                 kind: PresentedDescriptorKind::Invalid,
@@ -839,7 +855,7 @@ public machine emit_byte_field_argument(
                                     settles_work: false
                                 }
                             );
-                            transition s_off != ST_OK {
+                            match s_off != ST_OK {
                                 true -> PresentedDescriptorResult {
                                         status: s_off,
                                         kind: PresentedDescriptorKind::Invalid,
@@ -858,7 +874,8 @@ public machine emit_byte_field_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -877,11 +894,11 @@ machine emit_one_zero_store(
     width: u8
 ) -> u8 {
     let k_st: u32 = st.keys.store_mem;
-    transition k_st == 0u32 {
+    let outcome: u8 = match k_st == 0u32 {
         true -> ST_ERR_INVALID,
         false -> {
             let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, place, slot, offset, width as u32, false);
-            transition s_fp != ST_OK {
+            match s_fp != ST_OK {
                 true -> s_fp,
                 false ->
                     push_inst(
@@ -902,7 +919,8 @@ machine emit_one_zero_store(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_inline_zero_chunks_loop(
@@ -919,43 +937,44 @@ machine emit_inline_zero_chunks_loop(
 ) -> u8
     requires total <= 255u32
     requires offset <= total
-    terminates by total - offset {
-    transition offset == total {
+    terminates by total - offset
+{
+    let outcome: u8 = match offset == total {
         true -> ST_OK,
         false -> {
             let remaining: u32 = total - offset;
-            transition use_simd && remaining >= 16u32 {
+            match use_simd && remaining >= 16u32 {
                 true -> {
                     let s16: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 16u8);
-                    transition s16 != ST_OK {
+                    match s16 != ST_OK {
                         true -> s16,
                         false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 16u32, total, use_simd)
                     }
                 },
                 false -> {
-                    transition remaining >= 8u32 {
+                    match remaining >= 8u32 {
                         true -> {
                             let s8: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 8u8);
-                            transition s8 != ST_OK {
+                            match s8 != ST_OK {
                                 true -> s8,
                                 false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 8u32, total, use_simd)
                             }
                         },
                         false -> {
-                            transition remaining >= 4u32 {
+                            match remaining >= 4u32 {
                                 true -> {
                                     let s4: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 4u8);
-                                    transition s4 != ST_OK {
+                                    match s4 != ST_OK {
                                         true -> s4,
                                         false ->
                                             emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset + 4u32, total, use_simd)
                                     }
                                 },
                                 false -> {
-                                    transition remaining >= 2u32 {
+                                    match remaining >= 2u32 {
                                         true -> {
                                             let s2: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 2u8);
-                                            transition s2 != ST_OK {
+                                            match s2 != ST_OK {
                                                 true -> s2,
                                                 false ->
                                                     emit_inline_zero_chunks_loop(
@@ -974,7 +993,7 @@ machine emit_inline_zero_chunks_loop(
                                         },
                                         false -> {
                                             let s1: u8 = emit_one_zero_store(st, insts, fps, place, slot, pointer_vreg, zero_vreg, offset, 1u8);
-                                            transition s1 != ST_OK {
+                                            match s1 != ST_OK {
                                                 true -> s1,
                                                 false ->
                                                     emit_inline_zero_chunks_loop(
@@ -999,7 +1018,8 @@ machine emit_inline_zero_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_whole_home_zero_fill(
@@ -1011,16 +1031,16 @@ machine emit_whole_home_zero_fill(
     pointer_vreg: u32,
     byte_size: u32
 ) -> u8 {
-    transition byte_size == 0u32 {
+    let outcome: u8 = match byte_size == 0u32 {
         true -> ST_OK,
         false -> {
             let k_mat: u32 = st.keys.materialize_i64;
-            transition k_mat == 0u32 {
+            match k_mat == 0u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
                     let use_simd_inline: bool8 = st.supports_simd_inline_zero && byte_size <= SIMD_INLINE_ZERO_MAX_BYTES;
                     let use_scalar_inline: bool8 = byte_size <= INLINE_ZERO_MAX_BYTES;
-                    transition use_simd_inline || use_scalar_inline {
+                    match use_simd_inline || use_scalar_inline {
                         true -> {
                             let zero_vreg: u32 = alloc_vreg(st);
                             let s_z: u8 = push_inst(
@@ -1039,14 +1059,14 @@ machine emit_whole_home_zero_fill(
                                     settles_work: false
                                 }
                             );
-                            transition s_z != ST_OK {
+                            match s_z != ST_OK {
                                 true -> s_z,
                                 false -> emit_inline_zero_chunks_loop(st, insts, fps, place, slot, pointer_vreg, zero_vreg, 0u32, byte_size, use_simd_inline)
                             }
                         },
                         false -> {
                             let k_zb: u32 = st.keys.zero_bytes;
-                            transition k_zb == 0u32 {
+                            match k_zb == 0u32 {
                                 true -> ST_ERR_INVALID,
                                 false -> {
                                     let count: u32 = alloc_vreg(st);
@@ -1067,11 +1087,11 @@ machine emit_whole_home_zero_fill(
                                             settles_work: false
                                         }
                                     );
-                                    transition s_c != ST_OK {
+                                    match s_c != ST_OK {
                                         true -> s_c,
                                         false -> {
                                             let s_fp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, place, slot, 0u32, byte_size, false);
-                                            transition s_fp != ST_OK {
+                                            match s_fp != ST_OK {
                                                 true -> s_fp,
                                                 false ->
                                                     push_inst(
@@ -1100,7 +1120,8 @@ machine emit_whole_home_zero_fill(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1114,7 +1135,7 @@ public machine emit_release_activation_claim(
     has_work: bool8
 ) -> u8 {
     let k_mat: u32 = st.keys.materialize_i64;
-    transition k_mat == 0u32 {
+    let outcome: u8 = match k_mat == 0u32 {
         true -> ST_ERR_INVALID,
         false -> {
             let anchor: u32 = alloc_vreg(st);
@@ -1135,7 +1156,8 @@ public machine emit_release_activation_claim(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `EstablishActivationClaim` in `activation_storage::emit` (lines 27-141).
@@ -1158,13 +1180,13 @@ public machine emit_establish_activation_claim(
     let k_st: u32 = st.keys.store_mem;
     let k_off: u32 = st.keys.address_offset;
     let keys_ok: bool8 = k_mat != 0u32 && k_cmp != 0u32 && k_bool != 0u32 && k_st != 0u32 && k_off != 0u32;
-    transition !shape_ok || !bounds_ok || !keys_ok {
+    let outcome: u8 = match !shape_ok || !bounds_ok || !keys_ok {
         true -> ST_ERR_INVALID,
         false -> {
             let backing_u64: u64 = ((layout_u64 + 7u64) / 8u64) * 8u64;
             let payload_u64: u64 = backing_u64 + 8u64;
             let total_u64: u64 = payload_u64 + spec.bound;
-            transition total_u64 > 4294967295u64 {
+            match total_u64 > 4294967295u64 {
                 true -> ST_ERR_INVALID,
                 false -> {
                     let backing_offset: u32 = backing_u64 as u32;
@@ -1180,7 +1202,7 @@ public machine emit_establish_activation_claim(
                         place_or_arg: spec.result_place
                     };
                     let s_sl: u8 = push_slot(st, slots, slot, total, align);
-                    transition s_sl != ST_OK {
+                    match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
                             mutable empty_args: [u64; 1] = [0u64];
@@ -1196,11 +1218,11 @@ public machine emit_establish_activation_claim(
                                 total,
                                 true
                             );
-                            transition addr.status != ST_OK {
+                            match addr.status != ST_OK {
                                 true -> addr.status,
                                 false -> {
                                     let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.result_place, slot, addr.vreg, total);
-                                    transition s_zf != ST_OK {
+                                    match s_zf != ST_OK {
                                         true -> s_zf,
                                         false -> emit_establish_activation_tail(st, insts, fps, ptrs, spec, slot, addr.vreg, backing_offset, payload_offset)
                                     }
@@ -1211,7 +1233,8 @@ public machine emit_establish_activation_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_establish_activation_tail(
@@ -1225,7 +1248,8 @@ machine emit_establish_activation_tail(
     backing_offset: u32,
     payload_offset: u32
 ) -> u8
-    requires spec.descriptor_offset <= 4294967287u32 {
+    requires spec.descriptor_offset <= 4294967287u32
+{
     let k_mat: u32 = st.keys.materialize_i64;
     let k_cmp: u32 = st.keys.compare_i64;
     let k_bool: u32 = st.keys.materialize_boolean;
@@ -1248,7 +1272,7 @@ machine emit_establish_activation_tail(
             settles_work: false
         }
     );
-    transition s_b != ST_OK {
+    let outcome: u8 = match s_b != ST_OK {
         true -> s_b,
         false -> {
             let tag_reg: u32 = alloc_vreg(st);
@@ -1268,7 +1292,7 @@ machine emit_establish_activation_tail(
                     settles_work: false
                 }
             );
-            transition s_cmp != ST_OK {
+            match s_cmp != ST_OK {
                 true -> s_cmp,
                 false -> {
                     let s_mb: u8 = push_inst(
@@ -1287,11 +1311,11 @@ machine emit_establish_activation_tail(
                             settles_work: false
                         }
                     );
-                    transition s_mb != ST_OK {
+                    match s_mb != ST_OK {
                         true -> s_mb,
                         false -> {
                             let s_tfp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, spec.result_place, slot, spec.tag_byte_offset, 4u32, false);
-                            transition s_tfp != ST_OK {
+                            match s_tfp != ST_OK {
                                 true -> s_tfp,
                                 false -> {
                                     let s_ts: u8 = push_inst(
@@ -1310,7 +1334,7 @@ machine emit_establish_activation_tail(
                                             settles_work: false
                                         }
                                     );
-                                    transition s_ts != ST_OK {
+                                    match s_ts != ST_OK {
                                         true -> s_ts,
                                         false -> {
                                             let data_reg: u32 = alloc_vreg(st);
@@ -1330,7 +1354,7 @@ machine emit_establish_activation_tail(
                                                     settles_work: false
                                                 }
                                             );
-                                            transition s_ao != ST_OK {
+                                            match s_ao != ST_OK {
                                                 true -> s_ao,
                                                 false -> {
                                                     mutable empty_args: [u64; 1] = [0u64];
@@ -1345,7 +1369,7 @@ machine emit_establish_activation_tail(
                                                         spec.descriptor_offset,
                                                         data_reg
                                                     );
-                                                    transition s0 != ST_OK {
+                                                    match s0 != ST_OK {
                                                         true -> s0,
                                                         false -> {
                                                             let s1: u8 = emit_local_store(
@@ -1359,7 +1383,7 @@ machine emit_establish_activation_tail(
                                                                 spec.descriptor_offset + 8u32,
                                                                 spec.committed_vreg
                                                             );
-                                                            transition s1 != ST_OK {
+                                                            match s1 != ST_OK {
                                                                 true -> s1,
                                                                 false -> {
                                                                     let s2: u8 = emit_local_store(
@@ -1373,7 +1397,7 @@ machine emit_establish_activation_tail(
                                                                         backing_offset,
                                                                         spec.committed_vreg
                                                                     );
-                                                                    transition s2 != ST_OK {
+                                                                    match s2 != ST_OK {
                                                                         true -> s2,
                                                                         false -> push_ptr(st, ptrs, spec.result_place, pointer)
                                                                     }
@@ -1392,7 +1416,8 @@ machine emit_establish_activation_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_division_fields_loop(
@@ -1409,17 +1434,18 @@ machine emit_division_fields_loop(
 ) -> u8
     requires count <= field_offsets.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
         true -> ST_OK,
         false -> {
             let offset: u32 = field_offsets[index];
-            transition offset > 4294967287u32 {
+            match offset > 4294967287u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
                     mutable empty_args: [u64; 1] = [0u64];
                     let s0: u8 = emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], offset, parent_ptr);
-                    transition s0 != ST_OK {
+                    match s0 != ST_OK {
                         true -> s0,
                         false -> {
                             let s1: u8 = emit_local_store(
@@ -1433,7 +1459,7 @@ machine emit_division_fields_loop(
                                 offset + 8u32,
                                 parent_len
                             );
-                            transition s1 != ST_OK {
+                            match s1 != ST_OK {
                                 true -> s1,
                                 false -> emit_division_fields_loop(st, insts, fps, slot, operation, field_offsets, count, index + 1u64, parent_ptr, parent_len)
                             }
@@ -1442,7 +1468,8 @@ machine emit_division_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `activation_storage::emit_division` (lines 143-237).
@@ -1462,11 +1489,11 @@ public machine emit_activation_division(
     let ptr_count: u64 = st.ptr_len;
     let valid: bool8 = spec.tag_byte_size == 4u32 && spec.has_ordinal_case_tags && spec.layout_case_count == 2u64 && case0_field_offsets.length >= 1u64
         && k_mat != 0u32 && k_zb != 0u32 && k_st != 0u32 && k_ld != 0u32 && ptr_count <= ptrs.length;
-    transition !valid {
+    let outcome: u8 = match !valid {
         true -> ST_ERR_INVALID,
         false -> {
             let claim_lk: PtrLookup = find_ptr_rev_loop(ptrs, ptr_count, spec.source_place);
-            transition !claim_lk.found {
+            match !claim_lk.found {
                 true -> ST_ERR_INVALID,
                 false -> {
                     let slot: SelectedLocalSlotId = SelectedLocalSlotId {
@@ -1475,7 +1502,7 @@ public machine emit_activation_division(
                         place_or_arg: spec.result_place
                     };
                     let s_sl: u8 = push_slot(st, slots, slot, spec.layout_byte_size, spec.layout_alignment);
-                    transition s_sl != ST_OK {
+                    match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
                             mutable empty_args: [u64; 1] = [0u64];
@@ -1491,7 +1518,7 @@ public machine emit_activation_division(
                                 spec.layout_byte_size,
                                 true
                             );
-                            transition addr.status != ST_OK {
+                            match addr.status != ST_OK {
                                 true -> addr.status,
                                 false -> emit_activation_division_body(st, insts, fps, ptrs, spec, case0_field_offsets, slot, addr.vreg, claim_lk.vreg)
                             }
@@ -1500,7 +1527,8 @@ public machine emit_activation_division(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_activation_division_body(
@@ -1514,7 +1542,8 @@ machine emit_activation_division_body(
     pointer: u32,
     claim_vreg: u32
 ) -> u8
-    requires case0_field_offsets.length >= 1u64 {
+    requires case0_field_offsets.length >= 1u64
+{
     let k_mat: u32 = st.keys.materialize_i64;
     let k_zb: u32 = st.keys.zero_bytes;
     let k_st: u32 = st.keys.store_mem;
@@ -1537,11 +1566,11 @@ machine emit_activation_division_body(
             settles_work: false
         }
     );
-    transition s_c != ST_OK {
+    let outcome: u8 = match s_c != ST_OK {
         true -> s_c,
         false -> {
             let s_zfp: u8 = push_fp(st, fps, StorageFootprintRole::WriteLocal, spec.result_place, slot, 0u32, spec.layout_byte_size, false);
-            transition s_zfp != ST_OK {
+            match s_zfp != ST_OK {
                 true -> s_zfp,
                 false -> {
                     let s_zb: u8 = push_inst(
@@ -1560,7 +1589,7 @@ machine emit_activation_division_body(
                             settles_work: false
                         }
                     );
-                    transition s_zb != ST_OK {
+                    match s_zb != ST_OK {
                         true -> s_zb,
                         false -> {
                             let tag: u32 = alloc_vreg(st);
@@ -1580,7 +1609,7 @@ machine emit_activation_division_body(
                                     settles_work: false
                                 }
                             );
-                            transition s_t != ST_OK {
+                            match s_t != ST_OK {
                                 true -> s_t,
                                 false -> {
                                     let s_tfp: u8 = push_fp(
@@ -1593,7 +1622,7 @@ machine emit_activation_division_body(
                                         4u32,
                                         false
                                     );
-                                    transition s_tfp != ST_OK {
+                                    match s_tfp != ST_OK {
                                         true -> s_tfp,
                                         false -> {
                                             let s_ts: u8 = push_inst(
@@ -1612,7 +1641,7 @@ machine emit_activation_division_body(
                                                     settles_work: false
                                                 }
                                             );
-                                            transition s_ts != ST_OK {
+                                            match s_ts != ST_OK {
                                                 true -> s_ts,
                                                 false -> {
                                                     let parent_ptr: u32 = alloc_vreg(st);
@@ -1633,7 +1662,7 @@ machine emit_activation_division_body(
                                                             settles_work: false
                                                         }
                                                     );
-                                                    transition s_l0 != ST_OK {
+                                                    match s_l0 != ST_OK {
                                                         true -> s_l0,
                                                         false -> {
                                                             let s_l1: u8 = push_inst(
@@ -1652,7 +1681,7 @@ machine emit_activation_division_body(
                                                                     settles_work: false
                                                                 }
                                                             );
-                                                            transition s_l1 != ST_OK {
+                                                            match s_l1 != ST_OK {
                                                                 true -> s_l1,
                                                                 false -> {
                                                                     let field_count: u64 = match spec.kind {
@@ -1671,7 +1700,7 @@ machine emit_activation_division_body(
                                                                         parent_ptr,
                                                                         parent_len
                                                                     );
-                                                                    transition s_f != ST_OK {
+                                                                    match s_f != ST_OK {
                                                                         true -> s_f,
                                                                         false -> push_ptr(st, ptrs, spec.result_place, pointer)
                                                                     }
@@ -1690,7 +1719,8 @@ machine emit_activation_division_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1724,13 +1754,14 @@ machine emit_native_layout_word(
             settles_work: false
         }
     );
-    transition s_ld != ST_OK {
+    let outcome: u8 = match s_ld != ST_OK {
         true -> s_ld,
         false -> {
             mutable empty_args: [u64; 1] = [0u64];
             emit_local_store(st, insts, fps, slot, InvocationSiteKind::Operation, operation, @empty_args[..], byte_offset, word)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `native_code_layout::establish` (native_code_layout.rs lines 8-58).
@@ -1744,7 +1775,7 @@ public machine emit_establish_native_code_layout(
 ) -> u8 {
     let k_img: u32 = st.keys.byte_literal_image_address;
     let k_ld: u32 = st.keys.load64;
-    transition !spec.input_valid || spec.has_scalar_result || k_img == 0u32 || k_ld == 0u32 {
+    let outcome: u8 = match !spec.input_valid || spec.has_scalar_result || k_img == 0u32 || k_ld == 0u32 {
         true -> ST_ERR_INVALID,
         false -> {
             let slot: SelectedLocalSlotId = SelectedLocalSlotId {
@@ -1753,7 +1784,7 @@ public machine emit_establish_native_code_layout(
                 place_or_arg: spec.result_place
             };
             let s_sl: u8 = push_slot(st, slots, slot, 24u32, 8u16);
-            transition s_sl != ST_OK {
+            match s_sl != ST_OK {
                 true -> s_sl,
                 false -> {
                     let image_vreg: u32 = alloc_vreg(st);
@@ -1773,19 +1804,19 @@ public machine emit_establish_native_code_layout(
                             settles_work: false
                         }
                     );
-                    transition s_img != ST_OK {
+                    match s_img != ST_OK {
                         true -> s_img,
                         false -> {
                             let s0: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 0u32);
-                            transition s0 != ST_OK {
+                            match s0 != ST_OK {
                                 true -> s0,
                                 false -> {
                                     let s1: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 8u32);
-                                    transition s1 != ST_OK {
+                                    match s1 != ST_OK {
                                         true -> s1,
                                         false -> {
                                             let s2: u8 = emit_native_layout_word(st, insts, fps, slot, spec.operation, image_vreg, 16u32);
-                                            transition s2 != ST_OK {
+                                            match s2 != ST_OK {
                                                 true -> s2,
                                                 false -> {
                                                     mutable empty_args: [u64; 1] = [0u64];
@@ -1801,7 +1832,7 @@ public machine emit_establish_native_code_layout(
                                                         24u32,
                                                         true
                                                     );
-                                                    transition desc.status != ST_OK {
+                                                    match desc.status != ST_OK {
                                                         true -> desc.status,
                                                         false -> push_ptr(st, ptrs, spec.result_place, desc.vreg)
                                                     }
@@ -1816,7 +1847,8 @@ public machine emit_establish_native_code_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1833,10 +1865,10 @@ public machine emit_establish_structural_local(
     pending: @mutable [PendingProvenanceEntry],
     spec: StructuralLocalSpec
 ) -> u8 {
-    transition !spec.storage_valid {
+    let outcome: u8 = match !spec.storage_valid {
         true -> ST_ERR_INVALID,
         false -> {
-            transition spec.is_deferred_establish {
+            match spec.is_deferred_establish {
                 true -> push_pending(st, pending, spec.operation, spec.work_count),
                 false -> {
                     let slot: SelectedLocalSlotId = SelectedLocalSlotId {
@@ -1845,7 +1877,7 @@ public machine emit_establish_structural_local(
                         place_or_arg: spec.place
                     };
                     let s_sl: u8 = push_slot(st, slots, slot, spec.byte_size, spec.alignment);
-                    transition s_sl != ST_OK {
+                    match s_sl != ST_OK {
                         true -> s_sl,
                         false -> {
                             mutable empty_args: [u64; 1] = [0u64];
@@ -1861,14 +1893,14 @@ public machine emit_establish_structural_local(
                                 spec.byte_size,
                                 true
                             );
-                            transition addr.status != ST_OK {
+                            match addr.status != ST_OK {
                                 true -> addr.status,
                                 false -> {
-                                    transition spec.is_overwritten_before_read {
+                                    match spec.is_overwritten_before_read {
                                         true -> push_ptr(st, ptrs, spec.place, addr.vreg),
                                         false -> {
                                             let s_zf: u8 = emit_whole_home_zero_fill(st, insts, fps, spec.place, slot, addr.vreg, spec.byte_size);
-                                            transition s_zf != ST_OK {
+                                            match s_zf != ST_OK {
                                                 true -> s_zf,
                                                 false -> push_ptr(st, ptrs, spec.place, addr.vreg)
                                             }
@@ -1881,5 +1913,6 @@ public machine emit_establish_structural_local(
                 }
             }
         }
-    }
+    };
+    outcome
 }

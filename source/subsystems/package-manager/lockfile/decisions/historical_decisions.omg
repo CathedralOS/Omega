@@ -67,14 +67,15 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    transition (left <= right) {
+    let outcome: u64 = match (left <= right) {
         true -> {
             left
         },
         false -> {
             right
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_policy_limits(
@@ -90,15 +91,17 @@ machine digit_count_loop(
     value: u64,
     digits: u64
 ) -> u64
-    terminates by value {
-    transition (value >= 10u64 && digits < 20u64) {
+    terminates by value
+{
+    let outcome: u64 = match (value >= 10u64 && digits < 20u64) {
         true -> {
             digit_count_loop(value / 10u64, digits + 1u64)
         },
         false -> {
             digits
         }
-    }
+    };
+    outcome
 }
 
 public machine decimal_digit_count(
@@ -110,15 +113,17 @@ public machine decimal_digit_count(
 machine hex_nibble(
     count: u8
 ) -> u8
-    requires count < 16u8 {
-    transition (count < 10u8) {
+    requires count < 16u8
+{
+    let outcome: u8 = match (count < 10u8) {
         true -> {
             count + 48u8
         },
         false -> {
             (count - 10u8) + 97u8
         }
-    }
+    };
+    outcome
 }
 
 machine write_hex_digest_loop(
@@ -128,8 +133,9 @@ machine write_hex_digest_loop(
     index: u64
 ) -> u64
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition (index < 32u64 && destination <= 62u64) {
+    terminates by 32u64 - index
+{
+    let outcome: u64 = match (index < 32u64 && destination <= 62u64) {
         true -> {
             let byte: u8 = raw[index];
             let hi: u8 = (byte >> 4u8) & 15u8;
@@ -141,7 +147,8 @@ machine write_hex_digest_loop(
         false -> {
             destination
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `text.rs::push_hex_digest`: direct stack-buffered 64-byte hex
@@ -159,17 +166,19 @@ machine write_decimal_rev(
     value: u64
 ) -> u64
     requires position < 20u64
-    terminates by position {
+    terminates by position
+{
     let digit: u8 = ((value % 10u64) as u8) + 48u8;
     out[position] = digit;
-    transition (position > 0u64) {
+    let outcome: u64 = match (position > 0u64) {
         true -> {
             write_decimal_rev(out, position - 1u64, value / 10u64)
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `text.rs::push_usize`: direct canonical ASCII decimal formatting
@@ -179,7 +188,7 @@ public machine format_u64_decimal(
     out: @mutable [u8; 20]
 ) -> u64 {
     let digit_len: u64 = decimal_digit_count(value);
-    transition (digit_len > 0u64 && digit_len <= 20u64) {
+    let outcome: u64 = match (digit_len > 0u64 && digit_len <= 20u64) {
         true -> {
             _ = write_decimal_rev(out, digit_len - 1u64, value);
             digit_len
@@ -187,34 +196,35 @@ public machine format_u64_decimal(
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine decision_subject_lt(
     left: PolicyDecisionRow,
     right: PolicyDecisionRow
 ) -> bool8 {
-    transition (left.subject_kind < right.subject_kind) {
+    let outcome: bool8 = match (left.subject_kind < right.subject_kind) {
         true -> {
             true
         },
         false -> {
-            transition (left.subject_kind > right.subject_kind) {
+            match (left.subject_kind > right.subject_kind) {
                 true -> {
                     false
                 },
                 false -> {
-                    transition (left.subject_kind == SUBJ_ROOT_ROLE) {
+                    match (left.subject_kind == SUBJ_ROOT_ROLE) {
                         true -> {
                             false
                         },
                         false -> {
-                            transition (left.digest_hi < right.digest_hi) {
+                            match (left.digest_hi < right.digest_hi) {
                                 true -> {
                                     true
                                 },
                                 false -> {
-                                    transition (left.digest_hi > right.digest_hi) {
+                                    match (left.digest_hi > right.digest_hi) {
                                         true -> {
                                             false
                                         },
@@ -229,7 +239,8 @@ public machine decision_subject_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decision_row_valid(
@@ -242,9 +253,9 @@ machine decision_line_bytes(
     row: PolicyDecisionRow
 ) -> u64 {
     // "decision " (9) + subject + " " (1) + "accept"/"reject" (6) + "\n" (1) = 17 + subject_len
-    transition (decision_row_valid(row)) {
+    let outcome: u64 = match (decision_row_valid(row)) {
         true -> {
-            transition {
+            match {
                 row.subject_kind == SUBJ_ROOT_ROLE -> 17u64 + 9u64,
                 row.subject_kind == SUBJ_SOURCE_REPLACEMENT -> 17u64 + 19u64 + 64u64,
                 row.subject_kind == SUBJ_ROW -> 17u64 + 4u64 + 64u64,
@@ -252,7 +263,8 @@ machine decision_line_bytes(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine measure_decisions_slice_loop(
@@ -263,8 +275,9 @@ machine measure_decisions_slice_loop(
     max_bytes: u64
 ) -> LengthCheckOutcome
     requires count <= decisions.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: LengthCheckOutcome = match (index < count) {
         true -> {
             let current: PolicyDecisionRow = decisions[index];
             let valid_row: bool8 = decision_row_valid(current);
@@ -272,10 +285,10 @@ machine measure_decisions_slice_loop(
                 true -> decision_subject_lt(decisions[index - 1u64], current),
                 false -> true
             };
-            transition (valid_row && prev_ok) {
+            match (valid_row && prev_ok) {
                 true -> {
                     let line_len: u64 = decision_line_bytes(current);
-                    transition (line_len > 0u64 && acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
+                    match (line_len > 0u64 && acc_bytes <= max_bytes && line_len <= max_bytes - acc_bytes) {
                         true -> measure_decisions_slice_loop(decisions, index + 1u64, count, acc_bytes + line_len, max_bytes),
                         false -> LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: acc_bytes }
                     }
@@ -287,12 +300,13 @@ machine measure_decisions_slice_loop(
             }
         },
         false -> {
-            transition (acc_bytes > max_bytes) {
+            match (acc_bytes > max_bytes) {
                 true -> LengthCheckOutcome { status: ERR_BYTE_LIMIT_EXCEEDED, canonical_bytes: acc_bytes },
                 false -> LengthCheckOutcome { status: DEC_OK, canonical_bytes: acc_bytes }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonical_text_length_in_slice(
@@ -304,18 +318,18 @@ public machine canonical_text_length_in_slice(
     limits: PolicyLimits
 ) -> LengthCheckOutcome {
     let bounded: PolicyLimits = bounded_policy_limits(limits);
-    transition (record_source_fp != expected_source_fp) {
+    let outcome: LengthCheckOutcome = match (record_source_fp != expected_source_fp) {
         true -> LengthCheckOutcome { status: ERR_SOURCE_SUBJECT_MISMATCH, canonical_bytes: 0u64 },
         false -> {
-            transition (decision_count > bounded.maximum_decisions || decision_count > decisions.length) {
+            match (decision_count > bounded.maximum_decisions || decision_count > decisions.length) {
                 true -> LengthCheckOutcome { status: ERR_DECISION_LIMIT_EXCEEDED, canonical_bytes: 0u64 },
                 false -> {
                     // Header: 25 + ("source " 7 + 64 + 1) + ("baseline " 9 + (64|4) + 1)
                     // + ("comparison " 11 + 64 + 1) + ("decisions " 10 + digits + 1) + "end\n" (4)
                     let digits: u64 = decimal_digit_count(decision_count);
-                    transition (digits <= 20u64) {
+                    match (digits <= 20u64) {
                         true -> {
-                            transition (has_baseline) {
+                            match (has_baseline) {
                                 true -> {
                                     let fixed_len: u64 = POLICY_HEADER_BYTES + 72u64 + 74u64 + 76u64 + 11u64 + digits + 4u64;
                                     measure_decisions_slice_loop(decisions, 0u64, decision_count, fixed_len, bounded.maximum_bytes)
@@ -331,7 +345,8 @@ public machine canonical_text_length_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine capture_policy_decisions_in_slice(
@@ -345,7 +360,7 @@ public machine capture_policy_decisions_in_slice(
     limits: PolicyLimits
 ) -> CapturePolicyOutcome {
     let bounded: PolicyLimits = bounded_policy_limits(limits);
-    transition (changes_candidate_fp != source_fp) {
+    let outcome: CapturePolicyOutcome = match (changes_candidate_fp != source_fp) {
         true -> CapturePolicyOutcome {
                 status: ERR_SOURCE_SUBJECT_MISMATCH,
                 captured_count: 0u64,
@@ -353,7 +368,7 @@ public machine capture_policy_decisions_in_slice(
                 text_allocations: 0u64
             },
         false -> {
-            transition (resolution_comparison_fp != changes_fp) {
+            match (resolution_comparison_fp != changes_fp) {
                 true -> CapturePolicyOutcome {
                         status: ERR_RESOLUTION_MISMATCH,
                         captured_count: 0u64,
@@ -361,7 +376,7 @@ public machine capture_policy_decisions_in_slice(
                         text_allocations: 0u64
                     },
                 false -> {
-                    transition (supplied_count > bounded.maximum_decisions || supplied_count > supplied.length) {
+                    match (supplied_count > bounded.maximum_decisions || supplied_count > supplied.length) {
                         true ->
                             CapturePolicyOutcome {
                                 status: ERR_DECISION_LIMIT_EXCEEDED,
@@ -371,7 +386,7 @@ public machine capture_policy_decisions_in_slice(
                             },
                         false -> {
                             let max_by_bytes: u64 = bounded.maximum_bytes / MIN_DECISION_LINE_BYTES;
-                            transition (supplied_count > max_by_bytes) {
+                            match (supplied_count > max_by_bytes) {
                                 true ->
                                     CapturePolicyOutcome {
                                         status: ERR_BYTE_LIMIT_EXCEEDED,
@@ -390,7 +405,7 @@ public machine capture_policy_decisions_in_slice(
                                         supplied_count,
                                         bounded
                                     );
-                                    transition (len_res.status != DEC_OK) {
+                                    match (len_res.status != DEC_OK) {
                                         true ->
                                             CapturePolicyOutcome {
                                                 status: len_res.status,
@@ -413,17 +428,18 @@ public machine capture_policy_decisions_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recovery_usage_for_decisions(
     decision_count: u64,
     maximum_owned_bytes: u64
 ) -> RecoveryOutcome {
-    transition (decision_count <= MAX_POLICY_DECISIONS_CAP) {
+    let outcome: RecoveryOutcome = match (decision_count <= MAX_POLICY_DECISIONS_CAP) {
         true -> {
             let owned: u64 = decision_count * DECISION_ENTRY_BYTES;
-            transition (owned <= maximum_owned_bytes) {
+            match (owned <= maximum_owned_bytes) {
                 true -> RecoveryOutcome {
                         status: DEC_OK,
                         decisions: decision_count,
@@ -441,7 +457,8 @@ public machine recovery_usage_for_decisions(
                 decisions: 0u64,
                 owned_bytes: 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine verify_recovered_order_slice_loop(
@@ -450,21 +467,23 @@ machine verify_recovered_order_slice_loop(
     count: u64
 ) -> u64
     requires count <= decisions.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count) {
         true -> {
             let current: PolicyDecisionRow = decisions[index];
             let prev_ok: bool8 = match (index > 0u64) {
                 true -> decision_subject_lt(decisions[index - 1u64], current),
                 false -> true
             };
-            transition (decision_row_valid(current) && prev_ok) {
+            match (decision_row_valid(current) && prev_ok) {
                 true -> verify_recovered_order_slice_loop(decisions, index + 1u64, count),
                 false -> ERR_NON_CANONICAL_DECISIONS
             }
         },
         false -> DEC_OK
-    }
+    };
+    outcome
 }
 
 public machine recover_decisions_framing_in_slice(
@@ -480,28 +499,28 @@ public machine recover_decisions_framing_in_slice(
     maximum_owned_bytes: u64
 ) -> RecoveryOutcome {
     let bounded: PolicyLimits = bounded_policy_limits(limits);
-    transition (text_len > bounded.maximum_bytes) {
+    let outcome: RecoveryOutcome = match (text_len > bounded.maximum_bytes) {
         true -> RecoveryOutcome {
                 status: ERR_BYTE_LIMIT_EXCEEDED,
                 decisions: 0u64,
                 owned_bytes: 0u64
             },
         false -> {
-            transition (header_version != POLICY_VERSION_V2) {
+            match (header_version != POLICY_VERSION_V2) {
                 true -> RecoveryOutcome {
                         status: ERR_UNSUPPORTED_VERSION,
                         decisions: 0u64,
                         owned_bytes: 0u64
                     },
                 false -> {
-                    transition (parsed_source_fp != expected_source_fp) {
+                    match (parsed_source_fp != expected_source_fp) {
                         true -> RecoveryOutcome {
                                 status: ERR_SOURCE_SUBJECT_MISMATCH,
                                 decisions: 0u64,
                                 owned_bytes: 0u64
                             },
                         false -> {
-                            transition (declared_count > bounded.maximum_decisions || declared_count > decisions.length) {
+                            match (declared_count > bounded.maximum_decisions || declared_count > decisions.length) {
                                 true -> RecoveryOutcome {
                                         status: ERR_DECISION_LIMIT_EXCEEDED,
                                         decisions: 0u64,
@@ -509,7 +528,7 @@ public machine recover_decisions_framing_in_slice(
                                     },
                                 false -> {
                                     let max_in_body: u64 = remaining_body_bytes / MIN_DECISION_LINE_BYTES;
-                                    transition (declared_count > max_in_body) {
+                                    match (declared_count > max_in_body) {
                                         true -> RecoveryOutcome {
                                                 status: ERR_INVALID_FRAMING,
                                                 decisions: 0u64,
@@ -517,14 +536,14 @@ public machine recover_decisions_framing_in_slice(
                                             },
                                         false -> {
                                             let usage: RecoveryOutcome = recovery_usage_for_decisions(declared_count, maximum_owned_bytes);
-                                            transition (usage.status != DEC_OK) {
+                                            match (usage.status != DEC_OK) {
                                                 true -> usage,
                                                 false -> {
                                                     let ord: u64 = verify_recovered_order_slice_loop(decisions, 0u64, declared_count);
-                                                    transition (ord != DEC_OK) {
+                                                    match (ord != DEC_OK) {
                                                         true -> RecoveryOutcome { status: ord, decisions: 0u64, owned_bytes: 0u64 },
                                                         false -> {
-                                                            transition (has_exact_end_marker) {
+                                                            match (has_exact_end_marker) {
                                                                 true -> usage,
                                                                 false -> RecoveryOutcome {
                                                                         status: ERR_INVALID_FRAMING,
@@ -545,7 +564,8 @@ public machine recover_decisions_framing_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_decimal_slice_loop(
@@ -554,14 +574,15 @@ machine parse_decimal_slice_loop(
     accumulator: u64
 ) -> DecimalParseOutcome
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition (index < bytes.length) {
+    terminates by bytes.length - index
+{
+    let outcome: DecimalParseOutcome = match (index < bytes.length) {
         true -> {
             let byte: u8 = bytes[index];
-            transition (byte >= 48u8 && byte <= 57u8) {
+            match (byte >= 48u8 && byte <= 57u8) {
                 true -> {
                     let digit: u64 = (byte - 48u8) as u64;
-                    transition (accumulator < 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit <= 5u64)) {
+                    match (accumulator < 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit <= 5u64)) {
                         true -> {
                             let next_acc: u64 = (accumulator * 10u64) + digit;
                             parse_decimal_slice_loop(bytes, index + 1u64, next_acc)
@@ -573,20 +594,22 @@ machine parse_decimal_slice_loop(
             }
         },
         false -> DecimalParseOutcome { status: DEC_OK, value: accumulator }
-    }
+    };
+    outcome
 }
 
 public machine parse_canonical_decimal_slice(
     bytes: @[u8]
 ) -> DecimalParseOutcome {
-    transition (bytes.length == 0u64 || bytes.length > 20u64) {
+    let outcome: DecimalParseOutcome = match (bytes.length == 0u64 || bytes.length > 20u64) {
         true -> DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 },
         false -> {
             let first: u8 = bytes[0u64];
-            transition (bytes.length > 1u64 && first == 48u8) {
+            match (bytes.length > 1u64 && first == 48u8) {
                 true -> DecimalParseOutcome { status: ERR_INVALID_FRAMING, value: 0u64 },
                 false -> parse_decimal_slice_loop(bytes, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }

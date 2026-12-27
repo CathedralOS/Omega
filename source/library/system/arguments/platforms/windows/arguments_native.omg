@@ -15,7 +15,8 @@ public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
         index: u64,
         output: @mutable [u8]
     ) -> |arguments|::ArgumentRead
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         let address: u64 = |windows_arguments_io|::WindowsWideCommandLine::get();
         transition address != 0 {
             true -> read_streamed(address, index, output),
@@ -45,12 +46,12 @@ machine put_utf8_byte(
     position: u64,
     byte: u32
 ) {
-    transition position < output.length {
+    match position < output.length {
         true -> {
             output[position] = |numeric|::narrow_u32_to_u8_wrapping(byte);
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_scalar(
@@ -59,9 +60,9 @@ machine emit_scalar(
     point: u32
 ) {
     let position: u64 = scan.written;
-    transition position <= 18446744073709551611u64 {
+    match position <= 18446744073709551611u64 {
         true -> {
-            transition {
+            match {
                 point < 128 -> {
                     put_utf8_byte(output, position, point);
                     scan.written = position + 1;
@@ -89,7 +90,7 @@ machine emit_scalar(
         false -> {
             scan.phase = 5;
         }
-    }
+    };
 }
 
 machine emit_target_unit(
@@ -97,14 +98,14 @@ machine emit_target_unit(
     scan: @mutable WideArgScan,
     unit: u16
 ) {
-    transition scan.remaining == 0 && scan.phase == 0 {
+    match scan.remaining == 0 && scan.phase == 0 {
         true -> {
             let code: u32 = unit as u32;
             let hi: u32 = scan.high_surrogate;
-            transition {
+            match {
                 hi != 0 -> {
                     scan.high_surrogate = 0;
-                    transition hi >= 55296 && hi <= 56319 && code >= 56320 && code <= 57343 {
+                    match hi >= 55296 && hi <= 56319 && code >= 56320 && code <= 57343 {
                         true -> {
                             let scalar: u32 = 65536 + (hi - 55296) * 1024 + (code - 56320);
                             emit_scalar(output, scan, scalar);
@@ -124,7 +125,7 @@ machine emit_target_unit(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine flush_slashes(
@@ -132,12 +133,14 @@ machine flush_slashes(
     scan: @mutable WideArgScan,
     count: u64
 )
-    terminates by count {
+    terminates by count
+{
+    match count > 0 {
+        true -> emit_target_unit(output, scan, 92),
+        false -> {}
+    };
     transition count > 0 {
-        true -> {
-            emit_target_unit(output, scan, 92);
-            flush_slashes(output, scan, count - 1)
-        },
+        true -> flush_slashes(output, scan, count - 1),
         false -> {}
     }
 }
@@ -149,10 +152,10 @@ machine finish_current_word(
     let pending: u64 = scan.slashes;
     scan.slashes = 0;
     flush_slashes(output, scan, pending);
-    transition {
+    match {
         scan.phase != 0 -> {},
         scan.remaining == 0 -> {
-            transition scan.high_surrogate == 0 {
+            match scan.high_surrogate == 0 {
                 true -> {
                     scan.phase = 2;
                 },
@@ -168,7 +171,7 @@ machine finish_current_word(
             scan.pending_quote = false;
             scan.phase = 1;
         }
-    }
+    };
 }
 
 machine feed_word_unit(
@@ -176,10 +179,10 @@ machine feed_word_unit(
     scan: @mutable WideArgScan,
     unit: u16
 ) {
-    transition scan.pending_quote {
+    match scan.pending_quote {
         true -> {
             scan.pending_quote = false;
-            transition unit == 34 {
+            match unit == 34 {
                 true -> emit_target_unit(output, scan, 34),
                 false -> {
                     scan.quoted = false;
@@ -188,27 +191,27 @@ machine feed_word_unit(
             }
         },
         false -> feed_normal_unit(output, scan, unit)
-    }
+    };
 
     machine feed_normal_unit(
         output: @mutable [u8],
         scan: @mutable WideArgScan,
         unit: u16
     ) {
-        transition {
+        match {
             unit == 34 -> {
                 let slashes: u64 = scan.slashes;
                 scan.slashes = 0;
-                transition scan.program {
+                match scan.program {
                     true -> {
                         scan.quoted = !scan.quoted;
                     },
                     false -> {
                         flush_slashes(output, scan, slashes / 2);
-                        transition slashes % 2 == 1 {
+                        match slashes % 2 == 1 {
                             true -> emit_target_unit(output, scan, 34),
                             false -> {
-                                transition scan.quoted {
+                                match scan.quoted {
                                     true -> {
                                         scan.pending_quote = true;
                                     },
@@ -222,7 +225,7 @@ machine feed_word_unit(
                 }
             },
             !scan.program && unit == 92 -> {
-                transition scan.slashes < 32768 {
+                match scan.slashes < 32768 {
                     true -> {
                         scan.slashes = scan.slashes + 1;
                     },
@@ -238,7 +241,7 @@ machine feed_word_unit(
                 flush_slashes(output, scan, slashes);
                 emit_target_unit(output, scan, unit);
             }
-        }
+        };
     }
 }
 
@@ -248,10 +251,10 @@ machine feed_unit(
     unit: u16
 ) {
     scan.started = true;
-    transition {
+    match {
         scan.phase == 0 -> feed_word_unit(output, scan, unit),
         scan.phase == 1 -> {
-            transition unit == 32 || unit == 9 {
+            match unit == 32 || unit == 9 {
                 true -> {},
                 false -> {
                     scan.phase = 0;
@@ -260,7 +263,7 @@ machine feed_unit(
             }
         },
         _ -> {}
-    }
+    };
 }
 
 machine read_streamed(
@@ -269,7 +272,8 @@ machine read_streamed(
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
     requires address != 0
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable scan: WideArgScan = WideArgScan {
         phase: 0,
         remaining: index,
@@ -295,39 +299,42 @@ machine read_streamed(
     ) -> |arguments|::ArgumentRead
         requires address != 0 && offset_units <= 32768
         reaches |process|::ProcessArguments
-        terminates by chunks_remaining {
+        terminates by chunks_remaining
+    {
         let byte_offset: u64 = offset_units * 2;
-        transition chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
+        // A complete chunk carries at most 2047 units. Use 2048 for a failed read.
+        let step_len: u64 = match chunks_remaining > 0 && offset_units < 32768 && byte_offset <= 18446744073709551615u64 - address {
             true -> {
                 mutable chunk: [u16; 2048];
                 let copied: u64 = |windows_arguments_io|::WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
-                transition copied != 0 {
+                match copied != 0 {
                     true -> {
                         let byte_length: u64 = terminator(@chunk[..], 0, 2048);
-                        let reached_nul: bool8 = byte_length < 2047;
                         let step_len: u64 = match byte_length <= 2047 {
                             true -> byte_length,
                             false -> 2047
                         };
-                        transition offset_units + step_len >= 32768 {
-                            true -> |arguments|::ArgumentRead::Error,
-                            false -> {
+                        match offset_units + step_len < 32768 {
+                            true -> {
                                 consume_chunk(@chunk[0..step_len], output, scan, 0, step_len);
-                                transition {
-                                    scan.phase == 2 -> complete_ok(scan.written, output.length),
-                                    scan.phase == 3 -> |arguments|::ArgumentRead::End,
-                                    scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
-                                    scan.phase == 5 -> |arguments|::ArgumentRead::Error,
-                                    reached_nul -> finish_eof(index, output, scan),
-                                    _ -> chunk_loop(address, index, output, scan, offset_units + step_len, chunks_remaining - 1)
-                                }
-                            }
-                        }
+                            },
+                            false -> {}
+                        };
+                        step_len
                     },
-                    false -> |arguments|::ArgumentRead::Error
+                    false -> 2048
                 }
             },
-            false -> |arguments|::ArgumentRead::Error
+            false -> 2048
+        };
+        transition {
+            chunks_remaining == 0 || step_len > 2047 || offset_units + step_len >= 32768 -> |arguments|::ArgumentRead::Error,
+            scan.phase == 2 -> complete_ok(scan.written, output.length),
+            scan.phase == 3 -> |arguments|::ArgumentRead::End,
+            scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
+            scan.phase == 5 -> |arguments|::ArgumentRead::Error,
+            step_len < 2047 -> finish_eof(index, output, scan),
+            _ -> chunk_loop(address, index, output, scan, offset_units + step_len, chunks_remaining - 1)
         }
     }
 
@@ -339,12 +346,15 @@ machine read_streamed(
         remaining: u64
     )
         requires chunk.length <= 2048 && position <= chunk.length && remaining <= chunk.length && position + remaining <= chunk.length
-        terminates by remaining {
-        transition position < chunk.length && remaining > 0 && (scan.phase == 0 || scan.phase == 1) {
-            true -> {
-                feed_unit(output, scan, chunk[position]);
-                consume_chunk(chunk, output, scan, position + 1, remaining - 1)
-            },
+        terminates by remaining
+    {
+        let active: bool8 = scan.phase == 0 || scan.phase == 1;
+        match position < chunk.length && remaining > 0 && active {
+            true -> feed_unit(output, scan, chunk[position]),
+            false -> {}
+        };
+        transition position < chunk.length && remaining > 0 && active {
+            true -> consume_chunk(chunk, output, scan, position + 1, remaining - 1),
             false -> {}
         }
     }
@@ -354,22 +364,17 @@ machine read_streamed(
         output: @mutable [u8],
         scan: @mutable WideArgScan
     ) -> |arguments|::ArgumentRead {
-        transition {
-            !scan.started -> |arguments|::ArgumentRead::End,
-            scan.phase == 1 -> |arguments|::ArgumentRead::End,
-            scan.phase == 0 -> {
+        match scan.started && scan.phase == 0 {
+            true -> {
                 scan.pending_quote = false;
                 finish_current_word(output, scan);
-                transition scan.phase {
-                    2 -> complete_ok(scan.written, output.length),
-                    4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
-                    5 -> |arguments|::ArgumentRead::Error,
-                    _ -> |arguments|::ArgumentRead::End
-                }
             },
+            false -> {}
+        };
+        transition {
+            !scan.started || scan.phase == 1 || scan.phase == 3 -> |arguments|::ArgumentRead::End,
             scan.phase == 2 -> complete_ok(scan.written, output.length),
             scan.phase == 4 -> |arguments|::ArgumentRead::InvalidEncoding { index: index },
-            scan.phase == 3 -> |arguments|::ArgumentRead::End,
             _ -> |arguments|::ArgumentRead::Error
         }
     }
@@ -390,21 +395,21 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         name: @[u8],
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments {
-        transition name.length == 0 || contains_separator(name, 0) {
-            true -> |arguments|::EnvironmentRead::InvalidEncoding,
-            false ->
-                match name.length < 512 {
-                    true -> read_variable_small(name, output),
-                    false -> read_variable_large(name, output)
-                }
+        reaches |process|::ProcessArguments
+    {
+        let invalid: bool8 = name.length == 0 || contains_separator(name, 0);
+        transition {
+            invalid -> |arguments|::EnvironmentRead::InvalidEncoding,
+            name.length < 512 -> read_variable_small(name, output),
+            _ -> read_variable_large(name, output)
         }
     }
 
     machine read_executable_path(
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         mutable wide_path: [u16; 2048];
         let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<2048>(0, @mutable wide_path, 2048);
         let count: u64 = written as u64;
@@ -419,7 +424,8 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
 machine read_executable_path_large(
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable wide_path: [u16; 32768];
     let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_module_file_name::<32768>(0, @mutable wide_path, 32768);
     let count: u64 = written as u64;
@@ -434,7 +440,8 @@ machine read_variable_small(
     name: @[u8],
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable wide_name: [u16; 512];
     let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
     transition units <= 1 {
@@ -447,7 +454,8 @@ machine read_variable_large(
     name: @[u8],
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable wide_name: [u16; 32768];
     let units: i64 = |utf8|::to_terminated_utf16(name, @mutable wide_name[..]);
     transition units <= 1 {
@@ -461,7 +469,8 @@ machine contains_separator(
     index: u64
 ) -> bool8
     requires index <= name.length
-    terminates by name.length - index {
+    terminates by name.length - index
+{
     transition {
         index == name.length -> false,
         name[index] == 61 -> true,
@@ -474,7 +483,8 @@ machine read_named_tiered<const NameCap: u64>(
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
     requires NameCap > 0
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable value: [u16; 2048];
     // An empty value and a failed lookup both return zero. Clear stale
     // errors first, then check the thread's error before any other API call.
@@ -482,14 +492,7 @@ machine read_named_tiered<const NameCap: u64>(
     let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 2048>(name, @mutable value, 2048);
     let count: u64 = written as u64;
     transition {
-        count == 0 -> {
-            let error: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_last_error();
-            transition error {
-                0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
-                203 -> |arguments|::EnvironmentRead::Missing,
-                _ -> |arguments|::EnvironmentRead::Unsupported
-            }
-        },
+        count == 0 -> empty_variable(),
         count >= 2048 -> read_named_large::<NameCap>(name, output),
         _ -> |parser|::encode_utf16(@value[0..count], output)
     }
@@ -500,22 +503,28 @@ machine read_named_large<const NameCap: u64>(
     output: @mutable [u8]
 ) -> |arguments|::EnvironmentRead
     requires NameCap > 0
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable value: [u16; 32768];
     |windows_arguments_io|::WindowsWideEnvironment::set_last_error(0);
     let written: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_variable::<NameCap, 32768>(name, @mutable value, 32768);
     let count: u64 = written as u64;
     transition {
-        count == 0 -> {
-            let error: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_last_error();
-            transition error {
-                0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
-                203 -> |arguments|::EnvironmentRead::Missing,
-                _ -> |arguments|::EnvironmentRead::Unsupported
-            }
-        },
+        count == 0 -> empty_variable(),
         count >= 32768 -> |arguments|::EnvironmentRead::Unsupported,
         _ -> |parser|::encode_utf16(@value[0..count], output)
+    }
+}
+
+machine empty_variable(
+) -> |arguments|::EnvironmentRead
+    reaches |process|::ProcessArguments
+{
+    let error: u32 = |windows_arguments_io|::WindowsWideEnvironment::get_last_error();
+    transition error {
+        0 -> |arguments|::EnvironmentRead::Ok { length: 0 },
+        203 -> |arguments|::EnvironmentRead::Missing,
+        _ -> |arguments|::EnvironmentRead::Unsupported
     }
 }
 
@@ -524,14 +533,10 @@ machine terminator(
     position: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition position < line.length && remaining > 0 {
-        true -> {
-            transition line[position] == 0 {
-                true -> position,
-                false -> terminator(line, position + 1, remaining - 1)
-            }
-        },
+    terminates by remaining
+{
+    transition position < line.length && remaining > 0 && line[position] != 0 {
+        true -> terminator(line, position + 1, remaining - 1),
         false -> position
     }
 }

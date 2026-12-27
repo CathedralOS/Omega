@@ -23,7 +23,7 @@ machine case_matches_atomic_payload(
     expects_payload: bool8,
     resident_scalar_tag: u32
 ) -> bool8 {
-    match !expects_payload {
+    let outcome: bool8 = match !expects_payload {
         true -> cd.fields_len == 0u64,
         false -> {
             let f_start: u64 = cd.fields_start;
@@ -41,7 +41,8 @@ machine case_matches_atomic_payload(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_three_atomic_cases(
@@ -55,7 +56,8 @@ machine check_three_atomic_cases(
 ) -> bool8
     requires c0_idx < cases.length
     requires c1_idx < cases.length
-    requires c2_idx < cases.length {
+    requires c2_idx < cases.length
+{
     let c0: |f|::StructuralCaseDecl = cases[c0_idx];
     let c1: |f|::StructuralCaseDecl = cases[c1_idx];
     let c2: |f|::StructuralCaseDecl = cases[c2_idx];
@@ -80,19 +82,19 @@ public machine atomic_once_outcome_cases_valid(
     };
     let header_ok: bool8 = custody.canonical && decl.multiplicity == expected_mult && decl.requires_len == 0u64 && !decl.has_nominal_cleanup && !decl.has_quotient_carrier
         && !decl.owns_linear_claim && !decl.has_scalar_restriction && decl.shape_kind == |f|::SHAPE_SUM && decl.cases_len == 3u64;
-    transition !header_ok {
+    let outcome: bool8 = match !header_ok {
         true -> false,
         false -> {
             let c_start: u64 = decl.cases_start;
-            transition c_start < cases.length {
+            match c_start < cases.length {
                 false -> false,
                 true -> {
                     let c1: u64 = c_start + 1u64;
-                    transition c1 < cases.length {
+                    match c1 < cases.length {
                         false -> false,
                         true -> {
                             let c2: u64 = c1 + 1u64;
-                            transition c2 < cases.length {
+                            match c2 < cases.length {
                                 false -> false,
                                 true -> check_three_atomic_cases(cases, fields, c_start, c1, c2, custody.observation == OBS_OBSERVING, resident_scalar_tag)
                             }
@@ -101,7 +103,8 @@ public machine atomic_once_outcome_cases_valid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine atomic_once_result_is_plain(

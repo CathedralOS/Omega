@@ -12,10 +12,13 @@ public trait SubjectEncodingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
-        false -> { crash Trap; }
+        false -> {
+            crash Trap;
+        }
     }
 }
 
@@ -25,14 +28,17 @@ machine same(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    match index == 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index == 32u64 {
         true -> true,
-        false -> match left[index] == right[index] {
-            true -> same(left, right, index + 1u64),
-            false -> false
-        }
-    }
+        false ->
+            match left[index] == right[index] {
+                true -> same(left, right, index + 1u64),
+                false -> false
+            }
+    };
+    outcome
 }
 
 machine span(
@@ -43,7 +49,8 @@ machine span(
 
 public machine test_bounded_encoder_framing_and_budget_limits()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |f|::Encoder = |f|::counting(7u64);
     |f|::field(@mutable enc, "xyzapp", span(3u64));
     assert_true(!enc.failed && enc.length == 7u64);
@@ -57,7 +64,8 @@ public machine test_bounded_encoder_framing_and_budget_limits()
 
 public machine test_unbounded_reach_and_invalid_suffix()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 64 framed names and 32 deferred markers exceed the old scratch buffer.
     let services: [|wire|::WireSpan; 64] = zero_value::<[|wire|::WireSpan; 64]>();
     mutable enc: |f|::Encoder = |f|::counting(420u64);
@@ -69,7 +77,8 @@ public machine test_unbounded_reach_and_invalid_suffix()
 
 public machine test_git_lineage_transport_and_port()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |wire|::WireLineage = zero_value::<|wire|::WireLineage>();
     row.kind = |wire|::LINEAGE_GIT_SSH;
     row.field_a = span(0u64);
@@ -130,13 +139,12 @@ machine check_bundled(
 
 public machine test_known_bundled_subject_and_atomic_failure()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Independent BLAKE3 of domain, u64 length and 261 version 13 bytes.
     let expected: [u8; 32] = [
-        0x81u8, 0x9bu8, 0xe9u8, 0xaau8, 0x84u8, 0x71u8, 0xf5u8, 0x51u8,
-        0xf9u8, 0xf8u8, 0xfeu8, 0x30u8, 0xacu8, 0xd7u8, 0x20u8, 0xdfu8,
-        0xfcu8, 0xccu8, 0x50u8, 0x76u8, 0x1du8, 0xdeu8, 0x37u8, 0xb7u8,
-        0xf2u8, 0x1du8, 0x37u8, 0x86u8, 0xbau8, 0xedu8, 0x5bu8, 0xadu8
+        0x81u8, 0x9bu8, 0xe9u8, 0xaau8, 0x84u8, 0x71u8, 0xf5u8, 0x51u8, 0xf9u8, 0xf8u8, 0xfeu8, 0x30u8, 0xacu8, 0xd7u8, 0x20u8, 0xdfu8, 0xfcu8, 0xccu8, 0x50u8,
+        0x76u8, 0x1du8, 0xdeu8, 0x37u8, 0xb7u8, 0xf2u8, 0x1du8, 0x37u8, 0x86u8, 0xbau8, 0xedu8, 0x5bu8, 0xadu8
     ];
     mutable header: |wire|::WireSubjectHeader = bundled_header();
     mutable output: [u8; 32];
@@ -150,7 +158,8 @@ public machine test_known_bundled_subject_and_atomic_failure()
 
 public machine test_subject_table_bounds()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |wire|::WireSubjectHeader = bundled_header();
     mutable output: [u8; 32];
     header.package_count = 2u64;
@@ -166,7 +175,8 @@ public machine test_subject_table_bounds()
 machine check_catalog(
     include_provider: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |wire|::WireSubjectHeader = bundled_header();
     header.authored_count = 1u64;
     header.service_count = 2u64;
@@ -181,13 +191,9 @@ machine check_catalog(
     request.field_a = span(0u64);
     request.has_alias = true;
     request.alias = span(3u64);
-    let authored: [|wire|::WireAuthoredUse; 1] = [
-        |wire|::WireAuthoredUse { request: request, service_offset: 0u64, service_count: 2u64, deferred_service_count: 1u64 }
-    ];
+    let authored: [|wire|::WireAuthoredUse; 1] = [|wire|::WireAuthoredUse { request: request, service_offset: 0u64, service_count: 2u64, deferred_service_count: 1u64 }];
     let services: [|wire|::WireSpan; 2] = [span(6u64), span(6u64)];
-    let edges: [|wire|::WireEdgeEntry; 1] = [
-        |wire|::WireEdgeEntry { requester: source.key, purpose: |wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: request, resolved_alias: span(3u64), selected: source }
-    ];
+    let edges: [|wire|::WireEdgeEntry; 1] = [|wire|::WireEdgeEntry { requester: source.key, purpose: |wire|::PURPOSE_PRODUCT, ordinal: 0u64, request: request, resolved_alias: span(3u64), selected: source }];
     mutable catalogs: [|wire|::WireCatalogDependency; 1] = zero_value::<[|wire|::WireCatalogDependency; 1]>();
     catalogs[0u64].observer_kind = |wire|::CATALOG_OBSERVER_MEMBER;
     catalogs[0u64].observer_source = source;
@@ -204,37 +210,49 @@ machine check_catalog(
     catalogs[0u64].provider_edge_offset = 1u64;
     // The provider is a length-prefixed 261 byte subject with zero catalog rows.
     let without: [u8; 32] = [
-        0x84u8, 0xe2u8, 0x42u8, 0xddu8, 0xa4u8, 0xfcu8, 0xe3u8, 0x91u8,
-        0xf2u8, 0xf8u8, 0xf3u8, 0x6fu8, 0x03u8, 0x49u8, 0xd5u8, 0x19u8,
-        0x43u8, 0x3au8, 0x3fu8, 0xb1u8, 0xbfu8, 0x7bu8, 0xd5u8, 0x73u8,
-        0x99u8, 0x42u8, 0xacu8, 0xefu8, 0xfdu8, 0xbdu8, 0x5bu8, 0x44u8
+        0x84u8, 0xe2u8, 0x42u8, 0xddu8, 0xa4u8, 0xfcu8, 0xe3u8, 0x91u8, 0xf2u8, 0xf8u8, 0xf3u8, 0x6fu8, 0x03u8, 0x49u8, 0xd5u8, 0x19u8, 0x43u8, 0x3au8, 0x3fu8,
+        0xb1u8, 0xbfu8, 0x7bu8, 0xd5u8, 0x73u8, 0x99u8, 0x42u8, 0xacu8, 0xefu8, 0xfdu8, 0xbdu8, 0x5bu8, 0x44u8
     ];
     let with_provider: [u8; 32] = [
-        0x15u8, 0x01u8, 0xb8u8, 0xeau8, 0x4eu8, 0xdeu8, 0xf7u8, 0x24u8,
-        0x8fu8, 0x49u8, 0xf5u8, 0x55u8, 0x3au8, 0x65u8, 0x49u8, 0x84u8,
-        0x1bu8, 0xe7u8, 0x69u8, 0xd1u8, 0x8cu8, 0x6eu8, 0x73u8, 0x2fu8,
-        0xd9u8, 0x03u8, 0x25u8, 0x7du8, 0x98u8, 0x6bu8, 0xc0u8, 0x95u8
+        0x15u8, 0x01u8, 0xb8u8, 0xeau8, 0x4eu8, 0xdeu8, 0xf7u8, 0x24u8, 0x8fu8, 0x49u8, 0xf5u8, 0x55u8, 0x3au8, 0x65u8, 0x49u8, 0x84u8, 0x1bu8, 0xe7u8, 0x69u8,
+        0xd1u8, 0x8cu8, 0x6eu8, 0x73u8, 0x2fu8, 0xd9u8, 0x03u8, 0x25u8, 0x7du8, 0x98u8, 0x6bu8, 0xc0u8, 0x95u8
     ];
-    let count: u64 = match include_provider { true -> 1u64, false -> 0u64 };
-    let limit: u64 = match include_provider { true -> 858u64, false -> 455u64 };
+    let count: u64 = match include_provider {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let limit: u64 = match include_provider {
+        true -> 858u64,
+        false -> 455u64
+    };
     mutable actual: [u8; 32];
     assert_true(|subject|::fingerprint(
-        "appdepLog", @header, @packages[..], @authored[..], @services[..], @edges[..], @catalogs[..count], limit, @mutable actual
+        "appdepLog",
+        @header,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs[..count],
+        limit,
+        @mutable actual
     ));
-    transition include_provider {
+    match include_provider {
         true -> assert_true(same(@with_provider, @actual, 0u64)),
         false -> assert_true(same(@without, @actual, 0u64))
-    }
+    };
 }
 
 public machine test_deferred_path_distinct_from_admitted_service()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_catalog(false);
 }
 
 public machine test_nested_provider_scope_and_preparation()
     satisfies SubjectEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_catalog(true);
 }

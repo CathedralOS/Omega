@@ -73,7 +73,7 @@ public machine test_bench_args_parser()
                 }
             }
         }
-    }
+    };
 
     machine push_arg(
         state: |page_arena|::TextListOutcome,
@@ -238,7 +238,7 @@ public machine test_bench_gate_tsv_bom_and_scaling()
                         }
                     }
             }
-    }
+    };
 }
 
 public machine test_bench_gate_host_json_rss_mib()
@@ -302,7 +302,7 @@ public machine test_bench_gate_host_json_rss_mib()
                         }
                     }
             }
-    }
+    };
 }
 
 public machine test_bench_validate_host_json_rules()
@@ -552,7 +552,7 @@ public machine test_bench_gate_scaling_125x_guard()
                             }
                     }
             }
-    }
+    };
 }
 
 public machine test_bench_roll_positional_parser()
@@ -561,7 +561,7 @@ public machine test_bench_roll_positional_parser()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::text_list_open() {
+    match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> assert_true(false),
         |page_arena|::TextListOpenOutcome::Ready { list } ->
             match |page_arena|::text_list_push(move list, "roll") {
@@ -593,7 +593,7 @@ public machine test_bench_roll_positional_parser()
                         }
                     }
             }
-    }
+    };
 }
 
 public machine test_bench_cli_flags_and_defaults()
@@ -640,7 +640,7 @@ public machine test_bench_cli_flags_and_defaults()
                 }
             }
         }
-    }
+    };
 
     machine push_flag_item(
         state: |page_arena|::TextListOutcome,
@@ -731,7 +731,7 @@ public machine test_bench_gate_bom_json_and_scientific_numbers()
                         }
                     }
             }
-    }
+    };
 }
 
 public machine test_bench_apps_sorting_and_pillar_helpers()

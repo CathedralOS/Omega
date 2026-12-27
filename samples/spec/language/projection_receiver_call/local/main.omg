@@ -18,10 +18,10 @@ machine main()
     crashes? Trap {
     let subject: bool8 = true;
     let direct: bool8 in Held = subject as + Held;
-    transition hold(direct as - Held) {
+    match hold(direct as - Held) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

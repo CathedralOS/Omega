@@ -15,7 +15,7 @@ requires length <= 4 {
         && !absent.valid && absent.scalar==0 && absent.width==0
 }
 machine main()->u8 crashes? Trap {
-    transition check(0,0,0,0,1,0,1,true)
+    let outcome: u8 = match check(0,0,0,0,1,0,1,true)
         && check(127,0,0,0,1,127,1,true)
         && check(194,128,0,0,2,128,2,true)
         && check(223,191,0,0,2,2047,2,true)
@@ -45,7 +45,8 @@ machine main()->u8 crashes? Trap {
         && check(240,144,128,0,4,0,0,false) {
         true -> yes(),
         _ -> no()
-    }
+    };
+    outcome
     machine yes()->u8 {42}
     machine no()->u8 {1}
 }

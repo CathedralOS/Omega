@@ -51,18 +51,20 @@ machine scan_array_element_types(
     current_type: u32
 ) -> u32
     requires element_index <= element_types.length
-    terminates by element_types.length - element_index {
-    transition element_index == element_types.length {
+    terminates by element_types.length - element_index
+{
+    let outcome: u32 = match element_index == element_types.length {
         true -> current_type,
         false -> {
             let actual: u32 = element_types[element_index];
-            transition {
+            match {
                 actual == CTOR_INFER_ABSENT -> CTOR_INFER_ABSENT,
                 current_type != CTOR_INFER_ABSENT && current_type != actual -> CTOR_INFER_ABSENT,
                 _ -> scan_array_element_types(element_types, element_index + 1u64, actual)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors infer_array. A destination supplies the element type only when
@@ -105,19 +107,21 @@ machine scan_call_result_parameters(
     parameter_index: u64
 ) -> bool8
     requires parameter_index <= parameters.length
-    terminates by parameters.length - parameter_index {
-    transition parameter_index == parameters.length {
+    terminates by parameters.length - parameter_index
+{
+    let outcome: bool8 = match parameter_index == parameters.length {
         true -> true,
         false -> {
             let parameter: CallResultParamRow = parameters[parameter_index];
             let requires_literal: bool8 = (parameter.kind == PARAM_KIND_CONST) || (parameter.kind == PARAM_KIND_VALUE);
             let accepts_argument: bool8 = (parameter.kind == PARAM_KIND_TYPE) || (requires_literal && parameter.const_literal_valid);
-            transition parameter.operand_type_valid && accepts_argument {
+            match parameter.operand_type_valid && accepts_argument {
                 false -> false,
                 true -> scan_call_result_parameters(parameters, parameter_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call_result`: a monomorphic result needs no argument substitution.
@@ -128,16 +132,16 @@ public machine check_call_result_substitution(
     argument_count: u64
 ) -> CallResultDecision {
     let unavailable: CallResultDecision = CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT };
-    transition return_type == CTOR_INFER_ABSENT {
+    let outcome: CallResultDecision = match return_type == CTOR_INFER_ABSENT {
         true -> unavailable,
         false -> {
-            transition parameters.length == 0u64 {
+            match parameters.length == 0u64 {
                 true -> CallResultDecision { status: CALL_RESULT_MONOMORPHIC, return_type: return_type },
                 false -> {
-                    transition parameters.length != argument_count {
+                    match parameters.length != argument_count {
                         true -> unavailable,
                         false -> {
-                            transition scan_call_result_parameters(parameters, 0u64) {
+                            match scan_call_result_parameters(parameters, 0u64) {
                                 true -> CallResultDecision { status: CALL_RESULT_INSTANTIATE, return_type: return_type },
                                 false -> unavailable
                             }
@@ -146,7 +150,8 @@ public machine check_call_result_substitution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_locator_const_defaults(
@@ -160,14 +165,15 @@ machine scan_locator_const_defaults(
     requires parameter_index <= parameters.length
     requires filled_count <= parameter_index
     requires parameters.length == inferred_slots.length
-    terminates by parameters.length - parameter_index {
-    transition parameter_index == parameters.length {
+    terminates by parameters.length - parameter_index
+{
+    let outcome: u64 = match parameter_index == parameters.length {
         true -> filled_count,
         false -> {
             let parameter: LocatorParamRow = parameters[parameter_index];
             let inferred_argument: u32 = inferred_slots[parameter_index];
             let should_fill: bool8 = (inferred_argument == CTOR_INFER_ABSENT) && parameter.is_const_param && !parameter.used_in_case_payload;
-            transition should_fill {
+            match should_fill {
                 true -> {
                     inferred_slots[parameter_index] = zero_const_handle;
                     scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, parameter_index + 1u64, filled_count + 1u64)
@@ -175,7 +181,8 @@ machine scan_locator_const_defaults(
                 false -> scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, parameter_index + 1u64, filled_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ForeignBinding, DllImport and ForeignExport each have three u64 widths.
@@ -188,7 +195,8 @@ public machine fill_locator_inactive_const_defaults(
     zero_const_handle: u32
 ) -> u64
     requires parameters.length <= 1048576u64
-    requires parameters.length == inferred_slots.length {
+    requires parameters.length == inferred_slots.length
+{
     transition is_external_binding_locator && (parameters.length == 3u64) && (zero_const_handle != CTOR_INFER_ABSENT) {
         false -> 0u64,
         true -> scan_locator_const_defaults(parameters, inferred_slots, zero_const_handle, 0u64, 0u64)
@@ -207,22 +215,23 @@ public machine classify_operand_binding_source(
     actual_is_bare_lifetime_data: bool8
 ) -> u32 {
     let inputs_ok: bool8 = value_valid && formal_valid;
-    transition inputs_ok {
+    let outcome: u32 = match inputs_ok {
         false -> OPERAND_BIND_SKIP,
         true -> {
             let string_to_array: bool8 = value_is_string_literal && formal_carrier_is_fixed_array;
-            transition string_to_array {
+            match string_to_array {
                 true -> OPERAND_BIND_STRING_FIXED_ARRAY,
                 false -> {
                     let can_unify: bool8 = inferred_actual_valid && !actual_is_bare_lifetime_data;
-                    transition can_unify {
+                    match can_unify {
                         true -> OPERAND_BIND_UNIFY_ACTUAL,
                         false -> OPERAND_BIND_SKIP
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const TARGET_SYM_OTHER: u32 = 0u32;
@@ -260,7 +269,7 @@ public machine classify_call_result_target_lookup(
     target_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
-    transition !target_is_valid {
+    let outcome: u32 = match !target_is_valid {
         true -> CALL_TARGET_LOOKUP_NONE,
         false ->
             match symbol_kind == TARGET_SYM_MACHINE {
@@ -271,5 +280,6 @@ public machine classify_call_result_target_lookup(
                         false -> CALL_TARGET_LOOKUP_TRAIT_ONLY
                     }
             }
-    }
+    };
+    outcome
 }

@@ -156,12 +156,13 @@ public machine verify_published_object_and_runtime_boundary(
     requires upstream_count <= retained_flags.length
     requires upstream_count <= upstream_invalid.length
     requires components.length <= visit_states.length
-    requires dfs_stack_indices.length == dfs_stack_returns.length {
+    requires dfs_stack_indices.length == dfs_stack_returns.length
+{
     let container_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
         container_descriptor,
         container_header_bytes
     );
-    transition !container_result.passed {
+    let outcome: NativeVerificationVerdict = match !container_result.passed {
         true -> verdict_refused(VER_ERR_CONTAINER_INVALID, DOMAIN_CONTAINER, container_result.status_code, 0u64),
         false -> {
             let object_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_object_custody(
@@ -178,7 +179,7 @@ public machine verify_published_object_and_runtime_boundary(
                 retained_flags,
                 upstream_invalid
             );
-            transition !object_result.passed {
+            match !object_result.passed {
                 true -> verdict_refused(VER_ERR_PUBLISHED_OBJECT_INVALID, DOMAIN_PUBLISHED_OBJECTS, object_result.status_code, 0u64),
                 false -> {
                     let isa_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
@@ -186,7 +187,7 @@ public machine verify_published_object_and_runtime_boundary(
                         syscall_accesses,
                         effect_declarations
                     );
-                    transition !isa_result.passed {
+                    match !isa_result.passed {
                         true -> verdict_refused(VER_ERR_ISA_CONFORMANCE_FAILED, DOMAIN_ISA_CONFORMANCE, isa_result.status_code, 1u64),
                         false -> {
                             let runtime_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_runtime_publication_custody(
@@ -202,7 +203,7 @@ public machine verify_published_object_and_runtime_boundary(
                                 host_provision,
                                 sorted_host_requirements
                             );
-                            transition !runtime_result.passed {
+                            match !runtime_result.passed {
                                 true -> verdict_refused(VER_ERR_RUNTIME_PUBLICATION_INVALID, DOMAIN_RUNTIME_PUBLICATION, runtime_result.status_code, 2u64),
                                 false -> verdict_admitted(3u64)
                             }
@@ -211,7 +212,8 @@ public machine verify_published_object_and_runtime_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Boundary 2: Verify installation admission (`installation-admission`),
@@ -354,7 +356,8 @@ public machine verify_installation_provider_and_binding_boundary(
     reaches |vm|::OsPageMemory
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
-    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
+{
     let install_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
         install_input,
         guard_entries,
@@ -375,7 +378,7 @@ public machine verify_installation_provider_and_binding_boundary(
         written_units,
         read_units
     );
-    transition !install_result.passed {
+    let outcome: NativeVerificationVerdict = match !install_result.passed {
         true -> verdict_refused(VER_ERR_INSTALLATION_ADMISSION_FAILED, DOMAIN_INSTALLATION_ADMISSION, install_result.status_code, 0u64),
         false -> {
             let provider_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
@@ -448,7 +451,7 @@ public machine verify_installation_provider_and_binding_boundary(
                 source_slots,
                 source_prepared
             );
-            transition !provider_result.passed {
+            match !provider_result.passed {
                 true -> verdict_refused(VER_ERR_PROVIDER_ADMISSION_FAILED, DOMAIN_PROVIDER_ADMISSION, provider_result.status_code, 1u64),
                 false -> {
                     let correspondence_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_correspondence_gates(
@@ -465,7 +468,7 @@ public machine verify_installation_provider_and_binding_boundary(
                         callback_operations,
                         callback_occurrences
                     );
-                    transition !correspondence_result.passed {
+                    match !correspondence_result.passed {
                         true -> verdict_refused(VER_ERR_PROVIDER_CORRESPONDENCE_FAILED, DOMAIN_PROVIDER_CORRESPONDENCE, correspondence_result.status_code, 2u64),
                         false -> {
                             let binding_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
@@ -482,7 +485,7 @@ public machine verify_installation_provider_and_binding_boundary(
                                 expected_opaque_custody,
                                 actual_opaque_custody
                             );
-                            transition !binding_result.passed {
+                            match !binding_result.passed {
                                 true -> verdict_refused(VER_ERR_NATIVE_BINDING_INVALID, DOMAIN_NATIVE_BINDINGS, binding_result.status_code, 3u64),
                                 false -> {
                                     let target_provider_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
@@ -509,7 +512,7 @@ public machine verify_installation_provider_and_binding_boundary(
                                         folded_dependencies,
                                         supplied_candidates
                                     );
-                                    transition !target_provider_result.passed {
+                                    match !target_provider_result.passed {
                                         true ->
                                             verdict_refused(
                                                 VER_ERR_TARGET_PROVIDER_ADMISSION_FAILED,
@@ -526,7 +529,8 @@ public machine verify_installation_provider_and_binding_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Boundary 3: Verify stage validators (`stage-validators`), numeric intrinsics
@@ -564,7 +568,8 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
     required_policy_text_pool: @[u8]
 ) -> NativeVerificationVerdict
     requires stage_input.name_count <= validator_name_spans.length
-    requires stage_input.component_count <= stage_components.length {
+    requires stage_input.component_count <= stage_components.length
+{
     let stage_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_stage_validator_handoff(
         stage_input,
         validator_name_pool,
@@ -572,7 +577,7 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
         stage_components,
         out_stage_rows
     );
-    transition !stage_result.passed {
+    let outcome: NativeVerificationVerdict = match !stage_result.passed {
         true -> verdict_refused(VER_ERR_STAGE_VALIDATOR_FAILED, DOMAIN_STAGE_VALIDATORS, stage_result.status_code, 0u64),
         false -> {
             let numeric_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_numeric_intrinsic_admission(
@@ -587,14 +592,14 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
                 sorted_plan_rows,
                 sorted_schema_methods
             );
-            transition !numeric_result.passed {
+            match !numeric_result.passed {
                 true -> verdict_refused(VER_ERR_NUMERIC_INTRINSIC_INVALID, DOMAIN_NUMERIC_INTRINSICS, numeric_result.status_code, 1u64),
                 false -> {
                     let component_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_component_description_contracts(
                         described_component,
                         derived_component
                     );
-                    transition !component_result.passed {
+                    match !component_result.passed {
                         true -> verdict_refused(VER_ERR_COMPONENT_DESCRIPTION_INVALID, DOMAIN_COMPONENT_DESCRIPTION, component_result.status_code, 2u64),
                         false -> {
                             let exclusion_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_behavior_exclusion_policy(
@@ -611,7 +616,7 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
                                 claimed_policy_text_pool,
                                 required_policy_text_pool
                             );
-                            transition !exclusion_result.passed {
+                            match !exclusion_result.passed {
                                 true -> verdict_refused(VER_ERR_BEHAVIOR_EXCLUSION_VIOLATED, DOMAIN_BEHAVIOR_EXCLUSIONS, exclusion_result.status_code, 3u64),
                                 false -> verdict_admitted(4u64)
                             }
@@ -620,7 +625,8 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u64(
@@ -628,7 +634,7 @@ machine saturating_add_u64(
     right: u64
 ) -> u64 {
     let maximum_u64: u64 = 18446744073709551615u64;
-    match right <= maximum_u64 - left {
+    transition right <= maximum_u64 - left {
         true -> left + right,
         false -> maximum_u64
     }
@@ -641,10 +647,10 @@ public machine combine_native_trust_boundary_verdicts(
     admission_verdict: NativeVerificationVerdict,
     policy_verdict: NativeVerificationVerdict
 ) -> NativeVerificationVerdict {
-    transition !published_verdict.admitted || published_verdict.status != VER_OK {
+    let outcome: NativeVerificationVerdict = match !published_verdict.admitted || published_verdict.status != VER_OK {
         true -> published_verdict,
         false -> {
-            transition !admission_verdict.admitted || admission_verdict.status != VER_OK {
+            match !admission_verdict.admitted || admission_verdict.status != VER_OK {
                 true ->
                     verdict_refused(
                         admission_verdict.status,
@@ -654,7 +660,7 @@ public machine combine_native_trust_boundary_verdicts(
                     ),
                 false -> {
                     let verified_so_far: u64 = saturating_add_u64(published_verdict.subpackages_verified, admission_verdict.subpackages_verified);
-                    transition !policy_verdict.admitted || policy_verdict.status != VER_OK {
+                    match !policy_verdict.admitted || policy_verdict.status != VER_OK {
                         true ->
                             verdict_refused(
                                 policy_verdict.status,
@@ -667,7 +673,8 @@ public machine combine_native_trust_boundary_verdicts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_published_objects_keyed_homes_roster(

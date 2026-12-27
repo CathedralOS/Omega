@@ -10,14 +10,14 @@ data Span [copy] {
 }
 
 machine deepen(c: Cursor) -> u16 {
-    match c.depth < MAX_DEPTH {
+    transition c.depth < MAX_DEPTH {
         true -> c.depth + 1u16,
         _ -> MAX_DEPTH
     }
 }
 
 machine scale_u16(x: u16) -> u16 {
-    match x <= 100u16 {
+    transition x <= 100u16 {
         true -> x * 3u16,
         _ -> 300u16
     }
@@ -36,19 +36,30 @@ machine rank_call_and_lit(pos: u64, lim: u64, declared: u64) -> u64
 {
     transition declared != 0u64 {
         true -> pos,
-        _ -> {
+        _ -> rank_call_and_lit_advance(pos, lim, declared)
+    }
+
+    machine rank_call_and_lit_advance(pos: u64, lim: u64, declared: u64) -> u64
+    requires pos <= lim && declared <= 1u64
+    terminates by 1u64 - declared
+        requires declared == 0u64 {
             transition pos < lim {
                 false -> pos,
-                true -> {
+                true -> rank_call_and_lit_step_2(pos, lim, declared)
+            }
+
+            machine rank_call_and_lit_step_2(pos: u64, lim: u64, declared: u64) -> u64
+    requires pos <= lim && declared <= 1u64
+    terminates by 1u64 - declared
+        requires declared == 0u64
+                requires pos < lim {
                     let after: u64 = skip_forward(pos + 1u64, lim);
                     transition after < lim {
                         true -> rank_call_and_lit(after + 1u64, lim, 1u64),
                         _ -> after
                     }
                 }
-            }
         }
-    }
 }
 
 machine rank_call_step(pos: u64, lim: u64) -> u64
@@ -57,14 +68,19 @@ machine rank_call_step(pos: u64, lim: u64) -> u64
 {
     transition pos < lim {
         false -> pos,
-        true -> {
+        true -> rank_call_step_advance(pos, lim)
+    }
+
+    machine rank_call_step_advance(pos: u64, lim: u64) -> u64
+    requires pos <= lim
+    terminates by lim - pos
+        requires pos < lim {
             let after: u64 = skip_forward(pos + 1u64, lim);
             transition after < lim {
                 true -> rank_call_step(after + 1u64, lim),
                 _ -> after
             }
         }
-    }
 }
 
 machine check_span(a: u64, b: u64) -> u64
@@ -85,21 +101,39 @@ machine slice_lit_and_derived_chain(
 {
     transition idx < bytes.length {
         false -> check_span(span_start, span_end),
-        true -> {
-            match tok.start <= tok.end {
+        true -> slice_lit_and_derived_chain_advance(bytes, move tok, idx, span_start, span_end)
+    }
+
+    machine slice_lit_and_derived_chain_advance(bytes: @[u8], tok: Span, idx: u64, span_start: u64, span_end: u64) -> u64
+    requires idx <= bytes.length, span_start <= span_end
+    terminates by bytes.length - idx
+        requires idx < bytes.length {
+            transition tok.start <= tok.end {
                 false -> 0u64,
                 true ->
-                    match idx == 0u64 {
+                    slice_lit_and_derived_chain_step_2(bytes, move tok, idx, span_start, span_end)
+            }
+
+            machine slice_lit_and_derived_chain_step_2(bytes: @[u8], tok: Span, idx: u64, span_start: u64, span_end: u64) -> u64
+    requires idx <= bytes.length, span_start <= span_end
+    terminates by bytes.length - idx
+        requires idx < bytes.length
+                requires tok.start <= tok.end { transition idx == 0u64 {
                         true -> slice_lit_and_derived_chain(bytes, tok, 1u64, tok.start, tok.end),
                         false ->
-                            match tok.start == span_end {
+                            slice_lit_and_derived_chain_step_3(bytes, move tok, idx, span_start, span_end)
+                    }
+
+                machine slice_lit_and_derived_chain_step_3(bytes: @[u8], tok: Span, idx: u64, span_start: u64, span_end: u64) -> u64
+    requires idx <= bytes.length, span_start <= span_end
+    terminates by bytes.length - idx
+        requires idx < bytes.length
+                requires tok.start <= tok.end
+                    requires idx > 0u64 { transition tok.start == span_end {
                                 false -> check_span(span_start, span_end),
                                 true -> check_span(span_start, tok.end)
-                            }
-                    }
-            }
+                            } } }
         }
-    }
 }
 
 machine copy_filtered(
@@ -113,11 +147,16 @@ machine copy_filtered(
 {
     transition scan_index < outer_count {
         false -> written_count,
-        true -> {
+        true -> copy_filtered_advance(out, outer_count, scan_index, written_count)
+    }
+
+    machine copy_filtered_advance(out: @mutable [u64], outer_count: u64, scan_index: u64, written_count: u64) -> u64
+    requires outer_count <= out.length, scan_index <= outer_count, written_count <= scan_index
+    terminates by outer_count - scan_index
+        requires scan_index < outer_count {
             out[written_count] = scan_index;
             copy_filtered(out, outer_count, scan_index + 1u64, written_count + 1u64)
         }
-    }
 }
 
 machine take_subrange(s: @[u64], n: u64) -> u64
@@ -127,13 +166,14 @@ machine take_subrange(s: @[u64], n: u64) -> u64
 }
 
 machine call_subrange_diff(arr: @[u64; 8], last: u64) -> u64 {
-    transition last > 1u64 && last <= 8u64 {
+    let outcome: u64 = match last > 1u64 && last <= 8u64 {
         false -> 0u64,
         true -> {
             let interior: u64 = last - 1u64;
             take_subrange(@arr[1u64..last], interior)
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
@@ -147,7 +187,7 @@ machine main() -> u8 {
     let r4: u64 = copy_filtered(@mutable out[..], 3u64, 0u64, 0u64);
     let arr: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
     let r5: u64 = call_subrange_diff(@arr, 6u64);
-    match d == 10u16 && sc == 12u16 && r1 == 2u64 && r2 == 4u64 && r3 == 3u64 && r4 == 3u64 && r5 == 5u64 {
+    transition d == 10u16 && sc == 12u16 && r1 == 2u64 && r2 == 4u64 && r3 == 3u64 && r4 == 3u64 && r5 == 5u64 {
         true -> 42,
         false -> 1
     }

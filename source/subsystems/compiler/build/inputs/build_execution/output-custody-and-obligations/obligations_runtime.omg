@@ -36,7 +36,7 @@ machine prefix_matches(
     path: @[u8],
     parent: @[u8]
 ) -> bool8 {
-    match parent.length > path.length {
+    transition parent.length > path.length {
         true -> false,
         false -> walk(path, parent, parent.length)
     }
@@ -48,8 +48,9 @@ machine prefix_matches(
     ) -> bool8
         requires parent.length <= path.length
         requires remaining <= parent.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let index: u64 = parent.length - remaining;
@@ -58,7 +59,8 @@ machine prefix_matches(
                     false -> walk(path, parent, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -66,20 +68,22 @@ public machine is_descendant_path(
     path: @[u8],
     parent: @[u8]
 ) -> bool8 {
-    match path.length <= parent.length {
+    let outcome: bool8 = match path.length <= parent.length {
         true -> false,
         false -> prefix_matches(path, parent) && path[parent.length] == 47u8
-    }
+    };
+    outcome
 }
 
 public machine paths_collide(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    let outcome: bool8 = match left_slice.length == bytes.length {
         true -> prefix_matches(left_slice, bytes),
         false -> is_descendant_path(left_slice, bytes) || is_descendant_path(bytes, left_slice)
-    }
+    };
+    outcome
 }
 
 machine find_sealed_entry(
@@ -94,8 +98,9 @@ machine find_sealed_entry(
         remaining: u64
     ) -> SealedLookup
         requires remaining <= sealed.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: SealedLookup = match remaining > 0u64 {
             false -> SealedLookup { found: false, sealed_at: 0u64 },
             true -> {
                 let index: u64 = sealed.length - remaining;
@@ -105,7 +110,8 @@ machine find_sealed_entry(
                     false -> walk(sealed, path_id, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -118,7 +124,7 @@ public machine complete_obligation_single_pass(
     receipt_count: u64,
     attempt_ordinal: u64
 ) -> CompleteResult {
-    match obligation_idx >= obligations.length {
+    let outcome: CompleteResult = match obligation_idx >= obligations.length {
         true -> CompleteResult { status: 1u8, receipt_idx: 0u64 },
         false -> {
             let ob: RuntimeObligation = obligations[obligation_idx];
@@ -151,5 +157,6 @@ public machine complete_obligation_single_pass(
                 }
             }
         }
-    }
+    };
+    outcome
 }

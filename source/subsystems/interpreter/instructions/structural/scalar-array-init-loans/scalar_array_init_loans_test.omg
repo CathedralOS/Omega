@@ -12,7 +12,8 @@ public trait ScalarArrayInitLoansTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -23,7 +24,8 @@ machine assert_true(
 
 public machine test_containing_longest_prefix_and_zeroed_elements()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Root [1] is zeroed; child [1, 2] has an uninitialized vacancy.
     let rows: [|ai|::InitRowHeader; 2] = [
         |ai|::InitRowHeader {
@@ -56,7 +58,8 @@ public machine test_containing_longest_prefix_and_zeroed_elements()
 
 public machine test_prepare_retirement_vacancy_preserves_kind()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|ai|::InitRowHeader; 2] = [
         |ai|::InitRowHeader {
             opaque_identity: 20u64,
@@ -89,7 +92,8 @@ public machine test_prepare_retirement_vacancy_preserves_kind()
 
 public machine test_borrowed_array_memberships_and_loan_capture()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let shared_weaken: |al|::LoanCheckInput = |al|::LoanCheckInput {
         param_access: |al|::ACCESS_SHARED,
         arg_access: |al|::ACCESS_SHARED,
@@ -153,7 +157,8 @@ public machine test_borrowed_array_memberships_and_loan_capture()
 
 public machine test_scalar_array_snapshots_and_leaf_coordinates()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry_claims: [u64; 2] = [10u64, 12u64];
     let content_claims: [u64; 1] = [14u64];
     let admitted_header: |snapshots|::ScalarArrayArgumentCheck = |snapshots|::ScalarArrayArgumentCheck {
@@ -326,7 +331,8 @@ public machine test_scalar_array_snapshots_and_leaf_coordinates()
 
 public machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact boundary vectors from packed_ternary_widen.rs half_tests.
     assert_true(|f16|::single_to_half_bits(0x3300_0000u32) == 0x0000u16);
     assert_true(|f16|::single_to_half_bits(0x3300_0001u32) == 0x0001u16);
@@ -364,7 +370,8 @@ public machine test_ieee_binary16_conversions_and_signed_zero_min_max()
 
 public machine test_fixed_array_index_bitmask_coverage()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seen: [bool8; 4] = [false, false, false, false];
     // Out-of-order with duplicates covers all 4 elements.
     let full_with_dups: [u64; 6] = [2u64, 0u64, 3u64, 2u64, 1u64, 0u64];
@@ -388,7 +395,8 @@ public machine test_fixed_array_index_bitmask_coverage()
 
 public machine test_unified_scalar_array_init_loans_entrypoints()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // array_initialization: extent coverage positive + fail-closed out-of-bounds.
     let cov_ok: [u64; 2] = [0u64, 1u64];
     let cov_oob: [u64; 2] = [0u64, 2u64];
@@ -416,7 +424,8 @@ public machine test_unified_scalar_array_init_loans_entrypoints()
 
 public machine test_zero_byte_array_and_primitive_cell_guard()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|ai|::InitRowHeader; 2] = [
         |ai|::InitRowHeader {
             opaque_identity: 10u64,
@@ -462,8 +471,9 @@ machine fill_init_csr_24_loop(
     index: u64
 )
     requires rows.length == 24u64 && segs.length == 240u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition (index >= 24u64) {
+    terminates by 24u64 - index
+{
+    match (index >= 24u64) {
         true -> {},
         false -> {
             let base: u64 = index * 10u64;
@@ -495,7 +505,7 @@ machine fill_init_csr_24_loop(
             segs[base + 9u64] = 99u64;
             fill_init_csr_24_loop(rows, segs, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_indices_96_loop(
@@ -503,19 +513,21 @@ machine fill_indices_96_loop(
     index: u64
 )
     requires indices.length == 96u64 && index <= 96u64
-    terminates by 96u64 - index {
-    transition (index >= 96u64) {
+    terminates by 96u64 - index
+{
+    match (index >= 96u64) {
         true -> {},
         false -> {
             indices[index] = 95u64 - index;
             fill_indices_96_loop(indices, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_array_initialization_csr_24_and_coverage_96()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 24-row CSR table with 9/10-segment deep prefixes (> legacy 8-row and 8-segment caps)
     mutable rows: [|ai|::InitRowHeader; 24];
     mutable segs: [u64; 240];
@@ -567,7 +579,8 @@ machine verify_all_binary16_subnormals_loop(
 )
     requires frac >= 1u32 && frac <= 1024u32
     terminates by 1024u32 - frac
-    crashes? Trap {
+    crashes? Trap
+{
     match frac < 1024u32 {
         false -> {},
         true -> {
@@ -580,18 +593,20 @@ machine verify_all_binary16_subnormals_loop(
             assert_true(|f16|::single_to_half_bits(neg_f32) == neg_h);
             verify_all_binary16_subnormals_loop(frac + 1u32)
         }
-    }
+    };
 }
 
 public machine test_binary16_all_1023_subnormals_round_trip()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_all_binary16_subnormals_loop(1u32);
 }
 
 public machine test_scalar_array_hardened_coordinates_loans_and_zero_length_coverage()
     satisfies ScalarArrayInitLoansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. decompose_scalar_array_leaf_coordinates rejects mismatched total_leaf_count and preserves output_coordinates atomically.
     let dims_2x3: [u64; 2] = [2u64, 3u64];
     mutable coords_2: [u64; 2] = [77u64, 88u64];

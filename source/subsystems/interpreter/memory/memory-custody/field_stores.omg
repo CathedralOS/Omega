@@ -26,13 +26,15 @@ machine coverage(
     descendants: u64
 ) -> Coverage
     requires descendants <= index && index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: Coverage = match {
         index >= entries.length || entries[index].place != target.place -> Coverage { covered: false, descendants: descendants },
         |sp|::structural_path_starts_with(path_steps, target.path, entries[index].path) -> Coverage { covered: true, descendants: descendants },
         |sp|::structural_path_starts_with(path_steps, entries[index].path, target.path) -> coverage(path_steps, entries, target, index + 1, descendants + 1),
         _ -> coverage(path_steps, entries, target, index + 1, descendants)
-    }
+    };
+    outcome
 }
 
 public machine restore_store_frontier(
@@ -48,11 +50,12 @@ public machine restore_store_frontier(
     owned_affine: bool8
 ) -> RestoreStoreResult
     requires count <= entries.length
-    ensures result.resulting_count <= entries.length {
+    ensures result.resulting_count <= entries.length
+{
     let skip: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count };
     let bad: RestoreStoreResult = RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count };
     let start: u64 = |af|::lower_bound_place(@entries[..count], selected.place);
-    transition {
+    let selected_outcome: RestoreStoreResult = match {
         through_referent || !owned_affine -> skip,
         start > count || !|sp|::valid_runtime_path(path_steps, selected.path, true) -> bad,
         _ -> {
@@ -96,5 +99,6 @@ public machine restore_store_frontier(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

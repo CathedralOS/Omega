@@ -39,7 +39,7 @@ Second satisfies Payload {
 machine classify(
     bytes: @[u8] in Utf8
 ) -> u64 {
-    match (bytes as - Utf8) == "abc" {
+    transition (bytes as - Utf8) == "abc" {
         true -> 3,
         false -> accented(bytes as - Utf8)
     }
@@ -48,7 +48,7 @@ machine classify(
 machine accented(
     bytes: @[u8]
 ) -> u64 {
-    match bytes == "é" {
+    transition bytes == "é" {
         true -> 2,
         false -> 9
     }

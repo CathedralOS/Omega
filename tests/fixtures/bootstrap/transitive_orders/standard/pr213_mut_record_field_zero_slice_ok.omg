@@ -7,7 +7,7 @@ machine touch_other(flag: @mutable [bool8], count: u64)
     match count > 0u64 {
         true -> { flag[0u64] = true; },
         false -> {}
-    }
+    };
 }
 machine collect(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
     requires counts.origin_count <= out.length {
@@ -23,5 +23,5 @@ public machine main() -> u8 {
     mutable c: ScratchCounts = ScratchCounts { origin_count: 99u64, extra_count: 0u64 };
     mutable f: [bool8; 1] = [false];
     mutable o: [u64; 1] = [0u64];
-    match run(@mutable c, @mutable f[..], @mutable o[..]) == 0u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match run(@mutable c, @mutable f[..], @mutable o[..]) == 0u64 { true -> 42u8, false -> 1u8 }; outcome
 }

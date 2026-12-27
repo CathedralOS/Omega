@@ -28,10 +28,10 @@ machine hold(
 machine main()
     crashes? Trap {
     let direct: bool8 = compare::<u64>(1u64, 1u64);
-    transition hold(direct) {
+    match hold(direct) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -8,15 +8,17 @@ public trait ByteStoreFusionTests {
 public data ByteStoreFusionTestFn = machine() crashes? Trap;
 
 public machine run_byte_store_fusion_test<const Test: ByteStoreFusionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -114,7 +116,8 @@ machine mk_acc(
 
 public machine test_fuse_guards_sunk_store_obligations_and_early_clobber()
     satisfies ByteStoreFusionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable zext: |bsf|::BsfRow = mk_shift(7u32, 1u32, 0u64, 13u32);
     zext.kind = |bsf|::BSF_KIND_ZERO_EXTEND_U8;
     let clean: [|bsf|::BsfRow; 8] = [

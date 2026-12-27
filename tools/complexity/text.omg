@@ -260,13 +260,14 @@ machine format_decimal_digits(
 ) -> u64
     ensures result <= 24
     terminates? {
-    transition value == 0 {
+    let outcome: u64 = match value == 0 {
         true -> {
             digits[0] = 48;
             1
         },
         false -> extract_digits(value, digits, 0)
-    }
+    };
+    outcome
 
     machine extract_digits(
         remaining: u64,
@@ -456,10 +457,11 @@ public machine is_valid_sample_project(
     path: @[u8]
 ) -> bool8
     terminates? {
-    transition path.length > 17 && path.length <= 128 && starts_with(path, "samples/programs/") {
+    let outcome: bool8 = match path.length > 17 && path.length <= 128 && starts_with(path, "samples/programs/") {
         true -> scan_group(path, 17, 0),
         false -> false
-    }
+    };
+    outcome
 
     machine scan_group(
         path: @[u8],
@@ -484,16 +486,27 @@ public machine is_valid_sample_project(
         let byte_value: u8 = path[index];
         transition byte_value == 47 {
             true ->
-                match segment_len > 0 {
+                step_group_finish(path, index, segment_len, byte_value),
+            false ->
+                step_group_finish_2(path, index, segment_len, byte_value)
+        }
+
+        machine step_group_finish(path: @[u8], index: u64, segment_len: u64, byte_value: u8) -> bool8
+        requires path.length <= 128 && index < path.length && segment_len <= index
+        terminates?
+            requires byte_value == 47 { transition segment_len > 0 {
                     true -> scan_project(path, index + 1, 0),
                     false -> false
-                },
-            false ->
-                match is_safe_segment_byte(byte_value) {
+                } }
+
+        machine step_group_finish_2(path: @[u8], index: u64, segment_len: u64, byte_value: u8) -> bool8
+        requires path.length <= 128 && index < path.length && segment_len <= index
+        terminates?
+            requires byte_value != 47 { let selected_branch: bool8 = is_safe_segment_byte(byte_value);
+            transition selected_branch {
                     true -> scan_group(path, index + 1, segment_len + 1),
                     false -> false
-                }
-        }
+                } }
     }
 
     machine scan_project(
@@ -505,10 +518,15 @@ public machine is_valid_sample_project(
         terminates? {
         transition index < path.length {
             true -> step_project(path, index, segment_len),
-            false -> {
+            false -> scan_project_finish(path, index, segment_len)
+        }
+
+        machine scan_project_finish(path: @[u8], index: u64, segment_len: u64) -> bool8
+        requires path.length <= 128 && index <= path.length && segment_len <= index
+        terminates?
+            requires index >= path.length {
                 segment_len > 0
             }
-        }
     }
 
     machine step_project(
@@ -519,7 +537,8 @@ public machine is_valid_sample_project(
         requires path.length <= 128 && index < path.length && segment_len <= index
         terminates? {
         let byte_value: u8 = path[index];
-        transition is_safe_segment_byte(byte_value) {
+        let selected_branch: bool8 = is_safe_segment_byte(byte_value);
+        transition selected_branch {
             true -> scan_project(path, index + 1, segment_len + 1),
             false -> false
         }
@@ -636,7 +655,7 @@ public machine classify_verdict(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition exit_status {
+        let outcome: @[u8] = match exit_status {
             0 ->
                 match bytes_equal(last_line, "Unchanged advisory evidence") {
                     true -> "Unchanged",
@@ -647,67 +666,74 @@ public machine classify_verdict(
             124 -> "Timed out",
             137 -> "Timed out",
             _ -> "Unavailable"
-        }
+        };
+        outcome
     }
 
     machine match_review_reason(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · work ceiling increased") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · work ceiling increased") {
             true -> "Increased",
             false -> match_decreased(last_line)
-        }
+        };
+        outcome
     }
 
     machine match_decreased(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · work ceiling decreased") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · work ceiling decreased") {
             true -> "Decreased",
             false -> match_incomplete(last_line)
-        }
+        };
+        outcome
     }
 
     machine match_incomplete(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · incomplete analysis") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · incomplete analysis") {
             true -> "Incomplete",
             false -> match_coverage(last_line)
-        }
+        };
+        outcome
     }
 
     machine match_coverage(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · numeric coverage changed") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · numeric coverage changed") {
             true -> "Coverage changed",
             false -> match_evidence(last_line)
-        }
+        };
+        outcome
     }
 
     machine match_evidence(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · entry, attribution or expression changed") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · entry, attribution or expression changed") {
             true -> "Evidence changed",
             false -> match_regression(last_line)
-        }
+        };
+        outcome
     }
 
     machine match_regression(
         last_line: @[u8]
     ) -> @[u8]
         terminates? {
-        transition bytes_equal(last_line, "Review required · measured regression") {
+        let outcome: @[u8] = match bytes_equal(last_line, "Review required · measured regression") {
             true -> "Measured regression",
             false -> "Unavailable"
-        }
+        };
+        outcome
     }
 }
 
@@ -806,7 +832,7 @@ public machine extract_maxima(
         requires line_start < line_end && line_end <= source.length
         ensures line_start <= result && result <= line_end
         terminates? {
-        match source[line_end - 1] == 13 {
+        transition source[line_end - 1] == 13 {
             true -> line_end - 1,
             false -> line_end
         }
@@ -833,13 +859,18 @@ public machine extract_maxima(
         };
         let is_ceiling: bool8 = (section == 1 || section == 2) && starts_with(line, "Work ceiling ");
         transition is_ceiling {
-            true -> {
+            true -> process_line_finish(source, line_start, line_end, next_position, section, result, is_ceiling, next_section, line),
+            false -> scan_lines(source, next_position, next_section, result)
+        }
+
+        machine process_line_finish(source: @[u8], line_start: u64, line_end: u64, next_position: u64, section: u64, result: @mutable MaximaExtract, is_ceiling: bool8, next_section: u64, line: @[u8])
+        requires line_start <= line_end && line_end <= source.length && next_position <= source.length
+        terminates?
+            requires is_ceiling {
                 let parsed: ParsedCount = parse_at_maxima(line);
                 record_maximum(section, parsed, result);
                 scan_lines(source, next_position, next_section, result)
-            },
-            false -> scan_lines(source, next_position, next_section, result)
-        }
+            }
     }
 
     machine record_maximum(
@@ -848,7 +879,7 @@ public machine extract_maxima(
         result: @mutable MaximaExtract
     )
         terminates? {
-        transition parsed.valid {
+        match parsed.valid {
             true ->
                 match section == 1 {
                     true -> {
@@ -861,7 +892,7 @@ public machine extract_maxima(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     // Match `... (at maxima: <digits>)` at the end of a `Work ceiling ` line.
@@ -907,7 +938,8 @@ public machine extract_maxima(
         requires line.length > 14 && index < line.length - 13
         terminates? {
         let marker: @[u8] = @line[index..index + 13];
-        transition bytes_equal(marker, " (at maxima: ") {
+        let selected_branch: bool8 = bytes_equal(marker, " (at maxima: ");
+        transition selected_branch {
             true -> parse_u64_decimal(@line[index + 13..line.length - 1]),
             false -> find_marker(line, index + 1)
         }

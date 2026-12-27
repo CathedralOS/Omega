@@ -25,15 +25,24 @@ public machine append_policy(
     symbol: u32,
     workspace: @mutable Workspace
 ) -> AppendResult
-    crashes? Trap {
+    crashes? Trap
+{
     mutable custody: |publisher|::CanonicalPublicationCustody = |publisher|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
     let policy: u32 = helpers.policy.entry_id;
-    transition |publisher|::append_checked_callable(@helpers.policy.lowered.program, @helpers.policy.verdict, @custody, policy, symbol, workspace) {
+    let outcome: AppendResult = match |publisher|::append_checked_callable(
+            @helpers.policy.lowered.program,
+            @helpers.policy.verdict,
+            @custody,
+            policy,
+            symbol,
+            workspace
+        ) {
         |publisher|::RetainedCallable::Refused { .. } -> AppendResult::Refused,
         |publisher|::RetainedCallable::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
-    }
+    };
+    outcome
 }
 
 public data NativeImport [copy] {
@@ -62,11 +71,11 @@ public machine native_import(
     workspace: @Workspace,
     index: u64
 ) -> NativeImport {
-    transition {
+    let outcome: NativeImport = match {
         index >= workspace.published_native_binding_count || index >= workspace.published_native_bindings.length -> NativeImport::Invalid,
         _ -> {
             let row: |build_bindings|::Published = workspace.published_native_bindings[index];
-            transition {
+            match {
                 row.boundary_id == 0 || (row.parameter_count as u64) > row.parameter_kinds.length -> NativeImport::Invalid,
                 _ ->
                     match row.provider {
@@ -87,7 +96,8 @@ public machine native_import(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine named_import(
         row: |build_bindings|::Published,

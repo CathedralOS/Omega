@@ -459,10 +459,11 @@ machine verify(
         terminates? {
         let expected: [u64; 8] = [0, 5, 2, 4, 1, 6, 3, 7];
         build_positions(target, positions);
-        transition order_matches(target, @expected) && edges_ordered(group, positions) {
+        let outcome: bool8 = match order_matches(target, @expected) && edges_ordered(group, positions) {
             true -> (true),
             _ -> (false)
-        }
+        };
+        outcome
     }
 }
 

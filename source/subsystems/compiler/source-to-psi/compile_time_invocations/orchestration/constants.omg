@@ -43,7 +43,8 @@ public data ConstantsPipelineOutcome [copy] {
 machine empty_constants_outcome(
     refusal: |ref|::CtiRefusal
 ) -> ConstantsPipelineOutcome
-    reaches none {
+    reaches none
+{
     ConstantsPipelineOutcome {
         refusal: refusal,
         carrier_requires_predicate: false,
@@ -72,14 +73,15 @@ machine copy_initial_symbols(
 )
     requires symbol_index <= symbol_count && symbol_count <= source_symbols.length && symbol_count <= destination_symbols.length
     terminates by symbol_count - symbol_index
-    reaches none {
-    transition symbol_index < symbol_count {
+    reaches none
+{
+    match symbol_index < symbol_count {
         false -> {},
         true -> {
             destination_symbols[symbol_index] = source_symbols[symbol_index];
             copy_initial_symbols(source_symbols, destination_symbols, symbol_index + 1u64, symbol_count)
         }
-    }
+    };
 }
 
 machine clear_bools(
@@ -89,14 +91,15 @@ machine clear_bools(
 )
     requires flag_index <= flag_count && flag_count <= flags.length
     terminates by flag_count - flag_index
-    reaches none {
-    transition flag_index < flag_count {
+    reaches none
+{
+    match flag_index < flag_count {
         false -> {},
         true -> {
             flags[flag_index] = false;
             clear_bools(flags, flag_index + 1u64, flag_count)
         }
-    }
+    };
 }
 
 // Execute end-to-end constant argument carrier validation, provider choice
@@ -161,11 +164,12 @@ public machine orchestrate_constants_pipeline(
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
     call_symbols: @mutable [|const_val_pkg|::SymbolKey]
 ) -> ConstantsPipelineOutcome
-    reaches none {
+    reaches none
+{
     // 1. Validate constant carrier, pending argument admission, and array extent carrier.
     let carrier_scratch_ok: bool8 = carrier_nodes.length < 18446744073709551615u64 && carrier_nodes.length <= walk_stack.length && carrier_nodes.length <= walk_visited.length
         && extent_exprs.length <= walk_stack.length && extent_exprs.length <= walk_visited.length;
-    transition carrier_scratch_ok {
+    let outcome: ConstantsPipelineOutcome = match carrier_scratch_ok {
         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 1u8, carrier_nodes.length)),
         true -> {
             let carrier_resolution: |const_args_pkg|::CarrierResolution = |const_args_pkg|::resolve_const_carrier_with_scratch(
@@ -177,7 +181,7 @@ public machine orchestrate_constants_pipeline(
                 walk_stack,
                 walk_visited
             );
-            transition carrier_resolution.supported {
+            match carrier_resolution.supported {
                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 0u8, carrier_root)),
                 true -> {
                     let requires_predicate: bool8 = |const_args_pkg|::carrier_requires_predicate_check_with_scratch(
@@ -188,7 +192,7 @@ public machine orchestrate_constants_pipeline(
                         walk_visited
                     );
                     let admitted_arg: bool8 = |const_args_pkg|::admit_pending_argument(pending_argument, carrier_resolution, known_argument_ids);
-                    transition admitted_arg {
+                    match admitted_arg {
                         false ->
                             empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED, 0u8, pending_argument.argument_id)),
                         true -> {
@@ -201,7 +205,7 @@ public machine orchestrate_constants_pipeline(
                                 walk_stack,
                                 walk_visited
                             );
-                            transition extent_result.status == |const_args_pkg|::EXTENT_UNSUPPORTED {
+                            match extent_result.status == |const_args_pkg|::EXTENT_UNSUPPORTED {
                                 true ->
                                     empty_constants_outcome(|ref|::refusal_with_detail(
                                         |ref|::CTI_ERR_CONST_EXTENT_UNSUPPORTED,
@@ -209,7 +213,7 @@ public machine orchestrate_constants_pipeline(
                                         extent_root
                                     )),
                                 false -> {
-                                    transition owner_decls.length <= holder_buffer.length {
+                                    match owner_decls.length <= holder_buffer.length {
                                         false ->
                                             empty_constants_outcome(|ref|::refusal_with_detail(
                                                 |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED,
@@ -221,7 +225,7 @@ public machine orchestrate_constants_pipeline(
                                                 owner_decls,
                                                 holder_buffer
                                             );
-                                            transition owner_decls.length > 0u64 && !owner_collect.found_owner {
+                                            match owner_decls.length > 0u64 && !owner_collect.found_owner {
                                                 true ->
                                                     empty_constants_outcome(|ref|::refusal_with_detail(
                                                         |ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED,
@@ -237,7 +241,7 @@ public machine orchestrate_constants_pipeline(
                                                         provider_choices_scratch,
                                                         resolved_selections
                                                     );
-                                                    transition choices_outcome.error {
+                                                    match choices_outcome.error {
                                                         |const_prov_pkg|::PROV_ERR_NO_TARGETS ->
                                                             empty_constants_outcome(|ref|::refusal_with_detail(
                                                                 |ref|::CTI_ERR_CONST_PROVIDER_NO_TARGETS,
@@ -263,7 +267,7 @@ public machine orchestrate_constants_pipeline(
                                                                 choices_outcome.offending_boundary
                                                             )),
                                                         |const_prov_pkg|::PROV_ERR_NONE -> {
-                                                            transition choices_outcome.selection_count <= resolved_selections.length && choices_outcome.selection_count <= supplied_selections.length {
+                                                            match choices_outcome.selection_count <= resolved_selections.length && choices_outcome.selection_count <= supplied_selections.length {
                                                                 false ->
                                                                     empty_constants_outcome(|ref|::refusal_with_detail(
                                                                         |ref|::CTI_ERR_CONST_PROVIDER_MISSING,
@@ -351,7 +355,8 @@ public machine orchestrate_constants_pipeline(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine orchestrate_initializers_and_receipts_with_scratch(
@@ -396,10 +401,11 @@ machine orchestrate_initializers_and_receipts_with_scratch(
     visited_symbols: @mutable [|const_val_pkg|::SymbolKey],
     call_symbols: @mutable [|const_val_pkg|::SymbolKey]
 ) -> ConstantsPipelineOutcome
-    reaches none {
+    reaches none
+{
     // 3. Enforce constant initializer integer range/overflow check.
     let value_admitted: bool8 = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
-    transition value_admitted {
+    let outcome: ConstantsPipelineOutcome = match value_admitted {
         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_OVERFLOW, initializer_check.int_spec.width_bits, 0u64)),
         true -> {
             // 4. Plan retained evaluation entries, deployment targets, demanded initializers, and fold target outcomes.
@@ -408,7 +414,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                 existing_machines,
                 retained_symbols
             );
-            transition retain_outcome.error == |const_init_pkg|::INIT_OK {
+            match retain_outcome.error == |const_init_pkg|::INIT_OK {
                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, retain_outcome.error, 0u64)),
                 true -> {
                     let deploy_outcome: |const_init_pkg|::DeploymentTargetsOutcome = |const_init_pkg|::plan_deployment_targets_csr(
@@ -421,7 +427,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                         last_facts_scratch,
                         target_assignments
                     );
-                    transition deploy_outcome.error == |const_init_pkg|::INIT_OK {
+                    match deploy_outcome.error == |const_init_pkg|::INIT_OK {
                         false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_SCOPE_CONFLICT, deploy_outcome.error, 0u64)),
                         true -> {
                             let demanded_init: |const_init_pkg|::DemandedInitOutcome = |const_init_pkg|::plan_demanded_initializers_with_scratch(
@@ -430,7 +436,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                 value_inputs,
                                 init_jobs
                             );
-                            transition demanded_init.error == |const_init_pkg|::INIT_OK {
+                            match demanded_init.error == |const_init_pkg|::INIT_OK {
                                 false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, demanded_init.error, 1u64)),
                                 true -> {
                                     let defer_to_target: bool8 = |const_init_pkg|::should_defer_to_target(
@@ -441,7 +447,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                         dispatch_kind == |const_prov_pkg|::DISPATCH_AWAITING_TARGET
                                     );
                                     let folded_outcome: |const_init_pkg|::FoldOutcomeResult = |const_init_pkg|::fold_target_outcomes(deployment_outcomes);
-                                    transition folded_outcome.error == |const_init_pkg|::INIT_OK {
+                                    match folded_outcome.error == |const_init_pkg|::INIT_OK {
                                         false ->
                                             empty_constants_outcome(|ref|::refusal_with_detail(
                                                 |ref|::CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH,
@@ -457,7 +463,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                 wanted_symbols,
                                                 receipt_slots
                                             );
-                                            transition receipt_status == |const_val_pkg|::CONST_VAL_OK {
+                                            match receipt_status == |const_val_pkg|::CONST_VAL_OK {
                                                 false ->
                                                     empty_constants_outcome(|ref|::refusal_with_detail(
                                                         |ref|::CTI_ERR_CONST_RECEIPT_INVALID,
@@ -467,7 +473,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                 true -> {
                                                     let provider_scratch_ok: bool8 = provider_overrides.length <= override_used.length && provider_defaults.length <= default_used.length
                                                         && initial_reached_symbols.length <= working_symbols.length;
-                                                    transition provider_scratch_ok {
+                                                    match provider_scratch_ok {
                                                         false ->
                                                             empty_constants_outcome(|ref|::refusal_with_detail(
                                                                 |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED,
@@ -493,7 +499,7 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                                                                 visited_symbols,
                                                                 call_symbols
                                                             );
-                                                            transition reached_outcome.ok {
+                                                            match reached_outcome.ok {
                                                                 false ->
                                                                     empty_constants_outcome(|ref|::refusal_with_detail(
                                                                         |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED,
@@ -534,5 +540,6 @@ machine orchestrate_initializers_and_receipts_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

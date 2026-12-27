@@ -158,17 +158,19 @@ machine refs_equal_iter(
     index: u64
 ) -> bool8
     requires stored_start <= stored.length && byte_length <= stored.length - stored_start && byte_length == actual.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
             let eq: bool8 = function_identity_eq(stored[stored_start + index], actual[index]);
-            transition (!eq) {
+            match (!eq) {
                 true -> false,
                 false -> refs_equal_iter(stored, stored_start, actual, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine into_framed_body_facts(
@@ -178,7 +180,7 @@ public machine into_framed_body_facts(
 ) -> FramedBodyFactsOutcome {
     let r_start: u64 = facts.private_refs_start;
     let r_len: u64 = facts.private_refs_len;
-    transition (r_len != actual_refs.length || r_start > stored_refs.length) {
+    let outcome: FramedBodyFactsOutcome = match (r_len != actual_refs.length || r_start > stored_refs.length) {
         true ->
             FramedBodyFactsOutcome {
                 status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
@@ -186,7 +188,7 @@ public machine into_framed_body_facts(
                 installations: empty_planned_installations()
             },
         false -> {
-            transition (r_len > stored_refs.length - r_start) {
+            match (r_len > stored_refs.length - r_start) {
                 true ->
                     FramedBodyFactsOutcome {
                         status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
@@ -195,7 +197,7 @@ public machine into_framed_body_facts(
                     },
                 false -> {
                     let same: bool8 = refs_equal_iter(stored_refs, r_start, actual_refs, r_len, 0u64);
-                    transition (!same) {
+                    match (!same) {
                         true ->
                             FramedBodyFactsOutcome {
                                 status: BODY_FACTS_ERR_PRIVATE_REFS_CHANGED,
@@ -211,7 +213,8 @@ public machine into_framed_body_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine needs_installed_branch_checks(
@@ -228,7 +231,7 @@ public machine encoding_subject(
     let phys: PhysicalEmissionFacts = contracts.facts.physical;
     let sem: SemanticEmissionFacts = contracts.facts.semantic;
     let inst: BoundInstallationAuthority = contracts.installations;
-    transition (!phys.has_execution_facts) {
+    let outcome: EncodingSubjectOutcome = match (!phys.has_execution_facts) {
         true -> EncodingSubjectOutcome {
                 status: BODY_FACTS_ERR_MISSING_EXECUTION_FACTS,
                 subject: empty_encoding_subject()
@@ -243,7 +246,7 @@ public machine encoding_subject(
             let admission_ok: bool8 = inst.admitted_interrupts_digest == sem.installed_interrupts_digest && inst.admitted_callbacks_digest == sem.native_callbacks_digest;
             let frame_ok: bool8 = inst.bound_physical_identity == phys.calls_physical_identity && inst.bound_frame_digest == frame_digest;
             let all_ok: bool8 = roots_ok && calls_ok && stack_ok && foreign_ok && sem_prog_ok && admission_ok && frame_ok;
-            transition (!all_ok) {
+            match (!all_ok) {
                 true -> EncodingSubjectOutcome {
                         status: BODY_FACTS_ERR_CONTRACTS_DIFFER,
                         subject: empty_encoding_subject()
@@ -260,5 +263,6 @@ public machine encoding_subject(
                     }
             }
         }
-    }
+    };
+    outcome
 }

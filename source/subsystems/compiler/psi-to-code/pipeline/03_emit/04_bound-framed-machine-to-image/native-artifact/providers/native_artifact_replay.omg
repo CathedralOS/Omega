@@ -234,7 +234,7 @@ machine encode_span_string(
             let empty: [u8; 0] = [];
             |de|::dde_bytes(enc, @empty[..]);
         }
-    }
+    };
 }
 
 machine cmp_bytes_loop(
@@ -244,8 +244,9 @@ machine cmp_bytes_loop(
     min_len: u64
 ) -> u8
     requires min_len <= left_slice.length && min_len <= bytes.length && index <= min_len
-    terminates by min_len - index {
-    match index >= min_len {
+    terminates by min_len - index
+{
+    let outcome: u8 = match index >= min_len {
         true ->
             match left_slice.length < bytes.length {
                 true -> CMP_LT,
@@ -264,7 +265,8 @@ machine cmp_bytes_loop(
                         false -> cmp_bytes_loop(left_slice, bytes, index + 1u64, min_len)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_bytes(
@@ -286,7 +288,7 @@ machine cmp_pool_spans(
 ) -> u8 {
     let a_ok: bool8 = span_a.start <= pool_a.length && span_a.len <= pool_a.length - span_a.start;
     let b_ok: bool8 = span_b.start <= pool_b.length && span_b.len <= pool_b.length - span_b.start;
-    match a_ok && b_ok {
+    transition a_ok && b_ok {
         false -> CMP_LT,
         true -> cmp_bytes(@pool_a[span_a.start..span_a.start + span_a.len], @pool_b[span_b.start..span_b.start + span_b.len])
     }
@@ -301,8 +303,9 @@ machine machines_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
-    match index < machines.length {
+    terminates by machines.length - index
+{
+    let outcome: bool8 = match index < machines.length {
         false -> true,
         true -> {
             let next_idx: u64 = index + 1u64;
@@ -315,7 +318,8 @@ machine machines_strictly_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_machine_loop(
@@ -325,8 +329,9 @@ machine bsearch_machine_loop(
     hi: u64
 ) -> MachineLookupResult
     requires lo <= hi && hi <= machines.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: MachineLookupResult = match lo >= hi {
         true -> MachineLookupResult { found: false, index: 0u64 },
         false -> {
             let span: u64 = hi - lo;
@@ -346,7 +351,8 @@ machine bsearch_machine_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_sorted(
@@ -357,7 +363,7 @@ machine find_machine_sorted(
         true -> target_id - 1u64,
         false -> 0u64
     };
-    match slot < machines.length && machines[slot].machine_id == target_id {
+    transition slot < machines.length && machines[slot].machine_id == target_id {
         true -> MachineLookupResult { found: true, index: slot },
         false -> bsearch_machine_loop(machines, target_id, 0u64, machines.length)
     }
@@ -371,8 +377,9 @@ machine find_machine_unique_linear_loop(
     found_index: u64
 ) -> MachineLookupResult
     requires entry_index <= machines.length
-    terminates by machines.length - entry_index {
-    match entry_index >= machines.length {
+    terminates by machines.length - entry_index
+{
+    let outcome: MachineLookupResult = match entry_index >= machines.length {
         true ->
             match found_count == 1u64 {
                 true -> MachineLookupResult { found: true, index: found_index },
@@ -387,7 +394,8 @@ machine find_machine_unique_linear_loop(
                         false -> find_machine_unique_linear_loop(machines, target_id, entry_index + 1u64, 1u64, entry_index)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_machine_abi_pair(
@@ -402,7 +410,7 @@ machine check_machine_abi_pair(
     let rs_ok: bool8 = func_rec.scalars_start <= retained_scalars.length && func_rec.scalars_len <= retained_scalars.length - func_rec.scalars_start;
     let dst_ok: bool8 = machine_rec.structurals_start <= declared_structurals.length && machine_rec.structurals_len <= declared_structurals.length - machine_rec.structurals_start;
     let rst_ok: bool8 = func_rec.structurals_start <= retained_structurals.length && func_rec.structurals_len <= retained_structurals.length - func_rec.structurals_start;
-    match ds_ok && rs_ok && dst_ok && rst_ok {
+    transition ds_ok && rs_ok && dst_ok && rst_ok {
         false -> false,
         true ->
             |abi_val|::matches_terminal_machine_abi(
@@ -430,8 +438,9 @@ machine validate_mixed_structural_scalar_loop(
     entry_index: u64
 ) -> u64
     requires entry_index <= functions.length
-    terminates by functions.length - entry_index {
-    match entry_index >= functions.length {
+    terminates by functions.length - entry_index
+{
+    let outcome: u64 = match entry_index >= functions.length {
         true -> NAR_OK,
         false -> {
             let func_rec: ObjectFunctionAbiRecord = functions[entry_index];
@@ -475,7 +484,8 @@ machine validate_mixed_structural_scalar_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `mixed_structural_scalar::validate`.
@@ -516,8 +526,9 @@ machine demand_rows_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    match index >= left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index >= left_slice.length {
         true -> true,
         false -> {
             let ra: BoundaryCoverageDemandRow = left_slice[index];
@@ -527,7 +538,8 @@ machine demand_rows_eq_loop(
                 true -> demand_rows_eq_loop(left_slice, bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_op_matches_loop(
@@ -537,15 +549,17 @@ machine count_op_matches_loop(
     count: u64
 ) -> u64
     requires index <= module_operation_ids.length
-    terminates by module_operation_ids.length - index {
-    match index >= module_operation_ids.length || count >= 2u64 {
+    terminates by module_operation_ids.length - index
+{
+    let outcome: u64 = match index >= module_operation_ids.length || count >= 2u64 {
         true -> count,
         false ->
             match module_operation_ids[index] == target_op {
                 true -> count_op_matches_loop(module_operation_ids, target_op, index + 1u64, count + 1u64),
                 false -> count_op_matches_loop(module_operation_ids, target_op, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_coverage_references_loop(
@@ -554,8 +568,9 @@ machine validate_coverage_references_loop(
     index: u64
 ) -> bool8
     requires index <= references.length
-    terminates by references.length - index {
-    match index >= references.length {
+    terminates by references.length - index
+{
+    let outcome: bool8 = match index >= references.length {
         true -> true,
         false -> {
             let target_op: u64 = references[index].terminal_operation;
@@ -564,7 +579,8 @@ machine validate_coverage_references_loop(
                 true -> validate_coverage_references_loop(references, module_operation_ids, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `validate_boundary_application_coverage`.
@@ -578,7 +594,7 @@ public machine validate_boundary_application_coverage(
     module_operation_ids: @[u64],
     evidence_scope_kind: u8
 ) -> u64 {
-    match has_coverage {
+    let outcome: u64 = match has_coverage {
         false ->
             match expected_demands.length > 0u64 || scope_requires_boundary_coverage(evidence_scope_kind) {
                 true -> NAR_ERR_MISSING_BOUNDARY_COVERAGE,
@@ -597,7 +613,8 @@ public machine validate_boundary_application_coverage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_coverage_references_loop(
@@ -606,7 +623,8 @@ machine encode_coverage_references_loop(
     index: u64
 )
     requires index <= references.length
-    terminates by references.length - index {
+    terminates by references.length - index
+{
     match index >= references.length {
         true -> {},
         false -> {
@@ -617,7 +635,7 @@ machine encode_coverage_references_loop(
             |de|::dde_raw(enc, @row.coverage_digest[..]);
             encode_coverage_references_loop(enc, references, index + 1u64)
         }
-    }
+    };
 }
 
 machine encode_opaque_operands_loop(
@@ -627,7 +645,8 @@ machine encode_opaque_operands_loop(
     index: u64
 )
     requires index <= operands.length
-    terminates by operands.length - index {
+    terminates by operands.length - index
+{
     match index >= operands.length {
         true -> {},
         false -> {
@@ -637,7 +656,7 @@ machine encode_opaque_operands_loop(
             encode_span_string(enc, text_pool, operation.identity);
             encode_opaque_operands_loop(enc, operands, text_pool, index + 1u64)
         }
-    }
+    };
 }
 
 machine encode_opaque_app_operands(
@@ -652,7 +671,7 @@ machine encode_opaque_app_operands(
             encode_opaque_operands_loop(enc, @operands[app.operands_start..app.operands_start + app.operands_len], text_pool, 0u64)
         },
         false -> |de|::dde_len(enc, 0u64)
-    }
+    };
 }
 
 machine encode_opaque_applications_loop(
@@ -663,7 +682,8 @@ machine encode_opaque_applications_loop(
     index: u64
 )
     requires index <= applications.length
-    terminates by applications.length - index {
+    terminates by applications.length - index
+{
     match index >= applications.length {
         true -> {},
         false -> {
@@ -677,7 +697,7 @@ machine encode_opaque_applications_loop(
             |de|::dde_raw(enc, @app.selected_application_commitment[..]);
             encode_opaque_applications_loop(enc, applications, operands, text_pool, index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of `boundary_application_coverage_identity`
@@ -711,7 +731,8 @@ machine encode_commitments_loop(
     index: u64
 )
     requires index <= commitments.length
-    terminates by commitments.length - index {
+    terminates by commitments.length - index
+{
     match index >= commitments.length {
         true -> {},
         false -> {
@@ -719,7 +740,7 @@ machine encode_commitments_loop(
             |de|::dde_raw(enc, @count[..]);
             encode_commitments_loop(enc, commitments, index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of `native_supply_identity`.
@@ -749,15 +770,17 @@ machine u64_slice_contains_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index >= values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index >= values.length {
         true -> false,
         false ->
             match values[index] == target {
                 true -> true,
                 false -> u64_slice_contains_loop(values, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_fma_loop(
@@ -767,8 +790,9 @@ machine validate_fma_loop(
     index: u64
 ) -> u64
     requires index <= machines.length
-    terminates by machines.length - index {
-    match index >= machines.length {
+    terminates by machines.length - index
+{
+    let outcome: u64 = match index >= machines.length {
         true -> NAR_OK,
         false -> {
             let row: MachineFmaFlagRow = machines[index];
@@ -781,7 +805,8 @@ machine validate_fma_loop(
                 false -> validate_fma_loop(machines, has_scope, scope_machines, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `validate_ieee_float_fma_occurrences`.
@@ -805,8 +830,9 @@ machine bsearch_sorted_req_span_loop(
     hi: u64
 ) -> bool8
     requires lo <= hi && hi <= plan_reqs.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let span: u64 = hi - lo;
@@ -826,7 +852,8 @@ machine bsearch_sorted_req_span_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closed_rows_disagree_loop(
@@ -837,8 +864,9 @@ machine closed_rows_disagree_loop(
     index: u64
 ) -> bool8
     requires index <= closed_rows.length
-    terminates by closed_rows.length - index {
-    match index >= closed_rows.length {
+    terminates by closed_rows.length - index
+{
+    let outcome: bool8 = match index >= closed_rows.length {
         true -> false,
         false -> {
             let pair: ClosedReqPairRow = closed_rows[index];
@@ -849,7 +877,8 @@ machine closed_rows_disagree_loop(
                 false -> closed_rows_disagree_loop(closed_rows, text_pool, requirement, selected, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_ext_req_apps_loop(
@@ -864,8 +893,9 @@ machine validate_ext_req_apps_loop(
     prev_req: |aid|::ByteSliceSpan
 ) -> u64
     requires index <= external_apps.length
-    terminates by external_apps.length - index {
-    match index >= external_apps.length {
+    terminates by external_apps.length - index
+{
+    let outcome: u64 = match index >= external_apps.length {
         true -> NAR_OK,
         false -> {
             let row: ExternalReqAppCheckRow = external_apps[index];
@@ -909,7 +939,8 @@ machine validate_ext_req_apps_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `NativeSelectedProviderPlan::validate_external_requirement_applications`.
@@ -933,8 +964,9 @@ machine find_ext_app_selected_loop(
     index: u64
 ) -> |aid|::ByteSliceSpan
     requires index <= external_apps.length
-    terminates by external_apps.length - index {
-    match index >= external_apps.length {
+    terminates by external_apps.length - index
+{
+    let outcome: |aid|::ByteSliceSpan = match index >= external_apps.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {
             let row: ExternalReqAppCheckRow = external_apps[index];
@@ -943,7 +975,8 @@ machine find_ext_app_selected_loop(
                 false -> find_ext_app_selected_loop(external_apps, text_pool, query_pool, query_span, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_closed_selected_loop(
@@ -954,8 +987,9 @@ machine find_closed_selected_loop(
     index: u64
 ) -> |aid|::ByteSliceSpan
     requires index <= closed_rows.length
-    terminates by closed_rows.length - index {
-    match index >= closed_rows.length {
+    terminates by closed_rows.length - index
+{
+    let outcome: |aid|::ByteSliceSpan = match index >= closed_rows.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {
             let row: ClosedReqPairRow = closed_rows[index];
@@ -964,7 +998,8 @@ machine find_closed_selected_loop(
                 false -> find_closed_selected_loop(closed_rows, text_pool, query_pool, query_span, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `NativeSelectedProviderPlan::selected_requirement_identity`.
@@ -979,7 +1014,7 @@ public machine selected_requirement_identity(
     requirement: |aid|::ByteSliceSpan
 ) -> |aid|::ByteSliceSpan {
     let ext_hit: |aid|::ByteSliceSpan = find_ext_app_selected_loop(external_apps, text_pool, text_pool, requirement, 0u64);
-    match ext_hit.len > 0u64 {
+    let outcome: |aid|::ByteSliceSpan = match ext_hit.len > 0u64 {
         true -> ext_hit,
         false -> {
             let closed_hit: |aid|::ByteSliceSpan = find_closed_selected_loop(closed_rows, text_pool, text_pool, requirement, 0u64);
@@ -988,7 +1023,8 @@ public machine selected_requirement_identity(
                 false -> requirement
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,7 +1067,7 @@ public machine bind_behavior_exclusion_realization(
     receipt: BehaviorExclusionReceiptRecord,
     sealed_identity: [u8; 32]
 ) -> BehaviorExclusionReceiptRecord {
-    match receipt.present && !receipt.has_realization_identity {
+    transition receipt.present && !receipt.has_realization_identity {
         false -> receipt,
         true ->
             BehaviorExclusionReceiptRecord {
@@ -1055,7 +1091,7 @@ public machine behavior_exclusion_receipt_matches(
     closure_review_identity: [u8; 32],
     retained_identity: [u8; 32]
 ) -> bool8 {
-    match receipt.present {
+    let outcome: bool8 = match receipt.present {
         false -> true,
         true ->
             |pi|::bytes32_eq(receipt.artifact_identity, manifest_artifact_identity) && terminal_psi_id_eq(receipt.terminal_psi, manifest_semantic)
@@ -1063,7 +1099,8 @@ public machine behavior_exclusion_receipt_matches(
                 receipt.terminal_authority_closure_review,
                 closure_review_identity
             ) && receipt.has_realization_identity && |pi|::bytes32_eq(receipt.realization_identity, retained_identity)
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ProgramImageInput::emit` + `RequestedNativeArtifact::emit_admitted`
@@ -1073,7 +1110,7 @@ public machine validate_image_input_admission(
     input: ProgramAdmissionInput,
     check_entry_match: bool8
 ) -> u64 {
-    match input.has_runtime_plan && !input.runtime_plan_matches_image {
+    let outcome: u64 = match input.has_runtime_plan && !input.runtime_plan_matches_image {
         true -> NAR_ERR_RUNTIME_PLAN_MISMATCH,
         false ->
             match !input.has_runtime_plan && input.component_count > 0u64 {
@@ -1099,7 +1136,8 @@ public machine validate_image_input_admission(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `NativeArtifact::from_emitted_parts` foreign-call custody check.
@@ -1107,10 +1145,11 @@ public machine validate_emitted_parts_foreign_custody(
     image_foreign_call_custody_digest: [u8; 32],
     object_foreign_call_custody_digest: [u8; 32]
 ) -> u64 {
-    match |pi|::bytes32_eq(image_foreign_call_custody_digest, object_foreign_call_custody_digest) {
+    let outcome: u64 = match |pi|::bytes32_eq(image_foreign_call_custody_digest, object_foreign_call_custody_digest) {
         true -> NAR_OK,
         false -> NAR_ERR_FOREIGN_CALL_CUSTODY_MISMATCH
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `RetainedNativeArtifact::validate` composing semantic/target checks,
@@ -1132,7 +1171,7 @@ public machine validate_retained_native_artifact_replay(
     fma_flags: @[MachineFmaFlagRow],
     scope_machine_ids: @[u64]
 ) -> u64 {
-    match !terminal_psi_id_eq(header.object_psi, header.manifest_semantic) || !terminal_psi_id_eq(header.image_psi, header.manifest_semantic) {
+    let outcome: u64 = match !terminal_psi_id_eq(header.object_psi, header.manifest_semantic) || !terminal_psi_id_eq(header.image_psi, header.manifest_semantic) {
         true -> NAR_ERR_SEMANTIC_IDENTITY_MISMATCH,
         false ->
             match !target_descriptor_eq(header.object_target, header.target) || !target_descriptor_eq(header.image_target, header.target) {
@@ -1214,5 +1253,6 @@ public machine validate_retained_native_artifact_replay(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

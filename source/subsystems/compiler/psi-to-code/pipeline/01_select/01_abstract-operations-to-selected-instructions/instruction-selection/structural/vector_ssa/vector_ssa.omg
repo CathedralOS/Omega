@@ -67,7 +67,8 @@ public machine is_vector_byte_size(
     architecture: u8,
     byte_size: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32 || (architecture == |adm|::ARCH_AARCH64 && byte_size == 48u32)
 }
 
@@ -79,9 +80,10 @@ public machine block_admits_chunk(
     block_x86_features: u32,
     chunk_bytes: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let is_x86: bool8 = architecture == |adm|::ARCH_X86_64;
-    match chunk_bytes == 16u32 {
+    let outcome: bool8 = match chunk_bytes == 16u32 {
         true -> has_128,
         false ->
             match chunk_bytes == 32u32 {
@@ -92,7 +94,8 @@ public machine block_admits_chunk(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data SpecChoice [copy] {
@@ -108,12 +111,13 @@ public machine choose_spec(
     admits_32: bool8,
     admits_64: bool8
 ) -> SpecChoice
-    reaches none {
+    reaches none
+{
     let none: SpecChoice = SpecChoice {
         found: false,
         spec: |adm|::VectorSsaSpec { total_bytes: 0u32, chunk_bytes: 0u32 }
     };
-    match total_bytes == 16u32 {
+    let outcome: SpecChoice = match total_bytes == 16u32 {
         true ->
             match admits_16 {
                 true -> SpecChoice {
@@ -141,7 +145,8 @@ public machine choose_spec(
                     },
                 false -> choose_wide_spec(architecture, total_bytes, prefer_64_zmm, admits_16, admits_32, admits_64, none)
             }
-    }
+    };
+    outcome
 
     machine choose_wide_spec(
         architecture: u8,
@@ -152,8 +157,9 @@ public machine choose_spec(
         admits_64: bool8,
         none: SpecChoice
     ) -> SpecChoice
-        reaches none {
-        match total_bytes == 48u32 {
+        reaches none
+    {
+        let outcome: SpecChoice = match total_bytes == 48u32 {
             true ->
                 match architecture == |adm|::ARCH_AARCH64 && admits_16 {
                     true -> SpecChoice {
@@ -167,7 +173,8 @@ public machine choose_spec(
                     false -> none,
                     true -> choose_64_spec(architecture, prefer_64_zmm, admits_16, admits_32, admits_64, none)
                 }
-        }
+        };
+        outcome
 
         machine choose_64_spec(
             architecture: u8,
@@ -177,8 +184,9 @@ public machine choose_spec(
             admits_64: bool8,
             none: SpecChoice
         ) -> SpecChoice
-            reaches none {
-            match prefer_64_zmm && admits_64 {
+            reaches none
+        {
+            let outcome: SpecChoice = match prefer_64_zmm && admits_64 {
                 true -> SpecChoice {
                         found: true,
                         spec: |adm|::VectorSsaSpec { total_bytes: 64u32, chunk_bytes: 64u32 }
@@ -198,7 +206,8 @@ public machine choose_spec(
                                 false -> none
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -210,7 +219,8 @@ public machine lookup_decision(
 ) -> u64
     requires decision_count <= decisions.length
     ensures result <= decision_count
-    reaches none {
+    reaches none
+{
     scan(decisions, decision_count, place, 0u64)
 
     machine scan(
@@ -222,15 +232,17 @@ public machine lookup_decision(
         requires decision_count <= decisions.length && index <= decision_count
         ensures result <= decision_count
         reaches none
-        terminates by decision_count - index {
-        transition index < decision_count {
+        terminates by decision_count - index
+    {
+        let outcome: u64 = match index < decision_count {
             false -> decision_count,
             true ->
                 match decisions[index].place == place {
                     true -> index,
                     false -> scan(decisions, decision_count, place, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -243,7 +255,8 @@ public machine propagate_simd_places(
 ) -> u64
     requires edge_count <= edges.length && place_count <= places.length
     ensures result <= places.length
-    reaches none {
+    reaches none
+{
     loop_pass(edges, edge_count, places, place_count, places.length +| 1u64)
 
     machine contains(
@@ -254,15 +267,17 @@ public machine propagate_simd_places(
     ) -> bool8
         requires count <= places.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match places[index] == needle {
                     true -> true,
                     false -> contains (places, count, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sweep(
@@ -276,8 +291,9 @@ public machine propagate_simd_places(
         requires edge_count <= edges.length && count <= places.length && edge_index <= edge_count
         ensures result <= places.length
         reaches none
-        terminates by edge_count - edge_index {
-        transition edge_index < edge_count {
+        terminates by edge_count - edge_index
+    {
+        let outcome: u64 = match edge_index < edge_count {
             false -> count,
             true -> {
                 let edge: SimdEdgeRow = edges[edge_index];
@@ -292,7 +308,8 @@ public machine propagate_simd_places(
                 };
                 sweep(edges, edge_count, places, next_count, edge_index + 1u64, added || (next_count > count))
             }
-        }
+        };
+        outcome
     }
 
     machine loop_pass(
@@ -305,8 +322,9 @@ public machine propagate_simd_places(
         requires edge_count <= edges.length && count <= places.length
         ensures result <= places.length
         reaches none
-        terminates by budget {
-        transition budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: u64 = match budget > 0u64 {
             false -> count,
             true -> {
                 let after: u64 = sweep(edges, edge_count, places, count, 0u64, false);
@@ -315,7 +333,8 @@ public machine propagate_simd_places(
                     false -> after
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -349,12 +368,13 @@ public machine analyze_vector_ssa_plan(
         && incoming_count <= incoming_edges.length
         && candidate_count <= rejected.length
         && candidate_count <= reject_reasons.length
-    reaches none {
+    reaches none
+{
     let has_128: bool8 = caps.allow_vector128_copy && (architecture == |adm|::ARCH_X86_64 || architecture == |adm|::ARCH_AARCH64) && caps.has_packed_load_128
         && caps.has_packed_store_128 && caps.has_packed_copy_128_reg;
     let has_256: bool8 = architecture == |adm|::ARCH_X86_64 && caps.has_packed_load_256 && caps.has_packed_store_256 && caps.has_packed_copy_256_reg;
     let has_512: bool8 = architecture == |adm|::ARCH_X86_64 && caps.has_packed_load_512 && caps.has_packed_store_512 && caps.has_packed_copy_512_reg;
-    match !has_128 && !has_256 && !has_512 {
+    let outcome: VectorPlanSummary = match !has_128 && !has_256 && !has_512 {
         true -> emit_all_memory(place_facts, fact_count, |adm|::VectorMemoryReason::TargetLacksVectorSupport, out_decisions),
         false -> {
             init_candidates(candidates, candidate_count, place_facts, fact_count, rejected, reject_reasons, 0u64);
@@ -380,7 +400,8 @@ public machine analyze_vector_ssa_plan(
             );
             finalize_outputs(candidates, candidate_count, place_facts, fact_count, @rejected[..], @reject_reasons[..], out_promoted, out_decisions)
         }
-    }
+    };
+    outcome
 
     machine emit_all_memory(
         place_facts: @[PlaceFactRow],
@@ -389,7 +410,8 @@ public machine analyze_vector_ssa_plan(
         out_decisions: @mutable [VectorPlaceDecisionRow]
     ) -> VectorPlanSummary
         requires fact_count <= place_facts.length
-        reaches none {
+        reaches none
+    {
         step(place_facts, fact_count, reason, out_decisions, 0u64, 0u64)
 
         machine step(
@@ -402,8 +424,9 @@ public machine analyze_vector_ssa_plan(
         ) -> VectorPlanSummary
             requires fact_count <= place_facts.length && index <= fact_count
             reaches none
-            terminates by fact_count - index {
-            transition index < fact_count {
+            terminates by fact_count - index
+        {
+            let outcome: VectorPlanSummary = match index < fact_count {
                 false -> VectorPlanSummary { ok: true, promoted_count: 0u64, decision_count: written },
                 true -> {
                     let fact: PlaceFactRow = place_facts[index];
@@ -422,7 +445,8 @@ public machine analyze_vector_ssa_plan(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -434,15 +458,17 @@ public machine analyze_vector_ssa_plan(
     ) -> bool8
         requires count <= values.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match values[index] == needle {
                     true -> true,
                     false -> u64_contains(values, count, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine place_escapes(
@@ -453,15 +479,17 @@ public machine analyze_vector_ssa_plan(
     ) -> bool8
         requires fact_count <= place_facts.length && index <= fact_count
         reaches none
-        terminates by fact_count - index {
-        transition index < fact_count {
+        terminates by fact_count - index
+    {
+        let outcome: bool8 = match index < fact_count {
             false -> false,
             true ->
                 match place_facts[index].place == place {
                     true -> place_facts[index].escapes_address,
                     false -> place_escapes(place_facts, fact_count, place, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine count_place_candidates(
@@ -473,8 +501,9 @@ public machine analyze_vector_ssa_plan(
     ) -> u64
         requires candidate_count <= candidates.length && index <= candidate_count
         reaches none
-        terminates by candidate_count - index {
-        transition index < candidate_count {
+        terminates by candidate_count - index
+    {
+        let outcome: u64 = match index < candidate_count {
             false -> hits,
             true -> {
                 let next_hits: u64 = match candidates[index].place == place {
@@ -483,7 +512,8 @@ public machine analyze_vector_ssa_plan(
                 };
                 count_place_candidates(candidates, candidate_count, place, index + 1u64, next_hits)
             }
-        }
+        };
+        outcome
     }
 
     machine init_candidates(
@@ -501,8 +531,9 @@ public machine analyze_vector_ssa_plan(
             && candidate_count <= reject_reasons.length
             && index <= candidate_count
         reaches none
-        terminates by candidate_count - index {
-        transition index < candidate_count {
+        terminates by candidate_count - index
+    {
+        match index < candidate_count {
             false -> {},
             true -> {
                 let place: u64 = candidates[index].place;
@@ -527,7 +558,7 @@ public machine analyze_vector_ssa_plan(
                 };
                 init_candidates(candidates, candidate_count, place_facts, fact_count, rejected, reject_reasons, index + 1u64)
             }
-        }
+        };
     }
 
     machine lookup_active(
@@ -540,15 +571,17 @@ public machine analyze_vector_ssa_plan(
         requires candidate_count <= candidates.length && candidate_count <= rejected.length && index <= candidate_count
         ensures result <= candidate_count
         reaches none
-        terminates by candidate_count - index {
-        transition index < candidate_count {
+        terminates by candidate_count - index
+    {
+        let outcome: u64 = match index < candidate_count {
             false -> candidate_count,
             true ->
                 match !rejected[index] && candidates[index].place == place {
                     true -> index,
                     false -> lookup_active(candidates, candidate_count, rejected, place, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_source_compat(
@@ -560,9 +593,10 @@ public machine analyze_vector_ssa_plan(
         fragment_count: u64
     ) -> |adm|::AdmissionDecision
         requires candidate_count <= candidates.length && candidate_count <= rejected.length && fragment_count <= fragment_places.length
-        reaches none {
+        reaches none
+    {
         let spec: |adm|::VectorSsaSpec = candidate.spec;
-        match candidate.kind {
+        let outcome: |adm|::AdmissionDecision = match candidate.kind {
             |adm|::CandidateKind::DeferredLocal { def_block as _, source_place } -> {
                 let src_idx: u64 = lookup_active(candidates, candidate_count, rejected, source_place, 0u64);
                 match src_idx < candidate_count && |adm|::spec_equals(candidates[src_idx].spec, spec) {
@@ -615,7 +649,8 @@ public machine analyze_vector_ssa_plan(
             |adm|::CandidateKind::ZeroedVector { def_block as _, def_op as _ } -> |adm|::admit_ok(),
             |adm|::CandidateKind::BlockParameter { block_index as _, source_block as _ } -> |adm|::admit_ok(),
             |adm|::CandidateKind::EntryVector128 -> |adm|::admit_ok()
-        }
+        };
+        outcome
 
         machine check_multi_fields(
             kind: |adm|::CandidateKind,
@@ -633,8 +668,9 @@ public machine analyze_vector_ssa_plan(
                 && fragment_count <= fragment_places.length
                 && field_index <= field_count
             reaches none
-            terminates by field_count - field_index {
-            transition field_index < field_count {
+            terminates by field_count - field_index
+        {
+            let outcome: |adm|::AdmissionDecision = match field_index < field_count {
                 false -> |adm|::admit_ok(),
                 true -> {
                     let field_src: u64 = |adm|::multi_field_source_at(kind, field_index);
@@ -676,7 +712,8 @@ public machine analyze_vector_ssa_plan(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -699,7 +736,8 @@ public machine analyze_vector_ssa_plan(
             && candidate_count <= candidates.length
             && candidate_count <= rejected.length
             && incoming_count <= incoming_edges.length
-        reaches none {
+        reaches none
+    {
         step(
             architecture,
             has_128,
@@ -741,8 +779,9 @@ public machine analyze_vector_ssa_plan(
                 && incoming_count <= incoming_edges.length
                 && edge_idx <= incoming_count
             reaches none
-            terminates by incoming_count - edge_idx {
-            transition edge_idx < incoming_count {
+            terminates by incoming_count - edge_idx
+        {
+            let outcome: |adm|::AdmissionDecision = match edge_idx < incoming_count {
                 false ->
                     match seen_count > 0u64 {
                         true -> |adm|::admit_ok(),
@@ -807,7 +846,8 @@ public machine analyze_vector_ssa_plan(
                         }
                     }
                 }
-            }
+            };
+            outcome
 
             machine check_one_incoming_edge(
                 architecture: u8,
@@ -823,7 +863,8 @@ public machine analyze_vector_ssa_plan(
                 edge: IncomingBlockEdgeRow
             ) -> |adm|::AdmissionDecision
                 requires block_count <= block_x86_features.length && candidate_count <= candidates.length && candidate_count <= rejected.length
-                reaches none {
+                reaches none
+            {
                 let pred_ok: bool8 = edge.pred_block_index < block_count && block_admits_chunk(
                     architecture,
                     has_128,
@@ -832,7 +873,7 @@ public machine analyze_vector_ssa_plan(
                     block_x86_features[edge.pred_block_index],
                     candidate.spec.chunk_bytes
                 );
-                match pred_ok {
+                let outcome: |adm|::AdmissionDecision = match pred_ok {
                     false -> |adm|::admit_err(|adm|::VectorMemoryReason::UnsupportedBlockVectorFeature),
                     true ->
                         match edge.has_binding && edge.indices_empty {
@@ -853,7 +894,8 @@ public machine analyze_vector_ssa_plan(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -871,7 +913,8 @@ public machine analyze_vector_ssa_plan(
         mention_count: u64
     ) -> |adm|::AdmissionDecision
         requires block_count <= block_x86_features.length && mention_count <= mentions.length
-        reaches none {
+        reaches none
+    {
         step(architecture, has_128, has_256, has_512, caps, block_x86_features, block_count, candidate, mentions, mention_count, 0u64, 0u32, 0u32, 0u32, 0u32)
 
         machine step(
@@ -893,8 +936,9 @@ public machine analyze_vector_ssa_plan(
         ) -> |adm|::AdmissionDecision
             requires block_count <= block_x86_features.length && mention_count <= mentions.length && mention_idx <= mention_count
             reaches none
-            terminates by mention_count - mention_idx {
-            transition mention_idx < mention_count {
+            terminates by mention_count - mention_idx
+        {
+            let outcome: |adm|::AdmissionDecision = match mention_idx < mention_count {
                 false -> |adm|::admit_ok(),
                 true -> {
                     let row: VectorMentionRow = mentions[mention_idx];
@@ -951,7 +995,8 @@ public machine analyze_vector_ssa_plan(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine check_one_mention(
@@ -973,9 +1018,10 @@ public machine analyze_vector_ssa_plan(
             staged3: u32
         ) -> |adm|::AdmissionDecision
             requires block_count <= block_x86_features.length && mention_count <= mentions.length && mention_idx < mention_count
-            reaches none {
+            reaches none
+        {
             let is_def: bool8 = !row.is_terminator && |adm|::is_defining_mention(candidate.kind, row.op_id, row.is_deferred_establish, row.is_deferred_store);
-            match is_def {
+            let outcome: |adm|::AdmissionDecision = match is_def {
                 true ->
                     step(
                         architecture,
@@ -1068,7 +1114,8 @@ public machine analyze_vector_ssa_plan(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1100,8 +1147,9 @@ public machine analyze_vector_ssa_plan(
             && candidate_count <= rejected.length
             && candidate_count <= reject_reasons.length
         reaches none
-        terminates by budget {
-        transition budget > 0u64 {
+        terminates by budget
+    {
+        match budget > 0u64 {
             false -> {},
             true -> {
                 let changed: bool8 = sweep(
@@ -1150,7 +1198,7 @@ public machine analyze_vector_ssa_plan(
                     false -> {}
                 }
             }
-        }
+        };
 
         machine sweep(
             architecture: u8,
@@ -1182,8 +1230,9 @@ public machine analyze_vector_ssa_plan(
                 && candidate_count <= reject_reasons.length
                 && entry_idx <= candidate_count
             reaches none
-            terminates by candidate_count - entry_idx {
-            transition entry_idx < candidate_count {
+            terminates by candidate_count - entry_idx
+        {
+            let outcome: bool8 = match entry_idx < candidate_count {
                 false -> changed,
                 true -> {
                     let next_changed: bool8 = match rejected[entry_idx] {
@@ -1281,7 +1330,8 @@ public machine analyze_vector_ssa_plan(
                         next_changed
                     )
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1299,7 +1349,8 @@ public machine analyze_vector_ssa_plan(
             && fact_count <= place_facts.length
             && candidate_count <= rejected.length
             && candidate_count <= reject_reasons.length
-        reaches none {
+        reaches none
+    {
         let after_cands: VectorPlanSummary = write_candidates(
             candidates,
             candidate_count,
@@ -1317,8 +1368,9 @@ public machine analyze_vector_ssa_plan(
         machine slice_offset_of(
             kind: |adm|::CandidateKind
         ) -> u32
-            reaches none {
-            match kind {
+            reaches none
+        {
+            transition kind {
                 |adm|::CandidateKind::SharedRefAlias { def_block as _, def_op as _, source_place as _, byte_offset } -> byte_offset,
                 |adm|::CandidateKind::PackedOp { def_block as _, def_op as _ } -> 0u32,
                 |adm|::CandidateKind::DeferredLocal { def_block as _, source_place as _ } -> 0u32,
@@ -1354,8 +1406,9 @@ public machine analyze_vector_ssa_plan(
                 && dec_len <= out_decisions.length
             ensures result.decision_count <= out_decisions.length
             reaches none
-            terminates by candidate_count - index {
-            transition index < candidate_count {
+            terminates by candidate_count - index
+        {
+            let outcome: VectorPlanSummary = match index < candidate_count {
                 false -> VectorPlanSummary { ok: ok, promoted_count: prom_len, decision_count: dec_len },
                 true -> {
                     let cand: VectorCandidate = candidates[index];
@@ -1411,7 +1464,8 @@ public machine analyze_vector_ssa_plan(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine write_unseen_facts(
@@ -1425,8 +1479,9 @@ public machine analyze_vector_ssa_plan(
         ) -> VectorPlanSummary
             requires fact_count <= place_facts.length && index <= fact_count && dec_len <= out_decisions.length
             reaches none
-            terminates by fact_count - index {
-            transition index < fact_count {
+            terminates by fact_count - index
+        {
+            let outcome: VectorPlanSummary = match index < fact_count {
                 false -> VectorPlanSummary { ok: ok, promoted_count: prom_len, decision_count: dec_len },
                 true -> {
                     let fact: PlaceFactRow = place_facts[index];
@@ -1448,7 +1503,8 @@ public machine analyze_vector_ssa_plan(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }

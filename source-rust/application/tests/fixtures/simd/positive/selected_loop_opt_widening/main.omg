@@ -19,7 +19,7 @@ machine hex_nibble(
 ) -> u8
     requires nibble < 16u64
 {
-    match nibble < 10u64 {
+    transition nibble < 10u64 {
         true -> 48u8 +% (nibble as u8),
         false -> 97u8 +% ((nibble - 10u64) as u8)
     }
@@ -77,15 +77,21 @@ machine add_u8_portable(
         terminates by limit - index
     {
         transition limit - index >= 16u64 {
-            true -> {
+            true -> vec_loop_advance(dst, src_a, src_b, index, limit),
+            false -> index
+        }
+
+        machine vec_loop_advance(dst: @mutable [u8], src_a: @[u8], src_b: @[u8], index: u64, limit: u64) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+            requires limit - index >= 16u64 {
                 let va: |simd|::Lanes<u8, 16> = |u8x16|::load(@src_a[index..(index + 16u64)] as @[u8; 16]);
                 let vb: |simd|::Lanes<u8, 16> = |u8x16|::load(@src_b[index..(index + 16u64)] as @[u8; 16]);
                 let sum: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@va, @vb);
                 |u8x16|::store(@mutable dst[index..(index + 16u64)] as @mutable [u8; 16], @sum);
                 vec_loop(dst, src_a, src_b, index + 16u64, limit)
-            },
-            false -> index
-        }
+            }
     }
 
     machine tail_loop(
@@ -99,12 +105,17 @@ machine add_u8_portable(
         terminates by limit - index
     {
         transition index < limit {
-            true -> {
-                dst[index] = src_a[index] +% src_b[index];
-                tail_loop(dst, src_a, src_b, index + 1u64, limit)
-            },
+            true -> tail_loop_advance(dst, src_a, src_b, index, limit),
             false -> {}
         }
+
+        machine tail_loop_advance(dst: @mutable [u8], src_a: @[u8], src_b: @[u8], index: u64, limit: u64)
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+            requires index < limit {
+                dst[index] = src_a[index] +% src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            }
     }
 }
 
@@ -132,15 +143,21 @@ machine add_i16_portable(
         terminates by limit - index
     {
         transition limit - index >= 8u64 {
-            true -> {
+            true -> vec_loop_advance(dst, src_a, src_b, index, limit),
+            false -> index
+        }
+
+        machine vec_loop_advance(dst: @mutable [i16], src_a: @[i16], src_b: @[i16], index: u64, limit: u64) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+            requires limit - index >= 8u64 {
                 let va: |simd|::Lanes<i16, 8> = |i16x8|::load(@src_a[index..(index + 8u64)] as @[i16; 8]);
                 let vb: |simd|::Lanes<i16, 8> = |i16x8|::load(@src_b[index..(index + 8u64)] as @[i16; 8]);
                 let sum: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_add(@va, @vb);
                 |i16x8|::store(@mutable dst[index..(index + 8u64)] as @mutable [i16; 8], @sum);
                 vec_loop(dst, src_a, src_b, index + 8u64, limit)
-            },
-            false -> index
-        }
+            }
     }
 
     machine tail_loop(
@@ -154,12 +171,17 @@ machine add_i16_portable(
         terminates by limit - index
     {
         transition index < limit {
-            true -> {
-                dst[index] = src_a[index] +% src_b[index];
-                tail_loop(dst, src_a, src_b, index + 1u64, limit)
-            },
+            true -> tail_loop_advance(dst, src_a, src_b, index, limit),
             false -> {}
         }
+
+        machine tail_loop_advance(dst: @mutable [i16], src_a: @[i16], src_b: @[i16], index: u64, limit: u64)
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+            requires index < limit {
+                dst[index] = src_a[index] +% src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            }
     }
 }
 
@@ -187,15 +209,21 @@ machine add_f32_portable(
         terminates by limit - index
     {
         transition limit - index >= 4u64 {
-            true -> {
+            true -> vec_loop_advance(dst, src_a, src_b, index, limit),
+            false -> index
+        }
+
+        machine vec_loop_advance(dst: @mutable [f32], src_a: @[f32], src_b: @[f32], index: u64, limit: u64) -> u64
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        ensures result <= limit
+        terminates by limit - index
+            requires limit - index >= 4u64 {
                 let va: |simd|::Lanes<f32, 4> = |f32x4|::load(@src_a[index..(index + 4u64)] as @[f32; 4]);
                 let vb: |simd|::Lanes<f32, 4> = |f32x4|::load(@src_b[index..(index + 4u64)] as @[f32; 4]);
                 let sum: |simd|::Lanes<f32, 4> = |f32x4|::add(@va, @vb);
                 |f32x4|::store(@mutable dst[index..(index + 4u64)] as @mutable [f32; 4], @sum);
                 vec_loop(dst, src_a, src_b, index + 4u64, limit)
-            },
-            false -> index
-        }
+            }
     }
 
     machine tail_loop(
@@ -209,12 +237,17 @@ machine add_f32_portable(
         terminates by limit - index
     {
         transition index < limit {
-            true -> {
-                dst[index] = src_a[index] + src_b[index];
-                tail_loop(dst, src_a, src_b, index + 1u64, limit)
-            },
+            true -> tail_loop_advance(dst, src_a, src_b, index, limit),
             false -> {}
         }
+
+        machine tail_loop_advance(dst: @mutable [f32], src_a: @[f32], src_b: @[f32], index: u64, limit: u64)
+        requires index <= limit && limit <= dst.length && limit <= src_a.length && limit <= src_b.length
+        terminates by limit - index
+            requires index < limit {
+                dst[index] = src_a[index] + src_b[index];
+                tail_loop(dst, src_a, src_b, index + 1u64, limit)
+            }
     }
 }
 
@@ -236,13 +269,18 @@ machine run_u8_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
+            true -> init_advance(index, src_a, src_b),
+            false -> {}
+        }
+
+        machine init_advance(index: u64, src_a: @mutable [u8; 80], src_b: @mutable [u8; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
                 src_a[index] = ((index *% 13u64 +% 7u64) & 255u64) as u8;
                 src_b[index] = ((index *% 29u64 +% 3u64) & 255u64) as u8;
                 init(index + 1u64, src_a, src_b)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine clear(
@@ -253,12 +291,17 @@ machine run_u8_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
-                dst[index] = 0xA5u8;
-                clear(index + 1u64, dst)
-            },
+            true -> clear_advance(index, dst),
             false -> {}
         }
+
+        machine clear_advance(index: u64, dst: @mutable [u8; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
+                dst[index] = 0xA5u8;
+                clear(index + 1u64, dst)
+            }
     }
 
     machine hash(
@@ -270,9 +313,14 @@ machine run_u8_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> hash(index + 1u64, mix_u64(state, dst[index] as u64), dst),
+            true -> hash_advance(index, state, dst),
             false -> state
         }
+
+        machine hash_advance(index: u64, state: u64, dst: @[u8; 80]) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 { hash(index + 1u64, mix_u64(state, dst[index] as u64), dst) }
     }
 
     machine sweep(
@@ -286,15 +334,20 @@ machine run_u8_suite() -> u64 {
         terminates by 12u64 - case_index
     {
         transition case_index < 12u64 {
-            true -> {
+            true -> sweep_advance(case_index, state, dst, src_a, src_b),
+            false -> state
+        }
+
+        machine sweep_advance(case_index: u64, state: u64, dst: @mutable [u8; 80], src_a: @[u8; 80], src_b: @[u8; 80]) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+            requires case_index < 12u64 {
                 let count: u64 = LENGTHS[case_index];
                 clear(0u64, dst);
                 add_u8_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
                 let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
                 sweep(case_index + 1u64, next_state, dst, src_a, src_b)
-            },
-            false -> state
-        }
+            }
     }
 }
 
@@ -314,13 +367,18 @@ machine run_i16_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
+            true -> init_advance(index, src_a, src_b),
+            false -> {}
+        }
+
+        machine init_advance(index: u64, src_a: @mutable [i16; 80], src_b: @mutable [i16; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
                 src_a[index] = (((index *% 131u64) & 0x3FFFu64) as i16) - 4096i16;
                 src_b[index] = (((index *% 257u64 +% 11u64) & 0x3FFFu64) as i16) - 2048i16;
                 init(index + 1u64, src_a, src_b)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine clear(
@@ -331,12 +389,17 @@ machine run_i16_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
-                dst[index] = -1234i16;
-                clear(index + 1u64, dst)
-            },
+            true -> clear_advance(index, dst),
             false -> {}
         }
+
+        machine clear_advance(index: u64, dst: @mutable [i16; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
+                dst[index] = -1234i16;
+                clear(index + 1u64, dst)
+            }
     }
 
     machine hash(
@@ -348,12 +411,17 @@ machine run_i16_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
-                let shifted: i32 = (dst[index] as i32) + 32768i32;
-                hash(index + 1u64, mix_u64(state, shifted as u64), dst)
-            },
+            true -> hash_advance(index, state, dst),
             false -> state
         }
+
+        machine hash_advance(index: u64, state: u64, dst: @[i16; 80]) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
+                let shifted: i32 = (dst[index] as i32) + 32768i32;
+                hash(index + 1u64, mix_u64(state, shifted as u64), dst)
+            }
     }
 
     machine sweep(
@@ -367,15 +435,20 @@ machine run_i16_suite() -> u64 {
         terminates by 12u64 - case_index
     {
         transition case_index < 12u64 {
-            true -> {
+            true -> sweep_advance(case_index, state, dst, src_a, src_b),
+            false -> state
+        }
+
+        machine sweep_advance(case_index: u64, state: u64, dst: @mutable [i16; 80], src_a: @[i16; 80], src_b: @[i16; 80]) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+            requires case_index < 12u64 {
                 let count: u64 = LENGTHS[case_index];
                 clear(0u64, dst);
                 add_i16_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
                 let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
                 sweep(case_index + 1u64, next_state, dst, src_a, src_b)
-            },
-            false -> state
-        }
+            }
     }
 }
 
@@ -395,14 +468,19 @@ machine run_f32_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
+            true -> init_advance(index, src_a, src_b),
+            false -> {}
+        }
+
+        machine init_advance(index: u64, src_a: @mutable [f32; 80], src_b: @mutable [f32; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
                 let step_val: f32 = (index as u16) as f32;
                 src_a[index] = step_val * 0.5f32 + 1.25f32;
                 src_b[index] = step_val * -0.25f32 + 3.5f32;
                 init(index + 1u64, src_a, src_b)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine clear(
@@ -413,12 +491,17 @@ machine run_f32_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> {
-                dst[index] = -99.5f32;
-                clear(index + 1u64, dst)
-            },
+            true -> clear_advance(index, dst),
             false -> {}
         }
+
+        machine clear_advance(index: u64, dst: @mutable [f32; 80])
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 {
+                dst[index] = -99.5f32;
+                clear(index + 1u64, dst)
+            }
     }
 
     machine hash(
@@ -430,9 +513,14 @@ machine run_f32_suite() -> u64 {
         terminates by 80u64 - index
     {
         transition index < 80u64 {
-            true -> hash(index + 1u64, mix_u64(state, |flt|::to_bits(dst[index]) as u64), dst),
+            true -> hash_advance(index, state, dst),
             false -> state
         }
+
+        machine hash_advance(index: u64, state: u64, dst: @[f32; 80]) -> u64
+        requires index <= 80u64
+        terminates by 80u64 - index
+            requires index < 80u64 { hash(index + 1u64, mix_u64(state, |flt|::to_bits(dst[index]) as u64), dst) }
     }
 
     machine sweep(
@@ -446,15 +534,20 @@ machine run_f32_suite() -> u64 {
         terminates by 12u64 - case_index
     {
         transition case_index < 12u64 {
-            true -> {
+            true -> sweep_advance(case_index, state, dst, src_a, src_b),
+            false -> state
+        }
+
+        machine sweep_advance(case_index: u64, state: u64, dst: @mutable [f32; 80], src_a: @[f32; 80], src_b: @[f32; 80]) -> u64
+        requires case_index <= 12u64
+        terminates by 12u64 - case_index
+            requires case_index < 12u64 {
                 let count: u64 = LENGTHS[case_index];
                 clear(0u64, dst);
                 add_f32_portable(@mutable dst[..], @src_a[..], @src_b[..], count);
                 let next_state: u64 = hash(0u64, mix_u64(state, count), dst);
                 sweep(case_index + 1u64, next_state, dst, src_a, src_b)
-            },
-            false -> state
-        }
+            }
     }
 }
 

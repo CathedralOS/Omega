@@ -13,8 +13,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine check(
 
 public machine test_subject_and_view_argument_order_survives_nested_calls()
     satisfies RankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -65,7 +67,8 @@ public machine test_subject_and_view_argument_order_survives_nested_calls()
 
 public machine test_ranking_lists_keep_nested_calls_in_source_order()
     satisfies RankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -99,7 +102,8 @@ public machine test_ranking_lists_keep_nested_calls_in_source_order()
 
 public machine test_ranking_lists_accept_more_than_128_subjects()
     satisfies RankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -130,17 +134,23 @@ public machine test_ranking_lists_accept_more_than_128_subjects()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
+        let next: u64 = match remaining == 0 {
+            true -> start,
+            false -> |source_text|::append_bytes(output, start, "remaining, ")
+        };
         transition remaining == 0 {
             true -> start,
-            false -> append_subjects(output, |source_text|::append_bytes(output, start, "remaining, "), remaining - 1)
+            false -> append_subjects(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_witness_stops_before_contracts_body_and_final_semicolon()
     satisfies RankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -167,7 +177,8 @@ public machine test_witness_stops_before_contracts_body_and_final_semicolon()
 
 public machine test_failed_witness_does_not_publish_partial_lists()
     satisfies RankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

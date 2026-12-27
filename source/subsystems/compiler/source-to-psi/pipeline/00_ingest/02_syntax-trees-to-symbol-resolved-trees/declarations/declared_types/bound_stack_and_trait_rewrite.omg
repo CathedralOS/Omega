@@ -40,7 +40,8 @@ machine scan_bound_contains(
 ) -> bool8
     requires active_count <= stack.length
     requires cursor <= active_count
-    terminates by active_count - cursor {
+    terminates by active_count - cursor
+{
     transition {
         cursor == active_count -> false,
         stack[cursor] == name_id -> true,
@@ -53,7 +54,8 @@ public machine bound_stack_contains(
     active_count: u64,
     name_id: u32
 ) -> bool8
-    requires active_count <= stack.length {
+    requires active_count <= stack.length
+{
     scan_bound_contains(stack, 0, active_count, name_id)
 }
 
@@ -66,14 +68,15 @@ machine append_names(
     requires start <= stack.length
     requires names.length <= stack.length - start
     requires cursor <= names.length
-    terminates by names.length - cursor {
-    transition cursor < names.length {
+    terminates by names.length - cursor
+{
+    match cursor < names.length {
         true -> {
             stack[start + cursor] = names[cursor];
             append_names(stack, start, names, cursor + 1)
         },
         false -> {}
-    }
+    };
 }
 
 // A scope must retain all its names. A shorter prefix belongs to its parent.
@@ -84,7 +87,8 @@ public machine push_bound_scope(
 ) -> u64
     requires active_count <= stack.length
     requires added_names.length <= stack.length - active_count
-    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length {
+    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length
+{
     append_names(stack, active_count, added_names, 0);
     active_count + added_names.length
 }
@@ -97,16 +101,18 @@ machine is_sorted_u32(
     requires active_count <= stack.length
     requires cursor >= 1u64
     requires cursor <= active_count
-    terminates by active_count - cursor {
-    transition cursor == active_count {
+    terminates by active_count - cursor
+{
+    let outcome: bool8 = match cursor == active_count {
         true -> true,
         false -> {
-            transition stack[cursor - 1u64] <= stack[cursor] {
+            match stack[cursor - 1u64] <= stack[cursor] {
                 false -> false,
                 true -> is_sorted_u32(stack, cursor + 1u64, active_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u32_span(
@@ -117,17 +123,18 @@ machine binary_search_u32_span(
 ) -> bool8
     requires lo <= stack.length
     requires byte_length <= stack.length - lo
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: bool8 = match byte_length == 0u64 {
         true -> false,
         false -> {
             let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let value: u32 = stack[mid];
-            transition value == name_id {
+            match value == name_id {
                 true -> true,
                 false -> {
-                    transition value < name_id {
+                    match value < name_id {
                         true -> binary_search_u32_span(stack, mid + 1u64, byte_length - half - 1u64, name_id),
                         false -> {
                             match half <= stack.length - lo {
@@ -139,7 +146,8 @@ machine binary_search_u32_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bound_stack_contains_mode(
@@ -148,8 +156,9 @@ machine bound_stack_contains_mode(
     name_id: u32,
     sorted: bool8
 ) -> bool8
-    requires active_count <= stack.length {
-    match sorted {
+    requires active_count <= stack.length
+{
+    transition sorted {
         true -> binary_search_u32_span(stack, 0u64, active_count, name_id),
         false -> scan_bound_contains(stack, 0u64, active_count, name_id)
     }
@@ -160,17 +169,19 @@ machine scan_domain_args_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= constraints.length
-    terminates by constraints.length - cursor {
-    transition cursor == constraints.length {
+    terminates by constraints.length - cursor
+{
+    let outcome: bool8 = match cursor == constraints.length {
         true -> false,
         false -> {
             let row: ConstraintArgRow = constraints[cursor];
-            transition row.is_domain && row.arg_count > 0u32 {
+            match row.is_domain && row.arg_count > 0u32 {
                 true -> true,
                 false -> scan_domain_args_loop(constraints, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Expansion::reference` zero-alloc precheck on `Constrained` nodes
@@ -186,16 +197,18 @@ machine scan_trait_const_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= params.length
-    terminates by params.length - cursor {
-    transition cursor == params.length {
+    terminates by params.length - cursor
+{
+    let outcome: bool8 = match cursor == params.length {
         true -> false,
         false -> {
-            transition params[cursor].param_kind == PARAM_KIND_CONST {
+            match params[cursor].param_kind == PARAM_KIND_CONST {
                 true -> true,
                 false -> scan_trait_const_loop(params, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_trait_rewrites_loop(
@@ -213,8 +226,9 @@ machine classify_trait_rewrites_loop(
     requires cursor <= params.length
     requires named_count <= cursor
     requires generic_count <= cursor
-    terminates by params.length - cursor {
-    transition cursor < params.length {
+    terminates by params.length - cursor
+{
+    let outcome: TraitRewriteSummary = match cursor < params.length {
         false -> TraitRewriteSummary {
                 had_const_param: true,
                 promoted_named_count: named_count,
@@ -222,20 +236,20 @@ machine classify_trait_rewrites_loop(
             },
         true -> {
             let row: TraitParamRewriteRow = params[cursor];
-            transition row.param_kind != PARAM_KIND_CONST || !row.target_is_trait {
+            match row.param_kind != PARAM_KIND_CONST || !row.target_is_trait {
                 true -> {
                     actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
                     classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, cursor + 1u64, named_count, generic_count, actions_out)
                 },
                 false -> {
                     let shadowed: bool8 = bound_stack_contains_mode(bound_stack, bound_len, row.head_name_id, bound_sorted);
-                    transition shadowed {
+                    match shadowed {
                         true -> {
                             actions_out[cursor] = TRAIT_PARAM_ACTION_KEEP;
                             classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, cursor + 1u64, named_count, generic_count, actions_out)
                         },
                         false -> {
-                            transition row.type_node_kind == TY_NODE_NAMED {
+                            match row.type_node_kind == TY_NODE_NAMED {
                                 true -> {
                                     actions_out[cursor] = TRAIT_PARAM_ACTION_PROMOTE_NAMED;
                                     classify_trait_rewrites_loop(
@@ -250,7 +264,7 @@ machine classify_trait_rewrites_loop(
                                     )
                                 },
                                 false -> {
-                                    transition row.type_node_kind == TY_NODE_GENERIC {
+                                    match row.type_node_kind == TY_NODE_GENERIC {
                                         true -> {
                                             actions_out[cursor] = TRAIT_PARAM_ACTION_PROMOTE_GENERIC;
                                             classify_trait_rewrites_loop(
@@ -285,7 +299,8 @@ machine classify_trait_rewrites_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Item::Trait` `Const` -> `Implementation` trait-bound promotion:
@@ -298,8 +313,9 @@ public machine plan_trait_const_param_rewrites(
     actions_out: @mutable [u8]
 ) -> TraitRewriteSummary
     requires bound_len <= bound_stack.length
-    requires params.length <= actions_out.length {
-    transition !scan_trait_const_loop(params, 0u64) {
+    requires params.length <= actions_out.length
+{
+    let outcome: TraitRewriteSummary = match !scan_trait_const_loop(params, 0u64) {
         true -> TraitRewriteSummary {
                 had_const_param: false,
                 promoted_named_count: 0u64,
@@ -312,5 +328,6 @@ public machine plan_trait_const_param_rewrites(
             };
             classify_trait_rewrites_loop(params, bound_stack, bound_len, bound_sorted, 0u64, 0u64, 0u64, actions_out)
         }
-    }
+    };
+    outcome
 }

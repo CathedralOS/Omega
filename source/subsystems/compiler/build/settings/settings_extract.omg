@@ -73,11 +73,12 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= left.length && left.length == right.length
-        terminates by left.length - byte_index {
-        transition byte_index < left.length {
+        terminates by left.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left.length {
             false -> true,
             true -> {
-                transition {
+                match {
                     left.length >= 8u64 && byte_index <= left.length - 8u64 ->
                         match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
                             true -> walk(left, right, byte_index + 8u64),
@@ -95,7 +96,8 @@ machine bytes_eq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -104,25 +106,25 @@ machine bytes_eq(
 public machine classify_plain_setting_field(
     name: @[u8]
 ) -> u8 {
-    transition bytes_eq(name, "subsystem") {
+    let outcome: u8 = match bytes_eq(name, "subsystem") {
         true -> SETTING_FIELD_SUBSYSTEM,
         false -> {
-            transition bytes_eq(name, "identifier") {
+            match bytes_eq(name, "identifier") {
                 true -> SETTING_FIELD_IDENTIFIER,
                 false -> {
-                    transition bytes_eq(name, "optimizations") {
+                    match bytes_eq(name, "optimizations") {
                         true -> SETTING_FIELD_OPTIMIZATIONS,
                         false -> {
-                            transition bytes_eq(name, "x86_deployment_features") {
+                            match bytes_eq(name, "x86_deployment_features") {
                                 true -> SETTING_FIELD_X86_DEPLOYMENT_FEATURES,
                                 false -> {
-                                    transition bytes_eq(name, "elf_interpreter") {
+                                    match bytes_eq(name, "elf_interpreter") {
                                         true -> SETTING_FIELD_ELF_INTERPRETER,
                                         false -> {
-                                            transition bytes_eq(name, "tests") {
+                                            match bytes_eq(name, "tests") {
                                                 true -> SETTING_FIELD_TESTS,
                                                 false -> {
-                                                    transition bytes_eq(name, "proof") {
+                                                    match bytes_eq(name, "proof") {
                                                         true -> SETTING_FIELD_PROOF,
                                                         false -> {
                                                             match bytes_eq(name, "cpu_features") {
@@ -142,7 +144,8 @@ public machine classify_plain_setting_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolves a named field across the receiver backing record's declared field labels,
@@ -168,16 +171,17 @@ public machine resolve_backing_field(
         matched_field_index: u64
     ) -> FieldResolveResult
         requires field_index <= starts.length && starts.length == ends.length
-        terminates by starts.length - field_index {
-        transition field_index < starts.length {
+        terminates by starts.length - field_index
+    {
+        let outcome: FieldResolveResult = match field_index < starts.length {
             true -> {
                 let label_start: u64 = starts[field_index];
                 let label_end: u64 = ends[field_index];
-                transition label_start <= label_end && label_end <= label_pool.length {
+                match label_start <= label_end && label_end <= label_pool.length {
                     true -> {
-                        transition bytes_eq(label_pool[label_start..label_end], target_name) {
+                        match bytes_eq(label_pool[label_start..label_end], target_name) {
                             true -> {
-                                transition found {
+                                match found {
                                     true -> FieldResolveResult {
                                             status: SETTINGS_ERR_AMBIGUOUS_FIELD,
                                             field_index: field_index
@@ -200,7 +204,8 @@ public machine resolve_backing_field(
                     false -> FieldResolveResult { status: SETTINGS_ERR_MISSING_FIELD, field_index: 0u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -211,7 +216,7 @@ public machine validate_setting_field_shape(
     shape_kind: u8,
     array_has_literal_extent: bool8
 ) -> u8 {
-    transition is_erased {
+    let outcome: u8 = match is_erased {
         true -> SETTINGS_ERR_ERASED_FIELD,
         false -> {
             match shape_kind {
@@ -228,7 +233,8 @@ public machine validate_setting_field_shape(
                 _ -> SETTINGS_ERR_UNSUPPORTED_SHAPE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Converts an unsigned scalar leaf into the signed i64 `BuildTimeValue::Int` carrier,
@@ -250,9 +256,10 @@ public machine admit_unsigned_leaf_integer(
 public machine strip_record_owner_suffix(
     identity: @[u8]
 ) -> u64
-    ensures result <= identity.length {
+    ensures result <= identity.length
+{
     let at_pos: u64 = find_last_at(identity, identity.length);
-    match at_pos >= identity.length {
+    let outcome: u64 = match at_pos >= identity.length {
         true -> identity.length,
         false -> {
             let suffix: @[u8] = @identity[at_pos + 1u64..identity.length];
@@ -261,7 +268,8 @@ public machine strip_record_owner_suffix(
                 false -> identity.length
             }
         }
-    }
+    };
+    outcome
 
     machine find_last_at(
         bytes: @[u8],
@@ -269,8 +277,9 @@ public machine strip_record_owner_suffix(
     ) -> u64
         requires remaining <= bytes.length
         ensures result <= bytes.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> bytes.length,
             false -> {
                 let index: u64 = remaining - 1u64;
@@ -279,20 +288,22 @@ public machine strip_record_owner_suffix(
                     false -> find_last_at(bytes, index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_canonical_nonzero_u32(
         digits: @[u8]
     ) -> bool8 {
-        match digits.length == 0u64 || digits.length > 10u64 {
+        let outcome: bool8 = match digits.length == 0u64 || digits.length > 10u64 {
             true -> false,
             false ->
                 match digits[0u64] < 49u8 || digits[0u64] > 57u8 {
                     true -> false,
                     false -> parse_u32_digits(digits, 0u64, 0u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_u32_digits(
@@ -301,8 +312,9 @@ public machine strip_record_owner_suffix(
         accumulator: u64
     ) -> bool8
         requires digits.length <= 10u64 && index <= digits.length && accumulator <= 4294967295u64
-        terminates by digits.length - index {
-        transition index == digits.length {
+        terminates by digits.length - index
+    {
+        let outcome: bool8 = match index == digits.length {
             true -> accumulator >= 1u64 && accumulator <= 4294967295u64,
             false -> {
                 let ch: u8 = digits[index];
@@ -317,7 +329,8 @@ public machine strip_record_owner_suffix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -329,7 +342,7 @@ public machine scan_receiver_setting_fields(
     starts: @[u64],
     ends: @[u64]
 ) -> SettingMaskScanResult {
-    match starts.length != ends.length {
+    transition starts.length != ends.length {
         true -> SettingMaskScanResult { status: SETTINGS_ERR_LOST_DECLARATION, setting_mask: 0u16 },
         false -> scan_loop(label_pool, starts, ends, 0u64, 0u16)
     }
@@ -342,8 +355,9 @@ public machine scan_receiver_setting_fields(
         seen_mask: u16
     ) -> SettingMaskScanResult
         requires field_starts.length == field_ends.length && field_index <= field_starts.length
-        terminates by field_starts.length - field_index {
-        transition field_index == field_starts.length {
+        terminates by field_starts.length - field_index
+    {
+        let outcome: SettingMaskScanResult = match field_index == field_starts.length {
             true -> SettingMaskScanResult { status: SETTINGS_OK, setting_mask: seen_mask },
             false -> {
                 let start: u64 = field_starts[field_index];
@@ -374,7 +388,8 @@ public machine scan_receiver_setting_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -389,7 +404,7 @@ public machine evaluate_receiver_settings_extraction(
     backing_setting_mask: u16,
     has_duplicate_setting: bool8
 ) -> u8 {
-    match has_template && !template_is_record {
+    let outcome: u8 = match has_template && !template_is_record {
         true -> RECEIVER_EXTRACT_ERR_INVALID_TEMPLATE,
         false ->
             match has_duplicate_setting {
@@ -408,5 +423,6 @@ public machine evaluate_receiver_settings_extraction(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

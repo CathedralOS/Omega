@@ -18,8 +18,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -29,7 +30,8 @@ machine check(
 
 public machine test_alias_qualified_name_and_borrow_order()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -97,7 +99,8 @@ public machine test_alias_qualified_name_and_borrow_order()
 
 public machine test_record_and_case_spans_on_reused_input()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -147,7 +150,8 @@ public machine test_record_and_case_spans_on_reused_input()
 // The default on a definition differs from an omitted assertion on an alias.
 public machine test_properties_and_assertions()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -194,10 +198,11 @@ public machine test_properties_and_assertions()
 machine definition_multiplicity(
     root: |parser|::Root
 ) -> u8
-    crashes? Trap {
-    transition root {
+    crashes? Trap
+{
+    let observed: u8 = match root {
         |parser|::Root::Data { item } -> {
-            transition item {
+            match item {
                 |records|::DataItem::Definition { definition } -> definition.properties.multiplicity,
                 _ -> {
                     crash Trap;
@@ -207,16 +212,18 @@ machine definition_multiplicity(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    observed
 }
 
 machine alias_assertion(
     root: |parser|::Root
 ) -> |decl|::MultiplicityAssertion
-    crashes? Trap {
-    transition root {
+    crashes? Trap
+{
+    let observed: |decl|::MultiplicityAssertion = match root {
         |parser|::Root::Data { item } -> {
-            transition item {
+            match item {
                 |records|::DataItem::Alias { definition } -> definition.asserted_multiplicity,
                 _ -> {
                     crash Trap;
@@ -226,12 +233,14 @@ machine alias_assertion(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    observed
 }
 
 public machine test_case_payloads_are_separate_from_outer_members()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -268,7 +277,8 @@ public machine test_case_payloads_are_separate_from_outer_members()
         first: u32,
         count: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match member {
             |decl|::DataMember::Variant { payload,.. } -> {
                 check(payload.count == count && payload.start.arena_index == first);
@@ -277,13 +287,14 @@ public machine test_case_payloads_are_separate_from_outer_members()
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
 public machine test_case_payload_refusals_clear_partial_fields()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -307,7 +318,8 @@ public machine test_case_payload_refusals_clear_partial_fields()
 
 public machine test_boundary_data_shares_the_generic_header()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -364,7 +376,8 @@ public machine test_boundary_data_shares_the_generic_header()
 
 public machine test_retired_contracts_on_declarations()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -384,7 +397,8 @@ public machine test_retired_contracts_on_declarations()
 
 public machine test_callable_alias_distinguishes_open_and_empty_reach()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -412,7 +426,8 @@ public machine test_callable_alias_distinguishes_open_and_empty_reach()
 
 public machine test_callable_alias_retains_structural_signature()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -468,7 +483,8 @@ public machine test_callable_alias_retains_structural_signature()
 
 public machine test_data_access_policy_with_default_domain()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -532,7 +548,8 @@ public machine test_data_access_policy_with_default_domain()
 
 public machine test_data_access_policy_rejects_aliases_duplicates_and_retired_dropped_by()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -562,7 +579,8 @@ public machine test_data_access_policy_rejects_aliases_duplicates_and_retired_dr
 
 public machine test_schema_numbers_do_not_shift_live_members()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -601,7 +619,8 @@ public machine test_schema_numbers_do_not_shift_live_members()
 
 public machine test_schema_refusals_rewind_both_scopes()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -623,10 +642,11 @@ public machine test_schema_refusals_rewind_both_scopes()
 machine quotient_of(
     root: |parser|::Root
 ) -> |decl|::QuotientDefinition
-    crashes? Trap {
-    transition root {
+    crashes? Trap
+{
+    let observed: |decl|::QuotientDefinition = match root {
         |parser|::Root::Data { item } -> {
-            transition item {
+            match item {
                 |records|::DataItem::Definition { definition } -> {
                     check(definition.members.count == 0 && definition.quotient.carrier.arena_index != 0);
                     definition.quotient
@@ -639,33 +659,37 @@ machine quotient_of(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    observed
 }
 
 machine application_arguments(
     page: @|types|::TypeReferenceTable,
     handle: |spans|::PageHandle
 ) -> |spans|::PageHandleSpan
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = handle.arena_index as u64;
-    transition handle.generation == 1 && slot != 0 && slot <= page.nodes.length {
+    let observed: |spans|::PageHandleSpan = match handle.generation == 1 && slot != 0 && slot <= page.nodes.length {
         false -> {
             crash Trap;
         },
         true -> {
-            transition |types|::tref_nodes_get(page, slot - 1) {
+            match |types|::tref_nodes_get(page, slot - 1) {
                 |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
                 _ -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
+    observed
 }
 
 public machine test_quotient_retains_its_carrier_and_qualified_relation()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -692,7 +716,8 @@ public machine test_quotient_retains_its_carrier_and_qualified_relation()
 
 public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -718,7 +743,8 @@ public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
 
 public machine test_quotient_rejects_malformed_equivalence_selections_and_rewinds()
     satisfies DataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

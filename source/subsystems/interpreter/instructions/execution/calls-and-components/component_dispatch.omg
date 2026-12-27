@@ -36,30 +36,30 @@ public machine component_result_custody_check(
     input: ComponentResultInput
 ) -> u64 {
     let isolation_ok: bool8 = input.provider_matches && input.candidate_matches && !input.same_instance_namespace;
-    transition (!isolation_ok) {
+    let outcome: u64 = match (!isolation_ok) {
         true -> COMP_ISOLATION_REJECT,
         false -> {
             let linear_parity: bool8 = input.owns_linear_claim == input.receiver_is_linear && input.provider_owns_linear == input.owns_linear_claim;
             let inert_ok: bool8 = input.owns_linear_claim || input.both_no_code_affine_cleanup;
-            transition (!(input.type_and_identity_match && linear_parity && inert_ok)) {
+            match (!(input.type_and_identity_match && linear_parity && inert_ok)) {
                 true -> COMP_TYPE_OR_INERT_REJECT,
                 false -> {
                     let place_busy: bool8 = input.result_place_occupied || input.result_place_claimed || input.result_place_in_affine_frontier;
-                    transition (place_busy) {
+                    match (place_busy) {
                         true -> COMP_PLACE_BUSY_REJECT,
                         false -> {
-                            transition (input.owns_linear_claim) {
+                            match (input.owns_linear_claim) {
                                 true -> {
                                     let linear_claims_ok: bool8 = input.returned_claim_count == 1u64 && input.returned_claim_is_whole && input.returned_claim_matches_value
                                         && input.op_result_claim_count == 1u64 && input.op_result_claim_is_whole;
-                                    transition (linear_claims_ok) {
+                                    match (linear_claims_ok) {
                                         true -> COMP_OK,
                                         false -> COMP_CLAIMS_REJECT
                                     }
                                 },
                                 false -> {
                                     let no_claims: bool8 = input.returned_claim_count == 0u64 && input.op_result_claim_count == 0u64;
-                                    transition (no_claims) {
+                                    match (no_claims) {
                                         true -> COMP_OK,
                                         false -> COMP_CLAIMS_REJECT
                                     }
@@ -70,7 +70,8 @@ public machine component_result_custody_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_shared_empty_argument` + `SharedEmptyArgument::establish`.
@@ -79,15 +80,16 @@ public machine shared_empty_argument_prepare(
     owns_allocated_owner: bool8,
     has_borrowed_address: bool8
 ) -> u64 {
-    transition (!is_empty_record) {
+    let outcome: u64 = match (!is_empty_record) {
         true -> EMPTY_ARG_SKIP,
         false -> {
-            transition (!owns_allocated_owner && !has_borrowed_address) {
+            match (!owns_allocated_owner && !has_borrowed_address) {
                 true -> EMPTY_ARG_SKIP,
                 false -> EMPTY_ARG_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine shared_empty_argument_establish(
@@ -97,12 +99,12 @@ public machine shared_empty_argument_establish(
     existing_address: u64,
     original_address: u64
 ) -> u64 {
-    transition (!is_shared_borrow || !is_empty_record) {
+    let outcome: u64 = match (!is_shared_borrow || !is_empty_record) {
         true -> EMPTY_ARG_CONFLICT,
         false -> {
-            transition (has_existing_borrowed) {
+            match (has_existing_borrowed) {
                 true -> {
-                    transition (existing_address == original_address) {
+                    match (existing_address == original_address) {
                         true -> EMPTY_ARG_OK,
                         false -> EMPTY_ARG_CONFLICT
                     }
@@ -110,5 +112,6 @@ public machine shared_empty_argument_establish(
                 false -> EMPTY_ARG_OK
             }
         }
-    }
+    };
+    outcome
 }

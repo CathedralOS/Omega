@@ -247,10 +247,11 @@ machine query_file_size(
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery
     terminates? {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: u64 = match |byte_obs|::no_nul(path) {
         true -> blocks? do_stat(path),
         false -> 0
-    }
+    };
+    outcome
 
     machine do_stat(
         path: @[u8]
@@ -260,14 +261,15 @@ machine query_file_size(
         reaches |fs_auth|::FilesystemMetadataQuery
         terminates? {
         let range_value: |fs|::MetadataResult = blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path);
-        match range_value {
+        let outcome: u64 = match range_value {
             |fs|::MetadataResult::Ok { meta } ->
                 match meta.length > 0 {
                     true -> meta.length as u64,
                     false -> 0
                 },
             _ -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -279,10 +281,11 @@ machine query_kernel_bin_bytes(
     reaches |fs_auth|::FilesystemMetadataQuery
     terminates? {
     let sz_win: u64 = blocks? query_file_size(kernel_bin_path_win(index));
-    transition sz_win > 0 {
+    let outcome: u64 = match sz_win > 0 {
         true -> sz_win,
         false -> blocks? query_file_size(kernel_bin_path_posix(index))
-    }
+    };
+    outcome
 }
 
 machine query_rust_lexer_bin_bytes(
@@ -480,7 +483,7 @@ machine parse_kernel_stdout(
     let p_toks: |text|::ParsedU64 = parse_kv_u64(stdout, "tokens=");
     let klen: u64 = parse_kv_word(stdout, "work_kind=", @mutable out.work_kind);
 
-    transition p_iters.ok && p_work.ok && p_chk.ok && p_ns.ok && klen > 0 {
+    let outcome: bool8 = match p_iters.ok && p_work.ok && p_chk.ok && p_ns.ok && klen > 0 {
         true -> {
             out.ok = true;
             out.iters = p_iters.value;
@@ -495,7 +498,8 @@ machine parse_kernel_stdout(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Parse Rust `lexing_lexer_timing` JSON output:
@@ -526,7 +530,7 @@ machine parse_rust_lexer_stdout(
         false -> |text|::ParsedU64 { ok: false, value: 0 }
     };
 
-    transition p_ns.ok && p_work.ok && p_fp.ok && p_toks.ok {
+    let outcome: bool8 = match p_ns.ok && p_work.ok && p_fp.ok && p_toks.ok {
         true -> {
             out.ok = true;
             out.work_units = p_work.value;
@@ -536,7 +540,8 @@ machine parse_rust_lexer_stdout(
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine parse_after_colon(
         source: @[u8],
@@ -582,7 +587,7 @@ machine run_result_exited_zero(
     outcome: |plaunch|::RunResult
 ) -> bool8
     terminates? {
-    match outcome {
+    transition outcome {
         |plaunch|::RunResult::Exited { status } -> status == 0,
         _ -> false
     }
@@ -592,7 +597,7 @@ machine run_result_start_failed(
     outcome: |plaunch|::RunResult
 ) -> bool8
     terminates? {
-    match outcome {
+    transition outcome {
         |plaunch|::RunResult::StartFailed -> true,
         _ -> false
     }
@@ -640,7 +645,7 @@ machine verify_kernel_agreement(
         terminates? {
         let bpath: @[u8] = kernel_build_path(index);
         let seed: @[u8] = kernel_seed_str(index);
-        transition index == 0 {
+        let outcome: |plaunch|::CapturedRunResult = match index == 0 {
             true -> {
                 let args: [@[u8]; 7] = [
                     "run",
@@ -657,7 +662,8 @@ machine verify_kernel_agreement(
                 let args: [@[u8]; 5] = ["run", bpath, "--", "4", seed];
                 blocks? |plaunch|::ProgramLauncher::launch_captured("/tools/omega", @args[..], 180000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             }
-        }
+        };
+        outcome
     }
 
     machine check_native(
@@ -701,7 +707,7 @@ machine verify_kernel_agreement(
         terminates? {
         let prog: @[u8] = kernel_prog_path(index);
         let seed: @[u8] = kernel_seed_str(index);
-        transition index == 0 {
+        let outcome: |plaunch|::CapturedRunResult = match index == 0 {
             true -> {
                 let args: [@[u8]; 2] = ["1", "corpus/compiler_snapshot/build.omg"];
                 blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
@@ -710,7 +716,8 @@ machine verify_kernel_agreement(
                 let args: [@[u8]; 2] = ["4", seed];
                 blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
             }
-        }
+        };
+        outcome
     }
 
     machine compare_lines(
@@ -719,14 +726,15 @@ machine verify_kernel_agreement(
         terminates? {
         let pl: u64 = ks.psi_result_len;
         let nl: u64 = ks.nat_result_len;
-        transition pl <= 512 && nl <= 512 {
+        let outcome: u64 = match pl <= 512 && nl <= 512 {
             true ->
                 match |text|::bytes_eq(@ks.psi_result_line[0..pl], @ks.nat_result_line[0..nl]) {
                     true -> 1,
                     false -> 2
                 },
             false -> 2
-        }
+        };
+        outcome
     }
 }
 
@@ -742,7 +750,7 @@ machine launch_kernel_timed(
     terminates? {
     let prog: @[u8] = kernel_prog_path(index);
     let seed: @[u8] = kernel_seed_str(index);
-    transition index == 0 {
+    let outcome: |plaunch|::CapturedRunResult = match index == 0 {
         true -> {
             let args: [@[u8]; 5] = [
                 iters_str,
@@ -757,7 +765,8 @@ machine launch_kernel_timed(
             let args: [@[u8]; 2] = [iters_str, seed];
             blocks? |plaunch|::ProgramLauncher::launch_captured(prog, @args[..], 120000, @mutable stdout_buf[..], @mutable stderr_buf[..])
         }
-    }
+    };
+    outcome
 }
 
 machine print_err_excerpt(
@@ -770,14 +779,14 @@ machine print_err_excerpt(
         true -> 512,
         false -> err_len
     };
-    transition show > 0 {
+    match show > 0 {
         true -> {
             |console|::Console::write_line("  --- stderr excerpt ---");
             |console|::Console::write(@err_buf[0..show]);
             |console|::Console::write_line("");
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_label(
@@ -856,7 +865,7 @@ machine render_runtime_row(
     };
     |text|::buf_push(buffer, 10);
 
-    match meas.ok {
+    transition meas.ok {
         true -> render_metrics(meas, buffer),
         false -> {}
     }
@@ -976,10 +985,11 @@ machine open_runtime_out(
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(path) {
             true -> blocks? do_create(path, ks),
             false -> false
-        }
+        };
+        outcome
     }
 
     machine do_create(
@@ -991,7 +1001,7 @@ machine open_runtime_out(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
-        match opened {
+        let outcome: bool8 = match opened {
             |fs|::OpenResult::Ok { file } -> {
                 ks.out_file = file;
                 ks.out_open = true;
@@ -1002,7 +1012,8 @@ machine open_runtime_out(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1013,12 +1024,12 @@ machine write_runtime_chunk(
     blocks?
     reaches |fs_auth|::FilesystemContentWrite
     terminates? {
-    transition ks.out_open && bytes.length > 0 {
+    match ks.out_open && bytes.length > 0 {
         true -> {
             _ = blocks? |fs|::Filesystem::write(ks.out_file, bytes);
         },
         false -> {}
-    }
+    };
 }
 
 machine close_runtime_out(
@@ -1026,13 +1037,13 @@ machine close_runtime_out(
 )
     blocks?
     terminates? {
-    transition ks.out_open {
+    match ks.out_open {
         true -> {
             _ = blocks? |fs|::Filesystem::close(ks.out_file);
             ks.out_open = false;
         },
         false -> {}
-    }
+    };
 }
 
 machine run_rust_lexer_head_to_head(
@@ -1078,13 +1089,13 @@ machine run_rust_lexer_head_to_head(
         false -> false
     };
 
-    transition !started {
+    match !started {
         true -> {
             |console|::Console::write_line("  rust_psi00_lexer: not present in /out/bins/rust_lexer (skipping head-to-head parity)");
         },
         false ->
             blocks? emit_rust_result(ok, runs, warmup, iters, omega_meas, @mutable k_ns, @mutable w_ns, @mutable c_ns, @mutable rsss, @parsed, text_buf, ks)
-    }
+    };
 
     machine warmup_rust(
         key: u64,
@@ -1099,7 +1110,16 @@ machine run_rust_lexer_head_to_head(
         reaches |prog_auth|::ProgramLaunch
         terminates? {
         transition key < width {
-            true -> {
+            true -> blocks? warmup_rust_advance(key, width, iters_s, started, stdout_buf, stderr_buf),
+            false -> true
+        }
+
+        machine warmup_rust_advance(key: u64, width: u64, iters_s: @[u8], started: @mutable bool8, stdout_buf: @mutable [u8; 8192], stderr_buf: @mutable [u8; 65536]) -> bool8
+        requires width <= MAX_WARMUP && key <= width
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires key < width {
                 let args: [@[u8]; 6] = [
                     "table",
                     iters_s,
@@ -1115,12 +1135,30 @@ machine run_rust_lexer_head_to_head(
                     @mutable stdout_buf[..],
                     @mutable stderr_buf[..]
                 );
-                transition run_result_start_failed(capacity.outcome) {
-                    true -> {
+                let selected_branch: bool8 = run_result_start_failed(capacity.outcome);
+                transition selected_branch {
+                    true -> blocks? warmup_rust_step_2(key, width, started, selected_branch),
+                    false -> blocks? warmup_rust_step_3(key, width, iters_s, started, stdout_buf, stderr_buf, selected_branch, capacity)
+                }
+
+                machine warmup_rust_step_2(key: u64, width: u64, started: @mutable bool8, selected_branch: bool8) -> bool8
+        requires width <= MAX_WARMUP && key <= width
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires key < width
+                    requires selected_branch {
                         $started = key > 0;
                         false
-                    },
-                    false -> {
+                    }
+
+                machine warmup_rust_step_3(key: u64, width: u64, iters_s: @[u8], started: @mutable bool8, stdout_buf: @mutable [u8; 8192], stderr_buf: @mutable [u8; 65536], selected_branch: bool8, capacity: |plaunch|::CapturedRunResult) -> bool8
+        requires width <= MAX_WARMUP && key <= width
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires key < width
+                    requires !(selected_branch) {
                         let olen: u64 = match capacity.stdout_len <= CAPTURE_OUT_CAP {
                             true -> capacity.stdout_len,
                             false -> CAPTURE_OUT_CAP
@@ -1132,10 +1170,7 @@ machine run_rust_lexer_head_to_head(
                             false -> false
                         }
                     }
-                }
-            },
-            false -> true
-        }
+            }
     }
 
     machine loop_runs(
@@ -1193,13 +1228,21 @@ machine run_rust_lexer_head_to_head(
             @mutable stdout_buf[..],
             @mutable stderr_buf[..]
         );
-        transition run_result_start_failed(capacity.outcome) {
-            true -> {
-                $started = key > 0;
-                false
-            },
+        let selected_branch: bool8 = run_result_start_failed(capacity.outcome);
+        transition selected_branch {
+            true -> blocks? step_run_finish(key, count, started, selected_branch),
             false -> blocks? record_run(key, count, iters_s, capacity, k_ns, w_ns, c_ns, rsss, parsed, started, stdout_buf, stderr_buf)
         }
+
+        machine step_run_finish(key: u64, count: u64, started: @mutable bool8, selected_branch: bool8) -> bool8
+        requires count <= MAX_RUNS && key < count
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires selected_branch {
+                $started = key > 0;
+                false
+            }
     }
 
     machine record_run(
@@ -1228,16 +1271,25 @@ machine run_rust_lexer_head_to_head(
         let ok: bool8 = run_result_exited_zero(capacity.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
         let consistent: bool8 = key == 0 || same_timed_observation(parsed, @sample);
         transition ok && consistent {
-            true -> {
+            true -> blocks? record_run_finish(key, count, iters_s, capacity, k_ns, w_ns, c_ns, rsss, parsed, started, stdout_buf, stderr_buf, consistent, ok, sample),
+            false -> false
+        }
+
+        machine record_run_finish(key: u64, count: u64, iters_s: @[u8], capacity: |plaunch|::CapturedRunResult, k_ns: @mutable [u64; 16], w_ns: @mutable [u64; 16], c_ns: @mutable [u64; 16], rsss: @mutable [u64; 16], parsed: @mutable ParsedKernelOut, started: @mutable bool8, stdout_buf: @mutable [u8; 8192], stderr_buf: @mutable [u8; 65536], consistent: bool8, ok: bool8, initial_sample: ParsedKernelOut) -> bool8
+        requires count <= MAX_RUNS && key < count
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires ok && consistent {
+            mutable sample: ParsedKernelOut = initial_sample;
+
                 $parsed = sample;
                 k_ns[key] = sample.elapsed_ns;
                 w_ns[key] = capacity.elapsed_ns;
                 c_ns[key] = capacity.cpu_ns;
                 rsss[key] = capacity.peak_rss_bytes;
                 blocks? loop_runs(key + 1, count, iters_s, k_ns, w_ns, c_ns, rsss, parsed, started, stdout_buf, stderr_buf)
-            },
-            false -> false
-        }
+            }
     }
 
     machine emit_rust_result(
@@ -1478,7 +1530,16 @@ machine run_one_kernel(
         reaches |prog_auth|::ProgramLaunch
         terminates? {
         transition key < width {
-            true -> {
+            true -> blocks? warmup_loop_advance(index, key, width, iters_s, stdout_buf, stderr_buf),
+            false -> true
+        }
+
+        machine warmup_loop_advance(index: u64, key: u64, width: u64, iters_s: @[u8], stdout_buf: @mutable [u8; 8192], stderr_buf: @mutable [u8; 65536]) -> bool8
+        requires index < KERNEL_COUNT && width <= MAX_WARMUP && key <= width
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires key < width {
                 let capacity: |plaunch|::CapturedRunResult = blocks? launch_kernel_timed(index, iters_s, stdout_buf, stderr_buf);
                 let olen: u64 = match capacity.stdout_len <= CAPTURE_OUT_CAP {
                     true -> capacity.stdout_len,
@@ -1490,9 +1551,7 @@ machine run_one_kernel(
                     true -> blocks? warmup_loop(index, key + 1, width, iters_s, stdout_buf, stderr_buf),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 
     machine timed_loop(
@@ -1547,7 +1606,18 @@ machine run_one_kernel(
             false -> same_timed_observation(first_parsed, @current)
         };
         transition ok && chk_match {
-            true -> {
+            true -> blocks? step_timed_finish(index, key, count, iters_s, k_ns, w_ns, c_ns, rsss, first_parsed, stdout_buf, stderr_buf, chk_match, ok, current, capacity),
+            false -> false
+        }
+
+        machine step_timed_finish(index: u64, key: u64, count: u64, iters_s: @[u8], k_ns: @mutable [u64; 16], w_ns: @mutable [u64; 16], c_ns: @mutable [u64; 16], rsss: @mutable [u64; 16], first_parsed: @mutable ParsedKernelOut, stdout_buf: @mutable [u8; 8192], stderr_buf: @mutable [u8; 65536], chk_match: bool8, ok: bool8, initial_current: ParsedKernelOut, capacity: |plaunch|::CapturedRunResult) -> bool8
+        requires index < KERNEL_COUNT && count <= MAX_RUNS && key < count
+        blocks?
+        reaches |prog_auth|::ProgramLaunch
+        terminates?
+            requires ok && chk_match {
+            mutable current: ParsedKernelOut = initial_current;
+
                 match key == 0 {
                     true -> {
                         $first_parsed = current;
@@ -1559,9 +1629,7 @@ machine run_one_kernel(
                 c_ns[key] = capacity.cpu_ns;
                 rsss[key] = capacity.peak_rss_bytes;
                 blocks? timed_loop(index, key + 1, count, iters_s, k_ns, w_ns, c_ns, rsss, first_parsed, stdout_buf, stderr_buf)
-            },
-            false -> false
-        }
+            }
     }
 }
 
@@ -1579,13 +1647,14 @@ public machine cmd_runtime(
     ks.ran_count = 0;
     ks.fail_count = 0;
     let out_ok: bool8 = blocks? open_runtime_out(cfg, @mutable ks);
-    transition out_ok {
+    let outcome: i32 = match out_ok {
         true -> blocks? loop_kernels(cfg, 0, stdout_buf, stderr_buf, text_buf, @mutable ks),
         false -> {
             |console|::Console::write_line("runtime bench error: cannot open `--out` file");
             2
         }
-    }
+    };
+    outcome
 
     machine loop_kernels(
         cfg: @RuntimeConfig,
@@ -1645,7 +1714,7 @@ public machine cmd_runtime(
         reaches |proc_auth|::StandardOutput
         terminates? {
         blocks? close_runtime_out(ks);
-        transition ks.ran_count == 0 {
+        let outcome: i32 = match ks.ran_count == 0 {
             true -> {
                 |console|::Console::write_line("runtime bench error: `--only` matched no kernel in runtime/v1");
                 2
@@ -1663,7 +1732,8 @@ public machine cmd_runtime(
                     false -> 1
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1708,7 +1778,7 @@ machine delta_pct(
     ) -> SignedPct
         requires base_v > 0
         terminates? {
-        transition cand_v >= base_v {
+        let outcome: SignedPct = match cand_v >= base_v {
             true -> SignedPct {
                     valid: true,
                     positive: true,
@@ -1719,7 +1789,8 @@ machine delta_pct(
                     positive: false,
                     abs_tenths: |text|::scaled_per_mille(base_v - cand_v, base_v)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1729,14 +1800,14 @@ machine push_pct_delta(
     width: u64
 )
     terminates? {
-    transition depth.valid {
+    match depth.valid {
         true -> {
             mutable temporary: [u8; 32];
             let count: u64 = |text|::format_signed_pct_into(depth.positive, depth.abs_tenths, @mutable temporary);
             |text|::buf_push_padded_right(buffer, @temporary[0..count], width);
         },
         false -> |text|::buf_push_padded_right(buffer, "-", width)
-    }
+    };
 }
 
 // Parse `R\tname\tstatus\tverify\truns\titers\twork_units\twork_kind\ttokens\tchecksum\tkernel_ns\twall_ns\tcpu_ns\trss_bytes\tbin_bytes`
@@ -1746,10 +1817,11 @@ machine parse_runtime_tsv_line(
 ) -> bool8
     terminates? {
     out.found = false;
-    transition line.length >= 2 && |text|::bytes_starts_with(line, "R\t") {
+    let outcome: bool8 = match line.length >= 2 && |text|::bytes_starts_with(line, "R\t") {
         true -> f1(line, out),
         false -> false
-    }
+    };
+    outcome
 
     machine f1(
         line: @[u8],
@@ -1824,13 +1896,14 @@ machine parse_runtime_tsv_line(
         terminates? {
         let t5: u64 = |text|::find_byte(line, t4 + 1, 9); // iters
         let value: |text|::ParsedU64 = |text|::parse_u64(@line[t4 + 1..t5]);
-        transition t5 < line.length && value.ok {
+        let outcome: bool8 = match t5 < line.length && value.ok {
             true -> {
                 out.iters = value.value;
                 f6(line, t1, s2, t2, t5, out)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine f6(
@@ -1864,13 +1937,14 @@ machine parse_runtime_tsv_line(
         terminates? {
         let t7: u64 = |text|::find_byte(line, t6 + 1, 9); // work_kind
         let kind: @[u8] = @line[t6 + 1..t7];
-        transition t7 < line.length && kind.length > 0 && kind.length <= 24 {
+        let outcome: bool8 = match t7 < line.length && kind.length > 0 && kind.length <= 24 {
             true -> {
                 out.work_kind_len = |text|::copy_slice_clamped(kind, @mutable out.work_kind[..]);
                 skip8(line, t1, s2, t2, s6, t6, t7, out)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine skip8(
@@ -1887,13 +1961,14 @@ machine parse_runtime_tsv_line(
         terminates? {
         let t8: u64 = |text|::find_byte(line, t7 + 1, 9); // tokens
         let value: |text|::ParsedU64 = |text|::parse_u64(@line[t7 + 1..t8]);
-        transition t8 < line.length && value.ok {
+        let outcome: bool8 = match t8 < line.length && value.ok {
             true -> {
                 out.tokens = value.value;
                 f9(line, t1, s2, t2, s6, t6, t8, out)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine f9(
@@ -2082,7 +2157,7 @@ machine parse_runtime_tsv_line(
         let p_wns: |text|::ParsedU64 = |text|::parse_u64(@line[s11..t11]);
         let p_rss: |text|::ParsedU64 = |text|::parse_u64(@line[s13..t13]);
         let p_bin: |text|::ParsedU64 = |text|::parse_u64(@line[s14..t14]);
-        transition p_work.ok && p_chk.ok && p_kns.ok && p_wns.ok && p_rss.ok && p_bin.ok {
+        let outcome: bool8 = match p_work.ok && p_chk.ok && p_kns.ok && p_wns.ok && p_rss.ok && p_bin.ok {
             true -> {
                 out.found = true;
                 out.name_len = |text|::copy_slice_clamped(@line[2..t1], @mutable out.name[..]);
@@ -2096,7 +2171,8 @@ machine parse_runtime_tsv_line(
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2180,7 +2256,8 @@ machine find_runtime_row(
         };
         let mut_ok: bool8 = parse_runtime_tsv_line(@tsv[position..end], out);
         let nlen: u64 = out.name_len;
-        transition mut_ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted) {
+        let selected_branch: bool8 = mut_ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted);
+        transition selected_branch {
             true -> true,
             false -> walk(tsv, next, wanted, out)
         }
@@ -2202,13 +2279,14 @@ public machine run_runtime_diff(
 ) -> bool8
     reaches |proc_auth|::StandardOutput
     terminates? {
-    transition |text|::bytes_starts_with(base, "# omega-runtime-bench-results/1") && |text|::bytes_starts_with(cand, "# omega-runtime-bench-results/1") {
+    let outcome: bool8 = match |text|::bytes_starts_with(base, "# omega-runtime-bench-results/1") && |text|::bytes_starts_with(cand, "# omega-runtime-bench-results/1") {
         true -> diff_all(base, cand, buffer),
         false -> {
             |console|::Console::write_line("runtime-diff error: files must start with `# omega-runtime-bench-results/1`");
             false
         }
-    }
+    };
+    outcome
 
     machine diff_all(
         base: @[u8],
@@ -2219,14 +2297,15 @@ public machine run_runtime_diff(
         terminates? {
         let candidate_ok: bool8 = walk(cand, base, RuntimeDiffPass::CandidateRoster, 0, true, false, buffer);
         let baseline_ok: bool8 = walk(base, cand, RuntimeDiffPass::BaselineRoster, 0, true, false, buffer);
-        transition candidate_ok && baseline_ok {
+        let outcome: bool8 = match candidate_ok && baseline_ok {
             true -> {
                 |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
                 |console|::Console::write_line("               -------------------+---------+---------+----------+----------+----------+------------------");
                 walk(base, cand, RuntimeDiffPass::Compare, 0, true, false, buffer)
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -2298,7 +2377,7 @@ public machine run_runtime_diff(
         reaches |proc_auth|::StandardOutput
         terminates? {
         let count: u64 = row.name_len;
-        transition count <= 40 {
+        let outcome: bool8 = match count <= 40 {
             true ->
                 match pass {
                     RuntimeDiffPass::Compare -> compare_one(row, @row.name[0..count], peer, buffer),
@@ -2306,7 +2385,8 @@ public machine run_runtime_diff(
                     RuntimeDiffPass::CandidateRoster -> check_name(row, @row.name[0..count], earlier, peer, true)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_name(
@@ -2319,7 +2399,7 @@ public machine run_runtime_diff(
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable other: RuntimeRow;
-        transition {
+        let outcome: bool8 = match {
             find_runtime_row(earlier, name, @mutable other) -> {
                 match candidate {
                     true -> |console|::Console::write("runtime-diff error: duplicate candidate kernel "),
@@ -2344,7 +2424,8 @@ public machine run_runtime_diff(
                 };
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine compare_one(
@@ -2363,7 +2444,7 @@ public machine run_runtime_diff(
         |text|::buf_push_bytes(buffer, " | ");
         |report|::push_ms_col(buffer, brow.kernel_ns / 1000, 7);
         |text|::buf_push_bytes(buffer, " | ");
-        transition {
+        let outcome: bool8 = match {
             !found -> {
                 |text|::buf_push_bytes(buffer, "      - |        - |        - |        - | MISSING\n");
                 |console|::Console::write(@buffer.bytes[0..buffer.len]);
@@ -2419,6 +2500,7 @@ public machine run_runtime_diff(
                 |console|::Console::write(@buffer.bytes[0..buffer.len]);
                 chk_ok
             }
-        }
+        };
+        outcome
     }
 }

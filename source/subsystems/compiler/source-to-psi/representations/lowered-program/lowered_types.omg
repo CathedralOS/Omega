@@ -122,23 +122,23 @@ machine type_pool_part_a_create(
 ) -> TypePoolPartACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<PrimitiveGeometry>(0u64) {
+    let outcome: TypePoolPartACreate = match |dyn|::allocate::<PrimitiveGeometry>(0u64) {
         |dyn|::CreateOutcome::Failed -> TypePoolPartACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as standalone } -> {
-            transition |dyn|::allocate::<PrimitiveGeometry>(0u64) {
+            match |dyn|::allocate::<PrimitiveGeometry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<PrimitiveGeometry>(move standalone);
                     TypePoolPartACreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as fields } -> {
-                    transition |dyn|::allocate::<FixedArrayLength>(0u64) {
+                    match |dyn|::allocate::<FixedArrayLength>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<PrimitiveGeometry>(move fields);
                             |dyn|::release::<PrimitiveGeometry>(move standalone);
                             TypePoolPartACreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as lengths } -> {
-                            transition |dyn|::allocate::<u8>(0u64) {
+                            match |dyn|::allocate::<u8>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<FixedArrayLength>(move lengths);
                                     |dyn|::release::<PrimitiveGeometry>(move fields);
@@ -160,7 +160,8 @@ machine type_pool_part_a_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_pool_part_a_release(
@@ -191,23 +192,23 @@ machine type_pool_part_b_create(
 ) -> TypePoolPartBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: TypePoolPartBCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> TypePoolPartBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as data_a } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move data_a);
                     TypePoolPartBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as data_b } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move data_b);
                             |dyn|::release::<u32>(move data_a);
                             TypePoolPartBCreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as data_c } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move data_c);
                                     |dyn|::release::<u32>(move data_b);
@@ -229,17 +230,18 @@ machine type_pool_part_b_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_pool_create(
 ) -> TypePoolCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition type_pool_part_a_create() {
+    let outcome: TypePoolCreateOutcome = match type_pool_part_a_create() {
         TypePoolPartACreate::Failed -> TypePoolCreateOutcome::Failed,
         TypePoolPartACreate::Ok { part as part_a } -> {
-            transition type_pool_part_b_create() {
+            match type_pool_part_b_create() {
                 TypePoolPartBCreate::Failed -> {
                     type_pool_part_a_release(move part_a);
                     TypePoolCreateOutcome::Failed
@@ -265,7 +267,8 @@ public machine type_pool_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_pool_release(
@@ -675,7 +678,7 @@ machine type_hash_u64(
     let folded: u64 = mixed ^ (mixed >> 29u64);
     let mask: u64 = bucket_len - 1u64;
     let raw: u64 = folded & mask;
-    match raw < bucket_len {
+    transition raw < bucket_len {
         true -> raw,
         false -> 0u64
     }
@@ -689,7 +692,7 @@ machine type_next_bucket(
     reaches none
     ensures result < bucket_len
 {
-    match pos < bucket_len - 1u64 {
+    transition pos < bucket_len - 1u64 {
         true -> pos + 1u64,
         false -> 0u64
     }
@@ -725,10 +728,10 @@ machine type_sparse_scalar_create(
 ) -> TypeSparseScalarCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: TypeSparseScalarCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> TypeSparseScalarCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<TypeSparseScalarEntry>(0u64) {
+            match |dyn|::allocate::<TypeSparseScalarEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     TypeSparseScalarCreate::Failed
@@ -743,7 +746,8 @@ machine type_sparse_scalar_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_sparse_scalar_release(
@@ -775,14 +779,15 @@ machine type_sparse_scalar_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = type_scalar_key(slot, kind);
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -795,22 +800,23 @@ machine type_sparse_scalar_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -821,17 +827,18 @@ machine type_sparse_scalar_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -843,10 +850,10 @@ machine type_sparse_scalar_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -854,7 +861,8 @@ machine type_sparse_scalar_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -866,16 +874,17 @@ machine type_sparse_scalar_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -887,14 +896,14 @@ machine type_sparse_scalar_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT || kind >= 16u64 {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = type_sparse_scalar_find(@($table), slot, kind);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [TypeSparseScalarEntry] = |dyn|::as_mut_slice::<TypeSparseScalarEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -906,14 +915,15 @@ machine type_sparse_scalar_set(
                     }
                 },
                 false -> {
-                    transition value == 0u32 {
+                    match value == 0u32 {
                         true -> true,
                         false -> insert_new(table, type_scalar_key(slot, kind), value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable TypeSparseScalarTable,
@@ -923,7 +933,7 @@ machine type_sparse_scalar_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -945,7 +955,7 @@ machine type_sparse_scalar_set(
                     true -> type_sparse_scalar_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<TypeSparseScalarEntry>(@mutable table.entries, TypeSparseScalarEntry { key: key, value: value }) {
+                match !grown || !|dyn|::push_in_place::<TypeSparseScalarEntry>(@mutable table.entries, TypeSparseScalarEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
@@ -953,7 +963,7 @@ machine type_sparse_scalar_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -961,7 +971,7 @@ machine type_sparse_scalar_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -973,7 +983,8 @@ machine type_sparse_scalar_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -986,10 +997,10 @@ machine type_sparse_scalar_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -997,7 +1008,8 @@ machine type_sparse_scalar_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1010,7 +1022,7 @@ machine type_sparse_scalar_get(
 {
     let raw: u64 = type_sparse_scalar_find(table, slot, kind);
     let entries: @[TypeSparseScalarEntry] = |dyn|::as_slice::<TypeSparseScalarEntry>(@table.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> 0u32
     }
@@ -1036,10 +1048,10 @@ machine sparse_boundary_method_create(
 ) -> SparseBoundaryMethodCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: SparseBoundaryMethodCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseBoundaryMethodCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<SparseBoundaryMethodEntry>(0u64) {
+            match |dyn|::allocate::<SparseBoundaryMethodEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseBoundaryMethodCreate::Failed
@@ -1054,7 +1066,8 @@ machine sparse_boundary_method_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_boundary_method_release(
@@ -1075,14 +1088,15 @@ machine sparse_boundary_method_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -1095,22 +1109,23 @@ machine sparse_boundary_method_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1121,17 +1136,18 @@ machine sparse_boundary_method_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -1143,10 +1159,10 @@ machine sparse_boundary_method_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -1154,7 +1170,8 @@ machine sparse_boundary_method_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -1166,16 +1183,17 @@ machine sparse_boundary_method_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1186,14 +1204,14 @@ machine sparse_boundary_method_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = sparse_boundary_method_find(@($table), slot);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [SparseBoundaryMethodEntry] = |dyn|::as_mut_slice::<SparseBoundaryMethodEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -1213,7 +1231,8 @@ machine sparse_boundary_method_set(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable SparseBoundaryMethodTable,
@@ -1223,7 +1242,7 @@ machine sparse_boundary_method_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -1245,10 +1264,7 @@ machine sparse_boundary_method_set(
                     true -> sparse_boundary_method_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<SparseBoundaryMethodEntry>(
-                        @mutable table.entries,
-                        SparseBoundaryMethodEntry { key: key, value: value }
-                    ) {
+                match !grown || !|dyn|::push_in_place::<SparseBoundaryMethodEntry>(@mutable table.entries, SparseBoundaryMethodEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
@@ -1256,7 +1272,7 @@ machine sparse_boundary_method_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -1264,7 +1280,7 @@ machine sparse_boundary_method_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -1276,7 +1292,8 @@ machine sparse_boundary_method_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -1289,10 +1306,10 @@ machine sparse_boundary_method_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -1300,7 +1317,8 @@ machine sparse_boundary_method_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1321,16 +1339,16 @@ public machine boundary_types_create(
 ) -> BoundaryTypesCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition sparse_boundary_method_create() {
+    let outcome: BoundaryTypesCreateOutcome = match sparse_boundary_method_create() {
         SparseBoundaryMethodCreate::Failed -> BoundaryTypesCreateOutcome::Failed,
         SparseBoundaryMethodCreate::Ok { table as methods } -> {
-            transition |dyn|::allocate::<|publication|::Range>(0u64) {
+            match |dyn|::allocate::<|publication|::Range>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     sparse_boundary_method_release(move methods);
                     BoundaryTypesCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as parameters } -> {
-                    transition |dyn|::allocate::<u8>(0u64) {
+                    match |dyn|::allocate::<u8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|publication|::Range>(move parameters);
                             sparse_boundary_method_release(move methods);
@@ -1350,7 +1368,8 @@ public machine boundary_types_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary_types_release(
@@ -1417,10 +1436,10 @@ public machine push_boundary_spelling(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = boundary_types.count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.spellings, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<|publication|::Range>(@mutable boundary_types.spellings, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [|publication|::Range] = |dyn|::as_mut_slice::<|publication|::Range>(@mutable boundary_types.spellings);
@@ -1430,7 +1449,8 @@ public machine push_boundary_spelling(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_boundary_bytes(
@@ -1440,15 +1460,15 @@ public machine append_boundary_bytes(
     reaches |vm|::OsPageMemory
 {
     let start: u64 = boundary_types.used;
-    transition text.length > 18446744073709551615u64 - start {
+    let outcome: |publication|::Range = match text.length > 18446744073709551615u64 - start {
         true -> |publication|::Range { start: 0u64, end: 0u64 },
         false -> {
             let end: u64 = start + text.length;
-            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable boundary_types.bytes, end) {
+            match |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable boundary_types.bytes, end) {
                 false -> |publication|::Range { start: 0u64, end: 0u64 },
                 true -> {
                     let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable boundary_types.bytes);
-                    transition |dyn|::copy_bytes_range(text, slice, 0u64, start, text.length) {
+                    match |dyn|::copy_bytes_range(text, slice, 0u64, start, text.length) {
                         false -> |publication|::Range { start: 0u64, end: 0u64 },
                         true -> {
                             boundary_types.used = end;
@@ -1458,7 +1478,8 @@ public machine append_boundary_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary_method_at(
@@ -1469,7 +1490,7 @@ public machine boundary_method_at(
 {
     let raw: u64 = sparse_boundary_method_find(@boundary_types.methods, slot);
     let entries: @[SparseBoundaryMethodEntry] = |dyn|::as_slice::<SparseBoundaryMethodEntry>(@boundary_types.methods.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> DeclaredBoundary::Absent
     }
@@ -1505,10 +1526,10 @@ machine sparse_cc_create(
 ) -> SparseCallableContractCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: SparseCallableContractCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseCallableContractCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<SparseCallableContractEntry>(0u64) {
+            match |dyn|::allocate::<SparseCallableContractEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseCallableContractCreate::Failed
@@ -1523,7 +1544,8 @@ machine sparse_cc_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_cc_release(
@@ -1554,14 +1576,15 @@ machine sparse_cc_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -1574,22 +1597,23 @@ machine sparse_cc_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1600,17 +1624,18 @@ machine sparse_cc_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -1622,10 +1647,10 @@ machine sparse_cc_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -1633,7 +1658,8 @@ machine sparse_cc_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -1645,16 +1671,17 @@ machine sparse_cc_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1665,14 +1692,14 @@ machine sparse_cc_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = sparse_cc_find(@($table), slot);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [SparseCallableContractEntry] = |dyn|::as_mut_slice::<SparseCallableContractEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -1685,14 +1712,15 @@ machine sparse_cc_set(
                 },
                 false -> {
                     let is_zero: bool8 = !value.may_diverge && value.signature == 0u32 && !value.service_reach_is_explicit && !value.plain_closed;
-                    transition is_zero {
+                    match is_zero {
                         true -> true,
                         false -> insert_new(table, slot + 1u64, value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable SparseCallableContractTable,
@@ -1702,7 +1730,7 @@ machine sparse_cc_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -1724,7 +1752,7 @@ machine sparse_cc_set(
                     true -> sparse_cc_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<SparseCallableContractEntry>(
+                match !grown || !|dyn|::push_in_place::<SparseCallableContractEntry>(
                         @mutable table.entries,
                         SparseCallableContractEntry { key: key, value: value }
                     ) {
@@ -1735,7 +1763,7 @@ machine sparse_cc_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -1743,7 +1771,7 @@ machine sparse_cc_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -1755,7 +1783,8 @@ machine sparse_cc_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -1768,10 +1797,10 @@ machine sparse_cc_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -1779,7 +1808,8 @@ machine sparse_cc_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1803,10 +1833,10 @@ machine sparse_decl_create(
 ) -> SparseDeclarationCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: SparseDeclarationCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseDeclarationCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<SparseDeclarationEntry>(0u64) {
+            match |dyn|::allocate::<SparseDeclarationEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseDeclarationCreate::Failed
@@ -1821,7 +1851,8 @@ machine sparse_decl_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_decl_release(
@@ -1852,14 +1883,15 @@ machine sparse_decl_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -1872,22 +1904,23 @@ machine sparse_decl_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1898,17 +1931,18 @@ machine sparse_decl_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -1920,10 +1954,10 @@ machine sparse_decl_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -1931,7 +1965,8 @@ machine sparse_decl_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -1943,16 +1978,17 @@ machine sparse_decl_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1963,14 +1999,14 @@ machine sparse_decl_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = sparse_decl_find(@($table), slot);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [SparseDeclarationEntry] = |dyn|::as_mut_slice::<SparseDeclarationEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -1983,14 +2019,15 @@ machine sparse_decl_set(
                 },
                 false -> {
                     let is_default: bool8 = value.entry_name == 0u32 && !value.default_entry && value.request in RequestMember::Other;
-                    transition is_default {
+                    match is_default {
                         true -> true,
                         false -> insert_new(table, slot + 1u64, value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable SparseDeclarationTable,
@@ -2000,7 +2037,7 @@ machine sparse_decl_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -2022,7 +2059,7 @@ machine sparse_decl_set(
                     true -> sparse_decl_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<SparseDeclarationEntry>(@mutable table.entries, SparseDeclarationEntry { key: key, value: value }) {
+                match !grown || !|dyn|::push_in_place::<SparseDeclarationEntry>(@mutable table.entries, SparseDeclarationEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
@@ -2030,7 +2067,7 @@ machine sparse_decl_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -2038,7 +2075,7 @@ machine sparse_decl_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -2050,7 +2087,8 @@ machine sparse_decl_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -2063,10 +2101,10 @@ machine sparse_decl_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -2074,7 +2112,8 @@ machine sparse_decl_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2098,10 +2137,10 @@ machine sparse_dp_create(
 ) -> SparseDataParametersCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: SparseDataParametersCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseDataParametersCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<SparseDataParametersEntry>(0u64) {
+            match |dyn|::allocate::<SparseDataParametersEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseDataParametersCreate::Failed
@@ -2116,7 +2155,8 @@ machine sparse_dp_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_dp_release(
@@ -2147,14 +2187,15 @@ machine sparse_dp_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -2167,22 +2208,23 @@ machine sparse_dp_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2193,17 +2235,18 @@ machine sparse_dp_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -2215,10 +2258,10 @@ machine sparse_dp_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -2226,7 +2269,8 @@ machine sparse_dp_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -2238,16 +2282,17 @@ machine sparse_dp_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2258,14 +2303,14 @@ machine sparse_dp_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = sparse_dp_find(@($table), slot);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [SparseDataParametersEntry] = |dyn|::as_mut_slice::<SparseDataParametersEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -2277,14 +2322,15 @@ machine sparse_dp_set(
                     }
                 },
                 false -> {
-                    transition value.arguments == 0u32 && value.lifetimes == 0u32 {
+                    match value.arguments == 0u32 && value.lifetimes == 0u32 {
                         true -> true,
                         false -> insert_new(table, slot + 1u64, value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable SparseDataParametersTable,
@@ -2294,7 +2340,7 @@ machine sparse_dp_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -2316,10 +2362,7 @@ machine sparse_dp_set(
                     true -> sparse_dp_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<SparseDataParametersEntry>(
-                        @mutable table.entries,
-                        SparseDataParametersEntry { key: key, value: value }
-                    ) {
+                match !grown || !|dyn|::push_in_place::<SparseDataParametersEntry>(@mutable table.entries, SparseDataParametersEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
@@ -2327,7 +2370,7 @@ machine sparse_dp_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -2335,7 +2378,7 @@ machine sparse_dp_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -2347,7 +2390,8 @@ machine sparse_dp_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -2360,10 +2404,10 @@ machine sparse_dp_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -2371,7 +2415,8 @@ machine sparse_dp_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2395,10 +2440,10 @@ machine sparse_wait_create(
 ) -> SparseWaitingCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: SparseWaitingCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseWaitingCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<SparseWaitingEntry>(0u64) {
+            match |dyn|::allocate::<SparseWaitingEntry>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseWaitingCreate::Failed
@@ -2413,7 +2458,8 @@ machine sparse_wait_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_wait_release(
@@ -2444,14 +2490,15 @@ machine sparse_wait_find(
 {
     let buckets: @[u32] = |dyn|::as_slice::<u32>(@table.buckets);
     let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@table.entries);
-    transition slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
+    let outcome: u64 = match slot > TYPE_MAX_SPARSE_SLOT || buckets.length == 0u64 || entries.length == 0u64 {
         true -> 0u64,
         false -> {
             let key: u64 = slot + 1u64;
             let start: u64 = type_hash_u64(key, buckets.length);
             probe(buckets, entries, key, start, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -2464,22 +2511,23 @@ machine sparse_wait_find(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[pos] as u64;
-                transition raw > 0u64 {
+                match raw > 0u64 {
                     false -> 0u64,
                     true -> {
                         let entry_index: u64 = raw - 1u64;
-                        transition entry_index < entries.length && entries[entry_index].key == key {
+                        match entry_index < entries.length && entries[entry_index].key == key {
                             true -> raw,
                             false -> probe(buckets, entries, key, type_next_bucket(pos, buckets.length), remaining - 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2490,17 +2538,18 @@ machine sparse_wait_rehash(
     reaches |vm|::OsPageMemory
 {
     |dyn|::clear::<u32>(@mutable table.buckets);
-    transition new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
+    let outcome: bool8 = match new_bucket_len == 0u64 || !|dyn|::resize_zeroed_in_place::<u32>(@mutable table.buckets, new_bucket_len) {
         true -> false,
         false -> {
             let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
             let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@table.entries);
-            transition buckets.length == 0u64 || entries.length > 4294967294u64 {
+            match buckets.length == 0u64 || entries.length > 4294967294u64 {
                 true -> false,
                 false -> reinsert(buckets, entries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place(
         buckets: @mutable [u32],
@@ -2512,10 +2561,10 @@ machine sparse_wait_rehash(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -2523,7 +2572,8 @@ machine sparse_wait_rehash(
                     false -> place(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert(
@@ -2535,16 +2585,17 @@ machine sparse_wait_rehash(
         reaches none
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let start: u64 = type_hash_u64(entries[index].key, buckets.length);
-                transition place(buckets, (index + 1u64) as u32, start, buckets.length) {
+                match place(buckets, (index + 1u64) as u32, start, buckets.length) {
                     true -> reinsert(buckets, entries, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2555,14 +2606,14 @@ machine sparse_wait_set(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot > TYPE_MAX_SPARSE_SLOT {
+    let outcome: bool8 = match slot > TYPE_MAX_SPARSE_SLOT {
         true -> {
             table.overflowed = true;
             false
         },
         false -> {
             let existing: u64 = sparse_wait_find(@($table), slot);
-            transition existing > 0u64 {
+            match existing > 0u64 {
                 true -> {
                     let entries: @mutable [SparseWaitingEntry] = |dyn|::as_mut_slice::<SparseWaitingEntry>(@mutable table.entries);
                     match existing <= entries.length {
@@ -2574,14 +2625,15 @@ machine sparse_wait_set(
                     }
                 },
                 false -> {
-                    transition value.suspend_modality == 0u8 && value.block_modality == 0u8 {
+                    match value.suspend_modality == 0u8 && value.block_modality == 0u8 {
                         true -> true,
                         false -> insert_new(table, slot + 1u64, value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_new(
         table: @mutable SparseWaitingContractTable,
@@ -2591,7 +2643,7 @@ machine sparse_wait_set(
         reaches |vm|::OsPageMemory
     {
         let count: u64 = table.entries.length;
-        transition count >= 4294967294u64 {
+        let outcome: bool8 = match count >= 4294967294u64 {
             true -> {
                 table.overflowed = true;
                 false
@@ -2613,7 +2665,7 @@ machine sparse_wait_set(
                     true -> sparse_wait_rehash(table, needed_buckets),
                     false -> true
                 };
-                transition !grown || !|dyn|::push_in_place::<SparseWaitingEntry>(@mutable table.entries, SparseWaitingEntry { key: key, value: value }) {
+                match !grown || !|dyn|::push_in_place::<SparseWaitingEntry>(@mutable table.entries, SparseWaitingEntry { key: key, value: value }) {
                     true -> {
                         table.overflowed = true;
                         false
@@ -2621,7 +2673,7 @@ machine sparse_wait_set(
                     false -> {
                         let next_len: u64 = table.entries.length;
                         let buckets: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.buckets);
-                        transition buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
+                        match buckets.length == 0u64 || next_len == 0u64 || next_len > 4294967295u64 {
                             true -> {
                                 table.overflowed = true;
                                 false
@@ -2629,7 +2681,7 @@ machine sparse_wait_set(
                             false -> {
                                 let new_one_based: u32 = next_len as u32;
                                 let start: u64 = type_hash_u64(key, buckets.length);
-                                transition place_entry(buckets, new_one_based, start, buckets.length) {
+                                match place_entry(buckets, new_one_based, start, buckets.length) {
                                     true -> true,
                                     false -> {
                                         table.overflowed = true;
@@ -2641,7 +2693,8 @@ machine sparse_wait_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine place_entry(
@@ -2654,10 +2707,10 @@ machine sparse_wait_set(
         reaches none
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> false,
             false -> {
-                transition buckets[pos] == 0u32 {
+                match buckets[pos] == 0u32 {
                     true -> {
                         buckets[pos] = one_based;
                         true
@@ -2665,7 +2718,8 @@ machine sparse_wait_set(
                     false -> place_entry(buckets, one_based, type_next_bucket(pos, buckets.length), remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2717,7 +2771,7 @@ machine types_dense_bundle_step2(
 ) -> TypesDenseBundleCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: TypesDenseBundleCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<BoundaryApplication>(move boundary_applications);
             |dyn|::release::<BuildSelection>(move selections);
@@ -2744,14 +2798,15 @@ machine types_dense_bundle_step2(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine types_dense_bundle_create(
 ) -> TypesDenseBundleCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<FieldApplication>(0u64) {
+    let outcome: TypesDenseBundleCreate = match |dyn|::allocate::<FieldApplication>(0u64) {
         |dyn|::CreateOutcome::Failed -> TypesDenseBundleCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as field_applications } ->
             match |dyn|::allocate::<BuildSelection>(0u64) {
@@ -2770,7 +2825,8 @@ machine types_dense_bundle_create(
                             types_dense_bundle_step2(move field_applications, move selections, move boundary_applications)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine types_dense_bundle_release(
@@ -2812,7 +2868,7 @@ machine types_sparse_bundle_step2(
 ) -> TypesSparseBundleCreate
     reaches |vm|::OsPageMemory
 {
-    transition sparse_dp_create() {
+    let outcome: TypesSparseBundleCreate = match sparse_dp_create() {
         SparseDataParametersCreate::Failed -> {
             sparse_decl_release(move declarations);
             sparse_cc_release(move callable_contracts);
@@ -2839,14 +2895,15 @@ machine types_sparse_bundle_step2(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine types_sparse_bundle_create(
 ) -> TypesSparseBundleCreate
     reaches |vm|::OsPageMemory
 {
-    transition type_sparse_scalar_create() {
+    let outcome: TypesSparseBundleCreate = match type_sparse_scalar_create() {
         TypeSparseScalarCreate::Failed -> TypesSparseBundleCreate::Failed,
         TypeSparseScalarCreate::Ok { table as sparse_scalars } ->
             match sparse_cc_create() {
@@ -2865,7 +2922,8 @@ machine types_sparse_bundle_create(
                             types_sparse_bundle_step2(move sparse_scalars, move callable_contracts, move declarations)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lowered_types_create_step2(
@@ -2875,7 +2933,7 @@ machine lowered_types_create_step2(
 ) -> LoweredTypesCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition type_pool_create() {
+    let outcome: LoweredTypesCreateOutcome = match type_pool_create() {
         TypePoolCreateOutcome::Failed -> {
             boundary_types_release(move boundary_types);
             |publication|::name_pool_release(move selection_names);
@@ -2894,7 +2952,8 @@ machine lowered_types_create_step2(
                 TypesDenseBundleCreate::Ok { bundle as dense } ->
                     lowered_types_create_finish(move pub_facts, move selection_names, move boundary_types, move pool, move dense)
             }
-    }
+    };
+    outcome
 }
 
 machine lowered_types_create_finish(
@@ -2906,7 +2965,7 @@ machine lowered_types_create_finish(
 ) -> LoweredTypesCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition types_sparse_bundle_create() {
+    let outcome: LoweredTypesCreateOutcome = match types_sparse_bundle_create() {
         TypesSparseBundleCreate::Failed -> {
             types_dense_bundle_release(move dense);
             type_pool_release(move pool);
@@ -2954,14 +3013,15 @@ machine lowered_types_create_finish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lowered_types_create(
 ) -> LoweredTypesCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |publication|::publication_create() {
+    let outcome: LoweredTypesCreateOutcome = match |publication|::publication_create() {
         |publication|::PublicationCreateOutcome::Failed -> LoweredTypesCreateOutcome::Failed,
         |publication|::PublicationCreateOutcome::Ok { publication as pub_facts } ->
             match |publication|::name_pool_create() {
@@ -2980,7 +3040,8 @@ public machine lowered_types_create(
                             lowered_types_create_step2(move pub_facts, move selection_names, move boundary_types)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lowered_types_release(
@@ -3102,7 +3163,7 @@ public machine sym_type_at(
     reaches none
 {
     let slice: @[u32] = |dyn|::as_slice::<u32>(@facts.sym_types);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> TYPE_NONE
     }
@@ -3115,10 +3176,10 @@ public machine set_sym_type(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types);
@@ -3127,7 +3188,8 @@ public machine set_sym_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine field_applications_slice(
@@ -3155,10 +3217,10 @@ public machine push_field_application(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = facts.field_application_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable facts.field_applications, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<FieldApplication>(@mutable facts.field_applications, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [FieldApplication] = |dyn|::as_mut_slice::<FieldApplication>(@mutable facts.field_applications);
@@ -3168,7 +3230,8 @@ public machine push_field_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selections_slice(
@@ -3196,10 +3259,10 @@ public machine push_selection(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = facts.selection_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
@@ -3209,7 +3272,8 @@ public machine push_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary_applications_slice(
@@ -3237,10 +3301,10 @@ public machine push_boundary_application(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = facts.boundary_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
@@ -3250,7 +3314,8 @@ public machine push_boundary_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine erased_data_slice(
@@ -3269,10 +3334,10 @@ public machine push_erased_data(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = facts.erased_data_count;
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.erased_data, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.erased_data, slot + 1u64) {
                 false -> false,
                 true -> {
                     let slice: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.erased_data);
@@ -3282,7 +3347,8 @@ public machine push_erased_data(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_erased_data_symbol(
@@ -3291,7 +3357,7 @@ public machine is_erased_data_symbol(
 ) -> bool8
     reaches none
 {
-    match data_symbol == 0u32 {
+    let outcome: bool8 = match data_symbol == 0u32 {
         true -> false,
         false -> {
             let items: @[u32] = |dyn|::as_slice::<u32>(@facts.erased_data);
@@ -3301,7 +3367,8 @@ public machine is_erased_data_symbol(
             };
             scan_erased(items, data_symbol, 0u64, limit)
         }
-    }
+    };
+    outcome
 
     machine scan_erased(
         items: @[u32],
@@ -3329,11 +3396,12 @@ public machine is_erased_data_type(
 {
     let carrier: u32 = reference_carrier(@facts.pool, type_id);
     let kind: u8 = type_kind(@facts.pool, carrier);
-    match {
+    let outcome: bool8 = match {
         kind == TY_KIND_MATHEMATICAL_SORT || kind == TY_KIND_MATHEMATICAL_INTEGER -> true,
         kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> is_erased_data_symbol(facts, type_data_a(@facts.pool, carrier)),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // A lifetime-only application has a nominal receiver but no entries
@@ -3347,13 +3415,14 @@ public machine valid_data_application(
     let owner: u64 = type_data_a(@facts.pool, receiver) as u64;
     let first: u64 = type_data_b(@facts.pool, receiver) as u64;
     let count: u64 = type_data_c(@facts.pool, receiver) as u64;
-    transition {
+    let outcome: bool8 = match {
         type_kind(@facts.pool, receiver) != TY_KIND_GENERIC_INSTANCE || owner == 0u64 -> false,
         count != (data_parameters_at(facts, owner - 1u64).arguments as u64) -> false,
         count == 0u64 -> data_parameters_at(facts, owner - 1u64).lifetimes != 0u32,
         _ ->
             first <= facts.pool.args.length && count <= facts.pool.args.length - first && first <= (facts.pool.args_count as u64) && count <= (facts.pool.args_count as u64) - first
-    }
+    };
+    outcome
 }
 
 public machine applied_field_type(
@@ -3365,7 +3434,7 @@ public machine applied_field_type(
 {
     let field: u64 = symbol as u64;
     let sym_types: @[u32] = |dyn|::as_slice::<u32>(@facts.sym_types);
-    transition {
+    let outcome: u32 = match {
         field == 0u64 || field > sym_types.length -> TYPE_NONE,
         type_kind(@facts.pool, receiver) == TY_KIND_DATA -> sym_types[field - 1u64],
         !valid_data_application(facts, receiver) -> TYPE_NONE,
@@ -3378,7 +3447,8 @@ public machine applied_field_type(
             };
             find(apps, receiver, symbol, 0u64, limit)
         }
-    }
+    };
+    outcome
 
     machine find(
         apps: @[FieldApplication],
@@ -3417,7 +3487,7 @@ public machine case_matches_subject(
 ) -> bool8
     reaches none
 {
-    transition variant > 0u32 {
+    let outcome: bool8 = match variant > 0u32 {
         false -> false,
         true -> {
             let slot: u64 = (variant - 1u32) as u64;
@@ -3429,7 +3499,8 @@ public machine case_matches_subject(
                 facts.pool.count as u64
             ) == owner
         }
-    }
+    };
+    outcome
 
     machine subject_owner(
         pool: @TypePool,
@@ -3440,11 +3511,12 @@ public machine case_matches_subject(
         terminates by remaining
     {
         let kind: u8 = type_kind(pool, subject);
-        transition {
+        let outcome: u32 = match {
             kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> type_data_a(pool, subject),
             kind == TY_KIND_REFERENCE && remaining > 0u64 -> subject_owner(pool, type_data_a(pool, subject), remaining - 1u64),
             _ -> 0u32
-        }
+        };
+        outcome
     }
 }
 
@@ -3454,7 +3526,7 @@ public machine runtime_carrier(
 ) -> u32
     reaches none
 {
-    transition type_kind(@facts.pool, instance) == TY_KIND_POLICY_INTEGER {
+    let outcome: u32 = match type_kind(@facts.pool, instance) == TY_KIND_POLICY_INTEGER {
         false -> instance,
         true -> {
             let carrier: u32 = type_data_a(@facts.pool, instance);
@@ -3464,7 +3536,8 @@ public machine runtime_carrier(
                 false -> TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Membership, member lookup and ranking all inspect the same underlying
@@ -3485,10 +3558,11 @@ public machine reference_carrier(
         reaches none
         terminates by fuel
     {
-        transition fuel > 0u64 && type_kind(pool, subject) == TY_KIND_REFERENCE {
+        let outcome: u32 = match fuel > 0u64 && type_kind(pool, subject) == TY_KIND_REFERENCE {
             true -> peel(pool, type_data_a(pool, subject), fuel - 1u64),
             false -> subject
-        }
+        };
+        outcome
     }
 }
 
@@ -3506,7 +3580,7 @@ public machine primitive_layout_query(
 ) -> LayoutQueryResult
     reaches none
 {
-    match primitive_geometry(pool, subject, false) {
+    let outcome: LayoutQueryResult = match primitive_geometry(pool, subject, false) {
         PrimitiveGeometry::Known { size, align } ->
             LayoutQueryResult {
                 known: true,
@@ -3516,7 +3590,8 @@ public machine primitive_layout_query(
                 }
             },
         _ -> LayoutQueryResult { .. }
-    }
+    };
+    outcome
 }
 
 public machine primitive_geometry(
@@ -3529,7 +3604,7 @@ public machine primitive_geometry(
     let key: u64 = subject as u64;
     let fields: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.fields);
     let standalone: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.standalone);
-    transition {
+    let outcome: PrimitiveGeometry = match {
         key == 0u64 || key >(pool.count as u64) -> PrimitiveGeometry::Unknown,
         field ->
             match key <= fields.length {
@@ -3541,7 +3616,8 @@ public machine primitive_geometry(
                 true -> standalone[key - 1u64],
                 false -> PrimitiveGeometry::Unknown
             }
-    }
+    };
+    outcome
 }
 
 public machine type_kind(
@@ -3550,17 +3626,18 @@ public machine type_kind(
 ) -> u8
     reaches none
 {
-    transition type_id == TYPE_NONE {
+    let outcome: u8 = match type_id == TYPE_NONE {
         true -> 0u8,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
             let kinds: @[u8] = |dyn|::as_slice::<u8>(@pool.kind);
-            transition slot < (pool.count as u64) && slot < kinds.length {
+            match slot < (pool.count as u64) && slot < kinds.length {
                 true -> kinds[slot],
                 false -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_data_a(
@@ -3569,17 +3646,18 @@ public machine type_data_a(
 ) -> u32
     reaches none
 {
-    transition type_id == TYPE_NONE {
+    let outcome: u32 = match type_id == TYPE_NONE {
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
             let data_a: @[u32] = |dyn|::as_slice::<u32>(@pool.data_a);
-            transition slot < (pool.count as u64) && slot < data_a.length {
+            match slot < (pool.count as u64) && slot < data_a.length {
                 true -> data_a[slot],
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_data_b(
@@ -3588,17 +3666,18 @@ public machine type_data_b(
 ) -> u32
     reaches none
 {
-    transition type_id == TYPE_NONE {
+    let outcome: u32 = match type_id == TYPE_NONE {
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
             let data_b: @[u32] = |dyn|::as_slice::<u32>(@pool.data_b);
-            transition slot < (pool.count as u64) && slot < data_b.length {
+            match slot < (pool.count as u64) && slot < data_b.length {
                 true -> data_b[slot],
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_data_c(
@@ -3607,17 +3686,18 @@ public machine type_data_c(
 ) -> u32
     reaches none
 {
-    transition type_id == TYPE_NONE {
+    let outcome: u32 = match type_id == TYPE_NONE {
         true -> 0u32,
         false -> {
             let slot: u64 = (type_id - 1u32) as u64;
             let data_c: @[u32] = |dyn|::as_slice::<u32>(@pool.data_c);
-            transition slot < (pool.count as u64) && slot < data_c.length {
+            match slot < (pool.count as u64) && slot < data_c.length {
                 true -> data_c[slot],
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boolean_width(
@@ -3626,10 +3706,11 @@ public machine boolean_width(
 ) -> u64
     reaches none
 {
-    transition type_kind(pool, id) == TY_KIND_BOOL && type_data_a(pool, id) == 0u32 {
+    let outcome: u64 = match type_kind(pool, id) == TY_KIND_BOOL && type_data_a(pool, id) == 0u32 {
         true -> (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64),
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // A guard observes truth for every Boolean width. Storage and equality
@@ -3680,18 +3761,19 @@ public machine boundary_signature(
 {
     let id: u64 = symbol as u64;
     let is_sealed: bool8 = |publication|::is_sealed_primitive(@facts.publication.primitives, symbol);
-    transition {
+    let outcome: u32 = match {
         id == 0u64 -> TYPE_NONE,
         !is_sealed && boundary_owner_at(facts, id - 1u64) == 0u32 -> TYPE_NONE,
         _ -> {
             let signature: u32 = sym_type_at(facts, id - 1u64);
             let output: u32 = type_data_c(@facts.pool, signature);
-            transition type_kind(@facts.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE {
+            match type_kind(@facts.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE {
                 true -> signature,
                 false -> TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine applied_boundary_signature(
@@ -3702,13 +3784,13 @@ public machine applied_boundary_signature(
 {
     let id: u64 = application as u64;
     let apps: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
-    transition {
+    let outcome: u32 = match {
         id == 0u64 || id > facts.boundary_count || id > apps.length -> TYPE_NONE,
         _ -> {
             let row: BoundaryApplication = apps[id - 1u64];
             let member: u64 = row.symbol as u64;
             let declared: u32 = boundary_signature(facts, row.symbol);
-            transition {
+            match {
                 member == 0u64 || declared == TYPE_NONE -> TYPE_NONE,
                 row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
                 row.member_arguments != TYPE_NONE ->
@@ -3729,7 +3811,8 @@ public machine applied_boundary_signature(
                 _ -> row.signature
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reference_access_forms(
@@ -3759,10 +3842,11 @@ public machine runtime_types_compatible(
 ) -> bool8
     reaches none
 {
-    transition type_kind(@facts.pool, expected) == TY_KIND_POLICY_INTEGER {
+    let outcome: bool8 = match type_kind(@facts.pool, expected) == TY_KIND_POLICY_INTEGER {
         true -> runtime_types_equal(facts, expected, actual),
         false -> types_compatible(@facts.pool, expected, actual)
-    }
+    };
+    outcome
 }
 
 public machine accepts_call_argument(
@@ -3784,7 +3868,7 @@ machine lends_shared_argument(
 {
     let referent: u32 = type_data_a(pool, formal);
     let access: u32 = type_data_b(pool, actual);
-    transition {
+    let outcome: bool8 = match {
         type_kind(pool, formal) != TY_KIND_REFERENCE || type_data_b(pool, formal) != REF_ACCESS_SHARED || referent == TYPE_NONE || referent > pool.count ->
             false,
         actual == referent -> true,
@@ -3793,7 +3877,8 @@ machine lends_shared_argument(
                 access,
                 REF_ACCESS_SHARED
             )
-    }
+    };
+    outcome
 }
 
 public machine types_compatible(
@@ -3803,15 +3888,15 @@ public machine types_compatible(
 ) -> bool8
     reaches none
 {
-    transition expected == TYPE_NONE || actual == TYPE_NONE {
+    let outcome: bool8 = match expected == TYPE_NONE || actual == TYPE_NONE {
         true -> false,
         false -> {
-            transition expected == actual || actual == TYPE_NEVER {
+            match expected == actual || actual == TYPE_NEVER {
                 true -> true,
                 false -> {
                     let expected_kind: u8 = type_kind(pool, expected);
                     let actual_kind: u8 = type_kind(pool, actual);
-                    transition {
+                    match {
                         (actual_kind == TY_KIND_UNTYPED_INT && expected_kind == TY_KIND_INT) || (expected_kind == TY_KIND_UNTYPED_INT && actual_kind == TY_KIND_INT) || (actual_kind == TY_KIND_UNTYPED_FLOAT && expected_kind == TY_KIND_FLOAT) || (expected_kind == TY_KIND_UNTYPED_FLOAT && actual_kind == TY_KIND_FLOAT) ->
                             true,
                         expected_kind == TY_KIND_GENERIC_INSTANCE && actual_kind == TY_KIND_GENERIC_INSTANCE ->
@@ -3823,7 +3908,8 @@ public machine types_compatible(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine is_value_index_kind(
         kind: u8
@@ -3840,7 +3926,7 @@ public machine types_compatible(
     ) -> bool8
         reaches none
     {
-        transition expected_arg == actual_arg {
+        let outcome: bool8 = match expected_arg == actual_arg {
             true -> true,
             false -> {
                 let left_kind: u8 = type_kind(pool, expected_arg);
@@ -3848,7 +3934,8 @@ public machine types_compatible(
                 is_value_index_kind(left_kind) && is_value_index_kind(right_kind) && ((left_kind == TY_KIND_INPUT_INDEX && type_data_b(pool, expected_arg) == 0u32)
                     || (right_kind == TY_KIND_INPUT_INDEX && type_data_b(pool, actual_arg) == 0u32))
             }
-        }
+        };
+        outcome
     }
 
     machine compatible_flat_instances(
@@ -3864,12 +3951,13 @@ public machine types_compatible(
         let right_base: u64 = type_data_b(pool, actual_inst) as u64;
         let used: u64 = pool.args_count as u64;
         let args: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
-        transition {
+        let outcome: bool8 = match {
             owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
             left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
             left_base > args.length || count > args.length - left_base || right_base > args.length || count > args.length - right_base -> false,
             _ -> compare_flat_args(pool, args, left_base, right_base, 0u64, count)
-        }
+        };
+        outcome
 
         machine compare_flat_args(
             pool: @TypePool,
@@ -3887,14 +3975,15 @@ public machine types_compatible(
             reaches none
             terminates by count - offset
         {
-            transition offset == count {
+            let outcome: bool8 = match offset == count {
                 true -> true,
                 false ->
                     match compatible_leaf_arg(pool, args[left_base + offset], args[right_base + offset]) {
                         true -> compare_flat_args(pool, args, left_base, right_base, offset + 1u64, count),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3905,7 +3994,7 @@ public machine types_compatible(
     ) -> bool8
         reaches none
     {
-        transition compatible_leaf_arg(pool, expected_arg, actual_arg) {
+        let outcome: bool8 = match compatible_leaf_arg(pool, expected_arg, actual_arg) {
             true -> true,
             false ->
                 type_kind(pool, expected_arg) == TY_KIND_GENERIC_INSTANCE && type_kind(pool, actual_arg) == TY_KIND_GENERIC_INSTANCE && compatible_flat_instances(
@@ -3913,7 +4002,8 @@ public machine types_compatible(
                     expected_arg,
                     actual_arg
                 )
-        }
+        };
+        outcome
     }
 
     machine compatible_outer_instances(
@@ -3929,12 +4019,13 @@ public machine types_compatible(
         let right_base: u64 = type_data_b(pool, actual_inst) as u64;
         let used: u64 = pool.args_count as u64;
         let args: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
-        transition {
+        let outcome: bool8 = match {
             owner == 0u32 || owner != type_data_a(pool, actual_inst) || count != (type_data_c(pool, actual_inst) as u64) -> false,
             left_base > used || count > used - left_base || right_base > used || count > used - right_base -> false,
             left_base > args.length || count > args.length - left_base || right_base > args.length || count > args.length - right_base -> false,
             _ -> compare_outer_args(pool, args, left_base, right_base, 0u64, count)
-        }
+        };
+        outcome
 
         machine compare_outer_args(
             pool: @TypePool,
@@ -3952,14 +4043,15 @@ public machine types_compatible(
             reaches none
             terminates by count - offset
         {
-            transition offset == count {
+            let outcome: bool8 = match offset == count {
                 true -> true,
                 false ->
                     match compatible_outer_arg(pool, args[left_base + offset], args[right_base + offset]) {
                         true -> compare_outer_args(pool, args, left_base, right_base, offset + 1u64, count),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3972,10 +4064,11 @@ public machine array_length(
 {
     let id: u64 = type_data_b(pool, array) as u64;
     let lengths: @[FixedArrayLength] = |dyn|::as_slice::<FixedArrayLength>(@pool.lengths);
-    transition type_kind(pool, array) == TY_KIND_ARRAY && id > 0u64 && id <= (pool.length_count as u64) && id <= lengths.length {
+    let outcome: FixedArrayLength = match type_kind(pool, array) == TY_KIND_ARRAY && id > 0u64 && id <= (pool.length_count as u64) && id <= lengths.length {
         true -> lengths[id - 1u64],
         false -> FixedArrayLength::Missing
-    }
+    };
+    outcome
 }
 
 // A literal owns exactly its decoded bytes or lends them as a shared slice.
@@ -3988,7 +4081,7 @@ public machine accepts_byte_literal(
 {
     let kind: u8 = type_kind(pool, id);
     let inner: u32 = type_data_a(pool, id);
-    transition {
+    let outcome: bool8 = match {
         kind == TY_KIND_REFERENCE ->
             type_data_b(pool, id) == REF_ACCESS_SHARED && type_kind(pool, inner) == TY_KIND_SLICE && type_data_a(pool, inner) == TYPE_U8,
         kind == TY_KIND_ARRAY && inner == TYPE_U8 ->
@@ -3997,7 +4090,8 @@ public machine accepts_byte_literal(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine valid_description(
@@ -4011,9 +4105,9 @@ public machine valid_description(
     let result: u32 = type_data_c(@facts.pool, signature);
     let owner: u64 = type_data_a(@facts.pool, result) as u64;
     let apps: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
-    transition row.receiver {
+    let outcome: bool8 = match row.receiver {
         SelectionReceiver::Description { declaration } -> {
-            transition {
+            match {
                 !row.description_operands_valid || declaration == 0u32 || row.prepare != 0u32 || row.target != 0u32 -> false,
                 commit == 0u64 || commit > apps.length -> false,
                 apps[commit - 1u64].description_protocol != row.protocol || apps[commit - 1u64].description_declaration != declaration -> false,
@@ -4025,7 +4119,8 @@ public machine valid_description(
         },
         SelectionReceiver::Tests { .. } -> false,
         SelectionReceiver::Helper { .. } -> false
-    }
+    };
+    outcome
 }
 
 public machine argument_extent(
@@ -4034,12 +4129,13 @@ public machine argument_extent(
 ) -> FixedArrayLength
     reaches none
 {
-    transition type_kind(pool, id) == TY_KIND_CONST_INTEGER && type_data_a(pool, id) == TYPE_U64 {
+    let outcome: FixedArrayLength = match type_kind(pool, id) == TY_KIND_CONST_INTEGER && type_data_a(pool, id) == TYPE_U64 {
         true -> FixedArrayLength::Literal {
                 value: (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64)
             },
         false -> FixedArrayLength::Missing
-    }
+    };
+    outcome
 }
 
 public machine callable_contract_at(
@@ -4050,7 +4146,7 @@ public machine callable_contract_at(
 {
     let raw: u64 = sparse_cc_find(@facts.callable_contracts, slot);
     let entries: @[SparseCallableContractEntry] = |dyn|::as_slice::<SparseCallableContractEntry>(@facts.callable_contracts.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> CallableContract { .. }
     }
@@ -4154,7 +4250,7 @@ public machine data_parameters_at(
 {
     let raw: u64 = sparse_dp_find(@facts.data_parameters, slot);
     let entries: @[SparseDataParametersEntry] = |dyn|::as_slice::<SparseDataParametersEntry>(@facts.data_parameters.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> DataParameters { .. }
     }
@@ -4178,7 +4274,7 @@ public machine waiting_at(
 {
     let raw: u64 = sparse_wait_find(@facts.waiting, slot);
     let entries: @[SparseWaitingEntry] = |dyn|::as_slice::<SparseWaitingEntry>(@facts.waiting.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> WaitingContract { .. }
     }
@@ -4221,7 +4317,7 @@ public machine declaration_at(
 {
     let raw: u64 = sparse_decl_find(@facts.declarations, slot);
     let entries: @[SparseDeclarationEntry] = |dyn|::as_slice::<SparseDeclarationEntry>(@facts.declarations.entries);
-    match raw > 0u64 && raw <= entries.length {
+    transition raw > 0u64 && raw <= entries.length {
         true -> entries[raw - 1u64].value,
         false -> Declaration { .. }
     }
@@ -4301,10 +4397,10 @@ public machine set_sym_type_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable facts.sym_types, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable facts.sym_types);
@@ -4313,7 +4409,8 @@ public machine set_sym_type_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary_application_at(
@@ -4321,7 +4418,7 @@ public machine boundary_application_at(
     slot: u64
 ) -> BoundaryApplication {
     let s: @[BoundaryApplication] = |dyn|::as_slice::<BoundaryApplication>(@facts.boundary_applications);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> BoundaryApplication { .. }
     }
@@ -4334,10 +4431,10 @@ public machine set_boundary_application_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<BoundaryApplication>(@mutable facts.boundary_applications, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [BoundaryApplication] = |dyn|::as_mut_slice::<BoundaryApplication>(@mutable facts.boundary_applications);
@@ -4346,7 +4443,8 @@ public machine set_boundary_application_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selection_at(
@@ -4354,7 +4452,7 @@ public machine selection_at(
     slot: u64
 ) -> BuildSelection {
     let s: @[BuildSelection] = |dyn|::as_slice::<BuildSelection>(@facts.selections);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> BuildSelection { .. }
     }
@@ -4367,10 +4465,10 @@ public machine set_selection_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<BuildSelection>(@mutable facts.selections, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [BuildSelection] = |dyn|::as_mut_slice::<BuildSelection>(@mutable facts.selections);
@@ -4384,7 +4482,8 @@ public machine set_selection_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pool_kind_at(
@@ -4392,7 +4491,7 @@ public machine pool_kind_at(
     slot: u64
 ) -> u8 {
     let s: @[u8] = |dyn|::as_slice::<u8>(@pool.kind);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u8
     }
@@ -4403,7 +4502,7 @@ public machine pool_data_a_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_a);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -4414,7 +4513,7 @@ public machine pool_data_b_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_b);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -4425,7 +4524,7 @@ public machine pool_data_c_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@pool.data_c);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -4436,7 +4535,7 @@ public machine pool_arg_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@pool.args);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -4447,7 +4546,7 @@ public machine pool_standalone_at(
     slot: u64
 ) -> PrimitiveGeometry {
     let s: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.standalone);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> PrimitiveGeometry::Unknown
     }
@@ -4458,7 +4557,7 @@ public machine pool_fields_at(
     slot: u64
 ) -> PrimitiveGeometry {
     let s: @[PrimitiveGeometry] = |dyn|::as_slice::<PrimitiveGeometry>(@pool.fields);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> PrimitiveGeometry::Unknown
     }
@@ -4469,7 +4568,7 @@ public machine pool_length_at(
     slot: u64
 ) -> FixedArrayLength {
     let s: @[FixedArrayLength] = |dyn|::as_slice::<FixedArrayLength>(@pool.lengths);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> FixedArrayLength::Missing
     }
@@ -4482,10 +4581,10 @@ public machine set_pool_length_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<FixedArrayLength>(@mutable pool.lengths, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [FixedArrayLength] = |dyn|::as_mut_slice::<FixedArrayLength>(@mutable pool.lengths);
@@ -4494,7 +4593,8 @@ public machine set_pool_length_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_pool_arg_at(
@@ -4504,10 +4604,10 @@ public machine set_pool_arg_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable pool.args, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pool.args);
@@ -4516,7 +4616,8 @@ public machine set_pool_arg_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_pool_standalone_at(
@@ -4526,10 +4627,10 @@ public machine set_pool_standalone_at(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<PrimitiveGeometry>(@mutable pool.standalone, slot + 1u64) {
                 false -> false,
                 true -> {
                     let s: @mutable [PrimitiveGeometry] = |dyn|::as_mut_slice::<PrimitiveGeometry>(@mutable pool.standalone);
@@ -4538,5 +4639,6 @@ public machine set_pool_standalone_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -27,10 +27,11 @@ machine plus(a: Peano, b: Peano) -> Peano
 satisfies AdditiveLaws<Peano>::add
 terminates by a
 {
-    transition a {
+    let outcome: Peano = match a {
         Peano::Zero -> (b),
         Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
-    }
+    };
+    outcome
 }
 
 machine plus_zero_right(a: Peano)
@@ -111,7 +112,7 @@ let same_difference(left: Pair, right: Pair): |proof|::Type<0> =
     |proof|::Identity::<Peano>(plus(left.pos, right.neg), plus(right.pos, left.neg));
 
 machine add_pair(a: Pair, b: Pair) -> Pair {
-    transition { _ -> (Pair { neg: plus(a.neg, b.neg), pos: plus(a.pos, b.pos) }) }
+    (Pair { neg: plus(a.neg, b.neg), pos: plus(a.pos, b.pos) })
 }
 
 machine add_pair_keeps_difference(a: Pair, a2: Pair, b: Pair)

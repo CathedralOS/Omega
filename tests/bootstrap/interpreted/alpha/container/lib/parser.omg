@@ -83,14 +83,15 @@ machine read_u16_le(
     offset: u64
 ) -> U16Read
     reaches none {
-    transition data.length >= 2u64 && offset <= data.length - 2u64 {
+    let outcome: U16Read = match data.length >= 2u64 && offset <= data.length - 2u64 {
         false -> U16Read::OutOfBounds,
         true -> {
             let b0: u16 = data [offset] as u16;
             let b1: u16 = data [offset + 1u64] as u16;
             U16Read::Ok { value: b0 | (b1 << 8u16) }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_le(
@@ -98,10 +99,11 @@ machine read_u32_le(
     offset: u64
 ) -> U32Read
     reaches none {
-    transition data.length >= 4u64 && offset <= data.length - 4u64 {
+    let outcome: U32Read = match data.length >= 4u64 && offset <= data.length - 4u64 {
         false -> U32Read::OutOfBounds,
         true -> U32Read::Ok { value: |byte_obs|::load_u32_le(data, offset) }
-    }
+    };
+    outcome
 }
 
 machine read_u32_be(
@@ -109,7 +111,7 @@ machine read_u32_be(
     offset: u64
 ) -> U32Read
     reaches none {
-    transition data.length >= 4u64 && offset <= data.length - 4u64 {
+    let outcome: U32Read = match data.length >= 4u64 && offset <= data.length - 4u64 {
         false -> U32Read::OutOfBounds,
         true -> {
             let b0: u32 = data [offset] as u32;
@@ -118,7 +120,8 @@ machine read_u32_be(
             let b3: u32 = data [offset + 3u64] as u32;
             U32Read::Ok { value: (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3 }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u64_le(
@@ -126,10 +129,11 @@ machine read_u64_le(
     offset: u64
 ) -> U64Read
     reaches none {
-    transition data.length >= 8u64 && offset <= data.length - 8u64 {
+    let outcome: U64Read = match data.length >= 8u64 && offset <= data.length - 8u64 {
         false -> U64Read::OutOfBounds,
         true -> U64Read::Ok { value: |byte_obs|::load_u64_le(data, offset) }
-    }
+    };
+    outcome
 }
 
 machine read_cstring(
@@ -153,11 +157,17 @@ machine read_cstring(
         transition cursor == data.length {
             true -> CStrSpan::OutOfBounds,
             false ->
-                match data [cursor] == 0u8 {
+                scan_advance(data, start, cursor)
+        }
+
+        machine scan_advance(data: @[u8], start: u64, cursor: u64) -> CStrSpan
+        requires start <= cursor, cursor <= data.length
+        reaches none
+        terminates by data.length - cursor
+            requires cursor != data.length { transition data [cursor] == 0u8 {
                     true -> CStrSpan::Ok { start: start, end: cursor },
                     false -> scan(data, start, cursor + 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -165,7 +175,7 @@ machine ascii_lower(
     ch: u8
 ) -> u8
     reaches none {
-    match ch >= 65u8 && ch <= 90u8 {
+    transition ch >= 65u8 && ch <= 90u8 {
         true -> ch + 32u8,
         false -> ch
     }
@@ -192,11 +202,18 @@ machine bytes_eq_ci(
         transition index == left.length {
             true -> true,
             false ->
-                match ascii_lower(left[index]) == ascii_lower(right[index]) {
+                walk_advance(left, right, index)
+        }
+
+        machine walk_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+            requires index != left.length { let selected_branch: bool8 = ascii_lower(left[index]) == ascii_lower(right[index]);
+            transition selected_branch {
                     true -> walk(left, right, index + 1u64),
                     false -> false
-                }
-        }
+                } }
     }
 }
 
@@ -221,11 +238,17 @@ machine bytes_eq(
         transition index == left.length {
             true -> true,
             false ->
-                match left[index] == right[index] {
+                walk_advance(left, right, index)
+        }
+
+        machine walk_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+            requires index != left.length { transition left[index] == right[index] {
                     true -> walk(left, right, index + 1u64),
                     false -> false
-                }
-        }
+                } }
     }
 }
 
@@ -234,15 +257,16 @@ machine bytes_contains(
     needle: @[u8]
 ) -> bool8
     reaches none {
-    transition needle.length == 0u64 {
+    let outcome: bool8 = match needle.length == 0u64 {
         true -> true,
         false -> {
-            transition haystack.length < needle.length {
+            match haystack.length < needle.length {
                 true -> false,
                 false -> search(haystack, needle, 0u64, haystack.length - needle.length + 1u64)
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         haystack: @[u8],
@@ -256,11 +280,17 @@ machine bytes_contains(
         transition remaining == 0u64 || start > haystack.length - needle.length {
             true -> false,
             false ->
-                match bytes_eq(@haystack[start..start + needle.length], needle) {
+                search_advance(haystack, needle, start, remaining)
+        }
+
+        machine search_advance(haystack: @[u8], needle: @[u8], start: u64, remaining: u64) -> bool8
+        requires needle.length > 0u64, haystack.length >= needle.length
+        reaches none
+        terminates by remaining { let selected_branch: bool8 = bytes_eq(@haystack[start..start + needle.length], needle);
+        transition selected_branch {
                     true -> true,
                     false -> search(haystack, needle, start + 1u64, remaining - 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -283,11 +313,18 @@ machine fixed_name_is_tape(
         transition index == bytes.length {
             true -> index,
             false ->
-                match bytes[index] == 0u8 {
+                find_nul_advance(bytes, index)
+        }
+
+        machine find_nul_advance(bytes: @[u8], index: u64) -> u64
+        requires index <= bytes.length
+        ensures result <= bytes.length
+        reaches none
+        terminates by bytes.length - index
+            requires index != bytes.length { transition bytes[index] == 0u8 {
                     true -> index,
                     false -> find_nul(bytes, index + 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -309,11 +346,18 @@ machine fixed_name_is_linkedit(
         transition len == 0u64 {
             true -> 0u64,
             false ->
-                match bytes[len - 1u64] == 0u8 {
+                trim_trailing_nul_advance(bytes, len)
+        }
+
+        machine trim_trailing_nul_advance(bytes: @[u8], len: u64) -> u64
+        requires len <= bytes.length
+        ensures result <= bytes.length
+        reaches none
+        terminates by len
+            requires len > 0u64 { transition bytes[len - 1u64] == 0u8 {
                     true -> trim_trailing_nul(bytes, len - 1u64),
                     false -> len
-                }
-        }
+                } }
     }
 }
 
@@ -328,11 +372,17 @@ machine slice_all_zero(
     transition start == end {
         true -> true,
         false ->
-            match bytes[start] == 0u8 {
+            slice_all_zero_advance(bytes, start, end)
+    }
+
+    machine slice_all_zero_advance(bytes: @[u8], start: u64, end: u64) -> bool8
+    requires start <= end, end <= bytes.length
+    reaches none
+    terminates by end - start
+        requires start != end { transition bytes[start] == 0u8 {
                 true -> slice_all_zero(bytes, start + 1u64, end),
                 false -> false
-            }
-    }
+            } }
 }
 
 machine add_section(
@@ -341,14 +391,15 @@ machine add_section(
 ) -> bool8
     reaches none {
     let slot_index: u64 = sections.count;
-    transition slot_index < MAX_SECTIONS {
+    let outcome: bool8 = match slot_index < MAX_SECTIONS {
         false -> false,
         true -> {
             sections.items[slot_index] = entry;
             sections.count = slot_index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine parse_pe(
@@ -357,7 +408,7 @@ machine parse_pe(
 ) -> bool8
     reaches none {
     sections.count = 0u64;
-    match read_u16_le(data, 0u64) {
+    let outcome: bool8 = match read_u16_le(data, 0u64) {
         U16Read::OutOfBounds -> false,
         U16Read::Ok { value as mz } ->
             match mz == 0x5A4Du16 {
@@ -367,7 +418,7 @@ machine parse_pe(
                         U32Read::OutOfBounds -> false,
                         U32Read::Ok { value as pe_u32 } -> {
                             let pe: u64 = pe_u32 as u64;
-                            transition pe >= 0x40u64 && data.length >= 4u64 && pe <= data.length - 4u64 {
+                            match pe >= 0x40u64 && data.length >= 4u64 && pe <= data.length - 4u64 {
                                 false -> false,
                                 true ->
                                     match bytes_eq(@data [pe..pe + 4u64], "PE\x00\x00") {
@@ -378,7 +429,8 @@ machine parse_pe(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine parse_pe_headers(
         data: @[u8],
@@ -386,7 +438,7 @@ machine parse_pe(
         sections: @mutable SectionTable
     ) -> bool8
         reaches none {
-        transition data.length >= 20u64 && coff <= data.length - 20u64 {
+        let outcome: bool8 = match data.length >= 20u64 && coff <= data.length - 20u64 {
             false -> false,
             true -> {
                 let machine_r: U16Read = read_u16_le(data, coff);
@@ -411,7 +463,7 @@ machine parse_pe(
                                                 let is_laa: bool8 = (chars & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0u16;
                                                 let opt_size: u64 = opt_size_u16 as u64;
                                                 let optional: u64 = coff + 20u64;
-                                                transition is_amd64 && is_exec && not_dll && is_laa && opt_size >= 0xF0u64 && opt_size <= data.length
+                                                match is_amd64 && is_exec && not_dll && is_laa && opt_size >= 0xF0u64 && opt_size <= data.length
                                                         && optional <= data.length - opt_size {
                                                     false -> false,
                                                     true -> parse_pe_optional(data, optional, opt_size, section_count_u16 as u64, sections)
@@ -422,7 +474,8 @@ machine parse_pe(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_pe_optional(
@@ -433,13 +486,13 @@ machine parse_pe(
         sections: @mutable SectionTable
     ) -> bool8
         reaches none {
-        transition optional <= data.length && opt_size >= 0xF0u64 && opt_size <= data.length - optional {
+        let outcome: bool8 = match optional <= data.length && opt_size >= 0xF0u64 && opt_size <= data.length - optional {
             false -> false,
             true ->
                 match read_u16_le(data, optional) {
                     U16Read::OutOfBounds -> false,
                     U16Read::Ok { value as magic } -> {
-                        transition magic == PE32_MAGIC {
+                        match magic == PE32_MAGIC {
                             false -> false,
                             true -> {
                                 let entry_rva_r: U32Read = read_u32_le(data, optional +% 16u64);
@@ -470,7 +523,7 @@ machine parse_pe(
                                                                                         let dir_count: u64 = dir_count_u32 as u64;
                                                                                         let table: u64 = optional +% opt_size;
                                                                                         let table_bytes: u64 = section_count *% 40u64;
-                                                                                        transition sec_align > 0u64 && sec_align >= file_align
+                                                                                        match sec_align > 0u64 && sec_align >= file_align
                                                                                                 && dir_count > IMAGE_DIRECTORY_ENTRY_IMPORT && hdr_size <= data.length
                                                                                                 && section_count <= MAX_SECTIONS && table <= data.length
                                                                                                 && table_bytes <= data.length - table {
@@ -506,7 +559,8 @@ machine parse_pe(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_pe_sections(
@@ -540,32 +594,98 @@ machine parse_pe(
             reaches none
             terminates by section_count - index {
             transition index == section_count {
-                true -> {
+                true -> walk_sections_finish(data, section_count, sec_align, img_size, import_rva, sections, index, top_of_image, entry_ok),
+                false -> walk_sections_advance(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok)
+            }
+
+            machine walk_sections_finish(data: @[u8], section_count: u64, sec_align: u64, img_size: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index == section_count {
                     transition top_of_image <= img_size && entry_ok {
                         false -> false,
                         true -> check_pe_imports(data, sections, import_rva)
                     }
-                },
-                false -> {
+                }
+
+            machine walk_sections_advance(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count {
                     let base: u64 = table +% (40u64 *% index);
                     transition data.length >= 40u64 && base <= data.length - 40u64 {
                         false -> false,
-                        true -> {
+                        true -> walk_sections_step_2(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base)
+                    }
+
+                    machine walk_sections_step_2(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 {
                             let vspan_r: U32Read = read_u32_le(data, base +% 8u64);
                             let vaddr_r: U32Read = read_u32_le(data, base +% 12u64);
                             let rsize_r: U32Read = read_u32_le(data, base +% 16u64);
                             let roff_r: U32Read = read_u32_le(data, base +% 20u64);
                             let flags_r: U32Read = read_u32_le(data, base +% 36u64);
-                            match vspan_r {
+                            transition vspan_r {
                                 U32Read::Ok { value as vspan_u32 } ->
-                                    match vaddr_r {
+                                    walk_sections_step_3(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base, vspan_u32, flags_r, roff_r, rsize_r, vaddr_r),
+                                _ -> false
+                            }
+
+                            machine walk_sections_step_3(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64, vspan_u32: u32, flags_r: U32Read, roff_r: U32Read, rsize_r: U32Read, vaddr_r: U32Read) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 { transition vaddr_r {
                                         U32Read::Ok { value as vaddr_u32 } ->
-                                            match rsize_r {
+                                            walk_sections_step_4(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base, vspan_u32, flags_r, roff_r, rsize_r, vaddr_u32),
+                                        _ -> false
+                                    }
+
+                        machine walk_sections_step_4(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64, vspan_u32: u32, flags_r: U32Read, roff_r: U32Read, rsize_r: U32Read, vaddr_u32: u32) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 { transition rsize_r {
                                                 U32Read::Ok { value as rsize_u32 } ->
-                                                    match roff_r {
+                                                    walk_sections_step_5(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base, vspan_u32, flags_r, roff_r, vaddr_u32, rsize_u32),
+                                                _ -> false
+                                            }
+
+                        machine walk_sections_step_5(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64, vspan_u32: u32, flags_r: U32Read, roff_r: U32Read, vaddr_u32: u32, rsize_u32: u32) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 { transition roff_r {
                                                         U32Read::Ok { value as roff_u32 } ->
-                                                            match flags_r {
-                                                                U32Read::Ok { value as flags_u32 } -> {
+                                                            walk_sections_step_6(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base, vspan_u32, flags_r, vaddr_u32, rsize_u32, roff_u32),
+                                                        _ -> false
+                                                    }
+
+                        machine walk_sections_step_6(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64, vspan_u32: u32, flags_r: U32Read, vaddr_u32: u32, rsize_u32: u32, roff_u32: u32) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 { transition flags_r {
+                                                                U32Read::Ok { value as flags_u32 } -> walk_sections_step_7(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, top_of_image, entry_ok, base, vspan_u32, vaddr_u32, rsize_u32, roff_u32, flags_u32),
+                                                                _ -> false
+                                                            }
+
+                        machine walk_sections_step_7(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, top_of_image: u64, entry_ok: bool8, base: u64, vspan_u32: u32, vaddr_u32: u32, rsize_u32: u32, roff_u32: u32, flags_u32: u32) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64 {
                                                                     let vspan: u64 = vspan_u32 as u64;
                                                                     let vaddr: u64 = vaddr_u32 as u64;
                                                                     let rsize: u64 = rsize_u32 as u64;
@@ -590,7 +710,16 @@ machine parse_pe(
                                                                     let next_entry_ok: bool8 = entry_ok || exec_hit;
                                                                     transition (vaddr % sec_align) == 0u64 && roff <= data.length && rsize <= data.length - roff {
                                                                         false -> false,
-                                                                        true -> {
+                                                                        true -> walk_sections_step_8(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, index, base, flags_u32, next_entry_ok, next_top, is_tape, roff, rsize, vaddr, vspan)
+                                                                    }
+
+                                                                    machine walk_sections_step_8(data: @[u8], table: u64, section_count: u64, sec_align: u64, img_size: u64, entry_rva: u64, import_rva: u64, sections: @mutable SectionTable, index: u64, base: u64, flags_u32: u32, next_entry_ok: bool8, next_top: u64, is_tape: bool8, roff: u64, rsize: u64, vaddr: u64, vspan: u64) -> bool8
+            requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
+            reaches none
+            terminates by section_count - index
+                requires index != section_count
+                        requires data.length >= 40u64 && base <= data.length - 40u64
+                                                                        requires (vaddr % sec_align) == 0u64 && roff <= data.length && rsize <= data.length - roff {
                                                                             let added: bool8 = add_section(
                                                                                 sections,
                                                                                 Section {
@@ -602,7 +731,7 @@ machine parse_pe(
                                                                                     flags: flags_u32 as u64
                                                                                 }
                                                                             );
-                                                                            match added {
+                                                                            transition added {
                                                                                 false -> false,
                                                                                 true ->
                                                                                     walk_sections(
@@ -620,22 +749,9 @@ machine parse_pe(
                                                                                     )
                                                                             }
                                                                         }
-                                                                    }
-                                                                },
-                                                                _ -> false
-                                                            },
-                                                        _ -> false
-                                                    },
-                                                _ -> false
-                                            },
-                                        _ -> false
-                                    },
-                                _ -> false
-                            }
+                                                                } } } } }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -661,14 +777,20 @@ machine parse_pe(
             terminates by count - index {
             transition index == count {
                 true -> U64Read::OutOfBounds,
-                false -> {
+                false -> scan_advance(sections, count, rva, index)
+            }
+
+            machine scan_advance(sections: @SectionTable, count: u64, rva: u64, index: u64) -> U64Read
+            requires count <= MAX_SECTIONS, index <= count
+            reaches none
+            terminates by count - index
+                requires index != count {
                     let sec: Section = sections.items[index];
                     transition sec.address <= rva && rva < sec.address +% sec.raw_size {
                         true -> U64Read::Ok { value: sec.raw_offset +% (rva - sec.address) },
                         false -> scan(sections, count, rva, index + 1u64)
                     }
                 }
-            }
         }
     }
 
@@ -678,7 +800,7 @@ machine parse_pe(
         import_rva: u64
     ) -> bool8
         reaches none {
-        transition import_rva == 0u64 {
+        let outcome: bool8 = match import_rva == 0u64 {
             true -> false,
             false ->
                 match rva_to_offset(sections, import_rva) {
@@ -689,7 +811,8 @@ machine parse_pe(
                         ok && found_mask[0] == 0x3Fu32
                     }
                 }
-        }
+        };
+        outcome
 
         machine walk_descriptors(
             data: @[u8],
@@ -702,37 +825,105 @@ machine parse_pe(
             terminates by remaining {
             transition remaining == 0u64 {
                 true -> false,
-                false -> {
+                false -> walk_descriptors_advance(data, sections, cursor, found_mask, remaining)
+            }
+
+            machine walk_descriptors_advance(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 {
                     let lookup_r: U32Read = read_u32_le(data, cursor);
                     let name_r: U32Read = read_u32_le(data, cursor +% 12u64);
                     let thunk_r: U32Read = read_u32_le(data, cursor +% 16u64);
-                    match lookup_r {
+                    transition lookup_r {
                         U32Read::Ok { value as lookup_rva } ->
-                            match name_r {
+                            walk_descriptors_step_2(data, sections, cursor, found_mask, remaining, lookup_rva, thunk_r, name_r),
+                        _ -> false
+                    }
+
+                    machine walk_descriptors_step_2(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, thunk_r: U32Read, name_r: U32Read) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 { transition name_r {
                                 U32Read::Ok { value as name_rva } ->
-                                    match thunk_r {
-                                        U32Read::Ok { value as thunk_rva } -> {
+                                    walk_descriptors_step_3(data, sections, cursor, found_mask, remaining, lookup_rva, thunk_r, name_rva),
+                                _ -> false
+                            }
+
+                machine walk_descriptors_step_3(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, thunk_r: U32Read, name_rva: u32) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 { transition thunk_r {
+                                        U32Read::Ok { value as thunk_rva } -> walk_descriptors_step_4(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, thunk_rva),
+                                        _ -> false
+                                    }
+
+                machine walk_descriptors_step_4(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, thunk_rva: u32) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 {
                                             transition lookup_rva == 0u32 && name_rva == 0u32 {
                                                 true -> true,
                                                 false ->
-                                                    match rva_to_offset(sections, name_rva as u64) {
+                                                    walk_descriptors_step_5(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, thunk_rva)
+                                            }
+
+                                            machine walk_descriptors_step_5(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, thunk_rva: u32) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                                requires !(lookup_rva == 0u32 && name_rva == 0u32) { let selected_branch: U64Read = rva_to_offset(sections, name_rva as u64);
+                                                transition selected_branch {
                                                         U64Read::OutOfBounds -> false,
                                                         U64Read::Ok { value as dll_off } ->
-                                                            match read_cstring(data, dll_off) {
+                                                            walk_descriptors_step_6(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, thunk_rva, dll_off)
+                                                    }
+
+                                                machine walk_descriptors_step_6(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, thunk_rva: u32, dll_off: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                                requires !(lookup_rva == 0u32 && name_rva == 0u32) { let selected_branch: CStrSpan = read_cstring(data, dll_off);
+                                                transition selected_branch {
                                                                 CStrSpan::OutOfBounds -> false,
-                                                                CStrSpan::Ok { start, end } -> {
+                                                                CStrSpan::Ok { start, end } -> walk_descriptors_step_7(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, thunk_rva, end, start)
+                                                            }
+
+                                                machine walk_descriptors_step_7(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, thunk_rva: u32, end: u64, start: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                                requires !(lookup_rva == 0u32 && name_rva == 0u32) {
                                                                     transition start <= end && end <= data.length {
                                                                         false -> false,
-                                                                        true -> {
+                                                                        true -> walk_descriptors_step_8(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, thunk_rva, end, start)
+                                                                    }
+
+                                                                    machine walk_descriptors_step_8(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, thunk_rva: u32, end: u64, start: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                                requires !(lookup_rva == 0u32 && name_rva == 0u32)
+                                                                        requires start <= end && end <= data.length {
                                                                             let is_k32: bool8 = bytes_eq_ci(@data [start..end], "kernel32.dll");
                                                                             let table_rva: u64 = match lookup_rva != 0u32 {
                                                                                 true -> lookup_rva as u64,
                                                                                 false -> thunk_rva as u64
                                                                             };
-                                                                            match rva_to_offset(sections, table_rva) {
+                                                                            let selected_branch: U64Read = rva_to_offset(sections, table_rva);
+                                                                            transition selected_branch {
                                                                                 U64Read::OutOfBounds -> false,
-                                                                                U64Read::Ok { value as table_off } -> {
-                                                                                    match walk_thunks(data, sections, table_off, is_k32, found_mask, 4096u64) {
+                                                                                U64Read::Ok { value as table_off } -> walk_descriptors_step_9(data, sections, cursor, found_mask, remaining, lookup_rva, name_rva, end, start, table_off, is_k32)
+                                                                            }
+
+                                                                            machine walk_descriptors_step_9(data: @[u8], sections: @SectionTable, cursor: u64, found_mask: @mutable [u32; 1], remaining: u64, lookup_rva: u32, name_rva: u32, end: u64, start: u64, table_off: u64, is_k32: bool8) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                                requires !(lookup_rva == 0u32 && name_rva == 0u32)
+                                                                        requires start <= end && end <= data.length {
+                                                                                    let selected_branch: bool8 = walk_thunks(data, sections, table_off, is_k32, found_mask, 4096u64);
+                                                                                    transition selected_branch {
                                                                                         false -> false,
                                                                                         true ->
                                                                                             walk_descriptors(
@@ -744,22 +935,10 @@ machine parse_pe(
                                                                                             )
                                                                                     }
                                                                                 }
-                                                                            }
                                                                         }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                        },
-                                        _ -> false
-                                    },
-                                _ -> false
-                            },
-                        _ -> false
-                    }
+                                                                } } }
+                                        } } }
                 }
-            }
         }
 
         machine walk_thunks(
@@ -775,40 +954,88 @@ machine parse_pe(
             transition remaining == 0u64 {
                 true -> false,
                 false ->
-                    match read_u64_le(data, cursor) {
+                    walk_thunks_advance(data, sections, cursor, is_k32, found_mask, remaining)
+            }
+
+            machine walk_thunks_advance(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 { let selected_branch: U64Read = read_u64_le(data, cursor);
+                transition selected_branch {
                         U64Read::OutOfBounds -> false,
-                        U64Read::Ok { value as entry } -> {
+                        U64Read::Ok { value as entry } -> walk_thunks_step_2(data, sections, cursor, is_k32, found_mask, remaining, entry)
+                    }
+
+                machine walk_thunks_step_2(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64 {
                             transition entry == 0u64 {
                                 true -> true,
-                                false -> {
+                                false -> walk_thunks_step_3(data, sections, cursor, is_k32, found_mask, remaining, entry)
+                            }
+
+                            machine walk_thunks_step_3(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                requires entry > 0u64 {
                                     transition (entry & 0x8000000000000000u64) != 0u64 {
                                         true -> walk_thunks(data, sections, cursor +% 8u64, is_k32, found_mask, remaining - 1u64),
                                         false ->
-                                            match rva_to_offset(sections, entry & 0x7FFFFFFFu64) {
+                                            walk_thunks_step_4(data, sections, cursor, is_k32, found_mask, remaining, entry)
+                                    }
+
+                                    machine walk_thunks_step_4(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                requires entry > 0u64
+                                        requires (entry & 0x8000000000000000u64) == 0u64 { let selected_branch: U64Read = rva_to_offset(sections, entry & 0x7FFFFFFFu64);
+                                        transition selected_branch {
                                                 U64Read::OutOfBounds -> false,
                                                 U64Read::Ok { value as hint_off } ->
-                                                    match read_cstring(data, hint_off +% 2u64) {
+                                                    walk_thunks_step_5(data, sections, cursor, is_k32, found_mask, remaining, entry, hint_off)
+                                            }
+
+                                        machine walk_thunks_step_5(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64, hint_off: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                requires entry > 0u64
+                                        requires (entry & 0x8000000000000000u64) == 0u64 { let selected_branch: CStrSpan = read_cstring(data, hint_off +% 2u64);
+                                        transition selected_branch {
                                                         CStrSpan::OutOfBounds -> false,
-                                                        CStrSpan::Ok { start, end } -> {
+                                                        CStrSpan::Ok { start, end } -> walk_thunks_step_6(data, sections, cursor, is_k32, found_mask, remaining, entry, end, start)
+                                                    }
+
+                                        machine walk_thunks_step_6(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64, end: u64, start: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                requires entry > 0u64
+                                        requires (entry & 0x8000000000000000u64) == 0u64 {
                                                             transition start <= end && end <= data.length {
                                                                 false -> false,
-                                                                true -> {
+                                                                true -> walk_thunks_step_7(data, sections, cursor, is_k32, found_mask, remaining, entry, end, start)
+                                                            }
+
+                                                            machine walk_thunks_step_7(data: @[u8], sections: @SectionTable, cursor: u64, is_k32: bool8, found_mask: @mutable [u32; 1], remaining: u64, entry: u64, end: u64, start: u64) -> bool8
+            reaches none
+            terminates by remaining
+                requires remaining > 0u64
+                                requires entry > 0u64
+                                        requires (entry & 0x8000000000000000u64) == 0u64
+                                                                requires start <= end && end <= data.length {
                                                                     match is_k32 {
                                                                         true -> record_kernel32_symbol(@data [start..end], found_mask),
                                                                         false -> {}
                                                                     };
                                                                     walk_thunks(data, sections, cursor +% 8u64, is_k32, found_mask, remaining - 1u64)
                                                                 }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
+                                                        } } }
                                 }
-                            }
-                        }
-                    }
-            }
+                        } }
         }
 
         machine record_kernel32_symbol(
@@ -857,7 +1084,7 @@ machine parse_macho(
     let ftype_r: U32Read = read_u32_le(data, 12u64);
     let ncmds_r: U32Read = read_u32_le(data, 16u64);
     let cmdsize_r: U32Read = read_u32_le(data, 20u64);
-    match magic_r {
+    let outcome: bool8 = match magic_r {
         U32Read::Ok { value as magic } ->
             match cpu_r {
                 U32Read::Ok { value as cpu } ->
@@ -868,7 +1095,7 @@ machine parse_macho(
                                     match cmdsize_r {
                                         U32Read::Ok { value as cmdsize_u32 } -> {
                                             let cmdsize: u64 = cmdsize_u32 as u64;
-                                            transition magic == MACHO_MAGIC_64 && cpu == CPU_TYPE_ARM64 && ftype == MH_EXECUTE && data.length >= 32u64
+                                            match magic == MACHO_MAGIC_64 && cpu == CPU_TYPE_ARM64 && ftype == MH_EXECUTE && data.length >= 32u64
                                                     && cmdsize <= data.length - 32u64 {
                                                 false -> false,
                                                 true ->
@@ -897,7 +1124,8 @@ machine parse_macho(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 
     machine walk_commands(
         data: @[u8],
@@ -918,16 +1146,49 @@ machine parse_macho(
         terminates by remaining {
         transition remaining == 0u64 {
             true -> finish_macho(data, sections, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill),
-            false -> {
+            false -> walk_commands_finish(data, cursor, commands_end, remaining, sections, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill)
+        }
+
+        machine walk_commands_finish(data: @[u8], cursor: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64 {
                 transition commands_end - cursor >= 8u64 {
                     false -> false,
-                    true -> {
+                    true -> walk_commands_step_2(data, cursor, commands_end, remaining, sections, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill)
+                }
+
+                machine walk_commands_step_2(data: @[u8], cursor: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64
+                    requires commands_end - cursor >= 8u64 {
                         let cmd_r: U32Read = read_u32_le(data, cursor);
                         let size_read: U32Read = read_u32_le(data, cursor +% 4u64);
-                        match cmd_r {
+                        transition cmd_r {
                             U32Read::Ok { value as cmd } ->
-                                match size_read {
-                                    U32Read::Ok { value as command_size_u32 } -> {
+                                walk_commands_step_3(data, cursor, commands_end, remaining, sections, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, cmd, size_read),
+                            _ -> false
+                        }
+
+                        machine walk_commands_step_3(data: @[u8], cursor: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, cmd: u32, size_read: U32Read) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64
+                    requires commands_end - cursor >= 8u64 { transition size_read {
+                                    U32Read::Ok { value as command_size_u32 } -> walk_commands_step_4(data, cursor, commands_end, remaining, sections, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, cmd, command_size_u32),
+                                    _ -> false
+                                }
+
+                    machine walk_commands_step_4(data: @[u8], cursor: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, cmd: u32, command_size_u32: u32) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64
+                    requires commands_end - cursor >= 8u64 {
                                         let command_size: u64 = command_size_u32 as u64;
                                         transition command_size >= 8u64 && command_size <= commands_end - cursor {
                                             false -> false,
@@ -949,15 +1210,9 @@ machine parse_macho(
                                                     has_zerofill
                                                 )
                                         }
-                                    },
-                                    _ -> false
-                                },
-                            _ -> false
-                        }
+                                    } }
                     }
-                }
             }
-        }
     }
 
     machine step_command(
@@ -981,28 +1236,82 @@ machine parse_macho(
         terminates by remaining {
         let next_cursor: u64 = cursor + command_size;
         transition cmd == LC_SEGMENT_64 {
-            true -> {
+            true -> step_command_finish(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor),
+            false -> step_command_finish_2(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor)
+        }
+
+        machine step_command_finish(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64 {
                 transition command_size >= 72u64 {
                     false -> false,
-                    true -> {
+                    true -> step_command_step_2(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor)
+                }
+
+                machine step_command_step_2(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64
+                    requires command_size >= 72u64 {
                         let foff_r: U64Read = read_u64_le(data, cursor +% 40u64);
                         let fsize_r: U64Read = read_u64_le(data, cursor +% 48u64);
                         let nsects_r: U32Read = read_u32_le(data, cursor +% 64u64);
-                        match foff_r {
+                        transition foff_r {
                             U64Read::Ok { value as foff } ->
-                                match fsize_r {
+                                step_command_step_6(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, foff, nsects_r, fsize_r),
+                            _ -> false
+                        }
+
+                        machine step_command_step_6(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, foff: u64, nsects_r: U32Read, fsize_r: U64Read) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64
+                    requires command_size >= 72u64 { transition fsize_r {
                                     U64Read::Ok { value as fsize } ->
-                                        match nsects_r {
-                                            U32Read::Ok { value as nsects_u32 } -> {
+                                        step_command_step_8(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, foff, nsects_r, fsize),
+                                    _ -> false
+                                }
+
+                    machine step_command_step_8(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, foff: u64, nsects_r: U32Read, fsize: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64
+                    requires command_size >= 72u64 { transition nsects_r {
+                                            U32Read::Ok { value as nsects_u32 } -> step_command_step_10(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, foff, fsize, nsects_u32),
+                                            _ -> false
+                                        }
+
+                    machine step_command_step_10(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, foff: u64, fsize: u64, nsects_u32: u32) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64
+                    requires command_size >= 72u64 {
                                                 let nsects: u64 = nsects_u32 as u64;
                                                 let sect_base: u64 = cursor +% 72u64;
                                                 let sect_bytes: u64 = nsects *% 80u64;
                                                 transition foff <= data.length && fsize <= data.length - foff && nsects <= MAX_SECTIONS && sect_base <= commands_end
                                                         && sect_bytes <= commands_end - sect_base {
                                                     false -> false,
-                                                    true -> {
+                                                    true -> step_command_step_11(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, foff, fsize, sect_bytes, sect_base, nsects)
+                                                }
+
+                                                machine step_command_step_11(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, foff: u64, fsize: u64, sect_bytes: u64, sect_base: u64, nsects: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd == LC_SEGMENT_64
+                    requires command_size >= 72u64
+                                                    requires foff <= data.length && fsize <= data.length - foff && nsects <= MAX_SECTIONS && sect_base <= commands_end
+                                                        && sect_bytes <= commands_end - sect_base {
                                                         mutable zf: [bool8; 1] = [has_zerofill];
-                                                        match parse_macho_sections(data, sect_base, nsects, sections, @mutable zf, 0u64) {
+                                                        let selected_branch: bool8 = parse_macho_sections(data, sect_base, nsects, sections, @mutable zf, 0u64);
+                                                        transition selected_branch {
                                                             false -> false,
                                                             true ->
                                                                 walk_commands(
@@ -1021,21 +1330,28 @@ machine parse_macho(
                                                                 )
                                                         }
                                                     }
-                                                }
-                                            },
-                                            _ -> false
-                                        },
-                                    _ -> false
-                                },
-                            _ -> false
-                        }
+                                            } } }
                     }
-                }
-            },
-            false -> {
+            }
+
+        machine step_command_finish_2(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64 {
                 transition cmd == LC_MAIN {
-                    true -> {
-                        match read_u64_le(data, cursor +% 8u64) {
+                    true -> step_command_step_2(data, cursor, command_size, commands_end, remaining, sections, cmd, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor),
+                    false -> step_command_step_3(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor)
+                }
+
+                machine step_command_step_2(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd == LC_MAIN {
+                        let selected_branch: U64Read = read_u64_le(data, cursor +% 8u64);
+                        transition selected_branch {
                             U64Read::OutOfBounds -> false,
                             U64Read::Ok { value as eoff } ->
                                 walk_commands(
@@ -1053,15 +1369,41 @@ machine parse_macho(
                                     has_zerofill
                                 )
                         }
-                    },
-                    false -> {
+                    }
+
+                machine step_command_step_3(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN {
                         transition cmd == LC_CODE_SIGNATURE {
-                            true -> {
+                            true -> step_command_step_4(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_libsystem, has_zerofill, next_cursor),
+                            false -> step_command_step_5(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor)
+                        }
+
+                        machine step_command_step_4(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd == LC_CODE_SIGNATURE {
                                 let soff_r: U32Read = read_u32_le(data, cursor +% 8u64);
                                 let ssz_r: U32Read = read_u32_le(data, cursor +% 12u64);
-                                match soff_r {
+                                transition soff_r {
                                     U32Read::Ok { value as soff } ->
-                                        match ssz_r {
+                                        step_command_step_7(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_libsystem, has_zerofill, next_cursor, soff, ssz_r),
+                                    _ -> false
+                                }
+
+                                machine step_command_step_7(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, soff: u32, ssz_r: U32Read) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd == LC_CODE_SIGNATURE { transition ssz_r {
                                             U32Read::Ok { value as ssz } ->
                                                 walk_commands(
                                                     data,
@@ -1078,11 +1420,16 @@ machine parse_macho(
                                                     has_zerofill
                                                 ),
                                             _ -> false
-                                        },
-                                    _ -> false
-                                }
-                            },
-                            false -> {
+                                        } }
+                            }
+
+                        machine step_command_step_5(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd != LC_CODE_SIGNATURE {
                                 let is_dylib: bool8 = cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB || cmd == LC_LOAD_UPWARD_DYLIB;
                                 transition is_dylib {
                                     false ->
@@ -1101,15 +1448,58 @@ machine parse_macho(
                                             has_zerofill
                                         ),
                                     true ->
-                                        match read_u32_le(data, cursor +% 8u64) {
+                                        step_command_step_6(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, is_dylib)
+                                }
+
+                                machine step_command_step_6(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, is_dylib: bool8) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd != LC_CODE_SIGNATURE
+                                    requires is_dylib { let selected_branch: U32Read = read_u32_le(data, cursor +% 8u64);
+                                    transition selected_branch {
                                             U32Read::OutOfBounds -> false,
                                             U32Read::Ok { value as name_off } ->
-                                                match read_cstring(data, cursor +% (name_off as u64)) {
+                                                step_command_step_9(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, is_dylib, name_off)
+                                        }
+
+                                    machine step_command_step_9(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, is_dylib: bool8, name_off: u32) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd != LC_CODE_SIGNATURE
+                                    requires is_dylib { let selected_branch: CStrSpan = read_cstring(data, cursor +% (name_off as u64));
+                                    transition selected_branch {
                                                     CStrSpan::OutOfBounds -> false,
-                                                    CStrSpan::Ok { start, end } -> {
+                                                    CStrSpan::Ok { start, end } -> step_command_step_11(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, is_dylib, end, start)
+                                                }
+
+                                    machine step_command_step_11(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, is_dylib: bool8, end: u64, start: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd != LC_CODE_SIGNATURE
+                                    requires is_dylib {
                                                         transition start <= end && end <= data.length {
                                                             false -> false,
-                                                            true -> {
+                                                            true -> step_command_step_12(data, cursor, command_size, commands_end, remaining, sections, cmd, has_entry, entry_offset, has_sig, sig_offset, sig_size, has_libsystem, has_zerofill, next_cursor, is_dylib, end, start)
+                                                        }
+
+                                                        machine step_command_step_12(data: @[u8], cursor: u64, command_size: u64, commands_end: u64, remaining: u64, sections: @mutable SectionTable, cmd: u32, has_entry: bool8, entry_offset: u64, has_sig: bool8, sig_offset: u64, sig_size: u64, has_libsystem: bool8, has_zerofill: bool8, next_cursor: u64, is_dylib: bool8, end: u64, start: u64) -> bool8
+        requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
+        reaches none
+        terminates by remaining
+            requires cmd != LC_SEGMENT_64
+                    requires cmd != LC_MAIN
+                            requires cmd != LC_CODE_SIGNATURE
+                                    requires is_dylib
+                                                            requires start <= end && end <= data.length {
                                                                 let next_lib: bool8 = has_libsystem || bytes_contains(@data [start..end], "libSystem");
                                                                 walk_commands(
                                                                     data,
@@ -1126,17 +1516,10 @@ machine parse_macho(
                                                                     has_zerofill
                                                                 )
                                                             }
-                                                        }
-                                                    }
-                                                }
-                                        }
-                                }
+                                                    } } }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine parse_macho_sections(
@@ -1152,23 +1535,74 @@ machine parse_macho(
         terminates by nsects - index {
         transition index == nsects {
             true -> true,
-            false -> {
+            false -> parse_macho_sections_advance(data, sect_base, nsects, sections, has_zerofill, index)
+        }
+
+        machine parse_macho_sections_advance(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects {
                 let base: u64 = sect_base +% (80u64 *% index);
                 transition data.length >= 80u64 && base <= data.length - 80u64 {
                     false -> false,
-                    true -> {
+                    true -> parse_macho_sections_step_2(data, sect_base, nsects, sections, has_zerofill, index, base)
+                }
+
+                machine parse_macho_sections_step_2(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64, base: u64) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects
+                    requires data.length >= 80u64 && base <= data.length - 80u64 {
                         let addr_r: U64Read = read_u64_le(data, base +% 32u64);
                         let span_r: U64Read = read_u64_le(data, base +% 40u64);
                         let roff_r: U32Read = read_u32_le(data, base +% 48u64);
                         let flags_r: U32Read = read_u32_le(data, base +% 64u64);
-                        match addr_r {
+                        transition addr_r {
                             U64Read::Ok { value as addr } ->
-                                match span_r {
+                                parse_macho_sections_step_3(data, sect_base, nsects, sections, has_zerofill, index, base, addr, flags_r, roff_r, span_r),
+                            _ -> false
+                        }
+
+                        machine parse_macho_sections_step_3(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64, base: u64, addr: u64, flags_r: U32Read, roff_r: U32Read, span_r: U64Read) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects
+                    requires data.length >= 80u64 && base <= data.length - 80u64 { transition span_r {
                                     U64Read::Ok { value as span } ->
-                                        match roff_r {
+                                        parse_macho_sections_step_4(data, sect_base, nsects, sections, has_zerofill, index, base, addr, flags_r, roff_r, span),
+                                    _ -> false
+                                }
+
+                    machine parse_macho_sections_step_4(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64, base: u64, addr: u64, flags_r: U32Read, roff_r: U32Read, span: u64) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects
+                    requires data.length >= 80u64 && base <= data.length - 80u64 { transition roff_r {
                                             U32Read::Ok { value as roff_u32 } ->
-                                                match flags_r {
-                                                    U32Read::Ok { value as flags_u32 } -> {
+                                                parse_macho_sections_step_5(data, sect_base, nsects, sections, has_zerofill, index, base, addr, flags_r, span, roff_u32),
+                                            _ -> false
+                                        }
+
+                    machine parse_macho_sections_step_5(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64, base: u64, addr: u64, flags_r: U32Read, span: u64, roff_u32: u32) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects
+                    requires data.length >= 80u64 && base <= data.length - 80u64 { transition flags_r {
+                                                    U32Read::Ok { value as flags_u32 } -> parse_macho_sections_step_6(data, sect_base, nsects, sections, has_zerofill, index, base, addr, span, roff_u32, flags_u32),
+                                                    _ -> false
+                                                }
+
+                    machine parse_macho_sections_step_6(data: @[u8], sect_base: u64, nsects: u64, sections: @mutable SectionTable, has_zerofill: @mutable [bool8; 1], index: u64, base: u64, addr: u64, span: u64, roff_u32: u32, flags_u32: u32) -> bool8
+        requires nsects <= MAX_SECTIONS, index <= nsects
+        reaches none
+        terminates by nsects - index
+            requires index != nsects
+                    requires data.length >= 80u64 && base <= data.length - 80u64 {
                                                         let stype: u32 = flags_u32 & 0xFFu32;
                                                         let rsize: u64 = match stype == SECTION_TYPE_ZEROFILL {
                                                             true -> 0u64,
@@ -1193,23 +1627,13 @@ machine parse_macho(
                                                                 flags: flags_u32 as u64
                                                             }
                                                         );
-                                                        match added {
+                                                        transition added {
                                                             false -> false,
                                                             true -> parse_macho_sections(data, sect_base, nsects, sections, has_zerofill, index + 1u64)
                                                         }
-                                                    },
-                                                    _ -> false
-                                                },
-                                            _ -> false
-                                        },
-                                    _ -> false
-                                },
-                            _ -> false
-                        }
+                                                    } } } }
                     }
-                }
             }
-        }
     }
 
     machine finish_macho(
@@ -1251,17 +1675,23 @@ machine parse_macho(
             terminates by count - index {
             transition index == count {
                 true -> false,
-                false -> {
+                false -> macho_entry_in_exec_advance(sections, count, entry_offset, index)
+            }
+
+            machine macho_entry_in_exec_advance(sections: @SectionTable, count: u64, entry_offset: u64, index: u64) -> bool8
+            requires count <= MAX_SECTIONS, index <= count
+            reaches none
+            terminates by count - index
+                requires index != count {
                     let sec: Section = sections.items[index];
                     let exec_mask: u64 = (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS) as u64;
                     let is_exec: bool8 = (sec.flags & exec_mask) != 0u64;
                     let in_range: bool8 = sec.raw_offset <= entry_offset && entry_offset < sec.raw_offset +% sec.raw_size;
-                    match is_exec && in_range {
+                    transition is_exec && in_range {
                         true -> true,
                         false -> macho_entry_in_exec(sections, count, entry_offset, index + 1u64)
                     }
                 }
-            }
         }
     }
 }
@@ -1272,7 +1702,7 @@ machine parse_elf(
 ) -> bool8
     reaches none {
     sections.count = 0u64;
-    transition data.length >= 64u64 {
+    let outcome: bool8 = match data.length >= 64u64 {
         false -> false,
         true ->
             match bytes_eq(@data [0..4], "\x7fELF") && data [4] == ELFCLASS64 && data [5] == ELFDATA2LSB {
@@ -1321,7 +1751,7 @@ machine parse_elf(
                                                                                                     let ok_bounds: bool8 = phoff <= data.length
                                                                                                         && ph_bytes <= data.length - phoff && shoff <= data.length
                                                                                                         && sh_bytes <= data.length - shoff;
-                                                                                                    transition ok_hdr && ok_bounds {
+                                                                                                    match ok_hdr && ok_bounds {
                                                                                                         false -> false,
                                                                                                         true ->
                                                                                                             parse_elf_body(
@@ -1360,7 +1790,8 @@ machine parse_elf(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine parse_elf_body(
         data: @[u8],
@@ -1396,42 +1827,128 @@ machine parse_elf(
             terminates by phnum - index {
             transition index == phnum {
                 true -> entry_ok,
-                false -> {
+                false -> walk_phdrs_advance(data, entry, phoff, phent, phnum, index, entry_ok)
+            }
+
+            machine walk_phdrs_advance(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum {
                     let base: u64 = phoff +% (phent *% index);
                     transition data.length >= 56u64 && base <= data.length - 56u64 {
                         false -> false,
-                        true -> {
+                        true -> walk_phdrs_step_2(data, entry, phoff, phent, phnum, index, entry_ok, base)
+                    }
+
+                    machine walk_phdrs_step_2(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 {
                             let ptype_r: U32Read = read_u32_le(data, base);
                             let pflags_r: U32Read = read_u32_le(data, base +% 4u64);
                             let poff_r: U64Read = read_u64_le(data, base +% 8u64);
                             let pvaddr_r: U64Read = read_u64_le(data, base +% 16u64);
                             let pfilesz_r: U64Read = read_u64_le(data, base +% 32u64);
                             let pmemsz_r: U64Read = read_u64_le(data, base +% 40u64);
-                            match ptype_r {
+                            transition ptype_r {
                                 U32Read::Ok { value as ptype } ->
-                                    match pflags_r {
+                                    walk_phdrs_step_3(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pmemsz_r, pfilesz_r, pvaddr_r, poff_r, pflags_r),
+                                _ -> false
+                            }
+
+                            machine walk_phdrs_step_3(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pmemsz_r: U64Read, pfilesz_r: U64Read, pvaddr_r: U64Read, poff_r: U64Read, pflags_r: U32Read) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 { transition pflags_r {
                                         U32Read::Ok { value as pflags } ->
-                                            match poff_r {
+                                            walk_phdrs_step_4(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pmemsz_r, pfilesz_r, pvaddr_r, poff_r, pflags),
+                                        _ -> false
+                                    }
+
+                        machine walk_phdrs_step_4(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pmemsz_r: U64Read, pfilesz_r: U64Read, pvaddr_r: U64Read, poff_r: U64Read, pflags: u32) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 { transition poff_r {
                                                 U64Read::Ok { value as poff } ->
-                                                    match pvaddr_r {
+                                                    walk_phdrs_step_5(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pmemsz_r, pfilesz_r, pvaddr_r, pflags, poff),
+                                                _ -> false
+                                            }
+
+                        machine walk_phdrs_step_5(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pmemsz_r: U64Read, pfilesz_r: U64Read, pvaddr_r: U64Read, pflags: u32, poff: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 { transition pvaddr_r {
                                                         U64Read::Ok { value as pvaddr } ->
-                                                            match pfilesz_r {
+                                                            walk_phdrs_step_6(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pmemsz_r, pfilesz_r, pflags, poff, pvaddr),
+                                                        _ -> false
+                                                    }
+
+                        machine walk_phdrs_step_6(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pmemsz_r: U64Read, pfilesz_r: U64Read, pflags: u32, poff: u64, pvaddr: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 { transition pfilesz_r {
                                                                 U64Read::Ok { value as pfilesz } ->
-                                                                    match pmemsz_r {
-                                                                        U64Read::Ok { value as pmemsz } -> {
+                                                                    walk_phdrs_step_7(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pmemsz_r, pflags, poff, pvaddr, pfilesz),
+                                                                _ -> false
+                                                            }
+
+                        machine walk_phdrs_step_7(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pmemsz_r: U64Read, pflags: u32, poff: u64, pvaddr: u64, pfilesz: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 { transition pmemsz_r {
+                                                                        U64Read::Ok { value as pmemsz } -> walk_phdrs_step_8(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pflags, poff, pvaddr, pfilesz, pmemsz),
+                                                                        _ -> false
+                                                                    }
+
+                        machine walk_phdrs_step_8(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pflags: u32, poff: u64, pvaddr: u64, pfilesz: u64, pmemsz: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 {
                                                                             transition ptype == PT_INTERP || ptype == PT_DYNAMIC {
                                                                                 true -> false,
-                                                                                false -> {
+                                                                                false -> walk_phdrs_step_9(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pflags, poff, pvaddr, pfilesz, pmemsz)
+                                                                            }
+
+                                                                            machine walk_phdrs_step_9(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pflags: u32, poff: u64, pvaddr: u64, pfilesz: u64, pmemsz: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64 {
                                                                                     transition ptype == PT_LOAD {
                                                                                         false ->
                                                                                             walk_phdrs(data, entry, phoff, phent, phnum, index + 1u64, entry_ok),
-                                                                                        true -> {
+                                                                                        true -> walk_phdrs_step_10(data, entry, phoff, phent, phnum, index, entry_ok, base, ptype, pflags, poff, pvaddr, pfilesz, pmemsz)
+                                                                                    }
+
+                                                                                    machine walk_phdrs_step_10(data: @[u8], entry: u64, phoff: u64, phent: u64, phnum: u64, index: u64, entry_ok: bool8, base: u64, ptype: u32, pflags: u32, poff: u64, pvaddr: u64, pfilesz: u64, pmemsz: u64) -> bool8
+            requires index <= phnum
+            reaches none
+            terminates by phnum - index
+                requires index != phnum
+                        requires data.length >= 56u64 && base <= data.length - 56u64
+                                                                                        requires ptype == PT_LOAD {
                                                                                             let congruent: bool8 = ((poff -% pvaddr) & 0xFFFu64) == 0u64;
                                                                                             let valid_load: bool8 = pfilesz <= pmemsz && poff <= data.length
                                                                                                 && pfilesz <= data.length - poff && congruent;
                                                                                             let exec_hit: bool8 = ((pflags & PF_X) != 0u32) && (pvaddr <= entry
                                                                                                 && entry < pvaddr +% pfilesz);
-                                                                                            match valid_load {
+                                                                                            transition valid_load {
                                                                                                 false -> false,
                                                                                                 true ->
                                                                                                     walk_phdrs(
@@ -1445,26 +1962,10 @@ machine parse_elf(
                                                                                                     )
                                                                                             }
                                                                                         }
-                                                                                    }
                                                                                 }
-                                                                            }
-                                                                        },
-                                                                        _ -> false
-                                                                    },
-                                                                _ -> false
-                                                            },
-                                                        _ -> false
-                                                    },
-                                                _ -> false
-                                            },
-                                        _ -> false
-                                    },
-                                _ -> false
-                            }
+                                                                        } } } } } }
                         }
-                    }
                 }
-            }
         }
 
         machine parse_elf_sections(
@@ -1480,11 +1981,11 @@ machine parse_elf(
             let strtab_base: u64 = shoff +% (shent *% shstr);
             let stroff_r: U64Read = read_u64_le(data, strtab_base +% 0x18u64);
             let strsz_r: U64Read = read_u64_le(data, strtab_base +% 0x20u64);
-            match stroff_r {
+            let outcome: bool8 = match stroff_r {
                 U64Read::Ok { value as strtab_off } ->
                     match strsz_r {
                         U64Read::Ok { value as strtab_size } -> {
-                            transition strtab_off <= data.length && strtab_size <= data.length - strtab_off && shnum <= MAX_SECTIONS {
+                            match strtab_off <= data.length && strtab_size <= data.length - strtab_off && shnum <= MAX_SECTIONS {
                                 false -> false,
                                 true -> walk_shdrs(data, shoff, shent, shnum, strtab_off, sections, 0u64)
                             }
@@ -1492,7 +1993,8 @@ machine parse_elf(
                         _ -> false
                     },
                 _ -> false
-            }
+            };
+            outcome
         }
 
         machine walk_shdrs(
@@ -1509,36 +2011,124 @@ machine parse_elf(
             terminates by shnum - index {
             transition index == shnum {
                 true -> true,
-                false -> {
+                false -> walk_shdrs_advance(data, shoff, shent, shnum, strtab_off, sections, index)
+            }
+
+            machine walk_shdrs_advance(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum {
                     let base: u64 = shoff +% (shent *% index);
                     transition data.length >= 64u64 && base <= data.length - 64u64 {
                         false -> false,
-                        true -> {
+                        true -> walk_shdrs_step_2(data, shoff, shent, shnum, strtab_off, sections, index, base)
+                    }
+
+                    machine walk_shdrs_step_2(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 {
                             let noff_r: U32Read = read_u32_le(data, base);
                             let sflags_r: U64Read = read_u64_le(data, base +% 0x08u64);
                             let saddr_r: U64Read = read_u64_le(data, base +% 0x10u64);
                             let soff_r: U64Read = read_u64_le(data, base +% 0x18u64);
                             let ssz_r: U64Read = read_u64_le(data, base +% 0x20u64);
-                            match noff_r {
+                            transition noff_r {
                                 U32Read::Ok { value as noff_u32 } ->
-                                    match sflags_r {
+                                    walk_shdrs_step_3(data, shoff, shent, shnum, strtab_off, sections, index, base, noff_u32, ssz_r, soff_r, saddr_r, sflags_r),
+                                _ -> false
+                            }
+
+                            machine walk_shdrs_step_3(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, noff_u32: u32, ssz_r: U64Read, soff_r: U64Read, saddr_r: U64Read, sflags_r: U64Read) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 { transition sflags_r {
                                         U64Read::Ok { value as sflags } ->
-                                            match saddr_r {
+                                            walk_shdrs_step_4(data, shoff, shent, shnum, strtab_off, sections, index, base, noff_u32, ssz_r, soff_r, saddr_r, sflags),
+                                        _ -> false
+                                    }
+
+                        machine walk_shdrs_step_4(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, noff_u32: u32, ssz_r: U64Read, soff_r: U64Read, saddr_r: U64Read, sflags: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 { transition saddr_r {
                                                 U64Read::Ok { value as saddr } ->
-                                                    match soff_r {
+                                                    walk_shdrs_step_5(data, shoff, shent, shnum, strtab_off, sections, index, base, noff_u32, ssz_r, soff_r, sflags, saddr),
+                                                _ -> false
+                                            }
+
+                        machine walk_shdrs_step_5(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, noff_u32: u32, ssz_r: U64Read, soff_r: U64Read, sflags: u64, saddr: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 { transition soff_r {
                                                         U64Read::Ok { value as soff } ->
-                                                            match ssz_r {
-                                                                U64Read::Ok { value as ssz } -> {
+                                                            walk_shdrs_step_6(data, shoff, shent, shnum, strtab_off, sections, index, base, noff_u32, ssz_r, sflags, saddr, soff),
+                                                        _ -> false
+                                                    }
+
+                        machine walk_shdrs_step_6(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, noff_u32: u32, ssz_r: U64Read, sflags: u64, saddr: u64, soff: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 { transition ssz_r {
+                                                                U64Read::Ok { value as ssz } -> walk_shdrs_step_7(data, shoff, shent, shnum, strtab_off, sections, index, base, noff_u32, sflags, saddr, soff, ssz),
+                                                                _ -> false
+                                                            }
+
+                        machine walk_shdrs_step_7(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, noff_u32: u32, sflags: u64, saddr: u64, soff: u64, ssz: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 {
                                                                     let name_start: u64 = strtab_off +% (noff_u32 as u64);
-                                                                    match read_cstring(data, name_start) {
+                                                                    let selected_branch: CStrSpan = read_cstring(data, name_start);
+                                                                    transition selected_branch {
                                                                         CStrSpan::OutOfBounds -> false,
-                                                                        CStrSpan::Ok { start, end } -> {
+                                                                        CStrSpan::Ok { start, end } -> walk_shdrs_step_8(data, shoff, shent, shnum, strtab_off, sections, index, base, sflags, saddr, soff, ssz, end, start)
+                                                                    }
+
+                                                                    machine walk_shdrs_step_8(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, sflags: u64, saddr: u64, soff: u64, ssz: u64, end: u64, start: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64 {
                                                                             transition start <= end && end <= data.length {
                                                                                 false -> false,
-                                                                                true -> {
+                                                                                true -> walk_shdrs_step_9(data, shoff, shent, shnum, strtab_off, sections, index, base, sflags, saddr, soff, ssz, end, start)
+                                                                            }
+
+                                                                            machine walk_shdrs_step_9(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, sflags: u64, saddr: u64, soff: u64, ssz: u64, end: u64, start: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64
+                                                                                requires start <= end && end <= data.length {
                                                                                     transition soff <= data.length && ssz <= data.length - soff {
                                                                                         false -> false,
-                                                                                        true -> {
+                                                                                        true -> walk_shdrs_step_10(data, shoff, shent, shnum, strtab_off, sections, index, base, sflags, saddr, soff, ssz, end, start)
+                                                                                    }
+
+                                                                                    machine walk_shdrs_step_10(data: @[u8], shoff: u64, shent: u64, shnum: u64, strtab_off: u64, sections: @mutable SectionTable, index: u64, base: u64, sflags: u64, saddr: u64, soff: u64, ssz: u64, end: u64, start: u64) -> bool8
+            requires shnum <= MAX_SECTIONS, index <= shnum
+            reaches none
+            terminates by shnum - index
+                requires index != shnum
+                        requires data.length >= 64u64 && base <= data.length - 64u64
+                                                                                requires start <= end && end <= data.length
+                                                                                        requires soff <= data.length && ssz <= data.length - soff {
                                                                                             let is_tape: bool8 = bytes_eq(@data [start..end], ".tape")
                                                                                                 || bytes_eq(@data [start..end], "__tape");
                                                                                             let added: bool8 = add_section(
@@ -1552,7 +2142,7 @@ machine parse_elf(
                                                                                                     flags: sflags
                                                                                                 }
                                                                                             );
-                                                                                            match added {
+                                                                                            transition added {
                                                                                                 false -> false,
                                                                                                 true ->
                                                                                                     walk_shdrs(
@@ -1566,26 +2156,11 @@ machine parse_elf(
                                                                                                     )
                                                                                             }
                                                                                         }
-                                                                                    }
                                                                                 }
-                                                                            }
                                                                         }
-                                                                    }
-                                                                },
-                                                                _ -> false
-                                                            },
-                                                        _ -> false
-                                                    },
-                                                _ -> false
-                                            },
-                                        _ -> false
-                                    },
-                                _ -> false
-                            }
+                                                                } } } } }
                         }
-                    }
                 }
-            }
         }
     }
 }
@@ -1615,11 +2190,18 @@ public machine validate_container(
         transition index == count {
             true -> -1i64,
             false ->
-                match sections.items[index].is_tape {
+                find_tape_section_advance(sections, count, index)
+        }
+
+        machine find_tape_section_advance(sections: @SectionTable, count: u64, index: u64) -> i64
+        requires count <= MAX_SECTIONS, index <= count
+        ensures result == -1i64 || (result >= 0i64 && (result as u64) < count)
+        reaches none
+        terminates by count - index
+            requires index != count { transition sections.items[index].is_tape {
                     true -> index as i64,
                     false -> find_tape_section(sections, count, index + 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -1633,11 +2215,17 @@ machine zero_range(
     terminates by end - start {
     transition start == end {
         true -> {},
-        false -> {
+        false -> zero_range_advance(bytes, start, end)
+    }
+
+    machine zero_range_advance(bytes: @mutable [u8], start: u64, end: u64)
+    requires start <= end, end <= bytes.length
+    reaches none
+    terminates by end - start
+        requires start != end {
             bytes[start] = 0u8;
             zero_range(bytes, start + 1u64, end)
         }
-    }
 }
 
 // Mask nondeterministic / signature-coupled Mach-O fields (`LC_UUID`,
@@ -1647,13 +2235,14 @@ public machine normalize_macho_in_place(
     data: @mutable [u8]
 ) -> bool8
     reaches none {
-    transition data.length >= 32u64 {
+    let outcome: bool8 = match data.length >= 32u64 {
         false -> false,
         true -> {
             let ncmds: u32 = |byte_obs|::load_u32_le(data, 16u64);
             walk_norm(data, 32u64, ncmds as u64)
         }
-    }
+    };
+    outcome
 
     machine walk_norm(
         data: @mutable [u8],
@@ -1664,27 +2253,45 @@ public machine normalize_macho_in_place(
         terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
-            false -> {
+            false -> walk_norm_advance(data, off, remaining)
+        }
+
+        machine walk_norm_advance(data: @mutable [u8], off: u64, remaining: u64) -> bool8
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64 {
                 transition data.length >= 8u64 && off <= data.length - 8u64 {
                     false -> false,
-                    true -> {
+                    true -> walk_norm_step_2(data, off, remaining)
+                }
+
+                machine walk_norm_step_2(data: @mutable [u8], off: u64, remaining: u64) -> bool8
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64
+                    requires data.length >= 8u64 && off <= data.length - 8u64 {
                         let cmd: u32 = |byte_obs|::load_u32_le(data, off);
                         let size_u32: u32 = |byte_obs|::load_u32_le(data, off + 4u64);
                         let size: u64 = size_u32 as u64;
                         transition size >= 8u64 && off <= data.length && size <= data.length - off {
                             false -> false,
-                            true -> {
+                            true -> walk_norm_step_3(data, off, remaining, size, cmd)
+                        }
+
+                        machine walk_norm_step_3(data: @mutable [u8], off: u64, remaining: u64, size: u64, cmd: u32) -> bool8
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64
+                    requires data.length >= 8u64 && off <= data.length - 8u64
+                            requires size >= 8u64 && off <= data.length && size <= data.length - off {
                                 let ok: bool8 = apply_norm(data, off, size, cmd);
-                                match ok {
+                                transition ok {
                                     false -> false,
                                     true -> walk_norm(data, off + size, remaining - 1u64)
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine zero_subrange(
@@ -1693,13 +2300,14 @@ public machine normalize_macho_in_place(
         end: u64
     ) -> bool8
         reaches none {
-        transition start <= end && end <= data.length {
+        let outcome: bool8 = match start <= end && end <= data.length {
             false -> false,
             true -> {
                 zero_range(data, start, end);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine apply_norm(
@@ -1710,30 +2318,30 @@ public machine normalize_macho_in_place(
     ) -> bool8
         requires off <= data.length, size <= data.length - off
         reaches none {
-        transition cmd == LC_UUID {
+        let outcome: bool8 = match cmd == LC_UUID {
             true -> {
-                transition size >= 24u64 {
+                match size >= 24u64 {
                     false -> false,
                     true -> zero_subrange(data, off +% 8u64, off +% 24u64)
                 }
             },
             false -> {
-                transition cmd == LC_CODE_SIGNATURE {
+                match cmd == LC_CODE_SIGNATURE {
                     true -> {
-                        transition size >= 16u64 {
+                        match size >= 16u64 {
                             false -> false,
                             true -> zero_subrange(data, off +% 8u64, off +% 16u64)
                         }
                     },
                     false -> {
-                        transition cmd == LC_SEGMENT_64 {
+                        match cmd == LC_SEGMENT_64 {
                             true -> {
-                                transition size >= 56u64 {
+                                match size >= 56u64 {
                                     false -> false,
                                     true -> {
                                         let name_start: u64 = off +% 8u64;
                                         let name_end: u64 = off +% 24u64;
-                                        transition name_start <= name_end && name_end <= data.length {
+                                        match name_start <= name_end && name_end <= data.length {
                                             false -> false,
                                             true -> {
                                                 match fixed_name_is_linkedit(@data [name_start..name_end]) {
@@ -1754,6 +2362,7 @@ public machine normalize_macho_in_place(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -32,7 +34,8 @@ machine assert_true(
 
 public machine test_identity_and_owner_mode_checks()
     satisfies CacheCustodyLocksAndPlatformTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
     let right: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
     let count: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 99u64, valid: true };
@@ -58,7 +61,8 @@ public machine test_identity_and_owner_mode_checks()
 
 public machine test_extended_acl_and_lock_identity_verification()
     satisfies CacheCustodyLocksAndPlatformTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let deny_only: [u64; 8] = [
         |ccp|::ACL_TAG_DENY,
         |ccp|::ACL_TAG_DENY,
@@ -99,7 +103,8 @@ public machine test_extended_acl_and_lock_identity_verification()
 
 public machine test_lock_wait_polling_and_timeout_unlock()
     satisfies CacheCustodyLocksAndPlatformTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let immediate: [u64; 8] = [|ccp|::TRY_LOCK_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let ok0: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout_slice(@immediate[0u64..1u64], 1u64, 100u64, 10u64);
     assert_eq_u64(ok0.status, |ccp|::LOCK_WAIT_ACQUIRED);
@@ -145,7 +150,8 @@ public machine test_lock_wait_polling_and_timeout_unlock()
 
 public machine test_fail_closed_counts_unknown_tags_and_large_timeouts()
     satisfies CacheCustodyLocksAndPlatformTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let contended: [u64; 8] = [
         |ccp|::TRY_LOCK_WOULD_BLOCK,
         |ccp|::TRY_LOCK_OK,
@@ -180,19 +186,21 @@ machine fill_u64_const_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition (index >= buffer.length) {
+    terminates by buffer.length - index
+{
+    match (index >= buffer.length) {
         true -> {},
         false -> {
             buffer[index] = value;
             fill_u64_const_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_acl_tags_and_lock_wait_32()
     satisfies CacheCustodyLocksAndPlatformTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 32 DENY ACL tags (> legacy 8-entry cap)
     mutable tags: [u64; 32];
     fill_u64_const_loop(@mutable tags[..], |ccp|::ACL_TAG_DENY, 0u64);

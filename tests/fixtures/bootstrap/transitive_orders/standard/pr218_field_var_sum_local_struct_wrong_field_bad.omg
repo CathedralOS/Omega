@@ -17,7 +17,7 @@ machine bad_fld(cat: @Cat, i: u64) -> u64
     requires cat.pos_pool_len <= 16u64
     requires i < 4u64 {
     let op: Op = cat.ops[i];
-    match op.input_start <= cat.pos_pool_len && op.input_len <= cat.pos_pool_len - op.input_start {
+    transition op.input_start <= cat.pos_pool_len && op.input_len <= cat.pos_pool_len - op.input_start {
         true -> use_slice(cat, op.input_start, op.other_len),
         false -> 0u64
     }

@@ -10,18 +10,21 @@ public machine metadata(
     path: @[u8]
 ) -> |fs|::MetadataResult
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    let outcome: |fs|::MetadataResult = match |bytes|::no_nul(path) {
         true -> blocks? inspect(path),
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput }
-    }
+    };
+    outcome
 
     machine inspect(
         input: @[u8]
     ) -> |fs|::MetadataResult
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        requires |bytes|::no_nul(input) {
+        requires |bytes|::no_nul(input)
+    {
         blocks? |fs|::Filesystem::symlink_metadata(input as + |paths|::Path)
     }
 }
@@ -30,7 +33,7 @@ public machine from_metadata(
     result: |fs|::MetadataResult,
     directory: bool8
 ) -> |output|::ObjectIdentity {
-    match result {
+    let outcome: |output|::ObjectIdentity = match result {
         |fs|::MetadataResult::Ok { meta } ->
             match (directory && |fs|::metadata_is_dir(@meta)) || (!directory && |fs|::metadata_is_file(@meta)) {
                 true ->
@@ -50,7 +53,8 @@ public machine from_metadata(
                 false -> |output|::ObjectIdentity::Unavailable
             },
         _ -> |output|::ObjectIdentity::Unavailable
-    }
+    };
+    outcome
 }
 
 public machine name_start(
@@ -60,8 +64,9 @@ public machine name_start(
 ) -> u64
     requires end <= path.length
     ensures result <= end
-    terminates by end {
-    transition end > 0 {
+    terminates by end
+{
+    let outcome: u64 = match end > 0 {
         false -> 0,
         true -> {
             let last: u8 = path[end - 1];
@@ -70,5 +75,6 @@ public machine name_start(
                 false -> name_start(path, windows, end - 1)
             }
         }
-    }
+    };
+    outcome
 }

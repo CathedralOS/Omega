@@ -30,7 +30,8 @@ machine find_row(
         index: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || index >= rows.length -> rows.length,
             rows[index].ty == ty || rows[index].ty == 0 -> index,
@@ -46,14 +47,15 @@ public machine image(
     ty: u32
 ) -> u32 {
     let slot: u64 = find_row(rows, ty);
-    transition ty != 0 && slot < rows.length {
+    let outcome: u32 = match ty != 0 && slot < rows.length {
         false -> |types|::TYPE_NONE,
         true ->
             match rows[slot].ty == ty {
                 true -> rows[slot].image,
                 false -> |types|::TYPE_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Only a full table can reject a real type.
@@ -63,13 +65,14 @@ public machine set_image(
     image: u32
 ) -> bool8 {
     let slot: u64 = find_row(@rows[..], ty);
-    transition ty != 0 && slot < rows.length {
+    let outcome: bool8 = match ty != 0 && slot < rows.length {
         false -> false,
         true -> {
             rows[slot] = TypeRow { ty: ty, image: image };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine is_full(
@@ -81,7 +84,8 @@ public machine is_full(
         rows: @[TypeRow],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             remaining > rows.length -> false,
@@ -107,7 +111,8 @@ public machine next_lower(
         best: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > rows.length -> best,
             rows[remaining - 1].ty < ty && rows[remaining - 1].ty > best -> nearest(rows, ty, rows[remaining - 1].ty, remaining - 1),
@@ -119,7 +124,8 @@ public machine next_lower(
         rows: @[TypeRow],
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > rows.length -> 0,
             rows[remaining - 1].ty != 0 -> rows[remaining - 1].ty,
@@ -144,7 +150,8 @@ public machine next_higher(
         best: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > rows.length -> best,
             rows[remaining - 1].ty > ty && (best == 0 || rows[remaining - 1].ty < best) -> nearest(rows, ty, rows[remaining - 1].ty, remaining - 1),
@@ -156,7 +163,8 @@ public machine next_higher(
         rows: @[TypeRow],
         slot: u64
     ) -> u32
-        terminates by 18446744073709551615u64 - slot {
+        terminates by 18446744073709551615u64 - slot
+    {
         transition {
             slot >= rows.length -> 0,
             rows[slot].ty != 0 -> rows[slot].ty,

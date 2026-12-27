@@ -14,7 +14,8 @@ public data Header [copy] {
 public machine mix_u64(
     key: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let first: u64 = (key ^ (key >> 30u64)) *% 0xbf58476d1ce4e5b9u64;
     let second: u64 = (first ^ (first >> 27u64)) *% 0x94d049bb133111ebu64;
     second ^ (second >> 31u64)
@@ -27,8 +28,9 @@ public machine lookup_width(
     available: u64
 ) -> u64
     ensures result <= available
-    reaches none {
-    match active <= available {
+    reaches none
+{
+    transition active <= available {
         true -> active,
         false -> 0u64
     }
@@ -41,8 +43,9 @@ public machine candidate_row(
     cursor: u64,
     row_count: u64
 ) -> u64
-    reaches none {
-    match slots.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match slots.length == 0u64 {
         true -> cursor,
         false -> {
             let encoded: u64 = slots[cursor % slots.length] as u64;
@@ -51,7 +54,8 @@ public machine candidate_row(
                 false -> row_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use the smallest power of two that leaves at least half the slots empty.
@@ -63,15 +67,17 @@ machine index_capacity(
 ) -> u64
     requires candidate > 0u64 && candidate <= available
     reaches none
-    terminates by available - candidate {
-    match count <= candidate / 2u64 {
+    terminates by available - candidate
+{
+    let outcome: u64 = match count <= candidate / 2u64 {
         true -> candidate,
         false ->
             match candidate <= available - candidate {
                 false -> 0u64,
                 true -> index_capacity(count, available, candidate + candidate)
             }
-    }
+    };
+    outcome
 }
 
 public data AppendPlan [copy] {
@@ -89,9 +95,10 @@ public machine prepare_append(
     requires count > 0u64
     ensures result.slot_count <= slots.length
     ensures result.first_row < count
-    reaches none {
+    reaches none
+{
     let linear: AppendPlan = AppendPlan { slot_count: 0u64, first_row: 0u64 };
-    transition {
+    let outcome: AppendPlan = match {
         count <= INLINE_LOOKUP_LIMIT || count > MAX_INDEXED_ROWS || slots.length < INITIAL_CAPACITY -> linear,
         active <= slots.length && count <= active / 2u64 -> AppendPlan { slot_count: active, first_row: count - 1u64 },
         _ -> {
@@ -104,7 +111,8 @@ public machine prepare_append(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_slots(
@@ -113,14 +121,15 @@ machine clear_slots(
 )
     requires position <= slots.length
     reaches none
-    terminates by slots.length - position {
-    transition position == slots.length {
+    terminates by slots.length - position
+{
+    match position == slots.length {
         true -> {},
         false -> {
             slots[position] = 0u32;
             clear_slots(slots, position + 1u64)
         }
-    }
+    };
 }
 
 public machine place_row(
@@ -130,7 +139,8 @@ public machine place_row(
 ) -> bool8
     requires row < MAX_INDEXED_ROWS
     requires slots.length > 0u64
-    reaches none {
+    reaches none
+{
     let capacity: u64 = slots.length;
     place(slots, (row + 1u64) as u32, hash % capacity, capacity)
 }
@@ -143,8 +153,9 @@ machine place(
 ) -> bool8
     requires position < slots.length
     reaches none
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false ->
             match slots[position] == 0u32 {
@@ -157,5 +168,6 @@ machine place(
                     place(slots, encoded, next, remaining - 1u64)
                 }
             }
-    }
+    };
+    outcome
 }

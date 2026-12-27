@@ -24,7 +24,8 @@ public machine create(
     local_capacity: u64,
     machine_capacity: u64
 ) -> BindingsCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let lcap: u64 = match local_capacity == 0u64 {
         true -> 1u64,
         false -> local_capacity
@@ -33,7 +34,7 @@ public machine create(
         true -> 1u64,
         false -> machine_capacity
     };
-    match |dyn|::allocate_zeroed::<u32>(lcap) {
+    let outcome: BindingsCreateOutcome = match |dyn|::allocate_zeroed::<u32>(lcap) {
         |dyn|::CreateOutcome::Failed -> BindingsCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as target } ->
             match |dyn|::allocate_zeroed::<bool8>(mcap) {
@@ -52,13 +53,15 @@ public machine create(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release(
     bindings: Bindings
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { target, selected, .. } = move bindings;
     |dyn|::release::<bool8>(move selected);
     |dyn|::release::<u32>(move target);
@@ -69,7 +72,7 @@ public machine target_at(
     slot: u64
 ) -> u32 {
     let slice: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u32
     }
@@ -100,14 +103,15 @@ public machine reset(
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             true -> {
                 slots[index] = 0;
                 clear_u32(slots, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_bool(
@@ -115,14 +119,15 @@ public machine reset(
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             true -> {
                 slots[index] = false;
                 clear_bool(slots, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -135,7 +140,7 @@ public machine signature(
         true -> |types|::type_data_a(@typed.pool, ty) as u64,
         false -> 0
     };
-    transition {
+    let outcome: u32 = match {
         kind == |types|::TY_KIND_MACHINE -> ty,
         kind != |types|::TY_KIND_DATA || symbol == 0 || symbol > typed.sym_types.length -> 0,
         _ -> {
@@ -145,7 +150,8 @@ public machine signature(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine named(
@@ -155,13 +161,14 @@ machine named(
 ) -> u32 {
     let symbol: u64 = definition.arg_b as u64;
     let id: u64 = |ir|::find_machine_by_spec(program, definition.arg_a) as u64;
-    transition {
+    let outcome: u32 = match {
         definition.op != |ir|::OP_MACHINE_VALUE || definition.selection != 0 || definition.imm_u64 != 0 -> 0,
         id == 0 || id > program.machines.length || |ir|::machines_at(program, id - 1).sym_id != definition.arg_b -> 0,
         symbol == 0 || symbol > typed.sym_types.length -> 0,
         signature(typed, definition.type_id as u32) == 0 || signature(typed, definition.type_id as u32) != |types|::sym_type_at(typed, symbol - 1) -> 0,
         _ -> definition.arg_a
-    }
+    };
+    outcome
 }
 
 // A private call can erase the callback parameter, but the selected
@@ -182,24 +189,27 @@ machine accepts_target(
         alias - 1
     ).plain_closed);
     let machine_id: u64 = |ir|::find_machine_by_spec(program, target) as u64;
-    transition {
+    let outcome: bool8 = match {
         machine_id == 0 || machine_id > program.machines.length -> false,
         !closed -> true,
         |ir|::service_row_count(@program.reach, machine_id - 1) != 0 -> false,
         _ -> no_crashes(program, machine_id, program.crash_route_count)
-    }
+    };
+    outcome
 
     machine no_crashes(
         program: @|ir|::LoweredProgram,
         machine_id: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             remaining > program.crash_routes.length || |ir|::crash_routes_at(program, remaining - 1).machine_id as u64 == machine_id -> false,
             _ -> no_crashes(program, machine_id, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -210,8 +220,9 @@ public machine collect(
     slot: u64
 ) -> bool8
     requires slot <= program.insts.length
-    terminates by program.insts.length - slot {
-    transition {
+    terminates by program.insts.length - slot
+{
+    let outcome: bool8 = match {
         slot == program.inst_count as u64 -> true,
         slot >= program.insts.length -> false,
         _ -> {
@@ -271,12 +282,13 @@ public machine collect(
                             }
                     }
             };
-            transition ok {
+            match ok {
                 true -> collect(typed, program, bindings, slot + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_arguments(
@@ -289,18 +301,19 @@ machine bind_arguments(
     index: u64
 ) -> bool8
     requires index <= call.imm_u64, slot < program.insts.length
-    terminates by call.imm_u64 - index {
+    terminates by call.imm_u64 - index
+{
     let formal: u64 = (callee.param_start as u64) +| index;
     let argument: u64 = (call.arg_b as u64) +| index;
     let target_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.target);
-    transition {
+    let outcome: bool8 = match {
         index == call.imm_u64 -> true,
         formal >= program.locals.length || formal >= target_mut.length || argument >= program.args.length || argument >= program.arg_count as u64 -> false,
         signature(typed, |ir|::locals_at(program, formal).type_id as u32) == 0 -> bind_arguments(typed, program, bindings, slot, callee, call, index + 1),
         _ -> {
             let value: u64 = |ir|::args_at(program, argument) as u64;
             let actual_slot: u64 = value -| 1;
-            transition value == 0 || value > slot || !|ir|::locals_at(program, formal).is_param || |ir|::locals_at(program, formal).is_mutable {
+            match value == 0 || value > slot || !|ir|::locals_at(program, formal).is_param || |ir|::locals_at(program, formal).is_mutable {
                 true -> false,
                 false -> {
                     let source: |ir|::LoweredInst = |ir|::insts_at(program, actual_slot);
@@ -310,7 +323,7 @@ machine bind_arguments(
                             target_mut[local - 1],
                         _ -> named(typed, program, source)
                     };
-                    transition {
+                    match {
                         target == 0 || (target_mut[formal] != 0 && target_mut[formal] != target) -> false,
                         signature(typed, source.type_id as u32) != signature(typed, |ir|::locals_at(program, formal).type_id as u32) -> false,
                         !accepts_target(typed, program, |ir|::locals_at(program, formal), target) -> false,
@@ -328,7 +341,8 @@ machine bind_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine private_owner(
@@ -338,7 +352,7 @@ public machine private_owner(
     machine_slot: u64
 ) -> bool8 {
     let selected_ro: @[bool8] = |dyn|::as_slice::<bool8>(@bindings.selected);
-    transition {
+    let outcome: bool8 = match {
         machine_slot >= program.machines.length || machine_slot >= selected_ro.length || machine_slot + 1 == bindings.entry || selected_ro[machine_slot] ->
             false,
         _ -> {
@@ -346,7 +360,8 @@ public machine private_owner(
             symbol > 0 && symbol <= resolved.symbol_flags.length && !|symbols|::symbol_flag_at(resolved, symbol - 1, |symbols|::PUB_FLAG_IS_PUBLIC)
                 && |ir|::service_row_count(@program.entries, machine_slot) == 0 && |ir|::service_row_count(@program.reach, machine_slot) == 0
         }
-    }
+    };
+    outcome
 }
 
 public machine parameter_target(
@@ -356,18 +371,19 @@ public machine parameter_target(
     slot: u64
 ) -> u32 {
     let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
-    transition {
+    let outcome: u32 = match {
         operand == 0 || operand > slot || operand > program.insts.length -> 0,
         _ -> {
             let load: |ir|::LoweredInst = |ir|::insts_at(program, operand - 1);
             let local: u64 = load.arg_a as u64;
-            transition {
+            match {
                 load.op != |ir|::OP_LOAD_LOCAL && load.op != |ir|::OP_PARAM -> 0,
                 local == 0 || local > target_ro.length || !|ir|::locals_at(program, local - 1).is_param -> 0,
                 _ -> target_ro[local - 1]
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine erased_operand(
@@ -379,7 +395,7 @@ public machine erased_operand(
 ) -> bool8 {
     let id: u64 = inst.arg_a as u64;
     let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
-    transition {
+    let outcome: bool8 = match {
         inst.selection != 0 || inst.imm_u64 != 0 -> false,
         inst.op == |ir|::OP_MACHINE_VALUE -> true,
         id == 0 || id <= first || id - first > count || id > target_ro.length || target_ro[id - 1] == 0 -> false,
@@ -387,7 +403,8 @@ public machine erased_operand(
         inst.op == |ir|::OP_PARAM -> |ir|::locals_at(program, id - 1).is_param && inst.arg_b == 0,
         inst.op == |ir|::OP_LOAD_LOCAL -> inst.arg_b == 0,
         _ -> inst.op == |ir|::OP_STORE_LOCAL && !|ir|::locals_at(program, id - 1).is_param
-    }
+    };
+    outcome
 }
 
 // Stage 06 proved the stored specialization and every use of its
@@ -401,7 +418,7 @@ machine bound_matches_target(
     stored: u32
 ) -> bool8 {
     let target: u64 = |ir|::find_machine_by_spec(program, stored) as u64;
-    transition {
+    let outcome: bool8 = match {
         target == 0 || target > program.machines.length || target > program.machine_meta.length || target > program.machine_meta.length -> false,
         binding >= typed.sym_types.length || |types|::sym_type_at(typed, binding) as u32 != local.type_id -> false,
         _ -> {
@@ -409,7 +426,7 @@ machine bound_matches_target(
             let scope: u64 = contract.signature as u64;
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, target -1);
             let position: u64 = row.param_start as u64;
-            transition {
+            match {
                 !contract.service_reach_is_explicit || scope == 0 || scope > typed.sym_types.length -> false,
                 |types|::sym_type_at(typed, scope - 1) as u32 != local.type_id || row.param_count != 1 || position >= program.locals.length || position >= program.local_count as u64 ->
                     false,
@@ -427,13 +444,14 @@ machine bound_matches_target(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine exact(
         range: |ir|::EntryRange,
         limit: u64
     ) -> bool8 {
-        match range {
+        transition range {
             |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0 && maximum == limit as i128,
             _ -> false
         }
@@ -449,20 +467,21 @@ machine verified_local(
     checked: bool8
 ) -> u32 {
     let target_ro: @[u32] = |dyn|::as_slice::<u32>(@bindings.target);
-    transition {
+    let outcome: u32 = match {
         id == 0 || id > program.locals.length || id > target_ro.length -> 0,
         target_ro[id - 1] != stored -> 0,
         _ -> {
             let symbol: u64 = |ir|::locals_at(program, id - 1).sym_id as u64;
             let symbol_slot: u64 = symbol -| 1;
-            transition {
+            match {
                 symbol == 0 || symbol_slot >= typed.sym_types.length -> 0,
                 |types|::callable_contract_at(typed, symbol_slot).plain_closed -> stored,
                 checked && bound_matches_target(typed, program, |ir|::locals_at(program, id - 1), symbol_slot, stored) -> stored,
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_call(
@@ -475,12 +494,13 @@ public machine resolve_call(
 ) -> u32 {
     let operand: u64 = |ir|::insts_at(program, slot).arg_a as u64;
     let stored: u32 = |ir|::stored_callee(program, start, slot);
-    transition {
+    let outcome: u32 = match {
         operand == 0 || operand > slot -> 0,
         stored == 0 -> parameter_target(program, bindings, operand, slot),
         _ -> {
             let id: u64 = |ir|::insts_at(program, operand - 1).arg_a as u64;
             verified_local(typed, program, bindings, id, stored, checked)
         }
-    }
+    };
+    outcome
 }

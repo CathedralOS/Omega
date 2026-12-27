@@ -67,16 +67,18 @@ machine find_lifetime_block(
     requires block_count <=
     blocks.length
     requires cursor <= block_count
-    terminates by block_count - cursor {
-    transition cursor == block_count {
+    terminates by block_count - cursor
+{
+    let outcome: BlockIndexLookup = match cursor == block_count {
         true -> BlockIndexLookup { found: false, index: 0u64 },
         false -> {
-            transition blocks[cursor].block_id == target_block_id {
+            match blocks[cursor].block_id == target_block_id {
                 true -> BlockIndexLookup { found: true, index: cursor },
                 false -> find_lifetime_block(blocks, cursor + 1u64, block_count, target_block_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_case_target(
@@ -87,16 +89,18 @@ machine find_case_target(
 ) -> BlockIndexLookup
     requires end_index <= edges.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: BlockIndexLookup = match cursor == end_index {
         true -> BlockIndexLookup { found: false, index: 0u64 },
         false -> {
-            transition edges[cursor].case_id == established_case_id {
+            match edges[cursor].case_id == established_case_id {
                 true -> BlockIndexLookup { found: true, index: edges[cursor].target_block_id },
                 false -> find_case_target(edges, cursor + 1u64, end_index, established_case_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_activation_arm(
@@ -106,22 +110,24 @@ machine scan_activation_arm(
 ) -> u8
     requires end_index <= ops.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: u8 = match cursor == end_index {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
             let kind: u8 = ops[cursor].kind;
-            transition kind == LIFE_OP_RELEASE_CLAIM {
+            match kind == LIFE_OP_RELEASE_CLAIM {
                 true -> |model|::LIFETIME_ITERATION,
                 false -> {
-                    transition kind == LIFE_OP_ESTABLISH_CLAIM || kind == LIFE_OP_SPLIT_CLAIM || kind == LIFE_OP_MERGE_CLAIM {
+                    match kind == LIFE_OP_ESTABLISH_CLAIM || kind == LIFE_OP_SPLIT_CLAIM || kind == LIFE_OP_MERGE_CLAIM {
                         true -> |model|::LIFETIME_ACTIVATION,
                         false -> scan_activation_arm(ops, cursor + 1u64, end_index)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_ends_with_operation(
@@ -129,7 +135,7 @@ machine block_ends_with_operation(
     ops: @[LifetimeOp],
     operation_id: u64
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         block.ops_count == 0u64 -> false,
         block.ops_start > ops.length -> false,
         block.ops_count > ops.length - block.ops_start -> false,
@@ -140,7 +146,8 @@ machine block_ends_with_operation(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `allocation/lifetime.rs::activation`.
@@ -157,8 +164,9 @@ public machine classify_activation_lifetime(
 ) -> u8
     requires block_count <=
     blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length {
-    match block_index >= block_count {
+    requires cycle_count <= sorted_cycle_blocks.length
+{
+    let outcome: u8 = match block_index >= block_count {
         true -> |model|::LIFETIME_ACTIVATION,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
@@ -191,7 +199,8 @@ public machine classify_activation_lifetime(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine args_own_place(
@@ -202,17 +211,19 @@ machine args_own_place(
 ) -> bool8
     requires end_index <= args.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor == end_index {
         true -> false,
         false -> {
             let arg: LifetimeEdgeArg = args[cursor];
-            transition arg.place_id == place_id && arg.path_empty && arg.is_owned {
+            match arg.place_id == place_id && arg.path_empty && arg.is_owned {
                 true -> true,
                 false -> args_own_place(args, cursor + 1u64, end_index, place_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exit_edge_carries_place(
@@ -224,14 +235,15 @@ machine exit_edge_carries_place(
     place_id: u64
 ) -> bool8
     requires block_count <=
-    blocks.length {
+    blocks.length
+{
     let direct_carried: bool8 = edge.args_start <= edge_args.length && edge.args_count <= edge_args.length - edge.args_start && args_own_place(
         edge_args,
         edge.args_start,
         edge.args_start + edge.args_count,
         place_id
     );
-    match {
+    let outcome: bool8 = match {
         direct_carried -> true,
         edge.args_count != 0u64 -> false,
         _ -> {
@@ -250,7 +262,8 @@ machine exit_edge_carries_place(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_exit_edges_carry_place(
@@ -270,8 +283,9 @@ machine check_exit_edges_carry_place(
     requires end_index <= edges.length
     requires cursor <= end_index
     requires cycle_count <= sorted_cycle_blocks.length
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor == end_index {
         true -> false,
         false -> {
             let edge: LifetimeEdge = edges[cursor];
@@ -294,7 +308,8 @@ machine check_exit_edges_carry_place(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 data LibraryChainStep [copy] {
@@ -320,8 +335,9 @@ machine step_library_chain_jump(
 ) -> LibraryChainStep
     requires block_count <=
     blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length {
-    match block.terminator_kind != LIFE_TERM_JUMP || block.edges_count == 0u64 || block.edges_start >= edges.length {
+    requires cycle_count <= sorted_cycle_blocks.length
+{
+    let outcome: LibraryChainStep = match block.terminator_kind != LIFE_TERM_JUMP || block.edges_count == 0u64 || block.edges_start >= edges.length {
         true -> library_chain_stop(),
         false -> {
             let jump_edge: LifetimeEdge = edges[block.edges_start];
@@ -370,7 +386,8 @@ machine step_library_chain_jump(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_library_chain(
@@ -388,8 +405,9 @@ machine walk_library_chain(
     requires block_count <=
     blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 || block_index >= block_count {
+    terminates by remaining_steps
+{
+    let outcome: u8 = match remaining_steps == 0u64 || block_index >= block_count {
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
@@ -419,7 +437,8 @@ machine walk_library_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `allocation/lifetime.rs::library`.
@@ -436,8 +455,9 @@ public machine classify_library_lifetime(
 ) -> u8
     requires block_count <=
     blocks.length
-    requires cycle_count <= sorted_cycle_blocks.length {
-    match !operation.has_result_place || block_index >= block_count {
+    requires cycle_count <= sorted_cycle_blocks.length
+{
+    let outcome: u8 = match !operation.has_result_place || block_index >= block_count {
         true -> |model|::LIFETIME_UNKNOWN,
         false -> {
             let block: LifetimeBlock = blocks[block_index];
@@ -458,5 +478,6 @@ public machine classify_library_lifetime(
                     )
             }
         }
-    }
+    };
+    outcome
 }

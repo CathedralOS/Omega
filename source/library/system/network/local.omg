@@ -27,7 +27,7 @@ machine encode(
     darwin: bool8,
     output: @mutable [u8; 110]
 ) -> u64 {
-    transition path.length != 0 && path.length <= 107 && (!darwin || path.length <= 103) {
+    let outcome: u64 = match path.length != 0 && path.length <= 107 && (!darwin || path.length <= 103) {
         true -> {
             let count: u64 = path.length + 3;
             output[0] = match darwin {
@@ -43,7 +43,8 @@ machine encode(
             count
         },
         false -> 0
-    }
+    };
+    outcome
 
     machine copy_path(
         path: @[u8],
@@ -51,12 +52,16 @@ machine encode(
         remaining: u64
     )
         requires remaining <= path.length && remaining <= 107
-        terminates by remaining {
-        transition remaining > 0 {
+        terminates by remaining
+    {
+        match remaining > 0 {
             true -> {
                 output[remaining + 1] = path[remaining - 1];
-                copy_path(path, output, remaining - 1)
             },
+            false -> {}
+        };
+        transition remaining > 0 {
+            true -> copy_path(path, output, remaining - 1),
             false -> {}
         }
     }

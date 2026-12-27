@@ -14,7 +14,7 @@ machine sum_pair(p: Pair) -> u64
 public machine main() -> u8 {
     let p: Pair = Pair { left: 20u64, right: 22u64 };
     let out: u64 = sum_pair(p);
-    match out == 42u64 {
+    transition out == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

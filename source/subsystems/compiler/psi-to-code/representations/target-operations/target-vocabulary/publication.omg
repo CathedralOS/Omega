@@ -148,17 +148,17 @@ public machine entry_facts_selected_terminal_entry(
     native_target: |tp|::NativeTarget,
     host_target: |tp|::NativeTarget
 ) -> SelectedEntryResult {
-    transition !|entry_contract|::terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
+    let outcome: SelectedEntryResult = match !|entry_contract|::terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
         true -> SelectedEntryResult {
                 error: ENTRY_ERR_DIFFERENT_INPUT,
                 has_machine: false,
                 machine_id: 0u64
             },
         false -> {
-            transition !facts.has_deployment {
+            match !facts.has_deployment {
                 true -> SelectedEntryResult { error: ENTRY_OK, has_machine: false, machine_id: 0u64 },
                 false -> {
-                    transition !facts.deployment.profile_ok {
+                    match !facts.deployment.profile_ok {
                         true -> SelectedEntryResult {
                                 error: ENTRY_ERR_UNKNOWN_PROFILE,
                                 has_machine: false,
@@ -167,14 +167,14 @@ public machine entry_facts_selected_terminal_entry(
                         false -> {
                             let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let real_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
-                            transition !has_real || !|tp|::native_target_eq(real_target, native_target) {
+                            match !has_real || !|tp|::native_target_eq(real_target, native_target) {
                                 true -> SelectedEntryResult {
                                         error: ENTRY_ERR_TARGET_MISMATCH,
                                         has_machine: false,
                                         machine_id: 0u64
                                     },
                                 false -> {
-                                    transition !facts.deployment.machine_ok {
+                                    match !facts.deployment.machine_ok {
                                         true -> SelectedEntryResult {
                                                 error: ENTRY_ERR_MISSING_MACHINE,
                                                 has_machine: false,
@@ -193,7 +193,8 @@ public machine entry_facts_selected_terminal_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeEntryFacts::admits_hosted_entry`.
@@ -203,7 +204,7 @@ public machine entry_facts_admits_hosted_entry(
     entry: u64,
     profile: u8
 ) -> bool8 {
-    transition facts.has_deployment {
+    let outcome: bool8 = match facts.has_deployment {
         true -> {
             let same_term: bool8 = |entry_contract|::terminal_id_eq(facts.deployment.terminal, identity);
             same_term && facts.deployment.profile_ok && facts.deployment.profile == profile && facts.deployment.machine_ok && facts.deployment.machine_id == entry
@@ -211,7 +212,8 @@ public machine entry_facts_admits_hosted_entry(
         false -> {
             facts.has_original_machine && facts.original_machine == entry
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_facts_has_entry_body(
@@ -230,13 +232,13 @@ public machine entry_facts_native_execution_scope_for(
     entry: u64,
     selected_provider_closure: [u8; 32]
 ) -> ScopeCustodyResult {
-    transition !facts.has_execution_scope {
+    let outcome: ScopeCustodyResult = match !facts.has_execution_scope {
         true -> ScopeCustodyResult { error: ENTRY_OK, has_scope: false },
         false -> {
-            transition !facts.has_deployment {
+            match !facts.has_deployment {
                 true -> ScopeCustodyResult { error: ENTRY_ERR_NO_SCOPE_CUSTODY, has_scope: false },
                 false -> {
-                    transition !facts.deployment.profile_ok {
+                    match !facts.deployment.profile_ok {
                         true -> ScopeCustodyResult { error: ENTRY_ERR_UNKNOWN_PROFILE, has_scope: false },
                         false -> {
                             let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
@@ -249,7 +251,7 @@ public machine entry_facts_native_execution_scope_for(
                             );
                             let all_match: bool8 = has_real && same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target)
                                 && facts.entry == entry && same_closure;
-                            transition !all_match {
+                            match !all_match {
                                 true -> ScopeCustodyResult { error: ENTRY_ERR_SCOPE_MISMATCH, has_scope: false },
                                 false -> ScopeCustodyResult { error: ENTRY_OK, has_scope: true }
                             }
@@ -258,7 +260,8 @@ public machine entry_facts_native_execution_scope_for(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SemanticEmissionFacts` target-audit custody & semantic equality.
@@ -266,14 +269,15 @@ public machine emission_facts_issue_target_audit(
     facts: @mutable SemanticEmissionFacts,
     fresh_token: u64
 ) -> bool8 {
-    transition facts.has_target_audit {
+    let outcome: bool8 = match facts.has_target_audit {
         true -> false,
         false -> {
             facts.has_target_audit = true;
             facts.target_audit_token = fresh_token;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine emission_facts_release_target_audit(
@@ -315,12 +319,13 @@ public machine find_unique_primitive_local(
         found_idx: u64
     ) -> PrimitiveLocalLookup
         requires entry_index <= rows.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: PrimitiveLocalLookup = match entry_index < rows.length {
             true -> {
-                transition rows[entry_index].place_id == place_id {
+                match rows[entry_index].place_id == place_id {
                     true -> {
-                        transition seen {
+                        match seen {
                             true -> PrimitiveLocalLookup { found: false, index: 0u64 },
                             false -> scan(rows, place_id, entry_index + 1u64, true, entry_index)
                         }
@@ -329,7 +334,8 @@ public machine find_unique_primitive_local(
                 }
             },
             false -> PrimitiveLocalLookup { found: seen, index: found_idx }
-        }
+        };
+        outcome
     }
 }
 
@@ -339,7 +345,7 @@ public machine site_lt(
     b_kind: u8,
     b_id: u64
 ) -> bool8 {
-    match a_kind != b_kind {
+    transition a_kind != b_kind {
         true -> a_kind < b_kind,
         false -> a_id < b_id
     }
@@ -365,16 +371,18 @@ public machine publication_site_ordinal(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: bool8 = match index < sites.length {
             true -> {
-                transition site_lt(sites[index - 1u64].kind, sites[index - 1u64].id, sites[index].kind, sites[index].id) {
+                match site_lt(sites[index - 1u64].kind, sites[index - 1u64].id, sites[index].kind, sites[index].id) {
                     false -> false,
                     true -> sites_strictly_ordered(sites, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine search(
@@ -385,23 +393,24 @@ public machine publication_site_ordinal(
         id: u64
     ) -> OptU32
         requires low_index <= sites.length && remaining_span <= sites.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptU32 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < sites.length - low_index {
+                match half_span < remaining_span && half_span < sites.length - low_index {
                     false -> OptU32 { some: false, value: 0u32 },
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let row: PublicationSiteRow = sites[mid];
-                        transition row.kind == kind && row.id == id {
+                        match row.kind == kind && row.id == id {
                             true -> OptU32 { some: true, value: row.ordinal },
                             false -> {
-                                transition site_lt(row.kind, row.id, kind, id) {
+                                match site_lt(row.kind, row.id, kind, id) {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= sites.length && next_span <= sites.length - next_low && next_span < remaining_span {
+                                        match next_low <= sites.length && next_span <= sites.length - next_low && next_span < remaining_span {
                                             true -> search(sites, next_low, next_span, kind, id),
                                             false -> OptU32 { some: false, value: 0u32 }
                                         }
@@ -414,7 +423,8 @@ public machine publication_site_ordinal(
                 }
             },
             false -> OptU32 { some: false, value: 0u32 }
-        }
+        };
+        outcome
     }
 }
 
@@ -437,13 +447,14 @@ public machine seal_publication_facts(
 ) -> PublicationSealResult {
     mutable zero: [u8; 32];
     let val_err: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
-    transition val_err != PUB_OK {
+    let outcome: PublicationSealResult = match val_err != PUB_OK {
         true -> PublicationSealResult { error: val_err, identity: zero },
         false -> {
             let dig: [u8; 32] = hash_publication(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, callable_catalog_bytes);
             PublicationSealResult { error: PUB_OK, identity: dig }
         }
-    }
+    };
+    outcome
 
     machine validate_one_function(
         function: PublicationFunctionSpan,
@@ -454,17 +465,17 @@ public machine seal_publication_facts(
     ) -> u8 {
         let bounds_ok: bool8 = function.sites_start <= sites_pool.length && function.sites_len <= sites_pool.length - function.sites_start && function.literals_start <= literals_pool.length
             && function.literals_len <= literals_pool.length - function.literals_start && function.calls_start <= calls_pool.length && function.calls_len <= calls_pool.length - function.calls_start;
-        transition !bounds_ok {
+        let outcome: u8 = match !bounds_ok {
             true -> PUB_ERR_BOUNDS,
             false -> {
                 let sites: @[PublicationSiteRow] = sites_pool[function.sites_start..function.sites_start + function.sites_len];
                 let s_err: u8 = validate_sites(sites, function.operation_count, 0u64);
-                transition s_err != PUB_OK {
+                match s_err != PUB_OK {
                     true -> s_err,
                     false -> {
                         let calls: @[PublicationCallTargetRow] = calls_pool[function.calls_start..function.calls_start + function.calls_len];
                         let c_err: u8 = validate_calls(calls, sites, 0u64);
-                        transition c_err != PUB_OK {
+                        match c_err != PUB_OK {
                             true -> c_err,
                             false -> {
                                 let lits: @[PublicationLiteralRow] = literals_pool[function.literals_start..function.literals_start + function.literals_len];
@@ -474,7 +485,8 @@ public machine seal_publication_facts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_functions(
@@ -486,8 +498,9 @@ public machine seal_publication_facts(
         index: u64
     ) -> u8
         requires index <= functions.length
-        terminates by functions.length - index {
-        transition index < functions.length {
+        terminates by functions.length - index
+    {
+        let outcome: u8 = match index < functions.length {
             false -> PUB_OK,
             true -> {
                 let function: PublicationFunctionSpan = functions[index];
@@ -495,18 +508,19 @@ public machine seal_publication_facts(
                     true -> functions[index - 1u64].machine_id < function.machine_id,
                     false -> true
                 };
-                transition !ordered_ok {
+                match !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
                     false -> {
                         let fn_err: u8 = validate_one_function(function, sites_pool, literals_pool, literal_bytes_pool, calls_pool);
-                        transition fn_err != PUB_OK {
+                        match fn_err != PUB_OK {
                             true -> fn_err,
                             false -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_sites(
@@ -515,22 +529,23 @@ public machine seal_publication_facts(
         index: u64
     ) -> u8
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u8 = match index < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[index];
                 let kind_ok: bool8 = row.kind == PROV_OPERATION || row.kind == PROV_EDGE;
-                transition !kind_ok {
+                match !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     false -> {
                         let ord_ok: bool8 = match index > 0u64 {
                             true -> site_lt(sites[index - 1u64].kind, sites[index - 1u64].id, row.kind, row.id),
                             false -> true
                         };
-                        transition !ord_ok {
+                        match !ord_ok {
                             true -> PUB_ERR_SITES_UNORDERED,
                             false -> {
-                                transition row.ordinal >= op_count {
+                                match row.ordinal >= op_count {
                                     true -> PUB_ERR_ORDINAL_OOB,
                                     false -> validate_sites(sites, op_count, index + 1u64)
                                 }
@@ -540,7 +555,8 @@ public machine seal_publication_facts(
                 }
             },
             false -> PUB_OK
-        }
+        };
+        outcome
     }
 
     machine validate_calls(
@@ -549,19 +565,20 @@ public machine seal_publication_facts(
         index: u64
     ) -> u8
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index < calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: u8 = match index < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[index];
                 let kind_ok: bool8 = row.target_kind == CALL_TARGET_MACHINE || row.target_kind == CALL_TARGET_CALLABLE;
-                transition !kind_ok {
+                match !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     false -> {
                         let ord_ok: bool8 = match index > 0u64 {
                             true -> calls[index - 1u64].operation_id < row.operation_id,
                             false -> true
                         };
-                        transition !ord_ok || !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
+                        match !ord_ok || !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
                             true -> PUB_ERR_CALLS_INVALID,
                             false -> validate_calls(calls, sites, index + 1u64)
                         }
@@ -569,7 +586,8 @@ public machine seal_publication_facts(
                 }
             },
             false -> PUB_OK
-        }
+        };
+        outcome
     }
 
     machine validate_literals(
@@ -579,24 +597,25 @@ public machine seal_publication_facts(
         index: u64
     ) -> u8
         requires index <= lits.length
-        terminates by lits.length - index {
-        transition index < lits.length {
+        terminates by lits.length - index
+    {
+        let outcome: u8 = match index < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[index];
                 let ord_ok: bool8 = match index > 0u64 {
                     true -> lits[index - 1u64].operation_id < row.operation_id,
                     false -> true
                 };
-                transition !ord_ok {
+                match !ord_ok {
                     true -> PUB_ERR_LITERALS_UNORDERED,
                     false -> {
-                        transition !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
+                        match !publication_site_ordinal(sites, PROV_OPERATION, row.operation_id).some {
                             true -> PUB_ERR_LITERAL_NO_SITE,
                             false -> {
-                                transition !is_valid_literal_alignment(row.alignment) {
+                                match !is_valid_literal_alignment(row.alignment) {
                                     true -> PUB_ERR_LITERAL_ALIGNMENT,
                                     false -> {
-                                        transition row.bytes_start > bytes_pool.length || row.bytes_len > bytes_pool.length - row.bytes_start {
+                                        match row.bytes_start > bytes_pool.length || row.bytes_len > bytes_pool.length - row.bytes_start {
                                             true -> PUB_ERR_BOUNDS,
                                             false -> validate_literals(lits, bytes_pool, sites, index + 1u64)
                                         }
@@ -608,7 +627,8 @@ public machine seal_publication_facts(
                 }
             },
             false -> PUB_OK
-        }
+        };
+        outcome
     }
 
     machine hash_publication(
@@ -638,8 +658,9 @@ public machine seal_publication_facts(
         index: u64
     )
         requires index <= functions.length
-        terminates by functions.length - index {
-        transition index < functions.length {
+        terminates by functions.length - index
+    {
+        match index < functions.length {
             true -> {
                 let function: PublicationFunctionSpan = functions[index];
                 |de|::dde_u64(enc, function.machine_id);
@@ -650,7 +671,7 @@ public machine seal_publication_facts(
                 hash_funcs(enc, functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -662,9 +683,9 @@ public machine seal_publication_facts(
         start: u64,
         byte_length: u64
     ) {
-        transition start <= sites_pool.length {
+        match start <= sites_pool.length {
             true -> {
-                transition byte_length <= sites_pool.length - start {
+                match byte_length <= sites_pool.length - start {
                     true -> {
                         |de|::dde_u64(enc, byte_length);
                         hash_sites(enc, sites_pool[start..start + byte_length], 0u64)
@@ -673,7 +694,7 @@ public machine seal_publication_facts(
                 }
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -686,9 +707,9 @@ public machine seal_publication_facts(
         start: u64,
         byte_length: u64
     ) {
-        transition start <= literals_pool.length {
+        match start <= literals_pool.length {
             true -> {
-                transition byte_length <= literals_pool.length - start {
+                match byte_length <= literals_pool.length - start {
                     true -> {
                         |de|::dde_u64(enc, byte_length);
                         hash_literals(enc, literals_pool[start..start + byte_length], literal_bytes_pool, 0u64)
@@ -697,7 +718,7 @@ public machine seal_publication_facts(
                 }
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -709,9 +730,9 @@ public machine seal_publication_facts(
         start: u64,
         byte_length: u64
     ) {
-        transition start <= calls_pool.length {
+        match start <= calls_pool.length {
             true -> {
-                transition byte_length <= calls_pool.length - start {
+                match byte_length <= calls_pool.length - start {
                     true -> {
                         |de|::dde_u64(enc, byte_length);
                         hash_calls(enc, calls_pool[start..start + byte_length], 0u64)
@@ -720,7 +741,7 @@ public machine seal_publication_facts(
                 }
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -732,8 +753,9 @@ public machine seal_publication_facts(
         index: u64
     )
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        match index < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[index];
                 |de|::dde_byte(enc, row.kind);
@@ -742,7 +764,7 @@ public machine seal_publication_facts(
                 hash_sites(enc, sites, index + 1u64)
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -754,9 +776,9 @@ public machine seal_publication_facts(
         start: u64,
         byte_length: u64
     ) {
-        transition start <= bytes_pool.length {
+        match start <= bytes_pool.length {
             true -> {
-                transition byte_length <= bytes_pool.length - start {
+                match byte_length <= bytes_pool.length - start {
                     true -> {
                         |de|::dde_bytes(enc, bytes_pool[start..start + byte_length]);
                     },
@@ -764,7 +786,7 @@ public machine seal_publication_facts(
                 }
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -777,8 +799,9 @@ public machine seal_publication_facts(
         index: u64
     )
         requires index <= lits.length
-        terminates by lits.length - index {
-        transition index < lits.length {
+        terminates by lits.length - index
+    {
+        match index < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[index];
                 |de|::dde_u64(enc, row.operation_id);
@@ -788,7 +811,7 @@ public machine seal_publication_facts(
                 hash_literals(enc, lits, bytes_pool, index + 1u64)
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -799,12 +822,12 @@ public machine seal_publication_facts(
         kind: u8,
         contract_id: u64
     ) {
-        transition kind == CALL_TARGET_CALLABLE {
+        match kind == CALL_TARGET_CALLABLE {
             true -> {
                 |de|::dde_u64(enc, contract_id);
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -816,8 +839,9 @@ public machine seal_publication_facts(
         index: u64
     )
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index < calls.length {
+        terminates by calls.length - index
+    {
+        match index < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[index];
                 |de|::dde_u64(enc, row.operation_id);
@@ -827,7 +851,7 @@ public machine seal_publication_facts(
                 hash_calls(enc, calls, index + 1u64)
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }

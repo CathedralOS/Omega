@@ -3,8 +3,7 @@ data Slot [copy] {
 }
 
 public machine main()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left: Slot;
     mutable right: Slot;
     left.value = 5;
@@ -26,8 +25,7 @@ machine rotate(
     current: @mutable Slot,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> finish(previous, current),
         remaining % 2 == 1 -> rotate(current, previous, remaining - 1),

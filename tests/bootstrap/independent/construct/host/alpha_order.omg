@@ -50,14 +50,15 @@ public machine insert_package(
 ) -> bool8
     terminates?
     reaches none {
-    transition subject.count < |alpha|::OCREQ_MAX_PACKAGES && index < |alpha|::OCREQ_MAX_PACKAGES {
+    let outcome: bool8 = match subject.count < |alpha|::OCREQ_MAX_PACKAGES && index < |alpha|::OCREQ_MAX_PACKAGES {
         false -> false,
         true -> {
             let position: u64 = subject.count;
             subject.count = position + 1u64;
             shift(subject, index, position)
         }
-    }
+    };
+    outcome
 
     machine shift(
         subject: @mutable Subject,
@@ -68,34 +69,59 @@ public machine insert_package(
         reaches none {
         transition position < 2048u64 && index < 2048u64 {
             false -> false,
-            true -> {
+            true -> shift_advance(subject, index, position)
+        }
+
+        machine shift_advance(subject: @mutable Subject, index: u64, position: u64) -> bool8
+        terminates?
+        reaches none
+            requires position < 2048u64 && index < 2048u64 {
                 let previous: u64 = match position > 0u64 {
                     true -> subject.order[position - 1u64],
                     false -> index
                 };
                 transition previous < 2048u64 {
                     false -> false,
-                    true -> {
+                    true -> shift_step_2(subject, index, position, previous)
+                }
+
+                machine shift_step_2(subject: @mutable Subject, index: u64, position: u64, previous: u64) -> bool8
+        terminates?
+        reaches none
+            requires position < 2048u64 && index < 2048u64
+                    requires previous < 2048u64 {
                         let comparison: i32 = match position == 0u64 {
                             true -> -1i32,
                             false -> |alpha|::compare_digest32(@subject.packages[previous].key, @subject.packages[index].key)
                         };
                         transition comparison > 0i32 && position > 0u64 {
-                            true -> {
+                            true -> shift_step_3(subject, index, position, previous, comparison),
+                            false -> shift_step_4(subject, index, position, previous, comparison)
+                        }
+
+                        machine shift_step_3(subject: @mutable Subject, index: u64, position: u64, previous: u64, comparison: i32) -> bool8
+        terminates?
+        reaches none
+            requires position < 2048u64 && index < 2048u64
+                    requires previous < 2048u64
+                            requires comparison > 0i32 && position > 0u64 {
                                 subject.order[position] = previous;
                                 subject.ordinal[previous] = position;
                                 shift(subject, index, position - 1u64)
-                            },
-                            false -> {
+                            }
+
+                        machine shift_step_4(subject: @mutable Subject, index: u64, position: u64, previous: u64, comparison: i32) -> bool8
+        terminates?
+        reaches none
+            requires position < 2048u64 && index < 2048u64
+                    requires previous < 2048u64
+                            requires !(comparison > 0i32 && position > 0u64) {
                                 subject.order[position] = index;
                                 subject.ordinal[index] = position;
                                 comparison != 0i32
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -109,13 +135,14 @@ public machine insert_edge(
     terminates?
     reaches none {
     let position: u64 = subject.edge_count;
-    transition position < |alpha|::OCREQ_MAX_EDGES && edge.start < edge.end && edge.end <= names.length {
+    let outcome: bool8 = match position < |alpha|::OCREQ_MAX_EDGES && edge.start < edge.end && edge.end <= names.length {
         false -> false,
         true -> {
             subject.edge_count = position + 1u64;
             shift(subject, names, edge, position)
         }
-    }
+    };
+    outcome
 
     machine shift(
         subject: @mutable Subject,
@@ -127,14 +154,27 @@ public machine insert_edge(
         reaches none {
         transition position < 8192u64 && edge.start < edge.end && edge.end <= names.length {
             false -> false,
-            true -> {
+            true -> shift_advance(subject, names, edge, position)
+        }
+
+        machine shift_advance(subject: @mutable Subject, names: @[u8], edge: Edge, position: u64) -> bool8
+        terminates?
+        reaches none
+            requires position < 8192u64 && edge.start < edge.end && edge.end <= names.length {
                 let prior: Edge = match position > 0u64 {
                     true -> subject.edges[position - 1u64],
                     false -> edge
                 };
                 transition prior.start < prior.end && prior.end <= names.length {
                     false -> false,
-                    true -> {
+                    true -> shift_step_2(subject, names, edge, position, prior)
+                }
+
+                machine shift_step_2(subject: @mutable Subject, names: @[u8], edge: Edge, position: u64, prior: Edge) -> bool8
+        terminates?
+        reaches none
+            requires position < 8192u64 && edge.start < edge.end && edge.end <= names.length
+                    requires prior.start < prior.end && prior.end <= names.length {
                         let alias_order: i32 = match prior.owner == edge.owner {
                             false -> 0i32,
                             true -> |buf|::bytes_compare(@names[prior.start..prior.end], @names[edge.start..edge.end])
@@ -142,18 +182,30 @@ public machine insert_edge(
                         let same: bool8 = prior.owner == edge.owner && alias_order == 0i32;
                         let after: bool8 = prior.owner > edge.owner || (prior.owner == edge.owner && alias_order > 0i32) || (same && prior.scope > edge.scope);
                         transition position > 0u64 && after {
-                            true -> {
+                            true -> shift_step_3(subject, names, edge, position, prior, after),
+                            false -> shift_step_4(subject, names, edge, position, prior, after, same)
+                        }
+
+                        machine shift_step_3(subject: @mutable Subject, names: @[u8], edge: Edge, position: u64, prior: Edge, after: bool8) -> bool8
+        terminates?
+        reaches none
+            requires position < 8192u64 && edge.start < edge.end && edge.end <= names.length
+                    requires prior.start < prior.end && prior.end <= names.length
+                            requires position > 0u64 && after {
                                 subject.edges[position] = prior;
                                 shift(subject, names, edge, position - 1u64)
-                            },
-                            false -> {
+                            }
+
+                        machine shift_step_4(subject: @mutable Subject, names: @[u8], edge: Edge, position: u64, prior: Edge, after: bool8, same: bool8) -> bool8
+        terminates?
+        reaches none
+            requires position < 8192u64 && edge.start < edge.end && edge.end <= names.length
+                    requires prior.start < prior.end && prior.end <= names.length
+                            requires !(position > 0u64 && after) {
                                 subject.edges[position] = edge;
                                 position == 0u64 || !same || prior.scope != edge.scope
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }

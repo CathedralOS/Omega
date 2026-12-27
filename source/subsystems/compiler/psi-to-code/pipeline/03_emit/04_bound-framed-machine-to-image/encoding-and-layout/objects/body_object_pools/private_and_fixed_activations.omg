@@ -90,15 +90,17 @@ machine contains_private_id(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match private_id_eq(rows[index], target) {
                 true -> true,
                 false -> contains_private_id(rows, count, target, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine push_unique_id(
@@ -108,14 +110,15 @@ machine push_unique_id(
     out: @mutable [PrivateFunctionId],
     out_count: u64
 ) -> UniquePrivateResult
-    requires out_count <= out.length {
-    match !id.valid || id.caller_vocab != psi_vocab || id.caller_fp != psi_fp {
+    requires out_count <= out.length
+{
+    let outcome: UniquePrivateResult = match !id.valid || id.caller_vocab != psi_vocab || id.caller_fp != psi_fp {
         true -> UniquePrivateResult { error: FA_ERR_MISMATCH, count: out_count },
         false ->
             match contains_private_id(@out[..], out_count, id, 0u64) {
                 true -> UniquePrivateResult { error: FA_OK, count: out_count },
                 false -> {
-                    transition out_count < out.length {
+                    match out_count < out.length {
                         true -> {
                             out[out_count] = id;
                             UniquePrivateResult { error: FA_OK, count: out_count + 1u64 }
@@ -124,7 +127,8 @@ machine push_unique_id(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_callbacks_loop(
@@ -136,17 +140,19 @@ machine collect_callbacks_loop(
     out_count: u64
 ) -> UniquePrivateResult
     requires index <= callbacks.length && out_count <= out.length
-    terminates by callbacks.length - index {
-    transition index < callbacks.length {
+    terminates by callbacks.length - index
+{
+    let outcome: UniquePrivateResult = match index < callbacks.length {
         true -> {
             let range_value: UniquePrivateResult = push_unique_id(callbacks[index], psi_vocab, psi_fp, out, out_count);
-            transition range_value.error == FA_OK && range_value.count <= out.length {
+            match range_value.error == FA_OK && range_value.count <= out.length {
                 true -> collect_callbacks_loop(callbacks, psi_vocab, psi_fp, index + 1u64, out, range_value.count),
                 false -> range_value
             }
         },
         false -> UniquePrivateResult { error: FA_OK, count: out_count }
-    }
+    };
+    outcome
 }
 
 machine collect_addr_ids_loop(
@@ -158,15 +164,16 @@ machine collect_addr_ids_loop(
     out_count: u64
 ) -> UniquePrivateResult
     requires index <= addresses.length && out_count <= out.length
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: UniquePrivateResult = match index < addresses.length {
         true -> {
             let row: PrivateAddressRow = addresses[index];
             match !row.is_private {
                 true -> collect_addr_ids_loop(addresses, psi_vocab, psi_fp, index + 1u64, out, out_count),
                 false -> {
                     let range_value: UniquePrivateResult = push_unique_id(row.target, psi_vocab, psi_fp, out, out_count);
-                    transition range_value.error == FA_OK && range_value.count <= out.length {
+                    match range_value.error == FA_OK && range_value.count <= out.length {
                         true -> collect_addr_ids_loop(addresses, psi_vocab, psi_fp, index + 1u64, out, range_value.count),
                         false -> range_value
                     }
@@ -174,7 +181,8 @@ machine collect_addr_ids_loop(
             }
         },
         false -> UniquePrivateResult { error: FA_OK, count: out_count }
-    }
+    };
+    outcome
 }
 
 machine validate_callbacks_loop(
@@ -184,8 +192,9 @@ machine validate_callbacks_loop(
     index: u64
 ) -> bool8
     requires index <= callbacks.length
-    terminates by callbacks.length - index {
-    transition index < callbacks.length {
+    terminates by callbacks.length - index
+{
+    let outcome: bool8 = match index < callbacks.length {
         false -> true,
         true -> {
             let id: PrivateFunctionId = callbacks[index];
@@ -194,7 +203,8 @@ machine validate_callbacks_loop(
                 false -> validate_callbacks_loop(callbacks, psi_vocab, psi_fp, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_addr_ids_loop(
@@ -204,8 +214,9 @@ machine validate_addr_ids_loop(
     index: u64
 ) -> bool8
     requires index <= addresses.length
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: bool8 = match index < addresses.length {
         false -> true,
         true -> {
             let row: PrivateAddressRow = addresses[index];
@@ -220,7 +231,8 @@ machine validate_addr_ids_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen_in_callbacks_before(
@@ -230,15 +242,17 @@ machine seen_in_callbacks_before(
     index: u64
 ) -> bool8
     requires limit <= callbacks.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true ->
             match private_id_eq(callbacks[index], target) {
                 true -> true,
                 false -> seen_in_callbacks_before(callbacks, limit, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine seen_in_addrs_before(
@@ -248,8 +262,9 @@ machine seen_in_addrs_before(
     index: u64
 ) -> bool8
     requires limit <= addresses.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true -> {
             let row: PrivateAddressRow = addresses[index];
@@ -258,7 +273,8 @@ machine seen_in_addrs_before(
                 false -> seen_in_addrs_before(addresses, limit, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_unique_callbacks_loop(
@@ -267,15 +283,17 @@ machine count_unique_callbacks_loop(
     accumulator: u64
 ) -> u64
     requires index <= callbacks.length && accumulator <= index
-    terminates by callbacks.length - index {
-    transition index < callbacks.length {
+    terminates by callbacks.length - index
+{
+    let outcome: u64 = match index < callbacks.length {
         false -> accumulator,
         true ->
             match seen_in_callbacks_before(callbacks, index, callbacks[index], 0u64) {
                 true -> count_unique_callbacks_loop(callbacks, index + 1u64, accumulator),
                 false -> count_unique_callbacks_loop(callbacks, index + 1u64, accumulator + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine unique_addrs_fit_loop(
@@ -286,8 +304,9 @@ machine unique_addrs_fit_loop(
     capacity: u64
 ) -> bool8
     requires index <= addresses.length && accumulator <= capacity
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: bool8 = match index < addresses.length {
         false -> true,
         true -> {
             let row: PrivateAddressRow = addresses[index];
@@ -297,7 +316,7 @@ machine unique_addrs_fit_loop(
                     match seen_in_callbacks_before(callbacks, callbacks.length, row.target, 0u64) || seen_in_addrs_before(addresses, index, row.target, 0u64) {
                         true -> unique_addrs_fit_loop(callbacks, addresses, index + 1u64, accumulator, capacity),
                         false -> {
-                            transition accumulator < capacity {
+                            match accumulator < capacity {
                                 true -> unique_addrs_fit_loop(callbacks, addresses, index + 1u64, accumulator + 1u64, capacity),
                                 false -> false
                             }
@@ -305,7 +324,8 @@ machine unique_addrs_fit_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of private_addresses::identities: validates every callback and direct
@@ -317,18 +337,23 @@ public machine collect_unique_private_identities(
     psi_fp: u64,
     out: @mutable [PrivateFunctionId]
 ) -> UniquePrivateResult {
-    match !validate_callbacks_loop(callback_ids, psi_vocab, psi_fp, 0u64) || !validate_addr_ids_loop(addresses, psi_vocab, psi_fp, 0u64) {
+    let outcome: UniquePrivateResult = match !validate_callbacks_loop(callback_ids, psi_vocab, psi_fp, 0u64) || !validate_addr_ids_loop(
+            addresses,
+            psi_vocab,
+            psi_fp,
+            0u64
+        ) {
         true -> UniquePrivateResult { error: FA_ERR_MISMATCH, count: 0u64 },
         false -> {
             let unique_cbs: u64 = count_unique_callbacks_loop(callback_ids, 0u64, 0u64);
-            transition unique_cbs <= out.length {
+            match unique_cbs <= out.length {
                 false -> UniquePrivateResult { error: FA_ERR_OUTPUT_CAPACITY, count: 0u64 },
                 true -> {
                     match unique_addrs_fit_loop(callback_ids, addresses, 0u64, unique_cbs, out.length) {
                         false -> UniquePrivateResult { error: FA_ERR_OUTPUT_CAPACITY, count: 0u64 },
                         true -> {
                             let first: UniquePrivateResult = collect_callbacks_loop(callback_ids, psi_vocab, psi_fp, 0u64, out, 0u64);
-                            transition first.error == FA_OK && first.count <= out.length {
+                            match first.error == FA_OK && first.count <= out.length {
                                 true -> collect_addr_ids_loop(addresses, psi_vocab, psi_fp, 0u64, out, first.count),
                                 false -> first
                             }
@@ -337,7 +362,8 @@ public machine collect_unique_private_identities(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_any_private_address(
@@ -345,15 +371,17 @@ machine has_any_private_address(
     index: u64
 ) -> bool8
     requires index <= addresses.length
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: bool8 = match index < addresses.length {
         true ->
             match addresses[index].is_private {
                 true -> true,
                 false -> has_any_private_address(addresses, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_symbol_from(
@@ -362,15 +390,17 @@ machine has_duplicate_symbol_from(
     index: u64
 ) -> bool8
     requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index < symbols.length {
+    terminates by symbols.length - index
+{
+    let outcome: bool8 = match index < symbols.length {
         true ->
             match private_id_eq(symbols[index].id, target) {
                 true -> true,
                 false -> has_duplicate_symbol_from(symbols, target, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_declared_symbols(
@@ -378,15 +408,17 @@ machine has_duplicate_declared_symbols(
     index: u64
 ) -> bool8
     requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index < symbols.length {
+    terminates by symbols.length - index
+{
+    let outcome: bool8 = match index < symbols.length {
         true ->
             match has_duplicate_symbol_from(symbols, symbols[index].id, index + 1u64) {
                 true -> true,
                 false -> has_duplicate_declared_symbols(symbols, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_function_from(
@@ -395,15 +427,17 @@ machine has_duplicate_function_from(
     index: u64
 ) -> bool8
     requires index <= functions.length
-    terminates by functions.length - index {
-    transition index < functions.length {
+    terminates by functions.length - index
+{
+    let outcome: bool8 = match index < functions.length {
         true ->
             match functions[index].machine_id == machine_id {
                 true -> true,
                 false -> has_duplicate_function_from(functions, machine_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_functions(
@@ -411,15 +445,17 @@ machine has_duplicate_functions(
     index: u64
 ) -> bool8
     requires index <= functions.length
-    terminates by functions.length - index {
-    transition index < functions.length {
+    terminates by functions.length - index
+{
+    let outcome: bool8 = match index < functions.length {
         true ->
             match has_duplicate_function_from(functions, functions[index].machine_id, index + 1u64) {
                 true -> true,
                 false -> has_duplicate_functions(functions, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine functions_strictly_sorted(
@@ -427,11 +463,12 @@ machine functions_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= functions.length
-    terminates by functions.length - index {
-    transition index < functions.length {
+    terminates by functions.length - index
+{
+    let outcome: bool8 = match index < functions.length {
         true -> {
             let next: u64 = index + 1u64;
-            transition next < functions.length {
+            match next < functions.length {
                 true ->
                     match functions[index].machine_id < functions[next].machine_id {
                         true -> functions_strictly_sorted(functions, next),
@@ -441,7 +478,8 @@ machine functions_strictly_sorted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine find_declared_symbol(
@@ -450,8 +488,9 @@ machine find_declared_symbol(
     index: u64
 ) -> |di|::FunctionLookup
     requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index < symbols.length {
+    terminates by symbols.length - index
+{
+    let outcome: |di|::FunctionLookup = match index < symbols.length {
         true ->
             match private_id_eq(symbols[index].id, target) {
                 true ->
@@ -466,7 +505,8 @@ machine find_declared_symbol(
                 false -> find_declared_symbol(symbols, target, index + 1u64)
             },
         false -> |di|::FunctionLookup { found: false, symbol_handle: 0u64, text_offset: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine emit_private_records_loop(
@@ -480,8 +520,9 @@ machine emit_private_records_loop(
     out_idx: u64
 ) -> PrivateRelocResult
     requires index <= addresses.length && out_idx <= out.length
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: PrivateRelocResult = match index < addresses.length {
         true -> {
             let addr: PrivateAddressRow = addresses[index];
             match !addr.is_private {
@@ -502,9 +543,9 @@ machine emit_private_records_loop(
                                         target_sym.symbol_handle,
                                         0i64
                                     );
-                                    transition pair.count == 1u64 {
+                                    match pair.count == 1u64 {
                                         true -> {
-                                            transition out_idx < out.length {
+                                            match out_idx < out.length {
                                                 true -> {
                                                     out[out_idx] = pair.first;
                                                     emit_private_records_loop(
@@ -522,12 +563,12 @@ machine emit_private_records_loop(
                                             }
                                         },
                                         false -> {
-                                            transition pair.count == 2u64 {
+                                            match pair.count == 2u64 {
                                                 true -> {
-                                                    transition out_idx < out.length {
+                                                    match out_idx < out.length {
                                                         true -> {
                                                             let next_out: u64 = out_idx + 1u64;
-                                                            transition next_out < out.length {
+                                                            match next_out < out.length {
                                                                 true -> {
                                                                     out[out_idx] = pair.first;
                                                                     out[next_out] = pair.second;
@@ -559,7 +600,8 @@ machine emit_private_records_loop(
             }
         },
         false -> PrivateRelocResult { error: FA_OK, reloc_count: out_idx }
-    }
+    };
+    outcome
 }
 
 machine validate_private_records_loop(
@@ -573,8 +615,9 @@ machine validate_private_records_loop(
     out_idx: u64
 ) -> PrivateRelocResult
     requires index <= addresses.length && out_idx <= out_cap
-    terminates by addresses.length - index {
-    transition index < addresses.length {
+    terminates by addresses.length - index
+{
+    let outcome: PrivateRelocResult = match index < addresses.length {
         true -> {
             let addr: PrivateAddressRow = addresses[index];
             match !addr.is_private {
@@ -595,9 +638,9 @@ machine validate_private_records_loop(
                                         target_sym.symbol_handle,
                                         0i64
                                     );
-                                    transition pair.count == 1u64 {
+                                    match pair.count == 1u64 {
                                         true -> {
-                                            transition out_idx < out_cap {
+                                            match out_idx < out_cap {
                                                 true ->
                                                     validate_private_records_loop(
                                                         addresses,
@@ -613,9 +656,9 @@ machine validate_private_records_loop(
                                             }
                                         },
                                         false -> {
-                                            transition pair.count == 2u64 {
+                                            match pair.count == 2u64 {
                                                 true -> {
-                                                    transition out_idx < out_cap && out_idx + 1u64 < out_cap {
+                                                    match out_idx < out_cap && out_idx + 1u64 < out_cap {
                                                         true ->
                                                             validate_private_records_loop(
                                                                 addresses,
@@ -641,7 +684,8 @@ machine validate_private_records_loop(
             }
         },
         false -> PrivateRelocResult { error: FA_OK, reloc_count: out_idx }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of private_addresses::records.
@@ -653,7 +697,7 @@ public machine emit_private_address_relocations(
     psi_fp: u64,
     out: @mutable [|bop|::AddressRelocRow]
 ) -> PrivateRelocResult {
-    match !has_any_private_address(addresses, 0u64) {
+    let outcome: PrivateRelocResult = match !has_any_private_address(addresses, 0u64) {
         true -> PrivateRelocResult { error: FA_OK, reloc_count: 0u64 },
         false ->
             match has_duplicate_declared_symbols(symbols, 0u64) {
@@ -684,7 +728,8 @@ public machine emit_private_address_relocations(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- fixed_activations.rs 1:1 port ---
@@ -693,7 +738,8 @@ machine read_le_u32(
     text: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length {
+    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length
+{
     let b0: u32 = text[offset] as u32;
     let b1: u32 = text[offset + 1u64] as u32;
     let b2: u32 = text[offset + 2u64] as u32;
@@ -706,7 +752,8 @@ machine write_le_u32(
     offset: u64,
     word: u32
 )
-    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length {
+    requires offset <= |bop|::MAX_U64 - 4u64 && offset + 4u64 <= text.length
+{
     text[offset] = (word & 0xffu32) as u8;
     text[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
     text[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
@@ -720,7 +767,7 @@ machine signed_delta_u32_bits(
     max_neg_mag: u64
 ) -> u64 {
     // Returns (1u64 << 32u64) | (bits as u64) on success, or 0u64 on overflow.
-    match target >= base {
+    let outcome: u64 = match target >= base {
         true -> {
             let position: u64 = target -base;
             match position <= max_pos {
@@ -741,7 +788,8 @@ machine signed_delta_u32_bits(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_x86_rel32(
@@ -750,16 +798,18 @@ machine write_x86_rel32(
     end: u64,
     target: u64
 ) -> u64
-    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length {
+    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length
+{
     let packed: u64 = signed_delta_u32_bits(target, end, 0x7fffffffu64, 0x80000000u64);
-    match (packed >> 32u64) == 0u64 {
+    let outcome: u64 = match (packed >> 32u64) == 0u64 {
         true -> FA_ERR_OVERFLOW,
         false -> {
             let word: u32 = (packed & 0xffffffffu64) as u32;
             write_le_u32(text, field, word);
             FA_OK
         }
-    }
+    };
+    outcome
 }
 
 machine write_aarch64_branch26(
@@ -769,11 +819,12 @@ machine write_aarch64_branch26(
     target: u64,
     opcode_base: u32
 ) -> u64
-    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length {
+    requires field <= |bop|::MAX_U64 - 4u64 && field + 4u64 == end && end <= text.length
+{
     let target_words: u64 = target / 4u64;
     let field_words: u64 = field / 4u64;
     let packed: u64 = signed_delta_u32_bits(target_words, field_words, 0x01ffffffu64, 0x02000000u64);
-    match (packed >> 32u64) == 0u64 {
+    let outcome: u64 = match (packed >> 32u64) == 0u64 {
         true -> FA_ERR_OVERFLOW,
         false -> {
             let imm26: u32 = (packed & 0x03ffffffu64) as u32;
@@ -781,7 +832,8 @@ machine write_aarch64_branch26(
             write_le_u32(text, field, instruction);
             FA_OK
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of fixed_activations::resolve_call.
@@ -791,13 +843,13 @@ public machine resolve_call(
     field: u64,
     target: u64
 ) -> u64 {
-    transition arch == ARCH_X86_64 {
+    let outcome: u64 = match arch == ARCH_X86_64 {
         true -> {
-            transition field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
+            match field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
                 true -> {
                     let opcode: u64 = field - 1u64;
                     let end: u64 = field + 4u64;
-                    transition end <= text.length {
+                    match end <= text.length {
                         true ->
                             match text[opcode] == X86_OPCODE_CALL_REL32 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
                                     && text[field + 3u64] == 0u8 {
@@ -811,12 +863,12 @@ public machine resolve_call(
             }
         },
         false -> {
-            transition arch == ARCH_AARCH64 {
+            match arch == ARCH_AARCH64 {
                 true -> {
-                    transition field <= |bop|::MAX_U64 - 4u64 {
+                    match field <= |bop|::MAX_U64 - 4u64 {
                         true -> {
                             let end: u64 = field + 4u64;
-                            transition end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                            match end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
                                 true ->
                                     match read_le_u32(@text[..], field) == AARCH64_BL_BASE {
                                         true -> write_aarch64_branch26(text, field, end, target, AARCH64_BL_BASE),
@@ -831,7 +883,8 @@ public machine resolve_call(
                 false -> FA_ERR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of fixed_activations::resolve_branch.
@@ -841,13 +894,13 @@ public machine resolve_branch(
     field: u64,
     target: u64
 ) -> u64 {
-    transition arch == ARCH_X86_64 {
+    let outcome: u64 = match arch == ARCH_X86_64 {
         true -> {
-            transition field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
+            match field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
                 true -> {
                     let opcode: u64 = field - 1u64;
                     let end: u64 = field + 4u64;
-                    transition end <= text.length {
+                    match end <= text.length {
                         true ->
                             match text[opcode] == X86_OPCODE_JMP_REL32 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
                                     && text[field + 3u64] == 0u8 {
@@ -861,12 +914,12 @@ public machine resolve_branch(
             }
         },
         false -> {
-            transition arch == ARCH_AARCH64 {
+            match arch == ARCH_AARCH64 {
                 true -> {
-                    transition field <= |bop|::MAX_U64 - 4u64 {
+                    match field <= |bop|::MAX_U64 - 4u64 {
                         true -> {
                             let end: u64 = field + 4u64;
-                            transition end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                            match end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
                                 true ->
                                     match read_le_u32(@text[..], field) == AARCH64_B_BASE {
                                         true -> write_aarch64_branch26(text, field, end, target, AARCH64_B_BASE),
@@ -881,7 +934,8 @@ public machine resolve_branch(
                 false -> FA_ERR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of fixed_activations::retarget_call.
@@ -891,13 +945,13 @@ public machine retarget_call(
     field: u64,
     target: u64
 ) -> u64 {
-    transition arch == ARCH_X86_64 {
+    let outcome: u64 = match arch == ARCH_X86_64 {
         true -> {
-            transition field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
+            match field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
                 true -> {
                     let opcode: u64 = field - 1u64;
                     let end: u64 = field + 4u64;
-                    transition end <= text.length {
+                    match end <= text.length {
                         true ->
                             match text[opcode] == X86_OPCODE_CALL_REL32 {
                                 true -> write_x86_rel32(text, field, end, target),
@@ -910,12 +964,12 @@ public machine retarget_call(
             }
         },
         false -> {
-            transition arch == ARCH_AARCH64 {
+            match arch == ARCH_AARCH64 {
                 true -> {
-                    transition field <= |bop|::MAX_U64 - 4u64 {
+                    match field <= |bop|::MAX_U64 - 4u64 {
                         true -> {
                             let end: u64 = field + 4u64;
-                            transition end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                            match end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
                                 true -> {
                                     let word: u32 = read_le_u32(@text[..], field);
                                     match (word & AARCH64_BRANCH_OP_MASK) == AARCH64_BL_BASE {
@@ -932,7 +986,8 @@ public machine retarget_call(
                 false -> FA_ERR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_fixed_activation_field_layout(
@@ -975,8 +1030,9 @@ machine find_unique_fixed_call_loop(
     found_binding: u64
 ) -> MatchBindingResult
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: MatchBindingResult = match index < calls.length {
         true -> {
             let third: FixedActivationCall = calls[index];
             match third.is_fixed_activation && third.machine_id == caller && third.owner_id == owner && third.text_offset == offset {
@@ -989,7 +1045,8 @@ machine find_unique_fixed_call_loop(
             }
         },
         false -> MatchBindingResult { count: found_count, value: found_binding }
-    }
+    };
+    outcome
 }
 
 machine find_unique_routine_loop(
@@ -1000,8 +1057,9 @@ machine find_unique_routine_loop(
     found_offset: u64
 ) -> MatchBindingResult
     requires index <= routines.length
-    terminates by routines.length - index {
-    transition index < routines.length {
+    terminates by routines.length - index
+{
+    let outcome: MatchBindingResult = match index < routines.length {
         true -> {
             let range_value: FixedActivationRoutine = routines[index];
             match range_value.binding_id == binding_id {
@@ -1014,7 +1072,8 @@ machine find_unique_routine_loop(
             }
         },
         false -> MatchBindingResult { count: found_count, value: found_offset }
-    }
+    };
+    outcome
 }
 
 machine count_fixed_calls_loop(
@@ -1023,15 +1082,17 @@ machine count_fixed_calls_loop(
     accumulator: u64
 ) -> u64
     requires index <= calls.length && accumulator <= index
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: u64 = match index < calls.length {
         true ->
             match calls[index].is_fixed_activation {
                 true -> count_fixed_calls_loop(calls, index + 1u64, accumulator + 1u64),
                 false -> count_fixed_calls_loop(calls, index + 1u64, accumulator)
             },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine can_resolve_call(
@@ -1040,13 +1101,13 @@ machine can_resolve_call(
     field: u64,
     target: u64
 ) -> u64 {
-    transition arch == ARCH_X86_64 {
+    let outcome: u64 = match arch == ARCH_X86_64 {
         true -> {
-            transition field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
+            match field >= 1u64 && field <= |bop|::MAX_U64 - 4u64 {
                 true -> {
                     let opcode: u64 = field - 1u64;
                     let end: u64 = field + 4u64;
-                    transition end <= text.length {
+                    match end <= text.length {
                         true ->
                             match text[opcode] == X86_OPCODE_CALL_REL32 && text[field] == 0u8 && text[field + 1u64] == 0u8 && text[field + 2u64] == 0u8
                                     && text[field + 3u64] == 0u8 {
@@ -1066,12 +1127,12 @@ machine can_resolve_call(
             }
         },
         false -> {
-            transition arch == ARCH_AARCH64 {
+            match arch == ARCH_AARCH64 {
                 true -> {
-                    transition field <= |bop|::MAX_U64 - 4u64 {
+                    match field <= |bop|::MAX_U64 - 4u64 {
                         true -> {
                             let end: u64 = field + 4u64;
-                            transition end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
+                            match end <= text.length && field % 4u64 == 0u64 && target % 4u64 == 0u64 {
                                 true ->
                                     match read_le_u32(text, field) == AARCH64_BL_BASE {
                                         true -> {
@@ -1092,7 +1153,8 @@ machine can_resolve_call(
                 false -> FA_ERR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fixed_field_overlaps_before(
@@ -1102,8 +1164,9 @@ machine fixed_field_overlaps_before(
     index: u64
 ) -> bool8
     requires limit <= fields.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true -> {
             let prev_off: u64 = fields[index].field_section_offset;
@@ -1116,7 +1179,8 @@ machine fixed_field_overlaps_before(
                 false -> fixed_field_overlaps_before(fields, limit, offset, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_fields_loop(
@@ -1129,8 +1193,9 @@ machine validate_fields_loop(
     index: u64
 ) -> u64
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: u64 = match index < fields.length {
         true -> {
             let field: FixedActivationField = fields[index];
             match fixed_field_overlaps_before(fields, index, field.field_section_offset, 0u64) {
@@ -1169,7 +1234,8 @@ machine validate_fields_loop(
             }
         },
         false -> FA_OK
-    }
+    };
+    outcome
 }
 
 machine patch_fields_loop(
@@ -1182,8 +1248,9 @@ machine patch_fields_loop(
     index: u64
 ) -> u64
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: u64 = match index < fields.length {
         true -> {
             let field: FixedActivationField = fields[index];
             let call_hit: MatchBindingResult = find_unique_fixed_call_loop(
@@ -1217,7 +1284,8 @@ machine patch_fields_loop(
             }
         },
         false -> FA_OK
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the fixed-activation call-field resolution phase of fixed_activations::resolved_text.
@@ -1230,7 +1298,7 @@ public machine patch_fixed_activation_fields(
     routines: @[FixedActivationRoutine]
 ) -> u64 {
     let fixed_count: u64 = count_fixed_calls_loop(calls, 0u64, 0u64);
-    match fields.length != fixed_count {
+    let outcome: u64 = match fields.length != fixed_count {
         true -> FA_ERR_MISMATCH,
         false ->
             match fields.length == 0u64 && routines.length == 0u64 {
@@ -1243,5 +1311,6 @@ public machine patch_fixed_activation_fields(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

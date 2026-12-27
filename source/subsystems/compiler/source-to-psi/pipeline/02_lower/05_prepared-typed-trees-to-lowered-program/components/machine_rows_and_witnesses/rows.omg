@@ -73,7 +73,8 @@ public machine empty_row(
 
 public machine empty_row_table(
 ) -> RowTable
-    ensures result.len == 0u64 {
+    ensures result.len == 0u64
+{
     let entry: ReservedRow = empty_row();
     RowTable {
         len: 0u64,
@@ -106,7 +107,8 @@ public machine empty_row_table(
 public machine next_identity(
     table: @RowTable
 ) -> u64
-    requires table.len <= 16u64 {
+    requires table.len <= 16u64
+{
     table.len + 1u64
 }
 
@@ -116,8 +118,9 @@ public machine reserve_row(
     symbol: u64
 ) -> ReserveResult
     requires table.len <= 16u64
-    ensures table.len <= 16u64 {
-    match table.len >= 16u64 {
+    ensures table.len <= 16u64
+{
+    let outcome: ReserveResult = match table.len >= 16u64 {
         true -> ReserveResult { status: STATUS_FOREIGN, machine_id: 0u64 },
         false -> {
             let index: u64 = table.len;
@@ -131,7 +134,8 @@ public machine reserve_row(
             table.len = index + 1u64;
             ReserveResult { status: STATUS_OK, machine_id: index + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::complete_row: requires an uncompleted reserved row at id.
@@ -144,8 +148,9 @@ public machine complete_row(
     is_applied_root: bool8
 ) -> u64
     requires table.len <= 16u64
-    ensures table.len <= 16u64 {
-    match machine_id == 0u64 || machine_id > table.len {
+    ensures table.len <= 16u64
+{
+    let outcome: u64 = match machine_id == 0u64 || machine_id > table.len {
         true -> STATUS_FOREIGN,
         false -> {
             let index: u64 = machine_id - 1u64;
@@ -175,7 +180,8 @@ public machine complete_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::abandon_row: pops only if id is still the last row.
@@ -184,7 +190,8 @@ public machine abandon_row(
     machine_id: u64
 )
     requires table.len <= 16u64
-    ensures table.len <= 16u64 {
+    ensures table.len <= 16u64
+{
     match table.len > 0u64 && table.len == machine_id {
         true -> {
             let last_idx: u64 = table.len - 1u64;
@@ -192,15 +199,16 @@ public machine abandon_row(
             table.len = last_idx;
         },
         false -> {}
-    }
+    };
 }
 
 public machine row_is_read(
     table: @RowTable,
     machine_id: u64
 ) -> bool8
-    requires table.len <= 16u64 {
-    match machine_id == 0u64 || machine_id > table.len {
+    requires table.len <= 16u64
+{
+    transition machine_id == 0u64 || machine_id > table.len {
         true -> false,
         false -> table.rows[machine_id - 1u64].complete
     }
@@ -214,8 +222,9 @@ machine find_existing_loop(
     is_open_template: bool8
 ) -> u64
     requires table.len <= 16u64 && index <= table.len
-    terminates by table.len - index {
-    match index >= table.len {
+    terminates by table.len - index
+{
+    let outcome: u64 = match index >= table.len {
         true -> 0u64,
         false -> {
             let id: u64 = index + 1u64;
@@ -226,7 +235,8 @@ machine find_existing_loop(
                 false -> find_existing_loop(table, index + 1u64, symbol, implementation_body, is_open_template)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::machine_inner routing and reading selection, reusing the
@@ -235,13 +245,14 @@ public machine resolve_machine_reading(
     table: @RowTable,
     input: MachineLookupInput
 ) -> MachineLookupResult
-    requires table.len <= 16u64 {
+    requires table.len <= 16u64
+{
     let fast_closed_id: u64 = match !input.rigid && !input.mathematical && input.symbol > 0u64 && input.symbol < 32u64 {
         true -> table.closed_by_sym[input.symbol],
         false -> 0u64
     };
     let fast_hit: bool8 = fast_closed_id > 0u64 && fast_closed_id != input.implementation_body && row_is_read(table, fast_closed_id);
-    match fast_hit {
+    let outcome: MachineLookupResult = match fast_hit {
         true -> MachineLookupResult {
                 status: STATUS_OK,
                 reading_kind: READING_REUSE_EXISTING,
@@ -340,7 +351,8 @@ public machine resolve_machine_reading(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of Stage 05 `read/shared.rs::WidthParameterTypes`:
@@ -405,14 +417,16 @@ machine clear_width_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             slots[slot_index] = WIDTH_PARAM_EMPTY_SLOT;
             clear_width_slots_step(slot_index + 1u64, slot_count, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_width_slot_step(
@@ -426,8 +440,9 @@ machine place_width_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match slots[slot_index] == WIDTH_PARAM_EMPTY_SLOT {
@@ -443,7 +458,8 @@ machine place_width_slot_step(
                     place_width_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_width_slots_step(
@@ -457,15 +473,17 @@ machine rebuild_width_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> entry_limit,
         false -> {
             let start_slot: u64 = width_parameter_key_hash(entries[entry_index].width_key) % slot_count;
             _ = place_width_slot_step(0u64, start_slot, slot_count, entry_index, slots);
             rebuild_width_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine find_width_inline_step(
@@ -476,15 +494,17 @@ machine find_width_inline_step(
 ) -> u64
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> WIDTH_PARAM_EMPTY_SLOT,
         false ->
             match width_parameter_keys_equal(entries[entry_index].width_key, width_key) {
                 true -> entry_index,
                 false -> find_width_inline_step(entry_index + 1u64, entry_limit, entries, width_key)
             }
-    }
+    };
+    outcome
 }
 
 machine find_width_open_step(
@@ -501,8 +521,9 @@ machine find_width_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: u64 = match probe_step == slot_count {
         true -> WIDTH_PARAM_EMPTY_SLOT,
         false -> {
             let stored_entry_index: u64 = slots[slot_index];
@@ -531,7 +552,8 @@ machine find_width_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data WidthInsertOutcome [copy] {
@@ -554,8 +576,9 @@ machine get_or_insert_width_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: WidthInsertOutcome = match probe_step == slot_count {
         true -> WidthInsertOutcome {
                 type_reference_id: type_reference_id,
                 next_count: entry_limit
@@ -613,7 +636,8 @@ machine get_or_insert_width_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine width_parameter_get_or_insert(
@@ -623,13 +647,14 @@ public machine width_parameter_get_or_insert(
     width_key: WidthParameterKey,
     type_reference_id: u64
 ) -> u64
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
     };
     let slot_count: u64 = slots.length;
-    match table.using_open_slots {
+    let selected_outcome: u64 = match table.using_open_slots {
         false -> {
             let existing_index: u64 = find_width_inline_step(0u64, entry_limit, @entries[..], width_key);
             match existing_index < entry_limit && existing_index < entries.length {
@@ -669,7 +694,8 @@ public machine width_parameter_get_or_insert(
             table.entry_count = outcome.next_count;
             outcome.type_reference_id
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine width_parameter_lookup(
@@ -678,7 +704,8 @@ public machine width_parameter_lookup(
     slots: @[u64],
     width_key: WidthParameterKey
 ) -> WidthParameterLookup
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -691,7 +718,7 @@ public machine width_parameter_lookup(
             find_width_open_step(0u64, start_slot, slot_count, entry_limit, entries, slots, width_key)
         }
     };
-    match found_index < entry_limit && found_index < entries.length {
+    transition found_index < entry_limit && found_index < entries.length {
         true -> WidthParameterLookup {
                 found: true,
                 type_reference_id: entries[found_index].type_reference_id
@@ -752,14 +779,16 @@ machine clear_applied_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             slots[slot_index] = APPLIED_MACHINE_EMPTY_SLOT;
             clear_applied_slots_step(slot_index + 1u64, slot_count, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_applied_symbol_slot_step(
@@ -773,8 +802,9 @@ machine place_applied_symbol_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match slots[slot_index] == APPLIED_MACHINE_EMPTY_SLOT {
@@ -790,7 +820,8 @@ machine place_applied_symbol_slot_step(
                     place_applied_symbol_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_applied_symbol_slots_step(
@@ -804,15 +835,17 @@ machine rebuild_applied_symbol_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> entry_limit,
         false -> {
             let start_slot: u64 = applied_symbol_hash(entries[entry_index].symbol_id) % slot_count;
             _ = place_applied_symbol_slot_step(0u64, start_slot, slot_count, entry_index, slots);
             rebuild_applied_symbol_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
         }
-    }
+    };
+    outcome
 }
 
 public machine register_applied_machine(
@@ -827,7 +860,7 @@ public machine register_applied_machine(
     caller_machine_id: u64
 ) -> bool8 {
     let entry_index: u64 = table.entry_count;
-    match entry_index < entries.length {
+    let outcome: bool8 = match entry_index < entries.length {
         false -> false,
         true -> {
             entries[entry_index] = AppliedMachineEntry {
@@ -862,14 +895,15 @@ public machine register_applied_machine(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine applied_contains_machine(
     by_machine: @[u64],
     machine_id: u64
 ) -> bool8 {
-    match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
+    transition machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
         false -> false,
         true -> by_machine[machine_id - 1u64] != APPLIED_MACHINE_EMPTY_SLOT
     }
@@ -881,7 +915,7 @@ public machine applied_caller_of(
     by_machine: @[u64],
     machine_id: u64
 ) -> AppliedCallerLookup {
-    match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
+    let outcome: AppliedCallerLookup = match machine_id >= 1u64 && machine_id - 1u64 < by_machine.length {
         false -> AppliedCallerLookup {
                 registered: false,
                 has_caller: false,
@@ -913,7 +947,8 @@ public machine applied_caller_of(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine applied_is_root_application(
@@ -935,8 +970,9 @@ machine find_applied_inline_step(
 ) -> AppliedMatchLookup
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: AppliedMatchLookup = match entry_index == entry_limit {
         true -> AppliedMatchLookup { found: false, machine_id: 0u64 },
         false -> {
             let row: AppliedMachineEntry = entries[entry_index];
@@ -945,7 +981,8 @@ machine find_applied_inline_step(
                 false -> find_applied_inline_step(entry_index + 1u64, entry_limit, entries, symbol_id, arguments_fingerprint)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_applied_open_step(
@@ -963,8 +1000,9 @@ machine find_applied_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: AppliedMatchLookup = match probe_step == slot_count {
         true -> AppliedMatchLookup { found: false, machine_id: 0u64 },
         false -> {
             let stored_entry_index: u64 = symbol_slots[slot_index];
@@ -998,7 +1036,8 @@ machine find_applied_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_applied_for_symbol(
@@ -1012,11 +1051,12 @@ public machine find_applied_for_symbol(
         true -> table.entry_count,
         false -> entries.length
     };
-    match table.using_open_slots && symbol_slots.length > 0u64 {
+    let outcome: AppliedMatchLookup = match table.using_open_slots && symbol_slots.length > 0u64 {
         true -> {
             let start_slot: u64 = applied_symbol_hash(symbol_id) % symbol_slots.length;
             find_applied_open_step(0u64, start_slot, symbol_slots.length, entry_limit, entries, symbol_slots, symbol_id, arguments_fingerprint)
         },
         false -> find_applied_inline_step(0u64, entry_limit, entries, symbol_id, arguments_fingerprint)
-    }
+    };
+    outcome
 }

@@ -19,8 +19,11 @@ machine denominator(
     terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (unit),
-        |nat|::Nat::Succ { prev } -> (|nat|::mul(|nat|::add(|nat|::add(factor, factor), gap), denominator(prev, factor, |nat|::add(gap, stride), stride, unit)))
+        |nat|::Nat::Succ { prev } -> denominator_advance(depth, factor, gap, stride, unit, prev)
     }
+
+    machine denominator_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::mul(|nat|::add(|nat|::add(factor, factor), gap), denominator(prev, factor, |nat|::add(gap, stride), stride, unit))) }
 }
 
 machine tail(
@@ -34,11 +37,14 @@ machine tail(
     transition depth {
         |nat|::Nat::Zero -> (|nat|::Nat::Zero),
         |nat|::Nat::Succ { prev } ->
-            (|nat|::mul(
+            tail_advance(depth, factor, gap, stride, unit, prev)
+    }
+
+    machine tail_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::mul(
                 factor,
                 |nat|::add(denominator(prev, factor, |nat|::add(gap, stride), stride, unit), tail(prev, factor, |nat|::add(gap, stride), stride, unit))
-            ))
-    }
+            )) }
 }
 
 machine slack(
@@ -52,11 +58,14 @@ machine slack(
     transition depth {
         |nat|::Nat::Zero -> (unit),
         |nat|::Nat::Succ { prev } ->
-            (|nat|::add(
+            slack_advance(depth, factor, gap, stride, unit, prev)
+    }
+
+    machine slack_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::add(
                 |nat|::mul(gap, denominator(prev, factor, |nat|::add(gap, stride), stride, unit)),
                 |nat|::mul(factor, slack(prev, factor, |nat|::add(gap, stride), stride, unit))
-            ))
-    }
+            )) }
 }
 
 public machine bounded(
@@ -70,8 +79,12 @@ public machine bounded(
     ensures |proof|::Identity::<|nat|::Nat>(denominator(depth, factor, gap, stride, unit), |nat|::add(tail(depth, factor, gap, stride, unit), slack(depth, factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> base(),
-        |nat|::Nat::Succ { prev } -> bounded(prev, factor, |nat|::add(gap, stride), stride, unit)
+        |nat|::Nat::Succ { prev } -> bounded_advance(depth, factor, gap, stride, unit, prev)
     }
+
+    machine bounded_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(depth, factor, gap, stride, unit), |nat|::add(tail(depth, factor, gap, stride, unit), slack(depth, factor, gap, stride, unit))) { bounded(prev, factor, |nat|::add(gap, stride), stride, unit) }
 
     machine base() {
     }
@@ -89,8 +102,11 @@ machine extra(
     terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (tail(more, factor, gap, stride, unit)),
-        |nat|::Nat::Succ { prev } -> (|nat|::mul(factor, extra(prev, more, factor, |nat|::add(gap, stride), stride, unit)))
+        |nat|::Nat::Succ { prev } -> extra_advance(depth, more, factor, gap, stride, unit, prev)
     }
+
+    machine extra_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::mul(factor, extra(prev, more, factor, |nat|::add(gap, stride), stride, unit))) }
 }
 
 machine surplus(
@@ -105,7 +121,11 @@ machine surplus(
     transition depth {
         |nat|::Nat::Zero -> (slack(more, factor, gap, stride, unit)),
         |nat|::Nat::Succ { prev } ->
-            (|nat|::add(
+            surplus_advance(depth, more, factor, gap, stride, unit, prev)
+    }
+
+    machine surplus_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::add(
                 |nat|::mul(gap, denominator(|nat|::add(prev, more), factor, |nat|::add(gap, stride), stride, unit)),
                 |nat|::mul(
                     factor,
@@ -117,8 +137,7 @@ machine surplus(
                         )
                     )
                 )
-            ))
-    }
+            )) }
 }
 
 // The longer denominator is (depth + 1) * extra plus surplus.
@@ -134,8 +153,12 @@ public machine modulus(
     ensures |proof|::Identity::<|nat|::Nat>(denominator(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, gap, stride, unit)), extra(depth, more, factor, gap, stride, unit)), surplus(depth, more, factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> bounded(more, factor, gap, stride, unit),
-        |nat|::Nat::Succ { prev } -> modulus(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+        |nat|::Nat::Succ { prev } -> modulus_advance(depth, more, factor, gap, stride, unit, prev)
     }
+
+    machine modulus_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, gap, stride, unit)), extra(depth, more, factor, gap, stride, unit)), surplus(depth, more, factor, gap, stride, unit))) { modulus(prev, more, factor, |nat|::add(gap, stride), stride, unit) }
 }
 
 machine prefix(
@@ -150,14 +173,17 @@ machine prefix(
     transition depth {
         |nat|::Nat::Zero -> (|nat|::Nat::Zero),
         |nat|::Nat::Succ { prev } ->
-            (|nat|::mul(
+            prefix_advance(depth, more, factor, gap, stride, unit, prev)
+    }
+
+    machine prefix_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (|nat|::mul(
                 factor,
                 |nat|::add(
                     denominator(|nat|::add(prev, more), factor, |nat|::add(gap, stride), stride, unit),
                     prefix(prev, more, factor, |nat|::add(gap, stride), stride, unit)
                 )
-            ))
-    }
+            )) }
 }
 
 // The prefix on the longer denominator has the same rational value
@@ -174,8 +200,12 @@ public machine split_sum(
     ensures |proof|::Identity::<|nat|::Nat>(tail(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(prefix(depth, more, factor, gap, stride, unit), extra(depth, more, factor, gap, stride, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, gap, stride, unit), denominator(depth, factor, gap, stride, unit)), |nat|::mul(tail(depth, factor, gap, stride, unit), denominator(|nat|::add(depth, more), factor, gap, stride, unit))) {
     transition depth {
         |nat|::Nat::Zero -> base(),
-        |nat|::Nat::Succ { prev } -> split_sum(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+        |nat|::Nat::Succ { prev } -> split_sum_advance(depth, more, factor, gap, stride, unit, prev)
     }
+
+    machine split_sum_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, prev: |nat|::Nat)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(tail(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(prefix(depth, more, factor, gap, stride, unit), extra(depth, more, factor, gap, stride, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, gap, stride, unit), denominator(depth, factor, gap, stride, unit)), |nat|::mul(tail(depth, factor, gap, stride, unit), denominator(|nat|::add(depth, more), factor, gap, stride, unit))) { split_sum(prev, more, factor, |nat|::add(gap, stride), stride, unit) }
 
     machine base() {
     }
@@ -187,9 +217,7 @@ public machine sample_top(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::add(
+    (|nat|::add(
                 |nat|::mul(|nat|::add(factor, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
                 |nat|::mul(
                     factor,
@@ -199,7 +227,6 @@ public machine sample_top(
                     )
                 )
             ))
-    }
 }
 
 public machine sample_bottom(
@@ -208,9 +235,7 @@ public machine sample_bottom(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ -> (|nat|::mul(|nat|::add(factor, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)))
-    }
+    (|nat|::mul(|nat|::add(factor, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)))
 }
 
 // For unit = 1 and factor + gap positive, the first equality expresses
@@ -308,9 +333,7 @@ machine extended_sum(
     term: |nat|::Nat,
     continuation: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ -> (|nat|::add(|nat|::mul(|nat|::add(lower, below), base), |nat|::mul(term, continuation)))
-    }
+    (|nat|::add(|nat|::mul(|nat|::add(lower, below), base), |nat|::mul(term, continuation)))
 }
 
 machine scaled_upper(
@@ -321,9 +344,7 @@ machine scaled_upper(
     term_room: |nat|::Nat,
     base: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ -> (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room)), base))
-    }
+    (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room)), base))
 }
 
 public machine square_difference(
@@ -488,9 +509,7 @@ public machine stable_rounding(
 machine triple(
     value: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ -> (|nat|::add(value, |nat|::add(value, value)))
-    }
+    (|nat|::add(value, |nat|::add(value, value)))
 }
 
 // Write 3 - (1 + x + x * tail) as 2 * (1 - x) + x * (1 - tail).
@@ -500,13 +519,10 @@ machine sample_room(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::add(
+    (|nat|::add(
                 |nat|::mul(|nat|::add(gap, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
                 |nat|::mul(factor, slack(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))
             ))
-    }
 }
 
 machine sample_ceiling(
@@ -565,9 +581,7 @@ machine square_growth(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::mul(
+    (|nat|::mul(
                 |nat|::add(
                     |nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
                     |nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))
@@ -577,7 +591,6 @@ machine square_growth(
                     sample_bottom(depth, factor, gap, unit)
                 )
             ))
-    }
 }
 
 machine square_reserve(
@@ -587,9 +600,7 @@ machine square_reserve(
     gap: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::add(
+    (|nat|::add(
                 |nat|::mul(
                     |nat|::mul(
                         |nat|::add(
@@ -611,7 +622,6 @@ machine square_reserve(
                     )
                 )
             ))
-    }
 }
 
 machine scaled_ceiling(
@@ -675,12 +685,10 @@ public machine squared_partial_sum(
 ) -> |rat|::Rat {
     let top: |nat|::Nat = sample_top(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
     let bottom: |nat|::Nat = sample_bottom(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
-    transition {
-        _ -> |rat|::Rat {
+    |rat|::Rat {
                 num: |int|::IntPair { pos: square(top), neg: |nat|::Nat::Zero },
                 den: square(bottom)
             }
-    }
 }
 
 public machine squared_approximants(
@@ -837,15 +845,18 @@ machine prefix_total(
     transition depth {
         |nat|::Nat::Zero -> (total),
         |nat|::Nat::Succ { prev } ->
-            (prefix_total(
+            prefix_total_advance(depth, factor, gap, stride, total, term, prev)
+    }
+
+    machine prefix_total_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, total: |nat|::Nat, term: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (prefix_total(
                 prev,
                 factor,
                 |nat|::add(gap, stride),
                 stride,
                 |nat|::add(|nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap)), |nat|::mul(term, factor)),
                 |nat|::mul(term, factor)
-            ))
-    }
+            )) }
 }
 
 machine prefix_term(
@@ -858,8 +869,11 @@ machine prefix_term(
     terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (term),
-        |nat|::Nat::Succ { prev } -> (prefix_term(prev, factor, |nat|::add(gap, stride), stride, |nat|::mul(term, factor)))
+        |nat|::Nat::Succ { prev } -> prefix_term_advance(depth, factor, gap, stride, term, prev)
     }
+
+    machine prefix_term_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, term: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (prefix_term(prev, factor, |nat|::add(gap, stride), stride, |nat|::mul(term, factor))) }
 }
 
 machine prefix_base(
@@ -873,8 +887,11 @@ machine prefix_base(
     transition depth {
         |nat|::Nat::Zero -> (total),
         |nat|::Nat::Succ { prev } ->
-            (prefix_base(prev, factor, |nat|::add(gap, stride), stride, |nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap))))
+            prefix_base_advance(depth, factor, gap, stride, total, prev)
     }
+
+    machine prefix_base_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, total: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (prefix_base(prev, factor, |nat|::add(gap, stride), stride, |nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap)))) }
 }
 
 machine next_gap(
@@ -886,8 +903,11 @@ machine next_gap(
     terminates by depth {
     transition depth {
         |nat|::Nat::Zero -> (gap),
-        |nat|::Nat::Succ { prev } -> (next_gap(prev, factor, |nat|::add(gap, stride), stride))
+        |nat|::Nat::Succ { prev } -> next_gap_advance(depth, factor, gap, stride, prev)
     }
+
+    machine next_gap_advance(depth: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+    terminates by depth { (next_gap(prev, factor, |nat|::add(gap, stride), stride)) }
 }
 
 machine prefix_split(
@@ -905,7 +925,12 @@ machine prefix_split(
     transition depth {
         |nat|::Nat::Zero -> done(),
         |nat|::Nat::Succ { prev } ->
-            prefix_split(
+            prefix_split_advance(depth, more, factor, gap, stride, unit, total, term, prev)
+    }
+
+    machine prefix_split_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, total: |nat|::Nat, term: |nat|::Nat, prev: |nat|::Nat)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(term, tail(|nat|::add(depth, more), factor, gap, stride, unit))), |nat|::add(|nat|::mul(prefix_total(depth, factor, gap, stride, total, term), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit)), |nat|::mul(prefix_term(depth, factor, gap, stride, term), tail(more, factor, next_gap(depth, factor, gap, stride), stride, unit)))) { prefix_split(
                 prev,
                 more,
                 factor,
@@ -914,8 +939,7 @@ machine prefix_split(
                 unit,
                 |nat|::add(|nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap)), |nat|::mul(term, factor)),
                 |nat|::mul(term, factor)
-            )
-    }
+            ) }
 
     machine done() {
     }
@@ -935,8 +959,12 @@ machine denominator_split(
     transition depth {
         |nat|::Nat::Zero -> done(),
         |nat|::Nat::Succ { prev } ->
-            denominator_split(prev, more, factor, |nat|::add(gap, stride), stride, unit, |nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap)))
+            denominator_split_advance(depth, more, factor, gap, stride, unit, total, prev)
     }
+
+    machine denominator_split_advance(depth: |nat|::Nat, more: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, unit: |nat|::Nat, total: |nat|::Nat, prev: |nat|::Nat)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(total, denominator(|nat|::add(depth, more), factor, gap, stride, unit)), |nat|::mul(prefix_base(depth, factor, gap, stride, total), denominator(more, factor, next_gap(depth, factor, gap, stride), stride, unit))) { denominator_split(prev, more, factor, |nat|::add(gap, stride), stride, unit, |nat|::mul(total, |nat|::add(|nat|::add(factor, factor), gap))) }
 
     machine done() {
     }
@@ -1042,12 +1070,15 @@ public machine actual_products(
     transition steps {
         Steps::End -> Products::Empty,
         Steps::Next { lower, upper, discarded, added, rest } ->
-            Products::Pair {
+            actual_products_advance(steps, factor, divisor, stride, low, rest, upper, lower)
+    }
+
+    machine actual_products_advance(steps: Steps, factor: |nat|::Nat, divisor: |nat|::Nat, stride: |nat|::Nat, low: |nat|::Nat, rest: Steps, upper: |nat|::Nat, lower: |nat|::Nat) -> Products
+    terminates by steps { Products::Pair {
                 left: |nat|::mul(low, factor),
                 right: |nat|::mul(upper, divisor),
                 rest: actual_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper)
-            }
-    }
+            } }
 }
 
 public machine expected_products(
@@ -1062,12 +1093,15 @@ public machine expected_products(
     transition steps {
         Steps::End -> Products::Empty,
         Steps::Next { lower, upper, discarded, added, rest } ->
-            Products::Pair {
+            expected_products_advance(steps, factor, divisor, stride, high, rest, added, discarded, upper, lower)
+    }
+
+    machine expected_products_advance(steps: Steps, factor: |nat|::Nat, divisor: |nat|::Nat, stride: |nat|::Nat, high: |nat|::Nat, rest: Steps, added: |nat|::Nat, discarded: |nat|::Nat, upper: |nat|::Nat, lower: |nat|::Nat) -> Products
+    terminates by steps { Products::Pair {
                 left: |nat|::add(|nat|::mul(lower, divisor), discarded),
                 right: |nat|::add(|nat|::mul(high, factor), added),
                 rest: expected_products(rest, factor, |nat|::add(divisor, stride), stride, lower, upper)
-            }
-    }
+            } }
 }
 
 machine left_entry(
@@ -1111,8 +1145,11 @@ public machine count(
     terminates by steps {
     transition steps {
         Steps::End -> (|nat|::Nat::Zero),
-        Steps::Next { lower, upper, discarded, added, rest } -> |nat|::Nat::Succ { prev: count(rest) }
+        Steps::Next { lower, upper, discarded, added, rest } -> count_advance(steps, rest)
     }
+
+    machine count_advance(steps: Steps, rest: Steps) -> |nat|::Nat
+    terminates by steps { |nat|::Nat::Succ { prev: count(rest) } }
 }
 
 public data State {
@@ -1138,9 +1175,7 @@ machine advance(
 ) -> State {
     let below: |nat|::Nat = |nat|::add(|nat|::mul(discarded, state.scale), |nat|::mul(state.below, factor));
     let above: |nat|::Nat = |nat|::add(|nat|::mul(state.above, factor), |nat|::mul(added, state.scale));
-    transition {
-        _ ->
-            State {
+    State {
                 low: lower,
                 high: upper,
                 below: below,
@@ -1151,7 +1186,6 @@ machine advance(
                 upper_error: |nat|::add(|nat|::mul(state.upper_error, divisor), above),
                 scale: |nat|::mul(divisor, state.scale)
             }
-    }
 }
 
 public machine finish(
@@ -1165,14 +1199,17 @@ public machine finish(
     transition steps {
         Steps::End -> (state),
         Steps::Next { lower, upper, discarded, added, rest } ->
-            (finish(
+            finish_advance(steps, factor, gap, stride, state, rest, added, discarded, upper, lower)
+    }
+
+    machine finish_advance(steps: Steps, factor: |nat|::Nat, gap: |nat|::Nat, stride: |nat|::Nat, state: State, rest: Steps, added: |nat|::Nat, discarded: |nat|::Nat, upper: |nat|::Nat, lower: |nat|::Nat) -> State
+    terminates by steps { (finish(
                 rest,
                 factor,
                 |nat|::add(gap, stride),
                 stride,
                 advance(state, factor, |nat|::add(|nat|::add(factor, factor), gap), lower, upper, discarded, added)
-            ))
-    }
+            )) }
 }
 
 // Induct over the checked rows. The two product lists hold the left
@@ -1282,9 +1319,7 @@ machine first_state(
     discarded: |nat|::Nat,
     added: |nat|::Nat
 ) -> State {
-    transition {
-        _ ->
-            State {
+    State {
                 low: lower,
                 high: upper,
                 below: discarded,
@@ -1295,7 +1330,6 @@ machine first_state(
                 upper_error: added,
                 scale: stride
             }
-    }
 }
 
 public machine audited(
@@ -1308,9 +1342,7 @@ public machine audited(
     discarded: |nat|::Nat,
     added: |nat|::Nat
 ) -> State {
-    transition {
-        _ -> (finish(steps, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), first_state(fixed, |nat|::add(factor, gap), lower, upper, discarded, added)))
-    }
+    (finish(steps, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), first_state(fixed, |nat|::add(factor, gap), lower, upper, discarded, added)))
 }
 
 public machine audit_prefix(
@@ -1345,9 +1377,7 @@ public machine lower_surplus(
     fixed: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::mul(
+    (|nat|::mul(
                 |nat|::add(
                     |nat|::mul(fixed, sample_top(|nat|::add(depth, more), factor, gap, unit)),
                     |nat|::mul(state.lower_sum, sample_bottom(|nat|::add(depth, more), factor, gap, unit))
@@ -1363,7 +1393,6 @@ public machine lower_surplus(
                     )
                 )
             ))
-    }
 }
 
 public machine upper_surplus(
@@ -1375,9 +1404,7 @@ public machine upper_surplus(
     fixed: |nat|::Nat,
     unit: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            (|nat|::mul(
+    (|nat|::mul(
                 |nat|::add(
                     |nat|::mul(
                         |nat|::add(state.upper_sum, state.high),
@@ -1415,7 +1442,6 @@ public machine upper_surplus(
                     )
                 )
             ))
-    }
 }
 
 // The validator increments its divisor by the stride. The series uses
@@ -1624,18 +1650,14 @@ public machine sample_positive(
 machine sample_depth(
     precision: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ -> (|nat|::add(triple(precision), triple(precision)))
-    }
+    (|nat|::add(triple(precision), triple(precision)))
 }
 
 public machine exponential_sample(
     argument: Argument,
     precision: |nat|::Nat
 ) -> |rat|::Rat {
-    transition {
-        _ -> (squared_partial_sum(argument, sample_depth(precision)))
-    }
+    (squared_partial_sum(argument, sample_depth(precision)))
 }
 
 machine squared_fraction(

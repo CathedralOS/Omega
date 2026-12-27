@@ -42,7 +42,7 @@ machine check(
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    match ok {
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -267,7 +267,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     ) in |leaf|::Result::Invalid);
     |installed|::release_session_buffers(move session_buffers);
     check(|children|::retain_bundled(0, marker, source, result, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
-    transition retained {
+    match retained {
         |leaf|::Result::Retained { record } -> {
             check(!|leaf|::current(record, 0, @buffers.work, profile, entry, seed));
             let parent: |receiver|::Invocation = |receiver|::Invocation::Completed {
@@ -550,7 +550,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(

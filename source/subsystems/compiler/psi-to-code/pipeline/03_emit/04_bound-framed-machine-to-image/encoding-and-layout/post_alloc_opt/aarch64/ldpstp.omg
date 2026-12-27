@@ -164,7 +164,8 @@ machine preg_is_gpr(
 public machine preg_stride(
     byte: u8
 ) -> i64
-    ensures result >= 4i64 && result <= 16i64 {
+    ensures result >= 4i64 && result <= 16i64
+{
     transition {
         byte == PREG_W || byte == PREG_S -> 4i64,
         byte == PREG_Q -> 16i64,
@@ -178,66 +179,74 @@ machine window_limit(
     window: u64
 ) -> u64
     requires index < length && window <= 64u64
-    ensures result >= index + 1u64 && result <= length {
+    ensures result >= index + 1u64 && result <= length
+{
     let next: u64 = index + 1u64;
-    transition length > window && next <= length - window {
+    let outcome: u64 = match length > window && next <= length - window {
         true -> {
             next + window
         },
         false -> length
-    }
+    };
+    outcome
 }
 
 machine encode_imm7(
     scaled: i64
 ) -> u32
-    requires scaled >= -64i64 && scaled <= 63i64 {
-    transition scaled >= 0i64 {
+    requires scaled >= -64i64 && scaled <= 63i64
+{
+    let outcome: u32 = match scaled >= 0i64 {
         true -> {
             scaled as u32
         },
         false -> {
             (scaled + 128i64) as u32
         }
-    }
+    };
+    outcome
 }
 
 machine sign_extend_9(
     value: u32
 ) -> i64
-    ensures result >= -256i64 && result <= 255i64 {
+    ensures result >= -256i64 && result <= 255i64
+{
     let unit_value: i64 = (value & 0x1ffu32) as i64;
-    transition {
+    let outcome: i64 = match {
         unit_value >= 0i64 && unit_value < 256i64 -> unit_value,
         unit_value >= 256i64 && unit_value <= 511i64 -> {
             unit_value - 512i64
         },
         _ -> 0i64
-    }
+    };
+    outcome
 }
 
 machine sign_extend_7(
     value: u32
 ) -> i64
-    ensures result >= -64i64 && result <= 63i64 {
+    ensures result >= -64i64 && result <= 63i64
+{
     let unit_value: i64 = (value & 0x7fu32) as i64;
-    transition {
+    let outcome: i64 = match {
         unit_value >= 0i64 && unit_value < 64i64 -> unit_value,
         unit_value >= 64i64 && unit_value <= 127i64 -> {
             unit_value - 128i64
         },
         _ -> 0i64
-    }
+    };
+    outcome
 }
 
 public machine may_alias_loc(
     left: A64MemLoc,
     right: A64MemLoc
 ) -> bool8 {
-    transition left.known && right.known && left.base == right.base {
+    let outcome: bool8 = match left.known && right.known && left.base == right.base {
         true -> {
             // Offsets produced by AArch64 decoder are bounded well within [-65536, 65536].
-            transition left.offset >= -1073741824i64 && left.offset <= 1073741824i64 && right.offset >= -1073741824i64 && right.offset <= 1073741824i64 {
+            match left.offset >= -1073741824i64 && left.offset <= 1073741824i64 && right.offset >= -1073741824i64 && right.offset <= 1073741824i64 {
                 true -> {
                     let a_end: i64 = left.offset + (left.size as i64);
                     let b_end: i64 = right.offset + (right.size as i64);
@@ -247,7 +256,8 @@ public machine may_alias_loc(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine match_single_mem_op(
@@ -257,7 +267,7 @@ public machine match_single_mem_op(
     let rn: u32 = (word >> 5u32) & 0x1fu32;
     let imm12: i64 = ((word >> 10u32) & 0xfffu32) as i64;
     let top: u32 = word & 0xffc0_0000u32;
-    transition {
+    let outcome: SingleMemOp = match {
         top == 0xf940_0000u32 -> SingleMemOp {
                 matched: true,
                 is_load: true,
@@ -373,7 +383,7 @@ public machine match_single_mem_op(
         _ -> {
             let simm9: i64 = sign_extend_9(word >> 12u32);
             let umask: u32 = word & 0xffe0_0c00u32;
-            transition {
+            match {
                 umask == 0xf840_0000u32 -> SingleMemOp {
                         matched: true,
                         is_load: true,
@@ -496,7 +506,8 @@ public machine match_single_mem_op(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine match_signed_offset_pair_op(
@@ -693,10 +704,10 @@ public machine encode_ldp_stp(
     let class_ok: bool8 = preg_valid(class_kind);
     let regs_ok: bool8 = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2);
     let stride: i64 = preg_stride(class_kind);
-    transition class_ok && regs_ok && offset >= -2048i64 && offset <= 2048i64 && (offset % stride) == 0i64 {
+    let outcome: OptWord = match class_ok && regs_ok && offset >= -2048i64 && offset <= 2048i64 && (offset % stride) == 0i64 {
         true -> {
             let scaled: i64 = offset / stride;
-            transition scaled >= -64i64 && scaled <= 63i64 {
+            match scaled >= -64i64 && scaled <= 63i64 {
                 true -> {
                     let imm7: u32 = encode_imm7(scaled);
                     let base_op: u32 = ldp_stp_base_op(is_load, class_kind);
@@ -709,7 +720,8 @@ public machine encode_ldp_stp(
             }
         },
         false -> OptWord { some: false, word: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine encode_post_index_single(
@@ -721,7 +733,7 @@ public machine encode_post_index_single(
 ) -> OptWord {
     let class_ok: bool8 = class_kind <= SREG_Q;
     let regs_ok: bool8 = rt < 32u32 && rn < 32u32 && !(sreg_is_gpr(class_kind) && rn != 31u32 && rt == rn);
-    transition class_ok && regs_ok && delta >= -256i64 && delta <= 255i64 {
+    let outcome: OptWord = match class_ok && regs_ok && delta >= -256i64 && delta <= 255i64 {
         true -> {
             let imm9: u32 = match delta >= 0i64 {
                 true -> delta as u32,
@@ -734,7 +746,8 @@ public machine encode_post_index_single(
             }
         },
         false -> OptWord { some: false, word: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine encode_post_index_pair(
@@ -749,10 +762,10 @@ public machine encode_post_index_pair(
     let no_wb_alias: bool8 = !(preg_is_gpr(class_kind) && rn != 31u32 && (rt1 == rn || rt2 == rn));
     let regs_ok: bool8 = rt1 < 32u32 && rt2 < 32u32 && rn < 32u32 && (!is_load || rt1 != rt2) && no_wb_alias;
     let stride: i64 = preg_stride(class_kind);
-    transition class_ok && regs_ok && delta >= -2048i64 && delta <= 2048i64 && (delta % stride) == 0i64 {
+    let outcome: OptWord = match class_ok && regs_ok && delta >= -2048i64 && delta <= 2048i64 && (delta % stride) == 0i64 {
         true -> {
             let scaled: i64 = delta / stride;
-            transition scaled >= -64i64 && scaled <= 63i64 {
+            match scaled >= -64i64 && scaled <= 63i64 {
                 true -> {
                     let imm7: u32 = encode_imm7(scaled);
                     let base_op: u32 = post_index_pair_base_op(is_load, class_kind);
@@ -765,7 +778,8 @@ public machine encode_post_index_pair(
             }
         },
         false -> OptWord { some: false, word: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Conservative AArch64 32-bit decoder (unrecognized instructions decode as barrier).
@@ -784,7 +798,7 @@ public machine decode_aarch64(
     };
 
     let sop: SingleMemOp = match_single_mem_op(word);
-    transition sop.matched {
+    let outcome: A64Decoded = match sop.matched {
         true -> {
             let rt_mask: u64 = match sreg_is_gpr(sop.class_kind) {
                 true -> gpr_or_zr(sop.rt),
@@ -819,7 +833,8 @@ public machine decode_aarch64(
             }
         },
         false -> decode_other_mem(word, unk_loc, no_mem, barrier)
-    }
+    };
+    outcome
 
     machine pure_op(
         reads: u64,
@@ -847,7 +862,7 @@ public machine decode_aarch64(
         let top10: u32 = width & 0xffc0_0000u32;
         let idx_bits: u32 = width & 0x0000_0c00u32;
         let top11: u32 = width & 0xffe0_0000u32;
-        transition {
+        let outcome: A64Decoded = match {
             // Signed-extend load unsigned-offset (`ldrsw`/`ldrsh`/`ldrsb`).
             top10 == 0xb980_0000u32 || top10 == 0x7980_0000u32 || top10 == 0x79c0_0000u32 || top10 == 0x3980_0000u32 || top10 == 0x39c0_0000u32 -> {
                 let rt: u32 = width & 0x1fu32;
@@ -910,7 +925,8 @@ public machine decode_aarch64(
                 }
             },
             _ -> decode_pair_and_reg_mem(width, ul, nm, bar)
-        }
+        };
+        outcome
     }
 
     machine decode_pair_and_reg_mem(
@@ -920,7 +936,7 @@ public machine decode_aarch64(
         bar: A64Decoded
     ) -> A64Decoded {
         let pop: PairMemOp = match_signed_offset_pair_op(width);
-        transition pop.matched {
+        let outcome: A64Decoded = match pop.matched {
             true -> {
                 let rt_mask: u64 = match preg_is_gpr(pop.class_kind) {
                     true -> gpr_or_zr(pop.rt1) | gpr_or_zr(pop.rt2),
@@ -957,7 +973,7 @@ public machine decode_aarch64(
             },
             false -> {
                 let top10: u32 = width & 0xffc0_0000u32;
-                transition {
+                match {
                     // Post-index `ldp`/`stp` (writes back Rn).
                     top10 == 0x28c0_0000u32 || top10 == 0x2880_0000u32 || top10 == 0x2cc0_0000u32 || top10 == 0x2c80_0000u32 || top10 == 0xa8c0_0000u32 || top10 == 0xa880_0000u32 || top10 == 0x6cc0_0000u32 || top10 == 0x6c80_0000u32 || top10 == 0xacc0_0000u32 || top10 == 0xac80_0000u32 -> {
                         let rt1: u32 = width & 0x1fu32;
@@ -998,7 +1014,7 @@ public machine decode_aarch64(
                         let rm: u32 = (width >> 16u32) & 0x1fu32;
                         let is_simd: bool8 = (width & 0x0400_0000u32) != 0u32;
                         let opc: u32 = (width >> 22u32) & 3u32;
-                        transition !is_simd && (width >> 30u32) == 3u32 && opc == 2u32 {
+                        match !is_simd && (width >> 30u32) == 3u32 && opc == 2u32 {
                             // `prfm` (prefetch memory) encodes a prefetch operation in `rt`, not a GPR load.
                             true -> bar,
                             false -> {
@@ -1037,7 +1053,8 @@ public machine decode_aarch64(
                     _ -> decode_alu(width, nm, bar)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_alu(
@@ -1048,7 +1065,7 @@ public machine decode_aarch64(
         let rd: u32 = width & 0x1fu32;
         let rn: u32 = (width >> 5u32) & 0x1fu32;
         let rm: u32 = (width >> 16u32) & 0x1fu32;
-        transition {
+        let outcome: A64Decoded = match {
             // Add/Sub immediate (`add`/`adds`/`sub`/`subs`).
             (width & 0x1f80_0000u32) == 0x1100_0000u32 && ((width >> 22u32) & 3u32) <= 1u32 -> {
                 let sets_flags: bool8 = (width & 0x2000_0000u32) != 0u32;
@@ -1080,7 +1097,7 @@ public machine decode_aarch64(
             // Move wide immediate (`movz`/`movn`/`movk`; `sf == 0 && hw >= 2` is unallocated).
             (width & 0x1f80_0000u32) == 0x1280_0000u32 && (width & 0x8040_0000u32) != 0x0040_0000u32 -> {
                 let opc: u32 = (width >> 29u32) & 3u32;
-                transition opc == 1u32 {
+                match opc == 1u32 {
                     true -> bar,
                     false -> {
                         let rds: u64 = match opc == 3u32 {
@@ -1094,7 +1111,7 @@ public machine decode_aarch64(
             // Bitfield (`sbfm`/`bfm`/`ubfm`; `sf != N` is unallocated).
             (width & 0x1f80_0000u32) == 0x1300_0000u32 && ((width >> 31u32) & 1u32) == ((width >> 22u32) & 1u32) -> {
                 let opc: u32 = (width >> 29u32) & 3u32;
-                transition opc == 3u32 {
+                match opc == 3u32 {
                     true -> bar,
                     false -> {
                         let rds: u64 = gpr_or_zr(rn) | match opc == 1u32 {
@@ -1151,7 +1168,8 @@ public machine decode_aarch64(
             // `ins v.d[1], x` reads Rd to preserve lane 0.
             (width & 0xffff_fc00u32) == 0x4e18_1c00u32 -> pure_op(gpr_or_zr(rn) | simd_reg(rd), simd_reg(rd), false, false, nm),
             _ -> bar
-        }
+        };
+        outcome
     }
 }
 
@@ -1164,21 +1182,23 @@ machine can_move_earlier(
     rt_mask: u64,
     loc: A64MemLoc
 ) -> bool8
-    requires mem_count <= between_mems.length {
-    transition is_load {
+    requires mem_count <= between_mems.length
+{
+    let outcome: bool8 = match is_load {
         true -> {
-            transition ((between_reads | between_writes) & rt_mask) != 0u64 {
+            match ((between_reads | between_writes) & rt_mask) != 0u64 {
                 true -> false,
                 false -> check_stores(between_mems, mem_count, loc, 0u64)
             }
         },
         false -> {
-            transition (between_writes & rt_mask) != 0u64 {
+            match (between_writes & rt_mask) != 0u64 {
                 true -> false,
                 false -> check_all_mems(between_mems, mem_count, loc, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check_stores(
         mems: @[A64MemSummary],
@@ -1187,17 +1207,19 @@ machine can_move_earlier(
         index: u64
     ) -> bool8
         requires count <= mems.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let mask: A64MemSummary = mems[index];
-                transition mask.kind == A64_MEM_STORE && may_alias_loc(mask.loc, target) {
+                match mask.kind == A64_MEM_STORE && may_alias_loc(mask.loc, target) {
                     true -> false,
                     false -> check_stores(mems, count, target, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine check_all_mems(
@@ -1207,17 +1229,19 @@ machine can_move_earlier(
         index: u64
     ) -> bool8
         requires count <= mems.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let mask: A64MemSummary = mems[index];
-                transition mask.kind != A64_MEM_NONE && may_alias_loc(mask.loc, target) {
+                match mask.kind != A64_MEM_NONE && may_alias_loc(mask.loc, target) {
                     true -> false,
                     false -> check_all_mems(mems, count, target, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1228,7 +1252,8 @@ machine can_move_store_later(
     rt_mask: u64,
     loc: A64MemLoc
 ) -> bool8
-    requires mem_count <= between_mems.length {
+    requires mem_count <= between_mems.length
+{
     transition (between_writes & rt_mask) != 0u64 {
         true -> false,
         false -> check_all(between_mems, mem_count, loc, 0u64)
@@ -1241,17 +1266,19 @@ machine can_move_store_later(
         index: u64
     ) -> bool8
         requires count <= mems.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let mask: A64MemSummary = mems[index];
-                transition mask.kind != A64_MEM_NONE && may_alias_loc(mask.loc, target) {
+                match mask.kind != A64_MEM_NONE && may_alias_loc(mask.loc, target) {
                     true -> false,
                     false -> check_all(mems, count, target, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1266,17 +1293,18 @@ public machine pair_loads_and_stores(
         changed: bool8
     ) -> bool8
         requires index <= ws.length
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index < ws.length {
             true -> {
                 let w1: u32 = ws[index];
-                transition w1 == WORD_ELIDED {
+                match w1 == WORD_ELIDED {
                     true -> outer(ws, index + 1u64, changed),
                     false -> {
                         let op1: SingleMemOp = match_single_mem_op(w1);
                         let pclass: u8 = sreg_pair_class(op1.class_kind);
                         let self_base_load: bool8 = op1.is_load && sreg_is_gpr(op1.class_kind) && op1.rt == op1.rn && op1.rn != 31u32;
-                        transition op1.matched && pclass != PREG_NONE && !self_base_load {
+                        match op1.matched && pclass != PREG_NONE && !self_base_load {
                             true -> {
                                 let stride: i64 = preg_stride(pclass);
                                 let base_mask: u64 = gpr_or_sp(op1.rn);
@@ -1316,7 +1344,8 @@ public machine pair_loads_and_stores(
                 }
             },
             false -> changed
-        }
+        };
+        outcome
     }
 
     machine inner(
@@ -1336,15 +1365,16 @@ public machine pair_loads_and_stores(
         mem_cnt: u64
     ) -> bool8
         requires index < limit && inner_index <= limit && limit <= ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: bool8 = match inner_index < limit {
             true -> {
                 let w2: u32 = ws[inner_index];
-                transition w2 == WORD_ELIDED {
+                match w2 == WORD_ELIDED {
                     true -> inner(ws, index, inner_index + 1u64, limit, op1, pclass, stride, base_mask, loc1, rt1_mask, b_reads, b_writes, b_mems, mem_cnt),
                     false -> {
                         let dj: A64Decoded = decode_aarch64(w2);
-                        transition dj.is_barrier {
+                        match dj.is_barrier {
                             true -> false,
                             false -> {
                                 let op2: SingleMemOp = match_single_mem_op(w2);
@@ -1363,13 +1393,13 @@ public machine pair_loads_and_stores(
                                     @b_mems[..],
                                     mem_cnt
                                 );
-                                transition {
+                                match {
                                     paired -> true,
                                     (dj.writes & base_mask) != 0u64 -> false,
                                     _ -> {
                                         let nr: u64 = b_reads | dj.reads;
                                         let nw: u64 = b_writes | dj.writes;
-                                        transition dj.mem.kind == A64_MEM_NONE {
+                                        match dj.mem.kind == A64_MEM_NONE {
                                             true ->
                                                 inner(
                                                     ws,
@@ -1419,7 +1449,8 @@ public machine pair_loads_and_stores(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine try_pair(
@@ -1437,13 +1468,14 @@ public machine pair_loads_and_stores(
         b_mems: @[A64MemSummary],
         mem_cnt: u64
     ) -> bool8
-        requires index < ws.length && inner_index < ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64 {
-        transition op2.matched && op2.is_load == op1.is_load && op2.class_kind == op1.class_kind && op2.rn == op1.rn && op1.offset >= -1073741824i64
+        requires index < ws.length && inner_index < ws.length && mem_cnt <= b_mems.length && stride >= 4i64 && stride <= 16i64
+    {
+        let outcome: bool8 = match op2.matched && op2.is_load == op1.is_load && op2.class_kind == op1.class_kind && op2.rn == op1.rn && op1.offset >= -1073741824i64
                 && op1.offset <= 1073741824i64 && op2.offset >= -1073741824i64 && op2.offset <= 1073741824i64 {
             true -> {
                 let fwd: bool8 = op2.offset == op1.offset + stride;
                 let rev: bool8 = !fwd && op1.offset == op2.offset + stride;
-                transition fwd || rev {
+                match fwd || rev {
                     true -> {
                         let rt_lo: u32 = match fwd {
                             true -> op1.rt,
@@ -1465,7 +1497,7 @@ public machine pair_loads_and_stores(
                             true -> encode_ldp_stp(op1.is_load, pclass, rt_lo, rt_hi, op1.rn, boff),
                             false -> OptWord { some: false, word: 0u32 }
                         };
-                        transition enc.some {
+                        match enc.some {
                             true -> {
                                 let loc2: A64MemLoc = A64MemLoc {
                                     known: true,
@@ -1477,7 +1509,7 @@ public machine pair_loads_and_stores(
                                     true -> gpr_or_zr(op2.rt),
                                     false -> simd_reg(op2.rt)
                                 };
-                                transition {
+                                match {
                                     can_move_earlier(b_reads, b_writes, b_mems, mem_cnt, op2.is_load, rt2_mask, loc2) -> {
                                         ws[index] = enc.word;
                                         ws[inner_index] = WORD_ELIDED;
@@ -1498,7 +1530,8 @@ public machine pair_loads_and_stores(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1513,11 +1546,12 @@ public machine fold_post_index(
         changed: bool8
     ) -> bool8
         requires index <= ws.length
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index < ws.length {
             true -> {
                 let w1: u32 = ws[index];
-                transition w1 == WORD_ELIDED {
+                match w1 == WORD_ELIDED {
                     true -> outer(ws, index + 1u64, changed),
                     false -> {
                         let sop: SingleMemOp = match_single_mem_op(w1);
@@ -1525,7 +1559,7 @@ public machine fold_post_index(
                         let s_ok: bool8 = sop.matched && sop.offset == 0i64 && sop.rn != 31u32 && !(sreg_is_gpr(sop.class_kind) && sop.rt == sop.rn);
                         let p_ok: bool8 = !s_ok && pop.matched && pop.offset == 0i64 && pop.rn != 31u32 && !(preg_is_gpr(pop.class_kind) && (pop.rt1 == pop.rn
                             || pop.rt2 == pop.rn));
-                        transition s_ok || p_ok {
+                        match s_ok || p_ok {
                             true -> {
                                 let base: u32 = match s_ok {
                                     true -> sop.rn,
@@ -1542,7 +1576,8 @@ public machine fold_post_index(
                 }
             },
             false -> changed
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -1557,21 +1592,22 @@ public machine fold_post_index(
         base_mask: u64
     ) -> bool8
         requires index < limit && inner_index <= limit && limit <= ws.length
-        terminates by limit - inner_index {
-        transition inner_index < limit {
+        terminates by limit - inner_index
+    {
+        let outcome: bool8 = match inner_index < limit {
             true -> {
                 let w2: u32 = ws[inner_index];
-                transition w2 == WORD_ELIDED {
+                match w2 == WORD_ELIDED {
                     true -> scan(ws, index, inner_index + 1u64, limit, is_single, sop, pop, base, base_mask),
                     false -> {
                         let add: AddSubImm = match_add_sub_imm64(w2);
-                        transition add.matched && add.rd == base && add.rn == base && add.delta != 0i64 {
+                        match add.matched && add.rd == base && add.rn == base && add.delta != 0i64 {
                             true -> {
                                 let enc: OptWord = match is_single {
                                     true -> encode_post_index_single(sop.is_load, sop.class_kind, sop.rt, base, add.delta),
                                     false -> encode_post_index_pair(pop.is_load, pop.class_kind, pop.rt1, pop.rt2, base, add.delta)
                                 };
-                                transition enc.some {
+                                match enc.some {
                                     true -> {
                                         ws[index] = enc.word;
                                         ws[inner_index] = WORD_ELIDED;
@@ -1582,7 +1618,7 @@ public machine fold_post_index(
                             },
                             false -> {
                                 let depth: A64Decoded = decode_aarch64(w2);
-                                transition depth.is_barrier || ((depth.reads | depth.writes) & base_mask) != 0u64 {
+                                match depth.is_barrier || ((depth.reads | depth.writes) & base_mask) != 0u64 {
                                     true -> false,
                                     false -> scan(ws, index, inner_index + 1u64, limit, is_single, sop, pop, base, base_mask)
                                 }
@@ -1592,7 +1628,8 @@ public machine fold_post_index(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1613,18 +1650,19 @@ public machine pair_post_index_vectors(
         prev_rt: u32
     ) -> bool8
         requires index <= ws.length && (!has_prev || prev_idx < ws.length)
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index < ws.length {
             true -> {
                 let word: u32 = ws[index];
-                transition word == WORD_ELIDED {
+                match word == WORD_ELIDED {
                     true -> walk(ws, index + 1u64, changed, has_prev, prev_idx, prev_load, prev_base, prev_rt),
                     false -> {
                         let operation: u32 = word & 0xffe0_0c00u32;
                         let is_q_load: bool8 = operation == 0x3cc0_0400u32;
                         let is_q_store: bool8 = operation == 0x3c80_0400u32;
                         let base: u32 = (word >> 5u32) & 31u32;
-                        transition (is_q_load || is_q_store) && base != 31u32 {
+                        match (is_q_load || is_q_store) && base != 31u32 {
                             true -> {
                                 let rt: u32 = word & 31u32;
                                 let delta: i64 = sign_extend_9(word >> 12u32);
@@ -1633,7 +1671,7 @@ public machine pair_post_index_vectors(
                                     true -> encode_post_index_pair(is_q_load, PREG_Q, prev_rt, rt, base, 16i64 + delta),
                                     false -> OptWord { some: false, word: 0u32 }
                                 };
-                                transition {
+                                match {
                                     has_prev && pair.some -> {
                                         ws[prev_idx] = pair.word;
                                         ws[index] = WORD_ELIDED;
@@ -1649,7 +1687,8 @@ public machine pair_post_index_vectors(
                 }
             },
             false -> changed
-        }
+        };
+        outcome
     }
 }
 

@@ -51,8 +51,9 @@ machine cmp_bytes(
         index: u64
     ) -> i8
         requires count <= left_slice.length && count <= bytes.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: i8 = match index < count {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -71,7 +72,8 @@ machine cmp_bytes(
                             _ -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -81,7 +83,7 @@ machine entries_equal(
     cand_pool: @[u8],
     right: SnapshotEntry
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         _ ->
             match left.kind {
@@ -100,7 +102,8 @@ machine entries_equal(
                     ),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine snapshot_entry_valid(
@@ -120,15 +123,17 @@ machine snapshot_entries_valid(
     index: u64
 ) -> bool8
     requires count <= entries.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match snapshot_entry_valid(pool_len, entries[index]) {
                 true -> snapshot_entries_valid(pool_len, entries, count, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine snapshot_entries_strictly_ascending(
@@ -138,8 +143,9 @@ machine snapshot_entries_strictly_ascending(
     index: u64
 ) -> bool8
     requires count <= entries.length && index <= count
-    terminates by count - index {
-    transition count > 1u64 && index < count - 1u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 1u64 && index < count - 1u64 {
         true -> {
             let left: SnapshotEntry = entries[index];
             let right: SnapshotEntry = entries[index + 1u64];
@@ -153,7 +159,8 @@ machine snapshot_entries_strictly_ascending(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 // Two-pointer O(B + C) diff merge of strictly sorted baseline and candidate snapshot entries,
@@ -168,7 +175,8 @@ public machine merge_changed_entries(
     out_changed: @mutable [ChangedEntry],
     out_count: @mutable |au|::CountOut
 ) -> u8
-    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64 {
+    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64
+{
     out_count.value = 0u64;
     let valid_inputs: bool8 = snapshot_entries_valid(base_pool.length, base_entries, base_n, 0u64) && snapshot_entries_valid(
         cand_pool.length,
@@ -181,7 +189,7 @@ public machine merge_changed_entries(
         cand_n,
         0u64
     );
-    match valid_inputs {
+    let outcome: u8 = match valid_inputs {
         false -> |au|::AUDIT_ERR_INVALID_INPUT,
         _ -> {
             // Pass 1 (dry run): verify exact changed entry count fits in `out_changed` before writing.
@@ -205,7 +213,8 @@ public machine merge_changed_entries(
                 _ -> step(base_pool, base_entries, base_n, 0u64, cand_pool, cand_entries, cand_n, 0u64, out_changed, 0u64, out_count, base_n + cand_n, false)
             }
         }
-    }
+    };
+    outcome
 
     machine step(
         base_pool: @[u8],
@@ -229,8 +238,9 @@ public machine merge_changed_entries(
             && bi <= base_n
             && ci <= cand_n
             && width <= out_changed.length
-        terminates by remaining {
-        transition bi < base_n {
+        terminates by remaining
+    {
+        let outcome: u8 = match bi < base_n {
             true ->
                 match remaining == 0u64 {
                     true -> |au|::AUDIT_ERR_CAPACITY,
@@ -469,7 +479,8 @@ public machine merge_changed_entries(
                         |au|::AUDIT_OK
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -486,7 +497,7 @@ public machine classify_file_content_review(
 ) -> u8 {
     let base_is_file: bool8 = has_base && base_e.kind == ENTRY_FILE;
     let cand_is_file: bool8 = has_cand && cand_e.kind == ENTRY_FILE;
-    match !base_is_file && !cand_is_file {
+    let outcome: u8 = match !base_is_file && !cand_is_file {
         true -> CONTENT_REVIEW_NON_FILE,
         _ -> {
             let base_ok: bool8 = !base_is_file || (base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start);
@@ -514,7 +525,8 @@ public machine classify_file_content_review(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `snapshot.rs::file_content_requires_standalone_audit`.
@@ -539,7 +551,7 @@ machine push_kind_token(
     let t_dir: [u8; 9] = "directory";
     let t_file: [u8; 4] = "file";
     let t_sym: [u8; 7] = "symlink";
-    match has_entry {
+    let outcome: u8 = match has_entry {
         false -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..]),
         _ ->
             match kind {
@@ -548,7 +560,8 @@ machine push_kind_token(
                 3u8 -> |au|::bounded_output_push(out_state, out_buf, @t_sym[..]),
                 _ -> |au|::AUDIT_ERR_INVALID_INPUT
             }
-    }
+    };
+    outcome
 }
 
 machine push_opt_bool_token(
@@ -560,14 +573,15 @@ machine push_opt_bool_token(
     let t_abs: [u8; 6] = "absent";
     let t_true: [u8; 4] = "true";
     let t_false: [u8; 5] = "false";
-    match present {
+    let outcome: u8 = match present {
         false -> |au|::bounded_output_push(out_state, out_buf, @t_abs[..]),
         _ ->
             match value {
                 true -> |au|::bounded_output_push(out_state, out_buf, @t_true[..]),
                 _ -> |au|::bounded_output_push(out_state, out_buf, @t_false[..])
             }
-    }
+    };
+    outcome
 }
 
 machine emit_prepared_entry(
@@ -588,7 +602,8 @@ machine emit_prepared_entry(
     edits: @[|au|::Edit],
     edit_n: u64
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
+{
     let p_entry: [u8; 6] = "entry ";
     let p_bkind: [u8; 15] = "\nbaseline_kind ";
     let p_ckind: [u8; 16] = "\ncandidate_kind ";
@@ -772,7 +787,7 @@ machine emit_prepared_entry(
         },
         _ -> s8
     };
-    match s9 == |au|::AUDIT_OK {
+    transition s9 == |au|::AUDIT_OK {
         true -> |au|::bounded_output_push(out_state, out_buf, @p_end[..]),
         _ -> s9
     }
@@ -796,8 +811,9 @@ machine emit_prepared_entry_atomic(
     edits: @[|au|::Edit],
     edit_n: u64
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length {
-    match out_state.measure_only {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
+{
+    let outcome: u8 = match out_state.measure_only {
         true ->
             emit_prepared_entry(
                 out_state,
@@ -863,7 +879,8 @@ machine emit_prepared_entry_atomic(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice entry renderer mirroring `snapshot.rs::render_entry`,
@@ -887,7 +904,7 @@ public machine render_entry_into(
 ) -> u8 {
     let base_kind_ok: bool8 = !has_base || (base_e.kind == ENTRY_DIRECTORY || base_e.kind == ENTRY_FILE || base_e.kind == ENTRY_SYMLINK);
     let cand_kind_ok: bool8 = !has_cand || (cand_e.kind == ENTRY_DIRECTORY || cand_e.kind == ENTRY_FILE || cand_e.kind == ENTRY_SYMLINK);
-    match base_kind_ok && cand_kind_ok {
+    let outcome: u8 = match base_kind_ok && cand_kind_ok {
         false -> |au|::AUDIT_ERR_INVALID_INPUT,
         _ -> {
             let base_payload_needed: bool8 = has_base && (base_e.kind == ENTRY_SYMLINK || base_e.kind == ENTRY_FILE);
@@ -999,5 +1016,6 @@ public machine render_entry_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }

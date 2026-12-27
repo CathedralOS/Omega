@@ -37,17 +37,19 @@ machine find_transfer_step(
 ) -> u64
     requires transfer_index <= transfer_count
     requires transfer_count <= transfers.length
-    terminates by transfer_count - transfer_index {
-    transition transfer_index == transfer_count {
+    terminates by transfer_count - transfer_index
+{
+    let outcome: u64 = match transfer_index == transfer_count {
         true -> transfer_count,
         false -> {
             let transfer: ClaimTransfer = transfers[transfer_index];
-            transition transfer.claim == claim {
+            match transfer.claim == claim {
                 true -> transfer_index,
                 false -> find_transfer_step(transfers, transfer_index + 1u64, transfer_count, claim)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_claim_transfer(
@@ -55,7 +57,8 @@ public machine find_claim_transfer(
     transfer_count: u64,
     claim: u64
 ) -> u64
-    requires transfer_count <= transfers.length {
+    requires transfer_count <= transfers.length
+{
     find_transfer_step(transfers, 0u64, transfer_count, claim)
 }
 
@@ -68,17 +71,19 @@ machine find_receipt_step(
 ) -> u64
     requires receipt_index <= receipt_count
     requires receipt_count <= receipts.length
-    terminates by receipt_count - receipt_index {
-    transition receipt_index == receipt_count {
+    terminates by receipt_count - receipt_index
+{
+    let outcome: u64 = match receipt_index == receipt_count {
         true -> receipt_count,
         false -> {
             let receipt: CompletionReceipt = receipts[receipt_index];
-            transition receipt.claim == claim && receipt.argument_index == argument_index {
+            match receipt.claim == claim && receipt.argument_index == argument_index {
                 true -> receipt_index,
                 false -> find_receipt_step(receipts, receipt_index + 1u64, receipt_count, claim, argument_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_completion_receipt(
@@ -87,6 +92,7 @@ public machine find_completion_receipt(
     claim: u64,
     argument_index: u32
 ) -> u64
-    requires receipt_count <= receipts.length {
+    requires receipt_count <= receipts.length
+{
     find_receipt_step(receipts, 0u64, receipt_count, claim, argument_index)
 }

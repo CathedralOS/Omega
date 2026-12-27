@@ -33,7 +33,7 @@ public machine collect_unique_span_keys(
     dirty_buckets: @mutable [u32],
     out_values: @mutable [u32]
 ) -> SpanCollectionResult {
-    match row_count > rows.length {
+    let outcome: SpanCollectionResult = match row_count > rows.length {
         true ->
             SpanCollectionResult {
                 status: SPAN_COLLECT_INVALID,
@@ -52,7 +52,8 @@ public machine collect_unique_span_keys(
             };
             collect_step(rows, row_count, 0u64, source_pool, table_state, buckets, dirty_buckets, out_values, init_counts, 0u64)
         }
-    }
+    };
+    outcome
 
     machine collect_step(
         rows: @[SpanKeyRow],
@@ -69,8 +70,9 @@ public machine collect_unique_span_keys(
         requires count <= rows.length
         requires index <= count
         requires counts.written_count <= out.length
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: SpanCollectionResult = match index >= count {
             true -> {
                 let status: u8 = match |out_counts|::complete(counts) {
                     true -> SPAN_COLLECT_OK,
@@ -119,7 +121,8 @@ public machine collect_unique_span_keys(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

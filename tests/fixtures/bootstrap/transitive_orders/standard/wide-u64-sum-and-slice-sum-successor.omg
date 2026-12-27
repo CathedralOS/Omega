@@ -1,6 +1,6 @@
 data Acc [copy] { total_bytes: u64; }
 machine add_large(acc: Acc, bytes_per_blob: u64) -> u64 {
-    match acc.total_bytes <= 1000000000000 && bytes_per_blob <= 1000000000000 {
+    transition acc.total_bytes <= 1000000000000 && bytes_per_blob <= 1000000000000 {
         true -> acc.total_bytes + bytes_per_blob,
         _ -> 0
     }

@@ -40,7 +40,7 @@ public machine lookup_snapshot_index(
     opaque_identity: u64,
     structural_type: u64
 ) -> u64 {
-    match opaque_identity < FIRST_SNAPSHOT {
+    let outcome: u64 = match opaque_identity < FIRST_SNAPSHOT {
         true -> NO_PRIOR_MEMBER,
         false -> {
             let index: u64 = opaque_identity - FIRST_SNAPSHOT;
@@ -63,7 +63,8 @@ public machine lookup_snapshot_index(
                 false -> NO_PRIOR_MEMBER
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine extend_workspace_catalog(
@@ -75,7 +76,7 @@ public machine extend_workspace_catalog(
     path_len: u64,
     structural_type: u64
 ) -> CatalogExtendResult {
-    match prior_identity == 0u64 {
+    let outcome: CatalogExtendResult = match prior_identity == 0u64 {
         true -> append_member_entry(members, member_count, NO_PRIOR_MEMBER, path_offset, path_len, structural_type),
         false -> {
             let count: u64 = $member_count;
@@ -89,7 +90,8 @@ public machine extend_workspace_catalog(
                 false -> append_member_entry(members, member_count, prefix, path_offset, path_len, structural_type)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_member_entry(
@@ -101,7 +103,7 @@ machine append_member_entry(
     structural_type: u64
 ) -> CatalogExtendResult {
     let count: u64 = $member_count;
-    match count >= FIRST_SNAPSHOT {
+    let outcome: CatalogExtendResult = match count >= FIRST_SNAPSHOT {
         true -> CatalogExtendResult {
                 status: CATALOG_ERR_CAPACITY,
                 opaque_identity: 0u64,
@@ -131,7 +133,8 @@ machine append_member_entry(
                         structural_type: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_loop(
@@ -141,11 +144,12 @@ machine slices_equal_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires byte_index <= left_slice.length
-    terminates by left_slice.length - byte_index {
-    match byte_index == left_slice.length {
+    terminates by left_slice.length - byte_index
+{
+    let outcome: bool8 = match byte_index == left_slice.length {
         true -> true,
         false -> {
-            transition {
+            match {
                 left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
                     match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) {
                         true -> slices_equal_loop(left_slice, bytes, byte_index + 8u64),
@@ -163,7 +167,8 @@ machine slices_equal_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine spans_equal(
@@ -171,7 +176,7 @@ machine spans_equal(
     left: PathSpan,
     right: PathSpan
 ) -> bool8 {
-    match left.len == right.len {
+    let outcome: bool8 = match left.len == right.len {
         true -> {
             let a_off: u64 = left.offset;
             let a_len: u64 = left.len;
@@ -195,7 +200,8 @@ machine spans_equal(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine span_in_chain_prefix_loop(
@@ -206,8 +212,9 @@ machine span_in_chain_prefix_loop(
     stop_idx: u64,
     needle: PathSpan
 ) -> bool8
-    terminates by scan_idx {
-    match scan_idx <= stop_idx || scan_idx >= member_count || scan_idx >= members.length {
+    terminates by scan_idx
+{
+    let outcome: bool8 = match scan_idx <= stop_idx || scan_idx >= member_count || scan_idx >= members.length {
         true -> false,
         false -> {
             let mask: WorkspaceMemberEntry = members[scan_idx];
@@ -221,7 +228,8 @@ machine span_in_chain_prefix_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_catalog_chain_loop(
@@ -234,8 +242,9 @@ machine validate_catalog_chain_loop(
     out_capacity: u64
 ) -> CatalogResolveResult
     requires seen_count <= out_capacity
-    terminates by cur_idx {
-    match cur_idx < member_count && cur_idx < members.length {
+    terminates by cur_idx
+{
+    let outcome: CatalogResolveResult = match cur_idx < member_count && cur_idx < members.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
             let mask: WorkspaceMemberEntry = members[cur_idx];
@@ -263,7 +272,8 @@ machine validate_catalog_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_spans_loop(
@@ -272,7 +282,8 @@ machine reverse_spans_loop(
     right: u64
 )
     requires right < spans.length
-    terminates by right {
+    terminates by right
+{
     match left < right {
         true -> {
             let temporary: PathSpan = spans[left];
@@ -281,7 +292,7 @@ machine reverse_spans_loop(
             reverse_spans_loop(spans, left + 1u64, right - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine write_catalog_chain_loop(
@@ -292,8 +303,9 @@ machine write_catalog_chain_loop(
     out_count: u64
 ) -> CatalogResolveResult
     requires out_count <= out_spans.length
-    terminates by cur_idx {
-    match cur_idx < member_count && cur_idx < members.length && out_count < out_spans.length {
+    terminates by cur_idx
+{
+    let outcome: CatalogResolveResult = match cur_idx < member_count && cur_idx < members.length && out_count < out_spans.length {
         false -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         true -> {
             let mask: WorkspaceMemberEntry = members[cur_idx];
@@ -308,7 +320,8 @@ machine write_catalog_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_workspace_paths(
@@ -320,7 +333,7 @@ public machine resolve_workspace_paths(
     out_spans: @mutable [PathSpan]
 ) -> CatalogResolveResult {
     let head: u64 = lookup_snapshot_index(@members[..], member_count, opaque_identity, structural_type);
-    match head == NO_PRIOR_MEMBER {
+    let selected_outcome: CatalogResolveResult = match head == NO_PRIOR_MEMBER {
         true -> CatalogResolveResult { status: CATALOG_ERR_UNISSUED, count: 0u64 },
         false -> {
             let pre: CatalogResolveResult = validate_catalog_chain_loop(members, member_count, pool, head, head, 0u64, out_spans.length);
@@ -346,5 +359,6 @@ public machine resolve_workspace_paths(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

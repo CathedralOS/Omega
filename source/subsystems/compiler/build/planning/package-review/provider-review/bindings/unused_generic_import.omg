@@ -42,11 +42,12 @@ public machine lookup_method(
     catalog_text: @[u8]
 ) -> Lookup {
     let zero: [u8; 32] = zero_value::<[u8; 32]>();
-    transition {
+    let outcome: Lookup = match {
         binding.target != target || !valid_text(binding.requirement_identity, binding_text) || |receipts|::digest_eq(@binding.service_declaration[..], @zero[..]) || |receipts|::digest_eq(@binding.source_occurrence_digest[..], @zero[..]) ->
             Lookup::Invalid,
         _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, 0, Lookup::Missing)
-    }
+    };
+    outcome
 
     machine scan(
         binding: @|choices|::NativeBindingMaterializationView,
@@ -59,26 +60,28 @@ public machine lookup_method(
         prior: Lookup
     ) -> Lookup
         requires index <= schemas.length
-        terminates by schemas.length - index {
-        transition {
+        terminates by schemas.length - index
+    {
+        let outcome: Lookup = match {
             index == schemas.length -> prior,
             schemas[index].surface >= surfaces.length -> Lookup::Invalid,
             _ -> {
                 let surface: Surface = surfaces[schemas[index].surface];
-                transition {
+                match {
                     !|receipts|::digest_eq(@surface.declaration[..], @binding.service_declaration[..]) ->
                         scan(binding, binding_text, schemas, surfaces, methods, catalog_text, index + 1, prior),
                     surface.first_method > surface.method_end || surface.method_end > methods.length -> Lookup::Invalid,
                     _ -> {
                         let next: Lookup = find(binding, binding_text, schemas, index, methods, catalog_text, surface.first_method, surface.method_end, prior);
-                        transition {
+                        match {
                             next in Lookup::Invalid || next in Lookup::Ambiguous -> next,
                             _ -> scan(binding, binding_text, schemas, surfaces, methods, catalog_text, index + 1, next)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -94,14 +97,15 @@ machine find(
     prior: Lookup
 ) -> Lookup
     requires schema < schemas.length, entry_index <= end, end <= methods.length
-    terminates by end - entry_index {
-    transition {
+    terminates by end - entry_index
+{
+    let outcome: Lookup = match {
         entry_index == end -> prior,
         !valid_text(methods[entry_index], catalog_text) -> Lookup::Invalid,
         !|custody|::text_span_eq(methods[entry_index], catalog_text, binding.requirement_identity, binding_text) ->
             find(binding, binding_text, schemas, schema, methods, catalog_text, entry_index + 1, end, prior),
         _ -> {
-            transition prior {
+            match prior {
                 Lookup::Missing ->
                     find(
                         binding,
@@ -116,7 +120,7 @@ machine find(
                     ),
                 Lookup::Found { schema as index, method as method_index } -> {
                     // A repeated reference must identify the very same method row.
-                    transition index < schema && method_index == entry_index && schemas[index].application == schemas[schema].application && schemas[index].surface == schemas[schema].surface {
+                    match index < schema && method_index == entry_index && schemas[index].application == schemas[schema].application && schemas[index].surface == schemas[schema].surface {
                         true -> find(binding, binding_text, schemas, schema, methods, catalog_text, entry_index + 1, end, prior),
                         false -> Lookup::Ambiguous
                     }
@@ -125,5 +129,6 @@ machine find(
                 Lookup::Ambiguous -> Lookup::Ambiguous
             }
         }
-    }
+    };
+    outcome
 }

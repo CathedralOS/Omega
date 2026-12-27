@@ -8,15 +8,17 @@ public trait HostedReceiverCustodyTests {
 }
 
 public machine run_hosted_receiver_custody_test<const Test: HostedReceiverCustodyTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -38,64 +40,20 @@ machine valid_binding_check(
 
 public machine test_elf_entry_and_hosted_receiver_image_custody()
     satisfies HostedReceiverCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // text_address = 0x400000 (4194304), shim_offset = 0x40 (64) -> e_entry = 0x00400040
     // LE bytes at 24..32: [0x40, 0x00, 0x40, 0x00, 0, 0, 0, 0]
     let elf_header: [u8; 32] = [
-        127u8,
-        69u8,
-        76u8,
-        70u8,
-        2u8,
-        1u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        62u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        64u8,
-        0u8,
-        64u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 62u8, 0u8, 1u8, 0u8, 0u8, 0u8, 64u8, 0u8, 64u8, 0u8, 0u8,
+        0u8, 0u8, 0u8
     ];
     assert_true(|hrc|::elf_entry_points_to(4194304u64, 64u64, @elf_header[..]));
     assert_true(!|hrc|::elf_entry_points_to(4194304u64, 68u64, @elf_header[..]));
 
     // Short ELF header fails closed
     let short_header: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     assert_true(!|hrc|::elf_entry_points_to(4194304u64, 64u64, @short_header[..]));
 
@@ -200,40 +158,11 @@ public machine test_elf_entry_and_hosted_receiver_image_custody()
 
 public machine test_hosted_receiver_target_format_backing_and_offset_bounds_fail_closed()
     satisfies HostedReceiverCustodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let elf_header: [u8; 32] = [
-        127u8,
-        69u8,
-        76u8,
-        70u8,
-        2u8,
-        1u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        2u8,
-        0u8,
-        62u8,
-        0u8,
-        1u8,
-        0u8,
-        0u8,
-        0u8,
-        64u8,
-        0u8,
-        64u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 62u8, 0u8, 1u8, 0u8, 0u8, 0u8, 64u8, 0u8, 64u8, 0u8, 0u8,
+        0u8, 0u8, 0u8
     ];
 
     // Unknown target_kind must fail entry selection rather than falling through to x86_64.

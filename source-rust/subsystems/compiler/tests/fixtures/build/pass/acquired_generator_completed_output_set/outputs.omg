@@ -26,10 +26,10 @@ machine build(builder: @mutable BuildPlan) blocks? {
         |files|::IoResult::Error { kind } -> failed(builder, companion, source)
     }
     machine check(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6], count: u64) blocks? {
-        transition count == 6u64 && |generator|::generated_value() == 7 {
+        match count == 6u64 && |generator|::generated_value() == 7 {
             true -> blocks? generate(builder, companion, source, template),
             false -> failed(builder, companion, source)
-        }
+        };
     }
     machine generate(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6]) blocks? {
         let bytes: [u8; 6] = |build_support|::generate_companion(template);

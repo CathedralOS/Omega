@@ -34,10 +34,11 @@ machine dirk(
             b: initial.b + ratio * (first.value.b - initial.b),
             c: initial.c + ratio * (first.value.c - initial.c)
         };
-        transition |rates|::physical(@base) {
+        let outcome: |newton|::Newton = match |rates|::physical(@base) {
             true -> finish(problem, base, step),
             false -> failed(first)
-        }
+        };
+        outcome
     }
 
     machine finish(

@@ -19,7 +19,8 @@ public machine apply(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let start: u64 = manifest.text_len;
     let before: u64 = manifest.dependency_count;
     let prior_services: u64 = manifest.service_count;
@@ -74,17 +75,18 @@ machine append(
 ) -> |children|::Result
     requires index <= rows.length
     reaches |os_vm|::OsPageMemory
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     let work_bindings: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
     let work_keys: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
-    transition {
+    let outcome: |children|::Result = match {
         index == rows.length -> |children|::Result::Checked { count: index },
         index >= work_bindings.length || index >= work_keys.length -> |children|::Result::Capacity,
         _ -> {
             let binding: |staged|::SuccessorBinding = work_bindings[index];
             let locator: |views|::FieldSpan = rows[index].locator;
             let alias: |views|::FieldSpan = binding.name;
-            transition {
+            match {
                 !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) ->
                     |children|::Result::InvalidRegistration,
                 binding.prepared_index != index || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
@@ -109,14 +111,15 @@ machine append(
                             transfer_reach(host, host_bufs, rows[index], index, manifest, manifest_buffers)
                         }
                     };
-                    transition transferred in |children|::Result::Retained {
+                    match transferred in |children|::Result::Retained {
                         false -> transferred,
                         true -> append(host, host_bufs, rows, work, issued, names, manifest, manifest_buffers, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine set_dep_identity(
@@ -144,12 +147,13 @@ machine transfer_reach(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let used: u64 = host.roots.service_bytes;
     let owner: |tickets|::Owner = host.roots.owner;
     let host_service_ids: @[u32] = |requests|::service_ids_slice(host_bufs);
     let host_deferred: @[|paths|::PathSpan] = |requests|::deferred_slice(host_bufs);
-    transition {
+    let outcome: |children|::Result = match {
         row.service_count == 0 && row.deferred_count == 0 -> |children|::Result::Retained,
         owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner) -> |children|::Result::InvalidRegistration,
         used > host.roots.service_paths.length -> |children|::Result::InvalidRegistration,
@@ -168,7 +172,8 @@ machine transfer_reach(
                 row.service_count +| row.deferred_count,
                 0
             )
-    }
+    };
+    outcome
 }
 
 machine copy_reach(
@@ -184,8 +189,9 @@ machine copy_reach(
 ) -> |children|::Result
     requires index <= count
     reaches |os_vm|::OsPageMemory
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: |children|::Result = match {
         index == count -> |children|::Result::Retained,
         _ -> {
             let pending: bool8 = index >= declared.length;
@@ -194,14 +200,15 @@ machine copy_reach(
                 index >= declared.length && index - declared.length < deferred.length -> deferred[index - declared.length],
                 _ -> |paths|::PathSpan { .. }
             };
-            transition {
+            match {
                 name.len == 0 || name.offset > pool.length || name.len > pool.length - name.offset -> |children|::Result::InvalidRegistration,
                 !|planner|::manifest_add_service(manifest, manifest_buffers, dependency, @pool[name.offset..name.offset + name.len], pending) ->
                     |children|::Result::Capacity,
                 _ -> copy_reach(host, pool, declared, deferred, dependency, manifest, manifest_buffers, count, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Supply the settled name even for a default. Deriving it from the source
@@ -214,11 +221,12 @@ machine store(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> |children|::Result
-    reaches |os_vm|::OsPageMemory {
-    transition {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: |children|::Result = match {
         alias.length == 0 || alias.offset > pool.length || alias.length > pool.length - alias.offset -> |children|::Result::InvalidRegistration,
         _ -> {
-            transition |planner|::manifest_add_dependency(
+            match |planner|::manifest_add_dependency(
                     manifest,
                     manifest_buffers,
                     kind,
@@ -231,5 +239,6 @@ machine store(
                 false -> |children|::Result::Capacity
             }
         }
-    }
+    };
+    outcome
 }

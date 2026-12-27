@@ -8,7 +8,8 @@ public trait AccessReferentTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,14 +19,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_access_view_referent_and_input_validation()
     satisfies AccessReferentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Dense 1-based catalog:
     // 1: Record { field(100) -> 2 (Array[4] of 3), field(101) -> 4 (erased) }
     // 2: FixedArray { element: 3, len: 4 }
@@ -215,7 +218,8 @@ public machine test_access_view_referent_and_input_validation()
 
 public machine test_ram_correspondence_and_resident_resolution()
     satisfies AccessReferentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Borrow admission matrix.
     require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_MUTABLE_BORROW));
     require_true(|ar|::access_reference_admits(|ar|::ACCESS_MUTABLE_BORROW, |ar|::ACCESS_SHARED_BORROW));
@@ -340,8 +344,9 @@ machine fill_deep_array_chain(
     index: u64
 )
     requires decls.length == 25u64 && index <= 25u64
-    terminates by 25u64 - index {
-    transition index < 25u64 {
+    terminates by 25u64 - index
+{
+    match index < 25u64 {
         true -> {
             let id: u64 = index + 1u64;
             decls[index] = match index < 24u64 {
@@ -369,12 +374,13 @@ machine fill_deep_array_chain(
             fill_deep_array_chain(decls, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
     satisfies AccessReferentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24-deep nested FixedArray chain ending in scalar type 25.
     mutable decls25: [|ar|::StructuralTypeRow; 25];
     fill_deep_array_chain(@mutable decls25[..], 0u64);
@@ -395,7 +401,8 @@ public machine test_unbounded_ram_resident_depth_and_cycle_rejection()
 
 public machine test_target_sum_referent_path_resolution()
     satisfies AccessReferentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1: TargetSum with direct field 10 -> 2 (relevant), field 11 -> 2 (erased), duplicate field 12 -> 2 (x2)
     // 2: Scalar
     let decls: [|ar|::StructuralTypeRow; 2] = [

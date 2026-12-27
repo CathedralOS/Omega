@@ -10,7 +10,8 @@ public trait CompletedOutputsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -20,7 +21,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -36,9 +38,10 @@ machine push_str(
     source: @[u8]
 ) -> PoolWrite
     requires offset <= pool.length
-    ensures result.next_offset <= pool.length {
+    ensures result.next_offset <= pool.length
+{
     let count: u64 = source.length;
-    transition count <= pool.length - offset {
+    let outcome: PoolWrite = match count <= pool.length - offset {
         false -> PoolWrite {
                 span: |cm|::ByteSliceRef { offset: offset, len: 0u64 },
                 next_offset: offset
@@ -50,7 +53,8 @@ machine push_str(
                 next_offset: offset + count
             }
         }
-    }
+    };
+    outcome
 
     machine copy(
         pool: @mutable [u8],
@@ -63,14 +67,15 @@ machine push_str(
         requires count <= source.length
         requires count <= pool.length - offset
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        match index == count {
             true -> {},
             _ -> {
                 pool[offset + index] = source[index];
                 copy(pool, offset, source, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -95,22 +100,25 @@ machine digests_equal(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index == 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index == 32u64 {
             true -> true,
             _ -> {
-                transition left_slice[index] != bytes[index] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
                     _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_completed_manifest_framing_and_identity()
     satisfies CompletedOutputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 128];
     let w_dir: PoolWrite = push_str(@mutable pool[..], 0u64, "bin");
     let w_file: PoolWrite = push_str(@mutable pool[..], w_dir.next_offset, "bin/app");
@@ -179,7 +187,8 @@ public machine test_completed_manifest_framing_and_identity()
 
 public machine test_expected_entry_table_and_file_verification()
     satisfies CompletedOutputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 128];
     let w_files: PoolWrite = push_str(@mutable pool[..], 0u64, "files");
     let w_a: PoolWrite = push_str(@mutable pool[..], w_files.next_offset, "files/a.txt");
@@ -312,7 +321,8 @@ public machine test_expected_entry_table_and_file_verification()
 
 public machine test_wired_completed_outputs_entrypoints()
     satisfies CompletedOutputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left_slice: [u8; 2] = [1u8, 2u8];
     let bytes: [u8; 2] = [1u8, 3u8];
     let da: [u8; 32] = |entrypoints|::content_identity(@left_slice[..]);

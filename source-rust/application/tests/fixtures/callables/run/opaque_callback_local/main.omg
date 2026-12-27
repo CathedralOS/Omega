@@ -21,7 +21,7 @@ machine change(
     crashes? Trap
 {
     set(@mutable buffers.cells[..]);
-    match buffers.cells[0].value == 7 {
+    transition buffers.cells[0].value == 7 {
         true -> {},
         false -> {
             crash Trap;
@@ -39,7 +39,7 @@ machine set(
             cells[0].value = 7;
         },
         false -> {}
-    }
+    };
 }
 
 machine main()

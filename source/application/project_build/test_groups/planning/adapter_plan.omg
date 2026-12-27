@@ -21,8 +21,9 @@ machine collect(
     used: u64
 ) -> u64
     requires index <= tests.length && used <= output.length
-    terminates by tests.length - index {
-    transition {
+    terminates by tests.length - index
+{
+    let outcome: u64 = match {
         index == tests.length -> used,
         tests[index].symbol == 0 -> output.length +% 1,
         tests[index].adapter == 0 -> collect(tests, output, index + 1, used),
@@ -31,5 +32,6 @@ machine collect(
             output[used] = |adapter_requests|::Request { adapter: tests[index].adapter, test: tests[index].symbol };
             collect(tests, output, index + 1, used + 1)
         }
-    }
+    };
+    outcome
 }

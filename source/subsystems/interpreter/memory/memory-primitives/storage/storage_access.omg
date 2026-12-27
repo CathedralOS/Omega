@@ -82,13 +82,13 @@ public machine ordering_valid_cmpxchg_failure(
     success: u8,
     failure: u8
 ) -> bool8 {
-    transition (success > ORD_SEQ_CST || !ordering_valid_for_load(failure)) {
+    let outcome: bool8 = match (success > ORD_SEQ_CST || !ordering_valid_for_load(failure)) {
         true -> false,
         false -> {
-            transition (failure == ORD_RELAXED) {
+            match (failure == ORD_RELAXED) {
                 true -> true,
                 false -> {
-                    transition (failure == ORD_ACQUIRE) {
+                    match (failure == ORD_ACQUIRE) {
                         true -> {
                             success == ORD_ACQUIRE || success == ORD_ACQ_REL || success == ORD_SEQ_CST
                         },
@@ -99,7 +99,8 @@ public machine ordering_valid_cmpxchg_failure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_operation_ordering(
@@ -127,32 +128,32 @@ public machine permission_admits_op(
     perms: FieldPermissions,
     operation: u8
 ) -> bool8 {
-    transition (operation == OP_READ) {
+    let outcome: bool8 = match (operation == OP_READ) {
         true -> perms.read,
         false -> {
-            transition (operation == OP_TAKE) {
+            match (operation == OP_TAKE) {
                 true -> perms.take,
                 false -> {
-                    transition (operation == OP_WRITE) {
+                    match (operation == OP_WRITE) {
                         true -> perms.write,
                         false -> {
-                            transition (operation == OP_SWAP) {
+                            match (operation == OP_SWAP) {
                                 true -> {
                                     perms.observation == OBS_STABLE && perms.swap
                                 },
                                 false -> {
-                                    transition (operation == OP_COMPOUND_MUTATION) {
+                                    match (operation == OP_COMPOUND_MUTATION) {
                                         true -> {
                                             perms.observation == OBS_STABLE && perms.read && perms.write
                                         },
                                         false -> {
-                                            transition (operation == OP_ATOMIC_LOAD) {
+                                            match (operation == OP_ATOMIC_LOAD) {
                                                 true -> perms.atomic_load,
                                                 false -> {
-                                                    transition (operation == OP_ATOMIC_STORE) {
+                                                    match (operation == OP_ATOMIC_STORE) {
                                                         true -> perms.atomic_store,
                                                         false -> {
-                                                            transition (operation == OP_ATOMIC_RMW) {
+                                                            match (operation == OP_ATOMIC_RMW) {
                                                                 true -> perms.atomic_rmw,
                                                                 false -> {
                                                                     operation == OP_ATOMIC_CMPXCHG && perms.atomic_cmpxchg
@@ -171,7 +172,8 @@ public machine permission_admits_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `authorize_descriptor`.
@@ -183,17 +185,18 @@ public machine authorize_descriptor(
     ord1: u8,
     ord2: u8
 ) -> u8 {
-    transition (!validate_operation_ordering(operation, ord1, ord2)) {
+    let outcome: u8 = match (!validate_operation_ordering(operation, ord1, ord2)) {
         true -> AUTH_INVALID_ORDERING,
         false -> {
             let polarities_valid: bool8 = current_borrow <= POLARITY_EXCLUSIVE && source_loan <= POLARITY_EXCLUSIVE;
             let borrow_ok: bool8 = polarities_valid && (!operation_requires_exclusive(operation) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
-            transition (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, operation)) {
+            match (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, operation)) {
                 true -> AUTH_OK,
                 false -> AUTH_DENIED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedResourceProfile::restrict_to_loan` metadata, rights, and range checks.
@@ -201,18 +204,18 @@ public machine restrict_profile_to_loan(
     auth: BoundProfileAuthority,
     loan: ExtentLoanMeta
 ) -> u8 {
-    transition (loan.address_space != auth.address_space || loan.provenance != auth.provenance || loan.era != auth.era || loan.origin != auth.origin
+    let outcome: u8 = match (loan.address_space != auth.address_space || loan.provenance != auth.provenance || loan.era != auth.era || loan.origin != auth.origin
             || loan.lineage_root != auth.lineage_root) {
         true -> RESTRICT_METADATA_MISMATCH,
         false -> {
-            transition ((loan.rights_mask & auth.required_rights_mask) != auth.required_rights_mask) {
+            match ((loan.rights_mask & auth.required_rights_mask) != auth.required_rights_mask) {
                 true -> RESTRICT_LACKS_RIGHTS,
                 false -> {
-                    transition (loan.base < auth.base) {
+                    match (loan.base < auth.base) {
                         true -> RESTRICT_OUT_OF_RANGE,
                         false -> {
                             let offset: u64 = loan.base - auth.base;
-                            transition (offset > auth.length || loan.length > auth.length - offset) {
+                            match (offset > auth.length || loan.length > auth.length - offset) {
                                 true -> RESTRICT_OUT_OF_RANGE,
                                 false -> RESTRICT_OK
                             }
@@ -221,5 +224,6 @@ public machine restrict_profile_to_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

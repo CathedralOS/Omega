@@ -89,10 +89,11 @@ public machine cas_failure_covered_by_success(
     success: u8,
     failure: u8
 ) -> bool8 {
-    match is_valid_ordering(success) && is_load_ordering(failure) {
+    let outcome: bool8 = match is_valid_ordering(success) && is_load_ordering(failure) {
         false -> false,
         _ -> failure == ORD_RELAXED || failure == success || (failure == ORD_ACQUIRE && (success == ORD_ACQ_REL || success == ORD_SEQ_CST))
-    }
+    };
+    outcome
 }
 
 public machine event_ordering_is_legal(
@@ -100,7 +101,7 @@ public machine event_ordering_is_legal(
     ordering: u8,
     failure_ordering: u8
 ) -> bool8 {
-    match kind {
+    transition kind {
         0u8 -> is_valid_ordering(ordering),
         1u8 -> is_load_ordering(ordering),
         2u8 -> is_store_ordering(ordering),
@@ -121,7 +122,7 @@ public machine event_observes_resident(
 public machine event_operand_count(
     kind: u8
 ) -> u8 {
-    match kind {
+    transition kind {
         0u8 -> 0u8,
         1u8 -> 0u8,
         2u8 -> 1u8,
@@ -143,7 +144,7 @@ public machine atomic_storage_bytes(
     cell_is_integer: bool8,
     bit_width: u16
 ) -> u32 {
-    match cell_is_integer {
+    let outcome: u32 = match cell_is_integer {
         false -> 0u32,
         _ ->
             match bit_width {
@@ -153,7 +154,8 @@ public machine atomic_storage_bytes(
                 64u16 -> 8u32,
                 _ -> 0u32
             }
-    }
+    };
+    outcome
 }
 
 machine fail_atomic(
@@ -177,7 +179,7 @@ machine fail_atomic(
 public machine lower_atomic_event(
     spec: AtomicEventSpec
 ) -> AtomicLoweringResult {
-    match spec.kind == EVT_FENCE {
+    let outcome: AtomicLoweringResult = match spec.kind == EVT_FENCE {
         true ->
             match is_valid_ordering(spec.ordering) {
                 true ->
@@ -193,7 +195,8 @@ public machine lower_atomic_event(
                 _ -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW)
             },
         _ -> lower_atomic_access(spec)
-    }
+    };
+    outcome
 }
 
 machine lower_atomic_access(
@@ -201,11 +204,11 @@ machine lower_atomic_access(
 ) -> AtomicLoweringResult {
     let ord_ok: bool8 = event_ordering_is_legal(spec.kind, spec.ordering, spec.failure_ordering);
     let access_ok: bool8 = spec.root_access <= ACCESS_WRITE_ONLY_BORROW && !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
-    match ord_ok && access_ok {
+    let outcome: AtomicLoweringResult = match ord_ok && access_ok {
         false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
         _ -> {
             let bytes: u32 = atomic_storage_bytes(spec.cell_is_integer, spec.cell_bit_width);
-            transition bytes > 0u32 {
+            match bytes > 0u32 {
                 false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ -> {
                     let geom_ok: bool8 = spec.regions_readable && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
@@ -216,7 +219,8 @@ machine lower_atomic_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_atomic_operands_and_outcome(
@@ -228,7 +232,7 @@ machine lower_atomic_operands_and_outcome(
     let op1_ok: bool8 = op_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
     let has_res: bool8 = event_has_scalar_result(spec.kind);
     let res_ok: bool8 = !has_res || spec.result_scalar_tag == spec.cell_scalar_tag;
-    match op0_ok && op1_ok && res_ok {
+    let outcome: AtomicLoweringResult = match op0_ok && op1_ok && res_ok {
         false -> fail_atomic(ERR_VALUE_TYPE_MISMATCH),
         _ -> {
             let is_once: bool8 = spec.kind == EVT_CAS_ONCE;
@@ -247,7 +251,8 @@ machine lower_atomic_operands_and_outcome(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `atomic_access.rs` stride alignment check (#22958):
@@ -258,22 +263,24 @@ machine runtime_index_strides_aligned_loop(
     storage_bytes: u32
 ) -> bool8
     requires stride_index <= strides.length && storage_bytes > 0u32
-    terminates by strides.length - stride_index {
-    match stride_index >= strides.length {
+    terminates by strides.length - stride_index
+{
+    let outcome: bool8 = match stride_index >= strides.length {
         true -> true,
         false ->
             match (strides[stride_index] % storage_bytes) == 0u32 {
                 true -> runtime_index_strides_aligned_loop(strides, stride_index + 1u64, storage_bytes),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine runtime_index_strides_aligned(
     strides: @[u32],
     storage_bytes: u32
 ) -> bool8 {
-    match storage_bytes == 0u32 {
+    transition storage_bytes == 0u32 {
         true -> false,
         false -> runtime_index_strides_aligned_loop(strides, 0u64, storage_bytes)
     }
@@ -283,7 +290,7 @@ public machine lower_atomic_event_with_strides(
     spec: AtomicEventSpec,
     index_strides: @[u32]
 ) -> AtomicLoweringResult {
-    match spec.kind == EVT_FENCE {
+    let outcome: AtomicLoweringResult = match spec.kind == EVT_FENCE {
         true -> lower_atomic_event(spec),
         false -> {
             let bytes: u32 = atomic_storage_bytes(spec.cell_is_integer, spec.cell_bit_width);
@@ -292,5 +299,6 @@ public machine lower_atomic_event_with_strides(
                 false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW)
             }
         }
-    }
+    };
+    outcome
 }

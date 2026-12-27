@@ -1,6 +1,6 @@
 
 machine bad(value: i64) -> u64 {
-    match value >= 0i64 {
+    transition value >= 0i64 {
         true -> 0u64,
         _ -> (value + 9223372036854775806i64 + 1i64) as u64
     }

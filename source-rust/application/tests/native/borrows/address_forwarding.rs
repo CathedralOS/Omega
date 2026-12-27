@@ -66,7 +66,7 @@ machine read<'a>(input: @'a u8) -> u8 {{
 }}
 machine main() crashes? Trap {{
     let owned: u8 = 19u8;
-    transition read(@owned) == 19u8 {{ true -> done(), _ -> wrong() }}
+    match read(@owned) == 19u8 {{ true -> done(), _ -> wrong() }};
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#

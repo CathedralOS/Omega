@@ -8,7 +8,7 @@ machine encode_frame(output: @mutable [u8], tag: u8, space: u8, coord: u64, lim:
         true -> 48u64,
         _ -> 40u64
     };
-    match coord_ok && lim_ok && output.length >= frame_len {
+    let outcome: u64 = match coord_ok && lim_ok && output.length >= frame_len {
         false -> 0u64,
         _ -> {
             output[0u64] = 255u8;
@@ -19,13 +19,14 @@ machine encode_frame(output: @mutable [u8], tag: u8, space: u8, coord: u64, lim:
             };
             frame_len
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable out: [u8; 48];
     let l1: u64 = encode_frame(@mutable out[..], 1u8, 1u8, 5u64, 0u64);
     let l4: u64 = encode_frame(@mutable out[..], 2u8, 4u8, 9u64, 10u64);
-    match l1 == 40u64 && l4 == 48u64 && out[0] == 255u8 && out[39] == 4u8 && out[47] == 99u8 {
+    transition l1 == 40u64 && l4 == 48u64 && out[0] == 255u8 && out[39] == 4u8 && out[47] == 99u8 {
         true -> 42u8,
         _ -> 1u8
     }

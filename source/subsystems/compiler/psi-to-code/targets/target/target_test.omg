@@ -38,7 +38,8 @@ public trait TargetTests {
 public data TargetTestFn = machine(bufs: @mutable TargetTestBufs) crashes? Trap;
 
 public machine with_target_bufs<const Test: TargetTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TargetTestBufs;
     Test(@mutable bufs);
 }
@@ -46,7 +47,8 @@ public machine with_target_bufs<const Test: TargetTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -56,7 +58,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -65,7 +68,8 @@ public machine test_target_profile_and_app_id(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_all_profiles(0u64);
 
     // Hosted intrinsic bundle resolution and BUNDLE_ALL round-trip.
@@ -346,8 +350,9 @@ public machine test_target_profile_and_app_id(
     )
         requires bundle_index <= 5u64
         crashes? Trap
-        terminates by 5u64 - bundle_index {
-        transition bundle_index < 5u64 {
+        terminates by 5u64 - bundle_index
+    {
+        match bundle_index < 5u64 {
             true -> {
                 let bundle: u8 = |tp|::BUNDLE_ALL[bundle_index];
                 let bundle_name: @[u8] = |tp|::hosted_intrinsic_bundle_target_name(bundle);
@@ -357,7 +362,7 @@ public machine test_target_profile_and_app_id(
                 check_all_bundles(bundle_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_hosted_targets(
@@ -366,8 +371,9 @@ public machine test_target_profile_and_app_id(
     )
         requires target_index <= targets.length
         crashes? Trap
-        terminates by targets.length - target_index {
-        transition target_index < targets.length {
+        terminates by targets.length - target_index
+    {
+        match target_index < targets.length {
             true -> {
                 let target: |tp|::NativeTarget = targets[target_index];
                 require_true(|tp|::stack_commit_granule_bytes(target).some);
@@ -375,7 +381,7 @@ public machine test_target_profile_and_app_id(
                 check_hosted_targets(targets, target_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_all_profiles(
@@ -383,8 +389,9 @@ public machine test_target_profile_and_app_id(
     )
         requires profile_index <= 18u64
         crashes? Trap
-        terminates by 18u64 - profile_index {
-        transition profile_index < 18u64 {
+        terminates by 18u64 - profile_index
+    {
+        match profile_index < 18u64 {
             true -> {
                 let position: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 require_true(|tp|::profile_is_valid(position));
@@ -411,13 +418,14 @@ public machine test_target_profile_and_app_id(
                 check_all_profiles(profile_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_invalid_entry_slot_owner(
         invalid_owner: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let forged_primary: |tp|::EntrySlotInfo = |tp|::EntrySlotInfo {
             exists: true,
             owner: invalid_owner,
@@ -440,7 +448,8 @@ public machine test_explicit_target_set(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_names: [|ets|::NameRange; 0] = [];
     let r_empty: |ets|::ExplicitTargetSetResult = |ets|::explicit_target_set_from_names(@empty_names[..], "");
     require_true(!r_empty.ok && r_empty.first_error == |ets|::TSET_ERR_EMPTY && r_empty.error_count == 1u64);
@@ -473,7 +482,8 @@ public machine test_linux_filesystem(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 257i64) == |lfs|::LINUX_FS_OPENAT);
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_ARM64, 56i64) == |lfs|::LINUX_FS_OPENAT);
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 280i64) == |lfs|::LINUX_FS_UTIMENSAT);
@@ -488,7 +498,8 @@ public machine test_aarch64_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dot: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_DOT_PROD);
     let base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline();
     let mac_base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline_macos_arm64();
@@ -534,7 +545,8 @@ public machine test_x86_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let avx512vl: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512VL);
     let closed: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(avx512vl);
     require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_AVX512F));
@@ -647,7 +659,8 @@ public machine test_x86_features(
         receipt_f32: |xf|::X86ScalarFmaDifferentialReceipt,
         receipt_f64: |xf|::X86ScalarFmaDifferentialReceipt
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |dde|::dde_init(enc, "omega.x86-feature-requirement.v1");
         |dde|::dde_bytes(enc, |tp|::profile_identity(forged_profile));
         |dde|::dde_u64(enc, 2u64);
@@ -685,7 +698,8 @@ public machine test_elf_loader(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 255u8, 120u8];
     let plan_raw: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@raw_path[..], |tp|::PROFILE_LINUX_X64);
     require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.target == |tp|::PROFILE_LINUX_X64);
@@ -721,7 +735,8 @@ public machine test_target_semantics(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_address_models(@mutable bufs.enc, 0u64);
 
     let app: |ts|::SymbolicTargetObservationApplication = |ts|::guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
@@ -776,8 +791,9 @@ public machine test_target_semantics(
     )
         requires profile_index <= 18u64
         crashes? Trap
-        terminates by 18u64 - profile_index {
-        transition profile_index < 18u64 {
+        terminates by 18u64 - profile_index
+    {
+        match profile_index < 18u64 {
             true -> {
                 let position: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 let expected: |tp|::OptU32 = |tp|::profile_address_bits(position);
@@ -787,15 +803,16 @@ public machine test_target_semantics(
                 check_address_models(enc, profile_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine verify_closed(
         closed: |ts|::TargetAddressModel,
         expected: |tp|::OptU32
     )
-        crashes? Trap {
-        transition closed.valid {
+        crashes? Trap
+    {
+        match closed.valid {
             true -> {
                 let zero: [u8; 32] = |af|::digest32_zero();
                 require_true((closed.carrier_bits as u32) == expected.value);
@@ -803,7 +820,7 @@ public machine test_target_semantics(
                 require_true(!|af|::digest32_eq(@closed.commitment, @zero));
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -811,7 +828,8 @@ public machine test_foreign_locator(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Windows PE by-name imports bind their physical coordinates.
     let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
     require_true(pe.error == |fl|::FOREIGN_LOC_OK);
@@ -881,7 +899,8 @@ public machine test_component_locator(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: [u8; 32] = [
         7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
         7u8, 7u8
@@ -923,7 +942,8 @@ public machine test_float_realization(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // All 104 canonical float operations classify on hosted targets, LinuxRiscv64, and AlphaBootstrap.
     check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
     check_all_ops(|tp|::PROFILE_LINUX_ARM64, 0u64);
@@ -985,15 +1005,16 @@ public machine test_float_realization(
     )
         requires operation_index <= |fops|::CANONICAL_FLOAT_OPERATION_COUNT
         crashes? Trap
-        terminates by |fops|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index {
-        transition operation_index < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+        terminates by |fops|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
+    {
+        match operation_index < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
             true -> {
                 let range_value: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, operation_index);
                 require_true(range_value.kind != |fr|::FLOAT_REAL_NONE);
                 check_all_ops(profile, operation_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1001,7 +1022,8 @@ public machine test_simd_features(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Each primitive declares non-empty x86-64 and AArch64 requirements.
     require_true(|sf|::PACKED_PRIMITIVE_COUNT > 0);
     check_all_primitives(0u64);
@@ -1054,7 +1076,8 @@ public machine test_simd_features(
     machine check_oob_packed_primitive(
         oob_index: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let empty_x86: |xf|::X86FeatureSet = |xf|::x86_set_empty();
         let all_x86: |xf|::X86FeatureSet = |xf|::X86FeatureSet { bits: |xf|::X86_SET_ALL_BITS };
         let empty_arm: |af|::Aarch64FeatureSet = |af|::aarch64_set_empty();
@@ -1086,8 +1109,9 @@ public machine test_simd_features(
     )
         requires primitive_index <= |sf|::PACKED_PRIMITIVE_COUNT
         crashes? Trap
-        terminates by |sf|::PACKED_PRIMITIVE_COUNT - primitive_index {
-        transition primitive_index < |sf|::PACKED_PRIMITIVE_COUNT {
+        terminates by |sf|::PACKED_PRIMITIVE_COUNT - primitive_index
+    {
+        match primitive_index < |sf|::PACKED_PRIMITIVE_COUNT {
             true -> {
                 let req: |sf|::SimdTargetFeatureRequirement = |sf|::packed_primitive_features(primitive_index);
                 require_true(req.valid);
@@ -1098,7 +1122,7 @@ public machine test_simd_features(
                 check_all_primitives(primitive_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1106,7 +1130,8 @@ public machine test_image_request_and_entry_contract(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Image metadata settlement: subsystem mismatch, identifier mismatch, macOS GUI adoption/missing.
     let s_sub: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
         |ir|::IMAGE_REQ_DIRECT,
@@ -1287,7 +1312,8 @@ public machine test_target_contract_sources(
     _bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first: @[u8] = |ec|::contract_source(0);
     require_true(|tp|::bytes_eq(first, |ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_UEFI_X64)));
     walk(0);
@@ -1297,30 +1323,33 @@ public machine test_target_contract_sources(
     )
         requires index <= |ec|::CONTRACT_SOURCE_COUNT
         crashes? Trap
-        terminates by |ec|::CONTRACT_SOURCE_COUNT - index {
+        terminates by |ec|::CONTRACT_SOURCE_COUNT - index
+    {
         let path: @[u8] = |ec|::contract_source(index);
-        transition index < |ec|::CONTRACT_SOURCE_COUNT {
+        match index < |ec|::CONTRACT_SOURCE_COUNT {
             true -> {
                 require_true(path.length > 0 && unique(path, index));
                 walk(index + 1)
             },
             _ -> require_true(path.length == 0)
-        }
+        };
     }
 
     machine unique(
         path: @[u8],
         before: u64
     ) -> bool8
-        terminates by before {
-        transition before > 0 {
+        terminates by before
+    {
+        let outcome: bool8 = match before > 0 {
             true ->
                 match |tp|::bytes_eq(path, |ec|::contract_source(before - 1)) {
                     true -> false,
                     _ -> unique(path, before - 1)
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1328,7 +1357,8 @@ public machine test_cpu_feature_policies(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let x86_avx2: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX2);
     let x86_avx512f: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX512F);
     let x86_avx512bw: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX512BW);
@@ -1514,8 +1544,9 @@ public machine test_cpu_feature_policies(
     )
         requires feature_index <= |xf|::X86_FEATURE_COUNT
         crashes? Trap
-        terminates by |xf|::X86_FEATURE_COUNT - feature_index {
-        transition feature_index < |xf|::X86_FEATURE_COUNT {
+        terminates by |xf|::X86_FEATURE_COUNT - feature_index
+    {
+        match feature_index < |xf|::X86_FEATURE_COUNT {
             true -> {
                 let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
                 let feature: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(feature_tag);
@@ -1532,7 +1563,7 @@ public machine test_cpu_feature_policies(
                 check_all_x86_features(feature_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_all_aarch64_features(
@@ -1540,8 +1571,9 @@ public machine test_cpu_feature_policies(
     )
         requires feature_index <= |af|::AARCH64_FEATURE_COUNT
         crashes? Trap
-        terminates by |af|::AARCH64_FEATURE_COUNT - feature_index {
-        transition feature_index < |af|::AARCH64_FEATURE_COUNT {
+        terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
+    {
+        match feature_index < |af|::AARCH64_FEATURE_COUNT {
             true -> {
                 let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
                 let feature: |cfp|::CpuFeature = |cfp|::cpu_feature_aarch64(feature_tag);
@@ -1558,7 +1590,7 @@ public machine test_cpu_feature_policies(
                 check_all_aarch64_features(feature_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1566,7 +1598,8 @@ public machine test_wired_all_target_entrypoints(
     bufs: @mutable TargetTestBufs
 )
     satisfies TargetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|tgt_ep|::tgt_alpha_caller_saved(0u64) != |alpha|::FRAME);
     let nr: |ets|::NameRange = |tgt_ep|::tgt_name_range(2u64, 5u64);
     require_true(nr.start == 2u64 && nr.len == 5u64);

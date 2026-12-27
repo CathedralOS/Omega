@@ -77,10 +77,11 @@ machine replace_text(
     crashes? Abort {
     mutable active: |buffer_lib|::ByteBuffer = move target;
     |buffer_lib|::buffer_clear(@mutable active);
-    transition |buffer_lib|::buffer_push_slice(move active, text) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move active, text) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 machine main()
@@ -89,7 +90,7 @@ machine main()
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |cli_io|::collect_all_arguments() {
+    match |cli_io|::collect_all_arguments() {
         |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
             |cli_io|::argument_table_close(move table);
             |stderr_console|::ErrorConsole::write_line("failed reading CLI arguments");
@@ -114,7 +115,7 @@ machine main()
             |cli_io|::argument_table_close(move table);
             blocks? dispatch(move parsed)
         }
-    }
+    };
 
     machine parse_args(
         table: @|cli_io|::ArgumentTable,
@@ -129,27 +130,49 @@ machine main()
         terminates by arg_total - arg_index {
         transition arg_index == arg_total || !options.valid || options.show_help {
             true -> finalize_validation(move options),
-            false -> {
+            false -> parse_args_advance(table, arg_index, arg_total, move options)
+        }
+
+        machine parse_args_advance(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: ServiceReachOptions) -> ServiceReachOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                 let scratch: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                match |cli_io|::argument_table_copy_at(table, arg_index, move scratch) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, arg_index, move scratch);
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> parse_args_step_2(arg_index, arg_total, move options, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> parse_args_step_3(table, arg_index, arg_total, move options, move argument_buffer)
+                }
+
+                machine parse_args_step_2(arg_index: u64, arg_total: u64, options: ServiceReachOptions, kept: |buffer_lib|::ByteBuffer) -> ServiceReachOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                         |buffer_lib|::buffer_close(move kept);
                         fail_option(move options, "failed copying CLI argument")
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
+                    }
+
+                machine parse_args_step_3(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: ServiceReachOptions, argument_buffer: |buffer_lib|::ByteBuffer) -> ServiceReachOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                         let flag_consumed: bool8 = is_two_token_flag(@argument_buffer);
                         let next_opts: ServiceReachOptions = consume_single_arg(table, arg_index, arg_total, @argument_buffer, move options);
                         |buffer_lib|::buffer_close(move argument_buffer);
                         let remaining: u64 = arg_total - arg_index;
                         let step_two: bool8 = flag_consumed && next_opts.valid && remaining >= 2u64;
-                        match step_two && remaining >= 2u64 {
+                        transition step_two && remaining >= 2u64 {
                             true -> parse_args(table, arg_index + 2u64, arg_total, move next_opts),
                             false -> parse_args(table, arg_index + 1u64, arg_total, move next_opts)
                         }
                     }
-                }
             }
-        }
     }
 
     machine append_case_filter(
@@ -159,7 +182,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target.length == 0u64 {
+        let outcome: |buffer_lib|::ByteBuffer = match target.length == 0u64 {
             true -> replace_text(move target, case_name),
             false -> {
                 match |buffer_lib|::buffer_push_byte(move target, 0u8) {
@@ -171,7 +194,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_positive_u64(
@@ -193,21 +217,34 @@ machine main()
             terminates by digits.length - cursor {
             transition cursor == digits.length {
                 true -> accumulated,
-                false -> {
+                false -> accumulate_digits_advance(digits, cursor, accumulated)
+            }
+
+            machine accumulate_digits_advance(digits: @[u8], cursor: u64, accumulated: u64) -> u64
+            requires cursor <= digits.length
+            reaches none
+            terminates by digits.length - cursor
+                requires cursor != digits.length {
                     let byte_value: u8 = digits[cursor];
-                    match byte_value >= 48u8 && byte_value <= 57u8 {
+                    transition byte_value >= 48u8 && byte_value <= 57u8 {
                         false -> 0u64,
-                        true -> {
+                        true -> accumulate_digits_step_2(digits, cursor, accumulated, byte_value)
+                    }
+
+                    machine accumulate_digits_step_2(digits: @[u8], cursor: u64, accumulated: u64, byte_value: u8) -> u64
+            requires cursor <= digits.length
+            reaches none
+            terminates by digits.length - cursor
+                requires cursor != digits.length
+                        requires byte_value >= 48u8 && byte_value <= 57u8 {
                             let digit_value: u64 = (byte_value - 48u8) as u64;
                             let maximum_before_multiply: u64 = (18446744073709551615u64 - digit_value) / 10u64;
-                            match accumulated <= maximum_before_multiply {
+                            transition accumulated <= maximum_before_multiply {
                                 false -> 0u64,
                                 true -> accumulate_digits(digits, cursor + 1u64, (accumulated *| 10u64) +| digit_value)
                             }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -217,7 +254,7 @@ machine main()
         reaches none {
         let storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
         let argument_length: u64 = argument_buffer.length;
-        transition argument_length <= storage.length {
+        let outcome: bool8 = match argument_length <= storage.length {
             false -> false,
             true -> {
                 let flag_slice: @[u8] = @storage[0..argument_length];
@@ -226,7 +263,8 @@ machine main()
                     "--evaluator"
                 ) || |buffer_lib|::bytes_equal(flag_slice, "--repo-root") || |buffer_lib|::bytes_equal(flag_slice, "--seconds")
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_validation(
@@ -237,14 +275,15 @@ machine main()
         crashes? Abort {
         let missing_out: bool8 = options.valid && !options.show_help && !options.list_cases && options.output_dir.length == 0u64;
         let both_runners: bool8 = options.valid && options.use_constructor && options.use_evaluator;
-        transition both_runners {
+        let outcome: ServiceReachOptions = match both_runners {
             true -> fail_option(move options, "--constructor and --evaluator are mutually exclusive"),
             false ->
                 match missing_out {
                     true -> fail_option(move options, "output directory argument is required"),
                     false -> move options
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_option(
@@ -294,7 +333,7 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
         let len_value: u64 = argument_buffer.length;
-        transition len_value <= storage.length {
+        let outcome: ServiceReachOptions = match len_value <= storage.length {
             false -> fail_option(move options, "corrupt CLI argument slice"),
             true -> {
                 let arg: @[u8] = @storage[0..len_value];
@@ -315,7 +354,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_value_flag(
@@ -329,7 +369,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let has_next: bool8 = arg_index +| 1u64 < arg_total;
-        transition has_next {
+        let outcome: ServiceReachOptions = match has_next {
             false -> fail_option(move options, "unrecognized or incomplete CLI flag"),
             true -> {
                 let value_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -345,7 +385,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_flag_value(
@@ -358,7 +399,7 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
         let len_value: u64 = value_buffer.length;
-        transition len_value <= storage.length {
+        let outcome: ServiceReachOptions = match len_value <= storage.length {
             false -> fail_option(move options, "corrupt CLI value slice"),
             true -> {
                 let value: @[u8] = @storage[0..len_value];
@@ -510,7 +551,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine set_flag_mode(
@@ -590,7 +632,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition options.show_help {
+        match options.show_help {
             true -> {
                 close_options(move options);
                 |console|::Console::write_line("usage: service_reach OUTPUT [--case NAME]... [--constructor EXE | --evaluator EXE] [--seconds N] [--repo-root PATH] [--list]");
@@ -605,7 +647,7 @@ machine main()
                     },
                     true -> blocks? execute_reach(move options)
                 }
-        }
+        };
     }
 
     machine execute_reach(
@@ -619,7 +661,7 @@ machine main()
         let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
         let explicit_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_len: u64 = options.repo_root.length;
-        transition explicit_len <= explicit_storage.length {
+        match explicit_len <= explicit_storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move root_init);
                 close_options(move options);
@@ -627,7 +669,7 @@ machine main()
                 |process_exit|::ProcessExit::exit_process(1)
             },
             true -> blocks? run_with_resolved_root(blocks? |cli_io|::resolve_repo_root_buffer(@explicit_storage[0..explicit_len], move root_init), move options)
-        }
+        };
     }
 
     machine run_with_resolved_root(
@@ -652,7 +694,7 @@ machine main()
                 close_options(move options);
                 |process_exit|::ProcessExit::exit_process(exit_code)
             }
-        }
+        };
     }
 
     machine execute_in_root(
@@ -745,7 +787,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            transition |case_runner|::case_store_open() {
+            let outcome: AuthoredLoadOutcome = match |case_runner|::case_store_open() {
                 |case_runner|::CaseStoreOutcome::Failed -> AuthoredLoadOutcome { ok: false, store: empty_dummy_store_panic_free() },
                 |case_runner|::CaseStoreOutcome::Ok { store as store_init } -> {
                     let first_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
@@ -782,7 +824,8 @@ machine main()
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine empty_dummy_store_panic_free(
@@ -810,7 +853,16 @@ machine main()
             terminates by total - index {
             transition index == total {
                 true -> {},
-                false -> {
+                false -> print_list_advance(bank, index, total)
+            }
+
+            machine print_list_advance(bank: @|runner|::HostFixtureBank, index: u64, total: u64)
+            requires index <= total
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+            crashes? Trap
+            crashes? Abort
+            terminates by total - index
+                requires index != total {
                     let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
                     let storage: @[u8] = |pages|::as_slice::<u8>(@entry.case_name.run);
                     let name_length: u64 = entry.case_name.length;
@@ -821,7 +873,6 @@ machine main()
                     |suites|::deployment_case_close(move entry);
                     print_list(bank, index + 1u64, total)
                 }
-            }
         }
 
         machine print_authored_list(
@@ -834,7 +885,14 @@ machine main()
             terminates by total - index {
             transition index == total {
                 true -> {},
-                false -> {
+                false -> print_authored_list_advance(store, index, total)
+            }
+
+            machine print_authored_list_advance(store: @|case_runner|::CaseStore, index: u64, total: u64)
+            requires index <= total
+            reaches |process_auth|::StandardOutput
+            terminates by total - index
+                requires index != total {
                     let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
                     let names_storage: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
                     let end_offset: u64 = view.name_start +| view.name_len;
@@ -844,7 +902,6 @@ machine main()
                     };
                     print_authored_list(store, index + 1u64, total)
                 }
-            }
         }
     }
 
@@ -859,11 +916,18 @@ machine main()
         transition cursor == bytes.length {
             true -> cursor,
             false ->
-                match bytes[cursor] == 0u8 {
+                find_zero_byte_advance(bytes, cursor)
+        }
+
+        machine find_zero_byte_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+            requires cursor != bytes.length { transition bytes[cursor] == 0u8 {
                     true -> cursor,
                     false -> find_zero_byte(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine authored_store_contains(
@@ -877,7 +941,14 @@ machine main()
         terminates by total - index {
         transition index == total {
             true -> false,
-            false -> {
+            false -> authored_store_contains_advance(store, target_name, index, total)
+        }
+
+        machine authored_store_contains_advance(store: @|case_runner|::CaseStore, target_name: @[u8], index: u64, total: u64) -> bool8
+        requires index <= total
+        reaches none
+        terminates by total - index
+            requires index != total {
                 let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
                 let names_storage: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
                 let end_offset: u64 = view.name_start +| view.name_len;
@@ -890,7 +961,6 @@ machine main()
                     false -> authored_store_contains(store, target_name, index + 1u64, total)
                 }
             }
-        }
     }
 
     machine all_filters_exist(
@@ -906,15 +976,34 @@ machine main()
         terminates by filter_bytes.length - cursor {
         transition cursor == filter_bytes.length {
             true -> true,
-            false -> {
+            false -> all_filters_exist_advance(bank, store, filter_bytes, cursor)
+        }
+
+        machine all_filters_exist_advance(bank: @|runner|::HostFixtureBank, store: @|case_runner|::CaseStore, filter_bytes: @[u8], cursor: u64) -> bool8
+        requires cursor <= filter_bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by filter_bytes.length - cursor
+            requires cursor != filter_bytes.length {
                 let token_end: u64 = find_zero_byte(filter_bytes, cursor);
                 let next_cursor: u64 = match token_end < filter_bytes.length {
                     true -> token_end + 1u64,
                     false -> token_end
                 };
-                match cursor < token_end && token_end <= filter_bytes.length {
+                transition cursor < token_end && token_end <= filter_bytes.length {
                     false -> all_filters_exist(bank, store, filter_bytes, next_cursor),
-                    true -> {
+                    true -> all_filters_exist_step_2(bank, store, filter_bytes, cursor, next_cursor, token_end)
+                }
+
+                machine all_filters_exist_step_2(bank: @|runner|::HostFixtureBank, store: @|case_runner|::CaseStore, filter_bytes: @[u8], cursor: u64, next_cursor: u64, token_end: u64) -> bool8
+        requires cursor <= filter_bytes.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by filter_bytes.length - cursor
+            requires cursor != filter_bytes.length
+                    requires cursor < token_end && token_end <= filter_bytes.length {
                         let token: @[u8] = @filter_bytes[cursor..token_end];
                         let probe: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, token);
                         let found_prog: bool8 = probe.valid;
@@ -925,9 +1014,7 @@ machine main()
                             true -> all_filters_exist(bank, store, filter_bytes, next_cursor)
                         }
                     }
-                }
             }
-        }
     }
 
     machine emit_cases(
@@ -952,13 +1039,13 @@ machine main()
             true -> true,
             false -> all_filters_exist(bank, store, case_filter, 0u64)
         };
-        transition filter_ok {
+        let outcome: i32 = match filter_ok {
             false -> {
                 |stderr_console|::ErrorConsole::write_line("unknown --case name");
                 2i32
             },
             true -> {
-                transition blocks? |source_lib|::host_ensure_dir(out_dir) {
+                match blocks? |source_lib|::host_ensure_dir(out_dir) {
                     false -> {
                         |stderr_console|::ErrorConsole::write_line("failed creating output directory");
                         1i32
@@ -978,7 +1065,8 @@ machine main()
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_after_dir(
@@ -998,7 +1086,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match use_evaluator {
+        let outcome: i32 = match use_evaluator {
             false ->
                 blocks? run_loops_with_packs(
                     repo_root,
@@ -1048,7 +1136,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prepare_evaluator_slices_and_run(
@@ -1074,7 +1163,7 @@ machine main()
         let omega_length: u64 = omega_buffer.length;
         let construct_storage: @[u8] = |pages|::as_slice::<u8>(@bank.construct_omega_epsilon.run);
         let construct_length: u64 = bank.construct_omega_epsilon.length;
-        transition eval_length <= eval_storage.length && omega_length <= omega_storage.length && construct_length <= construct_storage.length {
+        let outcome: i32 = match eval_length <= eval_storage.length && omega_length <= omega_storage.length && construct_length <= construct_storage.length {
             false -> 1i32,
             true -> {
                 let eval_slice: @[u8] = @eval_storage[0..eval_length];
@@ -1082,7 +1171,7 @@ machine main()
                 let construct_slice: @[u8] = @construct_storage[0..construct_length];
                 let wrote_eval: bool8 = blocks? write_case_suffixed_file(out_dir, "evaluator", ".delta", eval_slice);
                 let wrote_omega: bool8 = blocks? write_case_suffixed_file(out_dir, "omega", ".epsilon", omega_slice);
-                transition wrote_eval && wrote_omega {
+                match wrote_eval && wrote_omega {
                     false -> 1i32,
                     true ->
                         match |runner|::build_omega_construct_driver(omega_slice, construct_slice) {
@@ -1117,7 +1206,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_loops_with_packs(
@@ -1156,7 +1246,7 @@ machine main()
             total_programmatic
         );
         let prog_ok: bool8 = programmatic_outcome;
-        transition prog_ok {
+        let outcome: i32 = match prog_ok {
             false -> {
                 1i32
             },
@@ -1185,7 +1275,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine loop_emit_programmatic(
@@ -1211,7 +1302,17 @@ machine main()
         crashes? Abort {
         transition index == total {
             true -> true,
-            false -> {
+            false -> blocks? loop_emit_programmatic_advance(repo_root, bank, case_filter, out_dir, runner_path, use_constructor, use_evaluator, evaluator_bytes, compiler_driver_bytes, target_kind, timeout_seconds, index, total)
+        }
+
+        machine loop_emit_programmatic_advance(repo_root: @[u8], bank: @|runner|::HostFixtureBank, case_filter: @[u8], out_dir: @[u8], runner_path: @[u8], use_constructor: bool8, use_evaluator: bool8, evaluator_bytes: @[u8], compiler_driver_bytes: @[u8], target_kind: u8, timeout_seconds: u64, index: u64, total: u64) -> bool8
+        requires index <= total
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires index != total {
                 let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
                 let name_storage: @[u8] = |pages|::as_slice::<u8>(@entry.case_name.run);
                 let packet_storage: @[u8] = |pages|::as_slice::<u8>(@entry.wire_packet.run);
@@ -1267,7 +1368,6 @@ machine main()
                         )
                 }
             }
-        }
     }
 
     machine loop_emit_authored(
@@ -1293,7 +1393,17 @@ machine main()
         crashes? Abort {
         transition index == total {
             true -> true,
-            false -> {
+            false -> blocks? loop_emit_authored_advance(repo_root, store, case_filter, out_dir, runner_path, use_constructor, use_evaluator, evaluator_bytes, compiler_driver_bytes, target_kind, timeout_seconds, index, total)
+        }
+
+        machine loop_emit_authored_advance(repo_root: @[u8], store: @|case_runner|::CaseStore, case_filter: @[u8], out_dir: @[u8], runner_path: @[u8], use_constructor: bool8, use_evaluator: bool8, evaluator_bytes: @[u8], compiler_driver_bytes: @[u8], target_kind: u8, timeout_seconds: u64, index: u64, total: u64) -> bool8
+        requires index <= total
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires index != total {
                 let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
                 let names_storage: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
                 let packets_storage: @[u8] = |pages|::as_slice::<u8>(@store.packets.run);
@@ -1387,7 +1497,6 @@ machine main()
                         )
                 }
             }
-        }
     }
 
     machine matches_filter_list(
@@ -1410,7 +1519,14 @@ machine main()
             terminates by filter_bytes.length - cursor {
             transition cursor == filter_bytes.length {
                 true -> false,
-                false -> {
+                false -> scan_filter_tokens_advance(filter_bytes, case_name, cursor)
+            }
+
+            machine scan_filter_tokens_advance(filter_bytes: @[u8], case_name: @[u8], cursor: u64) -> bool8
+            requires cursor <= filter_bytes.length
+            reaches none
+            terminates by filter_bytes.length - cursor
+                requires cursor != filter_bytes.length {
                     let token_end: u64 = find_zero_byte(filter_bytes, cursor);
                     let next_cursor: u64 = match token_end < filter_bytes.length {
                         true -> token_end + 1u64,
@@ -1425,7 +1541,6 @@ machine main()
                         false -> scan_filter_tokens(filter_bytes, case_name, next_cursor)
                     }
                 }
-            }
         }
     }
 
@@ -1451,7 +1566,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let wrote_input: bool8 = blocks? write_case_suffixed_file(out_dir, case_name, ".input", packet_bytes);
-        transition wrote_input && (use_constructor || use_evaluator) {
+        let outcome: bool8 = match wrote_input && (use_constructor || use_evaluator) {
             false -> wrote_input,
             true -> {
                 let wrote_eereq: bool8 = match use_evaluator {
@@ -1490,7 +1605,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_case_stdout_buffer(
@@ -1511,7 +1627,7 @@ machine main()
         crashes? Abort {
         let obs_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
         let obs_length: u64 = stdout_buffer.length;
-        transition obs_length <= obs_storage.length {
+        let outcome: bool8 = match obs_length <= obs_storage.length {
             false -> false,
             true -> {
                 let observed_slice: @[u8] = @obs_storage[0..obs_length];
@@ -1533,7 +1649,8 @@ machine main()
                 let passed: bool8 = verified_outcome;
                 wrote_output && wrote_tape && passed
             }
-        }
+        };
+        outcome
     }
 
     machine emit_eereq_file(
@@ -1549,7 +1666,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let request_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-        match |requests_lib|::frame_epsilon_request(evaluator_bytes, compiler_driver_bytes, packet_bytes, move request_init) {
+        let outcome: bool8 = match |requests_lib|::frame_epsilon_request(evaluator_bytes, compiler_driver_bytes, packet_bytes, move request_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1564,7 +1681,8 @@ machine main()
                 |buffer_lib|::buffer_close(move request_buffer);
                 wrote
             }
-        }
+        };
+        outcome
     }
 
     machine write_case_suffixed_file(
@@ -1579,7 +1697,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let file_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(case_name);
-        match |buffer_lib|::buffer_push_slice(move file_init, suffix) {
+        let outcome: bool8 = match |buffer_lib|::buffer_push_slice(move file_init, suffix) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1612,6 +1730,7 @@ machine main()
                 |buffer_lib|::buffer_close(move file_name_buffer);
                 wrote_ok
             }
-        }
+        };
+        outcome
     }
 }

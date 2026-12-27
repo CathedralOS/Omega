@@ -66,7 +66,8 @@ public const HOST_BOUNDARY_CLOCK_READ: u8 = 40u8;
 public machine is_filesystem_host_kind(
     host_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     host_kind >= HOST_BOUNDARY_FS_OPENAT && host_kind <= HOST_BOUNDARY_FS_REALPATH
 }
 
@@ -86,15 +87,17 @@ machine find_boundary_loop(
     cursor: u64
 ) -> BoundaryLookup
     requires cursor <= boundaries.length
-    terminates by boundaries.length - cursor {
-    transition cursor >= boundaries.length {
+    terminates by boundaries.length - cursor
+{
+    let outcome: BoundaryLookup = match cursor >= boundaries.length {
         true -> BoundaryLookup { found: false, index: 0u64 },
         false ->
             match boundaries[cursor].boundary_id == boundary_id {
                 true -> BoundaryLookup { found: true, index: cursor },
                 false -> find_boundary_loop(boundaries, boundary_id, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_boundary_row(
@@ -136,8 +139,9 @@ machine validate_bucket_guards_stream(
     saw_true: bool8,
     saw_unsupported: bool8
 ) -> GuardStreamOutcome
-    terminates by remaining_guards {
-    transition remaining_guards == 0u64 {
+    terminates by remaining_guards
+{
+    let outcome: GuardStreamOutcome = match remaining_guards == 0u64 {
         true -> GuardStreamOutcome {
                 status: |codec|::CODEC_OK,
                 saw_true: saw_true,
@@ -145,7 +149,7 @@ machine validate_bucket_guards_stream(
             },
         false -> {
             let guard_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            transition {
+            match {
                 guard_tag.status != |codec|::CODEC_OK -> GuardStreamOutcome {
                         status: guard_tag.status,
                         saw_true: false,
@@ -172,7 +176,7 @@ machine validate_bucket_guards_stream(
                     },
                 guard_tag.value == |tags|::CRASH_GUARD_PREDICATE -> {
                     let stmt: |prop_table|::Statement = |prop_reader|::read(reader, semantic, |prop_reader|::Mode::Canonical);
-                    transition stmt.status != |codec|::CODEC_OK {
+                    match stmt.status != |codec|::CODEC_OK {
                         true -> GuardStreamOutcome { status: stmt.status, saw_true: false, saw_unsupported: false },
                         false -> {
                             let guard_kind: u8 = classify_predicate_guard(semantic, stmt, scalar_args, scalar_count);
@@ -198,7 +202,8 @@ machine validate_bucket_guards_stream(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_crash_buckets_stream(
@@ -213,8 +218,9 @@ machine validate_crash_buckets_stream(
     matched_cause: bool8,
     matched_outcome: u8
 ) -> u8
-    terminates by remaining_buckets {
-    transition remaining_buckets == 0u64 {
+    terminates by remaining_buckets
+{
+    let outcome: u8 = match remaining_buckets == 0u64 {
         true ->
             match matched_cause {
                 true -> matched_outcome,
@@ -232,7 +238,7 @@ machine validate_crash_buckets_stream(
                 true -> |wire|::read_bounded_count(reader, semantic, 1u64),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 }
             };
-            transition cause.status != |codec|::CODEC_OK || !cause_order_ok || guard_count.status != |codec|::CODEC_OK || guard_count.value == 0u64 {
+            match cause.status != |codec|::CODEC_OK || !cause_order_ok || guard_count.status != |codec|::CODEC_OK || guard_count.value == 0u64 {
                 true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                 false -> {
                     let guards: GuardStreamOutcome = validate_bucket_guards_stream(
@@ -245,7 +251,7 @@ machine validate_crash_buckets_stream(
                         false,
                         false
                     );
-                    transition guards.status != |codec|::CODEC_OK {
+                    match guards.status != |codec|::CODEC_OK {
                         true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                         false -> {
                             let bucket_outcome: u8 = match guards.saw_true {
@@ -279,7 +285,8 @@ machine validate_crash_buckets_stream(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate a reported boundary crash (`cause_tag`) against the boundary row's
@@ -295,7 +302,7 @@ public machine validate_boundary_crash_route_with_scalars(
     scalar_count: u64
 ) -> u8 {
     let valid_cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(cause_tag);
-    transition {
+    let outcome: u8 = match {
         scalar_count > scalar_args.length -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
         valid_cause.status != |codec|::CODEC_OK -> |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE,
         !row.has_crash_routes -> |crash_fx|::CRASH_OUTCOME_UNDECLARED_CAUSE,
@@ -304,12 +311,12 @@ public machine validate_boundary_crash_route_with_scalars(
             // First validate canonical wire order with the authoritative declaration reader.
             mutable check_reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
             let canonical_count: |wire|::ReadU64Result = |crash_wire|::read(@mutable check_reader, semantic);
-            transition canonical_count.status != |codec|::CODEC_OK {
+            match canonical_count.status != |codec|::CODEC_OK {
                 true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                 false -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.crash_routes_start };
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
-                    transition count.status != |codec|::CODEC_OK || count.value != canonical_count.value {
+                    match count.status != |codec|::CODEC_OK || count.value != canonical_count.value {
                         true -> |crash_fx|::CRASH_OUTCOME_INVALID_DECLARATION,
                         false ->
                             validate_crash_buckets_stream(
@@ -328,7 +335,8 @@ public machine validate_boundary_crash_route_with_scalars(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate a reported boundary crash (`cause_tag`) against the boundary row's

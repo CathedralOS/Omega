@@ -47,7 +47,7 @@ public machine combine_two_outcomes(
     combined: BatchOutcomeKind,
     next: BatchOutcomeKind
 ) -> BatchOutcomeKind {
-    match combined {
+    let outcome: BatchOutcomeKind = match combined {
         BatchOutcomeKind::InternalFailure -> BatchOutcomeKind::InternalFailure,
         BatchOutcomeKind::Reject ->
             match next {
@@ -61,7 +61,8 @@ public machine combine_two_outcomes(
                 _ -> BatchOutcomeKind::Incomplete
             },
         BatchOutcomeKind::Complete -> next
-    }
+    };
+    outcome
 }
 
 machine combine_batch_outcomes_loop(
@@ -74,13 +75,14 @@ machine combine_batch_outcomes_loop(
     terminates by
     outcomes.length - index
 {
-    match index < outcomes.length {
+    let outcome: BatchOutcomeKind = match index < outcomes.length {
         false -> accumulator,
         true -> {
             let item: BatchOutcomeKind = outcomes[index];
             combine_batch_outcomes_loop(outcomes, index + 1u64, combine_two_outcomes(accumulator, item))
         }
-    }
+    };
+    outcome
 }
 
 public machine combine_batch_outcomes(
@@ -92,7 +94,7 @@ public machine combine_batch_outcomes(
 public machine outcome_halt_code(
     kind: BatchOutcomeKind
 ) -> u8 {
-    match kind {
+    transition kind {
         BatchOutcomeKind::Complete -> 0u8,
         BatchOutcomeKind::Reject -> 1u8,
         BatchOutcomeKind::Incomplete -> 2u8,
@@ -104,7 +106,7 @@ public machine should_isolate_scratch_build_dir(
     mode: ProjectBuildModeKind,
     has_explicit_build_dir: bool8
 ) -> bool8 {
-    match has_explicit_build_dir {
+    let outcome: bool8 = match has_explicit_build_dir {
         true -> false,
         false ->
             match mode {
@@ -112,7 +114,8 @@ public machine should_isolate_scratch_build_dir(
                 ProjectBuildModeKind::EmitPsi -> true,
                 ProjectBuildModeKind::Build -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine select_prepared_product_kind(
@@ -120,7 +123,7 @@ public machine select_prepared_product_kind(
     mode: ProjectBuildModeKind,
     is_package_product: bool8
 ) -> PreparedProductKind {
-    match artifact_only {
+    let outcome: PreparedProductKind = match artifact_only {
         true -> PreparedProductKind::BuildOutputs,
         false ->
             match mode {
@@ -132,7 +135,8 @@ public machine select_prepared_product_kind(
                         false -> PreparedProductKind::Native
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine build_snapshot_needed(
@@ -162,7 +166,7 @@ public machine validate_compile_flag_combinations(
     has_saved_disallowed_flags: bool8,
     has_build_dir: bool8
 ) -> CompileFlagValidation {
-    match {
+    transition {
         check_only && has_disabled_optimizations -> CompileFlagValidation::CheckWithOptimizationRollback,
         floor_only && !check_only -> CompileFlagValidation::FloorOnlyRequiresCheck,
         verify && !check_only -> CompileFlagValidation::VerifyRequiresCheck,
@@ -303,20 +307,21 @@ public data BuildSwitchMatch [copy] {
 machine set_option_switch(
     flag: @mutable bool8
 ) -> BuildSwitchMatch {
-    transition $flag {
+    let outcome: BuildSwitchMatch = match $flag {
         true -> BuildSwitchMatch::Duplicate,
         false -> {
             $flag = true;
             BuildSwitchMatch::Applied
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_build_switch(
     token: @[u8],
     options: @mutable BuildOptions
 ) -> BuildSwitchMatch {
-    transition {
+    let outcome: BuildSwitchMatch = match {
         |tokens|::bytes_equal(token, "--help") -> set_option_switch(@mutable options.help),
         |tokens|::bytes_equal(token, "--offline") -> set_option_switch(@mutable options.offline),
         |tokens|::bytes_equal(token, "--check") -> set_option_switch(@mutable options.check_only),
@@ -327,18 +332,20 @@ public machine apply_build_switch(
         |tokens|::bytes_equal(token, "--timings") -> set_option_switch(@mutable options.timings),
         |tokens|::bytes_equal(token, "--every-validator") -> set_option_switch(@mutable options.every_validator),
         _ -> BuildSwitchMatch::Unrecognized
-    }
+    };
+    outcome
 }
 
 public machine validator_flag_bit(
     name: @[u8]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         |tokens|::bytes_equal(name, "TargetOperationCorrespondence") -> 1u8,
         |tokens|::bytes_equal(name, "FixedFrameCorrespondence") -> 2u8,
         |tokens|::bytes_equal(name, "FactTransportAccounting") -> 4u8,
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine finish_build_arguments(
@@ -364,7 +371,7 @@ public machine finish_build_arguments(
         has_saved_disallowed,
         options.directory_arg_index != 0
     );
-    transition {
+    let outcome: BuildDecision = match {
         options.help -> BuildDecision::Help,
         mode in CompileFlagValidation::CheckWithOptimizationRollback -> BuildDecision::Refused { reason: BuildRefusal::CheckWithOptimizationRollback },
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
@@ -422,7 +429,8 @@ public machine finish_build_arguments(
                     verbose: options.verbose
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Process argument zero is the program, so a zero directory index means
@@ -466,7 +474,7 @@ public machine add_target(
     names: @mutable TargetNames,
     name: @[u8]
 ) {
-    transition {
+    match {
         names.exhausted || contains_name(names, name, 0) -> {},
         names.count >= names.ranges.length -> {
             names.exhausted = true;
@@ -485,7 +493,7 @@ public machine add_target(
                 }
             }
         }
-    }
+    };
 
     machine contains_name(
         names: @TargetNames,
@@ -495,17 +503,18 @@ public machine add_target(
         requires index <= names.ranges.length
         terminates by names.ranges.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index >= names.count || index >= names.ranges.length -> false,
             _ -> {
                 let range: |sets|::NameRange = names.ranges[index];
-                transition {
+                match {
                     range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && |profile|::bytes_eq(@names.bytes[range.start..range.start + range.len], name) ->
                         true,
                     _ -> contains_name(names, name, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -522,12 +531,12 @@ public data RequestedTargets [copy] {
 public machine resolve_targets(
     names: @TargetNames
 ) -> RequestedTargets {
-    transition {
+    let outcome: RequestedTargets = match {
         names.exhausted || names.count > names.ranges.length || names.used > names.bytes.length -> RequestedTargets::Unavailable,
         names.count == 0 -> RequestedTargets::Host,
         names.count == 1 -> {
             let range: |sets|::NameRange = names.ranges[0];
-            transition {
+            match {
                 range.start > names.used || range.len > names.used - range.start -> RequestedTargets::Unavailable,
                 _ -> {
                     let target: u8 = |profile|::profile_from_target_name(@names.bytes[range.start..range.start + range.len]);
@@ -545,7 +554,8 @@ public machine resolve_targets(
                 false -> RequestedTargets::Refused { errors: result.error_count, first: result.first_error }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Package commands use an exact set even for a single name. An empty
@@ -598,7 +608,7 @@ public machine render_build_error(
         true -> |text|::write_full_diagnostic(message, @diagnostic, output, 0),
         false -> |text|::write_one_diagnostic(message, @diagnostic, output, 0)
     };
-    match result.ok {
+    transition result.ok {
         true -> result.next_pos,
         false -> 0u64
     }
@@ -624,12 +634,13 @@ public machine hosted_build_support(
         ProjectBuildModeKind::Build -> |rollback|::ROLLBACK_SCOPE_NATIVE
     };
     let scoped: |rollback|::RollbackScopeValidationResult = |rollback|::rollback_scope_validate(scope, request.optimization_rollback);
-    match {
+    let outcome: HostedBuildSupport = match {
         request.validator_mask != 0u8 || request.every_validator -> HostedBuildSupport::Validators,
         request.build_dir_mapping_count > 0u64 -> HostedBuildSupport::DirectoryMappings,
         request.floor_only -> HostedBuildSupport::FloorOnly,
         scoped.status != |rollback|::ROLLBACK_SCOPE_OK -> HostedBuildSupport::InvalidRollbackScope,
         request.mode in ProjectBuildModeKind::EmitPsi && !|rollback|::rollback_is_empty(request.optimization_rollback) -> HostedBuildSupport::PortableRollback,
         _ -> HostedBuildSupport::Supported
-    }
+    };
+    outcome
 }

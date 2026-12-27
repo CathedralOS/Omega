@@ -282,10 +282,10 @@ crashes? Trap
 machine try_acquire_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
 {
-    transition |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(64, 16) {
+    match |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(64, 16) {
         |alloc|::AllocationOutcome::Allocated { claim } -> release_one(claim),
         |alloc|::AllocationOutcome::Rejected { reason } -> done()
-    }
+    };
     machine release_one(
         claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )

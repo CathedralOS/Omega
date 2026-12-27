@@ -32,7 +32,7 @@ data Pass [copy] {
 machine declares(
     phase: Pass
 ) -> bool8 {
-    match phase {
+    transition phase {
         Pass::Declarations -> true,
         Pass::Machines { declarations } -> declarations,
         _ -> false
@@ -47,7 +47,8 @@ public machine prepare_file_headers(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    requires roots.count <= roots.items.length {
+    requires roots.count <= roots.items.length
+{
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     |pside|::begin_page(prepared, roots.tables.expressions.count);
     let empty_syms: [u32; 0] = [];
@@ -69,8 +70,9 @@ public machine prepare_file_headers(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= roots.count && roots.count <= roots.items.length
-        terminates by roots.count - index {
-        transition index < roots.count && |pside|::is_ok(prepared) {
+        terminates by roots.count - index
+    {
+        match index < roots.count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
                 let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -110,7 +112,7 @@ public machine prepare_file_headers(
                 };
                 prepare_non_machine_predicates(roots, resolved, typed, symbols, index + 1, prepared)
             }
-        }
+        };
     }
 }
 
@@ -135,15 +137,16 @@ machine prepare_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     progress: @mutable |stage04_prepare|::ConstPassOutcome
 )
-    requires roots.count <= roots.items.length {
-    transition phase {
+    requires roots.count <= roots.items.length
+{
+    match phase {
         Pass::Declarations -> {
             // Prepare declarations before any constant calls a machine or reads
             // a constant declared on another page.
             prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         },
         Pass::Constants { allow_wait } -> {
-            transition roots.count <= 64u64 {
+            match roots.count <= 64u64 {
                 true -> {
                     mutable constants: [|stage04_prepare|::ConstDeclEntry; 64];
                     prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, @mutable constants[..]);
@@ -169,7 +172,7 @@ machine prepare_page(
             }
         },
         _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
-    }
+    };
 
     machine run_prepare_consts(
         roots: @|parser|::ParsedRootItems,
@@ -181,8 +184,9 @@ machine prepare_page(
         allow_wait: bool8,
         consts_mut: @mutable [|stage04_prepare|::ConstDeclEntry]
     )
-        requires roots.count <= roots.items.length {
-        match roots.count <= consts_mut.length {
+        requires roots.count <= roots.items.length
+    {
+        transition roots.count <= consts_mut.length {
             true -> prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, consts_mut),
             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
         }
@@ -198,7 +202,8 @@ machine prepare_page(
         allow_wait: bool8,
         constants: @mutable [|stage04_prepare|::ConstDeclEntry]
     )
-        requires roots.count <= roots.items.length && roots.count <= constants.length {
+        requires roots.count <= roots.items.length && roots.count <= constants.length
+    {
         let count: u64 = collect_constants(roots, resolved, symbols, 0, constants, 0);
         match count == 0u64 {
             true -> {},
@@ -218,7 +223,7 @@ machine prepare_page(
                     },
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                 }
-        }
+        };
     }
 
     // A call may request an earlier declaration on this very page.
@@ -234,13 +239,14 @@ machine prepare_page(
         fuel: u64
     )
         requires roots.count <= roots.items.length
-        terminates by fuel {
+        terminates by fuel
+    {
         let prior: u64 = prepared.prepared_bodies;
         prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         match fuel > 0 && prepared.pending_bodies > 0 && prepared.prepared_bodies > prior && |pside|::is_ok(prepared) {
             true -> prepare_remaining(roots, resolved, typed, symbols, Pass::Requested, prepared, fuel - 1),
             false -> {}
-        }
+        };
     }
 
     machine collect_constants(
@@ -252,8 +258,9 @@ machine prepare_page(
         count: u64
     ) -> u64
         requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.count <= constants.length
-        terminates by roots.count - index {
-        transition index < roots.count {
+        terminates by roots.count - index
+    {
+        let outcome: u64 = match index < roots.count {
             false -> count,
             true -> {
                 let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -266,7 +273,8 @@ machine prepare_page(
                     _ -> collect_constants(roots, resolved, symbols, index + 1, constants, count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -280,8 +288,9 @@ machine prepare_roots(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index {
-    transition index < roots.count && |pside|::is_ok(prepared) {
+    terminates by roots.count - index
+{
+    match index < roots.count && |pside|::is_ok(prepared) {
         false -> {},
         true -> {
             let declarations: bool8 = declares(phase);
@@ -365,7 +374,7 @@ machine prepare_roots(
             };
             prepare_roots(roots, resolved, typed, symbols, phase, index + 1, prepared)
         }
-    }
+    };
 
     machine lookup(
         roots: @|parser|::ParsedRootItems,
@@ -375,7 +384,8 @@ machine prepare_roots(
         kind: u8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u32
-        requires index < roots.items.length {
+        requires index < roots.items.length
+    {
         let sym: u32 = |typing|::lookup_page_root(roots, resolved, symbols, index, kind);
         match sym == |rside|::SYMBOL_NONE {
             true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -423,7 +433,7 @@ machine prepare_roots(
                                 }
                         }
                 }
-        }
+        };
     }
 
     machine prepare_requirements(
@@ -438,10 +448,11 @@ machine prepare_roots(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset {
+        terminates by signatures.count - offset
+    {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         let slot: u64 = at -| 1;
-        transition {
+        match {
             offset == signatures.count || !|pside|::is_ok(prepared) -> {},
             signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || slot >= (roots.signatures.used as u64) || slot >= roots.signatures.items.length || slot > 4294967295u64 ->
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
@@ -476,7 +487,7 @@ machine prepare_roots(
                 };
                 prepare_requirements(roots, resolved, typed, signatures, owner, boundary, phase, offset + 1u32, prepared)
             }
-        }
+        };
     }
 
     machine prepare_conformance_members(
@@ -490,15 +501,16 @@ machine prepare_roots(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires offset <= members.count
-        terminates by members.count - offset {
+        terminates by members.count - offset
+    {
         let at: u64 = (members.start.arena_index as u64) + (offset as u64);
-        transition {
+        match {
             offset == members.count || !|pside|::is_ok(prepared) -> {},
             members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
             _ -> {
                 let slot: u64 = at - 1;
-                transition slot < roots.conformances.items.length {
+                match slot < roots.conformances.items.length {
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                     true -> {
                         let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
@@ -538,7 +550,7 @@ machine prepare_roots(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -549,7 +561,7 @@ machine take_body(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies || phase in Pass::Machines,
         id == 0 || id > prepared.bodies.length || !(|pside|::bodies_get(prepared, id - 1) in |pside|::BodyDemand::Pending) -> false,
         prepared.pending_bodies == 0 || prepared.prepared_bodies >= prepared.bodies.length -> {
@@ -565,7 +577,8 @@ machine take_body(
             prepared.prepared_bodies = next_prepared;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine check_callback_premises(
@@ -577,8 +590,9 @@ machine check_callback_premises(
     remaining: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    match {
         !|pside|::is_ok(prepared) || remaining <= start -> {},
         remaining as u64 > prepared.open_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, caller),
         _ -> {
@@ -633,7 +647,7 @@ machine check_callback_premises(
             };
             check_callback_premises(roots, resolved, caller, clauses, start, remaining - 1, prepared)
         }
-    }
+    };
 
     machine covers_call(
         roots: @|parser|::ParsedRootItems,
@@ -643,7 +657,7 @@ machine check_callback_premises(
         clauses: |rel|::PageHandleSpan,
         node: |exprs|::ExpressionNode
     ) -> bool8 {
-        match node {
+        let outcome: bool8 = match node {
             |exprs|::ExpressionNode::Call { slot as call_slot } ->
                 (call_slot as u64) < roots.tables.expressions.call_expressions.length && covers_memberships(
                     roots,
@@ -655,7 +669,8 @@ machine check_callback_premises(
                     declaration.clauses.count
                 ),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine binder_requirement(
@@ -663,7 +678,7 @@ machine check_callback_premises(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         index: u64
     ) -> u32 {
-        transition {
+        let outcome: u32 = match {
             index >= roots.tables.generics.types.length || index >= (roots.tables.generics.type_count as u64) -> 0,
             _ ->
                 match |decl|::gen_types_get(@roots.tables.generics, index).kind {
@@ -676,7 +691,8 @@ machine check_callback_premises(
                     },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -692,8 +708,9 @@ machine covers_memberships(
     caller: |rel|::PageHandleSpan,
     remaining: u32
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let generation: u32 = roots.tables.text.sources[0].generation;
@@ -706,12 +723,13 @@ machine covers_memberships(
                 |machine_decl|::Precondition::Other -> true,
                 |machine_decl|::Precondition::Ensures { .. } -> true
             };
-            transition covered {
+            match covered {
                 true -> covers_memberships(roots, resolved, requirement, declaration, arguments, caller, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine check_facts(
         roots: @|parser|::ParsedRootItems,
@@ -723,9 +741,10 @@ machine covers_memberships(
         facts: |rel|::PageHandleSpan,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             slot >= roots.clauses.facts.length || slot >= resolved.fact_syms.length -> false,
             _ -> {
@@ -739,12 +758,13 @@ machine covers_memberships(
                     |rside|::fact_syms_get(resolved, slot),
                     |machine_decl|::clause_facts_get(@roots.clauses, slot)
                 );
-                transition covered {
+                match covered {
                     true -> check_facts(roots, resolved, requirement, parameters, arguments, caller, facts, remaining - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine covers_fact(
@@ -757,13 +777,13 @@ machine covers_memberships(
         domain: u32,
         fact: |machine_decl|::ProofFact
     ) -> bool8 {
-        match fact {
+        let outcome: bool8 = match fact {
             |machine_decl|::ProofFact::Expression { .. } -> true,
             |machine_decl|::ProofFact::Membership { test } -> {
                 let subject: u32 = direct_name(roots, resolved, test.value);
                 let index: u64 = (subject as u64) -| 1;
 
-                transition {
+                match {
                     test.domain_arguments.count != 0 || domain == 0 || subject == 0 || index >= resolved.symbol_parent.length || |rside|::symbol_parent_get(resolved, index) != requirement || |rside|::symbol_kind_get(resolved, index) != |rside|::KIND_PARAMETER ->
                         false,
                     _ -> {
@@ -771,7 +791,7 @@ machine covers_memberships(
                         let first: u64 = parameters.start.arena_index as u64;
                         let offset: u64 = formal -| first;
                         let actual: u64 = ((arguments.start.arena_index as u64) -| 1) + offset;
-                        transition {
+                        match {
                             first == 0 || formal < first || offset >= (parameters.count as u64) || offset >= (arguments.count as u64) || arguments.start.arena_index == 0 || arguments.start.generation != test.value.generation || actual >= roots.tables.expressions.expression_handles.length || actual >= (roots.tables.expressions.handle_count as u64) ->
                                 false,
                             _ -> {
@@ -782,7 +802,8 @@ machine covers_memberships(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine same_subject(
@@ -791,10 +812,11 @@ machine covers_memberships(
         fact: |machine_decl|::ProofFact,
         symbol: u32
     ) -> bool8 {
-        match fact {
+        let outcome: bool8 = match fact {
             |machine_decl|::ProofFact::Membership { test } -> test.domain_arguments.count == 0 && direct_name(roots, resolved, test.value) == symbol,
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine direct_name(
@@ -803,14 +825,15 @@ machine covers_memberships(
         handle: |rel|::PageHandle
     ) -> u32 {
         let index: u64 = handle.arena_index as u64;
-        transition {
+        let outcome: u32 = match {
             handle.generation == roots.tables.text.sources[0].generation && index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= resolved.expr_syms.length ->
                 match |exprs|::expr_nodes_get(@roots.tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
                     true -> |rside|::expr_syms_get(resolved, index - 1),
                     false -> 0
                 },
             _ -> 0
-        }
+        };
+        outcome
     }
 
     machine declares_membership(
@@ -821,19 +844,21 @@ machine covers_memberships(
         domain: u32,
         symbol: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = ((span.start.arena_index as u64) + (remaining as u64)) -| 2;
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || index >= roots.clauses.items.length -> false,
             _ -> {
                 let entry: |machine_decl|::OperationalClause = |machine_decl|::clause_items_get(@roots.clauses, index);
                 let facts: |rel|::PageHandleSpan = entry.facts;
-                transition entry.kind in |machine_decl|::ClauseKind::Requires && matches_fact(roots, resolved, facts, facts.count, domain, symbol) {
+                match entry.kind in |machine_decl|::ClauseKind::Requires && matches_fact(roots, resolved, facts, facts.count, domain, symbol) {
                     true -> true,
                     false -> declares_membership(roots, resolved, span, remaining - 1, domain, symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches_fact(
@@ -844,9 +869,10 @@ machine covers_memberships(
         domain: u32,
         symbol: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = ((facts.start.arena_index as u64) + (remaining as u64)) -| 2;
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || index >= roots.clauses.facts.length || index >= resolved.fact_syms.length -> false,
             _ -> {
                 let found: bool8 = |rside|::fact_syms_get(resolved, index) == domain && same_subject(
@@ -855,12 +881,13 @@ machine covers_memberships(
                     |machine_decl|::clause_facts_get(@roots.clauses, index),
                     symbol
                 );
-                transition found {
+                match found {
                     true -> true,
                     false -> matches_fact(roots, resolved, facts, remaining - 1, domain, symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -872,7 +899,7 @@ public machine prepare_typed_file(
 ) {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
     |pside|::begin_page(prepared, roots.tables.expressions.count);
-    transition roots.count <= roots.items.length {
+    match roots.count <= roots.items.length {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true ->
             match roots.count <= 64u64 {
@@ -890,7 +917,7 @@ public machine prepare_typed_file(
                         }
                     }
             }
-    }
+    };
 
     machine prepare_typed_file_with_root_syms(
         roots: @|parser|::ParsedRootItems,
@@ -899,8 +926,9 @@ public machine prepare_typed_file(
         root_syms: @mutable [u32],
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires roots.count <= roots.items.length {
-        transition roots.count <= root_syms.length {
+        requires roots.count <= roots.items.length
+    {
+        match roots.count <= root_syms.length {
             false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             true -> {
                 |typing|::collect_file_root_syms(resolved, root_syms);
@@ -915,7 +943,7 @@ public machine prepare_typed_file(
                 prepare_page(roots, resolved, typed, syms_view, Pass::Bodies, prepared, @mutable progress);
                 |stage04_prepare|::close_applications(resolved, typed, prepared);
             }
-        }
+        };
     }
 }
 
@@ -964,8 +992,9 @@ public data PreparedPage<'owner> [copy] {
 
 public machine create_batch(
 ) -> BatchAllocation
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<PreparedRange>(0) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BatchAllocation = match |dyn|::allocate::<PreparedRange>(0) {
         |dyn|::CreateOutcome::Failed -> BatchAllocation::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ranges } ->
             match |dyn|::allocate::<|pside|::ConstValue>(0) {
@@ -990,13 +1019,15 @@ public machine create_batch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_batch(
     storage: PreparedBatch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ranges, expr_const, calls } = move storage;
     |dyn|::release::<|pside|::PreparedCall>(move calls);
     |dyn|::release::<|pside|::ConstValue>(move expr_const);
@@ -1019,13 +1050,13 @@ machine reserve_page(
     range: PreparedRange
 ) -> bool8 {
     let start: u64 = storage.expr_const.length;
-    transition {
+    let outcome: bool8 = match {
         start != storage.calls.length || range.len > 18446744073709551615u64 - start -> false,
         !|dyn|::resize_zeroed_in_place::<|pside|::ConstValue>(@mutable storage.expr_const, start + range.len) -> false,
         !|dyn|::resize_zeroed_in_place::<|pside|::PreparedCall>(@mutable storage.calls, start + range.len) -> false,
         _ -> {
             let ranges: @mutable [PreparedRange] = |dyn|::as_mut_slice::<PreparedRange>(@mutable storage.ranges);
-            transition index < ranges.length {
+            match index < ranges.length {
                 false -> false,
                 true -> {
                     ranges[index] = range;
@@ -1034,7 +1065,8 @@ machine reserve_page(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine page_at<'owner>(
@@ -1080,14 +1112,15 @@ public machine matches_additional(
     start: u64,
     count: u64
 ) -> bool8 {
-    transition index >= storage.ranges.length {
+    let outcome: bool8 = match index >= storage.ranges.length {
         true -> false,
         false -> {
             let entry: PreparedPage = page_at(storage, 0);
             let page: PreparedPage = page_at(storage, index + 1);
             entry.valid && entry.start == 0 && page.valid && page.start >= entry.expr_count && page.start - entry.expr_count == start && page.expr_count == count
         }
-    }
+    };
+    outcome
 }
 
 machine write_expressions(
@@ -1097,7 +1130,7 @@ machine write_expressions(
     count: u64
 ) -> bool8 {
     let ranges: @[PreparedRange] = |dyn|::as_slice::<PreparedRange>(@storage.ranges);
-    transition {
+    let outcome: bool8 = match {
         index >= ranges.length || count != ranges[index].len -> false,
         _ -> {
             let start: u64 = ranges[index].start;
@@ -1115,7 +1148,8 @@ machine write_expressions(
                 count
             )
         }
-    }
+    };
+    outcome
 }
 
 // A saved active workspace may have facts outside the last file's prefix.
@@ -1147,7 +1181,7 @@ public machine load_expressions(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     count: u64
 ) {
-    transition {
+    match {
         !page.valid || count != page.expr_const.length || count != page.calls.length ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         !|pside|::ensure_expr_len(prepared, count) -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
@@ -1156,7 +1190,7 @@ public machine load_expressions(
         _ -> {
             prepared.expressions_empty = count == 0;
         }
-    }
+    };
 }
 
 machine restore_expressions(
@@ -1168,7 +1202,7 @@ machine restore_expressions(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8 {
     let page: PreparedPage = page_at(storage, index);
-    transition {
+    let outcome: bool8 = match {
         !page.valid || page.source_id != binding.source_id || page.generation != binding.generation || page.module_scope != binding.module_scope || page.expr_count != count ->
             false,
         skipped -> true,
@@ -1176,7 +1210,8 @@ machine restore_expressions(
             load_expressions(@page, prepared, count);
             |pside|::is_ok(prepared)
         }
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -1197,7 +1232,7 @@ machine visit(
     let count: u64 = roots.tables.expressions.count;
     let fresh: bool8 = declares(phase) || phase in Pass::Records;
     let skipped: bool8 = resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE;
-    transition {
+    let outcome: ModuleResult = match {
         roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || !types.valid || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: id },
         !skipped && roots.count != |resolve|::symbols(resolved, binding.root_syms).length -> ModuleResult::InvalidPage { source_id: id },
@@ -1211,7 +1246,7 @@ machine visit(
             |typing|::load_binding(binding, resolved);
             |typing|::load_expressions(types, typed, count);
             |pside|::begin_page(prepared, count);
-            transition |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
+            match |tside|::is_ok(typed) && |rside|::is_ok(resolved) {
                 false -> ModuleResult::TypingFailed,
                 true -> {
                     match phase in Pass::Bodies && coverage.remaining != 0 {
@@ -1223,7 +1258,7 @@ machine visit(
                     |pside|::clear_expression_prefix(prepared, count);
                     prepared.expressions_empty = true;
                     |typing|::clear_typed_page(typed);
-                    transition {
+                    match {
                         !written -> ModuleResult::Capacity,
                         !|pside|::is_ok(prepared) -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal },
                         _ -> ModuleResult::Complete
@@ -1231,7 +1266,8 @@ machine visit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -1243,7 +1279,7 @@ machine finish(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult {
     |typing|::load_page(prior, typed);
-    transition {
+    let outcome: ModuleResult = match {
         !(result in ModuleResult::Complete) -> result,
         !|tside|::is_ok(typed) || !|rside|::is_ok(resolved) -> ModuleResult::TypingFailed,
         _ -> {
@@ -1256,7 +1292,8 @@ machine finish(
                 false -> ModuleResult::Refused { source_id: source_id, refusal: prepared.refusal }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Preparing a named policy requires the concrete body of its forwarder.
@@ -1283,7 +1320,7 @@ public machine prepare_forwarding_call(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8 {
     let call: u64 = site.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
         imported.source_id <= entry.source_id || imported.generation <= entry.generation -> false,
         vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
@@ -1347,7 +1384,8 @@ public machine prepare_forwarding_call(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The separately borrowed entry is page zero. Other pages stay in capture
@@ -1379,12 +1417,14 @@ public machine prepare_with_adapters(
     output: @mutable PreparedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ModuleResult = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_restored } ->
             prepare_with_alloc_prior(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, requests, move created_restored)
-    }
+    };
+    outcome
 }
 
 machine prepare_with_alloc_prior(
@@ -1400,8 +1440,9 @@ machine prepare_with_alloc_prior(
     requests: @[|adapter_requests|::Request],
     created_restored: |syntax|::ParsedText
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
-    transition |typing|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ModuleResult = match |typing|::create_batch() {
         |typing|::BatchAllocation::Failed -> {
             |syntax|::parsed_text_release(move created_restored);
             ModuleResult::Capacity
@@ -1427,7 +1468,8 @@ machine prepare_with_alloc_prior(
             |syntax|::parsed_text_release(move restored);
             result
         }
-    }
+    };
+    outcome
 }
 
 // The decoded syntax and prior workspace survive successive batches.
@@ -1446,7 +1488,7 @@ public machine prepare_with_scratch(
     restored: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
     |stage04_prepare|::init_prepared_side_table_for_symbols(prepared, resolved.symbol_count as u64);
-    transition {
+    let outcome: ModuleResult = match {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> ModuleResult::TypingFailed,
         bindings.length != |packed|::length(additional) || pages.ranges.length == 0 || bindings.length == 18446744073709551615u64 || !begin_batch(output, bindings.length + 1) ->
             ModuleResult::Capacity,
@@ -1479,7 +1521,8 @@ public machine prepare_with_scratch(
                     finished
                 }
             }
-    }
+    };
+    outcome
 
     machine prepare_imports_with_saved(
         roots: @|parser|::ParsedRootItems,
@@ -1494,7 +1537,8 @@ public machine prepare_with_scratch(
         requests: @[|adapter_requests|::Request],
         restored: @mutable |syntax|::ParsedText
     ) -> ModuleResult
-        requires bindings.length == |packed|::length(additional) && pages.ranges.length > 0 {
+        requires bindings.length == |packed|::length(additional) && pages.ranges.length > 0
+    {
         |typing|::clear_typed_page(typed);
         mutable coverage: |adapter_requests|::Coverage = |adapter_requests|::Coverage { remaining: requests.length };
         mutable progress: |stage04_prepare|::ConstPassOutcome;
@@ -1566,7 +1610,7 @@ public machine prepare_with_scratch(
                 ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
             }
         };
-        match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
+        transition result in ModuleResult::Complete && prepared.pending_bodies > 0 {
             false -> result,
             true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, |pside|::MAX_PREPARED_SYMS)
         }
@@ -1591,8 +1635,9 @@ public machine prepare_with_scratch(
         fuel: u64
     ) -> ModuleResult
         requires pages.ranges.length > 0
-        terminates by fuel {
-        transition fuel > 0 {
+        terminates by fuel
+    {
+        let outcome: ModuleResult = match fuel > 0 {
             false -> ModuleResult::Capacity,
             true -> {
                 mutable progress: |stage04_prepare|::ConstPassOutcome;
@@ -1614,7 +1659,7 @@ public machine prepare_with_scratch(
                     0,
                     0
                 );
-                transition {
+                match {
                     !(result in ModuleResult::Complete) || !progress.waiting -> result,
                     progress.advanced == 0 -> {
                         mutable strict_progress: |stage04_prepare|::ConstPassOutcome;
@@ -1655,7 +1700,8 @@ public machine prepare_with_scratch(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A later file can request a body in an earlier one. Every successful
@@ -1674,8 +1720,9 @@ public machine prepare_with_scratch(
         fuel: u64
     ) -> ModuleResult
         requires pages.ranges.length > 0
-        terminates by fuel {
-        transition fuel > 0 {
+        terminates by fuel
+    {
+        let outcome: ModuleResult = match fuel > 0 {
             false -> ModuleResult::Capacity,
             true -> {
                 let prior: u64 = prepared.prepared_bodies;
@@ -1700,7 +1747,7 @@ public machine prepare_with_scratch(
                     0,
                     0
                 );
-                transition {
+                match {
                     !(result in ModuleResult::Complete) || prepared.pending_bodies == 0 -> result,
                     prepared.prepared_bodies == prior -> {
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
@@ -1709,7 +1756,8 @@ public machine prepare_with_scratch(
                     _ -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, restored, fuel - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Such a file has nothing for this phase, and an earlier phase already
@@ -1732,13 +1780,14 @@ public machine prepare_with_scratch(
             Pass::Records -> false,
             Pass::Machines { declarations as _ } -> false
         };
-        transition {
+        let outcome: bool8 = match {
             !vacant || !summary.known || !matches_additional(output, index, start, summary.expressions) -> false,
             _ -> {
                 let span: PreparedPage = page_at(output, index +| 1);
                 span.valid && span.source_id == binding.source_id && span.generation == binding.generation && span.module_scope == binding.module_scope
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -1760,7 +1809,8 @@ public machine prepare_with_scratch(
         start: u64
     ) -> ModuleResult
         requires index <= bindings.length && pages.ranges.length > 0
-        terminates by bindings.length - index {
+        terminates by bindings.length - index
+    {
         let summary: |packed|::FileSummary = |packed|::file_summary(additional, index -| 1);
         let quiet: bool8 = index > 0 && idle(phase, summary, @bindings[index -| 1], output, resolved.has_file_selection, index -| 1, start);
         let types: |typing|::TypedPage = |typing|::page_at(pages, index);
@@ -1810,14 +1860,14 @@ public machine prepare_with_scratch(
                 }
             }
         };
-        transition index < bindings.length && result in ModuleResult::Complete {
+        let outcome: ModuleResult = match index < bindings.length && result in ModuleResult::Complete {
             true -> {
                 let count: u64 = match {
                     index == 0 -> 0,
                     quiet -> summary.expressions,
                     _ -> restored.roots.tables.expressions.count
                 };
-                transition start > 18446744073709551615u64 - count {
+                match start > 18446744073709551615u64 - count {
                     true -> ModuleResult::Capacity,
                     false ->
                         walk(
@@ -1841,7 +1891,8 @@ public machine prepare_with_scratch(
                 }
             },
             false -> result
-        }
+        };
+        outcome
     }
 }
 
@@ -1873,15 +1924,16 @@ machine copy_string_const_bytes(
     requires start <= decoded.length && count <= decoded.length - start
     requires first <= prepared.aggregate_operands.length && count <= prepared.aggregate_operands.length - first
     requires offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let byte_val: u8 = decoded[start + offset];
             |pside|::aggregate_operands_set(prepared, first + offset, |pside|::AggregateOperand { field: 0u32, value: |pside|::const_uint(byte_val as u64) });
             copy_string_const_bytes(decoded, start, first, offset + 1u64, count, prepared)
         }
-    }
+    };
 }
 
 machine scan_const_strings(
@@ -1894,8 +1946,9 @@ machine scan_const_strings(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> ModuleResult
     requires index <= roots.count && roots.count <= roots.items.length && decoded_len <= decoded.length
-    terminates by roots.count - index {
-    transition index >= roots.count {
+    terminates by roots.count - index
+{
+    let outcome: ModuleResult = match index >= roots.count {
         true -> ModuleResult::Complete,
         false -> {
             let ok: bool8 = match |parser|::root_items_get(roots, index) in |parser|::Root::Constant {
@@ -1905,12 +1958,13 @@ machine scan_const_strings(
                 },
                 false -> true
             };
-            transition ok {
+            match ok {
                 false -> ModuleResult::Capacity,
                 true -> scan_const_strings(roots, decoded, decoded_len, symbols, resolved, index + 1u64, prepared)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both preparation and lowering need the decoded range of a literal.
@@ -1923,7 +1977,7 @@ public data StringInitializer [copy] {
 public machine string_initializer(
     expression: |exprs|::ExpressionNode
 ) -> StringInitializer {
-    match expression {
+    transition expression {
         |exprs|::ExpressionNode::String { byte_start, byte_end } -> StringInitializer::Literal { byte_start: byte_start, byte_end: byte_end },
         |exprs|::ExpressionNode::ZeroValue { .. } -> StringInitializer::Other,
         |exprs|::ExpressionNode::TypeExpression { .. } -> StringInitializer::Other,
@@ -1957,14 +2011,15 @@ machine materialize_one_string_const(
     sym: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    requires decoded_len <= decoded.length {
-    transition sym == 0u32 || (sym as u64) > prepared.sym_const.length {
+    requires decoded_len <= decoded.length
+{
+    let outcome: bool8 = match sym == 0u32 || (sym as u64) > prepared.sym_const.length {
         true -> true,
         false -> {
             let sym_slot: u64 = (sym - 1u32) as u64;
             let cv: |pside|::ConstValue = |pside|::sym_const_get(prepared, sym_slot);
             let expr_id: u64 = cv.source_expression as u64;
-            transition cv.kind != |pside|::CONST_AGGREGATE || cv.u64_val != 0u64 || expr_id == 0u64 || expr_id > roots.tables.expressions.nodes.length {
+            match cv.kind != |pside|::CONST_AGGREGATE || cv.u64_val != 0u64 || expr_id == 0u64 || expr_id > roots.tables.expressions.nodes.length {
                 true -> true,
                 false ->
                     match string_initializer(|exprs|::expr_nodes_get(@roots.tables.expressions, expr_id - 1u64)) {
@@ -1974,7 +2029,8 @@ machine materialize_one_string_const(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_string_const_row(
@@ -1986,17 +2042,18 @@ machine commit_string_const_row(
     cv: |pside|::ConstValue,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8
-    requires decoded_len <= decoded.length && sym_slot < prepared.sym_const.length {
-    transition start > end || end > decoded_len {
+    requires decoded_len <= decoded.length && sym_slot < prepared.sym_const.length
+{
+    let outcome: bool8 = match start > end || end > decoded_len {
         true -> true,
         false -> {
             let byte_length: u64 = end - start;
             let first: u64 = prepared.aggregate_operand_count;
-            transition byte_length > 4294967295u64 || first > 18446744073709551615u64 - byte_length {
+            match byte_length > 4294967295u64 || first > 18446744073709551615u64 - byte_length {
                 true -> false,
                 false -> {
                     let next_count: u64 = first + byte_length;
-                    transition !|pside|::ensure_aggregate_operands_len(prepared, next_count) || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first {
+                    match !|pside|::ensure_aggregate_operands_len(prepared, next_count) || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first {
                         true -> false,
                         false -> {
                             copy_string_const_bytes(decoded, start, first, 0u64, byte_length, prepared);
@@ -2012,5 +2069,6 @@ machine commit_string_const_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }

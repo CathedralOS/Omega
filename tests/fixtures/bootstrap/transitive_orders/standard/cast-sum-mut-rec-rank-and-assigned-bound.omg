@@ -18,21 +18,21 @@ machine extract_field(input: u64, shift: u8, width: u8) -> u64
     let shift_u64: u64 = shift as u64;
     let width_u64: u64 = width as u64;
     let period_shift: u64 = shift_u64 + width_u64;
-    match period_shift == 64u64 {
+    transition period_shift == 64u64 {
         true -> input >> shift_u64,
         _ -> shift_right_strict(input, period_shift)
     }
 }
 
 machine low_bits(input: u64, width: u8) -> u64 {
-    match width >= 1u8 && width <= 63u8 {
+    transition width >= 1u8 && width <= 63u8 {
         true -> extract_field(input, 0u8, width),
         _ -> 0u64
     }
 }
 
 machine mid_bits(input: u64, shift: u8, width: u8) -> u64 {
-    match shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 64u64 {
+    transition shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 64u64 {
         true -> extract_field(input, shift, width),
         _ -> 0u64
     }
@@ -54,16 +54,21 @@ machine promote_loop(table: @mutable Table, entry_index: u64)
 {
     transition entry_index == table.entry_count {
         true -> {},
-        false -> {
+        false -> promote_loop_advance(table, entry_index)
+    }
+
+    machine promote_loop_advance(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+        requires entry_index != table.entry_count {
             let start_slot: u64 = hash_entry(table.entries[entry_index]) & 7u64;
             place_slot(@mutable table.slots[..], entry_index, start_slot);
             promote_loop(table, entry_index + 1u64)
         }
-    }
 }
 
 machine push_and_promote(table: @mutable Table, val: u64) -> bool8 {
-    match table.entry_count < 8u64 {
+    let outcome: bool8 = match table.entry_count < 8u64 {
         false -> false,
         true -> {
             let entry_index: u64 = table.entry_count;
@@ -78,7 +83,8 @@ machine push_and_promote(table: @mutable Table, val: u64) -> bool8 {
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
@@ -88,7 +94,7 @@ machine main() -> u8 {
     mutable t: Table;
     let p1: bool8 = push_and_promote(@mutable t, 5u64);
     let p2: bool8 = push_and_promote(@mutable t, 6u64);
-    match a == 8u64 && b == 1u64 && c == 1u64 && p1 && p2 && t.promoted && t.entry_count == 2u64 && t.slots[6u64] == 1u16 && t.slots[5u64] == 2u16 {
+    transition a == 8u64 && b == 1u64 && c == 1u64 && p1 && p2 && t.promoted && t.entry_count == 2u64 && t.slots[6u64] == 1u16 && t.slots[5u64] == 2u16 {
         true -> 42u8,
         _ -> 1u8
     }

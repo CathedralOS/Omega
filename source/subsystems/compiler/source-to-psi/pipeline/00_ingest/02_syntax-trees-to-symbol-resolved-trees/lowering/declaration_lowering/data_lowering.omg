@@ -74,7 +74,7 @@ public data DerivedOriginCounts [copy] {
 machine saturating_inc_u32(
     value: u32
 ) -> u32 {
-    match value < 4294967295u32 {
+    transition value < 4294967295u32 {
         true -> value + 1u32,
         false -> 4294967295u32
     }
@@ -85,7 +85,7 @@ machine saturating_add_u32(
     right: u32
 ) -> u32 {
     let wide: u64 = (left as u64) + (right as u64);
-    match wide <= 4294967295u64 {
+    transition wide <= 4294967295u64 {
         true -> wide as u32,
         false -> 4294967295u32
     }
@@ -96,12 +96,12 @@ machine write_u32_at(
     index: u64,
     value: u32
 ) {
-    transition index < buffer.length {
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine partition_members_loop(
@@ -114,8 +114,9 @@ machine partition_members_loop(
     field_origins: u32
 ) -> MemberPartitionSummary
     requires index <= members.length
-    terminates by members.length - index {
-    match index < members.length {
+    terminates by members.length - index
+{
+    let outcome: MemberPartitionSummary = match index < members.length {
         false -> MemberPartitionSummary {
                 active_count: active,
                 retired_count: retired,
@@ -137,7 +138,8 @@ machine partition_members_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_data_members(
@@ -156,8 +158,9 @@ machine classify_type_params_loop(
     callable_count: u32
 ) -> TypeParamLoweringSummary
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: TypeParamLoweringSummary = match index < params.length {
         false -> {
             let total: u32 = match params.length <= 4294967295u64 {
                 true -> params.length as u32,
@@ -220,14 +223,15 @@ machine classify_type_params_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_type_parameters(
     params: @[TypeParamEntry],
     out_reach_ordinals: @mutable [u32]
 ) -> TypeParamLoweringSummary {
-    match params.length == 0u64 {
+    transition params.length == 0u64 {
         true ->
             TypeParamLoweringSummary {
                 status: TYPE_PARAM_STATUS_OK,
@@ -259,7 +263,7 @@ machine mark_origin_overflow(
 machine origin_dfs_budget(
     node_count: u64
 ) -> u64 {
-    match node_count <= 268435456u64 {
+    transition node_count <= 268435456u64 {
         true -> node_count * 4u64 + 1u64,
         false -> 1073741825u64
     }
@@ -271,13 +275,14 @@ machine push_worklist(
     node: u32
 ) -> WorklistPushResult {
     let slot: u64 = byte_length as u64;
-    match slot < worklist.length && byte_length < 4294967295u32 {
+    let outcome: WorklistPushResult = match slot < worklist.length && byte_length < 4294967295u32 {
         true -> {
             worklist[slot] = node;
             WorklistPushResult { len: byte_length + 1u32, overflow: false }
         },
         false -> WorklistPushResult { len: byte_length, overflow: true }
-    }
+    };
+    outcome
 }
 
 machine collect_origins_loop(
@@ -288,8 +293,9 @@ machine collect_origins_loop(
     counts: DerivedOriginCounts,
     budget: u64
 ) -> DerivedOriginCounts
-    terminates by budget {
-    match work_len == 0u32 {
+    terminates by budget
+{
+    let outcome: DerivedOriginCounts = match work_len == 0u32 {
         true -> counts,
         false ->
             match budget == 0u64 {
@@ -362,7 +368,8 @@ machine collect_origins_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine collect_derived_const_arg_origins(
@@ -379,10 +386,11 @@ public machine collect_derived_const_arg_origins(
         overflow: false
     };
     let first_param: WorklistPushResult = push_worklist(worklist, 0u32, root);
-    match first_param.overflow {
+    let outcome: DerivedOriginCounts = match first_param.overflow {
         true -> mark_origin_overflow(init),
         false -> collect_origins_loop(nodes, visited, worklist, first_param.len, init, origin_dfs_budget(nodes.length))
-    }
+    };
+    outcome
 }
 
 public machine classify_data_zero_gated(

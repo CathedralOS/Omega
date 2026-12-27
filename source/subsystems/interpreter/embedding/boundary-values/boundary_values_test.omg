@@ -16,8 +16,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine require_true(
 public machine test_memory_ordering_and_native_code_layouts()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let x86_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_X86_64);
     require_true(x86_option.has_environment);
     require_true(|mol|::memory_ordering_accepts_target(x86_option.environment, |mol|::TARGET_ARCH_X86_64));
@@ -137,7 +139,8 @@ public machine test_memory_ordering_and_native_code_layouts()
 public machine test_result_custody_accounting_and_deduplication()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable backings: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable allocations: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable residents: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -219,7 +222,8 @@ public machine test_result_custody_accounting_and_deduplication()
 public machine test_entry_result_request_merge_and_lifecycle()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot { .. };
     mutable slots: [|rcer|::EntryResultSlot; 8] = [
         empty_slot,
@@ -316,7 +320,8 @@ public machine test_entry_result_request_merge_and_lifecycle()
 public machine test_adapters_suspension_and_call_observations()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let scalar_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
         result_kind: |aao|::IMPORT_RESULT_SCALAR,
@@ -392,7 +397,8 @@ public machine test_adapters_suspension_and_call_observations()
 public machine test_aggregate_plan_summaries_and_indexed_lookup()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let nodes: [|ap|::IndexedNodeSummary; 2] = [
         |ap|::IndexedNodeSummary {
             structural_type_id: 10u64,
@@ -484,7 +490,8 @@ public machine test_aggregate_plan_summaries_and_indexed_lookup()
 public machine test_boundary_value_errors_catalog_and_wrapping()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(!|bve|::interpret_error_is_valid_kind(|bve|::ERR_NONE));
     require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_UNSUPPLIED_ERASED_ENTRY_INPUTS));
     require_true(|bve|::interpret_error_is_valid_kind(|bve|::ERR_STORAGE_ALLOCATION_FAILED));
@@ -541,13 +548,15 @@ public machine test_boundary_value_errors_catalog_and_wrapping()
 machine new_table(
 ) -> |ap|::IdentityNodeTable
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |ap|::identity_node_table_empty() {
+    crashes? Trap
+{
+    let outcome: |ap|::IdentityNodeTable = match |ap|::identity_node_table_empty() {
         |ap|::IdentityTableAllocation::Failed -> {
             crash Trap;
         },
         |ap|::IdentityTableAllocation::Ready { table } -> move table
-    }
+    };
+    outcome
 }
 
 machine fill_identity_nodes_loop(
@@ -558,15 +567,16 @@ machine fill_identity_nodes_loop(
     requires step <= limit && limit <= 257u64
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let type_id: u64 = limit - step;
             require_true(|ap|::identity_node_table_insert(table, type_id, type_id * 3u64));
             fill_identity_nodes_loop(table, step + 1u64, limit)
         }
-    }
+    };
 }
 
 machine verify_identity_nodes_loop(
@@ -576,8 +586,9 @@ machine verify_identity_nodes_loop(
 )
     requires step <= limit && limit <= 257u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let type_id: u64 = limit - step;
@@ -585,13 +596,14 @@ machine verify_identity_nodes_loop(
             require_true(hit.found && hit.node_index == type_id * 3u64);
             verify_identity_nodes_loop(table, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_identity_node_table_rehash()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: |ap|::IdentityNodeTable = new_table();
     fill_identity_nodes_loop(@mutable nodes, 0u64, 257u64);
     require_true(nodes.slots.length > 128u64 && nodes.entry_count == 257u64);
@@ -656,7 +668,8 @@ machine test_build_aggregate_plan(
 ) -> |ap|::AggregatePlanResult
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -686,7 +699,8 @@ machine test_aggregate_supports_host_result(
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch_nodes: [|ap|::AggregatePlanNode; 64];
     mutable scratch_table: |ap|::IdentityNodeTable = new_table();
     let valid: bool8 = test_build_aggregate_plan(
@@ -714,7 +728,8 @@ machine test_expand_aggregate_scalar_fields(
     out_segments: @mutable [|ap|::CanonicalPathSegment]
 ) -> |ap|::ExpandScalarFieldsResult
     requires node_count <= nodes.length
-    requires root_index < node_count {
+    requires root_index < node_count
+{
     mutable visit_stack: [|ap|::ScalarVisitFrame; 32];
     mutable path_stack: [|ap|::CanonicalPathSegment; 16];
     |ap|::expand_aggregate_scalar_fields_with_scratch(
@@ -748,7 +763,8 @@ machine test_validate_aggregate_scalar_fields(
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -796,7 +812,8 @@ machine test_set_aggregate_declared_scalar_storage(
     requires decl_count <= declarations.length
     requires root_decl_index < decl_count
     requires supplied_count <= supplied_fields.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable pending_decl: [u64; 32];
     mutable pending_finish: [bool8; 32];
     mutable active_ids: [u64; 32];
@@ -831,7 +848,8 @@ machine test_set_aggregate_declared_scalar_storage(
 public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_SUM, 0u64));
     require_true(|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_TARGET_SUM, 0u64));
     require_true(!|ap|::result_cases_allowed(|ap|::AGGREGATE_SHAPE_TARGET_SUM, 1u64));
@@ -1006,7 +1024,8 @@ public machine test_aggregate_plan_dfs_host_cases_and_zero_dimensions()
 public machine test_aggregate_plan_scalar_expansion_validation_and_storage_binding()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `Fixture::mixed_arrays()` from `aggregates.rs`:
     //   Record(1) { f1: Array(2, len=2) of Record(3) { f1: i64, f2: Array(4, len=4) of Prim(5, u8) } }
     mutable decls: [|ap|::AggregateTypeDecl; 5] = [
@@ -1409,7 +1428,8 @@ public machine test_aggregate_plan_scalar_expansion_validation_and_storage_bindi
 public machine test_wired_all_boundary_values_entrypoints()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let adapter: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
         completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
         result_kind: |aao|::IMPORT_RESULT_SCALAR,
@@ -1447,8 +1467,9 @@ machine build_deep_nested_aggregate_fixture(
     depth: u64
 )
     requires depth == 80u64 && decls.length >= 80u64 && fields.length >= 80u64 && level_cursor <= depth
-    terminates by depth - level_cursor {
-    transition level_cursor < depth {
+    terminates by depth - level_cursor
+{
+    match level_cursor < depth {
         false -> {},
         true -> {
             mutable record: |ap|::AggregateTypeDecl = make_decl(100u64 + level_cursor, |ap|::AGGREGATE_SHAPE_RECORD);
@@ -1461,7 +1482,7 @@ machine build_deep_nested_aggregate_fixture(
             };
             build_deep_nested_aggregate_fixture(decls, fields, level_cursor + 1u64, depth)
         }
-    }
+    };
 }
 
 machine build_wide_record_fixture(
@@ -1476,8 +1497,9 @@ machine build_wide_record_fixture(
         && supplied_fields.length >= 140u64
         && supplied_segments.length >= 140u64
         && field_cursor <= field_count
-    terminates by field_count - field_cursor {
-    transition field_cursor < field_count {
+    terminates by field_count - field_cursor
+{
+    match field_cursor < field_count {
         false -> {},
         true -> {
             let field_id: u64 = 1u64 + field_cursor;
@@ -1494,13 +1516,14 @@ machine build_wide_record_fixture(
             };
             build_wide_record_fixture(fields, supplied_fields, supplied_segments, field_cursor + 1u64, field_count)
         }
-    }
+    };
 }
 
 public machine test_aggregate_plans_unbounded_stacks_with_scratch()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_cases: [|ap|::AggregateCaseDecl; 1] = [|ap|::AggregateCaseDecl { case_id: 1u64, field_start: 0u64, field_count: 0u64 }];
 
     // 1. 80-deep nested wrapper record chain (> legacy EXPAND_PATH_CAPACITY = 32).
@@ -1652,7 +1675,8 @@ public machine test_aggregate_plans_unbounded_stacks_with_scratch()
 public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. memory_ordering_and_layouts: unknown target architecture fails closed.
     let corrupted_env: |mol|::MemoryOrderingEnvironment = |mol|::MemoryOrderingEnvironment { target_architecture: 99u8 };
     require_true(!|mol|::memory_ordering_accepts_target(corrupted_env, |mol|::TARGET_ARCH_X86_64));
@@ -1855,7 +1879,8 @@ public machine test_boundary_values_atomicity_scratch_reuse_and_enum_hardening()
 public machine test_aggregate_plans_unknown_scalar_tag_and_logical_range_hardening()
     satisfies InterpreterEmbeddingBoundaryValuesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown/zero scalar tags must fail closed in scalar_value_fits_storage.
     require_true(!|ap|::scalar_value_fits_storage(0u32, false, 0u64, 0i64));
     require_true(!|ap|::scalar_value_fits_storage(99u32, false, 0u64, 0i64));

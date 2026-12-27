@@ -45,7 +45,8 @@ public machine request(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     request_with_loaded_author(
         entry,
         publication,
@@ -84,11 +85,12 @@ public machine request_with_loaded_author(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |authored|::reset(output);
     let count: u64 = execution.dependencies.call_count;
     let calls_view: @[|requests|::Site] = |installed|::calls_slice(session_buffers);
-    transition {
+    let outcome: Request = match {
         count == 0 || count > calls_view.length -> Request::Refused,
         _ -> {
             let call: |queries|::Selection = |queries|::select(|build_publication|::sites(publication), service_names, entry, @calls_view[..count], @vm.waiting);
@@ -108,7 +110,8 @@ public machine request_with_loaded_author(
                 output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine locate(
@@ -159,13 +162,13 @@ machine locate_in_slabs(
     restored: @mutable |syntax|::ParsedText,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    transition |lookup|::author(call) {
+    let outcome: Request = match |lookup|::author(call) {
         |lookup|::Author::Refused -> Request::Refused,
         |lookup|::Author::Page { serial, source_id as id } -> {
             let count: u64 = inputs.prepared.file_count;
             let owner: |typing|::PageIdentity = |typing|::identity(typed_pages, id);
             let keep_loaded: bool8 = author_loaded && id != 0u64 && id == loaded_author_id && owner.generation != 0u32 && owner.generation == loaded_author_generation;
-            transition {
+            match {
                 id >= count || count > inputs.files.length || !owner.present || count > typed_pages.ranges.length -> Request::Refused,
                 inputs.selection.kind != |selected|::SEL_EXPLICIT || inputs.selection.flag_len != count -> Request::Refused,
                 id >= inputs.selection.flags.length || !inputs.selection.flags[id] -> Request::Refused,
@@ -202,7 +205,8 @@ machine locate_in_slabs(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine from_page(
@@ -222,14 +226,14 @@ machine from_page(
     let length: u64 = file.source.len;
     let count: u64 = roots.import_count;
     let members: u64 = roots.used as u64;
-    transition {
+    let outcome: Request = match {
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             Request::Refused,
         used > pool.length || start > used || length > used - start -> Request::Refused,
         generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation -> Request::Refused,
         (roots.tables.text.sources[0].text_len as u64) != length || count > roots.imports.length || members > roots.members.length -> Request::Refused,
         _ -> {
-            transition |lookup|::project(
+            match |lookup|::project(
                     call,
                     service_names,
                     @pool[start..start + length],
@@ -241,13 +245,13 @@ machine from_page(
                 ) {
                 |imports|::Selection::Refused -> Request::Refused,
                 |imports|::Selection::Local { ordinal } -> {
-                    transition {
+                    match {
                         ordinal >= count || ordinal >= roots.imports.length -> Request::Refused,
                         _ -> {
                             let import_route: |import_paths|::Route = |import_paths|::route(|parser|::root_imports_get(roots, ordinal));
                             let first: u64 = import_route.alias_start;
                             let limit: u64 = import_route.alias_end;
-                            transition {
+                            match {
                                 first >= limit || limit > length -> Request::Refused,
                                 _ ->
                                     Request::Local {
@@ -263,5 +267,6 @@ machine from_page(
                 }
             }
         }
-    }
+    };
+    outcome
 }

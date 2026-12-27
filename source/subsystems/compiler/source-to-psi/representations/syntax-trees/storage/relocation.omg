@@ -18,7 +18,7 @@ public machine page_handle_span(
     end: u32,
     generation: u32
 ) -> PageHandleSpan {
-    match first < end && first < 4294967295u32 {
+    transition first < end && first < 4294967295u32 {
         false -> PageHandleSpan { .. },
         true -> PageHandleSpan {
                 start: PageHandle { arena_index: first + 1u32, generation: generation },
@@ -55,7 +55,7 @@ public machine relocate_handle(
     handle: PageHandle,
     relocation: PageRelocation
 ) -> PageHandle {
-    match handle.generation == relocation.from_generation {
+    transition handle.generation == relocation.from_generation {
         true -> PageHandle {
                 arena_index: handle.arena_index,
                 generation: relocation.generation
@@ -68,20 +68,21 @@ public machine relocate_handle_span(
     span: PageHandleSpan,
     relocation: PageRelocation
 ) -> PageHandleSpan {
-    match span.count == 0u32 {
+    let outcome: PageHandleSpan = match span.count == 0u32 {
         true -> PageHandleSpan { .. },
         _ -> PageHandleSpan {
                 start: relocate_handle(span.start, relocation),
                 count: span.count
             }
-    }
+    };
+    outcome
 }
 
 public machine relocate_source_id(
     source_id: u64,
     relocation: PageRelocation
 ) -> u64 {
-    match source_id == relocation.from_source {
+    transition source_id == relocation.from_source {
         true -> relocation.source,
         _ -> source_id
     }
@@ -92,7 +93,7 @@ public machine relocate_source_span(
     relocation: PageRelocation
 ) -> SyntaxSourceSpan {
     let relocated_id: u64 = relocate_source_id(source_span.source_id as u64, relocation);
-    match relocated_id <= 4294967295u64 {
+    transition relocated_id <= 4294967295u64 {
         true -> SyntaxSourceSpan { source_id: relocated_id as u32, span: source_span.span },
         false -> source_span
     }

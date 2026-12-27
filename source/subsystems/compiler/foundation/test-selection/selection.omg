@@ -31,10 +31,11 @@ machine valid(
     text: @[u8],
     span: Text
 ) -> bool8 {
-    match span.start < span.end && span.end <= text.length {
+    let outcome: bool8 = match span.start < span.end && span.end <= text.length {
         false -> false,
         true -> |bytes|::valid_utf8(@text[span.start..span.end]) && |bytes|::no_nul(@text[span.start..span.end])
-    }
+    };
+    outcome
 }
 
 machine same(
@@ -42,7 +43,7 @@ machine same(
     left: Text,
     right: Text
 ) -> bool8 {
-    match left.start < left.end && left.end <= text.length && right.start < right.end && right.end <= text.length {
+    transition left.start < left.end && left.end <= text.length && right.start < right.end && right.end <= text.length {
         false -> false,
         true -> |views|::view_bytes_equal(text, |views|::FieldSpan { offset: left.start, length: left.end - left.start }, @text[right.start..right.end])
     }
@@ -54,15 +55,17 @@ machine valid_tags(
     index: u64
 ) -> bool8
     requires index <= tags.length
-    terminates by tags.length - index {
-    match index < tags.length {
+    terminates by tags.length - index
+{
+    let outcome: bool8 = match index < tags.length {
         false -> true,
         true ->
             match valid(text, tags[index]) {
                 false -> false,
                 true -> valid_tags(text, tags, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine valid_groups(
@@ -72,8 +75,9 @@ machine valid_groups(
     index: u64
 ) -> bool8
     requires index <= groups.length
-    terminates by groups.length - index {
-    match index < groups.length {
+    terminates by groups.length - index
+{
+    let outcome: bool8 = match index < groups.length {
         false -> true,
         true -> {
             let group: Group = groups[index];
@@ -86,7 +90,8 @@ machine valid_groups(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_tag(
@@ -96,15 +101,17 @@ machine has_tag(
     index: u64
 ) -> bool8
     requires index <= tags.length
-    terminates by tags.length - index {
-    match index < tags.length {
+    terminates by tags.length - index
+{
+    let outcome: bool8 = match index < tags.length {
         false -> false,
         true ->
             match same(text, tags[index], operand) {
                 true -> true,
                 false -> has_tag(text, tags, operand, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine matches_group(
@@ -113,7 +120,7 @@ machine matches_group(
     tags: @[Text],
     filter: Selector
 ) -> bool8 {
-    match group.first_tag <= group.tag_end && group.tag_end <= tags.length {
+    let outcome: bool8 = match group.first_tag <= group.tag_end && group.tag_end <= tags.length {
         false -> false,
         true ->
             match filter {
@@ -121,7 +128,8 @@ machine matches_group(
                 Selector::Tag { value } -> has_tag(text, @tags[group.first_tag..group.tag_end], value, 0),
                 Selector::ExcludeTag { value } -> has_tag(text, @tags[group.first_tag..group.tag_end], value, 0)
             }
-    }
+    };
+    outcome
 }
 
 machine registered(
@@ -132,15 +140,17 @@ machine registered(
     index: u64
 ) -> bool8
     requires index <= groups.length
-    terminates by groups.length - index {
-    match index < groups.length {
+    terminates by groups.length - index
+{
+    let outcome: bool8 = match index < groups.length {
         false -> false,
         true ->
             match matches_group(text, groups[index], tags, filter) {
                 true -> true,
                 false -> registered(text, groups, tags, filter, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 // Check the entire request before selecting any roots. Keep registration
@@ -152,16 +162,17 @@ public machine select_all(
     selectors: @[Selector],
     selected: @mutable [bool8]
 ) -> Selection {
-    transition {
+    let outcome: Selection = match {
         groups.length > selected.length || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
         _ -> {
             let unknown: u64 = first_unknown(text, groups, tags, selectors, 0);
-            transition unknown < selectors.length {
+            match unknown < selectors.length {
                 true -> Selection::Unknown { operand: unknown },
                 false -> select_rows(text, groups, tags, selectors, selected, 0, false)
             }
         }
-    }
+    };
+    outcome
 
     machine select_rows(
         text: @[u8],
@@ -173,8 +184,9 @@ public machine select_all(
         any: bool8
     ) -> Selection
         requires index <= groups.length && groups.length <= selected.length
-        terminates by groups.length - index {
-        transition {
+        terminates by groups.length - index
+    {
+        let outcome: Selection = match {
             index >= groups.length ->
                 match any {
                     true -> Selection::Selected,
@@ -185,7 +197,8 @@ public machine select_all(
                 selected[index] = keep;
                 select_rows(text, groups, tags, selectors, selected, index + 1, any || keep)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -196,18 +209,19 @@ public machine select_group(
     selectors: @[Selector],
     index: u64
 ) -> Selection {
-    transition {
+    let outcome: Selection = match {
         (index >= groups.length && (index != 0 || groups.length != 0)) || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
         _ -> {
             let unknown: u64 = first_unknown(text, groups, tags, selectors, 0);
-            transition {
+            match {
                 unknown < selectors.length -> Selection::Unknown { operand: unknown },
                 index >= groups.length -> Selection::Skipped,
                 includes(text, groups[index], tags, selectors) -> Selection::Selected,
                 _ -> Selection::Skipped
             }
         }
-    }
+    };
+    outcome
 }
 
 // Diagnostic renderers can check a single operand against the same roster
@@ -231,12 +245,14 @@ machine first_unknown(
     requires index <=
     selectors.length
     terminates by
-    selectors.length - index {
-    transition {
+    selectors.length - index
+{
+    let outcome: u64 = match {
         index >= selectors.length -> index,
         !is_registered(text, groups, tags, selectors[index]) -> index,
         _ -> first_unknown(text, groups, tags, selectors, index + 1)
-    }
+    };
+    outcome
 }
 
 machine includes(
@@ -261,23 +277,25 @@ machine includes(
         requires index <=
         selectors.length
         terminates by
-        selectors.length - index {
-        transition index >= selectors.length {
+        selectors.length - index
+    {
+        let outcome: bool8 = match index >= selectors.length {
             true -> (!names || name_match) && (!includes_tags || tag_match),
             false -> {
                 let filter: Selector = selectors[index];
                 let hit: bool8 = matches_group(text, group, tags, filter);
-                transition filter {
+                match filter {
                     Selector::GroupName { .. } -> scan(text, group, tags, selectors, index + 1, true, name_match || hit, includes_tags, tag_match),
                     Selector::Tag { .. } -> scan(text, group, tags, selectors, index + 1, names, name_match, true, tag_match || hit),
                     Selector::ExcludeTag { .. } -> {
-                        transition hit {
+                        match hit {
                             true -> false,
                             false -> scan(text, group, tags, selectors, index + 1, names, name_match, includes_tags, tag_match)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

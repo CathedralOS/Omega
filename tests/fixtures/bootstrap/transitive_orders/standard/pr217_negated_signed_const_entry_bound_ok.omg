@@ -5,5 +5,5 @@ machine add_bounded(a: i64, b: i64) -> i64
     a + b
 }
 public machine main() -> u8 {
-    match add_bounded(-10i64, 52i64) == 42i64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match add_bounded(-10i64, 52i64) == 42i64 { true -> 42u8, false -> 1u8 }; outcome
 }

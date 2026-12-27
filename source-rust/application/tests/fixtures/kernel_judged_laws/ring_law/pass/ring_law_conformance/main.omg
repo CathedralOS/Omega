@@ -24,10 +24,11 @@ machine plus(a: Peano, b: Peano) -> Peano
 satisfies RingOps2<Peano>::add
 terminates by a
 {
-    transition a {
+    let outcome: Peano = match a {
         Peano::Zero -> (b),
         Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
-    }
+    };
+    outcome
 }
 
 // The nat.omg add_assoc shape (pure induction, no citations), over Peano's

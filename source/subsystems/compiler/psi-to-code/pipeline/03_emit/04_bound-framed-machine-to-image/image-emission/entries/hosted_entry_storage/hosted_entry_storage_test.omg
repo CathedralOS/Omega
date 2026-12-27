@@ -9,15 +9,17 @@ public trait HostedEntryStorageTests {
 }
 
 public machine run_hosted_entry_storage_test<const Test: HostedEntryStorageTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine assert_true(
 
 public machine test_hosted_entry_placement_and_alignment()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let recipes: [|recipe|::PrivateRamExtent; 2] = [
         |recipe|::PrivateRamExtent {
             alignment: 64u64,
@@ -65,7 +68,8 @@ public machine test_hosted_entry_placement_and_alignment()
 
 public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Non-power-of-two alignment fails closed
     let bad_recipes: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 24u64, contents_bytes: 16u64, observation_header_bytes: 8u64 }];
     mutable placements: [|hes|::PrivateRamPlacement; 1];
@@ -118,7 +122,8 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
 
 public machine test_checked_storage_boundaries()
     satisfies HostedEntryStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable extents: [|recipe|::PrivateRamExtent; 2] = [
         |recipe|::PrivateRamExtent { alignment: 1, contents_bytes: 8, observation_header_bytes: 8 },
         |recipe|::PrivateRamExtent { alignment: 1, contents_bytes: 8, observation_header_bytes: 8 }

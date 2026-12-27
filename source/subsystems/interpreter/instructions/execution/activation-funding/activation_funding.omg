@@ -88,7 +88,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> SizeOption {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> size_some(left + right),
         false -> size_none()
     }
@@ -98,7 +98,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -107,7 +107,7 @@ machine max_u64(
 machine div_ceil_8(
     bits: u64
 ) -> u64 {
-    match bits == 0u64 {
+    transition bits == 0u64 {
         true -> 0u64,
         false -> ((bits - 1u64) / 8u64) + 1u64
     }
@@ -116,7 +116,7 @@ machine div_ceil_8(
 public machine task_value_size(
     value: TaskValueRow
 ) -> SizeOption {
-    match value.kind {
+    let outcome: SizeOption = match value.kind {
         0u64 -> size_some(0u64),
         1u64 ->
             match value.known {
@@ -137,13 +137,14 @@ public machine task_value_size(
         5u64 -> size_some(8u64),
         6u64 -> size_some(8u64),
         _ -> size_none()
-    }
+    };
+    outcome
 }
 
 machine entry_param_width(
     value: TaskValueRow
 ) -> SizeOption {
-    match value.kind {
+    let outcome: SizeOption = match value.kind {
         2u64 -> size_some(1u64),
         3u64 ->
             match value.known && value.size_or_bits >= 1u64 {
@@ -154,7 +155,8 @@ machine entry_param_width(
         5u64 -> size_some(8u64),
         6u64 -> size_some(0u64),
         _ -> size_none()
-    }
+    };
+    outcome
 }
 
 machine sum_entry_params_loop(
@@ -163,8 +165,9 @@ machine sum_entry_params_loop(
     accumulator: u64
 ) -> SizeOption
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: SizeOption = match index < params.length {
         false -> size_some(accumulator),
         true -> {
             let width: SizeOption = entry_param_width(params[index]);
@@ -179,7 +182,8 @@ machine sum_entry_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_prepare_bytes(
@@ -195,8 +199,9 @@ machine sum_values_range_loop(
     accumulator: u64
 ) -> SizeOption
     requires index <= end && end <= values.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: SizeOption = match index < end {
         false -> size_some(accumulator),
         true -> {
             let elem: SizeOption = task_value_size(values[index]);
@@ -211,7 +216,8 @@ machine sum_values_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine crossing_peak_loop(
@@ -223,8 +229,9 @@ machine crossing_peak_loop(
     peak: u64
 ) -> SizeOption
     requires index <= end && end <= crossings.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: SizeOption = match index < end {
         false -> size_some(peak),
         true -> {
             let group: CrossingGroupRow = crossings[index];
@@ -239,7 +246,8 @@ machine crossing_peak_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frame_states_peak_loop(
@@ -251,8 +259,9 @@ machine frame_states_peak_loop(
     peak: u64
 ) -> SizeOption
     requires index <= end && end <= states.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: SizeOption = match index < end {
         false -> size_some(peak),
         true -> {
             let st: TaskStateRow = states[index];
@@ -282,7 +291,8 @@ machine frame_states_peak_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine frame_bytes(
@@ -291,21 +301,22 @@ public machine frame_bytes(
     crossings: @[CrossingGroupRow],
     values: @[TaskValueRow]
 ) -> SizeOption {
-    match frame.has_unresolved_calls {
+    let outcome: SizeOption = match frame.has_unresolved_calls {
         true -> size_none(),
         false ->
             match frame.state_start <= states.length && frame.state_len <= states.length - frame.state_start {
                 false -> size_none(),
                 true -> frame_states_peak_loop(states, crossings, values, frame.state_start, frame.state_start + frame.state_len, CONTROL_BYTES)
             }
-    }
+    };
+    outcome
 }
 
 machine include_frame(
     frame: TaskFrameRow,
     filter: u64
 ) -> bool8 {
-    match filter {
+    transition filter {
         0u64 -> true,
         1u64 -> frame.may_suspend,
         2u64 -> !frame.may_suspend,
@@ -321,8 +332,9 @@ machine find_frame_slot_rev(
     remaining: u64
 ) -> SlotOption
     requires remaining <= frames.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: SlotOption = match remaining == 0u64 {
         true -> SlotOption { found: false, slot: 0u64 },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -331,7 +343,8 @@ machine find_frame_slot_rev(
                 false -> find_frame_slot_rev(frames, target_id, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_frame_slot(
@@ -347,7 +360,7 @@ public machine find_sorted_frame_slot(
     frames: @[TaskFrameRow],
     target_id: u64
 ) -> SlotOption {
-    match frames.length == 0u64 {
+    let outcome: SlotOption = match frames.length == 0u64 {
         true -> SlotOption { found: false, slot: 0u64 },
         false -> {
             let first_id: u64 = frames[0u64].identity;
@@ -394,7 +407,8 @@ public machine find_sorted_frame_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         frames: @[TaskFrameRow],
@@ -403,8 +417,9 @@ public machine find_sorted_frame_slot(
         high_index: u64
     ) -> SlotOption
         requires low_index <= high_index && high_index <= frames.length
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: SlotOption = match low_index < high_index {
             true -> {
                 let mid: u64 = low_index + ((high_index - low_index) / 2u64);
                 let mid_id: u64 = frames[mid].identity;
@@ -428,7 +443,8 @@ public machine find_sorted_frame_slot(
                 }
             },
             _ -> SlotOption { found: false, slot: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -449,8 +465,9 @@ machine push_callees_loop(
 ) -> PushCalleesResult
     requires index <= end && end <= calls.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
     ensures result.stack_len <= pending_slot.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: PushCalleesResult = match index < end {
         false -> PushCalleesResult { ok: true, stack_len: stack_len },
         true -> {
             let lookup: SlotOption = find_frame_slot(frames, calls[index]);
@@ -471,7 +488,8 @@ machine push_callees_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_child_bound_loop(
@@ -485,8 +503,9 @@ machine max_child_bound_loop(
     peak: u64
 ) -> SizeOption
     requires index <= end && end <= calls.length && visit_states.length == bounds.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: SizeOption = match index < end {
         false -> size_some(peak),
         true -> {
             let lookup: SlotOption = find_frame_slot(frames, calls[index]);
@@ -503,7 +522,8 @@ machine max_child_bound_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_bound_worklist_loop(
@@ -519,8 +539,9 @@ machine path_bound_worklist_loop(
     fuel: u64
 ) -> bool8
     requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length && stack_len <= pending_slot.length
-    terminates by fuel {
-    match stack_len == 0u64 {
+    terminates by fuel
+{
+    let outcome: bool8 = match stack_len == 0u64 {
         true -> true,
         false ->
             match fuel == 0u64 {
@@ -652,7 +673,8 @@ machine path_bound_worklist_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_u64_loop(
@@ -660,8 +682,9 @@ machine clear_u64_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition (buffer.length >= 4u64 && index <= buffer.length - 4u64) {
+    terminates by buffer.length - index
+{
+    match (buffer.length >= 4u64 && index <= buffer.length - 4u64) {
         true -> {
             buffer[index] = 0u64;
             buffer[index + 1u64] = 0u64;
@@ -677,7 +700,7 @@ machine clear_u64_loop(
                     clear_u64_loop(buffer, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 public machine path_bound_in_workspace(
@@ -692,8 +715,9 @@ public machine path_bound_in_workspace(
     pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> SizeOption
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
-    match filter <= FILTER_NON_SUSPENDING_ONLY {
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
+    let outcome: SizeOption = match filter <= FILTER_NON_SUSPENDING_ONLY {
         false -> size_none(),
         true -> {
             let lookup: SlotOption = find_frame_slot(frames, root_id);
@@ -725,7 +749,8 @@ public machine path_bound_in_workspace(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine path_bound(
@@ -740,7 +765,8 @@ public machine path_bound(
     pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> SizeOption
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
     clear_u64_loop(visit_states, 0u64);
     clear_u64_loop(bounds, 0u64);
     path_bound_in_workspace(root_id, frames, sizes, calls, filter, visit_states, bounds, pending_slot, pending_leaving, fuel)
@@ -761,7 +787,8 @@ public machine supports_retained(
     pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> bool8
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
     let needed: SizeOption = match storage == STORAGE_FIXED {
         true -> path_bound(root_id, frames, sizes, calls, FILTER_ALL, visit_states, bounds, pending_slot, pending_leaving, fuel),
         false ->
@@ -798,8 +825,9 @@ machine split_execution_callees_loop(
     needed: u64
 ) -> SizeOption
     requires call_idx <= call_end && call_end <= calls.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by call_end - call_idx {
-    match call_idx < call_end {
+    terminates by call_end - call_idx
+{
+    let outcome: SizeOption = match call_idx < call_end {
         false -> size_some(needed),
         true -> {
             let callee_id: u64 = calls[call_idx];
@@ -856,7 +884,8 @@ machine split_execution_callees_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_execution_frames_loop(
@@ -872,8 +901,9 @@ machine split_execution_frames_loop(
     needed: u64
 ) -> SizeOption
     requires frame_idx <= frames.length && visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
-    terminates by frames.length - frame_idx {
-    match frame_idx < frames.length {
+    terminates by frames.length - frame_idx
+{
+    let outcome: SizeOption = match frame_idx < frames.length {
         false -> size_some(needed),
         true -> {
             let frame: TaskFrameRow = frames[frame_idx];
@@ -916,7 +946,8 @@ machine split_execution_frames_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine supports_split_execution(
@@ -932,9 +963,10 @@ public machine supports_split_execution(
     pending_leaving: @mutable [bool8],
     fuel: u64
 ) -> bool8
-    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length {
+    requires visit_states.length == bounds.length && pending_slot.length == pending_leaving.length
+{
     let lookup: SlotOption = find_frame_slot(frames, root_id);
-    match lookup.found && lookup.slot < frames.length {
+    let outcome: bool8 = match lookup.found && lookup.slot < frames.length {
         false -> false,
         true -> {
             clear_u64_loop(visit_states, 0u64);
@@ -957,7 +989,8 @@ public machine supports_split_execution(
             };
             needed.valid && needed.bytes <= backing_len && backing_alignment >= 1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine owned_activation_token_access_admitted(

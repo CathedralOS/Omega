@@ -62,12 +62,13 @@ machine open_buffer_or_trap(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |bytes_mod|::buffer_open(initial_capacity) {
+    let outcome: |bytes_mod|::ByteBuffer = match |bytes_mod|::buffer_open(initial_capacity) {
         |bytes_mod|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |bytes_mod|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine invalid_options(
@@ -224,12 +225,29 @@ public machine parse_successor_token_summary(
                     run_compile_epsilon: run_compile_epsilon,
                     run_compile_omega: run_compile_omega
                 },
-            false -> {
+            false -> step_summary_advance(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega)
+        }
+
+        machine step_summary_advance(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length {
                 let token: @[u8] = tokens[token_index];
-                match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h");
+                transition selected_branch {
                     true -> help_summary(),
                     false ->
-                        match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                        step_summary_step_2(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token)
+                }
+
+                machine step_summary_step_2(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8]) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--reuse-constructed");
+                    transition selected_branch_next {
                             true ->
                                 step_summary(
                                     tokens,
@@ -246,7 +264,17 @@ public machine parse_successor_token_summary(
                                     run_compile_omega
                                 ),
                             false ->
-                                match |bytes_mod|::bytes_equal(token, "--omega") {
+                                step_summary_step_3(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next)
+                        }
+
+                    machine step_summary_step_3(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega");
+                        transition selected_branch_next_next {
                                     true ->
                                         step_summary(
                                             tokens,
@@ -263,7 +291,18 @@ public machine parse_successor_token_summary(
                                             run_compile_omega
                                         ),
                                     false ->
-                                        match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                        step_summary_step_4(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next, selected_branch_next_next)
+                                }
+
+                        machine step_summary_step_4(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega-control");
+                            transition selected_branch_next_next_next {
                                             true ->
                                                 step_summary(
                                                     tokens,
@@ -280,7 +319,19 @@ public machine parse_successor_token_summary(
                                                     run_compile_omega
                                                 ),
                                             false ->
-                                                match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+                                                step_summary_step_5(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
+                                        }
+
+                            machine step_summary_step_5(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next) { let selected_branch_next_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega-utf8");
+                                transition selected_branch_next_next_next_next {
                                                     true ->
                                                         step_summary(
                                                             tokens,
@@ -297,7 +348,20 @@ public machine parse_successor_token_summary(
                                                             run_compile_omega
                                                         ),
                                                     false ->
-                                                        match |bytes_mod|::bytes_equal(token, "--literals") {
+                                                        step_summary_step_6(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next)
+                                                }
+
+                                machine step_summary_step_6(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next) { let selected_branch_next_next_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--literals");
+                                    transition selected_branch_next_next_next_next_next {
                                                             true ->
                                                                 step_summary(
                                                                     tokens,
@@ -314,7 +378,21 @@ public machine parse_successor_token_summary(
                                                                     run_compile_omega
                                                                 ),
                                                             false ->
-                                                                match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                                                                step_summary_step_7(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next)
+                                                        }
+
+                                    machine step_summary_step_7(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next) { let selected_branch_next_next_next_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-epsilon");
+                                        transition selected_branch_next_next_next_next_next_next {
                                                                     true ->
                                                                         step_summary(
                                                                             tokens,
@@ -331,7 +409,22 @@ public machine parse_successor_token_summary(
                                                                             run_compile_omega
                                                                         ),
                                                                     false ->
-                                                                        match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                                                                        step_summary_step_8(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, token, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next)
+                                                                }
+
+                                        machine step_summary_step_8(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8) -> ParsedTokenSummary
+        requires token_index <= tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next) { let selected_branch_next_next_next_next_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-omega");
+                                            transition selected_branch_next_next_next_next_next_next_next {
                                                                             true ->
                                                                                 step_summary(
                                                                                     tokens,
@@ -362,16 +455,8 @@ public machine parse_successor_token_summary(
                                                                                     run_compile_epsilon,
                                                                                     run_compile_omega
                                                                                 )
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
+                                                                        } } } } } } } }
             }
-        }
     }
 
     machine step_summary_value(
@@ -393,12 +478,30 @@ public machine parse_successor_token_summary(
         reaches none {
         let token: @[u8] = tokens[token_index];
         let next_index: u64 = token_index + 1u64;
-        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+        let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--seed-compiler");
+        transition selected_branch {
             true ->
-                match next_index < tokens.length {
+                step_summary_value_finish(tokens, token_index, reuse_constructed, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index),
+            false ->
+                step_summary_value_finish_2(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index, token)
+        }
+
+        machine step_summary_value_finish(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires selected_branch { transition next_index < tokens.length {
                     false -> invalid_summary(),
                     true ->
-                        match tokens[next_index].length == 0u64 {
+                        step_summary_value_step_2(tokens, token_index, reuse_constructed, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index)
+                }
+
+            machine step_summary_value_step_2(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires selected_branch
+                requires next_index < tokens.length { transition tokens[next_index].length == 0u64 {
                             true -> invalid_summary(),
                             false ->
                                 step_summary(
@@ -415,18 +518,50 @@ public machine parse_successor_token_summary(
                                     run_compile_epsilon,
                                     run_compile_omega
                                 )
-                        }
-                },
-            false ->
-                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                        } } }
+
+        machine step_summary_value_finish_2(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64, token: @[u8]) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--seconds");
+            transition selected_branch_next {
                     true ->
-                        match next_index < tokens.length {
+                        step_summary_value_step_3(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index, selected_branch_next),
+                    false -> invalid_summary()
+                }
+
+            machine step_summary_value_step_3(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires !(selected_branch)
+                requires selected_branch_next { transition next_index < tokens.length {
                             false -> invalid_summary(),
                             true ->
-                                match |bytes_mod|::parse_u64_decimal(tokens[next_index]) {
+                                step_summary_value_step_4(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index, selected_branch_next)
+                        }
+
+                machine step_summary_value_step_4(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < tokens.length { let selected_branch_next_next: |bytes_mod|::ParseU64Outcome = |bytes_mod|::parse_u64_decimal(tokens[next_index]);
+                    transition selected_branch_next_next {
                                     |bytes_mod|::ParseU64Outcome::Invalid -> invalid_summary(),
                                     |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
-                                        match parsed_seconds == 0u64 {
+                                        step_summary_value_step_5(tokens, token_index, reuse_constructed, has_seed_compiler, seed_token_index, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, selected_branch, next_index, selected_branch_next, parsed_seconds)
+                                }
+
+                    machine step_summary_value_step_5(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_token_index: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, selected_branch: bool8, next_index: u64, selected_branch_next: bool8, parsed_seconds: u64) -> ParsedTokenSummary
+        requires token_index < tokens.length
+        terminates by tokens.length - token_index
+        reaches none
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < tokens.length { transition parsed_seconds == 0u64 {
                                             true -> invalid_summary(),
                                             false ->
                                                 step_summary(
@@ -443,12 +578,7 @@ public machine parse_successor_token_summary(
                                                     run_compile_epsilon,
                                                     run_compile_omega
                                                 )
-                                        }
-                                }
-                        },
-                    false -> invalid_summary()
-                }
-        }
+                                        } } } } }
     }
 }
 
@@ -501,12 +631,33 @@ public machine parse_successor_tokens(
                     run_compile_omega: run_compile_omega,
                     error_message: move error_buffer
                 },
-            false -> {
+            false -> step_token_advance(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer)
+        }
+
+        machine step_token_advance(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires token_index < tokens.length {
                 let token: @[u8] = tokens[token_index];
-                match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h");
+                transition selected_branch {
                     true -> help_options(move seed_buffer, move error_buffer),
                     false ->
-                        match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                        step_token_step_2(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, token)
+                }
+
+                machine step_token_step_2(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, token: @[u8]) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires token_index < tokens.length
+                    requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--reuse-constructed");
+                    transition selected_branch_next {
                             true ->
                                 step_token(
                                     tokens,
@@ -524,7 +675,19 @@ public machine parse_successor_tokens(
                                     move error_buffer
                                 ),
                             false ->
-                                match |bytes_mod|::bytes_equal(token, "--omega") {
+                                step_token_step_3(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, token, selected_branch_next)
+                        }
+
+                    machine step_token_step_3(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, token: @[u8], selected_branch_next: bool8) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega");
+                        transition selected_branch_next_next {
                                     true ->
                                         step_token(
                                             tokens,
@@ -542,7 +705,20 @@ public machine parse_successor_tokens(
                                             move error_buffer
                                         ),
                                     false ->
-                                        match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                        step_token_step_4(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, token, selected_branch_next, selected_branch_next_next)
+                                }
+
+                        machine step_token_step_4(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega-control");
+                            transition selected_branch_next_next_next {
                                             true ->
                                                 step_token(
                                                     tokens,
@@ -560,7 +736,21 @@ public machine parse_successor_tokens(
                                                     move error_buffer
                                                 ),
                                             false ->
-                                                match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+                                                step_token_step_5(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, token, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
+                                        }
+
+                            machine step_token_step_5(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, token: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> SuccessorOptions
+        requires token_index <= tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires token_index < tokens.length
+                    requires !(selected_branch)
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next) { let selected_branch_next_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega-utf8");
+                                transition selected_branch_next_next_next_next {
                                                     true ->
                                                         step_token(
                                                             tokens,
@@ -594,13 +784,8 @@ public machine parse_successor_tokens(
                                                             run_compile_omega,
                                                             move error_buffer
                                                         )
-                                                }
-                                        }
-                                }
-                        }
-                }
+                                                } } } } }
             }
-        }
     }
 
     machine step_remaining_flags(
@@ -624,7 +809,8 @@ public machine parse_successor_tokens(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::bytes_equal(token, "--literals") {
+        let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--literals");
+        transition selected_branch {
             true ->
                 step_token(
                     tokens,
@@ -642,7 +828,17 @@ public machine parse_successor_tokens(
                     move error_buffer
                 ),
             false ->
-                match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                step_remaining_flags_finish(tokens, token_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch)
+        }
+
+        machine step_remaining_flags_finish(tokens: @[@[u8]], token_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-epsilon");
+            transition selected_branch_next {
                     true ->
                         step_token(
                             tokens,
@@ -660,7 +856,18 @@ public machine parse_successor_tokens(
                             move error_buffer
                         ),
                     false ->
-                        match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                        step_remaining_flags_step_2(tokens, token_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, selected_branch_next)
+                }
+
+            machine step_remaining_flags_step_2(tokens: @[@[u8]], token_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, selected_branch_next: bool8) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-omega");
+                transition selected_branch_next_next {
                             true ->
                                 step_token(
                                     tokens,
@@ -694,9 +901,7 @@ public machine parse_successor_tokens(
                                     run_compile_omega,
                                     move error_buffer
                                 )
-                        }
-                }
-        }
+                        } } }
     }
 
     machine step_value_flags(
@@ -721,18 +926,52 @@ public machine parse_successor_tokens(
         crashes? Trap
         crashes? Abort {
         let next_index: u64 = token_index + 1u64;
-        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+        let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--seed-compiler");
+        transition selected_branch {
             true ->
-                match next_index < tokens.length {
+                step_value_flags_finish(tokens, token_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index),
+            false ->
+                step_value_flags_finish_2(tokens, token_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index)
+        }
+
+        machine step_value_flags_finish(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch { transition next_index < tokens.length {
                     false -> invalid_options(move seed_buffer, move error_buffer, "missing --seed-compiler path"),
-                    true -> {
+                    true -> step_value_flags_step_2(tokens, token_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index)
+                }
+
+            machine step_value_flags_step_2(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                requires next_index < tokens.length {
                         let path_token: @[u8] = tokens[next_index];
                         transition path_token.length == 0u64 {
                             true -> invalid_options(move seed_buffer, move error_buffer, "empty --seed-compiler path"),
-                            false -> {
+                            false -> step_value_flags_step_4(tokens, token_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, path_token)
+                        }
+
+                        machine step_value_flags_step_4(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, path_token: @[u8]) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                requires next_index < tokens.length
+                            requires path_token.length > 0u64 {
                                 mutable active_seed: |bytes_mod|::ByteBuffer = move seed_buffer;
                                 |bytes_mod|::buffer_clear(@mutable active_seed);
-                                match |bytes_mod|::buffer_push_slice(move active_seed, path_token) {
+                                let selected_branch_next: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move active_seed, path_token);
+                                transition selected_branch_next {
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
                                         invalid_options(move kept, move error_buffer, "failed to store --seed-compiler path"),
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_seed } ->
@@ -753,20 +992,59 @@ public machine parse_successor_tokens(
                                         )
                                 }
                             }
-                        }
-                    }
-                },
-            false ->
-                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                    } }
+
+        machine step_value_flags_finish_2(tokens: @[@[u8]], token_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--seconds");
+            transition selected_branch_next {
                     true ->
-                        match next_index < tokens.length {
+                        step_value_flags_step_3(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next),
+                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
+                }
+
+            machine step_value_flags_step_3(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next { transition next_index < tokens.length {
                             false -> invalid_options(move seed_buffer, move error_buffer, "missing --seconds value"),
-                            true -> {
+                            true -> step_value_flags_step_5(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next)
+                        }
+
+                machine step_value_flags_step_5(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < tokens.length {
                                 let seconds_token: @[u8] = tokens[next_index];
-                                match |bytes_mod|::parse_u64_decimal(seconds_token) {
+                                let selected_branch_next_next: |bytes_mod|::ParseU64Outcome = |bytes_mod|::parse_u64_decimal(seconds_token);
+                                transition selected_branch_next_next {
                                     |bytes_mod|::ParseU64Outcome::Invalid -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
                                     |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
-                                        match parsed_seconds == 0u64 {
+                                        step_value_flags_step_6(tokens, token_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next, parsed_seconds)
+                                }
+
+                                machine step_value_flags_step_6(tokens: @[@[u8]], token_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8, parsed_seconds: u64) -> SuccessorOptions
+        requires token_index < tokens.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < tokens.length { transition parsed_seconds == 0u64 {
                                             true -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
                                             false ->
                                                 step_token(
@@ -784,13 +1062,8 @@ public machine parse_successor_tokens(
                                                     run_compile_omega,
                                                     move error_buffer
                                                 )
-                                        }
-                                }
-                            }
-                        },
-                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
-                }
-        }
+                                        } }
+                            } } }
     }
 }
 
@@ -800,14 +1073,15 @@ public machine parse_successor_process_arguments(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::arg_list_collect() {
+    let outcome: SuccessorOptions = match |bytes_mod|::arg_list_collect() {
         |bytes_mod|::ArgListOutcome::Failed -> invalid_options(open_buffer_or_trap(4096u64), open_buffer_or_trap(4096u64), "failed to read arguments"),
         |bytes_mod|::ArgListOutcome::Ok { list as arguments } -> {
             let options: SuccessorOptions = parse_from_arg_list(@arguments);
             |bytes_mod|::arg_list_close(move arguments);
             options
         }
-    }
+    };
+    outcome
 
     machine parse_from_arg_list(
         arguments: @|bytes_mod|::ArgList
@@ -872,15 +1146,44 @@ public machine parse_successor_process_arguments(
                     run_compile_omega: run_compile_omega,
                     error_message: move error_buffer
                 },
-            false -> {
+            false -> step_arg_advance(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer)
+        }
+
+        machine step_arg_advance(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_index < arguments.count {
                 let token: @[u8] = read_token_slice(arguments, arena_bytes, argument_index);
                 transition token.length == 0u64 {
                     true -> invalid_options(move seed_buffer, move error_buffer, "empty argument"),
                     false ->
-                        match |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h") {
+                        step_arg_step_2(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, token)
+                }
+
+                machine step_arg_step_2(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, token: @[u8]) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_index < arguments.count
+                    requires token.length > 0u64 { let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--help") || |bytes_mod|::bytes_equal(token, "-h");
+                    transition selected_branch {
                             true -> help_options(move seed_buffer, move error_buffer),
                             false ->
-                                match |bytes_mod|::bytes_equal(token, "--reuse-constructed") {
+                                step_arg_step_3(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, token, selected_branch)
+                        }
+
+                    machine step_arg_step_3(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, token: @[u8], selected_branch: bool8) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_index < arguments.count
+                    requires token.length > 0u64
+                        requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--reuse-constructed");
+                        transition selected_branch_next {
                                     true ->
                                         step_arg(
                                             arguments,
@@ -899,7 +1202,19 @@ public machine parse_successor_process_arguments(
                                             move error_buffer
                                         ),
                                     false ->
-                                        match |bytes_mod|::bytes_equal(token, "--omega") {
+                                        step_arg_step_4(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, token, selected_branch, selected_branch_next)
+                                }
+
+                        machine step_arg_step_4(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, token: @[u8], selected_branch: bool8, selected_branch_next: bool8) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_index < arguments.count
+                    requires token.length > 0u64
+                        requires !(selected_branch)
+                            requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega");
+                            transition selected_branch_next_next {
                                             true ->
                                                 step_arg(
                                                     arguments,
@@ -918,7 +1233,20 @@ public machine parse_successor_process_arguments(
                                                     move error_buffer
                                                 ),
                                             false ->
-                                                match |bytes_mod|::bytes_equal(token, "--omega-control") {
+                                                step_arg_step_5(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, token, selected_branch, selected_branch_next, selected_branch_next_next)
+                                        }
+
+                            machine step_arg_step_5(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, token: @[u8], selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> SuccessorOptions
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_index < arguments.count
+                    requires token.length > 0u64
+                        requires !(selected_branch)
+                            requires !(selected_branch_next)
+                                requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--omega-control");
+                                transition selected_branch_next_next_next {
                                                     true ->
                                                         step_arg(
                                                             arguments,
@@ -954,13 +1282,8 @@ public machine parse_successor_process_arguments(
                                                             run_compile_omega,
                                                             move error_buffer
                                                         )
-                                                }
-                                        }
-                                }
-                        }
-                }
+                                                } } } } }
             }
-        }
     }
 
     machine step_arg_more(
@@ -985,7 +1308,8 @@ public machine parse_successor_process_arguments(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::bytes_equal(token, "--omega-utf8") {
+        let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--omega-utf8");
+        transition selected_branch {
             true ->
                 step_arg(
                     arguments,
@@ -1004,7 +1328,17 @@ public machine parse_successor_process_arguments(
                     move error_buffer
                 ),
             false ->
-                match |bytes_mod|::bytes_equal(token, "--literals") {
+                step_arg_more_finish(arguments, arena_bytes, argument_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch)
+        }
+
+        machine step_arg_more_finish(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--literals");
+            transition selected_branch_next {
                     true ->
                         step_arg(
                             arguments,
@@ -1023,7 +1357,18 @@ public machine parse_successor_process_arguments(
                             move error_buffer
                         ),
                     false ->
-                        match |bytes_mod|::bytes_equal(token, "--compile-epsilon") {
+                        step_arg_more_step_2(arguments, arena_bytes, argument_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, selected_branch_next)
+                }
+
+            machine step_arg_more_step_2(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, selected_branch_next: bool8) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-epsilon");
+                transition selected_branch_next_next {
                             true ->
                                 step_arg(
                                     arguments,
@@ -1042,7 +1387,19 @@ public machine parse_successor_process_arguments(
                                     move error_buffer
                                 ),
                             false ->
-                                match |bytes_mod|::bytes_equal(token, "--compile-omega") {
+                                step_arg_more_step_3(arguments, arena_bytes, argument_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, selected_branch_next, selected_branch_next_next)
+                        }
+
+                machine step_arg_more_step_3(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires !(selected_branch_next)
+                    requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::bytes_equal(token, "--compile-omega");
+                    transition selected_branch_next_next_next {
                                     true ->
                                         step_arg(
                                             arguments,
@@ -1078,10 +1435,7 @@ public machine parse_successor_process_arguments(
                                             run_compile_omega,
                                             move error_buffer
                                         )
-                                }
-                        }
-                }
-        }
+                                } } } }
     }
 
     machine step_arg_value(
@@ -1107,18 +1461,52 @@ public machine parse_successor_process_arguments(
         crashes? Trap
         crashes? Abort {
         let next_index: u64 = argument_index +| 1u64;
-        match |bytes_mod|::bytes_equal(token, "--seed-compiler") {
+        let selected_branch: bool8 = |bytes_mod|::bytes_equal(token, "--seed-compiler");
+        transition selected_branch {
             true ->
-                match next_index < arguments.count {
+                step_arg_value_finish(arguments, arena_bytes, argument_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index),
+            false ->
+                step_arg_value_finish_2(arguments, arena_bytes, argument_index, token, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index)
+        }
+
+        machine step_arg_value_finish(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch { transition next_index < arguments.count {
                     false -> invalid_options(move seed_buffer, move error_buffer, "missing --seed-compiler path"),
-                    true -> {
+                    true -> step_arg_value_step_2(arguments, arena_bytes, argument_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index)
+                }
+
+            machine step_arg_value_step_2(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                requires next_index < arguments.count {
                         let path_token: @[u8] = read_token_slice(arguments, arena_bytes, next_index);
                         transition path_token.length == 0u64 {
                             true -> invalid_options(move seed_buffer, move error_buffer, "empty --seed-compiler path"),
-                            false -> {
+                            false -> step_arg_value_step_4(arguments, arena_bytes, argument_index, reuse_constructed, move seed_buffer, timeout_seconds, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, path_token)
+                        }
+
+                        machine step_arg_value_step_4(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, seed_buffer: |bytes_mod|::ByteBuffer, timeout_seconds: u64, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, path_token: @[u8]) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                requires next_index < arguments.count
+                            requires path_token.length > 0u64 {
                                 mutable active_seed: |bytes_mod|::ByteBuffer = move seed_buffer;
                                 |bytes_mod|::buffer_clear(@mutable active_seed);
-                                match |bytes_mod|::buffer_push_slice(move active_seed, path_token) {
+                                let selected_branch_next: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::buffer_push_slice(move active_seed, path_token);
+                                transition selected_branch_next {
                                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
                                         invalid_options(move kept, move error_buffer, "failed to store --seed-compiler path"),
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_seed } ->
@@ -1140,20 +1528,59 @@ public machine parse_successor_process_arguments(
                                         )
                                 }
                             }
-                        }
-                    }
-                },
-            false ->
-                match |bytes_mod|::bytes_equal(token, "--seconds") {
+                    } }
+
+        machine step_arg_value_finish_2(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, token: @[u8], reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(token, "--seconds");
+            transition selected_branch_next {
                     true ->
-                        match next_index < arguments.count {
+                        step_arg_value_step_3(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next),
+                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
+                }
+
+            machine step_arg_value_step_3(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next { transition next_index < arguments.count {
                             false -> invalid_options(move seed_buffer, move error_buffer, "missing --seconds value"),
-                            true -> {
+                            true -> step_arg_value_step_5(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next)
+                        }
+
+                machine step_arg_value_step_5(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < arguments.count {
                                 let seconds_token: @[u8] = read_token_slice(arguments, arena_bytes, next_index);
-                                match |bytes_mod|::parse_u64_decimal(seconds_token) {
+                                let selected_branch_next_next: |bytes_mod|::ParseU64Outcome = |bytes_mod|::parse_u64_decimal(seconds_token);
+                                transition selected_branch_next_next {
                                     |bytes_mod|::ParseU64Outcome::Invalid -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
                                     |bytes_mod|::ParseU64Outcome::Ok { value as parsed_seconds } ->
-                                        match parsed_seconds == 0u64 {
+                                        step_arg_value_step_6(arguments, arena_bytes, argument_index, reuse_constructed, has_seed_compiler, move seed_buffer, run_omega, run_omega_control, run_omega_utf8, run_literals, run_compile_epsilon, run_compile_omega, move error_buffer, selected_branch, next_index, selected_branch_next, parsed_seconds)
+                                }
+
+                                machine step_arg_value_step_6(arguments: @|bytes_mod|::ArgList, arena_bytes: @[u8], argument_index: u64, reuse_constructed: bool8, has_seed_compiler: bool8, seed_buffer: |bytes_mod|::ByteBuffer, run_omega: bool8, run_omega_control: bool8, run_omega_utf8: bool8, run_literals: bool8, run_compile_epsilon: bool8, run_compile_omega: bool8, error_buffer: |bytes_mod|::ByteBuffer, selected_branch: bool8, next_index: u64, selected_branch_next: bool8, parsed_seconds: u64) -> SuccessorOptions
+        requires argument_index < arguments.count
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                requires selected_branch_next
+                    requires next_index < arguments.count { transition parsed_seconds == 0u64 {
                                             true -> invalid_options(move seed_buffer, move error_buffer, "--seconds must be positive"),
                                             false ->
                                                 step_arg(
@@ -1172,12 +1599,7 @@ public machine parse_successor_process_arguments(
                                                     run_compile_omega,
                                                     move error_buffer
                                                 )
-                                        }
-                                }
-                            }
-                        },
-                    false -> invalid_options(move seed_buffer, move error_buffer, "unrecognized argument")
-                }
-        }
+                                        } }
+                            } } }
     }
 }

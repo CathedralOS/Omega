@@ -94,7 +94,7 @@ data SchedulerState {
 machine clamp_u32(
     value: u64
 ) -> u32 {
-    match value <= 4_000_000_000u64 {
+    transition value <= 4_000_000_000u64 {
         true -> value as u32,
         false -> 4_000_000_000u32
     }
@@ -103,7 +103,7 @@ machine clamp_u32(
 machine clamp_u16(
     value: u64
 ) -> u16 {
-    match value <= 60_000u64 {
+    transition value <= 60_000u64 {
         true -> value as u16,
         false -> 60_000u16
     }
@@ -120,7 +120,7 @@ machine out_push_byte(
             out.len = pos + 1;
         },
         false -> {}
-    }
+    };
 }
 
 machine out_push_slice(
@@ -136,13 +136,18 @@ machine out_push_slice(
     )
         requires index <= text.length
         terminates by text.length - index {
-        match index < text.length {
-            true -> {
-                out_push_byte(out, text[index]);
-                push_loop(out, text, index + 1)
-            },
+        transition index < text.length {
+            true -> push_loop_advance(out, text, index),
             false -> {}
         }
+
+        machine push_loop_advance(out: @mutable OutBuf, text: @[u8], index: u64)
+        requires index <= text.length
+        terminates by text.length - index
+            requires index < text.length {
+                out_push_byte(out, text[index]);
+                push_loop(out, text, index + 1)
+            }
     }
 }
 
@@ -157,7 +162,7 @@ machine out_push_u64(
             let digit_count: u64 = extract_digits(@mutable digits, value, 0);
             emit_digits(out, @digits, digit_count);
         }
-    }
+    };
 
     machine extract_digits(
         digits: @mutable [u8; 24],
@@ -167,14 +172,20 @@ machine out_push_u64(
         requires count <= 24
         ensures result <= 24
         terminates by 24 - count {
-        match remaining > 0 && count < 24 {
-            true -> {
+        transition remaining > 0 && count < 24 {
+            true -> extract_digits_advance(digits, remaining, count),
+            false -> count
+        }
+
+        machine extract_digits_advance(digits: @mutable [u8; 24], remaining: u64, count: u64) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates by 24 - count
+            requires remaining > 0 && count < 24 {
                 let rem: u64 = remaining % 10;
                 digits[count] = (48 + rem) as u8;
                 extract_digits(digits, remaining / 10, count + 1)
-            },
-            false -> count
-        }
+            }
     }
 
     machine emit_digits(
@@ -184,14 +195,19 @@ machine out_push_u64(
     )
         requires remaining <= 24
         terminates by remaining {
-        match remaining > 0 {
-            true -> {
+        transition remaining > 0 {
+            true -> emit_digits_advance(out, digits, remaining),
+            false -> {}
+        }
+
+        machine emit_digits_advance(out: @mutable OutBuf, digits: @[u8; 24], remaining: u64)
+        requires remaining <= 24
+        terminates by remaining
+            requires remaining > 0 {
                 let idx: u64 = remaining - 1;
                 out_push_byte(out, digits[idx]);
                 emit_digits(out, digits, idx)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -367,8 +383,15 @@ machine run_bottom_up_dp(
     )
         requires node_index <= state.nodes.count
         terminates by state.nodes.count - node_index {
-        match node_index < state.nodes.count {
-            true -> {
+        transition node_index < state.nodes.count {
+            true -> init_nodes_advance(state, node_index),
+            false -> {}
+        }
+
+        machine init_nodes_advance(state: @mutable SchedulerState, node_index: u64)
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+            requires node_index < state.nodes.count {
                 match state.nodes.done[node_index] == 0 {
                     true -> {
                         state.nodes.reach_mask[node_index] = 1u64 << (node_index as u8);
@@ -380,9 +403,7 @@ machine run_bottom_up_dp(
                     }
                 };
                 init_nodes(state, node_index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine relax_passes(
@@ -391,13 +412,18 @@ machine run_bottom_up_dp(
     )
         requires pass_index <= state.nodes.count
         terminates by state.nodes.count - pass_index {
-        match pass_index < state.nodes.count {
-            true -> {
-                relax_edges(state, 0);
-                relax_passes(state, pass_index + 1)
-            },
+        transition pass_index < state.nodes.count {
+            true -> relax_passes_advance(state, pass_index),
             false -> {}
         }
+
+        machine relax_passes_advance(state: @mutable SchedulerState, pass_index: u64)
+        requires pass_index <= state.nodes.count
+        terminates by state.nodes.count - pass_index
+            requires pass_index < state.nodes.count {
+                relax_edges(state, 0);
+                relax_passes(state, pass_index + 1)
+            }
     }
 
     machine relax_edges(
@@ -406,8 +432,15 @@ machine run_bottom_up_dp(
     )
         requires edge_index <= state.edges.count
         terminates by state.edges.count - edge_index {
-        match edge_index < state.edges.count {
-            true -> {
+        transition edge_index < state.edges.count {
+            true -> relax_edges_advance(state, edge_index),
+            false -> {}
+        }
+
+        machine relax_edges_advance(state: @mutable SchedulerState, edge_index: u64)
+        requires edge_index <= state.edges.count
+        terminates by state.edges.count - edge_index
+            requires edge_index < state.edges.count {
                 let src: u64 = state.edges.from_node[edge_index] as u64;
                 let dst: u64 = state.edges.to_node[edge_index] as u64;
                 match src < state.nodes.count && dst < state.nodes.count && state.nodes.done[src] == 0 {
@@ -425,9 +458,7 @@ machine run_bottom_up_dp(
                     false -> {}
                 };
                 relax_edges(state, edge_index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine sum_mask_weight(
@@ -439,8 +470,16 @@ machine run_bottom_up_dp(
         requires bit_index <= state.nodes.count && acc <= 4_000_000_000u64
         ensures result <= 4_000_000_000u64
         terminates by state.nodes.count - bit_index {
-        match bit_index < state.nodes.count {
-            true -> {
+        transition bit_index < state.nodes.count {
+            true -> sum_mask_weight_advance(state, mask, bit_index, acc),
+            false -> acc
+        }
+
+        machine sum_mask_weight_advance(state: @SchedulerState, mask: u64, bit_index: u64, acc: u64) -> u64
+        requires bit_index <= state.nodes.count && acc <= 4_000_000_000u64
+        ensures result <= 4_000_000_000u64
+        terminates by state.nodes.count - bit_index
+            requires bit_index < state.nodes.count {
                 let bit: u64 = 1u64 << (bit_index as u8);
                 let w: u64 = state.nodes.weight[bit_index] as u64;
                 let next_acc: u64 = match (mask & bit) != 0 && acc + w <= 4_000_000_000u64 {
@@ -448,9 +487,7 @@ machine run_bottom_up_dp(
                     false -> acc
                 };
                 sum_mask_weight(state, mask, bit_index + 1, next_acc)
-            },
-            false -> acc
-        }
+            }
     }
 
     machine compute_scores(
@@ -459,8 +496,15 @@ machine run_bottom_up_dp(
     )
         requires node_index <= state.nodes.count
         terminates by state.nodes.count - node_index {
-        match node_index < state.nodes.count {
-            true -> {
+        transition node_index < state.nodes.count {
+            true -> compute_scores_advance(state, node_index),
+            false -> {}
+        }
+
+        machine compute_scores_advance(state: @mutable SchedulerState, node_index: u64)
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+            requires node_index < state.nodes.count {
                 match state.nodes.done[node_index] == 0 {
                     true -> {
                         let unlock_w: u64 = sum_mask_weight(state, state.nodes.reach_mask[node_index], 0, 0);
@@ -483,9 +527,7 @@ machine run_bottom_up_dp(
                     }
                 };
                 compute_scores(state, node_index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -494,7 +536,7 @@ machine node_is_ready(
     target: u64
 ) -> bool8
     requires target < state.nodes.count {
-    match state.nodes.done[target] != 0 || state.nodes.active[target] != 0 || state.nodes.picked[target] != 0 {
+    transition state.nodes.done[target] != 0 || state.nodes.active[target] != 0 || state.nodes.picked[target] != 0 {
         true -> false,
         false -> check_prereqs(state, target, 0)
     }
@@ -506,17 +548,22 @@ machine node_is_ready(
     ) -> bool8
         requires edge_index <= state.edges.count
         terminates by state.edges.count - edge_index {
-        match edge_index < state.edges.count {
-            true -> {
+        transition edge_index < state.edges.count {
+            true -> check_prereqs_advance(state, target, edge_index),
+            false -> true
+        }
+
+        machine check_prereqs_advance(state: @SchedulerState, target: u64, edge_index: u64) -> bool8
+        requires edge_index <= state.edges.count
+        terminates by state.edges.count - edge_index
+            requires edge_index < state.edges.count {
                 let src: u64 = state.edges.from_node[edge_index] as u64;
                 let dst: u64 = state.edges.to_node[edge_index] as u64;
-                match dst == target && src < state.nodes.count && state.nodes.done[src] == 0 {
+                transition dst == target && src < state.nodes.count && state.nodes.done[src] == 0 {
                     true -> false,
                     false -> check_prereqs(state, target, edge_index + 1)
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 
@@ -531,8 +578,15 @@ machine check_lane_circuit_breakers(
     )
         requires lane_idx <= MAX_PINS
         terminates by MAX_PINS - lane_idx {
-        match lane_idx < MAX_PINS {
-            true -> {
+        transition lane_idx < MAX_PINS {
+            true -> check_loop_advance(state, lane_idx),
+            false -> {}
+        }
+
+        machine check_loop_advance(state: @mutable SchedulerState, lane_idx: u64)
+        requires lane_idx <= MAX_PINS
+        terminates by MAX_PINS - lane_idx
+            requires lane_idx < MAX_PINS {
                 let sites: u64 = state.lanes.distinct_sites[lane_idx] as u64;
                 let items: u64 = state.lanes.failing_items[lane_idx] as u64;
                 let frag_trip: u8 = match items > 50 && sites * 10 > items * 7 {
@@ -560,9 +614,7 @@ machine check_lane_circuit_breakers(
                     }
                 };
                 check_loop(state, lane_idx + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -579,8 +631,15 @@ machine dispatch_frontier(
     )
         requires node_index <= state.nodes.count
         terminates by state.nodes.count - node_index {
-        match node_index < state.nodes.count {
-            true -> {
+        transition node_index < state.nodes.count {
+            true -> account_active_advance(state, node_index),
+            false -> {}
+        }
+
+        machine account_active_advance(state: @mutable SchedulerState, node_index: u64)
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+            requires node_index < state.nodes.count {
                 match state.nodes.active[node_index] != 0 && state.nodes.done[node_index] == 0 {
                     true -> {
                         state.active_workers = clamp_u32((state.active_workers as u64) + 1);
@@ -604,9 +663,7 @@ machine dispatch_frontier(
                     false -> {}
                 };
                 account_active(state, node_index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine find_best_ready(
@@ -617,20 +674,26 @@ machine dispatch_frontier(
     ) -> u64
         requires node_index <= state.nodes.count
         terminates by state.nodes.count - node_index {
-        match node_index < state.nodes.count {
-            true -> {
+        transition node_index < state.nodes.count {
+            true -> find_best_ready_advance(state, node_index, best_idx, best_score),
+            false -> best_idx
+        }
+
+        machine find_best_ready_advance(state: @SchedulerState, node_index: u64, best_idx: u64, best_score: u64) -> u64
+        requires node_index <= state.nodes.count
+        terminates by state.nodes.count - node_index
+            requires node_index < state.nodes.count {
                 let pin: u64 = state.nodes.pin_group[node_index] as u64;
                 let pin_ok: bool8 = match pin < MAX_PINS {
                     true -> state.active_pins[pin] < state.pin_caps[pin] && state.lanes.breaker_open[pin] == 0,
                     false -> true
                 };
-                match node_is_ready(state, node_index) && pin_ok && state.nodes.score_x10[node_index] > best_score {
+                let selected_branch: bool8 = node_is_ready(state, node_index) && pin_ok && state.nodes.score_x10[node_index] > best_score;
+                transition selected_branch {
                     true -> find_best_ready(state, node_index + 1, node_index, state.nodes.score_x10[node_index]),
                     false -> find_best_ready(state, node_index + 1, best_idx, best_score)
                 }
-            },
-            false -> best_idx
-        }
+            }
     }
 
     machine compute_teff_for_host(
@@ -641,7 +704,7 @@ machine dispatch_frontier(
         requires node_index < state.nodes.count && host_index < state.hosts.count {
         let speed: u64 = state.hosts.speed_x10[host_index] as u64;
         let total_cores: u64 = state.hosts.cores_x10[host_index] as u64;
-        match speed > 0 && total_cores > 0 {
+        let outcome: u64 = match speed > 0 && total_cores > 0 {
             true -> {
                 let used_c: u64 = state.hosts.used_cores_x10[host_index] as u64;
                 let live_c: u64 = state.hosts.live_load_x10[host_index] as u64;
@@ -662,7 +725,8 @@ machine dispatch_frontier(
                 (work_x10 * penalty_x100) / speed
             },
             false -> 1_000_000_000u64
-        }
+        };
+        outcome
     }
 
     machine find_best_host(
@@ -674,27 +738,38 @@ machine dispatch_frontier(
     ) -> u64
         requires node_index < state.nodes.count && host_index <= state.hosts.count
         terminates by state.hosts.count - host_index {
-        match host_index < state.hosts.count {
-            true -> {
+        transition host_index < state.hosts.count {
+            true -> find_best_host_advance(state, node_index, host_index, best_host, best_teff),
+            false -> best_host
+        }
+
+        machine find_best_host_advance(state: @SchedulerState, node_index: u64, host_index: u64, best_host: u64, best_teff: u64) -> u64
+        requires node_index < state.nodes.count && host_index <= state.hosts.count
+        terminates by state.hosts.count - host_index
+            requires host_index < state.hosts.count {
                 let mask: u64 = state.nodes.allowed_host_mask[node_index] as u64;
                 let host_bit: u64 = 1u64 << (host_index as u8);
                 let allowed: bool8 = mask == 0 || (mask & host_bit) != 0;
                 let cores_ok: bool8 = (state.hosts.used_cores_x10[host_index] as u64) + (state.nodes.req_cores_x10[node_index] as u64) <= (state.hosts.cores_x10[host_index] as u64);
                 let ram_ok: bool8 = (state.hosts.used_ram_gb[host_index] as u64) + (state.nodes.req_ram_gb[node_index] as u64) <= (state.hosts.ram_gb[host_index] as u64);
                 let disk_ok: bool8 = (state.hosts.used_disk_gb[host_index] as u64) + (state.nodes.req_disk_gb[node_index] as u64) <= (state.hosts.disk_gb[host_index] as u64);
-                match allowed && cores_ok && ram_ok && disk_ok {
-                    true -> {
+                transition allowed && cores_ok && ram_ok && disk_ok {
+                    true -> find_best_host_step_2(state, node_index, host_index, best_host, best_teff, disk_ok, ram_ok, cores_ok, allowed),
+                    false -> find_best_host(state, node_index, host_index + 1, best_host, best_teff)
+                }
+
+                machine find_best_host_step_2(state: @SchedulerState, node_index: u64, host_index: u64, best_host: u64, best_teff: u64, disk_ok: bool8, ram_ok: bool8, cores_ok: bool8, allowed: bool8) -> u64
+        requires node_index < state.nodes.count && host_index <= state.hosts.count
+        terminates by state.hosts.count - host_index
+            requires host_index < state.hosts.count
+                    requires allowed && cores_ok && ram_ok && disk_ok {
                         let teff_x100: u64 = compute_teff_for_host(state, node_index, host_index);
-                        match teff_x100 < best_teff {
+                        transition teff_x100 < best_teff {
                             true -> find_best_host(state, node_index, host_index + 1, host_index, teff_x100),
                             false -> find_best_host(state, node_index, host_index + 1, best_host, best_teff)
                         }
-                    },
-                    false -> find_best_host(state, node_index, host_index + 1, best_host, best_teff)
-                }
-            },
-            false -> best_host
-        }
+                    }
+            }
     }
 
     machine pick_loop(
@@ -703,14 +778,38 @@ machine dispatch_frontier(
     )
         requires step_index <= MAX_NODES
         terminates by MAX_NODES - step_index {
-        match step_index < MAX_NODES && state.active_workers < state.max_total_workers {
-            true -> {
+        transition step_index < MAX_NODES && state.active_workers < state.max_total_workers {
+            true -> pick_loop_advance(state, step_index),
+            false -> {}
+        }
+
+        machine pick_loop_advance(state: @mutable SchedulerState, step_index: u64)
+        requires step_index <= MAX_NODES
+        terminates by MAX_NODES - step_index
+            requires step_index < MAX_NODES && state.active_workers < state.max_total_workers {
                 let best_node: u64 = find_best_ready(state, 0, MAX_NODES, 0);
-                match best_node < state.nodes.count {
-                    true -> {
+                transition best_node < state.nodes.count {
+                    true -> pick_loop_step_2(state, step_index, best_node),
+                    false -> {}
+                }
+
+                machine pick_loop_step_2(state: @mutable SchedulerState, step_index: u64, best_node: u64)
+        requires step_index <= MAX_NODES
+        terminates by MAX_NODES - step_index
+            requires step_index < MAX_NODES && state.active_workers < state.max_total_workers
+                    requires best_node < state.nodes.count {
                         let best_host: u64 = find_best_host(state, best_node, 0, MAX_HOSTS, 1_000_000_000);
-                        match best_host < state.hosts.count {
-                            true -> {
+                        transition best_host < state.hosts.count {
+                            true -> pick_loop_step_3(state, step_index, best_node, best_host),
+                            false -> {}
+                        }
+
+                        machine pick_loop_step_3(state: @mutable SchedulerState, step_index: u64, best_node: u64, best_host: u64)
+        requires step_index <= MAX_NODES
+        terminates by MAX_NODES - step_index
+            requires step_index < MAX_NODES && state.active_workers < state.max_total_workers
+                    requires best_node < state.nodes.count
+                            requires best_host < state.hosts.count {
                                 let teff: u64 = compute_teff_for_host(state, best_node, best_host);
                                 state.nodes.picked[best_node] = 1;
                                 state.nodes.picked_host[best_node] = best_host as u8;
@@ -727,15 +826,9 @@ machine dispatch_frontier(
                                 state.hosts.used_ram_gb[best_host] = clamp_u32((state.hosts.used_ram_gb[best_host] as u64) + (state.nodes.req_ram_gb[best_node] as u64));
                                 state.hosts.used_disk_gb[best_host] = clamp_u32((state.hosts.used_disk_gb[best_host] as u64) + (state.nodes.req_disk_gb[best_node] as u64));
                                 pick_loop(state, step_index + 1)
-                            },
-                            false -> {}
-                        }
-                    },
-                    false -> {}
-                }
-            },
-            false -> {}
-        }
+                            }
+                    }
+            }
     }
 }
 
@@ -755,8 +848,15 @@ machine format_report(
     )
         requires lane_idx <= MAX_PINS
         terminates by MAX_PINS - lane_idx {
-        match lane_idx < MAX_PINS {
-            true -> {
+        transition lane_idx < MAX_PINS {
+            true -> format_breakers_advance(state, lane_idx),
+            false -> {}
+        }
+
+        machine format_breakers_advance(state: @mutable SchedulerState, lane_idx: u64)
+        requires lane_idx <= MAX_PINS
+        terminates by MAX_PINS - lane_idx
+            requires lane_idx < MAX_PINS {
                 match state.lanes.breaker_open[lane_idx] != 0 {
                     true -> {
                         out_push_slice(@mutable state.out, "  ! CIRCUIT BREAKER TRIPPED on pin_group ");
@@ -768,9 +868,7 @@ machine format_report(
                     false -> {}
                 };
                 format_breakers(state, lane_idx + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine format_nodes(
@@ -779,8 +877,15 @@ machine format_report(
     )
         requires idx <= state.nodes.count
         terminates by state.nodes.count - idx {
-        match idx < state.nodes.count {
-            true -> {
+        transition idx < state.nodes.count {
+            true -> format_nodes_advance(state, idx),
+            false -> {}
+        }
+
+        machine format_nodes_advance(state: @mutable SchedulerState, idx: u64)
+        requires idx <= state.nodes.count
+        terminates by state.nodes.count - idx
+            requires idx < state.nodes.count {
                 out_push_slice(@mutable state.out, "n");
                 out_push_u64(@mutable state.out, idx);
                 out_push_slice(@mutable state.out, "    ");
@@ -801,9 +906,7 @@ machine format_report(
                 out_push_fixed1(@mutable state.out, state.nodes.score_x10[idx]);
                 out_push_byte(@mutable state.out, 10u8);
                 format_nodes(state, idx + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine format_picks(
@@ -812,8 +915,15 @@ machine format_report(
     )
         requires idx <= state.nodes.count
         terminates by state.nodes.count - idx {
-        match idx < state.nodes.count {
-            true -> {
+        transition idx < state.nodes.count {
+            true -> format_picks_advance(state, idx),
+            false -> {}
+        }
+
+        machine format_picks_advance(state: @mutable SchedulerState, idx: u64)
+        requires idx <= state.nodes.count
+        terminates by state.nodes.count - idx
+            requires idx < state.nodes.count {
                 match state.nodes.picked[idx] != 0 {
                     true -> {
                         out_push_slice(@mutable state.out, "  + node ");
@@ -829,9 +939,7 @@ machine format_report(
                     false -> {}
                 };
                 format_picks(state, idx + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -880,14 +988,21 @@ machine j_skip_ws(
     ensures result >= pos && result <= buf.length
     terminates by buf.length - pos {
     transition pos < buf.length {
-        true -> {
-            transition j_is_ws(buf[pos]) {
+        true -> j_skip_ws_advance(buf, pos),
+        false -> pos
+    }
+
+    machine j_skip_ws_advance(buf: @[u8], pos: u64) -> u64
+    requires pos <= buf.length
+    ensures result >= pos && result <= buf.length
+    terminates by buf.length - pos
+        requires pos < buf.length {
+            let selected_branch: bool8 = j_is_ws(buf[pos]);
+            transition selected_branch {
                 true -> j_skip_ws(buf, pos + 1),
                 false -> pos
             }
-        },
-        false -> pos
-    }
+        }
 }
 
 machine j_eq(
@@ -907,14 +1022,19 @@ machine j_eq(
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
-            true -> {
+            true -> cmp_advance(left, right, index),
+            false -> true
+        }
+
+        machine cmp_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+            requires index < left.length {
                 transition left[index] == right[index] {
                     true -> cmp(left, right, index + 1),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 
@@ -941,14 +1061,38 @@ machine j_parse_string(
         terminates by buf.length - cur {
         transition cur < buf.length {
             false -> JsonStr { start: 0, len: 0, next_pos: cur, ok: false },
-            true -> {
+            true -> scan_end_advance(buf, content_start, cur, escaped)
+        }
+
+        machine scan_end_advance(buf: @[u8], content_start: u64, cur: u64, escaped: bool8) -> JsonStr
+        requires content_start <= buf.length && cur >= content_start && cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length {
                 let ch: u8 = buf[cur];
                 transition escaped {
                     true -> scan_end(buf, content_start, cur + 1, false),
-                    false -> {
+                    false -> scan_end_step_2(buf, content_start, cur, escaped, ch)
+                }
+
+                machine scan_end_step_2(buf: @[u8], content_start: u64, cur: u64, escaped: bool8, ch: u8) -> JsonStr
+        requires content_start <= buf.length && cur >= content_start && cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length
+                    requires !(escaped) {
                         transition ch == 92u8 {
                             true -> scan_end(buf, content_start, cur + 1, true),
-                            false -> {
+                            false -> scan_end_step_3(buf, content_start, cur, escaped, ch)
+                        }
+
+                        machine scan_end_step_3(buf: @[u8], content_start: u64, cur: u64, escaped: bool8, ch: u8) -> JsonStr
+        requires content_start <= buf.length && cur >= content_start && cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length
+                    requires !(escaped)
+                            requires ch != 92u8 {
                                 transition ch == 34u8 {
                                     true -> JsonStr {
                                             start: content_start,
@@ -959,11 +1103,8 @@ machine j_parse_string(
                                     false -> scan_end(buf, content_start, cur + 1, false)
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -991,20 +1132,33 @@ machine j_parse_number_x100(
         ensures result.next_pos <= buf.length
         terminates by buf.length - cur {
         transition cur < buf.length {
-            true -> {
+            true -> scan_int_advance(buf, cur, accum, saw),
+            false -> JsonNum { value_x100: accum *| 100, next_pos: cur, ok: saw }
+        }
+
+        machine scan_int_advance(buf: @[u8], cur: u64, accum: u64, saw: bool8) -> JsonNum
+        requires cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length {
                 let ch: u8 = buf[cur];
                 transition ch >= 48u8 && ch <= 57u8 {
                     true -> scan_int(buf, cur + 1, accum *| 10 +| ((ch - 48u8) as u64), true),
-                    false -> {
+                    false -> scan_int_step_2(buf, cur, accum, saw, ch)
+                }
+
+                machine scan_int_step_2(buf: @[u8], cur: u64, accum: u64, saw: bool8, ch: u8) -> JsonNum
+        requires cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length
+                    requires !(ch >= 48u8 && ch <= 57u8) {
                         transition ch == 46u8 {
                             true -> scan_frac(buf, cur + 1, accum *| 100, 10, saw),
                             false -> JsonNum { value_x100: accum *| 100, next_pos: cur, ok: saw }
                         }
                     }
-                }
-            },
-            false -> JsonNum { value_x100: accum *| 100, next_pos: cur, ok: saw }
-        }
+            }
     }
 
     machine scan_frac(
@@ -1018,19 +1172,32 @@ machine j_parse_number_x100(
         ensures result.next_pos <= buf.length
         terminates by buf.length - cur {
         transition cur < buf.length {
-            true -> {
+            true -> scan_frac_advance(buf, cur, accum, scale, saw),
+            false -> JsonNum { value_x100: accum, next_pos: cur, ok: saw }
+        }
+
+        machine scan_frac_advance(buf: @[u8], cur: u64, accum: u64, scale: u64, saw: bool8) -> JsonNum
+        requires cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length {
                 let ch: u8 = buf[cur];
                 transition ch >= 48u8 && ch <= 57u8 {
-                    true -> {
+                    true -> scan_frac_step_2(buf, cur, accum, scale, ch),
+                    false -> JsonNum { value_x100: accum, next_pos: cur, ok: saw }
+                }
+
+                machine scan_frac_step_2(buf: @[u8], cur: u64, accum: u64, scale: u64, ch: u8) -> JsonNum
+        requires cur <= buf.length
+        ensures result.next_pos <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length
+                    requires ch >= 48u8 && ch <= 57u8 {
                         let next_accum: u64 = accum +| (((ch - 48u8) as u64) *| scale);
                         let next_scale: u64 = scale / 10;
                         scan_frac(buf, cur + 1, next_accum, next_scale, true)
-                    },
-                    false -> JsonNum { value_x100: accum, next_pos: cur, ok: saw }
-                }
-            },
-            false -> JsonNum { value_x100: accum, next_pos: cur, ok: saw }
-        }
+                    }
+            }
     }
 }
 
@@ -1042,21 +1209,22 @@ machine j_skip_value(
     ensures result <= buf.length
     terminates? {
     let p: u64 = j_skip_ws(buf, pos);
-    transition p < buf.length {
+    let outcome: u64 = match p < buf.length {
         false -> p,
         true -> {
             let ch: u8 = buf[p];
-            transition ch == 34u8 {
+            match ch == 34u8 {
                 true -> j_parse_string(buf, p).next_pos,
                 false -> {
-                    transition ch == 123u8 || ch == 91u8 {
+                    match ch == 123u8 || ch == 91u8 {
                         true -> skip_balanced(buf, p + 1, 1),
                         false -> skip_atom(buf, p)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_balanced(
         buf: @[u8],
@@ -1068,18 +1236,40 @@ machine j_skip_value(
         terminates? {
         transition cur < buf.length && depth > 0 {
             false -> cur,
-            true -> {
+            true -> skip_balanced_advance(buf, cur, depth)
+        }
+
+        machine skip_balanced_advance(buf: @[u8], cur: u64, depth: u64) -> u64
+        requires cur <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires cur < buf.length && depth > 0 {
                 let ch: u8 = buf[cur];
                 transition ch == 34u8 {
-                    true -> {
+                    true -> skip_balanced_step_2(buf, cur, depth, ch),
+                    false -> skip_balanced_step_3(buf, cur, depth, ch)
+                }
+
+                machine skip_balanced_step_2(buf: @[u8], cur: u64, depth: u64, ch: u8) -> u64
+        requires cur <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires cur < buf.length && depth > 0
+                    requires ch == 34u8 {
                         let s: JsonStr = j_parse_string(buf, cur);
                         let nxt: u64 = match s.next_pos > cur {
                             true -> s.next_pos,
                             false -> cur + 1
                         };
                         skip_balanced(buf, nxt, depth)
-                    },
-                    false -> {
+                    }
+
+                machine skip_balanced_step_3(buf: @[u8], cur: u64, depth: u64, ch: u8) -> u64
+        requires cur <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires cur < buf.length && depth > 0
+                    requires ch != 34u8 {
                         let next_d: u64 = match ch == 123u8 || ch == 91u8 {
                             true -> depth +| 1,
                             false ->
@@ -1090,9 +1280,7 @@ machine j_skip_value(
                         };
                         skip_balanced(buf, cur + 1, next_d)
                     }
-                }
             }
-        }
     }
 
     machine skip_atom(
@@ -1104,14 +1292,21 @@ machine j_skip_value(
         terminates by buf.length - cur {
         transition cur < buf.length {
             false -> cur,
-            true -> {
+            true -> skip_atom_advance(buf, cur)
+        }
+
+        machine skip_atom_advance(buf: @[u8], cur: u64) -> u64
+        requires cur <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - cur
+            requires cur < buf.length {
                 let ch: u8 = buf[cur];
-                transition j_is_ws(ch) || ch == 44u8 || ch == 125u8 || ch == 93u8 {
+                let selected_branch: bool8 = j_is_ws(ch) || ch == 44u8 || ch == 125u8 || ch == 93u8;
+                transition selected_branch {
                     true -> cur,
                     false -> skip_atom(buf, cur + 1)
                 }
             }
-        }
     }
 }
 
@@ -1136,13 +1331,18 @@ machine pool_intern_bytes(
         requires base <= 2048 && index <= text.length
         terminates by text.length - index {
         transition index < text.length && index < 2048 - base {
-            true -> {
+            true -> copy_it_advance(pool, text, base, index),
+            false -> {}
+        }
+
+        machine copy_it_advance(pool: @mutable NamePool, text: @[u8], base: u64, index: u64)
+        requires base <= 2048 && index <= text.length
+        terminates by text.length - index
+            requires index < text.length && index < 2048 - base {
                 pool.bytes[base + index] = text[index];
                 pool.len = base + index + 1;
                 copy_it(pool, text, base, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -1174,13 +1374,27 @@ machine find_or_add_pin(
         ensures (result as u64) < MAX_PINS
         terminates by MAX_PINS - index {
         transition index < pool.pin_count && index < MAX_PINS {
-            true -> {
-                transition pool_slice_eq(pool, pool.pin_off[index], pool.pin_len[index], name) {
+            true -> search_advance(pool, name, index),
+            false -> search_finish(pool, name, index)
+        }
+
+        machine search_advance(pool: @mutable NamePool, name: @[u8], index: u64) -> u8
+        requires index <= MAX_PINS
+        ensures (result as u64) < MAX_PINS
+        terminates by MAX_PINS - index
+            requires index < pool.pin_count && index < MAX_PINS {
+                let selected_branch: bool8 = pool_slice_eq(pool, pool.pin_off[index], pool.pin_len[index], name);
+                transition selected_branch {
                     true -> index as u8,
                     false -> search(pool, name, index + 1)
                 }
-            },
-            false -> {
+            }
+
+        machine search_finish(pool: @mutable NamePool, name: @[u8], index: u64) -> u8
+        requires index <= MAX_PINS
+        ensures (result as u64) < MAX_PINS
+        terminates by MAX_PINS - index
+            requires !(index < pool.pin_count && index < MAX_PINS) {
                 let slot: u64 = match pool.pin_count < MAX_PINS {
                     true -> pool.pin_count,
                     false -> 0
@@ -1200,7 +1414,6 @@ machine find_or_add_pin(
                 };
                 slot as u8
             }
-        }
     }
 }
 
@@ -1223,14 +1436,21 @@ machine find_host_index(
         ensures result <= MAX_HOSTS
         terminates by host_count - index {
         transition index < host_count {
-            true -> {
-                transition pool_slice_eq(pool, pool.host_off[index], pool.host_len[index], name) {
+            true -> search_advance(pool, host_count, name, index),
+            false -> MAX_HOSTS
+        }
+
+        machine search_advance(pool: @NamePool, host_count: u64, name: @[u8], index: u64) -> u64
+        requires host_count <= MAX_HOSTS && index <= host_count
+        ensures result <= MAX_HOSTS
+        terminates by host_count - index
+            requires index < host_count {
+                let selected_branch: bool8 = pool_slice_eq(pool, pool.host_off[index], pool.host_len[index], name);
+                transition selected_branch {
                     true -> index,
                     false -> search(pool, host_count, name, index + 1)
                 }
-            },
-            false -> MAX_HOSTS
-        }
+            }
     }
 }
 
@@ -1253,14 +1473,21 @@ machine find_node_index(
         ensures result <= MAX_NODES
         terminates by node_count - index {
         transition index < node_count {
-            true -> {
-                transition pool_slice_eq(pool, pool.node_off[index], pool.node_len[index], name) {
+            true -> search_advance(pool, node_count, name, index),
+            false -> MAX_NODES
+        }
+
+        machine search_advance(pool: @NamePool, node_count: u64, name: @[u8], index: u64) -> u64
+        requires node_count <= MAX_NODES && index <= node_count
+        ensures result <= MAX_NODES
+        terminates by node_count - index
+            requires index < node_count {
+                let selected_branch: bool8 = pool_slice_eq(pool, pool.node_off[index], pool.node_len[index], name);
+                transition selected_branch {
                     true -> index,
                     false -> search(pool, node_count, name, index + 1)
                 }
-            },
-            false -> MAX_NODES
-        }
+            }
     }
 }
 
@@ -1319,7 +1546,7 @@ machine load_spec_from_json(
         false -> 0
     };
     let p0: u64 = j_skip_ws(buf, bom_start);
-    transition p0 < buf.length && buf[p0] == 123u8 {
+    let outcome: bool8 = match p0 < buf.length && buf[p0] == 123u8 {
         false -> false,
         true -> {
             _ = parse_root_fields(state, @mutable pool, buf, p0 + 1);
@@ -1330,7 +1557,8 @@ machine load_spec_from_json(
             resolve_pending_edges(state, @pool, 0);
             state.nodes.count > 0
         }
-    }
+    };
+    outcome
 
     machine resolve_pending_edges(
         state: @mutable SchedulerState,
@@ -1341,7 +1569,13 @@ machine load_spec_from_json(
         terminates by MAX_EDGES - index {
         transition index < pool.dep_count && index < MAX_EDGES {
             false -> {},
-            true -> {
+            true -> resolve_pending_edges_advance(state, pool, index)
+        }
+
+        machine resolve_pending_edges_advance(state: @mutable SchedulerState, pool: @NamePool, index: u64)
+        requires index <= MAX_EDGES
+        terminates by MAX_EDGES - index
+            requires index < pool.dep_count && index < MAX_EDGES {
                 let off: u64 = pool.dep_from_off[index];
                 let len: u64 = pool.dep_from_len[index];
                 match off <= 2048 && len <= 2048 - off {
@@ -1361,7 +1595,6 @@ machine load_spec_from_json(
                 };
                 resolve_pending_edges(state, pool, index + 1)
             }
-        }
     }
 
     machine parse_root_fields(
@@ -1376,10 +1609,25 @@ machine load_spec_from_json(
         let p: u64 = j_skip_ws(buf, pos);
         transition p < buf.length {
             false -> p,
-            true -> {
+            true -> parse_root_fields_advance(state, pool, buf, pos, p)
+        }
+
+        machine parse_root_fields_advance(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+        requires pos <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires p < buf.length {
                 transition buf[p] == 125u8 {
                     true -> p + 1,
-                    false -> {
+                    false -> parse_root_fields_step_2(state, pool, buf, pos, p)
+                }
+
+                machine parse_root_fields_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+        requires pos <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires p < buf.length
+                    requires buf[p] != 125u8 {
                         let p_key: u64 = match buf[p] == 44u8 {
                             true -> j_skip_ws(buf, p + 1),
                             false -> p
@@ -1387,11 +1635,30 @@ machine load_spec_from_json(
                         let key: JsonStr = j_parse_string(buf, p_key);
                         transition key.ok && key.start <= buf.length && key.len <= buf.length - key.start {
                             false -> buf.length,
-                            true -> {
+                            true -> parse_root_fields_step_3(state, pool, buf, pos, p, key)
+                        }
+
+                        machine parse_root_fields_step_3(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, key: JsonStr) -> u64
+        requires pos <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires p < buf.length
+                    requires buf[p] != 125u8
+                            requires key.ok && key.start <= buf.length && key.len <= buf.length - key.start {
                                 let colon: u64 = j_skip_ws(buf, key.next_pos);
                                 transition colon < buf.length && buf[colon] == 58u8 {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> parse_root_fields_step_4(state, pool, buf, pos, p, key, colon)
+                                }
+
+                                machine parse_root_fields_step_4(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, key: JsonStr, colon: u64) -> u64
+        requires pos <= buf.length
+        ensures result <= buf.length
+        terminates?
+            requires p < buf.length
+                    requires buf[p] != 125u8
+                            requires key.ok && key.start <= buf.length && key.len <= buf.length - key.start
+                                    requires colon < buf.length && buf[colon] == 58u8 {
                                         let val_pos: u64 = j_skip_ws(buf, colon + 1);
                                         let key_slice: @[u8] = @buf[key.start..key.start + key.len];
                                         let after_val: u64 = match j_eq(key_slice, "max_total_workers") {
@@ -1442,13 +1709,9 @@ machine load_spec_from_json(
                                         };
                                         parse_root_fields(state, pool, buf, safe_after)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine parse_hosts_obj(
@@ -1478,10 +1741,25 @@ machine load_spec_from_json(
             let p: u64 = j_skip_ws(buf, pos);
             transition p < buf.length {
                 false -> p,
-                true -> {
+                true -> loop_hosts_advance(state, pool, buf, pos, p)
+            }
+
+            machine loop_hosts_advance(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length {
                     transition buf[p] == 125u8 {
                         true -> p + 1,
-                        false -> {
+                        false -> loop_hosts_step_2(state, pool, buf, pos, p)
+                    }
+
+                    machine loop_hosts_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8 {
                             let pk: u64 = match buf[p] == 44u8 {
                                 true -> j_skip_ws(buf, p + 1),
                                 false -> p
@@ -1489,11 +1767,30 @@ machine load_spec_from_json(
                             let hname: JsonStr = j_parse_string(buf, pk);
                             transition hname.ok && hname.start <= buf.length && hname.len <= buf.length - hname.start {
                                 false -> buf.length,
-                                true -> {
+                                true -> loop_hosts_step_3(state, pool, buf, pos, p, hname)
+                            }
+
+                            machine loop_hosts_step_3(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, hname: JsonStr) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires hname.ok && hname.start <= buf.length && hname.len <= buf.length - hname.start {
                                     let colon: u64 = j_skip_ws(buf, hname.next_pos);
                                     transition colon < buf.length && buf[colon] == 58u8 {
                                         false -> buf.length,
-                                        true -> {
+                                        true -> loop_hosts_step_4(state, pool, buf, pos, p, hname, colon)
+                                    }
+
+                                    machine loop_hosts_step_4(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, hname: JsonStr, colon: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires hname.ok && hname.start <= buf.length && hname.len <= buf.length - hname.start
+                                        requires colon < buf.length && buf[colon] == 58u8 {
                                             let hc: u64 = state.hosts.count;
                                             let next_p: u64 = match hc < MAX_HOSTS {
                                                 true -> {
@@ -1513,13 +1810,9 @@ machine load_spec_from_json(
                                             };
                                             loop_hosts(state, pool, buf, next_p)
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
 
         machine parse_one_host(
@@ -1548,10 +1841,25 @@ machine load_spec_from_json(
                 let p: u64 = j_skip_ws(buf, pos);
                 transition p < buf.length {
                     false -> p,
-                    true -> {
+                    true -> fields_advance(state, slot, buf, pos, p)
+                }
+
+                machine fields_advance(state: @mutable SchedulerState, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_HOSTS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length {
                         transition buf[p] == 125u8 {
                             true -> p + 1,
-                            false -> {
+                            false -> fields_step_2(state, slot, buf, pos, p)
+                        }
+
+                        machine fields_step_2(state: @mutable SchedulerState, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_HOSTS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8 {
                                 let pk: u64 = match buf[p] == 44u8 {
                                     true -> j_skip_ws(buf, p + 1),
                                     false -> p
@@ -1559,11 +1867,30 @@ machine load_spec_from_json(
                                 let fk: JsonStr = j_parse_string(buf, pk);
                                 transition fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> fields_step_3(state, slot, buf, pos, p, fk)
+                                }
+
+                                machine fields_step_3(state: @mutable SchedulerState, slot: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr) -> u64
+                requires slot < MAX_HOSTS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                         let colon: u64 = j_skip_ws(buf, fk.next_pos);
                                         transition colon < buf.length && buf[colon] == 58u8 {
                                             false -> buf.length,
-                                            true -> {
+                                            true -> fields_step_4(state, slot, buf, pos, p, fk, colon)
+                                        }
+
+                                        machine fields_step_4(state: @mutable SchedulerState, slot: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr, colon: u64) -> u64
+                requires slot < MAX_HOSTS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start
+                                            requires colon < buf.length && buf[colon] == 58u8 {
                                                 let vp: u64 = j_skip_ws(buf, colon + 1);
                                                 let ks: @[u8] = @buf[fk.start..fk.start + fk.len];
                                                 let nxt: u64 = match j_eq(ks, "cores") {
@@ -1612,13 +1939,9 @@ machine load_spec_from_json(
                                                 };
                                                 fields(state, slot, buf, safe_nxt)
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -1650,10 +1973,25 @@ machine load_spec_from_json(
             let p: u64 = j_skip_ws(buf, pos);
             transition p < buf.length {
                 false -> p,
-                true -> {
+                true -> loop_pins_advance(state, pool, buf, pos, p)
+            }
+
+            machine loop_pins_advance(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length {
                     transition buf[p] == 125u8 {
                         true -> p + 1,
-                        false -> {
+                        false -> loop_pins_step_2(state, pool, buf, pos, p)
+                    }
+
+                    machine loop_pins_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8 {
                             let pk: u64 = match buf[p] == 44u8 {
                                 true -> j_skip_ws(buf, p + 1),
                                 false -> p
@@ -1661,23 +1999,38 @@ machine load_spec_from_json(
                             let k: JsonStr = j_parse_string(buf, pk);
                             transition k.ok && k.start <= buf.length && k.len <= buf.length - k.start {
                                 false -> buf.length,
-                                true -> {
+                                true -> loop_pins_step_3(state, pool, buf, pos, p, k)
+                            }
+
+                            machine loop_pins_step_3(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, k: JsonStr) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires k.ok && k.start <= buf.length && k.len <= buf.length - k.start {
                                     let colon: u64 = j_skip_ws(buf, k.next_pos);
                                     transition colon < buf.length && buf[colon] == 58u8 {
                                         false -> buf.length,
-                                        true -> {
+                                        true -> loop_pins_step_4(state, pool, buf, pos, p, k, colon)
+                                    }
+
+                                    machine loop_pins_step_4(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, k: JsonStr, colon: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires k.ok && k.start <= buf.length && k.len <= buf.length - k.start
+                                        requires colon < buf.length && buf[colon] == 58u8 {
                                             let num: JsonNum = j_parse_number_x100(buf, colon + 1);
                                             let pin_id: u8 = find_or_add_pin(pool, @buf[k.start..k.start + k.len]);
                                             state.pin_caps[pin_id as u64] = clamp_u16(num.value_x100 / 100);
                                             loop_pins(state, pool, buf, num.next_pos)
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -1708,10 +2061,25 @@ machine load_spec_from_json(
             let p: u64 = j_skip_ws(buf, pos);
             transition p < buf.length {
                 false -> p,
-                true -> {
+                true -> loop_lanes_advance(state, pool, buf, pos, p)
+            }
+
+            machine loop_lanes_advance(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length {
                     transition buf[p] == 125u8 {
                         true -> p + 1,
-                        false -> {
+                        false -> loop_lanes_step_2(state, pool, buf, pos, p)
+                    }
+
+                    machine loop_lanes_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8 {
                             let pk: u64 = match buf[p] == 44u8 {
                                 true -> j_skip_ws(buf, p + 1),
                                 false -> p
@@ -1719,22 +2087,37 @@ machine load_spec_from_json(
                             let k: JsonStr = j_parse_string(buf, pk);
                             transition k.ok && k.start <= buf.length && k.len <= buf.length - k.start {
                                 false -> buf.length,
-                                true -> {
+                                true -> loop_lanes_step_3(state, pool, buf, pos, p, k)
+                            }
+
+                            machine loop_lanes_step_3(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, k: JsonStr) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires k.ok && k.start <= buf.length && k.len <= buf.length - k.start {
                                     let colon: u64 = j_skip_ws(buf, k.next_pos);
                                     transition colon < buf.length && buf[colon] == 58u8 {
                                         false -> buf.length,
-                                        true -> {
+                                        true -> loop_lanes_step_4(state, pool, buf, pos, p, k, colon)
+                                    }
+
+                                    machine loop_lanes_step_4(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64, k: JsonStr, colon: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 125u8
+                                requires k.ok && k.start <= buf.length && k.len <= buf.length - k.start
+                                        requires colon < buf.length && buf[colon] == 58u8 {
                                             let lane_id: u8 = find_or_add_pin(pool, @buf[k.start..k.start + k.len]);
                                             let nxt: u64 = parse_one_lane(state, lane_id as u64, buf, j_skip_ws(buf, colon + 1));
                                             loop_lanes(state, pool, buf, nxt)
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
 
         machine parse_one_lane(
@@ -1763,10 +2146,25 @@ machine load_spec_from_json(
                 let p: u64 = j_skip_ws(buf, pos);
                 transition p < buf.length {
                     false -> p,
-                    true -> {
+                    true -> fields_advance(state, lane, buf, pos, p)
+                }
+
+                machine fields_advance(state: @mutable SchedulerState, lane: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires lane < MAX_PINS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length {
                         transition buf[p] == 125u8 {
                             true -> p + 1,
-                            false -> {
+                            false -> fields_step_2(state, lane, buf, pos, p)
+                        }
+
+                        machine fields_step_2(state: @mutable SchedulerState, lane: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires lane < MAX_PINS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8 {
                                 let pk: u64 = match buf[p] == 44u8 {
                                     true -> j_skip_ws(buf, p + 1),
                                     false -> p
@@ -1774,11 +2172,30 @@ machine load_spec_from_json(
                                 let fk: JsonStr = j_parse_string(buf, pk);
                                 transition fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> fields_step_3(state, lane, buf, pos, p, fk)
+                                }
+
+                                machine fields_step_3(state: @mutable SchedulerState, lane: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr) -> u64
+                requires lane < MAX_PINS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                         let colon: u64 = j_skip_ws(buf, fk.next_pos);
                                         transition colon < buf.length && buf[colon] == 58u8 {
                                             false -> buf.length,
-                                            true -> {
+                                            true -> fields_step_4(state, lane, buf, pos, p, fk, colon)
+                                        }
+
+                                        machine fields_step_4(state: @mutable SchedulerState, lane: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr, colon: u64) -> u64
+                requires lane < MAX_PINS && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start
+                                            requires colon < buf.length && buf[colon] == 58u8 {
                                                 let vp: u64 = j_skip_ws(buf, colon + 1);
                                                 let ks: @[u8] = @buf[fk.start..fk.start + fk.len];
                                                 let nxt: u64 = match j_eq(ks, "failing_items") {
@@ -1819,13 +2236,9 @@ machine load_spec_from_json(
                                                 };
                                                 fields(state, lane, buf, safe_nxt)
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -1857,10 +2270,25 @@ machine load_spec_from_json(
             let p: u64 = j_skip_ws(buf, pos);
             transition p < buf.length {
                 false -> p,
-                true -> {
+                true -> loop_nodes_advance(state, pool, buf, pos, p)
+            }
+
+            machine loop_nodes_advance(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length {
                     transition buf[p] == 93u8 {
                         true -> p + 1,
-                        false -> {
+                        false -> loop_nodes_step_2(state, pool, buf, pos, p)
+                    }
+
+                    machine loop_nodes_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, buf: @[u8], pos: u64, p: u64) -> u64
+            requires pos <= buf.length
+            ensures result <= buf.length
+            terminates?
+                requires p < buf.length
+                        requires buf[p] != 93u8 {
                             let pe: u64 = match buf[p] == 44u8 {
                                 true -> j_skip_ws(buf, p + 1),
                                 false -> p
@@ -1880,9 +2308,7 @@ machine load_spec_from_json(
                             };
                             loop_nodes(state, pool, buf, nxt)
                         }
-                    }
                 }
-            }
         }
 
         machine parse_one_node(
@@ -1913,10 +2339,25 @@ machine load_spec_from_json(
                 let p: u64 = j_skip_ws(buf, pos);
                 transition p < buf.length {
                     false -> p,
-                    true -> {
+                    true -> fields_advance(state, pool, slot, buf, pos, p)
+                }
+
+                machine fields_advance(state: @mutable SchedulerState, pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length {
                         transition buf[p] == 125u8 {
                             true -> p + 1,
-                            false -> {
+                            false -> fields_step_2(state, pool, slot, buf, pos, p)
+                        }
+
+                        machine fields_step_2(state: @mutable SchedulerState, pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8 {
                                 let pk: u64 = match buf[p] == 44u8 {
                                     true -> j_skip_ws(buf, p + 1),
                                     false -> p
@@ -1924,11 +2365,30 @@ machine load_spec_from_json(
                                 let fk: JsonStr = j_parse_string(buf, pk);
                                 transition fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> fields_step_3(state, pool, slot, buf, pos, p, fk)
+                                }
+
+                                machine fields_step_3(state: @mutable SchedulerState, pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start {
                                         let colon: u64 = j_skip_ws(buf, fk.next_pos);
                                         transition colon < buf.length && buf[colon] == 58u8 {
                                             false -> buf.length,
-                                            true -> {
+                                            true -> fields_step_4(state, pool, slot, buf, pos, p, fk, colon)
+                                        }
+
+                                        machine fields_step_4(state: @mutable SchedulerState, pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64, fk: JsonStr, colon: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 125u8
+                                    requires fk.ok && fk.start <= buf.length && fk.len <= buf.length - fk.start
+                                            requires colon < buf.length && buf[colon] == 58u8 {
                                                 let vp: u64 = j_skip_ws(buf, colon + 1);
                                                 let ks: @[u8] = @buf[fk.start..fk.start + fk.len];
                                                 let nxt: u64 = match j_eq(ks, "id") {
@@ -2107,13 +2567,9 @@ machine load_spec_from_json(
                                                 };
                                                 fields(state, pool, slot, buf, safe_nxt)
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
 
@@ -2147,9 +2603,25 @@ machine load_spec_from_json(
                 let p: u64 = j_skip_ws(buf, pos);
                 transition p < buf.length {
                     false -> p,
-                    true -> {
+                    true -> loop_ah_advance(state, pool, slot, buf, pos, mask, p)
+                }
+
+                machine loop_ah_advance(state: @mutable SchedulerState, pool: @NamePool, slot: u64, buf: @[u8], pos: u64, mask: u8, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length {
                         transition buf[p] == 93u8 {
-                            true -> {
+                            true -> loop_ah_step_2(state, slot, buf, pos, mask, p),
+                            false -> loop_ah_step_3(state, pool, slot, buf, pos, mask, p)
+                        }
+
+                        machine loop_ah_step_2(state: @mutable SchedulerState, slot: u64, buf: @[u8], pos: u64, mask: u8, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] == 93u8 {
                                 match mask != 0 {
                                     true -> {
                                         state.nodes.allowed_host_mask[slot] = mask;
@@ -2157,8 +2629,14 @@ machine load_spec_from_json(
                                     false -> {}
                                 };
                                 p + 1
-                            },
-                            false -> {
+                            }
+
+                        machine loop_ah_step_3(state: @mutable SchedulerState, pool: @NamePool, slot: u64, buf: @[u8], pos: u64, mask: u8, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 93u8 {
                                 let pe: u64 = match buf[p] == 44u8 {
                                     true -> j_skip_ws(buf, p + 1),
                                     false -> p
@@ -2166,7 +2644,16 @@ machine load_spec_from_json(
                                 let s: JsonStr = j_parse_string(buf, pe);
                                 transition s.ok && s.start <= buf.length && s.len <= buf.length - s.start {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> loop_ah_step_4(state, pool, slot, buf, pos, mask, p, s)
+                                }
+
+                                machine loop_ah_step_4(state: @mutable SchedulerState, pool: @NamePool, slot: u64, buf: @[u8], pos: u64, mask: u8, p: u64, s: JsonStr) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 93u8
+                                    requires s.ok && s.start <= buf.length && s.len <= buf.length - s.start {
                                         let hi: u64 = find_host_index(pool, state.hosts.count, @buf[s.start..s.start + s.len]);
                                         let next_mask: u8 = match hi < MAX_HOSTS {
                                             true -> mask | ((1u64 << hi) as u8),
@@ -2174,11 +2661,8 @@ machine load_spec_from_json(
                                         };
                                         loop_ah(state, pool, slot, buf, s.next_pos, next_mask)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
 
@@ -2209,10 +2693,25 @@ machine load_spec_from_json(
                 let p: u64 = j_skip_ws(buf, pos);
                 transition p < buf.length {
                     false -> p,
-                    true -> {
+                    true -> loop_deps_advance(pool, slot, buf, pos, p)
+                }
+
+                machine loop_deps_advance(pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length {
                         transition buf[p] == 93u8 {
                             true -> p + 1,
-                            false -> {
+                            false -> loop_deps_step_2(pool, slot, buf, pos, p)
+                        }
+
+                        machine loop_deps_step_2(pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 93u8 {
                                 let pe: u64 = match buf[p] == 44u8 {
                                     true -> j_skip_ws(buf, p + 1),
                                     false -> p
@@ -2220,7 +2719,16 @@ machine load_spec_from_json(
                                 let s: JsonStr = j_parse_string(buf, pe);
                                 transition s.ok && s.start <= buf.length && s.len <= buf.length - s.start {
                                     false -> buf.length,
-                                    true -> {
+                                    true -> loop_deps_step_3(pool, slot, buf, pos, p, s)
+                                }
+
+                                machine loop_deps_step_3(pool: @mutable NamePool, slot: u64, buf: @[u8], pos: u64, p: u64, s: JsonStr) -> u64
+                requires slot < MAX_NODES && pos <= buf.length
+                ensures result <= buf.length
+                terminates?
+                    requires p < buf.length
+                            requires buf[p] != 93u8
+                                    requires s.ok && s.start <= buf.length && s.len <= buf.length - s.start {
                                         let dc: u64 = pool.dep_count;
                                         match dc < MAX_EDGES {
                                             true -> {
@@ -2239,11 +2747,8 @@ machine load_spec_from_json(
                                         };
                                         loop_deps(pool, slot, buf, s.next_pos)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -2269,18 +2774,35 @@ machine read_stdin_all(
         reaches |process_authority|::StandardInput {
         transition offset < JSON_IN_CAP {
             false -> offset,
-            true -> {
-                match blocks? |console|::Console::read_stdin_bytes(@mutable buf[offset..JSON_IN_CAP]) {
-                    |fs|::IoResult::Ok { count } -> {
+            true -> blocks? loop_read_advance(buf, offset)
+        }
+
+        machine loop_read_advance(buf: @mutable [u8; 32768], offset: u64) -> u64
+        requires offset <= JSON_IN_CAP
+        ensures result <= JSON_IN_CAP
+        blocks?
+        terminates?
+        reaches |process_authority|::StandardInput
+            requires offset < JSON_IN_CAP {
+                let selected_branch: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable buf[offset..JSON_IN_CAP]);
+                transition selected_branch {
+                    |fs|::IoResult::Ok { count } -> blocks? loop_read_step_2(buf, offset, count),
+                    _ -> offset
+                }
+
+                machine loop_read_step_2(buf: @mutable [u8; 32768], offset: u64, count: u64) -> u64
+        requires offset <= JSON_IN_CAP
+        ensures result <= JSON_IN_CAP
+        blocks?
+        terminates?
+        reaches |process_authority|::StandardInput
+            requires offset < JSON_IN_CAP {
                         transition count > 0 && count <= JSON_IN_CAP - offset {
                             true -> blocks? loop_read(buf, offset + count),
                             false -> offset
                         }
-                    },
-                    _ -> offset
-                }
+                    }
             }
-        }
     }
 }
 

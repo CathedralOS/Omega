@@ -4,13 +4,14 @@ machine copy_at(source: @[u8], output: @mutable [u8], position: u64) -> u8
     42u8
 }
 machine write(source: @[u8], output: @mutable [u8], layout: Layout, length: u64) -> u8 {
-    match layout.size > output.length || layout.offset > output.length - layout.size {
+    let outcome: u8 = match layout.size > output.length || layout.offset > output.length - layout.size {
         true -> 0u8,
         false -> match length >= layout.size && length <= source.length {
             true -> copy_at(@source[0..length], output, layout.offset),
             false -> 0u8
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable source: [u8; 8];

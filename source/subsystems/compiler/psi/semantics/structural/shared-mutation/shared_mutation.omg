@@ -69,7 +69,7 @@ machine max_mut(
     left_mutation: u8,
     right_mutation: u8
 ) -> u8 {
-    match left_mutation >= right_mutation {
+    transition left_mutation >= right_mutation {
         true -> left_mutation,
         false -> right_mutation
     }
@@ -78,29 +78,31 @@ machine max_mut(
 machine done_mark_for_mutation(
     mutation: u8
 ) -> u8 {
-    transition mutation == MUT_NONE {
+    let outcome: u8 = match mutation == MUT_NONE {
         true -> MUT_MARK_DONE_NONE,
         false -> {
-            transition mutation == MUT_INLINE {
+            match mutation == MUT_INLINE {
                 true -> MUT_MARK_DONE_INLINE,
                 false -> MUT_MARK_DONE_UNBOUNDED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cached_mutation_from_mark(
     mark: u8
 ) -> u8 {
-    transition mark == MUT_MARK_DONE_NONE {
+    let outcome: u8 = match mark == MUT_MARK_DONE_NONE {
         true -> MUT_NONE,
         false -> {
-            transition mark == MUT_MARK_DONE_INLINE {
+            match mark == MUT_MARK_DONE_INLINE {
                 true -> MUT_INLINE,
                 false -> MUT_UNBOUNDED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_mutation_marks(
@@ -110,14 +112,15 @@ machine clear_mutation_marks(
 )
     requires mark_cursor <= types_len
     requires types_len <= state_marks.length
-    terminates by types_len - mark_cursor {
-    transition mark_cursor == types_len {
+    terminates by types_len - mark_cursor
+{
+    match mark_cursor == types_len {
         true -> {},
         false -> {
             state_marks[mark_cursor] = MUT_MARK_UNVISITED;
             clear_mutation_marks(state_marks, mark_cursor + 1u64, types_len)
         }
-    }
+    };
 }
 
 machine find_first_type_step(
@@ -128,33 +131,35 @@ machine find_first_type_step(
 ) -> u64
     requires type_cursor <= types_len
     requires types_len <= types.length
-    terminates by types_len - type_cursor {
-    transition type_cursor == types_len {
+    terminates by types_len - type_cursor
+{
+    let outcome: u64 = match type_cursor == types_len {
         true -> types_len,
         false -> {
-            transition types[type_cursor].type_id == target_type_id {
+            match types[type_cursor].type_id == target_type_id {
                 true -> type_cursor,
                 false -> find_first_type_step(types, type_cursor + 1u64, types_len, target_type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Returns 0/1/2 for leaf shapes, or 3 when composite traversal is needed.
 machine leaf_type_mutation(
     type_row: SharedMutTypeRow
 ) -> u8 {
-    transition type_row.shape == SM_SHAPE_OPAQUE || type_row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || type_row.shape == SM_SHAPE_REF_OTHER || type_row.shape == SM_SHAPE_ELEMENT_VIEW_WRITABLE
-            || type_row.shape > SM_SHAPE_ELEMENT_VIEW_WRITABLE {
+    let outcome: u8 = match type_row.shape == SM_SHAPE_OPAQUE || type_row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || type_row.shape == SM_SHAPE_REF_OTHER
+            || type_row.shape == SM_SHAPE_ELEMENT_VIEW_WRITABLE || type_row.shape > SM_SHAPE_ELEMENT_VIEW_WRITABLE {
         true -> MUT_UNBOUNDED,
         false -> {
-            transition type_row.shape == SM_SHAPE_PRIMITIVE_SCALAR || type_row.shape == SM_SHAPE_BYTE_SEQ_SHARED {
+            match type_row.shape == SM_SHAPE_PRIMITIVE_SCALAR || type_row.shape == SM_SHAPE_BYTE_SEQ_SHARED {
                 true -> MUT_NONE,
                 false -> {
-                    transition type_row.shape == SM_SHAPE_ATOMIC_CELL {
+                    match type_row.shape == SM_SHAPE_ATOMIC_CELL {
                         true -> MUT_INLINE,
                         false -> {
-                            transition type_row.shape == SM_SHAPE_FIXED_ARRAY && type_row.array_len_zero {
+                            match type_row.shape == SM_SHAPE_FIXED_ARRAY && type_row.array_len_zero {
                                 true -> MUT_NONE,
                                 false -> 3u8
                             }
@@ -163,7 +168,8 @@ machine leaf_type_mutation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_composite_frame(
@@ -173,8 +179,9 @@ machine push_composite_frame(
     frames: @mutable [MutFrame],
     stack_depth: u64
 ) -> PushFrameOutcome
-    requires stack_depth < frames.length {
-    transition type_row.shape == SM_SHAPE_REF_SHARED || type_row.shape == SM_SHAPE_ELEMENT_VIEW {
+    requires stack_depth < frames.length
+{
+    let outcome: PushFrameOutcome = match type_row.shape == SM_SHAPE_REF_SHARED || type_row.shape == SM_SHAPE_ELEMENT_VIEW {
         true -> {
             frames[stack_depth] = MutFrame {
                 type_id: type_row.type_id,
@@ -190,7 +197,7 @@ machine push_composite_frame(
             PushFrameOutcome { ok: true, edges: 1u64 }
         },
         false -> {
-            transition type_row.shape == SM_SHAPE_FIXED_ARRAY {
+            match type_row.shape == SM_SHAPE_FIXED_ARRAY {
                 true -> {
                     frames[stack_depth] = MutFrame {
                         type_id: type_row.type_id,
@@ -206,10 +213,10 @@ machine push_composite_frame(
                     PushFrameOutcome { ok: true, edges: 1u64 }
                 },
                 false -> {
-                    transition type_row.shape == SM_SHAPE_COMPOSITE && type_row.fields_start <= fields_len_cap {
+                    match type_row.shape == SM_SHAPE_COMPOSITE && type_row.fields_start <= fields_len_cap {
                         false -> PushFrameOutcome { ok: false, edges: 0u64 },
                         true -> {
-                            transition type_row.fields_len <= fields_len_cap - type_row.fields_start {
+                            match type_row.fields_len <= fields_len_cap - type_row.fields_start {
                                 false -> PushFrameOutcome { ok: false, edges: 0u64 },
                                 true -> {
                                     frames[stack_depth] = MutFrame {
@@ -231,7 +238,8 @@ machine push_composite_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_frame_result(
@@ -260,7 +268,8 @@ machine mut_step_done(
     ensures result.next_depth == 0u64
     ensures result.next_phase == 0u64
     ensures result.next_edges == 0u64
-    ensures result.next_pushes == 0u64 {
+    ensures result.next_pushes == 0u64
+{
     MutChildStep {
         done: true,
         result: result,
@@ -292,9 +301,10 @@ machine visit_mut_child(
     ensures result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_MUT_FRAMES
     ensures result.next_phase <= 1u64
     ensures result.next_edges <= MAX_UNBOUNDED_MUT_EDGES
-    ensures result.next_pushes <= MAX_UNBOUNDED_MUT_PUSHES {
+    ensures result.next_pushes <= MAX_UNBOUNDED_MUT_PUSHES
+{
     let child_position: u64 = find_first_type_step(types, 0u64, types_len, child_type_id);
-    match child_position < types_len {
+    let outcome: MutChildStep = match child_position < types_len {
         false -> mut_step_done(MUT_UNBOUNDED),
         true -> {
             let child_mark: u8 = state_marks[child_position];
@@ -363,7 +373,8 @@ machine visit_mut_child(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mut_dfs_step(
@@ -385,8 +396,9 @@ machine mut_dfs_step(
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_MUT_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_MUT_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
-    transition stack_depth == 0u64 {
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
+{
+    let outcome: u8 = match stack_depth == 0u64 {
         true -> child_result,
         false -> {
             let cur_measure: u64 = 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase;
@@ -562,7 +574,8 @@ machine mut_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shared_mutation` for a structural type ID using caller-owned scratch
@@ -575,23 +588,24 @@ public machine shared_mutation_for_type_with_scratch(
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length {
+    requires types_len <= types.length
+{
     let root_position: u64 = find_first_type_step(types, 0u64, types_len, root_type_id);
-    transition root_position < types_len {
+    let outcome: u8 = match root_position < types_len {
         false -> MUT_UNBOUNDED,
         true -> {
             let root_row: SharedMutTypeRow = types[root_position];
             let leaf: u8 = leaf_type_mutation(root_row);
-            transition leaf < 3u8 {
+            match leaf < 3u8 {
                 true -> leaf,
                 false -> {
-                    transition frames.length > 0u64 && state_marks.length >= types_len {
+                    match frames.length > 0u64 && state_marks.length >= types_len {
                         false -> MUT_UNBOUNDED,
                         true -> {
                             clear_mutation_marks(state_marks, 0u64, types_len);
                             let push_outcome: PushFrameOutcome = push_composite_frame(root_row, root_position, fields.length, frames, 0u64);
                             let pushed_edge_count: u64 = push_outcome.edges;
-                            transition push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES {
+                            match push_outcome.ok && pushed_edge_count <= MAX_UNBOUNDED_MUT_EDGES {
                                 false -> MUT_UNBOUNDED,
                                 true -> {
                                     state_marks[root_position] = MUT_MARK_ACTIVE;
@@ -607,7 +621,8 @@ public machine shared_mutation_for_type_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `field_mutation` for a direct field row using caller-owned scratch slices.
@@ -619,19 +634,21 @@ public machine shared_mutation_for_field_with_scratch(
     frames: @mutable [MutFrame],
     state_marks: @mutable [u8]
 ) -> u8
-    requires types_len <= types.length {
-    transition field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
+    requires types_len <= types.length
+{
+    let outcome: u8 = match field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
         true -> MUT_NONE,
         false -> {
-            transition field.kind == SM_FIELD_ATOMIC || field.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER {
+            match field.kind == SM_FIELD_ATOMIC || field.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER {
                 true -> MUT_INLINE,
                 false -> {
-                    transition field.kind == SM_FIELD_STRUCTURAL {
+                    match field.kind == SM_FIELD_STRUCTURAL {
                         true -> shared_mutation_for_type_with_scratch(types, types_len, fields, field.structural_type_id, frames, state_marks),
                         false -> MUT_UNBOUNDED
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

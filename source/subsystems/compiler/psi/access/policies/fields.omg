@@ -34,21 +34,24 @@ public data AtomicPermissions [copy] {
 
 public machine atomic_perms_empty(
 ) -> AtomicPermissions
-    reaches none {
+    reaches none
+{
     AtomicPermissions { mask: 0u16 }
 }
 
 public machine atomic_perms_from_mask(
     mask: u16
 ) -> AtomicPermissions
-    reaches none {
+    reaches none
+{
     AtomicPermissions { mask: mask & AP_ALL_BITS_MASK }
 }
 
 public machine atomic_perms_any(
     perms: AtomicPermissions
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (perms.mask & AP_ALL_BITS_MASK) != 0u16
 }
 
@@ -56,7 +59,8 @@ public machine atomic_perms_contains(
     granted: AtomicPermissions,
     required: AtomicPermissions
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let group: u16 = granted.mask & AP_ALL_BITS_MASK;
     let range_value: u16 = required.mask & AP_ALL_BITS_MASK;
     (range_value & ~group) == 0u16
@@ -67,7 +71,8 @@ public machine atomic_perms_cmp(
     left: AtomicPermissions,
     right: AtomicPermissions
 ) -> u8
-    reaches none {
+    reaches none
+{
     cmp_bit(left.mask & AP_ALL_BITS_MASK, right.mask & AP_ALL_BITS_MASK, 0u16)
 
     machine cmp_bit(
@@ -77,19 +82,21 @@ public machine atomic_perms_cmp(
     ) -> u8
         requires bit <= 12u16
         reaches none
-        terminates by 12u16 - bit {
-        transition bit >= 12u16 {
+        terminates by 12u16 - bit
+    {
+        let outcome: u8 = match bit >= 12u16 {
             true -> 1u8,
             _ -> {
                 let ab: u16 = (am >> bit) & 1u16;
                 let bb: u16 = (bm >> bit) & 1u16;
-                transition {
+                match {
                     ab < bb -> 0u8,
                     ab > bb -> 2u8,
                     _ -> cmp_bit(am, bm, bit + 1u16)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -110,7 +117,8 @@ public data SupplyRequirements [copy] {
 public machine stable_perms_supply_requirements(
     perms: StablePermissions
 ) -> SupplyRequirements
-    reaches none {
+    reaches none
+{
     let transfer: bool8 = perms.take || perms.swap;
     SupplyRequirements {
         needs_read: perms.read || transfer,
@@ -121,7 +129,8 @@ public machine stable_perms_supply_requirements(
 public machine stable_perms_operation_count(
     perms: StablePermissions
 ) -> u64
-    reaches none {
+    reaches none
+{
     let c0: u64 = match perms.read {
         true -> 1u64,
         _ -> 0u64
@@ -154,14 +163,16 @@ public data AccessPermissions [copy] {
 public machine access_perms_any(
     perms: AccessPermissions
 ) -> bool8
-    reaches none {
+    reaches none
+{
     perms.read || perms.take || perms.write || perms.swap || atomic_perms_any(perms.atomic)
 }
 
 public machine access_perms_ordinary(
     perms: AccessPermissions
 ) -> StablePermissions
-    reaches none {
+    reaches none
+{
     StablePermissions {
         read: perms.read,
         take: perms.take,
@@ -174,7 +185,8 @@ public machine access_perms_cmp(
     left: AccessPermissions,
     right: AccessPermissions
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         !left.read && right.read -> 0u8,
         left.read && !right.read -> 2u8,

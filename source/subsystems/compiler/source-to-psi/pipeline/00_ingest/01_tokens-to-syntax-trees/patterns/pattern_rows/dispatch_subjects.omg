@@ -49,7 +49,7 @@ public machine accept_dispatch_subject(
     generation: u32
 ) -> SubjectStep {
     let end: u64 = (frame.cursor.end as u64);
-    transition {
+    let outcome: SubjectStep = match {
         value.arena_index == 0u32 || next_pos <= frame.cursor.pos || next_pos > end || end > stream.token_len || end > |tokens|::COMPACT_MAX_TOKENS ->
             SubjectStep::ExpectedSubject { pos: (frame.cursor.pos as u64) },
         !frame.list && next_pos != end -> SubjectStep::ExpectedSubject { pos: next_pos },
@@ -69,7 +69,7 @@ public machine accept_dispatch_subject(
             let closes: bool8 = tail.pos < end && (tail.pos as u64) < |tokens|::stream_kinds_len(stream) && |tokens|::stream_kind(stream, tail.pos as u64) == |input|::PUNCT_RIGHT_PAREN;
             pending[frame.count] = value;
             let count: u64 = frame.count + 1u64;
-            transition {
+            match {
                 !closes && comma ->
                     SubjectStep::Expression {
                         frame: SubjectFrame { cursor: tail, list: true, count: count },
@@ -78,14 +78,15 @@ public machine accept_dispatch_subject(
                 !closes -> SubjectStep::ExpectedRightParen { pos: (tail.pos as u64) },
                 _ -> {
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, tail);
-                    transition after.pos == end {
+                    match after.pos == end {
                         true -> publish(@pending[..count], captures, used, generation, end),
                         false -> SubjectStep::ExpectedSubject { pos: (after.pos as u64) }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -95,11 +96,12 @@ machine publish(
     generation: u32,
     end: u64
 ) -> SubjectStep {
-    transition (used as u64) <= captures.length && subjects.length <= captures.length - (used as u64) && subjects.length <= 4294967295u64 - (used as u64) {
+    let outcome: SubjectStep = match (used as u64) <= captures.length && subjects.length <= captures.length - (used as u64) && subjects.length <= 4294967295u64 - (used as u64) {
         true -> SubjectStep::Ready {
                 captures: |values|::insert_transition_subjects(captures, used, generation, subjects),
                 block_pos: end
             },
         false -> SubjectStep::Full
-    }
+    };
+    outcome
 }

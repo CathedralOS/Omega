@@ -77,7 +77,7 @@ machine sysreg_is_writable(
 machine classify_catalog_tag(
     tag: u16
 ) -> CatalogInfo {
-    transition {
+    let outcome: CatalogInfo = match {
         tag >= 0x0700u16 && tag <= 0x07ffu16 -> CatalogInfo {
                 known: true,
                 requires_service: true,
@@ -145,7 +145,7 @@ machine classify_catalog_tag(
         _ -> {
             let hi: u16 = tag >> 8u16;
             let lo: u8 = (tag & 0x00ffu16) as u8;
-            transition {
+            match {
                 lo <= SYSREG_CR4 && hi == 0u16 ->
                     CatalogInfo {
                         known: true,
@@ -168,7 +168,8 @@ machine classify_catalog_tag(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_unit_result(
@@ -206,7 +207,7 @@ machine finish_register_result(
         catalog_tag == TAG_PORT_READ32 -> is_unsigned_result(site, 32u16),
         _ -> is_unit_result(site)
     };
-    match result_ok {
+    transition result_ok {
         true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
         false -> malformed
     }
@@ -217,7 +218,7 @@ machine validate_one_value_operand(
     catalog_tag: u16,
     operand_id: u64
 ) -> bool8 {
-    match {
+    transition {
         catalog_tag == TAG_PORT_READ || catalog_tag == TAG_PORT_READ16 || catalog_tag == TAG_PORT_READ32 -> has_unsigned_scalar(vm, operand_id, 16u16),
         catalog_tag == TAG_MSR_READ -> has_unsigned_scalar(vm, operand_id, 32u16),
         catalog_tag >= 0x0100u16 && catalog_tag <= (0x0100u16 | (SYSREG_CR4 as u16)) -> has_unsigned_scalar(vm, operand_id, 64u16),
@@ -231,13 +232,14 @@ machine validate_two_value_operands(
     first_id: u64,
     second_id: u64
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         catalog_tag == TAG_PORT_WRITE -> has_unsigned_scalar(vm, first_id, 16u16) && has_unsigned_scalar(vm, second_id, 8u16),
         catalog_tag == TAG_PORT_WRITE16 -> has_unsigned_scalar(vm, first_id, 16u16) && has_unsigned_scalar(vm, second_id, 16u16),
         catalog_tag == TAG_PORT_WRITE32 -> has_unsigned_scalar(vm, first_id, 16u16) && has_unsigned_scalar(vm, second_id, 32u16),
         catalog_tag == TAG_MSR_WRITE -> has_unsigned_scalar(vm, first_id, 32u16) && has_unsigned_scalar(vm, second_id, 64u16),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine exec_register_operands(
@@ -251,9 +253,9 @@ machine exec_register_operands(
     operand_shape: u8
 ) -> |eng|::OpOutcome {
     let malformed: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::Malformed { code: 121u8 });
-    transition {
+    let outcome: |eng|::OpOutcome = match {
         operand_shape == SHAPE_NONE -> {
-            transition reader.offset != site.payload_end {
+            match reader.offset != site.payload_end {
                 true -> malformed,
                 false ->
                     match catalog_tag == TAG_CPU_PAUSE {
@@ -268,7 +270,7 @@ machine exec_register_operands(
         },
         operand_shape == SHAPE_PREFETCH_SOURCE -> {
             let source_place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition source_place.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) && |st|::frame_get_place(
+            match source_place.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) && |st|::frame_get_place(
                     vm,
                     source_place.value
                 ).found {
@@ -278,11 +280,7 @@ machine exec_register_operands(
         },
         operand_shape == SHAPE_ONE_VALUE -> {
             let first_arg: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition first_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && validate_one_value_operand(
-                    vm,
-                    catalog_tag,
-                    first_arg.value
-                ) {
+            match first_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && validate_one_value_operand(vm, catalog_tag, first_arg.value) {
                 true -> finish_register_result(site, catalog_tag),
                 false -> malformed
             }
@@ -293,7 +291,7 @@ machine exec_register_operands(
                 true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: first_arg.status, value: 0u64 }
             };
-            transition second_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && validate_two_value_operands(
+            match second_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && validate_two_value_operands(
                     vm,
                     catalog_tag,
                     first_arg.value,
@@ -312,7 +310,7 @@ machine exec_register_operands(
             let machine_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
             let count: u64 = summary.counts.machine_count;
             let machine_ok: bool8 = count <= machine_rows.length && |st|::find_machine_index(@machine_rows[..count], target_arg.value).found;
-            transition target_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) && has_unsigned_scalar(
+            match target_arg.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) && has_unsigned_scalar(
                     vm,
                     index_arg.value,
                     32u16
@@ -322,7 +320,8 @@ machine exec_register_operands(
             }
         },
         _ -> malformed
-    }
+    };
+    outcome
 }
 
 // Tag 36: PortWrite { service: Id, port: U16, value: U8 }.
@@ -340,10 +339,11 @@ machine exec_port_write(
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: port.status, value: 0u8 }
     };
-    match byte_value.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) {
+    let outcome: |eng|::OpOutcome = match byte_value.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unit_result(site) {
         true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 36u8 })
-    }
+    };
+    outcome
 }
 
 // Tags 121 (with service) and 126 (without service): RegisterAccess.
@@ -365,16 +365,17 @@ machine exec_register_access(
         true -> |wire|::read_u16(reader, semantic),
         false -> |wire|::ReadU16Result { status: service_status, value: 0u16 }
     };
-    transition catalog_tag.status != |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match catalog_tag.status != |codec|::CODEC_OK {
         true -> malformed,
         false -> {
             let info: CatalogInfo = classify_catalog_tag(catalog_tag.value);
-            transition !info.known || info.requires_service != requires_service || info.descriptor_table {
+            match !info.known || info.requires_service != requires_service || info.descriptor_table {
                 true -> malformed,
                 false -> exec_register_operands(reader, semantic, summary, catalog_bufs, vm, site, catalog_tag.value, info.operand_shape)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tag 133: GlobalDescriptorTable { service: Id, operation: Store(0)|Load(1), source: Argument }.
@@ -391,7 +392,7 @@ machine exec_global_descriptor_table(
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: service.status, value: 0u8 }
     };
-    transition action.status != |codec|::CODEC_OK || action.value > 1u8 || !is_unit_result(site) {
+    let outcome: |eng|::OpOutcome = match action.status != |codec|::CODEC_OK || action.value > 1u8 || !is_unit_result(site) {
         true -> malformed,
         false -> {
             let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
@@ -401,7 +402,8 @@ machine exec_global_descriptor_table(
                 false -> malformed
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tag 134: ActivateTaskRegister { service: Id, entries: U16, gdt: Argument, task_state: Argument, selector: Id, scratch: Argument }.
@@ -418,7 +420,7 @@ machine exec_activate_task_register(
         true -> |wire|::read_u16(reader, semantic),
         false -> |wire|::ReadU16Result { status: service.status, value: 0u16 }
     };
-    transition entries.status != |codec|::CODEC_OK || !is_unsigned_result(site, 8u16) {
+    let outcome: |eng|::OpOutcome = match entries.status != |codec|::CODEC_OK || !is_unsigned_result(site, 8u16) {
         true -> malformed,
         false -> {
             let gdt_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
@@ -440,7 +442,8 @@ machine exec_activate_task_register(
                 false -> malformed
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tag 135: ReadTaskRegister { service: Id }.
@@ -450,10 +453,11 @@ machine exec_read_task_register(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let service: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    match service.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unsigned_result(site, 16u16) {
+    let outcome: |eng|::OpOutcome = match service.status == |codec|::CODEC_OK && reader.offset == site.payload_end && is_unsigned_result(site, 16u16) {
         true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 135u8 })
-    }
+    };
+    outcome
 }
 
 // Tag 136: ReloadSegmentDescriptors { service: Id, entries: U16, kind: Code(0)|Data(1), gdt: Argument, selector: Id, scratch: Argument }.
@@ -474,7 +478,7 @@ machine exec_reload_segment_descriptors(
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: entries.status, value: 0u8 }
     };
-    transition reload_kind.status != |codec|::CODEC_OK || reload_kind.value > 1u8 || !is_unsigned_result(site, 8u16) {
+    let outcome: |eng|::OpOutcome = match reload_kind.status != |codec|::CODEC_OK || reload_kind.value > 1u8 || !is_unsigned_result(site, 8u16) {
         true -> malformed,
         false -> {
             let gdt_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
@@ -492,7 +496,8 @@ machine exec_reload_segment_descriptors(
                 false -> malformed
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tag 137: ReadSegmentSelector { service: Id, register: Code(0)..=Gs(5) }.
@@ -506,8 +511,10 @@ machine exec_read_segment_selector(
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: service.status, value: 0u8 }
     };
-    match register_tag.status == |codec|::CODEC_OK && register_tag.value <= 5u8 && reader.offset == site.payload_end && is_unsigned_result(site, 16u16) {
+    let outcome: |eng|::OpOutcome = match register_tag.status == |codec|::CODEC_OK && register_tag.value <= 5u8 && reader.offset == site.payload_end
+            && is_unsigned_result(site, 16u16) {
         true -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 137u8 })
-    }
+    };
+    outcome
 }

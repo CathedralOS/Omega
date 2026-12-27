@@ -14,5 +14,5 @@ machine bad_nested_unguarded_lit(src: SpanSlice) -> Out
 
 public machine main() -> u8 {
     let r: Out = bad_nested_unguarded_lit(SpanSlice { start: 0u64, len: 0u64 });
-    match r.span.len == 0u64 { true -> 42u8, false -> 1u8 }
+    transition r.span.len == 0u64 { true -> 42u8, false -> 1u8 }
 }

@@ -78,7 +78,8 @@ const WORD_NOP: u32 = 3573751839u32; // 0xd503_201f
 machine fail_at(
     position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == position {
+    ensures result.next_len == position
+{
     |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
@@ -88,8 +89,9 @@ machine push_word(
     word: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    match output.length >= 4u64 && position <= output.length - 4u64 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
             output[position] = bytes[0u64];
@@ -99,7 +101,8 @@ machine push_word(
             |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
         _ -> fail_at(position)
-    }
+    };
+    outcome
 }
 
 machine push_word_2(
@@ -109,9 +112,10 @@ machine push_word_2(
     word1: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let step0: |io|::AppendBytesResult = push_word(output, position, word0);
-    match step0.ok && step0.next_len <= output.length {
+    transition step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word1),
         _ -> fail_at(position)
     }
@@ -125,9 +129,10 @@ machine push_word_3(
     word2: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let step0: |io|::AppendBytesResult = push_word_2(output, position, word0, word1);
-    match step0.ok && step0.next_len <= output.length {
+    transition step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word2),
         _ -> fail_at(position)
     }
@@ -142,9 +147,10 @@ machine push_word_4(
     word3: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let step0: |io|::AppendBytesResult = push_word_2(output, position, word0, word1);
-    match step0.ok && step0.next_len <= output.length {
+    transition step0.ok && step0.next_len <= output.length {
         true -> push_word_2(output, step0.next_len, word2, word3),
         _ -> fail_at(position)
     }
@@ -160,9 +166,10 @@ machine push_word_5(
     word4: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let step0: |io|::AppendBytesResult = push_word_4(output, position, word0, word1, word2, word3);
-    match step0.ok && step0.next_len <= output.length {
+    transition step0.ok && step0.next_len <= output.length {
         true -> push_word(output, step0.next_len, word4),
         _ -> fail_at(position)
     }
@@ -172,7 +179,8 @@ machine ldr_q(
     vec_reg: u32,
     base_gpr: u8
 ) -> u32
-    requires vec_reg < 32u32 && base_gpr <= 30u8 {
+    requires vec_reg < 32u32 && base_gpr <= 30u8
+{
     WORD_LDR_Q0 | ((base_gpr as u32) << 5u32) | vec_reg
 }
 
@@ -180,7 +188,8 @@ machine str_q(
     vec_reg: u32,
     base_gpr: u8
 ) -> u32
-    requires vec_reg < 32u32 && base_gpr <= 30u8 {
+    requires vec_reg < 32u32 && base_gpr <= 30u8
+{
     WORD_STR_Q0 | ((base_gpr as u32) << 5u32) | vec_reg
 }
 
@@ -195,8 +204,9 @@ public machine encode_packed_mem_align_right_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match byte_count < 16u8 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    transition byte_count < 16u8 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         true ->
             |pn|::encode_packed_mem_binary_16(
                 1845493792u32 | ((byte_count as u32) << 11u32), // 0x6e00_0020 ext v0.16b, v1.16b, v0.16b, #count
@@ -220,12 +230,13 @@ public machine encode_packed_mem_movemask(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match lane_kind <= |pn|::MOVEMASK_U64X2 && source_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match lane_kind <= |pn|::MOVEMASK_U64X2 && source_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 {
         true -> {
             let scratch: u32 = scratch_gpr as u32;
             let store_word: u32 = WORD_STR_S0 | ((destination_pointer as u32) << 5u32);
-            transition {
+            match {
                 lane_kind == |pn|::MOVEMASK_U8X16 -> {
                     let s0: |io|::AppendBytesResult = push_word_4(
                         output,
@@ -322,7 +333,8 @@ public machine encode_packed_mem_movemask(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -337,10 +349,12 @@ public machine encode_packed_mem_ternary_16(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match operation_kind <= MEM_TERNARY_BIT_SELECT_F32X4 && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_c <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match operation_kind <= MEM_TERNARY_BIT_SELECT_F32X4 && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_c <= 30u8
+            && destination_pointer <= 30u8 {
         true -> {
-            transition {
+            match {
                 operation_kind == MEM_TERNARY_TABLE_LOOKUP_2_U8X16 ->
                     push_word_5(
                         output,
@@ -384,7 +398,8 @@ public machine encode_packed_mem_ternary_16(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -398,10 +413,12 @@ public machine encode_packed_mem_binary_multi(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match operation_kind <= MEM_BINARY_CLMUL_STEP_U64X2 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match operation_kind <= MEM_BINARY_CLMUL_STEP_U64X2 && left_pointer <= 30u8 && right_pointer <= 30u8
+            && destination_pointer <= 30u8 {
         true -> {
-            transition {
+            match {
                 operation_kind == MEM_BINARY_PACK_I32X4_PAIR_SAT ->
                     push_word_5(
                         output,
@@ -491,7 +508,8 @@ public machine encode_packed_mem_binary_multi(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -528,8 +546,9 @@ public machine encode_packed_mem_interleave(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match operation_kind <= MEM_INTERLEAVE_INTERLEAVE_4_U8X8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match operation_kind <= MEM_INTERLEAVE_INTERLEAVE_4_U8X8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true ->
             push_word_2(
                 output,
@@ -538,7 +557,8 @@ public machine encode_packed_mem_interleave(
                 interleave_store_op(operation_kind) | ((destination_pointer as u32) << 5u32)
             ),
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -565,7 +585,8 @@ public machine append_mixed_dot_words(
         && scratch_high < 32u8
         && scratch_signed < 32u8
         && position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let s0: |io|::AppendBytesResult = push_word_4(
         output,
         position,
@@ -574,7 +595,7 @@ public machine append_mixed_dot_words(
         |pn|::word_neon_rrr(1314954240u32, scratch_low, scratch_low, scratch_signed), // 0x4e60_9c00 mul
         |pn|::word_neon_rr(1862837248u32, scratch_high, vec_a) // 0x6f08_a400 uxtl2
     );
-    match s0.ok && s0.next_len <= output.length {
+    let outcome: |io|::AppendBytesResult = match s0.ok && s0.next_len <= output.length {
         true -> {
             let s1: |io|::AppendBytesResult = push_word_4(
                 output,
@@ -596,7 +617,8 @@ public machine append_mixed_dot_words(
             }
         },
         _ -> fail_at(position)
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_dot_add(
@@ -608,10 +630,12 @@ public machine encode_packed_mem_dot_add(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match dot_kind <= MEM_DOT_ADD_MIXED_UNSIGNED_SIGNED && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_acc <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match dot_kind <= MEM_DOT_ADD_MIXED_UNSIGNED_SIGNED && pointer_a <= 30u8 && pointer_b <= 30u8 && pointer_acc <= 30u8
+            && destination_pointer <= 30u8 {
         true -> {
-            transition {
+            match {
                 dot_kind == MEM_DOT_ADD_MIXED_UNSIGNED_SIGNED -> {
                     match variant == 0u8 {
                         true -> {
@@ -692,7 +716,8 @@ public machine encode_packed_mem_dot_add(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -706,8 +731,9 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match pattern <= |pn|::FAST_HI_PAIR_DUP_HI && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match pattern <= |pn|::FAST_HI_PAIR_DUP_HI && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let s0: |io|::AppendBytesResult = push_word_2(output, 0u64, ldr_q(0u32, left_pointer), ldr_q(1u32, right_pointer));
             match s0.ok && s0.next_len <= output.length {
@@ -722,7 +748,8 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 machine append_mem_shuffle_general_loop(
@@ -733,8 +760,9 @@ machine append_mem_shuffle_general_loop(
 ) -> |io|::AppendBytesResult
     requires lanes.length >= 8u64 && lane_index <= 8u64 && position <= output.length
     ensures result.next_len <= output.length
-    terminates by 8u64 - lane_index {
-    match lane_index < 8u64 {
+    terminates by 8u64 - lane_index
+{
+    let outcome: |io|::AppendBytesResult = match lane_index < 8u64 {
         false -> |io|::AppendBytesResult { ok: true, next_len: position },
         true -> {
             let source_lane: u8 = lanes[lane_index];
@@ -756,7 +784,8 @@ machine append_mem_shuffle_general_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shuffle_general_i16x8(
@@ -767,10 +796,11 @@ public machine encode_packed_mem_shuffle_general_i16x8(
     scratch_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let gprs_valid: bool8 = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8
         && scratch_gpr != left_pointer && scratch_gpr != right_pointer && scratch_gpr != destination_pointer;
-    match gprs_valid {
+    let outcome: |io|::AppendBytesResult = match gprs_valid {
         true -> {
             let s0: |io|::AppendBytesResult = push_word_2(output, 0u64, ldr_q(0u32, left_pointer), ldr_q(1u32, right_pointer));
             match s0.ok && s0.next_len <= output.length {
@@ -785,7 +815,8 @@ public machine encode_packed_mem_shuffle_general_i16x8(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 machine append_shuffle_u32x4_at(
@@ -796,14 +827,15 @@ machine append_shuffle_u32x4_at(
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires destination_vec < 32u8 && source_vec < 32u8 && position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let lane0: u32 = (control & 3u8) as u32;
     let lane1: u32 = ((control >> 2u8) & 3u8) as u32;
     let lane2: u32 = ((control >> 4u8) & 3u8) as u32;
     let lane3: u32 = ((control >> 6u8) & 3u8) as u32;
     let d32: u32 = destination_vec as u32;
     let s32: u32 = source_vec as u32;
-    transition {
+    let outcome: |io|::AppendBytesResult = match {
         lane0 == lane1 && lane1 == lane2 && lane2 == lane3 -> push_word(output, position, 1308886016u32 | (lane0 << 19u32) | (s32 << 5u32) | d32),
         control == 68u8 -> push_word(output, position, 1309148160u32 | (s32 << 5u32) | d32),
         control == 238u8 -> push_word(output, position, 1310196736u32 | (s32 << 5u32) | d32),
@@ -820,7 +852,8 @@ machine append_shuffle_u32x4_at(
                 1845756928u32 | (2u32 << 19u32) | (lane2 << 13u32) | (s32 << 5u32) | d32,
                 1845756928u32 | (3u32 << 19u32) | (lane3 << 13u32) | (s32 << 5u32) | d32
             )
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shuffle_u32x4(
@@ -829,8 +862,9 @@ public machine encode_packed_mem_shuffle_u32x4(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match source_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let s0: |io|::AppendBytesResult = push_word(output, 0u64, ldr_q(0u32, source_pointer));
             match s0.ok && s0.next_len <= output.length {
@@ -845,7 +879,8 @@ public machine encode_packed_mem_shuffle_u32x4(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -895,7 +930,7 @@ machine resolve_unary_mem_spec(
     operation_kind: u8,
     shift_count: u8
 ) -> UnaryMemSpec {
-    transition {
+    let outcome: UnaryMemSpec = match {
         operation_kind == MEM_UNARY_ABS_I16X8 -> unary_spec_1(WORD_LDR_Q0, 1314961408u32, WORD_STR_Q0), // 0x4e60_b800
         operation_kind == MEM_UNARY_ABS_I8X16 -> unary_spec_1(WORD_LDR_Q0, 1310767104u32, WORD_STR_Q0), // 0x4e20_b800
         operation_kind == MEM_UNARY_ABS_I32X4 -> unary_spec_1(WORD_LDR_Q0, 1319155712u32, WORD_STR_Q0), // 0x4ea0_b800
@@ -905,56 +940,56 @@ machine resolve_unary_mem_spec(
         operation_kind == MEM_UNARY_CVT_I32X4_TO_F32X4 -> unary_spec_1(WORD_LDR_Q0, 1310840832u32, WORD_STR_Q0), // 0x4e21_d800
         operation_kind == MEM_UNARY_CVT_F32X4_TO_I32X4_SAT -> unary_spec_1(WORD_LDR_Q0, 1319221248u32, WORD_STR_Q0), // 0x4ea1_b800
         operation_kind == MEM_UNARY_SRA_I16X8 -> {
-            transition {
+            match {
                 shift_count >= 16u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1326449664u32 | (((16u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x4f10_0400
             }
         },
         operation_kind == MEM_UNARY_SRA_I32X4 -> {
-            transition {
+            match {
                 shift_count >= 32u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1327498240u32 | (((32u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x4f20_0400
             }
         },
         operation_kind == MEM_UNARY_SHL_U32X4 -> {
-            transition {
+            match {
                 shift_count >= 32u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1327518720u32 | ((shift_count as u32) << 16u32), WORD_STR_Q0) // 0x4f20_5400
             }
         },
         operation_kind == MEM_UNARY_SRL_U32X4 -> {
-            transition {
+            match {
                 shift_count >= 32u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1864369152u32 | (((32u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x6f20_0400
             }
         },
         operation_kind == MEM_UNARY_SHL_I16X8 -> {
-            transition {
+            match {
                 shift_count >= 16u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1326470144u32 | ((shift_count as u32) << 16u32), WORD_STR_Q0) // 0x4f10_5400
             }
         },
         operation_kind == MEM_UNARY_SRL_I16X8 -> {
-            transition {
+            match {
                 shift_count >= 16u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1863320576u32 | (((16u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x6f10_0400
             }
         },
         operation_kind == MEM_UNARY_SHL_U64X2 -> {
-            transition {
+            match {
                 shift_count >= 64u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1329615872u32 | ((shift_count as u32) << 16u32), WORD_STR_Q0) // 0x4f40_5400
             }
         },
         operation_kind == MEM_UNARY_SRL_U64X2 -> {
-            transition {
+            match {
                 shift_count >= 64u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, WORD_NOP, WORD_STR_Q0),
                 _ -> unary_spec_1(WORD_LDR_Q0, 1866466304u32 | (((64u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x6f40_0400
@@ -989,14 +1024,15 @@ machine resolve_unary_mem_spec(
                 store_base: WORD_STR_Q0
             },
         operation_kind == MEM_UNARY_ROUNDING_SRA_I32X4 -> {
-            transition {
+            match {
                 shift_count >= 32u8 -> invalid_unary_spec(),
                 shift_count == 0u8 -> unary_spec_1(WORD_LDR_Q0, 1319115776u32, WORD_STR_Q0), // 0x4ea0_1c00 mov.16b v0, v0
                 _ -> unary_spec_1(WORD_LDR_Q0, 1327506432u32 | (((32u8 - shift_count) as u32) << 16u32), WORD_STR_Q0) // 0x4f20_2400
             }
         },
         _ -> invalid_unary_spec()
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_unary(
@@ -1006,8 +1042,9 @@ public machine encode_packed_mem_unary(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match source_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let spec: UnaryMemSpec = resolve_unary_mem_spec(operation_kind, shift_count);
             match spec.valid {
@@ -1015,7 +1052,7 @@ public machine encode_packed_mem_unary(
                 true -> {
                     let load_word: u32 = spec.load_base | ((source_pointer as u32) << 5u32);
                     let store_word: u32 = spec.store_base | ((destination_pointer as u32) << 5u32);
-                    transition {
+                    match {
                         !spec.has_body -> push_word_2(output, 0u64, load_word, store_word),
                         spec.has_second_body -> push_word_4(output, 0u64, load_word, spec.body_word, spec.second_body_word, store_word),
                         _ -> push_word_3(output, 0u64, load_word, spec.body_word, store_word)
@@ -1024,7 +1061,8 @@ public machine encode_packed_mem_unary(
             }
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mem_shift_bytes(
@@ -1034,8 +1072,9 @@ public machine encode_packed_mem_shift_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match byte_count < 16u8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match byte_count < 16u8 && source_pointer <= 30u8 && destination_pointer <= 30u8 {
         true -> {
             let vn: u32 = match is_left && byte_count > 0u8 {
                 true -> 1u32,
@@ -1059,7 +1098,8 @@ public machine encode_packed_mem_shift_bytes(
             )
         },
         _ -> fail_at(0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1075,8 +1115,9 @@ machine encode_packed_widening_mul_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         false -> fail_at(0u64),
         true -> {
             let s0: |io|::AppendBytesResult = push_word_4(
@@ -1092,7 +1133,8 @@ machine encode_packed_widening_mul_mem(
                 true -> push_word_2(output, s0.next_len, |pn|::word_neon_rrr(combine_op, 0u8, 2u8, 3u8), str_q(0u32, destination_pointer))
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_mul_high_i16x8_mem(
@@ -1101,7 +1143,8 @@ public machine encode_packed_mul_high_i16x8_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     encode_packed_widening_mul_mem(0x0e60c000u32, 0x4e60c000u32, 0x4e405800u32, left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -1111,7 +1154,8 @@ public machine encode_packed_mul_high_u16x8_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     encode_packed_widening_mul_mem(0x2e60c000u32, 0x6e60c000u32, 0x4e405800u32, left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -1121,7 +1165,8 @@ public machine encode_packed_mul_add_words_to_i32x4_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     encode_packed_widening_mul_mem(0x0e60c000u32, 0x4e60c000u32, 0x4ea0bc00u32, left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -1131,8 +1176,9 @@ public machine encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 {
         false -> fail_at(0u64),
         true -> {
             let s0: |io|::AppendBytesResult = push_word_4(
@@ -1169,5 +1215,6 @@ public machine encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(
                 }
             }
         }
-    }
+    };
+    outcome
 }

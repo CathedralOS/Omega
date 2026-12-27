@@ -31,12 +31,17 @@ public machine write(
     requires count <= bytes.length
     terminates by count {
     transition count > 0 {
-        true -> {
-            bytes[count - 1] = |numeric|::narrow_u64_to_u8_wrapping(value);
-            write(bytes, count - 1, value >> 8u64)
-        },
+        true -> write_advance(bytes, count, value),
         false -> {}
     }
+
+    machine write_advance(bytes: @mutable [u8], count: u64, value: u64)
+    requires count <= bytes.length
+    terminates by count
+        requires count > 0 {
+            bytes[count - 1] = |numeric|::narrow_u64_to_u8_wrapping(value);
+            write(bytes, count - 1, value >> 8u64)
+        }
 }
 
 // Reflected IEEE CRC-32.
@@ -67,9 +72,14 @@ public machine crc32(
         requires index <= bytes.length
         terminates by bytes.length - index {
         transition index < bytes.length {
-            true -> update(bytes, index + 1, step(value ^ (bytes[index] as u64), 8)),
+            true -> update_advance(bytes, index, value),
             false -> value ^ 0xffffffffu64
         }
+
+        machine update_advance(bytes: @[u8], index: u64, value: u64) -> u64
+        requires index <= bytes.length
+        terminates by bytes.length - index
+            requires index < bytes.length { update(bytes, index + 1, step(value ^ (bytes[index] as u64), 8)) }
     }
 }
 

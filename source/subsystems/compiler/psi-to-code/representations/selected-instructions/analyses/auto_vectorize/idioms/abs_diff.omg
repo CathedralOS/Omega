@@ -101,7 +101,7 @@ public machine ext_then(
     inner: @AbsExtension,
     outer: @AbsExtension
 ) -> AbsExtensionResult {
-    match outer.bits <= inner.bits {
+    let outcome: AbsExtensionResult = match outer.bits <= inner.bits {
         true -> AbsExtensionResult {
                 ok: true,
                 ext: AbsExtension { bits: outer.bits, signed: outer.signed }
@@ -114,14 +114,15 @@ public machine ext_then(
                     },
                 false -> AbsExtensionResult { ok: false, ext: ext_zero() }
             }
-    }
+    };
+    outcome
 }
 
 public machine abs_diff_operation_new(
     diff_form: u8,
     bytes: u8
 ) -> u8 {
-    match diff_form == DIFF_ORDERED_UNSIGNED {
+    let outcome: u8 = match diff_form == DIFF_ORDERED_UNSIGNED {
         true ->
             match bytes == 1u8 {
                 true -> ABS_OP_U8X16,
@@ -160,7 +161,8 @@ public machine abs_diff_operation_new(
                         false -> ABS_OP_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine abs_val_none(
@@ -212,7 +214,7 @@ public machine abs_val_extend(
     outer: @AbsExtension,
     lane_bits: u8
 ) -> AbsDiffValue {
-    match outer.bits < lane_bits {
+    let outcome: AbsDiffValue = match outer.bits < lane_bits {
         true -> abs_val_none(),
         false ->
             match value.kind == VAL_INPUT {
@@ -243,7 +245,7 @@ public machine abs_val_extend(
                             }
                         },
                         false -> {
-                            transition {
+                            match {
                                 value.kind == VAL_NEGATED && outer.bits <= value.ext1.bits ->
                                     AbsDiffValue {
                                         kind: VAL_DELTA,
@@ -299,14 +301,15 @@ public machine abs_val_extend(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine abs_val_subtract(
     lhs: @AbsDiffValue,
     rhs: @AbsDiffValue
 ) -> AbsDiffValue {
-    match lhs.kind == VAL_INPUT && rhs.kind == VAL_INPUT && lhs.side != rhs.side && ext_eq(@lhs.ext0, @rhs.ext0) {
+    let outcome: AbsDiffValue = match lhs.kind == VAL_INPUT && rhs.kind == VAL_INPUT && lhs.side != rhs.side && ext_eq(@lhs.ext0, @rhs.ext0) {
         true ->
             AbsDiffValue {
                 kind: VAL_DELTA,
@@ -357,13 +360,14 @@ public machine abs_val_subtract(
                 },
                 false -> abs_val_none()
             }
-    }
+    };
+    outcome
 }
 
 machine select_ordered_diff_form(
     signed: bool8
 ) -> u8 {
-    match signed {
+    transition signed {
         true -> DIFF_ORDERED_SIGNED,
         false -> DIFF_ORDERED_UNSIGNED
     }
@@ -379,7 +383,7 @@ machine select_with_ordered_pair(
 ) -> AbsDiffValue {
     let deltas_ok: bool8 = positive.kind == VAL_DELTA && negative.kind == VAL_DELTA && positive.side != negative.side && ext_eq(@positive.ext1, @negative.ext1)
         && ext_eq(@positive.ext0, @negative.ext0) && positive.ext0.bits == lane.bits;
-    match !deltas_ok {
+    let outcome: AbsDiffValue = match !deltas_ok {
         true -> abs_val_none(),
         false -> {
             let ordered_inputs: bool8 = cmp_left.kind == VAL_INPUT && cmp_right.kind == VAL_INPUT && cmp_left.side == positive.side && cmp_right.side == negative.side
@@ -438,7 +442,8 @@ machine select_with_ordered_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine abs_diff_select(
@@ -452,14 +457,15 @@ public machine abs_diff_select(
     let is_ge_gt: bool8 = condition == ABS_COND_U64_GE || condition == ABS_COND_U64_GT || condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT;
     let is_lt_le: bool8 = condition == ABS_COND_U64_LT || condition == ABS_COND_U64_LE || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
     let signed_compare: bool8 = condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
-    match is_ge_gt {
+    let outcome: AbsDiffValue = match is_ge_gt {
         true -> select_with_ordered_pair(signed_compare, cmp_left, cmp_right, when_true, when_false, lane),
         false ->
             match is_lt_le {
                 true -> select_with_ordered_pair(signed_compare, cmp_left, cmp_right, when_false, when_true, lane),
                 false -> abs_val_none()
             }
-    }
+    };
+    outcome
 }
 
 public machine abs_diff_accumulate_plan(
@@ -479,7 +485,7 @@ public machine abs_diff_accumulate_plan(
             diff_ok && byte_ok
         }
     };
-    match base_ok && arch_ok {
+    transition base_ok && arch_ok {
         true -> AbsAccumulatePlanResult {
                 ok: true,
                 accumulator: accumulator,
@@ -608,7 +614,7 @@ public machine abs_load_width(
     scale: u8,
     signed: bool8
 ) -> AbsExtensionResult {
-    match kind == ABS_INST_LOAD8_INDEXED {
+    let outcome: AbsExtensionResult = match kind == ABS_INST_LOAD8_INDEXED {
         true -> AbsExtensionResult { ok: true, ext: AbsExtension { bits: 8u8, signed: false } },
         false ->
             match kind == ABS_INST_LOAD16_INDEXED {
@@ -627,13 +633,14 @@ public machine abs_load_width(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine abs_admitted_subtraction(
     inst: @AbsInstDesc
 ) -> bool8 {
-    match inst.kind == ABS_INST_WRAPPING_SUB_I64 {
+    let outcome: bool8 = match inst.kind == ABS_INST_WRAPPING_SUB_I64 {
         true -> !inst.has_any_obligations,
         false ->
             match inst.kind == ABS_INST_EXACT_SUB_I64 {
@@ -645,7 +652,8 @@ public machine abs_admitted_subtraction(
                             inst.local_obligation_count == 0u8 && inst.inlined_obligation_count == 1u8 && inst.has_inlined_machine && inst.inlined_source_obligation == inst.exact_obligation
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine work_all_own_edge(
@@ -656,8 +664,9 @@ machine work_all_own_edge(
     offset: u64
 ) -> bool8
     requires start <= work.length && count <= work.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true -> {
             let settlement: AbsWorkSettlement = work[start + offset];
@@ -666,7 +675,8 @@ machine work_all_own_edge(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // `eacfaf6f`: allow `plain_edge` when non-zero edge work settles only this edge's own `psi_edge`.
@@ -675,7 +685,7 @@ public machine abs_plain_edge(
     work: @[AbsWorkSettlement]
 ) -> bool8 {
     let struct_ok: bool8 = edge.structural_binding_count == 0u64 && !edge.has_structural_case;
-    match !struct_ok {
+    let outcome: bool8 = match !struct_ok {
         true -> false,
         false ->
             match edge.work_count == 0u64 {
@@ -686,7 +696,8 @@ public machine abs_plain_edge(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // `eacfaf6f`: allow `preheader -> header` register bindings only for `index` and `carried`.
@@ -697,14 +708,15 @@ public machine abs_preheader_bindings_allowed(
     has_carried: bool8,
     carried_vreg: u32
 ) -> bool8 {
-    match edge.structural_binding_count != 0u64 || edge.has_structural_case {
+    let outcome: bool8 = match edge.structural_binding_count != 0u64 || edge.has_structural_case {
         true -> false,
         false ->
             match edge.binding_start <= bindings.length && edge.binding_count <= bindings.length - edge.binding_start {
                 false -> false,
                 true -> check_bindings(bindings, edge.binding_start, edge.binding_count, index_vreg, has_carried, carried_vreg, 0u64)
             }
-    }
+    };
+    outcome
 
     machine check_bindings(
         bindings: @[AbsEdgeBinding],
@@ -716,8 +728,9 @@ public machine abs_preheader_bindings_allowed(
         offset: u64
     ) -> bool8
         requires start <= bindings.length && count <= bindings.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
                 let row: AbsEdgeBinding = bindings[start + offset];
@@ -730,7 +743,8 @@ public machine abs_preheader_bindings_allowed(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -741,15 +755,17 @@ machine block_in_set(
     offset: u64
 ) -> bool8
     requires loop_block_count <= loop_blocks.length && offset <= loop_block_count
-    terminates by loop_block_count - offset {
-    transition offset < loop_block_count {
+    terminates by loop_block_count - offset
+{
+    let outcome: bool8 = match offset < loop_block_count {
         false -> false,
         true ->
             match loop_blocks[offset] == block_id {
                 true -> true,
                 false -> block_in_set(loop_blocks, loop_block_count, block_id, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public data AbsPreheaderScanResult [copy] {
@@ -768,7 +784,8 @@ public machine abs_find_unique_preheader_edge(
     header_block: u32
 ) -> AbsPreheaderScanResult
     requires block_count <=
-    blocks.length && loop_block_count <= loop_blocks.length {
+    blocks.length && loop_block_count <= loop_blocks.length
+{
     scan_blocks(blocks, block_count, edges, loop_blocks, loop_block_count, header_block, 0u64, false, 0u64, 0u64)
 
     machine scan_blocks(
@@ -785,8 +802,9 @@ public machine abs_find_unique_preheader_edge(
     ) -> AbsPreheaderScanResult
         requires block_count <=
         blocks.length && loop_block_count <= loop_blocks.length && blk_idx <= block_count
-        terminates by block_count - blk_idx {
-        transition blk_idx < block_count {
+        terminates by block_count - blk_idx
+    {
+        let outcome: AbsPreheaderScanResult = match blk_idx < block_count {
             false -> AbsPreheaderScanResult {
                     valid: true,
                     found: found,
@@ -838,7 +856,8 @@ public machine abs_find_unique_preheader_edge(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_edges(
@@ -854,8 +873,9 @@ public machine abs_find_unique_preheader_edge(
         offset: u64
     ) -> AbsPreheaderScanResult
         requires start <= edges.length && count <= edges.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: AbsPreheaderScanResult = match offset < count {
             false -> AbsPreheaderScanResult {
                     valid: true,
                     found: found,
@@ -879,7 +899,8 @@ public machine abs_find_unique_preheader_edge(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -915,11 +936,12 @@ public machine abs_recognize_loop_check(
     const_limit: u64
 ) -> bool8
     requires block_count <=
-    blocks.length && loop_block_count <= loop_blocks.length {
+    blocks.length && loop_block_count <= loop_blocks.length
+{
     let extent: u64 = lane_bytes as u64;
     let lane_ok: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8;
     let limit_ok: bool8 = !has_const_limit || (extent > 0u64 && const_limit >= (16u64 / extent) && const_limit <= (18446744073709551615u64 / extent));
-    match !lane_ok || !limit_ok || !abs_plain_edge(entry_edge, work) || entry_edge.binding_count != 0u64 {
+    let outcome: bool8 = match !lane_ok || !limit_ok || !abs_plain_edge(entry_edge, work) || entry_edge.binding_count != 0u64 {
         true -> false,
         false -> {
             let ph: AbsPreheaderScanResult = abs_find_unique_preheader_edge(blocks, block_count, edges, loop_blocks, loop_block_count, input.header_block);
@@ -932,5 +954,6 @@ public machine abs_recognize_loop_check(
                     }
             }
         }
-    }
+    };
+    outcome
 }

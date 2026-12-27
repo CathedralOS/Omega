@@ -503,7 +503,8 @@ machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |si
             "signal.word.store(input, Publish); retry(@signal);",
         ) + "
 machine retry(signal: @|signals|::Signal) terminates? {
-    transition signal.word.load(Receive) == 1 { true -> retry(signal), _ -> done() }
+    let selected_branch: bool8 = signal.word.load(Receive) == 1;
+    transition selected_branch { true -> retry(signal), _ -> done() }
     machine done() {}
 }";
         let scratch = project::stage(

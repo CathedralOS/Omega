@@ -42,7 +42,7 @@ public machine span_decl_table_init_slices(
     buckets: @mutable [SpanDeclBucket],
     requested_capacity: u64
 ) -> bool8 {
-    transition buckets.length < FNV_MIN_CAPACITY || !is_power_of_two_u64(buckets.length) {
+    let outcome: bool8 = match buckets.length < FNV_MIN_CAPACITY || !is_power_of_two_u64(buckets.length) {
         true -> false,
         false -> {
             let buffer_capacity: u64 = match requested_capacity <= buckets.length {
@@ -53,7 +53,7 @@ public machine span_decl_table_init_slices(
                     },
                 false -> buckets.length
             };
-            transition buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity) {
+            match buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity) {
                 false -> false,
                 true -> {
                     clear_bucket_prefix(buckets, 0u64, buffer_capacity);
@@ -65,13 +65,15 @@ public machine span_decl_table_init_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clamp_pow2_at_most(
         requested: u64,
         ceiling: u64
     ) -> u64
-        requires ceiling >= 1u64 {
+        requires ceiling >= 1u64
+    {
         grow_pow2(FNV_MIN_CAPACITY, requested, ceiling)
     }
 
@@ -81,17 +83,19 @@ public machine span_decl_table_init_slices(
         ceiling: u64
     ) -> u64
         requires current >= 1u64 && ceiling >= 1u64
-        terminates by ceiling -| current {
-        transition current >= requested || current >= ceiling {
+        terminates by ceiling -| current
+    {
+        let outcome: u64 = match current >= requested || current >= ceiling {
             true -> current,
             false -> {
                 let next: u64 = current +| current;
-                transition next > current && next <= ceiling {
+                match next > current && next <= ceiling {
                     true -> grow_pow2(next, requested, ceiling),
                     false -> current
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -102,16 +106,18 @@ public machine span_decl_table_get_slices(
 ) -> SpanDeclLookup {
     let buffer_capacity: u64 = view.capacity;
     let mask: u64 = view.mask;
-    transition buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity) && mask == buffer_capacity - 1u64 {
+    let outcome: SpanDeclLookup = match buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity)
+            && mask == buffer_capacity - 1u64 {
         false -> SpanDeclLookup { found: false, value: 0u32 },
         true -> {
             let start_slot: u64 = span_decl_key_hash(key) & mask;
-            transition start_slot < buffer_capacity {
+            match start_slot < buffer_capacity {
                 true -> probe_slice(buckets, key, buffer_capacity, mask, start_slot, 0u64),
                 false -> SpanDeclLookup { found: false, value: 0u32 }
             }
         }
-    }
+    };
+    outcome
 
     machine probe_slice(
         buckets: @[SpanDeclBucket],
@@ -122,24 +128,26 @@ public machine span_decl_table_get_slices(
         steps: u64
     ) -> SpanDeclLookup
         requires capacity <= buckets.length && mask == capacity - 1u64 && slot < capacity && steps <= capacity
-        terminates by capacity - steps {
-        transition steps == capacity {
+        terminates by capacity - steps
+    {
+        let outcome: SpanDeclLookup = match steps == capacity {
             true -> SpanDeclLookup { found: false, value: 0u32 },
             false -> {
                 let bucket: SpanDeclBucket = buckets[slot];
-                transition {
+                match {
                     bucket.value == 0u32 -> SpanDeclLookup { found: false, value: 0u32 },
                     span_decl_key_eq(bucket.key, key) -> SpanDeclLookup { found: true, value: bucket.value },
                     _ -> {
                         let next_slot: u64 = (slot + 1u64) & mask;
-                        transition next_slot < capacity {
+                        match next_slot < capacity {
                             true -> probe_slice(buckets, key, capacity, mask, next_slot, steps + 1u64),
                             false -> SpanDeclLookup { found: false, value: 0u32 }
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -152,17 +160,18 @@ public machine span_decl_table_insert_raw_slices(
 ) -> SpanDeclInsertResult {
     let buffer_capacity: u64 = view.capacity;
     let mask: u64 = view.mask;
-    transition value != 0u32 && buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity)
+    let outcome: SpanDeclInsertResult = match value != 0u32 && buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity)
             && mask == buffer_capacity - 1u64 && view.occupied_count <= buffer_capacity && view.dirty_count <= dirty_buckets.length {
         false -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 },
         true -> {
             let start_slot: u64 = span_decl_key_hash(key) & mask;
-            transition start_slot < buffer_capacity {
+            match start_slot < buffer_capacity {
                 true -> probe_insert(view, buckets, dirty_buckets, key, value, buffer_capacity, mask, start_slot, 0u64),
                 false -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 }
             }
         }
-    }
+    };
+    outcome
 
     machine probe_insert(
         view: @mutable SpanDeclTableView,
@@ -176,15 +185,16 @@ public machine span_decl_table_insert_raw_slices(
         steps: u64
     ) -> SpanDeclInsertResult
         requires capacity <= buckets.length && mask == capacity - 1u64 && slot < capacity && steps <= capacity
-        terminates by capacity - steps {
-        transition steps == capacity {
+        terminates by capacity - steps
+    {
+        let outcome: SpanDeclInsertResult = match steps == capacity {
             true -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 },
             false -> {
                 let bucket: SpanDeclBucket = buckets[slot];
-                transition {
+                match {
                     bucket.value == 0u32 -> {
                         let dirty: u64 = view.dirty_count;
-                        transition dirty < dirty_buckets.length && view.occupied_count < capacity && slot <= 4294967295u64 {
+                        match dirty < dirty_buckets.length && view.occupied_count < capacity && slot <= 4294967295u64 {
                             false -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 },
                             true -> {
                                 buckets[slot] = SpanDeclBucket { key: key, value: value };
@@ -202,14 +212,15 @@ public machine span_decl_table_insert_raw_slices(
                     },
                     _ -> {
                         let next_slot: u64 = (slot + 1u64) & mask;
-                        transition next_slot < capacity {
+                        match next_slot < capacity {
                             true -> probe_insert(view, buckets, dirty_buckets, key, value, capacity, mask, next_slot, steps + 1u64),
                             false -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 }
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -220,7 +231,7 @@ public machine span_decl_table_reset_slices(
 ) {
     let buffer_capacity: u64 = view.capacity;
     let dirty: u64 = view.dirty_count;
-    transition buffer_capacity <= buckets.length && dirty <= dirty_buckets.length && (view.occupied_count != 0u64 || dirty != 0u64) {
+    match buffer_capacity <= buckets.length && dirty <= dirty_buckets.length && (view.occupied_count != 0u64 || dirty != 0u64) {
         false -> {},
         true -> {
             match dirty >= buffer_capacity / 4u64 {
@@ -230,7 +241,7 @@ public machine span_decl_table_reset_slices(
             view.dirty_count = 0u64;
             view.occupied_count = 0u64;
         }
-    }
+    };
 
     machine clear_dirty(
         buckets: @mutable [SpanDeclBucket],
@@ -240,8 +251,9 @@ public machine span_decl_table_reset_slices(
         index: u64
     )
         requires capacity <= buckets.length && dirty <= dirty_buckets.length && index <= dirty
-        terminates by dirty - index {
-        transition index < dirty {
+        terminates by dirty - index
+    {
+        match index < dirty {
             false -> {},
             true -> {
                 let slot: u64 = dirty_buckets[index] as u64;
@@ -253,7 +265,7 @@ public machine span_decl_table_reset_slices(
                 };
                 clear_dirty(buckets, dirty_buckets, capacity, dirty, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -269,7 +281,7 @@ public machine span_decl_table_insert_slices(
     let occ: u64 = view.occupied_count;
     let valid_state: bool8 = buffer_capacity >= FNV_MIN_CAPACITY && buffer_capacity <= buckets.length && is_power_of_two_u64(buffer_capacity)
         && view.mask == buffer_capacity - 1u64 && occ <= buffer_capacity && view.dirty_count <= dirty_buckets.length;
-    transition value == 0u32 || !valid_state {
+    let outcome: SpanDeclInsertResult = match value == 0u32 || !valid_state {
         true -> SpanDeclInsertResult { ok: false, had_previous: false, previous_value: 0u32 },
         false -> {
             let needs_grow: bool8 = buffer_capacity <= buckets.length / 2u64 && occ < buffer_capacity && (occ + 1u64) *| 10u64 > buffer_capacity *| 7u64;
@@ -281,7 +293,8 @@ public machine span_decl_table_insert_slices(
             };
             span_decl_table_insert_raw_slices(view, buckets, dirty_buckets, key, value)
         }
-    }
+    };
+    outcome
 
     machine span_decl_table_grow_slices(
         view: @mutable SpanDeclTableView,
@@ -291,12 +304,12 @@ public machine span_decl_table_insert_slices(
     ) -> bool8 {
         let old_cap: u64 = view.capacity;
         let dirty: u64 = view.dirty_count;
-        transition old_cap >= FNV_MIN_CAPACITY && old_cap <= buckets.length && old_cap <= buckets.length / 2u64 && dirty <= dirty_buckets.length
+        let outcome: bool8 = match old_cap >= FNV_MIN_CAPACITY && old_cap <= buckets.length && old_cap <= buckets.length / 2u64 && dirty <= dirty_buckets.length
                 && old_cap <= saved.length {
             false -> false,
             true -> {
                 let new_cap: u64 = old_cap +| old_cap;
-                transition new_cap <= buckets.length && is_power_of_two_u64(new_cap) {
+                match new_cap <= buckets.length && is_power_of_two_u64(new_cap) {
                     false -> false,
                     true -> {
                         let live_count: u64 = collect_live(buckets, dirty_buckets, old_cap, dirty, 0u64, saved, 0u64);
@@ -309,7 +322,8 @@ public machine span_decl_table_insert_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_live(
@@ -323,8 +337,9 @@ public machine span_decl_table_insert_slices(
     ) -> u64
         requires old_cap <= buckets.length && dirty <= dirty_buckets.length && index <= dirty && written <= saved.length
         ensures result <= saved.length
-        terminates by dirty - index {
-        transition index < dirty {
+        terminates by dirty - index
+    {
+        let outcome: u64 = match index < dirty {
             false -> written,
             true -> {
                 let slot: u64 = dirty_buckets[index] as u64;
@@ -342,7 +357,8 @@ public machine span_decl_table_insert_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reinsert_live(
@@ -354,18 +370,20 @@ public machine span_decl_table_insert_slices(
         index: u64
     ) -> bool8
         requires live_count <= saved.length && index <= live_count
-        terminates by live_count - index {
-        transition index < live_count {
+        terminates by live_count - index
+    {
+        let selected_outcome: bool8 = match index < live_count {
             false -> true,
             true -> {
                 let entry: SpanDeclBucket = saved[index];
                 let outcome: SpanDeclInsertResult = span_decl_table_insert_raw_slices(view, buckets, dirty_buckets, entry.key, entry.value);
-                transition outcome.ok {
+                match outcome.ok {
                     true -> reinsert_live(view, buckets, dirty_buckets, saved, live_count, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -443,12 +461,13 @@ machine clear_bucket_prefix(
     limit: u64
 )
     requires slot <= limit && limit <= buckets.length
-    terminates by limit - slot {
-    transition slot < limit {
+    terminates by limit - slot
+{
+    match slot < limit {
         false -> {},
         true -> {
             buckets[slot] = empty_bucket();
             clear_bucket_prefix(buckets, slot + 1u64, limit)
         }
-    }
+    };
 }

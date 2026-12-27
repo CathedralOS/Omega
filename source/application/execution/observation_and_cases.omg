@@ -58,13 +58,14 @@ machine write_byte(
 ) -> FormatResult
     requires position <= output.length
 {
-    match position < output.length {
+    let outcome: FormatResult = match position < output.length {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
             output[position] = byte;
             FormatResult { status: FMT_OK, len: position + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -76,13 +77,13 @@ machine copy_bytes_loop(
     requires destination_start <= output.length && source.length <= output.length - destination_start && byte_index <= source.length
     terminates by source.length - byte_index
 {
-    transition byte_index < source.length {
+    match byte_index < source.length {
         false -> {},
         true -> {
             output[destination_start + byte_index] = source[byte_index];
             copy_bytes_loop(output, destination_start, source, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine write_slice(
@@ -92,13 +93,14 @@ machine write_slice(
 ) -> FormatResult
     requires position <= output.length
 {
-    match source.length <= output.length - position {
+    let outcome: FormatResult = match source.length <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
             copy_bytes_loop(output, position, source, 0u64);
             FormatResult { status: FMT_OK, len: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine write_sanitized_loop(
@@ -110,13 +112,13 @@ machine write_sanitized_loop(
     requires destination_start <= output.length && source.length <= output.length - destination_start && byte_index <= source.length
     terminates by source.length - byte_index
 {
-    transition byte_index < source.length {
+    match byte_index < source.length {
         false -> {},
         true -> {
             output[destination_start + byte_index] = |policy|::sanitize_tsv_byte(source[byte_index]);
             write_sanitized_loop(output, destination_start, source, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine write_sanitized_slice(
@@ -126,13 +128,14 @@ machine write_sanitized_slice(
 ) -> FormatResult
     requires position <= output.length
 {
-    match source.length <= output.length - position {
+    let outcome: FormatResult = match source.length <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
             write_sanitized_loop(output, position, source, 0u64);
             FormatResult { status: FMT_OK, len: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine count_u64_digits_loop(
@@ -142,7 +145,7 @@ machine count_u64_digits_loop(
     requires digits <= 20u64
     terminates by value
 {
-    match value < 10u64 {
+    let outcome: u64 = match value < 10u64 {
         true ->
             match digits < 20u64 {
                 true -> digits + 1u64,
@@ -153,7 +156,8 @@ machine count_u64_digits_loop(
                 true -> count_u64_digits_loop(value / 10u64, digits + 1u64),
                 false -> 20u64
             }
-    }
+    };
+    outcome
 }
 
 machine write_decimal_digits_backwards(
@@ -164,7 +168,7 @@ machine write_decimal_digits_backwards(
     requires remaining_digits <= output.length
     terminates by remaining_digits
 {
-    transition remaining_digits > 0u64 {
+    match remaining_digits > 0u64 {
         false -> {},
         true -> {
             let digit_index: u64 = remaining_digits - 1u64;
@@ -172,7 +176,7 @@ machine write_decimal_digits_backwards(
             output[digit_index] = 48u8 + digit;
             write_decimal_digits_backwards(output, digit_index, value / 10u64)
         }
-    }
+    };
 }
 
 public machine write_u64_decimal(
@@ -183,13 +187,14 @@ public machine write_u64_decimal(
     requires position <= out.length
 {
     let digit_count: u64 = count_u64_digits_loop(value, 0u64);
-    match digit_count <= out.length - position {
+    let outcome: FormatResult = match digit_count <= out.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
             write_decimal_digits_backwards(@mutable out[position..position + digit_count], digit_count, value);
             FormatResult { status: FMT_OK, len: position + digit_count }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_i32_decimal(
@@ -199,7 +204,7 @@ public machine write_i32_decimal(
 ) -> FormatResult
     requires position <= out.length
 {
-    match value >= 0i32 {
+    let outcome: FormatResult = match value >= 0i32 {
         true -> write_u64_decimal(out, position, value as u64),
         false -> {
             let after_minus_sign: FormatResult = write_byte(out, position, 45u8);
@@ -214,7 +219,8 @@ public machine write_i32_decimal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hex_nibble(
@@ -222,7 +228,7 @@ machine hex_nibble(
 ) -> u8
     requires count < 16u8
 {
-    match count < 10u8 {
+    transition count < 10u8 {
         true -> 48u8 + count,
         false -> 87u8 + count
     }
@@ -236,7 +242,7 @@ machine write_digest_hex_loop(
     requires output.length == 64u64 && index <= 32u64
     terminates by 32u64 - index
 {
-    transition index < 32u64 {
+    match index < 32u64 {
         false -> {},
         true -> {
             let byte: u8 = digest[index];
@@ -247,7 +253,7 @@ machine write_digest_hex_loop(
             output[offset + 1u64] = hex_nibble(low_nibble);
             write_digest_hex_loop(output, digest, index + 1u64)
         }
-    }
+    };
 }
 
 machine write_digest_hex(
@@ -257,13 +263,14 @@ machine write_digest_hex(
 ) -> FormatResult
     requires position <= output.length
 {
-    match 64u64 <= output.length - position {
+    let outcome: FormatResult = match 64u64 <= output.length - position {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         true -> {
             write_digest_hex_loop(@mutable output[position..position + 64u64], digest, 0u64);
             FormatResult { status: FMT_OK, len: position + 64u64 }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -277,7 +284,7 @@ machine write_termination_kind_label(
 ) -> FormatResult
     requires position <= output.length
 {
-    match kind {
+    let outcome: FormatResult = match kind {
         |policy|::PsiTerminationKind::Returned -> {
             let label: [u8; 6] = "return";
             write_slice(output, position, @label[..])
@@ -302,7 +309,8 @@ machine write_termination_kind_label(
             let label: [u8; 6] = "failed";
             write_slice(output, position, @label[..])
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `observation::write` termination.tsv formatting:
@@ -317,7 +325,7 @@ public machine format_termination_tsv(
 ) -> FormatResult {
     let prefix: [u8; 4] = "psi\t";
     let after_psi_prefix: FormatResult = write_slice(out, 0u64, @prefix[..]);
-    match after_psi_prefix.status != FMT_OK || after_psi_prefix.len > out.length {
+    let outcome: FormatResult = match after_psi_prefix.status != FMT_OK || after_psi_prefix.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false -> {
             let after_termination_kind: FormatResult = write_termination_kind_label(out, after_psi_prefix.len, kind);
@@ -345,7 +353,8 @@ public machine format_termination_tsv(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +371,7 @@ public machine format_work_tsv(
     let usage_label: [u8; 11] = "\nwork_used\t";
     let schedule_label: [u8; 15] = "\nwork_schedule\t";
     let after_budget_label: FormatResult = write_slice(out, 0u64, @budget_label[..]);
-    match after_budget_label.status != FMT_OK || after_budget_label.len > out.length {
+    let outcome: FormatResult = match after_budget_label.status != FMT_OK || after_budget_label.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false -> {
             let after_budget: FormatResult = write_u64_decimal(out, after_budget_label.len, psi_work_budget);
@@ -395,7 +404,8 @@ public machine format_work_tsv(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_branch_rows_loop(
@@ -407,7 +417,7 @@ machine append_branch_rows_loop(
     requires position <= output.length && branch_index <= branches.length
     terminates by branches.length - branch_index
 {
-    transition branch_index < branches.length {
+    let outcome: FormatResult = match branch_index < branches.length {
         false -> FormatResult { status: FMT_OK, len: position },
         true -> {
             let row: BranchExecutionRow = branches[branch_index];
@@ -487,7 +497,8 @@ machine append_branch_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `cases.rs:170-186` case `psi.work.tsv` formatting.
@@ -501,7 +512,7 @@ public machine format_case_work_tsv(
     branches: @[BranchExecutionRow]
 ) -> FormatResult {
     let after_work_summary: FormatResult = format_work_tsv(out, psi_work_budget, work_used, work_schedule_label);
-    match after_work_summary.status != FMT_OK || after_work_summary.len > out.length {
+    let outcome: FormatResult = match after_work_summary.status != FMT_OK || after_work_summary.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false ->
             match !has_fingerprint {
@@ -527,7 +538,8 @@ public machine format_case_work_tsv(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -553,7 +565,7 @@ public machine append_results_tsv_row(
     requires position <= out.length
 {
     let after_case_name: FormatResult = write_slice(out, position, case_name);
-    match after_case_name.status != FMT_OK || after_case_name.len > out.length {
+    let outcome: FormatResult = match after_case_name.status != FMT_OK || after_case_name.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: position },
         false -> {
             let after_case_separator: FormatResult = write_byte(out, after_case_name.len, 9u8);
@@ -584,7 +596,8 @@ public machine append_results_tsv_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -600,7 +613,7 @@ machine find_last_separator_loop(
     requires index <= path.length
     terminates by path.length - index
 {
-    transition index < path.length {
+    let outcome: CaseSearchResult = match index < path.length {
         false -> CaseSearchResult { found: found, position: last_separator_index },
         true -> {
             let byte: u8 = path[index];
@@ -609,7 +622,8 @@ machine find_last_separator_loop(
                 false -> find_last_separator_loop(path, index + 1u64, found, last_separator_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_last_dot_loop(
@@ -622,14 +636,15 @@ machine find_last_dot_loop(
     requires filename_start <= index && index <= path.length
     terminates by path.length - index
 {
-    transition index < path.length {
+    let outcome: CaseSearchResult = match index < path.length {
         false -> CaseSearchResult { found: found, position: last_dot },
         true ->
             match path[index] == 46u8 {
                 true -> find_last_dot_loop(path, filename_start, index + 1u64, true, index),
                 false -> find_last_dot_loop(path, filename_start, index + 1u64, found, last_dot)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Path::file_stem` over UTF-8/ASCII paths (`/` and `\` separators).
@@ -642,7 +657,7 @@ public machine extract_file_stem(
         true -> last_separator.position + 1u64,
         false -> 0u64
     };
-    match filename_start >= path.length {
+    let outcome: TextSpan = match filename_start >= path.length {
         true -> TextSpan { start: 0u64, len: 0u64 },
         false -> {
             let filename_length: u64 = path.length - filename_start;
@@ -663,7 +678,8 @@ public machine extract_file_stem(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_bytes_loop(
@@ -675,7 +691,7 @@ machine compare_bytes_loop(
     requires shorter_length <= left_slice.length && shorter_length <= right_slice.length && index <= shorter_length
     terminates by shorter_length - index
 {
-    transition index < shorter_length {
+    let outcome: u8 = match index < shorter_length {
         false ->
             match left_slice.length < right_slice.length {
                 true -> CMP_LT,
@@ -694,7 +710,8 @@ machine compare_bytes_loop(
                         false -> compare_bytes_loop(left_slice, right_slice, index + 1u64, shorter_length)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_spans(
@@ -704,7 +721,7 @@ machine compare_spans(
 ) -> u8 {
     let left_in_bounds: bool8 = left.start <= pool.length && left.len <= pool.length - left.start;
     let right_in_bounds: bool8 = right.start <= pool.length && right.len <= pool.length - right.start;
-    match left_in_bounds && right_in_bounds {
+    let outcome: u8 = match left_in_bounds && right_in_bounds {
         false -> CMP_LT,
         true -> {
             let left_slice: @[u8] = @pool[left.start..left.start + left.len];
@@ -715,7 +732,8 @@ machine compare_spans(
             };
             compare_bytes_loop(left_slice, right_slice, 0u64, shorter_length)
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_seen_cases(
@@ -729,7 +747,7 @@ machine binary_search_seen_cases(
     requires start_index <= end_exclusive && end_exclusive <= seen_indices.length
     terminates by end_exclusive - start_index
 {
-    match start_index >= end_exclusive {
+    let outcome: CaseSearchResult = match start_index >= end_exclusive {
         true -> CaseSearchResult { found: false, position: start_index },
         false -> {
             let search_length: u64 = end_exclusive - start_index;
@@ -755,7 +773,8 @@ machine binary_search_seen_cases(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `cases.rs:search_seen_case_name` (fast-path first/last + binary search).
@@ -768,7 +787,7 @@ public machine search_seen_case_name(
 ) -> CaseSearchResult
     requires seen_count <= seen_indices.length
 {
-    match seen_count == 0u64 {
+    let outcome: CaseSearchResult = match seen_count == 0u64 {
         true -> CaseSearchResult { found: false, position: 0u64 },
         false -> {
             let first_case_index: u64 = seen_indices[0u64];
@@ -808,7 +827,8 @@ public machine search_seen_case_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_right_u64_loop(
@@ -819,13 +839,13 @@ machine shift_right_u64_loop(
     requires insert_at <= position && position < buffer.length
     terminates by position - insert_at
 {
-    transition position > insert_at {
+    match position > insert_at {
         false -> {},
         true -> {
             buffer[position] = buffer[position - 1u64];
             shift_right_u64_loop(buffer, position - 1u64, insert_at)
         }
-    }
+    };
 }
 
 machine validate_case_names_loop(
@@ -837,7 +857,7 @@ machine validate_case_names_loop(
     requires spans.length <= seen_indices.length && index <= spans.length
     terminates by spans.length - index
 {
-    transition index < spans.length {
+    let outcome: u8 = match index < spans.length {
         false -> CASE_OK,
         true -> {
             let case_name: TextSpan = spans[index];
@@ -864,7 +884,8 @@ machine validate_case_names_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `cases.rs:81-104` case-name validity and uniqueness check.
@@ -873,7 +894,7 @@ public machine validate_distinct_case_names(
     pool: @[u8],
     seen_indices: @mutable [u64]
 ) -> u8 {
-    match spans.length > seen_indices.length {
+    transition spans.length > seen_indices.length {
         true -> CASE_ERR_CAPACITY,
         false -> validate_case_names_loop(spans, pool, seen_indices, 0u64)
     }
@@ -883,7 +904,7 @@ public machine validate_distinct_case_names(
 machine permits_artifact_retention(
     termination: |policy|::PsiTerminationKind
 ) -> bool8 {
-    match termination {
+    transition termination {
         |policy|::PsiTerminationKind::Unavailable -> false,
         |policy|::PsiTerminationKind::Failed -> false,
         _ -> true
@@ -897,11 +918,12 @@ machine all_cases_retainable_loop(
     requires index <= terminations.length
     terminates by terminations.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index >= terminations.length -> true,
         !permits_artifact_retention(terminations[index]) -> false,
         _ -> all_cases_retainable_loop(terminations, index + 1u64)
-    }
+    };
+    outcome
 }
 
 public machine should_retain_case_artifacts(
@@ -925,7 +947,7 @@ public machine format_entry_ram_filename(
     let entry_ram_label: [u8; 10] = "entry-ram.";
     let binary_extension: [u8; 4] = ".bin";
     let after_prefix: FormatResult = write_slice(out, 0u64, prefix);
-    match after_prefix.status != FMT_OK || after_prefix.len > out.length {
+    let outcome: FormatResult = match after_prefix.status != FMT_OK || after_prefix.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false -> {
             let after_entry_ram_label: FormatResult = write_slice(out, after_prefix.len, @entry_ram_label[..]);
@@ -940,7 +962,8 @@ public machine format_entry_ram_filename(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `<case_name>.<suffix>` (`cases.rs:44-46`).
@@ -950,7 +973,7 @@ public machine format_case_output_filename(
     suffix: @[u8]
 ) -> FormatResult {
     let after_case_name: FormatResult = write_slice(out, 0u64, case_name);
-    match after_case_name.status != FMT_OK || after_case_name.len > out.length {
+    let outcome: FormatResult = match after_case_name.status != FMT_OK || after_case_name.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false -> {
             let after_dot: FormatResult = write_byte(out, after_case_name.len, 46u8);
@@ -959,7 +982,8 @@ public machine format_case_output_filename(
                 false -> write_slice(out, after_dot.len, suffix)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_hex_slice_loop(
@@ -972,7 +996,7 @@ machine write_hex_slice_loop(
     ensures result.len <= output.length
     terminates by contents.length - byte_index
 {
-    transition byte_index < contents.length {
+    let outcome: FormatResult = match byte_index < contents.length {
         false -> FormatResult { status: FMT_OK, len: output_position },
         true ->
             match output.length >= 2u64 && output_position <= output.length - 2u64 {
@@ -984,7 +1008,8 @@ machine write_hex_slice_loop(
                     write_hex_slice_loop(output, output_position + 2u64, contents, byte_index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Formats `entry RAM <position>: <lowercase hex>\n` (`commands/run/run.rs:113-127`).
@@ -996,7 +1021,7 @@ public machine format_private_entry_ram_row(
     let prefix: [u8; 10] = "entry RAM ";
     let separator: [u8; 2] = ": ";
     let after_prefix: FormatResult = write_slice(out, 0u64, @prefix[..]);
-    match after_prefix.status != FMT_OK || after_prefix.len > out.length {
+    let outcome: FormatResult = match after_prefix.status != FMT_OK || after_prefix.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: 0u64 },
         false -> {
             let after_position: FormatResult = write_u64_decimal(out, after_prefix.len, position as u64);
@@ -1017,5 +1042,6 @@ public machine format_private_entry_ram_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }

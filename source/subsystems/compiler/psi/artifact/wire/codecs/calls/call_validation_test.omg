@@ -35,8 +35,9 @@ machine assert_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,7 +48,8 @@ machine assert_ok(
 machine validate_ta_fixture(
     mask: @mutable TaskActivationFixture
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition mask.demands_len > 4u64 || mask.frames_len > 8u64 || mask.states_len > 8u64 || mask.calls_len > 8u64 || mask.unresolved_len > 8u64
             || mask.crossings_len > 4u64 || mask.live_carry_len > 8u64 {
         true -> |ta|::TA_ERR_OVERFLOW,
@@ -71,7 +73,8 @@ machine validate_ta_fixture(
 
 public machine test_task_activation_validation_and_refusals()
     satisfies CallValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ta_mod: TaskActivationFixture = zero_value::<TaskActivationFixture>();
     // Empty demands fast path.
     ta_mod.demands_len = 0u64;
@@ -167,7 +170,8 @@ public machine test_task_activation_validation_and_refusals()
 
 public machine test_task_activation_unbounded_slices()
     satisfies CallValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercise beyond all legacy caps:
     // - 40 demands (> 8 demands / > 32 owned_preps)
     // - 40 frames on demand 0 (> 32 frames / frame_keys)
@@ -327,14 +331,15 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= states.length && states.length == 80u64
-        terminates by states.length - index {
+        terminates by states.length - index
+    {
         match index >= states.length {
             true -> {},
             false -> {
                 states[index] = (1000u64 - index) as u32;
                 init_states(states, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_calls(
@@ -342,14 +347,15 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= calls.length && calls.length == 40u64
-        terminates by calls.length - index {
+        terminates by calls.length - index
+    {
         match index >= calls.length {
             true -> {},
             false -> {
                 calls[index] = 2000u64 - index;
                 init_calls(calls, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_unresolved(
@@ -357,7 +363,8 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= unresolved.length && unresolved.length == 40u64
-        terminates by unresolved.length - index {
+        terminates by unresolved.length - index
+    {
         match index >= unresolved.length {
             true -> {},
             false -> {
@@ -368,7 +375,7 @@ public machine test_task_activation_unbounded_slices()
                 };
                 init_unresolved(unresolved, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_live_carry(
@@ -376,7 +383,8 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= live_carry.length && live_carry.length == 40u64
-        terminates by live_carry.length - index {
+        terminates by live_carry.length - index
+    {
         match index >= live_carry.length {
             true -> {},
             false -> {
@@ -387,7 +395,7 @@ public machine test_task_activation_unbounded_slices()
                 };
                 init_live_carry(live_carry, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_crossings(
@@ -395,7 +403,8 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= crossings.length && crossings.length == 20u64
-        terminates by crossings.length - index {
+        terminates by crossings.length - index
+    {
         match index >= crossings.length {
             true -> {},
             false -> {
@@ -409,7 +418,7 @@ public machine test_task_activation_unbounded_slices()
                 };
                 init_crossings(crossings, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_frames(
@@ -417,7 +426,8 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= frames.length && frames.length == 80u64
-        terminates by frames.length - index {
+        terminates by frames.length - index
+    {
         match index >= frames.length {
             true -> {},
             false -> {
@@ -448,7 +458,7 @@ public machine test_task_activation_unbounded_slices()
                 };
                 init_frames(frames, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_demands(
@@ -456,7 +466,8 @@ public machine test_task_activation_unbounded_slices()
         index: u64
     )
         requires index <= demands.length && demands.length == 40u64
-        terminates by demands.length - index {
+        terminates by demands.length - index
+    {
         match index >= demands.length {
             true -> {},
             false -> {
@@ -490,13 +501,14 @@ public machine test_task_activation_unbounded_slices()
                 };
                 init_demands(demands, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_installed_interrupts_validation_and_refusals()
     satisfies CallValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ii_calls: [|ii|::InterruptInstallCall; 4] = zero_value::<[|ii|::InterruptInstallCall; 4]>();
     mutable ii_existing_cbs: [u32; 4] = zero_value::<[u32; 4]>();
     mutable ii_regs: [|ii|::InterruptRegistrationSpec; 4] = zero_value::<[|ii|::InterruptRegistrationSpec; 4]>();
@@ -599,7 +611,8 @@ public machine test_installed_interrupts_validation_and_refusals()
 
 public machine test_installed_interrupts_unbounded_slices()
     satisfies CallValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48 out-of-order install calls (> 32 legacy cap), 10 existing callbacks + 48 new callbacks = 58 total (> 32).
     mutable install_calls: [|ii|::InterruptInstallCall; 48] = zero_value::<[|ii|::InterruptInstallCall; 48]>();
     mutable existing_cbs: [u32; 10] = zero_value::<[u32; 10]>();
@@ -682,7 +695,8 @@ public machine test_installed_interrupts_unbounded_slices()
         index: u64
     )
         requires index <= destination.length && destination.length == 48u64
-        terminates by destination.length - index {
+        terminates by destination.length - index
+    {
         match index >= destination.length {
             true -> {},
             false -> {
@@ -694,7 +708,7 @@ public machine test_installed_interrupts_unbounded_slices()
                 };
                 init_install_calls_rev(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_existing_cbs(
@@ -702,14 +716,15 @@ public machine test_installed_interrupts_unbounded_slices()
         index: u64
     )
         requires index <= destination.length && destination.length == 10u64
-        terminates by destination.length - index {
+        terminates by destination.length - index
+    {
         match index >= destination.length {
             true -> {},
             false -> {
                 destination[index] = (500u64 - index) as u32;
                 init_existing_cbs(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_regs_and_cbs(
@@ -721,7 +736,8 @@ public machine test_installed_interrupts_unbounded_slices()
         registers.length &&
         registers.length == 48u64 && cbs.length == 48u64
         terminates by
-        registers.length - index {
+        registers.length - index
+    {
         match index >= registers.length {
             true -> {},
             false -> {
@@ -742,6 +758,6 @@ public machine test_installed_interrupts_unbounded_slices()
                 };
                 init_regs_and_cbs(registers, cbs, index + 1u64)
             }
-        }
+        };
     }
 }

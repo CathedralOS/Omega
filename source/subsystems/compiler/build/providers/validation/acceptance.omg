@@ -51,7 +51,7 @@ public data AcceptedSemanticBinding [copy] {
 public machine role_canonical_tag(
     role: u8
 ) -> u8 {
-    match role {
+    transition role {
         1u8 -> 1u8,
         2u8 -> 2u8,
         3u8 -> 3u8,
@@ -63,7 +63,7 @@ public machine role_canonical_tag(
 public machine role_from_canonical_tag(
     tag: u8
 ) -> u8 {
-    match tag {
+    transition tag {
         1u8 -> ROLE_PROCESS_EXIT,
         2u8 -> ROLE_FILESYSTEM_HOST,
         3u8 -> ROLE_TIME_HOST,
@@ -76,7 +76,8 @@ public machine digest32_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    requires left_slice.length == 32u64 && bytes.length == 32u64
+{
     loop_eq(left_slice, bytes, 0u64)
 
     machine loop_eq(
@@ -85,22 +86,25 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> loop_eq(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine digest32_is_zero(
     left_slice: @[u8]
 ) -> bool8
-    requires left_slice.length == 32u64 {
+    requires left_slice.length == 32u64
+{
     loop_z(left_slice, 0u64)
 
     machine loop_z(
@@ -108,15 +112,17 @@ public machine digest32_is_zero(
         index: u64
     ) -> bool8
         requires left_slice.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == 0u8 {
                     true -> loop_z(left_slice, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -125,7 +131,8 @@ machine invalid_text(
     start: u64,
     byte_length: u64
 ) -> bool8
-    requires start <= bytes.length && byte_length <= bytes.length - start {
+    requires start <= bytes.length && byte_length <= bytes.length - start
+{
     !|text|::is_valid_utf8_range(bytes, start, start + byte_length) || scan(bytes, start, byte_length, 0u64, false)
 
     machine scan(
@@ -136,8 +143,9 @@ machine invalid_text(
         after_c2: bool8
     ) -> bool8
         requires start <= bytes.length && byte_length <= bytes.length - start && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
                 let byte: u8 = bytes[start + index];
                 // Unicode C0, DEL and C1 controls in valid UTF-8.
@@ -147,7 +155,8 @@ machine invalid_text(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -175,11 +184,12 @@ machine copy_slice_bytes(
     index: u64
 )
     requires destination.length == source.length && index <= destination.length
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         false -> {},
         true -> {
-            transition {
+            match {
                 destination.length >= 32u64 && index <= destination.length - 32u64 -> {
                     |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
                     |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
@@ -197,7 +207,7 @@ machine copy_slice_bytes(
                 }
             }
         }
-    }
+    };
 }
 
 // The same span representation backs accepted permission names and receipt
@@ -214,12 +224,13 @@ public machine id_slice_intern(
     count: u64,
     text: @[u8]
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= bytes.length && result.new_count <= spans.length) {
-    transition {
+    ensures !result.ok || (result.new_byte_len <= bytes.length && result.new_count <= spans.length)
+{
+    let outcome: IdentitySliceInternResult = match {
         count > spans.length || count > MAX_U32_U64 || used > bytes.length -> IdentitySliceInternResult { ok: false, new_count: count, new_byte_len: used, .. },
         _ -> {
             let found: u64 = lookup(@bytes[..used], @spans[..count], text, 0);
-            transition found < count {
+            match found < count {
                 true -> IdentitySliceInternResult {
                         ok: true,
                         id: found as u32,
@@ -229,7 +240,8 @@ public machine id_slice_intern(
                 false -> append_identity(bytes, used, spans, count, text)
             }
         }
-    }
+    };
+    outcome
 
     machine lookup(
         bytes: @[u8],
@@ -238,17 +250,19 @@ public machine id_slice_intern(
         index: u64
     ) -> u64
         requires index <= spans.length
-        terminates by spans.length - index {
-        transition index < spans.length {
+        terminates by spans.length - index
+    {
+        let outcome: u64 = match index < spans.length {
             false -> index,
             true -> {
                 let same: bool8 = matches(bytes, spans[index].start as u64, spans[index].len as u64, text);
-                transition same {
+                match same {
                     true -> index,
                     false -> lookup(bytes, spans, text, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches(
@@ -257,16 +271,17 @@ public machine id_slice_intern(
         byte_length: u64,
         text: @[u8]
     ) -> bool8 {
-        transition start <= bytes.length && byte_length == text.length {
+        let outcome: bool8 = match start <= bytes.length && byte_length == text.length {
             false -> false,
             true -> {
                 let rest: @[u8] = @bytes[start..];
-                transition byte_length <= rest.length {
+                match byte_length <= rest.length {
                     false -> false,
                     true -> cmp_slice_bytes(@rest[..byte_length], text, 0) == 0i8
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -278,10 +293,11 @@ machine append_identity(
     count: u64,
     text: @[u8]
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length) {
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
+{
     let byte_length: u64 = text.length;
-    transition count < dst_spans.length && count < MAX_U32_U64 && byte_len <= dst_bytes.length && byte_length <= dst_bytes.length - byte_len && byte_len <= MAX_U32_U64
-            && byte_length <= MAX_U32_U64 {
+    let outcome: IdentitySliceInternResult = match count < dst_spans.length && count < MAX_U32_U64 && byte_len <= dst_bytes.length && byte_length <= dst_bytes.length - byte_len
+            && byte_len <= MAX_U32_U64 && byte_length <= MAX_U32_U64 {
         true -> {
             let end_byte: u64 = byte_len + byte_length;
             copy_slice_bytes(@mutable dst_bytes[byte_len..end_byte], text, 0u64);
@@ -299,7 +315,8 @@ machine append_identity(
                 new_byte_len: byte_len,
                 new_count: count
             }
-    }
+    };
+    outcome
 }
 
 machine id_slice_intern_from(
@@ -312,9 +329,10 @@ machine id_slice_intern_from(
     src_count: u64,
     src_id: u32
 ) -> IdentitySliceInternResult
-    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length) {
+    ensures !result.ok || (result.new_byte_len <= dst_bytes.length && result.new_count <= dst_spans.length)
+{
     let sidx: u64 = src_id as u64;
-    transition sidx < src_count && sidx < src_spans.length {
+    let outcome: IdentitySliceInternResult = match sidx < src_count && sidx < src_spans.length {
         false -> IdentitySliceInternResult {
                 ok: false,
                 id: 4294967295u32,
@@ -325,7 +343,7 @@ machine id_slice_intern_from(
             let sp: TextSpan = src_spans[sidx];
             let s_start: u64 = sp.start as u64;
             let s_len: u64 = sp.len as u64;
-            transition s_start <= src_bytes.length && s_len <= src_bytes.length - s_start {
+            match s_start <= src_bytes.length && s_len <= src_bytes.length - s_start {
                 true -> {
                     let s_end: u64 = s_start + s_len;
                     append_identity(dst_bytes, dst_byte_len, dst_spans, dst_count, @src_bytes[s_start..s_end])
@@ -338,7 +356,8 @@ machine id_slice_intern_from(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine id_slice_text_valid(
@@ -348,18 +367,19 @@ public machine id_slice_text_valid(
     id: u32
 ) -> bool8 {
     let index: u64 = id as u64;
-    transition index < count && index < spans.length {
+    let outcome: bool8 = match index < count && index < spans.length {
         false -> false,
         true -> {
             let sp: TextSpan = spans[index];
             let state: u64 = sp.start as u64;
             let left_bound: u64 = sp.len as u64;
-            transition left_bound > 0u64 && state <= bytes.length && left_bound <= bytes.length - state {
+            match left_bound > 0u64 && state <= bytes.length && left_bound <= bytes.length - state {
                 true -> !invalid_text(bytes, state, left_bound),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public const CMP_ERR_OOB: i8 = 2i8;
@@ -370,8 +390,9 @@ machine cmp_slice_bytes(
     index: u64
 ) -> i8
     requires index <= left_slice.length && index <= bytes.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length && index < bytes.length {
+    terminates by left_slice.length - index
+{
+    let outcome: i8 = match index < left_slice.length && index < bytes.length {
         true -> {
             let ca: u8 = left_slice[index];
             let cb: u8 = bytes[index];
@@ -393,7 +414,8 @@ machine cmp_slice_bytes(
                         false -> 0i8
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine id_slice_cmp(
@@ -405,7 +427,7 @@ public machine id_slice_cmp(
 ) -> i8 {
     let ai: u64 = a_id as u64;
     let bi: u64 = b_id as u64;
-    transition ai < count && ai < spans.length && bi < count && bi < spans.length {
+    let outcome: i8 = match ai < count && ai < spans.length && bi < count && bi < spans.length {
         false -> CMP_ERR_OOB,
         true -> {
             let asp: TextSpan = spans[ai];
@@ -414,12 +436,13 @@ public machine id_slice_cmp(
             let a_l: u64 = asp.len as u64;
             let b_s: u64 = bsp.start as u64;
             let b_l: u64 = bsp.len as u64;
-            transition a_s <= bytes.length && a_l <= bytes.length - a_s && b_s <= bytes.length && b_l <= bytes.length - b_s {
+            match a_s <= bytes.length && a_l <= bytes.length - a_s && b_s <= bytes.length && b_l <= bytes.length - b_s {
                 false -> CMP_ERR_OOB,
                 true -> cmp_slice_bytes(@bytes[a_s..a_s + a_l], @bytes[b_s..b_s + b_l], 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_pass_slice(
@@ -432,8 +455,9 @@ machine validate_single_pass_slice(
     index: u64
 ) -> u8
     requires index <= permissions.length
-    terminates by permissions.length - index {
-    transition index < permissions.length {
+    terminates by permissions.length - index
+{
+    let outcome: u8 = match index < permissions.length {
         true -> {
             let position: ServiceTerminalAuthorityPermission = permissions[index];
             let console_bad: bool8 = role == ROLE_CONSOLE_IO && (position.permitted_mask & ~AUTH_CONSOLE_ALLOWED_MASK) != 0u32;
@@ -451,7 +475,8 @@ machine validate_single_pass_slice(
             }
         },
         false -> ACC_BIND_OK
-    }
+    };
+    outcome
 }
 
 // Match AcceptedSemanticBinding::from_wire_parts. A recovered binding must
@@ -465,19 +490,20 @@ public machine validate_accepted_binding(
 ) -> u8 {
     let bound: bool8 = binding.role == ROLE_CONSOLE_IO || binding.role == ROLE_PROCESS_EXIT;
     let count: u64 = permissions.length;
-    transition {
+    let outcome: u8 = match {
         role_canonical_tag(binding.role) == ROLE_INVALID || bound != binding.has_selected_plan_digest -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
         !bound && !digest32_is_zero(@binding.selected_provider_plan_digest[..]) -> ACC_BIND_ERR_ROLE_PLAN_MISMATCH,
         path.length == 0 || invalid_text(path, 0, path.length) -> ACC_BIND_ERR_INVALID_DECL_PATH,
         count >= MAX_U32_U64 || ids.length == 0 || ids.length - 1 != count || ids[0].len != 0 -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
         _ -> {
             let checked: u8 = validate_single_pass_slice(binding.role, @binding.normalized_schema_digest, permissions, bytes, ids, ids.length, 0);
-            transition checked != ACC_BIND_OK {
+            match checked != ACC_BIND_OK {
                 true -> checked,
                 false -> canonical(permissions, bytes, ids, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine canonical(
         permissions: @[ServiceTerminalAuthorityPermission],
@@ -486,14 +512,16 @@ public machine validate_accepted_binding(
         index: u64
     ) -> u8
         requires index <= permissions.length
-        terminates by permissions.length - index {
-        transition {
+        terminates by permissions.length - index
+    {
+        let outcome: u8 = match {
             index == permissions.length -> ACC_BIND_OK,
             (permissions[index].requirement_identity as u64) != index + 1 -> ACC_BIND_ERR_INVALID_REQ_IDENTITY,
             index > 0 && id_slice_cmp(bytes, ids, ids.length, permissions[index - 1].requirement_identity, permissions[index].requirement_identity) != -1i8 ->
                 ACC_BIND_ERR_DUPLICATE_REQ,
             _ -> canonical(permissions, bytes, ids, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -509,9 +537,11 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
     out_bytes: @mutable [u8],
     out_spans: @mutable [TextSpan]
 ) -> AcceptedPermissionsSliceResult
-    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length {
+    ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
+{
     let count: u64 = permissions.length;
-    transition count > scratch_sorted.length || count > out_permissions.length || count >= out_spans.length || count >= MAX_U32_U64 {
+    let outcome: AcceptedPermissionsSliceResult = match count > scratch_sorted.length || count > out_permissions.length || count >= out_spans.length
+            || count >= MAX_U32_U64 {
         true -> AcceptedPermissionsSliceResult {
                 status: ACC_BIND_ERR_CAPACITY,
                 permission_count: 0u64,
@@ -574,7 +604,8 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_perms_slice(
         destination: @mutable [ServiceTerminalAuthorityPermission],
@@ -582,14 +613,15 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         index: u64
     )
         requires destination.length == source.length && index <= destination.length
-        terminates by destination.length - index {
-        transition index < destination.length {
+        terminates by destination.length - index
+    {
+        match index < destination.length {
             true -> {
                 destination[index] = source[index];
                 copy_perms_slice(destination, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_perms_slice(
@@ -599,15 +631,16 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         src_spans: @[TextSpan],
         src_ident_count: u64
     )
-        requires count <= array.length {
-        transition count > 1u64 {
+        requires count <= array.length
+    {
+        match count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
                 build_perms_max_heap(array, count, src_bytes, src_spans, src_ident_count, last_parent);
                 drain_perms_max_heap(array, count, src_bytes, src_spans, src_ident_count);
             },
             false -> {}
-        }
+        };
     }
 
     machine build_perms_max_heap(
@@ -619,7 +652,8 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         parent_index: u64
     )
         requires heap_size <= array.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_perms_heap_down(array, heap_size, src_bytes, src_spans, src_ident_count, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -635,8 +669,9 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         src_ident_count: u64
     )
         requires remaining_size <= array.length
-        terminates by remaining_size {
-        transition remaining_size <= 1u64 {
+        terminates by remaining_size
+    {
+        match remaining_size <= 1u64 {
             true -> {},
             false -> {
                 let swap_index: u64 = remaining_size - 1u64;
@@ -646,7 +681,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 sift_perms_heap_down(array, swap_index, src_bytes, src_spans, src_ident_count, 0u64);
                 drain_perms_max_heap(array, swap_index, src_bytes, src_spans, src_ident_count)
             }
-        }
+        };
     }
 
     machine sift_perms_heap_down(
@@ -658,9 +693,10 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         root_index: u64
     )
         requires heap_size <= array.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -681,7 +717,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && id_slice_cmp(
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && id_slice_cmp(
                         src_bytes,
                         src_spans,
                         src_ident_count,
@@ -697,7 +733,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     }
                 }
             }
-        }
+        };
     }
 
     machine has_dup_req_slice(
@@ -708,8 +744,9 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= array.length
-        terminates by array.length - index {
-        transition index < array.length {
+        terminates by array.length - index
+    {
+        let outcome: bool8 = match index < array.length {
             true -> {
                 let cmp: i8 = id_slice_cmp(src_bytes, src_spans, src_ident_count, array[index - 1u64].requirement_identity, array[index].requirement_identity);
                 match cmp == 0i8 || cmp == CMP_ERR_OOB {
@@ -718,7 +755,8 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine can_reintern_all_slice(
@@ -731,17 +769,18 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         used_bytes: u64
     ) -> bool8
         requires index <= sorted.length && used_bytes <= out_byte_cap
-        terminates by sorted.length - index {
-        transition index < sorted.length {
+        terminates by sorted.length - index
+    {
+        let outcome: bool8 = match index < sorted.length {
             true -> {
                 let id_u64: u64 = sorted[index].requirement_identity as u64;
-                transition id_u64 < src_ident_count && id_u64 < src_spans.length {
+                match id_u64 < src_ident_count && id_u64 < src_spans.length {
                     false -> false,
                     true -> {
                         let span: TextSpan = src_spans[id_u64];
                         let state: u64 = span.start as u64;
                         let byte_length: u64 = span.len as u64;
-                        transition state <= src_bytes.length && byte_length <= src_bytes.length - state && byte_length <= out_byte_cap - used_bytes
+                        match state <= src_bytes.length && byte_length <= src_bytes.length - state && byte_length <= out_byte_cap - used_bytes
                                 && used_bytes <= MAX_U32_U64 && byte_length <= MAX_U32_U64 {
                             false -> false,
                             true -> can_reintern_all_slice(sorted, src_bytes, src_spans, src_ident_count, out_byte_cap, index + 1u64, used_bytes + byte_length)
@@ -750,7 +789,8 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine reintern_slice_loop(
@@ -768,8 +808,9 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
         requires sorted.length <= out_permissions.length && sorted.length <= out_spans.length
         requires index <= sorted.length && ident_count <= out_spans.length && ident_byte_len <= out_bytes.length
         ensures result.permission_count <= out_permissions.length && result.ident_count <= out_spans.length && result.ident_byte_len <= out_bytes.length
-        terminates by sorted.length - index {
-        transition index < sorted.length {
+        terminates by sorted.length - index
+    {
+        let outcome: AcceptedPermissionsSliceResult = match index < sorted.length {
             true -> {
                 let position: ServiceTerminalAuthorityPermission = sorted[index];
                 let intern: IdentitySliceInternResult = id_slice_intern_from(
@@ -782,7 +823,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     src_ident_count,
                     position.requirement_identity
                 );
-                transition intern.ok {
+                match intern.ok {
                     false ->
                         AcceptedPermissionsSliceResult {
                             status: ACC_BIND_ERR_CAPACITY,
@@ -817,6 +858,7 @@ public machine accepted_binding_validate_and_reintern_permissions_into(
                     ident_count: ident_count,
                     ident_byte_len: ident_byte_len
                 }
-        }
+        };
+        outcome
     }
 }

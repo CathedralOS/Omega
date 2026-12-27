@@ -79,7 +79,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
         depth: |ti|::PARSER_MAX_NESTING_DEPTH - 1u16,
         constant_position: true
     };
-    transition |ti|::cursor_deepen(@bufs.stream, input) {
+    match |ti|::cursor_deepen(@bufs.stream, input) {
         |ti|::DeepenResult::Deepened { cursor } -> {
             require_true(cursor.depth == 1024u16 && cursor.constant_position);
             let next: |ti|::ParserCursor = |ti|::cursor_advance(@bufs.stream, cursor);
@@ -91,7 +91,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
             check_limit(@bufs.stream, input, false);
         },
         _ -> require_true(false)
-    }
+    };
 
     machine check_limit(
         stream: @|cm|::CompactTokenStream,
@@ -100,11 +100,11 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
     )
         crashes? Trap
     {
-        transition |ti|::cursor_deepen(stream, cursor) {
+        match |ti|::cursor_deepen(stream, cursor) {
             |ti|::DeepenResult::NestingLimit { refusal } -> {
                 require_true(refusal.source_span.source_id == 7u32 && refusal.expected_count == 0u8);
                 require_true(refusal.found_eof == at_end);
-                transition at_end {
+                match at_end {
                     true -> {
                         require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_END && refusal.found_kind == |cm|::TAG_INVALID);
                         require_true(refusal.source_span.start == 6u32 && refusal.source_span.end == 6u32);
@@ -116,7 +116,7 @@ public machine test_cursor_depth_limit_preserves_context_and_refuses_at_the_toke
                 }
             },
             _ -> require_true(false)
-        }
+        };
     }
 }
 
@@ -399,10 +399,10 @@ public machine test_string_cursor_respects_slice_end_and_token_kind(
         },
         _ -> require_true(false)
     };
-    transition |ti|::take_string(@bufs.stream, input) {
+    match |ti|::take_string(@bufs.stream, input) {
         |ti|::StringResult::Taken { byte_start, byte_end, rest } -> {
             require_true(byte_start == 0u32 && byte_end == 0u32 && rest.pos == 2u64);
-            transition |ti|::take_string(@bufs.stream, rest) {
+            match |ti|::take_string(@bufs.stream, rest) {
                 |ti|::StringResult::Refused { refusal } -> {
                     require_true(refusal.kind == |ti|::REFUSAL_UNEXPECTED_TOKEN && refusal.found_kind == |cm|::KIND_IDENTIFIER);
                     require_true(refusal.source_span.start == 3u32 && refusal.source_span.end == 7u32);
@@ -411,7 +411,7 @@ public machine test_string_cursor_respects_slice_end_and_token_kind(
             }
         },
         _ -> require_true(false)
-    }
+    };
 }
 
 public machine test_pull_ring_lookahead_advance_spans_and_nesting_depth(
@@ -491,7 +491,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
     machine invalid_integer(
         parsed: |lit|::IntegerResult
     ) -> bool8 {
-        match parsed {
+        transition parsed {
             |lit|::IntegerResult::Invalid -> true,
             _ -> false
         }
@@ -500,7 +500,7 @@ public machine test_integer_suffix_owns_the_whole_word_after_the_radix_digits(
     machine unknown_suffix(
         parsed: |lit|::IntegerResult
     ) -> bool8 {
-        match parsed {
+        transition parsed {
             |lit|::IntegerResult::UnknownSuffix -> true,
             _ -> false
         }

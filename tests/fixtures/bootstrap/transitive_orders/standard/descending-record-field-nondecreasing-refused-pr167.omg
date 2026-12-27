@@ -4,7 +4,7 @@ machine bad(table: @[Handle], current: Handle) -> u8
     terminates by current.idx
 {
     let next: Handle = table[current.idx];
-    match next.idx < table.length {
+    transition next.idx < table.length {
         true -> bad(table, next),
         false -> 42u8
     }

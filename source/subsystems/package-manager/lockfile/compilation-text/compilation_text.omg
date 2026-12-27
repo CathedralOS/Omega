@@ -77,14 +77,15 @@ public machine validate_compiler_identity(
     id_hi: u64,
     id_lo: u64
 ) -> u64 {
-    transition (id_hi == 0u64 && id_lo == 0u64) {
+    let outcome: u64 = match (id_hi == 0u64 && id_lo == 0u64) {
         true -> {
             ERR_COMPILER_IDENTITY
         },
         false -> {
             COMP_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine comp_budget_owned(
@@ -92,7 +93,7 @@ public machine comp_budget_owned(
     bytes: u64
 ) -> u64 {
     let remaining: u64 = right.remaining_owned_bytes;
-    transition (bytes <= remaining) {
+    let outcome: u64 = match (bytes <= remaining) {
         true -> {
             right.remaining_owned_bytes = remaining - bytes;
             COMP_OK
@@ -100,7 +101,8 @@ public machine comp_budget_owned(
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 public machine comp_budget_elements(
@@ -108,7 +110,7 @@ public machine comp_budget_elements(
     count: u64
 ) -> u64 {
     let remaining: u64 = right.remaining_elements;
-    transition (count <= remaining) {
+    let outcome: u64 = match (count <= remaining) {
         true -> {
             right.remaining_elements = remaining - count;
             COMP_OK
@@ -116,7 +118,8 @@ public machine comp_budget_elements(
         false -> {
             ERR_COUNT_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 machine comp_budget_entries(
@@ -124,14 +127,15 @@ machine comp_budget_entries(
     count: u64,
     elem_size: u64
 ) -> u64 {
-    transition (count <= 100000u64 && elem_size <= 4096u64) {
+    let outcome: u64 = match (count <= 100000u64 && elem_size <= 4096u64) {
         true -> {
             comp_budget_owned(right, count * elem_size)
         },
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 machine is_lower_hex_byte(
@@ -143,12 +147,12 @@ machine is_lower_hex_byte(
 machine lower_hex_nibble(
     byte: u8
 ) -> u8 {
-    transition (byte >= 48u8 && byte <= 57u8) {
+    let outcome: u8 = match (byte >= 48u8 && byte <= 57u8) {
         true -> {
             byte - 48u8
         },
         false -> {
-            transition (byte >= 97u8 && byte <= 102u8) {
+            match (byte >= 97u8 && byte <= 102u8) {
                 true -> {
                     (byte - 97u8) + 10u8
                 },
@@ -157,7 +161,8 @@ machine lower_hex_nibble(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_lower_hex_slice_loop(
@@ -165,16 +170,18 @@ machine check_lower_hex_slice_loop(
     index: u64
 ) -> bool8
     requires index <= hex_buf.length
-    terminates by hex_buf.length - index {
-    transition (index < hex_buf.length) {
+    terminates by hex_buf.length - index
+{
+    let outcome: bool8 = match (index < hex_buf.length) {
         true -> {
-            transition (is_lower_hex_byte(hex_buf[index])) {
+            match (is_lower_hex_byte(hex_buf[index])) {
                 true -> check_lower_hex_slice_loop(hex_buf, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine decode_hex_pairs_slice_loop(
@@ -184,17 +191,18 @@ machine decode_hex_pairs_slice_loop(
     pair_count: u64
 ) -> bool8
     requires pair_count <= out_buf.length && pair_count <= 4611686018427387903u64 && pair_idx <= pair_count
-    terminates by pair_count - pair_idx {
-    transition (pair_idx < pair_count) {
+    terminates by pair_count - pair_idx
+{
+    let outcome: bool8 = match (pair_idx < pair_count) {
         true -> {
             let hex_pos: u64 = pair_idx * 2u64;
             let lo_pos: u64 = hex_pos + 1u64;
-            transition (hex_pos < hex_buf.length && lo_pos < hex_buf.length) {
+            match (hex_pos < hex_buf.length && lo_pos < hex_buf.length) {
                 false -> false,
                 true -> {
                     let hi_byte: u8 = hex_buf[hex_pos];
                     let lo_byte: u8 = hex_buf[lo_pos];
-                    transition (is_lower_hex_byte(hi_byte) && is_lower_hex_byte(lo_byte)) {
+                    match (is_lower_hex_byte(hi_byte) && is_lower_hex_byte(lo_byte)) {
                         true -> {
                             let hi: u8 = lower_hex_nibble(hi_byte) & 15u8;
                             let lo: u8 = lower_hex_nibble(lo_byte) & 15u8;
@@ -207,7 +215,8 @@ machine decode_hex_pairs_slice_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Lowercase hex decode & validation (1:1 with Rust `compilation.rs`):
@@ -219,21 +228,21 @@ public machine decode_lower_hex_bytes_into(
     out_buf: @mutable [u8],
     budget: @mutable CompBudget
 ) -> DecodeHexOutcome {
-    transition (hex_buf.length == 0u64 || (hex_buf.length & 1u64) != 0u64 || hex_buf.length > 9223372036854775806u64) {
+    let outcome: DecodeHexOutcome = match (hex_buf.length == 0u64 || (hex_buf.length & 1u64) != 0u64 || hex_buf.length > 9223372036854775806u64) {
         true -> DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 },
         false -> {
-            transition (!check_lower_hex_slice_loop(hex_buf, 0u64)) {
+            match (!check_lower_hex_slice_loop(hex_buf, 0u64)) {
                 true -> DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 },
                 false -> {
                     let byte_len: u64 = hex_buf.length / 2u64;
-                    transition (byte_len > out_buf.length || byte_len > 4611686018427387903u64 || byte_len * 2u64 > hex_buf.length) {
+                    match (byte_len > out_buf.length || byte_len > 4611686018427387903u64 || byte_len * 2u64 > hex_buf.length) {
                         true -> DecodeHexOutcome { status: ERR_ALLOC_LIMIT, byte_count: 0u64 },
                         false -> {
                             let r_own: u64 = comp_budget_owned(budget, byte_len);
-                            transition (r_own != COMP_OK) {
+                            match (r_own != COMP_OK) {
                                 true -> DecodeHexOutcome { status: r_own, byte_count: 0u64 },
                                 false -> {
-                                    transition (decode_hex_pairs_slice_loop(hex_buf, out_buf, 0u64, byte_len)) {
+                                    match (decode_hex_pairs_slice_loop(hex_buf, out_buf, 0u64, byte_len)) {
                                         true -> DecodeHexOutcome { status: COMP_OK, byte_count: byte_len },
                                         false -> DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
                                     }
@@ -244,7 +253,8 @@ public machine decode_lower_hex_bytes_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coords_equal(
@@ -259,16 +269,16 @@ machine validate_perm_classes(
     position: PermissionRow
 ) -> bool8 {
     let cc: u64 = position.class_count;
-    transition (cc == 0u64) {
+    let outcome: bool8 = match (cc == 0u64) {
         true -> true,
         false -> {
-            transition (cc == 1u64) {
+            match (cc == 1u64) {
                 true -> position.class0 < MAX_AUTHORITY_CLASSES,
                 false -> {
-                    transition (cc == 2u64) {
+                    match (cc == 2u64) {
                         true -> position.class0 < position.class1 && position.class1 < MAX_AUTHORITY_CLASSES,
                         false -> {
-                            transition (cc == 3u64) {
+                            match (cc == 3u64) {
                                 true -> position.class0 < position.class1 && position.class1 < position.class2 && position.class2 < MAX_AUTHORITY_CLASSES,
                                 false -> false
                             }
@@ -277,7 +287,8 @@ machine validate_perm_classes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_permissions_slice_loop(
@@ -288,8 +299,9 @@ machine check_permissions_slice_loop(
     budget: @mutable CompBudget
 ) -> u64
     requires offset <= perms.length && count <= perms.length - offset && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count) {
         true -> {
             let slot: u64 = offset + index;
             let current: PermissionRow = perms[slot];
@@ -297,22 +309,22 @@ machine check_permissions_slice_loop(
                 true -> perms[slot - 1u64].requirement_id < current.requirement_id,
                 false -> true
             };
-            transition (!ord_ok) {
+            match (!ord_ok) {
                 true -> ERR_INVALID_FRAMING,
                 false -> {
                     let cc: u64 = current.class_count;
-                    transition (cc > MAX_AUTHORITY_CLASSES) {
+                    match (cc > MAX_AUTHORITY_CLASSES) {
                         true -> ERR_COUNT_LIMIT,
                         false -> {
                             let re: u64 = comp_budget_elements(budget, cc);
-                            transition (re != COMP_OK) {
+                            match (re != COMP_OK) {
                                 true -> re,
                                 false -> {
                                     let ra: u64 = comp_budget_entries(budget, cc, CLASS_ENTRY_BYTES);
-                                    transition (ra != COMP_OK) {
+                                    match (ra != COMP_OK) {
                                         true -> ra,
                                         false -> {
-                                            transition (!validate_perm_classes(current)) {
+                                            match (!validate_perm_classes(current)) {
                                                 true -> ERR_INVALID_FRAMING,
                                                 false -> check_permissions_slice_loop(perms, offset, index + 1u64, count, budget)
                                             }
@@ -326,7 +338,8 @@ machine check_permissions_slice_loop(
             }
         },
         false -> COMP_OK
-    }
+    };
+    outcome
 }
 
 machine check_one_binding_slice(
@@ -336,7 +349,7 @@ machine check_one_binding_slice(
     budget: @mutable CompBudget
 ) -> u64 {
     let perm_count: u64 = binding.perm_count;
-    match {
+    let outcome: u64 = match {
         binding.role_tag > MAX_BINDING_ROLE_TAG || (binding.owner_hi == 0u64 && binding.owner_lo == 0u64) -> ERR_INVALID_FRAMING,
         perm_count > budget.remaining_elements -> ERR_COUNT_LIMIT,
         perm_count > text_len / 32u64 || binding.perm_offset > perms.length || perm_count > perms.length - binding.perm_offset -> ERR_INVALID_FRAMING,
@@ -353,7 +366,8 @@ machine check_one_binding_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_bindings_slice_loop(
@@ -365,8 +379,9 @@ machine check_bindings_slice_loop(
     budget: @mutable CompBudget
 ) -> u64
     requires count <= bindings.length && binding_index <= count
-    terminates by count - binding_index {
-    match binding_index >= count {
+    terminates by count - binding_index
+{
+    let outcome: u64 = match binding_index >= count {
         true -> COMP_OK,
         false -> {
             let binding_status: u64 = check_one_binding_slice(bindings[binding_index], perms, text_len, budget);
@@ -375,7 +390,8 @@ machine check_bindings_slice_loop(
                 false -> check_bindings_slice_loop(bindings, perms, binding_index + 1u64, count, text_len, budget)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_budget_fail(
@@ -399,7 +415,7 @@ machine validate_native_row_in_slice(
     orig_elems: u64
 ) -> CompReadOutcome {
     let invalid_hex: bool8 = native_hex.length == 0u64 || (native_hex.length & 1u64) != 0u64 || !check_lower_hex_slice_loop(native_hex, 0u64);
-    match {
+    let outcome: CompReadOutcome = match {
         invalid_hex -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_INVALID_FRAMING),
         !native_decoded_nonempty -> {
             let byte_len: u64 = native_hex.length / 2u64;
@@ -420,7 +436,8 @@ machine validate_native_row_in_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_compilation_bindings_in_slice(
@@ -430,7 +447,7 @@ machine validate_compilation_bindings_in_slice(
     perms: @[PermissionRow],
     budget: @mutable CompBudget
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         binding_count > budget.remaining_elements || binding_count > bindings.length -> ERR_COUNT_LIMIT,
         binding_count > text_len / 32u64 -> ERR_INVALID_FRAMING,
         _ -> {
@@ -446,7 +463,8 @@ machine validate_compilation_bindings_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_compilation_record_in_slice(
@@ -468,7 +486,7 @@ public machine validate_compilation_record_in_slice(
     let orig_elems: u64 = budget.remaining_elements;
     let owned_status: u64 = comp_budget_owned(budget, text_len);
     let compiler_status: u64 = validate_compiler_identity(compiler_hi, compiler_lo);
-    match {
+    let outcome: CompReadOutcome = match {
         owned_status != COMP_OK -> restore_budget_fail(budget, orig_owned, orig_elems, owned_status),
         compiler_status != COMP_OK -> restore_budget_fail(budget, orig_owned, orig_elems, compiler_status),
         !coords_equal(parsed_coords, expected_coords) -> restore_budget_fail(budget, orig_owned, orig_elems, ERR_OCCURRENCE_COVERAGE),
@@ -484,7 +502,8 @@ public machine validate_compilation_record_in_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors backported zero-alloc write streaming in lockfile/text/compilation.rs.
@@ -494,11 +513,11 @@ public machine measure_compilation_write(
     total_classes: u64,
     has_native_bindings: bool8
 ) -> CompWriteSummary {
-    transition (binding_count <= 1000u64 && total_permissions <= 1000u64 && total_classes <= 5000u64) {
+    let outcome: CompWriteSummary = match (binding_count <= 1000u64 && total_permissions <= 1000u64 && total_classes <= 5000u64) {
         true -> {
             // 6 header rows + 6 rows/binding + 3 rows/permission + 1 row/class + optional native_bindings_v1 + end_compilation
             let base: u64 = 7u64 + (binding_count * 6u64) + (total_permissions * 3u64) + total_classes;
-            transition (has_native_bindings) {
+            match (has_native_bindings) {
                 true -> {
                     CompWriteSummary { emitted_rows: base + 1u64, hex_temp_allocs: 0u64 }
                 },
@@ -510,7 +529,8 @@ public machine measure_compilation_write(
         false -> {
             CompWriteSummary { emitted_rows: 0u64, hex_temp_allocs: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_role_tag(
@@ -544,6 +564,7 @@ public machine recover_lock_targets_and_aggregate_limits(
     occurrences: @[|lr|::LockOccurrenceInput],
     limits: |lr|::LockRecoveryLimits
 ) -> |lr|::LockRecoveryOutcome
-    requires target_count <= targets.length {
+    requires target_count <= targets.length
+{
     |lr|::recover_lock_targets_and_aggregate_limits(targets, target_count, occurrences, limits)
 }

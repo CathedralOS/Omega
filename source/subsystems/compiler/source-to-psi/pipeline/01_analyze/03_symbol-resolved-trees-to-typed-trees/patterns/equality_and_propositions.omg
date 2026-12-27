@@ -40,7 +40,7 @@ public machine check_equality_operand(
     operand: EqOperandNode,
     symbols: @[VariantPayloadRow]
 ) -> u8 {
-    match operand.kind != EQ_EXPR_NAME || !operand.symbol_valid {
+    let outcome: u8 = match operand.kind != EQ_EXPR_NAME || !operand.symbol_valid {
         true -> EQ_OK,
         _ -> {
             let index: u64 = operand.symbol as u64;
@@ -55,7 +55,8 @@ public machine check_equality_operand(
                 false -> EQ_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public data MatchValueArmRow [copy] {
@@ -74,7 +75,7 @@ public data MatchCheckResult [copy] {
 machine bit_u64(
     position: u64
 ) -> u64 {
-    match position < 64u64 {
+    let outcome: u64 = match position < 64u64 {
         false -> 0u64,
         _ -> {
             let right: u64 = match position & 7u64 {
@@ -99,7 +100,8 @@ machine bit_u64(
                 _ -> right * 72057594037927936u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates match value arms while deduplicating per-column subject checks via
@@ -121,8 +123,9 @@ public machine validate_match_value_arms(
         pat_checks: u32
     ) -> MatchCheckResult
         requires index <= arms.length
-        terminates by arms.length - index {
-        transition index < arms.length {
+        terminates by arms.length - index
+    {
+        let outcome: MatchCheckResult = match index < arms.length {
             true -> {
                 let arm: MatchValueArmRow = arms[index];
                 match !arm.is_value_pattern {
@@ -185,7 +188,8 @@ public machine validate_match_value_arms(
                     subject_checks_performed: subj_checks,
                     pattern_checks_performed: pat_checks
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,13 +240,14 @@ public machine is_proposition_call_target(
     target_valid: bool8
 ) -> bool8 {
     let index: u64 = target_symbol as u64;
-    match target_valid && index < symbols.length {
+    let outcome: bool8 = match target_valid && index < symbols.length {
         true -> {
             let key: u8 = symbols[index].symbol_kind;
             key == EQ_SYM_PROPOSITION || key == EQ_SYM_PROPOSITION_PARAM
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine classify_proposition_static_symbol(
@@ -251,7 +256,7 @@ public machine classify_proposition_static_symbol(
     symbol_valid: bool8
 ) -> u8 {
     let index: u64 = symbol as u64;
-    match !symbol_valid || index >= symbols.length {
+    let outcome: u8 = match !symbol_valid || index >= symbols.length {
         true -> PROP_ARG_NONE,
         _ -> {
             let state: StaticSymInfo = symbols[index];
@@ -268,7 +273,8 @@ public machine classify_proposition_static_symbol(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass validation of proposition binder arity, binder argument kinds,
@@ -281,14 +287,15 @@ public machine validate_proposition_application(
     expected_value_arity: u64,
     actual_value_arity: u64
 ) -> u8 {
-    match !has_declaration_or_param {
+    let outcome: u8 = match !has_declaration_or_param {
         true -> PROP_ERR_NO_DECLARATION,
         _ ->
             match binders.length != static_args.length {
                 true -> PROP_ERR_BINDER_ARITY,
                 _ -> check_binders(binders, static_args, symbols, 0u64, expected_value_arity, actual_value_arity)
             }
-    }
+    };
+    outcome
 
     machine check_binders(
         binders: @[PropBinderDecl],
@@ -299,8 +306,9 @@ public machine validate_proposition_application(
         actual_value_arity: u64
     ) -> u8
         requires binders.length == static_args.length && index <= binders.length
-        terminates by binders.length - index {
-        transition index < binders.length {
+        terminates by binders.length - index
+    {
+        let outcome: u8 = match index < binders.length {
             true -> {
                 let right: PropBinderDecl = binders[index];
                 let left: PropStaticArg = static_args[index];
@@ -340,7 +348,8 @@ public machine validate_proposition_application(
                     true -> PROP_ERR_VALUE_ARITY,
                     false -> PROP_OK
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -358,14 +367,15 @@ public machine classify_domain_membership_lowering(
     is_domain_alias: bool8,
     argument_count: u64
 ) -> u32 {
-    match is_domain_alias {
+    let outcome: u32 = match is_domain_alias {
         false -> MEMBERSHIP_LOWER_DIRECT_ATOMIC,
         true ->
             match argument_count > 0u64 {
                 true -> MEMBERSHIP_LOWER_REJECT_ALIAS_ARGS,
                 false -> MEMBERSHIP_LOWER_EXPAND_ALIAS
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domain_membership.rs::is_pending_data_subject_name`:
@@ -382,14 +392,15 @@ public machine should_probe_pending_data_subject_parent(
 public machine classify_match_arm_pattern_storage(
     pattern_count: u64
 ) -> u32 {
-    match pattern_count == 0u64 {
+    let outcome: u32 = match pattern_count == 0u64 {
         true -> MATCH_PATTERN_STORAGE_EMPTY,
         false ->
             match pattern_count == 1u64 {
                 true -> MATCH_PATTERN_STORAGE_INLINE_SINGLE,
                 false -> MATCH_PATTERN_STORAGE_HEAP_MULTI
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `match_dispatch.rs::lower_destructure_pattern` empty written-fields skip.

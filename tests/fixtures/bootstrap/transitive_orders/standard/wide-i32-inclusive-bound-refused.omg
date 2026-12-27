@@ -1,6 +1,6 @@
 
 machine bad(raw: u32) -> i32 {
-    match raw <= 2147483648u32 {
+    transition raw <= 2147483648u32 {
         true -> raw as i32,
         _ -> 0i32
     }

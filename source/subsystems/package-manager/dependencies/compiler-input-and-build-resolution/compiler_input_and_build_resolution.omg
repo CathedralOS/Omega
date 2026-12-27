@@ -55,15 +55,16 @@ public machine resolve_scope_root_role(
     graph_root_id: u64,
     graph_root_role: u64
 ) -> u64 {
-    transition (graph_root_role != ROLE_PACKAGE && graph_root_role != ROLE_PRODUCT) {
+    let outcome: u64 = match (graph_root_role != ROLE_PACKAGE && graph_root_role != ROLE_PRODUCT) {
         true -> ROLE_INVALID,
         false -> {
-            transition (scope_root_id == graph_root_id) {
+            match (scope_root_id == graph_root_id) {
                 true -> graph_root_role,
                 false -> ROLE_PACKAGE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_scope_scratch_loop(
@@ -74,15 +75,16 @@ machine init_scope_scratch_loop(
     index: u64
 )
     requires node_count <= visited_out.length && node_count <= head_scratch.length && index <= node_count
-    terminates by node_count - index {
-    transition (index >= node_count) {
+    terminates by node_count - index
+{
+    match (index >= node_count) {
         true -> {},
         false -> {
             visited_out[index] = false;
             head_scratch[index] = edge_count;
             init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine build_visible_adj_loop(
@@ -95,15 +97,16 @@ machine build_visible_adj_loop(
     index: u64
 ) -> bool8
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && index <= edge_count
-    terminates by edge_count - index {
-    transition (index >= edge_count) {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match (index >= edge_count) {
         true -> true,
         false -> {
             let edge: ScopeEdge = edges[index];
-            transition (edge.requester < node_count && edge.target < node_count) {
+            match (edge.requester < node_count && edge.target < node_count) {
                 false -> false,
                 true -> {
-                    transition (edge_visible_in_scope(edge.is_product, edge.requester, scope_root_id)) {
+                    match (edge_visible_in_scope(edge.is_product, edge.requester, scope_root_id)) {
                         true -> {
                             next_scratch[index] = head_scratch[edge.requester];
                             head_scratch[edge.requester] = index;
@@ -117,7 +120,8 @@ machine build_visible_adj_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit_neighbors_loop(
@@ -133,7 +137,8 @@ machine visit_neighbors_loop(
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= visited_out.length && node_count <= queue_scratch.length
     requires edge_idx < edge_count && q_tail <= node_count
     ensures result >= q_tail && result <= node_count
-    terminates by edge_idx {
+    terminates by edge_idx
+{
     let tgt: u64 = edges[edge_idx].target;
     let next_edge: u64 = next_scratch[edge_idx];
     let next_tail: u64 = match (tgt < node_count && !visited_out[tgt] && q_tail < node_count) {
@@ -165,8 +170,9 @@ machine bfs_scope_loop(
     requires node_count <= visited_out.length && node_count <= queue_scratch.length
     requires q_head <= q_tail && q_tail <= node_count
     ensures result <= node_count
-    terminates by node_count - q_head {
-    transition (q_head >= q_tail) {
+    terminates by node_count - q_head
+{
+    let outcome: u64 = match (q_head >= q_tail) {
         true -> q_tail,
         false -> {
             let unit_value: u64 = queue_scratch[q_head];
@@ -182,7 +188,8 @@ machine bfs_scope_loop(
             };
             bfs_scope_loop(edges, edge_count, node_count, head_scratch, next_scratch, visited_out, queue_scratch, q_head + 1u64, next_tail)
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_reachable_scope_with_scratch(
@@ -195,15 +202,15 @@ public machine compute_reachable_scope_with_scratch(
     head_scratch: @mutable [u64],
     next_scratch: @mutable [u64]
 ) -> ScopeReachResult {
-    transition (edge_count > edges.length || node_count == 0u64 || scope_root_id >= node_count) {
+    let outcome: ScopeReachResult = match (edge_count > edges.length || node_count == 0u64 || scope_root_id >= node_count) {
         true -> ScopeReachResult { status: SCOPE_ERR_BOUNDS, reachable_count: 0u64 },
         false -> {
-            transition (visited_out.length < node_count || queue_scratch.length < node_count || head_scratch.length < node_count || next_scratch.length < edge_count) {
+            match (visited_out.length < node_count || queue_scratch.length < node_count || head_scratch.length < node_count || next_scratch.length < edge_count) {
                 true -> ScopeReachResult { status: SCOPE_ERR_CAPACITY, reachable_count: 0u64 },
                 false -> {
                     init_scope_scratch_loop(visited_out, head_scratch, node_count, edge_count, 0u64);
                     let adj_ok: bool8 = build_visible_adj_loop(edges, edge_count, node_count, scope_root_id, head_scratch, next_scratch, 0u64);
-                    transition (!adj_ok) {
+                    match (!adj_ok) {
                         true -> ScopeReachResult { status: SCOPE_ERR_BOUNDS, reachable_count: 0u64 },
                         false -> {
                             visited_out[scope_root_id] = true;
@@ -217,7 +224,8 @@ public machine compute_reachable_scope_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_root_binding_reuse(
@@ -226,12 +234,12 @@ public machine plan_root_binding_reuse(
     cached_can_reuse: bool8,
     has_captured_source: bool8
 ) -> u64 {
-    transition (is_root) {
+    let outcome: u64 = match (is_root) {
         true -> {
-            transition (has_cached_root && cached_can_reuse) {
+            match (has_cached_root && cached_can_reuse) {
                 true -> BIND_REUSE_CACHED_ROOT,
                 false -> {
-                    transition (has_captured_source) {
+                    match (has_captured_source) {
                         true -> BIND_CAPTURE_ROOT_WITH_TREE,
                         false -> BIND_CAPTURE_ROOT_CANONICAL
                     }
@@ -239,12 +247,13 @@ public machine plan_root_binding_reuse(
             }
         },
         false -> {
-            transition (has_captured_source) {
+            match (has_captured_source) {
                 true -> BIND_DEP_WITH_TREE,
                 false -> BIND_DEP_PLAIN
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_pending_source_select(
@@ -252,15 +261,16 @@ public machine plan_pending_source_select(
     resolution_matches: bool8,
     content_matches: bool8
 ) -> SelectOutcome {
-    transition (already_acquired) {
+    let outcome: SelectOutcome = match (already_acquired) {
         false -> SelectOutcome { status: SELECT_EXECUTE_NEW, cloned_custody: false },
         true -> {
-            transition (resolution_matches && content_matches) {
+            match (resolution_matches && content_matches) {
                 false -> SelectOutcome { status: SELECT_ERR_CONFLICT, cloned_custody: false },
                 true -> SelectOutcome { status: SELECT_REUSE_EXISTING, cloned_custody: true }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_rooted_at_fast_path(
@@ -295,16 +305,18 @@ machine role_prefix_contains(
 ) -> bool8
     requires prefix_count <= roles.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index {
-    transition probe_index < prefix_count {
+    terminates by prefix_count - probe_index
+{
+    let outcome: bool8 = match probe_index < prefix_count {
         false -> false,
         true -> {
-            transition roles[probe_index] == target_role {
+            match roles[probe_index] == target_role {
                 true -> true,
                 false -> role_prefix_contains(roles, prefix_count, target_role, probe_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_host_roles(
@@ -316,25 +328,26 @@ machine scan_host_roles(
     requires role_count <= roles.length
     requires role_index >= 1u64
     requires role_index <= role_count
-    terminates by role_count - role_index {
-    transition role_index < role_count {
+    terminates by role_count - role_index
+{
+    let outcome: HostRoleCheckResult = match role_index < role_count {
         false -> {
             HostRoleCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
         },
         true -> {
             let previous_role: u64 = roles[role_index - 1u64];
             let current_role: u64 = roles[role_index];
-            transition strictly_ascending && previous_role < current_role {
+            match strictly_ascending && previous_role < current_role {
                 true -> {
                     scan_host_roles(roles, role_count, role_index + 1u64, true)
                 },
                 false -> {
-                    transition previous_role == current_role {
+                    match previous_role == current_role {
                         true -> {
                             HostRoleCheckResult { is_unique: false, strictly_ascending: false }
                         },
                         false -> {
-                            transition role_prefix_contains(roles, role_index, current_role, 0u64) {
+                            match role_prefix_contains(roles, role_index, current_role, 0u64) {
                                 true -> {
                                     HostRoleCheckResult { is_unique: false, strictly_ascending: false }
                                 },
@@ -347,7 +360,8 @@ machine scan_host_roles(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `dependencies/reviewed_host_packages.rs`: zero-allocation strictly-ascending
@@ -356,13 +370,15 @@ public machine validate_host_semantic_roles_monotonic(
     roles: @[u64],
     role_count: u64
 ) -> HostRoleCheckResult
-    requires role_count <= roles.length {
-    transition role_count <= 1u64 {
+    requires role_count <= roles.length
+{
+    let outcome: HostRoleCheckResult = match role_count <= 1u64 {
         true -> {
             HostRoleCheckResult { is_unique: true, strictly_ascending: true }
         },
         false -> {
             scan_host_roles(roles, role_count, 1u64, true)
         }
-    }
+    };
+    outcome
 }

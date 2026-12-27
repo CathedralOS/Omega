@@ -9,8 +9,9 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine fill_hex_pattern(
     pair_index: u64
 )
     requires pair_index <= 32u64
-    terminates by 32u64 - pair_index {
+    terminates by 32u64 - pair_index
+{
     match pair_index < 32u64 {
         false -> {},
         true -> {
@@ -41,12 +43,13 @@ machine fill_hex_pattern(
             };
             fill_hex_pattern(hex_buffer, pair_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_hex_digest_decoding_and_open_checks()
     satisfies ReviewedHostPackagesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable hex_buffer: [u8; 64];
     fill_hex_pattern(@mutable hex_buffer, 0u64);
 
@@ -87,7 +90,8 @@ public machine test_hex_digest_decoding_and_open_checks()
 
 public machine test_root_role_and_occurrence_coverage()
     satisfies ReviewedHostPackagesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 3];
     occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
         is_product_purpose: false,
@@ -180,7 +184,8 @@ public machine test_root_role_and_occurrence_coverage()
 
 public machine test_sorted_and_unsorted_semantic_role_dedup()
     satisfies ReviewedHostPackagesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 2];
     occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
         is_product_purpose: true,
@@ -337,7 +342,8 @@ public machine test_sorted_and_unsorted_semantic_role_dedup()
 
 public machine test_foreign_grant_package_refused()
     satisfies ReviewedHostPackagesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable occurrences: [|reviewed_host|::ReviewedOccurrenceRow; 1];
     occurrences[0u64] = |reviewed_host|::ReviewedOccurrenceRow {
         is_product_purpose: true,
@@ -404,7 +410,8 @@ public machine test_foreign_grant_package_refused()
 
 public machine test_host_lock_env_pair_policy()
     satisfies ReviewedHostPackagesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|reviewed_host|::classify_host_lock_env_pair(false, false) == |reviewed_host|::HOST_LOCK_PAIR_DISABLED);
     assert_true(|reviewed_host|::classify_host_lock_env_pair(true, true) == |reviewed_host|::HOST_LOCK_PAIR_CONFIGURED);
     assert_true(|reviewed_host|::classify_host_lock_env_pair(true, false) == |reviewed_host|::HOST_LOCK_PAIR_INCOMPLETE);

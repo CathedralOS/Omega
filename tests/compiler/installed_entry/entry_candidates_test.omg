@@ -69,7 +69,7 @@ public data TestFn = machine(seeds: @mutable SeedStorage, storage: @mutable Stor
 public machine with_workspace<const Test: TestFn>()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |frontend|::workspace_create() {
+    match |frontend|::workspace_create() {
         |frontend|::WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -156,7 +156,7 @@ public machine with_workspace<const Test: TestFn>()
                             }
                     }
             }
-    }
+    };
 }
 
 machine require_true(
@@ -164,7 +164,7 @@ machine require_true(
 )
     ensures condition
     crashes? Trap {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -495,7 +495,7 @@ machine selected(
 ) -> u64
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |installed|::select_installed_entry(slot, @seeds.sources, @seeds.bytes[..], generation, @mutable storage.workspace) {
+    let outcome: u64 = match |installed|::select_installed_entry(slot, @seeds.sources, @seeds.bytes[..], generation, @mutable storage.workspace) {
         |frontend|::Selection::Selected { source_id, symbol, root_index, physical_source_digest } -> {
             // Rust --emit-psi physical source commitment for linux_x86_64.
             let expected: |blake3|::Hash = |blake3|::Hash {
@@ -509,7 +509,8 @@ machine selected(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine require_owned_contract(
@@ -776,7 +777,7 @@ machine check_truncated_and_unclosed_surface(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine copy_requirement(
@@ -804,7 +805,7 @@ machine set_surface_requirement(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine refused(
@@ -892,7 +893,7 @@ machine check_policy(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine check_binding(
@@ -900,7 +901,7 @@ machine check_binding(
     expected: u32
 ) -> |projection|::ImportedParent
     crashes? Trap {
-    transition binding {
+    let outcome: |projection|::ImportedParent = match binding {
         |vocabulary|::Binding::Bound { source_id, generation, calling_index, policy_index, binder_index, plan_index, parent, provider } -> {
             require_true(source_id == 82 && generation == expected && parent.ordinal == 2);
             require_true(calling_index > policy_index && plan_index == 0 && binder_index == 0);
@@ -910,7 +911,8 @@ machine check_binding(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine replace_pattern(
@@ -923,12 +925,31 @@ machine replace_pattern(
     terminates by source.length - end {
     transition {
         needle.length == 0 || needle.length != replacement.length || end < needle.length -> false,
-        |targets|::bytes_eq(@source[end - needle.length..end], needle) -> {
-            let written: |bytes|::WriteResult = |bytes|::write_bytes(source, end - needle.length, replacement);
-            written.ok && written.next_pos == end
-        },
+        _ -> replace_pattern_otherwise(source, end, needle, replacement)
+    }
+
+    machine replace_pattern_otherwise(
+    source: @mutable [u8],
+    end: u64,
+    needle: @[u8],
+    replacement: @[u8]
+) -> bool8
+    requires end <= source.length
+    terminates by source.length - end  {
+        let condition_met: bool8 = |targets|::bytes_eq(@source[end - needle.length..end], needle);
+        transition {
+            condition_met -> replace_pattern_step_2(source, end, needle, replacement, condition_met),
         end < source.length -> replace_pattern(source, end + 1, needle, replacement),
         _ -> false
+    }
+
+        machine replace_pattern_step_2(source: @mutable [u8], end: u64, needle: @[u8], replacement: @[u8], condition_met: bool8) -> bool8
+    requires end <= source.length
+    terminates by source.length - end
+            requires condition_met {
+            let written: |bytes|::WriteResult = |bytes|::write_bytes(source, end - needle.length, replacement);
+            written.ok && written.next_pos == end
+        }
     }
 }
 
@@ -1052,7 +1073,7 @@ machine check_surface(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine verify_x64(
@@ -1105,7 +1126,7 @@ machine check_realization(
     let sym_decls: @[u32] = |symbols|::symbol_decl_index_slice(table);
     let root_slice: @[|parser|::Root] = |parser|::root_items_slice(roots);
     let conf_slice: @[|declarations|::ConformanceMember] = |dyn|::as_slice::<|declarations|::ConformanceMember>(@roots.conformances.items);
-    transition symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= sym_kinds.length && symbol <= sym_decls.length && root < roots.count
+    match symbol > 0 && symbol <= table.symbol_count as u64 && symbol <= sym_kinds.length && symbol <= sym_decls.length && root < roots.count
             && root < root_slice.length && conf_slice.length > 0u64 {
         false -> {
             crash Trap;
@@ -1115,7 +1136,7 @@ machine check_realization(
             let item: |parser|::Root = |parser|::root_items_get(roots, root);
             check_conformance_member(item, @conf_slice[0u64], row.generation);
         }
-    }
+    };
 }
 
 machine check_conformance_member(
@@ -1139,7 +1160,7 @@ machine check_conformance_member(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine typed_page_expr_type(
@@ -1173,11 +1194,22 @@ machine retained_call(
     terminates by page.parsed.roots.tables.expressions.count - index {
     let nodes: @[|exprs|::ExpressionNode] = |exprs|::expr_nodes_slice(@page.parsed.roots.tables.expressions);
     let binding_slice: @[|resolved_pages|::ResolvedPage] = |vm_pages|::as_slice::<|resolved_pages|::ResolvedPage>(@page.binding);
-    transition {
-        page.types.ranges.length == 0u64 || binding_slice.length == 0u64 -> false,
-        index >= page.parsed.roots.tables.expressions.count || index >= nodes.length -> false,
-        index >= |typed_pages|::page_at(@page.types, 0u64).expr_types.length -> false,
-        _ -> {
+    let chosen_arm: u32 = match {
+        page.types.ranges.length == 0u64 || binding_slice.length == 0u64 -> 0u32,
+        index >= page.parsed.roots.tables.expressions.count || index >= nodes.length -> 1u32,
+        index >= |typed_pages|::page_at(@page.types, 0u64).expr_types.length -> 2u32,
+        _ -> 3u32,
+    };
+    transition chosen_arm {
+        0u32 -> false,
+        1u32 -> false,
+        2u32 -> false,
+        _ -> retained_call_advance(table, typed, page, target, index, binding_slice)
+    }
+
+    machine retained_call_advance(table: @|symbols|::ResolvedSyntaxSideTable, typed: @|typed|::TypedSyntaxSideTable, page: @|plans|::Shapes, target: u32, index: u64, binding_slice: @[|resolved_pages|::ResolvedPage]) -> bool8
+    requires index <= page.parsed.roots.tables.expressions.count
+    terminates by page.parsed.roots.tables.expressions.count - index {
             let item: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@page.parsed.roots.tables.expressions, index);
             let head: u64 = match item {
                 |exprs|::ExpressionNode::Call { slot } -> |exprs|::call_at(@page.parsed.roots.tables.expressions, slot).callee.arena_index as u64,
@@ -1197,7 +1229,6 @@ machine retained_call(
                 false -> retained_call(table, typed, page, target, index + 1)
             }
         }
-    }
 }
 
 // The call target in the actual Rust artifact is the target helper,
@@ -1424,14 +1455,15 @@ machine check_plan(
         let slot: u64 = domain -| 1;
         let predicates: @[|typed|::DomainPredicate] = |typed|::domain_predicates_slice(typed);
         let sym_types: @[u32] = |typed|::sym_types_slice(typed);
-        transition {
+        let outcome: bool8 = match {
             domain == 0 || slot >= predicates.length || slot >= sym_types.length -> false,
             _ -> {
                 let predicate: |typed|::DomainPredicate = |typed|::domain_predicates_get(typed, slot);
                 let subject: u64 = predicate.subject as u64;
                 predicate.byte_mask != 0 && sym_types[slot] == carrier && subject > 0 && subject <= sym_types.length && sym_types[subject - 1] == carrier
             }
-        }
+        };
+        outcome
     }
 
     machine has_body(
@@ -1455,10 +1487,11 @@ machine check_plan(
     ) -> bool8 {
         let parents: @[u32] = |symbols|::symbol_parent_slice(table);
         let names: @[u32] = |symbols|::symbol_name_slice(table);
-        transition id > 0 && id <= table.symbol_count as u64 && id <= parents.length && id <= names.length {
+        let outcome: bool8 = match id > 0 && id <= table.symbol_count as u64 && id <= parents.length && id <= names.length {
             true -> parents[id - 1] == owner && |symbols|::name_equals(@table.names, names[id - 1], expected),
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1472,7 +1505,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
     satisfies PolicyForwardingTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |syntax|::parsed_text_create() {
+    match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1498,7 +1531,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
             check(@mutable page, "domain[u8]::Utf8 requires valid_utf8(@self[..]);", 0);
             |syntax|::parsed_text_release(move page);
         }
-    }
+    };
 
     machine check(
         page: @mutable |syntax|::ParsedText,
@@ -1521,7 +1554,7 @@ public machine installed_byte_domain_observes_the_whole_subject()
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -1529,7 +1562,7 @@ public machine returned_call_and_parameter()
     satisfies PolicyForwardingTests::run
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |batch|::policy_program_create() {
+    match |batch|::policy_program_create() {
         |batch|::PolicyProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1624,7 +1657,7 @@ public machine returned_call_and_parameter()
             require_true(!|batch|::returns_call_to(@body, 11, 18));
             |batch|::policy_program_release(move body);
         }
-    }
+    };
 }
 
 machine has_register_limit(
@@ -1637,14 +1670,19 @@ machine has_register_limit(
     let bounds: @[|lowered|::FieldBound] = |lowered|::field_bounds_slice(program);
     transition index < bounds.length && index < program.field_bound_count {
         false -> false,
-        true -> {
+        true -> has_register_limit_advance(program, registers, index, bounds)
+    }
+
+    machine has_register_limit_advance(program: @|lowered|::LoweredProgram, registers: u32, index: u64, bounds: @[|lowered|::FieldBound]) -> bool8
+    requires index <= program.field_bound_count
+    terminates by program.field_bound_count - index
+        requires index < bounds.length && index < program.field_bound_count {
             let bound: |lowered|::FieldBound = |lowered|::field_bounds_at(program, index);
             transition bound.owner == registers {
                 true -> registers != 0 && bound.depth == 1 && bound.offsets[0] == 1 && bound.upper && !bound.strict && bound.endpoint == 64,
                 false -> has_register_limit(program, registers, index + 1)
             }
         }
-    }
 }
 
 machine checked_helper(
@@ -2136,5 +2174,5 @@ public machine test_physical_arrival_storage_classification_twins()
                 }
             }
         }
-    }
+    };
 }

@@ -136,14 +136,15 @@ machine copy_candidates_loop(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_candidates_loop(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 // O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `DurableProducerCandidate` by `instruction_id`.
@@ -153,15 +154,17 @@ machine candidates_is_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= buffer.length && index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match buffer[index].instruction_id < buffer[index - 1u64].instruction_id {
                 true -> false,
                 false -> candidates_is_sorted_loop(buffer, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine candidates_sift_down(
@@ -170,9 +173,10 @@ machine candidates_sift_down(
     root_index: u64
 )
     requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -187,7 +191,7 @@ machine candidates_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && buffer[root_index].instruction_id < buffer[best_child].instruction_id {
+            match heap_len - best_child < heap_len - root_index && buffer[root_index].instruction_id < buffer[best_child].instruction_id {
                 true -> {
                     let saved: DurableProducerCandidate = buffer[root_index];
                     buffer[root_index] = buffer[best_child];
@@ -197,7 +201,7 @@ machine candidates_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine candidates_heapify_loop(
@@ -206,7 +210,8 @@ machine candidates_heapify_loop(
     next_root: u64
 )
     requires heap_len <= buffer.length && next_root <= heap_len
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -214,7 +219,7 @@ machine candidates_heapify_loop(
             candidates_sift_down(buffer, heap_len, root);
             candidates_heapify_loop(buffer, heap_len, root)
         }
-    }
+    };
 }
 
 machine candidates_extract_loop(
@@ -222,7 +227,8 @@ machine candidates_extract_loop(
     heap_len: u64
 )
     requires heap_len <= buffer.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -233,7 +239,7 @@ machine candidates_extract_loop(
             candidates_sift_down(buffer, last, 0u64);
             candidates_extract_loop(buffer, last)
         }
-    }
+    };
 }
 
 machine sort_candidates_by_inst_loop(
@@ -241,7 +247,8 @@ machine sort_candidates_by_inst_loop(
     count: u64,
     index: u64
 )
-    requires count <= buffer.length && index <= count {
+    requires count <= buffer.length && index <= count
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -252,7 +259,7 @@ machine sort_candidates_by_inst_loop(
                     candidates_extract_loop(buffer, count);
                 }
             }
-    }
+    };
 }
 
 machine assign_aligned_offsets_loop(
@@ -266,8 +273,9 @@ machine assign_aligned_offsets_loop(
     written: u64
 ) -> DurableHomeLayoutResult
     requires count <= sorted.length && index <= count && written <= index && count <= out_offsets.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: DurableHomeLayoutResult = match index < count {
         false -> DurableHomeLayoutResult { ok: true, count: written, total_bytes: cursor },
         true -> {
             let row: DurableProducerCandidate = sorted[index];
@@ -290,7 +298,8 @@ machine assign_aligned_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `durable_home_offsets`: sorts candidates by `instruction_id`, deduplicates
@@ -301,14 +310,15 @@ public machine compute_durable_home_offsets(
     out_offsets: @mutable [DurableHomeOffset]
 ) -> DurableHomeLayoutResult {
     let total_count: u64 = candidates.length;
-    match total_count > scratch.length || total_count > out_offsets.length {
+    let outcome: DurableHomeLayoutResult = match total_count > scratch.length || total_count > out_offsets.length {
         true -> DurableHomeLayoutResult { ok: false, count: 0u64, total_bytes: 0u32 },
         false -> {
             copy_candidates_loop(candidates, scratch, total_count, 0u64);
             sort_candidates_by_inst_loop(scratch, total_count, 0u64);
             assign_aligned_offsets_loop(@scratch[..], total_count, 0u64, false, 0u64, 0u32, out_offsets, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -322,15 +332,17 @@ machine find_first_call_producer_loop(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u32 = match index < rows.length {
         false -> NO_PRODUCER_INST,
         true ->
             match rows[index].operation_id == operation_id {
                 true -> rows[index].instruction_id,
                 false -> find_first_call_producer_loop(rows, operation_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public data UniqueInstHit [copy] {
@@ -346,8 +358,9 @@ machine scan_observation_producers_loop(
     accumulator: UniqueInstHit
 ) -> UniqueInstHit
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: UniqueInstHit = match index < rows.length {
         false -> accumulator,
         true -> {
             let row: ObservationProducerRow = rows[index];
@@ -369,7 +382,8 @@ machine scan_observation_producers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_observation_producer`: returns the unique matching instruction, or NO_PRODUCER_INST.
@@ -385,7 +399,7 @@ public machine resolve_scalar_observation_producer(
         0u64,
         UniqueInstHit { count: 0u64, instruction_id: NO_PRODUCER_INST }
     );
-    match hit.count == 1u64 {
+    transition hit.count == 1u64 {
         true -> hit.instruction_id,
         false -> NO_PRODUCER_INST
     }
@@ -400,7 +414,7 @@ public machine resolve_producer_instruction(
     source_value: u64
 ) -> u32 {
     let ic_hit: u32 = find_first_call_producer_loop(internal_calls, operation_id, 0u64);
-    match ic_hit != NO_PRODUCER_INST {
+    let outcome: u32 = match ic_hit != NO_PRODUCER_INST {
         true -> ic_hit,
         false -> {
             let fc_hit: u32 = find_first_call_producer_loop(foreign_calls, operation_id, 0u64);
@@ -409,7 +423,8 @@ public machine resolve_producer_instruction(
                 false -> resolve_scalar_observation_producer(observations, operation_id, source_value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CallMatchSummary [copy] {
@@ -426,8 +441,9 @@ machine scan_call_matches_loop(
     accumulator: CallMatchSummary
 ) -> CallMatchSummary
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: CallMatchSummary = match index < rows.length {
         false -> accumulator,
         true -> {
             let row: CallProducerRow = rows[index];
@@ -447,7 +463,8 @@ machine scan_call_matches_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_call_result_producer`: requires exactly one producer across
@@ -493,15 +510,17 @@ machine all_register_locations_loop(
     index: u64
 ) -> bool8
     requires index <= location_kinds.length
-    terminates by location_kinds.length - index {
-    transition index < location_kinds.length {
+    terminates by location_kinds.length - index
+{
+    let outcome: bool8 = match index < location_kinds.length {
         false -> true,
         true ->
             match location_kinds[index] == RESULT_LOC_REGISTER {
                 false -> false,
                 true -> all_register_locations_loop(location_kinds, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `foreign_result_operand_count`.
@@ -510,7 +529,7 @@ public machine foreign_result_operand_count(
     has_placement: bool8,
     location_kinds: @[u8]
 ) -> ResultOperandCountResult {
-    match result_kind == RESULT_UNIT && !has_placement {
+    let outcome: ResultOperandCountResult = match result_kind == RESULT_UNIT && !has_placement {
         true -> ResultOperandCountResult { ok: true, operand_count: 0u64 },
         false ->
             match result_kind == RESULT_SCALAR && has_placement {
@@ -529,7 +548,8 @@ public machine foreign_result_operand_count(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_result_normalization_kind`.
@@ -538,7 +558,7 @@ public machine scalar_result_normalization_kind(
     int_bits: u16,
     indirect: bool8
 ) -> u8 {
-    match indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) {
+    let outcome: u8 = match indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) {
         true -> NORM_COPY_I64,
         false ->
             match scalar_kind {
@@ -563,7 +583,8 @@ public machine scalar_result_normalization_kind(
                     },
                 _ -> NORM_NONE
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -587,12 +608,13 @@ public machine check_rematerializes_argument(
 public machine foreign_invocation_provenance_matches(
     count: ForeignProvenanceCheck
 ) -> bool8 {
-    match count.site_kind == INVOCATION_OPERATION {
+    let outcome: bool8 = match count.site_kind == INVOCATION_OPERATION {
         true -> count.has_last_op && count.last_op == count.site_id && count.edges_len == 0u64 && count.work_settles_only_claimed_sites,
         false ->
             match count.site_kind == INVOCATION_EXTERNAL_COMPLETION {
                 true -> count.edges_len == 1u64 && count.edge_0 == count.site_id && count.work_settles_only_claimed_sites,
                 false -> false
             }
-    }
+    };
+    outcome
 }

@@ -55,7 +55,7 @@ machine make_types(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |typed_table|::lowered_types_create() {
+    let outcome: |typed_table|::LoweredTypes = match |typed_table|::lowered_types_create() {
         |typed_table|::LoweredTypesCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -64,7 +64,8 @@ machine make_types(
             _ = |typed_table|::ensure_type_pool_capacity(@mutable types.pool, 32u64);
             move types
         }
-    }
+    };
+    outcome
 }
 
 machine make_publication(
@@ -72,12 +73,13 @@ machine make_publication(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |resolved_table|::publication_create() {
+    let outcome: |resolved_table|::Publication = match |resolved_table|::publication_create() {
         |resolved_table|::PublicationCreateOutcome::Failed -> {
             crash Trap;
         },
         |resolved_table|::PublicationCreateOutcome::Ok { publication as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 machine make_program(
@@ -85,7 +87,7 @@ machine make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -94,7 +96,8 @@ machine make_program(
             |lpir|::init_lowered_program(@mutable program);
             move program
         }
-    }
+    };
+    outcome
 }
 
 machine make_verdict(
@@ -102,12 +105,13 @@ machine make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |cverdict|::verdict_create() {
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 machine make_arenas(
@@ -115,12 +119,13 @@ machine make_arenas(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64, 3u64) {
+    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(32u64, 8u64, 32u64, 4u64, 4u64, 3u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
         },
         |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 machine fresh_state(
@@ -142,7 +147,7 @@ machine seed_pool_type(
     data_a: u32,
     data_b: u32
 ) {
-    transition type_id >= 1u32 {
+    match type_id >= 1u32 {
         false -> {},
         true -> {
             let slot: u64 = (type_id - 1u32) as u64;
@@ -174,7 +179,7 @@ machine seed_pool_type(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 machine reset_workspace(

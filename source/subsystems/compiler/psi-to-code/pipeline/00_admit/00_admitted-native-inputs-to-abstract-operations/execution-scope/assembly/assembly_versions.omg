@@ -77,15 +77,17 @@ machine all_ops_are_int_const(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         false -> true,
         _ ->
             match ops[index].is_int_const {
                 true -> all_ops_are_int_const(ops, index + 1u64),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 data OptVersion [copy] {
@@ -111,15 +113,17 @@ machine find_incoming(
     index: u64
 ) -> OptVersion
     requires byte_length <= incoming.length && index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: OptVersion = match index < byte_length {
         false -> OptVersion { found: false, version: empty_ver() },
         _ ->
             match incoming[index].param_value_id == value_id {
                 true -> OptVersion { found: true, version: incoming[index].version },
                 _ -> find_incoming(incoming, byte_length, value_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_const_def(
@@ -128,8 +132,9 @@ machine find_const_def(
     index: u64
 ) -> OptVersion
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: OptVersion = match index < ops.length {
         false -> OptVersion { found: false, version: empty_ver() },
         _ -> {
             let operation: AsmOpDesc = ops[index];
@@ -148,7 +153,8 @@ machine find_const_def(
                 _ -> find_const_def(ops, value_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data ObserveOutcome [copy] {
@@ -165,8 +171,9 @@ machine observe_register_value(
     incoming_len: u64,
     block_ops: @[AsmOpDesc]
 ) -> ObserveOutcome
-    requires incoming_len <= incoming.length {
-    match view_id != result_view {
+    requires incoming_len <= incoming.length
+{
+    let outcome: ObserveOutcome = match view_id != result_view {
         true -> ObserveOutcome { status: VER_ERR_WORKING_REGISTER, version: empty_ver() },
         _ -> {
             let prior: OptVersion = find_incoming(incoming, incoming_len, value_id, 0u64);
@@ -201,7 +208,8 @@ machine observe_register_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data AdjacentFillResult [copy] {
@@ -230,8 +238,9 @@ machine fill_adjacent_bindings(
     registers.length <= arrived.length && index <=
     registers.length && out_count <= out_versions.length
     terminates by
-    registers.length - index {
-    match index < registers.length {
+    registers.length - index
+{
+    let outcome: AdjacentFillResult = match index < registers.length {
         false -> AdjacentFillResult {
                 status: VER_OK,
                 out_count: out_count,
@@ -269,7 +278,8 @@ machine fill_adjacent_bindings(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_assembly_register_versions(
@@ -284,7 +294,7 @@ public machine derive_assembly_register_versions(
     incoming_scratch: @mutable [IncomingBinding],
     arrived_scratch: @mutable [IncomingBinding]
 ) -> DeriveVersionsResult {
-    match blocks.length == 0u64 || blocks[0u64].block_id != entry_block_id {
+    transition blocks.length == 0u64 || blocks[0u64].block_id != entry_block_id {
         true -> DeriveVersionsResult { status: VER_ERR_ENTRY_NOT_FIRST, count: 0u64 },
         _ -> derive_blocks_loop(result_view, blocks, ops, block_params, exit_regs, term_args, incoming_scratch, arrived_scratch, 0u64, out_versions, 0u64, 0u64)
     }
@@ -297,14 +307,15 @@ machine copy_incoming_loop(
     index: u64
 )
     requires byte_length <= destination.length && byte_length <= source.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index < byte_length {
         false -> {},
         _ -> {
             destination[index] = source[index];
             copy_incoming_loop(destination, source, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine derive_blocks_loop(
@@ -324,8 +335,9 @@ machine derive_blocks_loop(
     requires incoming_len <= incoming.length && out_count <= out_versions.length && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: DeriveVersionsResult = match index < blocks.length {
         false -> DeriveVersionsResult { status: VER_OK, count: out_count },
         _ -> {
             let block: AsmBlockDesc = blocks[index];
@@ -434,5 +446,6 @@ machine derive_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -52,8 +52,9 @@ machine i32_le(
 machine i8_byte(
     value: i32
 ) -> u8
-    requires value >= -128i32 && value <= 127i32 {
-    match value >= 0i32 {
+    requires value >= -128i32 && value <= 127i32
+{
+    transition value >= 0i32 {
         true -> value as u8,
         false -> (256i32 + value) as u8
     }
@@ -68,11 +69,12 @@ machine copy_bytes_loop(
 ) -> |sfe|::AppendResult
     requires position <= out.length && index <= count && count <= source.length && count <= 15u64
     ensures result.next_len <= out.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: |sfe|::AppendResult = match index == count {
         true -> |sfe|::AppendResult { ok: true, next_len: position },
         false -> {
-            transition position < out.length {
+            match position < out.length {
                 true -> {
                     out[position] = source[index];
                     copy_bytes_loop(out, position + 1u64, source, index + 1u64, count)
@@ -80,7 +82,8 @@ machine copy_bytes_loop(
                 false -> |sfe|::AppendResult { ok: false, next_len: position }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- Exact VEX encoder (`vex_encode.rs::encode_vex_fixed`) ----
@@ -90,7 +93,7 @@ machine vex_imm_valid(
     register: u8,
     imm: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         opcode == 113u8 -> imm < 16u8,
         opcode == 115u8 ->
             match register == 3u8 || register == 7u8 {
@@ -108,7 +111,8 @@ machine vex_imm_valid(
                 true -> imm < 2u8,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 machine finish_vex_imm(
@@ -117,15 +121,17 @@ machine finish_vex_imm(
     has_imm8: bool8,
     imm8: u8
 ) -> VexEncoded
-    requires position <= 10u64 {
+    requires position <= 10u64
+{
     mutable out_buf: [u8; 15] = buffer;
-    match has_imm8 {
+    let outcome: VexEncoded = match has_imm8 {
         true -> {
             out_buf[position] = imm8;
             VexEncoded { ok: true, len: (position + 1u64) as u8, bytes: out_buf }
         },
         false -> VexEncoded { ok: true, len: position as u8, bytes: out_buf }
-    }
+    };
+    outcome
 }
 
 public machine encode_vex_fixed(
@@ -133,7 +139,7 @@ public machine encode_vex_fixed(
 ) -> VexEncoded {
     let valid_fields: bool8 = spec.map >= 1u8 && spec.map <= 3u8 && spec.pp <= 3u8 && spec.reg < 16u8 && spec.rm < 16u8 && spec.vvvv < 16u8 && (!spec.has_imm8
         || vex_imm_valid(spec.opcode, spec.reg, spec.imm8));
-    transition valid_fields {
+    let outcome: VexEncoded = match valid_fields {
         true -> {
             mutable buffer: [u8; 15];
             let inv_r: u8 = match spec.reg < 8u8 {
@@ -222,7 +228,8 @@ public machine encode_vex_fixed(
             mutable zero: [u8; 15];
             VexEncoded { ok: false, len: 0u8, bytes: zero }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_vex_spec(
@@ -231,7 +238,8 @@ public machine append_vex_spec(
     spec: VexSpec
 ) -> |sfe|::AppendResult
     requires position <= out.length
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let enc: VexEncoded = encode_vex_fixed(spec);
     let count: u64 = enc.len as u64;
     transition enc.ok && count <= 15u64 {
@@ -255,7 +263,8 @@ public machine append_legacy_sse_reg(
     imm8: u8
 ) -> |sfe|::AppendResult
     requires position <= out.length && reg_field < 16u8 && rm_field < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     mutable buffer: [u8; 15];
     let after_prefix: u64 = match mandatory_prefix != 0u8 {
         true -> {
@@ -301,17 +310,19 @@ machine append_vex_list_loop(
 ) -> |sfe|::AppendResult
     requires position <= out.length && index <= count && count <= specs.length
     ensures result.next_len <= out.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: |sfe|::AppendResult = match index == count {
         true -> |sfe|::AppendResult { ok: true, next_len: position },
         false -> {
             let range_value: |sfe|::AppendResult = append_vex_spec(out, position, specs[index]);
-            transition !range_value.ok {
+            match !range_value.ok {
                 true -> range_value,
                 false -> append_vex_list_loop(out, range_value.next_len, specs, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- VexSpec constructors ----
@@ -405,7 +416,8 @@ public machine encode_movabs_gpr_imm64(
     destination: u8,
     imm: u64
 ) -> [u8; 10]
-    requires destination < 16u8 {
+    requires destination < 16u8
+{
     let bytes: [u8; 8] = |cb|::u64_to_le_bytes(imm);
     [
         72u8 | (destination >> 3u8),
@@ -425,7 +437,8 @@ public machine encode_store_dword_from_gpr(
     base: u8,
     source: u8
 ) -> VexEncoded
-    requires base < 16u8 && source < 16u8 {
+    requires base < 16u8 && source < 16u8
+{
     mutable buffer: [u8; 15];
     let rex: u8 = 64u8 | ((source >> 3u8) << 2u8) | (base >> 3u8);
     let first_param: u64 = match rex != 64u8 {
@@ -468,8 +481,9 @@ public machine encode_packed_indexed32(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && xmm < 16u8
-    ensures result.next_len <= out.length {
-    transition index != 4u8 {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match index != 4u8 {
         true -> {
             mutable buffer: [u8; 15];
             let r_inv: u8 = match xmm < 8u8 {
@@ -518,7 +532,8 @@ public machine encode_packed_indexed32(
             copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
         },
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_indexed128(
@@ -531,9 +546,10 @@ public machine encode_packed_indexed128(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && xmm < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let scale_ok: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
-    transition scale_ok && index != 4u8 {
+    let outcome: |sfe|::AppendResult = match scale_ok && index != 4u8 {
         true -> {
             let ss: u8 = match scale == 1u8 {
                 true -> 0u8,
@@ -614,13 +630,14 @@ public machine encode_packed_indexed128(
             copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
         },
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine sib_scale_bits(
     scale: u8
 ) -> u8 {
-    match scale {
+    transition scale {
         1u8 -> 0u8,
         2u8 -> 64u8,
         4u8 -> 128u8,
@@ -638,7 +655,8 @@ machine append_indexed_sib_disp(
     byte_offset: i32
 ) -> u64
     requires buffer.length == 15u64 && position <= 8u64 && vector_register < 16u8 && base_gpr < 16u8 && index_gpr < 16u8
-    ensures result <= 15u64 {
+    ensures result <= 15u64
+{
     let is_disp0: bool8 = byte_offset == 0i32 && (base_gpr & 7u8) != 5u8;
     let is_disp8: bool8 = !is_disp0 && byte_offset >= -128i32 && byte_offset <= 127i32;
     let mode_bits: u8 = match is_disp0 {
@@ -651,7 +669,7 @@ machine append_indexed_sib_disp(
     };
     buffer[position] = mode_bits | ((vector_register & 7u8) << 3u8) | 4u8;
     buffer[position + 1u64] = sib_scale_bits(scale) | ((index_gpr & 7u8) << 3u8) | (base_gpr & 7u8);
-    match is_disp0 {
+    let outcome: u64 = match is_disp0 {
         true -> position + 2u64,
         false ->
             match byte_offset >= -128i32 && byte_offset <= 127i32 {
@@ -668,7 +686,8 @@ machine append_indexed_sib_disp(
                     position + 6u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_legacy_sse_indexed(
@@ -681,10 +700,11 @@ machine encode_legacy_sse_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let scale_valid: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let regs_valid: bool8 = base_gpr < 16u8 && index_gpr < 16u8 && vector_xmm < 16u8 && index_gpr != 4u8 && scale_valid;
-    transition regs_valid {
+    let outcome: |sfe|::AppendResult = match regs_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             mutable buffer: [u8; 15];
@@ -702,7 +722,8 @@ machine encode_legacy_sse_indexed(
             let final_len: u64 = append_indexed_sib_disp(@mutable buffer[..], after_rex + 2u64, vector_xmm, base_gpr, index_gpr, scale, byte_offset);
             copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
         }
-    }
+    };
+    outcome
 }
 
 machine encode_vex256_indexed(
@@ -714,10 +735,11 @@ machine encode_vex256_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let scale_valid: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let regs_valid: bool8 = base_gpr < 16u8 && index_gpr < 16u8 && vector_ymm < 16u8 && index_gpr != 4u8 && scale_valid;
-    transition regs_valid {
+    let outcome: |sfe|::AppendResult = match regs_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             mutable buffer: [u8; 15];
@@ -750,7 +772,8 @@ machine encode_vex256_indexed(
             let final_len: u64 = append_indexed_sib_disp(@mutable buffer[..], prefix_len + 1u64, vector_ymm, base_gpr, index_gpr, scale, byte_offset);
             copy_bytes_loop(out, 0u64, @buffer[..], 0u64, final_len)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedLoad32ScaledIndexed`: legacy SSE `movd xmm, [base + index*scale + disp]`.
@@ -762,7 +785,8 @@ public machine encode_packed_load32_scaled_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     encode_legacy_sse_indexed(102u8, 110u8, base_gpr, index_gpr, destination_xmm, scale, byte_offset, out)
 }
 
@@ -775,7 +799,8 @@ public machine encode_packed_load64_zext_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     encode_legacy_sse_indexed(243u8, 126u8, base_gpr, index_gpr, destination_xmm, scale, byte_offset, out)
 }
 
@@ -788,7 +813,8 @@ public machine encode_packed_store64_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     encode_legacy_sse_indexed(102u8, 214u8, base_gpr, index_gpr, source_xmm, scale, byte_offset, out)
 }
 
@@ -801,7 +827,8 @@ public machine encode_packed_load256_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     encode_vex256_indexed(111u8, base_gpr, index_gpr, destination_ymm, scale, byte_offset, out)
 }
 
@@ -814,7 +841,8 @@ public machine encode_packed_store256_indexed(
     byte_offset: i32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     encode_vex256_indexed(127u8, base_gpr, index_gpr, source_ymm, scale, byte_offset, out)
 }
 
@@ -828,7 +856,8 @@ public machine encode_carryless_fold(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left < 16u8 && right < 16u8 && destination < 16u8 && scratch < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let seq: [VexSpec; 3] = [
         vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, destination, left, right, 0u8),
         vex_reg_bin_imm(false, VEX_MAP_0F3A, VEX_PP_66, false, 68u8, scratch, left, right, 17u8),
@@ -845,7 +874,8 @@ public machine encode_signed_word_distance(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left < 16u8 && right < 16u8 && destination < 16u8 && scratch < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let seq: [VexSpec; 4] = [
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 234u8, scratch, left, right),
         vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 253u8, destination, left, right),
@@ -865,7 +895,8 @@ public machine encode_unsigned_dot(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires left < 16u8 && right < 16u8 && destination < 16u8 && lo < 16u8 && temporary < 16u8 && hi < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let seq: [VexSpec; 9] = [
         vex_reg_bin(false, VEX_MAP_0F38, VEX_PP_66, false, 48u8, lo, 0u8, left),
         vex_reg_bin(false, VEX_MAP_0F38, VEX_PP_66, false, 48u8, temporary, 0u8, right),
@@ -891,7 +922,8 @@ public machine append_float_minmax_num_at(
     destination: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length && destination < 16u8
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let pp: u8 = match is_f64 {
         true -> VEX_PP_66,
         false -> VEX_PP_NONE
@@ -928,7 +960,8 @@ public machine encode_float_minmax_num(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires destination < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     append_float_minmax_num_at(out, 0u64, is_max, is_f64, false, destination)
 }
 
@@ -940,8 +973,9 @@ public machine encode_fma_f32x8_reg(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires accumulator < 16u8 && first_byte < 16u8 && byte < 16u8 && destination < 16u8
-    ensures result.next_len <= out.length {
-    transition {
+    ensures result.next_len <= out.length
+{
+    let outcome: |sfe|::AppendResult = match {
         destination == accumulator -> append_vex_spec(out, 0u64, vex_reg_bin(true, VEX_MAP_0F38, VEX_PP_66, false, 184u8, destination, first_byte, byte)),
         destination == first_byte -> append_vex_spec(out, 0u64, vex_reg_bin(true, VEX_MAP_0F38, VEX_PP_66, false, 152u8, destination, accumulator, byte)),
         destination == byte -> append_vex_spec(out, 0u64, vex_reg_bin(true, VEX_MAP_0F38, VEX_PP_66, false, 152u8, destination, accumulator, first_byte)),
@@ -952,7 +986,8 @@ public machine encode_fma_f32x8_reg(
             ];
             append_vex_list_loop(out, 0u64, @seq[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_hsum_f32x8_to_f32(
@@ -961,7 +996,8 @@ public machine encode_hsum_f32x8_to_f32(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src_ymm < 16u8 && dst_xmm < 16u8
-    ensures result.next_len <= out.length {
+    ensures result.next_len <= out.length
+{
     let hi: u8 = match dst_xmm != src_ymm {
         true -> dst_xmm,
         false -> {

@@ -33,20 +33,21 @@ machine first(bytes: @[u8]) -> u8 {
 fn a_returned_literal_or_field_view_preserves_the_selected_row() {
     let select = r#"
 machine select(table: @Table, index: u64) -> u8 {
-    transition index < 2 {
+    let outcome: u8 = match index < 2 {
         true -> first(label(@table.rows[index])),
         false -> (0)
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {
     mutable table: Table;
     table.rows[0] = Row::Empty;
     table.rows[1] = Row::Named { name: Name { bytes: [71, 29, 0, 0], length: 2 } };
-    transition select(@table, 1) == 71 && select(@table, 0) == 0 {
+    match select(@table, 1) == 71 && select(@table, 0) == 0 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }"#;
     let program = Program::new(&[INDEXED_LABEL, select].concat(), &[]);
     program.assert_psi_returns();
@@ -63,10 +64,10 @@ machine check(index: u64) crashes? Trap
     table.rows[1] = Row::Named { name: Name { bytes: [71, 29, 0, 0], length: 2 } };
     let window: @[u8] = label(@table.rows[index]);
     table.rows[1] = Row::Empty;
-    transition first(window) == 71 {
+    match first(window) == 71 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 
 machine main() crashes? Trap {
@@ -105,28 +106,29 @@ machine first(bytes: @[u8]) -> u8 {
 machine find(table: @mutable Table, index: u64) -> bool8
     terminates by (index, 2u64) -> |nat|::Nat::BoundedDistance
 {
-    transition index < 2 {
+    let found: bool8 = match index < 2 {
         true -> {
             let row: @Row = @table.rows[index];
             let bytes: @[u8] = label(row);
             EDIT
-            let ok: bool8 = first(bytes) == 71;
-            transition ok {
-                true -> (true),
-                false -> find(table, index + 1)
-            }
+            first(bytes) == 71
         },
-        false -> (false)
+        false -> false
+    };
+    transition {
+        found -> true,
+        index < 2 -> find(table, index + 1),
+        _ -> false
     }
 }
 
 machine main() crashes? Trap {
     mutable table: Table;
     table.rows[1] = Row { bytes: [71, 29, 0, 0], length: 2 };
-    transition find(@mutable table, 0) && !find(@mutable table, 2) {
+    match find(@mutable table, 0) && !find(@mutable table, 2) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }"#;
     let program = Program::new(&body.replace("EDIT", ""), &[]);
     program.assert_psi_returns();
@@ -210,7 +212,7 @@ machine main() crashes? Trap {
     let b: Pair = Pair { left: @other, right: @expected };
     let choices: Choices = Choices { first: @a, second: @b };
     let envelope: Envelope = Envelope { choices: @choices };
-    transition selected(@envelope) == 37 { true -> {}, false -> wrong() }
+    match selected(@envelope) == 37 { true -> {}, false -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#,
         &[],
@@ -236,11 +238,15 @@ machine select<'a>(first: @mutable Envelope<'a>, turns: u64) -> u64 {
     {
         transition n > 0 {
             true -> walk(left, n - 1),
-            false -> {
+            false -> walk_finish(left, n)
+        }
+
+        machine walk_finish(left: @mutable Envelope<'a>, n: u64) -> u64
+        terminates by n
+            requires n <= 0 {
                 let answer: u64 = read(left.payload);
                 answer
             }
-        }
     }
 }
 
@@ -270,7 +276,7 @@ machine inspect<'a>(input: @'a u8) -> u8 {{
 }}
 machine main() crashes? Trap {{
     let value: u8 = 19u8;
-    transition inspect(@value) == 19u8 {{ true -> done(), _ -> wrong() }}
+    match inspect(@value) == 19u8 {{ true -> done(), _ -> wrong() }};
     machine done() {{}}
     machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
@@ -374,9 +380,9 @@ machine inspect<'a>(source: @'a u8) -> u8 {
 machine main() crashes? Trap {
     let first: u8 = 19u8;
     let second: u8 = 31u8;
-    transition inspect(@first) == 19u8 && inspect(@second) == 31u8 {
+    match inspect(@first) == 19u8 && inspect(@second) == 31u8 {
         true -> {}, false -> wrong()
-    }
+    };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let program = Program::new(source, &[READ]);
@@ -463,7 +469,7 @@ machine inspect<'a>(source: @'a u8, replacement: @'a u8) -> bool8 {
 machine main() crashes? Trap {
     let a: u8 = 19u8;
     let b: u8 = 31u8;
-    transition inspect(@a, @b) { true -> {}, false -> wrong() }
+    match inspect(@a, @b) { true -> {}, false -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     Program::new(source, &[READ, super::WRITE]).assert_native_returns();
@@ -554,7 +560,7 @@ machine read(pair: @Pair) -> u8 { pair.value }
 machine relay(pair: @Pair) -> u8 { read(ARGUMENT) }
 machine main() crashes? Trap {
     let owned: Pair = Pair { value: 43u8 };
-    transition relay(@owned) == 43u8 { true -> {}, _ -> wrong() }
+    match relay(@owned) == 43u8 { true -> {}, _ -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(&BODY.replace("ARGUMENT", "@pair"), &[]).check();
@@ -587,7 +593,7 @@ machine inspect<'a>(source: @'a u8) -> u8 {
 }
 machine main() crashes? Trap {
     let value: u8 = 53u8;
-    transition inspect(@value) == 53u8 { true -> {}, false -> wrong() }
+    match inspect(@value) == 53u8 { true -> {}, false -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let ordinary = Program::new(&body.replace("FORMATION", "@slot"), &[]);
@@ -624,7 +630,7 @@ machine read(value: @@u8) -> u8 { $$value }
 machine main() crashes? Trap {
     let owned: u8 = 53u8;
     let slot: @u8 = @owned;
-    transition read(ARGUMENT) == 53u8 { true -> {}, _ -> wrong() }
+    match read(ARGUMENT) == 53u8 { true -> {}, _ -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(&body.replace("ARGUMENT", "@@slot"), &[]).check();
@@ -650,7 +656,7 @@ machine read(pair: @Pair) -> u8 { pair.value }
 DECLARATION
 machine main() crashes? Trap {
     let owned: Pair = Pair { value: 39u8 };
-    transition RESULT == 39u8 { true -> {}, false -> wrong() }
+    match RESULT == 39u8 { true -> {}, false -> wrong() };
     machine wrong() crashes? Trap { crash Trap; }
 }"#;
     for (declaration, result) in [
@@ -690,10 +696,11 @@ machine trim(text: @[u8]) -> @[u8] { @text[0..text.length] }
 
 machine parse(raw: @[u8], colon: u64) -> bool8 {
     let text: @[u8] = trim(raw);
-    transition colon > 0 && colon < text.length {
+    let result: bool8 = match colon > 0 && colon < text.length {
         true -> typed(ARGUMENTS),
         false -> typed("", text)
-    }
+    };
+    result
 }
 
 machine typed(name: @[u8], value: @[u8]) -> bool8 {
@@ -701,7 +708,7 @@ machine typed(name: @[u8], value: @[u8]) -> bool8 {
 }
 
 machine main() crashes? Trap {
-    transition parse("A:B", 1) { true -> {}, false -> { crash Trap; } }
+    match parse("A:B", 1) { true -> {}, false -> { crash Trap; } };
 }
 "#;
     for arguments in [
@@ -723,15 +730,15 @@ machine typed(name: @[u8], value: @[u8]) -> bool8 {
 machine main() crashes? Trap {
     mutable values: [u8; 3] = [65, 58, 66];
     let text: @[u8] = trim(@values[0..3]);
-    transition text.length == 3 {
+    match text.length == 3 {
         true -> {
             let left: @[u8] = @text[0..1];
             let right: @[u8] = @text[2..3];
             WRITE
-            transition typed(left, right) { true -> {}, false -> { crash Trap; } }
+            match typed(left, right) { true -> {}, false -> { crash Trap; } };
         },
         false -> { crash Trap; }
-    }
+    };
 }
 "#;
     let valid = Program::new(&nested.replace("WRITE", ""), &[]);
@@ -761,10 +768,10 @@ machine check(name: @[u8], layout: @[u8], first: bool8, second: bool8) -> bool8 
 }
 
 machine main() crashes? Trap {
-    transition check("A", "B", true, false) && check("B", "", false, true) {
+    match check("A", "B", true, false) && check("B", "", false, true) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }"#,
         &[],
     );
@@ -820,10 +827,10 @@ machine check(bytes: @[u8; 2], present: bool8) -> bool8 {
 
 machine main() crashes? Trap {
     let bytes: [u8; 2] = [65, 66];
-    transition check(@bytes, true) && check(@bytes, false) {
+    match check(@bytes, true) && check(@bytes, false) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }"#,
         &[],
     );
@@ -849,10 +856,10 @@ machine check(present: bool8) -> bool8 {
 }
 
 machine main() crashes? Trap {
-    transition check(true) && check(false) {
+    match check(true) && check(false) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }"#;
     let valid = Program::new(&local.replace("WRITE", ""), &[]);
     valid.assert_psi_returns();

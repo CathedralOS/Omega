@@ -105,8 +105,9 @@ machine count_matching_executions_loop(
     matches: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match matches >= 2u64 || index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match matches >= 2u64 || index >= rows.length {
         true -> matches,
         false -> {
             let row: ProviderExecutionRow = rows[index];
@@ -119,7 +120,8 @@ machine count_matching_executions_loop(
             };
             count_matching_executions_loop(selected_requirement, expected, rows, index + 1u64, next_matches)
         }
-    }
+    };
+    outcome
 }
 
 public machine rejoin_admitted_provider_execution(
@@ -128,11 +130,12 @@ public machine rejoin_admitted_provider_execution(
     expected: ProviderExecutionRow,
     rows: @[ProviderExecutionRow]
 ) -> bool8 {
-    match expected.plan_report_id == selected_plan_report_id && expected.plan_report_id != 0u64 && selected_requirement != 0u64 && expected.requirement_id == selected_requirement
-            && expected.execution_report_id != 0u64 && expected.normalized_root_report_id != 0u64 {
+    let outcome: bool8 = match expected.plan_report_id == selected_plan_report_id && expected.plan_report_id != 0u64 && selected_requirement != 0u64
+            && expected.requirement_id == selected_requirement && expected.execution_report_id != 0u64 && expected.normalized_root_report_id != 0u64 {
         false -> false,
         true -> count_matching_executions_loop(selected_requirement, expected, rows, 0u64, 0u64) == 1u64
-    }
+    };
+    outcome
 }
 
 machine find_sole_port_effect_loop(
@@ -149,8 +152,9 @@ machine find_sole_port_effect_loop(
     found_index: u64
 ) -> PortEffectMatch
     requires index <= effects.length
-    terminates by effects.length - index {
-    match found_count >= 2u64 || index >= effects.length {
+    terminates by effects.length - index
+{
+    let outcome: PortEffectMatch = match found_count >= 2u64 || index >= effects.length {
         true -> PortEffectMatch { ok: found_count == 1u64, index: found_index },
         false -> {
             let row: ObjectPortEffectRow = effects[index];
@@ -188,7 +192,8 @@ machine find_sole_port_effect_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_text_reloc_intersects_loop(
@@ -198,8 +203,9 @@ machine any_text_reloc_intersects_loop(
     index: u64
 ) -> bool8
     requires index <= relocs.length
-    terminates by relocs.length - index {
-    match index >= relocs.length {
+    terminates by relocs.length - index
+{
+    let outcome: bool8 = match index >= relocs.length {
         true -> false,
         false -> {
             let rel: TextRelocationSpan = relocs[index];
@@ -212,7 +218,8 @@ machine any_text_reloc_intersects_loop(
                 false -> any_text_reloc_intersects_loop(start, end, relocs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes x86-64 `mov al, imm8; out imm8, al` (0xb0 imm8 0xe6 port8) for 8-bit ports.
@@ -221,7 +228,7 @@ public machine decode_immediate_port_write_4(
     expected_port: u16,
     expected_value: u8
 ) -> bool8 {
-    match bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && expected_port <= 255u16 {
+    transition bytes.length == IMMEDIATE_PORT_WRITE_WIDTH && expected_port <= 255u16 {
         false -> false,
         true -> bytes[0u64] == 0xb0u8 && bytes[1u64] == expected_value && bytes[2u64] == 0xe6u8 && (bytes[3u64] as u16) == expected_port
     }
@@ -232,7 +239,7 @@ public machine decode_immediate_port_read_u8_3(
     bytes: @[u8],
     expected_port: u16
 ) -> bool8 {
-    match bytes.length == IMMEDIATE_PORT_READ_U8_WIDTH && expected_port <= 255u16 {
+    transition bytes.length == IMMEDIATE_PORT_READ_U8_WIDTH && expected_port <= 255u16 {
         false -> false,
         true -> bytes[0u64] == 0xe4u8 && (bytes[1u64] as u16) == expected_port && bytes[2u64] == 0x90u8
     }
@@ -242,7 +249,8 @@ machine bytes_equal_4(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    requires left_slice.length == IMMEDIATE_PORT_WRITE_WIDTH && bytes.length == IMMEDIATE_PORT_WRITE_WIDTH {
+    requires left_slice.length == IMMEDIATE_PORT_WRITE_WIDTH && bytes.length == IMMEDIATE_PORT_WRITE_WIDTH
+{
     left_slice[0u64] == bytes[0u64] && left_slice[1u64] == bytes[1u64] && left_slice[2u64] == bytes[2u64] && left_slice[3u64] == bytes[3u64]
 }
 
@@ -266,7 +274,7 @@ public machine validate_metadata_port_effect_custody(
     relocs: @[TextRelocationSpan]
 ) -> PortEffectMatch {
     let basic_ok: bool8 = architecture == ARCH_X86_64 && empty_args_and_unit_result && settlement_byte_count == 0u64 && op_in_provenance && settlement_ordinal >= 1u64;
-    match basic_ok {
+    let outcome: PortEffectMatch = match basic_ok {
         false -> PortEffectMatch { ok: false, index: 0u64 },
         true -> {
             let expected_ordinal: u64 = settlement_ordinal - 1u64;
@@ -301,7 +309,8 @@ public machine validate_metadata_port_effect_custody(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ReturnMatch [copy] {
@@ -320,8 +329,9 @@ machine find_sole_return_edge_loop(
     found_text_offset: u64
 ) -> ReturnMatch
     requires index <= rows.length
-    terminates by rows.length - index {
-    match found_count >= 2u64 || index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: ReturnMatch = match found_count >= 2u64 || index >= rows.length {
         true -> ReturnMatch { ok: found_count == 1u64, text_offset: found_text_offset },
         false -> {
             let row: ReturnAttributionRow = rows[index];
@@ -343,7 +353,8 @@ machine find_sole_return_edge_loop(
                     find_sole_return_edge_loop(machine_id, return_edge_id, return_ordinal, return_offset, rows, index + 1u64, found_count, found_text_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_direct_port_read_custody(
@@ -359,7 +370,7 @@ public machine validate_direct_port_read_custody(
         && environment.byte_seq_arg_count == 0u64 && environment.byte_count == IMMEDIATE_PORT_READ_U8_WIDTH && environment.is_u8_result && environment.result_reg == REG_X86_RAX
         && environment.result_byte_offset == 0u64 && environment.result_byte_size == 1u64 && !environment.has_unit_stack && environment.has_scalar_stack
         && environment.op_result_matches && environment.decl_result_matches;
-    match shape_ok && environment.settlement_ordinal < MAX_U64 && environment.settlement_code_offset <= MAX_U64 - environment.byte_count {
+    let outcome: bool8 = match shape_ok && environment.settlement_ordinal < MAX_U64 && environment.settlement_code_offset <= MAX_U64 - environment.byte_count {
         false -> false,
         true -> {
             let return_ordinal: u64 = environment.settlement_ordinal + 1u64;
@@ -378,7 +389,8 @@ public machine validate_direct_port_read_custody(
                 && decode_immediate_port_read_u8_3(settlement_machine_bytes, environment.expected_port) && machine_ret_byte == 0xc3u8 && object_ret_byte == 0xc3u8
                 && image_ret_byte == 0xc3u8
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_floating_control_rejoin(
@@ -393,7 +405,7 @@ public machine validate_floating_control_rejoin(
     decoded_save_slot: u64,
     decoded_restore_slot: u64
 ) -> bool8 {
-    match !requires_preservation || !has_operation_site {
+    let outcome: bool8 = match !requires_preservation || !has_operation_site {
         true -> !x86_control.present && !aarch64_control.present,
         false ->
             match section_arch == ARCH_AARCH64 {
@@ -416,7 +428,8 @@ public machine validate_floating_control_rejoin(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_claim_completion_only_custody(

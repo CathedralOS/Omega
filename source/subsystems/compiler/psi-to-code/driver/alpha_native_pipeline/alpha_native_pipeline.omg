@@ -63,16 +63,18 @@ public data AlphaDecodeIdentityTier [copy] {
 public machine alpha_decode_identity_tier(
     artifact_byte_length: u64
 ) -> AlphaDecodeIdentityTier
-    reaches none {
+    reaches none
+{
     let max_needed_slots: u64 = artifact_byte_length / 2u64;
-    match max_needed_slots <= ALPHA_SMALL_DECODE_IDENTITIES {
+    let outcome: AlphaDecodeIdentityTier = match max_needed_slots <= ALPHA_SMALL_DECODE_IDENTITIES {
         true -> AlphaDecodeIdentityTier::Small,
         false ->
             match max_needed_slots <= ALPHA_MEDIUM_DECODE_IDENTITIES {
                 true -> AlphaDecodeIdentityTier::Medium,
                 false -> AlphaDecodeIdentityTier::Large
             }
-    }
+    };
+    outcome
 }
 
 // Initial call-patch buffer capacity; grows geometrically via `DynamicBuffer`
@@ -135,8 +137,9 @@ machine alloc_admitted_buffers(
     type_pool_bytes: u64
 ) -> AlphaAdmittedBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires type_pool_bytes >= 1u64 {
-    match |dyn|::allocate_zeroed::<u8>(type_pool_bytes) {
+    requires type_pool_bytes >= 1u64
+{
+    let outcome: AlphaAdmittedBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(type_pool_bytes) {
         |dyn|::CreateOutcome::Failed -> AlphaAdmittedBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw_type_buf } ->
             match |page_slab|::alloc_hetero8::<u8,
@@ -158,13 +161,15 @@ machine alloc_admitted_buffers(
                 bufs: AlphaAdmittedBuffers { type_buf: move raw_type_buf, slab: move slab }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine release_admitted_buffers(
     bufs: AlphaAdmittedBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let AlphaAdmittedBuffers { type_buf, slab } = move bufs;
     |dyn|::release::<u8>(move type_buf);
     |page_slab|::release_hetero8::<u8, |abstract_ir|::ScalarBinding, u32, u16, |abstract_ir|::IntegerEvidence, |abstract_ir|::AdmittedFunctionInput, |abstract_ir|::AdmittedBlockInput, |abstract_ir|::AdmittedOpInput>(move slab);
@@ -185,80 +190,74 @@ data AlphaStageBuffersOutcome {
 machine alloc_stage_buffers(
     symbol_capacity: u64
 ) -> AlphaStageBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let sym_count: u64 = match symbol_capacity == 0u64 {
         true -> 1u64,
         false -> symbol_capacity
     };
-    match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(
-            |abstract_ir|::MAX_BATCH_FUNCTIONS,
-            |abstract_ir|::MAX_BATCH_BLOCKS,
-            |abstract_ir|::MAX_BATCH_BLOCKS,
-            |abstract_ir|::MAX_BATCH_OPERATIONS,
-            |abstract_ir|::MAX_BATCH_ARGUMENTS,
-            |abstract_ir|::MAX_BATCH_BINDINGS,
-            |abstract_ir|::MAX_BATCH_FACTS,
-            BATCH_TYPE_POOL_BYTES
-        ) {
-        |page_slab|::PageHetero8Outcome::Failed -> AlphaStageBuffersOutcome::Failed,
-        |page_slab|::PageHetero8Outcome::Ok { slab as batch_slab } ->
-            match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry,
-        |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
-            |selected_ir|::MAX_SELECTED_FUNCTIONS,
-            |selected_ir|::MAX_SELECTED_BLOCKS,
-            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-            |selected_ir|::MAX_SELECTED_BLOCKS,
-            |selected_ir|::MAX_SELECTED_TRAPPING,
-            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-            1u64
-        ) {
+    let outcome: AlphaStageBuffersOutcome = match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |
+    proof|::AcceptedObligationFactRecord, u8>(|abstract_ir|::MAX_BATCH_FUNCTIONS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_BLOCKS, |abstract_ir|::MAX_BATCH_OPERATIONS, |abstract_ir|::MAX_BATCH_ARGUMENTS, |abstract_ir|::MAX_BATCH_BINDINGS, |abstract_ir|::MAX_BATCH_FACTS, BATCH_TYPE_POOL_BYTES) {
+        |page_slab|::PageHetero8Outcome::Failed -> AlphaStageBuffersOutcome::Failed, |page_slab|::PageHetero8Outcome::Ok { slab as batch_slab } -> match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
+                |selected_ir|::MAX_SELECTED_FUNCTIONS,
+                |selected_ir|::MAX_SELECTED_BLOCKS,
+                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+                |selected_ir|::MAX_SELECTED_BLOCKS,
+                |selected_ir|::MAX_SELECTED_TRAPPING,
+                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+                |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+                1u64
+            ) {
             |page_slab|::PageHetero8Outcome::Failed -> {
                 |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
                 AlphaStageBuffersOutcome::Failed
             },
-            |page_slab|::PageHetero8Outcome::Ok { slab as selected_slab } -> match |page_slab|::alloc_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(
-                    |bound_ir|::MAX_BOUND_FUNCTIONS,
-                    PARAMETER_MOVE_CAPACITY,
-                    |bound_ir|::MAX_BOUND_BLOCKS,
-                    |bound_ir|::MAX_BOUND_INSTRUCTIONS,
-                    |bound_ir|::MAX_BOUND_BLOCKS,
-                    |bound_ir|::MAX_BOUND_TRAPPING,
-                    |bound_ir|::MAX_BOUND_INSTRUCTIONS,
-                    |bound_ir|::MAX_BOUND_BLOCKS
-                ) {
+            |page_slab|::PageHetero8Outcome::Ok { slab as selected_slab } ->
+                match |page_slab|::alloc_hetero8::<|bound_ir|::BoundFunctionEntry,
+            |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(
+                |bound_ir|::MAX_BOUND_FUNCTIONS,
+                PARAMETER_MOVE_CAPACITY,
+                |bound_ir|::MAX_BOUND_BLOCKS,
+                |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+                |bound_ir|::MAX_BOUND_BLOCKS,
+                |bound_ir|::MAX_BOUND_TRAPPING,
+                |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+                |bound_ir|::MAX_BOUND_BLOCKS
+            ) {
                 |page_slab|::PageHetero8Outcome::Failed -> {
                     |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
                     |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
                     AlphaStageBuffersOutcome::Failed
                 },
-                |page_slab|::PageHetero8Outcome::Ok { slab as bound_slab } ->
-                    match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(sym_count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
-                            |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
-                            |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
-                            AlphaStageBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as symbols } ->
-                            AlphaStageBuffersOutcome::Ok {
-                                bufs: AlphaStageBuffers {
-                                    batch_slab: move batch_slab,
-                                    selected_slab: move selected_slab,
-                                    bound_slab: move bound_slab,
-                                    symbols: move symbols
-                                }
+                |page_slab|::PageHetero8Outcome::Ok { slab as bound_slab } -> match |dyn|::allocate_zeroed::<|alpha|::AlphaPackageSymbol>(sym_count) {
+                    |dyn|::CreateOutcome::Failed -> {
+                        |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
+                        |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
+                        |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u64>(move bound_slab);
+                        AlphaStageBuffersOutcome::Failed
+                    },
+                    |dyn|::CreateOutcome::Ok { buffer as symbols } ->
+                        AlphaStageBuffersOutcome::Ok {
+                            bufs: AlphaStageBuffers {
+                                batch_slab: move batch_slab,
+                                selected_slab: move selected_slab,
+                                bound_slab: move bound_slab,
+                                symbols: move symbols
                             }
-                    }
+                        }
+                }
             }
         }
     }
+    ;
+    outcome
 }
 
 machine release_stage_buffers(
     bufs: AlphaStageBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let AlphaStageBuffers { batch_slab, selected_slab, bound_slab, symbols } = move bufs;
     |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move batch_slab);
     |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move selected_slab);
@@ -274,8 +273,9 @@ public machine compile_psiart_v4_to_alpha(
     workspace: @mutable AlphaNativeWorkspace,
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
-    reaches |vm|::OsPageMemory {
-    transition artifact_bytes.length < 16u64 {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: AlphaNativeResult = match artifact_bytes.length < 16u64 {
         true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         false -> {
             let type_pool_bytes: u64 = match artifact_bytes.length <= BATCH_TYPE_POOL_BYTES {
@@ -292,7 +292,8 @@ public machine compile_psiart_v4_to_alpha(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine compile_with_admitted_buffers(
@@ -301,7 +302,8 @@ machine compile_with_admitted_buffers(
     admitted_bufs: @mutable AlphaAdmittedBuffers,
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let input_types: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable admitted_bufs.type_buf);
     let input_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable admitted_bufs.slab.tree.lo.lo.b);
     let input_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable admitted_bufs.slab.tree.lo.hi.a);
@@ -310,7 +312,7 @@ machine compile_with_admitted_buffers(
     let input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable admitted_bufs.slab.tree.hi.lo.b);
     let input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable admitted_bufs.slab.tree.hi.hi.a);
     let input_operations: @mutable [|abstract_ir|::AdmittedOpInput] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AdmittedOpInput>(@mutable admitted_bufs.slab.tree.hi.hi.b);
-    transition input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    let outcome: AlphaNativeResult = match input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
             && input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
         false -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
@@ -327,7 +329,7 @@ machine compile_with_admitted_buffers(
                 input_blocks,
                 input_operations
             );
-            transition lowered.ok {
+            match lowered.ok {
                 false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
                 true -> {
                     workspace.abstract_batch.admitted = false;
@@ -344,7 +346,7 @@ machine compile_with_admitted_buffers(
                         @input_operations[..],
                         @mutable workspace.abstract_batch
                     );
-                    transition valid_status != |abstract_ir|::ADMIT_OK {
+                    match valid_status != |abstract_ir|::ADMIT_OK {
                         true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
                         false ->
                             compile_admitted(
@@ -363,7 +365,8 @@ machine compile_with_admitted_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-buffered entry sharing the exact decode, admit, select, allocate, and
@@ -427,8 +430,9 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
     requires selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    transition artifact_bytes.length < 16u64 {
+    requires argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let selected_outcome: AlphaNativeResult = match artifact_bytes.length < 16u64 {
         true -> failed_alpha(STAGE_DECODE, |admitted_bridge|::BRIDGE_ERR_INVALID_PSIART, 0u64),
         false -> {
             let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::inspect_and_lower_to_admitted_hosted_with_scratch(
@@ -446,7 +450,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                 input_operations,
                 inspection_scratch
             );
-            transition lowered.ok {
+            match lowered.ok {
                 false -> failed_alpha(STAGE_DECODE, lowered.error_code, lowered.error_site),
                 true -> {
                     workspace.abstract_batch.admitted = false;
@@ -463,7 +467,7 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                         @input_operations[..],
                         @mutable workspace.abstract_batch
                     );
-                    transition valid_status != |abstract_ir|::ADMIT_OK {
+                    match valid_status != |abstract_ir|::ADMIT_OK {
                         true -> failed_alpha(STAGE_ADMIT, valid_status, workspace.abstract_batch.refusal_site),
                         false -> {
                             workspace.progress = |link|::Progress { .. };
@@ -547,7 +551,8 @@ public machine compile_psiart_v4_to_alpha_with_bufs(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // The decode slabs and InspectionWorkspace expire before batch storage comes into scope.
@@ -570,7 +575,8 @@ machine decode_artifact(
     requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
     requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+{
     |psiart_storage|::inspect_and_lower_to_admitted_hosted(
         artifact_bytes,
         |closed_module|::default_load_limits(),
@@ -601,7 +607,8 @@ machine compile_admitted(
     input_operations: @[|abstract_ir|::AdmittedOpInput],
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     workspace.progress = |link|::Progress { .. };
     let total: u64 = workspace.input_program.function_count;
     let limit: u64 = batch_end(
@@ -617,7 +624,7 @@ machine compile_admitted(
         0u64,
         total
     );
-    match alloc_stage_buffers(total) {
+    let selected_outcome: AlphaNativeResult = match alloc_stage_buffers(total) {
         AlphaStageBuffersOutcome::Failed -> failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
         AlphaStageBuffersOutcome::Ok { bufs as stage_raw } ->
             match |dyn|::allocate_zeroed::<|alpha|::AlphaCallPatch>(INITIAL_CALL_PATCH_CAPACITY) {
@@ -647,7 +654,8 @@ machine compile_admitted(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine compile_with_stage_buffers(
@@ -667,7 +675,8 @@ machine compile_with_stage_buffers(
     total: u64
 ) -> AlphaNativeResult
     requires limit <= total
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let batch_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable stage_bufs.batch_slab.tree.lo.lo.a);
     let batch_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable stage_bufs.batch_slab.tree.lo.lo.b);
     let batch_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable stage_bufs.batch_slab.tree.lo.hi.a);
@@ -692,12 +701,13 @@ machine compile_with_stage_buffers(
     let call_arguments: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable stage_bufs.bound_slab.tree.hi.hi.a);
     let alpha_labels: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable stage_bufs.bound_slab.tree.hi.hi.b);
     let symbols: @mutable [|alpha|::AlphaPackageSymbol] = |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable stage_bufs.symbols);
-    transition bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && parameter_moves.length == PARAMETER_MOVE_CAPACITY && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS
-            && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS && bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING
-            && call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-            && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-            && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING
-            && argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    let outcome: AlphaNativeResult = match bound_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS && parameter_moves.length == PARAMETER_MOVE_CAPACITY
+            && bound_blocks.length == |bound_ir|::MAX_BOUND_BLOCKS && bound_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && bound_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && bound_traps.length == |bound_ir|::MAX_BOUND_TRAPPING && call_arguments.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
+            && selected_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && selected_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && selected_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && selected_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+            && selected_traps.length == |selected_ir|::MAX_SELECTED_TRAPPING && argument_registers.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+            && argument_widths.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
         false -> {
             |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
             failed_alpha(STAGE_ADMIT, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64)
@@ -745,7 +755,8 @@ machine compile_with_stage_buffers(
                 total,
                 total
             )
-    }
+    };
+    outcome
 }
 
 data AlphaBatchUsage [copy] {
@@ -760,8 +771,9 @@ machine add_bounded(
     delta: u64,
     ceiling: u64
 ) -> u64
-    requires ceiling <= 1048576u64 {
-    match delta <= ceiling && current <= ceiling - delta {
+    requires ceiling <= 1048576u64
+{
+    transition delta <= ceiling && current <= ceiling - delta {
         true -> current + delta,
         false -> ceiling + 1u64
     }
@@ -781,7 +793,8 @@ machine batch_end(
     total: u64
 ) -> u64
     requires first <= total
-    ensures result <= total {
+    ensures result <= total
+{
     pack_next(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, first, first, total, 0u64, 0u64, 0u64, 0u64, 0u64)
 
     machine pack_next(
@@ -805,13 +818,14 @@ machine batch_end(
     ) -> u64
         requires start <= cursor && cursor <= limit
         ensures result <= limit
-        terminates by limit - cursor {
+        terminates by limit - cursor
+    {
         let max_fns: u64 = |abstract_ir|::MAX_BATCH_FUNCTIONS;
         let max_blocks: u64 = |abstract_ir|::MAX_BATCH_BLOCKS;
         let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
         let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
         let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
-        transition cursor < limit && fn_count < max_fns && cursor < ad_fns.length {
+        let outcome: u64 = match cursor < limit && fn_count < max_fns && cursor < ad_fns.length {
             false -> cursor,
             true -> {
                 let fn_blocks: u64 = ad_fns[cursor].blocks_len;
@@ -835,7 +849,7 @@ machine batch_end(
                 let fits_ops: bool8 = !usage.overflow && usage.ops <= max_ops && used_ops <= max_ops - usage.ops;
                 let fits_bindings: bool8 = !usage.overflow && usage.bindings <= max_bindings && used_bindings <= max_bindings - usage.bindings;
                 let fits_args: bool8 = !usage.overflow && usage.args <= max_args && used_args <= max_args - usage.args;
-                transition fits_blocks && fits_ops && fits_bindings && fits_args {
+                match fits_blocks && fits_ops && fits_bindings && fits_args {
                     true ->
                         pack_next(
                             source,
@@ -863,7 +877,8 @@ machine batch_end(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_block_args(
@@ -882,13 +897,14 @@ machine batch_end(
         accumulator: u64
     ) -> u64
         requires offset <= op_len
-        terminates by op_len - offset {
+        terminates by op_len - offset
+    {
         let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
-        transition offset < op_len && op_base < ad_ops.length && offset < ad_ops.length - op_base {
+        let outcome: u64 = match offset < op_len && op_base < ad_ops.length && offset < ad_ops.length - op_base {
             false -> accumulator,
             true -> {
                 let next_acc: u64 = add_bounded(accumulator, ad_ops[op_base + offset].arguments.count as u64, max_args);
-                transition next_acc > max_args {
+                match next_acc > max_args {
                     true -> next_acc,
                     false ->
                         count_block_args(
@@ -908,7 +924,8 @@ machine batch_end(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_fn_usage(
@@ -927,11 +944,12 @@ machine batch_end(
         accumulator: AlphaBatchUsage
     ) -> AlphaBatchUsage
         requires offset <= block_len
-        terminates by block_len - offset {
+        terminates by block_len - offset
+    {
         let max_ops: u64 = |abstract_ir|::MAX_BATCH_OPERATIONS;
         let max_bindings: u64 = |abstract_ir|::MAX_BATCH_BINDINGS;
         let max_args: u64 = |abstract_ir|::MAX_BATCH_ARGUMENTS;
-        transition accumulator.overflow || offset >= block_len || block_base >= ad_blks.length || offset >= ad_blks.length - block_base {
+        let outcome: AlphaBatchUsage = match accumulator.overflow || offset >= block_len || block_base >= ad_blks.length || offset >= ad_blks.length - block_base {
             true -> accumulator,
             false -> {
                 let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[block_base + offset];
@@ -983,7 +1001,8 @@ machine batch_end(
                     }
                 )
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1011,8 +1030,9 @@ machine emit_alpha_batch(
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
     requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires alpha_labels.length == |bound_ir|::MAX_BOUND_BLOCKS
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+    reaches |vm|::OsPageMemory
+{
+    let selected_outcome: AlphaNativeResult = match |dyn|::allocate_zeroed::<u64>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_BUFFER_TOO_SMALL, first),
         |dyn|::CreateOutcome::Ok { buffer as raw_funcs } -> {
             mutable alpha_functions_buf: |dyn|::DynamicBuffer<u64> = move raw_funcs;
@@ -1035,7 +1055,7 @@ machine emit_alpha_batch(
                 |dyn|::as_mut_slice::<u64>(@mutable alpha_functions_buf)
             );
             |dyn|::release::<u64>(move alpha_functions_buf);
-            transition outcome {
+            match outcome {
                 |link|::Outcome::Pending { progress,.. } -> {
                     workspace.progress = progress;
                     failed_alpha(STAGE_EMIT, EMIT_BATCH_PENDING, first)
@@ -1065,7 +1085,8 @@ machine emit_alpha_batch(
                 |link|::Outcome::EncodingFailure { site } -> failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, site)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine run_alpha_batch_stages(
@@ -1119,8 +1140,9 @@ machine run_alpha_batch_stages(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires first <= limit
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AlphaNativeResult = match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
         |dyn|::CreateOutcome::Failed -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, first),
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable storage: |dyn|::DynamicBuffer<|selected_ir|::ParameterCarrier> = move buffer;
@@ -1164,7 +1186,8 @@ machine run_alpha_batch_stages(
             |dyn|::release::<|selected_ir|::ParameterCarrier>(move storage);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine run_alpha_batch_stages_with_carriers(
@@ -1219,7 +1242,8 @@ machine run_alpha_batch_stages_with_carriers(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires first <= limit
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     workspace.abstract_batch.admitted = false;
     let admit_status: u32 = |stage00_admit|::admit_batch(
         @workspace.input_program,
@@ -1243,7 +1267,7 @@ machine run_alpha_batch_stages_with_carriers(
         bt_facts,
         bt_types
     );
-    transition admit_status != |abstract_ir|::ADMIT_OK {
+    let outcome: AlphaNativeResult = match admit_status != |abstract_ir|::ADMIT_OK {
         true -> failed_alpha(STAGE_ADMIT, admit_status, workspace.abstract_batch.refusal_site),
         false -> {
             let callee_count: u64 = match workspace.input_program.function_count <= ad_fns.length {
@@ -1275,7 +1299,7 @@ machine run_alpha_batch_stages_with_carriers(
                 si_arg_param_bits,
                 @mutable workspace.selection
             );
-            transition select_status != |selected_ir|::SELECT_OK || !workspace.selected_program.admitted {
+            match select_status != |selected_ir|::SELECT_OK || !workspace.selected_program.admitted {
                 true -> failed_alpha(STAGE_SELECT, select_status, workspace.selected_program.refusal_site),
                 false -> {
                     let alloc_status: u32 = |stage03_allocate|::allocate_with_state(
@@ -1299,14 +1323,15 @@ machine run_alpha_batch_stages_with_carriers(
                         bf_arg_rows,
                         @mutable workspace.allocation
                     );
-                    transition alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
+                    match alloc_status != |bound_ir|::ALLOC_OK || !workspace.bound_program.admitted {
                         true -> failed_alpha(STAGE_ALLOCATE, alloc_status, workspace.bound_program.refusal_site),
                         false -> failed_alpha(STAGE_ALLOCATE, EMIT_BATCH_PENDING, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compile_alpha_batches(
@@ -1368,7 +1393,8 @@ machine compile_alpha_batches(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires first <= limit && limit <= total
     reaches |vm|::OsPageMemory
-    terminates by remaining {
+    terminates by remaining
+{
     let staged: AlphaNativeResult = run_alpha_batch_stages(
         workspace,
         bf_functions,
@@ -1405,7 +1431,7 @@ machine compile_alpha_batches(
         first,
         limit
     );
-    transition staged.status_code != EMIT_BATCH_PENDING {
+    let outcome: AlphaNativeResult = match staged.status_code != EMIT_BATCH_PENDING {
         true -> {
             |dyn|::release::<|alpha|::AlphaCallPatch>(move patches_buf);
             staged
@@ -1421,7 +1447,7 @@ machine compile_alpha_batches(
                 true -> needed_patches,
                 false -> current_patch_len
             };
-            transition |dyn|::resize_zeroed::<|alpha|::AlphaCallPatch>(move patches_buf, target_patch_len) {
+            match |dyn|::resize_zeroed::<|alpha|::AlphaCallPatch>(move patches_buf, target_patch_len) {
                 |dyn|::GrowOutcome::Failed { buffer as failed_patches } -> {
                     |dyn|::release::<|alpha|::AlphaCallPatch>(move failed_patches);
                     failed_alpha(STAGE_EMIT, EMIT_REFUSAL_CODE_ENCODING, prior_patches)
@@ -1444,7 +1470,7 @@ machine compile_alpha_batches(
                         first,
                         total
                     );
-                    transition {
+                    match {
                         emitted.status_code == EMIT_BATCH_PENDING && limit < total -> {
                             let next: u64 = batch_end(
                                 @workspace.input_program,
@@ -1459,7 +1485,7 @@ machine compile_alpha_batches(
                                 limit,
                                 total
                             );
-                            transition next > limit && remaining > 0u64 {
+                            match next > limit && remaining > 0u64 {
                                 true ->
                                     compile_alpha_batches(
                                         workspace,
@@ -1517,5 +1543,6 @@ machine compile_alpha_batches(
                 }
             }
         }
-    }
+    };
+    outcome
 }

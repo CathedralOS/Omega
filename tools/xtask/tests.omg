@@ -191,13 +191,13 @@ public machine test_source_closure_over_4096_bytes()
         requires index <= limit && limit <= target.length
         reaches none
         terminates by limit - index {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 target [index] = byte_value;
                 fill_byte(target, byte_value, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -225,7 +225,7 @@ public machine test_cli_args_capacity_above_64()
         requires index <= limit && limit <= 127u64 && offset <= 32768u64
         reaches none
         terminates by limit - index {
-        transition index >= limit {
+        match index >= limit {
             true -> {
                 arena.count = limit;
                 arena.bytes_used = offset;
@@ -262,7 +262,7 @@ public machine test_cli_args_capacity_above_64()
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -307,10 +307,11 @@ public machine test_gamma_timeout_float_edge_formats()
         expected_ms: u64
     ) -> bool8
         reaches none {
-        transition |gamma_invoke|::parse_timeout_milliseconds(text) {
+        let outcome: bool8 = match |gamma_invoke|::parse_timeout_milliseconds(text) {
             |gamma_invoke|::TimeoutParseOutcome::Ok { milliseconds } -> milliseconds == expected_ms,
             |gamma_invoke|::TimeoutParseOutcome::Invalid -> false
-        }
+        };
+        outcome
     }
 
     machine expect_ns(
@@ -319,20 +320,22 @@ public machine test_gamma_timeout_float_edge_formats()
         expected_nanos: u32
     ) -> bool8
         reaches none {
-        transition |gamma_invoke|::parse_timeout_duration(text) {
+        let outcome: bool8 = match |gamma_invoke|::parse_timeout_duration(text) {
             |gamma_invoke|::TimeoutDurationOutcome::Ok { duration } -> duration.seconds == expected_secs && duration.subsec_nanos == expected_nanos,
             |gamma_invoke|::TimeoutDurationOutcome::Invalid -> false
-        }
+        };
+        outcome
     }
 
     machine expect_invalid(
         text: @[u8]
     ) -> bool8
         reaches none {
-        transition |gamma_invoke|::parse_timeout_duration(text) {
+        let outcome: bool8 = match |gamma_invoke|::parse_timeout_duration(text) {
             |gamma_invoke|::TimeoutDurationOutcome::Invalid -> true,
             |gamma_invoke|::TimeoutDurationOutcome::Ok { duration as _ } -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -404,7 +407,7 @@ public machine test_json_cargo_artifact_extraction()
     ) -> bool8
         reaches none {
         let span: |json|::JsonSpan = |json|::find_object_field_raw(obj, key);
-        transition span.found && span.start <= span.end && span.end <= obj.length {
+        let outcome: bool8 = match span.found && span.start <= span.end && span.end <= obj.length {
             false -> false,
             true -> {
                 mutable decoded: [u8; 256];
@@ -414,7 +417,8 @@ public machine test_json_cargo_artifact_extraction()
                     true -> decoded_len <= 256u64 && |bytes|::slice_equal(@decoded[0..decoded_len], expected)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expect_array_suffix(
@@ -425,7 +429,7 @@ public machine test_json_cargo_artifact_extraction()
     ) -> bool8
         reaches none {
         let arr_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, key);
-        transition arr_span.found && arr_span.start <= arr_span.end && arr_span.end <= obj.length {
+        let outcome: bool8 = match arr_span.found && arr_span.start <= arr_span.end && arr_span.end <= obj.length {
             false -> false,
             true -> {
                 let arr_slice: @[u8] = @obj[arr_span.start..arr_span.end];
@@ -442,7 +446,8 @@ public machine test_json_cargo_artifact_extraction()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -689,13 +694,13 @@ public machine test_fmt_chunking_bounds_and_limits()
         requires index <= limit && limit <= target.length
         reaches none
         terminates by limit - index {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 target [index] = value;
                 fill_paths(target, value, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -725,7 +730,7 @@ public machine test_fmt_changed_ranges_above_512_hunks()
         requires hunk_index <= limit && limit <= 1000u64
         reaches none
         terminates by limit - hunk_index {
-        transition hunk_index >= limit {
+        let outcome: bool8 = match hunk_index >= limit {
             true -> true,
             false -> {
                 mutable hunk_line: [u8; 64];
@@ -737,7 +742,8 @@ public machine test_fmt_changed_ranges_above_512_hunks()
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine format_hunk_header(

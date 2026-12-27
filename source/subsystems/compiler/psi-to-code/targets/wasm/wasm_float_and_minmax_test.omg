@@ -30,7 +30,8 @@ public data FloatMinMaxTestFn = machine(bufs: @mutable FloatMinMaxBufs) reaches 
 
 public machine with_float_and_minmax_bufs<const Test: FloatMinMaxTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FloatMinMaxBufs;
     Test(@mutable bufs);
 }
@@ -46,8 +47,9 @@ public trait WasmFloatAndMinMaxTests {
 machine require_ok(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -63,15 +65,17 @@ machine contains_two_bytes(
     index: u64
 ) -> bool8
     requires length <= bytes.length && index <= length
-    terminates by length - index {
-    transition length < 2u64 || index >= length - 1u64 {
+    terminates by length - index
+{
+    let outcome: bool8 = match length < 2u64 || index >= length - 1u64 {
         true -> false,
         false ->
             match bytes[index] == first && bytes[index + 1u64] == second {
                 true -> true,
                 false -> contains_two_bytes(bytes, length, first, second, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_byte(
@@ -81,15 +85,17 @@ machine contains_byte(
     index: u64
 ) -> bool8
     requires length <= bytes.length && index <= length
-    terminates by length - index {
-    transition index >= length {
+    terminates by length - index
+{
+    let outcome: bool8 = match index >= length {
         true -> false,
         false ->
             match bytes[index] == needle {
                 true -> true,
                 false -> contains_byte(bytes, length, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine reset_program(
@@ -132,7 +138,8 @@ machine compile_bufs(
     bufs: @mutable FloatMinMaxBufs,
     program: @|ir|::AbstractOperationProgram
 ) -> |emit|::CompiledWasmModule
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable workspace: |emit|::WasmWorkspace;
     |emit|::emit_program(
         |emit|::CoreEntry::Function,
@@ -155,7 +162,8 @@ public machine test_all_scalar_float_ops_and_component_wrap(
 )
     satisfies WasmFloatAndMinMaxTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercise all 30 FLOAT_OP_* sub-opcodes (0..29), f32/f64 constants, and float copies.
     let program: |ir|::AbstractOperationProgram = reset_program(bufs, 2u32, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I64, |ir|::SCALAR_TYPE_F64, 37u32, 39u32);
     bufs.ab_operations[0] = |ir|::AbstractOperationEntry {
@@ -351,7 +359,8 @@ public machine test_min_max_signed_and_unsigned(
 )
     satisfies WasmFloatAndMinMaxTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let program: |ir|::AbstractOperationProgram = reset_program(bufs, 12u32, |ir|::SCALAR_TYPE_I8, |ir|::SCALAR_TYPE_I8, |ir|::SCALAR_TYPE_U64, 6u32, 18u32);
     bufs.ab_types[2] = |ir|::SCALAR_TYPE_U8;
     bufs.ab_types[3] = |ir|::SCALAR_TYPE_U8;
@@ -405,7 +414,8 @@ public machine test_float_and_minmax_fail_closed(
 )
     satisfies WasmFloatAndMinMaxTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let unsupported: u64 = bufs.ops.length + 3u64;
     let f32_a: |emit|::LocalBinding = |emit|::LocalBinding {
         value_id: 1u64,

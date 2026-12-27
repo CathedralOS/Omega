@@ -43,7 +43,7 @@ const WITNESS_BINDING_FAST: u64 = 32u64;
 machine bump_metric_u32(
     current: u32
 ) -> u32 {
-    match current < 4294967295u32 {
+    transition current < 4294967295u32 {
         true -> current + 1u32,
         false -> current
     }
@@ -52,7 +52,7 @@ machine bump_metric_u32(
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -71,7 +71,7 @@ public machine validate_refinement_invocation_plan(
     let refined_count: u64 = |app_sigs|::count_refined_bounds(bounds);
     _ = |app_sigs|::should_apply_callable_signature_requests(refined_count);
     let need: u64 = bindings.length;
-    transition need <= REFINEMENT_OUTPUT_FAST {
+    let outcome: u64 = match need <= REFINEMENT_OUTPUT_FAST {
         true -> {
             mutable output_arguments: [|app_sigs|::InvocationArgumentBinding; REFINEMENT_OUTPUT_FAST];
             run_plan_refinement(bounds, bindings, @mutable output_arguments[..], span_start, span_end, typed)
@@ -96,7 +96,8 @@ public machine validate_refinement_invocation_plan(
                     result
                 }
             }
-    }
+    };
+    outcome
 
     machine run_plan_refinement(
         bounds: @[|app_sigs|::ConformanceBoundDescriptor],
@@ -107,7 +108,7 @@ public machine validate_refinement_invocation_plan(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u64 {
         let plan: |app_sigs|::RefinementInvocationPlan = |app_sigs|::plan_refinement_invocation(bounds, bindings, output_arguments);
-        transition plan.status {
+        let outcome: u64 = match plan.status {
             |app_sigs|::PREP_STATUS_OK -> plan.argument_count,
             |app_sigs|::PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
@@ -117,7 +118,8 @@ public machine validate_refinement_invocation_plan(
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, plan.status as u32, 0u32);
                 0u64
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,14 +156,14 @@ public machine validate_callable_contract_and_lifetimes(
         previous_assigned_contract,
         resolved_contract
     );
-    transition bind_outcome.status == |call_inv|::BIND_USE_CONFLICT {
+    let outcome: bool8 = match bind_outcome.status == |call_inv|::BIND_USE_CONFLICT {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, previous_assigned_contract, resolved_contract);
             false
         },
         false -> {
             let param_status: u32 = |sig_life|::validate_machine_parameter_contract(parameter_contract_kind, nominal_path_length);
-            transition param_status != |sig_life|::CONTRACT_CHECK_OK {
+            match param_status != |sig_life|::CONTRACT_CHECK_OK {
                 true -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, param_status, 0u32);
                     false
@@ -207,14 +209,14 @@ public machine validate_callable_contract_and_lifetimes(
                             }
                         }
                     };
-                    transition !pin_ok {
+                    match !pin_ok {
                         true -> false,
                         false -> {
-                            transition !check_invocation {
+                            match !check_invocation {
                                 true -> true,
                                 false -> {
                                     let target_class: u32 = |inv_doms|::classify_invocation_target(invocation_input);
-                                    transition target_class == |inv_doms|::INVOCATION_TARGET_UNDECLARED || target_class == |inv_doms|::INVOCATION_TARGET_UNRESOLVED {
+                                    match target_class == |inv_doms|::INVOCATION_TARGET_UNDECLARED || target_class == |inv_doms|::INVOCATION_TARGET_UNRESOLVED {
                                         true -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, target_class, 0u32);
                                             false
@@ -228,7 +230,8 @@ public machine validate_callable_contract_and_lifetimes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates finite callable family parameters and membership domain carrier consistency
@@ -247,7 +250,7 @@ public machine validate_callable_family_and_membership(
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     // Without a finite family every machine parameter must already be closed.
     let family_status: u32 = |run_call|::check_finite_callable_family_parameters(static_argument_count, machine_parameters, family_parameters);
-    transition family_status != |run_call|::FAMILY_CHECK_OK {
+    let outcome: bool8 = match family_status != |run_call|::FAMILY_CHECK_OK {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, family_status, 0u32);
             false
@@ -257,20 +260,20 @@ public machine validate_callable_family_and_membership(
                 true -> |mem_doms|::validate_holder_carrier_identities(holder_carriers),
                 false -> |mem_doms|::CARRIER_CHECK_CONSISTENT
             };
-            transition carrier_status != |mem_doms|::CARRIER_CHECK_CONSISTENT {
+            match carrier_status != |mem_doms|::CARRIER_CHECK_CONSISTENT {
                 true -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, carrier_status, 0u32);
                     false
                 },
                 false -> {
-                    transition carrier_lookups.length == 0u64 {
+                    match carrier_lookups.length == 0u64 {
                         true -> true,
                         false -> {
                             let selection: |mem_doms|::MembershipSelectionOutcome = |mem_doms|::select_membership_domain_across_carriers(
                                 carrier_lookups,
                                 supplied_argument_count
                             );
-                            transition selection.status == |mem_doms|::SELECTION_STATUS_SELECTED || selection.status == |mem_doms|::SELECTION_STATUS_DEFERRED {
+                            match selection.status == |mem_doms|::SELECTION_STATUS_SELECTED || selection.status == |mem_doms|::SELECTION_STATUS_DEFERRED {
                                 true -> true,
                                 false -> {
                                     |tside|::record_refusal(
@@ -289,7 +292,8 @@ public machine validate_callable_family_and_membership(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates call overload selection, duplicate result overloads, mathematical binder
@@ -314,10 +318,11 @@ public machine validate_constructor_and_overload_selection(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let duplicate_check: |call_sel|::DuplicateOverloadResult = |call_sel|::check_duplicate_result_overloads(overload_group);
-    transition duplicate_check.found {
+    let outcome: u32 = match duplicate_check.found {
         true -> {
             |tside|::record_refusal(
                 typed,
@@ -331,7 +336,7 @@ public machine validate_constructor_and_overload_selection(
         },
         false -> {
             let elision: |ctor_dest|::BinderElisionResult = |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count);
-            transition !elision.valid {
+            match !elision.valid {
                 true -> {
                     |tside|::record_refusal(
                         typed,
@@ -362,10 +367,10 @@ public machine validate_constructor_and_overload_selection(
                             }
                         }
                     };
-                    transition !pkg_ok {
+                    match !pkg_ok {
                         true -> 0u32,
                         false -> {
-                            transition candidates.length == 0u64 {
+                            match candidates.length == 0u64 {
                                 true -> 0u32,
                                 false -> {
                                     let selected: |call_sel|::OverloadSelectionResult = |call_sel|::select_call_overload(
@@ -377,7 +382,7 @@ public machine validate_constructor_and_overload_selection(
                                         explicit_arity,
                                         is_trait_receiver
                                     );
-                                    transition selected.status == |call_sel|::OVERLOAD_STATUS_SELECTED {
+                                    match selected.status == |call_sel|::OVERLOAD_STATUS_SELECTED {
                                         true -> selected.selected_symbol,
                                         false -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, selected.status, 0u32);
@@ -391,7 +396,8 @@ public machine validate_constructor_and_overload_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Infers array literal carrier via `constructor_applications/constructor_inference`.
@@ -419,7 +425,8 @@ public machine validate_cohort_refinement_and_escapes(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool8
-    requires machine_frontier <= total_machines {
+    requires machine_frontier <= total_machines
+{
     typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
     let cohort_plan: |decl_cohort|::CohortMachineDispatchPlan = |decl_cohort|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count);
     let progress_eligibility: |decl_prog|::InheritProgressEligibility = |decl_prog|::machine_may_inherit_progress(true, false, false);
@@ -432,10 +439,10 @@ public machine validate_cohort_refinement_and_escapes(
         false -> true,
         true -> run_refinement_check(base_trait_machines, refinement_clause, span_start, span_end, typed)
     };
-    transition !refinement_ok {
+    let outcome: bool8 = match !refinement_ok {
         true -> false,
         false -> {
-            transition escape_events.length == 0u64 {
+            match escape_events.length == 0u64 {
                 true -> true,
                 false -> {
                     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
@@ -443,7 +450,8 @@ public machine validate_cohort_refinement_and_escapes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine run_refinement_check(
         base_trait_machines: @[|decl_trait|::BaseTraitMachine],
@@ -453,7 +461,7 @@ public machine validate_cohort_refinement_and_escapes(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8 {
         let seen_need: u64 = base_trait_machines.length +| 1u64;
-        transition seen_need <= SEEN_REFINEMENT_FAST {
+        let outcome: bool8 = match seen_need <= SEEN_REFINEMENT_FAST {
             true -> {
                 mutable seen_names: [u32; SEEN_REFINEMENT_FAST];
                 finish_refinement_check(base_trait_machines, refinement_clause, @mutable seen_names[..], span_start, span_end, typed)
@@ -478,7 +486,8 @@ public machine validate_cohort_refinement_and_escapes(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_refinement_check(
@@ -490,13 +499,14 @@ public machine validate_cohort_refinement_and_escapes(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8 {
         let check: |decl_trait|::RefinementCheckResult = |decl_trait|::validate_refinement_clause(base_trait_machines, refinement_clause, seen_names, 0u64);
-        match check.status == |decl_trait|::REFINE_OK {
+        let outcome: bool8 = match check.status == |decl_trait|::REFINE_OK {
             true -> true,
             false -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, check.status as u32, 0u32);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine run_escape_check(
@@ -506,7 +516,7 @@ public machine validate_cohort_refinement_and_escapes(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8 {
         let witness_need: u64 = escape_events.length;
-        transition witness_need <= WITNESS_BINDING_FAST {
+        let outcome: bool8 = match witness_need <= WITNESS_BINDING_FAST {
             true -> {
                 mutable witness_rows: [|decl_trait|::WitnessBindingRow; WITNESS_BINDING_FAST];
                 finish_escape_check(escape_events, @mutable witness_rows[..], span_start, span_end, typed)
@@ -530,7 +540,8 @@ public machine validate_cohort_refinement_and_escapes(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_escape_check(
@@ -541,13 +552,14 @@ public machine validate_cohort_refinement_and_escapes(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8 {
         let escape_status: u8 = |decl_trait|::check_witness_escape_events(escape_events, witness_rows, 0u64);
-        transition escape_status == |decl_trait|::ESC_OK {
+        let outcome: bool8 = match escape_status == |decl_trait|::ESC_OK {
             true -> true,
             false -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, escape_status as u32, 0u32);
                 false
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -575,7 +587,8 @@ public machine validate_operator_and_equality_selection(
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires synthesized_fields.length <= 1048576u64 {
+    requires synthesized_fields.length <= 1048576u64
+{
     let core_meaning: u32 = |sel_op|::classify_core_binary_meaning(core_binary_input);
 
     let operator_ok: bool8 = match check_operator {
@@ -592,10 +605,10 @@ public machine validate_operator_and_equality_selection(
             }
         }
     };
-    transition !operator_ok {
+    let selected_outcome: u32 = match !operator_ok {
         true -> |sel_op|::CORE_MEANING_NONE,
         false -> {
-            transition !check_synthesized_eq {
+            match !check_synthesized_eq {
                 true -> core_meaning,
                 false -> {
                     let eq_outcome: |sel_eq|::EqualityValidationOutcome = |sel_eq|::validate_synthesized_equality_fields(
@@ -605,7 +618,7 @@ public machine validate_operator_and_equality_selection(
                         visiting_identities,
                         synthesized_fields
                     );
-                    transition eq_outcome.status == |sel_eq|::EQ_VALIDATE_OK {
+                    match eq_outcome.status == |sel_eq|::EQ_VALIDATE_OK {
                         true -> core_meaning,
                         false -> {
                             |tside|::record_refusal(
@@ -622,7 +635,8 @@ public machine validate_operator_and_equality_selection(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Classifies an equality operand pair via `stage03_selections/equality_preparation`.
@@ -676,7 +690,7 @@ public machine validate_atomic_call_and_item_rules(
             }
         }
     };
-    transition !atomic_ok {
+    let outcome: bool8 = match !atomic_ok {
         true -> false,
         false -> {
             let domain_ok: bool8 = match check_domain_header {
@@ -693,11 +707,11 @@ public machine validate_atomic_call_and_item_rules(
                     }
                 }
             };
-            transition !domain_ok {
+            match !domain_ok {
                 true -> false,
                 false -> {
                     let mult_status: u8 = |item_rules|::check_type_alias_multiplicity(asserted_multiplicity, actual_multiplicity);
-                    transition mult_status != 0u8 {
+                    match mult_status != 0u8 {
                         true -> {
                             |tside|::record_refusal(
                                 typed,
@@ -710,11 +724,11 @@ public machine validate_atomic_call_and_item_rules(
                             false
                         },
                         false -> {
-                            transition !check_body_completion {
+                            match !check_body_completion {
                                 true -> true,
                                 false -> {
                                     let completion: |item_mach|::BodyCompletionOutcome = |item_mach|::validate_machine_body_completion(body_check);
-                                    transition completion.status == |item_mach|::COMPLETE_OK {
+                                    match completion.status == |item_mach|::COMPLETE_OK {
                                         true -> true,
                                         false -> {
                                             |tside|::record_refusal(
@@ -735,5 +749,6 @@ public machine validate_atomic_call_and_item_rules(
                 }
             }
         }
-    }
+    };
+    outcome
 }

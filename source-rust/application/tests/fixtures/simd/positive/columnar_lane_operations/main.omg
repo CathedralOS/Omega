@@ -14,13 +14,13 @@ public machine main()
     let empty: |simd|::Lanes<u32, 8> = |u32x8|::gather(@source[0u64..0u64], @indices);
     let input: |simd|::Lanes<i32, 8> = |i32x8|::load(@[-1i32, 22i32, -33i32, 44i32, -55i32, 66i32, -77i32, 88i32]);
     let packed: |simd|::Lanes<i32, 8> = |i32x8|::load(@[101i32, 102i32, 103i32, 104i32, 105i32, 106i32, 107i32, 108i32]);
-    transition little_endian_signed_words() && gathered_lanes_match(@gathered, @floating, @empty) && check_empty_mask(@input, @packed) && check_full_mask(
+    match little_endian_signed_words() && gathered_lanes_match(@gathered, @floating, @empty) && check_empty_mask(@input, @packed) && check_full_mask(
             @input,
             @packed
         ) && check_even_mask(@input, @packed) && check_odd_mask(@input, @packed) && check_sparse_mask(@input, @packed) && check_high_mask(@input, @packed) {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

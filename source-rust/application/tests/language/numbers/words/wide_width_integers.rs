@@ -97,7 +97,7 @@ machine main() crashes? Trap {
     let big4096: u4096 = (1u4096 <<% 4095u64);
     let wrap4096: u4096 = (big4096 +% big4096);
 
-    match wrapped == 0u257
+    transition wrapped == 0u257
         && s129 == expected_p128_u129
         && sat_floor == min_i200
         && shifted_neg == -1i200
@@ -147,7 +147,7 @@ machine main() crashes? Trap {
         table[0u64],
         table[1u64],
     );
-    match pair.low == 340282366920938463463374607431768211456u129
+    transition pair.low == 340282366920938463463374607431768211456u129
         && pair.high == -803469022129495137770981046170581301261101496891396417650688i200
         && pair.tag == 42u13
         && inc_narrow == 8191u13
@@ -194,7 +194,7 @@ machine main() crashes? Trap {
         && table.rows[1].after == 23 && read(@table, 1) == 18446744073709551619i128 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 ",
     );
@@ -228,10 +228,10 @@ machine main() crashes? Trap {
         signed: -154742504910672534362390636i128,
         unsigned: 170141183460469231731687303715884105729u128,
     };
-    transition verify(@pair, true) {
+    match verify(@pair, true) {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }
 ";
     program::assert_silent_return(source);
@@ -251,7 +251,7 @@ fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_native
     program::assert_silent_return(
         r"
 machine choose_u128(flag: bool8, a: u128, b: u128) -> u128 {
-    match flag {
+    transition flag {
         true -> a,
         false -> b,
     }
@@ -281,7 +281,7 @@ machine main() crashes? Trap {
     let max_u65: u65 = (0u65 -% 1u65);
     let clamped: u65 = sat_mul_u65(max_u65, 3u65);
 
-    match picked == hi
+    transition picked == hi
         && picked_other == lo
         && q == -14i129
         && r == -2i129
@@ -348,7 +348,7 @@ machine main() crashes? Trap {
     let b: u128 = add_u128(a, 1u128);
     let c: u257 = add_u257(1u257, 2u257);
     let d: i200 = wrap_shift_i200(-1i200, 1i64);
-    match b == 0u128 && c == 3u257 && d == -1i200 {
+    transition b == 0u128 && c == 3u257 && d == -1i200 {
         true -> {},
         false -> { crash Trap; },
     }

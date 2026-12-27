@@ -14,11 +14,11 @@ public machine callback_field_bytes(
     root: |na|::MachineRegister,
     placements: @[|sf|::LayoutPlacementReport]
 ) -> OptU16 {
-    transition placements.length == 0u64 {
+    let outcome: OptU16 = match placements.length == 0u64 {
         true -> OptU16 { some: false, value: 0u16 },
         _ -> {
             let gpr: |voc|::OptU8 = |voc|::gpr_code(root);
-            transition !gpr.some || gpr.value == 0u8 || gpr.value == 10u8 || gpr.value == 11u8 {
+            match !gpr.some || gpr.value == 0u8 || gpr.value == 10u8 || gpr.value == 11u8 {
                 true -> OptU16 { some: false, value: 0u16 },
                 _ -> {
                     // REX, opcode, ModR/M and disp32. RSP (4) and R12 (12) also require a SIB byte.
@@ -32,7 +32,8 @@ public machine callback_field_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         placements: @[|sf|::LayoutPlacementReport],
@@ -41,17 +42,18 @@ public machine callback_field_bytes(
         total: u16
     ) -> OptU16
         requires placement_index <= placements.length && memory <= 8u16
-        terminates by placements.length - placement_index {
-        transition placement_index < placements.length {
+        terminates by placements.length - placement_index
+    {
+        let selected_outcome: OptU16 = match placement_index < placements.length {
             true -> {
                 let outcome: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 2147483647u64);
-                transition !outcome.ok {
+                match !outcome.ok {
                     true -> OptU16 { some: false, value: 0u16 },
                     _ -> {
                         let frag: |sf|::ScalarFragment = outcome.fragment;
                         let count: u32 = (frag.container_width_bits / 8u16) as u32;
                         let mem32: u32 = memory as u32;
-                        transition count == 0u32 || count > 8u32 {
+                        match count == 0u32 || count > 8u32 {
                             true -> OptU16 { some: false, value: 0u16 },
                             _ -> {
                                 let whole: bool8 = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
@@ -99,7 +101,7 @@ public machine callback_field_bytes(
                                 };
                                 let step: u32 = 3u32 + src_sh + trunc_b + dst_sh + ins_b + store_b;
                                 let remaining: u32 = 65535u32 - (total as u32);
-                                transition step > remaining {
+                                match step > remaining {
                                     true -> OptU16 { some: false, value: 0u16 },
                                     _ -> walk(placements, memory, placement_index + 1u64, total + (step as u16))
                                 }
@@ -109,6 +111,7 @@ public machine callback_field_bytes(
                 }
             },
             _ -> OptU16 { some: true, value: total }
-        }
+        };
+        selected_outcome
     }
 }

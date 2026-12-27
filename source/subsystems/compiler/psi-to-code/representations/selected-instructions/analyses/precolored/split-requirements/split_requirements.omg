@@ -104,7 +104,7 @@ public data DomainBuildResult [copy] {
 public machine view_bit(
     view_id: u16
 ) -> u64 {
-    match view_id < 64u16 {
+    transition view_id < 64u16 {
         true -> 1u64 << ((view_id as u64) & 63u64),
         false -> 0u64
     }
@@ -120,15 +120,17 @@ machine has_duplicate_connector_target(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < connectors.length) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count && index < connectors.length) {
         false -> false,
         true ->
             match has_duplicate_connector_inner(connectors, count, connectors[index].target_block, index + 1u64) {
                 true -> true,
                 false -> has_duplicate_connector_target(connectors, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_connector_inner(
@@ -138,15 +140,17 @@ machine has_duplicate_connector_inner(
     inner_index: u64
 ) -> bool8
     requires inner_index <= count
-    terminates by count - inner_index {
-    transition (inner_index < count && inner_index < connectors.length) {
+    terminates by count - inner_index
+{
+    let outcome: bool8 = match (inner_index < count && inner_index < connectors.length) {
         false -> false,
         true ->
             match connectors[inner_index].target_block == target {
                 true -> true,
                 false -> has_duplicate_connector_inner(connectors, count, target, inner_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_connector_by_target(
@@ -156,15 +160,17 @@ machine find_connector_by_target(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < connectors.length) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count && index < connectors.length) {
         false -> 18446744073709551615u64,
         true ->
             match connectors[index].target_block == target {
                 true -> index,
                 false -> find_connector_by_target(connectors, count, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_block_admitted(
@@ -174,15 +180,17 @@ machine is_block_admitted(
     index: u64
 ) -> bool8
     requires index <= admitted_count
-    terminates by admitted_count - index {
-    transition (index < admitted_count && index < fragments.length) {
+    terminates by admitted_count - index
+{
+    let outcome: bool8 = match (index < admitted_count && index < fragments.length) {
         false -> false,
         true ->
             match fragments[index].block_id == block_id {
                 true -> true,
                 false -> is_block_admitted(fragments, admitted_count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine consume_fragment_spans(
@@ -195,8 +203,9 @@ machine consume_fragment_spans(
 ) -> u64
     requires offset <= span_count
     ensures result <= span_count || result == 18446744073709551615u64
-    terminates by span_count - offset {
-    transition (expected < frag_end) {
+    terminates by span_count - offset
+{
+    let outcome: u64 = match (expected < frag_end) {
         false -> offset,
         true ->
             match offset < span_count && offset < spans.length {
@@ -210,7 +219,8 @@ machine consume_fragment_spans(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_tree_loop(
@@ -225,8 +235,9 @@ machine validate_tree_loop(
     span_offset: u64
 ) -> u8
     requires frag_idx <= frag_count && span_offset <= span_count
-    terminates by frag_count - frag_idx {
-    transition (frag_idx < frag_count && frag_idx < fragments.length) {
+    terminates by frag_count - frag_idx
+{
+    let outcome: u8 = match (frag_idx < frag_count && frag_idx < fragments.length) {
         false ->
             match span_offset == span_count {
                 true -> SPLIT_OK,
@@ -284,7 +295,8 @@ machine validate_tree_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_fragment_block_inner(
@@ -294,15 +306,17 @@ machine has_duplicate_fragment_block_inner(
     inner_index: u64
 ) -> bool8
     requires inner_index <= count
-    terminates by count - inner_index {
-    transition (inner_index < count && inner_index < fragments.length) {
+    terminates by count - inner_index
+{
+    let outcome: bool8 = match (inner_index < count && inner_index < fragments.length) {
         false -> false,
         true ->
             match fragments[inner_index].block_id == block_id {
                 true -> true,
                 false -> has_duplicate_fragment_block_inner(fragments, count, block_id, inner_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_fragment_block(
@@ -311,15 +325,17 @@ machine has_duplicate_fragment_block(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < fragments.length) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count && index < fragments.length) {
         false -> false,
         true ->
             match has_duplicate_fragment_block_inner(fragments, count, fragments[index].block_id, index + 1u64) {
                 true -> true,
                 false -> has_duplicate_fragment_block(fragments, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_tree_topology(
@@ -331,7 +347,7 @@ public machine validate_tree_topology(
     span_count: u64,
     slices_out: @mutable [FragmentSpanSlice]
 ) -> u8 {
-    match frag_count == 0u64 || frag_count > fragments.length {
+    let outcome: u8 = match frag_count == 0u64 || frag_count > fragments.length {
         true -> SPLIT_ERR_MISSING_FRAGMENT,
         false ->
             match conn_count > connectors.length {
@@ -346,7 +362,8 @@ public machine validate_tree_topology(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -363,8 +380,9 @@ machine scan_fixed_matches(
     first_idx: u64
 ) -> CutBoundaryResult
     requires index <= fixed_count
-    terminates by fixed_count - index {
-    transition (index < fixed_count && index < fixed.length) {
+    terminates by fixed_count - index
+{
+    let outcome: CutBoundaryResult = match (index < fixed_count && index < fixed.length) {
         false ->
             match matches == 0u64 {
                 true -> CutBoundaryResult {
@@ -413,7 +431,8 @@ machine scan_fixed_matches(
             };
             scan_fixed_matches(fixed, fixed_count, block_id, start_point, index + 1u64, next_m, next_first)
         }
-    }
+    };
+    outcome
 }
 
 public machine cut_index_boundary(
@@ -421,7 +440,7 @@ public machine cut_index_boundary(
     fixed_count: u64,
     span: LegalitySpanSpec
 ) -> CutBoundaryResult {
-    match fixed_count > fixed.length {
+    let outcome: CutBoundaryResult = match fixed_count > fixed.length {
         true -> CutBoundaryResult {
                 status: SPLIT_ERR_UNAUTHENTICATED_BREAK,
                 site_id: 0u32,
@@ -442,7 +461,8 @@ public machine cut_index_boundary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_unique_transition_sources(
@@ -455,8 +475,9 @@ machine count_unique_transition_sources(
     matched_mask: u64
 ) -> u64
     requires index <= trans_count
-    terminates by trans_count - index {
-    transition (index < trans_count && index < transitions.length) {
+    terminates by trans_count - index
+{
+    let outcome: u64 = match (index < trans_count && index < transitions.length) {
         false -> matched_mask,
         true -> {
             let target: EntryTransitionSpec = transitions[index];
@@ -468,7 +489,8 @@ machine count_unique_transition_sources(
             };
             count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, index + 1u64, next_mask)
         }
-    }
+    };
+    outcome
 }
 
 public machine cut_index_require_transition(
@@ -478,7 +500,7 @@ public machine cut_index_require_transition(
     site_id: u32,
     dest_view: u16
 ) -> bool8 {
-    match trans_count > transitions.length || dest_view >= 64u16 {
+    let outcome: bool8 = match trans_count > transitions.length || dest_view >= 64u16 {
         true -> false,
         false -> {
             let mask: u64 = count_unique_transition_sources(transitions, trans_count, source_mask, site_id, dest_view, 0u64, 0u64);
@@ -488,7 +510,8 @@ public machine cut_index_require_transition(
                 false -> (mask & (mask - 1u64)) == 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -502,15 +525,17 @@ machine lookup_closing_mask(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < closing.length) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count && index < closing.length) {
         false -> 0u64,
         true ->
             match closing[index].block_id == block_id {
                 true -> closing[index].mask,
                 false -> lookup_closing_mask(closing, count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine partition_fragment_spans(
@@ -533,8 +558,9 @@ machine partition_fragment_spans(
     seg_count: u64
 ) -> SplitResult
     requires rel <= span_count
-    terminates by span_count - rel {
-    transition (rel < span_count && span_start <= 1000000000u64 && rel <= 1000000000u64) {
+    terminates by span_count - rel
+{
+    let outcome: SplitResult = match (rel < span_count && span_start <= 1000000000u64 && rel <= 1000000000u64) {
         false ->
             match seg_start >= frag_end || shared_mask == 0u64 {
                 true -> SplitResult {
@@ -687,7 +713,8 @@ machine partition_fragment_spans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_fragments_loop(
@@ -705,8 +732,9 @@ machine partition_fragments_loop(
     seg_count: u64
 ) -> SplitResult
     requires frag_idx <= frag_count
-    terminates by frag_count - frag_idx {
-    transition (frag_idx < frag_count && frag_idx < fragments.length && frag_idx < slices.length) {
+    terminates by frag_count - frag_idx
+{
+    let outcome: SplitResult = match (frag_idx < frag_count && frag_idx < fragments.length && frag_idx < slices.length) {
         false -> SplitResult {
                 status: SPLIT_OK,
                 segment_count: seg_count,
@@ -917,7 +945,8 @@ machine partition_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_register_splits(
@@ -936,7 +965,7 @@ public machine partition_register_splits(
     segments_out: @mutable [SourceSegmentOut]
 ) -> SplitResult {
     let topo: u8 = validate_tree_topology(fragments, frag_count, connectors, conn_count, spans, span_count, slices_scratch);
-    match topo != SPLIT_OK {
+    let outcome: SplitResult = match topo != SPLIT_OK {
         true -> SplitResult { status: topo, segment_count: 0u64, error_point: 0u32 },
         false ->
             match frag_count > closing_scratch.length {
@@ -969,7 +998,8 @@ public machine partition_register_splits(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -983,15 +1013,17 @@ machine lookup_closing_domain(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < closing.length) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count && index < closing.length) {
         false -> 18446744073709551615u64,
         true ->
             match closing[index].block_id == block_id {
                 true -> closing[index].domain_index,
                 false -> lookup_closing_domain(closing, count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine upsert_closing_domain_loop(
@@ -1002,8 +1034,9 @@ machine upsert_closing_domain_loop(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < closing.length) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count && index < closing.length) {
         false ->
             match count < closing.length && count < 1000000000u64 {
                 true -> {
@@ -1020,7 +1053,8 @@ machine upsert_closing_domain_loop(
                 },
                 false -> upsert_closing_domain_loop(closing, count, block_id, domain_idx, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_domains_loop(
@@ -1033,8 +1067,9 @@ machine build_domains_loop(
     closing_count: u64
 ) -> DomainBuildResult
     requires index <= seg_count
-    terminates by seg_count - index {
-    transition (index < seg_count && index < segments.length) {
+    terminates by seg_count - index
+{
+    let outcome: DomainBuildResult = match (index < seg_count && index < segments.length) {
         false -> DomainBuildResult { status: SPLIT_OK, domain_count: domain_count },
         true -> {
             let seg: SourceSegmentOut = segments[index];
@@ -1126,7 +1161,8 @@ machine build_domains_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_home_domains(
@@ -1135,7 +1171,7 @@ public machine build_home_domains(
     domain_masks_out: @mutable [u64],
     closing_scratch: @mutable [BlockDomainEntry]
 ) -> DomainBuildResult {
-    match seg_count > segments.length {
+    transition seg_count > segments.length {
         true -> DomainBuildResult { status: SPLIT_ERR_CAPACITY, domain_count: 0u64 },
         false -> build_domains_loop(segments, seg_count, domain_masks_out, closing_scratch, 0u64, 0u64, 0u64)
     }

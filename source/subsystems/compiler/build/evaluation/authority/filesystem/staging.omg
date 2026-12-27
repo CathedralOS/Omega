@@ -146,14 +146,15 @@ public machine account_init(
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        match slot_index < slots.length {
             true -> {
                 slots[slot_index] = StagingWriterSlot { active: false, extent: 0 };
                 clear_writers(slots, slot_index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -161,7 +162,7 @@ public machine check_account_id(
     account_id: u64,
     target_account_id: u64
 ) -> u8 {
-    match account_id == target_account_id {
+    transition account_id == target_account_id {
         true -> STAGING_OK,
         false -> STAGING_CROSS_ACCOUNT_OPERATION
     }
@@ -173,7 +174,7 @@ public machine admit_growth(
     add_bytes: u64,
     extent: u64
 ) -> u8 {
-    match state.entries <= U64_MAX - add_entries {
+    let outcome: u8 = match state.entries <= U64_MAX - add_entries {
         true -> {
             let next_entries: u64 = state.entries + add_entries;
             match next_entries > state.limits.maximum_entries {
@@ -196,13 +197,15 @@ public machine admit_growth(
             }
         },
         false -> STAGING_ARITHMETIC_OVERFLOW
-    }
+    };
+    outcome
 }
 
 machine check_no_root_escape(
     path: @[u8]
 ) -> bool8
-    requires path.length >= 1 {
+    requires path.length >= 1
+{
     walk_depth(path, 1, 1, 0)
 
     machine step_seg(
@@ -212,8 +215,9 @@ machine check_no_root_escape(
         depth: u64
     ) -> u64
         requires seg_start <= seg_end && seg_end <= source.length && depth <= 1000000000u64
-        ensures result <= 1000000001u64 {
-        match seg_start >= seg_end {
+        ensures result <= 1000000001u64
+    {
+        let outcome: u64 = match seg_start >= seg_end {
             true -> depth,
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
@@ -234,7 +238,8 @@ machine check_no_root_escape(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_depth(
@@ -244,8 +249,9 @@ machine check_no_root_escape(
         depth: u64
     ) -> bool8
         requires seg_start <= position && position <= source.length && depth <= 1000000000u64
-        terminates by source.length - position {
-        match position >= source.length {
+        terminates by source.length - position
+    {
+        let outcome: bool8 = match position >= source.length {
             true -> step_seg(source, seg_start, position, depth) <= 1000000000u64,
             false ->
                 match source[position] == 47u8 {
@@ -258,7 +264,8 @@ machine check_no_root_escape(
                     },
                     false -> walk_depth(source, position + 1, seg_start, depth)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -268,8 +275,9 @@ public machine normalize_absolute_posix(
     path: @[u8],
     out: @mutable [u8]
 ) -> PathNormalizeResult
-    ensures result.len <= out.length {
-    match path.length == 0 {
+    ensures result.len <= out.length
+{
+    let outcome: PathNormalizeResult = match path.length == 0 {
         true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
         false ->
             match path[0] != 47u8 {
@@ -287,7 +295,8 @@ public machine normalize_absolute_posix(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine pop_last_segment(
         buffer: @[u8],
@@ -295,8 +304,9 @@ public machine normalize_absolute_posix(
     ) -> u64
         requires cur_len >= 1 && cur_len <= buffer.length
         ensures result >= 1 && result <= cur_len
-        terminates by cur_len {
-        match cur_len <= 1 {
+        terminates by cur_len
+    {
+        let outcome: u64 = match cur_len <= 1 {
             true -> 1,
             false -> {
                 let prev: u64 = cur_len - 1;
@@ -305,7 +315,8 @@ public machine normalize_absolute_posix(
                     false -> pop_last_segment(buffer, prev)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_seg(
@@ -317,14 +328,16 @@ public machine normalize_absolute_posix(
     ) -> u64
         requires src_pos <= src_end && src_end <= source.length && dst_pos <= destination.length
         ensures result >= dst_pos && result <= destination.length
-        terminates by src_end - src_pos {
-        match src_pos < src_end && dst_pos < destination.length {
+        terminates by src_end - src_pos
+    {
+        let outcome: u64 = match src_pos < src_end && dst_pos < destination.length {
             true -> {
                 destination[dst_pos] = source[src_pos];
                 copy_seg(source, src_pos + 1, src_end, destination, dst_pos + 1)
             },
             false -> dst_pos
-        }
+        };
+        outcome
     }
 
     machine flush_segment(
@@ -335,8 +348,9 @@ public machine normalize_absolute_posix(
         out_len: u64
     ) -> PathNormalizeResult
         requires seg_start <= seg_end && seg_end <= source.length && out_len >= 1 && out_len <= destination.length
-        ensures result.len <= destination.length {
-        match seg_start >= seg_end {
+        ensures result.len <= destination.length
+    {
+        let outcome: PathNormalizeResult = match seg_start >= seg_end {
             true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
@@ -375,7 +389,8 @@ public machine normalize_absolute_posix(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -387,8 +402,9 @@ public machine normalize_absolute_posix(
     ) -> PathNormalizeResult
         requires seg_start <= position && position <= source.length && out_len >= 1 && out_len <= destination.length
         ensures result.len <= destination.length
-        terminates by source.length - position {
-        match position >= source.length {
+        terminates by source.length - position
+    {
+        let outcome: PathNormalizeResult = match position >= source.length {
             true -> flush_segment(source, seg_start, position, destination, out_len),
             false ->
                 match source[position] == 47u8 {
@@ -401,14 +417,15 @@ public machine normalize_absolute_posix(
                     },
                     false -> walk(source, position + 1, seg_start, destination, out_len)
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine is_canonical_normalized_posix(
     path: @[u8]
 ) -> bool8 {
-    match path.length == 0 || path[0] != 47u8 {
+    let outcome: bool8 = match path.length == 0 || path[0] != 47u8 {
         true -> false,
         false ->
             match path.length == 1 {
@@ -419,15 +436,17 @@ machine is_canonical_normalized_posix(
                         false -> scan(path, 1, 1)
                     }
             }
-    }
+    };
+    outcome
 
     machine seg_valid(
         source: @[u8],
         seg_start: u64,
         seg_end: u64
     ) -> bool8
-        requires seg_start <= seg_end && seg_end <= source.length {
-        match seg_start >= seg_end {
+        requires seg_start <= seg_end && seg_end <= source.length
+    {
+        let outcome: bool8 = match seg_start >= seg_end {
             true -> false,
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
@@ -436,7 +455,8 @@ machine is_canonical_normalized_posix(
                     false -> !(seg_len == 2 && source[seg_start] == 46u8 && source[seg_start + 1] == 46u8)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -445,8 +465,9 @@ machine is_canonical_normalized_posix(
         seg_start: u64
     ) -> bool8
         requires seg_start <= position && position <= source.length
-        terminates by source.length - position {
-        match position >= source.length {
+        terminates by source.length - position
+    {
+        let outcome: bool8 = match position >= source.length {
             true -> seg_valid(source, seg_start, position),
             false ->
                 match source[position] == 0u8 {
@@ -461,7 +482,8 @@ machine is_canonical_normalized_posix(
                             false -> scan(source, position + 1, seg_start)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -471,15 +493,17 @@ machine bytes_equal_prefix(
     index: u64
 ) -> bool8
     requires prefix.length <= candidate.length && index <= prefix.length
-    terminates by prefix.length - index {
-    match index < prefix.length {
+    terminates by prefix.length - index
+{
+    let outcome: bool8 = match index < prefix.length {
         true ->
             match prefix[index] == candidate[index] {
                 true -> bytes_equal_prefix(prefix, candidate, index + 1),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Strips `session_root` from an already-normalized absolute POSIX path, returning the
@@ -489,7 +513,7 @@ public machine bind_normalized_path(
     session_root: @[u8],
     normalized_path: @[u8]
 ) -> BindPathResult {
-    match session_root.length == 0 || session_root[0] != 47u8 || normalized_path.length == 0 || normalized_path[0] != 47u8 {
+    let outcome: BindPathResult = match session_root.length == 0 || session_root[0] != 47u8 || normalized_path.length == 0 || normalized_path[0] != 47u8 {
         true -> BindPathResult {
                 status: STAGING_PATH_MUST_BE_ABSOLUTE,
                 rel_start: 0,
@@ -563,7 +587,8 @@ public machine bind_normalized_path(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Returns true when `private_root` is live and strictly contains `candidate_normalized`
@@ -573,10 +598,11 @@ public machine owns_private_staging_root(
     live: bool8,
     candidate_normalized: @[u8]
 ) -> bool8 {
-    match live {
+    let outcome: bool8 = match live {
         true -> bind_normalized_path(private_root, candidate_normalized).status == STAGING_OK,
         false -> false
-    }
+    };
+    outcome
 }
 
 machine reserve_transaction(
@@ -588,7 +614,7 @@ machine reserve_transaction(
     add_bytes: u64,
     extent: u64
 ) -> StagingPrepareResult {
-    match account.prepared.active {
+    let outcome: StagingPrepareResult = match account.prepared.active {
         true -> StagingPrepareResult {
                 status: STAGING_TRANSACTION_ALREADY_PREPARED,
                 transaction_id: 0
@@ -620,7 +646,8 @@ machine reserve_transaction(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_create_directory(
@@ -629,14 +656,15 @@ public machine prepare_create_directory(
     entry_exists: bool8
 ) -> StagingPrepareResult {
     let acct_check: u8 = check_account_id(account.id, path_account_id);
-    match acct_check != STAGING_OK {
+    let outcome: StagingPrepareResult = match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
         false ->
             match entry_exists {
                 true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
                 false -> reserve_transaction(account, CHANGE_DIRECTORY, 0, 0, 1, 0, 0)
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_create_object_open(
@@ -646,9 +674,10 @@ public machine prepare_create_object_open(
     initial_extent: u64,
     writers: @mutable |dyn|::DynamicBuffer<StagingWriterSlot>
 ) -> StagingPrepareResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = account.writer_count;
-    transition {
+    let outcome: StagingPrepareResult = match {
         account.id != path_account_id -> StagingPrepareResult { status: STAGING_CROSS_ACCOUNT_OPERATION, transaction_id: 0 },
         entry_exists -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
         count == 0 || count > writers.length || count == U64_MAX -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
@@ -656,7 +685,7 @@ public machine prepare_create_object_open(
             // Publish the transaction only after its eventual commit has a slot.
             mutable next: FilesystemAccountRuntime = $account;
             let prepared: StagingPrepareResult = reserve_transaction(@mutable next, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent);
-            transition prepared.status == STAGING_OK {
+            match prepared.status == STAGING_OK {
                 false -> prepared,
                 true ->
                     match |dyn|::ensure_len_zeroed_in_place::<StagingWriterSlot>(writers, count + 1u64) {
@@ -668,7 +697,8 @@ public machine prepare_create_object_open(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_write(
@@ -679,7 +709,7 @@ public machine prepare_write(
     requested_bytes: u64
 ) -> StagingPrepareResult {
     let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
-    match acct_check != STAGING_OK {
+    let outcome: StagingPrepareResult = match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
         false ->
             match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
@@ -706,7 +736,8 @@ public machine prepare_write(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_close(
@@ -715,7 +746,7 @@ public machine prepare_close(
     descriptor: FilesystemOpenDescriptor
 ) -> StagingPrepareResult {
     let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
-    match acct_check != STAGING_OK {
+    let outcome: StagingPrepareResult = match acct_check != STAGING_OK {
         true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
         false ->
             match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
@@ -728,7 +759,8 @@ public machine prepare_close(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine commit_mutation(
@@ -736,7 +768,7 @@ public machine commit_mutation(
     writers: @mutable [StagingWriterSlot],
     transaction_id: u64
 ) -> StagingCommitResult {
-    match !account.prepared.active || account.prepared.transaction_id != transaction_id {
+    let outcome: StagingCommitResult = match !account.prepared.active || account.prepared.transaction_id != transaction_id {
         true -> StagingCommitResult {
                 status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
                 has_descriptor: false,
@@ -798,7 +830,8 @@ public machine commit_mutation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine commit_open(
@@ -806,7 +839,7 @@ public machine commit_open(
     writers: @mutable [StagingWriterSlot],
     transaction_id: u64
 ) -> StagingCommitResult {
-    match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_CREATE_WRITER {
+    let outcome: StagingCommitResult = match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_CREATE_WRITER {
         true -> StagingCommitResult {
                 status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
                 has_descriptor: false,
@@ -843,7 +876,8 @@ public machine commit_open(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine commit_written(
@@ -852,7 +886,7 @@ public machine commit_written(
     transaction_id: u64,
     actual_bytes: u64
 ) -> StagingCommitResult {
-    match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_APPEND {
+    let outcome: StagingCommitResult = match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_APPEND {
         true -> StagingCommitResult {
                 status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
                 has_descriptor: false,
@@ -905,7 +939,8 @@ public machine commit_written(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Aborts the active prepared transaction if `transaction_id` matches (`Drop for PreparedAccountTransaction`).
@@ -913,11 +948,12 @@ public machine abort_transaction(
     account: @mutable FilesystemAccountRuntime,
     transaction_id: u64
 ) -> bool8 {
-    match account.prepared.active && account.prepared.transaction_id == transaction_id {
+    let outcome: bool8 = match account.prepared.active && account.prepared.transaction_id == transaction_id {
         true -> {
             account.prepared = empty_prepared_transaction();
             true
         },
         false -> false
-    }
+    };
+    outcome
 }

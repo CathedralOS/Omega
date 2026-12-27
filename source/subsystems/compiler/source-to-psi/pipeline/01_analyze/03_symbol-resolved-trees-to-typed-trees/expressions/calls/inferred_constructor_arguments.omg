@@ -26,14 +26,14 @@ public machine begin(
 ) {
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let index: u64 = owner as u64;
-    transition {
+    match {
         index == 0 || index > resolved.type_parameters.length || |types|::type_kind(@typed.pool, receiver) != |types|::TY_KIND_DATA -> {},
         |symbols|::type_parameters_get(resolved, index - 1).count == 0 -> {},
         _ -> {
             arguments.owner = owner;
             arguments.parameters = |symbols|::type_parameters_get(resolved, index - 1);
         }
-    }
+    };
 }
 
 public machine pair(
@@ -45,12 +45,12 @@ public machine pair(
     value: |rel|::PageHandle
 ) {
     let index: u64 = value.arena_index as u64;
-    transition {
+    match {
         arguments.owner == 0 || index == 0 || index > expressions.count || index > expressions.nodes.length || index > typed.expr_types.length -> {},
         _ -> {
             let formal: u32 = |type_declarations|::get_sym_type(typed, field);
             let actual: u32 = |types|::expr_types_get(typed, index - 1);
-            transition |types|::array_length(@typed.pool, formal) {
+            match |types|::array_length(@typed.pool, formal) {
                 |types|::FixedArrayLength::ConstParameter { symbol } -> {
                     let extent: |types|::FixedArrayLength = match |expressions|::expr_nodes_get(expressions, index - 1) {
                         |expressions|::ExpressionNode::String { byte_start, byte_end } ->
@@ -60,7 +60,7 @@ public machine pair(
                             },
                         _ -> |types|::array_length(@typed.pool, actual)
                     };
-                    transition extent {
+                    match extent {
                         |types|::FixedArrayLength::Literal { value as width } -> {
                             let id: u32 = |types|::intern_u64_argument(@mutable typed.pool, width);
                             bind(resolved, typed, arguments, symbol, id)
@@ -73,7 +73,7 @@ public machine pair(
                 _ -> pair_type_pattern(resolved, typed, arguments, formal, actual)
             }
         }
-    }
+    };
 }
 
 // Check the entire instantiated field below, including all repeated
@@ -87,7 +87,7 @@ machine bind(
 ) {
     let first: u64 = arguments.parameters.start.arena_index as u64;
     let id: u64 = symbol as u64;
-    transition {
+    match {
         first == 0 || id == 0 || id > |symbols|::MAX_SYMBOLS || argument == |types|::TYPE_NONE -> {},
         |symbols|::symbol_parent_get(resolved, id - 1) != arguments.owner || |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM -> {},
         _ -> {
@@ -100,11 +100,11 @@ machine bind(
                     |types|::is_int_type(@typed.pool, param_carrier) && (|types|::argument_extent(@typed.pool, argument) in |types|::FixedArrayLength::Literal
                         || arg_kind == |types|::TY_KIND_INPUT_INDEX)
             };
-            transition valid_arg {
+            match valid_arg {
                 false -> {},
                 true -> {
                     let slot: u64 = (|symbols|::symbol_decl_index_get(resolved, id - 1) as u64) + 1;
-                    transition slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
+                    match slot >= first && slot - first < (arguments.parameters.count as u64) && slot - first < arguments.selected.length {
                         true -> {
                             let offset: u64 = slot - first;
                             match arguments.selected[offset] == 0 {
@@ -120,7 +120,7 @@ machine bind(
                 }
             }
         }
-    }
+    };
 }
 
 data PatternPair [copy] {
@@ -138,7 +138,7 @@ machine pair_type_pattern(
     concrete: u32
 ) {
     let need: u64 = (typed.pool.count as u64) +| 1u64;
-    transition need <= PATTERN_WORK_FAST {
+    match need <= PATTERN_WORK_FAST {
         true -> {
             mutable pending: [PatternPair; PATTERN_WORK_FAST];
             pending[0] = PatternPair { pattern: pattern, concrete: concrete };
@@ -154,7 +154,7 @@ machine pair_type_pattern(
                     |dyn|::release::<PatternPair>(move work_buf);
                 }
             }
-    }
+    };
 
     machine drain_seeded(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -165,7 +165,8 @@ machine pair_type_pattern(
         concrete: u32,
         fuel: u64
     )
-        requires pending.length > 0 {
+        requires pending.length > 0
+    {
         pending[0] = PatternPair { pattern: pattern, concrete: concrete };
         drain(resolved, typed, arguments, pending, 1u64, fuel);
     }
@@ -178,15 +179,16 @@ machine pair_type_pattern(
         count: u64,
         fuel: u64
     )
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 || count > pending.length {
+        terminates by fuel
+    {
+        match count == 0u64 || fuel == 0u64 || count > pending.length {
             true -> {},
             false -> {
                 let top: u64 = count - 1u64;
                 let entry: PatternPair = pending[top];
                 let pk: u8 = |types|::type_kind(@typed.pool, entry.pattern);
                 let ck: u8 = |types|::type_kind(@typed.pool, entry.concrete);
-                transition {
+                match {
                     entry.pattern == |types|::TYPE_NONE || entry.concrete == |types|::TYPE_NONE -> drain(resolved, typed, arguments, pending, top, fuel - 1u64),
                     pk == |types|::TY_KIND_GENERIC_PARAM -> {
                         bind(resolved, typed, arguments, |types|::type_data_a(@typed.pool, entry.pattern), entry.concrete);
@@ -216,7 +218,7 @@ machine pair_type_pattern(
                     _ -> drain(resolved, typed, arguments, pending, top, fuel - 1u64)
                 }
             }
-        }
+        };
     }
 
     machine push_args(
@@ -229,10 +231,11 @@ machine pair_type_pattern(
         count: u64
     ) -> u64
         requires offset <= arity
-        terminates by arity - offset {
+        terminates by arity - offset
+    {
         let p_slot: u64 = pat_base +| offset;
         let c_slot: u64 = con_base +| offset;
-        transition {
+        let outcome: u64 = match {
             offset >= arity || count >= pending.length -> count,
             p_slot >= pool.args.length || c_slot >= pool.args.length || p_slot >= (pool.args_count as u64) || c_slot >= (pool.args_count as u64) -> count,
             _ -> {
@@ -242,7 +245,8 @@ machine pair_type_pattern(
                 };
                 push_args(pool, pat_base, con_base, arity, offset + 1u64, pending, count + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -258,7 +262,7 @@ public machine finish(
     let id: u64 = arguments.owner as u64;
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, arguments.owner);
     let locator: bool8 = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
-    transition {
+    let outcome: u32 = match {
         id == 0 || id > resolved.symbol_kind.length || count == 0 || !|types|::is_ok(typed) -> receiver,
         count > arguments.selected.length -> {
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
@@ -271,7 +275,7 @@ public machine finish(
                 false -> {}
             };
             let first: u32 = typed.pool.args_count;
-            transition append(@mutable typed.pool, @arguments.selected[..], 0, count) {
+            match append(@mutable typed.pool, @arguments.selected[..], 0, count) {
                 true -> |type_declarations|::finish_instance(arguments.owner, first, arguments.parameters.count, typed),
                 false -> {
                     typed.pool.args_count = first;
@@ -280,7 +284,8 @@ public machine finish(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append(
         pool: @mutable |types|::TypePool,
@@ -288,13 +293,15 @@ public machine finish(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= values.length -> false,
             values[index] == 0 || !|types|::append_type_arg(pool, values[index]) -> false,
             _ -> append(pool, values, index + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 
     machine inactive(
@@ -318,8 +325,9 @@ public machine finish(
         remaining: u64
     )
         requires remaining <= 3 && values.length >= 3 && 3 <= rows.length && 3 <= slots.length
-        terminates by remaining {
-        transition remaining > 0 {
+        terminates by remaining
+    {
+        match remaining > 0 {
             false -> {},
             true -> {
                 let index: u64 = remaining - 1;
@@ -334,6 +342,6 @@ public machine finish(
                 };
                 fill(values, rows, slots, index)
             }
-        }
+        };
     }
 }

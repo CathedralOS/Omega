@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_catalog_envelopes_fast_and_last_wins()
     satisfies CallableContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let contracts: [|cc|::CatalogContractSpec; 2] = [
         |cc|::CatalogContractSpec {
             id: 1u64,
@@ -157,7 +159,8 @@ public machine test_catalog_envelopes_fast_and_last_wins()
 
 public machine test_disjointness_ceilings_and_entry_claims()
     satisfies CallableContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let body_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
     let no_sel: [bool8; 3] = [false, false, false];
     let with_sel: [bool8; 3] = [false, true, false];
@@ -242,7 +245,8 @@ public machine test_disjointness_ceilings_and_entry_claims()
 
 public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     satisfies CallableContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_contracts: [|cc|::CatalogContractSpec; 0] = [];
     let empty_mach: [|cc|::MachineEnvelopeSpec; 0] = [];
     let empty_sync: [u64; 0] = [];
@@ -312,8 +316,9 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let wave: u64 = index / 24u64;
@@ -336,7 +341,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                 };
                 fill_bounds_72(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_bounds_36(
@@ -344,8 +349,9 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         index: u64
     )
         requires destination.length == 36u64 && index <= 36u64
-        terminates by 36u64 - index {
-        transition index < 36u64 {
+        terminates by 36u64 - index
+    {
+        match index < 36u64 {
             false -> {},
             true -> {
                 let wave: u64 = index / 12u64;
@@ -368,7 +374,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                 };
                 fill_bounds_36(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_b_envs(
@@ -377,8 +383,9 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         index: u64
     )
         requires count <= destination.length && index <= count && count <= 24u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let id: u64 = index + 1u64;
@@ -394,7 +401,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                 };
                 fill_b_envs(destination, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_disjoint_48(
@@ -404,8 +411,9 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         index: u64
     )
         requires body.length == 48u64 && sel.length == 48u64 && decl.length == 24u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 let perm: u64 = (index * 29u64 + 11u64) % 48u64;
@@ -419,6 +427,6 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
                 };
                 fill_disjoint_48(body, sel, decl, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -14,14 +14,22 @@ machine walk_span(s: BitSpan, first: u64, cur: u64) -> u64
 {
     let end: u64 = s.off + s.width;
     let rem: u64 = s.total - s.off;
-    match cur == first {
-        true -> match end == 12u64 && rem == 12u64 { true -> 36u64, false -> 0u64 },
+    transition cur == first {
+        true -> walk_span_finish(s, first, cur, rem, end),
         _ -> walk_span(s, first, cur - 1u64)
     }
+
+    machine walk_span_finish(s: BitSpan, first: u64, cur: u64, rem: u64, end: u64) -> u64
+    requires first <= cur
+        && s.off <= s.total
+        && s.width <= s.total - s.off
+        && (s.total % 8u64) == 0u64
+    terminates by cur - first
+        requires cur == first { transition end == 12u64 && rem == 12u64 { true -> 36u64, false -> 0u64 } }
 }
 
 machine run_span(s: BitSpan, first: u64, last: u64) -> u64 {
-    match first <= last
+    transition first <= last
         && s.off <= s.total
         && s.width <= s.total - s.off
         && (s.total % 8u64) == 0u64 {
@@ -36,7 +44,7 @@ machine main() -> u8 {
     let s: BitSpan = BitSpan { off: 4u64, width: 8u64, total: 16u64 };
     let a: u64 = run_span(s, 1u64, 3u64);
     let b: u64 = mod_four_two(6u64);
-    match a == 36u64 && b == 6u64 {
+    transition a == 36u64 && b == 6u64 {
         true -> 42,
         false -> 1
     }

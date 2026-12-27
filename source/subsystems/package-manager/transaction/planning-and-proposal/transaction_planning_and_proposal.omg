@@ -80,7 +80,7 @@ public data ResumeMatchResult [copy] {
 machine to_ascii_lower(
     byte: u8
 ) -> u8 {
-    match byte >= 65u8 && byte <= 90u8 {
+    transition byte >= 65u8 && byte <= 90u8 {
         true -> byte + 32u8,
         false -> byte
     }
@@ -89,13 +89,14 @@ machine to_ascii_lower(
 machine starts_with_file_scheme(
     slice: @[u8]
 ) -> bool8 {
-    transition slice.length >= 7 {
+    let outcome: bool8 = match slice.length >= 7 {
         true -> {
             to_ascii_lower(slice[0]) == 102 && to_ascii_lower(slice[1]) == 105 && to_ascii_lower(slice[2]) == 108 && to_ascii_lower(slice[3]) == 101
                 && slice[4] == 58 && slice[5] == 47 && slice[6] == 47
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine contains_scheme_sep_loop(
@@ -103,8 +104,9 @@ machine contains_scheme_sep_loop(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition slice.length >= 3 && index <= slice.length - 3 {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match slice.length >= 3 && index <= slice.length - 3 {
         true -> {
             match slice[index] == 58 && slice[index + 1] == 47 && slice[index + 2] == 47 {
                 true -> true,
@@ -112,7 +114,8 @@ machine contains_scheme_sep_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine contains_byte_from(
@@ -121,8 +124,9 @@ machine contains_byte_from(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition index < slice.length {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match index < slice.length {
         true -> {
             match slice[index] == needle {
                 true -> true,
@@ -130,7 +134,8 @@ machine contains_byte_from(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_at_then_colon_loop(
@@ -138,8 +143,9 @@ machine has_at_then_colon_loop(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition index < slice.length {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match index < slice.length {
         true -> {
             match slice[index] == 64 {
                 true -> contains_byte_from(slice, 58, index + 1),
@@ -147,7 +153,8 @@ machine has_at_then_colon_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine is_network_source(
@@ -168,8 +175,9 @@ machine contains_u64_prefix(
     index: u64
 ) -> bool8
     requires byte_length <= items.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             match items[index] == target {
                 true -> true,
@@ -177,7 +185,8 @@ machine contains_u64_prefix(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine lower_bound_u64(
@@ -189,12 +198,13 @@ machine lower_bound_u64(
 ) -> u64
     requires count <= items.length, low <= count, span <= count - low
     ensures result <= count
-    terminates by span {
-    transition span > 0 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0 {
         true -> {
             let half: u64 = span / 2;
             let remaining: u64 = span - half;
-            transition half < span && half <= count - low && remaining >= 1 {
+            match half < span && half <= count - low && remaining >= 1 {
                 true -> {
                     let mid: u64 = low + half;
                     match items[mid] < target {
@@ -206,7 +216,8 @@ machine lower_bound_u64(
             }
         },
         false -> low
-    }
+    };
+    outcome
 }
 
 machine shift_u64_right(
@@ -215,14 +226,15 @@ machine shift_u64_right(
     cursor: u64
 )
     requires insert_at <= cursor, cursor < items.length
-    terminates by cursor - insert_at {
-    transition cursor > insert_at {
+    terminates by cursor - insert_at
+{
+    match cursor > insert_at {
         true -> {
             items[cursor] = items[cursor - 1];
             shift_u64_right(items, insert_at, cursor - 1)
         },
         false -> {}
-    }
+    };
 }
 
 // Inserts `target` into sorted unique `items[0..len]` with an O(1) ascending-tail
@@ -234,10 +246,11 @@ machine insert_sorted_unique_u64(
     target: u64
 ) -> SelectResult
     requires byte_length <= items.length
-    ensures result.selected_len <= items.length {
-    transition byte_length == 0 {
+    ensures result.selected_len <= items.length
+{
+    let outcome: SelectResult = match byte_length == 0 {
         true -> {
-            transition byte_length < items.length {
+            match byte_length < items.length {
                 true -> {
                     items[0] = target;
                     SelectResult { status: SELECT_OK, selected_len: 1 }
@@ -250,7 +263,7 @@ machine insert_sorted_unique_u64(
             let last_val: u64 = items[last_index];
             match last_val < target {
                 true -> {
-                    transition byte_length < items.length {
+                    match byte_length < items.length {
                         true -> {
                             items[byte_length] = target;
                             SelectResult { status: SELECT_OK, selected_len: byte_length + 1 }
@@ -266,7 +279,7 @@ machine insert_sorted_unique_u64(
                             match position < last_index && items[position] == target {
                                 true -> SelectResult { status: SELECT_OK, selected_len: byte_length },
                                 false -> {
-                                    transition byte_length < items.length && position <= byte_length {
+                                    match byte_length < items.length && position <= byte_length {
                                         true -> {
                                             shift_u64_right(items, position, byte_length);
                                             items[position] = target;
@@ -280,7 +293,8 @@ machine insert_sorted_unique_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `planning.rs::select_packages` `aliased.sort_unstable(); aliased.dedup();`
@@ -294,8 +308,9 @@ machine collect_aliased_edges(
 ) -> SelectResult
     requires index <= root_edges.length, count <= scratch.length
     ensures result.selected_len <= scratch.length
-    terminates by root_edges.length - index {
-    transition index < root_edges.length {
+    terminates by root_edges.length - index
+{
+    let outcome: SelectResult = match index < root_edges.length {
         true -> {
             let edge: RootDepEdge = root_edges[index];
             match edge.alias_id == alias_id {
@@ -310,7 +325,8 @@ machine collect_aliased_edges(
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: count }
-    }
+    };
+    outcome
 }
 
 machine append_unique_selected(
@@ -322,14 +338,15 @@ machine append_unique_selected(
 ) -> SelectResult
     requires src_len <= source.length, index <= src_len, out_len <= out.length
     ensures result.selected_len <= out.length
-    terminates by src_len - index {
-    transition index < src_len {
+    terminates by src_len - index
+{
+    let outcome: SelectResult = match index < src_len {
         true -> {
             let pkg: u64 = source[index];
             match contains_u64_prefix(out, out_len, pkg, 0) {
                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                 false -> {
-                    transition out_len < out.length {
+                    match out_len < out.length {
                         true -> {
                             out[out_len] = pkg;
                             append_unique_selected(source, src_len, index + 1, out, out_len + 1)
@@ -340,7 +357,8 @@ machine append_unique_selected(
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: out_len }
-    }
+    };
+    outcome
 }
 
 public data NameMatch [copy] {
@@ -356,19 +374,20 @@ machine lower_bound_package_name(
 ) -> u64
     requires low_index <= packages.length, remaining_span <= packages.length - low_index
     ensures result <= packages.length
-    terminates by remaining_span {
-    transition remaining_span == 0 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2;
-            transition half_span < remaining_span && half_span < packages.length - low_index {
+            match half_span < remaining_span && half_span < packages.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     match packages[middle_index].name_id < name_id {
                         true -> {
                             let next_low: u64 = middle_index + 1;
                             let next_span: u64 = remaining_span - half_span - 1;
-                            transition next_low <= packages.length && next_span <= packages.length - next_low && next_span < remaining_span {
+                            match next_low <= packages.length && next_span <= packages.length - next_low && next_span < remaining_span {
                                 true -> lower_bound_package_name(packages, name_id, next_low, next_span),
                                 false -> low_index
                             }
@@ -379,7 +398,8 @@ machine lower_bound_package_name(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_matching_package_name_run(
@@ -391,8 +411,9 @@ machine scan_matching_package_name_run(
     matched_pkg: u64
 ) -> NameMatch
     requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index {
-    transition package_index < packages.length {
+    terminates by packages.length - package_index
+{
+    let outcome: NameMatch = match package_index < packages.length {
         true -> {
             let package: ClosurePackage = packages[package_index];
             match package.name_id != name_id {
@@ -410,7 +431,8 @@ machine scan_matching_package_name_run(
             }
         },
         false -> NameMatch { match_count: found_count, matched_pkg_id: matched_pkg }
-    }
+    };
+    outcome
 }
 
 machine packages_sorted_by_name_step(
@@ -419,16 +441,18 @@ machine packages_sorted_by_name_step(
 ) -> bool8
     requires index >= 1
     requires index <= packages.length
-    terminates by packages.length - index {
-    transition index == packages.length {
+    terminates by packages.length - index
+{
+    let outcome: bool8 = match index == packages.length {
         true -> true,
         false -> {
-            transition packages[index - 1].name_id <= packages[index].name_id {
+            match packages[index - 1].name_id <= packages[index].name_id {
                 false -> false,
                 true -> packages_sorted_by_name_step(packages, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine packages_sorted_by_name(
@@ -449,8 +473,9 @@ machine scan_all_matching_package_names(
     matched_pkg: u64
 ) -> NameMatch
     requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index {
-    transition package_index < packages.length {
+    terminates by packages.length - package_index
+{
+    let outcome: NameMatch = match package_index < packages.length {
         true -> {
             let package: ClosurePackage = packages[package_index];
             match package.name_id == name_id && package.pkg_id != root_pkg_id {
@@ -463,7 +488,8 @@ machine scan_all_matching_package_names(
             }
         },
         false -> NameMatch { match_count: found_count, matched_pkg_id: matched_pkg }
-    }
+    };
+    outcome
 }
 
 // Mirrors `planning.rs::select_packages` O(log P) `partition_point` over
@@ -474,13 +500,14 @@ machine find_non_root_by_name(
     packages_sorted: bool8,
     name_id: u64
 ) -> NameMatch {
-    match packages_sorted {
+    let outcome: NameMatch = match packages_sorted {
         true -> {
             let start_index: u64 = lower_bound_package_name(packages, name_id, 0, packages.length);
             scan_matching_package_name_run(root_pkg_id, packages, name_id, start_index, 0, 0)
         },
         false -> scan_all_matching_package_names(root_pkg_id, packages, name_id, 0, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine has_root_edge_for_alias(
@@ -489,15 +516,17 @@ machine has_root_edge_for_alias(
     index: u64
 ) -> bool8
     requires index <= root_edges.length
-    terminates by root_edges.length - index {
-    transition index < root_edges.length {
+    terminates by root_edges.length - index
+{
+    let outcome: bool8 = match index < root_edges.length {
         true ->
             match root_edges[index].alias_id == alias_id {
                 true -> true,
                 false -> has_root_edge_for_alias(root_edges, alias_id, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_root_edge_for_alias_and_pkg(
@@ -507,15 +536,17 @@ machine has_root_edge_for_alias_and_pkg(
     index: u64
 ) -> bool8
     requires index <= root_edges.length
-    terminates by root_edges.length - index {
-    transition index < root_edges.length {
+    terminates by root_edges.length - index
+{
+    let outcome: bool8 = match index < root_edges.length {
         true ->
             match root_edges[index].alias_id == alias_id && root_edges[index].selected_pkg_id == target_pkg {
                 true -> true,
                 false -> has_root_edge_for_alias_and_pkg(root_edges, alias_id, target_pkg, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine prior_names_select_pkg(
@@ -529,8 +560,9 @@ machine prior_names_select_pkg(
     target_pkg: u64
 ) -> bool8
     requires prev_idx <= limit_idx, limit_idx <= names.length
-    terminates by limit_idx - prev_idx {
-    transition prev_idx < limit_idx {
+    terminates by limit_idx - prev_idx
+{
+    let outcome: bool8 = match prev_idx < limit_idx {
         true -> {
             let prev_name: u64 = names[prev_idx];
             let produced: bool8 = match has_root_edge_for_alias(root_edges, prev_name, 0) {
@@ -546,7 +578,8 @@ machine prior_names_select_pkg(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine any_scratch_pkg_in_prior_names(
@@ -561,8 +594,9 @@ machine any_scratch_pkg_in_prior_names(
     scratch_len: u64
 ) -> bool8
     requires limit_idx <= names.length, scratch_idx <= scratch_len, scratch_len <= scratch.length
-    terminates by scratch_len - scratch_idx {
-    transition scratch_idx < scratch_len {
+    terminates by scratch_len - scratch_idx
+{
+    let outcome: bool8 = match scratch_idx < scratch_len {
         true ->
             match prior_names_select_pkg(root_pkg_id, root_edges, packages, packages_sorted, names, 0, limit_idx, scratch[scratch_idx]) {
                 true -> true,
@@ -570,7 +604,8 @@ machine any_scratch_pkg_in_prior_names(
                     any_scratch_pkg_in_prior_names(root_pkg_id, root_edges, packages, packages_sorted, names, limit_idx, scratch, scratch_idx + 1, scratch_len)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_select_update_packages_loop(
@@ -585,8 +620,9 @@ machine validate_select_update_packages_loop(
     out_len: u64
 ) -> SelectResult
     requires index <= names.length, out_len <= out_cap
-    terminates by names.length - index {
-    transition index < names.length {
+    terminates by names.length - index
+{
+    let outcome: SelectResult = match index < names.length {
         true -> {
             let name_id: u64 = names[index];
             let aliased: SelectResult = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
@@ -605,7 +641,7 @@ machine validate_select_update_packages_loop(
                                             match prior_names_select_pkg(root_pkg_id, root_edges, packages, packages_sorted, names, 0, index, nm.matched_pkg_id) {
                                                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                                                 false -> {
-                                                    transition out_len < out_cap {
+                                                    match out_len < out_cap {
                                                         true ->
                                                             validate_select_update_packages_loop(
                                                                 root_pkg_id,
@@ -639,7 +675,7 @@ machine validate_select_update_packages_loop(
                                 ) {
                                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                                 false -> {
-                                    transition aliased.selected_len <= out_cap - out_len {
+                                    match aliased.selected_len <= out_cap - out_len {
                                         true ->
                                             validate_select_update_packages_loop(
                                                 root_pkg_id,
@@ -660,7 +696,8 @@ machine validate_select_update_packages_loop(
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: out_len }
-    }
+    };
+    outcome
 }
 
 machine select_update_packages_loop(
@@ -675,8 +712,9 @@ machine select_update_packages_loop(
     out_len: u64
 ) -> SelectResult
     requires index <= names.length, out_len <= out.length
-    terminates by names.length - index {
-    transition index < names.length {
+    terminates by names.length - index
+{
+    let outcome: SelectResult = match index < names.length {
         true -> {
             let name_id: u64 = names[index];
             let aliased: SelectResult = collect_aliased_edges(root_edges, name_id, 0, scratch, 0);
@@ -695,7 +733,7 @@ machine select_update_packages_loop(
                                             match contains_u64_prefix(out, out_len, nm.matched_pkg_id, 0) {
                                                 true -> SelectResult { status: SELECT_ERR_DUPLICATE, selected_len: 0 },
                                                 false -> {
-                                                    transition out_len < out.length {
+                                                    match out_len < out.length {
                                                         true -> {
                                                             out[out_len] = nm.matched_pkg_id;
                                                             select_update_packages_loop(
@@ -739,7 +777,8 @@ machine select_update_packages_loop(
             }
         },
         false -> SelectResult { status: SELECT_OK, selected_len: out_len }
-    }
+    };
+    outcome
 }
 
 public machine select_update_packages(
@@ -752,7 +791,7 @@ public machine select_update_packages(
 ) -> SelectResult {
     let packages_sorted: bool8 = packages_sorted_by_name(packages);
     let validation: SelectResult = validate_select_update_packages_loop(root_pkg_id, root_edges, packages, packages_sorted, names, 0, scratch, out.length, 0);
-    match validation.status != SELECT_OK {
+    transition validation.status != SELECT_OK {
         true -> validation,
         false -> select_update_packages_loop(root_pkg_id, root_edges, packages, packages_sorted, names, 0, scratch, out, 0)
     }
@@ -764,7 +803,7 @@ public machine validate_update_revision_request(
     has_accepted_lock: bool8,
     matching_root_git_edges: u64
 ) -> u8 {
-    match has_revision && requested_count != 1 {
+    let outcome: u8 = match has_revision && requested_count != 1 {
         true -> UPDATE_ERR_TO_NEEDS_ONE,
         false ->
             match requested_count > 0 && !has_accepted_lock {
@@ -775,7 +814,8 @@ public machine validate_update_revision_request(
                         false -> UPDATE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -787,8 +827,9 @@ machine strictly_ascending_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition items.length > 0 && index < items.length - 1 {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match items.length > 0 && index < items.length - 1 {
         true -> {
             match items[index] < items[index + 1] {
                 true -> strictly_ascending_u64(items, index + 1),
@@ -796,14 +837,15 @@ machine strictly_ascending_u64(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_proposal_targets(
     targets: @[u64],
     source_target: u64
 ) -> u8 {
-    transition targets.length == 0 || targets.length > MAXIMUM_TARGETS {
+    let outcome: u8 = match targets.length == 0 || targets.length > MAXIMUM_TARGETS {
         true -> TARGETS_ERR_BOUNDS,
         false -> {
             match !strictly_ascending_u64(targets, 0) {
@@ -815,7 +857,8 @@ public machine validate_proposal_targets(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_proposal_envelope(
@@ -823,7 +866,7 @@ public machine validate_proposal_envelope(
     build_requests_len: u64,
     refresh_mode: u8
 ) -> u8 {
-    match refresh_mode > REFRESH_SELECTED_NONEMPTY {
+    let outcome: u8 = match refresh_mode > REFRESH_SELECTED_NONEMPTY {
         true -> ENVELOPE_ERR_INVALID_REFRESH_MODE,
         false ->
             match !has_source {
@@ -838,7 +881,8 @@ public machine validate_proposal_envelope(
                         false -> ENVELOPE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine u64_bsearch(
@@ -849,8 +893,9 @@ machine u64_bsearch(
 ) -> LookupResult
     requires lo <= sorted.length
     requires span <= sorted.length - lo
-    terminates by span {
-    transition span > 0 {
+    terminates by span
+{
+    let outcome: LookupResult = match span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
@@ -871,7 +916,8 @@ machine u64_bsearch(
             }
         },
         false -> LookupResult { found: false, index: 0 }
-    }
+    };
+    outcome
 }
 
 machine validate_resume_loop(
@@ -881,8 +927,9 @@ machine validate_resume_loop(
     matched: u64
 ) -> bool8
     requires index <= accepted_digests.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - index {
-    transition index < accepted_digests.length {
+    terminates by accepted_digests.length - index
+{
+    let outcome: bool8 = match index < accepted_digests.length {
         true -> {
             let digest: u64 = accepted_digests[index];
             let lk: LookupResult = u64_bsearch(requested_sorted, digest, 0, requested_sorted.length);
@@ -891,7 +938,7 @@ machine validate_resume_loop(
                     match contains_u64_prefix(accepted_digests, index, digest, 0) {
                         true -> false,
                         false -> {
-                            transition matched < requested_sorted.length {
+                            match matched < requested_sorted.length {
                                 true -> validate_resume_loop(accepted_digests, requested_sorted, index + 1, matched + 1),
                                 false -> false
                             }
@@ -901,7 +948,8 @@ machine validate_resume_loop(
             }
         },
         false -> matched == requested_sorted.length
-    }
+    };
+    outcome
 }
 
 machine write_resume_indices_loop(
@@ -912,14 +960,15 @@ machine write_resume_indices_loop(
     matched: u64
 ) -> u64
     requires index <= accepted_digests.length, matched <= out_indices.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - index {
-    transition index < accepted_digests.length && matched < requested_sorted.length {
+    terminates by accepted_digests.length - index
+{
+    let outcome: u64 = match index < accepted_digests.length && matched < requested_sorted.length {
         true -> {
             let digest: u64 = accepted_digests[index];
             let lk: LookupResult = u64_bsearch(requested_sorted, digest, 0, requested_sorted.length);
             match lk.found {
                 true -> {
-                    transition matched < out_indices.length {
+                    match matched < out_indices.length {
                         true -> {
                             out_indices[matched] = index;
                             write_resume_indices_loop(accepted_digests, requested_sorted, index + 1, out_indices, matched + 1)
@@ -931,7 +980,8 @@ machine write_resume_indices_loop(
             }
         },
         false -> matched
-    }
+    };
+    outcome
 }
 
 public machine match_resume_refresh_keys(
@@ -939,10 +989,10 @@ public machine match_resume_refresh_keys(
     requested_sorted: @[u64],
     out_indices: @mutable [u64]
 ) -> ResumeMatchResult {
-    transition requested_sorted.length == 0 {
+    let outcome: ResumeMatchResult = match requested_sorted.length == 0 {
         true -> ResumeMatchResult { ok: true, matched_len: 0 },
         false -> {
-            transition requested_sorted.length > accepted_digests.length || out_indices.length < requested_sorted.length || !strictly_ascending_u64(
+            match requested_sorted.length > accepted_digests.length || out_indices.length < requested_sorted.length || !strictly_ascending_u64(
                     requested_sorted,
                     0
                 ) {
@@ -957,7 +1007,8 @@ public machine match_resume_refresh_keys(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -968,10 +1019,11 @@ public machine find_baseline_package(
     sorted_baseline_keys: @[u64],
     target_key: u64
 ) -> LookupResult {
-    match !strictly_ascending_u64(sorted_baseline_keys, 0) {
+    let outcome: LookupResult = match !strictly_ascending_u64(sorted_baseline_keys, 0) {
         true -> LookupResult { found: false, index: 0 },
         false -> u64_bsearch(sorted_baseline_keys, target_key, 0, sorted_baseline_keys.length)
-    }
+    };
+    outcome
 }
 
 public machine can_append_source_diff(

@@ -9,10 +9,11 @@ public machine analyze(
 ) -> |tables|::Inference
     terminates? {
     mutable result: |tables|::Inference;
-    transition |tables|::margins_valid(model) {
+    let outcome: |tables|::Inference = match |tables|::margins_valid(model) {
         true -> prepare(model, result),
         false -> rejected(result, 1)
-    }
+    };
+    outcome
 
     machine rejected(
         result: |tables|::Inference,
@@ -28,10 +29,11 @@ public machine analyze(
         result: |tables|::Inference
     ) -> |tables|::Inference
         terminates? {
-        transition |tables|::table_valid(model, @model.observed) {
+        let outcome: |tables|::Inference = match |tables|::table_valid(model, @model.observed) {
             true -> seed(model, result),
             false -> outer(model, result, 0)
-        }
+        };
+        outcome
     }
 
     machine seed(
@@ -132,7 +134,8 @@ public machine analyze(
     ) -> |tables|::Inference
         requires first < 9 && second < 9
         terminates? {
-        transition |tables|::table_valid(model, @table) {
+        let selected_branch: bool8 = |tables|::table_valid(model, @table);
+        transition selected_branch {
             true -> accumulate(model, result, first, second, table),
             false -> inner(model, result, first, second + 1)
         }
@@ -238,10 +241,11 @@ public machine analyze(
         model: @|tables|::Model,
         result: |tables|::Inference
     ) -> |tables|::Inference {
-        transition |tables|::table_valid(model, @model.observed) {
+        let outcome: |tables|::Inference = match |tables|::table_valid(model, @model.observed) {
             true -> invariant(result),
             false -> rejected(result, 3)
-        }
+        };
+        outcome
     }
 
     machine invariant(

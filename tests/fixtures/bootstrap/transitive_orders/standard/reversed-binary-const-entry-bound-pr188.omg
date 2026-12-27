@@ -10,13 +10,21 @@ machine fill_row(row: u64, col: u64, limit: u64, table: @mutable [u8])
     terminates by limit - col
 {
     transition col < limit {
-        true -> {
+        true -> fill_row_advance(row, col, limit, table),
+        _ -> {}
+    }
+
+    machine fill_row_advance(row: u64, col: u64, limit: u64, table: @mutable [u8])
+    requires row < ROWS
+    requires limit <= COLS
+    requires ROWS * COLS <= table.length
+    requires col <= limit
+    terminates by limit - col
+        requires col < limit {
             let slot: u64 = row * COLS + col;
             table[slot] = (slot as u8) + 1u8;
             fill_row(row, col + 1u64, limit, table)
-        },
-        _ -> {}
-    }
+        }
 }
 
 machine check_cap(cap: u64) -> u64

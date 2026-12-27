@@ -15,10 +15,10 @@ machine inspect(value: Choice<u64>) -> u64 {
     }
 }
 machine main() crashes? Trap {
-    transition inspect(PICKED) == 42u64 {
+    match inspect(PICKED) == 42u64 {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -46,10 +46,10 @@ machine inspect(value: Chosen<u64>) -> u64 {
 }
 machine main() crashes? Trap {
     let explicit: Choice<u64> = PICKED;
-    transition inspect(explicit) == 42u64 && inspect(EMPTY) == 17u64 {
+    match inspect(explicit) == 42u64 && inspect(EMPTY) == 17u64 {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

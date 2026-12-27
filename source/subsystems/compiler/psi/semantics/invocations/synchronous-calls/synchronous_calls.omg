@@ -85,7 +85,7 @@ public data ConditionRow [copy] {
 machine bit_for(
     id: u64
 ) -> u64 {
-    match id < 64u64 {
+    transition id < 64u64 {
         true -> 1u64 << id,
         false -> 0u64
     }
@@ -94,7 +94,8 @@ machine bit_for(
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 16u64 {
+    ensures result <= 16u64
+{
     let x0: u64 = mask & 65535u64;
     let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
     let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
@@ -109,7 +110,8 @@ machine popcount16(
 machine popcount64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64 {
+    ensures result <= 64u64
+{
     let lo: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64);
     let hi: u64 = popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
     lo + hi
@@ -121,7 +123,8 @@ machine bsearch_u64(
     lo: u64,
     hi: u64
 ) -> bool8
-    requires lo <= hi, hi <= sorted.length {
+    requires lo <= hi, hi <= sorted.length
+{
     |slice_ordering|::binary_search_u64_prefix(@sorted[lo..hi], hi - lo, target)
 }
 
@@ -132,8 +135,9 @@ machine bsearch_binding(
     hi: u64
 ) -> LookupU64
     requires lo <= hi, hi <= bindings.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: LookupU64 = match lo >= hi {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -156,7 +160,8 @@ machine bsearch_binding(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_loop(
@@ -165,33 +170,36 @@ machine find_machine_loop(
     index: u64
 ) -> LookupU64
     requires index <= machines.length
-    terminates by machines.length - index {
-    match index < machines.length {
+    terminates by machines.length - index
+{
+    let outcome: LookupU64 = match index < machines.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match machines[index].id == id {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_machine_loop(machines, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_machine(
     machines: @[MachineRow],
     id: u64
 ) -> LookupU64 {
-    transition {
+    let outcome: LookupU64 = match {
         machines.length == 0u64 -> LookupU64 { found: false, value: 0u64 },
         machines[0u64].id == id -> LookupU64 { found: true, value: 0u64 },
         id > 1u64 && id <= machines.length && machines[id - 1u64].id == id && machines[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
         _ -> {
             let position: u64 = lower_bound(machines, id, 0u64, machines.length);
-            transition position < machines.length && machines[position].id == id {
+            match position < machines.length && machines[position].id == id {
                 true -> LookupU64 { found: true, value: position },
                 false -> find_machine_loop(machines, id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[MachineRow],
@@ -200,18 +208,20 @@ machine find_machine(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].id < target -> lower_bound(rows, target, middle + 1u64, end),
                     _ -> lower_bound(rows, target, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -221,33 +231,36 @@ machine find_boundary_loop(
     index: u64
 ) -> LookupU64
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    match index < boundaries.length {
+    terminates by boundaries.length - index
+{
+    let outcome: LookupU64 = match index < boundaries.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match boundaries[index].id == id {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_boundary_loop(boundaries, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_boundary(
     boundaries: @[BoundaryRow],
     id: u64
 ) -> LookupU64 {
-    transition {
+    let outcome: LookupU64 = match {
         boundaries.length == 0u64 -> LookupU64 { found: false, value: 0u64 },
         boundaries[0u64].id == id -> LookupU64 { found: true, value: 0u64 },
         id > 1u64 && id <= boundaries.length && boundaries[id - 1u64].id == id && boundaries[id - 2u64].id < id -> LookupU64 { found: true, value: id - 1u64 },
         _ -> {
             let position: u64 = lower_bound(boundaries, id, 0u64, boundaries.length);
-            transition position < boundaries.length && boundaries[position].id == id {
+            match position < boundaries.length && boundaries[position].id == id {
                 true -> LookupU64 { found: true, value: position },
                 false -> find_boundary_loop(boundaries, id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[BoundaryRow],
@@ -256,18 +269,20 @@ machine find_boundary(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].id < target -> lower_bound(rows, target, middle + 1u64, end),
                     _ -> lower_bound(rows, target, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -277,15 +292,17 @@ machine find_service_loop(
     index: u64
 ) -> LookupU64
     requires index <= services.length
-    terminates by services.length - index {
-    match index < services.length {
+    terminates by services.length - index
+{
+    let outcome: LookupU64 = match index < services.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match services[index].id == id {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_service_loop(services, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Prepared steps follow their worker even if a provider also names this boundary.
@@ -295,7 +312,7 @@ public machine lookup_boundary_callee(
     boundary: u64
 ) -> LookupU64 {
     let worker_lookup: LookupU64 = bsearch_binding(step_workers, boundary, 0u64, step_workers.length);
-    match worker_lookup.found {
+    transition worker_lookup.found {
         true -> worker_lookup,
         false -> bsearch_binding(bindings, boundary, 0, bindings.length)
     }
@@ -316,8 +333,9 @@ machine push_machine_edges_loop(
 ) -> PushEdgesResult
     requires offset <= byte_length, pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: PushEdgesResult = match offset < byte_length {
         false -> PushEdgesResult { ok: true, pending_len: pending_len },
         true ->
             match start <= edges.length && offset < edges.length - start && pending_len < pending.length {
@@ -328,7 +346,8 @@ machine push_machine_edges_loop(
                     push_machine_edges_loop(edges, start, byte_length, pending, pending_len + 1u64, offset + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_bools_loop(
@@ -336,14 +355,15 @@ machine clear_bools_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bools_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine closure_dfs(
@@ -364,8 +384,9 @@ machine closure_dfs(
     unvisited: u64
 ) -> ClosureResult
     requires pending.length <= 1000000u64, pending_len <= pending.length, unvisited <= 2000000u64
-    terminates by 1000001u64 * unvisited + pending_len {
-    match pending_len == 0u64 {
+    terminates by 1000001u64 * unvisited + pending_len
+{
+    let outcome: ClosureResult = match pending_len == 0u64 {
         true -> ClosureResult {
                 status: REACH_OK,
                 machines_len: out_m_len,
@@ -555,7 +576,8 @@ machine closure_dfs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_synchronous_closure(
@@ -572,7 +594,7 @@ public machine collect_synchronous_closure(
     out_boundaries: @mutable [u64],
     pending: @mutable [CallableRef]
 ) -> ClosureResult {
-    match pending.length == 0u64 || pending.length > 1000000u64 || visited_m.length > 1000000u64 || visited_b.length > 1000000u64 {
+    let outcome: ClosureResult = match pending.length == 0u64 || pending.length > 1000000u64 || visited_m.length > 1000000u64 || visited_b.length > 1000000u64 {
         true -> ClosureResult {
                 status: REACH_ABSENT_NODE,
                 machines_len: 0u64,
@@ -601,7 +623,8 @@ public machine collect_synchronous_closure(
                 total_unvisited
             )
         }
-    }
+    };
+    outcome
 }
 
 machine collect_instr_services_loop(
@@ -613,8 +636,9 @@ machine collect_instr_services_loop(
     acc_mask: u64
 ) -> LookupU64
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: LookupU64 = match offset < byte_length {
         false -> LookupU64 { found: true, value: acc_mask },
         true ->
             match start <= instr_services.length && offset < instr_services.length - start {
@@ -632,7 +656,8 @@ machine collect_instr_services_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_machines_services_loop(
@@ -645,8 +670,9 @@ machine collect_machines_services_loop(
     acc_mask: u64
 ) -> LookupU64
     requires index <= m_len
-    terminates by m_len - index {
-    match index < m_len {
+    terminates by m_len - index
+{
+    let outcome: LookupU64 = match index < m_len {
         false -> LookupU64 { found: true, value: acc_mask },
         true ->
             match index < out_machines.length {
@@ -674,7 +700,8 @@ machine collect_machines_services_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_identity_loop(
@@ -684,15 +711,17 @@ machine has_identity_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length && index < ids.length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length && index < ids.length {
         false -> false,
         true ->
             match ids[index] == target {
                 true -> true,
                 false -> has_identity_loop(ids, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_boundaries_reach_loop(
@@ -708,8 +737,9 @@ machine collect_boundaries_reach_loop(
     deps_len: u64
 ) -> ServiceReachResult
     requires index <= b_len
-    terminates by b_len - index {
-    match index < b_len {
+    terminates by b_len - index
+{
+    let outcome: ServiceReachResult = match index < b_len {
         false -> ServiceReachResult {
                 status: REACH_OK,
                 concrete_mask: acc_mask,
@@ -817,7 +847,8 @@ machine collect_boundaries_reach_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_service_reach_from(
@@ -851,7 +882,7 @@ public machine compute_service_reach_from(
         out_boundaries,
         pending
     );
-    match cl.status == REACH_OK {
+    let outcome: ServiceReachResult = match cl.status == REACH_OK {
         false -> ServiceReachResult { status: cl.status, concrete_mask: 0u64, deps_len: 0u64 },
         true -> {
             let ms: LookupU64 = collect_machines_services_loop(machines, services, instr_services, out_machines, cl.machines_len, 0u64, 0u64);
@@ -876,7 +907,8 @@ public machine compute_service_reach_from(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine gather_dep_services_loop(
@@ -887,8 +919,9 @@ machine gather_dep_services_loop(
     accumulator: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    match index < count && index < resolved_masks.length {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count && index < resolved_masks.length {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match (deps_mask & bit_for(index)) != 0u64 {
@@ -897,7 +930,8 @@ machine gather_dep_services_loop(
             };
             gather_dep_services_loop(resolved_masks, deps_mask, count, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_ready_row_loop(
@@ -909,8 +943,9 @@ machine resolve_ready_row_loop(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    match index < count && index < fixed_masks.length && index < deps_masks.length && index < resolved_services.length {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count && index < fixed_masks.length && index < deps_masks.length && index < resolved_services.length {
         false -> resolved_mask,
         true -> {
             let bit: u64 = bit_for(index);
@@ -926,7 +961,8 @@ machine resolve_ready_row_loop(
                 false -> resolve_ready_row_loop(fixed_masks, deps_masks, count, resolved_mask, resolved_services, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_rows_fixed_point(
@@ -938,9 +974,10 @@ machine resolve_rows_fixed_point(
     unresolved: u64
 ) -> u64
     requires unresolved <= 64u64
-    terminates by unresolved {
+    terminates by unresolved
+{
     let next_mask: u64 = resolve_ready_row_loop(fixed_masks, deps_masks, count, resolved_mask, resolved_services, 0u64);
-    match next_mask == resolved_mask {
+    let outcome: u64 = match next_mask == resolved_mask {
         true -> resolved_mask,
         false -> {
             let next_unresolved: u64 = 64u64 - popcount64(next_mask);
@@ -949,7 +986,8 @@ machine resolve_rows_fixed_point(
                 false -> next_mask
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_bits_set_loop(
@@ -958,15 +996,17 @@ machine all_bits_set_loop(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match (mask & bit_for(index)) != 0u64 {
                 false -> false,
                 true -> all_bits_set_loop(mask, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_ceilings_loop(
@@ -976,15 +1016,17 @@ machine check_ceilings_loop(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    match index < count && index < resolved_services.length && index < ceilings.length {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count && index < resolved_services.length && index < ceilings.length {
         false -> true,
         true ->
             match (resolved_services[index] & ceilings[index]) == resolved_services[index] {
                 false -> false,
                 true -> check_ceilings_loop(resolved_services, ceilings, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `validate_installed_service_reach` topological resolution + ceiling validation.
@@ -995,7 +1037,7 @@ public machine validate_installed_reach_bounds(
     count: u64,
     resolved_services: @mutable [u64]
 ) -> u8 {
-    match count <= 64u64 && count <= fixed_masks.length && count <= deps_masks.length && count <= ceilings.length && count <= resolved_services.length {
+    let outcome: u8 = match count <= 64u64 && count <= fixed_masks.length && count <= deps_masks.length && count <= ceilings.length && count <= resolved_services.length {
         false -> REACH_ABSENT_NODE,
         true -> {
             let final_mask: u64 = resolve_rows_fixed_point(fixed_masks, deps_masks, count, 0u64, resolved_services, 64u64);
@@ -1008,7 +1050,8 @@ public machine validate_installed_reach_bounds(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine subject_lt(
@@ -1017,14 +1060,15 @@ machine subject_lt(
     k2: u8,
     id2: u64
 ) -> bool8 {
-    match k1 < k2 {
+    let outcome: bool8 = match k1 < k2 {
         true -> true,
         false ->
             match k1 > k2 {
                 true -> false,
                 false -> id1 < id2
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_condition(
@@ -1035,8 +1079,9 @@ machine lower_bound_condition(
     hi: u64
 ) -> u64
     requires lo <= hi, hi <= rows.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> lo,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1053,7 +1098,8 @@ machine lower_bound_condition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine include_subject_loop(
@@ -1066,8 +1112,9 @@ machine include_subject_loop(
     acc_apps_mask: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> acc_apps_mask,
         true -> {
             let row: ConditionRow = rows[index];
@@ -1086,7 +1133,8 @@ machine include_subject_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ScalarConditionDemand::include_subject`.
@@ -1098,7 +1146,7 @@ public machine include_condition_subject(
     visited: @mutable [bool8]
 ) -> u64 {
     let first: u64 = lower_bound_condition(rows, subj_kind, subj_id, 0u64, rows.length);
-    match first <= rows.length {
+    transition first <= rows.length {
         false -> 0u64,
         true -> include_subject_loop(rows, subj_kind, subj_id, address_model_only, visited, first, 0u64)
     }

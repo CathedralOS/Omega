@@ -29,5 +29,5 @@ machine search_cast_u32(
 public machine main() -> u8 {
     let a: u64 = scan_wide_u64(1u64, 20u64, 0u64);
     let b: u32 = search_cast_u32(1u32, 22u32, 0u32);
-    match a == 20u64 && b == 22u32 { true -> 42u8, _ -> 1u8 }
+    transition a == 20u64 && b == 22u32 { true -> 42u8, _ -> 1u8 }
 }

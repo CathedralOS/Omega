@@ -77,7 +77,7 @@ public data VregMeta [copy] {
 public machine classify_alu_kind(
     kind: u64
 ) -> AluClassification {
-    match kind == INST_WRAPPING_ADD_I64 || kind == INST_EXACT_ADD_I64 || kind == INST_BYTE_VIEW_ADDRESS {
+    let outcome: AluClassification = match kind == INST_WRAPPING_ADD_I64 || kind == INST_EXACT_ADD_I64 || kind == INST_BYTE_VIEW_ADDRESS {
         true -> AluClassification { op: ALU_ADD, commutative: true },
         false ->
             match kind == INST_WRAPPING_SUB_I64 || kind == INST_EXACT_SUB_I64 {
@@ -96,14 +96,15 @@ public machine classify_alu_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_shift_kind(
     kind: u64,
     amount: u64
 ) -> ShiftClassification {
-    match amount >= 64u64 {
+    let outcome: ShiftClassification = match amount >= 64u64 {
         true -> ShiftClassification { dir: SHIFT_NONE, amount: 0u64 },
         false ->
             match kind == INST_SHIFT_LEFT_I64_IMM {
@@ -118,7 +119,8 @@ public machine classify_shift_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine zero_u64_loop(
@@ -127,14 +129,15 @@ machine zero_u64_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index >= buffer.length {
         true -> {},
         false -> {
             buffer[index] = value;
             zero_u64_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine zero_bool_loop(
@@ -143,14 +146,15 @@ machine zero_bool_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index >= buffer.length {
         true -> {},
         false -> {
             buffer[index] = value;
             zero_bool_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine inc_u64_sat(
@@ -166,7 +170,7 @@ machine inc_u64_sat(
                 },
                 false -> {}
             }
-    }
+    };
 }
 
 machine count_defs_uses_loop(
@@ -178,7 +182,8 @@ machine count_defs_uses_loop(
     pinned: @mutable [bool8]
 )
     requires byte_length <= insts.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index >= byte_length {
         true -> {},
         false -> {
@@ -221,7 +226,7 @@ machine count_defs_uses_loop(
             };
             count_defs_uses_loop(insts, byte_length, index + 1u64, defs, uses, pinned)
         }
-    }
+    };
 }
 
 machine add_extra_uses_loop(
@@ -230,14 +235,15 @@ machine add_extra_uses_loop(
     uses: @mutable [u64]
 )
     requires index <= extra_uses.length
-    terminates by extra_uses.length - index {
+    terminates by extra_uses.length - index
+{
     match index >= extra_uses.length {
         true -> {},
         false -> {
             inc_u64_sat(uses, extra_uses[index]);
             add_extra_uses_loop(extra_uses, index + 1u64, uses)
         }
-    }
+    };
 }
 
 machine try_fuse_operand(
@@ -255,8 +261,9 @@ machine try_fuse_operand(
     last_barrier: u64,
     deleted: @mutable [bool8]
 ) -> bool8
-    requires key < insts.length && key < deleted.length {
-    match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
+    requires key < insts.length && key < deleted.length
+{
+    let outcome: bool8 = match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
         false -> false,
         true ->
             match defs[sh_reg] != 1u64 || uses[sh_reg] != 1u64 || pinned[sh_reg] {
@@ -314,7 +321,8 @@ machine try_fuse_operand(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine fuse_block_loop(
@@ -331,8 +339,9 @@ machine fuse_block_loop(
     fused_count: u64
 ) -> u64
     requires byte_length <= insts.length && byte_length <= deleted.length && key <= byte_length
-    terminates by byte_length - key {
-    match key >= byte_length {
+    terminates by byte_length - key
+{
+    let outcome: u64 = match key >= byte_length {
         true -> fused_count,
         false -> {
             let current: SelectedInstRow = insts[key];
@@ -405,7 +414,8 @@ machine fuse_block_loop(
             };
             fuse_block_loop(insts, byte_length, key + 1u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, next_barrier, deleted, next_fused)
         }
-    }
+    };
+    outcome
 }
 
 machine build_settlement_prefix_loop(
@@ -416,7 +426,8 @@ machine build_settlement_prefix_loop(
     prefix: @mutable [u64]
 )
     requires byte_length <= deleted.length && byte_length < prefix.length && index <= byte_length && kept <= index
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index >= byte_length {
         true -> {
             prefix[index] = kept;
@@ -429,7 +440,7 @@ machine build_settlement_prefix_loop(
             };
             build_settlement_prefix_loop(deleted, byte_length, index + 1u64, next_kept, prefix)
         }
-    }
+    };
 }
 
 machine compact_insts_loop(
@@ -440,8 +451,9 @@ machine compact_insts_loop(
     write_idx: u64
 ) -> u64
     requires byte_length <= insts.length && byte_length <= deleted.length && read_idx <= byte_length && write_idx <= read_idx
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length {
         true -> write_idx,
         false ->
             match deleted[read_idx] {
@@ -451,7 +463,8 @@ machine compact_insts_loop(
                     compact_insts_loop(insts, deleted, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine block_has_shift_before_alu_loop(
@@ -461,8 +474,9 @@ machine block_has_shift_before_alu_loop(
     seen_shift: bool8
 ) -> bool8
     requires byte_length <= insts.length && instruction_index <= byte_length
-    terminates by byte_length - instruction_index {
-    transition instruction_index < byte_length {
+    terminates by byte_length - instruction_index
+{
+    let outcome: bool8 = match instruction_index < byte_length {
         true -> {
             let row: SelectedInstRow = insts[instruction_index];
             let alu: AluClassification = classify_alu_kind(row.kind);
@@ -476,7 +490,8 @@ machine block_has_shift_before_alu_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors shifted_alu_fusion.rs::block_has_shift_before_alu fast pre-scan:
@@ -486,8 +501,9 @@ public machine block_has_shift_before_alu(
     insts: @[SelectedInstRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= insts.length {
-    match byte_length < 2u64 {
+    requires byte_length <= insts.length
+{
+    transition byte_length < 2u64 {
         true -> false,
         false -> block_has_shift_before_alu_loop(insts, byte_length, 0u64, false)
     }
@@ -501,7 +517,8 @@ machine seed_vreg_metadata_loop(
     pinned: @mutable [bool8]
 )
     requires index <= vregs.length
-    terminates by vregs.length - index {
+    terminates by vregs.length - index
+{
     match index >= vregs.length {
         true -> {},
         false -> {
@@ -539,7 +556,7 @@ machine seed_vreg_metadata_loop(
             };
             seed_vreg_metadata_loop(vregs, index + 1u64, defs, uses, pinned)
         }
-    }
+    };
 }
 
 public machine fuse_shifted_alu_block_with_vregs(
@@ -556,8 +573,9 @@ public machine fuse_shifted_alu_block_with_vregs(
     deleted: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
-    requires byte_length <= insts.length && byte_length <= deleted.length && byte_length < settlement_prefix.length {
-    match !has_multiply_add_i64 || !block_has_shift_before_alu(insts, byte_length) {
+    requires byte_length <= insts.length && byte_length <= deleted.length && byte_length < settlement_prefix.length
+{
+    let outcome: FusionSummary = match !has_multiply_add_i64 || !block_has_shift_before_alu(insts, byte_length) {
         true -> {
             zero_bool_loop(deleted, false, 0u64);
             build_settlement_prefix_loop(deleted, byte_length, 0u64, 0u64, settlement_prefix);
@@ -578,7 +596,8 @@ public machine fuse_shifted_alu_block_with_vregs(
             let new_len: u64 = compact_insts_loop(insts, deleted, byte_length, 0u64, 0u64);
             FusionSummary { new_len: new_len, fused_count: fused }
         }
-    }
+    };
+    outcome
 }
 
 public machine fuse_shifted_alu_block(
@@ -594,7 +613,8 @@ public machine fuse_shifted_alu_block(
     deleted: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
-    requires byte_length <= insts.length && byte_length <= deleted.length && byte_length < settlement_prefix.length {
+    requires byte_length <= insts.length && byte_length <= deleted.length && byte_length < settlement_prefix.length
+{
     let empty_vregs: [VregMeta; 0] = [];
     fuse_shifted_alu_block_with_vregs(
         has_multiply_add_i64,

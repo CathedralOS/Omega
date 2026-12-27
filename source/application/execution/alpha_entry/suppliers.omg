@@ -29,8 +29,9 @@ public machine directory(
     bytes: @[u8],
     owner: |entry|::BuildRange
 ) -> Directory
-    reaches none {
-    transition owner.origin {
+    reaches none
+{
+    let outcome: Directory = match owner.origin {
         |request|::PackageOrigin::Named { location,.. } ->
             match location {
                 |request|::PackageLocation::Directory { family, digest, path, end } ->
@@ -41,7 +42,8 @@ public machine directory(
                 _ -> Directory::Unavailable
             },
         _ -> Directory::Unavailable
-    }
+    };
+    outcome
 }
 
 public data Acquired [copy] {
@@ -55,10 +57,10 @@ public machine acquire(
     bytes: @[u8],
     owner: |entry|::BuildRange
 ) -> Acquired {
-    transition owner.origin {
+    let outcome: Acquired = match owner.origin {
         |request|::PackageOrigin::Named { name, name_end, lineage_end, location } -> {
             let start: u64 = name_end +| 4;
-            transition {
+            match {
                 name >= name_end || name_end > bytes.length || name_end > start || start >= lineage_end || lineage_end > bytes.length -> Acquired::Unavailable,
                 _ ->
                     match location {
@@ -78,7 +80,8 @@ public machine acquire(
             }
         },
         _ -> Acquired::Unavailable
-    }
+    };
+    outcome
 }
 
 machine same_source(
@@ -88,8 +91,9 @@ machine same_source(
     source: Source,
     locator: @[u8]
 ) -> bool8
-    reaches none {
-    transition source {
+    reaches none
+{
+    let outcome: bool8 = match source {
         Source::Bundled ->
             match supplier.origin {
                 |request|::PackageOrigin::Named { location,.. } ->
@@ -114,7 +118,8 @@ machine same_source(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -126,10 +131,11 @@ public machine select(
     locator: @[u8],
     alias: @[u8]
 ) -> Selection
-    reaches none {
+    reaches none
+{
     let index: u64 = requester as u64;
     let owners: @[|entry|::BuildRange] = |entry|::owners_slice(sources);
-    transition {
+    let outcome: Selection = match {
         index >= owners.length || locator.length == 0 -> Selection::Missing,
         _ -> {
             let issuer: |entry|::BuildRange = owners[index];
@@ -141,12 +147,13 @@ public machine select(
                 Scope::Build -> |entry|::build_edges_slice(sources),
                 Scope::Product -> |entry|::product_edges_slice(sources)
             };
-            transition range.first < range.end && range.end <= edges.length {
+            match range.first < range.end && range.end <= edges.length {
                 true -> find(bytes, sources, requester, issuer, @edges[..range.end], source, locator, alias, range.first),
                 false -> Selection::Missing
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find(
@@ -162,12 +169,13 @@ machine find(
 ) -> Selection
     requires index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: Selection = match index == edges.length {
         true -> Selection::Missing,
         false -> {
             let row: |compiler|::Supplier = |compiler|::supplier(edges[index]);
-            transition {
+            match {
                 row.requester_package != requester -> Selection::Missing,
                 _ -> {
                     let selected: Selection = candidate(
@@ -189,7 +197,8 @@ machine find(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine candidate(
@@ -204,9 +213,10 @@ machine candidate(
     first: u64,
     end: u64
 ) -> Selection
-    reaches none {
+    reaches none
+{
     let owners: @[|entry|::BuildRange] = |entry|::owners_slice(sources);
-    transition {
+    let outcome: Selection = match {
         (target as u64) >= owners.length || first >= end || end > bytes.length -> Selection::Missing,
         _ -> {
             let supplier: |entry|::BuildRange = owners[target as u64];
@@ -215,7 +225,7 @@ machine candidate(
                 true -> |entry|::matches_supplier(bytes, supplier, authored),
                 false -> |entry|::equal_bytes(authored, alias)
             };
-            transition supplier.origin {
+            match supplier.origin {
                 |request|::PackageOrigin::Named { name, name_end, location,.. } ->
                     match location {
                         |request|::PackageLocation::Directory { path, end as limit,.. } ->
@@ -233,5 +243,6 @@ machine candidate(
                 _ -> Selection::Missing
             }
         }
-    }
+    };
+    outcome
 }

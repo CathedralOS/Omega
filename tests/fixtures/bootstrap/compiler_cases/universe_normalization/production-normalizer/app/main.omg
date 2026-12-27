@@ -9,7 +9,7 @@ machine main()->u8 terminates? {
     let repeat:u16=|levels|::level_max(@mutable arena,p,mixed);
     let form:|levels|::NormalLevel=|levels|::level_normalize(@arena,repeat);
     let plain:|levels|::NormalLevel=|levels|::level_normalize(@arena,c);
-    match form.constant==3u64 && form.param_len==1u8 && form.param_ids[0]==7u32 &&
+    transition form.constant==3u64 && form.param_len==1u8 && form.param_ids[0]==7u32 &&
         form.param_offs[0]==1u64 && plain.constant==3u64 && plain.param_len==0u8
         {true->42,_->7}
 }

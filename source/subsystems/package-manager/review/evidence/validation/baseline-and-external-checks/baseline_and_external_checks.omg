@@ -108,21 +108,23 @@ public machine validate_baseline_headers(
     let aligned: bool8 = header.callables_package == header.package_identity && header.callables_target == header.target_profile && header.providers_package == header.package_identity
         && header.providers_target == header.target_profile && header.terminal_package == header.package_identity && header.terminal_target == header.target_profile
         && header.representation_package == header.package_identity && header.representation_target == header.target_profile;
-    match !aligned {
+    let outcome: u8 = match !aligned {
         true -> BASELINE_ERROR_COMPONENT_MISMATCH,
         _ ->
             match header.schema_version == PACKAGE_POLICY_BASELINE_VERSION {
                 true -> BASELINE_OK,
                 false -> BASELINE_ERROR_UNSUPPORTED_SCHEMA
             }
-    }
+    };
+    outcome
 }
 
 machine find_callable_by_identity(
     callables: @[BaselineCallableRow],
     callable_identity: u64
 ) -> u64
-    ensures result <= callables.length {
+    ensures result <= callables.length
+{
     binary_search(callables, callable_identity, 0u64, callables.length)
 
     machine binary_search(
@@ -133,8 +135,9 @@ machine find_callable_by_identity(
     ) -> u64
         requires low_index <= callables.length && remaining_span <= callables.length - low_index
         ensures result <= callables.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -155,7 +158,8 @@ machine find_callable_by_identity(
                 }
             },
             _ -> callables.length
-        }
+        };
+        outcome
     }
 }
 
@@ -164,7 +168,7 @@ public machine validate_external_supply_associations(
     supplies: @[ExternalSupplyRow]
 ) -> u8 {
     let supply_status: u8 = check_supplies(callables, supplies, 0u64);
-    match supply_status != BASELINE_OK {
+    transition supply_status != BASELINE_OK {
         true -> supply_status,
         _ -> check_external_callables_covered(callables, supplies, 0u64, 0u64)
     }
@@ -175,8 +179,9 @@ public machine validate_external_supply_associations(
         supply_index: u64
     ) -> u8
         requires supply_index <= supplies.length
-        terminates by supplies.length - supply_index {
-        transition supply_index < supplies.length {
+        terminates by supplies.length - supply_index
+    {
+        let outcome: u8 = match supply_index < supplies.length {
             true -> {
                 let supply: ExternalSupplyRow = supplies[supply_index];
                 let duplicate: bool8 = match supply_index > 0u64 {
@@ -220,7 +225,8 @@ public machine validate_external_supply_associations(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 
     machine advance_supply_cursor(
@@ -230,15 +236,17 @@ public machine validate_external_supply_associations(
     ) -> u64
         requires supply_cursor <= supplies.length
         ensures result <= supplies.length
-        terminates by supplies.length - supply_cursor {
-        transition supply_cursor < supplies.length {
+        terminates by supplies.length - supply_cursor
+    {
+        let outcome: u64 = match supply_cursor < supplies.length {
             true ->
                 match supplies[supply_cursor].callable_identity < target_identity {
                     true -> advance_supply_cursor(supplies, target_identity, supply_cursor + 1u64),
                     _ -> supply_cursor
                 },
             _ -> supply_cursor
-        }
+        };
+        outcome
     }
 
     machine check_external_callables_covered(
@@ -248,8 +256,9 @@ public machine validate_external_supply_associations(
         supply_cursor: u64
     ) -> u8
         requires callable_index <= callables.length && supply_cursor <= supplies.length
-        terminates by callables.length - callable_index {
-        transition callable_index < callables.length {
+        terminates by callables.length - callable_index
+    {
+        let outcome: u8 = match callable_index < callables.length {
             true -> {
                 let callable: BaselineCallableRow = callables[callable_index];
                 match callable.supply != SUPPLY_EXTERNAL_REALIZATION {
@@ -264,7 +273,8 @@ public machine validate_external_supply_associations(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -281,8 +291,9 @@ machine contains_sorted_u64(
         remaining_span: u64
     ) -> bool8
         requires low_index <= values.length && remaining_span <= values.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -303,7 +314,8 @@ machine contains_sorted_u64(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -322,8 +334,9 @@ machine contains_sorted_dangerous_capability(
         remaining_span: u64
     ) -> bool8
         requires low_index <= capabilities.length && remaining_span <= capabilities.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -347,7 +360,8 @@ machine contains_sorted_dangerous_capability(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -358,7 +372,7 @@ public machine validate_dangerous_capabilities_and_slack(
     slack_uses: @[AuthoritySlackRow]
 ) -> u8 {
     let capability_status: u8 = check_capabilities(service_audits, exposed_services, dangerous_capabilities, 0u64, 0u64);
-    match capability_status != BASELINE_OK {
+    transition capability_status != BASELINE_OK {
         true -> capability_status,
         _ -> check_slack(dangerous_capabilities, slack_uses, 0u64)
     }
@@ -370,15 +384,17 @@ public machine validate_dangerous_capabilities_and_slack(
     ) -> u64
         requires audit_cursor <= service_audits.length
         ensures result <= service_audits.length
-        terminates by service_audits.length - audit_cursor {
-        transition audit_cursor < service_audits.length {
+        terminates by service_audits.length - audit_cursor
+    {
+        let outcome: u64 = match audit_cursor < service_audits.length {
             true ->
                 match service_audits[audit_cursor] < target_service {
                     true -> advance_audit_cursor(service_audits, target_service, audit_cursor + 1u64),
                     _ -> audit_cursor
                 },
             _ -> audit_cursor
-        }
+        };
+        outcome
     }
 
     machine check_capabilities(
@@ -389,8 +405,9 @@ public machine validate_dangerous_capabilities_and_slack(
         audit_cursor: u64
     ) -> u8
         requires capability_index <= dangerous_capabilities.length && audit_cursor <= service_audits.length
-        terminates by dangerous_capabilities.length - capability_index {
-        transition capability_index < dangerous_capabilities.length {
+        terminates by dangerous_capabilities.length - capability_index
+    {
+        let outcome: u8 = match capability_index < dangerous_capabilities.length {
             true -> {
                 let row: DangerousCapabilityRow = dangerous_capabilities[capability_index];
                 match row.authority_class != DANGEROUS_CLASS_PHYSICAL && row.authority_class != DANGEROUS_CLASS_CONSUMER_AUDIT {
@@ -428,7 +445,8 @@ public machine validate_dangerous_capabilities_and_slack(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 
     machine check_slack(
@@ -437,8 +455,9 @@ public machine validate_dangerous_capabilities_and_slack(
         slack_index: u64
     ) -> u8
         requires slack_index <= slack_uses.length
-        terminates by slack_uses.length - slack_index {
-        transition slack_index < slack_uses.length {
+        terminates by slack_uses.length - slack_index
+    {
+        let outcome: u8 = match slack_index < slack_uses.length {
             true -> {
                 let row: AuthoritySlackRow = slack_uses[slack_index];
                 match row.authority_class != DANGEROUS_CLASS_PHYSICAL && row.authority_class != DANGEROUS_CLASS_CONSUMER_AUDIT {
@@ -455,7 +474,8 @@ public machine validate_dangerous_capabilities_and_slack(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -471,8 +491,9 @@ public machine validate_carried_type_dependencies(
         row_index: u64
     ) -> u8
         requires row_index <= carried_types.length
-        terminates by carried_types.length - row_index {
-        transition row_index < carried_types.length {
+        terminates by carried_types.length - row_index
+    {
+        let outcome: u8 = match row_index < carried_types.length {
             true -> {
                 let row: CarriedTypeRow = carried_types[row_index];
                 match row.owner_package == package_identity {
@@ -494,7 +515,8 @@ public machine validate_carried_type_dependencies(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -505,7 +527,7 @@ public machine validate_symbolic_demand_against_owner_operator(
     requirement_binder_ordinals: @[u32]
 ) -> u8 {
     let operator_slot: u64 = find_operator(operators, operator_coordinate, 0u64, operators.length);
-    match operator_slot >= operators.length {
+    let outcome: u8 = match operator_slot >= operators.length {
         true -> BASELINE_ERROR_MISSING_OWNER_OPERATOR,
         _ -> {
             let operator_row: OwnerOperatorRow = operators[operator_slot];
@@ -525,7 +547,8 @@ public machine validate_symbolic_demand_against_owner_operator(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_operator(
         operators: @[OwnerOperatorRow],
@@ -535,8 +558,9 @@ public machine validate_symbolic_demand_against_owner_operator(
     ) -> u64
         requires low_index <= operators.length && remaining_span <= operators.length - low_index
         ensures result <= operators.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -557,7 +581,8 @@ public machine validate_symbolic_demand_against_owner_operator(
                 }
             },
             _ -> operators.length
-        }
+        };
+        outcome
     }
 
     machine check_binders(
@@ -570,8 +595,9 @@ public machine validate_symbolic_demand_against_owner_operator(
         requires parameter_start <= parameter_kinds.length
         requires parameter_count <= parameter_kinds.length - parameter_start
         requires argument_index <= requirement_binder_ordinals.length
-        terminates by requirement_binder_ordinals.length - argument_index {
-        transition argument_index < requirement_binder_ordinals.length {
+        terminates by requirement_binder_ordinals.length - argument_index
+    {
+        let outcome: u8 = match argument_index < requirement_binder_ordinals.length {
             true -> {
                 let binder_ordinal: u64 = requirement_binder_ordinals[argument_index] as u64;
                 let remaining_parameters: u64 = parameter_kinds.length - parameter_start;
@@ -585,7 +611,8 @@ public machine validate_symbolic_demand_against_owner_operator(
                 }
             },
             _ -> BASELINE_OK
-        }
+        };
+        outcome
     }
 
     machine parameter_kind_at(
@@ -594,7 +621,8 @@ public machine validate_symbolic_demand_against_owner_operator(
         binder_offset: u64
     ) -> u8
         requires parameter_start <= parameter_kinds.length
-        requires binder_offset < parameter_kinds.length - parameter_start {
+        requires binder_offset < parameter_kinds.length - parameter_start
+    {
         let parameter_index: u64 = parameter_start + binder_offset;
         parameter_kinds[parameter_index]
     }

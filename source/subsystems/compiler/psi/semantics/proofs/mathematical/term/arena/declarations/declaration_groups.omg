@@ -19,7 +19,7 @@ public machine scope(
     group: Group,
     index: u64
 ) -> u64 {
-    match {
+    transition {
         index < group.constructors -> group.first,
         index < group.recursors -> group.constructors,
         _ -> group.recursors
@@ -31,7 +31,7 @@ public machine containing(
     index: u64
 ) -> Group {
     let invalid: Group = Group { failed_decl: index, .. };
-    transition {
+    let outcome: Group = match {
         index >= decls.length || index >= (|lv|::U32_MAX as u64) -> invalid,
         _ -> {
             let row: |tw|::Declaration = decls[index];
@@ -49,7 +49,8 @@ public machine containing(
                 |tw|::DeclarationKind::Recursor { inductive } -> from_head(decls, index, inductive as u64)
             }
         }
-    }
+    };
+    outcome
 
     machine from_head(
         decls: @[|tw|::Declaration],
@@ -57,7 +58,7 @@ public machine containing(
         owner: u64
     ) -> Group {
         let invalid: Group = Group { failed_decl: index, .. };
-        transition {
+        let outcome: Group = match {
             owner >= decls.length || owner > index -> invalid,
             _ -> {
                 let anchor: |tw|::Declaration = decls[owner];
@@ -66,12 +67,12 @@ public machine containing(
                         let offset: u64 = block.mutual_index as u64;
                         let count: u64 = block.num_mutual as u64;
                         let key: u64 = block.num_constructors as u64;
-                        transition {
+                        match {
                             offset > owner || offset >= count || owner >= (|lv|::U32_MAX as u64) -> invalid,
                             _ -> {
                                 let first: u64 = owner - offset;
                                 let end: u64 = first + count + key + count;
-                                transition {
+                                match {
                                     end > decls.length || end >(|lv|::U32_MAX as u64) || index >= end || first >= decls.length -> invalid,
                                     _ -> {
                                         let group: Group = Group {
@@ -91,7 +92,8 @@ public machine containing(
                     _ -> invalid
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate(
@@ -102,9 +104,10 @@ public machine containing(
         index: u64
     ) -> Group
         requires index <= group.end
-        terminates by group.end - index {
+        terminates by group.end - index
+    {
         let bad: Group = Group { failed_decl: index, .. };
-        transition {
+        let outcome: Group = match {
             index == group.end -> group,
             index >= decls.length || index >= (|lv|::U32_MAX as u64) || index < group.first || arity == |lv|::U32_MAX -> bad,
             _ -> {
@@ -137,11 +140,12 @@ public machine containing(
                             _ -> false
                         }
                 };
-                transition valid {
+                match valid {
                     true -> validate(decls, group, shape, arity, index + 1),
                     false -> bad
                 }
             }
-        }
+        };
+        outcome
     }
 }

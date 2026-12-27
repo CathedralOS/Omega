@@ -85,7 +85,8 @@ data BoundedDynAlloc {
 machine release_boundeddynbufs(
     bufs: BoundedDynBufs
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<u32>(move bufs.backup_node);
     |dyn|::release::<bool8>(move bufs.backup_has);
     |dyn|::release::<u64>(move bufs.survivors);
@@ -101,41 +102,47 @@ machine release_boundeddynbufs(
 
 machine alloc_boundeddynbufs(
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             BoundedDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_closure } -> alloc_boundeddynbufs_1(move ok_closure)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_1(
     closure: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<BoundedDomain>(129u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<BoundedDomain>(129u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_domains } -> alloc_boundeddynbufs_2(move closure, move ok_domains)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_2(
     closure: |dyn|::DynamicBuffer<Mask128>,
     domains: |dyn|::DynamicBuffer<BoundedDomain>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<BoundedChoice>(1152u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<BoundedChoice>(1152u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<BoundedDomain>(move domains);
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_choices } -> alloc_boundeddynbufs_3(move closure, move domains, move ok_choices)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_3(
@@ -143,8 +150,9 @@ machine alloc_boundeddynbufs_3(
     domains: |dyn|::DynamicBuffer<BoundedDomain>,
     choices: |dyn|::DynamicBuffer<BoundedChoice>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<BoundedChoice>(move choices);
             |dyn|::release::<BoundedDomain>(move domains);
@@ -152,7 +160,8 @@ machine alloc_boundeddynbufs_3(
             BoundedDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_links } -> alloc_boundeddynbufs_4(move closure, move domains, move choices, move ok_links)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_4(
@@ -161,8 +170,9 @@ machine alloc_boundeddynbufs_4(
     choices: |dyn|::DynamicBuffer<BoundedChoice>,
     links: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move links);
             |dyn|::release::<BoundedChoice>(move choices);
@@ -171,7 +181,8 @@ machine alloc_boundeddynbufs_4(
             BoundedDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_elim_links } -> alloc_boundeddynbufs_5(move closure, move domains, move choices, move links, move ok_elim_links)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_5(
@@ -181,8 +192,9 @@ machine alloc_boundeddynbufs_5(
     links: |dyn|::DynamicBuffer<Mask128>,
     elim_links: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move elim_links);
             |dyn|::release::<Mask128>(move links);
@@ -193,7 +205,8 @@ machine alloc_boundeddynbufs_5(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_incoming } ->
             alloc_boundeddynbufs_6(move closure, move domains, move choices, move links, move elim_links, move ok_incoming)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_6(
@@ -204,8 +217,9 @@ machine alloc_boundeddynbufs_6(
     elim_links: |dyn|::DynamicBuffer<Mask128>,
     incoming: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(129u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u64>(129u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move incoming);
             |dyn|::release::<Mask128>(move elim_links);
@@ -217,7 +231,8 @@ machine alloc_boundeddynbufs_6(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_assignment } ->
             alloc_boundeddynbufs_7(move closure, move domains, move choices, move links, move elim_links, move incoming, move ok_assignment)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_7(
@@ -229,8 +244,9 @@ machine alloc_boundeddynbufs_7(
     incoming: |dyn|::DynamicBuffer<Mask128>,
     assignment: |dyn|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<EliminationStep>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<EliminationStep>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move assignment);
             |dyn|::release::<Mask128>(move incoming);
@@ -243,7 +259,8 @@ machine alloc_boundeddynbufs_7(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_steps } ->
             alloc_boundeddynbufs_8(move closure, move domains, move choices, move links, move elim_links, move incoming, move assignment, move ok_steps)
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_8(
@@ -256,8 +273,9 @@ machine alloc_boundeddynbufs_8(
     assignment: |dyn|::DynamicBuffer<u64>,
     steps: |dyn|::DynamicBuffer<EliminationStep>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<EliminationStep>(move steps);
             |dyn|::release::<u64>(move assignment);
@@ -281,7 +299,8 @@ machine alloc_boundeddynbufs_8(
                 move steps,
                 move ok_survivors
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_9(
@@ -295,8 +314,9 @@ machine alloc_boundeddynbufs_9(
     steps: |dyn|::DynamicBuffer<EliminationStep>,
     survivors: |dyn|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move survivors);
             |dyn|::release::<EliminationStep>(move steps);
@@ -322,7 +342,8 @@ machine alloc_boundeddynbufs_9(
                 move survivors,
                 move ok_backup_has
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_boundeddynbufs_10(
@@ -337,8 +358,9 @@ machine alloc_boundeddynbufs_10(
     survivors: |dyn|::DynamicBuffer<u64>,
     backup_has: |dyn|::DynamicBuffer<bool8>
 ) -> BoundedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundedDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move backup_has);
             |dyn|::release::<u64>(move survivors);
@@ -368,7 +390,8 @@ machine alloc_boundeddynbufs_10(
                     backup_node: move ok_backup_node
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------- Mask128 Bitset Helpers ----------
@@ -392,28 +415,30 @@ public machine mask128_is_empty(
 public machine mask128_bit(
     class_index: u64
 ) -> Mask128 {
-    match class_index < 64u64 {
+    let outcome: Mask128 = match class_index < 64u64 {
         true -> Mask128 { lo: 1u64 << class_index, hi: 0u64 },
         false ->
             match class_index < 128u64 {
                 true -> Mask128 { lo: 0u64, hi: 1u64 << (class_index - 64u64) },
                 false -> mask128_zero()
             }
-    }
+    };
+    outcome
 }
 
 public machine mask128_has(
     mask: Mask128,
     class_index: u64
 ) -> bool8 {
-    match class_index < 64u64 {
+    let outcome: bool8 = match class_index < 64u64 {
         true -> (mask.lo & (1u64 << class_index)) != 0u64,
         false ->
             match class_index < 128u64 {
                 true -> (mask.hi & (1u64 << (class_index - 64u64))) != 0u64,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine mask128_or(
@@ -444,7 +469,8 @@ public machine mask128_and_not(
 machine popcount_u64(
     word: u64
 ) -> u64
-    ensures result <= 127u64 {
+    ensures result <= 127u64
+{
     let c1: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
     let c2: u64 = (c1 & 3689348814741910323u64) + ((c1 >> 2u64) & 3689348814741910323u64);
     let c3: u64 = (c2 + (c2 >> 4u64)) & 1085102592571150095u64;
@@ -462,8 +488,9 @@ public machine mask128_popcount(
 machine trailing_zeros_u64(
     word: u64
 ) -> u64
-    ensures result <= 64u64 {
-    match word == 0u64 {
+    ensures result <= 64u64
+{
+    let outcome: u64 = match word == 0u64 {
         true -> 64u64,
         false -> {
             let b32: u64 = match (word & 4294967295u64) == 0u64 {
@@ -497,21 +524,24 @@ machine trailing_zeros_u64(
             };
             b32 + b16 + b8 + b4 + b2 + b1
         }
-    }
+    };
+    outcome
 }
 
 public machine mask128_first_bit(
     mask: Mask128
 ) -> u64
-    ensures result <= BOUNDED_ABSENT {
-    match mask.lo != 0u64 {
+    ensures result <= BOUNDED_ABSENT
+{
+    let outcome: u64 = match mask.lo != 0u64 {
         true -> trailing_zeros_u64(mask.lo),
         false ->
             match mask.hi != 0u64 {
                 true -> 64u64 + trailing_zeros_u64(mask.hi),
                 false -> BOUNDED_ABSENT
             }
-    }
+    };
+    outcome
 }
 
 public machine mask128_clear_bit(
@@ -527,7 +557,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match right <= BOUNDED_IMPOSSIBLE - left {
+    transition right <= BOUNDED_IMPOSSIBLE - left {
         true -> left + right,
         false -> BOUNDED_IMPOSSIBLE
     }
@@ -537,13 +567,14 @@ public machine budget_charge(
     budget: @mutable BoundedBudget,
     work: u64
 ) -> u8 {
-    match work <= budget.work {
+    let outcome: u8 = match work <= budget.work {
         true -> {
             budget.work = budget.work - work;
             BOUNDED_OK
         },
         false -> BOUNDED_ERR_WORK_LIMIT
-    }
+    };
+    outcome
 }
 
 // Mirrors `Budget::table` in `bounded.rs`.
@@ -553,7 +584,7 @@ public machine budget_table(
     states: u64,
     messages: u64
 ) -> u8 {
-    match rows <= budget.rows {
+    let outcome: u8 = match rows <= budget.rows {
         false -> BOUNDED_ERR_ROW_LIMIT,
         true -> {
             budget.rows = budget.rows - rows;
@@ -572,7 +603,8 @@ public machine budget_table(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- Workspace Helpers ----------
@@ -583,14 +615,15 @@ machine clear_masks(
     slot_index: u64
 )
     requires count <= masks.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             masks[slot_index] = mask128_zero();
             clear_masks(masks, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_domains(
@@ -599,14 +632,15 @@ machine clear_domains(
     slot_index: u64
 )
     requires count <= domains.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             domains[slot_index] = BoundedDomain { start: 0u64, count: 0u64 };
             clear_domains(domains, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_selection(
@@ -616,15 +650,16 @@ machine clear_selection(
     slot_index: u64
 )
     requires count <= selected_has.length && count <= selected_node.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             selected_has[slot_index] = false;
             selected_node[slot_index] = 0u32;
             clear_selection(selected_has, selected_node, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_selection(
@@ -637,15 +672,16 @@ machine copy_selection(
 )
     requires count <= src_has.length && count <= src_node.length && count <= dst_has.length && count <= dst_node.length
     requires slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             dst_has[slot_index] = src_has[slot_index];
             dst_node[slot_index] = src_node[slot_index];
             copy_selection(src_has, src_node, dst_has, dst_node, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_masks(
@@ -655,14 +691,15 @@ machine copy_masks(
     slot_index: u64
 )
     requires count <= source.length && count <= destination.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             destination[slot_index] = source[slot_index];
             copy_masks(source, destination, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_u64s(
@@ -671,14 +708,15 @@ machine clear_u64s(
     slot_index: u64
 )
     requires count <= values.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         true -> {
             values[slot_index] = 0u64;
             clear_u64s(values, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // ---------- Core Variable Elimination (`eliminate`) ----------
@@ -687,13 +725,15 @@ machine step_row_index(
     step: EliminationStep,
     assignment: @[u64]
 ) -> u64
-    requires step.boundary_left < assignment.length && step.boundary_right < assignment.length {
+    requires step.boundary_left < assignment.length && step.boundary_right < assignment.length
+{
     let left_val: u64 = assignment[step.boundary_left];
     let right_val: u64 = assignment[step.boundary_right];
-    match left_val <= 4096u64 && step.stride <= 4096u64 {
+    let outcome: u64 = match left_val <= 4096u64 && step.stride <= 4096u64 {
         true -> sat_add_u64(step.offset, sat_add_u64(left_val * step.stride, right_val)),
         false -> BOUNDED_IMPOSSIBLE
-    }
+    };
+    outcome
 }
 
 data MinDegreePick [copy] {
@@ -710,8 +750,9 @@ machine pick_min_degree_class(
 ) -> MinDegreePick
     requires elim_links.length == 128u64 && (!best.found || best.class_index < 128u64)
     ensures !result.found || result.class_index < 128u64
-    terminates by steps_remaining {
-    transition steps_remaining > 0u64 && !mask128_is_empty(active) {
+    terminates by steps_remaining
+{
+    let outcome: MinDegreePick = match steps_remaining > 0u64 && !mask128_is_empty(active) {
         true -> {
             let class_index: u64 = mask128_first_bit(active);
             match class_index < 128u64 {
@@ -728,7 +769,8 @@ machine pick_min_degree_class(
             }
         },
         false -> best
-    }
+    };
+    outcome
 }
 
 machine update_neighbors_for_elim(
@@ -741,8 +783,9 @@ machine update_neighbors_for_elim(
     steps_remaining: u64
 )
     requires elim_links.length == 128u64 && incoming.length == 128u64
-    terminates by steps_remaining {
-    transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
         true -> {
             let neighbor: u64 = mask128_first_bit(neighbors);
             match neighbor < 128u64 {
@@ -765,7 +808,7 @@ machine update_neighbors_for_elim(
             }
         },
         false -> {}
-    }
+    };
 }
 
 data BoundaryState [copy] {
@@ -783,8 +826,9 @@ machine eval_boundary_neighbors(
     state: BoundaryState
 ) -> BoundaryState
     requires domains.length == 129u64 && assignment.length == 129u64
-    terminates by steps_remaining {
-    transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
+    terminates by steps_remaining
+{
+    let outcome: BoundaryState = match steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
         true -> {
             let neighbor: u64 = mask128_first_bit(neighbors);
             match neighbor < 128u64 {
@@ -817,7 +861,8 @@ machine eval_boundary_neighbors(
             }
         },
         false -> state
-    }
+    };
+    outcome
 }
 
 machine sum_incoming_costs(
@@ -830,8 +875,9 @@ machine sum_incoming_costs(
     accumulated: u64
 ) -> u64
     requires step_count <= steps.length && assignment.length == 129u64
-    terminates by steps_remaining {
-    transition steps_remaining > 0u64 && !mask128_is_empty(bucket) {
+    terminates by steps_remaining
+{
+    let outcome: u64 = match steps_remaining > 0u64 && !mask128_is_empty(bucket) {
         true -> {
             let prev_step_index: u64 = mask128_first_bit(bucket);
             match prev_step_index < step_count {
@@ -861,7 +907,8 @@ machine sum_incoming_costs(
             }
         },
         false -> accumulated
-    }
+    };
+    outcome
 }
 
 data BestChoiceEntry [copy] {
@@ -885,8 +932,9 @@ machine eval_class_positions(
 ) -> BestChoiceEntry
     requires class_index < 128u64 && step_count <= steps.length && assignment.length == 129u64
     requires pos_index <= dom.count
-    terminates by dom.count - pos_index {
-    transition pos_index < dom.count {
+    terminates by dom.count - pos_index
+{
+    let outcome: BestChoiceEntry = match pos_index < dom.count {
         true -> {
             let next_best: BestChoiceEntry = match dom.start <= choices.length && pos_index < choices.length - dom.start {
                 true -> {
@@ -909,7 +957,8 @@ machine eval_class_positions(
             eval_class_positions(class_index, dom, choices, needed, absent, bucket, steps, step_count, entries_cost, assignment, pos_index + 1u64, next_best)
         },
         false -> best
-    }
+    };
+    outcome
 }
 
 machine fill_elim_rows(
@@ -939,8 +988,9 @@ machine fill_elim_rows(
     requires entry_offset <= entries_cost.length && entry_offset <= entries_pos.length
     requires rows <= entries_cost.length - entry_offset && rows <= entries_pos.length - entry_offset
     requires row_index <= rows
-    terminates by rows - row_index {
-    transition row_index < rows {
+    terminates by rows - row_index
+{
+    let outcome: u8 = match row_index < rows {
         true -> {
             assignment[boundary_left] = row_index / stride;
             assignment[boundary_right] = row_index % stride;
@@ -1005,7 +1055,8 @@ machine fill_elim_rows(
             }
         },
         false -> BOUNDED_OK
-    }
+    };
+    outcome
 }
 
 machine backtrace_steps(
@@ -1020,8 +1071,9 @@ machine backtrace_steps(
 )
     requires remaining <= steps.length && domains.length == 129u64 && assignment.length == 129u64
     requires selected_has.length == 128u64 && selected_node.length == 128u64
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let step_index: u64 = remaining - 1u64;
             let step: EliminationStep = steps[step_index];
@@ -1050,7 +1102,7 @@ machine backtrace_steps(
             backtrace_steps(steps, step_index, domains, choices, entries_pos, assignment, selected_has, selected_node)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `bounded.rs::eliminate`.
@@ -1080,7 +1132,8 @@ machine eliminate_graph(
     requires ws_links.length == 128u64 && ws_elim_links.length == 128u64 && ws_incoming.length == 128u64
     requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
     requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
-    requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64 {
+    requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
+{
     copy_masks(@ws_links[..], @mutable ws_elim_links[..], 128u64, 0u64);
     clear_masks(@mutable ws_incoming[..], 128u64, 0u64);
     clear_u64s(@mutable ws_assignment[..], 129u64, 0u64);
@@ -1111,7 +1164,7 @@ machine eliminate_graph(
         @mutable entry_count,
         128u64
     );
-    match status == BOUNDED_OK {
+    let outcome: u8 = match status == BOUNDED_OK {
         true -> {
             match step_count <= 128u64 {
                 true -> {
@@ -1131,7 +1184,8 @@ machine eliminate_graph(
             BOUNDED_OK
         },
         false -> status
-    }
+    };
+    outcome
 
     machine elim_loop(
         active: Mask128,
@@ -1163,8 +1217,9 @@ machine eliminate_graph(
         requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(active) {
+        terminates by steps_remaining
+    {
+        let outcome: u8 = match steps_remaining > 0u64 && !mask128_is_empty(active) {
             true -> {
                 let picked: MinDegreePick = pick_min_degree_class(
                     active,
@@ -1306,7 +1361,8 @@ machine eliminate_graph(
                 }
             },
             false -> BOUNDED_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -1319,7 +1375,7 @@ machine choice_ranks_before(
     right_pos: u64,
     preferred_node: u32
 ) -> bool8 {
-    match left.bytes != right.bytes {
+    let outcome: bool8 = match left.bytes != right.bytes {
         true -> left.bytes < right.bytes,
         false -> {
             let left_needs: u64 = mask128_popcount(left.needs);
@@ -1336,7 +1392,8 @@ machine choice_ranks_before(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine choice_is_dominated(
@@ -1349,8 +1406,9 @@ machine choice_is_dominated(
 ) -> bool8
     requires dom_start <= choices.length && dom_count <= choices.length - dom_start
     requires option_pos < dom_count && other_pos <= dom_count
-    terminates by dom_count - other_pos {
-    transition other_pos < dom_count {
+    terminates by dom_count - other_pos
+{
+    let outcome: bool8 = match other_pos < dom_count {
         true -> {
             let option: BoundedChoice = choices[dom_start + option_pos];
             let other: BoundedChoice = choices[dom_start + other_pos];
@@ -1361,7 +1419,8 @@ machine choice_is_dominated(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `bounded.rs::extract` over pre-validated topological classes, node records,
@@ -1386,12 +1445,13 @@ public machine bounded_extract(
     requires class_count <= reachable.length
     requires nodes.length <= can_emit.length
     requires nodes.length <= prices.length
-    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64 {
+    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
+{
     let table_cap: u64 = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_EXTENDED_SEARCH_BUDGET) {
         true -> 32768u64,
         false -> BOUNDED_MAX_ROWS
     };
-    match |dyn|::allocate_zeroed::<u64>(table_cap) {
+    let selected_outcome: BoundedOutcome = match |dyn|::allocate_zeroed::<u64>(table_cap) {
         |dyn|::CreateOutcome::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
         |dyn|::CreateOutcome::Ok { buffer as c_ok } ->
             match |dyn|::allocate_zeroed::<u64>(table_cap) {
@@ -1423,7 +1483,8 @@ public machine bounded_extract(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine bounded_extract_alloc_ws(
@@ -1448,8 +1509,9 @@ machine bounded_extract_alloc_ws(
     requires class_count <= reachable.length
     requires nodes.length <= can_emit.length
     requires nodes.length <= prices.length
-    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64 {
-    match alloc_boundeddynbufs() {
+    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
+{
+    let selected_outcome: BoundedOutcome = match alloc_boundeddynbufs() {
         BoundedDynAlloc::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
         BoundedDynAlloc::Ok { bufs as b_raw } -> {
             mutable b_bufs: BoundedDynBufs = move b_raw;
@@ -1500,7 +1562,8 @@ machine bounded_extract_alloc_ws(
             release_boundeddynbufs(move b_bufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine bounded_extract_with_entries(
@@ -1539,8 +1602,9 @@ machine bounded_extract_with_entries(
     requires ws_links.length == 128u64 && ws_elim_links.length == 128u64 && ws_incoming.length == 128u64
     requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
     requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
-    requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64 {
-    match class_count > BOUNDED_LIMIT {
+    requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
+{
+    let outcome: BoundedOutcome = match class_count > BOUNDED_LIMIT {
         true -> BoundedOutcome { status: BOUNDED_ERR_CLASS_LIMIT, width: 0u8, bytes: 0u64 },
         false -> {
             clear_masks(@mutable ws_closure[..], 128u64, 0u64);
@@ -1810,7 +1874,8 @@ machine bounded_extract_with_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine build_domains_loop(
         class_count: u64,
@@ -1847,8 +1912,9 @@ machine bounded_extract_with_entries(
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
         requires order_index <= order.length
-        terminates by order.length - order_index {
-        transition order_index < order.length {
+        terminates by order.length - order_index
+    {
+        let outcome: u8 = match order_index < order.length {
             true -> {
                 let class_index: u64 = order[order_index] as u64;
                 match class_index >= class_count || class_index >= 128u64 || class_index >= classes.length || class_index >= reachable.length
@@ -2006,7 +2072,8 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> BOUNDED_OK
-        }
+        };
+        outcome
     }
 
     machine scan_class_nodes(
@@ -2044,8 +2111,9 @@ machine bounded_extract_with_entries(
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
         requires offset <= span_len
-        terminates by span_len - offset {
-        transition offset < span_len {
+        terminates by span_len - offset
+    {
+        let outcome: u8 = match offset < span_len {
             true -> {
                 match span_start <= nodes.length && offset < nodes.length - span_start {
                     false -> BOUNDED_ERR_NO_COVER,
@@ -2176,7 +2244,8 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> BOUNDED_OK
-        }
+        };
+        outcome
     }
 
     machine check_single_child(
@@ -2185,16 +2254,18 @@ machine bounded_extract_with_entries(
         tree_costs: @[|dp|::ClassCost],
         closure: @[Mask128]
     ) -> u8
-        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64 {
+        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64
+    {
         let count: u64 = child_id as u64;
-        match count >= class_count || !tree_costs[count].ready {
+        let outcome: u8 = match count >= class_count || !tree_costs[count].ready {
             true -> BOUNDED_ERR_NO_COVER,
             false ->
                 match mask128_is_empty(closure[count]) {
                     true -> BOUNDED_ERR_ORDER,
                     false -> BOUNDED_OK
                 }
-        }
+        };
+        outcome
     }
 
     machine check_node_children(
@@ -2204,13 +2275,14 @@ machine bounded_extract_with_entries(
         closure: @[Mask128],
         unused_slot: @mutable u64
     ) -> u8
-        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64 {
+        requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64
+    {
         $unused_slot = 0u64;
         let s0: u8 = match node.arity >= 1u8 {
             true -> check_single_child(node.c0, class_count, tree_costs, closure),
             false -> BOUNDED_OK
         };
-        match s0 != BOUNDED_OK {
+        let outcome: u8 = match s0 != BOUNDED_OK {
             true -> s0,
             false -> {
                 let s1: u8 = match node.arity >= 2u8 {
@@ -2226,7 +2298,8 @@ machine bounded_extract_with_entries(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_node_needs(
@@ -2241,10 +2314,11 @@ machine bounded_extract_with_entries(
             true -> mask128_or(m0, mask128_bit(node.c1 as u64)),
             false -> m0
         };
-        match node.arity >= 3u8 && (node.c2 as u64) < class_count {
+        let outcome: Mask128 = match node.arity >= 3u8 && (node.c2 as u64) < class_count {
             true -> mask128_or(m1, mask128_bit(node.c2 as u64)),
             false -> m1
-        }
+        };
+        outcome
     }
 
     machine compute_node_implied(
@@ -2252,7 +2326,8 @@ machine bounded_extract_with_entries(
         class_count: u64,
         closure: @[Mask128]
     ) -> Mask128
-        requires class_count <= 128u64 && closure.length == 128u64 {
+        requires class_count <= 128u64 && closure.length == 128u64
+    {
         let m0: Mask128 = match node.arity >= 1u8 && (node.c0 as u64) < class_count {
             true -> closure[node.c0 as u64],
             false -> mask128_zero()
@@ -2261,7 +2336,7 @@ machine bounded_extract_with_entries(
             true -> mask128_or(m0, closure[node.c1 as u64]),
             false -> m0
         };
-        match node.arity >= 3u8 && (node.c2 as u64) < class_count {
+        transition node.arity >= 3u8 && (node.c2 as u64) < class_count {
             true -> mask128_or(m1, closure[node.c2 as u64]),
             false -> m1
         }
@@ -2275,8 +2350,9 @@ machine bounded_extract_with_entries(
         root_index: u64
     )
         requires class_count <= 128u64 && closure.length == 128u64 && root_index <= roots.length
-        terminates by roots.length - root_index {
-        transition root_index < roots.length {
+        terminates by roots.length - root_index
+    {
+        match root_index < roots.length {
             true -> {
                 let range_value: u64 = roots[root_index] as u64;
                 match range_value < class_count && range_value < 128u64 {
@@ -2288,7 +2364,7 @@ machine bounded_extract_with_entries(
                 mark_roots_required(class_count, roots, closure, required, root_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine strip_required_needs(
@@ -2299,8 +2375,9 @@ machine bounded_extract_with_entries(
         pos_index: u64
     )
         requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index {
-        transition pos_index < dom_count {
+        terminates by dom_count - pos_index
+    {
+        match pos_index < dom_count {
             true -> {
                 let count: BoundedChoice = choices[dom_start + pos_index];
                 choices[dom_start + pos_index] = BoundedChoice {
@@ -2312,7 +2389,7 @@ machine bounded_extract_with_entries(
                 strip_required_needs(choices, dom_start, dom_count, required, pos_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine collect_survivors_loop(
@@ -2326,8 +2403,9 @@ machine bounded_extract_with_entries(
         pos_index: u64
     )
         requires dom_start <= choices.length && dom_count <= choices.length - dom_start && pos_index <= dom_count
-        terminates by dom_count - pos_index {
-        transition pos_index < dom_count {
+        terminates by dom_count - pos_index
+    {
+        match pos_index < dom_count {
             true -> {
                 match !choice_is_dominated(choices, dom_start, dom_count, pos_index, preferred_node, 0u64) {
                     true -> {
@@ -2346,7 +2424,7 @@ machine bounded_extract_with_entries(
                 collect_survivors_loop(choices, dom_start, dom_count, preferred_node, survivors, survivor_count, dependencies, pos_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine compact_survivors_loop(
@@ -2357,8 +2435,9 @@ machine bounded_extract_with_entries(
         write_index: u64
     )
         requires dom_start <= choices.length && survivor_count <= survivors.length && write_index <= survivor_count
-        terminates by survivor_count - write_index {
-        transition write_index < survivor_count {
+        terminates by survivor_count - write_index
+    {
+        match write_index < survivor_count {
             true -> {
                 let src_pos: u64 = survivors[write_index];
                 match dom_start <= 1152u64 && src_pos <= 1152u64 && write_index <= 1152u64 && dom_start + src_pos < choices.length && dom_start + write_index < choices.length {
@@ -2370,7 +2449,7 @@ machine bounded_extract_with_entries(
                 compact_survivors_loop(choices, dom_start, survivors, survivor_count, write_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine add_reverse_links(
@@ -2380,8 +2459,9 @@ machine bounded_extract_with_entries(
         steps_remaining: u64
     )
         requires links.length == 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(deps) {
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && !mask128_is_empty(deps) {
             true -> {
                 let child: u64 = mask128_first_bit(deps);
                 match child < 128u64 {
@@ -2393,7 +2473,7 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine prune_pending_loop(
@@ -2422,8 +2502,9 @@ machine bounded_extract_with_entries(
         requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(pending) {
+        terminates by steps_remaining
+    {
+        let outcome: u8 = match steps_remaining > 0u64 && !mask128_is_empty(pending) {
             true -> {
                 let class_index: u64 = mask128_first_bit(pending);
                 match class_index >= 128u64 || class_index >= tree_costs.length {
@@ -2513,7 +2594,8 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> BOUNDED_OK
-        }
+        };
+        outcome
     }
 
     machine collect_isolated(
@@ -2540,8 +2622,9 @@ machine bounded_extract_with_entries(
         requires ws_assignment.length == 129u64 && ws_steps.length == 128u64 && ws_survivors.length == 128u64
         requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
         requires ws_backup_has.length == 128u64 && ws_backup_node.length == 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(scan) {
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && !mask128_is_empty(scan) {
             true -> {
                 let class_index: u64 = mask128_first_bit(scan);
                 match class_index < 128u64 {
@@ -2586,7 +2669,7 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine pick_pivot_class(
@@ -2599,8 +2682,9 @@ machine bounded_extract_with_entries(
     ) -> MinDegreePick
         requires domains.length == 129u64 && choices.length == 1152u64 && links.length == 128u64 && (!best.found || best.class_index < 128u64)
         ensures !result.found || result.class_index < 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(active) {
+        terminates by steps_remaining
+    {
+        let outcome: MinDegreePick = match steps_remaining > 0u64 && !mask128_is_empty(active) {
             true -> {
                 let class_index: u64 = mask128_first_bit(active);
                 match class_index < 128u64 {
@@ -2623,7 +2707,8 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> best
-        }
+        };
+        outcome
     }
 
     machine remove_pivot_from_links(
@@ -2633,8 +2718,9 @@ machine bounded_extract_with_entries(
         steps_remaining: u64
     )
         requires links.length == 128u64
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && !mask128_is_empty(neighbors) {
             true -> {
                 let neighbor: u64 = mask128_first_bit(neighbors);
                 match neighbor < 128u64 {
@@ -2646,7 +2732,7 @@ machine bounded_extract_with_entries(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2691,7 +2777,8 @@ data BytesSolveDynAlloc {
 machine release_bytessolvedynbufs(
     bufs: BytesSolveDynBufs
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<u32>(move bufs.selected_node);
     |dyn|::release::<bool8>(move bufs.selected_has);
     |dyn|::release::<u32>(move bufs.sched);
@@ -2709,41 +2796,47 @@ machine release_bytessolvedynbufs(
 
 machine alloc_bytessolvedynbufs(
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             BytesSolveDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_candidate } -> alloc_bytessolvedynbufs_1(move ok_candidate)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_1(
     candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_tree } -> alloc_bytessolvedynbufs_2(move candidate, move ok_tree)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_2(
     candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>,
     tree: |dyn|::DynamicBuffer<|dp|::ClassCost>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|dp|::ForestClass>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::ForestClass>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ClassCost>(move tree);
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_marks } -> alloc_bytessolvedynbufs_3(move candidate, move tree, move ok_marks)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_3(
@@ -2751,8 +2844,9 @@ machine alloc_bytessolvedynbufs_3(
     tree: |dyn|::DynamicBuffer<|dp|::ClassCost>,
     marks: |dyn|::DynamicBuffer<|dp|::ForestClass>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ForestClass>(move marks);
             |dyn|::release::<|dp|::ClassCost>(move tree);
@@ -2760,7 +2854,8 @@ machine alloc_bytessolvedynbufs_3(
             BytesSolveDynAlloc::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_shared_u64 } -> alloc_bytessolvedynbufs_4(move candidate, move tree, move marks, move ok_shared_u64)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_4(
@@ -2769,8 +2864,9 @@ machine alloc_bytessolvedynbufs_4(
     marks: |dyn|::DynamicBuffer<|dp|::ForestClass>,
     shared_u64: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move shared_u64);
             |dyn|::release::<|dp|::ForestClass>(move marks);
@@ -2780,7 +2876,8 @@ machine alloc_bytessolvedynbufs_4(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_reachable_bool } ->
             alloc_bytessolvedynbufs_5(move candidate, move tree, move marks, move shared_u64, move ok_reachable_bool)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_5(
@@ -2790,8 +2887,9 @@ machine alloc_bytessolvedynbufs_5(
     shared_u64: |dyn|::DynamicBuffer<u64>,
     reachable_bool: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move reachable_bool);
             |dyn|::release::<u64>(move shared_u64);
@@ -2802,7 +2900,8 @@ machine alloc_bytessolvedynbufs_5(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_shared_bool } ->
             alloc_bytessolvedynbufs_6(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move ok_shared_bool)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_6(
@@ -2813,8 +2912,9 @@ machine alloc_bytessolvedynbufs_6(
     reachable_bool: |dyn|::DynamicBuffer<bool8>,
     shared_bool: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move shared_bool);
             |dyn|::release::<bool8>(move reachable_bool);
@@ -2826,7 +2926,8 @@ machine alloc_bytessolvedynbufs_6(
         },
         |dyn|::CreateOutcome::Ok { buffer as ok_last_parent } ->
             alloc_bytessolvedynbufs_7(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move shared_bool, move ok_last_parent)
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_7(
@@ -2838,8 +2939,9 @@ machine alloc_bytessolvedynbufs_7(
     shared_bool: |dyn|::DynamicBuffer<bool8>,
     last_parent: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move last_parent);
             |dyn|::release::<bool8>(move shared_bool);
@@ -2861,7 +2963,8 @@ machine alloc_bytessolvedynbufs_7(
                 move last_parent,
                 move ok_avail_u64
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_8(
@@ -2874,8 +2977,9 @@ machine alloc_bytessolvedynbufs_8(
     last_parent: |dyn|::DynamicBuffer<u64>,
     avail_u64: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move avail_u64);
             |dyn|::release::<u64>(move last_parent);
@@ -2899,7 +3003,8 @@ machine alloc_bytessolvedynbufs_8(
                 move avail_u64,
                 move ok_emitted
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_9(
@@ -2913,8 +3018,9 @@ machine alloc_bytessolvedynbufs_9(
     avail_u64: |dyn|::DynamicBuffer<u64>,
     emitted: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|dp|::StackFrame>(256u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<|dp|::StackFrame>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move emitted);
             |dyn|::release::<u64>(move avail_u64);
@@ -2940,7 +3046,8 @@ machine alloc_bytessolvedynbufs_9(
                 move emitted,
                 move ok_stack
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_10(
@@ -2955,8 +3062,9 @@ machine alloc_bytessolvedynbufs_10(
     emitted: |dyn|::DynamicBuffer<bool8>,
     stack: |dyn|::DynamicBuffer<|dp|::StackFrame>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::StackFrame>(move stack);
             |dyn|::release::<bool8>(move emitted);
@@ -2984,7 +3092,8 @@ machine alloc_bytessolvedynbufs_10(
                 move stack,
                 move ok_sched
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_11(
@@ -3000,8 +3109,9 @@ machine alloc_bytessolvedynbufs_11(
     stack: |dyn|::DynamicBuffer<|dp|::StackFrame>,
     sched: |dyn|::DynamicBuffer<u32>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move sched);
             |dyn|::release::<|dp|::StackFrame>(move stack);
@@ -3031,7 +3141,8 @@ machine alloc_bytessolvedynbufs_11(
                 move sched,
                 move ok_selected_has
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_bytessolvedynbufs_12(
@@ -3048,8 +3159,9 @@ machine alloc_bytessolvedynbufs_12(
     sched: |dyn|::DynamicBuffer<u32>,
     selected_has: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BytesSolveDynAlloc = match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move selected_has);
             |dyn|::release::<u32>(move sched);
@@ -3083,7 +3195,8 @@ machine alloc_bytessolvedynbufs_12(
                     selected_node: move ok_selected_node
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_class_costs_loop(
@@ -3093,14 +3206,15 @@ machine copy_class_costs_loop(
     class_index: u64
 )
     requires count <= source.length && count <= destination.length && class_index <= count
-    terminates by count - class_index {
-    transition class_index < count {
+    terminates by count - class_index
+{
+    match class_index < count {
         true -> {
             destination[class_index] = source[class_index];
             copy_class_costs_loop(source, destination, count, class_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine count_emittable_in_span(
@@ -3111,8 +3225,9 @@ machine count_emittable_in_span(
     accumulator: u64
 ) -> u64
     requires offset <= span_len
-    terminates by span_len - offset {
-    transition offset < span_len {
+    terminates by span_len - offset
+{
+    let outcome: u64 = match offset < span_len {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start {
                 true -> {
@@ -3125,7 +3240,8 @@ machine count_emittable_in_span(
                 false -> accumulator
             },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine has_competing_class_loop(
@@ -3136,8 +3252,9 @@ machine has_competing_class_loop(
     order_index: u64
 ) -> bool8
     requires class_count <= classes.length && order_index <= order.length
-    terminates by order.length - order_index {
-    transition order_index < order.length {
+    terminates by order.length - order_index
+{
+    let outcome: bool8 = match order_index < order.length {
         true -> {
             let class_index: u64 = order[order_index] as u64;
             match class_index < class_count && class_index < classes.length {
@@ -3152,7 +3269,8 @@ machine has_competing_class_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine span_all_emittable_priced(
@@ -3163,8 +3281,9 @@ machine span_all_emittable_priced(
     offset: u64
 ) -> bool8
     requires offset <= span_len
-    terminates by span_len - offset {
-    transition offset < span_len {
+    terminates by span_len - offset
+{
+    let outcome: bool8 = match offset < span_len {
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start && span_start <= has_price.length && offset < has_price.length - span_start {
                 true ->
@@ -3175,7 +3294,8 @@ machine span_all_emittable_priced(
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine all_emittable_priced_loop(
@@ -3187,8 +3307,9 @@ machine all_emittable_priced_loop(
     order_index: u64
 ) -> bool8
     requires class_count <= classes.length && order_index <= order.length
-    terminates by order.length - order_index {
-    transition order_index < order.length {
+    terminates by order.length - order_index
+{
+    let outcome: bool8 = match order_index < order.length {
         true -> {
             let class_index: u64 = order[order_index] as u64;
             match class_index < class_count && class_index < classes.length {
@@ -3203,7 +3324,8 @@ machine all_emittable_priced_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine all_roots_ready_loop(
@@ -3213,8 +3335,9 @@ machine all_roots_ready_loop(
     root_index: u64
 ) -> bool8
     requires class_count <= costs.length && root_index <= roots.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: bool8 = match root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
             match root_class < class_count && root_class < costs.length && costs[root_class].ready {
@@ -3223,7 +3346,8 @@ machine all_roots_ready_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine reset_sharing_arrays_loop(
@@ -3234,8 +3358,9 @@ machine reset_sharing_arrays_loop(
 )
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires class_index <= 128u64
-    terminates by 128u64 - class_index {
-    transition class_index < 128u64 {
+    terminates by 128u64 - class_index
+{
+    match class_index < 128u64 {
         true -> {
             reachable_bool[class_index] = false;
             shared_bool[class_index] = false;
@@ -3243,7 +3368,7 @@ machine reset_sharing_arrays_loop(
             reset_sharing_arrays_loop(reachable_bool, shared_bool, last_parent, class_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_roots_bool_loop(
@@ -3253,8 +3378,9 @@ machine mark_roots_bool_loop(
     root_index: u64
 )
     requires class_count <= 128u64 && target.length == 128u64 && root_index <= roots.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    match root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
             match root_class < class_count && root_class < 128u64 {
@@ -3266,7 +3392,7 @@ machine mark_roots_bool_loop(
             mark_roots_bool_loop(roots, class_count, target, root_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine node_children_all_ready(
@@ -3274,7 +3400,8 @@ machine node_children_all_ready(
     class_count: u64,
     tree: @[|dp|::ClassCost]
 ) -> bool8
-    requires class_count <= tree.length {
+    requires class_count <= tree.length
+{
     let ok0: bool8 = node.arity < 1u8 || ((node.c0 as u64) < class_count && tree[node.c0 as u64].ready);
     let ok1: bool8 = node.arity < 2u8 || ((node.c1 as u64) < class_count && tree[node.c1 as u64].ready);
     let ok2: bool8 = node.arity < 3u8 || ((node.c2 as u64) < class_count && tree[node.c2 as u64].ready);
@@ -3289,7 +3416,8 @@ machine mark_child_edge_sharing(
     shared_bool: @mutable [bool8],
     last_parent: @mutable [u64]
 )
-    requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64 {
+    requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
+{
     match child_class < class_count {
         true ->
             match last_parent[child_class] != parent_class {
@@ -3306,7 +3434,7 @@ machine mark_child_edge_sharing(
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 machine mark_realizable_alts_loop(
@@ -3325,8 +3453,9 @@ machine mark_realizable_alts_loop(
     requires class_count <= 128u64 && class_count <= tree.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires offset <= span_len
-    terminates by span_len - offset {
-    transition offset < span_len {
+    terminates by span_len - offset
+{
+    match offset < span_len {
         true ->
             match span_start <= nodes.length && offset < nodes.length - span_start && span_start <= can_emit.length && offset < can_emit.length - span_start {
                 true -> {
@@ -3372,7 +3501,7 @@ machine mark_realizable_alts_loop(
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 machine mark_reachable_shared_reverse(
@@ -3390,8 +3519,9 @@ machine mark_reachable_shared_reverse(
     requires class_count <= 128u64 && class_count <= classes.length && class_count <= tree.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires remaining <= order.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let next_rem: u64 = remaining - 1u64;
             let parent_class: u64 = order[next_rem] as u64;
@@ -3417,7 +3547,7 @@ machine mark_reachable_shared_reverse(
             mark_reachable_shared_reverse(order, class_count, classes, nodes, can_emit, tree, reachable_bool, shared_bool, last_parent, next_rem)
         },
         false -> {}
-    }
+    };
 }
 
 machine has_paid_shared_class(
@@ -3429,8 +3559,9 @@ machine has_paid_shared_class(
 ) -> bool8
     requires class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= tree.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: bool8 = match class_index < class_count {
         true -> {
             let hit: bool8 = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
             match hit {
@@ -3439,7 +3570,8 @@ machine has_paid_shared_class(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine bool_flags_to_shared_u64(
@@ -3449,8 +3581,9 @@ machine bool_flags_to_shared_u64(
     class_index: u64
 )
     requires count <= flags.length && count <= out_u64.length && class_index <= count
-    terminates by count - class_index {
-    transition class_index < count {
+    terminates by count - class_index
+{
+    match class_index < count {
         true -> {
             out_u64[class_index] = match flags[class_index] {
                 true -> 2u64,
@@ -3459,7 +3592,7 @@ machine bool_flags_to_shared_u64(
             bool_flags_to_shared_u64(flags, out_u64, count, class_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_bool_slice(
@@ -3467,14 +3600,15 @@ machine clear_bool_slice(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = false;
             clear_bool_slice(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine schedule_multi_roots_loop(
@@ -3489,8 +3623,9 @@ machine schedule_multi_roots_loop(
 ) -> u64
     requires root_index <= roots.length && out_len <= out_sched.length
     ensures result <= out_sched.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: u64 = match root_index < roots.length {
         true -> {
             let added: u64 = |dp|::schedule_root(nodes, costs, roots[root_index], emitted, stack, @mutable out_sched[out_len..]);
             let next_len: u64 = match added <= out_sched.length - out_len {
@@ -3500,7 +3635,8 @@ machine schedule_multi_roots_loop(
             schedule_multi_roots_loop(roots, nodes, costs, emitted, stack, out_sched, next_len, root_index + 1u64)
         },
         false -> out_len
-    }
+    };
+    outcome
 }
 
 machine analyze_winner_schedule_loop(
@@ -3517,8 +3653,9 @@ machine analyze_winner_schedule_loop(
     requires sched_len <= sched.length && class_count <= 128u64 && class_count <= winner.length
     requires reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index {
-    transition pos_index < sched_len {
+    terminates by sched_len - pos_index
+{
+    match pos_index < sched_len {
         true -> {
             let parent_class: u64 = sched[pos_index] as u64;
             match parent_class < class_count && parent_class < 128u64 && parent_class < winner.length && winner[parent_class].ready {
@@ -3591,7 +3728,7 @@ machine analyze_winner_schedule_loop(
             analyze_winner_schedule_loop(sched, sched_len, class_count, nodes, winner, reachable_bool, shared_bool, last_parent, pos_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine sched_has_private_work(
@@ -3604,8 +3741,9 @@ machine sched_has_private_work(
 ) -> bool8
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index {
-    transition pos_index < sched_len {
+    terminates by sched_len - pos_index
+{
+    let outcome: bool8 = match pos_index < sched_len {
         true -> {
             let class_idx: u64 = sched[pos_index] as u64;
             match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && !shared_bool[class_idx] && winner[class_idx].ready
@@ -3615,7 +3753,8 @@ machine sched_has_private_work(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine sched_has_nonroot_shared_work(
@@ -3629,8 +3768,9 @@ machine sched_has_nonroot_shared_work(
 ) -> bool8
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
-    terminates by sched_len - pos_index {
-    transition pos_index < sched_len {
+    terminates by sched_len - pos_index
+{
+    let outcome: bool8 = match pos_index < sched_len {
         true -> {
             let class_idx: u64 = sched[pos_index] as u64;
             match class_idx < class_count && class_idx < 128u64 && class_idx < winner.length && shared_bool[class_idx] && !is_root[class_idx]
@@ -3640,7 +3780,8 @@ machine sched_has_nonroot_shared_work(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine exact_matches_winner_loop(
@@ -3652,8 +3793,9 @@ machine exact_matches_winner_loop(
 ) -> bool8
     requires class_count <= 128u64 && selected_has.length == 128u64 && selected_node.length == 128u64 && class_count <= winner.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: bool8 = match class_index < class_count {
         true -> {
             let matches: bool8 = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);
             match !matches {
@@ -3662,7 +3804,8 @@ machine exact_matches_winner_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `dp_extract.rs::solve_roots_for_bytes` 1:1.
@@ -3681,8 +3824,9 @@ public machine solve_roots_for_bytes(
     out_winner: @mutable [|dp|::ClassCost]
 ) -> BytesSolveResult
     reaches |vm|::OsPageMemory
-    requires out_winner.length == 128u64 {
-    match alloc_bytessolvedynbufs() {
+    requires out_winner.length == 128u64
+{
+    let selected_outcome: BytesSolveResult = match alloc_bytessolvedynbufs() {
         BytesSolveDynAlloc::Failed ->
             BytesSolveResult {
                 ok: false,
@@ -3750,7 +3894,8 @@ public machine solve_roots_for_bytes(
             release_bytessolvedynbufs(move bs_bufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine solve_roots_for_bytes_with_bufs(
@@ -3785,7 +3930,8 @@ machine solve_roots_for_bytes_with_bufs(
     requires ws_marks.length == 128u64 && ws_shared_u64.length == 128u64 && ws_reachable_bool.length == 128u64
     requires ws_shared_bool.length == 128u64 && ws_last_parent.length == 128u64 && ws_avail_u64.length == 128u64
     requires ws_emitted.length == 128u64 && ws_stack.length == 256u64 && ws_sched.length == 128u64
-    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64 {
+    requires ws_selected_has.length == 128u64 && ws_selected_node.length == 128u64
+{
     let exact_enabled: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) == true;
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,
@@ -3795,7 +3941,8 @@ machine solve_roots_for_bytes_with_bufs(
         winner_bytes: 0u64,
         winner_cycles: 0u64
     };
-    match class_count > 128u64 || class_count > classes.length || nodes.length > can_emit.length || nodes.length > has_price.length || nodes.length > prices.length {
+    let outcome: BytesSolveResult = match class_count > 128u64 || class_count > classes.length || nodes.length > can_emit.length || nodes.length > has_price.length
+            || nodes.length > prices.length {
         true -> fail,
         false -> {
             let empty_u64: [u64; 1] = [0u64];
@@ -4296,5 +4443,6 @@ machine solve_roots_for_bytes_with_bufs(
                 }
             }
         }
-    }
+    };
+    outcome
 }

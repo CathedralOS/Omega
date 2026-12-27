@@ -22,10 +22,10 @@ machine touch(
 machine main()
     crashes? Trap
 {
-    transition trial() == 6u8 {
+    match trial() == 6u8 {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {
     }
     machine bad()

@@ -18,7 +18,7 @@ public machine flag(
     field: |records|::NamedField,
     parent: |storage|::PathKey
 ) -> Selection {
-    match field {
+    let outcome: Selection = match field {
         |records|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Scalar { value as scalar } ->
@@ -31,7 +31,8 @@ public machine flag(
                 _ -> Selection::Invalid
             },
         _ -> Selection::Invalid
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -40,13 +41,13 @@ public machine select(
     types: @[|records|::StructuralRow],
     receiver: u64
 ) -> Selection {
-    transition |records|::find_field(semantic, identities, types, receiver, "tests") {
+    let outcome: Selection = match |records|::find_field(semantic, identities, types, receiver, "tests") {
         |records|::NamedField::Absent -> Selection::Absent,
         |records|::NamedField::Found { value as tests } ->
             match tests.field_type {
                 |fields|::FieldType::Structural { type_id } -> {
                     let disabled: |records|::NamedField = |records|::find_field(semantic, identities, types, type_id, "disabled");
-                    transition {
+                    match {
                         disabled in |records|::NamedField::Absent -> Selection::Absent,
                         tests.header.identity == 0 -> Selection::Invalid,
                         _ -> flag(disabled, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, tests.header.identity as u64))
@@ -55,7 +56,8 @@ public machine select(
                 _ -> Selection::Invalid
             },
         _ -> Selection::Invalid
-    }
+    };
+    outcome
 }
 
 public data Setting [copy] {
@@ -69,16 +71,17 @@ public machine read(
     root: u64,
     selected: Selection
 ) -> Setting {
-    transition selected {
+    let outcome: Setting = match selected {
         Selection::Invalid -> Setting::Invalid,
         Selection::Absent -> Setting::Clear,
         Selection::Declared { path } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
-            transition {
+            match {
                 !cell.found || !|arguments|::boolean(cell.val) -> Setting::Invalid,
                 cell.val.lo == 0 -> Setting::Clear,
                 _ -> Setting::Set
             }
         }
-    }
+    };
+    outcome
 }

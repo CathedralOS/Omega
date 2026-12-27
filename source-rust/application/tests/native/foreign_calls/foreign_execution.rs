@@ -12,7 +12,7 @@ use std::process::Command;
 
 const PROGRAM: &str = r#"use {renderer}/main.omg as renderer;
 machine main() crashes? Trap {
-    transition |renderer|::current() > 0i32 { true -> done(), _ -> fail() }
+    match |renderer|::current() > 0i32 { true -> done(), _ -> fail() };
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
 }"#;

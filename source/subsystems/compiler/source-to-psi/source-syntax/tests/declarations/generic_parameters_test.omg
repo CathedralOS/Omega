@@ -17,8 +17,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine check(
 
 public machine test_generic_declarations_own_distinct_ranges()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -87,7 +89,8 @@ public machine test_generic_declarations_own_distinct_ranges()
 
 public machine test_trait_and_machine_parameter_kinds()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -122,7 +125,8 @@ public machine test_trait_and_machine_parameter_kinds()
 
 public machine test_generic_errors_rewind_every_declaration()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -149,7 +153,8 @@ public machine test_generic_errors_rewind_every_declaration()
 
 public machine test_trait_relations_keep_domain_names_order_and_result_sort()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -191,7 +196,8 @@ public machine test_trait_relations_keep_domain_names_order_and_result_sort()
 
 public machine test_relation_family_ordinals_include_named_domains()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -218,7 +224,8 @@ public machine test_relation_family_ordinals_include_named_domains()
 
 public machine test_invalid_relation_shapes_rewind_the_file_pages()
     satisfies GenericParameterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

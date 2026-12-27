@@ -34,8 +34,9 @@ machine check_cohort_machine_ids_strictly_ascending_loop(
     scan_index: u64
 ) -> bool8
     requires scan_index <= cohort_functions.length
-    terminates by cohort_functions.length - scan_index {
-    transition scan_index < cohort_functions.length {
+    terminates by cohort_functions.length - scan_index
+{
+    let outcome: bool8 = match scan_index < cohort_functions.length {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -46,7 +47,8 @@ machine check_cohort_machine_ids_strictly_ascending_loop(
                 false -> check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, scan_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_cohort_machine_ids_loop(
@@ -56,14 +58,15 @@ machine copy_cohort_machine_ids_loop(
 )
     requires cohort_functions.length <= scratch.length
     requires scan_index <= cohort_functions.length
-    terminates by cohort_functions.length - scan_index {
-    transition scan_index < cohort_functions.length {
+    terminates by cohort_functions.length - scan_index
+{
+    match scan_index < cohort_functions.length {
         true -> {
             scratch[scan_index] = cohort_functions[scan_index].machine_id;
             copy_cohort_machine_ids_loop(cohort_functions, scratch, scan_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine sift_down_machine_ids(
@@ -72,9 +75,10 @@ machine sift_down_machine_ids(
     root_index: u64
 )
     requires heap_len <= scratch.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -88,7 +92,7 @@ machine sift_down_machine_ids(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index] < scratch[largest_child] {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index] < scratch[largest_child] {
                 true -> {
                     let temporary: u64 = scratch[root_index];
                     scratch[root_index] = scratch[largest_child];
@@ -99,7 +103,7 @@ machine sift_down_machine_ids(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_machine_ids_heap(
@@ -108,15 +112,16 @@ machine build_machine_ids_heap(
     remaining: u64
 )
     requires machine_count <= scratch.length && remaining <= machine_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_machine_ids(scratch, machine_count, node_index);
             build_machine_ids_heap(scratch, machine_count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_machine_ids_heap(
@@ -124,8 +129,9 @@ machine extract_machine_ids_heap(
     heap_len: u64
 )
     requires heap_len <= scratch.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_id: u64 = scratch[0u64];
@@ -135,21 +141,22 @@ machine extract_machine_ids_heap(
             extract_machine_ids_heap(scratch, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_machine_ids_heapsort(
     scratch: @mutable [u64],
     machine_count: u64
 )
-    requires machine_count <= scratch.length {
+    requires machine_count <= scratch.length
+{
     match machine_count <= 1u64 {
         true -> {},
         false -> {
             build_machine_ids_heap(scratch, machine_count, machine_count / 2u64);
             extract_machine_ids_heap(scratch, machine_count)
         }
-    }
+    };
 }
 
 machine check_sorted_machine_ids_unique_loop(
@@ -159,8 +166,9 @@ machine check_sorted_machine_ids_unique_loop(
 ) -> bool8
     requires machine_count <= scratch.length
     requires scan_index <= machine_count
-    terminates by machine_count - scan_index {
-    transition scan_index < machine_count {
+    terminates by machine_count - scan_index
+{
+    let outcome: bool8 = match scan_index < machine_count {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -171,14 +179,15 @@ machine check_sorted_machine_ids_unique_loop(
                 false -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_cohort_machine_ids(
     cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
     scratch: @mutable [u64]
 ) -> u8 {
-    match cohort_functions.length > scratch.length {
+    let outcome: u8 = match cohort_functions.length > scratch.length {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
         false ->
             match check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, 0u64) {
@@ -197,7 +206,8 @@ public machine validate_cohort_machine_ids(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine cohort_has_borrow_at_loop(
@@ -205,15 +215,17 @@ machine cohort_has_borrow_at_loop(
     scan_index: u64
 ) -> bool8
     requires scan_index <= cohort_nodes.length
-    terminates by cohort_nodes.length - scan_index {
-    transition scan_index < cohort_nodes.length {
+    terminates by cohort_nodes.length - scan_index
+{
+    let outcome: bool8 = match scan_index < cohort_nodes.length {
         true ->
             match cohort_nodes[scan_index].operation_kind == |flow_ops|::OPERATION_BORROW_AT {
                 true -> true,
                 false -> cohort_has_borrow_at_loop(cohort_nodes, scan_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine cohort_tracks_native_address_effects(
@@ -235,8 +247,9 @@ machine are_place_declarations_non_decreasing_loop(
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
     requires scan_index <= declaration_count
-    terminates by declaration_count - scan_index {
-    transition scan_index < declaration_count {
+    terminates by declaration_count - scan_index
+{
+    let outcome: bool8 = match scan_index < declaration_count {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -247,7 +260,8 @@ machine are_place_declarations_non_decreasing_loop(
                 false -> are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, scan_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_place_declarations_loop(
@@ -261,14 +275,15 @@ machine copy_place_declarations_loop(
     requires declaration_count <= declarations.length - offset
     requires declaration_count <= scratch.length
     requires scan_index <= declaration_count
-    terminates by declaration_count - scan_index {
-    transition scan_index < declaration_count {
+    terminates by declaration_count - scan_index
+{
+    match scan_index < declaration_count {
         true -> {
             scratch[scan_index] = declarations[offset + scan_index];
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, scan_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine sift_down_place_declarations(
@@ -277,9 +292,10 @@ machine sift_down_place_declarations(
     root_index: u64
 )
     requires heap_len <= scratch.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -293,7 +309,7 @@ machine sift_down_place_declarations(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index].place_id < scratch[largest_child].place_id {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index].place_id < scratch[largest_child].place_id {
                 true -> {
                     let temporary: |flow_ops|::StructuralPlaceDeclarationRow = scratch[root_index];
                     scratch[root_index] = scratch[largest_child];
@@ -304,7 +320,7 @@ machine sift_down_place_declarations(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_place_declarations_heap(
@@ -313,15 +329,16 @@ machine build_place_declarations_heap(
     remaining: u64
 )
     requires declaration_count <= scratch.length && remaining <= declaration_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_place_declarations(scratch, declaration_count, node_index);
             build_place_declarations_heap(scratch, declaration_count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_place_declarations_heap(
@@ -329,8 +346,9 @@ machine extract_place_declarations_heap(
     heap_len: u64
 )
     requires heap_len <= scratch.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch[0u64];
@@ -340,21 +358,22 @@ machine extract_place_declarations_heap(
             extract_place_declarations_heap(scratch, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_place_declarations_heapsort(
     scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_count: u64
 )
-    requires declaration_count <= scratch.length {
+    requires declaration_count <= scratch.length
+{
     match declaration_count <= 1u64 {
         true -> {},
         false -> {
             build_place_declarations_heap(scratch, declaration_count, declaration_count / 2u64);
             extract_place_declarations_heap(scratch, declaration_count)
         }
-    }
+    };
 }
 
 public machine prepare_place_declarations_lookup(
@@ -365,8 +384,9 @@ public machine prepare_place_declarations_lookup(
 ) -> bool8
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= scratch.length {
-    match are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, 0u64) {
+    requires declaration_count <= scratch.length
+{
+    let outcome: bool8 = match are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, 0u64) {
         true -> false,
         false -> {
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, 0u64);
@@ -378,7 +398,8 @@ public machine prepare_place_declarations_lookup(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine empty_place_declaration(
@@ -404,8 +425,9 @@ machine read_declaration_entry(
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
     requires declaration_count <= scratch.length
-    requires entry_index < declaration_count {
-    match use_sorted_scratch {
+    requires entry_index < declaration_count
+{
+    transition use_sorted_scratch {
         true -> scratch[entry_index],
         false -> declarations[offset + entry_index]
     }
@@ -426,8 +448,9 @@ machine lookup_unique_place_declaration_binary_loop(
     requires declaration_count <= scratch.length
     requires low_index <= declaration_count
     requires remaining_span <= declaration_count - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: PlaceDeclarationLookupResult = match remaining_span == 0u64 {
         true -> PlaceDeclarationLookupResult {
                 found: false,
                 duplicate_detected: false,
@@ -435,7 +458,7 @@ machine lookup_unique_place_declaration_binary_loop(
             },
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < declaration_count - low_index {
+            match half_span < remaining_span && half_span < declaration_count - low_index {
                 false -> PlaceDeclarationLookupResult {
                         found: false,
                         duplicate_detected: false,
@@ -481,7 +504,7 @@ machine lookup_unique_place_declaration_binary_loop(
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= declaration_count && next_span <= declaration_count - next_low && next_span < remaining_span {
+                                    match next_low <= declaration_count && next_span <= declaration_count - next_low && next_span < remaining_span {
                                         true ->
                                             lookup_unique_place_declaration_binary_loop(
                                                 declarations,
@@ -517,7 +540,8 @@ machine lookup_unique_place_declaration_binary_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_unique_place_declaration(
@@ -530,7 +554,8 @@ public machine lookup_unique_place_declaration(
 ) -> PlaceDeclarationLookupResult
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= scratch.length {
+    requires declaration_count <= scratch.length
+{
     lookup_unique_place_declaration_binary_loop(declarations, offset, declaration_count, scratch, use_sorted_scratch, target_place_id, 0u64, declaration_count)
 }
 
@@ -545,15 +570,17 @@ machine has_registered_place_linear_loop(
 ) -> bool8
     requires output.place_count <= output.places.length
     requires scan_index <= output.place_count
-    terminates by output.place_count - scan_index {
-    transition scan_index < output.place_count {
+    terminates by output.place_count - scan_index
+{
+    let outcome: bool8 = match scan_index < output.place_count {
         true ->
             match output.places[scan_index].place_id == target_place_id {
                 true -> true,
                 false -> has_registered_place_linear_loop(output, target_place_id, scan_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine append_registered_place(
@@ -587,8 +614,9 @@ machine append_registered_place(
         && output.storage_derivation_count <= output.storage_derivations.length
         && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires output.place_count <= output.places.length
-    ensures output.place_count <= output.places.length {
-    match has_registered_place_linear_loop(output, place_id, 0u64) {
+    ensures output.place_count <= output.places.length
+{
+    let outcome: u8 = match has_registered_place_linear_loop(output, place_id, 0u64) {
         true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_REGISTRATION,
         false ->
             match output.place_count < output.places.length {
@@ -609,13 +637,14 @@ machine append_registered_place(
                 },
                 false -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_failure_status(
     lookup: PlaceDeclarationLookupResult
 ) -> u8 {
-    match lookup.duplicate_detected {
+    transition lookup.duplicate_detected {
         true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_DECLARATION,
         false -> |flow_ops|::ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION
     }
@@ -664,8 +693,9 @@ machine register_function_parameters_loop(
     requires parameter_count <= function_parameters.length - parameter_offset
     requires scan_index <= parameter_count
     ensures output.place_count <= output.places.length
-    terminates by parameter_count - scan_index {
-    transition scan_index < parameter_count {
+    terminates by parameter_count - scan_index
+{
+    let outcome: u8 = match scan_index < parameter_count {
         true -> {
             let parameter: |flow_ops|::StructuralParameterRow = function_parameters[parameter_offset + scan_index];
             let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
@@ -715,7 +745,8 @@ machine register_function_parameters_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 // Pass 2: Block structural parameters for a single block.
@@ -762,8 +793,9 @@ machine register_single_block_parameters_loop(
     requires parameter_count <= block_parameters.length - parameter_offset
     requires scan_index <= parameter_count
     ensures output.place_count <= output.places.length
-    terminates by parameter_count - scan_index {
-    transition scan_index < parameter_count {
+    terminates by parameter_count - scan_index
+{
+    let outcome: u8 = match scan_index < parameter_count {
         true -> {
             let parameter: |flow_ops|::StructuralParameterRow = block_parameters[parameter_offset + scan_index];
             let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
@@ -815,7 +847,8 @@ machine register_single_block_parameters_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 // Pass 3 & Pass 4: Single node place registration helper (no mutable join).
@@ -854,10 +887,11 @@ machine register_single_node_place(
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
     requires declaration_count <= scratch.length
-    ensures output.place_count <= output.places.length {
+    ensures output.place_count <= output.places.length
+{
     let is_byte_literal: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL;
     let is_trivial_local: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL;
-    match is_byte_literal || is_trivial_local {
+    let outcome: u8 = match is_byte_literal || is_trivial_local {
         true -> {
             let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
                 declarations,
@@ -921,7 +955,8 @@ machine register_single_node_place(
                 },
                 false -> |flow_ops|::ADAPT_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 machine register_single_block_node_places_loop(
@@ -966,8 +1001,9 @@ machine register_single_block_node_places_loop(
     requires node_count <= nodes.length - node_offset
     requires scan_index <= node_count
     ensures output.place_count <= output.places.length
-    terminates by node_count - scan_index {
-    transition scan_index < node_count {
+    terminates by node_count - scan_index
+{
+    let outcome: u8 = match scan_index < node_count {
         true -> {
             let node: |flow_ops|::UnitNodeInputRow = nodes[node_offset + scan_index];
             let node_status: u8 = register_single_node_place(output, declarations, declaration_offset, declaration_count, scratch, use_sorted_scratch, node);
@@ -989,7 +1025,8 @@ machine register_single_block_node_places_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine register_blocks_places_loop(
@@ -1038,8 +1075,9 @@ machine register_blocks_places_loop(
     blocks.length - block_offset
     requires scan_index <= block_count
     ensures output.place_count <= output.places.length
-    terminates by block_count - scan_index {
-    transition scan_index < block_count {
+    terminates by block_count - scan_index
+{
+    let outcome: u8 = match scan_index < block_count {
         true -> {
             let block_row: |flow_ops|::BlockSummaryInputRow = blocks[block_offset + scan_index];
             match block_row.structural_parameter_offset <= block_parameters.length && block_row.structural_parameter_count <= block_parameters.length - block_row.structural_parameter_offset
@@ -1098,7 +1136,8 @@ machine register_blocks_places_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 // Pass 5: Remaining `TrivialAffineLocal` declarations in `structural_places`.
@@ -1137,8 +1176,9 @@ machine register_remaining_trivial_affine_locals_loop(
     requires declaration_count <= declarations.length - declaration_offset
     requires scan_index <= declaration_count
     ensures output.place_count <= output.places.length
-    terminates by declaration_count - scan_index {
-    transition scan_index < declaration_count {
+    terminates by declaration_count - scan_index
+{
+    let outcome: u8 = match scan_index < declaration_count {
         true -> {
             let declaration: |flow_ops|::StructuralPlaceDeclarationRow = declarations[declaration_offset + scan_index];
             match has_registered_place_linear_loop(output, declaration.place_id, 0u64) {
@@ -1179,7 +1219,8 @@ machine register_remaining_trivial_affine_locals_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine are_registered_places_sorted_loop(
@@ -1188,8 +1229,9 @@ machine are_registered_places_sorted_loop(
 ) -> bool8
     requires output.place_count <= output.places.length
     requires scan_index <= output.place_count
-    terminates by output.place_count - scan_index {
-    transition scan_index < output.place_count {
+    terminates by output.place_count - scan_index
+{
+    let outcome: bool8 = match scan_index < output.place_count {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -1200,7 +1242,8 @@ machine are_registered_places_sorted_loop(
                 false -> are_registered_places_sorted_loop(output, scan_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_registered_places(
@@ -1209,9 +1252,10 @@ machine sift_down_registered_places(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -1225,7 +1269,7 @@ machine sift_down_registered_places(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].place_id < rows[largest_child].place_id {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].place_id < rows[largest_child].place_id {
                 true -> {
                     let temporary: |flow_ops|::DescriptorPlaceRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
@@ -1236,7 +1280,7 @@ machine sift_down_registered_places(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_registered_places_heap(
@@ -1245,15 +1289,16 @@ machine build_registered_places_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_registered_places(rows, count, node_index);
             build_registered_places_heap(rows, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_registered_places_heap(
@@ -1261,8 +1306,9 @@ machine extract_registered_places_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_place: |flow_ops|::DescriptorPlaceRow = rows[0u64];
@@ -1272,7 +1318,7 @@ machine extract_registered_places_heap(
             extract_registered_places_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_registered_places_heapsort(
@@ -1285,7 +1331,7 @@ machine sort_registered_places_heapsort(
             build_registered_places_heap(rows, count, count / 2u64);
             extract_registered_places_heap(rows, count)
         }
-    }
+    };
 }
 
 public machine register_unit_structural_places(
@@ -1327,8 +1373,9 @@ public machine register_unit_structural_places(
         && output.storage_derivation_count <= output.storage_derivations.length
         && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires output.place_count <= output.places.length
-    ensures output.place_count <= output.places.length {
-    match declaration_count > scratch.length || declaration_offset > declarations.length || declaration_count > declarations.length - declaration_offset
+    ensures output.place_count <= output.places.length
+{
+    let outcome: u8 = match declaration_count > scratch.length || declaration_offset > declarations.length || declaration_count > declarations.length - declaration_offset
             || parameter_offset > function_parameters.length || parameter_count > function_parameters.length - parameter_offset || block_offset > blocks.length
             || block_count > blocks.length - block_offset {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
@@ -1391,7 +1438,8 @@ public machine register_unit_structural_places(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1404,8 +1452,9 @@ machine are_index_literals_sorted_loop(
 ) -> bool8
     requires output.index_literal_count <= output.index_literals.length
     requires scan_index <= output.index_literal_count
-    terminates by output.index_literal_count - scan_index {
-    transition scan_index < output.index_literal_count {
+    terminates by output.index_literal_count - scan_index
+{
+    let outcome: bool8 = match scan_index < output.index_literal_count {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -1416,7 +1465,8 @@ machine are_index_literals_sorted_loop(
                 false -> are_index_literals_sorted_loop(output, scan_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_index_literals(
@@ -1425,9 +1475,10 @@ machine sift_down_index_literals(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -1441,7 +1492,7 @@ machine sift_down_index_literals(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].value_id < rows[largest_child].value_id {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].value_id < rows[largest_child].value_id {
                 true -> {
                     let temporary: |flow_ops|::UnsignedIndexLiteralRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
@@ -1452,7 +1503,7 @@ machine sift_down_index_literals(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_index_literals_heap(
@@ -1461,15 +1512,16 @@ machine build_index_literals_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_index_literals(rows, count, node_index);
             build_index_literals_heap(rows, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_index_literals_heap(
@@ -1477,8 +1529,9 @@ machine extract_index_literals_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_literal: |flow_ops|::UnsignedIndexLiteralRow = rows[0u64];
@@ -1488,7 +1541,7 @@ machine extract_index_literals_heap(
             extract_index_literals_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_index_literals_heapsort(
@@ -1501,7 +1554,7 @@ machine sort_index_literals_heapsort(
             build_index_literals_heap(rows, count, count / 2u64);
             extract_index_literals_heap(rows, count)
         }
-    }
+    };
 }
 
 machine check_sorted_index_literals_unique_loop(
@@ -1510,8 +1563,9 @@ machine check_sorted_index_literals_unique_loop(
 ) -> bool8
     requires output.index_literal_count <= output.index_literals.length
     requires scan_index <= output.index_literal_count
-    terminates by output.index_literal_count - scan_index {
-    transition scan_index < output.index_literal_count {
+    terminates by output.index_literal_count - scan_index
+{
+    let outcome: bool8 = match scan_index < output.index_literal_count {
         true ->
             match scan_index > 0u64 {
                 true ->
@@ -1522,7 +1576,8 @@ machine check_sorted_index_literals_unique_loop(
                 false -> check_sorted_index_literals_unique_loop(output, scan_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine finish_index_literals(
@@ -1551,17 +1606,19 @@ public machine finish_index_literals(
         && output.storage_derivation_count <= output.storage_derivations.length
         && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires output.index_literal_count <= output.index_literals.length
-    ensures output.index_literal_count <= output.index_literals.length {
+    ensures output.index_literal_count <= output.index_literals.length
+{
     match output.index_literal_count > 1u64 && !are_index_literals_sorted_loop(output, 0u64) {
         true -> {
             sort_index_literals_heapsort(@mutable output.index_literals[0u64..output.index_literal_count]);
         },
         false -> {}
     };
-    match check_sorted_index_literals_unique_loop(output, 0u64) {
+    let outcome: u8 = match check_sorted_index_literals_unique_loop(output, 0u64) {
         true -> |flow_ops|::ADAPT_STATUS_OK,
         false -> |flow_ops|::ADAPT_STATUS_DUPLICATE_INDEX_LITERAL
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1621,8 +1678,9 @@ machine adapt_single_block_nodes_loop(
     ensures output.index_literal_count <= output.index_literals.length
     ensures output.storage_derivation_count <= output.storage_derivations.length
     ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
-    terminates by node_count - scan_index {
-    transition scan_index < node_count {
+    terminates by node_count - scan_index
+{
+    let outcome: u8 = match scan_index < node_count {
         true -> {
             let node: |flow_ops|::UnitNodeInputRow = nodes[node_offset + scan_index];
             let step_status: u8 = |flow_ops|::adapt_operation_flow_step(
@@ -1680,7 +1738,8 @@ machine adapt_single_block_nodes_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine adapt_function_blocks_loop(
@@ -1731,8 +1790,9 @@ machine adapt_function_blocks_loop(
     requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires scan_index <= function_blocks.length
     ensures output.index_literal_count <= output.index_literals.length
-    terminates by function_blocks.length - scan_index {
-    transition scan_index < function_blocks.length {
+    terminates by function_blocks.length - scan_index
+{
+    let outcome: u8 = match scan_index < function_blocks.length {
         true -> {
             let block_row: |flow_ops|::BlockSummaryInputRow = function_blocks[scan_index];
             match block_row.node_offset <= nodes.length && block_row.node_count <= nodes.length - block_row.node_offset {
@@ -1795,7 +1855,8 @@ machine adapt_function_blocks_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 public machine adapt_function_unit(
@@ -1850,7 +1911,7 @@ public machine adapt_function_unit(
         block_structural_parameters,
         nodes
     );
-    match place_status != |flow_ops|::ADAPT_STATUS_OK {
+    let outcome: u8 = match place_status != |flow_ops|::ADAPT_STATUS_OK {
         true -> {
             output.status = place_status;
             place_status
@@ -1892,7 +1953,8 @@ public machine adapt_function_unit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine adapt_cohort_units_loop(
@@ -1924,8 +1986,9 @@ machine adapt_cohort_units_loop(
     requires cohort_functions.length == function_slices.length
     requires cohort_functions.length <= outputs.length
     requires scan_index <= cohort_functions.length
-    terminates by cohort_functions.length - scan_index {
-    transition scan_index < cohort_functions.length {
+    terminates by cohort_functions.length - scan_index
+{
+    let outcome: u8 = match scan_index < cohort_functions.length {
         true -> {
             let slice_row: CohortFunctionSliceRow = function_slices[scan_index];
             match slice_row.structural_place_offset <= all_place_declarations.length && slice_row.structural_place_count <= all_place_declarations.length - slice_row.structural_place_offset
@@ -1995,7 +2058,8 @@ machine adapt_cohort_units_loop(
             }
         },
         false -> |flow_ops|::ADAPT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 public machine adapt_cohort_units(
@@ -2023,7 +2087,7 @@ public machine adapt_cohort_units(
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
 ) -> u8 {
-    match cohort_functions.length != function_slices.length || cohort_functions.length > outputs.length {
+    let outcome: u8 = match cohort_functions.length != function_slices.length || cohort_functions.length > outputs.length {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
         false -> {
             let cohort_status: u8 = validate_cohort_machine_ids(cohort_functions, machine_ids);
@@ -2060,5 +2124,6 @@ public machine adapt_cohort_units(
                 }
             }
         }
-    }
+    };
+    outcome
 }

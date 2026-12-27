@@ -99,7 +99,8 @@ machine min_u64(
     right: u64
 ) -> u64
     ensures result <= left
-    ensures result <= right {
+    ensures result <= right
+{
     transition (left < right) {
         true -> left,
         false -> right
@@ -116,8 +117,9 @@ machine fill_dense_missing_loop(
     slot_index: u64
 )
     requires slot_index <= dense.length
-    terminates by dense.length - slot_index {
-    transition (dense.length >= 4u64 && slot_index <= dense.length - 4u64) {
+    terminates by dense.length - slot_index
+{
+    match (dense.length >= 4u64 && slot_index <= dense.length - 4u64) {
         true -> {
             dense[slot_index] = MISSING_INDEX;
             dense[slot_index + 1u64] = MISSING_INDEX;
@@ -133,7 +135,7 @@ machine fill_dense_missing_loop(
                     fill_dense_missing_loop(dense, slot_index + 1u64)
                 }
             }
-    }
+    };
 }
 
 public machine init_dense_machine_slice(
@@ -151,8 +153,9 @@ machine lower_bound_overflow_slice(
     requires low <= high
     requires high <= overflow.length
     ensures result <= high
-    terminates by high - low {
-    match low < high {
+    terminates by high - low
+{
+    let outcome: u64 = match low < high {
         false -> low,
         true -> {
             let half: u64 = (high - low) / 2u64;
@@ -172,7 +175,8 @@ machine lower_bound_overflow_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_overflow_slice_right(
@@ -181,7 +185,8 @@ machine shift_overflow_slice_right(
     stop: u64
 )
     requires cursor < overflow.length
-    terminates by cursor {
+    terminates by cursor
+{
     match cursor > stop {
         false -> {},
         true -> {
@@ -189,7 +194,7 @@ machine shift_overflow_slice_right(
             overflow[cursor] = overflow[previous_index];
             shift_overflow_slice_right(overflow, previous_index, stop)
         }
-    }
+    };
 }
 
 public machine register_machine_slices(
@@ -199,7 +204,7 @@ public machine register_machine_slices(
     machine_id: u64,
     machine_index: u64
 ) -> MachineIndexState {
-    match machine_id == 0u64 {
+    let outcome: MachineIndexState = match machine_id == 0u64 {
         true -> state,
         false -> {
             let dense_slot: u64 = machine_id - 1u64;
@@ -246,7 +251,8 @@ public machine register_machine_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_machine_index_slices(
@@ -255,7 +261,7 @@ public machine lookup_machine_index_slices(
     overflow: @[OverflowMachineEntry],
     machine_id: u64
 ) -> u64 {
-    match machine_id == 0u64 {
+    let outcome: u64 = match machine_id == 0u64 {
         true -> MISSING_INDEX,
         false -> {
             let dense_slot: u64 = machine_id - 1u64;
@@ -276,7 +282,8 @@ public machine lookup_machine_index_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_pure_scalar_machine(
@@ -306,8 +313,9 @@ machine scan_structural_blocks_slice(
     requires block_count <= out_retires.length
     requires block_count <= struct_indices.length
     requires struct_count <= block_index
-    terminates by block_count - block_index {
-    match block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: StructuralScanSliceOutcome = match block_index < block_count {
         false -> StructuralScanSliceOutcome { struct_count: struct_count, all_have_ops: all_have_ops },
         true -> {
             let summary: BlockStructuralSummary = blocks[block_index];
@@ -322,7 +330,8 @@ machine scan_structural_blocks_slice(
                 false -> scan_structural_blocks_slice(blocks, block_index + 1u64, block_count, struct_indices, struct_count, out_retires, next_all_have_ops)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_nondominating_structural_matrix_slice(
@@ -335,8 +344,9 @@ machine any_nondominating_structural_matrix_slice(
 ) -> bool8
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
-    terminates by struct_count - scan_position {
-    match scan_position < struct_count {
+    terminates by struct_count - scan_position
+{
+    let outcome: bool8 = match scan_position < struct_count {
         false -> false,
         true -> {
             let other_index: u64 = struct_indices[scan_position];
@@ -368,7 +378,8 @@ machine any_nondominating_structural_matrix_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_retirement_matrix_loop(
@@ -382,7 +393,8 @@ machine resolve_retirement_matrix_loop(
     requires block_index <= block_count
     requires block_count <= out_retires.length
     requires struct_count <= struct_indices.length
-    terminates by block_count - block_index {
+    terminates by block_count - block_index
+{
     match block_index < block_count {
         false -> {},
         true -> {
@@ -401,7 +413,7 @@ machine resolve_retirement_matrix_loop(
             };
             resolve_retirement_matrix_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dominates_matrix)
         }
-    }
+    };
 }
 
 // Unbounded block retirement analysis using a flat row-major `block_count x block_count`
@@ -415,13 +427,14 @@ public machine compute_block_retires_structural_slices(
 ) -> StructuralRetirementSliceResult {
     let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
     let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
-    match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
+    let outcome: StructuralRetirementSliceResult = match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
         true -> StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: false },
         false -> {
             resolve_retirement_matrix_loop(0u64, bounded_count, out_retires, struct_indices_scratch, scan.struct_count, dominates_matrix);
             StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: true }
         }
-    }
+    };
+    outcome
 }
 
 machine any_nondominating_structural_mask_slice(
@@ -433,8 +446,9 @@ machine any_nondominating_structural_mask_slice(
 ) -> bool8
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
-    terminates by struct_count - scan_position {
-    match scan_position < struct_count {
+    terminates by struct_count - scan_position
+{
+    let outcome: bool8 = match scan_position < struct_count {
         false -> false,
         true -> {
             let other_index: u64 = struct_indices[scan_position];
@@ -446,7 +460,7 @@ machine any_nondominating_structural_mask_slice(
                         true -> {
                             let mask: u64 = dom_masks[other_index];
                             let bit: u64 = 1u64 << block_index;
-                            transition (mask & bit) == 0u64 {
+                            match (mask & bit) == 0u64 {
                                 true -> true,
                                 false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
                             }
@@ -454,7 +468,8 @@ machine any_nondominating_structural_mask_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_retirement_mask_loop(
@@ -468,7 +483,8 @@ machine resolve_retirement_mask_loop(
     requires block_index <= block_count
     requires block_count <= out_retires.length
     requires struct_count <= struct_indices.length
-    terminates by block_count - block_index {
+    terminates by block_count - block_index
+{
     match block_index < block_count {
         false -> {},
         true -> {
@@ -480,7 +496,7 @@ machine resolve_retirement_mask_loop(
             };
             resolve_retirement_mask_loop(block_index + 1u64, block_count, out_retires, struct_indices, struct_count, dom_masks)
         }
-    }
+    };
 }
 
 public machine compute_block_retires_structural_mask_slices(
@@ -492,13 +508,14 @@ public machine compute_block_retires_structural_mask_slices(
 ) -> StructuralRetirementSliceResult {
     let bounded_count: u64 = min_u64(min_u64(block_count, blocks.length), min_u64(struct_indices_scratch.length, out_retires.length));
     let scan: StructuralScanSliceOutcome = scan_structural_blocks_slice(blocks, 0u64, bounded_count, struct_indices_scratch, 0u64, out_retires, true);
-    match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
+    let outcome: StructuralRetirementSliceResult = match scan.struct_count == 0u64 || scan.all_have_ops || bounded_count <= 1u64 || scan.struct_count > struct_indices_scratch.length {
         true -> StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: false },
         false -> {
             resolve_retirement_mask_loop(0u64, bounded_count, out_retires, struct_indices_scratch, scan.struct_count, dom_masks);
             StructuralRetirementSliceResult { block_count: bounded_count, computed_dominators: true }
         }
-    }
+    };
+    outcome
 }
 
 machine obligation_flow(
@@ -534,7 +551,7 @@ machine eval_fast_u64_total_binop(
     left_value: u64,
     right_value: u64
 ) -> FastBinopOutcome {
-    match operation_kind == BINOP_WRAP_ADD {
+    let outcome: FastBinopOutcome = match operation_kind == BINOP_WRAP_ADD {
         true -> FastBinopOutcome {
                 flow: FLOW_ADVANCE,
                 value: wrap_add_u64(left_value, right_value)
@@ -559,7 +576,8 @@ machine eval_fast_u64_total_binop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_fast_u64_binop(
@@ -568,7 +586,7 @@ machine eval_fast_u64_binop(
     right_value: u64,
     has_obligation: bool8
 ) -> FastBinopOutcome {
-    match operation_kind == BINOP_EXACT_ADD {
+    let outcome: FastBinopOutcome = match operation_kind == BINOP_EXACT_ADD {
         true ->
             match left_value <= MISSING_INDEX - right_value {
                 true -> FastBinopOutcome { flow: FLOW_ADVANCE, value: left_value + right_value },
@@ -583,7 +601,8 @@ machine eval_fast_u64_binop(
                     },
                 false -> eval_fast_u64_total_binop(operation_kind, left_value, right_value)
             }
-    }
+    };
+    outcome
 }
 
 public machine execute_fast_u64_binop_slice(
@@ -596,7 +615,7 @@ public machine execute_fast_u64_binop_slice(
     has_obligation: bool8
 ) -> u64 {
     let slot_capacity: u64 = min_u64(present.length, values.length);
-    match destination_slot >= slot_capacity || left_slot >= slot_capacity || right_slot >= slot_capacity {
+    let selected_outcome: u64 = match destination_slot >= slot_capacity || left_slot >= slot_capacity || right_slot >= slot_capacity {
         true -> FLOW_FALLBACK,
         false ->
             match !present[left_slot] || !present[right_slot] {
@@ -613,7 +632,8 @@ public machine execute_fast_u64_binop_slice(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine eval_cmp(
@@ -621,12 +641,12 @@ machine eval_cmp(
     left: u64,
     right: u64
 ) -> bool8 {
-    transition (operation == CMP_EQ) {
+    let outcome: bool8 = match (operation == CMP_EQ) {
         true -> {
             left == right
         },
         false -> {
-            transition (operation == CMP_LT) {
+            match (operation == CMP_LT) {
                 true -> {
                     left < right
                 },
@@ -635,7 +655,8 @@ machine eval_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bool_to_u64(
@@ -656,8 +677,8 @@ public machine execute_fast_u64_cmp_slice(
     right_slot: u64
 ) -> u64 {
     let slot_capacity: u64 = min_u64(present.length, values.length);
-    transition (operation_kind != CMP_EQ && operation_kind != CMP_LT && operation_kind != CMP_LE) || destination_slot >= slot_capacity || left_slot >= slot_capacity
-            || right_slot >= slot_capacity {
+    let outcome: u64 = match (operation_kind != CMP_EQ && operation_kind != CMP_LT && operation_kind != CMP_LE) || destination_slot >= slot_capacity
+            || left_slot >= slot_capacity || right_slot >= slot_capacity {
         true -> FLOW_FALLBACK,
         false ->
             match !present[left_slot] || !present[right_slot] {
@@ -669,7 +690,8 @@ public machine execute_fast_u64_cmp_slice(
                     FLOW_ADVANCE
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine slot_occurs_in_slice_range(
@@ -680,15 +702,17 @@ machine slot_occurs_in_slice_range(
 ) -> bool8
     requires scan_position <= count
     requires count <= slots.length
-    terminates by count - scan_position {
-    match scan_position < count {
+    terminates by count - scan_position
+{
+    let outcome: bool8 = match scan_position < count {
         false -> false,
         true ->
             match slots[scan_position] == target_slot {
                 true -> true,
                 false -> slot_occurs_in_slice_range(slots, scan_position + 1u64, count, target_slot)
             }
-    }
+    };
+    outcome
 }
 
 machine check_self_rebind_slice_loop(
@@ -700,8 +724,9 @@ machine check_self_rebind_slice_loop(
     requires param_position <= count
     requires count <= arg_slots.length
     requires count <= param_slots.length
-    terminates by count - param_position {
-    match param_position < count {
+    terminates by count - param_position
+{
+    let outcome: bool8 = match param_position < count {
         false -> false,
         true -> {
             let param_slot: u64 = param_slots[param_position];
@@ -711,7 +736,8 @@ machine check_self_rebind_slice_loop(
                 false -> check_self_rebind_slice_loop(arg_slots, param_slots, param_position + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_edge_has_self_rebind_slice(
@@ -719,7 +745,7 @@ public machine compute_edge_has_self_rebind_slice(
     param_slots: @[u64],
     arg_count: u64
 ) -> bool8 {
-    match arg_count > arg_slots.length || arg_count > param_slots.length {
+    transition arg_count > arg_slots.length || arg_count > param_slots.length {
         true -> true,
         false -> check_self_rebind_slice_loop(arg_slots, param_slots, 0u64, arg_count)
     }
@@ -733,15 +759,17 @@ machine all_edge_params_in_bounds_slice(
 ) -> bool8
     requires param_position <= count
     requires count <= param_slots.length
-    terminates by count - param_position {
-    match param_position < count {
+    terminates by count - param_position
+{
+    let outcome: bool8 = match param_position < count {
         false -> true,
         true ->
             match param_slots[param_position] >= slot_capacity {
                 true -> false,
                 false -> all_edge_params_in_bounds_slice(param_slots, param_position + 1u64, count, slot_capacity)
             }
-    }
+    };
+    outcome
 }
 
 machine all_edge_args_present_slice(
@@ -754,8 +782,9 @@ machine all_edge_args_present_slice(
     requires arg_position <= count
     requires count <= arg_slots.length
     requires slot_capacity <= present.length
-    terminates by count - arg_position {
-    match arg_position < count {
+    terminates by count - arg_position
+{
+    let outcome: bool8 = match arg_position < count {
         false -> true,
         true -> {
             let slot: u64 = arg_slots[arg_position];
@@ -768,7 +797,8 @@ machine all_edge_args_present_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_edge_params_direct_slice(
@@ -785,7 +815,8 @@ machine write_edge_params_direct_slice(
     requires count <= param_slots.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position {
+    terminates by count - arg_position
+{
     match arg_position < count {
         false -> {},
         true -> {
@@ -800,7 +831,7 @@ machine write_edge_params_direct_slice(
             };
             write_edge_params_direct_slice(present, values, arg_slots, param_slots, arg_position + 1u64, count, slot_capacity)
         }
-    }
+    };
 }
 
 machine stage_edge_args_slice(
@@ -817,8 +848,9 @@ machine stage_edge_args_slice(
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position {
-    match arg_position < count {
+    terminates by count - arg_position
+{
+    let outcome: bool8 = match arg_position < count {
         false -> true,
         true -> {
             let slot: u64 = arg_slots[arg_position];
@@ -834,7 +866,8 @@ machine stage_edge_args_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_staged_edge_params_slice(
@@ -851,7 +884,8 @@ machine write_staged_edge_params_slice(
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position {
+    terminates by count - arg_position
+{
     match arg_position < count {
         false -> {},
         true -> {
@@ -865,7 +899,7 @@ machine write_staged_edge_params_slice(
             };
             write_staged_edge_params_slice(present, values, param_slots, staged_values, arg_position + 1u64, count, slot_capacity)
         }
-    }
+    };
 }
 
 public machine execute_fast_edge_binding_slices(
@@ -879,7 +913,7 @@ public machine execute_fast_edge_binding_slices(
     staged_values: @mutable [u64]
 ) -> u64 {
     let slot_capacity: u64 = min_u64(present.length, values.length);
-    match has_live_frontier_or_claims || arg_count > arg_slots.length || arg_count > param_slots.length {
+    let outcome: u64 = match has_live_frontier_or_claims || arg_count > arg_slots.length || arg_count > param_slots.length {
         true -> FLOW_FALLBACK,
         false ->
             match !all_edge_params_in_bounds_slice(param_slots, 0u64, arg_count, slot_capacity) {
@@ -910,5 +944,6 @@ public machine execute_fast_edge_binding_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

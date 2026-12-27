@@ -33,7 +33,8 @@ public machine bind_libraries<'library, 'plan, 'plan_bufs, 'candidates>(
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition supply {
         Supply::None -> |plan_core|::Libraries::Selected,
         Supply::Bundles { opened, view, plan, plan_buffers, candidates } ->
@@ -54,10 +55,11 @@ machine bind_installed<'library>(
     slabs: @mutable |hosted_pages|::PageStorage
 ) -> |plan_core|::Libraries
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition view.snapshot {
+    crashes? Trap
+{
+    let outcome: |plan_core|::Libraries = match view.snapshot {
         |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
-            transition {
+            match {
                 !opened || count > view.records.length || used > view.bytes.length -> |plan_core|::Libraries::Invalid,
                 !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, inputs.captured.used +| used) -> |plan_core|::Libraries::Invalid,
                 _ ->
@@ -79,5 +81,6 @@ machine bind_installed<'library>(
             }
         },
         _ -> |plan_core|::Libraries::Invalid
-    }
+    };
+    outcome
 }

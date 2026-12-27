@@ -17,12 +17,13 @@ machine contains_substr(buf: @[u8], needle: @[u8]) -> bool8 terminates? {
     }
     machine step(buf: @[u8], needle: @[u8], i: u64) -> bool8
     requires needle.length > 0, needle.length <= buf.length, i <= buf.length - needle.length terminates? {
-        transition has_prefix_at(buf, i, needle) { true -> true, _ -> walk(buf, needle, i + 1) }
+        let selected_branch: bool8 = has_prefix_at(buf, i, needle);
+        transition selected_branch { true -> true, _ -> walk(buf, needle, i + 1) }
     }
 }
 machine main() -> u8 terminates? {
     let a: bool8 = contains_substr("version = 4; assumed_binding", "assumed_binding");
     let b: bool8 = contains_substr("version = 4", "assumed_binding");
     let c: bool8 = contains_substr("abc", "xyz");
-    match a && !b && !c { true -> 42, _ -> 7 }
+    transition a && !b && !c { true -> 42, _ -> 7 }
 }

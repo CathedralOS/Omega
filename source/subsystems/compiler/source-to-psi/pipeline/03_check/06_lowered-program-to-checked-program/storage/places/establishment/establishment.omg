@@ -79,7 +79,7 @@ public machine remap_subject_root(
     subject: u64,
     root: u64
 ) -> u64 {
-    match root == subject {
+    transition root == subject {
         true -> SELF_PLACE_ID,
         false -> NO_ID
     }
@@ -99,7 +99,7 @@ machine step_matches_declared(
     step: PathStep,
     declared: PathStep
 ) -> bool8 {
-    match step.kind == STEP_FIELD && declared.kind == STEP_FIELD {
+    let outcome: bool8 = match step.kind == STEP_FIELD && declared.kind == STEP_FIELD {
         true -> step.value == declared.value,
         false ->
             match step.kind == STEP_CASE && declared.kind == STEP_CASE {
@@ -114,7 +114,8 @@ machine step_matches_declared(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine path_matches_declared_step(
@@ -128,15 +129,17 @@ machine path_matches_declared_step(
     requires decl_offset <= declared_pool.length
     requires byte_length <= declared_pool.length - decl_offset
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match step_matches_declared(steps[index], declared_pool[decl_offset + index]) {
                 false -> false,
                 true -> path_matches_declared_step(steps, declared_pool, decl_offset, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::declared_domain_predicates path matcher lines 280-303.
@@ -146,7 +149,7 @@ public machine matches_projected_qualification(
     declared_pool: @[PathStep],
     qual: ProjectedQualification
 ) -> bool8 {
-    match qual.path_len == step_count && step_count <= steps.length && qual.path_offset <= declared_pool.length && step_count <= declared_pool.length - qual.path_offset {
+    transition qual.path_len == step_count && step_count <= steps.length && qual.path_offset <= declared_pool.length && step_count <= declared_pool.length - qual.path_offset {
         false -> false,
         true -> path_matches_declared_step(steps, declared_pool, qual.path_offset, step_count, 0u64)
     }
@@ -159,8 +162,9 @@ machine zero_case_prefix_step(
 ) -> bool8
     requires count <= nodes.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let total_count: ZeroPathNode = nodes[index];
@@ -173,7 +177,8 @@ machine zero_case_prefix_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::zero_case lines 338-366.
@@ -184,14 +189,15 @@ public machine zero_case_resolved(
     leaf_has_zero_case: bool8,
     leaf_zero_case_id: u64
 ) -> u64 {
-    match prefix_count <= prefix_nodes.length && leaf_is_sum && leaf_has_zero_case {
+    let outcome: u64 = match prefix_count <= prefix_nodes.length && leaf_is_sum && leaf_has_zero_case {
         false -> NO_ID,
         true ->
             match zero_case_prefix_step(prefix_nodes, prefix_count, 0u64) {
                 true -> leaf_zero_case_id,
                 false -> NO_ID
             }
-    }
+    };
+    outcome
 }
 
 machine zero_scalar_prefix_step(
@@ -201,8 +207,9 @@ machine zero_scalar_prefix_step(
 ) -> bool8
     requires count <= nodes.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let total_count: ZeroPathNode = nodes[index];
@@ -223,7 +230,8 @@ machine zero_scalar_prefix_step(
                 true -> zero_scalar_prefix_step(nodes, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::zero_scalar lines 371-400.
@@ -232,7 +240,7 @@ public machine zero_scalar_allowed(
     prefix_count: u64,
     leaf_shape: u64
 ) -> bool8 {
-    match prefix_count <= prefix_nodes.length && leaf_shape == SHAPE_SCALAR {
+    transition prefix_count <= prefix_nodes.length && leaf_shape == SHAPE_SCALAR {
         false -> false,
         true -> zero_scalar_prefix_step(prefix_nodes, prefix_count, 0u64)
     }
@@ -252,8 +260,9 @@ machine lower_bound_data_domain(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -267,7 +276,8 @@ machine lower_bound_data_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_data_domain(
@@ -284,8 +294,9 @@ machine upper_bound_data_domain(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -299,7 +310,8 @@ machine upper_bound_data_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_slice_step(
@@ -309,14 +321,16 @@ machine clear_bool_slice_step(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true -> {
             buffer[index] = false;
             clear_bool_slice_step(buffer, count, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_clauses_step(
@@ -329,8 +343,9 @@ machine mark_clauses_step(
     requires end <= rows.length
     requires position <= end
     requires owed_count <= named.length
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         false -> MINTED_OK,
         true -> {
             let clause: u64 = rows[position].clause_index;
@@ -346,7 +361,8 @@ machine mark_clauses_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_clauses_named_step(
@@ -356,15 +372,17 @@ machine all_clauses_named_step(
 ) -> bool8
     requires owed_count <= named.length
     requires index <= owed_count
-    terminates by owed_count - index {
-    match index < owed_count {
+    terminates by owed_count - index
+{
+    let outcome: bool8 = match index < owed_count {
         false -> true,
         true ->
             match named[index] {
                 false -> false,
                 true -> all_clauses_named_step(named, owed_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_owed_minted_step(
@@ -374,8 +392,9 @@ machine check_owed_minted_step(
     index: u64
 ) -> MintedCheckResult
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: MintedCheckResult = match index < ops.length {
         false -> MintedCheckResult { status: MINTED_OK, failing_operation_id: 0u64 },
         true -> {
             let operation: OperationOwedRow = ops[index];
@@ -445,7 +464,8 @@ machine check_owed_minted_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors establishment.rs::owed_are_minted lines 454-505 with zero heap alloc.

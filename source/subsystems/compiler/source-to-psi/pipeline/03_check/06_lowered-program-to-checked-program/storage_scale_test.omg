@@ -17,8 +17,9 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    match cond {
+    reaches |vm|::OsPageMemory
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -29,21 +30,24 @@ machine require_ok(
 machine s06_test_make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |lpir|::lowered_program_create() {
+    crashes? Trap
+{
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_call_graph(
     total: u64
 ) -> |s6_call_progress|::CallGraph
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |s6_call_progress|::call_graph_create() {
+    crashes? Trap
+{
+    let outcome: |s6_call_progress|::CallGraph = match |s6_call_progress|::call_graph_create() {
         |s6_call_progress|::CallGraphCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -52,7 +56,8 @@ machine s06_test_make_call_graph(
             _ = |s6_call_progress|::call_graph_prepare(@mutable g, total, total, total *| 2u64, total);
             move g
         }
-    }
+    };
+    outcome
 }
 
 machine nested_array(
@@ -61,20 +66,23 @@ machine nested_array(
     remaining: u64
 ) -> u32
     reaches |vm|::OsPageMemory
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> element,
         false -> {
             let outer: u32 = |fixture_types|::intern_array(pool, element, |lowered_types|::FixedArrayLength::Literal { value: 1 });
             nested_array(pool, outer, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_deep_value_storage_distinguishes_reference_payload()
     satisfies StorageScaleTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let reference: u32 = |fixture_types|::intern_type(
@@ -95,7 +103,8 @@ public machine test_deep_value_storage_distinguishes_reference_payload()
 public machine test_sparse_call_tables_grow_past_initial_limits()
     satisfies StorageScaleTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(2u64);
     require_ok(|s6_call_progress|::call_graph_prepare(@mutable graph, 2u64, 131073u64, 262145u64, 1u64));
     require_ok(graph.callees.keys.length > 262144u64 && graph.tail_callers.keys.length > 131072u64);

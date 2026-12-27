@@ -40,7 +40,8 @@ public data SelectTestFn = machine(bufs: @mutable SelectTestBufs) reaches |vm|::
 
 public machine with_select_bufs<const Test: SelectTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<SelectTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -59,7 +60,7 @@ public machine with_select_bufs<const Test: SelectTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait SelectPipelineTests {
@@ -79,8 +80,9 @@ machine require_ok(
     condition: bool8
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -130,7 +132,8 @@ machine seed_shifted_add_abstract(
     requires ab_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires ab_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires ab_facts.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-    requires ab_types.length == 65536 {
+    requires ab_types.length == 65536
+{
     program.admitted = true;
     program.refusal_code = |abstract_ir|::ADMIT_OK;
     program.target_arch = target_arch;
@@ -225,7 +228,8 @@ machine select_functions(
     first: u64,
     limit: u64
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |stage01|::select_range(
         @mutable buffers.carriers[..],
         @buffers.abstract_program,
@@ -255,7 +259,8 @@ machine select_program(
     buffers: @mutable SelectTestBufs,
     optimizations: |selections|::OptimizationSelections
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let limit: u64 = buffers.abstract_program.function_count;
     select_functions(buffers, optimizations, 0, limit)
 }
@@ -265,7 +270,8 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     require_ok(select_program(bufs, all_opt_selections()) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, @bufs.si_instructions[..], 3u8);
@@ -356,7 +362,8 @@ public machine test_selection_retains_the_last_abstract_register(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     bufs.ab_operations[1].result_value_id = last;
@@ -372,7 +379,8 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     require_ok(select_functions(bufs, all_opt_selections(), 0, 1) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instruction_count > 0 && bufs.selected_program.vreg_count > 0);
@@ -437,7 +445,8 @@ public machine test_each_selected_function_range_owns_only_its_literal_bytes(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.function_count = 2;
     bufs.abstract_program.block_count = 2;
@@ -478,7 +487,8 @@ public machine test_field_selection_preserves_addresses_and_checks_both_store_op
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.ab_operations[0] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_STORE_FIELD,
@@ -521,7 +531,8 @@ public machine test_integer_conversion_selects_from_the_source_carrier(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_operations[1] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
@@ -558,7 +569,8 @@ public machine test_select_saturating_arithmetic_and_signed_div(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // A saturating sum after SHL must retain its own form and flags.
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.abstract_program.operation_count = 5u64;
@@ -712,7 +724,8 @@ public machine test_constant_normalization_preserves_narrow_integer_types(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_operations[0] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
@@ -734,7 +747,8 @@ public machine test_immediate_count_uses_the_shifted_value_width(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.ab_operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
@@ -779,7 +793,8 @@ public machine test_select_normalizes_wrapping_shifts_at_declared_width(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     let narrow: u8 = |abstract_ir|::integer_type(24, true);
     bufs.ab_types[0] = narrow;
@@ -812,7 +827,8 @@ public machine test_select_refuses_malformed_obligation_policies(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_operations[1].arithmetic.policy = |integer|::OVERFLOW_EXACT;
     require_ok(select_program(bufs, all_opt_selections()) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
@@ -856,7 +872,8 @@ public machine test_select_zext_and_sext_widths(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 6u64;
     bufs.ab_blocks[0u64].row.op_count = 6u32;
@@ -940,7 +957,8 @@ public machine test_select_crash_terminator(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. };
     let ok: u32 = select_program(bufs, all_opt_selections());
@@ -953,7 +971,8 @@ public machine test_select_min_max_to_cmp_and_csel(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 4u64;
     bufs.ab_blocks[0u64].row.op_count = 4u32;
@@ -1021,7 +1040,8 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // lhs <= rhs becomes rhs >= lhs when the boolean dies at the branch.
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 1;
@@ -1071,7 +1091,8 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
     )
         requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(program.branch_fusions == 1 && program.instruction_count == 1);
         require_ok(si_instructions[0].opcode == |selected_ir|::SEL_OP_CMP_RR);
         require_ok((si_instructions[0].source_left_vreg as u64) == lhs && (si_instructions[0].source_right_vreg as u64) == rhs);
@@ -1085,7 +1106,8 @@ public machine test_branch_keeps_cross_block_boolean(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.block_count = 3;
     bufs.ab_functions[0].row.blocks_len = 3u32;
@@ -1153,7 +1175,8 @@ machine verify_fused_add(
 )
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
     let instruction: |selected_ir|::SelectedInstructionEntry = si_instructions[0u64];
     require_ok(instruction.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
@@ -1166,7 +1189,8 @@ public machine test_branch_transfers_preserve_parallel_bindings(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 0;
     bufs.abstract_program.block_count = 3;
@@ -1255,7 +1279,8 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 1;
     bufs.ab_blocks[0].operations_len = 1;
@@ -1294,7 +1319,8 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.ab_functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.ab_operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
@@ -1330,7 +1356,8 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.operation_count = 1;
     bufs.ab_blocks[0].operations_len = 1;
@@ -1394,7 +1421,8 @@ public machine test_select_full_parameter_carriers(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 0;
     bufs.ab_blocks[0].row.op_count = 0u32;
@@ -1480,14 +1508,15 @@ public machine test_select_full_parameter_carriers(
         index: u64
     )
         requires index <= types.length
-        terminates by types.length - index {
-        transition index < types.length {
+        terminates by types.length - index
+    {
+        match index < types.length {
             true -> {
                 types[index] = |abstract_ir|::SCALAR_TYPE_U64;
                 fill(types, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1496,7 +1525,8 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.operation_count = 4;
     bufs.ab_blocks[0].row.op_count = 4u32;
@@ -1561,7 +1591,8 @@ public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [u8; 4] = [
         |abstract_ir|::integer_type(24, true),
         |abstract_ir|::integer_type(37, false),
@@ -1619,7 +1650,8 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [u8; 3] = [
         |abstract_ir|::SCALAR_TYPE_I8,
         |abstract_ir|::SCALAR_TYPE_BOOL,
@@ -1851,7 +1883,8 @@ public machine test_select_pipeline_entrypoints(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // select_pipeline: zeroed abstract program fails closed with non-zero status
     let sel_status: u32 = select_program(bufs, all_opt_selections());
     require_ok(sel_status != 0u32);
@@ -1934,7 +1967,8 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Shifted ALU fusion is skipped under empty selection on AArch64.
     seed_shifted_add(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
     require_ok(select_program(bufs, |selections|::opt_selections_empty()) == |selected_ir|::SELECT_OK);
@@ -2000,7 +2034,8 @@ public machine test_init_block_state_prefix_clear_isolates_functions(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Function 0 defines a high virtual register (120) and returns it.
     // Function 1 defines only vreg 1: valid when returning 1, refused if it tries to reuse stale vreg 120.
     bufs.abstract_program.admitted = true;
@@ -2294,7 +2329,8 @@ public machine test_narrow_u32_shifts_allocate_distinct_scratch_vregs(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // `(v0 >> 16u32) | (v0 << 16u32)` with wrapping u32 shift policy:
     // SHR emits ZEXT_U32(v0) -> v_s0; SHR_U_RI(v_s0, 16) -> v2.
     // SHL emits SHL_RI(v0, 16) -> v_s1; ZEXT_U32(v_s1) -> v3.
@@ -2399,8 +2435,9 @@ machine count_selected_opcode(
     total: u64
 ) -> u64
     requires index <= instructions.length
-    terminates by instructions.length - index {
-    transition index < selected.instruction_count && index < instructions.length {
+    terminates by instructions.length - index
+{
+    let outcome: u64 = match index < selected.instruction_count && index < instructions.length {
         false -> total,
         true -> {
             let next_total: u64 = match instructions[index].opcode == opcode {
@@ -2409,7 +2446,8 @@ machine count_selected_opcode(
             };
             count_selected_opcode(selected, instructions, opcode, index + 1u64, next_total)
         }
-    }
+    };
+    outcome
 }
 
 machine seed_caller_and_callee_header(
@@ -2507,7 +2545,8 @@ public machine test_acyclic_call_inlining_borrow_at_and_escape_twins(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
     let inline_off: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: 0u128 };
 
@@ -2626,7 +2665,8 @@ machine seed_chain_fn(
     ops_start: u32,
     ops_len: u32
 )
-    requires fn_index < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && fn_index < |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+    requires fn_index < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && fn_index < |abstract_ir|::MAX_ABSTRACT_BLOCKS
+{
     bufs.ab_functions[fn_index] = |abstract_ir|::AbstractFunctionEntry {
         row: |abstract_cf|::AbstractFunctionRow {
             machine_id: machine_id,
@@ -2659,7 +2699,8 @@ machine seed_u64_types(
     bufs: @mutable SelectTestBufs,
     count: u64
 )
-    requires count <= 65536u64 {
+    requires count <= 65536u64
+{
     bufs.abstract_program.scalar_types.count = count;
     fill(bufs, 0u64, count);
 
@@ -2669,14 +2710,15 @@ machine seed_u64_types(
         limit: u64
     )
         requires index <= limit && limit <= 65536u64
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 bufs.ab_types[index] = |abstract_ir|::SCALAR_TYPE_U64;
                 fill(bufs, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2685,7 +2727,8 @@ public machine test_nested_inline_and_element_view_twins(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
 
     // (a) 2-hop wrapper chain: caller(1) -> outer(2) -> inner(3) collapses to 0 calls.
@@ -2891,7 +2934,8 @@ public machine test_element_view_return_twins(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
     bufs.abstract_program = |abstract_ir|::AbstractOperationProgram { .. };
     bufs.abstract_program.admitted = true;
@@ -2998,7 +3042,8 @@ public machine test_rot32_high_vreg_scratch_ring_stays_distinct(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // `(v0 >> 16u32) | (v0 << 16u32)` with wrapping u32 shift policy:
     // SHR emits ZEXT_U32(v0) -> v_s0; SHR_U_RI(v_s0, 16) -> v2.
     // SHL emits SHL_RI(v0, 16) -> v_s1; ZEXT_U32(v_s1) -> v3.
@@ -3104,8 +3149,9 @@ machine count_selected_term(
     total: u64
 ) -> u64
     requires index <= terminators.length
-    terminates by terminators.length - index {
-    transition index < selected.block_count && index < terminators.length {
+    terminates by terminators.length - index
+{
+    let outcome: u64 = match index < selected.block_count && index < terminators.length {
         false -> total,
         true -> {
             let next_total: u64 = match terminators[index].terminator_kind == term_kind {
@@ -3114,7 +3160,8 @@ machine count_selected_term(
             };
             count_selected_term(selected, terminators, term_kind, index + 1u64, next_total)
         }
-    }
+    };
+    outcome
 }
 
 machine seed_block_entry(
@@ -3125,7 +3172,8 @@ machine seed_block_entry(
     ops_len: u32,
     param_count: u64
 )
-    requires idx < |abstract_ir|::MAX_ABSTRACT_BLOCKS {
+    requires idx < |abstract_ir|::MAX_ABSTRACT_BLOCKS
+{
     bufs.ab_blocks[idx] = |abstract_ir|::AbstractBlockEntry {
         row: |abstract_cf|::AbstractBlockRow {
             block_id: block_id,
@@ -3152,7 +3200,8 @@ machine seed_fn_range(
     result_kind: u8,
     result_scalar_type: u8
 )
-    requires fn_idx < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
+    requires fn_idx < |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+{
     bufs.ab_functions[fn_idx] = |abstract_ir|::AbstractFunctionEntry {
         row: |abstract_cf|::AbstractFunctionRow {
             machine_id: machine_id,
@@ -3174,7 +3223,8 @@ public machine test_real_dynamic_buffer_and_values_store_ir_twins(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
 
     // Models the REAL 4-hop compiler chain:
@@ -3514,7 +3564,8 @@ public machine test_inline_alias_conflict_fails_closed(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
 
     // Twin A (single-block): dest_vreg == caller arg (CALL add_one(v1) -> v1).
@@ -3667,7 +3718,8 @@ public machine test_inline_refuses_frame_address_escape_through_bit_or_and_zext(
 )
     satisfies SelectPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let inline_on: |selections|::OptimizationSelections = all_opt_selections();
 
     // 1. Negative twin: ADMIT_OP_FRAME_ADDRESS disguised via ADMIT_OP_BIT_OR must stay outlined.

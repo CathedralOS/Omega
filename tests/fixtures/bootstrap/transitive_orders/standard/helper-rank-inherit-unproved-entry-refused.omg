@@ -7,4 +7,4 @@ machine outer(limit: u64) -> u64 {
         transition i < limit { true -> head(i + 1u64, limit), _ -> i }
     }
 }
-machine main() -> u8 { transition outer(3u64) == 3u64 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let outcome: u8 = match outer(3u64) == 3u64 { true -> 42, _ -> 1 }; outcome }

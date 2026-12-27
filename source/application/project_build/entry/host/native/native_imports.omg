@@ -27,9 +27,9 @@ data Payload [copy] {
 machine structural(
     field: |catalog|::NamedField
 ) -> u64 {
-    transition field {
+    let outcome: u64 = match field {
         |catalog|::NamedField::Found { value } -> {
-            transition {
+            match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> 0,
                 _ ->
                     match value.field_type {
@@ -39,7 +39,8 @@ machine structural(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine byte_type(
@@ -49,14 +50,15 @@ machine byte_type(
     index: u64
 ) -> bool8
     requires index <= records.length
-    terminates by records.length - index {
-    transition {
+    terminates by records.length - index
+{
+    let outcome: bool8 = match {
         index == records.length || element == 0 -> false,
         records[index].header.type_id != element -> byte_type(semantic, records, element, index + 1),
         _ -> {
             let end: u64 = records[index].payload_end;
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
-            transition {
+            match {
                 records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || reader.offset >= end || end > semantic.length -> false,
                 _ -> {
                     let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
@@ -65,7 +67,8 @@ machine byte_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unsigned(
@@ -84,12 +87,13 @@ machine copy(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition index == bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index == bytes.length {
         true -> true,
         false -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, |storage|::path_append(path, |storage|::SEG_KIND_INDEX, index));
-            transition {
+            match {
                 !cell.found || !unsigned(cell.val, 8) || cell.val.lo > 255 -> false,
                 _ -> {
                     bytes[index] = cell.val.lo as u8;
@@ -97,7 +101,8 @@ machine copy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine part(
@@ -112,10 +117,10 @@ machine part(
 ) -> bool8 {
     let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, payload.selected, name);
     let id: u64 = structural(field);
-    transition field {
+    let outcome: bool8 = match field {
         |catalog|::NamedField::Found { value } -> {
             let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, id);
-            transition {
+            match {
                 id == 0 || shape.extent != span.len || !byte_type(semantic, records, shape.element, 0) -> false,
                 span.offset > bytes.length || span.len > bytes.length - span.offset -> false,
                 _ -> {
@@ -127,7 +132,8 @@ machine part(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine ordinal(
@@ -136,11 +142,11 @@ machine ordinal(
     vm: @|storage|::InterpreterState,
     payload: Payload
 ) -> u64 {
-    transition |catalog|::find_case_field(semantic, identities, payload.selected, "ordinal") {
+    let outcome: u64 = match |catalog|::find_case_field(semantic, identities, payload.selected, "ordinal") {
         |catalog|::NamedField::Found { value } -> {
             let member: |storage|::PathKey = |storage|::path_append(payload.owner, |storage|::SEG_KIND_CASE_FIELD, value.header.identity as u64);
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, payload.root, member);
-            transition {
+            match {
                 value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier || !cell.found || !unsigned(cell.val, 16) -> 0,
                 _ ->
                     match value.field_type {
@@ -154,7 +160,8 @@ machine ordinal(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine kind(
@@ -162,10 +169,10 @@ machine kind(
     identities: @[|prefix|::IdentitySlot],
     selected: |catalog|::CaseLookup
 ) -> u8 {
-    transition selected {
+    let outcome: u8 = match selected {
         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
             let name: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
-            transition {
+            match {
                 field_count == 3 && |views|::view_bytes_equal(semantic, name, "ElfVersioned") -> |decoder|::IMPORT_ELF_VERSIONED,
                 field_count != 2 -> 255,
                 |views|::view_bytes_equal(semantic, name, "MachODylibSymbol") -> |decoder|::IMPORT_MACHO_DYLIB,
@@ -176,7 +183,8 @@ machine kind(
             }
         },
         _ -> 255
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -194,11 +202,11 @@ public machine read(
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
     let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, outer, "import");
     let id: u64 = structural(field);
-    transition field {
+    let outcome: |decoder|::DecodedImportLocator = match field {
         |catalog|::NamedField::Found { value } -> {
             let child: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
             let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, child);
-            transition {
+            match {
                 id == 0 || !active.found || active.case_id == 0 -> invalid,
                 _ -> {
                     let payload: Payload = Payload {
@@ -212,7 +220,8 @@ public machine read(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 machine parts(
@@ -241,7 +250,7 @@ machine parts(
     let right: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
     let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
-    transition {
+    let outcome: |decoder|::DecodedImportLocator = match {
         tag == 255 || !part(semantic, identities, records, vm, payload, first, bytes, left) -> invalid,
         tag != |decoder|::IMPORT_PE_BY_ORDINAL && !part(semantic, identities, records, vm, payload, second, bytes, right) -> invalid,
         tag == |decoder|::IMPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, count) -> invalid,
@@ -252,7 +261,8 @@ machine parts(
             };
             |decoder|::decode_native_locator(|decoder|::BINDING_DLL_IMPORT, tag, widths, false, number, bytes, left, right, count)
         }
-    }
+    };
+    outcome
 }
 
 machine export_kind(
@@ -260,10 +270,10 @@ machine export_kind(
     identities: @[|prefix|::IdentitySlot],
     selected: |catalog|::CaseLookup
 ) -> u8 {
-    transition selected {
+    let outcome: u8 = match selected {
         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
             let name: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
-            transition {
+            match {
                 field_count == 1 && |views|::view_bytes_equal(semantic, name, "WasmExport") -> |decoder|::EXPORT_WASM_EXPORT,
                 field_count == 2 && |views|::view_bytes_equal(semantic, name, "PeByName") -> |decoder|::EXPORT_PE_BY_NAME,
                 field_count == 2 && |views|::view_bytes_equal(semantic, name, "MachOSymbol") -> |decoder|::EXPORT_MACHO_SYMBOL,
@@ -273,7 +283,8 @@ machine export_kind(
             }
         },
         _ -> 255
-    }
+    };
+    outcome
 }
 
 public machine read_export(
@@ -288,7 +299,7 @@ public machine read_export(
 ) -> |decoder|::DecodedExportLocator {
     let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
-    transition {
+    let outcome: |decoder|::DecodedExportLocator = match {
         !active.found || active.case_id == 0 -> invalid,
         _ -> {
             let payload: Payload = Payload {
@@ -299,7 +310,8 @@ public machine read_export(
             };
             export_parts(semantic, identities, records, vm, payload, widths, bytes, start)
         }
-    }
+    };
+    outcome
 }
 
 machine export_parts(
@@ -323,7 +335,7 @@ machine export_parts(
     let right: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
     let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
-    transition {
+    let outcome: |decoder|::DecodedExportLocator = match {
         tag == 255 || !part(semantic, identities, records, vm, payload, sym_field, bytes, left) -> invalid,
         tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, right) -> invalid,
         tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, vm, payload, "section", bytes, count) -> invalid,
@@ -334,5 +346,6 @@ machine export_parts(
             };
             |decoder|::decode_foreign_export_locator(tag, widths, false, number, bytes, left, right, count)
         }
-    }
+    };
+    outcome
 }

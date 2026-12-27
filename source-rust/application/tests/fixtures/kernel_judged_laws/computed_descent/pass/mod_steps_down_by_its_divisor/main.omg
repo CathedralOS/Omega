@@ -13,7 +13,8 @@ requires
 ensures
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: result }, b), |nat|::Nat::Zero)
 {
-    transition (|nat|::saturating_sub(b, a)) {
+    let selected_branch: |nat|::Nat = (|nat|::saturating_sub(b, a));
+    transition selected_branch {
         |nat|::Nat::Zero -> mod_rec(a, b),
         |nat|::Nat::Succ { prev as w } -> mod_done(a, b, w)
     }

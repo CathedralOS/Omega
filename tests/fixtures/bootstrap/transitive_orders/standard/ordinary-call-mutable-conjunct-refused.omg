@@ -10,13 +10,14 @@ machine bad(bytes: @[u8], end: u64, b1: u8) -> bool8
 {
     mutable idx: u64 = 0;
     let ok: bool8 = is_cont(b1);
-    match ok && idx < end {
+    let outcome: bool8 = match ok && idx < end {
         true -> {
             idx = end;
             need_lt(bytes, idx, end)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable u: [u8; 2];

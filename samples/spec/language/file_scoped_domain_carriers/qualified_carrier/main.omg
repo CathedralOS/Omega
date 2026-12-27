@@ -2,10 +2,10 @@ use actual.omg;
 
 public machine main()
     crashes? Trap {
-    transition |actual|::read() == 73 {
+    match |actual|::read() == 73 {
         true -> {},
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

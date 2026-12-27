@@ -20,21 +20,22 @@ machine run_step(steps: @mutable [u64], frontier: @mutable [u64], bump: u64) -> 
     mutable st: FrontierState = FrontierState { step_count: 0u64, next_len: 0u64 };
     st.step_count = bump;
     st.next_len = bump;
-    match st.step_count <= steps.length {
+    let outcome: u64 = match st.step_count <= steps.length {
         true ->
             match st.next_len <= frontier.length {
                 true -> advance(steps, frontier, st),
                 _ -> 0u64
             },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable steps: [u64; 2] = [0u64, 0u64];
     mutable frontier: [u64; 2] = [0u64, 0u64];
     let out: u64 = run_step(@mutable steps[..], @mutable frontier[..], 1u64);
-    match out == 42u64 {
+    transition out == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

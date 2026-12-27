@@ -90,7 +90,7 @@ Full 8-layer specification and lowering evidence:
   - `call_result`: helper function returns the scoped domain value (`machine make() -> u64 in BelowIndex<4>`).
   - `match_join`: multiple branches unify under the same scoped domain instance (`match choice { 1 => 3, _ => 3 }`).
   - `const_name`: named constant carries the scoped domain instance (`const SCALAR: u64 in BelowIndex<4> = 3;`).
-  - `other_state`: state transition carries the scoped value across states (`transition next(scoped)`).
+  - `other_state`: a final dispatch passes the scoped value to the next machine (`transition { _ -> next(scoped) }`).
   - `other_machine`: forwarding machine passes the scoped value across machine boundaries (`Helper::forward(scoped)`).
   - `target_body`: each of four target-scoped machine bodies establishes and consumes the scoped value.
   In each place, `<place>/main.omg` vs. `<place>/invalid/main.omg` differ solely in the initializer literal (`3` vs `4`).

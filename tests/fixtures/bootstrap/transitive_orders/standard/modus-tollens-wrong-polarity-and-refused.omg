@@ -1,7 +1,8 @@
 machine bad(indices: @[u64], idx: u64) -> u64 {
-    transition {
+    let outcome: u64 = match {
         indices.length != 0u64 && idx >= indices.length -> 0u64,
         _ -> match indices.length == 0u64 { true -> indices[idx], false -> 0u64 }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { 42u8 }

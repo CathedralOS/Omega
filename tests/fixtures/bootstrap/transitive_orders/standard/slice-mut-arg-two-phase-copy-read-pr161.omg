@@ -9,11 +9,15 @@ machine walk_heads(
 {
     transition steps == 0u64 || cur >= 100u32 {
         true -> cur,
-        false -> {
+        false -> walk_heads_advance(heads, idx, cur, steps)
+    }
+
+    machine walk_heads_advance(heads: @mutable [u32], idx: u64, cur: u32, steps: u64) -> u32
+    requires idx < heads.length
+    terminates by steps {
             heads[idx] = cur + 1u32;
             walk_heads(heads, idx, heads[idx], steps - 1u64)
         }
-    }
 }
 
 machine start_walk(heads: @mutable [u32]) -> u32
@@ -24,5 +28,5 @@ machine start_walk(heads: @mutable [u32]) -> u32
 
 public machine main() -> u8 {
     mutable heads: [u32; 2] = [40u32, 0u32];
-    match start_walk(@mutable heads[0..2]) == 42u32 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match start_walk(@mutable heads[0..2]) == 42u32 { true -> 42u8, _ -> 1u8 }; outcome
 }

@@ -6,5 +6,5 @@ machine replace(value: @mutable u64) -> i32 {
 
 machine main() -> u8 {
     mutable number: u64 = 18446744073709551615u64;
-    transition number > replace(@mutable number) && number == 0u64 { true -> 42, _ -> 7 }
+    let outcome: u8 = match number > replace(@mutable number) && number == 0u64 { true -> 42, _ -> 7 }; outcome
 }

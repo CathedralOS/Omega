@@ -22,8 +22,9 @@ public data TypePrepTestFn = machine(bufs: @mutable TypePrepTestBufs) reaches |v
 
 public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |tp|::tp_create() {
+    crashes? Trap
+{
+    match |tp|::tp_create() {
         |tp|::TypePreparationCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -37,15 +38,16 @@ public machine with_type_prep_bufs<const Test: TypePrepTestFn>()
             let { prep as release_prep, src_decls as _, dst_decls as _ } = move bufs;
             |tp|::tp_release(move release_prep);
         }
-    }
+    };
 }
 
 machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -58,7 +60,8 @@ public machine test_alias_headers_generic_origins_and_visibility(
 )
     satisfies TypePreparationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tp|::tp_init(@mutable bufs.prep);
 
     // Out-of-order sorted insertion + idempotence into alias_header_refs.
@@ -101,7 +104,8 @@ public machine test_operand_owners_conflict_copy_and_remap(
 )
     satisfies TypePreparationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tp|::tp_init(@mutable bufs.prep);
 
     // Absent lookup.
@@ -141,7 +145,8 @@ public machine test_replace_occurrence_const_norm_and_rewind(
 )
     satisfies TypePreparationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tp|::tp_init(@mutable bufs.prep);
 
     // Populate all 5 occurrence-keyed tables on source = 10 and stale data on dest = 20.
@@ -189,7 +194,8 @@ public machine test_flat_preparation_index_targets_origins_and_visibility(
 )
     satisfies TypePreparationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tp|::tp_init(@mutable bufs.prep);
     let empty_target: |prep_index|::TargetCountEntry = |prep_index|::empty_target_count_entry();
     let empty_origin: |prep_index|::OriginPairEntry = |prep_index|::empty_origin_pair_entry();

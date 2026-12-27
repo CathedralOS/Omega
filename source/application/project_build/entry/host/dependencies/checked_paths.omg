@@ -47,8 +47,9 @@ public data BuffersOutcome {
 
 public machine allocate_buffers(
 ) -> BuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<Declaration>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: BuffersOutcome = match |db|::allocate::<Declaration>(0u64) {
         |db|::CreateOutcome::<Declaration>::Failed -> BuffersOutcome::Failed,
         |db|::CreateOutcome::<Declaration>::Ok { buffer as rows } ->
             match |db|::allocate::<u8>(0u64) {
@@ -69,13 +70,15 @@ public machine allocate_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_buffers(
     buffers: Buffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { heads, rows, text } = move buffers;
     |db|::release::<u64>(move heads);
     |db|::release::<u8>(move text);
@@ -104,13 +107,13 @@ public machine identify(
     count: u64
 ) -> Key {
     mutable encoder: |digest|::DomainDigestEncoder;
-    transition {
+    let outcome: Key = match {
         directory.length == 0 || entry == 0 || entry > pool.length || count > files.length || count > executable.length -> Key::Unavailable,
         _ -> {
             |digest|::dde_init(@mutable encoder, "omega.local.build.inputs");
             |digest|::dde_bytes(@mutable encoder, @pool[..entry]);
             |digest|::dde_len(@mutable encoder, count);
-            transition append_files(@mutable encoder, pool, files, executable, count, 0) {
+            match append_files(@mutable encoder, pool, files, executable, count, 0) {
                 false -> Key::Unavailable,
                 true -> Key::Captured {
                         installed: false,
@@ -119,7 +122,8 @@ public machine identify(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_files(
@@ -131,14 +135,15 @@ machine append_files(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         index >= files.length || index >= executable.length -> false,
         _ -> {
             let path: |custody|::TextSpan = files[index].path;
             let body: |custody|::TextSpan = files[index].source;
-            transition {
+            match {
                 path.len == 0 || path.start > pool.length || path.len > pool.length - path.start -> false,
                 body.start > pool.length || body.len > pool.length - body.start -> false,
                 _ -> {
@@ -155,7 +160,8 @@ machine append_files(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Lookup [copy] {
@@ -182,7 +188,8 @@ machine bucket(
     identity: @[u8; 32],
     length: u64
 ) -> u64
-    requires length != 0 {
+    requires length != 0
+{
     |observation|::load_u64_le(@identity[..], 0) % length
 }
 
@@ -191,11 +198,11 @@ machine link(
     heads: @mutable [u64],
     index: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index >= rows.length || heads.length == 0 -> false,
         _ -> {
             let slot: u64 = bucket(@rows[index].identity, heads.length);
-            transition {
+            match {
                 slot >= heads.length || heads[slot] > index -> false,
                 _ -> {
                     rows[index].previous = heads[slot];
@@ -204,7 +211,8 @@ machine link(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Double at load one. Growth rebuilds only the dense links and leaves
@@ -213,8 +221,9 @@ machine reserve_index(
     buffers: @mutable Buffers,
     count: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         count > buffers.rows.length || count > buffers.heads.length -> false,
         count < buffers.heads.length -> true,
         _ -> {
@@ -222,7 +231,7 @@ machine reserve_index(
                 true -> 1u64,
                 false -> count +| count
             };
-            transition {
+            match {
                 length <= count || !|db|::ensure_capacity_in_place::<u64>(@mutable buffers.heads, length) -> false,
                 _ -> {
                     |db|::clear::<u64>(@mutable buffers.heads);
@@ -235,7 +244,8 @@ machine reserve_index(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine rebuild(
         rows: @mutable [Declaration],
@@ -244,12 +254,14 @@ machine reserve_index(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
             index == count -> true,
             !link(rows, heads, index) -> false,
             _ -> rebuild(rows, heads, count, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -259,18 +271,19 @@ public machine lookup(
     key: Key,
     output: @mutable [u8]
 ) -> Lookup {
-    transition key {
+    let outcome: Lookup = match key {
         Key::Unavailable -> Lookup::Missing,
         Key::Captured { installed, identity, capture } -> probe(table, buffers, installed, @identity, @capture, "", output),
         Key::Entry { identity, source } -> {
             let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
             mutable empty: [u8; 32];
-            transition {
+            match {
                 table.used > text.length || source.length == 0 || source.offset > table.used || source.length > table.used - source.offset -> Lookup::Invalid,
                 _ -> probe(table, buffers, false, @identity, @empty, @text[source.offset..source.offset + source.length], output)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe(
@@ -285,17 +298,18 @@ machine probe(
     let heads: @[u64] = |db|::as_slice::<u64>(@buffers.heads);
     let rows: @[Declaration] = |db|::as_slice::<Declaration>(@buffers.rows);
     let text: @[u8] = |db|::as_slice::<u8>(@buffers.text);
-    transition {
+    let outcome: Lookup = match {
         table.used > text.length || table.count > rows.length || table.count > heads.length -> Lookup::Invalid,
         table.count == 0 -> Lookup::Missing,
         _ -> {
             let slot: u64 = bucket(identity, heads.length);
-            transition {
+            match {
                 slot >= heads.length || heads[slot] > table.count -> Lookup::Invalid,
                 _ -> find(rows, @text[..table.used], installed, identity, capture, entry, output, heads[slot])
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find(
@@ -308,15 +322,16 @@ machine find(
     output: @mutable [u8],
     current: u64
 ) -> Lookup
-    terminates by current {
+    terminates by current
+{
     let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
-    transition {
+    let outcome: Lookup = match {
         current == 0 -> Lookup::Missing,
         current > rows.length -> Lookup::Invalid,
         _ -> {
             let index: u64 = current - 1;
             let previous: u64 = rows[index].previous;
-            transition {
+            match {
                 previous >= current -> Lookup::Invalid,
                 rows[index].installed != installed || !|views|::view_bytes_equal(@rows[index].identity[..], all, @identity[..]) ->
                     find(rows, text, installed, identity, capture, entry, output, previous),
@@ -327,7 +342,7 @@ machine find(
                     let position: u64 = rows[index].name.offset;
                     let size: u64 = rows[index].name.length;
                     let end: u64 = position +| size;
-                    transition {
+                    match {
                         size == 0 || size != |children|::package_length(rows[index].result) || position >= end || end > text.length || end - position != size ->
                             Lookup::Invalid,
                         !|bytes|::patch_bytes(output, 0, @text[position..end]) -> Lookup::Invalid,
@@ -336,7 +351,8 @@ machine find(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compare a fresh single-file capture directly with its retained bytes.
@@ -357,14 +373,15 @@ public machine select_path(
     pending: @mutable Key,
     output: @mutable [u8]
 ) -> Lookup
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     $pending = Key::Unavailable;
-    transition {
+    let outcome: Lookup = match {
         !(request.source in |requests|::Source::Path) || directory.length == 0 || entry == 0 || entry > pool.length -> Lookup::Invalid,
         !empty_backing(request, argument_count, argument_bytes) -> Lookup::Missing,
         count != 0 -> {
             let key: Key = identify(directory, pool, entry, files, executable, count);
-            transition key in Key::Unavailable {
+            match key in Key::Unavailable {
                 true -> Lookup::Invalid,
                 false -> {
                     let result: Lookup = lookup(table, buffers, key, output);
@@ -382,7 +399,7 @@ public machine select_path(
             let identity: [u8; 32] = |digest|::content_identity(directory);
             mutable empty: [u8; 32];
             let result: Lookup = probe(table, buffers, false, @identity, @empty, @pool[..entry], output);
-            transition {
+            match {
                 !(result in Lookup::Missing) -> result,
                 table.used != buffers.text.length || !|db|::extend_bytes_in_place(@mutable buffers.text, @pool[..entry]) -> Lookup::Invalid,
                 _ -> {
@@ -395,7 +412,8 @@ public machine select_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Commit a miss only after its descendants have joined and its parent has
@@ -407,8 +425,9 @@ public machine remember(
     result: |receiver|::Invocation,
     text: @[u8]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition key {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match key {
         Key::Unavailable -> true,
         Key::Captured { installed, identity, capture } ->
             commit(table, buffers, Declaration { installed: installed, identity: identity, capture: capture, result: result,.. }, text),
@@ -419,7 +438,8 @@ public machine remember(
                 Declaration { identity: identity, source: source, result: result, .. },
                 text
             )
-    }
+    };
+    outcome
 
     machine commit(
         table: @mutable Table,
@@ -427,22 +447,23 @@ public machine remember(
         row: Declaration,
         text: @[u8]
     ) -> bool8
-        reaches |os_vm|::OsPageMemory {
+        reaches |os_vm|::OsPageMemory
+    {
         let size: u64 = |children|::package_length(row.result);
         let next: u64 = table.count;
-        transition {
+        let outcome: bool8 = match {
             size == 0 || size > text.length || table.used != buffers.text.length -> false,
             !reserve_index(buffers, next) -> false,
             !|db|::ensure_len_zeroed_in_place::<Declaration>(@mutable buffers.rows, next +| 1u64) -> false,
             !|db|::extend_bytes_in_place(@mutable buffers.text, @text[..size]) -> false,
             _ -> {
                 let rows: @mutable [Declaration] = |db|::as_mut_slice::<Declaration>(@mutable buffers.rows);
-                transition next >= rows.length {
+                match next >= rows.length {
                     true -> false,
                     false -> {
                         rows[next] = row;
                         rows[next].name = |views|::FieldSpan { offset: table.used, length: size };
-                        transition link(rows, |db|::as_mut_slice::<u64>(@mutable buffers.heads), next) {
+                        match link(rows, |db|::as_mut_slice::<u64>(@mutable buffers.heads), next) {
                             false -> false,
                             true -> {
                                 table.used = buffers.text.length;
@@ -453,6 +474,7 @@ public machine remember(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

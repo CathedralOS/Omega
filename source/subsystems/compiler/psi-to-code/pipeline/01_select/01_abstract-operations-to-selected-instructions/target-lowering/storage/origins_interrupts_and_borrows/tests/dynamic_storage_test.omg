@@ -8,15 +8,17 @@ public trait OriginStorageTests {
 public data StorageTest = machine() crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine check(
 
 public machine test_boundary_lookup_at_end_of_long_input()
     satisfies OriginStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable operations: [|origins|::FloatOpRow; 65];
     mutable declarations: [|origins|::BoundaryDeclRow; 65];
     fill(@mutable operations[..], @mutable declarations[..], 0u64);
@@ -42,8 +45,9 @@ machine fill(
     index: u64
 )
     requires index <= operations.length && operations.length == declarations.length
-    terminates by operations.length - index {
-    transition index < operations.length {
+    terminates by operations.length - index
+{
+    match index < operations.length {
         false -> {},
         true -> {
             operations[index] = |origins|::FloatOpRow { boundary_id: index, realization_op: 7u64, execution_op: 7u64 };
@@ -54,5 +58,5 @@ machine fill(
             };
             fill(operations, declarations, index + 1u64)
         }
-    }
+    };
 }

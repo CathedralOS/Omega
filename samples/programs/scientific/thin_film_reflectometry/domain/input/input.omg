@@ -75,7 +75,8 @@ public machine number(
         terminates?
         blocks? {
         let value: i32 = blocks? character(reader);
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? sign(reader, value)
         }
@@ -190,10 +191,11 @@ public machine number(
         decimal: bool8,
         fraction: bool8
     ) -> Number {
-        transition digits > 0 && (!decimal || fraction) && (whitespace(value) || value == -1) {
+        let outcome: Number = match digits > 0 && (!decimal || fraction) && (whitespace(value) || value == -1) {
             true -> Number { valid: true, value: sign * accumulated },
             _ -> Number { valid: false, value: 0.0 }
-        }
+        };
+        outcome
     }
 }
 
@@ -227,7 +229,8 @@ public machine ended(
     ) -> bool8
         blocks?
         terminates? {
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? scan(reader),
             _ -> false
         }

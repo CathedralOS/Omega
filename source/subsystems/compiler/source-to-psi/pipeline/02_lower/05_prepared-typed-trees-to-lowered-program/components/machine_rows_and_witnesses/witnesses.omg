@@ -82,7 +82,7 @@ public machine select_witness_header(
         false -> input.declared_header
     };
     let bad_expected: bool8 = input.has_expected && input.expected_header != req && input.expected_template != req;
-    match input.has_conformer {
+    let outcome: WitnessSelectionResult = match input.has_conformer {
         true ->
             match input.conformer_owner != input.declaring_trait || !input.conformer_applies_req {
                 true -> WitnessSelectionResult {
@@ -141,7 +141,8 @@ public machine select_witness_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::witnessed_row: fast-paths when signatures already agree
@@ -152,7 +153,7 @@ public machine compare_witness_signatures(
     same_backward_with_free: bool8,
     equal_after_renaming: bool8
 ) -> SignatureCompareResult {
-    match signatures_equal {
+    let outcome: SignatureCompareResult = match signatures_equal {
         true -> SignatureCompareResult { status: |rw|::STATUS_OK, checked_lifetime_renaming: false },
         false ->
             match same_forward_with_free && same_backward_with_free && equal_after_renaming {
@@ -162,7 +163,8 @@ public machine compare_witness_signatures(
                         checked_lifetime_renaming: true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::applied_service_requirement_at validation, checking header
@@ -170,7 +172,7 @@ public machine compare_witness_signatures(
 public machine validate_applied_service_call(
     input: AppliedServiceInput
 ) -> u64 {
-    match !input.is_trait_method || !input.owner_is_boundary || !input.declared_matches_target {
+    let outcome: u64 = match !input.is_trait_method || !input.owner_is_boundary || !input.declared_matches_target {
         true -> |rw|::STATUS_FOREIGN,
         false ->
             match input.has_lifetime_params || !input.all_params_are_type {
@@ -193,7 +195,8 @@ public machine validate_applied_service_call(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_req_header_loop(
@@ -208,8 +211,9 @@ machine find_req_header_loop(
     source_scope_hash: u64
 ) -> u64
     requires index <= headers.length
-    terminates by headers.length - index {
-    match index >= headers.length {
+    terminates by headers.length - index
+{
+    let outcome: u64 = match index >= headers.length {
         true -> 0u64,
         false -> {
             let handle: RequirementHeaderRow = headers[index];
@@ -232,7 +236,8 @@ machine find_req_header_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::requirement_form header reuse lookup.

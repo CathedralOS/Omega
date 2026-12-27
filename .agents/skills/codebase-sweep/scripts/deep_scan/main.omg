@@ -117,13 +117,13 @@ machine out_flush(
     ws: @mutable ScanWorkspace
 )
     reaches |proc_auth|::StandardOutput {
-    transition ws.out_len > 0 && ws.out_len <= OUT_CAP {
+    match ws.out_len > 0 && ws.out_len <= OUT_CAP {
         true -> {
             |console|::Console::write(@ws.out_buf[0..ws.out_len]);
             ws.out_len = 0;
         },
         false -> {}
-    }
+    };
 }
 
 machine out_push_byte(
@@ -136,13 +136,13 @@ machine out_push_byte(
         false -> {}
     };
     let pos: u64 = ws.out_len;
-    transition pos < OUT_CAP {
+    match pos < OUT_CAP {
         true -> {
             ws.out_buf[pos] = value;
             ws.out_len = pos + 1;
         },
         false -> {}
-    }
+    };
 }
 
 machine out_push_slice(
@@ -161,12 +161,18 @@ machine out_push_slice(
         terminates by text.length - index
         reaches |proc_auth|::StandardOutput {
         transition index < text.length {
-            true -> {
-                out_push_byte(ws, text[index]);
-                push_loop(ws, text, index + 1)
-            },
+            true -> push_loop_advance(ws, text, index),
             false -> {}
         }
+
+        machine push_loop_advance(ws: @mutable ScanWorkspace, text: @[u8], index: u64)
+        requires index <= text.length
+        terminates by text.length - index
+        reaches |proc_auth|::StandardOutput
+            requires index < text.length {
+                out_push_byte(ws, text[index]);
+                push_loop(ws, text, index + 1)
+            }
     }
 }
 
@@ -175,14 +181,14 @@ machine out_push_u64(
     value: u64
 )
     reaches |proc_auth|::StandardOutput {
-    transition value == 0 {
+    match value == 0 {
         true -> out_push_byte(ws, 48u8),
         false -> {
             mutable digits: [u8; 24];
             let count: u64 = extract(value, @mutable digits, 0);
             emit(ws, @digits, count);
         }
-    }
+    };
 
     machine extract(
         remaining: u64,
@@ -193,13 +199,19 @@ machine out_push_u64(
         ensures result <= 24
         terminates by 24 - count {
         transition remaining > 0 && count < 24 {
-            true -> {
+            true -> extract_advance(remaining, digits, count),
+            false -> count
+        }
+
+        machine extract_advance(remaining: u64, digits: @mutable [u8; 24], count: u64) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates by 24 - count
+            requires remaining > 0 && count < 24 {
                 let digit: u64 = remaining % 10;
                 digits[count] = (48 + digit) as u8;
                 extract(remaining / 10, digits, count + 1)
-            },
-            false -> count
-        }
+            }
     }
 
     machine emit(
@@ -211,13 +223,19 @@ machine out_push_u64(
         terminates by remaining
         reaches |proc_auth|::StandardOutput {
         transition remaining > 0 {
-            true -> {
+            true -> emit_advance(ws, digits, remaining),
+            false -> {}
+        }
+
+        machine emit_advance(ws: @mutable ScanWorkspace, digits: @[u8; 24], remaining: u64)
+        requires remaining <= 24
+        terminates by remaining
+        reaches |proc_auth|::StandardOutput
+            requires remaining > 0 {
                 let pos: u64 = remaining - 1;
                 out_push_byte(ws, digits[pos]);
                 emit(ws, digits, pos)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -278,14 +296,19 @@ machine slice_eq(
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
-            true -> {
+            true -> cmp_advance(left, right, index),
+            false -> true
+        }
+
+        machine cmp_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+            requires index < left.length {
                 transition left[index] == right[index] {
                     true -> cmp(left, right, index + 1),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 
@@ -309,14 +332,19 @@ machine starts_with_at(
         requires offset <= haystack.length && prefix.length <= haystack.length - offset && index <= prefix.length
         terminates by prefix.length - index {
         transition index < prefix.length {
-            true -> {
+            true -> cmp_advance(haystack, offset, prefix, index),
+            false -> true
+        }
+
+        machine cmp_advance(haystack: @[u8], offset: u64, prefix: @[u8], index: u64) -> bool8
+        requires offset <= haystack.length && prefix.length <= haystack.length - offset && index <= prefix.length
+        terminates by prefix.length - index
+            requires index < prefix.length {
                 transition haystack[offset + index] == prefix[index] {
                     true -> cmp(haystack, offset, prefix, index + 1),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 
@@ -349,13 +377,20 @@ machine find_substr(
         terminates by haystack.length - pos {
         transition pos < haystack.length && needle.length > 0 && needle.length <= haystack.length - pos {
             false -> haystack.length,
-            true -> {
-                transition starts_with_at(haystack, pos, needle) {
+            true -> search_advance(haystack, needle, pos)
+        }
+
+        machine search_advance(haystack: @[u8], needle: @[u8], pos: u64) -> u64
+        requires pos <= haystack.length
+        ensures result <= haystack.length
+        terminates by haystack.length - pos
+            requires pos < haystack.length && needle.length > 0 && needle.length <= haystack.length - pos {
+                let selected_branch: bool8 = starts_with_at(haystack, pos, needle);
+                transition selected_branch {
                     true -> pos,
                     false -> search(haystack, needle, pos + 1)
                 }
             }
-        }
     }
 }
 
@@ -391,19 +426,24 @@ machine hash_bytes(
         requires index <= bytes.length
         terminates by bytes.length - index {
         transition index < bytes.length {
-            true -> {
+            true -> fold_advance(bytes, index, lo, hi),
+            false -> HashPair {
+                    lo: lo as - |num_policy|::Wrapping,
+                    hi: hi as - |num_policy|::Wrapping
+                }
+        }
+
+        machine fold_advance(bytes: @[u8], index: u64, lo: u64 in |num_policy|::Wrapping, hi: u64 in |num_policy|::Wrapping) -> HashPair
+        requires index <= bytes.length
+        terminates by bytes.length - index
+            requires index < bytes.length {
                 let b: u64 in |num_policy|::Wrapping = (bytes[index] as u64) as + |num_policy|::Wrapping;
                 let prime1: u64 in |num_policy|::Wrapping = 1099511628211u64 as + |num_policy|::Wrapping;
                 let prime2: u64 in |num_policy|::Wrapping = 14029467366897019727u64 as + |num_policy|::Wrapping;
                 let next_lo: u64 in |num_policy|::Wrapping = (lo ^ b) * prime1;
                 let next_hi: u64 in |num_policy|::Wrapping = (hi ^ (b + (17u64 as + |num_policy|::Wrapping))) * prime2;
                 fold(bytes, index + 1, next_lo, next_hi)
-            },
-            false -> HashPair {
-                    lo: lo as - |num_policy|::Wrapping,
-                    hi: hi as - |num_policy|::Wrapping
-                }
-        }
+            }
     }
 }
 
@@ -431,17 +471,22 @@ machine hash_pair_parts(
         requires index <= bytes.length
         terminates by bytes.length - index {
         transition index < bytes.length {
-            true -> {
-                let b: u64 in |num_policy|::Wrapping = (bytes[index] as u64) as + |num_policy|::Wrapping;
-                let next_lo: u64 in |num_policy|::Wrapping = (lo ^ b) * (1099511628211u64 as + |num_policy|::Wrapping);
-                let next_hi: u64 in |num_policy|::Wrapping = (hi ^ (b + (17u64 as + |num_policy|::Wrapping))) * (14029467366897019727u64 as + |num_policy|::Wrapping);
-                fold_part(bytes, index + 1, next_lo, next_hi)
-            },
+            true -> fold_part_advance(bytes, index, lo, hi),
             false -> HashPair {
                     lo: lo as - |num_policy|::Wrapping,
                     hi: hi as - |num_policy|::Wrapping
                 }
         }
+
+        machine fold_part_advance(bytes: @[u8], index: u64, lo: u64 in |num_policy|::Wrapping, hi: u64 in |num_policy|::Wrapping) -> HashPair
+        requires index <= bytes.length
+        terminates by bytes.length - index
+            requires index < bytes.length {
+                let b: u64 in |num_policy|::Wrapping = (bytes[index] as u64) as + |num_policy|::Wrapping;
+                let next_lo: u64 in |num_policy|::Wrapping = (lo ^ b) * (1099511628211u64 as + |num_policy|::Wrapping);
+                let next_hi: u64 in |num_policy|::Wrapping = (hi ^ (b + (17u64 as + |num_policy|::Wrapping))) * (14029467366897019727u64 as + |num_policy|::Wrapping);
+                fold_part(bytes, index + 1, next_lo, next_hi)
+            }
     }
 }
 
@@ -463,11 +508,25 @@ machine tok_insert(
         terminates by 128 - steps {
         transition steps < 128 {
             false -> {},
-            true -> {
+            true -> probe_advance(ws, hash, slot, steps, mark_non_none)
+        }
+
+        machine probe_advance(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, mark_non_none: bool8)
+        requires slot < TOK_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128 {
                 let existing_lo: u64 = ws.tok_lo[slot];
                 let existing_hi: u64 = ws.tok_hi[slot];
                 transition existing_lo == 0 && existing_hi == 0 {
-                    true -> {
+                    true -> probe_step_2(ws, hash, slot, steps, mark_non_none, existing_hi, existing_lo),
+                    false -> probe_step_3(ws, hash, slot, steps, mark_non_none, existing_hi, existing_lo)
+                }
+
+                machine probe_step_2(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, mark_non_none: bool8, existing_hi: u64, existing_lo: u64)
+        requires slot < TOK_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires existing_lo == 0 && existing_hi == 0 {
                         ws.tok_lo[slot] = hash.lo;
                         ws.tok_hi[slot] = hash.hi;
                         ws.tok_count[slot] = 1u16;
@@ -477,10 +536,24 @@ machine tok_insert(
                             },
                             false -> {}
                         };
-                    },
-                    false -> {
+                    }
+
+                machine probe_step_3(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, mark_non_none: bool8, existing_hi: u64, existing_lo: u64)
+        requires slot < TOK_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0) {
                         transition existing_lo == hash.lo && existing_hi == hash.hi {
-                            true -> {
+                            true -> probe_step_4(ws, hash, slot, steps, mark_non_none, existing_hi, existing_lo),
+                            false -> probe(ws, hash, (slot + 1) & TOK_MASK, steps + 1, mark_non_none)
+                        }
+
+                        machine probe_step_4(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, mark_non_none: bool8, existing_hi: u64, existing_lo: u64)
+        requires slot < TOK_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0)
+                            requires existing_lo == hash.lo && existing_hi == hash.hi {
                                 match ws.tok_count[slot] < 65000u16 {
                                     true -> {
                                         ws.tok_count[slot] = ws.tok_count[slot] + 1u16;
@@ -493,13 +566,9 @@ machine tok_insert(
                                     },
                                     false -> {}
                                 };
-                            },
-                            false -> probe(ws, hash, (slot + 1) & TOK_MASK, steps + 1, mark_non_none)
-                        }
+                            }
                     }
-                }
             }
-        }
     }
 }
 
@@ -521,20 +590,33 @@ machine tok_lookup_slot(
         terminates by 128 - steps {
         transition steps < 128 {
             false -> TOK_CAP,
-            true -> {
+            true -> probe_advance(ws, hash, slot, steps)
+        }
+
+        machine probe_advance(ws: @ScanWorkspace, hash: HashPair, slot: u64, steps: u64) -> u64
+        requires slot < TOK_CAP && steps <= 128
+        ensures result <= TOK_CAP
+        terminates by 128 - steps
+            requires steps < 128 {
                 let existing_lo: u64 = ws.tok_lo[slot];
                 let existing_hi: u64 = ws.tok_hi[slot];
                 transition existing_lo == 0 && existing_hi == 0 {
                     true -> TOK_CAP,
-                    false -> {
+                    false -> probe_step_2(ws, hash, slot, steps, existing_hi, existing_lo)
+                }
+
+                machine probe_step_2(ws: @ScanWorkspace, hash: HashPair, slot: u64, steps: u64, existing_hi: u64, existing_lo: u64) -> u64
+        requires slot < TOK_CAP && steps <= 128
+        ensures result <= TOK_CAP
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0) {
                         transition existing_lo == hash.lo && existing_hi == hash.hi {
                             true -> slot,
                             false -> probe(ws, hash, (slot + 1) & TOK_MASK, steps + 1)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -576,31 +658,55 @@ machine pair_insert(
         terminates by 128 - steps {
         transition steps < 128 {
             false -> {},
-            true -> {
+            true -> probe_advance(ws, hash, slot, steps)
+        }
+
+        machine probe_advance(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64)
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128 {
                 let existing_lo: u64 = ws.pair_lo[slot];
                 let existing_hi: u64 = ws.pair_hi[slot];
                 transition existing_lo == 0 && existing_hi == 0 {
-                    true -> {
+                    true -> probe_step_2(ws, hash, slot, steps, existing_hi, existing_lo),
+                    false -> probe_step_3(ws, hash, slot, steps, existing_hi, existing_lo)
+                }
+
+                machine probe_step_2(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, existing_hi: u64, existing_lo: u64)
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires existing_lo == 0 && existing_hi == 0 {
                         ws.pair_lo[slot] = hash.lo;
                         ws.pair_hi[slot] = hash.hi;
                         ws.pair_count[slot] = 1u16;
-                    },
-                    false -> {
+                    }
+
+                machine probe_step_3(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, existing_hi: u64, existing_lo: u64)
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0) {
                         transition existing_lo == hash.lo && existing_hi == hash.hi {
-                            true -> {
+                            true -> probe_step_4(ws, hash, slot, steps, existing_hi, existing_lo),
+                            false -> probe(ws, hash, (slot + 1) & PAIR_MASK, steps + 1)
+                        }
+
+                        machine probe_step_4(ws: @mutable ScanWorkspace, hash: HashPair, slot: u64, steps: u64, existing_hi: u64, existing_lo: u64)
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0)
+                            requires existing_lo == hash.lo && existing_hi == hash.hi {
                                 match ws.pair_count[slot] < 65000u16 {
                                     true -> {
                                         ws.pair_count[slot] = ws.pair_count[slot] + 1u16;
                                     },
                                     false -> {}
                                 };
-                            },
-                            false -> probe(ws, hash, (slot + 1) & PAIR_MASK, steps + 1)
-                        }
+                            }
                     }
-                }
             }
-        }
     }
 }
 
@@ -622,20 +728,31 @@ machine pair_get_count(
         terminates by 128 - steps {
         transition steps < 128 {
             false -> 0,
-            true -> {
+            true -> probe_advance(ws, hash, slot, steps)
+        }
+
+        machine probe_advance(ws: @ScanWorkspace, hash: HashPair, slot: u64, steps: u64) -> u64
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128 {
                 let existing_lo: u64 = ws.pair_lo[slot];
                 let existing_hi: u64 = ws.pair_hi[slot];
                 transition existing_lo == 0 && existing_hi == 0 {
                     true -> 0,
-                    false -> {
+                    false -> probe_step_2(ws, hash, slot, steps, existing_hi, existing_lo)
+                }
+
+                machine probe_step_2(ws: @ScanWorkspace, hash: HashPair, slot: u64, steps: u64, existing_hi: u64, existing_lo: u64) -> u64
+        requires slot < PAIR_CAP && steps <= 128
+        terminates by 128 - steps
+            requires steps < 128
+                    requires !(existing_lo == 0 && existing_hi == 0) {
                         transition existing_lo == hash.lo && existing_hi == hash.hi {
                             true -> ws.pair_count[slot] as u64,
                             false -> probe(ws, hash, (slot + 1) & PAIR_MASK, steps + 1)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -647,7 +764,7 @@ machine classify_subsystem(
     path: @[u8]
 ) -> u8
     ensures result < SUBSYSTEM_COUNT as u8 {
-    match starts_with_at(path, 0, "source-rust/subsystems/compiler/source-to-psi/") {
+    let outcome: u8 = match starts_with_at(path, 0, "source-rust/subsystems/compiler/source-to-psi/") {
         true -> SUB_SOURCE_TO_PSI,
         false ->
             match starts_with_at(path, 0, "source-rust/subsystems/compiler/psi/") {
@@ -686,13 +803,14 @@ machine classify_subsystem(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine subsystem_name(
     sub: u8
 ) -> @[u8] {
-    match sub {
+    transition sub {
         0u8 -> "build",
         1u8 -> "cli",
         2u8 -> "compiler-foundation",
@@ -751,7 +869,14 @@ machine append_finding_bytes(
         requires index <= text.length
         terminates by text.length - index {
         transition index < text.length {
-            true -> {
+            true -> copy_bytes_advance(ws, text, index),
+            false -> {}
+        }
+
+        machine copy_bytes_advance(ws: @mutable ScanWorkspace, text: @[u8], index: u64)
+        requires index <= text.length
+        terminates by text.length - index
+            requires index < text.length {
                 let pos: u64 = ws.finding_text_len;
                 match pos < FINDING_TEXT_CAP {
                     true -> {
@@ -761,9 +886,7 @@ machine append_finding_bytes(
                     false -> {}
                 };
                 copy_bytes(ws, text, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -771,14 +894,14 @@ machine append_finding_u64(
     ws: @mutable ScanWorkspace,
     value: u64
 ) {
-    transition value == 0 {
+    match value == 0 {
         true -> append_finding_bytes(ws, "0"),
         false -> {
             mutable digits: [u8; 24];
             let count: u64 = extract(value, @mutable digits, 0);
             emit(ws, @digits, count);
         }
-    }
+    };
 
     machine extract(
         remaining: u64,
@@ -789,12 +912,18 @@ machine append_finding_u64(
         ensures result <= 24
         terminates by 24 - count {
         transition remaining > 0 && count < 24 {
-            true -> {
-                digits[count] = (48 + (remaining % 10)) as u8;
-                extract(remaining / 10, digits, count + 1)
-            },
+            true -> extract_advance(remaining, digits, count),
             false -> count
         }
+
+        machine extract_advance(remaining: u64, digits: @mutable [u8; 24], count: u64) -> u64
+        requires count <= 24
+        ensures result <= 24
+        terminates by 24 - count
+            requires remaining > 0 && count < 24 {
+                digits[count] = (48 + (remaining % 10)) as u8;
+                extract(remaining / 10, digits, count + 1)
+            }
     }
 
     machine emit(
@@ -805,14 +934,19 @@ machine append_finding_u64(
         requires remaining <= 24
         terminates by remaining {
         transition remaining > 0 {
-            true -> {
+            true -> emit_advance(ws, digits, remaining),
+            false -> {}
+        }
+
+        machine emit_advance(ws: @mutable ScanWorkspace, digits: @[u8; 24], remaining: u64)
+        requires remaining <= 24
+        terminates by remaining
+            requires remaining > 0 {
                 let pos: u64 = remaining - 1;
                 let single: [u8; 1] = [digits[pos]];
                 append_finding_bytes(ws, @single[..]);
                 emit(ws, digits, pos)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -835,7 +969,7 @@ machine record_finding_line(
     };
     ws.sub_has_any[sub as u64] = 1u8;
     let slot: u64 = ws.finding_count;
-    transition slot < FINDING_CAP {
+    match slot < FINDING_CAP {
         true -> {
             let start_off: u64 = ws.finding_text_len;
             append_finding_bytes(ws, path);
@@ -862,7 +996,7 @@ machine record_finding_line(
             ws.finding_count = slot + 1;
         },
         false -> {}
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -886,11 +1020,25 @@ machine index_file_tokens(
         terminates? {
         transition pos < text_len {
             false -> {},
-            true -> {
+            true -> scan_advance(ws, text_len, pos)
+        }
+
+        machine scan_advance(ws: @mutable ScanWorkspace, text_len: u64, pos: u64)
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        terminates?
+            requires pos < text_len {
                 let ch: u8 = ws.file_buf[pos];
-                transition is_ident_start(ch) {
+                let selected_branch: bool8 = is_ident_start(ch);
+                transition selected_branch {
                     false -> scan(ws, text_len, pos + 1),
-                    true -> {
+                    true -> scan_step_2(ws, text_len, pos, selected_branch, ch)
+                }
+
+                machine scan_step_2(ws: @mutable ScanWorkspace, text_len: u64, pos: u64, selected_branch: bool8, ch: u8)
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        terminates?
+            requires pos < text_len
+                    requires selected_branch {
                         let end: u64 = scan_ident_end(ws, text_len, pos + 1);
                         let tok_len: u64 = end - pos;
                         match tok_len >= 3 {
@@ -902,26 +1050,41 @@ machine index_file_tokens(
                             false -> {}
                         };
                         // Check for `UpperIdent::UpperIdent`
-                        transition is_alpha_upper(ch) && tok_len >= 2 && end + 2 < text_len {
-                            true -> {
-                                transition ws.file_buf[end] == 58u8 && ws.file_buf[end + 1] == 58u8 && is_alpha_upper(ws.file_buf[end + 2]) {
-                                    true -> {
+                        let selected_branch_next: bool8 = is_alpha_upper(ch) && tok_len >= 2 && end + 2 < text_len;
+                        transition selected_branch_next {
+                            true -> scan_step_3(ws, text_len, pos, selected_branch, selected_branch_next, end),
+                            false -> scan(ws, text_len, end)
+                        }
+
+                        machine scan_step_3(ws: @mutable ScanWorkspace, text_len: u64, pos: u64, selected_branch: bool8, selected_branch_next: bool8, end: u64)
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        terminates?
+            requires pos < text_len
+                    requires selected_branch
+                            requires selected_branch_next {
+                                let selected_branch_next_next: bool8 = ws.file_buf[end] == 58u8 && ws.file_buf[end + 1] == 58u8 && is_alpha_upper(ws.file_buf[end + 2]);
+                                transition selected_branch_next_next {
+                                    true -> scan_step_4(ws, text_len, pos, selected_branch, selected_branch_next, end, selected_branch_next_next),
+                                    false -> scan(ws, text_len, end)
+                                }
+
+                                machine scan_step_4(ws: @mutable ScanWorkspace, text_len: u64, pos: u64, selected_branch: bool8, selected_branch_next: bool8, end: u64, selected_branch_next_next: bool8)
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        terminates?
+            requires pos < text_len
+                    requires selected_branch
+                            requires selected_branch_next
+                                    requires selected_branch_next_next {
                                         let v_start: u64 = end + 2;
                                         let v_end: u64 = scan_ident_end(ws, text_len, v_start + 1);
                                         let ph: HashPair = hash_pair_parts(@ws.file_buf[pos..end], @ws.file_buf[v_start..v_end]);
                                         pair_insert(ws, ph);
                                         // Continue from v_start so variant token is also indexed!
                                         scan(ws, text_len, v_start)
-                                    },
-                                    false -> scan(ws, text_len, end)
-                                }
-                            },
-                            false -> scan(ws, text_len, end)
-                        }
+                                    }
+                            }
                     }
-                }
             }
-        }
     }
 
     machine scan_ident_end(
@@ -933,14 +1096,21 @@ machine index_file_tokens(
         ensures result >= pos && result <= text_len
         terminates by text_len - pos {
         transition pos < text_len {
-            true -> {
-                transition is_ident_continue(ws.file_buf[pos]) {
+            true -> scan_ident_end_advance(ws, text_len, pos),
+            false -> pos
+        }
+
+        machine scan_ident_end_advance(ws: @ScanWorkspace, text_len: u64, pos: u64) -> u64
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        ensures result >= pos && result <= text_len
+        terminates by text_len - pos
+            requires pos < text_len {
+                let selected_branch: bool8 = is_ident_continue(ws.file_buf[pos]);
+                transition selected_branch {
                     true -> scan_ident_end(ws, text_len, pos + 1),
                     false -> pos
                 }
-            },
-            false -> pos
-        }
+            }
     }
 
     machine skip_spaces_local(
@@ -952,15 +1122,21 @@ machine index_file_tokens(
         ensures result >= pos && result <= text_len
         terminates by text_len - pos {
         transition pos < text_len {
-            true -> {
+            true -> skip_spaces_local_advance(ws, text_len, pos),
+            false -> pos
+        }
+
+        machine skip_spaces_local_advance(ws: @ScanWorkspace, text_len: u64, pos: u64) -> u64
+        requires text_len <= FILE_BUF_CAP && pos <= text_len
+        ensures result >= pos && result <= text_len
+        terminates by text_len - pos
+            requires pos < text_len {
                 let c: u8 = ws.file_buf[pos];
                 transition c == 32u8 || c == 9u8 {
                     true -> skip_spaces_local(ws, text_len, pos + 1),
                     false -> pos
                 }
-            },
-            false -> pos
-        }
+            }
     }
 
     // Detects `.fname =`, `.fname.replace/insert/get_or_insert`, or `fname: <not None / not Option<>`
@@ -976,10 +1152,10 @@ machine index_file_tokens(
             true -> ws.file_buf[start - 1] == 46u8,
             false -> false
         };
-        transition prev_dot && after < text_len {
+        let outcome: bool8 = match prev_dot && after < text_len {
             true -> {
                 let next_c: u8 = ws.file_buf[after];
-                transition next_c == 61u8 {
+                match next_c == 61u8 {
                     true -> {
                         // `.fname =` (not `==`)
                         match after + 1 < text_len {
@@ -988,7 +1164,7 @@ machine index_file_tokens(
                         }
                     },
                     false -> {
-                        transition next_c == 46u8 {
+                        match next_c == 46u8 {
                             true ->
                                 starts_with_at(@ws.file_buf[0..text_len], after, ".replace") || starts_with_at(@ws.file_buf[0..text_len], after, ".insert")
                                     || starts_with_at(@ws.file_buf[0..text_len], after, ".get_or_insert"),
@@ -999,14 +1175,14 @@ machine index_file_tokens(
             },
             false -> {
                 // Check `fname: <val>` (single colon, not `::`)
-                transition after < text_len && ws.file_buf[after] == 58u8 {
+                match after < text_len && ws.file_buf[after] == 58u8 {
                     false -> false,
                     true -> {
-                        transition after + 1 < text_len && ws.file_buf[after + 1] == 58u8 {
+                        match after + 1 < text_len && ws.file_buf[after + 1] == 58u8 {
                             true -> false,
                             false -> {
                                 let val_pos: u64 = skip_spaces_local(ws, text_len, after + 1);
-                                transition val_pos < text_len {
+                                match val_pos < text_len {
                                     false -> false,
                                     true -> {
                                         let is_none: bool8 = starts_with_at(@ws.file_buf[0..text_len], val_pos, "None");
@@ -1019,7 +1195,8 @@ machine index_file_tokens(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1052,30 +1229,66 @@ machine strip_prod_comments(
         terminates by limit - src {
         transition src < limit {
             false -> dst,
-            true -> {
+            true -> copy_strip_advance(ws, limit, src, dst, in_comment)
+        }
+
+        machine copy_strip_advance(ws: @mutable ScanWorkspace, limit: u64, src: u64, dst: u64, in_comment: bool8) -> u64
+        requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
+        ensures result <= FILE_BUF_CAP
+        terminates by limit - src
+            requires src < limit {
                 let ch: u8 = ws.file_buf[src];
                 transition in_comment {
-                    true -> {
+                    true -> copy_strip_step_2(ws, limit, src, dst, in_comment, ch),
+                    false -> copy_strip_step_3(ws, limit, src, dst, in_comment, ch)
+                }
+
+                machine copy_strip_step_2(ws: @mutable ScanWorkspace, limit: u64, src: u64, dst: u64, in_comment: bool8, ch: u8) -> u64
+        requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
+        ensures result <= FILE_BUF_CAP
+        terminates by limit - src
+            requires src < limit
+                    requires in_comment {
                         transition ch == 10u8 {
-                            true -> {
-                                ws.clean_buf[dst] = 10u8;
-                                copy_strip(ws, limit, src + 1, dst + 1, false)
-                            },
+                            true -> copy_strip_step_4(ws, limit, src, dst, in_comment, ch),
                             false -> copy_strip(ws, limit, src + 1, dst, true)
                         }
-                    },
-                    false -> {
+
+                        machine copy_strip_step_4(ws: @mutable ScanWorkspace, limit: u64, src: u64, dst: u64, in_comment: bool8, ch: u8) -> u64
+        requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
+        ensures result <= FILE_BUF_CAP
+        terminates by limit - src
+            requires src < limit
+                    requires in_comment
+                            requires ch == 10u8 {
+                                ws.clean_buf[dst] = 10u8;
+                                copy_strip(ws, limit, src + 1, dst + 1, false)
+                            }
+                    }
+
+                machine copy_strip_step_3(ws: @mutable ScanWorkspace, limit: u64, src: u64, dst: u64, in_comment: bool8, ch: u8) -> u64
+        requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
+        ensures result <= FILE_BUF_CAP
+        terminates by limit - src
+            requires src < limit
+                    requires !(in_comment) {
                         transition ch == 47u8 && src + 1 < limit && ws.file_buf[src + 1] == 47u8 {
                             true -> copy_strip(ws, limit, src + 2, dst, true),
-                            false -> {
+                            false -> copy_strip_step_4(ws, limit, src, dst, in_comment, ch)
+                        }
+
+                        machine copy_strip_step_4(ws: @mutable ScanWorkspace, limit: u64, src: u64, dst: u64, in_comment: bool8, ch: u8) -> u64
+        requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
+        ensures result <= FILE_BUF_CAP
+        terminates by limit - src
+            requires src < limit
+                    requires !(in_comment)
+                            requires !(ch == 47u8 && src + 1 < limit && ws.file_buf[src + 1] == 47u8) {
                                 ws.clean_buf[dst] = ch;
                                 copy_strip(ws, limit, src + 1, dst + 1, false)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1107,7 +1320,13 @@ machine analyze_production_file(
         terminates? {
         transition pos < clean_len {
             false -> {},
-            true -> {
+            true -> scan_lines_advance(ws, path, sub, clean_len, pos, lineno, brace_depth, trait_depth, in_trait_impl)
+        }
+
+        machine scan_lines_advance(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, clean_len: u64, pos: u64, lineno: u64, brace_depth: i64, trait_depth: i64, in_trait_impl: bool8)
+        requires clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires pos < clean_len {
                 let nl: u64 = find_newline(ws, clean_len, pos);
                 let line_start: u64 = trim_leading_ws(ws, nl, pos);
                 let line_end: u64 = trim_trailing_ws(ws, line_start, nl);
@@ -1153,7 +1372,6 @@ machine analyze_production_file(
                 };
                 scan_lines(ws, path, sub, clean_len, next_pos, lineno +| 1, next_depth, now_trait_depth, next_in_trait)
             }
-        }
     }
 
     machine find_newline(
@@ -1165,14 +1383,20 @@ machine analyze_production_file(
         ensures result >= pos && result <= limit
         terminates by limit - pos {
         transition pos < limit {
-            true -> {
+            true -> find_newline_advance(ws, limit, pos),
+            false -> limit
+        }
+
+        machine find_newline_advance(ws: @ScanWorkspace, limit: u64, pos: u64) -> u64
+        requires limit <= FILE_BUF_CAP && pos <= limit
+        ensures result >= pos && result <= limit
+        terminates by limit - pos
+            requires pos < limit {
                 transition ws.clean_buf[pos] == 10u8 {
                     true -> pos,
                     false -> find_newline(ws, limit, pos + 1)
                 }
-            },
-            false -> limit
-        }
+            }
     }
 
     machine trim_leading_ws(
@@ -1184,14 +1408,21 @@ machine analyze_production_file(
         ensures result >= pos && result <= limit
         terminates by limit - pos {
         transition pos < limit {
-            true -> {
-                transition is_space(ws.clean_buf[pos]) {
+            true -> trim_leading_ws_advance(ws, limit, pos),
+            false -> pos
+        }
+
+        machine trim_leading_ws_advance(ws: @ScanWorkspace, limit: u64, pos: u64) -> u64
+        requires limit <= FILE_BUF_CAP && pos <= limit
+        ensures result >= pos && result <= limit
+        terminates by limit - pos
+            requires pos < limit {
+                let selected_branch: bool8 = is_space(ws.clean_buf[pos]);
+                transition selected_branch {
                     true -> trim_leading_ws(ws, limit, pos + 1),
                     false -> pos
                 }
-            },
-            false -> pos
-        }
+            }
     }
 
     machine trim_trailing_ws(
@@ -1203,14 +1434,21 @@ machine analyze_production_file(
         ensures result >= start && result <= end
         terminates by end - start {
         transition end > start {
-            true -> {
-                transition is_space(ws.clean_buf[end - 1]) {
+            true -> trim_trailing_ws_advance(ws, start, end),
+            false -> start
+        }
+
+        machine trim_trailing_ws_advance(ws: @ScanWorkspace, start: u64, end: u64) -> u64
+        requires end <= FILE_BUF_CAP && start <= end
+        ensures result >= start && result <= end
+        terminates by end - start
+            requires end > start {
+                let selected_branch: bool8 = is_space(ws.clean_buf[end - 1]);
+                transition selected_branch {
                     true -> trim_trailing_ws(ws, start, end - 1),
                     false -> end
                 }
-            },
-            false -> start
-        }
+            }
     }
 
     machine count_brace_delta(
@@ -1222,7 +1460,14 @@ machine analyze_production_file(
         requires end <= FILE_BUF_CAP && pos <= end
         terminates by end - pos {
         transition pos < end {
-            true -> {
+            true -> count_brace_delta_advance(ws, pos, end, accum),
+            false -> accum
+        }
+
+        machine count_brace_delta_advance(ws: @ScanWorkspace, pos: u64, end: u64, accum: i64) -> i64
+        requires end <= FILE_BUF_CAP && pos <= end
+        terminates by end - pos
+            requires pos < end {
                 let c: u8 = ws.clean_buf[pos];
                 let next_accum: i64 = match c == 123u8 {
                     true -> accum +| 1,
@@ -1233,9 +1478,7 @@ machine analyze_production_file(
                         }
                 };
                 count_brace_delta(ws, pos + 1, end, next_accum)
-            },
-            false -> accum
-        }
+            }
     }
 
     machine copy_clamped(
@@ -1259,12 +1502,17 @@ machine analyze_production_file(
             requires limit <= 128 && limit <= src.length && index <= limit
             terminates by limit - index {
             transition index < limit {
-                true -> {
-                    dst[index] = src[index];
-                    loop_copy(src, dst, index + 1, limit)
-                },
+                true -> loop_copy_advance(src, dst, index, limit),
                 false -> {}
             }
+
+            machine loop_copy_advance(src: @[u8], dst: @mutable [u8; 128], index: u64, limit: u64)
+            requires limit <= 128 && limit <= src.length && index <= limit
+            terminates by limit - index
+                requires index < limit {
+                    dst[index] = src[index];
+                    loop_copy(src, dst, index + 1, limit)
+                }
         }
     }
 
@@ -1277,14 +1525,21 @@ machine analyze_production_file(
         ensures result >= pos && result <= limit
         terminates by limit - pos {
         transition pos < limit {
-            true -> {
-                transition is_ident_continue(ws.clean_buf[pos]) {
+            true -> clean_ident_end_advance(ws, limit, pos),
+            false -> pos
+        }
+
+        machine clean_ident_end_advance(ws: @ScanWorkspace, limit: u64, pos: u64) -> u64
+        requires limit <= FILE_BUF_CAP && pos <= limit
+        ensures result >= pos && result <= limit
+        terminates by limit - pos
+            requires pos < limit {
+                let selected_branch: bool8 = is_ident_continue(ws.clean_buf[pos]);
+                transition selected_branch {
                     true -> clean_ident_end(ws, limit, pos + 1),
                     false -> pos
                 }
-            },
-            false -> pos
-        }
+            }
     }
 
     machine inspect_pub_decl(
@@ -1296,7 +1551,7 @@ machine analyze_production_file(
         end: u64
     )
         requires end <= FILE_BUF_CAP && start <= end && (sub as u64) < SUBSYSTEM_COUNT {
-        transition start + 3 <= end && starts_with_at(@ws.clean_buf[0..end], start, "pub") {
+        match start + 3 <= end && starts_with_at(@ws.clean_buf[0..end], start, "pub") {
             false -> {},
             true -> {
                 let after_pub: u64 = start + 3;
@@ -1304,7 +1559,7 @@ machine analyze_production_file(
                     true -> after_pub + 7,
                     false -> after_pub
                 };
-                transition after_vis < end && is_space(ws.clean_buf[after_vis]) {
+                match after_vis < end && is_space(ws.clean_buf[after_vis]) {
                     false -> {},
                     true -> {
                         let p0: u64 = trim_leading_ws(ws, end, after_vis);
@@ -1322,10 +1577,10 @@ machine analyze_production_file(
                         };
 
                         // 1. pub fn <lower_ident>
-                        transition p3 + 3 <= end && starts_with_at(@ws.clean_buf[0..end], p3, "fn ") {
+                        match p3 + 3 <= end && starts_with_at(@ws.clean_buf[0..end], p3, "fn ") {
                             true -> {
                                 let name_start: u64 = trim_leading_ws(ws, end, p3 + 3);
-                                transition name_start < end && is_alpha_lower(ws.clean_buf[name_start]) {
+                                match name_start < end && is_alpha_lower(ws.clean_buf[name_start]) {
                                     true -> {
                                         let name_end: u64 = clean_ident_end(ws, end, name_start + 1);
                                         let name_len: u64 = name_end - name_start;
@@ -1354,10 +1609,10 @@ machine analyze_production_file(
                                             false -> 0
                                         }
                                 };
-                                transition kw_len_cs > 0 && p0 + kw_len_cs <= end {
+                                match kw_len_cs > 0 && p0 + kw_len_cs <= end {
                                     true -> {
                                         let name_start: u64 = trim_leading_ws(ws, end, p0 + kw_len_cs);
-                                        transition name_start < end && is_alpha_upper(ws.clean_buf[name_start]) {
+                                        match name_start < end && is_alpha_upper(ws.clean_buf[name_start]) {
                                             true -> {
                                                 let name_end: u64 = clean_ident_end(ws, end, name_start + 1);
                                                 let after_name: u64 = trim_leading_ws(ws, end, name_end);
@@ -1390,10 +1645,10 @@ machine analyze_production_file(
                                                         }
                                                 }
                                         };
-                                        transition kw_len > 0 && p0 + kw_len <= end {
+                                        match kw_len > 0 && p0 + kw_len <= end {
                                             true -> {
                                                 let name_start: u64 = trim_leading_ws(ws, end, p0 + kw_len);
-                                                transition name_start < end && is_alpha_upper(ws.clean_buf[name_start]) {
+                                                match name_start < end && is_alpha_upper(ws.clean_buf[name_start]) {
                                                     true -> {
                                                         let name_end: u64 = clean_ident_end(ws, end, name_start + 1);
                                                         match name_end - name_start >= 4 {
@@ -1420,7 +1675,7 @@ machine analyze_production_file(
                     }
                 }
             }
-        }
+        };
     }
 
     machine scan_enums(
@@ -1436,16 +1691,38 @@ machine analyze_production_file(
         let found: u64 = find_substr(@ws.clean_buf[0..clean_len], "pub enum ", pos);
         transition found < clean_len && found + 9 < clean_len {
             false -> {},
-            true -> {
+            true -> scan_enums_advance(ws, path, sub, raw_len, clean_len, pos, found)
+        }
+
+        machine scan_enums_advance(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, raw_len: u64, clean_len: u64, pos: u64, found: u64)
+        requires raw_len <= FILE_BUF_CAP && clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 9 < clean_len {
                 let ename_start: u64 = trim_leading_ws(ws, clean_len, found + 9);
-                transition ename_start < clean_len && is_alpha_upper(ws.clean_buf[ename_start]) {
+                let selected_branch: bool8 = ename_start < clean_len && is_alpha_upper(ws.clean_buf[ename_start]);
+                transition selected_branch {
                     false -> scan_enums(ws, path, sub, raw_len, clean_len, found + 9),
-                    true -> {
+                    true -> scan_enums_step_2(ws, path, sub, raw_len, clean_len, pos, found, selected_branch, ename_start)
+                }
+
+                machine scan_enums_step_2(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, raw_len: u64, clean_len: u64, pos: u64, found: u64, selected_branch: bool8, ename_start: u64)
+        requires raw_len <= FILE_BUF_CAP && clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 9 < clean_len
+                    requires selected_branch {
                         let ename_end: u64 = clean_ident_end(ws, clean_len, ename_start + 1);
                         let brace_pos: u64 = trim_leading_ws(ws, clean_len, ename_end);
                         transition brace_pos < clean_len && ws.clean_buf[brace_pos] == 123u8 {
                             false -> scan_enums(ws, path, sub, raw_len, clean_len, ename_end),
-                            true -> {
+                            true -> scan_enums_step_3(ws, path, sub, raw_len, clean_len, pos, found, selected_branch, ename_start, brace_pos, ename_end)
+                        }
+
+                        machine scan_enums_step_3(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, raw_len: u64, clean_len: u64, pos: u64, found: u64, selected_branch: bool8, ename_start: u64, brace_pos: u64, ename_end: u64)
+        requires raw_len <= FILE_BUF_CAP && clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 9 < clean_len
+                    requires selected_branch
+                            requires brace_pos < clean_len && ws.clean_buf[brace_pos] == 123u8 {
                                 let body_start: u64 = brace_pos + 1;
                                 let body_end: u64 = find_matching_brace(ws, clean_len, body_start, 1);
                                 mutable ename_buf: [u8; 128];
@@ -1457,11 +1734,8 @@ machine analyze_production_file(
                                 };
                                 scan_enums(ws, path, sub, raw_len, clean_len, next_pos)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine find_matching_brace(
@@ -1475,7 +1749,14 @@ machine analyze_production_file(
         terminates by limit - pos {
         transition pos < limit && depth > 0 {
             false -> pos,
-            true -> {
+            true -> find_matching_brace_advance(ws, limit, pos, depth)
+        }
+
+        machine find_matching_brace_advance(ws: @ScanWorkspace, limit: u64, pos: u64, depth: u64) -> u64
+        requires limit <= FILE_BUF_CAP && pos <= limit
+        ensures result >= pos && result <= limit
+        terminates by limit - pos
+            requires pos < limit && depth > 0 {
                 let ch: u8 = ws.clean_buf[pos];
                 let next_depth: u64 = match ch == 123u8 {
                     true -> depth +| 1,
@@ -1490,7 +1771,6 @@ machine analyze_production_file(
                     false -> find_matching_brace(ws, limit, pos + 1, next_depth)
                 }
             }
-        }
     }
 
     machine inspect_enum_body(
@@ -1525,28 +1805,47 @@ machine analyze_production_file(
             terminates? {
             let p: u64 = trim_leading_ws(ws, limit, pos);
             transition p + 1 < limit && ws.clean_buf[p] == 35u8 && ws.clean_buf[p + 1] == 91u8 {
-                true -> {
+                true -> skip_attrs_and_ws_advance(ws, limit, pos, p),
+                false -> skip_attrs_and_ws_advance_2(ws, limit, pos, p)
+            }
+
+            machine skip_attrs_and_ws_advance(ws: @ScanWorkspace, limit: u64, pos: u64, p: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result <= limit
+            terminates?
+                requires p + 1 < limit && ws.clean_buf[p] == 35u8 && ws.clean_buf[p + 1] == 91u8 {
                     let close: u64 = find_close_bracket(ws, limit, p + 2);
                     let after: u64 = match close < limit {
                         true -> close + 1,
                         false -> limit
                     };
                     skip_attrs_and_ws(ws, limit, after)
-                },
-                false -> {
+                }
+
+            machine skip_attrs_and_ws_advance_2(ws: @ScanWorkspace, limit: u64, pos: u64, p: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result <= limit
+            terminates?
+                requires !(p + 1 < limit && ws.clean_buf[p] == 35u8 && ws.clean_buf[p + 1] == 91u8) {
                     transition p + 1 < limit && ws.clean_buf[p] == 47u8 && ws.clean_buf[p + 1] == 42u8 {
-                        true -> {
+                        true -> skip_attrs_and_ws_step_2(ws, limit, pos, p),
+                        false -> p
+                    }
+
+                    machine skip_attrs_and_ws_step_2(ws: @ScanWorkspace, limit: u64, pos: u64, p: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result <= limit
+            terminates?
+                requires !(p + 1 < limit && ws.clean_buf[p] == 35u8 && ws.clean_buf[p + 1] == 91u8)
+                        requires p + 1 < limit && ws.clean_buf[p] == 47u8 && ws.clean_buf[p + 1] == 42u8 {
                             let end_c: u64 = find_substr(@ws.clean_buf[0..limit], "*/", p + 2);
                             let after: u64 = match end_c + 2 <= limit {
                                 true -> end_c + 2,
                                 false -> limit
                             };
                             skip_attrs_and_ws(ws, limit, after)
-                        },
-                        false -> p
-                    }
+                        }
                 }
-            }
         }
 
         machine find_close_bracket(
@@ -1558,14 +1857,20 @@ machine analyze_production_file(
             ensures result >= pos && result <= limit
             terminates by limit - pos {
             transition pos < limit {
-                true -> {
+                true -> find_close_bracket_advance(ws, limit, pos),
+                false -> limit
+            }
+
+            machine find_close_bracket_advance(ws: @ScanWorkspace, limit: u64, pos: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result >= pos && result <= limit
+            terminates by limit - pos
+                requires pos < limit {
                     transition ws.clean_buf[pos] == 93u8 {
                         true -> pos,
                         false -> find_close_bracket(ws, limit, pos + 1)
                     }
-                },
-                false -> limit
-            }
+                }
         }
 
         machine find_variant_comma(
@@ -1579,11 +1884,26 @@ machine analyze_production_file(
             terminates by limit - pos {
             transition pos < limit {
                 false -> limit,
-                true -> {
+                true -> find_variant_comma_advance(ws, limit, pos, depth)
+            }
+
+            machine find_variant_comma_advance(ws: @ScanWorkspace, limit: u64, pos: u64, depth: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result >= pos && result <= limit
+            terminates by limit - pos
+                requires pos < limit {
                     let c: u8 = ws.clean_buf[pos];
                     transition c == 44u8 && depth == 0 {
                         true -> pos,
-                        false -> {
+                        false -> find_variant_comma_step_2(ws, limit, pos, depth, c)
+                    }
+
+                    machine find_variant_comma_step_2(ws: @ScanWorkspace, limit: u64, pos: u64, depth: u64, c: u8) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            ensures result >= pos && result <= limit
+            terminates by limit - pos
+                requires pos < limit
+                        requires !(c == 44u8 && depth == 0) {
                             let next_d: u64 = match c == 40u8 || c == 123u8 || c == 91u8 {
                                 true -> depth +| 1,
                                 false ->
@@ -1594,9 +1914,7 @@ machine analyze_production_file(
                             };
                             find_variant_comma(ws, limit, pos + 1, next_d)
                         }
-                    }
                 }
-            }
         }
 
         machine count_variants(
@@ -1611,7 +1929,13 @@ machine analyze_production_file(
             let start: u64 = skip_attrs_and_ws(ws, limit, pos);
             transition start < limit {
                 false -> accum,
-                true -> {
+                true -> count_variants_advance(ws, pos, limit, depth_unused, accum, start)
+            }
+
+            machine count_variants_advance(ws: @ScanWorkspace, pos: u64, limit: u64, depth_unused: u64, accum: u64, start: u64) -> u64
+            requires limit <= FILE_BUF_CAP && pos <= limit
+            terminates?
+                requires start < limit {
                     let comma: u64 = find_variant_comma(ws, limit, start, 0);
                     let next_accum: u64 = match is_alpha_upper(ws.clean_buf[start]) {
                         true -> accum +| 1,
@@ -1623,7 +1947,6 @@ machine analyze_production_file(
                     };
                     count_variants(ws, next_pos, limit, depth_unused, next_accum)
                 }
-            }
         }
 
         machine check_variants(
@@ -1641,7 +1964,13 @@ machine analyze_production_file(
             let start: u64 = skip_attrs_and_ws(ws, limit, pos);
             transition start < limit {
                 false -> {},
-                true -> {
+                true -> check_variants_advance(ws, path, sub, raw_len, ename, pos, limit, unused, start)
+            }
+
+            machine check_variants_advance(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, raw_len: u64, ename: @[u8], pos: u64, limit: u64, unused: u64, start: u64)
+            requires raw_len <= FILE_BUF_CAP && limit <= FILE_BUF_CAP && pos <= limit && (sub as u64) < SUBSYSTEM_COUNT
+            terminates?
+                requires start < limit {
                     let comma: u64 = find_variant_comma(ws, limit, start, 0);
                     match start < comma && comma <= limit && is_alpha_upper(ws.clean_buf[start]) {
                         true -> {
@@ -1675,7 +2004,6 @@ machine analyze_production_file(
                     };
                     check_variants(ws, path, sub, raw_len, ename, next_pos, limit, unused)
                 }
-            }
         }
 
         machine build_self_pat(
@@ -1706,12 +2034,17 @@ machine analyze_production_file(
                 requires base <= 140 && limit <= 140 - base && limit <= src.length && index <= limit
                 terminates by limit - index {
                 transition index < limit {
-                    true -> {
-                        dst[base + index] = src[index];
-                        copy_into(dst, base, src, index + 1, limit)
-                    },
+                    true -> copy_into_advance(dst, base, src, index, limit),
                     false -> {}
                 }
+
+                machine copy_into_advance(dst: @mutable [u8; 140], base: u64, src: @[u8], index: u64, limit: u64)
+                requires base <= 140 && limit <= 140 - base && limit <= src.length && index <= limit
+                terminates by limit - index
+                    requires index < limit {
+                        dst[base + index] = src[index];
+                        copy_into(dst, base, src, index + 1, limit)
+                    }
             }
         }
 
@@ -1745,12 +2078,17 @@ machine analyze_production_file(
                 requires base <= 260 && limit <= 260 - base && limit <= src.length && index <= limit
                 terminates by limit - index {
                 transition index < limit {
-                    true -> {
-                        dst[base + index] = src[index];
-                        copy_slice(dst, base, src, index + 1, limit)
-                    },
+                    true -> copy_slice_advance(dst, base, src, index, limit),
                     false -> {}
                 }
+
+                machine copy_slice_advance(dst: @mutable [u8; 260], base: u64, src: @[u8], index: u64, limit: u64)
+                requires base <= 260 && limit <= 260 - base && limit <= src.length && index <= limit
+                terminates by limit - index
+                    requires index < limit {
+                        dst[base + index] = src[index];
+                        copy_slice(dst, base, src, index + 1, limit)
+                    }
             }
         }
     }
@@ -1767,21 +2105,43 @@ machine analyze_production_file(
         let found: u64 = find_substr(@ws.clean_buf[0..clean_len], "pub ", pos);
         transition found < clean_len && found + 4 < clean_len {
             false -> {},
-            true -> {
+            true -> scan_option_fields_advance(ws, path, sub, clean_len, pos, found)
+        }
+
+        machine scan_option_fields_advance(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, clean_len: u64, pos: u64, found: u64)
+        requires clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 4 < clean_len {
                 let boundary_ok: bool8 = match found == 0 {
                     true -> true,
                     false -> !is_ident_continue(ws.clean_buf[found - 1])
                 };
                 let fstart: u64 = trim_leading_ws(ws, clean_len, found + 4);
-                transition boundary_ok && fstart < clean_len && is_alpha_lower(ws.clean_buf[fstart]) {
+                let selected_branch: bool8 = boundary_ok && fstart < clean_len && is_alpha_lower(ws.clean_buf[fstart]);
+                transition selected_branch {
                     false -> scan_option_fields(ws, path, sub, clean_len, found + 4),
-                    true -> {
+                    true -> scan_option_fields_step_2(ws, path, sub, clean_len, pos, found, selected_branch, fstart)
+                }
+
+                machine scan_option_fields_step_2(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, clean_len: u64, pos: u64, found: u64, selected_branch: bool8, fstart: u64)
+        requires clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 4 < clean_len
+                    requires selected_branch {
                         let fend: u64 = clean_ident_end(ws, clean_len, fstart + 1);
                         let flen: u64 = fend - fstart;
                         let after_name: u64 = trim_leading_ws(ws, clean_len, fend);
                         transition flen >= 6 && after_name < clean_len && ws.clean_buf[after_name] == 58u8 {
                             false -> scan_option_fields(ws, path, sub, clean_len, fend),
-                            true -> {
+                            true -> scan_option_fields_step_3(ws, path, sub, clean_len, pos, found, selected_branch, fstart, after_name, flen, fend)
+                        }
+
+                        machine scan_option_fields_step_3(ws: @mutable ScanWorkspace, path: @[u8], sub: u8, clean_len: u64, pos: u64, found: u64, selected_branch: bool8, fstart: u64, after_name: u64, flen: u64, fend: u64)
+        requires clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
+        terminates?
+            requires found < clean_len && found + 4 < clean_len
+                    requires selected_branch
+                            requires flen >= 6 && after_name < clean_len && ws.clean_buf[after_name] == 58u8 {
                                 let ty_pos: u64 = trim_leading_ws(ws, clean_len, after_name + 1);
                                 match starts_with_at(@ws.clean_buf[0..clean_len], ty_pos, "Option<") {
                                     true -> {
@@ -1797,11 +2157,8 @@ machine analyze_production_file(
                                 };
                                 scan_option_fields(ws, path, sub, clean_len, fend)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1822,10 +2179,11 @@ machine spawn_git_ls_files(
     };
     let argv: [@[u8]; 2] = ["ls-files", "source-rust/"];
     let empty_env: [@[u8]; 0] = [];
-    transition blocks? |cp|::ConsoleProcessService::spawn("git", @argv[..], "", @empty_env[..], stdio) {
+    let outcome: CaptureOutcome = match blocks? |cp|::ConsoleProcessService::spawn("git", @argv[..], "", @empty_env[..], stdio) {
         |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome { .. },
         |cp|::SpawnOutcome::Ok { child } -> blocks? collect_git(move child, @mutable ws.file_list[..], @mutable ws.stderr_buf[..])
-    }
+    };
+    outcome
 
     machine collect_git(
         child: |cp|::SpawnedChild,
@@ -1873,31 +2231,56 @@ machine spawn_git_ls_files(
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
-                match both_ok {
+                blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, out_prog),
+            |cp|::WaitPollOutcome::Running { child as live } -> blocks? poll_advance(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, both_ok, err_prog, out_prog)
+        }
+
+        machine poll_finish(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, status: |cp|::ExitStatus, both_ok: bool8, out_prog: DrainProgress) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length { let outcome: CaptureOutcome = match both_ok {
                     true ->
                         match status {
                             |cp|::ExitStatus::Exited { code } -> CaptureOutcome { ok: true, exit_code: code, stdout_len: out_prog.length },
                             _ -> CaptureOutcome { .. }
                         },
                     false -> CaptureOutcome { .. }
-                },
-            |cp|::WaitPollOutcome::Running { child as live } -> {
+                };
+        outcome }
+
+        machine poll_advance(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
                 transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
-                    true -> {
+                    true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
+                    false -> blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
+                }
+
+                machine poll_step_2(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, live: |cp|::ChildProcess) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
                         CaptureOutcome { .. }
-                    },
-                    false -> {
+                    }
+
+                machine poll_step_3(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length {
                         match out_prog.length == out_len && err_prog.length == err_len {
                             true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
                             false -> {}
                         };
                         blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
                     }
-                }
             }
-        }
     }
 
     machine drain_pipe(
@@ -1908,15 +2291,16 @@ machine spawn_git_ls_files(
         blocks?
         requires offset <= buffer.length
         ensures result.length <= buffer.length {
-        transition blocks? |cp|::PipeProbe::available(pipe) {
+        let outcome: DrainProgress = match blocks? |cp|::PipeProbe::available(pipe) {
             |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
             |cp|::PipeTransferOutcome::Ok { count } -> {
-                transition count <= buffer.length - offset {
+                match count <= buffer.length - offset {
                     false -> DrainProgress { .. },
                     true -> blocks? read_exact(pipe, buffer, offset + count, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_exact(
@@ -1931,19 +2315,34 @@ machine spawn_git_ls_files(
         terminates by remaining {
         transition remaining == 0 {
             true -> DrainProgress { ok: true, length: end },
-            false -> {
+            false -> blocks? read_exact_advance(pipe, buffer, end, remaining)
+        }
+
+        machine read_exact_advance(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64) -> DrainProgress
+        blocks?
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        terminates by remaining
+            requires remaining != 0 {
                 let offset: u64 = end - remaining;
-                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining);
+                transition selected_branch {
                     |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
+                }
+
+                machine read_exact_step_2(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64, count: u64) -> DrainProgress
+        blocks?
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        terminates by remaining
+            requires remaining != 0 {
                         transition count > 0 && count <= remaining {
                             true -> blocks? read_exact(pipe, buffer, end, remaining - count),
                             false -> DrainProgress { .. }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1963,7 +2362,15 @@ machine walk_files_pass1(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition pos < list_len {
         false -> rs_count,
-        true -> {
+        true -> blocks? walk_files_pass1_advance(ws, list_len, pos, rs_count)
+    }
+
+    machine walk_files_pass1_advance(ws: @mutable ScanWorkspace, list_len: u64, pos: u64, rs_count: u64) -> u64
+    requires list_len <= FILE_LIST_CAP && pos <= list_len
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        requires pos < list_len {
             let nl: u64 = find_list_nl(ws, list_len, pos);
             let line_end: u64 = match nl > pos && ws.file_list[nl - 1] == 13u8 {
                 true -> nl - 1,
@@ -1974,17 +2381,24 @@ machine walk_files_pass1(
                 false -> nl
             };
             let is_rs: bool8 = ends_with(@ws.file_list[pos..line_end], ".rs");
-            match is_rs && line_end > pos {
-                true -> {
+            transition is_rs && line_end > pos {
+                true -> blocks? walk_files_pass1_step_2(ws, list_len, pos, rs_count, is_rs, next_pos, line_end),
+                false -> blocks? walk_files_pass1(ws, list_len, next_pos, rs_count)
+            }
+
+            machine walk_files_pass1_step_2(ws: @mutable ScanWorkspace, list_len: u64, pos: u64, rs_count: u64, is_rs: bool8, next_pos: u64, line_end: u64) -> u64
+    requires list_len <= FILE_LIST_CAP && pos <= list_len
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        requires pos < list_len
+                requires is_rs && line_end > pos {
                     mutable path_buf: [u8; 512];
                     let plen: u64 = copy_path(@ws.file_list[pos..line_end], @mutable path_buf);
                     blocks? load_and_index(ws, @path_buf[0..plen]);
                     blocks? walk_files_pass1(ws, list_len, next_pos, rs_count +| 1)
-                },
-                false -> blocks? walk_files_pass1(ws, list_len, next_pos, rs_count)
-            }
+                }
         }
-    }
 
     machine load_and_index(
         ws: @mutable ScanWorkspace,
@@ -1993,10 +2407,10 @@ machine walk_files_pass1(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(path) {
+        match |byte_obs|::no_nul(path) {
             false -> {},
             true -> blocks? do_read(ws, path)
-        }
+        };
     }
 
     machine do_read(
@@ -2009,13 +2423,13 @@ machine walk_files_pass1(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         match blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable ws.file_buf[..], FILE_BUF_CAP) {
             |fs|::IoResult::Ok { count } -> {
-                transition count <= FILE_BUF_CAP {
+                match count <= FILE_BUF_CAP {
                     true -> index_file_tokens(ws, count),
                     false -> {}
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -2032,7 +2446,15 @@ machine walk_files_pass2(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition pos < list_len {
         false -> {},
-        true -> {
+        true -> blocks? walk_files_pass2_advance(ws, list_len, pos, filter_active, filter_sub)
+    }
+
+    machine walk_files_pass2_advance(ws: @mutable ScanWorkspace, list_len: u64, pos: u64, filter_active: bool8, filter_sub: u8)
+    requires list_len <= FILE_LIST_CAP && pos <= list_len
+    blocks?
+    terminates?
+    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        requires pos < list_len {
             let nl: u64 = find_list_nl(ws, list_len, pos);
             let line_end: u64 = match nl > pos && ws.file_list[nl - 1] == 13u8 {
                 true -> nl - 1,
@@ -2059,7 +2481,6 @@ machine walk_files_pass2(
             };
             blocks? walk_files_pass2(ws, list_len, next_pos, filter_active, filter_sub)
         }
-    }
 
     machine load_and_analyze(
         ws: @mutable ScanWorkspace,
@@ -2070,10 +2491,10 @@ machine walk_files_pass2(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(path) {
+        match |byte_obs|::no_nul(path) {
             false -> {},
             true -> blocks? do_read(ws, path, sub)
-        }
+        };
     }
 
     machine do_read(
@@ -2087,13 +2508,13 @@ machine walk_files_pass2(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         match blocks? |fs|::Filesystem::read_all(path as + |paths|::Path, @mutable ws.file_buf[..], FILE_BUF_CAP) {
             |fs|::IoResult::Ok { count } -> {
-                transition count <= FILE_BUF_CAP {
+                match count <= FILE_BUF_CAP {
                     true -> analyze_production_file(ws, path, sub, count),
                     false -> {}
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -2106,14 +2527,20 @@ machine find_list_nl(
     ensures result >= pos && result <= limit
     terminates by limit - pos {
     transition pos < limit {
-        true -> {
+        true -> find_list_nl_advance(ws, limit, pos),
+        false -> limit
+    }
+
+    machine find_list_nl_advance(ws: @ScanWorkspace, limit: u64, pos: u64) -> u64
+    requires limit <= FILE_LIST_CAP && pos <= limit
+    ensures result >= pos && result <= limit
+    terminates by limit - pos
+        requires pos < limit {
             transition ws.file_list[pos] == 10u8 {
                 true -> pos,
                 false -> find_list_nl(ws, limit, pos + 1)
             }
-        },
-        false -> limit
-    }
+        }
 }
 
 machine copy_path(
@@ -2137,12 +2564,17 @@ machine copy_path(
         requires limit <= 512 && limit <= src.length && index <= limit
         terminates by limit - index {
         transition index < limit {
-            true -> {
-                dst[index] = src[index];
-                copy_loop(src, dst, index + 1, limit)
-            },
+            true -> copy_loop_advance(src, dst, index, limit),
             false -> {}
         }
+
+        machine copy_loop_advance(src: @[u8], dst: @mutable [u8; 512], index: u64, limit: u64)
+        requires limit <= 512 && limit <= src.length && index <= limit
+        terminates by limit - index
+            requires index < limit {
+                dst[index] = src[index];
+                copy_loop(src, dst, index + 1, limit)
+            }
     }
 }
 
@@ -2170,7 +2602,14 @@ machine print_report(
         reaches |proc_auth|::StandardOutput {
         transition sub < SUBSYSTEM_COUNT {
             false -> {},
-            true -> {
+            true -> print_subsystems_advance(ws, sub, limit)
+        }
+
+        machine print_subsystems_advance(ws: @mutable ScanWorkspace, sub: u64, limit: u64)
+        requires sub <= SUBSYSTEM_COUNT
+        terminates by SUBSYSTEM_COUNT - sub
+        reaches |proc_auth|::StandardOutput
+            requires sub < SUBSYSTEM_COUNT {
                 match ws.sub_has_any[sub] != 0u8 {
                     true -> {
                         let base: u64 = sub * CATEGORY_COUNT;
@@ -2204,7 +2643,6 @@ machine print_report(
                 };
                 print_subsystems(ws, sub + 1, limit)
             }
-        }
     }
 
     machine print_cat(
@@ -2249,10 +2687,26 @@ machine print_report(
             reaches |proc_auth|::StandardOutput {
             transition index < ws.finding_count && index < FINDING_CAP && shown < limit {
                 false -> shown,
-                true -> {
+                true -> scan_entries_advance(ws, sub, cat, label, limit, index, shown)
+            }
+
+            machine scan_entries_advance(ws: @mutable ScanWorkspace, sub: u8, cat: u8, label: @[u8], limit: u64, index: u64, shown: u64) -> u64
+            requires index <= FINDING_CAP
+            terminates by FINDING_CAP - index
+            reaches |proc_auth|::StandardOutput
+                requires index < ws.finding_count && index < FINDING_CAP && shown < limit {
                     let entry: FindingEntry = ws.findings[index];
-                    match entry.subsystem == sub && entry.category == cat {
-                        true -> {
+                    transition entry.subsystem == sub && entry.category == cat {
+                        true -> scan_entries_step_2(ws, sub, cat, label, limit, index, shown, entry),
+                        false -> scan_entries(ws, sub, cat, label, limit, index + 1, shown)
+                    }
+
+                    machine scan_entries_step_2(ws: @mutable ScanWorkspace, sub: u8, cat: u8, label: @[u8], limit: u64, index: u64, shown: u64, entry: FindingEntry) -> u64
+            requires index <= FINDING_CAP
+            terminates by FINDING_CAP - index
+            reaches |proc_auth|::StandardOutput
+                requires index < ws.finding_count && index < FINDING_CAP && shown < limit
+                        requires entry.subsystem == sub && entry.category == cat {
                             out_push_slice(ws, "    [");
                             out_push_slice(ws, label);
                             out_push_slice(ws, "] ");
@@ -2266,11 +2720,8 @@ machine print_report(
                             };
                             out_push_slice(ws, "\n");
                             scan_entries(ws, sub, cat, label, limit, index + 1, shown +| 1)
-                        },
-                        false -> scan_entries(ws, sub, cat, label, limit, index + 1, shown)
-                    }
+                        }
                 }
-            }
         }
     }
 }
@@ -2288,7 +2739,7 @@ data CliOptions [copy] {
 machine parse_sub_name(
     name: @[u8]
 ) -> u8 {
-    match slice_eq(name, "build") {
+    let outcome: u8 = match slice_eq(name, "build") {
         true -> SUB_BUILD,
         false ->
             match slice_eq(name, "cli") {
@@ -2323,7 +2774,8 @@ machine parse_sub_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine read_cli_options(
@@ -2341,48 +2793,117 @@ machine read_cli_options(
         reaches |proc_auth|::ProcessArguments {
         transition arg_index < 16 {
             false -> opts,
-            true -> {
+            true -> walk_args_advance(arg_index, move opts)
+        }
+
+        machine walk_args_advance(arg_index: u64, opts: CliOptions) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16 {
                 mutable buf: [u8; 128];
-                match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable buf[..]) {
-                    |args_svc|::ArgumentRead::Ok { length } -> {
+                let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable buf[..]);
+                transition selected_branch {
+                    |args_svc|::ArgumentRead::Ok { length } -> walk_args_step_2(arg_index, move opts, length, buf),
+                    _ -> opts
+                }
+
+                machine walk_args_step_2(arg_index: u64, opts: CliOptions, length: u64, initial_buf: [u8; 128]) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16 {
+                    mutable buf: [u8; 128] = initial_buf;
+
                         transition length <= 128 {
                             false -> opts,
-                            true -> {
-                                match slice_eq(@buf[0..length], "--all") {
+                            true -> walk_args_step_3(arg_index, move opts, length, buf)
+                        }
+
+                        machine walk_args_step_3(arg_index: u64, opts: CliOptions, length: u64, initial_buf: [u8; 128]) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16
+                            requires length <= 128 {
+                            mutable buf: [u8; 128] = initial_buf;
+
+                                let selected_branch: bool8 = slice_eq(@buf[0..length], "--all");
+                                transition selected_branch {
                                     true ->
                                         walk_args(arg_index + 1, CliOptions { show_all: true, filter_active: opts.filter_active, filter_sub: opts.filter_sub }),
                                     false ->
-                                        match slice_eq(@buf[0..length], "--subsystem") && arg_index + 1 < 16 {
-                                            true -> {
+                                        walk_args_step_4(arg_index, move opts, length, selected_branch, buf)
+                                }
+
+                                machine walk_args_step_4(arg_index: u64, opts: CliOptions, length: u64, selected_branch: bool8, initial_buf: [u8; 128]) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16
+                            requires length <= 128
+                                    requires !(selected_branch) {
+                                    mutable buf: [u8; 128] = initial_buf;
+                                 let selected_branch_next: bool8 = slice_eq(@buf[0..length], "--subsystem") && arg_index + 1 < 16;
+                                 transition selected_branch_next {
+                                            true -> walk_args_step_5(arg_index, move opts, length, selected_branch, selected_branch_next),
+                                            false -> walk_args(arg_index + 1, opts)
+                                        }
+
+                                 machine walk_args_step_5(arg_index: u64, opts: CliOptions, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16
+                            requires length <= 128
+                                    requires !(selected_branch)
+                                     requires selected_branch_next {
                                                 mutable val_buf: [u8; 128];
-                                                match |args_svc|::ProcessArgumentReader::read_argument(arg_index + 1, @mutable val_buf[..]) {
-                                                    |args_svc|::ArgumentRead::Ok { length as vlen } -> {
+                                                let selected_branch_next_next: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(arg_index + 1, @mutable val_buf[..]);
+                                                transition selected_branch_next_next {
+                                                    |args_svc|::ArgumentRead::Ok { length as vlen } -> walk_args_step_6(arg_index, move opts, length, selected_branch, selected_branch_next, vlen, val_buf),
+                                                    _ -> opts
+                                                }
+
+                                                machine walk_args_step_6(arg_index: u64, opts: CliOptions, length: u64, selected_branch: bool8, selected_branch_next: bool8, vlen: u64, initial_val_buf: [u8; 128]) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16
+                            requires length <= 128
+                                    requires !(selected_branch)
+                                     requires selected_branch_next {
+                                                    mutable val_buf: [u8; 128] = initial_val_buf;
+
                                                         transition vlen <= 128 {
                                                             true ->
-                                                                walk_args(
+                                                                walk_args_step_7(arg_index, move opts, length, selected_branch, selected_branch_next, vlen, val_buf),
+                                                            false -> opts
+                                                        }
+
+                                                        machine walk_args_step_7(arg_index: u64, opts: CliOptions, length: u64, selected_branch: bool8, selected_branch_next: bool8, vlen: u64, initial_val_buf: [u8; 128]) -> CliOptions
+        requires arg_index <= 16
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg_index < 16
+                            requires length <= 128
+                                    requires !(selected_branch)
+                                     requires selected_branch_next
+                                                            requires vlen <= 128 {
+                                                            mutable val_buf: [u8; 128] = initial_val_buf;
+                                                         walk_args(
                                                                     arg_index + 2,
                                                                     CliOptions {
                                                                         show_all: opts.show_all,
                                                                         filter_active: true,
                                                                         filter_sub: parse_sub_name(@val_buf[0..vlen])
                                                                     }
-                                                                ),
-                                                            false -> opts
-                                                        }
-                                                    },
-                                                    _ -> opts
-                                                }
-                                            },
-                                            false -> walk_args(arg_index + 1, opts)
-                                        }
-                                }
+                                                                ) }
+                                                    }
+                                            } }
                             }
-                        }
-                    },
-                    _ -> opts
-                }
+                    }
             }
-        }
     }
 }
 
@@ -2395,13 +2916,13 @@ public machine main()
     let opts: CliOptions = read_cli_options();
     let size: u64 = size_of::<ScanWorkspace>();
     let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition capacity == 0 || capacity < size {
+    match capacity == 0 || capacity < size {
         true -> {
             |stderr|::ErrorConsole::write_line("failed to compute workspace allocation size");
             |proc_exit|::ProcessExit::exit_process(1);
         },
         false -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
+            match |vm|::VirtualMemoryHost::try_allocate(capacity) {
                 |vm|::VirtualMemoryResult::Failed { code as _ } -> {
                     |stderr|::ErrorConsole::write_line("failed to allocate ScanWorkspace");
                     |proc_exit|::ProcessExit::exit_process(1);
@@ -2419,7 +2940,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine run_scan(
         ws: @mutable ScanWorkspace,
@@ -2429,7 +2950,7 @@ public machine main()
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let cap: CaptureOutcome = blocks? spawn_git_ls_files(ws);
-        transition !cap.ok || cap.exit_code != 0 || cap.stdout_len > FILE_LIST_CAP {
+        let outcome: i32 = match !cap.ok || cap.exit_code != 0 || cap.stdout_len > FILE_LIST_CAP {
             true -> {
                 |stderr|::ErrorConsole::write_line("git ls-files source-rust/ failed");
                 1
@@ -2445,6 +2966,7 @@ public machine main()
                 print_report(ws, opts.show_all, opts.filter_active);
                 0
             }
-        }
+        };
+        outcome
     }
 }

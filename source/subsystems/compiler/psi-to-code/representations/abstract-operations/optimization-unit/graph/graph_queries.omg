@@ -107,12 +107,12 @@ public machine function_index(
     functions: @[FunctionIndexRow],
     machine_id: u64
 ) -> OptIndex {
-    transition machine_id >= 1u64 {
+    let outcome: OptIndex = match machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
-            transition guess < functions.length {
+            match guess < functions.length {
                 true -> {
-                    transition functions[guess].machine_id == machine_id {
+                    match functions[guess].machine_id == machine_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> bsearch(functions, machine_id, 0u64, functions.length)
                     }
@@ -121,7 +121,8 @@ public machine function_index(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine bsearch(
         functions: @[FunctionIndexRow],
@@ -130,23 +131,24 @@ public machine function_index(
         remaining_span: u64
     ) -> OptIndex
         requires low_index <= functions.length && remaining_span <= functions.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptIndex = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < functions.length - low_index {
+                match half_span < remaining_span && half_span < functions.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let mid_id: u64 = functions[mid].machine_id;
-                        transition mid_id == machine_id {
+                        match mid_id == machine_id {
                             true -> OptIndex { found: true, index: mid },
                             _ -> {
-                                transition mid_id < machine_id {
+                                match mid_id < machine_id {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= functions.length && next_span <= functions.length - next_low && next_span < remaining_span {
+                                        match next_low <= functions.length && next_span <= functions.length - next_low && next_span < remaining_span {
                                             true -> bsearch(functions, machine_id, next_low, next_span),
                                             false -> OptIndex { found: false, index: 0u64 }
                                         }
@@ -159,7 +161,8 @@ public machine function_index(
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -168,12 +171,12 @@ public machine boundary_machine_index(
     rows: @[BoundaryMachineRow],
     boundary_id: u64
 ) -> OptIndex {
-    transition boundary_id >= 1u64 {
+    let outcome: OptIndex = match boundary_id >= 1u64 {
         true -> {
             let guess: u64 = boundary_id - 1u64;
-            transition guess < rows.length {
+            match guess < rows.length {
                 true -> {
-                    transition rows[guess].boundary_id == boundary_id {
+                    match rows[guess].boundary_id == boundary_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> scan(rows, boundary_id, 0u64)
                     }
@@ -182,7 +185,8 @@ public machine boundary_machine_index(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[BoundaryMachineRow],
@@ -190,16 +194,18 @@ public machine boundary_machine_index(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= rows.length
-        terminates by rows.length - entry_index {
-        transition entry_index < rows.length {
+        terminates by rows.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < rows.length {
             true -> {
-                transition rows[entry_index].boundary_id == boundary_id {
+                match rows[entry_index].boundary_id == boundary_id {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(rows, boundary_id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -208,12 +214,12 @@ public machine block_index(
     blocks: @[BlockIndexRow],
     block_id: u64
 ) -> OptIndex {
-    transition block_id >= 1u64 {
+    let outcome: OptIndex = match block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
-            transition guess < blocks.length {
+            match guess < blocks.length {
                 true -> {
-                    transition blocks[guess].block_id == block_id {
+                    match blocks[guess].block_id == block_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> bsearch(blocks, block_id, 0u64, blocks.length)
                     }
@@ -222,7 +228,8 @@ public machine block_index(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine bsearch(
         blocks: @[BlockIndexRow],
@@ -233,23 +240,24 @@ public machine block_index(
         requires low_index <=
         blocks.length && remaining_span <=
         blocks.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptIndex = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < blocks.length - low_index {
+                match half_span < remaining_span && half_span < blocks.length - low_index {
                     false -> OptIndex { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let mid_id: u64 = blocks[mid].block_id;
-                        transition mid_id == block_id {
+                        match mid_id == block_id {
                             true -> OptIndex { found: true, index: mid },
                             _ -> {
-                                transition mid_id < block_id {
+                                match mid_id < block_id {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
+                                        match next_low <= blocks.length && next_span <= blocks.length - next_low && next_span < remaining_span {
                                             true -> bsearch(blocks, block_id, next_low, next_span),
                                             false -> OptIndex { found: false, index: 0u64 }
                                         }
@@ -262,7 +270,8 @@ public machine block_index(
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -271,12 +280,12 @@ public machine structural_place_index(
     places: @[StructuralPlaceRow],
     place_id: u64
 ) -> OptIndex {
-    transition place_id >= 1u64 {
+    let outcome: OptIndex = match place_id >= 1u64 {
         true -> {
             let guess: u64 = place_id - 1u64;
-            transition guess < places.length {
+            match guess < places.length {
                 true -> {
-                    transition places[guess].place_id == place_id {
+                    match places[guess].place_id == place_id {
                         true -> OptIndex { found: true, index: guess },
                         _ -> scan(places, place_id, 0u64)
                     }
@@ -285,7 +294,8 @@ public machine structural_place_index(
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan(
         places: @[StructuralPlaceRow],
@@ -293,16 +303,18 @@ public machine structural_place_index(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= places.length
-        terminates by places.length - entry_index {
-        transition entry_index < places.length {
+        terminates by places.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < places.length {
             true -> {
-                transition places[entry_index].place_id == place_id {
+                match places[entry_index].place_id == place_id {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(places, place_id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -319,16 +331,18 @@ public machine find_edge(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= edges.length
-        terminates by edges.length - entry_index {
-        transition entry_index < edges.length {
+        terminates by edges.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < edges.length {
             true -> {
-                transition edges[entry_index].psi_edge == psi_edge {
+                match edges[entry_index].psi_edge == psi_edge {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(edges, psi_edge, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -344,16 +358,18 @@ public machine find_binding(
         entry_index: u64
     ) -> OptIndex
         requires entry_index <= bindings.length
-        terminates by bindings.length - entry_index {
-        transition entry_index < bindings.length {
+        terminates by bindings.length - entry_index
+    {
+        let outcome: OptIndex = match entry_index < bindings.length {
             true -> {
-                transition bindings[entry_index].parameter_id == parameter_id {
+                match bindings[entry_index].parameter_id == parameter_id {
                     true -> OptIndex { found: true, index: entry_index },
                     _ -> scan(bindings, parameter_id, entry_index + 1u64)
                 }
             },
             _ -> OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -383,27 +399,28 @@ public machine find_root_producer(
         index: u64
     ) -> RootProducer
         requires index <= nodes.length
-        terminates by nodes.length - index {
-        transition index < nodes.length {
+        terminates by nodes.length - index
+    {
+        let outcome: RootProducer = match index < nodes.length {
             true -> {
                 let count: ProducerNodeRow = nodes[index];
-                transition count.psi_operation == producer_op && count.result_place == place_id {
+                match count.psi_operation == producer_op && count.result_place == place_id {
                     true -> {
-                        transition count.op_kind == NODE_OP_ESTABLISH_RECORD {
+                        match count.op_kind == NODE_OP_ESTABLISH_RECORD {
                             true -> RootProducer {
                                     kind: ROOT_PROD_RECORD,
                                     operation: producer_op,
                                     variant_case: 0u64
                                 },
                             _ -> {
-                                transition count.op_kind == NODE_OP_ESTABLISH_CASE {
+                                match count.op_kind == NODE_OP_ESTABLISH_CASE {
                                     true -> RootProducer {
                                             kind: ROOT_PROD_VARIANT,
                                             operation: producer_op,
                                             variant_case: count.result_case
                                         },
                                     _ -> {
-                                        transition count.op_kind == NODE_OP_ESTABLISH_ZEROED {
+                                        match count.op_kind == NODE_OP_ESTABLISH_ZEROED {
                                             true -> RootProducer {
                                                     kind: ROOT_PROD_ZEROED,
                                                     operation: producer_op,
@@ -420,7 +437,8 @@ public machine find_root_producer(
                 }
             },
             _ -> RootProducer { kind: ROOT_PROD_NONE, operation: 0u64, variant_case: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -433,16 +451,17 @@ public machine declared_structural_type(
     result_place: u64,
     result_type: u64
 ) -> OptU64 {
-    transition decl.kind == PLACE_OP_RESULT || decl.kind == PLACE_BYTE_SEQ_LITERAL || decl.kind == PLACE_TRIVIAL_AFFINE_LOCAL || decl.kind == PLACE_PROVIDER_ATTACHMENT {
+    let outcome: OptU64 = match decl.kind == PLACE_OP_RESULT || decl.kind == PLACE_BYTE_SEQ_LITERAL || decl.kind == PLACE_TRIVIAL_AFFINE_LOCAL
+            || decl.kind == PLACE_PROVIDER_ATTACHMENT {
         true -> OptU64 { some: true, value: decl.structural_type },
         _ -> {
-            transition decl.kind == PLACE_PARAMETER {
+            match decl.kind == PLACE_PARAMETER {
                 true -> find_param_type(fn_params, decl.place_id, 0u64),
                 _ -> {
-                    transition decl.kind == PLACE_BLOCK_PARAMETER {
+                    match decl.kind == PLACE_BLOCK_PARAMETER {
                         true -> find_param_type(block_params, decl.place_id, 0u64),
                         _ -> {
-                            transition decl.kind == PLACE_RESULT && has_result && result_place == decl.place_id {
+                            match decl.kind == PLACE_RESULT && has_result && result_place == decl.place_id {
                                 true -> OptU64 { some: true, value: result_type },
                                 _ -> OptU64 { some: false, value: 0u64 }
                             }
@@ -451,7 +470,8 @@ public machine declared_structural_type(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_param_type(
         params: @[StructuralParamDecl],
@@ -459,16 +479,18 @@ public machine declared_structural_type(
         index: u64
     ) -> OptU64
         requires index <= params.length
-        terminates by params.length - index {
-        transition index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: OptU64 = match index < params.length {
             true -> {
-                transition params[index].place_id == place_id {
+                match params[index].place_id == place_id {
                     true -> OptU64 { some: true, value: params[index].structural_type },
                     _ -> find_param_type(params, place_id, index + 1u64)
                 }
             },
             _ -> OptU64 { some: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -476,14 +498,14 @@ public machine declared_structural_type(
 public machine call_machine_reference(
     node: ProducerNodeRow
 ) -> CallMachineReference {
-    transition node.op_kind == NODE_OP_DIRECT_CALL {
+    let outcome: CallMachineReference = match node.op_kind == NODE_OP_DIRECT_CALL {
         true -> CallMachineReference {
                 kind: CALL_REF_DECLARATION,
                 machine_or_callee: node.callee_or_machine,
                 contract: 0u64
             },
         _ -> {
-            transition node.op_kind == NODE_OP_CALLABLE_CALL {
+            match node.op_kind == NODE_OP_CALLABLE_CALL {
                 true -> CallMachineReference {
                         kind: CALL_REF_CALLABLE,
                         machine_or_callee: node.callee_or_machine,
@@ -492,17 +514,18 @@ public machine call_machine_reference(
                 _ -> CallMachineReference { kind: CALL_REF_NONE, machine_or_callee: 0u64, contract: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine operation_machine_reference(
     node: ProducerNodeRow,
     descriptor_machines: @[u64]
 ) -> OptU64 {
-    transition node.op_kind == NODE_OP_DIRECT_CALL || node.op_kind == NODE_OP_MACHINE_ADDR_OR_LAYOUT {
+    let outcome: OptU64 = match node.op_kind == NODE_OP_DIRECT_CALL || node.op_kind == NODE_OP_MACHINE_ADDR_OR_LAYOUT {
         true -> OptU64 { some: true, value: node.callee_or_machine },
         _ -> {
-            transition node.op_kind == NODE_OP_SELECT_MACHINE && node.descriptor_index < descriptor_machines.length {
+            match node.op_kind == NODE_OP_SELECT_MACHINE && node.descriptor_index < descriptor_machines.length {
                 true -> OptU64 {
                         some: true,
                         value: descriptor_machines[node.descriptor_index]
@@ -510,5 +533,6 @@ public machine operation_machine_reference(
                 _ -> OptU64 { some: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }

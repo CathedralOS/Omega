@@ -25,9 +25,17 @@ machine mul_pos_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
     requires acc >= 0i64
     terminates by rem
 {
-    match rem == 0u64 {
+    transition rem == 0u64 {
         true -> none_i64(),
-        false -> {
+        false -> mul_pos_step_advance(cur_l, cur_r, acc, rem)
+    }
+
+    machine mul_pos_step_advance(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+        requires rem > 0u64 {
             let upd: OptI64 = match (cur_r % 2i64) != 0i64 {
                 true -> match acc <= 9223372036854775807i64 - cur_l {
                     true -> some_i64(acc + cur_l),
@@ -35,29 +43,45 @@ machine mul_pos_step(cur_l: i64, cur_r: i64, acc: i64, rem: u64) -> OptI64
                 },
                 false -> some_i64(acc)
             };
-            match upd.present && upd.value >= 0i64 {
+            transition upd.present && upd.value >= 0i64 {
                 false -> none_i64(),
-                true -> {
+                true -> mul_pos_step_2(cur_l, cur_r, acc, rem, upd)
+            }
+
+            machine mul_pos_step_2(cur_l: i64, cur_r: i64, acc: i64, rem: u64, upd: OptI64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+        requires rem > 0u64
+                requires upd.present && upd.value >= 0i64 {
                     let next_r: i64 = cur_r / 2i64;
-                    match next_r <= 0i64 {
+                    transition next_r <= 0i64 {
                         true -> some_i64(upd.value),
                         false ->
-                            match cur_l <= I64_HALF_MAX {
+                            mul_pos_step_3(cur_l, cur_r, acc, rem, upd, next_r)
+                    }
+
+                    machine mul_pos_step_3(cur_l: i64, cur_r: i64, acc: i64, rem: u64, upd: OptI64, next_r: i64) -> OptI64
+    requires cur_l >= 1i64
+    requires cur_r >= 1i64
+    requires acc >= 0i64
+    terminates by rem
+        requires rem > 0u64
+                requires upd.present && upd.value >= 0i64
+                        requires next_r > 0i64 { transition cur_l <= I64_HALF_MAX {
                                 false -> none_i64(),
                                 true -> mul_pos_step(cur_l + cur_l, next_r, upd.value, rem - 1u64)
-                            }
-                    }
+                            } }
                 }
-            }
         }
-    }
 }
 
 machine double_neg(x: i64) -> i64
     requires x <= -1i64
     ensures result <= -1i64
 {
-    match x >= I64_HALF_MIN {
+    transition x >= I64_HALF_MIN {
         true -> x + x,
         false -> -1i64
     }

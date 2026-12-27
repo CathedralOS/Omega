@@ -41,7 +41,7 @@ public machine classify_law_script_dispatch(
     input: ScriptDispatchInput
 ) -> ScriptDispatchPlan {
     let on_formal: bool8 = input.has_dispatch && input.subject_is_slot && input.resolved_slot < input.formal_count && !input.has_default_arm;
-    match on_formal && !input.has_fuel {
+    let outcome: ScriptDispatchPlan = match on_formal && !input.has_fuel {
         true -> {
             let formal_idx: u64 = match input.callable_param_count <= 18446744073709551615u64 - input.resolved_slot {
                 true -> input.callable_param_count + input.resolved_slot,
@@ -54,7 +54,8 @@ public machine classify_law_script_dispatch(
                 true -> ScriptDispatchPlan { mode: MODE_FUEL, induction_formal: 0u64 },
                 false -> ScriptDispatchPlan { mode: MODE_DIRECT, induction_formal: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine any_arm_out_of_range_loop(
@@ -63,15 +64,17 @@ machine any_arm_out_of_range_loop(
     position: u64
 ) -> bool8
     requires position <= arms.length
-    terminates by arms.length - position {
-    match position >= arms.length {
+    terminates by arms.length - position
+{
+    let outcome: bool8 = match position >= arms.length {
         true -> false,
         false ->
             match arms[position].case_index >= case_count {
                 true -> true,
                 false -> any_arm_out_of_range_loop(arms, case_count, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_arm_loop(
@@ -83,8 +86,9 @@ machine find_unique_arm_loop(
 ) -> u64
     requires position <= arms.length
     requires found_count <= 2u64
-    terminates by arms.length - position {
-    match position >= arms.length {
+    terminates by arms.length - position
+{
+    let outcome: u64 = match position >= arms.length {
         true ->
             match found_count == 1u64 {
                 true -> first_idx,
@@ -99,7 +103,8 @@ machine find_unique_arm_loop(
                     },
                 false -> find_unique_arm_loop(arms, target_case, position + 1u64, found_count, first_idx)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Converter::split` + `split_case`.
@@ -115,8 +120,9 @@ machine plan_split_cases_loop(
 ) -> SplitPlanOutcome
     requires case_pos <= case_arities.length
     requires zero_reused <= case_pos
-    terminates by case_arities.length - case_pos {
-    match case_pos >= case_arities.length {
+    terminates by case_arities.length - case_pos
+{
+    let outcome: SplitPlanOutcome = match case_pos >= case_arities.length {
         true ->
             SplitPlanOutcome {
                 status: STATUS_OK,
@@ -161,7 +167,8 @@ machine plan_split_cases_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_split_case_scopes(
@@ -171,7 +178,7 @@ public machine plan_split_case_scopes(
     arms: @[SplitArmRow],
     outer_slot_count: u64
 ) -> SplitPlanOutcome {
-    match has_default_arm || already_has_split {
+    let selected_outcome: SplitPlanOutcome = match has_default_arm || already_has_split {
         true -> SplitPlanOutcome {
                 status: STATUS_VIOLATION,
                 emitted_cases: 0u64,
@@ -200,7 +207,8 @@ public machine plan_split_case_scopes(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // AppliedHead kinds mirroring `body/expressions.rs::AppliedHead` for law script checks.
@@ -219,7 +227,7 @@ public machine check_law_script_applied_head(
     nested: bool8,
     returns: bool8
 ) -> u64 {
-    match head_kind == APPLIED_HEAD_MACHINE {
+    let outcome: u64 = match head_kind == APPLIED_HEAD_MACHINE {
         true -> STATUS_OK,
         false -> {
             let is_math_term_head: bool8 = head_kind == APPLIED_HEAD_DEFINITION || head_kind == APPLIED_HEAD_PROJECT || head_kind == APPLIED_HEAD_TYPE
@@ -233,5 +241,6 @@ public machine check_law_script_applied_head(
                     }
             }
         }
-    }
+    };
+    outcome
 }

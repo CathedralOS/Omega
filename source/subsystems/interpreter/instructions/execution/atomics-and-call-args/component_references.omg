@@ -35,10 +35,10 @@ public machine access_covers(
     supplied: u64,
     required: u64
 ) -> bool8 {
-    transition (supplied <= ACCESS_WRITE_ONLY && required <= ACCESS_WRITE_ONLY) {
+    let outcome: bool8 = match (supplied <= ACCESS_WRITE_ONLY && required <= ACCESS_WRITE_ONLY) {
         false -> false,
         true -> {
-            transition (supplied == ACCESS_MUTABLE) {
+            match (supplied == ACCESS_MUTABLE) {
                 true -> {
                     required == ACCESS_MUTABLE || required == ACCESS_SHARED || required == ACCESS_WRITE_ONLY
                 },
@@ -47,7 +47,8 @@ public machine access_covers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const COMPONENT_REF_U64_MAX: u64 = 18446744073709551615u64;
@@ -62,8 +63,9 @@ machine scan_caller_borrows_slice(
 ) -> ComponentRefMatch
     requires arg_count <= args.length
     requires arg_index <= arg_count
-    terminates by arg_count - arg_index {
-    transition (arg_index >= arg_count) {
+    terminates by arg_count - arg_index
+{
+    let outcome: ComponentRefMatch = match (arg_index >= arg_count) {
         true -> ComponentRefMatch {
                 status: CREF_NO_MATCHING_BORROW,
                 matched_index: 0u64,
@@ -76,11 +78,11 @@ machine scan_caller_borrows_slice(
             let input_len: u64 = candidate.input_path_len;
             let matched: bool8 = candidate.access != ACCESS_OWNED && access_covers(candidate.access, required_access) && candidate.child_identity == actual_identity
                 && candidate.matches_prefix;
-            transition (!matched || input_len > actual_path_len) {
+            match (!matched || input_len > actual_path_len) {
                 true -> scan_caller_borrows_slice(args, arg_index + 1u64, arg_count, actual_identity, actual_path_len, required_access),
                 false -> {
                     let suffix_len: u64 = actual_path_len - input_len;
-                    transition (caller_len > COMPONENT_REF_U64_MAX - suffix_len) {
+                    match (caller_len > COMPONENT_REF_U64_MAX - suffix_len) {
                         true -> scan_caller_borrows_slice(args, arg_index + 1u64, arg_count, actual_identity, actual_path_len, required_access),
                         false ->
                             ComponentRefMatch {
@@ -93,7 +95,8 @@ machine scan_caller_borrows_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_component_reference_origin_slice(
@@ -104,7 +107,7 @@ public machine resolve_component_reference_origin_slice(
     args: @[CallerBorrowArg],
     arg_count: u64
 ) -> ComponentRefMatch {
-    transition (has_special_view) {
+    let outcome: ComponentRefMatch = match (has_special_view) {
         true -> ComponentRefMatch {
                 status: CREF_UNSUPPORTED_VIEW,
                 matched_index: 0u64,
@@ -112,7 +115,7 @@ public machine resolve_component_reference_origin_slice(
                 clones_performed: 0u64
             },
         false -> {
-            transition (arg_count > args.length) {
+            match (arg_count > args.length) {
                 true -> ComponentRefMatch {
                         status: CREF_NO_MATCHING_BORROW,
                         matched_index: 0u64,
@@ -122,5 +125,6 @@ public machine resolve_component_reference_origin_slice(
                 false -> scan_caller_borrows_slice(args, 0u64, arg_count, actual_identity, actual_path_len, required_access)
             }
         }
-    }
+    };
+    outcome
 }

@@ -6,7 +6,8 @@ public trait LifetimeGrowthTests {
 
 public machine test_lifetime_list_and_walk_spill()
     satisfies LifetimeGrowthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ordinals: |finish|::LifetimeScratch<u32> = |finish|::lifetime_list::<u32>();
     mutable stack: |finish|::LifetimeStack<u32> = |finish|::lifetime_stack::<u32>();
     fill(@mutable ordinals, @mutable stack, 0u64);
@@ -29,14 +30,15 @@ public machine test_lifetime_list_and_walk_spill()
         stack: @mutable |finish|::LifetimeStack<u32>,
         index: u64
     )
-        terminates by 65u64 -| index {
-        transition index < 65u64 {
+        terminates by 65u64 -| index
+    {
+        match index < 65u64 {
             false -> {},
             true -> {
                 |finish|::push_unique_ordinal(ordinals, index as u32);
                 _ = |finish|::stack_store::<u32>(stack, index, index as u32);
                 fill(ordinals, stack, index + 1u64)
             }
-        }
+        };
     }
 }

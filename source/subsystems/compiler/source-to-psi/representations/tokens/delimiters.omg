@@ -28,7 +28,8 @@ public machine closing_angle(
     opening: u64,
     braces: BraceRole
 ) -> u64
-    ensures result <= kinds.length {
+    ensures result <= kinds.length
+{
     transition opening < kinds.length && kinds[opening] == LESS {
         true -> scan(kinds, opening + 1, braces, 1, 0),
         false -> kinds.length
@@ -43,13 +44,14 @@ public machine closing_angle(
     ) -> u64
         requires index <= kinds.length, angle_depth <= index, group_depth <= index
         ensures result <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: u64 = match index < kinds.length {
             false -> kinds.length,
             true -> {
                 let code: u8 = kinds[index];
                 let next: u64 = index + 1;
-                transition {
+                match {
                     code == LEFT_PAREN || code == LEFT_BRACKET || (code == LEFT_BRACE && braces in BraceRole::OperandGroup) ->
                         scan(kinds, next, braces, angle_depth, group_depth + 1),
                     code == RIGHT_PAREN || code == RIGHT_BRACKET || (code == RIGHT_BRACE && braces in BraceRole::OperandGroup) ->
@@ -65,7 +67,8 @@ public machine closing_angle(
                     _ -> scan(kinds, next, braces, angle_depth, 0)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -80,15 +83,17 @@ public machine closing_parenthesis(
     kinds: @[u8],
     opening: u64
 ) -> u64
-    ensures result <= kinds.length {
-    transition opening < kinds.length && kinds[opening] == LEFT_PAREN {
+    ensures result <= kinds.length
+{
+    let outcome: u64 = match opening < kinds.length && kinds[opening] == LEFT_PAREN {
         false -> kinds.length,
         true -> {
             let first: u64 = opening + 1;
             let body: @[u8] = @kinds[first..];
             first + scan_top_level(body, RIGHT_PAREN, ScanScope::LeadingGroup)
         }
-    }
+    };
+    outcome
 }
 
 public machine scan_top_level(
@@ -96,7 +101,8 @@ public machine scan_top_level(
     delimiter: u8,
     scope: ScanScope
 ) -> u64
-    ensures result <= kinds.length {
+    ensures result <= kinds.length
+{
     scan(kinds, 0u64, delimiter, scope, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -110,12 +116,13 @@ public machine scan_top_level(
     ) -> u64
         requires index <= kinds.length
         ensures result <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: u64 = match index < kinds.length {
             false -> kinds.length,
             true -> {
                 let code: u8 = kinds[index];
-                transition {
+                match {
                     !|tokens|::compact_is_punctuation(code) -> scan(kinds, index + 1u64, delimiter, scope, paren_depth, bracket_depth, brace_depth),
                     code == delimiter && (paren_depth | bracket_depth | brace_depth) == 0u64 -> index,
                     (scope in ScanScope::LeadingGroup) && ((code == RIGHT_BRACKET && bracket_depth == 0u64) || (code == RIGHT_PAREN && paren_depth == 0u64) || (code == RIGHT_BRACE && brace_depth == 0u64)) ->
@@ -132,7 +139,8 @@ public machine scan_top_level(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine next_depth(
@@ -141,7 +149,7 @@ public machine scan_top_level(
         opening: u8,
         closing: u8
     ) -> u64 {
-        match {
+        transition {
             code == opening -> depth +| 1u64,
             code == closing -> depth -| 1u64,
             _ -> depth

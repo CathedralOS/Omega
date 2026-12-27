@@ -38,7 +38,8 @@ public data SpecializedScopeOutcome [copy] {
 public machine specialized_scope_header_empty(
     entries_per_scope: u64
 ) -> SpecializedScopeHeader
-    reaches none {
+    reaches none
+{
     SpecializedScopeHeader { scope_count: 0u64, entries_per_scope: entries_per_scope }
 }
 
@@ -50,8 +51,9 @@ public machine specialized_scope_entry_at(
     scope_index: u64,
     entry_offset: u64
 ) -> |demand_types|::SymbolKey
-    reaches none {
-    match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
+    reaches none
+{
+    let outcome: |demand_types|::SymbolKey = match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
         false -> |demand_types|::NO_SYMBOL_KEY,
         true -> {
             let entry_start: u64 = scopes[scope_index].entry_start;
@@ -65,7 +67,8 @@ public machine specialized_scope_entry_at(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine read_entry(
         entries: @[|demand_types|::SymbolKey],
@@ -74,7 +77,8 @@ public machine specialized_scope_entry_at(
     ) -> |demand_types|::SymbolKey
         reaches none
         requires entry_start <= entries.length
-        requires entry_offset < entries.length - entry_start {
+        requires entry_offset < entries.length - entry_start
+    {
         let flat_index: u64 = entry_start + entry_offset;
         entries[flat_index]
     }
@@ -88,8 +92,9 @@ public machine specialized_scope_contains_entry(
     scope_index: u64,
     target_symbol: |demand_types|::SymbolKey
 ) -> bool8
-    reaches none {
-    match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
+    reaches none
+{
+    let outcome: bool8 = match scope_index < header.scope_count && scope_index < scopes.length && scope_index < entry_counts.length {
         false -> false,
         true -> {
             let entry_start: u64 = scopes[scope_index].entry_start;
@@ -110,7 +115,8 @@ public machine specialized_scope_contains_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         entries: @[|demand_types|::SymbolKey],
@@ -123,8 +129,9 @@ public machine specialized_scope_contains_entry(
         requires entry_start <= entries.length
         requires entry_count <= entries.length - entry_start
         requires entry_offset <= entry_count
-        terminates by entry_count - entry_offset {
-        transition entry_offset < entry_count {
+        terminates by entry_count - entry_offset
+    {
+        let outcome: bool8 = match entry_offset < entry_count {
             false -> false,
             true -> {
                 let flat_index: u64 = entry_start + entry_offset;
@@ -133,7 +140,8 @@ public machine specialized_scope_contains_entry(
                     false -> scan(entries, entry_start, entry_count, entry_offset + 1u64, target_symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -148,8 +156,9 @@ machine append_unique_scope_entry(
     reaches none
     requires scope_index < header.scope_count
     requires scope_index < scopes.length
-    requires scope_index < entry_counts.length {
-    match specialized_scope_contains_entry(header, scopes, entry_counts, entries, scope_index, symbol) {
+    requires scope_index < entry_counts.length
+{
+    let outcome: bool8 = match specialized_scope_contains_entry(header, scopes, entry_counts, entries, scope_index, symbol) {
         true -> true,
         false -> {
             let current_count: u64 = entry_counts[scope_index];
@@ -165,7 +174,8 @@ machine append_unique_scope_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OperandLookup [copy] {
@@ -177,7 +187,8 @@ machine find_product_operand(
     product_operands: @[ProductOperandRecord],
     application: |demand_types|::SymbolKey
 ) -> OperandLookup
-    reaches none {
+    reaches none
+{
     scan(product_operands, 0u64, application)
 
     machine scan(
@@ -187,15 +198,17 @@ machine find_product_operand(
     ) -> OperandLookup
         reaches none
         requires operand_index <= product_operands.length
-        terminates by product_operands.length - operand_index {
-        transition operand_index < product_operands.length {
+        terminates by product_operands.length - operand_index
+    {
+        let outcome: OperandLookup = match operand_index < product_operands.length {
             false -> OperandLookup { found: false, operand_index: 0u64 },
             true ->
                 match |demand_types|::symbol_key_equals(product_operands[operand_index].application, application) {
                     true -> OperandLookup { found: true, operand_index: operand_index },
                     false -> scan(product_operands, operand_index + 1u64, application)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -215,8 +228,9 @@ public machine extend_specialized_scopes(
     output_entry_counts: @mutable [u64],
     output_entries: @mutable [|demand_types|::SymbolKey]
 ) -> SpecializedScopeOutcome
-    reaches none {
-    match base_scopes.length <= output_scopes.length && base_scopes.length <= output_entry_counts.length {
+    reaches none
+{
+    let outcome: SpecializedScopeOutcome = match base_scopes.length <= output_scopes.length && base_scopes.length <= output_entry_counts.length {
         false -> SpecializedScopeOutcome { valid: false, total_entry_count: 0u64 },
         true -> {
             output_header.scope_count = base_scopes.length;
@@ -269,7 +283,8 @@ public machine extend_specialized_scopes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_base_entries(
         base_scope_entries: @[|demand_types|::SymbolKey],
@@ -283,8 +298,9 @@ public machine extend_specialized_scopes(
         requires entry_start <= output_entries.length
         requires source_count <= output_entries.length - entry_start
         requires entry_offset <= source_count
-        terminates by source_count - entry_offset {
-        transition entry_offset < source_count {
+        terminates by source_count - entry_offset
+    {
+        let outcome: bool8 = match entry_offset < source_count {
             false -> true,
             true ->
                 match source_start <= base_scope_entries.length && entry_offset < base_scope_entries.length - source_start {
@@ -296,7 +312,8 @@ public machine extend_specialized_scopes(
                         copy_base_entries(base_scope_entries, source_start, source_count, entry_offset + 1u64, entry_start, output_entries)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_base_scopes(
@@ -314,8 +331,9 @@ public machine extend_specialized_scopes(
         requires base_scopes.length <= output_entry_counts.length
         requires scope_index <= base_scopes.length
         requires next_entry_start <= output_entries.length
-        terminates by base_scopes.length - scope_index {
-        transition scope_index < base_scopes.length {
+        terminates by base_scopes.length - scope_index
+    {
+        let outcome: bool8 = match scope_index < base_scopes.length {
             false -> true,
             true -> {
                 let base_scope: |demand_types|::TargetLayoutScopeRecord = base_scopes[scope_index];
@@ -349,7 +367,8 @@ public machine extend_specialized_scopes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_entry_to_scopes(
@@ -365,8 +384,9 @@ public machine extend_specialized_scopes(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires scope_index <= output_header.scope_count
-        terminates by output_header.scope_count - scope_index {
-        transition scope_index < output_header.scope_count {
+        terminates by output_header.scope_count - scope_index
+    {
+        let outcome: bool8 = match scope_index < output_header.scope_count {
             false -> true,
             true ->
                 match specialized_scope_contains_entry(output_header, output_scopes, output_entry_counts, output_entries, scope_index, registration_operation) {
@@ -395,7 +415,8 @@ public machine extend_specialized_scopes(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_entry_applications(
@@ -411,8 +432,9 @@ public machine extend_specialized_scopes(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < entries.length {
             false -> true,
             true -> {
                 let entry: EntryApplicationRecord = entries[entry_index];
@@ -443,7 +465,8 @@ public machine extend_specialized_scopes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_captured_members(
@@ -462,8 +485,9 @@ public machine extend_specialized_scopes(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires member_offset <= member_count
-        terminates by member_count - member_offset {
-        transition member_offset < member_count {
+        terminates by member_count - member_offset
+    {
+        let outcome: bool8 = match member_offset < member_count {
             false -> true,
             true ->
                 match member_start <= captured_member_instances.length && member_offset < captured_member_instances.length - member_start {
@@ -494,7 +518,8 @@ public machine extend_specialized_scopes(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine match_captured_applications(
@@ -513,8 +538,9 @@ public machine extend_specialized_scopes(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires capture_index <= captured_applications.length
-        terminates by captured_applications.length - capture_index {
-        transition capture_index < captured_applications.length {
+        terminates by captured_applications.length - capture_index
+    {
+        let outcome: bool8 = match capture_index < captured_applications.length {
             false -> true,
             true -> {
                 let capture: CapturedMachineApplicationRecord = captured_applications[capture_index];
@@ -562,7 +588,8 @@ public machine extend_specialized_scopes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_scope_providers(
@@ -584,8 +611,9 @@ public machine extend_specialized_scopes(
         requires scope_index < output_scopes.length
         requires scope_index < output_entry_counts.length
         requires provider_offset <= provider_count
-        terminates by provider_count - provider_offset {
-        transition provider_offset < provider_count {
+        terminates by provider_count - provider_offset
+    {
+        let outcome: bool8 = match provider_offset < provider_count {
             false -> true,
             true ->
                 match provider_start <= provider_selections.length && provider_offset < provider_selections.length - provider_start {
@@ -695,7 +723,8 @@ public machine extend_specialized_scopes(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_provider_captures(
@@ -713,8 +742,9 @@ public machine extend_specialized_scopes(
         requires output_header.scope_count <= output_scopes.length
         requires output_header.scope_count <= output_entry_counts.length
         requires scope_index <= output_header.scope_count
-        terminates by output_header.scope_count - scope_index {
-        transition scope_index < output_header.scope_count {
+        terminates by output_header.scope_count - scope_index
+    {
+        let outcome: bool8 = match scope_index < output_header.scope_count {
             false -> true,
             true -> {
                 let scope: |demand_types|::TargetLayoutScopeRecord = output_scopes[scope_index];
@@ -747,7 +777,8 @@ public machine extend_specialized_scopes(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sum_scope_entries(
@@ -759,8 +790,9 @@ public machine extend_specialized_scopes(
         reaches none
         requires scope_count <= output_entry_counts.length
         requires scope_index <= scope_count
-        terminates by scope_count - scope_index {
-        transition scope_index < scope_count {
+        terminates by scope_count - scope_index
+    {
+        let outcome: u64 = match scope_index < scope_count {
             false -> running_total,
             true ->
                 sum_scope_entries(
@@ -769,6 +801,7 @@ public machine extend_specialized_scopes(
                     scope_index + 1u64,
                     |demand_types|::bounded_add_u64(running_total, output_entry_counts[scope_index])
                 )
-        }
+        };
+        outcome
     }
 }

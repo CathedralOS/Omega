@@ -35,16 +35,16 @@ public machine history_create(
 ) -> HistoryCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: HistoryCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> HistoryCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as previous } -> {
-            transition |dyn|::allocate::<JoinRange>(0u64) {
+            match |dyn|::allocate::<JoinRange>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move previous);
                     HistoryCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as joins } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<JoinRange>(move joins);
                             |dyn|::release::<u32>(move previous);
@@ -66,7 +66,8 @@ public machine history_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine history_release(
@@ -115,7 +116,7 @@ public machine history_set_join(
             rows[slot] = range;
         },
         false -> {}
-    }
+    };
 }
 
 machine history_join(
@@ -123,7 +124,7 @@ machine history_join(
     slot: u64
 ) -> JoinRange {
     let rows: @[JoinRange] = |dyn|::as_slice::<JoinRange>(@history.joins);
-    match slot < history.block_count && slot < rows.length {
+    transition slot < history.block_count && slot < rows.length {
         true -> rows[slot],
         false -> JoinRange { .. }
     }
@@ -139,7 +140,7 @@ public machine join(
 ) -> u32
     requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS
 {
-    match left == right {
+    transition left == right {
         true -> left,
         false -> (|ir|::MAX_LOWERED_INSTS + destination) as u32
     }
@@ -151,7 +152,7 @@ public machine previous_at(
     history: @History,
     one_based_id: u64
 ) -> u32 {
-    transition one_based_id > history.inst_base {
+    let outcome: u32 = match one_based_id > history.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = (one_based_id - 1u64) - history.inst_base;
@@ -161,7 +162,8 @@ public machine previous_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record(
@@ -197,7 +199,7 @@ public machine record(
         _ -> {
             history.latest = (slot + 1) as u32;
         }
-    }
+    };
 }
 
 // The caller checks the SSA use before asking about its last effect.
@@ -238,12 +240,12 @@ public machine call_preserves_field(
     protected_field: u64
 ) -> bool8 {
     let callee: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-    transition {
+    let outcome: bool8 = match {
         call.op == |ir|::OP_BOUNDARY_CALL -> {
             let arg_start: u64 = call.arg_b as u64;
             let arg_count: u64 = call.imm_u64;
             let live_args: u64 = program.arg_count as u64;
-            transition arg_start <= program.args.length && arg_count <= program.args.length - arg_start && live_args <= program.args.length && arg_start <= live_args
+            match arg_start <= program.args.length && arg_count <= program.args.length - arg_start && live_args <= program.args.length && arg_start <= live_args
                     && arg_count <= live_args - arg_start {
                 false -> false,
                 true -> check_boundary_args(program, facts, call, protected_local, protected_field, 0u64, arg_count)
@@ -254,14 +256,15 @@ public machine call_preserves_field(
             let start: u64 = target.param_start as u64;
             let count: u64 = target.param_count as u64;
             let live: u64 = program.local_count as u64;
-            transition start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
+            match start <= program.locals.length && count <= program.locals.length - start && call.imm_u64 == count && live <= program.locals.length
                     && start <= live && count <= live - start && (count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count)) {
                 false -> false,
                 true -> check_params(program, facts, callee - 1u64, call, protected_local, protected_field, start, 0u64, count)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine check_boundary_args(
         program: @|ir|::LoweredProgram,
@@ -275,16 +278,16 @@ public machine call_preserves_field(
         requires offset <= count
         terminates by count - offset
     {
-        transition offset < count {
+        let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
                 let index: u64 = (call.arg_b as u64) +| offset;
-                transition index >= program.args.length || index >= (program.arg_count as u64) {
+                match index >= program.args.length || index >= (program.arg_count as u64) {
                     true -> false,
                     false -> {
                         let arg_val: u32 = |ir|::args_at(program, index);
                         let aid: u64 = arg_val as u64;
-                        transition aid == 0u64 || aid >(program.inst_count as u64) || aid > program.insts.length {
+                        match aid == 0u64 || aid >(program.inst_count as u64) || aid > program.insts.length {
                             true -> false,
                             false -> {
                                 let arg_ty: u32 = |ir|::insts_at(program, aid - 1u64).type_id as u32;
@@ -303,7 +306,7 @@ public machine call_preserves_field(
                                     @facts.pool,
                                     arg_ty
                                 ) == |types|::REF_ACCESS_MUTABLE && separate_input(program, facts, call, offset, arg_ty, protected_local, protected_field);
-                                transition shared_or_value || separate {
+                                match shared_or_value || separate {
                                     false -> false,
                                     true -> check_boundary_args(program, facts, call, protected_local, protected_field, offset + 1u64, count)
                                 }
@@ -312,7 +315,8 @@ public machine call_preserves_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_params(
@@ -329,7 +333,7 @@ public machine call_preserves_field(
         requires offset <= count && start <= program.locals.length && count <= program.locals.length - start
         terminates by count - offset
     {
-        transition offset < count {
+        let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
                 let parameter: |ir|::LoweredLocal = |ir|::locals_at(program, start + offset);
@@ -360,12 +364,13 @@ public machine call_preserves_field(
                 let param_id_u64: u64 = (start +| offset) +| 1u64;
                 let callee_preserves: bool8 = !separate && is_mut_ref_param && protected_field > 0u64 && callee_slot < program.machines.length
                     && param_id_u64 <= 4294967295u64 && callee_preserves_direct_field(program, facts, callee_slot, param_id_u64 as u32, protected_field);
-                transition !parameter.is_param || !(shared_or_value || separate || callee_preserves) {
+                match !parameter.is_param || !(shared_or_value || separate || callee_preserves) {
                     true -> false,
                     false -> check_params(program, facts, callee_slot, call, protected_local, protected_field, start, offset + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine separate_input(
@@ -378,7 +383,7 @@ public machine call_preserves_field(
         protected_field: u64
     ) -> bool8 {
         let index: u64 = (call.arg_b as u64) +| offset;
-        transition {
+        let outcome: bool8 = match {
             index >= program.args.length || index >= program.arg_count as u64 -> false,
             _ -> {
                 let arg_val: u32 = |ir|::args_at(program, index);
@@ -393,7 +398,8 @@ public machine call_preserves_field(
                     || write_target_through_slice_field(program, facts, arg_val, protected_local, protected_field));
                 direct_disjoint || nested_disjoint || sibling_disjoint
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -405,7 +411,7 @@ public machine is_disjoint_write_root(
 ) -> bool8 {
     let t_id: u64 = target_local as u64;
     let s_id: u64 = subject_local as u64;
-    transition t_id == 0u64 || s_id == 0u64 || target_local == subject_local || t_id >(program.local_count as u64) || t_id > program.locals.length
+    let outcome: bool8 = match t_id == 0u64 || s_id == 0u64 || target_local == subject_local || t_id >(program.local_count as u64) || t_id > program.locals.length
             || s_id >(program.local_count as u64) || s_id > program.locals.length {
         true -> false,
         false -> {
@@ -417,7 +423,8 @@ public machine is_disjoint_write_root(
             let s_non_ref: bool8 = !s_row.is_param && |types|::type_kind(@facts.pool, s_row.type_id as u32) != |types|::TY_KIND_REFERENCE;
             t_non_ref || (t_row.is_param && (s_row.is_param || s_non_ref))
         }
-    }
+    };
+    outcome
 }
 
 public machine write_target_local(
@@ -434,12 +441,12 @@ public machine write_target_local(
         terminates by depth
     {
         let direct: u32 = |bounds|::loaded_local(program, val_id);
-        transition {
+        let outcome: u32 = match {
             direct != 0u32 -> direct,
             depth == 0u64 -> 0u32,
             _ -> {
                 let id: u64 = val_id as u64;
-                transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+                match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
                     false -> 0u32,
                     true -> {
                         let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -451,7 +458,8 @@ public machine write_target_local(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -480,12 +488,12 @@ public machine write_target_sibling_field(
         terminates by depth
     {
         let id: u64 = val_id as u64;
-        transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let outcome: bool8 = match depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
             true -> false,
             false -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
                 let non_ref_field: bool8 = row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && |types|::type_kind(@facts.pool, row.type_id as u32) != |types|::TY_KIND_REFERENCE;
-                transition {
+                match {
                     non_ref_field && local_subject(program, row.arg_a) == protected_local -> (row.arg_b as u64) != protected_offset,
                     non_ref_field -> unwrap_sibling(program, facts, row.arg_a, protected_local, protected_offset, depth - 1u64),
                     row.op == |ir|::OP_COLLECTION_WINDOW || row.op == |ir|::OP_BORROW || row.op == |ir|::OP_DEREF || row.op == |ir|::OP_INDEX_READ ->
@@ -493,7 +501,8 @@ public machine write_target_sibling_field(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -519,7 +528,7 @@ machine write_target_through_slice_field(
         val_id: u32
     ) -> bool8 {
         let id: u64 = val_id as u64;
-        transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
             true -> false,
             false -> {
                 let ty: u32 = |ir|::insts_at(program, id - 1u64).type_id as u32;
@@ -528,7 +537,8 @@ machine write_target_through_slice_field(
                     |types|::reference_carrier(@facts.pool, ty)
                 ) == |types|::TY_KIND_SLICE
             }
-        }
+        };
+        outcome
     }
 
     machine unwrap_slice_elem(
@@ -543,11 +553,11 @@ machine write_target_through_slice_field(
         terminates by depth
     {
         let id: u64 = val_id as u64;
-        transition depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+        let outcome: bool8 = match depth == 0u64 || id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
             true -> false,
             false -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
-                transition {
+                match {
                     crossed_slice && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0u64 && (row.arg_b as u64) == protected_offset && local_subject(program, row.arg_a) == protected_local && is_slice_ref(program, facts, val_id) ->
                         true,
                     row.op == |ir|::OP_INDEX_READ || row.op == |ir|::OP_COLLECTION_WINDOW ->
@@ -565,7 +575,8 @@ machine write_target_through_slice_field(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -587,7 +598,7 @@ machine effect_preserves_field(
         field
     ));
     let disjoint_target: bool8 = is_disjoint_write_root(program, facts, target_local, local) || sibling_target;
-    match {
+    let outcome: bool8 = match {
         write.op == |ir|::OP_STRUCT_INIT || write.op == |ir|::OP_CAST || write.op == |ir|::OP_CASE_INIT || write.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             true,
         write.op == |ir|::OP_BORROW && (write.arg_b == |types|::REF_ACCESS_SHARED || disjoint_target) -> true,
@@ -598,7 +609,8 @@ machine effect_preserves_field(
         (write.op == |ir|::OP_FIELD_WRITE || write.op == |ir|::OP_INDEX_WRITE) && disjoint_target -> true,
         field != 0u64 && write.op == |ir|::OP_FIELD_WRITE && write.imm_u64 != field - 1u64 && local_subject(program, write.arg_a) == local -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Follow effects until the requested observation or another join. A join
@@ -632,13 +644,13 @@ machine follow_effects(
     terminates by remaining
 {
     let id: u64 = effect as u64;
-    transition {
+    let outcome: JoinQueue = match {
         effect == prior -> JoinQueue::Ready { count: count },
         remaining == 0u64 || id == 0u64 -> JoinQueue::Failed,
         id > |ir|::MAX_LOWERED_INSTS -> {
             let slot: u64 = id - |ir|::MAX_LOWERED_INSTS - 1u64;
             let range: JoinRange = history_join(history, slot);
-            transition {
+            match {
                 slot >= queue.length || range.order == 0u64 || range.order >= before -> JoinQueue::Failed,
                 queue[slot].queued -> JoinQueue::Ready { count: count },
                 count >= queue.length -> JoinQueue::Failed,
@@ -653,7 +665,8 @@ machine follow_effects(
             JoinQueue::Failed,
         !effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1u64), local, field) -> JoinQueue::Failed,
         _ -> follow_effects(program, facts, history, previous_at(history, id), prior, local, field, before, queue, count, remaining - 1u64)
-    }
+    };
+    outcome
 }
 
 machine unchanged_across_joins(
@@ -668,7 +681,7 @@ machine unchanged_across_joins(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
+    let outcome: bool8 = match |dyn|::allocate_zeroed::<JoinVisit>(history.block_count) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable visits: |dyn|::DynamicBuffer<JoinVisit> = move buffer;
@@ -681,7 +694,8 @@ machine unchanged_across_joins(
             |dyn|::release::<JoinVisit>(move visits);
             unchanged
         }
-    }
+    };
+    outcome
 
     machine walk(
         program: @|ir|::LoweredProgram,
@@ -698,22 +712,23 @@ machine unchanged_across_joins(
         requires cursor <= queue.length
         terminates by queue.length - cursor
     {
-        transition {
+        let outcome: bool8 = match {
             cursor == count -> true,
             cursor >= queue.length || cursor > count || count > queue.length -> false,
             _ -> {
                 let range: JoinRange = history_join(history, queue[cursor].slot);
-                transition range.order == 0u64 || range.begin >= range.end || range.end - range.begin < 2u64 || range.end > history.join_preds.length {
+                match range.order == 0u64 || range.begin >= range.end || range.end - range.begin < 2u64 || range.end > history.join_preds.length {
                     true -> false,
                     false -> {
-                        transition all_edges(program, facts, history, prior, local, field, queue, count, range.begin, range.end, range.order, remaining) {
+                        match all_edges(program, facts, history, prior, local, field, queue, count, range.begin, range.end, range.order, remaining) {
                             JoinQueue::Failed -> false,
                             JoinQueue::Ready { count as next } -> walk(program, facts, history, prior, local, field, queue, cursor + 1u64, next, remaining)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_edges(
@@ -734,17 +749,18 @@ machine unchanged_across_joins(
         terminates by end - edge
     {
         let effects: @[u32] = |dyn|::as_slice::<u32>(@history.join_preds);
-        transition {
+        let outcome: JoinQueue = match {
             edge == end -> JoinQueue::Ready { count: count },
             edge >= effects.length -> JoinQueue::Failed,
             _ -> {
-                transition follow_effects(program, facts, history, effects[edge], prior, local, field, order, queue, count, remaining) {
+                match follow_effects(program, facts, history, effects[edge], prior, local, field, order, queue, count, remaining) {
                     JoinQueue::Failed -> JoinQueue::Failed,
                     JoinQueue::Ready { count as next } ->
                         all_edges(program, facts, history, prior, local, field, queue, next, edge + 1u64, end, order, remaining)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -761,7 +777,7 @@ public machine unchanged_with_types(
     terminates by remaining
 {
     let id: u64 = effect as u64;
-    transition {
+    let outcome: bool8 = match {
         effect == prior -> true,
         remaining == 0 || id == 0 -> false,
         id > |ir|::MAX_LOWERED_INSTS -> {
@@ -771,7 +787,8 @@ public machine unchanged_with_types(
         effect_preserves_field(program, facts, |ir|::insts_at(program, id - 1), local, field) ->
             unchanged_with_types(program, facts, history, previous_at(history, id), prior, local, field, remaining - 1),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine unchanged(
@@ -795,18 +812,19 @@ public machine reaching_initializer(
     value: u32
 ) -> u32 {
     let load: u64 = value as u64;
-    transition {
+    let outcome: u32 = match {
         load == 0 || load > program.insts.length || !unmodified(history, value) -> 0,
         _ -> {
             let source: |ir|::LoweredInst = |ir|::insts_at(program, load - 1);
             let local: u64 = source.arg_a as u64;
-            transition {
+            match {
                 source.op != |ir|::OP_LOAD_LOCAL || local == 0 || local > program.locals.length || local > program.local_count -> 0,
                 |ir|::locals_at(program, local - 1).type_id != source.type_id || |ir|::locals_at(program, local - 1).is_param -> 0,
                 _ -> follow(program, history, source, history.latest as u64, load)
             }
         }
-    }
+    };
+    outcome
 
     machine follow(
         program: @|ir|::LoweredProgram,
@@ -817,13 +835,13 @@ public machine reaching_initializer(
     ) -> u32
         terminates by limit
     {
-        transition {
+        let outcome: u32 = match {
             effect == 0 || effect >= limit || effect > program.insts.length || effect > |ir|::MAX_LOWERED_INSTS -> 0,
             _ -> {
                 let step: |ir|::LoweredInst = |ir|::insts_at(program, effect - 1);
                 let local: u64 = step.arg_a as u64;
                 let stored: u64 = step.arg_b as u64;
-                transition {
+                match {
                     step.op == |ir|::OP_STORE_LOCAL && (local == 0 || local > program.locals.length || |ir|::locals_at(program, local - 1).type_id != step.type_id) ->
                         0,
                     step.op == |ir|::OP_STORE_LOCAL && step.arg_a == source.arg_a ->
@@ -836,7 +854,8 @@ public machine reaching_initializer(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -848,12 +867,12 @@ machine reads_only(
     specialization: u32
 ) -> bool8 {
     let target: u64 = |ir|::find_machine_by_spec(program, specialization) as u64;
-    transition {
+    let outcome: bool8 = match {
         target == 0 || target > program.machines.length || target > program.machine_count -> false,
         _ -> {
             let callee: |ir|::LoweredMachine = |ir|::machines_at(program, target -1);
             let start: u64 = callee.block_start as u64;
-            transition {
+            match {
                 callee.block_count != 1 || start >= program.blocks.length || start >= program.block_count || callee.entry_block as u64 != start + 1 -> false,
                 _ -> {
                     let body: |ir|::LoweredBlock = |ir|::blocks_at(program, start);
@@ -863,7 +882,8 @@ machine reads_only(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine only_reads(
         program: @|ir|::LoweredProgram,
@@ -872,18 +892,19 @@ machine reads_only(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             first >= program.insts.length -> false,
             _ -> {
                 let operation: u8 = |ir|::insts_at(program, first).op;
-                transition operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_DEREF || operation == |ir|::OP_FIELD_READ
+                match operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_DEREF || operation == |ir|::OP_FIELD_READ
                         || operation == |ir|::OP_INDEX_READ {
                     true -> only_reads(program, first + 1, remaining - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -894,7 +915,7 @@ machine same_index(
 ) -> bool8 {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
-    transition {
+    let outcome: bool8 = match {
         a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
         a == b -> true,
         _ -> {
@@ -904,7 +925,8 @@ machine same_index(
             x.type_id == y.type_id && (|bounds|::fixed_field(program, x, y) || (x.op == |ir|::OP_CONST_UINT && y.op == x.op && x.imm_u64 == y.imm_u64)
                 || (local != 0 && local == |bounds|::stable_local(program, right)))
         }
-    }
+    };
+    outcome
 }
 
 // A shared borrow inherits a dominating equality only for the exact
@@ -922,14 +944,14 @@ public machine selected_element(
     terminates by remaining
 {
     let input: u64 = argument as u64;
-    transition remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
+    let outcome: bool8 = match remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
         false -> false,
         true -> {
             let edge: |bounds|::Branch = branches[remaining - 1];
             let borrow: |ir|::LoweredInst = |ir|::insts_at(program, input - 1);
             let read: u64 = edge.left_value as u64;
             let endpoint: |checks|::Interval = edge.right.range;
-            transition borrow.op == |ir|::OP_BORROW && borrow.arg_b == |types|::REF_ACCESS_SHARED && edge.op == |ir|::OP_EQ && |bounds|::has_block(
+            match borrow.op == |ir|::OP_BORROW && borrow.arg_b == |types|::REF_ACCESS_SHARED && edge.op == |ir|::OP_EQ && |bounds|::has_block(
                     positive,
                     remaining - 1
                 ) && read > 0 && read <= program.insts.length && |ir|::insts_at(program, read - 1).op == |ir|::OP_INDEX_READ && same_index(
@@ -942,7 +964,8 @@ public machine selected_element(
                 false -> selected_element(program, history, argument, selector, bound, branches, positive, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compare the entire path, including the owning case and each selector.
@@ -971,13 +994,13 @@ machine same_index_path(
 {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0u64 || a == 0u64 || b == 0u64 || a > program.insts.length || b > program.insts.length -> false,
         a == b -> true,
         _ -> {
             let x: |ir|::LoweredInst = |ir|::insts_at(program, a - 1u64);
             let y: |ir|::LoweredInst = |ir|::insts_at(program, b - 1u64);
-            transition {
+            match {
                 (x.op == |ir|::OP_LOAD_LOCAL || x.op == |ir|::OP_PARAM) && (y.op == |ir|::OP_LOAD_LOCAL || y.op == |ir|::OP_PARAM) && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 -> {
                     let raw_left: u32 = local_subject(program, left);
                     let raw_right: u32 = local_subject(program, right);
@@ -1000,7 +1023,7 @@ machine same_index_path(
                         true -> (x.arg_b as u64) + 1u64,
                         false -> 0u64
                     };
-                    transition |bounds|::fixed_field(program, x, y) {
+                    match |bounds|::fixed_field(program, x, y) {
                         true -> true,
                         false -> same_index_path(program, facts, history, x.arg_a, y.arg_a, ordinal, remaining - 1u64)
                     }
@@ -1021,7 +1044,8 @@ machine same_index_path(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine same_path_with_types(
@@ -1037,12 +1061,12 @@ public machine same_path_with_types(
 {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 || a == 0 || b == 0 || a > program.insts.length || b > program.insts.length -> false,
         _ -> {
             let x: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
             let y: |ir|::LoweredInst = |ir|::insts_at(program, b - 1);
-            transition {
+            match {
                 (x.op == |ir|::OP_LOAD_LOCAL || x.op == |ir|::OP_PARAM) && (y.op == |ir|::OP_LOAD_LOCAL || y.op == |ir|::OP_PARAM) && x.type_id == y.type_id && x.imm_u64 == y.imm_u64 -> {
                     // A mutable reference parameter is marked writable. Its
                     // identity alone cannot preserve a length across effects.
@@ -1067,7 +1091,7 @@ public machine same_path_with_types(
                         true -> (x.arg_b as u64) + 1,
                         false -> 0
                     };
-                    transition |bounds|::fixed_field(program, x, y) {
+                    match |bounds|::fixed_field(program, x, y) {
                         true -> true,
                         false -> same_path_with_types(program, facts, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
                     }
@@ -1090,7 +1114,8 @@ public machine same_path_with_types(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The length of a collection and the value of a projected integer
@@ -1143,14 +1168,15 @@ public machine interval(
     prior: |checks|::Interval
 ) -> |checks|::Interval {
     let id: u64 = value as u64;
-    transition {
+    let outcome: |checks|::Interval = match {
         id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
         observation in Observation::Length && |bounds|::stable_collection_local(program, facts, value) != 0 ->
             refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior),
         |ir|::insts_at(program, id - 1).op != |ir|::OP_FIELD_READ && |ir|::insts_at(program, id - 1).op != |ir|::OP_INDEX_READ && |ir|::insts_at(program, id - 1).op != |ir|::OP_DEREF && |ir|::insts_at(program, id - 1).op != |ir|::OP_LOAD_LOCAL ->
             prior,
         _ -> refine(program, facts, history, verdict, value, observation, branches, positive, negative, 0, prior)
-    }
+    };
+    outcome
 
     machine refine(
         program: @|ir|::LoweredProgram,
@@ -1168,7 +1194,7 @@ public machine interval(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
                 let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -1179,7 +1205,8 @@ public machine interval(
                 };
                 refine(program, facts, history, verdict, value, observation, branches, positive, negative, slot + 1, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1230,7 +1257,7 @@ machine narrow_projection_branch(
     prior: |checks|::Interval
 ) -> |checks|::Interval {
     let direct: |checks|::Interval = narrow_projection_single(program, facts, history, value, observation, branch, yes, prior);
-    transition {
+    let outcome: |checks|::Interval = match {
         branch.op == |ir|::OP_LOG_AND && yes -> {
             mutable ids: [u32; 16];
             mutable dirs: [bool8; 16];
@@ -1263,7 +1290,8 @@ machine narrow_projection_branch(
             }
         },
         _ -> direct
-    }
+    };
+    outcome
 }
 
 data ProjectionConditionStep [copy] {
@@ -1284,14 +1312,15 @@ machine push_proj_pair(
 {
     ids[count - 1u64] = first_id;
     dirs[count - 1u64] = dir;
-    match count < 16u64 {
+    let outcome: u64 = match count < 16u64 {
         true -> {
             ids[count] = second_id;
             dirs[count] = dir;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine step_projection_condition(
@@ -1313,7 +1342,7 @@ machine step_projection_condition(
     let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
     let idx: u64 = init as u64;
-    transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+    let outcome: ProjectionConditionStep = match idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
         true -> ProjectionConditionStep { next_count: top, interval: prior },
         false -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, idx - 1u64);
@@ -1322,7 +1351,7 @@ machine step_projection_condition(
                 true -> positive,
                 false -> !positive
             };
-            transition {
+            match {
                 inst.op == |ir|::OP_LOG_OR && !positive ->
                     ProjectionConditionStep {
                         next_count: push_proj_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
@@ -1353,7 +1382,8 @@ machine step_projection_condition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_projection_worklist(
@@ -1372,13 +1402,14 @@ machine narrow_projection_worklist(
     requires count <= 16u64
     terminates by fuel
 {
-    transition count == 0u64 || fuel == 0u64 {
+    let outcome: |checks|::Interval = match count == 0u64 || fuel == 0u64 {
         true -> prior,
         false -> {
             let step: ProjectionConditionStep = step_projection_condition(program, facts, history, verdict, value, observation, ids, dirs, count, prior);
             narrow_projection_worklist(program, facts, history, verdict, value, observation, ids, dirs, step.next_count, step.interval, fuel - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Check the whole chain from the load to the selected field. A later
@@ -1391,16 +1422,17 @@ public machine unchanged_subject(
     terminates by subject
 {
     let id: u64 = subject as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
         _ -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
-            transition {
+            match {
                 row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.arg_a < subject -> unchanged_subject(program, history, row.arg_a),
                 _ -> row.op == |ir|::OP_LOAD_LOCAL || row.op == |ir|::OP_PARAM
             }
         }
-    }
+    };
+    outcome
 }
 
 machine local_subject(
@@ -1408,7 +1440,7 @@ machine local_subject(
     id: u32
 ) -> u32 {
     let index: u64 = id as u64;
-    transition index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
+    let outcome: u32 = match index > 0u64 && index <= (program.inst_count as u64) && index <= program.insts.length {
         false -> 0u32,
         true -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
@@ -1421,7 +1453,8 @@ machine local_subject(
                 _ -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 // Narrow a single-field projection `(root_local, field_offset)` across all
@@ -1453,7 +1486,7 @@ public machine narrow_local_field(
         value: u32
     ) -> bool8 {
         let id: u64 = value as u64;
-        transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
+        let outcome: bool8 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
             false -> false,
             true -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -1469,7 +1502,8 @@ public machine narrow_local_field(
                     |ir|::MAX_LOWERED_INSTS
                 ))
             }
-        }
+        };
+        outcome
     }
 
     machine shifted_local_field(
@@ -1482,7 +1516,7 @@ public machine narrow_local_field(
     ) -> ShiftedMatch {
         let direct: bool8 = matches_field_read(program, facts, history, root_local, field_offset, value);
         let id: u64 = value as u64;
-        transition {
+        let outcome: ShiftedMatch = match {
             direct -> ShiftedMatch { matched: true, delta: 0i128 },
             id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
             _ -> {
@@ -1499,7 +1533,8 @@ public machine narrow_local_field(
                     _ -> ShiftedMatch { .. }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -1518,7 +1553,7 @@ public machine narrow_local_field(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
                 let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -1548,7 +1583,8 @@ public machine narrow_local_field(
                 };
                 walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1557,7 +1593,7 @@ machine peel_field_borrow(
     value: u32
 ) -> u32 {
     let id: u64 = value as u64;
-    transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
+    let outcome: u32 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length {
         false -> value,
         true -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -1566,7 +1602,8 @@ machine peel_field_borrow(
                 false -> value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_projected_field_read(
@@ -1578,7 +1615,7 @@ machine matches_projected_field_read(
     value: u32
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
+    let outcome: bool8 = match id > 0u64 && id <= (program.inst_count as u64) && id <= program.insts.length && id <= |ir|::MAX_LOWERED_INSTS {
         false -> false,
         true -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -1601,7 +1638,8 @@ machine matches_projected_field_read(
                 16u64
             ))
         }
-    }
+    };
+    outcome
 }
 
 machine shifted_projected_field(
@@ -1614,7 +1652,7 @@ machine shifted_projected_field(
 ) -> ShiftedMatch {
     let direct: bool8 = matches_projected_field_read(program, facts, history, receiver_val, field_offset, value);
     let id: u64 = value as u64;
-    transition {
+    let outcome: ShiftedMatch = match {
         direct -> ShiftedMatch { matched: true, delta: 0i128 },
         id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
         _ -> {
@@ -1631,7 +1669,8 @@ machine shifted_projected_field(
                 _ -> ShiftedMatch { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_projected_single(
@@ -1684,7 +1723,7 @@ machine step_projected_field_cond(
     let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
     let positive: bool8 = dirs[top];
     let idx: u64 = init as u64;
-    transition idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
+    let outcome: ProjectionConditionStep = match idx == 0u64 || idx >(program.inst_count as u64) || idx > program.insts.length {
         true -> ProjectionConditionStep { next_count: top, interval: prior },
         false -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, idx - 1u64);
@@ -1693,7 +1732,7 @@ machine step_projected_field_cond(
                 true -> positive,
                 false -> !positive
             };
-            transition {
+            match {
                 inst.op == |ir|::OP_LOG_OR && !positive ->
                     ProjectionConditionStep {
                         next_count: push_proj_pair(ids, dirs, count, inst.arg_a, inst.arg_b, false),
@@ -1724,7 +1763,8 @@ machine step_projected_field_cond(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_projected_worklist(
@@ -1744,7 +1784,7 @@ machine narrow_projected_worklist(
     requires count <= 16u64
     terminates by fuel
 {
-    transition count == 0u64 || fuel == 0u64 {
+    let outcome: |checks|::Interval = match count == 0u64 || fuel == 0u64 {
         true -> prior,
         false -> {
             let step: ProjectionConditionStep = step_projected_field_cond(
@@ -1775,7 +1815,8 @@ machine narrow_projected_worklist(
                 fuel - 1u64
             )
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_projected_branch(
@@ -1791,7 +1832,7 @@ machine narrow_projected_branch(
     prior: |checks|::Interval
 ) -> |checks|::Interval {
     let direct: |checks|::Interval = narrow_projected_single(program, facts, history, receiver_val, field_offset, is_length, branch, yes, prior);
-    transition {
+    let outcome: |checks|::Interval = match {
         branch.op == |ir|::OP_LOG_AND && yes -> {
             mutable ids: [u32; 16];
             mutable dirs: [bool8; 16];
@@ -1837,7 +1878,8 @@ machine narrow_projected_branch(
             }
         },
         _ -> direct
-    }
+    };
+    outcome
 }
 
 // Narrow a single-field projection `(receiver_val, field_offset)` on a projected
@@ -1878,7 +1920,7 @@ public machine narrow_projected_field(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        let outcome: |checks|::Interval = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
                 let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -1889,7 +1931,8 @@ public machine narrow_projected_field(
                 };
                 walk(program, facts, history, verdict, receiver_val, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1933,12 +1976,13 @@ public machine guarded_field_length(
         true -> id,
         false -> upper as u64
     };
-    transition {
+    let outcome: bool8 = match {
         receiver_local == 0 || field_slot == 0 || field_slot > program.inst_count || field_slot > program.insts.length || field_slot > |ir|::MAX_LOWERED_INSTS ->
             false,
         !candidate(|ir|::insts_at(program, field_slot - 1).op) -> false,
         _ -> walk(program, facts, history, field_slot as u32, receiver_local, allow_equal, branches, positive, negative, 0)
-    }
+    };
+    outcome
 
     machine candidate(
         op: u8
@@ -1966,13 +2010,13 @@ public machine guarded_field_length(
         // immutable initializer and compare the reads at their own sites.
         let left: u32 = |bounds|::unique_immutable_init(program, left_value);
         let right: u32 = |bounds|::unique_immutable_init(program, right_value);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || left == 0 || right == 0 || left > program.inst_count || right > program.inst_count -> false,
             left > program.insts.length || right > program.insts.length || left > |ir|::MAX_LOWERED_INSTS || right > |ir|::MAX_LOWERED_INSTS -> false,
             _ -> {
                 let a: |ir|::LoweredInst = |ir|::insts_at(program, (left - 1) as u64);
                 let b: |ir|::LoweredInst = |ir|::insts_at(program, (right - 1) as u64);
-                transition {
+                match {
                     a.op != b.op || a.type_id != b.type_id || a.imm_u64 != b.imm_u64 -> false,
                     a.op == |ir|::OP_INDEX_READ -> same_path_with_types(program, facts, history, left, right, 0u64, remaining),
                     a.op == |ir|::OP_FIELD_READ -> {
@@ -2013,7 +2057,8 @@ public machine guarded_field_length(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -2031,7 +2076,7 @@ public machine guarded_field_length(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+        let outcome: bool8 = match slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
                 let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -2055,12 +2100,13 @@ public machine guarded_field_length(
                         }
                     }
                 };
-                transition proved {
+                match proved {
                     true -> true,
                     false -> walk(program, facts, history, target, receiver_local, allow_equal, branches, positive, negative, slot + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2081,7 +2127,7 @@ machine const_int_delta(
     value: u32
 ) -> ConstDelta {
     let id: u64 = value as u64;
-    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let outcome: ConstDelta = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> ConstDelta { .. },
         false -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
@@ -2091,7 +2137,8 @@ machine const_int_delta(
                 _ -> ConstDelta { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shifted_same_path(
@@ -2103,7 +2150,7 @@ machine shifted_same_path(
 ) -> ShiftedMatch {
     let direct: bool8 = same_path_with_types(program, facts, history, candidate, target, 0, program.insts.length);
     let id: u64 = candidate as u64;
-    transition {
+    let outcome: ShiftedMatch = match {
         direct -> ShiftedMatch { matched: true, delta: 0i128 },
         id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> ShiftedMatch { .. },
         _ -> {
@@ -2120,7 +2167,8 @@ machine shifted_same_path(
                 _ -> ShiftedMatch { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_interval(
@@ -2129,7 +2177,7 @@ machine shift_interval(
 ) -> |checks|::Interval {
     let in_range: bool8 = interval.known && delta >= -SHIFT_BOUND_LIMIT && delta <= SHIFT_BOUND_LIMIT && interval.minimum >= -SHIFT_BOUND_LIMIT
         && interval.minimum <= SHIFT_BOUND_LIMIT && interval.maximum >= -SHIFT_BOUND_LIMIT && interval.maximum <= SHIFT_BOUND_LIMIT;
-    match in_range {
+    transition in_range {
         false -> |checks|::Interval { .. },
         true -> |checks|::Interval {
                 known: true,
@@ -2146,7 +2194,7 @@ machine narrow_shifted_branch(
     right_s: ShiftedMatch,
     prior: |checks|::Interval
 ) -> |checks|::Interval {
-    match {
+    let outcome: |checks|::Interval = match {
         left_s.matched == right_s.matched -> prior,
         left_s.matched && left_s.delta != 0i128 -> {
             mutable shifted: |bounds|::Branch = branch;
@@ -2159,7 +2207,8 @@ machine narrow_shifted_branch(
             |bounds|::narrow_operand(shifted, yes, false, true, prior)
         },
         _ -> |bounds|::narrow_operand(branch, yes, left_s.matched, right_s.matched, prior)
-    }
+    };
+    outcome
 }
 
 data FieldWorkResult [copy] {
@@ -2179,7 +2228,8 @@ machine callee_preserves_direct_field(
     param_local: u32,
     protected_field: u64
 ) -> bool8 {
-    transition callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64) || protected_field == 0u64 || param_local == 0u32 {
+    let outcome: bool8 = match callee_slot >= program.machines.length || callee_slot >= (program.machine_count as u64) || protected_field == 0u64
+            || param_local == 0u32 {
         true -> false,
         false -> {
             mutable pending_slots: [u64; 16];
@@ -2188,7 +2238,8 @@ machine callee_preserves_direct_field(
             pending_locals[0] = param_local;
             drain_worklist(program, facts, protected_field, @mutable pending_slots, @mutable pending_locals, 0u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine already_seen(
         pending_slots: @mutable [u64; 16],
@@ -2220,18 +2271,18 @@ machine callee_preserves_direct_field(
         requires head <= tail && tail <= 16u64 && protected_field > 0u64
         terminates by 16u64 - head
     {
-        transition head == tail {
+        let outcome: bool8 = match head == tail {
             true -> true,
             false -> {
                 let owner_slot: u64 = pending_slots[head];
                 let p_local: u32 = pending_locals[head];
-                transition owner_slot >= program.machines.length || owner_slot >= (program.machine_count as u64) {
+                match owner_slot >= program.machines.length || owner_slot >= (program.machine_count as u64) {
                     true -> false,
                     false -> {
                         let m_row: |ir|::LoweredMachine = |ir|::machines_at(program, owner_slot);
                         let b_start: u64 = m_row.block_start as u64;
                         let b_count: u64 = m_row.block_count as u64;
-                        transition b_count == 0u64 || b_count > 32u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start {
+                        match b_count == 0u64 || b_count > 32u64 || b_start > program.blocks.length || b_count > program.blocks.length - b_start {
                             true -> false,
                             false -> {
                                 let res: FieldWorkResult = scan_blocks(
@@ -2247,7 +2298,7 @@ machine callee_preserves_direct_field(
                                     pending_locals,
                                     tail
                                 );
-                                transition res.ok && res.count >= tail && res.count <= 16u64 {
+                                match res.ok && res.count >= tail && res.count <= 16u64 {
                                     true -> drain_worklist(program, facts, protected_field, pending_slots, pending_locals, head + 1u64, res.count),
                                     false -> false
                                 }
@@ -2256,7 +2307,8 @@ machine callee_preserves_direct_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -2277,13 +2329,13 @@ machine callee_preserves_direct_field(
         blocks.length - b_start && tail <= 16u64 && protected_field > 0u64
         terminates by b_count - offset
     {
-        transition offset == b_count {
+        let outcome: FieldWorkResult = match offset == b_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
                 let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start + offset);
                 let i_start: u64 = blk.inst_start as u64;
                 let i_count: u64 = blk.inst_count as u64;
-                transition i_count > 256u64 || i_start > program.insts.length || i_count > program.insts.length - i_start {
+                match i_count > 256u64 || i_start > program.insts.length || i_count > program.insts.length - i_start {
                     true -> FieldWorkResult { .. },
                     false -> {
                         let step: FieldWorkResult = scan_insts(
@@ -2299,7 +2351,7 @@ machine callee_preserves_direct_field(
                             pending_locals,
                             tail
                         );
-                        transition step.ok && step.count >= tail && step.count <= 16u64 {
+                        match step.ok && step.count >= tail && step.count <= 16u64 {
                             true ->
                                 scan_blocks(
                                     program,
@@ -2319,7 +2371,8 @@ machine callee_preserves_direct_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_insts(
@@ -2338,7 +2391,7 @@ machine callee_preserves_direct_field(
         requires offset <= i_count && i_start <= program.insts.length && i_count <= program.insts.length - i_start && tail <= 16u64 && protected_field > 0u64
         terminates by i_count - offset
     {
-        transition offset == i_count {
+        let outcome: FieldWorkResult = match offset == i_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, i_start + offset);
@@ -2353,7 +2406,7 @@ machine callee_preserves_direct_field(
                     pending_locals,
                     tail
                 );
-                transition step.ok && step.count >= tail && step.count <= 16u64 {
+                match step.ok && step.count >= tail && step.count <= 16u64 {
                     false -> FieldWorkResult { .. },
                     true ->
                         scan_insts(
@@ -2371,7 +2424,8 @@ machine callee_preserves_direct_field(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inst_preserves_direct_field(
@@ -2389,7 +2443,7 @@ machine callee_preserves_direct_field(
     {
         let op: u8 = inst.op;
         let want_off: u64 = protected_field - 1u64;
-        match {
+        let outcome: FieldWorkResult = match {
             op == |ir|::OP_FIELD_WRITE -> {
                 let root: u32 = write_target_local(program, inst.arg_a);
                 let direct_diff: bool8 = |bounds|::loaded_local(program, inst.arg_a) == param_local && inst.imm_u64 != want_off;
@@ -2436,7 +2490,8 @@ machine callee_preserves_direct_field(
             op == |ir|::OP_BOUNDARY_CALL || op == |ir|::OP_INDIRECT_CALL || op == |ir|::OP_AUTHORED_ASSEMBLY || op == |ir|::OP_ATOMIC_OP || op == |ir|::OP_BYTE_WORD_WRITE ->
                 FieldWorkResult { .. },
             _ -> FieldWorkResult { ok: true, count: tail }
-        }
+        };
+        outcome
     }
 
     machine call_preserves_direct_field(
@@ -2453,14 +2508,14 @@ machine callee_preserves_direct_field(
         requires tail <= 16u64
     {
         let sub_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-        transition sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
+        let outcome: FieldWorkResult = match sub_id == 0u64 || sub_id >(program.machine_count as u64) || sub_id > program.machines.length {
             true -> FieldWorkResult { .. },
             false -> {
                 let sub_slot: u64 = sub_id - 1u64;
                 let sub_m: |ir|::LoweredMachine = |ir|::machines_at(program, sub_slot);
                 let p_start: u64 = sub_m.param_start as u64;
                 let p_count: u64 = sub_m.param_count as u64;
-                transition call.imm_u64 != p_count || p_start > program.locals.length || p_count > program.locals.length - p_start {
+                match call.imm_u64 != p_count || p_start > program.locals.length || p_count > program.locals.length - p_start {
                     true -> FieldWorkResult { .. },
                     false ->
                         check_sub_args(
@@ -2480,7 +2535,8 @@ machine callee_preserves_direct_field(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_sub_args(
@@ -2501,14 +2557,14 @@ machine callee_preserves_direct_field(
         requires offset <= p_count && p_start <= program.locals.length && p_count <= program.locals.length - p_start && tail <= 16u64
         terminates by p_count - offset
     {
-        transition offset == p_count {
+        let outcome: FieldWorkResult = match offset == p_count {
             true -> FieldWorkResult { ok: true, count: tail },
             false -> {
                 let formal: |ir|::LoweredLocal = |ir|::locals_at(program, p_start + offset);
                 let kind: u8 = |types|::type_kind(@facts.pool, formal.type_id as u32);
                 let is_mut_ref: bool8 = kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, formal.type_id as u32) != |types|::REF_ACCESS_SHARED;
                 let arg_pos: u64 = (call.arg_b as u64) +| offset;
-                transition {
+                match {
                     !is_mut_ref ->
                         check_sub_args(
                             program,
@@ -2543,7 +2599,7 @@ machine callee_preserves_direct_field(
                         };
                         let same_param: bool8 = sub_param != 0u32 && |bounds|::loaded_local(program, arg_val) == param_local;
                         let seen: bool8 = same_param && already_seen(pending_slots, pending_locals, tail, 0u64, sub_slot, sub_param);
-                        transition {
+                        match {
                             disjoint || seen ->
                                 check_sub_args(
                                     program,
@@ -2584,6 +2640,7 @@ machine callee_preserves_direct_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

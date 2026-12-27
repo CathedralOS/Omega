@@ -29,7 +29,8 @@ public trait ProgramContractsTests {
 public data ProgramContractsTestFn = machine(bufs: @mutable ProgramContractsTestBufs) crashes? Trap;
 
 public machine with_program_contracts_bufs<const Test: ProgramContractsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ProgramContractsTestBufs;
     Test(@mutable bufs);
 }
@@ -37,7 +38,8 @@ public machine with_program_contracts_bufs<const Test: ProgramContractsTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -47,7 +49,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -101,7 +104,8 @@ public machine test_scalar_storage_codec_word_validation(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.header.profile_id = 0u64;
     // Valid unsigned/signed integers, bool, addresses, floats, and callables
     require_true(|pc|::is_valid_scalar_storage_codec_word(1u64));
@@ -128,7 +132,8 @@ public machine test_seal_lookup_and_identity_sensitivity(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty contracts seal cleanly and lookup misses
     let empty_hdr: |pc|::ProgramContractHeader = |pc|::ProgramContractHeader { .. };
     require_true(|pc|::contracts_seal_csr(
@@ -234,7 +239,8 @@ public machine test_all_seven_rejection_invariants(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Duplicate / unordered ABI machines
     fill_two_function_input(bufs);
     bufs.abis[1u64].machine_id = 10u64;
@@ -380,7 +386,8 @@ public machine test_contracts_record_inlined_callees_sorted_and_deduped(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     fill_two_function_input(bufs);
     require_true(|pc|::contracts_seal_csr(
         @bufs.header,
@@ -430,7 +437,8 @@ public machine test_wired_all_selected_program_entrypoints(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 
@@ -469,8 +477,9 @@ machine init_unbounded_abi_roster(
     index: u64
 )
     requires abis.length == 24u64 && pubs.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         true -> {
             let mid: u64 = 100u64 + index * 10u64;
             abis[index] = make_valid_csr_row(mid, 0u64, 0x1000u64 + index);
@@ -478,7 +487,7 @@ machine init_unbounded_abi_roster(
             init_unbounded_abi_roster(abis, pubs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine insert_reverse_inlined_callees(
@@ -487,8 +496,9 @@ machine insert_reverse_inlined_callees(
     remaining: u64
 ) -> bool8
     requires callees.length == 40u64 && remaining <= 40u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         _ -> {
             let record: |pc|::InlinedCalleeRecord = |pc|::InlinedCalleeRecord {
@@ -502,14 +512,16 @@ machine insert_reverse_inlined_callees(
                 true -> insert_reverse_inlined_callees(callees, count, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_contracts_unbounded_slices(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 
@@ -594,8 +606,9 @@ machine init_csr_params_16(
     index: u64
 )
     requires params.length == 20u64 && index <= 16u64
-    terminates by 16u64 - index {
-    transition index < 16u64 {
+    terminates by 16u64 - index
+{
+    match index < 16u64 {
         false -> {},
         true -> {
             match index % 3u64 == 0u64 {
@@ -626,7 +639,7 @@ machine init_csr_params_16(
             };
             init_csr_params_16(params, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_csr_abis_20(
@@ -635,8 +648,9 @@ machine init_csr_abis_20(
     index: u64
 )
     requires abis.length == 20u64 && pubs.length == 20u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         false -> {},
         true -> {
             let mid: u64 = 100u64 + index * 10u64;
@@ -659,14 +673,15 @@ machine init_csr_abis_20(
             pubs[index] = mid;
             init_csr_abis_20(abis, pubs, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_contracts_csr_unbounded_params(
     bufs: @mutable ProgramContractsTestBufs
 )
     satisfies ProgramContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.out_header.inlined_callee_count;
     require_true(_touch == _touch);
 

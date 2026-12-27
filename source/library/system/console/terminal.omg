@@ -33,7 +33,8 @@ ModeAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(enter_raw)] });
         |access|::allow_writers(@mutable plan, schema, []);
         plan
@@ -82,19 +83,21 @@ boundary trait NativeMode {
 
 public machine enter_raw(
 ) -> ModeResult
-    reaches TerminalControl + |process|::StandardInput {
+    reaches TerminalControl + |process|::StandardInput
+{
     mutable original: State;
-    transition NativeMode::capture(@mutable original) {
+    let applied: bool8 = match NativeMode::capture(@mutable original) {
         true -> {
             mutable changed: State = original;
             NativeMode::make_raw(@mutable changed);
-            match NativeMode::apply(@changed) {
-                true -> ModeResult::Active {
-                        token: Restore { original: Snapshot { mode: original } as + Snapshot::Saved }
-                    },
-                false -> ModeResult::Failed
-            }
+            NativeMode::apply(@changed)
         },
+        false -> false
+    };
+    transition applied {
+        true -> ModeResult::Active {
+                token: Restore { original: Snapshot { mode: original } as + Snapshot::Saved }
+            },
         false -> ModeResult::Failed
     }
 }
@@ -102,7 +105,8 @@ public machine enter_raw(
 public machine restore(
     token: Restore
 ) -> bool8
-    reaches TerminalControl + |process|::StandardInput {
+    reaches TerminalControl + |process|::StandardInput
+{
     let applied: bool8 = NativeMode::apply(@token.original.mode);
     let { original } = token;
     applied

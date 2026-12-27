@@ -9,5 +9,5 @@ machine caller(lo: i64, hi: i64) -> i64
 }
 
 public machine main() -> u8 {
-    match caller(1i64, 2i64) == 1i64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match caller(1i64, 2i64) == 1i64 { true -> 42u8, false -> 1u8 }; outcome
 }

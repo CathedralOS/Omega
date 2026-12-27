@@ -182,7 +182,7 @@ machine narrow_shared_slice<'a>(view: @'a [u8]) -> @'a [u8]
 machine pick_branch_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item_index: u64) -> @'a mutable u64
     requires item_index < 4u64
 {
-    match flag {
+    transition flag {
         true -> @mutable bank.lanes[0u64].items[item_index].first,
         false -> @mutable bank.lanes[1u64].items[item_index].first
     }
@@ -208,7 +208,7 @@ machine pick_transition_leaf_first<'a>(bank: @'a mutable Bank, flag: bool8, item
 machine pick_branch_bytes<'a>(bank: @'a mutable Bank, flag: bool8) -> @'a mutable [u8]
     ensures result.length == 4u64
 {
-    match flag {
+    transition flag {
         true -> @mutable bank.lanes[0u64].bytes[1u64..5u64],
         false -> @mutable bank.lanes[1u64].bytes[2u64..6u64]
     }
@@ -314,12 +314,17 @@ machine loop_write_view(view: @mutable [u8], rounds: u64, acc: u64) -> u64
     terminates?
 {
     transition rounds > 0u64 {
-        true -> {
-            view[0u64] = view[0u64] +% 1u8;
-            loop_write_view(view, rounds - 1u64, acc +% (view[1u64] as u64))
-        },
+        true -> loop_write_view_advance(view, rounds, acc),
         false -> acc +% (view[0u64] as u64)
     }
+
+    machine loop_write_view_advance(view: @mutable [u8], rounds: u64, acc: u64) -> u64
+    requires view.length >= 2u64
+    terminates?
+        requires rounds > 0u64 {
+            view[0u64] = view[0u64] +% 1u8;
+            loop_write_view(view, rounds - 1u64, acc +% (view[1u64] as u64))
+        }
 }
 "#,
     ),

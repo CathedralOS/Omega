@@ -150,7 +150,7 @@ public machine scalar_type_eq(
     left: |sc|::ScalarTypeDesc,
     right: |sc|::ScalarTypeDesc
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match left.kind {
@@ -160,13 +160,14 @@ public machine scalar_type_eq(
                 4u8 -> left.callable_contract_id == right.callable_contract_id,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_node_type(
     count: @ScalarNode
 ) -> |sc|::ScalarTypeDesc {
-    match count.kind {
+    let outcome: |sc|::ScalarTypeDesc = match count.kind {
         0u8 -> scalar_type_bool(),
         3u8 -> scalar_type_bool(),
         4u8 -> scalar_type_bool(),
@@ -214,7 +215,8 @@ public machine scalar_node_type(
                     }
             },
         _ -> count.scalar_type
-    }
+    };
+    outcome
 }
 
 // Validate a single scalar node in an arbitrary-length slice assuming all operands `op < idx` are already valid.
@@ -222,7 +224,7 @@ public machine scalar_node_validate_slice(
     nodes: @[ScalarNode],
     index: u64
 ) -> u8 {
-    match index < nodes.length {
+    let outcome: u8 = match index < nodes.length {
         false -> PROP_ERR_OUT_OF_BOUNDS,
         true -> {
             let ty: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[index]);
@@ -235,17 +237,19 @@ public machine scalar_node_validate_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_kind(
         nodes: @[ScalarNode],
         index: u64
     ) -> u8
-        requires index < nodes.length {
+        requires index < nodes.length
+    {
         let key: u8 = nodes[index].kind;
         let left_bound: u64 = nodes[index].left as u64;
         let range_value: u64 = nodes[index].right as u64;
-        match key {
+        let outcome: u8 = match key {
             0u8 -> PROP_OK,
             2u8 -> PROP_OK,
             15u8 ->
@@ -302,7 +306,8 @@ public machine scalar_node_validate_slice(
                     }
                 },
             _ -> PROP_ERR_OPAQUE_CALLABLE
-        }
+        };
+        outcome
     }
 
     machine check_same_int(
@@ -312,8 +317,9 @@ public machine scalar_node_validate_slice(
         range_value: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match left_bound < index && range_value < index {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match left_bound < index && range_value < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let exp: |sc|::ScalarTypeDesc = scalar_type_from_int(it_ty);
@@ -322,7 +328,8 @@ public machine scalar_node_validate_slice(
                     false -> PROP_ERR_TYPE_MISMATCH
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_exact_add(
@@ -332,8 +339,9 @@ public machine scalar_node_validate_slice(
         range_value: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match left_bound < index && range_value < index {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match left_bound < index && range_value < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let lt: |sc|::ScalarTypeDesc = scalar_node_type(@nodes[left_bound]);
@@ -353,7 +361,8 @@ public machine scalar_node_validate_slice(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_word_pair(
@@ -363,11 +372,13 @@ public machine scalar_node_validate_slice(
         range_value: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false -> check_same_int(nodes, it_ty, left_bound, range_value, index)
-        }
+        };
+        outcome
     }
 
     machine check_word_not(
@@ -376,8 +387,9 @@ public machine scalar_node_validate_slice(
         left_bound: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match |it|::int_type_is_unbounded(it_ty) {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match |it|::int_type_is_unbounded(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false ->
                 match left_bound < index {
@@ -388,7 +400,8 @@ public machine scalar_node_validate_slice(
                             false -> PROP_ERR_TYPE_MISMATCH
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_widen(
@@ -398,15 +411,17 @@ public machine scalar_node_validate_slice(
         left_bound: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match left_bound < index {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match left_bound < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
                 match |it|::int_type_can_widen_to(source, destination) && scalar_type_eq(scalar_node_type(@nodes[left_bound]), scalar_type_from_int(source)) {
                     true -> PROP_OK,
                     false -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
-        }
+        };
+        outcome
     }
 
     machine check_exact_cast(
@@ -416,8 +431,9 @@ public machine scalar_node_validate_slice(
         left_bound: u64,
         index: u64
     ) -> u8
-        requires index < nodes.length {
-        match left_bound < index {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match left_bound < index {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
                 match |it|::int_type_can_exact_cast_to(source, destination) && scalar_type_eq(
@@ -427,7 +443,8 @@ public machine scalar_node_validate_slice(
                     true -> PROP_OK,
                     false -> PROP_ERR_INVALID_CAST_OR_WIDEN
                 }
-        }
+        };
+        outcome
     }
 
     machine check_sread(
@@ -435,8 +452,9 @@ public machine scalar_node_validate_slice(
         index: u64,
         left_bound: u64
     ) -> u8
-        requires index < nodes.length {
-        match !nodes[index].has_index {
+        requires index < nodes.length
+    {
+        let outcome: u8 = match !nodes[index].has_index {
             true -> PROP_OK,
             false ->
                 match left_bound < index {
@@ -449,7 +467,8 @@ public machine scalar_node_validate_slice(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -458,7 +477,7 @@ public machine scalar_arena_validate_slice(
     nodes: @[ScalarNode],
     limit: u64
 ) -> u8 {
-    match limit > nodes.length {
+    transition limit > nodes.length {
         true -> PROP_ERR_OUT_OF_BOUNDS,
         false -> scan(nodes, 0u64, limit)
     }
@@ -469,8 +488,9 @@ public machine scalar_arena_validate_slice(
         limit: u64
     ) -> u8
         requires node_index <= limit && limit <= nodes.length
-        terminates by limit - node_index {
-        transition node_index < limit {
+        terminates by limit - node_index
+    {
+        let outcome: u8 = match node_index < limit {
             false -> PROP_OK,
             true -> {
                 let range_value: u8 = scalar_node_validate_slice(nodes, node_index);
@@ -479,7 +499,8 @@ public machine scalar_arena_validate_slice(
                     false -> scan(nodes, node_index + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -490,13 +511,14 @@ public machine scalar_arena_eval_all_into(
     out_ints: @mutable [OptTypedInt],
     out_bools: @mutable [OptBool]
 ) -> bool8 {
-    match out_ints.length < nodes.length || out_bools.length < nodes.length {
+    let outcome: bool8 = match out_ints.length < nodes.length || out_bools.length < nodes.length {
         true -> false,
         false -> {
             scan(nodes, out_ints, out_bools, 0u64, nodes.length);
             true
         }
-    }
+    };
+    outcome
 
     machine none_int(
     ) -> OptTypedInt {
@@ -520,8 +542,9 @@ public machine scalar_arena_eval_all_into(
         limit: u64
     )
         requires node_index <= limit && limit <= nodes.length && limit <= out_ints.length && limit <= out_bools.length
-        terminates by limit - node_index {
-        transition node_index < limit {
+        terminates by limit - node_index
+    {
+        match node_index < limit {
             false -> {},
             true -> {
                 let iv: OptTypedInt = eval_int_at(nodes, @out_ints[..], node_index);
@@ -530,7 +553,7 @@ public machine scalar_arena_eval_all_into(
                 out_bools[node_index] = bv;
                 scan(nodes, out_ints, out_bools, node_index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine eval_int_at(
@@ -538,11 +561,12 @@ public machine scalar_arena_eval_all_into(
         out_ints: @[OptTypedInt],
         index: u64
     ) -> OptTypedInt
-        requires index < nodes.length && index <= out_ints.length {
+        requires index < nodes.length && index <= out_ints.length
+    {
         let key: u8 = nodes[index].kind;
         let left_bound: u64 = nodes[index].left as u64;
         let range_value: u64 = nodes[index].right as u64;
-        match key {
+        transition key {
             1u8 -> OptTypedInt {
                     some: true,
                     int_type: nodes[index].int_type,
@@ -565,8 +589,9 @@ public machine scalar_arena_eval_all_into(
         key: u8,
         left_bound: u64
     ) -> OptTypedInt
-        requires index < nodes.length && index <= out_ints.length {
-        match left_bound < index {
+        requires index < nodes.length && index <= out_ints.length
+    {
+        let selected_outcome: OptTypedInt = match left_bound < index {
             false -> none_int(),
             true -> {
                 let operation: OptTypedInt = out_ints[left_bound];
@@ -589,7 +614,8 @@ public machine scalar_arena_eval_all_into(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine eval_bin_int(
@@ -600,8 +626,9 @@ public machine scalar_arena_eval_all_into(
         left_bound: u64,
         range_value: u64
     ) -> OptTypedInt
-        requires index < nodes.length && index <= out_ints.length {
-        match left_bound < index && range_value < index {
+        requires index < nodes.length && index <= out_ints.length
+    {
+        let selected_outcome: OptTypedInt = match left_bound < index && range_value < index {
             false -> none_int(),
             true -> {
                 let lv: OptTypedInt = out_ints[left_bound];
@@ -625,7 +652,8 @@ public machine scalar_arena_eval_all_into(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine eval_bool_at(
@@ -634,11 +662,12 @@ public machine scalar_arena_eval_all_into(
         out_bools: @[OptBool],
         index: u64
     ) -> OptBool
-        requires index < nodes.length && index <= out_ints.length && index <= out_bools.length {
+        requires index < nodes.length && index <= out_ints.length && index <= out_bools.length
+    {
         let key: u8 = nodes[index].kind;
         let left_bound: u64 = nodes[index].left as u64;
         let range_value: u64 = nodes[index].right as u64;
-        match key {
+        let outcome: OptBool = match key {
             0u8 -> OptBool { some: true, value: nodes[index].bool_val },
             3u8 ->
                 match left_bound < index && out_bools[left_bound].some {
@@ -657,7 +686,8 @@ public machine scalar_arena_eval_all_into(
             6u8 -> eval_int_cmp(nodes, out_ints, index, 6u8, left_bound, range_value),
             7u8 -> eval_int_cmp(nodes, out_ints, index, 7u8, left_bound, range_value),
             _ -> none_bool()
-        }
+        };
+        outcome
     }
 
     machine eval_int_cmp(
@@ -668,8 +698,9 @@ public machine scalar_arena_eval_all_into(
         left_bound: u64,
         range_value: u64
     ) -> OptBool
-        requires index < nodes.length && index <= out_ints.length {
-        match left_bound < index && range_value < index {
+        requires index < nodes.length && index <= out_ints.length
+    {
+        let outcome: OptBool = match left_bound < index && range_value < index {
             false -> none_bool(),
             true -> {
                 let lv: OptTypedInt = out_ints[left_bound];
@@ -690,7 +721,8 @@ public machine scalar_arena_eval_all_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -702,7 +734,7 @@ public machine prop_node_validate_slice(
     scalar_nodes: @[ScalarNode],
     index: u64
 ) -> u8 {
-    match index < prop_nodes.length {
+    let outcome: u8 = match index < prop_nodes.length {
         false -> PROP_ERR_OUT_OF_BOUNDS,
         true -> {
             let key: u8 = prop_nodes[index].kind;
@@ -747,21 +779,23 @@ public machine prop_node_validate_slice(
                 _ -> PROP_ERR_OUT_OF_BOUNDS
             }
         }
-    }
+    };
+    outcome
 
     machine check_equal(
         scalars: @[ScalarNode],
         left_bound: u64,
         range_value: u64
     ) -> u8 {
-        match left_bound < scalars.length && range_value < scalars.length {
+        let outcome: u8 = match left_bound < scalars.length && range_value < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
                 match scalar_type_eq(scalar_node_type(@scalars[left_bound]), scalar_node_type(@scalars[range_value])) {
                     true -> PROP_OK,
                     false -> PROP_ERR_TYPE_MISMATCH
                 }
-        }
+        };
+        outcome
     }
 
     machine check_ordered(
@@ -769,7 +803,7 @@ public machine prop_node_validate_slice(
         left_bound: u64,
         range_value: u64
     ) -> u8 {
-        match left_bound < scalars.length && range_value < scalars.length {
+        let outcome: u8 = match left_bound < scalars.length && range_value < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let lt: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[left_bound]);
@@ -783,7 +817,8 @@ public machine prop_node_validate_slice(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_children(
@@ -792,14 +827,15 @@ public machine prop_node_validate_slice(
         count: u64,
         index: u64
     ) -> u8 {
-        match count < 2u64 {
+        let outcome: u8 = match count < 2u64 {
             true -> PROP_ERR_ARITY,
             false ->
                 match start <= children.length && count <= children.length - start {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
                     true -> scan_kids(children, start, start + count, index)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_kids(
@@ -809,15 +845,17 @@ public machine prop_node_validate_slice(
         index: u64
     ) -> u8
         requires position <= end && end <= children.length
-        terminates by end - position {
-        transition position < end {
+        terminates by end - position
+    {
+        let outcome: u8 = match position < end {
             false -> PROP_OK,
             true ->
                 match (children[position] as u64) < index {
                     true -> scan_kids(children, position + 1u64, end, index),
                     false -> PROP_ERR_OUT_OF_BOUNDS
                 }
-        }
+        };
+        outcome
     }
 
     machine check_hw_pair(
@@ -827,7 +865,7 @@ public machine prop_node_validate_slice(
         right: u64,
         b_bits: u16
     ) -> u8 {
-        match left < scalars.length && right < scalars.length {
+        let outcome: u8 = match left < scalars.length && right < scalars.length {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
                 let ta: |sc|::ScalarTypeDesc = scalar_node_type(@scalars[left]);
@@ -841,7 +879,8 @@ public machine prop_node_validate_slice(
                     false -> PROP_ERR_TYPE_MISMATCH
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -853,7 +892,7 @@ public machine prop_context_insert_value_into(
     scalar_type: |sc|::ScalarTypeDesc
 ) -> u8 {
     let cur_len: u64 = $value_len;
-    match cur_len <= values.length {
+    transition cur_len <= values.length {
         false -> PROP_ERR_OUT_OF_BOUNDS,
         true -> scan(values, value_len, cur_len, id, scalar_type, 0u64)
     }
@@ -867,8 +906,9 @@ public machine prop_context_insert_value_into(
         value_index: u64
     ) -> u8
         requires cur_len <= values.length && value_index <= cur_len
-        terminates by cur_len - value_index {
-        match value_index < cur_len {
+        terminates by cur_len - value_index
+    {
+        let outcome: u8 = match value_index < cur_len {
             true ->
                 match values[value_index].id == id {
                     true ->
@@ -887,7 +927,8 @@ public machine prop_context_insert_value_into(
                         PROP_OK
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -898,7 +939,7 @@ public machine prop_context_insert_place_into(
     kind: u8
 ) -> u8 {
     let cur_len: u64 = $place_len;
-    match cur_len <= places.length {
+    transition cur_len <= places.length {
         false -> PROP_ERR_OUT_OF_BOUNDS,
         true -> scan(places, place_len, cur_len, id, kind, 0u64)
     }
@@ -912,8 +953,9 @@ public machine prop_context_insert_place_into(
         place_index: u64
     ) -> u8
         requires cur_len <= places.length && place_index <= cur_len
-        terminates by cur_len - place_index {
-        match place_index < cur_len {
+        terminates by cur_len - place_index
+    {
+        let outcome: u8 = match place_index < cur_len {
             true ->
                 match places[place_index].id == id {
                     true ->
@@ -932,7 +974,8 @@ public machine prop_context_insert_place_into(
                         PROP_OK
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -942,7 +985,7 @@ public machine prop_context_check_scalar_slice(
     scalar_nodes: @[ScalarNode],
     index: u64
 ) -> u8 {
-    match index >= scalar_nodes.length {
+    let outcome: u8 = match index >= scalar_nodes.length {
         true -> PROP_ERR_OUT_OF_BOUNDS,
         false -> {
             let key: u8 = scalar_nodes[index].kind;
@@ -963,7 +1006,8 @@ public machine prop_context_check_scalar_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_val(
         values: @[CtxValueEntry],
@@ -972,8 +1016,9 @@ public machine prop_context_check_scalar_slice(
         value_index: u64
     ) -> u8
         requires value_index <= values.length
-        terminates by values.length - value_index {
-        match value_index < values.length {
+        terminates by values.length - value_index
+    {
+        let outcome: u8 = match value_index < values.length {
             false -> PROP_ERR_UNKNOWN_VALUE,
             true ->
                 match values[value_index].id == id {
@@ -984,7 +1029,8 @@ public machine prop_context_check_scalar_slice(
                         },
                     false -> find_val(values, id, expected, value_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_place(
@@ -993,15 +1039,17 @@ public machine prop_context_check_scalar_slice(
         place_index: u64
     ) -> bool8
         requires place_index <= places.length
-        terminates by places.length - place_index {
-        match place_index < places.length {
+        terminates by places.length - place_index
+    {
+        let outcome: bool8 = match place_index < places.length {
             false -> false,
             true ->
                 match places[place_index].id == id {
                     true -> true,
                     false -> has_place(places, id, place_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1009,7 +1057,7 @@ public machine prop_context_check_scalar_slice(
 public machine prop_is_atomic(
     kind: u8
 ) -> bool8 {
-    match kind {
+    transition kind {
         0u8 -> true,
         1u8 -> true,
         2u8 -> true,
@@ -1026,7 +1074,7 @@ public machine prop_is_atomic(
 public machine prop_kind_rank(
     kind: u8
 ) -> u8 {
-    match kind {
+    transition kind {
         0u8 -> 0u8,
         1u8 -> 1u8,
         2u8 -> 2u8,
@@ -1050,8 +1098,9 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left < right {
+    ensures result <= left && result <= right
+{
+    transition left < right {
         true -> left,
         false -> right
     }
@@ -1061,7 +1110,7 @@ machine mask_set_bit(
     mask: u64,
     bit: u64
 ) -> u64 {
-    match bit < 64u64 {
+    transition bit < 64u64 {
         true -> mask | (1u64 << bit),
         false -> mask
     }
@@ -1070,7 +1119,7 @@ machine mask_set_bit(
 machine full_bit_mask(
     count: u64
 ) -> u64 {
-    match count > 0u64 && count <= 64u64 {
+    transition count > 0u64 && count <= 64u64 {
         true -> 18446744073709551615u64 >>(64u64 - count),
         false -> 0u64
     }
@@ -1086,14 +1135,15 @@ public machine prop_same_structural_into(
     step_budget: u64
 ) -> bool8 {
     let stack_cap: u64 = min_u64(left_stack.length, right_stack.length);
-    match root_a >= prop_nodes.length || root_b >= prop_nodes.length || root_a > 65535u64 || root_b > 65535u64 || stack_cap == 0u64 {
+    let outcome: bool8 = match root_a >= prop_nodes.length || root_b >= prop_nodes.length || root_a > 65535u64 || root_b > 65535u64 || stack_cap == 0u64 {
         true -> false,
         false -> {
             left_stack[0u64] = root_a as u16;
             right_stack[0u64] = root_b as u16;
             step(prop_nodes, prop_children, left_stack, right_stack, stack_cap, 1u64, step_budget)
         }
-    }
+    };
+    outcome
 
     machine push_child_pairs(
         prop_children: @[u16],
@@ -1115,15 +1165,17 @@ public machine prop_same_structural_into(
             && stack_cap <= right_stack.length
             && sp <= stack_cap
         ensures result <= stack_cap
-        terminates by count - offset {
-        match offset < count && sp < stack_cap {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count && sp < stack_cap {
             false -> sp,
             true -> {
                 left_stack[sp] = prop_children[left_start + offset];
                 right_stack[sp] = prop_children[right_start + offset];
                 push_child_pairs(prop_children, left_stack, right_stack, stack_cap, left_start, right_start, offset + 1u64, count, sp + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -1136,8 +1188,9 @@ public machine prop_same_structural_into(
         rem_steps: u64
     ) -> bool8
         requires stack_cap <= left_stack.length && stack_cap <= right_stack.length && sp <= stack_cap
-        terminates by rem_steps {
-        match sp == 0u64 {
+        terminates by rem_steps
+    {
+        let outcome: bool8 = match sp == 0u64 {
             true -> true,
             false ->
                 match rem_steps == 0u64 {
@@ -1278,7 +1331,8 @@ public machine prop_same_structural_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_ordered_list(
@@ -1297,8 +1351,9 @@ public machine prop_same_structural_into(
             && stack_cap <= left_stack.length
             && stack_cap <= right_stack.length
             && next_sp <= stack_cap
-        terminates by rem_steps {
-        match rem_steps == 0u64 {
+        terminates by rem_steps
+    {
+        let outcome: bool8 = match rem_steps == 0u64 {
             true -> false,
             false -> {
                 let ls: u64 = prop_nodes[left].child_start as u64;
@@ -1314,7 +1369,8 @@ public machine prop_same_structural_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1350,8 +1406,9 @@ public machine prop_same_commutative_into(
     ) -> u64
         requires position <= count
         ensures result <= count
-        terminates by count - position {
-        match position < count {
+        terminates by count - position
+    {
+        let outcome: u64 = match position < count {
             false -> count,
             true ->
                 match position >= 64u64 {
@@ -1362,7 +1419,8 @@ public machine prop_same_commutative_into(
                             false -> next_unmatched_right(mask, position + 1u64, count)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine enter_pair(
@@ -1377,8 +1435,9 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool8
         requires frame_len <= frames.length
-        terminates by rem_steps {
-        match rem_steps == 0u64 {
+        terminates by rem_steps
+    {
+        let outcome: bool8 = match rem_steps == 0u64 {
             true -> false,
             false ->
                 match first >= prop_nodes.length || second >= prop_nodes.length {
@@ -1439,7 +1498,8 @@ public machine prop_same_commutative_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine enter_list_pair(
@@ -1454,8 +1514,9 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool8
         requires left < prop_nodes.length && right < prop_nodes.length && frame_len <= frames.length
-        terminates by rem_steps {
-        match rem_steps == 0u64 {
+        terminates by rem_steps
+    {
+        let outcome: bool8 = match rem_steps == 0u64 {
             true -> false,
             false -> {
                 let ls: u64 = prop_nodes[left].child_start as u64;
@@ -1517,7 +1578,8 @@ public machine prop_same_commutative_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resume_frame(
@@ -1531,8 +1593,9 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool8
         requires frame_len <= frames.length
-        terminates by rem_steps {
-        match frame_len == 0u64 {
+        terminates by rem_steps
+    {
+        let outcome: bool8 = match frame_len == 0u64 {
             true -> matched,
             false ->
                 match rem_steps == 0u64 {
@@ -1705,6 +1768,7 @@ public machine prop_same_commutative_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

@@ -34,57 +34,66 @@ public trait QuerySignatureTests {
 machine create_tables(
 ) -> |trees|::SyntaxTreeTables
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |trees|::syntax_tree_tables_create() {
+    crashes? Trap
+{
+    let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_typed(
 ) -> |typing|::TypedSyntaxSideTable
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |typing|::typed_syntax_side_table_create() {
+    crashes? Trap
+{
+    let outcome: |typing|::TypedSyntaxSideTable = match |typing|::typed_syntax_side_table_create() {
         |typing|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
         |typing|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_machine_page(
 ) -> |machines|::MachinePage
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |machines|::machine_page_create() {
+    crashes? Trap
+{
+    let outcome: |machines|::MachinePage = match |machines|::machine_page_create() {
         |machines|::MachinePageCreateOutcome::Ok { value } -> move value,
         |machines|::MachinePageCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_parameter_page(
 ) -> |machines|::ParameterPage
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |machines|::parameter_page_create() {
+    crashes? Trap
+{
+    let outcome: |machines|::ParameterPage = match |machines|::parameter_page_create() {
         |machines|::ParameterPageCreateOutcome::Ok { value } -> move value,
         |machines|::ParameterPageCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -104,7 +113,8 @@ machine name(
     start: u64,
     end: u64
 ) -> |ids|::Identifier
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |ids|::ident_source_backed(7, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 } })
 }
 
@@ -127,7 +137,8 @@ public machine test_declared_boundary_signature_and_formal(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_formal(product, false, false);
 }
 
@@ -136,7 +147,8 @@ public machine test_declared_builtin_references(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_formal(product, true, false);
 }
 
@@ -145,7 +157,8 @@ public machine test_formal_description_does_not_require_call_admission(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_formal(product, true, true);
 }
 
@@ -155,7 +168,8 @@ machine check_formal(
     stack_clause: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = match {
         stack_clause ->
             "/p/page.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::parameter(|h|::Ops::run::this); }public boundary trait Ops { machine old(x: u64) reaches none; machine run(seed: @address, this: @mutable u64) reaches none stack 32 bytes; }",
@@ -380,7 +394,8 @@ machine check_formal_stack(
     typed: |typing|::TypedSyntaxSideTable
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables_mut: |trees|::SyntaxTreeTables = move tables;
     mutable page_mut: |machines|::MachinePage = move page;
     mutable parameters_mut: |machines|::ParameterPage = move parameters;
@@ -453,7 +468,8 @@ machine check_formal_verify(
     typed_in: |typing|::TypedSyntaxSideTable
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables: |trees|::SyntaxTreeTables = move tables_in;
     mutable page: |machines|::MachinePage = move page_in;
     mutable parameters: |machines|::ParameterPage = move parameters_in;
@@ -756,7 +772,8 @@ machine check_formal_mismatch(
 )
     requires rows.length >= 3
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machine_span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, index);
     machine_span.source_id = 3;
     |symbols|::machine_name_spans_set(product, index, machine_span);
@@ -772,7 +789,8 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
     file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
@@ -871,7 +889,8 @@ public machine test_checked_parameter_domains_use_the_attachment_file(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_domains(product, false);
 }
 
@@ -880,7 +899,8 @@ public machine test_closed_alias_parameter_retains_its_installed_provider(
 )
     satisfies QuerySignatureTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check_domains(product, true);
 }
 
@@ -889,7 +909,8 @@ machine check_domains(
     wrapped: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = match wrapped {
         true -> "|doc|::Stored in |view|::Valid & |view|::Small",
         false -> "|doc|::Header in |view|::Valid & |view|::Small"
@@ -1139,7 +1160,8 @@ machine check_provider(
     data_scope: u32,
     value: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let library: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let policy: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let owner: u32 = insert(product, "LayoutStorage", library, |symbols|::KIND_DATA, 0, 10);

@@ -3,13 +3,18 @@ machine main() -> u8 {
     machine step(x: u64) -> u8 requires x <= 4 terminates by 4 - x {
         mutable k: u64 = 0;
         transition x < 4 && k <= 1 {
-            true -> {
+            true -> step_advance(x, k),
+            _ -> 42
+        }
+
+        machine step_advance(x: u64, initial_k: u64) -> u8 requires x <= 4 terminates by 4 - x
+            requires x < 4 && k <= 1 {
+            mutable k: u64 = initial_k;
+
                 let saved: u64 = x + k;
                 k = 1;
                 let next: u64 = saved;
-                match k >= 1 && x < 4 && next <= 4 { true -> step(next), _ -> 7 }
-            },
-            _ -> 42
-        }
+                transition k >= 1 && x < 4 && next <= 4 { true -> step(next), _ -> 7 }
+            }
     }
 }

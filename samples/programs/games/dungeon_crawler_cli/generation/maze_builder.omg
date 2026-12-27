@@ -66,10 +66,10 @@ machine build(
         random: @mutable |random_state|::RandomState
     )
         terminates? {
-        transition should_carve(maze_builder, random, 2u32 as + |numeric_policy|::Wrapping) {
+        match should_carve(maze_builder, random, 2u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_1(maze_builder, level, random),
             false -> build_main_hall_2(maze_builder, level, random)
-        }
+        };
     }
 
     machine build_side_room_1(
@@ -122,10 +122,10 @@ machine build(
         random: @mutable |random_state|::RandomState
     )
         terminates? {
-        transition should_carve(maze_builder, random, 3u32 as + |numeric_policy|::Wrapping) {
+        match should_carve(maze_builder, random, 3u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_2(maze_builder, level, random),
             false -> build_main_hall_3(maze_builder, level, random)
-        }
+        };
     }
 
     machine build_side_room_2(
@@ -178,10 +178,10 @@ machine build(
         random: @mutable |random_state|::RandomState
     )
         terminates? {
-        transition should_carve(maze_builder, random, 4u32 as + |numeric_policy|::Wrapping) {
+        match should_carve(maze_builder, random, 4u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_3(maze_builder, level, random),
             false -> build_main_hall_4(maze_builder, level, random)
-        }
+        };
     }
 
     machine build_side_room_3(

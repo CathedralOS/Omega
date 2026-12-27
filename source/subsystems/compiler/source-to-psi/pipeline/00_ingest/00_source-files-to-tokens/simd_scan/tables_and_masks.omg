@@ -212,7 +212,8 @@ machine movemask64_weighted_neon(
     w3: @|simd|::Lanes<u8, 16>,
     order: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    requires |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let p01: |simd|::Lanes<u8, 16> = pair_sums(w0, w1, order);
     let p23: |simd|::Lanes<u8, 16> = pair_sums(w2, w3, order);
     let q0123: |simd|::Lanes<u8, 16> = pair_sums(@p01, @p23, order);
@@ -230,7 +231,8 @@ machine movemask64_from_masks_neon(
     weights: @|simd|::Lanes<u8, 16>,
     order: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    requires |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let l0: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m0.lanes };
     let l1: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m1.lanes };
     let l2: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: m2.lanes };
@@ -258,7 +260,8 @@ public machine lookup_nibbles(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     |u8x16|::shuffle_bytes(table, indices)
 }
 
@@ -269,7 +272,8 @@ machine pair_sums(
     byte: @|simd|::Lanes<u8, 16>,
     order: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
-    requires |arm|::cpu_supports(|arm|::Feature::Neon) {
+    requires |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let first_value: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(first_byte, order);
     let second_value: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(byte, order);
     let even: |simd|::Lanes<u8, 16> = |u8x16|::zip_lo_u64(@first_value, @second_value);
@@ -291,7 +295,8 @@ machine movemask64_from_masks_dotprod(
     sixteens: @|simd|::Lanes<u8, 16>,
     dot_shuffle: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    requires |arm|::cpu_supports(|arm|::Feature::DotProd)
+{
     let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_lo.values };
     let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_hi.values };
     let b0: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@|simd|::Lanes { values: m0.lanes }, ones);
@@ -325,13 +330,15 @@ public machine movemask64(
     sixteens: @|simd|::Lanes<u8, 16>,
     w_hi: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition {
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    let outcome: u64 = match {
         |arm|::cpu_supports(|arm|::Feature::DotProd) -> movemask64_from_masks_dotprod(m0, m1, m2, m3, weights, w_hi, ones, sixteens, order),
         |arm|::cpu_supports(|arm|::Feature::Neon) -> movemask64_from_masks_neon(m0, m1, m2, m3, weights, order),
         _ ->
             |mask|::to_bitmask_u8x16(m0) | (|mask|::to_bitmask_u8x16(m1) <<% 16u64) | (|mask|::to_bitmask_u8x16(m2) <<% 32u64) | (|mask|::to_bitmask_u8x16(m3) <<% 48u64)
-    }
+    };
+    outcome
 }
 
 // Arch-leaf high-bit (bit 7 = digit) 64-byte mask extraction:
@@ -349,8 +356,9 @@ public machine movemask64_high_bit(
     sixteens: @|simd|::Lanes<u8, 16>,
     w_hi: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition {
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    let outcome: u64 = match {
         |arm|::cpu_supports(|arm|::Feature::DotProd) -> {
             let wlo_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: weights.values };
             let whi_r: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: w_hi.values };
@@ -384,7 +392,8 @@ public machine movemask64_high_bit(
         },
         _ ->
             |mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c0)) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c1)) <<% 16u64) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c2)) <<% 32u64) | (|mask|::to_bitmask_u8x16(@|mask|::from_raw_u8x16(c3)) <<% 48u64)
-    }
+    };
+    outcome
 }
 
 // Arch-leaf zero-lane test over a 16-byte min-reduced vector: returns 1 if any lane is 0, else 0.
@@ -392,8 +401,9 @@ public machine has_zero_lane(
     value: @|simd|::Lanes<u8, 16>,
     zero: @|simd|::Lanes<u8, 16>
 ) -> u64
-    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition |arm|::cpu_supports(|arm|::Feature::Neon) {
+    requires |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    let outcome: u64 = match |arm|::cpu_supports(|arm|::Feature::Neon) {
         true ->
             match |u8x16|::reduce_min(value) == 0u8 {
                 true -> 1u64,
@@ -404,7 +414,8 @@ public machine has_zero_lane(
                 true -> 1u64,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Collapse whitespace and identifier runs to their last byte. Other
@@ -456,7 +467,8 @@ public machine run_ends_avx2(
     source: @[u8],
     position: u64
 ) -> u64
-    requires source.length >= 64u64 && position <= source.length - 64u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    requires source.length >= 64u64 && position <= source.length - 64u64 && |x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_LO_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@C1_FAST_HI_BYTES_32);
     let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
@@ -501,12 +513,14 @@ public machine run_ends_with_tables(
 ) -> u64
     requires source.length >= 64u64
         && position <= source.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    let outcome: u64 = match {
         |x86|::cpu_supports(|x86|::Feature::Avx2) -> run_ends_avx2(source, position),
         |arm|::cpu_supports(|arm|::Feature::DotProd) -> run_ends_64_dotprod(source, position, tables),
         _ -> run_ends_with_tables_16(source, position, tables)
-    }
+    };
+    outcome
 }
 
 // Fused zero-call, zero-spill ARM64 NEON+DotProd 64-byte run-ends classifier.
@@ -517,7 +531,8 @@ machine run_ends_64_dotprod(
     position: u64,
     tables: @RunEndsTables
 ) -> u64
-    requires source.length >= 64u64 && position <= source.length - 64u64, |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    requires source.length >= 64u64 && position <= source.length - 64u64, |arm|::cpu_supports(|arm|::Feature::DotProd)
+{
     let lo1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.lo1.values };
     let hi1: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.hi1.values };
     let mask0f: |arm_reg|::Uint8x16 = |arm_reg|::Uint8x16 { lanes: tables.mask0f.values };
@@ -594,7 +609,8 @@ machine run_ends_with_tables_16(
 ) -> u64
     requires source.length >= 64u64
         && position <= source.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let lo1: |simd|::Lanes<u8, 16> = tables.lo1;
     let hi1: |simd|::Lanes<u8, 16> = tables.hi1;
     let mask0f: |simd|::Lanes<u8, 16> = tables.mask0f;
@@ -648,7 +664,8 @@ public machine run_ends(
 ) -> u64
     requires source.length >= 64u64
         && position <= source.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let tables: RunEndsTables = run_ends_tables();
     run_ends_with_tables(source, position, @tables)
 }

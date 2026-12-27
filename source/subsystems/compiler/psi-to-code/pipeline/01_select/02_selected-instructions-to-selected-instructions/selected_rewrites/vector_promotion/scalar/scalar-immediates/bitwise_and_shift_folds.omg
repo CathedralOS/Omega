@@ -63,7 +63,8 @@ public machine bit_width_u64(
     ) -> u8
         requires accumulator <= 64u8 && remaining <= 64u8 && accumulator + remaining <= 64u8
         ensures result <= 64u8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition value > 0u64 && remaining > 0u8 {
             true -> step(value / 2u64, remaining - 1u8, accumulator + 1u8),
             _ -> accumulator
@@ -75,14 +76,15 @@ public machine admits_unsigned_imm12(
     arch: u8,
     value: u64
 ) -> bool8 {
-    match arch == |tp|::ARCH_AARCH64 {
+    let outcome: bool8 = match arch == |tp|::ARCH_AARCH64 {
         true -> value <= 4095u64,
         _ ->
             match arch == |tp|::ARCH_X86_64 {
                 true -> value <= 2147483647u64,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Positive 12-bit unshifted or left-shifted-by-12 AArch64 `subs`/`cmp` immediate
@@ -101,7 +103,7 @@ public machine admits_arm64_unsigned_cmp_imm(
 public machine commute_unsigned_or_eq_branch(
     branch_kind: u64
 ) -> u64 {
-    match branch_kind {
+    transition branch_kind {
         2u64 -> 2u64,
         3u64 -> 3u64,
         4u64 -> 9u64,
@@ -130,7 +132,7 @@ machine no_rewrite_decision(
 machine trailing_zeros_u64(
     value: u64
 ) -> u8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> 64u8,
         false -> count_step(value, 64u8, 0u8)
     }
@@ -142,7 +144,8 @@ machine trailing_zeros_u64(
     ) -> u8
         requires accumulated <= 64u8 && remaining_bits <= 64u8 && accumulated + remaining_bits <= 64u8
         ensures result <= 64u8
-        terminates by remaining_bits {
+        terminates by remaining_bits
+    {
         transition (remaining_bits > 0u8 && (remaining_value & 1u64) == 0u64) {
             true -> count_step(remaining_value >> 1u64, remaining_bits - 1u8, accumulated + 1u8),
             false -> accumulated
@@ -160,7 +163,7 @@ public machine is_power_of_two_u64(
 public machine is_low_bit_mask_u64(
     mask: u64
 ) -> bool8 {
-    match mask == 0u64 || mask == 18446744073709551615u64 {
+    transition mask == 0u64 || mask == 18446744073709551615u64 {
         true -> false,
         false -> (mask & (mask + 1u64)) == 0u64
     }
@@ -210,7 +213,7 @@ public machine fold_bitwise_xor_or_with_constant(
     constant_mask: u64,
     can_encode_logical_imm: bool8
 ) -> RewriteDecision {
-    match constant_mask == 0u64 {
+    let outcome: RewriteDecision = match constant_mask == 0u64 {
         true ->
             RewriteDecision {
                 rewritten: true,
@@ -259,7 +262,8 @@ public machine fold_bitwise_xor_or_with_constant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fold_zero_extend_width(
@@ -270,7 +274,7 @@ public machine fold_zero_extend_width(
     source_clean_known: bool8,
     source_clean_bits: u8
 ) -> RewriteDecision {
-    match extend_width_bits != 8u8 && extend_width_bits != 16u8 && extend_width_bits != 32u8 {
+    let outcome: RewriteDecision = match extend_width_bits != 8u8 && extend_width_bits != 16u8 && extend_width_bits != 32u8 {
         true -> no_rewrite_decision(),
         false -> {
             let width_mask: u64 = match extend_width_bits == 8u8 {
@@ -331,14 +335,15 @@ public machine fold_zero_extend_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fold_multiply_with_constant(
     base_register: u32,
     constant_factor: u64
 ) -> RewriteDecision {
-    match constant_factor == 1u64 {
+    let outcome: RewriteDecision = match constant_factor == 1u64 {
         true ->
             RewriteDecision {
                 rewritten: true,
@@ -368,7 +373,8 @@ public machine fold_multiply_with_constant(
                 false -> no_rewrite_decision()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_bits_u64_const(
@@ -376,7 +382,7 @@ public machine extract_bits_u64_const(
     shift: u8,
     width: u8
 ) -> u64 {
-    match shift < 64u8 && width >= 1u8 && width <= 64u8 {
+    let outcome: u64 = match shift < 64u8 && width >= 1u8 && width <= 64u8 {
         false -> 0u64,
         true -> {
             let shifted: u64 = source_const >>(shift as u64);
@@ -388,14 +394,15 @@ public machine extract_bits_u64_const(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rotate_right_u64_const(
     value: u64,
     shift: u8
 ) -> u64 {
-    match shift >= 1u8 && shift <= 63u8 {
+    transition shift >= 1u8 && shift <= 63u8 {
         false -> value,
         true -> rotate_step(value, shift)
     }
@@ -404,8 +411,9 @@ public machine rotate_right_u64_const(
         current: u64,
         remaining: u8
     ) -> u64
-        terminates by remaining {
-        transition (remaining > 0u8) {
+        terminates by remaining
+    {
+        let outcome: u64 = match (remaining > 0u8) {
             false -> current,
             true -> {
                 let shifted: u64 = current >> 1u64;
@@ -415,7 +423,8 @@ public machine rotate_right_u64_const(
                 };
                 rotate_step(rotated, remaining - 1u8)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -426,8 +435,9 @@ machine find_linear_offset(
 ) -> u64
     requires entry_index <= offsets.length
     ensures result <= offsets.length
-    terminates by offsets.length - entry_index {
-    transition (entry_index < offsets.length) {
+    terminates by offsets.length - entry_index
+{
+    let outcome: u64 = match (entry_index < offsets.length) {
         false -> offsets.length,
         true -> {
             let entry: LinearOffsetEntry = offsets[entry_index];
@@ -436,7 +446,8 @@ machine find_linear_offset(
                 false -> find_linear_offset(offsets, register_id, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_indexed_bva(
@@ -447,8 +458,9 @@ machine find_indexed_bva(
 ) -> u64
     requires entry_index <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - entry_index {
-    transition (entry_index < entries.length) {
+    terminates by entries.length - entry_index
+{
+    let outcome: u64 = match (entry_index < entries.length) {
         false -> entries.length,
         true -> {
             let entry: IndexedByteViewEntry = entries[entry_index];
@@ -457,7 +469,8 @@ machine find_indexed_bva(
                 false -> find_indexed_bva(entries, left_register, right_register, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_reassociate_order(
@@ -468,7 +481,7 @@ machine try_reassociate_order(
     arch: u8
 ) -> RewriteDecision {
     let off_pos: u64 = find_linear_offset(offsets, index_operand, 0u64);
-    match off_pos < offsets.length {
+    let outcome: RewriteDecision = match off_pos < offsets.length {
         false -> no_rewrite_decision(),
         true -> {
             let off_entry: LinearOffsetEntry = offsets[off_pos];
@@ -511,7 +524,8 @@ machine try_reassociate_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ByteViewAddress(base, idx + C)` -> `AddressOffset(ByteViewAddress(base, idx), C)`.
@@ -523,7 +537,7 @@ public machine reassociate_byte_view_address(
     is_pure_provenance: bool8,
     arch: u8
 ) -> RewriteDecision {
-    match !is_pure_provenance {
+    let outcome: RewriteDecision = match !is_pure_provenance {
         true -> no_rewrite_decision(),
         false -> {
             let first: RewriteDecision = try_reassociate_order(offsets, indexed_bva, lhs_register, rhs_register, arch);
@@ -532,7 +546,8 @@ public machine reassociate_byte_view_address(
                 false -> try_reassociate_order(offsets, indexed_bva, rhs_register, lhs_register, arch)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of dead-constant / dead-mask6 provenance merge eligibility guard.

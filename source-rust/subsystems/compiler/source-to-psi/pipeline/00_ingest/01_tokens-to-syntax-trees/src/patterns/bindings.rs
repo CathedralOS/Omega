@@ -1,4 +1,4 @@
-// Rewrites match-arm expressions, blocks, and nested dispatches so destructured
+// Rewrites match-arm expressions, blocks, and nested matches so destructured
 // pattern bindings read from their saved subject captures while respecting inner shadowing.
 
 use arena::{Handle, HandleSpan};
@@ -875,7 +875,6 @@ fn rewrite_block_statements(
             Assignment(TableAssignment),
             Call(ExpressionHandle),
             Expression(ExpressionHandle),
-            Dispatch(arena::Handle<syntax_trees::statement::TableDispatch>),
         }
         let plan = match syntax_trees.statements.statement(statement) {
             StatementNode::LocalData(local_handle) => StmtPlan::LocalData {
@@ -887,8 +886,8 @@ fn rewrite_block_statements(
             StatementNode::Assignment(assignment) => StmtPlan::Assignment(*assignment),
             StatementNode::Call(call) => StmtPlan::Call(call.expression),
             StatementNode::Expression(expression) => StmtPlan::Expression(*expression),
-            StatementNode::Dispatch(dispatch) => StmtPlan::Dispatch(*dispatch),
-            StatementNode::Assembly(_)
+            StatementNode::Dispatch(_)
+            | StatementNode::Assembly(_)
             | StatementNode::RootBinding(_)
             | StatementNode::AssemblyFact(_)
             | StatementNode::ProofOutputBindingStatement(_)
@@ -1013,9 +1012,6 @@ fn rewrite_block_statements(
                         .replace_statement(statement, StatementNode::Expression(new_expr));
                 }
             }
-            StmtPlan::Dispatch(dispatch) => {
-                rewrite_dispatch_statement(syntax_trees, dispatch, visible.as_ref(), captures);
-            }
         }
     }
     let tail = rewrite_optional_expression(syntax_trees, block.tail, visible.as_ref(), captures);
@@ -1087,61 +1083,6 @@ fn rewrite_arm_pattern(
     let changed = guard != pattern.guard || pattern.fields != original_fields;
     pattern.guard = guard;
     changed
-}
-
-// The block owns the dispatch and its targets. Keep their handles stable
-// while rewriting the expressions they reference, just like local statements.
-fn rewrite_dispatch_statement(
-    trees: &mut SyntaxTrees,
-    dispatch: Handle<syntax_trees::statement::TableDispatch>,
-    fields: &[BoundField],
-    captures: &CaptureScope<'_>,
-) {
-    use syntax_trees::statement::TransitionGuardNode;
-
-    let subjects = trees.statements.dispatch(dispatch).subjects;
-    for offset in 0..subjects.count() {
-        let original = trees.statements.expression_handles(subjects)[offset as usize];
-        let rewritten = rewrite_expression(trees, original, fields, captures);
-        if rewritten != original {
-            trees
-                .tables
-                .set_dispatch_subject(dispatch, offset, rewritten);
-        }
-    }
-
-    for arm_index in 0..trees.statements.dispatch(dispatch).arms.len() {
-        let mut visible = Cow::Borrowed(fields);
-        let arm = &trees.statements.dispatch(dispatch).arms[arm_index];
-        let guard = arm.guard;
-        let target = arm.target;
-        for pattern_index in 0..arm.patterns.len() {
-            let mut pattern =
-                trees.statements.dispatch(dispatch).arms[arm_index].patterns[pattern_index].pattern;
-            if rewrite_arm_pattern(trees, &mut pattern, fields, &mut visible, captures) {
-                trees
-                    .statements
-                    .dispatch_arm_mut(dispatch, arm_index)
-                    .patterns_mut()[pattern_index]
-                    .pattern = pattern;
-            }
-        }
-        if let TransitionGuardNode::When(condition) = guard {
-            let rewritten = rewrite_expression(trees, condition, visible.as_ref(), captures);
-            if rewritten != condition {
-                trees.statements.dispatch_arm_mut(dispatch, arm_index).guard =
-                    TransitionGuardNode::When(rewritten);
-            }
-        }
-        if let Some(value) = trees.statements.transition_target(target).expression() {
-            let rewritten = rewrite_expression(trees, value, visible.as_ref(), captures);
-            if rewritten != value {
-                trees
-                    .statements
-                    .set_transition_target_expression(target, rewritten);
-            }
-        }
-    }
 }
 
 #[inline]

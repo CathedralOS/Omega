@@ -143,15 +143,17 @@ machine count_failure_labels_loop(
     accumulator: u64
 ) -> u64
     requires index <= ops.length && accumulator <= index
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match index < ops.length {
         false -> accumulator,
         _ ->
             match ops[index] {
                 HostedEntryOperation::FailureLabel -> count_failure_labels_loop(ops, index + 1u64, accumulator + 1u64),
                 _ -> count_failure_labels_loop(ops, index + 1u64, accumulator)
             }
-    }
+    };
+    outcome
 }
 
 public machine count_calls(
@@ -166,15 +168,17 @@ machine count_calls_loop(
     accumulator: u64
 ) -> u64
     requires index <= ops.length && accumulator <= index
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match index < ops.length {
         false -> accumulator,
         _ ->
             match ops[index] {
                 HostedEntryOperation::Call { destination } -> count_calls_loop(ops, index + 1u64, accumulator + 1u64),
                 _ -> count_calls_loop(ops, index + 1u64, accumulator)
             }
-    }
+    };
+    outcome
 }
 
 // The selected backing carries the mapping extent and any receiver receipt.
@@ -182,7 +186,7 @@ machine count_calls_loop(
 public machine entry_mode(
     backing: HostedStackBacking
 ) -> HostedEntryMode {
-    match backing {
+    transition backing {
         HostedStackBacking::Loader { reserve } -> HostedEntryMode::LoaderStack { mapping_bytes: 0 },
         HostedStackBacking::Linux { mapping_bytes } -> HostedEntryMode::LoaderStack { mapping_bytes: mapping_bytes },
         HostedStackBacking::LinuxArguments { receipt, mapping_bytes } -> HostedEntryMode::LinuxArguments { mapping_bytes: mapping_bytes },

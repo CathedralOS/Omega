@@ -6,5 +6,5 @@ machine update(value: @mutable u8 in Id) -> u8 { write(value); see(value) }
 machine main() -> u8 {
     let value: Key = 7 as +Id;
     let copy: u8 = update(@mutable value);
-    match copy == 42 && (value as -Id) == copy { true -> 42, _ -> 7 }
+    transition copy == 42 && (value as -Id) == copy { true -> 42, _ -> 7 }
 }

@@ -9,17 +9,18 @@ machine insert_sorted(destination: @mutable [u64], count: u64, value: u64) -> u6
         true -> count,
         false -> lower_bound(@destination[0u64..count], 0u64, count, value)
     };
-    transition {
+    let outcome: u64 = match {
         position < count && destination[position] == value -> count,
         count == destination.length -> count,
         _ -> {
             destination[position] = value;
             count + 1u64
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable d: [u64; 3] = [10u64, 0u64, 0u64];
     let n: u64 = insert_sorted(@mutable d[..], 1u64, 42u64);
-    match (n == 2u64) && (d[1u64] == 42u64) { true -> 42u8, false -> 1u8 }
+    transition (n == 2u64) && (d[1u64] == 42u64) { true -> 42u8, false -> 1u8 }
 }

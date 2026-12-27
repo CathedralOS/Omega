@@ -301,7 +301,7 @@ machine put_machine_declaration(
                 put_u32(writer, buffer, 1u32);
                 write_parameter_identities(writer, buffer, remaining_parameters - 1u32)
             }
-        }
+        };
     }
 }
 
@@ -599,7 +599,7 @@ machine write_false_boolean_flags(
             put_bool(writer, buffer, false);
             write_false_boolean_flags(writer, buffer, remaining_flags - 1u32)
         }
-    }
+    };
 }
 
 machine put_valid_access_policy(
@@ -1326,44 +1326,44 @@ public machine test_theorem_citation_checks_the_proof_root_handles()
 {
     mutable data: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
-    put_u32(@mutable writer, @mutable data [..], 1);
-    put_id(@mutable writer, @mutable data [..], 1);
-    put_u8(@mutable writer, @mutable data [..], 0);
-    put_id(@mutable writer, @mutable data [..], 2);
-    put_u32(@mutable writer, @mutable data [..], 0);
-    put_u8(@mutable writer, @mutable data [..], 2);
-    put_u32(@mutable writer, @mutable data [..], 0);
-    put_u32(@mutable writer, @mutable data [..], 1);
-    put_id(@mutable writer, @mutable data [..], 9);
-    put_u16(@mutable writer, @mutable data [..], |proof_system|::CURRENT);
-    put_u32(@mutable writer, @mutable data [..], 2);
-    put_u8(@mutable writer, @mutable data [..], 2);
-    put_u8(@mutable writer, @mutable data [..], 0);
-    put_proposition_truth(@mutable writer, @mutable data [..]);
+    put_u32(@mutable writer, @mutable data[..], 1);
+    put_id(@mutable writer, @mutable data[..], 1);
+    put_u8(@mutable writer, @mutable data[..], 0);
+    put_id(@mutable writer, @mutable data[..], 2);
+    put_u32(@mutable writer, @mutable data[..], 0);
+    put_u8(@mutable writer, @mutable data[..], 2);
+    put_u32(@mutable writer, @mutable data[..], 0);
+    put_u32(@mutable writer, @mutable data[..], 1);
+    put_id(@mutable writer, @mutable data[..], 9);
+    put_u16(@mutable writer, @mutable data[..], |proof_system|::CURRENT);
+    put_u32(@mutable writer, @mutable data[..], 2);
+    put_u8(@mutable writer, @mutable data[..], 2);
+    put_u8(@mutable writer, @mutable data[..], 0);
+    put_proposition_truth(@mutable writer, @mutable data[..]);
     // Conjunction introduction over the previous proof row.
-    put_u8(@mutable writer, @mutable data [..], 5);
-    put_u32(@mutable writer, @mutable data [..], 1);
-    put_u32(@mutable writer, @mutable data [..], 2);
-    put_u8(@mutable writer, @mutable data [..], 1);
-    put_u8(@mutable writer, @mutable data [..], 7);
-    put_u32(@mutable writer, @mutable data [..], 1);
-    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u8(@mutable writer, @mutable data[..], 5);
+    put_u32(@mutable writer, @mutable data[..], 1);
+    put_u32(@mutable writer, @mutable data[..], 2);
+    put_u8(@mutable writer, @mutable data[..], 1);
+    put_u8(@mutable writer, @mutable data[..], 7);
+    put_u32(@mutable writer, @mutable data[..], 1);
+    put_u32(@mutable writer, @mutable data[..], 0);
     let premise: u64 = writer.offset;
-    put_u32(@mutable writer, @mutable data [..], 0);
-    put_u32(@mutable writer, @mutable data [..], 0);
+    put_u32(@mutable writer, @mutable data[..], 0);
+    put_u32(@mutable writer, @mutable data[..], 0);
     let end: u64 = writer.offset;
     require_in_bounds(end, data.length);
-    let accepted: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
+    let accepted: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data[..end], 0);
     require_true(accepted.status == |codec|::CODEC_OK && accepted.count == 1 && accepted.next == end);
     match premise < data.length {
         true -> {
-            data [premise] = 1;
+            data[premise] = 1;
         },
         false -> {
             crash Trap;
         }
     };
-    let rejected: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data [..end], 0);
+    let rejected: |prelude|::SectionCountResult = |prelude|::decode_theorem_citations(@data[..end], 0);
     require_true(rejected.status == |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF && rejected.count == 0 && rejected.next == 0);
 }
 
@@ -2412,7 +2412,7 @@ machine check_machine_owners(
                 put_u32(writer, bytes, 1);
                 put_nominals(writer, bytes, remaining - 1)
             }
-        }
+        };
     }
 
     machine put_summary(

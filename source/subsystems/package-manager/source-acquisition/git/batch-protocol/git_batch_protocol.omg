@@ -111,12 +111,13 @@ machine digit_ascii(
     depth: u64
 ) -> u8 {
     let table: [u8; 10] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8];
-    transition (depth < 10u64) {
+    let outcome: u8 = match (depth < 10u64) {
         true -> {
             table[depth]
         },
         false -> 48u8
-    }
+    };
+    outcome
 }
 
 machine decimal_digit_count_loop(
@@ -125,7 +126,8 @@ machine decimal_digit_count_loop(
 ) -> u64
     requires digits <= 20u64
     ensures result <= 20u64
-    terminates by 20u64 - digits {
+    terminates by 20u64 - digits
+{
     transition (value >= 10u64 && digits < 20u64) {
         true -> decimal_digit_count_loop(value / 10u64, digits + 1u64),
         false -> digits
@@ -135,7 +137,8 @@ machine decimal_digit_count_loop(
 public machine decimal_digit_count(
     value: u64
 ) -> u64
-    ensures result <= 20u64 {
+    ensures result <= 20u64
+{
     decimal_digit_count_loop(value, 1u64)
 }
 
@@ -146,20 +149,22 @@ machine format_dec_loop(
 ) -> u64
     requires cursor <= 20u64
     ensures result <= 20u64
-    terminates by cursor {
-    transition (cursor > 0u64) {
+    terminates by cursor
+{
+    let outcome: u64 = match (cursor > 0u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
             let depth: u64 = value % 10u64;
             buffer[next_cur] = digit_ascii(depth);
             let quotient: u64 = value / 10u64;
-            transition (quotient == 0u64) {
+            match (quotient == 0u64) {
                 true -> next_cur,
                 false -> format_dec_loop(buffer, next_cur, quotient)
             }
         },
         false -> cursor
-    }
+    };
+    outcome
 }
 
 public machine format_decimal_u64(
@@ -185,31 +190,32 @@ machine git_batch_output_limit_slice_loop(
     output_bytes: u64
 ) -> BatchLimitResult
     requires index <= count && count <= entries.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: BatchLimitResult = match (index >= count) {
         true -> BatchLimitResult { err: ERR_OK, output_bytes: output_bytes },
         false -> {
             let entry: BatchEntry = entries[index];
-            transition (!is_valid_entry_kind(entry.kind)) {
+            match (!is_valid_entry_kind(entry.kind)) {
                 true -> BatchLimitResult { err: ERR_HEADER_MISMATCH, output_bytes: 0u64 },
                 false -> {
-                    transition (carries_blob(entry.kind)) {
+                    match (carries_blob(entry.kind)) {
                         false -> git_batch_output_limit_slice_loop(entries, index + 1u64, count, max_bytes, payload_bytes, output_bytes),
                         true -> {
-                            transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
+                            match (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                                 true -> BatchLimitResult { err: ERR_INVALID_OID, output_bytes: 0u64 },
                                 false -> {
-                                    transition (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
+                                    match (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
                                         true -> BatchLimitResult { err: ERR_TOO_MANY_BYTES, output_bytes: 0u64 },
                                         false -> {
                                             let next_payload: u64 = payload_bytes + entry.size;
                                             let digits: u64 = decimal_digit_count(entry.size);
                                             let frame_overhead: u64 = entry.oid_len + 8u64 + digits;
-                                            transition (output_bytes > U64_MAX - frame_overhead) {
+                                            match (output_bytes > U64_MAX - frame_overhead) {
                                                 true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
                                                 false -> {
                                                     let with_frame: u64 = output_bytes + frame_overhead;
-                                                    transition (entry.size > U64_MAX - with_frame) {
+                                                    match (entry.size > U64_MAX - with_frame) {
                                                         true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
                                                         false -> {
                                                             let next_output: u64 = with_frame + entry.size;
@@ -234,7 +240,8 @@ machine git_batch_output_limit_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine git_batch_output_limit_in_slice(
@@ -254,22 +261,24 @@ machine validate_request_entries_slice_loop(
     count: u64
 ) -> u64
     requires index <= count && count <= entries.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index >= count) {
         true -> ERR_OK,
         false -> {
             let entry: BatchEntry = entries[index];
-            transition (!is_valid_entry_kind(entry.kind)) {
+            match (!is_valid_entry_kind(entry.kind)) {
                 true -> ERR_HEADER_MISMATCH,
                 false -> {
-                    transition (carries_blob(entry.kind) && (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len]))) {
+                    match (carries_blob(entry.kind) && (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len]))) {
                         true -> ERR_INVALID_OID,
                         false -> validate_request_entries_slice_loop(entries, index + 1u64, count)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RequestCapResult [copy] {
@@ -284,19 +293,20 @@ machine sum_request_capacity_slice_loop(
     accumulator: u64
 ) -> RequestCapResult
     requires index <= count && count <= entries.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: RequestCapResult = match (index >= count) {
         true -> RequestCapResult { ok: true, capacity: accumulator },
         false -> {
             let entry: BatchEntry = entries[index];
-            transition (carries_blob(entry.kind)) {
+            match (carries_blob(entry.kind)) {
                 false -> sum_request_capacity_slice_loop(entries, index + 1u64, count, accumulator),
                 true -> {
-                    transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
+                    match (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                         true -> RequestCapResult { ok: false, capacity: 0u64 },
                         false -> {
                             let step: u64 = entry.oid_len + 1u64;
-                            transition (accumulator > U64_MAX - step) {
+                            match (accumulator > U64_MAX - step) {
                                 true -> RequestCapResult { ok: false, capacity: 0u64 },
                                 false -> sum_request_capacity_slice_loop(entries, index + 1u64, count, accumulator + step)
                             }
@@ -305,7 +315,8 @@ machine sum_request_capacity_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_oid_to_slice(
@@ -316,15 +327,16 @@ machine copy_oid_to_slice(
     dst_base: u64
 )
     requires position <= oid_len && oid_len <= 64u64 && dst_base <= out.length && oid_len <= out.length - dst_base
-    terminates by oid_len - position {
-    transition (position >= oid_len) {
+    terminates by oid_len - position
+{
+    match (position >= oid_len) {
         true -> {},
         false -> {
             let destination: u64 = dst_base + position;
             out[destination] = oid[position];
             copy_oid_to_slice(oid, oid_len, position + 1u64, out, dst_base)
         }
-    }
+    };
 }
 
 machine git_batch_request_slice_loop(
@@ -336,20 +348,21 @@ machine git_batch_request_slice_loop(
 ) -> u64
     requires index <= count && count <= entries.length && current <= out.length
     ensures result <= out.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index >= count) {
         true -> current,
         false -> {
             let entry: BatchEntry = entries[index];
-            transition (carries_blob(entry.kind)) {
+            match (carries_blob(entry.kind)) {
                 false -> git_batch_request_slice_loop(entries, index + 1u64, count, out, current),
                 true -> {
-                    transition (entry.oid_len == 0u64 || entry.oid_len > 64u64 || out.length - current <= entry.oid_len || current > U64_MAX - entry.oid_len) {
+                    match (entry.oid_len == 0u64 || entry.oid_len > 64u64 || out.length - current <= entry.oid_len || current > U64_MAX - entry.oid_len) {
                         true -> current,
                         false -> {
                             copy_oid_to_slice(@entry.oid, entry.oid_len, 0u64, out, current);
                             let nl_pos: u64 = current + entry.oid_len;
-                            transition (nl_pos < out.length && nl_pos < U64_MAX) {
+                            match (nl_pos < out.length && nl_pos < U64_MAX) {
                                 false -> current,
                                 true -> {
                                     out[nl_pos] = 10u8;
@@ -361,7 +374,8 @@ machine git_batch_request_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine git_batch_request_bytes_into(
@@ -369,19 +383,20 @@ public machine git_batch_request_bytes_into(
     count: u64,
     out: @mutable [u8]
 ) -> BatchRequestSliceResult
-    ensures result.len <= out.length {
-    transition (count > entries.length) {
+    ensures result.len <= out.length
+{
+    let outcome: BatchRequestSliceResult = match (count > entries.length) {
         true -> BatchRequestSliceResult { err: ERR_OVERFLOW, len: 0u64, exact_capacity: 0u64 },
         false -> {
             let v_err: u64 = validate_request_entries_slice_loop(entries, 0u64, count);
-            transition (v_err != ERR_OK) {
+            match (v_err != ERR_OK) {
                 true -> BatchRequestSliceResult { err: v_err, len: 0u64, exact_capacity: 0u64 },
                 false -> {
                     let cap_res: RequestCapResult = sum_request_capacity_slice_loop(entries, 0u64, count, 0u64);
-                    transition (!cap_res.ok) {
+                    match (!cap_res.ok) {
                         true -> BatchRequestSliceResult { err: ERR_OVERFLOW, len: 0u64, exact_capacity: 0u64 },
                         false -> {
-                            transition (cap_res.capacity > out.length) {
+                            match (cap_res.capacity > out.length) {
                                 true -> BatchRequestSliceResult {
                                         err: ERR_OVERFLOW,
                                         len: 0u64,
@@ -397,7 +412,8 @@ public machine git_batch_request_bytes_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_blob_entries_slice_loop(
@@ -408,17 +424,19 @@ machine count_blob_entries_slice_loop(
 ) -> u64
     requires index <= count && count <= entries.length && accumulator <= index
     ensures result <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index >= count) {
         true -> accumulator,
         false -> {
             let entry: BatchEntry = entries[index];
-            transition (carries_blob(entry.kind)) {
+            match (carries_blob(entry.kind)) {
                 true -> count_blob_entries_slice_loop(entries, index + 1u64, count, accumulator + 1u64),
                 false -> count_blob_entries_slice_loop(entries, index + 1u64, count, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_assign_kinds_slice_loop(
@@ -427,16 +445,18 @@ machine validate_assign_kinds_slice_loop(
     count: u64
 ) -> bool8
     requires index <= count && count <= entries.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index >= count) {
         true -> true,
         false -> {
-            transition (is_valid_entry_kind(entries[index].kind)) {
+            match (is_valid_entry_kind(entries[index].kind)) {
                 false -> false,
                 true -> validate_assign_kinds_slice_loop(entries, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_newline_slice(
@@ -446,16 +466,18 @@ machine find_newline_slice(
 ) -> u64
     requires position <= byte_length && byte_length <= buffer.length
     ensures result <= byte_length
-    terminates by byte_length - position {
-    transition (position >= byte_length) {
+    terminates by byte_length - position
+{
+    let outcome: u64 = match (position >= byte_length) {
         true -> byte_length,
         false -> {
-            transition (buffer[position] == 10u8) {
+            match (buffer[position] == 10u8) {
                 true -> position,
                 false -> find_newline_slice(buffer, position + 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_eq_bytes(
@@ -465,17 +487,19 @@ machine slice_eq_bytes(
     position: u64
 ) -> bool8
     requires position <= needle.length && offset <= buffer.length && needle.length <= buffer.length - offset
-    terminates by needle.length - position {
-    transition (position >= needle.length) {
+    terminates by needle.length - position
+{
+    let outcome: bool8 = match (position >= needle.length) {
         true -> true,
         false -> {
             let index: u64 = offset + position;
-            transition (buffer[index] == needle[position]) {
+            match (buffer[index] == needle[position]) {
                 true -> slice_eq_bytes(buffer, offset, needle, position + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_eq_digits_in_slice(
@@ -492,32 +516,35 @@ machine slice_eq_digits_in_slice(
         && digits_len <= 20u64 - digits_start
         && offset <= buffer.length
         && digits_len <= buffer.length - offset
-    terminates by digits_len - position {
-    transition (position >= digits_len) {
+    terminates by digits_len - position
+{
+    let outcome: bool8 = match (position >= digits_len) {
         true -> true,
         false -> {
             let b_idx: u64 = offset + position;
             let d_idx: u64 = digits_start + position;
-            transition (buffer[b_idx] == digits[d_idx]) {
+            match (buffer[b_idx] == digits[d_idx]) {
                 true -> slice_eq_digits_in_slice(buffer, offset, digits, digits_start, digits_len, position + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_blob_tag_slice(
     buffer: @[u8],
     start: u64
 ) -> bool8 {
-    transition (buffer.length >= 6u64 && start <= buffer.length - 6u64 && start <= U64_MAX - 6u64) {
+    let outcome: bool8 = match (buffer.length >= 6u64 && start <= buffer.length - 6u64 && start <= U64_MAX - 6u64) {
         false -> false,
         true -> {
             let slice: @[u8] = @buffer[start..start + 6u64];
             // " blob " = [32, 98, 108, 111, 98, 32]
             slice[0u64] == 32u8 && slice[1u64] == 98u8 && slice[2u64] == 108u8 && slice[3u64] == 111u8 && slice[4u64] == 98u8 && slice[5u64] == 32u8
         }
-    }
+    };
+    outcome
 }
 
 public machine matches_blob_header_slice(
@@ -528,24 +555,24 @@ public machine matches_blob_header_slice(
     size: u64
 ) -> bool8 {
     let dec: Decimal20 = format_decimal_u64(size);
-    transition (start > header_end || header_end >= buffer.length || oid.length == 0u64 || oid.length > 64u64 || !validate_requested_oid_slice(oid)
+    let outcome: bool8 = match (start > header_end || header_end >= buffer.length || oid.length == 0u64 || oid.length > 64u64 || !validate_requested_oid_slice(oid)
             || dec.start > 20u64 || dec.len == 0u64 || dec.len > 20u64 || dec.len > 20u64 - dec.start) {
         true -> false,
         false -> {
             let hdr: @[u8] = @buffer[start..header_end];
             let expected_body_len: u64 = oid.length + 6u64 + dec.len;
-            transition (hdr.length != expected_body_len || oid.length > hdr.length) {
+            match (hdr.length != expected_body_len || oid.length > hdr.length) {
                 true -> false,
                 false -> {
-                    transition (slice_eq_bytes(hdr, 0u64, oid, 0u64)) {
+                    match (slice_eq_bytes(hdr, 0u64, oid, 0u64)) {
                         false -> false,
                         true -> {
                             let tag_start: u64 = oid.length;
-                            transition (matches_blob_tag_slice(hdr, tag_start)) {
+                            match (matches_blob_tag_slice(hdr, tag_start)) {
                                 false -> false,
                                 true -> {
                                     let digits_offset: u64 = tag_start + 6u64;
-                                    transition (digits_offset <= hdr.length && dec.len <= hdr.length - digits_offset) {
+                                    match (digits_offset <= hdr.length && dec.len <= hdr.length - digits_offset) {
                                         true -> slice_eq_digits_in_slice(hdr, digits_offset, @dec.bytes, dec.start, dec.len, 0u64),
                                         false -> false
                                     }
@@ -556,7 +583,8 @@ public machine matches_blob_header_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_git_batch_slice_loop(
@@ -568,10 +596,11 @@ machine validate_git_batch_slice_loop(
     blob_entries: u64
 ) -> BatchAssignResult
     requires index <= count && count <= entries.length && offset <= output.length
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: BatchAssignResult = match (index < count) {
         false -> {
-            transition (offset == output.length) {
+            match (offset == output.length) {
                 true -> BatchAssignResult {
                         err: ERR_OK,
                         blob_entries: blob_entries,
@@ -588,11 +617,11 @@ machine validate_git_batch_slice_loop(
         },
         true -> {
             let entry: BatchEntry = entries[index];
-            transition (carries_blob(entry.kind)) {
+            match (carries_blob(entry.kind)) {
                 false -> validate_git_batch_slice_loop(entries, index + 1u64, count, output, offset, blob_entries),
                 true -> {
                     let header_end: u64 = find_newline_slice(output, offset, output.length);
-                    transition (header_end >= output.length) {
+                    match (header_end >= output.length) {
                         true -> BatchAssignResult {
                                 err: ERR_TRUNCATED_HEADER,
                                 blob_entries: blob_entries,
@@ -600,7 +629,7 @@ machine validate_git_batch_slice_loop(
                                 skipped_arc_alloc: false
                             },
                         false -> {
-                            transition (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
+                            match (entry.oid_len > 64u64 || !validate_requested_oid_slice(@entry.oid[0u64..entry.oid_len])) {
                                 true ->
                                     BatchAssignResult {
                                         err: ERR_INVALID_OID,
@@ -609,7 +638,7 @@ machine validate_git_batch_slice_loop(
                                         skipped_arc_alloc: false
                                     },
                                 false -> {
-                                    transition (matches_blob_header_slice(output, offset, header_end, @entry.oid[0u64..entry.oid_len], entry.size)) {
+                                    match (matches_blob_header_slice(output, offset, header_end, @entry.oid[0u64..entry.oid_len], entry.size)) {
                                         false ->
                                             BatchAssignResult {
                                                 err: ERR_HEADER_MISMATCH,
@@ -619,7 +648,7 @@ machine validate_git_batch_slice_loop(
                                             },
                                         true -> {
                                             let payload_start: u64 = header_end + 1u64;
-                                            transition (payload_start > output.length || entry.size > output.length - payload_start || payload_start > U64_MAX - entry.size) {
+                                            match (payload_start > output.length || entry.size > output.length - payload_start || payload_start > U64_MAX - entry.size) {
                                                 true ->
                                                     BatchAssignResult {
                                                         err: ERR_TRUNCATED_BLOB,
@@ -629,7 +658,7 @@ machine validate_git_batch_slice_loop(
                                                     },
                                                 false -> {
                                                     let payload_end: u64 = payload_start + entry.size;
-                                                    transition (payload_end < output.length && payload_end <= 18446744073709551614u64) {
+                                                    match (payload_end < output.length && payload_end <= 18446744073709551614u64) {
                                                         false ->
                                                             BatchAssignResult {
                                                                 err: ERR_MISSING_SEPARATOR,
@@ -638,7 +667,7 @@ machine validate_git_batch_slice_loop(
                                                                 skipped_arc_alloc: false
                                                             },
                                                         true -> {
-                                                            transition (output[payload_end] != 10u8) {
+                                                            match (output[payload_end] != 10u8) {
                                                                 true ->
                                                                     BatchAssignResult {
                                                                         err: ERR_MISSING_SEPARATOR,
@@ -648,7 +677,7 @@ machine validate_git_batch_slice_loop(
                                                                     },
                                                                 false -> {
                                                                     let next_offset: u64 = payload_end + 1u64;
-                                                                    transition (next_offset <= output.length) {
+                                                                    match (next_offset <= output.length) {
                                                                         true ->
                                                                             validate_git_batch_slice_loop(
                                                                                 entries,
@@ -681,7 +710,8 @@ machine validate_git_batch_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_git_batch_slice_loop(
@@ -692,24 +722,25 @@ machine write_git_batch_slice_loop(
     offset: u64
 )
     requires index <= count && count <= entries.length && offset <= output.length
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    match (index < count) {
         false -> {},
         true -> {
             let entry: BatchEntry = entries[index];
-            transition (carries_blob(entry.kind)) {
+            match (carries_blob(entry.kind)) {
                 false -> write_git_batch_slice_loop(entries, index + 1u64, count, output, offset),
                 true -> {
                     let header_end: u64 = find_newline_slice(output, offset, output.length);
-                    transition (header_end < output.length) {
+                    match (header_end < output.length) {
                         false -> {},
                         true -> {
                             let payload_start: u64 = header_end + 1u64;
-                            transition (payload_start <= output.length && entry.size <= output.length - payload_start && payload_start <= U64_MAX - entry.size) {
+                            match (payload_start <= output.length && entry.size <= output.length - payload_start && payload_start <= U64_MAX - entry.size) {
                                 false -> {},
                                 true -> {
                                     let payload_end: u64 = payload_start + entry.size;
-                                    transition (payload_end < output.length && payload_end <= 18446744073709551614u64) {
+                                    match (payload_end < output.length && payload_end <= 18446744073709551614u64) {
                                         false -> {},
                                         true -> {
                                             entries[index] = BatchEntry {
@@ -721,7 +752,7 @@ machine write_git_batch_slice_loop(
                                                 payload_end: payload_end
                                             };
                                             let next_offset: u64 = payload_end + 1u64;
-                                            transition (next_offset <= output.length) {
+                                            match (next_offset <= output.length) {
                                                 true -> write_git_batch_slice_loop(entries, index + 1u64, count, output, next_offset),
                                                 false -> {}
                                             }
@@ -734,7 +765,7 @@ machine write_git_batch_slice_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine assign_git_batch_output_in_slice(
@@ -742,7 +773,7 @@ public machine assign_git_batch_output_in_slice(
     count: u64,
     output: @[u8]
 ) -> BatchAssignResult {
-    transition (count > entries.length) {
+    let outcome: BatchAssignResult = match (count > entries.length) {
         true -> BatchAssignResult {
                 err: ERR_OVERFLOW,
                 blob_entries: 0u64,
@@ -750,7 +781,7 @@ public machine assign_git_batch_output_in_slice(
                 skipped_arc_alloc: false
             },
         false -> {
-            transition (!validate_assign_kinds_slice_loop(@entries[..], 0u64, count)) {
+            match (!validate_assign_kinds_slice_loop(@entries[..], 0u64, count)) {
                 true -> BatchAssignResult {
                         err: ERR_HEADER_MISMATCH,
                         blob_entries: 0u64,
@@ -759,9 +790,9 @@ public machine assign_git_batch_output_in_slice(
                     },
                 false -> {
                     let blob_entries: u64 = count_blob_entries_slice_loop(@entries[..], 0u64, count, 0u64);
-                    transition (blob_entries == 0u64) {
+                    match (blob_entries == 0u64) {
                         true -> {
-                            transition (output.length == 0u64) {
+                            match (output.length == 0u64) {
                                 true -> BatchAssignResult {
                                         err: ERR_OK,
                                         blob_entries: 0u64,
@@ -779,7 +810,7 @@ public machine assign_git_batch_output_in_slice(
                         },
                         false -> {
                             let checked: BatchAssignResult = validate_git_batch_slice_loop(@entries[..], 0u64, count, output, 0u64, blob_entries);
-                            transition (checked.err == ERR_OK) {
+                            match (checked.err == ERR_OK) {
                                 false -> checked,
                                 true -> {
                                     write_git_batch_slice_loop(entries, 0u64, count, output, 0u64);
@@ -791,7 +822,8 @@ public machine assign_git_batch_output_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_lower_hex(
@@ -805,16 +837,18 @@ machine validate_requested_oid_slice_loop(
     position: u64
 ) -> bool8
     requires position <= oid.length
-    terminates by oid.length - position {
-    transition (position >= oid.length) {
+    terminates by oid.length - position
+{
+    let outcome: bool8 = match (position >= oid.length) {
         true -> true,
         false -> {
-            transition (is_lower_hex(oid[position])) {
+            match (is_lower_hex(oid[position])) {
                 true -> validate_requested_oid_slice_loop(oid, position + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_requested_oid_slice(
@@ -833,16 +867,18 @@ machine find_space_slice(
 ) -> u64
     requires position <= end && end <= buffer.length
     ensures result <= end
-    terminates by end - position {
-    transition (position >= end) {
+    terminates by end - position
+{
+    let outcome: u64 = match (position >= end) {
         true -> end,
         false -> {
-            transition (buffer[position] == 32u8) {
+            match (buffer[position] == 32u8) {
                 true -> position,
                 false -> find_space_slice(buffer, position + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_availability_kind_slice(
@@ -850,28 +886,28 @@ machine parse_availability_kind_slice(
     start: u64,
     end: u64
 ) -> u64 {
-    transition (start >= end || end > buffer.length) {
+    let outcome: u64 = match (start >= end || end > buffer.length) {
         true -> OBJ_NONE,
         false -> {
             let slice: @[u8] = @buffer[start..end];
-            transition (slice.length == 6u64) {
+            match (slice.length == 6u64) {
                 true -> {
                     let is_commit: bool8 = slice[0u64] == 99u8 && slice[1u64] == 111u8 && slice[2u64] == 109u8 && slice[3u64] == 109u8 && slice[4u64] == 105u8
                         && slice[5u64] == 116u8;
-                    transition (is_commit) {
+                    match (is_commit) {
                         true -> OBJ_COMMIT,
                         false -> OBJ_NONE
                     }
                 },
                 false -> {
-                    transition (slice.length == 4u64) {
+                    match (slice.length == 4u64) {
                         true -> {
                             let is_tree: bool8 = slice[0u64] == 116u8 && slice[1u64] == 114u8 && slice[2u64] == 101u8 && slice[3u64] == 101u8;
-                            transition (is_tree) {
+                            match (is_tree) {
                                 true -> OBJ_TREE,
                                 false -> {
                                     let is_blob: bool8 = slice[0u64] == 98u8 && slice[1u64] == 108u8 && slice[2u64] == 111u8 && slice[3u64] == 98u8;
-                                    transition (is_blob) {
+                                    match (is_blob) {
                                         true -> OBJ_BLOB,
                                         false -> OBJ_NONE
                                     }
@@ -879,10 +915,10 @@ machine parse_availability_kind_slice(
                             }
                         },
                         false -> {
-                            transition (slice.length == 3u64) {
+                            match (slice.length == 3u64) {
                                 true -> {
                                     let is_tag: bool8 = slice[0u64] == 116u8 && slice[1u64] == 97u8 && slice[2u64] == 103u8;
-                                    transition (is_tag) {
+                                    match (is_tag) {
                                         true -> OBJ_TAG,
                                         false -> OBJ_NONE
                                     }
@@ -894,7 +930,8 @@ machine parse_availability_kind_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ascii_digit_to_u64(
@@ -922,17 +959,19 @@ machine parse_strict_decimal_slice_loop(
     accumulator: u64
 ) -> SizeParseResult
     requires position <= end && end <= buffer.length
-    terminates by end - position {
-    transition (position >= end) {
+    terminates by end - position
+{
+    let outcome: SizeParseResult = match (position >= end) {
         true -> SizeParseResult { ok: true, value: accumulator },
         false -> {
             let depth: u64 = ascii_digit_to_u64(buffer[position]);
-            transition (depth > 9u64 || accumulator > 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && depth > 5u64)) {
+            match (depth > 9u64 || accumulator > 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && depth > 5u64)) {
                 true -> SizeParseResult { ok: false, value: 0u64 },
                 false -> parse_strict_decimal_slice_loop(buffer, position + 1u64, end, accumulator * 10u64 + depth)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_strict_decimal_slice(
@@ -940,16 +979,17 @@ machine parse_strict_decimal_slice(
     start: u64,
     end: u64
 ) -> SizeParseResult {
-    transition (start >= end || end > buffer.length) {
+    let outcome: SizeParseResult = match (start >= end || end > buffer.length) {
         true -> SizeParseResult { ok: false, value: 0u64 },
         false -> {
             let byte_length: u64 = end - start;
-            transition (byte_length > 1u64 && buffer[start] == 48u8) {
+            match (byte_length > 1u64 && buffer[start] == 48u8) {
                 true -> SizeParseResult { ok: false, value: 0u64 },
                 false -> parse_strict_decimal_slice_loop(buffer, start, end, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_present_availability_slice(
@@ -957,9 +997,10 @@ machine parse_present_availability_slice(
     tail_start: u64,
     line_end: u64
 ) -> AvailabilityResult
-    requires tail_start <= line_end && line_end <= stdout.length {
+    requires tail_start <= line_end && line_end <= stdout.length
+{
     let sep: u64 = find_space_slice(stdout, tail_start, line_end);
-    transition (sep >= line_end) {
+    let outcome: AvailabilityResult = match (sep >= line_end) {
         true -> AvailabilityResult {
                 err: ERR_INVALID_AVAILABILITY,
                 present: false,
@@ -968,7 +1009,7 @@ machine parse_present_availability_slice(
             },
         false -> {
             let kind: u64 = parse_availability_kind_slice(stdout, tail_start, sep);
-            transition (kind == OBJ_NONE) {
+            match (kind == OBJ_NONE) {
                 true -> AvailabilityResult {
                         err: ERR_INVALID_AVAILABILITY,
                         present: false,
@@ -977,7 +1018,7 @@ machine parse_present_availability_slice(
                     },
                 false -> {
                     let parsed: SizeParseResult = parse_strict_decimal_slice(stdout, sep + 1u64, line_end);
-                    transition (parsed.ok) {
+                    match (parsed.ok) {
                         true -> AvailabilityResult { err: ERR_OK, present: true, kind: kind, size: parsed.value },
                         false -> AvailabilityResult {
                                 err: ERR_INVALID_AVAILABILITY,
@@ -989,14 +1030,15 @@ machine parse_present_availability_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_missing_tag_slice(
     buffer: @[u8],
     start: u64
 ) -> bool8 {
-    transition (buffer.length >= 7u64 && start <= buffer.length - 7u64 && start <= U64_MAX - 7u64) {
+    let outcome: bool8 = match (buffer.length >= 7u64 && start <= buffer.length - 7u64 && start <= U64_MAX - 7u64) {
         false -> false,
         true -> {
             let slice: @[u8] = @buffer[start..start + 7u64];
@@ -1004,7 +1046,8 @@ machine matches_missing_tag_slice(
             slice[0u64] == 109u8 && slice[1u64] == 105u8 && slice[2u64] == 115u8 && slice[3u64] == 115u8 && slice[4u64] == 105u8 && slice[5u64] == 110u8
                 && slice[6u64] == 103u8
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_availability_response_slice(
@@ -1013,7 +1056,7 @@ public machine parse_availability_response_slice(
     stdout: @[u8],
     stderr_len: u64
 ) -> AvailabilityResult {
-    transition (validate_requested_oid_slice(oid)) {
+    let outcome: AvailabilityResult = match (validate_requested_oid_slice(oid)) {
         false -> AvailabilityResult {
                 err: ERR_INVALID_OID,
                 present: false,
@@ -1021,7 +1064,7 @@ public machine parse_availability_response_slice(
                 size: 0u64
             },
         true -> {
-            transition (success) {
+            match (success) {
                 false -> AvailabilityResult {
                         err: ERR_COMMAND_FAILED,
                         present: false,
@@ -1029,7 +1072,7 @@ public machine parse_availability_response_slice(
                         size: 0u64
                     },
                 true -> {
-                    transition (stderr_len != 0u64 || stdout.length == 0u64) {
+                    match (stderr_len != 0u64 || stdout.length == 0u64) {
                         true -> AvailabilityResult {
                                 err: ERR_INVALID_AVAILABILITY,
                                 present: false,
@@ -1038,7 +1081,7 @@ public machine parse_availability_response_slice(
                             },
                         false -> {
                             let line_end: u64 = stdout.length - 1u64;
-                            transition (stdout[line_end] != 10u8) {
+                            match (stdout[line_end] != 10u8) {
                                 true -> AvailabilityResult {
                                         err: ERR_INVALID_AVAILABILITY,
                                         present: false,
@@ -1046,7 +1089,7 @@ public machine parse_availability_response_slice(
                                         size: 0u64
                                     },
                                 false -> {
-                                    transition (line_end <= oid.length) {
+                                    match (line_end <= oid.length) {
                                         true -> AvailabilityResult {
                                                 err: ERR_INVALID_AVAILABILITY,
                                                 present: false,
@@ -1054,7 +1097,7 @@ public machine parse_availability_response_slice(
                                                 size: 0u64
                                             },
                                         false -> {
-                                            transition (slice_eq_bytes(stdout, 0u64, oid, 0u64) && stdout[oid.length] == 32u8) {
+                                            match (slice_eq_bytes(stdout, 0u64, oid, 0u64) && stdout[oid.length] == 32u8) {
                                                 false -> AvailabilityResult {
                                                         err: ERR_INVALID_AVAILABILITY,
                                                         present: false,
@@ -1064,7 +1107,7 @@ public machine parse_availability_response_slice(
                                                 true -> {
                                                     let tail_start: u64 = oid.length + 1u64;
                                                     let tail_len: u64 = line_end - tail_start;
-                                                    transition (tail_len == 7u64 && matches_missing_tag_slice(stdout, tail_start)) {
+                                                    match (tail_len == 7u64 && matches_missing_tag_slice(stdout, tail_start)) {
                                                         true -> AvailabilityResult { err: ERR_OK, present: false, kind: OBJ_NONE, size: 0u64 },
                                                         false -> parse_present_availability_slice(stdout, tail_start, line_end)
                                                     }
@@ -1079,5 +1122,6 @@ public machine parse_availability_response_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

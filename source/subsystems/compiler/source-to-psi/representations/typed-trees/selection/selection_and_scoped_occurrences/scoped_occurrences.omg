@@ -30,8 +30,9 @@ machine probe_chain_loop(
     remaining: u64
 ) -> ChainProbe
     requires rows_len <= rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: ChainProbe = match remaining == 0u64 {
         true -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
         false ->
             match link == 0u32 {
@@ -50,7 +51,8 @@ machine probe_chain_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine scoped_insert(
@@ -63,9 +65,10 @@ public machine scoped_insert(
     ref_gen: u32
 ) -> InsertOutcome
     requires rows_len <= rows.length && rows.length <= 4294967294u64
-    ensures result.rows_len <= rows.length {
+    ensures result.rows_len <= rows.length
+{
     let slot: u64 = ref_index as u64;
-    match slot < heads.length {
+    let outcome: InsertOutcome = match slot < heads.length {
         false -> InsertOutcome { inserted: false, rows_len: rows_len },
         true -> {
             let head_link: u32 = heads[slot];
@@ -109,7 +112,8 @@ public machine scoped_insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_owners_loop(
@@ -122,8 +126,9 @@ machine count_owners_loop(
     remaining: u64
 ) -> u64
     requires rows_len <= rows.length && accumulator <= rows_len
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> accumulator,
         false ->
             match link == 0u32 {
@@ -147,7 +152,8 @@ machine count_owners_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine scoped_count_owners(
@@ -157,9 +163,10 @@ public machine scoped_count_owners(
     ref_index: u32,
     ref_gen: u32
 ) -> u64
-    requires rows_len <= rows.length && rows_len <= 4294967294u64 {
+    requires rows_len <= rows.length && rows_len <= 4294967294u64
+{
     let slot: u64 = ref_index as u64;
-    match slot < heads.length {
+    transition slot < heads.length {
         false -> 0u64,
         true -> count_owners_loop(rows, rows_len, heads[slot], ref_index, ref_gen, 0u64, rows_len + 1u64)
     }
@@ -172,7 +179,8 @@ machine clear_heads_loop(
     index: u64
 )
     requires index <= rows_len && rows_len <= rows.length
-    terminates by rows_len - index {
+    terminates by rows_len - index
+{
     match index < rows_len {
         false -> {},
         true -> {
@@ -185,7 +193,7 @@ machine clear_heads_loop(
             };
             clear_heads_loop(heads, rows, rows_len, index + 1u64)
         }
-    }
+    };
 }
 
 public machine scoped_clear_heads(
@@ -193,6 +201,7 @@ public machine scoped_clear_heads(
     rows: @[ScopedOccurrenceRow],
     rows_len: u64
 )
-    requires rows_len <= rows.length {
+    requires rows_len <= rows.length
+{
     clear_heads_loop(heads, rows, rows_len, 0u64)
 }

@@ -214,9 +214,23 @@ machine invoke<const Send: Channel::send>(value: Word) -> Word { Send(value) }",
         ),
     ][contract];
     let calculation = format!("({checked}) {operator} 1u{bits}");
+    // A transition may call admit directly. When that call is the
+    // selected operation, perform the arithmetic inside its checked body.
+    let (obligation, direct) = if contract == 0 && flow == 0 {
+        (
+            format!(
+                "machine admit(value: Word) -> Word requires value == INPUT ensures result == {expected}u{bits} {{ value {operator} 1u{bits} }}"
+            ),
+            "admit(value)".to_owned(),
+        )
+    } else {
+        (obligation.to_owned(), format!("({calculation})"))
+    };
     let route = [
-        format!("transition value == INPUT {{ true -> ({calculation}), false -> 5 }}"),
-        format!("match value == INPUT {{ true -> ({calculation}), false -> 5 }}"),
+        format!("transition value == INPUT {{ true -> {direct}, false -> 5 }}"),
+        format!(
+            "let selected: Word = match value == INPUT {{ true -> ({calculation}), false -> 5 }}; selected"
+        ),
         format!(
             "transition value == INPUT {{ true -> advance(value), false -> 5 }}
         machine advance(value: Word) -> Word requires value == INPUT {{ {calculation} }}"
@@ -236,9 +250,9 @@ machine main() crashes? Trap {{
     let seed: Word = INPUT;
     let sent: Word = {send};
     {observe}
-    transition calculate(observed) == {expected}u{bits}{copy_check} {{
+    match calculate(observed) == {expected}u{bits}{copy_check} {{
         true -> done(), false -> wrong()
-    }}
+    }};
     machine done() {{}}
     machine wrong() crashes Trap {{ crash Trap; }}
 }}",

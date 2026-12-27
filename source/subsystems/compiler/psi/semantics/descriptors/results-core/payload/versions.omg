@@ -48,15 +48,17 @@ machine contains_value(
 ) -> bool8
     reaches none
     requires index <= values.length
-    terminates by values.length - index {
-    transition index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> false,
         true ->
             match values[index] == value {
                 true -> true,
                 false -> contains_value(values, value, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine paths_overlap(
@@ -66,15 +68,17 @@ machine paths_overlap(
 ) -> bool8
     reaches none
     requires index <= written.length && index <= observed.length
-    terminates by written.length - index {
-    transition index < written.length && index < observed.length {
+    terminates by written.length - index
+{
+    let outcome: bool8 = match index < written.length && index < observed.length {
         false -> true,
         true ->
             match written[index] == observed[index] {
                 false -> false,
                 true -> paths_overlap(written, observed, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine effect(
@@ -83,8 +87,9 @@ machine effect(
     observation: Observation,
     selected: @[u64]
 ) -> u8
-    reaches none {
-    transition destination {
+    reaches none
+{
+    let outcome: u8 = match destination {
         Destination::Scalar { value } ->
             match observation {
                 Observation::Scalars ->
@@ -112,7 +117,8 @@ machine effect(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_nodes(
@@ -121,14 +127,15 @@ machine clear_nodes(
 )
     reaches none
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    transition index < nodes.length {
+    terminates by nodes.length - index
+{
+    match index < nodes.length {
         false -> {},
         true -> {
             nodes[index] = VersionNode { state: UNSEEN, pending: 0u64, queued: false, modified: false };
             clear_nodes(nodes, index + 1u64)
         }
-    }
+    };
 }
 
 machine clear_arrivals(
@@ -137,14 +144,15 @@ machine clear_arrivals(
 )
     reaches none
     requires index <= replaced.length
-    terminates by replaced.length - index {
-    transition index < replaced.length {
+    terminates by replaced.length - index
+{
+    match index < replaced.length {
         false -> {},
         true -> {
             replaced[index] = false;
             clear_arrivals(replaced, index + 1u64)
         }
-    }
+    };
 }
 
 machine index_writes(
@@ -158,8 +166,9 @@ machine index_writes(
 ) -> bool8
     reaches none
     requires index <= writes.length
-    terminates by writes.length - index {
-    transition index < writes.length {
+    terminates by writes.length - index
+{
+    let outcome: bool8 = match index < writes.length {
         false -> true,
         true -> {
             let write: Write = writes[index];
@@ -176,12 +185,13 @@ machine index_writes(
                 },
                 _ -> false
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> index_writes(writes, paths, observation, selected, nodes, replaced, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine after_step(
@@ -190,7 +200,8 @@ machine after_step(
     before: bool8,
     modified: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition start {
         VersionStart::Entry -> before && !modified,
         VersionStart::Completed { position } -> position == current || (before && !modified),
@@ -212,8 +223,9 @@ machine propagate(
     requires index <= end && end <= targets.length && end <= replaced.length
     requires pending <= nodes.length
     ensures result <= nodes.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         false -> pending,
         true -> {
             let target: u64 = targets[index];
@@ -244,7 +256,8 @@ machine propagate(
             };
             propagate(targets, mask, replaced, index + 1u64, end, after, nodes, count)
         }
-    }
+    };
+    outcome
 }
 
 machine solve(
@@ -259,20 +272,21 @@ machine solve(
 ) -> bool8
     reaches none
     requires pending <= nodes.length && nodes.length < offsets.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         pending == 0u64 -> true,
         remaining == 0u64 -> false,
         _ -> {
             let current: u64 = nodes[pending - 1u64].pending;
-            transition current < nodes.length {
+            match current < nodes.length {
                 false -> false,
                 true -> {
                     nodes[current].queued = false;
                     let first: u64 = offsets[current];
                     let end: u64 = offsets[current + 1u64];
                     let after: bool8 = after_step(start, current, nodes[current].state == PRESERVED, nodes[current].modified);
-                    transition first <= end && end <= targets.length && end <= replaced.length {
+                    match first <= end && end <= targets.length && end <= replaced.length {
                         false -> false,
                         true -> {
                             let next: u64 = propagate(targets, mask, replaced, first, end, after, nodes, pending - 1u64);
@@ -282,7 +296,8 @@ machine solve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The selection is a set of scalar IDs or one path under the observed root.
@@ -301,8 +316,9 @@ public machine version_flow(
     nodes: @mutable [VersionNode],
     replaced: @mutable [bool8]
 ) -> u8
-    reaches none {
-    transition offsets.length > 1u64 {
+    reaches none
+{
+    let outcome: u8 = match offsets.length > 1u64 {
         false -> INVALID_FLOW,
         true -> {
             let count: u64 = offsets.length - 1u64;
@@ -312,7 +328,7 @@ public machine version_flow(
                 VersionStart::Before { position } -> position < count,
                 VersionStart::Completed { position } -> position < count && position != use_position
             };
-            transition {
+            match {
                 !valid_start || count > 9223372036854775807u64 || entry >= count || use_position >= count -> INVALID_FLOW,
                 count > nodes.length || edges > replaced.length || edges != targets.length -> INVALID_FLOW,
                 edges > 0u64 && (edges - 1u64) / 64u64 >= mask.length -> INVALID_FLOW,
@@ -329,7 +345,7 @@ public machine version_flow(
                     nodes[0u64].pending = entry;
                     // Each position can change only from unseen to a first
                     // arrival and once more from preserved to changed.
-                    transition {
+                    match {
                         !index_writes(writes, paths, observation, selected, @mutable nodes[..count], @mutable replaced[..edges], 0u64) -> INVALID_FLOW,
                         !solve(offsets, targets, mask, @replaced[..edges], start, @mutable nodes[..count], 1u64, count * 2u64) -> INVALID_FLOW,
                         nodes[use_position].state == PRESERVED -> PRESERVED,
@@ -338,5 +354,6 @@ public machine version_flow(
                 }
             }
         }
-    }
+    };
+    outcome
 }

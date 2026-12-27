@@ -32,7 +32,7 @@ public machine selected_application_commitment(
 ) -> OpaqueCommitmentResult {
     let valid_tags: bool8 = origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE && lifecycle == OPAQUE_LIFECYCLE_INERT && (copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY
         || copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC);
-    match valid_tags {
+    let outcome: OpaqueCommitmentResult = match valid_tags {
         false -> {
             mutable zero: [u8; 32];
             OpaqueCommitmentResult { ok: false, commitment: zero }
@@ -46,5 +46,6 @@ public machine selected_application_commitment(
             |dde|::dde_raw(enc, @conformance_commitment[..]);
             OpaqueCommitmentResult { ok: true, commitment: |dde|::dde_finish(enc) }
         }
-    }
+    };
+    outcome
 }

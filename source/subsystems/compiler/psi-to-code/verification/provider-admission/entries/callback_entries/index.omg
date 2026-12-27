@@ -72,15 +72,17 @@ machine ordered(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match {
                 index > 0 && before(rows[index], rows[index - 1]) -> false,
                 _ -> ordered(rows, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare(
@@ -99,8 +101,9 @@ machine sift_down_key_indices(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index {
-    transition root_index < heap_end {
+    terminates by heap_end - root_index
+{
+    match root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
             match root_index < remaining_after_root {
@@ -131,7 +134,7 @@ machine sift_down_key_indices(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_key_indices(
@@ -140,15 +143,16 @@ machine heapify_key_indices(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    match remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
             sift_down_key_indices(items, root_index, item_count);
             heapify_key_indices(items, root_index, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_key_indices(
@@ -156,8 +160,9 @@ machine drain_key_indices(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end {
-    transition heap_end > 1 {
+    terminates by heap_end
+{
+    match heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
             let saved_item: Row = items[0];
@@ -167,21 +172,22 @@ machine drain_key_indices(
             drain_key_indices(items, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine heapsort_key_indices(
     items: @mutable [Row],
     item_count: u64
 )
-    requires item_count <= items.length {
+    requires item_count <= items.length
+{
     match item_count > 1 {
         true -> {
             heapify_key_indices(items, item_count / 2, item_count);
             drain_key_indices(items, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine key_indices_have_duplicate(
@@ -190,15 +196,17 @@ machine key_indices_have_duplicate(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && same_key(items[item_index], items[item_index - 1]) {
                 true -> true,
                 _ -> key_indices_have_duplicate(items, item_index + 1, item_count)
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine binary_search_key_index(
@@ -209,8 +217,9 @@ machine binary_search_key_index(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -227,5 +236,6 @@ machine binary_search_key_index(
             }
         },
         _ -> items.length
-    }
+    };
+    outcome
 }

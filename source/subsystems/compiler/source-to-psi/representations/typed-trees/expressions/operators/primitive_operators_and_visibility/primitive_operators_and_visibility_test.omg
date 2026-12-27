@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_primitive_integer_float_and_boundary_identity()
     satisfies PrimitiveOperatorsAndVisibilityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Integer + Addr arithmetic carrier rules.
     require_true(|po|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_ADDR, |po|::PRIM_U64) == |po|::PRIM_ADDR);
     require_true(|po|::builtin_integer_result_carrier(|po|::OP_ADD, |po|::PRIM_U64, |po|::PRIM_ADDR) == |po|::PRIM_ADDR);
@@ -67,7 +69,8 @@ public machine test_primitive_integer_float_and_boundary_identity()
 
 public machine test_declaration_visibility_and_authored_selection()
     satisfies PrimitiveOperatorsAndVisibilityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Symbols:
     // 0: Public Machine (retained)
     // 1: State of 0
@@ -174,7 +177,8 @@ public machine test_declaration_visibility_and_authored_selection()
 
 public machine test_wired_all_primitive_operators_and_visibility_entrypoints()
     satisfies PrimitiveOperatorsAndVisibilityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // declaration_visibility.omg through facade
     require_true(|ep|::requires_declaration_visibility(|dv|::KIND_MACHINE));
     require_true(!|ep|::requires_declaration_visibility(|dv|::KIND_OTHER));

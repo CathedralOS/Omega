@@ -99,8 +99,9 @@ machine sat_add_u16(
     left: u16,
     right: u16
 ) -> u16
-    reaches none {
-    match left <= 65535u16 - right {
+    reaches none
+{
+    transition left <= 65535u16 - right {
         true -> left + right,
         false -> 65535u16
     }
@@ -110,8 +111,9 @@ machine sat_sub_u16(
     left: u16,
     right: u16
 ) -> u16
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> 0u16
     }
@@ -121,9 +123,10 @@ machine sat_mul_u16(
     left: u16,
     right: u16
 ) -> u16
-    reaches none {
+    reaches none
+{
     let product: u64 = (left as u64) * (right as u64);
-    match product <= 65535u64 {
+    transition product <= 65535u64 {
         true -> product as u16,
         false -> 65535u16
     }
@@ -133,8 +136,9 @@ machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left <= 4294967295u32 - right {
+    reaches none
+{
+    transition left <= 4294967295u32 - right {
         true -> left + right,
         false -> 4294967295u32
     }
@@ -144,8 +148,9 @@ machine sat_sub_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> 0u32
     }
@@ -155,9 +160,10 @@ machine sat_mul_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let product: u64 = (left as u64) * (right as u64);
-    match product <= 4294967295u64 {
+    transition product <= 4294967295u64 {
         true -> product as u32,
         false -> 4294967295u32
     }
@@ -167,8 +173,9 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
-    match left <= 18446744073709551615u64 - right {
+    reaches none
+{
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -178,7 +185,8 @@ machine sat_mul_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     left *| right
 }
 
@@ -186,14 +194,15 @@ machine div_ceil_u32(
     numerator: u32,
     divisor: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let safe_divisor: u64 = match divisor == 0u32 {
         true -> 1u64,
         false -> divisor as u64
     };
     let numer64: u64 = numerator as u64;
     let quotient: u64 = (numer64 + (safe_divisor - 1u64)) / safe_divisor;
-    match quotient <= 4294967295u64 {
+    transition quotient <= 4294967295u64 {
         true -> quotient as u32,
         false -> 4294967295u32
     }
@@ -203,8 +212,9 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -213,8 +223,9 @@ machine max_u32(
 machine u32_to_u16_sat(
     value: u32
 ) -> u16
-    reaches none {
-    match value <= 65535u32 {
+    reaches none
+{
+    transition value <= 65535u32 {
         true -> value as u16,
         false -> 65535u16
     }
@@ -223,8 +234,9 @@ machine u32_to_u16_sat(
 machine bool_u16(
     flag: bool8
 ) -> u16
-    reaches none {
-    match flag {
+    reaches none
+{
+    transition flag {
         true -> 1u16,
         false -> 0u16
     }
@@ -233,8 +245,9 @@ machine bool_u16(
 machine bool_u32(
     flag: bool8
 ) -> u32
-    reaches none {
-    match flag {
+    reaches none
+{
+    transition flag {
         true -> 1u32,
         false -> 0u32
     }
@@ -245,7 +258,8 @@ public machine frontend_penalty_quarter_cycles(
     decoded_ops: u32,
     encoded_bytes: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let excess_ops: u32 = sat_sub_u32(decoded_ops, budget.hot_loop_op_limit);
     let op_penalty: u32 = sat_mul_u32(excess_ops, budget.excess_op_penalty_quarter_cycles);
     let excess_bytes: u32 = sat_sub_u32(encoded_bytes, budget.hot_loop_byte_limit);
@@ -255,7 +269,8 @@ public machine frontend_penalty_quarter_cycles(
 
 public machine loop_simd_profile_apple_m4(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_APPLE_M4,
         base: |sc|::simd_profile_apple_m4(),
@@ -277,7 +292,8 @@ public machine loop_simd_profile_apple_m4(
 
 public machine loop_simd_profile_arm64_neoverse_v2(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_ARM64_NEOVERSE_V2,
         base: |sc|::simd_profile_arm64_neoverse_v2(),
@@ -299,7 +315,8 @@ public machine loop_simd_profile_arm64_neoverse_v2(
 
 public machine loop_simd_profile_arm64_neoverse_n2(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_ARM64_NEOVERSE_N2,
         base: |sc|::simd_profile_arm64_neoverse_n2(),
@@ -321,7 +338,8 @@ public machine loop_simd_profile_arm64_neoverse_n2(
 
 public machine loop_simd_profile_x86_64_zen4(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     let raw: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
     // Zen 4 uses vector_spill_cycles = 6 (+1 for YMM), loads = 3, stores = 2, dispatch = 6.
     let aligned_base: |sc|::SimdProfile = |sc|::SimdProfile {
@@ -379,7 +397,8 @@ public machine loop_simd_profile_x86_64_zen4(
 
 public machine loop_simd_profile_x86_64_skylake(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_X86_64_SKYLAKE,
         base: |sc|::simd_profile_x86_64_skylake(),
@@ -401,7 +420,8 @@ public machine loop_simd_profile_x86_64_skylake(
 
 public machine loop_simd_profile_x86_64_alder_lake_p(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_X86_64_ALDER_LAKE_P,
         base: |sc|::simd_profile_x86_64_alder_lake_p(),
@@ -423,7 +443,8 @@ public machine loop_simd_profile_x86_64_alder_lake_p(
 
 public machine loop_simd_profile_generic(
 ) -> LoopSimdProfile
-    reaches none {
+    reaches none
+{
     LoopSimdProfile {
         profile_id: PROFILE_GENERIC,
         base: |sc|::simd_profile_generic(),
@@ -447,8 +468,9 @@ public machine loop_simd_profile_for_target(
     architecture: u8,
     object_format: u8
 ) -> LoopSimdProfile
-    reaches none {
-    match architecture == |sc|::ARCH_AARCH64 {
+    reaches none
+{
+    let outcome: LoopSimdProfile = match architecture == |sc|::ARCH_AARCH64 {
         true ->
             match object_format == |sc|::FMT_MACHO {
                 true -> loop_simd_profile_apple_m4(),
@@ -463,14 +485,16 @@ public machine loop_simd_profile_for_target(
                 true -> loop_simd_profile_x86_64_zen4(),
                 false -> loop_simd_profile_generic()
             }
-    }
+    };
+    outcome
 }
 
 machine mask2(
     first: u8,
     second: u8
 ) -> |pm|::ExecutionPortMask
-    reaches none {
+    reaches none
+{
     |pm|::port_mask_union(|pm|::port_mask_single(first), |pm|::port_mask_single(second))
 }
 
@@ -480,7 +504,8 @@ machine mask4(
     third: u8,
     fourth: u8
 ) -> |pm|::ExecutionPortMask
-    reaches none {
+    reaches none
+{
     let low: |pm|::ExecutionPortMask = mask2(first, second);
     let high: |pm|::ExecutionPortMask = mask2(third, fourth);
     |pm|::port_mask_union(low, high)
@@ -490,8 +515,9 @@ public machine profile_shuffle_schedule_entry(
     profile_id: u8,
     sched_class: u8
 ) -> |pm|::ScheduleEntry
-    reaches none {
-    match profile_id == PROFILE_X86_64_ZEN4 {
+    reaches none
+{
+    let outcome: |pm|::ScheduleEntry = match profile_id == PROFILE_X86_64_ZEN4 {
         true -> zen4_shuffle_entry(sched_class),
         false ->
             match profile_id == PROFILE_X86_64_SKYLAKE {
@@ -502,15 +528,17 @@ public machine profile_shuffle_schedule_entry(
                         false -> arm_or_generic_shuffle_entry(profile_id, sched_class)
                     }
             }
-    }
+    };
+    outcome
 
     machine zen4_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
+        reaches none
+    {
         let fp12: |pm|::ExecutionPortMask = mask2(1u8, 2u8);
         let agu_store: |pm|::ExecutionPortMask = mask2(4u8, 5u8);
-        match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |pm|::schedule_entry_new(1u16, 2u16, 1u8, fp12),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE {
@@ -529,16 +557,18 @@ public machine profile_shuffle_schedule_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine skylake_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
+        reaches none
+    {
         let p5: |pm|::ExecutionPortMask = |pm|::port_mask_single(2u8);
         let p4: |pm|::ExecutionPortMask = |pm|::port_mask_single(6u8);
-        match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |pm|::schedule_entry_new(1u16, 4u16, 1u8, p5),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
@@ -553,42 +583,48 @@ public machine profile_shuffle_schedule_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine adl_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
-        match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
+        reaches none
+    {
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_LANE_EXTRACT_MEM {
             true -> |pm|::schedule_entry_new(3u16, 2u16, 2u8, mask2(8u8, 9u8)),
             false -> skylake_shuffle_entry(sched_class)
-        }
+        };
+        outcome
     }
 
     machine arm_or_generic_shuffle_entry(
         profile_id: u8,
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
-        match profile_id == PROFILE_APPLE_M4 {
+        reaches none
+    {
+        let outcome: |pm|::ScheduleEntry = match profile_id == PROFILE_APPLE_M4 {
             true -> m4_shuffle_entry(sched_class),
             false ->
                 match profile_id == PROFILE_ARM64_NEOVERSE_V2 {
                     true -> v2_shuffle_entry(sched_class),
                     false -> generic_shuffle_entry(sched_class)
                 }
-        }
+        };
+        outcome
     }
 
     machine m4_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
+        reaches none
+    {
         let v_all: |pm|::ExecutionPortMask = mask4(0u8, 1u8, 2u8, 3u8);
         let v01: |pm|::ExecutionPortMask = mask2(0u8, 1u8);
         let st_all: |pm|::ExecutionPortMask = mask2(7u8, 8u8);
-        match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
             true -> |pm|::schedule_entry_new(2u16, 1u16, 1u8, v_all),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE {
@@ -603,16 +639,18 @@ public machine profile_shuffle_schedule_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine v2_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
+        reaches none
+    {
         let v01: |pm|::ExecutionPortMask = mask2(0u8, 1u8);
         let ls_store: |pm|::ExecutionPortMask = mask2(4u8, 5u8);
-        match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE || sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG
                 || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
             true -> |pm|::schedule_entry_new(2u16, 2u16, 1u8, v01),
             false ->
@@ -624,15 +662,17 @@ public machine profile_shuffle_schedule_entry(
                             false -> |pm|::schedule_entry_zero()
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine generic_shuffle_entry(
         sched_class: u8
     ) -> |pm|::ScheduleEntry
-        reaches none {
+        reaches none
+    {
         let p0: |pm|::ExecutionPortMask = |pm|::port_mask_single(0u8);
-        match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
+        let outcome: |pm|::ScheduleEntry = match sched_class == SCHED_VEC_SHUFFLE_IN_LANE {
             true -> |pm|::schedule_entry_new(2u16, 4u16, 1u8, p0),
             false ->
                 match sched_class == SCHED_VEC_PERMUTE_CROSS_LANE || sched_class == SCHED_VEC_LANE_INSERT_REG || sched_class == SCHED_VEC_LANE_EXTRACT_REG {
@@ -647,7 +687,8 @@ public machine profile_shuffle_schedule_entry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -655,7 +696,8 @@ public machine profile_port_issue_quarter_cycles(
     profile: @LoopSimdProfile,
     pressure: @|pm|::PortPressure
 ) -> u32
-    reaches none {
+    reaches none
+{
     |pm|::port_pressure_bottleneck_issue_quarter_cycles(pressure, profile.frontend.issue_width)
 }
 
@@ -663,7 +705,8 @@ public machine loop_shape_unroll(
     vectors: u32,
     paired_transfers: bool8
 ) -> LoopShape
-    reaches none {
+    reaches none
+{
     LoopShape {
         iterations_per_vector: 1u32,
         interleave: vectors,
@@ -678,7 +721,8 @@ public machine loop_shape_vector_group(
     accumulators: u32,
     paired_transfers: bool8
 ) -> LoopShape
-    reaches none {
+    reaches none
+{
     LoopShape {
         iterations_per_vector: iterations_per_vector,
         interleave: interleave,
@@ -691,35 +735,40 @@ public machine loop_shape_execution_parts(
     shape: LoopShape,
     execution: ZmmExecution
 ) -> u32
-    reaches none {
-    match execution {
+    reaches none
+{
+    let outcome: u32 = match execution {
         ZmmExecution::Split256 ->
             match shape.iterations_per_vector == 4u32 {
                 true -> 2u32,
                 false -> 1u32
             },
         ZmmExecution::Native512 -> 1u32
-    }
+    };
+    outcome
 }
 
 public machine loop_shape_iterations_per_group(
     shape: LoopShape
 ) -> u32
-    reaches none {
+    reaches none
+{
     sat_mul_u32(shape.iterations_per_vector, shape.interleave)
 }
 
 public machine loop_shape_vector_bits(
     shape: LoopShape
 ) -> u32
-    reaches none {
+    reaches none
+{
     sat_mul_u32(128u32, shape.iterations_per_vector)
 }
 
 public machine loop_score_twice(
     score: LoopScore
 ) -> LoopScore
-    reaches none {
+    reaches none
+{
     LoopScore {
         quarter_cycles: sat_mul_u32(score.quarter_cycles, 2u32),
         instructions: sat_mul_u32(score.instructions, 2u32)
@@ -730,14 +779,16 @@ public machine loop_score_lt(
     left: LoopScore,
     right: LoopScore
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.quarter_cycles < right.quarter_cycles || (left.quarter_cycles == right.quarter_cycles && left.instructions < right.instructions)
 }
 
 public machine cycles_per_iteration_hundredths(
     evaluation: LoopCandidateEvaluation
 ) -> u32
-    reaches none {
+    reaches none
+{
     let iterations: u32 = loop_shape_iterations_per_group(evaluation.shape);
     let divisor: u64 = match iterations == 0u32 {
         true -> 1u64,
@@ -745,7 +796,7 @@ public machine cycles_per_iteration_hundredths(
     };
     let scaled: u64 = sat_mul_u64(evaluation.score.quarter_cycles as u64, 25u64);
     let rounded: u64 = sat_add_u64(scaled, divisor / 2u64) / divisor;
-    match rounded <= 4294967295u64 {
+    transition rounded <= 4294967295u64 {
         true -> rounded as u32,
         false -> 4294967295u32
     }
@@ -755,7 +806,8 @@ public machine evaluate_loop_shape(
     demand: @LoopDemand,
     shape: LoopShape
 ) -> LoopCandidateEvaluation
-    reaches none {
+    reaches none
+{
     let wide_flag: bool8 = demand.wide || shape.iterations_per_vector > 1u32;
     let budget: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(@demand.profile.base, wide_flag);
     evaluate_loop_shape_with_execution(demand, shape, ZmmExecution::Split256, 0u32, budget)
@@ -768,7 +820,8 @@ public machine evaluate_loop_shape_with_execution(
     address_ops: u32,
     budget: |sc|::RegisterBudget
 ) -> LoopCandidateEvaluation
-    reaches none {
+    reaches none
+{
     let width: u32 = max_u32(shape.interleave, 1u32);
     let parts: u32 = loop_shape_execution_parts(shape, execution);
     let full_loads: u32 = sat_sub_u32(sat_sub_u32(demand.loads, demand.half_loads), demand.quarter_loads);
@@ -830,7 +883,8 @@ public machine loop_shape_cost(
     demand: @LoopDemand,
     shape: LoopShape
 ) -> LoopScore
-    reaches none {
+    reaches none
+{
     evaluate_loop_shape(demand, shape).score
 }
 
@@ -839,9 +893,10 @@ public machine select_unroll_shape(
     max_vectors: u64,
     allow_paired: bool8
 ) -> LoopShape
-    reaches none {
+    reaches none
+{
     let best1: LoopShape = loop_shape_unroll(1u32, false);
-    match max_vectors < 2u64 {
+    let outcome: LoopShape = match max_vectors < 2u64 {
         true -> best1,
         false -> {
             let score1: LoopScore = loop_shape_cost(demand, best1);
@@ -851,7 +906,8 @@ public machine select_unroll_shape(
                 false -> consider_width(demand, best2.shape, best2.score, 4u32, allow_paired).shape
             }
         }
-    }
+    };
+    outcome
 
     machine consider_width(
         demand: @LoopDemand,
@@ -860,7 +916,8 @@ public machine select_unroll_shape(
         vectors: u32,
         allow_paired: bool8
     ) -> LoopCandidateEvaluation
-        reaches none {
+        reaches none
+    {
         let scaled: LoopScore = loop_score_twice(current_score);
         let plain_shape: LoopShape = loop_shape_unroll(vectors, false);
         let plain_score: LoopScore = loop_shape_cost(demand, plain_shape);
@@ -872,7 +929,7 @@ public machine select_unroll_shape(
             true -> plain_score,
             false -> scaled
         };
-        match allow_paired {
+        let outcome: LoopCandidateEvaluation = match allow_paired {
             false ->
                 LoopCandidateEvaluation {
                     shape: after_plain_shape,
@@ -899,7 +956,8 @@ public machine select_unroll_shape(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -907,12 +965,13 @@ public machine is_better_candidate(
     candidate: LoopCandidateEvaluation,
     incumbent: LoopCandidateEvaluation
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let candidate_iters: u64 = max_u32(loop_shape_iterations_per_group(candidate.shape), 1u32) as u64;
     let incumbent_iters: u64 = max_u32(loop_shape_iterations_per_group(incumbent.shape), 1u32) as u64;
     let candidate_cycles: u64 = sat_mul_u64(candidate.score.quarter_cycles as u64, incumbent_iters);
     let incumbent_cycles: u64 = sat_mul_u64(incumbent.score.quarter_cycles as u64, candidate_iters);
-    match candidate_iters > incumbent_iters {
+    let outcome: bool8 = match candidate_iters > incumbent_iters {
         true -> sat_mul_u64(candidate_cycles, 100u64) <= sat_mul_u64(incumbent_cycles, 95u64) && candidate_cycles < incumbent_cycles,
         false ->
             match candidate_cycles != incumbent_cycles {
@@ -930,7 +989,8 @@ public machine is_better_candidate(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_best_candidate(
@@ -942,7 +1002,8 @@ public machine select_best_candidate(
 ) -> BestCandidateResult
     requires candidate_count <= candidates.length && candidate_count <= out_evaluations.length
     ensures result.evaluation_count <= candidate_count
-    reaches none {
+    reaches none
+{
     let empty_eval: LoopCandidateEvaluation = LoopCandidateEvaluation {
         shape: loop_shape_unroll(1u32, false),
         gpr_pressure: 0u16,
@@ -966,8 +1027,9 @@ public machine select_best_candidate(
         requires candidate_count <= candidates.length && candidate_count <= out_evaluations.length && index <= candidate_count && written <= index
         ensures result.evaluation_count <= candidate_count
         reaches none
-        terminates by candidate_count - index {
-        transition index < candidate_count {
+        terminates by candidate_count - index
+    {
+        let outcome: BestCandidateResult = match index < candidate_count {
             false -> BestCandidateResult { evaluation_count: written, has_best: has_best, best: best },
             true -> {
                 let shape: LoopShape = candidates[index];
@@ -987,6 +1049,7 @@ public machine select_best_candidate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

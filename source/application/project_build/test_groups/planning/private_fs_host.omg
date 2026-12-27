@@ -22,8 +22,9 @@ public data PrivateFsHostSlot {
 public machine abi_for_target(
     target: u8
 ) -> TargetAbi
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         target == |targets|::PROFILE_LINUX_X64 -> TargetAbi::Supported { abi: |pfs|::ABI_LINUX_X64 },
         target == |targets|::PROFILE_LINUX_ARM64 -> TargetAbi::Supported { abi: |pfs|::ABI_LINUX_ARM64 },
         target == |targets|::PROFILE_MACOS_ARM64 || target == |targets|::PROFILE_MACOS_X64 -> TargetAbi::Supported { abi: |pfs|::ABI_DARWIN_ARM64 },
@@ -34,20 +35,23 @@ public machine abi_for_target(
 public machine supported(
     target: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     abi_for_target(target) in TargetAbi::Supported
 }
 
 public machine create_slot(
 ) -> PrivateFsHostSlot
-    reaches none {
+    reaches none
+{
     PrivateFsHostSlot::Inactive
 }
 
 public machine release_slot(
     slot: PrivateFsHostSlot
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition slot {
         PrivateFsHostSlot::Inactive -> {},
         PrivateFsHostSlot::Active { filesystem } -> |pfs|::release(move filesystem)
@@ -58,7 +62,8 @@ machine replace_slot(
     slot: @mutable PrivateFsHostSlot,
     replacement: PrivateFsHostSlot
 ) -> PrivateFsHostSlot
-    reaches none {
+    reaches none
+{
     let previous: PrivateFsHostSlot = move $slot;
     $slot = move replacement;
     move previous
@@ -72,8 +77,9 @@ public machine prepare_vm(
     target: u8,
     enable: bool8
 ) -> bool8
-    reaches none {
-    transition enable {
+    reaches none
+{
+    let outcome: bool8 = match enable {
         false -> {
             |storage|::set_private_fs_active(vm, false);
             true
@@ -89,7 +95,8 @@ public machine prepare_vm(
                     true
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_slot(
@@ -98,22 +105,23 @@ public machine prepare_slot(
     target: u8,
     enable: bool8
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let previous: PrivateFsHostSlot = replace_slot(slot, PrivateFsHostSlot::Inactive);
     release_slot(move previous);
-    transition enable {
+    let outcome: bool8 = match enable {
         false -> {
             |storage|::set_private_fs_active(vm, false);
             true
         },
         true -> {
-            transition abi_for_target(target) {
+            match abi_for_target(target) {
                 TargetAbi::Unsupported -> {
                     |storage|::set_private_fs_active(vm, false);
                     false
                 },
                 TargetAbi::Supported { abi } -> {
-                    transition |pfs|::create(abi) {
+                    match |pfs|::create(abi) {
                         |pfs|::CreateOutcome::Failed -> {
                             |storage|::set_private_fs_active(vm, false);
                             false
@@ -128,7 +136,8 @@ public machine prepare_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine seed_file(
@@ -136,11 +145,13 @@ public machine seed_file(
     path: @[u8],
     contents: @[u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
-    transition slot in PrivateFsHostSlot::Active {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: bool8 = match slot in PrivateFsHostSlot::Active {
         false -> false,
         true -> |pfs|::seed_initial_file(@mutable slot.filesystem, path, contents) == 0i64
-    }
+    };
+    outcome
 }
 
 public machine read_file(
@@ -148,7 +159,8 @@ public machine read_file(
     path: @[u8],
     output: @mutable [u8]
 ) -> |pfs|::FixtureReadOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition slot in PrivateFsHostSlot::Active {
         false -> |pfs|::FixtureReadOutcome {
                 status: |pfs|::FIXTURE_READ_ERROR,
@@ -164,7 +176,8 @@ public machine dispatch_pending(
     vm: @mutable |storage|::InterpreterState,
     slot: @mutable PrivateFsHostSlot
 ) -> |engine|::OpOutcome
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     transition slot in PrivateFsHostSlot::Active {
         false -> |engine|::OpOutcome { kind: 2u8, event: |engine|::RunEvent::SynchronizationRefused },
         true -> |pfs_boundary|::exec_pending_private_fs_boundary(semantic, vm, @mutable slot.filesystem)

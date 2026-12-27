@@ -138,7 +138,7 @@ public data EntrySelectorRow [copy] {
 public machine declared_extent_term(
     input: ArrayExtentInput
 ) -> DeclaredExtentResult {
-    match input.kind == EXTENT_LITERAL {
+    let outcome: DeclaredExtentResult = match input.kind == EXTENT_LITERAL {
         true -> DeclaredExtentResult { status: EXTENT_OK_LITERAL, value_or_len: input.literal_len },
         false ->
             match input.kind == EXTENT_PARAMETER {
@@ -185,21 +185,23 @@ public machine declared_extent_term(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_selectors.rs::single_activation_leaves lines 44-58 for one leaf.
 public machine is_single_activation_leaf(
     info: ValueOriginInfo
 ) -> bool8 {
-    match info.origin_kind == ORIGIN_MACHINE_PARAM {
+    let outcome: bool8 = match info.origin_kind == ORIGIN_MACHINE_PARAM {
         true -> true,
         false ->
             match info.origin_kind == ORIGIN_BLOCK_PARAM || info.origin_kind == ORIGIN_OPERATION {
                 true -> !info.in_cycle,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine read_coordinate_eq(
@@ -214,7 +216,7 @@ public machine resolve_read_coordinate(
     step: ReadCoordinate,
     values: @[ValueOriginInfo]
 ) -> ReadCoordinate {
-    match step.kind == SEG_RUNTIME_INDEX && step.payload < values.length {
+    let outcome: ReadCoordinate = match step.kind == SEG_RUNTIME_INDEX && step.payload < values.length {
         false -> step,
         true -> {
             let info: ValueOriginInfo = values[step.payload];
@@ -231,7 +233,8 @@ public machine resolve_read_coordinate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_observation_key_step(
@@ -244,14 +247,16 @@ machine resolve_observation_key_step(
     requires count <= segments.length
     requires count <= out_coords.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true -> {
             out_coords[index] = resolve_read_coordinate(segments[index], values);
             resolve_observation_key_step(segments, values, out_coords, count, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_selectors.rs::observation_key lines 166-179.
@@ -261,7 +266,7 @@ public machine build_observation_key(
     out_coords: @mutable [ReadCoordinate],
     count: u64
 ) -> u64 {
-    match count <= segments.length && count <= out_coords.length {
+    transition count <= segments.length && count <= out_coords.length {
         false -> 0u64,
         true -> resolve_observation_key_step(segments, values, out_coords, count, 0u64)
     }
@@ -281,8 +286,9 @@ machine captured_read_selector_step(
     index: u64
 ) -> u64
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    match index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: u64 = match index < candidates.length {
         false -> NO_ID,
         true -> {
             let cand: CapturedSelectorCandidate = candidates[index];
@@ -297,7 +303,8 @@ machine captured_read_selector_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_selectors.rs::captured_read_selector lines 125-164.
@@ -314,7 +321,7 @@ public machine resolve_index_segment(
     input: IndexSegmentInput
 ) -> IndexSegmentResult {
     let is_view: bool8 = input.parent_shape == PARENT_DYNAMIC_VIEW;
-    match is_view && input.crosses_referent {
+    let outcome: IndexSegmentResult = match is_view && input.crosses_referent {
         true -> IndexSegmentResult { status: INDEX_SEG_ERR_VIEW_REFERENT, payload: 0u64 },
         false ->
             match input.has_literal {
@@ -359,14 +366,15 @@ public machine resolve_index_segment(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_selectors.rs::entry_value_of_selector lines 362-380.
 public machine entry_value_of_selector(
     row: EntrySelectorRow
 ) -> u64 {
-    match row.producer_is_op && row.is_read_leaf && !row.root_ever_written && row.has_interned_entry {
+    transition row.producer_is_op && row.is_read_leaf && !row.root_ever_written && row.has_interned_entry {
         true -> row.entry_value_id,
         false -> NO_ID
     }

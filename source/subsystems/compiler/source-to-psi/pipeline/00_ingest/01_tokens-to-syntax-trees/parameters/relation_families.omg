@@ -39,16 +39,17 @@ public machine relation_family_signature(
         first: u32,
         remaining: u64
     ) -> Result
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = current.arena_index as u64;
         let count: u32 = page.used.parameters;
-        transition remaining > 0 && slot > 0 && slot <= (page.used.types as u64) && slot <= page.types.length && first <= count {
+        let outcome: Result = match remaining > 0 && slot > 0 && slot <= (page.used.types as u64) && slot <= page.types.length && first <= count {
             false -> Result::Incomplete,
             true -> {
-                transition |math|::math_types_get(page, slot - 1) {
+                match |math|::math_types_get(page, slot - 1) {
                     |math|::TypeNode::Application { .. } -> Result::Refused { issue: Issue::ResultSort },
                     |math|::TypeNode::Ordinary { reference } -> {
-                        transition count == first {
+                        match count == first {
                             true -> Result::Refused { issue: Issue::NoDomain },
                             false ->
                                 Result::Parsed {
@@ -61,7 +62,7 @@ public machine relation_family_signature(
                     },
                     |math|::TypeNode::Arrow { binder, domain, codomain } -> {
                         let index: u64 = domain.arena_index as u64;
-                        transition {
+                        match {
                             index == 0 || index >(page.used.types as u64) || index > page.types.length -> Result::Incomplete,
                             !(|math|::math_types_get(page, index - 1) in |math|::TypeNode::Ordinary) -> Result::Refused { issue: Issue::Domain },
                             (count as u64) >= page.parameters.length -> Result::Incomplete,
@@ -70,7 +71,7 @@ public machine relation_family_signature(
                                     true -> positional_name(source, names, name, (count - first) as u64),
                                     false -> binder
                                 };
-                                transition member.kind == |identifiers|::IDENT_KIND_MISSING {
+                                match member.kind == |identifiers|::IDENT_KIND_MISSING {
                                     true -> Result::Incomplete,
                                     false -> {
                                         |math|::math_parameters_set(page, count as u64, |math|::Parameter { name: member, erased: false, annotation: domain });
@@ -83,7 +84,8 @@ public machine relation_family_signature(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

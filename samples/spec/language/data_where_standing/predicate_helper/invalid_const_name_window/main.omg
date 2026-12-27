@@ -46,11 +46,11 @@ machine compute<const COUNTER: Counter>(
 
 machine main()
     crashes? Trap {
-    transition NAMED_COUNTER.before == 17 && NAMED_COUNTER.after == 53 && LOW_COUNTER.before == 17 && LOW_COUNTER.after == 53 && compute::<NAMED_COUNTER>() == 130
+    match NAMED_COUNTER.before == 17 && NAMED_COUNTER.after == 53 && LOW_COUNTER.before == 17 && LOW_COUNTER.after == 53 && compute::<NAMED_COUNTER>() == 130
             && compute::<LOW_COUNTER>() == -2147483578 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

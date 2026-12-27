@@ -53,7 +53,7 @@ public machine progress(
         true -> 1,
         false -> declaration.ranking_subjects.count as u64
     };
-    transition {
+    match {
         !declaration.terminates_guarantee -> {
             store_progress(
                 program,
@@ -71,7 +71,7 @@ public machine progress(
         start > 4294967294u64 || count > 4294967294u64 - start ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start as u64, declaration.span.span.end as u64, 0),
         _ -> {
-            transition bind(tables, resolved, typed, prepared, declaration, program, first_local, 0, count) {
+            match bind(tables, resolved, typed, prepared, declaration, program, first_local, 0, count) {
                 false ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start as u64, declaration.span.span.end as u64, 0),
                 true -> {
@@ -89,7 +89,7 @@ public machine progress(
                 }
             }
         }
-    }
+    };
 
     machine store_progress(
         program: @mutable |lpir|::LoweredProgram,
@@ -98,10 +98,10 @@ public machine progress(
     )
         reaches |vm|::OsPageMemory
     {
-        transition |lpir|::set_progress(program, slot, value) {
+        match |lpir|::set_progress(program, slot, value) {
             true -> {},
             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
-        }
+        };
     }
 
     machine bind(
@@ -118,16 +118,17 @@ public machine progress(
         requires index <= count
         terminates by count - index
     {
-        transition index < count {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let row: |lpir|::RankingComponent = component(tables, resolved, typed, prepared, declaration, program, first_local, index);
-                transition |lpir|::append_rank_component(program, row) {
+                match |lpir|::append_rank_component(program, row) {
                     false -> false,
                     true -> bind(tables, resolved, typed, prepared, declaration, program, first_local, index + 1, count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -141,7 +142,7 @@ machine component(
     first_local: u32,
     index_in_rank: u64
 ) -> |lpir|::RankingComponent {
-    transition {
+    let outcome: |lpir|::RankingComponent = match {
         // Only the explicit BoundedDistance view consumes a pair as one distance.
         declaration.ranking_subjects.count == 2 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0 -> {
             let first: u64 = declaration.ranking_subjects.start.arena_index as u64;
@@ -179,7 +180,7 @@ machine component(
                         _ -> id
                     }
             };
-            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(
+            match index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(
                     @tables.expressions,
                     index - 1
                 ) in |exprs|::ExpressionNode::Name {
@@ -190,14 +191,15 @@ machine component(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine integer_literal_u64(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle
     ) -> u64 {
         let id: u64 = handle.arena_index as u64;
-        match id > 0 && id <= tables.expressions.nodes.length {
+        let outcome: u64 = match id > 0 && id <= tables.expressions.nodes.length {
             false -> 0u64,
             true ->
                 match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
@@ -211,7 +213,8 @@ machine component(
                         },
                     _ -> 0u64
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_offset(
@@ -219,7 +222,7 @@ machine component(
         root_id: u64
     ) -> OffsetSplit {
         let slot: u64 = root_id -| 1u64;
-        transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
+        let outcome: OffsetSplit = match root_id == 0u64 || slot >= tables.expressions.nodes.length {
             true -> OffsetSplit { inner_id: root_id, offset_val: 0u64 },
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -243,7 +246,8 @@ machine component(
                         },
                     _ -> OffsetSplit { inner_id: root_id, offset_val: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_scale(
@@ -251,7 +255,7 @@ machine component(
         root_id: u64
     ) -> ScaleSplit {
         let slot: u64 = root_id -| 1u64;
-        transition root_id == 0u64 || slot >= tables.expressions.nodes.length {
+        let outcome: ScaleSplit = match root_id == 0u64 || slot >= tables.expressions.nodes.length {
             true -> ScaleSplit { inner_id: root_id, scale_val: 1u64 },
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -275,7 +279,8 @@ machine component(
                         },
                     _ -> ScaleSplit { inner_id: root_id, scale_val: 1u64 }
                 }
-        }
+        };
+        outcome
     }
 
     machine name_local(
@@ -287,14 +292,15 @@ machine component(
         node_id: u64
     ) -> u32 {
         let slot: u64 = node_id -| 1u64;
-        transition node_id > 0u64 && slot < resolved.expr_syms.length && slot < tables.expressions.nodes.length {
+        let outcome: u32 = match node_id > 0u64 && slot < resolved.expr_syms.length && slot < tables.expressions.nodes.length {
             false -> 0u32,
             true ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name {
                     true -> |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, |rside|::expr_syms_get(resolved, slot)),
                     false -> 0u32
                 }
-        }
+        };
+        outcome
     }
 
     machine affine_difference_progress(
@@ -310,7 +316,7 @@ machine component(
         let offset: OffsetSplit = unwrap_offset(tables, root_id);
         let scl: ScaleSplit = unwrap_scale(tables, offset.inner_id);
         let diff_slot: u64 = scl.inner_id -| 1u64;
-        transition scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
+        let outcome: |lpir|::RankingComponent = match scl.inner_id == 0u64 || diff_slot >= tables.expressions.nodes.length {
             true -> |lpir|::RankingComponent { .. },
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, diff_slot) {
@@ -343,7 +349,8 @@ machine component(
                         },
                     _ -> |lpir|::RankingComponent { .. }
                 }
-        }
+        };
+        outcome
     }
 
     machine distance_progress(
@@ -421,7 +428,7 @@ machine component(
             lit_limit != 0u64 -> lit_limit,
             _ -> const_natural_u64(resolved, prepared, upper)
         };
-        match (upper_local != 0u32 || limit != 0) && cursor_local != 0u32 && upper_local != cursor_local {
+        transition (upper_local != 0u32 || limit != 0) && cursor_local != 0u32 && upper_local != cursor_local {
             true ->
                 |lpir|::RankingComponent {
                     rank_local: cursor_local,
@@ -479,7 +486,7 @@ machine natural_literal_at_most(
     maximum: u64
 ) -> bool8 {
     let id: u64 = handle.arena_index as u64;
-    match id > 0 && id <= tables.expressions.nodes.length {
+    let outcome: bool8 = match id > 0 && id <= tables.expressions.nodes.length {
         false -> false,
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
@@ -493,7 +500,8 @@ machine natural_literal_at_most(
                     ).value.magnitude <= maximum,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // The standalone driver supplies the same bundled Nat views as the Rust
@@ -509,13 +517,13 @@ machine standalone_view(
 ) -> u32 {
     let first: u64 = path.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
-    transition {
+    let outcome: u32 = match {
         generation == 0 || path.start.generation != generation || path.count != 2 || first == 0 || first >= tables.expressions.path_members.length || first >= tables.expressions.path_count as u64 ->
             0,
         _ -> {
             let head: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first - 1);
             let leaf: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, first);
-            transition head.source_gen == generation && leaf.source_gen == generation {
+            match head.source_gen == generation && leaf.source_gen == generation {
                 false -> 0,
                 true -> {
                     mutable scratch: |ids|::IdentifierTextArena;
@@ -529,7 +537,7 @@ machine standalone_view(
                     let span: |rel|::SyntaxSpan = joined.source_span.span;
                     let start: u64 = joined.owned_start as u64;
                     let length: u64 = joined.owned_len as u64;
-                    transition {
+                    match {
                         joined.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
                             supplied(|spelling_pool|::spelling(source, span.start as u64, span.end as u64), qualified, resolved, owner),
                         joined.kind == |ids|::IDENT_KIND_OWNED && start <= scratch.owned_len && scratch.owned_len <= scratch.owned_bytes.length && length <= scratch.owned_len - start && start + length <= scratch.owned_bytes.length ->
@@ -539,7 +547,8 @@ machine standalone_view(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine supplied(
         spelling: @[u8],
@@ -548,20 +557,21 @@ machine standalone_view(
         owner: u32
     ) -> u32 {
         let name: u32 = |rside|::lookup_name_id(@resolved.names, spelling);
-        transition {
+        let outcome: u32 = match {
             name == 0 || |rside|::lexical_candidate(resolved, owner, name, |rside|::NS_VALUE) != |rside|::SYMBOL_NONE -> 0,
             !resolved.has_file_selection && qualified && spelling.length > 7 && |spelling_bytes|::policy_bytes_eq(@spelling[..7], "|nat|::") ->
                 natural(@spelling[7..]),
             spelling.length > 0 && spelling[0] == 124u8 -> 0,
             _ -> natural(spelling)
-        }
+        };
+        outcome
     }
 
     machine natural(
         path: @[u8]
     ) -> u32 {
         let supply: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(|core_files|::BF_CORE_NAT, path);
-        match supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
+        transition supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
             true -> |catalog|::ranking_view_from_canonical_path(path),
             false -> |catalog|::RANKING_VIEW_NULL
         }
@@ -581,7 +591,7 @@ public machine refusal(
 ) -> u8
     reaches |vm|::OsPageMemory
 {
-    transition owner > 0 && owner <= 4294967295 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
+    let outcome: u8 = match owner > 0 && owner <= 4294967295 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
         false -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         true -> {
             let rank: |tside|::RankingExpressionCustody = |tside|::ranking_expression_custody_get(typed, owner - 1);
@@ -604,7 +614,7 @@ public machine refusal(
                 _ -> |catalog|::RANKING_VIEW_NULL
             };
             let first: u64 = rank.subjects.start.arena_index as u64;
-            transition {
+            match {
                 generation == 0 || !same_span(rank.subjects, declaration.ranking_subjects, generation) || !same_span(rank.view_arguments, declaration.ranking_view_arguments, generation) ->
                     |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 bounds.arena_index != declaration.ranking_range.arena_index || (bounds.arena_index != 0 && (bounds.generation != generation || declaration.ranking_range.generation != generation)) ->
@@ -619,12 +629,12 @@ public machine refusal(
                 _ -> {
                     let subject: Operand = operand(tables, typed, first);
                     let kind: u8 = |tside|::type_kind(@typed.pool, subject.ty);
-                    transition {
+                    match {
                         subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                         !admits(@typed.pool, subject.ty, kind, selected, view, written, bounds.arena_index != 0) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                         _ -> {
                             let error: u8 = check_input(tables, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
-                            transition error == |lpir|::LOWER_REFUSAL_NONE {
+                            match error == |lpir|::LOWER_REFUSAL_NONE {
                                 true -> range_refusal(tables, typed, prepared, bounds, subject.ty, kind),
                                 false -> error
                             }
@@ -633,7 +643,8 @@ public machine refusal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Typing selects a default view only for a single subject. With no
@@ -648,23 +659,24 @@ machine tuple_inputs(
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: u8 = match remaining == 0 {
         true -> |lpir|::LOWER_REFUSAL_NONE,
         false -> {
             let subject: Operand = operand(tables, typed, at);
-            transition {
+            match {
                 subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 !catalog_natural(@typed.pool, subject.ty) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 _ -> {
                     let error: u8 = check_input(tables, typed, prepared, subject.handle, subject.ty, InputRole::Subject);
-                    transition error == |lpir|::LOWER_REFUSAL_NONE {
+                    match error == |lpir|::LOWER_REFUSAL_NONE {
                         false -> error,
                         true -> tuple_inputs(tables, typed, prepared, at +| 1, remaining - 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_span(
@@ -691,13 +703,13 @@ machine catalog_view(
         |rside|::RankingViewSelection::Declaration { symbol } -> symbol == target,
         _ -> false
     };
-    transition selected && target <= resolved.symbol_count && id > 0 && id <= resolved.natural_ranking_view.length && id <= typed.sym_types.length {
+    let outcome: u32 = match selected && target <= resolved.symbol_count && id > 0 && id <= resolved.natural_ranking_view.length && id <= typed.sym_types.length {
         false -> |catalog|::RANKING_VIEW_NULL,
         true -> {
             let row: |catalog|::RankingViewCatalogRow = |catalog|::ranking_view_catalog_row(|rside|::natural_ranking_view_get(resolved, id - 1));
             let signature: u32 = |tside|::sym_types_get(typed, id - 1);
             let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-            transition {
+            match {
                 !row.valid || |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_MACHINE || !|pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_BODYLESS) ->
                     |catalog|::RANKING_VIEW_NULL,
                 |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE || (|tside|::type_data_b(@typed.pool, signature) as u64) != row.subject_count || |tside|::type_data_c(@typed.pool, signature) != |tside|::TYPE_U64 ->
@@ -706,7 +718,8 @@ machine catalog_view(
                 _ -> |catalog|::RANKING_VIEW_NULL
             }
         }
-    }
+    };
+    outcome
 
     machine plain_parameters(
         pool: @|tside|::TypePool,
@@ -715,12 +728,13 @@ machine catalog_view(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             at < (pool.args_count as u64) && at < pool.args.length && |tside|::pool_args_get(pool, at) == |tside|::TYPE_U64 ->
                 plain_parameters(pool, at + 1, remaining - 1),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -735,18 +749,18 @@ machine operand(
     typed: @|tside|::TypedSyntaxSideTable,
     at: u64
 ) -> Operand {
-    transition at > 0 && at <= (tables.expressions.handle_count as u64) && at <= tables.expressions.expression_handles.length {
+    let outcome: Operand = match at > 0 && at <= (tables.expressions.handle_count as u64) && at <= tables.expressions.expression_handles.length {
         false -> Operand { .. },
         true -> {
             let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, at - 1);
             let index: u64 = handle.arena_index as u64;
-            transition handle.generation == tables.text.sources[0].generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
+            match handle.generation == tables.text.sources[0].generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
                     && index <= typed.expr_types.length {
                 false -> Operand { .. },
                 true -> {
                     let ty: u32 = |tside|::runtime_carrier(typed, |tside|::reference_carrier(@typed.pool, |tside|::expr_types_get(typed, index - 1)));
                     let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                    transition {
+                    match {
                         kind == 0 || kind == |tside|::TY_KIND_REFERENCE -> Operand { .. },
                         _ ->
                             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
@@ -765,7 +779,8 @@ machine operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only an unsuffixed integer takes its peer's carrier. If neither operand
@@ -788,23 +803,24 @@ machine distance(
         |rankings|::CTX_CATALOG_U64 -> |tside|::TYPE_U64,
         _ -> lower.ty
     };
-    transition {
+    let outcome: u8 = match {
         lower.ty == |tside|::TYPE_NONE || upper.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         !catalog_natural(@typed.pool, ty) || (plan.upper_context != |rankings|::CTX_FROM_LOWER && upper.ty != ty) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
         _ -> {
             let error: u8 = check_input(tables, typed, prepared, lower.handle, ty, InputRole::Referent);
-            transition error == |lpir|::LOWER_REFUSAL_NONE {
+            match error == |lpir|::LOWER_REFUSAL_NONE {
                 false -> error,
                 true -> {
                     let upper_error: u8 = check_input(tables, typed, prepared, upper.handle, ty, InputRole::Referent);
-                    transition upper_error == |lpir|::LOWER_REFUSAL_NONE {
+                    match upper_error == |lpir|::LOWER_REFUSAL_NONE {
                         true -> range_refusal(tables, typed, prepared, bounds, ty, |tside|::TY_KIND_INT),
                         false -> upper_error
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine catalog_natural(
@@ -833,21 +849,22 @@ machine range_refusal(
         true -> ty,
         false -> |tside|::TYPE_U64
     };
-    transition {
+    let outcome: u8 = match {
         index == 0 -> |lpir|::LOWER_REFUSAL_NONE,
         index > tables.expressions.count || index > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Range { expression } -> {
                     let lower: u8 = check_input(tables, typed, prepared, expression.start, result, InputRole::Operand);
-                    transition lower == |lpir|::LOWER_REFUSAL_NONE {
+                    match lower == |lpir|::LOWER_REFUSAL_NONE {
                         true -> check_input(tables, typed, prepared, expression.end, result, InputRole::Operand),
                         false -> lower
                     }
                 },
                 _ -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
             }
-    }
+    };
+    outcome
 }
 
 // lower/ranking.rs::rank_expression. Inspect one expression at a time.
@@ -883,7 +900,7 @@ machine inspect(
     let index: u64 = item.handle.arena_index as u64;
     let invalid: Step = Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. };
     let unsupported: Step = Step { error: |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, .. };
-    transition {
+    let outcome: Step = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length || item.handle.generation != tables.text.sources[0].generation ->
             invalid,
         _ -> {
@@ -893,7 +910,7 @@ machine inspect(
                 !(role in InputRole::Operand) -> |tside|::reference_carrier(@typed.pool, actual),
                 _ -> actual
             };
-            transition {
+            match {
                 ty == |tside|::TYPE_NONE || index > typed.call_targets.length -> invalid,
                 |tside|::call_targets_get(typed, index - 1) != 0 -> unsupported,
                 !(role in InputRole::CastSource) && ty != item.expected -> unsupported,
@@ -914,7 +931,7 @@ machine inspect(
                                 || expression.operator in |exprs|::BinaryOperator::Multiply;
                             let exact: bool8 = expression.policy == |numeric|::ARITH_EXACT;
                             let total: bool8 = expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_WRAPPING;
-                            transition {
+                            match {
                                 !arithmetic || expression.negation || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> unsupported,
                                 !exact && (!total || |tside|::type_data_b(@typed.pool, ty) == 0) -> unsupported,
                                 // Anonymous calculations land as a whole. Their
@@ -978,7 +995,8 @@ machine inspect(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A field read is pure only if the entire receiver is a place. In
@@ -993,11 +1011,11 @@ machine place_refusal(
     terminates by limit
 {
     let id: u64 = handle.arena_index as u64;
-    transition id == 0 || id > limit || id > tables.expressions.nodes.length || id > typed.expr_types.length || id > typed.call_targets.length
+    let outcome: u8 = match id == 0 || id > limit || id > tables.expressions.nodes.length || id > typed.expr_types.length || id > typed.call_targets.length
             || handle.generation != tables.text.sources[0].generation {
         true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         false -> {
-            transition |tside|::call_targets_get(typed, id - 1) != 0 {
+            match |tside|::call_targets_get(typed, id - 1) != 0 {
                 true -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
@@ -1013,12 +1031,12 @@ machine place_refusal(
                                 false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
                             },
                         |exprs|::ExpressionNode::Member { slot } -> {
-                            transition (slot as u64) >= tables.expressions.member_expressions.length || id > typed.member_fields.length {
+                            match (slot as u64) >= tables.expressions.member_expressions.length || id > typed.member_fields.length {
                                 true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                                 false -> {
                                     let receiver: |rel|::PageHandle = |exprs|::member_at(@tables.expressions, slot).receiver;
                                     let base: u64 = receiver.arena_index as u64;
-                                    transition base == 0 || base >= id || base > typed.expr_types.length {
+                                    match base == 0 || base >= id || base > typed.expr_types.length {
                                         true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                                         false ->
                                             match |tside|::member_fields_get(typed, id - 1) != 0 || length_member(typed, id - 1, base - 1) {
@@ -1051,7 +1069,8 @@ machine place_refusal(
                     }
             }
         }
-    }
+    };
+    outcome
 
     // The compact progress row has no execution site for a runtime index
     // obligation. Admit a fixed-array read only when its bound is known here.
@@ -1063,7 +1082,7 @@ machine place_refusal(
     ) -> bool8 {
         let base: u64 = expression.collection.arena_index as u64;
         let index: u64 = expression.index.arena_index as u64;
-        transition base == 0 || base > slot || index == 0 || index > slot || expression.index.generation != tables.text.sources[0].generation
+        let outcome: bool8 = match base == 0 || base > slot || index == 0 || index > slot || expression.index.generation != tables.text.sources[0].generation
                 || index > tables.expressions.nodes.length || index > typed.call_targets.length || slot >= typed.expr_types.length {
             true -> false,
             false -> {
@@ -1082,7 +1101,8 @@ machine place_refusal(
                     extent - 1
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine length_member(
@@ -1104,11 +1124,11 @@ machine folded(
     index: u64,
     ty: u32
 ) -> Step {
-    transition index > 0 && index <= prepared.expr_const.length {
+    let outcome: Step = match index > 0 && index <= prepared.expr_const.length {
         false -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
         true -> {
             let value: |pside|::ConstValue = |pside|::expr_const_get(prepared, index - 1);
-            transition {
+            match {
                 value.kind != |pside|::CONST_INT && value.kind != |pside|::CONST_UINT -> Step { error: |lpir|::LOWER_REFUSAL_INVALID_HANDLE, .. },
                 _ -> {
                     let literal: |numbers|::IntegerLiteral = match value.kind == |pside|::CONST_INT {
@@ -1122,7 +1142,8 @@ machine folded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fits(
@@ -1136,7 +1157,7 @@ machine fits(
         false -> |carrier|::SIGN_UNSIGNED
     };
     let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
-    match {
+    let outcome: bool8 = match {
         value.is_large -> false,
         width == 0 -> !value.negative || sign == |carrier|::SIGN_SIGNED,
         !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
@@ -1144,7 +1165,8 @@ machine fits(
             let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
             signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
         }
-    }
+    };
+    outcome
 }
 
 // Only computed inputs need a stack. Save the right siblings while
@@ -1163,7 +1185,7 @@ machine visit_pending(
 ) -> u8
     terminates by remaining
 {
-    transition {
+    let outcome: u8 = match {
         remaining == 0 || depth > pending.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         step.error != |lpir|::LOWER_REFUSAL_NONE || (step.children == 0 && depth == 0) -> step.error,
         step.children == 0 && depth > 0 -> {
@@ -1180,7 +1202,8 @@ machine visit_pending(
             visit_pending(tables, typed, prepared, next, pending, depth + 1, remaining - 1)
         },
         _ -> PENDING_STACK_FULL
-    }
+    };
+    outcome
 }
 
 // Allocate exact-sized `budget` rows instead of probing ~1.5 MiB on stack.
@@ -1195,10 +1218,10 @@ machine check_input_large(
     reaches |vm|::OsPageMemory
     terminates by enter as u64
 {
-    transition enter > 1u8 {
+    let outcome: u8 = match enter > 1u8 {
         true -> check_input_large(tables, typed, prepared, root, budget, enter - 1u8),
         false -> {
-            transition budget == 0u64 {
+            match budget == 0u64 {
                 true -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
                 false ->
                     match |dyn|::allocate_zeroed::<Pending>(budget) {
@@ -1215,7 +1238,8 @@ machine check_input_large(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_input(
@@ -1229,18 +1253,19 @@ machine check_input(
     reaches |vm|::OsPageMemory
 {
     let root: Step = inspect(tables, typed, prepared, Pending { handle: handle, expected: expected }, role);
-    transition {
+    let outcome: u8 = match {
         root.children == 0 -> root.error,
         tables.expressions.count > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             mutable pending: [Pending; SMALL_PENDING_DEPTH];
             let status: u8 = visit_pending(tables, typed, prepared, root, @mutable pending[..], 0, tables.expressions.count);
-            transition status == PENDING_STACK_FULL {
+            match status == PENDING_STACK_FULL {
                 true -> check_input_large(tables, typed, prepared, root, tables.expressions.count, 1u8),
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admits(
@@ -1257,7 +1282,7 @@ machine admits(
         |rankings|::WIDTH_BITS,
         |tside|::type_data_b(pool, ty) as u64
     ));
-    match view {
+    let outcome: bool8 = match view {
         |rside|::RankingViewSelection::Unresolved -> !written && bounded && integer,
         |rside|::RankingViewSelection::Builtin { view_id } ->
             written && ((view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection) || (view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING
@@ -1266,5 +1291,6 @@ machine admits(
             !written && ((view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING && integer && |tside|::type_data_a(pool, ty) == 0) || (view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH
                 && collection)),
         |rside|::RankingViewSelection::Declaration { symbol } -> written && supplied == |catalog|::RANKING_VIEW_NAT_DESCENDING && catalog_natural(pool, ty)
-    }
+    };
+    outcome
 }

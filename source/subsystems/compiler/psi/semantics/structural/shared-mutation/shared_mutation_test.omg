@@ -10,7 +10,8 @@ public trait PsiSemanticsSharedMutationTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine expect(
 
 public machine shared_mutation_lattice_promotion_and_cycle_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // T1: PrimitiveScalar -> None
     // T2: AtomicCell -> Inline
     // T3: Record { scalar, T2 } -> Inline
@@ -177,7 +179,8 @@ public machine shared_mutation_lattice_promotion_and_cycle_test()
 
 public machine inline_carriers_declaration_and_validation_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|ic|::InlineCarrierTypeRow; 2];
     types[0u64] = |ic|::InlineCarrierTypeRow {
         type_id: 10u32,
@@ -273,7 +276,8 @@ public machine inline_carriers_declaration_and_validation_test()
 
 public machine decoded_record_requirements_sort_and_eval_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Requirement: field(1) < field(2)
     mutable reqs: [|dr|::DecodedRequirementRow; 1];
     reqs[0u64] = |dr|::DecodedRequirementRow {
@@ -347,7 +351,8 @@ public machine decoded_record_requirements_sort_and_eval_test()
 
 public machine test_decoded_literals_inline_carriers_and_mutation()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // decoded_record: satisfied vs violated requirement
     mutable reqs: [|dr|::DecodedRequirementRow; 1];
     reqs[0u64] = |dr|::DecodedRequirementRow {
@@ -449,14 +454,15 @@ machine fill_dirty_marks(
     mark_cursor: u64
 )
     requires mark_cursor <= marks.length
-    terminates by marks.length - mark_cursor {
-    transition mark_cursor == marks.length {
+    terminates by marks.length - mark_cursor
+{
+    match mark_cursor == marks.length {
         true -> {},
         false -> {
             marks[mark_cursor] = 4u8;
             fill_dirty_marks(marks, mark_cursor + 1u64)
         }
-    }
+    };
 }
 
 machine build_deep_mutation_chain(
@@ -471,8 +477,9 @@ machine build_deep_mutation_chain(
     requires current_type_id <= 10000u32
     requires chain_len <= types.length
     requires chain_len - 1u64 <= fields.length
-    terminates by chain_len - node_cursor {
-    transition node_cursor == chain_len {
+    terminates by chain_len - node_cursor
+{
+    match node_cursor == chain_len {
         true -> {},
         false -> {
             let next_type_id: u32 = current_type_id + 1u32;
@@ -503,17 +510,18 @@ machine build_deep_mutation_chain(
                     };
                 }
             };
-            transition next_type_id <= 10000u32 {
+            match next_type_id <= 10000u32 {
                 true -> build_deep_mutation_chain(types, fields, node_cursor + 1u64, next_type_id, chain_len),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine shared_mutation_unbounded_scratch_and_cycle_cache_soundness_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 160-node chain exceeds both legacy 32-frame depth and 128-type mark caps.
     mutable chain_types: [|sm|::SharedMutTypeRow; 161];
     mutable chain_fields: [|sm|::SharedMutFieldRow; 160];
@@ -630,7 +638,8 @@ public machine shared_mutation_unbounded_scratch_and_cycle_cache_soundness_test(
 
 public machine test_writable_element_view_and_atomic_bounded_integer_fields()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|sm|::SharedMutTypeRow; 6];
     types[0u64] = |sm|::SharedMutTypeRow {
         type_id: 1u32,
@@ -705,7 +714,8 @@ public machine test_writable_element_view_and_atomic_bounded_integer_fields()
 
 public machine decoded_full_width_requirements_test()
     satisfies PsiSemanticsSharedMutationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u128 = 1u128 <<% 127u64;
     let maximum: |dr|::DecodedInteger = |dr|::unsigned(high | (high - 1));
     let minimum: |dr|::DecodedInteger = |dr|::DecodedInteger { negative: true, magnitude: high };

@@ -16,7 +16,7 @@ public data OutBuf [copy] {
 public machine col(
     out_buffer: @OutBuf
 ) -> u64 {
-    match out_buffer.len >= out_buffer.line_start {
+    transition out_buffer.len >= out_buffer.line_start {
         true -> out_buffer.len - out_buffer.line_start,
         _ -> 0
     }
@@ -26,25 +26,27 @@ public machine last_byte(
     output_bytes: @[u8],
     out_buffer: @OutBuf
 ) -> u8 {
-    transition out_buffer.len > 0 && out_buffer.len - 1 < output_bytes.length {
+    let outcome: u8 = match out_buffer.len > 0 && out_buffer.len - 1 < output_bytes.length {
         true -> {
             output_bytes[out_buffer.len - 1]
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine ends_with_double_nl(
     output_bytes: @[u8],
     out_buffer: @OutBuf
 ) -> bool8 {
-    transition out_buffer.len >= 2 && out_buffer.len <= output_bytes.length {
+    let outcome: bool8 = match out_buffer.len >= 2 && out_buffer.len <= output_bytes.length {
         true -> {
             let remaining_count: u64 = out_buffer.len;
             output_bytes[remaining_count - 2] == 10 && output_bytes[remaining_count - 1] == 10
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine push_byte(
@@ -53,7 +55,7 @@ public machine push_byte(
     byte_value: u8
 ) {
     let current_length: u64 = out_buffer.len;
-    transition !out_buffer.overflow && current_length < output_bytes.length {
+    match !out_buffer.overflow && current_length < output_bytes.length {
         true -> {
             output_bytes[current_length] = byte_value;
             out_buffer.len = current_length + 1;
@@ -61,7 +63,7 @@ public machine push_byte(
         _ -> {
             out_buffer.overflow = true;
         }
-    }
+    };
 }
 
 public machine push_span(
@@ -72,7 +74,7 @@ public machine push_span(
     out_buffer: @mutable OutBuf
 ) {
     let dest_pos: u64 = out_buffer.len;
-    transition !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start && dest_pos <= output_bytes.length
+    match !out_buffer.overflow && start <= source_bytes.length && span_length <= source_bytes.length - start && dest_pos <= output_bytes.length
             && span_length <= output_bytes.length - dest_pos {
         true -> {
             copy_span_words(@source_bytes[start..start + span_length], @mutable output_bytes[dest_pos..dest_pos + span_length], span_length, 0u64);
@@ -81,7 +83,7 @@ public machine push_span(
         _ -> {
             out_buffer.overflow = true;
         }
-    }
+    };
 
     machine copy_span_words(
         source: @[u8],
@@ -90,8 +92,9 @@ public machine push_span(
         offset: u64
     )
         requires span_length <= source.length, span_length <= destination.length, offset <= span_length
-        terminates by span_length - offset {
-        transition {
+        terminates by span_length - offset
+    {
+        match {
             span_length - offset >= 8u64 -> {
                 let word: u64 = |byte_obs|::load_u64_le(source, offset);
                 |byte_obs|::store_u64_le(destination, offset, word);
@@ -107,7 +110,7 @@ public machine push_span(
                 copy_span_words(source, destination, span_length, offset + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -116,10 +119,10 @@ public machine push_newline(
     out_buffer: @mutable OutBuf
 ) {
     let initial_length: u64 = out_buffer.len;
-    transition !out_buffer.overflow && initial_length <= output_bytes.length {
+    match !out_buffer.overflow && initial_length <= output_bytes.length {
         true -> {
             let trimmed_len: u64 = trim_spaces(output_bytes, initial_length);
-            transition trimmed_len < output_bytes.length {
+            match trimmed_len < output_bytes.length {
                 true -> {
                     output_bytes[trimmed_len] = 10;
                     out_buffer.len = trimmed_len + 1;
@@ -133,14 +136,15 @@ public machine push_newline(
         _ -> {
             out_buffer.overflow = true;
         }
-    }
+    };
 
     machine trim_spaces(
         output_bytes: @[u8],
         remaining_count: u64
     ) -> u64
         requires remaining_count <= output_bytes.length
-        terminates by remaining_count {
+        terminates by remaining_count
+    {
         transition remaining_count > 0 && output_bytes[remaining_count - 1] == 32 {
             true -> trim_spaces(output_bytes, remaining_count - 1),
             _ -> remaining_count
@@ -154,7 +158,7 @@ public machine push_indent(
     indent: u64
 ) {
     let current_length: u64 = out_buffer.len;
-    transition !out_buffer.overflow && current_length <= output_bytes.length && indent <= output_bytes.length - current_length {
+    match !out_buffer.overflow && current_length <= output_bytes.length && indent <= output_bytes.length - current_length {
         true -> {
             fill_spaces(output_bytes, current_length, indent, 0);
             out_buffer.len = current_length + indent;
@@ -162,7 +166,7 @@ public machine push_indent(
         _ -> {
             out_buffer.overflow = true;
         }
-    }
+    };
 
     machine fill_spaces(
         output_bytes: @mutable [u8],
@@ -171,14 +175,15 @@ public machine push_indent(
         cursor_index: u64
     )
         requires cursor_index <= count, base <= output_bytes.length, count <= output_bytes.length - base
-        terminates by count - cursor_index {
-        transition cursor_index < count {
+        terminates by count - cursor_index
+    {
+        match cursor_index < count {
             true -> {
                 output_bytes[base + cursor_index] = 32;
                 fill_spaces(output_bytes, base, count, cursor_index + 1)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -187,7 +192,7 @@ public machine start_line(
     out_buffer: @mutable OutBuf,
     indent: u64
 ) {
-    transition !out_buffer.overflow {
+    match !out_buffer.overflow {
         true -> {
             match out_buffer.len > 0 && last_byte(output_bytes, out_buffer) != 10 {
                 true -> push_newline(output_bytes, out_buffer),
@@ -196,7 +201,7 @@ public machine start_line(
             push_indent(output_bytes, out_buffer, indent);
         },
         _ -> {}
-    }
+    };
 }
 
 public machine ensure_blank_line(
@@ -204,10 +209,10 @@ public machine ensure_blank_line(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition out_buffer.overflow || out_buffer.len == 0 || rules.max_blank_lines == 0 {
+    match out_buffer.overflow || out_buffer.len == 0 || rules.max_blank_lines == 0 {
         true -> {},
         _ -> {
-            transition out_buffer.len > output_bytes.length {
+            match out_buffer.len > output_bytes.length {
                 true -> {
                     out_buffer.overflow = true;
                 },
@@ -231,14 +236,14 @@ public machine ensure_blank_line(
                 }
             }
         }
-    }
+    };
 }
 
 public machine add_indent(
     indent: u64,
     delta: u64
 ) -> u64 {
-    match indent <= 1024 && delta <= 1024 {
+    transition indent <= 1024 && delta <= 1024 {
         true -> indent + delta,
         _ -> 1024
     }
@@ -247,7 +252,7 @@ public machine add_indent(
 public machine inc_idx(
     value: u64
 ) -> u64 {
-    match value < 4294967295u64 {
+    transition value < 4294967295u64 {
         true -> value + 1,
         _ -> value
     }
@@ -264,11 +269,11 @@ public machine emit_leading_comments_and_blank(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition token_index < tokens.length {
+    match token_index < tokens.length {
         true -> {
             let token_record: |stream|::CodeToken = tokens[token_index];
             let tok_blank: bool8 = (token_record.flags & |stream|::FLAG_BLANK_BEFORE) != 0;
-            transition token_record.leading_len > 0 {
+            match token_record.leading_len > 0 {
                 true -> {
                     emit_leading_comment_loop(
                         source_bytes,
@@ -296,7 +301,7 @@ public machine emit_leading_comments_and_blank(
             }
         },
         _ -> {}
-    }
+    };
 
     machine emit_leading_comment_loop(
         source_bytes: @[u8],
@@ -311,8 +316,9 @@ public machine emit_leading_comments_and_blank(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
+        terminates by item_count - comment_index
+    {
+        match comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
                 match (comment_index > 0 || allow_leading_blank) && comment_record.blank_line_before != 0 {
@@ -336,7 +342,7 @@ public machine emit_leading_comments_and_blank(
                 )
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -348,13 +354,13 @@ public machine emit_inline_comments_before(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition token_index < tokens.length {
+    match token_index < tokens.length {
         true -> {
             let token_record: |stream|::CodeToken = tokens[token_index];
             emit_inline_comment_loop(source_bytes, comments, token_record.inline_start as u64, token_record.inline_len as u64, 0, output_bytes, out_buffer)
         },
         _ -> {}
-    }
+    };
 
     machine emit_inline_comment_loop(
         source_bytes: @[u8],
@@ -366,8 +372,9 @@ public machine emit_inline_comments_before(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
+        terminates by item_count - comment_index
+    {
+        match comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let lb: u8 = last_byte(output_bytes, out_buffer);
                 let need_sp: bool8 = out_buffer.len > 0 && lb != 32 && lb != 10 && lb != 40 && lb != 91;
@@ -381,7 +388,7 @@ public machine emit_inline_comments_before(
                 emit_inline_comment_loop(source_bytes, comments, base, item_count, comment_index + 1, output_bytes, out_buffer)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -393,10 +400,10 @@ public machine emit_trailing_comment(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition token_index < tokens.length {
+    match token_index < tokens.length {
         true -> {
             let tid1: u32 = tokens[token_index].trailing_idx;
-            transition tid1 > 0 && ((tid1 - 1) as u64) < comments.length {
+            match tid1 > 0 && ((tid1 - 1) as u64) < comments.length {
                 true -> {
                     let comment_record: |stream|::Comment = comments[(tid1 - 1) as u64];
                     push_byte(output_bytes, out_buffer, 32);
@@ -406,7 +413,7 @@ public machine emit_trailing_comment(
             }
         },
         _ -> {}
-    }
+    };
 }
 
 public machine emit_eof_comments(
@@ -431,8 +438,9 @@ public machine emit_eof_comments(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index {
-        transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
+        terminates by item_count - comment_index
+    {
+        match comment_index < item_count && base <= comments.length && comment_index < comments.length - base && !out_buffer.overflow {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
                 match {
@@ -445,7 +453,7 @@ public machine emit_eof_comments(
                 emit_eof_comment_loop(source_bytes, comments, rules, base, item_count, comment_index + 1, output_bytes, out_buffer)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -457,50 +465,53 @@ public machine emit_token_text(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition token_index < tokens.length {
+    match token_index < tokens.length {
         true -> {
             emit_inline_comments_before(source_bytes, tokens, comments, token_index, output_bytes, out_buffer);
             let token_record: |stream|::CodeToken = tokens[token_index];
             push_span(source_bytes, token_record.start as u64, token_record.len as u64, output_bytes, out_buffer);
         },
         _ -> {}
-    }
+    };
 }
 
 public machine has_trailing(
     tokens: @[|stream|::CodeToken],
     token_index: u64
 ) -> bool8 {
-    transition token_index < tokens.length {
+    let outcome: bool8 = match token_index < tokens.length {
         true -> {
             tokens[token_index].trailing_idx != 0
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine has_leading(
     tokens: @[|stream|::CodeToken],
     token_index: u64
 ) -> bool8 {
-    transition token_index < tokens.length {
+    let outcome: bool8 = match token_index < tokens.length {
         true -> {
             tokens[token_index].leading_len > 0
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine has_inline(
     tokens: @[|stream|::CodeToken],
     token_index: u64
 ) -> bool8 {
-    transition token_index < tokens.length {
+    let outcome: bool8 = match token_index < tokens.length {
         true -> {
             tokens[token_index].inline_len > 0
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine emit_gap(
@@ -605,8 +616,9 @@ public machine format_inline_tokens(
         out_buffer: @mutable OutBuf
     )
         requires cursor_index <= end
-        terminates by end - cursor_index {
-        transition cursor_index < end && !out_buffer.overflow {
+        terminates by end - cursor_index
+    {
+        match cursor_index < end && !out_buffer.overflow {
             true -> {
                 emit_token_in_expr(
                     source_bytes,
@@ -639,7 +651,7 @@ public machine format_inline_tokens(
                 )
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -694,8 +706,9 @@ public machine emit_range_tokens(
         out_buffer: @mutable OutBuf
     ) -> u64
         requires cursor_index <= to_index
-        terminates by to_index - cursor_index {
-        transition cursor_index < to_index && !out_buffer.overflow {
+        terminates by to_index - cursor_index
+    {
+        let outcome: u64 = match cursor_index < to_index && !out_buffer.overflow {
             true -> {
                 emit_token_in_expr(
                     source_bytes,
@@ -728,7 +741,8 @@ public machine emit_range_tokens(
                 )
             },
             _ -> previous_token_plus_one
-        }
+        };
+        outcome
     }
 }
 
@@ -745,7 +759,7 @@ public machine emit_list_item_comma_and_trailing(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition comma1 > 0 {
+    match comma1 > 0 {
         true -> {
             let c_idx: u64 = comma1 - 1;
             let keep_comma: bool8 = !is_last || rules.trailing_comma != |rules_mod|::TRAILING_COMMA_NEVER;
@@ -786,7 +800,7 @@ public machine emit_list_item_comma_and_trailing(
                 _ -> {}
             };
         }
-    }
+    };
 }
 
 public machine emit_inline_list_items(
@@ -835,8 +849,9 @@ public machine emit_inline_list_items(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= item_count
-        terminates by item_count - token_index {
-        transition token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
+        terminates by item_count - token_index
+    {
+        match token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + token_index];
                 match token_index > 0 {
@@ -877,7 +892,7 @@ public machine emit_inline_list_items(
                 )
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -937,8 +952,9 @@ public machine emit_packed_array(
         out_buffer: @mutable OutBuf
     )
         requires item_index <= item_count
-        terminates by item_count - item_index {
-        transition item_index < item_count && base <= scratch.length && item_index < scratch.length - base && !out_buffer.overflow {
+        terminates by item_count - item_index
+    {
+        match item_index < item_count && base <= scratch.length && item_index < scratch.length - base && !out_buffer.overflow {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + item_index];
                 let item_start: u64 = current_item.start as u64;
@@ -991,7 +1007,7 @@ public machine emit_packed_array(
                 )
             },
             _ -> {}
-        }
+        };
     }
 
     // Room for the separating space, the item, and its comma when one follows.
@@ -1001,7 +1017,7 @@ public machine emit_packed_array(
         emits_comma: bool8,
         max_width: u64
     ) -> bool8 {
-        transition column < max_width {
+        let outcome: bool8 = match column < max_width {
             true -> {
                 let width_after_space: u64 = max_width - column - 1;
                 match emits_comma {
@@ -1010,7 +1026,8 @@ public machine emit_packed_array(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1033,7 +1050,8 @@ public machine redundant_import_alias_start(
         tokens: @[|stream|::CodeToken],
         semi: u64
     ) -> u64
-        requires semi >= 6, semi < tokens.length {
+        requires semi >= 6, semi < tokens.length
+    {
         let alias_idx: u64 = semi - 1;
         let as_idx: u64 = semi - 2;
         let omg_idx: u64 = semi - 3;
@@ -1057,7 +1075,7 @@ public machine redundant_import_alias_start(
             tokens[alias_idx].start as u64,
             tokens[alias_idx].len as u64
         );
-        match same_name && as_idx < 4294967294u64 {
+        transition same_name && as_idx < 4294967294u64 {
             true -> as_idx + 1,
             _ -> 0
         }
@@ -1107,8 +1125,9 @@ public machine format_use_item(
         out_buffer: @mutable OutBuf
     )
         requires cursor_index <= item_end
-        terminates by item_end - cursor_index {
-        transition cursor_index < item_end && !out_buffer.overflow {
+        terminates by item_end - cursor_index
+    {
+        match cursor_index < item_end && !out_buffer.overflow {
             true -> {
                 let skipped: bool8 = skip_as1 > 0 && (cursor_index == skip_as1 - 1 || cursor_index == skip_as1);
                 let b1: bool8 = match cursor_index > start && has_trailing(tokens, cursor_index - 1) {
@@ -1125,7 +1144,7 @@ public machine format_use_item(
                     },
                     _ -> b1
                 };
-                transition skipped {
+                match skipped {
                     true -> {
                         let third_byte: bool8 = match has_inline(tokens, cursor_index) {
                             true -> {
@@ -1206,7 +1225,7 @@ public machine format_use_item(
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1225,10 +1244,10 @@ public machine format_clause(
 ) {
     let flat_w: u64 = |scan_mod|::measure_inline_width(source_bytes, tokens, token_count, comments, generic_close, start, end);
     let has_c: bool8 = |scan_mod|::range_has_internal_comments(tokens, start, end);
-    transition !has_c && indent <= rules.max_width && flat_w <= rules.max_width - indent {
+    match !has_c && indent <= rules.max_width && flat_w <= rules.max_width - indent {
         true -> format_inline_tokens(source_bytes, tokens, token_count, comments, generic_close, rules, start, end, indent, output_bytes, out_buffer),
         _ -> {
-            transition start < end {
+            match start < end {
                 true ->
                     wrap_loop(
                         source_bytes,
@@ -1251,7 +1270,7 @@ public machine format_clause(
                 _ -> {}
             }
         }
-    }
+    };
 
     machine wrap_loop(
         source_bytes: @[u8],
@@ -1272,12 +1291,13 @@ public machine format_clause(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= end
-        terminates by end - token_index {
-        transition token_index < end && !out_buffer.overflow {
+        terminates by end - token_index
+    {
+        match token_index < end && !out_buffer.overflow {
             true -> {
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, token_index);
                 let at_top: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                transition at_top && token_index > start && (token_kind == |stream|::FK_AMP2 || token_kind == |stream|::FK_PIPE2) {
+                match at_top && token_index > start && (token_kind == |stream|::FK_AMP2 || token_kind == |stream|::FK_PIPE2) {
                     true -> {
                         match previous_token_plus_one > 0 {
                             true -> emit_trailing_comment(source_bytes, tokens, comments, previous_token_plus_one - 1, output_bytes, out_buffer),
@@ -1357,7 +1377,7 @@ public machine format_clause(
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1377,7 +1397,7 @@ public machine emit_header_clauses(
     output_bytes: @mutable [u8],
     out_buffer: @mutable OutBuf
 ) {
-    transition clauses.ok {
+    match clauses.ok {
         false -> {
             out_buffer.overflow = true;
         },
@@ -1402,7 +1422,7 @@ public machine emit_header_clauses(
                 out_buffer
             )
         }
-    }
+    };
 }
 
 machine emit_clauses_loop(
@@ -1421,8 +1441,9 @@ machine emit_clauses_loop(
     out_buffer: @mutable OutBuf
 )
     requires clause_index <= clause_count
-    terminates by clause_count - clause_index {
-    transition clause_index < clause_count && base <= scratch.length && clause_index < scratch.length - base && !out_buffer.overflow {
+    terminates by clause_count - clause_index
+{
+    match clause_index < clause_count && base <= scratch.length && clause_index < scratch.length - base && !out_buffer.overflow {
         true -> {
             let current_item: |scan_mod|::ListItem = scratch[base + clause_index];
             let clause_start: u64 = current_item.start as u64;
@@ -1451,7 +1472,7 @@ machine emit_clauses_loop(
             )
         },
         _ -> {}
-    }
+    };
 }
 
 // The token before a brace or semicolon is the end of the whole header,
@@ -1509,7 +1530,7 @@ public machine format_machine_params(
         _ -> {}
     };
     let has_int: bool8 = has_trailing(tokens, lparen) || has_leading(tokens, rparen) || has_inline(tokens, rparen);
-    transition items.len == 0 && !has_int {
+    match items.len == 0 && !has_int {
         true -> {
             $scratch_top = saved_top;
             match has_return && rules.break_empty_params_before_return {
@@ -1550,7 +1571,7 @@ public machine format_machine_params(
             emit_token_text(source_bytes, tokens, comments, rparen, output_bytes, out_buffer);
             $scratch_top = saved_top;
         }
-    }
+    };
 
     machine emit_params_loop(
         source_bytes: @[u8],
@@ -1568,8 +1589,9 @@ public machine format_machine_params(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= item_count
-        terminates by item_count - token_index {
-        transition token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
+        terminates by item_count - token_index
+    {
+        match token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + token_index];
                 let ps: u64 = current_item.start as u64;
@@ -1609,7 +1631,7 @@ public machine format_machine_params(
                 )
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1630,7 +1652,8 @@ public machine format_assembly_instruction(
     out_buffer: @mutable OutBuf
 ) -> u64
     requires instruction_start < body_end
-    ensures result > instruction_start && result <= body_end {
+    ensures result > instruction_start && result <= body_end
+{
     let after_semicolon: u64 = |scan_mod|::find_top_level(tokens, delim_match, instruction_start, body_end, |stream|::FK_SEMI);
     let instruction_end: u64 = match after_semicolon > instruction_start && after_semicolon <= body_end {
         true -> after_semicolon,
@@ -1675,15 +1698,17 @@ public machine range_has_ident(
         name: @[u8]
     ) -> bool8
         requires cursor_index <= to_index
-        terminates by to_index - cursor_index {
-        transition cursor_index < to_index {
+        terminates by to_index - cursor_index
+    {
+        let outcome: bool8 = match cursor_index < to_index {
             true ->
                 match |scan_mod|::is_ident(source_bytes, tokens, cursor_index, name) {
                     true -> true,
                     _ -> scan_range_for_ident_loop(source_bytes, tokens, cursor_index + 1, to_index, name)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1691,10 +1716,11 @@ public machine first_item_has_comma(
     scratch: @[|scan_mod|::ListItem],
     base: u64
 ) -> bool8 {
-    transition base < scratch.length {
+    let outcome: bool8 = match base < scratch.length {
         true -> {
             scratch[base].comma != 0
         },
         _ -> false
-    }
+    };
+    outcome
 }

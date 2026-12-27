@@ -885,8 +885,9 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
 
     let parsed = crate::tests::parse_source(
         "machine choose() {
-            transition (first(), match nested() { _ -> second() }, third(), fourth(), fifth()) {
-                (a, b, c, d, e) if ready() -> {},
+            let second: u32 = match nested() { _ -> next() };
+            transition (first, second, third, fourth, fifth) {
+                (a, b, c, d, e) if ready -> {},
                 (v, w, x, y, z) -> {}
             }
         }",
@@ -894,7 +895,7 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
     let machine = crate::tests::root_machine(&parsed, "machine root item");
     let entry = crate::tests::entry_state_handle(&parsed, machine);
     let state = parsed.items.state(entry);
-    let dispatch = crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[0]);
+    let dispatch = crate::tests::dispatch(&parsed, parsed.items.statements(state.statements)[1]);
     let subjects = parsed.statements.expression_handles(dispatch.subjects);
     let [first, second] = dispatch.arms.as_ref() else {
         panic!("expected two arms")
@@ -912,14 +913,29 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
         assert_eq!(saved.purpose, SubjectCapturePurpose::Transition);
         assert_eq!(saved.subject, subject);
     }
-    for (index, name) in [(0, "first"), (2, "third"), (3, "fourth"), (4, "fifth")] {
-        let ExpressionNode::Call(call) = parsed.expressions.expression(subjects[index]) else {
-            panic!("expected call to {name}")
+    for (&subject, name) in subjects
+        .iter()
+        .zip(["first", "second", "third", "fourth", "fifth"])
+    {
+        let ExpressionNode::Name { members, .. } = parsed.expressions.expression(subject) else {
+            panic!("expected {name}")
         };
-        assert_eq!(call.target.as_str(&parsed), name);
+        assert_eq!(
+            parsed.expressions.identifier_path_members(*members)[0].as_str(&parsed),
+            name
+        );
     }
-    let ExpressionNode::Match(nested) = parsed.expressions.expression(subjects[1]) else {
-        panic!("expected the match in the second position")
+    let StatementNode::LocalData(local) = parsed
+        .statements
+        .statement(parsed.items.statements(state.statements)[0])
+    else {
+        panic!("local match")
+    };
+    let ExpressionNode::Match(nested) = parsed
+        .expressions
+        .expression(parsed.statements.local_data(*local).initial_value)
+    else {
+        panic!("expected the initializer of the second subject")
     };
     let [inner] = parsed.expressions.match_captures(*nested) else {
         panic!("expected one nested capture")
@@ -931,15 +947,15 @@ fn transition_arms_share_ordered_captures_after_nested_subjects() {
 }
 
 #[test]
-fn nested_transition_captures_follow_rewritten_tuple_subjects() {
+fn tuple_transition_captures_share_bindings_between_guard_and_target() {
     use syntax_trees::statement::TransitionGuardNode;
 
     let trees = crate::tests::parse_source(
-        "machine choose() { transition packet { selected -> { transition (selected, flag) { (0, _) -> selected, (first, second) if second -> first, (fallback, _) -> fallback } selected } } }",
+        "machine choose() { transition (selected, flag) { (0, _) -> selected, (first, second) if second -> first, (fallback, _) -> fallback } }",
     );
     let machine = crate::tests::root_machine(&trees, "machine root item");
     let state = crate::tests::entry_state(&trees, machine);
-    let outer = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
+    let dispatch = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
     let target = |arm: &syntax_trees::statement::DispatchArm| {
         trees
             .statements
@@ -947,17 +963,10 @@ fn nested_transition_captures_follow_rewritten_tuple_subjects() {
             .expression()
             .expect("arm value")
     };
-    let ExpressionNode::Block(block) = trees.expressions.expression(target(&outer.arms[0])) else {
-        panic!("expected a block containing the inner transition");
+    let [constant, pair, fallback] = dispatch.arms.as_ref() else {
+        panic!("expected three dispatch arms");
     };
-    let nested = crate::tests::dispatch(
-        &trees,
-        trees.statements.block_statements(block.statements)[0],
-    );
-    let [constant, pair, fallback] = nested.arms.as_ref() else {
-        panic!("expected three nested arms");
-    };
-    let [selected, flag] = trees.statements.expression_handles(nested.subjects) else {
+    let [selected, flag] = trees.statements.expression_handles(dispatch.subjects) else {
         panic!("expected two subjects");
     };
     let saved_capture = |handle| {
@@ -966,11 +975,14 @@ fn nested_transition_captures_follow_rewritten_tuple_subjects() {
         };
         saved.capture
     };
-    let enclosing = outer.arms[0].patterns[0].capture;
-    assert_eq!(saved_capture(*selected), enclosing);
-    // Updating the constant arm's outer reference keeps its target slot.
-    assert_eq!(constant.target.arena_index(), 1);
-    assert_eq!(saved_capture(target(constant)), enclosing);
+    assert!(matches!(
+        trees.expressions.expression(*selected),
+        ExpressionNode::Name { .. }
+    ));
+    assert!(matches!(
+        trees.expressions.expression(target(constant)),
+        ExpressionNode::Name { .. }
+    ));
     assert!(!constant.patterns[0].capture.is_valid());
     let first = pair.patterns[0].capture;
     let second = pair.patterns[1].capture;
@@ -1272,7 +1284,8 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
         data Outcome { case Success; case Failure; }
         machine produce() -> Outcome { Outcome::Success }
         machine inspect() {
-            transition produce() {
+            let outcome: Outcome = produce();
+            transition outcome {
                 Outcome::Success { ; selected: local } -> {},
                 Outcome::Failure { } -> {}
             }
@@ -1282,7 +1295,8 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
         data Outcome { case Success; case Failure; }
         machine produce() -> Outcome { Outcome::Success }
         machine inspect() {
-            transition produce() {
+            let outcome: Outcome = produce();
+            transition outcome {
                 Outcome::Success { ; } -> {},
                 Outcome::Failure { } -> {}
             }
@@ -1306,16 +1320,17 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
         let statements = parsed
             .items
             .statements(parsed.items.state(entry).statements);
-        let [statement] = statements else {
-            panic!("one authored dispatch")
+        let [_, statement] = statements else {
+            panic!("one local binding followed by one authored dispatch")
         };
         let dispatch = crate::tests::dispatch(&parsed, *statement);
         let [subject] = parsed.statements.expression_handles(dispatch.subjects) else {
             panic!("one produced subject")
         };
-        assert!(
-            matches!(parsed.expressions.expression(*subject),ExpressionNode::Call(call) if call.target.as_str(&parsed) == "produce")
-        );
+        assert!(matches!(
+            parsed.expressions.expression(*subject),
+            ExpressionNode::Name { .. }
+        ));
         let producer_calls = parsed
             .expressions
             .iter_expressions()
@@ -1328,7 +1343,7 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
             .count();
         assert_eq!(
             producer_calls, 1,
-            "the dispatch contains one authored producer call"
+            "the subject initializer contains one authored producer call"
         );
         plans.push((statements.len(), dispatch.arms.len()));
     }

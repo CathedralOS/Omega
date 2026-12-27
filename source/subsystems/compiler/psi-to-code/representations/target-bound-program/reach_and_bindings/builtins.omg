@@ -49,21 +49,23 @@ machine find_direct_leaf_iter(
     first_idx: u64
 ) -> MatchLeafOutcome
     requires index <= leaves.length
-    terminates by leaves.length - index {
-    transition (index >= leaves.length) {
+    terminates by leaves.length - index
+{
+    let outcome: MatchLeafOutcome = match (index >= leaves.length) {
         true -> MatchLeafOutcome { count: count, first_idx: first_idx },
         false -> {
-            transition (!|pi|::same_plan(leaves[index].plan_digest, plan_digest)) {
+            match (!|pi|::same_plan(leaves[index].plan_digest, plan_digest)) {
                 true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, count, first_idx),
                 false -> {
-                    transition (count == 0u64) {
+                    match (count == 0u64) {
                         true -> find_direct_leaf_iter(leaves, plan_digest, index + 1u64, 1u64, index),
                         false -> MatchLeafOutcome { count: 2u64, first_idx: first_idx }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BuiltinDemand [copy] {
@@ -102,27 +104,28 @@ public machine select_one_compiler_builtin(
     external: ExternalExecution
 ) -> SelectOneBuiltinOutcome {
     let found: MatchLeafOutcome = find_direct_leaf_iter(direct_leaves, demand.plan_digest, 0, 0, 0);
-    transition {
+    let outcome: SelectOneBuiltinOutcome = match {
         found.count == 0 && !external.resolved -> SelectOneBuiltinOutcome { status: BLT_ERR_EXTERNAL_FAILED, .. },
         found.count == 0 -> selected(demand, external.has_execution, external.execution_id),
         found.count != 1 || found.first_idx >= direct_leaves.length -> SelectOneBuiltinOutcome { status: BLT_ERR_COMPETING_DIRECT, .. },
         _ -> {
             let leaf: DirectBoundaryLeafSummary = direct_leaves[found.first_idx];
-            transition {
+            match {
                 !leaf.calling_custody_ok -> SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_CUSTODY_INVALID, .. },
                 !leaf.is_intrinsic_execution || leaf.has_execution != demand.has_row_exec || (leaf.has_execution && leaf.execution_id != demand.row_exec_id) || |pi|::compare(@leaf.satisfied_schema_digest, @demand.semantic_schema_digest) != 0 ->
                     SelectOneBuiltinOutcome { status: BLT_ERR_DIRECT_SETTLEMENT_DRIFT, .. },
                 _ -> selected(demand, demand.has_row_exec, demand.row_exec_id)
             }
         }
-    }
+    };
+    outcome
 
     machine selected(
         row: BuiltinDemand,
         has_execution: bool8,
         execution_id: u32
     ) -> SelectOneBuiltinOutcome {
-        transition row.boundary_has_numeric && (!has_execution || execution_id != row.boundary_numeric_exec_id) {
+        let outcome: SelectOneBuiltinOutcome = match row.boundary_has_numeric && (!has_execution || execution_id != row.boundary_numeric_exec_id) {
             true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, .. },
             false ->
                 SelectOneBuiltinOutcome {
@@ -141,6 +144,7 @@ public machine select_one_compiler_builtin(
                         satisfied_schema_digest: row.semantic_schema_digest
                     }
                 }
-        }
+        };
+        outcome
     }
 }

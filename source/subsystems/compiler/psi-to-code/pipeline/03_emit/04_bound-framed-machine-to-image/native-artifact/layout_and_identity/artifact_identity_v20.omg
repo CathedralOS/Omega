@@ -214,7 +214,7 @@ machine encode_optional_digest(
             |de|::dde_byte(enc, 1u8);
             |de|::dde_raw(enc, @value[..]);
         }
-    }
+    };
 }
 
 machine encode_span_bytes(
@@ -228,7 +228,7 @@ machine encode_span_bytes(
             let empty: [u8; 0] = [];
             |de|::dde_bytes(enc, @empty[..]);
         }
-    }
+    };
 }
 
 machine encode_span_raw(
@@ -236,7 +236,7 @@ machine encode_span_raw(
     pool: @[u8],
     span: ByteSliceSpan
 ) {
-    match span.start <= pool.length && span.len <= pool.length - span.start {
+    transition span.start <= pool.length && span.len <= pool.length - span.start {
         true -> |de|::dde_raw(enc, @pool[span.start..span.start + span.len]),
         false -> {}
     }
@@ -259,7 +259,7 @@ machine encode_call_site_owner(
                     },
                 false -> {}
             }
-    }
+    };
 }
 
 public machine hash_floating_control(
@@ -277,7 +277,7 @@ public machine hash_floating_control(
             encode_u64_le(enc, ctrl.restore_offset);
             encode_u64_le(enc, ctrl.restore_byte_count);
         }
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +291,8 @@ machine foreign_call_custody_step(
     byte_pool: @[u8]
 )
     requires index <= calls.length
-    terminates by calls.length - index {
+    terminates by calls.length - index
+{
     match index < calls.length {
         false -> {},
         true -> {
@@ -338,7 +339,7 @@ machine foreign_call_custody_step(
             };
             foreign_call_custody_step(enc, calls, index + 1u64, byte_pool)
         }
-    }
+    };
 }
 
 public machine foreign_call_custody_digest(
@@ -370,14 +371,15 @@ machine encode_span_list_step(
 )
     requires end <= spans.length
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     match index < end {
         false -> {},
         true -> {
             encode_span_bytes(enc, byte_pool, spans[index]);
             encode_span_list_step(enc, spans, index + 1u64, end, byte_pool)
         }
-    }
+    };
 }
 
 machine encode_scopes_step(
@@ -388,7 +390,8 @@ machine encode_scopes_step(
 )
     requires end <= scopes.length
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     match index < end {
         false -> {},
         true -> {
@@ -397,7 +400,7 @@ machine encode_scopes_step(
             encode_u64_le(enc, position.operation_id);
             encode_scopes_step(enc, scopes, index + 1u64, end)
         }
-    }
+    };
 }
 
 public machine hash_physical_entry_requirements(
@@ -453,7 +456,7 @@ public machine hash_physical_entry_requirements(
             };
             |de|::dde_byte(enc, req.installed_cpu_tag);
         }
-    }
+    };
 }
 
 machine encode_assumptions_step(
@@ -463,7 +466,8 @@ machine encode_assumptions_step(
     byte_pool: @[u8]
 )
     requires index <= assumptions.length
-    terminates by assumptions.length - index {
+    terminates by assumptions.length - index
+{
     match index < assumptions.length {
         false -> {},
         true -> {
@@ -486,7 +490,7 @@ machine encode_assumptions_step(
             encode_span_bytes(enc, byte_pool, row.caller_provenance);
             encode_assumptions_step(enc, assumptions, index + 1u64, byte_pool)
         }
-    }
+    };
 }
 
 machine encode_ext_apps_step(
@@ -498,7 +502,8 @@ machine encode_ext_apps_step(
 )
     requires end <= apps.length
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     match index < end {
         false -> {},
         true -> {
@@ -509,7 +514,7 @@ machine encode_ext_apps_step(
             encode_span_bytes(enc, byte_pool, left.requirement_identity);
             encode_ext_apps_step(enc, apps, index + 1u64, end, byte_pool)
         }
-    }
+    };
 }
 
 machine encode_plans_step(
@@ -521,7 +526,8 @@ machine encode_plans_step(
     byte_pool: @[u8]
 )
     requires index <= plans.length
-    terminates by plans.length - index {
+    terminates by plans.length - index
+{
     match index < plans.length {
         false -> {},
         true -> {
@@ -544,7 +550,7 @@ machine encode_plans_step(
             };
             encode_plans_step(enc, plans, index + 1u64, plan_reqs, ext_apps, byte_pool)
         }
-    }
+    };
 }
 
 machine encode_provider_execs_step(
@@ -554,7 +560,8 @@ machine encode_provider_execs_step(
     byte_pool: @[u8]
 )
     requires index <= execs.length
-    terminates by execs.length - index {
+    terminates by execs.length - index
+{
     match index < execs.length {
         false -> {},
         true -> {
@@ -567,7 +574,7 @@ machine encode_provider_execs_step(
             encode_u64_le(enc, entry.boundary_contract_report_fingerprint);
             encode_provider_execs_step(enc, execs, index + 1u64, byte_pool)
         }
-    }
+    };
 }
 
 public machine derive_native_artifact_identity(

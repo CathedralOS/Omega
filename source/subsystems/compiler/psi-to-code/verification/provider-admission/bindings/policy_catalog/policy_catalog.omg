@@ -107,7 +107,7 @@ public machine validate_explicit_policy_row(
     is_linux_target: bool8,
     disposition_classes: u64
 ) -> u64 {
-    match mech_kind == MECH_COMPILER_INTRINSIC {
+    let outcome: u64 = match mech_kind == MECH_COMPILER_INTRINSIC {
         true -> POLICY_ERR_INTRINSIC_RESERVED,
         false ->
             match mech_kind == MECH_NORMALIZED_FOREIGN {
@@ -150,13 +150,14 @@ public machine validate_explicit_policy_row(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine permitted_filesystem_facets(
     fs_op: u64
 ) -> FacetLookup {
-    match fs_op == FS_OP_CREATE {
+    let outcome: FacetLookup = match fs_op == FS_OP_CREATE {
         true -> FacetLookup {
                 known: true,
                 facets: FACET_CONTENT_WRITE | FACET_NAMESPACE_MUTATE | FACET_META_MUTATE
@@ -201,7 +202,8 @@ public machine permitted_filesystem_facets(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_settled_compiler_builtin_kind(

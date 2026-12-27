@@ -143,8 +143,9 @@ public machine structural_parameter_position(
     parameters: @[StructuralParamRow],
     place: u64
 ) -> u64
-    ensures result <= parameters.length {
-    match place == 0u64 {
+    ensures result <= parameters.length
+{
+    transition place == 0u64 {
         true -> parameters.length,
         false -> scan(parameters, place, 0u64)
     }
@@ -156,7 +157,8 @@ public machine structural_parameter_position(
     ) -> u64
         requires index <= parameters.length
         ensures result <= parameters.length
-        terminates by parameters.length - index {
+        terminates by parameters.length - index
+    {
         transition {
             index == parameters.length -> index,
             parameters[index].place == place -> index,
@@ -178,10 +180,10 @@ public machine call_source(
     let position: u64 = structural_parameter_position(structural_parameters, formal.place);
     // A missing formal returns the parameter count. A longer argument
     // roster must never turn that sentinel into a valid position.
-    transition position < structural_parameters.length && position < arguments.length {
+    let outcome: CallSourceResult = match position < structural_parameters.length && position < arguments.length {
         true -> {
             let argument: StructuralArgSpan = arguments[position];
-            transition {
+            match {
                 argument.place == 0u64 -> CallSourceResult { .. },
                 argument.path_start > arg_path_pool.length || formal.path_start > formal_path_pool.length -> CallSourceResult { .. },
                 argument.path_len > arg_path_pool.length - argument.path_start -> CallSourceResult { .. },
@@ -202,7 +204,8 @@ public machine call_source(
             }
         },
         false -> CallSourceResult { .. }
-    }
+    };
+    outcome
 
     machine copy_slice(
         source: @[u64],
@@ -211,13 +214,14 @@ public machine call_source(
         index: u64
     )
         requires index <= source.length && dst_off <= destination.length && source.length <= destination.length - dst_off
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[dst_off + index] = source[index];
                 copy_slice(source, destination, dst_off, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

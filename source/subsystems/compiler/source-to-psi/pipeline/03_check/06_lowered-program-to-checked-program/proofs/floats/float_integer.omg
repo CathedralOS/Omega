@@ -48,9 +48,10 @@ machine sift_down_key_rows(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -65,7 +66,7 @@ machine sift_down_key_rows(
                 },
                 false -> left_child
             };
-            transition heap_length - largest_child < heap_length - root_index && row_precedes(rows[root_index], rows[largest_child]) {
+            match heap_length - largest_child < heap_length - root_index && row_precedes(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: FloatIntKeyRow = rows[root_index];
@@ -75,7 +76,7 @@ machine sift_down_key_rows(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_key_rows_heap(
@@ -85,7 +86,8 @@ machine build_key_rows_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -93,7 +95,7 @@ machine build_key_rows_heap(
             sift_down_key_rows(rows, heap_length, root_index);
             build_key_rows_heap(rows, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_key_rows_heap(
@@ -101,7 +103,8 @@ machine extract_key_rows_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -112,21 +115,22 @@ machine extract_key_rows_heap(
             sift_down_key_rows(rows, last_index, 0u64);
             extract_key_rows_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_key_rows_heapsort(
     rows: @mutable [FloatIntKeyRow],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_key_rows_heap(rows, row_count, row_count / 2u64);
             extract_key_rows_heap(rows, row_count);
         }
-    }
+    };
 }
 
 machine dedup_earliest_key_rows(
@@ -139,8 +143,9 @@ machine dedup_earliest_key_rows(
     requires write_count <= read_index
     requires row_count <= rows.length
     ensures result <= row_count
-    terminates by row_count - read_index {
-    match read_index >= row_count {
+    terminates by row_count - read_index
+{
+    let outcome: u64 = match read_index >= row_count {
         true -> write_count,
         false -> {
             let candidate: FloatIntKeyRow = rows[read_index];
@@ -156,7 +161,8 @@ machine dedup_earliest_key_rows(
                 false -> dedup_earliest_key_rows(read_index + 1u64, row_count, write_count, rows)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort rows by `(key, fact_index)` ascending and deduplicate keeping the earliest `fact_index`
@@ -166,14 +172,16 @@ public machine compact_earliest_key_rows(
     row_count: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count {
-    match row_count <= 1u64 {
+    ensures result <= row_count
+{
+    let outcome: u64 = match row_count <= 1u64 {
         true -> row_count,
         false -> {
             sort_key_rows_heapsort(rows, row_count);
             dedup_earliest_key_rows(0u64, row_count, 0u64, rows)
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_key_row(
@@ -185,12 +193,13 @@ machine lower_bound_key_row(
 ) -> u64
     requires upper_bound <= sorted_rows.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= upper_bound - low_index {
+            match half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -201,7 +210,8 @@ machine lower_bound_key_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) lookup of the earliest `fact_index` registered for `target_key`.
@@ -210,9 +220,10 @@ public machine find_earliest_fact_by_key(
     row_count: u64,
     target_key: u64
 ) -> u64
-    requires row_count <= sorted_rows.length {
+    requires row_count <= sorted_rows.length
+{
     let position: u64 = lower_bound_key_row(sorted_rows, row_count, target_key, 0u64, row_count);
-    match position < row_count && sorted_rows[position].key == target_key {
+    transition position < row_count && sorted_rows[position].key == target_key {
         true -> sorted_rows[position].fact_index,
         false -> NO_FACT_INDEX
     }
@@ -229,9 +240,10 @@ public machine plan_float_integer_conversion(
     subject_count: u64
 ) -> FloatIntCandidatePlan
     requires precondition_count <= sorted_preconditions.length
-    requires subject_count <= sorted_subjects.length {
+    requires subject_count <= sorted_subjects.length
+{
     let direct: u64 = find_earliest_fact_by_key(sorted_preconditions, precondition_count, goal.goal_key);
-    match direct != NO_FACT_INDEX {
+    let outcome: FloatIntCandidatePlan = match direct != NO_FACT_INDEX {
         true -> FloatIntCandidatePlan {
                 kind: PLAN_DIRECT_PRECONDITION,
                 primary_fact: direct,
@@ -295,5 +307,6 @@ public machine plan_float_integer_conversion(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

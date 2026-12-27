@@ -31,7 +31,7 @@ machine parse_range(workspace: @mutable Workspace) {
 machine entry(workspace: @mutable Workspace) -> u64 {
     let first: u64 = workspace.count;
     let end: u64 = size_of::<@Workspace>();
-    transition first <= end && end != 0 {
+    let outcome: u64 = match first <= end && end != 0 {
         true -> {
             parse_range(workspace);
 "#,
@@ -39,7 +39,8 @@ machine entry(workspace: @mutable Workspace) -> u64 {
     for _ in 0..calls {
         source.push_str("            _ = consume(@workspace.values[..], first, end);\n");
     }
-    source.push_str("            first\n        },\n        false -> end\n    }\n}\n");
+    source
+        .push_str("            first\n        },\n        false -> end\n    };\n    outcome\n}\n");
     source
 }
 

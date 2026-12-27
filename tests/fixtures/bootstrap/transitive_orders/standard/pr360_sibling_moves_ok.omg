@@ -8,7 +8,7 @@ data Box {
 
 machine choose(first: bool8, second: bool8) -> Box {
     let item: Item = Item { value: 42u8 };
-    match first {
+    let outcome: Box = match first {
         true -> Box { item: item },
         false -> {
             let other: Item = Item { value: 0u8 };
@@ -17,7 +17,8 @@ machine choose(first: bool8, second: bool8) -> Box {
                 false -> Box { item: item }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

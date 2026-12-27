@@ -15,7 +15,7 @@ machine loop_rules(plan: @mutable Plan, out: @mutable RunOut)
 
 machine run_mut(plan: @mutable Plan) -> RunOut {
     mutable run_out: RunOut;
-    match plan.function_count > 64u64 {
+    let outcome: RunOut = match plan.function_count > 64u64 {
         true -> run_out,
         false -> {
             mutable working: Plan = $plan;
@@ -23,7 +23,8 @@ machine run_mut(plan: @mutable Plan) -> RunOut {
             loop_rules(@mutable working, @mutable run_out);
             run_out
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

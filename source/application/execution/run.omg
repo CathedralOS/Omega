@@ -56,7 +56,7 @@ public machine present_terminal_exit_status(
     status: RunStatusKind,
     external_return_code: i32
 ) -> i32 {
-    match outcome {
+    let selected_outcome: i32 = match outcome {
         RunOutcomeKind::Unavailable -> RUN_FAILURE_EXIT,
         RunOutcomeKind::Failed -> RUN_FAILURE_EXIT,
         RunOutcomeKind::Completed ->
@@ -69,14 +69,15 @@ public machine present_terminal_exit_status(
                 RunStatusKind::AwaitingEffect -> RUN_FAILURE_EXIT,
                 RunStatusKind::HostComputationPending -> RUN_FAILURE_EXIT
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine compile_failure_exit_status(
     is_compilation_error: bool8,
     is_incomplete_refusal: bool8
 ) -> i32 {
-    match is_compilation_error && is_incomplete_refusal {
+    transition is_compilation_error && is_incomplete_refusal {
         true -> RUN_INCOMPLETE_EXIT,
         false -> RUN_FAILURE_EXIT
     }
@@ -86,7 +87,7 @@ public machine observation_write_exit_status(
     write_succeeded: bool8,
     completed_execution: bool8
 ) -> i32 {
-    match write_succeeded && completed_execution {
+    transition write_succeeded && completed_execution {
         true -> RUN_OK_EXIT,
         false -> RUN_FAILURE_EXIT
     }
@@ -95,7 +96,7 @@ public machine observation_write_exit_status(
 public machine cases_batch_exit_status(
     all_cases_complete: bool8
 ) -> i32 {
-    match all_cases_complete {
+    transition all_cases_complete {
         true -> RUN_OK_EXIT,
         false -> RUN_FAILURE_EXIT
     }
@@ -109,7 +110,7 @@ public machine forwarded_output_exit_status(
     stderr_written: u64,
     stderr_expected: u64
 ) -> i32 {
-    match stdout_ok && stdout_written == stdout_expected && stderr_ok && stderr_written == stderr_expected {
+    transition stdout_ok && stdout_written == stdout_expected && stderr_ok && stderr_written == stderr_expected {
         true -> RUN_OK_EXIT,
         false -> RUN_FAILURE_EXIT
     }
@@ -120,7 +121,7 @@ public machine has_stdin_extension(
 ) -> bool8 {
     // Matches `Path::extension().is_some_and(|ext| ext == "stdin")`:
     // exact lowercase `.stdin` with a non-empty, non-separator filename stem before `.`.
-    match bytes.length < 7u64 {
+    let outcome: bool8 = match bytes.length < 7u64 {
         true -> false,
         false -> {
             let dot_index: u64 = bytes.length - 6u64;
@@ -132,7 +133,8 @@ public machine has_stdin_extension(
                         && bytes[dot_index + 4u64] == 105u8 && bytes[dot_index + 5u64] == 110u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_psi_extension(
@@ -140,7 +142,7 @@ public machine has_psi_extension(
 ) -> bool8 {
     // Matches `Path::extension().is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))`:
     // case-insensitive `.psi` with a non-empty, non-separator filename stem before `.`.
-    match bytes.length < 5u64 {
+    let outcome: bool8 = match bytes.length < 5u64 {
         true -> false,
         false -> {
             let dot_index: u64 = bytes.length - 4u64;
@@ -156,7 +158,8 @@ public machine has_psi_extension(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine should_run_case_batch(
@@ -178,7 +181,7 @@ public machine classify_host_package_env(
     has_lock_path: bool8,
     has_lock_blake3: bool8
 ) -> HostPackageEnvState {
-    match has_lock_path {
+    let outcome: HostPackageEnvState = match has_lock_path {
         false ->
             match has_lock_blake3 {
                 false -> HostPackageEnvState::Unconfigured,
@@ -189,7 +192,8 @@ public machine classify_host_package_env(
                 true -> HostPackageEnvState::Configured,
                 false -> HostPackageEnvState::IncompletePair
             }
-    }
+    };
+    outcome
 }
 
 public machine use_per_target_subdirectory(
@@ -202,7 +206,7 @@ public machine compiled_product_matches_request(
     requested: ExecutionProductKind,
     produced: ExecutionProductKind
 ) -> bool8 {
-    match requested {
+    let outcome: bool8 = match requested {
         ExecutionProductKind::Native ->
             match produced {
                 ExecutionProductKind::Native -> true,
@@ -213,13 +217,14 @@ public machine compiled_product_matches_request(
                 ExecutionProductKind::Runtime -> true,
                 ExecutionProductKind::Native -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine select_saved_program_route(
     has_trusted_artifact: bool8
 ) -> SavedProgramRoute {
-    match has_trusted_artifact {
+    transition has_trusted_artifact {
         true -> SavedProgramRoute::Trusted,
         false -> SavedProgramRoute::Contained
     }
@@ -230,7 +235,7 @@ public machine check_artifact_read_size(
     limit_bytes: u64,
     observed_bytes: u64
 ) -> ArtifactReadStatus {
-    match has_limit && observed_bytes > limit_bytes {
+    transition has_limit && observed_bytes > limit_bytes {
         true -> ArtifactReadStatus::ExceedsLimit,
         false -> ArtifactReadStatus::WithinLimit
     }
@@ -241,7 +246,7 @@ public machine validate_compilation_mode_inputs(
     has_build_snapshot: bool8,
     root_is_psi: bool8
 ) -> CompilationInputStatus {
-    match has_saved_artifact {
+    let outcome: CompilationInputStatus = match has_saved_artifact {
         true ->
             match has_build_snapshot {
                 true -> CompilationInputStatus::SavedProgramRejectsBuildInputs,
@@ -252,7 +257,8 @@ public machine validate_compilation_mode_inputs(
                 true -> CompilationInputStatus::SavedProgramRequiresTrust,
                 false -> CompilationInputStatus::Valid
             }
-    }
+    };
+    outcome
 }
 
 // Only the caller's limit is a host refusal. A larger or absent limit can
@@ -267,7 +273,8 @@ public machine artifact_read_window(
     limit_bytes: u64,
     capacity: u64
 ) -> ArtifactReadWindow
-    ensures result.length <= capacity {
+    ensures result.length <= capacity
+{
     transition has_limit && limit_bytes <= capacity {
         true -> ArtifactReadWindow { length: limit_bytes, host_limited: true },
         false -> ArtifactReadWindow { length: capacity, host_limited: false }

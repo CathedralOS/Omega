@@ -20,7 +20,8 @@ public trait Stage01PatternRowsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -33,8 +34,9 @@ machine expect_row(
     result: |pr|::ParsedRow,
     expected_guard: |relocation|::PageHandle
 ) -> |relocation|::PageHandleSpan
-    crashes? Trap {
-    match result {
+    crashes? Trap
+{
+    let outcome: |relocation|::PageHandleSpan = match result {
         |pr|::ParsedRow::Parsed { patterns, guard } -> {
             assert_true(guard.arena_index == expected_guard.arena_index && guard.generation == expected_guard.generation);
             patterns
@@ -42,12 +44,14 @@ machine expect_row(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_nested_match_pattern_spans()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outer: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 9u32, generation: 2u32 };
     let inner: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 };
     let pending: [|control_flow|::DispatchPattern; 3] = [
@@ -115,7 +119,8 @@ public machine test_nested_match_pattern_spans()
 
 public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
     let right: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let absent: |relocation|::PageHandle = |relocation|::PageHandle { .. };
@@ -192,7 +197,8 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
 
 public machine test_dispatch_row_routing()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // (ready(status, count)), next
     let guard: [u8; 11] = [
         |cm|::KIND_WHITESPACE,
@@ -230,7 +236,8 @@ public machine test_dispatch_row_routing()
 
 public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = " count/*gap*/if count";
     match |cm|::compact_token_stream_create() {
         |cm|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -341,7 +348,8 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
 
 public machine test_bare_row_respects_the_input_limit()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "count::other";
     match |cm|::compact_token_stream_create() {
         |cm|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -407,7 +415,8 @@ public machine test_bare_row_respects_the_input_limit()
 
 public machine test_binding_subjects_compare_full_spellings()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "packet_count packet_limit packet_count packet";
     mutable entries: [|pr|::BindingSubjectEntry; 2];
     let first: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
@@ -459,7 +468,8 @@ public machine test_binding_subjects_compare_full_spellings()
 
 public machine test_arm_binding_and_selector_duplicates()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "item items item note items";
     let fields: [|cm|::TokenSpan; 3] = [
         |cm|::TokenSpan { start: 0u32, end: 4u32 },
@@ -493,7 +503,8 @@ public machine test_arm_binding_and_selector_duplicates()
 
 public machine test_last_field_and_selector_beyond_the_old_limits()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Thirteen fields and seven selectors. Only the last names coincide.
     let source: @[u8] = "source destination sequence priority length checksum version timestamp owner label route signature payload authenticated authorized validated delivered verified accepted payload";
     let names: [|cm|::TokenSpan; 20] = [
@@ -529,7 +540,8 @@ public machine test_last_field_and_selector_beyond_the_old_limits()
 
 public machine test_tuple_bindings_check_only_earlier_subjects_in_field_order()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "source payload timestamp payload source";
     let packet: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 1u32 };
     let metadata: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 2u32 };
@@ -575,7 +587,8 @@ public machine test_tuple_bindings_check_only_earlier_subjects_in_field_order()
 
 public machine test_tuple_destructure_cross_subject_validation()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "sender status sender";
     let entries: [|pr|::BindingSubjectEntry; 3] = [
         |pr|::BindingSubjectEntry {
@@ -616,7 +629,8 @@ public machine test_tuple_destructure_cross_subject_validation()
 
 public machine test_wired_all_pattern_rows_entrypoints()
     satisfies Stage01PatternRowsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |cm|::compact_token_stream_create() {
         |cm|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;

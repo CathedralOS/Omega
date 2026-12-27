@@ -31,7 +31,7 @@ public machine domain_key_cmp(
     left: DomainKey,
     right: DomainKey
 ) -> u64 {
-    match left.index < right.index {
+    let outcome: u64 = match left.index < right.index {
         true -> cmp_lt(),
         false ->
             match left.index > right.index {
@@ -54,7 +54,8 @@ public machine domain_key_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data DomainSet [copy] {
@@ -81,7 +82,7 @@ public machine domain_set_get(
     set: DomainSet,
     index: u64
 ) -> DomainKey {
-    match index {
+    transition index {
         0u64 -> set.m0,
         1u64 -> set.m1,
         2u64 -> set.m2,
@@ -94,7 +95,7 @@ machine domain_set_set(
     index: u64,
     key: DomainKey
 ) -> DomainSet {
-    match index {
+    transition index {
         0u64 -> DomainSet { len: set.len, m0: key, m1: set.m1, m2: set.m2, m3: set.m3 },
         1u64 -> DomainSet { len: set.len, m0: set.m0, m1: key, m2: set.m2, m3: set.m3 },
         2u64 -> DomainSet { len: set.len, m0: set.m0, m1: set.m1, m2: key, m3: set.m3 },
@@ -113,8 +114,9 @@ machine domain_set_search_loop(
     cursor_position: u64
 ) -> DomainSearch
     requires cursor_position <= 4u64
-    terminates by 4u64 - cursor_position {
-    match (cursor_position < set.len) && (cursor_position < 4u64) {
+    terminates by 4u64 - cursor_position
+{
+    let outcome: DomainSearch = match (cursor_position < set.len) && (cursor_position < 4u64) {
         false -> DomainSearch { found: false, position: cursor_position },
         true -> {
             let order: u64 = domain_key_cmp(domain_set_get(set, cursor_position), key);
@@ -127,17 +129,19 @@ machine domain_set_search_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine domain_set_contains(
     set: DomainSet,
     key: DomainKey
 ) -> bool8 {
-    match set.len == 0u64 {
+    let outcome: bool8 = match set.len == 0u64 {
         true -> false,
         false -> domain_set_search_loop(set, key, 0u64).found
-    }
+    };
+    outcome
 }
 
 machine domain_set_subset_loop(
@@ -146,29 +150,32 @@ machine domain_set_subset_loop(
     position: u64
 ) -> bool8
     requires position <= 4u64
-    terminates by 4u64 - position {
-    match (position < left.len) && (position < 4u64) {
+    terminates by 4u64 - position
+{
+    let outcome: bool8 = match (position < left.len) && (position < 4u64) {
         false -> true,
         true ->
             match domain_set_contains(right, domain_set_get(left, position)) {
                 false -> false,
                 true -> domain_set_subset_loop(left, right, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine domain_set_is_subset_of(
     left: DomainSet,
     right: DomainSet
 ) -> bool8 {
-    match left.len > right.len {
+    let outcome: bool8 = match left.len > right.len {
         true -> false,
         false ->
             match left.len == 0u64 {
                 true -> true,
                 false -> domain_set_subset_loop(left, right, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine domain_set_eq(
@@ -188,22 +195,24 @@ machine shift_right_from(
     target_pos: u64,
     cursor: u64
 ) -> DomainSet
-    terminates by cursor {
-    match (cursor > target_pos) && (cursor < 4u64) {
+    terminates by cursor
+{
+    let outcome: DomainSet = match (cursor > target_pos) && (cursor < 4u64) {
         false -> set,
         true -> {
             let prev: DomainKey = domain_set_get(set, cursor - 1u64);
             let updated: DomainSet = domain_set_set(set, cursor, prev);
             shift_right_from(updated, target_pos, cursor - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine domain_set_with(
     set: DomainSet,
     key: DomainKey
 ) -> DomainSetUpdate {
-    match set.len >= 4u64 {
+    let outcome: DomainSetUpdate = match set.len >= 4u64 {
         true -> DomainSetUpdate { ok: false, set: set },
         false -> {
             let search: DomainSearch = domain_set_search_loop(set, key, 0u64);
@@ -225,7 +234,8 @@ public machine domain_set_with(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_left_from(
@@ -234,22 +244,24 @@ machine shift_left_from(
     count: u64
 ) -> DomainSet
     requires position <= 4u64
-    terminates by 4u64 - position {
-    match (position < 3u64) && ((position + 1u64) < count) {
+    terminates by 4u64 - position
+{
+    let outcome: DomainSet = match (position < 3u64) && ((position + 1u64) < count) {
         false -> set,
         true -> {
             let next_val: DomainKey = domain_set_get(set, position + 1u64);
             let updated: DomainSet = domain_set_set(set, position, next_val);
             shift_left_from(updated, position + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 public machine domain_set_without(
     set: DomainSet,
     key: DomainKey
 ) -> DomainSetUpdate {
-    match set.len == 0u64 {
+    let outcome: DomainSetUpdate = match set.len == 0u64 {
         true -> DomainSetUpdate { ok: false, set: set },
         false -> {
             let search: DomainSearch = domain_set_search_loop(set, key, 0u64);
@@ -276,7 +288,8 @@ public machine domain_set_without(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data DomainSetSliceUpdate [copy] {
@@ -292,8 +305,9 @@ machine domain_set_slice_bsearch(
 ) -> DomainSearch
     requires lo <= hi && hi <= keys.length
     ensures result.position <= keys.length
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: DomainSearch = match lo >= hi {
         true -> DomainSearch { found: false, position: lo },
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -312,7 +326,8 @@ machine domain_set_slice_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(log N) membership test on a sorted `@[DomainKey]` slice.
@@ -321,10 +336,11 @@ public machine domain_set_slice_contains(
     byte_length: u64,
     target: DomainKey
 ) -> bool8 {
-    match byte_length == 0u64 || byte_length > keys.length {
+    let outcome: bool8 = match byte_length == 0u64 || byte_length > keys.length {
         true -> false,
         false -> domain_set_slice_bsearch(keys, 0u64, byte_length, target).found
-    }
+    };
+    outcome
 }
 
 // Unbounded O(N + M) two-pointer subset check over sorted `@[DomainKey]` slices.
@@ -334,7 +350,7 @@ public machine domain_set_slice_is_subset_of(
     right: @[DomainKey],
     right_len: u64
 ) -> bool8 {
-    match left_len > left.length || right_len > right.length || left_len > right_len {
+    transition left_len > left.length || right_len > right.length || left_len > right_len {
         true -> false,
         false -> merge_subset(left, left_len, 0u64, right, right_len, 0u64)
     }
@@ -348,8 +364,9 @@ public machine domain_set_slice_is_subset_of(
         ri: u64
     ) -> bool8
         requires llen <= list.length && rlen <= range_value.length && li <= llen && ri <= rlen
-        terminates by rlen - ri {
-        transition li == llen {
+        terminates by rlen - ri
+    {
+        let outcome: bool8 = match li == llen {
             true -> true,
             false ->
                 match ri == rlen {
@@ -366,7 +383,8 @@ public machine domain_set_slice_is_subset_of(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -376,14 +394,15 @@ machine domain_slice_shift_right(
     current: u64
 )
     requires position <= current && current < keys.length
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         false -> {},
         true -> {
             keys[current] = keys[current - 1u64];
             domain_slice_shift_right(keys, position, current - 1u64)
         }
-    }
+    };
 }
 
 machine domain_slice_shift_left(
@@ -392,14 +411,15 @@ machine domain_slice_shift_left(
     last: u64
 )
     requires position <= last && last < keys.length
-    terminates by last - position {
-    transition position < last {
+    terminates by last - position
+{
+    match position < last {
         false -> {},
         true -> {
             keys[position] = keys[position + 1u64];
             domain_slice_shift_left(keys, position + 1u64, last)
         }
-    }
+    };
 }
 
 // Unbounded sorted unique insertion into `@mutable [DomainKey]` with O(1) tail fast path.
@@ -409,7 +429,7 @@ public machine domain_set_slice_with(
     byte_length: u64,
     key: DomainKey
 ) -> DomainSetSliceUpdate {
-    transition byte_length >= keys.length {
+    let outcome: DomainSetSliceUpdate = match byte_length >= keys.length {
         true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
         false -> {
             let at_tail: bool8 = match byte_length == 0u64 {
@@ -434,7 +454,8 @@ public machine domain_set_slice_with(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded sorted removal from `@mutable [DomainKey]`. Fails closed if absent or invalid.
@@ -443,7 +464,7 @@ public machine domain_set_slice_without(
     byte_length: u64,
     key: DomainKey
 ) -> DomainSetSliceUpdate {
-    transition byte_length == 0u64 || byte_length > keys.length {
+    let outcome: DomainSetSliceUpdate = match byte_length == 0u64 || byte_length > keys.length {
         true -> DomainSetSliceUpdate { ok: false, next_len: byte_length },
         false -> {
             let state: DomainSearch = domain_set_slice_bsearch(@keys[..], 0u64, byte_length, key);
@@ -457,7 +478,8 @@ public machine domain_set_slice_without(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine policy_none(
@@ -561,7 +583,7 @@ public machine value_type_rigid(
 public machine value_type_erased(
     vt: ValueType
 ) -> ValueType {
-    match vt.kind == vtype_record() {
+    let outcome: ValueType = match vt.kind == vtype_record() {
         true -> ValueType {
                 kind: vt.kind,
                 carrier_id: vt.carrier_id,
@@ -569,7 +591,8 @@ public machine value_type_erased(
                 regions: 0u64
             },
         false -> vt
-    }
+    };
+    outcome
 }
 
 public data QualifiedResult [copy] {
@@ -581,7 +604,7 @@ public machine value_type_qualified(
     vt: ValueType,
     quotient: Qualification
 ) -> QualifiedResult {
-    match vt.kind == vtype_rigid() {
+    let outcome: QualifiedResult = match vt.kind == vtype_rigid() {
         true -> QualifiedResult { ok: false, vt: vt },
         false -> QualifiedResult {
                 ok: true,
@@ -592,7 +615,8 @@ public machine value_type_qualified(
                     regions: vt.regions
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine shape_other(
@@ -649,7 +673,7 @@ public machine shape_descriptor_length_op(
     shape_kind: u64,
     access_kind: u64
 ) -> u64 {
-    match access_kind == access_none_or_readable() {
+    let outcome: u64 = match access_kind == access_none_or_readable() {
         false -> len_op_none(),
         true ->
             match shape_kind {
@@ -657,15 +681,17 @@ public machine shape_descriptor_length_op(
                 3u64 -> len_op_element_view(),
                 _ -> len_op_none()
             }
-    }
+    };
+    outcome
 }
 
 public machine shape_length_op(
     shape_kind: u64,
     access_kind: u64
 ) -> u64 {
-    match shape_kind == shape_fixed_array() {
+    let outcome: u64 = match shape_kind == shape_fixed_array() {
         true -> len_op_fixed_array(),
         false -> shape_descriptor_length_op(shape_kind, access_kind)
-    }
+    };
+    outcome
 }

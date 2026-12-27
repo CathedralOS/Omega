@@ -130,7 +130,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match right <= U64_MAX - left {
+    transition right <= U64_MAX - left {
         true -> left + right,
         false -> U64_MAX
     }
@@ -343,7 +343,7 @@ public machine classify_range(
     has_actual: bool8,
     actual: SignedRange128
 ) -> u8 {
-    match !has_actual {
+    let outcome: u8 = match !has_actual {
         true -> RANGE_LOST,
         false ->
             match signed_range_equal(expected, actual) {
@@ -359,7 +359,8 @@ public machine classify_range(
                         false -> RANGE_OVER_NARROWED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::classify_order` over `ValueOrder` bitmasks (`<` = 1, `==` = 2, `>` = 4).
@@ -368,7 +369,7 @@ public machine classify_order(
     has_actual: bool8,
     actual_mask: u8
 ) -> u8 {
-    match !has_actual {
+    let outcome: u8 = match !has_actual {
         true -> ORDER_LOST,
         false ->
             match actual_mask == expected_mask {
@@ -379,7 +380,8 @@ public machine classify_order(
                         false -> ORDER_STRENGTHENED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::check_exact_operands`.
@@ -394,7 +396,7 @@ public machine check_exact_operands(
     has_downstream_right: bool8,
     downstream_right: u64
 ) -> u8 {
-    match !valid_exact_operator(operator_kind) {
+    let outcome: u8 = match !valid_exact_operator(operator_kind) {
         true -> OPERAND_MISMATCH,
         false ->
             match (!has_downstream_left && !has_downstream_right) || (!has_upstream_left && !has_upstream_right) {
@@ -449,7 +451,8 @@ public machine check_exact_operands(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine digest32_is_zero(
@@ -462,15 +465,17 @@ machine digest32_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match digest[byte_index] == 0u8 {
                     true -> walk(digest, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -486,8 +491,9 @@ machine digest32_cmp(
         byte_index: u64
     ) -> i8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: i8 = match byte_index < 32u64 {
             true ->
                 match left[byte_index] < right[byte_index] {
                     true -> -1i8,
@@ -498,7 +504,8 @@ machine digest32_cmp(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -528,14 +535,15 @@ machine sort_tokens_heapsort(
     tokens: @mutable [ExactOperationTokenRecord],
     token_count: u64
 )
-    requires token_count <= tokens.length {
+    requires token_count <= tokens.length
+{
     match token_count <= 1u64 {
         true -> {},
         false -> {
             build_heap(tokens, token_count, token_count / 2u64);
             drain_heap(tokens, token_count);
         }
-    }
+    };
 
     machine sift_down(
         tokens: @mutable [ExactOperationTokenRecord],
@@ -543,9 +551,10 @@ machine sort_tokens_heapsort(
         root_index: u64
     )
         requires heap_count <= tokens.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_count - tail_count;
@@ -570,7 +579,7 @@ machine sort_tokens_heapsort(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -579,15 +588,16 @@ machine sort_tokens_heapsort(
         next_parent: u64
     )
         requires heap_count <= tokens.length && next_parent <= heap_count
-        terminates by next_parent {
-        transition next_parent > 0u64 {
+        terminates by next_parent
+    {
+        match next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
                 sift_down(tokens, heap_count, parent_index);
                 build_heap(tokens, heap_count, parent_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -595,8 +605,9 @@ machine sort_tokens_heapsort(
         remaining: u64
     )
         requires remaining <= tokens.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let top: ExactOperationTokenRecord = tokens[0u64];
@@ -606,7 +617,7 @@ machine sort_tokens_heapsort(
                 drain_heap(tokens, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -616,7 +627,8 @@ machine token_lower_bound(
     target: @ExactOperationTokenRecord
 ) -> u64
     requires token_count <= sorted_tokens.length
-    ensures result <= token_count {
+    ensures result <= token_count
+{
     search(sorted_tokens, token_count, target, 0u64, token_count)
 
     machine search(
@@ -629,11 +641,12 @@ machine token_lower_bound(
         requires token_count <= sorted_tokens.length
         requires low_index <= token_count && remaining_span <= token_count - low_index
         ensures result <= token_count
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < token_count - low_index {
+                match half_span < remaining_span && half_span < token_count - low_index {
                     false -> low_index,
                     true -> {
                         let middle_index: u64 = low_index + half_span;
@@ -641,7 +654,7 @@ machine token_lower_bound(
                             true -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= token_count && next_span <= token_count - next_low && next_span < remaining_span {
+                                match next_low <= token_count && next_span <= token_count - next_low && next_span < remaining_span {
                                     true -> search(sorted_tokens, token_count, target, next_low, next_span),
                                     false -> low_index
                                 }
@@ -652,7 +665,8 @@ machine token_lower_bound(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -677,9 +691,10 @@ public machine audit_exact_token_records(
     requires upstream_count <= upstream_tokens.length
     requires downstream_count <= downstream_tokens.length
     requires upstream_count <= retained_flags.length
-    requires upstream_count <= upstream_invalid.length {
+    requires upstream_count <= upstream_invalid.length
+{
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
-    match upstream_count == 0u64 && downstream_count == 0u64 {
+    let outcome: FactTransportAuditReport = match upstream_count == 0u64 && downstream_count == 0u64 {
         true -> report,
         false -> {
             sort_tokens_heapsort(upstream_tokens, upstream_count);
@@ -719,7 +734,8 @@ public machine audit_exact_token_records(
             };
             report
         }
-    }
+    };
+    outcome
 
     machine clear_flags(
         flags: @mutable [bool8],
@@ -727,14 +743,15 @@ public machine audit_exact_token_records(
         flag_index: u64
     )
         requires flag_count <= flags.length && flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        match flag_index < flag_count {
             true -> {
                 flags[flag_index] = false;
                 clear_flags(flags, flag_count, flag_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_invalid_upstream(
@@ -748,8 +765,9 @@ public machine audit_exact_token_records(
         requires token_count <= tokens.length
         requires token_count <= invalid_flags.length
         requires token_index <= token_count
-        terminates by token_count - token_index {
-        transition token_index < token_count {
+        terminates by token_count - token_index
+    {
+        match token_index < token_count {
             true -> {
                 match !valid_exact_operator(tokens[token_index].operator_kind) || digest32_is_zero(@tokens[token_index].accepted_fact) {
                     true -> {
@@ -763,7 +781,7 @@ public machine audit_exact_token_records(
                 mark_invalid_upstream(tokens, token_count, invalid_flags, report, invalid_count, token_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine match_candidate_run(
@@ -783,8 +801,9 @@ public machine audit_exact_token_records(
         requires cursor <= upstream_count
         requires !found_any || best_index < upstream_count
         ensures !result.matched || result.matched_index < upstream_count
-        terminates by upstream_count - cursor {
-        transition cursor < upstream_count {
+        terminates by upstream_count - cursor
+    {
+        let outcome: TokenMatchOutcome = match cursor < upstream_count {
             true ->
                 match token_key_eq(@sorted_upstream[cursor], downstream) {
                     false -> TokenMatchOutcome {
@@ -874,7 +893,8 @@ public machine audit_exact_token_records(
                     matched_index: best_index,
                     commuted: best_commuted
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_downstream(
@@ -893,8 +913,9 @@ public machine audit_exact_token_records(
         requires upstream_count <= retained_flags.length
         requires upstream_count <= upstream_invalid.length
         requires downstream_index <= downstream_count
-        terminates by downstream_count - downstream_index {
-        transition downstream_index < downstream_count {
+        terminates by downstream_count - downstream_index
+    {
+        match downstream_index < downstream_count {
             true -> {
                 match !valid_exact_operator(downstream_tokens[downstream_index].operator_kind) || digest32_is_zero(@downstream_tokens[downstream_index].accepted_fact) {
                     true -> {
@@ -950,7 +971,7 @@ public machine audit_exact_token_records(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine count_true_flags(
@@ -960,8 +981,9 @@ public machine audit_exact_token_records(
         total: u64
     ) -> u64
         requires flag_count <= flags.length && flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        let outcome: u64 = match flag_index < flag_count {
             true -> {
                 let next_total: u64 = match flags[flag_index] {
                     true -> sat_inc_u64(total),
@@ -970,7 +992,8 @@ public machine audit_exact_token_records(
                 count_true_flags(flags, flag_count, flag_index + 1u64, next_total)
             },
             false -> total
-        }
+        };
+        outcome
     }
 }
 
@@ -993,15 +1016,17 @@ machine sort_and_dedup_provenance_keys(
     key_count: u64
 ) -> u64
     requires key_count <= keys.length
-    ensures result <= key_count {
-    match key_count <= 1u64 {
+    ensures result <= key_count
+{
+    let outcome: u64 = match key_count <= 1u64 {
         true -> key_count,
         false -> {
             build_heap(keys, key_count, key_count / 2u64);
             drain_heap(keys, key_count);
             dedup_sorted(keys, key_count, 1u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         keys: @mutable [ObligationProvenanceKey],
@@ -1009,9 +1034,10 @@ machine sort_and_dedup_provenance_keys(
         root_index: u64
     )
         requires heap_count <= keys.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_count - tail_count;
@@ -1036,7 +1062,7 @@ machine sort_and_dedup_provenance_keys(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -1045,15 +1071,16 @@ machine sort_and_dedup_provenance_keys(
         next_parent: u64
     )
         requires heap_count <= keys.length && next_parent <= heap_count
-        terminates by next_parent {
-        transition next_parent > 0u64 {
+        terminates by next_parent
+    {
+        match next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
                 sift_down(keys, heap_count, parent_index);
                 build_heap(keys, heap_count, parent_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -1061,8 +1088,9 @@ machine sort_and_dedup_provenance_keys(
         remaining: u64
     )
         requires remaining <= keys.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let top: ObligationProvenanceKey = keys[0u64];
@@ -1072,7 +1100,7 @@ machine sort_and_dedup_provenance_keys(
                 drain_heap(keys, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -1083,8 +1111,9 @@ machine sort_and_dedup_provenance_keys(
     ) -> u64
         requires limit <= keys.length && write_index < read_index && read_index <= limit
         ensures result <= limit
-        terminates by limit - read_index {
-        transition read_index < limit {
+        terminates by limit - read_index
+    {
+        let outcome: u64 = match read_index < limit {
             true ->
                 match provenance_key_eq(keys[write_index], keys[read_index]) {
                     true -> dedup_sorted(keys, limit, read_index + 1u64, write_index),
@@ -1097,7 +1126,8 @@ machine sort_and_dedup_provenance_keys(
             false -> {
                 write_index + 1u64
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1112,7 +1142,8 @@ machine find_provenance_key(
     target: ObligationProvenanceKey
 ) -> ProvenanceLookup
     requires key_count <= sorted_keys.length
-    ensures !result.found || result.position < key_count {
+    ensures !result.found || result.position < key_count
+{
     search(sorted_keys, key_count, target, 0u64, key_count)
 
     machine search(
@@ -1125,11 +1156,12 @@ machine find_provenance_key(
         requires key_count <= sorted_keys.length
         requires low_index <= key_count && remaining_span <= key_count - low_index
         ensures !result.found || result.position < key_count
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: ProvenanceLookup = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < key_count - low_index {
+                match half_span < remaining_span && half_span < key_count - low_index {
                     false -> ProvenanceLookup { found: false, position: 0u64 },
                     true -> {
                         let middle_index: u64 = low_index + half_span;
@@ -1141,7 +1173,7 @@ machine find_provenance_key(
                                     true -> {
                                         let next_low: u64 = middle_index + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= key_count && next_span <= key_count - next_low && next_span < remaining_span {
+                                        match next_low <= key_count && next_span <= key_count - next_low && next_span < remaining_span {
                                             true -> search(sorted_keys, key_count, target, next_low, next_span),
                                             false -> ProvenanceLookup { found: false, position: 0u64 }
                                         }
@@ -1153,7 +1185,8 @@ machine find_provenance_key(
                 }
             },
             false -> ProvenanceLookup { found: false, position: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1169,9 +1202,10 @@ public machine audit_selected_provenance_obligations(
 ) -> FactTransportAuditReport
     requires upstream_count <= upstream_obligations.length
     requires downstream_count <= downstream_provenance.length
-    requires upstream_count <= observed_flags.length {
+    requires upstream_count <= observed_flags.length
+{
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
-    match upstream_count == 0u64 && downstream_count == 0u64 {
+    let outcome: FactTransportAuditReport = match upstream_count == 0u64 && downstream_count == 0u64 {
         true -> report,
         false -> {
             let unique_upstream: u64 = sort_and_dedup_provenance_keys(upstream_obligations, upstream_count);
@@ -1194,7 +1228,8 @@ public machine audit_selected_provenance_obligations(
             };
             report
         }
-    }
+    };
+    outcome
 
     machine clear_observed(
         flags: @mutable [bool8],
@@ -1202,14 +1237,15 @@ public machine audit_selected_provenance_obligations(
         flag_index: u64
     )
         requires flag_count <= flags.length && flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        match flag_index < flag_count {
             true -> {
                 flags[flag_index] = false;
                 clear_observed(flags, flag_count, flag_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_downstream_provenance(
@@ -1225,8 +1261,9 @@ public machine audit_selected_provenance_obligations(
         requires upstream_len <= observed_flags.length
         requires downstream_len <= sorted_downstream.length
         requires downstream_index <= downstream_len
-        terminates by downstream_len - downstream_index {
-        transition downstream_index < downstream_len {
+        terminates by downstream_len - downstream_index
+    {
+        match downstream_index < downstream_len {
             true -> {
                 let lookup: ProvenanceLookup = find_provenance_key(sorted_upstream, upstream_len, sorted_downstream[downstream_index]);
                 match lookup.found {
@@ -1241,7 +1278,7 @@ public machine audit_selected_provenance_obligations(
                 walk_downstream_provenance(sorted_upstream, upstream_len, sorted_downstream, downstream_len, observed_flags, report, downstream_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine count_observed(
@@ -1251,8 +1288,9 @@ public machine audit_selected_provenance_obligations(
         total: u64
     ) -> u64
         requires flag_count <= flags.length && flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        let outcome: u64 = match flag_index < flag_count {
             true -> {
                 let next_total: u64 = match flags[flag_index] {
                     true -> sat_inc_u64(total),
@@ -1261,7 +1299,8 @@ public machine audit_selected_provenance_obligations(
                 count_observed(flags, flag_count, flag_index + 1u64, next_total)
             },
             false -> total
-        }
+        };
+        outcome
     }
 }
 
@@ -1310,7 +1349,8 @@ public machine audit_sealed_index_orders_across_stages(
     requires abstract_count <= abstract_matched_by_stage00.length
     requires abstract_count <= abstract_flagged_stage00.length
     requires legalized_count <= legalized_matched.length
-    requires selected_count <= selected_matched.length {
+    requires selected_count <= selected_matched.length
+{
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
     clear_bools(abstract_matched_by_stage00, abstract_count, 0u64);
     clear_bools(abstract_flagged_stage00, abstract_count, 0u64);
@@ -1376,14 +1416,15 @@ public machine audit_sealed_index_orders_across_stages(
         flag_index: u64
     )
         requires flag_count <= flags.length && flag_index <= flag_count
-        terminates by flag_count - flag_index {
-        transition flag_index < flag_count {
+        terminates by flag_count - flag_index
+    {
+        match flag_index < flag_count {
             true -> {
                 flags[flag_index] = false;
                 clear_bools(flags, flag_count, flag_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine find_unmatched_exact(
@@ -1395,15 +1436,17 @@ public machine audit_sealed_index_orders_across_stages(
     ) -> SealMatch
         requires seal_count <= seals.length && seal_count <= matched.length && seal_index <= seal_count
         ensures !result.found || result.position < seal_count
-        terminates by seal_count - seal_index {
-        transition seal_index < seal_count {
+        terminates by seal_count - seal_index
+    {
+        let outcome: SealMatch = match seal_index < seal_count {
             true ->
                 match !matched[seal_index] && seal_exact_eq(@seals[seal_index], target) {
                     true -> SealMatch { found: true, position: seal_index },
                     false -> find_unmatched_exact(target, seals, seal_count, matched, seal_index + 1u64)
                 },
             false -> SealMatch { found: false, position: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine find_unmatched_same_site(
@@ -1415,15 +1458,17 @@ public machine audit_sealed_index_orders_across_stages(
     ) -> SealMatch
         requires seal_count <= seals.length && seal_count <= matched.length && seal_index <= seal_count
         ensures !result.found || result.position < seal_count
-        terminates by seal_count - seal_index {
-        transition seal_index < seal_count {
+        terminates by seal_count - seal_index
+    {
+        let outcome: SealMatch = match seal_index < seal_count {
             true ->
                 match !matched[seal_index] && seal_same_site(@seals[seal_index], target) {
                     true -> SealMatch { found: true, position: seal_index },
                     false -> find_unmatched_same_site(target, seals, seal_count, matched, seal_index + 1u64)
                 },
             false -> SealMatch { found: false, position: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine consume_exact_copy(
@@ -1432,14 +1477,15 @@ public machine audit_sealed_index_orders_across_stages(
         seal_count: u64,
         matched: @mutable [bool8]
     )
-        requires seal_count <= seals.length && seal_count <= matched.length {
+        requires seal_count <= seals.length && seal_count <= matched.length
+    {
         let found: SealMatch = find_unmatched_exact(target, seals, seal_count, matched, 0u64);
         match found.found {
             true -> {
                 matched[found.position] = true;
             },
             false -> {}
-        }
+        };
     }
 
     machine find_stage00_exact_match(
@@ -1451,8 +1497,9 @@ public machine audit_sealed_index_orders_across_stages(
     ) -> SealMatch
         requires abstract_count <= abstract_seals.length && abstract_count <= matched.length && seal_index <= abstract_count
         ensures !result.found || result.position < abstract_count
-        terminates by abstract_count - seal_index {
-        transition seal_index < abstract_count {
+        terminates by abstract_count - seal_index
+    {
+        let outcome: SealMatch = match seal_index < abstract_count {
             true -> {
                 let candidate: SealedIndexOrderRecord = abstract_seals[seal_index];
                 match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id
@@ -1462,7 +1509,8 @@ public machine audit_sealed_index_orders_across_stages(
                 }
             },
             false -> SealMatch { found: false, position: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine find_stage00_site_match(
@@ -1474,8 +1522,9 @@ public machine audit_sealed_index_orders_across_stages(
     ) -> SealMatch
         requires abstract_count <= abstract_seals.length && abstract_count <= matched.length && seal_index <= abstract_count
         ensures !result.found || result.position < abstract_count
-        terminates by abstract_count - seal_index {
-        transition seal_index < abstract_count {
+        terminates by abstract_count - seal_index
+    {
+        let outcome: SealMatch = match seal_index < abstract_count {
             true -> {
                 let candidate: SealedIndexOrderRecord = abstract_seals[seal_index];
                 match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id {
@@ -1484,7 +1533,8 @@ public machine audit_sealed_index_orders_across_stages(
                 }
             },
             false -> SealMatch { found: false, position: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine walk_stage00_expected(
@@ -1512,8 +1562,9 @@ public machine audit_sealed_index_orders_across_stages(
         requires legalized_count <= legalized_matched.length
         requires selected_count <= selected_matched.length
         requires expected_index <= stage00_count
-        terminates by stage00_count - expected_index {
-        transition expected_index < stage00_count {
+        terminates by stage00_count - expected_index
+    {
+        match expected_index < stage00_count {
             true -> {
                 let exact: SealMatch = find_stage00_exact_match(@stage00_expected[expected_index], abstract_seals, abstract_count, abstract_matched, 0u64);
                 match exact.found {
@@ -1564,7 +1615,7 @@ public machine audit_sealed_index_orders_across_stages(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine flag_forged_stage02(
@@ -1589,8 +1640,9 @@ public machine audit_sealed_index_orders_across_stages(
         requires legalized_count <= legalized_matched.length
         requires selected_count <= selected_matched.length
         requires seal_index <= abstract_count
-        terminates by abstract_count - seal_index {
-        transition seal_index < abstract_count {
+        terminates by abstract_count - seal_index
+    {
+        match seal_index < abstract_count {
             true -> {
                 match !abstract_matched[seal_index] {
                     true -> {
@@ -1619,7 +1671,7 @@ public machine audit_sealed_index_orders_across_stages(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine has_prior_same_site(
@@ -1629,15 +1681,17 @@ public machine audit_sealed_index_orders_across_stages(
         prior_index: u64
     ) -> bool8
         requires limit_index <= abstract_seals.length && prior_index <= limit_index
-        terminates by limit_index - prior_index {
-        transition prior_index < limit_index {
+        terminates by limit_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < limit_index {
             true ->
                 match seal_same_site(@abstract_seals[prior_index], target) {
                     true -> true,
                     false -> has_prior_same_site(abstract_seals, limit_index, target, prior_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine walk_abstract_seals(
@@ -1660,8 +1714,9 @@ public machine audit_sealed_index_orders_across_stages(
         requires legalized_count <= legalized_matched.length
         requires selected_count <= selected_matched.length
         requires upstream_index <= abstract_count
-        terminates by abstract_count - upstream_index {
-        transition upstream_index < abstract_count {
+        terminates by abstract_count - upstream_index
+    {
+        match upstream_index < abstract_count {
             true -> {
                 match abstract_flagged[upstream_index] {
                     true -> {},
@@ -1765,7 +1820,7 @@ public machine audit_sealed_index_orders_across_stages(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine flag_unmatched_legalized(
@@ -1783,8 +1838,9 @@ public machine audit_sealed_index_orders_across_stages(
         requires legalized_count <= legalized_matched.length
         requires selected_count <= selected_matched.length
         requires seal_index <= legalized_count
-        terminates by legalized_count - seal_index {
-        transition seal_index < legalized_count {
+        terminates by legalized_count - seal_index
+    {
+        match seal_index < legalized_count {
             true -> {
                 match !legalized_matched[seal_index] {
                     true -> {
@@ -1807,7 +1863,7 @@ public machine audit_sealed_index_orders_across_stages(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine flag_unmatched_selected(
@@ -1817,8 +1873,9 @@ public machine audit_sealed_index_orders_across_stages(
         seal_index: u64
     )
         requires selected_count <= selected_matched.length && seal_index <= selected_count
-        terminates by selected_count - seal_index {
-        transition seal_index < selected_count {
+        terminates by selected_count - seal_index
+    {
+        match seal_index < selected_count {
             true -> {
                 match !selected_matched[seal_index] {
                     true -> {
@@ -1831,7 +1888,7 @@ public machine audit_sealed_index_orders_across_stages(
                 flag_unmatched_selected(selected_count, selected_matched, report, seal_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1929,8 +1986,9 @@ machine find_earliest_matching_field_read(
     target_path_digest: u64
 ) -> ValueMatch
     requires run_start <= probe && probe <= current_idx && current_idx < rows.length
-    terminates by current_idx - probe {
-    transition probe < current_idx {
+    terminates by current_idx - probe
+{
+    let outcome: ValueMatch = match probe < current_idx {
         false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
         true -> {
             let prior: FieldReadInstruction = rows[probe];
@@ -1944,7 +2002,8 @@ machine find_earliest_matching_field_read(
                 false -> find_earliest_matching_field_read(rows, run_start, current_idx, probe + 1u64, target_place, target_path_len, target_path_digest)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_field_reads_loop(
@@ -1960,8 +2019,9 @@ machine collect_field_reads_loop(
     requires run_start <= index && index <= row_count
     requires written <= out_forwarded.length
     ensures result <= out_forwarded.length
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    let outcome: u64 = match index < row_count {
         false -> written,
         true -> {
             let row: FieldReadInstruction = rows[index];
@@ -1983,7 +2043,7 @@ machine collect_field_reads_loop(
                             match earlier.found && earlier.scalar_type == row.result_scalar_type && earlier.value_id != row.result_value_id {
                                 false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written),
                                 true -> {
-                                    transition written < out_forwarded.length {
+                                    match written < out_forwarded.length {
                                         false -> written,
                                         true -> {
                                             out_forwarded[written] = ForwardedValuePair {
@@ -2000,7 +2060,8 @@ machine collect_field_reads_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::collect_field_reads` (`#18192`).
@@ -2011,7 +2072,8 @@ public machine collect_repeated_field_reads(
     out_forwarded: @mutable [ForwardedValuePair]
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= out_forwarded.length {
+    ensures result <= out_forwarded.length
+{
     collect_field_reads_loop(machine_id, rows, row_count, 0u64, 0u64, out_forwarded, 0u64)
 }
 
@@ -2046,8 +2108,9 @@ machine verify_eliminated_blocks_loop(
     requires block_count <=
     blocks.length
     requires index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index < block_count {
         false -> established && saw_header,
         true -> {
             let block: EliminatedDescriptorBlock = blocks[index];
@@ -2109,7 +2172,8 @@ machine verify_eliminated_blocks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport/lengths.rs::{eliminated, Descriptor::preserved}` (`#18084`).
@@ -2125,8 +2189,9 @@ public machine verify_eliminated_slice_parameter(
     block_count: u64
 ) -> bool8
     requires block_count <=
-    blocks.length {
-    match block_counts_match && header_block_id != entry_block_id && root_place_id != param_place_id && root_contract_matches_param {
+    blocks.length
+{
+    transition block_counts_match && header_block_id != entry_block_id && root_place_id != param_place_id && root_contract_matches_param {
         false -> false,
         true ->
             verify_eliminated_blocks_loop(entry_block_id, header_block_id, root_place_id, param_place_id, param_access, blocks, block_count, 0u64, false, false)
@@ -2140,8 +2205,9 @@ machine find_entry_length_loop(
     index: u64
 ) -> ValueMatch
     requires entry_count <= entry_lengths.length && index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: ValueMatch = match index < entry_count {
         false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
         true ->
             match entry_lengths[index].place_id == place_id {
@@ -2152,7 +2218,8 @@ machine find_entry_length_loop(
                     },
                 false -> find_entry_length_loop(entry_lengths, entry_count, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_reused_lengths_loop(
@@ -2173,8 +2240,9 @@ machine collect_reused_lengths_loop(
     requires index <= read_count
     requires written <= out_forwarded.length
     ensures result <= out_forwarded.length
-    terminates by read_count - index {
-    transition index < read_count {
+    terminates by read_count - index
+{
+    let outcome: u64 = match index < read_count {
         false -> written,
         true -> {
             let row: ByteLengthInstruction = block_reads[index];
@@ -2214,7 +2282,7 @@ machine collect_reused_lengths_loop(
                                 written
                             ),
                         true -> {
-                            transition written < out_forwarded.length {
+                            match written < out_forwarded.length {
                                 false -> written,
                                 true -> {
                                     out_forwarded[written] = ForwardedValuePair {
@@ -2242,7 +2310,8 @@ machine collect_reused_lengths_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport/lengths.rs::collect` + `record_parameter_lengths` (`#18192`, `#18084`).
@@ -2259,7 +2328,8 @@ public machine collect_reused_parameter_lengths(
 ) -> u64
     requires entry_count <= entry_lengths.length
     requires read_count <= block_reads.length
-    ensures result <= out_forwarded.length {
+    ensures result <= out_forwarded.length
+{
     collect_reused_lengths_loop(
         machine_id,
         entry_lengths,
@@ -2349,8 +2419,9 @@ machine exact_def_lower_bound(
 ) -> u64
     requires lo <= hi && hi <= definitions.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -2363,7 +2434,8 @@ machine exact_def_lower_bound(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Omega carries the reported operation and selected opcode separately.
@@ -2382,7 +2454,7 @@ machine exact_word_status(
     definition: @ExactDefinitionRecord,
     selected_kind: u8
 ) -> u8 {
-    match !selected_family_matches(definition.operator_kind, selected_kind) {
+    let outcome: u8 = match !selected_family_matches(definition.operator_kind, selected_kind) {
         true -> EXACT_DEF_ERR_INVALID_KIND,
         false ->
             match selected_kind == SELECTED_EXACT_OTHER {
@@ -2404,7 +2476,8 @@ machine exact_word_status(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::checked_exact_definition` over `definitions[0..count]`
@@ -2419,8 +2492,9 @@ public machine checked_exact_definition(
     selected_kind: u8
 ) -> CheckedExactDefinitionResult
     requires count <= definitions.length
-    ensures result.status != EXACT_DEF_MATCH || result.definition_index < count {
-    match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
+    ensures result.status != EXACT_DEF_MATCH || result.definition_index < count
+{
+    let outcome: CheckedExactDefinitionResult = match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
         true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_INVALID_KIND, definition_index: 0u64 },
         false -> {
             let start: u64 = exact_def_lower_bound(definitions, 0u64, count, machine_id, obligation_id, accepted_fact);
@@ -2449,7 +2523,8 @@ public machine checked_exact_definition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CheckedExactDefinitionsResult [copy] {
@@ -2475,15 +2550,17 @@ machine exact_def_run_end(
 ) -> u64
     requires count <= definitions.length && cursor <= count
     ensures result >= cursor && result <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> cursor,
         true ->
             match exact_def_key_eq(@definitions[cursor], machine_id, obligation_id, accepted_fact) {
                 true -> exact_def_run_end(definitions, count, cursor + 1u64, machine_id, obligation_id, accepted_fact),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 machine exact_def_run_agrees_on_type(
@@ -2493,15 +2570,17 @@ machine exact_def_run_agrees_on_type(
     end_index: u64
 ) -> bool8
     requires first_index < end_index && end_index <= definitions.length && cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor >= end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor >= end_index {
         true -> true,
         false ->
             match exact_def_type_eq(@definitions[cursor], @definitions[first_index]) {
                 true -> exact_def_run_agrees_on_type(definitions, first_index, cursor + 1u64, end_index),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `selected_tokens.rs::checked_exact_definitions_word` (`881cfc61`):
@@ -2516,8 +2595,9 @@ public machine checked_exact_definitions_word(
     selected_kind: u8
 ) -> CheckedExactDefinitionsResult
     requires count <= definitions.length
-    ensures result.start_index <= result.end_index && result.end_index <= count {
-    match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
+    ensures result.start_index <= result.end_index && result.end_index <= count
+{
+    let outcome: CheckedExactDefinitionsResult = match selected_kind > SELECTED_EXACT_SHIFT_RIGHT_U64 || digest32_is_zero(accepted_fact) {
         true -> CheckedExactDefinitionsResult {
                 status: EXACT_DEF_ERR_INVALID_KIND,
                 start_index: 0u64,
@@ -2543,7 +2623,8 @@ public machine checked_exact_definitions_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::temporary_exact_result` (`#18828`).
@@ -2557,9 +2638,10 @@ public machine temporary_exact_result(
     selected_kind: u8,
     expected_scalar_type_id: u32
 ) -> TemporaryExactResult
-    requires count <= definitions.length {
+    requires count <= definitions.length
+{
     let checked: CheckedExactDefinitionResult = checked_exact_definition(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
-    match checked.status == EXACT_DEF_MATCH && checked.definition_index < definitions.length {
+    let outcome: TemporaryExactResult = match checked.status == EXACT_DEF_MATCH && checked.definition_index < definitions.length {
         false -> TemporaryExactResult { found: false, value_id: 0u64 },
         true -> {
             let def_row: ExactDefinitionRecord = definitions[checked.definition_index];
@@ -2568,7 +2650,8 @@ public machine temporary_exact_result(
                 false -> TemporaryExactResult { found: false, value_id: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::audit_selected_word` (`#18828`, `881cfc61`).
@@ -2586,9 +2669,10 @@ public machine audit_selected_word(
     violations: @mutable [FactTransportViolationRecord],
     violation_count: @mutable u64
 ) -> bool8
-    requires count <= definitions.length {
+    requires count <= definitions.length
+{
     let checked: CheckedExactDefinitionsResult = checked_exact_definitions_word(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
-    match selected_family_matches(operator_kind, selected_kind) && (checked.status == EXACT_DEF_NONE || checked.status == EXACT_DEF_MATCH) {
+    let outcome: bool8 = match selected_family_matches(operator_kind, selected_kind) && (checked.status == EXACT_DEF_NONE || checked.status == EXACT_DEF_MATCH) {
         true -> true,
         false -> {
             report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
@@ -2609,7 +2693,8 @@ public machine audit_selected_word(
             };
             false
         }
-    }
+    };
+    outcome
 }
 
 // Evidence that an internal callee machine was inlined into a caller machine at
@@ -2648,8 +2733,9 @@ machine legalized_call_matches(
     record: @InlinedCalleeRecord
 ) -> bool8
     requires legalized_call_count <= legalized_calls.length && index <= legalized_call_count
-    terminates by legalized_call_count - index {
-    transition index < legalized_call_count {
+    terminates by legalized_call_count - index
+{
+    let outcome: bool8 = match index < legalized_call_count {
         false -> false,
         true -> {
             let candidate: LegalizedAuthoredCallRecord = legalized_calls[index];
@@ -2658,7 +2744,8 @@ machine legalized_call_matches(
                 false -> legalized_call_matches(legalized_calls, legalized_call_count, index + 1u64, record)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_inlined_callee_records_loop(
@@ -2678,8 +2765,9 @@ machine verify_inlined_callee_records_loop(
         && legalized_call_count <= legalized_calls.length
         && verified_edge_count <= verified_edges_out.length
     ensures result <= verified_edges_out.length
-    terminates by record_count - index {
-    transition index < record_count {
+    terminates by record_count - index
+{
+    let outcome: u64 = match index < record_count {
         false -> verified_edge_count,
         true -> {
             let record: InlinedCalleeRecord = records[index];
@@ -2727,7 +2815,8 @@ machine verify_inlined_callee_records_loop(
                 violation_count
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::verify_inlined_callee_records` (`#20016`).
@@ -2744,7 +2833,8 @@ public machine verify_inlined_callee_records(
     violation_count: @mutable u64
 ) -> u64
     requires record_count <= records.length && legalized_call_count <= legalized_calls.length
-    ensures result <= verified_edges_out.length {
+    ensures result <= verified_edges_out.length
+{
     verify_inlined_callee_records_loop(
         records,
         record_count,
@@ -2767,15 +2857,17 @@ machine find_inventory_machine_index(
 ) -> u64
     requires inventory_count <= inventory.length && index <= inventory_count
     ensures result <= inventory_count
-    terminates by inventory_count - index {
-    transition index < inventory_count {
+    terminates by inventory_count - index
+{
+    let outcome: u64 = match index < inventory_count {
         false -> inventory_count,
         true ->
             match inventory[index].machine_id == machine_id {
                 true -> index,
                 false -> find_inventory_machine_index(inventory, inventory_count, index + 1u64, machine_id)
             }
-    }
+    };
+    outcome
 }
 
 machine init_survivor_reachability_loop(
@@ -2785,14 +2877,15 @@ machine init_survivor_reachability_loop(
     reachable_flags: @mutable [bool8]
 )
     requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && index <= inventory_count
-    terminates by inventory_count - index {
-    transition index < inventory_count {
+    terminates by inventory_count - index
+{
+    match index < inventory_count {
         false -> {},
         true -> {
             reachable_flags[index] = inventory[index].is_present_in_selected;
             init_survivor_reachability_loop(inventory, inventory_count, index + 1u64, reachable_flags)
         }
-    }
+    };
 }
 
 machine propagate_inlining_edges_once(
@@ -2808,8 +2901,9 @@ machine propagate_inlining_edges_once(
         && inventory_count <= reachable_flags.length
         && verified_edge_count <= verified_edges.length
         && edge_index <= verified_edge_count
-    terminates by verified_edge_count - edge_index {
-    transition edge_index < verified_edge_count {
+    terminates by verified_edge_count - edge_index
+{
+    let outcome: bool8 = match edge_index < verified_edge_count {
         false -> changed,
         true -> {
             let edge: VerifiedInliningEdge = verified_edges[edge_index];
@@ -2828,7 +2922,8 @@ machine propagate_inlining_edges_once(
             };
             propagate_inlining_edges_once(inventory, inventory_count, verified_edges, verified_edge_count, edge_index + 1u64, reachable_flags, next_changed)
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_inlining_reachability(
@@ -2840,18 +2935,19 @@ machine propagate_inlining_reachability(
     reachable_flags: @mutable [bool8]
 )
     requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && verified_edge_count <= verified_edges.length
-    terminates by remaining_rounds {
-    transition remaining_rounds == 0u64 {
+    terminates by remaining_rounds
+{
+    match remaining_rounds == 0u64 {
         true -> {},
         false -> {
             let changed: bool8 = propagate_inlining_edges_once(inventory, inventory_count, verified_edges, verified_edge_count, 0u64, reachable_flags, false);
-            transition changed {
+            match changed {
                 true ->
                     propagate_inlining_reachability(inventory, inventory_count, verified_edges, verified_edge_count, remaining_rounds - 1u64, reachable_flags),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine check_selected_inventory_loop(
@@ -2864,8 +2960,9 @@ machine check_selected_inventory_loop(
     violation_count: @mutable u64
 )
     requires inventory_count <= inventory.length && inventory_count <= reachable_flags.length && index <= inventory_count
-    terminates by inventory_count - index {
-    transition index < inventory_count {
+    terminates by inventory_count - index
+{
+    match index < inventory_count {
         false -> {},
         true -> {
             let entry: SelectedMachineInventoryRecord = inventory[index];
@@ -2891,7 +2988,7 @@ machine check_selected_inventory_loop(
             };
             check_selected_inventory_loop(inventory, inventory_count, index + 1u64, reachable_flags, report, violations, violation_count)
         }
-    }
+    };
 }
 
 // Mirrors `fact_transport.rs::audit_snapshot` selected function inventory check
@@ -2916,7 +3013,8 @@ public machine audit_selected_function_inventory_with_inlining(
         && inventory_count <= reachable_scratch.length
         && record_count <= records.length
         && legalized_call_count <= legalized_calls.length
-    ensures result <= verified_edges_scratch.length {
+    ensures result <= verified_edges_scratch.length
+{
     let verified_edge_count: u64 = verify_inlined_callee_records(
         records,
         record_count,
@@ -3012,8 +3110,9 @@ machine signed_128_negate_positive(
     value_hi: i64,
     value_lo: u64
 ) -> SignedInt128
-    requires value_hi > 0i64 || (value_hi == 0i64 && value_lo > 0u64) {
-    match value_lo == 0u64 {
+    requires value_hi > 0i64 || (value_hi == 0i64 && value_lo > 0u64)
+{
+    transition value_lo == 0u64 {
         true -> SignedInt128 { hi: 0i64 - value_hi, lo: 0u64 },
         false -> SignedInt128 { hi: -1i64 - value_hi, lo: (U64_MAX - value_lo) + 1u64 }
     }
@@ -3050,15 +3149,17 @@ public machine sort_and_dedup_integer_constants(
     constant_count: u64
 ) -> u64
     requires constant_count <= constants.length
-    ensures result <= constant_count {
-    match constant_count <= 1u64 {
+    ensures result <= constant_count
+{
+    let outcome: u64 = match constant_count <= 1u64 {
         true -> constant_count,
         false -> {
             build_heap(constants, constant_count, constant_count / 2u64);
             drain_heap(constants, constant_count);
             dedup_sorted(constants, constant_count, 1u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         rows: @mutable [IntegerConstantRecord],
@@ -3066,9 +3167,10 @@ public machine sort_and_dedup_integer_constants(
         root_index: u64
     )
         requires heap_count <= rows.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_count - tail_count;
@@ -3093,7 +3195,7 @@ public machine sort_and_dedup_integer_constants(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -3102,15 +3204,16 @@ public machine sort_and_dedup_integer_constants(
         next_parent: u64
     )
         requires heap_count <= rows.length && next_parent <= heap_count
-        terminates by next_parent {
-        transition next_parent > 0u64 {
+        terminates by next_parent
+    {
+        match next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
                 sift_down(rows, heap_count, parent_index);
                 build_heap(rows, heap_count, parent_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -3118,8 +3221,9 @@ public machine sort_and_dedup_integer_constants(
         remaining: u64
     )
         requires remaining <= rows.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let top: IntegerConstantRecord = rows[0u64];
@@ -3129,7 +3233,7 @@ public machine sort_and_dedup_integer_constants(
                 drain_heap(rows, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -3140,8 +3244,9 @@ public machine sort_and_dedup_integer_constants(
     ) -> u64
         requires limit <= rows.length && write_index < read_index && read_index <= limit
         ensures result <= limit
-        terminates by limit - read_index {
-        transition read_index < limit {
+        terminates by limit - read_index
+    {
+        let outcome: u64 = match read_index < limit {
             true ->
                 match integer_constant_eq(@rows[write_index], @rows[read_index]) {
                     true -> dedup_sorted(rows, limit, read_index + 1u64, write_index),
@@ -3152,7 +3257,8 @@ public machine sort_and_dedup_integer_constants(
                     }
                 },
             false -> write_index + 1u64
-        }
+        };
+        outcome
     }
 }
 
@@ -3165,8 +3271,9 @@ machine integer_constant_lower_bound(
 ) -> u64
     requires lo <= hi && hi <= sorted_constants.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -3179,7 +3286,8 @@ machine integer_constant_lower_bound(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::lookup_integer_constant` (`#18824`).
@@ -3191,9 +3299,10 @@ public machine lookup_integer_constant(
     machine_id: u64,
     value_id: u64
 ) -> IntegerConstantLookup
-    requires constant_count <= sorted_constants.length {
+    requires constant_count <= sorted_constants.length
+{
     let first: u64 = integer_constant_lower_bound(sorted_constants, 0u64, constant_count, machine_id, value_id);
-    match first < constant_count && sorted_constants[first].machine_id == machine_id && sorted_constants[first].value_id == value_id {
+    let outcome: IntegerConstantLookup = match first < constant_count && sorted_constants[first].machine_id == machine_id && sorted_constants[first].value_id == value_id {
         false -> IntegerConstantLookup { found: false, value_hi: 0i64, value_lo: 0u64 },
         true -> {
             let has_conflict: bool8 = constant_count > 0u64 && first < constant_count - 1u64 && sorted_constants[first + 1u64].machine_id == machine_id
@@ -3207,7 +3316,8 @@ public machine lookup_integer_constant(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine constant_agrees(
@@ -3218,7 +3328,8 @@ machine constant_agrees(
     literal_hi: i64,
     literal_lo: u64
 ) -> bool8
-    requires constant_count <= sorted_constants.length {
+    requires constant_count <= sorted_constants.length
+{
     let lookup: IntegerConstantLookup = lookup_integer_constant(sorted_constants, constant_count, machine_id, value_id);
     lookup.found && signed_128_eq(lookup.value_hi, lookup.value_lo, literal_hi, literal_lo)
 }
@@ -3238,8 +3349,9 @@ machine resolve_selected_operand(
     other_has: bool8,
     other_value_id: u64
 ) -> OptionalValueId
-    requires constant_count <= sorted_constants.length {
-    match !has_literal {
+    requires constant_count <= sorted_constants.length
+{
+    let outcome: OptionalValueId = match !has_literal {
         true -> OptionalValueId { has_value: actual_has, value_id: actual_value_id },
         false ->
             match expected_has && constant_agrees(sorted_constants, constant_count, machine_id, expected_value_id, literal_hi, literal_lo) {
@@ -3250,7 +3362,8 @@ machine resolve_selected_operand(
                         false -> OptionalValueId { has_value: false, value_id: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::restore_operands` (`#18819` & `#18824`).
@@ -3264,7 +3377,8 @@ public machine restore_selected_operands(
     sorted_constants: @[IntegerConstantRecord],
     constant_count: u64
 ) -> bool8
-    requires constant_count <= sorted_constants.length {
+    requires constant_count <= sorted_constants.length
+{
     let orig_op: u8 = original.operator_kind;
     let sel_op: u8 = selected.record.operator_kind;
     let right_hi: i64 = selected.right_literal_hi;
@@ -3365,15 +3479,17 @@ public machine sort_and_dedup_backed_non_exact_facts(
     backed_count: u64
 ) -> u64
     requires backed_count <= backed_facts.length
-    ensures result <= backed_count {
-    match backed_count <= 1u64 {
+    ensures result <= backed_count
+{
+    let outcome: u64 = match backed_count <= 1u64 {
         true -> backed_count,
         false -> {
             build_heap(backed_facts, backed_count, backed_count / 2u64);
             drain_heap(backed_facts, backed_count);
             dedup_sorted(backed_facts, backed_count, 1u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         rows: @mutable [BackedNonExactFact],
@@ -3381,9 +3497,10 @@ public machine sort_and_dedup_backed_non_exact_facts(
         root_index: u64
     )
         requires heap_count <= rows.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_count - tail_count;
@@ -3408,7 +3525,7 @@ public machine sort_and_dedup_backed_non_exact_facts(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -3417,15 +3534,16 @@ public machine sort_and_dedup_backed_non_exact_facts(
         next_parent: u64
     )
         requires heap_count <= rows.length && next_parent <= heap_count
-        terminates by next_parent {
-        transition next_parent > 0u64 {
+        terminates by next_parent
+    {
+        match next_parent > 0u64 {
             true -> {
                 let parent_index: u64 = next_parent - 1u64;
                 sift_down(rows, heap_count, parent_index);
                 build_heap(rows, heap_count, parent_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -3433,8 +3551,9 @@ public machine sort_and_dedup_backed_non_exact_facts(
         remaining: u64
     )
         requires remaining <= rows.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let top: BackedNonExactFact = rows[0u64];
@@ -3444,7 +3563,7 @@ public machine sort_and_dedup_backed_non_exact_facts(
                 drain_heap(rows, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -3455,8 +3574,9 @@ public machine sort_and_dedup_backed_non_exact_facts(
     ) -> u64
         requires limit <= rows.length && write_index < read_index && read_index <= limit
         ensures result <= limit
-        terminates by limit - read_index {
-        transition read_index < limit {
+        terminates by limit - read_index
+    {
+        let outcome: u64 = match read_index < limit {
             true ->
                 match backed_fact_full_eq(@rows[write_index], @rows[read_index]) {
                     true -> dedup_sorted(rows, limit, read_index + 1u64, write_index),
@@ -3467,7 +3587,8 @@ public machine sort_and_dedup_backed_non_exact_facts(
                     }
                 },
             false -> write_index + 1u64
-        }
+        };
+        outcome
     }
 }
 
@@ -3481,8 +3602,9 @@ machine backed_fact_lower_bound(
 ) -> u64
     requires lo <= hi && hi <= sorted_backed.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -3495,7 +3617,8 @@ machine backed_fact_lower_bound(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine backed_fact_run_end(
@@ -3508,22 +3631,24 @@ machine backed_fact_run_end(
 ) -> u64
     requires backed_count <= sorted_backed.length && cursor <= backed_count
     ensures result <= backed_count
-    terminates by backed_count - cursor {
-    transition cursor < backed_count {
+    terminates by backed_count - cursor
+{
+    let outcome: u64 = match cursor < backed_count {
         false -> cursor,
         true ->
             match backed_fact_key_eq(@sorted_backed[cursor], machine_id, obligation_id, accepted_fact) {
                 true -> backed_fact_run_end(sorted_backed, backed_count, cursor + 1u64, machine_id, obligation_id, accepted_fact),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 machine backed_non_exact_entry_matches(
     entry: @BackedNonExactFact,
     downstream: @ExactOperationTokenRecord
 ) -> bool8 {
-    match entry.kind == BACKED_NON_EXACT_WRAPPING_DIVIDE {
+    let outcome: bool8 = match entry.kind == BACKED_NON_EXACT_WRAPPING_DIVIDE {
         true ->
             downstream.operator_kind == EXACT_DIVIDE && check_exact_operands(
                 EXACT_DIVIDE,
@@ -3564,7 +3689,8 @@ machine backed_non_exact_entry_matches(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::verify_backed_non_exact_token` (`#18819`).
@@ -3575,15 +3701,17 @@ public machine verify_backed_non_exact_token(
     downstream: @ExactOperationTokenRecord
 ) -> bool8
     requires start <= end && end <= sorted_backed.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> false,
         true ->
             match backed_non_exact_entry_matches(@sorted_backed[start], downstream) {
                 true -> true,
                 false -> verify_backed_non_exact_token(sorted_backed, start + 1u64, end, downstream)
             }
-    }
+    };
+    outcome
 }
 
 data SelectedCandidateMatch [copy] {
@@ -3599,15 +3727,17 @@ machine token_run_end(
 ) -> u64
     requires count <= tokens.length && cursor <= count
     ensures result >= cursor && result <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> cursor,
         true ->
             match token_key_eq(@tokens[cursor], key_record) {
                 true -> token_run_end(tokens, count, cursor + 1u64, key_record),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `exact_tokens.rs::reconcile_selected_tokens_with_provenance` (`881cfc61`):
@@ -3626,8 +3756,9 @@ machine rank_and_restore_best_candidate(
     best_token: SelectedExactTokenRecord
 ) -> SelectedCandidateMatch
     requires end_index <= sorted_upstream.length && cursor <= end_index && constant_count <= sorted_constants.length
-    terminates by end_index - cursor {
-    transition cursor >= end_index {
+    terminates by end_index - cursor
+{
+    let outcome: SelectedCandidateMatch = match cursor >= end_index {
         true -> SelectedCandidateMatch { found: has_best, token: best_token },
         false -> {
             let source: @ExactOperationTokenRecord = @sorted_upstream[cursor];
@@ -3667,7 +3798,7 @@ machine rank_and_restore_best_candidate(
                             }
                         }
                     };
-                    transition rank == 4u8 {
+                    match rank == 4u8 {
                         true -> SelectedCandidateMatch { found: true, token: attempt },
                         false ->
                             match !has_best || rank > best_rank {
@@ -3700,7 +3831,8 @@ machine rank_and_restore_best_candidate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reconcile_selected_loop(
@@ -3725,8 +3857,9 @@ machine reconcile_selected_loop(
     requires selected_count <= remaining_downstream_scratch.length
     requires remaining_count <= selected_index
     ensures result <= selected_count
-    terminates by selected_count - selected_index {
-    transition selected_index < selected_count {
+    terminates by selected_count - selected_index
+{
+    let outcome: u64 = match selected_index < selected_count {
         false -> remaining_count,
         true -> {
             mutable candidate: SelectedExactTokenRecord = selected_tokens[selected_index];
@@ -3819,7 +3952,8 @@ machine reconcile_selected_loop(
                 report
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::reconcile_selected_exact_tokens` (`#18819` & `#18824`).
@@ -3847,7 +3981,8 @@ public machine reconcile_selected_exact_tokens(
     requires selected_count <= selected_tokens.length
     requires selected_count <= remaining_downstream_scratch.length
     requires upstream_count <= retained_flags.length
-    requires upstream_count <= upstream_invalid.length {
+    requires upstream_count <= upstream_invalid.length
+{
     mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
     sort_tokens_heapsort(upstream_tokens, upstream_count);
     let unique_backed: u64 = sort_and_dedup_backed_non_exact_facts(backed_non_exact_facts, backed_count);
@@ -3886,21 +4021,24 @@ machine u64_slice_contains(
     target: u64
 ) -> bool8
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == target {
                 true -> true,
                 false -> u64_slice_contains(values, count, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine pow2_u64(
     shift: u8
 ) -> u64
-    requires shift < 64u8 {
+    requires shift < 64u8
+{
     step(shift, 1u64)
 
     machine step(
@@ -3908,15 +4046,17 @@ machine pow2_u64(
         accumulator: u64
     ) -> u64
         requires remaining < 64u8 && accumulator <= 9223372036854775808u64
-        terminates by remaining {
-        transition remaining == 0u8 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u8 {
             true -> accumulator,
             false ->
                 match accumulator <= 4611686018427387904u64 {
                     true -> step(remaining - 1u8, accumulator * 2u64),
                     false -> 0u64
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3942,8 +4082,9 @@ machine shifted_product_scan(
     requires constant_count <= sorted_constants.length
     requires provenance_value_count <= provenance_values.length
     requires provenance_operation_count <= provenance_operations.length
-    terminates by definition_count - index {
-    transition index < definition_count {
+    terminates by definition_count - index
+{
+    let outcome: TemporaryExactResult = match index < definition_count {
         false ->
             TemporaryExactResult {
                 found: match_count == 1u64,
@@ -4020,7 +4161,8 @@ machine shifted_product_scan(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fact_transport.rs::shifted_product` (`#18824`).
@@ -4045,8 +4187,9 @@ public machine recover_shifted_product(
     requires definition_count <= definitions.length
     requires constant_count <= sorted_constants.length
     requires provenance_value_count <= provenance_values.length
-    requires provenance_operation_count <= provenance_operations.length {
-    match !is_64_bit_integer || shift >= 64u8 {
+    requires provenance_operation_count <= provenance_operations.length
+{
+    let outcome: TemporaryExactResult = match !is_64_bit_integer || shift >= 64u8 {
         true -> TemporaryExactResult { found: false, value_id: 0u64 },
         false -> {
             let pow2: u64 = pow2_u64(shift);
@@ -4074,7 +4217,8 @@ public machine recover_shifted_product(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- #24488 Multi-parameter eliminated loop header cleanup and alias checks ---
@@ -4101,8 +4245,9 @@ public machine loop_header_cleanup_matches(
     copy_place_id: u64,
     parameter_count: u64
 ) -> bool8
-    reaches none {
-    match parameter_count == 0u64 {
+    reaches none
+{
+    transition parameter_count == 0u64 {
         true -> false,
         false -> scan_actions(actions, 0u64, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id, parameter_count, false)
     }
@@ -4118,8 +4263,9 @@ public machine loop_header_cleanup_matches(
         retired_copy: bool8
     ) -> bool8
         requires action_index <= actions.length
-        terminates by actions.length - action_index {
-        match action_index == actions.length {
+        terminates by actions.length - action_index
+    {
+        let outcome: bool8 = match action_index == actions.length {
             true -> !has_copy || retired_copy,
             false -> {
                 let action: LoopHeaderCleanupAction = actions[action_index];
@@ -4168,7 +4314,8 @@ public machine loop_header_cleanup_matches(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4182,8 +4329,9 @@ public machine loop_header_siblings_disjoint(
     has_copy: bool8,
     copy_place_id: u64
 ) -> bool8
-    reaches none {
-    match tracked_slot >= argument_places.length {
+    reaches none
+{
+    transition tracked_slot >= argument_places.length {
         true -> false,
         false -> scan_siblings(argument_places, 0u64, tracked_slot, tracked_root_place_id, tracked_parameter_place_id, has_copy, copy_place_id)
     }
@@ -4198,8 +4346,9 @@ public machine loop_header_siblings_disjoint(
         copy_place_id: u64
     ) -> bool8
         requires slot_index <= argument_places.length
-        terminates by argument_places.length - slot_index {
-        match slot_index == argument_places.length {
+        terminates by argument_places.length - slot_index
+    {
+        let outcome: bool8 = match slot_index == argument_places.length {
             true -> true,
             false ->
                 match slot_index == tracked_slot {
@@ -4231,7 +4380,8 @@ public machine loop_header_siblings_disjoint(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -4260,15 +4410,17 @@ machine find_inlined_edge_origin_machine(
     index: u64
 ) -> u64
     requires index <= edge_origins.length
-    terminates by edge_origins.length - index {
-    transition index >= edge_origins.length {
+    terminates by edge_origins.length - index
+{
+    let outcome: u64 = match index >= edge_origins.length {
         true -> source_machine_id,
         false ->
             match edge_origins[index].edge_id == edge_id {
                 true -> edge_origins[index].origin_machine_id,
                 false -> find_inlined_edge_origin_machine(edge_origins, source_machine_id, edge_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_graph.rs::attribute_inlined_obligations` edge attribution (`881cfc61`):
@@ -4279,7 +4431,7 @@ public machine resolve_inlined_edge_machine(
     source_machine_id: u64,
     provenance_edges: @[u64]
 ) -> ResolvedEdgeMachine {
-    transition provenance_edges.length == 0u64 {
+    let outcome: ResolvedEdgeMachine = match provenance_edges.length == 0u64 {
         true -> ResolvedEdgeMachine { has_origin: false, origin_machine_id: 0u64 },
         false -> {
             let first_machine: u64 = find_inlined_edge_origin_machine(edge_origins, source_machine_id, provenance_edges[0u64], 0u64);
@@ -4289,7 +4441,8 @@ public machine resolve_inlined_edge_machine(
                 false -> ResolvedEdgeMachine { has_origin: false, origin_machine_id: 0u64 }
             }
         }
-    }
+    };
+    outcome
 
     machine rest_agree(
         origins: @[InlinedEdgeOriginRecord],
@@ -4299,15 +4452,17 @@ public machine resolve_inlined_edge_machine(
         index: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
-        transition index >= edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match index >= edges.length {
             true -> true,
             false ->
                 match find_inlined_edge_origin_machine(origins, src_machine, edges[index], 0u64) == expected_machine {
                     true -> rest_agree(origins, src_machine, edges, expected_machine, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -4318,15 +4473,17 @@ machine inlined_obligation_contains(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index >= rows.length {
         true -> false,
         false ->
             match rows[index].origin_machine_id == machine_id && rows[index].origin_obligation_id == obligation_id {
                 true -> true,
                 false -> inlined_obligation_contains(rows, machine_id, obligation_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provenance.rs::collect_module_obligations` (`881cfc61`):
@@ -4342,14 +4499,15 @@ public machine obligation_is_known_with_pruned_callees(
     obligation_id: u64
 ) -> bool8 {
     let backed_in_terminal: bool8 = inlined_obligation_contains(terminal_obligations, machine_id, obligation_id, 0u64);
-    transition !backed_in_terminal {
+    let outcome: bool8 = match !backed_in_terminal {
         true -> false,
         false ->
             match u64_slice_contains(lowered_machines, lowered_machines.length, 0u64, machine_id) {
                 true -> true,
                 false -> inlined_obligation_contains(inlined_obligations, machine_id, obligation_id, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `legalized_tokens.rs::collect_integer_constants` (`881cfc61` Fix #5):
@@ -4363,7 +4521,8 @@ public machine append_singleton_parameter_constants(
     existing_count: u64
 ) -> u64
     requires parameter_count <= parameter_ranges.length && existing_count <= constants_out.length
-    ensures result >= existing_count && result <= constants_out.length {
+    ensures result >= existing_count && result <= constants_out.length
+{
     walk(machine_id, parameter_ranges, parameter_count, 0u64, constants_out, existing_count)
 
     machine walk(
@@ -4376,12 +4535,13 @@ public machine append_singleton_parameter_constants(
     ) -> u64
         requires total <= ranges.length && index <= total && written <= out.length
         ensures result >= written && result <= out.length
-        terminates by total - index {
-        transition index >= total {
+        terminates by total - index
+    {
+        let outcome: u64 = match index >= total {
             true -> written,
             false -> {
                 let entry: |fc|::ExpectedParameterRange = ranges[index];
-                transition |fc|::contract_range_is_singleton(entry.range) && written < out.length {
+                match |fc|::contract_range_is_singleton(entry.range) && written < out.length {
                     true -> {
                         out[written] = IntegerConstantRecord {
                             machine_id: mid,
@@ -4394,6 +4554,7 @@ public machine append_singleton_parameter_constants(
                     false -> walk(mid, ranges, total, index + 1u64, out, written)
                 }
             }
-        }
+        };
+        outcome
     }
 }

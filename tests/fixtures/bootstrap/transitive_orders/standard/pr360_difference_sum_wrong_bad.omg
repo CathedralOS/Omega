@@ -11,8 +11,9 @@ machine advance(start: u64, end: u64) -> u64
 }
 
 public machine main() -> u8 {
-    match advance(2u64, 42u64) == 42u64 {
+    let outcome: u8 = match advance(2u64, 42u64) == 42u64 {
         true -> 42u8,
         _ -> 0u8
-    }
+    };
+    outcome
 }

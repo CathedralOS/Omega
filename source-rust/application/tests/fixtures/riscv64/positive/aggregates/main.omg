@@ -80,15 +80,16 @@ machine bump_large(
 machine shape_score(
     shape: @Shape
 ) -> i64 {
-    transition shape {
+    let outcome: i64 = match shape {
         Shape::Circle { radius } -> {
-            transition radius == 2.5 {
+            match radius == 2.5 {
                 true -> 25i64,
                 false -> 0i64
             }
         },
         Shape::Rect { width, height } -> width *% height
-    }
+    };
+    outcome
 }
 
 machine check(

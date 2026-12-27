@@ -159,7 +159,7 @@ machine emit_single_function_raw(
     workspace.pending_encoded = encoded_start;
     mutable dummy_sig: [u8; 1] = [0u8];
     mutable dummy_cnt: [u8; 1] = [0u8];
-    match create_hosted_storage(false) {
+    let outcome: |pipeline|::EmittedNativeImage = match create_hosted_storage(false) {
         HostedStorageOutcome::Failed -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, fn_slot, selected_profile),
         HostedStorageOutcome::Ok { storage as initial } -> {
             mutable storage: HostedStorage = move initial;
@@ -203,7 +203,8 @@ machine emit_single_function_raw(
             release_hosted_storage(move storage);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine link_hosted_image(
@@ -236,9 +237,9 @@ machine link_hosted_image(
         selected_profile,
         |target_profile_mod|::target_linux_x64()
     );
-    transition text_len == 0u64 || text_len > text_store.length || total_fns == 0u64 || total_fns > functions.length || total_fns > function_offsets.length
-            || total_fns > nodes.length || total_fns > stack.length || total_fns > path.length || total_fns > contributors.length || call_patch_count > call_patch_offsets.length
-            || call_patch_count > calls.length || slot_call_count > slot_calls.length {
+    let outcome: |pipeline|::EmittedNativeImage = match text_len == 0u64 || text_len > text_store.length || total_fns == 0u64 || total_fns > functions.length
+            || total_fns > function_offsets.length || total_fns > nodes.length || total_fns > stack.length || total_fns > path.length || total_fns > contributors.length
+            || call_patch_count > call_patch_offsets.length || call_patch_count > calls.length || slot_call_count > slot_calls.length {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, total_fns, selected_profile),
         false -> {
             workspace.call_patch_count = call_patch_count;
@@ -269,7 +270,7 @@ machine link_hosted_image(
                 text_len,
                 entry_offset
             );
-            transition !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
+            match !calls_ok || !entry.ok || entry.length == 0u64 || entry.length > text_store.length || entry.offset >= entry.length || container_scratch.length < 8192u64
                     || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, call_patch_count, selected_profile),
                 false ->
@@ -292,7 +293,8 @@ machine link_hosted_image(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compute_function_frame_bytes(
@@ -314,7 +316,7 @@ machine compute_function_frame_bytes(
         true -> func.frame_size_bytes,
         false -> min_frame_bytes
     };
-    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_fn || profile != |target_profile_mod|::PROFILE_LINUX_X64) && func.has_calls {
+    transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_fn || profile != |target_profile_mod|::PROFILE_LINUX_X64) && func.has_calls {
         true -> aligned_frame | 8u64,
         false -> aligned_frame
     }
@@ -333,16 +335,16 @@ machine compute_pe_unwind_step_budget(
     requires fn_index <= fn_count && fn_count <= bf_functions.length
     terminates by fn_count - fn_index
 {
-    transition fn_index >= fn_count {
+    let outcome: u64 = match fn_index >= fn_count {
         true -> total_steps,
         false -> {
             let func: @|bound_ir|::BoundFunctionEntry = @bf_functions[fn_index];
-            transition func.spill_slot_count > |bound_ir|::MAX_FRAME_SLOTS {
+            match func.spill_slot_count > |bound_ir|::MAX_FRAME_SLOTS {
                 true -> 18446744073709551615u64,
                 false -> {
                     let frame_bytes: u64 = compute_function_frame_bytes(target_arch, profile, func.machine_id == entry_machine_id, func);
                     let need: u64 = |frames|::count_prologue_step_budget(target_arch, frame_bytes, probe_interval, func.has_calls, func.callee_saved_mask);
-                    transition need > 18446744073709551615u64 - total_steps {
+                    match need > 18446744073709551615u64 - total_steps {
                         true -> 18446744073709551615u64,
                         false ->
                             compute_pe_unwind_step_budget(
@@ -359,7 +361,8 @@ machine compute_pe_unwind_step_budget(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_total_blocks(
@@ -371,16 +374,17 @@ machine count_total_blocks(
     requires fn_index <= fn_count && fn_count <= bf_functions.length
     terminates by fn_count - fn_index
 {
-    transition fn_index >= fn_count {
+    let outcome: u64 = match fn_index >= fn_count {
         true -> total_blocks,
         false -> {
             let count: u64 = bf_functions[fn_index].blocks_len;
-            transition count > 18446744073709551615u64 - total_blocks {
+            match count > 18446744073709551615u64 - total_blocks {
                 true -> 18446744073709551615u64,
                 false -> count_total_blocks(bf_functions, fn_index + 1u64, fn_count, total_blocks + count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_pe_unwind_span(
@@ -396,7 +400,7 @@ machine record_pe_unwind_span(
     epi_off_start: u64,
     epi_cursor: |frames|::PeEpilogueCursor
 ) -> bool8 {
-    transition !capture_unwind {
+    let outcome: bool8 = match !capture_unwind {
         true -> true,
         false -> {
             let epi_off_len: u64 = match epi_cursor.count >= epi_off_start {
@@ -409,8 +413,7 @@ machine record_pe_unwind_span(
             };
             let bad_epi: bool8 = epi_cursor.overflow || epi_cursor.count < epi_off_start || epi_step_end == 18446744073709551615u64 || (epi_off_len > 0u64
                 && epi_step_len == 0u64);
-            transition pro_cursor.overflow || pro_cursor.count < step_start || bad_epi || fn_index >= unwind_spans.length || fn_start > fn_end
-                    || fn_end > 4294967295u64 {
+            match pro_cursor.overflow || pro_cursor.count < step_start || bad_epi || fn_index >= unwind_spans.length || fn_start > fn_end || fn_end > 4294967295u64 {
                 true -> false,
                 false -> {
                     unwind_spans[fn_index] = |pe_unwind|::PeFunctionUnwindSpan {
@@ -427,7 +430,8 @@ machine record_pe_unwind_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_hosted_image_batch(
@@ -466,7 +470,7 @@ machine finish_hosted_image_batch(
         && first <= total
     reaches |vm|::OsPageMemory
 {
-    transition after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
+    let outcome: |pipeline|::EmittedNativeImage = match after_fns.status != |pipeline|::EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > text_store.length {
         true ->
             |pipeline|::failed_emit(
                 match after_fns.status == |pipeline|::EMIT_OK {
@@ -477,7 +481,7 @@ machine finish_hosted_image_batch(
                 selected_profile
             ),
         false -> {
-            transition stop_after_encode {
+            match stop_after_encode {
                 true ->
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
@@ -490,7 +494,7 @@ machine finish_hosted_image_batch(
                         ..
                     },
                 false -> {
-                    transition bound.function_count < total - first {
+                    match bound.function_count < total - first {
                         true -> {
                             workspace.pending_functions = first + bound.function_count;
                             workspace.pending_total = total;
@@ -533,7 +537,7 @@ machine finish_hosted_image_batch(
                                 after_fns.text_len,
                                 entry_offset
                             );
-                            transition !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
+                            match !calls_ok || !entry.ok || entry.length == 0 || entry.length > text_store.length || entry.offset >= entry.length
                                     || container_scratch.length < 8192u64 || container_scratch.length > 67108864u64 || signature_scratch.length < 1024u64 {
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
                                 false ->
@@ -564,7 +568,8 @@ machine finish_hosted_image_batch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The image owns these initially unmapped buffers. Each large block writes
@@ -585,7 +590,7 @@ machine create_block_storage(
 ) -> BlockStorageOutcome
     reaches |vm|::OsPageMemory
 {
-    match |dyn|::allocate_zeroed::<u64>(0u64) {
+    let outcome: BlockStorageOutcome = match |dyn|::allocate_zeroed::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             BlockStorageOutcome::Failed
         },
@@ -633,7 +638,8 @@ machine create_block_storage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_block_storage(
@@ -655,7 +661,7 @@ machine prepare_block_storage(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition count > 18446744073709551615u64 / 2u64 {
+    let outcome: bool8 = match count > 18446744073709551615u64 / 2u64 {
         true -> false,
         false -> {
             let row_count: u64 = count * 2u64;
@@ -667,7 +673,8 @@ machine prepare_block_storage(
                 row_count
             ) && |dyn|::resize_zeroed_in_place::<u16>(@mutable storage.live, row_count)
         }
-    }
+    };
+    outcome
 }
 
 // A stream owns the graph and encoding scratch. Only the PE rows and the
@@ -692,7 +699,7 @@ public machine create_hosted_storage(
 ) -> HostedStorageOutcome
     reaches |vm|::OsPageMemory
 {
-    match create_block_storage() {
+    let outcome: HostedStorageOutcome = match create_block_storage() {
         BlockStorageOutcome::Failed -> HostedStorageOutcome::Failed,
         BlockStorageOutcome::Ok { storage as blocks } ->
             match |dyn|::allocate_zeroed::<u8>(0u64) {
@@ -751,7 +758,8 @@ public machine create_hosted_storage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_hosted_storage(
@@ -789,7 +797,7 @@ machine unwind_cursor(
     spans: @[|pe_unwind|::PeFunctionUnwindSpan],
     first: u64
 ) -> UnwindCursor {
-    transition {
+    let outcome: UnwindCursor = match {
         first == 0u64 -> UnwindCursor { valid: true, .. },
         first != spans.length -> UnwindCursor { .. },
         _ -> {
@@ -801,7 +809,8 @@ machine unwind_cursor(
                 offsets: last.epilogue_offsets_start +| last.epilogue_offsets_len
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reserve_unwind(
@@ -815,7 +824,7 @@ machine reserve_unwind(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition !cursor.valid || bound.function_count > functions.length {
+    let outcome: bool8 = match !cursor.valid || bound.function_count > functions.length {
         true -> false,
         false -> {
             let budget: u64 = compute_pe_unwind_step_budget(
@@ -830,8 +839,8 @@ machine reserve_unwind(
             );
             let blocks: u64 = count_total_blocks(functions, 0u64, bound.function_count, 0u64);
             let maximum: u64 = 18446744073709551615u64;
-            transition budget == maximum || blocks == maximum || first > maximum - bound.function_count || cursor.prologue > maximum - budget
-                    || cursor.epilogue > maximum - budget || cursor.offsets > maximum - blocks {
+            match budget == maximum || blocks == maximum || first > maximum - bound.function_count || cursor.prologue > maximum - budget || cursor.epilogue > maximum - budget
+                    || cursor.offsets > maximum - blocks {
                 true -> false,
                 false ->
                     |dyn|::resize_zeroed_in_place::<|pe_unwind|::PeFunctionUnwindSpan>(@mutable storage.spans, first + bound.function_count) && |dyn|::ensure_len_zeroed_in_place::<|pe_unwind|::FrameProtocolStep>(
@@ -843,7 +852,8 @@ machine reserve_unwind(
                     ) && |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable storage.offsets, cursor.offsets + blocks)))
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_hosted_image_impl(
@@ -901,11 +911,11 @@ machine emit_hosted_image_impl(
         false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
     };
     let granule: |target_profile_mod|::OptU64 = |target_profile_mod|::stack_commit_granule_bytes(native_target);
-    transition {
+    let outcome: |pipeline|::EmittedNativeImage = match {
         !granule.some || granule.value == 0 -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
         !arch_ok -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
         _ -> {
-            transition total > nodes.length || total > stack.length || total > path.length || total > contributors.length || total > functions.length
+            match total > nodes.length || total > stack.length || total > path.length || total > contributors.length || total > functions.length
                     || total > function_offsets.length || first > total || bound.function_count > total - first || first > functions.length || bound.function_count > functions.length - first
                     || first > function_offsets.length || bound.function_count > function_offsets.length - first || bound.function_count == 0u64
                     || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
@@ -939,7 +949,7 @@ machine emit_hosted_image_impl(
                     let ready: bool8 = (!capture_pe_unwind || reserve_unwind(storage, steps, selected_profile, granule.value, bound, bf_functions, first))
                         && |dyn|::resize_zeroed_in_place::<u8>(@mutable storage.flag_events, event_count);
                     let events: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable storage.flag_events);
-                    transition ready && (bound.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || events.length >= bound.instruction_count) {
+                    match ready && (bound.target_arch != |bound_ir|::BOUND_ARCH_X86_64 || events.length >= bound.instruction_count) {
                         false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, first, selected_profile),
                         true -> {
                             let after_fns: |text|::EncodeCursor = encode_all_functions(
@@ -1014,7 +1024,8 @@ machine emit_hosted_image_impl(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_all_functions(
         storage: @mutable BlockStorage,
@@ -1072,13 +1083,13 @@ machine emit_hosted_image_impl(
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by fn_count - fn_index
     {
-        transition fn_index >= fn_count || cursor.status != |pipeline|::EMIT_OK {
+        let outcome: |text|::EncodeCursor = match fn_index >= fn_count || cursor.status != |pipeline|::EMIT_OK {
             true -> cursor,
             false -> {
                 let func: @|bound_ir|::BoundFunctionEntry = @bf_functions[fn_index];
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
-                transition blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
+                match blen == 0u64 || bstart >= |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
                         || blen > prog.block_count - bstart || blen > block_ids.length || blen > block_offsets.length || blen > flags_dead_after_cache.length {
                     true ->
                         |text|::EncodeCursor {
@@ -1093,7 +1104,7 @@ machine emit_hosted_image_impl(
                         ws.dense_prefix = true;
                         let is_entry_fn: bool8 = func.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = func.spill_slot_count;
-                        transition spill_slots > |bound_ir|::MAX_FRAME_SLOTS {
+                        match spill_slots > |bound_ir|::MAX_FRAME_SLOTS {
                             true ->
                                 |text|::EncodeCursor {
                                     status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1166,7 +1177,7 @@ machine emit_hosted_image_impl(
                                             patch_cond_codes
                                         )
                                 };
-                                transition after_pro > |text|::REL32_SPAN {
+                                match after_pro > |text|::REL32_SPAN {
                                     true ->
                                         |text|::EncodeCursor {
                                             status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1227,7 +1238,7 @@ machine emit_hosted_image_impl(
                                             epi_offs,
                                             @mutable epi_cursor
                                         );
-                                        transition after_blocks.status != |pipeline|::EMIT_OK {
+                                        match after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
                                             false -> {
                                                 let patched_ok: bool8 = match after_blocks.text_len <= text_store.length {
@@ -1276,7 +1287,7 @@ machine emit_hosted_image_impl(
                                                     epi_off_pos,
                                                     epi_cursor
                                                 );
-                                                transition !patched_ok || !span_ok || !|hosted_stack|::insert_function(
+                                                match !patched_ok || !span_ok || !|hosted_stack|::insert_function(
                                                         functions,
                                                         function_offsets,
                                                         base + fn_index,
@@ -1341,7 +1352,8 @@ machine emit_hosted_image_impl(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_dead_cache(
@@ -1351,13 +1363,13 @@ machine emit_hosted_image_impl(
         requires index <= cache.length
         terminates by cache.length - index
     {
-        transition index < cache.length {
+        match index < cache.length {
             true -> {
                 cache[index] = 0u8;
                 clear_dead_cache(cache, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine encode_function_blocks(
@@ -1414,7 +1426,7 @@ machine emit_hosted_image_impl(
         terminates by blen - boffset
         reaches |vm|::OsPageMemory
     {
-        transition boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
+        let outcome: |text|::EncodeCursor = match boffset >= blen || cursor.status != |pipeline|::EMIT_OK {
             true -> cursor,
             false -> {
                 let bslot: u64 = bstart + boffset;
@@ -1424,7 +1436,7 @@ machine emit_hosted_image_impl(
                 block_offsets[boffset] = cursor.text_len;
                 let istart: u64 = block.instructions_start;
                 let ilen: u64 = block.instructions_len;
-                transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
+                match istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
                         || ilen > prog.instruction_count - istart {
                     true ->
                         |text|::EncodeCursor {
@@ -1483,7 +1495,7 @@ machine emit_hosted_image_impl(
                             call_patch_offsets,
                             calls
                         );
-                        transition after_insts.status != |pipeline|::EMIT_OK {
+                        match after_insts.status != |pipeline|::EMIT_OK {
                             true -> after_insts,
                             false -> {
                                 mutable term_entry: |bound_ir|::BoundTerminatorEntry = bf_terminators[bslot];
@@ -1528,7 +1540,7 @@ machine emit_hosted_image_impl(
                                         }
                                     }
                                 };
-                                transition after_term_reload > |text|::REL32_SPAN {
+                                match after_term_reload > |text|::REL32_SPAN {
                                     true ->
                                         |text|::EncodeCursor {
                                             status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1616,7 +1628,8 @@ machine emit_hosted_image_impl(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_block_post_alloc_opt(
@@ -1691,7 +1704,7 @@ machine emit_hosted_image_impl(
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory
     {
-        transition {
+        let outcome: |text|::EncodeCursor = match {
             run_x86_peephole && ilen <= 64u64 -> {
                 mutable ends_small: [u64; 64u64];
                 let raw_after: |text|::EncodeCursor = encode_block_insts(
@@ -1736,8 +1749,8 @@ machine emit_hosted_image_impl(
                 )
             },
             run_x86_peephole -> {
-                transition prepare_block_storage(storage, ilen) && storage.ends.length == ilen && storage.rows.length == storage.events.length
-                        && storage.rows.length == storage.carry.length && storage.rows.length == storage.live.length {
+                match prepare_block_storage(storage, ilen) && storage.ends.length == ilen && storage.rows.length == storage.events.length && storage.rows.length == storage.carry.length
+                        && storage.rows.length == storage.live.length {
                     false ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
@@ -1773,7 +1786,7 @@ machine emit_hosted_image_impl(
                             calls
                         );
 
-                        transition raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_len < raw_after.text_len
+                        match raw_after.status == |pipeline|::EMIT_OK && ws.call_patch_count == call_patches_before && text_len < raw_after.text_len
                                 && raw_after.text_len <= text_store.length {
                             false -> raw_after,
                             true -> {
@@ -1843,7 +1856,8 @@ machine emit_hosted_image_impl(
                     @empty_ends[..]
                 )
             }
-        }
+        };
+        outcome
     }
 
     // The Rust post-allocation zero idiom requires dead RFLAGS at the
@@ -1889,7 +1903,7 @@ machine emit_hosted_image_impl(
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         terminates by ilen - ioffset
     {
-        transition ioffset >= ilen {
+        let outcome: |text|::EncodeCursor = match ioffset >= ilen {
             true -> |text|::EncodeCursor {
                     status: |pipeline|::EMIT_OK,
                     site: 0u64,
@@ -1910,7 +1924,7 @@ machine emit_hosted_image_impl(
                     fast_op,
                     fast_width_raw
                 ) && !bf_instructions[islot].high_result.present && bf_instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
-                transition fast_a64 {
+                match fast_a64 {
                     true -> {
                         let inst_a64: @|bound_ir|::BoundInstructionEntry = @bf_instructions[islot];
                         let a_dst: u8 = inst_a64.destination_preg;
@@ -2024,7 +2038,7 @@ machine emit_hosted_image_impl(
                         }
                     },
                     false -> {
-                        transition fast_store {
+                        match fast_store {
                             true -> {
                                 let next_cursor: |text|::EncodeCursor = |x86_bytes|::encode_x86_store_fast(
                                     text_store,
@@ -2041,7 +2055,7 @@ machine emit_hosted_image_impl(
                                     },
                                     ws
                                 );
-                                transition next_cursor.status != |pipeline|::EMIT_OK {
+                                match next_cursor.status != |pipeline|::EMIT_OK {
                                     true -> next_cursor,
                                     false -> {
                                         match ioffset < inst_ends.length {
@@ -2153,7 +2167,7 @@ machine emit_hosted_image_impl(
                                     true -> result_reg,
                                     false -> inst.destination_preg
                                 };
-                                transition after_call_marshal > |text|::REL32_SPAN {
+                                match after_call_marshal > |text|::REL32_SPAN {
                                     true ->
                                         |text|::EncodeCursor {
                                             status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2258,7 +2272,7 @@ machine emit_hosted_image_impl(
                                                     calls
                                                 )
                                         };
-                                        transition encoded_cursor.status != |pipeline|::EMIT_OK {
+                                        match encoded_cursor.status != |pipeline|::EMIT_OK {
                                             true -> encoded_cursor,
                                             false -> {
                                                 let after_pair: u64 = match {
@@ -2282,7 +2296,7 @@ machine emit_hosted_image_impl(
                                                         |frames|::emit_spill_store(text_store, prog.target_arch, result_reg, destination_slot, after_pair, ws),
                                                     false -> after_pair
                                                 };
-                                                transition final_len > |text|::REL32_SPAN {
+                                                match final_len > |text|::REL32_SPAN {
                                                     true ->
                                                         |text|::EncodeCursor {
                                                             status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2327,7 +2341,8 @@ machine emit_hosted_image_impl(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Every operand is in a register here. Spilled operands were reloaded
@@ -2361,10 +2376,10 @@ machine emit_hosted_image_impl(
         requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
         requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     {
-        match {
+        let outcome: |text|::EncodeCursor = match {
             inst.opcode == |machine_forms|::OP_BYTE_SEQUENCE_EQUAL -> {
                 let first: u64 = inst.call_arg_start as u64;
-                transition inst.call_arg_count == 2u16 && |bound_ir|::contains_arguments(@prog.arguments, bf_arg_rows, first, 2u64) && first + 1u64 < bf_arg_rows.length {
+                match inst.call_arg_count == 2u16 && |bound_ir|::contains_arguments(@prog.arguments, bf_arg_rows, first, 2u64) && first + 1u64 < bf_arg_rows.length {
                     false ->
                         |text|::EncodeCursor {
                             status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2433,7 +2448,8 @@ machine emit_hosted_image_impl(
                     call_patch_offsets,
                     calls
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -2474,20 +2490,20 @@ machine optimize_a64_block_text(
     start_len: u64,
     end_len: u64
 ) -> u64 {
-    transition start_len >= end_len || end_len > text_store.length || ((end_len - start_len) & 3u64) != 0u64 {
+    let outcome: u64 = match start_len >= end_len || end_len > text_store.length || ((end_len - start_len) & 3u64) != 0u64 {
         true -> end_len,
         false -> {
             let word_count: u64 = (end_len - start_len) >> 2u64;
-            transition word_count < 2u64 || word_count > 256u64 {
+            match word_count < 2u64 || word_count > 256u64 {
                 true -> end_len,
                 false -> {
                     mutable words: [u32; 256u64];
                     let safe: bool8 = decode_and_check_block(text_store, start_len, end_len, word_count, 0u64, @mutable words[..word_count]);
-                    transition !safe {
+                    match !safe {
                         true -> end_len,
                         false -> {
                             let changed: bool8 = run_a64_post_alloc_passes(@mutable words[..], word_count);
-                            transition !changed {
+                            match !changed {
                                 true -> end_len,
                                 false -> compact_a64_words(@words[..word_count], 0u64, text_store, start_len, end_len)
                             }
@@ -2496,7 +2512,8 @@ machine optimize_a64_block_text(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_and_check_block(
         source: @[u8],
@@ -2509,17 +2526,17 @@ machine optimize_a64_block_text(
         requires index <= count && count == out.length && offset <= end_limit && end_limit <= source.length
         terminates by count - index
     {
-        transition index >= count {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
-                transition end_limit < 4u64 || offset > end_limit - 4u64 {
+                match end_limit < 4u64 || offset > end_limit - 4u64 {
                     true -> false,
                     false -> {
                         let word: u32 = (source[offset] as u32) | ((source[offset + 1u64] as u32) <<% 8u32) | ((source[offset + 2u64] as u32) <<% 16u32) | ((source[offset + 3u64] as u32) <<% 24u32);
                         let pc_rel_or_branch: bool8 = word == |a64_ldp|::WORD_ELIDED || |a64_ldp|::decode_aarch64(word).is_barrier || (word & 0x1f00_0000u32) == 0x1000_0000u32
                             || (word & 0x3b00_0000u32) == 0x1800_0000u32 || (word & 0x7c00_0000u32) == 0x1400_0000u32 || (word & 0xff00_0010u32) == 0x5400_0000u32
                             || (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
-                        transition pc_rel_or_branch {
+                        match pc_rel_or_branch {
                             true -> false,
                             false -> {
                                 out[index] = word;
@@ -2529,7 +2546,8 @@ machine optimize_a64_block_text(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compact_a64_words(
@@ -2542,14 +2560,14 @@ machine optimize_a64_block_text(
         requires index <= words.length && write_off <= end_limit && end_limit <= destination.length
         terminates by words.length - index
     {
-        transition index >= words.length {
+        let outcome: u64 = match index >= words.length {
             true -> write_off,
             false -> {
                 let word: u32 = words[index];
-                transition word == |a64_ldp|::WORD_ELIDED {
+                match word == |a64_ldp|::WORD_ELIDED {
                     true -> compact_a64_words(words, index + 1u64, destination, write_off, end_limit),
                     false -> {
-                        transition end_limit < 4u64 || write_off > end_limit - 4u64 {
+                        match end_limit < 4u64 || write_off > end_limit - 4u64 {
                             true -> end_limit,
                             false -> {
                                 destination[write_off] = (word & 255u32) as u8;
@@ -2562,7 +2580,8 @@ machine optimize_a64_block_text(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2597,13 +2616,13 @@ machine copy_x86_span_bytes(
         && index <= length
     terminates by length - index
 {
-    transition index < length {
+    match index < length {
         false -> {},
         true -> {
             destination[dest_offset + index] = source[start + index];
             copy_x86_span_bytes(source, start, length, destination, dest_offset, index + 1u64)
         }
-    }
+    };
 }
 
 machine make_x86_span_row(
@@ -2621,7 +2640,7 @@ machine make_x86_span_row(
 machine x86_carry_bit(
     preg: u8
 ) -> u16 {
-    match preg < 16u8 {
+    transition preg < 16u8 {
         true -> 1u16 << (preg as u16),
         false -> 0u16
     }
@@ -2661,7 +2680,7 @@ machine push_x86_row(
         && length > 0u64
         && length <= 16u64
 {
-    transition row_count >= rows.length || row_count >= INVALID_X86_ROW_COUNT {
+    let outcome: u64 = match row_count >= rows.length || row_count >= INVALID_X86_ROW_COUNT {
         true -> INVALID_X86_ROW_COUNT,
         false -> {
             rows[row_count] = make_x86_span_row(source, start, length);
@@ -2669,7 +2688,8 @@ machine push_x86_row(
             carry_live[row_count] = liveness;
             row_count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine push_two_x86_rows(
@@ -2688,18 +2708,19 @@ machine push_two_x86_rows(
 ) -> u64
     requires out_events.length == out_rows.length && out_carry.length == out_rows.length
 {
-    transition {
+    let outcome: u64 = match {
         first_start > bytes.length || first_len == 0u64 || first_len > 16u64 || second_len == 0u64 || second_len > 16u64 -> INVALID_X86_ROW_COUNT,
         first_len > bytes.length - first_start -> INVALID_X86_ROW_COUNT,
         second_len > bytes.length - first_start - first_len -> INVALID_X86_ROW_COUNT,
         _ -> {
             let next_count: u64 = push_x86_row(out_rows, out_events, out_carry, count, bytes, first_start, first_len, first_event, first_live);
-            transition next_count > out_rows.length || next_count == INVALID_X86_ROW_COUNT {
+            match next_count > out_rows.length || next_count == INVALID_X86_ROW_COUNT {
                 true -> INVALID_X86_ROW_COUNT,
                 false -> push_x86_row(out_rows, out_events, out_carry, next_count, bytes, first_start + first_len, second_len, second_event, second_live)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine byte_at_u8(
@@ -2732,7 +2753,7 @@ machine push_x86_mat_bool_rows(
     let dst_bit: u16 = x86_carry_bit(destination_preg);
     let set_live: |x86_carry|::CarryRowLiveness = make_carry_liveness(false, 0u16, dst_bit, true, false);
     let zx_live: |x86_carry|::CarryRowLiveness = make_carry_liveness(false, dst_bit, dst_bit, false, false);
-    transition {
+    let outcome: u64 = match {
         destination_preg < 4u8 && row_len == 6u64 -> {
             let ok6: bool8 = byte_at_u8(source, start, 0u64) == 0x0fu8 && byte_at_u8(source, start, 3u64) == 0x0fu8 && byte_at_u8(source, start, 4u64) == 0xb6u8;
             match ok6 {
@@ -2780,7 +2801,8 @@ machine push_x86_mat_bool_rows(
             }
         },
         _ -> INVALID_X86_ROW_COUNT
-    }
+    };
+    outcome
 }
 
 machine push_x86_alu_rr_rows(
@@ -2804,7 +2826,7 @@ machine push_x86_alu_rr_rows(
     let dst_bit: u16 = x86_carry_bit(inst.destination_preg);
     let lhs_bit: u16 = x86_carry_bit(inst.source_left_preg);
     let rhs_bit: u16 = x86_carry_bit(inst.source_right_preg);
-    transition {
+    let outcome: u64 = match {
         row_len == 0u64 ->
             match is_logic_rr && !inst.writes_flags && inst.source_left_preg == inst.source_right_preg && inst.destination_preg == inst.source_left_preg
                     && (operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR) {
@@ -2859,7 +2881,8 @@ machine push_x86_alu_rr_rows(
                 false -> INVALID_X86_ROW_COUNT
             },
         _ -> INVALID_X86_ROW_COUNT
-    }
+    };
+    outcome
 }
 
 machine push_x86_mov_imm64_rows(
@@ -2879,7 +2902,7 @@ machine push_x86_mov_imm64_rows(
         && row_len <= source.length - start
 {
     let dst_bit: u16 = x86_carry_bit(destination_preg);
-    transition {
+    let outcome: u64 = match {
         row_len == 2u64 ->
             match byte_at_u8(source, start, 0u64) == 0x31u8 {
                 true ->
@@ -2925,7 +2948,8 @@ machine push_x86_mov_imm64_rows(
                 make_carry_liveness(false, 0u16, dst_bit, false, false)
             ),
         _ -> INVALID_X86_ROW_COUNT
-    }
+    };
+    outcome
 }
 
 machine push_x86_inst_rows(
@@ -2954,7 +2978,7 @@ machine push_x86_inst_rows(
     let is_cmp_test_rr: bool8 = operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_TEST_RR;
     let is_cmp_test_imm: bool8 = operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_TEST_RI;
     let mem_barrier: |x86_carry|::CarryRowLiveness = make_carry_liveness(true, 0xffffu16, 0xffffu16, true, true);
-    transition {
+    let outcome: u64 = match {
         inst.high_result.present -> INVALID_X86_ROW_COUNT,
         inst.reads_flags && operation != |machine_forms|::OP_MAT_BOOL -> INVALID_X86_ROW_COUNT,
         operation == |machine_forms|::OP_NOP && row_len == 0u64 -> row_count,
@@ -3044,7 +3068,8 @@ machine push_x86_inst_rows(
         (operation == |machine_forms|::OP_LOAD_MEM || operation == |machine_forms|::OP_STORE_MEM) && !|machine_forms|::packed_memory(operation, inst.memory_width_bytes) && row_len >= 2u64 && row_len <= 15u64 ->
             push_x86_row(rows, row_events, carry_live, row_count, source, start, row_len, |flags|::FLAG_EVENT_NONE, mem_barrier),
         _ -> INVALID_X86_ROW_COUNT
-    }
+    };
+    outcome
 }
 
 machine build_x86_peephole_rows(
@@ -3068,7 +3093,7 @@ machine build_x86_peephole_rows(
         && prev_end <= end_limit
     terminates by insts.length - index
 {
-    transition index >= insts.length {
+    let outcome: u64 = match index >= insts.length {
         true ->
             match prev_end == end_limit {
                 true -> row_count,
@@ -3076,18 +3101,19 @@ machine build_x86_peephole_rows(
             },
         false -> {
             let next_end: u64 = inst_ends[index];
-            transition next_end < prev_end || next_end > end_limit {
+            match next_end < prev_end || next_end > end_limit {
                 true -> INVALID_X86_ROW_COUNT,
                 false -> {
                     let updated: u64 = push_x86_inst_rows(@insts[index], source, prev_end, next_end - prev_end, rows, row_events, carry_live, row_count);
-                    transition updated > rows.length || updated == INVALID_X86_ROW_COUNT {
+                    match updated > rows.length || updated == INVALID_X86_ROW_COUNT {
                         true -> INVALID_X86_ROW_COUNT,
                         false -> build_x86_peephole_rows(source, next_end, end_limit, insts, inst_ends, index + 1u64, rows, row_events, carry_live, updated)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_all_live_gpr(
@@ -3098,13 +3124,13 @@ machine fill_all_live_gpr(
     requires count <= live.length && index <= count
     terminates by count - index
 {
-    transition index < count {
+    match index < count {
         false -> {},
         true -> {
             live[index] = 0xffffu16;
             fill_all_live_gpr(live, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine measure_x86_rows(
@@ -3116,16 +3142,17 @@ machine measure_x86_rows(
     requires count <= rows.length && index <= count
     terminates by count - index
 {
-    transition index >= count {
+    let outcome: u64 = match index >= count {
         true -> total,
         false -> {
             let length: u64 = rows[index].len as u64;
-            transition length > 16u64 || total > 18446744073709551599u64 {
+            match length > 16u64 || total > 18446744073709551599u64 {
                 true -> 18446744073709551615u64,
                 false -> measure_x86_rows(rows, count, index + 1u64, total + length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_x86_rows(
@@ -3139,19 +3166,19 @@ machine compact_x86_rows(
     requires count <= rows.length && index <= count && write_off <= end_limit && end_limit <= destination.length
     terminates by count - index
 {
-    transition index >= count {
+    let outcome: u64 = match index >= count {
         true -> write_off,
         false -> {
             let row: |x86_codec|::PeepholeSpanRow = rows[index];
             let length: u64 = row.len as u64;
-            transition length == 0u64 {
+            match length == 0u64 {
                 true -> compact_x86_rows(rows, count, index + 1u64, destination, write_off, end_limit),
                 false -> {
-                    transition length > 16u64 || end_limit < length || write_off > end_limit - length {
+                    match length > 16u64 || end_limit < length || write_off > end_limit - length {
                         true -> end_limit,
                         false -> {
                             let row_bytes: @[u8] = @row.bytes[..];
-                            transition length > row_bytes.length || write_off > destination.length || length > destination.length - write_off {
+                            match length > row_bytes.length || write_off > destination.length || length > destination.length - write_off {
                                 true -> end_limit,
                                 false -> {
                                     copy_x86_span_bytes(row_bytes, 0u64, length, destination, write_off, 0u64);
@@ -3163,7 +3190,8 @@ machine compact_x86_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine row_is_x86_adc_or_sbb(
@@ -3186,10 +3214,10 @@ machine mark_carry_flag_readers(
     requires count <= rows.length && row_events.length == rows.length && index <= count
     terminates by count - index
 {
-    transition index >= count {
+    match index >= count {
         true -> {},
         false -> {
-            transition row_is_x86_adc_or_sbb(rows[index]) {
+            match row_is_x86_adc_or_sbb(rows[index]) {
                 true -> {
                     row_events[index] = |flags|::FLAG_EVENT_READ_OR_BARRIER;
                     mark_carry_flag_readers(rows, row_events, count, index + 1u64)
@@ -3197,7 +3225,7 @@ machine mark_carry_flag_readers(
                 false -> mark_carry_flag_readers(rows, row_events, count, index + 1u64)
             }
         }
-    }
+    };
 }
 
 machine run_x86_peephole_passes(
@@ -3250,23 +3278,24 @@ machine optimize_x86_64_block_with_buffers(
         && live_gpr.length == rows.length
 {
     let row_count: u64 = build_x86_peephole_rows(@text_store[..], start_len, end_len, insts, inst_ends, 0u64, rows, row_events, carry_live, 0u64);
-    transition row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
+    let outcome: u64 = match row_count < 2u64 || row_count > rows.length || row_count == INVALID_X86_ROW_COUNT {
         true -> end_len,
         false -> {
             let any_changed: bool8 = run_x86_peephole_passes(rows, row_events, @carry_live[..], live_gpr, row_count, flags_dead_at_end);
-            transition !any_changed {
+            match !any_changed {
                 true -> end_len,
                 false -> {
                     let orig_bytes: u64 = end_len - start_len;
                     let new_bytes: u64 = measure_x86_rows(@rows[..], row_count, 0u64, 0u64);
-                    transition new_bytes > orig_bytes {
+                    match new_bytes > orig_bytes {
                         true -> end_len,
                         false -> compact_x86_rows(@rows[..], row_count, 0u64, text_store, start_len, end_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Run `post_alloc_opt/x86_peephole/carry.omg::fuse_carry_window` and
@@ -3284,7 +3313,7 @@ machine optimize_x86_64_block_text(
 ) -> u64
     requires insts.length <= 64u64
 {
-    transition start_len >= end_len || end_len > text_store.length || insts.length < 2u64 || inst_ends.length != insts.length {
+    let outcome: u64 = match start_len >= end_len || end_len > text_store.length || insts.length < 2u64 || inst_ends.length != insts.length {
         true -> end_len,
         false -> {
             mutable rows: [|x86_codec|::PeepholeSpanRow; 128u64];
@@ -3304,5 +3333,6 @@ machine optimize_x86_64_block_text(
                 @mutable live_gpr[..]
             )
         }
-    }
+    };
+    outcome
 }

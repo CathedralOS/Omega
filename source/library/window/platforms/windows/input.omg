@@ -78,13 +78,14 @@ machine scroll_position(
         |numeric|::narrow_u32_to_i16_wrapping(packed) as i32,
         |numeric|::narrow_u32_to_i16_wrapping(packed >> 16) as i32
     ];
-    transition |native|::UserInput::screen_to_client(handle, @mutable point) != 0 {
+    let outcome: |input|::ScrollPosition = match |native|::UserInput::screen_to_client(handle, @mutable point) != 0 {
         true -> |input|::ScrollPosition::Client {
                 x: |floats|::F64::from_i32(point[0]),
                 y: |floats|::F64::from_i32(point[1])
             },
         false -> |input|::ScrollPosition::Unavailable
-    }
+    };
+    outcome
 }
 
 public machine decode(
@@ -96,7 +97,7 @@ public machine decode(
 ) -> bool8 {
     let key: u32 = |numeric|::narrow_u64_to_u32_wrapping(word);
     let packed: u32 = |numeric|::narrow_u64_to_u32_wrapping(parameter);
-    transition {
+    let outcome: bool8 = match {
         kind == 256 || kind == 257 || kind == 260 || kind == 261 -> {
             let scan: u32 = (packed >> 16) & 511;
             let usage: u32 = position(scan);
@@ -111,7 +112,7 @@ public machine decode(
         },
         kind == 258 || kind == 262 -> {
             let scalar: u32 = |input|::utf16(@mutable window.input, key);
-            transition scalar != 0 {
+            match scalar != 0 {
                 true -> {
                     event.input.scalar = scalar;
                     event.input.repeated = (packed & 0x40000000) != 0;
@@ -141,7 +142,7 @@ public machine decode(
             event.input.horizontal = signed_word(packed);
             event.input.vertical = signed_word(packed >> 16);
             event.input.modifiers = pointer_modifiers(key);
-            transition kind == 512 {
+            match kind == 512 {
                 true -> {
                     event.kind = |input|::MOTION;
                     event.input.motion_buttons = |input|::PointerButtons {
@@ -175,5 +176,6 @@ public machine decode(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

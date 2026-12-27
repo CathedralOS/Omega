@@ -78,8 +78,9 @@ machine has_post_split_selector(
     index: u64
 ) -> bool8
     requires index <= steps.length
-    terminates by steps.length - index {
-    match (index < step_count) && (index < steps.length) {
+    terminates by steps.length - index
+{
+    let outcome: bool8 = match (index < step_count) && (index < steps.length) {
         false -> false,
         true -> {
             let state: ReadStep = steps[index];
@@ -88,7 +89,8 @@ machine has_post_split_selector(
                 false -> has_post_split_selector(steps, step_count, before_values, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_has_non_constant_op(
@@ -96,8 +98,9 @@ machine block_has_non_constant_op(
     index: u64
 ) -> bool8
     requires index <= 4u64
-    terminates by 4u64 - index {
-    match (index < info.op_count) && (index < 4u64) {
+    terminates by 4u64 - index
+{
+    let outcome: bool8 = match (index < info.op_count) && (index < 4u64) {
         false -> false,
         true -> {
             let key: u64 = info.op_kinds[index];
@@ -107,7 +110,8 @@ machine block_has_non_constant_op(
                 false -> block_has_non_constant_op(info, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_place(
@@ -118,15 +122,17 @@ machine slice_contains_place(
     index: u64
 ) -> bool8
     requires index <= writes.length
-    terminates by writes.length - index {
-    match (index < end) && (index < writes.length) && (index >= start) {
+    terminates by writes.length - index
+{
+    let outcome: bool8 = match (index < end) && (index < writes.length) && (index >= start) {
         false -> false,
         true ->
             match writes[index] == target {
                 true -> true,
                 false -> slice_contains_place(writes, start, end, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Walk leaf -> parent projection chain until a branch write hits or a Root is reached.
@@ -140,8 +146,9 @@ machine ancestor_written_in_branches(
     steps: u64
 ) -> bool8
     requires steps <= 8u64
-    terminates by 8u64 - steps {
-    match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= places.length) {
+    terminates by 8u64 - steps
+{
+    let outcome: bool8 = match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= places.length) {
         false -> false,
         true ->
             match (writes_before < writes.length) && slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
@@ -154,7 +161,8 @@ machine ancestor_written_in_branches(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_arrival_reads_loop(
@@ -163,8 +171,9 @@ machine append_arrival_reads_loop(
     splits_done: @mutable u64
 ) -> bool8
     requires index <= 4u64
-    terminates by 4u64 - index {
-    match (index < join.arrival_count) && (index < 4u64) {
+    terminates by 4u64 - index
+{
+    let outcome: bool8 = match (index < join.arrival_count) && (index < 4u64) {
         false -> true,
         true -> {
             match !join.split {
@@ -196,7 +205,8 @@ machine append_arrival_reads_loop(
             };
             append_arrival_reads_loop(join, index + 1u64, splits_done)
         }
-    }
+    };
+    outcome
 }
 
 public machine incoming_read(
@@ -213,8 +223,8 @@ public machine incoming_read(
     writes: @[u64],
     writes_total: u64
 ) -> IncomingReadResult {
-    match (!join.active) || (!is_integer_carrier) || (current_block != join.block_id) || (root_place > join.before.roots) || (join.before.writes >= writes_total)
-            || has_post_split_selector(steps, step_count, join.before.values, 0u64) {
+    let outcome: IncomingReadResult = match (!join.active) || (!is_integer_carrier) || (current_block != join.block_id) || (root_place > join.before.roots)
+            || (join.before.writes >= writes_total) || has_post_split_selector(steps, step_count, join.before.values, 0u64) {
         true -> IncomingReadResult {
                 emitted: false,
                 value_id: 0u64,
@@ -266,5 +276,6 @@ public machine incoming_read(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

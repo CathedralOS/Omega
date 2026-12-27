@@ -15,11 +15,15 @@ machine bad_loop(state: DfsState) -> DfsState
 {
     transition state.remaining > 0u64 {
         false -> state,
-        true -> {
+        true -> bad_loop_advance(state)
+    }
+
+    machine bad_loop_advance(state: DfsState) -> DfsState
+    terminates by state.remaining
+        requires state.remaining > 0u64 {
             let next: DfsState = visit_edge(state);
             bad_loop(next)
         }
-    }
 }
 
 public machine main() -> u8 { 0u8 }

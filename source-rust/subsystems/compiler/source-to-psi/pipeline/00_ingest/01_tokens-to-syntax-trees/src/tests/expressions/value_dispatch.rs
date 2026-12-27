@@ -69,18 +69,11 @@ fn value_match_retains_subject_once_ordered_duplicate_arms_and_spans() {
 }
 
 #[test]
-fn machine_tail_match_is_a_value_dispatch_not_source_transitions() {
-    let trees = crate::tests::parse_source(
+fn machine_tail_match_requires_transition() {
+    let error = crate::tests::parse_error(
         "machine choose(value: i64) -> i64 { match value { 0 -> 7, _ -> value } }",
     );
-    assert_eq!(
-        trees
-            .expressions
-            .iter_expressions()
-            .filter(|(_, node)| matches!(node, ExpressionNode::Match(_)))
-            .count(),
-        1
-    );
+    assert!(error.message.starts_with("[terminal-match]"));
 }
 
 #[test]
@@ -118,7 +111,7 @@ fn nested_match_spans_stop_before_trailing_comments() {
     use source_text::Span;
 
     let trees = crate::tests::parse_source(
-        "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ } }",
+        "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ }; }",
     );
     let table = &trees.expressions;
     let mut matches = crate::tests::match_expressions(table).map(|(handle, dispatch)| {
@@ -269,7 +262,7 @@ fn nested_field_tests_publish_one_contiguous_span_per_arm() {
     use syntax_trees::expression::MatchFieldAction;
 
     let trees = crate::tests::parse_source(
-        "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 } }",
+        "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 }; }",
     );
     let table = &trees.expressions;
     let mut matches = crate::tests::match_expressions(table).map(|(_, dispatch)| dispatch);
@@ -387,7 +380,7 @@ fn refused_proof_selector_suffix_leaves_the_next_span_contiguous() {
 #[test]
 fn value_match_keeps_proof_selectors_on_each_destructure() {
     let trees = crate::tests::parse_source(
-        "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }",
+        "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 }; }",
     );
     let (_, dispatch) = crate::tests::match_expressions(&trees.expressions)
         .next()
@@ -510,16 +503,18 @@ fn dispatch_accepts_single_and_guarded_arms_with_optional_trailing_commas() {
             "Flag { tag } if tag -> 1, _ -> 2",
             "Flag { tag } if tag -> 1, _ -> 2,",
         ] {
-            let source =
-                format!("machine choose(value: Flag) -> i64 {{ {keyword} value {{ {arms} }} }}");
+            let source = format!(
+                "machine choose(value: Flag) {{ {keyword} value {{ {arms} }}{} }}",
+                if keyword == "match" { ";" } else { "" }
+            );
             crate::tests::parse_source(&source);
         }
     }
 
     for source in [
-        "machine choose() { transition { ready(1, 2) -> {}, _ -> again(1, 2), } }",
-        "machine choose() { transition { (ready(1, 2)) -> {}, _ -> {} } }",
-        "machine choose() { transition { (ready(),) -> {}, _ -> {} } }",
+        "machine choose() { transition { ready -> {}, _ -> again(1, 2), } }",
+        "machine choose() { transition { (ready) -> {}, _ -> {} } }",
+        "machine choose() { transition { (ready,) -> {}, _ -> {} } }",
         "machine choose(flag: Flag, count: i64) { transition (flag, count) { (Flag { tag }, _) if tag -> again(), (_, _) -> {} } }",
     ] {
         crate::tests::parse_source(source);
@@ -554,13 +549,13 @@ fn dispatch_rejects_missing_or_doubled_arm_commas_at_the_offending_token() {
 }
 
 #[test]
-fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
+fn nested_match_tests_outer_fields_before_shadowing_proof_aliases() {
     use syntax_trees::expression::MatchFieldAction;
 
     // Inspect the parsed names before resolution checks proof use and redeclarations.
     let source = "match record {
         Outer { expected, local } -> {
-            transition result {
+            match result {
                 Outcome::Success { tag: expected, value: local; selected: local } if local -> local,
                 _ -> local
             }
@@ -582,12 +577,14 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
     else {
         panic!("block arm");
     };
-    let statement = trees.statements.block_statements(block.statements)[0];
-    let dispatch = crate::tests::dispatch(&trees, statement);
-    let [success, fallback] = dispatch.arms.as_ref() else {
+    let ExpressionNode::Match(dispatch) = table.expression(block.tail) else {
+        panic!("inner match")
+    };
+
+    let [success, fallback] = table.match_arms(dispatch.arms) else {
         panic!("two arms")
     };
-    let MatchPattern::Destructure(pattern) = success.patterns[0].pattern else {
+    let MatchPattern::Destructure(pattern) = table.match_patterns(success.patterns)[0] else {
         panic!("case pattern")
     };
     let fields = table.match_fields(pattern.fields);
@@ -602,21 +599,14 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
                 if table.member(*member_handle).member.as_str(&trees) == name
         ));
     }
-    let target = |arm: &syntax_trees::statement::DispatchArm| {
-        trees
-            .statements
-            .transition_target(arm.target)
-            .expression()
-            .unwrap()
-    };
-    for local in [pattern.guard, target(success)] {
+    for local in [success.guard, success.value] {
         assert!(
             matches!(table.expression(local), ExpressionNode::Name { members, .. }
             if table.identifier_path_members(*members)[0].as_str(&trees) == "local")
         );
     }
     assert!(matches!(
-        table.expression(target(fallback)),
+        table.expression(fallback.value),
         ExpressionNode::Member(member_handle)
             if table.member(*member_handle).member.as_str(&trees) == "local"
     ));
@@ -675,7 +665,7 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
 #[test]
 fn bound_values_keep_nested_fields_and_operands_contiguous() {
     let trees = crate::tests::parse_source(
-        "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } } }",
+        "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } }; }",
     );
     let table = &trees.expressions;
     let dispatch = crate::tests::match_expressions(table)
@@ -733,7 +723,7 @@ fn bound_values_keep_nested_fields_and_operands_contiguous() {
 #[test]
 fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } } }",
+        "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } }; }",
     );
     let table = &trees.expressions;
     let outer = crate::tests::match_expressions(table)
@@ -800,7 +790,7 @@ fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
 #[test]
 fn shadowed_binding_keeps_the_original_nested_match() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } } }",
+        "machine choose() { match packet { selected -> match other { selected -> selected, _ -> 0 } }; }",
     );
     let table = &trees.expressions;
     let mut matches =
@@ -829,7 +819,7 @@ fn shadowed_binding_keeps_the_original_nested_match() {
 #[test]
 fn nested_match_restores_each_enclosing_capture() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match selected { payload -> [match payload { item -> item }, payload, selected] } } }",
+        "machine choose() { match packet { selected -> match selected { payload -> [match payload { item -> item }, payload, selected] } }; }",
     );
     let table = &trees.expressions;
     let outer = table
@@ -874,7 +864,7 @@ fn nested_match_restores_each_enclosing_capture() {
 #[test]
 fn nested_match_reuses_the_unaffected_tuple_subject() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match (other, selected) { (first, second) -> first + second } } }",
+        "machine choose() { match packet { selected -> match (other, selected) { (first, second) -> first + second } }; }",
     );
     let table = &trees.expressions;
     let mut tuples = crate::tests::match_expressions(table)
@@ -955,7 +945,7 @@ fn tuple_record_fields_bind_after_sibling_tests() {
     use syntax_trees::expression::MatchFieldAction;
 
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match (left, right) { (Pair { payload as selected, ignored as _, .. }, Status::Ready { code: selected, valid }) if valid -> selected, _ -> selected } } }",
+        "machine choose() { match packet { selected -> match (left, right) { (Pair { payload as selected, ignored as _, .. }, Status::Ready { code: selected, valid }) if valid -> selected, _ -> selected } }; }",
     );
     let table = &trees.expressions;
     let outer = crate::tests::match_expressions(table)
@@ -1013,7 +1003,7 @@ fn tuple_record_fields_bind_after_sibling_tests() {
 #[test]
 fn tuple_components_keep_nested_rows_and_enclosing_bindings() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } } }",
+        "machine choose() { match packet { selected -> match (left, right) { (selected, selected + 1) -> selected, (_, match flag { 0 -> 1, _ -> 2 }) -> selected } }; }",
     );
     let table = &trees.expressions;
     let outer = crate::tests::match_expressions(table)
@@ -1127,7 +1117,7 @@ fn single_subject_rows_keep_parenthesized_values_and_guarded_wildcards_distinct(
 #[test]
 fn positional_match_projections_keep_their_subject_and_position() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload } }",
+        "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload }; }",
     );
     let table = &trees.expressions;
     let dispatch = crate::tests::match_expressions(table)
@@ -1176,7 +1166,7 @@ fn positional_match_projections_keep_their_subject_and_position() {
 #[test]
 fn a_single_subject_keeps_empty_and_comma_separated_patterns_positional() {
     let trees = crate::tests::parse_source(
-        "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 } }",
+        "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 }; }",
     );
     let table = &trees.expressions;
     let dispatch = crate::tests::match_expressions(table)

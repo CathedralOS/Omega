@@ -29,7 +29,7 @@ public machine count(
     steps: u64
 ) -> Result {
     let size: u64 = byte_length as u64;
-    transition {
+    let outcome: Result = match {
         size > nodes.length || prefix.terms > size || prefix.declarations > declarations.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         roots.length > pending.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
@@ -38,7 +38,8 @@ public machine count(
             copy_roots(roots, pending, 0);
             walk(@nodes[..size], declarations, prefix, seen_terms, seen_declarations, pending, roots.length, 0, steps)
         }
-    }
+    };
+    outcome
 
     machine clear(
         words: @mutable [u64],
@@ -46,8 +47,9 @@ public machine count(
         position: u64
     )
         requires position <= words.length
-        terminates by words.length - position {
-        transition position < words.length && size > 0 {
+        terminates by words.length - position
+    {
+        match position < words.length && size > 0 {
             true -> {
                 words[position] = 0;
                 let left: u64 = match size > 64 {
@@ -57,7 +59,7 @@ public machine count(
                 clear(words, left, position + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_roots(
@@ -66,21 +68,23 @@ public machine count(
         position: u64
     )
         requires roots.length <= pending.length && position <= roots.length
-        terminates by roots.length - position {
-        transition position < roots.length {
+        terminates by roots.length - position
+    {
+        match position < roots.length {
             false -> {},
             true -> {
                 pending[position] = roots[position];
                 copy_roots(roots, pending, position + 1)
             }
-        }
+        };
     }
 
     machine mark(
         words: @mutable [u64],
         index: u64
     ) -> bool8
-        requires index / 64 < words.length {
+        requires index / 64 < words.length
+    {
         let word: u64 = index / 64;
         let mask: u64 = 1u64 << (index % 64);
         let fresh: bool8 = (words[word] & mask) == 0;
@@ -100,8 +104,9 @@ public machine count(
         steps: u64
     ) -> Result
         requires top <= pending.length
-        terminates by steps {
-        transition {
+        terminates by steps
+    {
+        let outcome: Result = match {
             top == 0 -> Result { status: |tw|::KERNEL_OK, count: total },
             steps == 0 -> Result { status: |tw|::KERNEL_ERR_STEP_CEILING, .. },
             _ -> {
@@ -165,13 +170,14 @@ public machine count(
                         }
                     }
                 };
-                transition {
+                match {
                     status != |tw|::KERNEL_OK -> Result { status: status, .. },
                     next > pending.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
                     _ -> walk(nodes, declarations, prefix, seen_terms, seen_declarations, pending, next, found, steps - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_children(
@@ -182,13 +188,15 @@ public machine count(
     ) -> u64
         requires position <= pending.length && remaining <= pending.length - position
         ensures result <= pending.length
-        terminates by remaining {
-        transition remaining > 0 && position < pending.length {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0 && position < pending.length {
             false -> position,
             true -> {
                 pending[position] = Root::Term { handle: |tw|::term_child_at(node, remaining - 1) };
                 append_children(node, pending, position + 1, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }

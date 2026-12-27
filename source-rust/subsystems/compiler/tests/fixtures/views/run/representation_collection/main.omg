@@ -30,7 +30,7 @@ requires words.length == 1u64
     let pair: Halves = pairs[0u64];
     let rows: @[[u16; 2]] = words as @[[u16; 2]];
     let row: [u16; 2] = rows[0u64];
-    match pair.low == 0x0708u16 && pair.high == 0x0506u16 && row[0u64] == pair.low && row[1u64] == pair.high {
+    transition pair.low == 0x0708u16 && pair.high == 0x0506u16 && row[0u64] == pair.low && row[1u64] == pair.high {
         true -> {},
         false -> { crash Trap; }
     }

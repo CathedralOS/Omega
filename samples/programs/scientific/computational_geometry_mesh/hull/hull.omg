@@ -32,7 +32,8 @@ machine push_turn(
     ) -> bool8
         terminates?
         requires count >= 2 && count <= 20 {
-        transition |geometry|::turn(hull.vertices[count - 2], hull.vertices[count - 1], vertex) <= 0 {
+        let selected_branch: bool8 = |geometry|::turn(hull.vertices[count - 2], hull.vertices[count - 1], vertex) <= 0;
+        transition selected_branch {
             true -> pop(hull, vertex, count),
             false -> |geometry|::append(hull, vertex)
         }
@@ -97,10 +98,11 @@ public machine graham(
         pivot: |geometry|::Point
     ) -> bool8
         terminates? {
-        transition |geometry|::append(hull, pivot) {
+        let outcome: bool8 = match |geometry|::append(hull, pivot) {
             true -> select_ray(points, hull, pivot, pivot, pivot, 0),
             false -> false
-        }
+        };
+        outcome
     }
 
     machine select_ray(
@@ -114,8 +116,23 @@ public machine graham(
         terminates? {
         transition {
             index < points.length -> consider(points, hull, pivot, previous, best, index, points[index]),
-            |geometry|::same(best, pivot) -> true,
+            _ -> select_ray_otherwise(points, hull, pivot, previous, best, index)
+        }
+
+        machine select_ray_otherwise(
+        points: @[|geometry|::Point],
+        hull: @mutable |geometry|::Polygon,
+        pivot: |geometry|::Point,
+        previous: |geometry|::Point,
+        best: |geometry|::Point,
+        index: u64
+    ) -> bool8
+        terminates? requires index >= points.length {
+            let condition_met: bool8 = |geometry|::same(best, pivot);
+            transition {
+                condition_met -> true,
             _ -> advance(points, hull, pivot, best)
+        }
         }
     }
 
@@ -130,7 +147,8 @@ public machine graham(
     ) -> bool8
         terminates?
         requires index < points.length {
-        transition before(pivot, previous, candidate) && (|geometry|::same(best, pivot) || before(pivot, candidate, best)) {
+        let selected_branch: bool8 = before(pivot, previous, candidate) && (|geometry|::same(best, pivot) || before(pivot, candidate, best));
+        transition selected_branch {
             true -> select_ray(points, hull, pivot, previous, candidate, index + 1),
             false -> select_ray(points, hull, pivot, previous, best, index + 1)
         }
@@ -143,7 +161,8 @@ public machine graham(
         best: |geometry|::Point
     ) -> bool8
         terminates? {
-        transition push_turn(hull, best) {
+        let selected_branch: bool8 = push_turn(hull, best);
+        transition selected_branch {
             true -> select_ray(points, hull, pivot, best, pivot, 0),
             false -> false
         }

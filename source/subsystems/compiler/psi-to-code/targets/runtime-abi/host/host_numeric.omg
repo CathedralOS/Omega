@@ -54,7 +54,7 @@ public machine host_affine_transform(
     tx: f64,
     ty: f64
 ) -> HostAffineTransformResult {
-    match target_is_macos {
+    transition target_is_macos {
         false ->
             HostAffineTransformResult {
                 available: false,
@@ -79,42 +79,46 @@ public machine host_affine_transform(
 public machine host_integer_absolute(
     value: i32
 ) -> HostIntegerAbsoluteResult {
-    match value == I32_MIN_VALUE {
+    let outcome: HostIntegerAbsoluteResult = match value == I32_MIN_VALUE {
         true -> HostIntegerAbsoluteResult { valid: false, value: 0i32 },
         false ->
             match value < 0i32 {
                 true -> HostIntegerAbsoluteResult { valid: true, value: 0i32 - value },
                 false -> HostIntegerAbsoluteResult { valid: true, value: value }
             }
-    }
+    };
+    outcome
 }
 
 machine i64_magnitude_u64(
     value: i64
 ) -> u64 {
-    match value >= 0i64 {
+    let outcome: u64 = match value >= 0i64 {
         true -> value as u64,
         false ->
             match value == -9223372036854775807i64 - 1i64 {
                 true -> I64_MIN_MAG_U64,
                 false -> (0i64 - value) as u64
             }
-    }
+    };
+    outcome
 }
 
 machine signed_from_mag(
     mag: u64,
     negative: bool8
 ) -> i64
-    requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64) {
-    match negative {
+    requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64)
+{
+    let outcome: i64 = match negative {
         false -> mag as i64,
         true ->
             match mag == I64_MIN_MAG_U64 {
                 true -> -9223372036854775807i64 - 1i64,
                 false -> 0i64 - (mag as i64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host_numeric.rs::host_integer_division`.
@@ -124,7 +128,7 @@ public machine host_integer_division(
     denominator: i64
 ) -> HostIntegerDivisionResult {
     let i64_min: i64 = -9223372036854775807i64 - 1i64;
-    match denominator == 0i64 || (numerator == i64_min && denominator == -1i64) {
+    let outcome: HostIntegerDivisionResult = match denominator == 0i64 || (numerator == i64_min && denominator == -1i64) {
         true -> HostIntegerDivisionResult {
                 valid: false,
                 division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
@@ -167,7 +171,8 @@ public machine host_integer_division(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_c_space(
@@ -192,7 +197,7 @@ machine digit_value(
                     }
             }
     };
-    match raw < radix {
+    transition raw < radix {
         true -> raw,
         false -> 255u64
     }
@@ -204,15 +209,17 @@ machine skip_spaces(
 ) -> u64
     requires position <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - position {
-    match position == bytes.length {
+    terminates by bytes.length - position
+{
+    let outcome: u64 = match position == bytes.length {
         true -> position,
         false ->
             match is_c_space(bytes[position]) {
                 true -> skip_spaces(bytes, position + 1u64),
                 false -> position
             }
-    }
+    };
+    outcome
 }
 
 data DigitAccum [copy] {
@@ -237,8 +244,9 @@ machine scan_digits(
     requires mag <= limit
     ensures result.end_pos <= bytes.length
     ensures result.mag <= limit
-    terminates by bytes.length - position {
-    match position == bytes.length {
+    terminates by bytes.length - position
+{
+    let outcome: DigitAccum = match position == bytes.length {
         true -> DigitAccum {
                 mag: mag,
                 overflowed: overflowed,
@@ -267,7 +275,8 @@ machine scan_digits(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host_numeric.rs::parse_host_long`.
@@ -277,7 +286,7 @@ public machine parse_host_long(
     base: i32
 ) -> HostLongParseResult {
     let base_ok: bool8 = base == 0i32 || (base >= 2i32 && base <= 36i32);
-    match bytes.length == 0u64 || !base_ok {
+    let outcome: HostLongParseResult = match bytes.length == 0u64 || !base_ok {
         true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
         false ->
             match bytes[bytes.length - 1u64] != 0u8 {
@@ -320,7 +329,7 @@ public machine parse_host_long(
                                 true -> accumulator.end_pos,
                                 false -> 0u64
                             };
-                            transition {
+                            match {
                                 end_offset >= bytes.length -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                                 !((!negative && accumulator.mag <= I64_MAX_U64) || (negative && accumulator.mag <= I64_MIN_MAG_U64)) ->
                                     HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
@@ -336,5 +345,6 @@ public machine parse_host_long(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

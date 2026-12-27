@@ -22,5 +22,5 @@ public machine main() -> u8 {
     let buf: [u8; 2] = [0u8, 0u8];
     let st: CursorState = CursorState { ok: true, cursor: 0u64, section_end: 2u64 };
     let out: CursorState = bad_chain(@buf[0..2], st);
-    match out.ok { true -> 42u8, _ -> 1u8 }
+    transition out.ok { true -> 42u8, _ -> 1u8 }
 }

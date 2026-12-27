@@ -37,13 +37,14 @@ public machine parse_carrier(
     stack: @mutable |refs|::Stack
 ) -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let code: u8 = |input|::cursor_code(stream, next);
     let first: u32 = $used;
-    transition {
+    let outcome: Result = match {
         |input|::cursor_code(stream, cursor) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> {
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, table, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::TypeResult::Parsed { handle, rest } -> Result::Parsed { handle: handle, rest: rest }
@@ -55,7 +56,7 @@ public machine parse_carrier(
             },
         first == 4294967295u32 || (first as u64) >= members.length -> Result::Incomplete,
         _ -> {
-            transition |generics|::parse_generic_parameters_with_stack(source, stream, next, generation, |generics|::Syntax::CallableSignature, table, stack) {
+            match |generics|::parse_generic_parameters_with_stack(source, stream, next, generation, |generics|::Syntax::CallableSignature, table, stack) {
                 |generics|::Result::Incomplete -> Result::Incomplete,
                 |generics|::Result::Refused { error, site } -> Result::Refused { error: |expected|::generic_error(stream, site, error) },
                 |generics|::Result::Parsed { binders, after_header } -> {
@@ -71,7 +72,7 @@ public machine parse_carrier(
                     };
                     members[first as u64] = name;
                     $used = first + 1u32;
-                    transition |callable|::parse_signature_with_stack(source, stream, after_header, initial, generation, false, parameters, table, stack) {
+                    match |callable|::parse_signature_with_stack(source, stream, after_header, initial, generation, false, parameters, table, stack) {
                         |callable|::Result::Incomplete -> Result::Incomplete,
                         |callable|::Result::Refused { error, site } -> Result::Refused { error: |expected|::parameter_error(stream, site, error) },
                         |callable|::Result::Parsed { declaration, after_signature } ->
@@ -80,7 +81,8 @@ public machine parse_carrier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_signature_clauses(
@@ -95,8 +97,9 @@ machine parse_signature_clauses(
     stack: @mutable |refs|::Stack
 ) -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table, stack) {
+    crashes? Trap
+{
+    let outcome: Result = match |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table, stack) {
         |clauses|::Result::Expected { site, code } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |clauses|::Result::Type { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
         |clauses|::Result::Expression { error, site } -> Result::Refused { error: |expected|::expression_error(stream, site, error) },
@@ -107,7 +110,7 @@ machine parse_signature_clauses(
             let index: u32 = signatures.used;
             let slot: u64 = table.type_references.count;
             let generation: u32 = declaration.path.start.generation;
-            transition {
+            match {
                 declaration.service_reach_is_installation_bound ->
                     Result::Refused {
                         error: |expected|::data_error(stream, rest, |expected|::DataError::CallableBound)
@@ -142,5 +145,6 @@ machine parse_signature_clauses(
                 }
             }
         }
-    }
+    };
+    outcome
 }

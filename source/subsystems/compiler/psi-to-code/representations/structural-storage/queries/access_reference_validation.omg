@@ -63,15 +63,17 @@ machine digest32_eq_loop(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    match index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 true -> digest32_eq_loop(left_slice, bytes, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_field_by_id(
@@ -82,8 +84,9 @@ machine find_field_by_id(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires entry_index <= fields.length
-    terminates by fields.length - entry_index {
-    match entry_index < fields.length {
+    terminates by fields.length - entry_index
+{
+    let outcome: |sch|::OptIndex = match entry_index < fields.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         true ->
             match !fields[entry_index].erased && fields[entry_index].id == target_id {
@@ -94,7 +97,8 @@ machine find_field_by_id(
                     },
                 false -> find_field_by_id(fields, target_id, entry_index + 1u64, seen, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 // Validates that `owner` is a record/mixed type containing distinct unique live u64 base and length fields.
@@ -104,7 +108,7 @@ public machine validate_resident_owner_fields(
     base_field_id: u64,
     length_field_id: u64
 ) -> bool8 {
-    match (owner.shape_kind == |sch|::SHAPE_RECORD || owner.shape_kind == |sch|::SHAPE_MIXED) && base_field_id != length_field_id {
+    let outcome: bool8 = match (owner.shape_kind == |sch|::SHAPE_RECORD || owner.shape_kind == |sch|::SHAPE_MIXED) && base_field_id != length_field_id {
         false -> false,
         true -> {
             let range_value: |sch|::PoolRange = owner.members_range;
@@ -123,7 +127,8 @@ public machine validate_resident_owner_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_backing(
@@ -134,7 +139,7 @@ public machine validate_backing(
     backing: |ar|::AccessReferenceBacking,
     resident_extra: ResidentBackingExtra
 ) -> u8 {
-    match |ar|::backing_source_type(backing) != source || |ar|::backing_schema(backing) != plan.key.schema || |ar|::backing_carrier(backing) != plan.carrier {
+    let outcome: u8 = match |ar|::backing_source_type(backing) != source || |ar|::backing_schema(backing) != plan.key.schema || |ar|::backing_carrier(backing) != plan.carrier {
         true -> BACKING_ERR_SOURCE_SCHEMA_OR_CARRIER,
         false ->
             match !digest32_eq(@backing.placement_commitment, @plan.placement_commitment) {
@@ -171,7 +176,8 @@ public machine validate_backing(
                         _ -> BACKING_ERR_SOURCE_SCHEMA_OR_CARRIER
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_lifecycle_by_boundary(
@@ -182,8 +188,9 @@ machine find_lifecycle_by_boundary(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires entry_index <= plans.length
-    terminates by plans.length - entry_index {
-    match entry_index < plans.length {
+    terminates by plans.length - entry_index
+{
+    let outcome: |sch|::OptIndex = match entry_index < plans.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         true ->
             match plans[entry_index].boundary_id == boundary_id {
@@ -194,7 +201,8 @@ machine find_lifecycle_by_boundary(
                     },
                 false -> find_lifecycle_by_boundary(plans, boundary_id, entry_index + 1u64, seen, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine find_view_plan_by_carrier(
@@ -205,8 +213,9 @@ machine find_view_plan_by_carrier(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires entry_index <= views.length
-    terminates by views.length - entry_index {
-    match entry_index < views.length {
+    terminates by views.length - entry_index
+{
+    let outcome: |sch|::OptIndex = match entry_index < views.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         true ->
             match views[entry_index].carrier == carrier {
@@ -217,14 +226,15 @@ machine find_view_plan_by_carrier(
                     },
                 false -> find_view_plan_by_carrier(views, carrier, entry_index + 1u64, seen, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine matches_layout(
     storage: |rc|::RecordStorage,
     plan: @AccessLifecyclePlanDesc
 ) -> bool8 {
-    match storage {
+    transition storage {
         |rc|::RecordStorage::TargetLayout -> true,
         |rc|::RecordStorage::Authored { size, alignment } -> plan.has_target && size == plan.layout_size && alignment == plan.layout_alignment,
         _ -> false
@@ -239,12 +249,12 @@ machine matches_carrier(
 ) -> bool8 {
     let id: u64 = carrier as u64;
     let storage: |rc|::RecordStorage = |rc|::record_storage(types, carrier);
-    transition {
+    let outcome: bool8 = match {
         storage in |rc|::RecordStorage::Missing -> false,
         id == plan.key.schema && matches_layout(storage, plan) -> true,
         _ -> {
             let entry_index: |sch|::OptIndex = find_view_plan_by_carrier(views, id, 0, false, 0);
-            transition entry_index.found && entry_index.index < views.length {
+            match entry_index.found && entry_index.index < views.length {
                 false -> false,
                 true -> {
                     let view: AccessViewPlanDesc = views[entry_index.index];
@@ -252,7 +262,8 @@ machine matches_carrier(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine borrowed_view_formation(
@@ -266,13 +277,13 @@ public machine borrowed_view_formation(
 ) -> BorrowedViewFormationResult {
     mutable result_row: BorrowedViewFormationResult;
     let entry_index: |sch|::OptIndex = find_lifecycle_by_boundary(lifecycles, boundary.id, 0, false, 0);
-    transition {
+    let outcome: BorrowedViewFormationResult = match {
         !boundary.places_view || !boundary.has_structural_result || boundary.result_structural_type != result_structural_type -> result_row,
         !entry_index.found || entry_index.index >= lifecycles.length -> result_row,
         _ -> {
             let plan: AccessLifecyclePlanDesc = lifecycles[entry_index.index];
             let slot: |rc|::ViewRefSlotResult = |rc|::access_view_reference_slot(types, cases, fields, result_structural_type);
-            transition slot.found && matches_carrier(types, views, @plan, slot.referent) {
+            match slot.found && matches_carrier(types, views, @plan, slot.referent) {
                 false -> result_row,
                 true -> {
                     result_row.path[0] = |sch|::PathSegment {
@@ -301,5 +312,6 @@ public machine borrowed_view_formation(
                 }
             }
         }
-    }
+    };
+    outcome
 }

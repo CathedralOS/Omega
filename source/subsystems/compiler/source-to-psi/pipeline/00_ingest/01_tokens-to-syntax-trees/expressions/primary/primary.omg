@@ -11,22 +11,25 @@ public machine starts_fixed_array_type(
     kinds: @[u8],
     start_index: u64
 ) -> bool8
-    requires start_index <= kinds.length {
-    match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
+    requires start_index <= kinds.length
+{
+    let outcome: bool8 = match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
         false -> false,
         true -> {
             let body: @[u8] = @kinds[start_index + 1u64..];
             let semicolon: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON;
             |delimiters|::scan_top_level(body, semicolon, |delimiters|::ScanScope::LeadingGroup) < body.length
         }
-    }
+    };
+    outcome
 }
 
 public machine starts_lifetime_reference_type(
     kinds: @[u8],
     start_index: u64
 ) -> bool8
-    requires start_index <= kinds.length {
+    requires start_index <= kinds.length
+{
     |tokens|::code_at(kinds, start_index) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT && |tokens|::code_at(kinds, |tokens|::following(kinds, start_index)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE
 }
 
@@ -48,7 +51,7 @@ public machine accepts_generic_type_operand_delimiter(
 ) -> bool8 {
     let index: u64 = |tokens|::next_semantic(remaining, 0u64);
     let code: u8 = |tokens|::code_at(remaining, index);
-    match {
+    transition {
         index == remaining.length -> true,
         code == |delimiters|::LEFT_BRACE -> allow_body_delimiter,
         code == |tokens|::KIND_IDENTIFIER -> clause_word(word),
@@ -67,7 +70,7 @@ public machine accepts_generic_type_operand_delimiter(
     machine clause_word(
         spelling: @[u8]
     ) -> bool8 {
-        match spelling.length {
+        let outcome: bool8 = match spelling.length {
             6u64 -> |keywords|::lexeme_equals(spelling, "blocks"),
             7u64 ->
                 |keywords|::lexeme_equals(spelling, "ensures") || |keywords|::lexeme_equals(spelling, "reaches") || |keywords|::lexeme_equals(
@@ -82,7 +85,8 @@ public machine accepts_generic_type_operand_delimiter(
             9u64 -> |keywords|::lexeme_equals(spelling, "decreases") || |keywords|::lexeme_equals(spelling, "satisfies"),
             10u64 -> |keywords|::lexeme_equals(spelling, "terminates"),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -126,7 +130,7 @@ public machine classify_primary_head(
     allows_logical_subject: bool8
 ) -> u32 {
     let code: u8 = |tokens|::code_at(kinds, 0u64);
-    match {
+    let outcome: u32 = match {
         code == |tokens|::KIND_IDENTIFIER ->
             match |tokens|::code_at(kinds, |tokens|::following(kinds, 0u64)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
                 true -> PRIMARY_DISPATCH_PATH_HEAD,
@@ -150,5 +154,6 @@ public machine classify_primary_head(
         code == |delimiters|::LEFT_BRACKET -> PRIMARY_DISPATCH_BRACKET,
         allows_type_expression && starts_lifetime_reference_type(kinds, 0u64) -> PRIMARY_DISPATCH_LIFETIME_REF_TYPE,
         _ -> PRIMARY_DISPATCH_ERR
-    }
+    };
+    outcome
 }

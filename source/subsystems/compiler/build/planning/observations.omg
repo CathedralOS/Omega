@@ -53,17 +53,18 @@ public machine capture_window(
     now: u64,
     ticks_per_second: u64
 ) -> CaptureWindow {
-    transition {
+    let outcome: CaptureWindow = match {
         ticks_per_second == 0 || now < start -> CaptureWindow::Expired,
         _ -> {
             let seconds: u64 = (now - start) / ticks_per_second;
-            transition {
+            match {
                 seconds >= INSTALLED_TIMEOUT_SECS -> CaptureWindow::Expired,
                 seconds >= INSTALLED_TIMEOUT_SECS - INSTALLED_KILL_GRACE_SECS -> CaptureWindow::Cleanup,
                 _ -> CaptureWindow::Executing
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProcessExitObservation [copy] {
@@ -113,7 +114,7 @@ public machine exit_obs_eq(
 public machine exit_obs_code(
     obs: ProcessExitObservation
 ) -> OptI32 {
-    match obs.kind == EXIT_OBS_EXITED {
+    transition obs.kind == EXIT_OBS_EXITED {
         true -> OptI32 { some: true, value: obs.value },
         _ -> OptI32 { some: false, value: 0i32 }
     }
@@ -123,7 +124,7 @@ public machine exit_obs_code(
 public machine trap_presentation(
     profile: u8
 ) -> OptExitObservation {
-    match profile {
+    let outcome: OptExitObservation = match profile {
         1u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGTRAP) }, // LinuxArm64
         3u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGTRAP) }, // MacosArm64
         2u8 -> OptExitObservation { some: true, obs: exit_obs_signaled(UNIX_SIGILL) }, // LinuxX64
@@ -139,7 +140,8 @@ public machine trap_presentation(
         14u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm64Wasi
         15u8 -> OptExitObservation { some: true, obs: exit_obs_wasm_trap() }, // Wasm64Freestanding
         _ -> OptExitObservation { some: false, obs: exit_obs_terminated() }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProcessExitObservation::matches_host_presentation`.
@@ -155,7 +157,7 @@ public machine matches_host_presentation(
         _ -> semantic_status
     };
     let count: OptI32 = exit_obs_code(obs);
-    transition !count.some || count.value != presented {
+    let outcome: u8 = match !count.some || count.value != presented {
         true -> MATCH_FALSE,
         _ -> {
             match presented == semantic_status {
@@ -163,7 +165,8 @@ public machine matches_host_presentation(
                 _ -> MATCH_UNVERIFIED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProcessExitObservation::matches_crash_presentation_for_target`.
@@ -173,7 +176,7 @@ public machine matches_crash_presentation_for_target(
     host_profile: u8,
     cause: u8
 ) -> u8 {
-    transition cause != CRASH_TRAP {
+    let outcome: u8 = match cause != CRASH_TRAP {
         true -> MATCH_UNVERIFIED,
         _ -> {
             let effective_profile: u8 = match |tp|::profile_is_wasm(target_profile) {
@@ -181,7 +184,7 @@ public machine matches_crash_presentation_for_target(
                 _ -> host_profile
             };
             let expected: OptExitObservation = trap_presentation(effective_profile);
-            transition !expected.some {
+            match !expected.some {
                 true -> MATCH_UNVERIFIED,
                 _ -> {
                     match exit_obs_eq(obs, expected.obs) {
@@ -191,5 +194,6 @@ public machine matches_crash_presentation_for_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }

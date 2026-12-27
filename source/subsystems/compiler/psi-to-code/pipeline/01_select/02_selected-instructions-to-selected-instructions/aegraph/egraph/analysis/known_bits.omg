@@ -24,7 +24,7 @@ public machine from_bounds(
     min: u64,
     max: u64
 ) -> KnownBits {
-    transition min > max {
+    let outcome: KnownBits = match min > max {
         true -> unknown(),
         false -> {
             // Fill the bits below the highest differing bit. Only the common prefix is proved.
@@ -40,7 +40,8 @@ public machine from_bounds(
                 known_ones: min & fixed
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_consistent(
@@ -52,17 +53,18 @@ public machine is_consistent(
 public machine sanitize(
     bits: KnownBits
 ) -> KnownBits {
-    transition is_consistent(bits) {
+    let outcome: KnownBits = match is_consistent(bits) {
         true -> bits,
         _ -> unknown()
-    }
+    };
+    outcome
 }
 
 public machine add(
     left: KnownBits,
     right: KnownBits
 ) -> KnownBits {
-    transition is_consistent(left) && is_consistent(right) {
+    let outcome: KnownBits = match is_consistent(left) && is_consistent(right) {
         false -> unknown(),
         true -> {
             // Incoming carries are monotone in the lower operand bits.
@@ -79,7 +81,8 @@ public machine add(
                 known_ones: sum & fixed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shifted(
@@ -87,8 +90,9 @@ machine shifted(
     dir: u8,
     count: u64
 ) -> KnownBits
-    requires count < 64u64 {
-    transition dir {
+    requires count < 64u64
+{
+    let outcome: KnownBits = match dir {
         0u8 -> KnownBits {
                 known_zeros: (((bits.known_zeros ^ ALL_BITS) <<% count) ^ ALL_BITS),
                 known_ones: bits.known_ones <<% count
@@ -102,7 +106,8 @@ machine shifted(
                 known_ones: arithmetic_shift(bits.known_ones, count)
             },
         _ -> unknown()
-    }
+    };
+    outcome
 }
 
 machine binary_op(
@@ -143,7 +148,7 @@ public machine transfer(
 ) -> KnownBits {
     let sa: KnownBits = sanitize(left);
     let sb: KnownBits = sanitize(right);
-    transition {
+    let outcome: KnownBits = match {
         node.kind == |en|::ENODE_CONST -> constant(node.imm),
         node.kind == |en|::ENODE_ADD -> add(sa, sb),
         node.kind == |en|::ENODE_ADD_IMM -> add(sa, constant(node.imm)),
@@ -173,14 +178,16 @@ public machine transfer(
             }
         },
         _ -> unknown()
-    }
+    };
+    outcome
 }
 
 machine arithmetic_shift(
     value: u64,
     count: u64
 ) -> u64
-    requires count < 64u64 {
+    requires count < 64u64
+{
     let shifted: u64 = value >> count;
     transition value >= 9223372036854775808u64 {
         true -> (shifted | ((ALL_BITS >> count) ^ ALL_BITS)),
@@ -215,9 +222,9 @@ public machine rewrite(
     let sb: KnownBits = sanitize(right);
     let operation: u8 = node.kind;
     let unchanged: Rewrite = Rewrite { union_operand: false, operand: 0u64, offer_or: false };
-    transition {
+    let outcome: Rewrite = match {
         operation == |en|::ENODE_ADD || operation == |en|::ENODE_AND || operation == |en|::ENODE_OR || operation == |en|::ENODE_XOR -> {
-            transition {
+            match {
                 identity(operation, sa, sb) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
                 identity(operation, sb, sa) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
                 _ ->
@@ -235,7 +242,8 @@ public machine rewrite(
                 offer_or: false
             },
         _ -> unchanged
-    }
+    };
+    outcome
 }
 
 machine facts_at(
@@ -259,8 +267,9 @@ machine scan_nodes(
     remaining: u64,
     result: KnownBits
 ) -> KnownBits
-    terminates by remaining {
-    transition remaining == 0u64 || id >= nodes.length || id >= next.length {
+    terminates by remaining
+{
+    let outcome: KnownBits = match remaining == 0u64 || id >= nodes.length || id >= next.length {
         true -> result,
         _ -> {
             let count: |en|::ENode = nodes[id];
@@ -278,7 +287,8 @@ machine scan_nodes(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 // Start each saturation round with empty scratch. Traverse canonical classes in
@@ -301,14 +311,15 @@ machine clear(
     index: u64
 )
     requires index <= facts.length
-    terminates by facts.length - index {
-    transition index < facts.length {
+    terminates by facts.length - index
+{
+    match index < facts.length {
         true -> {
             facts[index] = unknown();
             clear(facts, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine analyze_class(
@@ -322,8 +333,9 @@ machine analyze_class(
     index: u64
 )
     requires index <= topo.length
-    terminates by topo.length - index {
-    transition index < topo.length {
+    terminates by topo.length - index
+{
+    match index < topo.length {
         true -> {
             let count: u64 = topo[index];
             match count < head.length && count < ranges.length && count < facts.length {
@@ -347,7 +359,7 @@ machine analyze_class(
             analyze_class(parent, topo, head, nodes, next, ranges, facts, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public data ClassRewrite [copy] {

@@ -3,9 +3,10 @@ public data Stream [copy] { kinds: [u8; 16]; }
 public machine is_head(kinds: @[u8], word: @[u8]) -> bool8 { kinds.length > 0u64 && word.length > 0u64 }
 public machine check_row(stream: @Stream, cursor: Cursor, word: @[u8]) -> bool8 {
     mutable row: Cursor = cursor;
-    transition {
+    let outcome: bool8 = match {
         (row.pos < row.end && row.end <= stream.kinds.length) || is_head(@stream.kinds[row.pos..row.end], word) -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 42u8 }

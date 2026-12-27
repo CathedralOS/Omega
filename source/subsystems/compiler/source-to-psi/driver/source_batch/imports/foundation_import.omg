@@ -13,7 +13,7 @@ public machine intrinsic_file(
     file: |custody|::SourceFile
 ) -> u8 {
     let bundled: |core_files|::BundledFileResult = recognize(bytes, file, CoreQuery::Intrinsic);
-    match bundled.found {
+    transition bundled.found {
         true -> bundled.file,
         false -> 0
     }
@@ -81,7 +81,7 @@ machine requested(
     query: CoreQuery,
     candidate: u8
 ) -> bool8 {
-    match query {
+    transition query {
         CoreQuery::File { expected } -> candidate == expected,
         CoreQuery::Intrinsic ->
             candidate == |core_files|::BF_CORE_CACHE_MEMORY || candidate == |core_files|::BF_CORE_AARCH64 || candidate == |core_files|::BF_CORE_X86_64
@@ -143,10 +143,11 @@ machine recognize(
         query: CoreQuery
     ) -> |core_files|::BundledFileResult {
         let candidate: |core_files|::BundledFileResult = |core_files|::bundled_file_from_core_relative_path(relative);
-        match candidate.found && requested(query, candidate.file) {
+        let outcome: |core_files|::BundledFileResult = match candidate.found && requested(query, candidate.file) {
             true -> authenticate(relative, source, candidate.file),
             false -> |core_files|::BundledFileResult { .. }
-        }
+        };
+        outcome
     }
 
     machine authenticate(
@@ -155,7 +156,7 @@ machine recognize(
         expected: u8
     ) -> |core_files|::BundledFileResult {
         mutable enc: |dde|::DomainDigestEncoder;
-        match expected {
+        let outcome: |core_files|::BundledFileResult = match expected {
             |core_files|::BF_CORE_LAYOUT -> {
                 // source_content_digest of source/library/core/memory/layout.omg.
                 let digest: [u8; 32] = [
@@ -202,10 +203,10 @@ machine recognize(
             |core_files|::BF_CORE_NAT -> {
                 // source_content_digest of source/library/core/math/nat.omg.
                 let digest: [u8; 32] = [
-                    217u8, 123u8, 182u8, 26u8, 181u8, 77u8, 117u8, 36u8, 222u8, 93u8, 152u8, 111u8, 122u8, 83u8, 26u8, 155u8, 56u8, 84u8, 163u8, 6u8, 33u8,
-                    75u8, 20u8, 84u8, 122u8, 193u8, 110u8, 167u8, 33u8, 182u8, 154u8, 191u8
+                    237u8, 19u8, 70u8, 173u8, 193u8, 194u8, 204u8, 46u8, 94u8, 2u8, 47u8, 236u8, 89u8, 39u8, 144u8, 123u8, 189u8, 157u8, 249u8, 215u8, 15u8,
+                    22u8, 37u8, 152u8, 194u8, 128u8, 153u8, 172u8, 215u8, 205u8, 246u8, 18u8
                 ];
-                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 49755, digest)
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 49899, digest)
             },
             |core_files|::BF_CORE_BYTE_OBSERVATION -> {
                 // source_content_digest of source/library/core/collections/byte_observation.omg.
@@ -278,6 +279,7 @@ machine recognize(
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 20206, digest)
             },
             _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
-        }
+        };
+        outcome
     }
 }

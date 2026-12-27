@@ -121,7 +121,13 @@ public machine fragment_plan_function(
     functions: @[FunctionFragment],
     machine: u64
 ) -> |lay|::OptIndex {
-    match machine > 0u64 && (machine -1u64) < functions.length {
+    let outcome: |lay|::OptIndex = match
+
+    machine > 0u64 &&(
+        machine -1u64
+    )
+        < functions.length
+    {
         true -> {
             let entry_index: u64 =
 
@@ -131,9 +137,11 @@ public machine fragment_plan_function(
                 true -> |lay|::OptIndex { found: true, index: entry_index },
                 _ -> walk(functions, machine, 0u64)
             }
-        },
-        _ -> walk(functions, machine, 0u64)
+        }, _ -> walk(functions, machine, 0u64)
     }
+
+    ;
+    outcome
 
     machine walk(
         functions: @[FunctionFragment],
@@ -141,15 +149,17 @@ public machine fragment_plan_function(
         entry_index: u64
     ) -> |lay|::OptIndex
         requires entry_index <= functions.length
-        terminates by functions.length - entry_index {
-        transition entry_index < functions.length {
+        terminates by functions.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true -> |lay|::OptIndex { found: true, index: entry_index },
                     _ -> walk(functions, machine, entry_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -163,7 +173,7 @@ public machine fragment_instruction_span(
 ) -> |lay|::OptIndex {
     let b_start: u64 = fragment.blocks.start;
     let b_end: u64 = fragment.blocks.end;
-    match b_start <= b_end && b_end <= blocks.length {
+    let outcome: |lay|::OptIndex = match b_start <= b_end && b_end <= blocks.length {
         false -> |lay|::OptIndex { found: false, index: 0u64 },
         true -> {
             let fb: @[FunctionFragmentBlockSpan] = @blocks[b_start..b_end];
@@ -186,7 +196,8 @@ public machine fragment_instruction_span(
                 _ -> scan_blocks(fb, spans, instruction_id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_blocks(
         fb: @[FunctionFragmentBlockSpan],
@@ -195,8 +206,9 @@ public machine fragment_instruction_span(
         bi: u64
     ) -> |lay|::OptIndex
         requires bi <= fb.length
-        terminates by fb.length - bi {
-        transition bi < fb.length {
+        terminates by fb.length - bi
+    {
+        let outcome: |lay|::OptIndex = match bi < fb.length {
             true -> {
                 let s_start: u64 = fb[bi].instructions.start;
                 let s_end: u64 = fb[bi].instructions.end;
@@ -212,7 +224,8 @@ public machine fragment_instruction_span(
                 }
             },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine scan_spans(
@@ -223,15 +236,17 @@ public machine fragment_instruction_span(
     ) -> |lay|::OptIndex
         requires current <= end
         requires end <= spans.length
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        let outcome: |lay|::OptIndex = match current < end {
             true ->
                 match spans[current].instruction == instruction_id {
                     true -> |lay|::OptIndex { found: true, index: current },
                     _ -> scan_spans(spans, current + 1u64, end, instruction_id)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -241,7 +256,7 @@ public machine fragment_origin_block(
     block_id: u32
 ) -> |lay|::OptIndex {
     let probe: u64 = block_id as u64;
-    match probe < blocks.length && blocks[probe].id == block_id {
+    transition probe < blocks.length && blocks[probe].id == block_id {
         true -> |lay|::OptIndex { found: true, index: probe },
         _ -> walk(blocks, block_id, 0u64)
     }
@@ -254,15 +269,17 @@ public machine fragment_origin_block(
         requires entry_index <=
         blocks.length
         terminates by
-        blocks.length - entry_index {
-        transition entry_index < blocks.length {
+        blocks.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < blocks.length {
             true ->
                 match blocks[entry_index].id == block_id {
                     true -> |lay|::OptIndex { found: true, index: entry_index },
                     _ -> walk(blocks, block_id, entry_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 

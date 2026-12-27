@@ -38,15 +38,17 @@ machine snapshots_are_sorted(
     index: u64
 ) -> bool8
     requires index <= snapshots.length
-    terminates by snapshots.length - index {
-    match snapshots.length < 2u64 || index >= snapshots.length - 1u64 {
+    terminates by snapshots.length - index
+{
+    let outcome: bool8 = match snapshots.length < 2u64 || index >= snapshots.length - 1u64 {
         true -> true,
         false ->
             match snapshots[index].source_id < snapshots[index + 1u64].source_id {
                 false -> false,
                 true -> snapshots_are_sorted(snapshots, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine findings_are_sorted(
@@ -54,15 +56,17 @@ machine findings_are_sorted(
     index: u64
 ) -> bool8
     requires index <= findings.length
-    terminates by findings.length - index {
-    match findings.length < 2u64 || index >= findings.length - 1u64 {
+    terminates by findings.length - index
+{
+    let outcome: bool8 = match findings.length < 2u64 || index >= findings.length - 1u64 {
         true -> true,
         false ->
             match findings[index].source_id <= findings[index + 1u64].source_id {
                 false -> false,
                 true -> findings_are_sorted(findings, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine advance_snapshot_cursor(
@@ -72,15 +76,17 @@ machine advance_snapshot_cursor(
 ) -> u64
     requires cursor <= snapshots.length
     ensures result <= snapshots.length
-    terminates by snapshots.length - cursor {
-    match cursor == snapshots.length {
+    terminates by snapshots.length - cursor
+{
+    let outcome: u64 = match cursor == snapshots.length {
         true -> cursor,
         false ->
             match snapshots[cursor].source_id < target_source_id {
                 true -> advance_snapshot_cursor(snapshots, cursor + 1u64, target_source_id),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 machine advance_same_source_findings(
@@ -90,7 +96,8 @@ machine advance_same_source_findings(
 ) -> u64
     requires index <= findings.length
     ensures result >= index && result <= findings.length
-    terminates by findings.length - index {
+    terminates by findings.length - index
+{
     transition {
         index == findings.length -> index,
         findings[index].source_id != target_source_id -> index,
@@ -109,8 +116,9 @@ machine group_loop(
     requires snapshot_cursor <= snapshots.length
     requires finding_cursor <= findings.length
     requires group_count <= out_groups.length
-    terminates by findings.length - finding_cursor {
-    match finding_cursor == findings.length {
+    terminates by findings.length - finding_cursor
+{
+    let outcome: GroupOutcome = match finding_cursor == findings.length {
         true -> GroupOutcome { status: GROUP_OK, group_count: group_count },
         false -> {
             let source_id: u64 = findings[finding_cursor].source_id;
@@ -139,7 +147,8 @@ machine group_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Groups sorted findings by `source_id` against strictly-sorted unique snapshots,
@@ -149,11 +158,12 @@ public machine group_findings_by_source(
     findings: @[RewriteFindingRow],
     out_groups: @mutable [RewriteFileGroup]
 ) -> GroupOutcome {
-    match {
+    let outcome: GroupOutcome = match {
         !snapshots_are_sorted(snapshots, 0u64) -> GroupOutcome { status: GROUP_ERR_UNSORTED_SNAPSHOTS, group_count: 0u64 },
         !findings_are_sorted(findings, 0u64) -> GroupOutcome { status: GROUP_ERR_UNSORTED_FINDINGS, group_count: 0u64 },
         _ -> group_loop(snapshots, findings, out_groups, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 // Exit code contract for `omega source rewrite` (`commands/rewrite.rs`).
@@ -164,7 +174,7 @@ public machine rewrite_exit_code(
     commit_ok: bool8,
     planned_file_count: u64
 ) -> i32 {
-    match {
+    transition {
         !is_check && has_pending_journal -> EXIT_REWRITE_FAILURE,
         planned_file_count == 0u64 -> EXIT_CLEAN_OR_APPLIED,
         !recheck_ok -> EXIT_REWRITE_FAILURE,

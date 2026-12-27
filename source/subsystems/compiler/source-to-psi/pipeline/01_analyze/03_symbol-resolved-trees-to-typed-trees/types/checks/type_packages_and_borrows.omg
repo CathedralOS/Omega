@@ -17,7 +17,7 @@ use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
 machine bump_metric_u32(
     current: u32
 ) -> u32 {
-    match current < 4294967295u32 {
+    transition current < 4294967295u32 {
         true -> current + 1u32,
         false -> current
     }
@@ -40,14 +40,15 @@ public machine compute_type_storage_usage(
         outer_reference: bool8,
         has_slice: bool8
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         // No valid chain visits more rows than the type pool contains.
-        transition {
+        let outcome: u8 = match {
             remaining == 0 || current == |tside|::TYPE_NONE || current > typed.pool.count -> |pkg_fields|::STORAGE_INVALID,
             _ -> {
                 let kind: u8 = |tside|::type_kind(@typed.pool, current);
                 let inner: u32 = |tside|::type_data_a(@typed.pool, current);
-                transition {
+                match {
                     kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE ->
                         walk(
                             typed,
@@ -71,7 +72,8 @@ public machine compute_type_storage_usage(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -87,7 +89,7 @@ public machine validate_and_merge_package_field_storage(
 ) -> u8 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let violation: u8 = |pkg_fields|::classify_package_field_violation(field_storage, is_linear_package);
-    transition violation != |pkg_fields|::FIELD_VIOLATION_NONE {
+    let outcome: u8 = match violation != |pkg_fields|::FIELD_VIOLATION_NONE {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_FIELD, span_start, span_end, violation as u32, field_storage as u32);
             field_storage
@@ -109,7 +111,8 @@ public machine validate_and_merge_package_field_storage(
                 false -> field_storage
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates an access-borrow target lookup gate and optional factory prototype using
@@ -130,7 +133,7 @@ public machine validate_borrow_target_and_factory(
 ) -> u8 {
     typed.metrics.borrow_checks = bump_metric_u32(typed.metrics.borrow_checks);
     let lookup_plan: u8 = |borrow_fac|::plan_access_borrow_target_lookup(gate_input);
-    transition check_factory {
+    let selected_outcome: u8 = match check_factory {
         false -> lookup_plan,
         true -> {
             let factory_result: |borrow_fac|::AccessBorrowFactoryResult = |borrow_fac|::classify_access_borrow_factory(
@@ -142,7 +145,7 @@ public machine validate_borrow_target_and_factory(
                 constraints,
                 domains
             );
-            transition factory_result.outcome == |borrow_fac|::FACTORY_OUTCOME_INVALID {
+            match factory_result.outcome == |borrow_fac|::FACTORY_OUTCOME_INVALID {
                 true -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_BORROW_TARGET, span_start, span_end, factory_result.outcome as u32, lookup_plan as u32);
                     |borrow_fac|::FACTORY_OUTCOME_INVALID
@@ -150,7 +153,8 @@ public machine validate_borrow_target_and_factory(
                 false -> factory_result.outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Validates package openings (conflicting named openings, invalidation survival,
@@ -171,7 +175,7 @@ public machine validate_package_openings_and_reborrow(
 ) -> u32 {
     typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
     let has_conflict: bool8 = |pkg_open|::has_conflicting_named_openings(sorted_openings);
-    transition has_conflict {
+    let outcome: u32 = match has_conflict {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 1u32, 0u32);
             |pkg_reborrow|::REBORROW_ABSENT
@@ -183,7 +187,7 @@ public machine validate_package_openings_and_reborrow(
                 write_replaces_subject,
                 write_replaces_index_binding
             );
-            transition require_survival && !survives {
+            match require_survival && !survives {
                 true -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 2u32, 0u32);
                     |pkg_reborrow|::REBORROW_ABSENT
@@ -197,7 +201,8 @@ public machine validate_package_openings_and_reborrow(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates package witness bindings, branch merges, state opening envelopes, and
@@ -232,7 +237,7 @@ public machine validate_witness_bindings_and_escapes_into(
         right_bindings.length,
         merged
     );
-    transition merged_res.overflow {
+    let outcome: bool8 = match merged_res.overflow {
         true -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, queried_witness.arena_index, queried_witness.generation);
             false
@@ -244,7 +249,7 @@ public machine validate_witness_bindings_and_escapes_into(
                 false -> {}
             };
             let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
-            transition lookup.found && lookup.stale {
+            match lookup.found && lookup.stale {
                 true -> {
                     |tside|::record_refusal(
                         typed,
@@ -259,5 +264,6 @@ public machine validate_witness_bindings_and_escapes_into(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }

@@ -42,14 +42,15 @@ machine between_ops_safe_loop(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         true -> {
             let operation: BetweenOpRow = ops[index];
-            transition operation.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
+            match operation.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
                 true -> between_ops_safe_loop(ops, index + 1u64),
                 false -> {
-                    transition operation.kind == BETWEEN_CALL_MACHINE && operation.envelope_pure_sync && operation.arity_matches && operation.same_opening
+                    match operation.kind == BETWEEN_CALL_MACHINE && operation.envelope_pure_sync && operation.arity_matches && operation.same_opening
                             && operation.has_witness_formal && operation.all_args_safe {
                         true -> between_ops_safe_loop(ops, index + 1u64),
                         false -> false
@@ -58,7 +59,8 @@ machine between_ops_safe_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // 1:1 with `versions::same_storage_version` same-block fast path.
@@ -75,17 +77,18 @@ public machine same_block_between_preserves_version(
 public machine preserves_package_witness_op(
     operation: WitnessPreserveOp
 ) -> bool8 {
-    transition operation.is_field_store_op && operation.subject_path_static {
+    let outcome: bool8 = match operation.is_field_store_op && operation.subject_path_static {
         false -> false,
         true -> {
-            transition operation.in_package_sites {
+            match operation.in_package_sites {
                 true -> operation.site_is_matching_store,
                 false -> {
                     operation.is_scalar_field_store && operation.dest_matches_subject && operation.field_is_ordinary_scalar && !operation.field_needs_opening
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `versions::primitive_output_storage`.
@@ -93,13 +96,13 @@ public machine primitive_output_storage_ok(
     outer_shape: u8,
     leaf_kind: u8
 ) -> bool8 {
-    transition outer_shape == SHAPE_BYTE_SEQ {
+    let outcome: bool8 = match outer_shape == SHAPE_BYTE_SEQ {
         true -> true,
         false -> {
-            transition outer_shape == SHAPE_ELEM_VIEW || outer_shape == SHAPE_PRIMITIVE_SCALAR || outer_shape == SHAPE_FIXED_ARRAY {
+            match outer_shape == SHAPE_ELEM_VIEW || outer_shape == SHAPE_PRIMITIVE_SCALAR || outer_shape == SHAPE_FIXED_ARRAY {
                 false -> false,
                 true -> {
-                    transition leaf_kind {
+                    match leaf_kind {
                         0u8 -> true,
                         1u8 -> true,
                         2u8 -> true,
@@ -108,5 +111,6 @@ public machine primitive_output_storage_ok(
                 }
             }
         }
-    }
+    };
+    outcome
 }

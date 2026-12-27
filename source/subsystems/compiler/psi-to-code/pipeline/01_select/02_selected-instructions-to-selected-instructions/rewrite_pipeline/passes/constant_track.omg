@@ -102,7 +102,8 @@ machine mark_dirty_vreg(
     dirty_vregs: @mutable [u16],
     vreg: u64
 )
-    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS {
+    requires tracks.length == MAX_REWRITE_VREGS && dirty_vregs.length == MAX_REWRITE_VREGS
+{
     match vreg < MAX_REWRITE_VREGS && !tracks[vreg].is_dirty && constants.dirty_count < MAX_REWRITE_VREGS {
         true -> {
             tracks[vreg].is_dirty = true;
@@ -110,7 +111,7 @@ machine mark_dirty_vreg(
             constants.dirty_count = constants.dirty_count + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine init_constant_track(
@@ -118,7 +119,8 @@ machine init_constant_track(
     tracks: @mutable [VregTrack],
     needed: u64
 )
-    requires tracks.length == MAX_REWRITE_VREGS {
+    requires tracks.length == MAX_REWRITE_VREGS
+{
     let target: u64 = match needed <= MAX_REWRITE_VREGS {
         true -> needed,
         false -> MAX_REWRITE_VREGS
@@ -142,15 +144,16 @@ machine init_constant_track(
         limit: u64
     )
         requires rows.length == MAX_REWRITE_VREGS && vreg_index <= limit && limit <= MAX_REWRITE_VREGS
-        terminates by limit - vreg_index {
-        transition vreg_index < limit {
+        terminates by limit - vreg_index
+    {
+        match vreg_index < limit {
             true -> {
                 rows[vreg_index].clean_bits = 64u8;
                 rows[vreg_index].signed_bits = 64u8;
                 init_loop(rows, vreg_index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -176,7 +179,8 @@ machine source_unchanged(
     source: u64,
     result_vreg: u64
 ) -> bool8
-    requires bv_defined.length == MAX_REWRITE_VREGS {
+    requires bv_defined.length == MAX_REWRITE_VREGS
+{
     source < MAX_REWRITE_VREGS && result_vreg < MAX_REWRITE_VREGS && bv_defined[source] <= bv_defined[result_vreg]
 }
 
@@ -185,7 +189,8 @@ machine imm_def_live(
     bv_defined: @[u16],
     vreg: u64
 ) -> bool8
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+{
     vreg < MAX_REWRITE_VREGS && tracks[vreg].has_imm_def && source_unchanged(bv_defined, (tracks[vreg].imm_def_src as u64), vreg)
 }
 
@@ -194,7 +199,8 @@ machine rr_def_live(
     bv_defined: @[u16],
     vreg: u64
 ) -> bool8
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+{
     vreg < MAX_REWRITE_VREGS && tracks[vreg].has_rr_def && source_unchanged(bv_defined, (tracks[vreg].rr_def_lhs as u64), vreg) && source_unchanged(
         bv_defined,
         (tracks[vreg].rr_def_rhs as u64),
@@ -213,13 +219,14 @@ machine opcode_is_rr_def_trackable(
     opcode: u8,
     aux_kind: u8
 ) -> bool8 {
-    match opcode < 64u8 {
+    let outcome: bool8 = match opcode < 64u8 {
         false -> false,
         true -> {
             let bit: u64 = 1u64 << (opcode as u64);
             (RR_DEF_ALWAYS_MASK & bit) != 0u64 || ((RR_DEF_WRAPPING_MASK & bit) != 0u64 && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING)
         }
-    }
+    };
+    outcome
 }
 
 machine imm_fits_x64_signed32(
@@ -241,7 +248,7 @@ machine imm_fits_for_ri_opcode(
     imm_val: u64,
     is_x64: bool8
 ) -> bool8 {
-    match is_x64 {
+    let outcome: bool8 = match is_x64 {
         true -> imm_fits_x64_signed32(imm_val),
         false ->
             match {
@@ -250,7 +257,8 @@ machine imm_fits_for_ri_opcode(
                 opcode == |selected_ir|::SEL_OP_XOR_RI && imm_val == ALL_ONES_U64 -> true,
                 _ -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
             }
-    }
+    };
+    outcome
 }
 
 const IMM_DEF_WRAPPING_MASK: u64 = (1u64 << (|selected_ir|::SEL_OP_ADD_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_SUB_RI as u64)) | (1u64 << (|selected_ir|::SEL_OP_MUL_RI as u64));
@@ -276,13 +284,14 @@ machine opcode_is_imm_def_trackable(
     opcode: u8,
     aux_kind: u8
 ) -> bool8 {
-    match opcode < 64u8 {
+    let outcome: bool8 = match opcode < 64u8 {
         false -> false,
         true -> {
             let bit: u64 = 1u64 << (opcode as u64);
             (IMM_DEF_ALWAYS_MASK & bit) != 0u64 || ((IMM_DEF_WRAPPING_MASK & bit) != 0u64 && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING)
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_copy_alias(
@@ -290,11 +299,13 @@ machine resolve_copy_alias(
     bv_defined: @[u16],
     vreg: u64
 ) -> u64
-    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS {
-    match vreg < MAX_REWRITE_VREGS && tracks[vreg].has_copy_of && source_unchanged(bv_defined, (tracks[vreg].copy_of as u64), vreg) {
+    requires tracks.length == MAX_REWRITE_VREGS && bv_defined.length == MAX_REWRITE_VREGS
+{
+    let outcome: u64 = match vreg < MAX_REWRITE_VREGS && tracks[vreg].has_copy_of && source_unchanged(bv_defined, (tracks[vreg].copy_of as u64), vreg) {
         true -> (tracks[vreg].copy_of as u64),
         false -> vreg
-    }
+    };
+    outcome
 }
 
 machine invalidate_definition(
@@ -312,7 +323,8 @@ machine invalidate_definition(
         && bv_expressions.length == MAX_REWRITE_VREGS
         && bv_accesses.length == MAX_REWRITE_VREGS
         && bv_defined.length == MAX_REWRITE_VREGS
-        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        && cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     match written < MAX_REWRITE_VREGS {
         true -> {
             match constants.has_any_copy_alias {
@@ -358,7 +370,8 @@ machine record_rewrite_refusal(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     program.admitted = false;
     program.refusal_code = refusal_code;
     program.refusal_site = refusal_site;
@@ -368,7 +381,7 @@ machine record_rewrite_refusal(
 machine to_addr_arch(
     target_arch: u8
 ) -> u8 {
-    match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+    transition target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
         true -> |addr_mode|::ARCH_AARCH64,
         false -> |addr_mode|::ARCH_X86_64
     }
@@ -377,7 +390,7 @@ machine to_addr_arch(
 machine saturating_inc_u64(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> 18446744073709551615u64
     }
@@ -396,15 +409,17 @@ machine power_of_two_shift(
         bit_index: u8
     ) -> u8
         requires bit_index <= 64u8
-        terminates by 64u8 - bit_index {
-        transition bit_index < 64u8 {
+        terminates by 64u8 - bit_index
+    {
+        let outcome: u8 = match bit_index < 64u8 {
             false -> 255u8,
             true ->
                 match remaining == 1u64 {
                     true -> bit_index,
                     false -> scan_bit(remaining >> 1u64, bit_index + 1u8)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -420,7 +435,8 @@ machine clear_constant_track(
         && dirty_vregs.length == MAX_REWRITE_VREGS
         && bv_expressions.length == MAX_REWRITE_VREGS
         && bv_accesses.length == MAX_REWRITE_VREGS
-        && bv_defined.length == MAX_REWRITE_VREGS {
+        && bv_defined.length == MAX_REWRITE_VREGS
+{
     constants.block_values.barrier = 0u16;
     constants.block_values.has_any_expression = false;
 
@@ -455,8 +471,9 @@ machine clear_constant_track(
             && defs.length == MAX_REWRITE_VREGS
             && dirty_cursor <= dirty_limit
             && dirty_limit <= MAX_REWRITE_VREGS
-        terminates by dirty_limit - dirty_cursor {
-        transition dirty_cursor < dirty_limit {
+        terminates by dirty_limit - dirty_cursor
+    {
+        match dirty_cursor < dirty_limit {
             true -> {
                 let vreg_index: u64 = dirty[dirty_cursor] as u64;
                 match vreg_index < MAX_REWRITE_VREGS {
@@ -469,6 +486,6 @@ machine clear_constant_track(
                 clear_loop(rows, dirty, exprs, accs, defs, dirty_cursor + 1u64, dirty_limit)
             },
             false -> {}
-        }
+        };
     }
 }

@@ -85,8 +85,9 @@ machine scan_call_edges_loop(
 ) -> EdgeScanState
     requires calls.length == rows.length
     requires index <= calls.length
-    terminates by calls.length - index {
-    match state.status != STATUS_OK || index >= calls.length {
+    terminates by calls.length - index
+{
+    let outcome: EdgeScanState = match state.status != STATUS_OK || index >= calls.length {
         true -> state,
         false -> {
             let call: CallStackEdge = calls[index];
@@ -133,11 +134,10 @@ machine scan_call_edges_loop(
                                         false -> state.decomposition_ok,
                                         true -> state.decomposition_ok && row.active_frame_bytes == expected_frame && row.transient_bytes == expected_transient
                                     };
-                                    let next_peak: u64 = match row.caller_live_bytes >
-                                    state.peak {
-                                        true -> row.caller_live_bytes, false -> state.peak
-                                    }
-                                    ;
+                                    let next_peak: u64 = match row.caller_live_bytes > state.peak {
+                                        true -> row.caller_live_bytes,
+                                        false -> state.peak
+                                    };
                                     scan_call_edges_loop(
                                         is_unit,
                                         frame_bytes,
@@ -161,7 +161,8 @@ machine scan_call_edges_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_shared_function_stack(
@@ -169,7 +170,7 @@ public machine validate_shared_function_stack(
     calls: @[CallStackEdge],
     rows: @[CallStackRow]
 ) -> u64 {
-    match rows.length != calls.length || spec.alignment == 0u64 {
+    let outcome: u64 = match rows.length != calls.length || spec.alignment == 0u64 {
         true -> ERR_ROSTER_CHANGED,
         false ->
             match spec.temporary_bytes > MAX_U64 - spec.frame_bytes {
@@ -230,15 +231,16 @@ public machine validate_shared_function_stack(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine linux_write_line_envelope_is_exact(
     environment: WriteLineEnvelope
 ) -> bool8 {
-    match !environment.is_linux_write_line || environment.byte_seq_arg_count != 1u64 || !environment.is_elf || !environment.is_x86_or_arm64 || environment.scalar_arg_count != 0u64
-            || environment.runtime_scalar_arg_count != 0u64 || !environment.args_match_single_custody || !environment.custody_has_empty_selector
-            || !environment.is_borrowed_view_bytes || !environment.native_result_is_unit {
+    let outcome: bool8 = match !environment.is_linux_write_line || environment.byte_seq_arg_count != 1u64 || !environment.is_elf || !environment.is_x86_or_arm64
+            || environment.scalar_arg_count != 0u64 || environment.runtime_scalar_arg_count != 0u64 || !environment.args_match_single_custody
+            || !environment.custody_has_empty_selector || !environment.is_borrowed_view_bytes || !environment.native_result_is_unit {
         true -> false,
         false ->
             match environment.layout_data_start > MAX_U64 - environment.settlement_code_offset {
@@ -248,7 +250,8 @@ public machine linux_write_line_envelope_is_exact(
                         && environment.custody_code_byte_count == environment.layout_data_start && (environment.settlement_code_offset + environment.layout_data_start) == environment.custody_data_offset
                         && environment.custody_data_byte_count == environment.layout_data_len
             }
-    }
+    };
+    outcome
 }
 
 public data CallerEdgeRange [copy] {
@@ -261,7 +264,7 @@ public data CallerEdgeRange [copy] {
 public machine call_edges_sorted(
     caller_ids: @[u64]
 ) -> bool8 {
-    match caller_ids.length <= 1u64 {
+    transition caller_ids.length <= 1u64 {
         true -> true,
         false -> scan_sorted(caller_ids, 1u64)
     }
@@ -271,15 +274,17 @@ public machine call_edges_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= caller_ids.length
-        terminates by caller_ids.length - index {
-        transition index < caller_ids.length {
+        terminates by caller_ids.length - index
+    {
+        let outcome: bool8 = match index < caller_ids.length {
             false -> true,
             true ->
                 match caller_ids[index - 1u64] <= caller_ids[index] {
                     false -> false,
                     true -> scan_sorted(caller_ids, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,7 +294,8 @@ public machine find_caller_edge_range_soa(
     caller_ids: @[u64],
     target_caller: u64
 ) -> CallerEdgeRange
-    ensures result.start <= caller_ids.length && result.count <= caller_ids.length - result.start {
+    ensures result.start <= caller_ids.length && result.count <= caller_ids.length - result.start
+{
     let first: u64 = lower_bound(caller_ids, 0u64, caller_ids.length, target_caller);
     let end: u64 = upper_bound(caller_ids, first, caller_ids.length - first, target_caller);
     CallerEdgeRange { start: first, count: end - first }
@@ -302,8 +308,9 @@ public machine find_caller_edge_range_soa(
     ) -> u64
         requires lo <= caller_ids.length && byte_length <= caller_ids.length - lo
         ensures result <= caller_ids.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -318,7 +325,8 @@ public machine find_caller_edge_range_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -329,8 +337,9 @@ public machine find_caller_edge_range_soa(
     ) -> u64
         requires lo <= caller_ids.length && byte_length <= caller_ids.length - lo
         ensures result >= lo && result <= caller_ids.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -345,6 +354,7 @@ public machine find_caller_edge_range_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

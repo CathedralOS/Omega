@@ -25,7 +25,8 @@ public trait ScalarRequirementsTests {
 
 public machine test_fixed_elements_use_the_declared_extent()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 59];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -56,7 +57,8 @@ public machine test_fixed_elements_use_the_declared_extent()
 // insufficient to distinguish the two actual arguments.
 public machine test_entry_checks_the_last_retained_requirement()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 1556];
     wire[1] = 33;
     |fixtures|::require_true(bounds(@mutable wire[..], 0));
@@ -122,10 +124,11 @@ public machine test_entry_checks_the_last_retained_requirement()
         index: u64
     ) -> bool8
         requires index <= 33
-        terminates by 33 - index {
+        terminates by 33 - index
+    {
         let first: u64 = 5 +| index *| 47;
         let value_position: u64 = first +| 14;
-        transition {
+        let outcome: bool8 = match {
             index == 33 -> true,
             value_position >= wire.length -> false,
             !|bytes|::write_bytes(wire, first, "\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0").ok ->
@@ -134,13 +137,15 @@ public machine test_entry_checks_the_last_retained_requirement()
                 wire[value_position] = (index + 1) as u8;
                 bounds(wire, index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_entry_formula_checks_each_alternative_on_the_same_call()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // value <= 32 or (value == 33 implies false). All five rows
     // contribute to a single entry requirement at the call site.
     mutable encoded: [u8; 118];
@@ -254,7 +259,8 @@ machine accepts_call(
 // carrier to check overflow and operand types in the same term table.
 public machine test_closed_integer_terms_follow_the_declared_carrier()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 88];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -303,7 +309,8 @@ public machine test_closed_integer_terms_follow_the_declared_carrier()
 // payload. Ready carries field 1 with the upper bound 50.
 public machine test_sum_requirement_binds_only_the_selected_payload()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable clauses: [u8; 140];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -347,7 +354,8 @@ machine check_payload_store(
     clauses: @[u8],
     word: |body|::ScalarType
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.case_count = 2;
@@ -433,7 +441,8 @@ machine check_payload_store(
 
 public machine test_payload_bound_includes_every_matching_arm()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable params: [|body|::ScalarValue; 0];
     mutable ops: [|body|::ScalarOperation; 0];
@@ -566,7 +575,8 @@ public machine test_payload_bound_includes_every_matching_arm()
 // data_where_standing/predicate_helper/controls/literal.
 public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fields: [|predicates|::Field; 1];
     mutable even: [u8; 96];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -623,7 +633,8 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
 // the initializer only after its own contract has been linked.
 public machine test_record_updates_check_the_linked_argument_interval()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bound: [u8; 63];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable bound[..],
@@ -804,7 +815,8 @@ public machine test_record_updates_check_the_linked_argument_interval()
 // residue. The caller must supply the factor before the callee can use it.
 public machine test_rust_remainder_requirement()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 80];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -934,7 +946,8 @@ public machine test_rust_remainder_requirement()
 // with the value before a literal, but a literal before a field.
 public machine test_boolean_contracts_keep_the_declared_carrier()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 25] = [
         1, 0, 0, 0, 4, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 2, 1
     ];
@@ -988,7 +1001,8 @@ public machine test_boolean_contracts_keep_the_declared_carrier()
 // condition on the predecessor decides which arm can reach the return.
 public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
     mutable ops: [|body|::ScalarOperation; 3];
@@ -1140,7 +1154,8 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
 // Rust runtime_count_index compares a u32 formal with a u64 view length.
 public machine test_mathematical_order_preserves_the_index_carrier()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 46] = [
         1, 0, 0, 0, 15, 1, 0, 0, 0, 2, 2, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 7, 1, 0, 0, 0, 36, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 64, 0
     ];
@@ -1191,7 +1206,8 @@ public machine test_mathematical_order_preserves_the_index_carrier()
 
 public machine test_exact_additive_predicates_bind_both_formals_and_reject_overflow()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust's canonical 60 == value + left. The two terms refer to
     // scalar IDs 1 and 2. The narrower bound follows from left > 0.
     mutable wire: [u8; 72];
@@ -1364,7 +1380,8 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
 
 public machine test_shared_field_sum_requires_the_declared_sources()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust dependency_type_qualified_call. Both fields have the same name
     // and slot, but the shared parameter identities differ.
     let data: [u8; 110] = "\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x05\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\0\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\x02\0\0\0\x19\x02\x40\0\x01\0\0\0\x03\0\0\0";
@@ -1383,7 +1400,7 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     locals.scalars[1] = |body|::scalar_type_to_wire(narrow);
     locals.readable_parameters = |sets|::set(|sets|::single(1), 2, true);
     mutable cursor_position: |cursor|::Cursor;
-    let equation: |conditions|::Comparison = |conditions|::read(@data [..], @locals, 2, @mutable cursor_position);
+    let equation: |conditions|::Comparison = |conditions|::read(@data[..], @locals, 2, @mutable cursor_position);
     |fixtures|::require_true(cursor_position.offset == data.length && equation.relation == 4 && |body|::same_type(equation.ty, wide));
     let expected: |conditions|::Term = |conditions|::Term::Additive {
         left: |conditions|::Operand::Field { place: 1, slot: 0, width: 16 },
@@ -1393,17 +1410,17 @@ public machine test_shared_field_sum_requires_the_declared_sources()
     |fixtures|::require_true(|conditions|::same(expected, equation.right));
     cursor_position.offset = 0;
     locals.writable_parameters = |sets|::single(2);
-    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable cursor_position).relation == 0);
+    |fixtures|::require_true(|conditions|::read(@data[..], @locals, 2, @mutable cursor_position).relation == 0);
     cursor_position.offset = 0;
     locals.writable_parameters = |sets|::PlaceSet { .. };
     locals.scalars[1] = |body|::scalar_type_to_wire(wide);
-    |fixtures|::require_true(|conditions|::read(@data [..], @locals, 2, @mutable cursor_position).relation == 0);
+    |fixtures|::require_true(|conditions|::read(@data[..], @locals, 2, @mutable cursor_position).relation == 0);
 
     // With a u64 second field only the first load needs an extension.
     // Remove the second cast and adjust the row count and right handle.
     mutable mixed: [u8; 99];
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable mixed[..], 0, @data [..87]).ok);
-    |fixtures|::require_true(|bytes|::write_bytes(@mutable mixed[..], 87, @data [98..]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable mixed[..], 0, @data[..87]).ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable mixed[..], 87, @data[98..]).ok);
     mixed[22] = 4;
     mixed[85] = 64;
     mixed[95] = 2;
@@ -1518,7 +1535,8 @@ public machine test_shared_field_sum_requires_the_declared_sources()
 
 public machine test_embedded_sum_requirement_decodes_scaled_sum_and_refuses_bad_encoding()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wire bytes from Stage 1 Rust (dsc_mn_s1.psi:64221): embed(v1) + embed(v2) * 10 <= 99 on u64.
     mutable wire: [u8; 91];
     wire[0] = 1u8; // row count = 1
@@ -1574,7 +1592,8 @@ public machine test_embedded_sum_requirement_decodes_scaled_sum_and_refuses_bad_
 // discharge the actual argument at the call, including negative values.
 machine test_ieee_bounds_use_the_typed_constant_at_the_call()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 36];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -1670,7 +1689,8 @@ machine ieee_row(
 
 machine test_ieee_order_keeps_signed_zero_and_unordered_semantics()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 27];
     |fixtures|::require_true(|bytes|::write_bytes(@mutable wire[..], 0, "\x01\0\0\0\x11\x01\x01\x01\0\0\0\x25\x01\0\0\0\x80\x01\0\0\0\x25\x01\0\0\0\0").ok);
     let none: |conditions|::Conditions = |conditions|::Conditions { .. };
@@ -1704,7 +1724,8 @@ machine test_ieee_order_keeps_signed_zero_and_unordered_semantics()
 
 public machine test_ieee_guard_retains_operand_versions_and_branch_polarity()
     satisfies ScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A saved requirement on a caller value, x <= 4.0.
     mutable wire: [u8; 36];
     |fixtures|::require_true(|bytes|::write_bytes(

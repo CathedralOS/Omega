@@ -83,7 +83,7 @@ machine observe_payload<'backing>(
     backing: @'backing mutable [u64; 7]
 ) -> u64 {
     let saved: |option|::Optional<Decoded<'backing>> = decode(backing);
-    match saved {
+    transition saved {
         |option|::Optional::Some { value as decoded } -> consume(decoded.value),
         |option|::Optional::None -> 0u64
     }

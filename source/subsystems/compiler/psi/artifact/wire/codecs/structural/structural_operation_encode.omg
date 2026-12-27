@@ -181,7 +181,7 @@ machine add_size(
     left: u64,
     right: u64
 ) -> SizeCheck {
-    match right <= MAX_U64 - left {
+    transition right <= MAX_U64 - left {
         true -> SizeCheck { status: |codec|::CODEC_OK, size: left + right },
         false -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG)
     }
@@ -198,7 +198,7 @@ machine has_capacity(
 machine validate_ids_size(
     ids: @[u64]
 ) -> SizeCheck {
-    match ids.length > MAX_U32_AS_U64 {
+    transition ids.length > MAX_U32_AS_U64 {
         true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         false -> scan_ids(ids, 0u64, 4u64)
     }
@@ -209,8 +209,9 @@ machine validate_ids_size(
         total: u64
     ) -> SizeCheck
         requires index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: SizeCheck = match index < ids.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 match ids[index] == 0u64 {
@@ -224,14 +225,15 @@ machine validate_ids_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine validate_operand_segment_size(
     seg: |places|::StructuralPathSeg
 ) -> SizeCheck {
-    match {
+    let outcome: SizeCheck = match {
         seg.tag == |places|::SEG_FIELD -> SizeCheck { status: |codec|::CODEC_OK, size: 5u64 },
         seg.tag == |places|::SEG_FIXED_INDEX -> SizeCheck { status: |codec|::CODEC_OK, size: 9u64 },
         seg.tag == |places|::SEG_REFERENT -> SizeCheck { status: |codec|::CODEC_OK, size: 1u64 },
@@ -248,14 +250,15 @@ machine validate_operand_segment_size(
             },
         seg.tag == |places|::SEG_REPRESENTATION_VIEW || seg.tag == |places|::SEG_ALL_ELEMENTS -> size_err(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
         _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
-    }
+    };
+    outcome
 }
 
 machine validate_operand_path_size(
     path: @|places|::StructuralPathList,
     require_nonempty: bool8
 ) -> SizeCheck {
-    match {
+    transition {
         path.len > |places|::PL_MAX_SEGMENTS -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         require_nonempty && path.len == 0u64 -> size_err(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL),
         _ -> scan_segments(path, path.len, 0u64, 4u64)
@@ -268,8 +271,9 @@ machine validate_operand_path_size(
         total: u64
     ) -> SizeCheck
         requires index <= length, length <= |places|::PL_MAX_SEGMENTS
-        terminates by length - index {
-        transition index < length {
+        terminates by length - index
+    {
+        let outcome: SizeCheck = match index < length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 let seg_size: SizeCheck = validate_operand_segment_size(path.segments[index]);
@@ -284,14 +288,15 @@ machine validate_operand_path_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine validate_canonical_field_path_size(
     segments: @[|fields|::CanonicalStructuralSegment]
 ) -> SizeCheck {
-    match segments.length > MAX_U32_AS_U64 {
+    transition segments.length > MAX_U32_AS_U64 {
         true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         false -> scan_canonical(segments, 0u64, 4u64)
     }
@@ -302,8 +307,9 @@ machine validate_canonical_field_path_size(
         total: u64
     ) -> SizeCheck
         requires index <= segments.length
-        terminates by segments.length - index {
-        transition index < segments.length {
+        terminates by segments.length - index
+    {
+        let outcome: SizeCheck = match index < segments.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 let seg: |fields|::CanonicalStructuralSegment = segments[index];
@@ -328,14 +334,15 @@ machine validate_canonical_field_path_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine validate_structural_arg_size(
     arg: @|operands|::StructuralArgument
 ) -> SizeCheck {
-    match {
+    let outcome: SizeCheck = match {
         arg.place == 0u64 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
         |tags|::decode_structural_access_tag(arg.access).status != |codec|::CODEC_OK -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
         _ -> {
@@ -345,13 +352,14 @@ machine validate_structural_arg_size(
                 true -> add_size(9u64, path_size.size)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_structural_args_size(
     args: @[|operands|::StructuralArgument]
 ) -> SizeCheck {
-    match args.length > MAX_U32_AS_U64 {
+    transition args.length > MAX_U32_AS_U64 {
         true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         false -> scan_args(args, 0u64, 4u64)
     }
@@ -362,8 +370,9 @@ machine validate_structural_args_size(
         total: u64
     ) -> SizeCheck
         requires index <= args.length
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: SizeCheck = match index < args.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 let arg_size: SizeCheck = validate_structural_arg_size(@args[index]);
@@ -378,14 +387,15 @@ machine validate_structural_args_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine validate_claim_transfers_size(
     transfers: @[|operands|::ClaimTransfer]
 ) -> SizeCheck {
-    match transfers.length > MAX_U32_AS_U64 {
+    transition transfers.length > MAX_U32_AS_U64 {
         true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         false -> scan_transfers(transfers, 0u64, 4u64)
     }
@@ -396,8 +406,9 @@ machine validate_claim_transfers_size(
         total: u64
     ) -> SizeCheck
         requires index <= transfers.length
-        terminates by transfers.length - index {
-        transition index < transfers.length {
+        terminates by transfers.length - index
+    {
+        let outcome: SizeCheck = match index < transfers.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 match transfers[index].claim == 0u64 {
@@ -423,7 +434,8 @@ machine validate_claim_transfers_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -432,7 +444,7 @@ machine validate_claim_transfers_size(
 machine validate_crash_causes_size(
     causes: @[u8]
 ) -> SizeCheck {
-    match causes.length > MAX_U32_AS_U64 {
+    transition causes.length > MAX_U32_AS_U64 {
         true -> size_err(|codec|::CODEC_ERR_COLLECTION_TOO_LONG),
         false -> scan_causes(causes, 0u64, 0u8, 4u64)
     }
@@ -444,8 +456,9 @@ machine validate_crash_causes_size(
         total: u64
     ) -> SizeCheck
         requires index <= causes.length
-        terminates by causes.length - index {
-        transition index < causes.length {
+        terminates by causes.length - index
+    {
+        let outcome: SizeCheck = match index < causes.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
                 let cause: u8 = causes[index];
@@ -461,7 +474,8 @@ machine validate_crash_causes_size(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -470,7 +484,7 @@ machine constructor_field_size(
     item: @RecordFieldInitializerWire
 ) -> SizeCheck {
     // Scalar case payloads omit the RecordFieldValue discriminant.
-    transition {
+    let outcome: SizeCheck = match {
         tag != OP_ESTABLISH_RECORD && tag != OP_ESTABLISH_STRUCTURAL_CASE && tag != OP_ESTABLISH_SCALAR_CASE -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
         item.field == 0 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
         item.value_tag == RECORD_FIELD_SCALAR -> {
@@ -478,7 +492,7 @@ machine constructor_field_size(
                 true -> 17,
                 false -> 18
             };
-            transition {
+            match {
                 item.scalar_value == 0 || (item.has_range_obligation && item.range_obligation == 0) -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
                 item.has_range_obligation -> add_size(bytes, 8),
                 _ -> SizeCheck { status: |codec|::CODEC_OK, size: bytes }
@@ -487,7 +501,7 @@ machine constructor_field_size(
         tag == OP_ESTABLISH_SCALAR_CASE -> size_err(|codec|::CODEC_ERR_INVALID_TAG),
         item.value_tag == RECORD_FIELD_STRUCTURAL -> {
             let arg: SizeCheck = validate_structural_arg_size(@item.structural_arg);
-            transition arg.status == |codec|::CODEC_OK {
+            match arg.status == |codec|::CODEC_OK {
                 true -> add_size(9, arg.size),
                 false -> arg
             }
@@ -496,13 +510,14 @@ machine constructor_field_size(
         item.value_tag == RECORD_FIELD_PENDING_SCALAR && item.scalar_value == 0 -> size_err(|codec|::CODEC_ERR_ZERO_IDENTITY),
         item.value_tag == RECORD_FIELD_PENDING_SCALAR -> SizeCheck { status: |codec|::CODEC_OK, size: 17 },
         _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
-    }
+    };
+    outcome
 }
 
 machine validate_element_view_region_size(
     region: @ElementViewRegionWire
 ) -> SizeCheck {
-    match {
+    let outcome: SizeCheck = match {
         region.tag == ELEMENT_VIEW_REGION_WHOLE_COLLECTION -> SizeCheck { status: |codec|::CODEC_OK, size: 1u64 },
         region.tag == ELEMENT_VIEW_REGION_REPRESENTATION_BYTES ->
             match region.start_or_length == 0u64 || region.end == 0u64 || region.obligation == 0u64 {
@@ -515,7 +530,8 @@ machine validate_element_view_region_size(
                 false -> SizeCheck { status: |codec|::CODEC_OK, size: 17u64 }
             },
         _ -> size_err(|codec|::CODEC_ERR_INVALID_TAG)
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -528,7 +544,7 @@ machine write_structural_args(
     args: @[|operands|::StructuralArgument]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(cursor, buffer, args.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(cursor, buffer, args, 0u64)
     }
@@ -540,8 +556,9 @@ machine write_structural_args(
         index: u64
     ) -> u8
         requires index <= args.length
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: u8 = match index < args.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let st: u8 = |operands|::encode_structural_argument(cursor, buffer, @args[index]);
@@ -550,7 +567,8 @@ machine write_structural_args(
                     true -> write_loop(cursor, buffer, args, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -560,7 +578,7 @@ machine write_claim_transfers(
     transfers: @[|operands|::ClaimTransfer]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(cursor, buffer, transfers.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(cursor, buffer, transfers, 0u64)
     }
@@ -572,8 +590,9 @@ machine write_claim_transfers(
         index: u64
     ) -> u8
         requires index <= transfers.length
-        terminates by transfers.length - index {
-        transition index < transfers.length {
+        terminates by transfers.length - index
+    {
+        let outcome: u8 = match index < transfers.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let st: u8 = |operands|::encode_claim_transfer(cursor, buffer, @transfers[index]);
@@ -582,7 +601,8 @@ machine write_claim_transfers(
                     true -> write_loop(cursor, buffer, transfers, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -592,7 +612,7 @@ machine write_crash_causes(
     causes: @[u8]
 ) -> u8 {
     let s0: u8 = |wire|::write_len(cursor, buffer, causes.length);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         false -> s0,
         true -> write_loop(cursor, buffer, causes, 0u64)
     }
@@ -604,8 +624,9 @@ machine write_crash_causes(
         index: u64
     ) -> u8
         requires index <= causes.length
-        terminates by causes.length - index {
-        transition index < causes.length {
+        terminates by causes.length - index
+    {
+        let outcome: u8 = match index < causes.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let s_cause: u8 = |wire|::write_u8(cursor, buffer, causes[index]);
@@ -622,7 +643,8 @@ machine write_crash_causes(
                     true -> write_loop(cursor, buffer, causes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -641,7 +663,7 @@ public machine encode_boundary_call(
     completion_receipts: @[|operands|::ClaimTransfer],
     requirement_obligations: @[u64]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         boundary == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         scalar_arguments.length == 0u64 && structural_arguments.length == 0u64 && completion_receipts.length == 0u64 && requirement_obligations.length == 0u64 ->
             match writer.offset <= buffer.length && buffer.length - writer.offset >= 25u64 {
@@ -746,7 +768,8 @@ public machine encode_boundary_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::Call` (tag 33):
@@ -759,7 +782,7 @@ public machine encode_call_scalar(
     requirement_obligations: @[u64],
     crash_causes: @[u8]
 ) -> u8 {
-    match callee == 0u64 {
+    let outcome: u8 = match callee == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
@@ -826,7 +849,8 @@ public machine encode_call_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Shared encoder for full-argument calls:
@@ -845,7 +869,7 @@ machine encode_full_call_op(
     crash_causes: @[u8],
     has_selected_evidence: bool8
 ) -> u8 {
-    match callee == 0u64 {
+    let outcome: u8 = match callee == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_scalars: SizeCheck = validate_ids_size(scalar_arguments);
@@ -944,7 +968,8 @@ machine encode_full_call_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::CallUnit` (tag 34).
@@ -1008,7 +1033,7 @@ public machine encode_call_structural(
     requirement_obligations: @[u64],
     crash_causes: @[u8]
 ) -> u8 {
-    match callee == 0u64 {
+    let outcome: u8 = match callee == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_structurals: SizeCheck = validate_structural_args_size(structural_arguments);
@@ -1083,7 +1108,8 @@ public machine encode_call_structural(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::CallStructuralWithScalarArguments` (tag 50).
@@ -1122,7 +1148,7 @@ public machine encode_integer_exact_cast(
     operand: u64,
     obligation: u64
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         operand == 0u64 || obligation == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, 17u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -1144,7 +1170,8 @@ public machine encode_integer_exact_cast(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes safety-obligation binary integer operations (tags 22..=32):
@@ -1158,7 +1185,7 @@ public machine encode_safety_binary_integer_op(
     right_or_count: u64,
     obligation: u64
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         opcode < OP_EXACT_INTEGER_SHIFT_RIGHT || opcode > OP_SATURATING_INTEGER_REMAINDER -> |codec|::CODEC_ERR_INVALID_TAG,
         left_or_value == 0u64 || right_or_count == 0u64 || obligation == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, 25u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1185,7 +1212,8 @@ public machine encode_safety_binary_integer_op(
                 false -> s3
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::IeeeFloatConstant` (tag 44):
@@ -1200,7 +1228,7 @@ public machine encode_ieee_float_constant(
         value.format == |places|::FLOAT_BINARY64 -> 10u64,
         _ -> 0u64
     };
-    match {
+    let outcome: u8 = match {
         needed == 0u64 -> |codec|::CODEC_ERR_INVALID_TAG,
         !has_capacity(writer.offset, buffer.length, needed) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -1223,7 +1251,8 @@ public machine encode_ieee_float_constant(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::IeeeFloatCompare` (tag 65):
@@ -1235,7 +1264,7 @@ public machine encode_ieee_float_compare(
     left: u64,
     right: u64
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         comparison > FLOAT_CMP_GREATER_OR_EQUAL -> |codec|::CODEC_ERR_INVALID_TAG,
         left == 0u64 || right == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, 18u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1262,7 +1291,8 @@ public machine encode_ieee_float_compare(
                 false -> s3
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::FloatResultPolicy` (tag 99):
@@ -1272,7 +1302,7 @@ public machine encode_float_result_policy(
     buffer: @mutable [u8],
     policy: FloatPolicyWire
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         policy.policy == FLOAT_POLICY_TRAPPING ->
             match {
                 policy.raw_result == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
@@ -1326,7 +1356,8 @@ public machine encode_float_result_policy(
                 }
             },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::TrappingInteger` (tag 91):
@@ -1342,7 +1373,7 @@ public machine encode_trapping_integer(
         true -> 10,
         false -> 18
     };
-    transition {
+    let outcome: u8 = match {
         !row.valid -> |codec|::CODEC_ERR_INVALID_TAG,
         operation.first == 0 || (!unary && operation.second == 0) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1369,7 +1400,8 @@ public machine encode_trapping_integer(
             };
             status
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::IntegerBitOp` (tag 155):
@@ -1380,7 +1412,7 @@ public machine encode_integer_bit_op(
     operation: u8,
     operand: u64
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         operation > BIT_OP_COUNT_ONES -> |codec|::CODEC_ERR_INVALID_TAG,
         operand == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, 10u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1403,7 +1435,8 @@ public machine encode_integer_bit_op(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1420,7 +1453,7 @@ public machine encode_structural_scalar_field_read(
     path: @[|fields|::CanonicalStructuralSegment],
     field: u64
 ) -> u8 {
-    match source == 0u64 || field == 0u64 {
+    let outcome: u8 = match source == 0u64 || field == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_canonical_field_path_size(path);
@@ -1460,7 +1493,8 @@ public machine encode_structural_scalar_field_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `StructuralScalarFieldStore` (tag 46 unchecked, tag 75 range-checked):
@@ -1509,7 +1543,7 @@ machine encode_field_store(
     range_obligation: u64
 ) -> u8 {
     let has_range_obligation: bool8 = opcode == OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED;
-    match destination == 0u64 || field == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
+    let outcome: u8 = match destination == 0u64 || field == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_operand_path_size(path, false);
@@ -1557,7 +1591,8 @@ machine encode_field_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Scalar constructors carry ordered value IDs. The structural constructor
@@ -1576,7 +1611,7 @@ public machine encode_establish_array(
         false -> 0
     };
     let total: SizeCheck = add_size(1 +| extra, payload.size);
-    transition {
+    let outcome: u8 = match {
         !structural && operation != OP_ESTABLISH_SCALAR_ARRAY -> |codec|::CODEC_ERR_INVALID_TAG,
         payload.status != |codec|::CODEC_OK -> payload.status,
         total.status != |codec|::CODEC_OK -> total.status,
@@ -1603,7 +1638,8 @@ public machine encode_establish_array(
             };
             status
         }
-    }
+    };
+    outcome
 
     machine owned(
         cursor: @mutable |wire|::WireWriter,
@@ -1612,18 +1648,20 @@ public machine encode_establish_array(
         index: u64
     ) -> u8
         requires index <= elements.length
-        terminates by elements.length - index {
-        transition index < elements.length {
+        terminates by elements.length - index
+    {
+        let outcome: u8 = match index < elements.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let argument: |operands|::StructuralArgument = |operands|::StructuralArgument { place: elements[index], access: |tags|::ACCESS_OWNED, .. };
                 let status: u8 = |operands|::encode_structural_argument(cursor, buffer, @argument);
-                transition status == |codec|::CODEC_OK {
+                match status == |codec|::CODEC_OK {
                     true -> owned(cursor, buffer, elements, index + 1),
                     false -> status
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1668,7 +1706,7 @@ public machine include_constructor_field(
     layout: ConstructorLayout,
     item: @RecordFieldInitializerWire
 ) -> ConstructorLayout {
-    transition {
+    let outcome: ConstructorLayout = match {
         layout.status != |codec|::CODEC_OK -> layout,
         layout.count >= MAX_U32_AS_U64 -> ConstructorLayout { status: |codec|::CODEC_ERR_COLLECTION_TOO_LONG, .. },
         _ -> {
@@ -1685,7 +1723,8 @@ public machine include_constructor_field(
                 status: total.status
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_constructor_header(
@@ -1694,7 +1733,7 @@ public machine encode_constructor_header(
     layout: ConstructorLayout
 ) -> u8 {
     let header: ConstructorLayout = constructor_layout(layout.tag, layout.variant);
-    transition {
+    let outcome: u8 = match {
         layout.status != |codec|::CODEC_OK -> layout.status,
         header.status != |codec|::CODEC_OK -> header.status,
         layout.count > MAX_U32_AS_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1706,12 +1745,13 @@ public machine encode_constructor_header(
                 true -> |wire|::write_id(writer, buffer, layout.variant),
                 false -> tag
             };
-            transition variant == |codec|::CODEC_OK {
+            match variant == |codec|::CODEC_OK {
                 true -> |wire|::write_len(writer, buffer, layout.count),
                 false -> variant
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_constructor_field(
@@ -1721,7 +1761,7 @@ public machine encode_constructor_field(
     item: @RecordFieldInitializerWire
 ) -> u8 {
     let row: SizeCheck = constructor_field_size(tag, item);
-    transition {
+    let outcome: u8 = match {
         row.status != |codec|::CODEC_OK -> row.status,
         !has_capacity(writer.offset, buffer.length, row.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -1730,20 +1770,21 @@ public machine encode_constructor_field(
                 true -> |wire|::write_u8(writer, buffer, item.value_tag),
                 false -> field
             };
-            transition {
+            match {
                 kind != |codec|::CODEC_OK -> kind,
                 item.value_tag == RECORD_FIELD_STRUCTURAL -> |operands|::encode_structural_argument(writer, buffer, @item.structural_arg),
                 item.value_tag == RECORD_FIELD_UNINITIALIZED -> |codec|::CODEC_OK,
                 _ -> {
                     let scalar: u8 = |wire|::write_id(writer, buffer, item.scalar_value);
-                    transition scalar == |codec|::CODEC_OK && item.value_tag == RECORD_FIELD_SCALAR {
+                    match scalar == |codec|::CODEC_OK && item.value_tag == RECORD_FIELD_SCALAR {
                         true -> |wire|::write_optional_id(writer, buffer, item.has_range_obligation, item.range_obligation),
                         false -> scalar
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::MoveStructuralField` (tag 77):
@@ -1755,7 +1796,7 @@ public machine encode_move_structural_field(
     path: @|places|::StructuralPathList,
     field: u64
 ) -> u8 {
-    match source == 0u64 {
+    let outcome: u8 = match source == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_operand_path_size(path, false);
@@ -1791,7 +1832,8 @@ public machine encode_move_structural_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::MoveStructuralValue` (tag 124): `source`.
@@ -1818,13 +1860,14 @@ public machine encode_structural_measure(
     opcode: u8,
     source: @|operands|::StructuralArgument
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !is_structural_measure(opcode) -> |codec|::CODEC_ERR_INVALID_TAG,
         source.access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         (opcode == OP_FIXED_ARRAY_LENGTH || opcode == OP_STORAGE_ALIGNMENT || opcode == OP_STORAGE_ADDRESS) && source.access != |tags|::ACCESS_SHARED_BORROW ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> encode_single_argument(writer, buffer, opcode, source)
-    }
+    };
+    outcome
 }
 
 machine encode_single_argument(
@@ -1838,7 +1881,7 @@ machine encode_single_argument(
         true -> add_size(1u64, sz_source.size),
         false -> sz_source
     };
-    match {
+    let outcome: u8 = match {
         total.status != |codec|::CODEC_OK -> total.status,
         !has_capacity(writer.offset, buffer.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -1856,7 +1899,8 @@ machine encode_single_argument(
                 false -> s1
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::StructuralLeafCopy` (tag 84): `source + structural_path`.
@@ -1876,7 +1920,7 @@ public machine encode_structural_case_membership(
     path: @|places|::StructuralPathList,
     variant: u64
 ) -> u8 {
-    match variant == 0u64 {
+    transition variant == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> encode_place_read(writer, buffer, OP_STRUCTURAL_CASE_MEMBERSHIP, source, path, variant)
     }
@@ -1896,7 +1940,7 @@ machine encode_place_read(
         true -> 17u64,
         false -> 9u64
     };
-    match source == 0u64 {
+    let outcome: u8 = match source == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_operand_path_size(path, false);
@@ -1932,7 +1976,8 @@ machine encode_place_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::StructuralCaseLeafCopy` (tag 85): `source + canonical_field_path`.
@@ -1942,7 +1987,7 @@ public machine encode_structural_case_leaf_copy(
     source: u64,
     path: @[|fields|::CanonicalStructuralSegment]
 ) -> u8 {
-    match source == 0u64 {
+    let outcome: u8 = match source == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_path: SizeCheck = validate_canonical_field_path_size(path);
@@ -1974,7 +2019,8 @@ public machine encode_structural_case_leaf_copy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::EstablishByteSequenceLiteral` (tag 40):
@@ -1986,7 +2032,7 @@ public machine encode_establish_byte_sequence_literal(
     literal: @[u8],
     qualifications: @[u64]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         destination == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         literal.length > MAX_U32_AS_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
@@ -2031,7 +2077,8 @@ public machine encode_establish_byte_sequence_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::EstablishPrimitiveLocal` (tag 117):
@@ -2047,7 +2094,7 @@ public machine encode_establish_primitive_local(
         true -> 18u64,
         false -> 10u64
     };
-    match {
+    let outcome: u8 = match {
         value == 0u64 || (has_range_obligation && range_obligation == 0u64) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         !has_capacity(writer.offset, buffer.length, needed) -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
@@ -2069,7 +2116,8 @@ public machine encode_establish_primitive_local(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::EstablishZeroedStructural` (tag 94): zero operand bytes.
@@ -2077,10 +2125,11 @@ public machine encode_establish_zeroed_structural(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 ) -> u8 {
-    match !has_capacity(writer.offset, buffer.length, 1u64) {
+    let outcome: u8 = match !has_capacity(writer.offset, buffer.length, 1u64) {
         true -> |codec|::CODEC_ERR_UNEXPECTED_END,
         false -> |wire|::write_u8(writer, buffer, OP_ESTABLISH_ZEROED_STRUCTURAL)
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::EstablishStructuralLocal` (tag 103): zero operand bytes.
@@ -2088,10 +2137,11 @@ public machine encode_establish_structural_local(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 ) -> u8 {
-    match !has_capacity(writer.offset, buffer.length, 1u64) {
+    let outcome: u8 = match !has_capacity(writer.offset, buffer.length, 1u64) {
         true -> |codec|::CODEC_ERR_UNEXPECTED_END,
         false -> |wire|::write_u8(writer, buffer, OP_ESTABLISH_STRUCTURAL_LOCAL)
-    }
+    };
+    outcome
 }
 
 // Shared atomic encoder for optional-path place ops (62/89 and 70/108).
@@ -2103,7 +2153,7 @@ machine encode_optional_path_place_op(
     source: u64,
     path: @|places|::StructuralPathList
 ) -> u8 {
-    match source == 0u64 {
+    let outcome: u8 = match source == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false ->
             match path.len == 0u64 {
@@ -2157,7 +2207,8 @@ machine encode_optional_path_place_op(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::PrimitiveScalarRead` (tag 62 root, tag 89 projected).
@@ -2193,7 +2244,7 @@ public machine encode_write_only_primitive_store(
     has_range_obligation: bool8,
     range_obligation: u64
 ) -> u8 {
-    match destination == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
+    let outcome: u8 = match destination == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false ->
             match !has_range_obligation && path.len == 0u64 {
@@ -2267,7 +2318,8 @@ public machine encode_write_only_primitive_store(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Encodes `EstablishElementView` (tag 79) or `EstablishMutableElementView` (tag 98):
@@ -2281,7 +2333,7 @@ public machine encode_establish_element_view(
     element_type: u64,
     region: @ElementViewRegionWire
 ) -> u8 {
-    match destination == 0u64 || element_type == 0u64 {
+    let outcome: u8 = match destination == 0u64 || element_type == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_source: SizeCheck = validate_structural_arg_size(source);
@@ -2358,7 +2410,8 @@ public machine encode_establish_element_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `OperationKind::ElementViewWrite` (tag 97):
@@ -2373,7 +2426,7 @@ public machine encode_element_view_write(
     length: u64,
     obligation: u64
 ) -> u8 {
-    match index == 0u64 || value == 0u64 || length == 0u64 || obligation == 0u64 {
+    let outcome: u8 = match index == 0u64 || value == 0u64 || length == 0u64 || obligation == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_dest: SizeCheck = validate_structural_arg_size(destination);
@@ -2432,7 +2485,8 @@ public machine encode_element_view_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `ByteSequenceSubslice` (tag 113) or `ElementViewSubslice` (tag 114):
@@ -2476,7 +2530,7 @@ public machine encode_byte_sequence_predicate(
     predicate: u64
 ) -> u8 {
     let bit: u8 = byte_predicate_tag(predicate);
-    transition {
+    let outcome: u8 = match {
         bit == 0 -> |codec|::CODEC_ERR_INVALID_TAG,
         length == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -2486,7 +2540,7 @@ public machine encode_byte_sequence_predicate(
                 true -> add_size(11, operand.size),
                 false -> operand
             };
-            transition {
+            match {
                 total.status != |codec|::CODEC_OK -> total.status,
                 !has_capacity(writer.offset, buffer.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
@@ -2518,7 +2572,8 @@ public machine encode_byte_sequence_predicate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_byte_sequence_equal(
@@ -2529,7 +2584,7 @@ public machine encode_byte_sequence_equal(
     right: @|operands|::StructuralArgument,
     right_length: u64
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         left_length == 0 || right_length == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         left.access != |tags|::ACCESS_SHARED_BORROW || right.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
@@ -2547,7 +2602,7 @@ public machine encode_byte_sequence_equal(
                         false -> right_size
                     }
             };
-            transition {
+            match {
                 total.status != |codec|::CODEC_OK -> total.status,
                 !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
@@ -2587,7 +2642,8 @@ public machine encode_byte_sequence_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ByteSequenceRead names the observation of this same argument and
@@ -2639,7 +2695,7 @@ machine encode_measured_access(
         true -> 33,
         false -> 25
     };
-    match start == 0u64 || (has_second && second == 0u64) || length == 0u64 || obligation == 0u64 {
+    let outcome: u8 = match start == 0u64 || (has_second && second == 0u64) || length == 0u64 || obligation == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let sz_source: SizeCheck = validate_structural_arg_size(source);
@@ -2683,5 +2739,6 @@ machine encode_measured_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }

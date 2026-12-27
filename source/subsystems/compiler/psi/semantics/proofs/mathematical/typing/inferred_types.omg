@@ -38,17 +38,19 @@ public machine request(
         parent: u64
     ) -> u64
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition {
+        terminates by bindings.length - index
+    {
+        let outcome: u64 = match {
             index == bindings.length -> parent,
             _ -> {
                 let id: u64 = intern(slots, used, parent, bindings[index]);
-                transition id > 0 && id < 18446744073709551615u64 {
+                match id > 0 && id < 18446744073709551615u64 {
                     true -> scope_for(slots, used, bindings, index + 1, id + 1),
                     false -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -57,7 +59,8 @@ machine bucket_for(
     size: u64
 ) -> u64
     requires size > 0
-    ensures result < size {
+    ensures result < size
+{
     // Mix the scope independently. Within one scope, multiplication by
     // an odd number preserves distinct low bits for power-of-two tables.
     let salt: u64 = key.scope *% 11400714819323198485u64;
@@ -74,7 +77,7 @@ public machine lookup_type(
     used: u64,
     key: Key
 ) -> Answer {
-    transition slots.length > 0 && key.scope > 0 && used <= slots.length {
+    let outcome: Answer = match slots.length > 0 && key.scope > 0 && used <= slots.length {
         false -> Answer { .. },
         true -> {
             let bucket: u64 = bucket_for(key, slots.length);
@@ -84,7 +87,8 @@ public machine lookup_type(
                 false -> Answer { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine complete(
@@ -94,7 +98,7 @@ public machine complete(
     ty: u32
 ) {
     let count: u64 = state.results;
-    transition slots.length > 0 && key.scope > 0 && count <= slots.length {
+    match slots.length > 0 && key.scope > 0 && count <= slots.length {
         false -> {},
         true -> {
             let bucket: u64 = bucket_for(key, slots.length);
@@ -106,7 +110,7 @@ public machine complete(
                 true -> old,
                 false -> count
             };
-            transition index < slots.length {
+            match index < slots.length {
                 false -> {},
                 true -> {
                     slots[index].result = key;
@@ -119,7 +123,7 @@ public machine complete(
                 }
             }
         }
-    }
+    };
 }
 
 machine intern(
@@ -129,14 +133,14 @@ machine intern(
     term: u32
 ) -> u64 {
     let count: u64 = $used;
-    transition {
+    let outcome: u64 = match {
         slots.length == 0 || count > slots.length -> 0,
         _ -> {
             let hash: u64 = (parent *% 11400714819323198485u64) ^ ((term as u64) *% 5871781006564002453u64);
             let bucket: u64 = (hash ^ (hash >> 32u64)) % slots.length;
             let head: u64 = slots[bucket].head;
             let key: u64 = lookup(@slots[..], count, head, parent, term);
-            transition {
+            match {
                 key != 0 -> key,
                 count >= slots.length -> 0,
                 _ -> {
@@ -149,7 +153,8 @@ machine intern(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lookup(
         slots: @[Slot],
@@ -158,19 +163,21 @@ machine intern(
         parent: u64,
         term: u32
     ) -> u64
-        terminates by link {
-        transition {
+        terminates by link
+    {
+        let outcome: u64 = match {
             link == 0 || link > count || link > slots.length -> 0,
             _ -> {
                 let row: Slot = slots[link - 1];
                 // Old bucket heads may point into a newly populated prefix.
                 // Only exact matches are hits, and links must move backwards.
-                transition {
+                match {
                     row.parent == parent && row.term == term -> link,
                     row.previous < link -> lookup(slots, count, row.previous, parent, term),
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -39,7 +39,7 @@ machine main(
     mutable eq: [u8; 16];
     mutable mask: [u32; 1];
     packed(right, left);
-    match true {
+    transition true {
         true -> 42,
         _ -> 7
     }

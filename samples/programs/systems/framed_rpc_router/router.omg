@@ -50,7 +50,7 @@ machine request(
     payload: @[u8]
 ) {
     let slot: u64 = request_id % 4u64;
-    transition {
+    match {
         connection.slots[slot].active || (service != 1 && service != 2) -> refuse(connection),
         _ -> {
             let expected: u64 = match service == 1 {
@@ -65,7 +65,7 @@ machine request(
             };
             connection.outstanding = connection.outstanding +% 1;
         }
-    }
+    };
 }
 
 machine response(
@@ -76,7 +76,7 @@ machine response(
 ) {
     let slot: u64 = request_id % 4u64;
     let pending: Pending = connection.slots[slot];
-    transition {
+    match {
         !pending.active || pending.request_id != request_id || pending.service != service || payload.length != 4 || |codec|::read(payload) != pending.expected ->
             refuse(connection),
         _ -> {
@@ -84,14 +84,14 @@ machine response(
             connection.outstanding = connection.outstanding -% 1;
             connection.completed = connection.completed +% 1;
             connection.checksum = (connection.checksum *% 65537u64) ^ (request_id <<% 32u64) ^ pending.expected;
-            transition connection.phase == Phase::Draining && connection.outstanding == 0 {
+            match connection.phase == Phase::Draining && connection.outstanding == 0 {
                 true -> {
                     connection.phase = Phase::Closed;
                 },
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine route(
@@ -104,14 +104,14 @@ public machine route(
     let service: u8 = header[2];
     let request_id: u64 = |codec|::read(@header[4..6]);
     let control: bool8 = service == 0 && request_id == 0 && payload.length == 0;
-    transition {
+    match {
         kind == 1 && control && connection.phase == Phase::Waiting -> {
             connection.phase = Phase::Open;
         },
         kind == 2 && connection.phase == Phase::Open -> request(connection, request_id, service, payload),
         kind == 3 && (connection.phase == Phase::Open || connection.phase == Phase::Draining) -> response(connection, request_id, service, payload),
         kind == 4 && control && connection.phase == Phase::Open -> {
-            transition connection.outstanding == 0 {
+            match connection.outstanding == 0 {
                 true -> {
                     connection.phase = Phase::Closed;
                 },
@@ -121,5 +121,5 @@ public machine route(
             }
         },
         _ -> refuse(connection)
-    }
+    };
 }

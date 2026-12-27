@@ -31,7 +31,8 @@ public data NativeExecutionScopeTestFn = machine() crashes? Trap reaches none;
 
 public machine run_native_execution_scope_test<const Test: NativeExecutionScopeTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -39,26 +40,30 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
 
 machine make_program_root(
 ) -> |nes|::NativeRoot
-    reaches none {
+    reaches none
+{
     mutable range_value: |nes|::NativeRoot;
     range_value.kind = |nes|::ROOT_PROGRAM;
     range_value.target_profile = 1;
@@ -72,7 +77,8 @@ machine make_program_root(
 public machine test_admit_and_cohort_roots()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let rows: [u64; 2] = [2u64, 3u64];
     let root: |nes|::NativeRoot = make_program_root();
 
@@ -214,7 +220,8 @@ machine bind(
 public machine test_bind_target_reach_and_queries()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let rows: [u64; 2] = [2u64, 3u64];
     let root: |nes|::NativeRoot = make_program_root();
     let source_value: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, selection(1), adapters(1), bindings(), @rows[..], @rows[..]);
@@ -396,7 +403,8 @@ public machine test_bind_target_reach_and_queries()
 public machine test_large_native_execution_scope()
     satisfies NativeExecutionScopeTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let rows: [u64; 2] = [2u64, 3u64];
     // 1. Admit Program root header and attach 20 cohort extra roots
     // validated against 40 module machine signatures.
@@ -525,8 +533,9 @@ public machine test_large_native_execution_scope()
         index: u64
     )
         requires cohort.length == 20u64 && sigs.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             false -> {},
             true -> {
                 sigs[index] = |nes|::ModuleMachineSig {
@@ -543,7 +552,7 @@ public machine test_large_native_execution_scope()
                 };
                 fill_cohort_and_sigs(cohort, sigs, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_reach_tables(
@@ -562,8 +571,9 @@ public machine test_large_native_execution_scope()
             && hw_in.length == 20u64
             && wk_in.length == 20u64
             && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             false -> {},
             true -> {
                 em_m[index] = 100u64 + index;
@@ -585,6 +595,6 @@ public machine test_large_native_execution_scope()
                 };
                 fill_reach_tables(em_m, em_b, dir_in, ret_in, hw_in, wk_in, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -62,7 +62,7 @@ public data DeferredReseatOutcome [copy] {
 public machine is_aliasing_multiplicity(
     kind: StorageMultiplicityKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         StorageMultiplicityKind::Unrestricted -> true,
         StorageMultiplicityKind::Affine -> true,
         StorageMultiplicityKind::Linear -> false
@@ -78,13 +78,14 @@ machine lower_bound_u64_loop(
     requires low_index <= sorted.length
     requires span <= sorted.length - low_index
     ensures result <= sorted.length
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         false -> low_index,
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < sorted.length - low_index {
+            match half <= span_m1 && half < sorted.length - low_index {
                 false -> low_index,
                 true -> {
                     let mid: u64 = low_index + half;
@@ -95,14 +96,16 @@ machine lower_bound_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lower_bound_u64(
     sorted: @[u64],
     target: u64
 ) -> u64
-    ensures result <= sorted.length {
+    ensures result <= sorted.length
+{
     lower_bound_u64_loop(sorted, 0u64, sorted.length, target)
 }
 
@@ -111,7 +114,7 @@ public machine sorted_contains_u64(
     target: u64
 ) -> bool8 {
     let index: u64 = lower_bound_u64(sorted, target);
-    match index < sorted.length {
+    transition index < sorted.length {
         false -> false,
         true -> sorted[index] == target
     }
@@ -122,15 +125,17 @@ machine u64_slice_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires index <= sorted.length
-    terminates by sorted.length - index {
-    match index >= sorted.length {
+    terminates by sorted.length - index
+{
+    let outcome: bool8 = match index >= sorted.length {
         true -> true,
         false ->
             match index == 0u64 || sorted[index - 1u64] <= sorted[index] {
                 true -> u64_slice_non_decreasing_loop(sorted, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine deferred_strictly_ascending_loop(
@@ -138,22 +143,24 @@ machine deferred_strictly_ascending_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index >= entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index >= entries.length {
         true -> true,
         false ->
             match index == 0u64 || entries[index - 1u64].dest_id < entries[index].dest_id {
                 true -> deferred_strictly_ascending_loop(entries, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine has_sole_store_sorted(
     sorted_stored_ids: @[u64],
     target: u64
 ) -> bool8 {
-    match u64_slice_non_decreasing_loop(sorted_stored_ids, 0u64) {
+    let outcome: bool8 = match u64_slice_non_decreasing_loop(sorted_stored_ids, 0u64) {
         false -> false,
         true -> {
             let index: u64 = lower_bound_u64(sorted_stored_ids, target);
@@ -172,7 +179,8 @@ public machine has_sole_store_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_deferred_loop(
@@ -184,8 +192,9 @@ machine find_deferred_loop(
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
     ensures !result.found || result.value < entries.length
-    terminates by remaining_span {
-    match remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: OptionalU64 = match remaining_span > 0u64 {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -212,7 +221,8 @@ machine find_deferred_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_immutable_source(
@@ -220,14 +230,15 @@ public machine is_immutable_source(
     sorted_deferred: @[DeferredLocalEntry],
     slot_id: u64
 ) -> bool8 {
-    match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
+    let outcome: bool8 = match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true ->
             match sorted_contains_u64(sorted_mutated, slot_id) {
                 false -> true,
                 true -> find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, slot_id).found
             }
-    }
+    };
+    outcome
 }
 
 public machine is_fragment_eligible(
@@ -235,14 +246,15 @@ public machine is_fragment_eligible(
     sorted_needs_memory_home: @[u64],
     slot_id: u64
 ) -> bool8 {
-    match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && u64_slice_non_decreasing_loop(sorted_needs_memory_home, 0u64) {
+    let outcome: bool8 = match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && u64_slice_non_decreasing_loop(sorted_needs_memory_home, 0u64) {
         false -> false,
         true ->
             match sorted_contains_u64(sorted_mutated, slot_id) {
                 true -> false,
                 false -> !sorted_contains_u64(sorted_needs_memory_home, slot_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine is_deferred_establish(
@@ -250,7 +262,7 @@ public machine is_deferred_establish(
     op_id: u64,
     slot_id: u64
 ) -> bool8 {
-    match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
+    let outcome: bool8 = match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
             let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, slot_id);
@@ -259,7 +271,8 @@ public machine is_deferred_establish(
                 true -> sorted_deferred[found.value].establish_op == op_id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_deferred_store(
@@ -268,7 +281,7 @@ public machine is_deferred_store(
     dest_id: u64,
     src_id: u64
 ) -> bool8 {
-    match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
+    let outcome: bool8 = match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
             let found: OptionalU64 = find_deferred_loop(sorted_deferred, 0u64, sorted_deferred.length, dest_id);
@@ -277,7 +290,8 @@ public machine is_deferred_store(
                 true -> sorted_deferred[found.value].store_op == op_id && sorted_deferred[found.value].source_id == src_id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_direct_fragment_scalar_read_lane_ok(
@@ -285,14 +299,16 @@ public machine is_direct_fragment_scalar_read_lane_ok(
     byte_size: u64
 ) -> bool8
     requires byte_offset <= 1073741824u64
-    requires byte_size <= 1073741824u64 {
-    match byte_size > 0u64 {
+    requires byte_size <= 1073741824u64
+{
+    let outcome: bool8 = match byte_size > 0u64 {
         false -> false,
         true -> {
             let last_byte: u64 = byte_offset + byte_size - 1u64;
             (byte_offset / 8u64) == (last_byte / 8u64)
         }
-    }
+    };
+    outcome
 }
 
 machine byte_range_mask_loop(
@@ -301,8 +317,9 @@ machine byte_range_mask_loop(
     accumulator: u64
 ) -> u64
     requires position <= end && end <= 16u64
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    transition position < end {
         false -> accumulator,
         true -> byte_range_mask_loop(position + 1u64, end, accumulator | (1u64 << position))
     }
@@ -316,8 +333,9 @@ machine call_arg_locations_ok_loop(
 ) -> bool8
     requires index <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
-    terminates by locations.length - index {
-    match index < locations.length {
+    terminates by locations.length - index
+{
+    let outcome: bool8 = match index < locations.length {
         false -> covered_mask == byte_range_mask_loop(0u64, total_bytes, 0u64),
         true ->
             match locations[index].is_register_or_stack {
@@ -347,7 +365,8 @@ machine call_arg_locations_ok_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_fragment_compatible_call_argument(
@@ -355,14 +374,15 @@ public machine is_fragment_compatible_call_argument(
     is_indirect: bool8,
     locations: @[FragmentLocation]
 ) -> bool8 {
-    match total_bytes == 0u64 || total_bytes > 16u64 {
+    let outcome: bool8 = match total_bytes == 0u64 || total_bytes > 16u64 {
         true -> false,
         false ->
             match is_indirect {
                 true -> true,
                 false -> locations.length > 0u64 && call_arg_locations_ok_loop(locations, total_bytes, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine return_locations_ok_loop(
@@ -374,8 +394,9 @@ machine return_locations_ok_loop(
 ) -> bool8
     requires index <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
-    terminates by locations.length - index {
-    match index < locations.length {
+    terminates by locations.length - index
+{
+    let outcome: bool8 = match index < locations.length {
         false -> seen_low && (total_bytes <= 8u64 || seen_high),
         true -> {
             let low_size: u64 = match total_bytes < 8u64 {
@@ -407,7 +428,8 @@ machine return_locations_ok_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_return_placement_fragment_compatible(
@@ -416,7 +438,7 @@ public machine is_return_placement_fragment_compatible(
     total_bytes: u64,
     locations: @[FragmentLocation]
 ) -> bool8 {
-    match !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 || locations.length == 0u64 {
+    transition !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 || locations.length == 0u64 {
         true -> false,
         false -> return_locations_ok_loop(locations, total_bytes, 0u64, false, false)
     }
@@ -426,7 +448,7 @@ public machine is_packed_gpr_return_layout(
     result_bytes: u64,
     locations: @[FragmentLocation]
 ) -> bool8 {
-    match result_bytes == 16u64 {
+    let outcome: bool8 = match result_bytes == 16u64 {
         true ->
             match locations.length == 2u64 {
                 false -> false,
@@ -443,7 +465,8 @@ public machine is_packed_gpr_return_layout(
                         true -> locations[0u64].is_gpr && locations[0u64].value_byte_offset == 0u64 && locations[0u64].byte_size == result_bytes
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine same_block_leaf_copy_last_use_safe(
@@ -452,7 +475,7 @@ public machine same_block_leaf_copy_last_use_safe(
     all_call_args_owned: bool8,
     has_access_binding: bool8
 ) -> bool8 {
-    match last_mutates_memory {
+    transition last_mutates_memory {
         false -> true,
         true -> last_is_call && all_call_args_owned && !has_access_binding
     }
@@ -467,8 +490,9 @@ machine unique_pointer_loop(
 ) -> OptionalU64
     requires index <= pointers.length
     requires found_count <= index
-    terminates by pointers.length - index {
-    match index < pointers.length {
+    terminates by pointers.length - index
+{
+    let outcome: OptionalU64 = match index < pointers.length {
         false ->
             match found_count == 1u64 {
                 true -> OptionalU64 { found: true, value: found_reg },
@@ -483,7 +507,8 @@ machine unique_pointer_loop(
                         false -> OptionalU64 { found: false, value: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine unique_pointer_for_slot(
@@ -505,15 +530,17 @@ public machine can_alias_immutable_copy(
     has_elements: bool8
 ) -> bool8
     requires byte_offset <= 1073741824u64
-    requires copy_bytes <= 1073741824u64 {
-    match copy_bytes == 0u64 || copy_align == 0u64 || src_align < copy_align {
+    requires copy_bytes <= 1073741824u64
+{
+    let outcome: bool8 = match copy_bytes == 0u64 || copy_align == 0u64 || src_align < copy_align {
         true -> false,
         false ->
             match is_whole {
                 true -> byte_offset == 0u64 && src_bytes >= copy_bytes,
                 false -> readable && !has_pointer_slots && !has_elements && (byte_offset + copy_bytes) <= src_bytes && (byte_offset % copy_align) == 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine validate_contiguous_fragments_loop(
@@ -529,8 +556,9 @@ machine validate_contiguous_fragments_loop(
     requires index <= sorted_fragments.length
     requires start_offset <= cursor && cursor <= end_offset
     requires end_offset <= 1073741824u64
-    terminates by sorted_fragments.length - index {
-    match index < sorted_fragments.length {
+    terminates by sorted_fragments.length - index
+{
+    let outcome: bool8 = match index < sorted_fragments.length {
         false -> cursor == end_offset,
         true ->
             match sorted_fragments[index].slot_id == target_slot {
@@ -589,7 +617,8 @@ machine validate_contiguous_fragments_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_contiguous_fragment_coverage(
@@ -599,8 +628,9 @@ public machine validate_contiguous_fragment_coverage(
     total_bytes: u64
 ) -> bool8
     requires start_offset <= 536870912u64
-    requires total_bytes <= 536870912u64 {
-    match total_bytes == 0u64 {
+    requires total_bytes <= 536870912u64
+{
+    transition total_bytes == 0u64 {
         true -> false,
         false -> validate_contiguous_fragments_loop(sorted_fragments, target_slot, start_offset, start_offset, start_offset + total_bytes, false, 0u64, 0u64)
     }
@@ -612,7 +642,7 @@ public machine select_leaf_copy_strategy(
     fragment_alias_ok: bool8,
     same_block_alias_ok: bool8
 ) -> LeafCopyStrategy {
-    match shared_param_alias_ok {
+    let outcome: LeafCopyStrategy = match shared_param_alias_ok {
         true -> LeafCopyStrategy::SharedParameterAlias,
         false ->
             match immutable_alias_ok {
@@ -627,7 +657,8 @@ public machine select_leaf_copy_strategy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_deferred_reseat(
@@ -637,7 +668,7 @@ public machine classify_deferred_reseat(
     has_fragments: bool8,
     has_packed_vector: bool8
 ) -> DeferredReseatOutcome {
-    match byte_size == 0u64 {
+    let outcome: DeferredReseatOutcome = match byte_size == 0u64 {
         true -> DeferredReseatOutcome::ZeroSizeElided,
         false ->
             match is_deferred {
@@ -656,7 +687,8 @@ public machine classify_deferred_reseat(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data RegionBackingKind [copy] {
@@ -701,7 +733,7 @@ public machine resolve_same_block_backing_alignment(
     element_alignment: u64,
     region_alignment: u64
 ) -> u64 {
-    match backing_kind {
+    transition backing_kind {
         RegionBackingKind::ElementView -> element_alignment,
         RegionBackingKind::BorrowedByteCarrier -> 1u64,
         RegionBackingKind::OrdinaryRegion -> region_alignment
@@ -715,15 +747,17 @@ machine all_strides_aligned_loop(
 ) -> bool8
     requires required_alignment > 0u64
     requires stride_index <= strides.length
-    terminates by strides.length - stride_index {
-    match stride_index == strides.length {
+    terminates by strides.length - stride_index
+{
+    let outcome: bool8 = match stride_index == strides.length {
         true -> true,
         false ->
             match (strides[stride_index] % required_alignment) == 0u64 {
                 false -> false,
                 true -> all_strides_aligned_loop(strides, required_alignment, stride_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `leaf_copy.rs::same_block_leaf_copy_alias` geometry & alignment gates.
@@ -743,7 +777,7 @@ public machine can_alias_same_block_leaf_copy(
     region_alignment: u64,
     runtime_index_strides: @[u64]
 ) -> bool8 {
-    match copy_byte_size == 0u64 || copy_alignment == 0u64 {
+    let outcome: bool8 = match copy_byte_size == 0u64 || copy_alignment == 0u64 {
         true -> false,
         false ->
             match is_whole_path {
@@ -760,7 +794,8 @@ public machine can_alias_same_block_leaf_copy(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `leaf_copy.rs::reseat` transfer dispatch after destination address calculation.
@@ -769,14 +804,15 @@ public machine select_reseat_transfer_mode(
     streaming_requested: bool8,
     streaming_copy_supported: bool8
 ) -> ReseatTransferMode {
-    match has_source_home_pointer {
+    let outcome: ReseatTransferMode = match has_source_home_pointer {
         false -> ReseatTransferMode::FragmentCopy,
         true ->
             match streaming_requested && streaming_copy_supported {
                 true -> ReseatTransferMode::StreamingBulkCopy,
                 false -> ReseatTransferMode::ByteCopy
             }
-    }
+    };
+    outcome
 }
 
 machine fragments_need_offset_sort_loop(
@@ -787,8 +823,9 @@ machine fragments_need_offset_sort_loop(
     previous_offset: u64
 ) -> bool8
     requires fragment_index <= fragments.length
-    terminates by fragments.length - fragment_index {
-    match fragment_index == fragments.length {
+    terminates by fragments.length - fragment_index
+{
+    let outcome: bool8 = match fragment_index == fragments.length {
         true -> false,
         false -> {
             let entry: TransportFragmentEntry = fragments[fragment_index];
@@ -801,7 +838,8 @@ machine fragments_need_offset_sort_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the ascending-offset sort guard in `fragment_copy_alias` and `copy_from_fragments`.
@@ -842,7 +880,7 @@ public data CoreResidentAliasingEffect [copy] {
 public machine classify_core_resident_aliasing(
     aliasing_kind: u8
 ) -> CoreResidentAliasingEffect {
-    match aliasing_kind {
+    transition aliasing_kind {
         0u8 -> CoreResidentAliasingEffect {
                 valid: true,
                 mutates_result_place: true,

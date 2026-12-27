@@ -130,14 +130,15 @@ machine fail_out(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             out.failed = true;
             out.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine push_raw_span(
@@ -146,10 +147,11 @@ machine push_raw_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -157,7 +159,7 @@ machine push_raw_span(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_quoted_span(
@@ -166,10 +168,11 @@ machine push_quoted_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push_quoted(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -177,13 +180,14 @@ machine push_quoted_span(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine hex_nibble_byte(
     nibble: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let low: u8 = nibble & 15u8;
     transition low < 10u8 {
         true -> 48u8 + low,
@@ -197,8 +201,9 @@ machine push_escape_ascii_byte(
     buffer: @mutable [u8],
     byte: u8
 )
-    reaches none {
-    transition {
+    reaches none
+{
+    match {
         byte == 9u8 -> {
             _ = |prep|::bounded_push(out, buffer, "\\t");
         },
@@ -230,7 +235,7 @@ machine push_escape_ascii_byte(
             esc[3u64] = hex_nibble_byte(byte & 15u8);
             _ = |prep|::bounded_push(out, buffer, @esc[..]);
         }
-    }
+    };
 }
 
 machine push_escape_ascii_span(
@@ -239,16 +244,17 @@ machine push_escape_ascii_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> step(out, buffer, @pool[span.start..span.start + span.len], 0u64),
                 false -> fail_out(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
         },
         false -> {}
-    }
+    };
 
     machine step(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -258,14 +264,15 @@ machine push_escape_ascii_span(
     )
         requires byte_index <= source.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length && !inner_out.failed {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length && !inner_out.failed {
             true -> {
                 push_escape_ascii_byte(inner_out, inner_buf, source[byte_index]);
                 step(inner_out, inner_buf, source, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -276,10 +283,11 @@ machine push_nominal_ref(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
+            match ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
                 true -> {
                     _ = |prep|::render_nominal_owner_name_indexed(
                         out,
@@ -295,7 +303,7 @@ machine push_nominal_ref(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_service_ref(
@@ -305,7 +313,8 @@ machine push_service_ref(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     push_nominal_ref(out, buffer, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
@@ -314,7 +323,7 @@ machine push_service_ref(
             _ = |prep|::bounded_push(out, buffer, ")");
         },
         false -> {}
-    }
+    };
 }
 
 machine push_call_step_chain(
@@ -327,8 +336,9 @@ machine push_call_step_chain(
 )
     requires step_index <= steps.length
     reaches none
-    terminates by steps.length - step_index {
-    transition step_index < steps.length && !out.failed {
+    terminates by steps.length - step_index
+{
+    match step_index < steps.length && !out.failed {
         true -> {
             match step_index > 0u64 {
                 true -> {
@@ -340,7 +350,7 @@ machine push_call_step_chain(
             push_call_step_chain(out, buffer, steps, display_entries, pool, step_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `policy.rs::critical_authority`.
@@ -353,7 +363,8 @@ public machine render_critical_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -368,7 +379,7 @@ public machine render_critical_authority(
                 false -> render_critical_authority_inner(out, buffer, dangers, exposed_by_owners, slacks, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_critical_authority_inner(
@@ -380,7 +391,8 @@ machine render_critical_authority_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  dangerous-authority ");
@@ -393,7 +405,7 @@ machine render_critical_authority_inner(
             emit_slacks(out, buffer, slacks, display_entries, pool, 0u64)
         },
         false -> {}
-    }
+    };
 
     machine emit_exposed_by(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -405,8 +417,9 @@ machine render_critical_authority_inner(
     )
         requires owner_index <= owners.length
         reaches none
-        terminates by owners.length - owner_index {
-        transition owner_index < owners.length && !inner_out.failed {
+        terminates by owners.length - owner_index
+    {
+        match owner_index < owners.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "      exposed by ");
                 push_nominal_ref(inner_out, inner_buf, @owners[owner_index], entries, inner_pool);
@@ -414,7 +427,7 @@ machine render_critical_authority_inner(
                 emit_exposed_by(inner_out, inner_buf, owners, entries, inner_pool, owner_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_dangers(
@@ -428,8 +441,9 @@ machine render_critical_authority_inner(
     )
         requires danger_index <= all_dangers.length
         reaches none
-        terminates by all_dangers.length - danger_index {
-        transition danger_index < all_dangers.length && !inner_out.failed {
+        terminates by all_dangers.length - danger_index
+    {
+        match danger_index < all_dangers.length && !inner_out.failed {
             true -> {
                 let item: DangerousCapabilityEntry = all_dangers[danger_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    ");
@@ -452,7 +466,7 @@ machine render_critical_authority_inner(
                 emit_dangers(inner_out, inner_buf, all_dangers, all_owners, entries, inner_pool, danger_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_slacks(
@@ -465,8 +479,9 @@ machine render_critical_authority_inner(
     )
         requires slack_index <= all_slacks.length
         reaches none
-        terminates by all_slacks.length - slack_index {
-        transition slack_index < all_slacks.length && !inner_out.failed {
+        terminates by all_slacks.length - slack_index
+    {
+        match slack_index < all_slacks.length && !inner_out.failed {
             true -> {
                 let item: SlackUseEntry = all_slacks[slack_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    ");
@@ -479,7 +494,7 @@ machine render_critical_authority_inner(
                 emit_slacks(inner_out, inner_buf, all_slacks, entries, inner_pool, slack_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -495,8 +510,9 @@ machine emit_matching_provider_rows(
 ) -> bool8
     requires row_index <= providers.length
     reaches none
-    terminates by providers.length - row_index {
-    transition row_index < providers.length && !out.failed {
+    terminates by providers.length - row_index
+{
+    let outcome: bool8 = match row_index < providers.length && !out.failed {
         true -> {
             let row: SelectedProviderBindingRow = providers[row_index];
             let next_found: bool8 = match row.requirement_index == target_req {
@@ -521,7 +537,8 @@ machine emit_matching_provider_rows(
             emit_matching_provider_rows(out, buffer, providers, target_req, display_entries, pool, row_index + 1u64, next_found)
         },
         false -> found_any
-    }
+    };
+    outcome
 }
 
 machine emit_native_binding_detail(
@@ -530,7 +547,8 @@ machine emit_native_binding_detail(
     binding: NativeBindingRow,
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     _ = |prep|::bounded_push(out, buffer, "      selected native binding ");
     match binding.binding_kind {
         0u8 -> {
@@ -585,7 +603,7 @@ machine emit_native_binding_detail(
         _ -> {
             _ = |prep|::bounded_push(out, buffer, "other\n");
         }
-    }
+    };
 }
 
 machine emit_matching_native_bindings(
@@ -599,8 +617,9 @@ machine emit_matching_native_bindings(
 ) -> bool8
     requires binding_index <= bindings.length
     reaches none
-    terminates by bindings.length - binding_index {
-    transition binding_index < bindings.length && !out.failed {
+    terminates by bindings.length - binding_index
+{
+    let outcome: bool8 = match binding_index < bindings.length && !out.failed {
         true -> {
             let item: NativeBindingRow = bindings[binding_index];
             let next_found: bool8 = match item.requirement_index == target_req {
@@ -613,7 +632,8 @@ machine emit_matching_native_bindings(
             emit_matching_native_bindings(out, buffer, bindings, target_req, pool, binding_index + 1u64, next_found)
         },
         false -> found_any
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::native_execution`.
@@ -628,7 +648,8 @@ public machine render_native_execution(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed && operations.length > 0u64 {
         true ->
             match !out.measure_only {
@@ -644,7 +665,7 @@ public machine render_native_execution(
                 false -> render_native_execution_inner(out, buffer, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_native_execution_inner(
@@ -658,7 +679,8 @@ machine render_native_execution_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed && operations.length > 0u64 {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  native-execution ");
@@ -667,7 +689,7 @@ machine render_native_execution_inner(
             emit_operations(out, buffer, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool, 0u64)
         },
         false -> {}
-    }
+    };
 
     machine emit_op_call_paths(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -680,8 +702,9 @@ machine render_native_execution_inner(
     )
         requires path_index <= paths.length
         reaches none
-        terminates by paths.length - path_index {
-        transition path_index < paths.length && !inner_out.failed {
+        terminates by paths.length - path_index
+    {
+        match path_index < paths.length && !inner_out.failed {
             true -> {
                 let path: CallPathSlice = paths[path_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "      call path ");
@@ -694,7 +717,7 @@ machine render_native_execution_inner(
                 emit_op_call_paths(inner_out, inner_buf, paths, all_steps, entries, inner_pool, path_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_operations(
@@ -711,8 +734,9 @@ machine render_native_execution_inner(
     )
         requires op_index <= all_ops.length
         reaches none
-        terminates by all_ops.length - op_index {
-        transition op_index < all_ops.length && !inner_out.failed {
+        terminates by all_ops.length - op_index
+    {
+        match op_index < all_ops.length && !inner_out.failed {
             true -> {
                 let operation: NativeExecutionOperationRow = all_ops[op_index];
                 match operation.loads_native_image || operation.executes_foreign_code {
@@ -779,7 +803,7 @@ machine render_native_execution_inner(
                 emit_operations(inner_out, inner_buf, all_ops, all_providers, all_bindings, all_paths, all_steps, entries, inner_pool, op_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -791,21 +815,23 @@ machine atom_in_slice(
 ) -> bool8
     requires atom_index <= atoms.length
     reaches none
-    terminates by atoms.length - atom_index {
-    transition atom_index < atoms.length {
+    terminates by atoms.length - atom_index
+{
+    let outcome: bool8 = match atom_index < atoms.length {
         true -> {
             let item: |ren|::TextSpan = atoms[atom_index];
             let matches_item: bool8 = match item.start <= pool.length && item.len <= pool.length - item.start && target.start <= pool.length && target.len <= pool.length - target.start {
                 true -> |ren|::bytes_eq(@pool[item.start..item.start + item.len], @pool[target.start..target.start + target.len]),
                 false -> false
             };
-            transition matches_item {
+            match matches_item {
                 true -> true,
                 false -> atom_in_slice(atoms, pool, target, atom_index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine all_unsafe_dependency_targets_present(
@@ -815,17 +841,19 @@ machine all_unsafe_dependency_targets_present(
 ) -> bool8
     requires edge_index <= edges.length
     reaches none
-    terminates by edges.length - edge_index {
-    transition edge_index < edges.length {
+    terminates by edges.length - edge_index
+{
+    let outcome: bool8 = match edge_index < edges.length {
         true -> {
             let target_idx: u64 = |prep|::find_package_display_entry_by_digest(display_entries, @edges[edge_index].target_digest);
-            transition target_idx >= display_entries.length {
+            match target_idx >= display_entries.length {
                 true -> false,
                 false -> all_unsafe_dependency_targets_present(edges, display_entries, edge_index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::unsafe_authority`.
@@ -842,7 +870,8 @@ public machine render_unsafe_authority(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed && (findings.length > 0u64 || enabled_atoms.length > 0u64 || dependency_edges.length > 0u64) {
         true ->
             match !all_unsafe_dependency_targets_present(dependency_edges, display_entries, 0u64) {
@@ -899,7 +928,7 @@ public machine render_unsafe_authority(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 machine render_unsafe_authority_inner(
@@ -915,7 +944,8 @@ machine render_unsafe_authority_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed && (findings.length > 0u64 || enabled_atoms.length > 0u64 || dependency_edges.length > 0u64) {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  Unsafe\n");
@@ -930,7 +960,7 @@ machine render_unsafe_authority_inner(
             emit_findings(out, buffer, findings, origins, enabled_atoms, atom_spans, admission_paths, call_steps, display_entries, pool, 0u64)
         },
         false -> {}
-    }
+    };
 
     machine emit_enabled_atoms(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -941,8 +971,9 @@ machine render_unsafe_authority_inner(
     )
         requires atom_index <= enabled.length
         reaches none
-        terminates by enabled.length - atom_index {
-        transition atom_index < enabled.length && !inner_out.failed {
+        terminates by enabled.length - atom_index
+    {
+        match atom_index < enabled.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    Build enabled ");
                 push_raw_span(inner_out, inner_buf, inner_pool, enabled[atom_index]);
@@ -950,7 +981,7 @@ machine render_unsafe_authority_inner(
                 emit_enabled_atoms(inner_out, inner_buf, enabled, inner_pool, atom_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_edge_admits(
@@ -962,15 +993,16 @@ machine render_unsafe_authority_inner(
     )
         requires atom_index <= admits.length
         reaches none
-        terminates by admits.length - atom_index {
-        transition atom_index < admits.length && !inner_out.failed {
+        terminates by admits.length - atom_index
+    {
+        match atom_index < admits.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, " ");
                 push_raw_span(inner_out, inner_buf, inner_pool, admits[atom_index]);
                 emit_edge_admits(inner_out, inner_buf, admits, inner_pool, atom_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_dependency_edges(
@@ -984,12 +1016,13 @@ machine render_unsafe_authority_inner(
     )
         requires edge_index <= edges.length
         reaches none
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length && !inner_out.failed {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length && !inner_out.failed {
             true -> {
                 let edge: UnsafeDependencyEdgeRow = edges[edge_index];
                 let target_idx: u64 = |prep|::find_package_display_entry_by_digest(entries, @edge.target_digest);
-                transition target_idx >= entries.length {
+                match target_idx >= entries.length {
                     true -> fail_out(inner_out, REPORT_ERR_MISSING_UNSAFE_DEPENDENCY_TARGET),
                     false -> {
                         let pkg_entry: |prep|::PackageDisplayEntry = entries[target_idx];
@@ -1023,7 +1056,7 @@ machine render_unsafe_authority_inner(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_origin_atoms(
@@ -1036,8 +1069,9 @@ machine render_unsafe_authority_inner(
     )
         requires atom_index <= req_atoms.length
         reaches none
-        terminates by req_atoms.length - atom_index {
-        transition atom_index < req_atoms.length && !inner_out.failed {
+        terminates by req_atoms.length - atom_index
+    {
+        match atom_index < req_atoms.length && !inner_out.failed {
             true -> {
                 let atom_span: |ren|::TextSpan = req_atoms[atom_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "      requires Unsafe + ");
@@ -1053,7 +1087,7 @@ machine render_unsafe_authority_inner(
                 emit_origin_atoms(inner_out, inner_buf, req_atoms, enabled, inner_pool, atom_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_finding_origins(
@@ -1069,8 +1103,9 @@ machine render_unsafe_authority_inner(
     )
         requires origin_index <= finding_origins.length
         reaches none
-        terminates by finding_origins.length - origin_index {
-        transition origin_index < finding_origins.length && !inner_out.failed {
+        terminates by finding_origins.length - origin_index
+    {
+        match origin_index < finding_origins.length && !inner_out.failed {
             true -> {
                 let org: UnsafeOriginRow = finding_origins[origin_index];
                 match org.kind == UNSAFE_ORIGIN_NATIVE_OPERATION {
@@ -1096,7 +1131,7 @@ machine render_unsafe_authority_inner(
                 emit_finding_origins(inner_out, inner_buf, callable, finding_origins, enabled, all_atoms, entries, inner_pool, origin_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_finding_paths(
@@ -1110,8 +1145,9 @@ machine render_unsafe_authority_inner(
     )
         requires path_index <= paths.length
         reaches none
-        terminates by paths.length - path_index {
-        transition path_index < paths.length && !inner_out.failed {
+        terminates by paths.length - path_index
+    {
+        match path_index < paths.length && !inner_out.failed {
             true -> {
                 let path: UnsafeAdmissionPathRow = paths[path_index];
                 match path.admission_kind == UNSAFE_ADMISSION_PRODUCT {
@@ -1149,7 +1185,7 @@ machine render_unsafe_authority_inner(
                 emit_finding_paths(inner_out, inner_buf, paths, all_steps, entries, inner_pool, path_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_findings(
@@ -1167,8 +1203,9 @@ machine render_unsafe_authority_inner(
     )
         requires finding_index <= all_findings.length
         reaches none
-        terminates by all_findings.length - finding_index {
-        transition finding_index < all_findings.length && !inner_out.failed {
+        terminates by all_findings.length - finding_index
+    {
+        match finding_index < all_findings.length && !inner_out.failed {
             true -> {
                 let finding: UnsafeFindingRow = all_findings[finding_index];
                 match finding.origin_offset <= all_origins.length && finding.origin_count <= all_origins.length - finding.origin_offset {
@@ -1214,6 +1251,6 @@ machine render_unsafe_authority_inner(
                 )
             },
             false -> {}
-        }
+        };
     }
 }

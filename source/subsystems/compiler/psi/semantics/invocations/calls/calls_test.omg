@@ -14,7 +14,8 @@ public trait CallsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -24,14 +25,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_folded_nominal_types_match()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pairs: [|c|::PairSlot; 3];
     let edges: [|c|::FoldedNominalEdge; 5] = [
         |c|::FoldedNominalEdge { caller: 1u64, actual: 1u64, expected: 2u64, validated: true },
@@ -55,7 +58,8 @@ public machine test_folded_nominal_types_match()
 
 public machine test_dependent_argument_and_view_access()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let shared_call: |c|::CallContext = |c|::CallContext {
         caller_id: 10u64,
         callee_id: 20u64,
@@ -141,7 +145,8 @@ public machine test_dependent_argument_and_view_access()
 
 public machine test_call_dependencies()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. call-composition-and-layout-target
     require_true(|cclt|::allows_stored_view_field_presentation(0u64, 0u64, false, false, true, 2u64));
     require_true(!|cclt|::allows_stored_view_field_presentation(0u64, 0u64, false, true, true, 2u64));
@@ -217,8 +222,9 @@ machine fill_folded_chain(
     index: u64
 )
     requires index <= edges.length && edges.length <= 100u64
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    match index < edges.length {
         false -> {},
         true -> {
             edges[index] = |c|::FoldedNominalEdge {
@@ -229,7 +235,7 @@ machine fill_folded_chain(
             };
             fill_folded_chain(edges, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_ref_chain(
@@ -241,8 +247,9 @@ machine fill_ref_chain(
     offset: u64
 )
     requires base_idx <= types.length && count <= types.length - base_idx && offset <= count && id_base <= 1000000u64 && count <= 1000u64
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let child: u64 = match offset == 0u64 {
@@ -255,12 +262,13 @@ machine fill_ref_chain(
             types[base_idx + offset] = type_entry;
             fill_ref_chain(types, base_idx, count, id_base, leaf_id, offset + 1u64)
         }
-    }
+    };
 }
 
 public machine test_reused_worklist_counts_only_reached_pairs()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let shared_call: |c|::CallContext = |c|::CallContext {
         caller_id: 10u64,
         callee_id: 20u64,
@@ -327,7 +335,8 @@ public machine test_reused_worklist_counts_only_reached_pairs()
 
 public machine test_target_sum_dependent_argument_matches()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let owned_call: |c|::CallContext = |c|::CallContext {
         caller_id: 10u64,
         callee_id: 20u64,
@@ -422,7 +431,8 @@ public machine test_target_sum_dependent_argument_matches()
 
 public machine test_sparse_nominal_cycle()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u64 = 18446744073709551615u64;
     let edges: [|c|::FoldedNominalEdge; 3] = [
         |c|::FoldedNominalEdge {
@@ -453,7 +463,8 @@ public machine test_sparse_nominal_cycle()
 
 public machine test_full_worklist_recognizes_recursive_pairs()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|c|::CallTypeDesc; 3] = [
         zero_call_type(0u64, |c|::SHAPE_REFERENCE, 1u32, 2u64),
         zero_call_type(2u64, |c|::SHAPE_REFERENCE, 1u32, 0u64),
@@ -472,7 +483,8 @@ public machine test_full_worklist_recognizes_recursive_pairs()
 
 public machine test_identical_root_still_checks_nested_bindings()
     satisfies CallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let context: |c|::CallContext = |c|::CallContext { caller_id: 10u64, callee_id: 10u64, .. };
     mutable types: [|c|::CallTypeDesc; 4] = [
         |c|::CallTypeDesc { id: 1u64, shape: |c|::SHAPE_RECORD, fields_len: 1u64, .. },

@@ -25,14 +25,15 @@ public machine classify_enter_type_head(
     code: u8,
     word: @[u8]
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT -> ENTER_TYPE_BORROW,
         code == |delimiters|::LEFT_PAREN -> ENTER_TYPE_UNIT,
         code == |delimiters|::LEFT_BRACKET -> ENTER_TYPE_BRACKET,
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> ENTER_TYPE_RETIRED_MACHINE,
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "dyn") -> ENTER_TYPE_RETIRED_DYN,
         _ -> ENTER_TYPE_NAMED
-    }
+    };
+    outcome
 }
 
 // A static argument starts at the cursor's first semantic token. Only
@@ -41,7 +42,7 @@ public machine classify_static_argument_head(
     kinds: @[u8]
 ) -> u32 {
     let code: u8 = |tokens|::code_at(kinds, 0u64);
-    match {
+    let outcome: u32 = match {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> STATIC_ARGUMENT_RETIRED_MACHINE,
         |tokens|::compact_is_boolean_literal(code) -> STATIC_ARGUMENT_CONST_EXPRESSION,
         |tokens|::compact_is_numeric(code) -> STATIC_ARGUMENT_CONST_EXPRESSION,
@@ -51,7 +52,8 @@ public machine classify_static_argument_head(
             STATIC_ARGUMENT_CONST_EXPRESSION,
         |tokens|::compact_is_identifier_for_parser(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE -> STATIC_ARGUMENT_PATH_PROBE,
         _ -> STATIC_ARGUMENT_ORDINARY_TYPE
-    }
+    };
+    outcome
 }
 
 public machine classify_generic_type_completion(
@@ -59,10 +61,11 @@ public machine classify_generic_type_completion(
     lifetime_count: u64,
     argument_count: u64
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         lifetime_count == 0u64 && argument_count == 1u64 && |keywords|::lexeme_equals(base_name, "Slice") -> GENERIC_COMPLETION_SLICE,
         _ -> GENERIC_COMPLETION_GENERIC
-    }
+    };
+    outcome
 }
 
 public const STATIC_PATH_ROUTE_PROBE_CONST_EXPR: u32 = 0u32;
@@ -77,7 +80,7 @@ public machine classify_static_argument_path_head_followup(
     code: u8,
     word: @[u8]
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         code == |delimiters|::COMMA || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER ->
             match |keywords|::lexeme_equals(head, "dyn") {
                 true -> STATIC_PATH_ROUTE_RETIRED_DYN,
@@ -86,7 +89,8 @@ public machine classify_static_argument_path_head_followup(
         requires_named_post_check(code) -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT,
         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "in") -> STATIC_PATH_ROUTE_ENTER_TYPE_DIRECT,
         _ -> STATIC_PATH_ROUTE_PROBE_CONST_EXPR
-    }
+    };
+    outcome
 }
 
 public machine requires_named_post_check(

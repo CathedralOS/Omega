@@ -26,17 +26,20 @@ public data DynamicClosedChainOutcome {
 public machine allocate_dynamic_chain(
     initial_slots: u64
 ) -> DynamicClosedChainOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<bool8>(initial_slots) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DynamicClosedChainOutcome = match |dynamic_buffer|::allocate::<bool8>(initial_slots) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicClosedChainOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> DynamicClosedChainOutcome::Ok { chain: DynamicClosedChain { visited: move buffer } }
-    }
+    };
+    outcome
 }
 
 public machine release_dynamic_chain(
     chain: DynamicClosedChain
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { visited } = move chain;
     |dynamic_buffer|::release::<bool8>(move visited);
 }
@@ -50,11 +53,16 @@ public machine select_dynamic(
     request_count: u64,
     chain: @mutable DynamicClosedChain
 ) -> Selection
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(@mutable chain.visited, slot + 1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Selection = match slot == 18446744073709551615u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<bool8>(
+            @mutable chain.visited,
+            slot + 1u64
+        ) {
         true -> Selection::Missing,
         false -> select_slices(path, slot, entries, files, pool, request_count, |dynamic_buffer|::as_mut_slice::<bool8>(@mutable chain.visited))
-    }
+    };
+    outcome
 }
 
 public data Selection [copy] {
@@ -77,13 +85,13 @@ public machine select_slices(
     request_count: u64,
     visited: @mutable [bool8]
 ) -> Selection {
-    transition {
+    let outcome: Selection = match {
         request_count != 0 -> Selection::NeedsJoin,
         slot >= entries.length || slot >= visited.length || !entries[slot] -> Selection::Missing,
         !|declarations|::build_entry_is_valid(path) -> Selection::Missing,
         _ -> {
             let found: Selection = captured(path, slot, files, pool);
-            transition {
+            match {
                 !(found in Selection::Selected) -> found,
                 visited[slot] -> Selection::Repeated,
                 _ -> {
@@ -92,7 +100,8 @@ public machine select_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -113,14 +122,14 @@ public machine captured(
     files: @[|custody|::SourceFile],
     pool: @[u8]
 ) -> Selection {
-    transition slot >= files.length {
+    let outcome: Selection = match slot >= files.length {
         true -> Selection::Missing,
         false -> {
             let file: |custody|::SourceFile = files[slot];
             let start: u64 = file.path.start;
             let length: u64 = file.path.len;
             let body: |custody|::TextSpan = file.source;
-            transition {
+            match {
                 length == 0 -> Selection::Missing,
                 file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> Selection::InvalidCapture,
                 file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE -> Selection::InvalidCapture,
@@ -130,5 +139,6 @@ public machine captured(
                 _ -> Selection::Selected { source: body }
             }
         }
-    }
+    };
+    outcome
 }

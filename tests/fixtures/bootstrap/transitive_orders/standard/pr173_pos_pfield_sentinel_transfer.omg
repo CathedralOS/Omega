@@ -9,7 +9,7 @@ data MapState [copy] {
 machine find_linear(row_count: u64, target: u64) -> u64
     ensures result < row_count || result == EMPTY_SLOT
 {
-    match target < row_count {
+    transition target < row_count {
         true -> target,
         false -> EMPTY_SLOT
     }
@@ -23,8 +23,9 @@ machine find_with_state(state: MapState, target: u64) -> u64
 
 public machine main() -> u8 {
     let st: MapState = MapState { len: 4u64, other: 9u64 };
-    match find_with_state(st, 2u64) == 2u64 && find_with_state(st, 7u64) == EMPTY_SLOT {
+    let outcome: u8 = match find_with_state(st, 2u64) == 2u64 && find_with_state(st, 7u64) == EMPTY_SLOT {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

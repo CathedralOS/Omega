@@ -140,15 +140,17 @@ machine find_machine_index(
 ) -> u64
     requires index <= nodes.length
     ensures result == |lf|::NO_VAL_ID || result < nodes.length
-    terminates by nodes.length - index {
-    match index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index < nodes.length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match nodes[index].machine_id == machine_id {
                 true -> index,
                 false -> find_machine_index(nodes, index + 1u64, machine_id)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_bool_slice(
@@ -159,14 +161,15 @@ machine fill_bool_slice(
 )
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_bool_slice(buffer, index + 1u64, count, value)
         }
-    }
+    };
 }
 
 machine mark_addr_targets(
@@ -179,7 +182,8 @@ machine mark_addr_targets(
     requires nodes.length <= addr_taken.length
     requires end <= targets.length
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     match index < end {
         false -> {},
         true -> {
@@ -192,7 +196,7 @@ machine mark_addr_targets(
             };
             mark_addr_targets(nodes, targets, index + 1u64, end, addr_taken)
         }
-    }
+    };
 }
 
 machine scan_address_taken(
@@ -203,7 +207,8 @@ machine scan_address_taken(
 )
     requires nodes.length <= addr_taken.length
     requires index <= nodes.length
-    terminates by nodes.length - index {
+    terminates by nodes.length - index
+{
     match index < nodes.length {
         false -> {},
         true -> {
@@ -219,7 +224,7 @@ machine scan_address_taken(
                 }
             }
         }
-    }
+    };
 }
 
 machine enqueue_callees(
@@ -236,8 +241,9 @@ machine enqueue_callees(
     requires index <= end
     requires q_tail <= queue.length
     ensures result <= queue.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         false -> q_tail,
         true -> {
             let c_idx: u64 = find_machine_index(nodes, 0u64, callees[index]);
@@ -250,7 +256,8 @@ machine enqueue_callees(
                 false -> enqueue_callees(nodes, callees, index + 1u64, end, reachable, queue, q_tail)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_reachable(
@@ -265,7 +272,8 @@ machine bfs_reachable(
     requires nodes.length <= reachable.length
     requires q_tail <= queue.length
     requires q_head <= q_tail
-    terminates by fuel {
+    terminates by fuel
+{
     match q_head < q_tail && fuel > 0u64 {
         false -> {},
         true -> {
@@ -285,7 +293,7 @@ machine bfs_reachable(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine collect_reachable_and_address_taken(
@@ -297,7 +305,7 @@ public machine collect_reachable_and_address_taken(
     address_taken_out: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> bool8 {
-    match nodes.length > reachable_out.length || nodes.length > address_taken_out.length || nodes.length > queue_scratch.length {
+    let outcome: bool8 = match nodes.length > reachable_out.length || nodes.length > address_taken_out.length || nodes.length > queue_scratch.length {
         true -> false,
         false -> {
             fill_bool_slice(reachable_out, 0u64, nodes.length, false);
@@ -314,7 +322,8 @@ public machine collect_reachable_and_address_taken(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -339,15 +348,17 @@ machine find_exit_block_row(
 ) -> u64
     requires index <= rows.length
     ensures result == |lf|::NO_VAL_ID || result < rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match rows[index].block_id == block_id {
                 true -> index,
                 false -> find_exit_block_row(rows, index + 1u64, block_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine walk_machine_exit_chain(
@@ -358,8 +369,9 @@ public machine walk_machine_exit_chain(
     body_block: u64,
     steps: u64
 ) -> ExitChainOutcome
-    terminates by steps {
-    match steps == 0u64 || cur_block == entry_block || cur_block == header_block || cur_block == body_block {
+    terminates by steps
+{
+    let outcome: ExitChainOutcome = match steps == 0u64 || cur_block == entry_block || cur_block == header_block || cur_block == body_block {
         true -> ExitChainOutcome {
                 kind: TC_EXIT_INVALID,
                 exit_block: |lf|::NO_BLOCK_ID,
@@ -416,7 +428,8 @@ public machine walk_machine_exit_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_lookup_pair(
@@ -425,15 +438,17 @@ machine tc_lookup_pair(
     key: u64
 ) -> u64
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    match index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u64 = match index < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match pairs[index].param_id == key {
                 true -> pairs[index].arg_id,
                 false -> tc_lookup_pair(pairs, index + 1u64, key)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_find_param_by_arg(
@@ -442,15 +457,17 @@ machine tc_find_param_by_arg(
     arg: u64
 ) -> u64
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    match index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u64 = match index < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match pairs[index].arg_id == arg {
                 true -> pairs[index].param_id,
                 false -> tc_find_param_by_arg(pairs, index + 1u64, arg)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_find_u64_pos(
@@ -459,15 +476,17 @@ machine tc_find_u64_pos(
     value: u64
 ) -> u64
     requires index <= array.length
-    terminates by array.length - index {
-    match index < array.length {
+    terminates by array.length - index
+{
+    let outcome: u64 = match index < array.length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match array[index] == value {
                 true -> index,
                 false -> tc_find_u64_pos(array, index + 1u64, value)
             }
-    }
+    };
+    outcome
 }
 
 data TcHeaderScan [copy] {
@@ -486,8 +505,9 @@ machine tc_scan_header(
     bound_h: u64
 ) -> TcHeaderScan
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: TcHeaderScan = match index < ops.length {
         false -> TcHeaderScan {
                 all_pure: true,
                 found_cond: found,
@@ -510,7 +530,8 @@ machine tc_scan_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_all_body_ops_allowed(
@@ -518,8 +539,9 @@ machine tc_all_body_ops_allowed(
     index: u64
 ) -> bool8
     requires index <= body_ops.length
-    terminates by body_ops.length - index {
-    match index < body_ops.length {
+    terminates by body_ops.length - index
+{
+    let outcome: bool8 = match index < body_ops.length {
         false -> true,
         true -> {
             let operation: |lf|::LoopOpRow = body_ops[index];
@@ -529,7 +551,8 @@ machine tc_all_body_ops_allowed(
                 true -> tc_all_body_ops_allowed(body_ops, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_is_one_const(
@@ -538,15 +561,17 @@ machine tc_is_one_const(
     val_id: u64
 ) -> bool8
     requires index <= consts.length
-    terminates by consts.length - index {
-    match index < consts.length {
+    terminates by consts.length - index
+{
+    let outcome: bool8 = match index < consts.length {
         false -> false,
         true ->
             match consts[index].val_id == val_id {
                 true -> consts[index].bits == 1u64,
                 false -> tc_is_one_const(consts, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_is_zero_const(
@@ -555,15 +580,17 @@ machine tc_is_zero_const(
     val_id: u64
 ) -> bool8
     requires index <= consts.length
-    terminates by consts.length - index {
-    match index < consts.length {
+    terminates by consts.length - index
+{
+    let outcome: bool8 = match index < consts.length {
         false -> false,
         true ->
             match consts[index].val_id == val_id {
                 true -> consts[index].bits == 0u64,
                 false -> tc_is_zero_const(consts, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_find_iv_inc(
@@ -576,8 +603,9 @@ machine tc_find_iv_inc(
     consts: @[|lf|::IntConstRow]
 ) -> bool8
     requires index <= body_ops.length
-    terminates by body_ops.length - index {
-    match index < body_ops.length {
+    terminates by body_ops.length - index
+{
+    let outcome: bool8 = match index < body_ops.length {
         false -> false,
         true -> {
             let operation: |lf|::LoopOpRow = body_ops[index];
@@ -594,7 +622,8 @@ machine tc_find_iv_inc(
                 false -> tc_find_iv_inc(body_ops, index + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_check_header_scalar_params(
@@ -607,8 +636,9 @@ machine tc_check_header_scalar_params(
     back_scalar_b: @[|lf|::BindingPair]
 ) -> bool8
     requires index <= header_params.length
-    terminates by header_params.length - index {
-    match index < header_params.length {
+    terminates by header_params.length - index
+{
+    let outcome: bool8 = match index < header_params.length {
         false -> true,
         true -> {
             let pv: u64 = header_params[index].val_id;
@@ -660,7 +690,8 @@ machine tc_check_header_scalar_params(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_find_iv_param_info(
@@ -669,15 +700,17 @@ machine tc_find_iv_param_info(
     iv_header: u64
 ) -> u32
     requires index <= header_params.length
-    terminates by header_params.length - index {
-    match index < header_params.length {
+    terminates by header_params.length - index
+{
+    let outcome: u32 = match index < header_params.length {
         false -> |lf|::NO_SCALAR_TYPE,
         true ->
             match header_params[index].val_id == iv_header && header_params[index].is_integer {
                 true -> header_params[index].iv_type,
                 false -> tc_find_iv_param_info(header_params, index + 1u64, iv_header)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_check_header_homes_invariant(
@@ -687,8 +720,9 @@ machine tc_check_header_homes_invariant(
     back_home_b: @[|lf|::BindingPair]
 ) -> bool8
     requires index <= header_homes.length
-    terminates by header_homes.length - index {
-    match index < header_homes.length {
+    terminates by header_homes.length - index
+{
+    let outcome: bool8 = match index < header_homes.length {
         false -> true,
         true -> {
             let hp: u64 = header_homes[index];
@@ -703,7 +737,8 @@ machine tc_check_header_homes_invariant(
                 true -> tc_check_header_homes_invariant(header_homes, index + 1u64, home_to_sidx, back_home_b)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unrecognized_single_loop(
@@ -753,7 +788,7 @@ public machine recognize_single_loop_machine(
     let cfg_ok: bool8 = cand.result_is_unit && cand.block_entry_claim_count == 0u64 && cand.entry_ops_all_pure && cand.entry_jumps_cleanly && cand.header_block != cand.entry_block
         && cand.header_pred_count == 2u64 && cand.header_ends_conditional && cand.when_true_retire_only && cand.when_false_retire_only && tramp_ok
         && body_is_pred && body_block != cand.entry_block && body_block != cand.header_block && cand.body_ends_jump_to_header && cand.body_retire_only;
-    match !cfg_ok {
+    let outcome: SingleLoopMachineSummary = match !cfg_ok {
         true -> unrecognized_single_loop(),
         false -> {
             let hscan: TcHeaderScan = tc_scan_header(header_ops, 0u64, cand.header_cond_val, false, |lf|::NO_VAL_ID, |lf|::NO_VAL_ID);
@@ -825,7 +860,8 @@ public machine recognize_single_loop_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -839,8 +875,9 @@ machine all_callers_start_iv_zero(
     saw_any: bool8
 ) -> bool8
     requires index <= call_sites.length
-    terminates by call_sites.length - index {
-    match index < call_sites.length {
+    terminates by call_sites.length - index
+{
+    let outcome: bool8 = match index < call_sites.length {
         false -> saw_any,
         true -> {
             let cs: CallSiteArgRow = call_sites[index];
@@ -853,7 +890,8 @@ machine all_callers_start_iv_zero(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine map_f2_struct_args(
@@ -865,8 +903,9 @@ machine map_f2_struct_args(
 ) -> bool8
     requires index <= args.length
     requires args.length <= f2_sidx_to_f1_sidx.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         false -> true,
         true -> {
             let left: TailStructArgRow = args[index];
@@ -889,7 +928,8 @@ machine map_f2_struct_args(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_f2_scalar_args_map(
@@ -901,8 +941,9 @@ machine verify_f2_scalar_args_map(
     l1_param_idx_to_bval: @[|lf|::BindingPair]
 ) -> bool8
     requires index <= call_args.length
-    terminates by call_args.length - index {
-    match index < call_args.length {
+    terminates by call_args.length - index
+{
+    let outcome: bool8 = match index < call_args.length {
         false -> true,
         true -> {
             let f2_bval: u64 = tc_lookup_pair(l2_param_idx_to_bval, 0u64, index);
@@ -922,7 +963,8 @@ machine verify_f2_scalar_args_map(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data TcHomeRow [copy] {
@@ -942,15 +984,17 @@ machine tc_find_home_slot(
     requires byte_length <= table.length
     requires index <= byte_length
     ensures result == |lf|::NO_VAL_ID || result < byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         false -> |lf|::NO_VAL_ID,
         true ->
             match table[index].root_home == root_home {
                 true -> index,
                 false -> tc_find_home_slot(table, byte_length, index + 1u64, root_home)
             }
-    }
+    };
+    outcome
 }
 
 machine tc_resolve_f1_home(
@@ -959,7 +1003,7 @@ machine tc_resolve_f1_home(
     f1_struct_params: @[u64]
 ) -> u64 {
     let sidx: u64 = tc_lookup_pair(l1_home_to_sidx, 0u64, home_id);
-    match sidx != |lf|::NO_VAL_ID && sidx < f1_struct_params.length {
+    transition sidx != |lf|::NO_VAL_ID && sidx < f1_struct_params.length {
         true -> f1_struct_params[sidx],
         false -> home_id
     }
@@ -972,9 +1016,10 @@ machine tc_resolve_f2_home(
     f2_struct_count: u64,
     f1_struct_params: @[u64]
 ) -> u64
-    requires f2_struct_count <= f2_sidx_to_f1_sidx.length {
+    requires f2_struct_count <= f2_sidx_to_f1_sidx.length
+{
     let f2_sidx: u64 = tc_lookup_pair(l2_home_to_sidx, 0u64, home_id);
-    match f2_sidx != |lf|::NO_VAL_ID && f2_sidx < f2_struct_count {
+    let outcome: u64 = match f2_sidx != |lf|::NO_VAL_ID && f2_sidx < f2_struct_count {
         false -> home_id,
         true -> {
             let f1_sidx: u64 = f2_sidx_to_f1_sidx[f2_sidx];
@@ -983,7 +1028,8 @@ machine tc_resolve_f2_home(
                 false -> home_id
             }
         }
-    }
+    };
+    outcome
 }
 
 data TcB1Scan [copy] {
@@ -1003,8 +1049,9 @@ machine tc_scan_f1_body(
     requires index <= ops.length
     requires table_len <= table.length
     ensures result.table_len <= table.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: TcB1Scan = match index < ops.length {
         false -> TcB1Scan { ok: true, table_len: table_len },
         true -> {
             let operation: |lf|::LoopOpRow = ops[index];
@@ -1063,7 +1110,8 @@ machine tc_scan_f1_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data TcB2ForwardScan [copy] {
@@ -1090,8 +1138,9 @@ machine tc_scan_f2_body_dep_and_forward(
     requires ops.length <= skip_flags.length
     requires f2_struct_count <= f2_sidx_to_f1_sidx.length
     requires table_len <= table.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: TcB2ForwardScan = match index < ops.length {
         false -> TcB2ForwardScan {
                 ok: true,
                 forwarded_count: fwd_count,
@@ -1196,7 +1245,8 @@ machine tc_scan_f2_body_dep_and_forward(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tc_live_contains(
@@ -1207,15 +1257,17 @@ machine tc_live_contains(
 ) -> bool8
     requires byte_length <= live.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match live[index] == value {
                 true -> true,
                 false -> tc_live_contains(live, byte_length, index + 1u64, value)
             }
-    }
+    };
+    outcome
 }
 
 data LiveInsertResult [copy] {
@@ -1230,8 +1282,9 @@ machine tc_live_insert(
     already_overflowed: bool8
 ) -> LiveInsertResult
     requires byte_length <= live.length
-    ensures result.len <= live.length {
-    match already_overflowed {
+    ensures result.len <= live.length
+{
+    let outcome: LiveInsertResult = match already_overflowed {
         true -> LiveInsertResult { len: byte_length, overflowed: true },
         false ->
             match value == |lf|::NO_VAL_ID || tc_live_contains(@live[..], byte_length, 0u64, value) {
@@ -1245,7 +1298,8 @@ machine tc_live_insert(
                         false -> LiveInsertResult { len: byte_length, overflowed: true }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine tc_backward_dce_f2(
@@ -1259,8 +1313,9 @@ machine tc_backward_dce_f2(
     requires remaining <= ops.length
     requires ops.length <= skip_flags.length
     requires live_len <= live.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> dead_count,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -1292,7 +1347,8 @@ machine tc_backward_dce_f2(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CloneCounts [copy] {
@@ -1309,8 +1365,9 @@ machine tc_count_cloned_and_fresh_vals(
 ) -> CloneCounts
     requires ops.length <= skip_flags.length
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: CloneCounts = match index < ops.length {
         false -> CloneCounts { cloned_ops: cloned, fresh_vals: fresh_v },
         true ->
             match skip_flags[index] {
@@ -1323,7 +1380,8 @@ machine tc_count_cloned_and_fresh_vals(
                     tc_count_cloned_and_fresh_vals(ops, skip_flags, index + 1u64, cloned +% 1u64, fresh_v +% has_def)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine tc_err(
@@ -1364,9 +1422,10 @@ machine tc_run_tail_chain_body_analysis(
 ) -> TailChainFusionOutcome
     requires tail_call_struct_args.length == f2_struct_param_count
     requires f2_struct_param_count <= f2_to_f1_sidx_scratch.length
-    requires f2_body_ops.length <= skip_flags_scratch.length {
+    requires f2_body_ops.length <= skip_flags_scratch.length
+{
     fill_bool_slice(used_f1_scratch, 0u64, used_f1_scratch.length, false);
-    match {
+    let outcome: TailChainFusionOutcome = match {
         !map_f2_struct_args(tail_call_struct_args, 0u64, l1_home_to_sidx, f2_to_f1_sidx_scratch, used_f1_scratch) -> tc_err(TC_ERR_STRUCT_ALIASING),
         !verify_f2_scalar_args_map(tail_call_scalar_args, 0u64, l2.iv_param_idx, l2_param_idx_to_bval, l1_header_val_to_pidx, l1_param_idx_to_bval) ->
             tc_err(TC_ERR_SCALAR_MAP),
@@ -1409,7 +1468,8 @@ machine tc_run_tail_chain_body_analysis(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_tail_chain_fusion_legality(
@@ -1447,7 +1507,7 @@ public machine check_tail_chain_fusion_legality(
 ) -> TailChainFusionOutcome {
     let l2_exits_cleanly: bool8 = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64 && l2_tail_struct_arg_count == 0u64
         && l2_tail_callee_is_noop);
-    match {
+    let outcome: TailChainFusionOutcome = match {
         m1_id == entry_machine_id || m1_address_taken || !m1_reachable || !m2_reachable -> tc_err(TC_ERR_ENTRY_OR_ADDR_TAKEN),
         !l1.recognized || !l2.recognized || l1.exit_kind != TC_EXIT_TAIL_CALL || l1.tail_callee_id != m2_id || m2_id == m1_id -> tc_err(TC_ERR_NOT_TAIL_PAIR),
         !l2_exits_cleanly || l1.iv_type != l2.iv_type -> tc_err(TC_ERR_L2_EXIT_OR_TYPE),
@@ -1491,5 +1551,6 @@ public machine check_tail_chain_fusion_legality(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

@@ -84,7 +84,7 @@ machine open_text(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(256u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(256u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
@@ -97,7 +97,8 @@ machine open_text(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine replace_text(
@@ -109,10 +110,11 @@ machine replace_text(
     crashes? Abort {
     mutable cleared: |buffer_lib|::ByteBuffer = move target;
     |buffer_lib|::buffer_clear(@mutable cleared);
-    transition |buffer_lib|::buffer_push_slice(move cleared, text) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move cleared, text) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 machine main()
@@ -121,7 +123,7 @@ machine main()
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |cli_io|::collect_all_arguments() {
+    match |cli_io|::collect_all_arguments() {
         |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
             |cli_io|::argument_table_close(move table);
             |stderr_console|::ErrorConsole::write_line("failed reading process arguments");
@@ -153,7 +155,7 @@ machine main()
             let validated: ReplayOptions = validate_replay_options(move parsed);
             blocks? dispatch(move validated)
         }
-    }
+    };
 
     machine validate_replay_options(
         options: ReplayOptions
@@ -161,7 +163,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition options.show_help || !options.valid {
+        let outcome: ReplayOptions = match options.show_help || !options.valid {
             true -> move options,
             false ->
                 match options.positional_count == 1u64 {
@@ -172,7 +174,8 @@ machine main()
                             false -> move options
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_loop(
@@ -188,27 +191,61 @@ machine main()
         terminates by arg_count - index {
         transition index == arg_count {
             true -> move options,
-            false -> {
+            false -> parse_loop_finish(table, arg_count, index, move options)
+        }
+
+        machine parse_loop_finish(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, options: ReplayOptions) -> ReplayOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                 let scratch: |buffer_lib|::ByteBuffer = open_text("");
-                match |cli_io|::argument_table_copy_at(table, index, move scratch) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index, move scratch);
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> parse_loop_step_2(arg_count, index, move options, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> parse_loop_step_3(table, arg_count, index, move options, move flag_buffer)
+                }
+
+                machine parse_loop_step_2(arg_count: u64, index: u64, options: ReplayOptions, kept: |buffer_lib|::ByteBuffer) -> ReplayOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                         |buffer_lib|::buffer_close(move kept);
                         fail_parse(move options, "failed reading CLI argument")
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                    }
+
+                machine parse_loop_step_3(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, options: ReplayOptions, flag_buffer: |buffer_lib|::ByteBuffer) -> ReplayOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                         let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
                         let flag_len: u64 = flag_buffer.length;
                         transition flag_len <= flag_storage.length {
-                            false -> {
-                                |buffer_lib|::buffer_close(move flag_buffer);
-                                fail_parse(move options, "corrupt CLI flag slice")
-                            },
+                            false -> parse_loop_step_4(arg_count, index, move options, move flag_buffer, flag_len, flag_storage),
                             true -> handle_flag(table, arg_count, index, move flag_buffer, move options)
                         }
+
+                        machine parse_loop_step_4(arg_count: u64, index: u64, options: ReplayOptions, flag_buffer: |buffer_lib|::ByteBuffer, flag_len: u64, flag_storage: @[u8]) -> ReplayOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count
+                            requires flag_len > flag_storage.length {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                fail_parse(move options, "corrupt CLI flag slice")
+                            }
                     }
-                }
             }
-        }
     }
 
     machine handle_flag(
@@ -226,64 +263,212 @@ machine main()
         let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
         let flag_len: u64 = flag_buffer.length;
         transition flag_len <= flag_storage.length {
-            false -> {
+            false -> handle_flag_finish(arg_count, index, move flag_buffer, move options, flag_len, flag_storage),
+            true -> handle_flag_finish_2(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage)
+        }
+
+        machine handle_flag_finish(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len > flag_storage.length {
                 |buffer_lib|::buffer_close(move flag_buffer);
                 fail_parse(move options, "corrupt flag slice")
-            },
-            true -> {
+            }
+
+        machine handle_flag_finish_2(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length {
                 let flag: @[u8] = @flag_storage[0..flag_len];
                 let is_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
                 let is_verify_only: bool8 = |buffer_lib|::bytes_equal(flag, "--verify-only");
                 let is_tgr: bool8 = |buffer_lib|::bytes_equal(flag, "--test-group-requests");
                 let is_reach: bool8 = |buffer_lib|::bytes_equal(flag, "--dependency-reach");
                 transition is_help {
-                    true -> {
+                    true -> handle_flag_step_2(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help),
+                    false ->
+                        handle_flag_step_3(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_reach, is_tgr, is_verify_only, is_help, flag)
+                }
+
+                machine handle_flag_step_2(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires is_help {
                         |buffer_lib|::buffer_close(move flag_buffer);
                         set_help(move options)
-                    },
-                    false ->
-                        match is_verify_only || is_tgr || is_reach {
-                            true -> {
+                    }
+
+                machine handle_flag_step_3(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_reach: bool8, is_tgr: bool8, is_verify_only: bool8, is_help: bool8, flag: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help) { transition is_verify_only || is_tgr || is_reach {
+                            true -> handle_flag_step_4(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_reach, is_tgr, is_verify_only, is_help),
+                            false -> handle_flag_step_5(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag)
+                        }
+
+                    machine handle_flag_step_4(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_reach: bool8, is_tgr: bool8, is_verify_only: bool8, is_help: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help) {
                                 let updated: ReplayOptions = apply_bool_flag(move options, is_verify_only, is_tgr, is_reach);
                                 |buffer_lib|::buffer_close(move flag_buffer);
                                 parse_loop(table, arg_count, index + 1u64, move updated)
-                            },
-                            false -> {
+                            }
+
+                    machine handle_flag_step_5(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help) {
                                 let is_flag: bool8 = flag.length > 0u64 && flag[0] == 45u8;
                                 transition is_flag {
-                                    false -> {
+                                    false -> handle_flag_step_6(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag, is_flag),
+                                    true -> handle_flag_step_7(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag, is_flag)
+                                }
+
+                                machine handle_flag_step_6(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8], is_flag: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires !(is_flag) {
                                         let updated: ReplayOptions = apply_positional(move options, flag);
                                         |buffer_lib|::buffer_close(move flag_buffer);
-                                        match updated.valid {
+                                        transition updated.valid {
                                             false -> move updated,
                                             true -> parse_loop(table, arg_count, index + 1u64, move updated)
                                         }
-                                    },
-                                    true -> {
+                                    }
+
+                                machine handle_flag_step_7(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8], is_flag: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag {
                                         let has_value: bool8 = index + 1u64 < arg_count;
                                         transition has_value {
-                                            false -> {
+                                            false -> handle_flag_step_8(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, is_flag, has_value),
+                                            true -> handle_flag_step_9(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag, is_flag, has_value)
+                                        }
+
+                                        machine handle_flag_step_8(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, is_flag: bool8, has_value: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires !(has_value) {
                                                 |buffer_lib|::buffer_close(move flag_buffer);
                                                 fail_parse(move options, "unknown flag or missing required value")
-                                            },
-                                            true -> {
+                                            }
+
+                                        machine handle_flag_step_9(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires has_value {
                                                 let value_init: |buffer_lib|::ByteBuffer = open_text("");
-                                                match |cli_io|::argument_table_copy_at(table, index + 1u64, move value_init) {
-                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index + 1u64, move value_init);
+                                                transition selected_branch {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> handle_flag_step_10(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, is_flag, has_value, move kept),
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> handle_flag_step_11(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag, is_flag, has_value, move option_value_buffer)
+                                                }
+
+                                                machine handle_flag_step_10(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, is_flag: bool8, has_value: bool8, kept: |buffer_lib|::ByteBuffer) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires has_value {
                                                         |buffer_lib|::buffer_close(move kept);
                                                         |buffer_lib|::buffer_close(move flag_buffer);
                                                         fail_parse(move options, "failed reading option value")
-                                                    },
-                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                    }
+
+                                                machine handle_flag_step_11(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires has_value {
                                                         let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
                                                         let option_value_length: u64 = option_value_buffer.length;
                                                         transition option_value_length <= option_value_storage.length {
-                                                            false -> {
+                                                            false -> handle_flag_step_12(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, is_flag, has_value, move option_value_buffer, option_value_length, option_value_storage),
+                                                            true -> handle_flag_step_13(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help, flag, is_flag, has_value, move option_value_buffer, option_value_length, option_value_storage)
+                                                        }
+
+                                                        machine handle_flag_step_12(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer, option_value_length: u64, option_value_storage: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires has_value
+                                                            requires option_value_length > option_value_storage.length {
                                                                 |buffer_lib|::buffer_close(move option_value_buffer);
                                                                 |buffer_lib|::buffer_close(move flag_buffer);
                                                                 fail_parse(move options, "corrupt option value slice")
-                                                            },
-                                                            true -> {
+                                                            }
+
+                                                        machine handle_flag_step_13(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: ReplayOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer, option_value_length: u64, option_value_storage: @[u8]) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                                    requires is_flag
+                                            requires has_value
+                                                            requires option_value_length <= option_value_storage.length {
                                                                 let updated: ReplayOptions = apply_value(
                                                                     move options,
                                                                     flag,
@@ -291,23 +476,16 @@ machine main()
                                                                 );
                                                                 |buffer_lib|::buffer_close(move option_value_buffer);
                                                                 |buffer_lib|::buffer_close(move flag_buffer);
-                                                                match updated.valid {
+                                                                transition updated.valid {
                                                                     false -> move updated,
                                                                     true -> parse_loop(table, arg_count, index + 2u64, move updated)
                                                                 }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
-                            }
-                        }
-                }
+                            } }
             }
-        }
     }
 
     machine set_help(
@@ -427,7 +605,7 @@ machine main()
             prepare_commit,
             error_message
         } = move options;
-        transition positional_count {
+        let outcome: ReplayOptions = match positional_count {
             0u64 ->
                 ReplayOptions {
                     valid: valid,
@@ -488,7 +666,8 @@ machine main()
                     prepare_commit: move prepare_commit,
                     error_message: replace_text(move error_message, "unexpected extra positional argument")
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_parse(
@@ -565,7 +744,7 @@ machine main()
             prepare_commit,
             error_message
         } = move options;
-        transition |buffer_lib|::bytes_equal(flag, "--revision") {
+        let outcome: ReplayOptions = match |buffer_lib|::bytes_equal(flag, "--revision") {
             true ->
                 ReplayOptions {
                     valid: valid,
@@ -700,7 +879,8 @@ machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_replay_hosted_flag(
@@ -727,7 +907,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::bytes_equal(flag, "--plan-runner") {
+        let outcome: ReplayOptions = match |buffer_lib|::bytes_equal(flag, "--plan-runner") {
             true ->
                 ReplayOptions {
                     valid: valid,
@@ -837,7 +1017,8 @@ machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch(
@@ -848,7 +1029,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition options.show_help {
+        match options.show_help {
             true -> {
                 close_options(move options);
                 |console|::Console::write_line("usage: replay_hosted_build [--help] [--revision REV] [--repo-root PATH] [--target PKG] [--epsilon EXE] [--extract-dir DIR] [--verify-only] | [REVISION OUTPUT_DIR --plan-runner EXE [--reader EXE] [--omega PATH] [--test-group-requests] [--dependency-reach] [--prepare-selected-constructor COMMIT]]");
@@ -863,7 +1044,7 @@ machine main()
                     },
                     true -> blocks? execute_replay(move options)
                 }
-        }
+        };
     }
 
     machine execute_replay(
@@ -877,7 +1058,7 @@ machine main()
         let root_init: |buffer_lib|::ByteBuffer = open_text("");
         let explicit_root_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_root_len: u64 = options.repo_root.length;
-        transition explicit_root_len <= explicit_root_storage.length {
+        match explicit_root_len <= explicit_root_storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move root_init);
                 close_options(move options);
@@ -889,7 +1070,7 @@ machine main()
                     blocks? |cli_io|::resolve_repo_root_buffer(@explicit_root_storage[0..explicit_root_len], move root_init),
                     move options
                 )
-        }
+        };
     }
 
     machine finish_replay_with_root(
@@ -914,7 +1095,7 @@ machine main()
                 close_options(move options);
                 |process_exit|::ProcessExit::exit_process(exit_code)
             }
-        }
+        };
     }
 
     machine run_against_repo(
@@ -940,7 +1121,7 @@ machine main()
             && options.epsilon_path.length <= eps_storage.length && options.extract_dir.length <= ext_storage.length && options.output_dir.length <= out_storage.length
             && options.plan_runner_path.length <= runner_storage.length && options.reader_path.length <= reader_storage.length && options.omega_tool_path.length <= omega_storage.length
             && options.prepare_commit.length <= prep_storage.length;
-        transition bounds_ok {
+        let outcome: i32 = match bounds_ok {
             false -> 1i32,
             true -> {
                 let root_slice: @[u8] = @root_storage[0..root_buffer.length];
@@ -961,7 +1142,7 @@ machine main()
                     |git_ops|::BytesOutcome::Ok { bytes as resolved_rev_buffer } -> {
                         let resolved_storage: @[u8] = |pages|::as_slice::<u8>(@resolved_rev_buffer.run);
                         let resolved_len: u64 = resolved_rev_buffer.length;
-                        transition resolved_len <= resolved_storage.length {
+                        match resolved_len <= resolved_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move resolved_rev_buffer);
                                 1i32
@@ -989,7 +1170,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_pinned(
@@ -1020,7 +1202,7 @@ machine main()
                 blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, ext_slice, @subpaths[..])
             }
         };
-        transition extract_ok {
+        let outcome: i32 = match extract_ok {
             false -> {
                 |stderr_console|::ErrorConsole::write_line("failed extracting historical git archive into --extract-dir");
                 1i32
@@ -1041,7 +1223,7 @@ machine main()
                             |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
                                 let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
                                 let imp_len: u64 = imports_buffer.length;
-                                transition imp_len <= imp_storage.length {
+                                match imp_len <= imp_storage.length {
                                     false -> {
                                         |buffer_lib|::buffer_close(move imports_buffer);
                                         |hosted_graph|::hosted_graph_close(move historical_graph);
@@ -1072,7 +1254,8 @@ machine main()
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_capture_verify_observe(
@@ -1096,7 +1279,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |capture_lib|::capture_deployment_packet(
+        let outcome: i32 = match blocks? |capture_lib|::capture_deployment_packet(
                 root_slice,
                 pinned_rev,
                 historical_graph,
@@ -1117,7 +1300,7 @@ machine main()
                 |buffer_lib|::buffer_close(move unused_detail);
                 let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
                 let pkt_len: u64 = packet.length;
-                transition pkt_len <= pkt_storage.length {
+                match pkt_len <= pkt_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move packet);
                         1i32
@@ -1145,7 +1328,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_and_maybe_run(
@@ -1180,7 +1364,7 @@ machine main()
             historical_graph
         );
         let |verify_lib|::VerifyOutcome { passed as verify_passed, detail as verify_detail } = move verify_res;
-        transition verify_passed {
+        let outcome: i32 = match verify_passed {
             false -> {
                 |cli_io|::stderr_write_buffer_line(@verify_detail);
                 |buffer_lib|::buffer_close(move verify_detail);
@@ -1192,7 +1376,7 @@ machine main()
                     false -> true,
                     true -> blocks? check_reader_drw2(reader_slice, pkt_slice)
                 };
-                transition reader_ok {
+                match reader_ok {
                     false -> {
                         |stderr_console|::ErrorConsole::write_line("--reader refused selected deployment packet");
                         1i32
@@ -1234,7 +1418,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_reader_drw2(
@@ -1274,12 +1459,13 @@ machine main()
         let obs: |capture_lib|::ReplayObservationOutcome = blocks? |capture_lib|::observe_epsilon_binary(eps_slice, pkt_slice, 120u64);
         let passed: bool8 = obs.ok;
         |capture_lib|::replay_observation_close(move obs);
-        match passed {
+        let outcome: i32 = match passed {
             true -> 0i32,
             false -> {
                 |stderr_console|::ErrorConsole::write_line("epsilon replay observation failed");
                 1i32
             }
-        }
+        };
+        outcome
     }
 }

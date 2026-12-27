@@ -70,7 +70,7 @@ public machine evaluate_file_replace(
     actual_present: bool8,
     content_match: FileContentMatch
 ) -> ReplaceAction {
-    match content_match {
+    let outcome: ReplaceAction = match content_match {
         FileContentMatch::MatchesAfter -> ReplaceAction::AlreadyUpdated,
         FileContentMatch::ThirdPartyEdit -> ReplaceAction::ConcurrentEdit,
         FileContentMatch::MatchesBefore ->
@@ -78,13 +78,14 @@ public machine evaluate_file_replace(
                 true -> ReplaceAction::ReplaceExisting,
                 false -> ReplaceAction::WriteNew
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_expect_either(
     content_match: FileContentMatch
 ) -> bool8 {
-    match content_match {
+    transition content_match {
         FileContentMatch::MatchesBefore -> true,
         FileContentMatch::MatchesAfter -> true,
         FileContentMatch::ThirdPartyEdit -> false
@@ -96,7 +97,7 @@ public machine evaluate_apply_preconditions(
     build_match: FileContentMatch,
     lock_match: FileContentMatch
 ) -> ApplyPreconditionStatus {
-    match evaluate_expect_either(build_match) {
+    let outcome: ApplyPreconditionStatus = match evaluate_expect_either(build_match) {
         false -> ApplyPreconditionStatus::BuildConcurrentEdit,
         true ->
             match evaluate_expect_either(lock_match) {
@@ -115,7 +116,8 @@ public machine evaluate_apply_preconditions(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_read_files_state(
@@ -123,14 +125,15 @@ public machine evaluate_read_files_state(
     has_lock: bool8,
     has_build: bool8
 ) -> ReadFilesStatus {
-    match has_pending_journal {
+    let outcome: ReadFilesStatus = match has_pending_journal {
         true -> ReadFilesStatus::RecoveryRequired,
         false ->
             match has_lock && !has_build {
                 true -> ReadFilesStatus::MissingBuildForLock,
                 false -> ReadFilesStatus::Valid
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_publish_preconditions(
@@ -140,7 +143,7 @@ public machine evaluate_publish_preconditions(
     proposal_present: bool8,
     proposal_digest_matches: bool8
 ) -> PublishPreconditionStatus {
-    match has_pending_journal {
+    let outcome: PublishPreconditionStatus = match has_pending_journal {
         true -> PublishPreconditionStatus::RecoveryRequired,
         false ->
             match build_matches_before {
@@ -155,7 +158,8 @@ public machine evaluate_publish_preconditions(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine wraps_journal_write_as_pending(
@@ -167,7 +171,7 @@ public machine wraps_journal_write_as_pending(
 public machine next_publication_step(
     step: PublicationStep
 ) -> PublicationStep {
-    match step {
+    transition step {
         PublicationStep::IntentRecorded -> PublicationStep::BuildReplaced,
         PublicationStep::BuildReplaced -> PublicationStep::LockReplaced,
         PublicationStep::LockReplaced -> PublicationStep::LockReplaced
@@ -177,7 +181,7 @@ public machine next_publication_step(
 public machine select_inspection_mode(
     state_dir_exists: bool8
 ) -> ProjectInspectionMode {
-    match state_dir_exists {
+    transition state_dir_exists {
         true -> ProjectInspectionMode::Locked,
         false -> ProjectInspectionMode::ReadOnly
     }
@@ -187,20 +191,21 @@ public machine evaluate_read_only_verify(
     same_directory: bool8,
     state_dir_appeared: bool8
 ) -> ReadOnlyVerifyStatus {
-    match same_directory {
+    let outcome: ReadOnlyVerifyStatus = match same_directory {
         false -> ReadOnlyVerifyStatus::DirectoryChanged,
         true ->
             match state_dir_appeared {
                 true -> ReadOnlyVerifyStatus::StateDirectoryAppeared,
                 false -> ReadOnlyVerifyStatus::Valid
             }
-    }
+    };
+    outcome
 }
 
 public machine package_change_error_has_source(
     kind: PackageChangeErrorKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         PackageChangeErrorKind::CompilerIdentity -> false,
         PackageChangeErrorKind::RejectedChanges -> false,
         PackageChangeErrorKind::Compilation -> true,

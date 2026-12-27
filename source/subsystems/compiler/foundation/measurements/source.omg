@@ -29,7 +29,8 @@ public const STAGE_COUNT: u16 = STAGE_EMIT_TARGET;
 machine stage_label(
     stage_id: u16
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         stage_id == STAGE_CHECKED_TARGET_PREPARATION -> "native preparation: PublishedTargetPrograms -> NativePrograms",
         stage_id == STAGE_LOAD_FILES -> "Source acquisition: SourcePaths -> SourceFiles",
@@ -89,13 +90,26 @@ public machine stage_write_label(
     ) -> u64
         requires start <= out.length, label.length <= out.length - start, index <= label.length
         reaches none
-        terminates by label.length - index {
+        terminates by label.length - index
+    {
         transition index < label.length {
             false -> start + index,
-            true -> {
-                out[start + index] = label[index];
-                write(label, out, start, index + 1u64)
-            }
+            true -> write_advance(label, out, start, index)
+        }
+
+        machine write_advance(
+            label: @[u8],
+            out: @mutable [u8],
+            start: u64,
+            index: u64
+        ) -> u64
+            requires start <= out.length, label.length <= out.length - start, index <= label.length
+            reaches none
+            terminates by label.length - index
+            requires index < label.length
+        {
+            out[start + index] = label[index];
+            write(label, out, start, index + 1u64)
         }
     }
 }
@@ -120,7 +134,8 @@ public machine stage_matches_label(
     ) -> bool8
         requires start <= buffer.length, label.length <= buffer.length - start, index <= label.length
         reaches none
-        terminates by label.length - index {
+        terminates by label.length - index
+    {
         transition {
             index == label.length -> true,
             label[index] != buffer[start + index] -> false,

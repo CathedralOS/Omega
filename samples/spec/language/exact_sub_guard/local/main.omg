@@ -34,10 +34,10 @@ machine check_subtraction(
 )
     crashes? Trap {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    transition walk(4) == 2 && walk(1) == 1 {
+    match walk(4) == 2 && walk(1) == 1 {
         true -> pass(main),
         _ -> fail(main)
-    }
+    };
 
     machine pass(
         main: @mutable Main

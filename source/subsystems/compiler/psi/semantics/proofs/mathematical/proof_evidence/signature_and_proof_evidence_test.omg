@@ -22,8 +22,9 @@ machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -37,14 +38,15 @@ machine fill_u32_const(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
             fill_u32_const(buffer, value, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_fst_chain_300(
@@ -52,8 +54,9 @@ machine fill_fst_chain_300(
     index: u64
 )
     requires terms.length == 300u64 && index >= 2u64 && index <= 300u64
-    terminates by 300u64 - index {
-    transition index < 300u64 {
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
         true -> {
             let prev: u32 = match index == 2u64 {
                 true -> 0u32,
@@ -70,12 +73,13 @@ machine fill_fst_chain_300(
             fill_fst_chain_300(terms, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_evidence_context_and_signature_prefix_storage()
     satisfies ProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable summary_storage: [|tw|::TermSummary; 128];
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable reduction_args: [u32; 0];
@@ -379,7 +383,8 @@ public machine test_evidence_context_and_signature_prefix_storage()
 
 public machine test_terms_and_declarations_share_one_closure()
     satisfies ProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|tw|::TermNode; 4];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 0, .. };

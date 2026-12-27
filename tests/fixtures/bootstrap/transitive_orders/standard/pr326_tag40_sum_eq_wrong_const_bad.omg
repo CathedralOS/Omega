@@ -24,8 +24,9 @@ machine write_eight_bad(
 public machine main(
 ) -> u8 {
     mutable buf: [u8; 16];
-    match write_eight_bad(@mutable buf[..], 4u64, 1u8, 2u8) == 13u64 {
+    let outcome: u8 = match write_eight_bad(@mutable buf[..], 4u64, 1u8, 2u8) == 13u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

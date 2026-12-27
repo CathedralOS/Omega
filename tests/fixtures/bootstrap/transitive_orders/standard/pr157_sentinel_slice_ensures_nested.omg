@@ -6,24 +6,67 @@ machine find_unique(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u6
     terminates by xs.length - idx
 {
     transition idx < xs.length {
-        true -> {
+        true -> find_unique_advance(xs, target, idx, hits, first_slot),
+        false -> find_unique_finish(xs, idx, hits, first_slot)
+    }
+
+    machine find_unique_advance(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx < xs.length {
             transition xs[idx] == target {
-                true -> {
-                    transition hits == 0u64 {
-                        true -> { find_unique(xs, target, idx + 1u64, 1u64, idx) },
-                        false -> { NONE_SLOT }
-                    }
-                },
-                false -> { find_unique(xs, target, idx + 1u64, hits, first_slot) }
+                true -> find_unique_step_2(xs, target, idx, hits, first_slot),
+                false -> find_unique_step_3(xs, target, idx, hits, first_slot)
             }
-        },
-        false -> {
-            transition hits == 1u64 {
+
+            machine find_unique_step_2(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx < xs.length
+                requires xs[idx] == target {
+                    transition hits == 0u64 {
+                        true -> find_unique_step_4(xs, target, idx, hits, first_slot),
+                        false -> find_unique_step_5(xs, target, idx, hits, first_slot)
+                    }
+
+                    machine find_unique_step_4(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx < xs.length
+                requires xs[idx] == target
+                        requires hits == 0u64 { find_unique(xs, target, idx + 1u64, 1u64, idx) }
+
+                    machine find_unique_step_5(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx < xs.length
+                requires xs[idx] == target
+                        requires hits > 0u64 { NONE_SLOT }
+                }
+
+            machine find_unique_step_3(xs: @[u64], target: u64, idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx < xs.length
+                requires xs[idx] != target { find_unique(xs, target, idx + 1u64, hits, first_slot) }
+        }
+
+    machine find_unique_finish(xs: @[u64], idx: u64, hits: u64, first_slot: u64) -> u64
+    requires idx <= xs.length && (hits == 0u64 || first_slot < xs.length)
+    ensures result == NONE_SLOT || result < xs.length
+    terminates by xs.length - idx
+        requires idx >= xs.length {
+            let outcome: u64 = match hits == 1u64 {
                 true -> { first_slot },
                 false -> { NONE_SLOT }
-            }
+            };
+            outcome
         }
-    }
 }
 
 machine lookup_value(xs: @[u64], target: u64) -> u64 {
@@ -36,5 +79,5 @@ machine lookup_value(xs: @[u64], target: u64) -> u64 {
 
 public machine main() -> u8 {
     let xs: [u64; 3] = [7u64, 42u64, 9u64];
-    match lookup_value(@xs[0..3], 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match lookup_value(@xs[0..3], 42u64) == 42u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

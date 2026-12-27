@@ -31,21 +31,23 @@ machine snapshot<const File: ProcIo>(
     entries: @mutable [|listing|::ProcessEntry],
     names: @mutable [u8]
 ) -> |listing|::ProcessListResult
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     let root: [u8; 16] = [47, 112, 114, 111, 99, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     // Open /proc relative to AT_FDCWD. All opens are read-only and close-on-exec.
     let descriptor: i32 = File::open(-100, @root);
-    transition descriptor < 0 {
+    let selected_outcome: |listing|::ProcessListResult = match descriptor < 0 {
         true -> failure(descriptor as i64),
         false -> {
             let outcome: |listing|::ProcessListResult = pages::<File>(descriptor, entries, names, 0, 0, 4294967296);
             let closed: i32 = File::close(descriptor);
-            transition closed < 0 {
+            match closed < 0 {
                 true -> failure(closed as i64),
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine failure(
@@ -68,21 +70,35 @@ machine pages<const File: ProcIo>(
     remaining: u64
 ) -> |listing|::ProcessListResult
     reaches |listing|::ProcessListHost
-    terminates by remaining {
+    terminates by remaining
+{
     mutable buffer: [u8; 1024];
     let size: i64 = File::next(directory, @mutable buffer[..]);
-    transition {
-        size == 0 -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
+    let prefix: |rows|::Prefix = match {
+        size == 0 -> |rows|::Prefix::Stop {
+                result: |listing|::ProcessListResult::Complete { count: count, bytes: used }
+            },
         size > 0 && size <= 1024 && remaining > 0 -> {
             let length: u64 = size as u64;
-            let prefix: |rows|::Prefix = collect::<File>(directory, @buffer[..length], entries, names, count, used, 0, length);
-            transition prefix {
-                |rows|::Prefix::More { count as next_count, used as next_used } ->
-                    pages::<File>(directory, entries, names, next_count, next_used, remaining - 1),
-                |rows|::Prefix::Stop { result } -> result
-            }
+            collect::<File>(directory, @buffer[..length], entries, names, count, used, 0, length)
         },
-        _ -> failure(size)
+        _ -> |rows|::Prefix::Stop { result: failure(size) }
+    };
+    mutable next_count: u64 = count;
+    mutable next_used: u64 = used;
+    mutable advance: bool8 = false;
+    let outcome: |listing|::ProcessListResult = match prefix {
+        |rows|::Prefix::More { count as rows, used as bytes_used } -> {
+            next_count = rows;
+            next_used = bytes_used;
+            advance = true;
+            |listing|::ProcessListResult::Complete { count: rows, bytes: bytes_used }
+        },
+        |rows|::Prefix::Stop { result } -> result
+    };
+    transition remaining > 0 && advance {
+        true -> pages::<File>(directory, entries, names, next_count, next_used, remaining - 1),
+        false -> outcome
     }
 }
 
@@ -97,23 +113,24 @@ machine collect<const File: ProcIo>(
     remaining: u64
 ) -> |rows|::Prefix
     reaches |listing|::ProcessListHost
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    mutable following: u64 = 0;
+    let prefix: |rows|::Prefix = match {
         offset == buffer.length -> |rows|::Prefix::More { count: count, used: used },
         offset < buffer.length && remaining > 0 -> {
             let row: |records|::DirectoryRecord = |records|::directory_record(buffer, offset, 18, 19);
-            transition row {
+            match row {
                 |records|::DirectoryRecord::Malformed -> |rows|::Prefix::Stop { result: failure(0) },
-                |records|::DirectoryRecord::Dot { next } -> collect::<File>(directory, buffer, entries, names, count, used, next, remaining - 1),
+                |records|::DirectoryRecord::Dot { next } -> {
+                    following = next;
+                    |rows|::Prefix::More { count: count, used: used }
+                },
                 |records|::DirectoryRecord::Child { next, name_start, name_length,.. } -> {
-                    transition name_start <= 1024 && name_length <= 1024 && name_start + name_length <= buffer.length {
+                    match name_start <= 1024 && name_length <= 1024 && name_start + name_length <= buffer.length {
                         true -> {
-                            let child: |rows|::Prefix = inspect::<File>(directory, @buffer[name_start..name_start + name_length], entries, names, count, used);
-                            transition child {
-                                |rows|::Prefix::More { count as rows, used as bytes_used } ->
-                                    collect::<File>(directory, buffer, entries, names, rows, bytes_used, next, remaining - 1),
-                                |rows|::Prefix::Stop { result } -> |rows|::Prefix::Stop { result: result }
-                            }
+                            following = next;
+                            inspect::<File>(directory, @buffer[name_start..name_start + name_length], entries, names, count, used)
                         },
                         false -> |rows|::Prefix::Stop { result: failure(0) }
                     }
@@ -121,6 +138,20 @@ machine collect<const File: ProcIo>(
             }
         },
         _ -> |rows|::Prefix::Stop { result: failure(0) }
+    };
+    mutable next_count: u64 = count;
+    mutable next_used: u64 = used;
+    let more: bool8 = match prefix {
+        |rows|::Prefix::More { count as rows, used as bytes_used } -> {
+            next_count = rows;
+            next_used = bytes_used;
+            true
+        },
+        |rows|::Prefix::Stop { .. } -> false
+    };
+    transition offset < buffer.length && remaining > 0 && more {
+        true -> collect::<File>(directory, buffer, entries, names, next_count, next_used, following, remaining - 1),
+        false -> prefix
     }
 }
 
@@ -133,8 +164,13 @@ machine process_id(
     value: u64
 ) -> u32
     requires index <= child.length
-    terminates by child.length - index {
-    transition {
+    terminates by child.length - index
+{
+    let digit: u8 = match index < child.length && index < 10 && value <= 429496729 {
+        true -> child[index],
+        false -> 0
+    };
+    let result: u32 = match {
         index == child.length && index <= 10 && value <= 4294967295 -> {
             path[index] = 47;
             path[index + 1] = 99;
@@ -144,17 +180,15 @@ machine process_id(
             path[index + 5] = 0;
             value as u32
         },
-        index < child.length && index < 10 && value <= 429496729 -> {
-            let digit: u8 = child[index];
-            transition digit >= 48 && digit <= 57 {
-                true -> {
-                    path[index] = digit;
-                    process_id(child, path, index + 1, value * 10 + ((digit - 48) as u64))
-                },
-                false -> 0
-            }
+        index < 10 && digit >= 48 && digit <= 57 -> {
+            path[index] = digit;
+            0
         },
         _ -> 0
+    };
+    transition index < child.length && digit >= 48 && digit <= 57 && value <= 429496729 {
+        true -> process_id(child, path, index + 1, value * 10 + ((digit - 48) as u64)),
+        false -> result
     }
 }
 
@@ -166,21 +200,23 @@ machine inspect<const File: ProcIo>(
     count: u64,
     used: u64
 ) -> |rows|::Prefix
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     mutable path: [u8; 16];
     let id: u32 = process_id(child, @mutable path, 0, 0);
-    transition {
+    let outcome: |rows|::Prefix = match {
         id == 0 -> |rows|::Prefix::More { count: count, used: used },
         count >= entries.length -> |rows|::full(count, used),
         _ -> {
             let descriptor: i32 = File::open(directory, @path);
-            transition {
+            match {
                 descriptor == -2 || descriptor == -3 -> |rows|::Prefix::More { count: count, used: used },
                 descriptor < 0 -> |rows|::Prefix::Stop { result: failure(descriptor as i64) },
                 _ -> read_name::<File>(descriptor, id, entries, names, count, used)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_name<const File: ProcIo>(
@@ -191,16 +227,17 @@ machine read_name<const File: ProcIo>(
     count: u64,
     used: u64
 ) -> |rows|::Prefix
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     mutable raw: [u8; 256];
     let received: i64 = File::read(descriptor, @mutable raw[..]);
     let closed: i32 = File::close(descriptor);
-    transition {
+    let outcome: |rows|::Prefix = match {
         closed < 0 -> |rows|::Prefix::Stop { result: failure(closed as i64) },
         received == -2 || received == -3 -> |rows|::Prefix::More { count: count, used: used },
         received > 0 && received < 256 -> {
             let size: u64 = received as u64;
-            transition size > 0 && size < raw.length && raw[size - 1] == 10 {
+            match size > 0 && size < raw.length && raw[size - 1] == 10 {
                 true -> {
                     let length: u64 = size - 1;
                     |rows|::publish(id, @raw[..length], entries, names, count, used)
@@ -209,5 +246,6 @@ machine read_name<const File: ProcIo>(
             }
         },
         _ -> |rows|::Prefix::Stop { result: failure(received) }
-    }
+    };
+    outcome
 }

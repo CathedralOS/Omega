@@ -24,14 +24,15 @@ public machine resolve(
 ) -> Result
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory + |process|::StandardError
     blocks?
-    terminates? {
+    terminates?
+{
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, storage);
-    transition blocks? |catalog|::admit(inventory, prepared, storage, |catalog|::Mode::Build) {
+    let outcome: Result = match blocks? |catalog|::admit(inventory, prepared, storage, |catalog|::Mode::Build) {
         |catalog|::Admission::Refused -> Result::Refused,
         |catalog|::Admission::Selected { entry } -> {
-            transition entry {
+            match entry {
                 |staged|::Preparation::Ready { root_end, name_start, end } -> Result::Ready { root_end: root_end, name_start: name_start, end: end },
                 _ -> {
                     |diagnostics|::report_preparation(entry, path, @storage[..], verbose);
@@ -39,5 +40,6 @@ public machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }

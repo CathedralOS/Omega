@@ -6,23 +6,31 @@ machine bytes_eq(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool8
     terminates by lit.length - idx
 {
     transition idx < lit.length {
-        true -> match data[off + idx] == lit[idx] {
-            true -> bytes_eq(data, off, lit, idx + 1u64),
-            _ -> false
-        },
+        true -> bytes_eq_advance(data, off, lit, idx),
         _ -> true
     }
+
+    machine bytes_eq_advance(data: @[u8], off: u64, lit: @[u8], idx: u64) -> bool8
+    requires off <= data.length
+    requires lit.length <= data.length - off
+    requires idx <= lit.length
+    terminates by lit.length - idx
+        requires idx < lit.length { transition data[off + idx] == lit[idx] {
+            true -> bytes_eq(data, off, lit, idx + 1u64),
+            _ -> false
+        } }
 }
 
 machine bad_suffix(path: @[u8]) -> bool8 {
     let suffix: [u8; 8] = [47u8, 109u8, 111u8, 100u8, 46u8, 111u8, 109u8, 103u8];
-    match path.length < 16u64 {
+    let outcome: bool8 = match path.length < 16u64 {
         true -> false,
         false -> {
             let ns_end: u64 = path.length - 8u64;
             bytes_eq(path, ns_end + 1u64, @suffix[0u64..8u64], 0u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

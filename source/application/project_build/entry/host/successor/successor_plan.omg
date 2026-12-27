@@ -24,10 +24,10 @@ machine completed(
     host: @|requests|::Host,
     result: |receiver|::Invocation
 ) -> bool8 {
-    transition result {
+    let outcome: bool8 = match result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination,.. } -> {
             let owner: |tickets|::Owner = host.roots.owner;
-            transition {
+            match {
                 !(destination in |product|::Destination::Successor) || receiver_type == 0 || root_id == 0 -> false,
                 host.receiver_type != receiver_type || host.registrations.owner.activation_id == 0 -> false,
                 !host.roots.returned -> owner.invocation == 0 && !host.roots.active && host.roots.count == 0,
@@ -36,7 +36,8 @@ machine completed(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine prepare(
@@ -54,7 +55,8 @@ public machine prepare(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |planner|::manifest_init(manifest);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     manifest.free_build_machine_count = roots.free_build_machine_count;
@@ -76,10 +78,10 @@ public machine prepare(
         }
     };
     |planner|::plan_build_manifest(manifest, manifest_buffers, path, target, request, plan, plan_buffers);
-    transition joined {
+    let outcome: Result = match joined {
         |children|::Result::InvalidReturn -> Result::InvalidReturn,
         |children|::Result::Checked { count } -> {
-            transition plan.status == |planner|::PLAN_OK {
+            match plan.status == |planner|::PLAN_OK {
                 true -> Result::Ready { count: count },
                 false -> {
                     |children|::reset(work);
@@ -88,5 +90,6 @@ public machine prepare(
             }
         },
         _ -> Result::Children { reason: joined }
-    }
+    };
+    outcome
 }

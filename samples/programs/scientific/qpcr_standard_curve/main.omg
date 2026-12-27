@@ -76,7 +76,7 @@ machine main(
         terminates? {
         let count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(standards);
         let unknown_count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(unknowns);
-        transition |float_operations|::F64::from_i32(count as - |numeric_policy|::Saturating as i32) == standards && |float_operations|::F64::from_i32(unknown_count as - |numeric_policy|::Saturating as i32) == unknowns {
+        match |float_operations|::F64::from_i32(count as - |numeric_policy|::Saturating as i32) == standards && |float_operations|::F64::from_i32(unknown_count as - |numeric_policy|::Saturating as i32) == unknowns {
             true ->
                 blocks? configure(
                     application,
@@ -84,7 +84,7 @@ machine main(
                     unknown_count as - |numeric_policy|::Saturating as i32 + |numeric_policy|::Wrapping
                 ),
             _ -> invalid(application)
-        }
+        };
     }
 
     machine configure(
@@ -291,10 +291,10 @@ machine main(
         terminates? {
         application.slope = application.covariance / application.variance_x;
         application.intercept = application.mean_y - application.slope * application.mean_x;
-        transition |float_operations|::F64::is_finite(application.slope) && |float_operations|::F64::is_finite(application.intercept) && application.slope < 0.0 {
+        match |float_operations|::F64::is_finite(application.slope) && |float_operations|::F64::is_finite(application.intercept) && application.slope < 0.0 {
             true -> residual_start(application),
             _ -> numerical(application)
-        }
+        };
     }
 
     machine residual_start(
@@ -353,10 +353,10 @@ machine main(
     )
         terminates? {
         let argument: f64 = (0.0 - 2.3025850929940456840) / application.slope;
-        transition |float_operations|::F64::is_finite(argument) && argument <= 700.0 {
+        match |float_operations|::F64::is_finite(argument) && argument <= 700.0 {
             true -> efficiency(application, argument),
             _ -> numerical(application)
-        }
+        };
     }
 
     machine efficiency(
@@ -395,8 +395,9 @@ machine main(
         let upper: f64 = (cq - margin - application.intercept) / application.slope;
         let low_argument: f64 = lower * 2.3025850929940456840;
         let high_argument: f64 = upper * 2.3025850929940456840;
-        transition |float_operations|::F64::is_finite(low_argument) && |float_operations|::F64::is_finite(high_argument) && low_argument >= -700.0
-                && high_argument <= 700.0 {
+        let selected_branch: bool8 = |float_operations|::F64::is_finite(low_argument) && |float_operations|::F64::is_finite(high_argument) && low_argument >= -700.0
+                && high_argument <= 700.0;
+        transition selected_branch {
             true -> concentrations(application, central, lower, upper),
             _ -> numerical(application)
         }

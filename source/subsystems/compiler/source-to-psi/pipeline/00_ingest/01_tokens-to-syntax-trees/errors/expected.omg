@@ -1,4 +1,5 @@
 // Source-backed ParseError. Keep the spelling in the input until rendering.
+use source-syntax/dispatch.omg as dispatch_rules;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/relation_families.omg as families;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
@@ -141,6 +142,7 @@ public data Reason [copy] {
     case BlockStatement;
     case Assembly(issue: |assembly|::Issue);
     case Dispatch(error: |blocks|::Issue);
+    case DispatchRule(kind: |dispatch_rules|::Kind);
     case RetiredTrap;
     case RetiredRelax;
     case RetiredSpawn;
@@ -214,7 +216,7 @@ public machine fact_result(
     start: |input|::ParserCursor,
     result: |facts|::Result
 ) -> FactResult {
-    match result {
+    let outcome: FactResult = match result {
         |facts|::Result::Parsed { rest } -> FactResult::Parsed { rest: rest },
         |facts|::Result::Expected { site, code } -> FactResult::Refused { error: token(stream, site, code) },
         |facts|::Result::Expression { error, site } -> FactResult::Refused { error: expression_error(stream, site, error) },
@@ -231,7 +233,8 @@ public machine fact_result(
                 error: machine_clause(|clauses|::Issue::MissingFactTerminator, |input|::expected_one_of_here(stream, start, 0u8).source_span)
             },
         _ -> FactResult::Incomplete
-    }
+    };
+    outcome
 }
 
 public machine annotation_error(
@@ -253,7 +256,7 @@ public machine generic_error(
     cursor: |input|::ParserCursor,
     error: |generics|::Error
 ) -> ParseError {
-    match error {
+    transition error {
         |generics|::Error::Identifier { refusal } -> identifier(refusal),
         |generics|::Error::Annotation { issue } -> annotation_error(stream, cursor, issue),
         |generics|::Error::Type { issue } -> type_error(stream, cursor, issue),
@@ -310,7 +313,7 @@ public machine expression_error(
     cursor: |input|::ParserCursor,
     issue: |expr_state|::ExpressionError
 ) -> ParseError {
-    transition issue {
+    let outcome: ParseError = match issue {
         |expr_state|::ExpressionError::PositionalPattern { status } ->
             here(stream, cursor, Reason::Pattern { issue: |fields|::positional_issue(stream, cursor, status) }),
         |expr_state|::ExpressionError::TupleArity { expected, actual } ->
@@ -341,7 +344,8 @@ public machine expression_error(
                 ..
             },
         _ -> here(stream, cursor, Reason::Expression { issue: issue })
-    }
+    };
+    outcome
 }
 
 public machine type_error(
@@ -349,7 +353,7 @@ public machine type_error(
     cursor: |input|::ParserCursor,
     problem: |refs|::TypeError
 ) -> ParseError {
-    match problem {
+    transition problem {
         |refs|::TypeError::Expected { code } -> token(stream, cursor, code),
         |refs|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
         _ -> here(stream, cursor, Reason::TypeReference { issue: problem })
@@ -478,15 +482,17 @@ machine operator_choices(
 ) -> u64
     requires used <= out.length, index <= |semantics|::OP_COUNT
     ensures result <= out.length
-    terminates by |semantics|::OP_COUNT - index {
-    transition index == |semantics|::OP_COUNT {
+    terminates by |semantics|::OP_COUNT - index
+{
+    let outcome: u64 = match index == |semantics|::OP_COUNT {
         true -> used,
         false -> {
             let space: u64 = |src|::append_bytes(out, used, " ");
             let next: u64 = |src|::append_bytes(out, space, |semantics|::operator_symbol(index as u8));
             operator_choices(out, next, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine retired_operator(
@@ -610,7 +616,7 @@ public machine import_error(
 machine expected_name(
     reason: Reason
 ) -> @[u8] {
-    match reason {
+    let outcome: @[u8] = match reason {
         Reason::Declaration ->
             "one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`",
         Reason::StableIdentity -> "stable identity",
@@ -641,13 +647,14 @@ machine expected_name(
             }
         },
         _ -> "token"
-    }
+    };
+    outcome
 }
 
 machine describe_token(
     token: |tokens|::TokenKind
 ) -> @[u8] {
-    transition token {
+    let outcome: @[u8] = match token {
         |tokens|::TokenKind::Identifier -> "identifier",
         |tokens|::TokenKind::Keyword { .. } -> "keyword",
         |tokens|::TokenKind::Punctuation { .. } -> "punctuation",
@@ -655,13 +662,14 @@ machine describe_token(
         |tokens|::TokenKind::NumericLiteral { .. } -> "numeric literal",
         |tokens|::TokenKind::Whitespace -> "whitespace",
         |tokens|::TokenKind::Comment { kind } -> {
-            transition kind {
+            match kind {
                 |tokens|::CommentKind::Line -> "line comment",
                 |tokens|::CommentKind::Block -> "block comment"
             }
         },
         |tokens|::TokenKind::Invalid -> "token"
-    }
+    };
+    outcome
 }
 
 machine append_expected(
@@ -670,8 +678,9 @@ machine append_expected(
     reason: Reason
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length {
-    transition reason {
+    ensures result <= out.length
+{
+    let outcome: u64 = match reason {
         Reason::Token { code } -> {
             let kind: |tokens|::TokenKind = |tokens|::compact_decode(code);
             let lexeme: @[u8] = match kind {
@@ -679,7 +688,7 @@ machine append_expected(
                 |tokens|::TokenKind::Keyword { keyword } -> |keywords|::keyword_lexeme(keyword),
                 _ -> ""
             };
-            transition lexeme.length == 0 {
+            match lexeme.length == 0 {
                 true -> |src|::append_bytes(out, used, describe_token(kind)),
                 false -> {
                     let opening: u64 = |src|::append_bytes(out, used, "`");
@@ -689,7 +698,8 @@ machine append_expected(
             }
         },
         _ -> |src|::append_bytes(out, used, expected_name(reason))
-    }
+    };
+    outcome
 }
 
 machine expected_token(
@@ -697,8 +707,9 @@ machine expected_token(
     error: ParseError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition {
+    ensures result <= out.length
+{
+    let outcome: u64 = match {
         error.found == |tokens|::TAG_INVALID && (error.reason in Reason::Assembly || error.reason in Reason::Declaration) -> {
             let prefix: u64 = |src|::append_bytes(out, 0, "expected ");
             let expected: u64 = append_expected(out, prefix, error.reason);
@@ -711,7 +722,7 @@ machine expected_token(
             let separator: u64 = |src|::append_bytes(out, expected, ", found ");
             let found: |tokens|::TokenKind = |tokens|::compact_decode(error.found);
             let description: u64 = |src|::append_bytes(out, separator, describe_token(found));
-            transition found {
+            match found {
                 |tokens|::TokenKind::StringLiteral -> description,
                 |tokens|::TokenKind::Whitespace -> description,
                 |tokens|::TokenKind::Comment { .. } -> description,
@@ -723,7 +734,8 @@ machine expected_token(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine property_message(
@@ -731,8 +743,9 @@ machine property_message(
     issue: |props|::PropertyError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         |props|::PropertyError::Unknown { word } -> {
             let left: u64 = |src|::append_bytes(out, 0, "unknown type property `");
             let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, word));
@@ -767,7 +780,8 @@ machine property_message(
         |props|::PropertyError::Send ->
             |src|::append_bytes(out, 0, "type property `[send]` is retired: Omega has no data property or generic bound for suspension or thread affinity"),
         |props|::PropertyError::Sized -> |src|::append_bytes(out, 0, "type property `sized` is computed from the data shape and cannot be declared")
-    }
+    };
+    outcome
 }
 
 machine generic_message(
@@ -775,8 +789,9 @@ machine generic_message(
     issue: |generics|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         |generics|::Issue::LeadingBounds ->
             |src|::append_bytes(out, 0, "property brackets attach to the name they follow: write the bounds after the type parameter, like `T [copy]`"),
         |generics|::Issue::LateLifetime -> |src|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
@@ -788,7 +803,7 @@ machine generic_message(
                 false -> "relation family `"
             };
             let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, prefix), out);
-            transition relation {
+            match relation {
                 |families|::Issue::Domain -> |src|::append_bytes(out, first, "` takes ordinary types as its domains, not functions or applied families"),
                 |families|::Issue::ResultSort -> |src|::append_bytes(out, first, "` must end in its result sort, like `C -> C -> |proof|::Type`"),
                 |families|::Issue::NoDomain -> {
@@ -845,7 +860,7 @@ machine generic_message(
                 false -> |src|::append_bytes(out, third, ": Trait::member`, `const ")
             };
             let fourth: u64 = append_name(source, name, separator, out);
-            transition in_trait {
+            match in_trait {
                 true -> |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`"),
                 false -> {
                     let fifth: u64 = append_name(source, name, |src|::append_bytes(out, fourth, ": |reflect|::CallableInfo`, or `const "), out);
@@ -853,7 +868,8 @@ machine generic_message(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_bound(
@@ -863,8 +879,9 @@ machine append_bound(
     out: @mutable [u8]
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length {
-    match bound.start < bound.end {
+    ensures result <= out.length
+{
+    transition bound.start < bound.end {
         true -> append_name(source, bound, used, out),
         false -> |src|::append_bytes(out, used, "Trait<...>")
     }
@@ -877,8 +894,9 @@ machine append_name(
     out: @mutable [u8]
 ) -> u64
     requires used <= out.length
-    ensures result <= out.length {
-    match name.start <= name.end && name.end <= source.length {
+    ensures result <= out.length
+{
+    transition name.start <= name.end && name.end <= source.length {
         true -> |src|::append_bytes(out, used, @source[(name.start as u64)..(name.end as u64)]),
         false -> used
     }
@@ -889,8 +907,9 @@ machine data_message(
     issue: DataError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         DataError::Property { property_error } -> property_message(source, property_error, out),
         DataError::QuotientLifetimes ->
             |src|::append_bytes(out, 0, "quotient equivalence selection does not yet retain lifetime arguments; the application must remain lifetime-free"),
@@ -915,7 +934,7 @@ machine data_message(
                 cases -> "sum cases",
                 _ -> "record fields"
             };
-            transition verdict {
+            match verdict {
                 |members|::Verdict::Partial -> {
                     let start: u64 = |src|::append_bytes(out, 0, "stable identities are all-or-nothing for ");
                     let end: u64 = |src|::append_bytes(out, start, scope);
@@ -947,7 +966,7 @@ machine data_message(
         DataError::CaseBlock -> |src|::append_bytes(out, 0, "case declaration blocks are not supported; declare each `case Name` separately"),
         DataError::CaseHash -> |src|::append_bytes(out, 0, "numbered cases are spelled `#N case Name`, not `case #N Name`"),
         DataError::MissingColon { field } -> {
-            transition field.start <= field.end && field.end <= source.length {
+            match field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
                     let left: u64 = |src|::append_bytes(out, 0, "expected `:` after data field `");
@@ -959,7 +978,7 @@ machine data_message(
             }
         },
         DataError::FieldDefault { field } -> {
-            transition field.start <= field.end && field.end <= source.length {
+            match field.start <= field.end && field.end <= source.length {
                 false -> 0,
                 true -> {
                     let first: u64 = |src|::append_bytes(out, 0, "data field `");
@@ -972,7 +991,8 @@ machine data_message(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine duplicate_pattern_name(
@@ -981,10 +1001,11 @@ machine duplicate_pattern_name(
     issue: |expr_state|::ExpressionError,
     name: |tokens|::TokenSpan
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let prefix: u64 = |src|::append_bytes(out, 0, |expr_state|::error_message(issue));
     let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
-    match issue {
+    transition issue {
         |expr_state|::ExpressionError::DuplicateArmBinding { .. } -> |src|::append_bytes(out, label, "` is introduced more than once in this arm"),
         _ -> |src|::append_bytes(out, label, "` is bound more than once in this arm")
     }
@@ -995,12 +1016,14 @@ public machine error_message(
     error: ParseError,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition error.reason {
+    ensures result <= out.length
+{
+    let outcome: u64 = match error.reason {
+        Reason::DispatchRule { kind } -> |src|::append_bytes(out, 0, |dispatch_rules|::message(kind)),
         Reason::Declaration -> expected_token(source, error, out),
         Reason::Token { code } -> expected_token(source, error, out),
         Reason::Member { issue } -> {
-            transition issue {
+            match issue {
                 MemberError::Export -> |src|::append_bytes(out, 0, "nested machines are lexical declarations and cannot be package-exported"),
                 MemberError::Resumed -> |src|::append_bytes(out, 0, "executable statements cannot follow nested machine declarations"),
                 MemberError::State ->
@@ -1089,7 +1112,7 @@ public machine error_message(
                 "a suffixed policy operator such as `+%`, `+|` or `+!` is a compiler-owned integer primitive; a declaration cannot bind one"
             ),
         Reason::UnknownOperator { symbol_end } -> {
-            transition error.start <= symbol_end && symbol_end <= source.length {
+            match error.start <= symbol_end && symbol_end <= source.length {
                 false -> 0,
                 true -> {
                     let prefix: u64 = |src|::append_bytes(out, 0, "unknown operator spelling `");
@@ -1144,7 +1167,7 @@ public machine error_message(
         Reason::UnknownProperty { name, site } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;
-            transition start <= end && end <= source.length {
+            match start <= end && end <= source.length {
                 true -> {
                     let prefix: u64 = match site {
                         BindingSite::DataField -> |src|::append_bytes(out, 0, "unknown data-field binding property `"),
@@ -1211,7 +1234,7 @@ public machine error_message(
             }
         },
         Reason::Trait { issue } -> {
-            transition issue {
+            match issue {
                 TraitError::RefinementParents ->
                     |src|::append_bytes(out, 0, "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"),
                 TraitError::RefinementHeader ->
@@ -1249,7 +1272,7 @@ public machine error_message(
                 TraitError::ExpectedMember ->
                     |src|::append_bytes(out, 0, "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body"),
                 TraitError::MissingReach { owner, method } -> {
-                    transition owner.start <= owner.end && owner.end <= source.length && method.start <= method.end && method.end <= source.length {
+                    match owner.start <= owner.end && owner.end <= source.length && method.start <= method.end && method.end <= source.length {
                         false -> 0,
                         true -> {
                             let prefix: u64 = |src|::append_bytes(out, 0, "boundary trait method `");
@@ -1264,7 +1287,7 @@ public machine error_message(
         },
         Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
         Reason::Assembly { issue } -> {
-            transition issue {
+            match issue {
                 |assembly|::Issue::RootRank ->
                     |src|::append_bytes(out, 0, "put `terminates by` on the cyclic nested `asm machine` block that the loop returns to"),
                 |assembly|::Issue::DuplicateRank -> |src|::append_bytes(out, 0, "an asm machine may declare `terminates by` only once"),
@@ -1292,7 +1315,7 @@ public machine error_message(
                 "a block value holds `let` bindings, assignments, calls, `transition` and `crash` statements before its final expression; an `asm`, root or proof-output binding statement cannot appear in it"
             ),
         Reason::Dispatch { error as issue } -> {
-            transition issue {
+            match issue {
                 |blocks|::Issue::Empty -> |src|::append_bytes(out, 0, "a transition block must carry at least one arm; an empty dispatch can never proceed"),
                 |blocks|::Issue::MissingBlock -> |src|::append_bytes(out, 0, "expected transition block delimiter"),
                 |blocks|::Issue::Subject -> |src|::append_bytes(out, 0, "expected transition subject expression"),
@@ -1318,7 +1341,7 @@ public machine error_message(
         },
         Reason::BareArrow -> |src|::append_bytes(out, 0, "machine entry bodies must use the `transition` keyword; bare `->` transitions are not supported"),
         Reason::Expression { issue } -> {
-            transition issue {
+            match issue {
                 |expr_state|::ExpressionError::DuplicateArmBinding { name } -> duplicate_pattern_name(source, out, issue, name),
                 |expr_state|::ExpressionError::DuplicateProofSelector { name } -> duplicate_pattern_name(source, out, issue, name),
                 |expr_state|::ExpressionError::DuplicateEvidenceTerm { name } -> duplicate_pattern_name(source, out, issue, name),
@@ -1363,7 +1386,7 @@ public machine error_message(
         Reason::DuplicatePublic -> |src|::append_bytes(out, 0, "duplicate `public` visibility modifier"),
         Reason::Duplicate { original } -> {
             let position: |src|::SourcePosition = |src|::line_column_at_offset(source, original);
-            transition error.start <= error.end && error.end <= source.length {
+            match error.start <= error.end && error.end <= source.length {
                 true -> {
                     let left: u64 = |src|::append_bytes(out, 0, "duplicate file import alias `");
                     let right: u64 = |src|::append_bytes(out, left, @source[(error.start as u64)..(error.end as u64)]);
@@ -1376,7 +1399,7 @@ public machine error_message(
             }
         },
         Reason::Import { status } -> {
-            transition status {
+            match status {
                 |imports|::ImportStatus::ExpectedComponent -> |src|::append_bytes(out, 0, "expected a logical filename component"),
                 |imports|::ImportStatus::ExplicitAliasRequired -> |src|::append_bytes(out, 0, "this filename needs an explicit file alias (as name)"),
                 |imports|::ImportStatus::ExpectedAlias -> |src|::append_bytes(out, 0, "expected a file import alias"),
@@ -1392,7 +1415,8 @@ public machine error_message(
         Reason::ExpectedCallback -> expected_token(source, error, out),
         Reason::ExpectedFrom -> expected_token(source, error, out),
         Reason::Identifier -> expected_token(source, error, out)
-    }
+    };
+    outcome
 }
 
 public machine machine_clause(
@@ -1412,8 +1436,9 @@ machine contract_message(
     issue: |requirements|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         |requirements|::Issue::Qualified ->
             |src|::append_bytes(
                 out,
@@ -1432,7 +1457,8 @@ machine contract_message(
                 false -> |src|::append_bytes(out, next, ": Callback`")
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clause_message(
@@ -1440,8 +1466,9 @@ machine clause_message(
     issue: |clauses|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         |clauses|::Issue::Contract { detail } -> contract_message(source, detail, out),
         |clauses|::Issue::NamedRequires -> |src|::append_bytes(out, 0, "named requires evidence is retired; supply a theorem parameter or constrained data"),
         |clauses|::Issue::MissingFactSeparator -> |src|::append_bytes(out, 0, "`in` range proof facts require a range separator"),
@@ -1468,7 +1495,7 @@ machine clause_message(
             |src|::append_bytes(out, 0, "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement"),
         |clauses|::Issue::BoundOnMethod -> |src|::append_bytes(out, 0, "`reaches <= Bound` is permitted only on a bodyless boundary-trait requirement"),
         |clauses|::Issue::Service { issue as service } -> {
-            transition service {
+            match service {
                 |services|::Issue::Missing -> |src|::append_bytes(out, 0, "expected a service after `reaches`; write `reaches none` for an empty reach ceiling"),
                 |services|::Issue::Trailing ->
                     |src|::append_bytes(out, 0, "`reaches none` admits no service members; write `reaches <Service> + ...` to name services"),
@@ -1601,7 +1628,7 @@ machine clause_message(
         |clauses|::Issue::UnknownCause { name } -> {
             let start: u64 = name.start as u64;
             let end: u64 = name.end as u64;
-            transition start <= end && end <= source.length {
+            match start <= end && end <= source.length {
                 true -> {
                     let prefix: u64 = |src|::append_bytes(out, 0, "unknown crash cause `");
                     let written: u64 = |src|::append_bytes(out, prefix, @source[start..end]);
@@ -1610,7 +1637,8 @@ machine clause_message(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parameter_error(
@@ -1627,7 +1655,7 @@ public machine binding_error(
     error: |callable|::Error,
     site: BindingSite
 ) -> ParseError {
-    match error {
+    transition error {
         |callable|::Error::Type { issue } -> type_error(stream, cursor, issue),
         |callable|::Error::CallbackOnMethod -> here(stream, cursor, Reason::CallbackOnMethod),
         |callable|::Error::ExpectedCallback -> here(stream, cursor, Reason::ExpectedCallback),
@@ -1645,8 +1673,9 @@ machine pattern_message(
     issue: |fields|::Issue,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
-    transition issue {
+    ensures result <= out.length
+{
+    let outcome: u64 = match issue {
         |fields|::Issue::Duplicate { name } -> {
             let left: u64 = |src|::append_bytes(out, 0, "pattern binding `");
             let right: u64 = |src|::append_bytes(out, left, |text|::spelling(source, name));
@@ -1673,7 +1702,8 @@ machine pattern_message(
             ),
         |fields|::Issue::ComponentSeparator -> |src|::append_bytes(out, 0, "expected `,` or `)` after a positional pattern component"),
         |fields|::Issue::MissingComponent -> |src|::append_bytes(out, 0, "expected a positional pattern component or `)`")
-    }
+    };
+    outcome
 }
 
 public machine statement_error(
@@ -1681,7 +1711,7 @@ public machine statement_error(
     cursor: |input|::ParserCursor,
     issue: |body|::Issue
 ) -> ParseError {
-    match issue {
+    transition issue {
         |body|::Issue::Expected { code } -> token(stream, cursor, code),
         |body|::Issue::Binding { error } -> binding_error(stream, cursor, error, BindingSite::Local),
         |body|::Issue::Pattern { issue as problem } -> here(stream, cursor, Reason::Pattern { issue: problem }),
@@ -1696,6 +1726,8 @@ public machine statement_error(
         |body|::Issue::Identifier { refusal } -> identifier(refusal),
         |body|::Issue::Assembly { issue as problem } -> here(stream, cursor, Reason::Assembly { issue: problem }),
         |body|::Issue::BlockStatement -> here(stream, cursor, Reason::BlockStatement),
+        |body|::Issue::NestedTransition -> here(stream, cursor, Reason::DispatchRule { kind: |dispatch_rules|::Kind::NestedTransition }),
+        |body|::Issue::TransitionArmBlock -> here(stream, cursor, Reason::DispatchRule { kind: |dispatch_rules|::Kind::Block }),
         |body|::Issue::Dispatch { error } -> here(stream, cursor, Reason::Dispatch { error: error }),
         |body|::Issue::BareArrow -> here(stream, cursor, Reason::BareArrow),
         |body|::Issue::RetiredTrap -> here(stream, cursor, Reason::RetiredTrap),
@@ -1716,8 +1748,9 @@ machine clause_found(
     prefix: u64
 ) -> u64
     requires prefix <= out.length
-    ensures result <= out.length {
-    transition |tokens|::compact_decode(found) {
+    ensures result <= out.length
+{
+    let outcome: u64 = match |tokens|::compact_decode(found) {
         |tokens|::TokenKind::Punctuation { punctuation } -> {
             let opening: u64 = |src|::append_bytes(out, prefix, "punctuation `");
             let end: u64 = |src|::append_bytes(out, opening, |punct|::punctuation_lexeme(punctuation));
@@ -1729,5 +1762,6 @@ machine clause_found(
             |src|::append_bytes(out, end, "`")
         },
         _ -> |src|::append_bytes(out, prefix, "EOF")
-    }
+    };
+    outcome
 }

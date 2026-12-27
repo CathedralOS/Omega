@@ -47,7 +47,7 @@ public machine admit_alpha_tape(
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
     ];
-    match !is_alpha_bootstrap_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) {
+    let outcome: AlphaTapeAdmissionResult = match !is_alpha_bootstrap_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) {
         true -> AlphaTapeAdmissionResult {
                 status: ALPHA_TAPE_ERR_PROVIDER_MISMATCH,
                 identity: zero_id,
@@ -67,20 +67,22 @@ public machine admit_alpha_tape(
                         byte_count: tape_bytes.length
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine hex_nibble(
     nibble: u8
 ) -> u8 {
-    match nibble < 10u8 {
+    let outcome: u8 = match nibble < 10u8 {
         true -> 48u8 + nibble,
         false ->
             match nibble < 16u8 {
                 true -> 87u8 + nibble,
                 false -> 48u8
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Display for AlphaTapeIdentity`: writes 64 lowercase hex ASCII bytes.
@@ -88,13 +90,14 @@ public machine format_alpha_tape_identity_hex(
     identity: [u8; 32],
     out: @mutable [u8]
 ) -> |pi|::EncodeResult {
-    match out.length < 64u64 {
+    let outcome: |pi|::EncodeResult = match out.length < 64u64 {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             encode_loop(identity, out, 0u64);
             |pi|::EncodeResult { ok: true, len: 64u64 }
         }
-    }
+    };
+    outcome
 
     machine encode_loop(
         id: [u8; 32],
@@ -103,8 +106,9 @@ public machine format_alpha_tape_identity_hex(
     )
         requires index <= 32u64
         requires destination.length >= 64u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 let byte: u8 = id[index];
                 let hi: u8 = (byte >> 4u8) & 15u8;
@@ -115,6 +119,6 @@ public machine format_alpha_tape_identity_hex(
                 encode_loop(id, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

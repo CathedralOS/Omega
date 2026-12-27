@@ -39,9 +39,10 @@ public machine execute<'a>(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     report.count = 0;
-    transition |vm_pages|::allocate_zeroed::<PsiStreams>(1u64) {
+    let outcome: |test_entries|::GroupRunResult = match |vm_pages|::allocate_zeroed::<PsiStreams>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<PsiStreams> = move owned;
@@ -65,7 +66,8 @@ public machine execute<'a>(
             |vm_pages|::release_plain::<PsiStreams>(move storage);
             result
         }
-    }
+    };
+    outcome
 }
 
 // Validate the page range before passing a source view to the interpreter.
@@ -87,17 +89,18 @@ machine execute_with_streams<'a>(
 ) -> |test_entries|::GroupRunResult
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = pages.files[0].source.start;
     let byte_length: u64 = pages.files[0].source.len;
-    transition {
+    let selected_outcome: |test_entries|::GroupRunResult = match {
         slots.length == 0 || start > pages_pool.length || byte_length > pages_pool.length - start -> |test_entries|::GroupRunResult::DiscoveryFailed,
         _ -> {
-            transition |storage|::create_interpreter_state() {
+            match |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
                     mutable vm: |storage|::InterpreterState = move live_vm;
-                    transition |storage|::create_catalog_buffers() {
+                    match |storage|::create_catalog_buffers() {
                         |storage|::CatalogBuffersOutcome::Failed -> {
                             |storage|::release_interpreter_state(move vm);
                             |test_entries|::GroupRunResult::DiscoveryFailed
@@ -133,5 +136,6 @@ machine execute_with_streams<'a>(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

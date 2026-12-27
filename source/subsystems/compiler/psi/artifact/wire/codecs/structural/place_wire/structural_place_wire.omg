@@ -41,7 +41,7 @@ public machine encode_structural_argument(
     argument: @StructuralArgument
 ) -> u8 {
     let access: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(argument.access);
-    match access.status == |codec|::CODEC_OK {
+    let outcome: u8 = match access.status == |codec|::CODEC_OK {
         false -> access.status,
         true -> {
             let place: u8 = |wire|::write_id(writer, bytes, argument.place);
@@ -56,7 +56,8 @@ public machine encode_structural_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_argument(
@@ -65,12 +66,12 @@ public machine decode_structural_argument(
     argument: @mutable StructuralArgument
 ) -> u8 {
     let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match place.status == |codec|::CODEC_OK {
+    let outcome: u8 = match place.status == |codec|::CODEC_OK {
         false -> place.status,
         true -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
             let access: |wire|::ReadU8Result = |tags|::decode_structural_access_tag(tag.value);
-            transition {
+            match {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 access.status != |codec|::CODEC_OK -> access.status,
                 _ -> {
@@ -80,7 +81,8 @@ public machine decode_structural_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_arguments_count(
@@ -97,7 +99,7 @@ public machine encode_claim_transfer(
     transfer: @ClaimTransfer
 ) -> u8 {
     let claim: u8 = |wire|::write_id(writer, bytes, transfer.claim);
-    match claim == |codec|::CODEC_OK {
+    let outcome: u8 = match claim == |codec|::CODEC_OK {
         false -> claim,
         true -> {
             let index: u8 = |wire|::write_u32(writer, bytes, transfer.argument_index);
@@ -106,7 +108,8 @@ public machine encode_claim_transfer(
                 true -> |places|::encode_structural_path(writer, bytes, @transfer.path)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_claim_transfer(
@@ -115,7 +118,7 @@ public machine decode_claim_transfer(
     transfer: @mutable ClaimTransfer
 ) -> u8 {
     let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match claim.status == |codec|::CODEC_OK {
+    let outcome: u8 = match claim.status == |codec|::CODEC_OK {
         false -> claim.status,
         true -> {
             let index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -128,7 +131,8 @@ public machine decode_claim_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_cleanup_tag(
@@ -143,7 +147,7 @@ machine encode_subject(
     bytes: @mutable [u8],
     action: @AffineCleanupAction
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         action.tag == TAG_CLEANUP_INVOKE_OWNED -> encode_structural_argument(writer, bytes, @action.subject),
         action.subject.access != 0u8 || action.cleanup_machine != 0u64 || action.claim_transfer_count != 0u64 || action.obligation_count != 0u64 ->
             |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -156,7 +160,8 @@ machine encode_subject(
                 true -> |places|::encode_structural_path(writer, bytes, @action.subject.path)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_affine_cleanup_action(
@@ -166,7 +171,7 @@ public machine encode_affine_cleanup_action(
     transfers: @[ClaimTransfer],
     obligations: @[u64]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !valid_cleanup_tag(action.tag) -> |codec|::CODEC_ERR_INVALID_TAG,
         action.claim_transfer_count > transfers.length || action.obligation_count > obligations.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
@@ -175,7 +180,7 @@ public machine encode_affine_cleanup_action(
                 false -> tag,
                 true -> {
                     let subject: u8 = encode_subject(writer, bytes, action);
-                    transition {
+                    match {
                         subject != |codec|::CODEC_OK -> subject,
                         action.tag == TAG_CLEANUP_DISCARD_ROOT || action.tag == TAG_CLEANUP_RETIRE_HOME -> |codec|::CODEC_OK,
                         _ -> {
@@ -196,7 +201,8 @@ public machine encode_affine_cleanup_action(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_invocation(
@@ -207,7 +213,7 @@ machine encode_invocation(
     obligations: @[u64]
 ) -> u8 {
     let target: u8 = |wire|::write_id(writer, bytes, cleanup_machine);
-    match target == |codec|::CODEC_OK {
+    let outcome: u8 = match target == |codec|::CODEC_OK {
         false -> target,
         true -> {
             let count: u8 = |wire|::write_len(writer, bytes, transfers.length);
@@ -216,7 +222,8 @@ machine encode_invocation(
                 true -> write_transfers(writer, bytes, transfers, obligations, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine write_transfers(
         writer: @mutable |wire|::WireWriter,
@@ -226,8 +233,9 @@ machine encode_invocation(
         index: u64
     ) -> u8
         requires index <= transfers.length
-        terminates by transfers.length - index {
-        transition index < transfers.length {
+        terminates by transfers.length - index
+    {
+        let outcome: u8 = match index < transfers.length {
             false -> |wire|::write_ids(writer, bytes, obligations),
             true -> {
                 let status: u8 = encode_claim_transfer(writer, bytes, @transfers[index]);
@@ -236,7 +244,8 @@ machine encode_invocation(
                     true -> write_transfers(writer, bytes, transfers, obligations, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -246,7 +255,7 @@ machine decode_subject(
     tag: u8,
     subject: @mutable StructuralArgument
 ) -> u8 {
-    match tag == TAG_CLEANUP_INVOKE_OWNED {
+    let outcome: u8 = match tag == TAG_CLEANUP_INVOKE_OWNED {
         true -> decode_structural_argument(reader, bytes, subject),
         false -> {
             let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -258,7 +267,8 @@ machine decode_subject(
                 true -> |places|::decode_structural_path(reader, bytes, @mutable subject.path)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Commit the reader and publish the action only after its final obligation.
@@ -273,7 +283,7 @@ public machine decode_affine_cleanup_action(
     mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
     mutable decoded: AffineCleanupAction;
     let status: u8 = decode_action(@mutable cursor, bytes, @mutable decoded, transfers, obligations);
-    match status == |codec|::CODEC_OK {
+    let outcome: u8 = match status == |codec|::CODEC_OK {
         false -> status,
         true -> {
             reader.offset = cursor.offset;
@@ -285,7 +295,8 @@ public machine decode_affine_cleanup_action(
             action.obligation_count = decoded.obligation_count;
             |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine decode_action(
@@ -296,13 +307,13 @@ machine decode_action(
     obligations: @mutable [u64]
 ) -> u8 {
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         !valid_cleanup_tag(tag.value) -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             action.tag = tag.value;
             let subject: u8 = decode_subject(reader, bytes, tag.value, @mutable action.subject);
-            transition {
+            match {
                 subject != |codec|::CODEC_OK -> subject,
                 tag.value == TAG_CLEANUP_DISCARD_ROOT || tag.value == TAG_CLEANUP_RETIRE_HOME -> |codec|::CODEC_OK,
                 _ -> {
@@ -315,7 +326,8 @@ machine decode_action(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_invocation(
@@ -326,12 +338,12 @@ machine decode_invocation(
     obligations: @mutable [u64]
 ) -> u8 {
     let target: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match target.status == |codec|::CODEC_OK {
+    let outcome: u8 = match target.status == |codec|::CODEC_OK {
         false -> target.status,
         true -> {
             // Each transfer needs a claim, a u32 argument index and a path count.
             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 16u64);
-            transition {
+            match {
                 count.status != |codec|::CODEC_OK -> count.status,
                 count.value > transfers.length -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                 _ -> {
@@ -349,7 +361,8 @@ machine decode_invocation(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_transfers(
         reader: @mutable |wire|::WireReader,
@@ -358,8 +371,9 @@ machine decode_invocation(
         index: u64
     ) -> u8
         requires index <= transfers.length
-        terminates by transfers.length - index {
-        transition index < transfers.length {
+        terminates by transfers.length - index
+    {
+        let outcome: u8 = match index < transfers.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let status: u8 = decode_claim_transfer(reader, bytes, @mutable transfers[index]);
@@ -368,6 +382,7 @@ machine decode_invocation(
                     true -> read_transfers(reader, bytes, transfers, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

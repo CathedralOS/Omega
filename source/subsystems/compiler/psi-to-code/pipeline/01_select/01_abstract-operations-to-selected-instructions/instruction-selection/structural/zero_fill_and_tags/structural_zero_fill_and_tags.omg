@@ -58,14 +58,15 @@ public machine vector_zero_max_width(
     has_vec256_keys: bool8,
     has_vec128_keys: bool8
 ) -> u64 {
-    match allow_vec128 && has_vec256_keys {
+    let outcome: u64 = match allow_vec128 && has_vec256_keys {
         true -> 32u64,
         false ->
             match allow_vec128 && has_vec128_keys {
                 true -> 16u64,
                 false -> 8u64
             }
-    }
+    };
+    outcome
 }
 
 data ChunkScanState [copy] {
@@ -89,8 +90,9 @@ machine emit_zero_chunks_loop(
     requires offset <= byte_size
     requires byte_size <= INLINE_HOME_MAX_BYTES
     requires out_len <= out_chunks.length
-    terminates by byte_size - offset {
-    match offset >= byte_size {
+    terminates by byte_size - offset
+{
+    let outcome: ChunkScanState = match offset >= byte_size {
         true -> ChunkScanState {
                 chunk_count: out_len,
                 needs_vec256: needs_256,
@@ -143,7 +145,8 @@ machine emit_zero_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_whole_home_zero_fill(
@@ -158,7 +161,7 @@ public machine plan_whole_home_zero_fill(
         needs_vec128: false,
         needs_gpr: false
     };
-    match byte_size == 0u64 {
+    let outcome: ZeroFillPlan = match byte_size == 0u64 {
         true -> ZeroFillPlan {
                 mode: ZERO_MODE_NONE,
                 chunk_count: 0u64,
@@ -201,7 +204,8 @@ public machine plan_whole_home_zero_fill(
                         false -> bulk_plan
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine plan_tag_chunks_loop(
@@ -213,8 +217,9 @@ machine plan_tag_chunks_loop(
     requires width <= 8u64
     requires start <= width
     requires out_len <= out_chunks.length
-    terminates by width - start {
-    match start >= width {
+    terminates by width - start
+{
+    let outcome: u64 = match start >= width {
         true -> out_len,
         false -> {
             let remaining: u64 = width - start;
@@ -238,14 +243,15 @@ machine plan_tag_chunks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_tag_chunks(
     width: u64,
     out_chunks: @mutable [ZeroChunk]
 ) -> u64 {
-    match width == 0u64 || width > 8u64 {
+    transition width == 0u64 || width > 8u64 {
         true -> 0u64,
         false -> plan_tag_chunks_loop(width, 0u64, out_chunks, 0u64)
     }
@@ -254,7 +260,7 @@ public machine plan_tag_chunks(
 public machine classify_tag_low_bits(
     width: u64
 ) -> TagLowBitsPlan {
-    match width == 1u64 {
+    let outcome: TagLowBitsPlan = match width == 1u64 {
         true -> TagLowBitsPlan { kind: LOW_BITS_ZEXT8, mask: 255u64 },
         false ->
             match width == 2u64 {
@@ -278,14 +284,15 @@ public machine classify_tag_low_bits(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_case_membership_cmp(
     discriminant: u64,
     case_tag: u64
 ) -> u64 {
-    match discriminant == DISC_TAGGED {
+    let outcome: u64 = match discriminant == DISC_TAGGED {
         true -> CMP_OP_EQ_TAG,
         false ->
             match discriminant == DISC_ZERO_SENTINEL {
@@ -300,7 +307,8 @@ public machine plan_case_membership_cmp(
                     },
                 false -> CMP_OP_INVALID
             }
-    }
+    };
+    outcome
 }
 
 public machine extract_tag_chunk_word(
@@ -308,14 +316,15 @@ public machine extract_tag_chunk_word(
     start_byte: u64,
     width_bytes: u64
 ) -> u64 {
-    match start_byte >= 8u64 || width_bytes == 0u64 || width_bytes > 8u64 || start_byte > 8u64 - width_bytes {
+    let outcome: u64 = match start_byte >= 8u64 || width_bytes == 0u64 || width_bytes > 8u64 || start_byte > 8u64 - width_bytes {
         true -> 0u64,
         false -> {
             let shifted: u64 = selector >>(start_byte * 8u64);
             let mask: u64 = 18446744073709551615u64 >>(64u64 - width_bytes * 8u64);
             shifted & mask
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_indirect_result_entry(
@@ -324,7 +333,7 @@ public machine plan_indirect_result_entry(
     shape_align: u64,
     shape_matches_structural: bool8
 ) -> u64 {
-    match has_structural_result {
+    let outcome: u64 = match has_structural_result {
         true ->
             match shape_matches_structural {
                 true -> ENTRY_IND_STRUCTURAL,
@@ -335,7 +344,8 @@ public machine plan_indirect_result_entry(
                 true -> ENTRY_IND_WIDE_SCALAR,
                 false -> ENTRY_IND_INVALID
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_indirect_result_return(
@@ -374,7 +384,7 @@ public machine plan_zeroed_structural_establish(
     has_coalesced_leaf_stores: bool8,
     coalesced_leaf_store_count: u64
 ) -> u64 {
-    match is_deferred {
+    let outcome: u64 = match is_deferred {
         true -> ZEROED_ESTABLISH_DEFERRED,
         false ->
             match byte_size == 0u64 || is_overwritten_before_read {
@@ -394,7 +404,8 @@ public machine plan_zeroed_structural_establish(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_copy::copy` bulk vs inline vector/scalar copy width selection.
@@ -408,7 +419,7 @@ public machine select_byte_copy_width(
     has_vec256_keys: bool8,
     has_vec128_keys: bool8
 ) -> u64 {
-    match byte_size > INLINE_SCALAR_MAX_BYTES {
+    let outcome: u64 = match byte_size > INLINE_SCALAR_MAX_BYTES {
         true -> COPY_MODE_BULK,
         false -> {
             let use_zmm: bool8 = byte_size == 64u64 && has_avx512f;
@@ -430,7 +441,8 @@ public machine select_byte_copy_width(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_array::establish` streaming contiguous range merge into a
@@ -439,7 +451,8 @@ public machine coalesce_adjacent_covered_ranges(
     ranges: @[ByteRange],
     merged_out: @mutable [ByteRange]
 ) -> u64
-    requires merged_out.length >= ranges.length {
+    requires merged_out.length >= ranges.length
+{
     merge_loop(ranges, merged_out, 0u64, 0u64)
 
     machine merge_loop(
@@ -451,15 +464,16 @@ public machine coalesce_adjacent_covered_ranges(
         requires merged_out.length >= ranges.length
         requires range_index <= ranges.length
         requires merged_count <= range_index
-        terminates by ranges.length - range_index {
-        transition range_index < ranges.length {
+        terminates by ranges.length - range_index
+    {
+        let outcome: u64 = match range_index < ranges.length {
             false -> merged_count,
             true -> {
                 let current: ByteRange = ranges[range_index];
                 match current.start_offset > current.end_offset {
                     true -> 0u64,
                     false -> {
-                        transition merged_count > 0u64 {
+                        match merged_count > 0u64 {
                             true -> {
                                 let last_index: u64 = merged_count - 1u64;
                                 let previous: ByteRange = merged_out[last_index];
@@ -485,6 +499,7 @@ public machine coalesce_adjacent_covered_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

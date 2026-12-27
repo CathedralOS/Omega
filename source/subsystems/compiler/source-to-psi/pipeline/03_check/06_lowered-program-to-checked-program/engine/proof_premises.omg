@@ -14,7 +14,7 @@ use engine/proof_terms.omg as terms;
 public machine relation_kind(
     relation: |ir|::ParameterRelation
 ) -> u64 {
-    match relation {
+    transition relation {
         |ir|::ParameterRelation::Equal -> |tables|::PROP_EQUAL,
         |ir|::ParameterRelation::Less -> |tables|::PROP_LESS_THAN,
         |ir|::ParameterRelation::LessOrEqual -> |tables|::PROP_LESS_OR_EQUAL
@@ -26,7 +26,7 @@ machine record(
     rows: @mutable [|knowledge|::IndexedRow],
     prop: u32
 ) {
-    match prop != |graph|::INVALID {
+    transition prop != |graph|::INVALID {
         false -> {},
         true -> |knowledge|::register(@mutable problem.index, rows, |knowledge|::IndexedRow { prop: prop,.. })
     }
@@ -80,7 +80,7 @@ machine next_row(
     source: SourceRows,
     slot: u64
 ) -> u64 {
-    match {
+    transition {
         !source.indexed -> slot -| 1u64,
         source.guards -> |ir|::next_guard_for_machine(program, slot),
         _ -> |ir|::next_comparison_for_owner(program, slot)
@@ -99,13 +99,15 @@ public machine source_count(
         slot: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             !source.indexed -> source.limit,
             slot == 0u64 -> source.limit -| remaining,
             slot > source.limit || remaining == 0u64 -> 18446744073709551615u64,
             _ -> count_rows(program, source, next_row(program, source, slot), remaining - 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -118,8 +120,9 @@ public machine entry_relations(
     slot: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    match {
         slot == 0u64 -> {},
         slot > source.limit || remaining == 0u64 -> {
             problem.index.failed = true;
@@ -137,7 +140,7 @@ public machine entry_relations(
             };
             entry_relations(program, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
         }
-    }
+    };
 }
 
 machine subject(
@@ -156,7 +159,7 @@ machine join(
     left: u32,
     right: u32
 ) -> u32 {
-    match left == |graph|::INVALID || right == |graph|::INVALID {
+    transition left == |graph|::INVALID || right == |graph|::INVALID {
         true -> |graph|::INVALID,
         false -> |goals|::compound(@mutable problem.arena, cells, kind, left, right)
     }
@@ -168,7 +171,7 @@ machine guard_fact(
     cells: @mutable [|graph|::Cell],
     predicate: |ir|::ScalarGuard
 ) -> u32 {
-    match predicate {
+    let outcome: u32 = match predicate {
         |ir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
             match upper_prefix == 0u32 {
                 false -> |graph|::INVALID,
@@ -209,7 +212,8 @@ machine guard_fact(
         |ir|::ScalarGuard::NoWrap { .. } -> |graph|::INVALID,
         |ir|::ScalarGuard::LinearRelation { .. } -> |graph|::INVALID,
         |ir|::ScalarGuard::SubConstUpper { .. } -> |graph|::INVALID
-    }
+    };
+    outcome
 }
 
 public machine entry_guards(
@@ -221,8 +225,9 @@ public machine entry_guards(
     slot: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    match {
         slot == 0u64 -> {},
         slot > source.limit || remaining == 0u64 -> {
             problem.index.failed = true;
@@ -238,7 +243,7 @@ public machine entry_guards(
             };
             entry_guards(program, problem, cells, rows, source, next_row(program, source, slot), remaining - 1u64)
         }
-    }
+    };
 }
 
 machine edge_atom(
@@ -256,7 +261,7 @@ machine edge_atom(
     let equality: bool8 = (operation == |ir|::OP_EQ && positive) || (operation == |ir|::OP_NE && !positive);
     let less: bool8 = operation == |ir|::OP_LT || operation == |ir|::OP_LE;
     let greater: bool8 = operation == |ir|::OP_GT || operation == |ir|::OP_GE;
-    transition !equality && !less && !greater {
+    let outcome: u32 = match !equality && !less && !greater {
         true -> |graph|::INVALID,
         false -> {
             let left: |graph|::Endpoint = |terms|::operand(program, facts, verdict, workspace, problem, cells, first, false, false, 0i64);
@@ -272,7 +277,8 @@ machine edge_atom(
                 _ -> comparison(problem, cells, kind, right, left)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edge_fact(
@@ -285,7 +291,7 @@ machine edge_fact(
     branch: |branches|::Branch,
     positive: bool8
 ) -> u32 {
-    transition branch.op == |ir|::OP_LOG_AND || branch.op == |ir|::OP_LOG_OR {
+    let outcome: u32 = match branch.op == |ir|::OP_LOG_AND || branch.op == |ir|::OP_LOG_OR {
         false -> edge_atom(program, facts, verdict, workspace, problem, cells, branch.op, branch.left_value, branch.right_value, positive),
         true -> {
             let first: |ir|::LoweredInst = |terms|::instruction(program, branch.left_value);
@@ -298,7 +304,8 @@ machine edge_fact(
             };
             join(problem, cells, kind, left, right)
         }
-    }
+    };
+    outcome
 }
 
 public machine dominating_edges(
@@ -312,8 +319,9 @@ public machine dominating_edges(
     dominators: @|flow|::Dominators,
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let slot: u64 = remaining - 1u64;
@@ -329,5 +337,5 @@ public machine dominating_edges(
             };
             dominating_edges(program, facts, verdict, workspace, problem, cells, rows, dominators, slot)
         }
-    }
+    };
 }

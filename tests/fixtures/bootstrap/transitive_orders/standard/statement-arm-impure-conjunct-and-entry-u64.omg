@@ -9,14 +9,15 @@ machine check_pair(bytes: @[u8], p1: u64, end: u64, b1: u8) -> bool8
 {
     let p2: u64 = p1 + 1;
     let b1_ok: bool8 = is_ok(b1);
-    match b1_ok && p2 < end {
+    let outcome: bool8 = match b1_ok && p2 < end {
         true ->
             match is_ok(bytes[p2]) {
                 true -> true,
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine accept_cap(n: u64) -> u64
@@ -26,7 +27,7 @@ machine accept_cap(n: u64) -> u64
 }
 
 machine sum_in_cap(start: u64, len: u64) -> u64 {
-    match start <= 100 && len <= 100 - start {
+    transition start <= 100 && len <= 100 - start {
         true -> accept_cap(start + len),
         _ -> 0
     }
@@ -35,14 +36,15 @@ machine sum_in_cap(start: u64, len: u64) -> u64 {
 machine count_step(limit: u64, i: u64, nl: u64, flag: bool8) -> u64
     requires i <= limit && nl <= i
 {
-    transition i < limit {
+    let outcome: u64 = match i < limit {
         true ->
             match flag {
                 true -> nl + 1,
                 _ -> nl
             },
         _ -> nl
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 terminates? {
@@ -51,7 +53,7 @@ machine main() -> u8 terminates? {
     let ok: bool8 = check_pair(@buf[0..3], 0, 3, 128u8);
     let s: u64 = sum_in_cap(30, 12);
     let c: u64 = count_step(10, 4, 2, true);
-    match ok && s == 42 && c == 3 {
+    transition ok && s == 42 && c == 3 {
         true -> 42,
         _ -> 1
     }

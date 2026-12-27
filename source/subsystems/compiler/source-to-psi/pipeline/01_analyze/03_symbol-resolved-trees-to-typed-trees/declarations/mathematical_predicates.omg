@@ -24,7 +24,7 @@ public machine is_strict_predicate(
 ) -> bool8 {
     let strict: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_STRICT);
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         !strict.found || resolved.first_fixed_core == 0 || id == 0 || symbol > resolved.symbol_count || id > typed.sym_types.length || id > resolved.symbol_kind.length ->
             false,
         |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MATHEMATICAL_DEFINITION -> false,
@@ -33,13 +33,14 @@ public machine is_strict_predicate(
             |side|::type_kind(@typed.pool, sort) == |side|::TY_KIND_MATHEMATICAL_SORT && (|side|::type_data_a(@typed.pool, sort) as u64) == (resolved.first_fixed_core as u64) +| strict.ordinal
                 && |side|::type_data_b(@typed.pool, sort) == 0 && |side|::type_data_c(@typed.pool, sort) == 0
         }
-    }
+    };
+    outcome
 }
 
 machine slot_of(
     index: u32
 ) -> u64 {
-    match index == 0 {
+    transition index == 0 {
         true -> 4294967295u64,
         false -> (index - 1) as u64
     }
@@ -65,7 +66,7 @@ public machine is_type_predicate(
 ) -> bool8 {
     let sort_decl: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_TYPE);
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         !sort_decl.found || resolved.first_fixed_core == 0 || id == 0 || symbol > resolved.symbol_count || id > typed.sym_types.length || id > resolved.symbol_kind.length ->
             false,
         |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MATHEMATICAL_DEFINITION -> false,
@@ -74,7 +75,8 @@ public machine is_type_predicate(
             |side|::type_kind(@typed.pool, sort) == |side|::TY_KIND_MATHEMATICAL_SORT && (|side|::type_data_a(@typed.pool, sort) as u64) == (resolved.first_fixed_core as u64) +| sort_decl.ordinal
                 && |side|::type_data_b(@typed.pool, sort) == 0 && |side|::type_data_c(@typed.pool, sort) == 0
         }
-    }
+    };
+    outcome
 }
 
 public machine is_strict_sort(
@@ -119,14 +121,15 @@ machine sort_zero(
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
     let row: u64 = slot_of(handle.arena_index);
-    transition {
+    let outcome: u32 = match {
         row >= tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> 0,
         _ ->
             match |math|::math_types_get(@tables.mathematics, row) {
                 |math|::TypeNode::Ordinary { reference } -> sort_reference(tables, resolved, slot_of(reference.arena_index), core_id, typed),
                 _ -> 0
             }
-    }
+    };
+    outcome
 
     machine sort_reference(
         tables: @|trees|::SyntaxTreeTables,
@@ -136,7 +139,7 @@ machine sort_zero(
         typed: @mutable |side|::TypedSyntaxSideTable
     ) -> u32 {
         let target: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(core_id);
-        transition {
+        let outcome: u32 = match {
             slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length || slot >= typed.type_ref_types.length ->
                 0,
             resolved.first_fixed_core != 0 && |symbols|::type_syms_get(resolved, slot) != 0 && (!target.found || |symbols|::type_syms_get(resolved, slot) > resolved.symbol_count || (|symbols|::type_syms_get(resolved, slot) as u64) != (resolved.first_fixed_core as u64) +| target.ordinal) ->
@@ -145,7 +148,7 @@ machine sort_zero(
                 match |types|::tref_nodes_get(@tables.type_references, slot) {
                     |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
                         let first: u64 = slot_of(arguments.start.arena_index);
-                        transition {
+                        match {
                             lifetime_arguments.count != 0 || arguments.count != 1 || first >= tables.type_references.arguments.length || first >= tables.type_references.argument_count ->
                                 0,
                             !level_zero(tables, slot_of(|types|::tref_arguments_get(@tables.type_references, first).arena_index)) -> 0,
@@ -169,20 +172,21 @@ machine sort_zero(
                     },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine level_zero(
         tables: @|trees|::SyntaxTreeTables,
         slot: u64
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             slot >= tables.type_references.nodes.length || slot >= tables.type_references.count -> false,
             _ ->
                 match |types|::tref_nodes_get(@tables.type_references, slot) {
                     |types|::TypeReferenceNode::ConstExpression { expression } -> {
                         let index: u64 = slot_of(expression.arena_index);
-                        transition {
+                        match {
                             index >= tables.expressions.nodes.length || index >= tables.expressions.count -> false,
                             _ ->
                                 match |exprs|::expr_nodes_get(@tables.expressions, index) {
@@ -198,7 +202,8 @@ machine sort_zero(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -234,15 +239,24 @@ public machine check_predicate(
 ) -> bool8 {
     mutable small_work: [u32; SMALL_PREDICATE_WORK_CAP];
     small_work[0u64] = term.arena_index;
-    transition check_predicate_work_checked(tables, resolved, owner, result, typed, @mutable small_work[..], 1u64, tables.expressions.nodes.length) {
+    let outcome: bool8 = match check_predicate_work_checked(
+            tables,
+            resolved,
+            owner,
+            result,
+            typed,
+            @mutable small_work[..],
+            1u64,
+            tables.expressions.nodes.length
+        ) {
         PredicateWorkOutcome::Accepted -> true,
         PredicateWorkOutcome::Rejected -> false,
         PredicateWorkOutcome::Overflow -> {
             let needed: u64 = tables.expressions.nodes.length;
-            transition needed == 0u64 {
+            match needed == 0u64 {
                 true -> false,
                 false -> {
-                    transition |dyn|::allocate_zeroed::<u32>(needed) {
+                    match |dyn|::allocate_zeroed::<u32>(needed) {
                         |dyn|::CreateOutcome::Failed -> false,
                         |dyn|::CreateOutcome::Ok { buffer as work_init } -> {
                             mutable work: |dyn|::DynamicBuffer<u32> = move work_init;
@@ -263,7 +277,8 @@ public machine check_predicate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_predicate_work_checked(
@@ -279,21 +294,21 @@ machine check_predicate_work_checked(
     requires top <= work.length
     terminates by fuel
 {
-    transition {
+    let outcome: PredicateWorkOutcome = match {
         top == 0u64 -> PredicateWorkOutcome::Accepted,
         fuel == 0u64 -> PredicateWorkOutcome::Rejected,
         _ -> {
             let root: u64 = slot_of(work[top - 1u64]);
-            transition {
+            match {
                 root >= tables.expressions.count || root >= tables.expressions.nodes.length || root >= typed.expr_types.length -> PredicateWorkOutcome::Rejected,
                 _ -> {
-                    transition |exprs|::expr_nodes_get(@tables.expressions, root) {
+                    match |exprs|::expr_nodes_get(@tables.expressions, root) {
                         |exprs|::ExpressionNode::Boolean { .. } -> {
                             |side|::expr_types_set(typed, root, result);
                             check_predicate_work_checked(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
-                            transition expression.operator in |exprs|::UnaryOperator::LogicalNot {
+                            match expression.operator in |exprs|::UnaryOperator::LogicalNot {
                                 true -> {
                                     |side|::expr_types_set(typed, root, result);
                                     work[top - 1u64] = expression.operand.arena_index;
@@ -303,9 +318,9 @@ machine check_predicate_work_checked(
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            transition {
+                            match {
                                 expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or -> {
-                                    transition top < work.length {
+                                    match top < work.length {
                                         true -> {
                                             |side|::expr_types_set(typed, root, result);
                                             work[top - 1u64] = expression.right.arena_index;
@@ -316,7 +331,7 @@ machine check_predicate_work_checked(
                                     }
                                 },
                                 comparison(expression.operator) && expression.policy == |numeric|::ARITH_EXACT && !expression.negation -> {
-                                    transition operands(tables, resolved, owner, expression, typed) {
+                                    match operands(tables, resolved, owner, expression, typed) {
                                         true -> {
                                             |side|::expr_types_set(typed, root, result);
                                             check_predicate_work_checked(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
@@ -330,7 +345,7 @@ machine check_predicate_work_checked(
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                             let target: u32 = |symbols|::expr_syms_get(resolved, root);
-                            transition is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
+                            match is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
                                 true -> {
                                     |side|::expr_types_set(typed, root, result);
                                     |side|::call_targets_set(typed, root, target);
@@ -344,7 +359,8 @@ machine check_predicate_work_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_predicate_with_scratch(
@@ -357,13 +373,14 @@ public machine check_predicate_with_scratch(
     work: @mutable [u32],
     fuel: u64
 ) -> bool8 {
-    transition work.length == 0u64 {
+    let outcome: bool8 = match work.length == 0u64 {
         true -> false,
         false -> {
             work[0u64] = term.arena_index;
             check_predicate_work(tables, resolved, owner, result, typed, work, 1u64, fuel)
         }
-    }
+    };
+    outcome
 }
 
 machine check_predicate_work(
@@ -379,21 +396,21 @@ machine check_predicate_work(
     requires top <= work.length
     terminates by fuel
 {
-    transition {
+    let outcome: bool8 = match {
         top == 0u64 -> true,
         fuel == 0u64 -> false,
         _ -> {
             let root: u64 = slot_of(work[top - 1u64]);
-            transition {
+            match {
                 root >= tables.expressions.count || root >= tables.expressions.nodes.length || root >= typed.expr_types.length -> false,
                 _ -> {
-                    transition |exprs|::expr_nodes_get(@tables.expressions, root) {
+                    match |exprs|::expr_nodes_get(@tables.expressions, root) {
                         |exprs|::ExpressionNode::Boolean { .. } -> {
                             |side|::expr_types_set(typed, root, result);
                             check_predicate_work(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
-                            transition expression.operator in |exprs|::UnaryOperator::LogicalNot {
+                            match expression.operator in |exprs|::UnaryOperator::LogicalNot {
                                 true -> {
                                     |side|::expr_types_set(typed, root, result);
                                     work[top - 1u64] = expression.operand.arena_index;
@@ -403,7 +420,7 @@ machine check_predicate_work(
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            transition {
+                            match {
                                 (expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or) && top < work.length -> {
                                     |side|::expr_types_set(typed, root, result);
                                     work[top - 1u64] = expression.right.arena_index;
@@ -411,7 +428,7 @@ machine check_predicate_work(
                                     check_predicate_work(tables, resolved, owner, result, typed, work, top + 1u64, fuel - 1u64)
                                 },
                                 comparison(expression.operator) && expression.policy == |numeric|::ARITH_EXACT && !expression.negation -> {
-                                    transition operands(tables, resolved, owner, expression, typed) {
+                                    match operands(tables, resolved, owner, expression, typed) {
                                         true -> {
                                             |side|::expr_types_set(typed, root, result);
                                             check_predicate_work(tables, resolved, owner, result, typed, work, top - 1u64, fuel - 1u64)
@@ -425,7 +442,7 @@ machine check_predicate_work(
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                             let target: u32 = |symbols|::expr_syms_get(resolved, root);
-                            transition is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
+                            match is_strict_predicate(resolved, typed, target) && check_predicate_call(tables, resolved, owner, target, value, typed) {
                                 true -> {
                                     |side|::expr_types_set(typed, root, result);
                                     |side|::call_targets_set(typed, root, target);
@@ -439,7 +456,8 @@ machine check_predicate_work(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_predicate_call(
@@ -451,19 +469,19 @@ machine check_predicate_call(
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> bool8 {
     let callee_slot: u64 = slot_of(callee);
-    transition (callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length) {
+    let outcome: bool8 = match (callee_slot >= resolved.type_parameters.length || callee_slot >= resolved.data_lifetime_count.length) {
         true -> false,
         false -> {
-            transition (call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement)) {
+            match (call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement)) {
                 true -> false,
                 false -> {
-                    transition (|symbols|::data_lifetime_count_get(resolved, callee_slot) != 0 || call.machine_arguments.count != |symbols|::type_parameters_get(
+                    match (|symbols|::data_lifetime_count_get(resolved, callee_slot) != 0 || call.machine_arguments.count != |symbols|::type_parameters_get(
                             resolved,
                             callee_slot
                         ).count) {
                         true -> false,
                         false -> {
-                            transition (!check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed)) {
+                            match (!check_call_args(tables, resolved, owner, callee, call.arguments, 0u32, typed)) {
                                 true -> false,
                                 false -> true
                             }
@@ -472,7 +490,8 @@ machine check_predicate_call(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_call_args(
         tables: @|trees|::SyntaxTreeTables,
@@ -492,13 +511,13 @@ machine check_predicate_call(
             true -> at - 1,
             false -> 0
         };
-        transition {
+        let outcome: bool8 = match {
             offset == args.count && formal == 0 -> true,
             offset == args.count || formal == 0 -> false,
             at == 0 || at >(tables.expressions.handle_count as u64) || slot >= tables.expressions.expression_handles.length -> false,
             _ -> {
                 let expr_slot: u64 = slot_of(|exprs|::expr_expression_handles_get(@tables.expressions, slot).arena_index);
-                transition expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= resolved.expr_syms.length
+                match expr_slot >= tables.expressions.count || expr_slot >= tables.expressions.nodes.length || expr_slot >= resolved.expr_syms.length
                         || expr_slot >= typed.expr_types.length {
                     true -> false,
                     false ->
@@ -507,8 +526,8 @@ machine check_predicate_call(
                                 let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                                 let arg_sym: u32 = |symbols|::expr_syms_get(resolved, expr_slot);
                                 let arg_slot: u64 = slot_of(arg_sym);
-                                transition members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
-                                        && arg_sym > 0 && arg_sym <= resolved.symbol_count && arg_slot < resolved.symbol_parent.length && arg_slot < resolved.symbol_kind.length
+                                match members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && arg_sym > 0
+                                        && arg_sym <= resolved.symbol_count && arg_slot < resolved.symbol_parent.length && arg_slot < resolved.symbol_kind.length
                                         && arg_slot < typed.sym_types.length && |symbols|::symbol_parent_get(resolved, arg_slot) == owner && (|symbols|::symbol_kind_get(
                                         resolved,
                                         arg_slot
@@ -532,7 +551,8 @@ machine check_predicate_call(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -563,21 +583,21 @@ machine operands(
         bound: bound,
         integer_type: integer_type
     };
-    transition integer_type == 0 {
+    let outcome: bool8 = match integer_type == 0 {
         true -> false,
         false -> {
             mutable small_work: [u32; SMALL_PREDICATE_WORK_CAP];
             small_work[0] = expression.right.arena_index;
             small_work[1] = expression.left.arena_index;
-            transition walk_checked(tables, resolved, context, typed, @mutable small_work[..], 2, tables.expressions.nodes.length) {
+            match walk_checked(tables, resolved, context, typed, @mutable small_work[..], 2, tables.expressions.nodes.length) {
                 PredicateWorkOutcome::Accepted -> true,
                 PredicateWorkOutcome::Rejected -> false,
                 PredicateWorkOutcome::Overflow -> {
                     let needed: u64 = tables.expressions.nodes.length;
-                    transition needed < 2u64 {
+                    match needed < 2u64 {
                         true -> false,
                         false -> {
-                            transition |dyn|::allocate_zeroed::<u32>(needed) {
+                            match |dyn|::allocate_zeroed::<u32>(needed) {
                                 |dyn|::CreateOutcome::Failed -> false,
                                 |dyn|::CreateOutcome::Ok { buffer as work_init } -> {
                                     mutable work: |dyn|::DynamicBuffer<u32> = move work_init;
@@ -594,7 +614,8 @@ machine operands(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast small-stack walk that returns Overflow instead of allocating a 212 KiB
@@ -611,17 +632,17 @@ machine walk_checked(
     requires top <= work.length
     terminates by fuel
 {
-    transition {
+    let outcome: PredicateWorkOutcome = match {
         top == 0u64 -> PredicateWorkOutcome::Accepted,
         fuel == 0u64 -> PredicateWorkOutcome::Rejected,
         _ -> {
             let slot: u64 = slot_of(work[top - 1u64]);
-            transition {
+            match {
                 slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
                     PredicateWorkOutcome::Rejected,
                 _ -> {
                     let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
-                    transition |exprs|::expr_nodes_get(@tables.expressions, slot) {
+                    match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Integer { .. } -> {
                             |side|::expr_types_set(typed, slot, context.integer_type);
                             walk_checked(tables, resolved, context, typed, work, top - 1u64, fuel - 1u64)
@@ -637,7 +658,7 @@ machine walk_checked(
                                 resolved,
                                 sym_slot
                             ) == |symbols|::KIND_GENERIC_PARAM) && |side|::type_kind(@typed.pool, |side|::sym_types_get(typed, sym_slot)) == |side|::TY_KIND_INT;
-                            transition ((context.bound != 0u32 && symbol == context.bound) || is_int_param) && !|exprs|::has_application(application)
+                            match ((context.bound != 0u32 && symbol == context.bound) || is_int_param) && !|exprs|::has_application(application)
                                     && application.member.arena_index == 0u32 {
                                 true -> {
                                     |side|::expr_types_set(typed, slot, context.integer_type);
@@ -648,7 +669,7 @@ machine walk_checked(
                         },
                         |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
-                            transition context.embed_symbol != 0u32 && symbol == context.embed_symbol && embedded_parameter(
+                            match context.embed_symbol != 0u32 && symbol == context.embed_symbol && embedded_parameter(
                                     tables,
                                     resolved,
                                     context.owner,
@@ -663,10 +684,10 @@ machine walk_checked(
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            transition expression.policy == |numeric|::ARITH_EXACT && !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add
+                            match expression.policy == |numeric|::ARITH_EXACT && !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add
                                     || expression.operator in |exprs|::BinaryOperator::Subtract) {
                                 true -> {
-                                    transition top < work.length {
+                                    match top < work.length {
                                         true -> {
                                             work[top - 1u64] = expression.right.arena_index;
                                             work[top] = expression.left.arena_index;
@@ -684,7 +705,8 @@ machine walk_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // All descendants of the comparison must be mathematical integers.
@@ -701,12 +723,12 @@ machine walk(
     requires top <= work.length
     terminates by fuel
 {
-    transition {
+    let outcome: bool8 = match {
         top == 0 -> true,
         fuel == 0 -> false,
         _ -> {
             let slot: u64 = slot_of(work[top - 1]);
-            transition {
+            match {
                 slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
                     false,
                 _ -> {
@@ -720,7 +742,7 @@ machine walk(
                         work,
                         top
                     );
-                    transition {
+                    match {
                         next == top || next > work.length -> false,
                         _ -> {
                             |side|::expr_types_set(typed, slot, context.integer_type);
@@ -730,7 +752,8 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Consume one leaf or replace a binary node by its two operands.
@@ -747,7 +770,7 @@ machine visit_integer(
 ) -> u64
     requires top > 0 && top <= work.length
 {
-    transition node {
+    let outcome: u64 = match node {
         |exprs|::ExpressionNode::Integer { .. } -> top - 1,
         |exprs|::ExpressionNode::Name { extra,.. } -> {
             let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
@@ -782,7 +805,8 @@ machine visit_integer(
                 false -> top
             },
         _ -> top
-    }
+    };
+    outcome
 }
 
 machine embedded_parameter(
@@ -793,13 +817,13 @@ machine embedded_parameter(
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> bool8 {
     let arg: u64 = slot_of(call.arguments.start.arena_index);
-    transition {
+    let outcome: bool8 = match {
         call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
             false,
         arg >= tables.expressions.expression_handles.length || arg >= (tables.expressions.handle_count as u64) -> false,
         _ -> {
             let slot: u64 = slot_of(|exprs|::expr_expression_handles_get(@tables.expressions, arg).arena_index);
-            transition {
+            match {
                 slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= resolved.expr_syms.length ->
                     false,
                 _ ->
@@ -808,7 +832,7 @@ machine embedded_parameter(
                             let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                             let symbol: u32 = |symbols|::expr_syms_get(resolved, slot);
                             let index: u64 = slot_of(symbol);
-                            transition {
+                            match {
                                 members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0 || symbol > resolved.symbol_count ->
                                     false,
                                 index >= resolved.symbol_parent.length || index >= resolved.symbol_kind.length || index >= typed.sym_types.length -> false,
@@ -824,7 +848,8 @@ machine embedded_parameter(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ValueWorkItem [copy] {
@@ -851,14 +876,14 @@ public machine check_identity_term(
 ) -> bool8 {
     let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
     let root: u64 = slot_of(term.arena_index);
-    transition {
+    let outcome: bool8 = match {
         !identity.found || resolved.first_fixed_core == 0 || !is_type_sort(resolved, typed, result) -> false,
         root >= tables.expressions.count || root >= tables.expressions.nodes.length || root >= resolved.expr_syms.length || root >= typed.expr_types.length || root >= typed.call_targets.length ->
             false,
         _ -> {
             let callee: u32 = |symbols|::expr_syms_get(resolved, root);
             let callee_slot: u64 = slot_of(callee);
-            transition {
+            match {
                 callee == 0 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || |symbols|::symbol_kind_get(resolved, callee_slot) != |symbols|::KIND_MATHEMATICAL_DEFINITION || (callee as u64) != (resolved.first_fixed_core as u64) +| identity.ordinal ->
                     false,
                 _ ->
@@ -867,7 +892,7 @@ public machine check_identity_term(
                             let value: |exprs|::TableCallExpression = |exprs|::call_at(@tables.expressions, call_slot);
                             let static_slot: u64 = slot_of(value.machine_arguments.start.arena_index);
                             let arg_first: u64 = slot_of(value.arguments.start.arena_index);
-                            transition {
+                            match {
                                 value.receiver.arena_index != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || value.machine_arguments.count != 1 || value.arguments.count != 2 ->
                                     false,
                                 static_slot >= (tables.expressions.static_count as u64) || static_slot >= tables.expressions.static_arguments.length || static_slot >= resolved.static_syms.length || static_slot >= typed.static_types.length ->
@@ -881,7 +906,8 @@ public machine check_identity_term(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_identity_operands(
         source: @|spelling_pool|::StringPool,
@@ -902,7 +928,7 @@ public machine check_identity_term(
         requires arg_first < 18446744073709551615u64 && arg_first + 1u64 < tables.expressions.expression_handles.length
     {
         let carrier: u32 = plain_identity_carrier(tables, resolved, static_slot, typed);
-        transition carrier == |side|::TYPE_NONE {
+        let outcome: bool8 = match carrier == |side|::TYPE_NONE {
             true -> false,
             false -> {
                 let left_ty: u32 = check_value_term(
@@ -923,7 +949,7 @@ public machine check_identity_term(
                     carrier,
                     typed
                 );
-                transition left_ty != |side|::TYPE_NONE && right_ty != |side|::TYPE_NONE {
+                match left_ty != |side|::TYPE_NONE && right_ty != |side|::TYPE_NONE {
                     true -> {
                         |side|::static_types_set(typed, static_slot, carrier);
                         |side|::call_targets_set(typed, root, callee);
@@ -933,7 +959,8 @@ public machine check_identity_term(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine plain_identity_carrier(
@@ -946,7 +973,7 @@ public machine check_identity_term(
     {
         let carrier_sym: u32 = |symbols|::static_syms_get(resolved, static_slot);
         let sym_slot: u64 = slot_of(carrier_sym);
-        transition {
+        let outcome: u32 = match {
             carrier_sym == 0 || carrier_sym > resolved.symbol_count || sym_slot >= resolved.symbol_kind.length || sym_slot >= typed.sym_types.length ->
                 |side|::TYPE_NONE,
             _ -> {
@@ -963,7 +990,8 @@ public machine check_identity_term(
                     _ -> |side|::TYPE_NONE
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup_ident_name_id(
@@ -972,11 +1000,11 @@ public machine check_identity_term(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         identifier: |ids|::Identifier
     ) -> u32 {
-        transition identifier.kind {
+        let outcome: u32 = match identifier.kind {
             |ids|::IDENT_KIND_SOURCE_BACKED -> {
                 let start: u64 = identifier.source_span.span.start as u64;
                 let end: u64 = identifier.source_span.span.end as u64;
-                transition start <= end && end <= source.length {
+                match start <= end && end <= source.length {
                     true -> |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(source, start, end)),
                     false -> 0u32
                 }
@@ -984,13 +1012,14 @@ public machine check_identity_term(
             |ids|::IDENT_KIND_OWNED -> {
                 let start: u64 = identifier.owned_start as u64;
                 let length: u64 = identifier.owned_len as u64;
-                transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
+                match start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
                     true -> |symbols|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
                     false -> 0u32
                 }
             },
             _ -> 0u32
-        }
+        };
+        outcome
     }
 
     machine value_type_matches(
@@ -1014,12 +1043,12 @@ public machine check_identity_term(
         requires offset <= args.count && top <= work.length && work.length < 4294967295u64
         terminates by args.count - offset
     {
-        transition offset == args.count {
+        let outcome: u64 = match offset == args.count {
             true -> top,
             false -> {
                 let arg_slot: u64 = slot_of(args.start.arena_index) +| (offset as u64);
                 let param_slot: u64 = param_first +| (offset as u64);
-                transition {
+                match {
                     top >= work.length || arg_slot >= (tables.expressions.handle_count as u64) || arg_slot >= tables.expressions.expression_handles.length || param_slot >= (pool.args_count as u64) || param_slot >= pool.args.length ->
                         work.length + 1u64,
                     _ -> {
@@ -1031,7 +1060,8 @@ public machine check_identity_term(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_struct_fields(
@@ -1048,18 +1078,18 @@ public machine check_identity_term(
         requires offset <= fields.count && top <= work.length && work.length < 4294967295u64
         terminates by fields.count - offset
     {
-        transition offset == fields.count {
+        let outcome: u64 = match offset == fields.count {
             true -> top,
             false -> {
                 let field_slot: u64 = slot_of(fields.start.arena_index) +| (offset as u64);
-                transition top >= work.length || field_slot >= (tables.expressions.field_count as u64) || field_slot >= tables.expressions.fields.length {
+                match top >= work.length || field_slot >= (tables.expressions.field_count as u64) || field_slot >= tables.expressions.fields.length {
                     true -> work.length + 1u64,
                     false -> {
                         let field_entry: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, field_slot);
                         let name_id: u32 = lookup_ident_name_id(source, @tables.expressions.path_text, resolved, field_entry.name);
                         let field_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, ctor_sym, name_id, |symbols|::KIND_FIELD);
                         let field_sym_slot: u64 = slot_of(field_sym);
-                        transition field_sym == 0u32 || field_sym_slot >= typed.sym_types.length || |side|::sym_types_get(typed, field_sym_slot) == |side|::TYPE_NONE {
+                        match field_sym == 0u32 || field_sym_slot >= typed.sym_types.length || |side|::sym_types_get(typed, field_sym_slot) == |side|::TYPE_NONE {
                             true -> work.length + 1u64,
                             false -> {
                                 work[top] = ValueWorkItem {
@@ -1072,7 +1102,8 @@ public machine check_identity_term(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_value_term(
@@ -1089,11 +1120,11 @@ public machine check_identity_term(
             true -> raw_need,
             false -> 4294967294u64
         };
-        transition need <= 64u64 {
+        let outcome: u32 = match need <= 64u64 {
             true -> {
                 mutable work: [ValueWorkItem; 64];
                 work[0] = ValueWorkItem { handle: expr_handle, expected: expected };
-                transition check_value_work(source, tables, resolved, owner, typed, @mutable work[..], 1u64, 256u64) {
+                match check_value_work(source, tables, resolved, owner, typed, @mutable work[..], 1u64, 256u64) {
                     true -> expected,
                     false -> |side|::TYPE_NONE
                 }
@@ -1112,7 +1143,8 @@ public machine check_identity_term(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_value_work_seeded(
@@ -1147,7 +1179,7 @@ public machine check_identity_term(
         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
         let sym: u32 = |symbols|::expr_syms_get(resolved, slot);
         let sym_slot: u64 = slot_of(sym);
-        transition sym == 0u32 || sym > resolved.symbol_count || sym_slot >= resolved.symbol_kind.length || sym_slot >= resolved.symbol_parent.length
+        let outcome: bool8 = match sym == 0u32 || sym > resolved.symbol_count || sym_slot >= resolved.symbol_kind.length || sym_slot >= resolved.symbol_parent.length
                 || sym_slot >= typed.sym_types.length || |exprs|::has_application(application) || application.member.arena_index != 0 {
             true -> false,
             false -> {
@@ -1166,7 +1198,7 @@ public machine check_identity_term(
                     },
                     _ -> |side|::TYPE_NONE
                 };
-                transition value_type_matches(typed, actual, expected) {
+                match value_type_matches(typed, actual, expected) {
                     true -> {
                         |side|::expr_types_set(typed, slot, actual);
                         true
@@ -1174,7 +1206,8 @@ public machine check_identity_term(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_value_member(
@@ -1191,7 +1224,7 @@ public machine check_identity_term(
     {
         let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
         let recv_slot: u64 = slot_of(value.receiver.arena_index);
-        transition recv_slot >= tables.expressions.count || recv_slot >= tables.expressions.nodes.length || recv_slot >= resolved.expr_syms.length
+        let outcome: bool8 = match recv_slot >= tables.expressions.count || recv_slot >= tables.expressions.nodes.length || recv_slot >= resolved.expr_syms.length
                 || recv_slot >= typed.expr_types.length {
             true -> false,
             false ->
@@ -1200,7 +1233,7 @@ public machine check_identity_term(
                         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
                         let recv_sym: u32 = |symbols|::expr_syms_get(resolved, recv_slot);
                         let recv_sym_slot: u64 = slot_of(recv_sym);
-                        transition members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0 || recv_sym == 0u32
+                        match members.count > 1 || |exprs|::has_application(application) || application.member.arena_index != 0 || recv_sym == 0u32
                                 || recv_sym > resolved.symbol_count || recv_sym_slot >= resolved.symbol_kind.length || recv_sym_slot >= resolved.symbol_parent.length
                                 || recv_sym_slot >= typed.sym_types.length || |symbols|::symbol_parent_get(resolved, recv_sym_slot) != owner || |symbols|::symbol_kind_get(
                                 resolved,
@@ -1213,11 +1246,11 @@ public machine check_identity_term(
                                 let name_id: u32 = lookup_ident_name_id(source, @tables.expressions.path_text, resolved, value.member);
                                 let field_sym: u32 = |symbols|::find_child_by_name_and_kind(resolved, data_sym, name_id, |symbols|::KIND_FIELD);
                                 let field_slot: u64 = slot_of(field_sym);
-                                transition field_sym == 0u32 || field_slot >= typed.sym_types.length {
+                                match field_sym == 0u32 || field_slot >= typed.sym_types.length {
                                     true -> false,
                                     false -> {
                                         let field_ty: u32 = |side|::sym_types_get(typed, field_slot);
-                                        transition value_type_matches(typed, field_ty, expected) {
+                                        match value_type_matches(typed, field_ty, expected) {
                                             true -> {
                                                 |side|::expr_types_set(typed, recv_slot, recv_ty);
                                                 |side|::member_fields_set(typed, slot, field_sym);
@@ -1234,7 +1267,8 @@ public machine check_identity_term(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine step_value_call(
@@ -1262,21 +1296,21 @@ public machine check_identity_term(
             _ -> 0
         };
         let callee_slot: u64 = slot_of(callee);
-        transition {
+        let outcome: ValueWorkStep = match {
             value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) || callee == 0u32 || callee > resolved.symbol_count || callee_slot >= resolved.symbol_kind.length || callee_slot >= typed.sym_types.length || |symbols|::symbol_kind_get(resolved, callee_slot) != |symbols|::KIND_MACHINE || |symbols|::overloaded(resolved, callee) ->
                 ValueWorkStep { ok: false, next_top: base_top },
             _ -> {
                 let sig: u32 = |side|::sym_types_get(typed, callee_slot);
-                transition |side|::type_kind(@typed.pool, sig) != |side|::TY_KIND_MACHINE {
+                match |side|::type_kind(@typed.pool, sig) != |side|::TY_KIND_MACHINE {
                     true -> ValueWorkStep { ok: false, next_top: base_top },
                     false -> {
                         let param_first: u64 = |side|::type_data_a(@typed.pool, sig) as u64;
                         let param_count: u32 = |side|::type_data_b(@typed.pool, sig);
                         let ret: u32 = |side|::type_data_c(@typed.pool, sig);
-                        transition value.arguments.count == param_count && value_type_matches(typed, ret, item.expected) {
+                        match value.arguments.count == param_count && value_type_matches(typed, ret, item.expected) {
                             true -> {
                                 let next_top: u64 = push_call_args(tables, value.arguments, param_first, 0u32, @typed.pool, work, base_top);
-                                transition next_top <= work.length {
+                                match next_top <= work.length {
                                     true -> {
                                         |side|::call_targets_set(typed, slot, callee);
                                         |side|::expr_types_set(typed, slot, ret);
@@ -1290,7 +1324,8 @@ public machine check_identity_term(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_value_struct_literal(
@@ -1311,7 +1346,7 @@ public machine check_identity_term(
         let value: |exprs|::TableStructLiteral = |exprs|::struct_literal_at(@tables.expressions, lit_slot);
         let ctor_sym: u32 = |symbols|::expr_syms_get(resolved, slot);
         let ctor_slot: u64 = slot_of(ctor_sym);
-        transition {
+        let outcome: ValueWorkStep = match {
             value.zero_omitted_fields || ctor_sym == 0u32 || ctor_sym > resolved.symbol_count || ctor_slot >= resolved.symbol_kind.length || ctor_slot >= resolved.symbol_parent.length ->
                 ValueWorkStep { ok: false, next_top: base_top },
             _ -> {
@@ -1322,7 +1357,7 @@ public machine check_identity_term(
                     _ -> 0u32
                 };
                 let data_slot: u64 = slot_of(data_sym);
-                transition data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length && data_slot < typed.sym_types.length
+                match data_sym > 0u32 && data_sym <= resolved.symbol_count && data_slot < resolved.symbol_kind.length && data_slot < typed.sym_types.length
                         && |symbols|::symbol_kind_get(resolved, data_slot) == |symbols|::KIND_DATA && value_type_matches(
                         typed,
                         |side|::sym_types_get(typed, data_slot),
@@ -1331,7 +1366,7 @@ public machine check_identity_term(
                     true -> {
                         let field_span: |rel|::PageHandleSpan = value.fields;
                         let next_top: u64 = push_struct_fields(source, tables, resolved, ctor_sym, field_span, 0u32, typed, work, base_top);
-                        transition next_top <= work.length {
+                        match next_top <= work.length {
                             true -> {
                                 |side|::expr_types_set(typed, slot, |side|::sym_types_get(typed, data_slot));
                                 ValueWorkStep { ok: true, next_top: next_top }
@@ -1342,7 +1377,8 @@ public machine check_identity_term(
                     false -> ValueWorkStep { ok: false, next_top: base_top }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_value_work(
@@ -1358,13 +1394,13 @@ public machine check_identity_term(
         requires top <= work.length && work.length < 4294967295u64
         terminates by fuel
     {
-        transition {
+        let outcome: bool8 = match {
             top == 0u64 -> true,
             fuel == 0u64 -> false,
             _ -> {
                 let item: ValueWorkItem = work[top - 1u64];
                 let slot: u64 = slot_of(item.handle.arena_index);
-                transition slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length
+                match slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length
                         || slot >= typed.member_fields.length || slot >= typed.call_targets.length {
                     true -> false,
                     false ->
@@ -1378,7 +1414,7 @@ public machine check_identity_term(
                                             false -> |side|::TYPE_NONE
                                         }
                                 };
-                                transition value_type_matches(typed, actual, item.expected) {
+                                match value_type_matches(typed, actual, item.expected) {
                                     true -> {
                                         |side|::expr_types_set(typed, slot, actual);
                                         check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
@@ -1387,7 +1423,7 @@ public machine check_identity_term(
                                 }
                             },
                             |exprs|::ExpressionNode::Boolean { .. } -> {
-                                transition value_type_matches(typed, |side|::TYPE_BOOL, item.expected) {
+                                match value_type_matches(typed, |side|::TYPE_BOOL, item.expected) {
                                     true -> {
                                         |side|::expr_types_set(typed, slot, |side|::TYPE_BOOL);
                                         check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64)
@@ -1396,20 +1432,20 @@ public machine check_identity_term(
                                 }
                             },
                             |exprs|::ExpressionNode::Name { members, extra } -> {
-                                transition step_value_name(tables, resolved, owner, slot, item.expected, members.count, extra, typed) {
+                                match step_value_name(tables, resolved, owner, slot, item.expected, members.count, extra, typed) {
                                     true -> check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64),
                                     false -> false
                                 }
                             },
                             |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                                transition step_value_member(source, tables, resolved, owner, slot, item.expected, member_slot, typed) {
+                                match step_value_member(source, tables, resolved, owner, slot, item.expected, member_slot, typed) {
                                     true -> check_value_work(source, tables, resolved, owner, typed, work, top - 1u64, fuel - 1u64),
                                     false -> false
                                 }
                             },
                             |exprs|::ExpressionNode::Call { slot as call_slot } -> {
                                 let step: ValueWorkStep = step_value_call(tables, resolved, slot, item, call_slot, typed, work, top - 1u64);
-                                transition step.ok {
+                                match step.ok {
                                     true -> check_value_work(source, tables, resolved, owner, typed, work, step.next_top, fuel - 1u64),
                                     false -> false
                                 }
@@ -1426,7 +1462,7 @@ public machine check_identity_term(
                                     work,
                                     top - 1u64
                                 );
-                                transition step.ok {
+                                match step.ok {
                                     true -> check_value_work(source, tables, resolved, owner, typed, work, step.next_top, fuel - 1u64),
                                     false -> false
                                 }
@@ -1435,6 +1471,7 @@ public machine check_identity_term(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

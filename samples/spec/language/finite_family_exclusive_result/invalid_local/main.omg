@@ -97,9 +97,7 @@ machine observe<'counter>(
     let stored: Stored<'counter> = Stored {
         ticket: dispatch(selected, Ticket { token: Token { drops: drops }, marker: 0 }, width)
     };
-    transition {
-        _ -> finish(forward(stored.ticket), width)
-    }
+    finish(forward(stored.ticket), width)
 
     machine finish(
         delivery: Delivery<'counter>,

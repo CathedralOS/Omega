@@ -200,10 +200,11 @@ public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {
         box.full.store(1u32, Publish);
     }
     machine take(box: @Mailbox) -> |option|::Optional<u32> reaches none {
-        match box.full.load(Receive) == 1u32 {
+        let outcome: |option|::Optional<u32> = match box.full.load(Receive) == 1u32 {
             false -> |option|::Optional::None,
             true -> take_full(box)
-        }
+        };
+        outcome
         machine take_full(box: @Mailbox) -> |option|::Optional<u32> reaches none {
             let item: u32 = box.item.load(Receive);
             box.full.store(0u32, Publish);
@@ -226,7 +227,7 @@ reaches none suspends? {
         suspends? |generator|::emit::<Mailbox, u32, MailboxOps>(move work.emitter, first);
     let second: u32 = work.input[1] as u32;
     work.audit.cleanups.store(work.audit.cleanups.load(Receive) +% 1u32, Publish);
-    match decision {
+    transition decision {
         |generator|::Decision::Continue -> first +% second,
         |generator|::Decision::Stop -> first
     }
@@ -246,40 +247,45 @@ machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     machine done() {}
 }
 machine prepare_input<'back, 'slot>(work: SliceWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<SliceWork<'slot>, u32, produce_from_input, |task|::ActivationStorage::Fixed>(move work, backing) {
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<SliceWork<'slot>, u32, produce_from_input, |task|::ActivationStorage::Fixed>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> check_backing(retained, value)
-    }
+    };
+    outcome
     machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes? Trap {
         expect(retained.length == 65536u64);
         value
     }
 }
 machine receive<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>) -> Received<'slot> crashes? Trap {
-    match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
+    let outcome: Received<'slot> = match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
         |generator|::Reception::Pending { receiver } -> failed(),
         |generator|::Reception::Received { item, permit } -> Received { item: item, permit: move permit }
-    }
+    };
+    outcome
 }
 machine answer<'back, 'work, 'permit>(parked: Parked<'back, 'work>, allowed: Permit<'permit>, decision: |generator|::Decision)
     -> Ready<'back, 'work> crashes? Trap {
-    match |activation|::resume::<SliceWork<'work>, u32, |generator|::Decision, produce_from_input, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'work> = match |activation|::resume::<SliceWork<'work>, u32, |generator|::Decision, produce_from_input, |task|::ActivationStorage::Fixed>(
         move parked, move allowed, decision) {
         |activation|::ResumeAttempt::Ready { owner } -> move owner,
         |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive<'back, 'slot>(
@@ -397,7 +403,7 @@ reaches none suspends? {
         true -> 0u32,
         false -> 200u32
     };
-    match second {
+    transition second {
         |generator|::Decision::Stop -> local.a +% local.b +% bonus +% mid_bonus +% check_secret,
         |generator|::Decision::Continue -> 1u32
     }
@@ -423,22 +429,25 @@ machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     machine done() {}
 }
 machine prepare_lease<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local, |task|::ActivationStorage::Fixed>(move work, backing) {
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local, |task|::ActivationStorage::Fixed>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local>(move ready) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<LeaseWork<'slot>, u32, lend_local>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> check_backing(retained, value)
-    }
+    };
+    outcome
     machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes? Trap {
         expect(retained.length == 65536u64);
         value
@@ -448,34 +457,37 @@ machine open_shared_mismatch<'back, 'work, 'wrong>(
     parked: Parked<'back, 'work>,
     wrong: SharedPermit<'wrong>
 ) -> Mismatched<'back, 'work, 'wrong> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'work>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
+    let outcome: Mismatched<'back, 'work, 'wrong> = match |activation|::open_lease::<LeaseWork<'work>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
         move parked, move wrong
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> failed(),
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> Mismatched { owner: move owner, permit: move permit }
-    }
+    };
+    outcome
 }
 machine open_shared<'back, 'slot>(
     parked: Parked<'back, 'slot>,
     allowed: SharedPermit<'slot>
 ) -> SharedLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
+    let outcome: SharedLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 machine open_mut<'back, 'slot>(
     parked: Parked<'back, 'slot>,
     allowed: MutPermit<'slot>
 ) -> MutLease<'back, 'slot> crashes? Trap {
-    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
+    let outcome: MutLease<'back, 'slot> = match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local, |task|::ActivationStorage::Fixed>(
         move parked, move allowed
     ) {
         |activation|::LeaseAttempt::Leased { lease } -> move lease,
         |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive<'back, 'slot>(
@@ -761,7 +773,7 @@ machine stream_worker<'slot>(work: StreamWork<'slot>) -> u32 reaches none suspen
     let _d7: |generator|::Decision = suspends? emit_step(move work.requests.r7, work.audit, 8u32);
     let _d8: |generator|::Decision = suspends? emit_step(move work.requests.r8, work.audit, 9u32);
     let d9: |generator|::Decision = suspends? emit_step(move work.requests.r9, work.audit, 10u32);
-    match d9 {
+    transition d9 {
         |generator|::Decision::Continue -> finish_stream(work.audit, 11u32),
         |generator|::Decision::Stop -> finish_stream(work.audit, 10u32)
     }
@@ -783,18 +795,20 @@ machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
 // the cyclic `stream_worker`.
 machine step_to_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot>
 blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_fixed_progress::<StreamWork<'slot>, u32, stream_worker>(move ready) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_fixed_progress::<StreamWork<'slot>, u32, stream_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_to_return<'back, 'slot>(ready: Ready<'back, 'slot>, mark: u8) -> u32
 blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_fixed_progress::<StreamWork<'slot>, u32, stream_worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed_progress::<StreamWork<'slot>, u32, stream_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> mark_back(retained, value, mark)
-    }
+    };
+    outcome
     machine mark_back(retained: @mutable [u8], value: u32, mark: u8) -> u32 crashes? Trap {
         transition retained.length >= 1u64 {
             true -> write(retained, value, mark),
@@ -812,12 +826,13 @@ machine answer_stream<'back, 'slot>(
     allowed: Permit<'slot>,
     reply: |generator|::Decision
 ) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::resume::<StreamWork<'slot>, u32, |generator|::Decision, stream_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'slot> = match |activation|::resume::<StreamWork<'slot>, u32, |generator|::Decision, stream_worker, |task|::ActivationStorage::Fixed>(
         move parked, move allowed, reply
     ) {
         |activation|::ResumeAttempt::Ready { owner } -> move owner,
         |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
-    }
+    };
+    outcome
 }
 
 data StepOut<'back, 'slot> {
@@ -882,13 +897,14 @@ machine prepare_stream<'back, 'slot>(
     work: StreamWork<'slot>,
     backing: @'back mutable [u8]
 ) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<StreamWork<'slot>, u32, stream_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<StreamWork<'slot>, u32, stream_worker, |task|::ActivationStorage::Fixed>(
         move work,
         backing
     ) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine run_ten<'back, 'slot>(
@@ -1029,10 +1045,11 @@ machine run_spin<'back>(stack: @'back mutable [u8]) -> u32 blocks? crashes? Trap
             |activation|::ActivationPreparation::Ready { owner } -> move owner,
             |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
         };
-    match blocks? |activation|::step_fixed_progress::<u32, u32, spin>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed_progress::<u32, u32, spin>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> failed()
-    }
+    };
+    outcome
 }
 
 public machine main() blocks? crashes? Trap crashes? Abort {
@@ -1089,10 +1106,11 @@ machine run_maybe<'back, 'slot>(
             |activation|::ActivationPreparation::Ready { owner } -> move owner,
             |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
         };
-    match blocks? |activation|::step_fixed_progress::<Work<'slot>, u32, maybe_park>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed_progress::<Work<'slot>, u32, maybe_park>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> finish(move pair.permit, value),
         |activation|::ActivationStep::Parked { owner } -> finish_parked(move owner, move pair.permit)
-    }
+    };
+    outcome
     machine finish<'slot>(permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, u32>, value: u32) -> u32 crashes? Trap {
         failed()
     }
@@ -1143,7 +1161,7 @@ reaches none suspends? {
     let control: |task_scheduler|::TaskControl =
         suspends? |task_scheduler|::yield_now(move job.yield_point);
     job.audit.cleanups.store(job.audit.cleanups.load(Receive) +% 1u32, Publish);
-    match control {
+    transition control {
         |task_scheduler|::TaskControl::Continue -> partial +% 10u32,
         |task_scheduler|::TaskControl::Cancel -> record_cancel(job.audit)
     }
@@ -1168,13 +1186,14 @@ machine recover_rejected<'slot>(
     job: TaskJob<'slot>,
     short: @mutable [u8]
 ) -> TaskJob<'slot> crashes? Trap {
-    match |activation|::prepare::<TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: TaskJob<'slot> = match |activation|::prepare::<TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>(
         move job,
         short
     ) {
         |activation|::ActivationPreparation::Ready { owner } -> failed(),
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> verify_rejection(move arguments, retained)
-    }
+    };
+    outcome
     machine verify_rejection<'slot>(
         job: TaskJob<'slot>,
         retained: @mutable [u8]
@@ -1198,29 +1217,32 @@ machine start_checked<'back, 'slot>(
     job: TaskJob<'slot>,
     backing: @'back mutable [u8]
 ) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<TaskJob<'slot>, u32, coop_worker, |task|::ActivationStorage::Fixed>(
         move job,
         backing
     ) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot>
 blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_fixed_progress::<TaskJob<'slot>, u32, coop_worker>(move ready) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_fixed_progress::<TaskJob<'slot>, u32, coop_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 
 machine step_finish<'back, 'slot>(ready: Ready<'back, 'slot>, audit: @'slot Audit, mark: u8) -> |task|::TaskOutcome<u32>
 blocks? crashes? Trap crashes? Abort {
-    match blocks? |activation|::step_fixed_progress::<TaskJob<'slot>, u32, coop_worker>(move ready) {
+    let outcome: |task|::TaskOutcome<u32> = match blocks? |activation|::step_fixed_progress::<TaskJob<'slot>, u32, coop_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> settle_backing(retained, audit, value, mark)
-    }
+    };
+    outcome
     machine settle_backing<'slot>(
         retained: @mutable [u8],
         audit: @'slot Audit,
@@ -1238,10 +1260,11 @@ blocks? crashes? Trap crashes? Abort {
             mark: u8
         ) -> |task|::TaskOutcome<u32> requires retained.length >= 1u64 {
             retained[0] = mark;
-            match audit.cancelled.load(Receive) == 0u32 {
+            let outcome: |task|::TaskOutcome<u32> = match audit.cancelled.load(Receive) == 0u32 {
                 true -> |task|::TaskOutcome::Returned { value: value },
                 false -> |task|::TaskOutcome::Cancelled
-            }
+            };
+            outcome
         }
     }
 }
@@ -1251,14 +1274,15 @@ machine resume_task<'back, 'slot>(
     allowed: |task_scheduler|::ResumePermit<'slot>
 ) -> Ready<'back, 'slot> crashes? Trap {
     let decision: |task_scheduler|::TaskControl = |task_scheduler|::pending_control(@allowed);
-    match |activation|::resume::<TaskJob<'slot>, u32, |task_scheduler|::TaskControl, coop_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'slot> = match |activation|::resume::<TaskJob<'slot>, u32, |task_scheduler|::TaskControl, coop_worker, |task|::ActivationStorage::Fixed>(
         move parked,
         move allowed.permit,
         decision
     ) {
         |activation|::ResumeAttempt::Ready { owner } -> move owner,
         |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
-    }
+    };
+    outcome
 }
 
 machine run_round_robin<'a_back, 'b_back, 'a_slot, 'b_slot>(
@@ -1465,10 +1489,11 @@ public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {
         box.full.store(1u32, Publish);
     }
     machine take(box: @Mailbox) -> |option|::Optional<u32> reaches none {
-        match box.full.load(Receive) == 1u32 {
+        let outcome: |option|::Optional<u32> = match box.full.load(Receive) == 1u32 {
             false -> |option|::Optional::None,
             true -> take_full(box)
-        }
+        };
+        outcome
         machine take_full(box: @Mailbox) -> |option|::Optional<u32> reaches none {
             let item: u32 = box.item.load(Receive);
             box.full.store(0u32, Publish);
@@ -1513,7 +1538,7 @@ reaches none suspends? {
     let decision: |generator|::Decision =
         suspends? accumulate_step(work.counter, move work.emitter, 4u32);
     work.audit.cleanups.store(work.audit.cleanups.load(Receive) +% 1u32, Publish);
-    match decision {
+    transition decision {
         |generator|::Decision::Continue -> work.counter.value +% 10u32,
         |generator|::Decision::Stop -> work.counter.value
     }
@@ -1533,40 +1558,45 @@ machine expect(ok: bool8) reaches none crashes? Trap ensures ok {
     machine done() {}
 }
 machine prepare_work<'back, 'slot>(work: MutWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
-    match |activation|::prepare::<MutWork<'slot>, u32, run_worker, |task|::ActivationStorage::Fixed>(move work, backing) {
+    let outcome: Ready<'back, 'slot> = match |activation|::prepare::<MutWork<'slot>, u32, run_worker, |task|::ActivationStorage::Fixed>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
+    let outcome: Parked<'back, 'slot> = match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
-    }
+    };
+    outcome
 }
 machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
-    match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<MutWork<'slot>, u32, run_worker>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> check_backing(retained, value)
-    }
+    };
+    outcome
     machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes? Trap {
         expect(retained.length == 65536u64);
         value
     }
 }
 machine receive<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>) -> Received<'slot> crashes? Trap {
-    match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
+    let outcome: Received<'slot> = match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
         |generator|::Reception::Pending { receiver } -> failed(),
         |generator|::Reception::Received { item, permit } -> Received { item: item, permit: move permit }
-    }
+    };
+    outcome
 }
 machine answer<'back, 'work, 'permit>(parked: Parked<'back, 'work>, allowed: Permit<'permit>, decision: |generator|::Decision)
     -> Ready<'back, 'work> crashes? Trap {
-    match |activation|::resume::<MutWork<'work>, u32, |generator|::Decision, run_worker, |task|::ActivationStorage::Fixed>(
+    let outcome: Ready<'back, 'work> = match |activation|::resume::<MutWork<'work>, u32, |generator|::Decision, run_worker, |task|::ActivationStorage::Fixed>(
         move parked, move allowed, decision) {
         |activation|::ResumeAttempt::Ready { owner } -> move owner,
         |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> failed()
-    }
+    };
+    outcome
 }
 
 machine drive_once<'back, 'slot>(

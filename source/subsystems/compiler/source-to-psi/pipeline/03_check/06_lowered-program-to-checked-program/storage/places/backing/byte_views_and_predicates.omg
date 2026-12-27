@@ -51,7 +51,7 @@ public machine stable_byte_predicate_equation_allowed(
     root_is_formal: bool8,
     formal_access: u64
 ) -> bool8 {
-    match is_literal_bool {
+    transition is_literal_bool {
         true -> true,
         false -> is_predicate_term && predicate_path_empty && root_is_formal && formal_access == ACCESS_SHARED
     }
@@ -66,7 +66,7 @@ public machine byte_read_predicate_bounds(
     result_bits: u64,
     known: |predicates|::ByteSequencePredicateSet
 ) -> ByteReadBoundsOutcome {
-    match result_is_unsigned_int && !result_is_address && result_bits == 8u64 {
+    let outcome: ByteReadBoundsOutcome = match result_is_unsigned_int && !result_is_address && result_bits == 8u64 {
         true -> {
             let has_ascii: bool8 = (known.bits & |predicates|::BP_ASCII_ONLY) != 0u8;
             let has_no_nul: bool8 = (known.bits & |predicates|::BP_NO_NUL) != 0u8;
@@ -103,7 +103,8 @@ public machine byte_read_predicate_bounds(
                         lower_bound: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_predicates.rs::SavedBytePredicate` classification.
@@ -111,12 +112,13 @@ public machine classify_saved_byte_predicate(
     has_dominating_eval: bool8,
     overlapping_write_or_rebind_on_some_path: bool8
 ) -> u64 {
-    match has_dominating_eval {
+    let outcome: u64 = match has_dominating_eval {
         false -> SAVED_ABSENT,
         true ->
             match overlapping_write_or_rebind_on_some_path {
                 true -> SAVED_RETIRED,
                 false -> SAVED_CURRENT
             }
-    }
+    };
+    outcome
 }

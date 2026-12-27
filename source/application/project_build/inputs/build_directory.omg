@@ -50,7 +50,8 @@ public machine prepare(
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     dirs.count = 0;
     dirs.any_active = false;
     dirs.batch = targets in |compile|::RequestedTargets::Batch;
@@ -64,13 +65,13 @@ public machine prepare(
             blocks? prepare_all(@single[..], parent, entry, requested, mode, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Batch { profiles, count } -> {
-            transition count <= profiles.length && count <= dirs.rows.length {
+            match count <= profiles.length && count <= dirs.rows.length {
                 true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, mode, windows, dirs, 0),
                 false -> {}
             }
         },
         _ -> {}
-    }
+    };
 }
 
 machine prepare_all(
@@ -86,8 +87,9 @@ machine prepare_all(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires index <= profiles.length {
-    transition index < profiles.length && index < dirs.rows.length {
+    requires index <= profiles.length
+{
+    match index < profiles.length && index < dirs.rows.length {
         false -> {},
         true -> {
             let id: u8 = profiles[index];
@@ -113,7 +115,7 @@ machine prepare_all(
             dirs.any_active = dirs.any_active || !(dirs.rows[index].destination in Destination::Refused);
             blocks? prepare_all(profiles, parent, entry, requested, mode, windows, dirs, index + 1)
         }
-    }
+    };
 }
 
 machine prepare_one(
@@ -126,7 +128,8 @@ machine prepare_one(
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4160];
     let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable path[..]);
     let acquisition: |lease|::Acquisition = match written.ok && written.len > 0 && written.len <= path.length {
@@ -151,21 +154,23 @@ public machine release(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
     blocks?
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             blocks? release_one(@rows[index]);
             blocks? release(rows, index + 1)
         }
-    }
+    };
 }
 
 machine release_one(
     row: @Directory
 )
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     match row.destination {
         Destination::Native { file, directory_end as _, marker_end } -> {
             let path: @[u8] = match marker_end <= row.storage.length {
@@ -175,7 +180,7 @@ machine release_one(
             blocks? |lease|::release(file, path);
         },
         _ -> {}
-    }
+    };
 }
 
 // Stage the image beside its destination while this invocation owns the directory.
@@ -188,7 +193,8 @@ public machine publish(
 ) -> bool8
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let installed: bool8 = match row.destination {
         Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
@@ -234,14 +240,15 @@ machine publish_native_in(
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
     let alpha: bool8 = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
     let module: bool8 = |profile|::profile_is_wasm(target);
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, temporary);
     let final_name: |names|::WriteNameResult = native_path(directory, target, windows, destination);
-    transition staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
+    let outcome: bool8 = match staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
         false -> false,
         true -> {
             let path: @[u8] = @destination[..final_name.len];
@@ -261,7 +268,8 @@ machine publish_native_in(
             };
             installed
         }
-    }
+    };
+    outcome
 }
 
 machine publish_native_small(
@@ -273,7 +281,8 @@ machine publish_native_small(
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable temporary: [u8; PUBLISH_PATH_SMALL];
     mutable destination: [u8; PUBLISH_PATH_SMALL];
     blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
@@ -288,7 +297,8 @@ machine publish_native_medium(
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable temporary: [u8; PUBLISH_PATH_MEDIUM];
     mutable destination: [u8; PUBLISH_PATH_MEDIUM];
     blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
@@ -303,7 +313,8 @@ machine publish_native_large(
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
     blocks? publish_native_in(directory, target, image, wit_length, from_saved, @mutable temporary[..], @mutable destination[..])
@@ -318,7 +329,8 @@ machine install(
 ) -> bool8
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     // Dispatch on directory length to avoid zeroing 33 KiB on typical paths.
     let bound: u64 = directory.length +| 64u64;
     transition {
@@ -336,10 +348,11 @@ public machine publish_psi(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition row.destination {
+    terminates?
+{
+    let outcome: bool8 = match row.destination {
         Destination::Psi { length } -> {
-            transition length > 0 && length <= row.storage.length && artifact.length > 0 {
+            match length > 0 && length <= row.storage.length && artifact.length > 0 {
                 false -> false,
                 true -> {
                     let path: @[u8] = @row.storage[..length];
@@ -349,13 +362,13 @@ public machine publish_psi(
                     let host: u8 = |hosted|::HostTarget::profile();
                     let windows: bool8 = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
                     let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
-                    transition base.ok && end.ok && end.next_pos <= pending.length && parts.parent_end <= path.length {
+                    match base.ok && end.ok && end.next_pos <= pending.length && parts.parent_end <= path.length {
                         true -> {
                             let ready: bool8 = match parts.parent_end == 0 {
                                 true -> true,
                                 false -> blocks? ensure_parent(@path[..parts.parent_end])
                             };
-                            transition ready {
+                            match ready {
                                 true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact, 0),
                                 false -> false
                             }
@@ -366,7 +379,8 @@ public machine publish_psi(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine ensure_parent(
@@ -374,11 +388,13 @@ public machine ensure_parent(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(parent) {
+    terminates?
+{
+    let outcome: bool8 = match |bytes|::no_nul(parent) {
         false -> false,
         true -> blocks? create_parent(parent)
-    }
+    };
+    outcome
 }
 
 machine create_parent(
@@ -387,11 +403,13 @@ machine create_parent(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(parent) {
-    transition blocks? |fs|::Filesystem::create_dir_all(parent as + |paths|::Path) {
+    requires |bytes|::no_nul(parent)
+{
+    let outcome: bool8 = match blocks? |fs|::Filesystem::create_dir_all(parent as + |paths|::Path) {
         |fs|::UnitResult::Error { kind as _ } -> false,
         |fs|::UnitResult::Ok -> true
-    }
+    };
+    outcome
 }
 
 // Close both files before making the component visible. A failed companion
@@ -405,12 +423,13 @@ machine validate_paths(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: bool8 = match {
         !|bytes|::no_nul(pending) || !|bytes|::no_nul(path) || wit_length > image.length -> false,
         _ -> {
             let staged: bool8 = blocks? stage(pending, executable, image);
-            transition staged {
+            match staged {
                 false -> false,
                 true -> {
                     let ready: bool8 = match wit_length != 0 {
@@ -421,7 +440,8 @@ machine validate_paths(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_wit_in(
@@ -432,20 +452,22 @@ machine publish_wit_in(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let name: |names|::WriteNameResult = |names|::companion_wit_file_name(path, companion);
-    transition name.ok && name.len <= companion.length {
+    let outcome: bool8 = match name.ok && name.len <= companion.length {
         false -> false,
         true -> {
             let dest: @[u8] = @companion[..name.len];
             let base: |wire|::WriteResult = |wire|::write_bytes(staging, 0, dest);
             let end: |wire|::WriteResult = |wire|::write_bytes(staging, base.next_pos, ".pending");
-            transition base.ok && end.ok && end.next_pos <= staging.length {
+            match base.ok && end.ok && end.next_pos <= staging.length {
                 false -> false,
                 true -> blocks? install_companion(@staging[..end.next_pos], dest, wit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_wit_small(
@@ -454,7 +476,8 @@ machine publish_wit_small(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable companion: [u8; PUBLISH_PATH_SMALL];
     mutable staging: [u8; PUBLISH_PATH_SMALL + 8u64];
     blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
@@ -466,7 +489,8 @@ machine publish_wit_medium(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable companion: [u8; PUBLISH_PATH_MEDIUM];
     mutable staging: [u8; PUBLISH_PATH_MEDIUM + 8u64];
     blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
@@ -478,7 +502,8 @@ machine publish_wit_large(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable companion: [u8; 16896];
     mutable staging: [u8; 16904];
     blocks? publish_wit_in(path, wit, @mutable companion[..], @mutable staging[..])
@@ -490,7 +515,8 @@ machine publish_wit(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let bound: u64 = path.length +| 64u64;
     transition {
         bound <= PUBLISH_PATH_SMALL -> blocks? publish_wit_small(path, wit),
@@ -506,17 +532,19 @@ machine install_companion(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: bool8 = match |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
         false -> false,
         true -> {
             let staged: bool8 = blocks? stage(pending, false, wit);
-            transition staged {
+            match staged {
                 false -> false,
                 true -> blocks? finish(pending, path, true)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_sidecar(
@@ -528,7 +556,8 @@ machine publish_sidecar(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable destination: [u8; 16896];
     mutable staging: [u8; 16904];
     let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, final_leaf, windows, @mutable destination[..]);
@@ -550,7 +579,8 @@ public machine publish_symbols_sidecar(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     blocks? publish_sidecar(directory, windows, "omega-symbols.tsv", ".omega-symbols.tsv.pending", symbols_tsv)
 }
 
@@ -564,7 +594,8 @@ public machine publish_components_sidecar(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     blocks? publish_sidecar(directory, windows, "omega-components.tsv", ".omega-components.tsv.pending", components_tsv)
 }
 
@@ -577,7 +608,8 @@ machine finish(
     blocks?
     terminates?
     requires |bytes|::no_nul(pending)
-    requires |bytes|::no_nul(path) {
+    requires |bytes|::no_nul(path)
+{
     let installed: bool8 = match ready {
         true ->
             match blocks? |fs|::Filesystem::rename(pending as + |paths|::Path, path as + |paths|::Path) {
@@ -605,11 +637,12 @@ public machine stage_test_executable(
 ) -> |names|::WriteNameResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let failed: |names|::WriteNameResult = |names|::WriteNameResult { ok: false, len: 0 };
-    transition row.destination {
+    let outcome: |names|::WriteNameResult = match row.destination {
         Destination::Native { file as _, directory_end, marker_end as _ } -> {
-            transition directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
+            match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
                 false -> failed,
                 true -> {
                     let host: u8 = |hosted|::HostTarget::profile();
@@ -621,7 +654,7 @@ public machine stage_test_executable(
                         _ -> ".omega-compare-test"
                     };
                     let written: |names|::WriteNameResult = |output|::build_directory_path("", @row.storage[..directory_end], leaf, windows, destination);
-                    transition written.ok && written.len > 0 && written.len <= destination.length {
+                    match written.ok && written.len > 0 && written.len <= destination.length {
                         false -> failed,
                         true -> {
                             let staged_path: @[u8] = @destination[..written.len];
@@ -635,7 +668,8 @@ public machine stage_test_executable(
             }
         },
         _ -> failed
-    }
+    };
+    outcome
 }
 
 public machine remove_test_executable(
@@ -643,7 +677,8 @@ public machine remove_test_executable(
 )
     reaches |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     match |bytes|::no_nul(staged_path) {
         true -> {
             _ = blocks? |fs|::Filesystem::remove(staged_path as + |paths|::Path);
@@ -659,14 +694,16 @@ machine stage_test_path(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: bool8 = match |bytes|::no_nul(path) {
         false -> false,
         true -> {
             _ = blocks? |fs|::Filesystem::remove(path as + |paths|::Path);
             blocks? stage(path, executable, image)
         }
-    }
+    };
+    outcome
 }
 
 machine stage(
@@ -677,8 +714,9 @@ machine stage(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(pending) {
-    transition blocks? |lease|::create_new(pending) {
+    requires |bytes|::no_nul(pending)
+{
+    let outcome: bool8 = match blocks? |lease|::create_new(pending) {
         |fs|::OpenResult::Error { kind as _ } -> false,
         |fs|::OpenResult::Ok { file } -> {
             let written: bool8 = blocks? |lease|::write_all(file, image, 0);
@@ -702,5 +740,6 @@ machine stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }

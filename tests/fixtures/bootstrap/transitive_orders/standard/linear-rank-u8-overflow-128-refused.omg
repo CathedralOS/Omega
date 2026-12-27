@@ -6,5 +6,5 @@ machine bad(n: u8) -> u8
     transition n == 0u8 { true -> 0u8, _ -> bad(n - 1u8) }
 }
 public machine main() -> u8 reaches none {
-    transition bad(1u8) == 0u8 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match bad(1u8) == 0u8 { true -> 42u8, _ -> 1u8 }; outcome
 }

@@ -40,14 +40,14 @@ machine main() crashes? Trap {
     let selected_different: bool8 = message != message;
     let key: Key = Key::A;
     let operator_selected: bool8 = key == key;
-    transition same(ready, ready) && same(waiting, waiting)
+    match same(ready, ready) && same(waiting, waiting)
         && different(ready, waiting) && different(waiting, Signal::Done)
         && borrowed(@ready, @ready) && computed && snapshot == false && ordered
         && context.signal == Signal::Done && context.calls == 3u32
         && selected == false && selected_different && operator_selected == false {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {}
     machine bad() { crash Trap; }
 }

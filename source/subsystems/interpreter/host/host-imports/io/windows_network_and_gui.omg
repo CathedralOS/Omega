@@ -72,11 +72,12 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    match byte_index == left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index == left.length {
         true -> true,
         false -> {
-            transition {
+            match {
                 left.length - byte_index >= 8u64 ->
                     match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
                         true -> bytes_equal_loop(left, right, byte_index + 8u64),
@@ -94,14 +95,15 @@ machine bytes_equal_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> bytes_equal_loop(left, right, 0u64),
         false -> false
     }
@@ -112,7 +114,7 @@ public machine select_windows_network_operation(
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         !is_windows_target || !bytes_equal(library_name, "ws2_32.dll") -> WINDOWS_NET_OP_NONE,
         bytes_equal(export_name, "WSAStartup") -> WINDOWS_NET_OP_WSA_STARTUP,
         bytes_equal(export_name, "WSACleanup") -> WINDOWS_NET_OP_WSA_CLEANUP,
@@ -131,7 +133,8 @@ public machine select_windows_network_operation(
         bytes_equal(export_name, "shutdown") -> WINDOWS_NET_OP_SHUTDOWN,
         bytes_equal(export_name, "closesocket") -> WINDOWS_NET_OP_CLOSESOCKET,
         _ -> WINDOWS_NET_OP_NONE
-    }
+    };
+    outcome
 }
 
 machine windows_contract_shape(
@@ -155,7 +158,7 @@ machine invalid_windows_contract_shape(
 public machine windows_network_contract_shape(
     operation: u8
 ) -> WindowsContractShape {
-    match {
+    transition {
         operation == WINDOWS_NET_OP_WSA_STARTUP -> windows_contract_shape(1u64, 1u64, RESULT_SCALAR_I32),
         operation == WINDOWS_NET_OP_WSA_CLEANUP || operation == WINDOWS_NET_OP_WSA_GET_LAST_ERROR -> windows_contract_shape(0u64, 0u64, RESULT_SCALAR_I32),
         operation == WINDOWS_NET_OP_SOCKET -> windows_contract_shape(3u64, 0u64, RESULT_SCALAR_U64),
@@ -175,7 +178,7 @@ public machine windows_network_contract_shape(
 public machine windows_gui_contract_shape(
     operation: u8
 ) -> WindowsContractShape {
-    match {
+    transition {
         operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A -> windows_contract_shape(10u64, 2u64, RESULT_SCALAR_U64),
         operation == WINDOWS_GUI_OP_GET_FOREGROUND_WINDOW -> windows_contract_shape(0u64, 0u64, RESULT_SCALAR_U64),
         operation == WINDOWS_GUI_OP_IS_WINDOW || operation == WINDOWS_GUI_OP_DESTROY_WINDOW || operation == WINDOWS_GUI_OP_GET_ASYNC_KEY_STATE ->
@@ -206,22 +209,24 @@ machine verify_layout_requirements_loop(
 ) -> bool8
     requires requirements.length == observations.length
     requires argument_index <= requirements.length
-    terminates by requirements.length - argument_index {
-    match argument_index < requirements.length {
+    terminates by requirements.length - argument_index
+{
+    let outcome: bool8 = match argument_index < requirements.length {
         true ->
             match satisfies_structural_layout_requirement(requirements[argument_index], observations[argument_index]) {
                 true -> verify_layout_requirements_loop(requirements, observations, argument_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine verify_structural_layout_requirements(
     requirements: @[StructuralLayoutRequirement],
     observations: @[StructuralArgumentObservation]
 ) -> bool8 {
-    match requirements.length == observations.length {
+    transition requirements.length == observations.length {
         true -> verify_layout_requirements_loop(requirements, observations, 0u64),
         false -> false
     }
@@ -275,7 +280,7 @@ public machine select_windows_gui_operation(
     library_name: @[u8],
     export_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         !is_windows_target -> WINDOWS_GUI_OP_NONE,
         bytes_equal(library_name, "gdi32.dll") && bytes_equal(export_name, "StretchDIBits") -> WINDOWS_GUI_OP_STRETCH_DI_BITS,
         !bytes_equal(library_name, "user32.dll") -> WINDOWS_GUI_OP_NONE,
@@ -292,7 +297,8 @@ public machine select_windows_gui_operation(
         bytes_equal(export_name, "ReleaseDC") -> WINDOWS_GUI_OP_RELEASE_DC,
         bytes_equal(export_name, "GetClientRect") -> WINDOWS_GUI_OP_GET_CLIENT_RECT,
         _ -> WINDOWS_GUI_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Per-position expected scalar parameter type for each Winsock2 operation.
@@ -305,7 +311,7 @@ public machine windows_network_expected_scalar_param(
     let is_sock_only: bool8 = operation == WINDOWS_NET_OP_ACCEPT || operation == WINDOWS_NET_OP_GETSOCKNAME || operation == WINDOWS_NET_OP_CLOSESOCKET;
     let is_sock_plus_three_i32: bool8 = operation == WINDOWS_NET_OP_SETSOCKOPT || operation == WINDOWS_NET_OP_SENDTO;
     let is_sock_plus_two_i32: bool8 = operation == WINDOWS_NET_OP_SEND || operation == WINDOWS_NET_OP_RECV || operation == WINDOWS_NET_OP_RECVFROM;
-    match {
+    transition {
         operation == WINDOWS_NET_OP_WSA_STARTUP && param_index == 0u64 -> WINDOWS_SCALAR_U16,
         operation == WINDOWS_NET_OP_SOCKET && param_index < 3u64 -> WINDOWS_SCALAR_I32,
         (is_sock_plus_one_i32 || is_sock_only || is_sock_plus_three_i32 || is_sock_plus_two_i32) && param_index == 0u64 -> WINDOWS_SCALAR_U64,
@@ -323,7 +329,7 @@ public machine windows_gui_expected_scalar_param(
 ) -> u8 {
     let is_single_hwnd: bool8 = operation == WINDOWS_GUI_OP_IS_WINDOW || operation == WINDOWS_GUI_OP_DESTROY_WINDOW || operation == WINDOWS_GUI_OP_GET_DC
         || operation == WINDOWS_GUI_OP_GET_CLIENT_RECT;
-    match {
+    transition {
         operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A && param_index < 2u64 -> WINDOWS_SCALAR_U32,
         operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A && param_index < 6u64 -> WINDOWS_SCALAR_I32,
         operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A && param_index < 10u64 -> WINDOWS_SCALAR_U64,
@@ -360,7 +366,7 @@ public machine windows_network_layout_requirement(
 ) -> StructuralLayoutRequirement {
     let invalid: StructuralLayoutRequirement = layout_requirement(0u64, 0u8, true);
     let is_accept_or_sockname: bool8 = operation == WINDOWS_NET_OP_ACCEPT || operation == WINDOWS_NET_OP_GETSOCKNAME;
-    match {
+    transition {
         operation == WINDOWS_NET_OP_WSA_STARTUP && arg_index == 0u64 -> layout_requirement(512u64, BORROW_ACCESS_MUTABLE, true),
         (operation == WINDOWS_NET_OP_CONNECT || operation == WINDOWS_NET_OP_BIND) && arg_index == 0u64 -> layout_requirement(28u64, BORROW_ACCESS_SHARED, true),
         is_accept_or_sockname && arg_index == 0u64 -> layout_requirement(28u64, BORROW_ACCESS_MUTABLE, true),
@@ -383,7 +389,7 @@ public machine windows_gui_layout_requirement(
     arg_index: u64
 ) -> StructuralLayoutRequirement {
     let invalid: StructuralLayoutRequirement = layout_requirement(0u64, 0u8, true);
-    match {
+    transition {
         operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A && arg_index < 2u64 -> layout_requirement(1u64, BORROW_ACCESS_SHARED, false),
         operation == WINDOWS_GUI_OP_PEEK_MESSAGE_A && arg_index == 0u64 -> layout_requirement(48u64, BORROW_ACCESS_MUTABLE, true),
         (operation == WINDOWS_GUI_OP_TRANSLATE_MESSAGE || operation == WINDOWS_GUI_OP_DISPATCH_MESSAGE_A) && arg_index == 0u64 ->
@@ -402,15 +408,17 @@ machine verify_network_scalars_loop(
     index: u64
 ) -> bool8
     requires index <= scalars.length
-    terminates by scalars.length - index {
-    match index >= scalars.length {
+    terminates by scalars.length - index
+{
+    let outcome: bool8 = match index >= scalars.length {
         true -> true,
         false ->
             match scalars[index] == windows_network_expected_scalar_param(operation, index) {
                 true -> verify_network_scalars_loop(operation, scalars, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine verify_network_layouts_loop(
@@ -419,8 +427,9 @@ machine verify_network_layouts_loop(
     index: u64
 ) -> bool8
     requires index <= observations.length
-    terminates by observations.length - index {
-    match index >= observations.length {
+    terminates by observations.length - index
+{
+    let outcome: bool8 = match index >= observations.length {
         true -> true,
         false -> {
             let req: StructuralLayoutRequirement = windows_network_layout_requirement(operation, index);
@@ -429,7 +438,8 @@ machine verify_network_layouts_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_gui_scalars_loop(
@@ -438,15 +448,17 @@ machine verify_gui_scalars_loop(
     index: u64
 ) -> bool8
     requires index <= scalars.length
-    terminates by scalars.length - index {
-    match index >= scalars.length {
+    terminates by scalars.length - index
+{
+    let outcome: bool8 = match index >= scalars.length {
         true -> true,
         false ->
             match scalars[index] == windows_gui_expected_scalar_param(operation, index) {
                 true -> verify_gui_scalars_loop(operation, scalars, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine verify_gui_layouts_loop(
@@ -455,8 +467,9 @@ machine verify_gui_layouts_loop(
     index: u64
 ) -> bool8
     requires index <= observations.length
-    terminates by observations.length - index {
-    match index >= observations.length {
+    terminates by observations.length - index
+{
+    let outcome: bool8 = match index >= observations.length {
         true -> true,
         false -> {
             let req: StructuralLayoutRequirement = windows_gui_layout_requirement(operation, index);
@@ -465,7 +478,8 @@ machine verify_gui_layouts_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsNetworkImport::admit` in `windows_network.rs`.
@@ -481,7 +495,7 @@ public machine admit_windows_network_import(
         true -> select_windows_network_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_NET_OP_NONE
     };
-    match op_entry == WINDOWS_NET_OP_NONE {
+    let outcome: WindowsImportAdmitResult = match op_entry == WINDOWS_NET_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_NET_OP_NONE,
@@ -521,7 +535,8 @@ public machine admit_windows_network_import(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsGuiImport::admit` in `windows_gui.rs`.
@@ -537,7 +552,7 @@ public machine admit_windows_gui_import(
         true -> select_windows_gui_operation(is_win_target, library_name, export_name),
         false -> WINDOWS_GUI_OP_NONE
     };
-    match op_entry == WINDOWS_GUI_OP_NONE {
+    let outcome: WindowsImportAdmitResult = match op_entry == WINDOWS_GUI_OP_NONE {
         true -> WindowsImportAdmitResult {
                 status: WINDOWS_ADMIT_UNMATCHED,
                 operation: WINDOWS_GUI_OP_NONE,
@@ -577,7 +592,8 @@ public machine admit_windows_gui_import(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_storage_slot_loop(
@@ -588,8 +604,9 @@ machine find_unique_storage_slot_loop(
     found_slot: u64
 ) -> StorageSlotLookupResult
     requires index <= argument_indices.length
-    terminates by argument_indices.length - index {
-    match index >= argument_indices.length {
+    terminates by argument_indices.length - index
+{
+    let outcome: StorageSlotLookupResult = match index >= argument_indices.length {
         true ->
             match found {
                 true -> StorageSlotLookupResult { status: STORAGE_SLOT_OK, slot: found_slot },
@@ -604,7 +621,8 @@ machine find_unique_storage_slot_loop(
                     },
                 false -> find_unique_storage_slot_loop(argument_indices, target_argument, index + 1u64, found, found_slot)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `find_storage_slot` in both `windows_gui.rs` and `windows_network.rs`.
@@ -620,7 +638,7 @@ public machine compute_windows_recv_staged_bytes(
     rc: i32,
     buffer_len: u64
 ) -> u64 {
-    match rc <= 0i32 {
+    let outcome: u64 = match rc <= 0i32 {
         true -> 0u64,
         false -> {
             let count: u64 = rc as u64;
@@ -629,30 +647,34 @@ public machine compute_windows_recv_staged_bytes(
                 false -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `i32::from_le_bytes` / `to_le_bytes` for `Accept`, `GetSockName`, and `RecvFrom` addrlen buffers.
 public machine decode_windows_addrlen_le(
     bytes: @[u8]
 ) -> i32
-    requires bytes.length >= 4u64 {
+    requires bytes.length >= 4u64
+{
     let raw: u32 = (bytes[0u64] as u32) | ((bytes[1u64] as u32) << 8u32) | ((bytes[2u64] as u32) << 16u32) | ((bytes[3u64] as u32) << 24u32);
-    match raw < 2147483648u32 {
+    let outcome: i32 = match raw < 2147483648u32 {
         true -> raw as i32,
         false -> {
             let low_u31: u32 = raw - 2147483648u32;
             let low_i32: i32 = low_u31 as i32;
             (low_i32 - 2147483647i32) - 1i32
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_windows_addrlen_le(
     addrlen: i32,
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 4u64 {
+    requires out_bytes.length >= 4u64
+{
     let raw: u32 = match addrlen < 0i32 {
         true -> {
             let unsigned_wide: i64 = (addrlen as i64) + 4294967296i64;

@@ -21,7 +21,7 @@ public machine encode_store_structural_field(
     store: @StructuralStore
 ) -> u8 {
     let selected: |operations|::OpcodeSelection = |operations|::select_store_structural_field_opcode(store.disposition, store.streaming);
-    match selected.code == |operations|::OK {
+    let outcome: u8 = match selected.code == |operations|::OK {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
             let tag: u8 = |wire|::write_u8(writer, bytes, selected.opcode);
@@ -36,7 +36,8 @@ public machine encode_store_structural_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_field_and_value(
@@ -45,7 +46,7 @@ machine write_field_and_value(
     store: @StructuralStore
 ) -> u8 {
     let path: u8 = |places|::encode_structural_path(writer, bytes, @store.path);
-    match path == |codec|::CODEC_OK {
+    let outcome: u8 = match path == |codec|::CODEC_OK {
         false -> path,
         true -> {
             let field: u8 = |wire|::write_u64(writer, bytes, store.field);
@@ -54,7 +55,8 @@ machine write_field_and_value(
                 true -> |operands|::encode_structural_argument(writer, bytes, @store.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Consume one complete operation kind. Commit neither the cursor nor the
@@ -66,7 +68,7 @@ public machine decode_store_structural_field(
 ) -> u8 {
     mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_VACANT && tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_REPLACE && tag.value != |operations|::OP_STORE_STRUCTURAL_FIELD_STREAMING ->
             |codec|::CODEC_ERR_INVALID_TAG,
@@ -90,7 +92,8 @@ public machine decode_store_structural_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_payload(
@@ -99,7 +102,7 @@ machine read_payload(
     store: @mutable StructuralStore
 ) -> u8 {
     let destination: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match destination.status == |codec|::CODEC_OK {
+    let outcome: u8 = match destination.status == |codec|::CODEC_OK {
         false -> destination.status,
         true -> {
             let path: u8 = |places|::decode_structural_path(reader, bytes, @mutable store.path);
@@ -118,5 +121,6 @@ machine read_payload(
                 }
             }
         }
-    }
+    };
+    outcome
 }

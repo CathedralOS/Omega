@@ -33,7 +33,7 @@ machine write_literals(
 )
     terminates by remaining
 {
-    transition {
+    match {
         remaining == 0 || state.failed -> {},
         position >= input.length -> {
             state.failed = true;
@@ -42,7 +42,7 @@ machine write_literals(
             _ = |coder|::symbol(state, model, stream, previous(input, position), input[position]);
             write_literals(state, model, stream, input, position + 1, remaining - 1)
         }
-    }
+    };
 }
 
 machine sequence(
@@ -94,17 +94,18 @@ public machine encode(
 ) -> u64 {
     mutable state: |coder|::Interval = |coder|::encoder();
     let buckets: u64 = |dict|::bucket_count(input.length);
-    transition input.length > PAGE || table.length < buckets *% 8u64 {
+    let outcome: u64 = match input.length > PAGE || table.length < buckets *% 8u64 {
         true -> 0u64,
         false -> {
             runs(@mutable state, model, stream, input, table, buckets, |dict|::initial(), 0, 0, 0, input.length);
             |coder|::finish(@mutable state, stream);
-            transition state.failed {
+            match state.failed {
                 true -> 0u64,
                 false -> state.cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 machine runs(
@@ -122,13 +123,13 @@ machine runs(
 )
     terminates by remaining
 {
-    transition {
+    match {
         state.failed -> {},
         start > position || position > input.length -> {
             state.failed = true;
         },
         remaining < 8 -> {
-            transition start < input.length {
+            match start < input.length {
                 true -> {
                     _ = sequence(state, model, stream, input, start, input.length - start, 0, 0, last);
                 },
@@ -138,7 +139,7 @@ machine runs(
         _ -> {
             let run: |dict|::CopyRun = |dict|::select_copy(input, position, recent, table, buckets);
             let length: u64 = run.length;
-            transition {
+            match {
                 run.distance == 0 || length > remaining -> {
                     state.failed = true;
                 },
@@ -147,7 +148,7 @@ machine runs(
                     let code: u64 = |dict|::encode(recent, run.distance);
                     let tag: u64 = sequence(state, model, stream, input, start, position - start, length, code, last);
                     let next: u64 = position +% length;
-                    transition remaining - length >= 7 && !|dict|::remember(input, next -% 1u64, table, buckets) {
+                    match remaining - length >= 7 && !|dict|::remember(input, next -% 1u64, table, buckets) {
                         true -> {
                             state.failed = true;
                         },
@@ -156,7 +157,7 @@ machine runs(
                 }
             }
         }
-    }
+    };
 }
 
 machine read_literals(
@@ -169,7 +170,7 @@ machine read_literals(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         state.failed -> false,
         remaining == 0 -> true,
         position >= output.length -> false,
@@ -178,7 +179,8 @@ machine read_literals(
             output[position] = |coder|::symbol(state, model, stream, context, 0);
             read_literals(state, model, stream, output, position + 1, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_run(
@@ -189,14 +191,15 @@ machine copy_run(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         position >= output.length || distance == 0 || distance > position -> false,
         _ -> {
             output[position] = output[position - distance];
             copy_run(output, position + 1, distance, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine decode(
@@ -220,7 +223,7 @@ machine expand(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         state.failed || remaining > output.length -> false,
         remaining == 0 -> true,
         _ -> {
@@ -232,7 +235,7 @@ machine expand(
                 true -> 15u64 +% |coder|::number(state, model, stream, |coder|::LITERALS, 0),
                 false -> (token >> 4u8) as u64
             };
-            transition {
+            match {
                 count > remaining || !read_literals(state, model, stream, output, position, count) -> false,
                 count == remaining -> tag == 0,
                 _ -> {
@@ -243,7 +246,7 @@ machine expand(
                     let offset: u64 = |coder|::number(state, model, stream, |coder|::DISTANCE +% 3u64 *% minimum(tag, 7), 0);
                     let distance: u64 = |dict|::decode(recent, offset);
                     let available: u64 = remaining - count;
-                    transition {
+                    match {
                         state.failed || length < 4 || length > 256 || length > available -> false,
                         !copy_run(output, position +% count, distance, length) -> false,
                         _ -> expand(state, model, stream, output, |dict|::promote(recent, offset), tag, available - length)
@@ -251,5 +254,6 @@ machine expand(
                 }
             }
         }
-    }
+    };
+    outcome
 }

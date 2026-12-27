@@ -70,8 +70,9 @@ machine lower_bound_case_name(
     requires max_bound <= names.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -90,7 +91,8 @@ machine lower_bound_case_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors provenance.rs::named_case: O(log N) partition_point lookup on sorted CaseNameEntry table.
@@ -100,7 +102,7 @@ public machine named_case_lookup(
     after_op: u64
 ) -> |lat|::Reached {
     let first: u64 = lower_bound_case_name(names, 0u64, 0u64, names.length, names.length, place_id);
-    match first < names.length && names[first].place_id == place_id {
+    transition first < names.length && names[first].place_id == place_id {
         true -> |lat|::reached_named_case(place_id, after_op),
         false -> |lat|::reached_unknown()
     }
@@ -116,14 +118,15 @@ machine segment_eq(
 machine backing_index_selector(
     seg: BackingSegment
 ) -> u64 {
-    match seg.kind == SEG_RUNTIME_INDEX && seg.value < FIXED_SELECTOR_BASE {
+    let outcome: u64 = match seg.kind == SEG_RUNTIME_INDEX && seg.value < FIXED_SELECTOR_BASE {
         true -> seg.value,
         false ->
             match seg.kind == SEG_FIXED_INDEX && seg.value < |lat|::NO_ID - FIXED_SELECTOR_BASE {
                 true -> FIXED_SELECTOR_BASE + seg.value,
                 false -> |lat|::NO_ID
             }
-    }
+    };
+    outcome
 }
 
 machine has_runtime_index_step(
@@ -135,15 +138,17 @@ machine has_runtime_index_step(
     requires offset <= segments.length
     requires byte_length <= segments.length - offset
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match segments[offset + index].kind == SEG_RUNTIME_INDEX {
                 true -> true,
                 false -> has_runtime_index_step(segments, offset, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_same_evaluation_step(
@@ -154,8 +159,9 @@ machine lookup_same_evaluation_step(
     index: u64
 ) -> bool8
     requires index <= stabilities.length
-    terminates by stabilities.length - index {
-    match index < stabilities.length {
+    terminates by stabilities.length - index
+{
+    let outcome: bool8 = match index < stabilities.length {
         false -> false,
         true -> {
             let state: SelectorStability = stabilities[index];
@@ -164,7 +170,8 @@ machine lookup_same_evaluation_step(
                 false -> lookup_same_evaluation_step(stabilities, selector, from_block, to_block, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_index_relation_step(
@@ -175,8 +182,9 @@ machine lookup_index_relation_step(
     index: u64
 ) -> u64
     requires index <= relations.length
-    terminates by relations.length - index {
-    match index < relations.length {
+    terminates by relations.length - index
+{
+    let outcome: u64 = match index < relations.length {
         false -> INDEX_REL_UNKNOWN,
         true -> {
             let field_value: IndexRelationFact = relations[index];
@@ -187,7 +195,8 @@ machine lookup_index_relation_step(
                 false -> lookup_index_relation_step(relations, block_id, left_sel, right_sel, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_runtime_selectors_stable_step(
@@ -202,8 +211,9 @@ machine all_runtime_selectors_stable_step(
     requires offset <= segments.length
     requires byte_length <= segments.length - offset
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let seg: BackingSegment = segments[offset + index];
@@ -216,7 +226,8 @@ machine all_runtime_selectors_stable_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine disjoint_segments_step(
@@ -233,8 +244,9 @@ machine disjoint_segments_step(
     requires right_offset <= segments.length
     requires common_len <= segments.length - right_offset
     requires index <= common_len
-    terminates by common_len - index {
-    match index < common_len {
+    terminates by common_len - index
+{
+    let outcome: bool8 = match index < common_len {
         false -> false,
         true -> {
             let left: BackingSegment = segments[left_offset + index];
@@ -254,7 +266,8 @@ machine disjoint_segments_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors provenance.rs::row_disjoint_from_watched lines 64-125.
@@ -267,7 +280,7 @@ public machine row_disjoint_from_watched(
     stabilities: @[SelectorStability],
     relations: @[IndexRelationFact]
 ) -> bool8 {
-    match row_path.root_id == watched_path.root_id && row_path.seg_offset <= segments.length && row_path.seg_len <= segments.length - row_path.seg_offset
+    let outcome: bool8 = match row_path.root_id == watched_path.root_id && row_path.seg_offset <= segments.length && row_path.seg_len <= segments.length - row_path.seg_offset
             && watched_path.seg_offset <= segments.length && watched_path.seg_len <= segments.length - watched_path.seg_offset {
         false -> false,
         true -> {
@@ -302,7 +315,8 @@ public machine row_disjoint_from_watched(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine equal_prefix_segments_step(
@@ -319,8 +333,9 @@ machine equal_prefix_segments_step(
     requires goal_offset <= segments.length
     requires prefix_len <= segments.length - goal_offset
     requires index <= prefix_len
-    terminates by prefix_len - index {
-    match index < prefix_len {
+    terminates by prefix_len - index
+{
+    let outcome: bool8 = match index < prefix_len {
         false -> true,
         true -> {
             let left: BackingSegment = segments[written_offset + index];
@@ -337,7 +352,8 @@ machine equal_prefix_segments_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors provenance.rs::proved_index_suffix lines 127-189.
@@ -350,7 +366,7 @@ public machine proved_index_suffix(
     stabilities: @[SelectorStability],
     relations: @[IndexRelationFact]
 ) -> IndexSuffixResult {
-    match written_path.root_id == goal_path.root_id && written_path.seg_len <= goal_path.seg_len && written_path.seg_offset <= segments.length
+    let outcome: IndexSuffixResult = match written_path.root_id == goal_path.root_id && written_path.seg_len <= goal_path.seg_len && written_path.seg_offset <= segments.length
             && written_path.seg_len <= segments.length - written_path.seg_offset && goal_path.seg_offset <= segments.length && goal_path.seg_len <= segments.length - goal_path.seg_offset
             && written_path.seg_len <= segments.length - goal_path.seg_offset {
         false -> IndexSuffixResult { matched: false, suffix_offset: 0u64, suffix_len: 0u64 },
@@ -386,7 +402,8 @@ public machine proved_index_suffix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors provenance.rs::row_covers_window_at lines 191-246.
@@ -399,7 +416,7 @@ public machine row_covers_window_at(
     stabilities: @[SelectorStability],
     relations: @[IndexRelationFact]
 ) -> bool8 {
-    match written_path.root_id == target_path.root_id && written_path.seg_len <= target_path.seg_len && written_path.seg_offset <= segments.length
+    let outcome: bool8 = match written_path.root_id == target_path.root_id && written_path.seg_len <= target_path.seg_len && written_path.seg_offset <= segments.length
             && written_path.seg_len <= segments.length - written_path.seg_offset && target_path.seg_offset <= segments.length && target_path.seg_len <= segments.length - target_path.seg_offset
             && written_path.seg_len <= segments.length - target_path.seg_offset {
         false -> false,
@@ -427,7 +444,8 @@ public machine row_covers_window_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors provenance.rs::current_extent lines 307-314.
@@ -435,7 +453,7 @@ public machine current_extent(
     producer_owner_block: u64,
     crossed_entries: @[bool8]
 ) -> bool8 {
-    match producer_owner_block < crossed_entries.length {
+    transition producer_owner_block < crossed_entries.length {
         false -> false,
         true -> !crossed_entries[producer_owner_block]
     }
@@ -500,8 +518,9 @@ machine lower_bound_call_value(
     requires max_bound <= call_values.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         false -> low_index,
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -520,7 +539,8 @@ machine lower_bound_call_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_call_value_slot(
@@ -528,14 +548,15 @@ public machine lookup_call_value_slot(
     target_place: u64
 ) -> u64 {
     let candidate_slot: u64 = lower_bound_call_value(call_values, 0u64, 0u64, call_values.length, call_values.length, target_place);
-    match candidate_slot < call_values.length {
+    let outcome: u64 = match candidate_slot < call_values.length {
         false -> |lat|::NO_ID,
         true ->
             match call_values[candidate_slot].place_id == target_place {
                 true -> candidate_slot,
                 false -> |lat|::NO_ID
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `walk.rs::Storage::has_provider_call_boundary`.
@@ -545,10 +566,11 @@ public machine has_provider_call_boundary(
 ) -> bool8 {
     let eligible: bool8 = input.observations_mode != |lat|::OBS_NONE && input.has_single_exact_access_formation && input.formation_machine_id == input.current_machine_id
         && input.has_interned_place;
-    match eligible {
+    let outcome: bool8 = match eligible {
         false -> false,
         true -> lookup_call_value_slot(call_values, input.interned_place_id) < call_values.length
-    }
+    };
+    outcome
 }
 
 // Mirrors `walk.rs` lines 595-608: prevents short-circuiting provider
@@ -591,7 +613,7 @@ public machine resolve_provider_call_value_supply(
     let eligible: bool8 = input.observations_mode != |lat|::OBS_NONE && input.asked_kind == |lat|::ASKED_CONTENTS && input.has_single_exact_access_formation
         && input.formation_machine_id == input.current_machine_id && input.producer_block_id == input.query_block_id && input.producer_position <= input.query_up_to
         && !clobbered_by_write && input.has_interned_place;
-    match eligible {
+    let outcome: ProviderCallSupplyResult = match eligible {
         false -> no_supply,
         true -> {
             let found_slot: u64 = lookup_call_value_slot(call_values, input.interned_place_id);
@@ -603,5 +625,6 @@ public machine resolve_provider_call_value_supply(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 20;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "mode_zero_identity",
         1 -> "format_stated_unfolding",
         2 -> "distinct_equal_actual_argument",
@@ -40,7 +40,7 @@ public machine build_case(
     expected_buf: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) -> u64 {
-    match index {
+    let outcome: u64 = match index {
         0 -> {
             build_mode_zero_identity(request_buf, request_state, false);
             |sw|::push_compared(expected_buf, expected_state, 1u64, 7u64);
@@ -142,14 +142,15 @@ public machine build_case(
             |sw|::ENTRY_WITNESS
         },
         _ -> |sw|::ENTRY_ROOT
-    }
+    };
+    outcome
 }
 
 machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

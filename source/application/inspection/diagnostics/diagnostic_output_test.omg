@@ -11,7 +11,7 @@ machine assert_true(
 )
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,14 +28,15 @@ machine bytes_equal_loop(
     requires index <= left_slice.length
     terminates by left_slice.length - index
 {
-    match index < left_slice.length {
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == right_slice[index] {
                 false -> false,
                 true -> bytes_equal_loop(left_slice, right_slice, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine assert_bytes_equal(
@@ -50,14 +51,14 @@ machine assert_bytes_equal(
             crash Trap;
         },
         true -> assert_true(bytes_equal_loop(actual, expected, 0u64))
-    }
+    };
 }
 
 machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
 ) -> bool8 {
-    match prefix.length <= haystack.length {
+    transition prefix.length <= haystack.length {
         false -> false,
         true -> bytes_equal_loop(@haystack[0u64..prefix.length], prefix, 0u64)
     }
@@ -67,7 +68,7 @@ machine ends_with(
     haystack: @[u8],
     suffix: @[u8]
 ) -> bool8 {
-    match suffix.length <= haystack.length {
+    transition suffix.length <= haystack.length {
         false -> false,
         true -> bytes_equal_loop(@haystack[haystack.length - suffix.length..haystack.length], suffix, 0u64)
     }
@@ -83,14 +84,15 @@ machine count_byte_loop(
     requires accumulator <= index
     terminates by haystack.length - index
 {
-    match index < haystack.length {
+    let outcome: u64 = match index < haystack.length {
         false -> accumulator,
         true ->
             match haystack[index] == target {
                 true -> count_byte_loop(haystack, target, index + 1u64, accumulator + 1u64),
                 false -> count_byte_loop(haystack, target, index + 1u64, accumulator)
             }
-    }
+    };
+    outcome
 }
 
 machine make_error_row(
@@ -189,7 +191,7 @@ machine fill_x_loop(
             buffer[index] = 120u8;
             fill_x_loop(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_long_message_truncation_escaping_and_line_forgery_guard()
@@ -284,13 +286,14 @@ machine append_literal_to_pool_loop(
     ensures result <= pool.length
     terminates by source.length - index
 {
-    match index < source.length {
+    let outcome: u64 = match index < source.length {
         false -> position + source.length,
         true -> {
             pool[position + index] = source[index];
             append_literal_to_pool_loop(pool, position, source, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine append_literal_to_pool(
@@ -304,7 +307,7 @@ machine append_literal_to_pool(
     ensures result >= position
     ensures result <= pool.length
 {
-    match source.length <= pool.length - position {
+    transition source.length <= pool.length - position {
         false -> position,
         true -> append_literal_to_pool_loop(pool, position, source, index)
     }
@@ -322,7 +325,7 @@ machine build_20_distinct_causes_loop(
     ensures result <= pool.length
     terminates by 20u64 - index
 {
-    match index < 20u64 {
+    let outcome: u64 = match index < 20u64 {
         false -> position,
         true ->
             match 32u64 <= pool.length - position {
@@ -350,7 +353,8 @@ machine build_20_distinct_causes_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twins()
@@ -467,7 +471,7 @@ public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twin
             assert_true(!failed_promote.ok);
             assert_true(failed_promote.written == 0u64 && failed_promote.group_count == 0u64);
         }
-    }
+    };
 }
 
 machine fill_byte_loop(
@@ -484,7 +488,7 @@ machine fill_byte_loop(
             buffer[index] = value;
             fill_byte_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine all_byte_loop(
@@ -495,14 +499,15 @@ machine all_byte_loop(
     requires index <= buffer.length
     terminates by buffer.length - index
 {
-    match index < buffer.length {
+    let outcome: bool8 = match index < buffer.length {
         false -> true,
         true ->
             match buffer[index] == expected {
                 false -> false,
                 true -> all_byte_loop(buffer, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_diagnostic_writers_are_transactional_on_overflow_and_invalid_spans()

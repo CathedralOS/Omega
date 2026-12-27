@@ -29,15 +29,17 @@ machine repeats_operand(
 ) -> bool8
     requires end <= steps.length
     reaches none
-    terminates by end {
-    transition end > 0u64 {
+    terminates by end
+{
+    let outcome: bool8 = match end > 0u64 {
         false -> false,
         true ->
             match steps[end - 1u64].operand_val == next {
                 true -> true,
                 _ -> repeats_operand(steps, next, end - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine check_shift_chain_steps(
@@ -47,14 +49,15 @@ public machine check_shift_chain_steps(
     value_width_bits: u16,
     steps: @[ShiftChainStep]
 ) -> u8 {
-    match value_width_bits == 0u16 {
+    let outcome: u8 = match value_width_bits == 0u16 {
         true -> CHAIN_ERR_UNSUPPORTED_CARRIER,
         _ ->
             match steps.length == 0u64 {
                 true -> CHAIN_ERR_EMPTY,
                 _ -> walk(root_val, target_val, value_carrier, value_width_bits, steps, 0u64, false, 0u32)
             }
-    }
+    };
+    outcome
 
     machine walk(
         current: u32,
@@ -67,8 +70,9 @@ public machine check_shift_chain_steps(
         prev_ax: u32
     ) -> u8
         requires index <= steps.length
-        terminates by steps.length - index {
-        transition index < steps.length {
+        terminates by steps.length - index
+    {
+        let outcome: u8 = match index < steps.length {
             true -> {
                 let st: ShiftChainStep = steps[index];
                 match has_prev && prev_ax >= st.definition_axiom {
@@ -95,6 +99,7 @@ public machine check_shift_chain_steps(
                     true -> CHAIN_OK,
                     _ -> CHAIN_ERR_TARGET_MISMATCH
                 }
-        }
+        };
+        outcome
     }
 }

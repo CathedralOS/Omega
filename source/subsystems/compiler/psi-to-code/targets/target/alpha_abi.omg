@@ -27,8 +27,9 @@ public machine caller_saved(
     slot: u64
 ) -> u8
     requires slot < CALLER_SAVED_COUNT
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         slot == 0 -> RESULT,
         slot < 22 -> (slot + 2) as u8,
         _ -> (slot + 10) as u8
@@ -38,6 +39,7 @@ public machine caller_saved(
 public machine is_caller_saved(
     register: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     register != FRAME && register != STRIDE && (register < CALLEE_SAVED_FIRST || register >= CALLEE_SAVED_END)
 }

@@ -30,12 +30,13 @@ public data InstalledProviderCallEvidence [copy] {
 public machine completion_claim_input(
     source: CompletionClaimSource
 ) -> u64 {
-    match source.has_entry {
+    let outcome: u64 = match source.has_entry {
         true -> source.entry_input,
         _ ->
             match source.has_content {
                 true -> source.content_root,
                 _ -> 0u64
             }
-    }
+    };
+    outcome
 }

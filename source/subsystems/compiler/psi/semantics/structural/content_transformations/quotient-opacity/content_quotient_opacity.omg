@@ -52,12 +52,13 @@ machine enqueue_children(
     tail: u64
 ) -> Enqueued
     requires next <= children.length
-    terminates by children.length - next {
-    transition next < children.length {
+    terminates by children.length - next
+{
+    let outcome: Enqueued = match next < children.length {
         false -> Enqueued { ok: true, tail: tail },
         true -> {
             let id: u64 = children[next];
-            transition {
+            match {
                 id >= visited.length -> Enqueued { .. },
                 visited[id] -> enqueue_children(children, next + 1, visited, work, tail),
                 tail >= work.length -> Enqueued { .. },
@@ -68,7 +69,8 @@ machine enqueue_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reaches_quotient(
@@ -80,17 +82,18 @@ machine reaches_quotient(
     tail: u64
 ) -> bool8
     requires head <= work.length
-    terminates by work.length - head {
-    transition {
+    terminates by work.length - head
+{
+    let outcome: bool8 = match {
         head == tail -> false,
         head >= work.length -> true,
         _ -> {
             let id: u64 = work[head];
-            transition id < nodes.length {
+            match id < nodes.length {
                 false -> true,
                 true -> {
                     let node: QuotientTypeNode = nodes[id];
-                    transition {
+                    match {
                         !node.present || node.is_opaque_quotient -> true,
                         node.shape_kind == SHAPE_LEAF -> reaches_quotient(nodes, edges, visited, work, head + 1, tail),
                         node.shape_kind != SHAPE_AGGREGATE && node.shape_kind != SHAPE_FIXED_ARRAY -> true,
@@ -106,7 +109,8 @@ machine reaches_quotient(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_visited_loop(
@@ -114,14 +118,15 @@ machine clear_visited_loop(
     index: u64
 )
     requires index <= visited.length
-    terminates by visited.length - index {
-    transition index < visited.length {
+    terminates by visited.length - index
+{
+    match index < visited.length {
         false -> {},
         true -> {
             visited[index] = false;
             clear_visited_loop(visited, index + 1u64)
         }
-    }
+    };
 }
 
 // Missing storage, unspecialized parameters and invalid reachable edges
@@ -134,7 +139,7 @@ public machine contains_quotient_storage(
     work: @mutable [u64]
 ) -> bool8 {
     let count: u64 = nodes.length;
-    transition root >= count || visited.length < count || work.length < count {
+    let outcome: bool8 = match root >= count || visited.length < count || work.length < count {
         true -> true,
         false -> {
             clear_visited_loop(@mutable visited[..count], 0);
@@ -142,7 +147,8 @@ public machine contains_quotient_storage(
             work[0] = root;
             reaches_quotient(nodes, edges, @mutable visited[..count], @mutable work[..count], 0, 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine quotient_projection_segment_allowed(
@@ -163,7 +169,7 @@ public machine quotient_projection_segment_allowed(
                 true -> !nodes[source_id].present || nodes[source_id].is_opaque_quotient
             }
     };
-    match source_invalid_or_opaque {
+    let outcome: bool8 = match source_invalid_or_opaque {
         true -> false,
         false -> {
             match segment_kind == SEG_ORDINARY {
@@ -184,7 +190,8 @@ public machine quotient_projection_segment_allowed(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the trailing `FixedRange` check inside `quotient_path_tip`.
@@ -193,13 +200,14 @@ public machine quotient_window_valid(
     has_tip: bool8,
     tip_id: u64
 ) -> bool8 {
-    match has_tip && tip_id < nodes.length {
+    let outcome: bool8 = match has_tip && tip_id < nodes.length {
         false -> false,
         true -> {
             let tip: QuotientTypeNode = nodes[tip_id];
             tip.present && !tip.is_opaque_quotient && tip.shape_kind == SHAPE_FIXED_ARRAY
         }
-    }
+    };
+    outcome
 }
 
 machine transports_both(
@@ -236,7 +244,7 @@ public data OpOpacityCheckSpec [copy] {
 public machine validate_quotient_operation(
     spec: OpOpacityCheckSpec
 ) -> u8 {
-    match spec.has_result && spec.result_is_opaque && !is_quotient_result_transport_op(spec.op_kind) {
+    let outcome: u8 = match spec.has_result && spec.result_is_opaque && !is_quotient_result_transport_op(spec.op_kind) {
         true -> ERR_PRODUCE_NON_TRANSPORT,
         false -> {
             let copy_bad: bool8 = spec.op_kind == OP_LEAF_COPY && (!spec.has_tip || spec.tip_type_id != spec.result_type_id) && ((spec.has_tip
@@ -257,7 +265,8 @@ public machine validate_quotient_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the `Terminator::StructuralCase` opacity check in `validate_quotient_opacity`.
@@ -265,7 +274,7 @@ public machine validate_quotient_case_terminator(
     has_tip: bool8,
     tip_is_opaque: bool8
 ) -> u8 {
-    match has_tip && tip_is_opaque {
+    transition has_tip && tip_is_opaque {
         true -> ERR_CASE_OBSERVES_QUOTIENT,
         false -> ERR_OK
     }

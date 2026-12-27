@@ -44,7 +44,7 @@ public data ExtentResult [copy] {
 public machine fixed_byte_extent(
     spec: TypeShapeSpec
 ) -> ExtentResult {
-    match spec.shape_kind {
+    let outcome: ExtentResult = match spec.shape_kind {
         1u8 -> ExtentResult { found: true, extent: spec.capacity_or_len },
         4u8 -> {
             match spec.has_literal_len && spec.element_is_u8 {
@@ -53,7 +53,8 @@ public machine fixed_byte_extent(
             }
         },
         _ -> ExtentResult { found: false, extent: 0u64 }
-    }
+    };
+    outcome
 }
 
 public data ReferentPresentationResult [copy] {
@@ -67,7 +68,7 @@ public machine borrowed_referent_presentation(
     expected: TypeShapeSpec,
     descriptor_geometry_matches: bool8
 ) -> ReferentPresentationResult {
-    match actual.type_id == expected.type_id || descriptor_geometry_matches {
+    let outcome: ReferentPresentationResult = match actual.type_id == expected.type_id || descriptor_geometry_matches {
         true -> ReferentPresentationResult { kind: PRES_UNCHANGED, byte_count: 0u64 },
         false -> {
             match expected.shape_kind == SHAPE_BOUNDED_VIEW {
@@ -90,7 +91,8 @@ public machine borrowed_referent_presentation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data LoanParamsSpec [copy] {
@@ -132,7 +134,7 @@ public machine fixed_collection_storage_window(
         true -> ExtentResult { found: true, extent: backing_decl.capacity_or_len },
         false -> fixed_byte_extent(backing_decl)
     };
-    match len_res.found {
+    let outcome: FixedWindowResult = match len_res.found {
         false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
         true -> {
             let start: u64 = match has_range {
@@ -153,7 +155,8 @@ public machine fixed_collection_storage_window(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `fixed_byte_storage_window` (single-walk version).
@@ -164,7 +167,7 @@ public machine fixed_byte_storage_window(
     range_end: u64
 ) -> FixedWindowResult {
     let win: FixedWindowResult = fixed_collection_storage_window(backing_decl, has_range, range_start, range_end);
-    match win.ok {
+    let outcome: FixedWindowResult = match win.ok {
         false -> win,
         true -> {
             // An erased empty fixed array has no backing to lend.
@@ -175,7 +178,8 @@ public machine fixed_byte_storage_window(
                 false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `fixed_byte_array_window`.
@@ -187,7 +191,7 @@ public machine fixed_byte_array_window(
     range_start: u64,
     range_end: u64
 ) -> FixedWindowResult {
-    match readable_collection_loan(loan) {
+    let outcome: FixedWindowResult = match readable_collection_loan(loan) {
         false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
         true -> {
             let is_bounded: bool8 = expected_decl.shape_kind == SHAPE_BOUNDED_VIEW;
@@ -203,7 +207,8 @@ public machine fixed_byte_array_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `fixed_byte_array_loan`.
@@ -221,7 +226,7 @@ public machine fixed_byte_array_loan(
     required_predicates: |predicates|::ByteSequencePredicateSet
 ) -> FixedWindowResult {
     let window: FixedWindowResult = fixed_byte_array_window(loan, expected_decl, backing_decl, has_range, range_start, range_end);
-    match !window.ok || (!backing_path_empty && actual_has_whole_quals) || selected_has_projected_quals {
+    let outcome: FixedWindowResult = match !window.ok || (!backing_path_empty && actual_has_whole_quals) || selected_has_projected_quals {
         true -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 },
         false -> {
             let offered: |predicates|::ByteSequencePredicateSet = match window.offset != 0u64 || window.length != window.backing_length {
@@ -236,7 +241,8 @@ public machine fixed_byte_array_loan(
                 false -> FixedWindowResult { ok: false, backing_length: 0u64, offset: 0u64, length: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `fixed_element_array_extent`.
@@ -249,7 +255,7 @@ public machine fixed_element_array_extent(
 ) -> ExtentResult {
     let ok: bool8 = readable_collection_loan(loan) && !has_any_quals && path_all_fields && expected_decl.shape_kind == SHAPE_ELEMENT_VIEW && actual_tip_decl.shape_kind == SHAPE_FIXED_ARRAY
         && actual_tip_decl.has_literal_len && actual_tip_decl.element_type_id == expected_decl.element_type_id;
-    match ok {
+    transition ok {
         true -> ExtentResult { found: true, extent: actual_tip_decl.capacity_or_len },
         false -> ExtentResult { found: false, extent: 0u64 }
     }
@@ -272,7 +278,7 @@ public machine bounded_byte_owner_capacity(
     let basic_ok: bool8 = loan.actual_place == loan.arg_place && loan.arg_access == loan.expected_access && loan.expected_multiplicity == MULT_UNRESTRICTED
         && nonlinear_actual && borrowed_arg && (path_empty || !actual_has_quals) && expected_decl.shape_kind == SHAPE_BOUNDED_OWNED && actual_decl_or_field_is_bounded_owned
         && actual_capacity == expected_decl.capacity_or_len && projection_accessible;
-    match basic_ok {
+    let outcome: ExtentResult = match basic_ok {
         false -> ExtentResult { found: false, extent: 0u64 },
         true -> {
             match |predicates|::bp_set_implies(actual_predicates, required_predicates) && (loan.arg_access == ACCESS_SHARED_BORROW || |predicates|::bp_set_implies(
@@ -283,5 +289,6 @@ public machine bounded_byte_owner_capacity(
                 false -> ExtentResult { found: false, extent: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }

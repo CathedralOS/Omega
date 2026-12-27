@@ -26,7 +26,8 @@ public machine source_error(
     separator: @[u8],
     reason: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 10240];
     let length: u64 = join_message(@mutable message[..], prefix, path, position, separator, reason);
     let verbose: bool8 = match command {
@@ -50,22 +51,25 @@ machine try_report_error_in(
     verbose: bool8,
     rendered: @mutable [u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let size: u64 = |compile|::render_build_error(message, verbose, rendered);
-    transition size > 0 && size <= rendered.length {
+    let outcome: bool8 = match size > 0 && size <= rendered.length {
         true -> {
             |err|::ErrorConsole::write_line(@rendered[..size]);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine try_report_error_small(
     message: @[u8],
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable rendered: [u8; RENDER_SMALL];
     try_report_error_in(message, verbose, @mutable rendered[..])
 }
@@ -74,7 +78,8 @@ machine try_report_error_medium(
     message: @[u8],
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable rendered: [u8; RENDER_MEDIUM];
     try_report_error_in(message, verbose, @mutable rendered[..])
 }
@@ -83,24 +88,26 @@ machine report_error_large(
     message: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable rendered: [u8; 68608];
-    transition try_report_error_in(message, verbose, @mutable rendered[..]) {
+    match try_report_error_in(message, verbose, @mutable rendered[..]) {
         true -> {},
         false -> |err|::ErrorConsole::write_line("omega: could not render source diagnostic")
-    }
+    };
 }
 
 public machine report_error(
     message: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
-    transition {
+    reaches |process|::StandardError
+{
+    match {
         message.length <= 384u64 && try_report_error_small(message, verbose) -> {},
         message.length <= 3584u64 && try_report_error_medium(message, verbose) -> {},
         _ -> report_error_large(message, verbose)
-    }
+    };
 }
 
 public machine join_message(
@@ -116,7 +123,7 @@ public machine join_message(
     let count: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, separator);
     let depth: |wire|::WriteResult = |wire|::write_bytes(output, count.next_pos, second);
     let entry: |wire|::WriteResult = |wire|::write_bytes(output, depth.next_pos, suffix);
-    match left.ok && right.ok && count.ok && depth.ok && entry.ok {
+    transition left.ok && right.ok && count.ok && depth.ok && entry.ok {
         true -> entry.next_pos,
         false -> 0u64
     }
@@ -127,10 +134,11 @@ public machine report_machine_selection(
     reason: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 4608];
     let written: u64 = join_message(@mutable message[..], "cannot inspect machine `", requested, "`: ", reason, "");
-    match written > 0u64 && written <= message.length {
+    transition written > 0u64 && written <= message.length {
         true -> report_error(@message[..written], verbose),
         false -> report_error(reason, verbose)
     }
@@ -142,7 +150,8 @@ public machine report_preparation(
     path: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 12288];
     let length: u64 = preparation_message(failure, entry, path, @mutable message[..]);
     transition length > 0 && length <= message.length {
@@ -157,7 +166,7 @@ machine preparation_message(
     path: @[u8],
     output: @mutable [u8]
 ) -> u64 {
-    match failure {
+    let outcome: u64 = match failure {
         |staged|::Preparation::Outside { root_end } ->
             match root_end <= path.length {
                 true -> join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
@@ -192,7 +201,8 @@ machine preparation_message(
                 false -> 0u64
             },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 // Standalone source checking runs before target planning releases a
@@ -203,18 +213,20 @@ machine declaration(
     scope: u32,
     remaining: u32
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (scope as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
         _ -> {
             let kind: u8 = |symbols|::symbol_kind_get(table, slot);
-            transition {
+            match {
                 kind == |symbols|::KIND_TRAIT || kind == |symbols|::KIND_DATA || kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_TYPE_ALIAS -> slot,
                 _ -> declaration(table, |symbols|::symbol_parent_get(table, slot), remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine report_resolution(
@@ -224,9 +236,10 @@ public machine report_resolution(
     package_name: @[u8],
     location: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
-    transition {
+    let outcome: bool8 = match {
         location.length == 0 || location.length > location.bytes.length -> false,
         refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE && owner < |symbols|::MAX_SYMBOLS -> {
             let context: @[u8] = match |symbols|::symbol_kind_get(table, owner) {
@@ -254,7 +267,8 @@ public machine report_resolution(
             render_identifier(@table.names, refusal.missing_name, owner_name, path, package_name, @location.bytes[..location.length])
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine render_identifier(
@@ -265,12 +279,13 @@ machine render_identifier(
     package_name: @[u8],
     location: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let missing: @[u8] = name_text(pool, unknown);
     let label: @[u8] = name_text(pool, owner);
     let prefix: @[u8] = "this identifier has no visible declaration in its source scope: `";
     mutable message: [u8; 10240];
-    transition {
+    let outcome: bool8 = match {
         missing.length == 0 -> false,
         label.length == 0 -> {
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
@@ -280,7 +295,8 @@ machine render_identifier(
             let count: u64 = join_message(@mutable message[..], prefix, missing, "` while reading `", "", "");
             report_named(@mutable message[..], count, label, "`", path, package_name, location)
         }
-    }
+    };
+    outcome
 }
 
 machine render(
@@ -292,12 +308,13 @@ machine render(
     package_name: @[u8],
     location: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let missing: @[u8] = name_text(pool, unknown);
     let label: @[u8] = name_text(pool, owner);
     let prefix: @[u8] = "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `";
     mutable message: [u8; 10240];
-    transition {
+    let outcome: bool8 = match {
         missing.length == 0 || label.length == 0 -> false,
         context.length == 0 -> {
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
@@ -307,7 +324,8 @@ machine render(
             let count: u64 = join_message(@mutable message[..], prefix, missing, "` while reading the ", context, " of `");
             report_named(@mutable message[..], count, label, "`", path, package_name, location)
         }
-    }
+    };
+    outcome
 }
 
 machine name_text(
@@ -353,7 +371,7 @@ public machine symbol_name(
 machine carrier(
     ty: u32
 ) -> @[u8] {
-    match ty {
+    transition ty {
         |types|::TYPE_BOOL -> "bool",
         |types|::TYPE_F32 -> "f32",
         |types|::TYPE_F64 -> "f64",
@@ -391,8 +409,9 @@ public machine report_type(
     package_name: @[u8],
     position: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
-    transition refusal.evidence {
+    reaches |process|::StandardError
+{
+    let outcome: bool8 = match refusal.evidence {
         |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
             mutable given: [u8; 4096];
             mutable wanted: [u8; 4096];
@@ -402,7 +421,7 @@ public machine report_type(
                 true -> " and the place it is assigned to declares ",
                 false -> " and the local it initializes declares "
             };
-            transition left > 0 && left <= given.length && right > 0 && right <= wanted.length {
+            match left > 0 && left <= given.length && right > 0 && right <= wanted.length {
                 false -> false,
                 true -> {
                     mutable reason: [u8; 8704];
@@ -414,7 +433,7 @@ public machine report_type(
                         @wanted[..right],
                         ": a type gains or loses a domain only through a cast that names the domain (`as +D`, `as -D`), never by where the value is supplied"
                     );
-                    transition end > 0 && end <= reason.length {
+                    match end > 0 && end <= reason.length {
                         true -> report_body(table, refusal, @reason[..end], path, package_name, position),
                         false -> false
                     }
@@ -454,12 +473,13 @@ public machine report_type(
                 refusal.evidence in |types|::TypeEvidence::Parameter -> data_argument_message(table, pool, refusal, @mutable reason[..]),
                 _ -> 0
             };
-            transition end > 0 && end <= reason.length {
+            match end > 0 && end <= reason.length {
                 true -> report_body(table, refusal, @reason[..end], path, package_name, position),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only distinct declared data types establish a nominal mismatch. Their
@@ -472,13 +492,13 @@ machine data_argument_message(
 ) -> u64 {
     let formal: u32 = |types|::type_data_a(pool, refusal.expected_type);
     let actual: u32 = |types|::type_data_a(pool, refusal.found_type);
-    transition {
+    let outcome: u64 = match {
         refusal.kind != |types|::TYPE_REFUSAL_TYPE_MISMATCH || formal == actual -> 0,
         |types|::type_kind(pool, refusal.expected_type) != |types|::TY_KIND_DATA || |types|::type_kind(pool, refusal.found_type) != |types|::TY_KIND_DATA -> 0,
         _ -> {
             let expected: @[u8] = symbol_text(table, formal);
             let supplied: @[u8] = symbol_text(table, actual);
-            transition expected.length > 0 && supplied.length > 0 {
+            match expected.length > 0 && supplied.length > 0 {
                 false -> 0,
                 true ->
                     join_message(
@@ -491,7 +511,8 @@ machine data_argument_message(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine report_body(
@@ -502,10 +523,11 @@ machine report_body(
     package_name: @[u8],
     position: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let owner: @[u8] = symbol_text(table, refusal.body_symbol);
     let local: @[u8] = symbol_text(table, refusal.binding_symbol);
-    transition {
+    let outcome: bool8 = match {
         owner.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
         _ -> {
             mutable message: [u8; 10240];
@@ -522,7 +544,8 @@ machine report_body(
             };
             report_named(@mutable message[..], count, owner, "`", path, package_name, @position.bytes[..position.length])
         }
-    }
+    };
+    outcome
 }
 
 machine report_refinement(
@@ -532,10 +555,11 @@ machine report_refinement(
     package_name: @[u8],
     position: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
     let blocking: bool8 = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
-    transition {
+    let outcome: bool8 = match {
         !blocking && refusal.kind != |types|::TYPE_REFUSAL_REFINED_SUSPENSION -> false,
         name.length == 0 || position.length == 0 || position.length > position.bytes.length -> false,
         _ -> {
@@ -551,7 +575,8 @@ machine report_refinement(
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
             report_named(@mutable message[..], count, name, suffix, path, package_name, @position.bytes[..position.length])
         }
-    }
+    };
+    outcome
 }
 
 // Use the failing argument pair, not the first parameter with a bound.
@@ -561,11 +586,12 @@ machine bound_detail(
     formal: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let owner: u64 = refusal.machine_index as u64;
     let actual: u64 = refusal.related_id as u64;
-    transition {
+    let outcome: u64 = match {
         owner == 0 || owner > program.machine_count as u64 || owner > program.machines.length || |ir|::machines_at(program, owner - 1).entry_block != refusal.block_index ->
             0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
@@ -574,7 +600,7 @@ machine bound_detail(
             let local: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, actual - 1);
-            transition {
+            match {
                 !local.is_param -> 0,
                 inst.op == |ir|::OP_LOAD_LOCAL -> local_bound_detail(workspace, |ir|::machines_at(program, owner - 1), inst, formal, argument, output),
                 !argument.known || argument.minimum != argument.maximum -> 0,
@@ -600,7 +626,8 @@ machine bound_detail(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The refusal identifies both operands. Render only a direct integer
@@ -613,11 +640,12 @@ machine local_bound_detail(
     interval: |verdict|::Interval,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let start: u64 = caller.local_start as u64;
     let id: u64 = inst.arg_a as u64;
-    transition {
+    let outcome: u64 = match {
         inst.type_id < |types|::TYPE_U8 || inst.type_id > |types|::TYPE_I64 -> 0,
         id <= start || id > start + caller.local_count as u64 || id > program.local_count as u64 || id > program.locals.length -> 0,
         formal == 0 || formal > program.locals.length -> 0,
@@ -626,7 +654,7 @@ machine local_bound_detail(
             let parameter: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: @[u8] = symbol_text(@workspace.resolved, operand.sym_id);
             let name: @[u8] = symbol_text(@workspace.resolved, parameter.sym_id);
-            transition {
+            match {
                 operand.type_id != inst.type_id || parameter.type_id != inst.type_id -> 0,
                 argument.length == 0 || name.length == 0 || output.length < 512 || argument.length +| name.length >(output.length - 512) / 2 -> 0,
                 _ ->
@@ -641,7 +669,8 @@ machine local_bound_detail(
                     }
             }
         }
-    }
+    };
+    outcome
 
     // Lowering retains a comparison only while its endpoint survives.
     // Never print an implicit carrier limit as a declared constraint.
@@ -654,9 +683,10 @@ machine local_bound_detail(
         minimum: i128,
         maximum: i128
     ) -> u64
-        ensures result <= bytes.length {
+        ensures result <= bytes.length
+    {
         let equal: bool8 = lower == |ir|::OP_EQ && upper == |ir|::OP_EQ && minimum == maximum;
-        transition {
+        let outcome: u64 = match {
             minimum > maximum || (lower == |ir|::OP_NONE && upper == |ir|::OP_NONE) -> 0,
             !equal && lower != |ir|::OP_NONE && lower != |ir|::OP_GT && lower != |ir|::OP_GE -> 0,
             !equal && upper != |ir|::OP_NONE && upper != |ir|::OP_LT && upper != |ir|::OP_LE -> 0,
@@ -665,7 +695,7 @@ machine local_bound_detail(
                 let actual: u64 = condition(bytes, start, argument, lower, upper, minimum, maximum);
                 let fact: u64 = |src|::append_bytes(bytes, actual, " (needs fact `");
                 let end: u64 = condition(bytes, fact, name, lower, upper, minimum, maximum);
-                transition actual == 0 || end == 0 {
+                match actual == 0 || end == 0 {
                     true -> 0,
                     false ->
                         |src|::append_bytes(
@@ -675,7 +705,8 @@ machine local_bound_detail(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine condition(
@@ -688,7 +719,8 @@ machine local_bound_detail(
         high: i128
     ) -> u64
         requires start <= bytes.length
-        ensures result <= bytes.length {
+        ensures result <= bytes.length
+    {
         let first: u64 = |src|::append_bytes(bytes, start, name);
         let relation: @[u8] = match lower_op {
             |ir|::OP_GT -> " > ",
@@ -707,7 +739,7 @@ machine local_bound_detail(
                 decimal(bytes, sign, endpoint)
             }
         };
-        transition {
+        let outcome: u64 = match {
             through_lower == 0 || lower_op == |ir|::OP_EQ || upper_op == |ir|::OP_NONE -> through_lower,
             _ -> {
                 let second: u64 = match lower_op == |ir|::OP_NONE {
@@ -729,7 +761,8 @@ machine local_bound_detail(
                 };
                 decimal(bytes, sign, endpoint)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -740,7 +773,8 @@ machine format_bound(
     value: i128,
     limit: i128
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let relation: @[u8] = match comparison {
         |ir|::OP_LT -> " < ",
         |ir|::OP_LE -> " <= ",
@@ -749,7 +783,7 @@ machine format_bound(
         |ir|::OP_EQ -> " == ",
         _ -> ""
     };
-    transition {
+    let outcome: u64 = match {
         relation.length == 0 || name.length == 0 || output.length < 512 || name.length > output.length - 512 -> 0,
         _ -> {
             let start: u64 = |src|::append_bytes(output, 0, ": ");
@@ -760,7 +794,7 @@ machine format_bound(
             let formal: u64 = |src|::append_bytes(output, before, name);
             let sign: u64 = |src|::append_bytes(output, formal, relation);
             let last: u64 = decimal(output, sign, limit);
-            transition left == 0 || right == 0 || last == 0 {
+            match left == 0 || right == 0 || last == 0 {
                 true -> 0,
                 false ->
                     |src|::append_bytes(
@@ -770,7 +804,8 @@ machine format_bound(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decimal(
@@ -779,12 +814,13 @@ machine decimal(
     number: i128
 ) -> u64
     requires cursor <= buffer.length
-    ensures result <= buffer.length {
+    ensures result <= buffer.length
+{
     let magnitude: i128 = match number < 0 {
         true -> 0i128 -% number,
         false -> number
     };
-    transition magnitude < 0 || magnitude > 18446744073709551615i128 {
+    let outcome: u64 = match magnitude < 0 || magnitude > 18446744073709551615i128 {
         true -> 0,
         false -> {
             let first: u64 = match number < 0 {
@@ -793,7 +829,8 @@ machine decimal(
             };
             |src|::append_u64_decimal(buffer, first, magnitude as u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine report_requires(
@@ -803,12 +840,13 @@ public machine report_requires(
     package_name: @[u8],
     location: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
-    transition refusal.evidence {
+    reaches |process|::StandardError
+{
+    let outcome: bool8 = match refusal.evidence {
         |verdict|::RefusalEvidence::Requires { callee, range_parameter } -> {
             let caller: @[u8] = machine_name(workspace, refusal.machine_index);
             let target: @[u8] = machine_name(workspace, callee);
-            transition {
+            match {
                 caller.length == 0 || target.length == 0 || location.length == 0 || location.length > location.bytes.length -> false,
                 _ -> {
                     mutable message: [u8; 10240];
@@ -820,7 +858,8 @@ public machine report_requires(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine report_exit(
@@ -830,10 +869,11 @@ public machine report_exit(
     package_name: @[u8],
     location: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let block: u64 = refusal.block_index as u64;
     let owner: @[u8] = machine_name(workspace, refusal.machine_index);
-    transition {
+    let outcome: bool8 = match {
         refusal.kind != |verdict|::CHECK_REFUSAL_POSTCONDITION || location.length == 0 || location.length > location.bytes.length -> false,
         owner.length == 0 || block == 0 || block > workspace.lowered.block_count as u64 || block > workspace.lowered.blocks.length -> false,
         _ -> {
@@ -851,7 +891,8 @@ public machine report_exit(
             let size: u64 = join_message(@mutable message[..], "cannot prove ensures contract for exit from ", owner, separator, @digits[..count], "");
             report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length])
         }
-    }
+    };
+    outcome
 }
 
 // The exact add/subtract/multiply range check reports a common obligation.
@@ -863,11 +904,12 @@ public machine report_operation(
     package_name: @[u8],
     location: |pos|::Position
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let id: u64 = refusal.inst_index as u64;
     let block: u64 = refusal.block_index as u64;
-    transition {
+    let outcome: bool8 = match {
         refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
         location.length == 0 || location.length > location.bytes.length -> false,
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
@@ -896,12 +938,12 @@ public machine report_operation(
                     join_message(@mutable message[..], prefix, owner, "` state `entry` return value", "", ""),
                 _ -> join_message(@mutable message[..], prefix, owner, "` state `entry`", "", "")
             };
-            transition {
+            match {
                 count == 0 -> false,
                 arithmetic -> {
                     let ty: @[u8] = carrier(inst.type_id as u32);
                     let head: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, " may overflow `");
-                    transition head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
+                    match head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
                         false -> false,
                         true ->
                             report_named(
@@ -943,7 +985,8 @@ public machine report_operation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine report_named(
@@ -955,16 +998,18 @@ machine report_named(
     package_name: @[u8],
     location: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let label: |wire|::WriteResult = |wire|::write_bytes(message, count, name);
     let tail: |wire|::WriteResult = |wire|::write_bytes(message, label.next_pos, suffix);
-    transition count > 0 && label.ok && tail.ok && tail.next_pos <= message.length {
+    let outcome: bool8 = match count > 0 && label.ok && tail.ok && tail.next_pos <= message.length {
         false -> false,
         true -> {
             report_at(@message[..tail.next_pos], path, package_name, location);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine report_at(
@@ -973,7 +1018,8 @@ public machine report_at(
     package_name: @[u8],
     location: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     report_error(message, false);
     match package_name.length > 0 {
         true -> {

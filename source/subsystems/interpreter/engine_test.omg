@@ -78,7 +78,7 @@ public machine with_engine_bufs<const Test: EngineTestFn>()
     terminates?
     crashes? Trap
 {
-    transition |st|::create_interpreter_state() {
+    match |st|::create_interpreter_state() {
         |st|::CreateStateOutcome::Failed -> {
             crash Trap;
         },
@@ -102,7 +102,7 @@ public machine with_engine_bufs<const Test: EngineTestFn>()
                     |st|::release_interpreter_state(move done_vm);
                 }
             }
-    }
+    };
 }
 
 public trait EngineTests {
@@ -308,14 +308,14 @@ public machine set_vm_frame(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::CallFrame>(@mutable vm.frames, index + 1u64));
             let slice: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     slice[index] = value;
                 },
@@ -324,7 +324,7 @@ public machine set_vm_frame(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_vm_field_width(
@@ -335,14 +335,14 @@ public machine set_vm_field_width(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
             let slice_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-            transition index < slice_ro.length {
+            match index < slice_ro.length {
                 true -> {
                     mutable entry: |st|::FieldMeta = slice_ro[index];
                     entry.width = value;
@@ -353,7 +353,7 @@ public machine set_vm_field_width(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_vm_field_zero(
@@ -364,14 +364,14 @@ public machine set_vm_field_zero(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
             let slice_ro: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-            transition index < slice_ro.length {
+            match index < slice_ro.length {
                 true -> {
                     mutable entry: |st|::FieldMeta = slice_ro[index];
                     entry.zero = value;
@@ -382,7 +382,7 @@ public machine set_vm_field_zero(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_vm_field_case_id(
@@ -393,14 +393,14 @@ public machine set_vm_field_case_id(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::FieldMeta>(@mutable vm.field_meta, index + 1u64));
             let slice: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-            transition index < slice.length {
+            match index < slice.length {
                 false -> {
                     crash Trap;
                 },
@@ -411,7 +411,7 @@ public machine set_vm_field_case_id(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_vm_tmp_place(
@@ -422,7 +422,7 @@ public machine set_vm_tmp_place(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
@@ -430,7 +430,7 @@ public machine set_vm_tmp_place(
             require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
             require_ok(|st|::opt_set_at::<|st|::PlaceBinding>(@mutable vm.tmp_places, index, value));
         }
-    }
+    };
 }
 
 public machine set_vm_zero_shape(
@@ -441,7 +441,7 @@ public machine set_vm_zero_shape(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
@@ -449,7 +449,7 @@ public machine set_vm_zero_shape(
             require_ok(|st|::opt_ensure_len_zeroed_in_place::<|st|::ZeroShape>(@mutable vm.zero_shapes, index + 1u64));
             require_ok(|st|::opt_set_at::<|st|::ZeroShape>(@mutable vm.zero_shapes, index, value));
         }
-    }
+    };
 }
 
 public machine set_vm_cell_root(
@@ -460,14 +460,14 @@ public machine set_vm_cell_root(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition index == 18446744073709551615u64 {
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable vm.cells, index + 1u64));
             let slice: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     slice[index].root_id = root_id;
                 },
@@ -476,7 +476,7 @@ public machine set_vm_cell_root(
                 }
             }
         }
-    }
+    };
 }
 
 machine retain_semantic(
@@ -486,7 +486,7 @@ machine retain_semantic(
 )
     crashes? Trap
 {
-    transition length <= semantic.length {
+    match length <= semantic.length {
         true -> {
             require_ok(|fixture_bytes|::write_bytes(@mutable tables.expanded.bytes[..], 0, @semantic[..length]).ok);
             tables.expanded.layout.length = length;
@@ -494,7 +494,7 @@ machine retain_semantic(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine require_ok(
@@ -503,7 +503,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -614,13 +614,13 @@ machine write_raw_bytes_loop(
     requires byte_index <= text.length
     terminates by text.length - byte_index
 {
-    transition byte_index >= text.length {
+    match byte_index >= text.length {
         true -> {},
         false -> {
             _ = |wire|::write_u8(writer, buffer, text[byte_index]);
             write_raw_bytes_loop(writer, buffer, text, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine write_identity_string(
@@ -1006,7 +1006,7 @@ machine run_module_with_types(
     terminates?
     crashes? Trap
 {
-    transition semantic_length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match semantic_length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -1017,7 +1017,8 @@ machine run_module_with_types(
             require_ok(init_status == |eng|::INIT_OK);
             drive_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
-    }
+    };
+    outcome
 
     // Synthetic operation tests have no published image. Keep their driver
     // local to this fixture so it cannot serve as a second artifact entry.
@@ -1032,7 +1033,7 @@ machine run_module_with_types(
         terminates?
         crashes? Trap
     {
-        transition vm.frame_depth > 0u64 && vm.frame_depth <= vm.frames.length {
+        let selected_outcome: |eng|::RunEvent = match vm.frame_depth > 0u64 && vm.frame_depth <= vm.frames.length {
             false -> |eng|::RunEvent::CompleteUnit,
             true -> {
                 let fidx: u64 = vm.frame_depth - 1u64;
@@ -1043,12 +1044,13 @@ machine run_module_with_types(
                     ops_rem > 0u64 -> fixture_operation(semantic, identities, summary, tables, catalog_bufs, vm, fidx),
                     _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
                 };
-                transition outcome.kind == 2u8 {
+                match outcome.kind == 2u8 {
                     true -> outcome.event,
                     false -> drive_fixture(semantic, identities, summary, tables, catalog_bufs, vm)
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -1072,14 +1074,14 @@ machine fixture_operation(
     let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
     let ordinary: |eng|::OpOutcome = |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm);
     let synthetic_uninstalled: bool8 = site.tag == 35u8 && vm.host_adapter_count == 0u64;
-    transition synthetic_uninstalled {
+    let outcome: |eng|::OpOutcome = match synthetic_uninstalled {
         false -> ordinary,
         true -> {
             require_refused(ordinary);
             let check_frame: |st|::CallFrame = vm_frame(vm, fidx);
             require_ok(vm.work.usage.total_units == used && check_frame.op_offset == frame.op_offset && check_frame.ops_remaining == frame.ops_remaining);
             let count: u64 = summary.counts.structural_type_count;
-            transition count <= |st|::catalog_structural_types(catalog_bufs).length && frame.ops_remaining > 0u64 {
+            match count <= |st|::catalog_structural_types(catalog_bufs).length && frame.ops_remaining > 0u64 {
                 false -> {
                     crash Trap;
                 },
@@ -1091,7 +1093,7 @@ machine fixture_operation(
                     next_frame.ops_remaining = frame.ops_remaining - 1u64;
                     set_vm_frame(vm, fidx, next_frame);
                     reader.offset = site.payload_start;
-                    transition fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+                    match fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 1u8 }),
                         true ->
                             |eng|::exec_boundary_call_op(
@@ -1109,7 +1111,8 @@ machine fixture_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine require_refused(
@@ -1118,7 +1121,7 @@ machine require_refused(
     crashes? Trap
 {
     require_ok(outcome.kind == 2u8);
-    match outcome.event {
+    transition outcome.event {
         |eng|::RunEvent::SynchronizationRefused -> {},
         _ -> {
             crash Trap;
@@ -1186,7 +1189,7 @@ public machine test_launch_indexes_every_published_structural_type(
         terminates by |catalog|::MAX_STRUCTURAL_TYPES - index
         crashes? Trap
     {
-        transition index < |catalog|::MAX_STRUCTURAL_TYPES {
+        match index < |catalog|::MAX_STRUCTURAL_TYPES {
             false -> {},
             true -> {
                 let name: [u8; 4] = [
@@ -1217,7 +1220,7 @@ public machine test_launch_indexes_every_published_structural_type(
                 };
                 records(input, field, index + 1)
             }
-        }
+        };
     }
 
     machine launch(
@@ -1335,7 +1338,7 @@ public machine test_native_layout_requires_real_regions(
     rows[2].field_count = 2;
     rows[2].payload_end = blocks;
     let end: u64 = writer.offset;
-    transition target < end && end <= bufs.semantic.length {
+    match target < end && end <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -1351,7 +1354,7 @@ public machine test_native_layout_requires_real_regions(
             bufs.semantic[target] = 2;
             require_ok(|eng|::init(@bufs.semantic[..end], @summary, @bufs.tables, @bufs.catalog_bufs, 10, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
         }
-    }
+    };
 }
 
 public machine test_dispatch_rechecks_actual_site(
@@ -1370,7 +1373,7 @@ public machine test_dispatch_rechecks_actual_site(
     let term: u64 = writer.offset;
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901u64);
     let length: u64 = writer.offset;
-    transition term > 0u64 && term < length && length <= 4096u64 {
+    match term > 0u64 && term < length && length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -1396,7 +1399,7 @@ public machine test_dispatch_rechecks_actual_site(
             require_ok(!|eng_idx|::local_operation(35u8) && |eng_idx|::local_operation(93u8) && |eng_idx|::local_operation(119u8));
             require_ok(|eng_idx|::local_operation(131u8) && |eng_idx|::local_operation(132u8) && !|eng_idx|::local_operation(139u8) && !|eng_idx|::local_operation(255u8));
         }
-    }
+    };
 }
 
 machine check_exhaustion(
@@ -1415,7 +1418,7 @@ machine check_exhaustion(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_work_exhaustion_preserves_instruction(
@@ -1433,7 +1436,7 @@ public machine test_work_exhaustion_preserves_instruction(
     write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 303u64, 2u64, false);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901u64);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -1461,7 +1464,7 @@ public machine test_work_exhaustion_preserves_instruction(
             require_ok(is_complete_unit(done.event));
             require_ok(bufs.vm.work.usage.total_units == 3u64 && bufs.vm.work.work_remaining == 0u64);
         }
-    }
+    };
 }
 
 machine write_empty_successor(
@@ -1497,7 +1500,7 @@ machine check_conditional_work(
     write_empty_successor(@mutable writer, @mutable bufs.semantic[..], 707u64);
     _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -1512,7 +1515,7 @@ machine check_conditional_work(
             require_ok(event.kind == 2u8);
             check_exhaustion(event.event, |schedule|::site_edge(expected_edge), 1u64);
         }
-    }
+    };
 }
 
 public machine test_work_charges_selected_edge(
@@ -1529,7 +1532,7 @@ public machine test_work_charges_selected_edge(
 machine is_complete_unit(
     event: |eng|::RunEvent
 ) -> bool8 {
-    match event {
+    transition event {
         |eng|::RunEvent::CompleteUnit -> true,
         _ -> false
     }
@@ -1538,7 +1541,7 @@ machine is_complete_unit(
 machine is_trap_crash(
     event: |eng|::RunEvent
 ) -> bool8 {
-    match event {
+    transition event {
         |eng|::RunEvent::Crashed { cause } -> cause == 1u8,
         _ -> false
     }
@@ -1547,7 +1550,7 @@ machine is_trap_crash(
 machine is_malformed(
     event: |eng|::RunEvent
 ) -> bool8 {
-    match event {
+    transition event {
         |eng|::RunEvent::Malformed { code as _ } -> true,
         _ -> false
     }
@@ -4386,7 +4389,7 @@ machine check_no_normal_call(
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
     summary.counts.machine_count = 2u64;
     let length: u64 = no_normal_fixture(bufs, callee, returns, transfer);
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -4409,7 +4412,7 @@ machine check_no_normal_call(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_invoke_no_normal_checks_target_and_suspends_caller(
@@ -4581,7 +4584,7 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
     let cat_3984: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_3984[1u64].body.blocks_end = writer.offset;
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -4602,7 +4605,7 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2u8 && is_complete_unit(done.event));
         }
-    }
+    };
 }
 
 machine write_record_call(
@@ -4755,7 +4758,7 @@ machine check_view_call(
     let cat_4126: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_4126[1].contract.structural_parameter_count = 1;
     let length: u64 = writer.offset;
-    transition length <= 4096 {
+    match length <= 4096 {
         false -> {
             crash Trap;
         },
@@ -4792,7 +4795,7 @@ machine check_view_call(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_slice_parameter_checks_the_captured_element_and_access(
@@ -4936,7 +4939,7 @@ machine check_record_call(
     let cat_4247: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_4247[2].contract.structural_parameters_start = mutable_params;
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -4996,7 +4999,7 @@ machine check_record_call(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_owned_record_call_copies_before_forwarding(
@@ -5081,18 +5084,18 @@ public machine test_owned_argument_keeps_all_schema_cases(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             !|st|::opt_ensure_len_zeroed_in_place::<|st|::CaseCell>(@mutable vm.cases, remaining) || !|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable vm.cells, remaining) ->
                 false,
             _ -> {
                 let index: u64 = remaining - 1;
                 let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_INDEX, index);
-                transition |st|::opt_set_at::<|st|::CaseCell>(@mutable vm.cases, index, |st|::CaseCell { root_id: root, path: path, case_id: remaining }) {
+                match |st|::opt_set_at::<|st|::CaseCell>(@mutable vm.cases, index, |st|::CaseCell { root_id: root, path: path, case_id: remaining }) {
                     false -> false,
                     true -> {
                         let cell_slice: @mutable [|st|::LeafCell] = |dyn|::as_mut_slice::<|st|::LeafCell>(@mutable vm.cells);
-                        transition index < cell_slice.length {
+                        match index < cell_slice.length {
                             false -> false,
                             true -> {
                                 cell_slice[index] = |st|::LeafCell {
@@ -5107,7 +5110,8 @@ public machine test_owned_argument_keeps_all_schema_cases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5600,7 +5604,7 @@ machine write_byte_view_type(
     crashes? Trap
 {
     let st_rows_a: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
-    transition slot < st_rows_a.length {
+    match slot < st_rows_a.length {
         false -> {},
         true -> {
             st_rows_a[slot].header.type_id = ty;
@@ -5609,7 +5613,7 @@ machine write_byte_view_type(
             _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
             _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
             let st_rows_b: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
-            transition slot < st_rows_b.length {
+            match slot < st_rows_b.length {
                 false -> {},
                 true -> {
                     st_rows_b[slot].header.no_code_affine_cleanup = true;
@@ -5618,7 +5622,7 @@ machine write_byte_view_type(
                 }
             }
         }
-    }
+    };
 }
 
 machine run_shared_view_array(
@@ -5699,7 +5703,7 @@ public machine test_operation_preserves_structural_result_membership(
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 102, 2, 36);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    transition writer.offset <= bufs.semantic.length {
+    match writer.offset <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -5715,7 +5719,7 @@ public machine test_operation_preserves_structural_result_membership(
             let second: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
             require_ok(second.identity == 102 && second.qualification_start == 0 && reader.offset == semantic.length);
         }
-    }
+    };
 }
 
 // The host owns the record after the root frame returns. Both the ordinary
@@ -5774,7 +5778,7 @@ public machine test_record_entry_owns_the_returned_storage(
     let cat_4972: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
     cat_4972[0].contract.structural_parameters_start = params;
     let length: u64 = writer.offset;
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -5818,7 +5822,7 @@ public machine test_record_entry_owns_the_returned_storage(
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
         }
-    }
+    };
 }
 
 // The CLI parameter is the operand itself, without a Build field projection.
@@ -5930,7 +5934,7 @@ public machine test_linux_cli_supplies_empty_list(
     summary.counts.structural_type_count = 2;
     mutable input: |eng|::EntryInput = saved_cli_input();
     let simple: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
-    transition simple <= bufs.semantic.length {
+    match simple <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -5945,7 +5949,7 @@ public machine test_linux_cli_supplies_empty_list(
             let done: |eng|::OpOutcome = |eng|::exec_terminator(empty, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
-    }
+    };
 }
 
 public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
@@ -5963,7 +5967,7 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
     summary.counts.structural_type_count = 2;
     mutable input: |eng|::EntryInput = saved_cli_input();
     let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, true);
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -5991,7 +5995,7 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
             let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
-    }
+    };
 }
 
 public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
@@ -6023,7 +6027,7 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
         }
     };
     let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -6056,7 +6060,7 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
             bufs.tables.access_view_inputs[0].machine_id = 2;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
         }
-    }
+    };
 }
 
 public machine test_standalone_exit_grant_expires_on_rejected_launch(
@@ -6361,7 +6365,7 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 4;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -6390,7 +6394,7 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
             require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..], "-qx", @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
         }
-    }
+    };
 }
 
 public machine test_copy_retains_the_selected_argument_descriptor(
@@ -6426,7 +6430,7 @@ machine check_copy(
     summary.counts.structural_type_count = 4;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
     input.contents.sequence_field_id = 4;
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -6453,7 +6457,7 @@ machine check_copy(
                 }
             };
         }
-    }
+    };
 }
 
 public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
@@ -6469,7 +6473,7 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
     summary.counts.structural_type_count = 4;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
     input.contents.sequence_field_id = 4;
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -6480,7 +6484,7 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
             let refused: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(is_malformed(refused.event));
         }
-    }
+    };
 }
 
 machine product_assignment(
@@ -6935,7 +6939,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         m_rows_r[1].contract.structural_parameters_start = params;
         m_rows_r[1].contract.structural_parameter_count = 1;
         let length: u64 = writer.offset;
-        transition length <= 4096u64 {
+        match length <= 4096u64 {
             false -> {
                 crash Trap;
             },
@@ -6946,7 +6950,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                 summary.counts.structural_type_count = 1;
                 require_ok(|eng|::init(semantic, @summary, @right.tables, @right.catalog_bufs, 100, @mutable right.vm) == |eng|::INIT_OK);
                 let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm);
-                transition destination == 1 && declared == 20 && !duplicate {
+                match destination == 1 && declared == 20 && !duplicate {
                     false -> {
                         require_ok(!accepted && literal.kind == 2 && is_malformed(literal.event));
                         require_ok(!|st|::frame_get_place(@right.vm, destination).found);
@@ -6954,7 +6958,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                     true -> {
                         require_ok(literal.kind == 0);
                         let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm);
-                        transition accepted {
+                        match accepted {
                             false -> require_ok(call.kind == 2 && is_malformed(call.event)),
                             true -> {
                                 require_ok(call.kind == 1);
@@ -6974,7 +6978,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -7066,7 +7070,7 @@ public machine test_record_function_binds_owned_context(
     input.contents.has_scalar = true;
     input.contents.scalar = |st|::ScalarFieldOverride { field_id: 77, value: |vals|::u64_val(42), .. };
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -7160,7 +7164,7 @@ public machine test_record_function_binds_owned_context(
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 0);
         }
-    }
+    };
 }
 
 public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
@@ -7181,7 +7185,7 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
     cat_6037[0].contract.result_tag = |callable|::MACHINE_RESULT_SCALAR;
     let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -7252,7 +7256,7 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
             );
             require_ok(refused in |eng|::RunEvent::InvalidArtifact && bufs.vm.entry_result in |st|::EntryResult::Absent);
         }
-    }
+    };
 }
 
 public machine test_entry_retains_the_returned_structural_projection(
@@ -7272,7 +7276,7 @@ public machine test_entry_retains_the_returned_structural_projection(
     cat_6095[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -7307,7 +7311,7 @@ public machine test_entry_retains_the_returned_structural_projection(
             let missing: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(missing.event in |eng|::RunEvent::Malformed && bufs.vm.entry_result in |st|::EntryResult::Absent);
         }
-    }
+    };
 }
 
 // The common word and active case word share storage identity 9. Reading
@@ -8748,10 +8752,11 @@ machine append_field_chain(
 ) -> |st|::PathKey
     terminates by count
 {
-    transition count == 0u64 {
+    let outcome: |st|::PathKey = match count == 0u64 {
         true -> base,
         false -> append_field_chain(|st|::path_append(base, |st|::SEG_KIND_FIELD, next_id), count - 1u64, |vals|::wadd64(next_id, 1u64))
-    }
+    };
+    outcome
 }
 
 public machine test_path_key_overflow_and_rejected_segments(
@@ -8871,13 +8876,13 @@ public machine test_path_key_overflow_and_rejected_segments(
     )
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 _ = |places|::encode_path_segment(out, buffer, |places|::StructuralPathSeg { tag: 1u8, u64_a: remaining,.. });
                 write_field_segs(out, buffer, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9102,7 +9107,7 @@ public machine test_selected_argument_memberships(
                 _ = |wire|::write_u8(writer, bytes, index);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -9779,13 +9784,13 @@ machine write_simd_array_op(
         requires cursor <= ids.length
         terminates by ids.length - cursor
     {
-        transition cursor >= ids.length {
+        match cursor >= ids.length {
             true -> {},
             false -> {
                 _ = |wire|::write_id(out, dest, ids[cursor]);
                 write_ids_loop(out, dest, ids, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9818,7 +9823,7 @@ machine write_simd_repeated_array_op(
         requires cursor <= count
         terminates by count - cursor
     {
-        transition cursor >= count {
+        match cursor >= count {
             true -> {},
             false -> {
                 let chosen: u64 = match cursor < count / 2u64 {
@@ -9828,7 +9833,7 @@ machine write_simd_repeated_array_op(
                 _ = |wire|::write_id(out, dest, chosen);
                 write_pair_loop(out, dest, count, first, second, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9854,13 +9859,13 @@ machine write_simd_const_seq(
         requires cursor <= vals.length
         terminates by vals.length - cursor
     {
-        transition cursor >= vals.length {
+        match cursor >= vals.length {
             true -> {},
             false -> {
                 write_u64_const_op(out, dest, |vals|::wadd64(op_base, cursor), |vals|::wadd64(val_base, cursor), elem_ty, vals[cursor], 0u64);
                 write_loop(out, dest, op_base, val_base, elem_ty, vals, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9884,13 +9889,13 @@ machine write_simd_f32_seq(
         requires cursor <= vals.length
         terminates by vals.length - cursor
     {
-        transition cursor >= vals.length {
+        match cursor >= vals.length {
             true -> {},
             false -> {
                 write_f32_const_op(out, dest, |vals|::wadd64(op_base, cursor), |vals|::wadd64(val_base, cursor), vals[cursor]);
                 write_loop(out, dest, op_base, val_base, vals, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9914,13 +9919,13 @@ machine write_simd_f64_seq(
         requires cursor <= vals.length
         terminates by vals.length - cursor
     {
-        transition cursor >= vals.length {
+        match cursor >= vals.length {
             true -> {},
             false -> {
                 write_f64_const_op(out, dest, |vals|::wadd64(op_base, cursor), |vals|::wadd64(val_base, cursor), vals[cursor]);
                 write_loop(out, dest, op_base, val_base, vals, cursor + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -9950,10 +9955,10 @@ machine run_simd_module(
     terminates?
     crashes? Trap
 {
-    transition expect_init_malformed {
+    let outcome: |eng|::RunEvent = match expect_init_malformed {
         false -> run_module_with_types(bufs, semantic_length, 0u64, 0u64, structural_type_count),
         true -> {
-            transition semantic_length <= 4096u64 {
+            match semantic_length <= 4096u64 {
                 false -> {
                     crash Trap;
                 },
@@ -9973,7 +9978,8 @@ machine run_simd_module(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_simd_int_bin_i16x8(
@@ -11555,7 +11561,7 @@ machine run_align_case(
         false -> {
             require_ok(is_malformed(outcome));
         }
-    }
+    };
 }
 
 public machine test_storage_alignment_op(
@@ -11633,7 +11639,7 @@ machine eval_crash_case(
     use_no_scalar_api: bool8
 ) -> u8 {
     let row: |access_calling|::BoundaryMachineRow = |access_calling|::BoundaryMachineRow { has_crash_routes: true, crash_routes_start: route_start, .. };
-    match use_no_scalar_api {
+    transition use_no_scalar_api {
         true -> |bounds|::validate_boundary_crash_route(@bufs.semantic[..], row, cause_tag),
         false -> |bounds|::validate_boundary_crash_route_with_scalars(@bufs.semantic[..], row, cause_tag, scalar_args, scalar_args.length)
     }

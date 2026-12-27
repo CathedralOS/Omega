@@ -160,14 +160,24 @@ requires N >= 1u64 && N <= 8u64 {
     requires src.length <= 8u64 && dst.length == src.length + 1u64 && index <= src.length
     terminates by src.length - index {
         transition index < src.length {
-            true -> {
+            true -> copy_loop_advance(src, dst, tail_val, index),
+            false -> copy_loop_finish(src, dst, tail_val, index),
+        }
+
+        machine copy_loop_advance(src: @[u32], dst: @mutable [u32], tail_val: u32, index: u64)
+    requires src.length <= 8u64 && dst.length == src.length + 1u64 && index <= src.length
+    terminates by src.length - index
+            requires index < src.length {
                 dst[index] = src[index];
                 copy_loop(src, dst, tail_val, index + 1u64)
-            },
-            false -> {
+            }
+
+        machine copy_loop_finish(src: @[u32], dst: @mutable [u32], tail_val: u32, index: u64)
+    requires src.length <= 8u64 && dst.length == src.length + 1u64 && index <= src.length
+    terminates by src.length - index
+            requires index >= src.length {
                 dst[src.length] = tail_val;
-            },
-        }
+            }
     }
 }
 
@@ -181,19 +191,30 @@ requires N >= 1u64 && N <= 8u64 {
     requires src.length <= 8u64 && dst.length == src.length + src.length && index <= src.length
     terminates by src.length - index {
         transition index < src.length {
-            true -> {
+            true -> dup_loop_advance(src, dst, index),
+            false -> {},
+        }
+
+        machine dup_loop_advance(src: @[u32], dst: @mutable [u32], index: u64)
+    requires src.length <= 8u64 && dst.length == src.length + src.length && index <= src.length
+    terminates by src.length - index
+            requires index < src.length {
                 dst[index] = src[index];
                 let mirror: u64 = index + src.length;
                 transition mirror < dst.length {
-                    true -> {
-                        dst[mirror] = src[index] *% 2u32;
-                        dup_loop(src, dst, index + 1u64)
-                    },
+                    true -> dup_loop_step_2(src, dst, index, mirror),
                     false -> {},
                 }
-            },
-            false -> {},
-        }
+
+                machine dup_loop_step_2(src: @[u32], dst: @mutable [u32], index: u64, mirror: u64)
+    requires src.length <= 8u64 && dst.length == src.length + src.length && index <= src.length
+    terminates by src.length - index
+            requires index < src.length
+                    requires mirror < dst.length {
+                        dst[mirror] = src[index] *% 2u32;
+                        dup_loop(src, dst, index + 1u64)
+                    }
+            }
     }
 }
 
@@ -207,12 +228,17 @@ requires N >= 2u64 && N <= 8u64 {
     requires src.length >= 2u64 && dst.length == src.length - 1u64 && index <= dst.length
     terminates by dst.length - index {
         transition index < dst.length {
-            true -> {
-                dst[index] = src[index];
-                trim_loop(src, dst, index + 1u64)
-            },
+            true -> trim_loop_advance(src, dst, index),
             false -> {},
         }
+
+        machine trim_loop_advance(src: @[u32], dst: @mutable [u32], index: u64)
+    requires src.length >= 2u64 && dst.length == src.length - 1u64 && index <= dst.length
+    terminates by dst.length - index
+            requires index < dst.length {
+                dst[index] = src[index];
+                trim_loop(src, dst, index + 1u64)
+            }
     }
 }
 
@@ -287,9 +313,14 @@ requires N > 0u64 && N <= 8u64 {
     requires index <= arr.length
     terminates by arr.length - index {
         transition index < arr.length {
-            true -> step(arr, index + 1u64, R::combine(acc, arr[index])),
+            true -> step_advance(arr, index, acc),
             false -> acc,
         }
+
+        machine step_advance(arr: @[T], index: u64, acc: T) -> T
+    requires index <= arr.length
+    terminates by arr.length - index
+            requires index < arr.length { step(arr, index + 1u64, R::combine(acc, arr[index])) }
     }
 }
 

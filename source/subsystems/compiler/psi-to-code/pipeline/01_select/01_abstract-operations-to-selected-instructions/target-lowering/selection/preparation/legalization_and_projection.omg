@@ -183,7 +183,7 @@ public machine physical_trapping_carrier(
     scalar_sign: u8,
     scalar_bits: u16
 ) -> u8 {
-    match scalar_bits == 0u16 || scalar_bits > MAXIMUM_FIXED_INTEGER_WIDTH {
+    let outcome: u8 = match scalar_bits == 0u16 || scalar_bits > MAXIMUM_FIXED_INTEGER_WIDTH {
         true -> CARRIER_NONE,
         _ ->
             match scalar_sign == |geometry_bindings|::INTEGER_SIGN_SIGNED {
@@ -206,7 +206,8 @@ public machine physical_trapping_carrier(
                         _ -> CARRIER_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Exact port of `scalar_graph/mod.rs::trapping_form`.
@@ -219,7 +220,7 @@ public machine classify_trapping_form(
 ) -> TrappingFormResult {
     let destination_carrier: u8 = physical_trapping_carrier(destination_sign, destination_bits);
     let source_carrier: u8 = physical_trapping_carrier(operand_sign, operand_bits);
-    match destination_carrier == CARRIER_NONE || source_carrier == CARRIER_NONE {
+    let outcome: TrappingFormResult = match destination_carrier == CARRIER_NONE || source_carrier == CARRIER_NONE {
         true -> TrappingFormResult {
                 ok: false,
                 operation_tag: 0u8,
@@ -254,7 +255,8 @@ public machine classify_trapping_form(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only exact arithmetic and division families need a retained fact.
@@ -268,7 +270,7 @@ public machine project_arithmetic_operation(
 ) -> ProjectionStatus {
     let needs: bool8 = |integer|::arithmetic_requires_obligation(arithmetic.policy, arithmetic.operator);
     let wrapping_div: bool8 = arithmetic.policy == |integer|::OVERFLOW_WRAPPING && |integer|::operator_is_division(arithmetic.operator);
-    transition {
+    let outcome: ProjectionStatus = match {
         needs && arithmetic.obligation == 0 -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. },
         !|integer|::arithmetic_policy_valid(arithmetic.policy, arithmetic.operator, arithmetic.obligation != 0) ->
             ProjectionStatus { error_code: PROJECTION_ERR_CUSTODY_MISMATCH, .. },
@@ -278,7 +280,8 @@ public machine project_arithmetic_operation(
             ProjectionStatus { error_code: PROJECTION_ERR_INVALID_CARRIER_OR_TYPE, .. },
         !needs -> ProjectionStatus { ok: true, error_code: PROJECTION_OK, .. },
         _ -> project_operation_obligation(facts, machine_identifier, psi_operation, arithmetic.obligation)
-    }
+    };
+    outcome
 }
 
 // Arithmetic and shifts refer to the original machine-local operation,
@@ -290,7 +293,7 @@ public machine project_operation_obligation(
     obligation: u64
 ) -> ProjectionStatus {
     let lookup: |proof|::ObligationLookup = |proof|::retained_fact(facts, machine_identifier, |proof|::OWNER_OPERATION, psi_operation, obligation);
-    match lookup.found {
+    transition lookup.found {
         true -> ProjectionStatus {
                 ok: true,
                 error_code: PROJECTION_OK,
@@ -312,7 +315,8 @@ machine project_indices_and_optional_obligation(
     index_count: u64,
     output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
 ) -> ProjectionStatus
-    requires fact_count <= facts.length && index_count <= indices.length {
+    requires fact_count <= facts.length && index_count <= indices.length
+{
     let index_resolution: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
         facts,
         fact_count,
@@ -323,7 +327,7 @@ machine project_indices_and_optional_obligation(
         index_count,
         output_indices
     );
-    match index_resolution.ok {
+    let outcome: ProjectionStatus = match index_resolution.ok {
         false -> ProjectionStatus {
                 ok: false,
                 error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT,
@@ -363,7 +367,8 @@ machine project_indices_and_optional_obligation(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Exact port of custody and projection checks across `instruction.rs`,
@@ -377,8 +382,9 @@ public machine project_retained_instruction(
     index_count: u64,
     output_indices: @mutable [|geometry_bindings|::LegalizedIndexRow]
 ) -> ProjectionStatus
-    requires fact_count <= facts.length && index_count <= indices.length {
-    match row.has_source_metadata {
+    requires fact_count <= facts.length && index_count <= indices.length
+{
+    let outcome: ProjectionStatus = match row.has_source_metadata {
         false -> ProjectionStatus {
                 ok: false,
                 error_code: PROJECTION_ERR_MISSING_SOURCE_METADATA,
@@ -728,7 +734,8 @@ public machine project_retained_instruction(
                         ..
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine project_boundary_settlement_row(
@@ -740,7 +747,7 @@ machine project_boundary_settlement_row(
         4u8 -> row.settlement_scalar_argument_count == 1u32,
         _ -> false
     };
-    match valid {
+    transition valid {
         true -> ProjectionStatus {
                 ok: true,
                 error_code: PROJECTION_OK,
@@ -760,7 +767,7 @@ machine project_structural_result_home_row(
     row: TargetOperationRow
 ) -> ProjectionStatus {
     let valid: bool8 = !row.source_has_result && row.home_defining_operation == row.psi_operation && row.home_place == row.result_place && row.home_type == row.result_type;
-    match valid {
+    transition valid {
         true -> ProjectionStatus {
                 ok: true,
                 error_code: PROJECTION_OK,
@@ -799,7 +806,7 @@ public data CoreResidentProjectionSpec [copy] {
 public machine project_core_resident_operation(
     spec: @CoreResidentProjectionSpec
 ) -> ProjectionStatus {
-    match !spec.has_source_metadata {
+    let outcome: ProjectionStatus = match !spec.has_source_metadata {
         true -> ProjectionStatus {
                 ok: false,
                 error_code: PROJECTION_ERR_MISSING_SOURCE_METADATA,
@@ -832,7 +839,8 @@ public machine project_core_resident_operation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edge_in_successors_loop(
@@ -842,15 +850,17 @@ machine edge_in_successors_loop(
     cursor: u64
 ) -> bool8
     requires successor_count <= successor_edges.length && cursor <= successor_count
-    terminates by successor_count - cursor {
-    transition cursor < successor_count {
+    terminates by successor_count - cursor
+{
+    let outcome: bool8 = match cursor < successor_count {
         false -> false,
         _ ->
             match successor_edges[cursor] == target_edge {
                 true -> true,
                 _ -> edge_in_successors_loop(successor_edges, successor_count, target_edge, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_cleanup_suffix_loop(
@@ -865,8 +875,9 @@ machine validate_cleanup_suffix_loop(
     requires operation_count <= block_operations.length
     requires successor_count <= successor_edges.length
     requires cursor <= operation_count
-    terminates by operation_count - cursor {
-    transition cursor < operation_count {
+    terminates by operation_count - cursor
+{
+    let outcome: u8 = match cursor < operation_count {
         false -> PROJECTION_OK,
         _ -> {
             let current_operation: BlockOperationSuffixRow = block_operations[cursor];
@@ -920,7 +931,8 @@ machine validate_cleanup_suffix_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact port of `control.rs::project` invariants: valid terminator kind,
@@ -935,8 +947,9 @@ public machine project_block_terminator_and_cleanups(
     successor_count: u64
 ) -> u8
     requires operation_count <= block_operations.length
-    requires successor_count <= successor_edges.length {
-    match terminator.terminator_kind <= TERMINATOR_KIND_PRIVILEGE_EXIT {
+    requires successor_count <= successor_edges.length
+{
+    let outcome: u8 = match terminator.terminator_kind <= TERMINATOR_KIND_PRIVILEGE_EXIT {
         false -> PROJECTION_ERR_INVALID_TERMINATOR_KIND,
         _ -> {
             let case_ok: bool8 = match terminator.terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE {
@@ -955,7 +968,8 @@ public machine project_block_terminator_and_cleanups(
                 _ -> validate_cleanup_suffix_loop(terminator.terminator_kind, block_operations, operation_count, successor_edges, successor_count, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine machine_seen_earlier_loop(
@@ -965,15 +979,17 @@ machine machine_seen_earlier_loop(
     cursor: u64
 ) -> bool8
     requires current_index <= abis.length && cursor <= current_index
-    terminates by current_index - cursor {
-    transition cursor < current_index {
+    terminates by current_index - cursor
+{
+    let outcome: bool8 = match cursor < current_index {
         false -> false,
         _ ->
             match abis[cursor].machine_identifier == machine_identifier {
                 true -> true,
                 _ -> machine_seen_earlier_loop(abis, current_index, machine_identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_function_abis_loop(
@@ -985,8 +1001,9 @@ machine validate_function_abis_loop(
 ) -> u8
     requires abi_count <= abis.length && publication_count <= publication_machines.length
     requires abi_count == publication_count && cursor <= abi_count
-    terminates by abi_count - cursor {
-    transition cursor < abi_count {
+    terminates by abi_count - cursor
+{
+    let outcome: u8 = match cursor < abi_count {
         false -> PROJECTION_OK,
         _ -> {
             let abi_row: FunctionAbiRow = abis[cursor];
@@ -1010,7 +1027,8 @@ machine validate_function_abis_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact port of `legalization.rs::{entry_scalar_codecs, function_abis, prepare_execution_plan}`
@@ -1021,8 +1039,9 @@ public machine validate_function_abis_and_rosters(
     publication_machines: @[u32],
     publication_count: u64
 ) -> u8
-    requires abi_count <= abis.length && publication_count <= publication_machines.length {
-    match abi_count == publication_count {
+    requires abi_count <= abis.length && publication_count <= publication_machines.length
+{
+    transition abi_count == publication_count {
         false -> PROJECTION_ERR_ROSTER_ORDER_MISMATCH,
         _ -> validate_function_abis_loop(abis, abi_count, publication_machines, publication_count, 0u64)
     }

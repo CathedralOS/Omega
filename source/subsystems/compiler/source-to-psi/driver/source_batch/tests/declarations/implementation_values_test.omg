@@ -15,7 +15,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -49,7 +50,8 @@ machine check_value(
     provider: u32,
     bound: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u64 = alias as u64;
     let instance: u32 = match id > 0 && id <= typed.sym_types.length {
         true -> |types|::sym_types_get(typed, id - 1),
@@ -71,7 +73,7 @@ machine check_value(
             check(provider != 0 && bound != 0 && |types|::type_data_a(@typed.pool, value) == provider);
             check(|types|::type_data_b(@typed.pool, value) == bound && |types|::type_data_c(@typed.pool, value) == |types|::TYPE_U8);
         }
-    }
+    };
 }
 
 data ApplicationResult [copy] {
@@ -90,7 +92,8 @@ machine application(
     imported: bool8,
     expected: ApplicationResult
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: [u8; 512];
     let limit: u64 = entry.length +| policy.length;
     _ = |wire|::write_bytes(@mutable storage[..], 0, entry);
@@ -283,7 +286,8 @@ machine application(
 
 public machine test_data_implementation_values_match_the_applied_trait()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>;";
     let supplied: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local satisfies Layout<u8> {}";
     application(
@@ -310,7 +314,8 @@ public machine test_data_implementation_values_match_the_applied_trait()
 
 public machine test_alias_implementation_bound_survives_projection()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public data Projection<T, const P: Layout<T>> = T;";
     let supplied: @[u8] = "public trait Layout<T> {} public data Projection<const P: Layout<T>, T> = T; public Local satisfies Layout<u8> {}";
     application(
@@ -331,7 +336,8 @@ public machine test_alias_implementation_bound_survives_projection()
 
 public machine test_each_alias_provider_follows_its_declared_subject()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public data Pick<const L: Layout<A>, B, const R: Layout<B>, A> = A; public BytePolicy satisfies Layout<u8> {} public SignedPolicy satisfies Layout<i8> {}";
     application(
         "use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::SignedPolicy, u8>;",
@@ -353,7 +359,8 @@ public machine test_each_alias_provider_follows_its_declared_subject()
 
 public machine test_applied_provider_binds_its_explicit_subject()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let alias: @[u8] = "public trait Layout<T> {} public data Pick<T, const P: Layout<T>> = T; public Local<U> satisfies Layout<U> {} public data Byte = i8;";
     application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<u8>>;", alias, true, ApplicationResult::Projected { applied: true });
     application(
@@ -397,7 +404,8 @@ machine argument_at(
     application: u32,
     position: u32
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     check(|types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
     check(position < |types|::type_data_c(@typed.pool, application));
     let index: u64 = (|types|::type_data_b(@typed.pool, application) as u64) + (position as u64);
@@ -411,7 +419,8 @@ machine argument_at(
 
 public machine test_provider_preserves_independent_arguments()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local<X, const N: u64, U> satisfies Layout<U> {} public data Pick<T, const P: Layout<T>> = T;";
     application(
         "use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<i8, 2u64, u8>>; public data Size = |p|::Storage<u8, |p|::Local<i8, 3u64, u8>>; public data Kind = |p|::Storage<u8, |p|::Local<u8, 2u64, u8>>; public data Same = |p|::Storage<u8, |p|::Local<i8, 2u64, u8>>;",
@@ -444,7 +453,8 @@ public machine test_provider_preserves_independent_arguments()
 
 public machine test_provider_constant_expressions()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>; public Local<X, const N: u64, U> satisfies Layout<U> {} public data Pick<T, const P: Layout<T>> = T;";
     application(
         "use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local<i8, 1u64 + 1u64, u8>>; public data Size = |p|::Storage<u8, |p|::Local<i8, 9u64 / 3u64, u8>>; public data Kind = |p|::Storage<u8, |p|::Local<u8, 2u64, u8>>; public data Same = |p|::Storage<u8, |p|::Local<i8, size, u8>>; const size: u64 = 2u64;",
@@ -498,7 +508,7 @@ machine symbol_type(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    match id > 0 && id <= typed.sym_types.length {
+    transition id > 0 && id <= typed.sym_types.length {
         true -> |types|::sym_types_get(typed, id - 1),
         false -> |types|::TYPE_NONE
     }
@@ -513,7 +523,8 @@ machine check_provider(
     subject: u32,
     generic: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let application: u32 = symbol_type(typed, provider);
     check(provider != 0 && |types|::type_kind(@typed.pool, application) == |types|::TY_KIND_GENERIC_INSTANCE);
     check(|types|::type_data_a(@typed.pool, application) == bound && |types|::type_data_c(@typed.pool, application) == 1);
@@ -525,7 +536,7 @@ machine check_provider(
     match generic {
         true -> check(|types|::type_kind(@typed.pool, argument) == |types|::TY_KIND_GENERIC_PARAM),
         false -> check(argument == subject)
-    }
+    };
 }
 
 machine check_targets(
@@ -534,7 +545,8 @@ machine check_targets(
     template: u32,
     direct: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u64 = alias as u64;
     check(id > 0 && id <= typed.provider_alias_targets.length && |types|::provider_alias_targets_get(typed, id - 1) == template);
     check(id > 0 && id <= typed.direct_provider_targets.length && |types|::direct_provider_targets_get(typed, id - 1) == direct);
@@ -550,7 +562,8 @@ machine check_instance(
     direct: u32,
     root: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let view_root: u64 = root as u64;
     let subject: u32 = symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, 1));
     let view: u32 = symbol_type(typed, |resolve_batch|::symbol_at(symbols, page.root_syms, view_root));
@@ -591,7 +604,8 @@ machine imported_alias(
     installed: bool8,
     expected: AliasResult
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>;";
     let entry: @[u8] = "use view.omg; public data Driver {}";
     mutable storage: [u8; 1024];
@@ -734,10 +748,11 @@ machine imported_alias(
         typed: @mutable |types|::TypedSyntaxSideTable
     )
         crashes? Trap
-        requires bindings.length >= 3 {
-        transition result {
+        requires bindings.length >= 3
+    {
+        match result {
             |type_batch|::ModuleResult::Complete -> {
-                transition expected {
+                match expected {
                     AliasResult::Closed { view } -> {
                         let template: u32 = |resolve_batch|::symbol_at(symbols, bindings[1].root_syms, 1);
                         check(template != 0 && symbol_type(typed, template) == |types|::TYPE_NONE);
@@ -775,7 +790,7 @@ machine imported_alias(
                 }
             },
             |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                transition expected {
+                match expected {
                     AliasResult::WrongArity -> check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
                     AliasResult::OpenSubject -> check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
                     AliasResult::WrongSubject -> check(source_id == 2 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
@@ -787,13 +802,14 @@ machine imported_alias(
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
 public machine test_installed_provider_alias_closes_on_the_selected_record()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use policy_alias.omg as a; public data Probe { x: u64; } public data View = |a|::Installed<Probe>; public domain<T> T::Ready; public data Wrapped = |a|::Installed<Probe> in Ready; public data Forward = View;";
     let library: @[u8] = "use policy.omg as p; public data Installed<T> = |p|::Storage<T, Local<T>>; public Local<T> satisfies |p|::Layout<T> {}";
     imported_alias(entry, library, true, AliasResult::Closed { view: 2 });
@@ -824,7 +840,8 @@ public machine test_installed_provider_alias_closes_on_the_selected_record()
 
 public machine test_explicit_provider_checks_nominal_identity_and_installed_owner()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let user: @[u8] = "use body.omg; public data Driver2 {}";
     let applied: @[u8] = "use policy.omg as p; public data Probe { x: u64; } public data View = |p|::Storage<Probe, Local>; public domain<T> T::Ready; public data Wrapped = |p|::Storage<Probe, Local> in Ready; public data Forward = View; public Local satisfies |p|::Layout<Probe> {}";
     imported_alias(user, applied, false, AliasResult::Direct { view: 2 });
@@ -839,7 +856,8 @@ public machine test_explicit_provider_checks_nominal_identity_and_installed_owne
 
 public machine test_selected_implementation_uses_the_expanded_subject()
     satisfies ImplementationValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let user: @[u8] = "use body.omg; public data Driver2 {}";
     imported_alias(
         user,

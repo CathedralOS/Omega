@@ -23,5 +23,5 @@ machine main() -> u8 {
     let b: u8 = fwd_subset(16u8);
     let c: u8 = pick_joined(0u8);
     let d: u8 = pick_joined(1u8);
-    match a == 52u8 && b == 22u8 && c == 20u8 && d == 20u8 { true -> 42, _ -> 1 }
+    transition a == 52u8 && b == 22u8 && c == 20u8 && d == 20u8 { true -> 42, _ -> 1 }
 }

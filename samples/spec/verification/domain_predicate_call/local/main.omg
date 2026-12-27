@@ -21,10 +21,10 @@ machine main()
     crashes? Trap {
     let subject: bool8 = true;
     let kept: bool8 in Held = subject as + Held;
-    transition hold(kept as - Held) {
+    match hold(kept as - Held) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

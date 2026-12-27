@@ -14,7 +14,7 @@ machine check(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |pages|::allocate_zeroed::<TestCell>(count) {
+    let outcome: bool8 = match |pages|::allocate_zeroed::<TestCell>(count) {
         |pages|::ZeroedAllocation::Failed -> count != 3,
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable buf: |pages|::PageBuffer<TestCell> = move storage;
@@ -30,7 +30,8 @@ machine check(
             |pages|::release_plain::<TestCell>(move buf);
             valid && count == 3
         }
-    }
+    };
+    outcome
 }
 
 trait PageGeometryTests {
@@ -69,8 +70,8 @@ public machine main()
     reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
     crashes? Trap
     crashes? Abort {
-    transition check(0) && check(18446744073709551615u64) && check(3) {
+    match check(0) && check(18446744073709551615u64) && check(3) {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)
-    }
+    };
 }

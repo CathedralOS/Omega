@@ -26,7 +26,8 @@ public const VER_CAPACITY_EXCEEDED: u8 = 16u8;
 public machine digest32_is_zero(
     depth: @[u8]
 ) -> bool8
-    requires depth.length == 32u64 {
+    requires depth.length == 32u64
+{
     check(depth, 0u64)
 
     machine check(
@@ -34,15 +35,17 @@ public machine digest32_is_zero(
         index: u64
     ) -> bool8
         requires depth.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match depth[index] != 0u8 {
                     true -> false,
                     false -> check(depth, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -50,7 +53,8 @@ public machine digest32_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    requires left_slice.length == 32u64 && bytes.length == 32u64
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -59,15 +63,17 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> cmp(left_slice, bytes, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,15 +84,17 @@ public machine require_bound_assumption_slices(
     assumption_count: u64,
     digest: @[u8]
 ) -> u8
-    requires digest.length == 32u64 {
-    match assumption_count > assumptions.length {
+    requires digest.length == 32u64
+{
+    let outcome: u8 = match assumption_count > assumptions.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match digest32_is_zero(digest) {
                 true -> VER_UNBOUND_ASSUMPTION,
                 false -> find_digest(assumptions, digest, 0u64, assumption_count)
             }
-    }
+    };
+    outcome
 
     machine find_digest(
         assumptions: @[[u8; 32]],
@@ -95,15 +103,17 @@ public machine require_bound_assumption_slices(
         count: u64
     ) -> u8
         requires digest.length == 32u64 && assumption_index <= count && count <= assumptions.length
-        terminates by count - assumption_index {
-        transition assumption_index < count {
+        terminates by count - assumption_index
+    {
+        let outcome: u8 = match assumption_index < count {
             false -> VER_UNBOUND_ASSUMPTION,
             true ->
                 match digest32_eq(@assumptions[assumption_index][..], digest) {
                     true -> VER_OK,
                     false -> find_digest(assumptions, digest, assumption_index + 1u64, count)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -116,7 +126,7 @@ machine kind_span_eq(
     kind_b: u8,
     span_b: |r|::ByteSpan
 ) -> bool8 {
-    match kind_a != kind_b || span_a.len != span_b.len {
+    let outcome: bool8 = match kind_a != kind_b || span_a.len != span_b.len {
         true -> false,
         false -> {
             let start_a: u64 = span_a.start as u64;
@@ -128,7 +138,8 @@ machine kind_span_eq(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine eq_bytes(
         pool_a: @[u8],
@@ -143,15 +154,17 @@ machine kind_span_eq(
             && start_b <= pool_b.length
             && length <= pool_b.length - start_b
             && byte_index <= length
-        terminates by length - byte_index {
-        transition byte_index < length {
+        terminates by length - byte_index
+    {
+        let outcome: bool8 = match byte_index < length {
             false -> true,
             true ->
                 match pool_a[start_a + byte_index] == pool_b[start_b + byte_index] {
                     true -> eq_bytes(pool_a, start_a, pool_b, start_b, length, byte_index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -166,7 +179,7 @@ public machine verify_entries_slices(
     derived_entry_count: u64,
     derived_text_pool: @[u8]
 ) -> u8 {
-    match described_entry_count > described_entries.length || derived_entry_count > derived_entries.length || described_assumption_count > described_assumptions.length {
+    let outcome: u8 = match described_entry_count > described_entries.length || derived_entry_count > derived_entries.length || described_assumption_count > described_assumptions.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match described_entry_count == 0u64 && derived_entry_count == 0u64 {
@@ -198,7 +211,8 @@ public machine verify_entries_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine has_derived_entry(
         described_text_pool: @[u8],
@@ -210,8 +224,9 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> bool8
         requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length
-        terminates by derived_entry_count - entry_index {
-        transition entry_index < derived_entry_count {
+        terminates by derived_entry_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < derived_entry_count {
             false -> false,
             true -> {
                 let row: |r|::ComponentEntry = derived_entries[entry_index];
@@ -220,7 +235,8 @@ public machine verify_entries_slices(
                     false -> has_derived_entry(described_text_pool, derived_entries, derived_text_pool, kind, span, derived_entry_count, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_described_entry(
@@ -233,8 +249,9 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> bool8
         requires entry_index <= described_entry_count && described_entry_count <= described_entries.length
-        terminates by described_entry_count - entry_index {
-        transition entry_index < described_entry_count {
+        terminates by described_entry_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < described_entry_count {
             false -> false,
             true -> {
                 let row: |r|::ComponentEntry = described_entries[entry_index];
@@ -244,7 +261,8 @@ public machine verify_entries_slices(
                         has_described_entry(described_entries, described_text_pool, derived_text_pool, kind, span, described_entry_count, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_described(
@@ -262,8 +280,9 @@ public machine verify_entries_slices(
             && described_entry_count <= described_entries.length
             && derived_entry_count <= derived_entries.length
             && described_assumption_count <= described_assumptions.length
-        terminates by described_entry_count - entry_index {
-        transition entry_index < described_entry_count {
+        terminates by described_entry_count - entry_index
+    {
+        let outcome: u8 = match entry_index < described_entry_count {
             false -> VER_OK,
             true -> {
                 let row: |r|::ComponentEntry = described_entries[entry_index];
@@ -307,7 +326,8 @@ public machine verify_entries_slices(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_all_derived_present(
@@ -320,8 +340,9 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> u8
         requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length && described_entry_count <= described_entries.length
-        terminates by derived_entry_count - entry_index {
-        transition entry_index < derived_entry_count {
+        terminates by derived_entry_count - entry_index
+    {
+        let outcome: u8 = match entry_index < derived_entry_count {
             false -> VER_OK,
             true -> {
                 let row: |r|::ComponentEntry = derived_entries[entry_index];
@@ -351,7 +372,8 @@ public machine verify_entries_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -364,7 +386,7 @@ public machine verify_exports_slices(
     derived_export_count: u64,
     derived_text_pool: @[u8]
 ) -> u8 {
-    match described_export_count > described_exports.length || derived_export_count > derived_exports.length {
+    let outcome: u8 = match described_export_count > described_exports.length || derived_export_count > derived_exports.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match described_export_count == 0u64 && derived_export_count == 0u64 {
@@ -394,7 +416,8 @@ public machine verify_exports_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine has_derived_export(
         described_text_pool: @[u8],
@@ -405,15 +428,17 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> bool8
         requires export_index <= derived_export_count && derived_export_count <= derived_exports.length
-        terminates by derived_export_count - export_index {
-        transition export_index < derived_export_count {
+        terminates by derived_export_count - export_index
+    {
+        let outcome: bool8 = match export_index < derived_export_count {
             false -> false,
             true ->
                 match kind_span_eq(described_text_pool, 0u8, span, derived_text_pool, 0u8, derived_exports[export_index].identity) {
                     true -> true,
                     false -> has_derived_export(described_text_pool, derived_exports, derived_text_pool, span, derived_export_count, export_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_described_export(
@@ -425,15 +450,17 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> bool8
         requires export_index <= described_export_count && described_export_count <= described_exports.length
-        terminates by described_export_count - export_index {
-        transition export_index < described_export_count {
+        terminates by described_export_count - export_index
+    {
+        let outcome: bool8 = match export_index < described_export_count {
             false -> false,
             true ->
                 match kind_span_eq(described_text_pool, 0u8, described_exports[export_index].identity, derived_text_pool, 0u8, span) {
                     true -> true,
                     false -> has_described_export(described_exports, described_text_pool, derived_text_pool, span, described_export_count, export_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_described(
@@ -446,8 +473,9 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> u8
         requires export_index <= described_export_count && described_export_count <= described_exports.length && derived_export_count <= derived_exports.length
-        terminates by described_export_count - export_index {
-        transition export_index < described_export_count {
+        terminates by described_export_count - export_index
+    {
+        let outcome: u8 = match export_index < described_export_count {
             false -> VER_OK,
             true ->
                 match !|r|::span_in_bounds_slice(described_text_pool.length, described_exports[export_index].identity) {
@@ -474,7 +502,8 @@ public machine verify_exports_slices(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_derived(
@@ -487,8 +516,9 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> u8
         requires export_index <= derived_export_count && derived_export_count <= derived_exports.length && described_export_count <= described_exports.length
-        terminates by derived_export_count - export_index {
-        transition export_index < derived_export_count {
+        terminates by derived_export_count - export_index
+    {
+        let outcome: u8 = match export_index < derived_export_count {
             false -> VER_OK,
             true ->
                 match !|r|::span_in_bounds_slice(derived_text_pool.length, derived_exports[export_index].identity) {
@@ -515,7 +545,8 @@ public machine verify_exports_slices(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -527,7 +558,7 @@ public machine verify_imports_slices(
     outgoing_count: u64,
     text_pool: @[u8]
 ) -> u8 {
-    match outgoing_count > outgoing.length || import_count > imports.length {
+    let outcome: u8 = match outgoing_count > outgoing.length || import_count > imports.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match outgoing_count == 0u64 && import_count == 0u64 {
@@ -540,7 +571,8 @@ public machine verify_imports_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine is_unsealed_req(
         outgoing: @[|r|::OutgoingAuthority],
@@ -550,8 +582,9 @@ public machine verify_imports_slices(
         outgoing_index: u64
     ) -> bool8
         requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length
-        terminates by outgoing_count - outgoing_index {
-        transition outgoing_index < outgoing_count {
+        terminates by outgoing_count - outgoing_index
+    {
+        let outcome: bool8 = match outgoing_index < outgoing_count {
             false -> false,
             true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
@@ -567,7 +600,8 @@ public machine verify_imports_slices(
                     false -> is_unsealed_req(outgoing, text_pool, span, outgoing_count, outgoing_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_import_slot(
@@ -578,15 +612,17 @@ public machine verify_imports_slices(
         import_index: u64
     ) -> bool8
         requires import_index <= import_count && import_count <= imports.length
-        terminates by import_count - import_index {
-        transition import_index < import_count {
+        terminates by import_count - import_index
+    {
+        let outcome: bool8 = match import_index < import_count {
             false -> false,
             true ->
                 match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, span) {
                     true -> true,
                     false -> has_import_slot(imports, text_pool, span, import_count, import_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_slots_unsealed(
@@ -598,8 +634,9 @@ public machine verify_imports_slices(
         import_index: u64
     ) -> u8
         requires import_index <= import_count && import_count <= imports.length && outgoing_count <= outgoing.length
-        terminates by import_count - import_index {
-        transition import_index < import_count {
+        terminates by import_count - import_index
+    {
+        let outcome: u8 = match import_index < import_count {
             false -> VER_OK,
             true ->
                 match !|r|::span_in_bounds_slice(text_pool.length, imports[import_index].requirement_identity) {
@@ -610,7 +647,8 @@ public machine verify_imports_slices(
                             true -> check_slots_unsealed(imports, import_count, outgoing, outgoing_count, text_pool, import_index + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_unsealed_slotted(
@@ -622,8 +660,9 @@ public machine verify_imports_slices(
         outgoing_index: u64
     ) -> u8
         requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length && import_count <= imports.length
-        terminates by outgoing_count - outgoing_index {
-        transition outgoing_index < outgoing_count {
+        terminates by outgoing_count - outgoing_index
+    {
+        let outcome: u8 = match outgoing_index < outgoing_count {
             false -> VER_OK,
             true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
@@ -641,7 +680,8 @@ public machine verify_imports_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -655,7 +695,7 @@ public machine verify_obligations_slices(
     obligation_count: u64,
     text_pool: @[u8]
 ) -> u8 {
-    match import_count > imports.length || custody_count > custody.length || obligation_count > obligations.length {
+    let outcome: u8 = match import_count > imports.length || custody_count > custody.length || obligation_count > obligations.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false -> {
             let obligations_valid: u8 = check_obligations_well_formed(obligations, obligation_count, text_pool, 0u64);
@@ -674,7 +714,8 @@ public machine verify_obligations_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_obligations_well_formed(
         obligations: @[|r|::InstallationObligation],
@@ -683,8 +724,9 @@ public machine verify_obligations_slices(
         obligation_index: u64
     ) -> u8
         requires obligation_index <= obligation_count && obligation_count <= obligations.length
-        terminates by obligation_count - obligation_index {
-        transition obligation_index < obligation_count {
+        terminates by obligation_count - obligation_index
+    {
+        let outcome: u8 = match obligation_index < obligation_count {
             false -> VER_OK,
             true -> {
                 let obligation: |r|::InstallationObligation = obligations[obligation_index];
@@ -696,7 +738,8 @@ public machine verify_obligations_slices(
                     false -> check_obligations_well_formed(obligations, obligation_count, text_pool, obligation_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_obligation(
@@ -708,8 +751,9 @@ public machine verify_obligations_slices(
         obligation_index: u64
     ) -> bool8
         requires obligation_index <= obligation_count && obligation_count <= obligations.length
-        terminates by obligation_count - obligation_index {
-        transition obligation_index < obligation_count {
+        terminates by obligation_count - obligation_index
+    {
+        let outcome: bool8 = match obligation_index < obligation_count {
             false -> false,
             true -> {
                 let obligation: |r|::InstallationObligation = obligations[obligation_index];
@@ -718,7 +762,8 @@ public machine verify_obligations_slices(
                     false -> has_obligation(obligations, text_pool, kind, span, obligation_count, obligation_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_import_obls(
@@ -730,8 +775,9 @@ public machine verify_obligations_slices(
         import_index: u64
     ) -> u8
         requires import_index <= import_count && import_count <= imports.length && obligation_count <= obligations.length
-        terminates by import_count - import_index {
-        transition import_index < import_count {
+        terminates by import_count - import_index
+    {
+        let outcome: u8 = match import_index < import_count {
             false -> VER_OK,
             true -> {
                 let requirement_span: |r|::ByteSpan = imports[import_index].requirement_identity;
@@ -744,7 +790,8 @@ public machine verify_obligations_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_root_obls(
@@ -756,8 +803,9 @@ public machine verify_obligations_slices(
         custody_index: u64
     ) -> u8
         requires custody_index <= custody_count && custody_count <= custody.length && obligation_count <= obligations.length
-        terminates by custody_count - custody_index {
-        transition custody_index < custody_count {
+        terminates by custody_count - custody_index
+    {
+        let outcome: u8 = match custody_index < custody_count {
             false -> VER_OK,
             true -> {
                 let constraint: |r|::CustodyConstraint = custody[custody_index];
@@ -777,7 +825,8 @@ public machine verify_obligations_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -787,8 +836,9 @@ public machine verify_provider_roster_invariants_slices(
     provider_count: u64,
     provider_closure_digest: @[u8]
 ) -> u8
-    requires provider_closure_digest.length == 32u64 {
-    match provider_count > providers.length {
+    requires provider_closure_digest.length == 32u64
+{
+    let outcome: u8 = match provider_count > providers.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false -> {
             let rows_status: u8 = check_rows(providers, provider_count, 0u64);
@@ -801,7 +851,8 @@ public machine verify_provider_roster_invariants_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine has_prior_digest(
         providers: @[|r|::RetainedProvider],
@@ -810,15 +861,17 @@ public machine verify_provider_roster_invariants_slices(
         provider_index: u64
     ) -> bool8
         requires digest.length == 32u64 && provider_index <= limit && limit <= providers.length
-        terminates by limit - provider_index {
-        transition provider_index < limit {
+        terminates by limit - provider_index
+    {
+        let outcome: bool8 = match provider_index < limit {
             false -> false,
             true ->
                 match digest32_eq(@providers[provider_index].plan_digest[..], digest) {
                     true -> true,
                     false -> has_prior_digest(providers, limit, digest, provider_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_rows(
@@ -827,8 +880,9 @@ public machine verify_provider_roster_invariants_slices(
         provider_index: u64
     ) -> u8
         requires provider_index <= provider_count && provider_count <= providers.length
-        terminates by provider_count - provider_index {
-        transition provider_index < provider_count {
+        terminates by provider_count - provider_index
+    {
+        let outcome: u8 = match provider_index < provider_count {
             false -> VER_OK,
             true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
@@ -842,7 +896,8 @@ public machine verify_provider_roster_invariants_slices(
                     false -> check_rows(providers, provider_count, provider_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -855,14 +910,15 @@ public machine verify_provider_claims_disjoint_slices(
     req_span_count: u64,
     text_pool: @[u8]
 ) -> u8 {
-    match provider_count > providers.length || req_span_count > req_spans.length {
+    let outcome: u8 = match provider_count > providers.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match provider_count == 0u64 {
                 true -> VER_OK,
                 false -> check_providers_loop(providers, provider_count, req_spans, req_span_count, text_pool, 0u64)
             }
-    }
+    };
+    outcome
 
     // Prior providers `0..provider_index` have already been verified to have strictly
     // ascending in-bounds `req_spans[lo..hi]`, so binary search is exact.
@@ -875,8 +931,9 @@ public machine verify_provider_claims_disjoint_slices(
         needle: |r|::ByteSpan
     ) -> bool8
         requires low_index <= high_index && high_index <= req_cap && req_cap <= req_spans.length
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -899,7 +956,8 @@ public machine verify_provider_claims_disjoint_slices(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prior_providers_claim(
@@ -912,8 +970,9 @@ public machine verify_provider_claims_disjoint_slices(
         provider_index: u64
     ) -> bool8
         requires provider_index <= limit && limit <= providers.length && req_cap <= req_spans.length
-        terminates by limit - provider_index {
-        transition provider_index < limit {
+        terminates by limit - provider_index
+    {
+        let outcome: bool8 = match provider_index < limit {
             false -> false,
             true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
@@ -928,7 +987,8 @@ public machine verify_provider_claims_disjoint_slices(
                     false -> prior_providers_claim(providers, req_spans, text_pool, limit, req_cap, needle, provider_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_provider_reqs(
@@ -942,8 +1002,9 @@ public machine verify_provider_claims_disjoint_slices(
         span_index: u64
     ) -> u8
         requires provider_index <= providers.length && req_cap <= req_spans.length && span_index >= start && span_index <= end && end <= req_cap
-        terminates by end - span_index {
-        transition span_index < end {
+        terminates by end - span_index
+    {
+        let outcome: u8 = match span_index < end {
             false -> VER_OK,
             true -> {
                 let current_span: |r|::ByteSpan = req_spans[span_index];
@@ -964,7 +1025,8 @@ public machine verify_provider_claims_disjoint_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_providers_loop(
@@ -976,8 +1038,9 @@ public machine verify_provider_claims_disjoint_slices(
         provider_index: u64
     ) -> u8
         requires provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
-        terminates by provider_count - provider_index {
-        transition provider_index < provider_count {
+        terminates by provider_count - provider_index
+    {
+        let outcome: u8 = match provider_index < provider_count {
             false -> VER_OK,
             true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
@@ -992,7 +1055,8 @@ public machine verify_provider_claims_disjoint_slices(
                     false -> check_providers_loop(providers, provider_count, req_spans, req_cap, text_pool, provider_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1008,14 +1072,15 @@ public machine verify_outgoing_boundary_evidence_slices(
     req_span_count: u64,
     text_pool: @[u8]
 ) -> u8 {
-    match outgoing_count > outgoing.length || provider_count > providers.length || import_count > imports.length || req_span_count > req_spans.length {
+    let outcome: u8 = match outgoing_count > outgoing.length || provider_count > providers.length || import_count > imports.length || req_span_count > req_spans.length {
         true -> VER_MALFORMED_DESCRIPTION,
         false ->
             match outgoing_count == 0u64 {
                 true -> VER_OK,
                 false -> check_loop(outgoing, outgoing_count, providers, provider_count, imports, import_count, req_spans, req_span_count, text_pool, 0u64)
             }
-    }
+    };
+    outcome
 
     machine provider_claims_span(
         req_spans: @[|r|::ByteSpan],
@@ -1027,15 +1092,17 @@ public machine verify_outgoing_boundary_evidence_slices(
         span_index: u64
     ) -> bool8
         requires span_index >= start && span_index <= end && end <= req_cap && req_cap <= req_spans.length
-        terminates by end - span_index {
-        transition span_index < end {
+        terminates by end - span_index
+    {
+        let outcome: bool8 = match span_index < end {
             false -> false,
             true ->
                 match kind_span_eq(text_pool, 0u8, req_spans[span_index], text_pool, 0u8, needle) {
                     true -> true,
                     false -> provider_claims_span(req_spans, text_pool, req_cap, start, end, needle, span_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_sealing_provider(
@@ -1049,8 +1116,9 @@ public machine verify_outgoing_boundary_evidence_slices(
         provider_index: u64
     ) -> bool8
         requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
-        terminates by provider_count - provider_index {
-        transition provider_index < provider_count {
+        terminates by provider_count - provider_index
+    {
+        let outcome: bool8 = match provider_index < provider_count {
             false -> false,
             true -> {
                 let provider: |r|::RetainedProvider = providers[provider_index];
@@ -1066,7 +1134,8 @@ public machine verify_outgoing_boundary_evidence_slices(
                     false -> find_sealing_provider(providers, req_spans, text_pool, provider_count, req_cap, digest, req_span, provider_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_import_slot(
@@ -1077,15 +1146,17 @@ public machine verify_outgoing_boundary_evidence_slices(
         import_index: u64
     ) -> bool8
         requires import_index <= import_count && import_count <= imports.length
-        terminates by import_count - import_index {
-        transition import_index < import_count {
+        terminates by import_count - import_index
+    {
+        let outcome: bool8 = match import_index < import_count {
             false -> false,
             true ->
                 match kind_span_eq(text_pool, 0u8, imports[import_index].requirement_identity, text_pool, 0u8, req_span) {
                     true -> true,
                     false -> has_import_slot(imports, text_pool, import_count, req_span, import_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_loop(
@@ -1105,8 +1176,9 @@ public machine verify_outgoing_boundary_evidence_slices(
             && provider_count <= providers.length
             && import_count <= imports.length
             && req_cap <= req_spans.length
-        terminates by outgoing_count - outgoing_index {
-        transition outgoing_index < outgoing_count {
+        terminates by outgoing_count - outgoing_index
+    {
+        let outcome: u8 = match outgoing_index < outgoing_count {
             false -> VER_OK,
             true -> {
                 let row: |r|::OutgoingAuthority = outgoing[outgoing_index];
@@ -1161,7 +1233,8 @@ public machine verify_outgoing_boundary_evidence_slices(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1190,8 +1263,9 @@ machine binary_search_u64_sorted(
     high: u64
 ) -> bool8
     requires low <= high && high <= sorted_values.length
-    terminates by high - low {
-    transition low < high {
+    terminates by high - low
+{
+    let outcome: bool8 = match low < high {
         false -> false,
         true -> {
             let mid: u64 = low + (high - low) / 2u64;
@@ -1210,7 +1284,8 @@ machine binary_search_u64_sorted(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_called_sealed_status(
@@ -1221,10 +1296,11 @@ machine find_called_sealed_status(
     seen_match: bool8
 ) -> u8
     requires expected_digest.length == 32u64 && entry_index <= called_sealed.length
-    terminates by called_sealed.length - entry_index {
+    terminates by called_sealed.length - entry_index
+{
     // Returns: 0 = not called, 1 = called and sealed consistently to expected_digest,
     // 2 = called with any mismatched digest (including conflicting duplicate rows).
-    transition entry_index < called_sealed.length {
+    let outcome: u8 = match entry_index < called_sealed.length {
         false ->
             match seen_match {
                 true -> 1u8,
@@ -1241,7 +1317,8 @@ machine find_called_sealed_status(
                 false -> find_called_sealed_status(called_sealed, requirement_id, expected_digest, entry_index + 1u64, seen_match)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine opt_package_eq(
@@ -1250,14 +1327,15 @@ machine opt_package_eq(
     has_right: u64,
     right_id: u64
 ) -> bool8 {
-    match has_left <= 1u64 && has_right <= 1u64 && has_left == has_right {
+    let outcome: bool8 = match has_left <= 1u64 && has_right <= 1u64 && has_left == has_right {
         false -> false,
         true ->
             match has_left == 0u64 {
                 true -> true,
                 false -> left_id == right_id
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1272,15 +1350,17 @@ machine ver_rows_reqs_strictly_sorted(
     count: u64
 ) -> bool8
     requires index <= count && count <= rows.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match index > 0u64 && rows[index - 1u64].requirement_id >= rows[index].requirement_id {
                 true -> false,
                 false -> ver_rows_reqs_strictly_sorted(rows, index + 1u64, count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ver_bsearch_row_req_direct(
@@ -1290,8 +1370,9 @@ machine ver_bsearch_row_req_direct(
     hi: u64
 ) -> bool8
     requires lo <= hi && hi <= rows.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1310,7 +1391,8 @@ machine ver_bsearch_row_req_direct(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ver_copy_row_reqs(
@@ -1320,14 +1402,15 @@ machine ver_copy_row_reqs(
     count: u64
 )
     requires index <= count && count <= rows.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = rows[index].requirement_id;
             ver_copy_row_reqs(rows, destination, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine ver_u64_sift_down(
@@ -1336,9 +1419,10 @@ machine ver_u64_sift_down(
     heap_size: u64
 )
     requires root_index < heap_size && heap_size <= array.length
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_size - tail_count;
@@ -1352,7 +1436,7 @@ machine ver_u64_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                 true -> {
                     let saved_root: u64 = array[root_index];
                     array[root_index] = array[largest_child];
@@ -1363,7 +1447,7 @@ machine ver_u64_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine ver_u64_heapify(
@@ -1372,15 +1456,16 @@ machine ver_u64_heapify(
     count: u64
 )
     requires remaining <= count && count <= array.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let position: u64 = remaining - 1u64;
             ver_u64_sift_down(array, position, count);
             ver_u64_heapify(array, position, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine ver_u64_drain(
@@ -1388,8 +1473,9 @@ machine ver_u64_drain(
     end: u64
 )
     requires end <= array.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: u64 = array[0u64];
@@ -1399,21 +1485,22 @@ machine ver_u64_drain(
             ver_u64_drain(array, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine ver_heapsort_u64(
     array: @mutable [u64],
     count: u64
 )
-    requires count <= array.length {
+    requires count <= array.length
+{
     match count > 1u64 {
         true -> {
             ver_u64_heapify(array, count / 2u64, count);
             ver_u64_drain(array, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine ver_claimed_subset_unbounded(
@@ -1425,8 +1512,9 @@ machine ver_claimed_subset_unbounded(
     claim_index: u64
 ) -> bool8
     requires row_count <= plan_rows.length && (rows_direct || row_count <= sorted_plan_reqs.length) && claim_index <= claimed_requirements.length
-    terminates by claimed_requirements.length - claim_index {
-    transition claim_index < claimed_requirements.length {
+    terminates by claimed_requirements.length - claim_index
+{
+    let outcome: bool8 = match claim_index < claimed_requirements.length {
         false -> true,
         true -> {
             let current: u64 = claimed_requirements[claim_index];
@@ -1443,7 +1531,8 @@ machine ver_claimed_subset_unbounded(
                 false -> ver_claimed_subset_unbounded(plan_rows, row_count, rows_direct, sorted_plan_reqs, claimed_requirements, claim_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ver_sealed_strictly_sorted(
@@ -1452,15 +1541,17 @@ machine ver_sealed_strictly_sorted(
     count: u64
 ) -> bool8
     requires index <= count && count <= rows.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match index > 0u64 && rows[index - 1u64].requirement_id >= rows[index].requirement_id {
                 true -> false,
                 false -> ver_sealed_strictly_sorted(rows, index + 1u64, count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ver_bsearch_called_sealed_status(
@@ -1471,8 +1562,9 @@ machine ver_bsearch_called_sealed_status(
     hi: u64
 ) -> u8
     requires expected_digest.length == 32u64 && lo <= hi && hi <= called_sealed.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u8 = match lo < hi {
         false -> 0u8,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1495,7 +1587,8 @@ machine ver_bsearch_called_sealed_status(
                 false -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ver_count_matching_checked_exports_summary(
@@ -1506,8 +1599,9 @@ machine ver_count_matching_checked_exports_summary(
     match_count: u64
 ) -> u64
     requires candidate_index <= checked_exports.length && match_count <= candidate_index
-    terminates by checked_exports.length - candidate_index {
-    transition candidate_index < checked_exports.length {
+    terminates by checked_exports.length - candidate_index
+{
+    let outcome: u64 = match candidate_index < checked_exports.length {
         false -> match_count,
         true -> {
             let candidate: CheckedExportCandidate = checked_exports[candidate_index];
@@ -1524,7 +1618,8 @@ machine ver_count_matching_checked_exports_summary(
             };
             ver_count_matching_checked_exports_summary(plan, row, checked_exports, candidate_index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine is_checked_export_summary(
@@ -1539,10 +1634,11 @@ public machine is_checked_export_summary(
         row.has_adapter_package,
         row.adapter_package_id
     );
-    match adapter_valid {
+    let outcome: bool8 = match adapter_valid {
         false -> false,
         true -> ver_count_matching_checked_exports_summary(plan, row, checked_exports, 0u64, 0u64) == 1u64
-    }
+    };
+    outcome
 }
 
 machine ver_verify_claimed_rows_unbounded(
@@ -1557,8 +1653,9 @@ machine ver_verify_claimed_rows_unbounded(
     row_index: u64
 ) -> u8
     requires row_count <= plan_rows.length && provider_plan_digest.length == 32u64 && row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index < row_count {
         false -> VER_OK,
         true -> {
             let row: |rp|::RetainedPlanRow = plan_rows[row_index];
@@ -1614,7 +1711,8 @@ machine ver_verify_claimed_rows_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_retained_provider_plan_closure_unbounded(
@@ -1626,8 +1724,9 @@ public machine verify_retained_provider_plan_closure_unbounded(
     checked_exports: @[CheckedExportCandidate],
     plan_req_scratch: @mutable [u64]
 ) -> u8
-    requires provider_plan_digest.length == 32u64 {
-    match plan.status == |rp|::ERR_CAPACITY {
+    requires provider_plan_digest.length == 32u64
+{
+    let outcome: u8 = match plan.status == |rp|::ERR_CAPACITY {
         true -> VER_CAPACITY_EXCEEDED,
         false ->
             match plan.status != |rp|::STATUS_OK || plan.row_count > plan_rows.length || digest32_is_zero(provider_plan_digest) || claimed_requirements.length == 0u64 {
@@ -1666,7 +1765,8 @@ public machine verify_retained_provider_plan_closure_unbounded(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_retained_provider_plan_input_unbounded(
@@ -1703,7 +1803,8 @@ public machine verify_retained_provider_plan_input_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= raw_rows.length
-        && provider_plan_digest.length == 32u64 {
+        && provider_plan_digest.length == 32u64
+{
     let plan: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
         header,
         methods,

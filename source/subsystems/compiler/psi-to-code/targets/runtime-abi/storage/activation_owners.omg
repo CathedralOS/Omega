@@ -30,7 +30,7 @@ public machine execution_owner_home_for_target(
     let ps: u64 = target.pointer_size;
     let pa: u64 = target.pointer_alignment;
     let zero_home: ExecutionOwnerHome = ExecutionOwnerHome { ty: 0u64, bytes: 0u32, alignment: 0u16 };
-    match ty != 0u64 && ps <= U32_MAX_U64 && pa <= U16_MAX_U64 {
+    let outcome: OptExecutionOwnerHome = match ty != 0u64 && ps <= U32_MAX_U64 && pa <= U16_MAX_U64 {
         false -> OptExecutionOwnerHome { some: false, value: zero_home },
         true -> {
             let bytes: u32 = ps as u32;
@@ -48,5 +48,6 @@ public machine execution_owner_home_for_target(
                 _ -> OptExecutionOwnerHome { some: false, value: zero_home }
             }
         }
-    }
+    };
+    outcome
 }

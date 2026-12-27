@@ -79,7 +79,7 @@ public machine invocation_owner_lt(
 public machine invocation_owner_to_site(
     owner: InvocationOwner
 ) -> InvocationSite {
-    transition {
+    let outcome: InvocationSite = match {
         !invocation_owner_valid(owner) -> InvocationSite { .. },
         owner.kind == OWNER_OPERATION -> InvocationSite { kind: INV_SITE_OPERATION, id: owner.id, .. },
         owner.kind == OWNER_INVOKE_NO_NORMAL -> InvocationSite { kind: INV_SITE_INVOKE_NO_NORMAL, id: owner.id, .. },
@@ -89,7 +89,8 @@ public machine invocation_owner_to_site(
                 action_ordinal: owner.action_ordinal
             },
         _ -> InvocationSite { .. }
-    }
+    };
+    outcome
 }
 
 public machine call_acknowledgement_generated(

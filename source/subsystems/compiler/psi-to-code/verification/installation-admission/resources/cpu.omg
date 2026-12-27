@@ -111,20 +111,21 @@ public machine with_generated_effects(
 public machine require_without_floating_state(
     body: BodyCpuEffects
 ) -> u32 {
-    transition (body.floating_control) {
+    let outcome: u32 = match (body.floating_control) {
         true -> CPU_ERR_FLOATING_CONTROL,
         false -> {
-            transition (body.opaque_control) {
+            match (body.opaque_control) {
                 true -> CPU_ERR_OPAQUE_CONTROL,
                 false -> {
-                    transition ((body.effects.used_states & STATE_VECTOR_REGS) != 0u32) {
+                    match ((body.effects.used_states & STATE_VECTOR_REGS) != 0u32) {
                         true -> CPU_ERR_VECTOR_STATE,
                         false -> CPU_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_mask_operation(
@@ -150,22 +151,22 @@ public machine is_call_control_effect(
 machine unit_kind_state_bit(
     kind: u8
 ) -> u32 {
-    transition (kind == UNIT_KIND_INTEGER_LANE) {
+    let outcome: u32 = match (kind == UNIT_KIND_INTEGER_LANE) {
         true -> STATE_GENERAL_REGS,
         false -> {
-            transition (kind == UNIT_KIND_VECTOR_LANE) {
+            match (kind == UNIT_KIND_VECTOR_LANE) {
                 true -> STATE_VECTOR_REGS,
                 false -> {
-                    transition (kind == UNIT_KIND_FLAGS) {
+                    match (kind == UNIT_KIND_FLAGS) {
                         true -> STATE_FLAGS,
                         false -> {
-                            transition (kind == UNIT_KIND_STACK_POINTER) {
+                            match (kind == UNIT_KIND_STACK_POINTER) {
                                 true -> STATE_STACK_POINTER,
                                 false -> {
-                                    transition (kind == UNIT_KIND_INSTRUCTION_POINTER) {
+                                    match (kind == UNIT_KIND_INSTRUCTION_POINTER) {
                                         true -> STATE_INSTRUCTION_POINTER,
                                         false -> {
-                                            transition (kind == UNIT_KIND_FLOATING_CONTROL) {
+                                            match (kind == UNIT_KIND_FLOATING_CONTROL) {
                                                 true -> STATE_CONTROL_STATE,
                                                 false -> 0u32
                                             }
@@ -178,7 +179,8 @@ machine unit_kind_state_bit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_footprint_iter(
@@ -193,8 +195,9 @@ machine finish_footprint_iter(
     floating_control: bool8
 ) -> FinishFootprintOutcome
     requires model.length == unit_written.length && model.length == unit_read.length && index <= model.length
-    terminates by model.length - index {
-    transition (index >= model.length) {
+    terminates by model.length - index
+{
+    let outcome: FinishFootprintOutcome = match (index >= model.length) {
         true ->
             FinishFootprintOutcome {
                 status: CPU_OK,
@@ -213,7 +216,7 @@ machine finish_footprint_iter(
         false -> {
             let in_w: bool8 = unit_written[index];
             let in_r: bool8 = unit_read[index];
-            transition (!in_w && !in_r) {
+            match (!in_w && !in_r) {
                 true ->
                     finish_footprint_iter(
                         model,
@@ -228,7 +231,7 @@ machine finish_footprint_iter(
                     ),
                 false -> {
                     let desc: UnitDescriptor = model[index];
-                    transition (!desc.valid || desc.kind > UNIT_KIND_ZERO) {
+                    match (!desc.valid || desc.kind > UNIT_KIND_ZERO) {
                         true ->
                             FinishFootprintOutcome {
                                 status: CPU_ERR_UNKNOWN_UNIT,
@@ -241,7 +244,7 @@ machine finish_footprint_iter(
                             },
                         false -> {
                             let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
-                            transition (desc.kind == UNIT_KIND_ZERO) {
+                            match (desc.kind == UNIT_KIND_ZERO) {
                                 true ->
                                     finish_footprint_iter(
                                         model,
@@ -272,7 +275,7 @@ machine finish_footprint_iter(
                                     let tracks_write: bool8 = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE
                                         || desc.kind == UNIT_KIND_STACK_POINTER);
                                     let missing_id: bool8 = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
-                                    transition (missing_id) {
+                                    match (missing_id) {
                                         true ->
                                             FinishFootprintOutcome {
                                                 status: CPU_ERR_NO_CALLING_PLAN_ID,
@@ -310,7 +313,8 @@ machine finish_footprint_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_cpu_footprint(
@@ -320,7 +324,8 @@ public machine finish_cpu_footprint(
     initial_used_states: u32,
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
-    requires model.length == unit_written.length && model.length == unit_read.length {
+    requires model.length == unit_written.length && model.length == unit_read.length
+{
     finish_footprint_iter(model, unit_written, unit_read, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false)
 }
 
@@ -341,8 +346,9 @@ machine finish_sorted_footprint_step(
     remaining: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by remaining {
-    match unit < model.length {
+    terminates by remaining
+{
+    let outcome: FinishFootprintOutcome = match unit < model.length {
         false ->
             FinishFootprintOutcome {
                 status: CPU_ERR_UNKNOWN_UNIT,
@@ -494,7 +500,8 @@ machine finish_sorted_footprint_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_sorted_footprint_loop(
@@ -511,8 +518,9 @@ machine finish_sorted_footprint_loop(
     remaining: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by remaining {
-    match ui < written_units.length || ri < read_units.length {
+    terminates by remaining
+{
+    let outcome: FinishFootprintOutcome = match ui < written_units.length || ri < read_units.length {
         false ->
             FinishFootprintOutcome {
                 status: CPU_OK,
@@ -641,7 +649,8 @@ machine finish_sorted_footprint_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `Footprint::finish` O(U + R) two-pointer merge over sorted deduplicated unit slices.
@@ -652,7 +661,8 @@ public machine finish_sorted_cpu_footprint(
     initial_used_states: u32,
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
-    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
+{
     let fuel: u64 = (written_units.length + read_units.length) * 2u64 + 1u64;
     finish_sorted_footprint_loop(model, written_units, read_units, 0u64, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false, fuel)
 }

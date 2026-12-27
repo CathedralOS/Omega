@@ -1,15 +1,20 @@
 machine walk(remaining: u32) -> u8 terminates by remaining {
     mutable start: u32 = remaining;
     transition remaining > 0 && start <= remaining {
-        true -> {
+        true -> walk_advance(remaining, start),
+        _ -> 42
+    }
+
+    machine walk_advance(remaining: u32, initial_start: u32) -> u8 terminates by remaining
+        requires remaining > 0 && start <= remaining {
+        mutable start: u32 = initial_start;
+
             let count: u32 = remaining - start;
             start = 0;
-            match start < remaining {
+            transition start < remaining {
                 true -> walk(remaining - count),
                 _ -> 0
             }
-        },
-        _ -> 42
-    }
+        }
 }
 machine main() -> u8 { walk(5) }

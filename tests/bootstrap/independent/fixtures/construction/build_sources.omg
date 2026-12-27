@@ -50,14 +50,19 @@ machine same_path(
         terminates by left.length - index
     {
         transition index < left.length {
-            true -> {
+            true -> scan_advance(left, right, index),
+            _ -> true
+        }
+
+        machine scan_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+            requires index < left.length {
                 transition left[index] == right[index] {
                     true -> scan(left, right, index + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 }
 
@@ -80,21 +85,32 @@ public machine relative_path_valid(
         terminates by path.length - index
     {
         transition index < path.length {
-            true -> {
+            true -> scan_advance(path, start, index),
+            _ -> component(@path[start..index])
+        }
+
+        machine scan_advance(path: @[u8], start: u64, index: u64) -> bool8
+        requires start <= index && index <= path.length
+        terminates by path.length - index
+            requires index < path.length {
                 transition path[index] {
                     0 -> false, // NUL
                     92 -> false, // Backslash
-                    47 -> {
-                        transition component(@path[start..index]) {
+                    47 -> scan_step_2(path, start, index), // Forward slash
+                    _ -> scan(path, start, index + 1)
+                }
+
+                machine scan_step_2(path: @[u8], start: u64, index: u64) -> bool8
+        requires start <= index && index <= path.length
+        terminates by path.length - index
+            requires index < path.length {
+                        let selected_branch: bool8 = component(@path[start..index]);
+                        transition selected_branch {
                             true -> scan(path, index + 1, index + 1),
                             _ -> false
                         }
-                    }, // Forward slash
-                    _ -> scan(path, start, index + 1)
-                }
-            },
-            _ -> component(@path[start..index])
-        }
+                    }
+            }
     }
 
     machine component(
@@ -172,14 +188,20 @@ machine has_product_unit(
         terminates by limit - unit
     {
         transition unit < limit {
-            true -> {
-                transition unit_word(input, unit, 0) == owner && same_path(unit_path(input, unit), path) {
+            true -> scan_advance(input, limit, owner, path, unit),
+            _ -> false
+        }
+
+        machine scan_advance(input: @|input_packet|::ConstructionInput, limit: u32, owner: u32, path: @[u8], unit: u32) -> bool8
+        requires unit <= limit
+        terminates by limit - unit
+            requires unit < limit {
+                let selected_branch: bool8 = unit_word(input, unit, 0) == owner && same_path(unit_path(input, unit), path);
+                transition selected_branch {
                     true -> true,
                     _ -> scan(input, limit, owner, path, unit + 1)
                 }
-            },
-            _ -> false
-        }
+            }
     }
 }
 
@@ -198,17 +220,23 @@ public machine product_tables_valid(
         terminates by input.package_count - pkg
     {
         transition pkg < input.package_count {
-            true -> {
+            true -> packages_advance(input, pkg),
+            _ -> true
+        }
+
+        machine packages_advance(input: @|input_packet|::ConstructionInput, pkg: u32) -> bool8
+        requires pkg <= input.package_count
+        terminates by input.package_count - pkg
+            requires pkg < input.package_count {
                 let start: u32 = package_word(input, pkg, 0);
                 let end: u32 = package_word(input, pkg, 1);
                 let role: u32 = package_word(input, pkg, 2);
-                transition start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 && (role != 1 || unique_core(input, pkg)) {
+                let selected_branch: bool8 = start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 && (role != 1 || unique_core(input, pkg));
+                transition selected_branch {
                     true -> packages(input, pkg + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 
     machine edges(
@@ -219,7 +247,14 @@ public machine product_tables_valid(
         terminates by input.edge_count - edge
     {
         transition edge < input.edge_count {
-            true -> {
+            true -> edges_advance(input, edge),
+            _ -> true
+        }
+
+        machine edges_advance(input: @|input_packet|::ConstructionInput, edge: u32) -> bool8
+        requires edge <= input.edge_count
+        terminates by input.edge_count - edge
+            requires edge < input.edge_count {
                 let req: u32 = edge_word(input, edge, 0);
                 let tgt: u32 = edge_word(input, edge, 1);
                 let start: u32 = edge_word(input, edge, 2);
@@ -228,9 +263,7 @@ public machine product_tables_valid(
                     true -> edges(input, edge + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 
     machine units(
@@ -241,19 +274,25 @@ public machine product_tables_valid(
         terminates by input.unit_count - unit
     {
         transition unit < input.unit_count {
-            true -> {
+            true -> units_advance(input, unit),
+            _ -> true
+        }
+
+        machine units_advance(input: @|input_packet|::ConstructionInput, unit: u32) -> bool8
+        requires unit <= input.unit_count
+        terminates by input.unit_count - unit
+            requires unit < input.unit_count {
                 let owner: u32 = unit_word(input, unit, 0);
                 let src_start: u32 = unit_word(input, unit, 1);
                 let src_end: u32 = unit_word(input, unit, 2);
                 let path: @[u8] = unit_path(input, unit);
-                transition owner < input.package_count && src_start <= src_end && src_end <= input.buffer_length && relative_path_valid(path)
-                        && !has_product_unit(input, unit, owner, path) {
+                let selected_branch: bool8 = owner < input.package_count && src_start <= src_end && src_end <= input.buffer_length && relative_path_valid(path)
+                        && !has_product_unit(input, unit, owner, path);
+                transition selected_branch {
                     true -> units(input, unit + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 }
 
@@ -318,14 +357,20 @@ machine has_build_file(
         terminates by limit - unit
     {
         transition unit < limit {
-            true -> {
-                transition build_source_word(input, unit, 0) == supplier && same_path(build_source_path(input, unit), path) {
+            true -> scan_advance(input, limit, supplier, path, unit),
+            _ -> false
+        }
+
+        machine scan_advance(input: @|input_packet|::ConstructionInput, limit: u32, supplier: u32, path: @[u8], unit: u32) -> bool8
+        requires unit <= limit
+        terminates by limit - unit
+            requires unit < limit {
+                let selected_branch: bool8 = build_source_word(input, unit, 0) == supplier && same_path(build_source_path(input, unit), path);
+                transition selected_branch {
                     true -> true,
                     _ -> scan(input, limit, supplier, path, unit + 1)
                 }
-            },
-            _ -> false
-        }
+            }
     }
 }
 
@@ -335,10 +380,11 @@ machine unique_core(
 ) -> bool8
     reaches |process_exit|::ProcessExit
 {
-    transition package_word(input, supplier, 2) == 1 {
+    let outcome: bool8 = match package_word(input, supplier, 2) == 1 {
         true -> scan(input, supplier, 0),
         _ -> false
-    }
+    };
+    outcome
 
     machine scan(
         input: @|input_packet|::ConstructionInput,
@@ -349,14 +395,20 @@ machine unique_core(
         terminates by input.package_count - pkg
     {
         transition pkg < input.package_count {
-            true -> {
-                transition pkg != supplier && package_word(input, pkg, 2) == 1 {
+            true -> scan_advance(input, supplier, pkg),
+            _ -> true
+        }
+
+        machine scan_advance(input: @|input_packet|::ConstructionInput, supplier: u32, pkg: u32) -> bool8
+        requires pkg <= input.package_count
+        terminates by input.package_count - pkg
+            requires pkg < input.package_count {
+                let selected_branch: bool8 = pkg != supplier && package_word(input, pkg, 2) == 1;
+                transition selected_branch {
                     true -> false,
                     _ -> scan(input, supplier, pkg + 1)
                 }
-            },
-            _ -> true
-        }
+            }
     }
 }
 
@@ -375,23 +427,29 @@ public machine build_evidence_valid(
         terminates by input.build_unit_count - unit
     {
         transition unit < input.build_unit_count {
-            true -> {
+            true -> sources_advance(input, unit),
+            _ -> true
+        }
+
+        machine sources_advance(input: @|input_packet|::ConstructionInput, unit: u32) -> bool8
+        requires unit <= input.build_unit_count
+        terminates by input.build_unit_count - unit
+            requires unit < input.build_unit_count {
                 let supplier: u32 = build_source_word(input, unit, 0);
                 let start: u32 = build_source_word(input, unit, 1);
                 let end: u32 = build_source_word(input, unit, 2);
                 let path: @[u8] = build_source_path(input, unit);
-                transition supplier < input.package_count && start <= end && end <= input.buffer_length && relative_path_valid(path) && !has_build_file(
+                let selected_branch: bool8 = supplier < input.package_count && start <= end && end <= input.buffer_length && relative_path_valid(path) && !has_build_file(
                         input,
                         unit,
                         supplier,
                         path
-                    ) {
+                    );
+                transition selected_branch {
                     true -> sources(input, unit + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 
     machine entries(
@@ -402,16 +460,22 @@ public machine build_evidence_valid(
         terminates by input.package_count - requester
     {
         transition requester < input.package_count {
-            true -> {
+            true -> entries_advance(input, requester),
+            _ -> true
+        }
+
+        machine entries_advance(input: @|input_packet|::ConstructionInput, requester: u32) -> bool8
+        requires requester <= input.package_count
+        terminates by input.package_count - requester
+            requires requester < input.package_count {
                 let owner: u32 = build_table_word(input, requester, 0, 0);
                 let unit: u32 = build_table_word(input, requester, 0, 1);
-                transition owner == requester && unit < input.build_unit_count && selected_ok(input, requester, unit) {
+                let selected_branch: bool8 = owner == requester && unit < input.build_unit_count && selected_ok(input, requester, unit);
+                transition selected_branch {
                     true -> entries(input, requester + 1),
                     _ -> false
                 }
-            },
-            _ -> true
-        }
+            }
     }
 
     machine selected_ok(
@@ -440,10 +504,10 @@ public machine check_closed_input(
 )
     reaches |process_exit|::ProcessExit
 {
-    transition product_tables_valid(input) {
+    match product_tables_valid(input) {
         true -> check_build(input),
         _ -> |input_packet|::malformed()
-    }
+    };
 
     machine check_build(
         input: @|input_packet|::ConstructionInput
@@ -457,10 +521,10 @@ public machine check_closed_input(
     machine validate_build(
         input: @|input_packet|::ConstructionInput
     ) {
-        transition build_evidence_valid(input) {
+        match build_evidence_valid(input) {
             true -> {},
             _ -> |input_packet|::malformed()
-        }
+        };
     }
 }
 

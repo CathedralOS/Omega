@@ -12,7 +12,8 @@ public trait CleanupTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -22,7 +23,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -31,7 +33,8 @@ machine assert_eq_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
@@ -39,7 +42,8 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
@@ -47,13 +51,15 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual == expected);
 }
 
 public machine test_symbolic_byte_matching_and_const_pairs()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Upper half of vector vreg 7: VecLane(7, 8..16).
     let vh: [|cl|::SymByte; 8] = [
         |cl|::SymByte { kind: |cl|::SYM_VEC_LANE, vreg: 7u32, byte_or_lane: 8u8 },
@@ -108,7 +114,8 @@ public machine test_symbolic_byte_matching_and_const_pairs()
 
 public machine test_interval_coverage_fallthrough_inversion_and_single_block_tracking()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted intervals [8, 16) + [0, 8) cover [0, 16), but not [0, 20).
     let ivs: [|cl|::ByteInterval; 2] = [
         |cl|::ByteInterval { lo: 8u64, hi: 16u64 },
@@ -139,7 +146,8 @@ public machine test_interval_coverage_fallthrough_inversion_and_single_block_tra
 
 public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_edges: [u64; 1] = [0];
     // Slot 0: bytes [0, 16) (base=0, size=16).
     // b0 -> b1:
@@ -275,7 +283,8 @@ public machine test_dead_local_stores_cfg_overwrite_and_loop_liveness()
 
 public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_edges: [u64; 1] = [0];
     // Slot 0: bytes [0, 8), Slot 1: bytes [8, 16).
     // b0 (TERM_OP_INVOKE_OR_TRAP, cannot transfer to terminator; has transfer host inst 10):
@@ -375,7 +384,8 @@ public machine test_dead_local_stores_packed_edge_reads_and_transfer_host()
 
 public machine test_csr_protected_liveness_and_skip_gate()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Skip gate triggers when protected_count == 0 or edge_count == 0.
     assert_eq_bool(|cl|::can_skip_protected_liveness(0u64, 4u64), true);
     assert_eq_bool(|cl|::can_skip_protected_liveness(3u64, 0u64), true);
@@ -408,7 +418,8 @@ public machine test_csr_protected_liveness_and_skip_gate()
 
 public machine test_sorted_known_frame_loads_cse_and_invalidation()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_entry: |cl|::KnownFrameLoadEntry = |cl|::KnownFrameLoadEntry {
         slot_id: 0u32,
         byte_offset: 0u32,
@@ -517,7 +528,8 @@ public machine test_sorted_known_frame_loads_cse_and_invalidation()
 
 public machine test_dead_store_and_protected_liveness_worklists()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The same loop first carries frame bytes, then protected registers.
     mutable graph: [|flow|::Block; 4];
     graph[0].succ_count = 1;
@@ -543,7 +555,8 @@ public machine test_dead_store_and_protected_liveness_worklists()
 
 public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_edges: [u64; 1] = [0];
     let all_ones: u64 = 18446744073709551615u64;
 
@@ -654,7 +667,8 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
 
 public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_edges: [u64; 1] = [0];
     let all_ones: u64 = 18446744073709551615u64;
 
@@ -766,14 +780,15 @@ machine assert_u64_slices_eq(
 )
     requires index <= actual.length && actual.length == expected.length
     terminates by actual.length - index
-    crashes? Trap {
+    crashes? Trap
+{
     match index >= actual.length {
         true -> {},
         false -> {
             assert_eq_u64(actual[index], expected[index]);
             assert_u64_slices_eq(actual, expected, index + 1u64)
         }
-    }
+    };
 }
 
 machine assert_work_slices_eq(
@@ -783,7 +798,8 @@ machine assert_work_slices_eq(
 )
     requires index <= actual.length && actual.length == expected.length
     terminates by actual.length - index
-    crashes? Trap {
+    crashes? Trap
+{
     match index >= actual.length {
         true -> {},
         false -> {
@@ -792,7 +808,7 @@ machine assert_work_slices_eq(
             assert_eq_u64(actual[index].units, expected[index].units);
             assert_work_slices_eq(actual, expected, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_u64_buf(
@@ -803,14 +819,15 @@ machine copy_u64_buf(
 )
     requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
     terminates by byte_length - index
-    reaches none {
+    reaches none
+{
     match index >= byte_length {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_u64_buf(source, destination, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_work_buf(
@@ -821,14 +838,15 @@ machine copy_work_buf(
 )
     requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
     terminates by byte_length - index
-    reaches none {
+    reaches none
+{
     match index >= byte_length {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_work_buf(source, destination, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine build_repeated_sources(
@@ -846,8 +864,9 @@ machine build_repeated_sources(
     requires work_len <= position * 2u64
     ensures result <= 128u64
     terminates by count - position
-    reaches none {
-    match position >= count {
+    reaches none
+{
+    let outcome: u64 = match position >= count {
         true -> work_len,
         false -> {
             let identity: u64 = 1u64 + (position * 13u64) % 37u64;
@@ -875,14 +894,16 @@ machine build_repeated_sources(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_batch_matches_single_count(
     count: u64
 )
     requires count <= 64u64
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     mutable op_pool: [u64; 64];
     mutable op_spans: [|prov|::SpanRange; 64];
@@ -989,7 +1010,7 @@ machine verify_batch_matches_single_count(
         false -> {
             crash Trap;
         }
-    }
+    };
 
     machine apply_single_transfers(
         total_count: u64,
@@ -1016,8 +1037,9 @@ machine verify_batch_matches_single_count(
         requires edges_len <= edges_cur.length && edges_cur.length == edges_tmp.length
         requires work_len <= work_cur.length && work_cur.length == work_tmp.length
         terminates by total_count - index
-        crashes? Trap {
-        match index >= total_count {
+        crashes? Trap
+    {
+        let outcome: [u64; 3] = match index >= total_count {
             true -> [ops_len, edges_len, work_len],
             false -> {
                 let single_op_span: [|prov|::SpanRange; 1] = [op_spans_ref[index]];
@@ -1069,13 +1091,15 @@ machine verify_batch_matches_single_count(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_grouped_provenance_batches_match_individual_transfers()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_batch_matches_single_count(0u64);
     verify_batch_matches_single_count(1u64);
     verify_batch_matches_single_count(7u64);
@@ -1088,7 +1112,8 @@ public machine test_grouped_provenance_batches_match_individual_transfers()
 
 public machine test_grouped_provenance_newest_ops_and_work_from_different_transfers()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_max: u64 = 18446744073709551615u64;
     // target = evidence(2, u64::MAX); sources = [evidence(2, 7), evidence(1, 3), newest(op=3, edge=3, work=[])].
     let target_ops: [u64; 1] = [2u64];
@@ -1187,7 +1212,8 @@ machine verify_duplicate_newest_claims_count(
     count: u64
 )
     requires count >= 1u64 && count <= 32u64
-    crashes? Trap {
+    crashes? Trap
+{
     let target_ops: [u64; 1] = [1u64];
     let target_edges: [u64; 1] = [1u64];
     let target_work: [|prov|::WorkSettlementEntry; 2] = [
@@ -1270,7 +1296,7 @@ machine verify_duplicate_newest_claims_count(
         false -> {
             crash Trap;
         }
-    }
+    };
 
     machine fill_older(
         limit: u64,
@@ -1284,7 +1310,8 @@ machine verify_duplicate_newest_claims_count(
         requires 40u64 <= op_p.length && 33u64 <= op_s.length
         requires 80u64 <= work_p.length && 33u64 <= work_s.length
         terminates by limit - index
-        reaches none {
+        reaches none
+    {
         match index >= limit {
             true -> {},
             false -> {
@@ -1301,13 +1328,14 @@ machine verify_duplicate_newest_claims_count(
                 work_s[index] = |prov|::SpanRange { start: width, len: 2u64 };
                 fill_older(limit, index + 1u64, op_p, op_s, work_p, work_s)
             }
-        }
+        };
     }
 }
 
 public machine test_grouped_provenance_duplicate_newest_claims_stay_visible()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_duplicate_newest_claims_count(1u64);
     verify_duplicate_newest_claims_count(32u64);
 }
@@ -1317,7 +1345,8 @@ public machine test_grouped_provenance_duplicate_newest_claims_stay_visible()
 // clobbers and cross-block flag readers, and Pass 1/2 dead-compare/fold gates.
 public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
     mutable settled: [bool8; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
@@ -1381,7 +1410,8 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
 // `has_any_obligations`, and zero-unit rejection in `work_settles_only_claimed_sites`).
 public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Zero-unit work settlement guard (positive + negative twins).
     let ops: [u64; 1] = [10u64];
     let edges: [u64; 1] = [10u64];
@@ -1518,7 +1548,8 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
     )
         requires pool.length == 24u64 && index <= 12u64
         terminates by 12u64 - index
-        reaches none {
+        reaches none
+    {
         match index >= 12u64 {
             true -> {},
             false -> {
@@ -1534,13 +1565,14 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
                 pool[12u64 + index] = |prov|::InlinedObligationEntry { machine_id: 10u64, obligation_id: index };
                 fill_large_inlined_pool(pool, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_wired_cleanup_subpackage_entrypoints()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // licm-and-slot-analysis: hoist headroom + load hoist safety (positive + fail-closed).
     let hr: |lsa_licm|::Headroom = |cl|::licm_hoist_headroom(16u64, 4u64, 16u64, 6u64);
     require_true(hr.vec_headroom == 8u64 && hr.gpr_headroom == 4u64);
@@ -1560,7 +1592,8 @@ public machine test_wired_cleanup_subpackage_entrypoints()
 
 public machine test_vreg_locality_use_counts_and_provenance()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. cleanup via facade: single-block vs multi-block vreg locality tracking.
     let s1: u64 = |cl|::record_vreg_block(|cl|::NO_BLOCK, 3u64);
     require_true(|cl|::is_vreg_local_to_block(s1, 3u64));
@@ -1590,7 +1623,8 @@ public machine test_vreg_locality_use_counts_and_provenance()
 
 public machine test_dead_local_stores_cfg_csr_unbounded()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 12 disjoint 4-byte slots, a 24-block chain,
     // and 12 instructions in block 0:
     // - Block 0 stores to all 12 slots (slots 0..11) with work_units = 1 each.
@@ -1658,14 +1692,15 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         index: u64
     )
         requires slice.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         match index < 12u64 {
             false -> {},
             true -> {
                 slice[index] = |dls|::SlotLayout { base_byte: index * 4u64, size_bytes: 4u64 };
                 init_slots(slice, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_blocks(
@@ -1674,7 +1709,8 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         index: u64
     )
         requires bs.length == 24u64 && succs.length == 23u64 && index <= 24u64
-        terminates by 24u64 - index {
+        terminates by 24u64 - index
+    {
         match index < 24u64 {
             false -> {},
             true -> {
@@ -1721,7 +1757,7 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                 };
                 init_blocks(bs, succs, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_insts(
@@ -1729,7 +1765,8 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
         index: u64
     )
         requires ins.length == 18u64 && index <= 18u64
-        terminates by 18u64 - index {
+        terminates by 18u64 - index
+    {
         match index < 18u64 {
             false -> {},
             true -> {
@@ -1778,13 +1815,14 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
                 };
                 init_insts(ins, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_backward_flow_beyond_a_block_mask()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Edges point to lower indices, requiring worklist revisits.
     mutable graph: [|flow|::Block; 65];
     mutable targets: [u64; 64];
@@ -1807,8 +1845,9 @@ public machine test_backward_flow_beyond_a_block_mask()
         index: u64
     )
         requires index <= targets.length && targets.length < graph.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        match index < targets.length {
             false -> {},
             true -> {
                 graph[index + 1].succ_start = index;
@@ -1816,7 +1855,7 @@ public machine test_backward_flow_beyond_a_block_mask()
                 targets[index] = index;
                 chain(graph, targets, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1835,7 +1874,8 @@ machine run_stores(
 
 public machine test_overlapping_blocks_leave_stores_untouched()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let slots: [|dls|::SlotLayout; 1] = [|dls|::SlotLayout { base_byte: 0, size_bytes: 8 }];
     mutable blocks: [|dls|::StoreCleanBlock; 2];
     mutable insts: [|dls|::StoreCleanInstruction; 1];
@@ -1850,7 +1890,8 @@ public machine test_overlapping_blocks_leave_stores_untouched()
 
 public machine test_dce_keeps_obligations_off_conditional_branch_with_surviving_host()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Regression (`ff2103da`): prefer non-removable, non-flag-setter host over
     // flag-setter or removable local store when a conditional-branch block drops
     // a dead instruction carrying provenance obligations.
@@ -1903,7 +1944,8 @@ public machine test_dce_keeps_obligations_off_conditional_branch_with_surviving_
 
 public machine test_dce_does_not_attach_dead_provenance_to_frame_address_instruction()
     satisfies CleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inst_ops: [u64; 1] = [101u64];
     let protected_ops: [u64; 1] = [202u64];
     let protected_returns: [u32; 1] = [55u32];

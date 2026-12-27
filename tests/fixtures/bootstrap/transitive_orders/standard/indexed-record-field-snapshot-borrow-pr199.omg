@@ -26,13 +26,14 @@ machine run_plan(p: @mutable Plan, idx: u64) -> u64
 {
     let bc: u64 = p.funcs[idx].block_count;
     let ec: u64 = p.funcs[idx].edge_count;
-    match bc > MAX_B || ec > MAX_E {
+    let outcome: u64 = match bc > MAX_B || ec > MAX_E {
         true -> 0u64,
         false -> {
             let _k: u64 = peek_fn(@p.funcs[idx]);
             rewrite_fn(@mutable p.funcs[idx], bc)
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

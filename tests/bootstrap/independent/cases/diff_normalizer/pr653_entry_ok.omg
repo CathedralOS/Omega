@@ -3,7 +3,7 @@ machine accept(first: u64, last: u64) -> u8 requires first <= last { 42u8 }
 machine chain(bounds: Range, middle: u64, bridge: u64, last: u64) -> u8
 requires bounds.start <= middle, middle <= 100u64 {
     let next: u64 = middle + 5u64;
-    match next <= bridge && bridge <= 200u64 && bridge + 4u64 <= last {
+    transition next <= bridge && bridge <= 200u64 && bridge + 4u64 <= last {
         true -> accept(bounds.start + 9u64, last),
         _ -> 7u8
     }

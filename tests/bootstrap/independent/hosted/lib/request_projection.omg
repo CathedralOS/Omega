@@ -11,7 +11,7 @@ public machine parse_source_arena_start(
     packet_bytes: @[u8]
 ) -> u64
     reaches none {
-    transition packet_bytes.length < 36u64 {
+    let outcome: u64 = match packet_bytes.length < 36u64 {
         true -> packet_bytes.length +| 1u64,
         false -> {
             let arena_size: u64 = |stage_checks|::read_u32_le_safe(packet_bytes, 32u64) as u64;
@@ -20,7 +20,8 @@ public machine parse_source_arena_start(
                 false -> packet_bytes.length - arena_size
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine count_substring_occurrences(
@@ -47,7 +48,17 @@ public machine count_substring_occurrences(
         terminates by haystack.length - cursor {
         transition cursor > haystack.length - needle.length {
             true -> total_found,
-            false -> {
+            false -> count_from_advance(haystack, needle, cursor, total_found)
+        }
+
+        machine count_from_advance(haystack: @[u8], needle: @[u8], cursor: u64, total_found: u64) -> u64
+        requires needle.length >= 1u64
+        requires haystack.length >= needle.length
+        requires cursor <= haystack.length
+        requires total_found <= cursor
+        reaches none
+        terminates by haystack.length - cursor
+            requires cursor <= haystack.length - needle.length {
                 let candidate: @[u8] = @haystack[cursor..cursor + needle.length];
                 let next_total: u64 = match |buffer_lib|::bytes_equal(candidate, needle) {
                     true -> total_found + 1u64,
@@ -55,7 +66,6 @@ public machine count_substring_occurrences(
                 };
                 count_from(haystack, needle, cursor + 1u64, next_total)
             }
-        }
     }
 }
 
@@ -72,16 +82,16 @@ public machine splice_unique_driver_hook(
     crashes? Trap
     crashes? Abort {
     let empty_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    transition count_substring_occurrences(entry_bytes, hook_target) != 1u64 {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match count_substring_occurrences(entry_bytes, hook_target) != 1u64 {
         true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
         false -> {
             let found_offset: i64 = |helpers|::find_substring_index(entry_bytes, hook_target);
-            transition found_offset < 0i64 {
+            match found_offset < 0i64 {
                 true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
                 false -> {
                     let split_offset: u64 = found_offset as u64;
                     let tail_start: u64 = split_offset +| hook_target.length;
-                    transition split_offset <= entry_bytes.length && hook_target.length <= entry_bytes.length - split_offset && tail_start <= entry_bytes.length {
+                    match split_offset <= entry_bytes.length && hook_target.length <= entry_bytes.length - split_offset && tail_start <= entry_bytes.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move empty_buffer },
                         true -> {
                             let with_library: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move empty_buffer, library_bytes);
@@ -120,7 +130,8 @@ public machine splice_unique_driver_hook(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine splice_deployment_and_stage_hook(
@@ -138,16 +149,16 @@ public machine splice_deployment_and_stage_hook(
     crashes? Trap
     crashes? Abort {
     let standalone_hook: @[u8] = "self.construct_standalone(\"\");";
-    transition count_substring_occurrences(entry_bytes, standalone_hook) != 1u64 {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match count_substring_occurrences(entry_bytes, standalone_hook) != 1u64 {
         true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         false -> {
             let call_offset: i64 = |helpers|::find_substring_index(entry_bytes, standalone_hook);
-            transition call_offset < 0i64 {
+            match call_offset < 0i64 {
                 true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
                 false -> {
                     let split_pos: u64 = call_offset as u64;
                     let after_pos: u64 = split_pos +| standalone_hook.length;
-                    transition split_pos <= entry_bytes.length && standalone_hook.length <= entry_bytes.length - split_pos && after_pos <= entry_bytes.length {
+                    match split_pos <= entry_bytes.length && standalone_hook.length <= entry_bytes.length - split_pos && after_pos <= entry_bytes.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
                         true -> {
                             let call_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -202,7 +213,8 @@ public machine splice_deployment_and_stage_hook(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine invoke_splice_on_entry(
         library_bytes: @[u8],
@@ -218,7 +230,7 @@ public machine splice_deployment_and_stage_hook(
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@embedded_entry.run);
         let entry_len: u64 = embedded_entry.length;
-        transition entry_len <= storage.length {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match entry_len <= storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move embedded_entry);
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") }
@@ -236,7 +248,8 @@ public machine splice_deployment_and_stage_hook(
                 |buffer_lib|::buffer_close(move embedded_entry);
                 move out
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -246,7 +259,7 @@ public machine verify_preparing_root_bytes(
     expected_successor: @[u8]
 ) -> bool8
     reaches none {
-    transition observation_bytes.length != 25u64 {
+    let outcome: bool8 = match observation_bytes.length != 25u64 {
         true -> false,
         false ->
             match observation_bytes[0] == 0u8 && observation_bytes[1] == 0u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
@@ -270,7 +283,8 @@ public machine verify_preparing_root_bytes(
                     successor_ok && check_single_system_registration(observation_bytes, build_source)
                 }
             }
-    }
+    };
+    outcome
 
     machine check_single_system_registration(
         observation_bytes: @[u8],
@@ -291,7 +305,7 @@ public machine verify_scoped_observer_header(
     system_index: u64
 ) -> bool8
     reaches none {
-    transition observation_bytes.length < 9u64 || package_count >(observation_bytes.length - 9u64) / 4u64 {
+    let outcome: bool8 = match observation_bytes.length < 9u64 || package_count >(observation_bytes.length - 9u64) / 4u64 {
         true -> false,
         false ->
             match observation_bytes[0] == 0u8 && observation_bytes[1] == 42u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
@@ -301,7 +315,8 @@ public machine verify_scoped_observer_header(
                     root_issued == 1u32 && check_scope_flags(observation_bytes, 0u64, package_count, system_index, 9u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine check_scope_flags(
         observation_bytes: @[u8],
@@ -316,23 +331,38 @@ public machine verify_scoped_observer_header(
         terminates by package_count - package_index {
         transition package_index == package_count {
             true -> true,
-            false -> {
+            false -> check_scope_flags_advance(observation_bytes, package_index, package_count, system_index, word_cursor)
+        }
+
+        machine check_scope_flags_advance(observation_bytes: @[u8], package_index: u64, package_count: u64, system_index: u64, word_cursor: u64) -> bool8
+        requires package_index <= package_count
+        requires word_cursor <= observation_bytes.length
+        reaches none
+        terminates by package_count - package_index
+            requires package_index != package_count {
                 transition observation_bytes.length - word_cursor < 4u64 {
                     true -> false,
-                    false -> {
+                    false -> check_scope_flags_step_2(observation_bytes, package_index, package_count, system_index, word_cursor)
+                }
+
+                machine check_scope_flags_step_2(observation_bytes: @[u8], package_index: u64, package_count: u64, system_index: u64, word_cursor: u64) -> bool8
+        requires package_index <= package_count
+        requires word_cursor <= observation_bytes.length
+        reaches none
+        terminates by package_count - package_index
+            requires package_index != package_count
+                    requires observation_bytes.length - word_cursor >= 4u64 {
                         let flag: u32 = |stage_checks|::read_u32_le_safe(observation_bytes, word_cursor);
                         let expected: u32 = match package_index == system_index {
                             true -> 1u32,
                             false -> 0u32
                         };
-                        match flag == expected {
+                        transition flag == expected {
                             false -> false,
                             true -> check_scope_flags(observation_bytes, package_index + 1u64, package_count, system_index, word_cursor + 4u64)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -342,7 +372,7 @@ public machine verify_test_group_join_header(
 ) -> bool8
     reaches none {
     let min_bytes: u64 = 5u64 +| (32u64 *| expected_request_count);
-    transition expected_request_count == 0u64 || observation_bytes.length < min_bytes || observation_bytes.length < 21u64 {
+    let outcome: bool8 = match expected_request_count == 0u64 || observation_bytes.length < min_bytes || observation_bytes.length < 21u64 {
         true -> false,
         false ->
             match observation_bytes[0] == 0u8 && observation_bytes[1] == 42u8 && observation_bytes[2] == 0u8 && observation_bytes[3] == 0u8 && observation_bytes[4] == 0u8 {
@@ -361,7 +391,8 @@ public machine verify_test_group_join_header(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_packet_projection_self_test(

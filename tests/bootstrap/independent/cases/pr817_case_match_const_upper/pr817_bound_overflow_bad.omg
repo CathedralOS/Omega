@@ -15,9 +15,10 @@ machine check_b(flag: bool8) -> Binding reaches none {
 machine f(flag: bool8, builds: @mutable BS) -> SE
     ensures result.member_count <= builds.members.length
     reaches none {
-    match check_b(flag) {
+    let outcome: SE = match check_b(flag) {
         Binding::Mismatch { offset } -> SE { status: 1u8, file_count: 0u64, member_count: 0u64, edge_count: 0u64, build_edge_count: 0u64 },
         Binding::Bound -> SE { status: 0u8, file_count: 0u64, member_count: 5u64, edge_count: 0u64, build_edge_count: 0u64 }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { 42 }

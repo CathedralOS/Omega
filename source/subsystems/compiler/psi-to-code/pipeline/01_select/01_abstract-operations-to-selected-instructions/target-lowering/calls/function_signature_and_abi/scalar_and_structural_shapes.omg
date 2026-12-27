@@ -246,14 +246,15 @@ public machine supports_internal_vector128(
 public machine is_power_of_two_u16(
     alignment: u16
 ) -> bool8
-    ensures !result || alignment > 0u16 {
+    ensures !result || alignment > 0u16
+{
     alignment > 0u16 && (alignment & (alignment - 1u16)) == 0u16
 }
 
 public machine is_valid_scalar_descriptor_tags(
     scalar_descriptor: ScalarTypeDescriptor
 ) -> bool8 {
-    match {
+    transition {
         scalar_descriptor.scalar_kind == SCALAR_KIND_BOOLEAN -> true,
         scalar_descriptor.scalar_kind == SCALAR_KIND_CALLABLE -> true,
         scalar_descriptor.scalar_kind == SCALAR_KIND_IEEE_FLOAT -> scalar_descriptor.float_format <= FLOAT_FORMAT_BINARY64,
@@ -267,7 +268,7 @@ public machine is_valid_scalar_descriptor_tags(
 public machine fixed_native_integer_shape(
     scalar_descriptor: ScalarTypeDescriptor
 ) -> ValueShapeResult {
-    match scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER && scalar_descriptor.is_closed && scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED {
+    let outcome: ValueShapeResult = match scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER && scalar_descriptor.is_closed && scalar_descriptor.integer_sign <= INTEGER_SIGN_SIGNED {
         false -> invalid_value_shape_result(),
         true ->
             match {
@@ -335,13 +336,14 @@ public machine fixed_native_integer_shape(
                     },
                 _ -> invalid_value_shape_result()
             }
-    }
+    };
+    outcome
 }
 
 public machine fixed_native_scalar_shape(
     scalar_descriptor: ScalarTypeDescriptor
 ) -> ValueShapeResult {
-    match scalar_descriptor.is_closed {
+    let outcome: ValueShapeResult = match scalar_descriptor.is_closed {
         false -> invalid_value_shape_result(),
         true ->
             match {
@@ -388,13 +390,14 @@ public machine fixed_native_scalar_shape(
                 scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER -> fixed_native_integer_shape(scalar_descriptor),
                 _ -> invalid_value_shape_result()
             }
-    }
+    };
+    outcome
 }
 
 public machine internal_scalar_value_shape(
     scalar_descriptor: ScalarTypeDescriptor
 ) -> ValueShapeResult {
-    match scalar_descriptor.is_closed {
+    let outcome: ValueShapeResult = match scalar_descriptor.is_closed {
         false -> invalid_value_shape_result(),
         true ->
             match scalar_descriptor.scalar_kind == SCALAR_KIND_INTEGER && scalar_descriptor.integer_carrier == INTEGER_CARRIER_FIXED {
@@ -463,13 +466,14 @@ public machine internal_scalar_value_shape(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine capped_power_of_two_alignment(
     byte_size: u32
 ) -> u16 {
-    match byte_size <= 1u32 {
+    let outcome: u16 = match byte_size <= 1u32 {
         true -> 1u16,
         false ->
             match byte_size <= 2u32 {
@@ -480,14 +484,15 @@ machine capped_power_of_two_alignment(
                         false -> 8u16
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_expression_shape(
     scalar_descriptor: ScalarTypeDescriptor,
     require_native_parameter: bool8
 ) -> ValueShapeResult {
-    match scalar_descriptor.is_closed {
+    let outcome: ValueShapeResult = match scalar_descriptor.is_closed {
         false -> invalid_value_shape_result(),
         true ->
             match require_native_parameter {
@@ -586,14 +591,16 @@ public machine scalar_expression_shape(
                         _ -> invalid_value_shape_result()
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine opaque_borrow_transport_shape(
     shape_kind: u8,
     access_kind: u8
 ) -> ValueShapeResult {
-    match is_valid_structural_access(access_kind) && access_kind != STRUCTURAL_ACCESS_OWNED && (shape_kind == STRUCTURAL_SHAPE_OPAQUE || shape_kind == STRUCTURAL_SHAPE_BORROWING_OPAQUE) {
+    let outcome: ValueShapeResult = match is_valid_structural_access(access_kind) && access_kind != STRUCTURAL_ACCESS_OWNED && (shape_kind == STRUCTURAL_SHAPE_OPAQUE
+            || shape_kind == STRUCTURAL_SHAPE_BORROWING_OPAQUE) {
         true -> ValueShapeResult {
                 valid: true,
                 shape: ValueShape {
@@ -603,7 +610,8 @@ public machine opaque_borrow_transport_shape(
                 }
             },
         false -> invalid_value_shape_result()
-    }
+    };
+    outcome
 }
 
 public machine internal_owned_value_shape(
@@ -616,7 +624,7 @@ public machine internal_owned_value_shape(
         true -> !disable_x86_64_internal_vector128,
         false -> supports_internal_vector128(calling_policy)
     };
-    match is_vector128 && policy_allows && referent_shape.byte_size == 16u32 {
+    transition is_vector128 && policy_allows && referent_shape.byte_size == 16u32 {
         true -> ValueShape {
                 value_class: VALUE_CLASS_VECTOR128,
                 byte_size: 16u32,
@@ -647,8 +655,9 @@ machine find_catalog_entry_loop(
     search_index: u64
 ) -> CatalogLookupResult
     requires search_index <= catalog_count && catalog_count <= type_catalog.length
-    terminates by catalog_count - search_index {
-    match search_index == catalog_count {
+    terminates by catalog_count - search_index
+{
+    let outcome: CatalogLookupResult = match search_index == catalog_count {
         true -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
         false -> {
             let candidate: StructuralTypeLayoutEntry = type_catalog[search_index];
@@ -657,7 +666,8 @@ machine find_catalog_entry_loop(
                 false -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, search_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_structural_catalog_entry(
@@ -666,13 +676,14 @@ public machine lookup_structural_catalog_entry(
     structural_type: u32
 ) -> CatalogLookupResult {
     let slot: u64 = structural_type as u64;
-    transition {
+    let outcome: CatalogLookupResult = match {
         catalog_count > type_catalog.length -> CatalogLookupResult { found: false, entry: empty_catalog_entry() },
         slot > 0u64 && slot <= catalog_count && type_catalog[slot - 1u64].structural_type == structural_type ->
             CatalogLookupResult { found: true, entry: type_catalog[slot - 1u64] },
         slot < catalog_count && type_catalog[slot].structural_type == structural_type -> CatalogLookupResult { found: true, entry: type_catalog[slot] },
         _ -> find_catalog_entry_loop(type_catalog, catalog_count, structural_type, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine formal_storage_shape(
@@ -681,7 +692,7 @@ public machine formal_storage_shape(
     structural_type: u32,
     access_kind: u8
 ) -> DerivedSignatureResult {
-    match is_valid_structural_access(access_kind) {
+    let outcome: DerivedSignatureResult = match is_valid_structural_access(access_kind) {
         false ->
             DerivedSignatureResult {
                 status: SIGNATURE_STATUS_INVALID_ACCESS,
@@ -810,7 +821,8 @@ public machine formal_storage_shape(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine structural_parameter_shape(
@@ -819,7 +831,7 @@ public machine structural_parameter_shape(
     referent_shape: ValueShape,
     access_kind: u8
 ) -> ValueShapeResult {
-    match parameter_lane <= PARAMETER_LANE_FOREIGN && is_valid_structural_access(access_kind) && is_valid_structural_shape_kind(entry.shape_kind) {
+    let outcome: ValueShapeResult = match parameter_lane <= PARAMETER_LANE_FOREIGN && is_valid_structural_access(access_kind) && is_valid_structural_shape_kind(entry.shape_kind) {
         false -> invalid_value_shape_result(),
         true -> {
             let opaque_transport: ValueShapeResult = opaque_borrow_transport_shape(entry.shape_kind, access_kind);
@@ -852,7 +864,8 @@ public machine structural_parameter_shape(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_scalar_shapes_loop(
@@ -862,14 +875,15 @@ machine copy_scalar_shapes_loop(
     output_shapes: @mutable [ValueShape]
 )
     requires copy_index <= scalar_count && scalar_count <= scalar_shapes.length && scalar_count <= output_shapes.length
-    terminates by scalar_count - copy_index {
+    terminates by scalar_count - copy_index
+{
     match copy_index == scalar_count {
         true -> {},
         false -> {
             output_shapes[copy_index] = scalar_shapes[copy_index];
             copy_scalar_shapes_loop(scalar_shapes, scalar_count, copy_index + 1u64, output_shapes)
         }
-    }
+    };
 }
 
 machine derive_formals_loop(
@@ -887,8 +901,9 @@ machine derive_formals_loop(
 ) -> DerivedSignatureResult
     requires formal_index <= formal_count && formal_count <= formals.length
     requires scalar_count <= output_shapes.length && formal_count <= output_shapes.length - scalar_count
-    terminates by formal_count - formal_index {
-    match formal_index == formal_count {
+    terminates by formal_count - formal_index
+{
+    let outcome: DerivedSignatureResult = match formal_index == formal_count {
         true ->
             DerivedSignatureResult {
                 status: SIGNATURE_STATUS_SUCCESS,
@@ -965,7 +980,8 @@ machine derive_formals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_structural_call_signature(
@@ -981,7 +997,7 @@ public machine derive_structural_call_signature(
     disable_x86_64_internal_vector128: bool8,
     output_shapes: @mutable [ValueShape]
 ) -> DerivedSignatureResult {
-    match is_valid_calling_policy(calling_policy) {
+    let outcome: DerivedSignatureResult = match is_valid_calling_policy(calling_policy) {
         false ->
             DerivedSignatureResult {
                 status: SIGNATURE_STATUS_INVALID_POLICY,
@@ -1020,7 +1036,8 @@ public machine derive_structural_call_signature(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_plan_shapes_loop(
@@ -1030,15 +1047,17 @@ machine compare_plan_shapes_loop(
     parameter_index: u64
 ) -> bool8
     requires parameter_index <= parameter_count && parameter_count <= signature_shapes.length && parameter_count <= plan_parameter_shapes.length
-    terminates by parameter_count - parameter_index {
-    match parameter_index == parameter_count {
+    terminates by parameter_count - parameter_index
+{
+    let outcome: bool8 = match parameter_index == parameter_count {
         true -> true,
         false ->
             match value_shapes_equal(signature_shapes[parameter_index], plan_parameter_shapes[parameter_index]) {
                 false -> false,
                 true -> compare_plan_shapes_loop(signature_shapes, plan_parameter_shapes, parameter_count, parameter_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine bind_scalar_call_plan(
@@ -1054,7 +1073,7 @@ public machine bind_scalar_call_plan(
     plan_result_shape: ValueShape,
     target_calling_policy: u8
 ) -> bool8 {
-    match is_valid_calling_policy(target_calling_policy) && plan_calling_policy == target_calling_policy && total_parameter_count == scalar_parameter_count
+    let outcome: bool8 = match is_valid_calling_policy(target_calling_policy) && plan_calling_policy == target_calling_policy && total_parameter_count == scalar_parameter_count
             && plan_parameter_count == total_parameter_count && total_parameter_count <= signature_shapes.length && plan_parameter_count <= plan_parameter_shapes.length {
         false -> false,
         true ->
@@ -1062,7 +1081,8 @@ public machine bind_scalar_call_plan(
                 false -> false,
                 true -> compare_plan_shapes_loop(signature_shapes, plan_parameter_shapes, total_parameter_count, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine permits_extended_arguments(
@@ -1091,8 +1111,9 @@ machine lookup_borrowed_layout_loop(
     search_index: u64
 ) -> BorrowedLayoutLookupResult
     requires search_index <= layout_count && layout_count <= layouts.length
-    terminates by layout_count - search_index {
-    match search_index == layout_count {
+    terminates by layout_count - search_index
+{
+    let outcome: BorrowedLayoutLookupResult = match search_index == layout_count {
         true -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
         false -> {
             let candidate: BorrowedStorageLayoutEntry = layouts[search_index];
@@ -1101,7 +1122,8 @@ machine lookup_borrowed_layout_loop(
                 false -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, search_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_borrowed_storage_layout(
@@ -1110,19 +1132,20 @@ public machine lookup_borrowed_storage_layout(
     structural_type: u32
 ) -> BorrowedLayoutLookupResult {
     let slot: u64 = structural_type as u64;
-    transition {
+    let outcome: BorrowedLayoutLookupResult = match {
         layout_count > layouts.length -> BorrowedLayoutLookupResult { found: false, layout: empty_borrowed_layout() },
         slot > 0u64 && slot <= layout_count && layouts[slot - 1u64].structural_type == structural_type ->
             BorrowedLayoutLookupResult { found: true, layout: layouts[slot - 1u64] },
         slot < layout_count && layouts[slot].structural_type == structural_type -> BorrowedLayoutLookupResult { found: true, layout: layouts[slot] },
         _ -> lookup_borrowed_layout_loop(layouts, layout_count, structural_type, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine map_terminal_layout_error_to_geometry_error(
     terminal_error: u8
 ) -> u8 {
-    match {
+    transition {
         terminal_error == TERMINAL_LAYOUT_SUCCESS -> STORAGE_GEOMETRY_SUCCESS,
         terminal_error == TERMINAL_LAYOUT_UNKNOWN_TYPE -> STORAGE_GEOMETRY_MISSING_TYPE,
         terminal_error == TERMINAL_LAYOUT_RECURSIVE_TYPE -> STORAGE_GEOMETRY_RECURSIVE_TYPE,
@@ -1146,8 +1169,9 @@ machine validate_subtree_path_loop(
     segment_index: u64
 ) -> bool8
     requires segment_index <= segment_count && segment_count <= segment_kinds.length
-    terminates by segment_count - segment_index {
-    match segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: bool8 = match segment_index == segment_count {
         true -> true,
         false -> {
             let segment_kind: u8 = segment_kinds[segment_index];
@@ -1158,14 +1182,15 @@ machine validate_subtree_path_loop(
                 true -> validate_subtree_path_loop(segment_kinds, segment_count, segment_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_runtime_subtree_path(
     segment_kinds: @[u8],
     segment_count: u64
 ) -> bool8 {
-    match segment_count <= segment_kinds.length {
+    transition segment_count <= segment_kinds.length {
         false -> false,
         true -> validate_subtree_path_loop(segment_kinds, segment_count, 0u64)
     }
@@ -1178,8 +1203,8 @@ public machine storage_reference_compatibility_check(
     has_stored_scalar: bool8,
     is_byte_window: bool8
 ) -> bool8 {
-    match source_region.source_layout_available && target_region.target_layout_available && !target_region.target_contains_invalid_carrier && is_power_of_two_u16(source_region.source_alignment)
-            && is_power_of_two_u16(target_region.target_alignment) {
+    let outcome: bool8 = match source_region.source_layout_available && target_region.target_layout_available && !target_region.target_contains_invalid_carrier
+            && is_power_of_two_u16(source_region.source_alignment) && is_power_of_two_u16(target_region.target_alignment) {
         false -> false,
         true -> {
             let scalar_allowed: bool8 = !has_stored_scalar || (!is_byte_window && !window_slice.has_fixed_range);
@@ -1212,5 +1237,6 @@ public machine storage_reference_compatibility_check(
                     }
             }
         }
-    }
+    };
+    outcome
 }

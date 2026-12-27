@@ -25,7 +25,7 @@ machine hoist_cand_lt(
     left: HoistCandidate,
     right: HoistCandidate
 ) -> bool8 {
-    match left.has_mat_pair != right.has_mat_pair {
+    let outcome: bool8 = match left.has_mat_pair != right.has_mat_pair {
         true -> left.has_mat_pair,
         _ -> {
             match left.use_count != right.use_count {
@@ -38,7 +38,8 @@ machine hoist_cand_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_hoist(
@@ -47,9 +48,10 @@ machine sift_down_hoist(
     heap_size: u64
 )
     requires heap_size <= candidates.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -64,7 +66,7 @@ machine sift_down_hoist(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && hoist_cand_lt(candidates[root_index], candidates[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && hoist_cand_lt(candidates[root_index], candidates[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: HoistCandidate = candidates[root_index];
@@ -74,7 +76,7 @@ machine sift_down_hoist(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_hoist_heap(
@@ -83,7 +85,8 @@ machine build_hoist_heap(
     candidate_count: u64
 )
     requires candidate_count <= candidates.length && remaining_roots <= candidate_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -91,7 +94,7 @@ machine build_hoist_heap(
             sift_down_hoist(candidates, root_index, candidate_count);
             build_hoist_heap(candidates, root_index, candidate_count)
         }
-    }
+    };
 }
 
 machine drain_hoist_heap(
@@ -99,7 +102,8 @@ machine drain_hoist_heap(
     heap_size: u64
 )
     requires heap_size <= candidates.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -110,21 +114,22 @@ machine drain_hoist_heap(
             sift_down_hoist(candidates, 0u64, last_index);
             drain_hoist_heap(candidates, last_index)
         }
-    }
+    };
 }
 
 machine sort_hoist_heapsort(
     candidates: @mutable [HoistCandidate],
     candidate_count: u64
 )
-    requires candidate_count <= candidates.length {
+    requires candidate_count <= candidates.length
+{
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
             build_hoist_heap(candidates, candidate_count / 2u64, candidate_count);
             drain_hoist_heap(candidates, candidate_count)
         }
-    }
+    };
 }
 
 machine same_hoist_key(
@@ -141,8 +146,9 @@ machine hoisted_key_exists(
     scan: u64
 ) -> bool8
     requires hoisted_len <= hoisted.length && scan <= hoisted_len
-    terminates by hoisted_len - scan {
-    transition scan < hoisted_len {
+    terminates by hoisted_len - scan
+{
+    let outcome: bool8 = match scan < hoisted_len {
         true -> {
             match same_hoist_key(hoisted[scan], cand) {
                 true -> true,
@@ -150,7 +156,8 @@ machine hoisted_key_exists(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine select_hoist_loop(
@@ -163,8 +170,9 @@ machine select_hoist_loop(
     actions: u64
 ) -> HoistSelectionResult
     requires byte_length <= cands.length && index <= byte_length && distinct <= hoisted.length && actions <= index
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: HoistSelectionResult = match index < byte_length {
         true -> {
             let cand: HoistCandidate = cands[index];
             match hoisted_key_exists(hoisted, distinct, cand, 0u64) {
@@ -181,7 +189,8 @@ machine select_hoist_loop(
             }
         },
         _ -> HoistSelectionResult { hoisted_distinct: distinct, total_actions: actions }
-    }
+    };
+    outcome
 }
 
 // Sort candidates by hoist priority and select up to `budget` distinct float
@@ -192,14 +201,16 @@ public machine select_float_hoist_candidates(
     budget: u64,
     hoisted_out: @mutable [HoistCandidate]
 ) -> HoistSelectionResult
-    requires byte_length <= cands.length {
-    match byte_length > 1u64 {
+    requires byte_length <= cands.length
+{
+    let outcome: HoistSelectionResult = match byte_length > 1u64 {
         true -> {
             sort_hoist_heapsort(cands, byte_length);
             select_hoist_loop(cands, byte_length, budget, hoisted_out, 0u64, 0u64, 0u64)
         },
         _ -> select_hoist_loop(cands, byte_length, budget, hoisted_out, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -229,7 +240,7 @@ machine vreg_use_count(
     vreg: u32
 ) -> u32 {
     let index: u64 = vreg as u64;
-    match index < use_counts.length {
+    transition index < use_counts.length {
         true -> use_counts[index],
         _ -> 2u32
     }
@@ -241,8 +252,9 @@ machine settlement_at_or_after(
     index: u64
 ) -> bool8
     requires index <= settlement_indices.length
-    terminates by settlement_indices.length - index {
-    transition index < settlement_indices.length {
+    terminates by settlement_indices.length - index
+{
+    let outcome: bool8 = match index < settlement_indices.length {
         true -> {
             match settlement_indices[index] >= call_idx {
                 true -> true,
@@ -250,7 +262,8 @@ machine settlement_at_or_after(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine walk_scalar_copies_back(
@@ -260,8 +273,9 @@ machine walk_scalar_copies_back(
     cur_reg: u32
 ) -> TailCallMatch
     requires cursor <= insts.length
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    let outcome: TailCallMatch = match cursor > 0u64 {
         true -> {
             let prev_idx: u64 = cursor - 1u64;
             let prev: TailInstRow = insts[prev_idx];
@@ -281,7 +295,8 @@ machine walk_scalar_copies_back(
             }
         },
         _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: true }
-    }
+    };
+    outcome
 }
 
 // Mirrors tail_call.rs candidate discovery for ReturnUnit and ReturnScalar
@@ -295,7 +310,7 @@ public machine find_tail_call_candidate(
     ret_vreg: u32,
     ret_has_mem_access: bool8
 ) -> TailCallMatch {
-    match ret_has_mem_access || insts.length == 0u64 {
+    let outcome: TailCallMatch = match ret_has_mem_access || insts.length == 0u64 {
         true -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar },
         _ -> {
             let cand: TailCallMatch = match ret_is_scalar {
@@ -313,7 +328,8 @@ public machine find_tail_call_candidate(
                 _ -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors tail_call.rs function-level promotion gate before per-block
@@ -334,7 +350,7 @@ machine saturating_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left > right {
+    transition left > right {
         true -> left - right,
         _ -> 0u64
     }
@@ -344,7 +360,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left < right {
+    transition left < right {
         true -> left,
         _ -> right
     }
@@ -358,7 +374,7 @@ public machine compute_float_hoist_budget(
     peak_live_fp_register_count: u64,
     peak_live_across_call_count: u64
 ) -> u64 {
-    match loop_has_machine_call {
+    let outcome: u64 = match loop_has_machine_call {
         true -> {
             let available_callee_saved: u64 = saturating_sub_u64(callee_saved_fp_register_count, 1u64);
             let remaining_headroom: u64 = saturating_sub_u64(available_callee_saved, peak_live_across_call_count);
@@ -373,5 +389,6 @@ public machine compute_float_hoist_budget(
             let remaining_headroom: u64 = saturating_sub_u64(available_fp_registers, peak_live_fp_register_count);
             min_u64(remaining_headroom, 4u64)
         }
-    }
+    };
+    outcome
 }

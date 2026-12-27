@@ -127,7 +127,7 @@ machine step_load_demand(
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult {
     let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
-    match !input.x86 && input.widening {
+    let outcome: UnrollDemandResult = match !input.x86 && input.widening {
         false ->
             UnrollDemandResult {
                 valid: true,
@@ -186,7 +186,8 @@ machine step_load_demand(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine step_widening_demand(
@@ -195,7 +196,7 @@ machine step_widening_demand(
     node: UnrollDagNode,
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult {
-    match !input.widening {
+    let outcome: UnrollDemandResult = match !input.widening {
         true -> fail_demand(),
         false -> {
             let is_ext: bool8 = node.widen_kind == |x86|::X86_WIDEN_EXTEND;
@@ -248,7 +249,8 @@ machine step_widening_demand(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_binary_demand(
@@ -264,7 +266,7 @@ machine step_binary_demand(
     let is_mul32: bool8 = op == |avmod|::VEC_BINOP_MUL_I32X4;
     let is_diff: bool8 = op == |x86|::X86_BINOP_DIFFERENCE;
     let wide: bool8 = input.width != |sl|::VEC_WIDTH_128;
-    match is_mul32 && input.x86 && !wide && !profile.has_sse_mul_i32 {
+    let outcome: UnrollDemandResult = match is_mul32 && input.x86 && !wide && !profile.has_sse_mul_i32 {
         true -> fail_demand(),
         false -> {
             let base_q4: u32 = match is_mul16 {
@@ -312,7 +314,8 @@ machine step_binary_demand(
                 demand: add_node_cost(demand, total_ops, total_q4)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_demand_node(
@@ -321,7 +324,7 @@ machine step_demand_node(
     node: UnrollDagNode,
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult {
-    match node.kind == |avmod|::DAG_NODE_LOAD {
+    let outcome: UnrollDemandResult = match node.kind == |avmod|::DAG_NODE_LOAD {
         true -> step_load_demand(input, node, demand),
         false ->
             match node.kind == |avmod|::DAG_NODE_WIDENING {
@@ -361,7 +364,8 @@ machine step_demand_node(
                         false -> step_demand_compute(profile, input, node, demand)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine step_demand_compute(
@@ -370,7 +374,7 @@ machine step_demand_compute(
     node: UnrollDagNode,
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult {
-    match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
+    let outcome: UnrollDemandResult = match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
         true ->
             match input.x86 {
                 false -> fail_demand(),
@@ -397,7 +401,8 @@ machine step_demand_compute(
                         false -> fail_demand()
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_demand(
@@ -409,8 +414,9 @@ machine scan_demand(
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult
     requires dag_len <= dag.length && index <= dag_len
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    let outcome: UnrollDemandResult = match index < dag_len {
         false -> UnrollDemandResult { valid: true, demand: demand },
         true -> {
             let step: UnrollDemandResult = step_demand_node(profile, input, dag[index], demand);
@@ -419,7 +425,8 @@ machine scan_demand(
                 true -> scan_demand(profile, input, dag, dag_len, index + 1u64, step.demand)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine kill_if_last(
@@ -430,15 +437,17 @@ machine kill_if_last(
     position: u64,
     live: u16
 ) -> u16
-    requires dag_len <= dag.length && dag_len <= last_use.length {
-    match slot < dag_len {
+    requires dag_len <= dag.length && dag_len <= last_use.length
+{
+    let outcome: u16 = match slot < dag_len {
         false -> live,
         true ->
             match last_use[slot] == position && dag[slot].kind != |avmod|::DAG_NODE_BROADCAST && live > 0u16 {
                 true -> live - 1u16,
                 false -> live
             }
-    }
+    };
+    outcome
 }
 
 machine node_killed_count(
@@ -449,8 +458,9 @@ machine node_killed_count(
     position: u64,
     live: u16
 ) -> u16
-    requires dag_len <= dag.length && dag_len <= last_use.length {
-    match node.kind == |avmod|::DAG_NODE_BINARY {
+    requires dag_len <= dag.length && dag_len <= last_use.length
+{
+    let outcome: u16 = match node.kind == |avmod|::DAG_NODE_BINARY {
         true -> {
             let l1: u16 = kill_if_last(dag, last_use, dag_len, node.lhs, position, live);
             match node.lhs != node.rhs {
@@ -491,7 +501,8 @@ machine node_killed_count(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_peak_vectors(
@@ -503,8 +514,9 @@ machine scan_peak_vectors(
     peak: u16
 ) -> u16
     requires dag_len <= dag.length && dag_len <= last_use.length && index <= dag_len
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    let outcome: u16 = match index < dag_len {
         false -> peak,
         true -> {
             let node: UnrollDagNode = dag[index];
@@ -524,7 +536,8 @@ machine scan_peak_vectors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unroll_demand_for_loop(
@@ -534,11 +547,12 @@ public machine unroll_demand_for_loop(
     last_use: @[u64],
     dag_len: u64
 ) -> UnrollDemandResult
-    requires dag_len <= dag.length && dag_len <= last_use.length {
+    requires dag_len <= dag.length && dag_len <= last_use.length
+{
     let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
     let domain_ok: bool8 = input.domain.kind == |avmod|::DOMAIN_FLOAT32 || (input.domain.kind == |avmod|::DOMAIN_INT && (elem_bytes == 1u8 || elem_bytes == 2u8
         || elem_bytes == 4u8));
-    match !domain_ok || input.base_entry_count > 65530u64 {
+    let outcome: UnrollDemandResult = match !domain_ok || input.base_entry_count > 65530u64 {
         true -> fail_demand(),
         false -> {
             let extra_gprs: u16 = 2u16 + match input.limit_is_register {
@@ -572,7 +586,8 @@ public machine unroll_demand_for_loop(
                 false -> finalize_demand(profile, input, dag, last_use, dag_len, scanned.demand)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_demand(
@@ -583,7 +598,8 @@ machine finalize_demand(
     dag_len: u64,
     demand: |avu|::UnrollDemand
 ) -> UnrollDemandResult
-    requires dag_len <= dag.length && dag_len <= last_use.length {
+    requires dag_len <= dag.length && dag_len <= last_use.length
+{
     let red_ok: bool8 = !is_pair_accum(input) || profile.has_recurrent_pairwise_add;
     let red_cost: |sc|::OpCost = match is_pair_accum(input) {
         true -> profile.recurrent_pairwise_add,
@@ -611,7 +627,7 @@ machine finalize_demand(
         true -> (loads_plus_one - input.base_entry_count) as u32,
         false -> 0u32
     };
-    match !red_ok || !reuse_ok || arith_after_red == 0u32 || demand.loads == 0u32 {
+    let outcome: UnrollDemandResult = match !red_ok || !reuse_ok || arith_after_red == 0u32 || demand.loads == 0u32 {
         true -> fail_demand(),
         false -> {
             let peak: u16 = scan_peak_vectors(dag, last_use, dag_len, 0u64, 0u16, 0u16);
@@ -636,7 +652,8 @@ machine finalize_demand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unroll_select_group_layout(
@@ -648,9 +665,10 @@ public machine unroll_select_group_layout(
     max_vectors: u64,
     pairs: bool8
 ) -> |avu|::UnrollLayout
-    requires dag_len <= dag.length && dag_len <= last_use.length {
+    requires dag_len <= dag.length && dag_len <= last_use.length
+{
     let dem: UnrollDemandResult = unroll_demand_for_loop(profile, input, dag, last_use, dag_len);
-    match dem.valid {
+    transition dem.valid {
         false -> |avu|::UnrollLayout { vectors: 1u32, paired: false },
         true -> |avu|::unroll_select_layout(profile, @dem.demand, max_vectors, pairs)
     }
@@ -671,7 +689,7 @@ public machine unroll_finish_map_plan(
         header_source_block: 0u32
     };
     let check_matches_len: bool8 = (input.check_block_id as u64) == input.current_block_count;
-    match !input.has_register_limit || !check_matches_len || input.check_block_id >= 4294967295u32 {
+    let outcome: MapFinishPlan = match !input.has_register_limit || !check_matches_len || input.check_block_id >= 4294967295u32 {
         true -> invalid,
         false -> {
             let plus_one: u32 = input.check_block_id + 1u32;
@@ -690,5 +708,6 @@ public machine unroll_finish_map_plan(
                 header_source_block: input.header_source_block
             }
         }
-    }
+    };
+    outcome
 }

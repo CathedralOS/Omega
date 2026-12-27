@@ -36,7 +36,7 @@ public machine capture(
     subject.root = n;
     subject.core = n;
     subject.files = 0u64;
-    transition n > 0u64 && n <= |alpha|::OCREQ_MAX_PACKAGES && reverse.length == n * 4u64 && reverse.length <= mapping.length && hosted.strings_arena.length <= raw.length
+    let outcome: |buf|::BufferOpenOutcome = match n > 0u64 && n <= |alpha|::OCREQ_MAX_PACKAGES && reverse.length == n * 4u64 && reverse.length <= mapping.length && hosted.strings_arena.length <= raw.length
             && initialize(@mutable subject, hosted, mapping, n, 0u64) {
         false -> |buf|::BufferOpenOutcome::Failed,
         true ->
@@ -80,7 +80,8 @@ public machine capture(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -94,7 +95,7 @@ machine finish(
     crashes? Trap
     crashes? Abort {
     let core: u64 = subject.core;
-    transition core < 2048u64 {
+    let outcome: |buf|::BufferOpenOutcome = match core < 2048u64 {
         false -> |buf|::BufferOpenOutcome::Failed,
         true -> {
             // Keep the core digest on every owner, but only emit a core
@@ -119,7 +120,8 @@ machine finish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine involves_core(
@@ -130,17 +132,20 @@ machine involves_core(
     terminates?
     reaches none {
     let rows: @[u8] = |pages|::as_slice::<u8>(@edges.run);
-    transition offset < edges.length && edges.length <= rows.length && edges.length - offset >= 16u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
-            && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64 {
+    let valid: bool8 = offset < edges.length && edges.length <= rows.length && edges.length - offset >= 16u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
+            && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64;
+    let involves: bool8 = match valid {
         false -> false,
         true -> {
             let owner: u64 = |buf|::read_u32_le(rows, offset) as u64;
             let target: u64 = |buf|::read_u32_le(rows, offset +| 4u64) as u64;
-            match (owner < 2048u64 && subject.selected[owner] && (owner == subject.core || target == subject.core)) {
-                true -> true,
-                false -> involves_core(subject, edges, offset +| 16u64)
-            }
+            owner < 2048u64 && subject.selected[owner] && (owner == subject.core || target == subject.core)
         }
+    };
+    transition {
+        !valid -> false,
+        involves -> true,
+        _ -> involves_core(subject, edges, offset +| 16u64)
     }
 }
 
@@ -154,12 +159,12 @@ machine initialize(
     terminates?
     reaches none {
     let rows: @[u8] = |pages|::as_slice::<u8>(@hosted.package_rows.run);
-    transition index >= n {
+    let valid: bool8 = match index >= n {
         true -> subject.core < n && subject.root < n,
         false -> {
             let offset: u64 = index *| |graph|::GRAPH_PKG_ROW_BYTES;
             let slot: u64 = index *| 4u64;
-            transition index < 2048u64 && mapping.length >= 4u64 && slot <= mapping.length - 4u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
+            match index < 2048u64 && mapping.length >= 4u64 && slot <= mapping.length - 4u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
                     && offset +| 4u64 <= rows.length - 4u64 && offset +| 8u64 <= rows.length - 4u64 && offset +| 12u64 <= rows.length - 4u64 && offset +| 16u64 <= rows.length - 4u64 {
                 false -> false,
                 true -> {
@@ -185,13 +190,15 @@ machine initialize(
                             first
                         }
                     };
-                    match unique && role <= 3u32 {
-                        false -> false,
-                        true -> initialize(subject, hosted, mapping, n, index + 1u64)
-                    }
+                    unique && role <= 3u32
                 }
             }
         }
+    };
+    transition {
+        index >= n -> valid,
+        valid -> initialize(subject, hosted, mapping, n, index + 1u64),
+        _ -> false
     }
 }
 
@@ -214,23 +221,61 @@ machine capture_packages(
     crashes? Abort {
     transition index >= n {
         true ->
-            match used <= 65536u64 && |snapshot|::sha256_bytes32(@identities[0..used], @mutable subject.workspace) && |snapshot|::compute_tree_identity(
+            blocks? capture_packages_finish(subject, library, identities, used, index, n, move store),
+        false ->
+            blocks? capture_packages_advance(subject, root, names, imports, library, identities, used, index, n, move store)
+    }
+
+    machine capture_packages_finish(subject: @mutable |model|::Subject, library: @|snapshot|::LibraryTree, identities: @mutable [u8; 65536], used: u64, index: u64, n: u64, store: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+        requires index >= n { let outcome: |buf|::BufferGrowOutcome = match used <= 65536u64 && |snapshot|::sha256_bytes32(@identities[0..used], @mutable subject.workspace) && |snapshot|::compute_tree_identity(
                     library,
                     @mutable subject.library
                 ) {
                 true -> |buf|::BufferGrowOutcome::Ok { buffer: move store },
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move store }
-            },
-        false ->
-            match index < 2048u64 {
+            };
+        outcome }
+
+    machine capture_packages_advance(subject: @mutable |model|::Subject, root: @[u8], names: @[u8], imports: @[u8], library: @|snapshot|::LibraryTree, identities: @mutable [u8; 65536], used: u64, index: u64, n: u64, store: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+        requires index < n { transition index < 2048u64 {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move store },
-                true -> {
+                true -> blocks? capture_packages_step_2(subject, root, names, imports, library, identities, used, index, n, move store)
+            }
+
+        machine capture_packages_step_2(subject: @mutable |model|::Subject, root: @[u8], names: @[u8], imports: @[u8], library: @|snapshot|::LibraryTree, identities: @mutable [u8; 65536], used: u64, index: u64, n: u64, store: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+        requires index < n
+            requires index < 2048u64 {
                     let selected: bool8 = subject.selected[index];
                     let workspace: bool8 = selected && subject.packages[index].role < 2u32;
                     let result: |buf|::BufferGrowOutcome = blocks? capture_one(subject, root, names, imports, library, identities, used, index, move store);
-                    match result {
+                    transition result {
                         |buf|::BufferGrowOutcome::Failed { buffer as partial } -> |buf|::BufferGrowOutcome::Failed { buffer: move partial },
-                        |buf|::BufferGrowOutcome::Ok { buffer as next } -> {
+                        |buf|::BufferGrowOutcome::Ok { buffer as next } -> blocks? capture_packages_step_3(subject, root, names, imports, library, identities, used, index, n, move next, workspace)
+                    }
+
+                    machine capture_packages_step_3(subject: @mutable |model|::Subject, root: @[u8], names: @[u8], imports: @[u8], library: @|snapshot|::LibraryTree, identities: @mutable [u8; 65536], used: u64, index: u64, n: u64, next: |buf|::ByteBuffer, workspace: bool8) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
+    crashes? Trap
+    crashes? Abort
+        requires index < n
+            requires index < 2048u64 {
                             subject.packages[index].snapshot_end = next.length;
                             let updated: u64 = match workspace {
                                 true -> used +| 32u64,
@@ -238,10 +283,7 @@ machine capture_packages(
                             };
                             blocks? capture_packages(subject, root, names, imports, library, identities, updated, index + 1u64, n, move next)
                         }
-                    }
-                }
-            }
-    }
+                } }
 }
 
 machine capture_one(
@@ -260,7 +302,7 @@ machine capture_one(
     reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition index < 2048u64 {
+    let outcome: |buf|::BufferGrowOutcome = match index < 2048u64 {
         false -> |buf|::BufferGrowOutcome::Failed { buffer: move store },
         true ->
             match subject.selected[index] {
@@ -294,7 +336,8 @@ machine capture_one(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine record_identity(
@@ -308,7 +351,7 @@ machine record_identity(
     crashes? Trap
     crashes? Abort {
     let count: u64 = |snapshot|::file_count(tree);
-    transition index < 2048u64 && subject.files <= |alpha|::OCREQ_MAX_FILES && count <= |alpha|::OCREQ_MAX_FILES - subject.files {
+    let outcome: bool8 = match index < 2048u64 && subject.files <= |alpha|::OCREQ_MAX_FILES && count <= |alpha|::OCREQ_MAX_FILES - subject.files {
         false -> false,
         true -> {
             subject.files = subject.files +| count;
@@ -317,7 +360,7 @@ machine record_identity(
                 false -> 2u32
             };
             mutable digest: [u8; 32];
-            transition subject.packages[index].role >= 2u32 {
+            match subject.packages[index].role >= 2u32 {
                 true ->
                     match |snapshot|::compute_tree_identity(tree, @mutable digest) {
                         false -> false,
@@ -351,7 +394,8 @@ machine record_identity(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine installed_library(
@@ -362,7 +406,7 @@ machine installed_library(
     reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(0u64) {
+    let outcome: |snapshot|::LibraryTreeOutcome = match |buf|::buffer_open(0u64) {
         |buf|::BufferOpenOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
         |buf|::BufferOpenOutcome::Ok { buffer } ->
             match |sources|::join_path(root, "source/library", move buffer) {
@@ -385,7 +429,8 @@ machine installed_library(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine bundled_sources(
@@ -408,12 +453,12 @@ machine bundled_sources(
     );
     let begin: u64 = start[0];
     let stop: u64 = begin +| length[0];
-    transition valid && begin <= stop && stop <= storage.length && member.length > 15u64 {
+    let outcome: |snapshot|::LibraryTreeOutcome = match valid && begin <= stop && stop <= storage.length && member.length > 15u64 {
         false -> |snapshot|::LibraryTreeOutcome::Failed,
         true -> {
             let directory: @[u8] = @member[15u64..member.length];
             let catalog: @[u8] = @storage[begin..stop];
-            transition catalog_member(catalog, name, directory, 0u64, false) && |snapshot|::has_entry_path(library, directory) {
+            match catalog_member(catalog, name, directory, 0u64, false) && |snapshot|::has_entry_path(library, directory) {
                 false -> |snapshot|::LibraryTreeOutcome::Failed,
                 true ->
                     match |buf|::buffer_open(0u64) {
@@ -446,7 +491,8 @@ machine bundled_sources(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine catalog_member(
@@ -460,22 +506,33 @@ machine catalog_member(
     reaches none {
     transition offset >= rows.length {
         true -> found,
-        false -> {
+        false -> catalog_member_advance(rows, name, directory, offset, found)
+    }
+
+    machine catalog_member_advance(rows: @[u8], name: @[u8], directory: @[u8], offset: u64, found: bool8) -> bool8
+    terminates?
+    reaches none
+        requires offset < rows.length {
             let end: u64 = scan(rows, offset, 10u8);
             let tab: u64 = scan(rows, offset, 9u8);
             transition offset < tab && tab < end && end <= rows.length {
                 false -> false,
-                true -> {
+                true -> catalog_member_step_2(rows, name, directory, offset, found, tab, end)
+            }
+
+            machine catalog_member_step_2(rows: @[u8], name: @[u8], directory: @[u8], offset: u64, found: bool8, tab: u64, end: u64) -> bool8
+    terminates?
+    reaches none
+        requires offset < rows.length
+                requires offset < tab && tab < end && end <= rows.length {
                     let same_name: bool8 = |buf|::bytes_equal(@rows[offset..tab], name);
                     let same_dir: bool8 = |buf|::bytes_equal(@rows[(tab + 1u64)..end], directory);
-                    match same_name == same_dir && !(same_name && found) {
+                    transition same_name == same_dir && !(same_name && found) {
                         false -> false,
                         true -> catalog_member(rows, name, directory, end +| 1u64, found || same_name)
                     }
                 }
-            }
         }
-    }
 
     machine scan(
         rows: @[u8],
@@ -501,7 +558,7 @@ machine workspace_sources(
     reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition blocks? |inventory|::collect_package_sources(root, "", false, member, imports) {
+    let outcome: |snapshot|::LibraryTreeOutcome = match blocks? |inventory|::collect_package_sources(root, "", false, member, imports) {
         |git_ops|::CollectedSourcesOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
         |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
             let paths: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
@@ -513,7 +570,8 @@ machine workspace_sources(
             |buf|::buffer_close(move source_rows);
             move tree
         }
-    }
+    };
+    outcome
 }
 
 machine append_files(
@@ -529,34 +587,66 @@ machine append_files(
     crashes? Abort {
     transition offset == rows.length {
         true -> |snapshot|::sort_library_tree(move tree),
-        false ->
-            match rows.length >= 8u64 && offset <= rows.length - 8u64 && offset +| 8u64 <= rows.length - 8u64 && offset +| 16u64 <= rows.length - 8u64
-                    && offset +| 24u64 <= rows.length - 8u64 {
+        false -> append_file_and_resume(rows, paths, contents, offset, move tree)
+    }
+}
+
+machine append_file_and_resume(
+    rows: @[u8],
+    paths: @[u8],
+    contents: @[u8],
+    offset: u64,
+    tree: |snapshot|::LibraryTree
+) -> |snapshot|::LibraryTreeOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let entry: |snapshot|::LibraryTreeOutcome = append_file(rows, paths, contents, offset, move tree);
+    transition entry {
+        |snapshot|::LibraryTreeOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
+        |snapshot|::LibraryTreeOutcome::Ok { tree as updated } -> append_files(rows, paths, contents, offset +| |git_ops|::SOURCE_ROW_BYTES, move updated)
+    }
+}
+
+machine append_file(
+    rows: @[u8],
+    paths: @[u8],
+    contents: @[u8],
+    offset: u64,
+    tree: |snapshot|::LibraryTree
+) -> |snapshot|::LibraryTreeOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let entry: |snapshot|::LibraryTreeOutcome = match rows.length >= 8u64 && offset <= rows.length - 8u64 && offset +| 8u64 <= rows.length - 8u64 && offset +| 16u64 <= rows.length - 8u64
+            && offset +| 24u64 <= rows.length - 8u64 {
+        false -> {
+            |snapshot|::library_tree_close(move tree);
+            |snapshot|::LibraryTreeOutcome::Failed
+        },
+        true -> {
+            let start: u64 = |buf|::read_u64_le(rows, offset);
+            let end: u64 = |buf|::read_u64_le(rows, offset +| 8u64);
+            let first: u64 = |buf|::read_u64_le(rows, offset +| 16u64);
+            let last: u64 = |buf|::read_u64_le(rows, offset +| 24u64);
+            match start < end && end <= paths.length && first <= last && last <= contents.length && |wire_v2|::is_canonical_relative_path(@paths[start..end])
+                    && !|snapshot|::has_entry_path(@tree, @paths[start..end]) {
                 false -> {
                     |snapshot|::library_tree_close(move tree);
                     |snapshot|::LibraryTreeOutcome::Failed
                 },
-                true -> {
-                    let start: u64 = |buf|::read_u64_le(rows, offset);
-                    let end: u64 = |buf|::read_u64_le(rows, offset +| 8u64);
-                    let first: u64 = |buf|::read_u64_le(rows, offset +| 16u64);
-                    let last: u64 = |buf|::read_u64_le(rows, offset +| 24u64);
-                    transition start < end && end <= paths.length && first <= last && last <= contents.length && |wire_v2|::is_canonical_relative_path(@paths[start..end])
-                            && !|snapshot|::has_entry_path(@tree, @paths[start..end]) {
-                        false -> {
-                            |snapshot|::library_tree_close(move tree);
-                            |snapshot|::LibraryTreeOutcome::Failed
-                        },
-                        true ->
-                            match |snapshot|::append_source(move tree, @paths[start..end], @contents[first..last]) {
-                                |snapshot|::LibraryTreeOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
-                                |snapshot|::LibraryTreeOutcome::Ok { tree as updated } ->
-                                    append_files(rows, paths, contents, offset +| |git_ops|::SOURCE_ROW_BYTES, move updated)
-                            }
+                true ->
+                    match |snapshot|::append_source(move tree, @paths[start..end], @contents[first..last]) {
+                        |snapshot|::LibraryTreeOutcome::Failed -> |snapshot|::LibraryTreeOutcome::Failed,
+                        |snapshot|::LibraryTreeOutcome::Ok { tree as updated } ->
+                            |snapshot|::LibraryTreeOutcome::Ok { tree: move updated }
                     }
-                }
             }
-    }
+        }
+    };
+    entry
 }
 
 machine package_tree(
@@ -571,7 +661,7 @@ machine package_tree(
     reaches |vm|::OsPageMemory + |launch|::ProgramLaunch + |time_host|::TimeHost + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition pkg.member_start < pkg.member_end && pkg.member_end <= names.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
+    let outcome: |snapshot|::LibraryTreeOutcome = match pkg.member_start < pkg.member_end && pkg.member_end <= names.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
         false -> |snapshot|::LibraryTreeOutcome::Failed,
         true -> {
             let member: @[u8] = @names[pkg.member_start..pkg.member_end];
@@ -587,7 +677,8 @@ machine package_tree(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine source_tree(
@@ -602,7 +693,7 @@ machine source_tree(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition rows_len <= rows.length && paths_len <= paths.length && contents_len <= contents.length {
+    let outcome: |snapshot|::LibraryTreeOutcome = match rows_len <= rows.length && paths_len <= paths.length && contents_len <= contents.length {
         false -> |snapshot|::LibraryTreeOutcome::Failed,
         true ->
             match |snapshot|::open_empty_library_tree() {
@@ -610,5 +701,6 @@ machine source_tree(
                 |snapshot|::LibraryTreeOutcome::Ok { tree as empty } ->
                     append_files(@rows[0..rows_len], @paths[0..paths_len], @contents[0..contents_len], 0u64, move empty)
             }
-    }
+    };
+    outcome
 }

@@ -22,7 +22,8 @@ public trait Stage01MachinesAndMathBindingsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -33,7 +34,8 @@ machine assert_true(
 
 public machine test_effect_rows_reserve_both_spans_before_publication()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -77,7 +79,8 @@ public machine test_effect_rows_reserve_both_spans_before_publication()
 
 public machine test_machine_header_validation()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|bindings|::validate_machine_declaration_header(false, false, true, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_RETIRED_VIA);
     assert_true(|bindings|::validate_machine_declaration_header(false, false, false, 64u64, false) == |bindings|::MACHINE_HEADER_ERR_STACK_ON_BODY);
@@ -86,7 +89,8 @@ public machine test_machine_header_validation()
 
 public machine test_math_bindings_and_arrow_domains()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mathematical `let` header validation.
     assert_true(|bindings|::validate_mathematical_let_header(true, false, false, false) == |bindings|::MATH_LET_ERR_LIFETIMES);
     assert_true(|bindings|::validate_mathematical_let_header(false, true, false, false) == |bindings|::MATH_LET_ERR_CONFORMANCE_BOUNDS);
@@ -135,7 +139,8 @@ public machine test_math_bindings_and_arrow_domains()
 
 public machine test_wired_all_machines_and_math_bindings_entrypoints()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|bindings|::validate_machine_declaration_header(false, false, false, 0u64, false) == |bindings|::MACHINE_HEADER_OK);
     assert_true(|bindings|::validate_machine_declaration_header(true, true, false, 0u64, false) == |bindings|::MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES);
     assert_true(|bindings|::validate_mathematical_let_header(false, false, false, false) == |bindings|::MATH_LET_OK_DEFINITION);
@@ -166,14 +171,15 @@ machine push_probe_tokens(
 )
     requires kinds.length == starts.length && index <= kinds.length
     terminates by kinds.length - index
-    crashes? Trap {
-    transition index < kinds.length {
+    crashes? Trap
+{
+    match index < kinds.length {
         false -> {},
         true -> {
             assert_true(|tokens|::stream_push_raw(stream, kinds[index], starts[index]));
             push_probe_tokens(stream, kinds, starts, index + 1u64)
         }
-    }
+    };
 }
 
 machine parse_outcome_group_probe(
@@ -183,8 +189,9 @@ machine parse_outcome_group_probe(
     starts: @[u32]
 ) -> |facts|::Result
     requires kinds.length == starts.length && source.length <= 4294967295u64
-    crashes? Trap {
-    match |tokens|::compact_token_stream_create() {
+    crashes? Trap
+{
+    let selected_outcome: |facts|::Result = match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -199,7 +206,8 @@ machine parse_outcome_group_probe(
             |tokens|::compact_token_stream_release(move stream);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine run_with_tables(
         source: @[u8],
@@ -207,8 +215,9 @@ machine parse_outcome_group_probe(
         label: |input|::OptionalLabel,
         kind: |declarations|::ClauseKind
     ) -> |facts|::Result
-        crashes? Trap {
-        match |trees|::syntax_tree_tables_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |facts|::Result = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -218,7 +227,8 @@ machine parse_outcome_group_probe(
                 |trees|::syntax_tree_tables_release(move table);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_with_clause_page(
@@ -228,8 +238,9 @@ machine parse_outcome_group_probe(
         kind: |declarations|::ClauseKind,
         table: @mutable |trees|::SyntaxTreeTables
     ) -> |facts|::Result
-        crashes? Trap {
-        match |declarations|::clause_page_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |facts|::Result = match |declarations|::clause_page_create() {
             |declarations|::ClausePageCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -239,7 +250,8 @@ machine parse_outcome_group_probe(
                 |declarations|::clause_page_release(move page);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_with_stack(
@@ -250,8 +262,9 @@ machine parse_outcome_group_probe(
         page: @mutable |declarations|::ClausePage,
         table: @mutable |trees|::SyntaxTreeTables
     ) -> |facts|::Result
-        crashes? Trap {
-        match |refs|::stack_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |facts|::Result = match |refs|::stack_create() {
             |refs|::StackCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -261,13 +274,15 @@ machine parse_outcome_group_probe(
                 |refs|::stack_release(move stack);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 }
 
 public machine test_outcome_group_restricted_to_ensures_clauses()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let qualified_kinds: [u8; 7] = [
         |tokens|::KIND_IDENTIFIER,
         |input|::PUNCT_COLON_COLON,
@@ -326,7 +341,8 @@ public machine test_outcome_group_restricted_to_ensures_clauses()
 
 public machine test_ambiguous_outcome_ensures_rejected_before_fact_parsing()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let paren_kinds: [u8; 7] = [
         |tokens|::PUNCT_BASE + |punct|::PUNCT_LEFT_PAREN,
         |tokens|::KIND_IDENTIFIER,
@@ -394,7 +410,8 @@ public machine test_ambiguous_outcome_ensures_rejected_before_fact_parsing()
 
 public machine test_outcome_group_row_requires_single_fact()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let single_domain_kinds: [u8; 12] = [
         |tokens|::KIND_IDENTIFIER,
         |input|::PUNCT_COLON_COLON,
@@ -447,8 +464,9 @@ machine parse_clauses_probe(
     bodyless: bool8
 ) -> |clauses|::Result
     requires kinds.length == starts.length && source.length <= 4294967295u64
-    crashes? Trap {
-    match |tokens|::compact_token_stream_create() {
+    crashes? Trap
+{
+    let selected_outcome: |clauses|::Result = match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -462,7 +480,8 @@ machine parse_clauses_probe(
             |tokens|::compact_token_stream_release(move stream);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine run_clauses_with_tables(
         source: @[u8],
@@ -472,8 +491,9 @@ machine parse_clauses_probe(
         boundary: bool8,
         bodyless: bool8
     ) -> |clauses|::Result
-        crashes? Trap {
-        match |trees|::syntax_tree_tables_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |clauses|::Result = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -483,7 +503,8 @@ machine parse_clauses_probe(
                 |trees|::syntax_tree_tables_release(move table);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_clauses_with_page(
@@ -495,8 +516,9 @@ machine parse_clauses_probe(
         bodyless: bool8,
         table: @mutable |trees|::SyntaxTreeTables
     ) -> |clauses|::Result
-        crashes? Trap {
-        match |declarations|::clause_page_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |clauses|::Result = match |declarations|::clause_page_create() {
             |declarations|::ClausePageCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -506,7 +528,8 @@ machine parse_clauses_probe(
                 |declarations|::clause_page_release(move page);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_clauses_with_stack(
@@ -519,8 +542,9 @@ machine parse_clauses_probe(
         page: @mutable |declarations|::ClausePage,
         table: @mutable |trees|::SyntaxTreeTables
     ) -> |clauses|::Result
-        crashes? Trap {
-        match |refs|::stack_create() {
+        crashes? Trap
+    {
+        let selected_outcome: |clauses|::Result = match |refs|::stack_create() {
             |refs|::StackCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -534,13 +558,15 @@ machine parse_clauses_probe(
                 |refs|::stack_release(move stack);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 }
 
 public machine test_clause_validation_named_requires_fact_count_and_selector_scope()
     satisfies Stage01MachinesAndMathBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let named_req_kinds: [u8; 7] = [
         |tokens|::KIND_IDENTIFIER,
         |tokens|::KIND_WHITESPACE,

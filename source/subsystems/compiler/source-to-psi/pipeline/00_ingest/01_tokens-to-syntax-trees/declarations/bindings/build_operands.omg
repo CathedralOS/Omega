@@ -18,20 +18,20 @@ public machine mark(
     // candidate list recorded while inserting `Call` nodes; fall back to a
     // full scan only if the candidate list overflowed.
     let cand_count: u64 = table.mark_call_count as u64;
-    transition (cand_count == 0u64) {
+    match (cand_count == 0u64) {
         true -> {},
         false -> {
-            transition (cand_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
+            match (cand_count <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length) {
                 true -> visit_candidates(source, table, rows, cand_count),
                 false -> {
-                    transition ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
+                    match ((table.static_count > 0 || table.has_description_call) && table.count <= table.nodes.length) {
                         true -> visit(source, table, rows, table.count),
                         false -> {}
                     }
                 }
             }
         }
-    }
+    };
 
     machine visit_candidates(
         source: @[u8],
@@ -40,8 +40,9 @@ public machine mark(
         remaining: u64
     )
         requires remaining <= |values|::MARK_CALL_CAPACITY && table.count <= table.nodes.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let slot_1: u64 = |values|::expr_mark_call_slots_get(table, remaining - 1u64) as u64;
                 match slot_1 > 0u64 && slot_1 <= table.count && slot_1 <= table.nodes.length {
@@ -80,7 +81,7 @@ public machine mark(
                 visit_candidates(source, table, rows, remaining - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine visit(
@@ -90,8 +91,9 @@ public machine mark(
         remaining: u64
     )
         requires remaining <= table.nodes.length
-        terminates by remaining {
-        transition remaining > 0 {
+        terminates by remaining
+    {
+        match remaining > 0 {
             true -> {
                 let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, remaining - 1);
                 match node {
@@ -126,7 +128,7 @@ public machine mark(
                 visit(source, table, rows, remaining - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -140,7 +142,7 @@ machine mark_call(
     let at: u64 = call.receiver.arena_index as u64;
     let first: u64 = call.machine_arguments.start.arena_index as u64;
     let count: u64 = call.machine_arguments.count as u64;
-    transition {
+    match {
         count == 0 && at == 0 && call.target_is_static && call.arguments.count == 1 -> mark_description(source, table, call, rows),
         count == 0 || first == 0 || first - 1 + count >(table.static_count as u64) || first - 1 + count > table.static_argument_ends.length -> {},
         at == 0 || at > table.count || at > table.nodes.length || span.start >= span.end || span.end > source.length -> {},
@@ -167,7 +169,7 @@ machine mark_call(
                 false -> {}
             };
         }
-    }
+    };
 
     machine arguments(
         operation: u8,
@@ -177,8 +179,9 @@ machine mark_call(
         index: u64
     )
         requires index <= ends.length
-        terminates by ends.length - index {
-        transition index < ends.length {
+        terminates by ends.length - index
+    {
+        match index < ends.length {
             true -> {
                 let end: u64 = ends[index] as u64;
                 let role: |ops|::ProductOperandRoleResult = |ops|::build_op_product_operand_role(operation, index);
@@ -195,7 +198,7 @@ machine mark_call(
                 arguments(operation, ends, rows, end, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -210,14 +213,14 @@ machine mark_description(
 ) {
     let slot: u64 = call.arguments.start.arena_index as u64;
     let api: |rel|::SyntaxSpan = |uses|::alias_at(rows, call.target.source_span.span.start as u64);
-    transition {
+    match {
         api.start >= api.end || api.end > source.length -> {},
         slot == 0 || slot >(table.handle_count as u64) || slot > table.expression_handles.length -> {},
         !description_member(source, @table.path_text, call.target, (api.end - api.start) as u64) -> {},
         _ -> {
             let index: u64 = |values|::expr_expression_handles_get(table, slot - 1).arena_index as u64;
             let offset: u64 = index -| 1;
-            transition {
+            match {
                 index == 0 || index > table.count -> {},
                 offset >= table.nodes.length || offset >= table.spans.length -> {},
                 _ -> {
@@ -252,7 +255,7 @@ machine mark_description(
                 }
             }
         }
-    }
+    };
 }
 
 // The parser keeps a qualified head as one identifier. Whitespace and
@@ -266,29 +269,31 @@ machine description_member(
     let span: |rel|::SyntaxSpan = target.source_span.span;
     let start: u64 = target.owned_start as u64;
     let owned_len: u64 = target.owned_len as u64;
-    transition {
+    let outcome: bool8 = match {
         target.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
             matches(@source[(span.start as u64)..(span.end as u64)], alias_length),
         target.kind == |ids|::IDENT_KIND_OWNED && start <= text.owned_len && text.owned_len <= text.owned_bytes.length && owned_len <= text.owned_len - start -> {
             let end: u64 = start + owned_len;
-            transition start <= end && end <= text.owned_bytes.length {
+            match start <= end && end <= text.owned_bytes.length {
                 true -> matches(@text.owned_bytes[start..end], alias_length),
                 false -> false
             }
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine matches(
         name: @[u8],
         length: u64
     ) -> bool8 {
-        transition name.length >= 4 && length <= name.length - 4 {
+        let outcome: bool8 = match name.length >= 4 && length <= name.length - 4 {
             false -> false,
             true -> {
                 let member: @[u8] = @name[length + 4..];
                 |keywords|::lexeme_equals(member, "field") || |keywords|::lexeme_equals(member, "parameter") || |keywords|::lexeme_equals(member, "case_of")
             }
-        }
+        };
+        outcome
     }
 }

@@ -20,7 +20,7 @@ machine bad_wrong_slice(
         true -> cap_pair,
         false -> MAX_ENT
     };
-    match state.entry_count > entry_cap {
+    let outcome: u64 = match state.entry_count > entry_cap {
         true -> 0u64,
         false ->
             match existing_index < state.entry_count {
@@ -30,7 +30,8 @@ machine bad_wrong_slice(
                 },
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

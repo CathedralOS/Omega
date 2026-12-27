@@ -13,8 +13,9 @@ public trait VerificationTests {
 machine expect(
     ok: bool8
 )
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine expect(
 
 public machine active_rows_only()
     satisfies VerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cells: [|graph|::Cell; 10];
     mutable rows: [|knowledge|::IndexedRow; 3];
     mutable goals: |goals|::Goals;
@@ -73,7 +75,8 @@ machine extent(
 
 public machine projection_substitution()
     satisfies VerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cells: [|graph|::Cell; 8];
     mutable state: |goals|::Goals;
     let initial: |graph|::Endpoint = extent(@mutable state, @mutable cells[..], 1, 1);

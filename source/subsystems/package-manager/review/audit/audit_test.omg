@@ -22,7 +22,8 @@ public trait ReviewAuditTests {
 public data ReviewAuditTestFn = machine(bufs: @mutable ReviewAuditTestBufs) crashes? Trap;
 
 public machine with_review_audit_bufs<const Test: ReviewAuditTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReviewAuditTestBufs;
     Test(@mutable bufs);
 }
@@ -31,7 +32,8 @@ machine assert_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
+    ensures cond
+{
     match cond {
         true -> {},
         _ -> {
@@ -44,7 +46,8 @@ public machine test_escaped_output_line_splitting_and_utf8_classification(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Escaped output: printable ASCII, backslash doubling, control/high-byte \xHH, and ceiling refusal.
     mutable st: |au|::BoundedOutputState = |au|::bounded_output_new(64u64);
     mutable raw: [u8; 8];
@@ -135,7 +138,8 @@ public machine test_myers_diff_hunk_splitting_and_budgets(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two separated edits with 7 unchanged lines between them must produce TWO distinct hunks
     // because CONTEXT_LINES = 3 leaves line 5 outside both [0..4] and [6..10].
     let base_s: [u8; 18] = "a\n1\n2\n3\n4\n5\n6\n7\nb\n";
@@ -288,7 +292,8 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Baseline pool:
     //   "a.txt" (0..5)  file exec=false "hi\n" (5..8)
     //   "b.bin" (8..13) file exec=false [0, 1] (13..15)
@@ -521,14 +526,15 @@ public machine test_snapshot_merge_and_render_entry_text_binary_symlink(
         index: u64
     )
         requires destination.length == source.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_into(destination, source, index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -539,7 +545,8 @@ public machine test_wired_review_audit_entrypoints(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bad_utf8: [u8; 2] = [255u8, 254u8];
     assert_true(|ep|::review_audit_is_model_text("hello\n"));
     assert_true(!|ep|::review_audit_is_model_text(@bad_utf8[..]));
@@ -571,8 +578,9 @@ machine fill_48_lines(
     mutate_pair: bool8
 )
     requires buffer.length == 192u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         true -> {
             let offset: u64 = index * 4u64;
             let lead: u8 = match mutate_pair && (index == 5u64 || index == 40u64) {
@@ -586,7 +594,7 @@ machine fill_48_lines(
             fill_48_lines(buffer, index + 1u64, mutate_pair)
         },
         _ -> {}
-    }
+    };
 }
 
 machine count_edit_kind(
@@ -597,8 +605,9 @@ machine count_edit_kind(
     accumulator: u64
 ) -> u64
     requires count <= edits.length && index <= count && accumulator <= index
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let next_acc: u64 = match edits[index].kind == kind {
                 true -> accumulator + 1u64,
@@ -607,14 +616,16 @@ machine count_edit_kind(
             count_edit_kind(edits, count, kind, index + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_myers_diff_and_streaming_hunks(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48 lines per side (> MAX_SIDE_LINES = 32), 96 total lines (> MAX_TOTAL_LINES = 64).
     // Candidate differs on lines 5 and 40 (edit distance d = 4 -> 50 edits across 2 hunks).
     mutable base_bytes: [u8; 192];
@@ -729,7 +740,8 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Merge 80 baseline entries and 80 candidate entries (> legacy 64 cap):
     //    - 40 even entries ("p00".."p78") unchanged -> omitted
     //    - 20 odd entries (idx % 4 == 1: "p01","p05",...) modified payload -> 20 modified
@@ -888,8 +900,9 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
         index: u64
     )
         requires bpool.length == 320u64 && cpool.length == 320u64 && bents.length == 80u64 && cents.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             true -> {
                 let offset: u64 = index * 4u64;
                 let tens: u8 = (48u64 + (index / 10u64)) as u8;
@@ -910,7 +923,7 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
                 // Candidate entries stay strictly sorted:
                 // indices 0..59 are the 60 kept/modified "p.." entries (skipping i % 4 == 3),
                 // indices 60..79 are the 20 newly added "q.." entries ("q03","q07",...,"q79").
-                transition index < 60u64 {
+                match index < 60u64 {
                     true -> {
                         let orig: u64 = (index / 3u64) * 4u64 + (index % 3u64);
                         let otens: u8 = (48u64 + (orig / 10u64)) as u8;
@@ -953,7 +966,7 @@ public machine test_snapshot_merge_and_render_entry_unbounded_slices(
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -963,14 +976,15 @@ machine fill_audit_sentinel(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = fill;
             fill_audit_sentinel(buffer, fill, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine all_audit_bytes_eq(
@@ -979,22 +993,25 @@ machine all_audit_bytes_eq(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         true ->
             match buffer[index] == expected {
                 true -> all_audit_bytes_eq(buffer, expected, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine test_audit_atomicity_and_snapshot_order_hardening(
     bufs: @mutable ReviewAuditTestBufs
 )
     satisfies ReviewAuditTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Atomic `bounded_output_push_u64` & `bounded_output_push_escaped`: 1-byte-short preserves sentinel and exact `required_at_least`.
     fill_audit_sentinel(@mutable bufs.out_buf[0u64..64u64], 165u8, 0u64);
     mutable st_u64: |au|::BoundedOutputState = |au|::bounded_output_new(4u64);

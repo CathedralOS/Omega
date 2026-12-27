@@ -120,7 +120,8 @@ machine error_result(
     code: u8,
     offending_index: u64
 ) -> ComparePolicyChangesResult
-    reaches none {
+    reaches none
+{
     mutable zero: [u8; 32];
     ComparePolicyChangesResult {
         status: code,
@@ -147,14 +148,15 @@ machine extract_package_digests(
 )
     requires pkgs.length <= out.length && index <= pkgs.length
     reaches none
-    terminates by pkgs.length - index {
-    transition index < pkgs.length {
+    terminates by pkgs.length - index
+{
+    match index < pkgs.length {
         true -> {
             out[index] = pkgs[index].key_digest;
             extract_package_digests(pkgs, out, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine path_steps_equal(
@@ -162,8 +164,9 @@ machine path_steps_equal(
     left_slice: @[|pth|::DependencyPathStep],
     bytes: @[|pth|::DependencyPathStep]
 ) -> bool8
-    reaches none {
-    match left_slice.length != bytes.length {
+    reaches none
+{
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> scan(text_pool, left_slice, bytes, 0u64)
     }
@@ -176,8 +179,9 @@ machine path_steps_equal(
     ) -> bool8
         requires lhs.length == rhs.length && index <= lhs.length
         reaches none
-        terminates by lhs.length - index {
-        transition index < lhs.length {
+        terminates by lhs.length - index
+    {
+        let outcome: bool8 = match index < lhs.length {
             true -> {
                 let s0: |pth|::DependencyPathStep = lhs[index];
                 let s1: |pth|::DependencyPathStep = rhs[index];
@@ -190,7 +194,8 @@ machine path_steps_equal(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -200,15 +205,17 @@ machine any_row_audit_present(
 ) -> bool8
     requires index <= rows.length
     reaches none
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         true ->
             match rows[index].audit_recommended_when_present {
                 true -> true,
                 false -> any_row_audit_present(rows, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Reconstructs baseline & candidate shortest dependency paths for one aligned package
@@ -232,7 +239,8 @@ machine reconstruct_pair_paths(
     path_cursor: u64
 ) -> PairPathsResult
     requires path_cursor <= path_steps_out.length
-    ensures result.next_cursor <= path_steps_out.length {
+    ensures result.next_cursor <= path_steps_out.length
+{
     let capacity: u64 = path_steps_out.length;
     let base_res: |pth|::ReconstructPathResult = match has_old {
         true ->
@@ -250,7 +258,7 @@ machine reconstruct_pair_paths(
         false -> |pth|::ReconstructPathResult { status: |lim|::CMP_OK, step_count: 0u64 }
     };
     let base_steps: u64 = base_res.step_count;
-    match base_res.status != |lim|::CMP_OK || base_steps > capacity - path_cursor {
+    let outcome: PairPathsResult = match base_res.status != |lim|::CMP_OK || base_steps > capacity - path_cursor {
         true -> {
             let err_st: u8 = match base_res.status != |lim|::CMP_OK {
                 true -> base_res.status,
@@ -318,7 +326,8 @@ machine reconstruct_pair_paths(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates row slices and runs `merge::append_rows` for one purpose (Product or Build).
@@ -338,8 +347,10 @@ machine merge_one_purpose(
     row_cursor: u64
 ) -> PurposeMergeOut
     requires row_cursor <= row_changes_out.length
-    ensures row_cursor <= result.next_cursor && result.next_cursor <= row_changes_out.length {
-    match old_offset <= old_rows.length && old_count <= old_rows.length - old_offset && new_offset <= new_rows.length && new_count <= new_rows.length - new_offset {
+    ensures row_cursor <= result.next_cursor && result.next_cursor <= row_changes_out.length
+{
+    let selected_outcome: PurposeMergeOut = match old_offset <= old_rows.length && old_count <= old_rows.length - old_offset && new_offset <= new_rows.length
+            && new_count <= new_rows.length - new_offset {
         false -> PurposeMergeOut {
                 status: |lim|::CMP_ERR_INVALID_INPUT,
                 next_cursor: row_cursor,
@@ -388,7 +399,8 @@ machine merge_one_purpose(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine assemble_single_package(
@@ -421,10 +433,11 @@ machine assemble_single_package(
     requires row_cursor <= row_changes_out.length
     requires path_cursor <= path_steps_out.length
     ensures result.row_cursor <= row_changes_out.length
-    ensures result.path_cursor <= path_steps_out.length {
+    ensures result.path_cursor <= path_steps_out.length
+{
     let has_old: bool8 = pair.old_package_index < old_pkgs.length;
     let has_new: bool8 = pair.new_package_index < new_pkgs.length;
-    match !has_old && !has_new {
+    let outcome: AssembleLoopState = match !has_old && !has_new {
         true -> AssembleLoopState {
                 status: |lim|::CMP_ERR_INVALID_INPUT,
                 row_cursor: row_cursor,
@@ -614,7 +627,8 @@ machine assemble_single_package(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assemble_packages_loop(
@@ -647,8 +661,9 @@ machine assemble_packages_loop(
     requires pkg_idx <= aligned.length
     requires row_cursor <= row_changes_out.length
     requires path_cursor <= path_steps_out.length
-    terminates by aligned.length - pkg_idx {
-    transition pkg_idx < aligned.length {
+    terminates by aligned.length - pkg_idx
+{
+    let outcome: AssembleLoopState = match pkg_idx < aligned.length {
         false -> AssembleLoopState {
                 status: |lim|::CMP_OK,
                 row_cursor: row_cursor,
@@ -712,7 +727,8 @@ machine assemble_packages_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_packages_loop(
@@ -725,8 +741,9 @@ machine finish_packages_loop(
     pkg_idx: u64
 ) -> bool8
     requires pkg_count <= packages_out.length && pkg_idx <= pkg_count
-    terminates by pkg_count - pkg_idx {
-    transition pkg_idx < pkg_count {
+    terminates by pkg_count - pkg_idx
+{
+    let outcome: bool8 = match pkg_idx < pkg_count {
         true -> {
             let pkg: AssembledPackageChange = packages_out[pkg_idx];
             let pfp: [u8; 32] = |fp|::package_change_fingerprint(
@@ -749,13 +766,14 @@ machine finish_packages_loop(
                     ),
                 false -> false
             };
-            transition stamped {
+            match stamped {
                 true -> finish_packages_loop(text_pool, comparison_fp, enc, packages_out, row_changes_out, pkg_count, pkg_idx + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `compare.rs::compare_package_policy_changes` end-to-end without fixed
@@ -797,7 +815,7 @@ public machine compare_package_policy_changes_unbounded(
     mutable budget: |lim|::Budget = |lim|::budget_new(limits);
 
     // 1. Target agreement.
-    match header.has_accepted && header.accepted_target_id != header.candidate_target_id {
+    let outcome: ComparePolicyChangesResult = match header.has_accepted && header.accepted_target_id != header.candidate_target_id {
         true -> error_result(CMP_ERR_TARGET_MISMATCH, 0u64),
         false -> {
             // 2. Candidate review coverage & custody validation.
@@ -996,7 +1014,8 @@ public machine compare_package_policy_changes_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------

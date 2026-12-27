@@ -79,7 +79,7 @@ machine main() crashes? Trap {
     let nan64: f64 = 0.0f64 / 0.0f64;
     let infinity32: f32 = 1.0f32 / 0.0f32;
     let infinity64: f64 = 1.0f64 / 0.0f64;
-    transition signed32_plain(-32768.75f32) == -32768i16
+    let valid: bool8 = signed32_plain(-32768.75f32) == -32768i16
         && signed32_plain(32767.75f32) == 32767i16
         && unsigned32_plain(-0.75f32) == 0u16
         && unsigned32_plain(65535.75f32) == 65535u16
@@ -124,7 +124,8 @@ machine main() crashes? Trap {
         && unsigned64_saturating(nan64) == 0u16
         && unsigned64_saturating(infinity64) == 65535u16
         && unsigned64_saturating(-1.0f64 / 0.0f64) == 0u16
-        && unsigned64_saturating(-0.0f64) == 0u16 {
+        && unsigned64_saturating(-0.0f64) == 0u16;
+    transition valid {
         true -> done(),
         _ -> bad()
     }

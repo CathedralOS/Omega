@@ -107,7 +107,8 @@ public machine scan_straight_line_deferred_local(
     requires
     blocks.length <= 4294967295u64
     requires visited_stamp.length ==
-    blocks.length {
+    blocks.length
+{
     walk_blocks(blocks, instructions, start_block_index, start_inst_offset, deferred_eligible, false, visited_stamp, walk_stamp, blocks.length + 1u64)
 
     machine walk_blocks(
@@ -123,8 +124,9 @@ public machine scan_straight_line_deferred_local(
     ) -> DeferredLocalWalkResult
         requires visited_stamp.length ==
         blocks.length
-        terminates by remaining_blocks {
-        transition remaining_blocks > 0u64 {
+        terminates by remaining_blocks
+    {
+        let selected_outcome: DeferredLocalWalkResult = match remaining_blocks > 0u64 {
             false -> DeferredLocalWalkResult {
                     outcome: DeferredLocalWalkOutcome::None,
                     store_operation_id: 0u32,
@@ -132,7 +134,7 @@ public machine scan_straight_line_deferred_local(
                 },
             true -> {
                 let block_pos: u64 = current_block as u64;
-                transition block_pos < blocks.length {
+                match block_pos < blocks.length {
                     false -> DeferredLocalWalkResult {
                             outcome: DeferredLocalWalkOutcome::None,
                             store_operation_id: 0u32,
@@ -157,7 +159,7 @@ public machine scan_straight_line_deferred_local(
                                     true -> {
                                         let next_block: u32 = block_info.jump_target_block;
                                         let next_pos: u64 = next_block as u64;
-                                        transition next_pos < blocks.length {
+                                        match next_pos < blocks.length {
                                             false ->
                                                 DeferredLocalWalkResult {
                                                     outcome: DeferredLocalWalkOutcome::None,
@@ -214,7 +216,8 @@ public machine scan_straight_line_deferred_local(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine scan_insts_range(
@@ -224,8 +227,9 @@ public machine scan_straight_line_deferred_local(
         deferred_eligible: bool8
     ) -> BlockScanStep
         requires inst_index <= inst_end && inst_end <= instructions.length
-        terminates by inst_end - inst_index {
-        transition inst_index < inst_end {
+        terminates by inst_end - inst_index
+    {
+        let selected_outcome: BlockScanStep = match inst_index < inst_end {
             false ->
                 BlockScanStep {
                     stopped: false,
@@ -273,7 +277,8 @@ public machine scan_straight_line_deferred_local(
                         }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_block_scan(
@@ -283,7 +288,7 @@ public machine scan_straight_line_deferred_local(
         offset_u64: u64,
         deferred_eligible: bool8
     ) -> BlockScanStep {
-        transition block_start <= instructions.length {
+        let selected_outcome: BlockScanStep = match block_start <= instructions.length {
             false ->
                 BlockScanStep {
                     stopped: true,
@@ -294,7 +299,7 @@ public machine scan_straight_line_deferred_local(
                     }
                 },
             true -> {
-                transition block_len <= instructions.length - block_start {
+                match block_len <= instructions.length - block_start {
                     false ->
                         BlockScanStep {
                             stopped: true,
@@ -305,7 +310,7 @@ public machine scan_straight_line_deferred_local(
                             }
                         },
                     true -> {
-                        transition offset_u64 <= block_len {
+                        match offset_u64 <= block_len {
                             false ->
                                 BlockScanStep {
                                     stopped: true,
@@ -320,7 +325,8 @@ public machine scan_straight_line_deferred_local(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -333,12 +339,13 @@ public machine check_same_block_leaf_copy_alias(
     terminator_mentions_target: bool8,
     escapes_to_other_block: bool8
 ) -> bool8
-    requires def_inst_index < block_instructions.length {
-    match terminator_mentions_target {
+    requires def_inst_index < block_instructions.length
+{
+    let outcome: bool8 = match terminator_mentions_target {
         true -> false,
         false -> {
             let last_use_plus_one: u64 = find_last_use_after(block_instructions, def_inst_index + 1u64, block_instructions.length);
-            transition last_use_plus_one > def_inst_index + 1u64 {
+            match last_use_plus_one > def_inst_index + 1u64 {
                 false -> false,
                 true -> {
                     let last_use_index: u64 = last_use_plus_one - 1u64;
@@ -360,7 +367,8 @@ public machine check_same_block_leaf_copy_alias(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_last_use_after(
         insts: @[AliasInstSummary],
@@ -369,8 +377,9 @@ public machine check_same_block_leaf_copy_alias(
     ) -> u64
         requires start_index <= end_index && end_index <= insts.length
         ensures result <= insts.length
-        terminates by end_index - start_index {
-        transition end_index > start_index {
+        terminates by end_index - start_index
+    {
+        let outcome: u64 = match end_index > start_index {
             false -> 0u64,
             true -> {
                 let probe_index: u64 = end_index - 1u64;
@@ -380,7 +389,8 @@ public machine check_same_block_leaf_copy_alias(
                     false -> find_last_use_after(insts, start_index, probe_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_mutation_in_range(
@@ -389,8 +399,9 @@ public machine check_same_block_leaf_copy_alias(
         end_index: u64
     ) -> bool8
         requires scan_index <= end_index && end_index <= insts.length
-        terminates by end_index - scan_index {
-        transition scan_index < end_index {
+        terminates by end_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < end_index {
             false -> false,
             true -> {
                 let row: AliasInstSummary = insts[scan_index];
@@ -399,7 +410,8 @@ public machine check_same_block_leaf_copy_alias(
                     false -> any_mutation_in_range(insts, scan_index + 1u64, end_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_mention_in_range(
@@ -408,8 +420,9 @@ public machine check_same_block_leaf_copy_alias(
         end_index: u64
     ) -> bool8
         requires scan_index <= end_index && end_index <= insts.length
-        terminates by end_index - scan_index {
-        transition scan_index < end_index {
+        terminates by end_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < end_index {
             false -> false,
             true -> {
                 let row: AliasInstSummary = insts[scan_index];
@@ -418,7 +431,8 @@ public machine check_same_block_leaf_copy_alias(
                     false -> any_mention_in_range(insts, scan_index + 1u64, end_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -444,8 +458,9 @@ public machine trace_exclusive_indirect_return_chain(
         scan_index: u64
     ) -> HopLookup
         requires scan_index <= deferred_hops.length
-        terminates by deferred_hops.length - scan_index {
-        transition scan_index < deferred_hops.length {
+        terminates by deferred_hops.length - scan_index
+    {
+        let outcome: HopLookup = match scan_index < deferred_hops.length {
             false -> HopLookup {
                     sole_use_ok: false,
                     has_next_hop: false,
@@ -467,7 +482,8 @@ public machine trace_exclusive_indirect_return_chain(
                     false -> find_deferred_hop(deferred_hops, store_op, source_place, dest_place, scan_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_events_for_place(
@@ -481,8 +497,9 @@ public machine trace_exclusive_indirect_return_chain(
         accumulator: HopLookup
     ) -> HopLookup
         requires scan_index <= events.length
-        terminates by events.length - scan_index {
-        transition scan_index < events.length {
+        terminates by events.length - scan_index
+    {
+        let outcome: HopLookup = match scan_index < events.length {
             false -> accumulator,
             true -> {
                 match accumulator.sole_use_ok {
@@ -530,7 +547,8 @@ public machine trace_exclusive_indirect_return_chain(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_hop(
@@ -544,8 +562,9 @@ public machine trace_exclusive_indirect_return_chain(
         return_place_id: u32,
         remaining_hops: u64
     ) -> bool8
-        terminates by remaining_hops {
-        transition remaining_hops > 0u64 {
+        terminates by remaining_hops
+    {
+        let outcome: bool8 = match remaining_hops > 0u64 {
             false -> false,
             true -> {
                 let init_acc: HopLookup = HopLookup {
@@ -585,7 +604,8 @@ public machine trace_exclusive_indirect_return_chain(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -595,12 +615,12 @@ public machine check_packed_gpr_return_placement(
     placement_shape_bytes: u32,
     locations: @[PackedGprLocation]
 ) -> bool8 {
-    match placement_shape_bytes != result_bytes {
+    let outcome: bool8 = match placement_shape_bytes != result_bytes {
         true -> false,
         false ->
             match result_bytes == 16u32 {
                 true -> {
-                    transition locations.length == 2u64 {
+                    match locations.length == 2u64 {
                         false -> false,
                         true -> {
                             let loc0: PackedGprLocation = locations[0u64];
@@ -613,7 +633,7 @@ public machine check_packed_gpr_return_placement(
                     match result_bytes == 8u32 || result_bytes == 4u32 {
                         false -> false,
                         true -> {
-                            transition locations.length == 1u64 {
+                            match locations.length == 1u64 {
                                 false -> false,
                                 true -> {
                                     let loc0: PackedGprLocation = locations[0u64];
@@ -623,7 +643,8 @@ public machine check_packed_gpr_return_placement(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const TERMINATOR_MENTION_SITE: u32 = 4294967295u32;
@@ -644,21 +665,23 @@ machine entries_sorted_by_place_id_step(
     index: u64
 ) -> bool8
     requires 1u64 <= index && index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         true ->
             match entries[index - 1u64].place_id <= entries[index].place_id {
                 true -> entries_sorted_by_place_id_step(entries, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine entries_sorted_by_place_id(
     entries: @[PlaceMentionEntry]
 ) -> bool8 {
-    match entries.length <= 1u64 {
+    transition entries.length <= 1u64 {
         true -> true,
         false -> entries_sorted_by_place_id_step(entries, 1u64)
     }
@@ -670,22 +693,23 @@ public machine find_place_mention_range(
     entries: @[PlaceMentionEntry],
     target_place: u32
 ) -> MentionRange {
-    match entries_sorted_by_place_id(entries) {
+    let outcome: MentionRange = match entries_sorted_by_place_id(entries) {
         false -> MentionRange { start_index: entries.length, count: 0u64 },
         true -> {
             let start_pos: u64 = lower_bound(entries, target_place, 0u64, entries.length);
-            transition start_pos <= entries.length {
+            match start_pos <= entries.length {
                 false -> MentionRange { start_index: entries.length, count: 0u64 },
                 true -> {
                     let end_pos: u64 = upper_bound(entries, target_place, start_pos, entries.length - start_pos);
-                    transition end_pos <= entries.length && start_pos <= end_pos {
+                    match end_pos <= entries.length && start_pos <= end_pos {
                         true -> MentionRange { start_index: start_pos, count: end_pos - start_pos },
                         false -> MentionRange { start_index: start_pos, count: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         entries: @[PlaceMentionEntry],
@@ -695,18 +719,19 @@ public machine find_place_mention_range(
     ) -> u64
         requires lo <= entries.length
         requires span <= entries.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> lo,
             true -> {
                 let half: u64 = span / 2u64;
                 let span_minus_one: u64 = span - 1u64;
-                transition half <= span_minus_one && half <= entries.length - lo {
+                match half <= span_minus_one && half <= entries.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         let right_span: u64 = span_minus_one - half;
-                        transition mid < entries.length && right_span <= entries.length - (mid + 1u64) {
+                        match mid < entries.length && right_span <= entries.length - (mid + 1u64) {
                             false -> lo,
                             true ->
                                 match entries[mid].place_id < target_place {
@@ -717,7 +742,8 @@ public machine find_place_mention_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -728,18 +754,19 @@ public machine find_place_mention_range(
     ) -> u64
         requires lo <= entries.length
         requires span <= entries.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> lo,
             true -> {
                 let half: u64 = span / 2u64;
                 let span_minus_one: u64 = span - 1u64;
-                transition half <= span_minus_one && half <= entries.length - lo {
+                match half <= span_minus_one && half <= entries.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         let right_span: u64 = span_minus_one - half;
-                        transition mid < entries.length && right_span <= entries.length - (mid + 1u64) {
+                        match mid < entries.length && right_span <= entries.length - (mid + 1u64) {
                             false -> lo,
                             true ->
                                 match entries[mid].place_id <= target_place {
@@ -750,7 +777,8 @@ public machine find_place_mention_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -763,16 +791,17 @@ public machine place_escapes_same_block_window(
     owner_block_index: u32,
     def_inst_index: u32
 ) -> bool8 {
-    match !entries_sorted_by_place_id(entries) {
+    let outcome: bool8 = match !entries_sorted_by_place_id(entries) {
         true -> true,
         false -> {
             let range: MentionRange = find_place_mention_range(entries, target_place);
-            transition range.start_index <= entries.length && range.count <= entries.length - range.start_index {
+            match range.start_index <= entries.length && range.count <= entries.length - range.start_index {
                 false -> true,
                 true -> scan_place_range(entries, range.start_index, range.start_index + range.count, owner_block_index, def_inst_index)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_place_range(
         entries: @[PlaceMentionEntry],
@@ -782,8 +811,9 @@ public machine place_escapes_same_block_window(
         def_inst_index: u32
     ) -> bool8
         requires entry_index <= end_index && end_index <= entries.length
-        terminates by end_index - entry_index {
-        transition entry_index < end_index {
+        terminates by end_index - entry_index
+    {
+        let outcome: bool8 = match entry_index < end_index {
             false -> false,
             true -> {
                 let entry: PlaceMentionEntry = entries[entry_index];
@@ -792,6 +822,7 @@ public machine place_escapes_same_block_window(
                     false -> scan_place_range(entries, entry_index + 1u64, end_index, owner_block_index, def_inst_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }

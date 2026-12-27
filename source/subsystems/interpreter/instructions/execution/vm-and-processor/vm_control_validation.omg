@@ -166,7 +166,7 @@ machine control_args_match(
     slots_len: u64,
     dense_slot_limit: u64
 ) -> bool8 {
-    match ids_len == slots_len && ids_start <= value_ids.length && ids_len <= value_ids.length - ids_start && slots_start <= arg_slots.length
+    transition ids_len == slots_len && ids_start <= value_ids.length && ids_len <= value_ids.length - ids_start && slots_start <= arg_slots.length
             && slots_len <= arg_slots.length - slots_start {
         false -> false,
         true -> step(value_ids, ids_start, arg_slots, slots_start, ids_len, 0u64, dense_slot_limit)
@@ -184,15 +184,17 @@ machine control_args_match(
         requires ids_start <= value_ids.length && count <= value_ids.length - ids_start
         requires slots_start <= arg_slots.length && count <= arg_slots.length - slots_start
         requires offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             true ->
                 match dense_value_matches_slot(value_ids[ids_start + offset], arg_slots[slots_start + offset], dense_slot_limit) {
                     false -> false,
                     true -> step(value_ids, ids_start, arg_slots, slots_start, count, offset + 1u64, dense_slot_limit)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -205,7 +207,7 @@ machine control_struct_args_match(
     pairs_start: u64,
     count: u64
 ) -> bool8 {
-    match args_start <= struct_args.length && count <= struct_args.length - args_start && params_start <= struct_params.length && count <= struct_params.length - params_start
+    transition args_start <= struct_args.length && count <= struct_args.length - args_start && params_start <= struct_params.length && count <= struct_params.length - params_start
             && pairs_start <= fast_pairs.length && count <= fast_pairs.length - pairs_start {
         false -> false,
         true -> step(struct_args, args_start, struct_params, params_start, fast_pairs, pairs_start, count, 0u64)
@@ -225,8 +227,9 @@ machine control_struct_args_match(
         requires params_start <= struct_params.length && count <= struct_params.length - params_start
         requires pairs_start <= fast_pairs.length && count <= fast_pairs.length - pairs_start
         requires offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             true -> {
                 let arg: VmControlStructArg = struct_args[args_start + offset];
                 let param: VmControlStructParam = struct_params[params_start + offset];
@@ -238,7 +241,8 @@ machine control_struct_args_match(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -248,13 +252,14 @@ machine callee_is_simple(
     callee_id: u64,
     has_loan_completion: bool8
 ) -> bool8 {
-    match !has_loan_completion && callee_idx < callees.length {
+    let outcome: bool8 = match !has_loan_completion && callee_idx < callees.length {
         false -> false,
         true -> {
             let target: VmControlCalleeSummary = callees[callee_idx];
             target.machine_id == callee_id && target.entry_claims_empty && target.content_entry_claims_empty && target.block_entry_claims_empty
         }
-    }
+    };
+    outcome
 }
 
 machine fast_simple_op_matches(
@@ -298,7 +303,7 @@ machine validate_borrowed_unit_call_op(
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
 ) -> bool8 {
-    match operation.kind == PSI_OP_CALL_UNIT && !operation.result_is_scalar && operation.crash_continuations_empty && operation.claim_transfers_empty
+    let outcome: bool8 = match operation.kind == PSI_OP_CALL_UNIT && !operation.result_is_scalar && operation.crash_continuations_empty && operation.claim_transfers_empty
             && callee_is_simple(callees, fast.callee_idx, operation.callee_id, operation.has_loan_completion) && fast.callee_idx < callees.length {
         false -> false,
         true -> {
@@ -314,7 +319,8 @@ machine validate_borrowed_unit_call_op(
                 fast.struct_pairs_len
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `vm/control.rs::operation`.
@@ -329,7 +335,7 @@ public machine validate_vm_control_operation(
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
 ) -> bool8 {
-    match fast.kind == FAST_OP_GENERIC {
+    let outcome: bool8 = match fast.kind == FAST_OP_GENERIC {
         true -> true,
         false ->
             match operation.has_suspension_crossing {
@@ -355,7 +361,8 @@ public machine validate_vm_control_operation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine control_edge_matches(
@@ -367,7 +374,7 @@ machine control_edge_matches(
     arg_slots: @[u64],
     dense_slot_limit: u64
 ) -> bool8 {
-    match src_edge.cleanup_actions_empty && block_entry_claims_empty && fast_edge.edge_id == src_edge.edge_id && fast_edge.target_block_id == src_edge.target_block_id
+    let outcome: bool8 = match src_edge.cleanup_actions_empty && block_entry_claims_empty && fast_edge.edge_id == src_edge.edge_id && fast_edge.target_block_id == src_edge.target_block_id
             && fast_edge.target_block_idx < source_blocks.length {
         false -> false,
         true ->
@@ -380,7 +387,8 @@ machine control_edge_matches(
                 fast_edge.arg_slots_len,
                 dense_slot_limit
             )
-    }
+    };
+    outcome
 }
 
 // Mirrors `vm/control.rs::terminator`.
@@ -393,7 +401,7 @@ public machine validate_vm_control_terminator(
     arg_slots: @[u64],
     dense_slot_limit: u64
 ) -> bool8 {
-    match block.has_assembly_exit {
+    let outcome: bool8 = match block.has_assembly_exit {
         true -> fast.term_kind == FAST_TERM_GENERIC,
         false ->
             match fast.term_kind == FAST_TERM_GENERIC {
@@ -448,7 +456,8 @@ public machine validate_vm_control_terminator(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine source_blocks_contain_entry(
@@ -457,15 +466,17 @@ machine source_blocks_contain_entry(
     block_index: u64
 ) -> bool8
     requires block_index <= source_blocks.length
-    terminates by source_blocks.length - block_index {
-    transition block_index < source_blocks.length {
+    terminates by source_blocks.length - block_index
+{
+    let outcome: bool8 = match block_index < source_blocks.length {
         true ->
             match source_blocks[block_index].block_id == entry_block_id {
                 true -> true,
                 false -> source_blocks_contain_entry(source_blocks, entry_block_id, block_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_block_ops_loop(
@@ -486,8 +497,9 @@ machine validate_block_ops_loop(
     requires src_start <= source_ops.length && count <= source_ops.length - src_start
     requires fast_start <= fast_ops.length && count <= fast_ops.length - fast_start
     requires offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         true ->
             match validate_vm_control_operation(
                     source_ops[src_start + offset],
@@ -519,7 +531,8 @@ machine validate_block_ops_loop(
                     )
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine validate_machine_blocks_loop(
@@ -539,8 +552,9 @@ machine validate_machine_blocks_loop(
 ) -> bool8
     requires source_blocks.length == fast_blocks.length
     requires block_index <= source_blocks.length
-    terminates by source_blocks.length - block_index {
-    transition block_index < source_blocks.length {
+    terminates by source_blocks.length - block_index
+{
+    let outcome: bool8 = match block_index < source_blocks.length {
         true -> {
             let src_ops_start: u64 = source_blocks[block_index].ops_start;
             let src_ops_len: u64 = source_blocks[block_index].ops_len;
@@ -595,7 +609,8 @@ machine validate_machine_blocks_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `vm/control.rs::CheckedMachine::check`.
@@ -613,7 +628,7 @@ public machine validate_compiled_machine_control(
     fast_struct_pairs: @[VmControlFastStructPair],
     dense_slot_limit: u64
 ) -> bool8 {
-    match header.source_id == header.code_id && header.source_entry_block_id == header.code_entry_block_id && source_blocks.length == fast_blocks.length
+    let outcome: bool8 = match header.source_id == header.code_id && header.source_entry_block_id == header.code_entry_block_id && source_blocks.length == fast_blocks.length
             && source_blocks_contain_entry(source_blocks, header.source_entry_block_id, 0u64) {
         false -> false,
         true ->
@@ -632,5 +647,6 @@ public machine validate_compiled_machine_control(
                 fast_struct_pairs,
                 dense_slot_limit
             )
-    }
+    };
+    outcome
 }

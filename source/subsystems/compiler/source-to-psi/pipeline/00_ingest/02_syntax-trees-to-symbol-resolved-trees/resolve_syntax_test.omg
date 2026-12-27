@@ -29,13 +29,13 @@ machine shrink_test_buf<T [copy]>(
     ensures slot.length <= 4294967294u64
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<T>(len) {
+    match |dyn|::allocate_zeroed::<T>(len) {
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as fresh } -> {
             let old_buf: |dyn|::DynamicBuffer<T> = swap_test_buf::<T>(slot, move fresh);
             |dyn|::release::<T>(move old_buf);
         }
-    }
+    };
 
     machine swap_test_buf<E [copy]>(
         dst: @mutable |dyn|::DynamicBuffer<E>,
@@ -113,7 +113,7 @@ machine make_ident(
     start: u64,
     end: u64
 ) -> |ids|::Identifier {
-    match start <= 4294967295u64 && end <= 4294967295u64 {
+    transition start <= 4294967295u64 && end <= 4294967295u64 {
         true -> |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u32, span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 } }),
         false -> |ids|::ident_missing()
     }
@@ -924,7 +924,7 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
     ) -> u32
         crashes? Trap
     {
-        match |machines|::machine_page_create() {
+        let outcome: u32 = match |machines|::machine_page_create() {
             |machines|::MachinePageCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -947,7 +947,8 @@ public machine test_refinement_membership_requires_the_complete_parent_path()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5994,13 +5995,13 @@ public machine test_statement_span_cursor_handles_over_worklist_cap_and_rejects_
         requires index <= limit && limit <= handles.length
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 handles[index] = make_handle(0u64);
                 fill_stmt_handles(handles, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -7255,7 +7256,7 @@ public machine test_requirement_binding_and_undetermined_nan_resolution_twins()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_static_argument_walks_nested_member_chain_twins()

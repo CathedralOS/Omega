@@ -44,8 +44,9 @@ machine fields_are_sorted(
     entries: @[InstantiatedFieldEntry],
     index: u64
 ) -> bool8
-    requires index <= entries.length {
-    match entries.length <= 1u64 {
+    requires index <= entries.length
+{
+    transition entries.length <= 1u64 {
         true -> true,
         false -> check_loop(entries, index)
     }
@@ -56,15 +57,17 @@ machine fields_are_sorted(
     ) -> bool8
         requires entries.length >= 2u64
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length - 1u64 {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index < entries.length - 1u64 {
             true ->
                 match entries[index].field_id <= entries[index + 1u64].field_id {
                     true -> check_loop(entries, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -73,22 +76,24 @@ machine sort_fields_insertion(
     index: u64
 )
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    match index < entries.length {
         true -> {
             sift_down(entries, index);
             sort_fields_insertion(entries, index + 1u64)
         },
         false -> done()
-    }
+    };
 
     machine sift_down(
         entries: @mutable [InstantiatedFieldEntry],
         inner_index: u64
     )
         requires inner_index < entries.length
-        terminates by inner_index {
-        transition inner_index > 0u64 {
+        terminates by inner_index
+    {
+        match inner_index > 0u64 {
             true ->
                 match entries[inner_index - 1u64].field_id > entries[inner_index].field_id {
                     true -> {
@@ -100,7 +105,7 @@ machine sort_fields_insertion(
                     false -> done()
                 },
             false -> done()
-        }
+        };
     }
 
     machine done() {
@@ -111,8 +116,9 @@ machine fields_strictly_increasing(
     entries: @[InstantiatedFieldEntry],
     index: u64
 ) -> bool8
-    requires index <= entries.length {
-    match entries.length <= 1u64 {
+    requires index <= entries.length
+{
+    transition entries.length <= 1u64 {
         true -> true,
         false -> scan_loop(entries, index)
     }
@@ -123,15 +129,17 @@ machine fields_strictly_increasing(
     ) -> bool8
         requires entries.length >= 2u64
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length - 1u64 {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index < entries.length - 1u64 {
             true ->
                 match entries[index].field_id < entries[index + 1u64].field_id {
                     true -> scan_loop(entries, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -140,7 +148,7 @@ machine fields_strictly_increasing(
 public machine instantiated_fields_canonicalize(
     entries: @mutable [InstantiatedFieldEntry]
 ) -> bool8 {
-    match entries.length <= 1u64 {
+    let outcome: bool8 = match entries.length <= 1u64 {
         true -> true,
         false -> {
             match fields_are_sorted(entries, 0u64) {
@@ -149,7 +157,8 @@ public machine instantiated_fields_canonicalize(
             };
             fields_strictly_increasing(entries, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `InstantiatedFieldTypes::get`: binary search over canonical `field_id`-sorted entries.
@@ -167,11 +176,12 @@ public machine instantiated_fields_get(
     ) -> OptInstantiatedField
         requires low_index <= entries.length
         requires remaining_span <= entries.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptInstantiatedField = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < entries.length - low_index {
+                match half_span < remaining_span && half_span < entries.length - low_index {
                     false -> OptInstantiatedField {
                             some: false,
                             entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
@@ -179,12 +189,12 @@ public machine instantiated_fields_get(
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let key: u64 = entries[mid].field_id;
-                        transition {
+                        match {
                             key == target -> OptInstantiatedField { some: true, entry: entries[mid] },
                             key < target -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
                                     true -> search(entries, target, next_low, next_span),
                                     false ->
                                         OptInstantiatedField {
@@ -202,6 +212,7 @@ public machine instantiated_fields_get(
                     some: false,
                     entry: InstantiatedFieldEntry { field_id: 0u64, field_type_kind: 0u8, field_type_ref: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }

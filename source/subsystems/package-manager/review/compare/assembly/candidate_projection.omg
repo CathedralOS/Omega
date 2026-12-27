@@ -49,12 +49,12 @@ machine review_lt(
     left: CandidateReviewRow,
     right: CandidateReviewRow
 ) -> bool8 {
-    transition (left.key_id < right.key_id) {
+    let outcome: bool8 = match (left.key_id < right.key_id) {
         true -> {
             true
         },
         false -> {
-            transition (left.key_id == right.key_id) {
+            match (left.key_id == right.key_id) {
                 true -> {
                     left.purpose < right.purpose
                 },
@@ -63,7 +63,8 @@ machine review_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reviews_already_sorted(
@@ -72,15 +73,17 @@ machine reviews_already_sorted(
     count: u64
 ) -> bool8
     requires count <= reviews.length && index <= count
-    terminates by count - index {
-    transition index < count && index > 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count && index > 0u64 {
         true ->
             match review_lt(reviews[index], reviews[index - 1u64]) {
                 true -> false,
                 false -> reviews_already_sorted(reviews, index + 1u64, count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine custodies_already_sorted(
@@ -89,15 +92,17 @@ machine custodies_already_sorted(
     count: u64
 ) -> bool8
     requires count <= custodies.length && index <= count
-    terminates by count - index {
-    transition index < count && index > 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count && index > 0u64 {
         true ->
             match custodies[index].key_id < custodies[index - 1u64].key_id {
                 true -> false,
                 false -> custodies_already_sorted(custodies, index + 1u64, count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_reviews(
@@ -106,9 +111,10 @@ machine sift_down_reviews(
     end: u64
 )
     requires end <= reviews.length && start < end
-    terminates by end - start {
+    terminates by end - start
+{
     let tail_count: u64 = end - start;
-    transition tail_count > start + 1u64 {
+    match tail_count > start + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (start + 1u64);
             let left: u64 = end - rem_after_left;
@@ -122,7 +128,7 @@ machine sift_down_reviews(
                 },
                 false -> left
             };
-            transition best > start && end - best < end - start && review_lt(reviews[start], reviews[best]) {
+            match best > start && end - best < end - start && review_lt(reviews[start], reviews[best]) {
                 true -> {
                     let temporary: CandidateReviewRow = reviews[start];
                     reviews[start] = reviews[best];
@@ -133,7 +139,7 @@ machine sift_down_reviews(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_reviews(
@@ -142,14 +148,15 @@ machine heapify_reviews(
     count: u64
 )
     requires count <= reviews.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             sift_down_reviews(reviews, remaining - 1u64, count);
             heapify_reviews(reviews, remaining - 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_reviews(
@@ -157,8 +164,9 @@ machine extract_reviews(
     end: u64
 )
     requires end <= reviews.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: CandidateReviewRow = reviews[0u64];
@@ -168,7 +176,7 @@ machine extract_reviews(
             extract_reviews(reviews, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sift_down_custodies(
@@ -177,9 +185,10 @@ machine sift_down_custodies(
     end: u64
 )
     requires end <= custodies.length && start < end
-    terminates by end - start {
+    terminates by end - start
+{
     let tail_count: u64 = end - start;
-    transition tail_count > start + 1u64 {
+    match tail_count > start + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (start + 1u64);
             let left: u64 = end - rem_after_left;
@@ -193,7 +202,7 @@ machine sift_down_custodies(
                 },
                 false -> left
             };
-            transition best > start && end - best < end - start && custodies[start].key_id < custodies[best].key_id {
+            match best > start && end - best < end - start && custodies[start].key_id < custodies[best].key_id {
                 true -> {
                     let temporary: CustodyRow = custodies[start];
                     custodies[start] = custodies[best];
@@ -204,7 +213,7 @@ machine sift_down_custodies(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_custodies(
@@ -213,14 +222,15 @@ machine heapify_custodies(
     count: u64
 )
     requires count <= custodies.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             sift_down_custodies(custodies, remaining - 1u64, count);
             heapify_custodies(custodies, remaining - 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_custodies(
@@ -228,8 +238,9 @@ machine extract_custodies(
     end: u64
 )
     requires end <= custodies.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: CustodyRow = custodies[0u64];
@@ -239,15 +250,16 @@ machine extract_custodies(
             extract_custodies(custodies, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine maybe_sort_reviews(
     reviews: @mutable [CandidateReviewRow],
     count: u64
 ) -> u64
-    requires count <= reviews.length && count <= 1000000000u64 {
-    transition (count > 1u64) {
+    requires count <= reviews.length && count <= 1000000000u64
+{
+    let outcome: u64 = match (count > 1u64) {
         true -> {
             match reviews_already_sorted(@reviews[..], 1u64, count) {
                 true -> 1u64,
@@ -261,15 +273,17 @@ machine maybe_sort_reviews(
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_sort_custodies(
     custodies: @mutable [CustodyRow],
     count: u64
 ) -> u64
-    requires count <= custodies.length && count <= 1000000000u64 {
-    transition (count > 1u64) {
+    requires count <= custodies.length && count <= 1000000000u64
+{
+    let outcome: u64 = match (count > 1u64) {
         true -> {
             match custodies_already_sorted(@custodies[..], 1u64, count) {
                 true -> 1u64,
@@ -283,7 +297,8 @@ machine maybe_sort_custodies(
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 data CheckError [copy] {
@@ -297,11 +312,12 @@ machine check_duplicates_loop(
     count: u64
 ) -> CheckError
     requires count <= reviews.length && index <= count
-    terminates by count - index {
-    transition (index < count && index > 0u64) {
+    terminates by count - index
+{
+    let outcome: CheckError = match (index < count && index > 0u64) {
         true -> {
             let prev_key: u64 = reviews[index - 1u64].key_id;
-            transition (prev_key == reviews[index].key_id && reviews[index - 1u64].purpose == reviews[index].purpose) {
+            match (prev_key == reviews[index].key_id && reviews[index - 1u64].purpose == reviews[index].purpose) {
                 true -> {
                     CheckError { status: ERR_DUPLICATE_REVIEW, key: prev_key }
                 },
@@ -313,7 +329,8 @@ machine check_duplicates_loop(
         false -> {
             CheckError { status: PROJ_OK, key: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine check_duplicate_custodies_loop(
@@ -322,12 +339,13 @@ machine check_duplicate_custodies_loop(
     count: u64
 ) -> CheckError
     requires count <= custodies.length && index <= count
-    terminates by count - index {
-    transition (index < count && index > 0u64) {
+    terminates by count - index
+{
+    let outcome: CheckError = match (index < count && index > 0u64) {
         true -> {
             let prev: CustodyRow = custodies[index - 1u64];
             let current: CustodyRow = custodies[index];
-            transition (prev.key_id == current.key_id) {
+            match (prev.key_id == current.key_id) {
                 true -> {
                     CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
                 },
@@ -339,7 +357,8 @@ machine check_duplicate_custodies_loop(
         false -> {
             CheckError { status: PROJ_OK, key: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine check_reviews_loop(
@@ -351,28 +370,29 @@ machine check_reviews_loop(
     exec_profile: u64
 ) -> CheckError
     requires count <= reviews.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: CheckError = match (index < count) {
         true -> {
             let row: CandidateReviewRow = reviews[index];
-            transition (row.policy_owner_id != row.key_id) {
+            match (row.policy_owner_id != row.key_id) {
                 true -> {
                     CheckError { status: ERR_POLICY_OWNER_MISMATCH, key: row.key_id }
                 },
                 false -> {
-                    transition (!row.in_roster || (row.purpose != PURPOSE_PRODUCT && row.purpose != PURPOSE_BUILD)) {
+                    match (!row.in_roster || (row.purpose != PURPOSE_PRODUCT && row.purpose != PURPOSE_BUILD)) {
                         true -> {
                             CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: row.key_id }
                         },
                         false -> {
                             let target_ok: bool8 = check_review_target(row, target_profile, has_exec, exec_profile);
-                            transition (!target_ok) {
+                            match (!target_ok) {
                                 true -> {
                                     CheckError { status: ERR_TARGET_MISMATCH, key: row.key_id }
                                 },
                                 false -> {
                                     let exec_ok: bool8 = row.has_exec_profile == has_exec && (!has_exec || row.exec_profile_id == exec_profile);
-                                    transition (!exec_ok) {
+                                    match (!exec_ok) {
                                         true -> {
                                             CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: row.key_id }
                                         },
@@ -390,7 +410,8 @@ machine check_reviews_loop(
         false -> {
             CheckError { status: PROJ_OK, key: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine check_review_target(
@@ -399,17 +420,17 @@ machine check_review_target(
     has_exec: bool8,
     exec_profile: u64
 ) -> bool8 {
-    transition (row.policy_target_id != row.context_target_id) {
+    let outcome: bool8 = match (row.policy_target_id != row.context_target_id) {
         true -> {
             false
         },
         false -> {
-            transition (row.purpose == PURPOSE_PRODUCT) {
+            match (row.purpose == PURPOSE_PRODUCT) {
                 true -> {
                     row.context_target_id == target_profile
                 },
                 false -> {
-                    transition (row.purpose == PURPOSE_BUILD) {
+                    match (row.purpose == PURPOSE_BUILD) {
                         true -> {
                             has_exec && row.context_target_id == exec_profile
                         },
@@ -420,7 +441,8 @@ machine check_review_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass two-pointer merge of sorted custodies and sorted reviews:
@@ -445,11 +467,12 @@ machine skip_smaller_reviews_loop(
 ) -> SkipUnexpectedOutcome
     requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
     ensures result.ri <= rcount && result.steps <= result.ri
-    terminates by rcount - ri {
-    transition (ri < rcount) {
+    terminates by rcount - ri
+{
+    let outcome: SkipUnexpectedOutcome = match (ri < rcount) {
         true -> {
             let r_key: u64 = reviews[ri].key_id;
-            transition (r_key < custody_key) {
+            match (r_key < custody_key) {
                 true -> {
                     let next_has: bool8 = true;
                     let next_key: u64 = select_first_u64(has_unexp, unexp_key, r_key);
@@ -473,7 +496,8 @@ machine skip_smaller_reviews_loop(
                 steps: steps
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_first_u64(
@@ -481,14 +505,15 @@ machine select_first_u64(
     first_val: u64,
     second_val: u64
 ) -> u64 {
-    transition (keep_first) {
+    let outcome: u64 = match (keep_first) {
         true -> {
             first_val
         },
         false -> {
             second_val
         }
-    }
+    };
+    outcome
 }
 
 data MatchCustodyOutcome [copy] {
@@ -507,12 +532,13 @@ machine match_equal_reviews_loop(
 ) -> MatchCustodyOutcome
     requires rcount <= reviews.length && rcount <= 1000000000u64 && ri <= rcount && steps <= ri
     ensures result.ri <= rcount && (result.status != PROJ_OK || result.steps <= result.ri)
-    terminates by rcount - ri {
-    transition (ri < rcount) {
+    terminates by rcount - ri
+{
+    let outcome: MatchCustodyOutcome = match (ri < rcount) {
         true -> {
-            transition (reviews[ri].key_id == custody_key) {
+            match (reviews[ri].key_id == custody_key) {
                 true -> {
-                    transition (reviews[ri].resolution_id != custody_res) {
+                    match (reviews[ri].resolution_id != custody_res) {
                         true -> {
                             MatchCustodyOutcome { status: ERR_RESOLUTION_DIFFERS, ri: ri, steps: steps + 1u64 }
                         },
@@ -529,7 +555,8 @@ machine match_equal_reviews_loop(
         false -> {
             MatchCustodyOutcome { status: PROJ_OK, ri: ri, steps: steps }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_custodies_and_reviews_loop(
@@ -548,14 +575,15 @@ machine merge_custodies_and_reviews_loop(
     requires ccount <= custodies.length && rcount <= reviews.length
     requires ccount <= 1000000000u64 && rcount <= 1000000000u64
     requires ci <= ccount && ri <= rcount && steps <= ri
-    terminates by ccount - ci {
-    transition (ci < ccount) {
+    terminates by ccount - ci
+{
+    let outcome: ProjectionOutcome = match (ci < ccount) {
         true -> {
             let count: CustodyRow = custodies[ci];
             let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, count.key_id, has_unexp, unexp_key, steps);
             let start_ri: u64 = sk.ri;
             let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, count.key_id, count.resolution_id, sk.steps);
-            transition (mt.status != PROJ_OK) {
+            match (mt.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
                         status: mt.status,
@@ -566,7 +594,7 @@ machine merge_custodies_and_reviews_loop(
                     }
                 },
                 false -> {
-                    transition (mt.ri == start_ri) {
+                    match (mt.ri == start_ri) {
                         true -> {
                             ProjectionOutcome {
                                 status: ERR_MISSING_REVIEW,
@@ -596,7 +624,7 @@ machine merge_custodies_and_reviews_loop(
             }
         },
         false -> {
-            transition (has_unexp) {
+            match (has_unexp) {
                 true -> {
                     ProjectionOutcome {
                         status: ERR_UNEXPECTED_REVIEW,
@@ -607,7 +635,7 @@ machine merge_custodies_and_reviews_loop(
                     }
                 },
                 false -> {
-                    transition (ri < rcount) {
+                    match (ri < rcount) {
                         true -> {
                             ProjectionOutcome {
                                 status: ERR_UNEXPECTED_REVIEW,
@@ -630,7 +658,8 @@ machine merge_custodies_and_reviews_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice-backed counterpart of `validate_candidate_reviews`: lifts
@@ -645,8 +674,8 @@ public machine validate_candidate_reviews_in_slice(
     target_profile: u64,
     maximum_packages: u64
 ) -> ProjectionOutcome {
-    transition (maximum_packages <= 500000000u64 && custody_count <= maximum_packages && custody_count <= custodies.length && review_count <= maximum_packages * 2u64
-            && review_count <= reviews.length) {
+    let outcome: ProjectionOutcome = match (maximum_packages <= 500000000u64 && custody_count <= maximum_packages && custody_count <= custodies.length
+            && review_count <= maximum_packages * 2u64 && review_count <= reviews.length) {
         true -> {
             let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
             let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
@@ -662,7 +691,7 @@ public machine validate_candidate_reviews_in_slice(
                         false -> CheckError { status: PROJ_OK, key: 0u64 }
                     }
             };
-            transition (cust_dup.status != PROJ_OK) {
+            match (cust_dup.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
                         status: cust_dup.status,
@@ -673,7 +702,7 @@ public machine validate_candidate_reviews_in_slice(
                     }
                 },
                 false -> {
-                    transition (review_count != roster_occurrence_count) {
+                    match (review_count != roster_occurrence_count) {
                         true -> {
                             ProjectionOutcome {
                                 status: ERR_OCCURRENCE_COVERAGE,
@@ -693,7 +722,7 @@ public machine validate_candidate_reviews_in_slice(
                                 false -> 0u64
                             };
                             let rev_err: CheckError = check_reviews_loop(@reviews[..], 0u64, review_count, target_profile, first_has_exec, first_exec_id);
-                            transition (rev_err.status != PROJ_OK) {
+                            match (rev_err.status != PROJ_OK) {
                                 true -> {
                                     ProjectionOutcome {
                                         status: rev_err.status,
@@ -733,5 +762,6 @@ public machine validate_candidate_reviews_in_slice(
                 merge_steps: 0u64
             }
         }
-    }
+    };
+    outcome
 }

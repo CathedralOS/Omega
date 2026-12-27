@@ -20,7 +20,7 @@ public data Projection [copy] {
 public machine projection(
     format: u8
 ) -> Projection {
-    match {
+    transition {
         format == |places|::FLOAT_BINARY32 ->
             Projection {
                 format: 32,
@@ -48,7 +48,7 @@ public data Operation [copy] {
 public machine fixed(
     row: u8
 ) -> Operation {
-    match row {
+    transition row {
         0 ->
             operation(
                 MEANING,
@@ -360,7 +360,7 @@ public machine semantic_row(
     kind: u8,
     builtin: u8
 ) -> u8 {
-    match {
+    transition {
         kind == 3 && builtin <= 1 -> 4,
         kind != 0 -> 255,
         builtin == 0 -> 9,

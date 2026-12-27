@@ -26,6 +26,23 @@ pub(crate) fn parse_body<'tokens, 'source>(
         .take_punctuation(PunctuationKind::LeftBrace, "{")?
         .deepen_call()?;
     let (statements, input) = parse_statements(syntax_trees, input, requires_result)?;
+    // Ordinary machines, nested machines and trait defaults all enter here.
+    // Check each body once, before publishing it to any parser client.
+    let mut first = None;
+    syntax_trees::dispatch::audit_body(
+        syntax_trees,
+        syntax_trees.items.statements(statements),
+        |issue| {
+            if first.is_none_or(|earlier: syntax_trees::dispatch::Violation| {
+                issue.span.span.start < earlier.span.span.start
+            }) {
+                first = Some(issue);
+            }
+        },
+    );
+    if let Some(issue) = first {
+        return Err(crate::ParseError::dispatch_issue(issue));
+    }
     let (nested_machines, input) = if input.at_punctuation(PunctuationKind::RightBrace) {
         (HandleSpan::empty(), input)
     } else {

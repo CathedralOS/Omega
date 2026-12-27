@@ -4,8 +4,9 @@ machine lower_id_bad(id: u32, pos: u64) -> u32 {
 }
 
 public machine main() -> u8 {
-    match lower_id_bad(5u32, 8u64) == 0u32 {
+    let outcome: u8 = match lower_id_bad(5u32, 8u64) == 0u32 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

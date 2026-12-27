@@ -158,8 +158,9 @@ public machine slp_has_candidates(
         stores: u32
     ) -> bool8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index >= items.length {
+        terminates by items.length - index
+    {
+        let outcome: bool8 = match index >= items.length {
             true -> false,
             false -> {
                 let next_stores: u32 = match slp_is_store(items[index]) {
@@ -171,7 +172,8 @@ public machine slp_has_candidates(
                     false -> scan(items, index + 1u64, next_stores)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -179,7 +181,7 @@ machine slp_abs_diff_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left - right,
         false -> right - left
     }
@@ -189,34 +191,36 @@ machine slp_row_operand_vreg(
     row: SlpRow,
     operand: u8
 ) -> u32 {
-    match operand == 0u8 {
+    let outcome: u32 = match operand == 0u8 {
         true -> row.op0_vreg,
         false ->
             match operand == 1u8 {
                 true -> row.op1_vreg,
                 false -> row.op2_vreg
             }
-    }
+    };
+    outcome
 }
 
 machine slp_row_operand_class(
     row: SlpRow,
     operand: u8
 ) -> u16 {
-    match operand == 0u8 {
+    let outcome: u16 = match operand == 0u8 {
         true -> row.op0_class,
         false ->
             match operand == 1u8 {
                 true -> row.op1_class,
                 false -> row.op2_class
             }
-    }
+    };
+    outcome
 }
 
 machine slp_row_def_vreg(
     row: SlpRow
 ) -> u32 {
-    match row.operand_count == 3u8 {
+    transition row.operand_count == 3u8 {
         true -> row.op2_vreg,
         false -> row.op1_vreg
     }
@@ -225,7 +229,7 @@ machine slp_row_def_vreg(
 machine slp_expected_load_kind(
     lane_bytes: u8
 ) -> u8 {
-    match lane_bytes == 1u8 {
+    let outcome: u8 = match lane_bytes == 1u8 {
         true -> SLP_KIND_LOAD8,
         false ->
             match lane_bytes == 2u8 {
@@ -236,7 +240,8 @@ machine slp_expected_load_kind(
                         false -> SLP_KIND_OTHER
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine slp_contiguous(
@@ -268,14 +273,15 @@ public machine slp_contiguous(
         load_kind: u8
     ) -> bool8
         requires limit <= pos_list.length && lane_idx <= limit
-        terminates by limit - lane_idx {
-        transition lane_idx >= limit {
+        terminates by limit - lane_idx
+    {
+        let outcome: bool8 = match lane_idx >= limit {
             true -> true,
             false -> {
                 let pos: u64 = pos_list[lane_idx];
                 let step: u64 = lane_idx *| (lane as u64);
                 let target_off: u64 = (base_off as u64) +| step;
-                transition pos >= items.length || target_off > 4294967295u64 {
+                match pos >= items.length || target_off > 4294967295u64 {
                     true -> false,
                     false -> {
                         let row: SlpRow = items[pos];
@@ -290,7 +296,8 @@ public machine slp_contiguous(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,7 +305,7 @@ machine slp_check_row_operands_clean(
     row: SlpRow,
     is_store: bool8
 ) -> bool8 {
-    match row.has_fixed_or_early_clobber {
+    let outcome: bool8 = match row.has_fixed_or_early_clobber {
         true -> false,
         false ->
             match row.operand_count == 2u8 {
@@ -313,7 +320,8 @@ machine slp_check_row_operands_clean(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine slp_span_is_clean(
@@ -332,8 +340,9 @@ public machine slp_span_is_clean(
         last: u64
     ) -> bool8
         requires last < items.length && idx <= last + 1u64
-        terminates by last + 1u64 - idx {
-        transition idx > last {
+        terminates by last + 1u64 - idx
+    {
+        let outcome: bool8 = match idx > last {
             true -> true,
             false -> {
                 let row: SlpRow = items[idx];
@@ -349,7 +358,8 @@ public machine slp_span_is_clean(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -389,7 +399,7 @@ machine slp_emit_node(
     out_insts: @mutable [SlpEmitInst],
     out_remap: @mutable [SlpRemapEntry]
 ) -> SlpPlanState {
-    transition pos_count > positions.length || state.inst_len >= out_insts.length || state.inst_len >= SLP_MAX_PLAN_INSTS {
+    let outcome: SlpPlanState = match pos_count > positions.length || state.inst_len >= out_insts.length || state.inst_len >= SLP_MAX_PLAN_INSTS {
         true -> slp_fail_plan(state),
         false -> {
             let init_id: u32 = match pos_count > 0u64 {
@@ -412,16 +422,16 @@ machine slp_emit_node(
                 true -> rows[positions[0u64]].inline_chain_id,
                 false -> 0u32
             };
-            transition (pos_count == 0u64 && state.next_inst_id == 4294967295u32) || (pos_count > 0u64 && positions[0u64] >= rows.length) {
+            match (pos_count == 0u64 && state.next_inst_id == 4294967295u32) || (pos_count > 0u64 && positions[0u64] >= rows.length) {
                 true -> slp_fail_plan(state),
                 false -> {
                     let merged: SlpPlanState = record_remaps(rows, positions, pos_count, 0u64, init_id, init_mach, init_chain, state, out_remap);
-                    transition !merged.ok {
+                    match !merged.ok {
                         true -> merged,
                         false -> {
                             let new_vreg_opt_ok: bool8 = (is_store || (spec.first_register as u64) + (merged.vreg_count as u64) <= 4294967295u64)
                                 && merged.inst_len < out_insts.length && pos_count <= 4294967295u64;
-                            transition !new_vreg_opt_ok {
+                            match !new_vreg_opt_ok {
                                 true -> slp_fail_plan(merged),
                                 false -> {
                                     let out_vreg: u32 = match is_store {
@@ -473,7 +483,8 @@ machine slp_emit_node(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine record_remaps(
         items: @[SlpRow],
@@ -487,12 +498,13 @@ machine slp_emit_node(
         remaps: @mutable [SlpRemapEntry]
     ) -> SlpPlanState
         requires limit <= pos_list.length && idx <= limit
-        terminates by limit - idx {
-        transition idx >= limit {
+        terminates by limit - idx
+    {
+        let outcome: SlpPlanState = match idx >= limit {
             true -> st,
             false -> {
                 let pos: u64 = pos_list[idx];
-                transition pos >= items.length || st.remap_len >= remaps.length {
+                match pos >= items.length || st.remap_len >= remaps.length {
                     true -> slp_fail_plan(st),
                     false -> {
                         let row: SlpRow = items[pos];
@@ -524,7 +536,8 @@ machine slp_emit_node(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -545,8 +558,9 @@ machine slp_find_def_pos(
     ) -> u64
         requires remaining <= items.length
         ensures result <= items.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> items.length,
             false -> {
                 let idx: u64 = remaining - 1u64;
@@ -556,7 +570,8 @@ machine slp_find_def_pos(
                     false -> scan(items, idx, target)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -569,12 +584,13 @@ machine slp_all_same_input(
     idx: u64
 ) -> bool8
     requires count <= consumers.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    let outcome: bool8 = match idx >= count {
         true -> true,
         false -> {
             let pos: u64 = consumers[idx];
-            transition pos >= rows.length {
+            match pos >= rows.length {
                 true -> false,
                 false -> {
                     let row: SlpRow = rows[pos];
@@ -585,7 +601,8 @@ machine slp_all_same_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slp_collect_producers(
@@ -597,12 +614,13 @@ machine slp_collect_producers(
     idx: u64
 ) -> bool8
     requires count <= consumers.length && count <= out_positions.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    let outcome: bool8 = match idx >= count {
         true -> true,
         false -> {
             let consumer_pos: u64 = consumers[idx];
-            transition consumer_pos >= rows.length {
+            match consumer_pos >= rows.length {
                 true -> false,
                 false -> {
                     let crow: SlpRow = rows[consumer_pos];
@@ -611,7 +629,7 @@ machine slp_collect_producers(
                         false -> {
                             let val_vreg: u32 = slp_row_operand_vreg(crow, operand);
                             let def_pos: u64 = slp_find_def_pos(rows, consumer_pos, val_vreg);
-                            transition def_pos >= consumer_pos || def_pos >= rows.length {
+                            match def_pos >= consumer_pos || def_pos >= rows.length {
                                 true -> false,
                                 false -> {
                                     let prod: SlpRow = rows[def_pos];
@@ -629,7 +647,8 @@ machine slp_collect_producers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slp_all_same_kind(
@@ -640,12 +659,13 @@ machine slp_all_same_kind(
     idx: u64
 ) -> bool8
     requires count <= positions.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    let outcome: bool8 = match idx >= count {
         true -> true,
         false -> {
             let pos: u64 = positions[idx];
-            transition pos >= rows.length {
+            match pos >= rows.length {
                 true -> false,
                 false ->
                     match rows[pos].kind == expected_kind {
@@ -654,7 +674,8 @@ machine slp_all_same_kind(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slp_binary_cost(
@@ -662,7 +683,7 @@ machine slp_binary_cost(
     lane_bytes: u8,
     costs: SlpCosts
 ) -> u16 {
-    match kind == SLP_KIND_WRAPPING_MUL_I64 {
+    let outcome: u16 = match kind == SLP_KIND_WRAPPING_MUL_I64 {
         true ->
             match lane_bytes == 2u8 {
                 true -> costs.mul_i16_qc,
@@ -677,7 +698,8 @@ machine slp_binary_cost(
                         false -> costs.int_alu_qc
                     }
             }
-    }
+    };
+    outcome
 }
 
 data SlpFrame [copy] {
@@ -695,14 +717,15 @@ machine slp_copy_slice(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    match idx >= count {
         true -> {},
         false -> {
             dst[idx] = src[idx];
             slp_copy_slice(src, count, dst, idx + 1u64)
         }
-    }
+    };
 }
 
 machine slp_build_input(
@@ -716,7 +739,7 @@ machine slp_build_input(
     out_insts: @mutable [SlpEmitInst],
     out_remap: @mutable [SlpRemapEntry]
 ) -> SlpPlanState {
-    transition count == 0u64 || count > consumers.length || count > 64u64 || depth > SLP_MAX_DEPTH {
+    let outcome: SlpPlanState = match count == 0u64 || count > consumers.length || count > 64u64 || depth > SLP_MAX_DEPTH {
         true -> slp_fail_plan(state),
         false -> {
             mutable frames: [SlpFrame; 16];
@@ -732,7 +755,8 @@ machine slp_build_input(
             };
             run_dfs(rows, count, spec, state, @mutable frames[..], @mutable frame_pos[..], @mutable vals[..], 1u64, 0u64, 128u32, out_insts, out_remap)
         }
-    }
+    };
+    outcome
 
     machine run_dfs(
         items: @[SlpRow],
@@ -755,7 +779,8 @@ machine slp_build_input(
             && val_stk.length == 16u64
             && sp_len <= 16u64
             && val_len <= 16u64
-        terminates by steps_left {
+        terminates by steps_left
+    {
         transition steps_left == 0u32 {
             true -> slp_fail_plan(st),
             false -> dispatch_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, sp_len, val_len, steps_left - 1u32, insts, remaps)
@@ -782,7 +807,8 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && sp_len <= 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         transition sp_len == 0u64 {
             true -> finish_dfs(st, val_stk, val_len),
             false -> step_frame(items, lane_cnt, sp, st, stk, pos_stk, val_stk, sp_len - 1u64, val_len, next_steps, insts, remaps)
@@ -794,7 +820,8 @@ machine slp_build_input(
         val_stk: @mutable [u32],
         val_len: u64
     ) -> SlpPlanState
-        requires val_stk.length == 16u64 && val_len <= 16u64 {
+        requires val_stk.length == 16u64 && val_len <= 16u64
+    {
         transition val_len == 0u64 {
             true -> slp_fail_plan(st),
             false ->
@@ -835,9 +862,10 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         let fr: SlpFrame = stk[top_idx];
-        transition !st.ok || fr.depth > SLP_MAX_DEPTH || st.inst_len >= SLP_MAX_PLAN_INSTS {
+        let outcome: SlpPlanState = match !st.ok || fr.depth > SLP_MAX_DEPTH || st.inst_len >= SLP_MAX_PLAN_INSTS {
             true -> slp_fail_plan(st),
             false ->
                 match fr.phase == 0u8 {
@@ -848,7 +876,8 @@ machine slp_build_input(
                             false -> step_phase2(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, insts, remaps)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_phase1(
@@ -872,8 +901,9 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
-        transition val_len == 0u64 || top_idx + 1u64 >= 16u64 {
+            && val_len <= 16u64
+    {
+        let outcome: SlpPlanState = match val_len == 0u64 || top_idx + 1u64 >= 16u64 {
             true -> slp_fail_plan(st),
             false -> {
                 let left_v: u32 = val_stk[val_len - 1u64];
@@ -891,7 +921,8 @@ machine slp_build_input(
                 };
                 run_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, child_idx + 1u64, val_len - 1u64, next_steps, insts, remaps)
             }
-        }
+        };
+        outcome
     }
 
     machine step_phase2(
@@ -915,8 +946,9 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
-        transition val_len == 0u64 {
+            && val_len <= 16u64
+    {
+        let outcome: SlpPlanState = match val_len == 0u64 {
             true -> slp_fail_plan(st),
             false -> {
                 let right_v: u32 = val_stk[val_len - 1u64];
@@ -937,7 +969,7 @@ machine slp_build_input(
                     insts,
                     remaps
                 );
-                transition !emitted.ok || val_len - 1u64 >= 16u64 {
+                match !emitted.ok || val_len - 1u64 >= 16u64 {
                     true -> slp_fail_plan(emitted),
                     false -> {
                         val_stk[val_len - 1u64] = emitted.result_vreg;
@@ -945,7 +977,8 @@ machine slp_build_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_broadcast(
@@ -972,9 +1005,10 @@ machine slp_build_input(
             && val_stk.length == 16u64
             && top_idx < 16u64
             && val_len <= 16u64
-            && first_crow.operand_count > operand {
+            && first_crow.operand_count > operand
+    {
         let class_ok: bool8 = sp.broadcast_supported && slp_row_operand_class(first_crow, operand) == sp.broadcast_input_class;
-        transition !class_ok || val_len >= 16u64 {
+        let outcome: SlpPlanState = match !class_ok || val_len >= 16u64 {
             true -> slp_fail_plan(st),
             false -> {
                 let bcost: u16 = sp.costs.lane_insert_reg_qc +| sp.costs.shuffle_in_lane_qc;
@@ -996,7 +1030,7 @@ machine slp_build_input(
                     insts,
                     remaps
                 );
-                transition !emitted.ok {
+                match !emitted.ok {
                     true -> emitted,
                     false -> {
                         val_stk[val_len] = emitted.result_vreg;
@@ -1004,7 +1038,8 @@ machine slp_build_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_load(
@@ -1030,10 +1065,11 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         let dist_ok: bool8 = slp_abs_diff_u32(p0.byte_offset, sp.destination_offset) >= (sp.vector_bytes as u32);
         let cont_ok: bool8 = slp_contiguous(items, prod_pos, lane_cnt, sp.base_vreg, p0.byte_offset, sp.lane_bytes, sp.vector_bytes, false);
-        transition !dist_ok || !cont_ok || val_len >= 16u64 {
+        let outcome: SlpPlanState = match !dist_ok || !cont_ok || val_len >= 16u64 {
             true -> slp_fail_plan(st),
             false -> {
                 let with_load: SlpPlanState = SlpPlanState {
@@ -1067,7 +1103,7 @@ machine slp_build_input(
                     insts,
                     remaps
                 );
-                transition !emitted.ok {
+                match !emitted.ok {
                     true -> emitted,
                     false -> {
                         val_stk[val_len] = emitted.result_vreg;
@@ -1075,7 +1111,8 @@ machine slp_build_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_binary(
@@ -1102,9 +1139,10 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         let same_k: bool8 = slp_is_binary_kind(p0_kind) && slp_all_same_kind(items, prod_pos, lane_cnt, p0_kind, 0u64);
-        transition !same_k || top_idx + 1u64 >= 16u64 {
+        let outcome: SlpPlanState = match !same_k || top_idx + 1u64 >= 16u64 {
             true -> slp_fail_plan(st),
             false -> {
                 slp_copy_slice(prod_pos, lane_cnt, @mutable pos_stk[top_idx][..], 0u64);
@@ -1121,7 +1159,8 @@ machine slp_build_input(
                 };
                 run_dfs(items, lane_cnt, sp, st, stk, pos_stk, val_stk, child_idx + 1u64, val_len, next_steps, insts, remaps)
             }
-        }
+        };
+        outcome
     }
 
     machine step_producers(
@@ -1145,11 +1184,12 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         mutable prod_pos: [u64; 64];
         let prod_ok: bool8 = slp_collect_producers(items, @pos_stk[top_idx][..], lane_cnt, fr.operand, @mutable prod_pos[..], 0u64);
         let head_pos: u64 = prod_pos[0u64];
-        transition !prod_ok || head_pos >= items.length {
+        let outcome: SlpPlanState = match !prod_ok || head_pos >= items.length {
             true -> slp_fail_plan(st),
             false -> {
                 let p0: SlpRow = items[head_pos];
@@ -1160,7 +1200,8 @@ machine slp_build_input(
                         step_binary(items, lane_cnt, sp, st, stk, pos_stk, val_stk, top_idx, val_len, next_steps, fr, @prod_pos[..], p0.kind, insts, remaps)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_visit(
@@ -1184,13 +1225,14 @@ machine slp_build_input(
             && pos_stk.length == 16u64
             && val_stk.length == 16u64
             && top_idx < 16u64
-            && val_len <= 16u64 {
+            && val_len <= 16u64
+    {
         let first_cpos: u64 = pos_stk[top_idx][0u64];
-        transition first_cpos >= items.length {
+        let outcome: SlpPlanState = match first_cpos >= items.length {
             true -> slp_fail_plan(st),
             false -> {
                 let first_crow: SlpRow = items[first_cpos];
-                transition first_crow.operand_count <= fr.operand {
+                match first_crow.operand_count <= fr.operand {
                     true -> slp_fail_plan(st),
                     false -> {
                         let first_reg: u32 = slp_row_operand_vreg(first_crow, fr.operand);
@@ -1218,7 +1260,8 @@ machine slp_build_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1253,7 +1296,7 @@ public machine slp_try_store_tree(
         spec.vector_bytes,
         true
     );
-    transition !cont_ok || pos_scratch.length == 0u64 {
+    let outcome: SlpTreeOutcome = match !cont_ok || pos_scratch.length == 0u64 {
         true -> fail_out,
         false -> {
             let first_store: u64 = store_positions[0u64];
@@ -1273,7 +1316,7 @@ public machine slp_try_store_tree(
                 inline_chain_id: 0u32
             };
             let res_st: SlpPlanState = slp_build_input(rows, store_positions, store_count, 1u8, 0u32, spec, init_st, out_insts, out_remap);
-            transition !res_st.ok || res_st.load_count == 0u32 || res_st.inst_len < 3u64 {
+            match !res_st.ok || res_st.load_count == 0u32 || res_st.inst_len < 3u64 {
                 true -> fail_out,
                 false -> {
                     let final_st: SlpPlanState = slp_emit_node(
@@ -1293,7 +1336,7 @@ public machine slp_try_store_tree(
                         out_insts,
                         out_remap
                     );
-                    transition !final_st.ok || final_st.first_pos < spec.cursor || final_st.first_pos > last_store || last_store >= 18446744073709551615u64
+                    match !final_st.ok || final_st.first_pos < spec.cursor || final_st.first_pos > last_store || last_store >= 18446744073709551615u64
                             || final_st.vreg_count > spec.vector_capacity {
                         true -> fail_out,
                         false -> {
@@ -1320,5 +1363,6 @@ public machine slp_try_store_tree(
                 }
             }
         }
-    }
+    };
+    outcome
 }

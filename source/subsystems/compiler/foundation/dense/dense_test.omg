@@ -29,7 +29,8 @@ public trait DenseTests {
 public data DenseTestFn = machine(bufs: @mutable DenseTestBufs) crashes? Trap;
 
 public machine with_dense_bufs<const Test: DenseTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: DenseTestBufs;
     Test(@mutable bufs);
 }
@@ -37,7 +38,8 @@ public machine with_dense_bufs<const Test: DenseTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -64,7 +66,8 @@ public machine test_epoch_table_reset_replace_and_refusals(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Storage left by another owner carries the stamp a new table would use first.
     bufs.slots[3] = |epochs|::EpochSlot { epoch: 1u32, value: 77u32 };
     mutable table: |epochs|::EpochTable = |epochs|::EpochTable { epoch: 0u32 };
@@ -94,7 +97,8 @@ public machine test_epoch_table_wrap_clears_first_generation(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |epochs|::EpochTable = |epochs|::EpochTable { epoch: 0u32 };
     |epochs|::epoch_table_reset(@mutable table, @mutable bufs.slots[..]);
     require_true(|epochs|::epoch_table_set(@table, @mutable bufs.slots[..], 4u32, 40u32));
@@ -116,7 +120,8 @@ public machine test_bitset_widths_match_a_per_id_oracle(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let widths: [u64; 9] = [
         0u64, 1u64, 63u64, 64u64, 65u64, 127u64, 128u64, 1000u64, 1088u64
     ];
@@ -129,24 +134,26 @@ public machine test_bitset_widths_match_a_per_id_oracle(
     )
         crashes? Trap
         requires width_index <= widths.length
-        terminates by widths.length - width_index {
-        transition width_index < widths.length {
+        terminates by widths.length - width_index
+    {
+        match width_index < widths.length {
             true -> {
                 check_width(bufs, widths[width_index]);
                 check_widths(bufs, widths, width_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_width(
         bufs: @mutable DenseTestBufs,
         width: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let word_count: u64 = |bitset|::bitset_word_count(width);
         require_true(word_count <= 17u64 && width <= 1088u64);
-        transition word_count <= 17u64 && width <= 1088u64 {
+        match word_count <= 17u64 && width <= 1088u64 {
             false -> {
                 crash Trap;
             },
@@ -176,7 +183,7 @@ public machine test_bitset_widths_match_a_per_id_oracle(
                 check_operation(bufs, word_count, width, 1u8);
                 check_operation(bufs, word_count, width, 2u8);
             }
-        }
+        };
     }
 
     machine fill_random(
@@ -189,8 +196,9 @@ public machine test_bitset_widths_match_a_per_id_oracle(
     )
         crashes? Trap
         requires left_members.length == right_members.length && id <= left_members.length
-        terminates by left_members.length - id {
-        transition id < left_members.length {
+        terminates by left_members.length - id
+    {
+        match id < left_members.length {
             false -> {},
             true -> {
                 let random: u64 = next_random(seed);
@@ -214,7 +222,7 @@ public machine test_bitset_widths_match_a_per_id_oracle(
                 };
                 fill_random(left_words, right_words, left_members, right_members, id + 1u64, random)
             }
-        }
+        };
     }
 
     // Operation 0 is union, 1 intersection, 2 difference.
@@ -225,7 +233,8 @@ public machine test_bitset_widths_match_a_per_id_oracle(
         operation: u8
     )
         crashes? Trap
-        requires word_count <= 17u64 && width <= 1088u64 {
+        requires word_count <= 17u64 && width <= 1088u64
+    {
         require_true(|bitset|::bitset_assign_prefix(@mutable bufs.result_words[0..word_count], 0u64));
         _ = |bitset|::bitset_union_into(@mutable bufs.result_words[0..word_count], @bufs.left_words[0..word_count]);
         let changed: bool8 = combine(@mutable bufs.result_words[0..word_count], @bufs.right_words[0..word_count], operation);
@@ -250,15 +259,17 @@ public machine test_bitset_widths_match_a_per_id_oracle(
         source: @[u64],
         operation: u8
     ) -> bool8
-        requires target.length == source.length {
-        match operation == 0u8 {
+        requires target.length == source.length
+    {
+        let outcome: bool8 = match operation == 0u8 {
             true -> |bitset|::bitset_union_into(target, source),
             false ->
                 match operation == 1u8 {
                     true -> |bitset|::bitset_intersect_into(target, source),
                     false -> |bitset|::bitset_subtract_from(target, source)
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_members(
@@ -272,8 +283,9 @@ public machine test_bitset_widths_match_a_per_id_oracle(
     ) -> u64
         crashes? Trap
         requires left_members.length == right_members.length && id <= left_members.length && member_count <= id
-        terminates by left_members.length - id {
-        transition id < left_members.length {
+        terminates by left_members.length - id
+    {
+        let outcome: u64 = match id < left_members.length {
             false -> {
                 require_true(next_member == |bitset|::BITSET_NONE);
                 member_count
@@ -295,7 +307,8 @@ public machine test_bitset_widths_match_a_per_id_oracle(
                     false -> compare_members(words, left_members, right_members, operation, id + 1u64, member_count, next_member)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -303,7 +316,8 @@ public machine test_bitset_refuses_ids_and_outputs_out_of_range(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(!|bitset|::bitset_assign_prefix(@mutable bufs.left_words[0..1], 65u64));
     require_true(|bitset|::bitset_assign_prefix(@mutable bufs.left_words[0..2], 65u64));
     require_true(!|bitset|::bitset_insert(@mutable bufs.left_words[0..2], 128u64).ok);
@@ -330,7 +344,8 @@ public machine test_kind_buckets_are_stable_and_complete(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     fill_kinds(@mutable bufs.kinds[..], 0u64, 88172645463325252u64);
     let result: |buckets|::BucketOutcome = |buckets|::bucket_indices_by_kind(@bufs.kinds[..], @mutable bufs.offsets[..], @mutable bufs.items[..]);
     require_true(result.status == |buckets|::BUCKETS_OK && bufs.offsets[0] == 0u32 && bufs.offsets[256] == 1000u32);
@@ -352,15 +367,16 @@ public machine test_kind_buckets_are_stable_and_complete(
         seed: u64
     )
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        match index < kinds.length {
             false -> {},
             true -> {
                 let random: u64 = next_random(seed);
                 kinds[index] = (random & 255u64) as u8;
                 fill_kinds(kinds, index + 1u64, random)
             }
-        }
+        };
     }
 
     // Every item sits in its own kind's row, and rows ascend: with the full item
@@ -373,8 +389,9 @@ public machine test_kind_buckets_are_stable_and_complete(
     )
         crashes? Trap
         requires position <= items.length && offsets.length == 257u64
-        terminates by items.length - position {
-        transition position < items.length {
+        terminates by items.length - position
+    {
+        match position < items.length {
             false -> {},
             true -> {
                 let item: u64 = items[position] as u64;
@@ -390,7 +407,7 @@ public machine test_kind_buckets_are_stable_and_complete(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -398,7 +415,8 @@ public machine test_edge_buckets_keep_input_order_and_duplicates(
     bufs: @mutable DenseTestBufs
 )
     satisfies DenseTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sources: [u32; 5] = [3u32, 1u32, 3u32, 1u32, 3u32];
     let targets: [u32; 5] = [30u32, 10u32, 31u32, 9u32, 30u32];
     let result: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(@sources[..], @targets[..], @mutable bufs.offsets[0..6], @mutable bufs.items[..]);

@@ -62,8 +62,9 @@ machine scan_artifact_only_selections(
 ) -> u8
     requires selection_count <= product_selections.length
     requires selection_index <= selection_count
-    terminates by selection_count - selection_index {
-    match selection_index < selection_count {
+    terminates by selection_count - selection_index
+{
+    let outcome: u8 = match selection_index < selection_count {
         true -> {
             let selection: ProductSelectionSummary = product_selections[selection_index];
             match selection.operation == BUILD_OPERATION_PROVIDER_SELECTION || selection.operation > BUILD_OPERATION_NATIVE_BINDING {
@@ -79,7 +80,8 @@ machine scan_artifact_only_selections(
                 true -> ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS,
                 false -> ARTIFACT_ONLY_ALLOWED
             }
-    }
+    };
+    outcome
 }
 
 public machine executable_selection_in_artifact_only(
@@ -88,8 +90,9 @@ public machine executable_selection_in_artifact_only(
     product_selections: @[ProductSelectionSummary],
     selection_count: u64
 ) -> u8
-    requires selection_count <= product_selections.length {
-    match root_binding_count > 0u64 {
+    requires selection_count <= product_selections.length
+{
+    transition root_binding_count > 0u64 {
         true -> ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS,
         false -> scan_artifact_only_selections(product_selections, selection_count, 0u64, native_binding_count > 0u64)
     }
@@ -102,8 +105,9 @@ machine has_unsupported_successor_selection(
 ) -> bool8
     requires selection_count <= product_selections.length
     requires selection_index <= selection_count
-    terminates by selection_count - selection_index {
-    match selection_index < selection_count {
+    terminates by selection_count - selection_index
+{
+    let outcome: bool8 = match selection_index < selection_count {
         true -> {
             let selection: ProductSelectionSummary = product_selections[selection_index];
             match selection.operation != BUILD_OPERATION_PROVIDER_SELECTION || selection.has_test_group {
@@ -112,7 +116,8 @@ machine has_unsupported_successor_selection(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine successor_selections_are_supported(
@@ -124,11 +129,14 @@ public machine successor_selections_are_supported(
     product_selections: @[ProductSelectionSummary],
     selection_count: u64
 ) -> bool8
-    requires selection_count <= product_selections.length {
-    match root_binding_count > 0u64 || native_binding_count > 0u64 || exclusion_count > 0u64 || has_non_default_settings || has_non_default_optimization_report {
+    requires selection_count <= product_selections.length
+{
+    let outcome: bool8 = match root_binding_count > 0u64 || native_binding_count > 0u64 || exclusion_count > 0u64 || has_non_default_settings
+            || has_non_default_optimization_report {
         true -> false,
         false -> !has_unsupported_successor_selection(product_selections, selection_count, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine export_locator_matches_target(
@@ -140,7 +148,7 @@ public machine export_locator_matches_target(
     let is_macos: bool8 = target == PRODUCT_TARGET_MACOS_ARM64 || target == PRODUCT_TARGET_MACOS_X86_64;
     let is_wasm: bool8 = target == PRODUCT_TARGET_WASM32_WASI || target == PRODUCT_TARGET_WASM32_FREESTANDING || target == PRODUCT_TARGET_WASM32_WASI_P2
         || target == PRODUCT_TARGET_WASM64_WASI || target == PRODUCT_TARGET_WASM64_FREESTANDING;
-    match locator_kind == EXPORT_LOCATOR_PE_BY_NAME || locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL {
+    let outcome: bool8 = match locator_kind == EXPORT_LOCATOR_PE_BY_NAME || locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL {
         true -> is_windows,
         false ->
             match locator_kind == EXPORT_LOCATOR_ELF_VERSIONED {
@@ -155,7 +163,8 @@ public machine export_locator_matches_target(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_prior_native_exports(
@@ -166,8 +175,9 @@ machine check_prior_native_exports(
 ) -> u8
     requires current_index < exports.length
     requires prior_index <= current_index
-    terminates by current_index - prior_index {
-    match prior_index < current_index {
+    terminates by current_index - prior_index
+{
+    let outcome: u8 = match prior_index < current_index {
         true -> {
             let prior_export: ExecutedNativeExportSummary = exports[prior_index];
             match prior_export.target == current_export.target {
@@ -189,7 +199,8 @@ machine check_prior_native_exports(
             }
         },
         false -> NATIVE_EXPORTS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_native_exports_loop(
@@ -199,8 +210,9 @@ machine validate_native_exports_loop(
 ) -> u8
     requires export_count <= exports.length
     requires export_index <= export_count
-    terminates by export_count - export_index {
-    match export_index < export_count {
+    terminates by export_count - export_index
+{
+    let outcome: u8 = match export_index < export_count {
         true -> {
             let current_export: ExecutedNativeExportSummary = exports[export_index];
             match !export_locator_matches_target(current_export.locator_kind, current_export.target) || (current_export.locator_kind != EXPORT_LOCATOR_PE_BY_ORDINAL
@@ -220,7 +232,8 @@ machine validate_native_exports_loop(
             }
         },
         false -> NATIVE_EXPORTS_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_native_exports(
@@ -228,15 +241,17 @@ public machine validate_native_exports(
     exports: @[ExecutedNativeExportSummary],
     export_count: u64
 ) -> u8
-    requires export_count <= exports.length {
-    match export_count == 0u64 {
+    requires export_count <= exports.length
+{
+    let outcome: u8 = match export_count == 0u64 {
         true -> NATIVE_EXPORTS_OK,
         false ->
             match is_shared_library {
                 false -> NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY,
                 true -> validate_native_exports_loop(exports, export_count, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PreparedBuildExecution::prepare_side_table` (`preparation.rs:100-109`, #20036):
@@ -246,15 +261,17 @@ public machine admit_side_table_build_preparation(
     receiver_validation_ok: bool8,
     policy_allows_side_table: bool8
 ) -> u8
-    reaches none {
-    match !receiver_validation_ok {
+    reaches none
+{
+    let outcome: u8 = match !receiver_validation_ok {
         true -> SIDE_TABLE_ADMISSION_INVALID_RECEIVER,
         false ->
             match !policy_allows_side_table {
                 true -> SIDE_TABLE_ADMISSION_REFUSED_BY_POLICY,
                 false -> SIDE_TABLE_ADMISSION_OK
             }
-    }
+    };
+    outcome
 }
 
 // Source-free accepted Build body collection (`#19262`, `preparation.rs::collect_accepted_build_bodies`).
@@ -296,22 +313,25 @@ machine digest32_eq(
     requires right.length == 32u64
     requires index <= 32u64
     terminates by 32u64 - index
-    reaches none {
-    match index < 32u64 {
+    reaches none
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match left[index] == right[index] {
                 false -> false,
                 true -> digest32_eq(left, right, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_body_scope_matches(
     activation: BuildBodyScopeAnchor,
     candidate: BuildBodyScopeAnchor
 ) -> bool8
-    reaches none {
+    reaches none
+{
     candidate.package_root_hash == activation.package_root_hash && candidate.dependency_scope == activation.dependency_scope && candidate.has_package_identity == activation.has_package_identity
         && (!activation.has_package_identity || digest32_eq(@candidate.package_identity[..], @activation.package_identity[..], 0u64))
 }
@@ -326,8 +346,9 @@ machine collect_accepted_build_bodies_loop(
     requires index <= candidates.length
     requires written <= out.length
     terminates by candidates.length - index
-    reaches none {
-    transition index < candidates.length {
+    reaches none
+{
+    let outcome: CollectBuildBodiesResult = match index < candidates.length {
         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_OK, count: written },
         true -> {
             let candidate: BuildBodyCandidate = candidates[index];
@@ -335,10 +356,10 @@ machine collect_accepted_build_bodies_loop(
                 activation,
                 candidate.scope
             );
-            transition eligible {
+            match eligible {
                 false -> collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, out, written),
                 true -> {
-                    transition written < out.length {
+                    match written < out.length {
                         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_ERR_CAPACITY, count: written },
                         true -> {
                             out[written] = AcceptedBuildBodyRow {
@@ -351,7 +372,8 @@ machine collect_accepted_build_bodies_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Filters checked Build bodies without `TypedTrees`, requiring public visibility,
@@ -361,6 +383,7 @@ public machine collect_accepted_build_bodies(
     candidates: @[BuildBodyCandidate],
     out: @mutable [AcceptedBuildBodyRow]
 ) -> CollectBuildBodiesResult
-    reaches none {
+    reaches none
+{
     collect_accepted_build_bodies_loop(activation, candidates, 0u64, out, 0u64)
 }

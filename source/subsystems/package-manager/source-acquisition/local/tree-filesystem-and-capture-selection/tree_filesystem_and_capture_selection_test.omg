@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -32,7 +34,8 @@ machine assert_true(
 
 public machine test_open_nofollow_components_and_unchanged_entry()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unix absolute path uses "/" fast path without PathBuf anchor
     let unix_path: [u64; 5] = [
         |tfcs|::COMP_ROOT_DIR,
@@ -92,7 +95,8 @@ public machine test_open_nofollow_components_and_unchanged_entry()
 
 public machine test_single_pass_canonical_unix_path_validation()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "a/b.omg" -> valid
     let valid: [u8; 7] = "a/b.omg";
     assert_true(|tfcs|::native_capture_path_is_canonical_unix_slice(@valid[..]));
@@ -121,7 +125,8 @@ public machine test_single_pass_canonical_unix_path_validation()
 
 public machine test_shared_budget_and_worker_batching()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let init: |tfcs|::SharedBudgetState = |tfcs|::SharedBudgetState {
         rows: 1u64,
         row_limit: 3u64,
@@ -194,7 +199,8 @@ public machine test_shared_budget_and_worker_batching()
 
 public machine test_scoped_path_table_tail_fast_path_and_binary_search()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Arena holds: "a" [0..1], "a/b" [1..4], "a/b/main.omg" [4..16], "b/mod.omg" [16..25], "a/a" [25..28]
     let arena: [u8; 28] = "aa/ba/b/main.omgb/mod.omga/a";
     mutable entries: [|tfcs|::ScopedPathSlice; 16];
@@ -259,14 +265,15 @@ machine fill_normal_components_loop(
     index: u64
 )
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    transition (index >= kinds.length) {
+    terminates by kinds.length - index
+{
+    match (index >= kinds.length) {
         true -> {},
         false -> {
             kinds[index] = |tfcs|::COMP_NORMAL;
             fill_normal_components_loop(kinds, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_scoped_arena_loop(
@@ -275,8 +282,9 @@ machine fill_scoped_arena_loop(
 )
     requires index <= 33u64
     requires arena.length >= 132u64
-    terminates by 33 - index {
-    transition (index >= 33u64) {
+    terminates by 33 - index
+{
+    match (index >= 33u64) {
         true -> {},
         false -> {
             let offset: u64 = index * 4u64;
@@ -286,7 +294,7 @@ machine fill_scoped_arena_loop(
             arena[offset + 3u64] = 47u8; // '/'
             fill_scoped_arena_loop(arena, index + 1u64)
         }
-    }
+    };
 }
 
 machine insert_ascending_scoped_loop(
@@ -302,8 +310,9 @@ machine insert_ascending_scoped_loop(
     requires count <= entries.length
     ensures result <= entries.length
     terminates by limit - index
-    crashes? Trap {
-    transition (index >= limit) {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match (index >= limit) {
         true -> count,
         false -> {
             let offset: u64 = index * 4u64;
@@ -311,12 +320,14 @@ machine insert_ascending_scoped_loop(
             assert_true(outcome.status == |tfcs|::SCOPED_INSERT_OK);
             insert_ascending_scoped_loop(arena, entries, index + 1u64, limit, outcome.new_count)
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine test_unbounded_slice_components_paths_and_scoped_table_32()
     satisfies TreeFilesystemAndCaptureSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 32 components (> legacy 8-component cap)
     mutable kinds: [u64; 32];
     fill_normal_components_loop(@mutable kinds[..], 0u64);

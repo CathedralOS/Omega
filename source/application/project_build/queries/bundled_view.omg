@@ -20,12 +20,13 @@ public machine lookup<'library>(
     name: @[u8],
     path: @[u8]
 ) -> |member|::FileLookup {
-    transition view.snapshot {
+    let outcome: |member|::FileLookup = match view.snapshot {
         |snapshot|::Snapshot::Verified { count, used, identity } ->
             match count <= view.records.length && used <= view.bytes.length {
                 true -> |libraries|::lookup(key, identity, directory, name, @view.bytes[..used], @view.records[..count], path),
                 false -> |member|::FileLookup::Invalid
             },
         _ -> |member|::FileLookup::Invalid
-    }
+    };
+    outcome
 }

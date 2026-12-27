@@ -36,18 +36,19 @@ machine result(
     let cell: Reader = Reader { read: supplied };
     let stored: Read = select_read(cell, cell::Stored);
     let alternate: Read = select_read(cell, cell::Supplied);
-    transition invoke alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 {
+    let outcome: i32 = match invoke alternate(item.value) == 9 && |numeric|::widen_u8_to_u32(7u8) == 7 {
         true -> invoke stored(item.value),
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine main()
     crashes? Trap {
-    transition result() == 7 {
+    match result() == 7 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

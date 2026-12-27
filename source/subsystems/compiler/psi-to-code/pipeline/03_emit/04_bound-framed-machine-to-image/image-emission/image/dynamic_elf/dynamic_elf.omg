@@ -59,7 +59,7 @@ public data RequestedDynamicElfCheck [copy] {
 public machine require_ordinary_image_root(
     has_installed_entry_execution: bool8
 ) -> u32 {
-    match has_installed_entry_execution {
+    transition has_installed_entry_execution {
         true -> STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN,
         false -> STATUS_OK
     }
@@ -70,7 +70,7 @@ public machine validate_dynamic_elf_target(
 ) -> u32 {
     let arch_supported: bool8 = check.architecture == ARCH_X86_64 || check.architecture == ARCH_AARCH64;
     let valid: bool8 = check.artifact_target_id == check.image_target_id && check.object_format == OBJECT_FORMAT_ELF && arch_supported;
-    match valid {
+    transition valid {
         true -> STATUS_OK,
         false -> STATUS_TARGET_MISMATCH
     }
@@ -79,7 +79,7 @@ public machine validate_dynamic_elf_target(
 public machine validate_dynamic_elf_image_emission(
     check: DynamicElfEmissionCheck
 ) -> u32 {
-    match check.fragment_replay_valid {
+    let outcome: u32 = match check.fragment_replay_valid {
         false -> STATUS_FRAGMENT_REPLAY_FAILED,
         true -> {
             let target_status: u32 = validate_dynamic_elf_target(check.target_check);
@@ -109,13 +109,14 @@ public machine validate_dynamic_elf_image_emission(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_requested_dynamic_elf_image(
     check: RequestedDynamicElfCheck
 ) -> u32 {
-    match check.artifact_object_format != OBJECT_FORMAT_ELF || check.normalized_import_count == 0u64 {
+    let outcome: u32 = match check.artifact_object_format != OBJECT_FORMAT_ELF || check.normalized_import_count == 0u64 {
         true -> STATUS_REQUIRES_NORMALIZED_ELF_IMPORTS,
         false -> {
             match check.artifact_matches {
@@ -123,7 +124,8 @@ public machine validate_requested_dynamic_elf_image(
                 true -> validate_dynamic_elf_image_emission(check.emission)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dynamic_elf_orchestration_owner(
@@ -133,7 +135,7 @@ public machine dynamic_elf_orchestration_owner(
     elf_emission_ok: bool8,
     target_valid: bool8
 ) -> u32 {
-    match has_installed_entry_execution {
+    let outcome: u32 = match has_installed_entry_execution {
         true -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE,
         false -> {
             match !entry_preparation_ok || !entry_image_build_ok {
@@ -151,5 +153,6 @@ public machine dynamic_elf_orchestration_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }

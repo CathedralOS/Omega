@@ -99,7 +99,8 @@ machine read_little_endian_u16_window(
     window: @[u8]
 ) -> u16
     requires window.length == 2u64
-    reaches none {
+    reaches none
+{
     (window[0u64] as u16) | ((window[1u64] as u16) << 8u16)
 }
 
@@ -107,7 +108,8 @@ machine read_little_endian_u32_window(
     window: @[u8]
 ) -> u32
     requires window.length == 4u64
-    reaches none {
+    reaches none
+{
     (window[0u64] as u32) | ((window[1u64] as u32) << 8u32) | ((window[2u64] as u32) << 16u32) | ((window[3u64] as u32) << 24u32)
 }
 
@@ -115,15 +117,17 @@ machine read_little_endian_u64_window(
     window: @[u8]
 ) -> u64
     requires window.length == 8u64
-    reaches none {
+    reaches none
+{
     (window[0u64] as u64) | ((window[1u64] as u64) << 8u64) | ((window[2u64] as u64) << 16u64) | ((window[3u64] as u64) << 24u64) | ((window[4u64] as u64) << 32u64) | ((window[5u64] as u64) << 40u64) | ((window[6u64] as u64) << 48u64) | ((window[7u64] as u64) << 56u64)
 }
 
 machine clamp_non_negative_signed_bits(
     raw_bits: u64
 ) -> u64
-    reaches none {
-    match (raw_bits >> 63u64) != 0u64 {
+    reaches none
+{
+    transition (raw_bits >> 63u64) != 0u64 {
         true -> 0u64,
         false -> raw_bits
     }
@@ -133,9 +137,10 @@ machine saturating_seconds_plus_nanos(
     seconds: u64,
     nanoseconds: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
-    match seconds > max_seconds_without_overflow {
+    let outcome: u64 = match seconds > max_seconds_without_overflow {
         true -> U64_MAXIMUM,
         false -> {
             let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;
@@ -144,7 +149,8 @@ machine saturating_seconds_plus_nanos(
                 false -> scaled_seconds + nanoseconds
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_little_endian_u32_window(
@@ -152,7 +158,8 @@ machine write_little_endian_u32_window(
     value: u32
 )
     requires window.length == 4u64
-    reaches none {
+    reaches none
+{
     window[0u64] = (value & 255u32) as u8;
     window[1u64] = ((value >> 8u32) & 255u32) as u8;
     window[2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -164,7 +171,8 @@ machine write_little_endian_u64_window(
     value: u64
 )
     requires window.length == 8u64
-    reaches none {
+    reaches none
+{
     window[0u64] = (value & 255u64) as u8;
     window[1u64] = ((value >> 8u64) & 255u64) as u8;
     window[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -180,7 +188,8 @@ public machine translate_linux_stat_to_wasi(
     linux_stat_bytes: @[u8]
 ) -> WasiFilestat
     requires linux_stat_bytes.length >= 120u64
-    reaches none {
+    reaches none
+{
     let ino: u64 = read_little_endian_u64_window(@linux_stat_bytes[8u64..16u64]);
     let raw_links: u64 = read_little_endian_u64_window(@linux_stat_bytes[16u64..24u64]);
     let mode: u32 = read_little_endian_u32_window(@linux_stat_bytes[24u64..28u64]);
@@ -228,7 +237,8 @@ public machine encode_wasi_filestat(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 64u64
-    reaches none {
+    reaches none
+{
     zero_range(output_buffer, 0u64);
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], stat.dev);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], stat.ino);
@@ -244,14 +254,15 @@ public machine encode_wasi_filestat(
         byte_index: u64
     )
         requires byte_index <= buffer.length
-        terminates by buffer.length - byte_index {
-        transition byte_index < buffer.length {
+        terminates by buffer.length - byte_index
+    {
+        match byte_index < buffer.length {
             false -> {},
             true -> {
                 buffer[byte_index] = 0u8;
                 zero_range(buffer, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -262,7 +273,8 @@ public machine translate_wasi_open_flags_to_linux(
     write_access: bool8,
     append_mode: bool8
 ) -> LinuxOpenatTranslation
-    reaches none {
+    reaches none
+{
     let wants_create: bool8 = (wasi_oflags & 1u16) != 0u16;
     let wants_directory: bool8 = (wasi_oflags & 2u16) != 0u16;
     let wants_exclusive: bool8 = (wasi_oflags & 4u16) != 0u16;
@@ -313,7 +325,8 @@ public machine encode_wasi_utimensat_times(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 32u64
-    reaches none {
+    reaches none
+{
     let atime_seconds: u64 = match (fst_flags & 2u16) != 0u16 {
         true -> 0u64,
         false ->
@@ -360,9 +373,10 @@ public machine parse_linux_getdents64_entry(
     entry_offset: u64
 ) -> LinuxGetdentsEntry
     requires entry_offset <= buffer.length
-    reaches none {
+    reaches none
+{
     let remaining: @[u8] = @buffer[entry_offset..buffer.length];
-    match remaining.length < 19u64 {
+    let outcome: LinuxGetdentsEntry = match remaining.length < 19u64 {
         true -> LinuxGetdentsEntry {
                 status: GETDENTS_END_OF_BUFFER,
                 next_offset: entry_offset,
@@ -426,7 +440,8 @@ public machine parse_linux_getdents64_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_nul_byte(
         bytes: @[u8],
@@ -434,15 +449,17 @@ public machine parse_linux_getdents64_entry(
     ) -> u64
         requires scan_index <= bytes.length
         ensures result <= bytes.length
-        terminates by bytes.length - scan_index {
-        transition scan_index < bytes.length {
+        terminates by bytes.length - scan_index
+    {
+        let outcome: u64 = match scan_index < bytes.length {
             false -> bytes.length,
             true ->
                 match bytes[scan_index] == 0u8 {
                     true -> scan_index,
                     false -> find_nul_byte(bytes, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -456,9 +473,10 @@ public machine pack_wasi_readdir_entry(
     current_length: u64
 ) -> WasiReaddirPackResult
     requires current_length <= output_buffer.length && name_bytes.length <= 4294967295u64
-    reaches none {
+    reaches none
+{
     let total_length: u64 = output_buffer.length;
-    match total_length - current_length < 24u64 {
+    let outcome: WasiReaddirPackResult = match total_length - current_length < 24u64 {
         true -> WasiReaddirPackResult { new_length: current_length, truncated: true },
         false -> {
             let name_offset: u64 = current_length + 24u64;
@@ -477,7 +495,8 @@ public machine pack_wasi_readdir_entry(
                 truncated: name_bytes.length > name_capacity
             }
         }
-    }
+    };
+    outcome
 
     machine write_header(
         header: @mutable [u8],
@@ -485,7 +504,8 @@ public machine pack_wasi_readdir_entry(
         name_length: u32,
         filetype: u8
     )
-        requires header.length == 24u64 {
+        requires header.length == 24u64
+    {
         write_little_endian_u64_window(@mutable header[0u64..8u64], cookie);
         write_little_endian_u64_window(@mutable header[8u64..16u64], cookie);
         write_little_endian_u32_window(@mutable header[16u64..20u64], name_length);
@@ -502,11 +522,12 @@ public machine pack_wasi_readdir_entry(
         copy_limit: u64
     )
         requires copy_limit <= source.length && copy_limit <= destination.length && byte_index <= copy_limit
-        terminates by copy_limit - byte_index {
+        terminates by copy_limit - byte_index
+    {
         match byte_index == copy_limit {
             true -> {},
             false -> {
-                transition {
+                match {
                     copy_limit - byte_index >= 8u64 -> {
                         |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
                         copy_bytes(source, destination, byte_index + 8u64, copy_limit)
@@ -521,7 +542,7 @@ public machine pack_wasi_readdir_entry(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -529,7 +550,8 @@ public machine pack_wasi_readdir_entry(
 public machine compute_wasi_argv_sizes(
     argument_lengths: @[u64]
 ) -> WasiArgvSizes
-    reaches none {
+    reaches none
+{
     accumulate_argument_bytes(argument_lengths, 0u64, WASI_PROGRAM_NAME_LENGTH + 1u64)
 
     machine accumulate_argument_bytes(
@@ -538,8 +560,9 @@ public machine compute_wasi_argv_sizes(
         running_bytes: u64
     ) -> WasiArgvSizes
         requires argument_index <= lengths.length && running_bytes <= U32_MAXIMUM
-        terminates by lengths.length - argument_index {
-        transition argument_index < lengths.length {
+        terminates by lengths.length - argument_index
+    {
+        let outcome: WasiArgvSizes = match argument_index < lengths.length {
             false ->
                 match lengths.length >= U32_MAXIMUM {
                     true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
@@ -562,7 +585,8 @@ public machine compute_wasi_argv_sizes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -663,22 +687,24 @@ machine p1_bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index {
-    match index < left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index < left.length {
         true ->
             match left[index] == right[index] {
                 true -> p1_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine p1_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> p1_bytes_equal_loop(left, right, 0u64),
         false -> false
     }
@@ -688,7 +714,7 @@ machine p1_bytes_equal(
 public machine select_wasi_preview1_operation(
     name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p1_bytes_equal(name, "fd_write") -> WASI_P1_OP_FD_WRITE,
         p1_bytes_equal(name, "fd_read") -> WASI_P1_OP_FD_READ,
         p1_bytes_equal(name, "fd_pread") -> WASI_P1_OP_FD_PREAD,
@@ -714,7 +740,8 @@ public machine select_wasi_preview1_operation(
         p1_bytes_equal(name, "clock_time_get") -> WASI_P1_OP_CLOCK_TIME_GET,
         p1_bytes_equal(name, "poll_oneoff") -> WASI_P1_OP_POLL_ONEOFF,
         _ -> WASI_P1_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Mirrors `WasmImportKind::synchronization`.
@@ -722,7 +749,7 @@ public machine classify_wasm_import_synchronization(
     import_kind: u8,
     operation: u8
 ) -> u8 {
-    match import_kind == WASM_IMPORT_KIND_WASI_P1 {
+    let outcome: u8 = match import_kind == WASM_IMPORT_KIND_WASI_P1 {
         true ->
             match operation == WASI_P1_OP_POLL_ONEOFF {
                 true -> WASM_SYNC_TIMER,
@@ -747,7 +774,8 @@ public machine classify_wasm_import_synchronization(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WasmImportAdapter::admit`.
@@ -757,14 +785,14 @@ public machine admit_wasm_import_locator(
     module_name: @[u8],
     symbol_name: @[u8]
 ) -> WasmImportAdmitResult {
-    transition (!is_wasm_target || !is_wasm_import_locator) {
+    let outcome: WasmImportAdmitResult = match (!is_wasm_target || !is_wasm_import_locator) {
         true -> WasmImportAdmitResult {
                 import_kind: WASM_IMPORT_KIND_NONE,
                 synchronization: WASM_SYNC_LOCAL,
                 ..
             },
         false -> {
-            transition (p1_bytes_equal(module_name, "wasi_snapshot_preview1")) {
+            match (p1_bytes_equal(module_name, "wasi_snapshot_preview1")) {
                 true -> {
                     let p1_op: u8 = select_wasi_preview1_operation(symbol_name);
                     match p1_op == WASI_P1_OP_NONE {
@@ -801,7 +829,8 @@ public machine admit_wasm_import_locator(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WasmImportAdapter::serves_contained_execution`.
@@ -831,7 +860,8 @@ public machine decode_wasi_p1_path_open_rights(
 public machine decode_wasi_p1_iovec(
     entry: @[u8]
 ) -> WasiP1Iovec
-    requires entry.length == 8u64 {
+    requires entry.length == 8u64
+{
     WasiP1Iovec {
         ptr: read_little_endian_u32_window(@entry[0u64..4u64]),
         len: read_little_endian_u32_window(@entry[4u64..8u64])
@@ -842,7 +872,8 @@ public machine decode_wasi_p1_iovec(
 public machine decode_wasi_p1_poll_subscription(
     sub: @[u8]
 ) -> WasiP1PollSubscription
-    requires sub.length == 48u64 {
+    requires sub.length == 48u64
+{
     let flags: u16 = read_little_endian_u16_window(@sub[40u64..42u64]);
     WasiP1PollSubscription {
         tag: sub[8u64],
@@ -860,7 +891,7 @@ public machine compute_wasi_p1_poll_wait_ns(
     monotonic_ns: u64,
     wall_ns: u64
 ) -> u64 {
-    match !is_abstime {
+    let outcome: u64 = match !is_abstime {
         true -> timeout,
         false -> {
             let now: u64 = match clock_id == 0u32 {
@@ -872,7 +903,8 @@ public machine compute_wasi_p1_poll_wait_ns(
                 false -> timeout - now
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PollOneoff` 32-byte event encoding (`event[0..8] = userdata`, `event[10] = tag`).
@@ -881,7 +913,8 @@ public machine encode_wasi_p1_poll_event(
     tag: u8,
     output_buffer: @mutable [u8]
 )
-    requires userdata.length == 8u64 && output_buffer.length == 32u64 {
+    requires userdata.length == 8u64 && output_buffer.length == 32u64
+{
     zero_event_loop(output_buffer, 0u64);
     copy_userdata_loop(userdata, output_buffer, 0u64);
     output_buffer[10u64] = tag;
@@ -891,14 +924,15 @@ public machine encode_wasi_p1_poll_event(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 0u8;
                 zero_event_loop(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_userdata_loop(
@@ -907,14 +941,15 @@ public machine encode_wasi_p1_poll_event(
         index: u64
     )
         requires source.length == 8u64 && destination.length >= 8u64 && index <= 8u64
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_userdata_loop(source, destination, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -922,7 +957,7 @@ public machine encode_wasi_p1_poll_event(
 public machine validate_wasi_p1_fd(
     raw_fd: i32
 ) -> WasiP1FdValidation {
-    match raw_fd < 0i32 {
+    transition raw_fd < 0i32 {
         true -> WasiP1FdValidation { ok: false, fd: 0u32, errno: WASI_P1_EBADF },
         false -> WasiP1FdValidation { ok: true, fd: raw_fd as u32, errno: WASI_P1_ESUCCESS }
     }
@@ -933,7 +968,7 @@ public machine wasm_fd_to_slot(
     fd: u32,
     table_len: u64
 ) -> WasmHandleSlotResult {
-    match fd < 3u32 {
+    let outcome: WasmHandleSlotResult = match fd < 3u32 {
         true -> WasmHandleSlotResult { valid: false, slot: 0u64 },
         false -> {
             let slot: u64 = (fd - 3u32) as u64;
@@ -942,7 +977,8 @@ public machine wasm_fd_to_slot(
                 false -> WasmHandleSlotResult { valid: false, slot: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WasmHostState::dir_stream_mut` / `pollable` (`id >= 1` -> `slot = id - 1`).
@@ -950,7 +986,7 @@ public machine wasm_one_based_handle_to_slot(
     handle_id: u32,
     table_len: u64
 ) -> WasmHandleSlotResult {
-    match handle_id == 0u32 {
+    let outcome: WasmHandleSlotResult = match handle_id == 0u32 {
         true -> WasmHandleSlotResult { valid: false, slot: 0u64 },
         false -> {
             let slot: u64 = (handle_id - 1u32) as u64;
@@ -959,14 +995,15 @@ public machine wasm_one_based_handle_to_slot(
                 false -> WasmHandleSlotResult { valid: false, slot: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasm/mod.rs::io_error_to_wasi`.
 public machine map_io_error_kind_to_wasi(
     io_kind: u8
 ) -> i32 {
-    match {
+    transition {
         io_kind == IO_ERROR_NOT_FOUND -> WASI_P1_ENOENT,
         io_kind == IO_ERROR_PERMISSION_DENIED -> WASI_P1_EACCES,
         io_kind == IO_ERROR_ALREADY_EXISTS -> WASI_P1_EEXIST,
@@ -998,9 +1035,10 @@ machine commit_rel_path_segment(
     count: u64
 ) -> CollectSegmentsResult
     requires seg_start <= seg_end && seg_end <= raw.length
-    requires count <= segments.length {
+    requires count <= segments.length
+{
     let seg_len: u64 = seg_end - seg_start;
-    match seg_len == 0u64 {
+    let outcome: CollectSegmentsResult = match seg_len == 0u64 {
         true -> CollectSegmentsResult { errno: WASI_P1_ESUCCESS, count: count },
         false -> {
             let is_dot: bool8 = match seg_len == 1u64 && seg_start < raw.length {
@@ -1035,7 +1073,8 @@ machine commit_rel_path_segment(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_rel_path_segments_loop(
@@ -1050,8 +1089,9 @@ machine collect_rel_path_segments_loop(
     requires cursor <= raw.length
     requires seg_start <= cursor
     requires count <= segments.length
-    terminates by raw.length - cursor {
-    transition (cursor >= raw.length) {
+    terminates by raw.length - cursor
+{
+    let outcome: CollectSegmentsResult = match (cursor >= raw.length) {
         true ->
             match in_seg {
                 true -> commit_rel_path_segment(raw, seg_start, cursor, has_colon, segments, count),
@@ -1059,13 +1099,13 @@ machine collect_rel_path_segments_loop(
             },
         false -> {
             let byte: u8 = raw[cursor];
-            transition (byte == 47u8) {
+            match (byte == 47u8) {
                 true -> {
-                    transition (in_seg) {
+                    match (in_seg) {
                         false -> collect_rel_path_segments_loop(raw, cursor + 1u64, false, cursor + 1u64, false, segments, count),
                         true -> {
                             let committed: CollectSegmentsResult = commit_rel_path_segment(raw, seg_start, cursor, has_colon, segments, count);
-                            transition (committed.errno != WASI_P1_ESUCCESS) {
+                            match (committed.errno != WASI_P1_ESUCCESS) {
                                 true -> committed,
                                 false ->
                                     match committed.count <= segments.length {
@@ -1090,7 +1130,8 @@ machine collect_rel_path_segments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_segment_bytes_loop(
@@ -1104,14 +1145,15 @@ machine copy_segment_bytes_loop(
     requires index <= byte_length
     requires src_start <= source.length && byte_length <= source.length - src_start
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
             destination[dst_start + index] = source[src_start + index];
             copy_segment_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine emit_normalized_segments_loop(
@@ -1125,14 +1167,15 @@ machine emit_normalized_segments_loop(
     requires count <= segments.length
     requires index <= count
     requires out_pos <= out_buf.length
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: WasiPathNormalizeResult = match (index >= count) {
         true -> WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: out_pos },
         false -> {
             let seg: PathSegmentSpan = segments[index];
             let seg_start: u64 = seg.start;
             let seg_len: u64 = seg.len;
-            transition (out_pos >= out_buf.length || seg_start > raw.length || seg_len > raw.length - seg_start) {
+            match (out_pos >= out_buf.length || seg_start > raw.length || seg_len > raw.length - seg_start) {
                 true -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
                 false -> {
                     out_buf[out_pos] = 47u8;
@@ -1147,7 +1190,8 @@ machine emit_normalized_segments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_contains_byte_loop(
@@ -1156,15 +1200,17 @@ machine path_contains_byte_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= raw.length
-    terminates by raw.length - cursor {
-    transition (cursor >= raw.length) {
+    terminates by raw.length - cursor
+{
+    let outcome: bool8 = match (cursor >= raw.length) {
         true -> false,
         false ->
             match raw[cursor] == needle {
                 true -> true,
                 false -> path_contains_byte_loop(raw, needle, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasm/mod.rs::normalize_rel_path` with caller-supplied segment scratch:
@@ -1176,17 +1222,17 @@ public machine normalize_wasi_rel_path(
     segments: @mutable [PathSegmentSpan],
     out_buf: @mutable [u8]
 ) -> WasiPathNormalizeResult {
-    transition (path_contains_byte_loop(raw, 0u8, 0u64)) {
+    let outcome: WasiPathNormalizeResult = match (path_contains_byte_loop(raw, 0u8, 0u64)) {
         true -> WasiPathNormalizeResult { errno: WASI_P1_EINVAL, length: 0u64 },
         false -> {
-            transition ((raw.length > 0u64 && raw[0u64] == 47u8) || path_contains_byte_loop(raw, 92u8, 0u64)) {
+            match ((raw.length > 0u64 && raw[0u64] == 47u8) || path_contains_byte_loop(raw, 92u8, 0u64)) {
                 true -> WasiPathNormalizeResult { errno: WASI_P1_EACCES, length: 0u64 },
                 false -> {
                     let collected: CollectSegmentsResult = collect_rel_path_segments_loop(raw, 0u64, false, 0u64, false, segments, 0u64);
-                    transition (collected.errno != WASI_P1_ESUCCESS) {
+                    match (collected.errno != WASI_P1_ESUCCESS) {
                         true -> WasiPathNormalizeResult { errno: collected.errno, length: 0u64 },
                         false -> {
-                            transition (collected.count == 0u64) {
+                            match (collected.count == 0u64) {
                                 true ->
                                     match out_buf.length < 1u64 {
                                         true -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
@@ -1206,5 +1252,6 @@ public machine normalize_wasi_rel_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }

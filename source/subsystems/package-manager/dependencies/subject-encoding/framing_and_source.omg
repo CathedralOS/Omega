@@ -15,14 +15,20 @@ public data Encoder {
 public machine counting(
     maximum: u64
 ) -> Encoder {
-    Encoder { length: 0u64, maximum: maximum, failed: false, hashing: false, hasher: |blake3|::init() }
+    Encoder {
+        length: 0u64,
+        maximum: maximum,
+        failed: false,
+        hashing: false,
+        hasher: |blake3|::init()
+    }
 }
 
 machine reserve(
     enc: @mutable Encoder,
     size: u64
 ) -> bool8 {
-    match enc.failed || enc.length > enc.maximum || size > enc.maximum - enc.length {
+    let outcome: bool8 = match enc.failed || enc.length > enc.maximum || size > enc.maximum - enc.length {
         true -> {
             enc.failed = true;
             false
@@ -31,27 +37,28 @@ machine reserve(
             enc.length = enc.length + size;
             enc.hashing
         }
-    }
+    };
+    outcome
 }
 
 public machine fixed(
     enc: @mutable Encoder,
     value: @[u8]
 ) {
-    transition reserve(enc, value.length) {
+    match reserve(enc, value.length) {
         true -> |blake3|::update_slice(@mutable enc.hasher, value),
         false -> {}
-    }
+    };
 }
 
 public machine byte(
     enc: @mutable Encoder,
     value: u8
 ) {
-    transition reserve(enc, 1u64) {
+    match reserve(enc, 1u64) {
         true -> |blake3|::update_byte(@mutable enc.hasher, value),
         false -> {}
-    }
+    };
 }
 
 public machine short(
@@ -66,14 +73,16 @@ public machine count(
     enc: @mutable Encoder,
     value: u64
 ) {
-    transition value > 4294967295u64 {
-        true -> { enc.failed = true; },
+    match value > 4294967295u64 {
+        true -> {
+            enc.failed = true;
+        },
         false -> {
             mutable field: [u8; 4];
             |bytes|::store_u32_le(@mutable field[..], 0u64, value as u32);
             fixed(enc, @field[..]);
         }
-    }
+    };
 }
 
 public machine field(
@@ -81,13 +90,15 @@ public machine field(
     pool: @[u8],
     span: |wire|::WireSpan
 ) {
-    transition span.offset > pool.length || span.length > pool.length - span.offset {
-        true -> { enc.failed = true; },
+    match span.offset > pool.length || span.length > pool.length - span.offset {
+        true -> {
+            enc.failed = true;
+        },
         false -> {
             count(enc, span.length);
             fixed(enc, @pool[span.offset..span.offset + span.length]);
         }
-    }
+    };
 }
 
 public machine optional(
@@ -96,13 +107,13 @@ public machine optional(
     present: bool8,
     span: |wire|::WireSpan
 ) {
-    transition present {
+    match present {
         true -> {
             byte(enc, 1u8);
             field(enc, pool, span);
         },
         false -> byte(enc, 0u8)
-    }
+    };
 }
 
 public machine lineage(
@@ -110,7 +121,7 @@ public machine lineage(
     pool: @[u8],
     source: @|wire|::WireLineage
 ) {
-    transition {
+    match {
         source.kind == |wire|::LINEAGE_GITHUB -> {
             byte(enc, 0u8);
             field(enc, pool, source.field_a);
@@ -127,7 +138,9 @@ public machine lineage(
             field(enc, pool, source.field_b);
             match {
                 !source.has_port -> byte(enc, 0u8),
-                source.kind == |wire|::LINEAGE_GIT_SCP -> { enc.failed = true; },
+                source.kind == |wire|::LINEAGE_GIT_SCP -> {
+                    enc.failed = true;
+                },
                 _ -> {
                     byte(enc, 1u8);
                     short(enc, source.port);
@@ -136,16 +149,21 @@ public machine lineage(
             field(enc, pool, source.field_c);
         },
         source.kind == |wire|::LINEAGE_BUNDLED || source.kind == |wire|::LINEAGE_WORKSPACE || source.kind == |wire|::LINEAGE_EXTERNAL_LOCAL -> {
-            byte(enc, match {
-                source.kind == |wire|::LINEAGE_BUNDLED -> 5u8,
-                source.kind == |wire|::LINEAGE_WORKSPACE -> 3u8,
-                _ -> 4u8
-            });
+            byte(
+                enc,
+                match {
+                    source.kind == |wire|::LINEAGE_BUNDLED -> 5u8,
+                    source.kind == |wire|::LINEAGE_WORKSPACE -> 3u8,
+                    _ -> 4u8
+                }
+            );
             fixed(enc, @source.digest[..]);
             field(enc, pool, source.field_b);
         },
-        _ -> { enc.failed = true; }
-    }
+        _ -> {
+            enc.failed = true;
+        }
+    };
 }
 
 public machine key(
@@ -171,7 +189,9 @@ public machine resolution(
         resolved.kind == |wire|::RES_WORKSPACE -> byte(enc, 1u8),
         resolved.kind == |wire|::RES_EXTERNAL_LOCAL -> byte(enc, 2u8),
         resolved.kind == |wire|::RES_BUNDLED -> byte(enc, 3u8),
-        _ -> { enc.failed = true; }
+        _ -> {
+            enc.failed = true;
+        }
     };
     fixed(enc, @resolved.content[..]);
 }

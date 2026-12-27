@@ -10,7 +10,8 @@ public data ReturnedAddressesTestFn = machine() crashes? Trap reaches none;
 
 public machine run_returned_addresses_test<const Test: ReturnedAddressesTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -42,7 +46,8 @@ machine resolve_for_test(
     bodies: @[|ra|::AddressReturnBody],
     call: @|ra|::AddressCall
 ) -> |ra|::ReturnedActuals
-    reaches none {
+    reaches none
+{
     mutable active: [bool8; 8];
     mutable active_slots: [u64; 8];
     mutable edges: [|ra|::AddressCallEdge; 16];
@@ -68,7 +73,8 @@ machine resolve_for_test(
 public machine test_recursive_permuted_formals()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable bodies: [|ra|::AddressReturnBody; 1];
     bodies[0].machine_id = 1;
     bodies[0].formal_count = 2;
@@ -119,7 +125,8 @@ public machine test_recursive_permuted_formals()
 public machine test_exact_forward_storage_projection_and_local_expiry()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable bodies: [|ra|::AddressReturnBody; 3];
 
     // Machine 1: exact forwarded parameter.
@@ -266,8 +273,9 @@ machine insert_return_summaries_reverse_step(
     requires remaining <= 24u64
     terminates by remaining
     crashes? Trap
-    reaches none {
-    transition remaining == 0u64 {
+    reaches none
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             mutable summary: |ra|::ReturnInputs;
@@ -279,7 +287,7 @@ machine insert_return_summaries_reverse_step(
             require_true(!|ra|::upsert_summary_slice(header, summaries, slots, remaining, summary));
             insert_return_summaries_reverse_step(header, summaries, slots, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine verify_return_summaries_step(
@@ -293,8 +301,9 @@ machine verify_return_summaries_step(
     requires machine_id <= limit + 1u64
     terminates by ((limit + 1u64) - machine_id)
     crashes? Trap
-    reaches none {
-    transition machine_id > limit {
+    reaches none
+{
+    match machine_id > limit {
         true -> {},
         false -> {
             let slot: u64 = |ra|::find_summary_slot_slice(header, summaries, slots, machine_id);
@@ -310,13 +319,14 @@ machine verify_return_summaries_step(
             };
             verify_return_summaries_step(header, summaries, slots, machine_id + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_return_sources_open_table_promotion()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable header: |ra|::SummaryTableHeader;
     mutable summaries: [|ra|::SummaryEntry; 32];
     mutable slots: [u64; 64];
@@ -335,7 +345,8 @@ public machine test_return_sources_open_table_promotion()
 public machine test_unbounded_returned_addresses_slices()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. 48-entry open-addressed summary table with non-power-of-two 96-slot index (> MAX_SUMMARIES 32, > SUMMARY_SLOT_COUNT 64).
     mutable tbl_header: |ra|::SummaryTableHeader;
     mutable tbl_summaries: [|ra|::SummaryEntry; 48];
@@ -514,8 +525,9 @@ public machine test_unbounded_returned_addresses_slices()
         requires remaining <= 48u64
         terminates by remaining
         crashes? Trap
-        reaches none {
-        transition remaining == 0u64 {
+        reaches none
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 mutable summary: |ra|::ReturnInputs;
@@ -526,7 +538,7 @@ public machine test_unbounded_returned_addresses_slices()
                 require_true(!|ra|::upsert_summary_slice(hdr, sums, slts, remaining, summary));
                 insert_slice_summaries(hdr, sums, slts, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine verify_slice_summaries(
@@ -540,8 +552,9 @@ public machine test_unbounded_returned_addresses_slices()
         requires machine_id <= limit + 1u64
         terminates by ((limit + 1u64) - machine_id)
         crashes? Trap
-        reaches none {
-        transition machine_id > limit {
+        reaches none
+    {
+        match machine_id > limit {
             true -> {},
             false -> {
                 let slot: u64 = |ra|::find_summary_slot_slice(hdr, sums, slts, machine_id);
@@ -551,7 +564,7 @@ public machine test_unbounded_returned_addresses_slices()
                 };
                 verify_slice_summaries(hdr, sums, slts, machine_id + 1u64, limit)
             }
-        }
+        };
     }
 
     machine build_chain_bodies(
@@ -561,8 +574,9 @@ public machine test_unbounded_returned_addresses_slices()
     )
         requires count <= bytes.length, index <= count, count <= 100u64
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        match index < count {
             true -> {
                 let mid: u64 = index + 1u64;
                 bytes[index].machine_id = mid;
@@ -581,14 +595,15 @@ public machine test_unbounded_returned_addresses_slices()
                 build_chain_bodies(bytes, index + 1u64, count)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Leaf single-body fast path (`ec == 0u64`).
     mutable leaf_header: |ra|::SummaryTableHeader;
     mutable leaf_summaries: [|ra|::SummaryEntry; 4];
@@ -653,7 +668,8 @@ public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
         base_formal: u64,
         next_mid: u64
     )
-        reaches none {
+        reaches none
+    {
         right.machine_id = mid;
         right.formal_count = 3u64;
         right.formals[0u64] = 1u64;
@@ -688,7 +704,8 @@ public machine test_leaf_and_3_cycle_mutual_recursion_fast_paths()
 public machine test_normalize_body_heapsort_32_reverse()
     satisfies ReturnedAddressesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable body: |ra|::AddressReturnBody;
     body.machine_id = 1u64;
     body.def_count = 32u64;
@@ -702,8 +719,9 @@ public machine test_normalize_body_heapsort_32_reverse()
     )
         requires defs.length >= 32u64 && index <= 32u64
         terminates by 32u64 - index
-        reaches none {
-        transition index < 32u64 {
+        reaches none
+    {
+        match index < 32u64 {
             false -> {},
             true -> {
                 let rev: u64 = 32u64 - index;
@@ -712,7 +730,7 @@ public machine test_normalize_body_heapsort_32_reverse()
                 defs[index].arg0 = rev * 10u64;
                 fill_rev_defs(defs, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_asc_defs(
@@ -722,14 +740,15 @@ public machine test_normalize_body_heapsort_32_reverse()
         requires defs.length >= 32u64 && index <= 32u64
         terminates by 32u64 - index
         crashes? Trap
-        reaches none {
-        transition index < 32u64 {
+        reaches none
+    {
+        match index < 32u64 {
             false -> {},
             true -> {
                 let expected: u64 = index + 1u64;
                 require_true(defs[index].value_id == expected && defs[index].arg0 == expected * 10u64);
                 verify_asc_defs(defs, index + 1u64)
             }
-        }
+        };
     }
 }

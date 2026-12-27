@@ -60,12 +60,13 @@ machine new_map(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Ok { map } -> move map,
         |dyn|::StringMapOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_list(
@@ -73,12 +74,13 @@ machine new_list(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Ok { list } -> move list,
         |dyn|::StringListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine insert_key(
@@ -88,11 +90,12 @@ machine insert_key(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_insert_or_set(move map, key, 1) {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, 1) {
         |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
         |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
         |dyn|::MapInsertOutcome::Failed { map as unchanged } -> move unchanged
-    }
+    };
+    outcome
 }
 
 machine map_has(
@@ -100,10 +103,11 @@ machine map_has(
     key: @[u8]
 ) -> bool8
     reaches none {
-    transition |dyn|::string_map_lookup(map, key) {
+    let outcome: bool8 = match |dyn|::string_map_lookup(map, key) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
         |dyn|::MapLookupOutcome::NotFound -> false
-    }
+    };
+    outcome
 }
 
 machine sorted_facts_equal(
@@ -115,7 +119,7 @@ machine sorted_facts_equal(
     terminates?
     reaches |vm_api|::OsPageMemory {
     let count: u64 = facts_map.count;
-    transition count == expected.length {
+    let outcome: bool8 = match count == expected.length {
         false -> false,
         true ->
             match |dyn|::string_map_sorted_indices(facts_map) {
@@ -129,7 +133,8 @@ machine sorted_facts_equal(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine compare_loop(
         facts_map: @|dyn|::StringMap,
@@ -139,7 +144,7 @@ machine sorted_facts_equal(
     ) -> bool8
         terminates?
         reaches none {
-        transition position < expected.length {
+        let outcome: bool8 = match position < expected.length {
             false -> true,
             true -> {
                 let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
@@ -151,7 +156,8 @@ machine sorted_facts_equal(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,13 +457,14 @@ machine unwrap_family_new(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |family_mod|::family_new() {
+    let outcome: |family_mod|::Family = match |family_mod|::family_new() {
         |family_mod|::FamilyOutcome::Ok { family } -> move family,
         |family_mod|::FamilyOutcome::Failed { error_message } -> {
             |byte_helpers|::buffer_release(move error_message);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine unwrap_add_source(
@@ -469,14 +476,15 @@ machine unwrap_add_source(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |family_mod|::family_add_source(move family, file, text) {
+    let outcome: |family_mod|::Family = match |family_mod|::family_add_source(move family, file, text) {
         |family_mod|::FamilyMutationOutcome::Ok { family as updated } -> move updated,
         |family_mod|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } -> {
             |family_mod|::family_release(move failed_fam);
             |byte_helpers|::buffer_release(move error_message);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine unwrap_select(
@@ -489,14 +497,15 @@ machine unwrap_select(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |family_mod|::family_select(move family, service, file, provider) {
+    let outcome: |family_mod|::Family = match |family_mod|::family_select(move family, service, file, provider) {
         |family_mod|::FamilyMutationOutcome::Ok { family as updated } -> move updated,
         |family_mod|::FamilyMutationOutcome::Failed { family as failed_fam, error_message } -> {
             |family_mod|::family_release(move failed_fam);
             |byte_helpers|::buffer_release(move error_message);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_closure_follows_calls_but_not_error_translation()
@@ -525,7 +534,7 @@ public machine test_closure_follows_calls_but_not_error_translation()
             |family_mod|::family_release(move family);
             require_true(ok);
         }
-    }
+    };
 }
 
 public machine test_same_named_providers_in_sibling_files_stay_distinct()
@@ -570,7 +579,7 @@ public machine test_same_named_providers_in_sibling_files_stay_distinct()
             |byte_helpers|::buffer_release(move error_message);
             |family_mod|::family_release(move clean_fam);
         }
-    }
+    };
 }
 
 public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_portable_call()
@@ -648,7 +657,7 @@ public machine test_only_the_selected_raw_member_and_its_named_file_reach_the_po
             |family_mod|::family_release(move family);
             require_true(has_expected);
         }
-    }
+    };
 }
 
 public machine test_turbofish_calls_follow_generic_helpers_without_colliding_with_selected_services()
@@ -686,7 +695,7 @@ public machine test_turbofish_calls_follow_generic_helpers_without_colliding_wit
             |family_mod|::family_release(move family);
             require_true(ok);
         }
-    }
+    };
 }
 
 machine read_temp_root(
@@ -696,7 +705,7 @@ machine read_temp_root(
     terminates?
     reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
     let storage: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("");
-    match read_env_var("TEMP", move storage) {
+    let outcome: |byte_helpers|::DynamicBytes = match read_env_var("TEMP", move storage) {
         |dyn|::FileReadOutcome::Ok { buffer as found_temp } -> move found_temp,
         |dyn|::FileReadOutcome::Failed { buffer as miss_temp } ->
             match read_env_var("TMPDIR", move miss_temp) {
@@ -706,7 +715,8 @@ machine read_temp_root(
                     |facts_mod|::make_bytes("/tmp")
                 }
             }
-    }
+    };
+    outcome
 
     machine read_env_var(
         name: @[u8],
@@ -721,7 +731,7 @@ machine read_temp_root(
             name,
             |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
         );
-        transition outcome {
+        let selected_outcome: |dyn|::FileReadOutcome = match outcome {
             |args_api|::EnvironmentRead::Ok { length } -> {
                 |byte_helpers|::buffer_set_length(@mutable mut_storage, length);
                 |dyn|::FileReadOutcome::Ok { buffer: move mut_storage }
@@ -738,7 +748,8 @@ machine read_temp_root(
             |args_api|::EnvironmentRead::Missing -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
             |args_api|::EnvironmentRead::InvalidEncoding -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
             |args_api|::EnvironmentRead::Unsupported -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -796,7 +807,7 @@ machine remove_tree(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition cursor < dir_queue.count {
+        let outcome: |dyn|::StringList = match cursor < dir_queue.count {
             false -> move dir_queue,
             true -> {
                 let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
@@ -808,7 +819,8 @@ machine remove_tree(
                 |byte_helpers|::buffer_release(move current_buffer);
                 blocks? sweep_queue(move next_queue, cursor + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine try_open_dir_and_sweep(
@@ -820,7 +832,7 @@ machine remove_tree(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(dir_slice) {
+        let outcome: |dyn|::StringList = match |byte_obs|::no_nul(dir_slice) {
             false -> move dir_queue,
             true ->
                 match blocks? |dyn|::open_dir_checked(dir_slice) {
@@ -832,7 +844,8 @@ machine remove_tree(
                         move updated_queue
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine delete_entries_loop(
@@ -845,7 +858,7 @@ machine remove_tree(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition blocks? |fs_api|::Filesystem::read_dir_next(directory) {
+        let outcome: |dyn|::StringList = match blocks? |fs_api|::Filesystem::read_dir_next(directory) {
             |fs_api|::DirEntryResult::End -> move dir_queue,
             |fs_api|::DirEntryResult::Error { kind as _ } -> move dir_queue,
             |fs_api|::DirEntryResult::Ok { entry } -> {
@@ -878,7 +891,8 @@ machine remove_tree(
                 };
                 blocks? delete_entries_loop(dir_path, directory, move next_queue)
             }
-        }
+        };
+        outcome
     }
 
     machine try_remove_file(
@@ -888,7 +902,7 @@ machine remove_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(file_slice) {
+        match |byte_obs|::no_nul(file_slice) {
             false -> {},
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(file_slice) {
@@ -904,19 +918,19 @@ machine remove_tree(
                             }
                         }
                 }
-        }
+        };
 
         machine remove_file_direct(
             target_path: @[u8]
         )
             blocks?
             reaches |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(target_path) {
+            match |byte_obs|::no_nul(target_path) {
                 false -> {},
                 true -> {
                     _ = blocks? |fs_api|::Filesystem::remove(target_path as + |fs_paths|::Path);
                 }
-            }
+            };
         }
     }
 
@@ -927,7 +941,7 @@ machine remove_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(dir_slice) {
+        match |byte_obs|::no_nul(dir_slice) {
             false -> {},
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(dir_slice) {
@@ -943,19 +957,19 @@ machine remove_tree(
                             }
                         }
                 }
-        }
+        };
 
         machine remove_directory_direct(
             target_path: @[u8]
         )
             blocks?
             reaches |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(target_path) {
+            match |byte_obs|::no_nul(target_path) {
                 false -> {},
                 true -> {
                     _ = blocks? |fs_api|::Filesystem::remove_dir(target_path as + |fs_paths|::Path);
                 }
-            }
+            };
         }
     }
 
@@ -968,7 +982,7 @@ machine remove_tree(
         crashes? Abort
         terminates by remaining
         reaches |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition remaining > 0 {
+        match remaining > 0 {
             false -> {},
             true -> {
                 let target_index: u64 = remaining - 1;
@@ -978,7 +992,7 @@ machine remove_tree(
                 blocks? try_remove_dir(target_slice);
                 blocks? remove_dirs_reverse(dir_queue, target_index)
             }
-        }
+        };
     }
 }
 
@@ -1009,7 +1023,7 @@ public machine test_bare_and_nested_calls_stay_within_their_own_file_and_body()
             |family_mod|::family_release(move family);
             require_true(ok);
         }
-    }
+    };
 }
 
 public machine test_selected_provider_loads_shared_adapters_but_not_other_platforms()

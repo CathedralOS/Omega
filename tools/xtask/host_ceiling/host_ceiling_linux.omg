@@ -42,7 +42,7 @@ public machine extract_omega_slice_span(
         ensures result.start <= result.end && result.end <= text.length
         reaches none
         terminates by text.length - start {
-        transition start >= text.length {
+        let outcome: |bytes|::ByteSpan = match start >= text.length {
             true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -83,7 +83,8 @@ public machine extract_omega_slice_span(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -94,13 +95,14 @@ public machine extract_omega_slice_path(
     ensures result <= out_path.length
     reaches none {
     let found_span: |bytes|::ByteSpan = extract_omega_slice_span(groups_text);
-    transition found_span.start < found_span.end {
+    let outcome: u64 = match found_span.start < found_span.end {
         false -> 0u64,
         true -> {
             let copied: u64 = |bytes|::copy_bytes(out_path, @groups_text[found_span.start..found_span.end]);
             |bytes|::min_u64(copied, out_path.length)
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_cpu_max_value(
@@ -112,7 +114,7 @@ public machine parse_cpu_max_value(
     let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
     let trimmed: @[u8] = span_slice_2;
     let space_pos: u64 = skip_non_space(trimmed, 0u64);
-    transition space_pos == 0u64 || space_pos >= trimmed.length {
+    let outcome: |host_ceiling|::OptionalCount = match space_pos == 0u64 || space_pos >= trimmed.length {
         true -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
         false -> {
             let quota_slice: @[u8] = @trimmed[0..space_pos];
@@ -131,7 +133,8 @@ public machine parse_cpu_max_value(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_non_space(
         text: @[u8],
@@ -141,7 +144,8 @@ public machine parse_cpu_max_value(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && !|bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_non_space(text, position + 1u64),
             false -> position
         }
@@ -155,7 +159,8 @@ public machine parse_cpu_max_value(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && |bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_space(text, position + 1u64),
             false -> position
         }
@@ -175,7 +180,7 @@ public machine parse_proc_status_cpus_allowed(
         requires start <= text.length
         reaches none
         terminates by text.length - start {
-        transition start >= text.length {
+        let outcome: |host_ceiling|::OptionalCount = match start >= text.length {
             true -> |host_ceiling|::OptionalCount { has_value: false, value: 0u64 },
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -206,7 +211,8 @@ public machine parse_proc_status_cpus_allowed(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_hex_mask_bits(
@@ -218,7 +224,7 @@ public machine parse_proc_status_cpus_allowed(
         requires remaining <= mask_text.length && index == mask_text.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             false -> total,
             true -> {
                 let nibble: i8 = |bytes|::hex_nibble_value(mask_text[index]);
@@ -231,7 +237,8 @@ public machine parse_proc_status_cpus_allowed(
                 };
                 count_hex_mask_bits(mask_text, index + 1u64, remaining - 1u64, total +| pop)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -255,14 +262,15 @@ public machine parse_proc_stat_nice_optional(
     stat_text: @[u8]
 ) -> OptionalNice
     reaches none {
-    transition |bytes|::last_byte_index(stat_text, 41u8) {
+    let outcome: OptionalNice = match |bytes|::last_byte_index(stat_text, 41u8) {
         |bytes|::FindOutcome::NotFound -> OptionalNice { has_value: false, value: 0i64 },
         |bytes|::FindOutcome::Found { index } ->
             match stat_text.length > 0u64 && index < stat_text.length - 1u64 {
                 false -> OptionalNice { has_value: false, value: 0i64 },
                 true -> extract_field_16(@stat_text[(index + 1u64)..stat_text.length], 0u64, 0u64)
             }
-    }
+    };
+    outcome
 
     machine extract_field_16(
         after_comm: @[u8],
@@ -273,7 +281,7 @@ public machine parse_proc_stat_nice_optional(
         reaches none
         terminates by after_comm.length - position {
         let token_start: u64 = skip_spaces(after_comm, position);
-        transition token_start >= after_comm.length {
+        let outcome: OptionalNice = match token_start >= after_comm.length {
             true -> OptionalNice { has_value: false, value: 0i64 },
             false -> {
                 let token_end: u64 = skip_token(after_comm, token_start);
@@ -290,7 +298,8 @@ public machine parse_proc_stat_nice_optional(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_spaces(
@@ -301,7 +310,8 @@ public machine parse_proc_stat_nice_optional(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && |bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_spaces(text, position + 1u64),
             false -> position
         }
@@ -315,7 +325,8 @@ public machine parse_proc_stat_nice_optional(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && !|bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_token(text, position + 1u64),
             false -> position
         }
@@ -368,7 +379,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096u64) {
+        let outcome: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(4096u64) {
             |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
             |bytes|::BufferCreateOutcome::Ok { buffer as cgroup_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact("/proc/self/cgroup", move cgroup_buffer) {
@@ -396,7 +407,8 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
                         make_empty_observation(logical_cpus)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_slice_cpu_max(
@@ -408,7 +420,7 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(512u64) {
+        let outcome: |host_ceiling|::HostCeilingObservation = match |bytes|::buffer_allocate(512u64) {
             |bytes|::BufferCreateOutcome::Failed -> make_empty_observation(logical_cpus),
             |bytes|::BufferCreateOutcome::Ok { buffer as path_buffer } ->
                 match |bytes|::buffer_append_bytes(move path_buffer, "/sys/fs/cgroup") {
@@ -433,7 +445,8 @@ public LinuxHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine read_cpu_max_from_ready_path(
             logical_cpus: u64,

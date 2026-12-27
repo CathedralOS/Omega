@@ -46,16 +46,18 @@ machine contains_u32(
     index: u64
 ) -> bool8
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> false,
         false -> {
-            transition values[index] == needle {
+            match values[index] == needle {
                 true -> true,
                 false -> contains_u32(values, count, needle, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_u32_declared(
@@ -66,16 +68,18 @@ machine check_u32_declared(
     index: u64
 ) -> bool8
     requires item_count <= items.length && declared_count <= declared.length && index <= item_count
-    terminates by item_count - index {
-    transition index == item_count {
+    terminates by item_count - index
+{
+    let outcome: bool8 = match index == item_count {
         true -> true,
         false -> {
-            transition contains_u32(declared, declared_count, items[index], 0u64) {
+            match contains_u32(declared, declared_count, items[index], 0u64) {
                 true -> check_u32_declared(items, item_count, declared, declared_count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_reference_outputs(
@@ -85,16 +89,18 @@ machine check_reference_outputs(
     index: u64
 ) -> bool8
     requires output_count <= outputs.length && index <= output_count
-    terminates by output_count - index {
-    transition index == output_count {
+    terminates by output_count - index
+{
+    let outcome: bool8 = match index == output_count {
         true -> true,
         false -> {
-            transition outputs[index] < structural_parameter_count {
+            match outputs[index] < structural_parameter_count {
                 true -> check_reference_outputs(outputs, output_count, structural_parameter_count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_result_regions(
@@ -106,8 +112,9 @@ machine check_result_regions(
     index: u64
 ) -> u8
     requires region_count <= regions.length && declared_type_count <= declared_types.length && index <= region_count
-    terminates by region_count - index {
-    transition index == region_count {
+    terminates by region_count - index
+{
+    let outcome: u8 = match index == region_count {
         true -> BOUNDARY_CONTRACT_OK,
         false -> {
             let region: ResultRefRegion = regions[index];
@@ -124,12 +131,13 @@ machine check_result_regions(
                     },
                 _ -> BOUNDARY_CONTRACT_INVALID_ORIGIN_KIND
             };
-            transition status == BOUNDARY_CONTRACT_OK {
+            match status == BOUNDARY_CONTRACT_OK {
                 true -> check_result_regions(regions, region_count, parameter_order_count, declared_types, declared_type_count, index + 1u64),
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_boundary_contract(
@@ -142,7 +150,7 @@ public machine validate_structural_boundary_contract(
     declared_scalar_domains: @[u32],
     declared_structural_types: @[u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         input.normal_qualification_count > normal_qualification_domains.length || input.scalar_domain_requirement_count > scalar_requirement_domains.length || input.reference_output_count > reference_output_params.length || input.result_region_count > result_regions.length || input.declared_structural_domain_count > declared_structural_domains.length || input.declared_scalar_domain_count > declared_scalar_domains.length || input.declared_structural_type_count > declared_structural_types.length ->
             BOUNDARY_CONTRACT_CAPACITY,
         !check_u32_declared(normal_qualification_domains, input.normal_qualification_count, declared_structural_domains, input.declared_structural_domain_count, 0u64) ->
@@ -160,7 +168,8 @@ public machine validate_structural_boundary_contract(
                 input.declared_structural_type_count,
                 0u64
             )
-    }
+    };
+    outcome
 }
 
 // --- AUD3-09: static callable termination premise validation ---
@@ -184,17 +193,19 @@ machine has_duplicate_prior(
     limit: u64
 ) -> bool8
     requires limit <= premises.length && index <= limit
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index == limit {
         true -> false,
         false -> {
             let prior: StaticTerminationPremise = premises[index];
-            transition prior.parameter == current.parameter && prior.domain == current.domain && prior.path_hash == current.path_hash {
+            match prior.parameter == current.parameter && prior.domain == current.domain && prior.path_hash == current.path_hash {
                 true -> true,
                 false -> has_duplicate_prior(premises, current, index + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_termination_premises_loop(
@@ -210,13 +221,14 @@ machine check_termination_premises_loop(
         && declared_domain_count <= declared_structural_domains.length
         && runtime_formal_count <= runtime_formal_is_structural.length
         && index <= premise_count
-    terminates by premise_count - index {
-    transition index == premise_count {
+    terminates by premise_count - index
+{
+    let outcome: u8 = match index == premise_count {
         true -> TERM_PREMISE_OK,
         false -> {
             let premise: StaticTerminationPremise = premises[index];
             let param: u64 = premise.parameter;
-            transition {
+            match {
                 has_duplicate_prior(premises, premise, 0u64, index) -> TERM_PREMISE_DUPLICATE,
                 !contains_u32(declared_structural_domains, declared_domain_count, premise.domain, 0u64) -> TERM_PREMISE_UNKNOWN_DOMAIN,
                 param >= runtime_formal_count -> TERM_PREMISE_PARAMETER_OUT_OF_RANGE,
@@ -233,7 +245,8 @@ machine check_termination_premises_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_static_termination_premises(

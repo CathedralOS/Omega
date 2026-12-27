@@ -38,10 +38,10 @@ machine main(
             maximum: input.values[7],
             demand: input.values[8]
         };
-        transition |network|::valid(@network) {
+        match |network|::valid(@network) {
             true -> operating(network),
             false -> invalid()
-        }
+        };
     }
 
     machine operating(

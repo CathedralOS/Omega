@@ -15,14 +15,15 @@ machine plan(machines: @[u64], machine_count: u64, ord: @mutable [u64]) -> u64
         true -> 0u64,
         false -> machine_count
     };
-    transition pair_count <= ord.length {
+    let outcome: u64 = match pair_count <= ord.length {
         false -> 0u64,
         true ->
             match pair_count == 0u64 {
                 true -> 0u64,
                 false -> build_sparse(active, ord)
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

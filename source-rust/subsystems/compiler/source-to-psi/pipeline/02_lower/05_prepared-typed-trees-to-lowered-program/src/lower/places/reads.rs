@@ -404,11 +404,13 @@ impl<'a> Lowering<'a> {
                 Step::Field { .. } | Step::Index { fixed: Some(_), .. }
             )
         }) {
-            return Err(refuse(
+            let mut error = refuse(
                 self.id,
                 Construct::Machine,
                 Unserved::Expression("slice element read without a static scalar projection"),
-            ));
+            );
+            error.source_span = source.span();
+            return Err(error);
         }
         let (_, length) = self.collection_length_value(at, source)?;
         let operation = self.operation_identity(source);

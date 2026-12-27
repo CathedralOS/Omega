@@ -56,13 +56,15 @@ public data ReadAccountingState [copy] {
 machine dec_u64(
     value: u64
 ) -> u64
-    ensures result <= value {
-    transition (value > 0u64) {
+    ensures result <= value
+{
+    let outcome: u64 = match (value > 0u64) {
         true -> {
             value - 1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::add_capture` canonical absolute root checks.
@@ -85,22 +87,24 @@ machine check_mount_exact_slice_loop(
     candidate_tree_hash: u64
 ) -> u64
     requires index <= mounts.length
-    terminates by mounts.length - index {
-    transition (index >= mounts.length) {
+    terminates by mounts.length - index
+{
+    let outcome: u64 = match (index >= mounts.length) {
         true -> STATUS_OK,
         false -> {
             let mask: MountedCapture = mounts[index];
-            transition (mask.root_id != candidate_root_id && (mask.is_prefix_of_target || mask.target_is_prefix_of_mount)) {
+            match (mask.root_id != candidate_root_id && (mask.is_prefix_of_target || mask.target_is_prefix_of_mount)) {
                 true -> ERR_OVERLAPPING_MOUNT,
                 false -> {
-                    transition (mask.root_id == candidate_root_id && mask.tree_hash != candidate_tree_hash) {
+                    match (mask.root_id == candidate_root_id && mask.tree_hash != candidate_tree_hash) {
                         true -> ERR_CAPTURE_DISAGREES,
                         false -> check_mount_exact_slice_loop(mounts, index + 1u64, candidate_root_id, candidate_tree_hash)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_mounts_nonzero_root_slice(
@@ -108,16 +112,18 @@ machine all_mounts_nonzero_root_slice(
     index: u64
 ) -> bool8
     requires index <= mounts.length
-    terminates by mounts.length - index {
-    transition (index >= mounts.length) {
+    terminates by mounts.length - index
+{
+    let outcome: bool8 = match (index >= mounts.length) {
         true -> true,
         false -> {
-            transition (mounts[index].root_id == 0u64) {
+            match (mounts[index].root_id == 0u64) {
                 true -> false,
                 false -> all_mounts_nonzero_root_slice(mounts, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture` over arbitrary slices.
@@ -128,20 +134,21 @@ public machine check_mount_exact_capture_slice(
     candidate_tree_hash: u64
 ) -> u64 {
     let root_status: u64 = validate_capture_root(candidate_desc);
-    transition (root_status != STATUS_OK) {
+    let outcome: u64 = match (root_status != STATUS_OK) {
         true -> root_status,
         false -> {
-            transition (candidate_root_id == 0u64) {
+            match (candidate_root_id == 0u64) {
                 true -> ERR_INVALID_ROOT,
                 false -> {
-                    transition (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
+                    match (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
                         true -> ERR_INVALID_ROOT,
                         false -> check_mount_exact_slice_loop(mounts, 0u64, candidate_root_id, candidate_tree_hash)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_mount_at_node_slice_loop(
@@ -150,17 +157,19 @@ machine find_mount_at_node_slice_loop(
     node_id: u64
 ) -> u64
     requires index <= mounts.length
-    terminates by mounts.length - index {
-    transition (node_id == 0u64 || index >= mounts.length) {
+    terminates by mounts.length - index
+{
+    let outcome: u64 = match (node_id == 0u64 || index >= mounts.length) {
         true -> 0u64,
         false -> {
             let mask: MountedCapture = mounts[index];
-            transition (mask.root_id != 0u64 && mask.root_id == node_id) {
+            match (mask.root_id != 0u64 && mask.root_id == node_id) {
                 true -> mask.root_id,
                 false -> find_mount_at_node_slice_loop(mounts, index + 1u64, node_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine route_steps_slice_loop(
@@ -173,10 +182,11 @@ machine route_steps_slice_loop(
 ) -> RouteOutcome
     requires index <= steps.length
     requires depth <= index
-    terminates by steps.length - index {
-    transition (index >= steps.length) {
+    terminates by steps.length - index
+{
+    let outcome: RouteOutcome = match (index >= steps.length) {
         true -> {
-            transition (matched_root_id == 0u64) {
+            match (matched_root_id == 0u64) {
                 true -> RouteOutcome {
                         status: STATUS_OK,
                         route_kind: ROUTE_PHYSICAL,
@@ -193,12 +203,12 @@ machine route_steps_slice_loop(
         },
         false -> {
             let step: PathStep = steps[index];
-            transition (step.kind == COMP_CUR_DIR) {
+            match (step.kind == COMP_CUR_DIR) {
                 true -> route_steps_slice_loop(mounts, steps, index + 1u64, depth, matched_root_id, matched_root_depth),
                 false -> {
-                    transition (step.kind == COMP_PARENT_DIR) {
+                    match (step.kind == COMP_PARENT_DIR) {
                         true -> {
-                            transition (matched_root_id != 0u64 && depth == matched_root_depth) {
+                            match (matched_root_id != 0u64 && depth == matched_root_depth) {
                                 true ->
                                     RouteOutcome {
                                         status: ERR_ESCAPE_CAPTURED_ROOT,
@@ -213,7 +223,7 @@ machine route_steps_slice_loop(
                             }
                         },
                         false -> {
-                            transition (step.kind == COMP_NORMAL) {
+                            match (step.kind == COMP_NORMAL) {
                                 false -> RouteOutcome {
                                         status: ERR_INVALID_ROOT,
                                         route_kind: ROUTE_PHYSICAL,
@@ -223,7 +233,7 @@ machine route_steps_slice_loop(
                                 true -> {
                                     let next_depth: u64 = depth + 1u64;
                                     let found: u64 = find_mount_at_node_slice_loop(mounts, 0u64, step.node_id);
-                                    transition (found != 0u64) {
+                                    match (found != 0u64) {
                                         true -> route_steps_slice_loop(mounts, steps, index + 1u64, next_depth, found, next_depth),
                                         false -> route_steps_slice_loop(mounts, steps, index + 1u64, next_depth, matched_root_id, matched_root_depth)
                                     }
@@ -234,7 +244,8 @@ machine route_steps_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::route_capture_spelling` and
@@ -244,7 +255,7 @@ public machine route_capture_path_slice(
     steps: @[PathStep],
     redirect_hops: u64
 ) -> RouteOutcome {
-    transition (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
+    let outcome: RouteOutcome = match (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
         true -> RouteOutcome {
                 status: ERR_ALIAS_CYCLE,
                 route_kind: ROUTE_PHYSICAL,
@@ -252,7 +263,7 @@ public machine route_capture_path_slice(
                 final_depth: 0u64
             },
         false -> {
-            transition (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
+            match (!all_mounts_nonzero_root_slice(mounts, 0u64)) {
                 true -> RouteOutcome {
                         status: ERR_INVALID_ROOT,
                         route_kind: ROUTE_PHYSICAL,
@@ -262,7 +273,8 @@ public machine route_capture_path_slice(
                 false -> route_steps_slice_loop(mounts, steps, 0u64, 0u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u64(
@@ -270,7 +282,7 @@ machine saturating_add_u64(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> max_u64,
         false -> left + right
     }
@@ -312,21 +324,22 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
     requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires union_count <= existing_index + supplied_index
-    terminates by existing.length - existing_index + (supplied.length - supplied_index) {
+    terminates by existing.length - existing_index + (supplied.length - supplied_index)
+{
     let has_left: bool8 = existing_index < existing.length;
     let has_right: bool8 = supplied_index < supplied.length;
-    transition (!has_left && !has_right) {
+    let outcome: ConflictCountOutcome = match (!has_left && !has_right) {
         true -> ConflictCountOutcome { status: STATUS_OK, union_count: union_count },
         false -> {
-            transition (has_left && has_right) {
+            match (has_left && has_right) {
                 true -> {
                     let left: SortedCaptureEntry = existing[existing_index];
                     let right: SortedCaptureEntry = supplied[supplied_index];
-                    transition (left.root_id < right.root_id) {
+                    match (left.root_id < right.root_id) {
                         true ->
                             check_sorted_capture_conflicts_and_count_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, union_count + 1u64),
                         false -> {
-                            transition (left.root_id > right.root_id) {
+                            match (left.root_id > right.root_id) {
                                 true ->
                                     check_sorted_capture_conflicts_and_count_slice_loop(
                                         existing,
@@ -336,7 +349,7 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
                                         union_count + 1u64
                                     ),
                                 false -> {
-                                    transition (left.tree_hash != right.tree_hash) {
+                                    match (left.tree_hash != right.tree_hash) {
                                         true -> ConflictCountOutcome { status: ERR_CAPTURE_DISAGREES, union_count: 0u64 },
                                         false ->
                                             check_sorted_capture_conflicts_and_count_slice_loop(
@@ -353,7 +366,7 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
                     }
                 },
                 false -> {
-                    transition (has_left) {
+                    match (has_left) {
                         true ->
                             check_sorted_capture_conflicts_and_count_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, union_count + 1u64),
                         false ->
@@ -362,7 +375,8 @@ machine check_sorted_capture_conflicts_and_count_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_sorted_captures_slice_loop(
@@ -376,23 +390,24 @@ machine merge_sorted_captures_slice_loop(
     requires existing.length <= MAX_JOIN_SLICE_LEN && supplied.length <= MAX_JOIN_SLICE_LEN
     requires existing_index <= existing.length && supplied_index <= supplied.length
     requires write_index <= merged.length
-    terminates by existing.length - existing_index + (supplied.length - supplied_index) {
-    transition (write_index >= merged.length) {
+    terminates by existing.length - existing_index + (supplied.length - supplied_index)
+{
+    let outcome: u64 = match (write_index >= merged.length) {
         true -> write_index,
         false -> {
             let has_left: bool8 = existing_index < existing.length;
             let has_right: bool8 = supplied_index < supplied.length;
-            transition (has_left && has_right) {
+            match (has_left && has_right) {
                 true -> {
                     let left: SortedCaptureEntry = existing[existing_index];
                     let right: SortedCaptureEntry = supplied[supplied_index];
-                    transition (left.root_id < right.root_id) {
+                    match (left.root_id < right.root_id) {
                         true -> {
                             merged[write_index] = left;
                             merge_sorted_captures_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, merged, write_index + 1u64)
                         },
                         false -> {
-                            transition (left.root_id > right.root_id) {
+                            match (left.root_id > right.root_id) {
                                 true -> {
                                     merged[write_index] = right;
                                     merge_sorted_captures_slice_loop(existing, existing_index, supplied, supplied_index + 1u64, merged, write_index + 1u64)
@@ -413,13 +428,13 @@ machine merge_sorted_captures_slice_loop(
                     }
                 },
                 false -> {
-                    transition (has_left) {
+                    match (has_left) {
                         true -> {
                             merged[write_index] = existing[existing_index];
                             merge_sorted_captures_slice_loop(existing, existing_index + 1u64, supplied, supplied_index, merged, write_index + 1u64)
                         },
                         false -> {
-                            transition (has_right) {
+                            match (has_right) {
                                 true -> {
                                     merged[write_index] = supplied[supplied_index];
                                     merge_sorted_captures_slice_loop(existing, existing_index, supplied, supplied_index + 1u64, merged, write_index + 1u64)
@@ -431,7 +446,8 @@ machine merge_sorted_captures_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine captures_strictly_sorted_nonzero_slice(
@@ -439,22 +455,24 @@ machine captures_strictly_sorted_nonzero_slice(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match (index >= entries.length) {
         true -> true,
         false -> {
             let current: u64 = entries[index].root_id;
-            transition (current == 0u64) {
+            match (current == 0u64) {
                 true -> false,
                 false -> {
-                    transition (index > 0u64 && entries[index - 1u64].root_id >= current) {
+                    match (index > 0u64 && entries[index - 1u64].root_id >= current) {
                         true -> false,
                         false -> captures_strictly_sorted_nonzero_slice(entries, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `filesystem.rs::SourceFileSystem::join_captures`: O(N + M) sorted two-pointer
@@ -465,17 +483,17 @@ public machine join_sorted_captures_slice(
     supplied: @[SortedCaptureEntry],
     merged: @mutable [SortedCaptureEntry]
 ) -> JoinCapturesOutcome {
-    transition (existing.length > MAX_JOIN_SLICE_LEN || supplied.length > MAX_JOIN_SLICE_LEN) {
+    let outcome: JoinCapturesOutcome = match (existing.length > MAX_JOIN_SLICE_LEN || supplied.length > MAX_JOIN_SLICE_LEN) {
         true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
         false -> {
-            transition (!captures_strictly_sorted_nonzero_slice(existing, 0u64) || !captures_strictly_sorted_nonzero_slice(supplied, 0u64)) {
+            match (!captures_strictly_sorted_nonzero_slice(existing, 0u64) || !captures_strictly_sorted_nonzero_slice(supplied, 0u64)) {
                 true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
                 false -> {
                     let check: ConflictCountOutcome = check_sorted_capture_conflicts_and_count_slice_loop(existing, 0u64, supplied, 0u64, 0u64);
-                    transition (check.status != STATUS_OK) {
+                    match (check.status != STATUS_OK) {
                         true -> JoinCapturesOutcome { status: check.status, merged_count: 0u64 },
                         false -> {
-                            transition (check.union_count > merged.length) {
+                            match (check.union_count > merged.length) {
                                 true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
                                 false -> {
                                     let count: u64 = merge_sorted_captures_slice_loop(existing, 0u64, supplied, 0u64, merged, 0u64);
@@ -487,25 +505,27 @@ public machine join_sorted_captures_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine segment_is_dot_or_dotdot(
     segment: @[u8]
 ) -> bool8 {
-    transition segment.length == 1u64 {
+    let outcome: bool8 = match segment.length == 1u64 {
         true -> {
             segment[0u64] == 46u8
         },
         false -> {
-            transition segment.length == 2u64 {
+            match segment.length == 2u64 {
                 true -> {
                     segment[0u64] == 46u8 && segment[1u64] == 46u8
                 },
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_canonical_unix_absolute_loop(
@@ -515,24 +535,25 @@ machine scan_canonical_unix_absolute_loop(
 ) -> bool8
     requires byte_index <= path_bytes.length
     requires segment_start <= byte_index
-    terminates by path_bytes.length - byte_index {
-    transition byte_index < path_bytes.length {
+    terminates by path_bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < path_bytes.length {
         false -> {
             let segment: @[u8] = path_bytes[segment_start..byte_index];
-            transition segment.length == 0u64 {
+            match segment.length == 0u64 {
                 true -> false,
                 false -> !segment_is_dot_or_dotdot(segment)
             }
         },
         true -> {
             let current_byte: u8 = path_bytes[byte_index];
-            transition current_byte == 0u8 {
+            match current_byte == 0u8 {
                 true -> false,
                 false -> {
-                    transition current_byte == 47u8 {
+                    match current_byte == 47u8 {
                         true -> {
                             let segment: @[u8] = path_bytes[segment_start..byte_index];
-                            transition segment.length == 0u64 || segment_is_dot_or_dotdot(segment) {
+                            match segment.length == 0u64 || segment_is_dot_or_dotdot(segment) {
                                 true -> false,
                                 false -> scan_canonical_unix_absolute_loop(path_bytes, byte_index + 1u64, byte_index + 1u64)
                             }
@@ -542,7 +563,8 @@ machine scan_canonical_unix_absolute_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass zero-allocation canonical Unix absolute root path validator
@@ -550,20 +572,21 @@ machine scan_canonical_unix_absolute_loop(
 public machine is_canonical_unix_absolute_path(
     path_bytes: @[u8]
 ) -> bool8 {
-    transition path_bytes.length == 0u64 {
+    let outcome: bool8 = match path_bytes.length == 0u64 {
         true -> false,
         false -> {
-            transition path_bytes[0u64] != 47u8 {
+            match path_bytes[0u64] != 47u8 {
                 true -> false,
                 false -> {
-                    transition path_bytes.length == 1u64 {
+                    match path_bytes.length == 1u64 {
                         true -> true,
                         false -> scan_canonical_unix_absolute_loop(path_bytes, 1u64, 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -628,14 +651,16 @@ public machine observed_metadata_unchanged(
     before: ObservedFileMetadata,
     after: ObservedFileMetadata
 ) -> bool8
-    reaches none {
+    reaches none
+{
     before.is_regular_file && after.is_regular_file && before.device_id == after.device_id && before.inode_id == after.inode_id && before.byte_len == after.byte_len
         && before.mtime_secs == after.mtime_secs && before.mtime_nanos == after.mtime_nanos && before.ctime_secs == after.ctime_secs && before.ctime_nanos == after.ctime_nanos
 }
 
 public machine source_reads_inventory_new(
 ) -> SourceReadsInventoryState
-    reaches none {
+    reaches none
+{
     SourceReadsInventoryState {
         file_count: 0u64,
         retained_bytes: 0u64,
@@ -655,8 +680,9 @@ machine compare_pool_path_loop(
     requires start <= pool.length && byte_length <= pool.length - start
     requires min_len <= byte_length && min_len <= target.length && index <= min_len
     reaches none
-    terminates by min_len - index {
-    transition index < min_len {
+    terminates by min_len - index
+{
+    let outcome: i8 = match index < min_len {
         false ->
             match byte_length < target.length {
                 true -> PATH_CMP_LESS,
@@ -678,7 +704,8 @@ machine compare_pool_path_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_row_path(
@@ -686,10 +713,11 @@ machine compare_row_path(
     row: ObservedFileRow,
     target: @[u8]
 ) -> i8
-    reaches none {
+    reaches none
+{
     let start: u64 = row.path_start;
     let byte_length: u64 = row.path_len;
-    transition start <= pool.length && byte_length <= pool.length - start {
+    let outcome: i8 = match start <= pool.length && byte_length <= pool.length - start {
         false -> PATH_CMP_LESS,
         true -> {
             let min_len: u64 = match byte_length < target.length {
@@ -698,7 +726,8 @@ machine compare_row_path(
             };
             compare_pool_path_loop(pool, start, byte_length, target, 0u64, min_len)
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_by_path(
@@ -712,18 +741,19 @@ machine bsearch_by_path(
     requires low <= by_path.length && span <= by_path.length - low
     ensures result.pos <= by_path.length
     reaches none
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: PathSearchResult = match span == 0u64 {
         true -> PathSearchResult { found: false, pos: low },
         false -> {
             let half: u64 = span / 2u64;
             let span_m1: u64 = span - 1u64;
-            transition half <= span_m1 && half < by_path.length - low {
+            match half <= span_m1 && half < by_path.length - low {
                 false -> PathSearchResult { found: false, pos: low },
                 true -> {
                     let mid: u64 = low + half;
                     let file_idx: u64 = by_path[mid] as u64;
-                    transition file_idx < files.length {
+                    match file_idx < files.length {
                         false -> PathSearchResult { found: false, pos: mid },
                         true -> {
                             let ord: i8 = compare_row_path(path_pool, files[file_idx], target);
@@ -740,7 +770,8 @@ machine bsearch_by_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_into_observed_pool(
@@ -751,14 +782,15 @@ machine copy_bytes_into_observed_pool(
 )
     requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
     reaches none
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dst_start + index] = source[index];
             copy_bytes_into_observed_pool(destination, dst_start, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine shift_by_path_right(
@@ -768,14 +800,15 @@ machine shift_by_path_right(
 )
     requires insert_pos <= cursor && cursor < by_path.length
     reaches none
-    terminates by cursor - insert_pos {
-    transition cursor > insert_pos {
+    terminates by cursor - insert_pos
+{
+    match cursor > insert_pos {
         false -> {},
         true -> {
             by_path[cursor] = by_path[cursor - 1u64];
             shift_by_path_right(by_path, insert_pos, cursor - 1u64)
         }
-    }
+    };
 }
 
 /// 1:1 port of `#21538` `SourceReads::lookup`: O(log N) binary search over
@@ -788,9 +821,10 @@ public machine source_reads_lookup(
     path: @[u8],
     current_meta: ObservedFileMetadata
 ) -> ObservedLookupResult
-    reaches none {
+    reaches none
+{
     let count: u64 = inv.file_count;
-    transition count <= files.length && count <= by_path.length {
+    let outcome: ObservedLookupResult = match count <= files.length && count <= by_path.length {
         false -> ObservedLookupResult {
                 found: false,
                 file_index: 0u64,
@@ -799,7 +833,7 @@ public machine source_reads_lookup(
             },
         true -> {
             let search: PathSearchResult = bsearch_by_path(files, @by_path[0u64..count], path_pool, path, 0u64, count);
-            transition search.found && search.pos < count {
+            match search.found && search.pos < count {
                 false -> ObservedLookupResult {
                         found: false,
                         file_index: 0u64,
@@ -808,7 +842,7 @@ public machine source_reads_lookup(
                     },
                 true -> {
                     let f_idx: u64 = by_path[search.pos] as u64;
-                    transition f_idx < count {
+                    match f_idx < count {
                         false -> ObservedLookupResult {
                                 found: false,
                                 file_index: 0u64,
@@ -836,7 +870,8 @@ public machine source_reads_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `#21538` `discovery_text` + `SourceReads::retain`: verifies the
@@ -854,20 +889,21 @@ public machine source_reads_retain(
     after_meta: ObservedFileMetadata,
     text: @[u8]
 ) -> ObservedRetainResult
-    reaches none {
+    reaches none
+{
     let stable: bool8 = before_meta.is_regular_file && before_meta.byte_len == text.length && observed_metadata_unchanged(before_meta, after_meta);
-    transition !stable {
+    let outcome: ObservedRetainResult = match !stable {
         true -> ObservedRetainResult { retained: false, file_index: 0u64 },
         false -> {
             let count: u64 = inv.file_count;
             let ret_bytes: u64 = inv.retained_bytes;
             let p_used: u64 = inv.path_pool_len;
             let t_used: u64 = inv.text_pool_len;
-            transition count <= files.length && count <= by_path.length && ret_bytes <= SOURCE_BYTE_ABSOLUTE_LIMIT {
+            match count <= files.length && count <= by_path.length && ret_bytes <= SOURCE_BYTE_ABSOLUTE_LIMIT {
                 false -> ObservedRetainResult { retained: false, file_index: 0u64 },
                 true -> {
                     let search: PathSearchResult = bsearch_by_path(@files[..], @by_path[0u64..count], @path_pool[..], path, 0u64, count);
-                    transition search.found {
+                    match search.found {
                         true -> {
                             let existing: u64 = match search.pos < count {
                                 true -> by_path[search.pos] as u64,
@@ -880,7 +916,7 @@ public machine source_reads_retain(
                                 && before_meta.byte_len <= SOURCE_BYTE_ABSOLUTE_LIMIT - ret_bytes;
                             let fits_pools: bool8 = p_used <= path_pool.length && path.length <= path_pool.length - p_used && t_used <= text_pool.length
                                 && text.length <= text_pool.length - t_used;
-                            transition fits_limits && fits_pools && search.pos <= count {
+                            match fits_limits && fits_pools && search.pos <= count {
                                 false -> ObservedRetainResult { retained: false, file_index: 0u64 },
                                 true -> {
                                     let next_p_used: u64 = p_used + path.length;
@@ -909,5 +945,6 @@ public machine source_reads_retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

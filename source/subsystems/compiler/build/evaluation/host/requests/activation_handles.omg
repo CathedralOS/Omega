@@ -71,7 +71,7 @@ public machine mint_activation_handle(
     slot: u64,
     structural_type: u64
 ) -> MintedMarker {
-    match structural_type == 0 || (kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING) {
+    let outcome: MintedMarker = match structural_type == 0 || (kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING) {
         true -> MintedMarker {
                 status: HANDLE_ERR_FOREIGN_MARKER,
                 opaque_identity: 0u64,
@@ -109,7 +109,8 @@ public machine mint_activation_handle(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_activation_slot(
@@ -117,7 +118,7 @@ public machine decode_activation_slot(
     kind: u8,
     opaque_identity: u64
 ) -> DecodedSlot {
-    match kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING {
+    let outcome: DecodedSlot = match kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING {
         true -> DecodedSlot { found: false, slot: 0u64 },
         false ->
             match handles.activation_id == 0u64 {
@@ -135,7 +136,8 @@ public machine decode_activation_slot(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_issued_ordinal_loop(
@@ -146,8 +148,9 @@ machine find_issued_ordinal_loop(
 ) -> DecodedSlot
     requires count <= issued.length
     requires binding_index <= count
-    terminates by count - binding_index {
-    match binding_index < count {
+    terminates by count - binding_index
+{
+    let outcome: DecodedSlot = match binding_index < count {
         true -> {
             let row: IssuedInputBinding = issued[binding_index];
             match row.ordinal == ordinal {
@@ -156,7 +159,8 @@ machine find_issued_ordinal_loop(
             }
         },
         false -> DecodedSlot { found: false, slot: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine select_input_binding(
@@ -168,7 +172,7 @@ public machine select_input_binding(
     issued_len: @mutable u64
 ) -> MintedMarker {
     let cur_len: u64 = $issued_len;
-    match handles.activation_id == 0u64 {
+    let outcome: MintedMarker = match handles.activation_id == 0u64 {
         true -> MintedMarker {
                 status: HANDLE_ERR_INVALID_ACTIVATION,
                 opaque_identity: 0u64,
@@ -257,7 +261,8 @@ public machine select_input_binding(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine require_input_binding(
@@ -269,7 +274,7 @@ public machine require_input_binding(
 ) -> InputBindingResult {
     let decoded: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, opaque_identity);
     let refused: InputBindingResult = InputBindingResult { status: HANDLE_ERR_FOREIGN_MARKER, ordinal: 0 };
-    transition {
+    let outcome: InputBindingResult = match {
         !decoded.found || structural_type == 0 || issued_len > issued.length || decoded.slot >= issued_len -> refused,
         _ -> {
             let row: IssuedInputBinding = issued[decoded.slot];
@@ -278,7 +283,8 @@ public machine require_input_binding(
                 false -> refused
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_chunk_loop(
@@ -288,14 +294,15 @@ machine copy_chunk_loop(
 )
     requires destination.length == source.length
     requires byte_index <= source.length
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     match byte_index < source.length {
         true -> {
             destination[byte_index] = source[byte_index];
             copy_chunk_loop(destination, source, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine append_build_log(
@@ -307,7 +314,7 @@ public machine append_build_log(
     let cur_len: u64 = state.byte_len;
     let c_len: u64 = chunk.length;
     let buf_len: u64 = buffer.length;
-    match c_len > MAX_LOG_CHUNK {
+    let outcome: u8 = match c_len > MAX_LOG_CHUNK {
         true -> LOG_ERR_OVERFLOW,
         false ->
             match cur_len > buf_len {
@@ -344,7 +351,8 @@ public machine append_build_log(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine write_build_stream(
@@ -355,7 +363,7 @@ public machine write_build_stream(
 ) -> u8 {
     let c_len: u64 = chunk.length;
     let cur_stream: u64 = state.stream_bytes;
-    match c_len > MAX_LOG_CHUNK {
+    let outcome: u8 = match c_len > MAX_LOG_CHUNK {
         true -> LOG_ERR_OVERFLOW,
         false ->
             match cur_stream > limit {
@@ -377,5 +385,6 @@ public machine write_build_stream(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

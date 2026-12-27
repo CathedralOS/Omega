@@ -55,19 +55,20 @@ public const BOUNDED_RULE_ERR_REMAINDER_CLASS_INVALID: u8 = 5u8;
 machine map_ownership_outcome(
     outcome: |ownership_refusals|::PillarVerifyOutcome
 ) -> |refusals|::AspectVerifyOutcome {
-    match outcome {
+    let selected_outcome: |refusals|::AspectVerifyOutcome = match outcome {
         |ownership_refusals|::PillarVerifyOutcome::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
         |ownership_refusals|::PillarVerifyOutcome::Refused { reason } ->
             |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::OwnershipAndSyncInvalid { code: |ownership_sync|::verifier_refusal_code(reason) }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine map_cpc_outcome(
     outcome: |cpc_refusals|::Verification
 ) -> |refusals|::AspectVerifyOutcome {
-    match outcome {
+    transition outcome {
         |cpc_refusals|::Verification::Admitted -> |refusals|::AspectVerifyOutcome::Admitted,
         |cpc_refusals|::Verification::Refused { reason } ->
             |refusals|::AspectVerifyOutcome::Refused {
@@ -79,7 +80,7 @@ machine map_cpc_outcome(
 machine map_wait_failure(
     failure: |sync_verdict|::PrivateWaitFailure
 ) -> |refusals|::AspectVerifyOutcome {
-    match failure.failed {
+    transition failure.failed {
         false -> |refusals|::AspectVerifyOutcome::Admitted,
         true -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::LinearSyncFlowInvalid { code: failure.cause }
@@ -174,7 +175,8 @@ public machine verify_linear_sync_aspect(
     interrupt_locks: @[|token_wait|::PlacePath],
     wait_edges: @mutable [|token_wait|::WaitEdge]
 ) -> |refusals|::AspectVerifyOutcome
-    requires live_tokens.length == sites.length {
+    requires live_tokens.length == sites.length
+{
     map_ownership_outcome(|ownership_sync|::verifier_verify_linear_sync_slices(live_tokens, sites, projections, interrupt_locks, wait_edges))
 }
 
@@ -413,7 +415,8 @@ public machine verify_machine_linear_flow_aspect(
     tokens_scratch: @mutable [|token_wait|::LiveToken],
     edges_scratch: @mutable [|token_wait|::WaitEdge]
 ) -> |refusals|::AspectVerifyOutcome
-    requires machine_index < machines.length && machine_index < machine_offsets.length {
+    requires machine_index < machines.length && machine_index < machine_offsets.length
+{
     let summary: |sync_flow_state|::FlowSummaryMeta = |sync_flow|::analyze_machine_flow(
         machine_index,
         machines,
@@ -509,7 +512,7 @@ public machine verify_bounded_integer_bound_rules_aspect(
     let cited_allowed: bool8 = |bound_rules|::is_cited_integer_bound_rule(input.cited_rule_kind);
     let rem_class: u64 = |bound_rules|::classify_remainder_zero_rule(input.is_math_remainder_zero, input.is_multiple_remainder);
     let failure_code: u8 = first_failure_code(magnitude.fits, orientation, ledger_status, cited_allowed, rem_class);
-    match failure_code == 0u8 {
+    transition failure_code == 0u8 {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::BoundedProofRuleInvalid { code: failure_code }
@@ -539,7 +542,7 @@ public machine verify_bounded_integer_bound_rules_aspect(
             true -> BOUNDED_RULE_ERR_CITED_RULE_REJECTED,
             false -> step3
         };
-        match step4 == 0u8 && rem_class == 0u64 {
+        transition step4 == 0u8 && rem_class == 0u64 {
             true -> BOUNDED_RULE_ERR_REMAINDER_CLASS_INVALID,
             false -> step4
         }
@@ -551,12 +554,13 @@ public machine verify_mathematical_integer_prefix_aspect(
     terms: @[|math_terms|::TermNode],
     decls: @[|math_terms|::Declaration]
 ) -> |refusals|::AspectVerifyOutcome {
-    match |math_int|::valid_prefix(arena, terms, decls) {
+    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::valid_prefix(arena, terms, decls) {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_mathematical_integer_core_aspect(
@@ -567,10 +571,11 @@ public machine verify_mathematical_integer_core_aspect(
     decls: @mutable [|math_terms|::Declaration],
     theory: @mutable |math_int|::IntegerTheory
 ) -> |refusals|::AspectVerifyOutcome {
-    match |math_int|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
+    let outcome: |refusals|::AspectVerifyOutcome = match |math_int|::ensure_integer_core(arena, terms, memo, work, decls, theory) {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> |refusals|::AspectVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::MathematicalProofInvalid { code: arena.status }
             }
-    }
+    };
+    outcome
 }

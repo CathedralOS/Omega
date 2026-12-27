@@ -103,7 +103,7 @@ public data RetirementsOutcome [copy] {
 machine layout_width(
     bits: u64
 ) -> u16 {
-    match bits <= (|integers|::MAX_INTEGER_BITS as u64) {
+    transition bits <= (|integers|::MAX_INTEGER_BITS as u64) {
         true -> bits as u16,
         false -> 0
     }
@@ -120,7 +120,7 @@ machine fixed_width_field(
     width_error: u8
 ) -> FieldGeometryOutcome {
     let layout: |integers|::OptionalGeometry = |integers|::field_integer_geometry(bits);
-    match layout.present {
+    let outcome: FieldGeometryOutcome = match layout.present {
         true -> FieldGeometryOutcome {
                 error: REFL_OK,
                 geometry: |geom|::storage_geometry(layout.geometry.byte_size, layout.geometry.byte_alignment)
@@ -129,7 +129,8 @@ machine fixed_width_field(
                 error: width_error,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // --- Retirements normalization (`reflection::retirements`) ---
@@ -139,8 +140,9 @@ machine is_strictly_ascending_u64_loop(
     index: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    match array.length == 0u64 {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match array.length == 0u64 {
         true -> true,
         false ->
             match index < array.length - 1u64 {
@@ -151,7 +153,8 @@ machine is_strictly_ascending_u64_loop(
                         true -> is_strictly_ascending_u64_loop(array, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_loop(
@@ -161,14 +164,15 @@ machine copy_u64_loop(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     match index < source.length {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_u64_loop(source, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_u64(
@@ -178,9 +182,10 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -195,7 +200,7 @@ machine sift_down_u64(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u64 = values[root_index];
@@ -205,7 +210,7 @@ machine sift_down_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -215,7 +220,8 @@ machine build_u64_heap(
 )
     requires value_count <= values.length
     requires remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -223,7 +229,7 @@ machine build_u64_heap(
             sift_down_u64(values, root_index, value_count);
             build_u64_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -231,7 +237,8 @@ machine drain_u64_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -242,21 +249,22 @@ machine drain_u64_heap(
             sift_down_u64(values, 0u64, last_index);
             drain_u64_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_heap(values, value_count / 2u64, value_count);
             drain_u64_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine has_dup_sorted_u64_loop(
@@ -266,8 +274,9 @@ machine has_dup_sorted_u64_loop(
 ) -> bool8
     requires byte_length <= array.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match byte_length == 0u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length == 0u64 {
         true -> false,
         false ->
             match index < byte_length - 1u64 {
@@ -278,7 +287,8 @@ machine has_dup_sorted_u64_loop(
                         false -> has_dup_sorted_u64_loop(array, byte_length, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reflection::retirements` with strictly-ascending fast path.
@@ -286,7 +296,7 @@ public machine normalize_retirements(
     identities: @[u64],
     out: @mutable [u64]
 ) -> RetirementsOutcome {
-    match identities.length <= out.length && identities.length <= 1073741824u64 {
+    let outcome: RetirementsOutcome = match identities.length <= out.length && identities.length <= 1073741824u64 {
         false -> RetirementsOutcome { error: REFL_ERR_CAPACITY, count: 0u64 },
         true -> {
             copy_u64_loop(identities, out, 0u64);
@@ -301,7 +311,8 @@ public machine normalize_retirements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Canonical member ordering & retirement conflict check (`reflection::canonical_order`) ---
@@ -324,8 +335,9 @@ machine scan_numbering_loop(
 ) -> NumberingScan
     requires byte_length <= members.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: NumberingScan = match index < byte_length {
         false -> NumberingScan {
                 any_numbered: any_numbered,
                 any_unnumbered: any_unnumbered,
@@ -350,7 +362,8 @@ machine scan_numbering_loop(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine reflected_member_lt(
@@ -367,9 +380,10 @@ machine sift_down_members_by_identity(
 )
     requires heap_size <= members.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -384,7 +398,7 @@ machine sift_down_members_by_identity(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && reflected_member_lt(members[root_index], members[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && reflected_member_lt(members[root_index], members[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: ReflectedMember = members[root_index];
@@ -394,7 +408,7 @@ machine sift_down_members_by_identity(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_members_by_identity_heap(
@@ -404,7 +418,8 @@ machine build_members_by_identity_heap(
 )
     requires member_count <= members.length
     requires remaining_roots <= member_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -412,7 +427,7 @@ machine build_members_by_identity_heap(
             sift_down_members_by_identity(members, root_index, member_count);
             build_members_by_identity_heap(members, root_index, member_count)
         }
-    }
+    };
 }
 
 machine drain_members_by_identity_heap(
@@ -420,7 +435,8 @@ machine drain_members_by_identity_heap(
     heap_size: u64
 )
     requires heap_size <= members.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -431,21 +447,22 @@ machine drain_members_by_identity_heap(
             sift_down_members_by_identity(members, 0u64, last_index);
             drain_members_by_identity_heap(members, last_index)
         }
-    }
+    };
 }
 
 machine sort_members_by_identity_heapsort(
     members: @mutable [ReflectedMember],
     member_count: u64
 )
-    requires member_count <= members.length {
+    requires member_count <= members.length
+{
     match member_count <= 1u64 {
         true -> {},
         false -> {
             build_members_by_identity_heap(members, member_count / 2u64, member_count);
             drain_members_by_identity_heap(members, member_count)
         }
-    }
+    };
 }
 
 // Single O(M + R) merge scan verifying unique member identities and disjointness from sorted `retired`.
@@ -463,8 +480,9 @@ machine verify_unique_and_unretired_loop(
     requires retired_len <= 1073741824u64
     requires mi <= byte_length
     requires ri <= retired_len
-    terminates by byte_length - mi + (retired_len - ri) {
-    match mi < byte_length {
+    terminates by byte_length - mi + (retired_len - ri)
+{
+    let outcome: u8 = match mi < byte_length {
         false -> REFL_OK,
         true -> {
             let cur_id: u64 = members[mi].identity;
@@ -491,7 +509,8 @@ machine verify_unique_and_unretired_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reflection::canonical_order`.
@@ -502,9 +521,10 @@ public machine canonical_order_members(
     retired_len: u64
 ) -> u8
     requires byte_length <= members.length
-    requires retired_len <= retired.length {
+    requires retired_len <= retired.length
+{
     let scan: NumberingScan = scan_numbering_loop(@members[..], byte_length, 0u64, false, false, true, false, 0u64);
-    match !scan.any_numbered && retired_len == 0u64 {
+    let outcome: u8 = match !scan.any_numbered && retired_len == 0u64 {
         true -> REFL_OK,
         false ->
             match scan.any_unnumbered {
@@ -522,7 +542,8 @@ public machine canonical_order_members(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Target-resolved nested field geometry (`reflection::field_geometry`) ---
@@ -555,14 +576,15 @@ machine zero_u8_prefix(
     slot_index: u64
 )
     requires limit <= buffer.length && slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index < limit {
+    terminates by limit - slot_index
+{
+    match slot_index < limit {
         true -> {
             buffer[slot_index] = 0u8;
             zero_u8_prefix(buffer, limit, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine push_field_children_loop(
@@ -582,8 +604,9 @@ machine push_field_children_loop(
     requires sp <= stack.length
     ensures result.sp <= stack.length
     ensures result.sp <= 1073741824u64
-    terminates by byte_length - rel {
-    match rel < byte_length {
+    terminates by byte_length - rel
+{
+    let outcome: PushChildrenOutcome = match rel < byte_length {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
             let abs_idx: u64 = start + rel;
@@ -604,7 +627,8 @@ machine push_field_children_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_field_children(
@@ -619,8 +643,9 @@ machine push_field_children(
     requires stack.length <= 1073741824u64
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    ensures result.sp <= 1073741824u64 {
-    match start <= nested_fields.length && byte_length <= nested_fields.length - start {
+    ensures result.sp <= 1073741824u64
+{
+    transition start <= nested_fields.length && byte_length <= nested_fields.length - start {
         false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
         true -> push_field_children_loop(types, nested_fields, start, byte_length, 0u64, child_depth, stack, sp)
     }
@@ -644,8 +669,9 @@ machine push_case_children_loop(
     requires sp <= stack.length
     ensures result.sp <= stack.length
     ensures result.sp <= 1073741824u64
-    terminates by byte_length - rel {
-    match rel < byte_length {
+    terminates by byte_length - rel
+{
+    let outcome: PushChildrenOutcome = match rel < byte_length {
         false -> PushChildrenOutcome { error: REFL_OK, sp: sp },
         true -> {
             let abs_idx: u64 = start + rel;
@@ -656,7 +682,8 @@ machine push_case_children_loop(
                 false -> push_case_children_loop(types, nested_fields, nested_cases, start, byte_length, rel + 1u64, child_depth, stack, pf.sp)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_case_children(
@@ -672,8 +699,9 @@ machine push_case_children(
     requires stack.length <= 1073741824u64
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    ensures result.sp <= 1073741824u64 {
-    match start <= nested_cases.length && byte_length <= nested_cases.length - start {
+    ensures result.sp <= 1073741824u64
+{
+    transition start <= nested_cases.length && byte_length <= nested_cases.length - start {
         false -> PushChildrenOutcome { error: REFL_ERR_MISSING_DEF, sp: sp },
         true -> push_case_children_loop(types, nested_fields, nested_cases, start, byte_length, 0u64, child_depth, stack, sp)
     }
@@ -695,8 +723,9 @@ machine gather_field_geoms_loop(
     requires out_len <= out.length
     ensures result.count >= out_len
     ensures result.count <= out.length
-    terminates by byte_length - rel {
-    match rel < byte_length {
+    terminates by byte_length - rel
+{
+    let outcome: CollectGeomOutcome = match rel < byte_length {
         false -> CollectGeomOutcome { error: REFL_OK, count: out_len },
         true -> {
             let abs_idx: u64 = start + rel;
@@ -704,7 +733,7 @@ machine gather_field_geoms_loop(
             match field.is_erased {
                 true -> gather_field_geoms_loop(nested_fields, geoms, state, start, byte_length, rel + 1u64, out, out_len),
                 false ->
-                    match field.type_index < state.length && field.type_index < geoms.length && state [field.type_index] == 2u8 {
+                    match field.type_index < state.length && field.type_index < geoms.length && state[field.type_index] == 2u8 {
                         false -> CollectGeomOutcome { error: REFL_ERR_MISSING_DEF, count: out_len },
                         true ->
                             match out_len < out.length {
@@ -717,7 +746,8 @@ machine gather_field_geoms_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine gather_case_geoms_loop(
@@ -739,8 +769,9 @@ machine gather_case_geoms_loop(
     requires field_cursor <= out_fields.length
     ensures result.case_count <= out_ranges.length
     ensures result.field_total <= out_fields.length
-    terminates by byte_length - rel {
-    match rel < byte_length {
+    terminates by byte_length - rel
+{
+    let outcome: CollectCasesOutcome = match rel < byte_length {
         false -> CollectCasesOutcome {
                 error: REFL_OK,
                 case_count: byte_length,
@@ -776,7 +807,8 @@ machine gather_case_geoms_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_geom_err(
@@ -799,8 +831,9 @@ machine finish_sum_def_geometry(
     case_off_ranges: @mutable [|geom|::U64SliceRange],
     case_off: @mutable [u64]
 ) -> FieldGeometryOutcome
-    requires common_fields.length <= common_off.length {
-    match {
+    requires common_fields.length <= common_off.length
+{
+    let outcome: FieldGeometryOutcome = match {
         row.cases_start > nested_cases.length -> field_geom_err(REFL_ERR_MISSING_DEF),
         row.cases_len > nested_cases.length - row.cases_start -> field_geom_err(REFL_ERR_MISSING_DEF),
         row.cases_len > case_ranges.length || row.cases_len > case_off_ranges.length -> field_geom_err(REFL_ERR_CAPACITY),
@@ -837,7 +870,8 @@ machine finish_sum_def_geometry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_data_def_geometry(
@@ -854,7 +888,7 @@ machine finish_data_def_geometry(
     case_off_ranges: @mutable [|geom|::U64SliceRange],
     case_off: @mutable [u64]
 ) -> FieldGeometryOutcome {
-    match {
+    let outcome: FieldGeometryOutcome = match {
         row.common_fields_start > nested_fields.length -> field_geom_err(REFL_ERR_MISSING_DEF),
         row.common_fields_len > nested_fields.length - row.common_fields_start -> field_geom_err(REFL_ERR_MISSING_DEF),
         _ -> {
@@ -895,7 +929,8 @@ machine finish_data_def_geometry(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // A cached scalar describes a direct field. Array elements use the
@@ -923,20 +958,21 @@ public machine representation_bits(
     row: ReflectedTypeRow,
     target: LayoutTargetFacts
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         row.kind == TYPE_KIND_PRIMITIVE_BOOL || row.kind == TYPE_KIND_PRIMITIVE_INT -> layout_width(row.value_bits) as u64,
         row.kind == TYPE_KIND_PRIMITIVE_F32 -> 32,
         row.kind == TYPE_KIND_PRIMITIVE_F64 -> 64,
         row.kind == TYPE_KIND_PRIMITIVE_ADDR && target.pointer_size <= 18446744073709551615u64 / 8 -> target.pointer_size * 8,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine leaf_type_geometry(
     row: ReflectedTypeRow,
     target: LayoutTargetFacts
 ) -> FieldGeometryOutcome {
-    match row.kind {
+    let outcome: FieldGeometryOutcome = match row.kind {
         0u8 -> field_integer_geometry(layout_width(row.value_bits)),
         1u8 -> FieldGeometryOutcome {
                 error: REFL_ERR_UNBOUNDED_INT,
@@ -986,7 +1022,8 @@ public machine leaf_type_geometry(
                 error: REFL_ERR_UNSUPPORTED_TYPE,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data GeomDfsStep [copy] {
@@ -1001,7 +1038,8 @@ machine geom_dfs_done(
 ) -> GeomDfsStep
     ensures result.done
     ensures result.next_sp == 0u64
-    ensures result.next_rem == 0u64 {
+    ensures result.next_rem == 0u64
+{
     GeomDfsStep { done: true, status: status, next_sp: 0u64, next_rem: 0u64 }
 }
 
@@ -1011,7 +1049,8 @@ machine geom_dfs_next(
 ) -> GeomDfsStep
     ensures !result.done
     ensures result.next_sp == next_sp
-    ensures result.next_rem == next_rem {
+    ensures result.next_rem == next_rem
+{
     GeomDfsStep {
         done: false,
         status: REFL_OK,
@@ -1047,10 +1086,11 @@ machine step_geom_dfs_finish(
     requires rem_unvisited <= types.length && rem_unvisited <= 1073741824u64
     ensures result.next_sp <= top_idx
     ensures result.next_rem <= rem_unvisited
-    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp {
-    match row.kind == TYPE_KIND_FIXED_ARRAY {
+    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp
+{
+    let outcome: GeomDfsStep = match row.kind == TYPE_KIND_FIXED_ARRAY {
         true ->
-            match row.array_elem_type < types.length && state [row.array_elem_type] == 2u8 {
+            match row.array_elem_type < types.length && state[row.array_elem_type] == 2u8 {
                 false -> geom_dfs_done(REFL_ERR_MISSING_DEF),
                 true -> {
                     let layout: |geom|::LayoutPropertyResult = array_layout(types[row.array_elem_type], geoms[row.array_elem_type], row.array_len);
@@ -1058,7 +1098,7 @@ machine step_geom_dfs_finish(
                         false -> geom_dfs_done(REFL_ERR_ARRAY_OVERFLOW),
                         true -> {
                             geoms[frame.type_index] = layout.summary.geometry;
-                            state [frame.type_index] = 2u8;
+                            state[frame.type_index] = 2u8;
                             geom_dfs_next(top_idx, rem_unvisited)
                         }
                     }
@@ -1070,7 +1110,7 @@ machine step_geom_dfs_finish(
                 nested_fields,
                 nested_cases,
                 @geoms[..],
-                @state [..],
+                @state[..],
                 target,
                 common_buf,
                 common_off,
@@ -1083,12 +1123,13 @@ machine step_geom_dfs_finish(
                 true -> geom_dfs_done(def_outcome.error),
                 false -> {
                     geoms[frame.type_index] = def_outcome.geometry;
-                    state [frame.type_index] = 2u8;
+                    state[frame.type_index] = 2u8;
                     geom_dfs_next(top_idx, rem_unvisited)
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_geom_dfs_enter_data_def(
@@ -1110,13 +1151,14 @@ machine step_geom_dfs_enter_data_def(
     requires rem_unvisited > 0u64 && rem_unvisited <= types.length && rem_unvisited <= 1073741824u64
     ensures result.next_sp <= stack.length && result.next_sp <= 1073741824u64
     ensures result.next_rem <= types.length && result.next_rem <= 1073741824u64
-    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp {
+    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp
+{
     let next_rem: u64 = rem_unvisited - 1u64;
-    match {
+    let outcome: GeomDfsStep = match {
         row.data_has_quotient -> geom_dfs_done(REFL_ERR_QUOTIENT),
         frame.depth >= DEPTH_LIMIT -> geom_dfs_done(REFL_ERR_DEPTH_LIMIT),
         _ -> {
-            state [frame.type_index] = 1u8;
+            state[frame.type_index] = 1u8;
             stack[top_idx] = GeomFrame { type_index: frame.type_index, depth: frame.depth, phase: 1u8 };
             let child_depth: u64 = frame.depth + 1u64;
             let pushed_common: PushChildrenOutcome = push_field_children(
@@ -1149,7 +1191,8 @@ machine step_geom_dfs_enter_data_def(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_geom_dfs_enter(
@@ -1174,9 +1217,10 @@ machine step_geom_dfs_enter(
     requires rem_unvisited <= types.length && rem_unvisited <= 1073741824u64
     ensures result.next_sp <= stack.length && result.next_sp <= 1073741824u64
     ensures result.next_rem <= types.length && result.next_rem <= 1073741824u64
-    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp {
-    let node_state: u8 = state [frame.type_index];
-    match {
+    ensures 1073741825u64 * result.next_rem + result.next_sp < 1073741825u64 * rem_unvisited + sp
+{
+    let node_state: u8 = state[frame.type_index];
+    let outcome: GeomDfsStep = match {
         node_state == 2u8 -> geom_dfs_next(top_idx, rem_unvisited),
         node_state == 1u8 -> geom_dfs_done(REFL_ERR_DEPTH_LIMIT),
         rem_unvisited == 0u64 -> geom_dfs_done(REFL_ERR_CAPACITY),
@@ -1187,7 +1231,7 @@ machine step_geom_dfs_enter(
                 row.array_elem_type >= types.length -> geom_dfs_done(REFL_ERR_MISSING_DEF),
                 sp >= stack.length -> geom_dfs_done(REFL_ERR_CAPACITY),
                 _ -> {
-                    state [frame.type_index] = 1u8;
+                    state[frame.type_index] = 1u8;
                     stack[top_idx] = GeomFrame { type_index: frame.type_index, depth: frame.depth, phase: 1u8 };
                     stack[sp] = GeomFrame {
                         type_index: row.array_elem_type,
@@ -1204,12 +1248,13 @@ machine step_geom_dfs_enter(
                 true -> geom_dfs_done(leaf_outcome.error),
                 false -> {
                     geoms[frame.type_index] = leaf_outcome.geometry;
-                    state [frame.type_index] = 2u8;
+                    state[frame.type_index] = 2u8;
                     geom_dfs_next(top_idx, rem_unvisited - 1u64)
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_geom_dfs_loop(
@@ -1237,8 +1282,9 @@ machine resolve_geom_dfs_loop(
     requires sp <= 1073741824u64
     requires rem_unvisited <= types.length
     requires rem_unvisited <= 1073741824u64
-    terminates by 1073741825u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 1073741825u64 * rem_unvisited + sp
+{
+    let outcome: u8 = match sp == 0u64 {
         true -> REFL_OK,
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -1294,7 +1340,8 @@ machine resolve_geom_dfs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice entry mirroring `reflection::field_geometry` over caller-owned
@@ -1316,7 +1363,8 @@ public machine resolve_field_geometry_slice(
     case_off_ranges: @mutable [|geom|::U64SliceRange],
     case_off: @mutable [u64]
 ) -> FieldGeometryOutcome {
-    match types.length > 1073741824u64 || stack.length == 0u64 || stack.length > 1073741824u64 || state.length < types.length || geoms.length < types.length {
+    let outcome: FieldGeometryOutcome = match types.length > 1073741824u64 || stack.length == 0u64 || stack.length > 1073741824u64 || state.length < types.length
+            || geoms.length < types.length {
         true -> FieldGeometryOutcome {
                 error: REFL_ERR_CAPACITY,
                 geometry: |geom|::storage_geometry(0u64, 1u64)
@@ -1356,5 +1404,6 @@ public machine resolve_field_geometry_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

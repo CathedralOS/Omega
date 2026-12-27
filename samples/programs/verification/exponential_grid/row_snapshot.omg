@@ -10,16 +10,13 @@ public machine capture(
     row: |arithmetic|::Row,
     rest: |series|::Steps
 ) -> |series|::Steps {
-    transition {
-        _ ->
-            |series|::Steps::Next {
+    |series|::Steps::Next {
                 lower: embed(row.lower) as |nat|::Nat,
                 upper: embed(row.upper) as |nat|::Nat,
                 discarded: embed(row.discarded) as |nat|::Nat,
                 added: embed(row.added) as |nat|::Nat,
                 rest: rest
             }
-    }
 }
 
 // The tail starts one stride later with this row's two terms.
@@ -40,9 +37,7 @@ public machine extend(
     block: |arithmetic|::Block,
     rest: |series|::Steps
 ) -> |series|::Steps {
-    transition {
-        _ -> capture(block.first, capture(block.second, capture(block.third, capture(block.fourth, rest))))
-    }
+    capture(block.first, capture(block.second, capture(block.third, capture(block.fourth, rest))))
 }
 
 public machine extend_products(
@@ -61,22 +56,17 @@ public machine extend_products(
 machine suffix(
     rows: |arithmetic|::Certificate
 ) -> |series|::Steps {
-    transition {
-        _ ->
-            capture(
+    capture(
                 rows.first.second,
                 capture(rows.first.third, capture(rows.first.fourth, extend(rows.second, extend(rows.third, extend(rows.fourth, |series|::Steps::End)))))
             )
-    }
 }
 
 machine lower_total(
     rows: |arithmetic|::Certificate,
     scale: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            |nat|::add(
+    |nat|::add(
                 |nat|::add(
                     |nat|::add(
                         |nat|::add(
@@ -122,16 +112,13 @@ machine lower_total(
                 ),
                 |projection|::from_u64(rows.fourth.fourth.lower)
             )
-    }
 }
 
 machine upper_total(
     rows: |arithmetic|::Certificate,
     scale: |nat|::Nat
 ) -> |nat|::Nat {
-    transition {
-        _ ->
-            |nat|::add(
+    |nat|::add(
                 |nat|::add(
                     |nat|::add(
                         |nat|::add(
@@ -177,7 +164,6 @@ machine upper_total(
                 ),
                 |projection|::from_u64(rows.fourth.fourth.upper)
             )
-    }
 }
 
 machine recover_margins(
@@ -366,11 +352,12 @@ public machine validates(
     requires index <= 512, answer <= 9000000000 {
     let cert: |arithmetic|::Certificate = |arithmetic|::snapshot(rows);
     let checked: |arithmetic|::Checked = |arithmetic|::certify(@cert, index, answer);
-    match checked.valid {
+    let outcome: bool8 = match checked.valid {
         true -> {
             discharge(cert, index, answer, checked.evidence, 512);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }

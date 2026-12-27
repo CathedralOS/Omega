@@ -194,13 +194,13 @@ public machine empty_completed_profile(
 public machine decode_transfer_rule(
     raw: RawTransferInput
 ) -> DecodeTransferOutcome {
-    transition raw.field_count != 2u64 || raw.has_erased_field {
+    let outcome: DecodeTransferOutcome = match raw.field_count != 2u64 || raw.has_erased_field {
         true -> DecodeTransferOutcome {
                 status: PROFILE_ERR_CONTENT_MISMATCH,
                 rule: empty_transfer_rule()
             },
         false -> {
-            transition raw.width_bits <= U16_MAX_PROF {
+            match raw.width_bits <= U16_MAX_PROF {
                 false -> DecodeTransferOutcome {
                         status: PROFILE_ERR_CONTENT_MISMATCH,
                         rule: empty_transfer_rule()
@@ -215,7 +215,8 @@ public machine decode_transfer_rule(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_external_transfers_step(
@@ -227,12 +228,13 @@ machine decode_external_transfers_step(
     requires count <= raw_transfers.length
     requires count <= out_transfers.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: u8 = match cursor == count {
         true -> PROFILE_OK,
         false -> {
             let decoded: DecodeTransferOutcome = decode_transfer_rule(raw_transfers[cursor]);
-            transition decoded.status != PROFILE_OK {
+            match decoded.status != PROFILE_OK {
                 true -> decoded.status,
                 false -> {
                     out_transfers[cursor] = decoded.rule;
@@ -240,18 +242,21 @@ machine decode_external_transfers_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_external_capability_header(
 ) -> ExternalCapabilityHeader
-    ensures result.transfer_count == 0u64 {
+    ensures result.transfer_count == 0u64
+{
     ExternalCapabilityHeader { read_behavior: EXTERNAL_READ_NONE, .. }
 }
 
 public machine empty_atomic_capability_header(
 ) -> AtomicCapabilityHeader
-    ensures result.transfer_count == 0u64 {
+    ensures result.transfer_count == 0u64
+{
     AtomicCapabilityHeader { enabled: false, transfer_count: 0u64 }
 }
 
@@ -269,16 +274,17 @@ public machine decode_external_capability_into(
     transfer_count: u64,
     out_transfers: @mutable [TransferRule]
 ) -> DecodeExternalHeaderOutcome
-    ensures result.header.transfer_count <= out_transfers.length {
-    transition case_count != 2u64 || selected_case >= 2u64 {
+    ensures result.header.transfer_count <= out_transfers.length
+{
+    let outcome: DecodeExternalHeaderOutcome = match case_count != 2u64 || selected_case >= 2u64 {
         true -> DecodeExternalHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
                 header: empty_external_capability_header()
             },
         false -> {
-            transition selected_case == 0u64 {
+            match selected_case == 0u64 {
                 true -> {
-                    transition payload_field_count != 0u64 || has_erased_field {
+                    match payload_field_count != 0u64 || has_erased_field {
                         true -> DecodeExternalHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
                                 header: empty_external_capability_header()
@@ -290,32 +296,32 @@ public machine decode_external_capability_into(
                     }
                 },
                 false -> {
-                    transition payload_field_count != 3u64 || has_erased_field {
+                    match payload_field_count != 3u64 || has_erased_field {
                         true -> DecodeExternalHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
                                 header: empty_external_capability_header()
                             },
                         false -> {
-                            transition read_tag_count != 3u64 || read_tag >= 3u64 {
+                            match read_tag_count != 3u64 || read_tag >= 3u64 {
                                 true -> DecodeExternalHeaderOutcome {
                                         status: PROFILE_ERR_MALFORMED,
                                         header: empty_external_capability_header()
                                     },
                                 false -> {
-                                    transition transfer_count > array_capacity {
+                                    match transfer_count > array_capacity {
                                         true -> DecodeExternalHeaderOutcome {
                                                 status: PROFILE_ERR_CONTENT_MISMATCH,
                                                 header: empty_external_capability_header()
                                             },
                                         false -> {
-                                            transition transfer_count <= raw_transfers.length {
+                                            match transfer_count <= raw_transfers.length {
                                                 false ->
                                                     DecodeExternalHeaderOutcome {
                                                         status: PROFILE_ERR_MALFORMED,
                                                         header: empty_external_capability_header()
                                                     },
                                                 true -> {
-                                                    transition transfer_count <= out_transfers.length {
+                                                    match transfer_count <= out_transfers.length {
                                                         false ->
                                                             DecodeExternalHeaderOutcome {
                                                                 status: PROFILE_ERR_CAPACITY,
@@ -328,7 +334,7 @@ public machine decode_external_capability_into(
                                                                 transfer_count,
                                                                 out_transfers
                                                             );
-                                                            transition list_status != PROFILE_OK {
+                                                            match list_status != PROFILE_OK {
                                                                 true ->
                                                                     DecodeExternalHeaderOutcome {
                                                                         status: list_status,
@@ -358,7 +364,8 @@ public machine decode_external_capability_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_atomic_entries_step(
@@ -370,16 +377,17 @@ machine decode_atomic_entries_step(
     requires count <= raw_entries.length
     requires count <= out_entries.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: u8 = match cursor == count {
         true -> PROFILE_OK,
         false -> {
             let raw_entry: RawAtomicEntryInput = raw_entries[cursor];
-            transition raw_entry.entry_field_count != 2u64 || raw_entry.ops_field_count != 12u64 || raw_entry.has_erased_field {
+            match raw_entry.entry_field_count != 2u64 || raw_entry.ops_field_count != 12u64 || raw_entry.has_erased_field {
                 true -> PROFILE_ERR_CONTENT_MISMATCH,
                 false -> {
                     let decoded_rule: DecodeTransferOutcome = decode_transfer_rule(raw_entry.transfer);
-                    transition decoded_rule.status != PROFILE_OK {
+                    match decoded_rule.status != PROFILE_OK {
                         true -> decoded_rule.status,
                         false -> {
                             out_entries[cursor] = AtomicTransferRule {
@@ -392,7 +400,8 @@ machine decode_atomic_entries_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `profile_values.rs::atomic` over unbounded caller-owned slices.
@@ -406,16 +415,17 @@ public machine decode_atomic_capability_into(
     transfer_count: u64,
     out_entries: @mutable [AtomicTransferRule]
 ) -> DecodeAtomicHeaderOutcome
-    ensures result.header.transfer_count <= out_entries.length {
-    transition case_count != 2u64 || selected_case >= 2u64 {
+    ensures result.header.transfer_count <= out_entries.length
+{
+    let outcome: DecodeAtomicHeaderOutcome = match case_count != 2u64 || selected_case >= 2u64 {
         true -> DecodeAtomicHeaderOutcome {
                 status: PROFILE_ERR_MALFORMED,
                 header: empty_atomic_capability_header()
             },
         false -> {
-            transition selected_case == 0u64 {
+            match selected_case == 0u64 {
                 true -> {
-                    transition payload_field_count != 0u64 || has_erased_field {
+                    match payload_field_count != 0u64 || has_erased_field {
                         true -> DecodeAtomicHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
                                 header: empty_atomic_capability_header()
@@ -424,32 +434,32 @@ public machine decode_atomic_capability_into(
                     }
                 },
                 false -> {
-                    transition payload_field_count != 1u64 || has_erased_field {
+                    match payload_field_count != 1u64 || has_erased_field {
                         true -> DecodeAtomicHeaderOutcome {
                                 status: PROFILE_ERR_CONTENT_MISMATCH,
                                 header: empty_atomic_capability_header()
                             },
                         false -> {
-                            transition transfer_count > array_capacity {
+                            match transfer_count > array_capacity {
                                 true -> DecodeAtomicHeaderOutcome {
                                         status: PROFILE_ERR_CONTENT_MISMATCH,
                                         header: empty_atomic_capability_header()
                                     },
                                 false -> {
-                                    transition transfer_count <= raw_entries.length {
+                                    match transfer_count <= raw_entries.length {
                                         false -> DecodeAtomicHeaderOutcome {
                                                 status: PROFILE_ERR_MALFORMED,
                                                 header: empty_atomic_capability_header()
                                             },
                                         true -> {
-                                            transition transfer_count <= out_entries.length {
+                                            match transfer_count <= out_entries.length {
                                                 false -> DecodeAtomicHeaderOutcome {
                                                         status: PROFILE_ERR_CAPACITY,
                                                         header: empty_atomic_capability_header()
                                                     },
                                                 true -> {
                                                     let list_status: u8 = decode_atomic_entries_step(raw_entries, 0u64, transfer_count, out_entries);
-                                                    transition list_status != PROFILE_OK {
+                                                    match list_status != PROFILE_OK {
                                                         true -> DecodeAtomicHeaderOutcome {
                                                                 status: list_status,
                                                                 header: empty_atomic_capability_header()
@@ -471,7 +481,8 @@ public machine decode_atomic_capability_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_nonzero_services_loop(
@@ -483,12 +494,13 @@ machine copy_nonzero_services_loop(
     requires count <= raw_services.length
     requires count <= out_services.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: u8 = match cursor == count {
         true -> PROFILE_OK,
         false -> {
             let service_id: u64 = raw_services[cursor];
-            transition service_id == 0u64 {
+            match service_id == 0u64 {
                 true -> PROFILE_ERR_CONTENT_MISMATCH,
                 false -> {
                     out_services[cursor] = service_id;
@@ -496,7 +508,8 @@ machine copy_nonzero_services_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_service_u64(
@@ -506,9 +519,10 @@ machine sift_down_service_u64(
 )
     requires heap_len <= services.length
     requires root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root;
@@ -523,7 +537,7 @@ machine sift_down_service_u64(
                 },
                 false -> left
             };
-            transition services[best] > services[root] && best < heap_len && heap_len - best < heap_len - root {
+            match services[best] > services[root] && best < heap_len && heap_len - best < heap_len - root {
                 false -> {},
                 true -> {
                     let temporary: u64 = services[root];
@@ -533,7 +547,7 @@ machine sift_down_service_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_service_heap_loop(
@@ -543,15 +557,16 @@ machine build_service_heap_loop(
 )
     requires count <= services.length
     requires remaining <= count
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             let node: u64 = remaining - 1u64;
             sift_down_service_u64(services, count, node);
             build_service_heap_loop(services, count, node)
         }
-    }
+    };
 }
 
 machine extract_service_heap_loop(
@@ -559,8 +574,9 @@ machine extract_service_heap_loop(
     heap_len: u64
 )
     requires heap_len <= services.length
-    terminates by heap_len {
-    transition heap_len <= 1u64 {
+    terminates by heap_len
+{
+    match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
@@ -570,7 +586,7 @@ machine extract_service_heap_loop(
             sift_down_service_u64(services, last, 0u64);
             extract_service_heap_loop(services, last)
         }
-    }
+    };
 }
 
 machine dedup_sorted_services_loop(
@@ -583,8 +599,9 @@ machine dedup_sorted_services_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx == count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx == count {
         true -> write_idx,
         false -> {
             let value: u64 = services[read_idx];
@@ -592,7 +609,7 @@ machine dedup_sorted_services_loop(
                 true -> true,
                 false -> services[write_idx - 1u64] != value
             };
-            transition keep && write_idx < count {
+            match keep && write_idx < count {
                 false -> dedup_sorted_services_loop(services, read_idx + 1u64, write_idx, count),
                 true -> {
                     services[write_idx] = value;
@@ -600,7 +617,8 @@ machine dedup_sorted_services_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `profile_values.rs::reach` over unbounded caller-owned slices using O(N log N) heapsort + O(N) dedup.
@@ -610,21 +628,22 @@ public machine decode_boundary_reach_into(
     raw_services: @[u64],
     out_services: @mutable [u64]
 ) -> DecodeReachHeaderOutcome
-    ensures result.service_count <= out_services.length {
-    transition count > capacity {
+    ensures result.service_count <= out_services.length
+{
+    let outcome: DecodeReachHeaderOutcome = match count > capacity {
         true -> DecodeReachHeaderOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, service_count: 0u64 },
         false -> {
-            transition count <= raw_services.length {
+            match count <= raw_services.length {
                 false -> DecodeReachHeaderOutcome { status: PROFILE_ERR_MALFORMED, service_count: 0u64 },
                 true -> {
-                    transition count <= out_services.length {
+                    match count <= out_services.length {
                         false -> DecodeReachHeaderOutcome { status: PROFILE_ERR_CAPACITY, service_count: 0u64 },
                         true -> {
                             let copy_status: u8 = copy_nonzero_services_loop(raw_services, 0u64, count, out_services);
-                            transition copy_status != PROFILE_OK {
+                            match copy_status != PROFILE_OK {
                                 true -> DecodeReachHeaderOutcome { status: copy_status, service_count: 0u64 },
                                 false -> {
-                                    transition count > 1u64 {
+                                    match count > 1u64 {
                                         true -> {
                                             build_service_heap_loop(out_services, count, count / 2u64);
                                             extract_service_heap_loop(out_services, count);
@@ -640,7 +659,8 @@ public machine decode_boundary_reach_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_regions_step(
@@ -652,18 +672,19 @@ machine validate_regions_step(
 ) -> u8
     requires count <= regions.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: u8 = match cursor == count {
         true -> PROFILE_OK,
         false -> {
             let region: ResourceRegion = regions[cursor];
-            transition region.length == 0u64 || region.offset < previous_end {
+            match region.length == 0u64 || region.offset < previous_end {
                 true -> PROFILE_ERR_RESOURCE_PROFILE,
                 false -> {
-                    transition region.offset <= window_length {
+                    match region.offset <= window_length {
                         false -> PROFILE_ERR_RESOURCE_PROFILE,
                         true -> {
-                            transition region.length <= window_length - region.offset {
+                            match region.length <= window_length - region.offset {
                                 false -> PROFILE_ERR_RESOURCE_PROFILE,
                                 true -> validate_regions_step(regions, cursor + 1u64, count, window_length, region.offset + region.length)
                             }
@@ -672,7 +693,8 @@ machine validate_regions_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates that decoded profile regions are non-empty, sorted, non-overlapping,
@@ -713,7 +735,7 @@ public machine capture_resource_profile_call(
                     }
             }
     };
-    match status != PROFILE_OK || !request.plan_matched {
+    let outcome: CaptureProfileOutcome = match status != PROFILE_OK || !request.plan_matched {
         true -> CaptureProfileOutcome {
                 status: status,
                 pending: zero_value::<PendingResourceProfile>(),
@@ -734,7 +756,8 @@ public machine capture_resource_profile_call(
                     result_type_id: request.result_type_id
                 }
             }
-    }
+    };
+    outcome
 }
 
 data LookupProfileOutcome [copy] {
@@ -754,12 +777,13 @@ machine scan_completed_profiles(
 ) -> LookupProfileOutcome
     requires limit <= table.length
     requires cursor <= limit
-    terminates by limit - cursor {
-    transition cursor == limit {
+    terminates by limit - cursor
+{
+    let outcome: LookupProfileOutcome = match cursor == limit {
         true -> LookupProfileOutcome { has_vacant: has_vacant, vacant_slot: vacant_slot, .. },
         false -> {
             let row: CompletedResourceProfile = table[cursor];
-            transition !row.live {
+            match !row.live {
                 true -> {
                     let next_vacant: u64 = match has_vacant {
                         true -> vacant_slot,
@@ -768,7 +792,7 @@ machine scan_completed_profiles(
                     scan_completed_profiles(table, cursor + 1u64, limit, home_place_id, true, next_vacant)
                 },
                 false -> {
-                    transition row.home_place_id == home_place_id {
+                    match row.home_place_id == home_place_id {
                         true -> LookupProfileOutcome {
                                 found: true,
                                 slot_index: cursor,
@@ -780,7 +804,8 @@ machine scan_completed_profiles(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `profiles.rs::complete_resource_profile_call` over an unbounded caller-owned table.
@@ -790,17 +815,17 @@ public machine complete_resource_profile_call(
     actual_result_type_id: u64,
     completed_table: @mutable [CompletedResourceProfile]
 ) -> u8 {
-    transition actual_result_type_id != pending.result_type_id {
+    let outcome: u8 = match actual_result_type_id != pending.result_type_id {
         true -> PROFILE_ERR_CONTENT_MISMATCH,
         false -> {
             let lookup: LookupProfileOutcome = scan_completed_profiles(@completed_table[..], 0u64, completed_table.length, result_home_place_id, false, 0u64);
-            transition lookup.found {
+            match lookup.found {
                 true -> PROFILE_ERR_CONTENT_MISMATCH,
                 false -> {
-                    transition !lookup.has_vacant {
+                    match !lookup.has_vacant {
                         true -> PROFILE_ERR_CAPACITY,
                         false -> {
-                            transition lookup.vacant_slot < completed_table.length {
+                            match lookup.vacant_slot < completed_table.length {
                                 false -> PROFILE_ERR_CAPACITY,
                                 true -> {
                                     completed_table[lookup.vacant_slot] = CompletedResourceProfile {
@@ -816,30 +841,31 @@ public machine complete_resource_profile_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine required_content_domain_slice_ok(
     request: LifecycleProfileRequest,
     storage_domains: @[u64]
 ) -> bool8 {
-    transition request.operation_kind == LIFECYCLE_OP_INITIALIZE {
+    let outcome: bool8 = match request.operation_kind == LIFECYCLE_OP_INITIALIZE {
         true -> |life|::domain_slice_contains(storage_domains, storage_domains.length, request.vacant_domain),
         false -> {
-            transition request.operation_kind == LIFECYCLE_OP_MOVE_OUT {
+            match request.operation_kind == LIFECYCLE_OP_MOVE_OUT {
                 true -> {
-                    transition request.owner_kind == |life|::OWNER_EXTENT {
+                    match request.owner_kind == |life|::OWNER_EXTENT {
                         true -> |life|::domain_slice_contains(storage_domains, storage_domains.length, request.resident_domain),
                         false -> true
                     }
                 },
                 false -> {
-                    transition request.operation_kind == LIFECYCLE_OP_VIEW {
+                    match request.operation_kind == LIFECYCLE_OP_VIEW {
                         true -> true,
                         false -> {
-                            transition request.operation_kind == LIFECYCLE_OP_RELOCATE {
+                            match request.operation_kind == LIFECYCLE_OP_RELOCATE {
                                 true -> {
-                                    transition !request.operand_occupied {
+                                    match !request.operand_occupied {
                                         true -> |life|::domain_slice_contains(storage_domains, storage_domains.length, request.vacant_domain),
                                         false -> true
                                     }
@@ -851,7 +877,8 @@ machine required_content_domain_slice_ok(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resident_presence_matches_operation(
@@ -859,20 +886,20 @@ machine resident_presence_matches_operation(
     operand_occupied: bool8,
     has_resident: bool8
 ) -> bool8 {
-    transition operation_kind == LIFECYCLE_OP_INITIALIZE {
+    let outcome: bool8 = match operation_kind == LIFECYCLE_OP_INITIALIZE {
         true -> {
             !has_resident
         },
         false -> {
-            transition operation_kind == LIFECYCLE_OP_MOVE_OUT {
+            match operation_kind == LIFECYCLE_OP_MOVE_OUT {
                 true -> has_resident,
                 false -> {
-                    transition operation_kind == LIFECYCLE_OP_VIEW {
+                    match operation_kind == LIFECYCLE_OP_VIEW {
                         true -> true,
                         false -> {
-                            transition operation_kind == LIFECYCLE_OP_RELOCATE {
+                            match operation_kind == LIFECYCLE_OP_RELOCATE {
                                 true -> {
-                                    transition !operand_occupied {
+                                    match !operand_occupied {
                                         true -> {
                                             !has_resident
                                         },
@@ -886,7 +913,8 @@ machine resident_presence_matches_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `profiles.rs::lifecycle_profile` over unbounded caller-owned domain,
@@ -899,10 +927,10 @@ public machine validate_lifecycle_profile(
 ) -> LifecycleProfileOutcome {
     let empty_binding: |storage|::ProviderStorageBinding = request.storage_binding;
     let lookup: LookupProfileOutcome = scan_completed_profiles(completed_table, 0u64, completed_table.length, request.profile_home_place_id, false, 0u64);
-    transition !lookup.found {
+    let outcome: LifecycleProfileOutcome = match !lookup.found {
         true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_binding },
         false -> {
-            transition lookup.slot_index < completed_table.length {
+            match lookup.slot_index < completed_table.length {
                 false -> LifecycleProfileOutcome { status: PROFILE_ERR_MALFORMED, binding: empty_binding },
                 true -> {
                     let completion: PendingResourceProfile = completed_table[lookup.slot_index].profile;
@@ -913,10 +941,10 @@ public machine validate_lifecycle_profile(
                         request,
                         storage_domains
                     );
-                    transition !carrier_ok {
+                    match !carrier_ok {
                         true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_binding },
                         false -> {
-                            transition !request.has_storage_binding || !completion.has_backing || !bindings_equal(completion.backing, request.storage_binding)
+                            match !request.has_storage_binding || !completion.has_backing || !bindings_equal(completion.backing, request.storage_binding)
                                     || !resident_presence_matches_operation(
                                     request.operation_kind,
                                     request.operand_occupied,
@@ -925,7 +953,7 @@ public machine validate_lifecycle_profile(
                                 true -> LifecycleProfileOutcome { status: PROFILE_ERR_CONTENT_MISMATCH, binding: empty_binding },
                                 false -> {
                                     let window_status: u8 = validate_resource_profile_window(profile_regions, request.storage_binding.length);
-                                    transition window_status != PROFILE_OK {
+                                    match window_status != PROFILE_OK {
                                         true -> LifecycleProfileOutcome { status: window_status, binding: empty_binding },
                                         false -> LifecycleProfileOutcome { status: PROFILE_OK, binding: request.storage_binding }
                                     }
@@ -936,5 +964,6 @@ public machine validate_lifecycle_profile(
                 }
             }
         }
-    }
+    };
+    outcome
 }

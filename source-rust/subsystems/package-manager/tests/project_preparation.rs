@@ -124,9 +124,9 @@ machine build(builder: @mutable BuildPlan) {
         &library,
         r#"use selected.omg as selection;
 machine build(builder: @mutable BuildPlan) {
-    transition |selection|::original() {
+    match |selection|::original() {
         true -> shared(builder), false -> alternate(builder),
-    }
+    };
     machine shared(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "shared" }; }
     machine alternate(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "alternate" }; }
 }"#,
@@ -393,9 +393,9 @@ machine build(builder: @mutable BuildPlan) {
         &library,
         r#"use selected.omg as selection;
 machine build(builder: @mutable BuildPlan) {
-    transition |selection|::original() {
+    match |selection|::original() {
         true -> shared(builder), false -> alternate(builder),
-    }
+    };
     machine shared(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "shared" }; }
     machine alternate(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "alternate" }; }
 }"#,

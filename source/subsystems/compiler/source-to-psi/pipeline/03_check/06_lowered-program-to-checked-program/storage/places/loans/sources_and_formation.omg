@@ -725,14 +725,15 @@ public machine descriptor_position_less(
     right_block: u64,
     right_position: u64
 ) -> bool8 {
-    match left_block < right_block {
+    let outcome: bool8 = match left_block < right_block {
         true -> true,
         false ->
             match left_block > right_block {
                 true -> false,
                 false -> left_position < right_position
             }
-    }
+    };
+    outcome
 }
 
 machine segments_equal_step(
@@ -747,8 +748,9 @@ machine segments_equal_step(
     requires right_start <= segments.length
     requires segment_count <= segments.length - right_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset {
-    match segment_offset < segment_count {
+    terminates by segment_count - segment_offset
+{
+    let outcome: bool8 = match segment_offset < segment_count {
         false -> true,
         true -> {
             let left_segment: |conflicts_mod|::PathSegment = segments[left_start + segment_offset];
@@ -758,7 +760,8 @@ machine segments_equal_step(
                 true -> segments_equal_step(segments, left_start, right_start, segment_count, segment_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine segments_equal(
@@ -768,14 +771,15 @@ public machine segments_equal(
     right_start: u64,
     right_count: u64
 ) -> bool8 {
-    match left_count == right_count && left_start <= segments.length && right_start <= segments.length {
+    let outcome: bool8 = match left_count == right_count && left_start <= segments.length && right_start <= segments.length {
         false -> false,
         true ->
             match left_count <= segments.length - left_start && right_count <= segments.length - right_start {
                 false -> false,
                 true -> segments_equal_step(segments, left_start, right_start, left_count, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine segments_starts_with(
@@ -785,14 +789,15 @@ public machine segments_starts_with(
     prefix_start: u64,
     prefix_count: u64
 ) -> bool8 {
-    match prefix_count <= full_count && full_start <= segments.length && prefix_start <= segments.length {
+    let outcome: bool8 = match prefix_count <= full_count && full_start <= segments.length && prefix_start <= segments.length {
         false -> false,
         true ->
             match full_count <= segments.length - full_start && prefix_count <= segments.length - full_start && prefix_count <= segments.length - prefix_start {
                 false -> false,
                 true -> segments_equal_step(segments, full_start, prefix_start, prefix_count, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine segments_has_kind_step(
@@ -805,8 +810,9 @@ machine segments_has_kind_step(
     requires segment_start <= segments.length
     requires segment_count <= segments.length - segment_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset {
-    match segment_offset < segment_count {
+    terminates by segment_count - segment_offset
+{
+    let outcome: bool8 = match segment_offset < segment_count {
         false -> false,
         true -> {
             let current_segment: |conflicts_mod|::PathSegment = segments[segment_start + segment_offset];
@@ -815,7 +821,8 @@ machine segments_has_kind_step(
                 false -> segments_has_kind_step(segments, segment_start, segment_count, segment_offset + 1u64, target_kind)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine segments_last_of_kind_step(
@@ -829,8 +836,9 @@ machine segments_last_of_kind_step(
     requires segment_start <= segments.length
     requires segment_count <= segments.length - segment_start
     requires segment_offset <= segment_count
-    terminates by segment_count - segment_offset {
-    match segment_offset < segment_count {
+    terminates by segment_count - segment_offset
+{
+    let outcome: u64 = match segment_offset < segment_count {
         false -> found_position,
         true -> {
             let current_segment: |conflicts_mod|::PathSegment = segments[segment_start + segment_offset];
@@ -840,7 +848,8 @@ machine segments_last_of_kind_step(
             };
             segments_last_of_kind_step(segments, segment_start, segment_count, segment_offset + 1u64, target_kind, next_found)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -861,8 +870,9 @@ machine holder_authorized_and_surviving_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset {
-    match seen_authorized && seen_surviving {
+    terminates by holder_count - holder_offset
+{
+    let outcome: bool8 = match seen_authorized && seen_surviving {
         true -> true,
         false ->
             match holder_offset < holder_count {
@@ -886,7 +896,8 @@ machine holder_authorized_and_surviving_step(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Checks whether `loan_record`'s lifetime both authorizes and survives `whole(target_place)` at `(target_block, target_position)`.
@@ -897,7 +908,7 @@ public machine loan_holds_whole_place_at(
     target_position: u64,
     target_place: u64
 ) -> bool8 {
-    match loan_record.has_lifetime && loan_record.holder_start <= holders.length {
+    let outcome: bool8 = match loan_record.has_lifetime && loan_record.holder_start <= holders.length {
         false -> false,
         true ->
             match loan_record.holder_count <= holders.length - loan_record.holder_start {
@@ -915,7 +926,8 @@ public machine loan_holds_whole_place_at(
                         false
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine is_inline_slot_step(
@@ -935,8 +947,9 @@ machine count_leading_inline_steps(
     requires step_count <= contents_steps.length - step_start
     requires step_offset <= step_count
     ensures step_offset <= result && result <= step_count
-    terminates by step_count - step_offset {
-    match step_offset < step_count {
+    terminates by step_count - step_offset
+{
+    let outcome: u64 = match step_offset < step_count {
         false -> step_offset,
         true -> {
             let current_step: DescriptorContentsStep = contents_steps[step_start + step_offset];
@@ -945,7 +958,8 @@ machine count_leading_inline_steps(
                 false -> step_offset
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tail_all_element_steps(
@@ -957,8 +971,9 @@ machine tail_all_element_steps(
     requires step_start <= contents_steps.length
     requires step_count <= contents_steps.length - step_start
     requires step_offset <= step_count
-    terminates by step_count - step_offset {
-    match step_offset < step_count {
+    terminates by step_count - step_offset
+{
+    let outcome: bool8 = match step_offset < step_count {
         false -> true,
         true -> {
             let current_step: DescriptorContentsStep = contents_steps[step_start + step_offset];
@@ -967,7 +982,8 @@ machine tail_all_element_steps(
                 true -> tail_all_element_steps(contents_steps, step_start, step_count, step_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::stored_view_slot`.
@@ -975,7 +991,7 @@ public machine stored_view_slot(
     payload_loan: FormedLoanRecord,
     contents_steps: @[DescriptorContentsStep]
 ) -> StoredViewSlotResult {
-    match payload_loan.has_from_query && payload_loan.from_slot_is_view_descriptor && payload_loan.from_step_start <= contents_steps.length {
+    let outcome: StoredViewSlotResult = match payload_loan.has_from_query && payload_loan.from_slot_is_view_descriptor && payload_loan.from_step_start <= contents_steps.length {
         false -> StoredViewSlotResult { found: false, root_place: 0u64, inline_segment_count: 0u64 },
         true ->
             match payload_loan.from_step_count <= contents_steps.length - payload_loan.from_step_start {
@@ -997,7 +1013,8 @@ public machine stored_view_slot(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::borrows_stored_input_through`.
@@ -1016,7 +1033,7 @@ public machine borrows_stored_input_through(
         && call_loan.permitted && !carrier_loan.has_invocation && carrier_loan.access == |conflicts_mod|::REF_MUTABLE && carrier_loan.has_lifetime
         && call_loan.has_from_query && call_loan.from_step_count == 2u64 && carrier_loan.region_kind == |conflicts_mod|::REGION_STORAGE && call_loan.region_kind == |conflicts_mod|::REGION_STORAGE
         && carrier_loan.has_single_place && call_loan.has_single_place;
-    match basic_eligible && call_loan.from_step_start < contents_steps.length && call_loan.from_step_start < 18446744073709551615u64 {
+    let outcome: bool8 = match basic_eligible && call_loan.from_step_start < contents_steps.length && call_loan.from_step_start < 18446744073709551615u64 {
         false -> false,
         true -> {
             let second_step_index: u64 = call_loan.from_step_start + 1u64;
@@ -1076,7 +1093,8 @@ public machine borrows_stored_input_through(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine borrows_stored_view_reborrow_step(
@@ -1099,8 +1117,9 @@ machine borrows_stored_view_reborrow_step(
     requires carrier_index < formed_count
     requires candidate_index <= formed_count
     requires dfs_stack.length >= 1u64
-    terminates by formed_count - candidate_index {
-    match candidate_index < formed_count {
+    terminates by formed_count - candidate_index
+{
+    let outcome: bool8 = match candidate_index < formed_count {
         false -> false,
         true -> {
             let reborrow_record: FormedLoanRecord = formed_records[candidate_index];
@@ -1155,7 +1174,8 @@ machine borrows_stored_view_reborrow_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::borrows_stored_view_through`.
@@ -1177,12 +1197,13 @@ public machine borrows_stored_view_through(
     requires formed_count <= visited.length
     requires payload_index < formed_count
     requires carrier_index < formed_count
-    requires dfs_stack.length >= 1u64 {
+    requires dfs_stack.length >= 1u64
+{
     let payload_loan: FormedLoanRecord = formed_records[payload_index];
     let carrier_loan: FormedLoanRecord = formed_records[carrier_index];
     let basic_eligible: bool8 = !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.lender_kind == |conflicts_mod|::LENDER_INCOMING
         && payload_loan.permitted && !carrier_loan.has_invocation && carrier_loan.access == |conflicts_mod|::REF_MUTABLE && carrier_loan.obligation != payload_loan.obligation;
-    match basic_eligible {
+    let outcome: bool8 = match basic_eligible {
         false -> false,
         true -> {
             let slot_result: StoredViewSlotResult = stored_view_slot(payload_loan, contents_steps);
@@ -1209,7 +1230,8 @@ public machine borrows_stored_view_through(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slot_steps_start_with_segments_step(
@@ -1225,8 +1247,9 @@ machine slot_steps_start_with_segments_step(
     requires segment_start <= segments.length
     requires prefix_count <= segments.length - segment_start
     requires compare_offset <= prefix_count
-    terminates by prefix_count - compare_offset {
-    match compare_offset < prefix_count {
+    terminates by prefix_count - compare_offset
+{
+    let outcome: bool8 = match compare_offset < prefix_count {
         false -> true,
         true -> {
             let current_step: DescriptorContentsStep = contents_steps[step_start + compare_offset];
@@ -1236,7 +1259,8 @@ machine slot_steps_start_with_segments_step(
                 true -> slot_steps_start_with_segments_step(contents_steps, step_start, segments, segment_start, prefix_count, compare_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::replacing_spares_stored_payload`.
@@ -1246,7 +1270,7 @@ public machine replacing_spares_stored_payload(
     replaced_place: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
 ) -> bool8 {
-    match !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.permitted {
+    let outcome: bool8 = match !payload_loan.has_invocation && !payload_loan.has_returned_by && payload_loan.permitted {
         false -> false,
         true -> {
             let slot_result: StoredViewSlotResult = stored_view_slot(payload_loan, contents_steps);
@@ -1268,7 +1292,8 @@ public machine replacing_spares_stored_payload(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::write_only_call_spares`.
@@ -1280,7 +1305,7 @@ public machine write_only_call_spares(
 ) -> bool8 {
     let eligible: bool8 = call_loan.has_invocation && call_loan.access == |conflicts_mod|::REF_WRITE_ONLY && !call_loan.has_lifetime && call_loan.obligation != payload_loan.obligation
         && call_loan.region_kind == |conflicts_mod|::REGION_STORAGE && call_loan.has_single_place;
-    match eligible {
+    let outcome: bool8 = match eligible {
         false -> false,
         true -> {
             let holder_place: LineageSlice = LineageSlice {
@@ -1290,7 +1315,8 @@ public machine write_only_call_spares(
             };
             replacing_spares_stored_payload(payload_loan, contents_steps, holder_place, segments)
         }
-    }
+    };
+    outcome
 }
 
 machine releases_view_slot_step(
@@ -1304,8 +1330,9 @@ machine releases_view_slot_step(
 ) -> bool8
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
-    terminates by operation_count - operation_index {
-    match operation_index < operation_count {
+    terminates by operation_count - operation_index
+{
+    let outcome: bool8 = match operation_index < operation_count {
         false -> false,
         true -> {
             let operation_row: BlockOperationSummary = block_operations[operation_index];
@@ -1323,7 +1350,8 @@ machine releases_view_slot_step(
                     releases_view_slot_step(block_operations, operation_count, operation_index + 1u64, target_block, target_position, target_slot, segments)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::releases_view_slot`.
@@ -1335,7 +1363,8 @@ public machine releases_view_slot(
     target_slot: LineageSlice,
     segments: @[|conflicts_mod|::PathSegment]
 ) -> bool8
-    requires operation_count <= block_operations.length {
+    requires operation_count <= block_operations.length
+{
     releases_view_slot_step(block_operations, operation_count, 0u64, target_block, target_position, target_slot, segments)
 }
 
@@ -1343,7 +1372,7 @@ public machine releases_view_slot(
 public machine borrowed_resource_for_parameter(
     is_view_payload_parameter: bool8
 ) -> u64 {
-    match is_view_payload_parameter {
+    transition is_view_payload_parameter {
         true -> RESOURCE_VIEW_PAYLOAD,
         false -> RESOURCE_STORAGE
     }
@@ -1357,7 +1386,7 @@ public machine find_reference_parent(
     parent_access: u64,
     referent_type: u64
 ) -> ReferenceParentResult {
-    match raw_lineage.segment_start <= segments.length && raw_lineage.segment_count <= segments.length - raw_lineage.segment_start {
+    let outcome: ReferenceParentResult = match raw_lineage.segment_start <= segments.length && raw_lineage.segment_count <= segments.length - raw_lineage.segment_start {
         false ->
             ReferenceParentResult {
                 status: STATUS_FOREIGN_IDENTITY,
@@ -1414,7 +1443,8 @@ public machine find_reference_parent(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_origins_match_kind_step(
@@ -1425,8 +1455,9 @@ machine all_origins_match_kind_step(
 ) -> bool8
     requires origin_count <= origins.length
     requires origin_index <= origin_count
-    terminates by origin_count - origin_index {
-    match origin_index < origin_count {
+    terminates by origin_count - origin_index
+{
+    let outcome: bool8 = match origin_index < origin_count {
         false -> true,
         true -> {
             let origin_row: DescriptorSourceOriginRow = origins[origin_index];
@@ -1435,7 +1466,8 @@ machine all_origins_match_kind_step(
                 true -> all_origins_match_kind_step(origins, origin_count, origin_index + 1u64, target_kind)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine origin_is_native_backing(
@@ -1458,8 +1490,9 @@ machine check_native_external_origins_step(
 ) -> bool8
     requires origin_count <= origins.length
     requires origin_index <= origin_count
-    terminates by origin_count - origin_index {
-    match origin_index < origin_count {
+    terminates by origin_count - origin_index
+{
+    let outcome: bool8 = match origin_index < origin_count {
         false -> seen_native,
         true -> {
             let origin_row: DescriptorSourceOriginRow = origins[origin_index];
@@ -1470,7 +1503,8 @@ machine check_native_external_origins_step(
                 true -> check_native_external_origins_step(origins, origin_count, origin_index + 1u64, seen_native || is_native)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::external_referent`.
@@ -1484,10 +1518,11 @@ public machine classify_external_referent(
     origin_count: u64,
     provider_permission_valid: bool8
 ) -> ExternalReferentResult
-    requires origin_count <= origins.length {
+    requires origin_count <= origins.length
+{
     let parent_result: ReferenceParentResult = find_reference_parent(raw_lineage, segments, parent_shape_is_reference, parent_access, referent_type);
-    match parent_result.status != STATUS_OK || !parent_result.found || parent_result.has_runtime_selector || parent_result.parent_access == |conflicts_mod|::STRUCT_OWNED
-            || origin_count == 0u64 {
+    let outcome: ExternalReferentResult = match parent_result.status != STATUS_OK || !parent_result.found || parent_result.has_runtime_selector
+            || parent_result.parent_access == |conflicts_mod|::STRUCT_OWNED || origin_count == 0u64 {
         true -> ExternalReferentResult {
                 status: STATUS_OK,
                 referent_kind: EXTERNAL_REFERENT_NONE,
@@ -1533,7 +1568,8 @@ public machine classify_external_referent(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::provider_referent`.
@@ -1547,7 +1583,8 @@ public machine classify_provider_referent(
     origin_count: u64,
     provider_permission_valid: bool8
 ) -> ExternalReferentResult
-    requires origin_count <= origins.length {
+    requires origin_count <= origins.length
+{
     let external_result: ExternalReferentResult = classify_external_referent(
         raw_lineage,
         segments,
@@ -1558,7 +1595,7 @@ public machine classify_provider_referent(
         origin_count,
         provider_permission_valid
     );
-    match external_result.status != STATUS_OK {
+    let outcome: ExternalReferentResult = match external_result.status != STATUS_OK {
         true -> external_result,
         false ->
             match external_result.referent_kind == EXTERNAL_REFERENT_PROVIDER {
@@ -1571,7 +1608,8 @@ public machine classify_provider_referent(
                         access: |conflicts_mod|::STRUCT_OWNED
                     }
             }
-    }
+    };
+    outcome
 }
 
 data CaptureOriginFold [copy] {
@@ -1599,8 +1637,9 @@ machine count_local_native_slice_origins_step(
     requires origin_index <= origin_count
     requires native_count <= origin_index
     ensures result.part_count <= origin_count
-    terminates by origin_count - origin_index {
-    match origin_index < origin_count {
+    terminates by origin_count - origin_index
+{
+    let outcome: CaptureOriginFold = match origin_index < origin_count {
         false ->
             CaptureOriginFold {
                 status: STATUS_OK,
@@ -1652,7 +1691,8 @@ machine count_local_native_slice_origins_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fold_remaining_capture_origins_step(
@@ -1664,8 +1704,9 @@ machine fold_remaining_capture_origins_step(
     requires origin_count <= origins.length
     requires origin_index <= origin_count
     requires accumulator.part_count <= origin_count
-    terminates by origin_count - origin_index {
-    match accumulator.status != STATUS_OK || origin_index >= origin_count {
+    terminates by origin_count - origin_index
+{
+    let outcome: CaptureOriginFold = match accumulator.status != STATUS_OK || origin_index >= origin_count {
         true -> accumulator,
         false -> {
             let origin_row: DescriptorSourceOriginRow = origins[origin_index];
@@ -1781,7 +1822,8 @@ machine fold_remaining_capture_origins_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::capture_payload_query`.
@@ -1795,8 +1837,9 @@ public machine capture_payload_origins(
     provider_permission_valid: bool8,
     descriptor_unestablished: bool8
 ) -> PayloadCaptureResult
-    requires origin_count <= origins.length {
-    match descriptor_unestablished {
+    requires origin_count <= origins.length
+{
+    let outcome: PayloadCaptureResult = match descriptor_unestablished {
         true ->
             PayloadCaptureResult {
                 status: STATUS_UNESTABLISHED,
@@ -1937,7 +1980,8 @@ public machine capture_payload_origins(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::storage_loan_region`.
@@ -1950,7 +1994,7 @@ public machine resolve_storage_loan_region(
     has_inner_view_element_prefix: bool8,
     inner_capture: PayloadCaptureResult
 ) -> PayloadCaptureResult {
-    match provider_referent.status != STATUS_OK {
+    let outcome: PayloadCaptureResult = match provider_referent.status != STATUS_OK {
         true ->
             PayloadCaptureResult {
                 status: provider_referent.status,
@@ -2009,7 +2053,8 @@ public machine resolve_storage_loan_region(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::borrow_backing` route constants (#19987).
@@ -2056,7 +2101,7 @@ machine replay_captured_family_decision(
     path_length: u64,
     raw_segments_length: u64
 ) -> BorrowBackingRouteResult {
-    match path_length != raw_segments_length {
+    let outcome: BorrowBackingRouteResult = match path_length != raw_segments_length {
         true ->
             BorrowBackingRouteResult {
                 status: STATUS_FOREIGN_IDENTITY,
@@ -2069,7 +2114,8 @@ machine replay_captured_family_decision(
                 route_kind: BORROW_BACKING_ROUTE_REPLAY_CAPTURED_FAMILY,
                 region: empty_payload_capture(STATUS_OK)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::borrow_backing` (#19987).
@@ -2079,7 +2125,7 @@ machine replay_captured_family_decision(
 public machine resolve_borrow_backing_route(
     input: BorrowBackingInput
 ) -> BorrowBackingRouteResult {
-    match input.borrowed_resource == RESOURCE_STORAGE || !input.is_view {
+    let outcome: BorrowBackingRouteResult = match input.borrowed_resource == RESOURCE_STORAGE || !input.is_view {
         false -> BorrowBackingRouteResult {
                 status: STATUS_OK,
                 route_kind: BORROW_BACKING_ROUTE_CAPTURE_PAYLOAD,
@@ -2135,7 +2181,8 @@ public machine resolve_borrow_backing_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine source_lender_error(
@@ -2157,7 +2204,7 @@ public machine resolve_source_lender(
     input: SourceLenderInput
 ) -> SourceLenderResult {
     let is_literal: bool8 = input.root_place_kind == PLACE_KIND_BYTE_SEQUENCE_LITERAL;
-    match !is_literal && !input.has_actual_storage_authority {
+    let outcome: SourceLenderResult = match !is_literal && !input.has_actual_storage_authority {
         true -> source_lender_error(STATUS_FOREIGN_IDENTITY),
         false -> {
             let permitted: bool8 = match is_literal {
@@ -2279,7 +2326,8 @@ public machine resolve_source_lender(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::released_reference`.
@@ -2289,7 +2337,7 @@ public machine validate_released_reference(
     segments: @[|conflicts_mod|::PathSegment],
     inline_is_descriptor: bool8
 ) -> u64 {
-    match raw_lineage.segment_start <= segments.length && raw_lineage.segment_count <= segments.length - raw_lineage.segment_start {
+    let outcome: u64 = match raw_lineage.segment_start <= segments.length && raw_lineage.segment_count <= segments.length - raw_lineage.segment_start {
         false -> STATUS_FOREIGN_IDENTITY,
         true -> {
             let crosses_referent: bool8 = segments_has_kind_step(segments, raw_lineage.segment_start, raw_lineage.segment_count, 0u64, SEG_REFERENT);
@@ -2298,7 +2346,8 @@ public machine validate_released_reference(
                 false -> STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::loan_position` clamping.
@@ -2306,7 +2355,7 @@ public machine loan_position_clamped(
     raw_position: u64,
     block_operation_count: u64
 ) -> u64 {
-    match raw_position <= block_operation_count {
+    transition raw_position <= block_operation_count {
         true -> raw_position,
         false -> block_operation_count
     }
@@ -2319,8 +2368,9 @@ machine all_call_arguments_owned_step(
 ) -> bool8
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
-    terminates by argument_count - argument_index {
-    match argument_index < argument_count {
+    terminates by argument_count - argument_index
+{
+    let outcome: bool8 = match argument_index < argument_count {
         false -> true,
         true -> {
             let argument_spec: CallLoanArgumentSpec = arguments[argument_index];
@@ -2329,7 +2379,8 @@ machine all_call_arguments_owned_step(
                 true -> all_call_arguments_owned_step(arguments, argument_count, argument_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data NarrowerRetainedStepResult [copy] {
@@ -2363,8 +2414,9 @@ machine collect_narrower_retained_loans_step(
     ensures retained_index <= result.next_retained_index
     ensures result.next_retained_index <= retained_count
     ensures result.next_formed_count <= out_formed.length
-    terminates by retained_count - retained_index {
-    match retained_index < retained_count {
+    terminates by retained_count - retained_index
+{
+    let outcome: NarrowerRetainedStepResult = match retained_index < retained_count {
         false -> NarrowerRetainedStepResult {
                 status: STATUS_OK,
                 next_retained_index: retained_index,
@@ -2489,7 +2541,8 @@ machine collect_narrower_retained_loans_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_call_loans_step(
@@ -2518,8 +2571,9 @@ machine collect_call_loans_step(
     requires occurrence_count <= occurrence_next.length
     requires formed_count <= out_formed.length
     ensures result.formed_count <= out_formed.length
-    terminates by argument_count - argument_index {
-    match argument_index < argument_count {
+    terminates by argument_count - argument_index
+{
+    let outcome: CallLoansResult = match argument_index < argument_count {
         false ->
             match retained_index < retained_count {
                 true -> CallLoansResult { status: STATUS_FOREIGN_IDENTITY, formed_count: formed_count },
@@ -2698,7 +2752,8 @@ machine collect_call_loans_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `sources.rs::lent`.
@@ -2727,8 +2782,9 @@ public machine collect_call_loans(
     requires occurrence_count <= occurrence_rows.length
     requires occurrence_count <= occurrence_next.length
     requires initial_formed_count <= out_formed.length
-    ensures result.formed_count <= out_formed.length {
-    match all_call_arguments_owned_step(arguments, argument_count, 0u64) {
+    ensures result.formed_count <= out_formed.length
+{
+    let outcome: CallLoansResult = match all_call_arguments_owned_step(arguments, argument_count, 0u64) {
         true ->
             match retained_count > 0u64 {
                 true -> CallLoansResult {
@@ -2765,7 +2821,8 @@ public machine collect_call_loans(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2780,7 +2837,7 @@ public machine classify_access_correspondence_refusal(
         || reason_code == ACCESS_REASON_CANNOT_ACQUIRE_FROM_RESULT || reason_code == ACCESS_REASON_REQUIRES_EXACT_PLACEMENT || reason_code == ACCESS_REASON_MUST_RETAIN_SOURCE_SCHEMA
         || reason_code == ACCESS_REASON_SOURCE_SCHEMA_MISSING || reason_code == ACCESS_REASON_REQUIRES_EXACT_RECORD_SCHEMA || reason_code == ACCESS_REASON_LOST_EXACT_ACCESS_SLOT
         || reason_code == ACCESS_REASON_LOST_UNIQUE_SOURCE_FIELD || reason_code == ACCESS_REASON_REGION_NOT_STRUCTURAL;
-    match is_malformed {
+    transition is_malformed {
         true -> STATUS_FOREIGN_IDENTITY,
         false -> STATUS_VIOLATION
     }
@@ -2793,7 +2850,7 @@ public machine classify_reference_view_refusal(
     let is_author_violation: bool8 = reason_code == REF_VIEW_REASON_NO_FIXED_INCOMING_WIDTH || reason_code == REF_VIEW_REASON_CHANGES_INCOMING_WIDTH
         || reason_code == REF_VIEW_REASON_WRITABLE_CANNOT_PRESERVE_VALIDITY || reason_code == REF_VIEW_REASON_TARGET_VALIDITY_NOT_ESTABLISHED
         || reason_code == REF_VIEW_REASON_SHARED_UNINITIALIZED_BYTES || reason_code == REF_VIEW_REASON_FRAGMENTED_BIT_COVERAGE || reason_code == REF_VIEW_REASON_WINDOW_SIZE_ALIGNMENT;
-    match is_author_violation {
+    transition is_author_violation {
         true -> STATUS_VIOLATION,
         false -> STATUS_FOREIGN_IDENTITY
     }
@@ -2830,7 +2887,7 @@ public machine evaluate_raw_address_formation(
         true -> input.native_slice_is_valid,
         false -> input.result_is_reference
     };
-    match !shape_valid {
+    let outcome: FormationResult = match !shape_valid {
         true -> formation_error(STATUS_FOREIGN_IDENTITY),
         false -> {
             let declared_struct_access: u64 = match input.has_element_count {
@@ -2882,13 +2939,14 @@ public machine evaluate_raw_address_formation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_referent_compatibility(
     input: LoanFormationInput
 ) -> u64 {
-    match input.is_access_reference {
+    let outcome: u64 = match input.is_access_reference {
         true ->
             match input.access_reference_compatible {
                 true -> STATUS_OK,
@@ -2935,14 +2993,15 @@ machine check_referent_compatibility(
                         false -> STATUS_FOREIGN_IDENTITY
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `formation.rs::loan_formation`.
 public machine evaluate_loan_formation(
     input: LoanFormationInput
 ) -> FormationResult {
-    match input.operation_kind == OP_BORROW_AT {
+    let outcome: FormationResult = match input.operation_kind == OP_BORROW_AT {
         true -> evaluate_raw_address_formation(input),
         false -> {
             let is_establish_reference: bool8 = input.operation_kind == OP_ESTABLISH_REFERENCE;
@@ -3027,7 +3086,8 @@ public machine evaluate_loan_formation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_length_op_in_window_step(
@@ -3043,8 +3103,9 @@ machine is_length_op_in_window_step(
 ) -> bool8
     requires operation_count <= block_operations.length
     requires operation_index <= operation_count
-    terminates by operation_count - operation_index {
-    match query_block == formation_block && formation_position < query_position && query_position < subslice_position {
+    terminates by operation_count - operation_index
+{
+    let outcome: bool8 = match query_block == formation_block && formation_position < query_position && query_position < subslice_position {
         false -> false,
         true ->
             match operation_index < operation_count {
@@ -3071,7 +3132,8 @@ machine is_length_op_in_window_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine flow_uses_place_elsewhere_step(
@@ -3088,8 +3150,9 @@ machine flow_uses_place_elsewhere_step(
     requires flow_use_count <= flow_uses.length
     requires use_index <= flow_use_count
     requires operation_count <= block_operations.length
-    terminates by flow_use_count - use_index {
-    match use_index < flow_use_count {
+    terminates by flow_use_count - use_index
+{
+    let outcome: bool8 = match use_index < flow_use_count {
         false -> false,
         true -> {
             let flow_entry: FlowUseEntry = flow_uses[use_index];
@@ -3123,7 +3186,8 @@ machine flow_uses_place_elsewhere_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine successor_args_use_place_step(
@@ -3134,15 +3198,17 @@ machine successor_args_use_place_step(
 ) -> bool8
     requires successor_argument_count <= successor_argument_places.length
     requires argument_index <= successor_argument_count
-    terminates by successor_argument_count - argument_index {
-    match argument_index < successor_argument_count {
+    terminates by successor_argument_count - argument_index
+{
+    let outcome: bool8 = match argument_index < successor_argument_count {
         false -> false,
         true ->
             match successor_argument_places[argument_index] == place_identifier {
                 true -> true,
                 false -> successor_args_use_place_step(successor_argument_places, successor_argument_count, argument_index + 1u64, place_identifier)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_immediate_subslice_step(
@@ -3161,8 +3227,9 @@ machine scan_immediate_subslice_step(
     requires operation_index <= operation_count
     requires flow_use_count <= flow_uses.length
     requires successor_argument_count <= successor_argument_places.length
-    terminates by operation_count - operation_index {
-    match operation_index < operation_count {
+    terminates by operation_count - operation_index
+{
+    let outcome: ImmediateSubsliceResult = match operation_index < operation_count {
         false -> ImmediateSubsliceResult {
                 found: false,
                 start_value: 0u64,
@@ -3248,7 +3315,8 @@ machine scan_immediate_subslice_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `formation.rs::immediate_subslice`.
@@ -3265,7 +3333,8 @@ public machine find_immediate_subslice(
 ) -> ImmediateSubsliceResult
     requires operation_count <= block_operations.length
     requires flow_use_count <= flow_uses.length
-    requires successor_argument_count <= successor_argument_places.length {
+    requires successor_argument_count <= successor_argument_places.length
+{
     scan_immediate_subslice_step(
         place_identifier,
         formation_block,
@@ -3331,8 +3400,9 @@ public machine form_reference_loan(
     immediate_subslice: ImmediateSubsliceResult
 ) -> ReferenceLoanResult
     requires occurrence_count <= occurrence_rows.length
-    requires occurrence_count <= occurrence_next.length {
-    match !is_reference_loan_operation(formation_input.operation_kind) {
+    requires occurrence_count <= occurrence_next.length
+{
+    let outcome: ReferenceLoanResult = match !is_reference_loan_operation(formation_input.operation_kind) {
         true -> reference_loan_error(STATUS_OK, |conflicts_mod|::CONFLICT_NONE),
         false ->
             match !has_structural_result {
@@ -3394,7 +3464,8 @@ public machine form_reference_loan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -3412,8 +3483,9 @@ machine live_positions_contains_step(
     requires live_start <= live_positions.length
     requires live_count <= live_positions.length - live_start
     requires position_offset <= live_count
-    terminates by live_count - position_offset {
-    match position_offset < live_count {
+    terminates by live_count - position_offset
+{
+    let outcome: bool8 = match position_offset < live_count {
         false -> false,
         true -> {
             let entry_pos: DescriptorPosition = live_positions[live_start + position_offset];
@@ -3422,7 +3494,8 @@ machine live_positions_contains_step(
                 false -> live_positions_contains_step(live_positions, live_start, live_count, position_offset + 1u64, target_block, target_position)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine holders_surviving_nonempty_step(
@@ -3436,8 +3509,9 @@ machine holders_surviving_nonempty_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset {
-    match holder_offset < holder_count {
+    terminates by holder_count - holder_offset
+{
+    let outcome: bool8 = match holder_offset < holder_count {
         false -> false,
         true -> {
             let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
@@ -3446,7 +3520,8 @@ machine holders_surviving_nonempty_step(
                 false -> holders_surviving_nonempty_step(holders, holder_start, holder_count, holder_offset + 1u64, target_block, target_position)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::holds`.
@@ -3457,7 +3532,7 @@ public machine lifetime_holds_at(
     target_block: u64,
     target_position: u64
 ) -> bool8 {
-    match !loan_record.has_lifetime {
+    let outcome: bool8 = match !loan_record.has_lifetime {
         true -> false,
         false -> {
             let in_live: bool8 = match loan_record.live_start <= live_positions.length && loan_record.live_count <= live_positions.length - loan_record.live_start {
@@ -3474,21 +3549,28 @@ public machine lifetime_holds_at(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine position_loan_pair_less(
     left_pair: PositionLoanPair,
     right_pair: PositionLoanPair
 ) -> bool8 {
-    match descriptor_position_less(left_pair.block_identifier, left_pair.operation_position, right_pair.block_identifier, right_pair.operation_position) {
+    let outcome: bool8 = match descriptor_position_less(
+            left_pair.block_identifier,
+            left_pair.operation_position,
+            right_pair.block_identifier,
+            right_pair.operation_position
+        ) {
         true -> true,
         false ->
             match descriptor_position_less(right_pair.block_identifier, right_pair.operation_position, left_pair.block_identifier, left_pair.operation_position) {
                 true -> false,
                 false -> left_pair.loan_index < right_pair.loan_index
             }
-    }
+    };
+    outcome
 }
 
 machine position_loan_pair_eq(
@@ -3505,15 +3587,17 @@ machine position_pairs_is_sorted_loop(
 ) -> bool8
     requires pair_count <= pairs.length
     requires index <= pair_count
-    terminates by pair_count - index {
-    transition index >= pair_count {
+    terminates by pair_count - index
+{
+    let outcome: bool8 = match index >= pair_count {
         true -> true,
         false ->
             match index > 0u64 && position_loan_pair_less(pairs[index], pairs[index - 1u64]) {
                 true -> false,
                 false -> position_pairs_is_sorted_loop(pairs, pair_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine position_pairs_sift_down(
@@ -3522,9 +3606,10 @@ machine position_pairs_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -3553,7 +3638,7 @@ machine position_pairs_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine position_pairs_heapify_loop(
@@ -3562,15 +3647,16 @@ machine position_pairs_heapify_loop(
     pair_count: u64
 )
     requires pair_count <= pairs.length && index <= pair_count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             position_pairs_sift_down(pairs, parent, pair_count);
             position_pairs_heapify_loop(pairs, parent, pair_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine position_pairs_extract_loop(
@@ -3578,8 +3664,9 @@ machine position_pairs_extract_loop(
     end: u64
 )
     requires end <= pairs.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: PositionLoanPair = pairs[0u64];
@@ -3589,7 +3676,7 @@ machine position_pairs_extract_loop(
             position_pairs_extract_loop(pairs, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_position_pairs_step(
@@ -3598,15 +3685,17 @@ machine sort_position_pairs_step(
     _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires _pair_index <= pair_count {
-    match pair_count > 1u64 && !position_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
+    requires _pair_index <= pair_count
+{
+    let outcome: u64 = match pair_count > 1u64 && !position_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
             position_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
             position_pairs_extract_loop(pairs, pair_count);
             pair_count
         },
         false -> pair_count
-    }
+    };
+    outcome
 }
 
 machine dedup_position_pairs_step(
@@ -3619,8 +3708,9 @@ machine dedup_position_pairs_step(
     requires write_count <= read_index
     requires read_index <= pair_count
     ensures result <= pair_count
-    terminates by pair_count - read_index {
-    match read_index < pair_count {
+    terminates by pair_count - read_index
+{
+    let outcome: u64 = match read_index < pair_count {
         false -> write_count,
         true -> {
             let candidate_pair: PositionLoanPair = pairs[read_index];
@@ -3636,7 +3726,8 @@ machine dedup_position_pairs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_and_dedup_position_pairs(
@@ -3644,14 +3735,16 @@ machine sort_and_dedup_position_pairs(
     pair_count: u64
 ) -> u64
     requires pair_count <= pairs.length
-    ensures result <= pair_count {
-    match pair_count <= 1u64 {
+    ensures result <= pair_count
+{
+    let outcome: u64 = match pair_count <= 1u64 {
         true -> pair_count,
         false -> {
             let _sorted: u64 = sort_position_pairs_step(pairs, pair_count, 1u64);
             dedup_position_pairs_step(pairs, pair_count, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine loan_has_any_authorized_holder_step(
@@ -3663,15 +3756,17 @@ machine loan_has_any_authorized_holder_step(
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
-    terminates by holder_count - holder_offset {
-    match holder_offset < holder_count {
+    terminates by holder_count - holder_offset
+{
+    let outcome: bool8 = match holder_offset < holder_count {
         false -> false,
         true ->
             match holders[holder_start + holder_offset].is_authorized {
                 true -> true,
                 false -> loan_has_any_authorized_holder_step(holders, holder_start, holder_count, holder_offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine append_active_loan_holders_step(
@@ -3688,8 +3783,9 @@ machine append_active_loan_holders_step(
     requires holder_offset <= holder_count
     requires entry_count <= active_entries.length
     ensures result.entry_count <= active_entries.length
-    terminates by holder_count - holder_offset {
-    match holder_offset < holder_count {
+    terminates by holder_count - holder_offset
+{
+    let outcome: ActiveIndexBuildResult = match holder_offset < holder_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: entry_count },
         true -> {
             let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
@@ -3717,7 +3813,8 @@ machine append_active_loan_holders_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_absent_u64_step(
@@ -3727,14 +3824,16 @@ machine fill_absent_u64_step(
 ) -> u64
     requires fill_count <= target_slice.length
     requires slot_index <= fill_count
-    terminates by fill_count - slot_index {
-    match slot_index < fill_count {
+    terminates by fill_count - slot_index
+{
+    let outcome: u64 = match slot_index < fill_count {
         false -> slot_index,
         true -> {
             target_slice[slot_index] = |conflicts_mod|::ABSENT_U64;
             fill_absent_u64_step(target_slice, fill_count, slot_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine build_active_loan_index_step(
@@ -3750,8 +3849,9 @@ machine build_active_loan_index_step(
     requires loan_index <= formed_count
     requires entry_count <= active_entries.length
     ensures result.entry_count <= active_entries.length
-    terminates by formed_count - loan_index {
-    match loan_index < formed_count {
+    terminates by formed_count - loan_index
+{
+    let outcome: ActiveIndexBuildResult = match loan_index < formed_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: entry_count },
         true -> {
             let loan_record: FormedLoanRecord = formed_records[loan_index];
@@ -3807,7 +3907,8 @@ machine build_active_loan_index_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::ActiveLoanIndex::build`.
@@ -3819,17 +3920,19 @@ public machine build_active_loan_index(
     active_entries: @mutable [PositionLoanPair]
 ) -> ActiveIndexBuildResult
     requires formed_count <= formed_records.length
-    ensures result.entry_count <= active_entries.length {
+    ensures result.entry_count <= active_entries.length
+{
     let obligation_length: u64 = by_obligation.length;
     let _cleared_obligations: u64 = fill_absent_u64_step(by_obligation, obligation_length, 0u64);
     let collected: ActiveIndexBuildResult = build_active_loan_index_step(formed_records, formed_count, 0u64, holders, by_obligation, active_entries, 0u64);
-    match collected.status != STATUS_OK {
+    let outcome: ActiveIndexBuildResult = match collected.status != STATUS_OK {
         true -> collected,
         false -> {
             let unique_count: u64 = sort_and_dedup_position_pairs(active_entries, collected.entry_count);
             ActiveIndexBuildResult { status: STATUS_OK, entry_count: unique_count }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_active_entries(
@@ -3844,8 +3947,9 @@ machine lower_bound_active_entries(
     requires lower_bound <= upper_bound
     requires upper_bound <= entry_count
     ensures result <= entry_count
-    terminates by upper_bound - lower_bound {
-    match lower_bound < upper_bound {
+    terminates by upper_bound - lower_bound
+{
+    let outcome: u64 = match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
             let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
@@ -3862,7 +3966,8 @@ machine lower_bound_active_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_active_entries(
@@ -3878,8 +3983,9 @@ machine upper_bound_active_entries(
     requires upper_bound <= entry_count
     ensures lower_bound <= result
     ensures result <= entry_count
-    terminates by upper_bound - lower_bound {
-    match lower_bound < upper_bound {
+    terminates by upper_bound - lower_bound
+{
+    let outcome: u64 = match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
             let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
@@ -3902,7 +4008,8 @@ machine upper_bound_active_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::ActiveLoanIndex::at`.
@@ -3914,7 +4021,8 @@ public machine lookup_active_loans_at(
 ) -> PositionBucketRange
     requires entry_count <= active_entries.length
     ensures result.start_index <= result.end_index
-    ensures result.end_index <= entry_count {
+    ensures result.end_index <= entry_count
+{
     let start_index: u64 = lower_bound_active_entries(active_entries, entry_count, 0u64, entry_count, target_block, target_position);
     let end_index: u64 = upper_bound_active_entries(active_entries, entry_count, start_index, entry_count, target_block, target_position);
     PositionBucketRange { start_index: start_index, end_index: end_index }
@@ -3942,8 +4050,9 @@ machine advance_position_group_step(
     ensures result.next_scan_index <= pair_count
     ensures write_index <= result.next_write_index
     ensures result.next_write_index <= out_indices.length
-    terminates by pair_count - scan_index {
-    match scan_index < pair_count {
+    terminates by pair_count - scan_index
+{
+    let outcome: AdvancePositionGroupResult = match scan_index < pair_count {
         false -> AdvancePositionGroupResult {
                 status: STATUS_OK,
                 next_scan_index: scan_index,
@@ -3971,7 +4080,8 @@ machine advance_position_group_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compress_position_buckets_step(
@@ -3992,8 +4102,9 @@ machine compress_position_buckets_step(
     ensures result.bucket_count <= out_positions.length
     ensures result.bucket_count <= out_ranges.length
     ensures result.index_count <= out_indices.length
-    terminates by pair_count - group_start {
-    match group_start < pair_count {
+    terminates by pair_count - group_start
+{
+    let outcome: BucketBuildResult = match group_start < pair_count {
         false -> BucketBuildResult {
                 status: STATUS_OK,
                 bucket_count: bucket_count,
@@ -4053,7 +4164,8 @@ machine compress_position_buckets_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::build_position_buckets`.
@@ -4067,14 +4179,16 @@ public machine build_position_buckets(
     requires pair_count <= pairs.length
     ensures result.bucket_count <= out_positions.length
     ensures result.bucket_count <= out_ranges.length
-    ensures result.index_count <= out_indices.length {
-    match pair_count == 0u64 {
+    ensures result.index_count <= out_indices.length
+{
+    let outcome: BucketBuildResult = match pair_count == 0u64 {
         true -> BucketBuildResult { status: STATUS_OK, bucket_count: 0u64, index_count: 0u64 },
         false -> {
             let unique_count: u64 = sort_and_dedup_position_pairs(pairs, pair_count);
             compress_position_buckets_step(pairs, unique_count, 0u64, out_positions, out_ranges, out_indices, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_position_bucket(
@@ -4090,8 +4204,9 @@ machine binary_search_position_bucket(
     requires bucket_count <= ranges.length
     requires lower_bound <= upper_bound
     requires upper_bound <= bucket_count
-    terminates by upper_bound - lower_bound {
-    match lower_bound < upper_bound {
+    terminates by upper_bound - lower_bound
+{
+    let outcome: PositionBucketRange = match lower_bound < upper_bound {
         false -> PositionBucketRange { start_index: 0u64, end_index: 0u64 },
         true -> {
             let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
@@ -4112,7 +4227,8 @@ machine binary_search_position_bucket(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `PostRetentionLoanIndex::holding_at` / `formed_at`.
@@ -4124,7 +4240,8 @@ public machine lookup_position_bucket(
     target_position: u64
 ) -> PositionBucketRange
     requires bucket_count <= positions.length
-    requires bucket_count <= ranges.length {
+    requires bucket_count <= ranges.length
+{
     binary_search_position_bucket(positions, ranges, bucket_count, 0u64, bucket_count, target_block, target_position)
 }
 
@@ -4132,14 +4249,15 @@ machine invocation_pair_less(
     left_pair: InvocationLoanPair,
     right_pair: InvocationLoanPair
 ) -> bool8 {
-    match left_pair.invocation_identifier < right_pair.invocation_identifier {
+    let outcome: bool8 = match left_pair.invocation_identifier < right_pair.invocation_identifier {
         true -> true,
         false ->
             match left_pair.invocation_identifier > right_pair.invocation_identifier {
                 true -> false,
                 false -> left_pair.loan_index < right_pair.loan_index
             }
-    }
+    };
+    outcome
 }
 
 machine invocation_pairs_is_sorted_loop(
@@ -4149,15 +4267,17 @@ machine invocation_pairs_is_sorted_loop(
 ) -> bool8
     requires pair_count <= pairs.length
     requires index <= pair_count
-    terminates by pair_count - index {
-    transition index >= pair_count {
+    terminates by pair_count - index
+{
+    let outcome: bool8 = match index >= pair_count {
         true -> true,
         false ->
             match index > 0u64 && invocation_pair_less(pairs[index], pairs[index - 1u64]) {
                 true -> false,
                 false -> invocation_pairs_is_sorted_loop(pairs, pair_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine invocation_pairs_sift_down(
@@ -4166,9 +4286,10 @@ machine invocation_pairs_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -4197,7 +4318,7 @@ machine invocation_pairs_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine invocation_pairs_heapify_loop(
@@ -4206,15 +4327,16 @@ machine invocation_pairs_heapify_loop(
     pair_count: u64
 )
     requires pair_count <= pairs.length && index <= pair_count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             invocation_pairs_sift_down(pairs, parent, pair_count);
             invocation_pairs_heapify_loop(pairs, parent, pair_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine invocation_pairs_extract_loop(
@@ -4222,8 +4344,9 @@ machine invocation_pairs_extract_loop(
     end: u64
 )
     requires end <= pairs.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: InvocationLoanPair = pairs[0u64];
@@ -4233,7 +4356,7 @@ machine invocation_pairs_extract_loop(
             invocation_pairs_extract_loop(pairs, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_invocation_pairs_step(
@@ -4242,15 +4365,17 @@ machine sort_invocation_pairs_step(
     _pair_index: u64
 ) -> u64
     requires pair_count <= pairs.length
-    requires _pair_index <= pair_count {
-    match pair_count > 1u64 && !invocation_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
+    requires _pair_index <= pair_count
+{
+    let outcome: u64 = match pair_count > 1u64 && !invocation_pairs_is_sorted_loop(pairs, pair_count, 1u64) {
         true -> {
             invocation_pairs_heapify_loop(pairs, pair_count / 2u64, pair_count);
             invocation_pairs_extract_loop(pairs, pair_count);
             pair_count
         },
         false -> pair_count
-    }
+    };
+    outcome
 }
 
 machine append_live_holding_pairs_step(
@@ -4267,8 +4392,9 @@ machine append_live_holding_pairs_step(
     requires live_offset <= live_count
     requires holding_pair_count <= holding_pairs.length
     ensures result.entry_count <= holding_pairs.length
-    terminates by live_count - live_offset {
-    match live_offset < live_count {
+    terminates by live_count - live_offset
+{
+    let outcome: ActiveIndexBuildResult = match live_offset < live_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: holding_pair_count },
         true ->
             match holding_pair_count < holding_pairs.length {
@@ -4294,7 +4420,8 @@ machine append_live_holding_pairs_step(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_surviving_holding_pairs_step(
@@ -4311,8 +4438,9 @@ machine append_surviving_holding_pairs_step(
     requires holder_offset <= holder_count
     requires holding_pair_count <= holding_pairs.length
     ensures result.entry_count <= holding_pairs.length
-    terminates by holder_count - holder_offset {
-    match holder_offset < holder_count {
+    terminates by holder_count - holder_offset
+{
+    let outcome: ActiveIndexBuildResult = match holder_offset < holder_count {
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: holding_pair_count },
         true -> {
             let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
@@ -4352,7 +4480,8 @@ machine append_surviving_holding_pairs_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PostRetentionCollectCounts [copy] {
@@ -4383,8 +4512,9 @@ machine collect_post_retention_pairs_step(
     ensures result.holding_pair_count <= scratch_holding_pairs.length
     ensures result.formed_pair_count <= scratch_formed_pairs.length
     ensures result.invocation_count <= by_invocation.length
-    terminates by formed_count - loan_index {
-    match loan_index < formed_count {
+    terminates by formed_count - loan_index
+{
+    let outcome: PostRetentionCollectCounts = match loan_index < formed_count {
         false ->
             PostRetentionCollectCounts {
                 status: STATUS_OK,
@@ -4517,7 +4647,8 @@ machine collect_post_retention_pairs_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::PostRetentionLoanIndex::build`.
@@ -4543,7 +4674,8 @@ public machine build_post_retention_index(
     ensures result.formed_bucket_count <= formed_positions.length
     ensures result.formed_bucket_count <= formed_ranges.length
     ensures result.formed_index_count <= formed_indices.length
-    ensures result.invocation_count <= by_invocation.length {
+    ensures result.invocation_count <= by_invocation.length
+{
     let collected: PostRetentionCollectCounts = collect_post_retention_pairs_step(
         formed_records,
         formed_count,
@@ -4557,7 +4689,7 @@ public machine build_post_retention_index(
         by_invocation,
         0u64
     );
-    match collected.status != STATUS_OK {
+    let outcome: PostRetentionBuildResult = match collected.status != STATUS_OK {
         true ->
             PostRetentionBuildResult {
                 status: collected.status,
@@ -4608,7 +4740,8 @@ public machine build_post_retention_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_invocation_pairs(
@@ -4622,8 +4755,9 @@ machine lower_bound_invocation_pairs(
     requires lower_bound <= upper_bound
     requires upper_bound <= invocation_count
     ensures result <= invocation_count
-    terminates by upper_bound - lower_bound {
-    match lower_bound < upper_bound {
+    terminates by upper_bound - lower_bound
+{
+    let outcome: u64 = match lower_bound < upper_bound {
         false -> lower_bound,
         true -> {
             let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
@@ -4638,7 +4772,8 @@ machine lower_bound_invocation_pairs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ConcurrentEarlierResult [copy] {
@@ -4659,8 +4794,9 @@ machine append_invocation_earlier_step(
     requires scan_index <= invocation_count
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by invocation_count - scan_index {
-    match scan_index < invocation_count {
+    terminates by invocation_count - scan_index
+{
+    let outcome: ConcurrentEarlierResult = match scan_index < invocation_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let pair_entry: InvocationLoanPair = by_invocation[scan_index];
@@ -4684,7 +4820,8 @@ machine append_invocation_earlier_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_bucket_earlier_step(
@@ -4699,8 +4836,9 @@ machine append_bucket_earlier_step(
     requires scan_index <= range_end
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by range_end - scan_index {
-    match scan_index < range_end {
+    terminates by range_end - scan_index
+{
+    let outcome: ConcurrentEarlierResult = match scan_index < range_end {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let candidate_loan: u64 = bucket_indices[scan_index];
@@ -4716,7 +4854,8 @@ machine append_bucket_earlier_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_formed_at_live_positions_step(
@@ -4739,8 +4878,9 @@ machine append_formed_at_live_positions_step(
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by live_count - live_offset {
-    match live_offset < live_count {
+    terminates by live_count - live_offset
+{
+    let outcome: ConcurrentEarlierResult = match live_offset < live_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let live_pos: DescriptorPosition = live_positions[live_start + live_offset];
@@ -4782,7 +4922,8 @@ machine append_formed_at_live_positions_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_formed_at_surviving_positions_step(
@@ -4805,8 +4946,9 @@ machine append_formed_at_surviving_positions_step(
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
     ensures result.count <= out_earlier.length
-    terminates by holder_count - holder_offset {
-    match holder_offset < holder_count {
+    terminates by holder_count - holder_offset
+{
+    let outcome: ConcurrentEarlierResult = match holder_offset < holder_count {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
@@ -4844,7 +4986,8 @@ machine append_formed_at_surviving_positions_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_is_sorted_loop(
@@ -4854,15 +4997,17 @@ machine u64_is_sorted_loop(
 ) -> bool8
     requires value_count <= values.length
     requires index <= value_count
-    terminates by value_count - index {
-    transition index >= value_count {
+    terminates by value_count - index
+{
+    let outcome: bool8 = match index >= value_count {
         true -> true,
         false ->
             match index > 0u64 && values[index] < values[index - 1u64] {
                 true -> false,
                 false -> u64_is_sorted_loop(values, value_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_sift_down(
@@ -4871,9 +5016,10 @@ machine u64_sift_down(
     heap_len: u64
 )
     requires heap_len <= values.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -4902,7 +5048,7 @@ machine u64_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine u64_heapify_loop(
@@ -4911,15 +5057,16 @@ machine u64_heapify_loop(
     value_count: u64
 )
     requires value_count <= values.length && index <= value_count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             u64_sift_down(values, parent, value_count);
             u64_heapify_loop(values, parent, value_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine u64_extract_loop(
@@ -4927,8 +5074,9 @@ machine u64_extract_loop(
     end: u64
 )
     requires end <= values.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: u64 = values[0u64];
@@ -4938,7 +5086,7 @@ machine u64_extract_loop(
             u64_extract_loop(values, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_u64_step(
@@ -4947,15 +5095,17 @@ machine sort_u64_step(
     _value_index: u64
 ) -> u64
     requires value_count <= values.length
-    requires _value_index <= value_count {
-    match value_count > 1u64 && !u64_is_sorted_loop(values, value_count, 1u64) {
+    requires _value_index <= value_count
+{
+    let outcome: u64 = match value_count > 1u64 && !u64_is_sorted_loop(values, value_count, 1u64) {
         true -> {
             u64_heapify_loop(values, value_count / 2u64, value_count);
             u64_extract_loop(values, value_count);
             value_count
         },
         false -> value_count
-    }
+    };
+    outcome
 }
 
 machine dedup_u64_step(
@@ -4968,8 +5118,9 @@ machine dedup_u64_step(
     requires write_count <= read_index
     requires read_index <= value_count
     ensures result <= value_count
-    terminates by value_count - read_index {
-    match read_index < value_count {
+    terminates by value_count - read_index
+{
+    let outcome: u64 = match read_index < value_count {
         false -> write_count,
         true -> {
             let candidate_value: u64 = values[read_index];
@@ -4985,7 +5136,8 @@ machine dedup_u64_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::PostRetentionLoanIndex::concurrent_earlier`.
@@ -5011,7 +5163,8 @@ public machine collect_concurrent_earlier_loans(
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
-    ensures result.count <= out_earlier.length {
+    ensures result.count <= out_earlier.length
+{
     let after_invocation: ConcurrentEarlierResult = match loan_record.has_invocation {
         false -> ConcurrentEarlierResult { status: STATUS_OK, count: 0u64 },
         true -> {
@@ -5019,7 +5172,7 @@ public machine collect_concurrent_earlier_loans(
             append_invocation_earlier_step(by_invocation, invocation_count, start_index, loan_record.invocation_identifier, loan_index, out_earlier, 0u64)
         }
     };
-    match after_invocation.status != STATUS_OK {
+    let outcome: ConcurrentEarlierResult = match after_invocation.status != STATUS_OK {
         true -> after_invocation,
         false -> {
             let holding_bucket: PositionBucketRange = lookup_position_bucket(
@@ -5110,7 +5263,8 @@ public machine collect_concurrent_earlier_loans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `site_effects.rs::LoanCheckEvent` total order.
@@ -5118,7 +5272,7 @@ public machine loan_check_event_less(
     left_event: LoanCheckEventKey,
     right_event: LoanCheckEventKey
 ) -> bool8 {
-    match left_event.event_kind < right_event.event_kind {
+    let outcome: bool8 = match left_event.event_kind < right_event.event_kind {
         true -> true,
         false ->
             match left_event.event_kind > right_event.event_kind {
@@ -5157,7 +5311,8 @@ public machine loan_check_event_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine build_block_site_offsets_step(
@@ -5171,8 +5326,9 @@ machine build_block_site_offsets_step(
     requires block_count <= block_layouts.length
     requires block_count <= block_operation_offsets.length
     requires block_index <= block_count
-    terminates by block_count - block_index {
-    match block_index < block_count {
+    terminates by block_count - block_index
+{
+    let outcome: PreparedBlockLayoutResult = match block_index < block_count {
         false -> PreparedBlockLayoutResult { status: STATUS_OK, total_operation_count: running_total },
         true -> {
             let block_layout: BlockSiteLayout = block_layouts[block_index];
@@ -5202,7 +5358,8 @@ machine build_block_site_offsets_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `PreparedSiteEffects::new` block slot and operation offset layout.
@@ -5213,7 +5370,8 @@ public machine build_block_site_offsets(
     block_operation_offsets: @mutable [u64]
 ) -> PreparedBlockLayoutResult
     requires block_count <= block_layouts.length
-    requires block_count <= block_operation_offsets.length {
+    requires block_count <= block_operation_offsets.length
+{
     let slot_length: u64 = block_slots.length;
     let _cleared_slots: u64 = fill_absent_u64_step(block_slots, slot_length, 0u64);
     build_block_site_offsets_step(block_layouts, block_count, 0u64, block_slots, block_operation_offsets, 0u64)
@@ -5224,7 +5382,7 @@ public machine lookup_block_slot(
     block_slots: @[u64],
     block_identifier: u64
 ) -> u64 {
-    match block_identifier < block_slots.length {
+    transition block_identifier < block_slots.length {
         true -> block_slots[block_identifier],
         false -> |conflicts_mod|::ABSENT_U64
     }
@@ -5242,8 +5400,9 @@ machine collect_prepared_release_ops_step(
     requires input_index <= input_count
     requires output_count <= out_releases.length
     ensures result.release_count <= out_releases.length
-    terminates by input_count - input_index {
-    match input_index < input_count {
+    terminates by input_count - input_index
+{
+    let outcome: ReleaseOpsBuildResult = match input_index < input_count {
         false -> ReleaseOpsBuildResult { status: STATUS_OK, release_count: output_count },
         true -> {
             let release_row: ReleaseOpInput = release_inputs[input_index];
@@ -5273,7 +5432,8 @@ machine collect_prepared_release_ops_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `PreparedSiteEffects::new` release operation preparation.
@@ -5285,8 +5445,9 @@ public machine collect_prepared_release_ops(
     out_releases: @mutable [PreparedReleaseOpRecord]
 ) -> ReleaseOpsBuildResult
     requires input_count <= release_inputs.length
-    ensures result.release_count <= out_releases.length {
-    match !has_retained_loans {
+    ensures result.release_count <= out_releases.length
+{
+    transition !has_retained_loans {
         true -> ReleaseOpsBuildResult { status: STATUS_OK, release_count: 0u64 },
         false -> collect_prepared_release_ops_step(release_inputs, input_count, 0u64, segments, out_releases, 0u64)
     }
@@ -5296,7 +5457,7 @@ public machine collect_prepared_release_ops(
 public machine operation_change_touch(
     operation_kind: u64
 ) -> u64 {
-    match operation_kind == OP_ATOMIC_ACCESS {
+    transition operation_kind == OP_ATOMIC_ACCESS {
         true -> TOUCH_ATOMIC_CHANGE,
         false -> TOUCH_CHANGE
     }
@@ -5306,7 +5467,7 @@ public machine operation_change_touch(
 public machine resolve_site_effect(
     input: StorageEffectInput
 ) -> ResolvedSiteEffect {
-    match input.effect_kind == STORAGE_EFFECT_NATIVE_WRITE {
+    let outcome: ResolvedSiteEffect = match input.effect_kind == STORAGE_EFFECT_NATIVE_WRITE {
         true ->
             ResolvedSiteEffect {
                 place_root: input.place_root,
@@ -5389,7 +5550,8 @@ public machine resolve_site_effect(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine cleanup_key_less(
@@ -5398,14 +5560,15 @@ machine cleanup_key_less(
     right_edge: u64,
     right_ordinal: u64
 ) -> bool8 {
-    match left_edge < right_edge {
+    let outcome: bool8 = match left_edge < right_edge {
         true -> true,
         false ->
             match left_edge > right_edge {
                 true -> false,
                 false -> left_ordinal < right_ordinal
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_cleanup_effect(
@@ -5420,8 +5583,9 @@ machine binary_search_cleanup_effect(
     requires lower_bound <= upper_bound
     requires upper_bound <= entry_count
     ensures result.entry_index <= entry_count
-    terminates by upper_bound - lower_bound {
-    match lower_bound < upper_bound {
+    terminates by upper_bound - lower_bound
+{
+    let outcome: CleanupLookupResult = match lower_bound < upper_bound {
         false -> CleanupLookupResult { found: false, entry_index: lower_bound },
         true -> {
             let midpoint: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
@@ -5442,7 +5606,8 @@ machine binary_search_cleanup_effect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `PreparedSiteEffects::cleanup_effects` keyed lookup.
@@ -5453,7 +5618,8 @@ public machine lookup_cleanup_effect(
     target_ordinal: u64
 ) -> CleanupLookupResult
     requires entry_count <= entries.length
-    ensures result.entry_index <= entry_count {
+    ensures result.entry_index <= entry_count
+{
     binary_search_cleanup_effect(entries, entry_count, 0u64, entry_count, target_edge, target_ordinal)
 }
 
@@ -5483,7 +5649,7 @@ public machine classify_site_touch_against_loan(
     let raw_conflict: u64 = |conflicts_mod|::competing_borrows(loan_record.access, loan_region, touch_access, touched_region, segments);
     let exempt_by_geometry_or_reservation: bool8 = raw_conflict == |conflicts_mod|::CONFLICT_NONE || (touch != TOUCH_NATIVE_WRITE && proved_distinct_elements)
         || (touch == TOUCH_READ && reserved_before_use);
-    match exempt_by_geometry_or_reservation {
+    let outcome: SiteTouchVerdict = match exempt_by_geometry_or_reservation {
         true -> SiteTouchVerdict {
                 conflict: |conflicts_mod|::CONFLICT_NONE,
                 requires_exclusive_descendant: false,
@@ -5513,5 +5679,6 @@ public machine classify_site_touch_against_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

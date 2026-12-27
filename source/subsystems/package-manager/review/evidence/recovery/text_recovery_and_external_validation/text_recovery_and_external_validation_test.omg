@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -24,8 +25,9 @@ machine open_many_records(
     state: @mutable |tfs|::ScopeBitset,
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining > 0u64 {
         false -> 0u8,
         true -> {
             let st: u8 = |tfs|::scope_open(state, false);
@@ -34,12 +36,14 @@ machine open_many_records(
                 false -> open_many_records(state, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
     satisfies TextRecoveryAndExternalValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Labels: "field_1" valid, "1bad" invalid, "Bad" invalid.
     let lbl_ok: [u8; 7] = [102u8, 105u8, 101u8, 108u8, 100u8, 95u8, 49u8];
     let lbl_digit: [u8; 4] = [49u8, 98u8, 97u8, 100u8];
@@ -108,7 +112,8 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
 
 public machine test_external_lifetime_partition_validation()
     satisfies TextRecoveryAndExternalValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let args: [u32; 4] = [2u32, 0u32, 2u32, 1u32];
     let part_ok: [u32; 4] = [0u32, 1u32, 0u32, 2u32];
     let part_bad: [u32; 4] = [0u32, 1u32, 1u32, 2u32];
@@ -127,7 +132,8 @@ public machine test_external_lifetime_partition_validation()
 
 public machine test_wired_text_recovery_and_external_validation_entrypoints()
     satisfies TextRecoveryAndExternalValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let args: [u32; 2] = [0u32, 1u32];
     let part_ok: [u32; 2] = [0u32, 1u32];
     mutable seen: [u32; 2];

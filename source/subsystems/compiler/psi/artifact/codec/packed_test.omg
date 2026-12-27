@@ -35,7 +35,7 @@ machine fill(
 )
     terminates by remaining
 {
-    transition remaining == 0 || remaining > bytes.length {
+    match remaining == 0 || remaining > bytes.length {
         true -> {},
         false -> {
             let index: u64 = remaining - 1;
@@ -45,7 +45,7 @@ machine fill(
             };
             fill(bytes, period, index)
         }
-    }
+    };
 }
 
 machine same(
@@ -69,7 +69,7 @@ machine vector(
     period: u64,
     expected: @[u8]
 ) -> bool8 {
-    transition count > buffers.artifact.length {
+    let outcome: bool8 = match count > buffers.artifact.length {
         true -> false,
         false -> {
             let raw: @mutable [u8] = @mutable buffers.artifact[..count];
@@ -93,7 +93,8 @@ machine vector(
             );
             matches && decoded.ok && decoded.next == length && decoded.length == count && pattern(raw, period, count)
         }
-    }
+    };
+    outcome
 }
 
 machine pattern(
@@ -103,7 +104,7 @@ machine pattern(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining > bytes.length -> false,
         remaining == 0 -> true,
         _ -> {
@@ -112,12 +113,13 @@ machine pattern(
                 true -> 42u8,
                 false -> ((index % period) & 255u64) as u8
             };
-            transition bytes[index] == expected {
+            match bytes[index] == expected {
                 true -> pattern(bytes, period, index),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_canonical_runs(
@@ -179,11 +181,12 @@ machine truncations(
 ) -> bool8
     terminates by count
 {
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > bytes.length || !rejects(buffers, @bytes[..count - 1]) -> false,
         _ -> truncations(buffers, bytes, count - 1)
-    }
+    };
+    outcome
 }
 
 public machine test_malformed(
@@ -230,7 +233,7 @@ machine check_columns(
     stream: @mutable [u8]
 ) -> bool8 {
     let spans: |columns|::Columns = |columns|::read(input, arena, dictionary, model, stream);
-    transition {
+    let outcome: bool8 = match {
         input.length == 0 || !spans.ok || spans.declarations != 8 || spans.proofs != 9 || spans.machines != 13 || spans.blocks != 17 || spans.operations != 17 || spans.end != 17 || arena.length < 17 ->
             false,
         _ -> {
@@ -247,11 +250,11 @@ machine check_columns(
                 stream
             );
             let truncated: |columns|::Columns = |columns|::read(@input[..input.length - 1], arena, dictionary, model, stream);
-            transition length == input.length && same(input, out, length) && !truncated.ok && length < out.length {
+            match length == input.length && same(input, out, length) && !truncated.ok && length < out.length {
                 false -> false,
                 true -> {
                     let trailing: |columns|::Columns = |columns|::read(@out[..length + 1], arena, dictionary, model, stream);
-                    transition length > 8 {
+                    match length > 8 {
                         false -> false,
                         true -> {
                             out[8] = 73u8;
@@ -262,7 +265,8 @@ machine check_columns(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_table_order_and_exact_end(
@@ -339,7 +343,7 @@ machine verify_companion(
         program_fingerprint: |loading|::bytes32_zero()
     };
     mutable goals: [|evidence|::GoalLink; 0] = [];
-    transition length > buffers.artifact.length {
+    let outcome: bool8 = match length > buffers.artifact.length {
         true -> false,
         false -> {
             let receipt: |evidence|::Receipt = |evidence|::read_packed(
@@ -359,7 +363,8 @@ machine verify_companion(
                 |evidence|::Receipt::ResourceLimit -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_companion(

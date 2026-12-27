@@ -64,13 +64,14 @@ machine next_multiple_of_pow2(
     value: u64,
     align: u64
 ) -> u64
-    requires align > 0u64 && value <= MAX_U64 - align {
+    requires align > 0u64 && value <= MAX_U64 - align
+{
     let mask: u64 = align - 1u64;
     let remaining: u64 = match (align & mask) == 0u64 {
         true -> value & mask,
         false -> value % align
     };
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (align - remaining)
     }
@@ -89,15 +90,17 @@ machine slice_eq_loop(
         && b_off <= bytes.length
         && byte_length <= bytes.length - b_off
         && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
                 true -> slice_eq_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -113,7 +116,8 @@ machine copy_bytes_loop(
         && dst_off <= destination.length
         && byte_length <= destination.length - dst_off
         && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match byte_length >= 8u64 && index <= byte_length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 && index <= source.length - src_off - 8u64
             && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && index <= destination.length - dst_off - 8u64 {
         true -> {
@@ -128,7 +132,7 @@ machine copy_bytes_loop(
                     copy_bytes_loop(source, src_off, destination, dst_off, byte_length, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine zero_bytes_loop(
@@ -137,7 +141,8 @@ machine zero_bytes_loop(
     end: u64
 )
     requires start <= end && end <= destination.length
-    terminates by end - start {
+    terminates by end - start
+{
     match end >= 8u64 && start <= end - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, start, 0u64);
@@ -151,7 +156,7 @@ machine zero_bytes_loop(
                     zero_bytes_loop(destination, start + 1u64, end)
                 }
             }
-    }
+    };
 }
 
 data MatchOffset [copy] {
@@ -177,8 +182,9 @@ machine find_aligned_duplicate_loop(
         && target_start <= src_bytes.length
         && target_len <= src_bytes.length - target_start
         && text_offset <= 0xffffffffu64
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: MatchOffset = match index >= limit {
         true -> MatchOffset { found: false, offset: 0u64 },
         false -> {
             let prev: LiteralSpan = literals[index];
@@ -199,7 +205,8 @@ machine find_aligned_duplicate_loop(
                 false -> find_aligned_duplicate_loop(src_bytes, literals, offsets, limit, target_start, target_len, alignment, text_offset, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_new_literal(
@@ -220,9 +227,10 @@ machine pack_new_literal(
         && lit_align > 0u64
         && lit_align <= 16u64
         && lit_start <= src_bytes.length
-        && lit_len <= src_bytes.length - lit_start {
+        && lit_len <= src_bytes.length - lit_start
+{
     let aligned_abs: u64 = next_multiple_of_pow2(text_offset + pool_len, lit_align);
-    match aligned_abs >= text_offset {
+    let outcome: PackResult = match aligned_abs >= text_offset {
         false -> PackResult { ok: false, pool_len: 0u64 },
         true -> {
             let offset: u64 = aligned_abs - text_offset;
@@ -236,7 +244,8 @@ machine pack_new_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_literals_loop(
@@ -253,8 +262,9 @@ machine pack_literals_loop(
         && pool_len <= out_pool.length
         && text_offset <= 0xffffffffu64
         && out_pool.length <= 0xffffffffu64
-    terminates by literals.length - index {
-    match index >= literals.length {
+    terminates by literals.length - index
+{
+    let outcome: PackResult = match index >= literals.length {
         true -> {
             let min_len: u64 = match pool_len == 0u64 {
                 true -> 1u64,
@@ -320,7 +330,8 @@ machine pack_literals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_literals_loop(
@@ -329,8 +340,9 @@ machine validate_literals_loop(
     index: u64
 ) -> bool8
     requires index <= literals.length
-    terminates by literals.length - index {
-    transition index < literals.length {
+    terminates by literals.length - index
+{
+    let outcome: bool8 = match index < literals.length {
         false -> true,
         true -> {
             let lit: LiteralSpan = literals[index];
@@ -339,7 +351,8 @@ machine validate_literals_loop(
                 true -> validate_literals_loop(src_bytes, literals, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pack_byte_literals(
@@ -349,14 +362,12 @@ public machine pack_byte_literals(
     out_pool: @mutable [u8],
     out_offsets: @mutable [u64]
 ) -> PackResult {
-    match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 && validate_literals_loop(
-            src_bytes,
-            literals,
-            0u64
-        ) {
+    let outcome: PackResult = match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64
+            && validate_literals_loop(src_bytes, literals, 0u64) {
         false -> PackResult { ok: false, pool_len: 0u64 },
         true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 data BucketProbe [copy] {
@@ -371,14 +382,15 @@ machine zero_u32_slice_loop(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
+    terminates by destination.length - index
+{
     match index >= destination.length {
         true -> {},
         false -> {
             destination[index] = 0u32;
             zero_u32_slice_loop(destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine hash_octets_loop(
@@ -392,15 +404,17 @@ machine hash_octets_loop(
     requires byte_length <= src_bytes.length - start
     requires index <= byte_length
     requires accumulator <= 0xffffffffu64
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> accumulator,
         false -> {
             let xored: u64 = (accumulator ^ (src_bytes[start + index] as u64)) & 0xffffffffu64;
             let next: u64 = (xored * 16777619u64) & 0xffffffffu64;
             hash_octets_loop(src_bytes, start, byte_length, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 machine probe_literal_bucket(
@@ -419,8 +433,9 @@ machine probe_literal_bucket(
     requires slot_position < bucket_slots.length
     requires target_start <= src_bytes.length
     requires target_len <= src_bytes.length - target_start
-    terminates by probes_left {
-    transition probes_left == 0u64 {
+    terminates by probes_left
+{
+    let outcome: BucketProbe = match probes_left == 0u64 {
         true -> BucketProbe {
                 found: false,
                 exhausted: true,
@@ -482,7 +497,8 @@ machine probe_literal_bucket(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_literals_indexed_loop(
@@ -508,8 +524,9 @@ machine pack_literals_indexed_loop(
     requires pool_len <= out_pool.length
     requires text_offset <= 0xffffffffu64
     requires out_pool.length <= 0xffffffffu64
-    terminates by literals.length - index {
-    match index >= literals.length {
+    terminates by literals.length - index
+{
+    let outcome: PackResult = match index >= literals.length {
         true -> {
             let min_len: u64 = match pool_len == 0u64 {
                 true -> 1u64,
@@ -652,7 +669,8 @@ machine pack_literals_indexed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pack_byte_literals_indexed(
@@ -665,8 +683,12 @@ public machine pack_byte_literals_indexed(
     entry_literals: @mutable [u32],
     entry_offsets: @mutable [u64]
 ) -> PackResult {
-    match literals.length <= out_offsets.length && literals.length <= entry_literals.length && literals.length <= entry_offsets.length && literals.length <= 0xfffffffeu64
-            && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 && validate_literals_loop(src_bytes, literals, 0u64) {
+    let outcome: PackResult = match literals.length <= out_offsets.length && literals.length <= entry_literals.length && literals.length <= entry_offsets.length
+            && literals.length <= 0xfffffffeu64 && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 && validate_literals_loop(
+            src_bytes,
+            literals,
+            0u64
+        ) {
         false -> PackResult { ok: false, pool_len: 0u64 },
         true ->
             match literals.length == 0u64 {
@@ -692,7 +714,8 @@ public machine pack_byte_literals_indexed(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine emit_image_address_relocations(
@@ -709,7 +732,7 @@ public machine emit_image_address_relocations(
         addend: 0i64,
         kind: 0u64
     };
-    match fields_kind == FIELDS_X86_REL32 {
+    let outcome: AddressRelocPair = match fields_kind == FIELDS_X86_REL32 {
         true ->
             AddressRelocPair {
                 count: 1u64,
@@ -744,7 +767,8 @@ public machine emit_image_address_relocations(
                     },
                 false -> AddressRelocPair { count: 0u64, first: empty, second: empty }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_image_residence_profile(
@@ -752,7 +776,7 @@ public machine validate_image_residence_profile(
     profile: u64,
     object_target: u64
 ) -> bool8 {
-    match has_residence_observation {
+    transition has_residence_observation {
         false -> true,
         true -> profile == PROFILE_UEFI_X64 && object_target == TARGET_WINDOWS_UEFI_X64
     }
@@ -763,7 +787,8 @@ machine write_u64_le(
     offset: u64,
     value: u64
 )
-    requires out.length >= 8u64 && offset <= out.length - 8u64 {
+    requires out.length >= 8u64 && offset <= out.length - 8u64
+{
     out[offset] = (value & 0xffu64) as u8;
     out[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
     out[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
@@ -781,7 +806,8 @@ machine write_region_lengths_loop(
     index: u64
 )
     requires index <= region_lengths.length && out.length <= 0xffffffffu64 && entry_off <= out.length
-    terminates by region_lengths.length - index {
+    terminates by region_lengths.length - index
+{
     match index >= region_lengths.length {
         true -> {},
         false ->
@@ -792,7 +818,7 @@ machine write_region_lengths_loop(
                     write_region_lengths_loop(region_lengths, out, entry_off + 16u64, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 public machine encode_native_code_layout_metadata(
@@ -800,7 +826,7 @@ public machine encode_native_code_layout_metadata(
     out: @mutable [u8],
     data_offset: u64
 ) -> u64 {
-    match region_lengths.length <= MAX_NATIVE_CODE_LAYOUT_REGIONS && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
+    let outcome: u64 = match region_lengths.length <= MAX_NATIVE_CODE_LAYOUT_REGIONS && out.length <= 0xffffffffu64 && (data_offset & 7u64) == 0u64 {
         false -> 0u64,
         true -> {
             let byte_count: u64 = 24u64 + (region_lengths.length << 4u64);
@@ -814,5 +840,6 @@ public machine encode_native_code_layout_metadata(
                 }
             }
         }
-    }
+    };
+    outcome
 }

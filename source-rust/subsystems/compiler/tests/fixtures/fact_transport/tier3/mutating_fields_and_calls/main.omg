@@ -37,7 +37,7 @@ requires element_index < 4u64
 machine main() crashes? Trap {
     let total: u64 = exercise_mutations(0u64);
     // 10 + 11 + 99 + 33 = 153
-    match total == 153u64 {
+    transition total == 153u64 {
         true -> {},
         false -> { crash Trap; },
     }

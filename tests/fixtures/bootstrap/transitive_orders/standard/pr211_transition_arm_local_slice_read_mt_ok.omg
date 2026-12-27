@@ -3,7 +3,13 @@ machine nested_comment(source: @[u8], position: u64, limit: u64, depth: u64) -> 
     terminates by limit - position {
     transition position < limit && position + 1u64 < limit {
         false -> 0u64,
-        true -> {
+        true -> nested_comment_advance(source, position, limit, depth)
+    }
+
+    machine nested_comment_advance(source: @[u8], position: u64, limit: u64, depth: u64) -> u64
+    requires position <= limit, limit <= source.length, limit <= 4294967295u64, depth > 0u64, depth <= position
+    terminates by limit - position
+        requires position < limit && position + 1u64 < limit {
             let first: u8 = source[position];
             let second: u8 = source[position + 1u64];
             transition {
@@ -13,10 +19,9 @@ machine nested_comment(source: @[u8], position: u64, limit: u64, depth: u64) -> 
                 _ -> nested_comment(source, position + 1u64, limit, depth)
             }
         }
-    }
 }
 public machine main() -> u8 {
     mutable src: [u8; 9] = [47u8, 42u8, 47u8, 42u8, 97u8, 42u8, 47u8, 42u8, 47u8];
     let end: u64 = nested_comment(@src[..], 2u64, 9u64, 1u64);
-    match end == 9u64 { true -> 42u8, false -> 1u8 }
+    transition end == 9u64 { true -> 42u8, false -> 1u8 }
 }

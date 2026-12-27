@@ -66,15 +66,25 @@ machine validate_wide_component_loop(
     unit_index: u64
 ) -> bool8
     requires unit_index <= wide_units.length
-    terminates by wide_units.length - unit_index {
+    terminates by wide_units.length - unit_index
+{
     transition {
         unit_index >= wide_units.length -> true,
-        _ -> {
-            let unit: u16 = wide_units[unit_index];
-            match unit == 0u16 || unit == 47u16 || unit == 92u16 || unit == 58u16 {
-                true -> false,
-                false -> validate_wide_component_loop(wide_units, unit_index + 1u64)
-            }
+        _ -> validate_wide_component_loop_advance(wide_units, unit_index)
+    }
+
+    machine validate_wide_component_loop_advance(
+        wide_units: @[u16],
+        unit_index: u64
+    ) -> bool8
+        requires unit_index <= wide_units.length
+        terminates by wide_units.length - unit_index
+        requires unit_index < wide_units.length
+    {
+        let unit: u16 = wide_units[unit_index];
+        transition unit == 0u16 || unit == 47u16 || unit == 92u16 || unit == 58u16 {
+            true -> false,
+            false -> validate_wide_component_loop(wide_units, unit_index + 1u64)
         }
     }
 }
@@ -82,7 +92,7 @@ machine validate_wide_component_loop(
 public machine validate_windows_wide_component(
     wide_units: @[u16]
 ) -> bool8 {
-    match wide_units.length == 0u64 || wide_units.length > 32767u64 {
+    transition wide_units.length == 0u64 || wide_units.length > 32767u64 {
         true -> false,
         false -> validate_wide_component_loop(wide_units, 0u64)
     }
@@ -93,21 +103,22 @@ public machine validate_windows_wide_component(
 public machine classify_windows_attributes_file_type(
     attributes: u32
 ) -> u8 {
-    match (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
+    let outcome: u8 = match (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
         true -> |cap|::FILE_TYPE_SYMLINK,
         false ->
             match (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0u32 {
                 true -> |cap|::FILE_TYPE_DIRECTORY,
                 false -> |cap|::FILE_TYPE_REGULAR
             }
-    }
+    };
+    outcome
 }
 
 public machine update_windows_readonly_attribute(
     current_attributes: u32,
     readonly: bool8
 ) -> u32 {
-    match readonly {
+    let outcome: u32 = match readonly {
         true -> current_attributes | FILE_ATTRIBUTE_READONLY,
         false -> {
             let cleared: u32 = current_attributes & (4294967295u32 ^ FILE_ATTRIBUTE_READONLY);
@@ -116,7 +127,8 @@ public machine update_windows_readonly_attribute(
                 false -> cleared
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Windows FILETIME to Unix Epoch Offset (`filetime_to_system_time`) ---
@@ -129,7 +141,7 @@ public machine windows_filetime_to_unix_offset(
     let total_seconds: u64 = ticks / FILETIME_TICKS_PER_SECOND;
     let remainder_ticks: u64 = ticks % FILETIME_TICKS_PER_SECOND;
     let nanos: u32 = (remainder_ticks * 100u64) as u32;
-    match total_seconds >= WINDOWS_EPOCH_TO_UNIX_SECS {
+    let outcome: WindowsFileTimeUnixResult = match total_seconds >= WINDOWS_EPOCH_TO_UNIX_SECS {
         true -> WindowsFileTimeUnixResult {
                 is_before_unix_epoch: false,
                 seconds: total_seconds - WINDOWS_EPOCH_TO_UNIX_SECS,
@@ -149,7 +161,8 @@ public machine windows_filetime_to_unix_offset(
                         nanoseconds: 1000000000u32 - nanos
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- `NtCreateFile` Open Plan & Deferred Truncate (`open_with`) ---
@@ -158,7 +171,7 @@ public machine plan_windows_capability_open(
     is_dot_path: bool8,
     options: @|cap|::OpenOptionsSpec
 ) -> WindowsOpenPlan {
-    match is_dot_path {
+    let outcome: WindowsOpenPlan = match is_dot_path {
         true ->
             WindowsOpenPlan {
                 status: WIN_OPEN_ERR_IS_DIRECTORY,
@@ -214,7 +227,8 @@ public machine plan_windows_capability_open(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Reparse Buffer Decoding (`read_link_contents`) ---
@@ -223,7 +237,8 @@ machine read_le_u16(
     buffer: @[u8],
     offset: u64
 ) -> u16
-    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64 {
+    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64
+{
     (buffer[offset] as u16) | ((buffer[offset + 1u64] as u16) << 8u16)
 }
 
@@ -231,7 +246,8 @@ machine read_le_u32(
     buffer: @[u8],
     offset: u64
 ) -> u32
-    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
+{
     let b0: u32 = buffer[offset] as u32;
     let b1: u32 = (buffer[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (buffer[offset + 2u64] as u32) << 16u32;
@@ -242,14 +258,15 @@ machine read_le_u32(
 machine has_nt_question_prefix(
     target_slice: @[u8]
 ) -> bool8 {
-    match target_slice.length < 8u64 {
+    let outcome: bool8 = match target_slice.length < 8u64 {
         true -> false,
         false ->
             read_le_u16(target_slice, 0u64) == 92u16 && read_le_u16(target_slice, 2u64) == 63u16 && read_le_u16(target_slice, 4u64) == 63u16 && read_le_u16(
                 target_slice,
                 6u64
             ) == 92u16
-    }
+    };
+    outcome
 }
 
 machine decode_reparse_target_with_header(
@@ -257,11 +274,13 @@ machine decode_reparse_target_with_header(
     path_bytes_offset: u64
 ) -> ReparseTargetSlice
     requires reparse_buffer.length >= 16u64
-    requires path_bytes_offset <= 20u64 {
+    requires path_bytes_offset <= 20u64
+{
     let substitute_offset: u64 = read_le_u16(reparse_buffer, 8u64) as u64;
     let substitute_length: u64 = read_le_u16(reparse_buffer, 10u64) as u64;
     let target_start: u64 = path_bytes_offset + substitute_offset;
-    match (substitute_offset & 1u64) != 0u64 || (substitute_length & 1u64) != 0u64 || target_start > reparse_buffer.length || substitute_length > reparse_buffer.length - target_start {
+    let outcome: ReparseTargetSlice = match (substitute_offset & 1u64) != 0u64 || (substitute_length & 1u64) != 0u64 || target_start > reparse_buffer.length
+            || substitute_length > reparse_buffer.length - target_start {
         true -> ReparseTargetSlice {
                 status: REPARSE_ERR_INVALID_BOUNDS,
                 start_byte_offset: 0u64,
@@ -286,13 +305,14 @@ machine decode_reparse_target_with_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_windows_reparse_target(
     reparse_buffer: @[u8]
 ) -> ReparseTargetSlice {
-    match reparse_buffer.length < 16u64 {
+    let outcome: ReparseTargetSlice = match reparse_buffer.length < 16u64 {
         true -> ReparseTargetSlice {
                 status: REPARSE_ERR_TRUNCATED,
                 start_byte_offset: 0u64,
@@ -324,5 +344,6 @@ public machine decode_windows_reparse_target(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -8,8 +8,9 @@ public trait RequiredInvocationTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine require_true(
 
 public machine test_ordered_calls_before_return()
     satisfies RequiredInvocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Machine 0 enters the target, 1 returns and 2 stops without entering.
     let summaries: [|req|::BeforeInvocation; 3] = [
         |req|::BeforeInvocation { enters: true, returns: false },
@@ -87,8 +89,9 @@ machine init_72_machine_chain(
     blocks.length
     requires 72u64 <= calls.length
     requires index <= 72u64
-    terminates by 72u64 - index {
-    transition index < 72u64 {
+    terminates by 72u64 - index
+{
+    match index < 72u64 {
         false -> {},
         true -> {
             match index < 71u64 {
@@ -126,12 +129,13 @@ machine init_72_machine_chain(
             };
             init_72_machine_chain(bodies, blocks, calls, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_required_invocation_across_72_machines()
     satisfies RequiredInvocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 72-machine forwarding chain: 0 -> 1 -> ... -> 71 (past the 64-machine bitmask limit).
     mutable bodies: [|req|::DirectBodySpan; 72];
     mutable blocks: [|req|::DirectBlockSpan; 75];
@@ -284,7 +288,8 @@ public machine test_required_invocation_across_72_machines()
 
 public machine test_required_invocation_revisits_all_shared_callers()
     satisfies RequiredInvocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Six callers each traverse the same six returning leaves in reverse
     // worklist order before reaching machine 12. Each newly returning leaf
     // wakes all six callers, even though the callers' own answers stay fixed.
@@ -346,7 +351,8 @@ public machine test_required_invocation_revisits_all_shared_callers()
         index: u64
     )
         requires index <= 6u64
-        terminates by 6u64 - index {
+        terminates by 6u64 - index
+    {
         match index < 6u64 {
             true -> {
                 bodies[index] = |req|::DirectBodySpan {
@@ -379,6 +385,6 @@ public machine test_required_invocation_revisits_all_shared_callers()
                 fill(bodies, blocks, calls, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

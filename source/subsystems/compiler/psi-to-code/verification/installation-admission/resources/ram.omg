@@ -73,16 +73,18 @@ machine has_dup_source_body_inner_iter(
     index: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition (index >= bodies.length) {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match (index >= bodies.length) {
         true -> false,
         false -> {
-            transition (bodies[index].machine_id == mask) {
+            match (bodies[index].machine_id == mask) {
                 true -> true,
                 false -> has_dup_source_body_inner_iter(bodies, mask, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_source_body_iter(
@@ -90,17 +92,19 @@ machine has_dup_source_body_iter(
     index: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition (index >= bodies.length) {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match (index >= bodies.length) {
         true -> false,
         false -> {
             let dup: bool8 = has_dup_source_body_inner_iter(bodies, bodies[index].machine_id, index + 1u64);
-            transition (dup) {
+            match (dup) {
                 true -> true,
                 false -> has_dup_source_body_iter(bodies, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine helper_matches_scope(
@@ -118,18 +122,20 @@ machine has_dup_helper_inner_iter(
     index: u64
 ) -> bool8
     requires index <= helpers.length
-    terminates by helpers.length - index {
-    transition (index >= helpers.length) {
+    terminates by helpers.length - index
+{
+    let outcome: bool8 = match (index >= helpers.length) {
         true -> false,
         false -> {
             let handle: CheckedHelperRecord = helpers[index];
             let same: bool8 = helper_matches_scope(handle, scope) && handle.machine_id == mask && handle.operation_id == operation;
-            transition (same) {
+            match (same) {
                 true -> true,
                 false -> has_dup_helper_inner_iter(helpers, scope, mask, operation, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_helper_iter(
@@ -138,23 +144,25 @@ machine has_dup_helper_iter(
     index: u64
 ) -> bool8
     requires index <= helpers.length
-    terminates by helpers.length - index {
-    transition (index >= helpers.length) {
+    terminates by helpers.length - index
+{
+    let outcome: bool8 = match (index >= helpers.length) {
         true -> false,
         false -> {
             let handle: CheckedHelperRecord = helpers[index];
-            transition (!helper_matches_scope(handle, scope)) {
+            match (!helper_matches_scope(handle, scope)) {
                 true -> has_dup_helper_iter(helpers, scope, index + 1u64),
                 false -> {
                     let dup: bool8 = has_dup_helper_inner_iter(helpers, scope, handle.machine_id, handle.operation_id, index + 1u64);
-                    transition (dup) {
+                    match (dup) {
                         true -> true,
                         false -> has_dup_helper_iter(helpers, scope, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_source_body_bsearch(
@@ -164,21 +172,22 @@ machine find_source_body_bsearch(
     span: u64
 ) -> u64
     requires low <= bodies.length && span <= bodies.length - low
-    terminates by span {
-    transition (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> 18446744073709551615u64,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition (half <= span_m1 && half < bodies.length - low) {
+            match (half <= span_m1 && half < bodies.length - low) {
                 false -> 18446744073709551615u64,
                 true -> {
                     let mid: u64 = low + half;
                     let mid_id: u32 = bodies[mid].machine_id;
-                    transition (mid_id == machine_id) {
+                    match (mid_id == machine_id) {
                         true -> mid,
                         false -> {
-                            transition (mid_id < machine_id) {
+                            match (mid_id < machine_id) {
                                 true -> find_source_body_bsearch(bodies, machine_id, mid + 1u64, span_m1 - half),
                                 false -> find_source_body_bsearch(bodies, machine_id, low, half)
                             }
@@ -187,7 +196,8 @@ machine find_source_body_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_source_body_iter(
@@ -196,16 +206,18 @@ machine find_source_body_iter(
     index: u64
 ) -> u64
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition (index >= bodies.length) {
+    terminates by bodies.length - index
+{
+    let outcome: u64 = match (index >= bodies.length) {
         true -> 18446744073709551615u64,
         false -> {
-            transition (bodies[index].machine_id == machine_id) {
+            match (bodies[index].machine_id == machine_id) {
                 true -> index,
                 false -> find_source_body_iter(bodies, machine_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_scoped_helper_iter(
@@ -216,18 +228,20 @@ machine find_scoped_helper_iter(
     index: u64
 ) -> u64
     requires index <= helpers.length
-    terminates by helpers.length - index {
-    transition (index >= helpers.length) {
+    terminates by helpers.length - index
+{
+    let outcome: u64 = match (index >= helpers.length) {
         true -> 18446744073709551615u64,
         false -> {
             let handle: CheckedHelperRecord = helpers[index];
             let matched: bool8 = helper_matches_scope(handle, scope) && handle.machine_id == machine_id && handle.operation_id == op_id;
-            transition (matched) {
+            match (matched) {
                 true -> index,
                 false -> find_scoped_helper_iter(helpers, scope, machine_id, op_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_machine_iter(
@@ -236,16 +250,18 @@ machine contains_machine_iter(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition (index >= machines.length) {
+    terminates by machines.length - index
+{
+    let outcome: bool8 = match (index >= machines.length) {
         true -> false,
         false -> {
-            transition (machines[index] == target) {
+            match (machines[index] == target) {
                 true -> true,
                 false -> contains_machine_iter(machines, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data MatchCallOutcome [copy] {
@@ -264,23 +280,25 @@ machine find_call_by_owner_iter(
     first_idx: u64
 ) -> MatchCallOutcome
     requires start <= calls.length && byte_length <= calls.length - start && offset <= byte_length
-    terminates by byte_length - offset {
-    transition (offset >= byte_length) {
+    terminates by byte_length - offset
+{
+    let outcome: MatchCallOutcome = match (offset >= byte_length) {
         true -> MatchCallOutcome { found_count: found_count, first_idx: first_idx },
         false -> {
             let count: PhysicalCallRecord = calls[start + offset];
             let matched: bool8 = count.owner_kind == owner_kind && count.owner_id == owner_id;
-            transition (!matched) {
+            match (!matched) {
                 true -> find_call_by_owner_iter(calls, start, byte_length, owner_kind, owner_id, offset + 1u64, found_count, first_idx),
                 false -> {
-                    transition (found_count == 0u64) {
+                    match (found_count == 0u64) {
                         true -> find_call_by_owner_iter(calls, start, byte_length, owner_kind, owner_id, offset + 1u64, 1u64, start + offset),
                         false -> MatchCallOutcome { found_count: 2u64, first_idx: first_idx }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_obligations_iter(
@@ -301,21 +319,22 @@ machine check_obligations_iter(
         && ob_off <= ob_len
         && c_start <= calls.length
         && c_len <= calls.length - c_start
-    terminates by ob_len - ob_off {
-    transition (ob_off >= ob_len) {
+    terminates by ob_len - ob_off
+{
+    let outcome: u32 = match (ob_off >= ob_len) {
         true -> RAM_OK,
         false -> {
             let ob: RamObligationRecord = obligations[ob_start + ob_off];
-            transition (ob.source_kind == RAM_SOURCE_PLACED_BACKING) {
+            match (ob.source_kind == RAM_SOURCE_PLACED_BACKING) {
                 true -> RAM_ERR_PLACED_BACKING,
                 false -> {
-                    transition (ob.source_kind == RAM_SOURCE_BOUNDARY) {
+                    match (ob.source_kind == RAM_SOURCE_BOUNDARY) {
                         true -> {
                             let h_idx: u64 = find_scoped_helper_iter(helpers, scope, machine_id, ob.source_id, 0u64);
-                            transition (h_idx < helpers.length) {
+                            match (h_idx < helpers.length) {
                                 true -> {
                                     let hk: u8 = helpers[h_idx].helper_kind;
-                                    transition (hk >= HELPER_KIND_INSTALL) {
+                                    match (hk >= HELPER_KIND_INSTALL) {
                                         true -> RAM_ERR_NESTED_INSTALL,
                                         false ->
                                             check_obligations_iter(
@@ -344,15 +363,15 @@ machine check_obligations_iter(
                                         0u64,
                                         0u64
                                     );
-                                    transition (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
+                                    match (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
                                         true -> RAM_ERR_NO_UNIQUE_CONCRETE_CALL,
                                         false -> {
                                             let call_rec: PhysicalCallRecord = calls[mc.first_idx];
-                                            transition (!call_rec.targets_machine) {
+                                            match (!call_rec.targets_machine) {
                                                 true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                 false -> {
                                                     let in_closure: bool8 = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
-                                                    transition (!in_closure) {
+                                                    match (!in_closure) {
                                                         true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                         false ->
                                                             check_obligations_iter(
@@ -377,7 +396,7 @@ machine check_obligations_iter(
                             }
                         },
                         false -> {
-                            transition (ob.source_kind != RAM_SOURCE_EXTERNAL_COMPLETION) {
+                            match (ob.source_kind != RAM_SOURCE_EXTERNAL_COMPLETION) {
                                 true -> RAM_ERR_PLACED_BACKING,
                                 false -> {
                                     let mc: MatchCallOutcome = find_call_by_owner_iter(
@@ -390,15 +409,15 @@ machine check_obligations_iter(
                                         0u64,
                                         0u64
                                     );
-                                    transition (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
+                                    match (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
                                         true -> RAM_ERR_NO_UNIQUE_CONCRETE_CALL,
                                         false -> {
                                             let call_rec: PhysicalCallRecord = calls[mc.first_idx];
-                                            transition (!call_rec.targets_machine) {
+                                            match (!call_rec.targets_machine) {
                                                 true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                 false -> {
                                                     let in_closure: bool8 = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
-                                                    transition (!in_closure) {
+                                                    match (!in_closure) {
                                                         true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                         false ->
                                                             check_obligations_iter(
@@ -426,7 +445,8 @@ machine check_obligations_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_selected_functions_iter(
@@ -441,8 +461,9 @@ machine check_selected_functions_iter(
     index: u64
 ) -> u32
     requires index <= selected_fns.length
-    terminates by selected_fns.length - index {
-    transition (index >= selected_fns.length) {
+    terminates by selected_fns.length - index
+{
+    let outcome: u32 = match (index >= selected_fns.length) {
         true -> RAM_OK,
         false -> {
             let sf: SelectedFunctionCallsRecord = selected_fns[index];
@@ -450,7 +471,7 @@ machine check_selected_functions_iter(
                 true -> find_source_body_bsearch(source_bodies, sf.machine_id, 0u64, source_bodies.length),
                 false -> find_source_body_iter(source_bodies, sf.machine_id, 0u64)
             };
-            transition (b_idx >= source_bodies.length) {
+            match (b_idx >= source_bodies.length) {
                 true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                 false -> {
                     let body: SourceFunctionRamRecord = source_bodies[b_idx];
@@ -458,13 +479,13 @@ machine check_selected_functions_iter(
                     let ob_len: u64 = body.obligations_len;
                     let c_start: u64 = sf.calls_start;
                     let c_len: u64 = sf.calls_len;
-                    transition (ob_start > obligations.length || c_start > calls.length) {
+                    match (ob_start > obligations.length || c_start > calls.length) {
                         true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                         false -> {
-                            transition (ob_len > obligations.length - ob_start || c_len > calls.length - c_start) {
+                            match (ob_len > obligations.length - ob_start || c_len > calls.length - c_start) {
                                 true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                                 false -> {
-                                    transition (ob_len == 0u64) {
+                                    match (ob_len == 0u64) {
                                         true ->
                                             check_selected_functions_iter(
                                                 scope,
@@ -491,7 +512,7 @@ machine check_selected_functions_iter(
                                                 c_len,
                                                 machines
                                             );
-                                            transition (st != RAM_OK) {
+                                            match (st != RAM_OK) {
                                                 true -> st,
                                                 false ->
                                                     check_selected_functions_iter(
@@ -515,7 +536,8 @@ machine check_selected_functions_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_source_bodies_strictly_ascending(
@@ -523,16 +545,18 @@ machine is_source_bodies_strictly_ascending(
     body_index: u64
 ) -> bool8
     requires bodies.length >= 1u64 && body_index >= 1u64 && body_index <= bodies.length
-    terminates by bodies.length - body_index {
-    transition (body_index < bodies.length) {
+    terminates by bodies.length - body_index
+{
+    let outcome: bool8 = match (body_index < bodies.length) {
         true -> {
-            transition (bodies[body_index - 1u64].machine_id < bodies[body_index].machine_id) {
+            match (bodies[body_index - 1u64].machine_id < bodies[body_index].machine_id) {
                 true -> is_source_bodies_strictly_ascending(bodies, body_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine is_scoped_helpers_strictly_ascending(
@@ -544,15 +568,16 @@ machine is_scoped_helpers_strictly_ascending(
     prev_op: u32
 ) -> bool8
     requires helper_index <= helpers.length
-    terminates by helpers.length - helper_index {
-    transition (helper_index < helpers.length) {
+    terminates by helpers.length - helper_index
+{
+    let outcome: bool8 = match (helper_index < helpers.length) {
         true -> {
             let helper: CheckedHelperRecord = helpers[helper_index];
-            transition (!helper_matches_scope(helper, scope)) {
+            match (!helper_matches_scope(helper, scope)) {
                 true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, has_prev, prev_machine, prev_op),
                 false -> {
                     let strictly_greater: bool8 = !has_prev || prev_machine < helper.machine_id || (prev_machine == helper.machine_id && prev_op < helper.operation_id);
-                    transition (strictly_greater) {
+                    match (strictly_greater) {
                         true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, true, helper.machine_id, helper.operation_id),
                         false -> false
                     }
@@ -560,7 +585,8 @@ machine is_scoped_helpers_strictly_ascending(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_installed_ram(
@@ -572,7 +598,7 @@ public machine validate_installed_ram(
     calls: @[PhysicalCallRecord],
     machines: @[u32]
 ) -> u32 {
-    transition (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
+    let outcome: u32 = match (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
         true -> RAM_ERR_ENTRY_MISMATCH,
         false -> {
             let bodies_sorted: bool8 = match (source_bodies.length <= 1u64) {
@@ -583,7 +609,7 @@ public machine validate_installed_ram(
                 true -> false,
                 false -> has_dup_source_body_iter(source_bodies, 0u64)
             };
-            transition (dup_b) {
+            match (dup_b) {
                 true -> RAM_ERR_DUPLICATE_BODY,
                 false -> {
                     let dup_h: bool8 = match (helpers.length <= 1u64) {
@@ -594,12 +620,13 @@ public machine validate_installed_ram(
                                 false -> has_dup_helper_iter(helpers, scope, 0u64)
                             }
                     };
-                    transition (dup_h) {
+                    match (dup_h) {
                         true -> RAM_ERR_DUPLICATE_HELPER,
                         false -> check_selected_functions_iter(scope, source_bodies, bodies_sorted, obligations, helpers, selected_fns, calls, machines, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

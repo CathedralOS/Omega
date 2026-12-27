@@ -127,7 +127,8 @@ public machine membership(
     )
         requires gene < 10
         terminates? {
-        transition |sets|::member(mask, gene) {
+        let selected_branch: bool8 = |sets|::member(mask, gene);
+        transition selected_branch {
             true -> emit(mask, gene),
             false -> step(mask, gene + 1)
         }

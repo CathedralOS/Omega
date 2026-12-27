@@ -14,15 +14,17 @@ public trait EntryHostedTests {
 public data EntryHostedTestFn = machine() crashes? Trap;
 
 public machine run_entry_hosted_test<const Test: EntryHostedTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -32,7 +34,8 @@ machine assert_true(
 
 public machine test_hosted_loader_and_linux_arguments_all_targets()
     satisfies EntryHostedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|he|::reg_bit(63u64) == 9223372036854775808u64);
     assert_true(|he|::reg_bit(64u64) == 0u64);
     let empty_storage: [|he|::ReceiverStorageSpec; 0] = [];
@@ -175,7 +178,8 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
 
 public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     satisfies EntryHostedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let two_slots: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
             extent: |physical|::PrivateRamExtent {
@@ -321,7 +325,8 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
 
 public machine test_runtime_order_permutations_and_rejections()
     satisfies EntryHostedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: [|he|::ReceiverStorageSpec; 3] = [
         |he|::ReceiverStorageSpec {
             extent: |physical|::PrivateRamExtent {
@@ -431,7 +436,8 @@ public machine test_runtime_order_permutations_and_rejections()
 
 public machine test_windows_internet_exports_and_effects()
     satisfies EntryHostedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable make_steps: [|wi|::AuxStepRow; 32];
     let make_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_make_address(@mutable make_steps[..]);
     assert_true(make_res.status == |wi|::WI_STATUS_OK);
@@ -460,7 +466,8 @@ public machine test_windows_internet_exports_and_effects()
 
 public machine test_hosted_profiles_and_auxiliary_export()
     satisfies EntryHostedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|he|::supports_unit_entry(|tp|::PROFILE_LINUX_X64));
     assert_true(|he|::supports_unit_entry(|tp|::PROFILE_WINDOWS_ARM64));
     assert_true(!|he|::supports_unit_entry(|tp|::PROFILE_WASM32_WASI));

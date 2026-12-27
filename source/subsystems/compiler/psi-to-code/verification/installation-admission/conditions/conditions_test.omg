@@ -33,7 +33,8 @@ public trait InstallationConditionsTests {
 public data ConditionsTestFn = machine(bufs: @mutable ConditionsTestBufs) crashes? Trap;
 
 public machine with_conditions_bufs<const Test: ConditionsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ConditionsTestBufs;
     Test(@mutable bufs);
 }
@@ -41,7 +42,8 @@ public machine with_conditions_bufs<const Test: ConditionsTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -51,7 +53,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -64,7 +67,7 @@ machine bytes_eq_range(
     b_start: u64,
     b_end: u64
 ) -> bool8 {
-    match a_start <= a_end && a_end <= left_slice.length && b_start <= b_end && b_end <= bytes.length {
+    transition a_start <= a_end && a_end <= left_slice.length && b_start <= b_end && b_end <= bytes.length {
         true -> |tp|::bytes_eq(@left_slice[a_start..a_end], @bytes[b_start..b_end]),
         _ -> false
     }
@@ -82,15 +85,17 @@ machine all_bytes_equal(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match buffer[index] == value {
                     true -> walk(buffer, value, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -99,7 +104,8 @@ machine write_fill32(
     position: u64,
     value: u8
 ) -> u64
-    requires position <= out.length && out.length - position >= 32u64 {
+    requires position <= out.length && out.length - position >= 32u64
+{
     walk(@mutable out[position..(position + 32u64)], value, 0u64);
     position + 32u64
 
@@ -109,14 +115,15 @@ machine write_fill32(
         index: u64
     )
         requires destination.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 destination[index] = value;
                 walk(destination, value, index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 
     machine done() {
@@ -130,7 +137,8 @@ machine build_review_bytes(
     profile_tag: u16,
     out: @mutable [u8]
 ) -> u64
-    requires out.length >= 256u64 {
+    requires out.length >= 256u64
+{
     let first_value: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST2");
     let c1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
     let second_value: |cb|::WriteResult = |cb|::write_bytes(out, first_value.next_pos, @c1[..]);
@@ -172,8 +180,9 @@ machine decode_raw_in(
     length: u64,
     host: |tp|::NativeTarget
 ) -> |rev|::DecodeAssumptionsResult
-    crashes? Trap {
-    match length <= 512u64 {
+    crashes? Trap
+{
+    transition length <= 512u64 {
         true -> |rev|::decode_installation_assumptions(@bufs.raw_in[0u64..length], host, @mutable bufs.reader, @mutable bufs.rows[..]),
         _ -> {
             crash Trap;
@@ -187,10 +196,11 @@ machine verify_case_roundtrip(
     tag: u16,
     expected_profile: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
     let length: u64 = build_review_bytes(condition, tag, @mutable bufs.raw_in[..]);
-    match length > 16u64 && length <= 512u64 {
+    transition length > 16u64 && length <= 512u64 {
         true -> run_checked(bufs, condition, expected_profile, host, length),
         _ -> {
             crash Trap;
@@ -205,7 +215,8 @@ machine verify_case_roundtrip(
         length: u64
     )
         requires length > 16u64 && length <= 512u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let dec: |rev|::DecodeAssumptionsResult = |rev|::decode_installation_assumptions(
             @bufs.raw_in[0u64..length],
             host,
@@ -259,7 +270,8 @@ public machine test_review_rows_reencode_exactly_and_embed_without_header(
     bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_case_roundtrip(bufs, 0u8, 5u16, |tp|::PROFILE_UEFI_X64);
     verify_case_roundtrip(bufs, 1u8, 2u16, |tp|::PROFILE_LINUX_X64);
 }
@@ -268,7 +280,8 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
     bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
 
     let old_len: u64 = build_review_bytes(0u8, 5u16, @mutable bufs.raw_in[..]);
@@ -397,7 +410,8 @@ public machine test_review_profile_table_covers_every_target_profile(
     bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_all_profiles(0u64);
     verify_case_roundtrip(bufs, 0u8, 10u16, |tp|::PROFILE_WINDOWS_ARM64);
     verify_case_roundtrip(bufs, 0u8, 11u16, |tp|::PROFILE_WASM32_WASI);
@@ -408,8 +422,9 @@ public machine test_review_profile_table_covers_every_target_profile(
     )
         requires index <= 15u64
         crashes? Trap
-        terminates by 15u64 - index {
-        transition index < 15u64 {
+        terminates by 15u64 - index
+    {
+        match index < 15u64 {
             true -> {
                 let position: u8 = |tp|::PROFILE_ALL_ORDER[index];
                 let tag: u16 = |rev|::profile_to_review_tag(position);
@@ -418,7 +433,7 @@ public machine test_review_profile_table_covers_every_target_profile(
                 check_all_profiles(index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 
     machine done() {
@@ -429,7 +444,8 @@ public machine test_description_and_interrupt_stack_validation(
     bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero: [u8; 32] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
@@ -481,7 +497,8 @@ public machine test_wired_all_installation_conditions_entrypoints(
     _bufs: @mutable ConditionsTestBufs
 )
     satisfies InstallationConditionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |env|::InstallationEnvironmentAssumption;
     row.condition_tag = |env|::CONDITION_BOOTSTRAP;
     require_true(|entry|::installation_conditions_is_bootstrap(@row));

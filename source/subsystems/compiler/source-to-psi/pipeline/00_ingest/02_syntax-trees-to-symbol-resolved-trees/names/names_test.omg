@@ -19,7 +19,8 @@ public trait Stage02NamesTests {
 public data Stage02NamesTestFn = machine(bufs: @mutable Stage02NamesBufs) crashes? Trap;
 
 public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Stage02NamesBufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_stage02_names_bufs<const Test: Stage02NamesTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -37,7 +39,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes Trap {
+        crashes Trap
+    {
         crash Trap;
     }
 }
@@ -46,7 +49,8 @@ public machine test_domain_projections_single_and_conflicting_publishers(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let d1: |dp|::SymKey = |dp|::SymKey { arena_index: 10u32, generation: 1u32 };
     let d2: |dp|::SymKey = |dp|::SymKey { arena_index: 20u32, generation: 1u32 };
     let d3: |dp|::SymKey = |dp|::SymKey { arena_index: 30u32, generation: 1u32 };
@@ -82,7 +86,8 @@ public machine test_template_subjects_tail_insert_and_last_wins(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool: "Alpha" (0..5), "Gamma" (5..10), "Beta" (10..14), "Alpha" (14..19)
     let pool: [u8; 19] = "AlphaGammaBetaAlpha";
     let q_alpha: [u8; 5] = "Alpha";
@@ -115,7 +120,8 @@ public machine test_symbol_table_extension_and_machine_child_planning(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c_unnamed: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, false, false);
     let c_named: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_CONFORMANCE, true, false);
     let m_nested: u8 = |ste|::classify_root_extension_entry(|ste|::ROOT_KIND_MACHINE, false, true);
@@ -137,7 +143,8 @@ public machine test_pending_callable_handles_assembly_and_openings(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_flags: [bool8; 5] = [true, false, true, false, false];
     mutable pending: [u64; 5];
     let count: u64 = |ste|::collect_pending_runtime_callable_handles(@valid_flags[..], 1u64, @mutable pending[..]);
@@ -163,7 +170,8 @@ public machine test_program_symbol_assignment_borrowed_schedule(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(4u64, 4u64);
     let with_openings: |ste|::AssignmentPhaseSchedule = |ste|::plan_program_symbol_assignment(7u64, 4u64);
 
@@ -178,7 +186,8 @@ public machine test_assignment_phase_symbol_custody(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c0: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_TOP_LEVEL);
     let c1: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_PACKAGE_OPENINGS);
     let c2: u8 = |ste|::classify_assignment_phase_custody(|ste|::ASSIGN_PHASE_CALLABLE_SCOPES);
@@ -199,7 +208,8 @@ public machine test_wired_stage02_names_subpackages(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _bufs_used: u64 = bufs.subjects.length;
 
     // 1. blocks_and_spelled_integers
@@ -248,7 +258,8 @@ public machine test_wired_names_direct_and_child_entrypoints(
     bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inv_key: |dp|::SymKey = |dp|::sym_key_invalid();
     require_true(!|ne|::names_sym_key_is_valid(inv_key));
     let ext_a: u8 = |ne|::names_classify_root_extension_entry(0u8, false, false);
@@ -264,8 +275,9 @@ machine fill_domain_edges_200_loop(
     index: u64
 )
     requires edges.length == 200u64 && index <= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    match index < 200u64 {
         false -> {},
         true -> {
             // 100 distinct domains in reverse pairs (99..0); domain 50 has two distinct publishers (conflict test),
@@ -286,14 +298,15 @@ machine fill_domain_edges_200_loop(
             };
             fill_domain_edges_200_loop(edges, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_domain_projections_unbounded_200_stable_mergesort(
     _bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 200 edges (> legacy DP_MAX_ROWS = 128) sorted stably via O(N log N) bottom-up mergesort.
     mutable edges: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
     mutable scratch: [|dp|::DomainProjectionEdge; 200] = zero_value::<[|dp|::DomainProjectionEdge; 200]>();
@@ -329,8 +342,9 @@ machine fill_ts_name_pool_200(
     index: u64
 )
     requires pool.length == 1000u64 && index <= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    match index < 200u64 {
         true -> {
             let base: u64 = index * 5u64;
             let hundreds: u8 = (index / 100u64) as u8;
@@ -344,7 +358,7 @@ machine fill_ts_name_pool_200(
             fill_ts_name_pool_200(pool, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_ts_batch_240(
@@ -352,8 +366,9 @@ machine fill_ts_batch_240(
     index: u64
 )
     requires rows.length == 240u64 && index <= 240u64
-    terminates by 240u64 - index {
-    transition index < 240u64 {
+    terminates by 240u64 - index
+{
+    match index < 240u64 {
         true -> {
             match index < 200u64 {
                 true -> {
@@ -381,7 +396,7 @@ machine fill_ts_batch_240(
             fill_ts_batch_240(rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_ts_200_lookups(
@@ -391,8 +406,9 @@ machine verify_ts_200_lookups(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && pool.length == 1000u64 && index <= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    let outcome: bool8 = match index < 200u64 {
         false -> true,
         true -> {
             let base: u64 = index * 5u64;
@@ -410,7 +426,8 @@ machine verify_ts_200_lookups(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_ts_140_reverse(
@@ -422,8 +439,9 @@ machine insert_ts_140_reverse(
     requires byte_length <= rows.length && remaining <= 140u64
     ensures result <= rows.length
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match remaining == 0u64 {
         true -> byte_length,
         false -> {
             let name_idx: u64 = remaining - 1u64;
@@ -438,14 +456,16 @@ machine insert_ts_140_reverse(
             require_true(outcome.ok);
             insert_ts_140_reverse(rows, outcome.new_len, pool, name_idx)
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine test_template_subjects_unbounded_200_slices_and_mergesort(
     _bufs: @mutable Stage02NamesBufs
 )
     satisfies Stage02NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1000] = zero_value::<[u8; 1000]>();
     fill_ts_name_pool_200(@mutable pool[..], 0u64);
 

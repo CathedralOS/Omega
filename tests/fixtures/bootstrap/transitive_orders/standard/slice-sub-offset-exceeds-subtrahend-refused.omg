@@ -1,10 +1,11 @@
 machine bad(s: @[u8]) -> bool8 {
-    transition s.length >= 6u64 {
+    let outcome: bool8 = match s.length >= 6u64 {
         false -> false,
         true -> {
             let start: u64 = s.length - 6u64;
             s[start + 7u64] == 0u8
         }
-    }
+    };
+    outcome
 }
-machine main() -> u8 { let b: [u8; 6] = [0u8,0u8,0u8,0u8,0u8,0u8]; match bad(@b[..]) { true -> 42, _ -> 1 } }
+machine main() -> u8 { let b: [u8; 6] = [0u8,0u8,0u8,0u8,0u8,0u8]; let outcome: u8 = match bad(@b[..]) { true -> 42, _ -> 1 }; outcome }

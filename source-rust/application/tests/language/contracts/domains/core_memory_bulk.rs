@@ -99,11 +99,17 @@ machine sum_pair_loop(
     terminates by slice.length - index {
     transition index == slice.length {
         true -> acc,
-        false -> {
+        false -> sum_pair_loop_advance(slice, index, acc)
+    }
+
+    machine sum_pair_loop_advance(slice: @[Pair], index: u64, acc: u64) -> u64
+    requires index <= slice.length
+    reaches none
+    terminates by slice.length - index
+        requires index != slice.length {
             let next: u64 = acc +% slice[index].left +% slice[index].right;
             sum_pair_loop(slice, index + 1u64, next)
         }
-    }
 }
 
 machine update_second_pair<base: address, count: u64>(
@@ -708,7 +714,7 @@ machine main() crashes? Trap {
         @mutable storage,
         Empty {}
     );
-    match total == 536u64 {
+    transition total == 536u64 {
         true -> {},
         false -> { crash Trap; },
     }

@@ -76,12 +76,13 @@ public machine settled(
     session_bufs: @|installed|::SessionBuffers,
     queries: u64
 ) -> bool8 {
-    match queries == 0 {
+    let outcome: bool8 = match queries == 0 {
         true -> closed(session),
         false ->
             queries == session.call_count && queries <= |installed|::calls_slice(session_bufs).length && without_effects(session) && session.query_variant == |project|::PRODUCT_VARIANT_PACKAGE
                 && session.query_length != 0 && session.query_length <= session.query_name.length
-    }
+    };
+    outcome
 }
 
 // Multiple field queries can select one page. Conversely, one query
@@ -152,8 +153,9 @@ public machine retain(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> Result
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Result = match {
         marker.status != |handles|::HANDLE_OK || marker.opaque_identity == 0 || marker.structural_type == 0 -> Result::Invalid,
         profile == |profiles|::PROFILE_NONE || entry in |entered|::Evidence::Refused || seed in |consumed|::Seed::Invalid -> Result::Invalid,
         !separate(roots) || !settled(session, session_bufs, queries) || seed in |consumed|::Seed::Pending -> Result::Pending,
@@ -164,7 +166,7 @@ public machine retain(
             manifest.free_main_machine_count = roots.free_main_machine_count;
             manifest.declares_build_plan = roots.declares_build_plan;
             manifest.authored_entry = roots.authored_entry;
-            transition |returned|::apply(result, text, manifest, manifest_buffers) {
+            match |returned|::apply(result, text, manifest, manifest_buffers) {
                 false -> Result::Invalid,
                 true -> {
                     |planner|::plan_build_manifest(
@@ -177,7 +179,7 @@ public machine retain(
                         plan_buffers
                     );
                     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
-                    transition {
+                    match {
                         plan.status != |planner|::PLAN_OK || plan.selected_target_profile != profile -> Result::Invalid,
                         plan.product_kind != |planner|::PRODUCT_KIND_PACKAGE || plan.product_name.length == 0 -> Result::Invalid,
                         session.query_length > session.query_name.length || plan.normalized_pool_len > plan_text.length -> Result::Invalid,
@@ -190,7 +192,8 @@ public machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Seal before the child session can be reused. The marker addresses the
@@ -222,13 +225,13 @@ machine bind(
     queries: u64,
     product_files: u64
 ) -> Result {
-    transition member {
+    let outcome: Result = match member {
         |children|::Member::Installed { directory, package_key, content } -> {
-            transition entry {
+            match entry {
                 |entered|::Evidence::Entered { row } -> {
-                    transition seed {
+                    match seed {
                         |consumed|::Seed::Captured { key, digest, count } -> {
-                            transition counts(queries, product_files, count) && same(key, package_key) && closure(package_key) {
+                            match counts(queries, product_files, count) && same(key, package_key) && closure(package_key) {
                                 true ->
                                     Result::Retained {
                                         record: Record {
@@ -256,7 +259,8 @@ machine bind(
             }
         },
         _ -> Result::Invalid
-    }
+    };
+    outcome
 }
 
 machine same(
@@ -277,7 +281,7 @@ public machine current(
     seed: |consumed|::Seed
 ) -> bool8 {
     let markers: @[|handles|::MintedMarker] = |children|::markers_slice(batch);
-    transition {
+    let outcome: bool8 = match {
         record.slot != slot || slot >= markers.length || record.profile != profile || !valid_custody(record) -> false,
         markers[slot].status != |handles|::HANDLE_OK || markers[slot].opaque_identity != record.marker.opaque_identity || markers[slot].structural_type != record.marker.structural_type ->
             false,
@@ -300,5 +304,6 @@ public machine current(
             };
             source && selected && captured
         }
-    }
+    };
+    outcome
 }

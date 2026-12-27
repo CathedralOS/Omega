@@ -10,7 +10,8 @@ public trait ReviewFingerprintsAndRenderingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -79,7 +80,8 @@ machine tok4(
 
 public machine test_package_context_single_compute_and_row_prefix_reuse()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     let first_value: |fp|::AcceptanceRowInput = empty_row();
@@ -192,7 +194,8 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
 
 public machine test_source_replacement_distinguishes_root_and_dependency()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
         kind: |fp|::SITE_ROOT,
         requester_id: 0u64,
@@ -221,7 +224,8 @@ public machine test_source_replacement_distinguishes_root_and_dependency()
 
 public machine test_git_lineage_labels_and_streaming_hex_rendering()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let git_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
         kind: |rend|::LINEAGE_GIT,
         transport: |rend|::TRANSPORT_SSH,
@@ -307,7 +311,8 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
 
 public machine test_fingerprints_and_rendering_fail_closed()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. hash_row_set_slice and package_context_slice fail closed when row count > slice length (no silent clamping).
     let first_value: |fp|::AcceptanceRowInput = empty_row();
     let rows4: [|fp|::AcceptanceRowInput; 4] = [first_value, first_value, first_value, first_value];
@@ -480,7 +485,8 @@ public machine test_fingerprints_and_rendering_fail_closed()
 
 public machine test_wired_review_fingerprints_and_rendering_entrypoints()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c1: u64 = |ep|::review_fingerprints_derive_commitment(1u64, 42u64);
     let c2: u64 = |ep|::review_fingerprints_derive_commitment(2u64, 42u64);
     assert_true(c1 == |ep|::review_fingerprints_derive_commitment(1u64, 42u64));
@@ -498,8 +504,9 @@ machine populate_acceptance_rows(
     row_count: u64
 )
     requires row_count <= rows.length && row_cursor <= row_count && row_count <= 1024u64
-    terminates by row_count - row_cursor {
-    transition (row_cursor < row_count) {
+    terminates by row_count - row_cursor
+{
+    match (row_cursor < row_count) {
         false -> {},
         true -> {
             rows[row_cursor] = |fp|::AcceptanceRowInput {
@@ -514,7 +521,7 @@ machine populate_acceptance_rows(
             };
             populate_acceptance_rows(rows, row_cursor + 1u64, row_count)
         }
-    }
+    };
 }
 
 machine populate_row_deltas_and_dirty_fps(
@@ -524,8 +531,9 @@ machine populate_row_deltas_and_dirty_fps(
     row_count: u64
 )
     requires row_count <= deltas.length && row_count <= dirty_fps.length && row_cursor <= row_count && row_count <= 1024u64
-    terminates by row_count - row_cursor {
-    transition (row_cursor < row_count) {
+    terminates by row_count - row_cursor
+{
+    match (row_cursor < row_count) {
         false -> {},
         true -> {
             let base_row: |fp|::AcceptanceRowInput = |fp|::AcceptanceRowInput {
@@ -562,12 +570,13 @@ machine populate_row_deltas_and_dirty_fps(
             dirty_fps[row_cursor] = 777777u64;
             populate_row_deltas_and_dirty_fps(deltas, dirty_fps, row_cursor + 1u64, row_count)
         }
-    }
+    };
 }
 
 public machine test_unbounded_package_context_and_finish_package_with_scratch()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. package_context_slice handles 12 rows (exceeding legacy 4-row fixed cap) deterministically.
     mutable base_rows: [|fp|::AcceptanceRowInput; 12];
     mutable cand_rows: [|fp|::AcceptanceRowInput; 12];
@@ -679,15 +688,17 @@ machine render_buf_bytes_eq(
     index: u64
 ) -> bool8
     requires index <= expected.length && expected.length <= 160u64
-    terminates by expected.length - index {
-    transition (index < expected.length) {
+    terminates by expected.length - index
+{
+    let outcome: bool8 = match (index < expected.length) {
         false -> true,
         true ->
             match buffer.bytes[index] == expected[index] {
                 true -> render_buf_bytes_eq(buffer, expected, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine fill_render_buf_tail_sentinel(
@@ -696,14 +707,15 @@ machine fill_render_buf_tail_sentinel(
     sentinel: u8
 )
     requires index <= 160u64
-    terminates by 160u64 - index {
-    transition (index < 160u64) {
+    terminates by 160u64 - index
+{
+    match (index < 160u64) {
         false -> {},
         true -> {
             buffer.bytes[index] = sentinel;
             fill_render_buf_tail_sentinel(buffer, index + 1u64, sentinel)
         }
-    }
+    };
 }
 
 machine render_buf_tail_is_sentinel(
@@ -712,20 +724,23 @@ machine render_buf_tail_is_sentinel(
     sentinel: u8
 ) -> bool8
     requires index <= 160u64
-    terminates by 160u64 - index {
-    transition (index < 160u64) {
+    terminates by 160u64 - index
+{
+    let outcome: bool8 = match (index < 160u64) {
         false -> true,
         true ->
             match buffer.bytes[index] == sentinel {
                 true -> render_buf_tail_is_sentinel(buffer, index + 1u64, sentinel),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine test_rendering_debug_escaping_atomic_overflow_and_sticky_hash_invalid()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. push_quoted_token escapes `"`, `\`, `\0`, `\n`, 0x07 (`\u{7}`), 0x1b (`\u{1b}`), 0x7f (`\u{7f}`) like Rust `{:?}`.
     let hostile: |rend|::ShortToken = |rend|::ShortToken {
         bytes: [34u8, 92u8, 0u8, 10u8, 7u8, 27u8, 127u8, 39u8],

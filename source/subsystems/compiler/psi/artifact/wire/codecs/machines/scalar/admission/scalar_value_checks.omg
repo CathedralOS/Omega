@@ -20,7 +20,7 @@ public machine parameter_type(
     id: u64
 ) -> |scalar|::ScalarType {
     let slot: u64 = |scalar|::parameter_position(values, count, id);
-    match slot < values.length {
+    transition slot < values.length {
         true -> values[slot].scalar_type,
         false -> |scalar|::unknown_type()
     }
@@ -33,7 +33,8 @@ machine value_type(
     op_count: u64,
     id: u64
 ) -> |scalar|::ScalarType
-    terminates by op_count {
+    terminates by op_count
+{
     transition {
         id == 0 -> |scalar|::unknown_type(),
         op_count == 0 -> parameter_type(params, count, id),
@@ -48,7 +49,8 @@ machine known_op(
     op_count: u64,
     id: u64
 ) -> bool8
-    terminates by op_count {
+    terminates by op_count
+{
     transition {
         op_count == 0 || op_count > ops.length -> false,
         ops[op_count - 1].id == id -> true,
@@ -87,12 +89,13 @@ public machine visible_type(
         id: u64,
         remaining: u64
     ) -> |scalar|::ScalarType
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |scalar|::ScalarType = match {
             slot >= block_rows.length || remaining == 0 -> |scalar|::unknown_type(),
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[slot];
-                transition {
+                match {
                     row.first_param > block_params.length || row.param_count > block_params.length - row.first_param -> |scalar|::unknown_type(),
                     row.first_op > at || at > ops.length || at - row.first_op > row.op_count -> |scalar|::unknown_type(),
                     _ -> {
@@ -104,13 +107,13 @@ public machine visible_type(
                             id
                         );
                         let parent: u64 = row.parent;
-                        transition {
+                        match {
                             found.tag != 0 || parent >= block_rows.length -> found,
                             _ -> {
                                 let ancestor: |scalar|::ScalarBlock = block_rows[parent];
                                 let start: u64 = ancestor.first_op;
                                 let size: u64 = ancestor.op_count;
-                                transition start <= ops.length && size <= ops.length - start {
+                                match start <= ops.length && size <= ops.length - start {
                                     true -> lookup(block_rows, block_params, parent, ops, start + size, id, remaining - 1),
                                     _ -> |scalar|::unknown_type()
                                 }
@@ -119,7 +122,8 @@ public machine visible_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -134,20 +138,22 @@ machine valid_arms(
     first: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         first >= table.cases.count || first >= table.cases.arms.length -> false,
         _ -> {
             let arm: |cases|::Arm = table.cases.arms[first];
             let slot: u64 = |scalar|::block_index(block_rows, body, arm.target, body.block_count);
-            transition {
+            match {
                 slot >= block_rows.length || block_rows[slot].has_transfer_parameters || block_rows[slot].param_count != arm.count -> false,
                 !bind(table, block_params, @body.layout, source, arm.first, block_rows[slot].first_param, arm.count) -> false,
                 _ -> valid_arms(table, block_rows, block_params, body, source, first + 1, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 
     machine bind(
         table: @|scalar|::ScalarBlocks,
@@ -158,14 +164,16 @@ machine valid_arms(
         param: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= block_params.length -> false,
             !|scalar|::same_qualified_type(|field_layout|::local_field_type(layout, source, table.cases.fields[field]), block_params[param].scalar_type) ->
                 false,
             _ -> bind(table, block_params, layout, source, field + 1, param + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -187,7 +195,7 @@ machine check_transfer(
     records: |inputs|::Span
 ) -> bool8 {
     let index: u64 = |scalar|::block_index(block_rows, body, successor.target, body.block_count);
-    transition {
+    let outcome: bool8 = match {
         index >= block_rows.length || index < body.first_block || index - body.first_block >= transfers.length || successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start ->
             false,
         _ -> {
@@ -226,7 +234,8 @@ machine check_transfer(
                 0
             )
         }
-    }
+    };
+    outcome
 }
 
 machine indices(
@@ -243,8 +252,9 @@ machine indices(
     slot: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot >= rows.length -> false,
         _ -> {
@@ -266,12 +276,13 @@ machine indices(
                         )
                 }
             );
-            transition valid {
+            match valid {
                 false -> false,
                 true -> indices(blocks, block_params, block, params, body, operations, at, arguments, rows, call, slot + 1, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_values(
@@ -292,7 +303,8 @@ public machine check_values(
     native_admission: bool8,
     index: u64
 ) -> bool8
-    requires index <= body.block_count {
+    requires index <= body.block_count
+{
     mutable definitions: BlockDefinitions;
     check_values_with_scratch(
         bindings,
@@ -334,7 +346,8 @@ public machine check_values_with_scratch(
     definitions: @mutable BlockDefinitions,
     index: u64
 ) -> bool8
-    requires index <= body.block_count {
+    requires index <= body.block_count
+{
     let param_limit: u64 = match body.parameter_count <= params.length {
         true -> body.parameter_count,
         false -> params.length
@@ -370,8 +383,9 @@ machine seed_machine_params(
     param_index: u64
 )
     requires param_index <= limit && limit <= params.length
-    terminates by limit - param_index {
-    transition param_index < limit {
+    terminates by limit - param_index
+{
+    match param_index < limit {
         true -> {
             let id: u64 = params[param_index].id;
             match id != 0u64 && id < definitions.results.length {
@@ -383,7 +397,7 @@ machine seed_machine_params(
             seed_machine_params(definitions, params, limit, param_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_machine_definitions(
@@ -395,7 +409,8 @@ machine clear_machine_definitions(
     param_limit: u64,
     ops: @[|scalar|::ScalarOperation]
 )
-    requires param_limit <= params.length {
+    requires param_limit <= params.length
+{
     clear_params(definitions, params, param_limit, 0u64);
     let op_limit: u64 = match body.operation_count <= ops.length {
         true -> body.operation_count,
@@ -414,8 +429,9 @@ machine clear_machine_definitions(
         idx: u64
     )
         requires idx <= limit && limit <= params.length
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - idx
+    {
+        match idx < limit {
             true -> {
                 let id: u64 = params[idx].id;
                 match id != 0u64 && id < definitions.results.length {
@@ -427,7 +443,7 @@ machine clear_machine_definitions(
                 clear_params(definitions, params, limit, idx + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_ops(
@@ -437,8 +453,9 @@ machine clear_machine_definitions(
         idx: u64
     )
         requires idx <= limit && limit <= ops.length
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - idx
+    {
+        match idx < limit {
             true -> {
                 let op_id: u64 = ops[idx].id;
                 match op_id < definitions.operations.length {
@@ -457,7 +474,7 @@ machine clear_machine_definitions(
                 clear_ops(definitions, ops, limit, idx + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_block_params(
@@ -469,8 +486,9 @@ machine clear_machine_definitions(
         blk: u64
     )
         requires blk <= count && first_block <= block_rows.length && count <= block_rows.length - first_block
-        terminates by count - blk {
-        transition blk < count {
+        terminates by count - blk
+    {
+        match blk < count {
             true -> {
                 let row: |scalar|::ScalarBlock = block_rows[first_block + blk];
                 match row.first_param <= block_params.length && row.param_count <= block_params.length - row.first_param {
@@ -480,7 +498,7 @@ machine clear_machine_definitions(
                 clear_block_params(definitions, block_rows, block_params, first_block, count, blk + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -504,8 +522,9 @@ machine check_values_loop(
     index: u64
 ) -> bool8
     requires index <= body.block_count
-    terminates by body.block_count - index {
-    transition {
+    terminates by body.block_count - index
+{
+    let outcome: bool8 = match {
         index == body.block_count -> true,
         body.first_block >= block_rows.length || index >= block_rows.length - body.first_block || index >= transfers.length -> false,
         _ -> {
@@ -513,7 +532,7 @@ machine check_values_loop(
             let row: |scalar|::ScalarBlock = block_rows[block_slot];
             let start: u64 = row.first_op;
             let size: u64 = row.op_count;
-            transition start <= ops.length && size <= ops.length - start {
+            match start <= ops.length && size <= ops.length - start {
                 false -> false,
                 _ -> {
                     let at: u64 = start + size;
@@ -641,7 +660,7 @@ machine check_values_loop(
                                     ).value != 0)
                             }
                     };
-                    transition unique && valid_rows && valid && index < body.block_count {
+                    match unique && valid_rows && valid && index < body.block_count {
                         true ->
                             check_values_loop(
                                 bindings,
@@ -667,7 +686,8 @@ machine check_values_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_and_seed_parameters(
@@ -683,17 +703,18 @@ machine valid_and_seed_parameters(
     offset: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition {
+    terminates by count - offset
+{
+    let outcome: bool8 = match {
         offset == count -> true,
         body.first_block >= block_rows.length || first_param >= block_params.length || count > block_params.length - first_param -> false,
         _ -> {
             let here: u64 = first_param + offset;
             let id: u64 = block_params[here].id;
-            transition {
+            match {
                 id == 0u64 -> false,
                 id < definitions.results.length -> {
-                    transition definitions.results[id] != 0u64 {
+                    match definitions.results[id] != 0u64 {
                         true -> false,
                         false -> {
                             definitions.results[id] = (1u64 <<% 63u64) | (((block_slot +| 1u64) & 2147483647u64) <<% 32u64) | ((here +| 1u64) & 4294967295u64);
@@ -703,8 +724,13 @@ machine valid_and_seed_parameters(
                 },
                 _ -> {
                     let base: u64 = block_rows[body.first_block].first_param;
-                    transition base <= here && here <= block_params.length && parameter_type(@block_params[base..here], here - base, id).tag == 0
-                            && value_type(params, body.parameter_count, ops, body.operation_count, id).tag == 0 {
+                    match base <= here && here <= block_params.length && parameter_type(@block_params[base..here], here - base, id).tag == 0 && value_type(
+                            params,
+                            body.parameter_count,
+                            ops,
+                            body.operation_count,
+                            id
+                        ).tag == 0 {
                         true ->
                             valid_and_seed_parameters(definitions, block_rows, block_params, body, params, ops, block_slot, first_param, count, offset + 1u64),
                         _ -> false
@@ -712,7 +738,8 @@ machine valid_and_seed_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A nested operand occupies leaves without allocating wire ValueIds.
@@ -723,7 +750,8 @@ public machine scalar_position(
     remaining: u64,
     position: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> position,
         slot >= records.count || slot >= record_rows.length -> 18446744073709551615u64,
@@ -748,15 +776,16 @@ machine initial_bytes(
     operation: |scalar|::ScalarOperation,
     field: u64
 ) -> bool8
-    terminates by operation.constant -| field {
+    terminates by operation.constant -| field
+{
     let place: u64 = operation.left;
-    transition {
+    let outcome: bool8 = match {
         place == 0 || place > body.layout.first.length -> false,
         field == operation.constant -> true,
         field > operation.constant -> false,
         _ -> {
             let offset: u64 = (body.layout.first[place - 1] as u64) +| field;
-            transition {
+            match {
                 offset >= body.layout.field_count || offset >= body.layout.field_keys.length -> false,
                 _ -> {
                     let predicates: u8 = body.layout.field_keys[offset].byte_predicates;
@@ -769,14 +798,15 @@ machine initial_bytes(
                                 _ -> false
                             }
                     };
-                    transition valid {
+                    match valid {
                         false -> false,
                         true -> initial_bytes(table, block_rows, record_rows, rt_rows, rr_rows, body, ops, arguments, block_slot, operation, field + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine literal(
         ops: @[|scalar|::ScalarOperation],
@@ -784,13 +814,14 @@ machine initial_bytes(
         predicates: u8
     ) -> bool8 {
         let position: u64 = |crash_guards|::producer(ops, ops.length -| 1, value);
-        transition {
+        let outcome: bool8 = match {
             position >= ops.length -> false,
             _ -> {
                 let source: |scalar|::ScalarOperation = ops[position];
                 source.kind == |scalar|::INTEGER_CONSTANT && source.constant_high == 0 && |field_layout|::byte_member(predicates, source.constant)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -811,9 +842,10 @@ machine valid_initializers(
     field: u64
 ) -> bool8
     requires field <= operation.argument_count
-    terminates by operation.argument_count - field {
+    terminates by operation.argument_count - field
+{
     let base: u64 = operation.argument_start;
-    transition {
+    let outcome: bool8 = match {
         field == operation.argument_count -> true,
         base >= arguments.length || field >= arguments.length - base -> false,
         _ -> {
@@ -830,7 +862,7 @@ machine valid_initializers(
                 _ -> body.layout.array_elements[operation.left - 1]
             };
             let value: u64 = arguments[base + field];
-            transition expected.tag != 0 && |scalar|::same_qualified_type(
+            match expected.tag != 0 && |scalar|::same_qualified_type(
                     operand_type(definitions, block_rows, block_params, block_slot, params, body, ops, prior, value),
                     expected
                 ) {
@@ -854,7 +886,8 @@ machine valid_initializers(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Runs may be out of order after block scheduling. Each call owns a
@@ -877,18 +910,20 @@ public machine reserved_obligation(
         id: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> false,
             remaining > ops.length -> true,
             _ -> {
                 let run: |conditions|::Obligations = ops[remaining - 1].requirements;
-                transition {
+                match {
                     run.count != 0 && id >= run.first && id -| run.first < run.count -> true,
                     _ -> belongs_to_call(ops, id, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -919,11 +954,12 @@ machine repeated_result(
     index: u64,
     id: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         id == 0 -> false,
         id >= definitions.results.length -> value_type(params, body.parameter_count, ops, index, id).tag != 0,
         _ -> definitions.results[id] != 0u64
-    }
+    };
+    outcome
 }
 
 machine operand_type(
@@ -941,13 +977,13 @@ machine operand_type(
         true -> definitions.results[id],
         false -> 0u64
     };
-    transition {
+    let outcome: |scalar|::ScalarType = match {
         entry == 0u64 -> visible_type(block_rows, block_params, block_slot, params, body, ops, index, id),
         _ -> {
             let is_block_param: bool8 = (entry >> 63u64) != 0u64;
             let high: u64 = (entry >> 32u64) & 2147483647u64;
             let low: u64 = entry & 4294967295u64;
-            transition {
+            match {
                 low == 0u64 -> |scalar|::unknown_type(),
                 high == 0u64 -> {
                     let slot: u64 = low -| 1u64;
@@ -959,7 +995,7 @@ machine operand_type(
                 _ -> {
                     let def_slot: u64 = high -| 1u64;
                     let pos: u64 = low -| 1u64;
-                    transition {
+                    match {
                         def_slot == block_slot && is_block_param ->
                             match pos < block_params.length && block_params[pos].id == id {
                                 true -> block_params[pos].scalar_type,
@@ -985,7 +1021,8 @@ machine operand_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_ops(
@@ -1006,14 +1043,15 @@ machine valid_ops(
     start: u64,
     definitions: @mutable BlockDefinitions
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         index >= ops.length -> false,
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
             let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, operation.runtime_index_slot);
-            transition {
+            match {
                 reserved_obligation(body, ops, operation.obligation) || reserved_obligation(body, ops, operation.store_obligation) || reserved_obligation(body, ops, rt_idx.obligation) || reserved_obligation(body, ops, rt_idx.outer_obligation) ->
                     false,
                 |scalar|::invocation(operation.kind) && !indices(block_rows, block_params, block_slot, params, body, ops, index, arguments, record_rows, true, operation.record_arguments.first as u64, operation.record_arguments.count as u64) ->
@@ -1073,7 +1111,8 @@ machine valid_ops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dominating_zero_offset(
@@ -1085,7 +1124,7 @@ machine dominating_zero_offset(
     index: u64,
     id: u64
 ) -> bool8 {
-    transition id == 0 || id >= definitions.results.length {
+    let outcome: bool8 = match id == 0 || id >= definitions.results.length {
         true -> false,
         false -> {
             let encoded: u64 = definitions.results[id];
@@ -1094,7 +1133,7 @@ machine dominating_zero_offset(
             let is_block_param: bool8 = (high & 2147483648u64) != 0u64;
             let def_slot: u64 = high -| 1u64;
             let pos: u64 = low -| 1u64;
-            transition {
+            match {
                 encoded == 0u64 || is_block_param || low == 0u64 || pos >= ops.length -> false,
                 def_slot == block_slot && pos >= index -> false,
                 def_slot != block_slot && !|flow_analysis|::dominates(block_rows, def_slot, block_slot, body.block_count) -> false,
@@ -1105,7 +1144,8 @@ machine dominating_zero_offset(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_element_view_write(
@@ -1114,11 +1154,11 @@ machine valid_element_view_write(
     rt_field: u64,
     value_type: |scalar|::ScalarType
 ) -> bool8 {
-    transition operation.left == 0 || operation.left > locals.slots.length {
+    let outcome: bool8 = match operation.left == 0 || operation.left > locals.slots.length {
         true -> false,
         false -> {
             let home: |local_records|::Place = locals.slots[operation.left - 1];
-            transition {
+            match {
                 !home.byte_view || !home.view_mutable -> false,
                 home.view_field_count == 0 -> rt_field == 0 && |scalar|::same_qualified_type(value_type, |element_views|::view_scalar_type(home)),
                 _ -> {
@@ -1131,5 +1171,6 @@ machine valid_element_view_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }

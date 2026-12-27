@@ -22,15 +22,17 @@ machine active_contains(
     index: u64
 ) -> bool8
     requires index <= active.length
-    terminates by active.length - index {
-    match (index < byte_length) && (index < active.length) {
+    terminates by active.length - index
+{
+    let outcome: bool8 = match (index < byte_length) && (index < active.length) {
         false -> false,
         true ->
             match active[index] == row {
                 true -> true,
                 false -> active_contains(active, byte_length, row, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine reach_res(
@@ -54,9 +56,10 @@ machine finite_reach_loop(
     steps: u64
 ) -> FiniteReachResult
     requires steps <= 16u64
-    terminates by 16u64 - steps {
+    terminates by 16u64 - steps
+{
     let has_active: bool8 = $active_len > 0u64;
-    match {
+    let outcome: FiniteReachResult = match {
         steps >= 16u64 -> reach_res(2u64, 0u64, has_active),
         cur_row == 0u64 -> reach_res(3u64, 0u64, has_active),
         cur_row > row_count || cur_row > rows.length -> reach_res(2u64, 0u64, has_active),
@@ -75,7 +78,8 @@ machine finite_reach_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finite_reach(
@@ -117,8 +121,9 @@ machine count_relevant_before(
     accumulator: u64
 ) -> u64
     requires index <= params.length
-    terminates by params.length - index {
-    match (index < limit) && (index < params.length) {
+    terminates by params.length - index
+{
+    let outcome: u64 = match (index < limit) && (index < params.length) {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match params[index].is_relevant {
@@ -127,7 +132,8 @@ machine count_relevant_before(
             };
             count_relevant_before(params, limit, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine insert_target_down(
@@ -136,8 +142,9 @@ machine insert_target_down(
     position: u64
 ) -> bool8
     requires array.length > 0u64
-    terminates by position {
-    match (position > 0u64) && (position < array.length) {
+    terminates by position
+{
+    let outcome: bool8 = match (position > 0u64) && (position < array.length) {
         false -> {
             array[0u64] = key;
             true
@@ -156,7 +163,8 @@ machine insert_target_down(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_targets_8(
@@ -166,15 +174,17 @@ machine sort_targets_8(
 ) -> bool8
     requires array.length > 0u64
     requires index <= array.length
-    terminates by array.length - index {
-    match (index < byte_length) && (index < array.length) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (index < byte_length) && (index < array.length) {
         false -> true,
         true -> {
             let key: u64 = array[index];
             _ = insert_target_down(array, key, index);
             sort_targets_8(array, byte_length, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine dedup_targets_8(
@@ -184,8 +194,9 @@ machine dedup_targets_8(
     width: u64
 ) -> u64
     requires range_value <= array.length
-    terminates by array.length - range_value {
-    match (range_value < byte_length) && (range_value < array.length) && (width > 0u64) && (width <= array.length) {
+    terminates by array.length - range_value
+{
+    let outcome: u64 = match (range_value < byte_length) && (range_value < array.length) && (width > 0u64) && (width <= array.length) {
         false -> width,
         true -> {
             let value: u64 = array[range_value];
@@ -197,7 +208,8 @@ machine dedup_targets_8(
                 false -> dedup_targets_8(array, byte_length, range_value + 1u64, width)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_invocations_loop(
@@ -210,8 +222,9 @@ machine lower_invocations_loop(
     index: u64
 ) -> u64
     requires index <= authored.length
-    terminates by authored.length - index {
-    match (index < authored_len) && (index < authored.length) {
+    terminates by authored.length - index
+{
+    let outcome: u64 = match (index < authored_len) && (index < authored.length) {
         false -> 0u64,
         true -> {
             let inv: AuthoredInvocationSpec = authored[index];
@@ -261,7 +274,8 @@ machine lower_invocations_loop(
                 _ -> 2u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lower_invocations(
@@ -271,7 +285,7 @@ public machine lower_invocations(
     param_len: u64
 ) -> InvocationsResult {
     mutable targets: [u64; 8];
-    match {
+    let outcome: InvocationsResult = match {
         authored_len > authored.length || param_len > params.length -> InvocationsResult {
                 error_code: 2u64,
                 count: 0u64,
@@ -313,7 +327,8 @@ public machine lower_invocations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Crash axis: 0 = Open, 1 = ClosedNone, 2 = ClosedRoutes
@@ -335,9 +350,10 @@ machine scan_crash_causes_loop(
     terminates: bool8
 ) -> CallbackBoundsResult
     requires index <= causes.length
-    terminates by causes.length - index {
+    terminates by causes.length - index
+{
     // Early break once both Trap and Abort are already witnessed.
-    match (index < byte_length) && (index < causes.length) && (!(trap && abort)) {
+    let outcome: CallbackBoundsResult = match (index < byte_length) && (index < causes.length) && (!(trap && abort)) {
         false -> CallbackBoundsResult {
                 allows_trap: trap,
                 allows_abort: abort,
@@ -350,7 +366,8 @@ machine scan_crash_causes_loop(
             let next_abort: bool8 = abort || (count == 2u64);
             scan_crash_causes_loop(causes, byte_length, index + 1u64, next_trap, next_abort, scanned +| 1u64, terminates)
         }
-    }
+    };
+    outcome
 }
 
 public machine static_callback_boolean_bounds(
@@ -359,7 +376,7 @@ public machine static_callback_boolean_bounds(
     cause_len: u64,
     terminates: bool8
 ) -> CallbackBoundsResult {
-    match crash_axis {
+    transition crash_axis {
         0u64 -> CallbackBoundsResult {
                 allows_trap: true,
                 allows_abort: true,

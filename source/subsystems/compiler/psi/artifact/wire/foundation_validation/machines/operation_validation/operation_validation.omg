@@ -181,15 +181,17 @@ machine find_type(
     entry_index: u64
 ) -> TypeLookup
     requires entry_index <= types.length
-    terminates by types.length - entry_index {
-    match entry_index >= types.length {
+    terminates by types.length - entry_index
+{
+    let outcome: TypeLookup = match entry_index >= types.length {
         true -> TypeLookup { found: false, index: 0u64 },
         false ->
             match types[entry_index].id == type_id {
                 true -> TypeLookup { found: true, index: entry_index },
                 false -> find_type(types, type_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_case(
@@ -198,8 +200,9 @@ machine find_case(
     remaining: u64,
     case_id: u64
 ) -> TypeLookup
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: TypeLookup = match remaining == 0u64 {
         true -> TypeLookup { found: false, index: 0u64 },
         false ->
             match start >= cases.length {
@@ -210,7 +213,8 @@ machine find_case(
                         false -> find_case(cases, start + 1u64, remaining - 1u64, case_id)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_field(
@@ -219,8 +223,9 @@ machine find_field(
     remaining: u64,
     identity: u64
 ) -> TypeLookup
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: TypeLookup = match remaining == 0u64 {
         true -> TypeLookup { found: false, index: 0u64 },
         false ->
             match start >= fields.length {
@@ -231,7 +236,8 @@ machine find_field(
                         false -> find_field(fields, start + 1u64, remaining - 1u64, identity)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine has_repr_view_step(
@@ -239,15 +245,17 @@ machine has_repr_view_step(
     index: u64
 ) -> bool8
     requires index <= steps.length
-    terminates by steps.length - index {
-    match index >= steps.length {
+    terminates by steps.length - index
+{
+    let outcome: bool8 = match index >= steps.length {
         true -> false,
         false ->
             match steps[index].kind == SEG_REPR_VIEW {
                 true -> true,
                 false -> has_repr_view_step(steps, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data RouteStepState [copy] {
@@ -289,7 +297,7 @@ machine advance_case_step(
     current_type: u64,
     in_case_payload: bool8
 ) -> RouteStepState {
-    match {
+    let outcome: RouteStepState = match {
         in_case_payload -> route_step_err(ERR_CASE_NEEDS_FIELD),
         decl.shape != SHAPE_SUM -> route_step_err(ERR_CASE_NEEDS_SUM),
         _ -> {
@@ -308,7 +316,8 @@ machine advance_case_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_field_step(
@@ -319,7 +328,7 @@ machine advance_field_step(
     payload_field_start: u64,
     payload_field_count: u64
 ) -> RouteStepState {
-    match {
+    let outcome: RouteStepState = match {
         !in_case_payload && decl.shape != SHAPE_RECORD -> route_step_err(ERR_FIELD_NEEDS_RECORD),
         step.id_or_index == 0u64 -> route_step_err(ERR_FIELD_IDENTITY_EMPTY),
         _ -> {
@@ -344,14 +353,15 @@ machine advance_field_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_index_step(
     decl: TypeNode,
     step: RouteStep
 ) -> RouteStepState {
-    match {
+    transition {
         step.kind != SEG_FIXED_INDEX && step.kind != SEG_RUNTIME_INDEX -> route_step_err(ERR_NO_CHILDREN),
         decl.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && !decl.has_literal_length -> route_step_err(ERR_FIXED_INDEX_OPEN_EXTENT),
         decl.shape == SHAPE_FIXED_ARRAY && step.kind == SEG_FIXED_INDEX && step.id_or_index >= decl.literal_length -> route_step_err(ERR_FIXED_INDEX_OOB),
@@ -372,7 +382,7 @@ machine advance_route_step(
     payload_field_count: u64
 ) -> RouteStepState {
     let t_lookup: TypeLookup = find_type(types, current_type, 0u64);
-    match t_lookup.found && t_lookup.index < types.length {
+    let outcome: RouteStepState = match t_lookup.found && t_lookup.index < types.length {
         false -> route_step_err(ERR_UNKNOWN_TYPE),
         true -> {
             let decl: TypeNode = types[t_lookup.index];
@@ -392,7 +402,8 @@ machine advance_route_step(
                 _ -> advance_index_step(decl, step)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_route_loop(
@@ -407,8 +418,9 @@ machine walk_route_loop(
     payload_field_count: u64
 ) -> RouteOutcome
     requires index <= steps.length
-    terminates by steps.length - index {
-    match index >= steps.length {
+    terminates by steps.length - index
+{
+    let outcome: RouteOutcome = match index >= steps.length {
         true ->
             match in_case_payload {
                 true -> RouteOutcome { code: ERR_CASE_NEEDS_FIELD, endpoint_type: 0u64 },
@@ -441,7 +453,8 @@ machine walk_route_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_route(
@@ -451,10 +464,11 @@ public machine validate_structural_route(
     root_type: u64,
     steps: @[RouteStep]
 ) -> RouteOutcome {
-    match has_repr_view_step(steps, 0u64) {
+    let outcome: RouteOutcome = match has_repr_view_step(steps, 0u64) {
         true -> RouteOutcome { code: ERR_REPR_VIEW_FORBIDDEN, endpoint_type: 0u64 },
         false -> walk_route_loop(types, fields, cases, steps, 0u64, root_type, false, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 // --- Structural qualifications (with empty fast path) ---
@@ -465,15 +479,17 @@ machine find_domain(
     entry_index: u64
 ) -> TypeLookup
     requires entry_index <= domains.length
-    terminates by domains.length - entry_index {
-    match entry_index >= domains.length {
+    terminates by domains.length - entry_index
+{
+    let outcome: TypeLookup = match entry_index >= domains.length {
         true -> TypeLookup { found: false, index: 0u64 },
         false ->
             match domains[entry_index].domain_id == domain_id {
                 true -> TypeLookup { found: true, index: entry_index },
                 false -> find_domain(domains, domain_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine whole_strictly_increasing(
@@ -483,8 +499,9 @@ machine whole_strictly_increasing(
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= whole.length {
@@ -501,7 +518,8 @@ machine whole_strictly_increasing(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine proj_strictly_increasing(
@@ -511,8 +529,9 @@ machine proj_strictly_increasing(
     has_prev: bool8,
     prev: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false ->
             match start >= proj.length {
@@ -529,7 +548,8 @@ machine proj_strictly_increasing(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_whole_quals_loop(
@@ -539,8 +559,9 @@ machine check_whole_quals_loop(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= whole.length {
@@ -561,7 +582,8 @@ machine check_whole_quals_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_proj_quals_loop(
@@ -570,8 +592,9 @@ machine check_proj_quals_loop(
     start: u64,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match {
+    terminates by remaining
+{
+    let outcome: u32 = match {
         remaining == 0u64 -> OK,
         start >= proj.length -> ERR_QUAL_NO_CARRIER,
         _ -> {
@@ -585,7 +608,8 @@ machine check_proj_quals_loop(
                 _ -> check_proj_quals_loop(domains, proj, start + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_qualifications(
@@ -598,7 +622,7 @@ public machine validate_structural_qualifications(
     proj_start: u64,
     proj_count: u64
 ) -> u32 {
-    match whole_start <= whole.length && whole_count <= whole.length - whole_start && proj_start <= proj.length && proj_count <= proj.length - proj_start {
+    let outcome: u32 = match whole_start <= whole.length && whole_count <= whole.length - whole_start && proj_start <= proj.length && proj_count <= proj.length - proj_start {
         false -> ERR_QUALS_ORDER,
         true ->
             // Fast path: empty qualifications (common case).
@@ -620,7 +644,8 @@ public machine validate_structural_qualifications(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Structural parameters (zero-alloc prefix duplicate home check) ---
@@ -633,15 +658,17 @@ machine prefix_has_home(
 ) -> bool8
     requires index <= limit
     requires limit <= params.length
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match params[index].home_id == home_id {
                 true -> true,
                 false -> prefix_has_home(params, home_id, limit, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_params_loop(
@@ -653,8 +680,9 @@ machine validate_params_loop(
     entry_index: u64
 ) -> u32
     requires entry_index <= params.length
-    terminates by params.length - entry_index {
-    match entry_index >= params.length {
+    terminates by params.length - entry_index
+{
+    let outcome: u32 = match entry_index >= params.length {
         true -> OK,
         false -> {
             let parameter: ParamDeclItem = params[entry_index];
@@ -692,7 +720,8 @@ machine validate_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_parameters(
@@ -713,22 +742,24 @@ machine all_operands_match_scalar(
     index: u64
 ) -> bool8
     requires index <= operand_types.length
-    terminates by operand_types.length - index {
-    match index >= operand_types.length {
+    terminates by operand_types.length - index
+{
+    let outcome: bool8 = match index >= operand_types.length {
         true -> true,
         false ->
             match operand_types[index] == expected {
                 false -> false,
                 true -> all_operands_match_scalar(operand_types, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_atomic_access(
     spec: AtomicAccessSpec,
     operand_types: @[u64]
 ) -> u32 {
-    match spec.ordering_legal {
+    let outcome: u32 = match spec.ordering_legal {
         false -> ERR_ATOMIC_ORDERING,
         true ->
             match spec.cell_found {
@@ -756,7 +787,8 @@ public machine validate_atomic_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_activation_op(
@@ -767,7 +799,7 @@ public machine validate_activation_op(
     scalar_is_fixed_u64: bool8,
     claim_shape_valid: bool8
 ) -> u32 {
-    match kind == ACT_ESTABLISH {
+    let outcome: u32 = match kind == ACT_ESTABLISH {
         true ->
             match scalar_is_fixed_u64 && claim_shape_valid {
                 false -> ERR_ACTIVATION_SHAPE,
@@ -794,7 +826,8 @@ public machine validate_activation_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_element_view_write(
@@ -803,7 +836,7 @@ public machine validate_element_view_write(
     root_quals_empty: bool8,
     memberships_disjoint: bool8
 ) -> u32 {
-    match result_is_unit {
+    let outcome: u32 = match result_is_unit {
         false -> ERR_ELEM_VIEW_WRITE_RESULT,
         true ->
             match root_found {
@@ -818,7 +851,8 @@ public machine validate_element_view_write(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_decompose_structural(
@@ -827,7 +861,7 @@ public machine validate_decompose_structural(
     subject_has_referent: bool8,
     decomposition_valid: bool8
 ) -> u32 {
-    match result_is_unit && subject_access == ACCESS_OWNED && !subject_has_referent && decomposition_valid {
+    transition result_is_unit && subject_access == ACCESS_OWNED && !subject_has_referent && decomposition_valid {
         false -> ERR_DECOMPOSE_INVALID,
         true -> OK
     }
@@ -843,8 +877,9 @@ machine check_payloadless_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> seen_return,
         false -> {
             let block: PayloadlessReturnBlock = blocks[index];
@@ -857,7 +892,8 @@ machine check_payloadless_blocks(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine callee_exact_payloadless_return(
@@ -865,14 +901,15 @@ public machine callee_exact_payloadless_return(
     blocks: @[PayloadlessReturnBlock],
     callee_has_any_call: bool8
 ) -> bool8 {
-    match has_structural_result {
+    let outcome: bool8 = match has_structural_result {
         false -> false,
         true ->
             match check_payloadless_blocks(blocks, 0u64, false) {
                 false -> false,
                 true -> !callee_has_any_call
             }
-    }
+    };
+    outcome
 }
 
 public machine is_owned_cleanup_operation_result(
@@ -891,15 +928,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match index >= items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index >= items.length {
         true -> false,
         false ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u64(items, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine prefix_has_claim(
@@ -910,15 +949,17 @@ machine prefix_has_claim(
 ) -> bool8
     requires index <= limit
     requires limit <= actions.length
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match actions[index].claim_id == claim_id {
                 true -> true,
                 false -> prefix_has_claim(actions, claim_id, limit, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_claim_actions_loop(
@@ -928,8 +969,9 @@ machine validate_claim_actions_loop(
     index: u64
 ) -> u32
     requires index <= actions.length
-    terminates by actions.length - index {
-    match index >= actions.length {
+    terminates by actions.length - index
+{
+    let outcome: u32 = match index >= actions.length {
         true -> OK,
         false -> {
             let left: ClaimActionEntry = actions[index];
@@ -947,7 +989,8 @@ machine validate_claim_actions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_claim_actions(

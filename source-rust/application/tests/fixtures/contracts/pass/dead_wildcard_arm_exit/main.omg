@@ -16,16 +16,16 @@ machine next(light: Light) -> u64 ensures result <= 99u64 {
     }
 }
 machine weight(light: Light) -> u64 ensures result <= 30u64 {
-    match light { Light::Green -> 10u64, Light::Amber -> 20u64, Light::Red -> 30u64, _ -> 0u64 }
+    transition light { Light::Green -> 10u64, Light::Amber -> 20u64, Light::Red -> 30u64, _ -> 0u64 }
 }
 machine short(light: Light) -> u64 ensures result <= 7u64 {
-    match light { Light::Green -> 5u64, Light::Amber -> 6u64, _ -> 7u64 }
+    transition light { Light::Green -> 5u64, Light::Amber -> 6u64, _ -> 7u64 }
 }
 machine main() crashes? Trap {
-    transition next(Light::Amber) + weight(Light::Red) + short(Light::Red) == 39u64 {
+    match next(Light::Amber) + weight(Light::Red) + short(Light::Red) == 39u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

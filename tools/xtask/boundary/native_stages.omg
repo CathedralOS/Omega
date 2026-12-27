@@ -211,7 +211,7 @@ public machine is_scoped_reader(
         requires remaining <= SCOPED_READERS_COUNT && index == SCOPED_READERS_COUNT - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(scoped_reader_owner_at(index), owner) && |byte_buffers|::slice_equal(
@@ -221,7 +221,8 @@ public machine is_scoped_reader(
                     true -> true,
                     false -> scan(owner, dependency, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 

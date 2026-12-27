@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn nested_arm_checks_the_last_field_and_each_proof_alias_in_field_order() {
         crate::tests::parse_source(
-            "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: verified } if original -> verified, _ -> original } } }",
+            "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: verified } if original -> verified, _ -> original } }; }",
         );
         for (source, name) in [
             (

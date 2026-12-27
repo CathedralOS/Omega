@@ -76,17 +76,18 @@ public machine spans_equal(
     left: TextSpan,
     right: TextSpan
 ) -> bool8 {
-    transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
+    let outcome: bool8 = match left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
         false -> false,
         true -> {
             let a_avail: u64 = pool.length - left.offset;
             let b_avail: u64 = pool.length - right.offset;
-            transition left.len <= a_avail && right.len <= b_avail {
+            match left.len <= a_avail && right.len <= b_avail {
                 true -> spans_equal_loop(pool, left.offset, right.offset, left.len, 0u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine spans_equal_loop(
@@ -101,16 +102,18 @@ machine spans_equal_loop(
     requires b_off <= pool.length
     requires byte_length <= pool.length - b_off
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> true,
         false -> {
-            transition pool[a_off + index] == pool[b_off + index] {
+            match pool[a_off + index] == pool[b_off + index] {
                 true -> spans_equal_loop(pool, a_off, b_off, byte_length, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `obligations::is_descendant`: `full` starts with `parent + '/'`.
@@ -119,15 +122,15 @@ public machine is_descendant(
     full: TextSpan,
     parent: TextSpan
 ) -> bool8 {
-    transition full.offset <= pool.length && parent.offset <= pool.length {
+    let outcome: bool8 = match full.offset <= pool.length && parent.offset <= pool.length {
         false -> false,
         true -> {
             let f_avail: u64 = pool.length - full.offset;
             let p_avail: u64 = pool.length - parent.offset;
-            transition full.len <= f_avail && parent.len <= p_avail && parent.len < full.len && parent.len < f_avail {
+            match full.len <= f_avail && parent.len <= p_avail && parent.len < full.len && parent.len < f_avail {
                 false -> false,
                 true -> {
-                    transition spans_equal_loop(pool, full.offset, parent.offset, parent.len, 0u64) {
+                    match spans_equal_loop(pool, full.offset, parent.offset, parent.len, 0u64) {
                         false -> false,
                         true -> {
                             pool[full.offset + parent.len] == 47u8
@@ -136,7 +139,8 @@ public machine is_descendant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine span_nonempty_in_bounds(
@@ -155,18 +159,20 @@ machine obligations_collide(
 ) -> bool8
     requires count <= obligations.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> false,
         false -> {
             let existing: TextSpan = obligations[index].name;
-            transition !span_nonempty_in_bounds(pool, existing) || spans_equal(pool, existing, candidate) || is_descendant(pool, existing, candidate)
+            match !span_nonempty_in_bounds(pool, existing) || spans_equal(pool, existing, candidate) || is_descendant(pool, existing, candidate)
                     || is_descendant(pool, candidate, existing) {
                 true -> true,
                 false -> obligations_collide(pool, obligations, count, index + 1u64, candidate)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::require`.
@@ -176,10 +182,11 @@ public machine require_output_obligation(
     attempt_count: u64,
     candidate: TextSpan
 ) -> RequireObligationOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let rows: @[OutputObligationRow] = |dyn|::as_slice::<OutputObligationRow>(@($obligations));
     let count: u64 = rows.length;
-    transition !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, rows, count, 0u64, candidate) {
+    let outcome: RequireObligationOutcome = match !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, rows, count, 0u64, candidate) {
         true -> RequireObligationOutcome {
                 status: RT_ERR_NAME_COLLISION,
                 obligation_id: 0u64,
@@ -193,7 +200,7 @@ public machine require_output_obligation(
                 state: OBL_STATE_PENDING,
                 ..
             };
-            transition count < 18446744073709551615u64 && |dyn|::push_in_place::<OutputObligationRow>(obligations, row) {
+            match count < 18446744073709551615u64 && |dyn|::push_in_place::<OutputObligationRow>(obligations, row) {
                 true -> RequireObligationOutcome {
                         status: RT_OK,
                         obligation_id: count,
@@ -206,7 +213,8 @@ public machine require_output_obligation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::required_path` status check.
@@ -215,8 +223,9 @@ public machine check_pending_obligation(
     count: u64,
     obligation_id: u64
 ) -> u8
-    requires count <= obligations.length {
-    transition obligation_id < count && obligation_id < obligations.length {
+    requires count <= obligations.length
+{
+    let outcome: u8 = match obligation_id < count && obligation_id < obligations.length {
         false -> RT_ERR_UNKNOWN_OBLIGATION,
         true -> {
             match obligations[obligation_id].state == OBL_STATE_PENDING {
@@ -224,7 +233,8 @@ public machine check_pending_obligation(
                 _ -> RT_ERR_ALREADY_CONSUMED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_sealed_index(
@@ -237,16 +247,18 @@ machine find_sealed_index(
     requires sealed_count <= sealed.length
     requires index <= sealed_count
     ensures result <= sealed_count
-    terminates by sealed_count - index {
-    transition index == sealed_count {
+    terminates by sealed_count - index
+{
+    let outcome: u64 = match index == sealed_count {
         true -> sealed_count,
         false -> {
-            transition spans_equal(pool, sealed[index].name, target) {
+            match spans_equal(pool, sealed[index].name, target) {
                 true -> index,
                 false -> find_sealed_index(pool, sealed, sealed_count, index + 1u64, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::can_complete`.
@@ -260,12 +272,13 @@ public machine can_complete_obligation(
     target: TextSpan
 ) -> CanCompleteOutcome
     requires obligation_count <= obligations.length
-    requires sealed_count <= sealed.length {
+    requires sealed_count <= sealed.length
+{
     let st: u8 = check_pending_obligation(obligations, obligation_count, obligation_id);
-    transition st != RT_OK {
+    let outcome: CanCompleteOutcome = match st != RT_OK {
         true -> CanCompleteOutcome { status: st, can_complete: false },
         false -> {
-            transition obligation_id < obligation_count && obligation_id < obligations.length && span_nonempty_in_bounds(pool, target) && spans_equal(
+            match obligation_id < obligation_count && obligation_id < obligations.length && span_nonempty_in_bounds(pool, target) && spans_equal(
                     pool,
                     obligations[obligation_id].name,
                     target
@@ -277,7 +290,8 @@ public machine can_complete_obligation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::complete_output`.
@@ -296,8 +310,9 @@ public machine complete_output_obligation(
     requires obligation_count <= obligations.length
     requires sealed_count <= sealed.length
     requires receipt_count <= receipts.length
-    ensures result.next_receipt_count <= receipts.length {
-    transition obligation_id < obligation_count && obligation_id < obligations.length {
+    ensures result.next_receipt_count <= receipts.length
+{
+    let outcome: CompleteOutputOutcome = match obligation_id < obligation_count && obligation_id < obligations.length {
         false -> CompleteOutputOutcome {
                 status: RT_ERR_UNKNOWN_OBLIGATION,
                 receipt_id: 0u64,
@@ -305,14 +320,14 @@ public machine complete_output_obligation(
             },
         true -> {
             let row: OutputObligationRow = obligations[obligation_id];
-            transition row.state != OBL_STATE_PENDING {
+            match row.state != OBL_STATE_PENDING {
                 true -> CompleteOutputOutcome {
                         status: RT_ERR_ALREADY_CONSUMED,
                         receipt_id: 0u64,
                         next_receipt_count: receipt_count
                     },
                 false -> {
-                    transition !span_nonempty_in_bounds(pool, target) || !spans_equal(pool, row.name, target) {
+                    match !span_nonempty_in_bounds(pool, target) || !spans_equal(pool, row.name, target) {
                         true -> CompleteOutputOutcome {
                                 status: RT_ERR_NAME_COLLISION,
                                 receipt_id: 0u64,
@@ -320,14 +335,14 @@ public machine complete_output_obligation(
                             },
                         false -> {
                             let s_idx: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
-                            transition s_idx < sealed_count && s_idx < sealed.length {
+                            match s_idx < sealed_count && s_idx < sealed.length {
                                 false -> CompleteOutputOutcome {
                                         status: RT_ERR_NOT_SEALED,
                                         receipt_id: 0u64,
                                         next_receipt_count: receipt_count
                                     },
                                 true -> {
-                                    transition receipt_count == receipts.length {
+                                    match receipt_count == receipts.length {
                                         true -> CompleteOutputOutcome {
                                                 status: RT_ERR_CAPACITY,
                                                 receipt_id: 0u64,
@@ -365,7 +380,8 @@ public machine complete_output_obligation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::fail_output`.
@@ -375,12 +391,13 @@ public machine fail_output_obligation(
     attempt_count: u64,
     obligation_id: u64
 ) -> u8
-    requires obligation_count <= obligations.length {
-    transition obligation_id < obligation_count && obligation_id < obligations.length {
+    requires obligation_count <= obligations.length
+{
+    let outcome: u8 = match obligation_id < obligation_count && obligation_id < obligations.length {
         false -> RT_ERR_UNKNOWN_OBLIGATION,
         true -> {
             let row: OutputObligationRow = obligations[obligation_id];
-            transition row.state != OBL_STATE_PENDING {
+            match row.state != OBL_STATE_PENDING {
                 true -> RT_ERR_ALREADY_CONSUMED,
                 false -> {
                     obligations[obligation_id] = OutputObligationRow {
@@ -396,7 +413,8 @@ public machine fail_output_obligation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildFilesystemRuntime::finish` custody accounting.
@@ -411,11 +429,12 @@ public machine finish_runtime_custody(
     receipt_count: u64
 ) -> CustodyTotalsOutcome
     requires obligation_count <= obligations.length
-    requires receipt_count <= receipts.length {
-    transition is_refused {
+    requires receipt_count <= receipts.length
+{
+    let outcome: CustodyTotalsOutcome = match is_refused {
         true -> CustodyTotalsOutcome { status: RT_ERR_REFUSED, total_rows: 0u64, total_bytes: 0u64 },
         false -> {
-            transition has_incomplete_attempt {
+            match has_incomplete_attempt {
                 true -> CustodyTotalsOutcome {
                         status: RT_ERR_INCOMPLETE_ATTEMPT,
                         total_rows: 0u64,
@@ -423,14 +442,15 @@ public machine finish_runtime_custody(
                     },
                 false -> {
                     let after_obls: CustodyTotalsOutcome = accumulate_obligations(obligations, obligation_count, 0u64, attempt_count, attempt_payload_bytes);
-                    transition after_obls.status != RT_OK {
+                    match after_obls.status != RT_OK {
                         true -> after_obls,
                         false -> accumulate_receipts(receipts, receipt_count, 0u64, after_obls.total_rows, after_obls.total_bytes)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accumulate_obligations(
@@ -442,18 +462,20 @@ machine accumulate_obligations(
 ) -> CustodyTotalsOutcome
     requires count <= obligations.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: CustodyTotalsOutcome = match index == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
             let byte_length: u64 = obligations[index].name.len;
-            transition rows == max_u64 || byte_length > max_u64 - bytes {
+            match rows == max_u64 || byte_length > max_u64 - bytes {
                 true -> CustodyTotalsOutcome { status: RT_ERR_OVERFLOW, total_rows: 0u64, total_bytes: 0u64 },
                 false -> accumulate_obligations(obligations, count, index + 1u64, rows + 1u64, bytes + byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accumulate_receipts(
@@ -465,16 +487,18 @@ machine accumulate_receipts(
 ) -> CustodyTotalsOutcome
     requires count <= receipts.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: CustodyTotalsOutcome = match index == count {
         true -> CustodyTotalsOutcome { status: RT_OK, total_rows: rows, total_bytes: bytes },
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
             let byte_length: u64 = receipts[index].name.len;
-            transition rows == max_u64 || byte_length > max_u64 - bytes {
+            match rows == max_u64 || byte_length > max_u64 - bytes {
                 true -> CustodyTotalsOutcome { status: RT_ERR_OVERFLOW, total_rows: 0u64, total_bytes: 0u64 },
                 false -> accumulate_receipts(receipts, count, index + 1u64, rows + 1u64, bytes + byte_length)
             }
         }
-    }
+    };
+    outcome
 }

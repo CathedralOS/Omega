@@ -13,7 +13,8 @@ public data NonZeroIdentity [copy] {
 public machine boundary_service_reach_id_new(
     id: u64
 ) -> NonZeroIdentity
-    reaches none {
+    reaches none
+{
     transition id == 0u64 {
         true -> NonZeroIdentity { valid: false, id: 0u64 },
         _ -> NonZeroIdentity { valid: true, id: id }
@@ -23,7 +24,8 @@ public machine boundary_service_reach_id_new(
 public machine resource_profile_receipt_id_new(
     id: u64
 ) -> NonZeroIdentity
-    reaches none {
+    reaches none
+{
     transition id == 0u64 {
         true -> NonZeroIdentity { valid: false, id: 0u64 },
         _ -> NonZeroIdentity { valid: true, id: id }
@@ -36,8 +38,9 @@ public machine reach_contains(
     sorted_services: @[u64],
     service: u64
 ) -> bool8
-    reaches none {
-    match sorted_services.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match sorted_services.length == 0u64 {
         true -> false,
         false -> {
             let dense_hit: bool8 = match service > 0u64 {
@@ -72,7 +75,8 @@ public machine reach_contains(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search(
         slice: @[u64],
@@ -82,8 +86,9 @@ public machine reach_contains(
     ) -> bool8
         requires lo <= slice.length && span <= slice.length - lo
         reaches none
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let half: u64 = span / 2u64;
@@ -104,7 +109,8 @@ public machine reach_contains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -112,8 +118,9 @@ public machine reach_contains_all(
     granted: @[u64],
     required: @[u64]
 ) -> bool8
-    reaches none {
-    match required.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match required.length == 0u64 {
         true -> true,
         false ->
             match required.length > granted.length {
@@ -127,7 +134,8 @@ public machine reach_contains_all(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine advance_granted(
         granted: @[u64],
@@ -137,7 +145,8 @@ public machine reach_contains_all(
         requires gi <= granted.length
         ensures result <= granted.length
         reaches none
-        terminates by granted.length - gi {
+        terminates by granted.length - gi
+    {
         transition {
             gi >= granted.length -> gi,
             granted[gi] < needed -> advance_granted(granted, needed, gi + 1u64),
@@ -153,8 +162,9 @@ public machine reach_contains_all(
     ) -> bool8
         requires gi <= granted.length && ri <= required.length
         reaches none
-        terminates by required.length - ri {
-        match ri == required.length {
+        terminates by required.length - ri
+    {
+        let outcome: bool8 = match ri == required.length {
             true -> true,
             false -> {
                 let remaining_needed: u64 = required.length - ri;
@@ -174,7 +184,8 @@ public machine reach_contains_all(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,15 +195,17 @@ public machine reach_intersect(
     bytes: @[u64],
     out: @mutable [u64]
 ) -> u64
-    reaches none {
-    match left_slice.length == 0u64 || bytes.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match left_slice.length == 0u64 || bytes.length == 0u64 {
         true -> 0u64,
         false ->
             match left_slice[left_slice.length - 1u64] < bytes[0u64] || bytes[bytes.length - 1u64] < left_slice[0u64] {
                 true -> 0u64,
                 false -> merge(left_slice, bytes, out, 0u64, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 
     machine advance_b(
         bytes: @[u64],
@@ -201,7 +214,8 @@ public machine reach_intersect(
     ) -> u64
         requires ib <= bytes.length
         reaches none
-        terminates by bytes.length - ib {
+        terminates by bytes.length - ib
+    {
         transition {
             ib >= bytes.length -> ib,
             bytes[ib] < target -> advance_b(bytes, target, ib + 1u64),
@@ -219,12 +233,13 @@ public machine reach_intersect(
     ) -> u64
         requires ia <= left_slice.length, ib <= bytes.length, written <= out.length
         reaches none
-        terminates by left_slice.length - ia {
-        transition ia < left_slice.length && ib < bytes.length && written < out.length {
+        terminates by left_slice.length - ia
+    {
+        let outcome: u64 = match ia < left_slice.length && ib < bytes.length && written < out.length {
             true -> {
                 let target: u64 = left_slice[ia];
                 let jb: u64 = advance_b(bytes, target, ib);
-                transition {
+                match {
                     jb >= bytes.length -> written,
                     bytes[jb] == target -> {
                         out[written] = target;
@@ -234,7 +249,8 @@ public machine reach_intersect(
                 }
             },
             _ -> written
-        }
+        };
+        outcome
     }
 }
 
@@ -250,14 +266,16 @@ public machine stable_cap_permits(
     read: bool8,
     write: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (!read || capacity == STABLE_CAP_READ || capacity == STABLE_CAP_READ_WRITE) && (!write || capacity == STABLE_CAP_WRITE || capacity == STABLE_CAP_READ_WRITE)
 }
 
 public machine stable_cap_any(
     capacity: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     capacity != STABLE_CAP_NONE
 }
 

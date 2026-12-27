@@ -90,7 +90,7 @@ public machine check(
         level_visits,
         normal
     );
-    match status == |tc|::TYPE_OK {
+    transition status == |tc|::TYPE_OK {
         false -> status,
         true ->
             verify_recursors(
@@ -133,7 +133,8 @@ machine telescope(
     level_visits: @mutable [|lv|::LevelVisit]
 ) -> Telescope
     requires state.used <= storage.length
-    terminates by storage.length - state.used {
+    terminates by storage.length - state.used
+{
     mutable intern_count: u64 = 0;
     let reduced: |tw|::TermOpResult = |tw|::weak_head_normalize(
         term_info,
@@ -156,7 +157,7 @@ machine telescope(
     state.budget = reduced.budget;
     let header: u64 = reduced.handle as u64;
     let cursor: u64 = state.used;
-    transition {
+    let outcome: Telescope = match {
         reduced.status != |tw|::KERNEL_OK -> Telescope { status: |tc|::map_kernel_error(reduced.status), .. },
         header >= terms.length || reduced.handle >= state.term_len -> Telescope { status: |tc|::TYPE_ERR_INVALID_HANDLE, .. },
         terms[header].tag != |tw|::TERM_PI -> Telescope {
@@ -171,7 +172,8 @@ machine telescope(
             state.used = cursor + 1;
             telescope(term_info, intern_slots, state, terms, levels, signature, storage, binder.c1, first, slots, work, reduction_args, steps, level_visits)
         }
-    }
+    };
+    outcome
 }
 
 machine uniform_parameters(
@@ -198,8 +200,9 @@ machine uniform_parameters(
     normal: @mutable [|lv|::NormalParameter]
 ) -> u8
     requires index <= expected.length && expected.length == actual.length
-    terminates by expected.length - index {
-    transition {
+    terminates by expected.length - index
+{
+    let outcome: u8 = match {
         index == expected.length -> |tc|::TYPE_OK,
         _ -> {
             let sort: |tc|::SortCheckResult = |tc|::infer_sort(
@@ -228,7 +231,7 @@ machine uniform_parameters(
             );
             state.term_len = sort.next_term_len;
             state.budget = sort.budget;
-            transition sort.status == |tc|::TYPE_OK {
+            match sort.status == |tc|::TYPE_OK {
                 false -> sort.status,
                 true -> {
                     let equal: |tc|::JudgmentResult = |tc|::drive_judgment(
@@ -262,7 +265,7 @@ machine uniform_parameters(
                     state.term_len = equal.next_term_len;
                     state.level_len = equal.next_level_len;
                     state.budget = equal.budget;
-                    transition {
+                    match {
                         equal.status != |tc|::TYPE_OK -> equal.status,
                         !equal.converted -> PARAMETER_MISMATCH,
                         _ ->
@@ -293,7 +296,8 @@ machine uniform_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_members(
@@ -320,7 +324,7 @@ machine check_members(
     normal: @mutable [|lv|::NormalParameter]
 ) -> u8 {
     let index: u64 = group.first;
-    transition {
+    let outcome: u8 = match {
         !group.valid || index >= group.constructors || group.constructors > decls.length || index >= decls.length -> INVALID_BLOCK,
         group.constructors - index > members.length -> |tc|::TYPE_ERR_STACK_OVERFLOW,
         _ -> {
@@ -356,7 +360,8 @@ machine check_members(
                 _ -> INVALID_BLOCK
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         term_info: @[|tw|::TermSummary],
@@ -385,9 +390,10 @@ machine check_members(
         normal: @mutable [|lv|::NormalParameter]
     ) -> u8
         requires index <= group.constructors
-        terminates by group.constructors - index {
+        terminates by group.constructors - index
+    {
         let base: u64 = group.first;
-        transition {
+        let outcome: u8 = match {
             index == group.constructors -> |tc|::TYPE_OK,
             index >= decls.length || index < base || base > decls.length || base > signature.length -> INVALID_BLOCK,
             state.used > storage.length -> |tc|::TYPE_ERR_STACK_OVERFLOW,
@@ -421,7 +427,7 @@ machine check_members(
                 );
                 state.term_len = sort.next_term_len;
                 state.budget = sort.budget;
-                transition {
+                match {
                     sort.status != |tc|::TYPE_OK -> sort.status,
                     _ -> {
                         let first: u64 = state.used;
@@ -444,7 +450,7 @@ machine check_members(
                         let end: u64 = spine.domains.end;
                         let handle: u64 = spine.result as u64;
                         let mask: u64 = index - base;
-                        transition {
+                        match {
                             spine.status != |tc|::TYPE_OK -> spine.status,
                             handle >= terms.length || terms[handle].tag != |tw|::TERM_SORT || terms[handle].payload != (|lv|::SORT_TYPE as u32) -> INVALID_BLOCK,
                             mask >= members.length || end > storage.length || first > end || start > first || param_count > end - first || param_count > storage.length - first || param_count > storage.length - start ->
@@ -481,7 +487,7 @@ machine check_members(
                                             normal
                                         )
                                 };
-                                transition same == |tc|::TYPE_OK {
+                                match same == |tc|::TYPE_OK {
                                     false -> same,
                                     true -> {
                                         members[mask] = member;
@@ -518,7 +524,8 @@ machine check_members(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -542,11 +549,12 @@ machine at_most(
     normal: @mutable [|lv|::NormalParameter]
 ) -> u8 {
     let result: |lv|::LevelCompareResult = |lv|::compare_levels(levels, length, level, target, |lv|::Relation::AtMost, level_visits, normal);
-    match {
+    let outcome: u8 = match {
         result.status != |lv|::LEVEL_OK -> |tc|::map_kernel_error(|tw|::level_error(result.status)),
         result.holds -> |tc|::TYPE_OK,
         _ -> UNIVERSE_VIOLATION
-    }
+    };
+    outcome
 }
 
 // The outputs and recursive occurrences use exactly the same parameter
@@ -576,7 +584,7 @@ machine occurrence(
     steps: u64
 ) -> u8 {
     let start: u64 = state.used;
-    transition {
+    let outcome: u8 = match {
         start > storage.length || depth >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_STACK_OVERFLOW,
         _ -> {
             let head: |ind|::Head = |ind|::Head {
@@ -610,7 +618,7 @@ machine occurrence(
                 reduction_args,
                 steps
             );
-            transition {
+            match {
                 found.status == |ind|::IND_ERR_KERNEL -> |tc|::map_kernel_error(found.kernel_status),
                 found.status == |ind|::IND_ERR_PARAM_MISMATCH -> PARAMETER_MISMATCH,
                 found.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE -> NOT_POSITIVE,
@@ -627,7 +635,8 @@ machine occurrence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine positive_domains(
@@ -640,12 +649,14 @@ machine positive_domains(
     index: u64
 ) -> bool8
     requires index <= domains.length
-    terminates by domains.length - index {
-    transition {
+    terminates by domains.length - index
+{
+    let outcome: bool8 = match {
         index == domains.length -> true,
         |ind|::contains_any_inductive_into(terms, byte_length, domains[index], family.base, family.count, seen, pending) -> false,
         _ -> positive_domains(terms, byte_length, domains, family, seen, pending, index + 1)
-    }
+    };
+    outcome
 }
 
 machine recursive_field(
@@ -679,7 +690,7 @@ machine recursive_field(
 ) -> u8 {
     let first: u64 = state.used;
     let range_value: u64 = state.recursive_count;
-    transition {
+    let outcome: u8 = match {
         first > storage.length || range_value >= recursive.length || index >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_STACK_OVERFLOW,
         _ -> {
             let field: Telescope = telescope(
@@ -699,7 +710,7 @@ machine recursive_field(
                 level_visits
             );
             let end: u64 = field.domains.end;
-            transition {
+            match {
                 field.status != |tc|::TYPE_OK -> field.status,
                 end < first || end > storage.length || end - first >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
                 !positive_domains(@terms[..], state.term_len, @storage[first..end], family, seen, pending, 0) -> NOT_POSITIVE,
@@ -730,12 +741,12 @@ machine recursive_field(
                         steps
                     );
                     let mask: u64 = member as u64;
-                    transition {
+                    match {
                         status != |tc|::TYPE_OK -> status,
                         mask >= members.length -> INVALID_BLOCK,
                         _ -> {
                             let bound: u8 = at_most(@levels[..], state.level_len, members[mask].level, target_level, level_visits, normal);
-                            transition bound == |tc|::TYPE_OK {
+                            match bound == |tc|::TYPE_OK {
                                 false -> bound,
                                 true -> {
                                     recursive[range_value] = |rules|::RecursiveField {
@@ -753,7 +764,8 @@ machine recursive_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fields(
@@ -788,8 +800,9 @@ machine fields(
     index: u64
 ) -> u8
     requires index <= end
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: u8 = match {
         index == end -> |tc|::TYPE_OK,
         index >= storage.length || index < first || params > index -> INVALID_BLOCK,
         _ -> {
@@ -820,11 +833,11 @@ machine fields(
             );
             state.term_len = sort.next_term_len;
             state.budget = sort.budget;
-            transition sort.status == |tc|::TYPE_OK {
+            match sort.status == |tc|::TYPE_OK {
                 false -> sort.status,
                 true -> {
                     let bound: u8 = at_most(@levels[..], state.level_len, sort.level, target_level, level_visits, normal);
-                    transition bound == |tc|::TYPE_OK {
+                    match bound == |tc|::TYPE_OK {
                         false -> bound,
                         true -> {
                             let status: u8 = match |ind|::contains_any_inductive_into(
@@ -868,7 +881,7 @@ machine fields(
                                     ),
                                 false -> |tc|::TYPE_OK
                             };
-                            transition status == |tc|::TYPE_OK {
+                            match status == |tc|::TYPE_OK {
                                 false -> status,
                                 true ->
                                     fields(
@@ -908,7 +921,8 @@ machine fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine constructor(
@@ -939,13 +953,13 @@ machine constructor(
     row: |tw|::Declaration,
     out: @mutable |rules|::Constructor
 ) -> u8 {
-    match row.kind {
+    let outcome: u8 = match row.kind {
         |tw|::DeclarationKind::Constructor { slot } -> {
             let owner: u64 = slot.inductive as u64;
             let base: u64 = family.base as u64;
             let start: u64 = state.used;
             let param_count: u64 = family.params as u64;
-            transition {
+            match {
                 owner < base || owner - base >= members.length -> INVALID_BLOCK,
                 start > storage.length || param_count > start -> |tc|::TYPE_ERR_STACK_OVERFLOW,
                 _ -> {
@@ -977,7 +991,7 @@ machine constructor(
                     );
                     state.term_len = sort.next_term_len;
                     state.budget = sort.budget;
-                    transition {
+                    match {
                         sort.status != |tc|::TYPE_OK -> sort.status,
                         _ -> {
                             let spine: Telescope = telescope(
@@ -997,7 +1011,7 @@ machine constructor(
                                 level_visits
                             );
                             let end: u64 = spine.domains.end;
-                            transition {
+                            match {
                                 spine.status != |tc|::TYPE_OK -> spine.status,
                                 end > storage.length || start > storage.length || start > end || param_count > end - start || param_count > storage.length - start || start > 18446744073709551615u64 - param_count ->
                                     PARAMETER_MISMATCH,
@@ -1027,7 +1041,7 @@ machine constructor(
                                         normal
                                     );
                                     let range_value: u64 = state.recursive_count;
-                                    transition {
+                                    match {
                                         same != |tc|::TYPE_OK -> same,
                                         _ ->
                                             finish_constructor(
@@ -1072,7 +1086,8 @@ machine constructor(
             }
         },
         _ -> INVALID_BLOCK
-    }
+    };
+    outcome
 }
 
 machine finish_constructor(
@@ -1108,7 +1123,8 @@ machine finish_constructor(
     spine_result: u32,
     out: @mutable |rules|::Constructor
 ) -> u8
-    requires mask < members.length && mask <= 4294967295u64 && first <= end {
+    requires mask < members.length && mask <= 4294967295u64 && first <= end
+{
     let target: u32 = members[mask].level;
     let checked: u8 = fields(
         term_info,
@@ -1141,7 +1157,7 @@ machine finish_constructor(
         end,
         first
     );
-    transition checked == |tc|::TYPE_OK {
+    let outcome: u8 = match checked == |tc|::TYPE_OK {
         false -> checked,
         true -> {
             let indices: u64 = state.used;
@@ -1170,7 +1186,7 @@ machine finish_constructor(
                 reduction_args,
                 steps
             );
-            transition status == |tc|::TYPE_OK {
+            match status == |tc|::TYPE_OK {
                 false -> status,
                 true -> {
                     $out = |rules|::Constructor {
@@ -1183,7 +1199,8 @@ machine finish_constructor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine analyze(
@@ -1219,7 +1236,7 @@ public machine analyze(
     state.used = 0;
     state.recursive_count = 0;
     state.declaration = position;
-    transition {
+    let outcome: u8 = match {
         !group.valid -> {
             state.declaration = group.failed_decl;
             INVALID_BLOCK
@@ -1259,7 +1276,7 @@ public machine analyze(
                         level_visits,
                         normal
                     );
-                    transition checked == |tc|::TYPE_OK {
+                    match checked == |tc|::TYPE_OK {
                         false -> checked,
                         true ->
                             walk(
@@ -1297,7 +1314,8 @@ public machine analyze(
                 _ -> INVALID_BLOCK
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         term_info: @[|tw|::TermSummary],
@@ -1330,15 +1348,16 @@ public machine analyze(
         normal: @mutable [|lv|::NormalParameter]
     ) -> u8
         requires position <= group.recursors
-        terminates by group.recursors - position {
+        terminates by group.recursors - position
+    {
         let first: u64 = group.constructors;
-        transition {
+        let outcome: u8 = match {
             position == group.recursors -> |tc|::TYPE_OK,
             position < first || position >= decls.length || first > decls.length || first > signature.length -> INVALID_BLOCK,
             _ -> {
                 let index: u64 = position - first;
                 state.declaration = position;
-                transition index < constructors.length {
+                match index < constructors.length {
                     false -> |tc|::TYPE_ERR_STACK_OVERFLOW,
                     true -> {
                         mutable parsed: |rules|::Constructor = |rules|::Constructor { .. };
@@ -1370,7 +1389,7 @@ public machine analyze(
                             decls[position],
                             @mutable parsed
                         );
-                        transition status == |tc|::TYPE_OK {
+                        match status == |tc|::TYPE_OK {
                             false -> status,
                             true -> {
                                 constructors[index] = parsed;
@@ -1409,7 +1428,8 @@ public machine analyze(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1435,7 +1455,7 @@ machine verify_recursors(
     normal: @mutable [|lv|::NormalParameter]
 ) -> u8 {
     let base: u64 = group.first;
-    transition {
+    let outcome: u8 = match {
         !group.valid || base >= decls.length || base >= (|lv|::U32_MAX as u64) || group.recursors > group.end -> INVALID_BLOCK,
         _ -> {
             let row: |tw|::Declaration = decls[base];
@@ -1453,7 +1473,7 @@ machine verify_recursors(
                         false -> parameters
                     };
                     mutable arena: |build|::State = |build|::State { term_count: state.term_len as u64, .. };
-                    transition {
+                    match {
                         motive.status != |lv|::LEVEL_OK -> |tc|::map_kernel_error(|tw|::level_error(motive.status)),
                         nm > members.length || nc > constructors.length || nr > recursive.length || used > storage.length -> |tc|::TYPE_ERR_STACK_OVERFLOW,
                         _ -> {
@@ -1487,7 +1507,7 @@ machine verify_recursors(
                                 level_visits,
                                 normal
                             );
-                            transition {
+                            match {
                                 verified != |tc|::TYPE_OK -> verified,
                                 group.constructors > group.recursors || group.recursors > group.end || group.end > signature.length -> INVALID_BLOCK,
                                 _ -> {
@@ -1510,7 +1530,7 @@ machine verify_recursors(
                                         @storage[..used],
                                         group.constructors
                                     );
-                                    transition {
+                                    match {
                                         result != |tc|::TYPE_OK -> result,
                                         arena.term_count >(|lv|::U32_MAX as u64) -> |tc|::TYPE_ERR_ARENA_FULL,
                                         _ -> {
@@ -1527,7 +1547,8 @@ machine verify_recursors(
                 _ -> INVALID_BLOCK
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         state: @mutable State,
@@ -1552,8 +1573,9 @@ machine verify_recursors(
         normal: @mutable [|lv|::NormalParameter]
     ) -> u8
         requires index <= end
-        terminates by end - index {
-        transition {
+        terminates by end - index
+    {
+        let outcome: u8 = match {
             index == end -> |tc|::TYPE_OK,
             index < first || index >= decls.length || index >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
             _ -> {
@@ -1563,7 +1585,7 @@ machine verify_recursors(
                 let ty: u32 = decls[index].ty;
                 let expected: u32 = |rec|::derive(@mutable arena, terms, slots, work, steps, layout, members, constructors, recursive, storage, target);
                 let byte_length: u64 = arena.term_count;
-                transition {
+                match {
                     arena.status != |tw|::KERNEL_OK -> |tc|::map_kernel_error(arena.status),
                     byte_length >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
                     !|seq|::structurally_equal(@terms[..], byte_length as u32, levels, level_len, ty, expected, state.comparison, visits, |seq|::visit_budget(visits.length), level_visits, normal) ->
@@ -1593,7 +1615,8 @@ machine verify_recursors(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1614,19 +1637,21 @@ machine publish(
     index: u64
 ) -> u8
     requires index <= group.end
-    terminates by group.end - index {
-    transition {
+    terminates by group.end - index
+{
+    let outcome: u8 = match {
         index == group.end -> |tc|::TYPE_OK,
         index < group.constructors || index >= signature.length -> INVALID_BLOCK,
         _ -> {
             state.declaration = index;
             let status: u8 = publish_one(arena, terms, signature, slots, work, steps, layout, group, members, constructors, recursive, storage, index);
-            transition status == |tc|::TYPE_OK {
+            match status == |tc|::TYPE_OK {
                 false -> status,
                 true -> publish(state, arena, terms, signature, slots, work, steps, layout, group, members, constructors, recursive, storage, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_one(
@@ -1644,11 +1669,12 @@ machine publish_one(
     storage: @[u32],
     index: u64
 ) -> u8
-    requires index < group.end && index >= group.constructors && index < signature.length {
-    match index < group.recursors {
+    requires index < group.end && index >= group.constructors && index < signature.length
+{
+    let outcome: u8 = match index < group.recursors {
         true -> {
             let count: u64 = index - group.constructors;
-            transition count >= constructors.length {
+            match count >= constructors.length {
                 true -> INVALID_BLOCK,
                 false -> {
                     let ctor: |rules|::Constructor = constructors[count];
@@ -1657,7 +1683,7 @@ machine publish_one(
                     let right: u64 = ctor.recursive.end;
                     let first: u64 = ctor.fields.start;
                     let end: u64 = ctor.fields.end;
-                    transition {
+                    match {
                         left > right || right > recursive.length || first > end || end >(|lv|::U32_MAX as u64) || owner >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
                         _ -> {
                             let fields: u64 = end - first;
@@ -1674,7 +1700,7 @@ machine publish_one(
                                 constructors.length,
                                 fields
                             );
-                            transition arena.status == |tw|::KERNEL_OK {
+                            match arena.status == |tw|::KERNEL_OK {
                                 false -> |tc|::map_kernel_error(arena.status),
                                 true -> {
                                     let branch: |rules|::Branch = |rules|::Branch {
@@ -1696,11 +1722,11 @@ machine publish_one(
             let mask: u64 = index - group.recursors;
             let prefix: u64 = (layout.params as u64) +| members.length +| constructors.length;
             let owner: u64 = (layout.base as u64) +| mask;
-            transition {
+            match {
                 mask >= members.length || prefix >(|lv|::U32_MAX as u64) || owner >(|lv|::U32_MAX as u64) -> INVALID_BLOCK,
                 _ -> {
                     let span: |rules|::Span = members[mask].indices;
-                    transition span.start > span.end || span.end >(|lv|::U32_MAX as u64) {
+                    match span.start > span.end || span.end >(|lv|::U32_MAX as u64) {
                         true -> INVALID_BLOCK,
                         false -> {
                             let info: |rules|::Eliminator = |rules|::Eliminator {
@@ -1715,5 +1741,6 @@ machine publish_one(
                 }
             }
         }
-    }
+    };
+    outcome
 }

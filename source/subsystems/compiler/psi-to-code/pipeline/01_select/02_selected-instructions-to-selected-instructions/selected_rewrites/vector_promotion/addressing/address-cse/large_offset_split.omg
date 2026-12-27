@@ -23,13 +23,13 @@ public machine scalar_mem_spec(
     byte_offset: u32,
     byte_size: u8
 ) -> ScalarMemSpec {
-    transition kind {
+    let outcome: ScalarMemSpec = match kind {
         3u8 -> ScalarMemSpec { valid: true, byte_offset: byte_offset, scale: 1u32 },
         4u8 -> ScalarMemSpec { valid: true, byte_offset: byte_offset, scale: 2u32 },
         5u8 -> ScalarMemSpec { valid: true, byte_offset: byte_offset, scale: 4u32 },
         6u8 -> ScalarMemSpec { valid: true, byte_offset: byte_offset, scale: 8u32 },
         7u8 -> {
-            transition byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 {
+            match byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 {
                 true -> ScalarMemSpec {
                         valid: true,
                         byte_offset: byte_offset,
@@ -39,7 +39,8 @@ public machine scalar_mem_spec(
             }
         },
         _ -> ScalarMemSpec { valid: false, byte_offset: 0u32, scale: 0u32 }
-    }
+    };
+    outcome
 }
 
 public data CandState [copy] {
@@ -76,19 +77,21 @@ machine has_any_large_offset(
     inst_index: u64
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index >= inst_count || inst_index >= insts.length {
         true -> false,
         false -> {
             let ins: |regs|::InstRec = insts[inst_index];
             let hi: u32 = ins.byte_offset & PAGE_HI_MASK;
             let lo: u32 = ins.byte_offset & PAGE_LO_MASK;
-            transition ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && hi > 0u32 && lo > 0u32 {
+            match ins.kind == |regs|::INST_ADDR_OFFSET && ins.op_count == 2u8 && hi > 0u32 && lo > 0u32 {
                 true -> true,
                 false -> has_any_large_offset(insts, inst_count, inst_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_cands_loop(
@@ -96,14 +99,16 @@ machine clear_cands_loop(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= cands.length
-    terminates by cands.length - vreg_index {
-    transition vreg_index >= cands.length {
+    terminates by cands.length - vreg_index
+{
+    let outcome: u64 = match vreg_index >= cands.length {
         true -> 0u64,
         false -> {
             cands[vreg_index] = cand_empty();
             clear_cands_loop(cands, vreg_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_candidates_loop(
@@ -115,8 +120,9 @@ machine collect_candidates_loop(
     found: bool8
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index >= inst_count || inst_index >= insts.length {
         true -> found,
         false -> {
             let ins: |regs|::InstRec = insts[inst_index];
@@ -128,7 +134,8 @@ machine collect_candidates_loop(
             let next_found: bool8 = set_cand_if(eligible, cands, ins.op1, inst_index, ins.byte_offset, found);
             collect_candidates_loop(insts, inst_count, facts, cands, inst_index + 1u64, next_found)
         }
-    }
+    };
+    outcome
 }
 
 machine set_cand_if(
@@ -139,10 +146,10 @@ machine set_cand_if(
     off1: u32,
     prev_found: bool8
 ) -> bool8 {
-    transition eligible && destination < cands.length {
+    let outcome: bool8 = match eligible && destination < cands.length {
         true -> {
             let existing: CandState = cands[destination];
-            transition existing.def_inst != |regs|::EMPTY_IDX {
+            match existing.def_inst != |regs|::EMPTY_IDX {
                 true -> {
                     cands[destination] = CandState {
                         active: false,
@@ -168,14 +175,15 @@ machine set_cand_if(
             }
         },
         false -> prev_found
-    }
+    };
+    outcome
 }
 
 machine disqualify_vreg(
     cands: @mutable [CandState],
     value: u64
 ) -> u64 {
-    transition value < cands.length {
+    let outcome: u64 = match value < cands.length {
         true -> {
             let st: CandState = cands[value];
             cands[value] = CandState {
@@ -189,7 +197,8 @@ machine disqualify_vreg(
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine check_operand_use(
@@ -202,11 +211,11 @@ machine check_operand_use(
     users: @mutable [SplitUser],
     user_len: u64
 ) -> u64 {
-    transition op_pos >= ins.op_count || access == |regs|::ACCESS_NONE || access == |regs|::ACCESS_DEF || value >= cands.length {
+    let outcome: u64 = match op_pos >= ins.op_count || access == |regs|::ACCESS_NONE || access == |regs|::ACCESS_DEF || value >= cands.length {
         true -> user_len,
         false -> {
             let st: CandState = cands[value];
-            transition !st.active {
+            match !st.active {
                 true -> user_len,
                 false -> {
                     let spec: ScalarMemSpec = scalar_mem_spec(ins.kind, ins.byte_offset, ins.byte_size);
@@ -214,7 +223,7 @@ machine check_operand_use(
                         && spec.scale >= 1u32;
                     let remaining: u32 = 4294967295u32 - st.off1;
                     let no_ovf: bool8 = spec.byte_offset <= remaining;
-                    transition mem_ok && no_ovf {
+                    match mem_ok && no_ovf {
                         false -> {
                             _ = disqualify_vreg(cands, value);
                             user_len
@@ -225,7 +234,7 @@ machine check_operand_use(
                             let lo: u32 = combined & PAGE_LO_MASK;
                             let aligned: bool8 = (lo & (spec.scale - 1u32)) == 0u32;
                             let page_ok: bool8 = hi > 0u32 && aligned && (!st.has_hi || st.target_hi == hi);
-                            transition page_ok && user_len < users.length && st.user_count < 18446744073709551615u64 {
+                            match page_ok && user_len < users.length && st.user_count < 18446744073709551615u64 {
                                 true -> {
                                     cands[value] = CandState {
                                         active: true,
@@ -248,7 +257,8 @@ machine check_operand_use(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_uses_loop(
@@ -260,8 +270,9 @@ machine scan_uses_loop(
     user_len: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: u64 = match inst_index >= inst_count || inst_index >= insts.length {
         true -> user_len,
         false -> {
             let ins: |regs|::InstRec = insts[inst_index];
@@ -269,7 +280,8 @@ machine scan_uses_loop(
             let u2: u64 = check_operand_use(ins, inst_index, 1u8, ins.op1, ins.op1_access, cands, users, u1);
             scan_uses_loop(insts, inst_count, cands, users, inst_index + 1u64, u2)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_def_splits_loop(
@@ -279,8 +291,9 @@ machine apply_def_splits_loop(
     changed: bool8
 ) -> bool8
     requires vreg_index <= cands.length
-    terminates by cands.length - vreg_index {
-    transition vreg_index >= cands.length {
+    terminates by cands.length - vreg_index
+{
+    let outcome: bool8 = match vreg_index >= cands.length {
         true -> changed,
         false -> {
             let st: CandState = cands[vreg_index];
@@ -288,7 +301,8 @@ machine apply_def_splits_loop(
             let next_changed: bool8 = apply_one_def(ok, insts, st.def_inst, st.target_hi, changed);
             apply_def_splits_loop(insts, cands, vreg_index + 1u64, next_changed)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_one_def(
@@ -298,7 +312,7 @@ machine apply_one_def(
     hi: u32,
     prev: bool8
 ) -> bool8 {
-    transition ok && def_idx < insts.length {
+    let outcome: bool8 = match ok && def_idx < insts.length {
         true -> {
             let old: |regs|::InstRec = insts[def_idx];
             insts[def_idx] = |regs|::InstRec {
@@ -322,7 +336,8 @@ machine apply_one_def(
             true
         },
         false -> prev
-    }
+    };
+    outcome
 }
 
 machine apply_user_offsets_loop(
@@ -333,8 +348,9 @@ machine apply_user_offsets_loop(
     user_index: u64
 ) -> u64
     requires user_index <= users.length
-    terminates by users.length - user_index {
-    transition user_index >= user_len || user_index >= users.length {
+    terminates by users.length - user_index
+{
+    let outcome: u64 = match user_index >= user_len || user_index >= users.length {
         true -> 0u64,
         false -> {
             let unit_value: SplitUser = users[user_index];
@@ -342,7 +358,8 @@ machine apply_user_offsets_loop(
             _ = apply_one_user(ok, insts, unit_value.inst_idx, unit_value.new_lo);
             apply_user_offsets_loop(insts, cands, users, user_len, user_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_one_user(
@@ -351,7 +368,7 @@ machine apply_one_user(
     inst_idx: u64,
     new_lo: u32
 ) -> u64 {
-    transition ok && inst_idx < insts.length {
+    let outcome: u64 = match ok && inst_idx < insts.length {
         true -> {
             let old: |regs|::InstRec = insts[inst_idx];
             insts[inst_idx] = |regs|::InstRec {
@@ -375,7 +392,8 @@ machine apply_one_user(
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `address_cse.rs::split_aarch64_large_address_offsets` (`#19184`):
@@ -390,16 +408,16 @@ public machine split_aarch64_large_address_offsets(
     cands: @mutable [CandState],
     users: @mutable [SplitUser]
 ) -> bool8 {
-    transition arch != ARCH_AARCH64 || inst_count > insts.length {
+    let outcome: bool8 = match arch != ARCH_AARCH64 || inst_count > insts.length {
         true -> false,
         false -> {
             let any_large: bool8 = has_any_large_offset(insts, inst_count, 0u64);
-            transition !any_large {
+            match !any_large {
                 true -> false,
                 false -> {
                     _ = clear_cands_loop(cands, 0u64);
                     let found: bool8 = collect_candidates_loop(insts, inst_count, facts, cands, 0u64, false);
-                    transition !found {
+                    match !found {
                         true -> false,
                         false -> {
                             let user_len: u64 = scan_uses_loop(insts, inst_count, cands, users, 0u64, 0u64);
@@ -411,5 +429,6 @@ public machine split_aarch64_large_address_offsets(
                 }
             }
         }
-    }
+    };
+    outcome
 }

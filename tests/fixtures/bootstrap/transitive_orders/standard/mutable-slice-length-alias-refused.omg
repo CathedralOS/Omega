@@ -1,2 +1,2 @@
-machine f(s: @mutable [u32]) -> u32 { mutable n: u64 = s.length; n = 1u64; transition n == 0u64 { true -> 0u32, false -> { s[0u64] = 1u32; s[0u64] } } }
+machine f(s: @mutable [u32]) -> u32 { mutable n: u64 = s.length; n = 1u64; let outcome: u32 = match n == 0u64 { true -> 0u32, false -> { s[0u64] = 1u32; s[0u64] } }; outcome }
 machine main() -> u8 { 42u8 }

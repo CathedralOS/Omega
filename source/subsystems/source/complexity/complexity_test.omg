@@ -14,7 +14,8 @@ public trait SourceComplexityTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -24,7 +25,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -54,7 +56,8 @@ machine test_analyze_paths(
     requires initial_arg_count <= initial_args.length
     requires initial_arg_count <= 8u64
     requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64 {
+    requires initial_length_count <= 8u64
+{
     mutable call_frames: [|paths|::CallFrameState; 16];
     mutable walk_frames: [|paths|::WalkFrame; 24];
     mutable active_loops: [|paths|::LoopEntry; 16];
@@ -96,7 +99,8 @@ machine test_detect_cycle(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length {
+    requires out_start <= out_cycle_blocks.length
+{
     mutable disc_index_scratch: [u64; 16];
     mutable lowlink_scratch: [u64; 16];
     mutable flags_scratch: [u8; 16];
@@ -142,7 +146,8 @@ machine test_analyze_program(
     summary_table: @mutable [|ls|::SummaryRecord],
     partial_helpers_out: @mutable [|report|::PartialHelperEntry]
 ) -> |report|::ComplexityReport
-    requires machine_count <= machines.length {
+    requires machine_count <= machines.length
+{
     mutable call_frames: [|paths|::CallFrameState; 16];
     mutable walk_frames: [|paths|::WalkFrame; 24];
     mutable active_loops: [|paths|::LoopEntry; 16];
@@ -176,7 +181,8 @@ machine test_analyze_program(
 
 public machine test_work_algebra_channels_and_report_review()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `work.rs::tests::crash_skips_caller_tail`.
     let crash_ch: |wa|::WorkChannels = |wa|::channels_stopped(12u64);
     let call_out: |wa|::ChannelsOutcome = |wa|::channels_choice(|wa|::channels_charge(2u64), crash_ch);
@@ -233,7 +239,8 @@ public machine test_work_algebra_channels_and_report_review()
 
 public machine test_lengths_fuel_and_summary_table()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `views.rs::tests::a_branch_pays_only_for_lengths_on_its_path`.
     mutable entries: [|ls|::SlotLengthEntry; 8];
     let fuel0: |wa|::FuelState = |wa|::FuelState { remaining: 4u64 };
@@ -295,7 +302,8 @@ public machine test_lengths_fuel_and_summary_table()
 
 public machine test_inputs_traversals_and_triangular_estimate()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Conjunctive requires maximum extraction: `v <= 100 && v < 65 && v == 80` -> min(100, 64, 80) = 64.
     let clauses: [|ie|::RequiresClause; 3] = [
         |ie|::RequiresClause {
@@ -570,7 +578,8 @@ machine empty_path_edge(
 
 public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Acyclic diamond CFG: B1 (2u + 1u term) -> B2 (4u + 1u) or B3 (9u + 1u) -> B4 (3u + 1u return).
     // Expected max path: B1(3) + B3(10) + B4(4) = 17. B4 is reused via suffix cache on second visit.
     let op_work2: |paths|::PathOperation = simple_path_op(blank_block_op(), 2u64, false);
@@ -830,7 +839,8 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
 
 public machine test_paths_calls_cleanup_terminators_and_limits()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Machine 10 (caller): calls Machine 11 twice (via op_call), then returns with cleanup calling Machine 12.
     // Machine 11 (helper): 6u op + 1u return = 7u. Second call hits summary table!
     // Machine 12 (cleanup): 3u op + 1u return = 4u.
@@ -1233,16 +1243,18 @@ machine bytes_equal_test_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index == left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index == left.length {
         true -> true,
         false -> {
-            transition left[byte_index] != right[byte_index] {
+            match left[byte_index] != right[byte_index] {
                 true -> false,
                 false -> bytes_equal_test_loop(left, right, byte_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selected_helper(
@@ -1250,7 +1262,7 @@ machine selected_helper(
     expected_index: u64,
     expected_id: u64
 ) -> bool8 {
-    match selected {
+    transition selected {
         |helpers|::Selection::Found { machine_index, machine_id } -> machine_index == expected_index && machine_id == expected_id,
         |helpers|::Selection::NotFound -> false,
         |helpers|::Selection::Ambiguous -> false
@@ -1259,7 +1271,8 @@ machine selected_helper(
 
 public machine test_only_a_full_path_or_unique_leaf_selects_a_published_helper()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: @[u8] = "pkg::alpha::workpkg::beta::workpkg::gamma::unique";
     mutable machine_ids: [u64; 3] = [10, 20, 30];
     let starts: [u64; 3] = [0, 16, 31];
@@ -1281,9 +1294,10 @@ machine expect_identity(
     identity: @[u8],
     expected_path: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(identity.length > 512);
-    transition expected_path.length <= identity.length {
+    match expected_path.length <= identity.length {
         false -> {
             crash Trap;
         },
@@ -1291,12 +1305,13 @@ machine expect_identity(
             require_true(bytes_equal_test(@identity[..expected_path.length], expected_path));
             require_true(bytes_equal_test(@identity[expected_path.length..], "[m10]"));
         }
-    }
+    };
 }
 
 public machine test_report_cycles_partial_helpers_and_rendering()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Single-cycle SCC detection and rejection of multiple cycles.
     // Graph A (single cycle): b0 -> b1 -> b2 -> b1, b1 -> b3 (return).
     // Expected cycle blocks: b1 (101), b2 (102).
@@ -1678,7 +1693,8 @@ public machine test_report_cycles_partial_helpers_and_rendering()
 
 public machine test_wired_all_complexity_entrypoints()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. inputs_and_estimate.omg
     let nf: |ie|::NumberFact = |cep|::complexity_fact_absent();
     require_true(!nf.present);
@@ -1720,12 +1736,13 @@ machine fill_linear_chain_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index == blocks.length {
+    blocks.length - index
+{
+    match index == blocks.length {
         true -> {},
         false -> {
             let block_id: u64 = index + 1u64;
-            transition index + 1u64 == blocks.length {
+            match index + 1u64 == blocks.length {
                 true -> {
                     blocks[index] = empty_path_block(block_id, |paths|::TERM_RETURN, 1u64);
                 },
@@ -1739,7 +1756,7 @@ machine fill_linear_chain_blocks(
                 }
             }
         }
-    }
+    };
 }
 
 machine fill_call_chain_machines(
@@ -1753,8 +1770,9 @@ machine fill_call_chain_machines(
     blocks.length == machines.length
     requires ops.length == machines.length - 1u64
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index == machines.length {
+    terminates by machines.length - index
+{
+    match index == machines.length {
         true -> {},
         false -> {
             let machine_id: u64 = index + 1u64;
@@ -1766,7 +1784,7 @@ machine fill_call_chain_machines(
                 cycle_start: 0u64,
                 cycle_count: 0u64
             };
-            transition index + 1u64 == machines.length {
+            match index + 1u64 == machines.length {
                 true -> {
                     blocks[index] = empty_path_block(1u64, |paths|::TERM_RETURN, 1u64);
                 },
@@ -1783,12 +1801,13 @@ machine fill_call_chain_machines(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
     let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
     let empty_ops: [|paths|::PathOperation; 1] = [simple_path_op(blank_block_op(), 0u64, false)];
@@ -2049,8 +2068,9 @@ machine fill_tarjan_40_blocks(
 )
     requires
     blocks.length >= 40u64 && edges.length >= 42u64 && block_index <= 40u64
-    terminates by 40u64 - block_index {
-    transition block_index == 40u64 {
+    terminates by 40u64 - block_index
+{
+    match block_index == 40u64 {
         true -> {},
         false -> {
             let block_id: u64 = 1000u64 + block_index;
@@ -2164,7 +2184,7 @@ machine fill_tarjan_40_blocks(
             };
             fill_tarjan_40_blocks(blocks, edges, add_cycle_back_edge, add_second_self_loop, block_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_cycle_blocks_25(
@@ -2173,14 +2193,15 @@ machine verify_cycle_blocks_25(
 )
     requires out_cycle_blocks.length >= 25u64 && slot_index <= 25u64
     terminates by 25u64 - slot_index
-    crashes? Trap {
-    transition slot_index == 25u64 {
+    crashes? Trap
+{
+    match slot_index == 25u64 {
         true -> {},
         false -> {
             require_true(out_cycle_blocks[slot_index] == 1010u64 + slot_index);
             verify_cycle_blocks_25(out_cycle_blocks, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_71_partial_helper_machines(
@@ -2190,8 +2211,9 @@ machine fill_71_partial_helper_machines(
 )
     requires machines.length >= 71u64 &&
     blocks.length >= 71u64 && machine_index <= 71u64
-    terminates by 71u64 - machine_index {
-    transition machine_index == 71u64 {
+    terminates by 71u64 - machine_index
+{
+    match machine_index == 71u64 {
         true -> {},
         false -> {
             machines[machine_index] = |paths|::PathMachine {
@@ -2229,12 +2251,13 @@ machine fill_71_partial_helper_machines(
             };
             fill_71_partial_helper_machines(machines, blocks, machine_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. O(V+E) iterative Tarjan SCC over 40 blocks (> 16 legacy MAX_CYCLE_BLOCKS).
     mutable blocks: [|paths|::PathBlock; 40];
     mutable edges: [|paths|::PathEdge; 42];
@@ -2396,14 +2419,15 @@ machine fill_complexity_sentinel_loop(
     cursor: u64
 )
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    match cursor == buffer.length {
         true -> {},
         false -> {
             buffer[cursor] = value;
             fill_complexity_sentinel_loop(buffer, value, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine all_complexity_bytes_equal_loop(
@@ -2412,21 +2436,24 @@ machine all_complexity_bytes_equal_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: bool8 = match cursor == buffer.length {
         true -> true,
         false -> {
-            transition buffer[cursor] != value {
+            match buffer[cursor] != value {
                 true -> false,
                 false -> all_complexity_bytes_equal_loop(buffer, value, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_review_fail_closed_and_render_atomicity_hardening()
     satisfies SourceComplexityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown conclusion kinds in `review_against` fail closed to REVIEW_INCOMPLETE (never clear review!).
     let num10: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: |wa|::CONCLUSION_NUMERIC, maximum: 10u64 };
     let bad99: |wa|::ReportConclusion = |wa|::ReportConclusion { kind: 99u8, maximum: 10u64 };

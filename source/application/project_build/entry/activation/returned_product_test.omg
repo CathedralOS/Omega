@@ -654,7 +654,7 @@ machine check_plan(
                     |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
                 }
             }
-    }
+    };
 }
 
 machine check_named_variant(
@@ -717,7 +717,7 @@ machine check_named_variant(
                     |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
                 }
             }
-    }
+    };
 }
 
 public machine test_returned_settings_round_trip_and_completeness(
@@ -847,6 +847,6 @@ public machine test_returned_settings_round_trip_and_completeness(
                         |planner|::release_dynamic_manifest_buffers(move manifest_buffers);
                     }
                 }
-        }
+        };
     }
 }

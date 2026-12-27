@@ -55,10 +55,10 @@ public machine frozen_numerical_control()
             association_tail: 1800 as + |numeric_policy|::Wrapping,
             ties: 1 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_1(),
             false -> failed()
-        }
+        };
     }
 
     machine case_1()
@@ -90,10 +90,10 @@ public machine frozen_numerical_control()
             association_tail: 1080 as + |numeric_policy|::Wrapping,
             ties: 6 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_2(),
             false -> failed()
-        }
+        };
     }
 
     machine case_2()
@@ -126,10 +126,10 @@ public machine frozen_numerical_control()
             association_tail: 3024 as + |numeric_policy|::Wrapping,
             ties: 1 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_3(),
             false -> failed()
-        }
+        };
     }
 
     machine case_3()
@@ -162,10 +162,10 @@ public machine frozen_numerical_control()
             association_tail: 11200 as + |numeric_policy|::Wrapping,
             ties: 2 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_4(),
             false -> failed()
-        }
+        };
     }
 
     machine case_4()
@@ -197,10 +197,10 @@ public machine frozen_numerical_control()
             association_tail: 360 as + |numeric_policy|::Wrapping,
             ties: 2 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_5(),
             false -> failed()
-        }
+        };
     }
 
     machine case_5()
@@ -231,10 +231,10 @@ public machine frozen_numerical_control()
             association_tail: 6 as + |numeric_policy|::Wrapping,
             ties: 1 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> case_6(),
             false -> failed()
-        }
+        };
     }
 
     machine case_6()
@@ -266,10 +266,10 @@ public machine frozen_numerical_control()
             association_tail: 1080 as + |numeric_policy|::Wrapping,
             ties: 6 as + |numeric_policy|::Wrapping
         };
-        transition snapshot(@model, @expected) {
+        match snapshot(@model, @expected) {
             true -> passed(),
             false -> failed()
-        }
+        };
     }
 
     machine passed() {

@@ -23,19 +23,20 @@ public machine failure_context(
 ) -> u64 {
     let name: |selection|::Text = group_name(groups, group_names, ordinal);
     let bytes: @[u8] = |retained_inputs|::bytes_slice(group_names);
-    transition {
+    let outcome: u64 = match {
         name.start >= name.end || name.end > bytes.length -> 0,
         _ -> {
             let group: @[u8] = @bytes[name.start..name.end];
             mutable prefix: [u8; 2048];
             let size: u64 = |diagnostics|::join_message(@mutable prefix[..], ": test `", test_name, "` in group `", group, "`");
-            transition {
+            match {
                 test_name.length == 0 || size == 0 || size > prefix.length ->
                     |diagnostics|::join_message(output, ": test group `", group, "` (target `", target, "`)"),
                 _ -> |diagnostics|::join_message(output, @prefix[..size], " (target `", target, "`)", "")
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_name(
@@ -52,7 +53,8 @@ machine group_name(
 public machine write_empty_comparison(
     target: u8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("0 registered test comparisons (target `");
     |err|::ErrorConsole::write(|targets|::profile_target_name(target));
     |err|::ErrorConsole::write_line("`)");
@@ -62,7 +64,8 @@ public machine write_disabled(
     target: @[u8],
     prefix: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write("registered tests disabled by Build (target `");
     |err|::ErrorConsole::write(target);
@@ -76,7 +79,8 @@ public machine write(
     target: @[u8],
     prefix: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     visit(groups, group_names, unmatched, target, prefix, 0)
 
     machine visit(
@@ -89,8 +93,9 @@ public machine write(
     )
         reaches |process|::StandardError
         requires index <= unmatched.length
-        terminates by unmatched.length - index {
-        transition {
+        terminates by unmatched.length - index
+    {
+        match {
             index >= unmatched.length || index >= groups.count || index >= groups.rows.length -> {},
             _ -> {
                 let disabled: bool8 = groups.rows[index].disabled;
@@ -100,7 +105,7 @@ public machine write(
                 };
                 visit(groups, group_names, unmatched, target, prefix, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -112,10 +117,11 @@ machine write_group(
     prefix: @[u8],
     disabled: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let name: |selection|::Text = group_name(groups, group_names, index);
     let bytes: @[u8] = |retained_inputs|::bytes_slice(group_names);
-    transition name.start < name.end && name.end <= bytes.length {
+    match name.start < name.end && name.end <= bytes.length {
         false -> {},
         true -> {
             |err|::ErrorConsole::write(prefix);
@@ -130,7 +136,7 @@ machine write_group(
                 false -> |err|::ErrorConsole::write_line("` matched 0 tests")
             }
         }
-    }
+    };
 }
 
 // Write each component directly so a long qualified name cannot truncate
@@ -143,7 +149,8 @@ public machine write_pass(
     target: @[u8],
     message: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     write_label(groups, group_names, ordinal, test_name, target, "test `");
     |err|::ErrorConsole::write_line(message)
 }
@@ -157,7 +164,8 @@ public machine write_planned(
     plan: |engine_plan|::Plan,
     route: |preflight|::Route
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     write_label(groups, group_names, ordinal, test_name, target, "test plan for `");
     |err|::ErrorConsole::write("Psi interpreter ");
     |err|::ErrorConsole::write(|engine_plan|::psi_status(plan));
@@ -186,7 +194,8 @@ machine write_label(
     target: @[u8],
     prefix: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let name: |selection|::Text = group_name(groups, group_names, ordinal);
     |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write(test_name);

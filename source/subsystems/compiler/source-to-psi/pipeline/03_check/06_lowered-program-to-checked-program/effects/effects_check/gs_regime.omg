@@ -49,7 +49,7 @@ public data GsCheckResult [copy] {
 public machine toggle_gs(
     regime: u8
 ) -> u8 {
-    match regime {
+    transition regime {
         1u8 -> 2u8,
         2u8 -> 1u8,
         _ -> regime
@@ -60,14 +60,15 @@ public machine join_gs(
     existing: u8,
     incoming: u8
 ) -> u8 {
-    match existing == 0u8 {
+    let outcome: u8 = match existing == 0u8 {
         true -> incoming,
         false ->
             match existing == incoming {
                 true -> existing,
                 false -> 3u8
             }
-    }
+    };
+    outcome
 }
 
 data OpsWalkResult [copy] {
@@ -90,8 +91,9 @@ machine walk_gs_ops(
 ) -> OpsWalkResult
     requires op_end <= ops.length
     requires op_idx <= op_end
-    terminates by op_end - op_idx {
-    transition op_idx == op_end {
+    terminates by op_end - op_idx
+{
+    let outcome: OpsWalkResult = match op_idx == op_end {
         true -> OpsWalkResult {
                 regime: regime,
                 halted: false,
@@ -128,7 +130,8 @@ machine walk_gs_ops(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_gs_succs(
@@ -146,8 +149,9 @@ machine propagate_gs_succs(
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
     ensures result.len <= worklist.length
-    terminates by s_end - s_idx {
-    transition s_idx == s_end {
+    terminates by s_end - s_idx
+{
+    let outcome: GsPushResult = match s_idx == s_end {
         true -> GsPushResult { ok: true, len: w_len },
         false -> {
             let target: u64 = succs[s_idx] as u64;
@@ -172,7 +176,8 @@ machine propagate_gs_succs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_gs_states(
@@ -182,14 +187,16 @@ machine clear_gs_states(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> count,
         false -> {
             buffer[index] = 0u8;
             clear_gs_states(count, index + 1u64, buffer)
         }
-    }
+    };
+    outcome
 }
 
 machine gs_worklist_loop(
@@ -207,8 +214,9 @@ machine gs_worklist_loop(
     blocks.length
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
-    terminates by budget {
-    transition w_len == 0u64 {
+    terminates by budget
+{
+    let outcome: GsCheckResult = match w_len == 0u64 {
         true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
         false ->
             match budget == 0u64 {
@@ -385,7 +393,8 @@ machine gs_worklist_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_swapgs_op(
@@ -393,15 +402,17 @@ machine has_swapgs_op(
     op_index: u64
 ) -> bool8
     requires op_index <= ops.length
-    terminates by ops.length - op_index {
-    transition op_index == ops.length {
+    terminates by ops.length - op_index
+{
+    let outcome: bool8 = match op_index == ops.length {
         true -> false,
         false ->
             match ops[op_index].kind == GS_OP_SWAPGS {
                 true -> true,
                 false -> has_swapgs_op(ops, op_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_gs_regime(
@@ -417,8 +428,9 @@ public machine validate_gs_regime(
     requires block_count <=
     blocks.length
     requires block_count <= entry_states.length
-    requires worklist.length > 0u64 {
-    match !enters_with_user_gs && !has_swapgs_op(ops, 0u64) {
+    requires worklist.length > 0u64
+{
+    let outcome: GsCheckResult = match !enters_with_user_gs && !has_swapgs_op(ops, 0u64) {
         true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
         false -> {
             _ = clear_gs_states(block_count, 0u64, entry_states);
@@ -438,5 +450,6 @@ public machine validate_gs_regime(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -96,8 +96,9 @@ public machine verify_edge_schedule(
         matched: u64
     ) -> u64
         requires index <= action_len && action_len <= actions.length && expected_len <= expected.length && expected_len <= 1000000u64
-        terminates by action_len - index {
-        transition {
+        terminates by action_len - index
+    {
+        let outcome: u64 = match {
             index == action_len && matched == expected_len -> SCHED_OK,
             index == action_len -> SCHED_ERR_MISMATCH,
             actions[index].place >= place_count -> SCHED_ERR_OUTSIDE_MACHINE,
@@ -106,7 +107,7 @@ public machine verify_edge_schedule(
                 let action: CleanupActionRow = actions[index];
                 let root: u64 = 1u64 << action.place;
                 let retirement: bool8 = action.kind == ACTION_RETIRE_HOME && (copyable_roots_mask & root) != 0u64;
-                transition {
+                match {
                     (affine_roots_mask & root) == 0u64 && !retirement -> SCHED_ERR_UNOWNED_DISPOSAL,
                     _ -> {
                         // A mismatch is remembered past the end of the expected
@@ -130,7 +131,8 @@ public machine verify_edge_schedule(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine advance(
@@ -139,8 +141,9 @@ public machine verify_edge_schedule(
         expected_len: u64,
         matched: u64
     ) -> u64
-        requires expected_len <= expected.length && expected_len <= 1000000u64 {
-        transition {
+        requires expected_len <= expected.length && expected_len <= 1000000u64
+    {
+        let outcome: u64 = match {
             matched >= expected_len -> {
                 expected_len + 1u64
             },
@@ -150,7 +153,8 @@ public machine verify_edge_schedule(
             _ -> {
                 expected_len + 1u64
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -162,9 +166,9 @@ public machine route_verify_with_claims(
     has_claims_plan: bool8,
     stops_without_claims: bool8
 ) -> VerifyClaimsOutcome {
-    transition (!walk_with_claims_ok) {
+    let outcome: VerifyClaimsOutcome = match (!walk_with_claims_ok) {
         true -> {
-            transition (has_owned_cleanup) {
+            match (has_owned_cleanup) {
                 true -> {
                     VerifyClaimsOutcome {
                         plan_ok: false,
@@ -193,7 +197,8 @@ public machine route_verify_with_claims(
                 retried_without_claims: false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_transfer_source_memberships(
@@ -201,7 +206,7 @@ public machine validate_transfer_source_memberships(
 ) -> u64 {
     let moving: bool8 = spec.op_kind == OP_MOVE_STRUCTURAL;
     let requested: u64 = spec.result_domain_mask;
-    transition {
+    let outcome: u64 = match {
         !spec.has_structural_result -> XFER_OK,
         !moving && (spec.op_kind != OP_LEAF_COPY || requested == 0u64) -> XFER_OK,
         // Only a consuming projection can substitute an opened carrier.
@@ -211,10 +216,11 @@ public machine validate_transfer_source_memberships(
         _ -> {
             let required: u64 = requested & spec.routed_domain_mask;
             let available: u64 = spec.supplied_domain_mask | spec.proved_routed_mask;
-            transition {
+            match {
                 (required & available) == required -> XFER_OK,
                 _ -> XFER_ERR_ROUTED_UNPROVED
             }
         }
-    }
+    };
+    outcome
 }

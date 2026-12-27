@@ -26,13 +26,14 @@ public machine evidence_lane_kind_roundtrip_ok(
 ) -> bool8 {
     mutable buffer: [u8; 4];
     let write_cursor: |sig|::WireCursor = |ev|::encode_lane_kind(@mutable buffer[..], 0u64, lane_kind);
-    match write_cursor.code == |sig|::OK {
+    let outcome: bool8 = match write_cursor.code == |sig|::OK {
         false -> false,
         true -> {
             let decoded: |sig|::ReadU8 = |ev|::decode_lane_kind(@buffer[..], 0u64);
             decoded.code == |sig|::OK && decoded.value == lane_kind
         }
-    }
+    };
+    outcome
 }
 
 public machine reach_call_site_decode_ok(

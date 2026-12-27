@@ -12,7 +12,8 @@ public data DirtyRangeState [copy] {
 
 public machine dirty_range_init(
 ) -> DirtyRangeState
-    reaches none {
+    reaches none
+{
     DirtyRangeState { len: 0u64, dirty_end: 0u64 }
 }
 
@@ -20,7 +21,8 @@ public machine dirty_range_mark(
     state: @mutable DirtyRangeState,
     end_offset: u64
 )
-    reaches none {
+    reaches none
+{
     match end_offset > state.dirty_end {
         true -> {
             state.dirty_end = end_offset;
@@ -43,15 +45,17 @@ public machine dirty_range_write_bytes(
     offset: u64,
     source: @[u8]
 ) -> bool8
-    reaches none {
-    match source.length <= buffer.length && offset <= buffer.length - source.length {
+    reaches none
+{
+    let outcome: bool8 = match source.length <= buffer.length && offset <= buffer.length - source.length {
         false -> false,
         true -> {
             copy_loop(source, buffer, offset, 0u64);
             dirty_range_mark(state, offset + source.length);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         source: @[u8],
@@ -61,14 +65,15 @@ public machine dirty_range_write_bytes(
     )
         requires source_index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by source.length - source_index {
-        transition source_index < source.length && dst_pos < destination.length {
+        terminates by source.length - source_index
+    {
+        match source_index < source.length && dst_pos < destination.length {
             true -> {
                 destination[dst_pos] = source[source_index];
                 copy_loop(source, destination, dst_pos + 1u64, source_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -80,12 +85,12 @@ public machine dirty_range_reset(
     buffer: @mutable [u8]
 ) -> u64
     ensures result <= buffer.length
-    reaches none {
-    let limit: u64 = match
-    state.dirty_end <= buffer.length {
-        true -> state.dirty_end, false -> buffer.length
-    }
-    ;
+    reaches none
+{
+    let limit: u64 = match state.dirty_end <= buffer.length {
+        true -> state.dirty_end,
+        false -> buffer.length
+    };
     state.len = 0u64;
     state.dirty_end = 0u64;
     zero_chunks(buffer, 0u64, limit);
@@ -98,8 +103,9 @@ public machine dirty_range_reset(
     )
         requires offset <= end_offset && end_offset <= destination.length
         reaches none
-        terminates by end_offset - offset {
-        transition end_offset >= 8u64 && offset <= end_offset - 8u64 {
+        terminates by end_offset - offset
+    {
+        match end_offset >= 8u64 && offset <= end_offset - 8u64 {
             true -> {
                 destination[offset] = 0u8;
                 destination[offset + 1u64] = 0u8;
@@ -112,7 +118,7 @@ public machine dirty_range_reset(
                 zero_chunks(destination, offset + 8u64, end_offset)
             },
             false -> zero_tail(destination, offset, end_offset)
-        }
+        };
     }
 
     machine zero_tail(
@@ -122,13 +128,14 @@ public machine dirty_range_reset(
     )
         requires offset <= end_offset && end_offset <= destination.length
         reaches none
-        terminates by end_offset - offset {
-        transition offset < end_offset {
+        terminates by end_offset - offset
+    {
+        match offset < end_offset {
             true -> {
                 destination[offset] = 0u8;
                 zero_tail(destination, offset + 1u64, end_offset)
             },
             false -> {}
-        }
+        };
     }
 }

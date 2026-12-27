@@ -26,7 +26,7 @@ machine main(
         128
     ];
     packed(@mutable buf);
-    match buf.mask[0] == 35228u32 && buf.saved == 99u32 {
+    transition buf.mask[0] == 35228u32 && buf.saved == 99u32 {
         true -> 42,
         _ -> 7
     }

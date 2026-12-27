@@ -140,8 +140,9 @@ machine effective_bound(
     max_bytes: u64
 ) -> u64
     ensures result <= buf_len
-    reaches none {
-    match max_bytes <= buf_len {
+    reaches none
+{
+    transition max_bytes <= buf_len {
         true -> max_bytes,
         false -> buf_len
     }
@@ -151,14 +152,15 @@ machine fail_output(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             out.failed = true;
             out.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine push_span_raw(
@@ -167,10 +169,11 @@ machine push_span_raw(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -178,7 +181,7 @@ machine push_span_raw(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_span_quoted(
@@ -187,10 +190,11 @@ machine push_span_quoted(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push_quoted(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -198,7 +202,7 @@ machine push_span_quoted(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_bool(
@@ -206,7 +210,8 @@ machine push_bool(
     buffer: @mutable [u8],
     value: bool8
 )
-    reaches none {
+    reaches none
+{
     match value {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "true");
@@ -214,7 +219,7 @@ machine push_bool(
         false -> {
             _ = |prep|::bounded_push(out, buffer, "false");
         }
-    }
+    };
 }
 
 machine push_root_role_debug(
@@ -222,7 +227,8 @@ machine push_root_role_debug(
     buffer: @mutable [u8],
     role: u8
 )
-    reaches none {
+    reaches none
+{
     match role {
         0u8 -> {
             _ = |prep|::bounded_push(out, buffer, "Package");
@@ -236,7 +242,7 @@ machine push_root_role_debug(
         _ -> {
             _ = |prep|::bounded_push(out, buffer, "Workspace");
         }
-    }
+    };
 }
 
 machine push_purpose_name(
@@ -244,7 +250,8 @@ machine push_purpose_name(
     buffer: @mutable [u8],
     purpose: u8
 )
-    reaches none {
+    reaches none
+{
     match purpose == |ren|::PURPOSE_BUILD {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "build");
@@ -252,7 +259,7 @@ machine push_purpose_name(
         false -> {
             _ = |prep|::bounded_push(out, buffer, "product");
         }
-    }
+    };
 }
 
 machine charge_measured_output(
@@ -260,14 +267,15 @@ machine charge_measured_output(
     buf_len: u64,
     measured: |ren|::RenderMeasureResult
 )
-    reaches none {
+    reaches none
+{
     let capacity: u64 = effective_bound(buf_len, out.maximum_bytes);
     match measured.status != |ren|::RENDER_OK || out.writer.len > capacity || measured.bytes > capacity - out.writer.len {
         true -> fail_output(out, |prep|::REPORT_ERR_BYTE_LIMIT),
         false -> {
             out.writer.len = out.writer.len + measured.bytes;
         }
-    }
+    };
 }
 
 machine render_package_key_bounded(
@@ -279,10 +287,11 @@ machine render_package_key_bounded(
     pool: @[u8],
     lineage: @|ren|::SourceLineageView
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition name_span.start <= pool.length && name_span.len <= pool.length - name_span.start {
+            match name_span.start <= pool.length && name_span.len <= pool.length - name_span.start {
                 true ->
                     match out.measure_only {
                         true ->
@@ -319,7 +328,7 @@ machine render_package_key_bounded(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine render_resolution_bounded(
@@ -328,7 +337,8 @@ machine render_resolution_bounded(
     prefix: @[u8],
     outcome: @|ren|::ResolutionView
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match out.measure_only {
@@ -343,7 +353,7 @@ machine render_resolution_bounded(
                 }
             },
         false -> {}
-    }
+    };
 }
 
 machine render_checked_context_bounded(
@@ -356,12 +366,13 @@ machine render_checked_context_bounded(
     exec_span: |ren|::TextSpan,
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             let target_ok: bool8 = target_span.start <= pool.length && target_span.len <= pool.length - target_span.start;
             let exec_ok: bool8 = !has_exec || (exec_span.start <= pool.length && exec_span.len <= pool.length - exec_span.start);
-            transition target_ok && exec_ok {
+            match target_ok && exec_ok {
                 true ->
                     match out.measure_only {
                         true -> {
@@ -413,7 +424,7 @@ machine render_checked_context_bounded(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `report.rs::path` atomically on failure.
@@ -426,7 +437,8 @@ public machine render_package_dependency_path(
     steps: @[InspectionPathStep],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match out.measure_only {
@@ -441,7 +453,7 @@ public machine render_package_dependency_path(
                 }
             },
         false -> {}
-    }
+    };
 
     machine emit_path_body(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -452,8 +464,9 @@ public machine render_package_dependency_path(
         all_steps: @[InspectionPathStep],
         inner_pool: @[u8]
     )
-        reaches none {
-        transition !inner_present {
+        reaches none
+    {
+        match !inner_present {
             true -> fail_output(inner_out, REPORT_ERR_MISSING_DEPENDENCY_PATH),
             false -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, inner_prefix);
@@ -462,7 +475,7 @@ public machine render_package_dependency_path(
                 emit_steps(inner_out, inner_buf, all_steps, inner_pool, 0u64);
                 _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
             }
-        }
+        };
     }
 
     machine emit_steps(
@@ -474,8 +487,9 @@ public machine render_package_dependency_path(
     )
         requires step_index <= all_steps.length
         reaches none
-        terminates by all_steps.length - step_index {
-        transition step_index < all_steps.length && !inner_out.failed {
+        terminates by all_steps.length - step_index
+    {
+        match step_index < all_steps.length && !inner_out.failed {
             true -> {
                 let item: InspectionPathStep = all_steps[step_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, " -> ");
@@ -487,7 +501,7 @@ public machine render_package_dependency_path(
                 emit_steps(inner_out, inner_buf, all_steps, inner_pool, step_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -501,7 +515,8 @@ public machine render_package_inspection_graph(
     edges: @[GraphEdgeRow],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match out.measure_only {
@@ -516,7 +531,7 @@ public machine render_package_inspection_graph(
                 }
             },
         false -> {}
-    }
+    };
 
     machine emit_graph_body(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -527,10 +542,11 @@ public machine render_package_inspection_graph(
         inner_edges: @[GraphEdgeRow],
         inner_pool: @[u8]
     )
-        reaches none {
+        reaches none
+    {
         let pkgs_ok: bool8 = inner_summary.package_offset <= inner_packages.length && inner_summary.package_count <= inner_packages.length - inner_summary.package_offset;
         let edges_ok: bool8 = inner_summary.edge_offset <= inner_edges.length && inner_summary.edge_count <= inner_edges.length - inner_summary.edge_offset;
-        transition pkgs_ok && edges_ok {
+        match pkgs_ok && edges_ok {
             false -> fail_output(inner_out, |prep|::REPORT_ERR_BYTE_LIMIT),
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, inner_label);
@@ -567,7 +583,7 @@ public machine render_package_inspection_graph(
                     0u64
                 )
             }
-        }
+        };
     }
 
     machine emit_graph_packages(
@@ -579,8 +595,9 @@ public machine render_package_inspection_graph(
     )
         requires package_index <= nodes.length
         reaches none
-        terminates by nodes.length - package_index {
-        transition package_index < nodes.length && !inner_out.failed {
+        terminates by nodes.length - package_index
+    {
+        match package_index < nodes.length && !inner_out.failed {
             true -> {
                 let node: GraphPackageNode = nodes[package_index];
                 render_package_key_bounded(inner_out, inner_buf, "package", node.name, node.key_digest, inner_pool, @node.lineage);
@@ -588,7 +605,7 @@ public machine render_package_inspection_graph(
                 emit_graph_packages(inner_out, inner_buf, nodes, inner_pool, package_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_graph_edges(
@@ -600,8 +617,9 @@ public machine render_package_inspection_graph(
     )
         requires edge_index <= all_edges.length
         reaches none
-        terminates by all_edges.length - edge_index {
-        transition edge_index < all_edges.length && !inner_out.failed {
+        terminates by all_edges.length - edge_index
+    {
+        match edge_index < all_edges.length && !inner_out.failed {
             true -> {
                 let edge: GraphEdgeRow = all_edges[edge_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "edge ");
@@ -624,7 +642,7 @@ public machine render_package_inspection_graph(
                 emit_graph_edges(inner_out, inner_buf, all_edges, inner_pool, edge_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -635,16 +653,18 @@ machine find_line_end(
     requires position <= text.length
     ensures result >= position && result <= text.length
     reaches none
-    terminates by text.length - position {
-    transition position < text.length {
+    terminates by text.length - position
+{
+    let outcome: u64 = match position < text.length {
         true -> {
-            transition text[position] == 10u8 {
+            match text[position] == 10u8 {
                 true -> position,
                 false -> find_line_end(text, position + 1u64)
             }
         },
         false -> text.length
-    }
+    };
+    outcome
 }
 
 machine emit_indented_historical_lines(
@@ -656,20 +676,21 @@ machine emit_indented_historical_lines(
 )
     requires position <= text.length
     reaches none
-    terminates by max_lines {
-    transition position < text.length && max_lines > 0u64 && !out.failed {
+    terminates by max_lines
+{
+    match position < text.length && max_lines > 0u64 && !out.failed {
         true -> {
             let line_end: u64 = find_line_end(text, position);
             _ = |prep|::bounded_push(out, buffer, "    ");
             _ = |prep|::bounded_push(out, buffer, @text[position..line_end]);
             _ = |prep|::bounded_push(out, buffer, "\n");
-            transition line_end < text.length {
+            match line_end < text.length {
                 true -> emit_indented_historical_lines(out, buffer, text, line_end + 1u64, max_lines - 1u64),
                 false -> {}
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_accepted_rows_loop(
@@ -681,8 +702,9 @@ machine emit_accepted_rows_loop(
 )
     requires row_index <= rows.length
     reaches none
-    terminates by rows.length - row_index {
-    transition row_index < rows.length && !out.failed {
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length && !out.failed {
         true -> {
             let row: AcceptedHistoricalRow = rows[row_index];
             _ = |prep|::bounded_push(out, buffer, "  ");
@@ -702,7 +724,7 @@ machine emit_accepted_rows_loop(
             emit_accepted_rows_loop(out, buffer, rows, pool, row_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_accepted_occurrences_loop(
@@ -716,8 +738,9 @@ machine emit_accepted_occurrences_loop(
 )
     requires occ_index <= occurrences.length
     reaches none
-    terminates by occurrences.length - occ_index {
-    transition occ_index < occurrences.length && !out.failed {
+    terminates by occurrences.length - occ_index
+{
+    match occ_index < occurrences.length && !out.failed {
         true -> {
             let occ: AcceptedOccurrenceRow = occurrences[occ_index];
             render_checked_context_bounded(out, buffer, "accepted", occ.purpose, occ.target, occ.has_execution, occ.execution, pool);
@@ -738,7 +761,7 @@ machine emit_accepted_occurrences_loop(
             emit_accepted_occurrences_loop(out, buffer, occurrences, historical_rows, pool, unchanged, occ_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_accepted_packages_loop(
@@ -754,8 +777,9 @@ machine emit_accepted_packages_loop(
 )
     requires package_index <= packages.length
     reaches none
-    terminates by packages.length - package_index {
-    transition package_index < packages.length && !out.failed {
+    terminates by packages.length - package_index
+{
+    match package_index < packages.length && !out.failed {
         true -> {
             let pkg: GraphPackageNode = packages[package_index];
             render_package_key_bounded(out, buffer, "\naccepted package", pkg.name, pkg.key_digest, pool, @pkg.lineage);
@@ -793,7 +817,7 @@ machine emit_accepted_packages_loop(
             emit_accepted_packages_loop(out, buffer, packages, path_steps, accepted_occurrences, historical_rows, pool, has_fresh, package_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_snapshot_record(
@@ -805,12 +829,13 @@ machine emit_snapshot_record(
     pool: @[u8],
     verbose: bool8
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             let settled_ok: bool8 = snap.settled_offset <= settled_paths.length && snap.settled_count <= settled_paths.length - snap.settled_offset;
             let sealed_ok: bool8 = snap.sealed_offset <= sealed_entries.length && snap.sealed_count <= sealed_entries.length - snap.sealed_offset;
-            transition settled_ok && sealed_ok {
+            match settled_ok && sealed_ok {
                 true -> {
                     _ = |prep|::render_build_snapshot_summary(
                         out,
@@ -830,7 +855,7 @@ machine emit_snapshot_record(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_install_reach_loop(
@@ -842,8 +867,9 @@ machine emit_install_reach_loop(
 )
     requires entry_index <= entries.length
     reaches none
-    terminates by entries.length - entry_index {
-    transition entry_index < entries.length && !out.failed {
+    terminates by entries.length - entry_index
+{
+    match entry_index < entries.length && !out.failed {
         true -> {
             let item: PreparationReachEntry = entries[entry_index];
             _ = |prep|::bounded_push(out, buffer, "  installed requirement ");
@@ -854,7 +880,7 @@ machine emit_install_reach_loop(
             emit_install_reach_loop(out, buffer, entries, pool, entry_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_preparations_loop(
@@ -870,8 +896,9 @@ machine emit_preparations_loop(
 )
     requires stage_index <= stages.length
     reaches none
-    terminates by stages.length - stage_index {
-    transition stage_index < stages.length && !out.failed {
+    terminates by stages.length - stage_index
+{
+    match stage_index < stages.length && !out.failed {
         true -> {
             let st: PreparationStageRow = stages[stage_index];
             _ = |prep|::bounded_push(out, buffer, "preparing Build ");
@@ -892,7 +919,7 @@ machine emit_preparations_loop(
             emit_preparations_loop(out, buffer, stages, reach_entries, settled_paths, sealed_entries, pool, verbose, stage_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_fresh_occurrences_loop(
@@ -909,8 +936,9 @@ machine emit_fresh_occurrences_loop(
 )
     requires review_index <= reviews.length
     reaches none
-    terminates by reviews.length - review_index {
-    transition review_index < reviews.length && !out.failed {
+    terminates by reviews.length - review_index
+{
+    match review_index < reviews.length && !out.failed {
         true -> {
             let rev: FreshReviewOccurrenceRow = reviews[review_index];
             render_checked_context_bounded(out, buffer, "fresh", rev.purpose, rev.target, rev.has_execution, rev.execution, pool);
@@ -954,7 +982,7 @@ machine emit_fresh_occurrences_loop(
             emit_fresh_occurrences_loop(out, buffer, reviews, stages, reach_entries, settled_paths, sealed_entries, pool, verbose, review_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_fresh_packages_loop(
@@ -974,8 +1002,9 @@ machine emit_fresh_packages_loop(
 )
     requires package_index <= packages.length
     reaches none
-    terminates by packages.length - package_index {
-    transition package_index < packages.length && !out.failed {
+    terminates by packages.length - package_index
+{
+    match package_index < packages.length && !out.failed {
         true -> {
             let pkg: GraphPackageNode = packages[package_index];
             render_package_key_bounded(out, buffer, "\nfresh package", pkg.name, pkg.key_digest, pool, @pkg.lineage);
@@ -1038,7 +1067,7 @@ machine emit_fresh_packages_loop(
             )
         },
         false -> {}
-    }
+    };
 }
 
 machine emit_package_inspection_report_body(
@@ -1057,7 +1086,8 @@ machine emit_package_inspection_report_body(
     sealed_entries: @[|prep|::SealedOutputEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     _ = |prep|::bounded_push(out, out_buf, "target ");
     push_span_raw(out, out_buf, pool, input.target_identity);
     _ = |prep|::bounded_push(out, out_buf, "\n");
@@ -1157,8 +1187,9 @@ public machine render_package_inspection_report(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> PackageInspectionReportResult
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: PackageInspectionReportResult = match {
         input.has_accepted && !input.accepted_target_matches ->
             PackageInspectionReportResult {
                 status: |prep|::REPORT_ERR_ACCEPTED_TARGET_MISMATCH,
@@ -1215,5 +1246,6 @@ public machine render_package_inspection_report(
                 }
             }
         }
-    }
+    };
+    outcome
 }

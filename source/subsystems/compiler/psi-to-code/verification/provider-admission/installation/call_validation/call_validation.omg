@@ -108,8 +108,9 @@ machine binary_search_installation(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -126,7 +127,8 @@ machine binary_search_installation(
             }
         },
         false -> items.length
-    }
+    };
+    outcome
 }
 
 machine projections_are_sorted(
@@ -135,15 +137,17 @@ machine projections_are_sorted(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && projection_less_than(items[item_index], items[item_index - 1]) {
                 true -> false,
                 false -> projections_are_sorted(items, item_index + 1, item_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine deduplicate_projections_loop(
@@ -154,8 +158,9 @@ machine deduplicate_projections_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index {
-    transition read_index < item_count {
+    terminates by item_count - read_index
+{
+    let outcome: u64 = match read_index < item_count {
         true ->
             match write_index > 0 && projection_equals(items[read_index], items[write_index - 1]) {
                 true -> deduplicate_projections_loop(items, read_index + 1, write_index, item_count),
@@ -165,7 +170,8 @@ machine deduplicate_projections_loop(
                 }
             },
         false -> write_index
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -277,11 +283,12 @@ machine sift_down_key_index(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= items.length
-    terminates by heap_size - root_index {
-    transition root_index < heap_size {
+    terminates by heap_size - root_index
+{
+    match root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
                     let left_child_index: u64 = heap_size - tail_count;
@@ -295,7 +302,7 @@ machine sift_down_key_index(
                         },
                         false -> left_child_index
                     };
-                    transition heap_size - largest_child_index < heap_size - root_index && key_index_greater_than(items[largest_child_index], items[root_index]) {
+                    match heap_size - largest_child_index < heap_size - root_index && key_index_greater_than(items[largest_child_index], items[root_index]) {
                         true -> {
                             let saved_item: KeyIndexEntry = items[root_index];
                             items[root_index] = items[largest_child_index];
@@ -309,7 +316,7 @@ machine sift_down_key_index(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_key_index_loop(
@@ -318,15 +325,16 @@ machine heapify_key_index_loop(
     item_count: u64
 )
     requires remaining_roots <= item_count && item_count <= items.length
-    terminates by remaining_roots {
-    transition remaining_roots > 0 {
+    terminates by remaining_roots
+{
+    match remaining_roots > 0 {
         true -> {
             let root_index: u64 = remaining_roots - 1;
             sift_down_key_index(items, root_index, item_count);
             heapify_key_index_loop(items, root_index, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_key_index_loop(
@@ -334,8 +342,9 @@ machine drain_key_index_loop(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end {
-    transition heap_end > 1 {
+    terminates by heap_end
+{
+    match heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
             let saved_item: KeyIndexEntry = items[0];
@@ -345,21 +354,22 @@ machine drain_key_index_loop(
             drain_key_index_loop(items, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine heapsort_key_index(
     items: @mutable [KeyIndexEntry],
     item_count: u64
 )
-    requires item_count <= items.length {
-    transition item_count > 1 {
+    requires item_count <= items.length
+{
+    match item_count > 1 {
         true -> {
             heapify_key_index_loop(items, item_count / 2, item_count);
             drain_key_index_loop(items, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine deduplicate_key_index_loop(
@@ -370,8 +380,9 @@ machine deduplicate_key_index_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index {
-    transition read_index < item_count {
+    terminates by item_count - read_index
+{
+    let outcome: u64 = match read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].key == items[write_index - 1].key {
                 true -> deduplicate_key_index_loop(items, read_index + 1, write_index, item_count),
@@ -381,7 +392,8 @@ machine deduplicate_key_index_loop(
                 }
             },
         false -> write_index
-    }
+    };
+    outcome
 }
 
 machine binary_search_key_index(
@@ -392,8 +404,9 @@ machine binary_search_key_index(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -410,7 +423,8 @@ machine binary_search_key_index(
             }
         },
         false -> items.length
-    }
+    };
+    outcome
 }
 
 // --- Strictly-sorted checks & direct binary searches for all 4 CSR tables ---
@@ -421,15 +435,17 @@ machine installations_strictly_sorted(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
                 true -> false,
                 false -> installations_strictly_sorted(items, item_index + 1, item_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_boundary_decls_strictly_sorted(
@@ -438,15 +454,17 @@ machine csr_boundary_decls_strictly_sorted(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
                 true -> false,
                 false -> csr_boundary_decls_strictly_sorted(items, item_index + 1, item_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_machines_strictly_sorted(
@@ -455,15 +473,17 @@ machine csr_machines_strictly_sorted(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id <= items[item_index - 1].machine_id {
                 true -> false,
                 false -> csr_machines_strictly_sorted(items, item_index + 1, item_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine domains_strictly_sorted(
@@ -472,15 +492,17 @@ machine domains_strictly_sorted(
     item_count: u64
 ) -> bool8
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].domain_id <= items[item_index - 1].domain_id {
                 true -> false,
                 false -> domains_strictly_sorted(items, item_index + 1, item_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine fill_installation_index_loop(
@@ -490,8 +512,9 @@ machine fill_installation_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
                 key: source_items[item_index].boundary_id,
@@ -500,7 +523,7 @@ machine fill_installation_index_loop(
             fill_installation_index_loop(source_items, destination, item_index + 1, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_csr_boundary_decl_index_loop(
@@ -510,8 +533,9 @@ machine fill_csr_boundary_decl_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
                 key: source_items[item_index].boundary_id,
@@ -520,7 +544,7 @@ machine fill_csr_boundary_decl_index_loop(
             fill_csr_boundary_decl_index_loop(source_items, destination, item_index + 1, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_csr_machine_index_loop(
@@ -530,8 +554,9 @@ machine fill_csr_machine_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
                 key: source_items[item_index].machine_id,
@@ -540,7 +565,7 @@ machine fill_csr_machine_index_loop(
             fill_csr_machine_index_loop(source_items, destination, item_index + 1, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_domains_index_loop(
@@ -550,14 +575,15 @@ machine fill_domains_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry { key: source_items[item_index].domain_id, row_idx: item_index };
             fill_domains_index_loop(source_items, destination, item_index + 1, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine binary_search_csr_boundary_decl(
@@ -568,8 +594,9 @@ machine binary_search_csr_boundary_decl(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -586,7 +613,8 @@ machine binary_search_csr_boundary_decl(
             }
         },
         false -> items.length
-    }
+    };
+    outcome
 }
 
 machine binary_search_csr_machine(
@@ -597,8 +625,9 @@ machine binary_search_csr_machine(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -615,7 +644,8 @@ machine binary_search_csr_machine(
             }
         },
         false -> items.length
-    }
+    };
+    outcome
 }
 
 machine binary_search_domains(
@@ -626,8 +656,9 @@ machine binary_search_domains(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1) < high_index - low_index && mid_index - low_index < high_index - low_index {
@@ -644,7 +675,8 @@ machine binary_search_domains(
             }
         },
         false -> items.length
-    }
+    };
+    outcome
 }
 
 machine lookup_installation_row(
@@ -655,8 +687,9 @@ machine lookup_installation_row(
     boundary_id: u64
 ) -> u64
     requires installation_index_count <= installation_indices.length
-    ensures result <= installations.length {
-    transition installations_direct {
+    ensures result <= installations.length
+{
+    let outcome: u64 = match installations_direct {
         true -> binary_search_installation(installations, 0, installations.length, boundary_id),
         false -> {
             let position_index: u64 = binary_search_key_index(installation_indices, 0, installation_index_count, boundary_id);
@@ -665,7 +698,8 @@ machine lookup_installation_row(
                 false -> installations.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_csr_boundary_decl_row(
@@ -676,8 +710,9 @@ machine lookup_csr_boundary_decl_row(
     boundary_id: u64
 ) -> u64
     requires boundary_decl_index_count <= boundary_decl_indices.length
-    ensures result <= boundary_decls.length {
-    transition boundary_decls_direct {
+    ensures result <= boundary_decls.length
+{
+    let outcome: u64 = match boundary_decls_direct {
         true -> binary_search_csr_boundary_decl(boundary_decls, 0, boundary_decls.length, boundary_id),
         false -> {
             let position_index: u64 = binary_search_key_index(boundary_decl_indices, 0, boundary_decl_index_count, boundary_id);
@@ -686,7 +721,8 @@ machine lookup_csr_boundary_decl_row(
                 false -> boundary_decls.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_csr_machine_row(
@@ -697,8 +733,9 @@ machine lookup_csr_machine_row(
     mid_key: u64
 ) -> u64
     requires machine_index_count <= machine_indices.length
-    ensures result <= machines.length {
-    transition machines_direct {
+    ensures result <= machines.length
+{
+    let outcome: u64 = match machines_direct {
         true -> binary_search_csr_machine(machines, 0, machines.length, mid_key),
         false -> {
             let position_index: u64 = binary_search_key_index(machine_indices, 0, machine_index_count, mid_key);
@@ -707,7 +744,8 @@ machine lookup_csr_machine_row(
                 false -> machines.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_domain_row(
@@ -718,8 +756,9 @@ machine lookup_domain_row(
     domain_id: u64
 ) -> u64
     requires domain_index_count <= domain_indices.length
-    ensures result <= domains.length {
-    transition domains_direct {
+    ensures result <= domains.length
+{
+    let outcome: u64 = match domains_direct {
         true -> binary_search_domains(domains, 0, domains.length, domain_id),
         false -> {
             let position_index: u64 = binary_search_key_index(domain_indices, 0, domain_index_count, domain_id);
@@ -728,7 +767,8 @@ machine lookup_domain_row(
                 false -> domains.length
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- O(P log P) heapsort for ContentProjection ---
@@ -739,11 +779,12 @@ machine sift_down_projections(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= items.length
-    terminates by heap_size - root_index {
-    transition root_index < heap_size {
+    terminates by heap_size - root_index
+{
+    match root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
                     let left_child_index: u64 = heap_size - tail_count;
@@ -757,7 +798,7 @@ machine sift_down_projections(
                         },
                         false -> left_child_index
                     };
-                    transition heap_size - largest_child_index < heap_size - root_index && projection_less_than(items[root_index], items[largest_child_index]) {
+                    match heap_size - largest_child_index < heap_size - root_index && projection_less_than(items[root_index], items[largest_child_index]) {
                         true -> {
                             let saved_item: ContentProjection = items[root_index];
                             items[root_index] = items[largest_child_index];
@@ -771,7 +812,7 @@ machine sift_down_projections(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_projections_loop(
@@ -780,15 +821,16 @@ machine heapify_projections_loop(
     item_count: u64
 )
     requires remaining_roots <= item_count && item_count <= items.length
-    terminates by remaining_roots {
-    transition remaining_roots > 0 {
+    terminates by remaining_roots
+{
+    match remaining_roots > 0 {
         true -> {
             let root_index: u64 = remaining_roots - 1;
             sift_down_projections(items, root_index, item_count);
             heapify_projections_loop(items, root_index, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_projections_loop(
@@ -796,8 +838,9 @@ machine drain_projections_loop(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end {
-    transition heap_end > 1 {
+    terminates by heap_end
+{
+    match heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
             let saved_item: ContentProjection = items[0];
@@ -807,21 +850,22 @@ machine drain_projections_loop(
             drain_projections_loop(items, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine heapsort_projections(
     items: @mutable [ContentProjection],
     item_count: u64
 )
-    requires item_count <= items.length {
-    transition item_count > 1 {
+    requires item_count <= items.length
+{
+    match item_count > 1 {
         true -> {
             heapify_projections_loop(items, item_count / 2, item_count);
             drain_projections_loop(items, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 // --- Flat-CSR result & qualification helpers ---
@@ -838,15 +882,17 @@ machine u64_range_equals(
         && element_count <= pool.length - left_start
         && right_start <= pool.length
         && element_count <= pool.length - right_start
-    terminates by element_count - element_index {
-    transition element_index < element_count {
+    terminates by element_count - element_index
+{
+    let outcome: bool8 = match element_index < element_count {
         true ->
             match pool[left_start + element_index] != pool[right_start + element_index] {
                 true -> false,
                 false -> u64_range_equals(pool, left_start, right_start, element_index + 1, element_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine u64_range_contains(
@@ -857,15 +903,17 @@ machine u64_range_contains(
     target_value: u64
 ) -> bool8
     requires element_index <= element_count && start <= pool.length && element_count <= pool.length - start
-    terminates by element_count - element_index {
-    transition element_index < element_count {
+    terminates by element_count - element_index
+{
+    let outcome: bool8 = match element_index < element_count {
         true ->
             match pool[start + element_index] == target_value {
                 true -> true,
                 false -> u64_range_contains(pool, start, element_index + 1, element_count, target_value)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine u64_range_subset(
@@ -881,15 +929,17 @@ machine u64_range_subset(
         && subset_count <= pool.length - sub_start
         && sup_start <= pool.length
         && superset_count <= pool.length - sup_start
-    terminates by subset_count - subset_index {
-    transition subset_index < subset_count {
+    terminates by subset_count - subset_index
+{
+    let outcome: bool8 = match subset_index < subset_count {
         true ->
             match !u64_range_contains(pool, sup_start, 0, superset_count, pool[sub_start + subset_index]) {
                 true -> false,
                 false -> u64_range_subset(pool, sub_start, subset_index + 1, subset_count, sup_start, superset_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_result_description_equals(
@@ -897,7 +947,7 @@ machine csr_result_description_equals(
     right_result: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
-    transition left_result.proj_qual_start > projection_qualifier_pool.length || right_result.proj_qual_start > projection_qualifier_pool.length {
+    let outcome: bool8 = match left_result.proj_qual_start > projection_qualifier_pool.length || right_result.proj_qual_start > projection_qualifier_pool.length {
         true -> false,
         false ->
             match left_result.proj_qual_len > projection_qualifier_pool.length - left_result.proj_qual_start || right_result.proj_qual_len > projection_qualifier_pool.length - right_result.proj_qual_start {
@@ -907,7 +957,8 @@ machine csr_result_description_equals(
                         && left_result.multiplicity == right_result.multiplicity && left_result.qual_hash == right_result.qual_hash && left_result.proj_qual_len == right_result.proj_qual_len
                         && u64_range_equals(projection_qualifier_pool, left_result.proj_qual_start, right_result.proj_qual_start, 0, left_result.proj_qual_len)
             }
-    }
+    };
+    outcome
 }
 
 machine csr_exact_boundary_result(
@@ -915,7 +966,7 @@ machine csr_exact_boundary_result(
     terminal_result: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
-    transition abstract_result.kind == RES_UNIT && terminal_result.kind == RES_UNIT {
+    let outcome: bool8 = match abstract_result.kind == RES_UNIT && terminal_result.kind == RES_UNIT {
         true -> true,
         false ->
             match abstract_result.kind == RES_SCALAR && terminal_result.kind == RES_SCALAR {
@@ -926,7 +977,8 @@ machine csr_exact_boundary_result(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine external_completion_provider_result(
@@ -934,14 +986,15 @@ public machine external_completion_provider_result(
 ) -> u64 {
     let ext_erased: bool8 = (boundary_decl.flags / BDECL_FLAG_EXTERNAL_ERASED) % 2 == 1;
     let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
-    transition !ext_erased {
+    let outcome: u64 = match !ext_erased {
         true -> VALIDATION_ERR_EXT_RESULT_NOT_ERASED,
         false ->
             match !accepts {
                 true -> VALIDATION_ERR_EXT_LOGICAL_MISMATCH,
                 false -> VALIDATION_OK
             }
-    }
+    };
+    outcome
 }
 
 machine csr_matches_structural_provider_result(
@@ -951,7 +1004,7 @@ machine csr_matches_structural_provider_result(
     cand_term: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         occurrence.proj_qual_start > projection_qualifier_pool.length -> false,
         boundary_result.proj_qual_start > projection_qualifier_pool.length -> false,
         cand_abs.proj_qual_start > projection_qualifier_pool.length -> false,
@@ -975,7 +1028,8 @@ machine csr_matches_structural_provider_result(
                 cand_abs.proj_qual_start,
                 cand_abs.proj_qual_len
             )
-    }
+    };
+    outcome
 }
 
 machine csr_matches_provider_result(
@@ -988,7 +1042,7 @@ machine csr_matches_provider_result(
     let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
     let kind: u64 = occurrence.kind;
     let kinds_match: bool8 = boundary_decl.result.kind == kind && cand_abs.kind == kind && cand_term.kind == kind;
-    match {
+    transition {
         !accepts || !kinds_match -> false,
         kind == RES_UNIT -> true,
         kind == RES_SCALAR ->
@@ -1019,8 +1073,9 @@ machine collect_csr_param_projections_loop(
         && start <= param_quals.length
         && item_length <= param_quals.length - start
         && domain_index_count <= domain_indices.length
-    terminates by item_length - item_index {
-    transition item_index < item_length {
+    terminates by item_length - item_index
+{
+    let outcome: u64 = match item_index < item_length {
         true -> {
             let qualifier_value: CsrParamQual = param_quals[start + item_index];
             match qualifier_value.param_index == parameter_index && qualifier_value.path_hash == path_hash {
@@ -1089,7 +1144,8 @@ machine collect_csr_param_projections_loop(
             }
         },
         false -> VALIDATION_OK
-    }
+    };
+    outcome
 }
 
 machine csr_claim_content_projections(
@@ -1103,8 +1159,9 @@ machine csr_claim_content_projections(
     domain_index_count: u64,
     projection_scratch: @mutable [ContentProjection]
 ) -> ProjectionsHeader
-    requires domain_index_count <= domain_indices.length {
-    match {
+    requires domain_index_count <= domain_indices.length
+{
+    let outcome: ProjectionsHeader = match {
         boundary_decl.param_qual_start > param_quals.length -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
         boundary_decl.param_qual_len > param_quals.length - boundary_decl.param_qual_start ->
             ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
@@ -1140,7 +1197,8 @@ machine csr_claim_content_projections(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CsrClaimMatch [copy] {
@@ -1159,8 +1217,9 @@ machine csr_find_matching_entry_claims(
     accumulated_match: CsrClaimMatch
 ) -> CsrClaimMatch
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start && accumulated_match.count <= item_index
-    terminates by item_length - item_index {
-    transition item_index < item_length {
+    terminates by item_length - item_index
+{
+    let outcome: CsrClaimMatch = match item_index < item_length {
         true -> {
             let row: EntryClaimRow = claims[start + item_index];
             match row.param_index == argument_index && row.path_hash == path_hash {
@@ -1191,7 +1250,8 @@ machine csr_find_matching_entry_claims(
             }
         },
         false -> accumulated_match
-    }
+    };
+    outcome
 }
 
 machine csr_all_entry_claims_valid(
@@ -1201,15 +1261,17 @@ machine csr_all_entry_claims_valid(
     item_length: u64
 ) -> bool8
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
-    terminates by item_length - item_index {
-    transition item_index < item_length {
+    terminates by item_length - item_index
+{
+    let outcome: bool8 = match item_index < item_length {
         true ->
             match !claims[start + item_index].valid_param {
                 true -> false,
                 false -> csr_all_entry_claims_valid(claims, start, item_index + 1, item_length)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_find_content_claim_by_id(
@@ -1221,15 +1283,17 @@ machine csr_find_content_claim_by_id(
 ) -> u64
     requires item_index <= item_length && start <= cclaims.length && item_length <= cclaims.length - start
     ensures result <= item_length
-    terminates by item_length - item_index {
-    transition item_index < item_length {
+    terminates by item_length - item_index
+{
+    let outcome: u64 = match item_index < item_length {
         true ->
             match cclaims[start + item_index].claim_id == claim_id {
                 true -> item_index,
                 false -> csr_find_content_claim_by_id(cclaims, start, item_index + 1, item_length, claim_id)
             },
         false -> item_length
-    }
+    };
+    outcome
 }
 
 machine csr_projections_range_equals(
@@ -1243,15 +1307,17 @@ machine csr_projections_range_equals(
         && projection_count <= left_projections.length
         && right_start <= right_projections.length
         && projection_count <= right_projections.length - right_start
-    terminates by projection_count - projection_index {
-    transition projection_index < projection_count {
+    terminates by projection_count - projection_index
+{
+    let outcome: bool8 = match projection_index < projection_count {
         true ->
             match !projection_equals(left_projections[projection_index], right_projections[right_start + projection_index]) {
                 true -> false,
                 false -> csr_projections_range_equals(left_projections, right_projections, right_start, projection_index + 1, projection_count)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_has_entry_claim_id(
@@ -1262,15 +1328,17 @@ machine csr_has_entry_claim_id(
     claim_id: u64
 ) -> bool8
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
-    terminates by item_length - item_index {
-    transition item_index < item_length {
+    terminates by item_length - item_index
+{
+    let outcome: bool8 = match item_index < item_length {
         true ->
             match claims[start + item_index].claim_id == claim_id {
                 true -> true,
                 false -> csr_has_entry_claim_id(claims, start, item_index + 1, item_length, claim_id)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine csr_all_content_claims_linked(
@@ -1287,15 +1355,17 @@ machine csr_all_content_claims_linked(
         && content_claim_count <= cclaims.length - cc_start
         && content_start <= claims.length
         && content_length <= claims.length - content_start
-    terminates by content_claim_count - item_index {
-    transition item_index < content_claim_count {
+    terminates by content_claim_count - item_index
+{
+    let outcome: bool8 = match item_index < content_claim_count {
         true ->
             match !csr_has_entry_claim_id(claims, content_start, 0, content_length, cclaims[cc_start + item_index].claim_id) {
                 true -> false,
                 false -> csr_all_content_claims_linked(cclaims, cc_start, item_index + 1, content_claim_count, claims, content_start, content_length)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine csr_check_single_receipt(
@@ -1322,7 +1392,8 @@ machine csr_check_single_receipt(
         && cc_start <= cclaims.length
         && content_claim_count <= cclaims.length - cc_start
         && domain_index_count <= domain_indices.length
-        && content_length <= claim_stamps.length {
+        && content_length <= claim_stamps.length
+{
     let found: CsrClaimMatch = csr_find_matching_entry_claims(
         claims,
         content_start,
@@ -1332,7 +1403,7 @@ machine csr_check_single_receipt(
         receipt_record.path_hash,
         CsrClaimMatch { count: 0, local_idx: content_length, claim_id: 0 }
     );
-    match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
+    let outcome: u64 = match found.count != 1 || found.local_idx >= content_length || receipt_record.argument_index >= boundary_decl.structural_param_count {
         true -> VALIDATION_ERR_CALL_MISMATCH,
         false ->
             // Pigeonhole bijection check: since r_len == c_len and every receipt maps uniquely
@@ -1382,7 +1453,8 @@ machine csr_check_single_receipt(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine csr_check_receipts_loop(
@@ -1416,8 +1488,9 @@ machine csr_check_receipts_loop(
         && content_claim_count <= cclaims.length - cc_start
         && domain_index_count <= domain_indices.length
         && content_length <= claim_stamps.length
-    terminates by receipt_length - item_index {
-    transition item_index < receipt_length {
+    terminates by receipt_length - item_index
+{
+    let outcome: u64 = match item_index < receipt_length {
         false -> VALIDATION_OK,
         true -> {
             let status: u64 = csr_check_single_receipt(
@@ -1466,7 +1539,8 @@ machine csr_check_receipts_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_zero_stamps_loop(
@@ -1475,14 +1549,15 @@ machine csr_zero_stamps_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= stamps.length
-    terminates by item_count - item_index {
-    transition item_index < item_count {
+    terminates by item_count - item_index
+{
+    match item_index < item_count {
         true -> {
             stamps[item_index] = 0;
             csr_zero_stamps_loop(stamps, item_index + 1, item_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine csr_validate_external_completion(
@@ -1505,7 +1580,8 @@ machine csr_validate_external_completion(
 ) -> u64
     requires installation_index_count <= installation_indices.length
         && boundary_decl_index_count <= boundary_decl_indices.length
-        && machine_index_count <= machine_indices.length {
+        && machine_index_count <= machine_indices.length
+{
     let installation_row_index: u64 = lookup_installation_row(
         installations,
         installations_direct,
@@ -1513,7 +1589,7 @@ machine csr_validate_external_completion(
         installation_index_count,
         operation_record.boundary_id
     );
-    match installation_row_index >= installations.length {
+    let outcome: u64 = match installation_row_index >= installations.length {
         true -> VALIDATION_OK,
         false -> {
             let provider_binding: InstalledConformance = installations[installation_row_index];
@@ -1562,7 +1638,8 @@ machine csr_validate_external_completion(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_validate_boundary_claims(
@@ -1582,8 +1659,9 @@ machine csr_validate_boundary_claims(
     projection_scratch: @mutable [ContentProjection],
     claim_stamps: @mutable [u64]
 ) -> u64
-    requires domain_index_count <= domain_indices.length {
-    match {
+    requires domain_index_count <= domain_indices.length
+{
+    let outcome: u64 = match {
         operation_record.receipt_len != candidate.entry_claim_len -> VALIDATION_ERR_CALL_MISMATCH,
         operation_record.receipt_len == 0 ->
             match candidate.content_claim_len != 0 {
@@ -1638,7 +1716,8 @@ machine csr_validate_boundary_claims(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_validate_boundary_call(
@@ -1677,7 +1756,8 @@ machine csr_validate_boundary_call(
     requires installation_index_count <= installation_indices.length
         && boundary_decl_index_count <= boundary_decl_indices.length
         && machine_index_count <= machine_indices.length
-        && domain_index_count <= domain_indices.length {
+        && domain_index_count <= domain_indices.length
+{
     let installation_row_index: u64 = lookup_installation_row(
         installations,
         installations_direct,
@@ -1685,7 +1765,7 @@ machine csr_validate_boundary_call(
         installation_index_count,
         operation_record.boundary_id
     );
-    match installation_row_index >= installations.length {
+    let outcome: u64 = match installation_row_index >= installations.length {
         true -> VALIDATION_OK,
         false -> {
             let provider_binding: InstalledConformance = installations[installation_row_index];
@@ -1764,7 +1844,8 @@ machine csr_validate_boundary_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_validate_operations_loop(
@@ -1804,8 +1885,9 @@ machine csr_validate_operations_loop(
         && boundary_decl_index_count <= boundary_decl_indices.length
         && machine_index_count <= machine_indices.length
         && domain_index_count <= domain_indices.length
-    terminates by operation_count - item_index {
-    transition item_index < operation_count {
+    terminates by operation_count - item_index
+{
+    let outcome: u64 = match item_index < operation_count {
         false -> VALIDATION_OK,
         true -> {
             let operation_record: CsrPlanOp = operations[item_index];
@@ -1905,7 +1987,8 @@ machine csr_validate_operations_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_installed_provider_calls_csr(
@@ -1929,7 +2012,7 @@ public machine validate_installed_provider_calls_csr(
     out_calls: @mutable [ValidatedCall]
 ) -> CsrCallValidationSummary {
     let raw_installation_count: u64 = installations.length;
-    transition raw_installation_count == 0 {
+    let outcome: CsrCallValidationSummary = match raw_installation_count == 0 {
         true -> CsrCallValidationSummary {
                 status: VALIDATION_OK,
                 call_count: 0,
@@ -2054,5 +2137,6 @@ public machine validate_installed_provider_calls_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }

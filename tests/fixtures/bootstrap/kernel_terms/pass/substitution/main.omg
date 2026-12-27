@@ -24,7 +24,7 @@ machine main() -> u8 terminates? {
     let result: u32 = |subst|::substitute(@mutable levels, @mutable terms, @mutable scratch, lambda, free);
     let expected_body: u32 = |term|::term_pair(@mutable terms, bound, lifted);
     let expected: u32 = |term|::term_lam(@mutable terms, domain, expected_body);
-    match direct == closed && direct != bound && result == expected && result != lambda {
+    transition direct == closed && direct != bound && result == expected && result != lambda {
         true -> 42, _ -> 7
     }
 }

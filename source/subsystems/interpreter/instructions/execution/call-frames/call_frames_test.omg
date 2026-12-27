@@ -16,7 +16,8 @@ public trait InterpreterCallFramesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine assert_true(
 
 public machine test_call_frame_transfer_and_contract()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_b: |cf|::CallArgBinding = |cf|::CallArgBinding {
         source_place: 0u64,
         arg_access: |cf|::ACCESS_SHARED,
@@ -91,7 +93,8 @@ public machine test_call_frame_transfer_and_contract()
 
 public machine test_component_contents_rehoming()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let s_case: |cc|::PathStepSpec = |cc|::PathStepSpec {
         kind: |cc|::SEG_CASE,
         source_owner: 7u64,
@@ -155,7 +158,8 @@ public machine test_component_contents_rehoming()
 
 public machine test_component_scalar_loans_and_addresses()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, false, |csa|::BORROW_SHARED, false));
     assert_true(!|csa|::loans_may_alias(|csa|::BORROW_MUTABLE, false, |csa|::BORROW_SHARED, false));
     assert_true(|csa|::loans_may_alias(|csa|::BORROW_SHARED, true, |csa|::BORROW_MUTABLE, true));
@@ -218,7 +222,8 @@ public machine test_component_scalar_loans_and_addresses()
 
 public machine test_call_arguments_element_views_and_component_references()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Carrier partition validation.
     let valid_partition: [|car|::CarrierPartitionEntry; 2] = [
         |car|::CarrierPartitionEntry {
@@ -344,7 +349,8 @@ public machine test_call_arguments_element_views_and_component_references()
 
 public machine test_owned_cleanup_opened_contracts_and_byte_argument_routes()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Owned nominal cleanup target validation.
     let valid_cleanup: |oc|::OwnedCleanupTargetCheck = |oc|::OwnedCleanupTargetCheck {
         has_nominal_cleanup_selection: true,
@@ -545,8 +551,9 @@ machine fill_scalar_addresses_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
@@ -556,7 +563,7 @@ machine fill_scalar_addresses_loop(
             assert_true(|csa|::scalar_address_table_insert_slices(state, entries, slots, key_id, address + 1u64) == |csa|::ADDR_CONFLICT);
             fill_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
-    }
+    };
 }
 
 machine verify_scalar_addresses_loop(
@@ -568,8 +575,9 @@ machine verify_scalar_addresses_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step {
-    transition step == limit {
+    terminates by limit - step
+{
+    match step == limit {
         true -> {},
         false -> {
             let key_id: u64 = (48u64 - step) * 11u64;
@@ -577,12 +585,13 @@ machine verify_scalar_addresses_loop(
             assert_true(hit.found && hit.address == key_id * 8u64);
             verify_scalar_addresses_loop(state, entries, slots, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_scalar_address_table_rehash_and_conflict()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable state: |csa|::ScalarAddressTableState = |csa|::scalar_address_table_state_empty();
     mutable entries: [|csa|::ScalarAddressEntry; 64];
     mutable slots: [u64; 128];
@@ -594,7 +603,8 @@ public machine test_scalar_address_table_rehash_and_conflict()
 
 public machine test_wired_all_call_frames_entrypoints()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. call_arguments_and_references
     assert_true(|cf|::cf_call_access_covers(|car|::ARG_ACCESS_OWNED, |car|::ARG_ACCESS_OWNED));
     assert_true(!|cf|::cf_call_access_covers(99u32, |car|::ARG_ACCESS_OWNED));
@@ -627,8 +637,9 @@ machine populate_call_args_12(
     requires arg_index <= arg_count
     requires arg_count == 12u64
     requires args.length >= 12u64
-    terminates by arg_count - arg_index {
-    transition arg_index < arg_count {
+    terminates by arg_count - arg_index
+{
+    match arg_index < arg_count {
         false -> {},
         true -> {
             args[arg_index] = |cf|::CallArgBinding {
@@ -643,7 +654,7 @@ machine populate_call_args_12(
             };
             populate_call_args_12(args, arg_index + 1u64, arg_count)
         }
-    }
+    };
 }
 
 machine populate_path_steps_12(
@@ -654,8 +665,9 @@ machine populate_path_steps_12(
     requires step_index <= step_count
     requires step_count == 12u64
     requires steps.length >= 12u64
-    terminates by step_count - step_index {
-    transition step_index < step_count {
+    terminates by step_count - step_index
+{
+    match step_index < step_count {
         false -> {},
         true -> {
             let is_case: bool8 = (step_index % 2u64) == 0u64;
@@ -675,7 +687,7 @@ machine populate_path_steps_12(
             };
             populate_path_steps_12(steps, step_index + 1u64, step_count)
         }
-    }
+    };
 }
 
 machine fill_scalar_slice_table_loop(
@@ -688,8 +700,9 @@ machine fill_scalar_slice_table_loop(
     requires step_index <= total_count
     requires total_count == 80u64
     terminates by total_count - step_index
-    crashes? Trap {
-    transition step_index < total_count {
+    crashes? Trap
+{
+    match step_index < total_count {
         false -> {},
         true -> {
             let key_id: u64 = 1000u64 + step_index * 7u64;
@@ -697,7 +710,7 @@ machine fill_scalar_slice_table_loop(
             assert_true(status == |csa|::ADDR_OK);
             fill_scalar_slice_table_loop(state, entries, slots, step_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_borrowed_addrs_12(
@@ -709,8 +722,9 @@ machine fill_borrowed_addrs_12(
     requires step_index <= total_count
     requires total_count == 12u64
     terminates by total_count - step_index
-    crashes? Trap {
-    transition step_index < total_count {
+    crashes? Trap
+{
+    let outcome: u64 = match step_index < total_count {
         false -> entry_count,
         true -> {
             let out: |csa|::AddrInsertSliceOutcome = |cf|::cf_insert_borrowed_address_slice(
@@ -722,12 +736,14 @@ machine fill_borrowed_addrs_12(
             assert_true(out.status == |csa|::ADDR_OK && out.cloned_address);
             fill_borrowed_addrs_12(entries, out.entry_count, step_index + 1u64, total_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_call_frames_unbounded_slices()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Transferred call sources over 12 arguments (10 distinct places > legacy MAX_FRAME_ARGS = 8).
     mutable args_12: [|cf|::CallArgBinding; 12];
     populate_call_args_12(@mutable args_12[..], 0u64, 12u64);
@@ -777,19 +793,21 @@ machine fill_dirty_u64_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index == slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index == slots.length {
         true -> {},
         false -> {
             slots[slot_index] = 64u64;
             fill_dirty_u64_slots_loop(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_call_frames_hardening_tags_atomicity_and_slot_bounds()
     satisfies InterpreterCallFramesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. call_frames: plan_transferred_call_sources_slices is atomic on failure.
     let transfer_args: [|cf|::CallArgBinding; 2] = [
         |cf|::CallArgBinding {

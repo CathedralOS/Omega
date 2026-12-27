@@ -6,14 +6,20 @@ machine copy_bytes(dst: @mutable [u8], src: @[u8], idx: u64)
 {
     transition idx < src.length {
         false -> {},
-        true -> { dst[idx] = src[idx]; copy_bytes(dst, src, idx + 1u64) }
+        true -> copy_bytes_advance(dst, src, idx)
     }
+
+    machine copy_bytes_advance(dst: @mutable [u8], src: @[u8], idx: u64)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx
+        requires idx < src.length { dst[idx] = src[idx]; copy_bytes(dst, src, idx + 1u64) }
 }
 public machine write_hdr(out: @mutable [u8]) -> u64 {
     let domain: @[u8] = "abcdef";
-    match out.length >= HDR {
+    let outcome: u64 = match out.length >= HDR {
         false -> 0u64,
         true -> { copy_bytes(out, domain, 0u64); HDR }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 0u8 }

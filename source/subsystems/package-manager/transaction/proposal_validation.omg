@@ -27,8 +27,9 @@ machine strictly_increasing_step(
     index: u64
 ) -> bool8
     requires index <= bound
-    terminates by bound - index {
-    match index >= bound || index >= keys.length {
+    terminates by bound - index
+{
+    let outcome: bool8 = match index >= bound || index >= keys.length {
         true -> true,
         false ->
             match index == 0u64 {
@@ -39,14 +40,15 @@ machine strictly_increasing_step(
                         false -> strictly_increasing_step(keys, bound, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_strictly_increasing_keys(
     keys: @[u64],
     count: u64
 ) -> bool8 {
-    match count > keys.length {
+    transition count > keys.length {
         true -> false,
         false -> strictly_increasing_step(keys, count, 0u64)
     }
@@ -57,7 +59,7 @@ public machine validate_targets(
     count: u64,
     source_target: u64
 ) -> TargetValidationStatus {
-    match count == 0u64 || count > 32u64 || count > targets.length {
+    let outcome: TargetValidationStatus = match count == 0u64 || count > 32u64 || count > targets.length {
         true -> TargetValidationStatus::OutOfBounds,
         false ->
             match !validate_strictly_increasing_keys(targets, count) {
@@ -68,7 +70,8 @@ public machine validate_targets(
                         false -> TargetValidationStatus::Valid
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u64_step(
@@ -78,8 +81,9 @@ machine binary_search_u64_step(
     needle: u64
 ) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -100,7 +104,8 @@ machine binary_search_u64_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u64(
@@ -110,15 +115,17 @@ machine slice_contains_u64(
     needle: u64
 ) -> bool8
     requires byte_length <= values.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> slice_contains_u64(values, byte_length, index + 1u64, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine match_resume_step(
@@ -134,8 +141,9 @@ machine match_resume_step(
     requires accepted_bound <= accepted_pkgs.length
     requires index <= accepted_bound
     requires matched_len <= out_matched.length
-    terminates by accepted_bound - index {
-    transition index >= accepted_bound || matched_len == requested_bound {
+    terminates by accepted_bound - index
+{
+    let outcome: u64 = match index >= accepted_bound || matched_len == requested_bound {
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
@@ -153,7 +161,8 @@ machine match_resume_step(
             };
             match_resume_step(requested_keys, requested_bound, accepted_pkgs, accepted_bound, index + 1u64, out_matched, next_len)
         }
-    }
+    };
+    outcome
 }
 
 public machine match_resume_updates(
@@ -165,7 +174,7 @@ public machine match_resume_updates(
     accepted_count: u64,
     out_matched: @mutable [u64]
 ) -> ResumeMatchResult {
-    match !has_refresh {
+    let outcome: ResumeMatchResult = match !has_refresh {
         true -> ResumeMatchResult { status: ResumeMatchStatus::RefreshAll, matched_count: 0u64 },
         false ->
             match requested_count > requested_keys.length {
@@ -217,7 +226,8 @@ public machine match_resume_updates(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u64_index(
@@ -228,8 +238,9 @@ machine binary_search_u64_index(
 ) -> u64
     requires lo <= sorted.length && span <= sorted.length - lo
     ensures result <= sorted.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> sorted.length,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -250,7 +261,8 @@ machine binary_search_u64_index(
                 false -> sorted.length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bools(
@@ -259,14 +271,15 @@ machine clear_bools(
     index: u64
 )
     requires bound <= flags.length && index <= bound
-    terminates by bound - index {
-    transition index < bound {
+    terminates by bound - index
+{
+    match index < bound {
         false -> {},
         true -> {
             flags[index] = false;
             clear_bools(flags, bound, index + 1u64)
         }
-    }
+    };
 }
 
 machine match_resume_indexed_step(
@@ -284,8 +297,9 @@ machine match_resume_indexed_step(
     requires accepted_bound <= accepted_pkgs.length
     requires index <= accepted_bound
     requires matched_len <= out_matched.length
-    terminates by accepted_bound - index {
-    transition index >= accepted_bound || matched_len == requested_bound {
+    terminates by accepted_bound - index
+{
+    let outcome: u64 = match index >= accepted_bound || matched_len == requested_bound {
         true -> matched_len,
         false -> {
             let pkg: u64 = accepted_pkgs[index];
@@ -308,7 +322,8 @@ machine match_resume_indexed_step(
             };
             match_resume_indexed_step(requested_keys, requested_bound, accepted_pkgs, accepted_bound, index + 1u64, matched_flags, out_matched, next_len)
         }
-    }
+    };
+    outcome
 }
 
 // O(A log R + R) resume update matcher using caller-owned `matched_flags` scratch
@@ -324,7 +339,7 @@ public machine match_resume_updates_indexed(
     matched_flags: @mutable [bool8],
     out_matched: @mutable [u64]
 ) -> ResumeMatchResult {
-    match !has_refresh {
+    let outcome: ResumeMatchResult = match !has_refresh {
         true -> ResumeMatchResult { status: ResumeMatchStatus::RefreshAll, matched_count: 0u64 },
         false ->
             match requested_count > requested_keys.length {
@@ -378,5 +393,6 @@ public machine match_resume_updates_indexed(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -14,7 +14,7 @@ machine offset_ceiling(count: u64, src_idx: u64, dst_idx: u64) -> u64
 
 machine next_gen(generation: u32) -> u32
     ensures result != 0u32 {
-    match generation == 4294967295u32 {
+    transition generation == 4294967295u32 {
         true -> 1u32,
         _ -> generation + 1u32
     }

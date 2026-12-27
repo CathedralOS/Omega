@@ -2,13 +2,14 @@
 const MAX_SLOTS: u64 = 16u64;
 data Arena { occ: [bool8; 16]; }
 machine bad(a: @mutable Arena, ai: u32) -> u64 {
-    match ai >= 1u32 && ((ai - 1u32) as u64) <= MAX_SLOTS {
+    let outcome: u64 = match ai >= 1u32 && ((ai - 1u32) as u64) <= MAX_SLOTS {
         true -> {
             let idx: u64 = (ai - 1u32) as u64;
             a.occ[idx] = true;
             idx
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 machine main() -> u8 { mutable a: Arena; let _: u64 = bad(@mutable a, 17u32); 0 }

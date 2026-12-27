@@ -14,8 +14,9 @@ public trait Stage06FormationTests {
 machine expect_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -25,7 +26,8 @@ machine expect_true(
 
 public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool holds:
     // call 0: [1]
     // call 1: [1, 2]
@@ -116,7 +118,8 @@ public machine test_clause_prefix_checkpoint_reuse_and_sibling_isolation()
 
 public machine test_clause_checkpoint_respects_completion_phase()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Premise 35 is completion-only (>= 32). Call 0 is at_completion=true,
     // call 1 is at_completion=false with the same premise and must fail.
     let pool: [u64; 2] = [35u64, 35u64];
@@ -153,7 +156,8 @@ public machine test_clause_checkpoint_respects_completion_phase()
 
 public machine test_content_projection_header_and_decimal_parsing()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good_hdr: |proj|::ProjectionHeaderRow = |proj|::ProjectionHeaderRow {
         decl_domain_id: 7u64,
         proj_domain_id: 7u64,
@@ -203,7 +207,8 @@ public machine test_content_projection_header_and_decimal_parsing()
 
 public machine test_content_projection_embeddings_depth_and_intervals()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     expect_true(|proj|::validate_embedded_scalar(true, false, 64u64) == |proj|::PROJ_OK);
     expect_true(|proj|::validate_embedded_scalar(false, true, 8u64) == |proj|::PROJ_OK);
     expect_true(|proj|::validate_embedded_scalar(false, true, 64u64) == |proj|::PROJ_OK);
@@ -235,7 +240,8 @@ public machine test_content_projection_embeddings_depth_and_intervals()
 
 public machine test_wired_formation_entrypoints()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let hdr: |clauses|::ClauseCheckpointHeader = |ep|::formation_empty_checkpoint_header();
     expect_true(!hdr.at_completion && hdr.premise_len == 0u64 && hdr.word_offset == 0u64);
     expect_true(|ep|::formation_is_valid_embedded_scalar(true, false, 64u64));
@@ -262,7 +268,8 @@ public machine test_wired_formation_entrypoints()
 
 public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Use 4 words per checkpoint (256 fact IDs: 0..255), completion_only_min = 160.
     // Call 0: pre-completion premises [70] -> req 70 (exceeds legacy MAX_FACT_ID=63!)
     // Call 1: pre-completion premises [70, 130] -> req 130 (reuses checkpoint 0)
@@ -442,7 +449,8 @@ public machine test_clause_applications_slices_beyond_64_facts_and_dirty_scratch
 
 public machine test_application_literal_fact_formation_and_divisor_layout_bounds()
     satisfies Stage06FormationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_carrier: |clauses|::ScalarCarrierKey = |clauses|::ScalarCarrierKey {
         kind: |clauses|::SCALAR_CARRIER_INTEGER,
         bits: 64u64,

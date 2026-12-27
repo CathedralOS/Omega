@@ -51,7 +51,7 @@ machine select(
     blocks?
 {
     let too_long: Entry = Entry { size: -36, .. };
-    transition {
+    let outcome: Entry = match {
         spelling.length == 0 || spelling.length >= 4096 || guest.length < 4096 -> too_long,
         spelling[0] == 47 || directory == -100 -> {
             let start: u64 = match spelling[0] == 47 {
@@ -60,7 +60,7 @@ machine select(
             };
             let size: u64 = start + spelling.length;
             guest[0] = 47;
-            transition size < 4096 && size <= guest.length && |dynamic_buffer|::copy_bytes_range(spelling, guest, 0, start, spelling.length) {
+            match size < 4096 && size <= guest.length && |dynamic_buffer|::copy_bytes_range(spelling, guest, 0, start, spelling.length) {
                 false -> too_long,
                 true -> {
                     let path: |mounts|::ResolveResult = |roots|::locate(mounted, @guest[..size]);
@@ -73,7 +73,7 @@ machine select(
             let path_pool: @[u8] = |interpreter_storage|::opt_as_slice::<u8>(@table.paths);
             let parent_path_offset: u64 = slot.path_start;
             let parent_path_byte_count: u64 = slot.path_len;
-            transition {
+            match {
                 slot.native_descriptor < 0 || parent_path_byte_count == 0 || parent_path_offset > path_pool.length || parent_path_byte_count > path_pool.length - parent_path_offset ->
                     Entry { size: -9, .. },
                 component(spelling, spelling.length) != 0 -> Entry { size: -95, .. },
@@ -82,7 +82,8 @@ machine select(
                 _ -> blocks? child(mounted, slot.native_descriptor, parent_path_byte_count, spelling, guest)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve the child in guest space first. A nested mount hides the old
@@ -103,19 +104,20 @@ machine child(
         false -> parent_path_byte_count
     };
     let too_long: Entry = Entry { size: -36, .. };
-    transition {
+    let outcome: Entry = match {
         base >= 4096 || spelling.length >= 4096 || guest.length < 4096 -> too_long,
         base + spelling.length + 1 >= 4096 || base >= guest.length -> too_long,
         !|dynamic_buffer|::copy_bytes_range(spelling, guest, 0, base + 1, spelling.length) -> too_long,
         _ -> {
             guest[base] = 47;
             let size: u64 = base + spelling.length + 1;
-            transition size <= guest.length && parent_path_byte_count <= guest.length {
+            match size <= guest.length && parent_path_byte_count <= guest.length {
                 false -> too_long,
                 true -> blocks? authorize_child(mounted, issued, @guest[..parent_path_byte_count], @guest[..size], base + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authorize_child(
@@ -131,18 +133,18 @@ machine authorize_child(
     mutable path: |mounts|::ResolveResult = |roots|::locate(mounted, guest);
     let mount: u64 = path.backing_id;
     let prior: |mounts|::ResolveResult = |roots|::locate(mounted, parent);
-    transition {
+    let outcome: Entry = match {
         guest.length >= 4096 || start >= guest.length -> Entry { size: -36, .. },
         path.status != |mounts|::MAP_OK || prior.status != |mounts|::MAP_OK -> Entry { size: -13, .. },
         path.rel_len == 0 || mount != prior.backing_id -> Entry { size: -95, .. },
         _ -> {
             let current: |roots|::Opened = blocks? |roots|::open(prior, parent, 65536, 0);
-            transition current.fd < 0 {
+            match current.fd < 0 {
                 true -> Entry { size: current.fd, .. },
                 false -> {
                     let same: bool8 = blocks? |live|::DirectoryHost::same_directory(issued, current.fd);
                     _ = |live|::DirectoryHost::close(current.fd);
-                    transition same && issued >= 0 {
+                    match same && issued >= 0 {
                         false -> Entry { size: -116, .. },
                         true -> {
                             path.backing_id = issued as u64;
@@ -154,7 +156,8 @@ machine authorize_child(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine metadata(
@@ -203,17 +206,17 @@ machine pin(
 {
     let path: |mounts|::ResolveResult = entry.location;
     let denied: Parent = Parent { fd: -13, .. };
-    transition {
+    let outcome: Parent = match {
         path.status != |mounts|::MAP_OK || path.backing_id > 2147483647 || path.access != |mounts|::ACCESS_READ_WRITE -> denied,
         path.rel_len == 0 || path.rel_start > guest.length || path.rel_len > guest.length - path.rel_start -> denied,
         _ -> {
             let relative: @[u8] = @guest[path.rel_start..path.rel_start + path.rel_len];
             let start: u64 = component(relative, relative.length);
-            transition start < relative.length && relative.length - start < name.length {
+            match start < relative.length && relative.length - start < name.length {
                 false -> denied,
                 true -> {
                     let size: u64 = relative.length - start;
-                    transition |dynamic_buffer|::copy_bytes_range(relative, name, start, 0, size) && size < name.length {
+                    match |dynamic_buffer|::copy_bytes_range(relative, name, start, 0, size) && size < name.length {
                         false -> denied,
                         true -> {
                             name[size] = 0;
@@ -227,7 +230,8 @@ machine pin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine change(
@@ -244,7 +248,7 @@ public machine change(
 {
     mutable name: [u8; 4096];
     let parent: Parent = blocks? pin(entry, guest, @mutable name[..]);
-    transition parent.fd < 0 {
+    let outcome: i32 = match parent.fd < 0 {
         true -> parent.fd,
         false -> {
             let status: i32 = match operation {
@@ -260,7 +264,8 @@ public machine change(
             _ = |live|::DirectoryHost::close(parent.fd);
             status
         }
-    }
+    };
+    outcome
 }
 
 machine rename(
@@ -278,13 +283,13 @@ machine rename(
     mutable guest: [u8; 4096];
     let entry: Entry = blocks? resolve(mounted, table, artifact, state, directory, 1, @mutable guest[..]);
     let size: i32 = entry.size;
-    transition {
+    let outcome: i32 = match {
         size < 0 -> size,
         size as u64 > guest.length -> (-36),
         _ -> {
             mutable name: [u8; 4096];
             let target: Parent = blocks? pin(entry, @guest[..size as u64], @mutable name[..]);
-            transition target.fd < 0 {
+            match target.fd < 0 {
                 true -> target.fd,
                 false -> {
                     let status: i32 = match parent.mount == target.mount {
@@ -296,5 +301,6 @@ machine rename(
                 }
             }
         }
-    }
+    };
+    outcome
 }

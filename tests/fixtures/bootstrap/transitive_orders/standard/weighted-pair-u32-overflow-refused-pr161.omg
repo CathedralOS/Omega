@@ -12,5 +12,5 @@ machine bad_u32_pair(
 }
 
 public machine main() -> u8 {
-    match bad_u32_pair(1u32, 1u32) == 0u32 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match bad_u32_pair(1u32, 1u32) == 0u32 { true -> 42u8, _ -> 1u8 }; outcome
 }

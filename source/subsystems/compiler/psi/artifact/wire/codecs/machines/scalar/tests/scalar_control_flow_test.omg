@@ -41,7 +41,8 @@ public trait ScalarControlFlowTests {
 // Checked declaration 56595..56654 followed by machine 97573..98453.
 public machine test_guarded_crash_requires_visible_boolean_values()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoded: [u8; 939];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -192,7 +193,8 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         table_rows: @mutable [|body|::ScalarBlock]
     )
         requires template.length == 939
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable out: [u8; 1200];
         |fixtures|::require_true(|bytes|::write_bytes(@mutable out[..], 0, @template[..106]).ok);
         let flag: |body|::ScalarType = |body|::boolean_type();
@@ -302,7 +304,8 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         reverse: bool8
     ) -> bool8
         requires template.length == 939
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable out: [u8; 939];
         |fixtures|::require_true(|bytes|::write_bytes(@mutable out[..], 0, @template[..106]).ok);
         let flag: |body|::ScalarType = |body|::boolean_type();
@@ -421,7 +424,8 @@ public machine test_guarded_crash_requires_visible_boolean_values()
 // Its sole invariant is Equal(Value(7, Boolean), Boolean(true)).
 public machine test_literal_arrival()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Header 2 binds u64 value 2. Edge 1 must establish value 2 < 4.
     mutable proof: [u8; 87];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -761,7 +765,8 @@ public machine test_literal_arrival()
 
 public machine test_dispatch_arrival()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 65];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable proof[..],
@@ -1301,7 +1306,8 @@ public machine test_dispatch_arrival()
 // 88323..88624. The graph has only a Crash exit and no normal witness.
 public machine test_scalar_crash_checks_the_exit_before_using_false()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 360];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -1389,7 +1395,8 @@ public machine test_scalar_crash_checks_the_exit_before_using_false()
 
 public machine test_integer_policy_changes_follow_exact_successor_arguments()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // One plain u32 domain (19), singleton set (37), and coercion
     // of argument 2 on machine 5's edge 9 from value 3 to value 7.
     mutable raw: [u8; 143];
@@ -1442,7 +1449,8 @@ public machine test_integer_policy_changes_follow_exact_successor_arguments()
 
 public machine test_scalar_issuance_checks_arrival_and_forwarding_together()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Predicate, completion and normal rows, then the receiving header
     // from a Rust-encoded Windows file-handle return. The issuer rejects -1.
     mutable raw: [u8; 322] = "\x03\0\0\0\x05\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x40\0\x01\0\0\0\x03\x01\x40\0\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x05\x01\0\0\0\x03\x01\x40\0\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x40\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0\x28\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\x28\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\0\x28\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x03\0\0\0\x05\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x01\x40\0\x01\0\0\0\x03\x01\x40\0\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x05\x01\0\0\0\x03\x01\x40\0\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x01\x40\0\x0a\x02\0\0\0\0\0\0\0\x01\0\0\0";
@@ -1520,7 +1528,8 @@ public machine test_scalar_issuance_checks_arrival_and_forwarding_together()
 
 public machine test_scalar_issuance_binds_the_checked_route_and_excluded_result()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let domain: |prelude|::IntegerDomain = |prelude|::IntegerDomain { id: 9, issuer_declaration: 31, issuer_callable: 42, .. };
     let change: |prelude|::Coercion = |prelude|::Coercion { edge: 7, ordinal: 2, source: 6, destination: 8, .. };
     mutable row: |prelude|::MembershipReturn = |prelude|::MembershipReturn {
@@ -1561,7 +1570,8 @@ public machine test_scalar_issuance_binds_the_checked_route_and_excluded_result(
 
 public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust's Trap route for formal v1 == 0u64.
     let bytes: [u8; 57] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     mutable cursor_position: |cursor|::Cursor;
@@ -1719,7 +1729,8 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
 
 public machine test_guarded_call_needs_the_matching_branch()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 0];
     mutable args: [u64; 0];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -1847,7 +1858,8 @@ public machine test_guarded_call_needs_the_matching_branch()
 
 public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The Rust envelope for Trap when 0u64 == items[index].
     let bytes: [u8; 79] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x28\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x04\0\0\0\0";
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -2013,7 +2025,8 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
 
 public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Header 3 binds u64 value 2; edge 3 must establish value 2 < 4.
     mutable proof: [u8; 87];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -2205,7 +2218,8 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
 
 public machine test_proves_dispatch_arrival_case_interval_and_nonmonotonic_obligations_twins()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wire predicate on header 2 (offset 4..87): `v2 <= 255u64`, 1 arrival (edge 1, obl 3).
     mutable proof: [u8; 87];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -2321,7 +2335,8 @@ public machine test_proves_dispatch_arrival_case_interval_and_nonmonotonic_oblig
 
 public machine test_forwarded_clauses_match_twins()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Encode two framed 1-clause normal guarantees:
     // caller (0..33): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=5, path=[], case=2)
     // callee (33..66): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=2, path=[], case=2)
@@ -2346,7 +2361,8 @@ public machine test_forwarded_clauses_match_twins()
 // sentinels, while failing closed when scratch slices are too short.
 public machine test_unbounded_block_slot_and_flow_scratch_twins()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let count: u64 = 600u64;
     mutable table: |body|::ScalarBlocks;
     mutable rows: [|body|::ScalarBlock; 600];
@@ -2422,8 +2438,9 @@ public machine test_unbounded_block_slot_and_flow_scratch_twins()
         count: u64
     )
         requires index <= count && count <= rows.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 rows[index] = |body|::ScalarBlock {
@@ -2438,7 +2455,7 @@ public machine test_unbounded_block_slot_and_flow_scratch_twins()
                 };
                 fill_chain(rows, index + 1u64, count)
             }
-        }
+        };
     }
 }
 
@@ -2446,7 +2463,8 @@ public machine test_unbounded_block_slot_and_flow_scratch_twins()
 // parameterless block. The field is relative to the forwarded place.
 public machine test_record_field_arrival()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 99];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable proof[..],
@@ -3388,7 +3406,8 @@ public machine test_record_field_arrival()
 // under index < 12. The strict guard is necessary for the increment.
 public machine test_arithmetic_uses_both_header_bounds()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // At a loop header the actual arguments may include a back edge.
     // The two formal bounds give (row * 5) + column <= 24.
     let carrier: |body|::ScalarType = |body|::unsigned_type(64);
@@ -3527,7 +3546,8 @@ public machine test_arithmetic_uses_both_header_bounds()
 
 public machine test_signed_remainder_arrival()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The receiving block requires 0 <= value 6. Both signs are
     // possible after a signed remainder unless the dividend is bounded.
     mutable proof: [u8; 87];
@@ -3647,7 +3667,8 @@ public machine test_signed_remainder_arrival()
 // comparison must invalidate the transferred proof.
 public machine test_shared_array_formula_requires_one_source()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entry: [u8; 132];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable entry[..],
@@ -3837,7 +3858,8 @@ public machine test_shared_array_formula_requires_one_source()
 
 public machine test_fixed_array_call_uses_the_reaching_element()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let byte: |body|::ScalarType = |body|::unsigned_type(8);
     mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, .. };
     callee.layout.parameters.span.count = 1;
@@ -3948,7 +3970,8 @@ public machine test_fixed_array_call_uses_the_reaching_element()
 
 public machine test_literal_loop_arrivals()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 103];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable proof[..],
@@ -4595,7 +4618,8 @@ public machine test_literal_loop_arrivals()
 
 public machine test_call_requirement_runs_follow_ids_across_block_order()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable summary: |body|::ScalarBodyResult;
     mutable calls: [|body|::ScalarOperation; 3];
     calls[0].requirements = |conditions|::Obligations { first: 9, count: 3 };
@@ -4624,7 +4648,8 @@ public machine test_call_requirement_runs_follow_ids_across_block_order()
 // comparison across the full carrier. Neither half alone is sufficient.
 public machine test_disequality_covers_both_signed_intervals()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 103];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable proof[..],
@@ -4660,7 +4685,8 @@ public machine test_disequality_covers_both_signed_intervals()
 
 public machine test_nested_array_checks_each_initial_byte()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |fixtures|::require_true(accepted(127));
     |fixtures|::require_true(!accepted(128));
     |fixtures|::require_true(!accepted(0));
@@ -4752,7 +4778,8 @@ public machine test_nested_array_checks_each_initial_byte()
 
 public machine test_array_record_fields_keep_their_own_qualifications()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable rows: |prelude|::QualificationRows;
     rows.field_count = 1;
@@ -4815,7 +4842,8 @@ public machine test_array_record_fields_keep_their_own_qualifications()
 
 public machine test_matrix_policy_covers_every_axis_and_every_leaf()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 18];
     bytes[0] = 1;
     bytes[4] = 2;
@@ -4886,7 +4914,8 @@ public machine test_matrix_policy_covers_every_axis_and_every_leaf()
 
 public machine test_qualified_array_requires_exact_element_projection()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 17];
     bytes[0] = 1;
     bytes[4] = 1;
@@ -5106,7 +5135,8 @@ public machine test_qualified_array_requires_exact_element_projection()
 
 public machine test_unconditional_arrival_has_an_exact_edge_and_obligation()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 45];
     proof[4] = 1;
     proof[12] = 2;
@@ -5319,7 +5349,8 @@ public machine test_unconditional_arrival_has_an_exact_edge_and_obligation()
 
 public machine test_strict_index_arrival_requires_the_guarded_descriptor()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Incoming value 2 must be below the length of the first formal view.
     mutable proof: [u8; 82];
     proof[4] = 1;
@@ -5447,7 +5478,8 @@ public machine test_strict_index_arrival_requires_the_guarded_descriptor()
 
 public machine test_nonempty_view_follows_only_the_transferred_whole_copy()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // On the unequal arm of length(view 1) == 0, edge 3 transfers
     // a whole copy in place 4 to the destination's view 3.
     mutable proof: [u8; 90];
@@ -5701,7 +5733,8 @@ public machine test_nonempty_view_follows_only_the_transferred_whole_copy()
 
 public machine test_joint_arrival_substitutes_each_destination_parameter()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Block two expects both value 3 < 4 and value 4 < 7.
     mutable proof: [u8; 143];
     |fixtures|::require_true(|bytes|::write_bytes(
@@ -6236,7 +6269,8 @@ public machine test_joint_arrival_substitutes_each_destination_parameter()
 // Taking the true arm after that join therefore forces both comparisons.
 public machine test_short_circuit_arrival_checks_the_rejected_argument()
     satisfies ScalarControlFlowTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable proof: [u8; 143];
     |fixtures|::require_true(|bytes|::write_bytes(
         @mutable proof[..],

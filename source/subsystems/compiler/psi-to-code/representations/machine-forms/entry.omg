@@ -39,7 +39,7 @@ public machine same_entry(
     first: AdmittedEntry,
     second: AdmittedEntry
 ) -> bool8 {
-    match first {
+    let outcome: bool8 = match first {
         AdmittedEntry::Declared { entry as left } ->
             match second {
                 AdmittedEntry::Declared { entry as right } ->
@@ -57,14 +57,15 @@ public machine same_entry(
                     ),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine entry_matches_profile(
     facts: AdmittedEntry,
     selected_profile: u8
 ) -> bool8 {
-    match facts {
+    transition facts {
         AdmittedEntry::Declared { .. } -> true,
         AdmittedEntry::Published { entry } -> entry.target_profile == selected_profile
     }
@@ -82,16 +83,18 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true -> {
-                transition left_slice[index] != bytes[index] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
                     _ -> scan(left_slice, bytes, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -159,14 +162,15 @@ public machine copy_external_imports(
         index: u64
     )
         requires index <= source.length && source.length == destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_entries(destination, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_names(
@@ -175,14 +179,15 @@ public machine copy_external_imports(
         index: u64
     )
         requires index <= source.length && source.length == destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_names(destination, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -200,14 +205,15 @@ public machine append_external_import_name(
     bytes: @[u8]
 ) -> u64 {
     let start: u64 = table.name_len;
-    transition bytes.length == 0 || start > table.name_pool.length || bytes.length > table.name_pool.length - start {
+    let outcome: u64 = match bytes.length == 0 || start > table.name_pool.length || bytes.length > table.name_pool.length - start {
         true -> table.name_pool.length + 1u64,
         false -> {
             copy_name(@mutable table.name_pool[..], bytes, start, 0u64);
             table.name_len = start + bytes.length;
             start
         }
-    }
+    };
+    outcome
 
     machine copy_name(
         destination: @mutable [u8],
@@ -216,14 +222,15 @@ public machine append_external_import_name(
         index: u64
     )
         requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[base + index] = source[index];
                 copy_name(destination, source, base, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -239,7 +246,8 @@ public machine find_external_import_by_boundary(
         index: u64
     ) -> u64
         requires index <= table.entries.length
-        terminates by table.entries.length - index {
+        terminates by table.entries.length - index
+    {
         transition {
             table.count > table.entries.length || index >= table.count -> table.entries.length,
             table.entries[index].boundary_id == boundary_id -> index,
@@ -265,7 +273,8 @@ public machine same_imports(
         index: u64
     ) -> bool8
         requires index <= first.length
-        terminates by first.length - index {
+        terminates by first.length - index
+    {
         transition {
             first.length != second.length -> false,
             index == first.length -> true,
@@ -280,14 +289,15 @@ public machine same_imports(
         index: u64
     ) -> bool8
         requires index <= first.entries.length
-        terminates by first.entries.length - index {
-        transition {
+        terminates by first.entries.length - index
+    {
+        let outcome: bool8 = match {
             index == first.count -> true,
             index >= first.entries.length || index >= second.entries.length -> false,
             _ -> {
                 let before: ExternalImportEntry = first.entries[index];
                 let after: ExternalImportEntry = second.entries[index];
-                transition before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
+                match before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
                         && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
                         && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && before.param_count == after.param_count
                         && (before.param_count as u64) <= before.param_kinds.length && (after.param_count as u64) <= after.param_kinds.length
@@ -296,6 +306,7 @@ public machine same_imports(
                     true -> same_entries(first, second, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

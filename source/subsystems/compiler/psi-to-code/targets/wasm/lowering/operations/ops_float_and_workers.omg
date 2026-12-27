@@ -108,7 +108,8 @@ public data WorkerSortResult [copy] {
 machine fail_stream(
     text: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == text.count {
+    ensures !result.ok && result.count == text.count
+{
     |am|::EmitStreamResult { ok: false, count: text.count }
 }
 
@@ -118,11 +119,12 @@ machine push_op(
     operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
-    transition !text.ok {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match !text.ok {
         true -> text,
         false -> {
-            transition text.count < out_ops.length {
+            match text.count < out_ops.length {
                 false -> fail_stream(text),
                 true -> {
                     out_ops[text.count] = operation;
@@ -130,7 +132,8 @@ machine push_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_local(
@@ -139,8 +142,9 @@ machine alloc_local(
     val_type: u8
 ) -> AllocOne
     requires al.allocated <= out_local_types.length
-    ensures result.alloc.allocated <= out_local_types.length {
-    transition !al.ok || al.allocated >= out_local_types.length || al.next_local == 0xFFFFFFFFu32 {
+    ensures result.alloc.allocated <= out_local_types.length
+{
+    let outcome: AllocOne = match !al.ok || al.allocated >= out_local_types.length || al.next_local == 0xFFFFFFFFu32 {
         true -> AllocOne {
                 alloc: LocalAlloc {
                     ok: false,
@@ -160,7 +164,8 @@ machine alloc_local(
                 local: al.next_local
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wasm_op_misc_fc(
@@ -192,18 +197,20 @@ machine emit_store_or_drop_scalar(
     req: FloatEmitRequest
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
-    transition req.has_scalar_result {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match req.has_scalar_result {
         true -> push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, req.result_local)),
         false -> push_op(out_ops, text, |am|::wasm_op_simple(|am|::OP_DROP))
-    }
+    };
+    outcome
 }
 
 machine select_binary_float_op(
     format: u8,
     operation: u8
 ) -> u8 {
-    match format == FLOAT_FMT_F32 {
+    let outcome: u8 = match format == FLOAT_FMT_F32 {
         true ->
             match operation == FLOAT_OP_ADD {
                 true -> |am|::OP_F32_ADD,
@@ -238,14 +245,15 @@ machine select_binary_float_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine select_compare_float_op(
     format: u8,
     cmp: u8
 ) -> u8 {
-    match format == FLOAT_FMT_F32 {
+    let outcome: u8 = match format == FLOAT_FMT_F32 {
         true ->
             match cmp == FCMP_EQUAL {
                 true -> |am|::OP_F32_EQ,
@@ -296,7 +304,8 @@ machine select_compare_float_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_from_integer(
@@ -305,7 +314,8 @@ machine emit_from_integer(
     req: FloatEmitRequest
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let is_f32: bool8 = req.format == FLOAT_FMT_F32;
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
     let s2: |am|::EmitStreamResult = match req.carrier == CARRIER_I8 {
@@ -403,11 +413,12 @@ machine emit_trunc_core_op(
     req: FloatEmitRequest
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let is_f32: bool8 = req.format == FLOAT_FMT_F32;
     let is_i64: bool8 = req.carrier == CARRIER_I64 || req.carrier == CARRIER_U64;
     let is_signed: bool8 = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_I32 || req.carrier == CARRIER_I64;
-    transition req.domain == DOMAIN_TRAPPING {
+    let outcome: |am|::EmitStreamResult = match req.domain == DOMAIN_TRAPPING {
         true -> {
             let op_k: u8 = match is_i64 {
                 false ->
@@ -470,7 +481,8 @@ machine emit_trunc_core_op(
             };
             push_op(out_ops, text, wasm_op_misc_fc(subop))
         }
-    }
+    };
+    outcome
 }
 
 machine emit_trunc_subword_clamp_signed(
@@ -481,7 +493,8 @@ machine emit_trunc_subword_clamp_signed(
     max_bits: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, v_loc));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, min_bits));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
@@ -505,7 +518,8 @@ machine emit_trunc_subword_clamp_unsigned(
     max_bits: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, v_loc));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, v_loc));
@@ -523,7 +537,8 @@ machine emit_trunc_subword_trap_signed(
     span: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, v_loc));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, bias));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_ADD));
@@ -542,7 +557,8 @@ machine emit_trunc_subword_trap_unsigned(
     max_bits: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, v_loc));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_I32_CONST, max_bits));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I32_GT_U));
@@ -560,8 +576,9 @@ machine emit_truncate_to_integer(
     req: FloatEmitRequest
 ) -> FloatEmitResult
     requires text.count <= out_ops.length && al.allocated <= out_local_types.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
-    transition req.carrier > CARRIER_U64 || req.domain > DOMAIN_TRAPPING {
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let outcome: FloatEmitResult = match req.carrier > CARRIER_U64 || req.domain > DOMAIN_TRAPPING {
         true -> FloatEmitResult {
                 ok: false,
                 op_count: text.count,
@@ -572,7 +589,7 @@ machine emit_truncate_to_integer(
             let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
             let s2: |am|::EmitStreamResult = emit_trunc_core_op(out_ops, s1, req);
             let is_subword: bool8 = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_U8 || req.carrier == CARRIER_U16;
-            transition !is_subword {
+            match !is_subword {
                 true -> {
                     let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s2, req);
                     FloatEmitResult {
@@ -622,7 +639,8 @@ machine emit_truncate_to_integer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_float_predicate(
@@ -631,9 +649,10 @@ machine emit_float_predicate(
     req: FloatEmitRequest
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
-    transition req.format == FLOAT_FMT_F32 {
+    let outcome: |am|::EmitStreamResult = match req.format == FLOAT_FMT_F32 {
         true -> {
             let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I32_REINTERPRET_F32));
             let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0x7FFFFFFFu32));
@@ -732,7 +751,8 @@ machine emit_float_predicate(
             };
             emit_store_or_drop_scalar(out_ops, s5, req)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_classify_f32_body(
@@ -744,7 +764,8 @@ machine emit_classify_f32_body(
     tag_loc: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_simple(|am|::OP_I32_REINTERPRET_F32));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, bits_loc));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_I32_CONST, 31u32));
@@ -794,7 +815,8 @@ machine emit_classify_f64_body(
     tag_loc: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_simple(|am|::OP_I64_REINTERPRET_F64));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, bits_loc));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_i64(|am|::OP_I64_CONST, 63u64));
@@ -846,7 +868,8 @@ machine emit_classify_sret_stores(
     neg_loc: u32
 ) -> |am|::EmitStreamResult
     requires text.count <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let s1: |am|::EmitStreamResult = push_op(out_ops, text, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, sret_ptr_local));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, tag_loc));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_mem(|am|::OP_I32_STORE, 2u32, 0u64));
@@ -863,8 +886,9 @@ machine emit_classify(
     req: FloatEmitRequest
 ) -> FloatEmitResult
     requires text.count <= out_ops.length && al.allocated <= out_local_types.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
-    transition !req.has_sret || req.arg_count < 1u8 {
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
+    let outcome: FloatEmitResult = match !req.has_sret || req.arg_count < 1u8 {
         true -> FloatEmitResult {
                 ok: false,
                 op_count: text.count,
@@ -893,7 +917,8 @@ machine emit_classify(
                 allocated_locals: a_abs.alloc.allocated
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_nearest_ieee_float_op(
@@ -904,7 +929,8 @@ public machine emit_nearest_ieee_float_op(
     out_local_types: @mutable [u8]
 ) -> FloatEmitResult
     requires start_op_cursor <= out_ops.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
+{
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
     let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
     let fail_res: FloatEmitResult = FloatEmitResult {
@@ -913,13 +939,13 @@ public machine emit_nearest_ieee_float_op(
         next_local: start_local,
         allocated_locals: 0u64
     };
-    transition req.format != FLOAT_FMT_F32 && req.format != FLOAT_FMT_F64 {
+    let outcome: FloatEmitResult = match req.format != FLOAT_FMT_F32 && req.format != FLOAT_FMT_F64 {
         true -> fail_res,
         false -> {
             let is_bin: bool8 = req.operation == FLOAT_OP_ADD || req.operation == FLOAT_OP_SUBTRACT || req.operation == FLOAT_OP_MULTIPLY || req.operation == FLOAT_OP_DIVIDE;
-            transition is_bin {
+            match is_bin {
                 true -> {
-                    transition req.arg_count < 2u8 {
+                    match req.arg_count < 2u8 {
                         true -> fail_res,
                         false -> {
                             let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
@@ -936,9 +962,9 @@ public machine emit_nearest_ieee_float_op(
                     }
                 },
                 false -> {
-                    transition req.operation == FLOAT_OP_MINIMUM || req.operation == FLOAT_OP_MAXIMUM {
+                    match req.operation == FLOAT_OP_MINIMUM || req.operation == FLOAT_OP_MAXIMUM {
                         true -> {
-                            transition req.arg_count < 2u8 {
+                            match req.arg_count < 2u8 {
                                 true -> fail_res,
                                 false -> {
                                     let cmp_op: u8 = match req.format == FLOAT_FMT_F32 {
@@ -970,9 +996,9 @@ public machine emit_nearest_ieee_float_op(
                             }
                         },
                         false -> {
-                            transition req.operation == FLOAT_OP_NEGATE || req.operation == FLOAT_OP_SQUARE_ROOT || req.operation == FLOAT_OP_CONVERT_FORMAT {
+                            match req.operation == FLOAT_OP_NEGATE || req.operation == FLOAT_OP_SQUARE_ROOT || req.operation == FLOAT_OP_CONVERT_FORMAT {
                                 true -> {
-                                    transition req.arg_count < 1u8 {
+                                    match req.arg_count < 1u8 {
                                         true -> fail_res,
                                         false -> {
                                             let uop: u8 = match req.operation == FLOAT_OP_CONVERT_FORMAT {
@@ -1008,9 +1034,9 @@ public machine emit_nearest_ieee_float_op(
                                     }
                                 },
                                 false -> {
-                                    transition req.operation == FLOAT_OP_MULTIPLY_THEN_ADD {
+                                    match req.operation == FLOAT_OP_MULTIPLY_THEN_ADD {
                                         true -> {
-                                            transition req.arg_count < 3u8 {
+                                            match req.arg_count < 3u8 {
                                                 true -> fail_res,
                                                 false -> {
                                                     let mul_op: u8 = match req.format == FLOAT_FMT_F32 {
@@ -1037,9 +1063,9 @@ public machine emit_nearest_ieee_float_op(
                                             }
                                         },
                                         false -> {
-                                            transition req.operation == FLOAT_OP_FROM_INTEGER {
+                                            match req.operation == FLOAT_OP_FROM_INTEGER {
                                                 true -> {
-                                                    transition req.arg_count < 1u8 {
+                                                    match req.arg_count < 1u8 {
                                                         true -> fail_res,
                                                         false -> {
                                                             let sf: |am|::EmitStreamResult = emit_from_integer(out_ops, s0, req);
@@ -1053,18 +1079,18 @@ public machine emit_nearest_ieee_float_op(
                                                     }
                                                 },
                                                 false -> {
-                                                    transition req.operation == FLOAT_OP_TRUNCATE_TO_INTEGER {
+                                                    match req.operation == FLOAT_OP_TRUNCATE_TO_INTEGER {
                                                         true -> {
-                                                            transition req.arg_count < 1u8 {
+                                                            match req.arg_count < 1u8 {
                                                                 true -> fail_res,
                                                                 false -> emit_truncate_to_integer(out_ops, out_local_types, s0, al0, req)
                                                             }
                                                         },
                                                         false -> {
-                                                            transition req.operation == FLOAT_OP_COMPARE {
+                                                            match req.operation == FLOAT_OP_COMPARE {
                                                                 true -> {
                                                                     let cmp_op: u8 = select_compare_float_op(req.format, req.cmp);
-                                                                    transition req.arg_count < 2u8 || cmp_op == 0u8 {
+                                                                    match req.arg_count < 2u8 || cmp_op == 0u8 {
                                                                         true -> fail_res,
                                                                         false -> {
                                                                             let s1: |am|::EmitStreamResult = push_op(
@@ -1092,9 +1118,9 @@ public machine emit_nearest_ieee_float_op(
                                                                     let is_pred: bool8 = req.operation == FLOAT_OP_IS_NAN || req.operation == FLOAT_OP_IS_INFINITE
                                                                         || req.operation == FLOAT_OP_IS_FINITE || req.operation == FLOAT_OP_IS_NORMAL
                                                                         || req.operation == FLOAT_OP_IS_SUBNORMAL;
-                                                                    transition is_pred {
+                                                                    match is_pred {
                                                                         true -> {
-                                                                            transition req.arg_count < 1u8 {
+                                                                            match req.arg_count < 1u8 {
                                                                                 true -> fail_res,
                                                                                 false -> {
                                                                                     let sf: |am|::EmitStreamResult = emit_float_predicate(out_ops, s0, req);
@@ -1108,7 +1134,7 @@ public machine emit_nearest_ieee_float_op(
                                                                             }
                                                                         },
                                                                         false -> {
-                                                                            transition req.operation == FLOAT_OP_CLASSIFY {
+                                                                            match req.operation == FLOAT_OP_CLASSIFY {
                                                                                 true -> emit_classify(out_ops, out_local_types, s0, al0, req),
                                                                                 false -> fail_res
                                                                             }
@@ -1129,7 +1155,8 @@ public machine emit_nearest_ieee_float_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1150,16 +1177,18 @@ machine find_worker_id(
 ) -> WorkerLookup
     requires count <= uniq.length && cursor <= count
     ensures !result.found || result.index < count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: WorkerLookup = match cursor < count {
         false -> WorkerLookup { found: false, index: 0u64 },
         true -> {
-            transition uniq[cursor] == target {
+            match uniq[cursor] == target {
                 true -> WorkerLookup { found: true, index: cursor },
                 false -> find_worker_id(uniq, count, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data DedupRes [copy] {
@@ -1176,16 +1205,17 @@ machine dedup_workers_loop(
 ) -> DedupRes
     requires raw_count <= raw.length && cursor <= raw_count && uniq_count <= uniq.length
     ensures result.count <= uniq.length
-    terminates by raw_count - cursor {
-    transition cursor < raw_count {
+    terminates by raw_count - cursor
+{
+    let outcome: DedupRes = match cursor < raw_count {
         false -> DedupRes { ok: true, count: uniq_count },
         true -> {
             let id: u64 = raw[cursor];
             let lk: WorkerLookup = find_worker_id(@uniq[..], uniq_count, id, 0u64);
-            transition lk.found {
+            match lk.found {
                 true -> dedup_workers_loop(raw, raw_count, uniq, cursor + 1u64, uniq_count),
                 false -> {
-                    transition uniq_count < uniq.length {
+                    match uniq_count < uniq.length {
                         false -> DedupRes { ok: false, count: uniq_count },
                         true -> {
                             uniq[uniq_count] = id;
@@ -1195,7 +1225,8 @@ machine dedup_workers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insertion_shift_u64(
@@ -1204,15 +1235,16 @@ machine insertion_shift_u64(
     position: u64
 ) -> u64
     requires position < array.length
-    terminates by position {
-    transition position == 0u64 {
+    terminates by position
+{
+    let outcome: u64 = match position == 0u64 {
         true -> {
             array[0u64] = key;
             0u64
         },
         false -> {
             let prev: u64 = array[position - 1u64];
-            transition prev > key {
+            match prev > key {
                 true -> {
                     array[position] = prev;
                     insertion_shift_u64(array, key, position - 1u64)
@@ -1223,7 +1255,8 @@ machine insertion_shift_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_u64_asc(
@@ -1232,15 +1265,17 @@ machine sort_u64_asc(
     cursor: u64
 ) -> u64
     requires count <= array.length && cursor <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> count,
         true -> {
             let key: u64 = array[cursor];
             let _pos: u64 = insertion_shift_u64(array, key, cursor);
             sort_u64_asc(array, count, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Find the next unvisited (state == 0) child index >= start_child for worker `caller_idx`.
@@ -1256,17 +1291,19 @@ machine find_next_unvisited_child(
 ) -> WorkerLookup
     requires count <= uniq.length && count <= state.length && edge_count <= edges.length && child_idx <= count
     ensures !result.found || result.index < count
-    terminates by count - child_idx {
-    transition child_idx < count {
+    terminates by count - child_idx
+{
+    let outcome: WorkerLookup = match child_idx < count {
         false -> WorkerLookup { found: false, index: 0u64 },
         true -> {
-            let is_cand: bool8 = child_idx != caller_idx && state [child_idx] == 0u8 && has_dep_edge(edges, edge_count, caller_id, uniq[child_idx], 0u64);
-            transition is_cand {
+            let is_cand: bool8 = child_idx != caller_idx && state[child_idx] == 0u8 && has_dep_edge(edges, edge_count, caller_id, uniq[child_idx], 0u64);
+            match is_cand {
                 true -> WorkerLookup { found: true, index: child_idx },
                 false -> find_next_unvisited_child(uniq, count, edges, edge_count, state, caller_id, caller_idx, child_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 
     machine has_dep_edge(
         es: @[WorkerDepEdge],
@@ -1276,17 +1313,19 @@ machine find_next_unvisited_child(
         e_idx: u64
     ) -> bool8
         requires ec <= es.length && e_idx <= ec
-        terminates by ec - e_idx {
-        transition e_idx < ec {
+        terminates by ec - e_idx
+    {
+        let outcome: bool8 = match e_idx < ec {
             false -> false,
             true -> {
                 let edge: WorkerDepEdge = es[e_idx];
-                transition edge.caller == c_id && edge.callee == t_id {
+                match edge.caller == c_id && edge.callee == t_id {
                     true -> true,
                     false -> has_dep_edge(es, ec, c_id, t_id, e_idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1309,24 +1348,25 @@ machine dfs_postorder_from_root(
     requires count <= uniq.length && count <= state.length && count <= stack_node.length && count <= stack_next_child.length
     requires edge_count <= edges.length && top <= count && out_count <= out_ordered.length
     ensures result <= out_ordered.length
-    terminates by budget {
-    transition top == 0u64 || budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match top == 0u64 || budget == 0u64 {
         true -> out_count,
         false -> {
             let cur_pos: u64 = top - 1u64;
             let unit_value: u64 = stack_node[cur_pos];
             let next_c: u64 = stack_next_child[cur_pos];
-            transition unit_value < count && next_c <= count {
+            match unit_value < count && next_c <= count {
                 false -> out_count,
                 true -> {
-                    let lk: WorkerLookup = find_next_unvisited_child(uniq, count, edges, edge_count, @state [..], uniq[unit_value], unit_value, next_c);
-                    transition lk.found {
+                    let lk: WorkerLookup = find_next_unvisited_child(uniq, count, edges, edge_count, @state[..], uniq[unit_value], unit_value, next_c);
+                    match lk.found {
                         true -> {
                             stack_next_child[cur_pos] = lk.index + 1u64;
-                            transition top < count {
+                            match top < count {
                                 false -> out_count,
                                 true -> {
-                                    state [lk.index] = 1u8;
+                                    state[lk.index] = 1u8;
                                     stack_node[top] = lk.index;
                                     stack_next_child[top] = 0u64;
                                     dfs_postorder_from_root(
@@ -1346,7 +1386,7 @@ machine dfs_postorder_from_root(
                             }
                         },
                         false -> {
-                            state [unit_value] = 2u8;
+                            state[unit_value] = 2u8;
                             let next_out: u64 = match out_count < out_ordered.length {
                                 true -> {
                                     out_ordered[out_count] = uniq[unit_value];
@@ -1372,7 +1412,8 @@ machine dfs_postorder_from_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dfs_all_roots_loop(
@@ -1390,14 +1431,15 @@ machine dfs_all_roots_loop(
     requires count <= 4294967294u64 && count <= uniq.length && count <= state.length && count <= stack_node.length && count <= stack_next_child.length
     requires edge_count <= edges.length && root_idx <= count && out_count <= out_ordered.length
     ensures result <= out_ordered.length
-    terminates by count - root_idx {
-    transition root_idx < count {
+    terminates by count - root_idx
+{
+    let outcome: u64 = match root_idx < count {
         false -> out_count,
         true -> {
-            transition state [root_idx] != 0u8 {
+            match state[root_idx] != 0u8 {
                 true -> dfs_all_roots_loop(uniq, count, edges, edge_count, state, stack_node, stack_next_child, out_ordered, root_idx + 1u64, out_count),
                 false -> {
-                    state [root_idx] = 1u8;
+                    state[root_idx] = 1u8;
                     stack_node[0u64] = root_idx;
                     stack_next_child[0u64] = 0u64;
                     let next_out: u64 = dfs_postorder_from_root(
@@ -1417,7 +1459,8 @@ machine dfs_all_roots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_workers_dfs_dynamic(
@@ -1429,8 +1472,9 @@ machine sort_workers_dfs_dynamic(
 ) -> WorkerSortResult
     requires total_count <= 4294967294u64 && total_count <= uniq.length && edge_count <= edges.length
     reaches |vm|::OsPageMemory
-    ensures result.count <= out_ordered.length {
-    match |dyn|::allocate_zeroed::<u8>(total_count) {
+    ensures result.count <= out_ordered.length
+{
+    let outcome: WorkerSortResult = match |dyn|::allocate_zeroed::<u8>(total_count) {
         |dyn|::CreateOutcome::Failed -> WorkerSortResult { ok: false, count: 0u64 },
         |dyn|::CreateOutcome::Ok { buffer as state_init } ->
             match |dyn|::allocate_zeroed::<u64>(total_count) {
@@ -1471,7 +1515,8 @@ machine sort_workers_dfs_dynamic(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine sort_worker_machines_postorder(
@@ -1483,11 +1528,12 @@ public machine sort_worker_machines_postorder(
 ) -> WorkerSortResult
     requires raw_count <= raw_worker_ids.length && edge_count <= edges.length
     reaches |vm|::OsPageMemory
-    ensures result.count <= out_ordered.length {
-    transition raw_count == 0u64 {
+    ensures result.count <= out_ordered.length
+{
+    let selected_outcome: WorkerSortResult = match raw_count == 0u64 {
         true -> WorkerSortResult { ok: true, count: 0u64 },
         false -> {
-            transition raw_count > 4294967294u64 {
+            match raw_count > 4294967294u64 {
                 true -> WorkerSortResult { ok: false, count: 0u64 },
                 false ->
                     match |dyn|::allocate_zeroed::<u64>(raw_count) {
@@ -1517,5 +1563,6 @@ public machine sort_worker_machines_postorder(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }

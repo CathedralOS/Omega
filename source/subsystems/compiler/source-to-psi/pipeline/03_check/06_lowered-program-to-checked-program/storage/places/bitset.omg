@@ -34,22 +34,25 @@ public machine inline_bitset_new(
 machine bit_mask_u64(
     offset: u64
 ) -> u64
-    requires offset < 64u64 {
+    requires offset < 64u64
+{
     1u64 << offset
 }
 
 machine low_bits_mask(
     bit_count: u64
 ) -> u64
-    requires bit_count <= 64u64 {
-    match bit_count == 0u64 {
+    requires bit_count <= 64u64
+{
+    let outcome: u64 = match bit_count == 0u64 {
         true -> 0u64,
         false ->
             match bit_count == 64u64 {
                 true -> BITSET_U64_MAX,
                 false -> (1u64 << bit_count) - 1u64
             }
-    }
+    };
+    outcome
 }
 
 machine fill_u64_range(
@@ -60,14 +63,15 @@ machine fill_u64_range(
 )
     requires end <= buffer.length
     requires start <= end
-    terminates by end - start {
+    terminates by end - start
+{
     match start == end {
         true -> {},
         false -> {
             buffer[start] = value;
             fill_u64_range(buffer, start + 1u64, end, value)
         }
-    }
+    };
 }
 
 // Creates a bitset with bits `0..count` set. Uses the single inline `u64`
@@ -77,7 +81,7 @@ public machine inline_bitset_all_ones(
     count: u64,
     spill: @mutable [u64]
 ) -> InlineBitsetMutation {
-    match count == 0u64 {
+    let outcome: InlineBitsetMutation = match count == 0u64 {
         true -> InlineBitsetMutation {
                 header: inline_bitset_new(),
                 changed_or_prev: false,
@@ -131,7 +135,8 @@ public machine inline_bitset_all_ones(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Inserts `bit_index` and returns `changed_or_prev = true` if it was not previously set.
@@ -140,7 +145,7 @@ public machine inline_bitset_insert(
     spill: @mutable [u64],
     bit_index: u64
 ) -> InlineBitsetMutation {
-    match bit_index < 64u64 {
+    let outcome: InlineBitsetMutation = match bit_index < 64u64 {
         true -> {
             let mask: u64 = bit_mask_u64(bit_index);
             let newly_set: bool8 = (header.inline_word & mask) == 0u64;
@@ -189,7 +194,8 @@ public machine inline_bitset_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Clears `bit_index` and returns `changed_or_prev = true` if it was previously set.
@@ -198,7 +204,7 @@ public machine inline_bitset_remove(
     spill: @mutable [u64],
     bit_index: u64
 ) -> InlineBitsetMutation {
-    match bit_index < 64u64 {
+    let outcome: InlineBitsetMutation = match bit_index < 64u64 {
         true -> {
             let mask: u64 = bit_mask_u64(bit_index);
             let was_set: bool8 = (header.inline_word & mask) != 0u64;
@@ -231,7 +237,8 @@ public machine inline_bitset_remove(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Sets `bit_index` to `value` and returns its previous boolean value in `changed_or_prev`.
@@ -241,7 +248,7 @@ public machine inline_bitset_set(
     bit_index: u64,
     value: bool8
 ) -> InlineBitsetMutation {
-    match value {
+    let outcome: InlineBitsetMutation = match value {
         true -> {
             let ins: InlineBitsetMutation = inline_bitset_insert(header, spill, bit_index);
             InlineBitsetMutation {
@@ -251,7 +258,8 @@ public machine inline_bitset_set(
             }
         },
         false -> inline_bitset_remove(header, spill, bit_index)
-    }
+    };
+    outcome
 }
 
 // Returns `true` iff `bit_index` is set.
@@ -260,7 +268,7 @@ public machine inline_bitset_contains(
     spill: @[u64],
     bit_index: u64
 ) -> bool8 {
-    match bit_index < 64u64 {
+    let outcome: bool8 = match bit_index < 64u64 {
         true -> (header.inline_word & bit_mask_u64(bit_index)) != 0u64,
         false ->
             match !header.spill_dirty {
@@ -272,7 +280,8 @@ public machine inline_bitset_contains(
                     word_index < header.spill_words_used && word_index < spill.length && (spill[word_index] & bit_mask_u64(bit_offset)) != 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_full_words_all_ones(
@@ -282,15 +291,17 @@ machine check_full_words_all_ones(
 ) -> bool8
     requires full_words <= spill.length
     requires index <= full_words
-    terminates by full_words - index {
-    match index == full_words {
+    terminates by full_words - index
+{
+    let outcome: bool8 = match index == full_words {
         true -> true,
         false ->
             match spill[index] == BITSET_U64_MAX {
                 true -> check_full_words_all_ones(spill, index + 1u64, full_words),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Returns `true` iff every bit in `0..count` is set.
@@ -299,7 +310,7 @@ public machine inline_bitset_all_set(
     spill: @[u64],
     count: u64
 ) -> bool8 {
-    match count == 0u64 {
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
             match count <= 64u64 {
@@ -341,7 +352,8 @@ public machine inline_bitset_all_set(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // O(dirty) reset: clears the inline word in O(1) and skips touching `spill`
@@ -370,22 +382,24 @@ machine spill_words_all_zero(
 ) -> bool8
     requires limit <= spill.length
     requires index <= limit
-    terminates by limit - index {
-    match index == limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index == limit {
         true -> true,
         false ->
             match spill[index] == 0u64 {
                 true -> spill_words_all_zero(spill, index + 1u64, limit),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine inline_bitset_is_empty(
     header: InlineBitsetHeader,
     spill: @[u64]
 ) -> bool8 {
-    match header.inline_word != 0u64 {
+    let outcome: bool8 = match header.inline_word != 0u64 {
         true -> false,
         false ->
             match !header.spill_dirty {
@@ -398,7 +412,8 @@ public machine inline_bitset_is_empty(
                     spill_words_all_zero(spill, 0u64, limit)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine ctz_u64(
@@ -407,15 +422,17 @@ machine ctz_u64(
 ) -> u64
     requires bit <= 64u64
     ensures result <= 64u64
-    terminates by 64u64 - bit {
-    match bit == 64u64 {
+    terminates by 64u64 - bit
+{
+    let outcome: u64 = match bit == 64u64 {
         true -> 64u64,
         false ->
             match (word & bit_mask_u64(bit)) != 0u64 {
                 true -> bit,
                 false -> ctz_u64(word, bit + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_pow2_word(
@@ -433,8 +450,9 @@ machine scan_spill_singleton(
 ) -> InlineBitsetSingleton
     requires limit <= spill.length
     requires index <= limit
-    terminates by limit - index {
-    match index == limit {
+    terminates by limit - index
+{
+    let outcome: InlineBitsetSingleton = match index == limit {
         true -> InlineBitsetSingleton { found: found_already, bit_index: found_bit },
         false -> {
             let word: u64 = spill[index];
@@ -454,14 +472,15 @@ machine scan_spill_singleton(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inline_bitset_exact_singleton(
     header: InlineBitsetHeader,
     spill: @[u64]
 ) -> InlineBitsetSingleton {
-    match !header.spill_dirty {
+    let outcome: InlineBitsetSingleton = match !header.spill_dirty {
         true ->
             match is_pow2_word(header.inline_word) {
                 true -> InlineBitsetSingleton { found: true, bit_index: ctz_u64(header.inline_word, 0u64) },
@@ -483,7 +502,8 @@ public machine inline_bitset_exact_singleton(
                     scan_spill_singleton(spill, 0u64, limit, has_inline, inline_bit)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine spill_intersects_loop(
@@ -494,15 +514,17 @@ machine spill_intersects_loop(
 ) -> bool8
     requires limit <= left.length && limit <= right.length
     requires index <= limit
-    terminates by limit - index {
-    match index == limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index == limit {
         true -> false,
         false ->
             match (left[index] & right[index]) != 0u64 {
                 true -> true,
                 false -> spill_intersects_loop(left, right, index + 1u64, limit)
             }
-    }
+    };
+    outcome
 }
 
 public machine inline_bitset_intersects(
@@ -511,7 +533,7 @@ public machine inline_bitset_intersects(
     right_header: InlineBitsetHeader,
     right_spill: @[u64]
 ) -> bool8 {
-    match (left_header.inline_word & right_header.inline_word) != 0u64 {
+    let outcome: bool8 = match (left_header.inline_word & right_header.inline_word) != 0u64 {
         true -> true,
         false ->
             match !left_header.spill_dirty || !right_header.spill_dirty {
@@ -532,5 +554,6 @@ public machine inline_bitset_intersects(
                     spill_intersects_loop(left_spill, right_spill, 0u64, limit)
                 }
             }
-    }
+    };
+    outcome
 }

@@ -37,8 +37,9 @@ public data AlphaPhysicalModel {
 public machine alpha_register(
     view_id: u16
 ) -> AlphaRegisterLookup
-    reaches none {
-    match view_id <= 255u16 {
+    reaches none
+{
+    transition view_id <= 255u16 {
         true -> AlphaRegisterLookup { found: true, register: view_id as u8 },
         false -> AlphaRegisterLookup { found: false, register: 0u8 }
     }
@@ -47,14 +48,16 @@ public machine alpha_register(
 public machine alpha_view_is_allocatable(
     register: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     register >= ALPHA_ARGUMENT_FIRST && register < |abi|::CALLEE_SAVED_END
 }
 
 public machine alpha_unit_is_fixed(
     register: u16
 ) -> bool8
-    reaches none {
+    reaches none
+{
     register == (|abi|::FRAME as u16) || register == (|abi|::STRIDE as u16)
 }
 
@@ -64,7 +67,8 @@ machine append_literal(
     source: @[u8]
 ) -> |rv|::SliceRange
     requires cursor <= pool.length && source.length <= pool.length - cursor
-    reaches none {
+    reaches none
+{
     copy_bytes(pool, cursor, source, 0u64);
     |rv|::SliceRange { start: cursor, end: cursor + source.length }
 
@@ -76,14 +80,15 @@ machine append_literal(
     )
         requires base <= destination.length && bytes.length <= destination.length - base && index <= bytes.length
         terminates by bytes.length - index
-        reaches none {
+        reaches none
+    {
         match index >= bytes.length {
             true -> {},
             false -> {
                 destination[base + index] = bytes[index];
                 copy_bytes(destination, base, bytes, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -93,9 +98,10 @@ machine append_reg_name(
     register: u64
 ) -> |rv|::SliceRange
     requires register <= 255u64 && cursor <= 1276u64 && pool.length == 1280u64
-    reaches none {
+    reaches none
+{
     pool[cursor] = 114u8; // 'r'
-    match register < 10u64 {
+    let outcome: |rv|::SliceRange = match register < 10u64 {
         true -> {
             pool[cursor + 1u64] = (48u64 + register) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
@@ -116,7 +122,8 @@ machine append_reg_name(
                     |rv|::SliceRange { start: cursor, end: cursor + 4u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `alpha.rs::validated_alpha_physical_register_model`:
@@ -125,7 +132,8 @@ machine append_reg_name(
 public machine build_alpha_physical_register_model(
     out: @mutable AlphaPhysicalModel
 )
-    reaches none {
+    reaches none
+{
     let class_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
     let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "alpha");
     let end_name_len: u64 = fill_regs(out, 0u64, 10u64);
@@ -164,8 +172,9 @@ public machine build_alpha_physical_register_model(
         requires index <= ALPHA_REGISTER_COUNT
         requires name_cursor <= 10u64 + index * 4u64
         terminates by ALPHA_REGISTER_COUNT - index
-        reaches none {
-        match index >= ALPHA_REGISTER_COUNT {
+        reaches none
+    {
+        let outcome: u64 = match index >= ALPHA_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
                 let reg_u16: u16 = index as u16;
@@ -204,6 +213,7 @@ public machine build_alpha_physical_register_model(
                 };
                 fill_regs(model, index + 1u64, next_name_cursor)
             }
-        }
+        };
+        outcome
     }
 }

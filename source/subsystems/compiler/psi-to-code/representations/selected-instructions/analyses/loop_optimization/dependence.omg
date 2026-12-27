@@ -45,8 +45,9 @@ public data StructuralContractView [copy] {
 public machine verdict_is_disjoint(
     verdict: LoopDependenceVerdict
 ) -> bool8
-    reaches none {
-    match verdict {
+    reaches none
+{
+    transition verdict {
         LoopDependenceVerdict::ExclusiveDestinationDisjointSources { destination_place as _, source_count as _ } -> true,
         LoopDependenceVerdict::Refused { reason as _ } -> false
     }
@@ -55,14 +56,16 @@ public machine verdict_is_disjoint(
 machine access_is_exclusive_direct(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW || access == |af|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW || access == |af|::STRUCTURAL_ACCESS_OWNED
 }
 
 machine access_is_exclusive_view(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == |af|::STRUCTURAL_ACCESS_MUTABLE_BORROW || access == |af|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -74,8 +77,9 @@ machine lookup_type_is_exclusive(
 ) -> bool8
     requires type_count <= types.length && index <= type_count
     reaches none
-    terminates by type_count - index {
-    transition index < type_count {
+    terminates by type_count - index
+{
+    let outcome: bool8 = match index < type_count {
         false -> false,
         true -> {
             let row: StructuralTypeRow = types[index];
@@ -88,7 +92,8 @@ machine lookup_type_is_exclusive(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parameter_is_exclusive(
@@ -97,11 +102,13 @@ public machine parameter_is_exclusive(
     parameter: StructuralParamRow
 ) -> bool8
     requires type_count <= types.length
-    reaches none {
-    match access_is_exclusive_direct(parameter.access) {
+    reaches none
+{
+    let outcome: bool8 = match access_is_exclusive_direct(parameter.access) {
         true -> true,
         false -> lookup_type_is_exclusive(types, type_count, parameter.structural_type_id, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine has_exclusive_structural_parameter(
@@ -112,8 +119,9 @@ public machine has_exclusive_structural_parameter(
     type_count: u64
 ) -> bool8
     requires param_count <= params.length && type_count <= types.length
-    reaches none {
-    match has_contract {
+    reaches none
+{
+    transition has_contract {
         false -> false,
         true -> scan(params, param_count, types, type_count, 0u64)
     }
@@ -127,15 +135,17 @@ public machine has_exclusive_structural_parameter(
     ) -> bool8
         requires param_count <= params.length && type_count <= types.length && index <= param_count
         reaches none
-        terminates by param_count - index {
-        transition index < param_count {
+        terminates by param_count - index
+    {
+        let outcome: bool8 = match index < param_count {
             false -> false,
             true ->
                 match parameter_is_exclusive(types, type_count, params[index]) {
                     true -> true,
                     false -> scan(params, param_count, types, type_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -148,15 +158,17 @@ machine sources_contain_range(
 ) -> bool8
     requires source_start <= sources.length && source_count <= sources.length - source_start && offset <= source_count
     reaches none
-    terminates by source_count - offset {
-    transition offset < source_count {
+    terminates by source_count - offset
+{
+    let outcome: bool8 = match offset < source_count {
         false -> false,
         true ->
             match sources[source_start + offset] == target_place {
                 true -> true,
                 false -> sources_contain_range(sources, source_start, source_count, target_place, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sources_contain(
@@ -166,7 +178,8 @@ machine sources_contain(
     index: u64
 ) -> bool8
     requires source_count <= sources.length && index <= source_count
-    reaches none {
+    reaches none
+{
     sources_contain_range(sources, 0u64, source_count, target_place, index)
 }
 
@@ -179,15 +192,17 @@ machine find_param_index(
     requires param_count <= params.length && index <= param_count
     ensures result <= param_count
     reaches none
-    terminates by param_count - index {
-    transition index < param_count {
+    terminates by param_count - index
+{
+    let outcome: u64 = match index < param_count {
         false -> param_count,
         true ->
             match params[index].place == place {
                 true -> index,
                 false -> find_param_index(params, param_count, place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_unproved_source_range(
@@ -207,8 +222,9 @@ machine find_first_unproved_source_range(
         && offset <= source_count
     ensures result <= source_count
     reaches none
-    terminates by source_count - offset {
-    transition offset < source_count {
+    terminates by source_count - offset
+{
+    let outcome: u64 = match offset < source_count {
         false -> source_count,
         true -> {
             let source_place: u64 = sources[source_start + offset];
@@ -220,7 +236,8 @@ machine find_first_unproved_source_range(
                 false -> offset
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_stage03_disjointness_range(
@@ -241,8 +258,9 @@ public machine classify_stage03_disjointness_range(
         && local_place_count <= local_places.length
         && source_start <= source_places.length
         && source_count <= source_places.length - source_start
-    reaches none {
-    match source_count == 0u64 {
+    reaches none
+{
+    let outcome: LoopDependenceVerdict = match source_count == 0u64 {
         true -> LoopDependenceVerdict::Refused { reason: DependenceRefusalReason::EmptySources },
         false ->
             match sources_contain_range(source_places, source_start, source_count, destination_place, 0u64) {
@@ -264,7 +282,8 @@ public machine classify_stage03_disjointness_range(
                         source_count
                     )
             }
-    }
+    };
+    outcome
 
     machine check_contract(
         has_contract: bool8,
@@ -284,8 +303,9 @@ public machine classify_stage03_disjointness_range(
             && local_place_count <= local_places.length
             && source_start <= source_places.length
             && source_count <= source_places.length - source_start
-        reaches none {
-        match has_contract {
+        reaches none
+    {
+        let outcome: LoopDependenceVerdict = match has_contract {
             false -> LoopDependenceVerdict::Refused { reason: DependenceRefusalReason::MissingStructuralContract },
             true -> {
                 let dst_index: u64 = find_param_index(params, param_count, destination_place, 0u64);
@@ -322,7 +342,8 @@ public machine classify_stage03_disjointness_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -339,7 +360,8 @@ public machine classify_stage03_disjointness(
     source_count: u64
 ) -> LoopDependenceVerdict
     requires param_count <= params.length && type_count <= types.length && local_place_count <= local_places.length && source_count <= source_places.length
-    reaches none {
+    reaches none
+{
     classify_stage03_disjointness_range(
         has_contract,
         params,
@@ -368,7 +390,8 @@ public machine proves_stage03_disjointness(
     source_count: u64
 ) -> bool8
     requires param_count <= params.length && type_count <= types.length && local_place_count <= local_places.length && source_count <= source_places.length
-    reaches none {
+    reaches none
+{
     verdict_is_disjoint(classify_stage03_disjointness(
         has_contract,
         params,

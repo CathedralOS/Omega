@@ -61,5 +61,5 @@ public machine test_balanced_add_tree_and_lets()
                     }
                 }
             }
-    }
+    };
 }

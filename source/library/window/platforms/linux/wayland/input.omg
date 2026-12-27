@@ -16,7 +16,7 @@ public machine pointer(
     words: @[u32; 1024]
 ) {
     event.input.modifiers = window.input.modifiers;
-    transition {
+    match {
         words[1] == 0x180000 && words[3] == 7 -> {
             window.input.buttons = |input|::PointerButtons { .. };
             window.pointer_inside = true;
@@ -79,7 +79,7 @@ public machine pointer(
             };
         },
         _ -> {}
-    }
+    };
 }
 
 machine motion(
@@ -102,7 +102,7 @@ public machine keyboard_event(
     words: @[u32; 1024]
 ) {
     event.input.modifiers = window.input.modifiers;
-    transition {
+    match {
         (words[1] & 65535) == 1 && (words[1] >> 16) >= 20 && words[3] == 7 -> {
             _ = |api|::focus(@mutable window.input, event, true);
         },
@@ -121,5 +121,5 @@ public machine keyboard_event(
             |keyboard|::update(window, words);
         },
         _ -> {}
-    }
+    };
 }

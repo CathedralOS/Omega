@@ -109,7 +109,7 @@ public machine entered_machine(
     target_symbol: u64,
     target_valid: bool8
 ) -> EnteredMachineResult {
-    match target_valid && target_symbol < symbols.length {
+    let outcome: EnteredMachineResult = match target_valid && target_symbol < symbols.length {
         false -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false },
         true -> {
             let entry: SymbolEntry = symbols[target_symbol];
@@ -128,7 +128,8 @@ public machine entered_machine(
                 _ -> EnteredMachineResult { found: false, machine_symbol: 0u64, entered_via_state: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Classify a call or machine-value site into its `AppliedSiteInfo`.
@@ -136,7 +137,7 @@ public machine entered_machine(
 public machine classify_applied_site(
     node: CallNodeRow
 ) -> AppliedSiteInfo {
-    match node.site_kind == SITE_KIND_MACHINE_VALUE {
+    let outcome: AppliedSiteInfo = match node.site_kind == SITE_KIND_MACHINE_VALUE {
         true -> AppliedSiteInfo {
                 valid: true,
                 target_symbol: node.target_symbol,
@@ -152,7 +153,8 @@ public machine classify_applied_site(
                 selected_otherwise: elsewhere
             }
         }
-    }
+    };
+    outcome
 }
 
 // A chain cannot visit more distinct types than the table holds.
@@ -164,8 +166,9 @@ machine unwrap_constrained_family_loop(
     depth: u64
 ) -> bool8
     requires depth <= nodes.length
-    terminates by nodes.length - depth {
-    transition depth < nodes.length && carrier < nodes.length {
+    terminates by nodes.length - depth
+{
+    let outcome: bool8 = match depth < nodes.length && carrier < nodes.length {
         false -> false,
         true -> {
             let node: TypeReferenceEntry = nodes[carrier];
@@ -182,7 +185,8 @@ machine unwrap_constrained_family_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_finite_family_machine_value(
@@ -203,7 +207,8 @@ public machine append_body_expression_sites(
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires expression_count <= expressions.length, site_count.written_count <= sites_out.length
-    ensures result.written_count <= sites_out.length {
+    ensures result.written_count <= sites_out.length
+{
     append_body_expression_sites_loop(expressions, expression_count, 0u64, type_nodes, sites_out, site_count)
 }
 
@@ -217,8 +222,9 @@ machine append_body_expression_sites_loop(
 ) -> |output|::OutputCounts
     requires expression_index <= expression_count, expression_count <= expressions.length, site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by expression_count - expression_index {
-    transition expression_index < expression_count {
+    terminates by expression_count - expression_index
+{
+    let outcome: |output|::OutputCounts = match expression_index < expression_count {
         false -> site_count,
         true -> {
             let row: ExpressionScanRow = expressions[expression_index];
@@ -255,7 +261,8 @@ machine append_body_expression_sites_loop(
             };
             append_body_expression_sites_loop(expressions, expression_count, expression_index + 1u64, type_nodes, sites_out, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_param_range_loop(
@@ -265,8 +272,9 @@ machine find_machine_param_range_loop(
     target_machine: u64
 ) -> u64
     requires machine_index <= machine_count, machine_count <= machines.length
-    ensures result <= machine_count {
-    match machine_index == 0u64 && machine_count > 0u64 {
+    ensures result <= machine_count
+{
+    let outcome: u64 = match machine_index == 0u64 && machine_count > 0u64 {
         true ->
             match target_machine > 0u64 && target_machine - 1u64 < machine_count && machines[target_machine - 1u64].machine_symbol == target_machine {
                 true -> target_machine - 1u64,
@@ -289,7 +297,8 @@ machine find_machine_param_range_loop(
                     }
             },
         false -> scan(machines, machine_count, machine_index, target_machine)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[MachineParameterRange],
@@ -299,15 +308,17 @@ machine find_machine_param_range_loop(
     ) -> u64
         requires position <= limit, limit <= rows.length
         ensures result <= limit
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position < limit {
             false -> limit,
             true ->
                 match rows[position].machine_symbol == wanted {
                     true -> position,
                     false -> scan(rows, limit, position + 1u64, wanted)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -320,8 +331,9 @@ machine all_clause_params_computational_loop(
     requires parameter_offset <= parameter_kinds.length
     requires parameter_count <= parameter_kinds.length - parameter_offset
     requires parameter_index <= parameter_count
-    terminates by parameter_count - parameter_index {
-    transition parameter_index < parameter_count {
+    terminates by parameter_count - parameter_index
+{
+    let outcome: bool8 = match parameter_index < parameter_count {
         false -> true,
         true -> {
             let kind: u8 = parameter_kinds[parameter_offset + parameter_index];
@@ -330,7 +342,8 @@ machine all_clause_params_computational_loop(
                 true -> all_clause_params_computational_loop(parameter_kinds, parameter_offset, parameter_count, parameter_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Append contract-clause calls targeting machines whose static binders are all
@@ -346,7 +359,8 @@ public machine append_clause_sites(
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
-    ensures result.written_count <= sites_out.length {
+    ensures result.written_count <= sites_out.length
+{
     append_clause_sites_loop(expressions, expression_count, 0u64, symbols, machines, machine_count, parameter_kinds, sites_out, site_count)
 }
 
@@ -363,8 +377,9 @@ machine append_clause_sites_loop(
 ) -> |output|::OutputCounts
     requires expression_index <= expression_count, expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by expression_count - expression_index {
-    transition expression_index < expression_count {
+    terminates by expression_count - expression_index
+{
+    let outcome: |output|::OutputCounts = match expression_index < expression_count {
         false -> site_count,
         true -> {
             let row: ExpressionScanRow = expressions[expression_index];
@@ -412,7 +427,8 @@ machine append_clause_sites_loop(
                 next_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine count_runtime_bindings_loop(
@@ -423,8 +439,9 @@ machine count_runtime_bindings_loop(
 ) -> u64
     requires binding_index <= binding_count, binding_count <= bindings.length, found_count <= binding_index
     ensures result <= binding_count
-    terminates by binding_count - binding_index {
-    transition binding_index < binding_count {
+    terminates by binding_count - binding_index
+{
+    let outcome: u64 = match binding_index < binding_count {
         false -> found_count,
         true -> {
             let next_found: u64 = match bindings[binding_index].kind == BINDING_KIND_RUNTIME_VALUE {
@@ -433,7 +450,8 @@ machine count_runtime_bindings_loop(
             };
             count_runtime_bindings_loop(bindings, binding_count, binding_index + 1u64, next_found)
         }
-    }
+    };
+    outcome
 }
 
 machine write_runtime_prefix_loop(
@@ -446,8 +464,9 @@ machine write_runtime_prefix_loop(
 ) -> EnterRuntimeOutcome
     requires binding_index <= binding_count, binding_count <= bindings.length, synthesized_count <= write_count, write_count <= merged_arguments.length
     ensures result.new_argument_count <= merged_arguments.length
-    terminates by binding_count - binding_index {
-    transition binding_index < binding_count {
+    terminates by binding_count - binding_index
+{
+    let outcome: EnterRuntimeOutcome = match binding_index < binding_count {
         false -> EnterRuntimeOutcome {
                 rewritten: true,
                 new_argument_count: write_count,
@@ -472,7 +491,8 @@ machine write_runtime_prefix_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_existing_arguments_loop(
@@ -484,8 +504,9 @@ machine append_existing_arguments_loop(
 ) -> u64
     requires existing_index <= existing_count, existing_count <= existing_arguments.length, write_count <= merged_arguments.length
     ensures result <= merged_arguments.length
-    terminates by existing_count - existing_index {
-    transition existing_index < existing_count {
+    terminates by existing_count - existing_index
+{
+    let outcome: u64 = match existing_index < existing_count {
         false -> write_count,
         true -> {
             let next_write: u64 = match write_count < merged_arguments.length {
@@ -497,7 +518,8 @@ machine append_existing_arguments_loop(
             };
             append_existing_arguments_loop(existing_arguments, existing_count, existing_index + 1u64, merged_arguments, next_write)
         }
-    }
+    };
+    outcome
 }
 
 // Single-buffer argument merge for `Site::enter_with_runtime_arguments`:
@@ -512,8 +534,9 @@ public machine build_runtime_entered_arguments(
     merged_arguments: @mutable [u64]
 ) -> EnterRuntimeOutcome
     requires binding_count <= bindings.length, existing_count <= existing_arguments.length
-    ensures result.new_argument_count <= merged_arguments.length {
-    match site_kind == SITE_KIND_MACHINE_VALUE {
+    ensures result.new_argument_count <= merged_arguments.length
+{
+    let outcome: EnterRuntimeOutcome = match site_kind == SITE_KIND_MACHINE_VALUE {
         true -> EnterRuntimeOutcome { .. },
         false -> {
             let runtime_count: u64 = count_runtime_bindings_loop(bindings, binding_count, 0u64, 0u64);
@@ -541,7 +564,8 @@ public machine build_runtime_entered_arguments(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data RuntimeCallableContractSummary [copy] {
@@ -554,8 +578,9 @@ machine has_generic_runtime_callable_contract_loop(
     contract_index: u64
 ) -> bool8
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index {
-    transition contract_index < contracts.length {
+    terminates by contracts.length - contract_index
+{
+    let outcome: bool8 = match contract_index < contracts.length {
         false -> false,
         true -> {
             let entry: RuntimeCallableContractSummary = contracts[contract_index];
@@ -564,7 +589,8 @@ machine has_generic_runtime_callable_contract_loop(
                 false -> has_generic_runtime_callable_contract_loop(contracts, contract_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the early-exit gate in `sites::const_finite_family_sites` and

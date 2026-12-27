@@ -10,16 +10,18 @@ machine fields_identity_loop(
     requires byte_length <= public_fields.length
     requires byte_length <= supplied_fields.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (public_fields[index] == supplied_fields[index]) {
+            match (public_fields[index] == supplied_fields[index]) {
                 true -> fields_identity_loop(public_fields, supplied_fields, byte_length, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fields_are_identical(
@@ -29,7 +31,8 @@ public machine fields_are_identical(
     sup_len: u64
 ) -> bool8
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length {
+    requires sup_len <= supplied_fields.length
+{
     transition (pub_len != sup_len) {
         true -> false,
         false -> fields_identity_loop(public_fields, supplied_fields, pub_len, 0u64)
@@ -45,16 +48,18 @@ machine find_field_pos_loop(
     requires byte_length <= fields.length
     requires index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> byte_length,
         false -> {
-            transition (fields[index] == target) {
+            match (fields[index] == target) {
                 true -> index,
                 false -> find_field_pos_loop(fields, byte_length, index + 1u64, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors MemberFields::path: remaps leading Field(id) on self (root == 1);
@@ -68,22 +73,24 @@ public machine remap_self_field_id(
     sup_len: u64
 ) -> u64
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length {
-    transition (root_place != 1u64) {
+    requires sup_len <= supplied_fields.length
+{
+    let outcome: u64 = match (root_place != 1u64) {
         true -> field_id,
         false -> {
-            transition (pub_len != sup_len) {
+            match (pub_len != sup_len) {
                 true -> 0u64,
                 false -> {
                     let position: u64 = find_field_pos_loop(public_fields, pub_len, 0u64, field_id);
-                    transition (position >= sup_len) {
+                    match (position >= sup_len) {
                         true -> 0u64,
                         false -> supplied_fields[position]
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FieldClause [copy] {
@@ -99,14 +106,15 @@ machine clear_bool_prefix(
 )
     requires byte_length <= buffer.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
             buffer[index] = false;
             clear_bool_prefix(buffer, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_unused_matching_clause_slice_loop(
@@ -122,18 +130,20 @@ machine find_unused_matching_clause_slice_loop(
     requires byte_length <= used.length
     requires index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> byte_length,
         false -> {
             let count: FieldClause = actual[index];
             let hit: bool8 = !used[index] && count.root == mapped_root && count.field_id == mapped_field && count.rhs_const == rhs;
-            transition (hit) {
+            match (hit) {
                 true -> index,
                 false -> find_unused_matching_clause_slice_loop(actual, used, byte_length, index + 1u64, mapped_root, mapped_field, rhs)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_clauses_slice_loop(
@@ -153,17 +163,18 @@ machine match_clauses_slice_loop(
     requires pub_flen <= public_fields.length
     requires sup_flen <= supplied_fields.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
             let count: FieldClause = public_clauses[index];
             let remapped: u64 = remap_self_field_id(count.root, count.field_id, public_fields, pub_flen, supplied_fields, sup_flen);
-            transition (remapped == 0u64) {
+            match (remapped == 0u64) {
                 true -> false,
                 false -> {
                     let hit: u64 = find_unused_matching_clause_slice_loop(actual_clauses, @used[..], byte_length, 0u64, count.root, remapped, count.rhs_const);
-                    transition (hit >= byte_length) {
+                    match (hit >= byte_length) {
                         true -> false,
                         false -> {
                             used[hit] = true;
@@ -183,7 +194,8 @@ machine match_clauses_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded multiset match using caller-owned `used` scratch (`used.length >= pub_clen`);
@@ -202,14 +214,15 @@ public machine requirements_same_with_scratch(
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_flen <= public_fields.length
-    requires sup_flen <= supplied_fields.length {
-    transition (pub_clen != act_clen) {
+    requires sup_flen <= supplied_fields.length
+{
+    let outcome: bool8 = match (pub_clen != act_clen) {
         true -> false,
         false -> {
-            transition (pub_clen == 0u64) {
+            match (pub_clen == 0u64) {
                 true -> true,
                 false -> {
-                    transition (used.length < pub_clen) {
+                    match (used.length < pub_clen) {
                         true -> false,
                         false -> {
                             clear_bool_prefix(used, pub_clen, 0u64);
@@ -219,7 +232,8 @@ public machine requirements_same_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- owned.rs: origin chain following ---
@@ -244,17 +258,18 @@ machine follow_owned_origin_slice_loop(
     requires byte_length <= nodes.length
     requires byte_length <= seen.length
     requires rem_unseen <= byte_length
-    terminates by rem_unseen {
-    transition (rem_unseen == 0u64 || cur_place == 0u64 || cur_place > byte_length) {
+    terminates by rem_unseen
+{
+    let outcome: OwnedOriginResult = match (rem_unseen == 0u64 || cur_place == 0u64 || cur_place > byte_length) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
             let index: u64 = cur_place - 1u64;
-            transition (seen[index]) {
+            match (seen[index]) {
                 true -> OwnedOriginResult { found: false, opening_id: 0u64 },
                 false -> {
                     seen[index] = true;
                     let count: OwnedOriginNode = nodes[index];
-                    transition (count.kind) {
+                    match (count.kind) {
                         1u64 -> OwnedOriginResult { found: true, opening_id: count.opening_or_prev_place },
                         2u64 -> follow_owned_origin_slice_loop(nodes, byte_length, count.opening_or_prev_place, rem_unseen - 1u64, seen),
                         _ -> OwnedOriginResult { found: false, opening_id: 0u64 }
@@ -262,7 +277,8 @@ machine follow_owned_origin_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded origin-chain traversal with caller-owned `seen` scratch (`seen.length >= len`);
@@ -273,14 +289,16 @@ public machine follow_owned_origin_with_scratch(
     start_place: u64,
     seen: @mutable [bool8]
 ) -> OwnedOriginResult
-    requires byte_length <= nodes.length {
-    transition (seen.length < byte_length) {
+    requires byte_length <= nodes.length
+{
+    let outcome: OwnedOriginResult = match (seen.length < byte_length) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
             clear_bool_prefix(seen, byte_length, 0u64);
             follow_owned_origin_slice_loop(nodes, byte_length, start_place, byte_length, seen)
         }
-    }
+    };
+    outcome
 }
 
 // --- returned.rs: inline-to-open-addressed lender interner ---
@@ -321,14 +339,15 @@ machine lender_clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length {
         false -> {},
         true -> {
             slots[slot_index] = LENDER_EMPTY_SLOT;
             lender_clear_slots(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine lender_place_slot_slice(
@@ -340,8 +359,9 @@ machine lender_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done {
-    transition probes_done < slots.length {
+    terminates by slots.length - probes_done
+{
+    match probes_done < slots.length {
         false -> {},
         true ->
             match slots[slot_index] == LENDER_EMPTY_SLOT {
@@ -356,7 +376,7 @@ machine lender_place_slot_slice(
                     lender_place_slot_slice(slots, next_slot, probes_done + 1u64, entry_index)
                 }
             }
-    }
+    };
 }
 
 machine lender_rebuild_slots_slice(
@@ -367,15 +387,16 @@ machine lender_rebuild_slots_slice(
 )
     requires slots.length > 0u64
     requires entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
         false -> {},
         true -> {
             let start_slot: u64 = lender_key_hash(entries[entry_index]) % slots.length;
             lender_place_slot_slice(slots, start_slot, 0u64, entry_index);
             lender_rebuild_slots_slice(entries, slots, entry_index + 1u64, entry_count)
         }
-    }
+    };
 }
 
 machine lender_linear_lookup(
@@ -385,15 +406,17 @@ machine lender_linear_lookup(
     key: LenderKey
 ) -> u64
     requires byte_length <= entries.length && entry_index <= byte_length
-    terminates by byte_length - entry_index {
-    transition entry_index < byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: u64 = match entry_index < byte_length {
         false -> LENDER_EMPTY_SLOT,
         true ->
             match lender_key_eq(entries[entry_index], key) {
                 true -> entry_index,
                 false -> lender_linear_lookup(entries, byte_length, entry_index + 1u64, key)
             }
-    }
+    };
+    outcome
 }
 
 machine lender_slots_valid_slice(
@@ -402,8 +425,9 @@ machine lender_slots_valid_slice(
     slot_index: u64
 ) -> bool8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < slots.length {
         false -> true,
         true -> {
             let entry_index: u64 = slots[slot_index];
@@ -412,7 +436,8 @@ machine lender_slots_valid_slice(
                 true -> lender_slots_valid_slice(slots, byte_length, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lender_has_empty_slot_slice(
@@ -420,15 +445,17 @@ machine lender_has_empty_slot_slice(
     slot_index: u64
 ) -> bool8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < slots.length {
         false -> false,
         true ->
             match slots[slot_index] == LENDER_EMPTY_SLOT {
                 true -> true,
                 false -> lender_has_empty_slot_slice(slots, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lender_open_lookup_slice(
@@ -443,8 +470,9 @@ machine lender_open_lookup_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done {
-    transition probes_done < slots.length {
+    terminates by slots.length - probes_done
+{
+    let outcome: u64 = match probes_done < slots.length {
         false -> LENDER_EMPTY_SLOT,
         true -> {
             let entry_index: u64 = slots[slot_index];
@@ -467,7 +495,8 @@ machine lender_open_lookup_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded lender interner operating on caller-owned `entries` and `slots` slices.
@@ -480,7 +509,7 @@ public machine lender_interner_intern_slices(
     slots: @mutable [u64],
     key: LenderKey
 ) -> LenderInternSliceOutcome {
-    match byte_length <= entries.length {
+    let outcome: LenderInternSliceOutcome = match byte_length <= entries.length {
         false -> LenderInternSliceOutcome {
                 ok: false,
                 entry_index: 0u64,
@@ -574,5 +603,6 @@ public machine lender_interner_intern_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

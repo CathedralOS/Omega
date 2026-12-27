@@ -127,7 +127,11 @@ fn call_graph(bodies: &IdTable<MachineId, Body>) -> Checked<(CallGraph<'_>, Comp
             sites: &mut calls.sites,
             has_designated: false,
         };
-        statements(&body.statements, &mut walk);
+        let (prefix, forwarded) = body.split_forwarded_match();
+        statements(prefix, &mut walk);
+        if let Some(value) = forwarded {
+            expression(value, true, &mut walk);
+        }
         calls.has_designated.push(matches!(
             walk,
             BodyWalk::Calls {

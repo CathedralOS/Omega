@@ -10,10 +10,12 @@ Playback satisfies |audio|::AudioPlayback {
     ) -> i32
         blocks?
         terminates?
-        reaches |output|::AudioOutput {
-        transition |audio|::valid_wave(image) {
+        reaches |output|::AudioOutput
+    {
+        let outcome: i32 = match |audio|::valid_wave(image) {
             true -> blocks? |darwin|::play_wave(image),
             false -> -1
-        }
+        };
+        outcome
     }
 }

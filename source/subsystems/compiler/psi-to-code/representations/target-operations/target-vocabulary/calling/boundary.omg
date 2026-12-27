@@ -306,7 +306,7 @@ machine empty_native_binding(
 public machine boundary_execution_external(
     binding: BoundaryExecutionBinding
 ) -> ExternalExecutionBinding {
-    transition binding.kind == BEXEC_ADMITTED_PROVIDER {
+    let outcome: ExternalExecutionBinding = match binding.kind == BEXEC_ADMITTED_PROVIDER {
         true ->
             ExternalExecutionBinding {
                 kind: EXT_EXEC_PROVIDER,
@@ -316,7 +316,7 @@ public machine boundary_execution_external(
                 native_binding: empty_native_binding()
             },
         false -> {
-            transition binding.kind == BEXEC_NATIVE_BINDING {
+            match binding.kind == BEXEC_NATIVE_BINDING {
                 true ->
                     ExternalExecutionBinding {
                         kind: EXT_EXEC_NATIVE_BINDING,
@@ -326,7 +326,7 @@ public machine boundary_execution_external(
                         native_binding: binding.native_binding
                     },
                 false -> {
-                    transition binding.kind == BEXEC_COMPILER_BUILTIN && binding.builtin_kind == BUILTIN_FIXED_ACTIVATION {
+                    match binding.kind == BEXEC_COMPILER_BUILTIN && binding.builtin_kind == BUILTIN_FIXED_ACTIVATION {
                         true ->
                             ExternalExecutionBinding {
                                 kind: EXT_EXEC_FIXED_ACTIVATION,
@@ -347,7 +347,8 @@ public machine boundary_execution_external(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IeeeFloatIntegerCarrier::is_signed`.
@@ -361,7 +362,7 @@ public machine float_carrier_is_signed(
 public machine float_carrier_bits(
     carrier: u8
 ) -> u16 {
-    match carrier {
+    transition carrier {
         3u8 -> 8u16,
         5u8 -> 8u16,
         4u8 -> 16u16,
@@ -376,7 +377,7 @@ public machine float_carrier_bits(
 public machine ieee_float_op_ordinal(
     operation: IeeeFloatArithmeticOp
 ) -> u8 {
-    match operation.kind {
+    let outcome: u8 = match operation.kind {
         0u8 -> 0u8,
         1u8 -> 1u8,
         2u8 -> 2u8,
@@ -395,37 +396,37 @@ public machine ieee_float_op_ordinal(
         17u8 -> 59u8,
         18u8 -> 60u8,
         19u8 -> {
-            transition operation.comparison <= 5u8 {
+            match operation.comparison <= 5u8 {
                 true -> 61u8 + operation.comparison,
                 false -> 255u8
             }
         },
         20u8 -> {
-            transition operation.binary_op <= 3u8 && operation.rounding <= 2u8 {
+            match operation.binary_op <= 3u8 && operation.rounding <= 2u8 {
                 true -> 45u8 + operation.binary_op * 3u8 + operation.rounding,
                 false -> 255u8
             }
         },
         21u8 -> {
-            transition operation.rounding <= 2u8 {
+            match operation.rounding <= 2u8 {
                 true -> 67u8 + operation.rounding,
                 false -> 255u8
             }
         },
         22u8 -> {
-            transition operation.rounding <= 2u8 {
+            match operation.rounding <= 2u8 {
                 true -> 70u8 + operation.rounding,
                 false -> 255u8
             }
         },
         9u8 -> {
-            transition operation.carrier == 7u8 {
+            match operation.carrier == 7u8 {
                 true -> 33u8,
                 false -> {
-                    transition operation.carrier < 3u8 {
+                    match operation.carrier < 3u8 {
                         true -> 9u8 + operation.carrier,
                         false -> {
-                            transition operation.carrier < 7u8 {
+                            match operation.carrier < 7u8 {
                                 true -> 15u8 + operation.carrier,
                                 false -> 255u8
                             }
@@ -435,17 +436,17 @@ public machine ieee_float_op_ordinal(
             }
         },
         10u8 -> {
-            transition operation.carrier <= 7u8 {
+            match operation.carrier <= 7u8 {
                 true -> {
-                    transition operation.domain == FLOAT_TO_INT_TRAPPING {
+                    match operation.domain == FLOAT_TO_INT_TRAPPING {
                         true -> 36u8 + operation.carrier,
                         false -> {
-                            transition operation.domain <= 1u8 {
+                            match operation.domain <= 1u8 {
                                 true -> {
-                                    transition operation.carrier == 7u8 {
+                                    match operation.carrier == 7u8 {
                                         true -> 34u8 + operation.domain,
                                         false -> {
-                                            transition operation.carrier < 3u8 {
+                                            match operation.carrier < 3u8 {
                                                 true -> 12u8 + operation.carrier * 2u8 + operation.domain,
                                                 false -> 22u8 + (operation.carrier - 3u8) * 2u8 + operation.domain
                                             }
@@ -461,7 +462,8 @@ public machine ieee_float_op_ordinal(
             }
         },
         _ -> 255u8
-    }
+    };
+    outcome
 }
 
 public machine ieee_float_op_simple(
@@ -561,22 +563,22 @@ public machine ieee_float_op_compare(
 public machine ieee_float_op_from_ordinal(
     ord: u8
 ) -> IeeeFloatArithmeticOp {
-    transition ord <= 8u8 {
+    let outcome: IeeeFloatArithmeticOp = match ord <= 8u8 {
         true -> ieee_float_op_simple(ord),
         false -> {
-            transition ord <= 11u8 {
+            match ord <= 11u8 {
                 true -> ieee_float_op_from_integer(ord - 9u8),
                 false -> {
-                    transition ord <= 17u8 {
+                    match ord <= 17u8 {
                         true -> {
                             let remaining: u8 = ord - 12u8;
                             ieee_float_op_truncate(remaining / 2u8, remaining % 2u8)
                         },
                         false -> {
-                            transition ord <= 21u8 {
+                            match ord <= 21u8 {
                                 true -> ieee_float_op_from_integer(ord - 15u8),
                                 false -> {
-                                    transition ord <= 29u8 {
+                                    match ord <= 29u8 {
                                         true -> {
                                             let remaining_count: u8 = ord - 22u8;
                                             ieee_float_op_truncate(3u8 + remaining_count / 2u8, remaining_count % 2u8)
@@ -590,12 +592,13 @@ public machine ieee_float_op_from_ordinal(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine from_ordinal_high(
         offset: u8
     ) -> IeeeFloatArithmeticOp {
-        match offset {
+        let outcome: IeeeFloatArithmeticOp = match offset {
             30u8 -> ieee_float_op_simple(FOP_MULTIPLY_THEN_ADD),
             31u8 -> ieee_float_op_simple(FOP_IS_NAN),
             32u8 -> ieee_float_op_simple(FOP_IS_INFINITE),
@@ -608,22 +611,22 @@ public machine ieee_float_op_from_ordinal(
             59u8 -> ieee_float_op_simple(FOP_IS_SUBNORMAL),
             60u8 -> ieee_float_op_simple(FOP_CLASSIFY),
             _ -> {
-                transition offset >= 36u8 && offset <= 43u8 {
+                match offset >= 36u8 && offset <= 43u8 {
                     true -> ieee_float_op_truncate(offset - 36u8, FLOAT_TO_INT_TRAPPING),
                     false -> {
-                        transition offset >= 45u8 && offset <= 56u8 {
+                        match offset >= 45u8 && offset <= 56u8 {
                             true -> {
                                 let remaining: u8 = offset - 45u8;
                                 ieee_float_op_directed_binary(remaining / 3u8, remaining % 3u8)
                             },
                             false -> {
-                                transition offset >= 61u8 && offset <= 66u8 {
+                                match offset >= 61u8 && offset <= 66u8 {
                                     true -> ieee_float_op_compare(offset - 61u8),
                                     false -> {
-                                        transition offset >= 67u8 && offset <= 69u8 {
+                                        match offset >= 67u8 && offset <= 69u8 {
                                             true -> ieee_float_op_directed_sqrt(offset - 67u8),
                                             false -> {
-                                                transition offset >= 70u8 && offset <= 72u8 {
+                                                match offset >= 70u8 && offset <= 72u8 {
                                                     true -> ieee_float_op_directed_fma(offset - 70u8),
                                                     false -> ieee_float_op_simple(255u8)
                                                 }
@@ -636,7 +639,8 @@ public machine ieee_float_op_from_ordinal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -644,7 +648,7 @@ public machine ieee_float_op_from_ordinal(
 public machine ieee_float_op_rounding_direction(
     operation: IeeeFloatArithmeticOp
 ) -> u8 {
-    match operation.kind == FOP_DIRECTED_BINARY || operation.kind == FOP_DIRECTED_SQUARE_ROOT || operation.kind == FOP_DIRECTED_FUSED_MULTIPLY_ADD {
+    transition operation.kind == FOP_DIRECTED_BINARY || operation.kind == FOP_DIRECTED_SQUARE_ROOT || operation.kind == FOP_DIRECTED_FUSED_MULTIPLY_ADD {
         true -> operation.rounding,
         false -> ROUND_NONE
     }
@@ -654,7 +658,7 @@ public machine ieee_float_op_rounding_direction(
 public machine ieee_float_op_operand_count(
     operation: IeeeFloatArithmeticOp
 ) -> u64 {
-    match operation.kind {
+    transition operation.kind {
         11u8 -> 3u64,
         12u8 -> 3u64,
         22u8 -> 3u64,
@@ -673,7 +677,7 @@ public machine ieee_float_op_operand_count(
 machine float_format_bits(
     format: u8
 ) -> u16 {
-    match format == FLOAT_FMT_BINARY32 {
+    transition format == FLOAT_FMT_BINARY32 {
         true -> 32u16,
         false -> 64u16
     }
@@ -691,7 +695,7 @@ public machine ieee_float_op_operand_type(
     operation: IeeeFloatArithmeticOp,
     format: u8
 ) -> ScalarTypeDesc {
-    transition operation.kind == FOP_CONVERT_FORMAT {
+    let outcome: ScalarTypeDesc = match operation.kind == FOP_CONVERT_FORMAT {
         true -> {
             let other_bits: u16 = match format == FLOAT_FMT_BINARY32 {
                 true -> 64u16,
@@ -700,7 +704,7 @@ public machine ieee_float_op_operand_type(
             ScalarTypeDesc { kind: |ops|::SCALAR_FLOAT, signed: false, bits: other_bits }
         },
         false -> {
-            transition operation.kind == FOP_FROM_INTEGER {
+            match operation.kind == FOP_FROM_INTEGER {
                 true ->
                     ScalarTypeDesc {
                         kind: |ops|::SCALAR_INTEGER,
@@ -714,7 +718,8 @@ public machine ieee_float_op_operand_type(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IeeeFloatArithmeticOperation::result_type`.
@@ -722,14 +727,14 @@ public machine ieee_float_op_result_type(
     operation: IeeeFloatArithmeticOp,
     format: u8
 ) -> ScalarTypeDesc {
-    transition operation.kind == FOP_IS_NAN || operation.kind == FOP_IS_INFINITE || operation.kind == FOP_IS_FINITE || operation.kind == FOP_IS_NORMAL
+    let outcome: ScalarTypeDesc = match operation.kind == FOP_IS_NAN || operation.kind == FOP_IS_INFINITE || operation.kind == FOP_IS_FINITE || operation.kind == FOP_IS_NORMAL
             || operation.kind == FOP_IS_SUBNORMAL || operation.kind == FOP_COMPARE {
         true -> ScalarTypeDesc { kind: |ops|::SCALAR_BOOL, signed: false, bits: 1u16 },
         false -> {
-            transition operation.kind == FOP_CLASSIFY {
+            match operation.kind == FOP_CLASSIFY {
                 true -> ScalarTypeDesc { kind: |ops|::SCALAR_INTEGER, signed: false, bits: 64u16 },
                 false -> {
-                    transition operation.kind == FOP_TRUNCATE_TO_INTEGER {
+                    match operation.kind == FOP_TRUNCATE_TO_INTEGER {
                         true ->
                             ScalarTypeDesc {
                                 kind: |ops|::SCALAR_INTEGER,
@@ -745,7 +750,8 @@ public machine ieee_float_op_result_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IeeeFloatArithmeticOperation::signature_matches`.
@@ -755,17 +761,18 @@ public machine ieee_float_op_signature_matches(
     parameters: @[ScalarTypeDesc],
     result: ScalarTypeDesc
 ) -> bool8 {
-    transition ieee_float_op_ordinal(operation) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
+    let outcome: bool8 = match ieee_float_op_ordinal(operation) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
         true -> false,
         false -> {
             let expected_op: ScalarTypeDesc = ieee_float_op_operand_type(operation, format);
             let expected_res: ScalarTypeDesc = ieee_float_op_result_type(operation, format);
-            transition parameters.length != ieee_float_op_operand_count(operation) || !scalar_type_eq(result, expected_res) {
+            match parameters.length != ieee_float_op_operand_count(operation) || !scalar_type_eq(result, expected_res) {
                 true -> false,
                 false -> all_match(parameters, expected_op, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine all_match(
         params: @[ScalarTypeDesc],
@@ -773,16 +780,18 @@ public machine ieee_float_op_signature_matches(
         index: u64
     ) -> bool8
         requires index <= params.length
-        terminates by params.length - index {
-        transition index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: bool8 = match index < params.length {
             true -> {
-                transition scalar_type_eq(params[index], expected) {
+                match scalar_type_eq(params[index], expected) {
                     true -> all_match(params, expected, index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -815,7 +824,8 @@ public machine conventional_atomic_once_layout(
     integer: |arith|::ClosedIntegerDesc,
     declaration_matches: bool8
 ) -> ConventionalSumGeometry {
-    transition !declaration_matches || integer.carrier == |arith|::CARRIER_ADDRESS || !|arith|::is_fixed_integer_word(integer) || !|ops|::is_atomic_supported_integer_bits(integer.bits) {
+    let outcome: ConventionalSumGeometry = match !declaration_matches || integer.carrier == |arith|::CARRIER_ADDRESS || !|arith|::is_fixed_integer_word(integer)
+            || !|ops|::is_atomic_supported_integer_bits(integer.bits) {
         true ->
             ConventionalSumGeometry {
                 valid: false,
@@ -860,7 +870,8 @@ public machine conventional_atomic_once_layout(
                 payload_alignment: field_align
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `HostedExitProcessI32Realization::supports_target`.
@@ -882,21 +893,21 @@ public machine nearest_ieee_float_supports_target(
     realization: NearestIeeeFloatRealization,
     target: |tp|::NativeTarget
 ) -> bool8 {
-    transition ieee_float_op_ordinal(realization.op) >= IEEE_FLOAT_ARITH_OP_COUNT || realization.format > FLOAT_FMT_BINARY64 {
+    let outcome: bool8 = match ieee_float_op_ordinal(realization.op) >= IEEE_FLOAT_ARITH_OP_COUNT || realization.format > FLOAT_FMT_BINARY64 {
         true -> false,
         false -> {
             let op_kind: u8 = realization.op.kind;
-            transition !realization.has_x86_scalar_fma {
+            match !realization.has_x86_scalar_fma {
                 true -> {
-                    transition target.architecture == |tp|::ARCH_AARCH64 || target.architecture == |tp|::ARCH_ALPHA || target.architecture == |tp|::ARCH_RISCV64 {
+                    match target.architecture == |tp|::ARCH_AARCH64 || target.architecture == |tp|::ARCH_ALPHA || target.architecture == |tp|::ARCH_RISCV64 {
                         true -> true,
                         false -> {
-                            transition target.architecture == |tp|::ARCH_X86_64 {
+                            match target.architecture == |tp|::ARCH_X86_64 {
                                 true -> {
                                     op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD
                                 },
                                 false -> {
-                                    transition target.architecture == |tp|::ARCH_WASM32 || target.architecture == |tp|::ARCH_WASM64 {
+                                    match target.architecture == |tp|::ARCH_WASM32 || target.architecture == |tp|::ARCH_WASM64 {
                                         true -> {
                                             op_kind != FOP_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_FUSED_MULTIPLY_ADD && op_kind != FOP_DIRECTED_BINARY
                                                 && op_kind != FOP_DIRECTED_SQUARE_ROOT
@@ -909,7 +920,7 @@ public machine nearest_ieee_float_supports_target(
                     }
                 },
                 false -> {
-                    transition target.architecture == |tp|::ARCH_X86_64 && op_kind == FOP_FUSED_MULTIPLY_ADD {
+                    match target.architecture == |tp|::ARCH_X86_64 && op_kind == FOP_FUSED_MULTIPLY_ADD {
                         true -> {
                             |tp|::profile_has_native_realization(realization.x86_fma_profile) && |tp|::native_target_eq(
                                 |tp|::profile_native_target(realization.x86_fma_profile, target),
@@ -921,14 +932,15 @@ public machine nearest_ieee_float_supports_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CompilerImport::{from_tag, process_exit, target}`.
 public machine compiler_import_from_tag(
     tag: u8
 ) -> u8 {
-    match tag {
+    transition tag {
         0u8 -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
         1u8 -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
         _ -> COMPILER_IMPORT_NONE
@@ -938,7 +950,7 @@ public machine compiler_import_from_tag(
 public machine compiler_import_process_exit(
     profile: u8
 ) -> u8 {
-    match profile {
+    transition profile {
         4u8 -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
         10u8 -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
         _ -> COMPILER_IMPORT_NONE
@@ -949,20 +961,21 @@ public machine compiler_import_process_exit(
 public machine compiler_import_process_exit_for_target(
     target: |tp|::NativeTarget
 ) -> u8 {
-    match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, target), target) {
+    let outcome: u8 = match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, target), target) {
         true -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
         false ->
             match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_ARM64, target), target) {
                 true -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
                 false -> COMPILER_IMPORT_NONE
             }
-    }
+    };
+    outcome
 }
 
 public machine compiler_import_target(
     imp: u8
 ) -> u8 {
-    match imp {
+    transition imp {
         0u8 -> |tp|::PROFILE_WINDOWS_X64,
         1u8 -> |tp|::PROFILE_WINDOWS_ARM64,
         _ -> |tp|::PROFILE_NONE
@@ -975,7 +988,7 @@ public machine native_binding_stack_for_requirement(
     execution: NativeBindingExecution,
     bytes: u64
 ) -> NativeBindingStack {
-    transition bytes != 0u64 {
+    let outcome: NativeBindingStack = match bytes != 0u64 {
         true -> NativeBindingStack {
                 valid: true,
                 kind: STACK_BOUNDED,
@@ -984,7 +997,7 @@ public machine native_binding_stack_for_requirement(
             },
         false -> {
             let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
-            transition slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP {
+            match slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP {
                 true -> NativeBindingStack {
                         valid: true,
                         kind: STACK_HOSTED,
@@ -999,7 +1012,8 @@ public machine native_binding_stack_for_requirement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeBindingStack::permits`.
@@ -1008,23 +1022,24 @@ public machine native_binding_stack_permits(
     profile: u8,
     receipt: @[u8; 32]
 ) -> bool8 {
-    transition !stack.valid {
+    let outcome: bool8 = match !stack.valid {
         true -> false,
         false -> {
-            transition stack.kind == STACK_HOSTED {
+            match stack.kind == STACK_HOSTED {
                 true -> {
                     let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
                     slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP
                 },
                 false -> {
-                    transition stack.kind == STACK_BOUNDED {
+                    match stack.kind == STACK_BOUNDED {
                         true -> |entry_contract|::digest32_eq(@stack.execution.receipt, receipt),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeBindingStack::commitment` (exact BLAKE3 domain `omega.native-binding-caller-stack.v1\0`).
@@ -1034,7 +1049,7 @@ public machine native_binding_stack_commitment(
 ) -> [u8; 32] {
     |de|::dde_init(enc, "omega.native-binding-caller-stack.v1");
     |de|::dde_byte(enc, 0u8);
-    transition stack.kind == STACK_HOSTED {
+    let outcome: [u8; 32] = match stack.kind == STACK_HOSTED {
         true -> {
             |de|::dde_byte(enc, 0u8);
             |de|::dde_finish(enc)
@@ -1047,7 +1062,8 @@ public machine native_binding_stack_commitment(
             |de|::dde_u64(enc, stack.bytes);
             |de|::dde_finish(enc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TableBindingSource::commitment` (exact BLAKE3 domain `omega.table-call-source.v1\0`).
@@ -1059,7 +1075,7 @@ public machine table_binding_source_commitment(
     receipt: @[u8; 32],
     requirement_identity: @[u8]
 ) -> [u8; 32] {
-    transition source_kind == TABLE_SRC_PROVIDER {
+    let outcome: [u8; 32] = match source_kind == TABLE_SRC_PROVIDER {
         true -> {
             |de|::dde_init(enc, "omega.table-call-source.v1");
             |de|::dde_byte(enc, 0u8);
@@ -1077,30 +1093,32 @@ public machine table_binding_source_commitment(
             |de|::dde_bytes(enc, requirement_identity);
             |de|::dde_finish(enc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NormalizedForeignExecution::is_complete` and `provider_report`.
 public machine foreign_execution_is_complete(
     exec: NormalizedForeignExecution
 ) -> bool8 {
-    transition exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
+    let outcome: bool8 = match exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
         true -> {
             exec.provider_report != 0u64 && !digest32_is_zero(@exec.commitment_or_receipt)
         },
         false -> {
-            transition exec.kind == FOREIGN_EXEC_NATIVE_BINDING {
+            match exec.kind == FOREIGN_EXEC_NATIVE_BINDING {
                 true -> !digest32_is_zero(@exec.commitment_or_receipt),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine foreign_execution_provider_report(
     exec: NormalizedForeignExecution
 ) -> OptU64 {
-    match exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
+    transition exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
         true -> OptU64 { some: true, value: exec.provider_report },
         false -> OptU64 { some: false, value: 0u64 }
     }
@@ -1119,24 +1137,26 @@ public machine operand_for_native_ordinal(
     dispatch_index: u64,
     ordinal: u64
 ) -> u64 {
-    transition has_dispatch && dispatch_index <= ordinal && ordinal < 18446744073709551615u64 {
+    let outcome: u64 = match has_dispatch && dispatch_index <= ordinal && ordinal < 18446744073709551615u64 {
         true -> {
             ordinal + 1u64
         },
         false -> ordinal
-    }
+    };
+    outcome
 }
 
 // Mirrors `ForeignCallOperands::{len, is_empty, native_ordinal}`.
 public machine foreign_call_operands_len(
     ops: ForeignCallOperandsSummary
 ) -> u64 {
-    transition ops.has_dispatch && ops.parameter_count < 18446744073709551615u64 {
+    let outcome: u64 = match ops.has_dispatch && ops.parameter_count < 18446744073709551615u64 {
         true -> {
             ops.parameter_count + 1u64
         },
         false -> ops.parameter_count
-    }
+    };
+    outcome
 }
 
 public machine foreign_call_operands_is_empty(
@@ -1149,20 +1169,21 @@ public machine foreign_call_operands_native_ordinal(
     ops: ForeignCallOperandsSummary,
     operand_index: u64
 ) -> OptU64 {
-    transition !ops.has_dispatch {
+    let outcome: OptU64 = match !ops.has_dispatch {
         true -> OptU64 { some: true, value: operand_index },
         false -> {
-            transition operand_index == ops.dispatch_index {
+            match operand_index == ops.dispatch_index {
                 true -> OptU64 { some: false, value: 0u64 },
                 false -> {
-                    transition operand_index > ops.dispatch_index {
+                    match operand_index > ops.dispatch_index {
                         true -> OptU64 { some: true, value: operand_index - 1u64 },
                         false -> OptU64 { some: true, value: operand_index }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ForeignCallOperands::semantic_positions` using single-pass O(N) linear gap-filling.
@@ -1172,10 +1193,11 @@ public machine foreign_call_operands_semantic_positions(
     out: @mutable [u64]
 ) -> SemanticPositionsResult {
     let total: u64 = foreign_call_operands_len(ops);
-    transition !validate_private(ops, total, private_indices, 0u64, false, 0u64) {
+    let outcome: SemanticPositionsResult = match !validate_private(ops, total, private_indices, 0u64, false, 0u64) {
         true -> SemanticPositionsResult { valid: false, count: 0u64 },
         false -> fill_positions(total, private_indices, out, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine validate_private(
         offset: ForeignCallOperandsSummary,
@@ -1186,18 +1208,20 @@ public machine foreign_call_operands_semantic_positions(
         prev: u64
     ) -> bool8
         requires index <= priv_idx.length
-        terminates by priv_idx.length - index {
-        transition index < priv_idx.length {
+        terminates by priv_idx.length - index
+    {
+        let outcome: bool8 = match index < priv_idx.length {
             true -> {
                 let entry_index: u64 = priv_idx[index];
                 let ord: OptU64 = foreign_call_operands_native_ordinal(offset, entry_index);
-                transition (has_prev && prev >= entry_index) || entry_index >= total_len || !ord.some {
+                match (has_prev && prev >= entry_index) || entry_index >= total_len || !ord.some {
                     true -> false,
                     false -> validate_private(offset, total_len, priv_idx, index + 1u64, true, entry_index)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine fill_range(
@@ -1207,10 +1231,11 @@ public machine foreign_call_operands_semantic_positions(
         written: u64
     ) -> SemanticPositionsResult
         requires current <= end
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        let outcome: SemanticPositionsResult = match current < end {
             true -> {
-                transition written < destination.length {
+                match written < destination.length {
                     true -> {
                         destination[written] = current;
                         fill_range(destination, current + 1u64, end, written + 1u64)
@@ -1219,7 +1244,8 @@ public machine foreign_call_operands_semantic_positions(
                 }
             },
             false -> SemanticPositionsResult { valid: true, count: written }
-        }
+        };
+        outcome
     }
 
     machine fill_positions(
@@ -1231,14 +1257,15 @@ public machine foreign_call_operands_semantic_positions(
         written: u64
     ) -> SemanticPositionsResult
         requires pi <= priv_idx.length
-        terminates by priv_idx.length - pi {
-        transition pi < priv_idx.length {
+        terminates by priv_idx.length - pi
+    {
+        let outcome: SemanticPositionsResult = match pi < priv_idx.length {
             true -> {
                 let skip: u64 = priv_idx[pi];
-                transition cursor <= skip && skip < total_len {
+                match cursor <= skip && skip < total_len {
                     true -> {
                         let range_value: SemanticPositionsResult = fill_range(destination, cursor, skip, written);
-                        transition range_value.valid {
+                        match range_value.valid {
                             true -> fill_positions(total_len, priv_idx, destination, pi + 1u64, skip + 1u64, range_value.count),
                             false -> SemanticPositionsResult { valid: false, count: range_value.count }
                         }
@@ -1247,12 +1274,13 @@ public machine foreign_call_operands_semantic_positions(
                 }
             },
             false -> {
-                transition cursor <= total_len {
+                match cursor <= total_len {
                     true -> fill_range(destination, cursor, total_len, written),
                     false -> SemanticPositionsResult { valid: true, count: written }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1262,7 +1290,8 @@ public machine normalized_foreign_external_execution(
     mech_kind: u8,
     compiler_import: u8
 ) -> ExternalExecutionBinding {
-    transition execution.kind == BEXEC_COMPILER_BUILTIN && execution.builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32 && mech_kind == MECH_COMPILER_IMPORT {
+    let outcome: ExternalExecutionBinding = match execution.kind == BEXEC_COMPILER_BUILTIN && execution.builtin_kind == BUILTIN_HOSTED_EXIT_PROCESS_I32
+            && mech_kind == MECH_COMPILER_IMPORT {
         true ->
             ExternalExecutionBinding {
                 kind: EXT_EXEC_COMPILER_IMPORT,
@@ -1272,7 +1301,8 @@ public machine normalized_foreign_external_execution(
                 native_binding: empty_native_binding()
             },
         false -> boundary_execution_external(execution)
-    }
+    };
+    outcome
 }
 
 // Mirrors `NormalizedForeignCallBinding::has_valid_entry_mechanism` for Component slot verification.
@@ -1282,11 +1312,12 @@ public machine component_slot_matches_provider(
     application_commitment: @[u8; 32],
     locator_slot_commitment: @[u8; 32]
 ) -> bool8 {
-    transition digest32_is_zero(application_commitment) {
+    let outcome: bool8 = match digest32_is_zero(application_commitment) {
         true -> false,
         false -> {
             let expected: [u8; 32] = |cl|::component_export_slot(enc, provider.vocabulary_marker, @provider.program_fingerprint, application_commitment);
             |entry_contract|::digest32_eq(locator_slot_commitment, @expected)
         }
-    }
+    };
+    outcome
 }

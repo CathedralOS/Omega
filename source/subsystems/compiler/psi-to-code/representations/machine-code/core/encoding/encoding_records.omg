@@ -118,7 +118,7 @@ public machine image_address_fields_shifted(
     fields: ImageAddressFields,
     by: u64
 ) -> OptImageAddressFields {
-    match fields.kind {
+    let outcome: OptImageAddressFields = match fields.kind {
         1u8 ->
             match fields.offset_a <= U64_MAX - by {
                 true ->
@@ -146,7 +146,8 @@ public machine image_address_fields_shifted(
                 _ -> OptImageAddressFields { found: false, value: fields }
             },
         _ -> OptImageAddressFields { found: false, value: fields }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ImageAddressFields::unshifted`.
@@ -154,7 +155,7 @@ public machine image_address_fields_unshifted(
     fields: ImageAddressFields,
     by: u64
 ) -> OptImageAddressFields {
-    match fields.kind {
+    let outcome: OptImageAddressFields = match fields.kind {
         1u8 ->
             match fields.offset_a >= by {
                 true ->
@@ -182,7 +183,8 @@ public machine image_address_fields_unshifted(
                 _ -> OptImageAddressFields { found: false, value: fields }
             },
         _ -> OptImageAddressFields { found: false, value: fields }
-    }
+    };
+    outcome
 }
 
 machine write_le_u64(
@@ -191,7 +193,8 @@ machine write_le_u64(
     value: u64
 )
     requires destination.length == 17u64
-    requires offset <= 9u64 {
+    requires offset <= 9u64
+{
     destination[offset] = (value & 255u64) as u8;
     destination[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
     destination[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -207,7 +210,7 @@ public machine image_address_fields_encode_identity(
     fields: ImageAddressFields
 ) -> EncodedIdentityBuf {
     mutable out: [u8; 17];
-    match fields.kind {
+    let outcome: EncodedIdentityBuf = match fields.kind {
         1u8 -> {
             out[0u64] = 1u8;
             write_le_u64(@mutable out[..], 1u64, fields.offset_a);
@@ -220,13 +223,14 @@ public machine image_address_fields_encode_identity(
             EncodedIdentityBuf { len: 17u64, bytes: out }
         },
         _ -> EncodedIdentityBuf { len: 0u64, bytes: out }
-    }
+    };
+    outcome
 }
 
 public machine placed_image_address_byte_literal(
     addr: @PlacedImageAddress
 ) -> OptByteLiteralReference {
-    match addr.ref_kind == IMG_REF_BYTE_LITERAL {
+    transition addr.ref_kind == IMG_REF_BYTE_LITERAL {
         true -> OptByteLiteralReference {
                 found: true,
                 value: ByteLiteralReference {
@@ -244,7 +248,7 @@ public machine placed_image_address_byte_literal(
 public machine placed_image_address_machine_descriptor(
     addr: @PlacedImageAddress
 ) -> |lay|::OptIndex {
-    match addr.ref_kind == IMG_REF_MACHINE_DESCRIPTOR {
+    transition addr.ref_kind == IMG_REF_MACHINE_DESCRIPTOR {
         true -> |lay|::OptIndex { found: true, index: addr.ref_operation_or_descriptor },
         _ -> |lay|::OptIndex { found: false, index: 0u64 }
     }

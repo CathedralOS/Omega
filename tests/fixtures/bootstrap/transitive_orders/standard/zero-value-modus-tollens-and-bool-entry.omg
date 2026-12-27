@@ -15,7 +15,7 @@ machine test_zero_values() -> u8 {
     let z_wrap: Wrap = zero_value::<Wrap>();
     let tag_ok: bool8 = match z_tag { Tag::Empty -> true, _ -> false };
     let wrap_ok: bool8 = match z_wrap { Wrap::Zero { count } -> count == 0u64, _ -> false };
-    match z_u64 == 0u64 && !z_bool && !z_flags[3u64] && z_words[2u64] == 0u32 &&
+    transition z_u64 == 0u64 && !z_bool && !z_flags[3u64] && z_words[2u64] == 0u32 &&
         z_rows[1u64].tag == 0u32 && !z_rows[1u64].active && !z_row.active && tag_ok && wrap_ok {
         true -> 10u8,
         false -> 0u8
@@ -39,27 +39,29 @@ machine scan_steps(steps: @[Step], pos: u64) -> u8
 machine pick_index(expected: @[u64], indices: @[u64], idx: u64) -> u64
     requires idx <= expected.length
 {
-    transition {
+    let outcome: u64 = match {
         idx == expected.length -> 0u64,
         indices.length != 0u64 && idx >= indices.length -> 0u64,
         _ -> match indices.length == 0u64 {
             true -> idx + 1u64,
             false -> indices[idx]
         }
-    }
+    };
+    outcome
 }
 // 2c. Modus tollens on positive disjunction (`a == 0 || b < s.length`)
 machine pick_disj(s: @[u8], a: u64, b: u64) -> u8 {
-    match a == 0u64 || b < s.length {
+    let outcome: u8 = match a == 0u64 || b < s.length {
         true -> match a == 0u64 { false -> s[b], true -> 0u8 },
         false -> 0u8
-    }
+    };
+    outcome
 }
 // 3. Boolean record-field & parameter entry contracts (`requires stream.finished`)
 machine use_finished(stream: @Stream) -> u8 requires stream.finished { 11u8 }
 machine forward_finished(stream: @Stream) -> u8 requires stream.finished { use_finished(stream) }
 machine guard_finished(stream: @Stream) -> u8 {
-    match stream.finished { true -> forward_finished(stream), false -> 0u8 }
+    transition stream.finished { true -> forward_finished(stream), false -> 0u8 }
 }
 machine need_unfinished(stream: @Stream) -> u8 requires !stream.finished { 5u8 }
 machine need_flag(ok: bool8) -> u8 requires ok { 4u8 }
@@ -79,7 +81,7 @@ machine main() -> u8 reaches none {
     let g: u8 = need_unfinished(@st_zero);
     let h: u8 = need_flag(true);
     // a=10, b=7, c=5, d=6, e=11, f=11, g=5, h=4
-    match a == 10u8 && b == 7u8 && c == 5u64 && d == 6u8 && e == 11u8 && f == 11u8 && g == 5u8 && h == 4u8 {
+    transition a == 10u8 && b == 7u8 && c == 5u64 && d == 6u8 && e == 11u8 && f == 11u8 && g == 5u8 && h == 4u8 {
         true -> 42u8,
         false -> 1u8
     }

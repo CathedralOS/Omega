@@ -22,17 +22,20 @@ public data DynamicSelectionOutcome {
 public machine allocate_dynamic(
     initial_rows: u64
 ) -> DynamicSelectionOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<|tree|::TreeEntryRef>(initial_rows) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DynamicSelectionOutcome = match |dynamic_buffer|::allocate::<|tree|::TreeEntryRef>(initial_rows) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicSelectionOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> DynamicSelectionOutcome::Ok { selection: DynamicSelection { rows: move buffer } }
-    }
+    };
+    outcome
 }
 
 public machine release_dynamic(
     selection: DynamicSelection
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { rows } = move selection;
     |dynamic_buffer|::release::<|tree|::TreeEntryRef>(move rows);
 }
@@ -42,7 +45,8 @@ public machine retain_file_dynamic(
     file: |tree|::TreeEntryRef,
     capture: @mutable DynamicSelection
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = file.path_start;
     let body: u64 = file.payload_start;
     transition {
@@ -60,8 +64,9 @@ public machine retain_file_dynamic(
     ) -> bool8
         requires index <= name.length
         reaches |vm|::OsPageMemory
-        terminates by name.length - index {
-        transition {
+        terminates by name.length - index
+    {
+        let outcome: bool8 = match {
             index == name.length -> insert_dynamic(pool, name, file, capture),
             name[index] != 47u8 -> parents_dynamic(pool, file, name, capture, index + 1u64),
             index == 0u64 || index + 1u64 == name.length || name[index - 1u64] == 47u8 -> false,
@@ -72,12 +77,13 @@ public machine retain_file_dynamic(
                     path_len: index,
                     ..
                 };
-                transition !insert_dynamic(pool, @name[..index], parent, capture) {
+                match !insert_dynamic(pool, @name[..index], parent, capture) {
                     true -> false,
                     false -> parents_dynamic(pool, file, name, capture, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine insert_dynamic(
@@ -86,11 +92,12 @@ public machine retain_file_dynamic(
         entry: |tree|::TreeEntryRef,
         capture: @mutable DynamicSelection
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let count: u64 = |dynamic_buffer|::len::<|tree|::TreeEntryRef>(@capture.rows);
         let slot: |tree|::LookupResult = |tree|::lookup_entry(|dynamic_buffer|::as_slice::<|tree|::TreeEntryRef>(@capture.rows), pool, path);
         let at: u64 = slot.index;
-        transition {
+        let outcome: bool8 = match {
             at > count -> false,
             slot.found -> {
                 let existing: @[|tree|::TreeEntryRef] = |dynamic_buffer|::as_slice::<|tree|::TreeEntryRef>(@capture.rows);
@@ -107,7 +114,8 @@ public machine retain_file_dynamic(
                         true
                     }
                 }
-        }
+        };
+        outcome
 
         machine shift_rows(
             rows: @mutable [|tree|::TreeEntryRef],
@@ -116,14 +124,15 @@ public machine retain_file_dynamic(
         )
             requires at <= end, end < rows.length
             reaches none
-            terminates by end - at {
-            transition end > at {
+            terminates by end - at
+        {
+            match end > at {
                 true -> {
                     rows[end] = rows[end - 1u64];
                     shift_rows(rows, at, end - 1u64)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -152,8 +161,9 @@ machine parents(
     index: u64
 ) -> bool8
     requires index <= name.length
-    terminates by name.length - index {
-    transition {
+    terminates by name.length - index
+{
+    let outcome: bool8 = match {
         index == name.length -> insert(pool, name, file, capture),
         name[index] != 47 -> parents(pool, file, name, capture, index + 1),
         index == 0 || index + 1 == name.length || name[index - 1] == 47 -> false,
@@ -164,12 +174,13 @@ machine parents(
                 path_len: index,
                 ..
             };
-            transition {
+            match {
                 !insert(pool, @name[..index], parent, capture) -> false,
                 _ -> parents(pool, file, name, capture, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert(
@@ -179,12 +190,12 @@ machine insert(
     capture: @mutable Selection
 ) -> bool8 {
     let total_count: u64 = capture.count;
-    transition {
+    let outcome: bool8 = match {
         total_count > capture.rows.length -> false,
         _ -> {
             let slot: |tree|::LookupResult = |tree|::lookup_entry(@capture.rows[..total_count], pool, path);
             let at: u64 = slot.index;
-            transition {
+            match {
                 at > total_count || at >= capture.rows.length -> false,
                 slot.found -> at < total_count && entry.kind == |tree|::ENTRY_DIRECTORY && capture.rows[at].kind == |tree|::ENTRY_DIRECTORY,
                 total_count == capture.rows.length -> false,
@@ -196,7 +207,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift(
         rows: @mutable [|tree|::TreeEntryRef],
@@ -204,13 +216,14 @@ machine insert(
         end: u64
     )
         requires at <= end, end < rows.length
-        terminates by end - at {
-        transition end > at {
+        terminates by end - at
+    {
+        match end > at {
             true -> {
                 rows[end] = rows[end - 1];
                 shift(rows, at, end - 1)
             },
             false -> {}
-        }
+        };
     }
 }

@@ -38,7 +38,7 @@ public machine acq_validate_single_char_entry_path(
     length: u64
 ) -> u64 {
     let buffer: [u8; 1] = [ch];
-    match length <= 1u64 {
+    transition length <= 1u64 {
         true -> |acq_tree|::validate_entry_path_slice(@buffer[0u64..length]),
         false -> |acq_tree|::ERR_INVALID_INPUT
     }

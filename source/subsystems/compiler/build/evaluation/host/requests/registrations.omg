@@ -34,12 +34,12 @@ public machine issue(
     structural_type: u64
 ) -> |handles|::MintedMarker {
     let slot: u64 = state.count;
-    transition {
+    let outcome: |handles|::MintedMarker = match {
         slot >= issued.length -> |handles|::MintedMarker { status: |handles|::HANDLE_ERR_CAPACITY, .. },
         state.product_count > slot || state.awaiting.found -> |handles|::MintedMarker { status: |handles|::HANDLE_ERR_INVALID_ACTIVATION, .. },
         _ -> {
             let marker: |handles|::MintedMarker = |handles|::mint_activation_handle(state.owner, |handles|::HANDLE_KIND_REGISTRATION, slot, structural_type);
-            transition marker.status == |handles|::HANDLE_OK {
+            match marker.status == |handles|::HANDLE_OK {
                 false -> marker,
                 true -> {
                     // The marker addresses all registrations. The coordinator
@@ -64,7 +64,8 @@ public machine issue(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Lookup [copy] {
@@ -79,7 +80,7 @@ public machine lookup(
     structural_type: u64
 ) -> Lookup {
     let decoded: |handles|::DecodedSlot = |handles|::decode_activation_slot(state.owner, |handles|::HANDLE_KIND_REGISTRATION, identity);
-    transition {
+    let outcome: Lookup = match {
         !decoded.found || structural_type == 0 || state.count > issued.length || decoded.slot >= state.count -> Lookup::Unknown,
         _ -> {
             let row: Registration = issued[decoded.slot];
@@ -92,7 +93,8 @@ public machine lookup(
                 false -> Lookup::Unknown
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Readiness [copy] {
@@ -107,10 +109,10 @@ public machine prepare(
     identity: u64,
     structural_type: u64
 ) -> Readiness {
-    transition lookup(state, issued, identity, structural_type) {
+    let outcome: Readiness = match lookup(state, issued, identity, structural_type) {
         Lookup::Unknown -> Readiness::Invalid,
         Lookup::Registered { slot, dependency, prepared } -> {
-            transition {
+            match {
                 prepared -> Readiness::Ready,
                 state.awaiting.found && state.awaiting.slot != slot -> Readiness::Invalid,
                 _ -> {
@@ -119,7 +121,8 @@ public machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dependency_prepared(
@@ -127,13 +130,13 @@ public machine dependency_prepared(
     issued: @mutable [Registration]
 ) -> bool8 {
     let slot: u64 = state.awaiting.slot;
-    transition {
+    let outcome: bool8 = match {
         !state.awaiting.found || state.count > issued.length || slot >= state.count -> false,
         _ -> {
             let marker: |handles|::MintedMarker = issued[slot].marker;
-            transition lookup(state, @issued[..], marker.opaque_identity, marker.structural_type) {
+            match lookup(state, @issued[..], marker.opaque_identity, marker.structural_type) {
                 Lookup::Registered { slot as found, prepared,.. } -> {
-                    transition found == slot && !prepared {
+                    match found == slot && !prepared {
                         false -> false,
                         true -> {
                             issued[slot].prepared = true;
@@ -145,5 +148,6 @@ public machine dependency_prepared(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

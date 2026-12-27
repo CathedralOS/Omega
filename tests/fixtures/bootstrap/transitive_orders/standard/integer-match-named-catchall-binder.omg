@@ -1,13 +1,14 @@
 
 data Counter { calls: u64; }
 machine bump(c: @mutable Counter, v: u64) -> u64 {
-    match c.calls < 100u64 {
+    let outcome: u64 = match c.calls < 100u64 {
         true -> { c.calls = c.calls + 1u64; v },
         _ -> v
-    }
+    };
+    outcome
 }
 machine signed_binder(x: i32) -> i32 {
-    match x {
+    transition x {
         0 -> 1,
         -1 -> 2,
         n -> n
@@ -25,7 +26,7 @@ machine plain_and_reuse(x: u64) -> u64 {
             m -> m
         }
     };
-    match a <= 200u64 && b <= 200u64 { true -> a + b, _ -> 0u64 }
+    transition a <= 200u64 && b <= 200u64 { true -> a + b, _ -> 0u64 }
 }
 machine nested_in_let(flag: bool8, x: u64) -> u64 {
     let r: u64 = match flag {
@@ -49,5 +50,5 @@ machine main() -> u8 {
     let s_ok: bool8 = signed_binder(42) == 42;
     let p_ok: bool8 = plain_and_reuse(20u64) == 42u64;
     let n_ok: bool8 = nested_in_let(false, 40u64) == 42u64;
-    match b_ok && s_ok && p_ok && n_ok { true -> 42u8, _ -> 1u8 }
+    transition b_ok && s_ok && p_ok && n_ok { true -> 42u8, _ -> 1u8 }
 }

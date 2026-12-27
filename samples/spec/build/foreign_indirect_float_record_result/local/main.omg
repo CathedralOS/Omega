@@ -62,10 +62,10 @@ machine observe(
 machine main()
     reaches AffineTransforms
     crashes? Trap {
-    transition observe() {
+    match observe() {
         true -> done(),
         false -> failed()
-    }
+    };
 
     machine done() {
     }

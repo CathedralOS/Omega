@@ -13,7 +13,8 @@ public machine whitespace_end(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index, result <= source.length
-    reaches none {
+    reaches none
+{
     scan(source, byte_index, byte_index)
 
     machine scan(
@@ -24,9 +25,11 @@ public machine whitespace_end(
         requires start <= byte_index, byte_index <= source.length
         ensures result >= start, result <= source.length
         reaches none
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         let position: u64 = spaces_end(source, byte_index);
-        transition position < source.length && is_whitespace(source[position]) {
+        let selected_branch: bool8 = position < source.length && is_whitespace(source[position]);
+        transition selected_branch {
             true -> scan(source, start, position + 1u64),
             false -> position
         }
@@ -42,29 +45,32 @@ public machine spaces_end(
     requires byte_index <= source.length
     ensures result >= byte_index, result <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition {
+    terminates by source.length - byte_index
+{
+    let outcome: u64 = match {
         source.length - byte_index >= 8u64 -> {
             let difference: u64 = |byte_obs|::load_u64_le(source, byte_index) ^ SPACES;
-            transition difference == 0u64 {
+            match difference == 0u64 {
                 true -> spaces_end(source, byte_index + 8u64),
                 false -> |words|::first_offset(byte_index, source.length, difference)
             }
         },
         byte_index < source.length -> {
-            transition source[byte_index] == 32u8 {
+            match source[byte_index] == 32u8 {
                 true -> spaces_end(source, byte_index + 1u64),
                 false -> byte_index
             }
         },
         _ -> byte_index
-    }
+    };
+    outcome
 }
 
 machine is_whitespace(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte == 32u8 || byte == 10u8 || byte == 13u8 || byte == 9u8
 }
 
@@ -77,24 +83,27 @@ public machine skip_quoted_chunks(
     requires cursor <= source.length
     ensures result >= cursor, result <= source.length
     reaches none
-    terminates by source.length - cursor {
-    transition source.length - cursor < 8u64 {
+    terminates by source.length - cursor
+{
+    let outcome: u64 = match source.length - cursor < 8u64 {
         true -> cursor,
         false -> {
             let stops: u64 = quoted_stops(|byte_obs|::load_u64_le(source, cursor));
-            transition stops == 0u64 {
+            match stops == 0u64 {
                 true -> skip_quoted_chunks(source, cursor + 8u64),
                 false -> |words|::first_offset(cursor, source.length, stops)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the first mark is exact; see first_equal_lanes.
 public machine quoted_stops(
     word: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     |words|::first_equal_lanes(word, 34u8) | |words|::first_equal_lanes(word, 92u8) | |words|::first_equal_lanes(word, 10u8) | |words|::first_equal_lanes(
         word,
         13u8
@@ -110,18 +119,20 @@ public machine skip_block_comment_text(
     requires cursor <= source.length
     ensures result >= cursor, result <= source.length
     reaches none
-    terminates by source.length - cursor {
-    transition source.length - cursor < 8u64 {
+    terminates by source.length - cursor
+{
+    let outcome: u64 = match source.length - cursor < 8u64 {
         true -> cursor,
         false -> {
             let word: u64 = |byte_obs|::load_u64_le(source, cursor);
             let stops: u64 = |words|::first_equal_lanes(word, 47u8) | |words|::first_equal_lanes(word, 42u8);
-            transition stops == 0u64 {
+            match stops == 0u64 {
                 true -> skip_block_comment_text(source, cursor + 8u64),
                 false -> |words|::first_offset(cursor, source.length, stops)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_line_comment_before_newline(
@@ -131,23 +142,25 @@ public machine skip_line_comment_before_newline(
     requires byte_index <= source.length
     ensures result >= byte_index, result <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition {
+    terminates by source.length - byte_index
+{
+    let outcome: u64 = match {
         source.length - byte_index >= 8u64 -> {
             let stops: u64 = |words|::first_equal_lanes(|byte_obs|::load_u64_le(source, byte_index), 10u8);
-            transition stops == 0u64 {
+            match stops == 0u64 {
                 true -> skip_line_comment_before_newline(source, byte_index + 8u64),
                 false -> |words|::first_offset(byte_index, source.length, stops)
             }
         },
         byte_index < source.length -> {
-            transition source[byte_index] == 10u8 {
+            match source[byte_index] == 10u8 {
                 true -> byte_index,
                 false -> skip_line_comment_before_newline(source, byte_index + 1u64)
             }
         },
         _ -> byte_index
-    }
+    };
+    outcome
 }
 
 public machine skip_line_comment(
@@ -156,7 +169,8 @@ public machine skip_line_comment(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index, result <= source.length
-    reaches none {
+    reaches none
+{
     let newline_pos: u64 = skip_line_comment_before_newline(source, byte_index);
     transition newline_pos < source.length {
         true -> newline_pos + 1u64,

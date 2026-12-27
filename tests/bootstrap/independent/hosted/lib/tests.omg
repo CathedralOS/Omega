@@ -49,13 +49,14 @@ machine must_push_u32(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition push_u32_word(move target_buffer, value) {
+    let outcome: |buffer_lib|::ByteBuffer = match push_u32_word(move target_buffer, value) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_scope_and_canonical_paths()
@@ -151,7 +152,15 @@ public machine test_optimization_control_verification()
         terminates by |stage_checks|::OPTIMIZATION_CONTROL_COUNT - case_index {
         transition case_index == |stage_checks|::OPTIMIZATION_CONTROL_COUNT {
             true -> move obs_buffer,
-            false -> {
+            false -> append_synthetic_opt_cases_advance(move obs_buffer, case_index)
+        }
+
+        machine append_synthetic_opt_cases_advance(obs_buffer: |buffer_lib|::ByteBuffer, case_index: u64) -> |buffer_lib|::ByteBuffer
+        requires case_index <= |stage_checks|::OPTIMIZATION_CONTROL_COUNT
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by |stage_checks|::OPTIMIZATION_CONTROL_COUNT - case_index {
                 let accepted: u32 = match case_index == 0u64 || case_index == 1u64 || case_index == 2u64 || case_index == 4u64 {
                     true -> 1u32,
                     false -> 0u32
@@ -178,7 +187,6 @@ public machine test_optimization_control_verification()
                 };
                 append_synthetic_opt_cases(move with_tag, case_index + 1u64)
             }
-        }
     }
 }
 
@@ -236,12 +244,19 @@ public machine test_test_group_control_verification()
         terminates by remaining {
         transition remaining == 0u64 {
             true -> move obs_buffer,
-            false -> {
+            false -> append_rejected_group_tail_advance(move obs_buffer, remaining)
+        }
+
+        machine append_rejected_group_tail_advance(obs_buffer: |buffer_lib|::ByteBuffer, remaining: u64) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining
+            requires remaining > 0u64 {
                 let after_zero_accept: |buffer_lib|::ByteBuffer = must_push_u32(move obs_buffer, 0u32);
                 let after_zero_count: |buffer_lib|::ByteBuffer = must_push_u32(move after_zero_accept, 0u32);
                 append_rejected_group_tail(move after_zero_count, remaining - 1u64)
             }
-        }
     }
 }
 

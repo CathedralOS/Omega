@@ -16,7 +16,7 @@ machine bad_op(cat: @Cat, i: u64) -> u64
     requires cat.pos_pool_len <= 16u64
     requires i < 4u64 {
     let op: Op = cat.ops[i];
-    match op.input_start <= cat.pos_pool_len {
+    transition op.input_start <= cat.pos_pool_len {
         true -> use_slice(cat, op.input_start, op.input_len),
         false -> 0u64
     }

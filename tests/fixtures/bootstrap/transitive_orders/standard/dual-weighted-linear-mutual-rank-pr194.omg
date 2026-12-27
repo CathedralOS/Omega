@@ -15,13 +15,18 @@ machine unwind_loop(rem: u32, pend: u32, acc: u32) -> u32
 {
     transition pend == 0u32 {
         true -> acc,
-        false -> {
+        false -> unwind_loop_advance(rem, pend, acc)
+    }
+
+    machine unwind_loop_advance(rem: u32, pend: u32, acc: u32) -> u32
+    requires (pend as u64) <= 16384u64 && (rem as u64) <= 16384u64
+    terminates by 32770u64 * (rem as u64) + 2u64 * (pend as u64)
+        requires pend > 0u32 {
             transition rem > 0u32 && pend == 4u32 {
                 true -> enter_loop(rem - 1u32, pend, acc +% 1u32),
                 false -> unwind_loop(rem, pend - 1u32, acc)
             }
         }
-    }
 }
 
 public machine main() -> u8 {

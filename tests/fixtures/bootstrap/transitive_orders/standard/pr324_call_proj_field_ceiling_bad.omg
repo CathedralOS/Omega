@@ -21,8 +21,9 @@ machine layout_size_bad(
 
 public machine main(
 ) -> u8 {
-    match layout_size_bad(100u64) == 116u64 {
+    let outcome: u8 = match layout_size_bad(100u64) == 116u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

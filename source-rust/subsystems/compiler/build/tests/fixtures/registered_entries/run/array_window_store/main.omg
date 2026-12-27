@@ -36,7 +36,7 @@ public machine check_array_window_store()
     put_bytes(@mutable bytes[1u64..4u64]);
     mutable samples: [i16; 4] = [11i16, 12i16, 13i16, 14i16];
     put_samples(@mutable samples[..]);
-    match bytes[0] == 1u8 && bytes[1] == 2u8 && bytes[2] == 23u8 && bytes[3] == 42u8 && bytes[4] == 5u8 && samples[0] == 11i16 && samples[1] == 513i16
+    transition bytes[0] == 1u8 && bytes[1] == 2u8 && bytes[2] == 23u8 && bytes[3] == 42u8 && bytes[4] == 5u8 && samples[0] == 11i16 && samples[1] == 513i16
             && samples[2] == -27i16 && samples[3] == 14i16 {
         true -> {},
         false -> {

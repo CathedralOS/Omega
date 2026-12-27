@@ -242,7 +242,7 @@ public machine bso_access_covers(
 public machine scalar_byte_checked(
     cell: ByteCellValue
 ) -> ByteReadOutcome {
-    match cell.readable && cell.is_unsigned_u8 && cell.raw_value <= 255u64 {
+    transition cell.readable && cell.is_unsigned_u8 && cell.raw_value <= 255u64 {
         true -> ByteReadOutcome { status: BSO_OK, byte_value: cell.raw_value as u8 },
         false -> ByteReadOutcome { status: BSO_ERR_MALFORMED, byte_value: 0u8 }
     }
@@ -253,8 +253,9 @@ machine validate_byte_cells_step(
     index: u64
 ) -> u32
     requires index <= cells.length
-    terminates by cells.length - index {
-    match index == cells.length {
+    terminates by cells.length - index
+{
+    let outcome: u32 = match index == cells.length {
         true -> BSO_OK,
         false -> {
             let check: ByteReadOutcome = scalar_byte_checked(cells[index]);
@@ -263,7 +264,8 @@ machine validate_byte_cells_step(
                 false -> BSO_ERR_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalByteRead::cells`: validates the entire scalar-cell window before exposing any byte.
@@ -277,7 +279,7 @@ public machine byte_read_at_contiguous(
     bytes: @[u8],
     byte_index: u64
 ) -> ByteReadOutcome {
-    match byte_index < bytes.length {
+    transition byte_index < bytes.length {
         true -> ByteReadOutcome { status: BSO_OK, byte_value: bytes[byte_index] },
         false -> ByteReadOutcome { status: BSO_ERR_MALFORMED, byte_value: 0u8 }
     }
@@ -287,7 +289,7 @@ public machine byte_read_at_cells(
     cells: @[ByteCellValue],
     byte_index: u64
 ) -> ByteReadOutcome {
-    match byte_index < cells.length {
+    transition byte_index < cells.length {
         true -> scalar_byte_checked(cells[byte_index]),
         false -> ByteReadOutcome { status: BSO_ERR_MALFORMED, byte_value: 0u8 }
     }
@@ -299,21 +301,23 @@ machine copy_u8_slice_step(
     index: u64
 ) -> u32
     requires source.length == destination.length && index <= source.length
-    terminates by source.length - index {
-    match index == source.length {
+    terminates by source.length - index
+{
+    let outcome: u32 = match index == source.length {
         true -> BSO_OK,
         false -> {
             destination[index] = source[index];
             copy_u8_slice_step(source, destination, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine byte_read_copy_contiguous(
     source: @[u8],
     destination: @mutable [u8]
 ) -> u32 {
-    match destination.length == source.length {
+    transition destination.length == source.length {
         true -> copy_u8_slice_step(source, destination, 0u64),
         false -> BSO_ERR_MALFORMED
     }
@@ -325,8 +329,9 @@ machine copy_cells_to_u8_step(
     index: u64
 ) -> u32
     requires cells.length == destination.length && index <= cells.length
-    terminates by cells.length - index {
-    match index == cells.length {
+    terminates by cells.length - index
+{
+    let outcome: u32 = match index == cells.length {
         true -> BSO_OK,
         false -> {
             let item: ByteReadOutcome = scalar_byte_checked(cells[index]);
@@ -338,21 +343,23 @@ machine copy_cells_to_u8_step(
                 false -> BSO_ERR_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine byte_read_copy_cells(
     cells: @[ByteCellValue],
     destination: @mutable [u8]
 ) -> u32 {
-    match destination.length == cells.length {
+    let outcome: u32 = match destination.length == cells.length {
         false -> BSO_ERR_MALFORMED,
         true ->
             match validate_byte_cells(cells) == BSO_OK {
                 true -> copy_cells_to_u8_step(cells, destination, 0u64),
                 false -> BSO_ERR_MALFORMED
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal_step(
@@ -361,15 +368,17 @@ machine bytes_equal_step(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index == left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index == left.length {
         true -> true,
         false ->
             match left[index] == right[index] {
                 true -> bytes_equal_step(left, right, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `equality.rs::execute_byte_sequence_equal` and contiguous `PartialEq`.
@@ -377,7 +386,7 @@ public machine byte_read_equal_contiguous(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> bytes_equal_step(left, right, 0u64),
         false -> false
     }
@@ -389,8 +398,9 @@ machine bytes_equal_cells_step(
     index: u64
 ) -> bool8
     requires bytes.length == cells.length && index <= bytes.length
-    terminates by bytes.length - index {
-    match index == bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index == bytes.length {
         true -> true,
         false -> {
             let cell_byte: ByteReadOutcome = scalar_byte_checked(cells[index]);
@@ -399,14 +409,15 @@ machine bytes_equal_cells_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine byte_read_equal_contiguous_and_cells(
     bytes: @[u8],
     cells: @[ByteCellValue]
 ) -> bool8 {
-    match bytes.length == cells.length {
+    transition bytes.length == cells.length {
         true -> bytes_equal_cells_step(bytes, cells, 0u64),
         false -> false
     }
@@ -420,7 +431,7 @@ public machine reserve_storage_bytes(
     budget: StorageBudget,
     added: u64
 ) -> StorageBudgetOutcome {
-    match added <= budget.limit_bytes && budget.live_bytes <= budget.limit_bytes - added {
+    let outcome: StorageBudgetOutcome = match added <= budget.limit_bytes && budget.live_bytes <= budget.limit_bytes - added {
         false -> StorageBudgetOutcome { status: BSO_ERR_STORAGE_LIMIT, budget: budget },
         true -> {
             let next_live: u64 = budget.live_bytes + added;
@@ -437,14 +448,15 @@ public machine reserve_storage_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine shrink_storage_bytes(
     budget: StorageBudget,
     released: u64
 ) -> StorageBudgetOutcome {
-    match released <= budget.live_bytes {
+    transition released <= budget.live_bytes {
         false -> StorageBudgetOutcome { status: BSO_ERR_MALFORMED, budget: budget },
         true ->
             StorageBudgetOutcome {
@@ -479,7 +491,7 @@ public machine plan_cow_replace_byte(
     shared_refcount: u64,
     window_len: u64
 ) -> CowReplaceOutcome {
-    transition {
+    let outcome: CowReplaceOutcome = match {
         shared_refcount == 0u64 -> CowReplaceOutcome { status: BSO_ERR_MALFORMED, budget: budget, .. },
         shared_refcount == 1u64 -> CowReplaceOutcome { status: BSO_OK, allocated_new_backing: false, budget: budget },
         _ -> {
@@ -493,7 +505,8 @@ public machine plan_cow_replace_byte(
                 false -> CowReplaceOutcome { status: BSO_ERR_STORAGE_LIMIT, budget: budget, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_into_offset_step(
@@ -503,14 +516,16 @@ machine copy_into_offset_step(
     index: u64
 ) -> u32
     requires dst_base <= destination.length && source.length <= destination.length - dst_base && index <= source.length
-    terminates by source.length - index {
-    match index == source.length {
+    terminates by source.length - index
+{
+    let outcome: u32 = match index == source.length {
         true -> BSO_OK,
         false -> {
             destination[dst_base + index] = source[index];
             copy_into_offset_step(source, destination, dst_base, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `concatenation.rs::execute_byte_sequence_concatenation` + `ByteSequenceStorage::concat`.
@@ -520,14 +535,16 @@ public machine byte_sequence_concat(
     capacity: u64,
     destination: @mutable [u8]
 ) -> ConcatOutcome {
-    match left.length <= capacity && right.length <= capacity - left.length && left.length <= destination.length && right.length <= destination.length - left.length {
+    let outcome: ConcatOutcome = match left.length <= capacity && right.length <= capacity - left.length && left.length <= destination.length
+            && right.length <= destination.length - left.length {
         false -> ConcatOutcome { status: BSO_ERR_MALFORMED, total_length: 0u64 },
         true -> {
             _ = copy_into_offset_step(left, destination, 0u64, 0u64);
             _ = copy_into_offset_step(right, destination, left.length, 0u64);
             ConcatOutcome { status: BSO_OK, total_length: left.length + right.length }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -547,7 +564,7 @@ public machine admit_byte_sequence_subslice(
         && spec.start <= spec.end && spec.end <= spec.claimed_length && spec.descriptor_reborrow_matches && (!mutable_borrow || spec.source_qualifications_empty)
         && valid_result_mult && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty && spec.result_claims_empty
         && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard && prev_ok;
-    match ok {
+    transition ok {
         true -> BSO_OK,
         false -> BSO_ERR_MALFORMED
     }
@@ -562,7 +579,7 @@ public machine plan_narrow_byte_sequence_binding(
     let meta_ok: bool8 = reading_borrow && spec.descriptor_reborrow_matches && (spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.source_qualifications_empty)
         && spec.dest_qualifications_empty && spec.dest_is_borrowed_byte_view;
     let borrow: |bsb|::ReborrowBindingResult = |bsb|::classify_byte_descriptor_reborrow(spec.binding, spec.access);
-    match meta_ok && spec.window_start <= spec.window_end && borrow.status == |bsb|::BSB_OK {
+    let outcome: NarrowBindingOutcome = match meta_ok && spec.window_start <= spec.window_end && borrow.status == |bsb|::BSB_OK {
         false -> fail,
         true -> {
             let size: u64 = spec.window_end - spec.window_start;
@@ -618,7 +635,8 @@ public machine plan_narrow_byte_sequence_binding(
                 |bsb|::ByteSequenceBinding::MutableField { .. } -> fail
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -638,7 +656,7 @@ machine invalid_storage(
 machine bound_storage(
     binding: |bsb|::ByteSequenceBinding
 ) -> MutableStorageOutcome {
-    match |bsb|::valid_mutable_referent(binding) {
+    let outcome: MutableStorageOutcome = match |bsb|::valid_mutable_referent(binding) {
         false -> invalid_storage(),
         true ->
             match binding {
@@ -680,7 +698,8 @@ machine bound_storage(
                         ..
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine owned_storage(
@@ -693,7 +712,7 @@ machine owned_storage(
     let ok: bool8 = origin_ok && spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED && spec.projected_qualifications_empty && spec.value_type_matches
         && spec.value_qualifications_match && spec.value_segment_empty && !spec.slot_is_claimed && !spec.has_live_affine_discard && spec.byte_predicates_valid
         && spec.is_bounded_owned;
-    match spec.binding {
+    let outcome: MutableStorageOutcome = match spec.binding {
         |bsb|::ByteSequenceBinding::Immutable { matches_home, length,.. } ->
             match ok && matches_home && length <= spec.capacity {
                 true -> MutableStorageOutcome {
@@ -709,13 +728,14 @@ machine owned_storage(
         |bsb|::ByteSequenceBinding::Representation { .. } -> invalid_storage(),
         |bsb|::ByteSequenceBinding::MutableOwner { .. } -> invalid_storage(),
         |bsb|::ByteSequenceBinding::MutableField { .. } -> invalid_storage()
-    }
+    };
+    outcome
 }
 
 public machine admit_mutable_byte_sequence_storage(
     source: MutableByteStorageSpec
 ) -> MutableStorageOutcome {
-    match source {
+    let outcome: MutableStorageOutcome = match source {
         MutableByteStorageSpec::Owned { spec } -> owned_storage(spec),
         MutableByteStorageSpec::Borrowed { spec } -> {
             let origin_ok: bool8 = match spec.is_op_result {
@@ -731,7 +751,8 @@ public machine admit_mutable_byte_sequence_storage(
                 false -> invalid_storage()
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ByteSequenceWrite [copy] {
@@ -753,14 +774,16 @@ machine write_le_lanes_step(
     shifted_value: u64
 ) -> u32
     requires remaining <= bytes.length && cursor <= bytes.length - remaining
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> BSO_OK,
         false -> {
             bytes[cursor] = (shifted_value & 255u64) as u8;
             write_le_lanes_step(bytes, cursor + 1u64, remaining - 1u64, shifted_value >> 8u64)
         }
-    }
+    };
+    outcome
 }
 
 // The slice is the live destination window. Check the complete write before
@@ -776,7 +799,7 @@ public machine execute_byte_sequence_write(
         64u16 -> true,
         _ -> false
     };
-    match write.result_is_unit && (!write.has_segment || write.segment_is_borrowed_carrier) && write.is_unsigned && !write.is_address && fits
+    transition write.result_is_unit && (!write.has_segment || write.segment_is_borrowed_carrier) && write.is_unsigned && !write.is_address && fits
             && write.claimed_length == bytes.length && width <= bytes.length && write.byte_index <= bytes.length - width {
         false -> BSO_ERR_MALFORMED,
         true -> write_le_lanes_step(bytes, write.byte_index, width, write.value)
@@ -789,7 +812,7 @@ public machine admit_write_retained_byte(
     byte_index: u64
 ) -> WriteRetainedOutcome {
     let storage: MutableStorageOutcome = bound_storage(binding);
-    match storage.status == BSO_OK && byte_index < storage.length && byte_index <= |bsb|::BSB_U64_MAX - storage.offset {
+    transition storage.status == BSO_OK && byte_index < storage.length && byte_index <= |bsb|::BSB_U64_MAX - storage.offset {
         true ->
             WriteRetainedOutcome {
                 status: BSO_OK,
@@ -815,7 +838,7 @@ public machine check_byte_store_length(
     length: u64,
     capacity: u64
 ) -> u32 {
-    match is_unsigned_u64 && length <= capacity {
+    transition is_unsigned_u64 && length <= capacity {
         true -> BSO_OK,
         false -> BSO_ERR_MALFORMED
     }
@@ -830,7 +853,7 @@ public machine admit_byte_sequence_store(
         target_storage_kind: BSO_MUT_STORAGE_NONE,
         ..
     };
-    match spec.result_is_unit && !spec.source_equals_destination {
+    let outcome: ByteStoreOutcome = match spec.result_is_unit && !spec.source_equals_destination {
         false -> fail,
         true -> {
             let target: MutableStorageOutcome = match spec.destination {
@@ -851,7 +874,8 @@ public machine admit_byte_sequence_store(
                 false -> fail
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_identity_exists_step(
@@ -860,15 +884,17 @@ machine field_identity_exists_step(
     index: u64
 ) -> bool8
     requires index <= field_identities.length
-    terminates by field_identities.length - index {
-    match index == field_identities.length {
+    terminates by field_identities.length - index
+{
+    let outcome: bool8 = match index == field_identities.length {
         true -> false,
         false ->
             match field_identities[index] == target_identity {
                 true -> true,
                 false -> field_identity_exists_step(field_identities, target_identity, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `field_store.rs::disjoint_field_claim`: a live claim is disjoint from the
@@ -879,7 +905,7 @@ public machine disjoint_field_claim(
     claim_first_is_field: bool8,
     claim_first_field_identity: u32
 ) -> bool8 {
-    match claim_first_is_field && claim_first_field_identity != releasing_identity {
+    transition claim_first_is_field && claim_first_field_identity != releasing_identity {
         true -> field_identity_exists_step(field_identities, claim_first_field_identity, 0u64),
         false -> false
     }
@@ -892,8 +918,9 @@ machine all_root_claims_disjoint_step(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index == claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index == claims.length {
         true -> true,
         false -> {
             let count: LiveClaimSummary = claims[index];
@@ -902,7 +929,8 @@ machine all_root_claims_disjoint_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine carrier_is_shared_readable_view(
@@ -944,12 +972,12 @@ public machine resolve_byte_field_carrier_admit(
         && spec.parent_is_packed_record && all_root_claims_disjoint_step(field_identities, spec.releasing_field_identity, live_claims, 0u64));
     let purpose: u32 = spec.purpose;
     let ckind: u32 = spec.carrier_kind;
-    match claimed_pre_ok && root_valid && !write_only_ref_forbidden && projection_ok && claimed_post_ok {
+    let outcome: ByteFieldCarrierOutcome = match claimed_pre_ok && root_valid && !write_only_ref_forbidden && projection_ok && claimed_post_ok {
         false -> fail,
         true -> {
-            transition {
+            match {
                 purpose == BSO_FIELD_ACCESS_LENGTH -> {
-                    transition {
+                    match {
                         ckind == BSO_CARRIER_BORROWED_VIEW -> ByteFieldCarrierOutcome { status: BSO_OK, has_capacity: false, capacity: 0u64 },
                         ckind == BSO_CARRIER_BOUNDED_VIEW || ckind == BSO_CARRIER_BOUNDED_OWNED ->
                             ByteFieldCarrierOutcome {
@@ -971,7 +999,7 @@ public machine resolve_byte_field_carrier_admit(
                     },
                 purpose == BSO_FIELD_ACCESS_READ || purpose == BSO_FIELD_ACCESS_RELEASE -> {
                     // Read or Release: BoundedOwned, BorrowedView(None|Shared|Mutable), BoundedView(None|Owned|Shared|Mutable).
-                    transition {
+                    match {
                         ckind == BSO_CARRIER_BOUNDED_OWNED -> ByteFieldCarrierOutcome {
                                 status: BSO_OK,
                                 has_capacity: true,
@@ -998,7 +1026,8 @@ public machine resolve_byte_field_carrier_admit(
                 _ -> fail
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `field_index_store.rs`: field byte store, field byte read, and field length admission.
@@ -1027,7 +1056,7 @@ public machine admit_field_byte_read(
     stored_length: u64
 ) -> u32 {
     let cap_ok: bool8 = !has_capacity || live_length <= capacity;
-    match result_is_unsigned_u8 && cap_ok && byte_index < live_length && stored_length == live_length {
+    transition result_is_unsigned_u8 && cap_ok && byte_index < live_length && stored_length == live_length {
         true -> BSO_OK,
         false -> BSO_ERR_MALFORMED
     }
@@ -1040,7 +1069,7 @@ public machine admit_field_length(
     stored_length: u64
 ) -> u32 {
     let cap_ok: bool8 = !has_capacity || stored_length <= capacity;
-    match result_is_unsigned_u64 && cap_ok {
+    transition result_is_unsigned_u64 && cap_ok {
         true -> BSO_OK,
         false -> BSO_ERR_MALFORMED
     }

@@ -104,7 +104,8 @@ machine peek_token_end(
 ) -> u64
     requires position <= text.length
     ensures result >= position
-    ensures result <= text.length {
+    ensures result <= text.length
+{
     scan(text, position)
 
     machine scan(
@@ -114,15 +115,17 @@ machine peek_token_end(
         requires index <= text.length
         ensures result >= index
         ensures result <= text.length
-        terminates by text.length - index {
-        match index >= text.length {
+        terminates by text.length - index
+    {
+        let outcome: u64 = match index >= text.length {
             true -> index,
             false ->
                 match is_token_byte(text[index]) {
                     true -> scan(text, index + 1u64),
                     false -> index
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -137,10 +140,11 @@ machine slice_eq(
     requires a_start <= a_end
     requires a_end <= left_slice.length
     requires b_start <= b_end
-    requires b_end <= bytes.length {
+    requires b_end <= bytes.length
+{
     let len_a: u64 = a_end - a_start;
     let len_b: u64 = b_end - b_start;
-    match len_a != len_b {
+    transition len_a != len_b {
         true -> false,
         false -> cmp(left_slice, a_start, a_end, bytes, b_start, b_end)
     }
@@ -157,15 +161,17 @@ machine slice_eq(
         requires a_end <= left_slice.length
         requires b_idx <= b_end
         requires b_end <= bytes.length
-        terminates by a_end - a_idx {
-        match a_idx >= a_end || b_idx >= b_end {
+        terminates by a_end - a_idx
+    {
+        let outcome: bool8 = match a_idx >= a_end || b_idx >= b_end {
             true -> a_idx == a_end && b_idx == b_end,
             false ->
                 match left_slice[a_idx] != bytes[b_idx] {
                     true -> false,
                     false -> cmp(left_slice, a_idx + 1u64, a_end, bytes, b_idx + 1u64, b_end)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -176,7 +182,8 @@ machine token_eq(
     pat: @[u8]
 ) -> bool8
     requires start <= end
-    requires end <= text.length {
+    requires end <= text.length
+{
     slice_eq(text, start, end, pat, 0u64, pat.length)
 }
 
@@ -186,7 +193,8 @@ machine malformed_raw_value(
     index: u64
 ) -> RawValueResult
     requires start <= index
-    ensures result.start == start && result.end == index && result.next_pos == index {
+    ensures result.start == start && result.end == index && result.next_pos == index
+{
     RawValueResult {
         status: ERR_MALFORMED,
         start: start,
@@ -205,8 +213,9 @@ machine scan_raw_value_loop(
     ensures result.start <= result.end
     ensures result.end <= text.length
     ensures result.next_pos <= text.length
-    terminates by text.length - index {
-    match index >= text.length {
+    terminates by text.length - index
+{
+    let outcome: RawValueResult = match index >= text.length {
         true -> malformed_raw_value(start, index),
         false -> {
             let byte: u8 = text[index];
@@ -238,7 +247,8 @@ machine scan_raw_value_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_raw_value(
@@ -248,15 +258,17 @@ machine scan_raw_value(
     requires position <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length {
-    match position >= text.length {
+    ensures result.next_pos <= text.length
+{
+    let outcome: RawValueResult = match position >= text.length {
         true -> malformed_raw_value(position, position),
         false ->
             match text[position] != 40u8 {
                 true -> malformed_raw_value(position, position),
                 false -> scan_raw_value_loop(text, position + 1u64, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Strict canonical decimal u32 parser (no leading zero unless single "0", checked overflow).
@@ -267,15 +279,17 @@ machine parse_u32_decimal(
 ) -> U32Result
     requires start <= end
     requires end <= text.length
-    ensures result.pos <= text.length {
-    match start >= end {
+    ensures result.pos <= text.length
+{
+    let outcome: U32Result = match start >= end {
         true -> U32Result { status: ERR_MALFORMED, pos: start, value: 0u32 },
         false ->
             match end - start > 1u64 && text[start] == 48u8 {
                 true -> U32Result { status: ERR_MALFORMED, pos: start, value: 0u32 },
                 false -> acc_loop(text, start, end, 0u64)
             }
-    }
+    };
+    outcome
 
     machine acc_loop(
         text: @[u8],
@@ -287,8 +301,9 @@ machine parse_u32_decimal(
         requires end <= text.length
         requires accumulator <= 4294967295u64
         ensures result.pos <= text.length
-        terminates by end - index {
-        match index >= end {
+        terminates by end - index
+    {
+        let outcome: U32Result = match index >= end {
             true -> U32Result { status: ERR_OK, pos: end, value: accumulator as u32 },
             false -> {
                 let byte: u8 = text[index];
@@ -309,7 +324,8 @@ machine parse_u32_decimal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -319,9 +335,10 @@ machine validate_digest_atom(
     position: u64
 ) -> U32Result
     requires position <= text.length
-    ensures result.pos <= text.length {
+    ensures result.pos <= text.length
+{
     let raw: RawValueResult = scan_raw_value(text, position);
-    match raw.status != ERR_OK {
+    let outcome: U32Result = match raw.status != ERR_OK {
         true -> U32Result { status: ERR_MALFORMED, pos: raw.next_pos, value: 0u32 },
         false -> {
             // Exact length must be 3 ("32:") + 64 = 67 bytes.
@@ -336,7 +353,8 @@ machine validate_digest_atom(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_hex(
         text: @[u8],
@@ -349,8 +367,9 @@ machine validate_digest_atom(
         requires end <= text.length
         requires next_pos <= text.length
         ensures result.pos <= text.length
-        terminates by end - index {
-        match index >= end {
+        terminates by end - index
+    {
+        let outcome: U32Result = match index >= end {
             true -> {
                 let z_flag: u32 = match all_zero {
                     true -> 1u32,
@@ -365,7 +384,8 @@ machine validate_digest_atom(
                     true -> check_hex(text, index + 1u64, end, next_pos, all_zero && byte == 48u8)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -378,9 +398,10 @@ machine expect_tagged_atom(
     requires position <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length {
+    ensures result.next_pos <= text.length
+{
     let tok_end: u64 = peek_token_end(text, position);
-    match token_eq(text, position, tok_end, tag) {
+    let outcome: RawValueResult = match token_eq(text, position, tok_end, tag) {
         false -> RawValueResult {
                 status: ERR_MALFORMED,
                 start: position,
@@ -388,7 +409,8 @@ machine expect_tagged_atom(
                 next_pos: position
             },
         true -> scan_raw_value(text, tok_end)
-    }
+    };
+    outcome
 }
 
 // Parse `<owner>,path(<...>)` for `nominal(...)` (1:1 with `grammar::owner` + `grammar::nominal`).
@@ -400,14 +422,15 @@ machine parse_nominal_body(
     projection: @mutable Projection
 ) -> ParseResult
     requires cursor_position <= text.length
-    ensures result.position <= text.length {
+    ensures result.position <= text.length
+{
     let tok_end: u64 = peek_token_end(text, cursor_position);
     let owner_start: u64 = cursor_position;
     let is_pkg: bool8 = token_eq(text, cursor_position, tok_end, "package-owner");
     let is_tc_src: bool8 = token_eq(text, cursor_position, tok_end, "toolchain-source-owner");
     let is_tc: bool8 = token_eq(text, cursor_position, tok_end, "toolchain-owner");
     let is_unres: bool8 = token_eq(text, cursor_position, tok_end, "unresolved-owner");
-    match {
+    let outcome: ParseResult = match {
         is_unres -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
         is_pkg -> {
             let dig: U32Result = validate_digest_atom(text, tok_end);
@@ -440,15 +463,17 @@ machine parse_nominal_body(
                 false -> parse_comma_path(text, tok_end)
             },
         _ -> ParseResult { status: ERR_MALFORMED, position: cursor_position }
-    }
+    };
+    outcome
 
     machine parse_comma_path(
         text: @[u8],
         pointer: u64
     ) -> ParseResult
         requires pointer <= text.length
-        ensures result.position <= text.length {
-        match pointer >= text.length || text[pointer] != 44u8 {
+        ensures result.position <= text.length
+    {
+        let outcome: ParseResult = match pointer >= text.length || text[pointer] != 44u8 {
             true -> ParseResult { status: ERR_MALFORMED, position: pointer },
             false -> {
                 let path_raw: RawValueResult = expect_tagged_atom(text, pointer + 1u64, "path");
@@ -457,7 +482,8 @@ machine parse_nominal_body(
                     false -> ParseResult { status: ERR_OK, position: path_raw.next_pos }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -472,12 +498,13 @@ machine parse_declared_region(
     projection: @mutable Projection
 ) -> ParseResult
     requires cursor_position <= text.length
-    ensures result.position <= text.length {
+    ensures result.position <= text.length
+{
     let tok_end: u64 = peek_token_end(text, cursor_position);
     let is_region: bool8 = token_eq(text, cursor_position, tok_end, "region");
     let is_elided: bool8 = token_eq(text, cursor_position, tok_end, "elided-region");
     let is_unresolved: bool8 = token_eq(text, cursor_position, tok_end, "unresolved-region");
-    match {
+    let outcome: ParseResult = match {
         is_elided || is_unresolved -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: cursor_position },
         !is_region -> ParseResult { status: ERR_MALFORMED, position: cursor_position },
         tok_end >= text.length || text[tok_end] != 40u8 -> ParseResult { status: ERR_MALFORMED, position: tok_end },
@@ -520,7 +547,8 @@ machine parse_declared_region(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parses an array-length leaf (`literal(...)`, `const-parameter(...)`, `const-call(...)`, `const-expression(...)`).
@@ -529,9 +557,10 @@ machine parse_array_length_leaf(
     cursor_position: u64
 ) -> ParseResult
     requires cursor_position <= text.length
-    ensures result.position <= text.length {
+    ensures result.position <= text.length
+{
     let tok_end: u64 = peek_token_end(text, cursor_position);
-    match token_eq(text, cursor_position, tok_end, "invalid-array-expression") {
+    let outcome: ParseResult = match token_eq(text, cursor_position, tok_end, "invalid-array-expression") {
         true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
         false ->
             match token_eq(text, cursor_position, tok_end, "literal") || token_eq(text, cursor_position, tok_end, "const-parameter") || token_eq(
@@ -549,7 +578,8 @@ machine parse_array_length_leaf(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Reserve the low byte of the termination rank for the syntax depth.
@@ -562,7 +592,8 @@ machine grammar_parser_rank(
 ) -> u64
     requires text_len <= MAX_RANK_LENGTH
     requires position <= text_len
-    requires sp <= MAX_DEPTH {
+    requires sp <= MAX_DEPTH
+{
     256u64 * (text_len - position) + sp
 }
 
@@ -582,7 +613,8 @@ machine parser_step_done(
 ) -> ParserStep
     ensures result.done == true
     ensures result.pos == position
-    ensures result.next_sp == 0u64 {
+    ensures result.next_sp == 0u64
+{
     ParserStep {
         done: true,
         status: status,
@@ -599,7 +631,8 @@ machine parser_step_next(
 ) -> ParserStep
     ensures result.done == false
     ensures result.pos == position
-    ensures result.next_sp == next_sp {
+    ensures result.next_sp == next_sp
+{
     ParserStep {
         done: false,
         status: ERR_OK,
@@ -622,11 +655,12 @@ machine step_type_form(
     requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
-    ensures result.next_sp <= frames.length {
+    ensures result.next_sp <= frames.length
+{
     let type_start: u64 = cursor_position;
     let tok_end: u64 = peek_token_end(text, cursor_position);
     let is_constrained: bool8 = token_eq(text, cursor_position, tok_end, "constrained");
-    match sp >= frames.length {
+    let outcome: ParserStep = match sp >= frames.length {
         true -> parser_step_done(ERR_RESOURCE_LIMIT, cursor_position),
         false -> {
             // Record the depth of the first type beneath the constrained prefix.
@@ -733,7 +767,8 @@ machine step_type_form(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_constraint_form(
@@ -746,9 +781,10 @@ machine step_constraint_form(
     requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
-    ensures result.next_sp <= frames.length {
+    ensures result.next_sp <= frames.length
+{
     let tok_end: u64 = peek_token_end(text, position);
-    match tok_end >= text.length || text[tok_end] != 40u8 {
+    let outcome: ParserStep = match tok_end >= text.length || text[tok_end] != 40u8 {
         true -> parser_step_done(ERR_MALFORMED, tok_end),
         false -> {
             let body_pos: u64 = tok_end + 1u64;
@@ -812,7 +848,8 @@ machine step_constraint_form(
                 _ -> parser_step_done(ERR_MALFORMED, position)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_unwind_generic_tail(
@@ -830,8 +867,9 @@ machine step_unwind_generic_tail(
     requires frames.length == MAX_DEPTH
     requires sp > 0u64 && sp <= frames.length
     ensures result.pos <= text.length
-    ensures result.next_sp <= frames.length {
-    match {
+    ensures result.next_sp <= frames.length
+{
+    let outcome: ParserStep = match {
         text[cursor_position] == 44u8 -> {
             let arg_pos: u64 = cursor_position + 1u64;
             let arg_tok_end: u64 = peek_token_end(text, arg_pos);
@@ -881,7 +919,8 @@ machine step_unwind_generic_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_unwind_frame(
@@ -898,14 +937,15 @@ machine step_unwind_frame(
     requires frames.length == MAX_DEPTH
     requires sp <= frames.length
     ensures result.pos <= text.length
-    ensures result.next_sp <= frames.length {
+    ensures result.next_sp <= frames.length
+{
     match projection.carrier_depth < MAX_DEPTH && sp == projection.carrier_depth && projection.carrier_end == 0u64 {
         true -> {
             projection.carrier_end = cursor_position;
         },
         false -> {}
     };
-    match {
+    let outcome: ParserStep = match {
         sp == 0u64 ->
             match cursor_position == text.length {
                 true -> parser_step_done(ERR_OK, cursor_position),
@@ -984,7 +1024,8 @@ machine step_unwind_frame(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_type_parser(
@@ -999,13 +1040,14 @@ machine run_type_parser(
     projection.carrier_depth = MAX_DEPTH;
     projection.carrier_start = 0u64;
     projection.carrier_end = 0u64;
-    match text.length > MAX_RANK_LENGTH {
+    let outcome: ParseResult = match text.length > MAX_RANK_LENGTH {
         true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: 0u64 },
         false -> {
             mutable frames: [Frame; 128];
             step_loop(text, 0u64, 0u32, purpose, @mutable frames[..], 0u64, regions, edits, projection, grammar_parser_rank(text.length, 0u64, 0u64))
         }
-    }
+    };
+    outcome
 
     machine step_loop(
         text: @[u8],
@@ -1023,13 +1065,14 @@ machine run_type_parser(
         requires cursor_position <= text.length
         requires frames.length == MAX_DEPTH
         requires sp <= frames.length
-        terminates by cur_rank {
+        terminates by cur_rank
+    {
         let step: ParserStep = match {
             mode == 0u32 -> step_type_form(text, cursor_position, purpose, frames, sp, edits, projection),
             mode == 2u32 -> step_constraint_form(text, cursor_position, frames, sp),
             _ -> step_unwind_frame(text, cursor_position, purpose, frames, sp, regions, edits, projection)
         };
-        match step.done {
+        let outcome: ParseResult = match step.done {
             true -> ParseResult { status: step.status, position: step.pos },
             false -> {
                 let rk_r: u64 = grammar_parser_rank(text.length, step.pos, step.next_sp);
@@ -1038,7 +1081,8 @@ machine run_type_parser(
                     false -> ParseResult { status: ERR_MALFORMED, position: step.pos }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1048,7 +1092,8 @@ machine sort_regions(
     regions: @mutable [RegionRec],
     count: u64
 )
-    requires count <= regions.length {
+    requires count <= regions.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -1059,7 +1104,7 @@ machine sort_regions(
                     drain_heap(regions, count - 1u64)
                 }
             }
-    }
+    };
 
     machine is_sorted(
         regions: @[RegionRec],
@@ -1068,15 +1113,17 @@ machine sort_regions(
     ) -> bool8
         requires count <= regions.length
         requires index >= 1u64 && index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false ->
                 match regions[index - 1u64].owner_start > regions[index].owner_start {
                     true -> false,
                     false -> is_sorted(regions, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -1086,9 +1133,10 @@ machine sort_regions(
     )
         requires end <= regions.length
         requires root < end
-        terminates by end - root {
+        terminates by end - root
+    {
         let tail_count: u64 = end - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -1113,7 +1161,7 @@ machine sort_regions(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -1123,7 +1171,8 @@ machine sort_regions(
     )
         requires count <= regions.length
         requires remaining <= count
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -1131,7 +1180,7 @@ machine sort_regions(
                 sift_down(regions, index, count);
                 build_heap(regions, count, index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -1139,7 +1188,8 @@ machine sort_regions(
         end: u64
     )
         requires end < regions.length
-        terminates by end {
+        terminates by end
+    {
         match end == 0u64 {
             true -> {},
             false -> {
@@ -1149,7 +1199,7 @@ machine sort_regions(
                 sift_down(regions, 0u64, end);
                 drain_heap(regions, end - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1159,7 +1209,8 @@ machine sort_edits(
     edits: @mutable [EditRec],
     count: u64
 )
-    requires count <= edits.length {
+    requires count <= edits.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -1170,7 +1221,7 @@ machine sort_edits(
                     drain_heap(edits, count - 1u64)
                 }
             }
-    }
+    };
 
     machine is_sorted(
         edits: @[EditRec],
@@ -1179,15 +1230,17 @@ machine sort_edits(
     ) -> bool8
         requires count <= edits.length
         requires index >= 1u64 && index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false ->
                 match edits[index - 1u64].from > edits[index].from {
                     true -> false,
                     false -> is_sorted(edits, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -1197,9 +1250,10 @@ machine sort_edits(
     )
         requires end <= edits.length
         requires root < end
-        terminates by end - root {
+        terminates by end - root
+    {
         let tail_count: u64 = end - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -1224,7 +1278,7 @@ machine sort_edits(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -1234,7 +1288,8 @@ machine sort_edits(
     )
         requires count <= edits.length
         requires remaining <= count
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -1242,7 +1297,7 @@ machine sort_edits(
                 sift_down(edits, index, count);
                 build_heap(edits, count, index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -1250,7 +1305,8 @@ machine sort_edits(
         end: u64
     )
         requires end < edits.length
-        terminates by end {
+        terminates by end
+    {
         match end == 0u64 {
             true -> {},
             false -> {
@@ -1260,7 +1316,7 @@ machine sort_edits(
                 sift_down(edits, 0u64, end);
                 drain_heap(edits, end - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1271,7 +1327,8 @@ machine matches_with_edits(
     edits: @[EditRec],
     edit_count: u64
 ) -> bool8
-    requires edit_count <= edits.length {
+    requires edit_count <= edits.length
+{
     walk(source, target, edits, edit_count, 0u64, 0u64, 0u64)
 
     machine walk(
@@ -1287,8 +1344,9 @@ machine matches_with_edits(
         requires index <= edit_count
         requires src_pos <= source.length
         requires tgt_pos <= target.length
-        terminates by edit_count - index {
-        match {
+        terminates by edit_count - index
+    {
+        let outcome: bool8 = match {
             index >= edit_count -> slice_eq(source, src_pos, source.length, target, tgt_pos, target.length),
             _ -> {
                 let ed: EditRec = edits[index];
@@ -1324,7 +1382,8 @@ machine matches_with_edits(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_edit_literal(
@@ -1332,9 +1391,10 @@ machine matches_with_edits(
         after_prefix: u64,
         lit: @[u8]
     ) -> bool8
-        requires after_prefix <= target.length {
+        requires after_prefix <= target.length
+    {
         let lit_len: u64 = lit.length;
-        match target.length < lit_len || after_prefix > target.length - lit_len {
+        let outcome: bool8 = match target.length < lit_len || after_prefix > target.length - lit_len {
             true -> false,
             false -> {
                 let next_tgt: u64 = after_prefix +% lit_len;
@@ -1343,7 +1403,8 @@ machine matches_with_edits(
                     true -> slice_eq(target, after_prefix, next_tgt, lit, 0u64, lit_len)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1363,7 +1424,7 @@ public machine source_type_carrier(
     mutable regions: [RegionRec; 0] = [];
     mutable edits: [EditRec; 0] = [];
     let parsed: ParseResult = run_type_parser(description, CAPTURE_CARRIER, @mutable regions[..], @mutable edits[..], @mutable projection);
-    match parsed.status == ERR_OK {
+    transition parsed.status == ERR_OK {
         true -> SpanResult {
                 status: ERR_OK,
                 start: projection.carrier_start,
@@ -1406,7 +1467,7 @@ public machine schema_carrier_region_count(
     let parsed: ParseResult = run_type_parser(declared, ERASE_SCHEMA, regions, edits, @mutable projection);
     let rc: u64 = projection.regions;
     let ec: u64 = projection.edits;
-    transition {
+    let outcome: SchemaCountResult = match {
         parsed.status != ERR_OK || rc > regions.length || ec > edits.length || rc > 4294967295u64 -> SchemaCountResult { matched: false, count: 0u32 },
         _ -> {
             let sequential: bool8 = match has_first {
@@ -1416,7 +1477,7 @@ public machine schema_carrier_region_count(
                     check_sequential(regions, rc, first_region, 0u64)
                 }
             };
-            transition sequential {
+            match sequential {
                 false -> SchemaCountResult { matched: false, count: 0u32 },
                 true -> {
                     sort_edits(edits, ec);
@@ -1427,7 +1488,8 @@ public machine schema_carrier_region_count(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_sequential(
         regions: @[RegionRec],
@@ -1437,8 +1499,9 @@ public machine schema_carrier_region_count(
     ) -> bool8
         requires count <= regions.length
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
                 let first_u64: u64 = first as u64;
@@ -1453,7 +1516,8 @@ public machine schema_carrier_region_count(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1463,7 +1527,7 @@ public machine compiler_type_atom_span(
     identity: @[u8]
 ) -> SpanResult {
     let tok_end: u64 = peek_token_end(identity, 0u64);
-    match !token_eq(identity, 0u64, tok_end, "named") || tok_end >= identity.length {
+    let outcome: SpanResult = match !token_eq(identity, 0u64, tok_end, "named") || tok_end >= identity.length {
         true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
         false ->
             match identity[tok_end] != 40u8 {
@@ -1496,5 +1560,6 @@ public machine compiler_type_atom_span(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

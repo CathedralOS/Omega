@@ -10,5 +10,5 @@ machine missing_crashes(x: u64) -> u64 {
 
 public machine main() -> u8 {
     let v: u64 = missing_crashes(1u64);
-    match v == 1u64 { true -> 42u8, _ -> 1u8 }
+    transition v == 1u64 { true -> 42u8, _ -> 1u8 }
 }

@@ -133,7 +133,7 @@ machine published_causes(
     spec: MachineOutcomeSpec,
     reached_causes: u8
 ) -> u8 {
-    match spec.crash_mode {
+    let outcome: u8 = match spec.crash_mode {
         2u8 -> |sig|::relax_crash_cause_mask(spec.authored_crash_mask, spec.relax_trap, spec.relax_abort, reached_causes),
         1u8 -> 0u8,
         _ ->
@@ -141,14 +141,15 @@ machine published_causes(
                 true -> 3u8,
                 false -> reached_causes
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_operational_flag(
     ceiling: u8,
     contributes: bool8
 ) -> bool8 {
-    match ceiling {
+    transition ceiling {
         1u8 -> false,
         2u8 -> true,
         _ -> contributes
@@ -159,7 +160,7 @@ machine published_reach(
     spec: MachineOutcomeSpec,
     row: ReachedRow
 ) -> u64 {
-    match spec.reach_mode {
+    transition spec.reach_mode {
         1u8 -> spec.authored_reach_mask,
         _ -> row.reach_mask
     }
@@ -169,7 +170,7 @@ machine published_entries_unjudged(
     spec: MachineOutcomeSpec,
     row: ReachedRow
 ) -> u64 {
-    match spec.entries_mode {
+    transition spec.entries_mode {
         1u8 -> spec.authored_entries_mask,
         _ -> row.entries_mask
     }
@@ -179,7 +180,7 @@ machine published_entries_unjudged(
 machine contract_causes(
     site: CallSiteSpec
 ) -> u8 {
-    match site.contract_crash_mode == CRASH_AUTHORED {
+    transition site.contract_crash_mode == CRASH_AUTHORED {
         true -> site.contract_crash_mask,
         false -> 0u8
     }
@@ -250,8 +251,9 @@ machine walk_calls(
 ) -> CallWalk
     requires specs.length <= reached.length
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition index == calls.length || !effects.completes_normally {
+    terminates by calls.length - index
+{
+    let outcome: CallWalk = match index == calls.length || !effects.completes_normally {
         true -> CallWalk { effects: effects, error_code: SETTLE_OK },
         false -> {
             let site: CallSiteSpec = calls[index];
@@ -259,7 +261,7 @@ machine walk_calls(
             let contract_only: bool8 = site.kind == CALL_BOUNDARY || site.kind == CALL_SELECTED;
             let open_contract: bool8 = site.contract_crash_mode == CRASH_INFERRED || site.contract_reach_mode == AXIS_INFERRED || site.contract_entries_mode == AXIS_INFERRED;
             let invalid_mode: bool8 = site.contract_crash_mode > CRASH_AUTHORED || site.contract_reach_mode > AXIS_AUTHORED || site.contract_entries_mode > AXIS_AUTHORED;
-            transition {
+            match {
                 site.kind > CALL_SELECTED || (site.kind != CALL_DIRECT_MACHINE && invalid_mode) ->
                     CallWalk { effects: effects, error_code: SETTLE_ERR_INCOMPLETE },
                 contract_only && open_contract -> CallWalk { effects: effects, error_code: SETTLE_ERR_OPEN_CONTRACT },
@@ -288,7 +290,8 @@ machine walk_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Walk one machine against the current table. Commit the row only after
@@ -299,7 +302,8 @@ machine visit_machine(
     calls: @[CallSiteSpec],
     reached: @mutable [ReachedRow]
 ) -> VisitResult
-    requires specs.length <= reached.length && member < specs.length {
+    requires specs.length <= reached.length && member < specs.length
+{
     let spec: MachineOutcomeSpec = specs[member];
     let start: u64 = spec.call_start as u64;
     let end: u64 = spec.call_end as u64;
@@ -324,7 +328,7 @@ machine visit_machine(
                 }
             )
     };
-    transition walked.error_code == SETTLE_OK {
+    let outcome: VisitResult = match walked.error_code == SETTLE_OK {
         false -> VisitResult { changed: false, error_code: walked.error_code },
         true -> {
             mutable found: ReachedRow = walked.effects;
@@ -333,7 +337,7 @@ machine visit_machine(
                 false -> !spec.is_local_body || (found.completes_normally && spec.body_falls_through)
             };
             found.completes_normally = !spec.result_is_empty && completes;
-            transition reached_equal(reached[member], found) {
+            match reached_equal(reached[member], found) {
                 true -> VisitResult { changed: false, error_code: SETTLE_OK },
                 false -> {
                     reached[member] = found;
@@ -341,7 +345,8 @@ machine visit_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An authored entries ceiling requires a closed contribution. Check the
@@ -354,7 +359,8 @@ machine check_entries(
 ) -> SettleSummary
     requires specs.length <= reached.length && index <= specs.length
     requires specs.length <= 4294967295u64
-    terminates by specs.length - index {
+    terminates by specs.length - index
+{
     transition {
         index == specs.length -> summary,
         specs[index].entries_mode == AXIS_AUTHORED && reached[index].entries_open ->
@@ -376,8 +382,9 @@ machine publish_rows(
     requires specs.length <= reached.length && specs.length <=
     outcomes.length
     requires index <= specs.length
-    terminates by specs.length - index {
-    transition index == specs.length {
+    terminates by specs.length - index
+{
+    match index == specs.length {
         true -> {},
         false -> {
             let spec: MachineOutcomeSpec = specs[index];
@@ -392,7 +399,7 @@ machine publish_rows(
             };
             publish_rows(index + 1u64, specs, reached, outcomes)
         }
-    }
+    };
 }
 
 // Each row can gain five flags, eight cause bits and two 64-bit service
@@ -420,8 +427,9 @@ machine reset_rows(
     states: @mutable [u8]
 )
     requires remaining <= reached.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let member: u64 = remaining - 1u64;
@@ -434,7 +442,7 @@ machine reset_rows(
             };
             reset_rows(member, reached, states)
         }
-    }
+    };
 }
 
 // Queue each caller at most once. Refused machines retain their last row.
@@ -447,8 +455,9 @@ machine queue_callers(
     pending: u64
 ) -> u64
     requires index <= callers.length
-    terminates by callers.length - index {
-    transition index == callers.length {
+    terminates by callers.length - index
+{
+    let outcome: u64 = match index == callers.length {
         true -> pending,
         false -> {
             let caller: u64 = callers[index].caller as u64;
@@ -465,7 +474,8 @@ machine queue_callers(
             };
             queue_callers(callers, index + 1u64, component, component_of, states, updated)
         }
-    }
+    };
+    outcome
 }
 
 machine record_visit(
@@ -477,7 +487,7 @@ machine record_visit(
         true -> summary.visit_count + 1u64,
         false -> summary.visit_count
     };
-    match error_code != SETTLE_OK && (summary.error_code == SETTLE_OK || member < summary.refused_node) {
+    transition error_code != SETTLE_OK && (summary.error_code == SETTLE_OK || member < summary.refused_node) {
         true -> SettleSummary {
                 error_code: error_code,
                 refused_node: member,
@@ -507,8 +517,9 @@ machine sweep_members(
     requires index <= members.length
     requires specs.length <= reached.length && specs.length <= component_of.length
     requires specs.length < reverse_offsets.length
-    terminates by members.length - index {
-    transition index == members.length || progress.pending == 0u64 {
+    terminates by members.length - index
+{
+    let outcome: SweepProgress = match index == members.length || progress.pending == 0u64 {
         true -> progress,
         false -> {
             let member: u64 = members[index] as u64;
@@ -559,7 +570,8 @@ machine sweep_members(
             };
             sweep_members(members, index + 1u64, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, updated)
         }
-    }
+    };
+    outcome
 }
 
 machine settle_component(
@@ -577,15 +589,17 @@ machine settle_component(
 ) -> SettleSummary
     requires specs.length <= reached.length && specs.length <= component_of.length
     requires specs.length < reverse_offsets.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: SettleSummary = match {
         progress.pending == 0u64 -> progress.summary,
         budget == 0u64 -> incomplete_settlement(progress.summary.visit_count),
         _ -> {
             let updated: SweepProgress = sweep_members(members, 0u64, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, progress);
             settle_component(budget - 1u64, members, cyclic, specs, calls, component_of, reverse_offsets, callers, reached, states, updated)
         }
-    }
+    };
+    outcome
 }
 
 // Discovery scatters each component in machine order. A disjoint,
@@ -597,18 +611,20 @@ machine valid_members(
     index: u64
 ) -> bool8
     requires index <= members.length
-    terminates by members.length - index {
-    transition {
+    terminates by members.length - index
+{
+    let outcome: bool8 = match {
         index == members.length -> true,
         index > 0u64 && members[index - 1u64] >= members[index] -> false,
         _ -> {
             let member: u64 = members[index] as u64;
-            transition member < component_of.length && (component_of[member] as u64) == component {
+            match member < component_of.length && (component_of[member] as u64) == component {
                 false -> false,
                 true -> valid_members(members, component_of, component, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settle_components(
@@ -626,8 +642,9 @@ machine settle_components(
 ) -> SettleSummary
     requires specs.length <= reached.length && specs.length == component_of.length
     requires specs.length < reverse_offsets.length && remaining <= components.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: SettleSummary = match {
         summary.error_code == SETTLE_ERR_INCOMPLETE -> summary,
         remaining == 0u64 && members.length > 0u64 -> incomplete_settlement(summary.visit_count),
         remaining == 0u64 -> summary,
@@ -635,7 +652,7 @@ machine settle_components(
             let component: u64 = remaining - 1u64;
             let part: |graph|::ComponentMeta = components[component];
             let start: u64 = part.member_start as u64;
-            transition {
+            match {
                 part.member_len == 0u32 || start + (part.member_len as u64) != members.length -> incomplete_settlement(summary.visit_count),
                 start >= members.length -> incomplete_settlement(summary.visit_count),
                 part.cyclic && states.length < specs.length -> incomplete_settlement(summary.visit_count),
@@ -671,7 +688,8 @@ machine settle_components(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Pass the live slices from graph::discover_components. Only a cyclic
@@ -692,7 +710,8 @@ public machine settle_outcomes(
     requires specs.length == members.length && specs.length == component_of.length
     requires specs.length < reverse_offsets.length && specs.length <= reached.length
     requires specs.length <=
-    outcomes.length {
+    outcomes.length
+{
     reset_rows(specs.length, reached, states);
     let settled: SettleSummary = settle_components(
         components.length,
@@ -707,7 +726,7 @@ public machine settle_outcomes(
         states,
         SettleSummary { error_code: SETTLE_OK, refused_node: 0u32, visit_count: 0u64 }
     );
-    transition settled.error_code == SETTLE_OK {
+    let outcome: SettleSummary = match settled.error_code == SETTLE_OK {
         false -> settled,
         true -> {
             let checked: SettleSummary = check_entries(0u64, specs, reached, settled);
@@ -717,5 +736,6 @@ public machine settle_outcomes(
             };
             checked
         }
-    }
+    };
+    outcome
 }

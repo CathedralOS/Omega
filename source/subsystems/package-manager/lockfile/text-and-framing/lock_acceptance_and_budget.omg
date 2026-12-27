@@ -49,7 +49,7 @@ public machine budget_owned(
     bytes: u64
 ) -> u64 {
     let remaining: u64 = right.remaining_owned_bytes;
-    transition (bytes <= remaining) {
+    let outcome: u64 = match (bytes <= remaining) {
         true -> {
             right.remaining_owned_bytes = remaining - bytes;
             TEXT_OK
@@ -57,7 +57,8 @@ public machine budget_owned(
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_entries(
@@ -65,14 +66,15 @@ public machine budget_entries(
     count: u64,
     elem_size: u64
 ) -> u64 {
-    transition (count <= 100000u64 && elem_size <= 4096u64) {
+    let outcome: u64 = match (count <= 100000u64 && elem_size <= 4096u64) {
         true -> {
             budget_owned(right, count * elem_size)
         },
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_source(
@@ -85,9 +87,9 @@ public machine budget_charge_source(
     let remaining: u64 = right.remaining_owned_bytes;
     let rp: u64 = right.remaining_packages;
     let rd: u64 = right.remaining_dependency_requests;
-    transition (owned_bytes <= remaining) {
+    let outcome: u64 = match (owned_bytes <= remaining) {
         true -> {
-            transition (packages <= rp && authored_reqs <= rd && dep_reqs <= rd - authored_reqs) {
+            match (packages <= rp && authored_reqs <= rd && dep_reqs <= rd - authored_reqs) {
                 true -> {
                     right.remaining_owned_bytes = remaining - owned_bytes;
                     right.remaining_packages = rp - packages;
@@ -102,7 +104,8 @@ public machine budget_charge_source(
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_baseline(
@@ -112,9 +115,9 @@ public machine budget_charge_baseline(
 ) -> u64 {
     let remaining: u64 = right.remaining_owned_bytes;
     let re: u64 = right.remaining_policy_elements;
-    transition (owned_bytes <= remaining) {
+    let outcome: u64 = match (owned_bytes <= remaining) {
         true -> {
-            transition (row_count <= re) {
+            match (row_count <= re) {
                 true -> {
                     right.remaining_owned_bytes = remaining - owned_bytes;
                     right.remaining_policy_elements = re - row_count;
@@ -128,7 +131,8 @@ public machine budget_charge_baseline(
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_decisions(
@@ -138,9 +142,9 @@ public machine budget_charge_decisions(
 ) -> u64 {
     let remaining: u64 = right.remaining_owned_bytes;
     let rd: u64 = right.remaining_decisions;
-    transition (owned_bytes <= remaining) {
+    let outcome: u64 = match (owned_bytes <= remaining) {
         true -> {
-            transition (decision_count <= rd) {
+            match (decision_count <= rd) {
                 true -> {
                     right.remaining_owned_bytes = remaining - owned_bytes;
                     right.remaining_decisions = rd - decision_count;
@@ -154,19 +158,20 @@ public machine budget_charge_decisions(
         false -> {
             ERR_ALLOC_LIMIT
         }
-    }
+    };
+    outcome
 }
 
 machine row_strictly_after(
     prev: AcceptanceStreamRow,
     current: AcceptanceStreamRow
 ) -> bool8 {
-    transition (prev.kind < current.kind) {
+    let outcome: bool8 = match (prev.kind < current.kind) {
         true -> {
             true
         },
         false -> {
-            transition (prev.kind == current.kind) {
+            match (prev.kind == current.kind) {
                 true -> {
                     prev.key_id < current.key_id
                 },
@@ -175,7 +180,8 @@ machine row_strictly_after(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_acceptance_rows_slice_loop(
@@ -184,17 +190,18 @@ machine check_acceptance_rows_slice_loop(
     count: u64
 ) -> u64
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count) {
         true -> {
             let current: AcceptanceStreamRow = rows[index];
-            transition (current.kind > MAX_VALID_ROW_KIND || current.meaning_len == 0u64 || !current.meaning_ends_with_lf) {
+            match (current.kind > MAX_VALID_ROW_KIND || current.meaning_len == 0u64 || !current.meaning_ends_with_lf) {
                 true -> ERR_INVALID_FRAMING,
                 false -> {
-                    transition (index > 0u64) {
+                    match (index > 0u64) {
                         true -> {
                             let prev: AcceptanceStreamRow = rows[index - 1u64];
-                            transition (row_strictly_after(prev, current)) {
+                            match (row_strictly_after(prev, current)) {
                                 true -> check_acceptance_rows_slice_loop(rows, index + 1u64, count),
                                 false -> ERR_INVALID_FRAMING
                             }
@@ -205,7 +212,8 @@ machine check_acceptance_rows_slice_loop(
             }
         },
         false -> TEXT_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_acceptance_rows_stream_in_slice(
@@ -216,30 +224,30 @@ public machine validate_acceptance_rows_stream_in_slice(
     maximum_rows: u64,
     maximum_owned: u64
 ) -> AcceptanceReadOutcome {
-    transition (schema_version != CURRENT_ACCEPTANCE_SCHEMA) {
+    let outcome: AcceptanceReadOutcome = match (schema_version != CURRENT_ACCEPTANCE_SCHEMA) {
         true -> AcceptanceReadOutcome {
                 status: ERR_UNSUPPORTED_VERSION,
                 row_count: 0u64,
                 owned_bytes: 0u64
             },
         false -> {
-            transition (row_count <= maximum_rows && row_count <= rows.length) {
+            match (row_count <= maximum_rows && row_count <= rows.length) {
                 false -> AcceptanceReadOutcome {
                         status: ERR_COUNT_LIMIT_EXCEEDED,
                         row_count: 0u64,
                         owned_bytes: 0u64
                     },
                 true -> {
-                    transition (row_count > 288230376151711743u64) {
+                    match (row_count > 288230376151711743u64) {
                         true -> AcceptanceReadOutcome { status: ERR_ALLOC_LIMIT, row_count: 0u64, owned_bytes: 0u64 },
                         false -> {
                             let row_bytes: u64 = row_count * ACCEPTANCE_ROW_OWNED_BYTES;
-                            transition (row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes && text_len <= 18446744073709551615u64 - row_bytes) {
+                            match (row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes && text_len <= 18446744073709551615u64 - row_bytes) {
                                 false -> AcceptanceReadOutcome { status: ERR_ALLOC_LIMIT, row_count: 0u64, owned_bytes: 0u64 },
                                 true -> {
                                     let owned: u64 = row_bytes + text_len;
                                     let max_possible: u64 = text_len / MIN_ACCEPTANCE_ROW_TEXT_BYTES;
-                                    transition (row_count > max_possible) {
+                                    match (row_count > max_possible) {
                                         true -> AcceptanceReadOutcome {
                                                 status: ERR_INVALID_FRAMING,
                                                 row_count: 0u64,
@@ -247,7 +255,7 @@ public machine validate_acceptance_rows_stream_in_slice(
                                             },
                                         false -> {
                                             let r_rows: u64 = check_acceptance_rows_slice_loop(rows, 0u64, row_count);
-                                            transition (r_rows != TEXT_OK) {
+                                            match (r_rows != TEXT_OK) {
                                                 true -> AcceptanceReadOutcome { status: r_rows, row_count: 0u64, owned_bytes: 0u64 },
                                                 false -> AcceptanceReadOutcome { status: TEXT_OK, row_count: row_count, owned_bytes: owned }
                                             }
@@ -260,7 +268,8 @@ public machine validate_acceptance_rows_stream_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Advances monotone package index with cached identity (mirrors backported writer.rs).
@@ -281,10 +290,11 @@ machine advance_pkg_cursor_slice(
 ) -> CursorAdvance
     requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
     ensures result.pkg_idx <= pkg_count && result.total_hashes <= result.pkg_idx + 1u64
-    terminates by pkg_count - pkg_idx {
-    transition (pkg_idx < pkg_count) {
+    terminates by pkg_count - pkg_idx
+{
+    let outcome: CursorAdvance = match (pkg_idx < pkg_count) {
         true -> {
-            transition (cached_id == expected) {
+            match (cached_id == expected) {
                 true -> CursorAdvance {
                         found: true,
                         pkg_idx: pkg_idx,
@@ -293,7 +303,7 @@ machine advance_pkg_cursor_slice(
                     },
                 false -> {
                     let next_idx: u64 = pkg_idx + 1u64;
-                    transition (next_idx < pkg_count) {
+                    match (next_idx < pkg_count) {
                         true -> {
                             let next_id: u64 = pkg_ids[next_idx];
                             advance_pkg_cursor_slice(pkg_ids, pkg_count, next_idx, next_id, expected, total_hashes + 1u64)
@@ -314,7 +324,8 @@ machine advance_pkg_cursor_slice(
                 cached_id: cached_id,
                 total_hashes: total_hashes
             }
-    }
+    };
+    outcome
 }
 
 machine match_occurrences_slice_loop(
@@ -329,12 +340,13 @@ machine match_occurrences_slice_loop(
 ) -> OccurrenceMatchOutcome
     requires pkg_count <= pkg_ids.length && pkg_count <= 9223372036854775807u64 && pkg_idx <= pkg_count && total_hashes <= pkg_idx + 1u64
     requires occ_count <= occ_pkg_ids.length && occ_idx <= occ_count
-    terminates by occ_count - occ_idx {
-    transition (occ_idx < occ_count) {
+    terminates by occ_count - occ_idx
+{
+    let outcome: OccurrenceMatchOutcome = match (occ_idx < occ_count) {
         true -> {
             let expected: u64 = occ_pkg_ids[occ_idx];
             let adv: CursorAdvance = advance_pkg_cursor_slice(pkg_ids, pkg_count, pkg_idx, cached_id, expected, total_hashes);
-            transition (adv.found) {
+            match (adv.found) {
                 true -> match_occurrences_slice_loop(pkg_ids, pkg_count, occ_pkg_ids, occ_idx + 1u64, occ_count, adv.pkg_idx, adv.cached_id, adv.total_hashes),
                 false -> OccurrenceMatchOutcome {
                         status: ERR_OCCURRENCE_COVERAGE,
@@ -348,7 +360,8 @@ machine match_occurrences_slice_loop(
                 matched_count: occ_idx,
                 identity_hashes: total_hashes
             }
-    }
+    };
+    outcome
 }
 
 public machine match_occurrences_to_packages_in_slice(
@@ -357,17 +370,17 @@ public machine match_occurrences_to_packages_in_slice(
     occ_pkg_ids: @[u64],
     occ_count: u64
 ) -> OccurrenceMatchOutcome {
-    transition (pkg_count > pkg_ids.length || occ_count > occ_pkg_ids.length || pkg_count > 9223372036854775807u64) {
+    let outcome: OccurrenceMatchOutcome = match (pkg_count > pkg_ids.length || occ_count > occ_pkg_ids.length || pkg_count > 9223372036854775807u64) {
         true -> OccurrenceMatchOutcome {
                 status: ERR_OCCURRENCE_COVERAGE,
                 matched_count: 0u64,
                 identity_hashes: 0u64
             },
         false -> {
-            transition (occ_count == 0u64) {
+            match (occ_count == 0u64) {
                 true -> OccurrenceMatchOutcome { status: TEXT_OK, matched_count: 0u64, identity_hashes: 0u64 },
                 false -> {
-                    transition (pkg_count == 0u64) {
+                    match (pkg_count == 0u64) {
                         true -> OccurrenceMatchOutcome {
                                 status: ERR_OCCURRENCE_COVERAGE,
                                 matched_count: 0u64,
@@ -381,5 +394,6 @@ public machine match_occurrences_to_packages_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

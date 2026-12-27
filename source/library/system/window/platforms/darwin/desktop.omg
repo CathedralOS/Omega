@@ -5,15 +5,16 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 machine general_board(
 ) -> u64
     blocks?
-    reaches none {
+    reaches none
+{
     let bytes: [u8; 31] = "com.apple.pasteboard.clipboard\0";
     let name: u64 = blocks? |darwin_desktop_io|::Native::string(0, address_of(@bytes[0]) as u64, 134217984);
-    transition name != 0 {
+    let outcome: u64 = match name != 0 {
         true -> {
             mutable board: u64;
             let status: i32 = blocks? |darwin_desktop_io|::Native::create(name, @mutable board);
             blocks? |darwin_desktop_io|::Native::release(name);
-            transition status == 0 && board != 0 {
+            match status == 0 && board != 0 {
                 true -> {
                     _ = blocks? |darwin_desktop_io|::Native::synchronize(board);
                     board
@@ -22,13 +23,15 @@ machine general_board(
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine text_flavor(
 ) -> u64
     blocks?
-    reaches none {
+    reaches none
+{
     let bytes: [u8; 23] = "public.utf8-plain-text\0";
     blocks? |darwin_desktop_io|::Native::string(0, address_of(@bytes[0]) as u64, 134217984)
 }
@@ -38,7 +41,8 @@ Reader satisfies |desktop|::ClipboardRead {
         output: @mutable [u8]
     ) -> |desktop|::TextRead
         blocks?
-        reaches |desktop|::ClipboardRead {
+        reaches |desktop|::ClipboardRead
+    {
         blocks? read_clipboard(output)
     }
 }
@@ -46,22 +50,25 @@ Reader satisfies |desktop|::ClipboardRead {
 Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
-        reaches |presentation|::WindowManagement {
+        reaches |presentation|::WindowManagement
+    {
         let display: u32 = |darwin_desktop_io|::Native::main_display();
-        transition display != 0 {
+        let outcome: |desktop|::Size = match display != 0 {
             true -> |desktop|::Size {
                     width: |darwin_desktop_io|::Native::width(display),
                     height: |darwin_desktop_io|::Native::height(display)
                 },
             false -> |desktop|::Size { width: 0, height: 0 }
-        }
+        };
+        outcome
     }
 
     machine read_text(
         output: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |desktop|::ClipboardRead {
+        reaches |desktop|::ClipboardRead
+    {
         let result: |desktop|::TextRead = blocks? read_clipboard(output);
         |desktop|::byte_count(result)
     }
@@ -71,11 +78,12 @@ Provider satisfies |desktop|::Desktop {
         text: @[u8]
     ) -> bool8
         blocks?
-        reaches |desktop|::ClipboardWrite {
-        transition text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
+        reaches |desktop|::ClipboardWrite
+    {
+        let outcome: bool8 = match text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
             true -> {
                 let data: u64 = blocks? |darwin_desktop_io|::Native::data (0, address_of(@text[0]) as u64, text.length);
-                transition data != 0 {
+                match data != 0 {
                     true -> {
                         let written: bool8 = blocks? publish(data);
                         blocks? |darwin_desktop_io|::Native::release(data);
@@ -85,7 +93,8 @@ Provider satisfies |desktop|::Desktop {
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -93,11 +102,12 @@ machine read_clipboard(
     output: @mutable [u8]
 ) -> |desktop|::TextRead
     blocks?
-    reaches |desktop|::ClipboardRead {
-    transition output.length > 0 {
+    reaches |desktop|::ClipboardRead
+{
+    let outcome: |desktop|::TextRead = match output.length > 0 {
         true -> {
             let board: u64 = blocks? general_board();
-            transition board != 0 {
+            match board != 0 {
                 true -> {
                     let count: |desktop|::TextRead = blocks? first_text(board, output);
                     blocks? |darwin_desktop_io|::Native::release(board);
@@ -107,7 +117,8 @@ machine read_clipboard(
             }
         },
         false -> |desktop|::TextRead::Failed
-    }
+    };
+    outcome
 }
 
 machine first_text(
@@ -115,11 +126,12 @@ machine first_text(
     output: @mutable [u8]
 ) -> |desktop|::TextRead
     blocks?
-    reaches |desktop|::ClipboardRead {
+    reaches |desktop|::ClipboardRead
+{
     mutable item: u64;
     let status: i32 = blocks? |darwin_desktop_io|::Native::item(board, 1, @mutable item);
     let flavor: u64 = blocks? text_flavor();
-    transition flavor != 0 {
+    let outcome: |desktop|::TextRead = match flavor != 0 {
         true -> {
             mutable data: u64;
             let copied: i32 = match status == 0 {
@@ -127,7 +139,7 @@ machine first_text(
                 false -> -1
             };
             blocks? |darwin_desktop_io|::Native::release(flavor);
-            transition copied == 0 && data != 0 {
+            match copied == 0 && data != 0 {
                 true -> {
                     let count: |desktop|::TextRead = blocks? read_data(data, output);
                     blocks? |darwin_desktop_io|::Native::release(data);
@@ -137,7 +149,8 @@ machine first_text(
             }
         },
         false -> |desktop|::TextRead::Failed
-    }
+    };
+    outcome
 }
 
 machine read_data(
@@ -145,10 +158,11 @@ machine read_data(
     output: @mutable [u8]
 ) -> |desktop|::TextRead
     blocks?
-    reaches |desktop|::ClipboardRead {
+    reaches |desktop|::ClipboardRead
+{
     let size: i64 = blocks? |darwin_desktop_io|::Native::length(data);
     let source: u64 = blocks? |darwin_desktop_io|::Native::bytes(data);
-    transition {
+    let outcome: |desktop|::TextRead = match {
         size == 0 -> |desktop|::TextRead::Copied { length: 0 },
         size > 0 && (size as u64) > output.length -> |desktop|::TextRead::NeedsSpace { required: size as u64 },
         size > 0 && (size as u64) <= output.length && output.length > 0 && source != 0 -> {
@@ -160,16 +174,18 @@ machine read_data(
             }
         },
         _ -> |desktop|::TextRead::Failed
-    }
+    };
+    outcome
 }
 
 machine publish(
     data: u64
 ) -> bool8
     blocks?
-    reaches |desktop|::ClipboardWrite {
+    reaches |desktop|::ClipboardWrite
+{
     let board: u64 = blocks? general_board();
-    transition board != 0 {
+    let outcome: bool8 = match board != 0 {
         true -> {
             let flavor: u64 = blocks? text_flavor();
             let status: i32 = match flavor != 0 {
@@ -188,5 +204,6 @@ machine publish(
             status == 0
         },
         false -> false
-    }
+    };
+    outcome
 }

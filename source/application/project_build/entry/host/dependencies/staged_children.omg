@@ -51,8 +51,9 @@ public data WorkspaceOutcome {
 
 public machine workspace_create(
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<Captured>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceOutcome = match |db|::allocate::<Captured>(0u64) {
         |db|::CreateOutcome::<Captured>::Failed -> WorkspaceOutcome::Failed,
         |db|::CreateOutcome::<Captured>::Ok { buffer as sources } ->
             match |db|::allocate::<u8>(0u64) {
@@ -71,7 +72,8 @@ public machine workspace_create(
                             workspace_create_tail(move sources, move names, move markers)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_tail(
@@ -79,8 +81,9 @@ machine workspace_create_tail(
     names: |db|::DynamicBuffer<u8>,
     markers: |db|::DynamicBuffer<|handles|::MintedMarker>
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<|staged|::PreparedEntry>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceOutcome = match |db|::allocate::<|staged|::PreparedEntry>(0u64) {
         |db|::CreateOutcome::<|staged|::PreparedEntry>::Failed -> {
             |db|::release::<|handles|::MintedMarker>(move markers);
             |db|::release::<u8>(move names);
@@ -99,7 +102,8 @@ machine workspace_create_tail(
                 |db|::CreateOutcome::<|staged|::IssuedDepRequest>::Ok { buffer as issued } ->
                     workspace_create_final(move sources, move names, move markers, move prepared, move issued)
             }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_final(
@@ -109,8 +113,9 @@ machine workspace_create_final(
     prepared: |db|::DynamicBuffer<|staged|::PreparedEntry>,
     issued: |db|::DynamicBuffer<|staged|::IssuedDepRequest>
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<|planner|::DependencyIdentity>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceOutcome = match |db|::allocate::<|planner|::DependencyIdentity>(0u64) {
         |db|::CreateOutcome::<|planner|::DependencyIdentity>::Failed -> {
             |db|::release::<|staged|::IssuedDepRequest>(move issued);
             |db|::release::<|staged|::PreparedEntry>(move prepared);
@@ -146,13 +151,15 @@ machine workspace_create_final(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine workspace_release(
     work: Workspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { sources, names, markers, prepared, issued, keys, bindings, .. } = move work;
     |db|::release::<|staged|::SuccessorBinding>(move bindings);
     |db|::release::<|planner|::DependencyIdentity>(move keys);
@@ -227,15 +234,17 @@ public machine restore_names(
     work: @mutable Workspace,
     bytes: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |db|::clear::<u8>(@mutable work.names);
-    transition |db|::extend_bytes_in_place(@mutable work.names, bytes) {
+    let outcome: bool8 = match |db|::extend_bytes_in_place(@mutable work.names, bytes) {
         false -> false,
         true -> {
             work.used = bytes.length;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine push_restored_sibling(
@@ -244,7 +253,8 @@ public machine push_restored_sibling(
     source: Captured,
     entry: |staged|::PreparedEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |db|::push_in_place::<|handles|::MintedMarker>(@mutable work.markers, marker) && |db|::push_in_place::<Captured>(@mutable work.sources, source)
         && |db|::push_in_place::<|staged|::PreparedEntry>(@mutable work.prepared, entry)
 }
@@ -284,7 +294,8 @@ public machine retain(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     retain_bundled(slot, marker, Member::Unavailable, child, dependencies, text, work)
 }
 
@@ -297,7 +308,8 @@ public machine retain_bundled(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     retain_name(slot, marker, Captured::Bundled { member: member }, child, dependencies, text, work)
 }
 
@@ -308,14 +320,15 @@ public machine installed(
     slot: u64
 ) -> Member {
     let sources: @[Captured] = |db|::as_slice::<Captured>(@work.sources);
-    transition {
+    let outcome: Member = match {
         !work.checked || slot >= work.pending || work.pending > sources.length -> Member::Unavailable,
         _ ->
             match sources[slot] {
                 Captured::Bundled { member } -> member,
                 Captured::Path { member,.. } -> member
             }
-    }
+    };
+    outcome
 }
 
 const NORMALIZED_PATH_SMALL: u64 = 512u64;
@@ -336,7 +349,8 @@ machine retain_path_in(
     normalized: @mutable [u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let selected: |paths|::Resolution = |paths|::resolve(host, host_bufs, marker.opaque_identity, marker.structural_type, base_dir, normalized);
     let valid: bool8 = match selected {
         |paths|::Resolution::Selected { slot as index, alias as name, length } ->
@@ -364,7 +378,8 @@ machine retain_path_small(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable normalized: [u8; NORMALIZED_PATH_SMALL];
     retain_path_in(host, host_bufs, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
 }
@@ -383,7 +398,8 @@ machine retain_path_medium(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable normalized: [u8; NORMALIZED_PATH_MEDIUM];
     retain_path_in(host, host_bufs, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, @mutable normalized[..], work)
 }
@@ -403,8 +419,9 @@ machine retain_path_large(
     work: @mutable Workspace,
     bound: u64
 ) -> Result
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u8>(bound) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Result = match |db|::allocate_zeroed::<u8>(bound) {
         |db|::CreateOutcome::<u8>::Failed -> {
             reset(work);
             Result::Capacity
@@ -429,7 +446,8 @@ machine retain_path_large(
             |db|::release::<u8>(move normalized);
             res
         }
-    }
+    };
+    outcome
 }
 
 // Only the caller that evaluated this captured member supplies its returned
@@ -449,7 +467,8 @@ public machine retain_path(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let bound: u64 = base_dir.length +| host.used +| 2u64;
     transition {
         bound <= NORMALIZED_PATH_SMALL -> retain_path_small(host, host_bufs, slot, marker, alias, base_dir, member, acquired, child, dependencies, text, work),
@@ -474,7 +493,8 @@ public machine retain_external(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(
         host,
@@ -510,7 +530,7 @@ public machine retain_external(
 machine ascii_upper(
     byte: u8
 ) -> u8 {
-    match byte >= 97 && byte <= 122 {
+    transition byte >= 97 && byte <= 122 {
         true -> byte - 32,
         false -> byte
     }
@@ -520,7 +540,7 @@ machine same_root_prefix(
     candidate_root: @[u8],
     member_root: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         candidate_root.length == member_root.length && |views|::view_bytes_equal(member_root, |views|::FieldSpan { offset: 0, length: member_root.length }, candidate_root) ->
             true,
         candidate_root.length == 3 && member_root.length == 7 && member_root[0] == 92 && member_root[1] == 92 && member_root[2] == 63 && member_root[3] == 92 && member_root[5] == 58 && member_root[6] == 92 && candidate_root[1] == 58 && (candidate_root[2] == 92 || candidate_root[2] == 47) ->
@@ -528,7 +548,8 @@ machine same_root_prefix(
         candidate_root.length == 3 && member_root.length == 3 && candidate_root[1] == 58 && member_root[1] == 58 && (candidate_root[2] == 92 || candidate_root[2] == 47) && (member_root[2] == 92 || member_root[2] == 47) ->
             ascii_upper(candidate_root[0]) == ascii_upper(member_root[0]),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Read the issued relative spelling after its root prefix backwards. Each
@@ -543,8 +564,9 @@ machine same_directory(
     windows: bool8
 ) -> bool8
     requires end <= spelling.length && limit <= member.length
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: bool8 = match {
         end == 0 -> limit == 0,
         |paths|::is_separator(spelling[end - 1], windows) -> same_directory(spelling, end - 1, member, limit, parents, windows),
         _ -> {
@@ -553,7 +575,7 @@ machine same_directory(
                 true -> first - 1,
                 false -> 0
             };
-            transition {
+            match {
                 first >= end -> false,
                 end - first == 1 && spelling[first] == 46 -> same_directory(spelling, next_end, member, limit, parents, windows),
                 end - first == 2 && spelling[first] == 46 && spelling[end - 1] == 46 -> same_directory(spelling, next_end, member, limit, parents +| 1, windows),
@@ -565,7 +587,7 @@ machine same_directory(
                         true -> offset - 1,
                         false -> 0
                     };
-                    transition {
+                    match {
                         offset > member.length || (offset > 0 && !|paths|::is_separator(member[offset - 1], windows)) -> false,
                         !|views|::view_bytes_equal(member, |views|::FieldSpan { offset: offset, length: end - first }, @spelling[first..end]) -> false,
                         _ -> same_directory(spelling, next_end, member, next_limit, 0, windows)
@@ -573,7 +595,8 @@ machine same_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine component(
         path: @[u8],
@@ -581,11 +604,13 @@ machine same_directory(
         windows: bool8
     ) -> u64
         requires position <= path.length
-        terminates by position {
-        transition {
+        terminates by position
+    {
+        let outcome: u64 = match {
             position == 0 || |paths|::is_separator(path[position - 1], windows) -> position,
             _ -> component(path, position - 1, windows)
-        }
+        };
+        outcome
     }
 }
 
@@ -603,10 +628,11 @@ machine retain_selected(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    transition !valid || slot >= host_deps.length {
+    let outcome: Result = match !valid || slot >= host_deps.length {
         true -> {
             reset(work);
             Result::InvalidRegistration
@@ -616,7 +642,7 @@ machine retain_selected(
             let first: u64 = alias.offset;
             let end: u64 = locator.offset +| locator.length;
             let start: u64 = work.names.length;
-            transition {
+            match {
                 first >= end || end > host.used || end > host_text.length -> {
                     reset(work);
                     Result::InvalidRegistration
@@ -629,7 +655,7 @@ machine retain_selected(
                     // The cursor will be reused before planning. Keep the
                     // acquired directory beside the original request bytes.
                     let dir_ok: bool8 = saved_ok && |db|::extend_bytes_in_place(@mutable work.names, member);
-                    transition dir_ok {
+                    match dir_ok {
                         false -> {
                             reset(work);
                             Result::Capacity
@@ -649,13 +675,14 @@ machine retain_selected(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine package_length(
     child: |receiver|::Invocation
 ) -> u64 {
-    match child {
+    let outcome: u64 = match child {
         |receiver|::Invocation::Completed { destination, receiver_type, root_id,.. } ->
             match destination {
                 |product|::Destination::Named { variant, length as size } ->
@@ -666,7 +693,8 @@ public machine package_length(
                 _ -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine retain_name(
@@ -678,7 +706,8 @@ machine retain_name(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let length: u64 = package_length(child);
     let start: u64 = work.names.length;
     let result: Result = match {
@@ -713,7 +742,7 @@ machine matches_source(
     host_text: @[u8],
     names: @[u8]
 ) -> bool8 {
-    match source {
+    let outcome: bool8 = match source {
         Captured::Bundled { .. } -> row.source in |requests|::Source::Bundled,
         Captured::Path { alias, locator, saved, directory,.. } -> {
             let first: u64 = alias.offset;
@@ -723,7 +752,8 @@ machine matches_source(
                 && |views|::view_bytes_equal(names, saved, @host_text[first..end]) && directory.offset == saved.offset +| saved.length && directory.length != 0
                 && directory.offset <= names.length && directory.length <= names.length - directory.offset
         }
-    }
+    };
+    outcome
 }
 
 machine issued_rows(
@@ -736,20 +766,21 @@ machine issued_rows(
     index: u64
 ) -> bool8
     requires index <= markers.length
-    terminates by markers.length - index {
+    terminates by markers.length - index
+{
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    transition {
+    let outcome: bool8 = match {
         index == markers.length -> true,
         index >= sources.length || index >= issued.length || index >= host_deps.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = markers[index];
             let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, host_issued, marker.opaque_identity, marker.structural_type);
-            transition found {
+            match found {
                 |registrations|::Lookup::Registered { slot, dependency, prepared } -> {
                     let row: |requests|::Dependency = host_deps[index];
-                    transition {
+                    match {
                         slot != index || prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != index -> false,
                         !matches_source(sources[index], row, host, host_text, names) -> false,
                         _ -> {
@@ -769,7 +800,8 @@ machine issued_rows(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the package name returned by the checked Build participates in
@@ -785,7 +817,7 @@ machine retain_identity(
         Captured::Bundled { member } -> member,
         Captured::Path { member,.. } -> member
     };
-    transition acquired {
+    let outcome: bool8 = match acquired {
         Member::Installed { package_key,.. } -> {
             $selected = |planner|::DependencyIdentity::Acquired { digest: package_key };
             true
@@ -800,7 +832,7 @@ machine retain_identity(
                 Captured::Path { directory,.. } -> {
                     let start: u64 = directory.offset;
                     let size: u64 = directory.length;
-                    transition {
+                    match {
                         size == 0 || start >= names.length || size > names.length - start -> false,
                         name.length == 0 || name.offset >= names.length || name.length > names.length - name.offset -> false,
                         // Workspace-relative members await their workspace lineage.
@@ -817,7 +849,8 @@ machine retain_identity(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // A bundled request selects a Package by its declared name. Only
@@ -832,14 +865,15 @@ machine bind_sources(
     index: u64
 ) -> bool8
     requires index <= prepared.length
-    terminates by prepared.length - index {
-    transition {
+    terminates by prepared.length - index
+{
+    let outcome: bool8 = match {
         index == prepared.length -> true,
         index >= rows.length || index >= sources.length || index >= keys.length -> false,
         _ -> {
             let locator: |views|::FieldSpan = rows[index].locator;
             let name: |views|::FieldSpan = prepared[index].package_name;
-            transition {
+            match {
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset -> false,
                 rows[index].source in |requests|::Source::Bundled && !|views|::view_bytes_equal(names, name, @issued[locator.offset..locator.offset + locator.length]) ->
                     false,
@@ -847,7 +881,8 @@ machine bind_sources(
                 _ -> bind_sources(rows, sources, prepared, issued, names, keys, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A successful join borrows the immutable issuer and child name buffers.
@@ -857,7 +892,8 @@ public machine check(
     host_bufs: @|requests|::HostBuffers,
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = work.pending;
     let used: u64 = work.used;
     let aliases: u64 = host.used;

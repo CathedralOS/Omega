@@ -62,7 +62,7 @@ public data LoopBlockSummary [copy] {
 public machine admit_executable_entry_boundary(
     check: ExecutableEntryCheck
 ) -> u8 {
-    match check.target_matches_owner {
+    let outcome: u8 = match check.target_matches_owner {
         false -> ENTRY_REJECT_TARGET_OWNER,
         _ -> {
             match check.member_identity_preserved {
@@ -93,7 +93,8 @@ public machine admit_executable_entry_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass validation of private entry RAM recipes (mirrors `native.rs::lower_with_private_entry_ram`).
@@ -104,16 +105,17 @@ machine validate_private_ram_loop(
     recipe_index: u64
 ) -> u8
     requires recipe_index <= recipes.length
-    terminates by recipes.length - recipe_index {
-    transition recipe_index < recipes.length {
+    terminates by recipes.length - recipe_index
+{
+    let outcome: u8 = match recipe_index < recipes.length {
         true -> {
             let row: PrivateEntryRamRecipeRow = recipes[recipe_index];
-            transition row.terminal_identity != expected_terminal_identity {
+            match row.terminal_identity != expected_terminal_identity {
                 true -> {
                     PRIVATE_RAM_TERMINAL_MISMATCH
                 },
                 false -> {
-                    transition row.layout_identity != expected_layout_identity {
+                    match row.layout_identity != expected_layout_identity {
                         true -> {
                             PRIVATE_RAM_LAYOUT_MISMATCH
                         },
@@ -127,7 +129,8 @@ machine validate_private_ram_loop(
         false -> {
             PRIVATE_RAM_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_private_entry_ram_recipes(
@@ -135,14 +138,15 @@ public machine validate_private_entry_ram_recipes(
     expected_terminal_identity: u64,
     expected_layout_identity: u64
 ) -> u8 {
-    transition recipes.length == 0u64 {
+    let outcome: u8 = match recipes.length == 0u64 {
         true -> {
             PRIVATE_RAM_OK
         },
         false -> {
             validate_private_ram_loop(recipes, expected_terminal_identity, expected_layout_identity, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Unique structural geometry lookup rejecting zero or duplicated type identifiers.
@@ -154,13 +158,14 @@ machine find_structural_geometry_unique(
     first_slot: u64
 ) -> u64
     requires row_index <= table.length
-    terminates by table.length - row_index {
-    transition row_index < table.length {
+    terminates by table.length - row_index
+{
+    let outcome: u64 = match row_index < table.length {
         true -> {
             let row: StructuralGeometryRow = table[row_index];
-            transition row.type_identifier == target_type_identifier {
+            match row.type_identifier == target_type_identifier {
                 true -> {
-                    transition hits == 0u64 {
+                    match hits == 0u64 {
                         true -> {
                             find_structural_geometry_unique(table, target_type_identifier, row_index + 1u64, 1u64, row_index)
                         },
@@ -175,7 +180,7 @@ machine find_structural_geometry_unique(
             }
         },
         false -> {
-            transition hits == 1u64 {
+            match hits == 1u64 {
                 true -> {
                     first_slot
                 },
@@ -184,21 +189,23 @@ machine find_structural_geometry_unique(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_geometry_overlay_slot(
     table: @[StructuralGeometryRow],
     target_type_identifier: u64
 ) -> u64 {
-    transition target_type_identifier == 0u64 {
+    let outcome: u64 = match target_type_identifier == 0u64 {
         true -> {
             PREHEADER_NONE
         },
         false -> {
             find_structural_geometry_unique(table, target_type_identifier, 0u64, 0u64, PREHEADER_NONE)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `loop_lengths.rs::invariant_input`: length read on a shared-borrow parameter
@@ -223,12 +230,13 @@ machine find_block_summary_unique(
     ensures result == PREHEADER_NONE || result <
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition block_index < blocks.length {
+    blocks.length - block_index
+{
+    let outcome: u64 = match block_index < blocks.length {
         true -> {
-            transition blocks[block_index].block_identifier == block_identifier {
+            match blocks[block_index].block_identifier == block_identifier {
                 true -> {
-                    transition hits == 0u64 {
+                    match hits == 0u64 {
                         true -> {
                             find_block_summary_unique(blocks, block_identifier, block_index + 1u64, 1u64, block_index)
                         },
@@ -243,7 +251,7 @@ machine find_block_summary_unique(
             }
         },
         false -> {
-            transition hits == 1u64 {
+            match hits == 1u64 {
                 true -> {
                     first_slot
                 },
@@ -252,7 +260,8 @@ machine find_block_summary_unique(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_summary_index(
@@ -263,7 +272,8 @@ machine find_block_summary_index(
     requires block_index <=
     blocks.length
     ensures result == PREHEADER_NONE || result <
-    blocks.length {
+    blocks.length
+{
     find_block_summary_unique(blocks, block_identifier, block_index, 0u64, 0u64)
 }
 
@@ -284,20 +294,21 @@ machine verify_latch_paths_loop(
     requires pending_count <= pending.length
     requires
     blocks.length <= visited.length
-    terminates by step_budget {
-    transition pending_count == 0u64 {
+    terminates by step_budget
+{
+    let outcome: bool8 = match pending_count == 0u64 {
         true -> {
             reached_header
         },
         false -> {
-            transition step_budget == 0u64 {
+            match step_budget == 0u64 {
                 true -> {
                     false
                 },
                 false -> {
                     let top_index: u64 = pending_count - 1u64;
                     let current_id: u64 = pending[top_index];
-                    transition current_id == header_block_id {
+                    match current_id == header_block_id {
                         true -> {
                             verify_latch_paths_loop(
                                 blocks,
@@ -313,12 +324,12 @@ machine verify_latch_paths_loop(
                         },
                         false -> {
                             let current_slot: u64 = find_block_summary_index(blocks, current_id, 0u64);
-                            transition current_slot == PREHEADER_NONE || current_slot >= blocks.length || current_slot >= visited.length {
+                            match current_slot == PREHEADER_NONE || current_slot >= blocks.length || current_slot >= visited.length {
                                 true -> {
                                     false
                                 },
                                 false -> {
-                                    transition visited[current_slot] {
+                                    match visited[current_slot] {
                                         true -> {
                                             verify_latch_paths_loop(
                                                 blocks,
@@ -334,13 +345,13 @@ machine verify_latch_paths_loop(
                                         },
                                         false -> {
                                             let summary: LoopBlockSummary = blocks[current_slot];
-                                            transition current_id == entry_block_id || current_id == incoming_block_id || !summary.is_read_only {
+                                            match current_id == entry_block_id || current_id == incoming_block_id || !summary.is_read_only {
                                                 true -> {
                                                     false
                                                 },
                                                 false -> {
                                                     visited[current_slot] = true;
-                                                    transition summary.predecessor_count == 1u8 && top_index < pending.length {
+                                                    match summary.predecessor_count == 1u8 && top_index < pending.length {
                                                         true -> {
                                                             pending[top_index] = summary.predecessor_first;
                                                             verify_latch_paths_loop(
@@ -357,7 +368,7 @@ machine verify_latch_paths_loop(
                                                         },
                                                         false -> {
                                                             let next_top: u64 = top_index + 1u64;
-                                                            transition summary.predecessor_count == 2u8 && next_top < pending.length {
+                                                            match summary.predecessor_count == 2u8 && next_top < pending.length {
                                                                 true -> {
                                                                     pending[top_index] = summary.predecessor_first;
                                                                     pending[next_top] = summary.predecessor_second;
@@ -390,7 +401,8 @@ machine verify_latch_paths_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_prefix_loop(
@@ -399,14 +411,15 @@ machine clear_bool_prefix_loop(
     index: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bool_prefix_loop(buffer, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine candidate_preheader_valid(
@@ -418,18 +431,18 @@ machine candidate_preheader_valid(
     pending_scratch: @mutable [u64],
     visited_scratch: @mutable [bool8]
 ) -> u64 {
-    transition pending_scratch.length == 0u64 || blocks.length > visited_scratch.length || blocks.length > 4611686018427387903u64 {
+    let outcome: u64 = match pending_scratch.length == 0u64 || blocks.length > visited_scratch.length || blocks.length > 4611686018427387903u64 {
         true -> {
             PREHEADER_NONE
         },
         false -> {
             let incoming_slot: u64 = find_block_summary_index(blocks, incoming_block_id, 0u64);
-            transition incoming_slot == PREHEADER_NONE || incoming_slot >= blocks.length || incoming_block_id == header_block_id || incoming_block_id == latch_block_id {
+            match incoming_slot == PREHEADER_NONE || incoming_slot >= blocks.length || incoming_block_id == header_block_id || incoming_block_id == latch_block_id {
                 true -> {
                     PREHEADER_NONE
                 },
                 false -> {
-                    transition !blocks[incoming_slot].ends_with_read_only_jump_to_header {
+                    match !blocks[incoming_slot].ends_with_read_only_jump_to_header {
                         true -> {
                             PREHEADER_NONE
                         },
@@ -437,7 +450,7 @@ machine candidate_preheader_valid(
                             clear_bool_prefix_loop(visited_scratch, blocks.length, 0u64);
                             pending_scratch[0u64] = latch_block_id;
                             let step_budget: u64 = blocks.length * 2u64 + 1u64;
-                            transition verify_latch_paths_loop(
+                            match verify_latch_paths_loop(
                                     blocks,
                                     entry_block_id,
                                     header_block_id,
@@ -460,7 +473,8 @@ machine candidate_preheader_valid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `loop_lengths.rs::preheader` over a 2-predecessor loop header using
@@ -472,19 +486,19 @@ public machine find_loop_preheader_slot(
     pending_scratch: @mutable [u64],
     visited_scratch: @mutable [bool8]
 ) -> u64 {
-    transition blocks.length < 2u64 || header_block_id == entry_block_id {
+    let outcome: u64 = match blocks.length < 2u64 || header_block_id == entry_block_id {
         true -> {
             PREHEADER_NONE
         },
         false -> {
             let header_slot: u64 = find_block_summary_index(blocks, header_block_id, 0u64);
-            transition header_slot == PREHEADER_NONE || header_slot >= blocks.length {
+            match header_slot == PREHEADER_NONE || header_slot >= blocks.length {
                 true -> {
                     PREHEADER_NONE
                 },
                 false -> {
                     let header: LoopBlockSummary = blocks[header_slot];
-                    transition header.predecessor_count != 2u8 {
+                    match header.predecessor_count != 2u8 {
                         true -> {
                             PREHEADER_NONE
                         },
@@ -498,7 +512,7 @@ public machine find_loop_preheader_slot(
                                 pending_scratch,
                                 visited_scratch
                             );
-                            transition first_candidate != PREHEADER_NONE {
+                            match first_candidate != PREHEADER_NONE {
                                 true -> {
                                     first_candidate
                                 },
@@ -519,7 +533,8 @@ public machine find_loop_preheader_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Native scalar-application closure binding verdicts (`selected_input/scalar_applications.rs::bind`).
@@ -598,7 +613,7 @@ public machine bind_native_scalar_applications(
     scalar_demand: @[u64],
     completed_application_ids: @[u64]
 ) -> u8 {
-    match header.product_formation_ok {
+    let outcome: u8 = match header.product_formation_ok {
         false -> SCALAR_CLOSURE_ERR_PRODUCT_FORMATION,
         true -> {
             match header.terminal_identity_matches && header.primary_targets_match && header.primary_layouts_match {
@@ -632,15 +647,17 @@ public machine bind_native_scalar_applications(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_execution_machines(
         rows: @[ExecutionMachineClosureRow],
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let row: ExecutionMachineClosureRow = rows[index];
@@ -649,7 +666,8 @@ public machine bind_native_scalar_applications(
                     false -> check_execution_machines(rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_closure_inputs(
@@ -657,8 +675,9 @@ public machine bind_native_scalar_applications(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             false -> SCALAR_CLOSURE_OK,
             true -> {
                 let row: ClosureTargetInputRow = rows[index];
@@ -694,7 +713,8 @@ public machine bind_native_scalar_applications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_id(
@@ -703,8 +723,9 @@ public machine bind_native_scalar_applications(
         index: u64
     ) -> bool8
         requires index <= haystack.length
-        terminates by haystack.length - index {
-        transition index < haystack.length {
+        terminates by haystack.length - index
+    {
+        let outcome: bool8 = match index < haystack.length {
             false -> false,
             true -> {
                 match haystack[index] == needle {
@@ -712,7 +733,8 @@ public machine bind_native_scalar_applications(
                     false -> contains_id(haystack, needle, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_ids_contained(
@@ -721,8 +743,9 @@ public machine bind_native_scalar_applications(
         index: u64
     ) -> bool8
         requires index <= needles.length
-        terminates by needles.length - index {
-        transition index < needles.length {
+        terminates by needles.length - index
+    {
+        let outcome: bool8 = match index < needles.length {
             false -> true,
             true -> {
                 match contains_id(haystack, needles[index], 0u64) {
@@ -730,7 +753,8 @@ public machine bind_native_scalar_applications(
                     true -> all_ids_contained(needles, haystack, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -767,7 +791,7 @@ public machine admit_native_scope_and_evidence(
             }
         }
     };
-    match scope_verdict != SCOPE_ADMIT_OK {
+    let outcome: u8 = match scope_verdict != SCOPE_ADMIT_OK {
         true -> scope_verdict,
         false -> {
             match check.has_evidence {
@@ -790,5 +814,6 @@ public machine admit_native_scope_and_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 }

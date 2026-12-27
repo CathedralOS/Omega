@@ -59,8 +59,9 @@ machine scan_plain_path_loop(
     segment_length: u64
 ) -> bool8
     requires byte_index <= spelled.length
-    terminates by spelled.length - byte_index {
-    transition byte_index < spelled.length {
+    terminates by spelled.length - byte_index
+{
+    let outcome: bool8 = match byte_index < spelled.length {
         false -> (segment_length > 0u64),
         true -> {
             let current_byte: u8 = spelled[byte_index];
@@ -75,14 +76,15 @@ machine scan_plain_path_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `is_plain_type_path`: non-empty `::`-separated identifier segments.
 public machine is_plain_type_path(
     spelled: @[u8]
 ) -> bool8 {
-    match spelled.length == 0u64 {
+    transition spelled.length == 0u64 {
         true -> false,
         false -> scan_plain_path_loop(spelled, 0u64, 0u64)
     }
@@ -93,8 +95,9 @@ machine unwrap_type_ref_loop(
     node_index: u64,
     remaining_steps: u64
 ) -> UnresolvedTypeResult
-    terminates by remaining_steps {
-    transition remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: UnresolvedTypeResult = match remaining_steps > 0u64 {
         false -> UnresolvedTypeResult { found: false, name_id: 0u64 },
         true ->
             match node_index < nodes.length {
@@ -113,7 +116,8 @@ machine unwrap_type_ref_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `unresolved_name`: iteratively unwraps references, arrays, slices, and
@@ -130,8 +134,9 @@ machine walk_enclosing_declaration_loop(
     symbol_index: u64,
     remaining_steps: u64
 ) -> EnclosingDeclarationResult
-    terminates by remaining_steps {
-    transition remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: EnclosingDeclarationResult = match remaining_steps > 0u64 {
         false -> EnclosingDeclarationResult { found: false, declaration_index: 0u64 },
         true ->
             match symbol_index < symbols.length {
@@ -146,7 +151,8 @@ machine walk_enclosing_declaration_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declaration_of`: walks parent links to the nearest State, Machine, or Data.
@@ -164,9 +170,10 @@ public machine should_record_undeclared_type_refusal(
     spelled: @[u8],
     lookup_not_found: bool8
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         span_start == span_end -> false,
         !is_plain_type_path(spelled) -> false,
         _ -> lookup_not_found
-    }
+    };
+    outcome
 }

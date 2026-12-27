@@ -45,26 +45,26 @@ public machine encode_completed_outputs_manifest(
 ) -> CompletedManifestResult {
     mutable outcome: CompletedManifestResult;
     outcome.status = COMPLETED_STATUS_EMPTY;
-    transition files.length == 0u64 {
+    let selected_outcome: CompletedManifestResult = match files.length == 0u64 {
         true -> outcome,
         _ -> {
             let hdr: [u8; 33] = completed_outputs_header();
             let w0: |cb|::WriteResult = |cb|::write_bytes(manifest_out, 0u64, @hdr[..]);
-            transition !w0.ok {
+            match !w0.ok {
                 true -> {
                     outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                     outcome
                 },
                 _ -> {
                     let w1: |cb|::WriteResult = |cb|::write_bytes(manifest_out, w0.next_pos, @observation_digest[..]);
-                    transition !w1.ok {
+                    match !w1.ok {
                         true -> {
                             outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                             outcome
                         },
                         _ -> {
                             let w2: |cb|::WriteResult = |cb|::write_bytes(manifest_out, w1.next_pos, @tree_digest[..]);
-                            transition !w2.ok {
+                            match !w2.ok {
                                 true -> {
                                     outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                                     outcome
@@ -72,7 +72,7 @@ public machine encode_completed_outputs_manifest(
                                 _ -> {
                                     let count_le: [u8; 8] = |cb|::u64_to_le_bytes(files.length);
                                     let w3: |cb|::WriteResult = |cb|::write_bytes(manifest_out, w2.next_pos, @count_le[..]);
-                                    transition !w3.ok || w3.next_pos > manifest_out.length {
+                                    match !w3.ok || w3.next_pos > manifest_out.length {
                                         true -> {
                                             outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                                             outcome
@@ -89,7 +89,8 @@ public machine encode_completed_outputs_manifest(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine encode_files(
         pool: @[u8],
@@ -100,11 +101,12 @@ public machine encode_completed_outputs_manifest(
         outcome: @mutable CompletedManifestResult
     )
         requires index <= rows.length && position <= out.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        match index < rows.length {
             true -> {
                 let row: CompletedOutputFileRow = rows[index];
-                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.bytes_start <= pool.length && row.bytes_len <= pool.length - row.bytes_start {
+                match row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.bytes_start <= pool.length && row.bytes_len <= pool.length - row.bytes_start {
                     false -> {
                         outcome.status = COMPLETED_STATUS_INVALID_SPAN;
                     },
@@ -113,27 +115,27 @@ public machine encode_completed_outputs_manifest(
                         let bytes_end: u64 = row.bytes_start + row.bytes_len;
                         let rel_len_le: [u8; 8] = |cb|::u64_to_le_bytes(row.rel_len);
                         let second_param: |cb|::WriteResult = |cb|::write_bytes(out, position, @rel_len_le[..]);
-                        transition !second_param.ok {
+                        match !second_param.ok {
                             true -> {
                                 outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                             },
                             _ -> {
                                 let p2: |cb|::WriteResult = |cb|::write_bytes(out, second_param.next_pos, @pool[row.rel_start..rel_end]);
-                                transition !p2.ok {
+                                match !p2.ok {
                                     true -> {
                                         outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                                     },
                                     _ -> {
                                         let bytes_len_le: [u8; 8] = |cb|::u64_to_le_bytes(row.bytes_len);
                                         let p3: |cb|::WriteResult = |cb|::write_bytes(out, p2.next_pos, @bytes_len_le[..]);
-                                        transition !p3.ok {
+                                        match !p3.ok {
                                             true -> {
                                                 outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                                             },
                                             _ -> {
                                                 let file_digest: [u8; 32] = |dde|::content_identity(@pool[row.bytes_start..bytes_end]);
                                                 let p4: |cb|::WriteResult = |cb|::write_bytes(out, p3.next_pos, @file_digest[..]);
-                                                transition !p4.ok || p4.next_pos > out.length {
+                                                match !p4.ok || p4.next_pos > out.length {
                                                     true -> {
                                                         outcome.status = COMPLETED_STATUS_BUFFER_TOO_SMALL;
                                                     },
@@ -155,6 +157,6 @@ public machine encode_completed_outputs_manifest(
                 outcome.identity = id;
                 _ = |dde|::hex_encode(@id[..], @mutable outcome.hex_name[..]);
             }
-        }
+        };
     }
 }

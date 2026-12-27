@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_eq_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -33,7 +35,8 @@ machine assert_eq_bool(
 
 public machine test_worker_sizing_and_work_queue_lifecycle()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Below 32 total work items -> single-threaded local stack path
     assert_eq_u64(|ttbr|::verify_sweep_workers(31u64, 16u64, false), 1u64);
     // Unix caps at 8 workers, Windows caps at 4 workers
@@ -57,7 +60,8 @@ public machine test_worker_sizing_and_work_queue_lifecycle()
 
 public machine test_directory_handle_eviction_and_closing_sweep_names()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, true), 10u64);
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(10u64, false), 11u64);
     assert_eq_u64(|ttbr|::directory_cache_size_after_insert(|ttbr|::MAX_OPEN_DIRECTORIES, false), 1u64);
@@ -74,7 +78,8 @@ public machine test_directory_handle_eviction_and_closing_sweep_names()
 
 public machine test_batch_request_identity_and_retry_budget()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good: |ttbr|::BatchRequestIdentity = |ttbr|::BatchRequestIdentity {
         named_is_symlink: false,
         named_is_file: true,
@@ -157,7 +162,8 @@ public machine test_batch_request_identity_and_retry_budget()
 
 public machine test_orphan_member_parents_sorted_merge()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dir_paths: [u64; 3] = [10u64, 30u64, 50u64];
     let all_known_parents: [u64; 2] = [10u64, 50u64];
     let mixed_parents: [u64; 4] = [5u64, 10u64, 40u64, 60u64];
@@ -174,8 +180,9 @@ machine fill_member_ids_loop(
     requires listed.length == closed.length
     requires listed.length <= 1024u64
     requires index <= listed.length
-    terminates by listed.length - index {
-    transition (index >= listed.length) {
+    terminates by listed.length - index
+{
+    match (index >= listed.length) {
         true -> {},
         false -> {
             let id: u64 = (index + 1u64) * 100u64;
@@ -183,12 +190,13 @@ machine fill_member_ids_loop(
             closed[index] = id;
             fill_member_ids_loop(listed, closed, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_directory_member_names_48()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable listed: [u64; 48];
     mutable closed: [u64; 48];
     fill_member_ids_loop(@mutable listed[..], @mutable closed[..], 0u64);
@@ -203,7 +211,8 @@ public machine test_unbounded_slice_directory_member_names_48()
 
 public machine test_close_time_directory_bookend()
     satisfies TreeTraversalAndBatchRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: [u64; 3] = [10u64, 20u64, 30u64];
     let changed: [u64; 3] = [10u64, 21u64, 30u64];
     assert_eq_u64(|ttbr|::verify_close_time_directory_bookend(true, @names[..], @names[..]), |ttbr|::STATUS_OK);

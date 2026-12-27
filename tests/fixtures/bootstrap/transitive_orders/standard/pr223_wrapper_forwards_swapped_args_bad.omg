@@ -19,7 +19,7 @@ machine inner_snapshot(
     requires src.len <= arena.length - arena_len
     ensures result.arena_len == arena_len + src.len
     ensures result.span.len == src.len {
-    match src.len == 0u64 {
+    transition src.len == 0u64 {
         true -> SpanUpdateResult {
             span: SpanSlice { start: 0u64, len: 0u64 },
             arena_len: arena_len

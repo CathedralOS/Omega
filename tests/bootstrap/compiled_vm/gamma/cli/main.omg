@@ -56,7 +56,7 @@ machine write_error_decimal(
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as number_buffer } -> {
                     let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@number_buffer.run);
-                    transition number_buffer.length <= raw_bytes.length {
+                    match number_buffer.length <= raw_bytes.length {
                         true -> {
                             |error_console|::ErrorConsole::write(@raw_bytes[0..number_buffer.length]);
                             |buffer_lib|::buffer_close(move number_buffer);
@@ -82,7 +82,14 @@ machine find_last_separator(
     reaches none {
     transition offset == path_bytes.length {
         true -> found,
-        false -> {
+        false -> find_last_separator_advance(path_bytes, offset, found)
+    }
+
+    machine find_last_separator_advance(path_bytes: @[u8], offset: u64, found: u64) -> u64
+    requires offset <= path_bytes.length
+    terminates by path_bytes.length - offset
+    reaches none
+        requires offset != path_bytes.length {
             let current_byte: u8 = path_bytes[offset];
             let next_found: u64 = match current_byte == 47u8 || current_byte == 92u8 {
                 true -> offset,
@@ -90,7 +97,6 @@ machine find_last_separator(
             };
             find_last_separator(path_bytes, offset + 1u64, next_found)
         }
-    }
 }
 
 machine ensure_parent_directory(
@@ -113,12 +119,12 @@ machine parse_cli_options(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(4096u64) {
+    let outcome: CliOptions = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as source_empty } -> {
-            transition |buffer_lib|::buffer_open(4096u64) {
+            match |buffer_lib|::buffer_open(4096u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> {
                     |buffer_lib|::buffer_close(move source_empty);
                     crash Trap;
@@ -127,7 +133,8 @@ machine parse_cli_options(
                     parse_step(1u64, 0u64, move source_empty, move output_empty, |tape_lib|::default_limits())
             }
         }
-    }
+    };
+    outcome
 
     machine make_bad_options(
         source_path: |buffer_lib|::ByteBuffer,
@@ -158,13 +165,31 @@ machine parse_cli_options(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_open(256u64) {
+        let selected_branch: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(256u64);
+        transition selected_branch {
             |buffer_lib|::BufferOpenOutcome::Failed -> make_bad_options(move source_path, move output_path, limits, "failed to allocate argument buffer"),
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as arg_init } -> {
-                transition |process_lib|::read_argument_dynamic(argument_index, move arg_init) {
-                    |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as arg_init } -> parse_step_advance(argument_index, positional_count, move source_path, move output_path, limits, move arg_init)
+        }
+
+        machine parse_step_advance(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, arg_init: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+                let selected_branch: |process_lib|::DynamicArgumentOutcome = |process_lib|::read_argument_dynamic(argument_index, move arg_init);
+                transition selected_branch {
+                    |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> parse_step_2(positional_count, move source_path, move output_path, limits, move kept),
+                    |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> parse_step_3(move source_path, move output_path, limits, move kept),
+                    |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> parse_step_4(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer)
+                }
+
+                machine parse_step_2(positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, kept: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                         |buffer_lib|::buffer_close(move kept);
-                        match positional_count == 2u64 {
+                        transition positional_count == 2u64 {
                             true -> CliOptions {
                                     valid: true,
                                     exit_code: 0,
@@ -180,30 +205,83 @@ machine parse_cli_options(
                                     "usage: gamma SOURCE OUTPUT [--stack-end N --input-end N --output-end N --heap-end N --max-call-depth N --tape-capacity N]"
                                 )
                         }
-                    },
-                    |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                    }
+
+                machine parse_step_3(source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, kept: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                         |buffer_lib|::buffer_close(move kept);
                         make_bad_options(move source_path, move output_path, limits, "failed to read argument")
-                    },
-                    |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> {
+                    }
+
+                machine parse_step_4(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                         let argument_storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
                         transition argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
-                            false -> {
+                            false -> parse_step_5(move source_path, move output_path, limits, move argument_buffer, argument_storage),
+                            true -> parse_step_6(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage)
+                        }
+
+                        machine parse_step_5(source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires !(argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length) {
                                 |buffer_lib|::buffer_close(move argument_buffer);
                                 make_bad_options(move source_path, move output_path, limits, "empty argument")
-                            },
-                            true -> {
+                            }
+
+                        machine parse_step_6(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
                                 let token: @[u8] = @argument_storage[0..argument_buffer.length];
                                 let is_flag: bool8 = |buffer_lib|::bytes_starts_with(token, "--");
                                 transition is_flag {
-                                    true -> {
+                                    true -> parse_step_7(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag, token),
+                                    false -> parse_step_8(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag, token)
+                                }
+
+                                machine parse_step_7(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8, token: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires is_flag {
                                         let flag_code: u8 = classify_limit_flag(token);
                                         |buffer_lib|::buffer_close(move argument_buffer);
                                         parse_limit_flag(argument_index, positional_count, flag_code, move source_path, move output_path, limits)
-                                    },
-                                    false -> {
+                                    }
+
+                                machine parse_step_8(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8, token: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires !(is_flag) {
                                         transition positional_count == 0u64 {
-                                            true -> {
+                                            true -> parse_step_9(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag, token),
+                                            false -> parse_step_10(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag, token)
+                                        }
+
+                                        machine parse_step_9(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8, token: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires !(is_flag)
+                                            requires positional_count == 0u64 {
                                                 mutable active_source: |buffer_lib|::ByteBuffer = move source_path;
                                                 |buffer_lib|::buffer_clear(@mutable active_source);
                                                 let pushed: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move active_source, token);
@@ -214,10 +292,30 @@ machine parse_cli_options(
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_source } ->
                                                         parse_step(argument_index +% 1u64, 1u64, move updated_source, move output_path, limits)
                                                 }
-                                            },
-                                            false -> {
+                                            }
+
+                                        machine parse_step_10(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8, token: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires !(is_flag)
+                                            requires positional_count > 0u64 {
                                                 transition positional_count == 1u64 {
-                                                    true -> {
+                                                    true -> parse_step_11(argument_index, positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag, token),
+                                                    false -> parse_step_12(positional_count, move source_path, move output_path, limits, move argument_buffer, argument_storage, is_flag)
+                                                }
+
+                                                machine parse_step_11(argument_index: u64, positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8, token: @[u8]) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires !(is_flag)
+                                            requires positional_count > 0u64
+                                                    requires positional_count == 1u64 {
                                                         mutable active_output: |buffer_lib|::ByteBuffer = move output_path;
                                                         |buffer_lib|::buffer_clear(@mutable active_output);
                                                         let pushed: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move active_output, token);
@@ -228,22 +326,25 @@ machine parse_cli_options(
                                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_output } ->
                                                                 parse_step(argument_index +% 1u64, 2u64, move source_path, move updated_output, limits)
                                                         }
-                                                    },
-                                                    false -> {
+                                                    }
+
+                                                machine parse_step_12(positional_count: u64, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8], is_flag: bool8) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                            requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length
+                                    requires !(is_flag)
+                                            requires positional_count > 0u64
+                                                    requires positional_count != 1u64 {
                                                         |buffer_lib|::buffer_close(move argument_buffer);
                                                         make_bad_options(move source_path, move output_path, limits, "unexpected extra positional argument")
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine parse_limit_flag(
@@ -260,12 +361,40 @@ machine parse_cli_options(
         crashes? Abort {
         transition flag_code == 0u8 {
             true -> make_bad_options(move source_path, move output_path, limits, "unrecognized option flag"),
-            false -> {
-                transition |buffer_lib|::buffer_open(64u64) {
+            false -> parse_limit_flag_finish(argument_index, positional_count, flag_code, move source_path, move output_path, limits)
+        }
+
+        machine parse_limit_flag_finish(argument_index: u64, positional_count: u64, flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
+                let selected_branch: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(64u64);
+                transition selected_branch {
                     |buffer_lib|::BufferOpenOutcome::Failed -> make_bad_options(move source_path, move output_path, limits, "failed to allocate flag buffer"),
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as value_init } -> {
-                        transition |process_lib|::read_argument_dynamic(argument_index +% 1u64, move value_init) {
-                            |process_lib|::DynamicArgumentOutcome::Ok { buffer as value_buffer } -> {
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as value_init } -> parse_limit_flag_step_2(argument_index, positional_count, flag_code, move source_path, move output_path, limits, move value_init)
+                }
+
+                machine parse_limit_flag_step_2(argument_index: u64, positional_count: u64, flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, value_init: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
+                        let selected_branch: |process_lib|::DynamicArgumentOutcome = |process_lib|::read_argument_dynamic(argument_index +% 1u64, move value_init);
+                        transition selected_branch {
+                            |process_lib|::DynamicArgumentOutcome::Ok { buffer as value_buffer } -> parse_limit_flag_step_3(argument_index, positional_count, flag_code, move source_path, move output_path, limits, move value_buffer),
+                            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> parse_limit_flag_step_4(flag_code, move source_path, move output_path, limits, move kept),
+                            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> parse_limit_flag_step_5(flag_code, move source_path, move output_path, limits, move kept)
+                        }
+
+                        machine parse_limit_flag_step_3(argument_index: u64, positional_count: u64, flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, value_buffer: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
                                 let value_storage: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
                                 let parsed: |buffer_lib|::ParseU64Outcome = match value_buffer.length > 0u64 && value_buffer.length <= value_storage.length {
                                     false -> |buffer_lib|::ParseU64Outcome::Invalid,
@@ -275,7 +404,15 @@ machine parse_cli_options(
                                 transition parsed {
                                     |buffer_lib|::ParseU64Outcome::Invalid ->
                                         make_bad_options(move source_path, move output_path, limits, "flag expects an unsigned decimal integer"),
-                                    |buffer_lib|::ParseU64Outcome::Ok { value as numeric } -> {
+                                    |buffer_lib|::ParseU64Outcome::Ok { value as numeric } -> parse_limit_flag_step_6(argument_index, positional_count, flag_code, move source_path, move output_path, limits, numeric)
+                                }
+
+                                machine parse_limit_flag_step_6(argument_index: u64, positional_count: u64, flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, numeric: u64) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
                                         let updated_limits: |tape_lib|::GammaLimits = apply_limit_flag(flag_code, numeric, limits);
                                         let valid_interval: bool8 = updated_limits.stack_end >= updated_limits.stack_base && updated_limits.input_end >= updated_limits.input_base
                                             && updated_limits.output_end >= updated_limits.output_base && updated_limits.heap_end >= updated_limits.heap_base;
@@ -284,28 +421,36 @@ machine parse_cli_options(
                                             true -> parse_step(argument_index +% 2u64, positional_count, move source_path, move output_path, updated_limits)
                                         }
                                     }
-                                }
-                            },
-                            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
-                                |buffer_lib|::buffer_close(move kept);
-                                make_bad_options(move source_path, move output_path, limits, "flag expects an integer value")
-                            },
-                            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+                            }
+
+                        machine parse_limit_flag_step_4(flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, kept: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
                                 |buffer_lib|::buffer_close(move kept);
                                 make_bad_options(move source_path, move output_path, limits, "flag expects an integer value")
                             }
-                        }
+
+                        machine parse_limit_flag_step_5(flag_code: u8, source_path: |buffer_lib|::ByteBuffer, output_path: |buffer_lib|::ByteBuffer, limits: |tape_lib|::GammaLimits, kept: |buffer_lib|::ByteBuffer) -> CliOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+            requires flag_code > 0u8 {
+                                |buffer_lib|::buffer_close(move kept);
+                                make_bad_options(move source_path, move output_path, limits, "flag expects an integer value")
+                            }
                     }
-                }
             }
-        }
     }
 
     machine classify_limit_flag(
         flag_name: @[u8]
     ) -> u8
         reaches none {
-        match |buffer_lib|::bytes_equal(flag_name, "--stack-end") {
+        let outcome: u8 = match |buffer_lib|::bytes_equal(flag_name, "--stack-end") {
             true -> 1u8,
             false ->
                 match |buffer_lib|::bytes_equal(flag_name, "--input-end") {
@@ -328,7 +473,8 @@ machine parse_cli_options(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_limit_flag(
@@ -392,13 +538,13 @@ machine run_compiler(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(65536u64) {
+    let selected_outcome: i32 = match |buffer_lib|::buffer_open(65536u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             |error_console|::ErrorConsole::write_line("Gamma compilation refused: failed to allocate source buffer");
             1
         },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as source_empty } -> {
-            transition blocks? |process_lib|::read_host_file_exact(source_path, move source_empty) {
+            match blocks? |process_lib|::read_host_file_exact(source_path, move source_empty) {
                 |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |error_console|::ErrorConsole::write_line("Gamma compilation refused: failed to read source file");
@@ -406,7 +552,7 @@ machine run_compiler(
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as source_buffer } -> {
                     let source_storage: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
-                    transition source_buffer.length <= source_storage.length {
+                    match source_buffer.length <= source_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move source_buffer);
                             |error_console|::ErrorConsole::write_line("Gamma compilation refused: source length mismatch");
@@ -419,7 +565,7 @@ machine run_compiler(
                             );
                             |buffer_lib|::buffer_close(move source_buffer);
                             let |compiler_lib|::GammaCompileOutcome { ok as compile_ok, error_code, tape_bytes } = move outcome;
-                            transition !compile_ok {
+                            match !compile_ok {
                                 true -> {
                                     |buffer_lib|::buffer_close(move tape_bytes);
                                     |error_console|::ErrorConsole::write("Gamma compilation refused: ");
@@ -433,7 +579,8 @@ machine run_compiler(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine write_compiled_tape(
         output_path: @[u8],
@@ -445,7 +592,7 @@ machine run_compiler(
         crashes? Trap
         crashes? Abort {
         let dir_ok: bool8 = blocks? ensure_parent_directory(output_path);
-        transition !dir_ok {
+        let outcome: i32 = match !dir_ok {
             true -> {
                 |buffer_lib|::buffer_close(move tape_bytes);
                 |error_console|::ErrorConsole::write_line("Gamma compilation refused: failed to create output directory");
@@ -453,7 +600,7 @@ machine run_compiler(
             },
             false -> {
                 let tape_storage: @[u8] = |pages|::as_slice::<u8>(@tape_bytes.run);
-                transition tape_bytes.length <= tape_storage.length {
+                match tape_bytes.length <= tape_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move tape_bytes);
                         |error_console|::ErrorConsole::write_line("Gamma compilation refused: tape buffer mismatch");
@@ -463,7 +610,7 @@ machine run_compiler(
                         let written: bool8 = blocks? |process_lib|::replace_file_atomic(output_path, @tape_storage[0..tape_bytes.length]);
                         let tape_length: u64 = tape_bytes.length;
                         |buffer_lib|::buffer_close(move tape_bytes);
-                        transition !written {
+                        match !written {
                             true -> {
                                 |error_console|::ErrorConsole::write_line("Gamma compilation refused: failed to write output tape");
                                 1
@@ -478,7 +625,8 @@ machine run_compiler(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -489,7 +637,7 @@ public machine main()
     crashes? Trap
     crashes? Abort {
     let options: CliOptions = parse_cli_options();
-    transition options.valid {
+    match options.valid {
         false -> {
             let exit_code: i32 = options.exit_code;
             close_cli_options(move options);
@@ -500,7 +648,7 @@ public machine main()
             close_cli_options(move options);
             |process_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 
     machine dispatch_compile(
         options: @CliOptions
@@ -512,12 +660,13 @@ public machine main()
         crashes? Abort {
         let source_storage: @[u8] = |pages|::as_slice::<u8>(@options.source_path.run);
         let output_storage: @[u8] = |pages|::as_slice::<u8>(@options.output_path.run);
-        transition options.source_path.length <= source_storage.length && options.output_path.length <= output_storage.length {
+        let outcome: i32 = match options.source_path.length <= source_storage.length && options.output_path.length <= output_storage.length {
             false -> {
                 |error_console|::ErrorConsole::write_line("gamma: path buffer mismatch");
                 1
             },
             true -> blocks? run_compiler(@source_storage[0..options.source_path.length], @output_storage[0..options.output_path.length], options.limits)
-        }
+        };
+        outcome
     }
 }

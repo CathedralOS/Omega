@@ -38,19 +38,20 @@ machine parse_decimal_bits(
     accumulator: u64
 ) -> u64
     requires index <= limit && limit <= buffer.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         true -> {
             let byte: u8 = buffer[index];
-            transition byte >= 48u8 && byte <= 57u8 {
+            match byte >= 48u8 && byte <= 57u8 {
                 false -> 0u64,
                 true -> {
                     // Reject leading zeros (e.g. `u08`, `u0`).
-                    transition index == 1u64 && byte == 48u8 {
+                    match index == 1u64 && byte == 48u8 {
                         true -> 0u64,
                         _ -> {
                             let digit: u64 = (byte - 48u8) as u64;
-                            transition accumulator <= 1000000u64 {
+                            match accumulator <= 1000000u64 {
                                 true -> parse_decimal_bits(buffer, index + 1u64, limit, accumulator * 10u64 + digit),
                                 _ -> 0u64
                             }
@@ -60,7 +61,8 @@ machine parse_decimal_bits(
             }
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 public data SpelledIntInsertResult [copy] {
@@ -85,16 +87,17 @@ machine si_lower_bound_slice(
 ) -> u64
     requires end_bound <= carriers.length && low_index <= end_bound && remaining_span <= end_bound - low_index
     ensures result <= end_bound
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid && half_span <= end_bound - low_index {
+            match half_span <= remaining_after_mid && half_span <= end_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    transition mid < end_bound {
+                    match mid < end_bound {
                         true ->
                             match carrier_lt(carriers[mid], target) {
                                 true -> si_lower_bound_slice(carriers, end_bound, mid + 1u64, remaining_after_mid - half_span, target),
@@ -106,7 +109,8 @@ machine si_lower_bound_slice(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine si_shift_right_slice(
@@ -115,14 +119,15 @@ machine si_shift_right_slice(
     current: u64
 )
     requires position <= current && current < carriers.length
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             carriers[current] = carriers[current - 1u64];
             si_shift_right_slice(carriers, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Inserts a non-standard integer carrier into caller-owned sorted `carriers[0..len]`
@@ -134,8 +139,9 @@ public machine si_insert_sorted_unique_slice(
     count: FixedIntCarrier
 ) -> SpelledIntInsertResult
     requires byte_length <= carriers.length
-    ensures result.new_len <= carriers.length {
-    transition byte_length == 0u64 {
+    ensures result.new_len <= carriers.length
+{
+    let outcome: SpelledIntInsertResult = match byte_length == 0u64 {
         true ->
             match carriers.length > 0u64 {
                 true -> {
@@ -146,7 +152,7 @@ public machine si_insert_sorted_unique_slice(
             },
         false -> {
             let last: FixedIntCarrier = carriers[byte_length - 1u64];
-            transition carrier_lt(last, count) {
+            match carrier_lt(last, count) {
                 true ->
                     match byte_length < carriers.length {
                         true -> {
@@ -156,7 +162,7 @@ public machine si_insert_sorted_unique_slice(
                         false -> SpelledIntInsertResult { ok: false, inserted: false, new_len: byte_length }
                     },
                 false -> {
-                    transition carrier_eq(last, count) {
+                    match carrier_eq(last, count) {
                         true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                         false -> {
                             let position: u64 = si_lower_bound_slice(@carriers[..], byte_length, 0u64, byte_length, count);
@@ -164,7 +170,7 @@ public machine si_insert_sorted_unique_slice(
                                 true -> carrier_eq(carriers[position], count),
                                 false -> false
                             };
-                            transition dup {
+                            match dup {
                                 true -> SpelledIntInsertResult { ok: true, inserted: false, new_len: byte_length },
                                 false ->
                                     match byte_length < carriers.length && position <= byte_length {
@@ -181,7 +187,8 @@ public machine si_insert_sorted_unique_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Records one spelled identifier (`buf[0..min(len, buf.length)]`) into caller-owned
@@ -194,12 +201,13 @@ public machine si_record_name_slice(
     byte_length: u64
 ) -> SpelledIntRecordResult
     requires carrier_len <= carriers.length
-    ensures result.new_len <= carriers.length {
+    ensures result.new_len <= carriers.length
+{
     let limit: u64 = match byte_length <= buffer.length {
         true -> byte_length,
         false -> buffer.length
     };
-    transition limit == 0u64 {
+    let outcome: SpelledIntRecordResult = match limit == 0u64 {
         true -> SpelledIntRecordResult {
                 ok: true,
                 inserted: false,
@@ -209,7 +217,7 @@ public machine si_record_name_slice(
         false -> {
             let b0: u8 = buffer[0u64];
             // 'u' = 117, 'i' = 105
-            transition b0 == 117u8 || b0 == 105u8 {
+            match b0 == 117u8 || b0 == 105u8 {
                 false -> SpelledIntRecordResult {
                         ok: true,
                         inserted: false,
@@ -217,7 +225,7 @@ public machine si_record_name_slice(
                         family_heads: family_heads
                     },
                 true -> {
-                    transition limit == 1u64 {
+                    match limit == 1u64 {
                         true -> SpelledIntRecordResult {
                                 ok: true,
                                 inserted: false,
@@ -226,7 +234,7 @@ public machine si_record_name_slice(
                             },
                         false -> {
                             let bits: u64 = parse_decimal_bits(buffer, 1u64, limit, 0u64);
-                            transition bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
+                            match bits > 0u64 && !carrier_has_fixed_roster_slot(bits) {
                                 true -> {
                                     let sign: u8 = match b0 == 117u8 {
                                         true -> SIGN_UNSIGNED,
@@ -256,5 +264,6 @@ public machine si_record_name_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -12,7 +12,8 @@ machine assert_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
+    ensures cond
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -25,8 +26,9 @@ machine assert_hex_0aff00(
     buffer: @[u8],
     h0: u64
 )
-    crashes? Trap {
-    transition (h0 <= 1000000u64 && h0 + 6u64 <= buffer.length) {
+    crashes? Trap
+{
+    match (h0 <= 1000000u64 && h0 + 6u64 <= buffer.length) {
         true -> {
             assert_true(buffer[h0] == 48u8 && buffer[h0 + 1u64] == 97u8); // "0a"
             assert_true(buffer[h0 + 2u64] == 102u8 && buffer[h0 + 3u64] == 102u8); // "ff"
@@ -35,12 +37,13 @@ machine assert_hex_0aff00(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_framed_writer_doubling_and_reader_roundtrip()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build "sec 3\nabc\n" via FramedSliceWriter (10 bytes total) with section_terminator=true.
     mutable buffer: [u8; 64] = zero_value::<[u8; 64]>();
     mutable writer: |tf|::FramedSliceWriter = |tf|::slice_writer_new(64u64, true);
@@ -68,7 +71,8 @@ public machine test_framed_writer_doubling_and_reader_roundtrip()
 
 public machine test_framed_writer_direct_rows_and_sections()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_key: [u8; 3] = [10u8, 255u8, 0u8]; // 0aff00
 
     mutable buffer: [u8; 128] = zero_value::<[u8; 128]>();
@@ -111,7 +115,8 @@ public machine test_framed_writer_direct_rows_and_sections()
 
 public machine test_acceptance_row_schema_and_ordering()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good_rows: [|lab|::AcceptanceStreamRow; 3] = [
         |lab|::AcceptanceStreamRow {
             kind: 1u64,
@@ -162,7 +167,8 @@ public machine test_acceptance_row_schema_and_ordering()
 
 public machine test_lock_budget_and_cached_occurrence_writer()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable right: |lab|::LockTextBudget = |lab|::LockTextBudget {
         remaining_owned_bytes: 1000u64,
         remaining_packages: 10u64,
@@ -198,7 +204,8 @@ public machine test_lock_budget_and_cached_occurrence_writer()
 
 public machine test_atomic_budgets_and_fail_closed_reader_edges()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Failed budget charges do not partially debit remaining_owned_bytes or packages.
     mutable right: |lab|::LockTextBudget = |lab|::LockTextBudget {
         remaining_owned_bytes: 500u64,
@@ -273,15 +280,17 @@ machine slices_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 true -> slices_equal_loop(left, right, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal(
@@ -296,7 +305,8 @@ machine slices_equal(
 
 public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive 1: Empty acceptance record round-trip matching Rust `acceptance.rs:101`.
     mutable rows_in: [|aw|::CanonicalAcceptanceRow; 3] = zero_value::<[|aw|::CanonicalAcceptanceRow; 3]>();
     mutable wire_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
@@ -405,7 +415,8 @@ public machine test_canonical_acceptance_wire_encode_recover_and_refusals()
 
 public machine test_unified_text_and_framing_entrypoints()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // acceptance_wire: row kind name round-trip + fail-closed unknown row kind name.
     let name: @[u8] = |entry|::row_kind_name(|aw|::ROW_KIND_CALLABLE);
     assert_true(|entry|::parse_row_kind_name(name) == |aw|::ROW_KIND_CALLABLE);
@@ -436,8 +447,9 @@ machine fill_stream_rows_40_loop(
     index: u64
 )
     requires count <= 100u64 && count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             rows[index] = |lab|::AcceptanceStreamRow {
@@ -448,7 +460,7 @@ machine fill_stream_rows_40_loop(
             };
             fill_stream_rows_40_loop(rows, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_pkg_and_occ_ids_loop(
@@ -457,15 +469,16 @@ machine fill_pkg_and_occ_ids_loop(
     pkg_idx: u64
 )
     requires pkgs.length >= 40u64 && occs.length >= 60u64 && pkg_idx <= 40u64
-    terminates by 40u64 - pkg_idx {
-    transition (pkg_idx >= 40u64) {
+    terminates by 40u64 - pkg_idx
+{
+    match (pkg_idx >= 40u64) {
         true -> {},
         false -> {
             let pid: u64 = 1000u64 + pkg_idx;
             pkgs[pkg_idx] = pid;
             // First 20 packages have 2 occurrences each (Product + Build -> cached cursor reuse);
             // remaining 20 packages have 1 occurrence each -> 60 occurrences total.
-            transition (pkg_idx < 20u64) {
+            match (pkg_idx < 20u64) {
                 true -> {
                     occs[pkg_idx * 2u64] = pid;
                     occs[(pkg_idx * 2u64) + 1u64] = pid;
@@ -477,12 +490,13 @@ machine fill_pkg_and_occ_ids_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_acceptance_stream_and_occurrence_match_in_slice_40_items()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 strictly ordered acceptance rows (> legacy 16-item cap)
     mutable rows: [|lab|::AcceptanceStreamRow; 40];
     fill_stream_rows_40_loop(@mutable rows[..], 40u64, 0u64);
@@ -533,20 +547,22 @@ machine fill_ascii_pattern_loop(
     base: u8
 )
     requires index <= buffer.length && base <= 100u8
-    terminates by buffer.length - index {
-    transition (index >= buffer.length) {
+    terminates by buffer.length - index
+{
+    match (index >= buffer.length) {
         true -> {},
         false -> {
             let offset: u8 = (index % 26u64) as u8;
             buffer[index] = base + offset;
             fill_ascii_pattern_loop(buffer, index + 1u64, base)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_framed_writer_and_reader_512()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Frame >256 bytes (legacy fixed cap) into a 512-byte caller buffer:
     // - field "kind canonical\n" (15 bytes)
     // - count "count 42\n" (9 bytes)
@@ -608,7 +624,8 @@ public machine test_unbounded_slice_framed_writer_and_reader_512()
 
 public machine test_acceptance_wire_encode_and_recover_atomicity()
     satisfies LockfileTextAndFramingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "callable body\nsecond body\nno_newline";
     mutable k1: [u8; 32] = zero_value::<[u8; 32]>();
     mutable k2: [u8; 32] = zero_value::<[u8; 32]>();
@@ -633,7 +650,7 @@ public machine test_acceptance_wire_encode_and_recover_atomicity()
     let enc_full: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@valid_rows[..], 2u64, pool, 512u64, @mutable full_out[..]);
     let enc_len: u64 = enc_full.written;
     assert_true(enc_full.status == |lab|::TEXT_OK);
-    transition enc_len > 20u64 && enc_len <= full_out.length {
+    match enc_len > 20u64 && enc_len <= full_out.length {
         false -> {
             crash Trap;
         },
@@ -701,5 +718,5 @@ public machine test_acceptance_wire_encode_and_recover_atomicity()
             let rec_ok: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(@full_out[0u64..enc_len], 8u64, 4096u64, @mutable rows_out[..]);
             assert_true(rec_ok.status == |lab|::TEXT_OK && rec_ok.row_count == 2u64 && rows_out[0u64].key[31u64] == 1u8 && rows_out[1u64].key[31u64] == 2u8);
         }
-    }
+    };
 }

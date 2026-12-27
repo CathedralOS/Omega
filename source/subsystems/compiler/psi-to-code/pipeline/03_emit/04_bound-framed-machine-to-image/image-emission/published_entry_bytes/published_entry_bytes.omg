@@ -53,7 +53,8 @@ machine u32_at_in_bounds(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64
-    requires offset <= bytes.length - 4u64 {
+    requires offset <= bytes.length - 4u64
+{
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = bytes[offset + 1u64] as u32;
     let b2: u32 = bytes[offset + 2u64] as u32;
@@ -69,7 +70,8 @@ machine u32_eq_at(
     requires left_slice.length >= 4u64
     requires bytes.length >= 4u64
     requires offset <= left_slice.length - 4u64
-    requires offset <= bytes.length - 4u64 {
+    requires offset <= bytes.length - 4u64
+{
     left_slice[offset] == bytes[offset] && left_slice[offset + 1u64] == bytes[offset + 1u64] && left_slice[offset + 2u64] == bytes[offset + 2u64]
         && left_slice[offset + 3u64] == bytes[offset + 3u64]
 }
@@ -83,8 +85,9 @@ machine range_equal_loop(
     requires start <= end
     requires end <= left_slice.length
     requires end <= bytes.length
-    terminates by end - start {
-    match end >= 8u64 && start <= end - 8u64 {
+    terminates by end - start
+{
+    let outcome: bool8 = match end >= 8u64 && start <= end - 8u64 {
         true ->
             match left_slice[start] == bytes[start] && left_slice[start + 1u64] == bytes[start + 1u64] && left_slice[start + 2u64] == bytes[start + 2u64]
                     && left_slice[start + 3u64] == bytes[start + 3u64] && left_slice[start + 4u64] == bytes[start + 4u64] && left_slice[start + 5u64] == bytes[start + 5u64]
@@ -101,7 +104,8 @@ machine range_equal_loop(
                         true -> range_equal_loop(left_slice, bytes, start + 1u64, end)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_entry_bridge_envelope(
@@ -110,7 +114,7 @@ public machine verify_entry_bridge_envelope(
     actual: @[u8],
     call_field_offset: u64
 ) -> u64 {
-    match actual.length != planned.length || planned.length < 4u64 || call_field_offset > planned.length - 4u64 {
+    let outcome: u64 = match actual.length != planned.length || planned.length < 4u64 || call_field_offset > planned.length - 4u64 {
         true -> ERR_REPLAY_MISMATCH,
         false -> {
             let end: u64 = call_field_offset + 4u64;
@@ -135,7 +139,8 @@ public machine verify_entry_bridge_envelope(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_stack_switch_loop(
@@ -149,8 +154,9 @@ machine verify_stack_switch_loop(
     requires planned.length >= 4u64
     requires state.cursor <= planned.length
     requires index <= fixup_fields.length
-    terminates by fixup_fields.length - index {
-    match !state.ok || index >= fixup_fields.length {
+    terminates by fixup_fields.length - index
+{
+    let outcome: FixupScanState = match !state.ok || index >= fixup_fields.length {
         true -> state,
         false -> {
             let field: u64 = fixup_fields[index];
@@ -161,11 +167,10 @@ machine verify_stack_switch_loop(
                     match !range_equal_loop(actual, planned, state.cursor, field) {
                         true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
                         false -> {
-                            let changed_here: bool8 = match
-                            state.any_fixup_changed {
-                                true -> true, false -> !u32_eq_at(actual, planned, field)
-                            }
-                            ;
+                            let changed_here: bool8 = match state.any_fixup_changed {
+                                true -> true,
+                                false -> !u32_eq_at(actual, planned, field)
+                            };
                             verify_stack_switch_loop(
                                 planned,
                                 actual,
@@ -178,7 +183,8 @@ machine verify_stack_switch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_stack_switch_envelope(
@@ -186,7 +192,7 @@ public machine verify_stack_switch_envelope(
     actual: @[u8],
     fixup_fields: @[u64]
 ) -> StackSwitchEnvelopeResult {
-    match actual.length != planned.length {
+    let outcome: StackSwitchEnvelopeResult = match actual.length != planned.length {
         true -> StackSwitchEnvelopeResult { status: ERR_REPLAY_MISMATCH, any_fixup_changed: false },
         false ->
             match fixup_fields.length == 0u64 {
@@ -217,13 +223,14 @@ public machine verify_stack_switch_envelope(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine map_call_site_owner(
     owner: CallSiteOwner
 ) -> CallableInvocationSiteResult {
-    match owner.kind == OWNER_OPERATION {
+    let outcome: CallableInvocationSiteResult = match owner.kind == OWNER_OPERATION {
         true -> CallableInvocationSiteResult {
                 status: STATUS_OK,
                 site_kind: SITE_INVOCATION_OPERATION,
@@ -266,5 +273,6 @@ public machine map_call_site_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

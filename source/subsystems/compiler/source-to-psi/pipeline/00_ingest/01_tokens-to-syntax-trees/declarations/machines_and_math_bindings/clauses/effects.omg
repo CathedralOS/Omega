@@ -50,14 +50,15 @@ machine publish_invokes(
     index: u64
 )
     requires source.length == destination.length, index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[index] = source[source.length - 1 - index];
             publish_invokes(source, destination, index + 1)
         }
-    }
+    };
 }
 
 machine push_effect_slice(
@@ -69,7 +70,7 @@ machine push_effect_slice(
     let reaches: u64 = state.reaches_count;
     let invokes: u64 = state.invoke_count;
     let capacity: u64 = handles.length;
-    transition {
+    let outcome: bool8 = match {
         handle.arena_index == 0 -> false,
         invokes >= capacity || reaches >= capacity - invokes -> {
             state.overflow = true;
@@ -85,7 +86,8 @@ machine push_effect_slice(
             state.reaches_count = reaches + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine publish_slice(
@@ -100,30 +102,35 @@ public machine publish_slice(
     let capacity: u64 = handles.length;
     let first: u64 = table.type_references.argument_count;
     let dst_cap: u64 = table.type_references.arguments.length;
-    transition {
+    let outcome: bool8 = match {
         first > dst_cap || reaches > dst_cap || invokes > dst_cap || reaches > capacity || invokes > capacity -> false,
         first + reaches + invokes > dst_cap || reaches > capacity - invokes -> false,
         reaches > 0 && handles[reaches - 1].arena_index == 0 -> false,
         _ -> {
             let invoke_start: u64 = first + reaches;
             let end: u64 = invoke_start + invokes;
-            transition invoke_start >= 4294967295u64 || first >= 4294967295u64 {
+            match invoke_start >= 4294967295u64 || first >= 4294967295u64 {
                 true -> false,
                 false -> {
-            copy_reaches(@handles[0..reaches], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[first..invoke_start], 0);
-            publish_invokes(@handles[capacity - invokes..], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[invoke_start..end], 0);
-            table.type_references.argument_count = end;
-            item.service_reaches = |args|::span(first, reaches, generation);
-            item.invokes = |args|::span(invoke_start, invokes, generation);
-            item.service_reach_is_explicit = state.explicit;
-            item.service_reach_is_installation_bound = state.bound;
-            state.reaches_count = 0;
-            state.invoke_count = 0;
-            true
+                    copy_reaches(@handles[0..reaches], @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[first..invoke_start], 0);
+                    publish_invokes(
+                        @handles[capacity - invokes..],
+                        @mutable |tref_mod|::tref_arguments_mut_slice(@mutable table.type_references)[invoke_start..end],
+                        0
+                    );
+                    table.type_references.argument_count = end;
+                    item.service_reaches = |args|::span(first, reaches, generation);
+                    item.invokes = |args|::span(invoke_start, invokes, generation);
+                    item.service_reach_is_explicit = state.explicit;
+                    item.service_reach_is_installation_bound = state.bound;
+                    state.reaches_count = 0;
+                    state.invoke_count = 0;
+                    true
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_reaches(
         source: @[|spans|::PageHandle],
@@ -131,14 +138,15 @@ public machine publish_slice(
         index: u64
     )
         requires source.length == destination.length, index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_reaches(source, destination, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -153,7 +161,7 @@ public machine parse_slice(
     state: @mutable ServiceState,
     clause: Clause
 ) -> Result {
-    transition {
+    let outcome: Result = match {
         state.reaches_count > handles.length || state.reaches_count > 4294967295u64 -> Result::Incomplete,
         clause in Clause::Invokes -> members_slice(source, stream, cursor, generation, table, stack, handles, state, clause, 1),
         _ -> {
@@ -167,7 +175,7 @@ public machine parse_slice(
             let count: u32 = state.reaches_count as u32;
             let status: u32 = |checks|::validate_reaches_clause_transition(state.bound, count, bound, none, boundary, boundary);
             state.explicit = true;
-            transition {
+            match {
                 status == |checks|::REACHES_CHECK_DUPLICATE_INSTALLATION_BOUND -> Result::Invalid { issue: Issue::DuplicateBound, site: cursor },
                 status == |checks|::REACHES_CHECK_COMBINED_WITH_BOUND -> Result::Invalid { issue: Issue::Combined, site: cursor },
                 status == |checks|::REACHES_CHECK_NONE_WITH_TRAILING -> Result::Invalid { issue: Issue::Trailing, site: first },
@@ -186,7 +194,8 @@ public machine parse_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine members_slice(
@@ -201,10 +210,11 @@ machine members_slice(
     clause: Clause,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
     let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
-    transition {
+    let outcome: Result = match {
         remaining == 0 -> {
             state.overflow = true;
             Result::Incomplete
@@ -215,11 +225,11 @@ machine members_slice(
                 site: |input|::cursor_advance(stream, cursor)
             },
         _ -> {
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Effect, table, stack) {
                 |refs|::TypeResult::Incomplete -> Result::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Result::Type { error: error, site: site },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
-                    transition {
+                    match {
                         rest.pos <= cursor.pos || !push_effect_slice(handles, state, clause, handle) -> Result::Incomplete,
                         clause in Clause::Invokes -> Result::Parsed { kind: |syntax|::ClauseKind::Invokes, rest: rest },
                         _ -> {
@@ -228,7 +238,7 @@ machine members_slice(
                                 true -> |input|::cursor_advance(stream, rest),
                                 false -> rest
                             };
-                            transition |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
+                            match |facts|::clause_boundary(source, stream, next, clause in Clause::Refinement) {
                                 true -> Result::Parsed { kind: |syntax|::ClauseKind::Reaches, rest: next },
                                 false -> members_slice(source, stream, next, generation, table, stack, handles, state, clause, remaining - 1)
                             }
@@ -237,5 +247,6 @@ machine members_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

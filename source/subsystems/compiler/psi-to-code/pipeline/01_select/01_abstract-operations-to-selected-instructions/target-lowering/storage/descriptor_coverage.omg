@@ -24,7 +24,7 @@ machine interval_lt(
     left: ByteInterval,
     right: ByteInterval
 ) -> bool8 {
-    match left.start != right.start {
+    transition left.start != right.start {
         true -> left.start < right.start,
         _ -> left.end < right.end
     }
@@ -34,7 +34,7 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         _ -> right
     }
@@ -46,9 +46,10 @@ machine sift_down_intervals(
     heap_count: u64
 )
     requires heap_count <= intervals.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -63,7 +64,7 @@ machine sift_down_intervals(
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_count - best_child < heap_count - root_index && interval_lt(intervals[root_index], intervals[best_child]) {
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && interval_lt(intervals[root_index], intervals[best_child]) {
                 false -> {},
                 true -> {
                     let saved_root: ByteInterval = intervals[root_index];
@@ -73,7 +74,7 @@ machine sift_down_intervals(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_intervals_heap(
@@ -82,7 +83,8 @@ machine build_intervals_heap(
     interval_count: u64
 )
     requires interval_count <= intervals.length && remaining_roots <= interval_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -90,7 +92,7 @@ machine build_intervals_heap(
             sift_down_intervals(intervals, root_index, interval_count);
             build_intervals_heap(intervals, root_index, interval_count)
         }
-    }
+    };
 }
 
 machine drain_intervals_heap(
@@ -98,7 +100,8 @@ machine drain_intervals_heap(
     heap_count: u64
 )
     requires heap_count <= intervals.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -109,21 +112,22 @@ machine drain_intervals_heap(
             sift_down_intervals(intervals, 0u64, last_index);
             drain_intervals_heap(intervals, last_index)
         }
-    }
+    };
 }
 
 machine sort_intervals_heapsort(
     intervals: @mutable [ByteInterval],
     interval_count: u64
 )
-    requires interval_count <= intervals.length {
+    requires interval_count <= intervals.length
+{
     match interval_count <= 1u64 {
         true -> {},
         false -> {
             build_intervals_heap(intervals, interval_count / 2u64, interval_count);
             drain_intervals_heap(intervals, interval_count)
         }
-    }
+    };
 }
 
 machine merge_sorted_intervals_loop(
@@ -134,8 +138,9 @@ machine merge_sorted_intervals_loop(
 ) -> u64
     requires byte_length <= intervals.length && index <= byte_length && written <= index
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             let current: ByteInterval = intervals[index];
             match written == 0u64 {
@@ -159,7 +164,8 @@ machine merge_sorted_intervals_loop(
             }
         },
         _ -> written
-    }
+    };
+    outcome
 }
 
 // Sort and coalesce overlapping or abutting byte intervals in place.
@@ -168,14 +174,16 @@ public machine merge_byte_intervals(
     byte_length: u64
 ) -> u64
     requires byte_length <= intervals.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         _ -> {
             sort_intervals_heapsort(intervals, byte_length);
             merge_sorted_intervals_loop(intervals, byte_length, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Expand a merged element interval across `rep_length` repetitions of
@@ -186,7 +194,7 @@ public machine expand_repetition_interval(
     byte_stride: u32,
     rep_length: u64
 ) -> ByteInterval {
-    match interval.end >= interval.start && rep_length > 0u64 {
+    let outcome: ByteInterval = match interval.end >= interval.start && rep_length > 0u64 {
         true -> {
             let span: u32 = interval.end - interval.start;
             match span >= byte_stride {
@@ -219,14 +227,15 @@ public machine expand_repetition_interval(
             }
         },
         _ -> interval
-    }
+    };
+    outcome
 }
 
 machine row_key_lt(
     left: PrefixRepetitionRow,
     right: PrefixRepetitionRow
 ) -> bool8 {
-    match left.group_key != right.group_key {
+    let outcome: bool8 = match left.group_key != right.group_key {
         true -> left.group_key < right.group_key,
         _ -> {
             match left.byte_stride != right.byte_stride {
@@ -234,7 +243,8 @@ machine row_key_lt(
                 _ -> left.rep_length < right.rep_length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_rep_group(
@@ -250,9 +260,10 @@ machine sift_down_rows(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -267,7 +278,7 @@ machine sift_down_rows(
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_count - best_child < heap_count - root_index && row_key_lt(rows[root_index], rows[best_child]) {
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && row_key_lt(rows[root_index], rows[best_child]) {
                 false -> {},
                 true -> {
                     let saved_root: PrefixRepetitionRow = rows[root_index];
@@ -277,7 +288,7 @@ machine sift_down_rows(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_rows_heap(
@@ -286,7 +297,8 @@ machine build_rows_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -294,7 +306,7 @@ machine build_rows_heap(
             sift_down_rows(rows, root_index, row_count);
             build_rows_heap(rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_rows_heap(
@@ -302,7 +314,8 @@ machine drain_rows_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -313,21 +326,22 @@ machine drain_rows_heap(
             sift_down_rows(rows, 0u64, last_index);
             drain_rows_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_rows_heapsort(
     rows: @mutable [PrefixRepetitionRow],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_rows_heap(rows, row_count / 2u64, row_count);
             drain_rows_heap(rows, row_count)
         }
-    }
+    };
 }
 
 machine find_group_end(
@@ -338,8 +352,9 @@ machine find_group_end(
 ) -> u64
     requires byte_length <= rows.length && start < byte_length && start < index && index <= byte_length
     ensures result > start && result <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             match same_rep_group(rows[start], rows[index]) {
                 true -> find_group_end(rows, byte_length, start, index + 1u64),
@@ -347,7 +362,8 @@ machine find_group_end(
             }
         },
         _ -> index
-    }
+    };
+    outcome
 }
 
 machine collect_group_intervals(
@@ -359,8 +375,9 @@ machine collect_group_intervals(
 ) -> CoverageResult
     requires end <= rows.length && index <= end && written <= scratch.length
     ensures result.count <= scratch.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: CoverageResult = match index < end {
         true -> {
             let row: PrefixRepetitionRow = rows[index];
             match row.offset <= 4294967295u32 - row.bytes && written < scratch.length {
@@ -372,7 +389,8 @@ machine collect_group_intervals(
             }
         },
         _ -> CoverageResult { ok: true, count: written }
-    }
+    };
+    outcome
 }
 
 machine emit_expanded_group(
@@ -386,8 +404,9 @@ machine emit_expanded_group(
 ) -> CoverageResult
     requires group_len <= scratch.length && index <= group_len && out_written <= out.length
     ensures result.count <= out.length
-    terminates by group_len - index {
-    transition index < group_len {
+    terminates by group_len - index
+{
+    let outcome: CoverageResult = match index < group_len {
         true -> {
             let exp: ByteInterval = expand_repetition_interval(scratch[index], stride, rep_len);
             match exp.start <= exp.end && out_written < out.length {
@@ -399,7 +418,8 @@ machine emit_expanded_group(
             }
         },
         _ -> CoverageResult { ok: true, count: out_written }
-    }
+    };
+    outcome
 }
 
 machine process_groups_loop(
@@ -412,8 +432,9 @@ machine process_groups_loop(
 ) -> CoverageResult
     requires byte_length <= rows.length && index <= byte_length && out_written <= out.length
     ensures result.count <= out.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: CoverageResult = match index < byte_length {
         true -> {
             let head: PrefixRepetitionRow = rows[index];
             let next_idx: u64 = find_group_end(rows, byte_length, index, index + 1u64);
@@ -436,7 +457,8 @@ machine process_groups_loop(
             }
         },
         _ -> CoverageResult { ok: true, count: out_written }
-    }
+    };
+    outcome
 }
 
 // Flat-sorted grouping and repetition coverage mirroring descriptor_input.rs
@@ -448,7 +470,8 @@ public machine compute_repetition_coverage(
     out: @mutable [ByteInterval]
 ) -> CoverageResult
     requires byte_length <= rows.length
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     match byte_length > 1u64 {
         true -> {
             sort_rows_heapsort(rows, byte_length);
@@ -456,8 +479,9 @@ public machine compute_repetition_coverage(
         false -> {}
     };
     let grouped: CoverageResult = process_groups_loop(rows, byte_length, 0u64, scratch, out, 0u64);
-    match grouped.ok {
+    let outcome: CoverageResult = match grouped.ok {
         true -> CoverageResult { ok: true, count: merge_byte_intervals(out, grouped.count) },
         _ -> grouped
-    }
+    };
+    outcome
 }

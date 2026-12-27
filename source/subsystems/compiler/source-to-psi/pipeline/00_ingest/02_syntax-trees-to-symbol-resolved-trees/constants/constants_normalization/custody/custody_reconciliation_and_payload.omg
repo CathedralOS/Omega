@@ -88,8 +88,9 @@ machine find_binding_reverse(
     parameter: u32
 ) -> u64
     requires limit <= bindings.length
-    terminates by limit {
-    match limit == 0u64 {
+    terminates by limit
+{
+    let outcome: u64 = match limit == 0u64 {
         true -> 0u64,
         false -> {
             let index: u64 = limit - 1u64;
@@ -98,7 +99,8 @@ machine find_binding_reverse(
                 false -> find_binding_reverse(bindings, index, parameter)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_bound_operand_loop(
@@ -108,9 +110,10 @@ machine resolve_bound_operand_loop(
     frame: u32,
     remaining: u64
 ) -> PayloadUnwrapResult
-    terminates by remaining {
+    terminates by remaining
+{
     let ref_idx: u64 = type_ref as u64;
-    match ref_idx < type_nodes.length {
+    let outcome: PayloadUnwrapResult = match ref_idx < type_nodes.length {
         false -> PayloadUnwrapResult {
                 status: PAYLOAD_INVALID_REF,
                 type_ref: type_ref,
@@ -151,7 +154,8 @@ machine resolve_bound_operand_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_bound_operand(
@@ -169,9 +173,10 @@ machine unwrap_unconstrained_loop(
     frame: u32,
     remaining: u64
 ) -> PayloadUnwrapResult
-    terminates by remaining {
+    terminates by remaining
+{
     let resolved: PayloadUnwrapResult = resolve_bound_operand_loop(type_nodes, bindings, type_ref, frame, bindings.length);
-    match resolved.status == PAYLOAD_OK {
+    let outcome: PayloadUnwrapResult = match resolved.status == PAYLOAD_OK {
         false -> resolved,
         true -> {
             let ref_idx: u64 = resolved.type_ref as u64;
@@ -199,7 +204,8 @@ machine unwrap_unconstrained_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unwrap_unconstrained_operand(
@@ -218,14 +224,16 @@ machine clear_visited_prefix(
 ) -> u64
     requires limit <= visited.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         false -> index,
         true -> {
             visited[index] = 0u8;
             clear_visited_prefix(visited, index + 1u64, limit)
         }
-    }
+    };
+    outcome
 }
 
 machine find_const_decl_index(
@@ -234,15 +242,17 @@ machine find_const_decl_index(
     index: u64
 ) -> u64
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u64 = match index < decls.length {
         false -> decls.length,
         true ->
             match decls[index].symbol == symbol {
                 true -> index,
                 false -> find_const_decl_index(decls, symbol, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine decls_strictly_ascending_loop(
@@ -250,8 +260,9 @@ machine decls_strictly_ascending_loop(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index < decls.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -262,7 +273,8 @@ machine decls_strictly_ascending_loop(
                         true -> decls_strictly_ascending_loop(decls, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_const_decl_loop(
@@ -273,8 +285,9 @@ machine bsearch_const_decl_loop(
 ) -> u64
     requires low <= decls.length
     requires span <= decls.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> decls.length,
         false -> {
             let half: u64 = span / 2u64;
@@ -294,14 +307,15 @@ machine bsearch_const_decl_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_const_decl_sorted(
     decls: @[ConstDeclChainNode],
     symbol: u32
 ) -> u64 {
-    match decls.length > 0u64 {
+    let outcome: u64 = match decls.length > 0u64 {
         false -> decls.length,
         true -> {
             let first: u32 = decls[0u64].symbol;
@@ -316,7 +330,8 @@ machine find_const_decl_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_declaration_integer_chain(
@@ -327,12 +342,13 @@ machine walk_declaration_integer_chain(
     visited: @mutable [u8],
     remaining: u64
 ) -> DeclarationIntResult
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = match decls_sorted {
         true -> find_const_decl_sorted(decls, current_symbol),
         false -> find_const_decl_index(decls, current_symbol, 0u64)
     };
-    match index < decls.length {
+    let outcome: DeclarationIntResult = match index < decls.length {
         false -> DeclarationIntResult { status: DECL_INT_MISSING, value: 0u64 },
         true ->
             match index < visited.length {
@@ -370,7 +386,8 @@ machine walk_declaration_integer_chain(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_declaration_integer(
@@ -396,15 +413,17 @@ machine slice_contains_u64(
 ) -> bool8
     requires limit <= values.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> slice_contains_u64(values, limit, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_nondecreasing_u64_loop(
@@ -412,8 +431,9 @@ machine is_nondecreasing_u64_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -424,7 +444,8 @@ machine is_nondecreasing_u64_loop(
                         true -> is_nondecreasing_u64_loop(values, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine has_adjacent_dup_u64_loop(
@@ -432,8 +453,9 @@ machine has_adjacent_dup_u64_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> false,
         true ->
             match index == 0u64 {
@@ -444,7 +466,8 @@ machine has_adjacent_dup_u64_loop(
                         false -> has_adjacent_dup_u64_loop(values, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_contains_u64_loop(
@@ -455,8 +478,9 @@ machine bsearch_contains_u64_loop(
 ) -> bool8
     requires low <= values.length
     requires span <= values.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
@@ -476,7 +500,8 @@ machine bsearch_contains_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_u64_loop(
@@ -486,15 +511,17 @@ machine slices_equal_u64_loop(
 ) -> bool8
     requires lhs.length == rhs.length
     requires index <= lhs.length
-    terminates by lhs.length - index {
-    match index < lhs.length {
+    terminates by lhs.length - index
+{
+    let outcome: bool8 = match index < lhs.length {
         false -> true,
         true ->
             match lhs[index] == rhs[index] {
                 false -> false,
                 true -> slices_equal_u64_loop(lhs, rhs, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_u64_loop(
@@ -502,24 +529,27 @@ machine has_duplicate_u64_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> false,
         true ->
             match slice_contains_u64(values, index, values[index], 0u64) {
                 true -> true,
                 false -> has_duplicate_u64_loop(values, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine has_duplicate_u64(
     values: @[u64]
 ) -> bool8 {
-    match is_nondecreasing_u64_loop(values, 0u64) {
+    let outcome: bool8 = match is_nondecreasing_u64_loop(values, 0u64) {
         true -> has_adjacent_dup_u64_loop(values, 0u64),
         false -> has_duplicate_u64_loop(values, 0u64)
-    }
+    };
+    outcome
 }
 
 machine all_contained_u64_loop(
@@ -529,8 +559,9 @@ machine all_contained_u64_loop(
     index: u64
 ) -> bool8
     requires index <= lhs.length
-    terminates by lhs.length - index {
-    match index < lhs.length {
+    terminates by lhs.length - index
+{
+    let outcome: bool8 = match index < lhs.length {
         false -> true,
         true -> {
             let found: bool8 = match rhs_sorted {
@@ -542,14 +573,15 @@ machine all_contained_u64_loop(
                 true -> all_contained_u64_loop(lhs, rhs, rhs_sorted, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine same_custody_u64_set(
     expected: @[u64],
     actual: @[u64]
 ) -> bool8 {
-    match expected.length == actual.length {
+    let outcome: bool8 = match expected.length == actual.length {
         false -> false,
         true ->
             match slices_equal_u64_loop(expected, actual, 0u64) {
@@ -565,7 +597,8 @@ public machine same_custody_u64_set(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine missing_prefix_loop(
@@ -578,8 +611,9 @@ machine missing_prefix_loop(
     written: u32
 ) -> MissingPrefixSummary
     requires index <= required.length
-    terminates by required.length - index {
-    match index < required.length {
+    terminates by required.length - index
+{
+    let outcome: MissingPrefixSummary = match index < required.length {
         false -> MissingPrefixSummary { total_missing: total_missing, prefix_written: written },
         true -> {
             let item: u64 = required[index];
@@ -607,7 +641,8 @@ machine missing_prefix_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_missing_dependency_prefix(
@@ -635,8 +670,9 @@ machine keep_non_initializer_lanes(
     written: u64
 ) -> u64
     requires index <= existing.length
-    terminates by existing.length - index {
-    match index < existing.length {
+    terminates by existing.length - index
+{
+    let outcome: u64 = match index < existing.length {
         false -> written,
         true -> {
             let entry: ExistingSelectionEntry = existing[index];
@@ -653,7 +689,8 @@ machine keep_non_initializer_lanes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_owner_occurrences(
@@ -663,8 +700,9 @@ machine append_owner_occurrences(
     written: u64
 ) -> u64
     requires index <= owner_ids.length
-    terminates by owner_ids.length - index {
-    match index < owner_ids.length {
+    terminates by owner_ids.length - index
+{
+    let outcome: u64 = match index < owner_ids.length {
         false -> written,
         true ->
             match written < out_ids.length {
@@ -674,7 +712,8 @@ machine append_owner_occurrences(
                 },
                 false -> append_owner_occurrences(owner_ids, out_ids, index + 1u64, written)
             }
-    }
+    };
+    outcome
 }
 
 public machine replace_initializer_selection_lanes(

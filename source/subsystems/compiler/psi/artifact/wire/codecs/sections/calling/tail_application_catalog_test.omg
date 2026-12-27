@@ -49,13 +49,13 @@ machine fill_digest(
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
-        transition byte_index < 32u64 {
+        match byte_index < 32u64 {
             true -> {
                 destination[byte_index] = value;
                 write_loop(destination, value, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 

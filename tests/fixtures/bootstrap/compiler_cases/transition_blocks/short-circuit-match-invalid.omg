@@ -1,5 +1,5 @@
 machine evaluate(flag: bool8) -> u8 {
-    transition flag {
+    let outcome: u8 = match flag {
         true -> {
             let value: u8 = match true && 1u8 {
                 true -> 42u8,
@@ -8,7 +8,8 @@ machine evaluate(flag: bool8) -> u8 {
             value
         },
         _ -> 7u8
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

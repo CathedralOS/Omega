@@ -170,7 +170,7 @@ fn an_applied_pattern_retains_each_selected_member_and_the_full_span() {
     use syntax_trees::types::TypeReferenceNode;
 
     let source = "machine inspect(input: T) -> u8 {
-        match input { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 }
+        match input { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 };
     }";
     let parsed = crate::tests::parse_source(source);
     let table = &parsed.expressions;

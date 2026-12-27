@@ -103,7 +103,7 @@ public data ScalarParameterLocation [copy] {
 public machine float_policy_operand_count(
     policy: TargetFloatResultPolicy
 ) -> u64 {
-    match policy.kind == FLOAT_POLICY_SATURATING {
+    transition policy.kind == FLOAT_POLICY_SATURATING {
         true -> 2u64,
         _ -> 1u64
     }
@@ -115,7 +115,7 @@ public machine atomic_ordering_is_legal(
     event_kind: u8,
     ordering: u8
 ) -> bool8 {
-    transition ordering > ORDER_SEQ_CST {
+    let outcome: bool8 = match ordering > ORDER_SEQ_CST {
         true -> false,
         _ ->
             match event_kind {
@@ -124,7 +124,8 @@ public machine atomic_ordering_is_legal(
                 2u8 -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Standard 1/2/4/8-byte fixed integer shapes supported by `ValueShape::for_closed_integer`.
@@ -142,10 +143,10 @@ public machine atomic_storage_integer_type_closed(
     integer: |arith|::ClosedIntegerDesc
 ) -> AtomicStorageResult {
     let zero_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 0u8, sign: 0u8, bits: 0u16 };
-    transition !atomic_ordering_is_legal(event_kind, ordering) {
+    let outcome: AtomicStorageResult = match !atomic_ordering_is_legal(event_kind, ordering) {
         true -> AtomicStorageResult { valid: false, integer: zero_int },
         _ -> {
-            transition scalar_kind == SCALAR_BOOL {
+            match scalar_kind == SCALAR_BOOL {
                 true ->
                     match event_kind != ATOMIC_RMW {
                         true ->
@@ -160,7 +161,7 @@ public machine atomic_storage_integer_type_closed(
                         _ -> AtomicStorageResult { valid: false, integer: zero_int }
                     },
                 _ -> {
-                    transition scalar_kind == SCALAR_INTEGER && integer.carrier != |arith|::CARRIER_ADDRESS && integer.carrier == |arith|::CARRIER_FIXED
+                    match scalar_kind == SCALAR_INTEGER && integer.carrier != |arith|::CARRIER_ADDRESS && integer.carrier == |arith|::CARRIER_FIXED
                             && integer.sign <= |arith|::SIGN_UNSIGNED && is_atomic_supported_integer_bits(integer.bits) {
                         true -> AtomicStorageResult { valid: true, integer: integer },
                         _ -> AtomicStorageResult { valid: false, integer: zero_int }
@@ -168,7 +169,8 @@ public machine atomic_storage_integer_type_closed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LegalizedRuntimeIndexOperand::matches_target`.
@@ -195,7 +197,7 @@ public machine home_layout_checked_shape(
     expected_shape: ValueShape,
     expected_sum_digest: u64
 ) -> CheckedShapeResult {
-    transition layout.kind == HOME_SUM && decl_is_sum {
+    let outcome: CheckedShapeResult = match layout.kind == HOME_SUM && decl_is_sum {
         true ->
             match value_shape_eq(layout.shape, expected_shape) && layout.sum_layout_digest == expected_sum_digest {
                 true -> CheckedShapeResult { valid: true, shape: expected_shape },
@@ -205,7 +207,7 @@ public machine home_layout_checked_shape(
                     }
             },
         _ -> {
-            transition layout.kind == HOME_AGGREGATE && !decl_is_sum {
+            match layout.kind == HOME_AGGREGATE && !decl_is_sum {
                 true ->
                     match value_shape_eq(layout.shape, expected_shape) {
                         true -> CheckedShapeResult { valid: true, shape: expected_shape },
@@ -220,13 +222,14 @@ public machine home_layout_checked_shape(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine home_req_access(
     req: TargetStructuralHomeRequirement
 ) -> u8 {
-    match req.origin_kind == HOME_ORIGIN_OP_RESULT {
+    transition req.origin_kind == HOME_ORIGIN_OP_RESULT {
         true -> ACCESS_OWNED,
         _ -> req.block_param_access
     }

@@ -42,7 +42,8 @@ machine profile_capture_request(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -86,7 +87,8 @@ machine make_resident_table_one(
 
 public machine test_lifecycle_initialization_and_rejection_claim_transport()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable domains: [u64; 2] = [10u64, 20u64];
     let init_bytes: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 8u64);
@@ -377,7 +379,8 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
 
 public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ea: |supply|::DynamicAllocationRow = |supply|::empty_dynamic_allocation_row();
     let ed: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
     mutable allocations: [|supply|::DynamicAllocationRow; 8] = [ea, ea, ea, ea, ea, ea, ea, ea];
@@ -538,7 +541,8 @@ public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
 
 public machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
         field_count: 2u64,
         width_bits: 32u64,
@@ -664,7 +668,8 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
 
 public machine test_resident_occupancy_holes_field_access_and_extraction()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Port of `runtime_reborrows_only_refill_the_exact_resident_hole`.
     let empty_vac: |resident|::FlatSegmentSpansState = |resident|::flat_spans_empty();
     mutable holes: [|resident|::SegmentSpan; 2];
@@ -1318,7 +1323,8 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
 
 public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let granted_domains: [u64; 1] = [10u64];
     let live_domains: [u64; 2] = [10u64, 30u64];
 
@@ -1631,7 +1637,8 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 
 public machine test_memory_providers_fail_closed_invariants()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty tables must fail without reserving an entry in the other table.
     mutable allocations: [|supply|::DynamicAllocationRow; 9];
     mutable descriptors: [|supply|::DynamicDescriptorRow; 17];
@@ -1983,18 +1990,20 @@ machine insert_descending_domains(
 ) -> |life|::SliceCountOutcome
     requires target_count <= 256u64 && step_index <= target_count && current_count <= domains.length
     ensures result.count <= domains.length
-    terminates by target_count - step_index {
-    transition step_index == target_count {
+    terminates by target_count - step_index
+{
+    let selected_outcome: |life|::SliceCountOutcome = match step_index == target_count {
         true -> |life|::SliceCountOutcome { status: |life|::LIFECYCLE_OK, count: current_count },
         false -> {
             let domain_id: u64 = (target_count - step_index) * 10u64;
             let outcome: |life|::SliceCountOutcome = |life|::domain_slice_insert_sorted(domains, current_count, domain_id);
-            transition outcome.status != |life|::LIFECYCLE_OK || outcome.count > domains.length {
+            match outcome.status != |life|::LIFECYCLE_OK || outcome.count > domains.length {
                 true -> |life|::SliceCountOutcome { status: outcome.status, count: current_count },
                 false -> insert_descending_domains(domains, outcome.count, target_count, step_index + 1u64)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_sorted_domains(
@@ -2003,15 +2012,17 @@ machine verify_sorted_domains(
     domain_index: u64
 ) -> bool8
     requires count <= 256u64 && count <= domains.length && domain_index <= count
-    terminates by count - domain_index {
-    transition domain_index == count {
+    terminates by count - domain_index
+{
+    let outcome: bool8 = match domain_index == count {
         true -> true,
         false ->
             match domains[domain_index] == (domain_index + 1u64) * 10u64 {
                 false -> false,
                 true -> verify_sorted_domains(domains, count, domain_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_unbounded_claims(
@@ -2021,8 +2032,9 @@ machine fill_unbounded_claims(
     claim_index: u64
 )
     requires claim_count <= 256u64 && claim_count <= inputs.length && claim_count <= results.length && claim_index <= claim_count
-    terminates by claim_count - claim_index {
-    transition claim_index == claim_count {
+    terminates by claim_count - claim_index
+{
+    match claim_index == claim_count {
         true -> {},
         false -> {
             // Insert in descending path order to exercise binary-search shifting,
@@ -2033,12 +2045,13 @@ machine fill_unbounded_claims(
             results[claim_index] = |life|::ResultClaimPath { path_tag: (claim_index + 1u64) * 100u64 + 7u64, active: true };
             fill_unbounded_claims(inputs, results, claim_count, claim_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_lifecycle_unbounded_slices_over_16_entries()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Insert 24 domains in descending order and verify sorted membership,
     //    duplicate no-op, in-place removal, and fail-closed capacity twin.
     mutable domains: [u64; 24];
@@ -2144,14 +2157,15 @@ machine fill_empty_alloc_slots(
 )
     requires total_count <= allocations.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition slot_index == total_count {
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
         true -> {},
         false -> {
             allocations[slot_index] = |storage|::empty_alloc_slot();
             fill_empty_alloc_slots(allocations, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_empty_resident_slots(
@@ -2161,14 +2175,15 @@ machine fill_empty_resident_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition slot_index == total_count {
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
         true -> {},
         false -> {
             residents[slot_index] = |storage|::empty_resident_slot();
             fill_empty_resident_slots(residents, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_empty_dynamic_allocations(
@@ -2178,14 +2193,15 @@ machine fill_empty_dynamic_allocations(
 )
     requires total_count <= allocations.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition slot_index == total_count {
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
         true -> {},
         false -> {
             allocations[slot_index] = |supply|::empty_dynamic_allocation_row();
             fill_empty_dynamic_allocations(allocations, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_empty_dynamic_descriptors(
@@ -2195,14 +2211,15 @@ machine fill_empty_dynamic_descriptors(
 )
     requires total_count <= descriptors.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition slot_index == total_count {
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
         true -> {},
         false -> {
             descriptors[slot_index] = |supply|::empty_dynamic_descriptor_row();
             fill_empty_dynamic_descriptors(descriptors, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine bind_many_dynamic_supplies(
@@ -2213,8 +2230,9 @@ machine bind_many_dynamic_supplies(
 ) -> u8
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index {
-    transition entry_index == total_count {
+    terminates by total_count - entry_index
+{
+    let selected_outcome: u8 = match entry_index == total_count {
         true -> |supply|::SUPPLY_OK,
         false -> {
             let group_index: u64 = entry_index / 2u64;
@@ -2249,12 +2267,13 @@ machine bind_many_dynamic_supplies(
                 allocations,
                 descriptors
             );
-            transition outcome.status != |supply|::SUPPLY_OK {
+            match outcome.status != |supply|::SUPPLY_OK {
                 true -> outcome.status,
                 false -> bind_many_dynamic_supplies(allocations, descriptors, entry_index + 1u64, total_count)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine fill_empty_completed_profiles(
@@ -2264,14 +2283,15 @@ machine fill_empty_completed_profiles(
 )
     requires total_count <= completed_table.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition slot_index == total_count {
+    terminates by total_count - slot_index
+{
+    match slot_index == total_count {
         true -> {},
         false -> {
             completed_table[slot_index] = |prof|::empty_completed_profile();
             fill_empty_completed_profiles(completed_table, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine complete_many_profiles(
@@ -2282,17 +2302,19 @@ machine complete_many_profiles(
 ) -> u8
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index {
-    transition entry_index == total_count {
+    terminates by total_count - entry_index
+{
+    let outcome: u8 = match entry_index == total_count {
         true -> |prof|::PROFILE_OK,
         false -> {
             let status: u8 = |prof|::complete_resource_profile_call(pending, 5000u64 + entry_index, pending.result_type_id, completed_table);
-            transition status != |prof|::PROFILE_OK {
+            match status != |prof|::PROFILE_OK {
                 true -> status,
                 false -> complete_many_profiles(pending, completed_table, entry_index + 1u64, total_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_contiguous_regions(
@@ -2303,8 +2325,9 @@ machine fill_contiguous_regions(
     requires total_count <= regions.length
     requires region_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - region_index {
-    transition region_index == total_count {
+    terminates by total_count - region_index
+{
+    match region_index == total_count {
         true -> {},
         false -> {
             regions[region_index] = |prof|::ResourceRegion {
@@ -2318,12 +2341,13 @@ machine fill_contiguous_regions(
             };
             fill_contiguous_regions(regions, region_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. provider_storage: live_binding_and_base & prepare_view_admission
     //    at allocation slot 11 and resident slot 14.
     mutable alloc_slots: [|storage|::AllocationSlotMeta; 16];
@@ -2484,8 +2508,9 @@ machine fill_path_segments(
     requires total_count <= segments.length
     requires segment_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - segment_index {
-    transition segment_index == total_count {
+    terminates by total_count - segment_index
+{
+    match segment_index == total_count {
         true -> {},
         false -> {
             segments[segment_index] = |resident|::PathSegment {
@@ -2494,7 +2519,7 @@ machine fill_path_segments(
             };
             fill_path_segments(segments, segment_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine take_many_vacancies(
@@ -2504,8 +2529,9 @@ machine take_many_vacancies(
     state: |resident|::FlatSegmentSpansState,
     remaining: u64
 ) -> |resident|::FlatSpanMutationResult
-    terminates by remaining {
-    transition (remaining == 0u64) {
+    terminates by remaining
+{
+    let outcome: |resident|::FlatSpanMutationResult = match (remaining == 0u64) {
         true -> |resident|::FlatSpanMutationResult { status: |resident|::RESIDENT_OK, state: state },
         false -> {
             let path: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: remaining }];
@@ -2516,7 +2542,7 @@ machine take_many_vacancies(
                 @path[..],
                 |resident|::ACCESSOR_TAKE
             );
-            transition (prepared.status == |resident|::RESIDENT_OK && prepared.change.kind == |resident|::OCCUPANCY_TAKE) {
+            match (prepared.status == |resident|::RESIDENT_OK && prepared.change.kind == |resident|::OCCUPANCY_TAKE) {
                 false -> |resident|::FlatSpanMutationResult { status: |resident|::RESIDENT_ERR_MALFORMED, state: state },
                 true -> {
                     let next: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
@@ -2527,14 +2553,15 @@ machine take_many_vacancies(
                         scratch,
                         @path[..]
                     );
-                    transition (next.status == |resident|::RESIDENT_OK) {
+                    match (next.status == |resident|::RESIDENT_OK) {
                         false -> next,
                         true -> take_many_vacancies(spans, segments, scratch, next.state, remaining - 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_layout_window_entries(
@@ -2545,8 +2572,9 @@ machine fill_layout_window_entries(
     requires total_count <= entries.length
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index {
-    transition entry_index == total_count {
+    terminates by total_count - entry_index
+{
+    match entry_index == total_count {
         true -> {},
         false -> {
             entries[entry_index] = |resident|::FieldWindowEntry {
@@ -2559,7 +2587,7 @@ machine fill_layout_window_entries(
             };
             fill_layout_window_entries(entries, entry_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_unit_readable_regions(
@@ -2569,8 +2597,9 @@ machine fill_unit_readable_regions(
 )
     requires total_count <= regions.length
     requires region_index <= total_count
-    terminates by total_count - region_index {
-    transition region_index == total_count {
+    terminates by total_count - region_index
+{
+    match region_index == total_count {
         true -> {},
         false -> {
             regions[region_index] = |prof|::ResourceRegion {
@@ -2584,12 +2613,13 @@ machine fill_unit_readable_regions(
             };
             fill_unit_readable_regions(regions, region_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 public machine test_resident_fields_across_deep_paths_and_large_tables()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 12-segment path equality & overlap (> legacy MAX_PATH_SEGMENTS = 8).
     mutable path_left: [|resident|::PathSegment; 12];
     mutable path_right: [|resident|::PathSegment; 14];
@@ -2801,14 +2831,15 @@ machine fill_empty_resident_run_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition (slot_index == total_count) {
+    terminates by total_count - slot_index
+{
+    match (slot_index == total_count) {
         true -> {},
         false -> {
             residents[slot_index] = |run_ops|::empty_resident_run_slot();
             fill_empty_resident_run_slots(residents, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_occupied_resident_run_slots(
@@ -2818,8 +2849,9 @@ machine fill_occupied_resident_run_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index {
-    transition (slot_index == total_count) {
+    terminates by total_count - slot_index
+{
+    match (slot_index == total_count) {
         true -> {},
         false -> {
             residents[slot_index] = |run_ops|::ResidentRunSlot {
@@ -2830,7 +2862,7 @@ machine fill_occupied_resident_run_slots(
             };
             fill_occupied_resident_run_slots(residents, slot_index + 1u64, total_count)
         }
-    }
+    };
 }
 
 machine fill_bytes_pattern(
@@ -2841,19 +2873,21 @@ machine fill_bytes_pattern(
 )
     requires total_count <= buffer.length
     requires byte_index <= total_count
-    terminates by total_count - byte_index {
-    transition (byte_index == total_count) {
+    terminates by total_count - byte_index
+{
+    match (byte_index == total_count) {
         true -> {},
         false -> {
             buffer[byte_index] = fill_value;
             fill_bytes_pattern(buffer, byte_index + 1u64, total_count, fill_value)
         }
-    }
+    };
 }
 
 public machine test_runs_use_caller_storage()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Release checks the actual domain slices in both directions.
     mutable backing_domains: [u64; 18];
     mutable result_domains: [u64; 20];
@@ -3060,7 +3094,8 @@ public machine test_runs_use_caller_storage()
 
 public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. flat_spans_swap_remove fails closed atomically on malformed removed or surviving spans.
     let live_segment_a: |resident|::PathSegment = |resident|::PathSegment { kind: 1u8, identity: 11u64 };
     let live_segment_b: |resident|::PathSegment = |resident|::PathSegment { kind: 1u8, identity: 22u64 };
@@ -3401,7 +3436,8 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
 
 public machine test_access_image_roundtrip_with_full_domain_table()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let allocation: |storage|::AllocationSlotMeta = |storage|::AllocationSlotMeta { live: true, extent_base: 100u64, extent_length: 26u64 };
     let allocations: [|storage|::AllocationSlotMeta; 1] = [allocation];
     let busy: |storage|::ResidentSlotMeta = |storage|::ResidentSlotMeta { live: true, window_length: 1u64, cell_count: 1u64, .. };

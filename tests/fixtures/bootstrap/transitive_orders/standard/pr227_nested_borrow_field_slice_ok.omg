@@ -10,7 +10,7 @@ data Parser [copy] {
 
 machine read_pending_head(lists: @mutable Lists, pending: @[u64]) -> u64
     requires lists.pending_count <= pending.length {
-    match lists.pending_count > 0u64 {
+    transition lists.pending_count > 0u64 {
         true -> pending[lists.pending_count - 1u64],
         false -> 0u64
     }
@@ -29,8 +29,9 @@ public machine main() -> u8 {
         pending: [42u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     };
     let buf: [u64; 2] = [42u64, 99u64];
-    match collect_values(@mutable parser, @buf[..]) == 42u64 {
+    let outcome: u8 = match collect_values(@mutable parser, @buf[..]) == 42u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

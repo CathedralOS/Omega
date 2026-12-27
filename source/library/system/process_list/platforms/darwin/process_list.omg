@@ -25,7 +25,8 @@ boundary trait ProcessIo {
 public DarwinProcessList satisfies |listing|::ProcessListHost {
     machine current_id(
     ) -> u32
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         let id: i32 = ProcessIo::getpid();
         transition id > 0 {
             true -> id as u32,
@@ -37,7 +38,8 @@ public DarwinProcessList satisfies |listing|::ProcessListHost {
         entries: @mutable [|listing|::ProcessEntry],
         names: @mutable [u8]
     ) -> |listing|::ProcessListResult
-        reaches |listing|::ProcessListHost {
+        reaches |listing|::ProcessListHost
+    {
         // libproc takes bytes and returns a count of PIDs with no cursor.
         // Start with a 4 KiB (1024-PID) scratch array so normal Darwin/iOS
         // hosts never reserve 64 KiB on the stack, escalating only when saturated.
@@ -55,7 +57,8 @@ machine read_medium(
     entries: @mutable [|listing|::ProcessEntry],
     names: @mutable [u8]
 ) -> |listing|::ProcessListResult
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     mutable ids: [i32; 4096];
     let count: i32 = ProcessIo::proc_listallpids::<4096>(@mutable ids, 16384);
     transition {
@@ -69,7 +72,8 @@ machine read_large(
     entries: @mutable [|listing|::ProcessEntry],
     names: @mutable [u8]
 ) -> |listing|::ProcessListResult
-    reaches |listing|::ProcessListHost {
+    reaches |listing|::ProcessListHost
+{
     mutable ids: [i32; 16384];
     let count: i32 = ProcessIo::proc_listallpids::<16384>(@mutable ids, 65536);
     transition {
@@ -89,30 +93,45 @@ machine collect(
 ) -> |listing|::ProcessListResult
     requires index <= ids.length
     reaches |listing|::ProcessListHost
-    terminates by ids.length - index {
-    transition {
-        index == ids.length -> |listing|::ProcessListResult::Complete { count: count, bytes: used },
-        _ -> {
+    terminates by ids.length - index
+{
+    let prefix: |rows|::Prefix = match index < ids.length {
+        true -> {
             let id: i32 = ids[index];
-            transition {
-                id == 0 -> collect(ids, entries, names, index + 1, count, used),
-                id < 0 -> |listing|::ProcessListResult::Error { code: 5 },
-                count >= entries.length -> |listing|::ProcessListResult::InsufficientStorage { count: count, bytes: used },
+            match {
+                id == 0 -> |rows|::Prefix::More { count: count, used: used },
+                id < 0 -> |rows|::Prefix::Stop { result: |listing|::ProcessListResult::Error { code: 5 } },
+                count >= entries.length -> |rows|::full(count, used),
                 _ -> {
                     mutable label: [u8; 64];
                     let size: i32 = ProcessIo::proc_name(id, @mutable label, 64);
                     // A PID may have exited or be inaccessible since enumeration.
                     // Retain the observed ID and use a replacement label.
-                    let prefix: |rows|::Prefix = match size > 0 && size < 64 {
+                    match size > 0 && size < 64 {
                         true -> |rows|::publish(id as u32, @label[..(size as u64)], entries, names, count, used),
                         false -> |rows|::publish(id as u32, "�", entries, names, count, used)
-                    };
-                    transition prefix {
-                        |rows|::Prefix::More { count as row_count, used as byte_count } -> collect(ids, entries, names, index + 1, row_count, byte_count),
-                        |rows|::Prefix::Stop { result } -> result
                     }
                 }
             }
-        }
+        },
+        false -> |rows|::Prefix::Stop {
+                result: |listing|::ProcessListResult::Complete { count: count, bytes: used }
+            }
+    };
+    mutable next_count: u64 = count;
+    mutable next_used: u64 = used;
+    mutable advance: bool8 = false;
+    let outcome: |listing|::ProcessListResult = match prefix {
+        |rows|::Prefix::More { count as rows, used as bytes_used } -> {
+            next_count = rows;
+            next_used = bytes_used;
+            advance = true;
+            |listing|::ProcessListResult::Complete { count: rows, bytes: bytes_used }
+        },
+        |rows|::Prefix::Stop { result } -> result
+    };
+    transition index < ids.length && advance {
+        true -> collect(ids, entries, names, index + 1, next_count, next_used),
+        false -> outcome
     }
 }

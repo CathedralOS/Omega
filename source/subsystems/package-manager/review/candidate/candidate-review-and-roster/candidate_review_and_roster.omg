@@ -121,28 +121,32 @@ machine zero_u8_prefix(
     index: u64
 ) -> u64
     requires byte_length <= buffer.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             buffer[index] = 0;
             zero_u8_prefix(buffer, byte_length, index + 1)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine mask_bit_count(
     mask: u8
 ) -> u64
-    ensures result <= 2 {
-    match mask == 3 {
+    ensures result <= 2
+{
+    let outcome: u64 = match mask == 3 {
         true -> 2,
         false ->
             match mask == 1 || mask == 2 {
                 true -> 1,
                 false -> 0
             }
-    }
+    };
+    outcome
 }
 
 data WorklistStep [copy] {
@@ -157,8 +161,9 @@ machine validate_edges_loop(
     edge_idx: u64
 ) -> u8
     requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx {
-    transition edge_idx < edges.length {
+    terminates by edges.length - edge_idx
+{
+    let outcome: u8 = match edge_idx < edges.length {
         true -> {
             let edge: DependencyEdge = edges[edge_idx];
             match edge.requester_idx >= package_count || edge.selected_idx >= package_count {
@@ -171,7 +176,8 @@ machine validate_edges_loop(
             }
         },
         false -> ROSTER_OK
-    }
+    };
+    outcome
 }
 
 machine propagate_edges_for_requester(
@@ -187,13 +193,14 @@ machine propagate_edges_for_requester(
 ) -> WorklistStep
     requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
     ensures result.worklist_len <= worklist.length, result.worklist_len <= 2000000, result.unpopulated_bits <= unpopulated_bits
-    terminates by edges.length - edge_idx {
-    transition edge_idx < edges.length {
+    terminates by edges.length - edge_idx
+{
+    let outcome: WorklistStep = match edge_idx < edges.length {
         true -> {
             let edge: DependencyEdge = edges[edge_idx];
             match edge.requester_idx == requester_idx {
                 true -> {
-                    transition edge.selected_idx < package_count {
+                    match edge.selected_idx < package_count {
                         true -> {
                             match edge.purpose != PURPOSE_PRODUCT && edge.purpose != PURPOSE_BUILD {
                                 true -> WorklistStep {
@@ -211,7 +218,7 @@ machine propagate_edges_for_requester(
                                     match next_mask != current && unpopulated_bits > 0 {
                                         true -> {
                                             masks[edge.selected_idx] = next_mask;
-                                            transition worklist_len < worklist.length {
+                                            match worklist_len < worklist.length {
                                                 true -> {
                                                     worklist[worklist_len] = edge.selected_idx;
                                                     propagate_edges_for_requester(
@@ -275,7 +282,8 @@ machine propagate_edges_for_requester(
                 worklist_len: worklist_len,
                 unpopulated_bits: unpopulated_bits
             }
-    }
+    };
+    outcome
 }
 
 machine run_roster_worklist(
@@ -287,12 +295,13 @@ machine run_roster_worklist(
     unpopulated_bits: u64
 ) -> u8
     requires package_count <= masks.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
-    terminates by 2 * unpopulated_bits + worklist_len {
-    transition worklist_len > 0 {
+    terminates by 2 * unpopulated_bits + worklist_len
+{
+    let outcome: u8 = match worklist_len > 0 {
         true -> {
             let next_len: u64 = worklist_len - 1;
             let requester: u64 = worklist[next_len];
-            transition requester < package_count {
+            match requester < package_count {
                 true -> {
                     let req_mask: u8 = masks[requester];
                     let step: WorklistStep = propagate_edges_for_requester(
@@ -319,7 +328,8 @@ machine run_roster_worklist(
             }
         },
         false -> ROSTER_OK
-    }
+    };
+    outcome
 }
 
 machine validate_and_count_masks(
@@ -329,8 +339,9 @@ machine validate_and_count_masks(
     accumulator: u64
 ) -> RosterResult
     requires package_count <= masks.length, index <= package_count, package_count <= 1000000, accumulator <= index + index
-    terminates by package_count - index {
-    transition index < package_count {
+    terminates by package_count - index
+{
+    let outcome: RosterResult = match index < package_count {
         true -> {
             let mask: u8 = masks[index];
             match mask == 0 {
@@ -342,7 +353,8 @@ machine validate_and_count_masks(
             }
         },
         false -> RosterResult { status: ROSTER_OK, occurrence_count: accumulator }
-    }
+    };
+    outcome
 }
 
 public machine derive_occurrence_roster(
@@ -352,8 +364,9 @@ public machine derive_occurrence_roster(
     out_masks: @mutable [u8],
     worklist: @mutable [u64]
 ) -> RosterResult
-    requires package_count <= out_masks.length, package_count <= 1000000 {
-    transition root_idx < package_count {
+    requires package_count <= out_masks.length, package_count <= 1000000
+{
+    let outcome: RosterResult = match root_idx < package_count {
         true -> {
             let edge_status: u8 = validate_edges_loop(package_count, edges, 0);
             match edge_status != ROSTER_OK {
@@ -361,10 +374,10 @@ public machine derive_occurrence_roster(
                 false -> {
                     let _z: u64 = zero_u8_prefix(out_masks, package_count, 0);
                     out_masks[root_idx] = PURPOSE_PRODUCT_BIT;
-                    transition edges.length == 0 {
+                    match edges.length == 0 {
                         true -> validate_and_count_masks(out_masks, package_count, 0, 0),
                         false -> {
-                            transition worklist.length >= 1 {
+                            match worklist.length >= 1 {
                                 true -> {
                                     worklist[0] = root_idx;
                                     let unpopulated_bits: u64 = package_count * 2 - 1;
@@ -382,7 +395,8 @@ public machine derive_occurrence_roster(
             }
         },
         false -> RosterResult { status: ROSTER_ERR_UNKNOWN_PACKAGE, occurrence_count: 0 }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -405,8 +419,9 @@ machine find_build_purpose_pkg(
     index: u64
 ) -> AdmitResult
     requires package_count <= masks.length, index <= package_count
-    terminates by package_count - index {
-    transition index < package_count {
+    terminates by package_count - index
+{
+    let outcome: AdmitResult = match index < package_count {
         true -> {
             match (masks[index] & PURPOSE_BUILD_BIT) != 0 {
                 true -> AdmitResult {
@@ -417,7 +432,8 @@ machine find_build_purpose_pkg(
             }
         },
         false -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 }
-    }
+    };
+    outcome
 }
 
 public machine check_build_activation_admitted(
@@ -425,8 +441,9 @@ public machine check_build_activation_admitted(
     masks: @[u8],
     package_count: u64
 ) -> AdmitResult
-    requires package_count <= masks.length {
-    match has_execution_profile {
+    requires package_count <= masks.length
+{
+    transition has_execution_profile {
         true -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 },
         false -> find_build_purpose_pkg(masks, package_count, 0)
     }
@@ -477,7 +494,7 @@ public machine decide_prior_occurrence_action(
     let prior_build_matches: bool8 = field_value.has_prior && field_value.same_position && field_value.same_purpose && field_value.same_build_snapshot
         && field_value.same_resolution && field_value.same_restricted_requests && field_value.same_eval_usage && field_value.same_observation_summary
         && field_value.same_preparations && field_value.same_build_handoff;
-    match prior_build_matches {
+    let outcome: u8 = match prior_build_matches {
         true ->
             match field_value.same_full_inputs {
                 true -> PRIOR_ACTION_CARRY_FORWARD,
@@ -492,7 +509,8 @@ public machine decide_prior_occurrence_action(
                     }
             },
         false -> PRIOR_ACTION_COMPILE_FRESH
-    }
+    };
+    outcome
 }
 
 machine all_audits_match_loop(
@@ -501,8 +519,9 @@ machine all_audits_match_loop(
     index: u64
 ) -> bool8
     requires index <= review_audit_hashes.length
-    terminates by review_audit_hashes.length - index {
-    transition index < review_audit_hashes.length {
+    terminates by review_audit_hashes.length - index
+{
+    let outcome: bool8 = match index < review_audit_hashes.length {
         true -> {
             match review_audit_hashes[index] == root_audit_hash {
                 true -> all_audits_match_loop(review_audit_hashes, root_audit_hash, index + 1),
@@ -510,7 +529,8 @@ machine all_audits_match_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine service_audits_already_converged(
@@ -559,16 +579,18 @@ machine binding_role_prefix_contains(
 ) -> bool8
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index {
-    transition probe_index < prefix_count {
+    terminates by prefix_count - probe_index
+{
+    let outcome: bool8 = match probe_index < prefix_count {
         false -> false,
         true -> {
-            transition binding_role_equal(entries[probe_index], target) {
+            match binding_role_equal(entries[probe_index], target) {
                 true -> true,
                 false -> binding_role_prefix_contains(entries, prefix_count, target, probe_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine consumer_group_prefix_contains(
@@ -580,17 +602,19 @@ machine consumer_group_prefix_contains(
 ) -> bool8
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index {
-    transition probe_index < prefix_count {
+    terminates by prefix_count - probe_index
+{
+    let outcome: bool8 = match probe_index < prefix_count {
         false -> false,
         true -> {
             let entry: SemanticBindingRoleKey = entries[probe_index];
-            transition entry.consumer_identifier == consumer_identifier && entry.purpose == purpose {
+            match entry.consumer_identifier == consumer_identifier && entry.purpose == purpose {
                 true -> true,
                 false -> consumer_group_prefix_contains(entries, prefix_count, consumer_identifier, purpose, probe_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_semantic_binding_roles(
@@ -604,8 +628,9 @@ machine scan_semantic_binding_roles(
     requires entry_index >= 1u64
     requires entry_index <= entry_count
     requires group_count <= entry_index
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: SemanticBindingValidationResult = match entry_index < entry_count {
         false -> {
             SemanticBindingValidationResult {
                 is_unique: true,
@@ -616,7 +641,7 @@ machine scan_semantic_binding_roles(
         true -> {
             let previous: SemanticBindingRoleKey = entries[entry_index - 1u64];
             let current: SemanticBindingRoleKey = entries[entry_index];
-            transition current.purpose != PURPOSE_PRODUCT && current.purpose != PURPOSE_BUILD {
+            match current.purpose != PURPOSE_PRODUCT && current.purpose != PURPOSE_BUILD {
                 true -> {
                     SemanticBindingValidationResult {
                         is_unique: false,
@@ -625,7 +650,7 @@ machine scan_semantic_binding_roles(
                     }
                 },
                 false -> {
-                    transition strictly_ascending && binding_role_less(previous, current) {
+                    match strictly_ascending && binding_role_less(previous, current) {
                         true -> {
                             let same_consumer_group: bool8 = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
                             let next_group_count: u64 = match same_consumer_group {
@@ -635,7 +660,7 @@ machine scan_semantic_binding_roles(
                             scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, true, next_group_count)
                         },
                         false -> {
-                            transition binding_role_equal(previous, current) {
+                            match binding_role_equal(previous, current) {
                                 true -> {
                                     SemanticBindingValidationResult {
                                         is_unique: false,
@@ -644,7 +669,7 @@ machine scan_semantic_binding_roles(
                                     }
                                 },
                                 false -> {
-                                    transition binding_role_prefix_contains(entries, entry_index, current, 0u64) {
+                                    match binding_role_prefix_contains(entries, entry_index, current, 0u64) {
                                         true -> {
                                             SemanticBindingValidationResult {
                                                 is_unique: false,
@@ -674,7 +699,8 @@ machine scan_semantic_binding_roles(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `semantic_bindings.rs::semantic_bindings_by_consumer`:
@@ -684,8 +710,9 @@ public machine validate_semantic_binding_roles_monotonic(
     entries: @[SemanticBindingRoleKey],
     entry_count: u64
 ) -> SemanticBindingValidationResult
-    requires entry_count <= entries.length {
-    transition entry_count == 0u64 {
+    requires entry_count <= entries.length
+{
+    let outcome: SemanticBindingValidationResult = match entry_count == 0u64 {
         true -> {
             SemanticBindingValidationResult {
                 is_unique: true,
@@ -695,7 +722,7 @@ public machine validate_semantic_binding_roles_monotonic(
         },
         false -> {
             let first: SemanticBindingRoleKey = entries[0u64];
-            transition first.purpose != PURPOSE_PRODUCT && first.purpose != PURPOSE_BUILD {
+            match first.purpose != PURPOSE_PRODUCT && first.purpose != PURPOSE_BUILD {
                 true -> {
                     SemanticBindingValidationResult {
                         is_unique: false,
@@ -704,7 +731,7 @@ public machine validate_semantic_binding_roles_monotonic(
                     }
                 },
                 false -> {
-                    transition entry_count == 1u64 {
+                    match entry_count == 1u64 {
                         true -> {
                             SemanticBindingValidationResult {
                                 is_unique: true,
@@ -719,5 +746,6 @@ public machine validate_semantic_binding_roles_monotonic(
                 }
             }
         }
-    }
+    };
+    outcome
 }

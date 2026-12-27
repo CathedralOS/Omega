@@ -131,7 +131,7 @@ public machine solve_optimization_unit_dominance(
         next_row,
         rows
     );
-    match solved && blocks.length <= 1000000u64 {
+    transition solved && blocks.length <= 1000000u64 {
         true -> |odom|::dom_contains_slices(blocks, (blocks.length + 63u64) / 64u64, @rows[..], target_block, candidate_dom),
         false -> false
     }
@@ -249,7 +249,8 @@ public machine sort_dedup_atomic_writes(
     count: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= count && result <= buffer.length {
+    ensures result <= count && result <= buffer.length
+{
     |ac|::sort_dedup_writes(buffer, count)
 }
 
@@ -265,7 +266,8 @@ public machine compute_atomic_reaching_writes_with_scratch(
     pending_block: @mutable [u64],
     reached_out: @mutable [|ac|::ReachingWrite]
 ) -> |ac|::ReachingWritesOutcome
-    ensures result.count <= reached_out.length {
+    ensures result.count <= reached_out.length
+{
     |ac|::compute_reaching_writes_with_scratch(
         blocks,
         operations,
@@ -295,7 +297,8 @@ public machine check_atomic_residency_edge_with_scratch(
     reached_capacity_exceeded: bool8,
     covered_scratch: @mutable [u8]
 ) -> u32
-    requires reached_count <= reached.length {
+    requires reached_count <= reached.length
+{
     |ac|::residency_edge_violation_with_scratch(
         is_member,
         reader_block,
@@ -383,7 +386,8 @@ public machine ao_compute_function_place_facts(
     shared_refs_scratch: @mutable [|pf|::PfPlacePair],
     field_shared_scratch: @mutable [|pf|::PfPlacePair]
 ) -> |pf|::PfComputeResult
-    ensures result.fact_count <= out_facts.length {
+    ensures result.fact_count <= out_facts.length
+{
     |pf|::pf_compute_function_place_facts(
         types,
         fields,

@@ -7,21 +7,22 @@ const POS_I16: i16 = 32767i16;
 machine cmp_i8(a: u8, b: u8) -> i8
     ensures result >= -1i8 && result <= 1i8
 {
-    match a < b {
+    let outcome: i8 = match a < b {
         true -> -1i8,
         false -> match a > b { true -> 1i8, false -> 0i8 }
-    }
+    };
+    outcome
 }
 machine widen(x: i8, y: i16) -> i64 {
     let a: i32 = x as i32;
     let b: i64 = y as i64;
-    match a < 0i32 { true -> b, false -> 0i64 }
+    transition a < 0i32 { true -> b, false -> 0i64 }
 }
 machine pick_a(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
-    match idx < last { true -> s[idx + 1u64], false -> 0u8 }
+    transition idx < last { true -> s[idx + 1u64], false -> 0u8 }
 }
 machine pick_b(s: @[u8], last: u64, idx: u64) -> u8 requires last < s.length {
-    match idx < last { true -> s[1u64 + idx], false -> 0u8 }
+    transition idx < last { true -> s[1u64 + idx], false -> 0u8 }
 }
 machine main() -> u8 terminates? {
     mutable arr: [u8; 4];
@@ -33,7 +34,7 @@ machine main() -> u8 terminates? {
     let w: i64 = widen(-1i8, -32768i16);
     let pa: u8 = pick_a(@arr[0..4], 3u64, 1u64);
     let pb: u8 = pick_b(@arr[0..4], 3u64, 2u64);
-    match (c1 == -1i8) && (c1 < 0i8) && (c2 == 0i8) && (c3 == 1i8) &&
+    transition (c1 == -1i8) && (c1 < 0i8) && (c2 == 0i8) && (c3 == 1i8) &&
         (NEG_I8 < POS_I8) && (NEG_I16 < POS_I16) && (w == -32768i64) &&
         (pa == 20u8) && (pb == 22u8) {
         true -> 42u8,

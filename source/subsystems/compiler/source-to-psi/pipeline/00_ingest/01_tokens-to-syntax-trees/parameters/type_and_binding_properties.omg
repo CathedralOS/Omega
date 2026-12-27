@@ -26,7 +26,7 @@ public const STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN: u32 = 2u32;
 public machine classify_type_property_word(
     word_bytes: @[u8]
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         |keywords|::lexeme_equals(word_bytes, "copy") -> TYPE_PROPERTY_COPY,
         |keywords|::lexeme_equals(word_bytes, "linear") -> TYPE_PROPERTY_LINEAR,
         |keywords|::lexeme_equals(word_bytes, "zero_init") -> TYPE_PROPERTY_RETIRED_ZERO_INIT,
@@ -35,7 +35,8 @@ public machine classify_type_property_word(
         |keywords|::lexeme_equals(word_bytes, "sized") -> TYPE_PROPERTY_COMPUTED_SIZED,
         |keywords|::lexeme_equals(word_bytes, "erased") -> TYPE_PROPERTY_ERASED,
         _ -> TYPE_PROPERTY_UNKNOWN
-    }
+    };
+    outcome
 }
 
 // Step the `[copy]` / `[linear]` multiplicity property state machine.
@@ -47,15 +48,16 @@ public machine apply_multiplicity_property(
         true -> MULTIPLICITY_COPY,
         false -> MULTIPLICITY_LINEAR
     };
-    transition current_state == MULTIPLICITY_UNSET {
+    let outcome: u32 = match current_state == MULTIPLICITY_UNSET {
         true -> incoming_state,
         false -> {
-            transition current_state == incoming_state {
+            match current_state == incoming_state {
                 true -> MULTIPLICITY_DUPLICATE,
                 false -> MULTIPLICITY_CONFLICT
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate clauses on a structural machine parameter contract.
@@ -63,13 +65,14 @@ public machine validate_structural_machine_contract(
     admitted_same_stack_bytes: u64,
     service_reach_is_installation_bound: bool8
 ) -> u32 {
-    transition admitted_same_stack_bytes != 0u64 {
+    let outcome: u32 = match admitted_same_stack_bytes != 0u64 {
         true -> STRUCTURAL_CONTRACT_STACK_FORBIDDEN,
         false -> {
-            transition service_reach_is_installation_bound {
+            match service_reach_is_installation_bound {
                 true -> STRUCTURAL_CONTRACT_INSTALLATION_BOUND_FORBIDDEN,
                 false -> STRUCTURAL_CONTRACT_OK
             }
         }
-    }
+    };
+    outcome
 }

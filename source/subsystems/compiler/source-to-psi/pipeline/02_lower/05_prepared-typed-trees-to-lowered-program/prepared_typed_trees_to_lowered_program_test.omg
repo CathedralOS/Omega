@@ -258,10 +258,11 @@ machine s05_make_span(
 machine s05_make_name(
     table: @mutable |exprs|::ExpressionTable
 ) -> |exprs|::ExpressionNode {
-    match table.count == 0u64 {
+    let outcome: |exprs|::ExpressionNode = match table.count == 0u64 {
         true -> |exprs|::ExpressionNode::Name { members: s05_make_span(1u64, 1u64), extra: 0u32 },
         false -> |exprs|::ExpressionNode::Name { members: s05_make_span(1u64, 1u64), extra: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine test_shared_ref_depth2_capacity_and_swap_buffer_lowering_twins()
@@ -669,10 +670,11 @@ public machine test_shared_ref_depth2_capacity_and_swap_buffer_lowering_twins()
 machine s05_make_plain_name(
     table: @mutable |exprs|::ExpressionTable
 ) -> |exprs|::ExpressionNode {
-    match table.count == 0u64 {
+    let outcome: |exprs|::ExpressionNode = match table.count == 0u64 {
         true -> |exprs|::ExpressionNode::Name { members: s05_make_span(1u64, 1u64), extra: 0u32 },
         false -> |exprs|::ExpressionNode::Name { members: s05_make_span(1u64, 1u64), extra: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine test_stage05_generic_zero_and_result_length_ensures_twins()
@@ -695,7 +697,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |rside|::resolved_syntax_side_table_create() {
+        let outcome: i32 = match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> 1i32,
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                 mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
@@ -706,7 +708,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |rside|::resolved_syntax_side_table_release(move resolved);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_typed(
@@ -715,7 +718,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |tside|::typed_syntax_side_table_create() {
+        let outcome: i32 = match |tside|::typed_syntax_side_table_create() {
             |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> 2i32,
             |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                 mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
@@ -726,7 +729,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |tside|::typed_syntax_side_table_release(move typed);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_prepared(
@@ -736,7 +740,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |pside|::prepared_syntax_side_table_create() {
+        let outcome: i32 = match |pside|::prepared_syntax_side_table_create() {
             |pside|::PreparedCreateOutcome::Failed -> 3i32,
             |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                 mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
@@ -747,7 +751,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |pside|::prepared_syntax_side_table_release(move prepared);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_tables(
@@ -758,7 +763,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |trees|::syntax_tree_tables_create() {
+        let outcome: i32 = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> 4i32,
             |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                 mutable tables: |trees|::SyntaxTreeTables = move tables_init;
@@ -769,7 +774,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |trees|::syntax_tree_tables_release(move tables);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_clauses(
@@ -781,7 +787,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |machines|::clause_page_create() {
+        let outcome: i32 = match |machines|::clause_page_create() {
             |machines|::ClausePageCreateOutcome::Failed -> 5i32,
             |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                 mutable clauses: |machines|::ClausePage = move clauses_init;
@@ -789,7 +795,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |machines|::clause_page_release(move clauses);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_checks(
@@ -802,7 +809,7 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |ir|::lowered_program_create() {
+        let outcome: i32 = match |ir|::lowered_program_create() {
             |ir|::LoweredProgramCreateOutcome::Failed -> 6i32,
             |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
                 mutable program: |ir|::LoweredProgram = move program_init;
@@ -1104,7 +1111,8 @@ public machine check_stage05_generic_zero_and_result_length_ensures_twins(
                 |ir|::lowered_program_release(move program);
                 code
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1128,7 +1136,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |rside|::resolved_syntax_side_table_create() {
+        let outcome: i32 = match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> 1i32,
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                 mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
@@ -1139,7 +1147,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |rside|::resolved_syntax_side_table_release(move resolved);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_typed(
@@ -1148,7 +1157,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |tside|::typed_syntax_side_table_create() {
+        let outcome: i32 = match |tside|::typed_syntax_side_table_create() {
             |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> 2i32,
             |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                 mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
@@ -1159,7 +1168,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |tside|::typed_syntax_side_table_release(move typed);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_prepared(
@@ -1169,7 +1179,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |pside|::prepared_syntax_side_table_create() {
+        let outcome: i32 = match |pside|::prepared_syntax_side_table_create() {
             |pside|::PreparedCreateOutcome::Failed -> 3i32,
             |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                 mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
@@ -1179,7 +1189,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |pside|::prepared_syntax_side_table_release(move prepared);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_tables(
@@ -1190,7 +1201,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |trees|::syntax_tree_tables_create() {
+        let outcome: i32 = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> 4i32,
             |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                 mutable tables: |trees|::SyntaxTreeTables = move tables_init;
@@ -1199,7 +1210,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |trees|::syntax_tree_tables_release(move tables);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_clauses(
@@ -1211,7 +1223,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |machines|::clause_page_create() {
+        let outcome: i32 = match |machines|::clause_page_create() {
             |machines|::ClausePageCreateOutcome::Failed -> 5i32,
             |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                 mutable clauses: |machines|::ClausePage = move clauses_init;
@@ -1219,7 +1231,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |machines|::clause_page_release(move clauses);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_cast_and_domain_cases(
@@ -1265,7 +1278,7 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
         |tside|::domain_predicates_set(typed, (utf8_dom_sym -| 1u32) as u64, |tside|::DomainPredicate { byte_mask: |bp|::BP_VALID_UTF8,.. });
         |tside|::domain_predicates_set(typed, (unk_dom_sym -| 1u32) as u64, |tside|::DomainPredicate { byte_mask: 0u8,.. });
 
-        match |ir|::lowered_program_create() {
+        let outcome: i32 = match |ir|::lowered_program_create() {
             |ir|::LoweredProgramCreateOutcome::Failed -> 6i32,
             |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
                 mutable program: |ir|::LoweredProgram = move program_init;
@@ -1554,7 +1567,8 @@ public machine test_stage05_cast_length_and_byte_domain_ensures_twins(
                 |ir|::lowered_program_release(move program);
                 code
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1578,7 +1592,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |rside|::resolved_syntax_side_table_create() {
+        let outcome: i32 = match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> 1i32,
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                 mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
@@ -1589,7 +1603,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |rside|::resolved_syntax_side_table_release(move resolved);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_typed(
@@ -1598,7 +1613,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |tside|::typed_syntax_side_table_create() {
+        let outcome: i32 = match |tside|::typed_syntax_side_table_create() {
             |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> 2i32,
             |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                 mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
@@ -1609,7 +1624,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |tside|::typed_syntax_side_table_release(move typed);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_prepared(
@@ -1619,7 +1635,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |pside|::prepared_syntax_side_table_create() {
+        let outcome: i32 = match |pside|::prepared_syntax_side_table_create() {
             |pside|::PreparedCreateOutcome::Failed -> 3i32,
             |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                 mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
@@ -1629,7 +1645,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |pside|::prepared_syntax_side_table_release(move prepared);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_tables(
@@ -1640,7 +1657,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |trees|::syntax_tree_tables_create() {
+        let outcome: i32 = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> 4i32,
             |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                 mutable tables: |trees|::SyntaxTreeTables = move tables_init;
@@ -1649,7 +1666,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |trees|::syntax_tree_tables_release(move tables);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_clauses(
@@ -1661,7 +1679,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |machines|::clause_page_create() {
+        let outcome: i32 = match |machines|::clause_page_create() {
             |machines|::ClausePageCreateOutcome::Failed -> 5i32,
             |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
                 mutable clauses: |machines|::ClausePage = move clauses_init;
@@ -1669,7 +1687,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |machines|::clause_page_release(move clauses);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_cases(
@@ -1704,7 +1723,7 @@ public machine test_stage05_deep_result_length_field_paths_twins(
         |pside|::sym_field_offset_set(prepared, (f_run_sym -| 1u32) as u64, 0u32);
         |pside|::sym_field_offset_set(prepared, (f_count_sym -| 1u32) as u64, 3u32);
 
-        match |ir|::lowered_program_create() {
+        let outcome: i32 = match |ir|::lowered_program_create() {
             |ir|::LoweredProgramCreateOutcome::Failed -> 6i32,
             |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
                 mutable program: |ir|::LoweredProgram = move program_init;
@@ -1908,7 +1927,8 @@ public machine test_stage05_deep_result_length_field_paths_twins(
                 |ir|::lowered_program_release(move program);
                 code
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1941,7 +1961,7 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
     ) -> i32
         reaches |vm|::OsPageMemory
     {
-        transition |lower_syntax|::expr_value_map_create() {
+        let outcome: i32 = match |lower_syntax|::expr_value_map_create() {
             |lower_syntax|::ExprValueMapCreateOutcome::Failed -> 10i32,
             |lower_syntax|::ExprValueMapCreateOutcome::Ok { values as created } -> {
                 mutable values: |lower_syntax|::ExprValueMap = move created;
@@ -1966,14 +1986,15 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
                     _ -> 0i32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_coverage_growth(
     ) -> i32
         reaches |vm|::OsPageMemory
     {
-        match |coverage|::matrix_create(64u64, 256u64) {
+        let outcome: i32 = match |coverage|::matrix_create(64u64, 256u64) {
             |coverage|::MatrixCreateOutcome::Failed -> 20i32,
             |coverage|::MatrixCreateOutcome::Ok { matrix as created_m } -> {
                 mutable matrix: |coverage|::Matrix = move created_m;
@@ -1989,7 +2010,8 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
                     _ -> 0i32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_bindings(
@@ -2000,14 +2022,15 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
         requires index <= limit && limit <= 2000u64
         terminates by limit - index
     {
-        transition index == limit {
+        let outcome: bool8 = match index == limit {
             true -> true,
             false ->
                 match |lower_syntax|::push_predicate_binding(values, (index + 1u64) as u32, (index + 1001u64) as u32) {
                     false -> false,
                     true -> push_bindings(values, index + 1u64, limit)
                 }
-        }
+        };
+        outcome
     }
 
     machine pop_bindings(
@@ -2017,14 +2040,15 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
         requires remaining <= 2000u64
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false ->
                 match |lower_syntax|::pop_predicate_binding(values, remaining as u32) {
                     false -> false,
                     true -> pop_bindings(values, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine add_subjects(
@@ -2035,7 +2059,7 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
         requires index <= limit && limit <= 2000u64
         terminates by limit - index
     {
-        transition index == limit {
+        let outcome: bool8 = match index == limit {
             true -> true,
             false ->
                 match |coverage|::constrain(matrix, index as u32, 0u32, 1u32) == |ir|::LOWER_REFUSAL_NONE {
@@ -2045,7 +2069,8 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
                         add_subjects(matrix, index + 1u64, limit)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine add_extra_terms(
@@ -2056,7 +2081,7 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
         requires index <= limit && limit <= 2000u64
         terminates by limit - index
     {
-        transition index == limit {
+        let outcome: bool8 = match index == limit {
             true -> true,
             false ->
                 match |coverage|::constrain(matrix, (index % 80u64) as u32, 0u32, 2u32) == |ir|::LOWER_REFUSAL_NONE {
@@ -2066,7 +2091,8 @@ public machine test_stage05_dynamic_worklists_and_coverage_twins(
                         add_extra_terms(matrix, index + 1u64, limit)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2090,7 +2116,7 @@ public machine test_measure_with_more_than_65536_frames()
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |dyn|::allocate_zeroed::<|rankings|::RankingFrame>(65537u64) {
+    match |dyn|::allocate_zeroed::<|rankings|::RankingFrame>(65537u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -2119,7 +2145,7 @@ public machine test_measure_with_more_than_65536_frames()
             };
             |dyn|::release::<|rankings|::RankingFrame>(move storage);
         }
-    }
+    };
 }
 
 public machine test_stage05_embed_strict_comparisons_twins_suite()
@@ -2142,7 +2168,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |rside|::resolved_syntax_side_table_create() {
+        let outcome: i32 = match |rside|::resolved_syntax_side_table_create() {
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> 1i32,
             |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
                 mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
@@ -2152,7 +2178,8 @@ public machine test_stage05_embed_strict_comparisons_twins(
                 |rside|::resolved_syntax_side_table_release(move resolved);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_typed(
@@ -2161,7 +2188,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |tside|::typed_syntax_side_table_create() {
+        let outcome: i32 = match |tside|::typed_syntax_side_table_create() {
             |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> 2i32,
             |tside|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                 mutable typed: |tside|::TypedSyntaxSideTable = move typed_init;
@@ -2171,7 +2198,8 @@ public machine test_stage05_embed_strict_comparisons_twins(
                 |tside|::typed_syntax_side_table_release(move typed);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_prepared(
@@ -2181,7 +2209,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |pside|::prepared_syntax_side_table_create() {
+        let outcome: i32 = match |pside|::prepared_syntax_side_table_create() {
             |pside|::PreparedCreateOutcome::Failed -> 3i32,
             |pside|::PreparedCreateOutcome::Ok { prepared as prepared_init } -> {
                 mutable prepared: |pside|::PreparedSyntaxSideTable = move prepared_init;
@@ -2191,7 +2219,8 @@ public machine test_stage05_embed_strict_comparisons_twins(
                 |pside|::prepared_syntax_side_table_release(move prepared);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_tables(
@@ -2202,7 +2231,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         reaches |vm|::OsPageMemory
         crashes? Trap
     {
-        match |trees|::syntax_tree_tables_create() {
+        let outcome: i32 = match |trees|::syntax_tree_tables_create() {
             |trees|::SyntaxTreeTablesCreateOutcome::Failed -> 4i32,
             |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
                 mutable tables: |trees|::SyntaxTreeTables = move tables_init;
@@ -2211,7 +2240,8 @@ public machine test_stage05_embed_strict_comparisons_twins(
                 |trees|::syntax_tree_tables_release(move tables);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine equation_matches_linear_le(
@@ -2221,7 +2251,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         expected_local: u32,
         expected_coeff: i64
     ) -> bool8 {
-        match index < program.embed_equations.length {
+        let outcome: bool8 = match index < program.embed_equations.length {
             false -> false,
             true -> {
                 let eq: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
@@ -2233,7 +2263,8 @@ public machine test_stage05_embed_strict_comparisons_twins(
                     && eq.terms[1].second.field == 0u32 && eq.terms[1].coeff == expected_coeff;
                 eq.relation == |ir|::EMBED_REL_LE && eq.term_count == 2u8 && ((t0_const && t1_param) || (t0_param && t1_const))
             }
-        }
+        };
+        outcome
     }
 
     machine run_cases(
@@ -2259,7 +2290,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
         let param_base_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_PARAMETER, machine_sym, 3003u32, true, 0u32, 2u64, 3u64);
         let math_int_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0u32, 0u32, 0u32);
 
-        match |ir|::lowered_program_create() {
+        let outcome: i32 = match |ir|::lowered_program_create() {
             |ir|::LoweredProgramCreateOutcome::Failed -> 5i32,
             |ir|::LoweredProgramCreateOutcome::Ok { program as program_init } -> {
                 mutable program: |ir|::LoweredProgram = move program_init;
@@ -2446,6 +2477,7 @@ public machine test_stage05_embed_strict_comparisons_twins(
                 |ir|::lowered_program_release(move program);
                 code
             }
-        }
+        };
+        outcome
     }
 }

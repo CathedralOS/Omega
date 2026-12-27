@@ -6,7 +6,7 @@ machine append_word(output: @mutable [u8], position: u64) -> u64
 }
 
 machine fill(output: @mutable [u8]) -> u64 {
-    match output.length < 48u64 {
+    let outcome: u64 = match output.length < 48u64 {
         true -> 0u64,
         false -> {
             let first: u64 = append_word(output, 0u64);
@@ -22,13 +22,14 @@ machine fill(output: @mutable [u8]) -> u64 {
             let eleventh: u64 = append_word(output, tenth);
             append_word(output, eleventh)
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable output: [u8; 48];
     let end: u64 = fill(@mutable output[..]);
-    match end == 48u64 {
+    transition end == 48u64 {
         true -> output[47u64],
         _ -> 1u8
     }

@@ -11,15 +11,17 @@ public trait AllocationTrafficTests {
 public data AllocationTrafficTestFn = machine() crashes? Trap;
 
 public machine run_allocation_traffic_test<const Test: AllocationTrafficTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -40,12 +42,13 @@ machine simulate_plan(
 ) -> |sch|::TrafficCount
     requires requests.length >= 4u64 && index <= 4u64 && stores <= 16u64 && reloads <= 16u64
     ensures result.stores <= 32u64 && result.reloads <= 32u64
-    terminates by 4u64 - index {
+    terminates by 4u64 - index
+{
     let dirty_val: u64 = match has_carried && carried_dirty {
         true -> 1u64,
         false -> 0u64
     };
-    transition index < 4u64 {
+    let outcome: |sch|::TrafficCount = match index < 4u64 {
         false -> |sch|::TrafficCount { stores: stores + dirty_val, reloads: reloads },
         true -> {
             let req: |sch|::SpillRequest = requests[index];
@@ -111,7 +114,8 @@ machine simulate_plan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exhaustive_oracle_4(
@@ -122,8 +126,9 @@ machine exhaustive_oracle_4(
     best_reloads: u64
 ) -> |sch|::TrafficCount
     requires requests.length >= 4u64 && plan <= 81u64 && best_stores <= 32u64 && best_reloads <= 32u64
-    terminates by 81u64 - plan {
-    transition plan < 81u64 {
+    terminates by 81u64 - plan
+{
+    let outcome: |sch|::TrafficCount = match plan < 81u64 {
         false -> |sch|::TrafficCount { stores: best_stores, reloads: best_reloads },
         true -> {
             let cand: |sch|::TrafficCount = simulate_plan(requests, 0u64, plan, false, 0u32, false, 0u64, 0u64);
@@ -138,12 +143,14 @@ machine exhaustive_oracle_4(
             };
             exhaustive_oracle_4(requests, plan + 1u64, true, next_s, next_r)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_spill_traffic_dp_and_exhaustive_oracle()
     satisfies AllocationTrafficTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots_small: [u32; 4];
     mutable dp_a_small: [|sch|::StateEntry; 9];
     mutable dp_b_small: [|sch|::StateEntry; 9];
@@ -209,8 +216,9 @@ public machine test_spill_traffic_dp_and_exhaustive_oracle()
         dp_b: @mutable [|sch|::StateEntry]
     ) -> bool8
         requires pattern <= 256u64
-        terminates by 256u64 - pattern {
-        transition pattern < 256u64 {
+        terminates by 256u64 - pattern
+    {
+        let outcome: bool8 = match pattern < 256u64 {
             false -> true,
             true -> {
                 let reqs: [|sch|::SpillRequest; 4] = [
@@ -238,13 +246,15 @@ public machine test_spill_traffic_dp_and_exhaustive_oracle()
                     true -> check_all_four_request_traces(pattern + 1u64, slots, dp_a, dp_b)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_block_traffic_and_indirect_spill_cost()
     satisfies AllocationTrafficTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable win_reqs: [|sch|::SpillRequest; 8];
     mutable slots: [u32; 8];
     mutable dp_a: [|sch|::StateEntry; 17];
@@ -344,7 +354,8 @@ public machine test_block_traffic_and_indirect_spill_cost()
 
 public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_counts()
     satisfies AllocationTrafficTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Multi-function CSR with unsorted initial copy IDs, empty middle function, and non-copies.
     // Fn 0: insts [0..3) -> IDs [9 (CopyI64), 4 (Call), 3 (CopyF64)] -> sorted copies [3, 9].
     // Fn 1: insts [3..3) -> empty -> [].
@@ -443,7 +454,8 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
 
 public machine test_traffic_entrypoints_wiring()
     satisfies AllocationTrafficTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|tr|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
     require_ok(!|tr|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
 
@@ -467,8 +479,9 @@ machine fill_280_spill_rows(
     index: u64
 )
     requires rows.length == 280u64 && reqs.length == 280u64 && index <= 280u64
-    terminates by 280u64 - index {
-    transition index < 280u64 {
+    terminates by 280u64 - index
+{
+    match index < 280u64 {
         false -> {},
         true -> {
             let is_store: bool8 = (index % 2u64) == 0u64;
@@ -488,12 +501,13 @@ machine fill_280_spill_rows(
             reqs[index] = |sch|::SpillRequest { slot: 0u32, writes: is_store };
             fill_280_spill_rows(rows, reqs, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_spill_traffic_and_schedule_beyond_256()
     satisfies AllocationTrafficTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|scale|::request_bounds());
     // 280 alternating store/load requests to slot 0 (exceeding old 256-request cap).
     mutable rows: [|sc|::TrafficInstructionRow; 280];

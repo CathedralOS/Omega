@@ -21,7 +21,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -35,7 +36,8 @@ machine expect_refused(
     expected_code: u8,
     workspace: @mutable |envelope|::Stage02Workspace
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |envelope|::ParseAndResolveResult = |envelope|::parse_and_resolve_text(source, workspace);
     require_ok(
         match outcome {
@@ -63,7 +65,8 @@ machine child(
     spelling: @[u8],
     kind: u8
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let name: u32 = |side|::lookup_name_id(@symbols.names, spelling);
     let symbol: u32 = |side|::find_child_by_name_and_kind(symbols, owner, name, kind);
     require_ok(name != 0);
@@ -76,7 +79,8 @@ machine contains(
     symbol: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         symbol == 0 || remaining == 0 || remaining > bindings.length -> false,
         bindings[remaining - 1] == symbol -> true,
@@ -86,7 +90,8 @@ machine contains(
 
 public machine test_end_to_end_multi_declaration_positive_resolution()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "package app::core; use dep/util.omg as util; const LIMIT: u64 = 16u64; public data Mode [copy] { case Fast; case Safe(limit: u64); } public data Counter [copy] { total: u64; mode: Mode; custom: u13; } const Counter::ZERO: u64 = 0u64; public data CounterAlias = Counter; public trait Runner { machine step(value: u64) -> u64; } public machine reset() -> Counter { Counter { total: Counter::ZERO, mode: Mode::Fast, custom: 1 } } public machine run_step(input: u64) -> u64 satisfies Runner::step { let doubled: u64 = input + LIMIT; let helper_out: u64 = local_helper(doubled); let ext: |util|::Handle = |util|::make(helper_out); let wrapped: u64 in Wrapping = doubled; wrapped machine local_helper(amount: u64) -> u64 { amount + Counter::ZERO } }public data Handle { value: u64; } public machine make(value: u64) -> Handle { Handle { value: value } }";
     let split: u64 = 743;
     require_ok(split <= bytes.length);
@@ -175,7 +180,8 @@ public machine test_end_to_end_multi_declaration_positive_resolution()
 
 public machine test_scoped_field_uses_the_imported_record()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use tables.omg; data Header { stamp: u64; } machine inspect() { |tables|::Header::stamp }public data Header { stamp: u32; }";
     let split: u64 = 89;
     require_ok(split <= bytes.length);
@@ -237,7 +243,8 @@ public machine test_scoped_field_uses_the_imported_record()
 
 public machine test_callback_relation_resolves_borrowed_subject_and_result()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -274,18 +281,21 @@ public machine test_callback_relation_resolves_borrowed_subject_and_result()
         binder: u32,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || remaining > |side|::MAX_EXPR_SYMS -> false,
             |side|::call_routes_get(resolved, remaining - 1).kind == |side|::CALL_CALLBACK_RELATION -> |side|::expr_syms_get(resolved, remaining - 1) == binder,
             _ -> has_relation(resolved, binder, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
 public machine test_signature_predicate_uses_its_parameter_scope()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -314,7 +324,8 @@ public machine test_signature_predicate_uses_its_parameter_scope()
 
 public machine test_applied_requirement_keeps_both_argument_lists()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -348,7 +359,8 @@ public machine test_applied_requirement_keeps_both_argument_lists()
 
 public machine test_numbered_inline_case_stays_under_its_record()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -373,7 +385,8 @@ public machine test_numbered_inline_case_stays_under_its_record()
 
 public machine test_integer_width_requires_a_value_binder()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -393,7 +406,8 @@ public machine test_integer_width_requires_a_value_binder()
 
 public machine test_scoped_fields_stay_with_the_selected_owner()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -424,7 +438,8 @@ public machine test_scoped_fields_stay_with_the_selected_owner()
 
 public machine test_local_aliases_reuse_the_product_entry_declarations()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use dep.omg; use main.omg as own; data Cell { value: u64; } machine identify(x: |own|::Cell) -> |own|::Cell { x }use main.omg; public data Boxed { item: |main|::Cell; }";
     let split: u64 = 113;
     require_ok(split <= bytes.length);
@@ -563,8 +578,9 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     ) -> |resolve_batch|::ModuleResult
         requires 2 <= pages.len
-        crashes? Trap {
-        match |syntax|::parsed_text_create() {
+        crashes? Trap
+    {
+        let outcome: |resolve_batch|::ModuleResult = match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -586,13 +602,15 @@ public machine test_local_aliases_reuse_the_product_entry_declarations()
                 |syntax|::parsed_text_release(move _ep);
                 _res
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_an_entry_alias_does_not_export_builtin_types()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use main.omg as own; data Cell { value: |own|::u64; }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, entry.length)];
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 0 }];
@@ -645,7 +663,8 @@ public machine test_an_entry_alias_does_not_export_builtin_types()
 
 public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use dep.omg; data Counter { total: u64; }public data Other {}";
     let split: u64 = 41;
     require_ok(split <= bytes.length);
@@ -722,9 +741,10 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     ) -> |resolve_batch|::ModuleResult
         requires 2 <= pages.len
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-        match |syntax|::parsed_text_create() {
+        let outcome: |resolve_batch|::ModuleResult = match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -746,13 +766,15 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
                 |syntax|::parsed_text_release(move _ep);
                 _res
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_end_to_end_generics_and_match_scoping_positive()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "data Box<T, const N: u64> { items: [T; N]; } data Option<T> { case Some(value: T); case None; } machine sum_box<T>(seed: u64, item: T, opt: Option<u64>) -> u64 { let total: u64 = match opt { Option::Some { value } -> seed + value, Option::None -> seed }; total }";
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
@@ -769,7 +791,8 @@ public machine test_end_to_end_generics_and_match_scoping_positive()
 
 public machine test_callable_alias_signature_scope()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -793,7 +816,8 @@ public machine test_callable_alias_signature_scope()
 
 public machine test_end_to_end_duplicate_declaration_and_member_refusals()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -821,7 +845,8 @@ public machine test_end_to_end_duplicate_declaration_and_member_refusals()
 
 public machine test_end_to_end_unresolved_types_symbols_imports_and_domains()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -867,7 +892,8 @@ public machine test_end_to_end_unresolved_types_symbols_imports_and_domains()
 
 public machine test_domain_declarations_keep_carriers_and_generic_scope()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -897,7 +923,8 @@ public machine test_domain_declarations_keep_carriers_and_generic_scope()
 
 public machine test_case_and_domain_membership_share_the_exact_carrier()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -914,7 +941,8 @@ public machine test_case_and_domain_membership_share_the_exact_carrier()
 
 public machine test_deferred_resolution_refusals_reach_typing()
     satisfies SymbolResolutionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage03_workspace_create() {
         |envelope|::Stage03WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -935,10 +963,11 @@ public machine test_deferred_resolution_refusals_reach_typing()
         expected: u8,
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |envelope|::parse_resolve_and_type_text(source, workspace) {
             |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == expected),
             _ -> require_ok(false)
-        }
+        };
     }
 }

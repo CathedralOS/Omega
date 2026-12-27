@@ -275,7 +275,7 @@ machine half_window<'row>(
     which: i32
 ) -> HeldTicks<'row>
     ensures result.values.length == 2 {
-    match which {
+    transition which {
         0 -> HeldTicks { values: @mutable items[0..2] },
         _ -> HeldTicks { values: @mutable items[2..4] }
     }

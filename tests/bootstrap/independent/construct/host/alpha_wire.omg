@@ -12,13 +12,14 @@ machine append(
 ) -> bool8
     reaches none {
     let position: u64 = output.length;
-    transition position <= |alpha|::OCREQ_SUBJECT_LIMIT && value.length <= |alpha|::OCREQ_SUBJECT_LIMIT - position {
+    let outcome: bool8 = match position <= |alpha|::OCREQ_SUBJECT_LIMIT && value.length <= |alpha|::OCREQ_SUBJECT_LIMIT - position {
         false -> false,
         true -> {
             output.length = position + value.length;
             |buf|::buffer_write_bytes_at(output, position, value)
         }
-    }
+    };
+    outcome
 }
 
 machine word(
@@ -27,13 +28,14 @@ machine word(
 ) -> bool8
     reaches none {
     let position: u64 = output.length;
-    transition value <= 4294967295u64 && position <= |alpha|::OCREQ_SUBJECT_LIMIT - 4u64 {
+    let outcome: bool8 = match value <= 4294967295u64 && position <= |alpha|::OCREQ_SUBJECT_LIMIT - 4u64 {
         false -> false,
         true -> {
             output.length = position + 4u64;
             |buf|::buffer_write_u32_le_at(output, position, value as u32)
         }
-    }
+    };
+    outcome
 }
 
 machine field(
@@ -53,14 +55,14 @@ machine order_packages(
 ) -> bool8
     terminates?
     reaches none {
-    transition index >= total {
+    let advanced: bool8 = match index >= total {
         true -> true,
         false ->
             match index < 2048u64 {
                 false -> false,
                 true ->
                     match subject.selected[index] {
-                        false -> order_packages(subject, names, store, index + 1u64, total),
+                        false -> true,
                         true -> {
                             let pkg: |model|::Package = subject.packages[index];
                             let bundled: bool8 = pkg.role >= 2u32;
@@ -75,24 +77,26 @@ machine order_packages(
                             ) && field(store, @names[pkg.member_start..pkg.member_end]);
                             let end: u64 = store.length;
                             let raw: @[u8] = |pages|::as_slice::<u8>(@store.run);
-                            transition wrote && start <= end && end <= raw.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
+                            match wrote && start <= end && end <= raw.length && pkg.name_start < pkg.name_end && pkg.name_end <= names.length {
                                 false -> false,
                                 true -> {
                                     subject.packages[index].lineage_start = start;
                                     subject.packages[index].lineage_end = end;
-                                    match |alpha|::blake3_package_key(
-                                            @names[pkg.name_start..pkg.name_end],
-                                            @raw[start..end],
-                                            @mutable subject.packages[index].key
-                                        ) && |model|::insert_package(subject, index) {
-                                        false -> false,
-                                        true -> order_packages(subject, names, store, index + 1u64, total)
-                                    }
+                                    |alpha|::blake3_package_key(
+                                        @names[pkg.name_start..pkg.name_end],
+                                        @raw[start..end],
+                                        @mutable subject.packages[index].key
+                                    ) && |model|::insert_package(subject, index)
                                 }
                             }
                         }
                     }
             }
+    };
+    transition {
+        index >= total -> true,
+        advanced -> order_packages(subject, names, store, index + 1u64, total),
+        _ -> false
     }
 }
 
@@ -106,7 +110,7 @@ machine order_edges(
     terminates?
     reaches none {
     let rows: @[u8] = |pages|::as_slice::<u8>(@table.run);
-    transition offset == table.length {
+    let advanced: bool8 = match offset == table.length {
         true -> true,
         false ->
             match offset <= table.length && table.length <= rows.length && table.length - offset >= 16u64 && rows.length >= 4u64 && offset <= rows.length - 4u64
@@ -115,7 +119,7 @@ machine order_edges(
                 true -> {
                     let owner: u64 = |buf|::read_u32_le(rows, offset) as u64;
                     let target: u64 = |buf|::read_u32_le(rows, offset +| 4u64) as u64;
-                    transition owner < 2048u64 && target < 2048u64 {
+                    match owner < 2048u64 && target < 2048u64 {
                         false -> false,
                         true -> {
                             let kept: bool8 = !subject.selected[owner] || (subject.selected[target] && |model|::insert_edge(
@@ -129,14 +133,16 @@ machine order_edges(
                                     end: |buf|::read_u32_le(rows, offset +| 12u64) as u64
                                 }
                             ));
-                            match kept {
-                                false -> false,
-                                true -> order_edges(subject, names, scope, table, offset +| 16u64)
-                            }
+                            kept
                         }
                     }
                 }
             }
+    };
+    transition {
+        offset == table.length -> true,
+        advanced -> order_edges(subject, names, scope, table, offset +| 16u64),
+        _ -> false
     }
 }
 
@@ -149,7 +155,7 @@ machine write_packages(
 ) -> bool8
     terminates?
     reaches none {
-    transition position >= subject.count {
+    let advanced: bool8 = match position >= subject.count {
         true -> true,
         false ->
             match position < 2048u64 && subject.order[position] < 2048u64 && subject.core < 2048u64 {
@@ -181,12 +187,14 @@ machine write_packages(
                             false -> write_span(output, names, pkg.member_start, pkg.member_end, true) == true
                         }
                     );
-                    match identity && word(output, role) && write_span(output, snapshots, pkg.snapshot_start, pkg.snapshot_end, false) {
-                        false -> false,
-                        true -> write_packages(subject, names, snapshots, output, position + 1u64)
-                    }
+                    identity && word(output, role) && write_span(output, snapshots, pkg.snapshot_start, pkg.snapshot_end, false)
                 }
             }
+    };
+    transition {
+        position >= subject.count -> true,
+        advanced -> write_packages(subject, names, snapshots, output, position + 1u64),
+        _ -> false
     }
 }
 
@@ -198,14 +206,15 @@ machine write_span(
     prefixed: bool8
 ) -> bool8
     reaches none {
-    transition start <= end && end <= source.length {
+    let outcome: bool8 = match start <= end && end <= source.length {
         false -> false,
         true ->
             match prefixed {
                 true -> field(output, @source[start..end]),
                 false -> append(output, @source[start..end])
             }
-    }
+    };
+    outcome
 }
 
 machine write_edges(
@@ -216,22 +225,24 @@ machine write_edges(
 ) -> bool8
     terminates?
     reaches none {
-    transition position >= subject.edge_count {
+    let advanced: bool8 = match position >= subject.edge_count {
         true -> true,
         false ->
             match position < 8192u64 {
                 false -> false,
                 true -> {
                     let edge: |model|::Edge = subject.edges[position];
-                    match edge.start <= edge.end && edge.end <= names.length && word(output, edge.owner) && word(output, edge.scope as u64) && field(
-                            output,
-                            @names[edge.start..edge.end]
-                        ) && word(output, edge.target) {
-                        false -> false,
-                        true -> write_edges(subject, names, output, position + 1u64)
-                    }
+                    edge.start <= edge.end && edge.end <= names.length && word(output, edge.owner) && word(output, edge.scope as u64) && field(
+                        output,
+                        @names[edge.start..edge.end]
+                    ) && word(output, edge.target)
                 }
             }
+    };
+    transition {
+        position >= subject.edge_count -> true,
+        advanced -> write_edges(subject, names, output, position + 1u64),
+        _ -> false
     }
 }
 

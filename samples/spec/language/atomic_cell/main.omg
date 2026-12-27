@@ -14,10 +14,10 @@ machine exercise(
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.counter.store(10, NoOrdering);
     let prior: u32 = main.counter.fetch_add(5, NoOrdering);
-    transition prior == 10 && main.counter.load(Receive) == 15 {
+    match prior == 10 && main.counter.load(Receive) == 15 {
         true -> second(main),
         _ -> fail(main)
-    }
+    };
 
     machine second(
         main: @mutable Main
@@ -33,10 +33,10 @@ machine exercise(
     machine verify(
         main: @mutable Main
     ) {
-        transition main.counter.load(Receive) == 99 {
+        match main.counter.load(Receive) == 99 {
             true -> pass(main),
             _ -> fail(main)
-        }
+        };
     }
 
     machine pass(

@@ -153,7 +153,7 @@ public machine emit_wide_extend_u64(
     dst_hi_reg: u8,
     signed: bool8
 ) -> bool8 {
-    match !is_alloc_reg(src_lo_reg) || !is_alloc_reg(dst_lo_reg) || !is_alloc_reg(dst_hi_reg) || dst_lo_reg == dst_hi_reg {
+    let outcome: bool8 = match !is_alloc_reg(src_lo_reg) || !is_alloc_reg(dst_lo_reg) || !is_alloc_reg(dst_hi_reg) || dst_lo_reg == dst_hi_reg {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo_reg);
@@ -174,7 +174,8 @@ public machine emit_wide_extend_u64(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Negates 128-bit `(src_lo, src_hi)` into `(dst_lo, dst_hi)` (two's complement).
@@ -187,7 +188,7 @@ public machine emit_wide_negate(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo);
@@ -208,7 +209,8 @@ public machine emit_wide_negate(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Compares 128-bit `(left_lo, left_hi)` and `(right_lo, right_hi)` for
@@ -227,7 +229,7 @@ public machine emit_wide_compare(
     right_hi: u8,
     dst_reg: u8
 ) -> bool8 {
-    match predicate > ALPHA_WIDE_CMP_LE || !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi)
+    let outcome: bool8 = match predicate > ALPHA_WIDE_CMP_LE || !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi)
             || !is_alloc_reg(dst_reg) {
         true -> false,
         false -> {
@@ -345,7 +347,8 @@ public machine emit_wide_compare(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Wrapping 128-bit addition: `(dst_lo, dst_hi) = (left_lo, left_hi) +% (right_lo, right_hi)`.
@@ -360,8 +363,8 @@ public machine emit_wide_add(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -383,7 +386,8 @@ public machine emit_wide_add(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Wrapping 128-bit subtraction: `(dst_lo, dst_hi) = (left_lo, left_hi) -% (right_lo, right_hi)`.
@@ -398,8 +402,8 @@ public machine emit_wide_sub(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -421,7 +425,8 @@ public machine emit_wide_sub(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Wrapping 128-bit multiplication: `(dst_lo, dst_hi) = (left_lo, left_hi) *% (right_lo, right_hi)`.
@@ -436,8 +441,8 @@ public machine emit_wide_mul(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -459,7 +464,8 @@ public machine emit_wide_mul(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 14u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // 128-bit bitwise NOT: `(dst_lo, dst_hi) = (~src_lo, ~src_hi)`.
@@ -472,7 +478,7 @@ public machine emit_wide_bitwise_not(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, src_lo);
@@ -485,7 +491,8 @@ public machine emit_wide_bitwise_not(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 3u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // 128-bit bitwise AND (`0`), OR (`1`), or XOR (`2`) using `|ops|::bitwise_64`.
@@ -501,7 +508,7 @@ public machine emit_wide_bitwise(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match kind > ALPHA_WIDE_BIT_XOR || !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi)
+    let outcome: bool8 = match kind > ALPHA_WIDE_BIT_XOR || !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi)
             || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
@@ -520,7 +527,8 @@ public machine emit_wide_bitwise(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 7u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // 128-bit left or right (logical/arithmetic) shift by runtime `count_reg`.
@@ -539,7 +547,8 @@ public machine emit_wide_shift(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(val_lo) || !is_alloc_reg(val_hi) || !is_alloc_reg(count_reg) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(val_lo) || !is_alloc_reg(val_hi) || !is_alloc_reg(count_reg) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
+            || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, val_lo);
@@ -654,7 +663,8 @@ public machine emit_wide_shift(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 11u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Saturating unsigned 128-bit addition: clamps to `(u64::MAX, u64::MAX)` on overflow.
@@ -669,8 +679,8 @@ public machine emit_wide_saturating_add_u128(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -703,7 +713,8 @@ public machine emit_wide_saturating_add_u128(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Saturating unsigned 128-bit subtraction: clamps to `(0, 0)` on underflow.
@@ -718,8 +729,8 @@ public machine emit_wide_saturating_sub_u128(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -756,7 +767,8 @@ public machine emit_wide_saturating_sub_u128(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Negates `(lo, hi)` in place (two's complement). Clobbers `R3`, `R4`.
@@ -922,8 +934,8 @@ public machine emit_wide_div_rem(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -985,7 +997,8 @@ public machine emit_wide_div_rem(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // 128-bit unary bit operations (`LeadingZeros`, `TrailingZeros`, `CountOnes`,
@@ -1003,7 +1016,7 @@ public machine emit_wide_bit_op(
 ) -> bool8 {
     let valid_op: bool8 = op_kind == ALPHA_WIDE_BIT_OP_LEADING_ZEROS || op_kind == ALPHA_WIDE_BIT_OP_TRAILING_ZEROS || op_kind == ALPHA_WIDE_BIT_OP_COUNT_ONES
         || op_kind == ALPHA_WIDE_BIT_OP_SWAP_BYTES;
-    match !valid_op || !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+    let outcome: bool8 = match !valid_op || !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             // Stage input pair in R14/R15 (preserved across all `ops::emit_*_u64_r7` helpers).
@@ -1066,7 +1079,8 @@ public machine emit_wide_bit_op(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Signed saturating 128-bit addition: clamps overflow to `i128::MIN` / `i128::MAX`.
@@ -1081,8 +1095,8 @@ public machine emit_wide_saturating_add_i128(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -1128,7 +1142,8 @@ public machine emit_wide_saturating_add_i128(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Signed saturating 128-bit subtraction: clamps overflow to `i128::MIN` / `i128::MAX`.
@@ -1143,8 +1158,8 @@ public machine emit_wide_saturating_sub_i128(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -1187,7 +1202,8 @@ public machine emit_wide_saturating_sub_i128(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 15u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Multiplies unsigned `(R10, R11) * (R12, R13)` into `(R130=lo, R131=hi)` with
@@ -1264,8 +1280,8 @@ public machine emit_wide_saturating_mul(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi)
-            || dst_lo == dst_hi {
+    let outcome: bool8 = match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
+            || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 10u8, left_lo);
@@ -1365,7 +1381,8 @@ public machine emit_wide_saturating_mul(
             |tape|::pair(table, out, |tape|::MOV, dst_hi, 131u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Saturating 128-bit division (`signed == false` -> `u128`, `signed == true` -> `i128`).
@@ -1382,7 +1399,7 @@ public machine emit_wide_saturating_div(
     dst_lo: u8,
     dst_hi: u8
 ) -> bool8 {
-    match !signed {
+    let outcome: bool8 = match !signed {
         true -> emit_wide_div_rem(table, out, false, false, left_lo, left_hi, right_lo, right_hi, dst_lo, dst_hi),
         false ->
             match !is_alloc_reg(left_lo) || !is_alloc_reg(left_hi) || !is_alloc_reg(right_lo) || !is_alloc_reg(right_hi) || !is_alloc_reg(dst_lo)
@@ -1443,5 +1460,6 @@ public machine emit_wide_saturating_div(
                     true
                 }
             }
-    }
+    };
+    outcome
 }

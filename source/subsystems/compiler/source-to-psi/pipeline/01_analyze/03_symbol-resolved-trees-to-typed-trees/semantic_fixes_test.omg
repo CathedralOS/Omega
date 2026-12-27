@@ -33,7 +33,8 @@ machine assert_ok(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -45,8 +46,9 @@ machine assert_ok(
 machine make_resolved(
 ) -> |rside|::ResolvedSyntaxSideTable
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |rside|::resolved_syntax_side_table_create() {
+    crashes? Trap
+{
+    let outcome: |rside|::ResolvedSyntaxSideTable = match |rside|::resolved_syntax_side_table_create() {
         |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -57,14 +59,16 @@ machine make_resolved(
             _ = |rside|::ensure_symbol_len(@mutable resolved, 64u64);
             move resolved
         }
-    }
+    };
+    outcome
 }
 
 machine make_typed(
 ) -> |tside|::TypedSyntaxSideTable
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |tside|::typed_syntax_side_table_create() {
+    crashes? Trap
+{
+    let outcome: |tside|::TypedSyntaxSideTable = match |tside|::typed_syntax_side_table_create() {
         |tside|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -75,14 +79,16 @@ machine make_typed(
             _ = |tside|::ensure_symbol_len(@mutable typed, 64u64);
             move typed
         }
-    }
+    };
+    outcome
 }
 
 machine make_tables(
 ) -> |trees|::SyntaxTreeTables
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |trees|::syntax_tree_tables_create() {
+    crashes? Trap
+{
+    let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -91,7 +97,8 @@ machine make_tables(
             |trees|::clear(@mutable tables);
             move tables
         }
-    }
+    };
+    outcome
 }
 
 machine reset_refusal(
@@ -103,7 +110,8 @@ machine reset_refusal(
 public machine test_no_wrap_builtin_returns_bool()
     satisfies SemanticFixesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
     mutable tables: |trees|::SyntaxTreeTables = make_tables();
     mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
@@ -140,19 +148,22 @@ public machine test_no_wrap_builtin_returns_bool()
 machine make_string_pool(
 ) -> |spelling_pool|::StringPool
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |spelling_pool|::string_pool_create() {
+    crashes? Trap
+{
+    let outcome: |spelling_pool|::StringPool = match |spelling_pool|::string_pool_create() {
         |spelling_pool|::StringPoolCreateOutcome::Failed -> {
             crash Trap;
         },
         |spelling_pool|::StringPoolCreateOutcome::Ok { pool as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine test_layout_storage_destructure_and_bool_conditions()
     satisfies SemanticFixesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
     mutable tables: |trees|::SyntaxTreeTables = make_tables();
     mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
@@ -246,7 +257,8 @@ public machine test_layout_storage_destructure_and_bool_conditions()
 public machine test_generic_return_propagates_bool_family_for_fresh_literal()
     satisfies SemanticFixesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
     mutable tables: |trees|::SyntaxTreeTables = make_tables();
     mutable typed: |tside|::TypedSyntaxSideTable = make_typed();
@@ -302,7 +314,8 @@ public machine test_generic_return_propagates_bool_family_for_fresh_literal()
 public machine test_borrowed_record_collection_members()
     satisfies SemanticFixesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable resolved: |rside|::ResolvedSyntaxSideTable = make_resolved();
     mutable tables: |trees|::SyntaxTreeTables = make_tables();
     mutable typed: |tside|::TypedSyntaxSideTable = make_typed();

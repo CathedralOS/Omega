@@ -169,7 +169,7 @@ data EvalPredFrame [copy] {
 public machine observed_storage_path_len(
     path: @[PathSegment]
 ) -> u64 {
-    match path.length > 0u64 && path[path.length - 1u64].kind == SEG_CASE {
+    transition path.length > 0u64 && path[path.length - 1u64].kind == SEG_CASE {
         true -> path.length - 1u64,
         false -> path.length
     }
@@ -180,7 +180,7 @@ machine literals_compare(
     left: ScalarLiteral,
     right: ScalarLiteral
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         left.kind == LITERAL_NONE || right.kind == LITERAL_NONE || left.kind != right.kind -> TRI_UNKNOWN,
         left.kind == LITERAL_BOOL ->
             match tag == PRED_EQUAL {
@@ -230,7 +230,8 @@ machine literals_compare(
                 _ -> TRI_UNKNOWN
             },
         _ -> TRI_UNKNOWN
-    }
+    };
+    outcome
 }
 
 // Three-valued Kleene evaluation of a proposition tree matching `closed_predicates.rs`.
@@ -276,8 +277,9 @@ public machine eval_predicate_tri(
         budget: u64
     ) -> u8
         requires stack.length == 256u64 && sp <= 256u64
-        terminates by budget {
-        transition {
+        terminates by budget
+    {
+        let outcome: u8 = match {
             !evaluating && sp == 0u64 -> cur_val,
             budget == 0u64 -> TRI_UNKNOWN,
             evaluating ->
@@ -716,7 +718,8 @@ public machine eval_predicate_tri(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -751,15 +754,17 @@ machine any_false(
     max_steps: u64
 ) -> bool8
     requires index <= require_roots.length
-    terminates by require_roots.length - index {
-    transition index < require_roots.length {
+    terminates by require_roots.length - index
+{
+    let outcome: bool8 = match index < require_roots.length {
         false -> false,
         true ->
             match eval_predicate_tri(pred_nodes, pred_children, require_roots[index], match_case, subject_root, selected_case, max_steps) == TRI_FALSE {
                 true -> true,
                 false -> any_false(pred_nodes, pred_children, require_roots, match_case, subject_root, selected_case, index + 1u64, max_steps)
             }
-    }
+    };
+    outcome
 }
 
 public machine inhabitation_init(
@@ -778,7 +783,7 @@ machine find_type_index(
 ) -> u64 {
     let dense: u64 = state.dense_count;
     let sparse_len: u64 = state.sparse_count;
-    match {
+    let outcome: u64 = match {
         type_id == 0u64 -> state.type_count,
         type_id <= dense -> type_id - 1u64,
         sparse_len > sparse_ids.length -> state.type_count,
@@ -789,7 +794,8 @@ machine find_type_index(
                 false -> state.type_count
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound_u64(
         sorted: @[u64],
@@ -799,8 +805,9 @@ machine find_type_index(
     ) -> u64
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
         ensures result <= sorted.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -823,7 +830,8 @@ machine find_type_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -831,7 +839,7 @@ machine find_decl_index(
     decls: @[StructuralTypeDecl],
     type_id: u64
 ) -> u64 {
-    match decls.length == 0u64 {
+    transition decls.length == 0u64 {
         true -> decls.length,
         false -> scan_or_probe_decl(decls, type_id)
     }
@@ -840,7 +848,7 @@ machine find_decl_index(
         decls: @[StructuralTypeDecl],
         type_id: u64
     ) -> u64 {
-        match type_id > 0u64 && type_id <= decls.length && decls[type_id - 1u64].id == type_id {
+        transition type_id > 0u64 && type_id <= decls.length && decls[type_id - 1u64].id == type_id {
             true -> type_id - 1u64,
             false -> binary_decl(decls, type_id, 0u64, decls.length)
         }
@@ -854,8 +862,9 @@ machine find_decl_index(
     ) -> u64
         requires low_index <= decls.length && remaining_span <= decls.length - low_index
         ensures result <= decls.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             false -> decls.length,
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -880,7 +889,8 @@ machine find_decl_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -890,7 +900,7 @@ machine unique_case_id_at(
     case_count: u64,
     position: u64
 ) -> u64 {
-    match case_start <= cases.length && case_count <= cases.length - case_start && position < case_count {
+    let outcome: u64 = match case_start <= cases.length && case_count <= cases.length - case_start && position < case_count {
         false -> 0u64,
         true -> {
             let target_id: u64 = cases[case_start + position].id;
@@ -899,7 +909,8 @@ machine unique_case_id_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 
     machine count_matching_cases(
         cases: @[StructuralCaseDecl],
@@ -910,8 +921,9 @@ machine unique_case_id_at(
         matches: u64
     ) -> u64
         requires start <= cases.length && count <= cases.length - start && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> matches,
             true -> {
                 let next_matches: u64 = match cases[start + index].id == target_id {
@@ -920,7 +932,8 @@ machine unique_case_id_at(
                 };
                 count_matching_cases(cases, start, count, target_id, index + 1u64, next_matches)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -948,7 +961,7 @@ public machine inhabitation_extend(
     let prev_dense: u64 = state.dense_count;
     let prev_sparse: u64 = state.sparse_count;
     let prev_cases: u64 = state.case_count;
-    match {
+    let outcome: InhabitationError = match {
         total < start -> InhabitationError {
                 code: INHAB_ERR_CHANGED_FAMILY,
                 type_id: 0u64,
@@ -999,7 +1012,8 @@ public machine inhabitation_extend(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_suffix(
         state: @mutable InhabitationState,
@@ -1021,9 +1035,10 @@ public machine inhabitation_extend(
         links: @mutable [ReverseLink],
         queue: @mutable [u64]
     ) -> InhabitationError
-        requires start < total && total <= decls.length && total <= type_entries.length && (total - start) <= heads.length {
+        requires start < total && total <= decls.length && total <= type_entries.length && (total - start) <= heads.length
+    {
         let id_err: InhabitationError = register_ids(state, decls, start, total, prev_id, sparse_ids);
-        match id_err.code != INHAB_OK {
+        let outcome: InhabitationError = match id_err.code != INHAB_OK {
             true -> id_err,
             false -> {
                 let init_err: InhabitationError = init_types_and_cases(
@@ -1087,7 +1102,8 @@ public machine inhabitation_extend(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine zero_u64(
@@ -1096,14 +1112,15 @@ public machine inhabitation_extend(
         index: u64
     )
         requires count <= slice.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 slice[index] = 0u64;
                 zero_u64(slice, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine register_ids(
@@ -1115,8 +1132,9 @@ public machine inhabitation_extend(
         sparse_ids: @mutable [u64]
     ) -> InhabitationError
         requires index <= total && total <= decls.length
-        terminates by total - index {
-        transition index < total {
+        terminates by total - index
+    {
+        let outcome: InhabitationError = match index < total {
             false -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
             true -> {
                 let type_id: u64 = decls[index].id;
@@ -1144,13 +1162,14 @@ public machine inhabitation_extend(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decl_case_count(
         decl: StructuralTypeDecl
     ) -> u64 {
-        match decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
+        transition decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM {
             true -> decl.case_count as u64,
             false -> 0u64
         }
@@ -1171,8 +1190,9 @@ public machine inhabitation_extend(
         case_owners: @mutable [u64]
     ) -> InhabitationError
         requires index <= total && total <= decls.length && total <= type_entries.length
-        terminates by total - index {
-        transition index < total {
+        terminates by total - index
+    {
+        let outcome: InhabitationError = match index < total {
             false -> InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
             true -> {
                 let decl: StructuralTypeDecl = decls[index];
@@ -1232,7 +1252,8 @@ public machine inhabitation_extend(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_case_owners(
@@ -1243,14 +1264,15 @@ public machine inhabitation_extend(
         offset: u64
     )
         requires first_case <= case_owners.length && count <= case_owners.length - first_case && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             true -> {
                 case_owners[first_case + offset] = owner_token;
                 fill_case_owners(case_owners, first_case, count, owner_token, offset + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine init_filtered_cases(
@@ -1269,8 +1291,9 @@ public machine inhabitation_extend(
         remaining: u64
     ) -> u64
         requires first_case <= case_owners.length && count <= case_owners.length - first_case && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count {
             false -> remaining,
             true -> {
                 let unique_id: u64 = unique_case_id_at(cases, decl_case_start, count, offset);
@@ -1308,7 +1331,8 @@ public machine inhabitation_extend(
                     next_remaining
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine notify_dependent(
@@ -1349,7 +1373,7 @@ public machine inhabitation_extend(
                     }
                 }
         };
-        match owner_res < total && owner_res < type_entries.length {
+        let outcome: WireEdgesResult = match owner_res < total && owner_res < type_entries.length {
             false -> WireEdgesResult {
                     err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
                     link_len: 0u64,
@@ -1395,7 +1419,8 @@ public machine inhabitation_extend(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine wire_one_edge(
@@ -1417,7 +1442,7 @@ public machine inhabitation_extend(
         queue_len: u64
     ) -> WireEdgesResult {
         let child_index: u64 = find_type_index(state, sparse_ids, child_type_id);
-        match child_index >= total || child_index >= type_entries.length || owner_index >= type_entries.length {
+        let outcome: WireEdgesResult = match child_index >= total || child_index >= type_entries.length || owner_index >= type_entries.length {
             true ->
                 WireEdgesResult {
                     err: InhabitationError {
@@ -1491,7 +1516,8 @@ public machine inhabitation_extend(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine wire_field_slice(
@@ -1516,8 +1542,9 @@ public machine inhabitation_extend(
         queue_len: u64
     ) -> WireEdgesResult
         requires field_offset <= field_count
-        terminates by field_count - field_offset {
-        transition field_offset < field_count {
+        terminates by field_count - field_offset
+    {
+        let outcome: WireEdgesResult = match field_offset < field_count {
             false -> WireEdgesResult {
                     err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
                     link_len: link_len,
@@ -1591,7 +1618,8 @@ public machine inhabitation_extend(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine wire_cases(
@@ -1616,8 +1644,9 @@ public machine inhabitation_extend(
         queue_len: u64
     ) -> WireEdgesResult
         requires case_offset <= case_count
-        terminates by case_count - case_offset {
-        transition case_offset < case_count {
+        terminates by case_count - case_offset
+    {
+        let outcome: WireEdgesResult = match case_offset < case_count {
             false -> WireEdgesResult {
                     err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
                     link_len: link_len,
@@ -1685,7 +1714,8 @@ public machine inhabitation_extend(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine wire_all_edges(
@@ -1706,8 +1736,9 @@ public machine inhabitation_extend(
         owner_index: u64
     ) -> WireEdgesResult
         requires owner_index <= total && total <= decls.length && total <= type_entries.length
-        terminates by total - owner_index {
-        transition owner_index < total {
+        terminates by total - owner_index
+    {
+        let outcome: WireEdgesResult = match owner_index < total {
             false -> WireEdgesResult {
                     err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
                     link_len: link_len,
@@ -1820,7 +1851,8 @@ public machine inhabitation_extend(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_queue(
@@ -1835,8 +1867,9 @@ public machine inhabitation_extend(
         queue_len: u64,
         remaining_steps: u64
     ) -> bool8
-        terminates by remaining_steps {
-        transition {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match {
             cursor >= queue_len -> true,
             remaining_steps == 0u64 || cursor >= queue.length -> false,
             _ -> {
@@ -1858,7 +1891,8 @@ public machine inhabitation_extend(
                         drain_queue(start, total, type_entries, case_owners, heads, links, queue, cursor + 1u64, chain_res.queue_len, remaining_steps - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_chain(
@@ -1873,8 +1907,9 @@ public machine inhabitation_extend(
         queue_len: u64,
         remaining_steps: u64
     ) -> WireEdgesResult
-        terminates by remaining_steps {
-        transition {
+        terminates by remaining_steps
+    {
+        let outcome: WireEdgesResult = match {
             link_token == 0u64 ->
                 WireEdgesResult {
                     err: InhabitationError { code: INHAB_OK, type_id: 0u64, case_index: 0u64 },
@@ -1906,7 +1941,8 @@ public machine inhabitation_extend(
                         drain_chain(start, total, type_entries, case_owners, heads, links, queue, edge.next_link, notified.queue_len, remaining_steps - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1917,7 +1953,7 @@ public machine inhabitation_status(
     type_id: u64
 ) -> u8 {
     let index: u64 = find_type_index(state, sparse_ids, type_id);
-    match index < state.type_count && index < type_entries.length && type_entries[index].empty {
+    transition index < state.type_count && index < type_entries.length && type_entries[index].empty {
         true -> STATUS_PROVED_EMPTY,
         false -> STATUS_UNKNOWN
     }
@@ -1932,15 +1968,14 @@ public machine inhabitation_case_status(
     case_index: u64
 ) -> u8 {
     let index: u64 = find_type_index(state, sparse_ids, owner_id);
-    match index < state.type_count && index < type_entries.length {
+    let outcome: u8 = match index < state.type_count && index < type_entries.length {
         false -> STATUS_UNKNOWN,
         true -> {
             let first_case: u64 = type_entries[index].first_case;
-            let end_case: u64 = match index + 1u64 <
-            state.type_count && index + 1u64 < type_entries.length {
-                true -> type_entries[index + 1u64].first_case, false -> state.case_count
-            }
-            ;
+            let end_case: u64 = match index + 1u64 < state.type_count && index + 1u64 < type_entries.length {
+                true -> type_entries[index + 1u64].first_case,
+                false -> state.case_count
+            };
             match end_case >= first_case && case_index < end_case - first_case && first_case <= case_owners.length {
                 false -> STATUS_UNKNOWN,
                 true -> {
@@ -1956,7 +1991,8 @@ public machine inhabitation_case_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inhabitation_declared_path_status(
@@ -1971,7 +2007,7 @@ public machine inhabitation_declared_path_status(
     path: @[PathSegment]
 ) -> u8 {
     let start_index: u64 = find_decl_index(decls, root_type_id);
-    match start_index < decls.length {
+    transition start_index < decls.length {
         false -> STATUS_UNKNOWN,
         true -> walk_path(state, sparse_ids, type_entries, case_owners, decls, fields, cases, start_index, false, 0u64, 0u64, 0u64, path, 0u64)
     }
@@ -1986,8 +2022,9 @@ public machine inhabitation_declared_path_status(
         match_count: u64
     ) -> u64
         requires start <= cases.length && count <= cases.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count {
             false ->
                 match match_count == 1u64 {
                     true -> found_pos,
@@ -1998,7 +2035,8 @@ public machine inhabitation_declared_path_status(
                     true -> find_unique_case_pos(cases, start, count, target_id, offset + 1u64, offset, match_count +| 1u64),
                     false -> find_unique_case_pos(cases, start, count, target_id, offset + 1u64, found_pos, match_count)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_unique_field_index(
@@ -2011,8 +2049,9 @@ public machine inhabitation_declared_path_status(
         match_count: u64
     ) -> u64
         requires start <= fields.length && count <= fields.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count {
             false ->
                 match match_count == 1u64 {
                     true -> found_idx,
@@ -2023,7 +2062,8 @@ public machine inhabitation_declared_path_status(
                     true -> find_unique_field_index(fields, start, count, target_id, offset + 1u64, start + offset, match_count +| 1u64),
                     false -> find_unique_field_index(fields, start, count, target_id, offset + 1u64, found_idx, match_count)
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_field_child_index(
@@ -2044,22 +2084,23 @@ public machine inhabitation_declared_path_status(
             false -> decl.field_count as u64
         };
         let shape_ok: bool8 = in_payload || decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-        transition target_id != 0u64 && shape_ok && f_start <= fields.length && f_count <= fields.length - f_start {
+        let outcome: u64 = match target_id != 0u64 && shape_ok && f_start <= fields.length && f_count <= fields.length - f_start {
             false -> decls.length,
             true -> {
                 let f_idx: u64 = find_unique_field_index(fields, f_start, f_count, target_id, 0u64, fields.length, 0u64);
-                transition f_idx < fields.length {
+                match f_idx < fields.length {
                     false -> decls.length,
                     true -> {
                         let field: StructuralFieldDecl = fields[f_idx];
-                        transition field.is_erased || !field.is_structural {
+                        match field.is_erased || !field.is_structural {
                             true -> decls.length,
                             false -> find_decl_index(decls, field.child_type_id)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_path(
@@ -2079,8 +2120,9 @@ public machine inhabitation_declared_path_status(
         seg_index: u64
     ) -> u8
         requires decl_index < decls.length && seg_index <= path.length
-        terminates by path.length - seg_index {
-        transition seg_index == path.length {
+        terminates by path.length - seg_index
+    {
+        let outcome: u8 = match seg_index == path.length {
             true ->
                 match in_payload {
                     true -> inhabitation_case_status(state, sparse_ids, type_entries, case_owners, decls[decl_index].id, payload_case_pos),
@@ -2206,7 +2248,8 @@ public machine inhabitation_declared_path_status(
                     _ -> STATUS_UNKNOWN
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2229,7 +2272,7 @@ public machine external_result_is_erased(
     links: @mutable [ReverseLink],
     queue: @mutable [u64]
 ) -> ExternalResultCheck {
-    match completion != COMPLETION_EXTERNAL {
+    let outcome: ExternalResultCheck = match completion != COMPLETION_EXTERNAL {
         true -> ExternalResultCheck { ok: true, erased: false, error_code: INHAB_OK },
         false ->
             match !has_result {
@@ -2264,5 +2307,6 @@ public machine external_result_is_erased(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

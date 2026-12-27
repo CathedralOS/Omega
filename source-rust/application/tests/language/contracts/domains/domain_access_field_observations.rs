@@ -22,7 +22,7 @@ machine select(pair: @mutable Pair in Restricted) -> u32 {
 }
 machine main() crashes? Trap {
     mutable pair: Pair in Restricted = Pair { visible: 1u32, hidden: 17u32 } as +Restricted;
-    transition select(@mutable pair) == 42u32 { true -> done(), _ -> fail() }
+    match select(@mutable pair) == 42u32 { true -> done(), _ -> fail() };
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
 }
@@ -132,7 +132,7 @@ machine main() crashes? Trap {
     mutable pair: PairStorage;
     pair.first = 1u32;
     pair.second = 17u32;
-    transition observe(@pair) { true -> done(), _ -> wrong() }
+    match observe(@pair) { true -> done(), _ -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -169,7 +169,7 @@ machine main() crashes? Trap {
     let as_float: @f32 = @word_bits as @f32;
     let one: f32 = $as_float;
     let back_bits: @u32 = @one as @u32;
-    transition read_field(@cell) == -1i8
+    match read_field(@cell) == -1i8
         && $local_seen == -1i8
         && $from_field == -1i8
         && $from_byte == -2i8
@@ -177,7 +177,7 @@ machine main() crashes? Trap {
         && $back_bits == 1065353216u32 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -460,22 +460,27 @@ public TestBacking satisfies |backing|::BackingAcquisition<BackingRole, |region|
     reaches none {
         let _host: @mutable BackingHost = host;
         let { base, length } = request;
+        let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
         transition base != 0 && length <= 1048576u64 && base <= 18446744073708503039 {
-            true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
-                |backing|::BackingOutcome::Acquired {
-                    mapping: |backing|::AcquiredRegion {
-                        base: base,
-                        length: length,
-                        region: move granted,
-                        ticket: BackingTicket {}
-                    }
+            true -> |backing|::BackingOutcome::Acquired {
+                mapping: |backing|::AcquiredRegion {
+                    base: base,
+                    length: length,
+                    region: raw as + |region|::Region::Backed + |region|::Region::Vacant,
+                    ticket: BackingTicket {}
                 }
             },
-            false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
+            false -> reject_window::<base, length>(move raw)
         }
     }
+}
+
+machine reject_window<base: address, length: u64>(
+    raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length>
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, BackingTicket, u64>
+    reaches none {
+    let {} = raw;
+    |backing|::BackingOutcome::Failed { reason: 1u64 }
 }
 
 machine discard_window(window: BackingWindow) reaches none {
@@ -499,14 +504,14 @@ machine main() crashes? Trap crashes? Abort {
     requires addr != 0, embed(WORD_SIZE) == embed(size_of::<Word>()), embed(addr) % embed(align_of::<Word>()) == 0
     crashes? Trap crashes? Abort {
         mutable host: BackingHost = BackingHost {};
-        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
+        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(
             @mutable host,
             BackingRequest { base: addr, length: CAPACITY }
         ) {
             |backing|::BackingOutcome::Acquired { mapping } -> {
                 let { base, length, region as r, ticket as _ } = move mapping;
                 let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move r };
-                transition vacant.base == addr && vacant.length == CAPACITY {
+                match vacant.base == addr && vacant.length == CAPACITY {
                     true -> partition(move vacant, addr),
                     false -> { discard_window(move vacant); bad() }
                 }
@@ -516,13 +521,13 @@ machine main() crashes? Trap crashes? Abort {
                 let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
                     |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
                 let vacant: BackingWindow = BackingWindow { base: base, length: length, region: move unknown };
-                transition vacant.base == addr && vacant.length == CAPACITY {
+                match vacant.base == addr && vacant.length == CAPACITY {
                     true -> partition(move vacant, addr),
                     false -> { discard_window(move vacant); bad() }
                 }
             },
             |backing|::BackingOutcome::Failed { reason as _ } -> bad()
-        }
+        };
     }
     machine partition(vacant: BackingWindow, addr: address)
     requires vacant.base == addr, vacant.length == CAPACITY, embed(WORD_SIZE) == embed(size_of::<Word>()), embed(vacant.base) % embed(align_of::<Word>()) == 0
@@ -536,10 +541,10 @@ machine main() crashes? Trap crashes? Abort {
         let { left, right } = move parts;
         let first: BackingWindow = exercise(BackingWindow { base: base, length: left_length, region: move left });
         let second: BackingWindow = BackingWindow { base: right_base, length: right_length, region: move right };
-        transition first.length == WORD_SIZE && second.length == 40u64 {
+        match first.length == WORD_SIZE && second.length == 40u64 {
             true -> done(move first, move second),
             false -> { discard_window(move first); discard_window(move second); bad() }
-        }
+        };
     }
     machine done(first: BackingWindow, second: BackingWindow) {
         discard_window(move first);
@@ -567,10 +572,11 @@ crashes? Trap {
         |resident|::move_out::<Word, base, length>(base, move restored);
     let { value, vacated as final_region } = move final_out;
     let storage: BackingWindow = BackingWindow { base: base, length: length, region: move final_region };
-    transition before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
+    let outcome: BackingWindow = match before == 17 && value.value == 29 && value.prefix == 101 && value.suffix == 103 {
         true -> move storage,
         false -> { discard_window(move storage); bad(base, length) }
-    }
+    };
+    outcome
 
     machine update_placed(target: @mutable Word) -> u64 {
         let view: @mutable WordStorage in Word::Placed =
@@ -685,8 +691,8 @@ fn resident_access_lifecycle_refuses_forged_vacancy_and_unproved_no_wrap() {
     let cases = [
         (
             "forged Region::Backed cast",
-            "        mutable host: BackingHost = BackingHost {};\n        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
-            "        let cap: u64 = CAPACITY;\n        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = |region|::Region {};\n        let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;\n        let _discard: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = forged as - |region|::Region::Backed - |region|::Region::Vacant;\n        let {} = _discard;\n        mutable host: BackingHost = BackingHost {};\n        transition |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
+            "        mutable host: BackingHost = BackingHost {};\n        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
+            "        let cap: u64 = CAPACITY;\n        let forged_raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = |region|::Region {};\n        let forged: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> in |region|::Region::Backed & |region|::Region::Vacant = forged_raw as + |region|::Region::Backed + |region|::Region::Vacant;\n        let _discard: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, cap> = forged as - |region|::Region::Backed - |region|::Region::Vacant;\n        let {} = _discard;\n        mutable host: BackingHost = BackingHost {};\n        match |backing|::BackingAcquisition::<BackingRole, |region|::ActiveVirtual, BackingHost, BackingRequest, BackingTicket, u64>::acquire(\n            @mutable host,\n            BackingRequest { base: addr, length: CAPACITY }\n        ) {",
             "fresh content needs an authorized introduction: this cast adds",
         ),
         (

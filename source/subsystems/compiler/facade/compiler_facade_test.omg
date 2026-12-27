@@ -30,8 +30,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -41,7 +42,8 @@ machine require_true(
 
 public machine test_request_outcomes_and_halt_values()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. bounded_refusal_retains_the_first_provision_among_errors
     let first_provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_ENTRY_SIGNATURE, 13u64);
     let second_provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_CALL_FORM, 23u64);
@@ -116,7 +118,8 @@ public machine test_request_outcomes_and_halt_values()
 
 public machine test_runtime_consent_realized_permissions_and_exit_guard()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact 1:1 port of `the_exit_implementation_cannot_satisfy_the_supplied_exit_permission`
     // Text pool: "ProcessExit::exit_process" (0..25), "ProcessExitPrimitive" (25..45), "ProcessExit" (45..56)
     let text_pool: [u8; 56] = [
@@ -244,7 +247,8 @@ public machine test_runtime_consent_realized_permissions_and_exit_guard()
 
 public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool: "ProcessExit" (0..11), "exit_process" (11..23), "Clock" (23..28)
     let pool: [u8; 28] = [
         80u8, 114u8, 111u8, 99u8, 101u8, 115u8, 115u8, 69u8, 120u8, 105u8, 116u8, 101u8, 120u8, 105u8, 116u8, 95u8, 112u8, 114u8, 111u8, 99u8, 101u8, 115u8,
@@ -432,7 +436,8 @@ public machine test_reviewed_declarations_nominal_identity_and_lock_compare()
 
 public machine test_package_review_transitive_closure_and_direct_retention()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_pkg: |consent|::Digest32 = |consent|::digest32_filled(1u8);
     let direct_pkg: |consent|::Digest32 = |consent|::digest32_filled(2u8);
     let transitive_pkg: |consent|::Digest32 = |consent|::digest32_filled(3u8);
@@ -593,7 +598,8 @@ public machine test_package_review_transitive_closure_and_direct_retention()
 
 public machine test_source_free_runtime_consent_and_verify_entry()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool: "ProcessExit" (0..11), "exit_process" (11..23), "Clock" (23..28)
     let text_pool: [u8; 28] = "ProcessExitexit_processClock";
     let root_package: |consent|::Digest32 = |consent|::digest32_filled(10u8);
@@ -801,7 +807,8 @@ public machine test_source_free_runtime_consent_and_verify_entry()
 
 public machine test_facade_psi_synchronization_and_calling_policy_wiring()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_boundaries: [|psi_sync|::BoundaryDeclRow; 0] = [];
     let clean_operations: [|psi_sync|::SyncOperationRow; 2] = [
         |psi_sync|::SyncOperationRow {
@@ -1030,7 +1037,8 @@ public machine test_facade_psi_synchronization_and_calling_policy_wiring()
 
 public machine test_facade_entrypoints_wiring()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. request_outcome via facade_entrypoints: positive incomplete + fail-closed internal defect
     let provision: |outcome|::ExceededProvision = |outcome|::make_exceeded_provision(|outcome|::COVERAGE_FORM_ENTRY_SIGNATURE, 19u64);
     let incomplete_diags: [|outcome|::DiagnosticRecord; 1] = [|outcome|::diagnostic_incomplete(1u32, provision)];
@@ -1078,7 +1086,8 @@ public data FacadePipelineTestBuffers {
 public data FacadePipelineTestFn = machine(buffers: @mutable FacadePipelineTestBuffers) crashes? Trap;
 
 public machine with_facade_test_buffers<const Test: FacadePipelineTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffers: FacadePipelineTestBuffers;
     Test(@mutable buffers);
 }
@@ -1142,7 +1151,8 @@ machine read_little_endian_u16(
     bytes: @[u8],
     byte_offset: u64
 ) -> u16
-    requires byte_offset <= 18446744073709551613u64 && byte_offset + 1u64 < bytes.length {
+    requires byte_offset <= 18446744073709551613u64 && byte_offset + 1u64 < bytes.length
+{
     |codec_bytes|::u16_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64])
 }
 
@@ -1150,7 +1160,8 @@ machine read_little_endian_u32(
     bytes: @[u8],
     byte_offset: u64
 ) -> u32
-    requires byte_offset <= 18446744073709551611u64 && byte_offset + 3u64 < bytes.length {
+    requires byte_offset <= 18446744073709551611u64 && byte_offset + 3u64 < bytes.length
+{
     |codec_bytes|::u32_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64], bytes[byte_offset + 2u64], bytes[byte_offset + 3u64])
 }
 
@@ -1160,14 +1171,15 @@ machine copy_artifact_bytes(
     byte_index: u64
 )
     requires source_bytes.length <= destination_bytes.length && byte_index <= source_bytes.length
-    terminates by source_bytes.length - byte_index {
-    transition byte_index < source_bytes.length {
+    terminates by source_bytes.length - byte_index
+{
+    match byte_index < source_bytes.length {
         false -> {},
         true -> {
             destination_bytes[byte_index] = source_bytes[byte_index];
             copy_artifact_bytes(source_bytes, destination_bytes, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine init_valid_application_manifest(
@@ -1176,7 +1188,8 @@ machine init_valid_application_manifest(
     product_name: @[u8]
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |manifest_planner|::manifest_init(manifest);
     |manifest_planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     manifest.free_build_machine_count = 1u64;
@@ -1347,7 +1360,8 @@ public machine test_canonical_build_plan_and_package_graph_twins(
     buffers: @mutable FacadePipelineTestBuffers
 )
     satisfies CompilerFacadePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
 
     match |manifest_planner|::allocate_dynamic_manifest_buffers() {
@@ -1484,7 +1498,8 @@ public machine test_saved_psi_bridge_rejects_corruption_and_over_budget_input(
     buffers: @mutable FacadePipelineTestBuffers
 )
     satisfies CompilerFacadePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
@@ -1519,7 +1534,8 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     buffers: @mutable FacadePipelineTestBuffers
 )
     satisfies CompilerFacadePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
@@ -1639,7 +1655,8 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     buffers: @mutable FacadePipelineTestBuffers
 )
     satisfies CompilerFacadePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 7u64, 35u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
@@ -1670,7 +1687,8 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
 
 public machine test_live_cli_facade_stage_target_and_driver_wiring()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Live stage selection routes through target admission and manifest planner.
     let roots: |manifest_planner|::EntryDeclarations = |manifest_planner|::EntryDeclarations {
         free_build_machine_count: 0u64,
@@ -1705,7 +1723,8 @@ machine fill_unbounded_facade_review_graph(
     selections: @mutable [|facade|::SideTableProviderSelectionRow]
 )
     requires index <= 40u64 && descriptions.length >= 40u64 && supplier_pool.length >= 20u64 && assumption_pool.length >= 40u64 && selections.length >= 20u64
-    terminates by 40u64 - index {
+    terminates by 40u64 - index
+{
     match index < 40u64 {
         false -> {},
         true -> {
@@ -1758,12 +1777,13 @@ machine fill_unbounded_facade_review_graph(
             };
             fill_unbounded_facade_review_graph(index + 1u64, descriptions, supplier_pool, assumption_pool, selections)
         }
-    }
+    };
 }
 
 public machine test_unbounded_csr_provider_review_and_runtime_consent_over_32()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable descriptions: [|facade|::ExportedComponentDescription; 40];
     mutable supplier_pool: [|consent|::Digest32; 20];
     mutable assumption_pool: [|consent|::ComponentAssumptionInput; 40];
@@ -1928,7 +1948,8 @@ machine fill_sorted_and_reversed_catalog(
     assump_pool: @mutable [|consent|::ComponentAssumptionInput]
 )
     requires index <= 48u64 && sorted_desc.length >= 48u64 && rev_desc.length >= 49u64 && sup_pool.length >= 48u64 && assump_pool.length >= 48u64
-    terminates by 48u64 - index {
+    terminates by 48u64 - index
+{
     match index < 48u64 {
         false -> {},
         true -> {
@@ -1996,7 +2017,7 @@ machine fill_sorted_and_reversed_catalog(
             rev_desc[47u64 - index] = desc;
             fill_sorted_and_reversed_catalog(index + 1u64, sorted_desc, rev_desc, sup_pool, assump_pool)
         }
-    }
+    };
 }
 
 machine fill_direct_16(
@@ -2004,19 +2025,21 @@ machine fill_direct_16(
     direct: @mutable [|consent|::Digest32]
 )
     requires index <= 16u64 && direct.length >= 16u64
-    terminates by 16u64 - index {
+    terminates by 16u64 - index
+{
     match index < 16u64 {
         false -> {},
         true -> {
             direct[index] = |consent|::digest32_filled((index + 33u64) as u8);
             fill_direct_16(index + 1u64, direct)
         }
-    }
+    };
 }
 
 public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sorted_desc: [|facade|::ExportedComponentDescription; 48];
     mutable rev_desc: [|facade|::ExportedComponentDescription; 49];
     mutable sup_pool: [|consent|::Digest32; 48];
@@ -2121,7 +2144,8 @@ public machine test_csr_sorted_bsearch_and_unsorted_fallback_twins()
 
 public machine test_facade_delta_admission_routing()
     satisfies CompilerFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0 (caller) -> 1 (callee), 2 unrelated.
     mutable offsets: [u32; 4] = zero_value::<[u32; 4]>();
     mutable cursors: [u32; 3] = zero_value::<[u32; 3]>();

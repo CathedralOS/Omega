@@ -24,8 +24,9 @@ machine valid_projections(
     position: u64
 ) -> bool8
     requires position <= projections.length
-    terminates by projections.length - position {
-    match position < projections.length {
+    terminates by projections.length - position
+{
+    let outcome: bool8 = match position < projections.length {
         false -> true,
         true -> {
             let projection: Projection = projections[position];
@@ -40,7 +41,8 @@ machine valid_projections(
                 true -> valid_projections(projections, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_path(
@@ -58,8 +60,9 @@ machine compare_paths(
     depth: u64
 ) -> bool8
     requires depth <= left.length && depth <= right.length
-    terminates by left.length - depth {
-    match depth == left.length || depth == right.length {
+    terminates by left.length - depth
+{
+    let outcome: bool8 = match depth == left.length || depth == right.length {
         true -> !exact || left.length == right.length,
         false ->
             match left.start <= projections.length && depth < projections.length - left.start && right.start <= projections.length && depth < projections.length - right.start {
@@ -81,7 +84,8 @@ machine compare_paths(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine may_overlap(
@@ -140,7 +144,7 @@ public const UNPROVED: u32 = 3u32;
 public machine held_role_of_kind(
     kind: u64
 ) -> u64 {
-    match {
+    transition {
         kind == GUARD -> TARGET_ROLE_LOCK,
         kind == OBLIGATION -> TARGET_ROLE_OBLIGATION,
         kind == CHANNEL_SENDER -> TARGET_ROLE_CHANNEL_SENDER,
@@ -189,7 +193,7 @@ public data LiveToken [copy] {
 machine local_rule(
     token: LiveToken
 ) -> u32 {
-    match token.kind > WORKER_CAPACITY || token.target_role > TARGET_ROLE_WORKER_CAPACITY {
+    let outcome: u32 = match token.kind > WORKER_CAPACITY || token.target_role > TARGET_ROLE_WORKER_CAPACITY {
         true -> UNPROVED,
         false ->
             match token.recoverable_crash && !is_task_obligation(token.kind) {
@@ -217,7 +221,8 @@ machine local_rule(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine masked(
@@ -226,15 +231,17 @@ machine masked(
     position: u64
 ) -> bool8
     requires position <= tokens.length
-    terminates by tokens.length - position {
-    match position < tokens.length {
+    terminates by tokens.length - position
+{
+    let outcome: bool8 = match position < tokens.length {
         false -> false,
         true ->
             match tokens[position].point == point && tokens[position].kind == INTERRUPT_MASK_GUARD {
                 true -> true,
                 false -> masked(tokens, point, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Each wait is a vertex in the line graph. Join target to next holder
@@ -256,7 +263,8 @@ machine append_wait(
     target_role: u64,
     target: PlacePath
 )
-    requires position < edges.length {
+    requires position < edges.length
+{
     edges[position] = WaitEdge {
         held_role: held_role,
         held: held,
@@ -276,8 +284,9 @@ machine append_interrupts(
     position: u64
 ) -> u64
     requires handler <= installed.length
-    terminates by installed.length - handler {
-    match handler < installed.length {
+    terminates by installed.length - handler
+{
+    let outcome: u64 = match handler < installed.length {
         false -> position,
         true ->
             match position < edges.length && valid_path(installed[handler], projections) {
@@ -287,7 +296,8 @@ machine append_interrupts(
                     append_interrupts(held, installed, projections, edges, handler + 1u64, position + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine roles_match(
@@ -304,7 +314,7 @@ machine connected(
     exact: bool8,
     ignore_capacity: bool8
 ) -> bool8 {
-    match ignore_capacity && (previous.target_role == TARGET_ROLE_WORKER_CAPACITY || following.held_role == TARGET_ROLE_WORKER_CAPACITY) {
+    let outcome: bool8 = match ignore_capacity && (previous.target_role == TARGET_ROLE_WORKER_CAPACITY || following.held_role == TARGET_ROLE_WORKER_CAPACITY) {
         true -> false,
         false ->
             match roles_match(previous.target_role, following.held_role) {
@@ -315,7 +325,8 @@ machine connected(
                         false -> may_overlap(previous.target, following.held, projections)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine count_incoming(
@@ -330,8 +341,9 @@ machine count_incoming(
     requires position <= edges.length
     requires incoming <= position
     ensures result <= edges.length
-    terminates by edges.length - position {
-    match position < edges.length {
+    terminates by edges.length - position
+{
+    let outcome: u64 = match position < edges.length {
         false -> incoming,
         true -> {
             match connected(edges[position], target, projections, exact, ignore_capacity) {
@@ -339,7 +351,8 @@ machine count_incoming(
                 false -> count_incoming(edges, projections, exact, ignore_capacity, target, position + 1u64, incoming)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine initialize(
@@ -350,7 +363,8 @@ machine initialize(
     position: u64
 )
     requires position <= edges.length
-    terminates by edges.length - position {
+    terminates by edges.length - position
+{
     match position < edges.length {
         false -> {},
         true -> {
@@ -360,7 +374,7 @@ machine initialize(
             edges[position].removed = false;
             initialize(edges, projections, exact, ignore_capacity, position + 1u64)
         }
-    }
+    };
 }
 
 machine source_position(
@@ -368,15 +382,17 @@ machine source_position(
     position: u64
 ) -> u64
     requires position <= edges.length
-    terminates by edges.length - position {
-    match position < edges.length {
+    terminates by edges.length - position
+{
+    let outcome: u64 = match position < edges.length {
         false -> edges.length,
         true ->
             match !edges[position].removed && edges[position].incoming == 0u64 {
                 true -> position,
                 false -> source_position(edges, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine remove_outgoing(
@@ -388,7 +404,8 @@ machine remove_outgoing(
     position: u64
 )
     requires position <= edges.length
-    terminates by edges.length - position {
+    terminates by edges.length - position
+{
     match position < edges.length {
         false -> {},
         true -> {
@@ -401,7 +418,7 @@ machine remove_outgoing(
             };
             remove_outgoing(edges, projections, exact, ignore_capacity, source, position + 1u64)
         }
-    }
+    };
 }
 
 // Kahn elimination uses linear scratch and at most quadratic comparisons.
@@ -412,8 +429,9 @@ machine eliminate(
     ignore_capacity: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> true,
         true -> {
             let position: u64 = source_position(@edges[..], 0u64);
@@ -427,7 +445,8 @@ machine eliminate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_outgoing_remaining(
@@ -440,15 +459,17 @@ machine count_outgoing_remaining(
     requires position <= edges.length
     requires outgoing <= position
     ensures result <= edges.length
-    terminates by edges.length - position {
-    match position < edges.length {
+    terminates by edges.length - position
+{
+    let outcome: u64 = match position < edges.length {
         false -> outgoing,
         true ->
             match !edges[position].removed && connected(source, edges[position], projections, true, true) {
                 true -> count_outgoing_remaining(edges, projections, source, position + 1u64, outgoing + 1u64),
                 false -> count_outgoing_remaining(edges, projections, source, position + 1u64, outgoing)
             }
-    }
+    };
+    outcome
 }
 
 machine init_outgoing_remaining(
@@ -457,7 +478,8 @@ machine init_outgoing_remaining(
     position: u64
 )
     requires position <= edges.length
-    terminates by edges.length - position {
+    terminates by edges.length - position
+{
     match position < edges.length {
         false -> {},
         true -> {
@@ -471,7 +493,7 @@ machine init_outgoing_remaining(
             };
             init_outgoing_remaining(edges, projections, position + 1u64)
         }
-    }
+    };
 }
 
 machine remove_incoming_remaining(
@@ -481,7 +503,8 @@ machine remove_incoming_remaining(
     position: u64
 )
     requires position <= edges.length
-    terminates by edges.length - position {
+    terminates by edges.length - position
+{
     match position < edges.length {
         false -> {},
         true -> {
@@ -494,7 +517,7 @@ machine remove_incoming_remaining(
             };
             remove_incoming_remaining(edges, projections, sink, position + 1u64)
         }
-    }
+    };
 }
 
 machine prune_sinks(
@@ -502,7 +525,8 @@ machine prune_sinks(
     projections: @[Projection],
     remaining: u64
 )
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining > 0u64 {
         false -> {},
         true -> {
@@ -517,7 +541,7 @@ machine prune_sinks(
                 }
             }
         }
-    }
+    };
 }
 
 machine classify_non_capacity_cycle(
@@ -527,8 +551,9 @@ machine classify_non_capacity_cycle(
 ) -> u32
     requires position <= edges.length
     ensures result == WAIT_CYCLE || result == CIRCULAR_COMPLETION
-    terminates by edges.length - position {
-    match position < edges.length {
+    terminates by edges.length - position
+{
+    let outcome: u32 = match position < edges.length {
         false ->
             match has_completion {
                 true -> CIRCULAR_COMPLETION,
@@ -539,7 +564,8 @@ machine classify_non_capacity_cycle(
             let next_completion: bool8 = has_completion || (!edge.removed && (edge.held_role == TARGET_ROLE_TASK_COMPLETION || edge.target_role == TARGET_ROLE_TASK_COMPLETION));
             classify_non_capacity_cycle(edges, position + 1u64, next_completion)
         }
-    }
+    };
+    outcome
 }
 
 machine verify_token_wait_dag(
@@ -549,10 +575,11 @@ machine verify_token_wait_dag(
 ) -> u32
     requires passes <= 1u64
     ensures result == PROVED || result == WAIT_CYCLE || result == CIRCULAR_COMPLETION || result == CAPACITY_EXHAUSTED || result == UNPROVED
-    terminates by passes {
+    terminates by passes
+{
     let exact: bool8 = passes == 0u64;
     initialize(edges, projections, exact, false, 0u64);
-    match eliminate(edges, projections, exact, false, edges.length) {
+    let outcome: u32 = match eliminate(edges, projections, exact, false, edges.length) {
         true ->
             match exact {
                 true -> UNPROVED,
@@ -573,7 +600,8 @@ machine verify_token_wait_dag(
                 },
                 false -> verify_token_wait_dag(edges, projections, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_linear_tokens(
@@ -582,10 +610,11 @@ public machine verify_linear_tokens(
     installed: @[PlacePath],
     edges: @mutable [WaitEdge]
 ) -> u32 {
-    match valid_projections(projections, 0u64) {
+    let outcome: u32 = match valid_projections(projections, 0u64) {
         false -> UNPROVED,
         true -> collect(tokens, projections, installed, edges, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -597,8 +626,9 @@ machine collect(
     count: u64
 ) -> u32
     requires position <= tokens.length
-    terminates by tokens.length - position {
-    match count > edges.length || count == UNKNOWN_ROOT {
+    terminates by tokens.length - position
+{
+    let outcome: u32 = match count > edges.length || count == UNKNOWN_ROOT {
         true -> UNPROVED,
         false ->
             match position < tokens.length {
@@ -631,5 +661,6 @@ machine collect(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

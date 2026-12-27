@@ -36,7 +36,7 @@ public machine capture_packet_outcome_close(
             |buffer_lib|::buffer_close(move packet);
             |buffer_lib|::buffer_close(move detail);
         }
-    }
+    };
 }
 
 public data ReplayObservationOutcome [linear] {
@@ -104,12 +104,13 @@ machine open_small_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(256u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(256u64) {
         |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine open_with_message(
@@ -119,10 +120,11 @@ machine open_with_message(
     crashes? Trap
     crashes? Abort {
     let initial: |buffer_lib|::ByteBuffer = open_small_buffer();
-    transition |buffer_lib|::buffer_push_slice(move initial, message) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move initial, message) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 public data CaptureFormat [copy] {
@@ -243,14 +245,14 @@ machine capture_packet_core(
     crashes? Abort {
     let target_index_signed: i64 = |hosted_graph|::hosted_graph_find_package(active_graph, target_package);
     let total_graph_packages: u64 = |hosted_graph|::hosted_graph_package_count(active_graph);
-    transition |wire_v2|::encoder_open() {
+    let outcome: CapturePacketOutcome = match |wire_v2|::encoder_open() {
         |wire_v2|::EncoderOpenResult::Failed -> {
             crash Trap;
         },
         |wire_v2|::EncoderOpenResult::Ok { encoder as init_encoder } -> {
             let selected_indices: |buffer_lib|::ByteBuffer = open_small_buffer();
             let reverse_map: |buffer_lib|::ByteBuffer = open_small_buffer();
-            transition target_index_signed < 0i64 || target_index_signed >(|wire_v2|::MAX_WIRE_WORD as i64) || total_graph_packages == 0u64 {
+            match target_index_signed < 0i64 || target_index_signed >(|wire_v2|::MAX_WIRE_WORD as i64) || total_graph_packages == 0u64 {
                 true -> fail_capture(move init_encoder, move selected_indices, move reverse_map, "unknown target package"),
                 false ->
                     blocks? init_closure_and_encode(
@@ -273,7 +275,8 @@ machine capture_packet_core(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine init_closure_and_encode(
         repo_root: @[u8],
@@ -299,11 +302,11 @@ machine capture_packet_core(
         crashes? Trap
         crashes? Abort {
         let rev_bytes_needed: u64 = total_graph_packages *| 4u64;
-        transition fill_unselected(move reverse_map, total_graph_packages) {
+        let outcome: CapturePacketOutcome = match fill_unselected(move reverse_map, total_graph_packages) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_rev } ->
                 fail_capture(move encoder, move selected_indices, move kept_rev, "failed allocating reverse package map"),
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready_rev } -> {
-                transition has_synthetic_driver {
+                match has_synthetic_driver {
                     false -> {
                         let closure_res: ClosureOutcome = compute_closure(
                             active_graph,
@@ -346,7 +349,8 @@ machine capture_packet_core(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_synthetic_app_and_closure(
@@ -369,7 +373,7 @@ machine capture_packet_core(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        match |wire_v2|::encoder_add_package(move encoder, "app", |wire_v2|::ROLE_APPLICATION) {
+        let outcome: CapturePacketOutcome = match |wire_v2|::encoder_add_package(move encoder, "app", |wire_v2|::ROLE_APPLICATION) {
             |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
                 fail_capture(move bad_enc, move selected_indices, move ready_rev, "failed adding synthetic app package"),
             |wire_v2|::EncoderStepResult::Ok { encoder as enc_pkg } ->
@@ -416,7 +420,8 @@ machine capture_packet_core(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_closure_step(
@@ -443,7 +448,7 @@ machine capture_packet_core(
             selected_indices as closure_sel,
             reverse_map as closure_rev
         } = move closure_res;
-        transition closure_ok {
+        let outcome: CapturePacketOutcome = match closure_ok {
             false ->
                 match fail_reason {
                     1u32 -> fail_capture(move encoder, move closure_sel, move closure_rev, "closure: enqueue reverse_map bounds failed"),
@@ -495,7 +500,8 @@ machine capture_packet_core(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compute_synthetic_closure(
@@ -517,7 +523,7 @@ machine capture_packet_core(
             selected_indices as sel_after_subj,
             reverse_map as rev_after_subj
         } = move enq_subject;
-        transition subj_ok {
+        let outcome: ClosureOutcome = match subj_ok {
             false -> ClosureOutcome {
                     ok: false,
                     fail_reason: subj_fail,
@@ -535,7 +541,7 @@ machine capture_packet_core(
                             selected_indices as sel_after_core,
                             reverse_map as rev_after_core
                         } = move enq_core;
-                        transition core_ok {
+                        match core_ok {
                             false ->
                                 ClosureOutcome {
                                     ok: false,
@@ -547,7 +553,8 @@ machine capture_packet_core(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine fill_unselected(
@@ -561,11 +568,19 @@ machine capture_packet_core(
         transition remaining_count == 0u64 {
             true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move reverse_map },
             false ->
-                match |buffer_lib|::buffer_push_u32_le(move reverse_map, 0xFFFFFFFFu32) {
+                fill_unselected_advance(move reverse_map, remaining_count)
+        }
+
+        machine fill_unselected_advance(reverse_map: |buffer_lib|::ByteBuffer, remaining_count: u64) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining_count
+            requires remaining_count > 0u64 { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u32_le(move reverse_map, 0xFFFFFFFFu32);
+            transition selected_branch {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as stepped } -> fill_unselected(move stepped, remaining_count - 1u64)
-                }
-        }
+                } }
     }
 
     machine enqueue_package(
@@ -580,7 +595,7 @@ machine capture_packet_core(
         let rev_storage: @[u8] = |pages|::as_slice::<u8>(@reverse_map.run);
         let rev_cap: u64 = rev_storage.length;
         let rev_len: u64 = reverse_map.length;
-        transition rev_len <= rev_cap && rev_len >= 4u64 && rev_offset <= rev_len - 4u64 {
+        let outcome: ClosureOutcome = match rev_len <= rev_cap && rev_len >= 4u64 && rev_offset <= rev_len - 4u64 {
             false -> ClosureOutcome {
                     ok: false,
                     fail_reason: 1u32,
@@ -589,7 +604,7 @@ machine capture_packet_core(
                 },
             true -> {
                 let existing: u32 = |buffer_lib|::read_u32_le(@rev_storage[0..rev_len], rev_offset);
-                transition existing != 0xFFFFFFFFu32 {
+                match existing != 0xFFFFFFFFu32 {
                     true -> ClosureOutcome {
                             ok: true,
                             fail_reason: 0u32,
@@ -598,7 +613,7 @@ machine capture_packet_core(
                         },
                     false -> {
                         let new_packet_index: u64 = selected_indices.length / 4u64;
-                        transition new_packet_index <= |wire_v2|::MAX_PACKAGES {
+                        match new_packet_index <= |wire_v2|::MAX_PACKAGES {
                             false -> ClosureOutcome {
                                     ok: false,
                                     fail_reason: 2u32,
@@ -624,7 +639,7 @@ machine capture_packet_core(
                                         let can_write: bool8 = working_length <= working_slice.length && working_length >= 4u64 && rev_offset <= working_length - 4u64
                                             && off_b1 < working_slice.length && off_b2 < working_slice.length && off_b3 < working_slice.length
                                             && rev_offset < working_slice.length;
-                                        transition can_write {
+                                        match can_write {
                                             false ->
                                                 ClosureOutcome {
                                                     ok: false,
@@ -652,7 +667,8 @@ machine capture_packet_core(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_closure(
@@ -679,7 +695,7 @@ machine capture_packet_core(
             selected_indices as enq_sel,
             reverse_map as enq_rev
         } = move enqueued;
-        transition enq_ok {
+        let outcome: ClosureOutcome = match enq_ok {
             false -> ClosureOutcome {
                     ok: false,
                     fail_reason: enq_fail_reason,
@@ -695,7 +711,7 @@ machine capture_packet_core(
                     selected_indices as core_sel,
                     reverse_map as core_rev
                 } = move with_core;
-                transition core_ok {
+                match core_ok {
                     false -> ClosureOutcome {
                             ok: false,
                             fail_reason: core_fail,
@@ -705,7 +721,8 @@ machine capture_packet_core(
                     true -> bfs_step(active_graph, include_build_edges, move core_sel, move core_rev, 0u64)
                 }
             }
-        }
+        };
+        outcome
 
         machine enqueue_implicit_cores(
             active_graph: @|hosted_graph|::HostedGraph,
@@ -726,11 +743,29 @@ machine capture_packet_core(
                         selected_indices: move selected_indices,
                         reverse_map: move reverse_map
                     },
-                false -> {
+                false -> enqueue_implicit_cores_advance(active_graph, pkg_total, graph_index, move selected_indices, move reverse_map)
+            }
+
+            machine enqueue_implicit_cores_advance(active_graph: @|hosted_graph|::HostedGraph, pkg_total: u64, graph_index: u64, selected_indices: |buffer_lib|::ByteBuffer, reverse_map: |buffer_lib|::ByteBuffer) -> ClosureOutcome
+            requires graph_index <= pkg_total
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by pkg_total - graph_index
+                requires graph_index != pkg_total {
                     let pkg_role: u32 = |hosted_graph|::hosted_graph_package_role(active_graph, graph_index);
                     transition pkg_role == |wire_v2|::ROLE_CORE && graph_index <= |wire_v2|::MAX_WIRE_WORD {
                         false -> enqueue_implicit_cores(active_graph, pkg_total, graph_index + 1u64, move selected_indices, move reverse_map),
-                        true -> {
+                        true -> enqueue_implicit_cores_step_2(active_graph, pkg_total, graph_index, move selected_indices, move reverse_map)
+                    }
+
+                    machine enqueue_implicit_cores_step_2(active_graph: @|hosted_graph|::HostedGraph, pkg_total: u64, graph_index: u64, selected_indices: |buffer_lib|::ByteBuffer, reverse_map: |buffer_lib|::ByteBuffer) -> ClosureOutcome
+            requires graph_index <= pkg_total
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by pkg_total - graph_index
+                requires graph_index != pkg_total && graph_index <= |wire_v2|::MAX_WIRE_WORD {
                             let enq_core: ClosureOutcome = enqueue_package(graph_index as u32, move selected_indices, move reverse_map);
                             let ClosureOutcome {
                                 ok as sub_ok,
@@ -748,9 +783,7 @@ machine capture_packet_core(
                                 true -> enqueue_implicit_cores(active_graph, pkg_total, graph_index + 1u64, move next_sel, move next_rev)
                             }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -773,20 +806,41 @@ machine capture_packet_core(
                     selected_indices: move selected_indices,
                     reverse_map: move reverse_map
                 },
-            false -> {
+            false -> bfs_step_advance(active_graph, include_build_edges, move selected_indices, move reverse_map, queue_index, queue_count)
+        }
+
+        machine bfs_step_advance(active_graph: @|hosted_graph|::HostedGraph, include_build_edges: bool8, selected_indices: |buffer_lib|::ByteBuffer, reverse_map: |buffer_lib|::ByteBuffer, queue_index: u64, queue_count: u64) -> ClosureOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires queue_index < queue_count {
                 let sel_storage: @[u8] = |pages|::as_slice::<u8>(@selected_indices.run);
                 let sel_cap: u64 = sel_storage.length;
                 let sel_len: u64 = selected_indices.length;
                 let entry_offset: u64 = queue_index *| 4u64;
-                transition sel_len <= sel_cap && sel_len >= 4u64 && entry_offset <= sel_len - 4u64 {
+                let valid: bool8 = sel_len <= sel_cap && sel_len >= 4u64 && entry_offset <= sel_len - 4u64;
+                let owner_pkg: u32 = match valid {
+                    true -> |buffer_lib|::read_u32_le(@sel_storage[0..sel_len], entry_offset),
+                    false -> 0u32
+                };
+                transition valid {
                     false -> ClosureOutcome {
                             ok: false,
                             fail_reason: 5u32,
                             selected_indices: move selected_indices,
                             reverse_map: move reverse_map
                         },
-                    true -> {
-                        let owner_pkg: u32 = |buffer_lib|::read_u32_le(@sel_storage[0..sel_len], entry_offset);
+                    true -> bfs_step_2(active_graph, include_build_edges, move selected_indices, move reverse_map, queue_index, queue_count, entry_offset, sel_len, sel_cap, owner_pkg)
+                }
+
+                machine bfs_step_2(active_graph: @|hosted_graph|::HostedGraph, include_build_edges: bool8, selected_indices: |buffer_lib|::ByteBuffer, reverse_map: |buffer_lib|::ByteBuffer, queue_index: u64, queue_count: u64, entry_offset: u64, sel_len: u64, sel_cap: u64, owner_pkg: u32) -> ClosureOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires queue_index < queue_count
+                    requires sel_len <= sel_cap && sel_len >= 4u64 && entry_offset <= sel_len - 4u64 {
                         let prod_total: u64 = |hosted_graph|::hosted_graph_product_edge_count(active_graph);
                         let prod_res: ClosureOutcome = scan_edges_for_owner(
                             active_graph,
@@ -800,9 +854,30 @@ machine capture_packet_core(
                         transition prod_res.ok {
                             false -> move prod_res,
                             true ->
-                                match include_build_edges {
+                                bfs_step_3(active_graph, include_build_edges, queue_index, queue_count, entry_offset, sel_len, sel_cap, move prod_res, owner_pkg)
+                        }
+
+                        machine bfs_step_3(active_graph: @|hosted_graph|::HostedGraph, include_build_edges: bool8, queue_index: u64, queue_count: u64, entry_offset: u64, sel_len: u64, sel_cap: u64, prod_res: ClosureOutcome, owner_pkg: u32) -> ClosureOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires queue_index < queue_count
+                    requires sel_len <= sel_cap && sel_len >= 4u64 && entry_offset <= sel_len - 4u64
+                            requires prod_res.ok { transition include_build_edges {
                                     false -> bfs_step(active_graph, false, move prod_res.selected_indices, move prod_res.reverse_map, queue_index +| 1u64),
-                                    true -> {
+                                    true -> bfs_step_4(active_graph, include_build_edges, queue_index, queue_count, entry_offset, sel_len, sel_cap, move prod_res, owner_pkg)
+                                }
+
+                            machine bfs_step_4(active_graph: @|hosted_graph|::HostedGraph, include_build_edges: bool8, queue_index: u64, queue_count: u64, entry_offset: u64, sel_len: u64, sel_cap: u64, prod_res: ClosureOutcome, owner_pkg: u32) -> ClosureOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires queue_index < queue_count
+                    requires sel_len <= sel_cap && sel_len >= 4u64 && entry_offset <= sel_len - 4u64
+                            requires prod_res.ok
+                                requires include_build_edges {
                                         let build_total: u64 = |hosted_graph|::hosted_graph_build_edge_count(active_graph);
                                         let build_res: ClosureOutcome = scan_edges_for_owner(
                                             active_graph,
@@ -818,13 +893,9 @@ machine capture_packet_core(
                                             true ->
                                                 bfs_step(active_graph, true, move build_res.selected_indices, move build_res.reverse_map, queue_index +| 1u64)
                                         }
-                                    }
-                                }
-                        }
+                                    } }
                     }
-                }
             }
-        }
     }
 
     machine scan_edges_for_owner(
@@ -841,7 +912,7 @@ machine capture_packet_core(
         crashes? Trap
         crashes? Abort
         terminates by edge_total - edge_index {
-        transition edge_index == edge_total {
+        let processed: ClosureOutcome = match edge_index == edge_total {
             true -> ClosureOutcome {
                     ok: true,
                     fail_reason: 0u32,
@@ -849,14 +920,14 @@ machine capture_packet_core(
                     reverse_map: move reverse_map
                 },
             false -> {
-                transition is_build {
+                match is_build {
                     false -> {
                         let edges_storage: @[u8] = |pages|::as_slice::<u8>(@active_graph.product_edges.run);
                         let edges_len: u64 = active_graph.product_edges.length;
                         let edges_cap: u64 = edges_storage.length;
                         let row_offset: u64 = edge_index *| |hosted_graph|::GRAPH_EDGE_ROW_BYTES;
                         let target_offset: u64 = row_offset +| 4u64;
-                        transition edges_len <= edges_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && target_offset <= edges_len - 4u64 {
+                        match edges_len <= edges_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && target_offset <= edges_len - 4u64 {
                             false -> ClosureOutcome {
                                     ok: false,
                                     fail_reason: 6u32,
@@ -866,45 +937,15 @@ machine capture_packet_core(
                             true -> {
                                 let edge_owner: u32 = |buffer_lib|::read_u32_le(@edges_storage[0..edges_len], row_offset);
                                 let edge_target: u32 = |buffer_lib|::read_u32_le(@edges_storage[0..edges_len], target_offset);
-                                transition edge_owner == owner_pkg {
+                                match edge_owner == owner_pkg {
                                     false ->
-                                        scan_edges_for_owner(
-                                            active_graph,
-                                            false,
-                                            owner_pkg,
-                                            edge_total,
-                                            edge_index + 1u64,
-                                            move selected_indices,
-                                            move reverse_map
-                                        ),
-                                    true -> {
-                                        let enq_res: ClosureOutcome = enqueue_package(edge_target, move selected_indices, move reverse_map);
-                                        let ClosureOutcome {
-                                            ok as enq_ok,
-                                            fail_reason as sub_reason,
-                                            selected_indices as next_sel,
-                                            reverse_map as next_rev
-                                        } = move enq_res;
-                                        transition enq_ok {
-                                            false ->
-                                                ClosureOutcome {
-                                                    ok: false,
-                                                    fail_reason: sub_reason,
-                                                    selected_indices: move next_sel,
-                                                    reverse_map: move next_rev
-                                                },
-                                            true ->
-                                                scan_edges_for_owner(
-                                                    active_graph,
-                                                    false,
-                                                    owner_pkg,
-                                                    edge_total,
-                                                    edge_index + 1u64,
-                                                    move next_sel,
-                                                    move next_rev
-                                                )
-                                        }
-                                    }
+                                        ClosureOutcome {
+                                            ok: true,
+                                            fail_reason: 0u32,
+                                            selected_indices: move selected_indices,
+                                            reverse_map: move reverse_map
+                                        },
+                                    true -> enqueue_package(edge_target, move selected_indices, move reverse_map)
                                 }
                             }
                         }
@@ -915,7 +956,7 @@ machine capture_packet_core(
                         let edges_cap: u64 = edges_storage.length;
                         let row_offset: u64 = edge_index *| |hosted_graph|::GRAPH_EDGE_ROW_BYTES;
                         let target_offset: u64 = row_offset +| 4u64;
-                        transition edges_len <= edges_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && target_offset <= edges_len - 4u64 {
+                        match edges_len <= edges_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && target_offset <= edges_len - 4u64 {
                             false -> ClosureOutcome {
                                     ok: false,
                                     fail_reason: 7u32,
@@ -925,43 +966,34 @@ machine capture_packet_core(
                             true -> {
                                 let edge_owner: u32 = |buffer_lib|::read_u32_le(@edges_storage[0..edges_len], row_offset);
                                 let edge_target: u32 = |buffer_lib|::read_u32_le(@edges_storage[0..edges_len], target_offset);
-                                transition edge_owner == owner_pkg {
+                                match edge_owner == owner_pkg {
                                     false ->
-                                        scan_edges_for_owner(
-                                            active_graph,
-                                            true,
-                                            owner_pkg,
-                                            edge_total,
-                                            edge_index + 1u64,
-                                            move selected_indices,
-                                            move reverse_map
-                                        ),
-                                    true -> {
-                                        let enq_res: ClosureOutcome = enqueue_package(edge_target, move selected_indices, move reverse_map);
-                                        let ClosureOutcome {
-                                            ok as enq_ok,
-                                            fail_reason as sub_reason,
-                                            selected_indices as next_sel,
-                                            reverse_map as next_rev
-                                        } = move enq_res;
-                                        transition enq_ok {
-                                            false ->
-                                                ClosureOutcome {
-                                                    ok: false,
-                                                    fail_reason: sub_reason,
-                                                    selected_indices: move next_sel,
-                                                    reverse_map: move next_rev
-                                                },
-                                            true ->
-                                                scan_edges_for_owner(active_graph, true, owner_pkg, edge_total, edge_index + 1u64, move next_sel, move next_rev)
-                                        }
-                                    }
+                                        ClosureOutcome {
+                                            ok: true,
+                                            fail_reason: 0u32,
+                                            selected_indices: move selected_indices,
+                                            reverse_map: move reverse_map
+                                        },
+                                    true -> enqueue_package(edge_target, move selected_indices, move reverse_map)
                                 }
                             }
                         }
                     }
                 }
             }
+        };
+        transition processed.ok && edge_index < edge_total {
+            false -> move processed,
+            true ->
+                scan_edges_for_owner(
+                    active_graph,
+                    is_build,
+                    owner_pkg,
+                    edge_total,
+                    edge_index + 1u64,
+                    move processed.selected_indices,
+                    move processed.reverse_map
+                )
         }
     }
 
@@ -984,7 +1016,7 @@ machine capture_packet_core(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition revision.length > 0u64 {
+        let outcome: CapturePacketOutcome = match revision.length > 0u64 {
             true -> {
                 let rev_cache: |package_inventory|::RevisionSourceCache = blocks? build_cache_for_selected_packages(
                     repo_root,
@@ -992,7 +1024,7 @@ machine capture_packet_core(
                     active_graph,
                     @selected_indices
                 );
-                transition rev_cache.valid {
+                match rev_cache.valid {
                     false -> {
                         |package_inventory|::revision_source_cache_close(move rev_cache);
                         fail_capture(move encoder, move selected_indices, move reverse_map, "failed building revision source cache")
@@ -1035,7 +1067,8 @@ machine capture_packet_core(
                     move reverse_map
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine build_cache_for_selected_packages(
@@ -1052,7 +1085,7 @@ machine capture_packet_core(
         let selected_count: u64 = selected_indices.length / 4u64;
         let sel_storage: @[u8] = |pages|::as_slice::<u8>(@selected_indices.run);
         let sel_len: u64 = selected_indices.length;
-        transition sel_len <= sel_storage.length {
+        let outcome: |package_inventory|::RevisionSourceCache = match sel_len <= sel_storage.length {
             false -> |package_inventory|::revision_source_cache_empty(),
             true ->
                 match |buffer_lib|::buffer_open(4096u64) {
@@ -1076,7 +1109,8 @@ machine capture_packet_core(
                                 )
                         }
                 }
-        }
+        };
+        outcome
 
         machine collect_selected_roots(
             repo_root: @[u8],
@@ -1095,12 +1129,23 @@ machine capture_packet_core(
             crashes? Trap
             crashes? Abort {
             transition pkg_index == selected_count {
-                true -> {
+                true -> blocks? collect_selected_roots_finish(repo_root, revision, selected_count, pkg_index, move root_arena, move root_spans),
+                false -> blocks? collect_selected_roots_advance(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index, move root_arena, move root_spans)
+            }
+
+            machine collect_selected_roots_finish(repo_root: @[u8], revision: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index == selected_count {
                     let root_arena_slice: @[u8] = |pages|::as_slice::<u8>(@root_arena.run);
                     let root_spans_slice: @[u8] = |pages|::as_slice::<u8>(@root_spans.run);
                     let ra_len: u64 = root_arena.length;
                     let rs_len: u64 = root_spans.length;
-                    transition ra_len <= root_arena_slice.length && rs_len <= root_spans_slice.length {
+                    let outcome: |package_inventory|::RevisionSourceCache = match ra_len <= root_arena_slice.length && rs_len <= root_spans_slice.length {
                         false -> {
                             |buffer_lib|::buffer_close(move root_arena);
                             |buffer_lib|::buffer_close(move root_spans);
@@ -1117,83 +1162,170 @@ machine capture_packet_core(
                             |buffer_lib|::buffer_close(move root_spans);
                             move cache_res
                         }
-                    }
-                },
-                false -> {
+                    };
+                    outcome
+                }
+
+            machine collect_selected_roots_advance(repo_root: @[u8], revision: @[u8], active_graph: @|hosted_graph|::HostedGraph, sel_slice: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index != selected_count {
                     let sel_off: u64 = pkg_index *| 4u64;
                     transition sel_slice.length >= 4u64 && sel_off <= sel_slice.length - 4u64 {
-                        false -> {
+                        false -> blocks? collect_selected_roots_step_2(sel_slice, selected_count, pkg_index, move root_arena, move root_spans, sel_off),
+                        true -> blocks? collect_selected_roots_step_3(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index, move root_arena, move root_spans, sel_off)
+                    }
+
+                    machine collect_selected_roots_step_2(sel_slice: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer, sel_off: u64) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index != selected_count
+                        requires !(sel_slice.length >= 4u64 && sel_off <= sel_slice.length - 4u64) {
                             |buffer_lib|::buffer_close(move root_arena);
                             |buffer_lib|::buffer_close(move root_spans);
                             |package_inventory|::revision_source_cache_empty()
-                        },
-                        true -> {
+                        }
+
+                    machine collect_selected_roots_step_3(repo_root: @[u8], revision: @[u8], active_graph: @|hosted_graph|::HostedGraph, sel_slice: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer, sel_off: u64) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index != selected_count
+                        requires sel_slice.length >= 4u64 && sel_off <= sel_slice.length - 4u64 {
                             let graph_pkg_index: u64 = |buffer_lib|::read_u32_le(sel_slice, sel_off) as u64;
                             let root_tmp: |buffer_lib|::ByteBuffer = open_small_buffer();
-                            match |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_pkg_index, move root_tmp) {
-                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
+                            let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_pkg_index, move root_tmp);
+                            transition selected_branch {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> blocks? collect_selected_roots_step_4(sel_slice, selected_count, pkg_index, move root_arena, move root_spans, sel_off, move kept_r),
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as copied_root } -> blocks? collect_selected_roots_step_5(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index, move root_arena, move root_spans, sel_off, move copied_root)
+                            }
+
+                            machine collect_selected_roots_step_4(sel_slice: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer, sel_off: u64, kept_r: |buffer_lib|::ByteBuffer) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index != selected_count
+                        requires sel_slice.length >= 4u64 && sel_off <= sel_slice.length - 4u64 {
                                     |buffer_lib|::buffer_close(move kept_r);
                                     |buffer_lib|::buffer_close(move root_arena);
                                     |buffer_lib|::buffer_close(move root_spans);
                                     |package_inventory|::revision_source_cache_empty()
-                                },
-                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as copied_root } -> {
-                                    let cr_s: @[u8] = |pages|::as_slice::<u8>(@copied_root.run);
-                                    let cr_len: u64 = copied_root.length;
+                                }
+
+                            machine collect_selected_roots_step_5(repo_root: @[u8], revision: @[u8], active_graph: @|hosted_graph|::HostedGraph, sel_slice: @[u8], selected_count: u64, pkg_index: u64, root_arena: |buffer_lib|::ByteBuffer, root_spans: |buffer_lib|::ByteBuffer, sel_off: u64, copied_root: |buffer_lib|::ByteBuffer) -> |package_inventory|::RevisionSourceCache
+            requires pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires pkg_index != selected_count
+                        requires sel_slice.length >= 4u64 && sel_off <= sel_slice.length - 4u64 {
                                     let start_pos: u64 = root_arena.length;
-                                    let end_pos: u64 = start_pos +| cr_len;
-                                    transition cr_len <= cr_s.length && end_pos >= start_pos {
-                                        false -> {
-                                            |buffer_lib|::buffer_close(move copied_root);
-                                            |buffer_lib|::buffer_close(move root_arena);
-                                            |buffer_lib|::buffer_close(move root_spans);
-                                            |package_inventory|::revision_source_cache_empty()
-                                        },
-                                        true -> {
-                                            let pushed_a: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move root_arena, @cr_s[0..cr_len]);
-                                            |buffer_lib|::buffer_close(move copied_root);
-                                            match pushed_a {
-                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_a } -> {
-                                                    |buffer_lib|::buffer_close(move kept_a);
-                                                    |buffer_lib|::buffer_close(move root_spans);
-                                                    |package_inventory|::revision_source_cache_empty()
-                                                },
-                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_a } ->
-                                                    match |buffer_lib|::buffer_push_u64_le(move root_spans, start_pos) {
-                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s1 } -> {
-                                                            |buffer_lib|::buffer_close(move next_a);
-                                                            |buffer_lib|::buffer_close(move kept_s1);
-                                                            |package_inventory|::revision_source_cache_empty()
-                                                        },
-                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_s } ->
-                                                            match |buffer_lib|::buffer_push_u64_le(move mid_s, end_pos) {
-                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s2 } -> {
-                                                                    |buffer_lib|::buffer_close(move next_a);
-                                                                    |buffer_lib|::buffer_close(move kept_s2);
-                                                                    |package_inventory|::revision_source_cache_empty()
-                                                                },
-                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_s } ->
-                                                                    blocks? collect_selected_roots(
-                                                                        repo_root,
-                                                                        revision,
-                                                                        active_graph,
-                                                                        sel_slice,
-                                                                        selected_count,
-                                                                        pkg_index + 1u64,
-                                                                        move next_a,
-                                                                        move next_s
-                                                                    )
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
+                            let end_pos: u64 = start_pos +| copied_root.length;
+                            let pushed: |buffer_lib|::BufferGrowOutcome = append_root(move root_arena, @copied_root, start_pos, end_pos);
+                            |buffer_lib|::buffer_close(move copied_root);
+                            transition pushed {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? close_roots(move kept, move root_spans),
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as arena } ->
+                                    blocks? push_start(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index, move arena, move root_spans, start_pos, end_pos)
+                            }
+
+                            machine append_root(
+                                root_arena: |buffer_lib|::ByteBuffer,
+                                copied_root: @|buffer_lib|::ByteBuffer,
+                                start_pos: u64,
+                                end_pos: u64
+                            ) -> |buffer_lib|::BufferGrowOutcome
+                                reaches |virtual_memory|::OsPageMemory
+                                crashes? Trap
+                                crashes? Abort {
+                                let bytes: @[u8] = |pages|::as_slice::<u8>(@copied_root.run);
+                                let size: u64 = copied_root.length;
+                                transition size <= bytes.length && end_pos >= start_pos {
+                                    true -> |buffer_lib|::buffer_push_slice(move root_arena, @bytes[0..size]),
+                                    false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move root_arena }
+                                }
+                            }
+
+                            machine close_roots(arena: |buffer_lib|::ByteBuffer, spans: |buffer_lib|::ByteBuffer) -> |package_inventory|::RevisionSourceCache
+                                blocks?
+                                terminates?
+                                reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+                                crashes? Trap
+                                crashes? Abort {
+                                |buffer_lib|::buffer_close(move arena);
+                                |buffer_lib|::buffer_close(move spans);
+                                |package_inventory|::revision_source_cache_empty()
+                            }
+
+                            machine push_start(
+                                repo_root: @[u8],
+                                revision: @[u8],
+                                active_graph: @|hosted_graph|::HostedGraph,
+                                sel_slice: @[u8],
+                                selected_count: u64,
+                                pkg_index: u64,
+                                arena: |buffer_lib|::ByteBuffer,
+                                spans: |buffer_lib|::ByteBuffer,
+                                start_pos: u64,
+                                end_pos: u64
+                            ) -> |package_inventory|::RevisionSourceCache
+                                requires pkg_index < selected_count
+                                blocks?
+                                terminates?
+                                reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+                                crashes? Trap
+                                crashes? Abort {
+                                let pushed: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_le(move spans, start_pos);
+                                transition pushed {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? close_roots(move arena, move kept),
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } ->
+                                        blocks? push_end(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index, move arena, move next, end_pos)
+                                }
+                            }
+
+                            machine push_end(
+                                repo_root: @[u8],
+                                revision: @[u8],
+                                active_graph: @|hosted_graph|::HostedGraph,
+                                sel_slice: @[u8],
+                                selected_count: u64,
+                                pkg_index: u64,
+                                arena: |buffer_lib|::ByteBuffer,
+                                spans: |buffer_lib|::ByteBuffer,
+                                end_pos: u64
+                            ) -> |package_inventory|::RevisionSourceCache
+                                requires pkg_index < selected_count
+                                blocks?
+                                terminates?
+                                reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+                                crashes? Trap
+                                crashes? Abort {
+                                let pushed: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_le(move spans, end_pos);
+                                transition pushed {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? close_roots(move arena, move kept),
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } ->
+                                        blocks? collect_selected_roots(repo_root, revision, active_graph, sel_slice, selected_count, pkg_index + 1u64, move arena, move next)
                                 }
                             }
                         }
-                    }
+                        }
                 }
-            }
         }
     }
 
@@ -1243,7 +1375,7 @@ machine capture_packet_core(
                     entry_symbol.length +| 16384u64
                 )
         };
-        match |wire_v2|::encoder_reserve_strings(move encoder, strings_reserve_bytes) {
+        let outcome: CapturePacketOutcome = match |wire_v2|::encoder_reserve_strings(move encoder, strings_reserve_bytes) {
             |wire_v2|::EncoderStepResult::Failed { encoder as kept_enc } -> {
                 |buffer_lib|::buffer_close(move own_builds_init);
                 |package_inventory|::revision_source_cache_close(move rev_cache);
@@ -1275,7 +1407,7 @@ machine capture_packet_core(
                     encoder as after_units_enc,
                     own_builds
                 } = move units_res;
-                transition units_ok {
+                match units_ok {
                     false -> {
                         |buffer_lib|::buffer_close(move own_builds);
                         match units_fail {
@@ -1356,7 +1488,8 @@ machine capture_packet_core(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine measure_selected_working_strings(
@@ -1376,14 +1509,35 @@ machine capture_packet_core(
         crashes? Abort {
         transition packet_pkg_index >= selected_count {
             true -> total_acc,
-            false -> {
+            false -> blocks? measure_selected_working_strings_advance(repo_root, active_graph, selected_indices, selected_count, packet_pkg_index, imports_tsv, total_acc)
+        }
+
+        machine measure_selected_working_strings_advance(repo_root: @[u8], active_graph: @|hosted_graph|::HostedGraph, selected_indices: @|buffer_lib|::ByteBuffer, selected_count: u64, packet_pkg_index: u64, imports_tsv: @[u8], total_acc: u64) -> u64
+        requires packet_pkg_index <= selected_count
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires packet_pkg_index < selected_count {
                 let sel_storage: @[u8] = |pages|::as_slice::<u8>(@selected_indices.run);
                 let sel_cap: u64 = sel_storage.length;
                 let sel_len: u64 = selected_indices.length;
                 let sel_offset: u64 = packet_pkg_index *| 4u64;
                 transition sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
                     false -> total_acc,
-                    true -> {
+                    true -> blocks? measure_selected_working_strings_step_2(repo_root, active_graph, selected_indices, selected_count, packet_pkg_index, imports_tsv, total_acc, sel_offset, sel_len, sel_cap, sel_storage)
+                }
+
+                machine measure_selected_working_strings_step_2(repo_root: @[u8], active_graph: @|hosted_graph|::HostedGraph, selected_indices: @|buffer_lib|::ByteBuffer, selected_count: u64, packet_pkg_index: u64, imports_tsv: @[u8], total_acc: u64, sel_offset: u64, sel_len: u64, sel_cap: u64, sel_storage: @[u8]) -> u64
+        requires packet_pkg_index <= selected_count
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires packet_pkg_index < selected_count
+                    requires sel_len <= sel_cap && sel_cap == sel_storage.length && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
                         let graph_pkg_index: u64 = |buffer_lib|::read_u32_le(@sel_storage[0..sel_len], sel_offset) as u64;
                         let pkg_bytes: u64 = blocks? measure_one_package_root(repo_root, active_graph, graph_pkg_index, imports_tsv);
                         blocks? measure_selected_working_strings(
@@ -1396,9 +1550,7 @@ machine capture_packet_core(
                             total_acc +| pkg_bytes
                         )
                     }
-                }
             }
-        }
 
         machine measure_one_package_root(
             repo_root: @[u8],
@@ -1412,7 +1564,7 @@ machine capture_packet_core(
             crashes? Trap
             crashes? Abort {
             let root_init: |buffer_lib|::ByteBuffer = open_small_buffer();
-            match |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_pkg_index, move root_init) {
+            let outcome: u64 = match |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_pkg_index, move root_init) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
                     |buffer_lib|::buffer_close(move kept_r);
                     0u64
@@ -1422,7 +1574,8 @@ machine capture_packet_core(
                     |buffer_lib|::buffer_close(move root_buffer);
                     pkg_bytes
                 }
-            }
+            };
+            outcome
         }
 
         machine measure_from_root_buffer(
@@ -1458,7 +1611,7 @@ machine capture_packet_core(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match builds_res {
+        let outcome: CapturePacketOutcome = match builds_res {
             |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
                 fail_capture(move bad_enc, move selected_indices, move reverse_map, "failed resolving package Build entry selections"),
             |wire_v2|::EncoderStepResult::Ok { encoder as with_units } ->
@@ -1466,14 +1619,14 @@ machine capture_packet_core(
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
                         fail_capture(move bad_enc, move selected_indices, move reverse_map, "failed adding package dependency edges"),
                     |wire_v2|::EncoderStepResult::Ok { encoder as with_edges } -> {
-                        transition captured_entry_unit == 0xFFFFFFFFu32 {
+                        match captured_entry_unit == 0xFFFFFFFFu32 {
                             true -> fail_capture(move with_edges, move selected_indices, move reverse_map, "application entry unit was not captured"),
                             false -> {
                                 let resolved_symbol: @[u8] = match entry_symbol.length == 0u64 {
                                     true -> |wire_v2|::default_entry_name(),
                                     false -> entry_symbol
                                 };
-                                transition |wire_v2|::encoder_set_entry(move with_edges, captured_entry_unit, resolved_symbol) {
+                                match |wire_v2|::encoder_set_entry(move with_edges, captured_entry_unit, resolved_symbol) {
                                     |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
                                         fail_capture(move bad_enc, move selected_indices, move reverse_map, "failed setting entry unit/symbol"),
                                     |wire_v2|::EncoderStepResult::Ok { encoder as ready_enc } ->
@@ -1498,7 +1651,8 @@ machine capture_packet_core(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_resolved_build_entries(
@@ -1515,31 +1669,54 @@ machine capture_packet_core(
         terminates by selected_count - package_index {
         transition package_index == selected_count {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
-                let own_storage: @[u8] = |pages|::as_slice::<u8>(@own_builds.run);
-                let own_len: u64 = own_builds.length;
-                let row_offset: u64 = package_index *| 4u64;
-                transition own_len <= own_storage.length && own_len >= 4u64 && row_offset <= own_len - 4u64 && package_index <= |wire_v2|::MAX_WIRE_WORD {
-                    false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
-                    true -> {
-                        let own_entry: u32 = |buffer_lib|::read_u32_le(@own_storage[0..own_len], row_offset);
-                        let chosen_entry: u32 = match own_entry == 0xFFFFFFFFu32 {
-                            true -> core_default_build,
-                            false -> own_entry
-                        };
-                        transition chosen_entry == 0xFFFFFFFFu32 {
-                            true -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
-                            false ->
-                                match |wire_v2|::encoder_add_build_entry(move encoder, package_index as u32, chosen_entry) {
-                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
-                                        |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
-                                    |wire_v2|::EncoderStepResult::Ok { encoder as next_enc } ->
-                                        append_resolved_build_entries(own_builds, selected_count, core_default_build, package_index + 1u64, move next_enc)
-                                }
-                        }
+            false -> append_build_entry(own_builds, selected_count, core_default_build, package_index, move encoder)
+        }
+
+        machine append_build_entry(
+            own_builds: @|buffer_lib|::ByteBuffer,
+            selected_count: u64,
+            core_default_build: u32,
+            package_index: u64,
+            encoder: |wire_v2|::DeploymentEncoder
+        ) -> |wire_v2|::EncoderStepResult
+            requires package_index < selected_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by selected_count - package_index {
+            let own_storage: @[u8] = |pages|::as_slice::<u8>(@own_builds.run);
+            let own_len: u64 = own_builds.length;
+            let row_offset: u64 = package_index *| 4u64;
+            let chosen_entry: u32 = match own_len <= own_storage.length && own_len >= 4u64 && row_offset <= own_len - 4u64 && package_index <= |wire_v2|::MAX_WIRE_WORD {
+                false -> 0xFFFFFFFFu32,
+                true -> {
+                    let own_entry: u32 = |buffer_lib|::read_u32_le(@own_storage[0..own_len], row_offset);
+                    match own_entry == 0xFFFFFFFFu32 {
+                        true -> core_default_build,
+                        false -> own_entry
                     }
                 }
+            };
+            let updated: |wire_v2|::EncoderStepResult = encode_build_entry(move encoder, package_index, chosen_entry);
+            transition updated {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
+                |wire_v2|::EncoderStepResult::Ok { encoder as next_enc } ->
+                    append_resolved_build_entries(own_builds, selected_count, core_default_build, package_index + 1u64, move next_enc)
             }
+        }
+    }
+
+    machine encode_build_entry(
+        encoder: |wire_v2|::DeploymentEncoder,
+        package_index: u64,
+        chosen_entry: u32
+    ) -> |wire_v2|::EncoderStepResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition chosen_entry == 0xFFFFFFFFu32 || package_index > |wire_v2|::MAX_WIRE_WORD {
+            true -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
+            false -> |wire_v2|::encoder_add_build_entry(move encoder, package_index as u32, chosen_entry)
         }
     }
 
@@ -1574,108 +1751,453 @@ machine capture_packet_core(
                     encoder: move encoder,
                     own_builds: move own_builds
                 },
-            false -> {
-                let sel_storage: @[u8] = |pages|::as_slice::<u8>(@selected_indices.run);
-                let sel_cap: u64 = sel_storage.length;
-                let sel_len: u64 = selected_indices.length;
-                let sel_offset: u64 = packet_pkg_index *| 4u64;
-                transition sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
-                    false -> CaptureUnitsOutcome {
+            false ->
+                blocks? append_packages_and_units_advance(
+                    repo_root,
+                    revision,
+                    has_revision,
+                    skip_test_files,
+                    rev_cache,
+                    active_graph,
+                    include_build_sources,
+                    entry_relative_path,
+                    imports_tsv,
+                    selected_indices,
+                    selected_count,
+                    packet_pkg_index,
+                    entry_unit_box,
+                    core_default_box,
+                    move own_builds,
+                    move encoder
+                )
+        }
+
+        machine append_packages_and_units_advance(
+            repo_root: @[u8],
+            revision: @[u8],
+            has_revision: bool8,
+            skip_test_files: bool8,
+            rev_cache: @|package_inventory|::RevisionSourceCache,
+            active_graph: @|hosted_graph|::HostedGraph,
+            include_build_sources: bool8,
+            entry_relative_path: @[u8],
+            imports_tsv: @[u8],
+            selected_indices: @|buffer_lib|::ByteBuffer,
+            selected_count: u64,
+            packet_pkg_index: u64,
+            entry_unit_box: @mutable [u32; 1],
+            core_default_box: @mutable [u32; 1],
+            own_builds: |buffer_lib|::ByteBuffer,
+            encoder: |wire_v2|::DeploymentEncoder
+        ) -> CaptureUnitsOutcome
+            requires packet_pkg_index <= selected_count
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            requires packet_pkg_index < selected_count {
+            let sel_storage: @[u8] = |pages|::as_slice::<u8>(@selected_indices.run);
+            let sel_cap: u64 = sel_storage.length;
+            let sel_len: u64 = selected_indices.length;
+            let sel_offset: u64 = packet_pkg_index *| 4u64;
+            let graph_pkg_index: u64 = match sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                true -> |buffer_lib|::read_u32_le(@sel_storage[0..sel_len], sel_offset) as u64,
+                false -> 0u64
+            };
+            transition sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                false -> CaptureUnitsOutcome {
+                        ok: false,
+                        fail_reason: 1u32,
+                        encoder: move encoder,
+                        own_builds: move own_builds
+                    },
+                true ->
+                    blocks? append_packages_and_units_step_2(
+                        repo_root,
+                        revision,
+                        has_revision,
+                        skip_test_files,
+                        rev_cache,
+                        active_graph,
+                        include_build_sources,
+                        entry_relative_path,
+                        imports_tsv,
+                        selected_indices,
+                        selected_count,
+                        packet_pkg_index,
+                        entry_unit_box,
+                        core_default_box,
+                        move own_builds,
+                        move encoder,
+                        sel_offset,
+                        sel_len,
+                        sel_cap,
+                        graph_pkg_index
+                    )
+            }
+
+            machine append_packages_and_units_step_2(
+                repo_root: @[u8],
+                revision: @[u8],
+                has_revision: bool8,
+                skip_test_files: bool8,
+                rev_cache: @|package_inventory|::RevisionSourceCache,
+                active_graph: @|hosted_graph|::HostedGraph,
+                include_build_sources: bool8,
+                entry_relative_path: @[u8],
+                imports_tsv: @[u8],
+                selected_indices: @|buffer_lib|::ByteBuffer,
+                selected_count: u64,
+                packet_pkg_index: u64,
+                entry_unit_box: @mutable [u32; 1],
+                core_default_box: @mutable [u32; 1],
+                own_builds: |buffer_lib|::ByteBuffer,
+                encoder: |wire_v2|::DeploymentEncoder,
+                sel_offset: u64,
+                sel_len: u64,
+                sel_cap: u64,
+                graph_pkg_index: u64
+            ) -> CaptureUnitsOutcome
+                requires packet_pkg_index <= selected_count
+                blocks?
+                terminates?
+                reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                crashes? Trap
+                crashes? Abort
+                requires packet_pkg_index < selected_count
+                requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                let pkg_role: u32 = |hosted_graph|::hosted_graph_package_role(active_graph, graph_pkg_index);
+                let name_init: |buffer_lib|::ByteBuffer = open_small_buffer();
+                let root_init: |buffer_lib|::ByteBuffer = open_small_buffer();
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_copy_package_name(
+                    active_graph,
+                    graph_pkg_index,
+                    move name_init
+                );
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_n } ->
+                        blocks? append_packages_and_units_step_3(
+                            selected_count,
+                            packet_pkg_index,
+                            move own_builds,
+                            move encoder,
+                            sel_offset,
+                            sel_len,
+                            sel_cap,
+                            move kept_n,
+                            move root_init
+                        ),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as name_buffer } ->
+                        blocks? append_packages_and_units_step_4(
+                            repo_root,
+                            revision,
+                            has_revision,
+                            skip_test_files,
+                            rev_cache,
+                            active_graph,
+                            include_build_sources,
+                            entry_relative_path,
+                            imports_tsv,
+                            selected_indices,
+                            selected_count,
+                            packet_pkg_index,
+                            entry_unit_box,
+                            core_default_box,
+                            move own_builds,
+                            move encoder,
+                            sel_offset,
+                            sel_len,
+                            sel_cap,
+                            move name_buffer,
+                            move root_init,
+                            pkg_role,
+                            graph_pkg_index
+                        )
+                }
+
+                machine append_packages_and_units_step_3(
+                    selected_count: u64,
+                    packet_pkg_index: u64,
+                    own_builds: |buffer_lib|::ByteBuffer,
+                    encoder: |wire_v2|::DeploymentEncoder,
+                    sel_offset: u64,
+                    sel_len: u64,
+                    sel_cap: u64,
+                    kept_n: |buffer_lib|::ByteBuffer,
+                    root_init: |buffer_lib|::ByteBuffer
+                ) -> CaptureUnitsOutcome
+                    requires packet_pkg_index <= selected_count
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                    crashes? Trap
+                    crashes? Abort
+                    requires packet_pkg_index < selected_count
+                    requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                    |buffer_lib|::buffer_close(move kept_n);
+                    |buffer_lib|::buffer_close(move root_init);
+                    CaptureUnitsOutcome {
+                        ok: false,
+                        fail_reason: 2u32,
+                        encoder: move encoder,
+                        own_builds: move own_builds
+                    }
+                }
+
+                machine append_packages_and_units_step_4(
+                    repo_root: @[u8],
+                    revision: @[u8],
+                    has_revision: bool8,
+                    skip_test_files: bool8,
+                    rev_cache: @|package_inventory|::RevisionSourceCache,
+                    active_graph: @|hosted_graph|::HostedGraph,
+                    include_build_sources: bool8,
+                    entry_relative_path: @[u8],
+                    imports_tsv: @[u8],
+                    selected_indices: @|buffer_lib|::ByteBuffer,
+                    selected_count: u64,
+                    packet_pkg_index: u64,
+                    entry_unit_box: @mutable [u32; 1],
+                    core_default_box: @mutable [u32; 1],
+                    own_builds: |buffer_lib|::ByteBuffer,
+                    encoder: |wire_v2|::DeploymentEncoder,
+                    sel_offset: u64,
+                    sel_len: u64,
+                    sel_cap: u64,
+                    name_buffer: |buffer_lib|::ByteBuffer,
+                    root_init: |buffer_lib|::ByteBuffer,
+                    pkg_role: u32,
+                    graph_pkg_index: u64
+                ) -> CaptureUnitsOutcome
+                    requires packet_pkg_index <= selected_count
+                    blocks?
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                    crashes? Trap
+                    crashes? Abort
+                    requires packet_pkg_index < selected_count
+                    requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                    let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_copy_package_root(
+                        active_graph,
+                        graph_pkg_index,
+                        move root_init
+                    );
+                    transition selected_branch {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } ->
+                            blocks? append_packages_and_units_step_5(
+                                selected_count,
+                                packet_pkg_index,
+                                move own_builds,
+                                move encoder,
+                                sel_offset,
+                                sel_len,
+                                sel_cap,
+                                move name_buffer,
+                                move kept_r
+                            ),
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_buffer } ->
+                            blocks? append_packages_and_units_step_6(
+                                repo_root,
+                                revision,
+                                has_revision,
+                                skip_test_files,
+                                rev_cache,
+                                active_graph,
+                                include_build_sources,
+                                entry_relative_path,
+                                imports_tsv,
+                                selected_indices,
+                                selected_count,
+                                packet_pkg_index,
+                                entry_unit_box,
+                                core_default_box,
+                                move own_builds,
+                                move encoder,
+                                sel_offset,
+                                sel_len,
+                                sel_cap,
+                                move name_buffer,
+                                pkg_role,
+                                move root_buffer
+                            )
+                    }
+
+                    machine append_packages_and_units_step_5(
+                        selected_count: u64,
+                        packet_pkg_index: u64,
+                        own_builds: |buffer_lib|::ByteBuffer,
+                        encoder: |wire_v2|::DeploymentEncoder,
+                        sel_offset: u64,
+                        sel_len: u64,
+                        sel_cap: u64,
+                        name_buffer: |buffer_lib|::ByteBuffer,
+                        kept_r: |buffer_lib|::ByteBuffer
+                    ) -> CaptureUnitsOutcome
+                        requires packet_pkg_index <= selected_count
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                        crashes? Trap
+                        crashes? Abort
+                        requires packet_pkg_index < selected_count
+                        requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                        |buffer_lib|::buffer_close(move name_buffer);
+                        |buffer_lib|::buffer_close(move kept_r);
+                        CaptureUnitsOutcome {
                             ok: false,
-                            fail_reason: 1u32,
+                            fail_reason: 2u32,
                             encoder: move encoder,
                             own_builds: move own_builds
-                        },
-                    true -> {
-                        let graph_pkg_index: u64 = |buffer_lib|::read_u32_le(@sel_storage[0..sel_len], sel_offset) as u64;
-                        let pkg_role: u32 = |hosted_graph|::hosted_graph_package_role(active_graph, graph_pkg_index);
-                        let name_init: |buffer_lib|::ByteBuffer = open_small_buffer();
-                        let root_init: |buffer_lib|::ByteBuffer = open_small_buffer();
-                        transition |hosted_graph|::hosted_graph_copy_package_name(active_graph, graph_pkg_index, move name_init) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_n } -> {
-                                |buffer_lib|::buffer_close(move kept_n);
-                                |buffer_lib|::buffer_close(move root_init);
+                        }
+                    }
+
+                    machine append_packages_and_units_step_6(
+                        repo_root: @[u8],
+                        revision: @[u8],
+                        has_revision: bool8,
+                        skip_test_files: bool8,
+                        rev_cache: @|package_inventory|::RevisionSourceCache,
+                        active_graph: @|hosted_graph|::HostedGraph,
+                        include_build_sources: bool8,
+                        entry_relative_path: @[u8],
+                        imports_tsv: @[u8],
+                        selected_indices: @|buffer_lib|::ByteBuffer,
+                        selected_count: u64,
+                        packet_pkg_index: u64,
+                        entry_unit_box: @mutable [u32; 1],
+                        core_default_box: @mutable [u32; 1],
+                        own_builds: |buffer_lib|::ByteBuffer,
+                        encoder: |wire_v2|::DeploymentEncoder,
+                        sel_offset: u64,
+                        sel_len: u64,
+                        sel_cap: u64,
+                        name_buffer: |buffer_lib|::ByteBuffer,
+                        pkg_role: u32,
+                        root_buffer: |buffer_lib|::ByteBuffer
+                    ) -> CaptureUnitsOutcome
+                        requires packet_pkg_index <= selected_count
+                        blocks?
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                        crashes? Trap
+                        crashes? Abort
+                        requires packet_pkg_index < selected_count
+                        requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                        mutable own_build_box: [u32; 1] = [0xFFFFFFFFu32];
+                        let step_res: CaptureUnitsStep = blocks? capture_one_package(
+                            repo_root,
+                            revision,
+                            has_revision,
+                            skip_test_files,
+                            rev_cache,
+                            include_build_sources,
+                            entry_relative_path,
+                            imports_tsv,
+                            packet_pkg_index,
+                            pkg_role,
+                            @name_buffer,
+                            @root_buffer,
+                            entry_unit_box,
+                            core_default_box,
+                            @mutable own_build_box,
+                            move encoder
+                        );
+                        |buffer_lib|::buffer_close(move name_buffer);
+                        |buffer_lib|::buffer_close(move root_buffer);
+                        transition step_res {
+                            CaptureUnitsStep::Failed { fail_reason as sub_fail, encoder as bad_enc } ->
                                 CaptureUnitsOutcome {
                                     ok: false,
-                                    fail_reason: 2u32,
-                                    encoder: move encoder,
+                                    fail_reason: sub_fail,
+                                    encoder: move bad_enc,
                                     own_builds: move own_builds
-                                }
-                            },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as name_buffer } ->
-                                match |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_pkg_index, move root_init) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_r } -> {
-                                        |buffer_lib|::buffer_close(move name_buffer);
-                                        |buffer_lib|::buffer_close(move kept_r);
-                                        CaptureUnitsOutcome {
-                                            ok: false,
-                                            fail_reason: 2u32,
-                                            encoder: move encoder,
-                                            own_builds: move own_builds
-                                        }
+                                },
+                            CaptureUnitsStep::Ok { encoder as next_enc } ->
+                                blocks? append_packages_and_units_step_7(
+                                    repo_root,
+                                    revision,
+                                    has_revision,
+                                    skip_test_files,
+                                    rev_cache,
+                                    active_graph,
+                                    include_build_sources,
+                                    entry_relative_path,
+                                    imports_tsv,
+                                    selected_indices,
+                                    selected_count,
+                                    packet_pkg_index,
+                                    entry_unit_box,
+                                    core_default_box,
+                                    move own_builds,
+                                    sel_offset,
+                                    sel_len,
+                                    sel_cap,
+                                    move next_enc,
+                                    own_build_box
+                                )
+                        }
+
+                        machine append_packages_and_units_step_7(
+                            repo_root: @[u8],
+                            revision: @[u8],
+                            has_revision: bool8,
+                            skip_test_files: bool8,
+                            rev_cache: @|package_inventory|::RevisionSourceCache,
+                            active_graph: @|hosted_graph|::HostedGraph,
+                            include_build_sources: bool8,
+                            entry_relative_path: @[u8],
+                            imports_tsv: @[u8],
+                            selected_indices: @|buffer_lib|::ByteBuffer,
+                            selected_count: u64,
+                            packet_pkg_index: u64,
+                            entry_unit_box: @mutable [u32; 1],
+                            core_default_box: @mutable [u32; 1],
+                            own_builds: |buffer_lib|::ByteBuffer,
+                            sel_offset: u64,
+                            sel_len: u64,
+                            sel_cap: u64,
+                            next_enc: |wire_v2|::DeploymentEncoder,
+                            initial_own_build_box: [u32; 1]
+                        ) -> CaptureUnitsOutcome
+                            requires packet_pkg_index <= selected_count
+                            blocks?
+                            terminates?
+                            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+                            crashes? Trap
+                            crashes? Abort
+                            requires packet_pkg_index < selected_count
+                            requires sel_len <= sel_cap && sel_len >= 4u64 && sel_offset <= sel_len - 4u64 {
+                            mutable own_build_box: [u32; 1] = initial_own_build_box;
+                            let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u32_le(move own_builds, own_build_box[0]);
+                            transition selected_branch {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_builds } ->
+                                    CaptureUnitsOutcome {
+                                        ok: false,
+                                        fail_reason: 6u32,
+                                        encoder: move next_enc,
+                                        own_builds: move kept_builds
                                     },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_buffer } -> {
-                                        mutable own_build_box: [u32; 1] = [0xFFFFFFFFu32];
-                                        let step_res: CaptureUnitsStep = blocks? capture_one_package(
-                                            repo_root,
-                                            revision,
-                                            has_revision,
-                                            skip_test_files,
-                                            rev_cache,
-                                            include_build_sources,
-                                            entry_relative_path,
-                                            imports_tsv,
-                                            packet_pkg_index,
-                                            pkg_role,
-                                            @name_buffer,
-                                            @root_buffer,
-                                            entry_unit_box,
-                                            core_default_box,
-                                            @mutable own_build_box,
-                                            move encoder
-                                        );
-                                        |buffer_lib|::buffer_close(move name_buffer);
-                                        |buffer_lib|::buffer_close(move root_buffer);
-                                        match step_res {
-                                            CaptureUnitsStep::Failed { fail_reason as sub_fail, encoder as bad_enc } ->
-                                                CaptureUnitsOutcome {
-                                                    ok: false,
-                                                    fail_reason: sub_fail,
-                                                    encoder: move bad_enc,
-                                                    own_builds: move own_builds
-                                                },
-                                            CaptureUnitsStep::Ok { encoder as next_enc } ->
-                                                match |buffer_lib|::buffer_push_u32_le(move own_builds, own_build_box[0]) {
-                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_builds } ->
-                                                        CaptureUnitsOutcome {
-                                                            ok: false,
-                                                            fail_reason: 6u32,
-                                                            encoder: move next_enc,
-                                                            own_builds: move kept_builds
-                                                        },
-                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_builds } ->
-                                                        blocks? append_packages_and_units(
-                                                            repo_root,
-                                                            revision,
-                                                            has_revision,
-                                                            skip_test_files,
-                                                            rev_cache,
-                                                            active_graph,
-                                                            include_build_sources,
-                                                            entry_relative_path,
-                                                            imports_tsv,
-                                                            selected_indices,
-                                                            selected_count,
-                                                            packet_pkg_index + 1u64,
-                                                            entry_unit_box,
-                                                            core_default_box,
-                                                            move next_builds,
-                                                            move next_enc
-                                                        )
-                                                }
-                                        }
-                                    }
-                                }
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_builds } ->
+                                    blocks? append_packages_and_units(
+                                        repo_root,
+                                        revision,
+                                        has_revision,
+                                        skip_test_files,
+                                        rev_cache,
+                                        active_graph,
+                                        include_build_sources,
+                                        entry_relative_path,
+                                        imports_tsv,
+                                        selected_indices,
+                                        selected_count,
+                                        packet_pkg_index + 1u64,
+                                        entry_unit_box,
+                                        core_default_box,
+                                        move next_builds,
+                                        move next_enc
+                                    )
+                            }
                         }
                     }
                 }
@@ -1712,7 +2234,7 @@ machine capture_packet_core(
         let root_cap: u64 = root_storage.length;
         let name_len: u64 = name_buffer.length;
         let root_len: u64 = root_buffer.length;
-        transition name_len <= name_cap && root_len <= root_cap {
+        let outcome: CaptureUnitsStep = match name_len <= name_cap && root_len <= root_cap {
             false -> CaptureUnitsStep::Failed { fail_reason: 2u32, encoder: move encoder },
             true -> {
                 let pkg_name: @[u8] = @name_storage[0..name_len];
@@ -1723,7 +2245,7 @@ machine capture_packet_core(
                     true -> |wire_v2|::ROLE_APPLICATION,
                     false -> pkg_role
                 };
-                transition |wire_v2|::encoder_add_package(move encoder, pkg_name, wire_role) {
+                match |wire_v2|::encoder_add_package(move encoder, pkg_name, wire_role) {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } -> CaptureUnitsStep::Failed { fail_reason: 3u32, encoder: move bad_enc },
                     |wire_v2|::EncoderStepResult::Ok { encoder as with_pkg } ->
                         match blocks? |package_inventory|::collect_package_sources_cached(
@@ -1763,7 +2285,8 @@ machine capture_packet_core(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_inventory_rows(
@@ -1792,7 +2315,7 @@ machine capture_packet_core(
         let rows_len: u64 = source_rows.length;
         let paths_len: u64 = paths_arena.length;
         let contents_len: u64 = contents_arena.length;
-        transition packet_pkg_index <= |wire_v2|::MAX_WIRE_WORD && rows_len <= rows_cap && paths_len <= paths_cap && contents_len <= contents_cap {
+        let outcome: |wire_v2|::EncoderStepResult = match packet_pkg_index <= |wire_v2|::MAX_WIRE_WORD && rows_len <= rows_cap && paths_len <= paths_cap && contents_len <= contents_cap {
             false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
             true -> {
                 let row_count: u64 = rows_len / |git_ops|::SOURCE_ROW_BYTES;
@@ -1813,7 +2336,8 @@ machine capture_packet_core(
                     move encoder
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine add_row_loop(
@@ -1839,125 +2363,164 @@ machine capture_packet_core(
         terminates by row_count - row_index {
         transition row_index == row_count {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
-                let row_offset: u64 = row_index *| |git_ops|::SOURCE_ROW_BYTES;
-                let off_path_end: u64 = row_offset +| 8u64;
-                let off_data_start: u64 = row_offset +| 16u64;
-                let off_data_end: u64 = row_offset +| 24u64;
-                let row_range_ok: bool8 = rows_slice.length >= 32u64 && row_offset <= rows_slice.length - 32u64 && off_path_end <= rows_slice.length - 8u64
-                    && off_data_start <= rows_slice.length - 8u64 && off_data_end <= rows_slice.length - 8u64;
-                transition row_range_ok {
-                    false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
-                    true -> {
-                        let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
-                        let path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, off_path_end);
-                        let data_start: u64 = |buffer_lib|::read_u64_le(rows_slice, off_data_start);
-                        let data_end: u64 = |buffer_lib|::read_u64_le(rows_slice, off_data_end);
-                        let rows_length_value: u64 = rows_slice.length;
-                        let paths_length_value: u64 = paths_slice.length;
-                        let contents_length_value: u64 = contents_slice.length;
-                        let bounds_ok: bool8 = path_start <= path_end && path_end <= paths_length_value && data_start <= data_end && data_end <= contents_length_value;
-                        let _ignore_rows_len: u64 = rows_length_value;
-                        transition bounds_ok {
-                            false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
-                            true -> {
-                                let relative_path: @[u8] = @paths_slice[path_start..path_end];
-                                let file_bytes: @[u8] = @contents_slice[data_start..data_end];
-                                let is_build_file: bool8 = |package_inventory|::is_build_file_path(relative_path);
-                                let is_test_suffix: bool8 = relative_path.length >= 9u64 && |buffer_lib|::bytes_equal(
-                                    @relative_path[(relative_path.length - 9u64)..relative_path.length],
-                                    "_test.omg"
-                                );
-                                transition is_build_file || (skip_test_files && is_test_suffix) {
-                                    true -> {
-                                        transition is_build_file && include_build_sources {
-                                            false ->
-                                                add_row_loop(
-                                                    packet_pkg_index,
-                                                    pkg_role,
-                                                    include_build_sources,
-                                                    skip_test_files,
-                                                    entry_relative_path,
-                                                    rows_slice,
-                                                    paths_slice,
-                                                    contents_slice,
-                                                    row_count,
-                                                    row_index + 1u64,
-                                                    entry_unit_box,
-                                                    core_default_box,
-                                                    build_entry_box,
-                                                    move encoder
-                                                ),
-                                            true -> {
-                                                let current_build_index: u64 = |wire_v2|::encoder_build_source_count(@encoder);
-                                                let is_pkg_build_omg: bool8 = |buffer_lib|::bytes_equal(relative_path, "build.omg");
-                                                let is_core_pkg: bool8 = pkg_role == |wire_v2|::ROLE_CORE;
-                                                let is_core_default: bool8 = match is_core_pkg {
-                                                    true -> |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg"),
-                                                    false -> false
-                                                };
-                                                build_entry_box[0] = choose_recorded_index(is_pkg_build_omg, build_entry_box[0], current_build_index);
-                                                core_default_box[0] = choose_recorded_index(is_core_default, core_default_box[0], current_build_index);
-                                                transition |wire_v2|::encoder_add_build_source(move encoder, packet_pkg_index as u32, relative_path, file_bytes) {
-                                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
-                                                        |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
-                                                    |wire_v2|::EncoderStepResult::Ok { encoder as next_enc } ->
-                                                        add_row_loop(
-                                                            packet_pkg_index,
-                                                            pkg_role,
-                                                            include_build_sources,
-                                                            skip_test_files,
-                                                            entry_relative_path,
-                                                            rows_slice,
-                                                            paths_slice,
-                                                            contents_slice,
-                                                            row_count,
-                                                            row_index + 1u64,
-                                                            entry_unit_box,
-                                                            core_default_box,
-                                                            build_entry_box,
-                                                            move next_enc
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    },
-                                    false -> {
-                                        let current_unit_index: u64 = |wire_v2|::encoder_unit_count(@encoder);
-                                        let entry_path_matched: bool8 = is_matching_entry_unit(relative_path, entry_relative_path);
-                                        let matches_entry: bool8 = match packet_pkg_index == 0u64 {
-                                            true -> entry_path_matched,
-                                            false -> false
-                                        };
-                                        entry_unit_box[0] = choose_recorded_index(matches_entry, entry_unit_box[0], current_unit_index);
-                                        transition |wire_v2|::encoder_add_unit(move encoder, packet_pkg_index as u32, file_bytes, relative_path) {
-                                            |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
-                                                |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
-                                            |wire_v2|::EncoderStepResult::Ok { encoder as next_enc } ->
-                                                add_row_loop(
-                                                    packet_pkg_index,
-                                                    pkg_role,
-                                                    include_build_sources,
-                                                    skip_test_files,
-                                                    entry_relative_path,
-                                                    rows_slice,
-                                                    paths_slice,
-                                                    contents_slice,
-                                                    row_count,
-                                                    row_index + 1u64,
-                                                    entry_unit_box,
-                                                    core_default_box,
-                                                    build_entry_box,
-                                                    move next_enc
-                                                )
+            false ->
+                add_inventory_row(
+                    packet_pkg_index,
+                    pkg_role,
+                    include_build_sources,
+                    skip_test_files,
+                    entry_relative_path,
+                    rows_slice,
+                    paths_slice,
+                    contents_slice,
+                    row_count,
+                    row_index,
+                    entry_unit_box,
+                    core_default_box,
+                    build_entry_box,
+                    move encoder
+                )
+        }
+
+        machine add_inventory_row(
+            packet_pkg_index: u64,
+            pkg_role: u32,
+            include_build_sources: bool8,
+            skip_test_files: bool8,
+            entry_relative_path: @[u8],
+            rows_slice: @[u8],
+            paths_slice: @[u8],
+            contents_slice: @[u8],
+            row_count: u64,
+            row_index: u64,
+            entry_unit_box: @mutable [u32; 1],
+            core_default_box: @mutable [u32; 1],
+            build_entry_box: @mutable [u32; 1],
+            encoder: |wire_v2|::DeploymentEncoder
+        ) -> |wire_v2|::EncoderStepResult
+            requires row_index < row_count && packet_pkg_index <= |wire_v2|::MAX_WIRE_WORD
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by row_count - row_index {
+            let updated: |wire_v2|::EncoderStepResult = encode_inventory_row(
+                packet_pkg_index,
+                pkg_role,
+                include_build_sources,
+                skip_test_files,
+                entry_relative_path,
+                rows_slice,
+                paths_slice,
+                contents_slice,
+                row_index,
+                entry_unit_box,
+                core_default_box,
+                build_entry_box,
+                move encoder
+            );
+            transition updated {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
+                |wire_v2|::EncoderStepResult::Ok { encoder as next_enc } ->
+                    add_row_loop(
+                        packet_pkg_index,
+                        pkg_role,
+                        include_build_sources,
+                        skip_test_files,
+                        entry_relative_path,
+                        rows_slice,
+                        paths_slice,
+                        contents_slice,
+                        row_count,
+                        row_index + 1u64,
+                        entry_unit_box,
+                        core_default_box,
+                        build_entry_box,
+                        move next_enc
+                    )
+            }
+        }
+
+        machine encode_inventory_row(
+            packet_pkg_index: u64,
+            pkg_role: u32,
+            include_build_sources: bool8,
+            skip_test_files: bool8,
+            entry_relative_path: @[u8],
+            rows_slice: @[u8],
+            paths_slice: @[u8],
+            contents_slice: @[u8],
+            row_index: u64,
+            entry_unit_box: @mutable [u32; 1],
+            core_default_box: @mutable [u32; 1],
+            build_entry_box: @mutable [u32; 1],
+            encoder: |wire_v2|::DeploymentEncoder
+        ) -> |wire_v2|::EncoderStepResult
+            requires packet_pkg_index <= |wire_v2|::MAX_WIRE_WORD
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let row_offset: u64 = row_index *| |git_ops|::SOURCE_ROW_BYTES;
+            let off_path_end: u64 = row_offset +| 8u64;
+            let off_data_start: u64 = row_offset +| 16u64;
+            let off_data_end: u64 = row_offset +| 24u64;
+            let row_range_ok: bool8 = rows_slice.length >= 32u64 && row_offset <= rows_slice.length - 32u64 && off_path_end <= rows_slice.length - 8u64
+                && off_data_start <= rows_slice.length - 8u64 && off_data_end <= rows_slice.length - 8u64;
+            let updated: |wire_v2|::EncoderStepResult = match row_range_ok {
+                false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
+                true -> {
+                    let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
+                    let path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, off_path_end);
+                    let data_start: u64 = |buffer_lib|::read_u64_le(rows_slice, off_data_start);
+                    let data_end: u64 = |buffer_lib|::read_u64_le(rows_slice, off_data_end);
+                    let rows_length_value: u64 = rows_slice.length;
+                    let paths_length_value: u64 = paths_slice.length;
+                    let contents_length_value: u64 = contents_slice.length;
+                    let bounds_ok: bool8 = path_start <= path_end && path_end <= paths_length_value && data_start <= data_end && data_end <= contents_length_value;
+                    let _ignore_rows_len: u64 = rows_length_value;
+                    match bounds_ok {
+                        false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
+                        true -> {
+                            let relative_path: @[u8] = @paths_slice[path_start..path_end];
+                            let file_bytes: @[u8] = @contents_slice[data_start..data_end];
+                            let is_build_file: bool8 = |package_inventory|::is_build_file_path(relative_path);
+                            let is_test_suffix: bool8 = relative_path.length >= 9u64 && |buffer_lib|::bytes_equal(
+                                @relative_path[(relative_path.length - 9u64)..relative_path.length],
+                                "_test.omg"
+                            );
+                            match is_build_file || (skip_test_files && is_test_suffix) {
+                                true -> {
+                                    match is_build_file && include_build_sources {
+                                        false -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
+                                        true -> {
+                                            let current_build_index: u64 = |wire_v2|::encoder_build_source_count(@encoder);
+                                            let is_pkg_build_omg: bool8 = |buffer_lib|::bytes_equal(relative_path, "build.omg");
+                                            let is_core_pkg: bool8 = pkg_role == |wire_v2|::ROLE_CORE;
+                                            let is_core_default: bool8 = match is_core_pkg {
+                                                true -> |buffer_lib|::bytes_equal(relative_path, "defaults/build.omg"),
+                                                false -> false
+                                            };
+                                            build_entry_box[0] = choose_recorded_index(is_pkg_build_omg, build_entry_box[0], current_build_index);
+                                            core_default_box[0] = choose_recorded_index(is_core_default, core_default_box[0], current_build_index);
+                                            |wire_v2|::encoder_add_build_source(move encoder, packet_pkg_index as u32, relative_path, file_bytes)
                                         }
                                     }
+                                },
+                                false -> {
+                                    let current_unit_index: u64 = |wire_v2|::encoder_unit_count(@encoder);
+                                    let entry_path_matched: bool8 = is_matching_entry_unit(relative_path, entry_relative_path);
+                                    let matches_entry: bool8 = match packet_pkg_index == 0u64 {
+                                        true -> entry_path_matched,
+                                        false -> false
+                                    };
+                                    entry_unit_box[0] = choose_recorded_index(matches_entry, entry_unit_box[0], current_unit_index);
+                                    |wire_v2|::encoder_add_unit(move encoder, packet_pkg_index as u32, file_bytes, relative_path)
                                 }
                             }
                         }
                     }
                 }
-            }
+            };
+            updated
         }
     }
 
@@ -1967,7 +2530,7 @@ machine capture_packet_core(
         candidate_index: u64
     ) -> u32
         reaches none {
-        transition should_record {
+        let outcome: u32 = match should_record {
             false -> previous_index,
             true ->
                 match previous_index == 0xFFFFFFFFu32 {
@@ -1978,7 +2541,8 @@ machine capture_packet_core(
                             false -> previous_index
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_matching_entry_unit(
@@ -1986,7 +2550,7 @@ machine capture_packet_core(
         entry_relative_path: @[u8]
     ) -> bool8
         reaches none {
-        transition entry_relative_path.length > 0u64 {
+        let outcome: bool8 = match entry_relative_path.length > 0u64 {
             true -> |buffer_lib|::bytes_equal(relative_path, entry_relative_path),
             false -> {
                 let is_main: bool8 = |buffer_lib|::bytes_equal(relative_path, "main.omg");
@@ -1994,7 +2558,8 @@ machine capture_packet_core(
                 let is_alpha_main: bool8 = |buffer_lib|::bytes_equal(relative_path, "alpha_main.omg");
                 is_main || is_driver || is_alpha_main
             }
-        }
+        };
+        outcome
     }
 
     machine append_selected_product_edges(
@@ -2011,74 +2576,248 @@ machine capture_packet_core(
         let edge_total: u64 = |hosted_graph|::hosted_graph_product_edge_count(active_graph);
         transition edge_index >= edge_total {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
-                mutable owner_box: [u32; 1] = [0u32];
-                mutable target_box: [u32; 1] = [0u32];
-                let alias_init: |buffer_lib|::ByteBuffer = open_small_buffer();
-                transition |hosted_graph|::hosted_graph_edge_info(active_graph, false, edge_index, @mutable owner_box, @mutable target_box, move alias_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                        |wire_v2|::EncoderStepResult::Failed { encoder: move encoder }
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } -> {
-                        let rev_storage: @[u8] = |pages|::as_slice::<u8>(@reverse_map.run);
-                        let rev_cap: u64 = rev_storage.length;
-                        let rev_len: u64 = reverse_map.length;
-                        let owner_off: u64 = (owner_box[0] as u64) *| 4u64;
-                        let target_off: u64 = (target_box[0] as u64) *| 4u64;
-                        let mapped_ok: bool8 = rev_len <= rev_cap && rev_len >= 4u64 && owner_off <= rev_len - 4u64 && target_off <= rev_len - 4u64;
-                        transition mapped_ok {
-                            false -> {
-                                |buffer_lib|::buffer_close(move alias_buffer);
-                                |wire_v2|::EncoderStepResult::Failed { encoder: move encoder }
-                            },
-                            true -> {
-                                let mapped_owner: u32 = |buffer_lib|::read_u32_le(@rev_storage[0..rev_len], owner_off);
-                                let mapped_target: u32 = |buffer_lib|::read_u32_le(@rev_storage[0..rev_len], target_off);
-                                transition mapped_owner != 0xFFFFFFFFu32 && mapped_target != 0xFFFFFFFFu32 {
-                                    false -> {
-                                        |buffer_lib|::buffer_close(move alias_buffer);
-                                        append_selected_product_edges(active_graph, selected_indices, reverse_map, edge_index + 1u64, move encoder)
-                                    },
-                                    true -> {
-                                        let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
-                                        let alias_cap: u64 = alias_storage.length;
-                                        let alias_len: u64 = alias_buffer.length;
-                                        transition alias_len <= alias_cap {
-                                            false -> {
-                                                |buffer_lib|::buffer_close(move alias_buffer);
-                                                |wire_v2|::EncoderStepResult::Failed { encoder: move encoder }
-                                            },
-                                            true -> {
-                                                let next_enc: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_edge(
-                                                    move encoder,
-                                                    mapped_owner,
-                                                    mapped_target,
-                                                    @alias_storage[0..alias_len]
-                                                );
-                                                |buffer_lib|::buffer_close(move alias_buffer);
-                                                match next_enc {
-                                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } ->
-                                                        |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
-                                                    |wire_v2|::EncoderStepResult::Ok { encoder as ok_enc } ->
-                                                        append_selected_product_edges(
-                                                            active_graph,
-                                                            selected_indices,
-                                                            reverse_map,
-                                                            edge_index + 1u64,
-                                                            move ok_enc
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+            false -> append_selected_product_edges_advance(active_graph, selected_indices, reverse_map, edge_index, move encoder, edge_total)
+        }
+
+        machine append_selected_product_edges_advance(
+            active_graph: @|hosted_graph|::HostedGraph,
+            selected_indices: @|buffer_lib|::ByteBuffer,
+            reverse_map: @|buffer_lib|::ByteBuffer,
+            edge_index: u64,
+            encoder: |wire_v2|::DeploymentEncoder,
+            edge_total: u64
+        ) -> |wire_v2|::EncoderStepResult
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            requires edge_index < edge_total {
+            mutable owner_box: [u32; 1] = [0u32];
+            mutable target_box: [u32; 1] = [0u32];
+            let alias_init: |buffer_lib|::ByteBuffer = open_small_buffer();
+            let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_edge_info(
+                active_graph,
+                false,
+                edge_index,
+                @mutable owner_box,
+                @mutable target_box,
+                move alias_init
+            );
+            transition selected_branch {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                    append_selected_product_edges_step_2(edge_index, move encoder, edge_total, move kept),
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } ->
+                    append_selected_product_edges_step_3(
+                        active_graph,
+                        selected_indices,
+                        reverse_map,
+                        edge_index,
+                        move encoder,
+                        edge_total,
+                        move alias_buffer,
+                        target_box,
+                        owner_box
+                    )
+            }
+
+            machine append_selected_product_edges_step_2(
+                edge_index: u64,
+                encoder: |wire_v2|::DeploymentEncoder,
+                edge_total: u64,
+                kept: |buffer_lib|::ByteBuffer
+            ) -> |wire_v2|::EncoderStepResult
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires edge_index < edge_total {
+                |buffer_lib|::buffer_close(move kept);
+                |wire_v2|::EncoderStepResult::Failed { encoder: move encoder }
+            }
+
+            machine append_selected_product_edges_step_3(
+                active_graph: @|hosted_graph|::HostedGraph,
+                selected_indices: @|buffer_lib|::ByteBuffer,
+                reverse_map: @|buffer_lib|::ByteBuffer,
+                edge_index: u64,
+                encoder: |wire_v2|::DeploymentEncoder,
+                edge_total: u64,
+                alias_buffer: |buffer_lib|::ByteBuffer,
+                initial_target_box: [u32; 1],
+                initial_owner_box: [u32; 1]
+            ) -> |wire_v2|::EncoderStepResult
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                requires edge_index < edge_total {
+                mutable target_box: [u32; 1] = initial_target_box;
+                mutable owner_box: [u32; 1] = initial_owner_box;
+
+                let rev_storage: @[u8] = |pages|::as_slice::<u8>(@reverse_map.run);
+                let rev_cap: u64 = rev_storage.length;
+                let rev_len: u64 = reverse_map.length;
+                let owner_off: u64 = (owner_box[0] as u64) *| 4u64;
+                let target_off: u64 = (target_box[0] as u64) *| 4u64;
+                let mapped_ok: bool8 = rev_len <= rev_cap && rev_len >= 4u64 && owner_off <= rev_len - 4u64 && target_off <= rev_len - 4u64;
+                let mapped_owner: u32 = match mapped_ok {
+                    true -> |buffer_lib|::read_u32_le(@rev_storage[0..rev_len], owner_off),
+                    false -> 0xFFFFFFFFu32
+                };
+                let mapped_target: u32 = match mapped_ok {
+                    true -> |buffer_lib|::read_u32_le(@rev_storage[0..rev_len], target_off),
+                    false -> 0xFFFFFFFFu32
+                };
+                transition mapped_ok {
+                    false -> append_selected_product_edges_step_4(edge_index, move encoder, edge_total, move alias_buffer, mapped_ok),
+                    true ->
+                        append_selected_product_edges_step_5(
+                            active_graph,
+                            selected_indices,
+                            reverse_map,
+                            edge_index,
+                            move encoder,
+                            edge_total,
+                            move alias_buffer,
+                            mapped_ok,
+                            mapped_owner,
+                            mapped_target
+                        )
+                }
+
+                machine append_selected_product_edges_step_4(
+                    edge_index: u64,
+                    encoder: |wire_v2|::DeploymentEncoder,
+                    edge_total: u64,
+                    alias_buffer: |buffer_lib|::ByteBuffer,
+                    mapped_ok: bool8
+                ) -> |wire_v2|::EncoderStepResult
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires edge_index < edge_total
+                    requires !(mapped_ok) {
+                    |buffer_lib|::buffer_close(move alias_buffer);
+                    |wire_v2|::EncoderStepResult::Failed { encoder: move encoder }
+                }
+
+                machine append_selected_product_edges_step_5(
+                    active_graph: @|hosted_graph|::HostedGraph,
+                    selected_indices: @|buffer_lib|::ByteBuffer,
+                    reverse_map: @|buffer_lib|::ByteBuffer,
+                    edge_index: u64,
+                    encoder: |wire_v2|::DeploymentEncoder,
+                    edge_total: u64,
+                    alias_buffer: |buffer_lib|::ByteBuffer,
+                    mapped_ok: bool8,
+                    mapped_owner: u32,
+                    mapped_target: u32
+                ) -> |wire_v2|::EncoderStepResult
+                    terminates?
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    requires edge_index < edge_total
+                    requires mapped_ok {
+                    transition mapped_owner != 0xFFFFFFFFu32 && mapped_target != 0xFFFFFFFFu32 {
+                        false ->
+                            append_selected_product_edges_step_6(
+                                active_graph,
+                                selected_indices,
+                                reverse_map,
+                                edge_index,
+                                move encoder,
+                                edge_total,
+                                move alias_buffer,
+                                mapped_ok,
+                                mapped_target,
+                                mapped_owner
+                            ),
+                        true ->
+                            append_selected_product_edges_step_7(
+                                active_graph,
+                                selected_indices,
+                                reverse_map,
+                                edge_index,
+                                move encoder,
+                                edge_total,
+                                move alias_buffer,
+                                mapped_ok,
+                                mapped_target,
+                                mapped_owner
+                            )
+                    }
+
+                    machine append_selected_product_edges_step_6(
+                        active_graph: @|hosted_graph|::HostedGraph,
+                        selected_indices: @|buffer_lib|::ByteBuffer,
+                        reverse_map: @|buffer_lib|::ByteBuffer,
+                        edge_index: u64,
+                        encoder: |wire_v2|::DeploymentEncoder,
+                        edge_total: u64,
+                        alias_buffer: |buffer_lib|::ByteBuffer,
+                        mapped_ok: bool8,
+                        mapped_target: u32,
+                        mapped_owner: u32
+                    ) -> |wire_v2|::EncoderStepResult
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires edge_index < edge_total
+                        requires mapped_ok
+                        requires !(mapped_owner != 0xFFFFFFFFu32 && mapped_target != 0xFFFFFFFFu32) {
+                        |buffer_lib|::buffer_close(move alias_buffer);
+                        append_selected_product_edges(active_graph, selected_indices, reverse_map, edge_index + 1u64, move encoder)
+                    }
+
+                    machine append_selected_product_edges_step_7(
+                        active_graph: @|hosted_graph|::HostedGraph,
+                        selected_indices: @|buffer_lib|::ByteBuffer,
+                        reverse_map: @|buffer_lib|::ByteBuffer,
+                        edge_index: u64,
+                        encoder: |wire_v2|::DeploymentEncoder,
+                        edge_total: u64,
+                        alias_buffer: |buffer_lib|::ByteBuffer,
+                        mapped_ok: bool8,
+                        mapped_target: u32,
+                        mapped_owner: u32
+                    ) -> |wire_v2|::EncoderStepResult
+                        terminates?
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort
+                        requires edge_index < edge_total
+                        requires mapped_ok
+                        requires mapped_owner != 0xFFFFFFFFu32 && mapped_target != 0xFFFFFFFFu32 {
+                        let next_enc: |wire_v2|::EncoderStepResult = encode_edge(move encoder, mapped_owner, mapped_target, @alias_buffer);
+                        |buffer_lib|::buffer_close(move alias_buffer);
+                        transition next_enc {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad_enc },
+                            |wire_v2|::EncoderStepResult::Ok { encoder as ok_enc } ->
+                                append_selected_product_edges(active_graph, selected_indices, reverse_map, edge_index + 1u64, move ok_enc)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine encode_edge(
+    encoder: |wire_v2|::DeploymentEncoder,
+    mapped_owner: u32,
+    mapped_target: u32,
+    alias_buffer: @|buffer_lib|::ByteBuffer
+) -> |wire_v2|::EncoderStepResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let alias_storage: @[u8] = |pages|::as_slice::<u8>(@alias_buffer.run);
+    transition alias_buffer.length <= alias_storage.length {
+        false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
+        true -> |wire_v2|::encoder_add_edge(move encoder, mapped_owner, mapped_target, @alias_storage[0..alias_buffer.length])
     }
 }
 
@@ -2092,12 +2831,12 @@ public machine format_packet_manifest_json(
     crashes? Trap
     crashes? Abort {
     let view: |deployment_verify|::PacketView = |deployment_verify|::parse_packet_view(packet);
-    transition view.valid && purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS && (purpose != |wire_v2|::PURPOSE_EXECUTABLE || view.unit_count > 0u64) {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match view.valid && purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS && (purpose != |wire_v2|::PURPOSE_EXECUTABLE || view.unit_count > 0u64) {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             mutable active: |buffer_lib|::ByteBuffer = move output;
             |buffer_lib|::buffer_clear(@mutable active);
-            transition |buffer_lib|::buffer_push_slice(move active, "{\"target\":\"") {
+            match |buffer_lib|::buffer_push_slice(move active, "{\"target\":\"") {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                     match |buffer_lib|::buffer_push_slice(move step_one, target_package) {
@@ -2115,7 +2854,8 @@ public machine format_packet_manifest_json(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_json_counts(
         output: |buffer_lib|::ByteBuffer,
@@ -2124,7 +2864,7 @@ public machine format_packet_manifest_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_slice(move output, ",\"version\":") {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move output, ",\"version\":") {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_v } ->
                 match |buffer_lib|::buffer_push_u64_decimal(move step_v, view.version as u64) {
@@ -2160,7 +2900,8 @@ public machine format_packet_manifest_json(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2180,16 +2921,17 @@ public machine locate_epsilon_reported_location(
         end_of_file: false,
         wire_offset: 0u64
     };
-    transition view.valid {
+    let outcome: |wire_v2|::SourceLocation = match view.valid {
         false -> invalid,
         true -> {
             let unit_res: |wire_v2|::SourceLocation = search_table(packet, arena_offset, false, view.unit_offset, view.unit_count, 0u64, invalid);
-            transition unit_res.valid || view.version != 2u32 {
+            match unit_res.valid || view.version != 2u32 {
                 true -> unit_res,
                 false -> search_table(packet, arena_offset, true, view.build_source_offset, view.build_source_count, 0u64, invalid)
             }
         }
-    }
+    };
+    outcome
 
     machine search_table(
         packet: @[u8],
@@ -2205,14 +2947,29 @@ public machine locate_epsilon_reported_location(
         terminates by table_count - row_index {
         transition row_index == table_count {
             true -> invalid,
-            false -> {
+            false -> search_table_advance(packet, arena_offset, is_build, table_offset, table_count, row_index, invalid)
+        }
+
+        machine search_table_advance(packet: @[u8], arena_offset: u32, is_build: bool8, table_offset: u64, table_count: u64, row_index: u64, invalid: |wire_v2|::SourceLocation) -> |wire_v2|::SourceLocation
+        requires row_index <= table_count
+        reaches none
+        terminates by table_count - row_index
+            requires row_index != table_count {
                 let row_offset: u64 = table_offset +| (row_index *| |wire_v2|::UNIT_ROW_BYTES);
                 let off_start: u64 = row_offset +| 4u64;
                 let off_end: u64 = row_offset +| 8u64;
                 transition packet.length >= 20u64 && row_offset <= packet.length - 20u64 && off_start <= packet.length - 4u64 && off_end <= packet.length - 4u64
                         && row_index <= |wire_v2|::MAX_WIRE_WORD {
                     false -> invalid,
-                    true -> {
+                    true -> search_table_step_2(packet, arena_offset, is_build, table_offset, table_count, row_index, invalid, off_end, off_start)
+                }
+
+                machine search_table_step_2(packet: @[u8], arena_offset: u32, is_build: bool8, table_offset: u64, table_count: u64, row_index: u64, invalid: |wire_v2|::SourceLocation, off_end: u64, off_start: u64) -> |wire_v2|::SourceLocation
+        requires row_index <= table_count
+        reaches none
+        terminates by table_count - row_index
+            requires row_index != table_count && row_index <= |wire_v2|::MAX_WIRE_WORD
+                    requires packet.length >= 20u64 && off_start <= packet.length - 4u64 && off_end <= packet.length - 4u64 {
                         let data_start: u64 = |buffer_lib|::read_u32_le(packet, off_start) as u64;
                         let data_end: u64 = |buffer_lib|::read_u32_le(packet, off_end) as u64;
                         let query: u64 = arena_offset as u64;
@@ -2221,9 +2978,7 @@ public machine locate_epsilon_reported_location(
                             false -> search_table(packet, arena_offset, is_build, table_offset, table_count, row_index + 1u64, invalid)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -2257,11 +3012,11 @@ public machine observe_epsilon_binary(
         end_of_file: false,
         wire_offset: 0u64
     };
-    transition process_ok && did_exit && !was_signaled && process_exit_code == 0u32 {
+    let outcome: ReplayObservationOutcome = match process_ok && did_exit && !was_signaled && process_exit_code == 0u32 {
         false -> {
             let err_storage: @[u8] = |pages|::as_slice::<u8>(@stderr_buffer.run);
             let err_len: u64 = stderr_buffer.length;
-            transition err_len > 0u64 && err_len <= err_storage.length {
+            match err_len > 0u64 && err_len <= err_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move stderr_buffer);
                     ReplayObservationOutcome {
@@ -2297,7 +3052,8 @@ public machine observe_epsilon_binary(
             }
         },
         true -> decode_observed_stdout(packet_bytes, move stdout_buffer, move stderr_buffer, empty_loc)
-    }
+    };
+    outcome
 
     machine decode_observed_stdout(
         packet_bytes: @[u8],
@@ -2311,7 +3067,7 @@ public machine observe_epsilon_binary(
         let out_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
         let out_cap: u64 = out_storage.length;
         let out_len: u64 = stdout_buffer.length;
-        transition out_len <= out_cap {
+        let outcome: ReplayObservationOutcome = match out_len <= out_cap {
             false -> {
                 |buffer_lib|::buffer_close(move stderr_buffer);
                 ReplayObservationOutcome {
@@ -2324,7 +3080,7 @@ public machine observe_epsilon_binary(
             },
             true -> {
                 let decoded: |wire_v2|::EpsilonOutcome = |wire_v2|::decode_epsilon_observation(@out_storage[0..out_len]);
-                transition decoded.frame_ok && decoded.exit_code == 0i32 && decoded.tape_end <= out_len && decoded.tape_start <= decoded.tape_end {
+                match decoded.frame_ok && decoded.exit_code == 0i32 && decoded.tape_end <= out_len && decoded.tape_start <= decoded.tape_end {
                     true -> {
                         let tape_init: |buffer_lib|::ByteBuffer = open_small_buffer();
                         let copied: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
@@ -2361,7 +3117,7 @@ public machine observe_epsilon_binary(
                         let err_base: |buffer_lib|::ByteBuffer = open_with_message("epsilon returned non-zero observation");
                         let err_storage: @[u8] = |pages|::as_slice::<u8>(@stderr_buffer.run);
                         let err_len: u64 = stderr_buffer.length;
-                        transition err_len > 0u64 && err_len <= err_storage.length {
+                        match err_len > 0u64 && err_len <= err_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move stderr_buffer);
                                 ReplayObservationOutcome {
@@ -2398,6 +3154,7 @@ public machine observe_epsilon_binary(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

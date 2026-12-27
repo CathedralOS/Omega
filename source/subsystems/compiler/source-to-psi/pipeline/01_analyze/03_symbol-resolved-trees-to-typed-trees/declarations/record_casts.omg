@@ -31,7 +31,7 @@ public machine operand(
         terminates by current.arena_index
     {
         let id: u64 = current.arena_index as u64;
-        transition id > 0 && id <= table.count && id <= table.nodes.length && current.generation == outer.generation {
+        let outcome: |spans|::PageHandle = match id > 0 && id <= table.count && id <= table.nodes.length && current.generation == outer.generation {
             false -> outer,
             true -> {
                 match |exprs|::expr_nodes_get(table, id - 1) {
@@ -46,7 +46,8 @@ public machine operand(
                     _ -> outer
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -57,22 +58,23 @@ public machine byte_operand(
     outer: |spans|::PageHandle
 ) -> |spans|::PageHandle {
     let id: u64 = outer.arena_index as u64;
-    transition id > 0 && id <= table.count && id <= table.nodes.length {
+    let outcome: |spans|::PageHandle = match id > 0 && id <= table.count && id <= table.nodes.length {
         false -> outer,
         true ->
             match |exprs|::expr_nodes_get(table, id - 1) {
                 |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < table.cast_expressions.length -> {
                     let expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(table, cast_slot as u64);
                     let at: u64 = expression.value.arena_index as u64;
-                    transition |semantics|::cast_form_has_entry(expression.form) && expression.value.generation == outer.generation && at > 0
-                            && at < id && quoted(table, at) {
+                    match |semantics|::cast_form_has_entry(expression.form) && expression.value.generation == outer.generation && at > 0 && at < id
+                            && quoted(table, at) {
                         true -> expression.value,
                         false -> outer
                     }
                 },
                 _ -> outer
             }
-    }
+    };
+    outcome
 }
 
 machine quoted(
@@ -93,7 +95,7 @@ public machine byte_field(
     let id: u64 = outer.arena_index as u64;
     let base: |spans|::PageHandle = byte_operand(@tables.expressions, outer);
     let value: u64 = base.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         field == 0 || field > typed.byte_field_domains.length -> false,
         id == value ->
             |types|::byte_field_domains_get(typed, field - 1) == 0 || typed_domain_entry_cast(
@@ -114,7 +116,7 @@ public machine byte_field(
                     let expression: |exprs|::TableCastExpression = |exprs|::expr_cast_expressions_get(@tables.expressions, cast_slot as u64);
                     let entry: |semantics|::CastEntry = expression.form.entry;
                     let target: u64 = expression.target_type.arena_index as u64;
-                    transition {
+                    match {
                         !entry.first || entry.after_carrier || entry.slice_element || entry.kind != |semantics|::CAST_ENTRY_ADD -> false,
                         expression.semantic_domain.arguments.count != 0 || expression.target_type.generation != outer.generation -> false,
                         !placeholder(@tables.type_references, target) || !land_target(typed, target, expected) -> false,
@@ -128,7 +130,8 @@ public machine byte_field(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine land_target(
@@ -136,13 +139,14 @@ machine land_target(
     target: u64,
     expected: u32
 ) -> bool8 {
-    transition target > 0 && target <= typed.type_ref_types.length {
+    let outcome: bool8 = match target > 0 && target <= typed.type_ref_types.length {
         false -> false,
         true -> {
             |types|::type_ref_types_set(typed, target -1, expected);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Accept an already-typed domain entry cast (for example `@"" [..] as + Utf8`)
@@ -155,8 +159,8 @@ machine typed_domain_entry_cast(
     expected_domain: u32,
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
-    transition id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.membership_domains.length || expected_domain == 0
-            || |types|::membership_domains_get(typed, id - 1) != expected_domain {
+    let outcome: bool8 = match id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.membership_domains.length
+            || expected_domain == 0 || |types|::membership_domains_get(typed, id - 1) != expected_domain {
         true -> false,
         false ->
             match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
@@ -168,20 +172,22 @@ machine typed_domain_entry_cast(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine local_data(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32
 ) -> bool8 {
-    transition symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let row: u64 = (symbol - 1) as u64;
             |symbols|::symbol_kind_get(resolved, row) == |symbols|::KIND_DATA && |symbols|::symbol_parent_get(resolved, row) == resolved.active_module
         }
-    }
+    };
+    outcome
 }
 
 public machine field_destination(
@@ -190,7 +196,7 @@ public machine field_destination(
     field: u32
 ) -> |spans|::PageHandle {
     let none: |spans|::PageHandle = |spans|::PageHandle { .. };
-    transition field > 0 && (field as u64) <= |symbols|::MAX_SYMBOLS {
+    let outcome: |spans|::PageHandle = match field > 0 && (field as u64) <= |symbols|::MAX_SYMBOLS {
         false -> none,
         true -> {
             let row: u64 = (field - 1) as u64;
@@ -207,14 +213,15 @@ public machine field_destination(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine qualification(
     page: @|refs|::TypeReferenceTable,
     index: u64
 ) -> |spans|::PageHandleSpan {
-    transition index > 0 && index <= page.count && index <= page.nodes.length {
+    let outcome: |spans|::PageHandleSpan = match index > 0 && index <= page.count && index <= page.nodes.length {
         false -> |spans|::PageHandleSpan { .. },
         true -> {
             let node: |refs|::TypeReferenceNode = |refs|::tref_nodes_get(page, index - 1);
@@ -223,17 +230,19 @@ machine qualification(
                 _ -> |spans|::PageHandleSpan { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine placeholder(
     page: @|refs|::TypeReferenceTable,
     index: u64
 ) -> bool8 {
-    transition index > 0 && index <= page.count && index <= page.nodes.length {
+    let outcome: bool8 = match index > 0 && index <= page.count && index <= page.nodes.length {
         false -> false,
         true -> |refs|::tref_nodes_get(page, index - 1) in |refs|::TypeReferenceNode::Unit
-    }
+    };
+    outcome
 }
 
 // Resolution inserts one row per declared domain. Return its one-based
@@ -252,7 +261,7 @@ machine domain_handle(
         true -> index + 1,
         false -> index
     };
-    transition {
+    let outcome: u32 = match {
         name.qualifier.kind != |ids|::IDENT_KIND_MISSING || (name.path.count != 1 && name.path.count != 2) -> 0,
         index == 0 || leaf_index > page.used || leaf_index > page.names.length -> 0,
         _ -> {
@@ -272,7 +281,8 @@ machine domain_handle(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine select(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -286,7 +296,7 @@ machine domain_handle(
         terminates by remaining
     {
         let domains: @[|symbols|::MembershipDomain] = |symbols|::domains_slice(resolved);
-        transition {
+        let outcome: u32 = match {
             remaining == 0 -> found,
             remaining > domains.length || leaf == 0 -> 0,
             _ -> {
@@ -306,7 +316,8 @@ machine domain_handle(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -328,7 +339,7 @@ public machine account(
     let constraints: |spans|::PageHandleSpan = qualification(@tables.type_references, destination.arena_index as u64);
     let count: u64 = constraints.count as u64;
     let first: u64 = constraints.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !local_data(resolved, owner) -> false,
         |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_DATA && !(|types|::valid_data_application(typed, carrier) && |types|::type_data_c(@typed.pool, carrier) == 0u32) ->
             false,
@@ -340,7 +351,8 @@ public machine account(
             false,
         domains == 0 || domains > resolved.domains.length -> false,
         _ -> run_account(source, tables, resolved, carrier, outer, base, typed, first, count, domains)
-    }
+    };
+    outcome
 
     machine run_account(
         source: @|spelling_pool|::StringPool,
@@ -357,16 +369,16 @@ public machine account(
         reaches |vm|::OsPageMemory
         requires count > 0u64 && first > 0u64 && domains > 0u64 && domains <= resolved.domains.length
     {
-        transition |dyn|::allocate::<|accounting|::CastSite>(count) {
+        let outcome: bool8 = match |dyn|::allocate::<|accounting|::CastSite>(count) {
             |dyn|::CreateOutcome::Failed -> false,
             |dyn|::CreateOutcome::Ok { buffer as sites_init } -> {
-                transition |dyn|::allocate::<bool8>(domains) {
+                match |dyn|::allocate::<bool8>(domains) {
                     |dyn|::CreateOutcome::Failed -> {
                         |dyn|::release::<|accounting|::CastSite>(move sites_init);
                         false
                     },
                     |dyn|::CreateOutcome::Ok { buffer as seen_init } -> {
-                        transition |dyn|::allocate::<bool8>(domains) {
+                        match |dyn|::allocate::<bool8>(domains) {
                             |dyn|::CreateOutcome::Failed -> {
                                 |dyn|::release::<bool8>(move seen_init);
                                 |dyn|::release::<|accounting|::CastSite>(move sites_init);
@@ -400,7 +412,8 @@ public machine account(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_account_buffers(
@@ -421,22 +434,22 @@ public machine account(
         reaches |vm|::OsPageMemory
         requires count > 0u64 && first > 0u64 && domains > 0u64 && domains <= resolved.domains.length
     {
-        transition |dyn|::ensure_len_zeroed_in_place::<|accounting|::CastSite>(sites_buf, count) {
+        let outcome: bool8 = match |dyn|::ensure_len_zeroed_in_place::<|accounting|::CastSite>(sites_buf, count) {
             false -> false,
             true -> {
-                transition |dyn|::ensure_len_zeroed_in_place::<bool8>(seen_buf, domains) {
+                match |dyn|::ensure_len_zeroed_in_place::<bool8>(seen_buf, domains) {
                     false -> false,
                     true -> {
-                        transition |dyn|::ensure_len_zeroed_in_place::<bool8>(result_buf, domains) {
+                        match |dyn|::ensure_len_zeroed_in_place::<bool8>(result_buf, domains) {
                             false -> false,
                             true -> {
                                 let sites: @mutable [|accounting|::CastSite] = |dyn|::as_mut_slice::<|accounting|::CastSite>(sites_buf);
                                 let seen: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(seen_buf);
                                 let result: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(result_buf);
-                                transition count <= sites.length && domains <= seen.length && domains <= result.length {
+                                match count <= sites.length && domains <= seen.length && domains <= result.length {
                                     false -> false,
                                     true -> {
-                                        transition !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) {
+                                        match !collect(source, tables, resolved, carrier, outer, base, typed, @mutable sites[..count], count) {
                                             true -> false,
                                             false -> {
                                                 let carried: [bool8; 0] = [];
@@ -446,7 +459,7 @@ public machine account(
                                                     @mutable seen[..domains],
                                                     @mutable result[..domains]
                                                 );
-                                                transition {
+                                                match {
                                                     plan.status != 0u8 || plan.result_count != count -> false,
                                                     !matches_destination(source, @tables.type_references, resolved, carrier, first - 1u64, count, typed, @mutable result[..domains]) ->
                                                         false,
@@ -467,7 +480,8 @@ public machine account(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -486,7 +500,7 @@ machine collect(
     terminates by remaining
 {
     let id: u64 = current.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         current.generation != base.generation -> false,
         remaining == 0 -> current.arena_index == base.arena_index,
         id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length || id > typed.membership_domains.length ->
@@ -519,7 +533,8 @@ machine collect(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_destination(
@@ -534,7 +549,7 @@ machine matches_destination(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         first >= page.constraints.length || remaining > page.constraints.length - first -> false,
         first + (remaining - 1) >= page.constraints.length -> false,
@@ -548,7 +563,8 @@ machine matches_destination(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -562,12 +578,12 @@ machine publish(
     requires offset <= sites.length
     terminates by sites.length - offset
 {
-    transition offset == sites.length {
+    let outcome: bool8 = match offset == sites.length {
         true -> true,
         false -> {
             let site: |accounting|::CastSite = sites[offset];
             let id: u64 = site.expr_id as u64;
-            transition {
+            match {
                 id == 0 || id > table.nodes.length || id > typed.membership_domains.length || id > typed.expr_types.length -> false,
                 _ -> {
                     match |exprs|::expr_nodes_get(table, id - 1) {
@@ -589,5 +605,6 @@ machine publish(
                 }
             }
         }
-    }
+    };
+    outcome
 }

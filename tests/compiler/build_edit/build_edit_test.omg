@@ -42,7 +42,7 @@ public machine build_body_and_receiver()
     reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { }";
-    transition |syntax|::parsed_text_create() {
+    match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -52,7 +52,7 @@ public machine build_body_and_receiver()
             |syntax|::parsed_text_release(move page);
             check(ok);
         }
-    }
+    };
 }
 
 machine check_literal_ranges(
@@ -76,7 +76,7 @@ public machine literal_ranges()
     reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine message() -> @[u8] { \"abc\" }";
-    transition |syntax|::parsed_text_create() {
+    match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -86,5 +86,5 @@ public machine literal_ranges()
             |syntax|::parsed_text_release(move page);
             check(ok);
         }
-    }
+    };
 }

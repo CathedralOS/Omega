@@ -59,7 +59,7 @@ public machine single_fragment_matches_direct_scalar_cell(
     fragment: SingleFragmentMatch
 ) -> bool8 {
     let max_bytes_for_bits: u64 = U64_MAXIMUM / 8u64;
-    match translated_byte_offset <= max_bytes_for_bits && selected_byte_length <= max_bytes_for_bits {
+    transition translated_byte_offset <= max_bytes_for_bits && selected_byte_length <= max_bytes_for_bits {
         false -> false,
         true ->
             fragment.fragment_count == 1u64 && fragment.addressable_cell && fragment.fragment_bit_offset == translated_byte_offset * 8u64 && fragment.source_bit_offset == 0u64
@@ -76,7 +76,7 @@ public machine translate_aggregate_view_region(
 ) -> TranslatedAggregateRegion {
     let fits_backing: bool8 = aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size);
     let fits_view: bool8 = selected_subregion.byte_length <= view_region.byte_length && selected_subregion.byte_offset <= view_region.byte_length - selected_subregion.byte_length;
-    match fits_backing && fits_view && view_region.byte_offset <= U64_MAXIMUM - selected_subregion.byte_offset {
+    let outcome: TranslatedAggregateRegion = match fits_backing && fits_view && view_region.byte_offset <= U64_MAXIMUM - selected_subregion.byte_offset {
         false -> TranslatedAggregateRegion {
                 tip_kind: AGGREGATE_TIP_INVALID,
                 translated_byte_offset: 0u64,
@@ -108,14 +108,15 @@ public machine translate_aggregate_view_region(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_u64(
     left_value: u64,
     right_value: u64
 ) -> u64 {
-    match left_value >= right_value {
+    transition left_value >= right_value {
         true -> left_value,
         false -> right_value
     }
@@ -125,7 +126,7 @@ machine min_u64(
     left_value: u64,
     right_value: u64
 ) -> u64 {
-    match left_value <= right_value {
+    transition left_value <= right_value {
         true -> left_value,
         false -> right_value
     }
@@ -139,7 +140,7 @@ public machine compute_bit_interval_overlap(
 ) -> BitOverlapResult {
     let overlap_start: u64 = max_u64(region_start_bit, target_start_bit);
     let overlap_end: u64 = min_u64(region_end_bit, target_end_bit);
-    match overlap_start < overlap_end {
+    transition overlap_start < overlap_end {
         false -> BitOverlapResult {
                 overlaps: false,
                 overlap_start_bit: 0u64,

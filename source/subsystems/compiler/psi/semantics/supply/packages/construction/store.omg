@@ -40,24 +40,24 @@ public machine validate_checked_store(
     inp: CheckedStoreInput
 ) -> u8 {
     let op_ok: bool8 = (inp.op_kind == STORE_OP_STRUCTURAL && inp.structural_value_owned_whole) || (inp.op_kind == STORE_OP_SCALAR_CALLABLE && inp.scalar_is_callable_no_range);
-    transition op_ok {
+    let outcome: u8 = match op_ok {
         false -> STORE_ERR_OP_KIND,
         true -> {
             let field_ok: bool8 = inp.field_present_non_erased && ((inp.has_explicit_field && inp.explicit_field_matches) || (!inp.has_explicit_field
                 && inp.path_tail_field_matches));
-            transition field_ok {
+            match field_ok {
                 false -> STORE_ERR_FIELD_SELECT,
                 true -> {
-                    transition inp.same_storage_at_parent && !inp.parent_enters_package {
+                    match inp.same_storage_at_parent && !inp.parent_enters_package {
                         false -> STORE_ERR_OUTSIDE_OPENING,
                         true -> {
-                            transition inp.has_projected_source && (inp.source_kind == PROJ_DESCRIPTOR || inp.source_kind == PROJ_REFERENCE) {
+                            match inp.has_projected_source && (inp.source_kind == PROJ_DESCRIPTOR || inp.source_kind == PROJ_REFERENCE) {
                                 false -> STORE_ERR_NO_SOURCE_OR_OWNER,
                                 true -> {
-                                    transition inp.source_record_matches && inp.source_witnesses_match && inp.same_storage_version {
+                                    match inp.source_record_matches && inp.source_witnesses_match && inp.same_storage_version {
                                         false -> STORE_ERR_MIXED_OR_STALE,
                                         true -> {
-                                            transition inp.field_uses_any_witness && inp.substitution_admits {
+                                            match inp.field_uses_any_witness && inp.substitution_admits {
                                                 true -> STORE_OK,
                                                 false -> STORE_ERR_WITNESS_TYPE
                                             }
@@ -70,5 +70,6 @@ public machine validate_checked_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }

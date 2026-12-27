@@ -38,7 +38,7 @@ public data MemoryOrderingOption [copy] {
 public machine private_sequential_memory_ordering(
     architecture: u8
 ) -> MemoryOrderingOption {
-    match architecture == TARGET_ARCH_X86_64 {
+    let outcome: MemoryOrderingOption = match architecture == TARGET_ARCH_X86_64 {
         true -> MemoryOrderingOption {
                 has_environment: true,
                 environment: MemoryOrderingEnvironment { target_architecture: FENCE_ARCH_X86_64 }
@@ -54,21 +54,23 @@ public machine private_sequential_memory_ordering(
                         environment: MemoryOrderingEnvironment { target_architecture: FENCE_ARCH_X86_64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine memory_ordering_accepts_target(
     environment: MemoryOrderingEnvironment,
     architecture: u8
 ) -> bool8 {
-    match environment.target_architecture == FENCE_ARCH_X86_64 {
+    let outcome: bool8 = match environment.target_architecture == FENCE_ARCH_X86_64 {
         true -> architecture == TARGET_ARCH_X86_64,
         false ->
             match environment.target_architecture == FENCE_ARCH_AARCH64 {
                 true -> architecture == TARGET_ARCH_AARCH64,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine memory_ordering_supports_fence(
@@ -114,8 +116,9 @@ machine validate_layout_regions_loop(
 ) -> u8
     requires region_end_index <= regions.length
     requires region_index <= region_end_index
-    terminates by region_end_index - region_index {
-    match region_index < region_end_index {
+    terminates by region_end_index - region_index
+{
+    let outcome: u8 = match region_index < region_end_index {
         false ->
             match contains_entry {
                 true -> LAYOUT_STATUS_VALID,
@@ -138,7 +141,8 @@ machine validate_layout_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_sorted_layouts_loop(
@@ -151,8 +155,9 @@ machine validate_sorted_layouts_loop(
 ) -> u8
     requires layout_count <= layouts.length
     requires layout_index <= layout_count
-    terminates by layout_count - layout_index {
-    match layout_index < layout_count {
+    terminates by layout_count - layout_index
+{
+    let outcome: u8 = match layout_index < layout_count {
         false -> LAYOUT_STATUS_VALID,
         true -> {
             let layout: NativeCodeLayoutDescriptor = layouts[layout_index];
@@ -191,7 +196,8 @@ machine validate_sorted_layouts_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_code_layout_environment(
@@ -201,15 +207,17 @@ public machine validate_native_code_layout_environment(
     layout_count: u64,
     regions: @[NativeCodeRegion]
 ) -> u8
-    requires layout_count <= sorted_layouts.length {
-    match target_name_byte_length == 0u64 {
+    requires layout_count <= sorted_layouts.length
+{
+    let outcome: u8 = match target_name_byte_length == 0u64 {
         true -> LAYOUT_STATUS_EMPTY_TARGET_NAME,
         false ->
             match artifact_digest_is_zero(artifact_digest) {
                 true -> LAYOUT_STATUS_ZERO_ARTIFACT_DIGEST,
                 false -> validate_sorted_layouts_loop(sorted_layouts, layout_count, regions, 0u64, false, 0u32)
             }
-    }
+    };
+    outcome
 }
 
 public data LayoutLookupResult [copy] {
@@ -227,8 +235,9 @@ machine binary_search_layout_loop(
     requires count <= sorted_layouts.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: LayoutLookupResult = match span == 0u64 {
         true -> LayoutLookupResult { found: false, layout_index: 0u64 },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -249,7 +258,8 @@ machine binary_search_layout_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_native_code_layout(
@@ -257,9 +267,10 @@ public machine lookup_native_code_layout(
     layout_count: u64,
     target_machine_id: u32
 ) -> LayoutLookupResult
-    requires layout_count <= sorted_layouts.length {
+    requires layout_count <= sorted_layouts.length
+{
     let missing: LayoutLookupResult = LayoutLookupResult { found: false, layout_index: 0u64 };
-    match layout_count == 0u64 {
+    let outcome: LayoutLookupResult = match layout_count == 0u64 {
         true -> missing,
         false -> {
             let first_id: u32 = sorted_layouts[0u64].machine_id;
@@ -305,7 +316,8 @@ public machine lookup_native_code_layout(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine native_code_environment_accepts(
@@ -328,8 +340,9 @@ machine binary_search_u64_loop(
     requires count <= sorted_values.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -350,7 +363,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_sorted_u64(
@@ -358,8 +372,9 @@ machine contains_sorted_u64(
     count: u64,
     target_value: u64
 ) -> bool8
-    requires count <= sorted_values.length {
-    match count == 0u64 {
+    requires count <= sorted_values.length
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             let first: u64 = sorted_values[0u64];
@@ -387,7 +402,8 @@ machine contains_sorted_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_layout_target_snapshot_request(
@@ -397,8 +413,9 @@ public machine validate_layout_target_snapshot_request(
     sorted_issued_receivers: @[u64],
     issued_receiver_count: u64
 ) -> u8
-    requires issued_receiver_count <= sorted_issued_receivers.length {
-    match is_boundary_call {
+    requires issued_receiver_count <= sorted_issued_receivers.length
+{
+    let outcome: u8 = match is_boundary_call {
         false -> SNAPSHOT_VALIDATION_REQUIRES_BOUNDARY_CALL,
         true ->
             match structural_argument_count == 1u64 {
@@ -409,5 +426,6 @@ public machine validate_layout_target_snapshot_request(
                         false -> SNAPSHOT_VALIDATION_RECEIVER_NOT_ISSUED
                     }
             }
-    }
+    };
+    outcome
 }

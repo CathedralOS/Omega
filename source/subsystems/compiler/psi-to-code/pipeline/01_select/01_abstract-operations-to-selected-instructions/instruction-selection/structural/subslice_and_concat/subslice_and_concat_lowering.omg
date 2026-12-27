@@ -121,14 +121,15 @@ public data ScVregResult [copy] {
 machine alloc_vreg(
     st: @mutable ScEmitState
 ) -> ScVregResult {
-    transition st.next_vreg == 4294967295u32 {
+    let outcome: ScVregResult = match st.next_vreg == 4294967295u32 {
         true -> ScVregResult { status: SC_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let id: u32 = st.next_vreg;
             st.next_vreg = id + 1u32;
             ScVregResult { status: SC_OK, vreg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -137,14 +138,15 @@ machine push_inst(
     inst: ScEmittedInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> SC_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             SC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_fp(
@@ -153,20 +155,21 @@ machine push_fp(
     fp: ScEmittedFootprint
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> SC_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
             st.fp_len = index + 1u64;
             SC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine pow2_shift(
     value: u64
 ) -> u8 {
-    match value {
+    transition value {
         1u64 -> 0u8,
         2u64 -> 1u8,
         4u64 -> 2u8,
@@ -191,17 +194,19 @@ machine has_pointer_loop(
     place: u64
 ) -> bool8
     requires byte_length <= ptrs.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let place_id: ScPlacePointer = ptrs[index];
-            transition place_id.place == place {
+            match place_id.place == place {
                 true -> true,
                 false -> has_pointer_loop(ptrs, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 data FindByteViewResult [copy] {
@@ -216,8 +221,9 @@ machine find_byte_view_loop(
     place: u64
 ) -> FindByteViewResult
     requires item_length <= views.length && index <= item_length
-    terminates by item_length - index {
-    transition index >= item_length {
+    terminates by item_length - index
+{
+    let outcome: FindByteViewResult = match index >= item_length {
         true ->
             FindByteViewResult {
                 found: false,
@@ -234,12 +240,13 @@ machine find_byte_view_loop(
             },
         false -> {
             let value: ScByteViewEntry = views[index];
-            transition value.place == place {
+            match value.place == place {
                 true -> FindByteViewResult { found: true, entry: value },
                 false -> find_byte_view_loop(views, item_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 data FindElemViewResult [copy] {
@@ -254,8 +261,9 @@ machine find_elem_view_loop(
     place: u64
 ) -> FindElemViewResult
     requires byte_length <= views.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: FindElemViewResult = match index >= byte_length {
         true ->
             FindElemViewResult {
                 found: false,
@@ -270,12 +278,13 @@ machine find_elem_view_loop(
             },
         false -> {
             let value: ScElementViewEntry = views[index];
-            transition value.place == place {
+            match value.place == place {
                 true -> FindElemViewResult { found: true, entry: value },
                 false -> find_elem_view_loop(views, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mat_i64(
@@ -285,7 +294,7 @@ machine emit_mat_i64(
 ) -> ScVregResult {
     let vr: ScVregResult = alloc_vreg(st);
     let keys: ScConstraintKeys = st.keys;
-    transition vr.status != SC_OK {
+    let outcome: ScVregResult = match vr.status != SC_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -305,12 +314,13 @@ machine emit_mat_i64(
                     op4: 0u32
                 }
             );
-            transition position != SC_OK {
+            match position != SC_OK {
                 true -> ScVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_bva(
@@ -321,7 +331,7 @@ machine emit_bva(
 ) -> ScVregResult {
     let vr: ScVregResult = alloc_vreg(st);
     let keys: ScConstraintKeys = st.keys;
-    transition vr.status != SC_OK {
+    let outcome: ScVregResult = match vr.status != SC_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(
@@ -341,12 +351,13 @@ machine emit_bva(
                     op4: 0u32
                 }
             );
-            transition position != SC_OK {
+            match position != SC_OK {
                 true -> ScVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scale_stride(
@@ -357,10 +368,10 @@ machine emit_scale_stride(
 ) -> ScVregResult {
     let sh: u8 = pow2_shift(stride);
     let keys: ScConstraintKeys = st.keys;
-    transition sh < 64u8 {
+    let outcome: ScVregResult = match sh < 64u8 {
         true -> {
             let vr: ScVregResult = alloc_vreg(st);
-            transition vr.status != SC_OK {
+            match vr.status != SC_OK {
                 true -> vr,
                 false -> {
                     let position: u8 = push_inst(
@@ -380,7 +391,7 @@ machine emit_scale_stride(
                             op4: 0u32
                         }
                     );
-                    transition position != SC_OK {
+                    match position != SC_OK {
                         true -> ScVregResult { status: position, vreg: 0u32 },
                         false -> vr
                     }
@@ -389,11 +400,11 @@ machine emit_scale_stride(
         },
         false -> {
             let sc_r: ScVregResult = emit_mat_i64(st, insts, stride);
-            transition sc_r.status != SC_OK {
+            match sc_r.status != SC_OK {
                 true -> sc_r,
                 false -> {
                     let vr: ScVregResult = alloc_vreg(st);
-                    transition vr.status != SC_OK {
+                    match vr.status != SC_OK {
                         true -> vr,
                         false -> {
                             let pointer: u8 = push_inst(
@@ -413,7 +424,7 @@ machine emit_scale_stride(
                                     op4: 0u32
                                 }
                             );
-                            transition pointer != SC_OK {
+                            match pointer != SC_OK {
                                 true -> ScVregResult { status: pointer, vreg: 0u32 },
                                 false -> vr
                             }
@@ -422,7 +433,8 @@ machine emit_scale_stride(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_store8(
@@ -493,10 +505,10 @@ public machine emit_subslice_create(
     let bvlen: u64 = st.byte_view_len;
     let evlen: u64 = st.elem_view_len;
     let slen: u64 = st.slot_len;
-    transition plen > ptrs.length || bvlen > byte_views.length || evlen > elem_views.length || slen > slots.length {
+    let outcome: u8 = match plen > ptrs.length || bvlen > byte_views.length || evlen > elem_views.length || slen > slots.length {
         true -> SC_ERR_CAPACITY,
         false -> {
-            transition spec.is_element_view && !spec.has_view_access {
+            match spec.is_element_view && !spec.has_view_access {
                 true -> SC_ERR_CUSTODY,
                 false -> {
                     let dup_ptr: bool8 = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
@@ -556,7 +568,7 @@ public machine emit_subslice_create(
                         has_parent_view: has_parent,
                         requires_descriptor: spec.requires_descriptor
                     });
-                    transition !plan.valid || plan.element_stride > 4294967295u64 {
+                    match !plan.valid || plan.element_stride > 4294967295u64 {
                         true -> SC_ERR_INVALID,
                         false -> {
                             let backing: u32 = match plan.reuses_parent_view {
@@ -583,7 +595,7 @@ public machine emit_subslice_create(
                                 true -> emit_scale_stride(st, insts, spec.start_vreg, plan.element_stride),
                                 false -> ScVregResult { status: SC_OK, vreg: spec.start_vreg }
                             };
-                            transition start_off.status != SC_OK {
+                            match start_off.status != SC_OK {
                                 true -> start_off.status,
                                 false -> {
                                     let byte_off: ScVregResult = match plan.emits_offset_add {
@@ -619,7 +631,7 @@ public machine emit_subslice_create(
                                         false -> start_off
                                     };
                                     let view_len: ScVregResult = alloc_vreg(st);
-                                    transition byte_off.status != SC_OK || view_len.status != SC_OK {
+                                    match byte_off.status != SC_OK || view_len.status != SC_OK {
                                         true -> SC_ERR_CAPACITY,
                                         false -> {
                                             let sub_st: u8 = push_inst(
@@ -639,14 +651,14 @@ public machine emit_subslice_create(
                                                     op4: 0u32
                                                 }
                                             );
-                                            transition sub_st != SC_OK {
+                                            match sub_st != SC_OK {
                                                 true -> sub_st,
                                                 false -> {
                                                     let reg_ok: bool8 = match spec.is_element_view {
                                                         true -> evlen < elem_views.length,
                                                         false -> bvlen < byte_views.length
                                                     };
-                                                    transition !reg_ok {
+                                                    match !reg_ok {
                                                         true -> SC_ERR_CAPACITY,
                                                         false -> {
                                                             let reg_st: u8 = register_subslice_view(
@@ -663,10 +675,10 @@ public machine emit_subslice_create(
                                                                 view_len.vreg,
                                                                 root_len
                                                             );
-                                                            transition reg_st != SC_OK {
+                                                            match reg_st != SC_OK {
                                                                 true -> reg_st,
                                                                 false -> {
-                                                                    transition !plan.materializes_descriptor {
+                                                                    match !plan.materializes_descriptor {
                                                                         true -> SC_OK,
                                                                         false ->
                                                                             materialize_subslice_descriptor(
@@ -696,7 +708,8 @@ public machine emit_subslice_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine register_subslice_view(
@@ -713,10 +726,10 @@ machine register_subslice_view(
     view_length: u32,
     root_length: u64
 ) -> u8 {
-    transition spec.is_element_view {
+    let outcome: u8 = match spec.is_element_view {
         true -> {
             let index: u64 = st.elem_view_len;
-            transition index >= elem_views.length {
+            match index >= elem_views.length {
                 true -> SC_ERR_CAPACITY,
                 false -> {
                     elem_views[index] = ScElementViewEntry {
@@ -734,7 +747,7 @@ machine register_subslice_view(
         },
         false -> {
             let entry_index: u64 = st.byte_view_len;
-            transition entry_index >= byte_views.length {
+            match entry_index >= byte_views.length {
                 true -> SC_ERR_CAPACITY,
                 false -> {
                     let has_r: bool8 = match reuses_parent {
@@ -760,7 +773,8 @@ machine register_subslice_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_subslice_descriptor(
@@ -777,7 +791,7 @@ machine materialize_subslice_descriptor(
     let keys: ScConstraintKeys = st.keys;
     let slen: u64 = st.slot_len;
     let plen: u64 = st.ptr_len;
-    transition slen >= slots.length || plen >= ptrs.length {
+    let outcome: u8 = match slen >= slots.length || plen >= ptrs.length {
         true -> SC_ERR_CAPACITY,
         false -> {
             slots[slen] = ScLocalSlot {
@@ -789,7 +803,7 @@ machine materialize_subslice_descriptor(
             st.slot_len = slen + 1u64;
             let ptr_r: ScVregResult = emit_bva(st, insts, backing, byte_offset);
             let desc_r: ScVregResult = alloc_vreg(st);
-            transition ptr_r.status != SC_OK || desc_r.status != SC_OK {
+            match ptr_r.status != SC_OK || desc_r.status != SC_OK {
                 true -> SC_ERR_CAPACITY,
                 false -> {
                     let fa_st: u8 = push_inst(
@@ -811,7 +825,7 @@ machine materialize_subslice_descriptor(
                     );
                     let st0: u8 = emit_store8(st, insts, desc_r.vreg, ptr_r.vreg, 0u32);
                     let st1: u8 = emit_store8(st, insts, desc_r.vreg, view_length, 8u32);
-                    transition fa_st != SC_OK || st0 != SC_OK || st1 != SC_OK {
+                    match fa_st != SC_OK || st0 != SC_OK || st1 != SC_OK {
                         true -> SC_ERR_CAPACITY,
                         false -> {
                             ptrs[plen] = ScPlacePointer { place: result_place, vreg: desc_r.vreg };
@@ -822,7 +836,8 @@ machine materialize_subslice_descriptor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -850,7 +865,7 @@ public machine emit_concat_operand_pointer(
     operation: ConcatOperandSpec
 ) -> ScVregResult {
     let bvlen: u64 = st.byte_view_len;
-    transition bvlen > byte_views.length {
+    let outcome: ScVregResult = match bvlen > byte_views.length {
         true -> ScVregResult { status: SC_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let fv: FindByteViewResult = match operation.is_whole && operation.path_is_empty {
@@ -871,13 +886,13 @@ public machine emit_concat_operand_pointer(
                     }
             };
             let mode: u64 = |sc|::plan_concat_operand_pointer(operation.is_whole, operation.path_is_empty, fv.found);
-            transition mode == |sc|::CONCAT_PTR_FIELD_PAYLOAD {
+            match mode == |sc|::CONCAT_PTR_FIELD_PAYLOAD {
                 true -> ScVregResult { status: SC_OK, vreg: operation.field_payload_vreg },
                 false -> {
-                    transition mode == |sc|::CONCAT_PTR_PROJECTED_BACKING {
+                    match mode == |sc|::CONCAT_PTR_PROJECTED_BACKING {
                         true -> ScVregResult { status: SC_OK, vreg: operation.projected_backing_vreg },
                         false -> {
-                            transition mode == |sc|::CONCAT_PTR_VIEW_OFFSET {
+                            match mode == |sc|::CONCAT_PTR_VIEW_OFFSET {
                                 true -> emit_bva(st, insts, fv.entry.backing_pointer, fv.entry.byte_offset),
                                 false -> ScVregResult { status: SC_OK, vreg: operation.direct_backing_vreg }
                             }
@@ -886,7 +901,8 @@ public machine emit_concat_operand_pointer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_concat_read_spans_loop(
@@ -899,8 +915,9 @@ machine emit_concat_read_spans_loop(
     accepted_fact: u64
 ) -> u8
     requires index <= roots.length
-    terminates by roots.length - index {
-    transition index >= roots.length {
+    terminates by roots.length - index
+{
+    let outcome: u8 = match index >= roots.length {
         true -> SC_OK,
         false -> {
             let range_value: ScSpanRoot = roots[index];
@@ -917,12 +934,13 @@ machine emit_concat_read_spans_loop(
                     accepted_fact: accepted_fact
                 }
             );
-            transition position != SC_OK {
+            match position != SC_OK {
                 true -> position,
                 false -> emit_concat_read_spans_loop(st, fps, roots, index + 1u64, offset, obligation, accepted_fact)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_concat_copy(
@@ -945,7 +963,7 @@ machine emit_concat_copy(
         operation.geometry_offset as u64,
         operation.field_offset as u64
     );
-    transition !span.valid || span.byte_offset > 4294967295u64 || !keys.has_copy_bytes {
+    let outcome: u8 = match !span.valid || span.byte_offset > 4294967295u64 || !keys.has_copy_bytes {
         true -> SC_ERR_INVALID,
         false -> {
             let off32: u32 = span.byte_offset as u32;
@@ -981,7 +999,7 @@ machine emit_concat_copy(
             );
             let current: ScVregResult = alloc_vreg(st);
             let byt: ScVregResult = alloc_vreg(st);
-            transition fp_r != SC_OK || fp_w != SC_OK || current.status != SC_OK || byt.status != SC_OK {
+            match fp_r != SC_OK || fp_w != SC_OK || current.status != SC_OK || byt.status != SC_OK {
                 true -> SC_ERR_CAPACITY,
                 false ->
                     push_inst(
@@ -1003,7 +1021,8 @@ machine emit_concat_copy(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ByteConcatLoweringSpec [copy] {
@@ -1031,7 +1050,7 @@ public machine emit_byte_concatenation_establish(
     let keys: ScConstraintKeys = st.keys;
     let plen: u64 = st.ptr_len;
     let slen: u64 = st.slot_len;
-    transition plen > ptrs.length || slen > slots.length {
+    let outcome: u8 = match plen > ptrs.length || slen > slots.length {
         true -> SC_ERR_CAPACITY,
         false -> {
             let dup: bool8 = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
@@ -1042,15 +1061,15 @@ public machine emit_byte_concatenation_establish(
                 spec.left.length_is_u64,
                 spec.right.length_is_u64
             );
-            transition !plan.valid || spec.capacity > 4294967287u32 || !keys.has_copy_bytes {
+            match !plan.valid || spec.capacity > 4294967287u32 || !keys.has_copy_bytes {
                 true -> SC_ERR_INVALID,
                 false -> {
-                    transition slen >= slots.length || plen >= ptrs.length {
+                    match slen >= slots.length || plen >= ptrs.length {
                         true -> SC_ERR_CAPACITY,
                         false -> {
                             let lp: ScVregResult = emit_concat_operand_pointer(st, insts, byte_views, spec.left);
                             let rp: ScVregResult = emit_concat_operand_pointer(st, insts, byte_views, spec.right);
-                            transition lp.status != SC_OK || rp.status != SC_OK {
+                            match lp.status != SC_OK || rp.status != SC_OK {
                                 true -> SC_ERR_CAPACITY,
                                 false -> {
                                     let slot_bytes: u32 = spec.capacity + 8u32;
@@ -1063,7 +1082,7 @@ public machine emit_byte_concatenation_establish(
                                     st.slot_len = slen + 1u64;
                                     let owner: ScVregResult = alloc_vreg(st);
                                     let payload: ScVregResult = alloc_vreg(st);
-                                    transition owner.status != SC_OK || payload.status != SC_OK {
+                                    match owner.status != SC_OK || payload.status != SC_OK {
                                         true -> SC_ERR_CAPACITY,
                                         false -> {
                                             let fa_st: u8 = push_inst(
@@ -1114,7 +1133,7 @@ public machine emit_byte_concatenation_establish(
                                                 spec.accepted_fact
                                             );
                                             let right_dst: ScVregResult = emit_bva(st, insts, payload.vreg, spec.left.length_vreg);
-                                            transition fa_st != SC_OK || ao_st != SC_OK || cp1 != SC_OK || right_dst.status != SC_OK {
+                                            match fa_st != SC_OK || ao_st != SC_OK || cp1 != SC_OK || right_dst.status != SC_OK {
                                                 true -> SC_ERR_CAPACITY,
                                                 false -> {
                                                     let cp2: u8 = emit_concat_copy(
@@ -1131,7 +1150,7 @@ public machine emit_byte_concatenation_establish(
                                                         spec.accepted_fact
                                                     );
                                                     let tot_len: ScVregResult = alloc_vreg(st);
-                                                    transition cp2 != SC_OK || tot_len.status != SC_OK {
+                                                    match cp2 != SC_OK || tot_len.status != SC_OK {
                                                         true -> SC_ERR_CAPACITY,
                                                         false -> {
                                                             let add_st: u8 = push_inst(
@@ -1165,7 +1184,7 @@ public machine emit_byte_concatenation_establish(
                                                                 }
                                                             );
                                                             let st_m: u8 = emit_store8(st, insts, owner.vreg, tot_len.vreg, 0u32);
-                                                            transition add_st != SC_OK || fp_m != SC_OK || st_m != SC_OK {
+                                                            match add_st != SC_OK || fp_m != SC_OK || st_m != SC_OK {
                                                                 true -> SC_ERR_CAPACITY,
                                                                 false -> {
                                                                     ptrs[plen] = ScPlacePointer { place: spec.result_place, vreg: owner.vreg };
@@ -1186,5 +1205,6 @@ public machine emit_byte_concatenation_establish(
                 }
             }
         }
-    }
+    };
+    outcome
 }

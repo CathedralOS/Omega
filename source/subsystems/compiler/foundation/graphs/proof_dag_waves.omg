@@ -72,8 +72,9 @@ public machine schedule_proof_dag(
     wave_offsets: @mutable [u32],
     schedule: @mutable [u32]
 ) -> ProofDagSchedule
-    reaches none {
-    transition dependency_offsets.length == 0u64 || dependency_offsets.length > 4294967295u64 || dependency_offsets.length > component_offsets.length
+    reaches none
+{
+    let outcome: ProofDagSchedule = match dependency_offsets.length == 0u64 || dependency_offsets.length > 4294967295u64 || dependency_offsets.length > component_offsets.length
             || dependency_offsets.length > wave_offsets.length || dependency_offsets.length - 1u64 > nodes.length || dependency_offsets.length - 1u64 > schedule.length {
         true -> refuse(WAVES_ERR_CAPACITY, 0u32),
         false -> {
@@ -123,7 +124,8 @@ public machine schedule_proof_dag(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Components of `wave`, or an empty range when `wave` is outside the schedule.
@@ -132,9 +134,10 @@ public machine wave_components(
     wave_offsets: @[u32],
     wave: u32
 ) -> ComponentRange
-    reaches none {
+    reaches none
+{
     let wave_index: u64 = wave as u64;
-    transition wave_index < result.wave_count && wave_index + 1u64 < wave_offsets.length {
+    let outcome: ComponentRange = match wave_index < result.wave_count && wave_index + 1u64 < wave_offsets.length {
         false -> ComponentRange { start: 0u64, length: 0u64 },
         true -> {
             let start: u64 = wave_offsets[wave_index] as u64;
@@ -144,14 +147,16 @@ public machine wave_components(
                 false -> ComponentRange { start: 0u64, length: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refuse(
     status: u8,
     error_node: u32
 ) -> ProofDagSchedule
-    reaches none {
+    reaches none
+{
     ProofDagSchedule {
         status: status,
         error_node: error_node,
@@ -162,7 +167,8 @@ machine refuse(
 
 machine unvisited_node(
 ) -> ProofDagNode
-    reaches none {
+    reaches none
+{
     ProofDagNode {
         discovery: 0u32,
         lowlink: 0u32,
@@ -181,13 +187,24 @@ machine clear_nodes(
 )
     requires node_index <= nodes.length
     reaches none
-    terminates by nodes.length - node_index {
+    terminates by nodes.length - node_index
+{
     transition node_index < nodes.length {
-        true -> {
-            nodes[node_index] = unvisited_node();
-            clear_nodes(nodes, node_index + 1u64)
-        },
+        true -> clear_nodes_advance(nodes, node_index),
         false -> {}
+    }
+
+    machine clear_nodes_advance(
+        nodes: @mutable [ProofDagNode],
+        node_index: u64
+    )
+        requires node_index <= nodes.length
+        reaches none
+        terminates by nodes.length - node_index
+        requires node_index < nodes.length
+    {
+        nodes[node_index] = unvisited_node();
+        clear_nodes(nodes, node_index + 1u64)
     }
 }
 
@@ -195,8 +212,9 @@ machine smaller(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left <= right {
+    reaches none
+{
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -206,8 +224,9 @@ machine larger(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -218,7 +237,8 @@ machine failed(
     status: u8,
     node: u32
 ) -> WalkState
-    reaches none {
+    reaches none
+{
     WalkState {
         status: status,
         current: node,
@@ -242,24 +262,59 @@ machine walk_roots(
     requires node_index <= nodes.length && nodes.length < 4294967295u64
     requires nodes.length < dependency_offsets.length && nodes.length < wave_offsets.length
     reaches none
-    terminates by nodes.length - node_index {
+    terminates by nodes.length - node_index
+{
     transition node_index < nodes.length {
         false -> state,
-        true ->
-            match nodes[node_index].discovery == 0u32 {
-                false -> walk_roots(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index + 1u64, state, step_limit),
-                true -> {
-                    let opened: WalkState = open_node(dependency_offsets, dependency_targets, nodes, node_index, NO_NODE, state);
-                    let finished: WalkState = match opened.status == WAVES_OK {
-                        true -> walk(dependency_offsets, dependency_targets, nodes, wave_offsets, opened, step_limit),
-                        false -> opened
-                    };
-                    match finished.status == WAVES_OK {
-                        true -> walk_roots(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index + 1u64, finished, step_limit),
-                        false -> finished
-                    }
-                }
+        true -> walk_roots_advance(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index, state, step_limit)
+    }
+
+    machine walk_roots_advance(
+        dependency_offsets: @[u32],
+        dependency_targets: @[u32],
+        nodes: @mutable [ProofDagNode],
+        wave_offsets: @mutable [u32],
+        node_index: u64,
+        state: WalkState,
+        step_limit: u64
+    ) -> WalkState
+        requires node_index <= nodes.length && nodes.length < 4294967295u64
+        requires nodes.length < dependency_offsets.length && nodes.length < wave_offsets.length
+        reaches none
+        terminates by nodes.length - node_index
+        requires node_index < nodes.length
+    {
+        transition nodes[node_index].discovery == 0u32 {
+            false -> walk_roots(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index + 1u64, state, step_limit),
+            true -> walk_roots_step_2(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index, state, step_limit)
+        }
+
+        machine walk_roots_step_2(
+            dependency_offsets: @[u32],
+            dependency_targets: @[u32],
+            nodes: @mutable [ProofDagNode],
+            wave_offsets: @mutable [u32],
+            node_index: u64,
+            state: WalkState,
+            step_limit: u64
+        ) -> WalkState
+            requires node_index <= nodes.length && nodes.length < 4294967295u64
+            requires nodes.length < dependency_offsets.length && nodes.length < wave_offsets.length
+            reaches none
+            terminates by nodes.length - node_index
+            requires node_index < nodes.length
+            requires nodes[node_index].discovery == 0u32
+        {
+            let opened: WalkState = open_node(dependency_offsets, dependency_targets, nodes, node_index, NO_NODE, state);
+            let finished: WalkState = match opened.status == WAVES_OK {
+                true -> walk(dependency_offsets, dependency_targets, nodes, wave_offsets, opened, step_limit),
+                false -> opened
+            };
+            transition finished.status == WAVES_OK {
+                true -> walk_roots(dependency_offsets, dependency_targets, nodes, wave_offsets, node_index + 1u64, finished, step_limit),
+                false -> finished
             }
+        }
     }
 }
 
@@ -273,11 +328,12 @@ machine open_node(
     state: WalkState
 ) -> WalkState
     requires node_index < nodes.length && nodes.length < dependency_offsets.length && nodes.length < 4294967295u64
-    reaches none {
+    reaches none
+{
     let node: u32 = node_index as u32;
     let row_start: u32 = dependency_offsets[node_index];
     let row_end: u32 = dependency_offsets[node_index + 1u64];
-    transition row_start <= row_end && (row_end as u64) <= dependency_targets.length {
+    let outcome: WalkState = match row_start <= row_end && (row_end as u64) <= dependency_targets.length {
         false -> failed(state, WAVES_ERR_OFFSETS, node),
         true -> {
             let discovery: u32 = state.discovered +| 1u32;
@@ -300,7 +356,8 @@ machine open_node(
                 wave_count: state.wave_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tarjan's algorithm with the path held in `parent` links. A node's `wave` is one
@@ -316,25 +373,18 @@ machine walk(
 ) -> WalkState
     requires nodes.length < dependency_offsets.length && nodes.length < 4294967295u64
     reaches none
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let node_index: u64 = state.current as u64;
-    transition {
+    let next: WalkState = match {
         state.current == NO_NODE -> state,
         remaining_steps == 0u64 || node_index >= nodes.length -> failed(state, WAVES_ERR_WALK, state.current),
-        nodes[node_index].edge_cursor < dependency_offsets[node_index + 1u64] -> {
-            let followed: WalkState = follow_edge(dependency_offsets, dependency_targets, nodes, state);
-            match followed.status == WAVES_OK {
-                true -> walk(dependency_offsets, dependency_targets, nodes, wave_offsets, followed, remaining_steps - 1u64),
-                false -> followed
-            }
-        },
-        _ -> {
-            let finished: WalkState = finish_node(nodes, wave_offsets, state);
-            match finished.status == WAVES_OK {
-                true -> walk(dependency_offsets, dependency_targets, nodes, wave_offsets, finished, remaining_steps - 1u64),
-                false -> finished
-            }
-        }
+        nodes[node_index].edge_cursor < dependency_offsets[node_index + 1u64] -> follow_edge(dependency_offsets, dependency_targets, nodes, state),
+        _ -> finish_node(nodes, wave_offsets, state)
+    };
+    transition state.current != NO_NODE && remaining_steps > 0u64 && next.status == WAVES_OK {
+        true -> walk(dependency_offsets, dependency_targets, nodes, wave_offsets, next, remaining_steps - 1u64),
+        false -> next
     }
 }
 
@@ -345,10 +395,11 @@ machine follow_edge(
     state: WalkState
 ) -> WalkState
     requires (state.current as u64) < nodes.length && nodes.length < dependency_offsets.length && nodes.length < 4294967295u64
-    reaches none {
+    reaches none
+{
     let node_index: u64 = state.current as u64;
     let cursor: u32 = nodes[node_index].edge_cursor;
-    transition (cursor as u64) < dependency_targets.length && cursor < 4294967295u32 {
+    let outcome: WalkState = match (cursor as u64) < dependency_targets.length && cursor < 4294967295u32 {
         false -> failed(state, WAVES_ERR_OFFSETS, state.current),
         true -> {
             let target_index: u64 = dependency_targets[cursor as u64] as u64;
@@ -375,7 +426,8 @@ machine follow_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_node(
@@ -384,12 +436,13 @@ machine finish_node(
     state: WalkState
 ) -> WalkState
     requires (state.current as u64) < nodes.length
-    reaches none {
+    reaches none
+{
     let node: ProofDagNode = nodes[state.current as u64];
     let closes: bool8 = node.lowlink == node.discovery;
     let count_slot: u64 = (node.wave as u64) + 1u64;
     let parent_index: u64 = node.parent as u64;
-    transition count_slot < wave_offsets.length {
+    let outcome: WalkState = match count_slot < wave_offsets.length {
         false -> failed(state, WAVES_ERR_WALK, state.current),
         true -> {
             let open_head: u32 = match closes {
@@ -426,7 +479,8 @@ machine finish_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Pops open nodes through `root` and returns the new open head.
@@ -438,18 +492,32 @@ machine close_component(
     remaining_members: u64
 ) -> u32
     reaches none
-    terminates by remaining_members {
+    terminates by remaining_members
+{
     let member_index: u64 = member as u64;
     transition member_index < nodes.length && remaining_members > 0u64 {
         false -> member,
-        true -> {
-            let next_open: u32 = nodes[member_index].next_open;
-            nodes[member_index].root = root;
-            nodes[member_index].wave = wave;
-            match member == root {
-                true -> next_open,
-                false -> close_component(nodes, root, wave, next_open, remaining_members - 1u64)
-            }
+        true -> close_component_advance(nodes, root, wave, member, remaining_members, member_index)
+    }
+
+    machine close_component_advance(
+        nodes: @mutable [ProofDagNode],
+        root: u32,
+        wave: u32,
+        member: u32,
+        remaining_members: u64,
+        member_index: u64
+    ) -> u32
+        reaches none
+        terminates by remaining_members
+        requires member_index < nodes.length && remaining_members > 0u64
+    {
+        let next_open: u32 = nodes[member_index].next_open;
+        nodes[member_index].root = root;
+        nodes[member_index].wave = wave;
+        transition member == root {
+            true -> next_open,
+            false -> close_component(nodes, root, wave, next_open, remaining_members - 1u64)
         }
     }
 }
@@ -464,35 +532,80 @@ machine number_components(
 ) -> bool8
     requires node_index <= nodes.length
     reaches none
-    terminates by nodes.length - node_index {
+    terminates by nodes.length - node_index
+{
     transition node_index < nodes.length {
         false -> true,
-        true -> {
-            let root_index: u64 = nodes[node_index].root as u64;
-            let wave_slot: u64 = (nodes[node_index].wave as u64) + 1u64;
-            match root_index < nodes.length && wave_slot < wave_offsets.length {
-                false -> false,
+        true -> number_components_advance(nodes, wave_offsets, component_offsets, node_index)
+    }
+
+    machine number_components_advance(
+        nodes: @mutable [ProofDagNode],
+        wave_offsets: @mutable [u32],
+        component_offsets: @mutable [u32],
+        node_index: u64
+    ) -> bool8
+        requires node_index <= nodes.length
+        reaches none
+        terminates by nodes.length - node_index
+        requires node_index < nodes.length
+    {
+        let root_index: u64 = nodes[node_index].root as u64;
+        let wave_slot: u64 = (nodes[node_index].wave as u64) + 1u64;
+        transition root_index < nodes.length && wave_slot < wave_offsets.length {
+            false -> false,
+            true -> number_components_step_2(nodes, wave_offsets, component_offsets, node_index, wave_slot, root_index)
+        }
+
+        machine number_components_step_2(
+            nodes: @mutable [ProofDagNode],
+            wave_offsets: @mutable [u32],
+            component_offsets: @mutable [u32],
+            node_index: u64,
+            wave_slot: u64,
+            root_index: u64
+        ) -> bool8
+            requires node_index <= nodes.length
+            reaches none
+            terminates by nodes.length - node_index
+            requires node_index < nodes.length
+            requires root_index < nodes.length && wave_slot < wave_offsets.length
+        {
+            let known: u32 = nodes[root_index].component;
+            let component: u32 = match known == NO_NODE {
+                false -> known,
                 true -> {
-                    let known: u32 = nodes[root_index].component;
-                    let component: u32 = match known == NO_NODE {
-                        false -> known,
-                        true -> {
-                            let next_component: u32 = wave_offsets[wave_slot];
-                            wave_offsets[wave_slot] = next_component +% 1u32;
-                            nodes[root_index].component = next_component;
-                            next_component
-                        }
-                    };
-                    nodes[node_index].component = component;
-                    let count_slot: u64 = (component as u64) + 1u64;
-                    match count_slot < component_offsets.length {
-                        false -> false,
-                        true -> {
-                            component_offsets[count_slot] = component_offsets[count_slot] +% 1u32;
-                            number_components(nodes, wave_offsets, component_offsets, node_index + 1u64)
-                        }
-                    }
+                    let next_component: u32 = wave_offsets[wave_slot];
+                    wave_offsets[wave_slot] = next_component +% 1u32;
+                    nodes[root_index].component = next_component;
+                    next_component
                 }
+            };
+            nodes[node_index].component = component;
+            let count_slot: u64 = (component as u64) + 1u64;
+            transition count_slot < component_offsets.length {
+                false -> false,
+                true -> number_components_step_3(nodes, wave_offsets, component_offsets, node_index, wave_slot, root_index, count_slot)
+            }
+
+            machine number_components_step_3(
+                nodes: @mutable [ProofDagNode],
+                wave_offsets: @mutable [u32],
+                component_offsets: @mutable [u32],
+                node_index: u64,
+                wave_slot: u64,
+                root_index: u64,
+                count_slot: u64
+            ) -> bool8
+                requires node_index <= nodes.length
+                reaches none
+                terminates by nodes.length - node_index
+                requires node_index < nodes.length
+                requires root_index < nodes.length && wave_slot < wave_offsets.length
+                requires count_slot < component_offsets.length
+            {
+                component_offsets[count_slot] = component_offsets[count_slot] +% 1u32;
+                number_components(nodes, wave_offsets, component_offsets, node_index + 1u64)
             }
         }
     }
@@ -506,13 +619,28 @@ machine place_nodes(
 ) -> bool8
     requires node_index <= nodes.length && nodes.length < 4294967295u64
     reaches none
-    terminates by nodes.length - node_index {
+    terminates by nodes.length - node_index
+{
     transition node_index < nodes.length {
         false -> true,
-        true ->
-            match |buckets|::scatter_item(component_offsets, schedule, nodes[node_index].component, node_index as u32) {
-                true -> place_nodes(nodes, component_offsets, schedule, node_index + 1u64),
-                false -> false
-            }
+        true -> place_nodes_advance(nodes, component_offsets, schedule, node_index)
+    }
+
+    machine place_nodes_advance(
+        nodes: @[ProofDagNode],
+        component_offsets: @mutable [u32],
+        schedule: @mutable [u32],
+        node_index: u64
+    ) -> bool8
+        requires node_index <= nodes.length && nodes.length < 4294967295u64
+        reaches none
+        terminates by nodes.length - node_index
+        requires node_index < nodes.length
+    {
+        let selected_branch: bool8 = |buckets|::scatter_item(component_offsets, schedule, nodes[node_index].component, node_index as u32);
+        transition selected_branch {
+            true -> place_nodes(nodes, component_offsets, schedule, node_index + 1u64),
+            false -> false
+        }
     }
 }

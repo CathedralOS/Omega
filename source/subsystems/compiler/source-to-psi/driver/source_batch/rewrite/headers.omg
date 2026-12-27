@@ -21,7 +21,8 @@ public machine index(
     nodes: @mutable [|rw_analysis|::MachineEffectNode],
     headers: @mutable [Header]
 )
-    requires nodes.length <= program.machines.length {
+    requires nodes.length <= program.machines.length
+{
     // Bind each machine at its authored name. Only duplicate bodies at
     // the same root are ambiguous. Do not narrow effects until all bodies
     // have been seen, including non-editable specializations.
@@ -40,8 +41,9 @@ machine bind(
     count: u64
 )
     requires slot <= count && count <= program.machines.length
-    terminates by count - slot {
-    transition slot == count {
+    terminates by count - slot
+{
+    match slot == count {
         true -> {},
         false -> {
             let header: Header = header_for_machine(source, roots, resolved, |lowered_ir|::machines_at(program, slot).sym_id, slot, tokens);
@@ -61,7 +63,7 @@ machine bind(
             };
             bind(source, roots, resolved, program, tokens, headers, slot + 1, count)
         }
-    }
+    };
 }
 
 machine select_effects(
@@ -72,8 +74,9 @@ machine select_effects(
     count: u64
 )
     requires root <= count
-    terminates by count - root {
-    transition {
+    terminates by count - root
+{
+    match {
         root == count || root >= headers.length -> {},
         _ -> {
             let header: Header = headers[root];
@@ -89,7 +92,7 @@ machine select_effects(
             };
             select_effects(headers, nodes, allow_effect_edits, root + 1, count)
         }
-    }
+    };
 }
 
 machine retained(
@@ -106,14 +109,15 @@ machine ordinary_body(
     body: |spans|::PageHandleSpan
 ) -> bool8 {
     let first: u64 = body.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         body.count == 0 -> true,
         first == 0 || first > statements.handle_count as u64 || first > statements.handles.length -> false,
         _ -> {
             let handle: u64 = |flow|::stmt_handles_get(statements, first - 1).arena_index as u64;
             handle > 0 && handle <= statements.count as u64 && handle <= statements.statements.length && !(|flow|::stmt_statements_get(statements, handle - 1) in |flow|::StatementNode::AuthoredAssembly)
         }
-    }
+    };
+    outcome
 }
 
 // The default header has an empty clause span and authorizes no edits.
@@ -140,7 +144,7 @@ machine checked_header(
     name: |rw_tokens|::CodeToken
 ) -> Header {
     let none: Header = Header { .. };
-    transition {
+    let outcome: Header = match {
         root >= roots.count || root >= roots.items.length -> none,
         _ ->
             match |parser|::root_items_get(roots, root) {
@@ -167,7 +171,8 @@ machine checked_header(
                     },
                 _ -> none
             }
-    }
+    };
+    outcome
 }
 
 // Tokens come from a single scan in byte order. Find the spelling
@@ -179,17 +184,19 @@ machine token_at(
     high: u64
 ) -> u64
     requires low <= high && high <= tokens.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let middle: u64 = low + (high - low) / 2;
-            transition tokens[middle].start < start {
+            match tokens[middle].start < start {
                 true -> token_at(tokens, start, middle + 1, high),
                 false -> token_at(tokens, start, low, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine header_for_machine(
@@ -202,19 +209,19 @@ machine header_for_machine(
 ) -> Header {
     let none: Header = Header { .. };
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: Header = match {
         id == 0 || symbol > resolved.symbol_count || id > |resolved_table|::MAX_SYMBOLS -> none,
         |resolved_table|::symbol_kind_get(resolved, id - 1) != |resolved_table|::KIND_MACHINE -> none,
         _ -> {
             let name: |spans|::SyntaxSourceSpan = |resolved_table|::machine_name_spans_get(resolved, id - 1);
             let start: u64 = name.span.start as u64;
             let end: u64 = name.span.end as u64;
-            transition {
+            match {
                 name.source_id != 0 || start >= end || end > source.length -> none,
                 !|resolved_table|::name_equals(@resolved.names, |resolved_table|::symbol_name_get(resolved, id - 1), @source[start..end]) -> none,
                 _ -> {
                     let at: u64 = token_at(tokens, start, 0, tokens.length);
-                    transition {
+                    match {
                         at == 0 || at >= tokens.length || tokens[at - 1].kind != |rw_tokens|::TOK_MACHINE -> none,
                         tokens[at].kind != |rw_tokens|::TOK_IDENT || tokens[at].start != start || tokens[at].len != end - start -> none,
                         _ ->
@@ -231,5 +238,6 @@ machine header_for_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }

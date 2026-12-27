@@ -33,14 +33,14 @@ public machine retain_case(
     subject: u32,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             false,
         !|tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) || |tside|::membership_domains_get(typed, slot) != 0 -> false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             let variant: u32 = |rside|::expr_syms_get(resolved, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
                     (mem_slot as u64) < tables.expressions.membership_expressions.length && (|exprs|::expr_membership_expressions_get(
                         @tables.expressions,
@@ -58,7 +58,8 @@ public machine retain_case(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine case_symbol(
@@ -70,18 +71,18 @@ public machine case_symbol(
     subject: u32,
     program: @|ir|::LoweredProgram
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             0u32,
         !|tside|::is_boolean_type(@typed.pool, |tside|::expr_types_get(typed, slot)) || |tside|::membership_domains_get(typed, slot) != 0 -> 0u32,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             let variant: u32 = |rside|::expr_syms_get(resolved, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Membership { slot as mem_slot } if (mem_slot as u64) < tables.expressions.membership_expressions.length -> {
                     let expression: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
                     let id: u64 = expression.value.arena_index as u64;
-                    transition {
+                    match {
                         expression.domain_arguments.count != 0 || expression.value.generation != tables.text.sources[0].generation -> 0u32,
                         id == 0 || id > slot || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
                             0u32,
@@ -95,7 +96,8 @@ public machine case_symbol(
                 _ -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 // A bare membership clause stores its case on the fact. A membership
@@ -111,7 +113,7 @@ public machine retain_membership(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let id: u64 = test.value.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         test.domain_arguments.count != 0 || test.value.generation != tables.text.sources[0].generation -> false,
         id == 0 || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
             false,
@@ -123,7 +125,8 @@ public machine retain_membership(
             retain(program, |ir|::FieldBound { owner: owner, sufficient_case: variant,.. });
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine projection(
@@ -135,16 +138,17 @@ public machine projection(
     subject: u32,
     bound: @mutable |ir|::FieldBound
 ) -> bool8
-    terminates by slot {
-    transition {
+    terminates by slot
+{
+    let outcome: bool8 = match {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
             false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Name { .. } -> {
                     let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
-                    transition {
+                    match {
                         symbol == subject -> subject != 0 && bound.depth > 0,
                         symbol == 0 || (symbol as u64) > resolved.symbol_parent.length -> false,
                         _ -> |rside|::symbol_parent_get(resolved, (symbol - 1) as u64) == bound.owner && append(resolved, prepared, symbol, bound)
@@ -153,7 +157,7 @@ public machine projection(
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
+                    match receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
                             prepared,
                             |tside|::member_fields_get(typed, slot),
@@ -166,7 +170,8 @@ public machine projection(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine result_projection(
@@ -178,18 +183,19 @@ public machine result_projection(
     machine_sym: u32,
     bound: @mutable |ir|::FieldBound
 ) -> bool8
-    terminates by slot {
-    transition {
+    terminates by slot
+{
+    let outcome: bool8 = match {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.result_owner.length || slot >= typed.member_fields.length ->
             false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Name { .. } -> machine_sym != 0 && |rside|::result_owner_get(resolved, slot) == machine_sym && bound.depth > 0,
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    transition receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
+                    match receiver > 0 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append(
                             resolved,
                             prepared,
                             |tside|::member_fields_get(typed, slot),
@@ -202,7 +208,8 @@ public machine result_projection(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -212,7 +219,7 @@ machine append(
     bound: @mutable |ir|::FieldBound
 ) -> bool8 {
     let depth: u64 = bound.depth;
-    transition {
+    let outcome: bool8 = match {
         field == 0 || field > resolved.symbol_count || (field as u64) > resolved.symbol_kind.length || (field as u64) > prepared.sym_field_offset.length || depth >= bound.offsets.length ->
             false,
         |rside|::symbol_kind_get(resolved, (field - 1) as u64) != |rside|::KIND_FIELD -> false,
@@ -221,7 +228,8 @@ machine append(
             bound.depth = depth + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine param_projection(
@@ -234,13 +242,14 @@ public machine param_projection(
     program: @|ir|::LoweredProgram,
     bound: @mutable |ir|::ParameterFieldBound
 ) -> bool8
-    terminates by slot {
-    transition {
+    terminates by slot
+{
+    let outcome: bool8 = match {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
             false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Name { .. } -> {
                     let sym: u32 = |rside|::expr_syms_get(resolved, slot);
                     let start: u64 = machine_row.param_start as u64;
@@ -249,7 +258,7 @@ public machine param_projection(
                         true -> find_param_local(program, start, start + count, sym),
                         false -> 0u32
                     };
-                    transition local_id != 0u32 && (bound.depth > 0u64 || bound.has_index) {
+                    match local_id != 0u32 && (bound.depth > 0u64 || bound.has_index) {
                         true -> {
                             bound.param_local = local_id;
                             true
@@ -262,7 +271,7 @@ public machine param_projection(
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    transition receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
+                    match receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
                             resolved,
                             prepared,
                             |tside|::member_fields_get(typed, slot),
@@ -275,7 +284,8 @@ public machine param_projection(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 
     machine param_indexed_projection(
         tables: @|trees|::SyntaxTreeTables,
@@ -288,15 +298,16 @@ public machine param_projection(
         program: @|ir|::LoweredProgram,
         bound: @mutable |ir|::ParameterFieldBound
     ) -> bool8
-        terminates by slot {
+        terminates by slot
+    {
         let col: u64 = expression.collection.arena_index as u64;
         let entry_index: u64 = expression.index.arena_index as u64;
-        transition !bound.has_index && bound.depth == 0u64 && col > 0u64 && col <= slot && entry_index > 0u64 && entry_index <= slot && expression.collection.generation == tables.text.sources[0].generation
-                && expression.index.generation == tables.text.sources[0].generation {
+        let outcome: bool8 = match !bound.has_index && bound.depth == 0u64 && col > 0u64 && col <= slot && entry_index > 0u64 && entry_index <= slot
+                && expression.collection.generation == tables.text.sources[0].generation && expression.index.generation == tables.text.sources[0].generation {
             false -> false,
             true -> {
                 let idx_slot: u64 = entry_index - 1u64;
-                transition idx_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, idx_slot).kind == |pside|::CONST_UINT {
+                match idx_slot < prepared.expr_const.length && |pside|::expr_const_get(prepared, idx_slot).kind == |pside|::CONST_UINT {
                     true -> {
                         bound.has_index = true;
                         bound.index_param = 0u32;
@@ -316,7 +327,7 @@ public machine param_projection(
                                     true -> find_param_local(program, start, start + count, |rside|::expr_syms_get(resolved, idx_slot)),
                                     false -> 0u32
                                 };
-                                transition idx_local != 0u32 {
+                                match idx_local != 0u32 {
                                     true -> {
                                         bound.has_index = true;
                                         bound.index_param = idx_local;
@@ -329,7 +340,8 @@ public machine param_projection(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_param_offset(
@@ -340,7 +352,7 @@ public machine param_projection(
     ) -> bool8 {
         let depth: u64 = bound.depth;
         let field_slot: u64 = (field as u64) -| 1u64;
-        transition {
+        let outcome: bool8 = match {
             field == 0u32 || field > resolved.symbol_count || field_slot >= resolved.symbol_kind.length || field_slot >= prepared.sym_field_offset.length || depth >= bound.offsets.length ->
                 false,
             |rside|::symbol_kind_get(resolved, field_slot) != |rside|::KIND_FIELD -> false,
@@ -349,7 +361,8 @@ public machine param_projection(
                 bound.depth = depth + 1u64;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine find_param_local(
@@ -359,17 +372,19 @@ public machine param_projection(
         sym: u32
     ) -> u32
         requires index <= limit && limit <= program.locals.length && limit <= 4294967295u64
-        terminates by limit - index {
-        transition sym == 0u32 || index >= limit {
+        terminates by limit - index
+    {
+        let outcome: u32 = match sym == 0u32 || index >= limit {
             true -> 0u32,
             false -> {
                 let id: u32 = (index + 1u64) as u32;
                 let locals: @[|ir|::LoweredLocal] = |ir|::locals_slice(program);
-                transition locals[index].is_param && locals[index].sym_id == sym {
+                match locals[index].is_param && locals[index].sym_id == sym {
                     true -> id,
                     false -> find_param_local(program, index + 1u64, limit, sym)
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -41,16 +41,17 @@ public machine parse_ranked_subjects(
         false -> |lists|::ListKind::Subject
     };
     let subjects: Result = expression_list(source, stream, cursor, generation, kind, table, stack, @mutable item.ranking_subjects);
-    transition subjects {
+    let outcome: Result = match subjects {
         Result::Parsed { rest } -> {
             let view: Result = take_view(source, stream, rest, item, table, stack);
-            transition view {
+            match view {
                 Result::Parsed { rest as after_view } -> take_range(source, stream, after_view, item, table, stack),
                 _ -> view
             }
         },
         _ -> subjects
-    }
+    };
+    outcome
 }
 
 machine take_view(
@@ -62,23 +63,24 @@ machine take_view(
     stack: @mutable |refs|::Stack
 ) -> Result {
     let generation: u32 = item.path.start.generation;
-    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
         false -> Result::Parsed { rest: cursor },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |paths|::parse_path_handle_span(source, stream, start, generation, @mutable table.expressions, |paths|::PathSpelling::LastMember) {
+            match |paths|::parse_path_handle_span(source, stream, start, generation, @mutable table.expressions, |paths|::PathSpelling::LastMember) {
                 |paths|::PathResult::Full -> Result::Incomplete,
                 |paths|::PathResult::Expected { expected, site } -> Result::Expected { code: expected, site: site },
                 |paths|::PathResult::Parsed { members, rest,.. } -> {
                     item.ranking_view = members;
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
+                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
                         false -> Result::Parsed { rest: rest },
                         true -> expression_list(source, stream, rest, generation, |lists|::ListKind::Tuple, table, stack, @mutable item.ranking_view_arguments)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expression_list(
@@ -91,7 +93,7 @@ machine expression_list(
     stack: @mutable |refs|::Stack,
     result_span: @mutable |spans|::PageHandleSpan
 ) -> Result {
-    transition |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, stack) {
+    let outcome: Result = match |lists|::parse_expression_list_with_stack(source, stream, cursor, generation, kind, table, stack) {
         |lists|::Result::Parsed { span, rest } -> {
             $result_span = span;
             Result::Parsed { rest: rest }
@@ -99,7 +101,8 @@ machine expression_list(
         |lists|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
         |lists|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
         |lists|::Result::Incomplete -> Result::Incomplete
-    }
+    };
+    outcome
 }
 
 machine take_range(
@@ -112,17 +115,17 @@ machine take_range(
 ) -> Result {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let generation: u32 = item.path.start.generation;
-    transition |keywords|::lexeme_equals(word, "in") {
+    let outcome: Result = match |keywords|::lexeme_equals(word, "in") {
         false -> Result::Parsed { rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             mutable bounds: |values|::TableRangeExpression;
             let parsed: Result = parse_bounds(source, stream, first, generation, table, stack, @mutable bounds);
-            transition parsed {
+            match parsed {
                 Result::Parsed { rest } -> {
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::Range { expression: bounds };
                     item.ranking_range = |values|::insert(@mutable table.expressions, generation, |spans|::SyntaxSourceSpan { .. }, node);
-                    transition item.ranking_range.arena_index != 0 {
+                    match item.ranking_range.arena_index != 0 {
                         false -> Result::Incomplete,
                         true -> Result::Parsed { rest: rest }
                     }
@@ -130,7 +133,8 @@ machine take_range(
                 _ -> parsed
             }
         }
-    }
+    };
+    outcome
 }
 
 // A ranking stores a range node. A proof fact uses both endpoints to
@@ -144,18 +148,26 @@ public machine parse_bounds(
     stack: @mutable |refs|::Stack,
     bounds: @mutable |values|::TableRangeExpression
 ) -> Result {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, first, generation, |expr_state|::Goal::NoStructLiteralOrMembership, table, stack) {
+    let outcome: Result = match |refs|::parse_expression_handle_with_stack(
+            source,
+            stream,
+            first,
+            generation,
+            |expr_state|::Goal::NoStructLiteralOrMembership,
+            table,
+            stack
+        ) {
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expr_state|::ExpressionResult::Parsed { handle as start, rest as separator } -> {
             let punctuation: u8 = |input|::cursor_code(stream, separator);
             let inclusive: bool8 = punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT_EQUAL;
-            transition inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
+            match inclusive || punctuation == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT_DOT {
                 false -> Result::MissingSeparator { site: separator },
                 true -> {
                     let last: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-                    transition |refs|::parse_expression_handle_with_stack(
+                    match |refs|::parse_expression_handle_with_stack(
                             source,
                             stream,
                             last,
@@ -177,5 +189,6 @@ public machine parse_bounds(
                 }
             }
         }
-    }
+    };
+    outcome
 }

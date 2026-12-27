@@ -177,13 +177,14 @@ machine repair_opt(target: @mutable OptNonZeroU32, replacement: u32) -> bool8
 requires replacement != 0u32
 reaches none
 {
-    transition target {
+    let outcome: bool8 = match target {
         OptNonZeroU32::None -> false,
         OptNonZeroU32::Some { item } -> {
             repair_nonzero(@mutable item, replacement);
             true
         },
-    }
+    };
+    outcome
 }
 
 data BoxA [copy] {

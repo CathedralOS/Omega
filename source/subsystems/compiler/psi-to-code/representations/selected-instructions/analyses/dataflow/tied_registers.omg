@@ -21,17 +21,18 @@ machine edge_less(
     left: TiedEdge,
     right: TiedEdge
 ) -> bool8 {
-    transition (left.source < right.source) {
+    let outcome: bool8 = match (left.source < right.source) {
         true -> true,
         false -> {
-            transition (left.source > right.source) {
+            match (left.source > right.source) {
                 true -> false,
                 false -> {
                     left.definition < right.definition
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edge_eq(
@@ -47,15 +48,17 @@ machine edges_non_decreasing(
     edge_index: u64
 ) -> bool8
     requires byte_length <= edges.length && edge_index >= 1u64 && edge_index <= byte_length
-    terminates by byte_length - edge_index {
-    match edge_index < byte_length {
+    terminates by byte_length - edge_index
+{
+    let outcome: bool8 = match edge_index < byte_length {
         false -> true,
         true ->
             match edge_less(edges[edge_index], edges[edge_index - 1u64]) {
                 true -> false,
                 false -> edges_non_decreasing(edges, byte_length, edge_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine edge_heap_sift_down(
@@ -64,9 +67,10 @@ machine edge_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= edges.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -91,7 +95,7 @@ machine edge_heap_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine edge_heap_build(
@@ -100,7 +104,8 @@ machine edge_heap_build(
     remaining_parents: u64
 )
     requires byte_length <= edges.length && remaining_parents <= byte_length
-    terminates by remaining_parents {
+    terminates by remaining_parents
+{
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -108,7 +113,7 @@ machine edge_heap_build(
             edge_heap_sift_down(edges, parent_index, byte_length);
             edge_heap_build(edges, byte_length, parent_index)
         }
-    }
+    };
 }
 
 machine edge_heap_extract(
@@ -116,7 +121,8 @@ machine edge_heap_extract(
     heap_len: u64
 )
     requires heap_len <= edges.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -127,14 +133,15 @@ machine edge_heap_extract(
             edge_heap_sift_down(edges, 0u64, last_index);
             edge_heap_extract(edges, last_index)
         }
-    }
+    };
 }
 
 machine sort_edges_heapsort(
     edges: @mutable [TiedEdge],
     byte_length: u64
 )
-    requires byte_length <= edges.length {
+    requires byte_length <= edges.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false ->
@@ -145,7 +152,7 @@ machine sort_edges_heapsort(
                     edge_heap_extract(edges, byte_length);
                 }
             }
-    }
+    };
 }
 
 machine dedup_edges_loop(
@@ -155,12 +162,13 @@ machine dedup_edges_loop(
     write_idx: u64
 ) -> u64
     requires byte_length <= edges.length && read_idx <= byte_length && write_idx <= read_idx && write_idx >= 1u64
-    terminates by byte_length - read_idx {
-    transition (read_idx >= byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
             let current: TiedEdge = edges[read_idx];
-            transition (edge_eq(current, edges[write_idx - 1u64])) {
+            match (edge_eq(current, edges[write_idx - 1u64])) {
                 true -> dedup_edges_loop(edges, byte_length, read_idx + 1u64, write_idx),
                 false -> {
                     edges[write_idx] = current;
@@ -168,7 +176,8 @@ machine dedup_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_non_decreasing(
@@ -178,15 +187,17 @@ machine u32_non_decreasing(
 ) -> bool8
     requires byte_length <=
     registers.length && reg_index >= 1u64 && reg_index <= byte_length
-    terminates by byte_length - reg_index {
-    match reg_index < byte_length {
+    terminates by byte_length - reg_index
+{
+    let outcome: bool8 = match reg_index < byte_length {
         false -> true,
         true ->
             match registers[reg_index - 1u64] <= registers[reg_index] {
                 true -> u32_non_decreasing(registers, byte_length, reg_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine u32_heap_sift_down(
@@ -196,9 +207,10 @@ machine u32_heap_sift_down(
 )
     requires heap_len <=
     registers.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -223,7 +235,7 @@ machine u32_heap_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine u32_heap_build(
@@ -233,7 +245,8 @@ machine u32_heap_build(
 )
     requires byte_length <=
     registers.length && remaining_parents <= byte_length
-    terminates by remaining_parents {
+    terminates by remaining_parents
+{
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -241,7 +254,7 @@ machine u32_heap_build(
             u32_heap_sift_down(registers, parent_index, byte_length);
             u32_heap_build(registers, byte_length, parent_index)
         }
-    }
+    };
 }
 
 machine u32_heap_extract(
@@ -250,7 +263,8 @@ machine u32_heap_extract(
 )
     requires heap_len <=
     registers.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -261,7 +275,7 @@ machine u32_heap_extract(
             u32_heap_sift_down(registers, 0u64, last_index);
             u32_heap_extract(registers, last_index)
         }
-    }
+    };
 }
 
 machine sort_u32_heapsort(
@@ -269,7 +283,8 @@ machine sort_u32_heapsort(
     byte_length: u64
 )
     requires byte_length <=
-    registers.length {
+    registers.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false ->
@@ -280,7 +295,7 @@ machine sort_u32_heapsort(
                     u32_heap_extract(registers, byte_length);
                 }
             }
-    }
+    };
 }
 
 machine dedup_u32_loop(
@@ -291,12 +306,13 @@ machine dedup_u32_loop(
 ) -> u64
     requires byte_length <=
     registers.length && read_idx <= byte_length && write_idx <= read_idx && write_idx >= 1u64
-    terminates by byte_length - read_idx {
-    transition (read_idx >= byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
             let current: u32 = registers[read_idx];
-            transition (current == registers[write_idx - 1u64]) {
+            match (current == registers[write_idx - 1u64]) {
                 true -> dedup_u32_loop(registers, byte_length, read_idx + 1u64, write_idx),
                 false -> {
                     registers[write_idx] = current;
@@ -304,7 +320,8 @@ machine dedup_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_u32_loop(
@@ -315,16 +332,18 @@ machine find_u32_loop(
 ) -> u64
     requires byte_length <=
     registers.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> byte_length,
         false -> {
-            transition (registers[index] == target) {
+            match (registers[index] == target) {
                 true -> index,
                 false -> find_u32_loop(registers, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_edge_loop(
@@ -334,16 +353,18 @@ machine find_edge_loop(
     index: u64
 ) -> bool8
     requires byte_length <= edges.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (edge_eq(edges[index], target)) {
+            match (edge_eq(edges[index], target)) {
                 true -> true,
                 false -> find_edge_loop(edges, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_edge_regs_loop(
@@ -355,15 +376,16 @@ machine collect_edge_regs_loop(
     requires index <= end && end <= edges.length && end <=
     registers.length && end <=
     registers.length - end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         true -> {
             registers[index] = edges[index].source;
             registers[end + index] = edges[index].definition;
             collect_edge_regs_loop(edges, end, index + 1, registers)
         },
         false -> {}
-    }
+    };
 }
 
 machine init_components_loop(
@@ -372,14 +394,15 @@ machine init_components_loop(
     index: u64
 )
     requires byte_length <= comps.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
             comps[index] = TiedComponent { root: index, size: 1u64, early_definitions: 0u64 };
             init_components_loop(comps, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_root_by_size(
@@ -389,9 +412,10 @@ machine find_root_by_size(
     cur_size: u64
 ) -> u64
     requires byte_length <= comps.length && index < byte_length && cur_size <= 1000000u64
-    terminates by 1000000u64 - cur_size {
+    terminates by 1000000u64 - cur_size
+{
     let parent: u64 = comps[index].root;
-    transition (parent == index || parent >= byte_length) {
+    let outcome: u64 = match (parent == index || parent >= byte_length) {
         true -> index,
         false -> {
             let grand: u64 = comps[parent].root;
@@ -405,12 +429,13 @@ machine find_root_by_size(
                 early_definitions: comps[index].early_definitions
             };
             let next_size: u64 = comps[next].size;
-            transition (next_size > cur_size && next_size <= 1000000u64 && 1000000u64 - next_size < 1000000u64 - cur_size) {
+            match (next_size > cur_size && next_size <= 1000000u64 && 1000000u64 - next_size < 1000000u64 - cur_size) {
                 true -> find_root_by_size(comps, byte_length, next, next_size),
                 false -> next
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_root(
@@ -418,7 +443,8 @@ machine find_root(
     byte_length: u64,
     index: u64
 ) -> u64
-    requires byte_length <= comps.length && index < byte_length {
+    requires byte_length <= comps.length && index < byte_length
+{
     let init_size: u64 = comps[index].size;
     transition init_size <= 1000000u64 {
         true -> find_root_by_size(comps, byte_length, index, init_size),
@@ -432,10 +458,11 @@ machine union_pair(
     left: u64,
     right: u64
 )
-    requires byte_length <= comps.length && left < byte_length && right < byte_length {
+    requires byte_length <= comps.length && left < byte_length && right < byte_length
+{
     let ra: u64 = find_root(comps, byte_length, left);
     let rb: u64 = find_root(comps, byte_length, right);
-    transition (ra == rb || ra >= byte_length || rb >= byte_length) {
+    match (ra == rb || ra >= byte_length || rb >= byte_length) {
         true -> {},
         false -> {
             let ca: TiedComponent = comps[ra];
@@ -444,7 +471,7 @@ machine union_pair(
                 true -> ca.size + cb.size,
                 false -> 1000000u64
             };
-            transition (ca.size < cb.size) {
+            match (ca.size < cb.size) {
                 true -> {
                     comps[ra] = TiedComponent {
                         root: rb,
@@ -471,7 +498,7 @@ machine union_pair(
                 }
             }
         }
-    }
+    };
 }
 
 machine find_u32_sorted(
@@ -485,8 +512,9 @@ machine find_u32_sorted(
     registers.length - low
     ensures result <=
     registers.length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> registers.length,
         false -> {
             let half: u64 = span / 2u64;
@@ -514,7 +542,8 @@ machine find_u32_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_edge_sorted(
@@ -524,8 +553,9 @@ machine find_edge_sorted(
     target: TiedEdge
 ) -> bool8
     requires low <= edges.length && span <= edges.length - low
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
@@ -553,7 +583,8 @@ machine find_edge_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine union_edges_loop(
@@ -566,14 +597,15 @@ machine union_edges_loop(
 )
     requires edge_len <= edges.length && reg_len <=
     registers.length && reg_len <= comps.length && index <= edge_len
-    terminates by edge_len - index {
-    transition (index >= edge_len) {
+    terminates by edge_len - index
+{
+    match (index >= edge_len) {
         true -> {},
         false -> {
             let edge: TiedEdge = edges[index];
             let si: u64 = find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, edge.source);
             let di: u64 = find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, edge.definition);
-            transition (si < reg_len && di < reg_len) {
+            match (si < reg_len && di < reg_len) {
                 true -> {
                     union_pair(comps, reg_len, si, di);
                     union_edges_loop(edges, edge_len, registers, reg_len, index + 1u64, comps)
@@ -581,7 +613,7 @@ machine union_edges_loop(
                 false -> union_edges_loop(edges, edge_len, registers, reg_len, index + 1u64, comps)
             }
         }
-    }
+    };
 }
 
 machine flatten_roots_loop(
@@ -590,8 +622,9 @@ machine flatten_roots_loop(
     index: u64
 )
     requires byte_length <= comps.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
             let range_value: u64 = find_root(comps, byte_length, index);
@@ -603,7 +636,7 @@ machine flatten_roots_loop(
             };
             flatten_roots_loop(comps, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine count_early_defs_loop(
@@ -616,15 +649,16 @@ machine count_early_defs_loop(
 )
     requires early_len <= early_defs.length && reg_len <=
     registers.length && reg_len <= comps.length && index <= early_len
-    terminates by early_len - index {
-    transition (index >= early_len) {
+    terminates by early_len - index
+{
+    match (index >= early_len) {
         true -> {},
         false -> {
             let reg_idx: u64 = find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, early_defs[index]);
-            transition (reg_idx < reg_len) {
+            match (reg_idx < reg_len) {
                 true -> {
                     let range_value: u64 = comps[reg_idx].root;
-                    transition (range_value < reg_len) {
+                    match (range_value < reg_len) {
                         true -> {
                             let current: TiedComponent = comps[range_value];
                             let next_ed: u64 = match current.early_definitions < 1000000u64 {
@@ -644,7 +678,7 @@ machine count_early_defs_loop(
                 false -> count_early_defs_loop(early_defs, early_len, registers, reg_len, index + 1u64, comps)
             }
         }
-    }
+    };
 }
 
 // Each distinct edge needs two endpoint slots for sorting. Components
@@ -657,8 +691,9 @@ public machine build_tied_registers(
     registers: @mutable [u32],
     comps: @mutable [TiedComponent]
 ) -> TiedTable
-    requires edge_count <= edges.length && early_count <= early_defs.length {
-    transition (edge_count == 0u64) {
+    requires edge_count <= edges.length && early_count <= early_defs.length
+{
+    let outcome: TiedTable = match (edge_count == 0u64) {
         true -> TiedTable::Complete { edge_len: 0, reg_len: 0 },
         false -> {
             let unique_edges: u64 = match edge_count <= 1u64 {
@@ -668,7 +703,7 @@ public machine build_tied_registers(
                     dedup_edges_loop(edges, edge_count, 1u64, 1u64)
                 }
             };
-            transition {
+            match {
                 unique_edges == 0 || unique_edges > edges.length || unique_edges > registers.length || unique_edges > registers.length - unique_edges ->
                     TiedTable::ShortScratch,
                 _ -> {
@@ -676,7 +711,7 @@ public machine build_tied_registers(
                     collect_edge_regs_loop(edges, unique_edges, 0, registers);
                     sort_u32_heapsort(registers, raw_regs);
                     let unique_regs: u64 = dedup_u32_loop(registers, raw_regs, 1, 1);
-                    transition unique_regs <= registers.length && unique_regs <= comps.length {
+                    match unique_regs <= registers.length && unique_regs <= comps.length {
                         false -> TiedTable::ShortScratch,
                         true -> {
                             init_components_loop(comps, unique_regs, 0);
@@ -689,7 +724,8 @@ public machine build_tied_registers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tied_contains(
@@ -698,7 +734,8 @@ public machine tied_contains(
     register: u32
 ) -> bool8
     requires reg_len <=
-    registers.length {
+    registers.length
+{
     let index: u64 = find_u32_loop(registers, reg_len, register, 0u64);
     index < reg_len
 }
@@ -709,7 +746,8 @@ public machine tied_contains_sorted(
     register: u32
 ) -> bool8
     requires reg_len <=
-    registers.length {
+    registers.length
+{
     find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, register) < reg_len
 }
 
@@ -723,17 +761,18 @@ public machine is_only_early_definition(
     definition: u32
 ) -> bool8
     requires edge_len <= edges.length && reg_len <=
-    registers.length && reg_len <= comps.length {
+    registers.length && reg_len <= comps.length
+{
     let has_edge: bool8 = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
-    transition (!has_edge) {
+    let outcome: bool8 = match (!has_edge) {
         true -> false,
         false -> {
             let index: u64 = find_u32_loop(registers, reg_len, definition, 0u64);
-            transition (index >= reg_len) {
+            match (index >= reg_len) {
                 true -> false,
                 false -> {
                     let root: u64 = comps[index].root;
-                    transition (root >= comps.length || root >= reg_len) {
+                    match (root >= comps.length || root >= reg_len) {
                         true -> false,
                         false -> {
                             comps[root].early_definitions == 1u64
@@ -742,7 +781,8 @@ public machine is_only_early_definition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_only_early_definition_sorted(
@@ -755,17 +795,18 @@ public machine is_only_early_definition_sorted(
     definition: u32
 ) -> bool8
     requires edge_len <= edges.length && reg_len <=
-    registers.length && reg_len <= comps.length {
+    registers.length && reg_len <= comps.length
+{
     let has_edge: bool8 = find_edge_sorted(@edges[0u64..edge_len], 0u64, edge_len, TiedEdge { source: source, definition: definition });
-    transition (!has_edge) {
+    let outcome: bool8 = match (!has_edge) {
         true -> false,
         false -> {
             let index: u64 = find_u32_sorted(@registers[0u64..reg_len], 0u64, reg_len, definition);
-            transition (index >= reg_len) {
+            match (index >= reg_len) {
                 true -> false,
                 false -> {
                     let root: u64 = comps[index].root;
-                    transition (root >= comps.length || root >= reg_len) {
+                    match (root >= comps.length || root >= reg_len) {
                         true -> false,
                         false -> {
                             comps[root].early_definitions == 1u64
@@ -774,5 +815,6 @@ public machine is_only_early_definition_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -27,28 +27,37 @@ public data Projection {
     case Ready(bindings: Bindings);
 }
 
-machine prefix<'a, T [copy]>(slot: @'a |pages|::ZeroedAllocation<T>, count: u64, fallback: @'a [T]) -> @'a [T] {
-    transition slot {
+machine prefix<'a, T [copy]>(
+    slot: @'a |pages|::ZeroedAllocation<T>,
+    count: u64,
+    fallback: @'a [T]
+) -> @'a [T] {
+    let outcome: @'a [T] = match slot {
         |pages|::ZeroedAllocation::Failed -> fallback,
         |pages|::ZeroedAllocation::Ready { storage } -> {
             let view: @[T] = |pages|::as_slice::<T>(@storage);
-            transition count <= view.length {
+            match count <= view.length {
                 true -> @view[..count],
                 false -> @view[..0u64]
             }
         }
-    }
+    };
+    outcome
 }
 
-machine discard<T [copy]>(slot: |pages|::ZeroedAllocation<T>)
-    reaches |vm|::OsPageMemory {
+machine discard<T [copy]>(
+    slot: |pages|::ZeroedAllocation<T>
+)
+    reaches |vm|::OsPageMemory
+{
     transition move slot {
         |pages|::ZeroedAllocation::Failed -> {},
         |pages|::ZeroedAllocation::Ready { storage } -> |pages|::release_plain::<T>(move storage)
     }
 }
 
-public machine empty() -> Bindings {
+public machine empty(
+) -> Bindings {
     Bindings {
         frames: |pages|::ZeroedAllocation::<u8>::Failed,
         rows: |pages|::ZeroedAllocation::<|native|::Binding>::Failed,
@@ -59,23 +68,43 @@ public machine empty() -> Bindings {
     }
 }
 
-public machine material<'a>(bindings: @'a Bindings) -> @'a [u8] {
+public machine material<'a>(
+    bindings: @'a Bindings
+) -> @'a [u8] {
     prefix::<u8>(@bindings.frames, bindings.length, @bindings.empty_bytes[..])
 }
 
-public machine supplies<'a>(bindings: @'a Bindings) -> @'a [|native|::Binding] {
+public machine supplies<'a>(
+    bindings: @'a Bindings
+) -> @'a [|native|::Binding] {
     prefix::<|native|::Binding>(@bindings.rows, bindings.count, @bindings.empty_rows[..])
 }
 
-public machine release(bindings: Bindings)
-    reaches |vm|::OsPageMemory {
-    let { frames, rows, empty_bytes as _, empty_rows as _, length as _, count as _ } = move bindings;
+public machine release(
+    bindings: Bindings
+)
+    reaches |vm|::OsPageMemory
+{
+    let {
+        frames,
+        rows,
+        empty_bytes as _,
+        empty_rows as _,
+        length as _,
+        count as _
+    } = move bindings;
     discard::<u8>(move frames);
     discard::<|native|::Binding>(move rows)
 }
 
-machine smaller(a: u64, b: u64) -> u64 {
-    match a < b { true -> a, false -> b }
+machine smaller(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a < b {
+        true -> a,
+        false -> b
+    }
 }
 
 // Use the host recovery ceilings in package-manager/lockfile/limits.rs.
@@ -86,7 +115,8 @@ public machine project(
     target: @|lfw|::LockTargetWireRecord,
     occurrences: @[|lfw|::LockOccurrenceWireRecord]
 ) -> Projection
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let source: |scw|::WireLimits = |scw|::WireLimits {
         maximum_record_bytes: 67108864u64,
         maximum_packages: 16384u64,
@@ -121,11 +151,21 @@ public machine project(
     mutable frames: |pages|::ZeroedAllocation<u8> = |pages|::allocate_zeroed::<u8>(frame_bytes);
     mutable rows: |pages|::ZeroedAllocation<|native|::Binding> = |pages|::allocate_zeroed::<|native|::Binding>(frame_bytes / 32u64);
     mutable slots: |pages|::ZeroedAllocation<|rr|::SharedSlot> = |pages|::allocate_zeroed::<|rr|::SharedSlot>(frame_bytes);
-    mutable decisions: |pages|::ZeroedAllocation<|dtc|::CanonicalDecisionRecord> = |pages|::allocate_zeroed::<|dtc|::CanonicalDecisionRecord>(smaller(policy.maximum_decisions, content.length));
+    mutable decisions: |pages|::ZeroedAllocation<|dtc|::CanonicalDecisionRecord> = |pages|::allocate_zeroed::<|dtc|::CanonicalDecisionRecord>(smaller(
+        policy.maximum_decisions,
+        content.length
+    ));
     mutable present: |pages|::ZeroedAllocation<bool8> = |pages|::allocate_zeroed::<bool8>(packages);
 
     let result: |lf|::HostLockProviderProjectionResult = fill(
-        content, target, occurrences, source, elements, owned, @mutable budget, policy,
+        content,
+        target,
+        occurrences,
+        source,
+        elements,
+        owned,
+        @mutable budget,
+        policy,
         @mutable digests,
         @mutable entries,
         @mutable authored,
@@ -157,21 +197,25 @@ public machine project(
     discard::<|rr|::SharedSlot>(move slots);
     discard::<|dtc|::CanonicalDecisionRecord>(move decisions);
     discard::<bool8>(move present);
-    transition result.status == |lf|::HOST_LOCK_PROJ_OK {
+    let outcome: Projection = match result.status == |lf|::HOST_LOCK_PROJ_OK {
         false -> {
             discard::<u8>(move frames);
             discard::<|native|::Binding>(move rows);
             Projection::Refused
         },
-        true -> Projection::Ready { bindings: Bindings {
-            frames: move frames,
-            rows: move rows,
-            empty_bytes: [],
-            empty_rows: [],
-            length: result.total_native_bytes,
-            count: result.native_binding_count
-        } }
-    }
+        true ->
+            Projection::Ready {
+                bindings: Bindings {
+                    frames: move frames,
+                    rows: move rows,
+                    empty_bytes: [],
+                    empty_rows: [],
+                    length: result.total_native_bytes,
+                    count: result.native_binding_count
+                }
+            }
+    };
+    outcome
 }
 
 machine fill(
@@ -201,7 +245,7 @@ machine fill(
     present: @mutable |pages|::ZeroedAllocation<bool8>
 ) -> |lf|::HostLockProviderProjectionResult {
     let failed: |lf|::HostLockProviderProjectionResult = |lf|::HostLockProviderProjectionResult { status: |lf|::HOST_LOCK_PROJ_ERR_CAPACITY, .. };
-    transition {
+    let outcome: |lf|::HostLockProviderProjectionResult = match {
         digests in |pages|::ZeroedAllocation::Failed -> failed,
         entries in |pages|::ZeroedAllocation::Failed -> failed,
         authored in |pages|::ZeroedAllocation::Failed -> failed,
@@ -218,32 +262,34 @@ machine fill(
         slots in |pages|::ZeroedAllocation::Failed -> failed,
         decisions in |pages|::ZeroedAllocation::Failed -> failed,
         present in |pages|::ZeroedAllocation::Failed -> failed,
-        _ -> |lf|::lockfile_project_host_target_providers(
-            content,
-            target,
-            occurrences,
-            source,
-            |pages|::as_mut_slice::<[u8; 32]>(@mutable digests.storage),
-            elements,
-            owned,
-            budget,
-            policy,
-            owned,
-            |pages|::as_mut_slice::<|scw|::WirePackageEntry>(@mutable entries.storage),
-            |pages|::as_mut_slice::<|scw|::WireAuthoredUse>(@mutable authored.storage),
-            |pages|::as_mut_slice::<|scw|::WireSpan>(@mutable services.storage),
-            |pages|::as_mut_slice::<|scw|::WireEdgeEntry>(@mutable edges.storage),
-            |pages|::as_mut_slice::<|scw|::WireCatalogDependency>(@mutable catalogs.storage),
-            |pages|::as_mut_slice::<u8>(@mutable pool.storage),
-            |pages|::as_mut_slice::<|aw|::CanonicalAcceptanceRow>(@mutable acceptance.storage),
-            |pages|::as_mut_slice::<|cw|::CanonicalBindingRecord>(@mutable scratch.storage),
-            |pages|::as_mut_slice::<|cw|::CanonicalBindingRecord>(@mutable roots.storage),
-            |pages|::as_mut_slice::<|cw|::CanonicalPermissionRecord>(@mutable permissions.storage),
-            |pages|::as_mut_slice::<u8>(@mutable frames.storage),
-            |pages|::as_mut_slice::<|native|::Binding>(@mutable rows.storage),
-            |pages|::as_mut_slice::<|rr|::SharedSlot>(@mutable slots.storage),
-            |pages|::as_mut_slice::<|dtc|::CanonicalDecisionRecord>(@mutable decisions.storage),
-            |pages|::as_mut_slice::<bool8>(@mutable present.storage)
-        )
-    }
+        _ ->
+            |lf|::lockfile_project_host_target_providers(
+                content,
+                target,
+                occurrences,
+                source,
+                |pages|::as_mut_slice::<[u8; 32]>(@mutable digests.storage),
+                elements,
+                owned,
+                budget,
+                policy,
+                owned,
+                |pages|::as_mut_slice::<|scw|::WirePackageEntry>(@mutable entries.storage),
+                |pages|::as_mut_slice::<|scw|::WireAuthoredUse>(@mutable authored.storage),
+                |pages|::as_mut_slice::<|scw|::WireSpan>(@mutable services.storage),
+                |pages|::as_mut_slice::<|scw|::WireEdgeEntry>(@mutable edges.storage),
+                |pages|::as_mut_slice::<|scw|::WireCatalogDependency>(@mutable catalogs.storage),
+                |pages|::as_mut_slice::<u8>(@mutable pool.storage),
+                |pages|::as_mut_slice::<|aw|::CanonicalAcceptanceRow>(@mutable acceptance.storage),
+                |pages|::as_mut_slice::<|cw|::CanonicalBindingRecord>(@mutable scratch.storage),
+                |pages|::as_mut_slice::<|cw|::CanonicalBindingRecord>(@mutable roots.storage),
+                |pages|::as_mut_slice::<|cw|::CanonicalPermissionRecord>(@mutable permissions.storage),
+                |pages|::as_mut_slice::<u8>(@mutable frames.storage),
+                |pages|::as_mut_slice::<|native|::Binding>(@mutable rows.storage),
+                |pages|::as_mut_slice::<|rr|::SharedSlot>(@mutable slots.storage),
+                |pages|::as_mut_slice::<|dtc|::CanonicalDecisionRecord>(@mutable decisions.storage),
+                |pages|::as_mut_slice::<bool8>(@mutable present.storage)
+            )
+    };
+    outcome
 }

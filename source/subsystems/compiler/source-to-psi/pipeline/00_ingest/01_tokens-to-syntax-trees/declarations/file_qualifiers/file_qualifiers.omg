@@ -36,8 +36,9 @@ public machine analyze_root_scan_requirements(
         operands: bool8
     ) -> RootScanRequirements
         requires index <= uses.length
-        terminates by uses.length - index {
-        transition index == uses.length || (descriptions && operands) {
+        terminates by uses.length - index
+    {
+        let outcome: RootScanRequirements = match index == uses.length || (descriptions && operands) {
             true -> RootScanRequirements {
                     needs_description_apis: descriptions,
                     needs_root_operand_traits: operands
@@ -48,7 +49,8 @@ public machine analyze_root_scan_requirements(
                 let needs_operands: bool8 = operands || role in QualifierUse::RootOperand;
                 scan(uses, index + 1, needs_descriptions, needs_operands)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -60,19 +62,21 @@ machine first_at_or_after(
 ) -> u64
     requires low <= high, high <= uses.length
     ensures result <= uses.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let middle: u64 = low + (high - low) / 2;
             let next: u64 = middle + 1;
-            transition {
+            match {
                 high - next >= high - low || middle - low >= high - low -> uses.length,
                 uses[middle].offset < offset -> first_at_or_after(uses, offset, next, high),
                 _ -> first_at_or_after(uses, offset, low, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each opening bar is recorded once. A repeated visit preserves the role
@@ -83,16 +87,17 @@ public machine record(
     offset: u64,
     alias: |rel|::SyntaxSpan
 ) -> bool8
-    requires alias.start < alias.end {
+    requires alias.start < alias.end
+{
     let used: u64 = $count;
-    transition used <= uses.length {
+    let outcome: bool8 = match used <= uses.length {
         false -> false,
         true -> {
             let slot: u64 = match used == 0 || uses[used - 1].offset < offset {
                 true -> used,
                 false -> first_at_or_after(uses, offset, 0, used)
             };
-            transition {
+            match {
                 slot < used && uses[slot].offset == offset -> true,
                 slot > used || used == uses.length -> false,
                 _ -> {
@@ -110,7 +115,8 @@ public machine record(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift(
         uses: @mutable [Occurrence],
@@ -118,14 +124,15 @@ public machine record(
         end: u64
     )
         requires slot <= end, end < uses.length
-        terminates by end - slot {
-        transition slot < end {
+        terminates by end - slot
+    {
+        match slot < end {
             true -> {
                 uses[end] = uses[end - 1];
                 shift(uses, slot, end - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -134,7 +141,7 @@ public machine alias_at(
     offset: u64
 ) -> |rel|::SyntaxSpan {
     let slot: u64 = first_at_or_after(uses, offset, 0, uses.length);
-    match slot < uses.length && uses[slot].offset == offset {
+    transition slot < uses.length && uses[slot].offset == offset {
         true -> uses[slot].alias,
         false -> |rel|::SyntaxSpan { .. }
     }
@@ -147,12 +154,12 @@ public machine mark(
 ) {
     let count: u64 = uses.length;
     let slot: u64 = first_at_or_after(uses, offset, 0, count);
-    transition slot < count && uses[slot].offset == offset {
+    match slot < count && uses[slot].offset == offset {
         true -> {
             uses[slot].role = role;
         },
         false -> {}
-    }
+    };
 }
 
 // Declarations close inside-out. An empty span has no owner. An empty
@@ -163,7 +170,8 @@ public machine close_declaration(
     owner: |rel|::SyntaxSpan,
     body: |rel|::SyntaxSpan
 )
-    requires owner.start < owner.end {
+    requires owner.start < owner.end
+{
     let count: u64 = uses.length;
     let first: u64 = first_at_or_after(uses, region.start as u64, 0, count);
     assign(uses, first, region.end as u64, owner, body)
@@ -176,8 +184,9 @@ public machine close_declaration(
         body: |rel|::SyntaxSpan
     )
         requires index <= uses.length
-        terminates by uses.length - index {
-        transition index < uses.length && uses[index].offset < end {
+        terminates by uses.length - index
+    {
+        match index < uses.length && uses[index].offset < end {
             true -> {
                 let usage: Occurrence = uses[index];
                 match usage.declaration.start >= usage.declaration.end {
@@ -190,14 +199,14 @@ public machine close_declaration(
                 assign(uses, index + 1, end, owner, body)
             },
             false -> {}
-        }
+        };
     }
 }
 
 machine unresolved(
     role: QualifierUse
 ) -> bool8 {
-    match role {
+    transition role {
         QualifierUse::RootOperand { schema } -> schema.arena_index == 0,
         _ -> false
     }
@@ -216,12 +225,14 @@ public machine has_unresolved_root_operand_in_range(
         end: u64
     ) -> bool8
         requires index <= uses.length
-        terminates by uses.length - index {
-        transition {
+        terminates by uses.length - index
+    {
+        let outcome: bool8 = match {
             index == uses.length || uses[index].offset >= end -> false,
             unresolved(uses[index].role) -> true,
             _ -> scan(uses, index + 1, end)
-        }
+        };
+        outcome
     }
 }
 
@@ -246,8 +257,9 @@ public machine record_build_binder(
         role: QualifierUse
     )
         requires index <= uses.length
-        terminates by uses.length - index {
-        transition index < uses.length && uses[index].offset < end {
+        terminates by uses.length - index
+    {
+        match index < uses.length && uses[index].offset < end {
             true -> {
                 match unresolved(uses[index].role) {
                     true -> {
@@ -258,7 +270,7 @@ public machine record_build_binder(
                 bind(uses, index + 1, end, role)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -268,7 +280,7 @@ public machine resolve_file_qualifier_role(
     has_local_build_record: bool8,
     schema_matches_local_trait: bool8
 ) -> |imports|::FileQualifierRole {
-    match role {
+    let outcome: |imports|::FileQualifierRole = match role {
         QualifierUse::Product -> |imports|::FileQualifierRole::Product,
         QualifierUse::Host -> |imports|::FileQualifierRole::Code,
         QualifierUse::Service -> |imports|::FileQualifierRole::Description,
@@ -282,7 +294,8 @@ public machine resolve_file_qualifier_role(
                 true -> |imports|::FileQualifierRole::Code,
                 false -> |imports|::FileQualifierRole::Product
             }
-    }
+    };
+    outcome
 }
 
 public machine file_qualifier(
@@ -318,13 +331,14 @@ public machine mark_range(
         role: QualifierUse
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length && rows[index].offset < end {
+        terminates by rows.length - index
+    {
+        match index < rows.length && rows[index].offset < end {
             true -> {
                 rows[index].role = role;
                 fill(rows, index + 1, end, role)
             },
             false -> {}
-        }
+        };
     }
 }

@@ -60,7 +60,8 @@ public machine count_prior_parameters_of_kind(
     target_kind: u8
 ) -> u64
     requires argument_position <= parameter_order.length
-    reaches none {
+    reaches none
+{
     scan_prefix(parameter_order, argument_position, target_kind, 0u64, 0u64)
 
     machine scan_prefix(
@@ -71,15 +72,17 @@ public machine count_prior_parameters_of_kind(
         matched_count: u64
     ) -> u64
         requires limit_index <= order.length && scan_index <= limit_index && matched_count <= scan_index
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: u64 = match scan_index < limit_index {
             false -> matched_count,
             true ->
                 match order[scan_index] == kind {
                     true -> scan_prefix(order, limit_index, kind, scan_index + 1u64, matched_count + 1u64),
                     false -> scan_prefix(order, limit_index, kind, scan_index + 1u64, matched_count)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -87,8 +90,9 @@ machine call_key_less_than(
     left: CallObservationKey,
     right: CallObservationKey
 ) -> bool8
-    reaches none {
-    match left.caller_machine_id != right.caller_machine_id {
+    reaches none
+{
+    let outcome: bool8 = match left.caller_machine_id != right.caller_machine_id {
         true -> left.caller_machine_id < right.caller_machine_id,
         false ->
             match left.operation_id != right.operation_id {
@@ -99,7 +103,8 @@ machine call_key_less_than(
                         false -> left.argument_position < right.argument_position
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine call_site_less_than(
@@ -108,15 +113,17 @@ machine call_site_less_than(
     operation_id: u32,
     callee_machine_id: u32
 ) -> bool8
-    reaches none {
-    match entry.caller_machine_id != caller_machine_id {
+    reaches none
+{
+    let outcome: bool8 = match entry.caller_machine_id != caller_machine_id {
         true -> entry.caller_machine_id < caller_machine_id,
         false ->
             match entry.operation_id != operation_id {
                 true -> entry.operation_id < operation_id,
                 false -> entry.callee_machine_id < callee_machine_id
             }
-    }
+    };
+    outcome
 }
 
 machine call_site_equals(
@@ -125,7 +132,8 @@ machine call_site_equals(
     operation_id: u32,
     callee_machine_id: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     entry.caller_machine_id == caller_machine_id && entry.operation_id == operation_id && entry.callee_machine_id == callee_machine_id
 }
 
@@ -134,8 +142,9 @@ public machine validate_sorted_observation_selectors(
     already_installed: bool8,
     selectors: @[CallObservationKey]
 ) -> u8
-    reaches none {
-    match already_installed {
+    reaches none
+{
+    let outcome: u8 = match already_installed {
         true -> OBSERVE_ERR_ALREADY_INSTALLED,
         false ->
             match selectors.length <= 1u64 {
@@ -146,22 +155,25 @@ public machine validate_sorted_observation_selectors(
                         false -> OBSERVE_ERR_UNORDERED_OR_DUPLICATE
                     }
             }
-    }
+    };
+    outcome
 
     machine check_strict_order(
         entries: @[CallObservationKey],
         scan_index: u64
     ) -> bool8
         requires scan_index >= 1u64 && scan_index <= entries.length
-        terminates by entries.length - scan_index {
-        transition scan_index < entries.length {
+        terminates by entries.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < entries.length {
             false -> true,
             true ->
                 match call_key_less_than(entries[scan_index - 1u64], entries[scan_index]) {
                     false -> false,
                     true -> check_strict_order(entries, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -175,19 +187,20 @@ public machine find_call_observation_range(
     operation_id: u32,
     callee_machine_id: u32
 ) -> CallObservationRange
-    reaches none {
-    transition sorted_selectors.length == 0u64 {
+    reaches none
+{
+    let outcome: CallObservationRange = match sorted_selectors.length == 0u64 {
         true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
         false -> {
             let first: CallObservationKey = sorted_selectors[0u64];
             let first_eq: bool8 = call_site_equals(first, caller_machine_id, operation_id, callee_machine_id);
             let before_first: bool8 = !first_eq && !call_site_less_than(first, caller_machine_id, operation_id, callee_machine_id);
-            transition before_first {
+            match before_first {
                 true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
                 false -> {
                     let last: CallObservationKey = sorted_selectors[sorted_selectors.length - 1u64];
                     let after_last: bool8 = call_site_less_than(last, caller_machine_id, operation_id, callee_machine_id);
-                    transition after_last {
+                    match after_last {
                         true -> CallObservationRange { start_index: sorted_selectors.length, match_count: 0u64 },
                         false -> {
                             let start_index: u64 = match first_eq {
@@ -213,7 +226,8 @@ public machine find_call_observation_range(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound_site(
         entries: @[CallObservationKey],
@@ -223,8 +237,9 @@ public machine find_call_observation_range(
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -248,7 +263,8 @@ public machine find_call_observation_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_matching_site(
@@ -260,15 +276,17 @@ public machine find_call_observation_range(
         matched_count: u64
     ) -> u64
         requires scan_index <= entries.length && matched_count <= scan_index
-        terminates by entries.length - scan_index {
-        transition scan_index < entries.length {
+        terminates by entries.length - scan_index
+    {
+        let outcome: u64 = match scan_index < entries.length {
             false -> matched_count,
             true ->
                 match call_site_equals(entries[scan_index], caller_id, op_id, callee_id) {
                     false -> matched_count,
                     true -> count_matching_site(entries, caller_id, op_id, callee_id, scan_index + 1u64, matched_count + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -280,8 +298,9 @@ public machine compute_observation_storage_charge(
     value_entry_bytes: u64,
     per_field_bytes: u64
 ) -> ObservationChargeResult
-    reaches none {
-    match field_count > U64_MAXIMUM - 2u64 {
+    reaches none
+{
+    let outcome: ObservationChargeResult = match field_count > U64_MAXIMUM - 2u64 {
         true -> ObservationChargeResult {
                 status: OBSERVE_ERR_CHARGE_OVERFLOW,
                 cells: 0u64,
@@ -321,7 +340,8 @@ public machine compute_observation_storage_charge(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `adapters.rs::TerminalScalarImport::for_import` and `TerminalUnitImport::for_import`.
@@ -332,8 +352,9 @@ public machine admit_plain_import_adapter(
     result_is_scalar: bool8,
     result_is_unit: bool8
 ) -> u8
-    reaches none {
-    match !is_normal_completion {
+    reaches none
+{
+    let outcome: u8 = match !is_normal_completion {
         true -> ADAPTER_ERR_EXTERNAL_COMPLETION,
         false ->
             match structural_parameter_count != 0u64 {
@@ -349,7 +370,8 @@ public machine admit_plain_import_adapter(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `adapters.rs::check_scalar_arguments`: exact count and per-position type equality.
@@ -357,8 +379,9 @@ public machine check_adapter_scalar_arguments(
     expected_scalar_types: @[u32],
     actual_scalar_types: @[u32]
 ) -> bool8
-    reaches none {
-    match expected_scalar_types.length != actual_scalar_types.length {
+    reaches none
+{
+    transition expected_scalar_types.length != actual_scalar_types.length {
         true -> false,
         false -> compare_types(expected_scalar_types, actual_scalar_types, 0u64)
     }
@@ -369,15 +392,17 @@ public machine check_adapter_scalar_arguments(
         argument_index: u64
     ) -> bool8
         requires expected.length == actual.length && argument_index <= expected.length
-        terminates by expected.length - argument_index {
-        transition argument_index < expected.length {
+        terminates by expected.length - argument_index
+    {
+        let outcome: bool8 = match argument_index < expected.length {
             false -> true,
             true ->
                 match expected[argument_index] != actual[argument_index] {
                     true -> false,
                     false -> compare_types(expected, actual, argument_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -388,7 +413,8 @@ public machine check_adapter_scalar_arguments(
 public machine validate_inactive_case_preservation_path(
     steps: @[InactiveQualificationStep]
 ) -> u8
-    reaches none {
+    reaches none
+{
     walk_steps(steps, 0u64)
 
     machine walk_steps(
@@ -396,8 +422,9 @@ public machine validate_inactive_case_preservation_path(
         step_index: u64
     ) -> u8
         requires step_index <= path_steps.length
-        terminates by path_steps.length - step_index {
-        transition step_index < path_steps.length {
+        terminates by path_steps.length - step_index
+    {
+        let outcome: u8 = match step_index < path_steps.length {
             false -> CASE_PRESERVE_OK,
             true -> {
                 let step: InactiveQualificationStep = path_steps[step_index];
@@ -414,6 +441,7 @@ public machine validate_inactive_case_preservation_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

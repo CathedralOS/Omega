@@ -76,20 +76,21 @@ public machine same_value_type(
 public machine arithmetic_policy_tag(
     policy: u8
 ) -> u64 {
-    transition (policy == POLICY_WRAPPING) {
+    let outcome: u64 = match (policy == POLICY_WRAPPING) {
         true -> 1u64,
         false -> {
-            transition (policy == POLICY_SATURATING) {
+            match (policy == POLICY_SATURATING) {
                 true -> 2u64,
                 false -> {
-                    transition (policy == POLICY_TRAPPING) {
+                    match (policy == POLICY_TRAPPING) {
                         true -> 3u64,
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `matches_arithmetic_policy` with cheap O(1) field checks BEFORE identity resolution.
@@ -100,13 +101,14 @@ public machine matches_arithmetic_policy(
     core_policy_tag: u64
 ) -> bool8 {
     let builtin_tag: u64 = arithmetic_policy_tag(policy);
-    transition (builtin_tag == 0u64 || carrier.kind != SCALAR_INT || !scalar_type_eq(domain.carrier, carrier) || domain.has_predicate || domain.has_establishment_routes
-            || domain.has_access_policy || !domain.has_required_memberships || domain.required_count != 0u64) {
+    let outcome: bool8 = match (builtin_tag == 0u64 || carrier.kind != SCALAR_INT || !scalar_type_eq(domain.carrier, carrier) || domain.has_predicate
+            || domain.has_establishment_routes || domain.has_access_policy || !domain.has_required_memberships || domain.required_count != 0u64) {
         true -> false,
         false -> {
             domain.identity_tag == builtin_tag || (core_policy_tag != 0u64 && domain.identity_tag == core_policy_tag)
         }
-    }
+    };
+    outcome
 }
 
 public machine u64_slice_strictly_ascending_loop(
@@ -116,23 +118,26 @@ public machine u64_slice_strictly_ascending_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (byte_length > 1u64 && start < items.length && byte_length <= items.length - start && index < byte_length - 1u64 && index < items.length - start) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (byte_length > 1u64 && start < items.length && byte_length <= items.length - start && index < byte_length - 1u64
+            && index < items.length - start) {
         false -> true,
         true -> {
             let position: u64 = start + index;
             let next: u64 = position + 1u64;
-            transition (next >= items.length) {
+            match (next >= items.length) {
                 true -> true,
                 false -> {
-                    transition (items[position] >= items[next]) {
+                    match (items[position] >= items[next]) {
                         true -> false,
                         false -> u64_slice_strictly_ascending_loop(items, start, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine sets_canonical_loop(
@@ -142,18 +147,19 @@ public machine sets_canonical_loop(
     index: u64
 ) -> bool8
     requires index <= set_count
-    terminates by set_count - index {
-    transition (index >= set_count || index >= sets.length) {
+    terminates by set_count - index
+{
+    let outcome: bool8 = match (index >= set_count || index >= sets.length) {
         true -> true,
         false -> {
             let row: ScalarSetRow = sets[index];
-            transition (row.id == 0u64 || row.dom_len == 0u64) {
+            match (row.id == 0u64 || row.dom_len == 0u64) {
                 true -> false,
                 false -> {
-                    transition (!u64_slice_strictly_ascending_loop(dom_pool, row.dom_start, row.dom_len, 0u64)) {
+                    match (!u64_slice_strictly_ascending_loop(dom_pool, row.dom_start, row.dom_len, 0u64)) {
                         true -> false,
                         false -> {
-                            transition (index > 0u64 && sets[index - 1u64].id >= row.id) {
+                            match (index > 0u64 && sets[index - 1u64].id >= row.id) {
                                 true -> false,
                                 false -> sets_canonical_loop(sets, set_count, dom_pool, index + 1u64)
                             }
@@ -162,7 +168,8 @@ public machine sets_canonical_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine domains_sorted_loop(
@@ -171,16 +178,18 @@ public machine domains_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition (count <= 1u64 || index >= count - 1u64 || count > domains.length) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (count <= 1u64 || index >= count - 1u64 || count > domains.length) {
         true -> true,
         false -> {
-            transition (domains[index].id >= domains[index + 1u64].id) {
+            match (domains[index].id >= domains[index + 1u64].id) {
                 true -> false,
                 false -> domains_sorted_loop(domains, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search over strictly sorted `domains[0..count]` by `id`.
@@ -204,12 +213,13 @@ public machine find_domain_idx_sorted(
         remaining_span: u64
     ) -> u64
         requires low_index <= domains.length && remaining_span <= domains.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> not_found,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < domains.length - low_index {
+                match half_span < remaining_span && half_span < domains.length - low_index {
                     false -> not_found,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
@@ -221,7 +231,7 @@ public machine find_domain_idx_sorted(
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= domains.length && next_span <= domains.length - next_low && next_span < remaining_span {
+                                        match next_low <= domains.length && next_span <= domains.length - next_low && next_span < remaining_span {
                                             true -> search(domains, not_found, target_id, next_low, next_span),
                                             false -> not_found
                                         }
@@ -232,7 +242,8 @@ public machine find_domain_idx_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -243,7 +254,7 @@ public machine u64_contains_sorted(
     byte_length: u64,
     target: u64
 ) -> bool8 {
-    match start <= items.length && byte_length <= items.length - start {
+    transition start <= items.length && byte_length <= items.length - start {
         true -> search(items, target, start, byte_length),
         false -> false
     }
@@ -255,12 +266,13 @@ public machine u64_contains_sorted(
         remaining_span: u64
     ) -> bool8
         requires low_index <= items.length && remaining_span <= items.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < items.length - low_index {
+                match half_span < remaining_span && half_span < items.length - low_index {
                     false -> false,
                     true -> {
                         let mid_index: u64 = low_index + half_span;
@@ -272,7 +284,7 @@ public machine u64_contains_sorted(
                                     true -> {
                                         let next_low: u64 = mid_index + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= items.length && next_span <= items.length - next_low && next_span < remaining_span {
+                                        match next_low <= items.length && next_span <= items.length - next_low && next_span < remaining_span {
                                             true -> search(items, target, next_low, next_span),
                                             false -> false
                                         }
@@ -283,7 +295,8 @@ public machine u64_contains_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -294,16 +307,18 @@ public machine find_domain_idx_loop(
     index: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    transition (index >= count || index >= domains.length) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index >= count || index >= domains.length) {
         true -> count,
         false -> {
-            transition (domains[index].id == id) {
+            match (domains[index].id == id) {
                 true -> index,
                 false -> find_domain_idx_loop(domains, count, id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine u64_contains_loop(
@@ -314,16 +329,18 @@ public machine u64_contains_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length || start >= items.length || byte_length > items.length - start) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length || start >= items.length || byte_length > items.length - start) {
         true -> false,
         false -> {
-            transition (items[start + index] == target) {
+            match (items[start + index] == target) {
                 true -> true,
                 false -> u64_contains_loop(items, start, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine u64_slices_equal_loop(
@@ -335,21 +352,23 @@ public machine u64_slices_equal_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (a_start >= left_slice.length || byte_length > left_slice.length - a_start || b_start >= bytes.length || byte_length > bytes.length - b_start) {
+            match (a_start >= left_slice.length || byte_length > left_slice.length - a_start || b_start >= bytes.length || byte_length > bytes.length - b_start) {
                 true -> false,
                 false -> {
-                    transition (left_slice[a_start + index] != bytes[b_start + index]) {
+                    match (left_slice[a_start + index] != bytes[b_start + index]) {
                         true -> false,
                         false -> u64_slices_equal_loop(left_slice, a_start, bytes, b_start, byte_length, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine any_erased_loop(
@@ -362,16 +381,18 @@ public machine any_erased_loop(
     index: u64
 ) -> bool8
     requires index <= src_len
-    terminates by src_len - index {
-    transition (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    terminates by src_len - index
+{
+    let outcome: bool8 = match (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
         false -> {
-            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + index])) {
+            match (!u64_contains_sorted(dst_doms, dst_start, dst_len, src_doms[src_start + index])) {
                 true -> true,
                 false -> any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine any_erased_access_rules_loop(
@@ -386,15 +407,16 @@ public machine any_erased_access_rules_loop(
     index: u64
 ) -> bool8
     requires index <= src_len
-    terminates by src_len - index {
-    transition (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
+    terminates by src_len - index
+{
+    let outcome: bool8 = match (index >= src_len || src_start >= src_doms.length || src_len > src_doms.length - src_start) {
         true -> false,
         false -> {
             let dom_id: u64 = src_doms[src_start + index];
-            transition (!u64_contains_sorted(dst_doms, dst_start, dst_len, dom_id)) {
+            match (!u64_contains_sorted(dst_doms, dst_start, dst_len, dom_id)) {
                 true -> {
                     let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
-                    transition (position < domain_count && position < domains.length && domains[position].has_access_rules) {
+                    match (position < domain_count && position < domains.length && domains[position].has_access_rules) {
                         true -> true,
                         false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
                     }
@@ -402,7 +424,8 @@ public machine any_erased_access_rules_loop(
                 false -> any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_added_coercion_domains_loop(
@@ -422,16 +445,17 @@ public machine validate_added_coercion_domains_loop(
     index: u64
 ) -> u8
     requires index <= dst_len
-    terminates by dst_len - index {
-    transition (index >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
+    terminates by dst_len - index
+{
+    let outcome: u8 = match (index >= dst_len || dst_start >= dst_doms.length || dst_len > dst_doms.length - dst_start) {
         true -> COERCION_OK,
         false -> {
             let dom_id: u64 = dst_doms[dst_start + index];
             let position: u64 = find_domain_idx_sorted(domains, domain_count, dom_id);
-            transition (position >= domain_count || position >= domains.length) {
+            match (position >= domain_count || position >= domains.length) {
                 true -> COERCION_MISSING_DOMAIN,
                 false -> {
-                    transition (u64_contains_sorted(src_doms, src_start, src_len, dom_id)) {
+                    match (u64_contains_sorted(src_doms, src_start, src_len, dom_id)) {
                         true ->
                             validate_added_coercion_domains_loop(
                                 domains,
@@ -451,13 +475,13 @@ public machine validate_added_coercion_domains_loop(
                             ),
                         false -> {
                             let decl: ScalarDomainRow = domains[position];
-                            transition (decl.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
+                            match (decl.has_predicate && !u64_contains_loop(invariant_domains, 0u64, invariant_count, dom_id, 0u64)) {
                                 true -> COERCION_MISSING_PREDICATE_ARRIVAL,
                                 false -> {
                                     // Unrestricted leaf tag can be added directly when not erasing.
                                     let unrestricted_leaf: bool8 = !erases && !decl.has_establishment_routes && !decl.has_predicate && decl.has_required_memberships
                                         && decl.required_count == 0u64;
-                                    transition unrestricted_leaf || u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64) {
+                                    match unrestricted_leaf || u64_contains_loop(completion_domains, 0u64, completion_count, dom_id, 0u64) {
                                         false -> COERCION_MISSING_COMPLETION,
                                         true ->
                                             validate_added_coercion_domains_loop(
@@ -484,7 +508,8 @@ public machine validate_added_coercion_domains_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors scalar coercion validation in `validate_bodies_into`.
@@ -505,10 +530,10 @@ public machine validate_scalar_coercion(
     completion_count: u64
 ) -> u8 {
     let same_doms: bool8 = src_len == dst_len && u64_slices_equal_loop(src_doms, src_start, dst_doms, dst_start, src_len, 0u64);
-    transition (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
+    let outcome: u8 = match (!scalar_type_eq(source.scalar_type, destination.scalar_type) || source.id == destination.id || same_doms) {
         true -> COERCION_CARRIER_OR_NOOP,
         false -> {
-            transition (any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64)) {
+            match (any_erased_access_rules_loop(domains, domain_count, src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64)) {
                 true -> COERCION_ERASES_ACCESS_RULES,
                 false -> {
                     let erases: bool8 = any_erased_loop(src_doms, src_start, src_len, dst_doms, dst_start, dst_len, 0u64);
@@ -531,7 +556,8 @@ public machine validate_scalar_coercion(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarReturnOrigin` authorization check in `validate_bodies_into`.
@@ -543,17 +569,17 @@ public machine scalar_return_origin_authorized(
     edge_fact_holds: bool8,
     route_authorized: bool8
 ) -> bool8 {
-    transition (origin == ORIGIN_VACUOUS) {
+    let outcome: bool8 = match (origin == ORIGIN_VACUOUS) {
         true -> {
             site == SITE_COMPLETION && !domain.has_predicate && !domain.has_establishment_routes && domain.has_required_memberships
         },
         false -> {
-            transition (origin == ORIGIN_PROVED) {
+            match (origin == ORIGIN_PROVED) {
                 true -> {
                     site == SITE_COMPLETION && domain.has_predicate && !domain.has_establishment_routes && domain.has_required_memberships
                 },
                 false -> {
-                    transition (origin == ORIGIN_FORWARDED) {
+                    match (origin == ORIGIN_FORWARDED) {
                         true -> {
                             source_satisfies_closure || (site == SITE_COMPLETION && edge_fact_holds)
                         },
@@ -564,7 +590,8 @@ public machine scalar_return_origin_authorized(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Body-selection validation mirroring `scalar_qualifications/bodies.rs::validate_bodies_into`
@@ -603,8 +630,9 @@ machine u64_is_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match items.length < 2u64 {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match items.length < 2u64 {
         true -> true,
         false ->
             match index >= items.length - 1u64 {
@@ -615,7 +643,8 @@ machine u64_is_strictly_sorted(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine insert_sorted_unique(
@@ -624,7 +653,8 @@ machine insert_sorted_unique(
     value: u64
 ) -> u64
     requires filled < sorted.length
-    ensures result <= filled + 1u64 {
+    ensures result <= filled + 1u64
+{
     insert_at(sorted, filled, value, 0u64)
 
     machine insert_at(
@@ -636,8 +666,9 @@ machine insert_sorted_unique(
         requires filled < sorted.length
         requires cursor <= filled
         ensures result <= filled + 1u64
-        terminates by filled - cursor {
-        transition cursor >= filled {
+        terminates by filled - cursor
+    {
+        let outcome: u64 = match cursor >= filled {
             true -> {
                 sorted[filled] = value;
                 filled + 1u64
@@ -652,7 +683,8 @@ machine insert_sorted_unique(
                     },
                     _ -> insert_at(sorted, filled, value, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -662,14 +694,15 @@ machine insert_sorted_unique(
     )
         requires remaining < sorted.length
         requires stop_at <= remaining
-        terminates by remaining - stop_at {
-        transition remaining <= stop_at {
+        terminates by remaining - stop_at
+    {
+        match remaining <= stop_at {
             true -> {},
             false -> {
                 sorted[remaining] = sorted[remaining - 1u64];
                 shift_right(sorted, remaining - 1u64, stop_at)
             }
-        }
+        };
     }
 }
 
@@ -683,14 +716,16 @@ machine sort_dedup_into(
     requires index <= source.length
     requires filled <= index
     ensures result <= scratch.length
-    terminates by source.length - index {
-    transition index >= source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index >= source.length {
         true -> filled,
         false -> {
             let next_filled: u64 = insert_sorted_unique(scratch, filled, source[index]);
             sort_dedup_into(source, scratch, index + 1u64, next_filled)
         }
-    }
+    };
+    outcome
 }
 
 machine machine_id_exists(
@@ -699,15 +734,17 @@ machine machine_id_exists(
     index: u64
 ) -> bool8
     requires index <= machine_ids.length
-    terminates by machine_ids.length - index {
-    transition index >= machine_ids.length {
+    terminates by machine_ids.length - index
+{
+    let outcome: bool8 = match index >= machine_ids.length {
         true -> false,
         false ->
             match machine_ids[index] == target_id {
                 true -> true,
                 false -> machine_id_exists(machine_ids, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_coercions_selected(
@@ -718,8 +755,9 @@ machine check_coercions_selected(
     index: u64
 ) -> u8
     requires index <= coercions.length && selected_len <= selected_sorted.length
-    terminates by coercions.length - index {
-    transition index >= coercions.length {
+    terminates by coercions.length - index
+{
+    let outcome: u8 = match index >= coercions.length {
         true -> BODY_VALIDATE_OK,
         false -> {
             let row: CoercionBodyCheck = coercions[index];
@@ -736,7 +774,8 @@ machine check_coercions_selected(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_returns_selected(
@@ -747,8 +786,9 @@ machine check_returns_selected(
     index: u64
 ) -> u8
     requires index <= returns.length && selected_len <= selected_sorted.length
-    terminates by returns.length - index {
-    transition index >= returns.length {
+    terminates by returns.length - index
+{
+    let outcome: u8 = match index >= returns.length {
         true -> BODY_VALIDATE_OK,
         false -> {
             let row: ReturnBodyCheck = returns[index];
@@ -774,7 +814,8 @@ machine check_returns_selected(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_edges_selected(
@@ -784,8 +825,9 @@ machine check_edges_selected(
     index: u64
 ) -> u8
     requires index <= machine_edges.length && selected_len <= selected_sorted.length
-    terminates by machine_edges.length - index {
-    transition index >= machine_edges.length {
+    terminates by machine_edges.length - index
+{
+    let outcome: u8 = match index >= machine_edges.length {
         true -> BODY_VALIDATE_OK,
         false -> {
             let row: MachineEdgeBodyCheck = machine_edges[index];
@@ -798,7 +840,8 @@ machine check_edges_selected(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates coercion, return, and successor-edge rows only for machines in `bodies`,
@@ -812,7 +855,7 @@ public machine validate_bodies_selected(
     machine_edges: @[MachineEdgeBodyCheck]
 ) -> u8 {
     let already_sorted: bool8 = u64_is_strictly_sorted(bodies, 0u64);
-    match already_sorted {
+    let outcome: u8 = match already_sorted {
         true -> run_checks(machine_ids, bodies, bodies.length, coercions, returns, machine_edges),
         false ->
             match bodies.length > sorted_scratch.length {
@@ -822,7 +865,8 @@ public machine validate_bodies_selected(
                     run_checks(machine_ids, @sorted_scratch[..], unique_len, coercions, returns, machine_edges)
                 }
             }
-    }
+    };
+    outcome
 
     machine run_checks(
         machine_ids: @[u64],
@@ -832,9 +876,10 @@ public machine validate_bodies_selected(
         returns: @[ReturnBodyCheck],
         machine_edges: @[MachineEdgeBodyCheck]
     ) -> u8
-        requires selected_len <= selected_sorted.length {
+        requires selected_len <= selected_sorted.length
+    {
         let c_status: u8 = check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, 0u64);
-        match c_status != BODY_VALIDATE_OK {
+        let outcome: u8 = match c_status != BODY_VALIDATE_OK {
             true -> c_status,
             false -> {
                 let r_status: u8 = check_returns_selected(machine_ids, selected_sorted, selected_len, returns, 0u64);
@@ -843,6 +888,7 @@ public machine validate_bodies_selected(
                     false -> check_edges_selected(selected_sorted, selected_len, machine_edges, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

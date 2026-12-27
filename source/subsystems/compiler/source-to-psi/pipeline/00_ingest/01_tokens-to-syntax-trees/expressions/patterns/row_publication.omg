@@ -13,7 +13,7 @@ public machine placement(
     base: u64,
     offset: u64
 ) -> Placement {
-    transition {
+    let outcome: Placement = match {
         base >= pending || pending > capacity || published > capacity - pending -> Placement::Invalid,
         offset >= pending - base -> Placement::Done,
         offset >= capacity - published || offset >= capacity - base -> Placement::Invalid,
@@ -22,7 +22,7 @@ public machine placement(
             let end: u64 = capacity - base - offset;
             // Once the gap closes, both ends are live. Swap them until
             // they meet. A middle row is already in its final position.
-            transition first < end && end - first > 1 {
+            match first < end && end - first > 1 {
                 true -> Placement::Move {
                         first: first,
                         last: end - 1,
@@ -31,5 +31,6 @@ public machine placement(
                 false -> Placement::Done
             }
         }
-    }
+    };
+    outcome
 }

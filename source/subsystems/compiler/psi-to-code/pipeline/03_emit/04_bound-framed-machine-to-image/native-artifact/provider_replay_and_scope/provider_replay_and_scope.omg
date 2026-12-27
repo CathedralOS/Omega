@@ -41,8 +41,9 @@ machine req_slice_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires start <= end && end <= reqs.length && index >= start && index <= end
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false ->
             match index == start {
@@ -53,7 +54,8 @@ machine req_slice_strictly_sorted_loop(
                         true -> req_slice_strictly_sorted_loop(reqs, start, end, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine req_slice_contains_binary(
@@ -63,9 +65,10 @@ machine req_slice_contains_binary(
     span: u64
 ) -> bool8
     requires lo <= reqs.length && span <= reqs.length - lo
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < reqs.length - lo {
+    let outcome: bool8 = match half < span && half < reqs.length - lo {
         false -> false,
         true -> {
             let mid: u64 = lo + half;
@@ -92,7 +95,8 @@ machine req_slice_contains_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_plan_by_report_binary(
@@ -103,9 +107,10 @@ machine find_plan_by_report_binary(
 ) -> u64
     requires lo <= plans.length && span <= plans.length - lo
     ensures result <= plans.length
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < plans.length - lo {
+    let outcome: u64 = match half < span && half < plans.length - lo {
         false -> plans.length,
         true -> {
             let mid: u64 = lo + half;
@@ -132,7 +137,8 @@ machine find_plan_by_report_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_plan_by_report_loop(
@@ -141,15 +147,17 @@ machine find_plan_by_report_loop(
     index: u64
 ) -> u64
     requires index <= plans.length
-    terminates by plans.length - index {
-    match index >= plans.length {
+    terminates by plans.length - index
+{
+    let outcome: u64 = match index >= plans.length {
         true -> plans.length,
         false ->
             match plans[index].report_identity == report_id {
                 true -> index,
                 false -> find_plan_by_report_loop(plans, report_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_foreign_stack_contribution(
@@ -160,7 +168,7 @@ public machine validate_foreign_stack_contribution(
     contrib_plan_digest: u64,
     plans: @[SelectedPlanSummary]
 ) -> bool8 {
-    match contrib_plan_report_id == exec_plan_report_id {
+    let outcome: bool8 = match contrib_plan_report_id == exec_plan_report_id {
         false -> false,
         true -> {
             let index: u64 = find_plan_by_report_loop(plans, contrib_plan_report_id, 0u64);
@@ -169,7 +177,8 @@ public machine validate_foreign_stack_contribution(
                 true -> contrib_requirement_id == selected_requirement_id && contrib_plan_digest == plans[index].plan_digest
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_plans_canonical_loop(
@@ -180,8 +189,9 @@ machine validate_plans_canonical_loop(
     prior_id: u64
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    match index >= plans.length {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match index >= plans.length {
         true -> true,
         false -> {
             let position: SelectedPlanSummary = plans[index];
@@ -196,21 +206,23 @@ machine validate_plans_canonical_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_key_lt(
     left: ProviderExecutionKey,
     right: ProviderExecutionKey
 ) -> bool8 {
-    match left.requirement_id != right.requirement_id {
+    let outcome: bool8 = match left.requirement_id != right.requirement_id {
         true -> left.requirement_id < right.requirement_id,
         false ->
             match left.plan_report_id != right.plan_report_id {
                 true -> left.plan_report_id < right.plan_report_id,
                 false -> left.execution_report_id < right.execution_report_id
             }
-    }
+    };
+    outcome
 }
 
 machine exec_key_full_eq(
@@ -229,8 +241,9 @@ machine validate_executions_canonical_loop(
     index: u64
 ) -> bool8
     requires index <= executions.length
-    terminates by executions.length - index {
-    match index >= executions.length {
+    terminates by executions.length - index
+{
+    let outcome: bool8 = match index >= executions.length {
         true -> true,
         false -> {
             let current: ProviderExecutionKey = executions[index];
@@ -262,7 +275,8 @@ machine validate_executions_canonical_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine executions_match_required_loop(
@@ -271,15 +285,17 @@ machine executions_match_required_loop(
     index: u64
 ) -> bool8
     requires executions.length == required.length && index <= executions.length
-    terminates by executions.length - index {
-    match index >= executions.length {
+    terminates by executions.length - index
+{
+    let outcome: bool8 = match index >= executions.length {
         true -> true,
         false ->
             match exec_key_full_eq(executions[index], required[index]) {
                 false -> false,
                 true -> executions_match_required_loop(executions, required, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_execution_roster(
@@ -288,7 +304,7 @@ public machine validate_provider_execution_roster(
     executions: @[ProviderExecutionKey],
     required: @[ProviderExecutionKey]
 ) -> bool8 {
-    match validate_plans_canonical_loop(plans, reqs, 0u64, false, 0u64) {
+    let outcome: bool8 = match validate_plans_canonical_loop(plans, reqs, 0u64, false, 0u64) {
         false -> false,
         true ->
             match validate_executions_canonical_loop(plans, reqs, executions, 0u64) {
@@ -299,7 +315,8 @@ public machine validate_provider_execution_roster(
                         true -> executions_match_required_loop(executions, required, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine d29_ref_occurs_before_loop(
@@ -309,15 +326,17 @@ machine d29_ref_occurs_before_loop(
     index: u64
 ) -> bool8
     requires limit <= refs.length && index <= limit
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match refs[index].operation_id == op_id {
                 true -> true,
                 false -> d29_ref_occurs_before_loop(refs, limit, op_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine d29_refs_valid_strictly_sorted_loop(
@@ -326,8 +345,9 @@ machine d29_refs_valid_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= refs.length
-    terminates by refs.length - index {
-    match index >= refs.length {
+    terminates by refs.length - index
+{
+    let outcome: bool8 = match index >= refs.length {
         true -> true,
         false -> {
             let row: D29ReferenceRow = refs[index];
@@ -340,7 +360,8 @@ machine d29_refs_valid_strictly_sorted_loop(
                 true -> d29_refs_valid_strictly_sorted_loop(expected_terminal, refs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_d29_refs_loop(
@@ -349,8 +370,9 @@ machine validate_d29_refs_loop(
     index: u64
 ) -> bool8
     requires index <= refs.length
-    terminates by refs.length - index {
-    match index >= refs.length {
+    terminates by refs.length - index
+{
+    let outcome: bool8 = match index >= refs.length {
         true -> true,
         false -> {
             let row: D29ReferenceRow = refs[index];
@@ -359,7 +381,8 @@ machine validate_d29_refs_loop(
                 true -> validate_d29_refs_loop(expected_terminal, refs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_d29_op_binary(
@@ -369,9 +392,10 @@ machine is_d29_op_binary(
     span: u64
 ) -> bool8
     requires lo <= refs.length && span <= refs.length - lo
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < refs.length - lo {
+    let outcome: bool8 = match half < span && half < refs.length - lo {
         false -> false,
         true -> {
             let mid: u64 = lo + half;
@@ -398,7 +422,8 @@ machine is_d29_op_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_d29_op_loop(
@@ -407,15 +432,17 @@ machine is_d29_op_loop(
     index: u64
 ) -> bool8
     requires index <= refs.length
-    terminates by refs.length - index {
-    match index >= refs.length {
+    terminates by refs.length - index
+{
+    let outcome: bool8 = match index >= refs.length {
         true -> false,
         false ->
             match refs[index].operation_id == op_id {
                 true -> true,
                 false -> is_d29_op_loop(refs, op_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ops_strictly_sorted_loop(
@@ -426,8 +453,9 @@ machine ops_strictly_sorted_loop(
     prev_op: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index >= ops.length {
         true -> true,
         false -> {
             let current: EmittedOperationRow = ops[index];
@@ -442,7 +470,8 @@ machine ops_strictly_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine op_dup_in_prefix_loop(
@@ -454,8 +483,9 @@ machine op_dup_in_prefix_loop(
     index: u64
 ) -> bool8
     requires limit <= ops.length && index <= limit
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let prev: EmittedOperationRow = ops[index];
@@ -465,7 +495,8 @@ machine op_dup_in_prefix_loop(
                 false -> op_dup_in_prefix_loop(ops, limit, machine_id, op_id, check_module_wide, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_scope_ops_loop(
@@ -477,8 +508,9 @@ machine scan_scope_ops_loop(
     surviving: u64
 ) -> ScopeValidationResult
     requires index <= ops.length && surviving <= index
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: ScopeValidationResult = match index >= ops.length {
         true -> ScopeValidationResult { ok: true, surviving_d29_count: surviving },
         false -> {
             let current: EmittedOperationRow = ops[index];
@@ -511,7 +543,8 @@ machine scan_scope_ops_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_optimized_scope_survivors(
@@ -520,7 +553,7 @@ public machine validate_optimized_scope_survivors(
     d29_refs: @[D29ReferenceRow],
     emitted_ops: @[EmittedOperationRow]
 ) -> ScopeValidationResult {
-    match plan_terminal == expected_terminal {
+    let outcome: ScopeValidationResult = match plan_terminal == expected_terminal {
         false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
         true -> {
             let refs_sorted: bool8 = d29_refs_valid_strictly_sorted_loop(expected_terminal, d29_refs, 0u64);
@@ -533,7 +566,8 @@ public machine validate_optimized_scope_survivors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_strictly_increasing_loop(
@@ -541,21 +575,23 @@ machine u64_strictly_increasing_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= values.length
-    terminates by values.length - index {
-    match index >= values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index >= values.length {
         true -> true,
         false ->
             match values[index - 1u64] < values[index] {
                 false -> false,
                 true -> u64_strictly_increasing_loop(values, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_strictly_increasing(
     values: @[u64]
 ) -> bool8 {
-    match values.length <= 1u64 {
+    transition values.length <= 1u64 {
         true -> true,
         false -> u64_strictly_increasing_loop(values, 1u64)
     }
@@ -568,15 +604,17 @@ machine sorted_subset_advance(
 ) -> u64
     requires index <= superset.length
     ensures result <= superset.length
-    terminates by superset.length - index {
-    match index >= superset.length {
+    terminates by superset.length - index
+{
+    let outcome: u64 = match index >= superset.length {
         true -> index,
         false ->
             match superset[index] < target {
                 true -> sorted_subset_advance(superset, index + 1u64, target),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_subset_merge_loop(
@@ -586,8 +624,9 @@ machine sorted_subset_merge_loop(
     pi: u64
 ) -> bool8
     requires si <= subset.length && pi <= superset.length
-    terminates by subset.length - si {
-    match si >= subset.length {
+    terminates by subset.length - si
+{
+    let outcome: bool8 = match si >= subset.length {
         true -> true,
         false -> {
             let target: u64 = subset[si];
@@ -597,7 +636,8 @@ machine sorted_subset_merge_loop(
                 true -> sorted_subset_merge_loop(subset, superset, si + 1u64, next_pi + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_in_prefix_loop(
@@ -607,15 +647,17 @@ machine u64_in_prefix_loop(
     index: u64
 ) -> bool8
     requires limit <= values.length && index <= limit
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match values[index] == needle {
                 true -> true,
                 false -> u64_in_prefix_loop(values, limit, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_originals_loop(
@@ -624,8 +666,9 @@ machine validate_originals_loop(
     index: u64
 ) -> bool8
     requires index <= originals.length
-    terminates by originals.length - index {
-    match index >= originals.length {
+    terminates by originals.length - index
+{
+    let outcome: bool8 = match index >= originals.length {
         true -> true,
         false -> {
             let id: u64 = originals[index];
@@ -636,19 +679,21 @@ machine validate_originals_loop(
                 true -> validate_originals_loop(originals, object_privates, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_private_originals_roster(
     originals: @[u64],
     object_privates: @[u64]
 ) -> bool8 {
-    match originals.length == 0u64 {
+    let outcome: bool8 = match originals.length == 0u64 {
         true -> true,
         false ->
             match u64_strictly_increasing(originals) && u64_strictly_increasing(object_privates) {
                 true -> sorted_subset_merge_loop(originals, object_privates, 0u64, 0u64),
                 false -> validate_originals_loop(originals, object_privates, 0u64)
             }
-    }
+    };
+    outcome
 }

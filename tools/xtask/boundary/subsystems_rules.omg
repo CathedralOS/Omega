@@ -42,7 +42,7 @@ public machine subsystem_rule_owner(
     rule_index: u64
 ) -> @[u8]
     reaches none {
-    transition rule_index < 20u64 {
+    let outcome: @[u8] = match rule_index < 20u64 {
         true -> rule_owner(rule_index),
         false ->
             match rule_index {
@@ -55,7 +55,8 @@ public machine subsystem_rule_owner(
                 26u64 -> "source/subsystems/package-manager",
                 _ -> ""
             }
-    }
+    };
+    outcome
 }
 
 public machine subsystem_rule_reason(
@@ -100,7 +101,7 @@ machine rule_allows_first_half(
     package_name: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         0u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
@@ -176,7 +177,8 @@ machine rule_allows_first_half(
                 "psi_application_identity_type_identity_grammar"
             ) || |byte_buffers|::slice_equal(package_name, "psi_application_identity_type_identity_index"),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine rule_allows_second_half(
@@ -184,7 +186,7 @@ machine rule_allows_second_half(
     package_name: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         20u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
                 package_name,
@@ -305,7 +307,8 @@ machine rule_allows_second_half(
                 "source_acquisition_selection"
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine subsystem_rule_allows(
@@ -332,14 +335,15 @@ public machine find_subsystem_rule_index(
     ) -> i64
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 && rule_index < TOTAL_SUBSYSTEM_RULES {
+        let outcome: i64 = match remaining > 0u64 && rule_index < TOTAL_SUBSYSTEM_RULES {
             false -> -1i64,
             true ->
                 match |runtime|::under(file, subsystem_rule_owner(rule_index)) {
                     true -> rule_index as i64,
                     false -> scan_rules(file, rule_index +| 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 

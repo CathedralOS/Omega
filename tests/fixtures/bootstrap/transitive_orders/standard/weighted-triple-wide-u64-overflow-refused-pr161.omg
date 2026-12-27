@@ -14,5 +14,5 @@ machine bad_wide_triple(
 }
 
 public machine main() -> u8 {
-    match bad_wide_triple(0u64, 1u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match bad_wide_triple(0u64, 1u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

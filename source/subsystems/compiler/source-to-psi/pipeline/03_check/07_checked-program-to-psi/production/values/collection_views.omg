@@ -21,7 +21,7 @@ machine sequence(
     shape: |codec|::NominalSequence
 ) -> u64 {
     let key: u64 = (ty as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         ty == 0 || key >= ids.length -> 0,
         ids[key] != 0 -> ids[key],
         _ -> {
@@ -29,7 +29,8 @@ machine sequence(
             ids[key] = id;
             id
         }
-    }
+    };
+    outcome
 }
 
 // Byte slices have their own wire carrier. Other fixed scalar
@@ -64,13 +65,13 @@ public machine declare_scalar_slice(
     let slice: u32 = |types|::type_data_a(@typed.pool, ty);
     let element: u32 = |types|::type_data_a(@typed.pool, slice);
     let index: u64 = (element as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         !scalar_slice(@typed.pool, ty) || index >= map.ids.length -> 0,
         _ -> {
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
             let id: u64 = |codec|::scalar_storage_type(input, carrier, false, 0);
             let existing_id: u64 = |storage|::id_at(map, index);
-            transition {
+            match {
                 id == 0 || (existing_id != 0 && existing_id != id) -> 0,
                 _ -> {
                     |storage|::set_id(map, index, id);
@@ -78,7 +79,8 @@ public machine declare_scalar_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The borrowed parameter stores a bare slice. Its reference descriptor is
@@ -102,7 +104,7 @@ public machine declared_element(
     };
     let element: u32 = |types|::type_data_a(pool, slice);
     let storage: u64 = source.storage;
-    transition {
+    let outcome: u64 = match {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
         expected_access == 0u8 || |types|::type_data_c(pool, ty) != 0 -> 0,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE || (!|projection|::nominal(pool, element) && !scalar_slice(pool, ty)) -> 0,
@@ -118,7 +120,8 @@ public machine declared_element(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // A field may borrow storage inside another array. Check the declaration
@@ -165,7 +168,7 @@ public machine measure_with_access(
     let argument: u64 = input.struct_arg_count;
     let item: u64 = input.struct_op_count;
     let target: u64 = input.op_count;
-    transition {
+    let outcome: bool8 = match {
         argument >= input.struct_args.length || item >= input.struct_ops.length || target >= input.ops.length -> false,
         _ -> {
             input.struct_args[argument] = |codec|::PublishedStructArg {
@@ -193,7 +196,8 @@ public machine measure_with_access(
             input.op_count = target + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine shared_descriptor(
@@ -254,7 +258,7 @@ machine establish_with_window(
     let slice: u32 = |types|::type_data_a(@typed.pool, inst.type_id as u32);
     let access_kind: u32 = |types|::type_data_b(@typed.pool, inst.type_id as u32);
     let mutable_view: bool8 = access_kind == |types|::REF_ACCESS_MUTABLE;
-    transition {
+    let outcome: bool8 = match {
         base == 0 || base > slot -> false,
         at >= program.insts.length || at >= places.length -> false,
         !allow_window && (inst.arg_b != 0 || inst.imm_u64 != 0) -> false,
@@ -293,7 +297,7 @@ machine establish_with_window(
                 false ->
                     root_place.access == |tags|::ACCESS_OWNED || root_place.access == |tags|::ACCESS_SHARED_BORROW || root_place.access == |tags|::ACCESS_MUTABLE_BORROW
             };
-            transition {
+            match {
                 origin_id == 0 || array_storage == 0 || !source_ok -> false,
                 !whole_source && (path.count == 0 || path.count > 16) -> false,
                 |types|::type_kind(@typed.pool, array_ty) != |types|::TY_KIND_ARRAY || |types|::type_data_a(@typed.pool, array_ty) != element -> false,
@@ -314,7 +318,7 @@ machine establish_with_window(
                         _ -> shared_descriptor(inst.type_id as u32, id, map, input)
                     };
                     let seg_start: u64 = input.path_seg_count;
-                    transition seg_start > |codec|::CANONICAL_MAX_PATH_SEGS {
+                    match seg_start > |codec|::CANONICAL_MAX_PATH_SEGS {
                         true -> false,
                         false -> {
                             let place: u64 = match {
@@ -331,7 +335,7 @@ machine establish_with_window(
                                         descriptor
                                     )
                             };
-                            transition place != 0 && formal != 0 && slot < places.length {
+                            match place != 0 && formal != 0 && slot < places.length {
                                 false -> false,
                                 true -> {
                                     places[slot] = |projection|::Place {
@@ -351,7 +355,8 @@ machine establish_with_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine release_view(
@@ -359,7 +364,7 @@ machine release_view(
     producer: u64,
     view: |projection|::Place
 ) -> u64 {
-    transition !|codec|::release_reference(input, producer, view.id) {
+    let outcome: u64 = match !|codec|::release_reference(input, producer, view.id) {
         true -> 0,
         false ->
             match view.parent_view != 0 {
@@ -370,7 +375,8 @@ machine release_view(
                         false -> 0
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Retire just this call's temporaries. A nested call can run while a
@@ -400,18 +406,18 @@ machine release_arguments(
 ) -> u64
     terminates by count
 {
-    transition {
+    let outcome: u64 = match {
         count == 0 -> producer,
         start >= program.args.length -> 0,
         _ -> {
             let value: u64 = |ir|::args_at(program, start) as u64;
-            transition {
+            match {
                 value == 0 || value > program.insts.length || value > places.length -> 0,
                 |ir|::insts_at(program, value - 1).op != |ir|::OP_COLLECTION_WINDOW && !|returned_borrow|::temporary(|ir|::insts_at(program, value - 1).op, places[value - 1], input) ->
                     release_arguments(program, start + 1, count - 1, places, input, producer),
                 _ -> {
                     let after: u64 = release_view(input, producer, places[value - 1]);
-                    transition after == 0 {
+                    match after == 0 {
                         true -> 0,
                         false -> {
                             places[value - 1] = |projection|::Place { .. };
@@ -421,7 +427,8 @@ machine release_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Close scoped boundary results in reverse formation order, exactly once
@@ -437,7 +444,7 @@ public machine finish_block(
 ) -> u64
     terminates by end
 {
-    transition {
+    let outcome: u64 = match {
         pending == 0 -> producer,
         end <= first || end > places.length -> 0,
         places[end - 1].resident_source as u64 != end -> finish_block(places, input, first, end - 1, producer, pending),
@@ -446,11 +453,11 @@ public machine finish_block(
                 true -> 2u64,
                 false -> 1u64
             };
-            transition pending < needed {
+            match pending < needed {
                 true -> 0,
                 false -> {
                     let after: u64 = release_view(input, producer, places[end - 1]);
-                    transition after == 0 {
+                    match after == 0 {
                         true -> 0,
                         false -> {
                             places[end - 1] = |projection|::Place { .. };
@@ -460,5 +467,6 @@ public machine finish_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }

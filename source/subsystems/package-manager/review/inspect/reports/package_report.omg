@@ -81,8 +81,9 @@ machine digest32_cmp(
         index: u64
     ) -> i8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: i8 = match index < 32u64 {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -93,7 +94,8 @@ machine digest32_cmp(
                         }
                 },
             _ -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -102,7 +104,7 @@ machine span_eq(
     left: |ren|::TextSpan,
     right: |ren|::TextSpan
 ) -> bool8 {
-    match left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
+    transition left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
         true -> |ren|::bytes_eq(@pool[left.start..left.start + left.len], @pool[right.start..right.start + right.len]),
         _ -> false
     }
@@ -121,8 +123,9 @@ machine effective_ceiling(
     buf_len: u64,
     max_bytes: u64
 ) -> u64
-    ensures result <= buf_len {
-    match max_bytes <= buf_len {
+    ensures result <= buf_len
+{
+    transition max_bytes <= buf_len {
         true -> max_bytes,
         _ -> buf_len
     }
@@ -171,7 +174,7 @@ public machine bounded_push(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ -> {
             let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
@@ -199,7 +202,8 @@ public machine bounded_push(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_push_u64(
@@ -207,7 +211,7 @@ public machine bounded_push_u64(
     buffer: @mutable [u8],
     value: u64
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ -> {
             let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
@@ -236,7 +240,8 @@ public machine bounded_push_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_push_quoted(
@@ -244,7 +249,7 @@ public machine bounded_push_quoted(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ -> {
             let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
@@ -273,7 +278,8 @@ public machine bounded_push_quoted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_push_hex(
@@ -281,7 +287,7 @@ public machine bounded_push_hex(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ -> {
             let capacity: u64 = effective_ceiling(buffer.length, out.maximum_bytes);
@@ -310,7 +316,8 @@ public machine bounded_push_hex(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search over `changes` sorted by `key_digest` (O(log P) lookup).
@@ -318,8 +325,9 @@ public machine find_change_by_key(
     changes: @[InspectionChangeEntry],
     key: @[u8; 32]
 ) -> u64
-    ensures result <= changes.length {
-    match changes.length == 0u64 {
+    ensures result <= changes.length
+{
+    let outcome: u64 = match changes.length == 0u64 {
         true -> 0u64,
         _ -> {
             let first_cmp: i8 = digest32_cmp(@changes[0u64].key_digest, key);
@@ -348,7 +356,8 @@ public machine find_change_by_key(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         changes: @[InspectionChangeEntry],
@@ -358,8 +367,9 @@ public machine find_change_by_key(
     ) -> u64
         requires lo <= changes.length && span <= changes.length - lo
         ensures result <= changes.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 let remaining: u64 = span - half;
@@ -380,7 +390,8 @@ public machine find_change_by_key(
                 }
             },
             _ -> changes.length
-        }
+        };
+        outcome
     }
 }
 
@@ -413,7 +424,7 @@ public machine validate_package_inspection_context(
     reviews: @[InspectionReviewEntry],
     pool: @[u8]
 ) -> u8 {
-    match has_accepted && !span_eq(pool, accepted_target, target) {
+    let outcome: u8 = match has_accepted && !span_eq(pool, accepted_target, target) {
         true -> REPORT_ERR_ACCEPTED_TARGET_MISMATCH,
         _ ->
             match has_fresh && has_unavailable {
@@ -435,7 +446,8 @@ public machine validate_package_inspection_context(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine sum_change_contexts(
         changes: @[InspectionChangeEntry],
@@ -443,8 +455,9 @@ public machine validate_package_inspection_context(
         accumulator: u64
     ) -> u64
         requires index <= changes.length
-        terminates by changes.length - index {
-        transition index < changes.length {
+        terminates by changes.length - index
+    {
+        let outcome: u64 = match index < changes.length {
             true -> {
                 let count: u64 = changes[index].contexts_len;
                 match count <= 18446744073709551615u64 - accumulator {
@@ -453,7 +466,8 @@ public machine validate_package_inspection_context(
                 }
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 
     machine find_review_occurrence(
@@ -464,15 +478,17 @@ public machine validate_package_inspection_context(
     ) -> u64
         requires index <= reviews.length
         ensures result <= reviews.length
-        terminates by reviews.length - index {
-        transition index < reviews.length {
+        terminates by reviews.length - index
+    {
+        let outcome: u64 = match index < reviews.length {
             true ->
                 match reviews[index].context.purpose == purpose && digest32_cmp(@reviews[index].key_digest, key) == 0i8 {
                     true -> index,
                     _ -> find_review_occurrence(reviews, key, purpose, index + 1u64)
                 },
             _ -> reviews.length
-        }
+        };
+        outcome
     }
 
     machine check_contexts(
@@ -483,8 +499,9 @@ public machine validate_package_inspection_context(
         ci: u64
     ) -> bool8
         requires ci <= ctxs.length
-        terminates by ctxs.length - ci {
-        transition ci < ctxs.length {
+        terminates by ctxs.length - ci
+    {
+        let outcome: bool8 = match ci < ctxs.length {
             true -> {
                 let check_context: InspectionContextRecord = ctxs[ci];
                 let r_idx: u64 = find_review_occurrence(reviews, @pkg.key_digest, check_context.purpose, 0u64);
@@ -502,7 +519,8 @@ public machine validate_package_inspection_context(
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine check_packages(
@@ -514,8 +532,9 @@ public machine validate_package_inspection_context(
         pi: u64
     ) -> u8
         requires pi <= pkgs.length
-        terminates by pkgs.length - pi {
-        transition pi < pkgs.length {
+        terminates by pkgs.length - pi
+    {
+        let outcome: u8 = match pi < pkgs.length {
             true -> {
                 let pkg: InspectionPackageRecord = pkgs[pi];
                 let ch_idx: u64 = find_change_by_key(changes, @pkg.key_digest);
@@ -537,7 +556,8 @@ public machine validate_package_inspection_context(
                 }
             },
             _ -> REPORT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -552,7 +572,8 @@ public machine build_package_display_index(
     entries_out: @mutable [PackageDisplayEntry]
 ) -> u64
     requires packages.length <= entries_out.length
-    ensures result == packages.length {
+    ensures result == packages.length
+{
     populate_entries_pass(packages, pool, entries_out, 0u64, 0u64, false);
     match packages.length > 1u64 && !entries_sorted_by_digest(entries_out, packages.length, 1u64) {
         true -> {
@@ -568,14 +589,15 @@ public machine build_package_display_index(
         run_end: u64
     )
         requires entry_index <= run_end && run_end <= entries_out.length
-        terminates by run_end - entry_index {
-        transition entry_index < run_end {
+        terminates by run_end - entry_index
+    {
+        match entry_index < run_end {
             true -> {
                 entries_out[entry_index].ambiguous_name = true;
                 mark_run_ambiguous(entries_out, entry_index + 1u64, run_end)
             },
             _ -> {}
-        }
+        };
     }
 
     machine populate_entries_pass(
@@ -587,8 +609,9 @@ public machine build_package_display_index(
         has_distinct_digest: bool8
     )
         requires run_start <= current_index && current_index <= packages.length && packages.length <= entries_out.length
-        terminates by packages.length - current_index {
-        transition current_index < packages.length {
+        terminates by packages.length - current_index
+    {
+        match current_index < packages.length {
             true -> {
                 entries_out[current_index] = PackageDisplayEntry {
                     key_digest: packages[current_index].key_digest,
@@ -626,7 +649,7 @@ public machine build_package_display_index(
                     _ -> {}
                 };
             }
-        }
+        };
     }
 
     machine entries_sorted_by_digest(
@@ -635,15 +658,17 @@ public machine build_package_display_index(
         scan_index: u64
     ) -> bool8
         requires entry_count <= entries.length && scan_index >= 1u64 && scan_index <= entry_count
-        terminates by entry_count - scan_index {
-        transition scan_index < entry_count {
+        terminates by entry_count - scan_index
+    {
+        let outcome: bool8 = match scan_index < entry_count {
             true ->
                 match digest32_cmp(@entries[scan_index - 1u64].key_digest, @entries[scan_index].key_digest) > 0i8 {
                     true -> false,
                     _ -> entries_sorted_by_digest(entries, entry_count, scan_index + 1u64)
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down_entry_by_digest(
@@ -652,9 +677,10 @@ public machine build_package_display_index(
         heap_size: u64
     )
         requires heap_size <= entries.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let tail_count: u64 = heap_size - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -669,7 +695,7 @@ public machine build_package_display_index(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && digest32_cmp(
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && digest32_cmp(
                         @entries[root_index].key_digest,
                         @entries[largest_child].key_digest
                     ) < 0i8 {
@@ -682,7 +708,7 @@ public machine build_package_display_index(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap_entries(
@@ -691,15 +717,16 @@ public machine build_package_display_index(
         remaining_roots: u64
     )
         requires heap_size <= entries.length && remaining_roots <= heap_size
-        terminates by remaining_roots {
-        transition remaining_roots == 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down_entry_by_digest(entries, root_index, heap_size);
                 build_max_heap_entries(entries, heap_size, root_index)
             }
-        }
+        };
     }
 
     machine drain_max_heap_entries(
@@ -707,8 +734,9 @@ public machine build_package_display_index(
         heap_size: u64
     )
         requires heap_size <= entries.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -718,14 +746,15 @@ public machine build_package_display_index(
                 sift_down_entry_by_digest(entries, 0u64, last_index);
                 drain_max_heap_entries(entries, last_index)
             }
-        }
+        };
     }
 
     machine heapsort_entries_by_digest(
         entries: @mutable [PackageDisplayEntry],
         entry_count: u64
     )
-        requires entry_count <= entries.length {
+        requires entry_count <= entries.length
+    {
         build_max_heap_entries(entries, entry_count, entry_count / 2u64);
         drain_max_heap_entries(entries, entry_count)
     }
@@ -736,8 +765,9 @@ public machine find_package_display_entry_by_digest(
     display_entries: @[PackageDisplayEntry],
     owner_digest: @[u8; 32]
 ) -> u64
-    ensures result <= display_entries.length {
-    match display_entries.length == 0u64 {
+    ensures result <= display_entries.length
+{
+    let outcome: u64 = match display_entries.length == 0u64 {
         true -> 0u64,
         _ -> {
             let first_cmp: i8 = digest32_cmp(@display_entries[0u64].key_digest, owner_digest);
@@ -766,7 +796,8 @@ public machine find_package_display_entry_by_digest(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine search_entry(
         display_entries: @[PackageDisplayEntry],
@@ -776,8 +807,9 @@ public machine find_package_display_entry_by_digest(
     ) -> u64
         requires low_index <= display_entries.length && remaining_span <= display_entries.length - low_index
         ensures result <= display_entries.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let upper_span: u64 = remaining_span - half_span;
@@ -798,7 +830,8 @@ public machine find_package_display_entry_by_digest(
                 }
             },
             _ -> display_entries.length
-        }
+        };
+        outcome
     }
 }
 
@@ -813,7 +846,7 @@ public machine render_nominal_owner_name_indexed(
     display_entries: @[PackageDisplayEntry],
     pool: @[u8]
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ ->
             match out.measure_only {
@@ -831,7 +864,8 @@ public machine render_nominal_owner_name_indexed(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_body(
         out: @mutable BoundedOutput,
@@ -897,7 +931,7 @@ public machine render_nominal_owner_name_indexed(
                     }
                 }
         };
-        match prefix_status != REPORT_OK {
+        transition prefix_status != REPORT_OK {
             true -> prefix_status,
             _ -> bounded_push_quoted(out, buffer, symbol_path)
         }
@@ -915,7 +949,7 @@ public machine render_nominal_owner_name(
     packages: @[InspectionPackageRecord],
     pool: @[u8]
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ ->
             match out.measure_only {
@@ -933,7 +967,8 @@ public machine render_nominal_owner_name(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_body(
         out: @mutable BoundedOutput,
@@ -1000,7 +1035,7 @@ public machine render_nominal_owner_name(
                     }
                 }
         };
-        match prefix_st != REPORT_OK {
+        transition prefix_st != REPORT_OK {
             true -> prefix_st,
             _ -> bounded_push_quoted(out, buffer, symbol_path)
         }
@@ -1013,15 +1048,17 @@ public machine render_nominal_owner_name(
     ) -> u64
         requires index <= packages.length
         ensures result <= packages.length
-        terminates by packages.length - index {
-        transition index < packages.length {
+        terminates by packages.length - index
+    {
+        let outcome: u64 = match index < packages.length {
             true ->
                 match digest32_cmp(@packages[index].key_digest, digest) == 0i8 {
                     true -> index,
                     _ -> find_pkg_by_digest(packages, digest, index + 1u64)
                 },
             _ -> packages.length
-        }
+        };
+        outcome
     }
 
     machine count_same_name(
@@ -1032,8 +1069,9 @@ public machine render_nominal_owner_name(
         accumulator: u64
     ) -> u64
         requires index <= packages.length && accumulator <= index
-        terminates by packages.length - index {
-        transition index < packages.length {
+        terminates by packages.length - index
+    {
+        let outcome: u64 = match index < packages.length {
             true -> {
                 let span: |ren|::TextSpan = packages[index].name;
                 let matches: bool8 = match span.start <= pool.length && span.len <= pool.length - span.start {
@@ -1047,7 +1085,8 @@ public machine render_nominal_owner_name(
                 count_same_name(packages, pool, name_bytes, index + 1u64, next_acc)
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -1065,7 +1104,7 @@ public machine render_build_snapshot_summary(
     pool: @[u8],
     verbose: bool8
 ) -> u8 {
-    match out.failed {
+    let outcome: u8 = match out.failed {
         true -> out.error_code,
         _ ->
             match out.measure_only {
@@ -1121,7 +1160,8 @@ public machine render_build_snapshot_summary(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_body(
         out: @mutable BoundedOutput,
@@ -1147,7 +1187,7 @@ public machine render_build_snapshot_summary(
         let p_seal_tail: [u8; 30] = "; each sealed entry: --details";
         let nl: [u8; 1] = "\n";
 
-        match !has_observation {
+        let outcome: u8 = match !has_observation {
             true -> bounded_push(out, buffer, @p_none[..]),
             _ -> {
                 match has_captured_inventory {
@@ -1189,7 +1229,8 @@ public machine render_build_snapshot_summary(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_settled(
@@ -1202,8 +1243,9 @@ public machine render_build_snapshot_summary(
         index: u64
     )
         requires index <= paths.length
-        terminates by paths.length - index {
-        transition index < paths.length && !out.failed {
+        terminates by paths.length - index
+    {
+        match index < paths.length && !out.failed {
             true -> {
                 let span: |ren|::TextSpan = paths[index];
                 match span.start <= pool.length && span.len <= pool.length - span.start {
@@ -1220,7 +1262,7 @@ public machine render_build_snapshot_summary(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine emit_sealed(
@@ -1232,8 +1274,9 @@ public machine render_build_snapshot_summary(
         index: u64
     )
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length && !out.failed {
+        terminates by entries.length - index
+    {
+        match index < entries.length && !out.failed {
             true -> {
                 let entry: SealedOutputEntry = entries[index];
                 let p_item: [u8; 16] = "  sealed-output ";
@@ -1291,6 +1334,6 @@ public machine render_build_snapshot_summary(
                 }
             },
             _ -> {}
-        }
+        };
     }
 }

@@ -8,7 +8,8 @@ public trait BackendWasmIdTableAndImportsExportsTests {
 public data BackendWasmIdTableAndImportsExportsTestFn = machine() crashes? Trap;
 
 public machine run_wasm_id_table_and_imports_exports_test<const Test: BackendWasmIdTableAndImportsExportsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -16,8 +17,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine require_true(
 
 public machine test_sorted_ids_preserve_slots_and_replace_in_a_full_prefix()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|wasm_mod|::FlatIdEntry; 3];
     require_true((|wasm_mod|::insert_id(@mutable rows[..], 0, 700, 0) in |wasm_mod|::IdInsertion::Inserted) == true);
     require_true((|wasm_mod|::insert_id(@mutable rows[..], 1, 2, 1) in |wasm_mod|::IdInsertion::Inserted) == true);
@@ -52,8 +55,9 @@ machine insert_many_map(
 )
     crashes? Trap
     requires offset <= 45u64
-    terminates by 45u64 - offset {
-    transition offset == 45u64 {
+    terminates by 45u64 - offset
+{
+    match offset == 45u64 {
         true -> {},
         false -> {
             mutable replaced: bool8 = false;
@@ -62,12 +66,13 @@ machine insert_many_map(
             require_true(!replaced);
             insert_many_map(entries, count_ref, offset + 1u64)
         }
-    }
+    };
 }
 
 public machine test_flat_id_map_and_flat_set_operations()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable map_entries: [|wasm_mod|::FlatIdEntry; 48];
     mutable map_count: u64 = 0u64;
 
@@ -108,7 +113,8 @@ public machine test_flat_id_map_and_flat_set_operations()
 
 public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable by_boundary: [|wasm_mod|::FlatIdEntry; 8];
     mutable by_boundary_count: u64 = 0u64;
     mutable by_module_name: [|wasm_mod|::WasmImportKeyEntry; 8];
@@ -270,7 +276,8 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
 
 public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. FlatSet slice beyond MAX_FLAT_ENTRIES = 32 (48 reverse-inserted items + dedup + full fail-closed).
     mutable set_items: [u64; 48];
     mutable set_count: u64 = 0u64;
@@ -417,7 +424,8 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires remaining <= 48u64
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -425,7 +433,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
                 require_true(|wasm_mod|::flat_set_insert_slice(items, count, index * 10u64));
                 insert_set_reverse(items, count, index)
             }
-        }
+        };
     }
 
     machine verify_set_sorted(
@@ -434,14 +442,15 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires index <= items.length && items.length <= 48u64
-        terminates by items.length - index {
+        terminates by items.length - index
+    {
         match index == items.length {
             true -> {},
             false -> {
                 require_true(items[index] == index * 10u64);
                 verify_set_sorted(items, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_unique_imports_reverse(
@@ -455,7 +464,8 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         crashes? Trap
         requires remaining <= 23u64
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -473,7 +483,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
                 ));
                 push_unique_imports_reverse(by_boundary_entries, by_boundary_count, by_module_name, unique_import_count, entry_func_indices, entry_count, index)
             }
-        }
+        };
     }
 
     machine fill_boundary_params(
@@ -482,7 +492,8 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     )
         reaches none
         requires index <= params.length
-        terminates by params.length - index {
+        terminates by params.length - index
+    {
         match index == params.length {
             true -> {},
             false -> {
@@ -498,6 +509,6 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
                 };
                 fill_boundary_params(params, index + 1u64)
             }
-        }
+        };
     }
 }

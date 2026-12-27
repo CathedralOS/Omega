@@ -28,7 +28,7 @@ public machine append(
             writer.length = next.next_pos;
         },
         false -> {}
-    }
+    };
 }
 
 machine put(
@@ -43,7 +43,7 @@ machine put(
             writer.length = next.next_pos;
         },
         false -> {}
-    }
+    };
 }
 
 public machine atom(
@@ -74,15 +74,16 @@ public machine atom(
         offset: u64
     )
         requires offset <= value.length
-        terminates by value.length - offset {
+        terminates by value.length - offset
+    {
         let out_pos: u64 = writer.length;
-        transition offset < value.length && writer.ok {
+        match offset < value.length && writer.ok {
             true ->
                 match value.length >= 8u64 && offset <= value.length - 8u64 && out_pos <= output.length && output.length - out_pos >= 8u64 {
                     true -> {
                         let word: u64 = |byte_obs|::load_u64_le(value, offset);
                         let hit: u64 = has_zero_byte(word ^ 6655295901103053916u64) | has_zero_byte(word ^ 2893606913523066920u64) | has_zero_byte(word ^ 2965947086361143593u64) | has_zero_byte(word ^ 3182967604875373612u64);
-                        transition hit == 0u64 {
+                        match hit == 0u64 {
                             true -> {
                                 |byte_obs|::store_u64_le(output, out_pos, word);
                                 writer.length = out_pos + 8u64;
@@ -110,7 +111,7 @@ public machine atom(
                     }
                 },
             false -> {}
-        }
+        };
     }
 }
 
@@ -130,12 +131,13 @@ public machine decimal(
         end: u64
     )
         requires end <= digits.length
-        terminates by end {
-        transition end > 0 {
+        terminates by end
+    {
+        match end > 0 {
             true -> {
                 let position: u64 = end - 1;
                 digits[position] = ((value % 10) + 48) as u8;
-                transition value >= 10 {
+                match value >= 10 {
                     true -> fill(output, writer, value / 10, digits, position),
                     false -> append(output, writer, @digits[position..digits.length])
                 }
@@ -143,7 +145,7 @@ public machine decimal(
             false -> {
                 writer.ok = false;
             }
-        }
+        };
     }
 }
 
@@ -169,7 +171,7 @@ public machine hex(
         false -> {
             writer.ok = false;
         }
-    }
+    };
 }
 
 public machine byte_atom(

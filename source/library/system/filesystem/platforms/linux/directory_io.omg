@@ -69,7 +69,8 @@ public X86 satisfies OpenBeneath {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    {
         let how: [u64; 3] = options(flags, mode);
         blocks? X86Calls::openat2(root, path, @how, 24)
     }
@@ -79,7 +80,8 @@ public X86 satisfies OpenBeneath {
         name: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    {
         |x64|::PosixFilesystemLinux::mkdirat(parent, name, mode)
     }
 
@@ -89,13 +91,15 @@ public X86 satisfies OpenBeneath {
         destination: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemNamespaceMutation
+    {
         |x64|::PosixFilesystemLinux::renameat(source, from, destination, to)
     }
 
     machine metadata_size(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         144
     }
 }
@@ -120,7 +124,8 @@ public Arm64 satisfies OpenBeneath {
         mode: u32
     ) -> i32
         blocks?
-        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    {
         let how: [u64; 3] = options(flags, mode);
         blocks? Arm64Calls::openat2(root, path, @how, 24)
     }
@@ -130,7 +135,8 @@ public Arm64 satisfies OpenBeneath {
         name: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    {
         |arm64|::PosixFilesystemLinuxArm64::mkdirat(parent, name, mode)
     }
 
@@ -140,46 +146,57 @@ public Arm64 satisfies OpenBeneath {
         destination: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |auth|::FilesystemNamespaceMutation {
+        reaches |auth|::FilesystemNamespaceMutation
+    {
         |arm64|::PosixFilesystemLinuxArm64::renameat(source, from, destination, to)
     }
 
     machine metadata_size(
     ) -> u64
-        reaches none {
+        reaches none
+    {
         128
     }
 }
 
 // Only regular files and directories may enter the mapped namespace.
-public machine check_pinned(fd: i32, flags: u32) -> i32
-    reaches |auth|::FilesystemMetadataQuery {
+public machine check_pinned(
+    fd: i32,
+    flags: u32
+) -> i32
+    reaches |auth|::FilesystemMetadataQuery
+{
     mutable context: |adapter|::PosixFilesystem;
     let status: i32 = |posix|::PosixFilesystemHost::read_file_metadata(fd, @mutable context.stat_buf);
-    transition {
+    let outcome: i32 = match {
         status < 0 -> status,
         fd < 0 || flags > 2147483647 -> (-22),
         _ -> {
             let kind: |adapter|::PosixDirectoryKind = |posix|::PosixFilesystemTarget::decode_directory_kind(@mutable context);
-            transition {
+            match {
                 kind in |adapter|::PosixDirectoryKind::Other -> (-13),
                 (flags & 65536u32) != 0 && !(kind in |adapter|::PosixDirectoryKind::Directory) -> (-20),
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Inspect the held object before any potentially blocking open or truncation.
 // Reopen the checked descriptor through procfs, never the guest's name.
-public machine reopen_checked(fd: i32, flags: u32) -> i32
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation {
+public machine reopen_checked(
+    fd: i32,
+    flags: u32
+) -> i32
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+{
     let status: i32 = check_pinned(fd, flags);
-    transition status < 0 || fd < 0 || flags > 2147483647 {
+    let outcome: i32 = match status < 0 || fd < 0 || flags > 2147483647 {
         true -> status,
         false -> {
             let directory: i32 = |posix|::PosixFilesystemHost::open("/proc/self/fd", 2686976);
-            transition directory < 0 {
+            match directory < 0 {
                 true -> directory,
                 false -> {
                     mutable name: [u8; 10];
@@ -194,20 +211,27 @@ public machine reopen_checked(fd: i32, flags: u32) -> i32
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
-machine decimal(name: @mutable [u8], value: u32, end: u64) -> u64
+machine decimal(
+    name: @mutable [u8],
+    value: u32,
+    end: u64
+) -> u64
     requires end <= name.length
-    terminates by end {
-    transition end == 0 {
-        true -> 0,
-        false -> {
+    terminates by end
+{
+    match end > 0 {
+        true -> {
             name[end - 1] = 48u8 + ((value % 10u32) as u8);
-            match value < 10 {
-                true -> end - 1,
-                false -> decimal(name, value / 10u32, end - 1)
-            }
-        }
+        },
+        false -> {}
+    };
+    transition {
+        end == 0 -> 0,
+        value < 10 -> end - 1,
+        _ -> decimal(name, value / 10u32, end - 1)
     }
 }

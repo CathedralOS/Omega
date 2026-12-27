@@ -102,15 +102,17 @@ machine unit_list_contains(
         unit_index: u64
     ) -> bool8
         requires unit_index <= values.length
-        terminates by values.length - unit_index {
-        match unit_index < values.length {
+        terminates by values.length - unit_index
+    {
+        let outcome: bool8 = match unit_index < values.length {
             false -> false,
             true ->
                 match values[unit_index] == needle {
                     true -> true,
                     false -> scan(values, needle, unit_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -128,8 +130,9 @@ machine find_reservation_overlay_name(
         overlay_index: u64
     ) -> |register_vocabulary|::SliceRange
         requires overlay_index <= overlays.length
-        terminates by overlays.length - overlay_index {
-        match overlay_index < overlays.length {
+        terminates by overlays.length - overlay_index
+    {
+        let outcome: |register_vocabulary|::SliceRange = match overlay_index < overlays.length {
             false -> |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
             true -> {
                 let candidate: |register_vocabulary|::SliceRange = overlays[overlay_index].name;
@@ -142,7 +145,8 @@ machine find_reservation_overlay_name(
                     false -> scan(overlays, pool, expected_name, overlay_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -186,7 +190,8 @@ public machine assemble_register_environments(
         && view_pool.length == 256u64
         && pres_names.length == 256u64
         && targets.length == rows.length
-        && targets.length == force_overlay.length {
+        && targets.length == force_overlay.length
+{
     mutable x86_model: ValidatedModel;
     mutable arm_model: ValidatedModel;
     assemble(
@@ -240,8 +245,9 @@ public machine assemble_register_environments(
             && targets.length == rows.length
             && targets.length == force_overlay.length
             && index <= targets.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        match index < targets.length {
             true -> {
                 let target: |target_profile|::NativeTarget = targets[index];
                 let plan: RegisterEnvironmentPlan = match target.architecture {
@@ -305,7 +311,7 @@ public machine assemble_register_environments(
                 )
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -315,7 +321,7 @@ public machine check_register_request(
     requested_unit_id: u16
 ) -> RegisterEnvironmentPlan {
     let count: u64 = row.plan.reserved_unit_count;
-    match !row.plan.ok || !check_allocatable_unit {
+    let outcome: RegisterEnvironmentPlan = match !row.plan.ok || !check_allocatable_unit {
         true -> row.plan,
         false ->
             match count <= 64u64 {
@@ -326,7 +332,8 @@ public machine check_register_request(
                         false -> row.plan
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Builds and validates the canonical physical register model, preservation
@@ -365,7 +372,8 @@ public machine assemble_and_verify_register_environment(
         && name_pool.length == 4096u64
         && unit_pool.length == 1536u64
         && view_pool.length == 256u64
-        && pres_names.length == 256u64 {
+        && pres_names.length == 256u64
+{
     let targets: [|target_profile|::NativeTarget; 1] = [native_target];
     let overlays: [bool8; 1] = [force_darwin_platform_overlay];
     mutable rows: [RegisterEnvironmentRow; 1];
@@ -411,7 +419,8 @@ machine assemble_x86_64_environment(
         && name_pool.length == 4096u64
         && unit_pool.length == 1536u64
         && view_pool.length == 256u64
-        && pres_names.length == 256u64 {
+        && pres_names.length == 256u64
+{
     let layout: |x86_physical_model|::X86PhysicalModelLayout = |x86_physical_model|::build_x86_64_physical_register_model(
         @mutable units[0u64..116u64],
         @mutable views[0u64..121u64],
@@ -422,8 +431,8 @@ machine assemble_x86_64_environment(
         unit_pool,
         view_pool
     );
-    transition !layout.ok || layout.unit_count != 116u64 || layout.view_count != 121u64 || layout.class_count != 11u64 || layout.convention_count != 2u64
-            || layout.reservation_count != 6u64 {
+    let outcome: RegisterEnvironmentPlan = match !layout.ok || layout.unit_count != 116u64 || layout.view_count != 121u64 || layout.class_count != 11u64
+            || layout.convention_count != 2u64 || layout.reservation_count != 6u64 {
         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 1u8),
         false -> {
             match model.ready {
@@ -446,11 +455,11 @@ machine assemble_x86_64_environment(
                 true -> {}
             };
             let validation: |register_model|::PhysicalModelValidationResult = model.result;
-            transition validation.error != |register_model|::REG_MODEL_OK {
+            match validation.error != |register_model|::REG_MODEL_OK {
                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, validation.error),
                 false -> {
                     let conv_opt: |x86_physical_model|::OptConventionIndex = |x86_physical_model|::x86_64_preservation_convention_index_for_target(native_target);
-                    transition !conv_opt.some {
+                    match !conv_opt.some {
                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PRESERVATION_CATALOG_INVALID, 1u8),
                         false -> {
                             let preservation: |x86_preservation_storage|::X86PreservationCatalogResult = |x86_preservation_storage|::x86_64_preservation_storage_catalog(
@@ -469,7 +478,7 @@ machine assemble_x86_64_environment(
                                 pres_names,
                                 @mutable scratch.pres_units[..]
                             );
-                            transition preservation.error != |x86_preservation_storage|::X86_PRES_OK {
+                            match preservation.error != |x86_preservation_storage|::X86_PRES_OK {
                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PRESERVATION_CATALOG_INVALID, preservation.error),
                                 false -> {
                                     let selected_overlays: |register_catalog|::OverlaySelectionResult = |register_catalog|::build_conservative_baseline_reservation_overlays(
@@ -478,11 +487,11 @@ machine assemble_x86_64_environment(
                                         @name_pool[0u64..layout.name_pool_len],
                                         @mutable scratch.active_overlays[..]
                                     );
-                                    transition !selected_overlays.ok || selected_overlays.count > 8u64 {
+                                    match !selected_overlays.ok || selected_overlays.count > 8u64 {
                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 1u8),
                                         false -> {
                                             let frame_abi: |register_environment|::OptU8 = |register_environment|::frame_abi_preservation_convention(native_target);
-                                            transition !frame_abi.some {
+                                            match !frame_abi.some {
                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 1u8),
                                                 false -> {
                                                     let selected_keys: [u32; 2] = [1u32, 2u32];
@@ -504,7 +513,7 @@ machine assemble_x86_64_environment(
                                                         @unit_pool[0u64..layout.unit_pool_len],
                                                         @selected_keys[..]
                                                     );
-                                                    transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
+                                                    match assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         false -> {
                                                             let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
@@ -521,7 +530,7 @@ machine assemble_x86_64_environment(
                                                                 native_target,
                                                                 4096u64
                                                             );
-                                                            transition !pointer_disp_ok || !vector_disp_ok || !immediate_ok {
+                                                            match !pointer_disp_ok || !vector_disp_ok || !immediate_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 2u8),
                                                                 false -> {
                                                                     RegisterEnvironmentPlan {
@@ -557,7 +566,8 @@ machine assemble_x86_64_environment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assemble_aarch64_environment(
@@ -584,7 +594,8 @@ machine assemble_aarch64_environment(
         && name_pool.length == 4096u64
         && unit_pool.length == 1536u64
         && view_pool.length == 256u64
-        && pres_names.length == 256u64 {
+        && pres_names.length == 256u64
+{
     let layout: |aarch64_physical_model|::A64PhysicalModelLayout = |aarch64_physical_model|::build_aarch64_physical_register_model(
         @mutable units[0u64..101u64],
         @mutable views[0u64..166u64],
@@ -595,8 +606,8 @@ machine assemble_aarch64_environment(
         unit_pool,
         view_pool
     );
-    transition !layout.ok || layout.unit_count != 101u64 || layout.view_count != 166u64 || layout.class_count != 11u64 || layout.convention_count != 2u64
-            || layout.reservation_count != 7u64 {
+    let outcome: RegisterEnvironmentPlan = match !layout.ok || layout.unit_count != 101u64 || layout.view_count != 166u64 || layout.class_count != 11u64
+            || layout.convention_count != 2u64 || layout.reservation_count != 7u64 {
         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, 2u8),
         false -> {
             match model.ready {
@@ -619,11 +630,11 @@ machine assemble_aarch64_environment(
                 true -> {}
             };
             let validation: |register_model|::PhysicalModelValidationResult = model.result;
-            transition validation.error != |register_model|::REG_MODEL_OK {
+            match validation.error != |register_model|::REG_MODEL_OK {
                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID, validation.error),
                 false -> {
                     let conv_opt: |aarch64_physical_model|::OptConventionIndex = |aarch64_physical_model|::aarch64_preservation_convention_index_for_target(native_target);
-                    transition !conv_opt.some {
+                    match !conv_opt.some {
                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PRESERVATION_CATALOG_INVALID, 2u8),
                         false -> {
                             let preservation: |aarch64_preservation_storage|::A64PreservationCatalogResult = |aarch64_preservation_storage|::aarch64_preservation_storage_catalog(
@@ -642,7 +653,7 @@ machine assemble_aarch64_environment(
                                 pres_names,
                                 @mutable scratch.pres_units[..]
                             );
-                            transition preservation.error != |aarch64_preservation_storage|::A64_PRES_OK {
+                            match preservation.error != |aarch64_preservation_storage|::A64_PRES_OK {
                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_PRESERVATION_CATALOG_INVALID, preservation.error),
                                 false -> {
                                     let selected_overlays: |register_catalog|::OverlaySelectionResult = |register_catalog|::build_conservative_baseline_reservation_overlays(
@@ -651,7 +662,7 @@ machine assemble_aarch64_environment(
                                         @name_pool[0u64..layout.name_pool_len],
                                         @mutable scratch.active_overlays[..]
                                     );
-                                    transition !selected_overlays.ok || selected_overlays.count > 7u64 {
+                                    match !selected_overlays.ok || selected_overlays.count > 7u64 {
                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 3u8),
                                         false -> {
                                             let overlay_count: u64 = match force_darwin_platform_overlay {
@@ -667,7 +678,7 @@ machine assemble_aarch64_environment(
                                                 false -> selected_overlays.count
                                             };
                                             let frame_abi: |register_environment|::OptU8 = |register_environment|::frame_abi_preservation_convention(native_target);
-                                            transition !frame_abi.some {
+                                            match !frame_abi.some {
                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 2u8),
                                                 false -> {
                                                     let selected_keys: [u32; 2] = [1u32, 2u32];
@@ -689,7 +700,7 @@ machine assemble_aarch64_environment(
                                                         @unit_pool[0u64..layout.unit_pool_len],
                                                         @selected_keys[..]
                                                     );
-                                                    transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
+                                                    match assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         false -> {
                                                             let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
@@ -706,7 +717,7 @@ machine assemble_aarch64_environment(
                                                                 native_target,
                                                                 4096u64
                                                             );
-                                                            transition !pointer_disp_ok || !unaligned_disp_rejected || !shifted_imm_ok {
+                                                            match !pointer_disp_ok || !unaligned_disp_rejected || !shifted_imm_ok {
                                                                 true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, 4u8),
                                                                 false -> {
                                                                     RegisterEnvironmentPlan {
@@ -742,7 +753,8 @@ machine assemble_aarch64_environment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_boundary_call_report(
@@ -769,7 +781,7 @@ public machine plan_and_verify_boundary_call(
     native_target: |target_profile|::NativeTarget,
     calling_policy: u8
 ) -> BoundaryCallPlanReport {
-    transition |calling_vocabulary|::policy_architecture(calling_policy) != native_target.architecture {
+    let outcome: BoundaryCallPlanReport = match |calling_vocabulary|::policy_architecture(calling_policy) != native_target.architecture {
         true -> fail_boundary_call_report(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
         false -> {
             let param_shapes: [|calling_vocabulary|::ValueShape; 3] = [
@@ -794,7 +806,7 @@ public machine plan_and_verify_boundary_call(
                 @mutable scratch_ranges[..],
                 @mutable scratch_stack[..]
             );
-            transition entry.error != 0u8 || entry.call.param_count != 3u64 || entry.call.loc_count > 16u64 || entry.call.clobber_count > 48u64 {
+            match entry.error != 0u8 || entry.call.param_count != 3u64 || entry.call.loc_count > 16u64 || entry.call.clobber_count > 48u64 {
                 true -> fail_boundary_call_report(|refusals|::ABI_DRIVER_ERR_CALL_PLAN_INVALID, entry.error),
                 false -> {
                     let state_validation: u8 = |calling_plans|::validate_boundary_state_plan(
@@ -802,7 +814,7 @@ public machine plan_and_verify_boundary_call(
                         @clobbers[0u64..entry.call.clobber_count],
                         entry.state
                     );
-                    transition state_validation != |calling_plans|::BSTATE_OK {
+                    match state_validation != |calling_plans|::BSTATE_OK {
                         true -> fail_boundary_call_report(|refusals|::ABI_DRIVER_ERR_CALL_PLAN_INVALID, state_validation),
                         false -> {
                             let empty_callbacks: [|plan_identity|::CallbackMatRef; 0] = [];
@@ -843,5 +855,6 @@ public machine plan_and_verify_boundary_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }

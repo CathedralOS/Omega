@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{CaseSelector, Expression, ValueType};
+use super::{CaseSelector, Expression, ExpressionKind, ValueType};
 use crate::SourceOrigin;
 use semantic_vocabulary::{CrashCause, Proposition};
 
@@ -14,6 +14,57 @@ pub struct Body {
     pub slots: Arc<[ValueType]>,
     pub statements: Arc<[Statement]>,
     pub has_selected_call: bool,
+}
+
+impl Body {
+    /// Split off a typed local match whose join has an identity continuation.
+    /// All arms still supply the common result, including Unit. Only the exact
+    /// result may be forwarded, with no intervening work, conversion or discard.
+    /// Use the same decision for cycle discovery and for lowering backedges.
+    pub(crate) fn split_forwarded_match(&self) -> (&[Statement], Option<&Expression>) {
+        let all = self.statements.as_ref();
+        let (prefix, value) = match all {
+            [
+                prefix @ ..,
+                Statement::Bind { slot, value },
+                Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Value(result),
+                    ..
+                },
+            ] if matches!(result.kind, ExpressionKind::Slot(returned) if returned == *slot)
+                && value.result.is_some()
+                && result.result == value.result =>
+            {
+                (prefix, value)
+            }
+            [
+                prefix @ ..,
+                Statement::Evaluate {
+                    expression,
+                    discards_result: false,
+                },
+            ]
+            | [
+                prefix @ ..,
+                Statement::Evaluate {
+                    expression,
+                    discards_result: false,
+                },
+                Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target: Target::Unit,
+                    ..
+                },
+            ] if expression.result.is_none() => (prefix, expression),
+            _ => return (all, None),
+        };
+        if matches!(value.kind, ExpressionKind::Match { .. }) {
+            (prefix, Some(value))
+        } else {
+            (all, None)
+        }
+    }
 }
 
 #[allow(dead_code)] // Some IR variants are lowered by `lower/` and awaiting `side_table_lowering` wiring.

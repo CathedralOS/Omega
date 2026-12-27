@@ -52,16 +52,18 @@ machine first_set_bit_u32(
         bit: u32
     ) -> u32
         requires bit <= 32u32
-        terminates by 32u32 - bit {
-        transition bit >= 32u32 {
+        terminates by 32u32 - bit
+    {
+        let outcome: u32 = match bit >= 32u32 {
             true -> 32u32,
             false -> {
-                transition (mask & (1u32 <<% bit)) != 0u32 {
+                match (mask & (1u32 <<% bit)) != 0u32 {
                     true -> bit,
                     false -> scan(mask, bit + 1u32)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,10 +80,10 @@ public machine match_q_transfer(
         byte_offset: 0i64
     };
     let opcode: u32 = instruction_word & (0x0040_0000u32 ^ 0xffff_ffffu32);
-    transition (instruction_word != opcode) != is_load {
+    let outcome: QTransferMatch = match (instruction_word != opcode) != is_load {
         true -> fail_res,
         false -> {
-            transition (opcode & 0xffc0_0000u32) == 0x3d80_0000u32 {
+            match (opcode & 0xffc0_0000u32) == 0x3d80_0000u32 {
                 true ->
                     QTransferMatch {
                         matched: true,
@@ -93,7 +95,8 @@ public machine match_q_transfer(
                 false -> match_pair_transfer(instruction_word, opcode, fail_res)
             }
         }
-    }
+    };
+    outcome
 
     machine match_pair_transfer(
         word: u32,
@@ -101,7 +104,7 @@ public machine match_q_transfer(
         fail_out: QTransferMatch
     ) -> QTransferMatch {
         let vec_reg: u32 = (word >> 10u32) & 31u32;
-        transition (op & 0xffe0_0000u32) != 0xad00_0000u32 || vec_reg == (word & 31u32) {
+        let outcome: QTransferMatch = match (op & 0xffe0_0000u32) != 0xad00_0000u32 || vec_reg == (word & 31u32) {
             true -> fail_out,
             false -> {
                 let index: u32 = (word >> 15u32) & 63u32;
@@ -114,7 +117,8 @@ public machine match_q_transfer(
                     byte_offset: ((index as i64) + 1i64) * 16i64
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -130,7 +134,8 @@ public machine plan_vector_load_to_ldp(
     vectors: u32
 ) -> LaneLoadRewrite
     requires block_index <
-    blocks.length {
+    blocks.length
+{
     let fail_res: LaneLoadRewrite = LaneLoadRewrite {
         changed: false,
         has_prefix: false,
@@ -144,17 +149,18 @@ public machine plan_vector_load_to_ldp(
         high_move: 0u32,
         remaining_free: free_mask
     };
-    transition row_index >= row_words.length {
+    let outcome: LaneLoadRewrite = match row_index >= row_words.length {
         true -> fail_res,
         false -> {
             let load_word: u32 = row_words[row_index];
             let xfer: QTransferMatch = match_q_transfer(load_word, true);
-            transition !xfer.matched {
+            match !xfer.matched {
                 true -> fail_res,
                 false -> scan_extracts(blocks, block_words, succs, block_index, row_words, row_index, load_word, xfer, free_mask, vectors, fail_res)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_extracts(
         blks: @[|neon|::NeonCfgBlock],
@@ -169,7 +175,8 @@ public machine plan_vector_load_to_ldp(
         vecs: u32,
         fail_out: LaneLoadRewrite
     ) -> LaneLoadRewrite
-        requires blk_idx < blks.length && load_idx < rwords.length {
+        requires blk_idx < blks.length && load_idx < rwords.length
+    {
         let state: LaneScanState = walk_extracts(
             rwords,
             load_idx + 1u64,
@@ -209,8 +216,9 @@ public machine plan_vector_load_to_ldp(
         hi_dst: u32
     ) -> LaneScanState
         requires cursor <= rwords.length && seen <= 32u64
-        terminates by 32u64 - seen {
-        transition seen == 32u64 || cursor >= rwords.length || (has_lo && has_hi) {
+        terminates by 32u64 - seen
+    {
+        let outcome: LaneScanState = match seen == 32u64 || cursor >= rwords.length || (has_lo && has_hi) {
             true ->
                 LaneScanState {
                     has_low: has_lo,
@@ -225,7 +233,7 @@ public machine plan_vector_load_to_ldp(
                 },
             false -> {
                 let word: u32 = rwords[cursor];
-                transition word == |ldp|::WORD_ELIDED {
+                match word == |ldp|::WORD_ELIDED {
                     true ->
                         walk_extracts(
                             rwords,
@@ -246,7 +254,8 @@ public machine plan_vector_load_to_ldp(
                     false -> step_extract(rwords, cursor, seen, word, vec_reg, busy, scratch, has_lo, lo_idx, lo_src, lo_dst, has_hi, hi_idx, hi_src, hi_dst)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_extract(
@@ -266,7 +275,8 @@ public machine plan_vector_load_to_ldp(
         hi_src: u32,
         hi_dst: u32
     ) -> LaneScanState
-        requires cursor < rwords.length && seen < 32u64 {
+        requires cursor < rwords.length && seen < 32u64
+    {
         let stop: LaneScanState = LaneScanState {
             has_low: has_lo,
             low_index: lo_idx,
@@ -279,11 +289,11 @@ public machine plan_vector_load_to_ldp(
             scratch: scratch
         };
         let eff: |ramp|::RampRegEffects = |ramp|::ramp_registers(word);
-        transition !eff.valid {
+        let outcome: LaneScanState = match !eff.valid {
             true -> stop,
             false -> {
                 let touches: bool8 = ((eff.reads | eff.writes) & lanes_simd_bit(vec_reg)) != 0u64;
-                transition !touches {
+                match !touches {
                     true ->
                         walk_extracts(
                             rwords,
@@ -323,7 +333,8 @@ public machine plan_vector_load_to_ldp(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_extract(
@@ -345,13 +356,14 @@ public machine plan_vector_load_to_ldp(
         hi_dst: u32,
         stop: LaneScanState
     ) -> LaneScanState
-        requires cursor < rwords.length && seen < 32u64 {
+        requires cursor < rwords.length && seen < 32u64
+    {
         let tag: u32 = word & 0xffff_fc00u32;
         let dst: u32 = word & 31u32;
         let is_lo: bool8 = tag == 0x9e66_0000u32;
         let is_hi: bool8 = tag == 0x4e18_3c00u32;
         let dup_or_zr: bool8 = dst == 31u32 || (is_lo && has_lo) || (is_hi && has_hi);
-        transition (!is_lo && !is_hi) || dup_or_zr {
+        let outcome: LaneScanState = match (!is_lo && !is_hi) || dup_or_zr {
             true -> stop,
             false -> {
                 let dst_busy: bool8 = (prior_busy & (1u64 <<% (dst as u64))) != 0u64;
@@ -360,7 +372,7 @@ public machine plan_vector_load_to_ldp(
                     true -> dst,
                     false -> first_set_bit_u32(scratch)
                 };
-                transition !use_self && scratch == 0u32 {
+                match !use_self && scratch == 0u32 {
                     true -> stop,
                     false -> {
                         let next_scratch: u32 = match use_self {
@@ -412,7 +424,8 @@ public machine plan_vector_load_to_ldp(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_load_plan(
@@ -427,28 +440,25 @@ public machine plan_vector_load_to_ldp(
         vecs: u32,
         fail_out: LaneLoadRewrite
     ) -> LaneLoadRewrite
-        requires blk_idx < blks.length {
-        let lo_src: u32 = match
-        state.has_low {
-            true -> state.low_src, false -> 31u32
-        }
-        ;
-        let hi_src: u32 = match
-        state.has_high {
-            true -> state.high_src, false -> 31u32
-        }
-        ;
+        requires blk_idx < blks.length
+    {
+        let lo_src: u32 = match state.has_low {
+            true -> state.low_src,
+            false -> 31u32
+        };
+        let hi_src: u32 = match state.has_high {
+            true -> state.high_src,
+            false -> 31u32
+        };
         let pair_opt: |ldp|::OptWord = |ldp|::encode_ldp_stp(true, |ldp|::PREG_X, lo_src, hi_src, (load_word >> 5u32) & 31u32, xfer.byte_offset);
-        let lo_pos: u64 = match
-        state.has_low {
-            true -> state.low_index, false -> load_idx
-        }
-        ;
-        let hi_pos: u64 = match
-        state.has_high {
-            true -> state.high_index, false -> load_idx
-        }
-        ;
+        let lo_pos: u64 = match state.has_low {
+            true -> state.low_index,
+            false -> load_idx
+        };
+        let hi_pos: u64 = match state.has_high {
+            true -> state.high_index,
+            false -> load_idx
+        };
         let after_pos: u64 = match lo_pos >= hi_pos {
             true -> lo_pos +% 1u64,
             false -> hi_pos +% 1u64
@@ -462,7 +472,7 @@ public machine plan_vector_load_to_ldp(
             xfer.vector_reg,
             (vecs & (1u32 <<% xfer.vector_reg)) != 0u32
         );
-        transition dead {
+        let outcome: LaneLoadRewrite = match dead {
             false -> fail_out,
             true ->
                 LaneLoadRewrite {
@@ -478,14 +488,15 @@ public machine plan_vector_load_to_ldp(
                     high_move: move_or_elide(state.high_src, state.high_dst),
                     remaining_free: state.scratch
                 }
-        }
+        };
+        outcome
     }
 
     machine move_or_elide(
         src: u32,
         dst: u32
     ) -> u32 {
-        match src == dst {
+        transition src == dst {
             true -> |ldp|::WORD_ELIDED,
             false -> 0xaa00_03e0u32 | (src <<% 16u32) | dst
         }
@@ -517,7 +528,8 @@ public machine plan_vector_store_to_stp(
     vectors: u32
 ) -> LaneStoreRewrite
     requires block_index <
-    blocks.length {
+    blocks.length
+{
     let fail_res: LaneStoreRewrite = LaneStoreRewrite {
         changed: false,
         has_prefix: false,
@@ -527,7 +539,7 @@ public machine plan_vector_store_to_stp(
     let xfer: QTransferMatch = match_q_transfer(store_word, false);
     let vec_reg: u32 = xfer.vector_reg;
     let pack_ok: bool8 = xfer.matched && (pack_low_word & (0x3e0u32 ^ 0xffff_ffffu32)) == (0x9e67_0000u32 | vec_reg) && (pack_high_word & (0x3e0u32 ^ 0xffff_ffffu32)) == (0x4e18_1c00u32 | vec_reg);
-    transition !pack_ok {
+    let outcome: LaneStoreRewrite = match !pack_ok {
         true -> fail_res,
         false -> {
             let pair_opt: |ldp|::OptWord = |ldp|::encode_ldp_stp(
@@ -547,7 +559,7 @@ public machine plan_vector_store_to_stp(
                 vec_reg,
                 (vectors & (1u32 <<% vec_reg)) != 0u32
             );
-            transition dead {
+            match dead {
                 false -> fail_res,
                 true -> LaneStoreRewrite {
                         changed: true,
@@ -557,5 +569,6 @@ public machine plan_vector_store_to_stp(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -37,7 +37,7 @@ public machine install(
     let parents: u64 = summary.counts.service_parent_count;
     let first: u64 = host.count;
     let prior_bytes: u64 = host.service_bytes;
-    transition {
+    let outcome: bool8 = match {
         !host.active || host.issued != 0 || host.catalog.count != 0 -> false,
         publication.refused || publication.count > publication.calls.length || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) ->
             false,
@@ -55,7 +55,8 @@ public machine install(
             host.catalog.parent_count = 0;
             false
         }
-    }
+    };
+    outcome
 }
 
 // Service markers and parent links use module-local indices. Preserve
@@ -69,17 +70,18 @@ machine retain_names(
     requires slot <= host.catalog.names.length
     terminates by host.catalog.names.length - slot
 {
-    transition {
+    let outcome: bool8 = match {
         slot == host.catalog.count -> true,
         slot >= host.catalog.names.length || slot >= host.catalog.services.length -> false,
         _ -> {
             let index: u64 = host.catalog.services[slot].identity_index as u64;
-            transition {
+            match {
                 index == 0 || index >= names.length || !retain_name(host, semantic, names[index], slot) -> false,
                 _ -> retain_names(host, semantic, names, slot + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_name(
@@ -91,7 +93,7 @@ machine retain_name(
     requires slot < host.catalog.names.length
 {
     let start: u64 = host.service_bytes;
-    transition {
+    let outcome: bool8 = match {
         span.start >= span.end || span.end > semantic.length -> false,
         _ -> {
             let result: |codec|::WriteResult = |codec|::write_bytes(@mutable host.service_paths[..], start, @semantic[span.start..span.end]);
@@ -104,7 +106,8 @@ machine retain_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site(
@@ -141,18 +144,19 @@ machine find_machine_lower_bound(
     ensures result <= calls.length
     terminates by end - first
 {
-    transition first == end {
+    let outcome: u64 = match first == end {
         true -> first,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> first,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> first,
                 calls[middle].machine_id < machine_id -> find_machine_lower_bound(calls, machine_id, middle + 1, end),
                 _ -> find_machine_lower_bound(calls, machine_id, first, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair(
@@ -169,7 +173,7 @@ machine pair(
     reaches |os_vm|::OsPageMemory
     terminates by calls.length - index
 {
-    transition index == calls.length {
+    let outcome: bool8 = match index == calls.length {
         true -> prepared == committed,
         false -> {
             let row: |source|::Call = calls[index];
@@ -179,14 +183,15 @@ machine pair(
             let commit: bool8 = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
                 || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
                 || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion);
-            transition {
+            match {
                 prepare -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared + 1, committed),
                 !commit -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed),
                 !install_pair(host, buffers, calls, names, machine_sorted, row) -> false,
                 _ -> pair(host, buffers, calls, names, machine_sorted, index + 1, prepared, committed + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_pair(
@@ -204,7 +209,7 @@ machine install_pair(
         false -> 0
     };
     let prepare: |tickets|::Site = preparation(calls, row, machine_sorted, start_index, |tickets|::Site { .. });
-    transition row.request {
+    let outcome: bool8 = match row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, buffers, prepare, site(row), occurrence, service),
         |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, buffers, prepare, site(row), occurrence, atom),
         |source|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
@@ -212,7 +217,7 @@ machine install_pair(
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
-            transition {
+            match {
                 operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
@@ -237,7 +242,7 @@ machine install_pair(
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
-            transition {
+            match {
                 operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
@@ -262,7 +267,7 @@ machine install_pair(
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
-            transition {
+            match {
                 operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
@@ -287,7 +292,7 @@ machine install_pair(
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
-            transition {
+            match {
                 operand.source_span.source_id != 0 -> false,
                 name == 0 || name >(names.count as u64) || name > starts.length || name > lengths.length -> false,
                 operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
@@ -312,7 +317,7 @@ machine install_pair(
             let raw: @[u8] = |companion_names|::raw_bytes(names);
             let starts: @[u32] = |companion_names|::raw_starts(names);
             let lengths: @[u16] = |companion_names|::raw_lengths(names);
-            transition {
+            match {
                 // The Product currently retains the entry Build's import page.
                 // A helper's alias cannot be resolved against that page.
                 operand.source_span.source_id != 0 -> false,
@@ -338,7 +343,8 @@ machine install_pair(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine same_subject(
@@ -360,11 +366,11 @@ machine preparation(
     requires index <= calls.length
     terminates by calls.length - index
 {
-    transition index == calls.length {
+    let outcome: |tickets|::Site = match index == calls.length {
         true -> found,
         false -> {
             let row: |source|::Call = calls[index];
-            transition machine_sorted && row.machine_id > commit.machine_id {
+            match machine_sorted && row.machine_id > commit.machine_id {
                 true -> found,
                 false -> {
                     let id: u32 = match row.request {
@@ -387,7 +393,7 @@ machine preparation(
                         |source|::Request::SelectServiceExclusion { occurrence,.. } -> occurrence,
                         _ -> 0
                     };
-                    transition {
+                    match {
                         row.machine_id != commit.machine_id || id == 0 || id != selected -> preparation(calls, commit, machine_sorted, index + 1, found),
                         found.machine_id != 0 || !same_selection(row.request, commit.request) -> |tickets|::Site { .. },
                         _ -> preparation(calls, commit, machine_sorted, index + 1, site(row))
@@ -395,14 +401,15 @@ machine preparation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_selection(
     first: |source|::Request,
     last: |source|::Request
 ) -> bool8 {
-    transition first {
+    let outcome: bool8 = match first {
         |source|::Request::PrepareService { service,.. } ->
             match last {
                 |source|::Request::DescribeService { service as id,.. } -> service == id,
@@ -439,7 +446,8 @@ machine same_selection(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // The interpreter checked the structural result against the callable.
@@ -500,7 +508,7 @@ public machine extend(
         result_type: call.result_type,
         identity: 0
     };
-    transition {
+    let outcome: |requests|::Reply = match {
         !host.active || !(selected.request in |source|::Request::ExtendReach) -> denied,
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.receiver_root != host.original.root -> denied,
         !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> denied,
@@ -513,7 +521,7 @@ public machine extend(
             let service: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
             let previous: u64 = |storage|::opaque_identity(vm, prior);
             let marker: u64 = |storage|::opaque_identity(vm, service);
-            transition {
+            match {
                 plan.kind != |storage|::PLACE_HOME || plan.access != |tags|::ACCESS_SHARED_BORROW || plan.path.len != 0 -> denied,
                 plan.root_id != call.receiver_root || plan.root_id > vm.next_root_id || plan.type_id != host.original.record_type -> denied,
                 service.access != |tags|::ACCESS_OWNED || marker == 0 || service.type_id == prior.type_id -> denied,
@@ -546,5 +554,6 @@ public machine extend(
                 }
             }
         }
-    }
+    };
+    outcome
 }

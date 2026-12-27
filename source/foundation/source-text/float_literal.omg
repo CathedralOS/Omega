@@ -35,7 +35,8 @@ public machine parse_float_suffix_kind(
         source: @[u8],
         start: u64
     ) -> u8
-        requires source.length >= 3, start <= source.length - 3 {
+        requires source.length >= 3, start <= source.length - 3
+    {
         let first_byte: u8 = source[start];
         let second_byte: u8 = source[start + 1];
         let third_byte: u8 = source[start + 2];
@@ -104,32 +105,65 @@ public machine parse_float_span(
         want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index {
+        terminates by end - byte_index
+    {
         transition byte_index < end {
-            true -> {
-                let byte: u8 = source[byte_index];
-                transition {
-                    byte == 95 -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_digits, want_f64),
-                    byte >= 48 && byte <= 57 -> {
-                        let digit: u64 = (byte - 48) as u64;
-                        transition {
-                            significand == 0 && digit == 0 -> scan_int(source, byte_index + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
-                            digit_count < 19 && significand <= 1844674407370955160 ->
-                                scan_int(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10, trunc_nz, true, want_f64),
-                            exp10 < 1000000 ->
-                                scan_int(source, byte_index + 1, end, significand, digit_count, exp10 + 1, trunc_nz || (digit != 0), true, want_f64),
-                            _ -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
-                        }
-                    },
-                    byte == 46 && has_digits && byte_index + 1 == end -> finish_dec(significand, exp10, trunc_nz, true, FLT_SUF_NONE, want_f64),
-                    byte == 46 && byte_index + 1 < end && is_digit(source[byte_index + 1]) ->
-                        scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, false, want_f64),
-                    (byte == 101 || byte == 69) && has_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
-                    byte == 102 && has_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
-                    _ -> invalid_float()
-                }
-            },
+            true -> scan_int_advance(source, byte_index, end, significand, digit_count, exp10, trunc_nz, has_digits, want_f64),
             _ -> finish_dec(significand, exp10, trunc_nz, has_digits, FLT_SUF_NONE, want_f64)
+        }
+
+        machine scan_int_advance(
+            source: @[u8],
+            byte_index: u64,
+            end: u64,
+            significand: u64,
+            digit_count: u64,
+            exp10: i64,
+            trunc_nz: bool8,
+            has_digits: bool8,
+            want_f64: bool8
+        ) -> ParsedFloat
+            requires byte_index <= end, end <= source.length
+            terminates by end - byte_index
+            requires byte_index < end
+        {
+            let byte: u8 = source[byte_index];
+            let starts_fraction: bool8 = byte == 46 && byte_index + 1 < end && is_digit(source[byte_index + 1]);
+            transition {
+                byte == 95 -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_digits, want_f64),
+                byte >= 48 && byte <= 57 -> scan_int_step_2(source, byte_index, end, significand, digit_count, exp10, trunc_nz, want_f64, byte),
+                byte == 46 && has_digits && byte_index + 1 == end -> finish_dec(significand, exp10, trunc_nz, true, FLT_SUF_NONE, want_f64),
+                starts_fraction -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, false, want_f64),
+                (byte == 101 || byte == 69) && has_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
+                byte == 102 && has_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
+                _ -> invalid_float()
+            }
+
+            machine scan_int_step_2(
+                source: @[u8],
+                byte_index: u64,
+                end: u64,
+                significand: u64,
+                digit_count: u64,
+                exp10: i64,
+                trunc_nz: bool8,
+                want_f64: bool8,
+                byte: u8
+            ) -> ParsedFloat
+                requires byte_index <= end, end <= source.length
+                terminates by end - byte_index
+                requires byte_index < end
+                requires byte >= 48 && byte <= 57
+            {
+                let digit: u64 = (byte - 48) as u64;
+                transition {
+                    significand == 0 && digit == 0 -> scan_int(source, byte_index + 1, end, 0, 0, exp10, trunc_nz, true, want_f64),
+                    digit_count < 19 && significand <= 1844674407370955160 ->
+                        scan_int(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10, trunc_nz, true, want_f64),
+                    exp10 < 1000000 -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10 + 1, trunc_nz || (digit != 0), true, want_f64),
+                    _ -> scan_int(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
+                }
+            }
         }
     }
 
@@ -145,28 +179,61 @@ public machine parse_float_span(
         want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index {
+        terminates by end - byte_index
+    {
         transition byte_index < end {
-            true -> {
-                let byte: u8 = source[byte_index];
-                transition {
-                    byte == 95 -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_frac_digits, want_f64),
-                    byte >= 48 && byte <= 57 -> {
-                        let digit: u64 = (byte - 48) as u64;
-                        transition {
-                            significand == 0 && digit == 0 && exp10 > - 1000000 ->
-                                scan_frac(source, byte_index + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
-                            digit_count < 19 && significand <= 1844674407370955160 && exp10 > - 1000000 ->
-                                scan_frac(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10 - 1, trunc_nz, true, want_f64),
-                            _ -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
-                        }
-                    },
-                    (byte == 101 || byte == 69) && has_frac_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
-                    byte == 102 && has_frac_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
-                    _ -> invalid_float()
-                }
-            },
+            true -> scan_frac_advance(source, byte_index, end, significand, digit_count, exp10, trunc_nz, has_frac_digits, want_f64),
             _ -> finish_dec(significand, exp10, trunc_nz, has_frac_digits, FLT_SUF_NONE, want_f64)
+        }
+
+        machine scan_frac_advance(
+            source: @[u8],
+            byte_index: u64,
+            end: u64,
+            significand: u64,
+            digit_count: u64,
+            exp10: i64,
+            trunc_nz: bool8,
+            has_frac_digits: bool8,
+            want_f64: bool8
+        ) -> ParsedFloat
+            requires byte_index <= end, end <= source.length
+            terminates by end - byte_index
+            requires byte_index < end
+        {
+            let byte: u8 = source[byte_index];
+            transition {
+                byte == 95 -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz, has_frac_digits, want_f64),
+                byte >= 48 && byte <= 57 -> scan_frac_step_2(source, byte_index, end, significand, digit_count, exp10, trunc_nz, want_f64, byte),
+                (byte == 101 || byte == 69) && has_frac_digits -> start_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, want_f64),
+                byte == 102 && has_frac_digits -> finish_float_suffix(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
+                _ -> invalid_float()
+            }
+
+            machine scan_frac_step_2(
+                source: @[u8],
+                byte_index: u64,
+                end: u64,
+                significand: u64,
+                digit_count: u64,
+                exp10: i64,
+                trunc_nz: bool8,
+                want_f64: bool8,
+                byte: u8
+            ) -> ParsedFloat
+                requires byte_index <= end, end <= source.length
+                terminates by end - byte_index
+                requires byte_index < end
+                requires byte >= 48 && byte <= 57
+            {
+                let digit: u64 = (byte - 48) as u64;
+                transition {
+                    significand == 0 && digit == 0 && exp10 > - 1000000 -> scan_frac(source, byte_index + 1, end, 0, 0, exp10 - 1, trunc_nz, true, want_f64),
+                    digit_count < 19 && significand <= 1844674407370955160 && exp10 > - 1000000 ->
+                        scan_frac(source, byte_index + 1, end, significand * 10 + digit, digit_count + 1, exp10 - 1, trunc_nz, true, want_f64),
+                    _ -> scan_frac(source, byte_index + 1, end, significand, digit_count, exp10, trunc_nz || (digit != 0), true, want_f64)
+                }
+            }
         }
     }
 
@@ -179,7 +246,8 @@ public machine parse_float_span(
         trunc_nz: bool8,
         want_f64: bool8
     ) -> ParsedFloat
-        requires byte_index <= end, end <= source.length {
+        requires byte_index <= end, end <= source.length
+    {
         transition byte_index < end {
             true -> scan_exp_sign(source, byte_index, end, significand, exp10, trunc_nz, want_f64),
             _ -> invalid_float()
@@ -195,7 +263,8 @@ public machine parse_float_span(
         trunc_nz: bool8,
         want_f64: bool8
     ) -> ParsedFloat
-        requires byte_index < end, end <= source.length {
+        requires byte_index < end, end <= source.length
+    {
         let byte: u8 = source[byte_index];
         transition {
             byte == 43 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, false, 0, false, want_f64),
@@ -217,25 +286,61 @@ public machine parse_float_span(
         want_f64: bool8
     ) -> ParsedFloat
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index {
+        terminates by end - byte_index
+    {
         transition byte_index < end {
-            true -> {
-                let byte: u8 = source[byte_index];
-                transition {
-                    byte == 95 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, want_f64),
-                    byte >= 48 && byte <= 57 -> {
-                        let digit: i64 = (byte - 48) as i64;
-                        let next_exp_value: i64 = match exp_value >= 0 && exp_value < 100000 {
-                            true -> exp_value * 10 + digit,
-                            _ -> 1000000
-                        };
-                        scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, next_exp_value, true, want_f64)
-                    },
-                    byte == 102 && has_exp_digits -> finish_exp_suffix(source, byte_index, end, significand, exp10, trunc_nz, exp_negative, exp_value, want_f64),
-                    _ -> invalid_float()
-                }
-            },
+            true -> scan_exp_advance(source, byte_index, end, significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, want_f64),
             _ -> apply_exp(significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, FLT_SUF_NONE, want_f64)
+        }
+
+        machine scan_exp_advance(
+            source: @[u8],
+            byte_index: u64,
+            end: u64,
+            significand: u64,
+            exp10: i64,
+            trunc_nz: bool8,
+            exp_negative: bool8,
+            exp_value: i64,
+            has_exp_digits: bool8,
+            want_f64: bool8
+        ) -> ParsedFloat
+            requires byte_index <= end, end <= source.length
+            terminates by end - byte_index
+            requires byte_index < end
+        {
+            let byte: u8 = source[byte_index];
+            transition {
+                byte == 95 -> scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, exp_value, has_exp_digits, want_f64),
+                byte >= 48 && byte <= 57 -> scan_exp_step_2(source, byte_index, end, significand, exp10, trunc_nz, exp_negative, exp_value, want_f64, byte),
+                byte == 102 && has_exp_digits -> finish_exp_suffix(source, byte_index, end, significand, exp10, trunc_nz, exp_negative, exp_value, want_f64),
+                _ -> invalid_float()
+            }
+
+            machine scan_exp_step_2(
+                source: @[u8],
+                byte_index: u64,
+                end: u64,
+                significand: u64,
+                exp10: i64,
+                trunc_nz: bool8,
+                exp_negative: bool8,
+                exp_value: i64,
+                want_f64: bool8,
+                byte: u8
+            ) -> ParsedFloat
+                requires byte_index <= end, end <= source.length
+                terminates by end - byte_index
+                requires byte_index < end
+                requires byte >= 48 && byte <= 57
+            {
+                let digit: i64 = (byte - 48) as i64;
+                let next_exp_value: i64 = match exp_value >= 0 && exp_value < 100000 {
+                    true -> exp_value * 10 + digit,
+                    _ -> 1000000
+                };
+                scan_exp(source, byte_index + 1, end, significand, exp10, trunc_nz, exp_negative, next_exp_value, true, want_f64)
+            }
         }
     }
 
@@ -250,7 +355,8 @@ public machine parse_float_span(
         exp_value: i64,
         want_f64: bool8
     ) -> ParsedFloat
-        requires byte_index < end, end <= source.length {
+        requires byte_index < end, end <= source.length
+    {
         let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
         transition suffix_kind != FLT_SUF_NONE {
             true -> apply_exp(significand, exp10, trunc_nz, exp_negative, exp_value, true, suffix_kind, want_f64),
@@ -292,7 +398,8 @@ public machine parse_float_span(
         trunc_nz: bool8,
         want_f64: bool8
     ) -> ParsedFloat
-        requires byte_index < end, end <= source.length {
+        requires byte_index < end, end <= source.length
+    {
         let suffix_kind: u8 = parse_float_suffix_kind(source, byte_index, end - byte_index);
         transition suffix_kind != FLT_SUF_NONE {
             true -> finish_dec(significand, exp10, trunc_nz, true, suffix_kind, want_f64),
@@ -317,7 +424,7 @@ public machine parse_float_span(
             true -> 1,
             _ -> 0
         };
-        transition {
+        let outcome: ParsedFloat = match {
             !ok_in -> invalid_float(),
             significand == 0 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: suffix_kind, ok: true },
             exp10 > 350 ->
@@ -332,7 +439,8 @@ public machine parse_float_span(
                 },
             exp10 < -350 -> ParsedFloat { bits: 0, is_f64: f64_flag, suf_kind: suffix_kind, ok: true },
             _ -> convert_dec(significand, exp10, trunc_nz, use_f64, suffix_kind)
-        }
+        };
+        outcome
     }
 
     machine convert_dec(
@@ -342,7 +450,8 @@ public machine parse_float_span(
         use_f64: bool8,
         suffix_kind: u8
     ) -> ParsedFloat
-        requires significand > 0, exp10 >= -350, exp10 <= 350 {
+        requires significand > 0, exp10 >= -350, exp10 <= 350
+    {
         let initial_norm: Norm128 = norm_u64(significand, 0, 0, trunc_nz);
         let scaled_norm: Norm128 = scale_pow10(initial_norm, exp10);
         let bits: u64 = match use_f64 {
@@ -377,10 +486,24 @@ public machine parse_float_span(
             steps: u64
         ) -> Norm128
             requires steps <= 128
-            terminates by 128 - steps {
+            terminates by 128 - steps
+        {
             transition (hi & 9223372036854775808u64) == 0 && (hi != 0 || lo != 0) && steps < 128 && exp2 > - 100000 {
-                true -> shift_until_msb_set(wrapping_shl_u64(hi, 1) | (lo >> 63), wrapping_shl_u64(lo, 1), exp2 - 1, sticky, steps + 1),
+                true -> shift_until_msb_set_advance(hi, lo, exp2, sticky, steps),
                 _ -> Norm128 { hi: hi, lo: lo, exp2: exp2, sticky: sticky }
+            }
+
+            machine shift_until_msb_set_advance(
+                hi: u64,
+                lo: u64,
+                exp2: i64,
+                sticky: bool8,
+                steps: u64
+            ) -> Norm128
+                requires steps < 128 && exp2 > - 100000
+                terminates by 128 - steps
+            {
+                shift_until_msb_set(wrapping_shl_u64(hi, 1) | (lo >> 63), wrapping_shl_u64(lo, 1), exp2 - 1, sticky, steps + 1)
             }
         }
     }
@@ -466,10 +589,22 @@ public machine parse_float_span(
             remaining_steps: u64
         ) -> Norm128
             requires remaining_steps <= 350
-            terminates by remaining_steps {
+            terminates by remaining_steps
+        {
             transition remaining_steps > 0 {
-                true -> mul_pow5_loop(mul5_norm(norm), remaining_steps - 1),
+                true -> mul_pow5_loop_advance(norm, remaining_steps),
                 _ -> norm
+            }
+
+            machine mul_pow5_loop_advance(
+                norm: Norm128,
+                remaining_steps: u64
+            ) -> Norm128
+                requires remaining_steps <= 350
+                terminates by remaining_steps
+                requires remaining_steps > 0
+            {
+                mul_pow5_loop(mul5_norm(norm), remaining_steps - 1)
             }
         }
 
@@ -478,10 +613,22 @@ public machine parse_float_span(
             remaining_steps: u64
         ) -> Norm128
             requires remaining_steps <= 350
-            terminates by remaining_steps {
+            terminates by remaining_steps
+        {
             transition remaining_steps > 0 {
-                true -> div_pow5_loop(div5_norm(norm), remaining_steps - 1),
+                true -> div_pow5_loop_advance(norm, remaining_steps),
                 _ -> norm
+            }
+
+            machine div_pow5_loop_advance(
+                norm: Norm128,
+                remaining_steps: u64
+            ) -> Norm128
+                requires remaining_steps <= 350
+                terminates by remaining_steps
+                requires remaining_steps > 0
+            {
+                div_pow5_loop(div5_norm(norm), remaining_steps - 1)
             }
         }
     }
@@ -505,7 +652,8 @@ public machine parse_float_span(
             norm: Norm128,
             exponent: i64
         ) -> u64
-            requires exponent >= -1022, exponent <= 1023 {
+            requires exponent >= -1022, exponent <= 1023
+        {
             let raw_mantissa: u64 = norm.hi >> 11; // 53 bits, bit 52 == 1
             let guard: u64 = (norm.hi >> 10) & 1;
             let round_sticky: bool8 = ((norm.hi & 1023) != 0) || (norm.lo != 0) || norm.sticky;
@@ -532,24 +680,27 @@ public machine parse_float_span(
             norm: Norm128,
             exponent: i64
         ) -> u64
-            requires exponent >= -1075, exponent < -1022 {
+            requires exponent >= -1075, exponent < -1022
+        {
             // Total right shift from 64-bit n.hi to 52-bit subnormal mantissa = 11 + (-1022 - e) = -1011 - e (12..64).
             let shift_bits: u64 = (-1011 - exponent) as u64;
-            transition shift_bits < 64 {
+            let outcome: u64 = match shift_bits < 64 {
                 true -> round_subnormal_f64(norm, shift_bits),
                 _ ->
                     match (norm.hi > 9223372036854775808u64) || (norm.hi == 9223372036854775808u64 && (norm.lo != 0 || norm.sticky)) {
                         true -> 1u64,
                         _ -> 0u64
                     }
-            }
+            };
+            outcome
         }
 
         machine round_subnormal_f64(
             norm: Norm128,
             shift_bits: u64
         ) -> u64
-            requires shift_bits >= 12, shift_bits < 64 {
+            requires shift_bits >= 12, shift_bits < 64
+        {
             let raw_mantissa: u64 = norm.hi >> shift_bits;
             let guard_shift: u64 = shift_bits - 1;
             let guard: u64 = (norm.hi >> guard_shift) & 1;
@@ -582,7 +733,8 @@ public machine parse_float_span(
             norm: Norm128,
             exponent: i64
         ) -> u64
-            requires exponent >= -126, exponent <= 127 {
+            requires exponent >= -126, exponent <= 127
+        {
             let raw_mantissa: u64 = norm.hi >> 40; // 24 bits, bit 23 == 1
             let guard: u64 = (norm.hi >> 39) & 1;
             let round_sticky: bool8 = ((norm.hi & 549755813887u64) != 0) || (norm.lo != 0) || norm.sticky;
@@ -609,24 +761,27 @@ public machine parse_float_span(
             norm: Norm128,
             exponent: i64
         ) -> u64
-            requires exponent >= -150, exponent < -126 {
+            requires exponent >= -150, exponent < -126
+        {
             // Total right shift from 64-bit n.hi to 23-bit subnormal mantissa = 40 + (-126 - e) = -86 - e (41..64).
             let shift_bits: u64 = (-86 - exponent) as u64;
-            transition shift_bits < 64 {
+            let outcome: u64 = match shift_bits < 64 {
                 true -> round_subnormal_f32(norm, shift_bits),
                 _ ->
                     match (norm.hi > 9223372036854775808u64) || (norm.hi == 9223372036854775808u64 && (norm.lo != 0 || norm.sticky)) {
                         true -> 1u64,
                         _ -> 0u64
                     }
-            }
+            };
+            outcome
         }
 
         machine round_subnormal_f32(
             norm: Norm128,
             shift_bits: u64
         ) -> u64
-            requires shift_bits >= 41, shift_bits < 64 {
+            requires shift_bits >= 41, shift_bits < 64
+        {
             let raw_mantissa: u64 = norm.hi >> shift_bits;
             let guard_shift: u64 = shift_bits - 1;
             let guard: u64 = (norm.hi >> guard_shift) & 1;

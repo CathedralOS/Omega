@@ -57,7 +57,7 @@ machine write_dir_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |bytes_mod|::buffer_open(4096u64) {
+    let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> false,
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |bytes_mod|::join_path(directory, file_name, move path_init) {
@@ -73,7 +73,8 @@ machine write_dir_file(
                     wrote
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_file_sha256_field(
@@ -87,7 +88,7 @@ machine append_file_sha256_field(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(65536u64) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_open(65536u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move buffer },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as file_init } ->
             match blocks? |bytes_mod|::read_file_exact(file_path, move file_init) {
@@ -109,7 +110,8 @@ machine append_file_sha256_field(
                     appended
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine compile_gamma_binary(
@@ -125,7 +127,7 @@ machine compile_gamma_binary(
     crashes? Abort {
     let no_args: [@[u8]; 0] = [];
     let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(gamma_exe, @no_args[..], gamma_source, 0u64);
-    transition res.ok && res.exit_code == 0u32 && res.stderr.length == 0u64 {
+    let outcome: bool8 = match res.ok && res.exit_code == 0u32 && res.stderr.length == 0u64 {
         false -> {
             |process_mod|::release_process_result(move res);
             false
@@ -145,7 +147,8 @@ machine compile_gamma_binary(
             |bytes_mod|::buffer_close(move bin_buf);
             wrote
         }
-    }
+    };
+    outcome
 }
 
 public machine run_deployment_compiler(
@@ -188,14 +191,15 @@ public machine run_deployment_compiler(
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(directory_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
             false -> false,
             true ->
                 match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
                     |fs|::UnitResult::Ok -> true,
                     |fs|::UnitResult::Error { .. } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine load_limit_and_gamma(
@@ -227,7 +231,7 @@ public machine run_deployment_compiler(
                     false -> blocks? |dep_eval|::deployment_input_limit(repo_root)
                 }
         };
-        match limit_outcome {
+        let outcome: bool8 = match limit_outcome {
             |bytes_mod|::ParseU64Outcome::Invalid -> false,
             |bytes_mod|::ParseU64Outcome::Ok { value as limit } ->
                 match |bytes_mod|::buffer_open(4096u64) {
@@ -259,7 +263,8 @@ public machine run_deployment_compiler(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine obtain_original_gamma(
@@ -280,7 +285,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition has_application {
+        let outcome: bool8 = match has_application {
             true ->
                 match |bytes_mod|::buffer_open(65536u64) {
                     |bytes_mod|::BufferOpenOutcome::Failed -> false,
@@ -314,7 +319,8 @@ public machine run_deployment_compiler(
                         }
                 },
             false -> blocks? prepare_delta_and_support(repo_root, stages_dir, gamma_exe, output_dir, limit, source_path, has_source, compact_ropes, host_kind)
-        }
+        };
+        outcome
     }
 
     machine prepare_delta_and_support(
@@ -333,7 +339,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition compact_ropes {
+        let outcome: bool8 = match compact_ropes {
             false ->
                 match |bytes_mod|::buffer_open(4096u64) {
                     |bytes_mod|::BufferOpenOutcome::Failed -> false,
@@ -391,7 +397,8 @@ public machine run_deployment_compiler(
                     false -> false,
                     true -> blocks? load_packed_artifacts_and_compile(repo_root, gamma_exe, output_dir, limit, source_path, has_source, host_kind)
                 }
-        }
+        };
+        outcome
     }
 
     machine load_packed_artifacts_and_compile(
@@ -408,7 +415,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as pd_init } ->
                 match |bytes_mod|::join_path(output_dir, "packed-delta", move pd_init) {
@@ -452,7 +459,8 @@ public machine run_deployment_compiler(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_packed_json_and_sup(
@@ -471,7 +479,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sup_init } ->
                 match blocks? |bytes_mod|::read_file_exact(packed_sup_path, move sup_init) {
@@ -544,7 +552,8 @@ public machine run_deployment_compiler(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine trim_trailing_newline(
@@ -564,14 +573,21 @@ public machine run_deployment_compiler(
             reaches none {
             transition length_val == 0u64 {
                 true -> 0u64,
-                false -> {
+                false -> step_trim_advance(bytes, length_val)
+            }
+
+            machine step_trim_advance(bytes: @[u8], length_val: u64) -> u64
+            requires length_val <= bytes.length
+            ensures result <= bytes.length
+            terminates by length_val
+            reaches none
+                requires length_val > 0u64 {
                     let tail_byte: u8 = bytes[length_val - 1u64];
-                    match tail_byte == 10u8 || tail_byte == 13u8 {
+                    transition tail_byte == 10u8 || tail_byte == 13u8 {
                         true -> step_trim(bytes, length_val - 1u64),
                         false -> length_val
                     }
                 }
-            }
         }
     }
 
@@ -603,7 +619,7 @@ public machine run_deployment_compiler(
             true -> true,
             false -> blocks? write_dir_file(output_dir, "support.bin", support)
         };
-        transition wrote_sup {
+        let outcome: bool8 = match wrote_sup {
             false -> false,
             true ->
                 match |bytes_mod|::buffer_open(65536u64) {
@@ -634,7 +650,8 @@ public machine run_deployment_compiler(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_compiler_delta(
@@ -659,7 +676,7 @@ public machine run_deployment_compiler(
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_length: u64 = |bytes_mod|::min_u64(src_buf.length, s_raw.length);
         let compiler_src: @[u8] = @s_raw[0..s_length];
-        transition |bytes_mod|::buffer_open(16u64 +| compiler_src.length +| support.length) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(16u64 +| compiler_src.length +| support.length) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as req_init } ->
                 match |process_mod|::delta_request(compiler_src, support, 2u32, move req_init) {
@@ -720,7 +737,8 @@ public machine run_deployment_compiler(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine deploy_and_emit(
@@ -748,7 +766,7 @@ public machine run_deployment_compiler(
         let o_raw: @[u8] = |pages|::as_slice::<u8>(@orig_buf.run);
         let o_length: u64 = |bytes_mod|::min_u64(orig_buf.length, o_raw.length);
         let original: @[u8] = @o_raw[0..o_length];
-        transition |bytes_mod|::buffer_open(o_length +| 256u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(o_length +| 256u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sel_init } ->
                 match blocks? |dep_eval|::deployment_input_gamma(repo_root, original, limit, move sel_init) {
@@ -779,7 +797,8 @@ public machine run_deployment_compiler(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_deployed_and_report(
@@ -808,7 +827,7 @@ public machine run_deployment_compiler(
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@sel_buf.run);
         let s_length: u64 = |bytes_mod|::min_u64(sel_buf.length, s_raw.length);
         let selected: @[u8] = @s_raw[0..s_length];
-        transition blocks? write_dir_file(output_dir, "deployed.gamma", selected) {
+        let outcome: bool8 = match blocks? write_dir_file(output_dir, "deployed.gamma", selected) {
             false -> false,
             true ->
                 match |bytes_mod|::buffer_open(4096u64) {
@@ -863,7 +882,8 @@ public machine run_deployment_compiler(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_dep_and_optional_source(
@@ -898,7 +918,7 @@ public machine run_deployment_compiler(
         let sp_len: u64 = |bytes_mod|::min_u64(stock_path_buf.length, sp_raw.length);
         let stock_exe: @[u8] = @sp_raw[0..sp_len];
         let built_dep: bool8 = blocks? compile_gamma_binary(gamma_exe, selected, dep_exe, host_kind);
-        transition built_dep {
+        let outcome: bool8 = match built_dep {
             false -> false,
             true ->
                 match has_application {
@@ -945,7 +965,8 @@ public machine run_deployment_compiler(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_compiler_controls_and_finish(
@@ -972,7 +993,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as ctrl_init } ->
                 match blocks? |dep_controls|::run_compile_controls(repo_root, stock_exe, dep_exe, limit, move ctrl_init) {
@@ -1032,7 +1053,8 @@ public machine run_deployment_compiler(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_without_compiler_controls(
@@ -1227,7 +1249,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(65536u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match blocks? |bytes_mod|::read_file_exact(source_path, move s_init) {
@@ -1265,7 +1287,8 @@ public machine run_deployment_compiler(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine handle_customer_process(
@@ -1357,14 +1380,15 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_json_key_prefix(move buffer, 1u64, key) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, 1u64, key) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as keyed } ->
                 match |bytes_mod|::buffer_push_slice(move keyed, raw_json) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as filled } -> |json_mod|::append_json_field_end(move filled, trailing_comma)
                 }
-        }
+        };
+        outcome
     }
 
     machine write_full_report_json(
@@ -1394,7 +1418,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_open(16384u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(16384u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as json_init } ->
                 match |bytes_mod|::buffer_push_slice(move json_init, "{\n") {
@@ -1439,7 +1463,8 @@ public machine run_deployment_compiler(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_compiler_meta(
@@ -1468,7 +1493,7 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? choose_compiler_meta(move buffer, has_application, delta_exe, compiler_src, request_slice, has_packed, packed_delta_json) {
+        let outcome: bool8 = match blocks? choose_compiler_meta(move buffer, has_application, delta_exe, compiler_src, request_slice, has_packed, packed_delta_json) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move kept);
                 false
@@ -1490,7 +1515,8 @@ public machine run_deployment_compiler(
                     customer_obs,
                     has_application
                 )
-        }
+        };
+        outcome
 
         machine choose_compiler_meta(
             buffer: |bytes_mod|::ByteBuffer,
@@ -1525,7 +1551,7 @@ public machine run_deployment_compiler(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match choose_packed_field(move buffer, has_packed, packed_delta_json) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match choose_packed_field(move buffer, has_packed, packed_delta_json) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as b1 } ->
                     match blocks? append_file_sha256_field(move b1, delta_exe, "delta_compiler_sha256", true) {
@@ -1537,7 +1563,8 @@ public machine run_deployment_compiler(
                                     |json_mod|::append_json_sha256_field(move b3, 1u64, "delta_request_sha256", request_slice, true)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine choose_packed_field(
@@ -1577,7 +1604,7 @@ public machine run_deployment_compiler(
         crashes? Trap
         crashes? Abort {
         let has_tail: bool8 = !has_application || has_source;
-        match |json_mod|::append_json_sha256_field(move buffer, 1u64, "original_gamma_sha256", original, true) {
+        let outcome: bool8 = match |json_mod|::append_json_sha256_field(move buffer, 1u64, "original_gamma_sha256", original, true) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move kept);
                 false
@@ -1610,7 +1637,8 @@ public machine run_deployment_compiler(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_controls_and_customer(
@@ -1631,14 +1659,15 @@ public machine run_deployment_compiler(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? choose_compiler_controls(move buffer, stock_exe, controls_json, app_controls_json, has_source, has_controls, has_application) {
+        let outcome: bool8 = match blocks? choose_compiler_controls(move buffer, stock_exe, controls_json, app_controls_json, has_source, has_controls, has_application) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |bytes_mod|::buffer_close(move kept);
                 false
             },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as after_ctrl } ->
                 blocks? append_customer_and_save(move after_ctrl, output_dir, has_source, customer_src, customer_exit, customer_obs)
-        }
+        };
+        outcome
 
         machine choose_compiler_controls(
             buffer: |bytes_mod|::ByteBuffer,
@@ -1672,7 +1701,7 @@ public machine run_deployment_compiler(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match blocks? append_file_sha256_field(move buffer, stock_exe, "stock_sha256", true) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match blocks? append_file_sha256_field(move buffer, stock_exe, "stock_sha256", true) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
                     match append_raw_json_value(move s1, "controls", controls_json, true) {
@@ -1684,7 +1713,8 @@ public machine run_deployment_compiler(
                                     append_raw_json_value(move s3, "application_controls", app_controls_json, has_source)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_customer_and_save(
@@ -1700,7 +1730,7 @@ public machine run_deployment_compiler(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match choose_customer_tail(move buffer, has_source, customer_src, customer_exit, customer_obs) {
+            let outcome: bool8 = match choose_customer_tail(move buffer, has_source, customer_src, customer_exit, customer_obs) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |bytes_mod|::buffer_close(move kept);
                     false
@@ -1712,7 +1742,8 @@ public machine run_deployment_compiler(
                     |bytes_mod|::buffer_close(move j_ready);
                     wrote
                 }
-            }
+            };
+            outcome
         }
 
         machine choose_customer_tail(
@@ -1740,7 +1771,7 @@ public machine run_deployment_compiler(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |json_mod|::append_json_sha256_field(move buffer, 1u64, "customer_source_sha256", customer_src, true) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |json_mod|::append_json_sha256_field(move buffer, 1u64, "customer_source_sha256", customer_src, true) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
                     match |json_mod|::append_json_u64_field(move s1, 1u64, "customer_source_bytes", customer_src.length, true) {
@@ -1756,7 +1787,8 @@ public machine run_deployment_compiler(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }

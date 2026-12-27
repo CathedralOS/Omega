@@ -3,7 +3,7 @@ machine bad(out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
     requires exec_cap <= out_exec.length && exec_len <= exec_cap
 {
     mutable flag: bool8 = false;
-    match flag && exec_len >= exec_cap {
+    let outcome: u64 = match flag && exec_len >= exec_cap {
         true -> 0u64,
         false -> {
             flag = true;
@@ -16,5 +16,6 @@ machine bad(out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
             };
             0u64
         }
-    }
+    };
+    outcome
 }

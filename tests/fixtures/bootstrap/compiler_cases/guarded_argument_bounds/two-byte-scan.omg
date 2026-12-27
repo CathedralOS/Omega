@@ -6,13 +6,18 @@ machine main() -> u8 {
         terminates by end - position
     {
         transition position < end {
-            true -> {
+            true -> scan_advance(position, end),
+            _ -> 42
+        }
+
+        machine scan_advance(position: u64, end: u64) -> u8
+        requires position <= end
+        terminates by end - position
+            requires position < end {
                 transition position + 1 < end {
                     true -> scan(position + 2, end),
                     _ -> 7
                 }
-            },
-            _ -> 42
-        }
+            }
     }
 }

@@ -5,13 +5,14 @@ machine place_slot(slots: @mutable [u32], active: u64) -> u8
 { 42u8 }
 machine insert(state: @mutable State, slots: @mutable [u32]) -> u8 {
     let need_rehash: bool8 = !state.use_slots || state.active_slots > slots.length;
-    match need_rehash {
+    let outcome: u8 = match need_rehash {
         false -> {
             let active: u64 = state.active_slots;
             place_slot(slots, active)
         },
         true -> 0u8
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable state: State = State { use_slots: true, active_slots: 2u64 };

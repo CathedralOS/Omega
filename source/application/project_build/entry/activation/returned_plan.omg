@@ -15,10 +15,11 @@ public machine apply(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition result {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match result {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled, optimization_slots, settings as read_settings } -> {
-            transition {
+            match {
                 receiver_type == 0 || root_id == 0 || manifest.free_build_machine_count != 1 -> false,
                 manifest.product_count != 0 || manifest.has_malformed_statement || manifest.has_capacity_overflow -> false,
                 _ -> {
@@ -27,7 +28,7 @@ public machine apply(
                         |receiver|::ProofLimit::Terms { value } -> value, _ -> 0
                     }
                     ;
-                    transition {
+                    match {
                         terms == 0 && proof in |receiver|::ProofLimit::Terms -> false,
                         !retain_product(destination, text, manifest, manifest_buffers) -> false,
                         !retain_settings(read_settings, text, manifest, manifest_buffers) -> false,
@@ -44,7 +45,8 @@ public machine apply(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine retain_settings(
@@ -53,12 +55,13 @@ machine retain_settings(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let x86_ok: bool8 = match read_settings.has_x86_claim {
         false -> true,
         true -> {
             let variant: @[u8] = |settings_read|::x86_claim_variant_name(read_settings.x86_claim);
-            transition variant.length == 0u64 {
+            match variant.length == 0u64 {
                 true -> false,
                 false -> {
                     let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, variant);
@@ -137,13 +140,14 @@ machine retain_settings(
             }
         }
     };
-    transition x64_ok {
+    let outcome: bool8 = match x64_ok {
         false -> false,
         true -> {
             manifest.cpu_feature_row_count = read_settings.cpu_feature_row_count;
             true
         }
-    }
+    };
+    outcome
 
     machine copy_span(
         span: |settings_read|::TextSpan,
@@ -151,7 +155,8 @@ machine retain_settings(
         manifest: @mutable |planner|::ParsedBuildManifest,
         manifest_buffers: @mutable |planner|::DynamicManifestBuffers
     ) -> |planner|::TextAppendResult
-        reaches |os_vm|::OsPageMemory {
+        reaches |os_vm|::OsPageMemory
+    {
         transition span.length == 0u64 || span.offset > source_text.length || span.length > source_text.length - span.offset {
             true -> |planner|::TextAppendResult { .. },
             false -> |planner|::manifest_append_text(manifest, manifest_buffers, @source_text[span.offset..span.offset + span.length])
@@ -162,7 +167,7 @@ machine retain_settings(
 public machine product_kind(
     destination: |product|::Destination
 ) -> u8 {
-    match destination {
+    let outcome: u8 = match destination {
         |product|::Destination::Named { variant,.. } ->
             match variant {
                 |project|::PRODUCT_VARIANT_PACKAGE -> |planner|::PRODUCT_KIND_PACKAGE,
@@ -172,7 +177,8 @@ public machine product_kind(
             },
         |product|::Destination::Successor { .. } -> |planner|::PRODUCT_KIND_INTERPRETED_BUILD,
         _ -> |planner|::PRODUCT_KIND_NONE
-    }
+    };
+    outcome
 }
 
 machine retain_product(
@@ -181,18 +187,19 @@ machine retain_product(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let kind: u8 = product_kind(destination);
     let size: u64 = match destination {
         |product|::Destination::Named { length,.. } -> length,
         |product|::Destination::Successor { length } -> length,
         _ -> 0
     };
-    transition {
+    let outcome: bool8 = match {
         kind == |planner|::PRODUCT_KIND_NONE || size == 0 || size > text.length -> false,
         _ -> {
             let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, manifest_buffers, @text[..size]);
-            transition stored.ok {
+            match stored.ok {
                 false -> false,
                 true -> {
                     manifest.product_kind = kind;
@@ -208,7 +215,8 @@ machine retain_product(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The receiver can return the initialized limit explicitly. Consumers

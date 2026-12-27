@@ -11,5 +11,5 @@ machine main() -> u8 {
     mutable count: Count;
     count.value = 1;
     let { left, right } = next(@mutable count);
-    match count.value == 2 { true -> left | right, _ -> 7 }
+    transition count.value == 2 { true -> left | right, _ -> 7 }
 }

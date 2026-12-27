@@ -18,7 +18,8 @@ machine require(
 )
     reaches none
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -35,17 +36,32 @@ machine push_u64_sequence(
     requires current <= total, total <= 1000000u64
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by total - current {
+    terminates by total - current
+{
     transition current < total {
         false -> move buffer,
-        true ->
-            match |db|::push::<u64>(move buffer, current * 3u64 + 7u64) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u64>(move unchanged);
-                    crash Trap;
-                },
-                |db|::GrowOutcome::Ok { buffer as updated } -> push_u64_sequence(move updated, current + 1u64, total)
-            }
+        true -> push_u64_sequence_advance(move buffer, current, total)
+    }
+
+    machine push_u64_sequence_advance(
+        buffer: |db|::DynamicBuffer<u64>,
+        current: u64,
+        total: u64
+    ) -> |db|::DynamicBuffer<u64>
+        requires current <= total, total <= 1000000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by total - current
+        requires current < total
+    {
+        let next: |db|::DynamicBuffer<u64> = match |db|::push::<u64>(move buffer, current * 3u64 + 7u64) {
+            |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                |db|::release::<u64>(move unchanged);
+                crash Trap;
+            },
+            |db|::GrowOutcome::Ok { buffer as updated } -> move updated
+        };
+        push_u64_sequence(move next, current + 1u64, total)
     }
 }
 
@@ -57,13 +73,26 @@ machine verify_u64_sequence(
     requires total <= items.length, index <= total, total <= 1000000u64
     reaches none
     crashes? Trap
-    terminates by total - index {
+    terminates by total - index
+{
     transition index < total {
         false -> {},
-        true -> {
-            require(items[index] == index * 3u64 + 7u64);
-            verify_u64_sequence(items, index + 1u64, total)
-        }
+        true -> verify_u64_sequence_advance(items, index, total)
+    }
+
+    machine verify_u64_sequence_advance(
+        items: @[u64],
+        index: u64,
+        total: u64
+    )
+        requires total <= items.length, index <= total, total <= 1000000u64
+        reaches none
+        crashes? Trap
+        terminates by total - index
+        requires index < total
+    {
+        require(items[index] == index * 3u64 + 7u64);
+        verify_u64_sequence(items, index + 1u64, total)
     }
 }
 
@@ -75,13 +104,26 @@ machine verify_zero_u64(
     requires total <= items.length, index <= total, total <= 1000000u64
     reaches none
     crashes? Trap
-    terminates by total - index {
+    terminates by total - index
+{
     transition index < total {
         false -> {},
-        true -> {
-            require(items[index] == 0u64);
-            verify_zero_u64(items, index + 1u64, total)
-        }
+        true -> verify_zero_u64_advance(items, index, total)
+    }
+
+    machine verify_zero_u64_advance(
+        items: @[u64],
+        index: u64,
+        total: u64
+    )
+        requires total <= items.length, index <= total, total <= 1000000u64
+        reaches none
+        crashes? Trap
+        terminates by total - index
+        requires index < total
+    {
+        require(items[index] == 0u64);
+        verify_zero_u64(items, index + 1u64, total)
     }
 }
 
@@ -93,24 +135,38 @@ machine push_bytes_sequence(
     requires current <= total, total <= 1000000u64
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by total - current {
+    terminates by total - current
+{
     transition current < total {
         false -> move buffer,
-        true -> {
-            let chunk: [u8; 4] = [
-                (current & 255u64) as u8,
-                ((current + 17u64) & 255u64) as u8,
-                ((current * 5u64) & 255u64) as u8,
-                ((current ^ 90u64) & 255u64) as u8
-            ];
-            match |db|::extend_bytes(move buffer, @chunk[..]) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<u8>(move unchanged);
-                    crash Trap;
-                },
-                |db|::GrowOutcome::Ok { buffer as updated } -> push_bytes_sequence(move updated, current + 1u64, total)
-            }
-        }
+        true -> push_bytes_sequence_advance(move buffer, current, total)
+    }
+
+    machine push_bytes_sequence_advance(
+        buffer: |db|::DynamicBuffer<u8>,
+        current: u64,
+        total: u64
+    ) -> |db|::DynamicBuffer<u8>
+        requires current <= total, total <= 1000000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by total - current
+        requires current < total
+    {
+        let chunk: [u8; 4] = [
+            (current & 255u64) as u8,
+            ((current + 17u64) & 255u64) as u8,
+            ((current * 5u64) & 255u64) as u8,
+            ((current ^ 90u64) & 255u64) as u8
+        ];
+        let next: |db|::DynamicBuffer<u8> = match |db|::extend_bytes(move buffer, @chunk[..]) {
+            |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                |db|::release::<u8>(move unchanged);
+                crash Trap;
+            },
+            |db|::GrowOutcome::Ok { buffer as updated } -> move updated
+        };
+        push_bytes_sequence(move next, current + 1u64, total)
     }
 }
 
@@ -122,24 +178,55 @@ machine verify_bytes_sequence(
     requires chunk_count <= bytes.length / 4u64, chunk_index <= chunk_count, chunk_count <= 1000000u64
     reaches none
     crashes? Trap
-    terminates by chunk_count - chunk_index {
+    terminates by chunk_count - chunk_index
+{
     transition chunk_index < chunk_count {
         false -> {},
-        true -> {
-            let base_offset: u64 = chunk_index * 4u64;
-            transition base_offset < bytes.length && bytes.length - base_offset >= 4u64 && base_offset + 1u64 < bytes.length && base_offset + 2u64 < bytes.length
-                    && base_offset + 3u64 < bytes.length {
-                false -> {
-                    crash Trap;
-                },
-                true -> {
-                    require(bytes[base_offset] == ((chunk_index & 255u64) as u8));
-                    require(bytes[base_offset + 1u64] == (((chunk_index + 17u64) & 255u64) as u8));
-                    require(bytes[base_offset + 2u64] == (((chunk_index * 5u64) & 255u64) as u8));
-                    require(bytes[base_offset + 3u64] == (((chunk_index ^ 90u64) & 255u64) as u8));
-                    verify_bytes_sequence(bytes, chunk_index + 1u64, chunk_count)
-                }
-            }
+        true -> verify_bytes_sequence_advance(bytes, chunk_index, chunk_count)
+    }
+
+    machine verify_bytes_sequence_advance(
+        bytes: @[u8],
+        chunk_index: u64,
+        chunk_count: u64
+    )
+        requires chunk_count <= bytes.length / 4u64, chunk_index <= chunk_count, chunk_count <= 1000000u64
+        reaches none
+        crashes? Trap
+        terminates by chunk_count - chunk_index
+        requires chunk_index < chunk_count
+    {
+        let base_offset: u64 = chunk_index * 4u64;
+        transition base_offset < bytes.length && bytes.length - base_offset >= 4u64 && base_offset + 1u64 < bytes.length && base_offset + 2u64 < bytes.length
+                && base_offset + 3u64 < bytes.length {
+            false -> {
+                crash Trap;
+            },
+            true -> verify_bytes_sequence_advance_finish(bytes, chunk_index, chunk_count, base_offset)
+        }
+
+        machine verify_bytes_sequence_advance_finish(
+            bytes: @[u8],
+            chunk_index: u64,
+            chunk_count: u64,
+            base_offset: u64
+        )
+            requires chunk_count <= bytes.length / 4u64, chunk_index <= chunk_count, chunk_count <= 1000000u64
+            reaches none
+            crashes? Trap
+            terminates by chunk_count - chunk_index
+            requires chunk_index < chunk_count
+            requires base_offset < bytes.length
+                && bytes.length - base_offset >= 4u64
+                && base_offset + 1u64 < bytes.length
+                && base_offset + 2u64 < bytes.length
+                && base_offset + 3u64 < bytes.length
+        {
+            require(bytes[base_offset] == ((chunk_index & 255u64) as u8));
+            require(bytes[base_offset + 1u64] == (((chunk_index + 17u64) & 255u64) as u8));
+            require(bytes[base_offset + 2u64] == (((chunk_index * 5u64) & 255u64) as u8));
+            require(bytes[base_offset + 3u64] == (((chunk_index ^ 90u64) & 255u64) as u8));
+            verify_bytes_sequence(bytes, chunk_index + 1u64, chunk_count)
         }
     }
 }
@@ -152,23 +239,37 @@ machine push_entries(
     requires current <= total, total <= 1000000u64
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by total - current {
+    terminates by total - current
+{
     transition current < total {
         false -> move buffer,
-        true -> {
-            let entry: Entry = Entry {
-                key: current * 11u64 + 1u64,
-                value: (current + 100u64) as u32,
-                flags: ((current & 255u64) as u32) ^ 42u32
-            };
-            match |db|::push::<Entry>(move buffer, entry) {
-                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
-                    |db|::release::<Entry>(move unchanged);
-                    crash Trap;
-                },
-                |db|::GrowOutcome::Ok { buffer as updated } -> push_entries(move updated, current + 1u64, total)
-            }
-        }
+        true -> push_entries_advance(move buffer, current, total)
+    }
+
+    machine push_entries_advance(
+        buffer: |db|::DynamicBuffer<Entry>,
+        current: u64,
+        total: u64
+    ) -> |db|::DynamicBuffer<Entry>
+        requires current <= total, total <= 1000000u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        terminates by total - current
+        requires current < total
+    {
+        let entry: Entry = Entry {
+            key: current * 11u64 + 1u64,
+            value: (current + 100u64) as u32,
+            flags: ((current & 255u64) as u32) ^ 42u32
+        };
+        let next: |db|::DynamicBuffer<Entry> = match |db|::push::<Entry>(move buffer, entry) {
+            |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                |db|::release::<Entry>(move unchanged);
+                crash Trap;
+            },
+            |db|::GrowOutcome::Ok { buffer as updated } -> move updated
+        };
+        push_entries(move next, current + 1u64, total)
     }
 }
 
@@ -180,22 +281,36 @@ machine verify_entries(
     requires total <= entries.length, index <= total, total <= 1000000u64
     reaches none
     crashes? Trap
-    terminates by total - index {
+    terminates by total - index
+{
     transition index < total {
         false -> {},
-        true -> {
-            let entry: Entry = entries[index];
-            require(entry.key == index * 11u64 + 1u64);
-            require(entry.value == ((index + 100u64) as u32));
-            require(entry.flags == (((index & 255u64) as u32) ^ 42u32));
-            verify_entries(entries, index + 1u64, total)
-        }
+        true -> verify_entries_advance(entries, index, total)
+    }
+
+    machine verify_entries_advance(
+        entries: @[Entry],
+        index: u64,
+        total: u64
+    )
+        requires total <= entries.length, index <= total, total <= 1000000u64
+        reaches none
+        crashes? Trap
+        terminates by total - index
+        requires index < total
+    {
+        let entry: Entry = entries[index];
+        require(entry.key == index * 11u64 + 1u64);
+        require(entry.value == ((index + 100u64) as u32));
+        require(entry.flags == (((index & 255u64) as u32) ^ 42u32));
+        verify_entries(entries, index + 1u64, total)
     }
 }
 
 public machine test_u64_growth_clear_and_zero_resize()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: |db|::DynamicBuffer<u64> = match |db|::allocate::<u64>(1u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
@@ -330,7 +445,8 @@ public machine test_u64_growth_clear_and_zero_resize()
 
 public machine test_u8_word_copy_growth()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: |db|::DynamicBuffer<u8> = match |db|::allocate::<u8>(1u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
@@ -386,7 +502,8 @@ public machine test_u8_word_copy_growth()
 
 public machine test_struct_growth()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: |db|::DynamicBuffer<Entry> = match |db|::allocate::<Entry>(16u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
@@ -436,7 +553,8 @@ public machine test_struct_growth()
 
 machine test_in_place_helpers()
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable u64_buf: |db|::DynamicBuffer<u64> = match |db|::allocate::<u64>(0u64) {
         |db|::CreateOutcome::Ok { buffer } -> move buffer,
         |db|::CreateOutcome::Failed -> {
@@ -478,7 +596,8 @@ machine test_in_place_helpers()
 
 machine test_empty_growth()
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable buffer: |db|::DynamicBuffer<u32> = match |db|::allocate_zeroed::<u32>(0u64) {
         |db|::CreateOutcome::Ok { buffer as created } -> move created,
         |db|::CreateOutcome::Failed -> {
@@ -540,7 +659,8 @@ machine test_empty_growth()
 
 machine test_allocate_zeroed()
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let empty_buf: |db|::DynamicBuffer<u64> = match |db|::allocate_zeroed::<u64>(0u64) {
         |db|::CreateOutcome::Ok { buffer } -> move buffer,
         |db|::CreateOutcome::Failed -> {
@@ -575,7 +695,8 @@ machine test_allocate_zeroed()
 public machine run_dynamic_buffer_tests()
     satisfies DynamicBufferTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     test_u64_growth_clear_and_zero_resize();
     test_u8_word_copy_growth();
     test_struct_growth();

@@ -95,7 +95,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length == right_bytes.length {
+    transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
     }
@@ -106,11 +106,12 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index == first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
             true -> true,
             false -> {
-                transition {
+                match {
                     first_slice.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
@@ -128,7 +129,8 @@ machine bytes_equal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -136,7 +138,7 @@ public machine select_allocation_operation(
     symbol: @[u8],
     platform_library_matches: bool8
 ) -> u8 {
-    match !platform_library_matches {
+    let outcome: u8 = match !platform_library_matches {
         true -> ALLOC_OP_NONE,
         false -> {
             let sym_calloc: [u8; 6] = "calloc";
@@ -155,7 +157,8 @@ public machine select_allocation_operation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_allocation_word_envelope(
@@ -164,14 +167,15 @@ public machine validate_allocation_word_envelope(
     alignment: u64,
     classified_ok: bool8
 ) -> u8 {
-    match !valid_envelope || byte_size != 8u64 || alignment != 8u64 {
+    let outcome: u8 = match !valid_envelope || byte_size != 8u64 || alignment != 8u64 {
         true -> ALLOC_ADMIT_ERR_WORD_ENVELOPE,
         false ->
             match classified_ok {
                 true -> ALLOC_ADMIT_OK,
                 false -> ALLOC_ADMIT_ERR_CLASSIFICATION
             }
-    }
+    };
+    outcome
 }
 
 machine finalize_allocation_admission(
@@ -179,7 +183,7 @@ machine finalize_allocation_admission(
     address_location: u8,
     record_type_id: u64
 ) -> AllocationValidationResult {
-    match !input.exact_foreign_call_admitted {
+    let outcome: AllocationValidationResult = match !input.exact_foreign_call_admitted {
         true -> AllocationValidationResult {
                 status: ALLOC_ADMIT_ERR_EXACT_FOREIGN_CALL,
                 address_location: ADDR_LOC_BARE_SCALAR,
@@ -198,7 +202,8 @@ machine finalize_allocation_admission(
                         record_type_id: record_type_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_allocate(
@@ -206,7 +211,7 @@ machine validate_allocate(
 ) -> AllocationValidationResult {
     let params_ok: bool8 = input.scalar_param_count == 2u64 && input.scalar_param_0 == ALLOC_CARRIER_U64 && input.scalar_param_1 == ALLOC_CARRIER_U64
         && input.structural_param_count == 0u64 && input.param_order_count == 2u64 && input.param_order_0 == ALLOC_PARAM_SCALAR && input.param_order_1 == ALLOC_PARAM_SCALAR;
-    match !params_ok {
+    let outcome: AllocationValidationResult = match !params_ok {
         true -> AllocationValidationResult {
                 status: ALLOC_ADMIT_ERR_SIGNATURE,
                 address_location: ADDR_LOC_BARE_SCALAR,
@@ -259,13 +264,14 @@ machine validate_allocate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_release(
     input: AllocationValidationInput
 ) -> AllocationValidationResult {
-    match input.result_kind != ALLOC_RESULT_UNIT {
+    let outcome: AllocationValidationResult = match input.result_kind != ALLOC_RESULT_UNIT {
         true -> AllocationValidationResult {
                 status: ALLOC_ADMIT_ERR_SIGNATURE,
                 address_location: ADDR_LOC_BARE_SCALAR,
@@ -331,7 +337,8 @@ machine validate_release(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_initialize(
@@ -339,7 +346,7 @@ machine validate_initialize(
 ) -> AllocationValidationResult {
     let header_ok: bool8 = input.scalar_param_count == 2u64 && input.scalar_param_0 == ALLOC_CARRIER_I32 && input.scalar_param_1 == ALLOC_CARRIER_U64
         && input.param_order_count == 3u64 && input.param_order_0 == ALLOC_PARAM_STRUCTURAL && input.param_order_1 == ALLOC_PARAM_SCALAR && input.param_order_2 == ALLOC_PARAM_SCALAR;
-    match !header_ok || input.structural_param_count != 1u64 {
+    let outcome: AllocationValidationResult = match !header_ok || input.structural_param_count != 1u64 {
         true -> AllocationValidationResult {
                 status: ALLOC_ADMIT_ERR_SIGNATURE,
                 address_location: ADDR_LOC_BARE_SCALAR,
@@ -421,13 +428,14 @@ machine validate_initialize(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_allocation_admission(
     input: AllocationValidationInput
 ) -> AllocationValidationResult {
-    match input.operation == ALLOC_OP_ALLOCATE {
+    let outcome: AllocationValidationResult = match input.operation == ALLOC_OP_ALLOCATE {
         true -> validate_allocate(input),
         false ->
             match input.operation == ALLOC_OP_RELEASE {
@@ -443,5 +451,6 @@ public machine validate_allocation_admission(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -32,7 +32,7 @@ public machine owns_entry(
         true -> |provenance|::PackageKeyIdentity { digest: plan.root_package_digest.bytes },
         false -> build.package_identity
     };
-    transition {
+    let outcome: bool8 = match {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> false,
         entry.source_id.index != 0 || entry.origin != |custody|::SOURCE_ORIGIN_USER || entry.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || entry.resolution_stratum != |custody|::STRATUM_BASE ->
             false,
@@ -40,7 +40,8 @@ public machine owns_entry(
         registered || build.has_package_identity ->
             entry.has_package_identity && |provenance|::package_key_is_valid(root) && |provenance|::package_key_eq(entry.package_identity, root),
         _ -> !entry.has_package_identity && !|provenance|::package_key_is_valid(entry.package_identity) && !|provenance|::package_key_is_valid(root)
-    }
+    };
+    outcome
 }
 
 public data Page [copy] {
@@ -63,7 +64,7 @@ public machine select(
 ) -> Page {
     let start: u64 = build.source.start;
     let size: u64 = build.source.len;
-    transition {
+    let outcome: Page = match {
         files.length == 0 || start > build_pool.length || size > build_pool.length - start -> Page::Refused,
         request.source_span.source_id != build.source_id.index -> Page::Refused,
         _ -> {
@@ -72,16 +73,16 @@ public machine select(
             mutable selected: |authored|::EntryImports;
             |authored|::reset(@mutable selected);
             let result: |imports|::Selection = |imports|::select_operand(source, build.source_id.index, 1, items, members, path, @mutable selected);
-            transition result {
+            match result {
                 |imports|::Selection::Local { ordinal } -> {
-                    transition {
+                    match {
                         ordinal >= items.length -> Page::Refused,
                         _ -> {
                             let index: u64 = locate(build_pool, build, items, result, @selected, product_pool, files, 0, files.length);
-                            transition index < files.length {
+                            match index < files.length {
                                 true -> {
                                     let route: |syntax|::Route = |syntax|::route(items[ordinal]);
-                                    transition route.alias_start <= 4294967295u64 && route.alias_end <= 4294967295u64 {
+                                    match route.alias_start <= 4294967295u64 && route.alias_end <= 4294967295u64 {
                                         false -> Page::Refused,
                                         true ->
                                             Page::Selected {
@@ -98,7 +99,8 @@ public machine select(
                 _ -> Page::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 machine locate(
@@ -115,7 +117,7 @@ machine locate(
     requires index <= files.length
     terminates by files.length - index
 {
-    transition {
+    let outcome: u64 = match {
         index == files.length -> found,
         _ -> {
             let page: @|custody|::SourceFile = @files[index];
@@ -124,7 +126,7 @@ machine locate(
                 page.package_identity
             ));
             let matches: bool8 = local && |imports|::local_alias_pools(build_pool, product_pool, build, page, items, result, selected).len != 0;
-            transition {
+            match {
                 matches && (found != files.length || page.source_id.index != index) -> files.length,
                 _ ->
                     locate(
@@ -143,7 +145,8 @@ machine locate(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Resolution [copy] {
@@ -168,7 +171,7 @@ machine operand(
     let id: u32 = |symbols|::lookup_name_id(@product.names, member);
     let symbol: u32 = |symbols|::find_child_by_name_and_kind(product, scope, id, kind);
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         member.length == 0 || id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
         |symbols|::symbol_parent_get(product, slot) != scope || |symbols|::symbol_name_get(product, slot) != id || |symbols|::symbol_kind_get(product, slot) != kind ->
             0,
@@ -180,7 +183,8 @@ machine operand(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // The local application route admits a closed boundary trait and a named
@@ -198,7 +202,7 @@ public machine resolve(
     roots: @[u32]
 ) -> Resolution {
     let module_slot: u64 = (scope as u64) -| 1;
-    transition {
+    let outcome: Resolution = match {
         !|symbols|::is_ok(product) || !product.has_file_selection || scope == 0 || scope > product.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS ->
             Resolution::InvalidSubject,
         (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(product, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(product, module_slot) ->
@@ -211,13 +215,13 @@ public machine resolve(
             let provider: u32 = operand(build, alias, request.provider, names, product, scope, roots, |symbols|::KIND_CONFORMANCE);
             let outer: u64 = (subject as u64) -| 1;
             let slot: u64 = (provider as u64) -| 1;
-            transition {
+            match {
                 subject == 0 || outer >= product.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(product, outer) ->
                     Resolution::InvalidSubject,
                 provider == 0 || slot >= product.implementation_heads.length -> Resolution::InvalidProvider,
                 _ -> {
                     let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(product, slot);
-                    transition {
+                    match {
                         head.source_id != page || head.name == 0 -> Resolution::InvalidProvider,
                         head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(product, provider, head.name, |symbols|::NS_TYPE) != subject) ->
                             Resolution::Mismatch,
@@ -226,7 +230,8 @@ public machine resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only an active fused selection can become an edge to a local body.
@@ -250,10 +255,11 @@ public machine choices_create(
 ) -> ChoicesOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |db|::allocate::<Choice>(0u64) {
+    let outcome: ChoicesOutcome = match |db|::allocate::<Choice>(0u64) {
         |db|::CreateOutcome::<Choice>::Failed -> ChoicesOutcome::Failed,
         |db|::CreateOutcome::<Choice>::Ok { buffer as rows } -> ChoicesOutcome::Ok { choices: Choices { rows: move rows } }
-    }
+    };
+    outcome
 }
 
 public machine choices_release(
@@ -287,9 +293,9 @@ public machine include(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition declaration {
+    let outcome: bool8 = match declaration {
         Resolution::Selected { subject, provider } -> {
-            transition {
+            match {
                 !row_metadata_valid(target, row) -> false,
                 subject <= |symbols|::ROOT_SYMBOL || provider <= |symbols|::ROOT_SYMBOL || subject == provider -> false,
                 !|providers|::applies(row, target) -> true,
@@ -297,7 +303,7 @@ public machine include(
                 row.mode != |catalog|::COMP_MODE_FUSED -> false,
                 _ -> {
                     let existing: u32 = selected(|db|::as_slice::<Choice>(@choices.rows), subject, 0);
-                    transition {
+                    match {
                         existing != 0 -> existing == provider,
                         _ -> |db|::push_in_place::<Choice>(@mutable choices.rows, Choice { subject: subject, provider: provider })
                     }
@@ -305,7 +311,8 @@ public machine include(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine selected(

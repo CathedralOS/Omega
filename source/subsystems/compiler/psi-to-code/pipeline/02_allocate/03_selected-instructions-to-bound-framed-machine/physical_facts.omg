@@ -48,8 +48,9 @@ public machine function_temporary_stack_bound(
         best: u32
     ) -> u32
         requires inst_index <= insts.length
-        terminates by insts.length - inst_index {
-        transition inst_index < insts.length {
+        terminates by insts.length - inst_index
+    {
+        let outcome: u32 = match inst_index < insts.length {
             true -> {
                 let row: TempStackInstRow = insts[inst_index];
                 let next: u32 = match row.is_temp_bytes && row.byte_count > best {
@@ -59,7 +60,8 @@ public machine function_temporary_stack_bound(
                 scan(insts, inst_index + 1u64, next)
             },
             false -> best
-        }
+        };
+        outcome
     }
 }
 
@@ -75,17 +77,19 @@ public machine validate_port_write_provenance(
         inst_index: u64
     ) -> bool8
         requires inst_index <= insts.length
-        terminates by insts.length - inst_index {
-        transition inst_index < insts.length {
+        terminates by insts.length - inst_index
+    {
+        let outcome: bool8 = match inst_index < insts.length {
             true -> {
                 let row: PortWriteCandidateRow = insts[inst_index];
-                transition row.is_port_write && row.provenance_op_count != 1u32 {
+                match row.is_port_write && row.provenance_op_count != 1u32 {
                     true -> false,
                     false -> scan(insts, inst_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -105,21 +109,22 @@ public machine validate_hardware_entry(
     input: HardwareEntryCheckInput,
     control_effects: @[u8]
 ) -> u8 {
-    transition !input.is_x86_64 {
+    let outcome: u8 = match !input.is_x86_64 {
         true -> HW_ENTRY_ERR_ARCH,
         false -> {
-            transition input.layout_frame_bytes != 0u64 || input.layout_red_zone_bytes != 0u64 || input.callee_save_count != 0u64 || input.local_slot_count != 0u64
+            match input.layout_frame_bytes != 0u64 || input.layout_red_zone_bytes != 0u64 || input.callee_save_count != 0u64 || input.local_slot_count != 0u64
                     || input.outgoing_abi_bytes != 0u64 {
                 true -> HW_ENTRY_ERR_FRAME_NONZERO,
                 false -> {
-                    transition !input.recipe_is_x86 || input.recipe_frame_bytes != 0u64 || input.recipe_slot_count != 0u64 || input.recipe_probe_touches != 0u64 {
+                    match !input.recipe_is_x86 || input.recipe_frame_bytes != 0u64 || input.recipe_slot_count != 0u64 || input.recipe_probe_touches != 0u64 {
                         true -> HW_ENTRY_ERR_RECIPE_NONZERO,
                         false -> scan_controls(control_effects, 0u64, false)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_controls(
         effects: @[u8],
@@ -127,11 +132,12 @@ public machine validate_hardware_entry(
         saw_stop: bool8
     ) -> u8
         requires effect_index <= effects.length
-        terminates by effects.length - effect_index {
-        transition effect_index < effects.length {
+        terminates by effects.length - effect_index
+    {
+        let outcome: u8 = match effect_index < effects.length {
             true -> {
                 let eff: u8 = effects[effect_index];
-                transition eff == CTRL_RETURN || eff > CTRL_PRIVILEGED_STOP {
+                match eff == CTRL_RETURN || eff > CTRL_PRIVILEGED_STOP {
                     true -> HW_ENTRY_ERR_ORDINARY_RETURN,
                     false -> scan_controls(effects, effect_index + 1u64, saw_stop || eff == CTRL_PRIVILEGED_STOP)
                 }
@@ -141,6 +147,7 @@ public machine validate_hardware_entry(
                     true -> HW_ENTRY_OK,
                     false -> HW_ENTRY_ERR_NO_PRIVILEGED_STOP
                 }
-        }
+        };
+        outcome
     }
 }

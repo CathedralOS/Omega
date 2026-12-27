@@ -11,7 +11,8 @@ public trait SubjectValidationAndPinsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -53,7 +54,8 @@ machine empty_git_entry(
 
 public machine test_dependency_selection_kind_rules()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Bundled request valid vs name mismatch
     assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
         request_kind: |sv|::REQ_BUNDLED,
@@ -235,7 +237,8 @@ public machine test_dependency_selection_kind_rules()
 
 public machine test_subject_order_and_alias_uniqueness()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first_param: |sv|::SubjectPackageRow = empty_pkg();
     let e0: |sv|::SubjectEdgeRow = empty_edge();
 
@@ -412,7 +415,8 @@ public machine test_subject_order_and_alias_uniqueness()
 
 public machine test_git_pin_updates_and_exact_revision_policy()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let accepted_pkgs: [u64; 3] = [10u64, 20u64, 30u64];
     let upd_ok: [u64; 2] = [10u64, 30u64];
     let upd_dup: [u64; 2] = [10u64, 10u64];
@@ -560,7 +564,8 @@ public machine test_git_pin_updates_and_exact_revision_policy()
 
 public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable states: [u8; 4];
     mutable stack: [|sw|::WalkFrame; 4];
     // 1. Empty-edges fast path: 1 package ok, 2 packages unreachable.
@@ -624,7 +629,8 @@ public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
 
 public machine test_duplicate_package_check_sorted_and_large_unsorted()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: [u64; 24];
 
     // 1. 24-element strictly ascending slice hits zero-work fast path.
@@ -655,7 +661,8 @@ public machine test_duplicate_package_check_sorted_and_large_unsorted()
 
 public machine test_pins_selection_catalog_and_walk_fail_closed()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. validate_git_pin_updates_in_slice and resolve_git_exact_revision_in_slice reject over-length counts and unknown pin_policy_acq.
     let zeros: [u64; 1] = [0u64];
     let entries: [|gpp|::AcceptedGitEntry; 1] = [empty_git_entry()];
@@ -752,7 +759,8 @@ public machine test_pins_selection_catalog_and_walk_fail_closed()
 
 public machine test_unified_subject_validation_and_pins_entrypoints()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // git_pin_policy: unique updates return length; duplicate update returns offending index.
     let uniq: [u64; 3] = [10u64, 20u64, 30u64];
     let dups: [u64; 3] = [10u64, 20u64, 10u64];
@@ -806,8 +814,9 @@ machine fill_chain_csr(
     count: u64
 )
     requires count >= 1u64 && count <= ranges.length && count - 1u64 <= targets.length && count <= 100u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             match index + 1u64 < count {
@@ -821,12 +830,13 @@ machine fill_chain_csr(
             };
             fill_chain_csr(ranges, targets, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_unbounded_subject_csr_walk_and_fail_closed()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48-package linear DAG (> MAX_WALK_PACKAGES = 16): 0 -> 1 -> ... -> 47 plus extra diamond edge 0 -> 47.
     mutable ranges: [|sw|::PackageEdgeRange; 48];
     mutable targets: [u64; 49];
@@ -872,8 +882,9 @@ machine fill_forty_pins_and_entries(
     index: u64
 )
     requires 40u64 <= accepted.length && 40u64 <= updates.length && 40u64 <= entries.length && index <= 40u64
-    terminates by 40u64 - index {
-    transition index == 40u64 {
+    terminates by 40u64 - index
+{
+    match index == 40u64 {
         true -> {},
         false -> {
             accepted[index] = 100u64 + index;
@@ -888,7 +899,7 @@ machine fill_forty_pins_and_entries(
             };
             fill_forty_pins_and_entries(accepted, updates, entries, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_forty_subject_and_catalog(
@@ -898,8 +909,9 @@ machine fill_forty_subject_and_catalog(
     index: u64
 )
     requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cat_rows.length && index <= 40u64
-    terminates by 40u64 - index {
-    transition index == 40u64 {
+    terminates by 40u64 - index
+{
+    match index == 40u64 {
         true -> {},
         false -> {
             let key: u64 = (index + 1u64) * 10u64;
@@ -926,12 +938,13 @@ machine fill_forty_subject_and_catalog(
             };
             fill_forty_subject_and_catalog(pkgs, edges, cat_rows, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_pins_subject_and_catalog_validation()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 40 accepted packages, 40 reverse-ordered updates, and 40 accepted git entries (> legacy cap 16).
     mutable accepted: [u64; 40];
     mutable updates: [u64; 40];
@@ -1001,7 +1014,8 @@ public machine test_unbounded_slice_pins_subject_and_catalog_validation()
 
 public machine test_large_limit_overflow_arithmetic_and_csr_walk_edge_budget_hardening()
     satisfies SubjectValidationAndPinsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let max_u64: u64 = 18446744073709551615u64;
 
     // 1. `validate_subject_order_and_aliases_in_slice` accepts large limits > 1e9 (including u64::MAX)

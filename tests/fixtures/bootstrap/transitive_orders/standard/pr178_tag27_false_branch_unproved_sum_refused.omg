@@ -18,10 +18,11 @@ machine span_end_bad(s: Span) -> u64
     requires s.start <= LIMIT
     reaches none
 {
-    match valid_span(s) {
+    let outcome: u64 = match valid_span(s) {
         false -> s.start + s.count,
         true -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

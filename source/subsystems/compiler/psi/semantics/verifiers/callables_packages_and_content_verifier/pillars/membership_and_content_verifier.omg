@@ -77,17 +77,19 @@ machine validate_callback_bindings_loop(
     binding_index: u64
 ) -> u8
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index {
-    transition binding_index < bindings.length {
+    terminates by bindings.length - binding_index
+{
+    let outcome: u8 = match binding_index < bindings.length {
         false -> |closed_reach|::CR_OK,
         true -> {
             let binding_status: u8 = |closed_reach|::validate_callback_binding(bindings[binding_index]);
-            transition binding_status != |closed_reach|::CR_OK {
+            match binding_status != |closed_reach|::CR_OK {
                 true -> binding_status,
                 false -> validate_callback_bindings_loop(bindings, binding_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_membership_contracts_stage(
@@ -103,7 +105,7 @@ machine verify_membership_contracts_stage(
     contract_restored_facts_scratch: @mutable [|membership_contracts|::EmittedFact]
 ) -> |refusals|::Verification {
     let bound_result: |membership_contracts|::BindResultOut = |membership_contracts|::bind_result(config.contract_formal_result, config.contract_actual_result);
-    match !bound_result.ok {
+    let outcome: |refusals|::Verification = match !bound_result.ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_RESULT_BINDING_INVALID, 1u64),
         false -> {
             let bound_fact: |membership_contracts|::BoundFactOut = |membership_contracts|::bind_membership_fact(
@@ -132,7 +134,8 @@ machine verify_membership_contracts_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_membership_promises_stage(
@@ -150,7 +153,7 @@ machine verify_membership_promises_stage(
         config.promise_result_spec,
         config.promise_candidate
     );
-    match !issuer_establishes {
+    let outcome: |refusals|::Verification = match !issuer_establishes {
         true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, config.promise_candidate.domain_id),
         false -> {
             let refinement_res: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
@@ -177,7 +180,8 @@ machine verify_membership_promises_stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_membership_state_and_validation_stage(
@@ -213,7 +217,7 @@ machine verify_membership_state_and_validation_stage(
     );
     let roster_ok: bool8 = |membership_validation|::validate_roster_canonical(validation_roster);
     let domains_dense: bool8 = |membership_validation|::structural_domains_are_dense(validation_domains);
-    match {
+    let outcome: |refusals|::Verification = match {
         !transported.ok -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_TRANSPORT_FAILED, config.state_location.root as u64),
         !own_carrier_ok -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_CARRIER_ESCAPE, config.state_written_location.root as u64),
         !transfer_survives || !fact_survives -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED, config.state_fact_entry.domain_id as u64),
@@ -230,7 +234,8 @@ machine verify_membership_state_and_validation_stage(
                 false -> |refusals|::Verification::Admitted
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 1–4: Membership contracts, membership promises (`check_normal_membership_refinement_into`
@@ -270,7 +275,7 @@ public machine verify_membership_cluster(
         contract_path_segs,
         contract_restored_facts_scratch
     );
-    match contracts_verdict {
+    let outcome: |refusals|::Verification = match contracts_verdict {
         |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
         |refusals|::Verification::Admitted -> {
             let promises_verdict: |refusals|::Verification = verify_membership_promises_stage(
@@ -288,7 +293,8 @@ public machine verify_membership_cluster(
                     verify_membership_state_and_validation_stage(config, state_dep_pool, state_writes, validation_roster, validation_domains)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_content_intervals_and_quotients_stage(
@@ -313,7 +319,7 @@ machine verify_content_intervals_and_quotients_stage(
         config.quotient_carrier_kind,
         config.quotient_carrier_has_custody_field
     );
-    match {
+    let outcome: |refusals|::Verification = match {
         capacity_bad -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
         !disjoint_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
         !conserved_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
@@ -344,7 +350,8 @@ machine verify_content_intervals_and_quotients_stage(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_content_forwarding_and_shape_stage(
@@ -371,7 +378,7 @@ machine verify_content_forwarding_and_shape_stage(
         config.shape_result_place
     );
     let memberships_ok: bool8 = |content_shape|::validate_result_memberships(shape_inherited_memberships, shape_derived_memberships, shape_declared_memberships);
-    match forwarding_outcome.ok && disjoint_operands && memberships_ok {
+    let outcome: |refusals|::Verification = match forwarding_outcome.ok && disjoint_operands && memberships_ok {
         true -> |refusals|::Verification::Admitted,
         false ->
             match {
@@ -379,7 +386,8 @@ machine verify_content_forwarding_and_shape_stage(
                 !disjoint_operands -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP, config.shape_source_operand.place),
                 _ -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID, shape_declared_memberships.length)
             }
-    }
+    };
+    outcome
 }
 
 // Stages 5–7: Content interval partition conservation (`interval_partition_conserved`),
@@ -409,7 +417,7 @@ public machine verify_content_quotients_and_forwarding(
         opacity_visited_scratch,
         opacity_stack_scratch
     );
-    match quotients_verdict {
+    transition quotients_verdict {
         |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
         |refusals|::Verification::Admitted ->
             verify_content_forwarding_and_shape_stage(
@@ -447,8 +455,8 @@ machine verify_closed_conformances_stage(
     );
     let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
     let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(config.conformance_selected_effects);
-    match class_status == |closed_conformances|::ERR_OK && coverage_status == |closed_conformances|::ERR_OK && purity_status == |closed_conformances|::ERR_OK
-            && effects_status == |closed_conformances|::ERR_OK {
+    let outcome: |refusals|::Verification = match class_status == |closed_conformances|::ERR_OK && coverage_status == |closed_conformances|::ERR_OK
+            && purity_status == |closed_conformances|::ERR_OK && effects_status == |closed_conformances|::ERR_OK {
         true -> |refusals|::Verification::Admitted,
         false ->
             match {
@@ -459,7 +467,8 @@ machine verify_closed_conformances_stage(
                 purity_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
                 _ -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_closed_predicates_stage(
@@ -488,7 +497,7 @@ machine verify_closed_predicates_stage(
         predicate_work_stack_scratch,
         config.predicate_root_id
     );
-    match !budget_ok {
+    let outcome: |refusals|::Verification = match !budget_ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_PREDICATE_BUDGET_EXCEEDED, config.predicate_root_id as u64),
         false -> {
             mutable evaluator: |predicate_integer|::ClosedIntegerEvaluator = |predicate_integer|::evaluator_new();
@@ -509,7 +518,8 @@ machine verify_closed_predicates_stage(
                 false -> |refusals|::Verification::Admitted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_closed_reach_stage(
@@ -533,7 +543,7 @@ machine verify_closed_reach_stage(
         reach_occurrences,
         config.reach_published_ceiling_mask
     );
-    match telescope_status == |closed_reach|::CR_OK && service_row_status == |closed_reach|::CR_OK && callback_status == |closed_reach|::CR_OK
+    let outcome: |refusals|::Verification = match telescope_status == |closed_reach|::CR_OK && service_row_status == |closed_reach|::CR_OK && callback_status == |closed_reach|::CR_OK
             && union_result.status == |closed_reach|::CR_OK {
         true -> |refusals|::Verification::Admitted,
         false ->
@@ -544,7 +554,8 @@ machine verify_closed_reach_stage(
                 callback_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND, callback_status as u64),
                 _ -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, union_result.status as u64)
             }
-    }
+    };
+    outcome
 }
 
 // Stages 8–10: Closed conformances, closed predicates (full math/content/wide/float
@@ -576,7 +587,7 @@ public machine verify_closed_conformances_predicates_and_reach(
     reach_dependencies: @[u64],
     reach_occurrences: @[u64]
 ) -> |refusals|::Verification {
-    match (config.predicate_root_id as u64) >= predicate_props.length {
+    let outcome: |refusals|::Verification = match (config.predicate_root_id as u64) >= predicate_props.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 3u64),
         false -> {
             let conformances_verdict: |refusals|::Verification = verify_closed_conformances_stage(
@@ -620,5 +631,6 @@ public machine verify_closed_conformances_predicates_and_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 }

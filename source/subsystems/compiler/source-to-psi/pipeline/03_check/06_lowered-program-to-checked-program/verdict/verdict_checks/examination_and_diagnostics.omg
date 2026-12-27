@@ -16,7 +16,7 @@ machine saturating_add_u64(
     left_value: u64,
     right_value: u64
 ) -> u64 {
-    match right_value <= 18446744073709551615u64 - left_value {
+    transition right_value <= 18446744073709551615u64 - left_value {
         true -> left_value + right_value,
         false -> 18446744073709551615u64
     }
@@ -28,15 +28,17 @@ machine u64_asc_is_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= count && count <= values.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index > 0u64 && values[index] < values[index - 1u64] {
                 true -> false,
                 false -> u64_asc_is_sorted_loop(values, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_asc_sift_down(
@@ -45,9 +47,10 @@ machine u64_asc_sift_down(
     heap_len: u64
 )
     requires heap_len <= values.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
-    transition root < remaining_after_root {
+    match root < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root;
             let left: u64 = heap_len - tail_count;
@@ -76,7 +79,7 @@ machine u64_asc_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine u64_asc_heapify_loop(
@@ -85,15 +88,16 @@ machine u64_asc_heapify_loop(
     count: u64
 )
     requires count <= values.length && index <= count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             u64_asc_sift_down(values, parent, count);
             u64_asc_heapify_loop(values, parent, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine u64_asc_extract_loop(
@@ -101,8 +105,9 @@ machine u64_asc_extract_loop(
     end: u64
 )
     requires end <= values.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: u64 = values[0u64];
@@ -112,14 +117,15 @@ machine u64_asc_extract_loop(
             u64_asc_extract_loop(values, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_u64_asc(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length {
+    requires count <= values.length
+{
     match count > 1u64 && !u64_asc_is_sorted_loop(values, count, 1u64) {
         true -> {
             u64_asc_heapify_loop(values, count / 2u64, count);
@@ -136,15 +142,17 @@ machine contains_u64_step(
     current_index: u64
 ) -> bool8
     requires current_index <= count && count <= values.length
-    terminates by count - current_index {
-    match current_index < count {
+    terminates by count - current_index
+{
+    let outcome: bool8 = match current_index < count {
         false -> false,
         true ->
             match values[current_index] == target_value {
                 true -> true,
                 false -> contains_u64_step(values, count, target_value, current_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -459,7 +467,7 @@ public machine empty_diagnostic(
 machine origin_authored_span(
     origin: SourceOrigin
 ) -> SourceSpan {
-    match origin.kind == ORIGIN_AUTHORED && origin.span.has_span {
+    transition origin.kind == ORIGIN_AUTHORED && origin.span.has_span {
         true -> origin.span,
         false -> empty_span()
     }
@@ -484,7 +492,7 @@ public machine unproved_cause_is_incomplete(
 public machine obligation_refusal_kind(
     obligation_kind: u8
 ) -> u8 {
-    match obligation_kind == OBL_KIND_EXECUTABLE_MEMBERSHIP || obligation_kind == OBL_KIND_IRREFUTABLE_CASE {
+    let outcome: u8 = match obligation_kind == OBL_KIND_EXECUTABLE_MEMBERSHIP || obligation_kind == OBL_KIND_IRREFUTABLE_CASE {
         true -> CHECK_REFUSAL_UNPROVED_DOMAIN_MEMBERSHIP,
         false ->
             match obligation_kind == OBL_KIND_INTEGER_WIDTH_POSITIVE {
@@ -511,13 +519,14 @@ public machine obligation_refusal_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine obligation_refusal_kind_tail(
     obligation_kind: u8
 ) -> u8 {
-    match obligation_kind == OBL_KIND_DATA_DOMAIN {
+    let outcome: u8 = match obligation_kind == OBL_KIND_DATA_DOMAIN {
         true -> CHECK_REFUSAL_UNPROVED_DATA_DOMAIN,
         false ->
             match obligation_kind == OBL_KIND_ARRIVAL_INVARIANT {
@@ -536,14 +545,15 @@ machine obligation_refusal_kind_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::ExceededReach::reject_diagnostic` axis classification.
 public machine exceeded_reach_refusal_kind(
     axis: u8
 ) -> u8 {
-    match axis == AXIS_REACH {
+    let outcome: u8 = match axis == AXIS_REACH {
         true -> CHECK_REFUSAL_EXCEEDED_SERVICE_REACH,
         false ->
             match axis == AXIS_ENTRIES {
@@ -558,7 +568,8 @@ public machine exceeded_reach_refusal_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::reject_formations`.
@@ -583,7 +594,7 @@ public machine classify_refusal_full(
     located: LocatedRefusal
 ) -> RefusalClassification {
     let refused: |vd|::Refusal = located.refusal;
-    match refused.reason == |vd|::REASON_UNSUPPORTED {
+    let selected_outcome: RefusalClassification = match refused.reason == |vd|::REASON_UNSUPPORTED {
         true ->
             RefusalClassification {
                 summary: |vd|::VerdictSummary {
@@ -620,14 +631,15 @@ public machine classify_refusal_full(
                     },
                 true -> classify_machine_refusal(located)
             }
-    }
+    };
+    selected_outcome
 }
 
 machine classify_machine_refusal(
     located: LocatedRefusal
 ) -> RefusalClassification {
     let refused: |vd|::Refusal = located.refusal;
-    match refused.reason == REASON_CONFLICTING_LOAN || refused.reason == |vd|::REASON_CONFLICT {
+    let selected_outcome: RefusalClassification = match refused.reason == REASON_CONFLICTING_LOAN || refused.reason == |vd|::REASON_CONFLICT {
         true ->
             RefusalClassification {
                 summary: |vd|::VerdictSummary {
@@ -717,7 +729,8 @@ machine classify_machine_refusal(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine is_locatable_construct(
@@ -734,8 +747,9 @@ machine find_origin_step(
     row_index: u64
 ) -> SourceLookupResult
     requires row_index <= origins.length
-    terminates by origins.length - row_index {
-    match row_index < origins.length {
+    terminates by origins.length - row_index
+{
+    let outcome: SourceLookupResult = match row_index < origins.length {
         false ->
             SourceLookupResult {
                 found: false,
@@ -759,7 +773,8 @@ machine find_origin_step(
                 false -> find_origin_step(origins, machine, construct_kind, construct_id, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::site_of` and `source_of`: never guesses positions
@@ -770,7 +785,7 @@ public machine source_of_checked(
     construct_kind: u8,
     construct_id: u64
 ) -> SourceLookupResult {
-    match is_locatable_construct(construct_kind) {
+    let outcome: SourceLookupResult = match is_locatable_construct(construct_kind) {
         false ->
             SourceLookupResult {
                 found: false,
@@ -784,7 +799,8 @@ public machine source_of_checked(
                 }
             },
         true -> find_origin_step(origins, machine, construct_kind, construct_id, 0u64)
-    }
+    };
+    outcome
 }
 
 machine find_roster_row_step(
@@ -793,8 +809,9 @@ machine find_roster_row_step(
     row_index: u64
 ) -> MachineRosterRow
     requires row_index <= roster.length
-    terminates by roster.length - row_index {
-    match row_index < roster.length {
+    terminates by roster.length - row_index
+{
+    let outcome: MachineRosterRow = match row_index < roster.length {
         false -> MachineRosterRow {
                 machine: 0u64,
                 has_name: false,
@@ -808,7 +825,8 @@ machine find_roster_row_step(
                 false -> find_roster_row_step(roster, machine, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::Roster::locate`:
@@ -819,7 +837,7 @@ public machine locate_refusal(
     origins: @[ConstructOriginRow],
     located: LocatedRefusal
 ) -> LocatedRefusal {
-    match located.refusal.site_kind == |vd|::SITE_MACHINE {
+    let outcome: LocatedRefusal = match located.refusal.site_kind == |vd|::SITE_MACHINE {
         false -> located,
         true -> {
             let
@@ -845,7 +863,8 @@ public machine locate_refusal(
                 machine_name_id: resolved_name_id
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_located_span(
@@ -853,7 +872,7 @@ machine resolve_located_span(
     origins: @[ConstructOriginRow],
     roster_row: MachineRosterRow
 ) -> SourceSpan {
-    match located.span.has_span {
+    let outcome: SourceSpan = match located.span.has_span {
         true -> located.span,
         false -> {
             let lookup: SourceLookupResult = source_of_checked(origins, located.refusal.machine, located.construct_kind, located.refusal.construct);
@@ -870,7 +889,8 @@ machine resolve_located_span(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::owned_local_name`.
@@ -880,7 +900,7 @@ public machine resolve_owned_local_name(
     binder_is_local: bool8,
     local_name_id: u64
 ) -> LocalNameResult {
-    match is_establish_structural_local && has_operation_span && binder_is_local {
+    transition is_establish_structural_local && has_operation_span && binder_is_local {
         true -> LocalNameResult { found: true, local_name_id: local_name_id },
         false -> LocalNameResult { found: false, local_name_id: 0u64 }
     }
@@ -897,7 +917,7 @@ public machine classify_conflict_statement(
     is_move_operation: bool8,
     has_earlier_local_borrow: bool8
 ) -> ConflictStatementResult {
-    match conflict_kind == LOAN_CONFLICT_RELEASE_BEFORE_CHILDREN {
+    let outcome: ConflictStatementResult = match conflict_kind == LOAN_CONFLICT_RELEASE_BEFORE_CHILDREN {
         true -> ConflictStatementResult {
                 statement_kind: CONFLICT_STMT_RELEASE_BEFORE_CHILDREN,
                 append_earlier_local_borrow: false
@@ -918,7 +938,8 @@ public machine classify_conflict_statement(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine classify_observe_conflict(
@@ -926,7 +947,7 @@ machine classify_observe_conflict(
     has_holder_name: bool8,
     has_target_name: bool8
 ) -> ConflictStatementResult {
-    match has_retained_access && has_holder_name && has_target_name {
+    transition has_retained_access && has_holder_name && has_target_name {
         true -> ConflictStatementResult {
                 statement_kind: CONFLICT_STMT_RETAINED_READ,
                 append_earlier_local_borrow: false
@@ -944,7 +965,7 @@ machine classify_change_conflict(
     has_target_name: bool8,
     is_move_operation: bool8
 ) -> ConflictStatementResult {
-    match has_retained_access && has_holder_name {
+    let outcome: ConflictStatementResult = match has_retained_access && has_holder_name {
         false -> ConflictStatementResult {
                 statement_kind: CONFLICT_STMT_FALLBACK_CHANGE,
                 append_earlier_local_borrow: false
@@ -967,14 +988,15 @@ machine classify_change_conflict(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine call_loan_statement_shape(
     has_callee_name: bool8,
     has_lender_name: bool8
 ) -> u8 {
-    match has_callee_name {
+    let outcome: u8 = match has_callee_name {
         true ->
             match has_lender_name {
                 true -> CONFLICT_STMT_CALLEE_AND_LENDER,
@@ -985,7 +1007,8 @@ machine call_loan_statement_shape(
                 true -> CONFLICT_STMT_LENDER_ONLY,
                 false -> CONFLICT_STMT_GENERIC_BORROW
             }
-    }
+    };
+    outcome
 }
 
 machine classify_call_loan_conflict(
@@ -1003,7 +1026,7 @@ machine classify_call_loan_conflict(
 public machine render_unproved_diagnostics(
     entry: UnprovedDetail
 ) -> DiagnosticPair {
-    match entry.has_consumed {
+    let outcome: DiagnosticPair = match entry.has_consumed {
         true -> {
             let subject: u8 = match entry.consumed_site.kind == ORIGIN_IMPLICIT_RETURN {
                 true -> SUBJECT_IMPLICIT_RETURN,
@@ -1045,7 +1068,8 @@ public machine render_unproved_diagnostics(
                 secondary: empty_diagnostic()
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::UnestablishedUse::{reject_diagnostic, opening_note}`.
@@ -1069,7 +1093,7 @@ public machine render_unestablished_diagnostics(
         true -> origin_authored_span(entry.declared),
         false -> empty_span()
     };
-    match declared_span.has_span {
+    let outcome: DiagnosticPair = match declared_span.has_span {
         true -> {
             let note: DiagnosticRecord = DiagnosticRecord {
                 severity: DIAG_SEVERITY_NOTE,
@@ -1087,7 +1111,8 @@ public machine render_unestablished_diagnostics(
                 has_secondary: false,
                 secondary: empty_diagnostic()
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `diagnostics.rs::ConflictingUse::reject_diagnostic`.
@@ -1242,7 +1267,7 @@ public machine no_shared_analyses_verdict(
 machine reference_end_concerns_kind(
     error: ReferenceEndError
 ) -> u8 {
-    match error.has_edge {
+    let outcome: u8 = match error.has_edge {
         true -> CONSTRUCT_EDGE,
         false ->
             match error.has_operation {
@@ -1253,13 +1278,14 @@ machine reference_end_concerns_kind(
                         false -> CONSTRUCT_MACHINE
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine reference_end_concerns_id(
     error: ReferenceEndError
 ) -> u64 {
-    match error.has_edge {
+    let outcome: u64 = match error.has_edge {
         true -> error.edge_id,
         false ->
             match error.has_operation {
@@ -1270,7 +1296,8 @@ machine reference_end_concerns_id(
                         false -> 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `affine.rs::check_affine` reference-end error location & classification:
@@ -1309,7 +1336,7 @@ machine maybe_prefer_operation_span(
     error: ReferenceEndError,
     located: LocatedRefusal
 ) -> LocatedRefusal {
-    match error.has_edge && error.has_operation {
+    let outcome: LocatedRefusal = match error.has_edge && error.has_operation {
         false -> located,
         true -> {
             let edge_lookup: SourceLookupResult = source_of_checked(origins, error.machine, CONSTRUCT_EDGE, error.edge_id);
@@ -1340,7 +1367,8 @@ machine maybe_prefer_operation_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `affine.rs::AffineRefusal::decides`.
@@ -1363,7 +1391,7 @@ public machine evaluate_single_affine_plan(
     borrowed_header_ends_count: u64,
     has_sources: bool8
 ) -> AffineMachinePlanRow {
-    match has_candidates {
+    let outcome: AffineMachinePlanRow = match has_candidates {
         false ->
             AffineMachinePlanRow {
                 machine: machine,
@@ -1444,7 +1472,8 @@ public machine evaluate_single_affine_plan(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data UnavailableCollectResult [copy] {
@@ -1465,8 +1494,9 @@ machine collect_machine_unavailable_step(
     requires row_index <= end_index && end_index <= unavailable_rows.length
     requires written_count <= unestablished_out.length
     ensures result.written_count <= unestablished_out.length
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let outcome: UnavailableCollectResult = match row_index < end_index {
         false -> UnavailableCollectResult { ok: true, written_count: written_count, defect_machine: 0u64 },
         true -> {
             let item: AffineUnavailableRow = unavailable_rows[row_index];
@@ -1521,7 +1551,8 @@ machine collect_machine_unavailable_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine affine_defect_result(
@@ -1572,8 +1603,9 @@ machine check_affine_plans_step(
     requires borrow_ends_count <= borrow_end_machines_out.length
     requires claims_count <= claim_machines_out.length
     requires unsupported_count <= unsupported_scratch.length
-    terminates by plans.length - plan_index {
-    match plan_index < plans.length {
+    terminates by plans.length - plan_index
+{
+    let outcome: AffineCheckResult = match plan_index < plans.length {
         false ->
             finish_affine_plans(
                 borrow_end_machines_out,
@@ -1708,7 +1740,8 @@ machine check_affine_plans_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_slot(
@@ -1717,14 +1750,16 @@ machine append_u64_slot(
     value: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
-    match count < buffer.length {
+    ensures result <= buffer.length
+{
+    let outcome: u64 = match count < buffer.length {
         true -> {
             buffer[count] = value;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine maybe_append_u64_slot(
@@ -1734,8 +1769,9 @@ machine maybe_append_u64_slot(
     value: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
-    match should_append {
+    ensures result <= buffer.length
+{
+    transition should_append {
         true -> append_u64_slot(buffer, count, value),
         false -> count
     }
@@ -1753,9 +1789,10 @@ machine finish_affine_plans(
 ) -> AffineCheckResult
     requires borrow_ends_count <= borrow_end_machines_out.length
     requires claims_count <= claim_machines_out.length
-    requires unsupported_count <= unsupported_scratch.length {
+    requires unsupported_count <= unsupported_scratch.length
+{
     let unsupported_res: |vd|::UnsupportedVerdictResult = |vd|::unsupported_verdict(unsupported_scratch, unsupported_count, further_out);
-    match unsupported_res.has_verdict {
+    let selected_outcome: AffineCheckResult = match unsupported_res.has_verdict {
         true ->
             AffineCheckResult {
                 ok: false,
@@ -1799,7 +1836,8 @@ machine finish_affine_plans(
                 claims_count: claims_count
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `affine.rs::check_affine` over per-machine planned outcomes.
@@ -2067,14 +2105,15 @@ public machine run_examine_prechecks(
     origins: @[ConstructOriginRow],
     input: PrecheckInput
 ) -> PrecheckResult {
-    match input.elaboration_ok {
+    let outcome: PrecheckResult = match input.elaboration_ok {
         false -> precheck_from_classification(classify_refusal_full(input.elaboration_refusal)),
         true ->
             match input.opaque_storage_ok {
                 false -> precheck_foreign_defect(),
                 true -> run_target_sum_and_handoff_prechecks(roster, origins, input)
             }
-    }
+    };
+    outcome
 }
 
 machine run_target_sum_and_handoff_prechecks(
@@ -2082,7 +2121,7 @@ machine run_target_sum_and_handoff_prechecks(
     origins: @[ConstructOriginRow],
     input: PrecheckInput
 ) -> PrecheckResult {
-    match input.has_target_sum && input.target_sum_status != REF_TARGET_OK {
+    let outcome: PrecheckResult = match input.has_target_sum && input.target_sum_status != REF_TARGET_OK {
         true -> {
             let reason: u8 = match input.target_sum_status == REF_TARGET_LOST_DECL {
                 true -> |vd|::REASON_FOREIGN_IDENTITY,
@@ -2109,13 +2148,14 @@ machine run_target_sum_and_handoff_prechecks(
                 true -> precheck_foreign_defect(),
                 false -> run_validator_prechecks(input)
             }
-    }
+    };
+    outcome
 }
 
 machine run_validator_prechecks(
     input: PrecheckInput
 ) -> PrecheckResult {
-    match input.generic_storage_ok {
+    let outcome: PrecheckResult = match input.generic_storage_ok {
         false -> precheck_from_classification(classify_refusal_full(input.generic_storage_refusal)),
         true ->
             match input.nominal_calls_ok {
@@ -2126,13 +2166,14 @@ machine run_validator_prechecks(
                         true -> run_effect_and_cleanup_prechecks(input)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_effect_and_cleanup_prechecks(
     input: PrecheckInput
 ) -> PrecheckResult {
-    match input.fx_control_ok {
+    let selected_outcome: PrecheckResult = match input.fx_control_ok {
         false -> precheck_from_classification(classify_refusal_full(input.fx_control_refusal)),
         true ->
             match input.gs_regime_ok {
@@ -2159,7 +2200,8 @@ machine run_effect_and_cleanup_prechecks(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `examination.rs::located_discharge_refusal`.
@@ -2173,7 +2215,7 @@ public machine located_discharge_refusal(
     let matches_content_conservation: bool8 = refused.refusal.reason == REASON_UNPROVED && refused.payload_tag == UNPROVED_CAUSE_NO_DERIVATION
         && refused.refusal.site_kind == |vd|::SITE_MACHINE && refused.construct_kind == CONSTRUCT_OBLIGATION && is_published_content_conservation
         && guarantee_obligation_matches;
-    match matches_content_conservation {
+    let selected_outcome: RefusalClassification = match matches_content_conservation {
         true -> {
             let lookup: SourceLookupResult = source_of_checked(origins, refused.refusal.machine, CONSTRUCT_OBLIGATION, refused.refusal.construct);
             match lookup.found {
@@ -2212,7 +2254,8 @@ public machine located_discharge_refusal(
             }
         },
         false -> classify_refusal_full(locate_refusal(roster, origins, refused))
-    }
+    };
+    selected_outcome
 }
 
 machine merge_rejected_summaries(
@@ -2244,8 +2287,9 @@ machine fold_extra_refusals_step(
 ) -> DischargeRefusalResult
     requires extra_index <= extras.length && further_count <= further_out.length
     ensures result.further_count <= further_out.length
-    terminates by extras.length - extra_index {
-    match extra_index < extras.length {
+    terminates by extras.length - extra_index
+{
+    let selected_outcome: DischargeRefusalResult = match extra_index < extras.length {
         false -> DischargeRefusalResult {
                 summary: current_summary,
                 refusal_kind: primary_refusal_kind,
@@ -2288,7 +2332,8 @@ machine fold_extra_refusals_step(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `examination.rs::discharge_refusal`.
@@ -2302,9 +2347,10 @@ public machine fold_discharge_refusals(
     affine_unavailable_count: u64,
     further_out: @mutable [|vd|::Refusal]
 ) -> DischargeRefusalResult
-    ensures result.further_count <= further_out.length {
+    ensures result.further_count <= further_out.length
+{
     let initial: RefusalClassification = located_discharge_refusal(roster, origins, primary, primary_is_content_conservation, primary_guarantee_matches);
-    match initial.summary.outcome == |vd|::VERDICT_DEFECT {
+    let selected_outcome: DischargeRefusalResult = match initial.summary.outcome == |vd|::VERDICT_DEFECT {
         true -> DischargeRefusalResult {
                 summary: initial.summary,
                 refusal_kind: initial.refusal_kind,
@@ -2342,7 +2388,8 @@ public machine fold_discharge_refusals(
                 further_count: folded.further_count
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine provider_partition_point_step(
@@ -2354,8 +2401,9 @@ machine provider_partition_point_step(
     requires lower_bound <= providers.length
     requires remaining_span <= providers.length - lower_bound
     ensures result <= providers.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> lower_bound,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -2377,7 +2425,8 @@ machine provider_partition_point_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_has_provider_execution_step(
@@ -2386,8 +2435,9 @@ machine boundary_has_provider_execution_step(
     row_index: u64
 ) -> bool8
     requires row_index <= boundary_rows.length
-    terminates by boundary_rows.length - row_index {
-    match row_index < boundary_rows.length {
+    terminates by boundary_rows.length - row_index
+{
+    let outcome: bool8 = match row_index < boundary_rows.length {
         false -> false,
         true -> {
             let row: BoundaryExecutionRow = boundary_rows[row_index];
@@ -2396,7 +2446,8 @@ machine boundary_has_provider_execution_step(
                 false -> boundary_has_provider_execution_step(boundary_rows, slot, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `examination.rs::conclude` synchronization provider boundary lookup.
@@ -2407,7 +2458,7 @@ public machine resolve_sync_boundary(
 ) -> SelectedCallResult {
     let provider_count: u64 = providers.length;
     let first_index: u64 = provider_partition_point_step(providers, slot, 0u64, provider_count);
-    match first_index < providers.length {
+    let outcome: SelectedCallResult = match first_index < providers.length {
         true -> {
             let matched: ProviderBindingRow = providers[first_index];
             match matched.boundary_slot == slot {
@@ -2429,23 +2480,25 @@ public machine resolve_sync_boundary(
             }
         },
         false -> fallback_pending_provider(boundary_rows, slot)
-    }
+    };
+    outcome
 }
 
 machine fallback_pending_provider(
     boundary_rows: @[BoundaryExecutionRow],
     slot: u64
 ) -> SelectedCallResult {
-    match boundary_has_provider_execution_step(boundary_rows, slot, 0u64) {
+    let outcome: SelectedCallResult = match boundary_has_provider_execution_step(boundary_rows, slot, 0u64) {
         true -> SelectedCallResult { kind: SELECTED_CALL_PENDING_PROVIDER, local_machine: 0u64 },
         false -> SelectedCallResult { kind: SELECTED_CALL_NONE, local_machine: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine progress_scope_for_purpose(
     root_purpose: u8
 ) -> u8 {
-    match root_purpose == ROOT_PURPOSE_EXECUTION {
+    transition root_purpose == ROOT_PURPOSE_EXECUTION {
         true -> PROGRESS_SCOPE_EXECUTABLE,
         false -> PROGRESS_SCOPE_OPEN_INTERFACE
     }
@@ -2466,28 +2519,31 @@ machine conflict_matches_loan_step(
     obligation_id: u64
 ) -> bool8
     requires row_index <= end_index && end_index <= conflicts.length
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let outcome: bool8 = match row_index < end_index {
         false -> false,
         true ->
             match conflicts[row_index].loan_obligation == obligation_id {
                 true -> true,
                 false -> conflict_matches_loan_step(conflicts, row_index + 1u64, end_index, obligation_id)
             }
-    }
+    };
+    outcome
 }
 
 machine summary_obligation_kind(
     full_kind: u8
 ) -> u8 {
-    match full_kind == OBL_KIND_NORMAL_GUARANTEE {
+    let outcome: u8 = match full_kind == OBL_KIND_NORMAL_GUARANTEE {
         true -> |vd|::OBL_NORMAL_GUARANTEE,
         false ->
             match full_kind == OBL_KIND_PUBLISHED_GUARANTEE {
                 true -> |vd|::OBL_PUBLISHED_GUARANTEE,
                 false -> |vd|::OBL_OTHER
             }
-    }
+    };
+    outcome
 }
 
 data ConcludeMachineState [copy] {
@@ -2507,7 +2563,8 @@ machine stop_state_defect(
     conflicts_count: u64,
     unsupported_count: u64
 ) -> ConcludeMachineState
-    ensures result.unproved_count == unproved_count && result.unsupported_count == unsupported_count {
+    ensures result.unproved_count == unproved_count && result.unsupported_count == unsupported_count
+{
     ConcludeMachineState {
         stopped: true,
         stop_summary: |vd|::VerdictSummary {
@@ -2552,8 +2609,9 @@ machine conclude_verdicts_step(
     requires unsupported_count <= unsupported_scratch.length
     ensures result.unproved_count <= unproved_out.length
     ensures result.unsupported_count <= unsupported_scratch.length
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let selected_outcome: ConcludeMachineState = match row_index < end_index {
         false ->
             ConcludeMachineState {
                 stopped: false,
@@ -2709,7 +2767,8 @@ machine conclude_verdicts_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine append_unproved_obligation(
@@ -2718,14 +2777,16 @@ machine append_unproved_obligation(
     entry: |vd|::UnprovedObligation
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
-    match count < buffer.length {
+    ensures result <= buffer.length
+{
+    let outcome: u64 = match count < buffer.length {
         true -> {
             buffer[count] = entry;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine conclude_windows_step(
@@ -2750,8 +2811,9 @@ machine conclude_windows_step(
     requires unsupported_count <= unsupported_scratch.length
     ensures result.unproved_count <= unproved_out.length
     ensures result.unsupported_count <= unsupported_scratch.length
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let selected_outcome: ConcludeMachineState = match row_index < end_index {
         false ->
             ConcludeMachineState {
                 stopped: false,
@@ -2898,7 +2960,8 @@ machine conclude_windows_step(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_conflicts_step(
@@ -2914,8 +2977,9 @@ machine conclude_conflicts_step(
 ) -> ConcludeMachineState
     requires row_index <= end_index && end_index <= conflict_rows.length
     ensures result.unproved_count == unproved_count && result.unsupported_count == unsupported_count
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let selected_outcome: ConcludeMachineState = match row_index < end_index {
         false ->
             ConcludeMachineState {
                 stopped: false,
@@ -2959,7 +3023,8 @@ machine conclude_conflicts_step(
                     )
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_uses_step(
@@ -2978,8 +3043,9 @@ machine conclude_uses_step(
     requires row_index <= end_index && end_index <= use_rows.length
     requires unsupported_count <= unsupported_scratch.length
     ensures result.unproved_count == unproved_count && result.unsupported_count <= unsupported_scratch.length
-    terminates by end_index - row_index {
-    match row_index < end_index {
+    terminates by end_index - row_index
+{
+    let selected_outcome: ConcludeMachineState = match row_index < end_index {
         false ->
             ConcludeMachineState {
                 stopped: false,
@@ -3082,7 +3148,8 @@ machine conclude_uses_step(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_machines_step(
@@ -3108,8 +3175,9 @@ machine conclude_machines_step(
     requires unsupported_count <= unsupported_scratch.length
     ensures result.unproved_count <= unproved_out.length
     ensures result.unsupported_count <= unsupported_scratch.length
-    terminates by headers.length - machine_index {
-    match machine_index < headers.length {
+    terminates by headers.length - machine_index
+{
+    let selected_outcome: ConcludeMachineState = match machine_index < headers.length {
         false ->
             ConcludeMachineState {
                 stopped: false,
@@ -3265,7 +3333,8 @@ machine conclude_machines_step(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_from_classification(
@@ -3290,7 +3359,7 @@ machine conclude_publication_gates(
     subject_kind: u8,
     gates: PublicationGateInput
 ) -> ConcludeResult {
-    match gates.external_providers_ok {
+    let selected_outcome: ConcludeResult = match gates.external_providers_ok {
         false -> conclude_from_classification(classify_refusal_full(gates.external_providers_refusal)),
         true ->
             match gates.static_contracts_ok {
@@ -3322,7 +3391,8 @@ machine conclude_publication_gates(
                         true -> conclude_callable_and_seal_gates(roster, origins, subject_kind, gates)
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_callable_and_seal_gates(
@@ -3331,7 +3401,7 @@ machine conclude_callable_and_seal_gates(
     subject_kind: u8,
     gates: PublicationGateInput
 ) -> ConcludeResult {
-    match gates.proof_callables_ok {
+    let selected_outcome: ConcludeResult = match gates.proof_callables_ok {
         false -> conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, gates.proof_callables_refusal))),
         true -> {
             let emit_seals: bool8 = should_emit_operation_seals(subject_kind, gates.generic_binders_count);
@@ -3386,7 +3456,8 @@ machine conclude_callable_and_seal_gates(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `examination.rs::conclude` over discharged machine tables,
@@ -3428,7 +3499,7 @@ public machine conclude_examination(
         unsupported_scratch,
         0u64
     );
-    match machine_state.stopped {
+    let selected_outcome: ConcludeResult = match machine_state.stopped {
         true ->
             ConcludeResult {
                 summary: machine_state.stop_summary,
@@ -3480,7 +3551,8 @@ public machine conclude_examination(
                     )
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine conclude_after_machines(
@@ -3494,8 +3566,9 @@ machine conclude_after_machines(
     filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
     further_out: @mutable [|vd|::Refusal]
 ) -> ConcludeResult
-    requires machine_state.unproved_count <= unproved_scratch.length {
-    match gates.ceilings_ok {
+    requires machine_state.unproved_count <= unproved_scratch.length
+{
+    let outcome: ConcludeResult = match gates.ceilings_ok {
         false -> conclude_from_classification(classify_refusal_full(locate_refusal(roster, origins, gates.ceilings_refusal))),
         true -> {
             let has_structural: bool8 = machine_state.unestablished_count > 0u64 || machine_state.conflicts_count > 0u64 || gates.exceeded_count > 0u64;
@@ -3539,7 +3612,8 @@ machine conclude_after_machines(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_append_unproved_obligation(
@@ -3549,8 +3623,9 @@ machine maybe_append_unproved_obligation(
     entry: |vd|::UnprovedObligation
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
-    match should_append {
+    ensures result <= buffer.length
+{
+    transition should_append {
         true -> append_unproved_obligation(buffer, count, entry),
         false -> count
     }
@@ -3567,8 +3642,9 @@ machine conclude_sync_and_unproved(
     filtered_unproved_out: @mutable [|vd|::UnprovedObligation],
     further_out: @mutable [|vd|::Refusal]
 ) -> ConcludeResult
-    requires unproved_count <= unproved_scratch.length {
-    match subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause == PROGRESS_DEADLOCK {
+    requires unproved_count <= unproved_scratch.length
+{
+    let selected_outcome: ConcludeResult = match subject_kind == SUBJECT_SELECTED_CLOSURE && sync_failure.cause == PROGRESS_DEADLOCK {
         true -> {
             let violation: LocatedRefusal = LocatedRefusal {
                 refusal: |vd|::Refusal {
@@ -3700,7 +3776,8 @@ machine conclude_sync_and_unproved(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // ============================================================================
@@ -3833,8 +3910,9 @@ machine find_impossible_for_block_step(
     row_index: u64
 ) -> ImpossibleLookup
     requires row_index <= impossible.length
-    terminates by impossible.length - row_index {
-    match row_index < impossible.length {
+    terminates by impossible.length - row_index
+{
+    let outcome: ImpossibleLookup = match row_index < impossible.length {
         false -> ImpossibleLookup { found: false, impossible_index: 0u64, premise_count: 0u64 },
         true -> {
             let row: ImpossibleArmRow = impossible[row_index];
@@ -3847,7 +3925,8 @@ machine find_impossible_for_block_step(
                 false -> find_impossible_for_block_step(impossible, block_id, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_span_step(
@@ -3857,15 +3936,17 @@ machine contains_span_step(
     row_index: u64
 ) -> bool8
     requires row_index <= count && count <= spans.length
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: bool8 = match row_index < count {
         false -> false,
         true ->
             match span_equals(spans[row_index], target_span) {
                 true -> true,
                 false -> contains_span_step(spans, count, target_span, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine append_unique_span(
@@ -3874,14 +3955,16 @@ machine append_unique_span(
     candidate: SourceSpan
 ) -> u64
     requires count <= spans.length
-    ensures result <= spans.length {
-    match candidate.has_span && !contains_span_step(spans, count, candidate, 0u64) && count < spans.length {
+    ensures result <= spans.length
+{
+    let outcome: u64 = match candidate.has_span && !contains_span_step(spans, count, candidate, 0u64) && count < spans.length {
         true -> {
             spans[count] = candidate;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine maybe_append_unique_span(
@@ -3891,8 +3974,9 @@ machine maybe_append_unique_span(
     candidate: SourceSpan
 ) -> u64
     requires count <= spans.length
-    ensures result <= spans.length {
-    match should_append {
+    ensures result <= spans.length
+{
+    transition should_append {
         true -> append_unique_span(spans, count, candidate),
         false -> count
     }
@@ -3907,8 +3991,9 @@ machine collect_reachable_arm_spans_step(
 ) -> u64
     requires branch_index <= branches.length && excluded_count <= excluded_scratch.length
     ensures result <= excluded_scratch.length
-    terminates by branches.length - branch_index {
-    match branch_index < branches.length {
+    terminates by branches.length - branch_index
+{
+    let outcome: u64 = match branch_index < branches.length {
         false -> excluded_count,
         true -> {
             let branch: AuthoredBranchRow = branches[branch_index];
@@ -3916,7 +4001,8 @@ machine collect_reachable_arm_spans_step(
             let next_excluded: u64 = maybe_append_unique_span(!refutation.found, excluded_scratch, excluded_count, origin_authored_span(branch.arm_origin));
             collect_reachable_arm_spans_step(branches, impossible, branch_index + 1u64, excluded_scratch, next_excluded)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_impossible_arms_step(
@@ -3932,8 +4018,9 @@ machine emit_impossible_arms_step(
     requires excluded_count <= excluded_scratch.length
     requires counts.written_count <= emitted_out.length
     ensures result.written_count <= emitted_out.length
-    terminates by branches.length - branch_index {
-    match branch_index < branches.length {
+    terminates by branches.length - branch_index
+{
+    let outcome: |output|::OutputCounts = match branch_index < branches.length {
         false -> counts,
         true -> {
             let branch: AuthoredBranchRow = branches[branch_index];
@@ -3963,7 +4050,8 @@ machine emit_impossible_arms_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_emitted_arm(
@@ -3972,7 +4060,8 @@ machine append_emitted_arm(
     entry: EmittedImpossibleArm
 ) -> |output|::OutputCounts
     requires counts.written_count <= emitted_out.length
-    ensures result.written_count <= emitted_out.length {
+    ensures result.written_count <= emitted_out.length
+{
     match counts.written_count < emitted_out.length {
         true -> {
             emitted_out[counts.written_count] = entry;
@@ -3992,7 +4081,8 @@ public machine filter_impossible_authored_arms(
     emitted_out: @mutable [EmittedImpossibleArm]
 ) -> |output|::OutputCounts
     requires branches.length <= excluded_scratch.length
-    ensures result.written_count <= emitted_out.length {
+    ensures result.written_count <= emitted_out.length
+{
     let excluded_count: u64 = collect_reachable_arm_spans_step(branches, impossible, 0u64, excluded_scratch, 0u64);
     emit_impossible_arms_step(branches, impossible, 0u64, excluded_scratch, excluded_count, emitted_out, |output|::OutputCounts { .. })
 }
@@ -4003,7 +4093,8 @@ machine append_advisory(
     record: AdvisoryRecord
 ) -> |output|::OutputCounts
     requires counts.written_count <= advisories_out.length
-    ensures result.written_count <= advisories_out.length {
+    ensures result.written_count <= advisories_out.length
+{
     match counts.written_count < advisories_out.length {
         true -> {
             advisories_out[counts.written_count] = record;
@@ -4021,8 +4112,9 @@ machine collect_unreachable_stmt_advisories_step(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length && counts.written_count <= advisories_out.length
     ensures result.written_count <= advisories_out.length
-    terminates by rows.length - row_index {
-    match row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: |output|::OutputCounts = match row_index < rows.length {
         false -> counts,
         true -> {
             let row: UnreachableStmtRow = rows[row_index];
@@ -4050,7 +4142,8 @@ machine collect_unreachable_stmt_advisories_step(
             );
             collect_unreachable_stmt_advisories_step(rows, row_index + 1u64, advisories_out, after_note)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_impossible_arm_advisories_step(
@@ -4063,8 +4156,9 @@ machine collect_impossible_arm_advisories_step(
 ) -> |output|::OutputCounts
     requires row_index <= arm_count && arm_count <= arms.length && counts.written_count <= advisories_out.length
     ensures result.written_count <= advisories_out.length
-    terminates by arm_count - row_index {
-    match row_index < arm_count {
+    terminates by arm_count - row_index
+{
+    let outcome: |output|::OutputCounts = match row_index < arm_count {
         false -> counts,
         true -> {
             let arm: EmittedImpossibleArm = arms[row_index];
@@ -4081,7 +4175,8 @@ machine collect_impossible_arm_advisories_step(
             );
             collect_impossible_arm_advisories_step(machine, arms, arm_count, row_index + 1u64, advisories_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_dead_wildcard_advisories_step(
@@ -4092,8 +4187,9 @@ machine collect_dead_wildcard_advisories_step(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length && counts.written_count <= advisories_out.length
     ensures result.written_count <= advisories_out.length
-    terminates by rows.length - row_index {
-    match row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: |output|::OutputCounts = match row_index < rows.length {
         false -> counts,
         true -> {
             let row: DeadWildcardRow = rows[row_index];
@@ -4110,7 +4206,8 @@ machine collect_dead_wildcard_advisories_step(
             );
             collect_dead_wildcard_advisories_step(rows, row_index + 1u64, advisories_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_shadowed_pattern_advisories_step(
@@ -4121,8 +4218,9 @@ machine collect_shadowed_pattern_advisories_step(
 ) -> |output|::OutputCounts
     requires row_index <= rows.length && counts.written_count <= advisories_out.length
     ensures result.written_count <= advisories_out.length
-    terminates by rows.length - row_index {
-    match row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: |output|::OutputCounts = match row_index < rows.length {
         false -> counts,
         true -> {
             let row: ShadowedPatternRow = rows[row_index];
@@ -4150,7 +4248,8 @@ machine collect_shadowed_pattern_advisories_step(
             );
             collect_shadowed_pattern_advisories_step(rows, row_index + 1u64, advisories_out, after_note)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `accepted.rs::AcceptedProgram::advisories`.
@@ -4164,7 +4263,8 @@ public machine collect_accepted_advisories(
     advisories_out: @mutable [AdvisoryRecord]
 ) -> |output|::OutputCounts
     requires emitted_arms_count <= emitted_arms.length
-    ensures result.written_count <= advisories_out.length {
+    ensures result.written_count <= advisories_out.length
+{
     let after_stmts: |output|::OutputCounts = collect_unreachable_stmt_advisories_step(unreachable_stmts, 0u64, advisories_out, |output|::OutputCounts { .. });
     let after_arms: |output|::OutputCounts = collect_impossible_arm_advisories_step(
         arms_machine,
@@ -4184,15 +4284,17 @@ machine body_decl_duplicate_inner(
     scan_index: u64
 ) -> bool8
     requires scan_index <= bodies.length
-    terminates by bodies.length - scan_index {
-    match scan_index < bodies.length {
+    terminates by bodies.length - scan_index
+{
+    let outcome: bool8 = match scan_index < bodies.length {
         false -> false,
         true ->
             match bodies[scan_index].declaration_id == target_decl {
                 true -> true,
                 false -> body_decl_duplicate_inner(bodies, target_decl, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_body_decl_step(
@@ -4200,15 +4302,17 @@ machine has_duplicate_body_decl_step(
     row_index: u64
 ) -> bool8
     requires row_index <= bodies.length
-    terminates by bodies.length - row_index {
-    match row_index < bodies.length {
+    terminates by bodies.length - row_index
+{
+    let outcome: bool8 = match row_index < bodies.length {
         false -> false,
         true ->
             match body_decl_duplicate_inner(bodies, bodies[row_index].declaration_id, row_index + 1u64) {
                 true -> true,
                 false -> has_duplicate_body_decl_step(bodies, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine header_decl_duplicate_inner(
@@ -4217,15 +4321,17 @@ machine header_decl_duplicate_inner(
     scan_index: u64
 ) -> bool8
     requires scan_index <= headers.length
-    terminates by headers.length - scan_index {
-    match scan_index < headers.length {
+    terminates by headers.length - scan_index
+{
+    let outcome: bool8 = match scan_index < headers.length {
         false -> false,
         true ->
             match headers[scan_index].declaration_id == target_decl {
                 true -> true,
                 false -> header_decl_duplicate_inner(headers, target_decl, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_header_decl_step(
@@ -4233,15 +4339,17 @@ machine has_duplicate_header_decl_step(
     row_index: u64
 ) -> bool8
     requires row_index <= headers.length
-    terminates by headers.length - row_index {
-    match row_index < headers.length {
+    terminates by headers.length - row_index
+{
+    let outcome: bool8 = match row_index < headers.length {
         false -> false,
         true ->
             match header_decl_duplicate_inner(headers, headers[row_index].declaration_id, row_index + 1u64) {
                 true -> true,
                 false -> has_duplicate_header_decl_step(headers, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine all_bodies_have_headers_step(
@@ -4250,15 +4358,17 @@ machine all_bodies_have_headers_step(
     body_index: u64
 ) -> bool8
     requires body_index <= bodies.length
-    terminates by bodies.length - body_index {
-    match body_index < bodies.length {
+    terminates by bodies.length - body_index
+{
+    let outcome: bool8 = match body_index < bodies.length {
         false -> true,
         true ->
             match header_decl_duplicate_inner(headers, bodies[body_index].declaration_id, 0u64) {
                 false -> false,
                 true -> all_bodies_have_headers_step(bodies, headers, body_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data BodyAssocLookup [copy] {
@@ -4272,8 +4382,9 @@ machine find_body_assoc_step(
     row_index: u64
 ) -> BodyAssocLookup
     requires row_index <= bodies.length
-    terminates by bodies.length - row_index {
-    match row_index < bodies.length {
+    terminates by bodies.length - row_index
+{
+    let outcome: BodyAssocLookup = match row_index < bodies.length {
         false -> BodyAssocLookup { found: false, machine_id: 0u64 },
         true -> {
             let row: ProofCallableBodyAssoc = bodies[row_index];
@@ -4282,7 +4393,8 @@ machine find_body_assoc_step(
                 false -> find_body_assoc_step(bodies, declaration_id, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data MachineInfoLookup [copy] {
@@ -4296,8 +4408,9 @@ machine find_machine_info_step(
     row_index: u64
 ) -> MachineInfoLookup
     requires row_index <= machines.length
-    terminates by machines.length - row_index {
-    match row_index < machines.length {
+    terminates by machines.length - row_index
+{
+    let outcome: MachineInfoLookup = match row_index < machines.length {
         false ->
             MachineInfoLookup {
                 found: false,
@@ -4317,26 +4430,28 @@ machine find_machine_info_step(
                 false -> find_machine_info_step(machines, machine_id, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_info(
     machines: @[ProofMachineBodyInfo],
     machine_id: u64
 ) -> MachineInfoLookup {
-    transition {
+    let outcome: MachineInfoLookup = match {
         machines.length == 0u64 -> find_machine_info_step(machines, machine_id, 0u64),
         machines[0u64].machine_id == machine_id -> MachineInfoLookup { found: true, info: machines[0u64] },
         machine_id > 1u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id && machines[machine_id - 2u64].machine_id < machine_id ->
             MachineInfoLookup { found: true, info: machines[machine_id - 1u64] },
         _ -> {
             let position: u64 = lower_bound(machines, machine_id, 0u64, machines.length);
-            transition position < machines.length && machines[position].machine_id == machine_id {
+            match position < machines.length && machines[position].machine_id == machine_id {
                 true -> MachineInfoLookup { found: true, info: machines[position] },
                 false -> find_machine_info_step(machines, machine_id, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[ProofMachineBodyInfo],
@@ -4345,18 +4460,20 @@ machine find_machine_info(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].machine_id < target -> lower_bound(rows, target, middle + 1u64, end),
                     _ -> lower_bound(rows, target, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4392,8 +4509,9 @@ machine accept_headers_step(
 ) -> HeadersUpdateState
     requires header_index <= headers.length && fresh_count <= fresh_out.length
     ensures result.fresh_count <= fresh_out.length
-    terminates by headers.length - header_index {
-    match header_index < headers.length {
+    terminates by headers.length - header_index
+{
+    let outcome: HeadersUpdateState = match header_index < headers.length {
         false -> HeadersUpdateState {
                 ok: true,
                 error_code: CALLABLE_ACCEPT_OK,
@@ -4497,7 +4615,8 @@ machine accept_headers_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CalleeDeclLookup [copy] {
@@ -4511,8 +4630,9 @@ machine resolve_plan_symbol_step(
     row_index: u64
 ) -> CalleeDeclLookup
     requires row_index <= plan_symbols.length
-    terminates by plan_symbols.length - row_index {
-    match row_index < plan_symbols.length {
+    terminates by plan_symbols.length - row_index
+{
+    let outcome: CalleeDeclLookup = match row_index < plan_symbols.length {
         false -> CalleeDeclLookup { found: false, machine_decl: 0u64 },
         true -> {
             let row: ProofPlanSymbolRow = plan_symbols[row_index];
@@ -4521,7 +4641,8 @@ machine resolve_plan_symbol_step(
                 false -> resolve_plan_symbol_step(plan_symbols, target_symbol, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_fresh_recursive_calls_step(
@@ -4537,8 +4658,9 @@ machine collect_fresh_recursive_calls_step(
     requires edge_index <= call_edges.length
     requires recorded_count <= recorded_calls_out.length
     ensures result <= recorded_calls_out.length
-    terminates by call_edges.length - edge_index {
-    match edge_index < call_edges.length {
+    terminates by call_edges.length - edge_index
+{
+    let outcome: u64 = match edge_index < call_edges.length {
         false -> recorded_count,
         true -> {
             let edge: ProofCallEdgeRow = call_edges[edge_index];
@@ -4588,7 +4710,8 @@ machine collect_fresh_recursive_calls_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `accepted.rs::accept_proof_callables`.
@@ -4602,7 +4725,7 @@ public machine accept_proof_callables(
     fresh_out: @mutable [u64],
     recorded_calls_out: @mutable [ProofCheckedRecursiveCall]
 ) -> AcceptProofCallablesResult {
-    match has_duplicate_body_decl_step(bodies, 0u64) {
+    let outcome: AcceptProofCallablesResult = match has_duplicate_body_decl_step(bodies, 0u64) {
         true -> callable_error_result(CALLABLE_ERR_COMPETING_BODIES),
         false ->
             match has_duplicate_header_decl_step(headers, 0u64) {
@@ -4647,7 +4770,8 @@ public machine accept_proof_callables(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -4739,22 +4863,24 @@ machine all_unproved_incomplete_step(
     row_index: u64
 ) -> bool8
     requires row_index <= count && count <= unproved.length
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: bool8 = match row_index < count {
         false -> true,
         true ->
             match unproved[row_index].is_incomplete {
                 false -> false,
                 true -> all_unproved_incomplete_step(unproved, count, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verdict_row_from_classification(
     classified: RefusalClassification,
     detail_code: u64
 ) -> CompilationVerdictRow {
-    match classified.summary.outcome == |vd|::VERDICT_FALLBACK {
+    let selected_outcome: CompilationVerdictRow = match classified.summary.outcome == |vd|::VERDICT_FALLBACK {
         true ->
             CompilationVerdictRow {
                 kind: COMP_VERDICT_FALLBACK,
@@ -4782,7 +4908,8 @@ machine verdict_row_from_classification(
                         count: 1u64
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `compilation.rs::check_compilation_arrivals`.
@@ -4792,8 +4919,9 @@ public machine check_compilation_arrivals_verdict(
     unproved_count: u64,
     refusal: LocatedRefusal
 ) -> ArrivalsCheckResult
-    requires unproved_count <= unproved.length {
-    match status == ARRIVALS_REFUSED {
+    requires unproved_count <= unproved.length
+{
+    let outcome: ArrivalsCheckResult = match status == ARRIVALS_REFUSED {
         true ->
             ArrivalsCheckResult {
                 has_terminal: true,
@@ -4830,7 +4958,8 @@ public machine check_compilation_arrivals_verdict(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine same_prop_digest(
@@ -4851,15 +4980,17 @@ machine requires_digests_match_step(
     requires offset <= count
     requires witness_start <= witness_props.length && count <= witness_props.length - witness_start
     requires root_start <= root_props.length && count <= root_props.length - root_start
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true ->
             match same_prop_digest(witness_props[witness_start + offset], root_props[root_start + offset]) {
                 false -> false,
                 true -> requires_digests_match_step(witness_props, root_props, witness_start, root_start, offset + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine root_ensures_contains_step(
@@ -4871,15 +5002,17 @@ machine root_ensures_contains_step(
 ) -> bool8
     requires offset <= root_count
     requires root_start <= root_props.length && root_count <= root_props.length - root_start
-    terminates by root_count - offset {
-    match offset < root_count {
+    terminates by root_count - offset
+{
+    let outcome: bool8 = match offset < root_count {
         false -> false,
         true ->
             match same_prop_digest(claimed, root_props[root_start + offset]) {
                 true -> true,
                 false -> root_ensures_contains_step(root_props, root_start, offset + 1u64, root_count, claimed)
             }
-    }
+    };
+    outcome
 }
 
 machine ensures_subset_match_step(
@@ -4894,8 +5027,9 @@ machine ensures_subset_match_step(
     requires witness_offset <= witness_count
     requires witness_start <= witness_props.length && witness_count <= witness_props.length - witness_start
     requires root_start <= root_props.length && root_count <= root_props.length - root_start
-    terminates by witness_count - witness_offset {
-    match witness_offset < witness_count {
+    terminates by witness_count - witness_offset
+{
+    let outcome: bool8 = match witness_offset < witness_count {
         false -> true,
         true -> {
             let claimed: PropositionDigestRow = witness_props[witness_start + witness_offset];
@@ -4904,7 +5038,8 @@ machine ensures_subset_match_step(
                 true -> ensures_subset_match_step(witness_props, root_props, witness_start, witness_offset + 1u64, witness_count, root_start, root_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine root_callee_link_matches(
@@ -4914,7 +5049,7 @@ machine root_callee_link_matches(
 ) -> bool8 {
     let flags_ok: bool8 = link.header_blocks_count == 0u64 && !link.header_has_published_writes && link.header_is_requirement && link.concrete_blocks_count > 0u64
         && !link.concrete_is_requirement && link.symbol_matches_and_valid && link.decl_identity_matches;
-    match flags_ok && link.header_requires_count == link.concrete_requires_count {
+    let outcome: bool8 = match flags_ok && link.header_requires_count == link.concrete_requires_count {
         false -> false,
         true ->
             match link.header_requires_start <= witness_props.length && link.header_requires_count <= witness_props.length - link.header_requires_start
@@ -4940,7 +5075,8 @@ machine root_callee_link_matches(
                         link.concrete_ensures_count
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine check_root_callee_links_step(
@@ -4951,8 +5087,9 @@ machine check_root_callee_links_step(
     link_index: u64
 ) -> RootCalleeCheckResult
     requires link_index <= links.length
-    terminates by links.length - link_index {
-    match link_index < links.length {
+    terminates by links.length - link_index
+{
+    let outcome: RootCalleeCheckResult = match link_index < links.length {
         false -> RootCalleeCheckResult { ok: true, refusal_detail_code: 0u64 },
         true -> {
             let link: RootWitnessCalleeLink = links[link_index];
@@ -4969,7 +5106,8 @@ machine check_root_callee_links_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `compilation.rs::check_root_callees` + root self-import guard.
@@ -4980,7 +5118,7 @@ public machine check_root_callee_links(
     witness_props: @[PropositionDigestRow],
     root_props: @[PropositionDigestRow]
 ) -> RootCalleeCheckResult {
-    match root_witness_callees_count > 0u64 {
+    transition root_witness_callees_count > 0u64 {
         true -> RootCalleeCheckResult { ok: false, refusal_detail_code: 1u64 },
         false -> check_root_callee_links_step(links, witness_verdicts, witness_props, root_props, 0u64)
     }
@@ -4992,14 +5130,16 @@ machine append_comp_verdict(
     row: CompilationVerdictRow
 ) -> u64
     requires written_count <= verdicts_out.length
-    ensures result <= verdicts_out.length {
-    match written_count < verdicts_out.length {
+    ensures result <= verdicts_out.length
+{
+    let outcome: u64 = match written_count < verdicts_out.length {
         true -> {
             verdicts_out[written_count] = row;
             written_count + 1u64
         },
         false -> written_count
-    }
+    };
+    outcome
 }
 
 machine append_form_verdicts_step(
@@ -5010,8 +5150,9 @@ machine append_form_verdicts_step(
 ) -> u64
     requires form_index <= form_entries.length && written_count <= verdicts_out.length
     ensures result <= verdicts_out.length
-    terminates by form_entries.length - form_index {
-    match form_index < form_entries.length {
+    terminates by form_entries.length - form_index
+{
+    let outcome: u64 = match form_index < form_entries.length {
         false -> written_count,
         true -> {
             let entry: FormVerdictEntry = form_entries[form_index];
@@ -5029,7 +5170,8 @@ machine append_form_verdicts_step(
             let next_written: u64 = append_comp_verdict(verdicts_out, written_count, effective_verdict);
             append_form_verdicts_step(form_entries, form_index + 1u64, verdicts_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine append_witness_verdicts_step(
@@ -5040,14 +5182,16 @@ machine append_witness_verdicts_step(
 ) -> u64
     requires witness_index <= witness_verdicts.length && written_count <= verdicts_out.length
     ensures result <= verdicts_out.length
-    terminates by witness_verdicts.length - witness_index {
-    match witness_index < witness_verdicts.length {
+    terminates by witness_verdicts.length - witness_index
+{
+    let outcome: u64 = match witness_index < witness_verdicts.length {
         false -> written_count,
         true -> {
             let next_written: u64 = append_comp_verdict(verdicts_out, written_count, witness_verdicts[witness_index]);
             append_witness_verdicts_step(witness_verdicts, witness_index + 1u64, verdicts_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine append_prepared_further_step(
@@ -5058,8 +5202,9 @@ machine append_prepared_further_step(
 ) -> u64
     requires row_index <= prepared_further.length && written_count <= verdicts_out.length
     ensures result <= verdicts_out.length
-    terminates by prepared_further.length - row_index {
-    match row_index < prepared_further.length {
+    terminates by prepared_further.length - row_index
+{
+    let outcome: u64 = match row_index < prepared_further.length {
         false -> written_count,
         true -> {
             let item: LocatedRefusal = prepared_further[row_index];
@@ -5068,7 +5213,8 @@ machine append_prepared_further_step(
             let next_written: u64 = append_comp_verdict(verdicts_out, written_count, row);
             append_prepared_further_step(prepared_further, row_index + 1u64, verdicts_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 machine append_exam_further_step(
@@ -5081,8 +5227,9 @@ machine append_exam_further_step(
     requires row_index <= exam_further_count && exam_further_count <= examination_further.length
     requires written_count <= verdicts_out.length
     ensures result <= verdicts_out.length
-    terminates by exam_further_count - row_index {
-    match row_index < exam_further_count {
+    terminates by exam_further_count - row_index
+{
+    let outcome: u64 = match row_index < exam_further_count {
         false -> written_count,
         true -> {
             let item: |vd|::Refusal = examination_further[row_index];
@@ -5099,7 +5246,8 @@ machine append_exam_further_step(
             );
             append_exam_further_step(examination_further, exam_further_count, row_index + 1u64, verdicts_out, next_written)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `compilation.rs::judge_compilation_with_activity_and_policy` verdict aggregation,
@@ -5125,8 +5273,9 @@ public machine assemble_compilation_judgment(
     verdicts_out: @mutable [CompilationVerdictRow]
 ) -> CompilationJudgmentResult
     requires exam_further_count <= examination_further.length
-    ensures result.total_verdicts <= verdicts_out.length {
-    match input_kind == COMP_INPUT_FORMATION_FAILURES {
+    ensures result.total_verdicts <= verdicts_out.length
+{
+    let outcome: CompilationJudgmentResult = match input_kind == COMP_INPUT_FORMATION_FAILURES {
         true -> {
             let written: u64 = append_comp_verdict(
                 verdicts_out,
@@ -5196,7 +5345,8 @@ public machine assemble_compilation_judgment(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine assemble_prepared_judgment(
@@ -5215,12 +5365,13 @@ machine assemble_prepared_judgment(
     verdicts_out: @mutable [CompilationVerdictRow]
 ) -> CompilationJudgmentResult
     requires exam_further_count <= examination_further.length
-    ensures result.total_verdicts <= verdicts_out.length {
+    ensures result.total_verdicts <= verdicts_out.length
+{
     let root_callee_check: RootCalleeCheckResult = match root_verdict.kind == COMP_VERDICT_ACCEPTED {
         true -> check_root_callee_links(root_witness_callees_count, root_callee_links, witness_verdicts, witness_props, root_props),
         false -> RootCalleeCheckResult { ok: true, refusal_detail_code: 0u64 }
     };
-    match root_callee_check.ok {
+    let outcome: CompilationJudgmentResult = match root_callee_check.ok {
         false -> {
             let written: u64 = append_comp_verdict(
                 verdicts_out,
@@ -5288,7 +5439,8 @@ machine assemble_prepared_judgment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_laws_verdict(
@@ -5298,8 +5450,9 @@ machine append_laws_verdict(
     unproved_laws_count: u64
 ) -> u64
     requires written_count <= verdicts_out.length
-    ensures result <= verdicts_out.length {
-    match laws_status == LAWS_PROVED {
+    ensures result <= verdicts_out.length
+{
+    let outcome: u64 = match laws_status == LAWS_PROVED {
         true ->
             append_comp_verdict(
                 verdicts_out,
@@ -5328,5 +5481,6 @@ machine append_laws_verdict(
                     ),
                 false -> written_count
             }
-    }
+    };
+    outcome
 }

@@ -55,12 +55,13 @@ public data AddressCoordinateResult [copy] {
 public machine view_len(
     view: ByteSequenceViewMeta
 ) -> u64 {
-    transition (view.window_end >= view.window_start) {
+    let outcome: u64 = match (view.window_end >= view.window_start) {
         true -> {
             view.window_end - view.window_start
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine view_shares_backing(
@@ -77,12 +78,13 @@ public machine view_matches_descriptor_home(
     value_type: u64,
     value_path_empty: bool8
 ) -> bool8 {
-    transition (view.has_descriptor_home) {
+    let outcome: bool8 = match (view.has_descriptor_home) {
         true -> {
             view.home_identity == value_identity && view.home_type == value_type
         },
         false -> value_path_empty
-    }
+    };
+    outcome
 }
 
 public machine view_window_is_valid(
@@ -97,10 +99,10 @@ public machine view_storage_address_coordinate(
     index: u64
 ) -> AddressCoordinateResult {
     let length: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || index >= length || view.has_original_array || !view.has_namespace) {
+    let outcome: AddressCoordinateResult = match (!view_window_is_valid(view) || index >= length || view.has_original_array || !view.has_namespace) {
         true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
         false -> {
-            transition (view.window_start > |st|::U64_MAX_VALUE - index) {
+            match (view.window_start > |st|::U64_MAX_VALUE - index) {
                 true -> AddressCoordinateResult { valid: false, namespace_id: 0u64, byte_index: 0u64 },
                 false -> AddressCoordinateResult {
                         valid: true,
@@ -109,7 +111,8 @@ public machine view_storage_address_coordinate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteSequenceView::subslice`.
@@ -119,14 +122,14 @@ public machine view_subslice(
     end: u64
 ) -> SubsliceResult {
     let length: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || start > end || end > length) {
+    let outcome: SubsliceResult = match (!view_window_is_valid(view) || start > end || end > length) {
         true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
         false -> {
             let ws: u64 = view.window_start;
-            transition (ws > |st|::U64_MAX_VALUE - start || ws > |st|::U64_MAX_VALUE - end) {
+            match (ws > |st|::U64_MAX_VALUE - start || ws > |st|::U64_MAX_VALUE - end) {
                 true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
                 false -> {
-                    transition (view.has_original_array && view.array_offset > |st|::U64_MAX_VALUE - start) {
+                    match (view.has_original_array && view.array_offset > |st|::U64_MAX_VALUE - start) {
                         true -> SubsliceResult { status: |st|::BS_ERR_BOUNDS, view: view },
                         false -> {
                             let next_arr_off: u64 = next_array_offset(view.has_original_array, view.array_offset, start);
@@ -154,7 +157,8 @@ public machine view_subslice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_array_offset(
@@ -162,12 +166,13 @@ machine next_array_offset(
     array_offset: u64,
     start: u64
 ) -> u64 {
-    transition (has_orig && array_offset <= |st|::U64_MAX_VALUE - start) {
+    let outcome: u64 = match (has_orig && array_offset <= |st|::U64_MAX_VALUE - start) {
         true -> {
             array_offset + start
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine next_array_len(
@@ -175,12 +180,13 @@ machine next_array_len(
     start: u64,
     end: u64
 ) -> u64 {
-    transition (has_orig && end >= start) {
+    let outcome: u64 = match (has_orig && end >= start) {
         true -> {
             end - start
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteSequenceView::replace_byte` copy-on-write semantics:
@@ -198,7 +204,7 @@ public machine view_replace_byte(
     value: u8
 ) -> ReplaceByteResult {
     let byte_length: u64 = view_len(view);
-    transition (!view_window_is_valid(view) || byte_index >= byte_length) {
+    let outcome: ReplaceByteResult = match (!view_window_is_valid(view) || byte_index >= byte_length) {
         true -> ReplaceByteResult {
                 status: |st|::BS_ERR_BOUNDS,
                 copied_on_write: false,
@@ -206,7 +212,7 @@ public machine view_replace_byte(
                 ledger: ledger
             },
         false -> {
-            transition (view.ref_count == 0u64) {
+            match (view.ref_count == 0u64) {
                 true -> ReplaceByteResult {
                         status: |st|::BS_ERR_MALFORMED,
                         copied_on_write: false,
@@ -214,7 +220,7 @@ public machine view_replace_byte(
                         ledger: ledger
                     },
                 false -> {
-                    transition (view.window_start > |st|::U64_MAX_VALUE - byte_index) {
+                    match (view.window_start > |st|::U64_MAX_VALUE - byte_index) {
                         true -> ReplaceByteResult {
                                 status: |st|::BS_ERR_BOUNDS,
                                 copied_on_write: false,
@@ -223,9 +229,9 @@ public machine view_replace_byte(
                             },
                         false -> {
                             let storage_index: u64 = view.window_start + byte_index;
-                            transition (view.ref_count == 1u64) {
+                            match (view.ref_count == 1u64) {
                                 true -> {
-                                    transition (storage_index >= backing_buf.length || view.window_end > backing_buf.length) {
+                                    match (storage_index >= backing_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
                                                 status: |st|::BS_ERR_BOUNDS,
                                                 copied_on_write: false,
@@ -259,7 +265,7 @@ public machine view_replace_byte(
                                     }
                                 },
                                 false -> {
-                                    transition (byte_length > cow_buf.length || view.window_end > backing_buf.length) {
+                                    match (byte_length > cow_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
                                                 status: |st|::BS_ERR_CAPACITY,
                                                 copied_on_write: false,
@@ -268,7 +274,7 @@ public machine view_replace_byte(
                                             },
                                         false -> {
                                             let grown: |st|::BudgetOpResult = |st|::budget_grow(ledger, byte_length);
-                                            transition (grown.status != |st|::BS_OK) {
+                                            match (grown.status != |st|::BS_OK) {
                                                 true -> ReplaceByteResult {
                                                         status: grown.status,
                                                         copied_on_write: false,
@@ -310,7 +316,8 @@ public machine view_replace_byte(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +409,8 @@ public machine bs_storage_copy_into(
     destination: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires src_len <= source.length
-    ensures result.new_len <= destination.length {
+    ensures result.new_len <= destination.length
+{
     |st|::storage_copy_into(ledger, source, src_len, destination)
 }
 
@@ -416,7 +424,8 @@ public machine bs_storage_concat_into(
     destination: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
-    ensures result.new_len <= destination.length {
+    ensures result.new_len <= destination.length
+{
     |st|::storage_concat_into(ledger, capacity, left, left_len, right, right_len, destination)
 }
 
@@ -428,7 +437,8 @@ public machine bs_storage_replace_into(
     buffer: @mutable [u8]
 ) -> |st|::StorageCopyResult
     requires current_len <= buffer.length && replacement_len <= replacement.length
-    ensures result.new_len <= buffer.length {
+    ensures result.new_len <= buffer.length
+{
     |st|::storage_replace_into(ledger, current_len, replacement, replacement_len, buffer)
 }
 
@@ -437,7 +447,8 @@ public machine bs_write_width_for_bits(
     is_address: bool8,
     bits: u64
 ) -> u64
-    ensures result <= 8u64 {
+    ensures result <= 8u64
+{
     |bs_wr|::write_width_for_bits(is_unsigned, is_address, bits)
 }
 

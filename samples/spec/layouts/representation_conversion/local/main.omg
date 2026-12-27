@@ -45,10 +45,11 @@ ReadSecond satisfies |conversion|::TryFrom<SecondFrame, u8, Failure> {
 machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(
     source: FirstFrame
 ) -> u64 {
-    transition |conversion|::compose::<FirstFrame, u8, SecondFrame, Failure, Reader, WriteSecond>(source) {
+    let outcome: u64 = match |conversion|::compose::<FirstFrame, u8, SecondFrame, Failure, Reader, WriteSecond>(source) {
         |conversion|::Result::Err { error as failure } -> 0u64,
         |conversion|::Result::Ok { value as frame } -> inspect(frame)
-    }
+    };
+    outcome
 
     machine inspect(
         frame: SecondFrame
@@ -62,10 +63,11 @@ machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(
     machine decoded(
         frame: SecondFrame
     ) -> u64 {
-        transition |conversion|::convert::<SecondFrame, u8, Failure, ReadSecond>(frame) {
+        let outcome: u64 = match |conversion|::convert::<SecondFrame, u8, Failure, ReadSecond>(frame) {
             |conversion|::Result::Err { error as failure } -> 2u64,
             |conversion|::Result::Ok { value as byte } -> byte as u64
-        }
+        };
+        outcome
     }
 }
 

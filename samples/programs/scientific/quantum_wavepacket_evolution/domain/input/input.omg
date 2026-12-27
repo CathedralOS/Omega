@@ -89,7 +89,8 @@ public machine number(
         terminates?
         blocks? {
         let value: i32 = blocks? character(reader);
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? sign(reader, value)
         }
@@ -151,9 +152,7 @@ public machine number(
         let numeric: f64 = |float_operations|::F64::from_i32(value - 48);
         let next: f64 = accumulated * 10.0 + numeric;
         let observed: i32 = blocks? character(reader);
-        transition {
-            _ -> blocks? digit(reader, observed, sign, next, digits + 1, decimal, next_place(decimal, place))
-        }
+        blocks? digit(reader, observed, sign, next, digits + 1, decimal, next_place(decimal, place))
     }
 
     machine punctuation(
@@ -197,14 +196,15 @@ public machine number(
         decimal: bool8,
         place: f64
     ) -> Number {
-        transition digits > 0 && accumulated / place <= 1000000.0 && (whitespace(value) || value == -1) {
+        let outcome: Number = match digits > 0 && accumulated / place <= 1000000.0 && (whitespace(value) || value == -1) {
             true -> Number {
                     valid: true,
                     value: sign * accumulated / place,
                     integer: !reader.fractional
                 },
             _ -> Number { valid: false, value: 0.0, integer: false }
-        }
+        };
+        outcome
     }
 }
 
@@ -237,7 +237,8 @@ public machine ended(
     ) -> bool8
         terminates?
         blocks? {
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? scan(reader),
             _ -> false
         }

@@ -129,7 +129,8 @@ machine parse_next_i64(
             requires index < slice.length
             ensures result <= slice.length && result >= index
             terminates? {
-            transition is_ws(slice[index]) {
+            let selected_branch: bool8 = is_ws(slice[index]);
+            transition selected_branch {
                 true -> skip_ws(slice, index + 1),
                 _ -> index
             }
@@ -950,10 +951,11 @@ machine read_file_all(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: ReadRes = match |byte_obs|::no_nul(path) {
         true -> blocks? do_open(path, buffer),
         _ -> (ReadRes { ok: false, len: 0 })
-    }
+    };
+    outcome
 
     machine do_open(
         position: @[u8],
@@ -1030,16 +1032,43 @@ machine read_file_all(
         let remaining: u64 = want - got;
         let rr: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buffer[got..got + remaining], remaining);
         transition rr {
-            |fs|::IoResult::Ok { count } ->
-                match count == 0 {
-                    true -> blocks? close_ok(file, got),
-                    _ ->
-                        match count <= remaining {
-                            true -> blocks? read_loop(file, buffer, got + count, want),
-                            _ -> blocks? close_fail(file)
-                        }
-                },
+            |fs|::IoResult::Ok { count } -> blocks? read_chunk_finish(file, buffer, got, want, count),
             _ -> blocks? close_fail(file)
+        }
+
+        machine read_chunk_finish(
+            file: |fs|::File,
+            buffer: @mutable [u8; 4096],
+            got: u64,
+            want: u64,
+            count: u64
+        ) -> ReadRes
+            requires want <= FILE_CAP && got < want
+            blocks?
+            terminates?
+            reaches |fs_auth|::FilesystemContentRead {
+            transition count == 0 {
+                true -> blocks? close_ok(file, got),
+                _ -> blocks? read_chunk_step_2(file, buffer, got, want, count)
+            }
+
+            machine read_chunk_step_2(
+                file: |fs|::File,
+                buffer: @mutable [u8; 4096],
+                got: u64,
+                want: u64,
+                count: u64
+            ) -> ReadRes
+                requires want <= FILE_CAP && got < want
+                blocks?
+                terminates?
+                reaches |fs_auth|::FilesystemContentRead
+                requires count != 0 {
+                transition count <= want - got {
+                    true -> blocks? read_loop(file, buffer, got + count, want),
+                    _ -> blocks? close_fail(file)
+                }
+            }
         }
     }
 

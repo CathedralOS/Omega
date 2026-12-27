@@ -4,7 +4,7 @@ data Pick [copy] {
 }
 
 machine load(p: Pick, buf: @[u8]) -> u8 {
-    match p {
+    transition p {
         Pick::Index { idx } if idx < buf.length -> buf[idx],
         _ -> 0u8
     }

@@ -101,7 +101,7 @@ public data InvocationCollection [copy] {
 public machine operation_external_reach(
     operation: |dc|::CallOperationSummary
 ) -> ExternalReach {
-    transition {
+    let outcome: ExternalReach = match {
         |dc|::is_module_call(operation.kind) -> ExternalReach { kind: REACH_MACHINE, target_id: operation.callee, .. },
         operation.kind == |dc|::OP_BOUNDARY_CALL -> ExternalReach { kind: REACH_BOUNDARY, target_id: operation.callee, .. },
         operation.kind == |dc|::OP_CALL_MACHINE -> ExternalReach { kind: REACH_COMPUTED_CALL, .. },
@@ -111,7 +111,8 @@ public machine operation_external_reach(
                 target_id: operation.service_id
             },
         _ -> ExternalReach { .. }
-    }
+    };
+    outcome
 }
 
 public machine terminator_external_reach(
@@ -157,11 +158,13 @@ public machine collect_block_boundary_invocations(
     terminator: TerminatorSummary,
     output: @mutable [BoundaryInvocationRecord]
 ) -> InvocationCollection
-    ensures result.count <= output.length {
-    transition block != 0 && valid_terminator(terminator) {
+    ensures result.count <= output.length
+{
+    let outcome: InvocationCollection = match block != 0 && valid_terminator(terminator) {
         false -> InvocationCollection { .. },
         true -> collect(block, operations, terminator, output, 0, 0)
-    }
+    };
+    outcome
 
     machine collect(
         block: u64,
@@ -173,11 +176,12 @@ public machine collect_block_boundary_invocations(
     ) -> InvocationCollection
         requires index <= operations.length, count <= output.length
         ensures result.count <= output.length
-        terminates by operations.length - index {
-        transition {
+        terminates by operations.length - index
+    {
+        let outcome: InvocationCollection = match {
             index < operations.length -> {
                 let operation: |dc|::CallOperationSummary = operations[index];
-                transition {
+                match {
                     operation.kind != |dc|::OP_BOUNDARY_CALL -> collect(block, operations, terminator, output, index + 1, count),
                     count < output.length && operation.op_id != 0 && operation.callee != 0 -> {
                         output[count] = BoundaryInvocationRecord {
@@ -214,7 +218,8 @@ public machine collect_block_boundary_invocations(
                 InvocationCollection { ok: true, count: count + 1 }
             },
             _ -> InvocationCollection { .. }
-        }
+        };
+        outcome
     }
 }
 
@@ -227,9 +232,10 @@ public machine collect_block_module_invocations(
     actions: @[CleanupActionSummary],
     output: @mutable [ModuleInvocationRecord]
 ) -> InvocationCollection
-    ensures result.count <= output.length {
+    ensures result.count <= output.length
+{
     let calls: InvocationCollection = collect_operations(operations, output, 0, 0);
-    transition {
+    let outcome: InvocationCollection = match {
         !calls.ok || !valid_terminator(terminator) -> InvocationCollection { .. },
         terminator.kind == TERM_CONDITIONAL && rosters.length != 2 -> InvocationCollection { .. },
         terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE -> collect_rosters(rosters, actions, output, 0, 0, calls.count),
@@ -255,7 +261,8 @@ public machine collect_block_module_invocations(
             InvocationCollection { ok: true, count: calls.count + 1 }
         },
         _ -> InvocationCollection { .. }
-    }
+    };
+    outcome
 
     machine collect_operations(
         operations: @[|dc|::CallOperationSummary],
@@ -265,12 +272,13 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires index <= operations.length, count <= output.length
         ensures result.count <= output.length
-        terminates by operations.length - index {
-        transition index < operations.length {
+        terminates by operations.length - index
+    {
+        let outcome: InvocationCollection = match index < operations.length {
             false -> InvocationCollection { ok: true, count: count },
             true -> {
                 let operation: |dc|::CallOperationSummary = operations[index];
-                transition {
+                match {
                     !|dc|::is_module_call(operation.kind) -> collect_operations(operations, output, index + 1, count),
                     count < output.length && operation.op_id != 0 && operation.callee != 0 -> {
                         let parts: |dc|::DirectCallParts = |dc|::direct_call_parts(operation);
@@ -291,7 +299,8 @@ public machine collect_block_module_invocations(
                     _ -> InvocationCollection { .. }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_rosters(
@@ -304,16 +313,17 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires index <= rosters.length, first <= actions.length, count <= output.length
         ensures result.count <= output.length
-        terminates by rosters.length - index {
-        transition {
+        terminates by rosters.length - index
+    {
+        let outcome: InvocationCollection = match {
             index < rosters.length -> {
                 let roster: CleanupRoster = rosters[index];
-                transition roster.edge != 0 && roster.action_count <= actions.length - first {
+                match roster.edge != 0 && roster.action_count <= actions.length - first {
                     false -> InvocationCollection { .. },
                     true -> {
                         let end: u64 = first + roster.action_count;
                         let calls: InvocationCollection = collect_actions(roster.edge, @actions[first..end], output, 0, count);
-                        transition calls.ok {
+                        match calls.ok {
                             false -> InvocationCollection { .. },
                             true -> collect_rosters(rosters, actions, output, index + 1, end, calls.count)
                         }
@@ -322,7 +332,8 @@ public machine collect_block_module_invocations(
             },
             first == actions.length -> InvocationCollection { ok: true, count: count },
             _ -> InvocationCollection { .. }
-        }
+        };
+        outcome
     }
 
     machine collect_actions(
@@ -334,8 +345,9 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires ordinal <= actions.length, count <= output.length
         ensures result.count <= output.length
-        terminates by actions.length - ordinal {
-        transition {
+        terminates by actions.length - ordinal
+    {
+        let outcome: InvocationCollection = match {
             ordinal == actions.length -> InvocationCollection { ok: true, count: count },
             actions[ordinal].kind == CLEANUP_RETIRE_HOME -> collect_actions(edge, actions, output, ordinal + 1, count),
             actions[ordinal].kind == CLEANUP_INVOKE_OWNED && actions[ordinal].cleanup_machine != 0 && edge != 0 && ordinal <= 4294967295u64 && count < output.length -> {
@@ -354,6 +366,7 @@ public machine collect_block_module_invocations(
                 collect_actions(edge, actions, output, ordinal + 1, count + 1)
             },
             _ -> InvocationCollection { .. }
-        }
+        };
+        outcome
     }
 }

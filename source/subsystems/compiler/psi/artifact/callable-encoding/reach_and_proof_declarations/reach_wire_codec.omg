@@ -62,28 +62,30 @@ public machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> ReadU32Result {
-    match offset <= bytes.length && 4u64 <= bytes.length - offset {
+    let outcome: ReadU32Result = match offset <= bytes.length && 4u64 <= bytes.length - offset {
         false -> ReadU32Result { ok: false, value: 0u32, next_offset: offset },
         true -> ReadU32Result {
                 ok: true,
                 value: |byte_obs|::load_u32_le(bytes, offset),
                 next_offset: offset + 4u64
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     bytes: @[u8],
     offset: u64
 ) -> ReadU64Result {
-    match offset <= bytes.length && 8u64 <= bytes.length - offset {
+    let outcome: ReadU64Result = match offset <= bytes.length && 8u64 <= bytes.length - offset {
         false -> ReadU64Result { ok: false, value: 0u64, next_offset: offset },
         true -> ReadU64Result {
                 ok: true,
                 value: |byte_obs|::load_u64_le(bytes, offset),
                 next_offset: offset + 8u64
             }
-    }
+    };
+    outcome
 }
 
 machine validate_kinds_step(
@@ -95,15 +97,17 @@ machine validate_kinds_step(
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match bytes[src_start + index] > 5u8 {
                 true -> false,
                 false -> validate_kinds_step(bytes, src_start, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_kinds_step(
@@ -117,8 +121,9 @@ machine copy_kinds_step(
     requires count <= bytes.length - src_start
     requires count <= out.length
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let kind: u8 = bytes[src_start + index];
@@ -130,7 +135,8 @@ machine copy_kinds_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_reach_parameter_kinds(
@@ -139,7 +145,7 @@ public machine decode_reach_parameter_kinds(
     out: @mutable [u8]
 ) -> KindsDecodeResult {
     let item_count: ReadU32Result = read_u32_le(bytes, offset);
-    match item_count.ok {
+    let outcome: KindsDecodeResult = match item_count.ok {
         false -> KindsDecodeResult { ok: false, count: 0u64, next_offset: offset },
         true -> {
             let base: u64 = item_count.next_offset;
@@ -165,14 +171,15 @@ public machine decode_reach_parameter_kinds(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_call_site(
     bytes: @[u8],
     offset: u64
 ) -> CallSite {
-    match offset >= bytes.length {
+    let outcome: CallSite = match offset >= bytes.length {
         true -> CallSite { ok: false, tag: 0u8, id: 0u64, next_offset: offset },
         false -> {
             let tag: u8 = bytes[offset];
@@ -192,14 +199,15 @@ public machine decode_call_site(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_closed_reach_argument(
     bytes: @[u8],
     offset: u64
 ) -> ReachArgument {
-    match offset >= bytes.length {
+    let outcome: ReachArgument = match offset >= bytes.length {
         true -> ReachArgument {
                 ok: false,
                 tag: 0u8,
@@ -293,7 +301,8 @@ public machine decode_closed_reach_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_u32_list_step(
@@ -305,8 +314,9 @@ machine decode_u32_list_step(
 ) -> ReadU64Result
     requires count <= out.length
     requires index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: ReadU64Result = match index == count {
         true -> ReadU64Result { ok: true, value: count, next_offset: position },
         false -> {
             let item: ReadU32Result = read_u32_le(bytes, position);
@@ -318,7 +328,8 @@ machine decode_u32_list_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dep_decode_err(
@@ -337,7 +348,7 @@ public machine decode_contract_dependency(
     offset: u64,
     out_params: @mutable [u32]
 ) -> DependencyDecodeResult {
-    match offset >= bytes.length {
+    let outcome: DependencyDecodeResult = match offset >= bytes.length {
         true -> dep_decode_err(offset),
         false -> {
             let flag_byte: u8 = bytes[offset];
@@ -375,7 +386,8 @@ public machine decode_contract_dependency(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_nonzero_ids_step(
@@ -383,8 +395,9 @@ machine skip_nonzero_ids_step(
     position: u64,
     remaining: u64
 ) -> ReadU64Result
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: ReadU64Result = match remaining == 0u64 {
         true -> ReadU64Result { ok: true, value: 0u64, next_offset: position },
         false -> {
             let id_res: ReadU64Result = read_u64_le(bytes, position);
@@ -393,7 +406,8 @@ machine skip_nonzero_ids_step(
                 false -> ReadU64Result { ok: false, value: 0u64, next_offset: position }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_frame_mapping_err(
@@ -422,7 +436,7 @@ machine decode_write_frame_callee_target(
     payload_offset: u64
 ) -> WriteFrameMapping {
     let target_formal_res: ReadU32Result = read_u32_le(bytes, payload_offset);
-    match target_formal_res.ok {
+    let outcome: WriteFrameMapping = match target_formal_res.ok {
         false -> write_frame_mapping_err(1u8, target_kind, start_offset),
         true -> {
             let field_count_res: ReadU32Result = read_u32_le(bytes, target_formal_res.next_offset);
@@ -453,14 +467,15 @@ machine decode_write_frame_callee_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_write_frame_mapping(
     bytes: @[u8],
     offset: u64
 ) -> WriteFrameMapping {
-    match offset >= bytes.length {
+    let outcome: WriteFrameMapping = match offset >= bytes.length {
         true -> write_frame_mapping_err(0u8, 0u8, offset),
         false -> {
             let kind: u8 = bytes[offset];
@@ -517,5 +532,6 @@ public machine decode_write_frame_mapping(
                 }
             }
         }
-    }
+    };
+    outcome
 }

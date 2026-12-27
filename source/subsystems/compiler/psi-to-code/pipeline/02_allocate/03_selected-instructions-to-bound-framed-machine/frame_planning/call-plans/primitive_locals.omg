@@ -160,7 +160,7 @@ public machine primitive_size(
     scalar_kind: u8,
     integer_bits: u16
 ) -> u8 {
-    match scalar_kind == SCALAR_KIND_INTEGER {
+    let outcome: u8 = match scalar_kind == SCALAR_KIND_INTEGER {
         true ->
             match integer_bits == 8u16 {
                 true -> 1u8,
@@ -191,7 +191,8 @@ public machine primitive_size(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data UniqueMatchHit [copy] {
@@ -209,8 +210,9 @@ machine find_unique_place_step(
     matched: bool8
 ) -> UniqueMatchHit
     requires index <= places.length && id_count <= index
-    terminates by places.length - index {
-    transition index < places.length {
+    terminates by places.length - index
+{
+    let outcome: UniqueMatchHit = match index < places.length {
         true -> {
             let place: StructuralPlaceRow = places[index];
             match place.place_id == place_id {
@@ -222,7 +224,8 @@ machine find_unique_place_step(
             }
         },
         false -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
-    }
+    };
+    outcome
 }
 
 machine find_unique_type_step(
@@ -234,8 +237,9 @@ machine find_unique_type_step(
     matched: bool8
 ) -> UniqueMatchHit
     requires index <= types.length && id_count <= index
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: UniqueMatchHit = match index < types.length {
         true -> {
             let type_entry: StructuralTypeRow = types[index];
             match type_entry.type_id == type_id {
@@ -247,7 +251,8 @@ machine find_unique_type_step(
             }
         },
         false -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
-    }
+    };
+    outcome
 }
 
 machine find_unique_local_slot(
@@ -258,8 +263,9 @@ machine find_unique_local_slot(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires index <= slots.length && hit.count <= index
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: UniqueSlotHit = match index < slots.length {
         true -> {
             let slot: LocalSlotRow = slots[index];
             match slot.is_structural && slot.operation == operation && slot.place_id == place_id {
@@ -268,7 +274,8 @@ machine find_unique_local_slot(
             }
         },
         false -> hit
-    }
+    };
+    outcome
 }
 
 machine find_exact_two_accesses(
@@ -278,8 +285,9 @@ machine find_exact_two_accesses(
     hit: AccessPairHit
 ) -> AccessPairHit
     requires index <= accesses.length && hit.count <= index
-    terminates by accesses.length - index {
-    transition index < accesses.length {
+    terminates by accesses.length - index
+{
+    let outcome: AccessPairHit = match index < accesses.length {
         true -> {
             let left: MemoryAccessRow = accesses[index];
             match left.is_op_origin && left.operation == operation {
@@ -306,7 +314,8 @@ machine find_exact_two_accesses(
             }
         },
         false -> hit
-    }
+    };
+    outcome
 }
 
 machine find_unique_inst_position_step(
@@ -316,15 +325,17 @@ machine find_unique_inst_position_step(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires index <= block_insts.length && hit.count <= index
-    terminates by block_insts.length - index {
-    transition index < block_insts.length {
+    terminates by block_insts.length - index
+{
+    let outcome: UniqueSlotHit = match index < block_insts.length {
         true ->
             match block_insts[index].instruction_id == inst_id {
                 true -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
                 false -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, hit)
             },
         false -> hit
-    }
+    };
+    outcome
 }
 
 machine find_unique_inst_position(
@@ -332,7 +343,7 @@ machine find_unique_inst_position(
     inst_id: u32
 ) -> u64 {
     let hit: UniqueSlotHit = find_unique_inst_position_step(block_insts, inst_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
-    match hit.count == 1u64 {
+    transition hit.count == 1u64 {
         true -> hit.idx,
         false -> block_insts.length
     }
@@ -345,15 +356,17 @@ machine find_unique_vreg_index_step(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires index <= vregs.length && hit.count <= index
-    terminates by vregs.length - index {
-    transition index < vregs.length {
+    terminates by vregs.length - index
+{
+    let outcome: UniqueSlotHit = match index < vregs.length {
         true ->
             match vregs[index].vreg_id == vreg_id {
                 true -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
                 false -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, hit)
             },
         false -> hit
-    }
+    };
+    outcome
 }
 
 machine find_unique_vreg_index(
@@ -361,7 +374,7 @@ machine find_unique_vreg_index(
     vreg_id: u32
 ) -> u64 {
     let hit: UniqueSlotHit = find_unique_vreg_index_step(vregs, vreg_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
-    match hit.count == 1u64 {
+    transition hit.count == 1u64 {
         true -> hit.idx,
         false -> vregs.length
     }
@@ -383,7 +396,7 @@ machine validate_establishment_instruction_pair(
 ) -> EstablishmentResult {
     let addr_pos: u64 = find_unique_inst_position(block_insts, addr_acc.instruction_id);
     let store_pos: u64 = find_unique_inst_position(block_insts, store_acc.instruction_id);
-    match addr_pos < block_insts.length && store_pos < block_insts.length && addr_pos < store_pos {
+    let outcome: EstablishmentResult = match addr_pos < block_insts.length && store_pos < block_insts.length && addr_pos < store_pos {
         false -> establishment_err(PL_ERR_INSTRUCTION_PAIR_INVALID),
         true -> {
             let addr_inst: BlockInstRow = block_insts[addr_pos];
@@ -415,7 +428,8 @@ machine validate_establishment_instruction_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_establishment_access_pair(
@@ -427,7 +441,7 @@ machine validate_establishment_access_pair(
     vregs: @[VregRow]
 ) -> EstablishmentResult {
     let acc_hit: AccessPairHit = find_exact_two_accesses(accesses, spec.operation, 0u64, AccessPairHit { count: 0u64, first_idx: 0u64, second_idx: 0u64 });
-    match acc_hit.count == 2u64 && acc_hit.first_idx < accesses.length && acc_hit.second_idx < accesses.length {
+    let outcome: EstablishmentResult = match acc_hit.count == 2u64 && acc_hit.first_idx < accesses.length && acc_hit.second_idx < accesses.length {
         false -> establishment_err(PL_ERR_ACCESS_PAIR_INVALID),
         true -> {
             let addr_acc: MemoryAccessRow = accesses[acc_hit.first_idx];
@@ -440,7 +454,8 @@ machine validate_establishment_access_pair(
                 true -> validate_establishment_instruction_pair(spec, size, addr_acc, store_acc, block_insts, vregs)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_locals::establishment::establishment`.
@@ -455,7 +470,7 @@ public machine validate_primitive_local_establishment(
 ) -> EstablishmentResult {
     let size: u8 = primitive_size(spec.scalar_kind, spec.integer_bits);
     let contract_invalid: bool8 = spec.multiplicity != MULT_UNRESTRICTED || spec.has_projected_quals || spec.has_qual_establishments || spec.has_claims;
-    match {
+    let outcome: EstablishmentResult = match {
         size == 0u8 -> establishment_err(PL_ERR_UNSUPPORTED_SCALAR),
         contract_invalid -> establishment_err(PL_ERR_RESULT_CONTRACT),
         _ -> {
@@ -486,7 +501,8 @@ public machine validate_primitive_local_establishment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_frame_slot(
@@ -497,8 +513,9 @@ machine find_unique_frame_slot(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires index <= homes.length && hit.count <= index
-    terminates by homes.length - index {
-    transition index < homes.length {
+    terminates by homes.length - index
+{
+    let outcome: UniqueSlotHit = match index < homes.length {
         true -> {
             let handle: FrameSlotRow = homes[index];
             match handle.is_structural && handle.operation == operation && handle.place_id == place_id {
@@ -507,7 +524,8 @@ machine find_unique_frame_slot(
             }
         },
         false -> hit
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_locals::frame_location::frame_location`.
@@ -519,14 +537,14 @@ public machine validate_primitive_local_frame_location(
     place_id: u64,
     size: u8
 ) -> FrameLocationResult {
-    match red_zone_resident_bytes != 0u64 {
+    let outcome: FrameLocationResult = match red_zone_resident_bytes != 0u64 {
         true -> FrameLocationResult { error: PL_ERR_RED_ZONE_NONZERO, byte_offset: 0u32 },
         false ->
             match size != 1u8 && size != 2u8 && size != 4u8 && size != 8u8 {
                 true -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 },
                 false -> {
                     let hit: UniqueSlotHit = find_unique_frame_slot(homes, operation, place_id, 0u64, UniqueSlotHit { count: 0u64, idx: 0u64 });
-                    transition hit.count == 1u64 && hit.idx < homes.length {
+                    match hit.count == 1u64 && hit.idx < homes.length {
                         true -> {
                             let home: FrameSlotRow = homes[hit.idx];
                             let size32: u32 = size as u32;
@@ -547,7 +565,8 @@ public machine validate_primitive_local_frame_location(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_unique_primitive_scalar(
@@ -559,8 +578,9 @@ machine lookup_unique_primitive_scalar(
     tag: u64
 ) -> UniqueScalarHit
     requires index <= types.length && found_count <= index
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: UniqueScalarHit = match index < types.length {
         true -> {
             let type_entry: StructuralTypeRow = types[index];
             match type_entry.type_id == target_id {
@@ -574,7 +594,8 @@ machine lookup_unique_primitive_scalar(
                 is_primitive: is_prim,
                 scalar_tag: tag
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_locals::frame_location::argument_matches_source`.
@@ -590,7 +611,7 @@ public machine argument_matches_primitive_source(
     types: @[StructuralTypeRow]
 ) -> bool8 {
     let borrow_ok: bool8 = arg_access == ACCESS_SHARED_BORROW || arg_access == ACCESS_MUTABLE_BORROW || arg_access == ACCESS_WRITE_ONLY_BORROW;
-    match !borrow_ok || arg_root_type != source_type {
+    let outcome: bool8 = match !borrow_ok || arg_root_type != source_type {
         true -> false,
         false -> {
             let src_hit: UniqueScalarHit = lookup_unique_primitive_scalar(types, source_type, 0u64, 0u64, false, 0u64);
@@ -614,5 +635,6 @@ public machine argument_matches_primitive_source(
                     }
             }
         }
-    }
+    };
+    outcome
 }

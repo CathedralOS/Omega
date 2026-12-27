@@ -11,7 +11,7 @@ machine cmp_seg(segments: @[u8], left: PathSlice, depth: u64) -> u8
 }
 
 machine run_cmp(segments: @[u8], ps: PathSlice) -> u8 {
-    match ps.start <= segments.length && ps.len <= segments.length - ps.start {
+    transition ps.start <= segments.length && ps.len <= segments.length - ps.start {
         true -> cmp_seg(segments, ps, 0u64),
         false -> 1u8
     }

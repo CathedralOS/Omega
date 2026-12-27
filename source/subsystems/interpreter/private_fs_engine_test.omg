@@ -27,7 +27,8 @@ public trait PrivateFsEngineTests {
 machine expect_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -59,11 +60,12 @@ machine i32_type(
 machine i64_to_u64_bits(
     value: i64
 ) -> u64
-    reaches none {
-    transition value >= 0i64 {
+    reaches none
+{
+    let outcome: u64 = match value >= 0i64 {
         true -> value as u64,
         false -> {
-            transition value == -9223372036854775808i64 {
+            match value == -9223372036854775808i64 {
                 true -> 9223372036854775808u64,
                 false -> {
                     let magnitude: i64 = 0i64 - value;
@@ -71,15 +73,17 @@ machine i64_to_u64_bits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
-    match left.length != right.length {
+    reaches none
+{
+    transition left.length != right.length {
         true -> false,
         false -> scan(left, right, 0u64)
     }
@@ -91,15 +95,17 @@ machine bytes_equal(
     ) -> bool8
         requires left_bytes.length == right_bytes.length && index <= left_bytes.length
         terminates by left_bytes.length - index
-        reaches none {
-        transition index >= left_bytes.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= left_bytes.length {
             true -> true,
             false ->
                 match left_bytes[index] == right_bytes[index] {
                     true -> scan(left_bytes, right_bytes, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -211,7 +217,8 @@ machine register_machine_row(
     blocks_off: u64,
     end_off: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let cat_214: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
     cat_214[0u64].boundary_id = boundary_id;
     let cat_215: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
@@ -253,9 +260,10 @@ machine step_loop_no_fs(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
-    terminates? {
+    terminates?
+{
     let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
+    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
         true -> |eng|::RunEvent::CompleteUnit,
         false -> {
             let fidx: u64 = vm.frame_depth - 1u64;
@@ -265,12 +273,13 @@ machine step_loop_no_fs(
                 active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
-            transition outcome.kind >= 2u8 {
+            match outcome.kind >= 2u8 {
                 true -> outcome.event,
                 false -> step_loop_no_fs(semantic, summary, tables, catalog_bufs, vm)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine step_loop(
@@ -281,9 +290,10 @@ machine step_loop(
     vm: @mutable |st|::InterpreterState,
     filesystem: @mutable |pfs|::PrivateFilesystem
 ) -> |eng|::RunEvent
-    terminates? {
+    terminates?
+{
     let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
+    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
         true -> |eng|::RunEvent::CompleteUnit,
         false -> {
             let fidx: u64 = vm.frame_depth - 1u64;
@@ -293,10 +303,10 @@ machine step_loop(
                 active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
-            transition {
+            match {
                 outcome.event in |eng|::RunEvent::Filesystem -> {
                     let fs_outcome: |eng|::OpOutcome = |pfs_ops|::exec_pending_private_fs_boundary(semantic, vm, filesystem);
-                    transition fs_outcome.kind >= 2u8 {
+                    match fs_outcome.kind >= 2u8 {
                         true -> fs_outcome.event,
                         false -> step_loop(semantic, summary, tables, catalog_bufs, vm, filesystem)
                     }
@@ -305,7 +315,8 @@ machine step_loop(
                 _ -> step_loop(semantic, summary, tables, catalog_bufs, vm, filesystem)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine make_semantic_bytes_place(
@@ -352,7 +363,8 @@ machine run_openat_call_no_fs(
     mode: i64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -381,7 +393,7 @@ machine run_openat_call_no_fs(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
     let byte_length: u64 = writer.offset;
-    transition byte_length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match byte_length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -391,7 +403,8 @@ machine run_openat_call_no_fs(
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
             step_loop_no_fs(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
-    }
+    };
+    outcome
 }
 
 machine run_openat_call(
@@ -402,7 +415,8 @@ machine run_openat_call(
     mode: i64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -431,7 +445,7 @@ machine run_openat_call(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
     let byte_length: u64 = writer.offset;
-    transition byte_length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match byte_length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -441,7 +455,8 @@ machine run_openat_call(
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
             step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
-    }
+    };
+    outcome
 }
 
 machine run_read_call(
@@ -451,7 +466,8 @@ machine run_read_call(
     capacity: u64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -474,7 +490,7 @@ machine run_read_call(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -484,7 +500,8 @@ machine run_read_call(
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, out_place));
             step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
-    }
+    };
+    outcome
 }
 
 machine run_write_call(
@@ -494,7 +511,8 @@ machine run_write_call(
     data: @[u8]
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -519,7 +537,7 @@ machine run_write_call(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
     let byte_length: u64 = writer.offset;
-    transition byte_length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match byte_length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -529,7 +547,8 @@ machine run_write_call(
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, d_place));
             step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
-    }
+    };
+    outcome
 }
 
 machine run_close_call(
@@ -538,7 +557,8 @@ machine run_close_call(
     fd: i64
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
@@ -560,7 +580,7 @@ machine run_close_call(
 
     let summary: |mi|::ModuleSummary = make_summary(1u64, 1u64, 0u64);
     let length: u64 = writer.offset;
-    transition length <= 4096u64 {
+    let outcome: |eng|::RunEvent = match length <= 4096u64 {
         false -> {
             crash Trap;
         },
@@ -568,13 +588,15 @@ machine run_close_call(
             expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
-    }
+    };
+    outcome
 }
 
 machine install_fs_adapters(
     vm: @mutable |st|::InterpreterState
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::clear_host_boundary_slots(vm);
     expect_true(|st|::install_host_boundary_slot(vm, 900u64, |bounds|::HOST_BOUNDARY_FS_OPENAT, true));
     expect_true(|st|::install_host_boundary_slot(vm, 901u64, |bounds|::HOST_BOUNDARY_FS_READ, true));
@@ -587,7 +609,8 @@ public machine test_pfs_engine_refuses_when_disabled(
 )
     satisfies PrivateFsEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     install_fs_adapters(@mutable bufs.vm);
     |st|::set_private_fs_active(@mutable bufs.vm, false);
     bufs.vm.contained = true;
@@ -600,7 +623,8 @@ public machine test_pfs_step_seed_and_open(
 )
     satisfies PrivateFsEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     install_fs_adapters(@mutable bufs.vm);
     match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
@@ -624,7 +648,8 @@ public machine test_pfs_step_read_and_close(
 )
     satisfies PrivateFsEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     install_fs_adapters(@mutable bufs.vm);
     match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
@@ -651,7 +676,8 @@ public machine test_pfs_step_write_and_capture(
 )
     satisfies PrivateFsEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     install_fs_adapters(@mutable bufs.vm);
     match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
@@ -681,7 +707,8 @@ public machine test_pfs_engine_negative_errnos(
 )
     satisfies PrivateFsEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     install_fs_adapters(@mutable bufs.vm);
     match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {

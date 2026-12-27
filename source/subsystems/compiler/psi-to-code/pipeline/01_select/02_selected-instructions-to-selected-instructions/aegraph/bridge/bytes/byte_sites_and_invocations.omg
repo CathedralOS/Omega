@@ -229,7 +229,7 @@ public machine classify_instruction_site(
     is_select_i64: bool8,
     clobbers_empty: bool8
 ) -> u8 {
-    match is_terminator {
+    let outcome: u8 = match is_terminator {
         true -> SITE_TERMINATOR,
         false ->
             match block_is_settled {
@@ -252,14 +252,15 @@ public machine classify_instruction_site(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors byte_sites.rs::bindings successor edge register access marker.
 public machine classify_edge_register_access(
     edge_role: u8
 ) -> u8 {
-    match edge_role == EDGE_ROLE_PARAMETER || edge_role == EDGE_ROLE_CASE_PARAMETER {
+    transition edge_role == EDGE_ROLE_PARAMETER || edge_role == EDGE_ROLE_CASE_PARAMETER {
         true -> EDGE_ACCESS_DEF,
         false -> EDGE_ACCESS_USE
     }
@@ -272,7 +273,7 @@ public machine classify_terminator_flow_shape(
     first_target_block: u32,
     second_target_block: u32
 ) -> FlowShapeRecord {
-    match terminator_kind == TERM_BRANCH_I64_LT {
+    let outcome: FlowShapeRecord = match terminator_kind == TERM_BRANCH_I64_LT {
         true ->
             FlowShapeRecord {
                 shape_kind: FLOW_SHAPE_LT,
@@ -338,7 +339,8 @@ public machine classify_terminator_flow_shape(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine block_is_settled_loop(
@@ -347,15 +349,17 @@ machine block_is_settled_loop(
     scan_index: u64
 ) -> bool8
     requires scan_index <= settled_blocks.length
-    terminates by settled_blocks.length - scan_index {
-    match scan_index < settled_blocks.length {
+    terminates by settled_blocks.length - scan_index
+{
+    let outcome: bool8 = match scan_index < settled_blocks.length {
         false -> false,
         true ->
             match settled_blocks[scan_index] == block_index {
                 true -> true,
                 false -> block_is_settled_loop(settled_blocks, block_index, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_site_roster_loop(
@@ -368,8 +372,9 @@ machine build_site_roster_loop(
     roster_count: @mutable u64
 ) -> u64
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index {
-    match instruction_index < instructions.length {
+    terminates by instructions.length - instruction_index
+{
+    let outcome: u64 = match instruction_index < instructions.length {
         false -> instruction_index,
         true -> {
             let item: SiteInstructionInput = instructions[instruction_index];
@@ -391,7 +396,8 @@ machine build_site_roster_loop(
             };
             build_site_roster_loop(instructions, settled_blocks, include_calls, include_control, instruction_index + 1u64, roster_entries, roster_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine build_site_roster(
@@ -414,15 +420,17 @@ machine count_leading_copies_loop(
 ) -> u64
     requires start_offset <= cursor_index && cursor_index <= end_offset && end_offset <= instructions.length
     ensures result <= end_offset - start_offset
-    terminates by end_offset - cursor_index {
-    match cursor_index < end_offset {
+    terminates by end_offset - cursor_index
+{
+    let outcome: u64 = match cursor_index < end_offset {
         false -> cursor_index - start_offset,
         true ->
             match instructions[cursor_index].opcode_class == OPCODE_COPY_I64 {
                 true -> count_leading_copies_loop(instructions, start_offset, end_offset, cursor_index + 1u64),
                 false -> cursor_index - start_offset
             }
-    }
+    };
+    outcome
 }
 
 machine find_entry_copy_ordinal_loop(
@@ -434,8 +442,9 @@ machine find_entry_copy_ordinal_loop(
     cursor_index: u64
 ) -> u64
     requires start_offset <= cursor_index && cursor_index <= copy_end && copy_end <= instructions.length
-    terminates by copy_end - cursor_index {
-    match cursor_index < copy_end {
+    terminates by copy_end - cursor_index
+{
+    let outcome: u64 = match cursor_index < copy_end {
         false -> copy_end - start_offset,
         true -> {
             let row: EntryInstructionRecord = instructions[cursor_index];
@@ -446,7 +455,8 @@ machine find_entry_copy_ordinal_loop(
                 false -> find_entry_copy_ordinal_loop(instructions, start_offset, copy_end, source_vreg, formal_value_id, cursor_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors byte_sites.rs::entry_use: only a consecutive prefix of CopyI64
@@ -464,7 +474,7 @@ public machine match_entry_use_prefix_slice(
         copy_ordinal: 0u64,
         compare_opcode_class: OPCODE_OTHER
     };
-    match start_offset <= instructions.length && entry_length <= instructions.length - start_offset {
+    let outcome: EntryUseAnchor = match start_offset <= instructions.length && entry_length <= instructions.length - start_offset {
         false -> no_match,
         true -> {
             let end_offset: u64 = start_offset + entry_length;
@@ -502,7 +512,8 @@ public machine match_entry_use_prefix_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u64_loop(
@@ -512,8 +523,9 @@ machine binary_search_u64_loop(
     remaining_span: u64
 ) -> bool8
     requires lower_bound <= sorted_values.length && remaining_span <= sorted_values.length - lower_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -533,7 +545,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine sorted_contains_u64(
@@ -553,15 +566,17 @@ machine find_caller_parameter_position_loop(
     requires start_offset <= parameter_entries.length
     requires parameter_count <= parameter_entries.length - start_offset
     requires param_index <= parameter_count
-    terminates by parameter_count - param_index {
-    match param_index < parameter_count {
+    terminates by parameter_count - param_index
+{
+    let outcome: u64 = match param_index < parameter_count {
         false -> parameter_count,
         true ->
             match parameter_entries[start_offset + param_index].value_id == actual_value_id {
                 true -> param_index,
                 false -> find_caller_parameter_position_loop(parameter_entries, start_offset, parameter_count, actual_value_id, param_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_invocation_slots_loop(
@@ -583,8 +598,9 @@ machine collect_invocation_slots_loop(
     requires invocation.caller_params_len <= parameter_entries.length - invocation.caller_params_start
     requires invocation.scalar_arguments_len == invocation.callee_params_len
     requires slot_index <= invocation.scalar_arguments_len
-    terminates by invocation.scalar_arguments_len - slot_index {
-    match slot_index < invocation.scalar_arguments_len {
+    terminates by invocation.scalar_arguments_len - slot_index
+{
+    let outcome: u64 = match slot_index < invocation.scalar_arguments_len {
         false -> slot_index,
         true -> {
             let actual_value_id: u64 = scalar_arguments[invocation.scalar_arguments_start + slot_index];
@@ -666,7 +682,8 @@ machine collect_invocation_slots_loop(
                 forwarded_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine collect_forwarded_arguments_loop(
@@ -682,8 +699,9 @@ machine collect_forwarded_arguments_loop(
     forwarded_count: @mutable u64
 ) -> u64
     requires invocation_index <= invocations.length
-    terminates by invocations.length - invocation_index {
-    match invocation_index < invocations.length {
+    terminates by invocations.length - invocation_index
+{
+    let outcome: u64 = match invocation_index < invocations.length {
         false -> invocation_index,
         true -> {
             let call: CallableInvocationInput = invocations[invocation_index];
@@ -733,7 +751,8 @@ machine collect_forwarded_arguments_loop(
                 forwarded_count
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors byte_sites.rs::arguments: gathers caller-parameter-forwarded scalar
@@ -773,7 +792,7 @@ public machine collect_forwarded_arguments(
 public machine sealed_chunk_count(
     total_byte_length: u64
 ) -> u64 {
-    match total_byte_length == 0u64 {
+    transition total_byte_length == 0u64 {
         true -> 0u64,
         false -> ((total_byte_length - 1u64) / SEALED_CHUNK_BYTE_LIMIT) +% 1u64
     }
@@ -783,7 +802,7 @@ machine hex_nibble_ascii(
     nibble: u8
 ) -> u8 {
     let masked: u8 = nibble & 15u8;
-    match masked < 10u8 {
+    transition masked < 10u8 {
         true -> 48u8 +% masked,
         false -> 87u8 +% masked
     }
@@ -800,8 +819,9 @@ machine encode_hex_range_loop(
     requires chunk_byte_len <= payload_bytes.length - chunk_start
     requires chunk_byte_len <= SEALED_CHUNK_BYTE_LIMIT
     requires byte_offset <= chunk_byte_len
-    terminates by chunk_byte_len - byte_offset {
-    match byte_offset < chunk_byte_len {
+    terminates by chunk_byte_len - byte_offset
+{
+    let outcome: u64 = match byte_offset < chunk_byte_len {
         false -> byte_offset,
         true -> {
             let value_byte: u8 = payload_bytes[chunk_start + byte_offset];
@@ -818,7 +838,8 @@ machine encode_hex_range_loop(
             };
             encode_hex_range_loop(payload_bytes, chunk_start, chunk_byte_len, byte_offset + 1u64, hex_output)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_sealed_hex_chunk(
@@ -827,7 +848,7 @@ public machine encode_sealed_hex_chunk(
     hex_output: @mutable [u8]
 ) -> u64 {
     let max_chunks: u64 = sealed_chunk_count(payload_bytes.length);
-    match chunk_index < max_chunks && chunk_index <= 1048576u64 {
+    let outcome: u64 = match chunk_index < max_chunks && chunk_index <= 1048576u64 {
         false -> 0u64,
         true -> {
             let chunk_start: u64 = chunk_index * SEALED_CHUNK_BYTE_LIMIT;
@@ -850,7 +871,8 @@ public machine encode_sealed_hex_chunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors byte_sites/invocations.rs::calls location classification.
@@ -858,7 +880,7 @@ public machine classify_call_location(
     is_terminator: bool8,
     terminator_kind: u8
 ) -> u8 {
-    match is_terminator {
+    let outcome: u8 = match is_terminator {
         false -> CALL_LOCATION_BODY,
         true ->
             match terminator_kind == TERM_INVOKE_NO_NORMAL {
@@ -873,7 +895,8 @@ public machine classify_call_location(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine mix_fingerprint_u64(
@@ -892,14 +915,16 @@ machine hash_u64_slice_loop(
     running_hash: u64
 ) -> u64
     requires item_index <= values.length
-    terminates by values.length - item_index {
-    match item_index < values.length {
+    terminates by values.length - item_index
+{
+    let outcome: u64 = match item_index < values.length {
         false -> running_hash,
         true -> {
             let next_hash: u64 = mix_fingerprint_u64(running_hash, values[item_index]);
             hash_u64_slice_loop(values, item_index + 1u64, next_hash)
         }
-    }
+    };
+    outcome
 }
 
 // Order-sensitive and count-sensitive fingerprint of a DAGINVOKE1 row
@@ -938,8 +963,9 @@ machine call_instruction_exists_loop(
     scan_index: u64
 ) -> bool8
     requires scan_index <= instructions.length
-    terminates by instructions.length - scan_index {
-    match scan_index < instructions.length {
+    terminates by instructions.length - scan_index
+{
+    let outcome: bool8 = match scan_index < instructions.length {
         false -> false,
         true -> {
             let inst: CallInstructionRecord = instructions[scan_index];
@@ -948,7 +974,8 @@ machine call_instruction_exists_loop(
                 false -> call_instruction_exists_loop(instructions, target_instruction_id, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prior_contract_matches_loop(
@@ -958,15 +985,17 @@ machine prior_contract_matches_loop(
     scan_index: u64
 ) -> bool8
     requires scan_index <= limit_index && limit_index <= contracts.length
-    terminates by limit_index - scan_index {
-    match scan_index < limit_index {
+    terminates by limit_index - scan_index
+{
+    let outcome: bool8 = match scan_index < limit_index {
         false -> false,
         true ->
             match contracts[scan_index].instruction_id == target_instruction_id {
                 true -> true,
                 false -> prior_contract_matches_loop(contracts, target_instruction_id, limit_index, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine tally_call_instructions_loop(
@@ -980,8 +1009,9 @@ machine tally_call_instructions_loop(
     unexpected_count: @mutable u64
 ) -> u64
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index {
-    match instruction_index < instructions.length {
+    terminates by instructions.length - instruction_index
+{
+    let outcome: u64 = match instruction_index < instructions.length {
         false -> instruction_index,
         true -> {
             let inst: CallInstructionRecord = instructions[instruction_index];
@@ -1029,7 +1059,8 @@ machine tally_call_instructions_loop(
                 unexpected_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine tally_call_contracts_loop(
@@ -1040,8 +1071,9 @@ machine tally_call_contracts_loop(
     duplicate_count: @mutable u64
 ) -> u64
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index {
-    match contract_index < contracts.length {
+    terminates by contracts.length - contract_index
+{
+    let outcome: u64 = match contract_index < contracts.length {
         false -> contract_index,
         true -> {
             let contract: CallContractRecord = contracts[contract_index];
@@ -1061,7 +1093,8 @@ machine tally_call_contracts_loop(
             };
             tally_call_contracts_loop(instructions, contracts, contract_index + 1u64, orphan_count, duplicate_count)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors byte_sites/invocations.rs::calls: retains both rosters independently

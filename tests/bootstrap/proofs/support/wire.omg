@@ -14,7 +14,7 @@ public machine push_byte(
     value: u8
 ) {
     let position: u64 = state.length;
-    transition !state.overflow && position < buffer.length {
+    match !state.overflow && position < buffer.length {
         true -> {
             buffer[position] = value;
             state.length = position + 1;
@@ -22,7 +22,7 @@ public machine push_byte(
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public machine push_bytes(
@@ -30,12 +30,12 @@ public machine push_bytes(
     state: @mutable ByteBufferState,
     source: @[u8]
 ) {
-    transition !state.overflow && source.length <= buffer.length && state.length <= buffer.length - source.length {
+    match !state.overflow && source.length <= buffer.length && state.length <= buffer.length - source.length {
         true -> copy_loop(buffer, state, source, 0, state.length),
         false -> {
             state.overflow = true;
         }
-    }
+    };
 
     machine copy_loop(
         buffer: @mutable [u8],
@@ -47,14 +47,24 @@ public machine push_bytes(
         requires base <= buffer.length && source.length <= buffer.length - base && index <= source.length
         terminates by source.length - index {
         transition index < source.length {
-            true -> {
+            true -> copy_loop_advance(buffer, state, source, index, base),
+            false -> copy_loop_finish(buffer, state, source, index, base)
+        }
+
+        machine copy_loop_advance(buffer: @mutable [u8], state: @mutable ByteBufferState, source: @[u8], index: u64, base: u64)
+        requires base <= buffer.length && source.length <= buffer.length - base && index <= source.length
+        terminates by source.length - index
+            requires index < source.length {
                 buffer[base + index] = source[index];
                 copy_loop(buffer, state, source, index + 1, base)
-            },
-            false -> {
+            }
+
+        machine copy_loop_finish(buffer: @mutable [u8], state: @mutable ByteBufferState, source: @[u8], index: u64, base: u64)
+        requires base <= buffer.length && source.length <= buffer.length - base && index <= source.length
+        terminates by source.length - index
+            requires index >= source.length {
                 state.length = base + source.length;
             }
-        }
     }
 }
 
@@ -64,7 +74,7 @@ public machine push_u32_le(
     value: u32
 ) {
     let position: u64 = state.length;
-    transition !state.overflow && buffer.length >= 4 && position <= buffer.length - 4 {
+    match !state.overflow && buffer.length >= 4 && position <= buffer.length - 4 {
         true -> {
             let word: u64 = value as u64;
             buffer[position] = (word & 0xFF) as u8;
@@ -76,7 +86,7 @@ public machine push_u32_le(
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public machine patch_u32_le(
@@ -84,7 +94,7 @@ public machine patch_u32_le(
     offset: u64,
     value: u32
 ) -> bool8 {
-    transition buffer.length >= 4 && offset <= buffer.length - 4 {
+    let outcome: bool8 = match buffer.length >= 4 && offset <= buffer.length - 4 {
         true -> {
             let word: u64 = value as u64;
             buffer[offset] = (word & 0xFF) as u8;
@@ -94,7 +104,8 @@ public machine patch_u32_le(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine read_u32_le(
@@ -116,7 +127,7 @@ public machine push_u64_le(
     value: u64
 ) {
     let position: u64 = state.length;
-    transition !state.overflow && buffer.length >= 8 && position <= buffer.length - 8 {
+    match !state.overflow && buffer.length >= 8 && position <= buffer.length - 8 {
         true -> {
             buffer[position] = (value & 0xFF) as u8;
             buffer[position + 1] = ((value >> 8) & 0xFF) as u8;
@@ -131,7 +142,7 @@ public machine push_u64_le(
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public machine push_u32_slice(
@@ -150,12 +161,17 @@ public machine push_u32_slice(
         requires index <= words.length
         terminates by words.length - index {
         transition !state.overflow && index < words.length {
-            true -> {
-                push_u32_le(buffer, state, words[index]);
-                loop_words(buffer, state, words, index + 1)
-            },
+            true -> loop_words_advance(buffer, state, words, index),
             false -> {}
         }
+
+        machine loop_words_advance(buffer: @mutable [u8], state: @mutable ByteBufferState, words: @[u32], index: u64)
+        requires index <= words.length
+        terminates by words.length - index
+            requires !state.overflow && index < words.length {
+                push_u32_le(buffer, state, words[index]);
+                loop_words(buffer, state, words, index + 1)
+            }
     }
 }
 
@@ -164,7 +180,7 @@ public machine push_record_slice(
     state: @mutable ByteBufferState,
     fields: @[u32]
 ) {
-    transition fields.length <= 0xFFFFFFFFu64 {
+    match fields.length <= 0xFFFFFFFFu64 {
         true -> {
             push_u32_le(buffer, state, fields.length as u32);
             push_u32_slice(buffer, state, fields);
@@ -172,7 +188,7 @@ public machine push_record_slice(
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public machine push_record1(
@@ -254,12 +270,12 @@ public machine end_nested_record(
     state: @mutable ByteBufferState,
     header_offset: u64
 ) {
-    transition !state.overflow && header_offset <= state.length {
+    match !state.overflow && header_offset <= state.length {
         true -> check_header_extent(buffer, state, header_offset),
         false -> {
             state.overflow = true;
         }
-    }
+    };
 
     machine check_header_extent(
         buffer: @mutable [u8],
@@ -268,12 +284,12 @@ public machine end_nested_record(
     )
         requires header_offset <= state.length {
         let span: u64 = state.length - header_offset;
-        transition span >= 4 {
+        match span >= 4 {
             true -> write_word_count(buffer, state, header_offset, span - 4),
             false -> {
                 state.overflow = true;
             }
-        }
+        };
     }
 
     machine write_word_count(
@@ -282,10 +298,10 @@ public machine end_nested_record(
         header_offset: u64,
         payload_bytes: u64
     ) {
-        transition payload_bytes % 4 == 0 && (payload_bytes / 4) <= 0xFFFFFFFFu64 {
+        match payload_bytes % 4 == 0 && (payload_bytes / 4) <= 0xFFFFFFFFu64 {
             true -> {
                 let word_count: u32 = (payload_bytes / 4) as u32;
-                transition patch_u32_le(buffer, header_offset, word_count) {
+                match patch_u32_le(buffer, header_offset, word_count) {
                     true -> {},
                     false -> {
                         state.overflow = true;
@@ -295,7 +311,7 @@ public machine end_nested_record(
             false -> {
                 state.overflow = true;
             }
-        }
+        };
     }
 }
 
@@ -305,9 +321,9 @@ public machine end_table_count(
     header_offset: u64,
     record_count: u64
 ) {
-    transition !state.overflow && record_count <= 0xFFFFFFFFu64 {
+    match !state.overflow && record_count <= 0xFFFFFFFFu64 {
         true -> {
-            transition patch_u32_le(buffer, header_offset, record_count as u32) {
+            match patch_u32_le(buffer, header_offset, record_count as u32) {
                 true -> {},
                 false -> {
                     state.overflow = true;
@@ -317,7 +333,7 @@ public machine end_table_count(
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public machine push_theory_header(
@@ -365,13 +381,13 @@ public machine finish_envelope(
     proposition_bytes: u64,
     certificate_bytes: u64
 ) {
-    transition !state.overflow && header_offset <= 0xFFFFFFFFFFFFFFE0u64 && theory_bytes <= 0xFFFFFFFFu64 && proposition_bytes <= 0xFFFFFFFFu64
+    match !state.overflow && header_offset <= 0xFFFFFFFFFFFFFFE0u64 && theory_bytes <= 0xFFFFFFFFu64 && proposition_bytes <= 0xFFFFFFFFu64
             && certificate_bytes <= 0xFFFFFFFFu64 {
         true -> patch_header(buffer, state, header_offset, theory_bytes, proposition_bytes, certificate_bytes),
         false -> {
             state.overflow = true;
         }
-    }
+    };
 
     machine patch_header(
         buffer: @mutable [u8],
@@ -386,12 +402,12 @@ public machine finish_envelope(
         let ok1: bool8 = patch_u32_le(buffer, header_offset + 12, proposition_bytes as u32);
         let ok2: bool8 = patch_u32_le(buffer, header_offset + 16, certificate_bytes as u32);
         let ok3: bool8 = patch_u32_le(buffer, header_offset + 20, 0u32);
-        transition ok0 && ok1 && ok2 && ok3 {
+        match ok0 && ok1 && ok2 && ok3 {
             true -> {},
             false -> {
                 state.overflow = true;
             }
-        }
+        };
     }
 }
 
@@ -402,12 +418,12 @@ public machine push_layout_expectation(
     proposition_bytes: u64,
     certificate_bytes: u64
 ) {
-    transition theory_bytes <= 0x3FFFFFFFu64 && proposition_bytes <= 0x3FFFFFFFu64 && certificate_bytes <= 0x3FFFFFFFu64 {
+    match theory_bytes <= 0x3FFFFFFFu64 && proposition_bytes <= 0x3FFFFFFFu64 && certificate_bytes <= 0x3FFFFFFFu64 {
         true -> write_layout(buffer, state, theory_bytes, proposition_bytes, certificate_bytes),
         false -> {
             state.overflow = true;
         }
-    }
+    };
 
     machine write_layout(
         buffer: @mutable [u8],
@@ -540,12 +556,12 @@ public machine push_format_example_envelope(
     }
     ;
 
-    transition !state.overflow && theory_bytes == 100 && proposition_bytes == 72 && certificate_bytes == 32 {
+    match !state.overflow && theory_bytes == 100 && proposition_bytes == 72 && certificate_bytes == 32 {
         true -> finish_envelope(buffer, state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes),
         false -> {
             state.overflow = true;
         }
-    }
+    };
 }
 
 public trait WireTests {

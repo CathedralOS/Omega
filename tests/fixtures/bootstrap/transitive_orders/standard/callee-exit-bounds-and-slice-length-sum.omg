@@ -1,20 +1,26 @@
 machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
 requires k <= 20
 ensures result <= 20 terminates? {
-    transition k == 0 && v == 0 {
+    let outcome: u64 = match k == 0 && v == 0 {
         true -> { tmp[0] = 48; 1 },
         _ -> loop_d(tmp, v, k)
-    }
+    };
+    outcome
     machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
     requires k <= 20
     ensures result <= 20 terminates? {
         transition v > 0 && k < 20 {
-            true -> {
-                tmp[k] = (48 + (v % 10)) as u8;
-                loop_d(tmp, v / 10, k + 1)
-            },
+            true -> loop_d_advance(tmp, v, k),
             _ -> k
         }
+
+        machine loop_d_advance(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
+    requires k <= 20
+    ensures result <= 20 terminates?
+            requires v > 0 && k < 20 {
+                tmp[k] = (48 + (v % 10)) as u8;
+                loop_d(tmp, v / 10, k + 1)
+            }
     }
 }
 machine count_ok(k: u64) -> u64 requires k <= 20 { k }

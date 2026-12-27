@@ -169,7 +169,7 @@ machine allocate_text_or_empty(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match text.length == 0u64 {
@@ -183,7 +183,8 @@ machine allocate_text_or_empty(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine bench_options_close(
@@ -272,7 +273,7 @@ machine find_extra_option(
     ) -> @[u8]
         terminates by remaining_pairs
         reaches none {
-        transition remaining_pairs == 0u64 {
+        let outcome: @[u8] = match remaining_pairs == 0u64 {
             true -> empty_slice,
             false -> {
                 let pair_index: u64 = remaining_pairs - 1u64;
@@ -283,7 +284,8 @@ machine find_extra_option(
                     false -> step_reverse(list, target_key, pair_index, empty_slice)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -315,10 +317,11 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty(text) {
+        let outcome: BenchParseOutcome = match allocate_text_or_empty(text) {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> BenchParseOutcome::Error { message: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> BenchParseOutcome::OutOfMemory
-        }
+        };
+        outcome
     }
 
     machine make_parse_error_quoted(
@@ -333,7 +336,7 @@ public machine parse_bench_args(
             |page_arena|::checked_add_u64(prefix.length, token.length),
             |page_arena|::checked_add_u64(suffix.length, 4u64)
         );
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: BenchParseOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> BenchParseOutcome::OutOfMemory,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let with_passed: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, prefix);
@@ -347,7 +350,8 @@ public machine parse_bench_args(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> BenchParseOutcome::Error { message: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine open_bench_options(
@@ -358,7 +362,7 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty("build") {
+        let outcome: BenchParseOutcome = match allocate_text_or_empty("build") {
             |page_arena|::ArenaOpenOutcome::Failed -> make_parse_error("out of memory"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as mode_arena } ->
                 match allocate_text_or_empty("") {
@@ -377,7 +381,8 @@ public machine parse_bench_args(
                                 open_bench_paths(args, total, move mode_arena, move only_arena, move extra_key_values)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_bench_paths(
@@ -391,7 +396,7 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty("") {
+        let outcome: BenchParseOutcome = match allocate_text_or_empty("") {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move mode_arena);
                 |page_arena|::arena_close(move only_arena);
@@ -500,14 +505,15 @@ public machine parse_bench_args(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine classify_subcommand(
         subcommand_text: @[u8]
     ) -> BenchSubcommand
         reaches none {
-        match |byte_text|::bytes_equal(subcommand_text, "stats") {
+        let outcome: BenchSubcommand = match |byte_text|::bytes_equal(subcommand_text, "stats") {
             true -> BenchSubcommand::Stats,
             false ->
                 match |byte_text|::bytes_equal(subcommand_text, "suite") {
@@ -554,7 +560,8 @@ public machine parse_bench_args(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_subcommand(
@@ -566,7 +573,7 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition total == 0u64 {
+        let outcome: BenchParseOutcome = match total == 0u64 {
             true -> BenchParseOutcome::Ready { options: move options },
             false -> {
                 let first: @[u8] = list_slice_at(args, 0u64);
@@ -596,7 +603,8 @@ public machine parse_bench_args(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_roll_args(
@@ -607,7 +615,7 @@ public machine parse_bench_args(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition total < 2u64 {
+        let outcome: BenchParseOutcome = match total < 2u64 {
             true -> BenchParseOutcome::Ready { options: move options },
             false -> {
                 let second: @[u8] = list_slice_at(args, 1u64);
@@ -624,7 +632,8 @@ public machine parse_bench_args(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_help_subcommand(
@@ -724,7 +733,7 @@ public machine parse_bench_args(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let selected_outcome: BenchParseOutcome = match position >= total {
                 true -> outcome,
                 false ->
                     match outcome {
@@ -755,7 +764,8 @@ public machine parse_bench_args(
                             scan_flags_outcome(args, position + step_advance, total, move next_outcome)
                         }
                     }
-            }
+            };
+            selected_outcome
         }
 
         machine apply_single_flag_step(
@@ -770,7 +780,7 @@ public machine parse_bench_args(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition is_bool {
+            let outcome: BenchParseOutcome = match is_bool {
                 true -> {
                     mutable updated: BenchCliOptions = move options;
                     updated.allow_superlinear = updated.allow_superlinear || |byte_text|::bytes_equal(flag, "--allow-superlinear");
@@ -800,7 +810,8 @@ public machine parse_bench_args(
                                 false -> apply_value_flag(args, position +% 1u64, flag, move options)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -826,7 +837,7 @@ public machine parse_bench_args(
         crashes? Trap
         crashes? Abort {
         let value_slice: @[u8] = list_slice_at(args, value_position);
-        match |byte_text|::bytes_equal(flag, "--mode") {
+        let outcome: BenchParseOutcome = match |byte_text|::bytes_equal(flag, "--mode") {
             true -> apply_mode_flag(value_slice, move options),
             false ->
                 match |byte_text|::bytes_equal(flag, "--runs") {
@@ -853,7 +864,8 @@ public machine parse_bench_args(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_mode_flag(
@@ -864,7 +876,7 @@ public machine parse_bench_args(
         crashes? Trap
         crashes? Abort {
         let valid_mode: bool8 = |byte_text|::bytes_equal(value_slice, "build") || |byte_text|::bytes_equal(value_slice, "check");
-        match !valid_mode {
+        let outcome: BenchParseOutcome = match !valid_mode {
             true -> {
                 bench_options_close(move options);
                 make_parse_error("--mode must be `build` or `check`")
@@ -883,7 +895,8 @@ public machine parse_bench_args(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_u64_range_flag(
@@ -905,7 +918,7 @@ public machine parse_bench_args(
             |byte_text|::ParsedU64::Invalid -> false,
             |byte_text|::ParsedU64::Ok { value } -> value >= minimum_bound && value <= maximum_bound
         };
-        match !valid_num {
+        let outcome: BenchParseOutcome = match !valid_num {
             true -> {
                 bench_options_close(move options);
                 make_parse_error("numeric option outside allowed range")
@@ -949,7 +962,8 @@ public machine parse_bench_args(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_extra_key_value_flag(
@@ -1000,14 +1014,15 @@ public machine parse_bench_args(
                         }
                 }
         };
-        match slot_tag < 7u64 {
+        let outcome: BenchParseOutcome = match slot_tag < 7u64 {
             true -> replace_bench_string_slot(value_slice, slot_tag, move options),
             false ->
                 match is_extra_key_value_flag(flag) {
                     true -> append_extra_key_value_flag(flag, value_slice, move options),
                     false -> apply_float_flag(flag, value_slice, move options)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_extra_key_value_flag(
@@ -1020,13 +1035,14 @@ public machine parse_bench_args(
         crashes? Abort {
         let app_dir_eq: u64 = |byte_text|::find_byte(value_slice, 61u8, 0u64);
         let invalid_app_dir: bool8 = |byte_text|::bytes_equal(flag, "--app-dir") && (app_dir_eq == 0u64 || app_dir_eq >= value_slice.length || value_slice.length - app_dir_eq <= 1u64);
-        match invalid_app_dir {
+        let outcome: BenchParseOutcome = match invalid_app_dir {
             true -> {
                 bench_options_close(move options);
                 make_parse_error("--app-dir expects non-empty <id>=<path>")
             },
             false -> append_key_value_validated(flag, value_slice, move options)
-        }
+        };
+        outcome
     }
 
     machine append_key_value_validated(
@@ -1042,7 +1058,7 @@ public machine parse_bench_args(
             |page_arena|::text_list_push(move updated.extra_key_values, flag),
             value_slice
         );
-        match pushed_value {
+        let outcome: BenchParseOutcome = match pushed_value {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 updated.extra_key_values = move kept;
                 bench_options_close(move updated);
@@ -1052,7 +1068,8 @@ public machine parse_bench_args(
                 updated.extra_key_values = move next_key_values;
                 BenchParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine replace_bench_string_slot(
@@ -1065,7 +1082,7 @@ public machine parse_bench_args(
         crashes? Trap
         crashes? Abort {
         mutable updated: BenchCliOptions = move options;
-        transition slot_tag {
+        let outcome: BenchParseOutcome = match slot_tag {
             0u64 ->
                 match replace_arena_with_slice(move updated.only_filter, value_slice) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
@@ -1154,7 +1171,8 @@ public machine parse_bench_args(
                 bench_options_close(move updated);
                 make_parse_error("unknown string option slot")
             }
-        }
+        };
+        outcome
     }
 
     machine apply_float_flag(
@@ -1182,7 +1200,7 @@ public machine parse_bench_args(
             |byte_text|::ParsedU64::Invalid -> false,
             |byte_text|::ParsedU64::Ok { value as _unused_value } -> true
         };
-        match !is_known || !float_ok {
+        let outcome: BenchParseOutcome = match !is_known || !float_ok {
             true -> {
                 bench_options_close(move options);
                 make_parse_error("unknown flag or invalid non-negative number")
@@ -1209,7 +1227,8 @@ public machine parse_bench_args(
                 };
                 BenchParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1220,14 +1239,15 @@ public machine validate_host_json_bytes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_codec|::json_parse(json_bytes) {
+    let selected_outcome: HostValidationOutcome = match |json_codec|::json_parse(json_bytes) {
         |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> invalid_message("invalid JSON"),
         |json_codec|::JsonParseOutcome::Ok { document } -> {
             let outcome: HostValidationOutcome = check_doc(@document);
             |json_codec|::json_document_close(move document);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine invalid_message(
         text: @[u8]
@@ -1235,17 +1255,18 @@ public machine validate_host_json_bytes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty(text) {
+        let outcome: HostValidationOutcome = match allocate_text_or_empty(text) {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> HostValidationOutcome::Invalid { message: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> HostValidationOutcome::OutOfMemory
-        }
+        };
+        outcome
     }
 
     machine is_hex_64(
         text: @[u8]
     ) -> bool8
         reaches none {
-        match text.length == 64u64 {
+        transition text.length == 64u64 {
             false -> false,
             true -> check_chars(text, 0u64)
         }
@@ -1257,7 +1278,7 @@ public machine validate_host_json_bytes(
             requires position <= 64u64, bytes.length == 64u64
             terminates by 64u64 - position
             reaches none {
-            transition position >= 64u64 {
+            let outcome: bool8 = match position >= 64u64 {
                 true -> true,
                 false -> {
                     let current_byte: u8 = bytes[position];
@@ -1269,7 +1290,8 @@ public machine validate_host_json_bytes(
                         false -> false
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1282,7 +1304,7 @@ public machine validate_host_json_bytes(
         reaches none {
         let sha_node: u64 = |json_codec|::json_object_get(document, obj_node, field_key);
         let kind: u64 = |json_codec|::json_node_kind(document, sha_node);
-        match sha_node == |json_codec|::JSON_INVALID_NODE || kind == |json_codec|::JSON_NULL {
+        let outcome: bool8 = match sha_node == |json_codec|::JSON_INVALID_NODE || kind == |json_codec|::JSON_NULL {
             true -> true,
             false ->
                 match kind == |json_codec|::JSON_STRING {
@@ -1294,7 +1316,8 @@ public machine validate_host_json_bytes(
                         is_hex_64(@doc_full[span_start..span_end])
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_non_empty_string(
@@ -1305,13 +1328,14 @@ public machine validate_host_json_bytes(
     ) -> bool8
         reaches none {
         let field_node: u64 = |json_codec|::json_object_get(document, obj_node, field_key);
-        match |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
+        let outcome: bool8 = match |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
             false -> false,
             true -> {
                 let span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, field_node);
                 span.end > span.start && span.end <= doc_full.length
             }
-        }
+        };
+        outcome
     }
 
     machine check_doc(
@@ -1325,7 +1349,7 @@ public machine validate_host_json_bytes(
         let root: u64 = document.root_node;
         let required_ok: bool8 = has_non_empty_string(document, doc_full, root, "target") && has_non_empty_string(document, doc_full, root, "machine_id")
             && has_non_empty_string(document, doc_full, root, "revision") && has_non_empty_string(document, doc_full, root, "date");
-        match !required_ok {
+        let outcome: HostValidationOutcome = match !required_ok {
             true -> invalid_message("missing required non-empty string field"),
             false -> {
                 let sha_matched: bool8 = check_optional_sha(document, doc_full, root, "omega_sha256") && check_optional_sha(
@@ -1356,7 +1380,8 @@ public machine validate_host_json_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_non_neg_json_number(
@@ -1364,14 +1389,15 @@ public machine validate_host_json_bytes(
         node_id: u64
     ) -> bool8
         reaches none {
-        transition |json_codec|::json_node_kind(document, node_id) == |json_codec|::JSON_NUMBER {
+        let outcome: bool8 = match |json_codec|::json_node_kind(document, node_id) == |json_codec|::JSON_NUMBER {
             false -> false,
             true ->
                 match |json_codec|::json_node_f64(document, node_id) {
                     |json_codec|::ParsedF64::Invalid -> false,
                     |json_codec|::ParsedF64::Ok { value } -> |gate|::f64_ge(value, 0.0f64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_overhead_stages(
@@ -1380,7 +1406,7 @@ public machine validate_host_json_bytes(
     ) -> bool8
         reaches none {
         let kind: u64 = |json_codec|::json_node_kind(document, stages_node);
-        transition stages_node == |json_codec|::JSON_INVALID_NODE || kind == |json_codec|::JSON_NULL {
+        let outcome: bool8 = match stages_node == |json_codec|::JSON_INVALID_NODE || kind == |json_codec|::JSON_NULL {
             true -> true,
             false ->
                 match kind == |json_codec|::JSON_OBJECT {
@@ -1413,7 +1439,8 @@ public machine validate_host_json_bytes(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine walk_stage_edges(
             document: @|json_codec|::JsonDocument,
@@ -1423,7 +1450,7 @@ public machine validate_host_json_bytes(
         ) -> bool8
             terminates by remaining_fuel
             reaches none {
-            transition remaining_fuel == 0u64 {
+            let outcome: bool8 = match remaining_fuel == 0u64 {
                 true -> true,
                 false -> {
                     let edge_offset: u64 = edge_id *% 32u64;
@@ -1450,7 +1477,8 @@ public machine validate_host_json_bytes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1464,7 +1492,7 @@ public machine validate_host_json_bytes(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let workload_node: u64 = |json_codec|::json_array_get(document, workloads_node, position);
@@ -1490,7 +1518,8 @@ public machine validate_host_json_bytes(
                     false -> check_compile_workloads(document, doc_full, workloads_node, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_profiles(
@@ -1505,7 +1534,7 @@ public machine validate_host_json_bytes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: HostValidationOutcome = match position >= total {
             true -> HostValidationOutcome::Valid { validated_count: total },
             false -> {
                 let profile_node: u64 = |json_codec|::json_array_get(document, profiles_node, position);
@@ -1573,7 +1602,8 @@ public machine validate_host_json_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_section_counts(
@@ -1581,7 +1611,7 @@ public machine validate_host_json_bytes(
         section_node: u64
     ) -> bool8
         reaches none {
-        match |json_codec|::json_node_kind(document, section_node) == |json_codec|::JSON_OBJECT {
+        let outcome: bool8 = match |json_codec|::json_node_kind(document, section_node) == |json_codec|::JSON_OBJECT {
             false -> true,
             true -> {
                 let passed_node: u64 = |json_codec|::json_object_get(document, section_node, "passed");
@@ -1603,7 +1633,8 @@ public machine validate_host_json_bytes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_history(
@@ -1618,7 +1649,7 @@ public machine validate_host_json_bytes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: HostValidationOutcome = match position >= total {
             true -> HostValidationOutcome::Valid { validated_count: 1u64 },
             false -> {
                 let item_node: u64 = |json_codec|::json_array_get(document, history_node, position);
@@ -1634,7 +1665,8 @@ public machine validate_host_json_bytes(
                     false -> check_history(document, doc_full, history_node, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1652,7 +1684,7 @@ machine join_repo_relative(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(relative_path.length, 16u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |host_io|::path_join_into(move arena, base_dir, relative_path) {
@@ -1662,7 +1694,8 @@ machine join_repo_relative(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
-    }
+    };
+    outcome
 }
 
 machine make_mount_spec(
@@ -1677,7 +1710,7 @@ machine make_mount_spec(
         false -> host_path
     };
     let reserve: u64 = |page_arena|::checked_add_u64(stripped.length, |page_arena|::checked_add_u64(logical_path.length, 16u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let first_step: |page_arena|::ArenaGrowOutcome = match stripped.length == 0u64 {
@@ -1694,7 +1727,8 @@ machine make_mount_spec(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_parent_and_name(
@@ -1703,7 +1737,7 @@ machine split_parent_and_name(
 ) -> @[u8]
     reaches none {
     let last_slash: u64 = find_last_sep(full_path, full_path.length);
-    transition last_slash >= full_path.length {
+    let outcome: @[u8] = match last_slash >= full_path.length {
         true ->
             match output_parent_only {
                 true -> @full_path[0..0],
@@ -1714,7 +1748,8 @@ machine split_parent_and_name(
                 true -> @full_path[0..last_slash],
                 false -> @full_path[last_slash + 1u64..full_path.length]
             }
-    }
+    };
+    outcome
 
     machine find_last_sep(
         bytes: @[u8],
@@ -1723,7 +1758,7 @@ machine split_parent_and_name(
         requires limit <= bytes.length
         terminates by limit
         reaches none {
-        transition limit == 0u64 {
+        let outcome: u64 = match limit == 0u64 {
             true -> bytes.length,
             false -> {
                 let prev: u64 = limit - 1u64;
@@ -1733,7 +1768,8 @@ machine split_parent_and_name(
                     false -> find_last_sep(bytes, prev)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1754,14 +1790,15 @@ public machine validate_data_dir_at(
             },
         false -> join_repo_relative(repo_root, "wiki/benchmarks/data")
     };
-    transition dir_arena_open {
+    let selected_outcome: HostValidationOutcome = match dir_arena_open {
         |page_arena|::ArenaOpenOutcome::Failed -> make_err_outcome("failed allocating data dir path"),
         |page_arena|::ArenaOpenOutcome::Ready { arena as dir_arena } -> {
             let outcome: HostValidationOutcome = blocks? validate_index(arena_slice(@dir_arena));
             |page_arena|::arena_close(move dir_arena);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine is_absolute_path_text(
         bytes: @[u8]
@@ -1776,10 +1813,11 @@ public machine validate_data_dir_at(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty(text) {
+        let outcome: HostValidationOutcome = match allocate_text_or_empty(text) {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> HostValidationOutcome::Invalid { message: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> HostValidationOutcome::OutOfMemory
-        }
+        };
+        outcome
     }
 
     machine validate_index(
@@ -1790,7 +1828,7 @@ public machine validate_data_dir_at(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match join_repo_relative(dir_path, "index.json") {
+        let selected_outcome: HostValidationOutcome = match join_repo_relative(dir_path, "index.json") {
             |page_arena|::ArenaOpenOutcome::Failed -> make_err_outcome("failed joining index.json"),
             |page_arena|::ArenaOpenOutcome::Ready { arena as index_path } -> {
                 let read_out: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@index_path));
@@ -1811,7 +1849,8 @@ public machine validate_data_dir_at(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
 
         machine validate_parsed_index_document(
             dir_path: @[u8],
@@ -1824,7 +1863,7 @@ public machine validate_data_dir_at(
             crashes? Abort {
             let doc_full: @[u8] = arena_slice(@document.bytes);
             let targets_node: u64 = |json_codec|::json_object_get(document, document.root_node, "targets");
-            transition |json_codec|::json_node_kind(document, targets_node) == |json_codec|::JSON_ARRAY {
+            let outcome: HostValidationOutcome = match |json_codec|::json_node_kind(document, targets_node) == |json_codec|::JSON_ARRAY {
                 false -> make_err_outcome("index.json missing targets array"),
                 true ->
                     match |page_arena|::text_list_open() {
@@ -1841,7 +1880,8 @@ public machine validate_data_dir_at(
                                 0u64
                             )
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1853,7 +1893,7 @@ public machine validate_data_dir_at(
     ) -> @[u8]
         reaches none {
         let field_node: u64 = |json_codec|::json_object_get(document, object_node, field_key);
-        match |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
+        let outcome: @[u8] = match |json_codec|::json_node_kind(document, field_node) == |json_codec|::JSON_STRING {
             false -> @doc_full[0..0],
             true -> {
                 let span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, field_node);
@@ -1861,7 +1901,8 @@ public machine validate_data_dir_at(
                 let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
                 @doc_full[span_start..span_end]
             }
-        }
+        };
+        outcome
     }
 
     machine list_contains_slice(
@@ -1873,14 +1914,15 @@ public machine validate_data_dir_at(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false ->
                 match |byte_text|::bytes_equal(list_slice_at(list, position), needle) {
                     true -> true,
                     false -> list_contains_slice(list, needle, position + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine make_loop_error(
@@ -1889,10 +1931,11 @@ public machine validate_data_dir_at(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty(text) {
+        let outcome: TargetLoopOutcome = match allocate_text_or_empty(text) {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> TargetLoopOutcome::Invalid { message: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> TargetLoopOutcome::OutOfMemory
-        }
+        };
+        outcome
     }
 
     machine check_targets(
@@ -1911,7 +1954,7 @@ public machine validate_data_dir_at(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_position >= total_targets {
+        let outcome: HostValidationOutcome = match target_position >= total_targets {
             true -> {
                 |page_arena|::text_list_close(move seen_files);
                 HostValidationOutcome::Valid { validated_count: accumulated_hosts }
@@ -1964,7 +2007,8 @@ public machine validate_data_dir_at(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_host_matches_index(
@@ -1977,7 +2021,7 @@ public machine validate_data_dir_at(
         crashes? Trap
         crashes? Abort {
         let valid_host: HostValidationOutcome = validate_host_json_bytes(host_bytes);
-        transition valid_host {
+        let outcome: HostValidationOutcome = match valid_host {
             HostValidationOutcome::OutOfMemory -> HostValidationOutcome::OutOfMemory,
             HostValidationOutcome::Invalid { message } -> HostValidationOutcome::Invalid { message: move message },
             HostValidationOutcome::Valid { validated_count as _unused_count } ->
@@ -1999,7 +2043,8 @@ public machine validate_data_dir_at(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_machines(
@@ -2019,7 +2064,7 @@ public machine validate_data_dir_at(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition machine_position >= total_machines {
+        let outcome: TargetLoopOutcome = match machine_position >= total_machines {
             true -> TargetLoopOutcome::Valid {
                     seen_files: move seen_files,
                     validated_count: accumulated_hosts
@@ -2108,7 +2153,8 @@ public machine validate_data_dir_at(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2121,7 +2167,7 @@ public machine validate_benchmarks_js(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, 48u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: HostValidationOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> make_javascript_error("out of memory"),
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |host_io|::path_join_into(move arena, repo_root, "wiki/benchmarks/benchmarks.js") {
@@ -2151,7 +2197,8 @@ public machine validate_benchmarks_js(
                     syntax_outcome
                 }
             }
-    }
+    };
+    outcome
 
     machine try_js_tool(
         repo_root: @[u8],
@@ -2164,7 +2211,7 @@ public machine validate_benchmarks_js(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: i32 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> 2i32,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 match |page_arena|::text_list_open() {
@@ -2221,7 +2268,8 @@ public machine validate_benchmarks_js(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_js_with_runtime(
@@ -2234,7 +2282,7 @@ public machine validate_benchmarks_js(
         crashes? Trap
         crashes? Abort {
         let node_status: i32 = blocks? try_js_tool(repo_root, "node", "--check", javascript_path);
-        transition node_status {
+        let outcome: HostValidationOutcome = match node_status {
             0i32 -> HostValidationOutcome::Valid { validated_count: 1u64 },
             1i32 -> make_javascript_error("node --check wiki/benchmarks/benchmarks.js failed"),
             _ ->
@@ -2243,7 +2291,8 @@ public machine validate_benchmarks_js(
                     1i32 -> make_javascript_error("deno check wiki/benchmarks/benchmarks.js failed"),
                     _ -> HostValidationOutcome::Valid { validated_count: 1u64 }
                 }
-        }
+        };
+        outcome
     }
 
     machine make_javascript_error(
@@ -2252,10 +2301,11 @@ public machine validate_benchmarks_js(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_text_or_empty(text) {
+        let outcome: HostValidationOutcome = match allocate_text_or_empty(text) {
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> HostValidationOutcome::Invalid { message: move arena },
             |page_arena|::ArenaOpenOutcome::Failed -> HostValidationOutcome::OutOfMemory
-        }
+        };
+        outcome
     }
 }
 
@@ -2267,7 +2317,7 @@ public machine run_bench_cli(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition parse_bench_args(args) {
+    let outcome: i32 = match parse_bench_args(args) {
         BenchParseOutcome::OutOfMemory -> {
             |stderr|::ErrorConsole::write_line("xtask bench: out of memory");
             2i32
@@ -2310,7 +2360,8 @@ public machine run_bench_cli(
                 BenchSubcommand::All -> blocks? dispatch_with_repo(move options),
                 BenchSubcommand::Validate -> blocks? dispatch_with_repo(move options)
             }
-    }
+    };
+    outcome
 
     machine dispatch_with_repo(
         options: BenchCliOptions
@@ -2320,7 +2371,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? |repository|::find_repo_root() {
+        let outcome: i32 = match blocks? |repository|::find_repo_root() {
             |repository|::RepoRootOutcome::NotFound -> {
                 bench_options_close(move options);
                 |stderr|::ErrorConsole::write_line("xtask bench: cannot locate repository root");
@@ -2343,7 +2394,8 @@ public machine run_bench_cli(
                         2i32
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch_subcommand_exact(
@@ -2355,7 +2407,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition tag_to_subcommand(options.subcommand_tag) {
+        let outcome: i32 = match tag_to_subcommand(options.subcommand_tag) {
             BenchSubcommand::Help -> 0i32,
             BenchSubcommand::Validate -> blocks? run_validate_command(repo_root, options),
             BenchSubcommand::Gate -> blocks? run_gate_command(repo_root, options),
@@ -2369,7 +2421,8 @@ public machine run_bench_cli(
             BenchSubcommand::RuntimeDiff -> blocks? run_diff_command(repo_root, options, "runtime-diff"),
             BenchSubcommand::Collect -> blocks? run_collect_command(repo_root, options),
             BenchSubcommand::All -> blocks? run_all_command(repo_root, options)
-        }
+        };
+        outcome
     }
 
     machine host_target_is_windows(
@@ -2396,7 +2449,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let explicit: @[u8] = find_extra_option(@options.extra_key_values, "--omega");
-        transition explicit.length > 0u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match explicit.length > 0u64 {
             true ->
                 match resolve_repo_relative_or_abs(repo_root, explicit) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
@@ -2418,7 +2471,8 @@ public machine run_bench_cli(
                     }
                 },
             false -> blocks? |repository|::discover_omega_binary(repo_root, host_target_is_windows(|repository|::detect_host_target()))
-        }
+        };
+        outcome
     }
 
     machine resolve_out_dir_arena(
@@ -2444,14 +2498,15 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition resolve_repo_relative_or_abs(repo_root, input_path) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match resolve_repo_relative_or_abs(repo_root, input_path) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as resolved } -> {
                 let abs_out: |page_arena|::ArenaOpenOutcome = blocks? |apps|::canonicalize_plain_path(arena_slice(@resolved));
                 |page_arena|::arena_close(move resolved);
                 abs_out
             }
-        }
+        };
+        outcome
     }
 
     machine join_lib_root(
@@ -2461,7 +2516,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, 32u64);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, repo_root, "source/library") {
@@ -2471,7 +2526,8 @@ public machine run_bench_cli(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine list_item_slice(
@@ -2501,7 +2557,7 @@ public machine run_bench_cli(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition output_tsv_name_override.length > 0u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match output_tsv_name_override.length > 0u64 {
             true -> allocate_text_or_empty(output_tsv_name_override),
             false ->
                 match cli_out_name.length > 0u64 {
@@ -2528,7 +2584,8 @@ public machine run_bench_cli(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_validate_command(
@@ -2541,7 +2598,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let data_outcome: HostValidationOutcome = blocks? validate_data_dir_at(repo_root, arena_slice(@options.data_dir));
-        transition data_outcome {
+        let outcome: i32 = match data_outcome {
             HostValidationOutcome::OutOfMemory -> {
                 |stderr|::ErrorConsole::write_line("xtask bench validate: out of memory");
                 1i32
@@ -2571,7 +2628,8 @@ public machine run_bench_cli(
                                 print_validate_summary(repo_root, arena_slice(@options.data_dir), host_count)
                         }
                 }
-        }
+        };
+        outcome
 
         machine print_validate_summary(
             repo_root: @[u8],
@@ -2581,7 +2639,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort {
-            match |page_arena|::open_arena(32u64) {
+            let outcome: i32 = match |page_arena|::open_arena(32u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |stderr|::ErrorConsole::write_line("xtask bench validate: out of memory");
                     2i32
@@ -2612,7 +2670,8 @@ public machine run_bench_cli(
                             0i32
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2628,7 +2687,7 @@ public machine run_bench_cli(
         let base_slice: @[u8] = arena_slice(@options.baseline_path);
         let candidate_slice: @[u8] = arena_slice(@options.candidate_path);
         let profile_option: @[u8] = arena_slice(@options.profile_id);
-        match base_slice.length == 0u64 {
+        let outcome: i32 = match base_slice.length == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write_line("xtask bench gate: gate requires --baseline <tsv-or-host-json>");
                 1i32
@@ -2638,7 +2697,8 @@ public machine run_bench_cli(
                     true -> blocks? run_gate_for_profile(repo_root, base_slice, candidate_slice, profile_option, options),
                     false -> blocks? run_gate_for_profile(repo_root, base_slice, candidate_slice, "omega-in-rust", options)
                 }
-        }
+        };
+        outcome
 
         machine run_gate_for_profile(
             repo_root: @[u8],
@@ -2652,7 +2712,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |pillars|::resolve_repo_or_abs_path(repo_root, base_slice) {
+            let outcome: i32 = match |pillars|::resolve_repo_or_abs_path(repo_root, base_slice) {
                 |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as base_resolved } -> {
                     let base_load: |gate|::MetricLoadOutcome = blocks? |gate|::load_metrics_from_file(arena_slice(@base_resolved), profile_slice);
@@ -2691,7 +2751,8 @@ public machine run_bench_cli(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine run_gate_fresh_candidate(
@@ -2705,7 +2766,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match resolve_out_dir_arena(repo_root, options) {
+            let outcome: i32 = match resolve_out_dir_arena(repo_root, options) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |gate|::metric_table_close(move baseline);
                     1i32
@@ -2742,7 +2803,8 @@ public machine run_bench_cli(
                     |page_arena|::arena_close(move output_arena);
                     code
                 }
-            }
+            };
+            outcome
         }
 
         machine run_gate_with_baseline(
@@ -2756,7 +2818,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort {
-            transition blocks? |gate|::load_metrics_from_file(candidate_slice, profile_slice) {
+            let outcome: i32 = match blocks? |gate|::load_metrics_from_file(candidate_slice, profile_slice) {
                 |gate|::MetricLoadOutcome::OutOfMemory -> {
                     |gate|::metric_table_close(move baseline);
                     |stderr|::ErrorConsole::write_line("xtask bench gate: candidate: out of memory");
@@ -2819,7 +2881,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine print_failure_lines(
@@ -2830,14 +2893,14 @@ public machine run_bench_cli(
             requires position <= total
             terminates by total - position
             reaches |process_authority|::StandardError {
-            transition position >= total {
+            match position >= total {
                 true -> {},
                 false -> {
                     |stderr|::ErrorConsole::write("bench gate: FAIL: ");
                     |stderr|::ErrorConsole::write_line(list_slice_at(failures, position));
                     print_failure_lines(failures, position + 1u64, total)
                 }
-            }
+            };
         }
     }
 
@@ -2853,7 +2916,7 @@ public machine run_bench_cli(
         crashes? Abort {
         let base_slice: @[u8] = arena_slice(@options.baseline_path);
         let candidate_slice: @[u8] = arena_slice(@options.candidate_path);
-        match base_slice.length == 0u64 || candidate_slice.length == 0u64 {
+        let outcome: i32 = match base_slice.length == 0u64 || candidate_slice.length == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write("xtask bench ");
                 |stderr|::ErrorConsole::write(subcommand_label);
@@ -2861,7 +2924,8 @@ public machine run_bench_cli(
                 1i32
             },
             false -> blocks? run_bench_harness(repo_root, options, subcommand_label, "")
-        }
+        };
+        outcome
     }
 
     machine run_apps_command(
@@ -2892,7 +2956,7 @@ public machine run_bench_cli(
             true -> allocate_text_or_empty(""),
             false -> blocks? resolve_omega_bin(repo_root, options)
         };
-        transition output_arena_outcome {
+        let outcome: i32 = match output_arena_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_arena_opt(move lib_arena_outcome);
                 close_arena_opt(move omega_arena_outcome);
@@ -2936,7 +3000,8 @@ public machine run_bench_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_pillars_command(
@@ -2948,7 +3013,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? resolve_omega_bin(repo_root, options) {
+        let outcome: i32 = match blocks? resolve_omega_bin(repo_root, options) {
             |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
             |page_arena|::ArenaOpenOutcome::Ready { arena as omega_arena } ->
                 match join_lib_root(repo_root) {
@@ -2994,7 +3059,8 @@ public machine run_bench_cli(
                         code
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_stats_command(
@@ -3007,7 +3073,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let only_slice: @[u8] = arena_slice(@options.only_filter);
-        transition only_slice.length == 0u64 {
+        let outcome: i32 = match only_slice.length == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write_line("xtask bench stats: expected --only <root.omg>");
                 1i32
@@ -3047,7 +3113,8 @@ public machine run_bench_cli(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine loop_stats_runs(
             repo_root: @[u8],
@@ -3065,7 +3132,7 @@ public machine run_bench_cli(
             reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput
             crashes? Trap
             crashes? Abort {
-            transition run_number > total_runs {
+            let outcome: i32 = match run_number > total_runs {
                 true -> 0i32,
                 false ->
                     match |page_arena|::open_arena(32u64) {
@@ -3116,7 +3183,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine exec_stats_run(
@@ -3134,7 +3202,7 @@ public machine run_bench_cli(
             crashes? Trap
             crashes? Abort {
             let build_dir_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, 32u64);
-            match |page_arena|::open_arena(build_dir_reserve) {
+            let selected_outcome: i32 = match |page_arena|::open_arena(build_dir_reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as build_arena } -> {
                     let step_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move build_arena, output_directory);
@@ -3213,7 +3281,8 @@ public machine run_bench_cli(
                             }
                     }
                 }
-            }
+            };
+            selected_outcome
         }
     }
 
@@ -3223,7 +3292,7 @@ public machine run_bench_cli(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition move capture {
+        let outcome: i32 = match move capture {
             |process_runner|::CommandCapture::Failed { kind as _unused_kind } -> 1i32,
             |process_runner|::CommandCapture::Completed { result } -> {
                 let output_slice: @[u8] = |process_runner|::completed_capture_stdout_slice(@result);
@@ -3244,7 +3313,8 @@ public machine run_bench_cli(
                     false -> 1i32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_key_value_flag_u64(
@@ -3255,7 +3325,7 @@ public machine run_bench_cli(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::open_arena(32u64) {
+        let outcome: |page_arena|::TextListOutcome = match |page_arena|::open_arena(32u64) {
             |page_arena|::ArenaOpenOutcome::Failed ->
                 match list_out {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
@@ -3279,7 +3349,8 @@ public machine run_bench_cli(
                         pushed
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_bench_harness(
@@ -3293,7 +3364,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? resolve_omega_bin(repo_root, options) {
+        let outcome: i32 = match blocks? resolve_omega_bin(repo_root, options) {
             |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
             |page_arena|::ArenaOpenOutcome::Ready { arena as omega_arena } ->
                 match join_lib_root(repo_root) {
@@ -3319,7 +3390,8 @@ public machine run_bench_cli(
                         code
                     }
                 }
-        }
+        };
+        outcome
 
         machine exec_diff_harness(
             repo_root: @[u8],
@@ -3335,7 +3407,7 @@ public machine run_bench_cli(
             crashes? Abort {
             let baseline_abs_out: |page_arena|::ArenaOpenOutcome = blocks? canonicalize_repo_or_abs_path(repo_root, arena_slice(@options.baseline_path));
             let candidate_abs_out: |page_arena|::ArenaOpenOutcome = blocks? canonicalize_repo_or_abs_path(repo_root, arena_slice(@options.candidate_path));
-            match baseline_abs_out {
+            let outcome: i32 = match baseline_abs_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move candidate_abs_out);
                     |stderr|::ErrorConsole::write_line("xtask bench diff: baseline path not found");
@@ -3363,7 +3435,8 @@ public machine run_bench_cli(
                             code
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine run_diff_sandboxed(
@@ -3386,7 +3459,7 @@ public machine run_bench_cli(
             let candidate_name: @[u8] = split_parent_and_name(candidate_abs, false);
             let mount_base_out: |page_arena|::ArenaOpenOutcome = make_mount_spec(base_dir, "/base");
             let mount_candidate_outcome: |page_arena|::ArenaOpenOutcome = make_mount_spec(candidate_dir, "/cand");
-            match mount_base_out {
+            let outcome: i32 = match mount_base_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move mount_candidate_outcome);
                     1i32
@@ -3505,7 +3578,8 @@ public machine run_bench_cli(
                             code
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine exec_harness(
@@ -3521,7 +3595,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match resolve_out_dir_arena(repo_root, options) {
+            let outcome: i32 = match resolve_out_dir_arena(repo_root, options) {
                 |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as output_arena } -> {
                     let code: i32 = blocks? exec_harness_with_out(
@@ -3536,7 +3610,8 @@ public machine run_bench_cli(
                     |page_arena|::arena_close(move output_arena);
                     code
                 }
-            }
+            };
+            outcome
         }
 
         machine exec_harness_with_out(
@@ -3553,7 +3628,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match !blocks? |arithmetic|::ensure_directory_path(output_base) {
+            let outcome: i32 = match !blocks? |arithmetic|::ensure_directory_path(output_base) {
                 true -> {
                     |stderr|::ErrorConsole::write("xtask bench: failed creating output directory ");
                     |stderr|::ErrorConsole::write_line(output_base);
@@ -3602,7 +3677,8 @@ public machine run_bench_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine run_sandboxed_suite_or_runtime(
@@ -3625,7 +3701,7 @@ public machine run_bench_cli(
             let cli_out_name: @[u8] = find_extra_option(@options.extra_key_values, "--out");
             let mode_slice: @[u8] = arena_slice(@options.mode_text);
             let default_tsv_name: |page_arena|::ArenaOpenOutcome = resolve_default_tsv_name(output_tsv_name_override, cli_out_name, harness_command, mode_slice);
-            match mount_workloads_out {
+            let outcome: i32 = match mount_workloads_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move mount_out_dir_out);
                     close_arena_opt(move default_tsv_name);
@@ -3802,7 +3878,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3829,14 +3906,15 @@ public machine run_bench_cli(
             requires position <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> bytes.length,
                 false ->
                     match is_trim_whitespace(bytes[position]) {
                         true -> find_trim_start(bytes, position + 1u64),
                         false -> position
                     }
-            }
+            };
+            outcome
         }
 
         machine find_trim_end(
@@ -3847,7 +3925,7 @@ public machine run_bench_cli(
             requires start_position <= limit_position, limit_position <= bytes.length
             terminates by limit_position - start_position
             reaches none {
-            transition limit_position <= start_position {
+            let outcome: u64 = match limit_position <= start_position {
                 true -> start_position,
                 false -> {
                     let previous_position: u64 = limit_position - 1u64;
@@ -3856,7 +3934,8 @@ public machine run_bench_cli(
                         false -> limit_position
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -3876,10 +3955,11 @@ public machine run_bench_cli(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition is_host_path_absolute(input_path) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match is_host_path_absolute(input_path) {
             true -> allocate_text_or_empty(input_path),
             false -> join_repo_relative(repo_root, input_path)
-        }
+        };
+        outcome
     }
 
     machine push_tools_readonly_mount(
@@ -3890,7 +3970,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let mount_tools_out: |page_arena|::ArenaOpenOutcome = make_mount_spec(split_parent_and_name(omega_bin, true), "/tools");
-        transition mount_tools_out {
+        let outcome: |page_arena|::TextListOutcome = match mount_tools_out {
             |page_arena|::ArenaOpenOutcome::Failed ->
                 match list_outcome {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
@@ -3904,7 +3984,8 @@ public machine run_bench_cli(
                 |page_arena|::arena_close(move mount_tools);
                 move pushed
             }
-        }
+        };
+        outcome
     }
 
     machine append_host_artifact_store_env(
@@ -3916,11 +3997,11 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let store_base_out: |page_arena|::ArenaOpenOutcome = blocks? resolve_host_artifact_store_base();
-        transition store_base_out {
+        let outcome: |page_arena|::TextListOutcome = match store_base_out {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Ready { list: move environment_list },
             |page_arena|::ArenaOpenOutcome::Ready { arena as store_base } -> {
                 let store_ready: bool8 = blocks? |arithmetic|::ensure_directory_path(arena_slice(@store_base));
-                transition store_ready {
+                match store_ready {
                     false -> {
                         |page_arena|::arena_close(move store_base);
                         |page_arena|::TextListOutcome::Ready { list: move environment_list }
@@ -3928,7 +4009,7 @@ public machine run_bench_cli(
                     true -> {
                         let env_entry_out: |page_arena|::ArenaOpenOutcome = join_with_suffix("OMEGA_ARTIFACT_STORE_BASE=", arena_slice(@store_base));
                         |page_arena|::arena_close(move store_base);
-                        transition env_entry_out {
+                        match env_entry_out {
                             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::TextListOutcome::Ready { list: move environment_list },
                             |page_arena|::ArenaOpenOutcome::Ready { arena as store_entry } -> {
                                 let pushed: |page_arena|::TextListOutcome = |page_arena|::text_list_push(move environment_list, arena_slice(@store_entry));
@@ -3939,7 +4020,8 @@ public machine run_bench_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_host_artifact_store_base(
@@ -3966,7 +4048,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::read_env_exact("LOCALAPPDATA") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_env_exact("LOCALAPPDATA") {
                 |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Ready { arena as local_app_data } ->
@@ -3977,7 +4059,8 @@ public machine run_bench_cli(
                             |page_arena|::ArenaOpenOutcome::Failed
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine resolve_macos_caches_dir(
@@ -3987,7 +4070,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::read_env_exact("HOME") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_env_exact("HOME") {
                 |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Ready { arena as home_dir } ->
@@ -4002,7 +4085,8 @@ public machine run_bench_cli(
                             move joined
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine resolve_linux_cache_dir(
@@ -4012,7 +4096,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::read_env_exact("XDG_CACHE_HOME") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_env_exact("XDG_CACHE_HOME") {
                 |host_io|::EnvReadOutcome::Ready { arena as xdg_cache } ->
                     match is_host_path_absolute(arena_slice(@xdg_cache)) {
                         true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move xdg_cache },
@@ -4023,7 +4107,8 @@ public machine run_bench_cli(
                     },
                 |host_io|::EnvReadOutcome::Missing -> blocks? resolve_linux_home_cache(),
                 |host_io|::EnvReadOutcome::Failed -> blocks? resolve_linux_home_cache()
-            }
+            };
+            outcome
         }
 
         machine resolve_linux_home_cache(
@@ -4033,7 +4118,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::read_env_exact("HOME") {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_env_exact("HOME") {
                 |host_io|::EnvReadOutcome::Missing -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::EnvReadOutcome::Ready { arena as home_dir } ->
@@ -4048,7 +4133,8 @@ public machine run_bench_cli(
                             move joined
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -4070,7 +4156,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(prefix.length, |page_arena|::checked_add_u64(suffix.length, 8u64));
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let first_step: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, prefix);
@@ -4083,7 +4169,8 @@ public machine run_bench_cli(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_executable_file(
@@ -4097,7 +4184,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_file_exact(source_path) {
+        let outcome: bool8 = match blocks? |host_io|::read_file_exact(source_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> {
                 |stderr|::ErrorConsole::write("xtask bench: failed reading ");
                 |stderr|::ErrorConsole::write_line(source_path);
@@ -4119,7 +4206,8 @@ public machine run_bench_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine chmod_executable(
             repo_root: @[u8],
@@ -4130,7 +4218,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match |page_arena|::text_list_open() {
+            let outcome: bool8 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> false,
                 |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                     match |page_arena|::text_list_open() {
@@ -4174,7 +4262,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -4191,7 +4280,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 match |page_arena|::text_list_open() {
@@ -4212,7 +4301,8 @@ public machine run_bench_cli(
                             argument_count
                         )
                 }
-        }
+        };
+        outcome
 
         machine run_git_args_loop(
             repo_root: @[u8],
@@ -4230,9 +4320,9 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition position < argument_count && position < 4u64 {
+            let outcome: |page_arena|::ArenaOpenOutcome = match position < argument_count && position < 4u64 {
                 true -> {
-                    transition position {
+                    match position {
                         0u64 ->
                             blocks? run_git_args_loop(
                                 repo_root,
@@ -4315,7 +4405,7 @@ public machine run_bench_cli(
                                         |process_runner|::CommandCapture::Failed { kind as _unused_kind } -> |page_arena|::ArenaOpenOutcome::Failed,
                                         |process_runner|::CommandCapture::Completed { result } -> {
                                             let succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
-                                            transition succeeded {
+                                            match succeeded {
                                                 false -> {
                                                     |process_runner|::completed_capture_close(move result);
                                                     |page_arena|::ArenaOpenOutcome::Failed
@@ -4332,7 +4422,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -4376,7 +4467,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition cursor >= stdout_bytes.length {
+            let outcome: |page_arena|::ArenaOpenOutcome = match cursor >= stdout_bytes.length {
                 true -> |page_arena|::ArenaOpenOutcome::Failed,
                 false -> {
                     let newline_position: u64 = |byte_text|::find_byte(stdout_bytes, 10u8, cursor);
@@ -4397,7 +4488,8 @@ public machine run_bench_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4424,7 +4516,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let only_slice: @[u8] = arena_slice(@options.only_filter);
-        transition only_slice.length > 0u64 && !is_valid_runtime_kernel(only_slice) {
+        let outcome: i32 = match only_slice.length > 0u64 && !is_valid_runtime_kernel(only_slice) {
             true -> {
                 |stderr|::ErrorConsole::write("xtask bench runtime: unknown runtime kernel `");
                 |stderr|::ErrorConsole::write(only_slice);
@@ -4462,7 +4554,8 @@ public machine run_bench_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine execute_runtime_with_out(
             repo_root: @[u8],
@@ -4478,7 +4571,7 @@ public machine run_bench_cli(
             crashes? Trap
             crashes? Abort {
             let output_resolved_outcome: |page_arena|::ArenaOpenOutcome = resolve_repo_relative_or_abs(repo_root, output_bytes);
-            transition output_resolved_outcome {
+            let outcome: i32 = match output_resolved_outcome {
                 |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as output_resolved } -> {
                     let bins_rel_out: |page_arena|::ArenaOpenOutcome = join_repo_relative(arena_slice(@output_resolved), "bins");
@@ -4490,7 +4583,7 @@ public machine run_bench_cli(
                             made
                         }
                     };
-                    transition !created_bins {
+                    match !created_bins {
                         true -> {
                             |page_arena|::arena_close(move output_resolved);
                             |stderr|::ErrorConsole::write_line("xtask bench runtime: failed preparing output bins directory");
@@ -4529,7 +4622,8 @@ public machine run_bench_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine kernel_staged_binary_path(
@@ -4542,7 +4636,7 @@ public machine run_bench_cli(
             crashes? Abort {
             let exe_suffix: @[u8] = exe_suffix_for_host(is_windows);
             let reserve: u64 = |page_arena|::checked_add_u64(bins_abs.length, |page_arena|::checked_add_u64(kernel_name.length, 32u64));
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                     let step_prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "bench_runtime_");
@@ -4560,7 +4654,8 @@ public machine run_bench_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_selected_kernels(
@@ -4579,7 +4674,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition kernel_index >= 5u64 {
+            let outcome: bool8 = match kernel_index >= 5u64 {
                 true -> true,
                 false -> {
                     let kernel_name: @[u8] = runtime_kernel_name_at(kernel_index);
@@ -4604,7 +4699,8 @@ public machine run_bench_cli(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_and_stage_single_kernel(
@@ -4624,7 +4720,7 @@ public machine run_bench_cli(
             let build_dir_name_out: |page_arena|::ArenaOpenOutcome = join_with_suffix("build_", kernel_name);
             let manifest_prefix_out: |page_arena|::ArenaOpenOutcome = join_with_suffix("tools/bench/runtime/", kernel_name);
             let staged_path_out: |page_arena|::ArenaOpenOutcome = kernel_staged_binary_path(bins_abs, kernel_name, is_windows);
-            match build_dir_name_out {
+            let outcome: bool8 = match build_dir_name_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move manifest_prefix_out);
                     close_arena_opt(move staged_path_out);
@@ -4722,7 +4818,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
 
             machine invoke_omega_build_manifest(
                 repo_root: @[u8],
@@ -4736,7 +4833,7 @@ public machine run_bench_cli(
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                match |page_arena|::text_list_open() {
+                let outcome: bool8 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                         match |page_arena|::text_list_open() {
@@ -4783,7 +4880,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -4800,7 +4898,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition skip_rust_lexer {
+            let outcome: |page_arena|::ArenaOpenOutcome = match skip_rust_lexer {
                 true -> allocate_text_or_empty(""),
                 false ->
                     match blocks? discover_or_build_rust_lexer(repo_root, explicit_rust_lexer, build_rust_lexer) {
@@ -4849,7 +4947,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
 
             machine discover_or_build_rust_lexer(
                 repo_root: @[u8],
@@ -4861,7 +4960,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition blocks? |pillars|::discover_rust_lexer_binary(repo_root, explicit_rust_lexer) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |pillars|::discover_rust_lexer_binary(repo_root, explicit_rust_lexer) {
                     |page_arena|::ArenaOpenOutcome::Ready { arena as found_path } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move found_path },
                     |page_arena|::ArenaOpenOutcome::Failed ->
                         match build_rust_lexer {
@@ -4880,7 +4979,8 @@ public machine run_bench_cli(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine run_mbx_build_rust_lexer(
@@ -4891,7 +4991,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                match |page_arena|::text_list_open() {
+                let outcome: bool8 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> false,
                     |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                         match |page_arena|::text_list_open() {
@@ -4948,7 +5048,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -4966,7 +5067,7 @@ public machine run_bench_cli(
             crashes? Abort {
             let corpus_mount_out: |page_arena|::ArenaOpenOutcome = make_mount_spec(corpus_dir, "/corpus");
             let manifest_out: |page_arena|::ArenaOpenOutcome = join_repo_relative(repo_root, "tools/bench/runtime/omega_lexer/build.omg");
-            match corpus_mount_out {
+            let outcome: bool8 = match corpus_mount_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move manifest_out);
                     false
@@ -5015,7 +5116,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
 
             machine run_psi_lexer_verify(
                 repo_root: @[u8],
@@ -5029,7 +5131,7 @@ public machine run_bench_cli(
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                match |page_arena|::text_list_open() {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                         match |page_arena|::text_list_open() {
@@ -5087,7 +5189,7 @@ public machine run_bench_cli(
                                                     },
                                                     |process_runner|::CommandCapture::Completed { result } -> {
                                                         let psi_verified: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
-                                                        transition psi_verified {
+                                                        match psi_verified {
                                                             false -> {
                                                                 |stderr|::ErrorConsole::write_line("xtask bench runtime: omega_lexer Psi verification failed:");
                                                                 |stderr|::ErrorConsole::write_line(arena_slice(@result.stderr_arena));
@@ -5114,7 +5216,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
 
             machine run_native_lexer_verify(
@@ -5126,7 +5229,7 @@ public machine run_bench_cli(
                 reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                match |page_arena|::text_list_open() {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                         match |page_arena|::text_list_open() {
@@ -5164,7 +5267,7 @@ public machine run_bench_cli(
                                             },
                                             |process_runner|::CommandCapture::Completed { result } -> {
                                                 let native_verified: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
-                                                transition native_verified {
+                                                match native_verified {
                                                     false -> {
                                                         |stderr|::ErrorConsole::write_line("xtask bench runtime: omega_lexer native verification failed");
                                                         |process_runner|::completed_capture_close(move result);
@@ -5189,7 +5292,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -5213,7 +5317,7 @@ public machine run_bench_cli(
                 true -> true,
                 false -> blocks? build_selected_kernels(repo_root, omega_bin, library_root, output_dir_absolute, bins_abs, only_slice, is_windows, 0u64)
             };
-            transition !kernels_ok {
+            let outcome: i32 = match !kernels_ok {
                 true -> 1i32,
                 false -> {
                     let explicit_rust_lexer: @[u8] = find_extra_option(@options.extra_key_values, "--rust-lexer");
@@ -5244,7 +5348,8 @@ public machine run_bench_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine execute_runtime_with_tools(
@@ -5263,7 +5368,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match blocks? canonicalize_repo_relative(repo_root, "tools/bench/workloads") {
+            let outcome: i32 = match blocks? canonicalize_repo_relative(repo_root, "tools/bench/workloads") {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |stderr|::ErrorConsole::write_line("xtask bench runtime: missing tools/bench/workloads");
                     1i32
@@ -5341,7 +5446,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine launch_sandboxed_runtime_harness(
@@ -5370,7 +5476,7 @@ public machine run_bench_cli(
             let mount_out_out: |page_arena|::ArenaOpenOutcome = make_mount_spec(output_dir_absolute, "/out");
             let cli_out_name: @[u8] = find_extra_option(@options.extra_key_values, "--out");
             let default_tsv_out: |page_arena|::ArenaOpenOutcome = resolve_default_tsv_name(output_tsv_name_override, cli_out_name, "runtime", "");
-            match mount_workloads_out {
+            let outcome: i32 = match mount_workloads_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move mount_runtime_out);
                     close_arena_opt(move mount_corpus_out);
@@ -5449,7 +5555,8 @@ public machine run_bench_cli(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine canonicalize_repo_relative(
@@ -5461,14 +5568,15 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition join_repo_relative(repo_root, relative) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match join_repo_relative(repo_root, relative) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as relative_binary_path } -> {
                     let abs_out: |page_arena|::ArenaOpenOutcome = blocks? |apps|::canonicalize_plain_path(arena_slice(@relative_binary_path));
                     |page_arena|::arena_close(move relative_binary_path);
                     abs_out
                 }
-            }
+            };
+            outcome
         }
 
         machine run_runtime_sandbox_args(
@@ -5503,7 +5611,7 @@ public machine run_bench_cli(
                         false -> 5u64
                     }
             };
-            match |page_arena|::text_list_open() {
+            let outcome: i32 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> 1i32,
                 |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                     match |page_arena|::text_list_open() {
@@ -5626,7 +5734,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
 
             machine verify_selected_kernel_binaries(
                 list_outcome: |page_arena|::TextListOutcome,
@@ -5641,7 +5750,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                 crashes? Trap
                 crashes? Abort {
-                transition kernel_index >= 5u64 {
+                let outcome: |page_arena|::TextListOutcome = match kernel_index >= 5u64 {
                     true -> move list_outcome,
                     false -> {
                         let kernel_name: @[u8] = runtime_kernel_name_at(kernel_index);
@@ -5662,7 +5771,8 @@ public machine run_bench_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine verify_kernel_bin_present(
                     list_outcome: |page_arena|::TextListOutcome,
@@ -5673,7 +5783,7 @@ public machine run_bench_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                     crashes? Trap
                     crashes? Abort {
-                    transition blocks? |host_io|::path_is_file(bin_slice) {
+                    let outcome: |page_arena|::TextListOutcome = match blocks? |host_io|::path_is_file(bin_slice) {
                         false -> {
                             |stderr|::ErrorConsole::write("xtask bench runtime: missing kernel binary `");
                             |stderr|::ErrorConsole::write(bin_slice);
@@ -5681,7 +5791,8 @@ public machine run_bench_cli(
                             fail_list_outcome(move list_outcome)
                         },
                         true -> move list_outcome
-                    }
+                    };
+                    outcome
                 }
 
                 machine fail_list_outcome(
@@ -5722,7 +5833,7 @@ public machine run_bench_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition total == 0u64 || position >= total - 1u64 {
+            let outcome: |page_arena|::TextListOutcome = match total == 0u64 || position >= total - 1u64 {
                 true -> |page_arena|::TextListOutcome::Ready { list: move collected },
                 false -> {
                     let key_slice: @[u8] = list_item_slice(extra_key_values, position);
@@ -5737,7 +5848,8 @@ public machine run_bench_cli(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5754,7 +5866,7 @@ public machine run_bench_cli(
         let compile_tsv: @[u8] = find_extra_option(@options.extra_key_values, "--compile-tsv");
         let runtime_tsv: @[u8] = find_extra_option(@options.extra_key_values, "--runtime-tsv");
         let build_wall_sec: @[u8] = find_extra_option(@options.extra_key_values, "--build-wall-s");
-        transition data_file.length == 0u64 || compile_tsv.length == 0u64 || runtime_tsv.length == 0u64 || build_wall_sec.length == 0u64 {
+        let outcome: i32 = match data_file.length == 0u64 || compile_tsv.length == 0u64 || runtime_tsv.length == 0u64 || build_wall_sec.length == 0u64 {
             true -> {
                 |stderr|::ErrorConsole::write_line("xtask bench collect: requires --data-file, --compile-tsv, --runtime-tsv, and --build-wall-s");
                 1i32
@@ -5785,7 +5897,8 @@ public machine run_bench_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_collect_with_overrides(
@@ -5803,7 +5916,7 @@ public machine run_bench_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? resolve_omega_bin(repo_root, options) {
+        let outcome: i32 = match blocks? resolve_omega_bin(repo_root, options) {
             |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
             |page_arena|::ArenaOpenOutcome::Ready { arena as omega_arena } ->
                 match join_lib_root(repo_root) {
@@ -5829,7 +5942,8 @@ public machine run_bench_cli(
                         code
                     }
                 }
-        }
+        };
+        outcome
 
         machine hash_file_sha256_arena(
             path: @[u8]
@@ -5839,7 +5953,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition blocks? |host_io|::read_file_exact(path) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_file_exact(path) {
                 |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> |page_arena|::ArenaOpenOutcome::Failed,
                 |host_io|::FileReadOutcome::Ready { arena as file_bytes } ->
                     match |page_arena|::open_arena(80u64) {
@@ -5859,7 +5973,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine canonicalize_repo_path(
@@ -5871,14 +5986,15 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition resolve_repo_relative_or_abs(repo_root, input_path) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match resolve_repo_relative_or_abs(repo_root, input_path) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as resolved } -> {
                     let abs_out: |page_arena|::ArenaOpenOutcome = blocks? |apps|::canonicalize_plain_path(arena_slice(@resolved));
                     |page_arena|::arena_close(move resolved);
                     abs_out
                 }
-            }
+            };
+            outcome
         }
 
         machine execute_collect_dashboard(
@@ -5902,7 +6018,7 @@ public machine run_bench_cli(
             let compile_abs_out: |page_arena|::ArenaOpenOutcome = blocks? canonicalize_repo_path(repo_root, compile_tsv);
             let runtime_abs_out: |page_arena|::ArenaOpenOutcome = blocks? canonicalize_repo_path(repo_root, runtime_tsv);
             let sha_out: |page_arena|::ArenaOpenOutcome = blocks? hash_file_sha256_arena(omega_bin);
-            match data_abs_out {
+            let outcome: i32 = match data_abs_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move compile_abs_out);
                     close_arena_opt(move runtime_abs_out);
@@ -5962,7 +6078,8 @@ public machine run_bench_cli(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine resolve_meta_and_collect(
@@ -6002,7 +6119,7 @@ public machine run_bench_cli(
                     sha_res
                 }
             };
-            match revision_outcome {
+            let outcome: i32 = match revision_outcome {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move date_out);
                     close_arena_opt(move rust_sha_out);
@@ -6076,7 +6193,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine invoke_collect_sandboxed(
@@ -6105,7 +6223,7 @@ public machine run_bench_cli(
             let data_logical_out: |page_arena|::ArenaOpenOutcome = join_repo_relative("/data", split_parent_and_name(data_abs, false));
             let compile_logical_out: |page_arena|::ArenaOpenOutcome = join_repo_relative("/compile", split_parent_and_name(compile_abs, false));
             let runtime_logical_out: |page_arena|::ArenaOpenOutcome = join_repo_relative("/runtime", split_parent_and_name(runtime_abs, false));
-            match mount_compile_out {
+            let outcome: i32 = match mount_compile_out {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_arena_opt(move mount_runtime_out);
                     close_arena_opt(move mount_data_out);
@@ -6196,7 +6314,8 @@ public machine run_bench_cli(
                                     }
                             }
                     }
-            }
+            };
+            outcome
 
             machine build_and_run_collect_args(
                 repo_root: @[u8],
@@ -6221,7 +6340,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                match |page_arena|::text_list_open() {
+                let outcome: i32 = match |page_arena|::text_list_open() {
                     |page_arena|::TextListOpenOutcome::Failed -> 1i32,
                     |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                         match |page_arena|::text_list_open() {
@@ -6351,7 +6470,8 @@ public machine run_bench_cli(
                                     }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine append_app_mounts(
@@ -6366,7 +6486,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                 crashes? Trap
                 crashes? Abort {
-                transition item_index >= |page_arena|::text_list_count(app_jsons) {
+                let outcome: AppMountOutcome = match item_index >= |page_arena|::text_list_count(app_jsons) {
                     true ->
                         match move args_outcome {
                             |page_arena|::TextListOutcome::Failed { list as kept } ->
@@ -6461,7 +6581,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine build_indexed_mount_point(
@@ -6470,7 +6591,7 @@ public machine run_bench_cli(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition |page_arena|::open_arena(32u64) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(32u64) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                         match |arithmetic|::push_arena_u64_checked(|page_arena|::arena_push_slice(move arena, "/app_"), item_index) {
@@ -6480,7 +6601,8 @@ public machine run_bench_cli(
                             },
                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                         }
-                }
+                };
+                outcome
             }
 
             machine append_app_json_flags(
@@ -6506,7 +6628,7 @@ public machine run_bench_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition item_index >= total {
+                    let outcome: |page_arena|::TextListOutcome = match item_index >= total {
                         true -> move args_outcome,
                         false -> {
                             let next_args: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
@@ -6515,7 +6637,8 @@ public machine run_bench_cli(
                             );
                             step_flag(app_logicals, item_index + 1u64, total, move next_args)
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -6530,7 +6653,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_count(app_jsons) == 0u64 {
+            let outcome: bool8 = match |page_arena|::text_list_count(app_jsons) == 0u64 {
                 true -> true,
                 false ->
                     match |page_arena|::text_list_open() {
@@ -6568,7 +6691,8 @@ public machine run_bench_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
 
             machine collect_revision_pairs(
                 repo_root: @[u8],
@@ -6582,7 +6706,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition item_index >= |page_arena|::text_list_count(app_jsons) {
+                let outcome: RevisionPairOutcome = match item_index >= |page_arena|::text_list_count(app_jsons) {
                     true -> RevisionPairOutcome::Ready { app_ids: move app_ids, values: move values },
                     false -> {
                         let resolved_out: |page_arena|::ArenaOpenOutcome = resolve_repo_relative_or_abs(repo_root, list_item_slice(app_jsons, item_index));
@@ -6618,7 +6742,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine record_lookup_pair(
@@ -6633,7 +6758,7 @@ public machine run_bench_cli(
                 crashes? Abort {
                 let has_id: bool8 = id_node != |json_codec|::JSON_INVALID_NODE && |json_codec|::json_node_kind(document, id_node) == |json_codec|::JSON_STRING;
                 let has_revision: bool8 = revision_node != |json_codec|::JSON_INVALID_NODE && |json_codec|::json_node_kind(document, revision_node) == |json_codec|::JSON_STRING;
-                match has_id && has_revision {
+                let outcome: RevisionPairOutcome = match has_id && has_revision {
                     false -> RevisionPairOutcome::Ready { app_ids: move app_ids, values: move values },
                     true -> {
                         let id_span: |byte_text|::ByteSpan = |json_codec|::json_node_span(document, id_node);
@@ -6657,7 +6782,8 @@ public machine run_bench_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine rewrite_data_with_revisions(
@@ -6670,7 +6796,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition blocks? |host_io|::read_file_exact(data_abs) {
+                let outcome: bool8 = match blocks? |host_io|::read_file_exact(data_abs) {
                     |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
                     |host_io|::FileReadOutcome::Ready { arena as input_bytes } -> {
                         let reserve_length: u64 = |page_arena|::checked_add_u64(input_bytes.used_bytes, 4096u64);
@@ -6714,7 +6840,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine find_last_history_object(
@@ -6723,7 +6850,7 @@ public machine run_bench_cli(
                 reaches none {
                 let history_node: u64 = |json_codec|::json_object_get(document, document.root_node, "history");
                 let has_array: bool8 = history_node != |json_codec|::JSON_INVALID_NODE && |json_codec|::json_node_kind(document, history_node) == |json_codec|::JSON_ARRAY;
-                transition has_array {
+                let outcome: u64 = match has_array {
                     false -> 0u64,
                     true -> {
                         let history_length: u64 = |json_codec|::json_container_length(document, history_node);
@@ -6738,7 +6865,8 @@ public machine run_bench_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine find_apps_object(
@@ -6747,10 +6875,11 @@ public machine run_bench_cli(
             ) -> u64
                 reaches none {
                 let apps_node: u64 = |json_codec|::json_object_get(document, last_history_node, "apps");
-                transition apps_node != |json_codec|::JSON_INVALID_NODE && |json_codec|::json_node_kind(document, apps_node) == |json_codec|::JSON_OBJECT {
+                let outcome: u64 = match apps_node != |json_codec|::JSON_INVALID_NODE && |json_codec|::json_node_kind(document, apps_node) == |json_codec|::JSON_OBJECT {
                     true -> apps_node,
                     false -> 0u64
-                }
+                };
+                outcome
             }
 
             machine lookup_stamped_revision(
@@ -6777,7 +6906,7 @@ public machine run_bench_cli(
                 ) -> @[u8]
                     terminates by limit_index
                     reaches none {
-                    transition limit_index == 0u64 {
+                    let outcome: @[u8] = match limit_index == 0u64 {
                         true -> empty_slice,
                         false -> {
                             let check_index: u64 = limit_index - 1u64;
@@ -6786,7 +6915,8 @@ public machine run_bench_cli(
                                 false -> search_backwards(app_ids, values, target_id, check_index, empty_slice)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -6798,13 +6928,14 @@ public machine run_bench_cli(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition indent_level == 0u64 {
+                let outcome: |page_arena|::ArenaGrowOutcome = match indent_level == 0u64 {
                     true -> move state,
                     false -> {
                         let next_state: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move state, "  ");
                         push_indent_spaces(move next_state, indent_level - 1u64)
                     }
-                }
+                };
+                outcome
             }
 
             machine lookup_stamped_slot(
@@ -6826,7 +6957,7 @@ public machine run_bench_cli(
                 ) -> u64
                     terminates by limit_index
                     reaches none {
-                    transition limit_index == 0u64 {
+                    let outcome: u64 = match limit_index == 0u64 {
                         true -> 0u64,
                         false -> {
                             let check_index: u64 = limit_index - 1u64;
@@ -6835,7 +6966,8 @@ public machine run_bench_cli(
                                 false -> search_slot_backwards(app_ids, target_id, check_index)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -6846,7 +6978,7 @@ public machine run_bench_cli(
                 reaches none {
                 let empty_backing: @[u8] = |pages|::as_slice::<u8>(@values.payload.run);
                 let empty_slice: @[u8] = @empty_backing[0..0];
-                transition override_slot == 0u64 {
+                let outcome: @[u8] = match override_slot == 0u64 {
                     true -> empty_slice,
                     false -> {
                         let pair_index: u64 = override_slot - 1u64;
@@ -6855,7 +6987,8 @@ public machine run_bench_cli(
                             false -> empty_slice
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine push_escaped_json_checked(
@@ -6894,7 +7027,7 @@ public machine run_bench_cli(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition should_append {
+                let outcome: |page_arena|::ArenaGrowOutcome = match should_append {
                     false -> move state,
                     true -> {
                         let comma_step: |page_arena|::ArenaGrowOutcome = push_comma_if_needed(move state, emitted_any);
@@ -6904,7 +7037,8 @@ public machine run_bench_cli(
                         );
                         push_escaped_json_checked(move key_step, override_revision)
                     }
-                }
+                };
+                outcome
             }
 
             machine push_app_revisions_if_needed(
@@ -6966,7 +7100,7 @@ public machine run_bench_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition pair_index >= total_pairs {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match pair_index >= total_pairs {
                         true -> move state,
                         false -> {
                             let target_id: @[u8] = list_item_slice(app_ids, pair_index);
@@ -6989,7 +7123,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
 
                     machine has_later_duplicate_id(
                         app_ids: @|page_arena|::TextList,
@@ -7000,14 +7135,15 @@ public machine run_bench_cli(
                         requires scan_index <= total_pairs
                         terminates by total_pairs - scan_index
                         reaches none {
-                        transition scan_index >= total_pairs {
+                        let outcome: bool8 = match scan_index >= total_pairs {
                             true -> false,
                             false ->
                                 match |byte_text|::bytes_equal(list_item_slice(app_ids, scan_index), target_id) {
                                     true -> true,
                                     false -> has_later_duplicate_id(app_ids, target_id, scan_index + 1u64, total_pairs)
                                 }
-                        }
+                        };
+                        outcome
                     }
                 }
             }
@@ -7024,7 +7160,7 @@ public machine run_bench_cli(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition move state {
+                let outcome: |page_arena|::ArenaGrowOutcome = match move state {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept_out } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept_out },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready_out } ->
                         match |page_arena|::open_arena(4096u64) {
@@ -7039,7 +7175,8 @@ public machine run_bench_cli(
                                         step_json_stack(document, last_history_node, apps_node, app_ids, values, move ready_stack, move ready_out)
                                 }
                         }
-                }
+                };
+                outcome
 
                 machine push_stack_word(
                     stack_state: |page_arena|::ArenaGrowOutcome,
@@ -7081,7 +7218,7 @@ public machine run_bench_cli(
                     word_offset: u64
                 ) -> u64
                     reaches none {
-                    transition frame_bytes.length >= 8u64 && word_offset <= frame_bytes.length - 8u64 {
+                    let outcome: u64 = match frame_bytes.length >= 8u64 && word_offset <= frame_bytes.length - 8u64 {
                         false -> 0u64,
                         true -> {
                             let byte_0: u64 = frame_bytes[word_offset] as u64;
@@ -7094,7 +7231,8 @@ public machine run_bench_cli(
                             let byte_7: u64 = (frame_bytes[word_offset + 7u64] as u64) << 56u64;
                             byte_0 | byte_1 | byte_2 | byte_3 | byte_4 | byte_5 | byte_6 | byte_7
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine step_json_stack(
@@ -7111,7 +7249,7 @@ public machine run_bench_cli(
                     crashes? Trap
                     crashes? Abort {
                     let used_stack_bytes: u64 = |page_arena|::arena_used_bytes(@active_stack);
-                    transition used_stack_bytes < 56u64 {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match used_stack_bytes < 56u64 {
                         true -> {
                             |page_arena|::arena_close(move active_stack);
                             |page_arena|::ArenaGrowOutcome::Ready { arena: move active_out }
@@ -7177,7 +7315,8 @@ public machine run_bench_cli(
                                     }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine step_value_frame(
@@ -7197,7 +7336,7 @@ public machine run_bench_cli(
                     crashes? Trap
                     crashes? Abort {
                     let kind_tag: u64 = |json_codec|::json_node_kind(document, node_id);
-                    transition kind_tag == |json_codec|::JSON_NULL {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match kind_tag == |json_codec|::JSON_NULL {
                         true ->
                             match |page_arena|::arena_push_slice(move active_out, "null") {
                                 |page_arena|::ArenaGrowOutcome::Failed { arena as kept_out } -> {
@@ -7379,7 +7518,8 @@ public machine run_bench_cli(
                                             }
                                     }
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine step_array_frame(
@@ -7399,7 +7539,7 @@ public machine run_bench_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition item_index >= item_count {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match item_index >= item_count {
                         true -> {
                             let closed_indent: |page_arena|::ArenaGrowOutcome = push_indent_spaces(
                                 |page_arena|::arena_push_slice(move active_out, "\n"),
@@ -7471,7 +7611,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine step_object_frame(
@@ -7500,7 +7641,7 @@ public machine run_bench_cli(
                     let override_revision: @[u8] = resolve_override_slice(values, override_slot);
                     let will_append_revision: bool8 = override_revision.length > 0u64;
                     let child_indent: u64 = |page_arena|::checked_add_u64(indent_level, 1u64);
-                    transition entry_index >= entry_count {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match entry_index >= entry_count {
                         true -> {
                             let after_override_revision: |page_arena|::ArenaGrowOutcome = push_override_revision_if_needed(
                                 |page_arena|::ArenaGrowOutcome::Ready { arena: move active_out },
@@ -7673,7 +7814,8 @@ public machine run_bench_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -7689,7 +7831,7 @@ public machine run_bench_cli(
         crashes? Trap
         crashes? Abort {
         let suite_code: i32 = blocks? run_bench_harness(repo_root, options, "suite", "");
-        transition suite_code != 0i32 {
+        let outcome: i32 = match suite_code != 0i32 {
             true -> suite_code,
             false -> {
                 let runtime_code: i32 = blocks? run_runtime_command(repo_root, options, "");
@@ -7726,7 +7868,8 @@ public machine run_bench_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine collect_all_artifacts(
             repo_root: @[u8],
@@ -7739,7 +7882,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match resolve_out_dir_arena(repo_root, options) {
+            let outcome: i32 = match resolve_out_dir_arena(repo_root, options) {
                 |page_arena|::ArenaOpenOutcome::Failed -> 1i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as output_relative } ->
                     match resolve_repo_relative_or_abs(repo_root, arena_slice(@output_relative)) {
@@ -7814,7 +7957,8 @@ public machine run_bench_cli(
                             code
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine merge_and_collect_all(
@@ -7831,7 +7975,7 @@ public machine run_bench_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match |page_arena|::text_list_open() {
+            let outcome: i32 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> 1i32,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_jsons } ->
                     match options.skip_pillars {
@@ -7865,7 +8009,8 @@ public machine run_bench_cli(
                                     )
                             }
                     }
-            }
+            };
+            outcome
 
             machine collect_with_jsons(
                 repo_root: @[u8],
@@ -7882,7 +8027,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition merged {
+                let outcome: i32 = match merged {
                     |page_arena|::TextListOutcome::Failed { list as kept } -> {
                         |page_arena|::text_list_close(move kept);
                         1i32
@@ -7913,7 +8058,8 @@ public machine run_bench_cli(
                         |page_arena|::text_list_close(move app_jsons);
                         code
                     }
-                }
+                };
+                outcome
             }
 
             machine pillar_json_name_at(
@@ -7941,7 +8087,7 @@ public machine run_bench_cli(
                 reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition pillar_index >= 5u64 {
+                let outcome: |page_arena|::TextListOutcome = match pillar_index >= 5u64 {
                     true -> |page_arena|::TextListOutcome::Ready { list: move collected },
                     false -> {
                         let pillar_id: @[u8] = pillar_json_name_at(pillar_index);
@@ -7992,7 +8138,8 @@ public machine run_bench_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine push_if_file_exists(
                     collected: |page_arena|::TextList,
@@ -8018,14 +8165,15 @@ public machine run_bench_cli(
                 crashes? Trap
                 crashes? Abort {
                 let is_windows: bool8 = host_target_is_windows(|repository|::detect_host_target());
-                transition join_repo_relative(output_base, "bins") {
+                let outcome: |page_arena|::ArenaOpenOutcome = match join_repo_relative(output_base, "bins") {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as bins_dir } -> {
                         let resolved: |page_arena|::ArenaOpenOutcome = blocks? resolve_staged_rust_lexer_in_bins(arena_slice(@bins_dir), is_windows);
                         |page_arena|::arena_close(move bins_dir);
                         move resolved
                     }
-                }
+                };
+                outcome
 
                 machine resolve_staged_rust_lexer_in_bins(
                     bins_dir_slice: @[u8],
@@ -8036,14 +8184,15 @@ public machine run_bench_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition join_with_suffix("rust_lexer", exe_suffix_for_host(is_windows)) {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match join_with_suffix("rust_lexer", exe_suffix_for_host(is_windows)) {
                         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as file_name } -> {
                             let bin_out: |page_arena|::ArenaOpenOutcome = join_repo_relative(bins_dir_slice, arena_slice(@file_name));
                             |page_arena|::arena_close(move file_name);
                             blocks? check_staged_rust_lexer_path(move bin_out)
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine check_staged_rust_lexer_path(
@@ -8054,7 +8203,7 @@ public machine run_bench_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition move bin_out {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match move bin_out {
                         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as staged_path } ->
                             match blocks? |host_io|::path_is_file(arena_slice(@staged_path)) {
@@ -8064,7 +8213,8 @@ public machine run_bench_cli(
                                     allocate_text_or_empty("")
                                 }
                             }
-                    }
+                    };
+                    outcome
                 }
             }
         }

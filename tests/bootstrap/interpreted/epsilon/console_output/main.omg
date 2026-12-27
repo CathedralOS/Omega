@@ -73,16 +73,17 @@ machine allocate_page_buffer(
     crashes? Trap
     crashes? Abort {
     let rounded: u64 = |vm|::page_round_up_4k(byte_count);
-    transition rounded == 0u64 || rounded < byte_count {
+    let outcome: BufferAllocResult = match rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |pages|::allocate_zeroed::<u8>(rounded) {
+            match |pages|::allocate_zeroed::<u8>(rounded) {
                 |pages|::ZeroedAllocation::Ready { storage } ->
                     BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq_loop(
@@ -95,13 +96,19 @@ machine bytes_eq_loop(
     terminates by left.length - index {
     transition index >= left.length {
         true -> true,
-        false -> {
-            match left[index] == right[index] {
+        false -> bytes_eq_loop_advance(left, right, index)
+    }
+
+    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index
+        requires index < left.length {
+            transition left[index] == right[index] {
                 true -> bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
         }
-    }
 }
 
 machine bytes_eq(
@@ -126,17 +133,30 @@ machine copy_at(
     terminates by source.length - index {
     transition index == source.length {
         true -> {},
-        false -> {
+        false -> copy_at_advance(destination, destination_offset, source, index)
+    }
+
+    machine copy_at_advance(destination: @mutable [u8], destination_offset: u64, source: @[u8], index: u64)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index
+        requires index != source.length {
             let target_offset: u64 = destination_offset +% index;
             transition target_offset < destination.length {
-                true -> {
-                    destination[target_offset] = source[index];
-                    copy_at(destination, destination_offset, source, index + 1u64)
-                },
+                true -> copy_at_step_2(destination, destination_offset, source, index, target_offset),
                 false -> {}
             }
+
+            machine copy_at_step_2(destination: @mutable [u8], destination_offset: u64, source: @[u8], index: u64, target_offset: u64)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index
+        requires index != source.length
+                requires target_offset < destination.length {
+                    destination[target_offset] = source[index];
+                    copy_at(destination, destination_offset, source, index + 1u64)
+                }
         }
-    }
 }
 
 machine append_slice_file(
@@ -148,10 +168,11 @@ machine append_slice_file(
     terminates?
     requires offset <= buf.length
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: AppendOutcome = match |byte_obs|::no_nul(path) {
         false -> AppendOutcome::Failed,
         true -> blocks? open_and_read(path, buf, offset)
-    }
+    };
+    outcome
 
     machine open_and_read(
         path: @[u8],
@@ -162,14 +183,15 @@ machine append_slice_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let outcome: AppendOutcome = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> AppendOutcome::Failed,
             |fs|::OpenResult::Ok { file } -> {
                 let res: AppendOutcome = blocks? read_loop(file, buf, offset);
                 _ = blocks? |fs|::Filesystem::close(file);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine read_loop(
@@ -183,30 +205,60 @@ machine append_slice_file(
         reaches |fs_auth|::FilesystemContentRead {
         transition offset >= buf.length {
             true -> AppendOutcome::Failed,
-            false -> {
+            false -> blocks? read_loop_advance(file, buf, offset)
+        }
+
+        machine read_loop_advance(file: |fs|::File, buf: @mutable [u8], offset: u64) -> AppendOutcome
+        requires offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < buf.length {
                 let space: u64 = buf.length - offset;
                 let chunk: u64 = match space <= 65536u64 {
                     true -> space,
                     false -> 65536u64
                 };
-                match blocks? |fs|::Filesystem::read(file, @mutable buf[offset..buf.length], chunk) {
+                let selected_branch: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable buf[offset..buf.length], chunk);
+                transition selected_branch {
                     |fs|::IoResult::Error { kind } ->
-                        match kind {
+                        blocks? read_loop_step_2(file, buf, offset, kind),
+                    |fs|::IoResult::Ok { count } ->
+                        blocks? read_loop_step_3(file, buf, offset, count)
+                }
+
+                machine read_loop_step_2(file: |fs|::File, buf: @mutable [u8], offset: u64, kind: |fs|::ErrorKind) -> AppendOutcome
+        requires offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < buf.length { transition kind {
                             |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, buf, offset),
                             _ -> AppendOutcome::Failed
-                        },
-                    |fs|::IoResult::Ok { count } ->
-                        match count == 0u64 {
+                        } }
+
+                machine read_loop_step_3(file: |fs|::File, buf: @mutable [u8], offset: u64, count: u64) -> AppendOutcome
+        requires offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < buf.length { transition count == 0u64 {
                             true -> AppendOutcome::Ok { new_len: offset },
                             false ->
-                                match count <= buf.length - offset {
+                                blocks? read_loop_step_4(file, buf, offset, count)
+                        }
+
+            machine read_loop_step_4(file: |fs|::File, buf: @mutable [u8], offset: u64, count: u64) -> AppendOutcome
+        requires offset <= buf.length
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < buf.length
+                requires count > 0u64 { transition count <= buf.length - offset {
                                     true -> blocks? read_loop(file, buf, offset + count),
                                     false -> AppendOutcome::Failed
-                                }
-                        }
-                }
+                                } } }
             }
-        }
     }
 }
 
@@ -217,13 +269,14 @@ machine append_byte(
 ) -> AppendOutcome
     requires offset <= buf.length
     reaches none {
-    transition offset >= buf.length {
+    let outcome: AppendOutcome = match offset >= buf.length {
         true -> AppendOutcome::Failed,
         false -> {
             buf[offset] = byte_value;
             AppendOutcome::Ok { new_len: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine join_path(
@@ -232,12 +285,12 @@ machine join_path(
     rel: @[u8]
 ) -> u64
     reaches none {
-    transition dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
+    let outcome: u64 = match dir.length == 0u64 || dir.length > 2000u64 || rel.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
             let need_sep: bool8 = dir[dir.length - 1u64] != 47u8 && dir[dir.length - 1u64] != 92u8;
             copy_at(destination, 0u64, dir, 0u64);
-            transition need_sep {
+            match need_sep {
                 true -> {
                     destination[dir.length] = 47u8;
                     let after: u64 = dir.length + 1u64;
@@ -250,7 +303,8 @@ machine join_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine file_exists(
@@ -259,10 +313,11 @@ machine file_exists(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> blocks? try_open(path)
-    }
+    };
+    outcome
 
     machine try_open(
         path: @[u8]
@@ -270,13 +325,14 @@ machine file_exists(
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> false,
             |fs|::OpenResult::Ok { file } -> {
                 _ = blocks? |fs|::Filesystem::close(file);
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -292,7 +348,7 @@ machine resolve_assets_dir(
         index: u64
     ) -> @[u8]
         reaches none {
-        match index {
+        transition index {
             0u64 -> ".",
             1u64 -> "..",
             2u64 -> "tests/bootstrap/interpreted/epsilon",
@@ -312,30 +368,55 @@ machine resolve_assets_dir(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition index >= 7u64 {
             true -> false,
-            false -> {
+            false -> blocks? probe_advance(cfg, index)
+        }
+
+        machine probe_advance(cfg: @mutable CliConfig, index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 7u64 {
                 let dir: @[u8] = candidate(index);
                 mutable probe_path: [u8; 4096];
                 let plen: u64 = join_path(@mutable probe_path[..], dir, "console_output.delta");
                 transition plen > 0u64 && plen <= 4096u64 {
                     false -> blocks? probe(cfg, index + 1u64),
-                    true -> {
-                        match blocks? file_exists(@probe_path[0..plen]) {
+                    true -> blocks? probe_step_2(cfg, index, plen, probe_path, dir)
+                }
+
+                machine probe_step_2(cfg: @mutable CliConfig, index: u64, plen: u64, initial_probe_path: [u8; 4096], dir: @[u8]) -> bool8
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 7u64
+                    requires plen > 0u64 && plen <= 4096u64 {
+                    mutable probe_path: [u8; 4096] = initial_probe_path;
+
+                        let selected_branch: bool8 = blocks? file_exists(@probe_path[0..plen]);
+                        transition selected_branch {
                             false -> blocks? probe(cfg, index + 1u64),
-                            true -> {
-                                transition dir.length <= 4096u64 {
+                            true -> blocks? probe_step_3(cfg, index, plen, dir, selected_branch)
+                        }
+
+                        machine probe_step_3(cfg: @mutable CliConfig, index: u64, plen: u64, dir: @[u8], selected_branch: bool8) -> bool8
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 7u64
+                    requires plen > 0u64 && plen <= 4096u64
+                            requires selected_branch {
+                                let outcome: bool8 = match dir.length <= 4096u64 {
                                     false -> false,
                                     true -> {
                                         copy_at(@mutable cfg.assets_dir[..], 0u64, dir, 0u64);
                                         cfg.assets_len = dir.length;
                                         true
                                     }
-                                }
+                                };
+                                outcome
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -356,44 +437,105 @@ machine parse_cli(
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition index >= 64u64 {
             true -> false,
-            false -> {
+            false -> blocks? walk_advance(cfg, index)
+        }
+
+        machine walk_advance(cfg: @mutable CliConfig, index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64 {
                 mutable arg_buf: [u8; 4096];
-                match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]) {
+                let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]);
+                transition selected_branch {
                     |args_svc|::ArgumentRead::End -> blocks? finish(cfg),
-                    |args_svc|::ArgumentRead::Ok { length } -> {
+                    |args_svc|::ArgumentRead::Ok { length } -> blocks? walk_step_2(cfg, index, length, arg_buf),
+                    _ -> false
+                }
+
+                machine walk_step_2(cfg: @mutable CliConfig, index: u64, length: u64, initial_arg_buf: [u8; 4096]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64 {
+                    mutable arg_buf: [u8; 4096] = initial_arg_buf;
+
                         transition length > 0u64 && length <= 4096u64 {
                             false -> false,
-                            true -> {
+                            true -> blocks? walk_step_3(cfg, index, length, arg_buf)
+                        }
+
+                        machine walk_step_3(cfg: @mutable CliConfig, index: u64, length: u64, initial_arg_buf: [u8; 4096]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64
+                            requires length > 0u64 && length <= 4096u64 {
+                            mutable arg_buf: [u8; 4096] = initial_arg_buf;
+
                                 let arg: @[u8] = @arg_buf[0..length];
-                                match bytes_eq(arg, "--assets-dir") {
+                                let selected_branch: bool8 = bytes_eq(arg, "--assets-dir");
+                                transition selected_branch {
                                     true -> blocks? read_assets(cfg, index +% 1u64),
-                                    false -> {
+                                    false -> blocks? walk_step_4(cfg, index, length, selected_branch, arg)
+                                }
+
+                                machine walk_step_4(cfg: @mutable CliConfig, index: u64, length: u64, selected_branch: bool8, arg: @[u8]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64
+                            requires length > 0u64 && length <= 4096u64
+                                    requires !(selected_branch) {
                                         transition cfg.evaluator_len == 0u64 {
-                                            true -> {
+                                            true -> blocks? walk_step_5(cfg, index, length, selected_branch, arg),
+                                            false -> blocks? walk_step_6(cfg, index, length, selected_branch, arg)
+                                        }
+
+                                        machine walk_step_5(cfg: @mutable CliConfig, index: u64, length: u64, selected_branch: bool8, arg: @[u8]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64
+                            requires length > 0u64 && length <= 4096u64
+                                    requires !(selected_branch)
+                                            requires cfg.evaluator_len == 0u64 {
                                                 copy_at(@mutable cfg.evaluator_path[..], 0u64, arg, 0u64);
                                                 cfg.evaluator_len = length;
                                                 blocks? walk(cfg, index +% 1u64)
-                                            },
-                                            false -> {
+                                            }
+
+                                        machine walk_step_6(cfg: @mutable CliConfig, index: u64, length: u64, selected_branch: bool8, arg: @[u8]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64
+                            requires length > 0u64 && length <= 4096u64
+                                    requires !(selected_branch)
+                                            requires cfg.evaluator_len > 0u64 {
                                                 transition cfg.interpreter_len == 0u64 {
-                                                    true -> {
+                                                    true -> blocks? walk_step_7(cfg, index, length, selected_branch, arg),
+                                                    false -> false
+                                                }
+
+                                                machine walk_step_7(cfg: @mutable CliConfig, index: u64, length: u64, selected_branch: bool8, arg: @[u8]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 64u64
+                            requires length > 0u64 && length <= 4096u64
+                                    requires !(selected_branch)
+                                            requires cfg.evaluator_len > 0u64
+                                                    requires cfg.interpreter_len == 0u64 {
                                                         copy_at(@mutable cfg.interpreter_path[..], 0u64, arg, 0u64);
                                                         cfg.interpreter_len = length;
                                                         blocks? walk(cfg, index +% 1u64)
-                                                    },
-                                                    false -> false
-                                                }
+                                                    }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
-                    },
-                    _ -> false
-                }
+                    }
             }
-        }
     }
 
     machine read_assets(
@@ -404,19 +546,35 @@ machine parse_cli(
         terminates?
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         mutable val_buf: [u8; 4096];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
+        let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]);
+        transition selected_branch {
+            |args_svc|::ArgumentRead::Ok { length } -> blocks? read_assets_finish(cfg, index, length, val_buf),
+            _ -> false
+        }
+
+        machine read_assets_finish(cfg: @mutable CliConfig, index: u64, length: u64, initial_val_buf: [u8; 4096]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+            mutable val_buf: [u8; 4096] = initial_val_buf;
+
                 transition length > 0u64 && length <= 4096u64 {
                     false -> false,
-                    true -> {
+                    true -> blocks? read_assets_step_2(cfg, index, length, val_buf)
+                }
+
+                machine read_assets_step_2(cfg: @mutable CliConfig, index: u64, length: u64, initial_val_buf: [u8; 4096]) -> bool8
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+                    requires length > 0u64 && length <= 4096u64 {
+                    mutable val_buf: [u8; 4096] = initial_val_buf;
+
                         copy_at(@mutable cfg.assets_dir[..], 0u64, @val_buf[0..length], 0u64);
                         cfg.assets_len = length;
                         blocks? walk(cfg, index +% 1u64)
                     }
-                }
-            },
-            _ -> false
-        }
+            }
     }
 
     machine finish(
@@ -425,15 +583,16 @@ machine parse_cli(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition cfg.evaluator_len > 0u64 && cfg.interpreter_len > 0u64 {
+        let outcome: bool8 = match cfg.evaluator_len > 0u64 && cfg.interpreter_len > 0u64 {
             false -> false,
             true -> {
-                transition cfg.assets_len > 0u64 {
+                match cfg.assets_len > 0u64 {
                     true -> true,
                     false -> blocks? resolve_assets_dir(cfg)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -446,7 +605,7 @@ machine run_child(
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    transition |byte_obs|::no_nul(executable) {
+    let outcome: CaptureOutcome = match |byte_obs|::no_nul(executable) {
         false -> CaptureOutcome {
                 ok: false,
                 exit_code: 0u32,
@@ -461,7 +620,7 @@ machine run_child(
             };
             let no_args: [@[u8]; 0] = [];
             let no_env: [@[u8]; 0] = [];
-            transition blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
+            match blocks? |cp|::ConsoleProcessService::spawn(executable, @no_args[..], "", @no_env[..], stdio) {
                 |cp|::SpawnOutcome::Error { .. } -> CaptureOutcome {
                         ok: false,
                         exit_code: 0u32,
@@ -471,7 +630,8 @@ machine run_child(
                 |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, stdout_buf, stderr_buf)
             }
         }
-    }
+    };
+    outcome
 
     machine write_all_pipe(
         pipe: @|cp|::PipeWriter,
@@ -483,23 +643,42 @@ machine run_child(
         terminates? {
         transition offset == bytes.length {
             true -> true,
-            false -> {
-                match blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
+            false -> blocks? write_all_pipe_advance(pipe, bytes, offset)
+        }
+
+        machine write_all_pipe_advance(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64) -> bool8
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+            requires offset != bytes.length {
+                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]);
+                transition selected_branch {
                     |cp|::PipeTransferOutcome::Error { kind } ->
-                        match kind {
+                        blocks? write_all_pipe_step_2(pipe, bytes, offset, kind),
+                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? write_all_pipe_step_3(pipe, bytes, offset, count)
+                }
+
+                machine write_all_pipe_step_2(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, kind: |cp|::ProcessErrorKind) -> bool8
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+            requires offset != bytes.length { transition kind {
                             |cp|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
                             |cp|::ProcessErrorKind::BrokenPipe -> true,
                             _ -> false
-                        },
-                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                        } }
+
+                machine write_all_pipe_step_3(pipe: @|cp|::PipeWriter, bytes: @[u8], offset: u64, count: u64) -> bool8
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+            requires offset != bytes.length {
                         transition count > 0u64 && count <= bytes.length - offset {
                             true -> blocks? write_all_pipe(pipe, bytes, offset + count),
                             false -> false
                         }
                     }
-                }
             }
-        }
     }
 
     machine drive(
@@ -571,7 +750,15 @@ machine run_child(
                     stderr_len: 0u64
                 },
             |cp|::WaitPollOutcome::Exited { status } ->
-                match both_ok {
+                blocks? poll_finish(stdout_buf, stderr_buf, out_len, err_len, status, both_ok, err_prog, out_prog),
+            |cp|::WaitPollOutcome::Running { child as live } -> blocks? poll_advance(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, both_ok, err_prog, out_prog)
+        }
+
+        machine poll_finish(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, status: |cp|::ExitStatus, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost { let outcome: CaptureOutcome = match both_ok {
                     true ->
                         match status {
                             |cp|::ExitStatus::Exited { code } ->
@@ -594,11 +781,25 @@ machine run_child(
                             stdout_len: 0u64,
                             stderr_len: 0u64
                         }
-                },
-            |cp|::WaitPollOutcome::Running { child as live } -> {
+                };
+        outcome }
+
+        machine poll_advance(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, both_ok: bool8, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
                 transition !both_ok || now < start_ticks || now - start_ticks >= max_ticks {
-                    true -> {
+                    true -> blocks? poll_step_2(stdout_buf, stderr_buf, out_len, err_len, move live),
+                    false -> blocks? poll_step_3(out_pipe, err_pipe, stdout_buf, stderr_buf, out_len, err_len, start_ticks, max_ticks, move live, err_prog, out_prog)
+                }
+
+                machine poll_step_2(stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, live: |cp|::ChildProcess) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
                         CaptureOutcome {
                             ok: false,
@@ -606,17 +807,20 @@ machine run_child(
                             stdout_len: 0u64,
                             stderr_len: 0u64
                         }
-                    },
-                    false -> {
+                    }
+
+                machine poll_step_3(out_pipe: @|cp|::PipeReader, err_pipe: @|cp|::PipeReader, stdout_buf: @mutable [u8], stderr_buf: @mutable [u8], out_len: u64, err_len: u64, start_ticks: u64, max_ticks: u64, live: |cp|::ChildProcess, err_prog: DrainProgress, out_prog: DrainProgress) -> CaptureOutcome
+        requires out_len <= stdout_buf.length && err_len <= stderr_buf.length
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
                         match out_prog.length == out_len && err_prog.length == err_len {
                             true -> blocks? |time_host|::TimeHost::sleep(POLL_MILLIS),
                             false -> {}
                         };
                         blocks? poll(move live, out_pipe, err_pipe, stdout_buf, stderr_buf, out_prog.length, err_prog.length, start_ticks, max_ticks)
                     }
-                }
             }
-        }
     }
 
     machine drain_pipe(
@@ -627,15 +831,16 @@ machine run_child(
         requires offset <= buffer.length
         ensures result.length <= buffer.length
         blocks? {
-        transition blocks? |cp|::PipeProbe::available(pipe) {
+        let outcome: DrainProgress = match blocks? |cp|::PipeProbe::available(pipe) {
             |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
             |cp|::PipeTransferOutcome::Ok { count } -> {
-                transition count <= buffer.length - offset {
+                match count <= buffer.length - offset {
                     false -> DrainProgress { ok: false, length: 0u64 },
                     true -> blocks? read_exact(pipe, buffer, offset + count, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_exact(
@@ -650,19 +855,34 @@ machine run_child(
         terminates by remaining {
         transition remaining == 0u64 {
             true -> DrainProgress { ok: true, length: end },
-            false -> {
+            false -> blocks? read_exact_advance(pipe, buffer, end, remaining)
+        }
+
+        machine read_exact_advance(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64) -> DrainProgress
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        blocks?
+        terminates by remaining
+            requires remaining > 0u64 {
                 let offset: u64 = end - remaining;
-                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
+                let selected_branch: |cp|::PipeTransferOutcome = blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining);
+                transition selected_branch {
                     |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { ok: false, length: 0u64 },
-                    |cp|::PipeTransferOutcome::Ok { count } -> {
+                    |cp|::PipeTransferOutcome::Ok { count } -> blocks? read_exact_step_2(pipe, buffer, end, remaining, count)
+                }
+
+                machine read_exact_step_2(pipe: @|cp|::PipeReader, buffer: @mutable [u8], end: u64, remaining: u64, count: u64) -> DrainProgress
+        requires remaining <= end && end <= buffer.length
+        ensures result.length <= buffer.length
+        blocks?
+        terminates by remaining
+            requires remaining > 0u64 {
                         transition count > 0u64 && count <= remaining {
                             true -> blocks? read_exact(pipe, buffer, end, remaining - count),
                             false -> DrainProgress { ok: false, length: 0u64 }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -679,7 +899,7 @@ machine assemble_request(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition buf.length < 4u64 {
+    let outcome: AppendOutcome = match buf.length < 4u64 {
         true -> AppendOutcome::Failed,
         false -> {
             let e_len: u64 = match cfg.evaluator_len <= 4096u64 {
@@ -696,13 +916,13 @@ machine assemble_request(
             match after_eval {
                 AppendOutcome::Failed -> AppendOutcome::Failed,
                 AppendOutcome::Ok { new_len as eval_end } -> {
-                    transition eval_end <= buf.length {
+                    match eval_end <= buf.length {
                         false -> AppendOutcome::Failed,
                         true -> {
                             match append_byte(buf, eval_end, 10u8) {
                                 AppendOutcome::Failed -> AppendOutcome::Failed,
                                 AppendOutcome::Ok { new_len as assets_start } -> {
-                                    transition assets_start <= buf.length {
+                                    match assets_start <= buf.length {
                                         false -> AppendOutcome::Failed,
                                         true -> blocks? append_assets(assets_dir, buf, assets_start)
                                     }
@@ -713,7 +933,8 @@ machine assemble_request(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_assets(
         assets_dir: @[u8],
@@ -730,13 +951,13 @@ machine assemble_request(
             true -> support_path_len,
             false -> 0u64
         };
-        match safe_support_len == 0u64 {
+        let outcome: AppendOutcome = match safe_support_len == 0u64 {
             true -> AppendOutcome::Failed,
             false ->
                 match blocks? append_slice_file(@asset_path[0..safe_support_len], buf, start_offset) {
                     AppendOutcome::Failed -> AppendOutcome::Failed,
                     AppendOutcome::Ok { new_len as support_end } -> {
-                        transition support_end <= buf.length {
+                        match support_end <= buf.length {
                             false -> AppendOutcome::Failed,
                             true ->
                                 match append_byte(buf, support_end, 10u8) {
@@ -747,13 +968,13 @@ machine assemble_request(
                                             true -> obs_path_len,
                                             false -> 0u64
                                         };
-                                        transition safe_obs_len == 0u64 || observations_start > buf.length {
+                                        match safe_obs_len == 0u64 || observations_start > buf.length {
                                             true -> AppendOutcome::Failed,
                                             false ->
                                                 match blocks? append_slice_file(@asset_path[0..safe_obs_len], buf, observations_start) {
                                                     AppendOutcome::Failed -> AppendOutcome::Failed,
                                                     AppendOutcome::Ok { new_len as obs_end } -> {
-                                                        transition obs_end <= buf.length {
+                                                        match obs_end <= buf.length {
                                                             false -> AppendOutcome::Failed,
                                                             true ->
                                                                 match append_byte(buf, obs_end, 10u8) {
@@ -768,7 +989,7 @@ machine assemble_request(
                                                                             true -> console_path_len,
                                                                             false -> 0u64
                                                                         };
-                                                                        transition safe_console_len == 0u64 || console_start > buf.length {
+                                                                        match safe_console_len == 0u64 || console_start > buf.length {
                                                                             true -> AppendOutcome::Failed,
                                                                             false ->
                                                                                 match blocks? append_slice_file(
@@ -778,7 +999,7 @@ machine assemble_request(
                                                                                     ) {
                                                                                     AppendOutcome::Failed -> AppendOutcome::Failed,
                                                                                     AppendOutcome::Ok { new_len as total_end } -> {
-                                                                                        transition total_end >= 4u64 && total_end - 4u64 <= 0xFFFFFFFFu64 {
+                                                                                        match total_end >= 4u64 && total_end - 4u64 <= 0xFFFFFFFFu64 {
                                                                                             false -> AppendOutcome::Failed,
                                                                                             true -> {
                                                                                                 |byte_obs|::store_u32_le(buf, 0u64, (total_end - 4u64) as u32);
@@ -799,7 +1020,8 @@ machine assemble_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -811,7 +1033,7 @@ machine execute_check(
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
     let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(buf_storage);
-    match blocks? assemble_request(cfg, slice) {
+    let outcome: i32 = match blocks? assemble_request(cfg, slice) {
         AppendOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("console_output: failed to load evaluator or runtime-invariants assets");
             1
@@ -844,7 +1066,8 @@ machine execute_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main()

@@ -21,7 +21,8 @@ public machine define(
     register: u64,
     position: u64
 )
-    requires bv_expressions.length == REGISTERS && bv_accesses.length == REGISTERS && bv_defined.length == REGISTERS && position <= INSTRUCTIONS {
+    requires bv_expressions.length == REGISTERS && bv_accesses.length == REGISTERS && bv_defined.length == REGISTERS && position <= INSTRUCTIONS
+{
     match register < REGISTERS {
         true -> {
             bv_accesses[register] = 0u16;
@@ -29,7 +30,7 @@ public machine define(
             bv_defined[register] = position as u16;
         },
         false -> {}
-    }
+    };
 }
 
 public machine record_access(
@@ -39,7 +40,8 @@ public machine record_access(
     inst: |ir|::SelectedInstructionEntry,
     cursor: u64
 )
-    requires bv_accesses.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_accesses.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+{
     record_access_row(index, bv_accesses, bv_previous, @inst, cursor)
 }
 
@@ -50,7 +52,8 @@ machine record_access_row(
     inst: @|ir|::SelectedInstructionEntry,
     cursor: u64
 )
-    requires bv_accesses.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_accesses.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+{
     let store: bool8 = inst.opcode == |ir|::SEL_OP_STORE_MEM;
     let base: u64 = (inst.source_left_vreg as u64);
     match store {
@@ -69,13 +72,13 @@ machine record_access_row(
             bv_accesses[base] = (cursor + 1) as u16;
         },
         false -> {}
-    }
+    };
 }
 
 machine width(
     bytes: u8
 ) -> u8 {
-    match bytes == 0 {
+    transition bytes == 0 {
         true -> 8,
         false -> bytes
     }
@@ -85,7 +88,7 @@ machine replacement(
     bytes: u8,
     store: bool8
 ) -> u8 {
-    match {
+    transition {
         bytes == 8 || (!store && bytes < 8) -> |ir|::SEL_OP_COPY_I64,
         bytes != 1 && bytes != 2 && bytes != 4 -> |ir|::SEL_OP_NOP,
         bytes == 1 -> |ir|::SEL_OP_ZEXT_U8,
@@ -117,10 +120,11 @@ public machine forward_load(
     requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let load: @|ir|::SelectedInstructionEntry = @si_instructions[cursor];
     let base: u64 = (load.source_left_vreg as u64);
-    match load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (bv_accesses[base] as u64) <= cursor {
+    transition load.register_class == |ir|::SEL_REG_CLASS_GPR64 && base < REGISTERS && (bv_accesses[base] as u64) <= cursor {
         true ->
             search(
                 index,
@@ -165,8 +169,9 @@ public machine forward_load(
         requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by link {
-        transition link == 0 || link < (facts.barrier as u64) {
+        terminates by link
+    {
+        let outcome: bool8 = match link == 0 || link < (facts.barrier as u64) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
@@ -180,7 +185,7 @@ public machine forward_load(
                 let bytes: u8 = width(request.memory_width_bytes);
                 let operation: u8 = replacement(bytes, store);
                 let next: u64 = previous[row] as u64;
-                transition {
+                match {
                     (store || reuse) && source.memory_offset == request.memory_offset && width(source.memory_width_bytes) == bytes && value < REGISTERS && defined[value] <= link && operation != |ir|::SEL_OP_NOP -> {
                         si_instructions[target].opcode = operation;
                         si_instructions[target].source_left_vreg = (value) as u16;
@@ -212,7 +217,8 @@ public machine forward_load(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,11 +242,12 @@ machine inputs(
 ) -> Inputs {
     let first: u64 = (inst.source_left_vreg as u64);
     let second: u64 = (inst.source_right_vreg as u64);
-    transition {
+    let outcome: Inputs = match {
         !|operands|::opcode_reads_right_operand(inst.opcode) -> Inputs { left: first, .. },
         first > second && opcode_is_commutative_rr(inst.opcode) -> Inputs { left: second, right: first, binary: true },
         _ -> Inputs { left: first, right: second, binary: true }
-    }
+    };
+    outcome
 }
 
 machine eligible(
@@ -269,7 +276,8 @@ public machine record_alu_rr_direct(
     src_right: u64,
     cursor: u64
 ) -> u64
-    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+{
     let swap_comm: bool8 = src_left > src_right && opcode_is_commutative_rr(operation);
     let left: u64 = match swap_comm {
         true -> src_right,
@@ -279,7 +287,7 @@ public machine record_alu_rr_direct(
         true -> src_left,
         false -> src_right
     };
-    transition left >= REGISTERS || right >= REGISTERS || destination == left || destination == right {
+    let outcome: u64 = match left >= REGISTERS || right >= REGISTERS || destination == left || destination == right {
         true -> REGISTERS,
         false -> {
             bv_previous[cursor] = bv_expressions[left];
@@ -287,7 +295,8 @@ public machine record_alu_rr_direct(
             index.has_any_expression = true;
             left
         }
-    }
+    };
+    outcome
 }
 
 public machine record_expression(
@@ -297,7 +306,8 @@ public machine record_expression(
     inst: |ir|::SelectedInstructionEntry,
     cursor: u64
 ) -> Insertion
-    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+{
     record_expression_row(index, bv_expressions, bv_previous, @inst, cursor)
 }
 
@@ -308,9 +318,10 @@ machine record_expression_row(
     inst: @|ir|::SelectedInstructionEntry,
     cursor: u64
 ) -> Insertion
-    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS {
+    requires bv_expressions.length == REGISTERS && bv_previous.length == INSTRUCTIONS && cursor < INSTRUCTIONS
+{
     let args: Inputs = inputs(inst);
-    transition {
+    let outcome: Insertion = match {
         !eligible(inst) || args.left >= REGISTERS || args.right >= REGISTERS -> Insertion::Skipped,
         (inst.destination_vreg as u64) == args.left || (args.binary && (inst.destination_vreg as u64) == args.right) -> Insertion::Skipped,
         _ -> {
@@ -319,7 +330,8 @@ machine record_expression_row(
             index.has_any_expression = true;
             Insertion::Indexed { reg: args.left }
         }
-    }
+    };
+    outcome
 }
 
 machine same_expression(
@@ -354,13 +366,14 @@ public machine reuse_expression(
     requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
-    transition !index.has_any_expression {
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let outcome: bool8 = match !index.has_any_expression {
         true -> false,
         false -> {
             let request: @|ir|::SelectedInstructionEntry = @si_instructions[cursor];
             let args: Inputs = inputs(request);
-            transition {
+            match {
                 !eligible(request) || args.left >= REGISTERS || args.right >= REGISTERS -> false,
                 (bv_expressions[args.left] as u64) > cursor -> false,
                 _ ->
@@ -381,7 +394,8 @@ public machine reuse_expression(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         defined: @[u16],
@@ -406,10 +420,11 @@ public machine reuse_expression(
         requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by link {
+        terminates by link
+    {
         // A definition of the left operand resets this chain. Once the
         // right operand has changed, every older match is stale as well.
-        transition link == 0 || (key.binary && (defined[key.right] as u64) >= link) {
+        let outcome: bool8 = match link == 0 || (key.binary && (defined[key.right] as u64) >= link) {
             true -> false,
             false -> {
                 let row: u64 = link - 1;
@@ -417,7 +432,7 @@ public machine reuse_expression(
                 let source: @|ir|::SelectedInstructionEntry = @si_instructions[row];
                 let destination: u64 = (source.destination_vreg as u64);
                 let next: u64 = previous[row] as u64;
-                transition {
+                match {
                     destination < REGISTERS && (defined[destination] as u64) == link && same_expression(source, wanted, key) -> {
                         let result: u64 = (wanted.destination_vreg as u64);
                         let class: u8 = wanted.register_class;
@@ -449,6 +464,7 @@ public machine reuse_expression(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

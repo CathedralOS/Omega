@@ -37,7 +37,7 @@ public machine validate_root_binding_declaration(
     slot_kind: u8,
     impl_kind: u8
 ) -> RootBindingValidation {
-    match call.arg_count == 3u64 && call.machine_arg_count == 0u64 && call.evidence_arg_count == 0u64 {
+    let outcome: RootBindingValidation = match call.arg_count == 3u64 && call.machine_arg_count == 0u64 && call.evidence_arg_count == 0u64 {
         false -> RootBindingValidation {
                 status: 1u8,
                 uses_path_impl: false,
@@ -80,7 +80,8 @@ public machine validate_root_binding_declaration(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine candidate(
@@ -113,7 +114,7 @@ machine operand(
     handle: |rel|::PageHandle
 ) -> u8 {
     let at: u64 = handle.arena_index as u64;
-    transition at > 0 && at <= table.count && at <= table.nodes.length {
+    let outcome: u8 = match at > 0 && at <= table.count && at <= table.nodes.length {
         false -> 3,
         true ->
             match |expressions|::expr_nodes_get(table, at - 1) {
@@ -126,5 +127,6 @@ machine operand(
                     },
                 _ -> 4
             }
-    }
+    };
+    outcome
 }

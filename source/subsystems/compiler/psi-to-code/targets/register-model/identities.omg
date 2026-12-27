@@ -62,17 +62,19 @@ public machine encode_u16_list(
         element_index: u64
     ) -> |cb|::WriteResult
         requires element_index <= values.length
-        terminates by values.length - element_index {
-        transition element_index < values.length {
+        terminates by values.length - element_index
+    {
+        let outcome: |cb|::WriteResult = match element_index < values.length {
             true -> {
                 let writer: |cb|::WriteResult = |cb|::write_u16(out, position, values[element_index]);
-                transition !writer.ok {
+                match !writer.ok {
                     true -> writer,
                     _ -> walk(out, writer.next_pos, values, element_index + 1u64)
                 }
             },
             _ -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -94,16 +96,17 @@ public machine encode_optional_u16(
     is_some: bool8,
     value: u16
 ) -> |cb|::WriteResult {
-    transition is_some {
+    let outcome: |cb|::WriteResult = match is_some {
         true -> {
             let w1: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
-            transition !w1.ok {
+            match !w1.ok {
                 true -> w1,
                 _ -> |cb|::write_u16(out, w1.next_pos, value)
             }
         },
         _ -> |cb|::write_byte(out, position, 0u8)
-    }
+    };
+    outcome
 }
 
 public machine encode_native_target(
@@ -112,20 +115,21 @@ public machine encode_native_target(
     target: |tp|::NativeTarget
 ) -> |cb|::WriteResult {
     let w1: |cb|::WriteResult = |cb|::write_byte(out, position, target.architecture);
-    transition !w1.ok {
+    let outcome: |cb|::WriteResult = match !w1.ok {
         true -> w1,
         _ -> {
             let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, target.object_format);
-            transition !w2.ok {
+            match !w2.ok {
                 true -> w2,
                 _ -> {
                     let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, target.pointer_size);
-                    transition !w3.ok {
+                    match !w3.ok {
                         true -> w3,
                         _ -> |cb|::write_u64(out, w3.next_pos, target.pointer_alignment)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

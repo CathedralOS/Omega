@@ -4,7 +4,7 @@ data Pair [copy] {
 }
 
 machine sum_u16_capped(p: Pair) -> u16 {
-    match (p.left as u64) + (p.right as u64) <= 65535u64 {
+    transition (p.left as u64) + (p.right as u64) <= 65535u64 {
         true -> p.left + p.right,
         _ -> 65535u16
     }
@@ -21,7 +21,7 @@ public machine main() -> u8 {
     let s2: u16 = sum_u16_capped(Pair { left: 50000u16, right: 50000u16 });
     let buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let n: u64 = need_page(@buf[..]);
-    match s1 == 38u16 && s2 == 65535u16 && n == 4u64 {
+    transition s1 == 38u16 && s2 == 65535u16 && n == 4u64 {
         true -> 42u8,
         _ -> 1u8
     }

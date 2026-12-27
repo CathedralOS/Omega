@@ -33,7 +33,7 @@ public machine aarch64_import_thunk_footprint_state(
 public machine decode_aarch64_import_thunk(
     bytes: @[u8]
 ) -> bool8 {
-    transition bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
+    let outcome: bool8 = match bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
         true -> false,
         _ -> {
             let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
@@ -41,7 +41,8 @@ public machine decode_aarch64_import_thunk(
             let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
             (adrp & (~ADRP_IMMEDIATE_MASK)) == ADRP_X16 && (ldr & (~LDR_IMMEDIATE_MASK)) == LDR_X16_FROM_X16 && br == BR_X16
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_import_thunk(
@@ -49,32 +50,32 @@ public machine patch_aarch64_import_thunk(
     thunk_address: u64,
     slot_address: u64
 ) -> u8 {
-    transition bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
+    let outcome: u8 = match bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
         true -> THUNK_ERR_WRONG_LENGTH,
         _ -> {
             let adrp: u32 = |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64]);
             let ldr: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
             let br: u32 = |cb|::u32_from_le_bytes(bytes[8u64], bytes[9u64], bytes[10u64], bytes[11u64]);
-            transition adrp != ADRP_X16 || ldr != LDR_X16_FROM_X16 || br != BR_X16 {
+            match adrp != ADRP_X16 || ldr != LDR_X16_FROM_X16 || br != BR_X16 {
                 true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
                 _ -> {
                     let slot_page: u64 = slot_address >> 12u64;
                     let thunk_page: u64 = thunk_address >> 12u64;
                     let page_offset: u64 = slot_address & 4095u64;
-                    transition (page_offset & 7u64) != 0u64 {
+                    match (page_offset & 7u64) != 0u64 {
                         true -> THUNK_ERR_MISALIGNED_SLOT,
                         _ -> {
-                            transition slot_page >= thunk_page {
+                            match slot_page >= thunk_page {
                                 true -> {
                                     let diff: u64 = slot_page - thunk_page;
-                                    transition diff >= 1048576u64 {
+                                    match diff >= 1048576u64 {
                                         true -> THUNK_ERR_ADRP_OUT_OF_RANGE,
                                         _ -> write_patched(bytes, adrp, ldr, diff as u32, page_offset)
                                     }
                                 },
                                 _ -> {
                                     let mag: u64 = thunk_page - slot_page;
-                                    transition mag > 1048576u64 {
+                                    match mag > 1048576u64 {
                                         true -> THUNK_ERR_ADRP_OUT_OF_RANGE,
                                         _ -> {
                                             let imm21: u32 = ((2097152u64 - mag) & 2097151u64) as u32;
@@ -88,7 +89,8 @@ public machine patch_aarch64_import_thunk(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_patched(
         bytes: @mutable [u8],
@@ -97,7 +99,8 @@ public machine patch_aarch64_import_thunk(
         imm21: u32,
         page_offset: u64
     ) -> u8
-        requires bytes.length == 12u64 && imm21 <= 2097151u32 && page_offset <= 4095u64 {
+        requires bytes.length == 12u64 && imm21 <= 2097151u32 && page_offset <= 4095u64
+    {
         let immlo: u32 = imm21 & 3u32;
         let immhi: u32 = (imm21 >> 2u32) & 524287u32;
         let new_adrp: u32 = adrp | (immlo << 29u32) | (immhi << 5u32);

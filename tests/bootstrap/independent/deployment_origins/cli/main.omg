@@ -74,7 +74,7 @@ machine open_text(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(256u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(256u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
@@ -87,7 +87,8 @@ machine open_text(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine replace_text(
@@ -99,10 +100,11 @@ machine replace_text(
     crashes? Abort {
     mutable cleared: |buffer_lib|::ByteBuffer = move target;
     |buffer_lib|::buffer_clear(@mutable cleared);
-    transition |buffer_lib|::buffer_push_slice(move cleared, text) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move cleared, text) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 machine main()
@@ -111,7 +113,7 @@ machine main()
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |cli_io|::collect_all_arguments() {
+    match |cli_io|::collect_all_arguments() {
         |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
             |cli_io|::argument_table_close(move table);
             |stderr_console|::ErrorConsole::write_line("failed reading process arguments");
@@ -139,7 +141,7 @@ machine main()
             let validated: OriginOptions = validate_origin_args(move parsed);
             blocks? dispatch(move validated)
         }
-    }
+    };
 
     machine validate_origin_args(
         options: OriginOptions
@@ -147,14 +149,15 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition options.show_help || !options.valid {
+        let outcome: OriginOptions = match options.show_help || !options.valid {
             true -> move options,
             false ->
                 match options.positional_count > 0u64 && options.positional_count < 4u64 {
                     true -> fail_parse(move options, "positional invocation requires: snapshot revision request output [roots...]"),
                     false -> move options
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_loop(
@@ -170,27 +173,61 @@ machine main()
         terminates by arg_count - index {
         transition index == arg_count {
             true -> move options,
-            false -> {
+            false -> parse_loop_finish(table, arg_count, index, move options)
+        }
+
+        machine parse_loop_finish(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, options: OriginOptions) -> OriginOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                 let scratch: |buffer_lib|::ByteBuffer = open_text("");
-                match |cli_io|::argument_table_copy_at(table, index, move scratch) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index, move scratch);
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> parse_loop_step_2(arg_count, index, move options, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> parse_loop_step_3(table, arg_count, index, move options, move flag_buffer)
+                }
+
+                machine parse_loop_step_2(arg_count: u64, index: u64, options: OriginOptions, kept: |buffer_lib|::ByteBuffer) -> OriginOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                         |buffer_lib|::buffer_close(move kept);
                         fail_parse(move options, "failed reading CLI argument")
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                    }
+
+                machine parse_loop_step_3(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, options: OriginOptions, flag_buffer: |buffer_lib|::ByteBuffer) -> OriginOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count {
                         let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
                         let flag_len: u64 = flag_buffer.length;
                         transition flag_len <= flag_storage.length {
-                            false -> {
-                                |buffer_lib|::buffer_close(move flag_buffer);
-                                fail_parse(move options, "corrupt CLI flag slice")
-                            },
+                            false -> parse_loop_step_4(arg_count, index, move options, move flag_buffer, flag_len, flag_storage),
                             true -> handle_flag(table, arg_count, index, move flag_buffer, move options)
                         }
+
+                        machine parse_loop_step_4(arg_count: u64, index: u64, options: OriginOptions, flag_buffer: |buffer_lib|::ByteBuffer, flag_len: u64, flag_storage: @[u8]) -> OriginOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires index != arg_count
+                            requires flag_len > flag_storage.length {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                fail_parse(move options, "corrupt CLI flag slice")
+                            }
                     }
-                }
             }
-        }
     }
 
     machine handle_flag(
@@ -208,61 +245,219 @@ machine main()
         let flag_storage: @[u8] = |pages|::as_slice::<u8>(@flag_buffer.run);
         let flag_len: u64 = flag_buffer.length;
         transition flag_len <= flag_storage.length {
-            false -> {
+            false -> handle_flag_finish(arg_count, index, move flag_buffer, move options, flag_len, flag_storage),
+            true -> handle_flag_finish_2(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage)
+        }
+
+        machine handle_flag_finish(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len > flag_storage.length {
                 |buffer_lib|::buffer_close(move flag_buffer);
                 fail_parse(move options, "corrupt flag slice")
-            },
-            true -> {
+            }
+
+        machine handle_flag_finish_2(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length {
                 let flag: @[u8] = @flag_storage[0..flag_len];
                 let is_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
                 let is_omega: bool8 = |buffer_lib|::bytes_equal(flag, "--omega");
                 transition is_help {
-                    true -> {
+                    true -> handle_flag_step_2(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_help),
+                    false ->
+                        handle_flag_step_3(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag)
+                }
+
+                machine handle_flag_step_2(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_help: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires is_help {
                         |buffer_lib|::buffer_close(move flag_buffer);
                         set_help(move options)
-                    },
-                    false ->
-                        match is_omega {
-                            true -> {
+                    }
+
+                machine handle_flag_step_3(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help) { transition is_omega {
+                            true -> handle_flag_step_4(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help),
+                            false -> handle_flag_step_5(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag)
+                        }
+
+                    machine handle_flag_step_4(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires is_omega {
                                 |buffer_lib|::buffer_close(move flag_buffer);
                                 parse_loop(table, arg_count, index + 1u64, set_omega_flag(move options))
-                            },
-                            false -> {
+                            }
+
+                    machine handle_flag_step_5(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega) {
                                 let is_flag: bool8 = flag.length > 0u64 && flag[0] == 45u8;
                                 transition is_flag {
-                                    false -> {
+                                    false -> handle_flag_step_6(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag, is_flag),
+                                    true -> handle_flag_step_7(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag, is_flag)
+                                }
+
+                                machine handle_flag_step_6(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8], is_flag: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires !(is_flag) {
                                         let updated: OriginOptions = apply_positional(move options, flag);
                                         |buffer_lib|::buffer_close(move flag_buffer);
-                                        match updated.valid {
+                                        transition updated.valid {
                                             false -> move updated,
                                             true -> parse_loop(table, arg_count, index + 1u64, move updated)
                                         }
-                                    },
-                                    true -> {
+                                    }
+
+                                machine handle_flag_step_7(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8], is_flag: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag {
                                         let has_value: bool8 = index + 1u64 < arg_count;
                                         transition has_value {
-                                            false -> {
+                                            false -> handle_flag_step_8(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, is_flag, has_value),
+                                            true -> handle_flag_step_9(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag, is_flag, has_value)
+                                        }
+
+                                        machine handle_flag_step_8(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, is_flag: bool8, has_value: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires !(has_value) {
                                                 |buffer_lib|::buffer_close(move flag_buffer);
                                                 fail_parse(move options, "unknown flag or missing required value")
-                                            },
-                                            true -> {
+                                            }
+
+                                        machine handle_flag_step_9(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires has_value {
                                                 let option_value_init: |buffer_lib|::ByteBuffer = open_text("");
-                                                match |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init) {
-                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init);
+                                                transition selected_branch {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> handle_flag_step_10(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, is_flag, has_value, move kept),
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> handle_flag_step_11(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag, is_flag, has_value, move option_value_buffer)
+                                                }
+
+                                                machine handle_flag_step_10(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, is_flag: bool8, has_value: bool8, kept: |buffer_lib|::ByteBuffer) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires has_value {
                                                         |buffer_lib|::buffer_close(move kept);
                                                         |buffer_lib|::buffer_close(move flag_buffer);
                                                         fail_parse(move options, "failed reading option value")
-                                                    },
-                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                    }
+
+                                                machine handle_flag_step_11(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires has_value {
                                                         let option_value_storage: @[u8] = |pages|::as_slice::<u8>(@option_value_buffer.run);
                                                         let option_value_length: u64 = option_value_buffer.length;
                                                         transition option_value_length <= option_value_storage.length {
-                                                            false -> {
+                                                            false -> handle_flag_step_12(arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, is_flag, has_value, move option_value_buffer, option_value_length, option_value_storage),
+                                                            true -> handle_flag_step_13(table, arg_count, index, move flag_buffer, move options, flag_len, flag_storage, is_omega, is_help, flag, is_flag, has_value, move option_value_buffer, option_value_length, option_value_storage)
+                                                        }
+
+                                                        machine handle_flag_step_12(arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer, option_value_length: u64, option_value_storage: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires has_value
+                                                            requires option_value_length > option_value_storage.length {
                                                                 |buffer_lib|::buffer_close(move option_value_buffer);
                                                                 |buffer_lib|::buffer_close(move flag_buffer);
                                                                 fail_parse(move options, "corrupt option value slice")
-                                                            },
-                                                            true -> {
+                                                            }
+
+                                                        machine handle_flag_step_13(table: @|cli_io|::ArgumentTable, arg_count: u64, index: u64, flag_buffer: |buffer_lib|::ByteBuffer, options: OriginOptions, flag_len: u64, flag_storage: @[u8], is_omega: bool8, is_help: bool8, flag: @[u8], is_flag: bool8, has_value: bool8, option_value_buffer: |buffer_lib|::ByteBuffer, option_value_length: u64, option_value_storage: @[u8]) -> OriginOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index
+            requires flag_len <= flag_storage.length
+                    requires !(is_help)
+                        requires !(is_omega)
+                                    requires is_flag
+                                            requires has_value
+                                                            requires option_value_length <= option_value_storage.length {
                                                                 let updated: OriginOptions = apply_value(
                                                                     move options,
                                                                     flag,
@@ -270,23 +465,16 @@ machine main()
                                                                 );
                                                                 |buffer_lib|::buffer_close(move option_value_buffer);
                                                                 |buffer_lib|::buffer_close(move flag_buffer);
-                                                                match updated.valid {
+                                                                transition updated.valid {
                                                                     false -> move updated,
                                                                     true -> parse_loop(table, arg_count, index + 2u64, move updated)
                                                                 }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
-                            }
-                        }
-                }
+                            } }
             }
-        }
     }
 
     machine set_help(
@@ -422,7 +610,7 @@ machine main()
             roots_nul,
             error_message
         } = move options;
-        transition positional_count {
+        let outcome: OriginOptions = match positional_count {
             0u64 ->
                 OriginOptions {
                     valid: valid,
@@ -522,7 +710,8 @@ machine main()
                             error_message: move error_message
                         }
                 }
-        }
+        };
+        outcome
 
         machine append_root_nul(
             target: |buffer_lib|::ByteBuffer,
@@ -531,10 +720,11 @@ machine main()
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |buffer_lib|::buffer_push_slice(move target, root_slice) {
+            let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move target, root_slice) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_root } -> |buffer_lib|::buffer_push_slice(move with_root, "\x00")
-            }
+            };
+            outcome
         }
     }
 
@@ -561,7 +751,7 @@ machine main()
             roots_nul,
             error_message
         } = move options;
-        transition |buffer_lib|::bytes_equal(flag, "--packet") {
+        let outcome: OriginOptions = match |buffer_lib|::bytes_equal(flag, "--packet") {
             true ->
                 OriginOptions {
                     valid: valid,
@@ -689,7 +879,8 @@ machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch(
@@ -700,7 +891,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition options.show_help {
+        match options.show_help {
             true -> {
                 close_options(move options);
                 |console|::Console::write_line("usage: deployment_origins [--help] [--packet FILE] [--repo-root PATH] [--revision REV] [--imports FILE] | [SNAPSHOT REVISION REQUEST OUTPUT ROOTS... [--embedding PATH] [--omega | --reader PATH]]");
@@ -715,7 +906,7 @@ machine main()
                     },
                     true -> blocks? run_verify(move options)
                 }
-        }
+        };
     }
 
     machine run_verify(
@@ -738,7 +929,7 @@ machine main()
                 let root_init: |buffer_lib|::ByteBuffer = open_text("");
                 let explicit_root_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
                 let explicit_root_len: u64 = options.repo_root.length;
-                transition explicit_root_len <= explicit_root_storage.length {
+                match explicit_root_len <= explicit_root_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move root_init);
                         |buffer_lib|::buffer_close(move packet_buffer);
@@ -754,7 +945,7 @@ machine main()
                         )
                 }
             }
-        }
+        };
     }
 
     machine finish_with_root_res(
@@ -795,7 +986,7 @@ machine main()
                 close_options(move options);
                 |process_exit|::ProcessExit::exit_process(exit_code)
             }
-        }
+        };
     }
 
     machine load_packet_bytes(
@@ -807,17 +998,18 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let initial: |buffer_lib|::ByteBuffer = open_text("");
-        transition packet_path.length == 0u64 {
+        let outcome: |source_lib|::ReadFileOutcome = match packet_path.length == 0u64 {
             true -> blocks? |process_lib|::read_stdin_all(move initial),
             false -> {
                 let path_storage: @[u8] = |pages|::as_slice::<u8>(@packet_path.run);
                 let path_len: u64 = packet_path.length;
-                transition path_len <= path_storage.length {
+                match path_len <= path_storage.length {
                     false -> |source_lib|::ReadFileOutcome::Failed { buffer: move initial },
                     true -> blocks? |process_lib|::read_host_file_exact(@path_storage[0..path_len], move initial)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine load_optional_imports(
@@ -829,17 +1021,18 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let initial: |buffer_lib|::ByteBuffer = open_text("");
-        transition imports_path.length == 0u64 {
+        let outcome: |source_lib|::ReadFileOutcome = match imports_path.length == 0u64 {
             true -> |source_lib|::ReadFileOutcome::Ok { buffer: move initial },
             false -> {
                 let path_storage: @[u8] = |pages|::as_slice::<u8>(@imports_path.run);
                 let path_len: u64 = imports_path.length;
-                transition path_len <= path_storage.length {
+                match path_len <= path_storage.length {
                     false -> |source_lib|::ReadFileOutcome::Failed { buffer: move initial },
                     true -> blocks? |process_lib|::read_host_file_exact(@path_storage[0..path_len], move initial)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_check(
@@ -865,7 +1058,7 @@ machine main()
         let bounds_ok: bool8 = packet_buffer.length <= pkt_storage.length && root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length
             && imports_buffer.length <= imp_storage.length && options.roots_nul.length <= roots_storage.length && options.output_path.length <= out_storage.length
             && options.embedding_path.length <= emb_storage.length && options.reader_path.length <= reader_storage.length;
-        transition bounds_ok {
+        let outcome: i32 = match bounds_ok {
             false -> 1i32,
             true -> {
                 let pkt_slice: @[u8] = @pkt_storage[0..packet_buffer.length];
@@ -884,7 +1077,7 @@ machine main()
                             false -> true
                         }
                 };
-                transition reader_ok {
+                match reader_ok {
                     false -> {
                         |stderr_console|::ErrorConsole::write_line("--reader refused deployment packet");
                         1i32
@@ -906,7 +1099,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_and_check_omega_reader(
@@ -923,7 +1117,7 @@ machine main()
         let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
         let subdir_init: |buffer_lib|::ByteBuffer = open_text("omega-deployment-reader-");
         let subdir_res: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(move subdir_init, ticks);
-        match move subdir_res {
+        let outcome: bool8 = match move subdir_res {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |buffer_lib|::buffer_close(move temp_base);
@@ -931,7 +1125,7 @@ machine main()
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as subdir_buffer } -> {
                 let sub_backing: @[u8] = |pages|::as_slice::<u8>(@subdir_buffer.run);
-                transition temp_base.length <= temp_backing.length && subdir_buffer.length <= sub_backing.length {
+                match temp_base.length <= temp_backing.length && subdir_buffer.length <= sub_backing.length {
                     false -> {
                         |buffer_lib|::buffer_close(move subdir_buffer);
                         |buffer_lib|::buffer_close(move temp_base);
@@ -968,7 +1162,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_temp_base(
@@ -977,7 +1172,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        match |process_lib|::read_environment_dynamic("TMPDIR", open_text("")) {
+        let outcome: |buffer_lib|::ByteBuffer = match |process_lib|::read_environment_dynamic("TMPDIR", open_text("")) {
             |process_lib|::DynamicEnvironmentOutcome::Ok { buffer } ->
                 match buffer.length > 0u64 {
                     true -> move buffer,
@@ -994,7 +1189,8 @@ machine main()
                 |buffer_lib|::buffer_close(move buffer);
                 resolve_temp_windows_or_fallback()
             }
-        }
+        };
+        outcome
 
         machine resolve_temp_windows_or_fallback(
         ) -> |buffer_lib|::ByteBuffer
@@ -1002,7 +1198,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
             crashes? Trap
             crashes? Abort {
-            match |process_lib|::read_environment_dynamic("TEMP", open_text("")) {
+            let outcome: |buffer_lib|::ByteBuffer = match |process_lib|::read_environment_dynamic("TEMP", open_text("")) {
                 |process_lib|::DynamicEnvironmentOutcome::Ok { buffer } ->
                     match buffer.length > 0u64 {
                         true -> move buffer,
@@ -1019,7 +1215,8 @@ machine main()
                     |buffer_lib|::buffer_close(move buffer);
                     open_text("/tmp")
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1040,7 +1237,7 @@ machine main()
         );
         let omega_exe_res: |buffer_lib|::BufferGrowOutcome = |framing_lib|::join_path_segment(root_slice, "target/release/omega.exe", open_text(""));
         let omega_posix_res: |buffer_lib|::BufferGrowOutcome = |framing_lib|::join_path_segment(root_slice, "target/release/omega", open_text(""));
-        match move project_res {
+        let outcome: bool8 = match move project_res {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 close_grow(move omega_exe_res);
@@ -1067,7 +1264,8 @@ machine main()
                     true -> blocks? run_built_reader_program(build_dir_slice, pkt_slice)
                 }
             }
-        }
+        };
+        outcome
 
         machine close_grow(
             spawn_outcome: |buffer_lib|::BufferGrowOutcome
@@ -1082,7 +1280,7 @@ machine main()
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
                     |buffer_lib|::buffer_close(move buffer);
                 }
-            }
+            };
         }
 
         machine select_omega_tool_buffer(
@@ -1093,7 +1291,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            match move exe_res {
+            let outcome: |buffer_lib|::ByteBuffer = match move exe_res {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_exe_buffer } -> {
                     let executable_backing: @[u8] = |pages|::as_slice::<u8>(@omega_exe_buffer.run);
                     match omega_exe_buffer.length <= executable_backing.length && blocks? |source_lib|::host_path_exists(@executable_backing[0..omega_exe_buffer.length]) {
@@ -1111,7 +1309,8 @@ machine main()
                     |buffer_lib|::buffer_close(move kept);
                     blocks? select_posix_or_bare(move posix_res)
                 }
-            }
+            };
+            outcome
         }
 
         machine select_posix_or_bare(
@@ -1121,7 +1320,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            match move posix_res {
+            let outcome: |buffer_lib|::ByteBuffer = match move posix_res {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_posix_buffer } -> {
                     let posix_backing: @[u8] = |pages|::as_slice::<u8>(@omega_posix_buffer.run);
                     match omega_posix_buffer.length <= posix_backing.length && blocks? |source_lib|::host_path_exists(@posix_backing[0..omega_posix_buffer.length]) {
@@ -1136,7 +1335,8 @@ machine main()
                     |buffer_lib|::buffer_close(move kept);
                     open_text("omega")
                 }
-            }
+            };
+            outcome
         }
 
         machine invoke_omega_build(
@@ -1179,7 +1379,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match |framing_lib|::join_path_segment(build_dir_slice, "omega-program.exe", open_text("")) {
+            let outcome: bool8 = match |framing_lib|::join_path_segment(build_dir_slice, "omega-program.exe", open_text("")) {
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as reader_exe_path_buffer } -> {
                     let probe_status: i32 = blocks? check_optional_exe_reader(@reader_exe_path_buffer, pkt_slice);
                     |buffer_lib|::buffer_close(move reader_exe_path_buffer);
@@ -1193,7 +1393,8 @@ machine main()
                     |buffer_lib|::buffer_close(move kept);
                     blocks? run_posix_reader_program(build_dir_slice, pkt_slice)
                 }
-            }
+            };
+            outcome
         }
 
         machine check_optional_exe_reader(
@@ -1206,14 +1407,15 @@ machine main()
             crashes? Trap
             crashes? Abort {
             let executable_backing: @[u8] = |pages|::as_slice::<u8>(@reader_exe_path_buffer.run);
-            transition reader_exe_path_buffer.length <= executable_backing.length && blocks? |source_lib|::host_path_exists(@executable_backing[0..reader_exe_path_buffer.length]) {
+            let outcome: i32 = match reader_exe_path_buffer.length <= executable_backing.length && blocks? |source_lib|::host_path_exists(@executable_backing[0..reader_exe_path_buffer.length]) {
                 false -> -1i32,
                 true ->
                     match blocks? check_reader_drw2(@executable_backing[0..reader_exe_path_buffer.length], pkt_slice) {
                         true -> 1i32,
                         false -> 0i32
                     }
-            }
+            };
+            outcome
         }
 
         machine run_posix_reader_program(
@@ -1225,7 +1427,7 @@ machine main()
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match |framing_lib|::join_path_segment(build_dir_slice, "omega-program", open_text("")) {
+            let outcome: bool8 = match |framing_lib|::join_path_segment(build_dir_slice, "omega-program", open_text("")) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     false
@@ -1239,7 +1441,8 @@ machine main()
                     |buffer_lib|::buffer_close(move reader_posix_path_buffer);
                     ok
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1282,7 +1485,7 @@ machine main()
             let pkg_count: u64 = |buffer_lib|::read_u32_le(drw2, 4u64) as u64;
             let arena_size: u64 = |buffer_lib|::read_u32_le(drw2, 8u64) as u64;
             let expected_len: u64 = 12u64 +| (expected_rows *| 20u64);
-            transition magic_ok && pkg_count == view.package_count && arena_size == view.arena_length && drw2.length == expected_len && expected_rows <= 0x07FFFFFFFFFFFFFFu64 {
+            let outcome: bool8 = match magic_ok && pkg_count == view.package_count && arena_size == view.arena_length && drw2.length == expected_len && expected_rows <= 0x07FFFFFFFFFFFFFFu64 {
                 false -> false,
                 true ->
                     verify_rows_match(drw2, pkt_slice, view.unit_offset, 0u64, view.unit_count, 12u64) && verify_rows_match(
@@ -1293,7 +1496,8 @@ machine main()
                         view.build_source_count,
                         12u64 +| (view.unit_count *| 20u64)
                     )
-            }
+            };
+            outcome
         }
 
         machine verify_rows_match(
@@ -1309,20 +1513,35 @@ machine main()
             terminates by row_count - row_index {
             transition row_index == row_count {
                 true -> true,
-                false -> {
+                false -> verify_rows_match_advance(drw2, pkt_slice, pkt_table_base, row_index, row_count, drw2_base)
+            }
+
+            machine verify_rows_match_advance(drw2: @[u8], pkt_slice: @[u8], pkt_table_base: u64, row_index: u64, row_count: u64, drw2_base: u64) -> bool8
+            requires row_index <= row_count
+            reaches none
+            terminates by row_count - row_index
+                requires row_index != row_count {
                     let drw2_off: u64 = drw2_base +| (row_index *| 20u64);
                     let pkt_off: u64 = pkt_table_base +| (row_index *| 20u64);
                     transition drw2_off <= 0xFFFFFFFFFFFFFF00u64 && pkt_off <= 0xFFFFFFFFFFFFFF00u64 && drw2.length >= 20u64 && drw2_off <= drw2.length - 20u64
                             && pkt_slice.length >= 20u64 && pkt_off <= pkt_slice.length - 20u64 {
                         false -> false,
                         true ->
-                            match |buffer_lib|::bytes_equal(@drw2[drw2_off..(drw2_off + 20u64)], @pkt_slice[pkt_off..(pkt_off + 20u64)]) {
+                            verify_rows_match_step_2(drw2, pkt_slice, pkt_table_base, row_index, row_count, drw2_base, pkt_off, drw2_off)
+                    }
+
+                    machine verify_rows_match_step_2(drw2: @[u8], pkt_slice: @[u8], pkt_table_base: u64, row_index: u64, row_count: u64, drw2_base: u64, pkt_off: u64, drw2_off: u64) -> bool8
+            requires row_index <= row_count
+            reaches none
+            terminates by row_count - row_index
+                requires row_index != row_count
+                        requires drw2_off <= 0xFFFFFFFFFFFFFF00u64 && pkt_off <= 0xFFFFFFFFFFFFFF00u64 && drw2.length >= 20u64 && drw2_off <= drw2.length - 20u64
+                            && pkt_slice.length >= 20u64 && pkt_off <= pkt_slice.length - 20u64 { let selected_branch: bool8 = |buffer_lib|::bytes_equal(@drw2[drw2_off..(drw2_off + 20u64)], @pkt_slice[pkt_off..(pkt_off + 20u64)]);
+                            transition selected_branch {
                                 true -> verify_rows_match(drw2, pkt_slice, pkt_table_base, row_index + 1u64, row_count, drw2_base),
                                 false -> false
-                            }
-                    }
+                            } }
                 }
-            }
         }
     }
 
@@ -1342,7 +1561,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let rev_ok: bool8 = blocks? |git_ops|::check_revision(root_slice, rev_slice);
-        transition rev_ok {
+        let outcome: i32 = match rev_ok {
             false -> {
                 |stderr_console|::ErrorConsole::write_line("deployment revision must be a resolved commit OID");
                 1i32
@@ -1357,7 +1576,7 @@ machine main()
                     imp_slice
                 );
                 let |verify_lib|::VerifyOutcome { passed, detail } = move verify_res;
-                transition passed {
+                match passed {
                     false -> {
                         |cli_io|::stderr_write_buffer_line(@detail);
                         |buffer_lib|::buffer_close(move detail);
@@ -1386,7 +1605,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_embedded_constructor(
@@ -1401,7 +1621,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let lib_init: |buffer_lib|::ByteBuffer = open_text("");
-        match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", move lib_init) {
+        let outcome: bool8 = match blocks? |framing_lib|::pack_source_closure(root_slice, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", move lib_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1417,7 +1637,7 @@ machine main()
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as entry_path_buffer } -> {
                         let epsilon_backing: @[u8] = |pages|::as_slice::<u8>(@entry_path_buffer.run);
                         let ent_init: |buffer_lib|::ByteBuffer = open_text("");
-                        transition entry_path_buffer.length <= epsilon_backing.length {
+                        match entry_path_buffer.length <= epsilon_backing.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move ent_init);
                                 |buffer_lib|::buffer_close(move entry_path_buffer);
@@ -1448,7 +1668,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine embed_and_write(
@@ -1465,7 +1686,7 @@ machine main()
         crashes? Abort {
         let lr: @[u8] = |pages|::as_slice::<u8>(@library_buffer.run);
         let er: @[u8] = |pages|::as_slice::<u8>(@entry_source_buffer.run);
-        transition library_buffer.length <= lr.length && entry_source_buffer.length <= er.length {
+        let outcome: bool8 = match library_buffer.length <= lr.length && entry_source_buffer.length <= er.length {
             false -> false,
             true -> {
                 let emb_init: |buffer_lib|::ByteBuffer = open_text("");
@@ -1491,7 +1712,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_graph_verify(
@@ -1506,7 +1728,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |verify_lib|::load_historical_construct_graph(root_slice, rev_slice) {
+        let outcome: i32 = match blocks? |verify_lib|::load_historical_construct_graph(root_slice, rev_slice) {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
                 |stderr_console|::ErrorConsole::write_line("failed loading hosted graph");
                 1i32
@@ -1523,7 +1745,7 @@ machine main()
                 );
                 |hosted_graph|::hosted_graph_close(move active_graph);
                 let |verify_lib|::VerifyOutcome { passed, detail } = move verify_res;
-                transition passed {
+                match passed {
                     true -> {
                         |buffer_lib|::buffer_close(move detail);
                         |console|::Console::write_line("deployment_origins: verified");
@@ -1536,6 +1758,7 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

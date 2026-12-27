@@ -13,5 +13,5 @@ public machine main() -> u8 {
     mutable p: Prog;
     p.function_count = 4u64;
     p.functions[2] = 3u64;
-    match lookup(@p, 3u64) == 2u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match lookup(@p, 3u64) == 2u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

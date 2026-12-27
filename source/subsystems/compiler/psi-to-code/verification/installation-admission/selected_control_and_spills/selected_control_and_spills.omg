@@ -112,7 +112,8 @@ public data FunctionCpuOriginsCounts [copy] {
 machine bit_for_block(
     right: u64
 ) -> u64
-    requires right < MAX_BLOCKS {
+    requires right < MAX_BLOCKS
+{
     1 << right
 }
 
@@ -127,15 +128,17 @@ machine validate_blocks_succs(
     inner_index: u64
 ) -> u64
     requires succ_n <= succs.length && inner_index <= succ_n
-    terminates by succ_n - inner_index {
-    transition inner_index < succ_n {
+    terminates by succ_n - inner_index
+{
+    let outcome: u64 = match inner_index < succ_n {
         true ->
             match succs[inner_index] >= block_count {
                 true -> ERR_BRANCH_OUTSIDE_FN,
                 false -> validate_blocks_succs(succs, succ_n, block_count, inner_index + 1)
             },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_loop(
@@ -145,8 +148,9 @@ machine validate_blocks_loop(
 ) -> u64
     requires block_count <=
     blocks.length && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: u64 = match index < block_count {
         true -> {
             let block: SelectedBlockInput = blocks[index];
             match block.block_id != index {
@@ -165,7 +169,8 @@ machine validate_blocks_loop(
             }
         },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 machine copy_positions_loop(
@@ -175,14 +180,15 @@ machine copy_positions_loop(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index];
             copy_positions_loop(source, destination, count, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine is_positions_sorted(
@@ -191,15 +197,17 @@ machine is_positions_sorted(
     index: u64
 ) -> bool8
     requires count <= position.length && index <= count
-    terminates by count - index {
-    transition count > 0 && index < count - 1 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 0 && index < count - 1 {
         true ->
             match position[index].instr_id <= position[index + 1].instr_id {
                 true -> is_positions_sorted(position, count, index + 1),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_positions(
@@ -208,9 +216,10 @@ machine sift_down_positions(
     root_index: u64
 )
     requires heap_size <= position.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_size - tail_count;
@@ -224,7 +233,7 @@ machine sift_down_positions(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && position[largest_child].instr_id > position[root_index].instr_id {
+            match heap_size - largest_child < heap_size - root_index && position[largest_child].instr_id > position[root_index].instr_id {
                 true -> {
                     let saved_root: InstrPos = position[root_index];
                     position[root_index] = position[largest_child];
@@ -235,7 +244,7 @@ machine sift_down_positions(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_positions_heap(
@@ -244,15 +253,16 @@ machine build_positions_heap(
     remaining: u64
 )
     requires heap_size <= position.length && remaining <= heap_size
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_positions(position, heap_size, root_index);
             build_positions_heap(position, heap_size, root_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_positions_heap(
@@ -260,8 +270,9 @@ machine extract_positions_heap(
     heap_size: u64
 )
     requires heap_size <= position.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
             let saved_root: InstrPos = position[0u64];
@@ -271,14 +282,15 @@ machine extract_positions_heap(
             extract_positions_heap(position, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_positions_heapsort(
     position: @mutable [InstrPos],
     count: u64
 )
-    requires count <= position.length {
+    requires count <= position.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -289,7 +301,7 @@ machine sort_positions_heapsort(
             };
             extract_positions_heap(position, count)
         }
-    }
+    };
 }
 
 machine has_dup_pos(
@@ -298,15 +310,17 @@ machine has_dup_pos(
     index: u64
 ) -> bool8
     requires count <= position.length && index <= count
-    terminates by count - index {
-    transition count > 0 && index < count - 1 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 0 && index < count - 1 {
         true ->
             match position[index].instr_id == position[index + 1].instr_id {
                 true -> true,
                 false -> has_dup_pos(position, count, index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine add_block_succs_to_mask(
@@ -317,8 +331,9 @@ machine add_block_succs_to_mask(
     mask: u64
 ) -> u64
     requires succ_n <= succs.length && block_count <= MAX_BLOCKS && inner_index <= succ_n
-    terminates by succ_n - inner_index {
-    transition inner_index < succ_n {
+    terminates by succ_n - inner_index
+{
+    let outcome: u64 = match inner_index < succ_n {
         true -> {
             let nxt: u64 = succs[inner_index];
             let next_mask: u64 = match nxt < block_count {
@@ -328,7 +343,8 @@ machine add_block_succs_to_mask(
             add_block_succs_to_mask(succs, succ_n, block_count, inner_index + 1, next_mask)
         },
         false -> mask
-    }
+    };
+    outcome
 }
 
 machine reach_step_blocks(
@@ -339,8 +355,9 @@ machine reach_step_blocks(
 ) -> u64
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: u64 = match index < block_count {
         true -> {
             let next_mask: u64 = match (mask & bit_for_block(index)) != 0 {
                 true -> {
@@ -355,7 +372,8 @@ machine reach_step_blocks(
             reach_step_blocks(blocks, block_count, index + 1, next_mask)
         },
         false -> mask
-    }
+    };
+    outcome
 }
 
 machine compute_reachable_mask(
@@ -366,8 +384,9 @@ machine compute_reachable_mask(
 ) -> u64
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && remaining_passes <= MAX_BLOCKS
-    terminates by remaining_passes {
-    transition remaining_passes > 0 {
+    terminates by remaining_passes
+{
+    let outcome: u64 = match remaining_passes > 0 {
         true -> {
             let next_mask: u64 = reach_step_blocks(blocks, block_count, 0, mask);
             match next_mask == mask {
@@ -376,7 +395,8 @@ machine compute_reachable_mask(
             }
         },
         false -> mask
-    }
+    };
+    outcome
 }
 
 machine block_has_succ(
@@ -386,15 +406,17 @@ machine block_has_succ(
     inner_index: u64
 ) -> bool8
     requires succ_n <= succs.length && inner_index <= succ_n
-    terminates by succ_n - inner_index {
-    transition inner_index < succ_n {
+    terminates by succ_n - inner_index
+{
+    let outcome: bool8 = match inner_index < succ_n {
         true ->
             match succs[inner_index] == target {
                 true -> true,
                 false -> block_has_succ(succs, succ_n, target, inner_index + 1)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine intersect_preds_for_block(
@@ -408,8 +430,9 @@ machine intersect_preds_for_block(
 ) -> u64
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && block_count <= doms.length && position <= block_count
-    terminates by block_count - position {
-    transition position < block_count {
+    terminates by block_count - position
+{
+    let outcome: u64 = match position < block_count {
         true -> {
             let next_acc: u64 = match (reachable_mask & bit_for_block(position)) != 0 {
                 true -> {
@@ -424,7 +447,8 @@ machine intersect_preds_for_block(
             intersect_preds_for_block(blocks, block_count, target, reachable_mask, doms, position + 1, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine init_dominators_loop(
@@ -435,8 +459,9 @@ machine init_dominators_loop(
     index: u64
 )
     requires block_count <= MAX_BLOCKS && block_count <= doms.length && entry < block_count && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    match index < block_count {
         true -> {
             doms[index] = match index == entry {
                 true -> bit_for_block(entry),
@@ -445,7 +470,7 @@ machine init_dominators_loop(
             init_dominators_loop(doms, block_count, entry, reachable_mask, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine dom_pass_blocks(
@@ -459,8 +484,9 @@ machine dom_pass_blocks(
 ) -> bool8
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && block_count <= doms.length && entry < block_count && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index < block_count {
         true -> {
             let next_changed: bool8 = match index != entry && (reachable_mask & bit_for_block(index)) != 0 {
                 true -> {
@@ -479,7 +505,8 @@ machine dom_pass_blocks(
             dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, index + 1, next_changed)
         },
         false -> changed
-    }
+    };
+    outcome
 }
 
 machine compute_dominators_loop(
@@ -492,15 +519,16 @@ machine compute_dominators_loop(
 )
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && block_count <= doms.length && entry < block_count && remaining_passes <= MAX_BLOCKS
-    terminates by remaining_passes {
-    transition remaining_passes > 0 {
+    terminates by remaining_passes
+{
+    match remaining_passes > 0 {
         true ->
             match dom_pass_blocks(blocks, block_count, entry, reachable_mask, doms, 0, false) {
                 true -> compute_dominators_loop(blocks, block_count, entry, reachable_mask, doms, remaining_passes - 1),
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 public machine build_control_graph(
@@ -511,7 +539,7 @@ public machine build_control_graph(
     pos_count: u64
 ) -> ControlGraph {
     mutable out: ControlGraph;
-    match block_count > MAX_BLOCKS || block_count > blocks.length || pos_count > MAX_INSTRS || pos_count > raw_positions.length {
+    let outcome: ControlGraph = match block_count > MAX_BLOCKS || block_count > blocks.length || pos_count > MAX_INSTRS || pos_count > raw_positions.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
@@ -568,7 +596,8 @@ public machine build_control_graph(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_pos(
@@ -579,8 +608,9 @@ machine binary_search_pos(
 ) -> u64
     requires lo <= hi && hi <= position.length
     ensures result <= position.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
@@ -599,7 +629,8 @@ machine binary_search_pos(
             }
         },
         false -> position.length
-    }
+    };
+    outcome
 }
 
 machine validate_positions_blocks(
@@ -609,15 +640,17 @@ machine validate_positions_blocks(
     index: u64
 ) -> u64
     requires count <= position.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match position[index].block_idx >= block_count {
                 true -> ERR_INSTR_OUTSIDE_CFG,
                 false -> validate_positions_blocks(position, count, block_count, index + 1u64)
             },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 // Copies `raw_positions[0..pos_count]` into `positions_out`, sorts by `instr_id`
@@ -629,7 +662,7 @@ public machine index_instr_positions_slice(
     block_count: u64,
     positions_out: @mutable [InstrPos]
 ) -> u64 {
-    match pos_count > raw_positions.length || pos_count > positions_out.length {
+    let outcome: u64 = match pos_count > raw_positions.length || pos_count > positions_out.length {
         true -> ERR_CAPACITY,
         false -> {
             copy_positions_loop(raw_positions, positions_out, pos_count, 0u64);
@@ -642,7 +675,8 @@ public machine index_instr_positions_slice(
                 false -> validate_positions_blocks(positions_out, pos_count, block_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded `graph_precedes` over sorted `positions[0..pos_count]` and Euler-tour
@@ -655,7 +689,7 @@ public machine graph_precedes_slice(
     first_id: u64,
     last_id: u64
 ) -> PrecedesResult {
-    match pos_count > positions.length || dom_tin.length != dom_tout.length {
+    let outcome: PrecedesResult = match pos_count > positions.length || dom_tin.length != dom_tout.length {
         true -> PrecedesResult { status: ERR_CAPACITY, value: 0u64 },
         false ->
             match !is_positions_sorted(positions, pos_count, 0u64) {
@@ -699,7 +733,8 @@ public machine graph_precedes_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded `graph_block_dominates` over sorted `positions[0..pos_count]` and
@@ -712,7 +747,7 @@ public machine graph_block_dominates_slice(
     block_id: u64,
     instr_id: u64
 ) -> PrecedesResult {
-    match pos_count > positions.length || dom_tin.length != dom_tout.length {
+    let outcome: PrecedesResult = match pos_count > positions.length || dom_tin.length != dom_tout.length {
         true -> PrecedesResult { status: ERR_CAPACITY, value: 0u64 },
         false ->
             match !is_positions_sorted(positions, pos_count, 0u64) {
@@ -749,7 +784,8 @@ public machine graph_block_dominates_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -762,7 +798,7 @@ public machine writer_merge(
 ) -> SpillWriter {
     let cur_invalid: bool8 = current.tag > WRITER_DIFFERENT || (current.tag == WRITER_STORE && current.store_id == 0u64);
     let incoming_invalid: bool8 = incoming.tag > WRITER_DIFFERENT || (incoming.tag == WRITER_STORE && incoming.store_id == 0u64);
-    match cur_invalid || incoming_invalid {
+    let outcome: SpillWriter = match cur_invalid || incoming_invalid {
         true -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 },
         false ->
             match incoming.tag == WRITER_UNREACHABLE || (current.tag == incoming.tag && current.store_id == incoming.store_id) {
@@ -773,7 +809,8 @@ public machine writer_merge(
                         false -> SpillWriter { tag: WRITER_DIFFERENT, store_id: 0 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine propagate_to_succs(
@@ -786,8 +823,9 @@ machine propagate_to_succs(
     changed: bool8
 ) -> bool8
     requires succ_n <= succs.length && block_count <= entries.length && inner_index <= succ_n
-    terminates by succ_n - inner_index {
-    transition inner_index < succ_n {
+    terminates by succ_n - inner_index
+{
+    let outcome: bool8 = match inner_index < succ_n {
         true -> {
             let nxt: u64 = succs[inner_index];
             let next_changed: bool8 = match nxt < block_count && nxt < entries.length {
@@ -807,7 +845,8 @@ machine propagate_to_succs(
             propagate_to_succs(succs, succ_n, block_count, outgoing, entries, inner_index + 1, next_changed)
         },
         false -> changed
-    }
+    };
+    outcome
 }
 
 machine spill_flow_pass(
@@ -820,8 +859,9 @@ machine spill_flow_pass(
 ) -> bool8
     requires block_count <=
     blocks.length && block_count <= last_stores.length && block_count <= entries.length && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index < block_count {
         true -> {
             let ent: SpillWriter = entries[index];
             let next_changed: bool8 = match ent.tag == WRITER_UNREACHABLE {
@@ -842,7 +882,8 @@ machine spill_flow_pass(
             spill_flow_pass(blocks, block_count, last_stores, entries, index + 1, next_changed)
         },
         false -> changed
-    }
+    };
+    outcome
 }
 
 machine zero_spill_entries(
@@ -851,14 +892,15 @@ machine zero_spill_entries(
     index: u64
 )
     requires count <= entries.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             entries[index] = SpillWriter { tag: WRITER_UNREACHABLE, store_id: 0u64 };
             zero_spill_entries(entries, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine spill_flow_fixpoint(
@@ -870,15 +912,16 @@ machine spill_flow_fixpoint(
 )
     requires block_count <=
     blocks.length && block_count <= last_stores.length && block_count <= entries.length
-    terminates by remaining_passes {
-    transition remaining_passes > 0u64 {
+    terminates by remaining_passes
+{
+    match remaining_passes > 0u64 {
         true ->
             match spill_flow_pass(blocks, block_count, last_stores, entries, 0u64, false) {
                 true -> spill_flow_fixpoint(blocks, block_count, last_stores, entries, remaining_passes - 1u64),
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 // Unbounded reaching-writer spill dataflow over `SelectedBlockInput` blocks
@@ -890,7 +933,7 @@ public machine compute_spill_entries_slice(
     last_stores: @[u64],
     entries_out: @mutable [SpillWriter]
 ) -> u64 {
-    match block_count > blocks.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
+    let outcome: u64 = match block_count > blocks.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
         true -> ERR_CAPACITY,
         false -> {
             let brc: u64 = validate_blocks_loop(blocks, block_count, 0u64);
@@ -908,7 +951,8 @@ public machine compute_spill_entries_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_csr_succ_targets(
@@ -919,15 +963,17 @@ machine validate_csr_succ_targets(
     index: u64
 ) -> u64
     requires start <= index && index <= end && end <= succ_targets.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true ->
             match succ_targets[index] >= block_count {
                 true -> ERR_BRANCH_OUTSIDE_FN,
                 false -> validate_csr_succ_targets(succ_targets, start, end, block_count, index + 1u64)
             },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 machine validate_csr_succ_offsets(
@@ -937,8 +983,9 @@ machine validate_csr_succ_offsets(
     right: u64
 ) -> u64
     requires block_count < succ_offsets.length && right <= block_count
-    terminates by block_count - right {
-    transition right < block_count {
+    terminates by block_count - right
+{
+    let outcome: u64 = match right < block_count {
         true -> {
             let state: u64 = succ_offsets[right];
             let entry: u64 = succ_offsets[right + 1u64];
@@ -954,7 +1001,8 @@ machine validate_csr_succ_offsets(
             }
         },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 machine spill_flow_csr_pass(
@@ -967,8 +1015,9 @@ machine spill_flow_csr_pass(
     changed: bool8
 ) -> bool8
     requires block_count < succ_offsets.length && block_count <= last_stores.length && block_count <= entries.length && index <= block_count
-    terminates by block_count - index {
-    transition index < block_count {
+    terminates by block_count - index
+{
+    let outcome: bool8 = match index < block_count {
         true -> {
             let ent: SpillWriter = entries[index];
             let next_changed: bool8 = match ent.tag == WRITER_UNREACHABLE {
@@ -990,7 +1039,8 @@ machine spill_flow_csr_pass(
             spill_flow_csr_pass(block_count, succ_offsets, succ_targets, last_stores, entries, index + 1u64, next_changed)
         },
         false -> changed
-    }
+    };
+    outcome
 }
 
 machine spill_flow_csr_fixpoint(
@@ -1002,15 +1052,16 @@ machine spill_flow_csr_fixpoint(
     remaining_passes: u64
 )
     requires block_count < succ_offsets.length && block_count <= last_stores.length && block_count <= entries.length
-    terminates by remaining_passes {
-    transition remaining_passes > 0u64 {
+    terminates by remaining_passes
+{
+    match remaining_passes > 0u64 {
         true ->
             match spill_flow_csr_pass(block_count, succ_offsets, succ_targets, last_stores, entries, 0u64, false) {
                 true -> spill_flow_csr_fixpoint(block_count, succ_offsets, succ_targets, last_stores, entries, remaining_passes - 1u64),
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 // Unbounded reaching-writer spill dataflow over CSR successors (no fixed block
@@ -1023,7 +1074,7 @@ public machine compute_spill_entries_csr_slice(
     last_stores: @[u64],
     entries_out: @mutable [SpillWriter]
 ) -> u64 {
-    match block_count >= succ_offsets.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
+    let outcome: u64 = match block_count >= succ_offsets.length || block_count > last_stores.length || block_count > entries_out.length || block_count > 3074457345618258600u64 {
         true -> ERR_CAPACITY,
         false -> {
             let vrc: u64 = validate_csr_succ_offsets(succ_offsets, succ_targets, block_count, 0u64);
@@ -1041,7 +1092,8 @@ public machine compute_spill_entries_csr_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stores_is_sorted(
@@ -1050,8 +1102,9 @@ machine stores_is_sorted(
     index: u64
 ) -> bool8
     requires count <= stores.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match stores[index].store_id == 0u64 {
                 true -> false,
@@ -1062,7 +1115,8 @@ machine stores_is_sorted(
                     }
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search for the last store in sorted `stores[0..n]` with
@@ -1072,9 +1126,10 @@ machine find_last_store_before(
     count: u64,
     load_pos: u64
 ) -> u64
-    requires count <= stores.length {
+    requires count <= stores.length
+{
     let ub: u64 = lower_bound_pos(stores, 0u64, count, load_pos);
-    match ub > 0u64 && ub <= count {
+    transition ub > 0u64 && ub <= count {
         true -> stores[ub - 1u64].store_id,
         false -> 0u64
     }
@@ -1087,8 +1142,9 @@ machine find_last_store_before(
     ) -> u64
         requires lo <= hi && hi <= stores.length
         ensures result <= hi
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
@@ -1101,7 +1157,8 @@ machine find_last_store_before(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -1115,7 +1172,7 @@ public machine resolve_spill_writer_slice(
     store_count: u64,
     load_pos: u64
 ) -> ResolvedWriter {
-    match block_count > entries.length || store_count > stores_in_block.length {
+    let outcome: ResolvedWriter = match block_count > entries.length || store_count > stores_in_block.length {
         true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0u64 },
         false ->
             match !stores_is_sorted(stores_in_block, store_count, 0u64) {
@@ -1146,7 +1203,8 @@ public machine resolve_spill_writer_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1159,15 +1217,17 @@ machine validate_cpu_origin_instrs(
     index: u64
 ) -> bool8
     requires count <= instrs.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match instrs[index].kind > KIND_PRIVILEGED_CRASH {
                 true -> false,
                 false -> validate_cpu_origin_instrs(instrs, count, index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine capture_cpu_origins_slice_loop(
@@ -1187,8 +1247,9 @@ machine capture_cpu_origins_slice_loop(
     requires unmask_ids.length == unmask_kinds.length && u_n <= unmask_ids.length
     requires c_n <= indirect_call_ids.length
     requires msr_ids.length == msr_access.length && m_n <= msr_ids.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: FunctionCpuOriginsCounts = match index < count {
         true -> {
             let current: CpuOriginInstr = instrs[index];
             match current.kind == KIND_INDIRECT_CALL {
@@ -1303,7 +1364,8 @@ machine capture_cpu_origins_slice_loop(
                 indirect_call_count: c_n,
                 msr_count: m_n
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded CPU-origin capture writing into caller-owned output slices.
@@ -1317,8 +1379,9 @@ public machine capture_function_cpu_origins_slice(
     msr_access_out: @mutable [u64]
 ) -> FunctionCpuOriginsCounts
     requires unmask_ids_out.length == unmask_kinds_out.length
-    requires msr_ids_out.length == msr_access_out.length {
-    match count > instrs.length {
+    requires msr_ids_out.length == msr_access_out.length
+{
+    let outcome: FunctionCpuOriginsCounts = match count > instrs.length {
         true -> FunctionCpuOriginsCounts {
                 status: ERR_CAPACITY,
                 unmask_count: 0u64,
@@ -1348,7 +1411,8 @@ public machine capture_function_cpu_origins_slice(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine verify_priv_term_blocks(
@@ -1359,8 +1423,9 @@ machine verify_priv_term_blocks(
 ) -> u64
     requires count <=
     blocks.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let block: SelectedBlockInput = blocks[index];
             match block.has_trap_terminator > 1u64 || block.has_body_privileged_crash > 1u64 || block.terminator_kind > KIND_PRIVILEGED_CRASH {
@@ -1380,7 +1445,8 @@ machine verify_priv_term_blocks(
             }
         },
         false -> SCS_OK
-    }
+    };
+    outcome
 }
 
 // Unbounded privileged termination verification over arbitrary-length block slices.
@@ -1396,7 +1462,7 @@ public machine verify_privileged_termination_slice(
     blocks: @[SelectedBlockInput],
     block_count: u64
 ) -> u64 {
-    match block_count > blocks.length {
+    let outcome: u64 = match block_count > blocks.length {
         true -> ERR_CAPACITY,
         false ->
             match has_execution > 1u64 || has_bootstrap_assumption > 1u64 {
@@ -1414,7 +1480,8 @@ public machine verify_privileged_termination_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const UNREACHABLE_CONTROL_BLOCK: u64 = 18446744073709551615u64;
@@ -1426,15 +1493,17 @@ public machine control_euler_dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool8
-    requires dom_tin.length == dom_tout.length {
-    transition dominator_block < dom_tin.length && target_block < dom_tin.length {
+    requires dom_tin.length == dom_tout.length
+{
+    let outcome: bool8 = match dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
         true -> {
             let dom_in: u64 = dom_tin[dominator_block];
             let target_in: u64 = dom_tin[target_block];
             dom_in != 0u64 && target_in != 0u64 && dom_in <= target_in && dom_tout[target_block] <= dom_tout[dominator_block]
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors CSR dominator-tree child scatter + iterative Euler tour in `control.rs::compute_euler_dominators`.
@@ -1456,10 +1525,11 @@ public machine build_control_dominator_euler_from_idom(
     requires dom_tin.length == idom.length
     requires dom_tout.length == idom.length
     requires walk_nodes.length >= idom.length
-    requires walk_cursors.length == walk_nodes.length {
+    requires walk_cursors.length == walk_nodes.length
+{
     zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
     child_offsets[0u64] = 0u64;
-    transition entry_block < idom.length && idom[entry_block] == entry_block && validate_idom(idom, 0u64) {
+    let selected_outcome: u64 = match entry_block < idom.length && idom[entry_block] == entry_block && validate_idom(idom, 0u64) {
         false -> 0u64,
         true -> {
             match count_children(idom, entry_block, child_counts, 0u64) {
@@ -1500,15 +1570,17 @@ public machine build_control_dominator_euler_from_idom(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine validate_idom(
         idom_slice: @[u64],
         block_index: u64
     ) -> bool8
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index {
-        transition block_index < idom_slice.length {
+        terminates by idom_slice.length - block_index
+    {
+        let outcome: bool8 = match block_index < idom_slice.length {
             false -> true,
             true -> {
                 let position: u64 = idom_slice[block_index];
@@ -1517,7 +1589,8 @@ public machine build_control_dominator_euler_from_idom(
                     false -> validate_idom(idom_slice, block_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_reachable_idom(
@@ -1528,8 +1601,9 @@ public machine build_control_dominator_euler_from_idom(
         requires idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length && accumulator <= block_index
         ensures result <= idom_slice.length
-        terminates by idom_slice.length - block_index {
-        transition block_index < idom_slice.length {
+        terminates by idom_slice.length - block_index
+    {
+        let outcome: u64 = match block_index < idom_slice.length {
             false -> accumulator,
             true -> {
                 let next_acc: u64 = match idom_slice[block_index] != UNREACHABLE_CONTROL_BLOCK {
@@ -1538,7 +1612,8 @@ public machine build_control_dominator_euler_from_idom(
                 };
                 count_reachable_idom(idom_slice, block_index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine zero_block_state(
@@ -1549,8 +1624,9 @@ public machine build_control_dominator_euler_from_idom(
     )
         requires counts.length == tin.length && tin.length == tout.length
         requires block_index <= counts.length
-        terminates by counts.length - block_index {
-        transition block_index < counts.length {
+        terminates by counts.length - block_index
+    {
+        match block_index < counts.length {
             false -> {},
             true -> {
                 counts[block_index] = 0u64;
@@ -1558,7 +1634,7 @@ public machine build_control_dominator_euler_from_idom(
                 tout[block_index] = 0u64;
                 zero_block_state(counts, tin, tout, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_children(
@@ -1569,15 +1645,16 @@ public machine build_control_dominator_euler_from_idom(
     ) -> bool8
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index {
-        transition block_index < idom_slice.length {
+        terminates by idom_slice.length - block_index
+    {
+        let outcome: bool8 = match block_index < idom_slice.length {
             false -> true,
             true -> {
                 let dom_parent: u64 = idom_slice[block_index];
-                transition block_index != entry && dom_parent < counts.length {
+                match block_index != entry && dom_parent < counts.length {
                     true -> {
                         let existing_count: u64 = counts[dom_parent];
-                        transition existing_count < 1048576u64 {
+                        match existing_count < 1048576u64 {
                             true -> {
                                 counts[dom_parent] = existing_count + 1u64;
                                 count_children(idom_slice, entry, counts, block_index + 1u64)
@@ -1588,7 +1665,8 @@ public machine build_control_dominator_euler_from_idom(
                     false -> count_children(idom_slice, entry, counts, block_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum(
@@ -1598,13 +1676,14 @@ public machine build_control_dominator_euler_from_idom(
     ) -> bool8
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
-        terminates by counts.length - block_index {
-        transition block_index < counts.length {
+        terminates by counts.length - block_index
+    {
+        let outcome: bool8 = match block_index < counts.length {
             false -> true,
             true -> {
                 let prev_offset: u64 = offsets[block_index];
                 let child_count: u64 = counts[block_index];
-                transition prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
+                match prev_offset <= 1073741824u64 && child_count <= 1073741824u64 {
                     true -> {
                         offsets[block_index + 1u64] = prev_offset + child_count;
                         prefix_sum(counts, offsets, block_index + 1u64)
@@ -1612,7 +1691,8 @@ public machine build_control_dominator_euler_from_idom(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_cursors(
@@ -1622,14 +1702,15 @@ public machine build_control_dominator_euler_from_idom(
     )
         requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
-        terminates by cursors.length - block_index {
-        transition block_index < cursors.length {
+        terminates by cursors.length - block_index
+    {
+        match block_index < cursors.length {
             false -> {},
             true -> {
                 cursors[block_index] = offsets[block_index];
                 copy_cursors(offsets, cursors, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine scatter_children(
@@ -1641,15 +1722,16 @@ public machine build_control_dominator_euler_from_idom(
     ) -> bool8
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index {
-        transition block_index < idom_slice.length {
+        terminates by idom_slice.length - block_index
+    {
+        let outcome: bool8 = match block_index < idom_slice.length {
             false -> true,
             true -> {
                 let dom_parent: u64 = idom_slice[block_index];
-                transition block_index != entry && dom_parent < cursors.length {
+                match block_index != entry && dom_parent < cursors.length {
                     true -> {
                         let write_pos: u64 = cursors[dom_parent];
-                        transition write_pos < targets.length {
+                        match write_pos < targets.length {
                             true -> {
                                 targets[write_pos] = block_index;
                                 cursors[dom_parent] = write_pos + 1u64;
@@ -1661,7 +1743,8 @@ public machine build_control_dominator_euler_from_idom(
                     false -> scatter_children(idom_slice, entry, cursors, targets, block_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine euler_dfs(
@@ -1678,8 +1761,9 @@ public machine build_control_dominator_euler_from_idom(
         requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
-        terminates by budget {
-        transition stack_len == 0u64 {
+        terminates by budget
+    {
+        let outcome: u64 = match stack_len == 0u64 {
             true -> timer,
             false ->
                 match budget == 0u64 {
@@ -1761,6 +1845,7 @@ public machine build_control_dominator_euler_from_idom(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

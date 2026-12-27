@@ -10,7 +10,7 @@ machine bad(items: @[u64], count: u64) -> u64
     requires count <= items.length
 {
     let lk: Lookup = find(items, count);
-    match !lk.found {
+    transition !lk.found {
         true -> items[lk.position],
         false -> 0u64
     }

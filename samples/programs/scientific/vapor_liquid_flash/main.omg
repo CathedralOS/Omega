@@ -34,10 +34,10 @@ machine main(
         terminates?
         blocks?
         crashes? Trap {
-        transition blocks? |input|::validate(raw, feed) {
+        match blocks? |input|::validate(raw, feed) {
             true -> solve(feed, solution),
             false -> invalid()
-        }
+        };
     }
 
     machine solve(
@@ -69,10 +69,10 @@ machine main(
     )
         terminates?
         crashes? Trap {
-        transition |flash|::verify(feed, solution) {
+        match |flash|::verify(feed, solution) {
             true -> done(feed, solution),
             false -> failed()
-        }
+        };
     }
 
     machine done(

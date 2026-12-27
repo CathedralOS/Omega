@@ -22,14 +22,15 @@ machine cmp_u64(
     first_value: u64,
     second_value: u64
 ) -> i8 {
-    match first_value < second_value {
+    let outcome: i8 = match first_value < second_value {
         true -> -1i8,
         false ->
             match first_value > second_value {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_opt_u64(
@@ -38,7 +39,7 @@ machine cmp_opt_u64(
     has_y: bool8,
     second_value: u64
 ) -> i8 {
-    match !has_x && !has_y {
+    let outcome: i8 = match !has_x && !has_y {
         true -> 0i8,
         false ->
             match !has_x {
@@ -49,7 +50,8 @@ machine cmp_opt_u64(
                         false -> cmp_u64(first_value, second_value)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ResolvedStructuralPathSegment::cmp` (total ordering across all 10 variants).
@@ -57,7 +59,7 @@ public machine resolved_segment_cmp(
     length: ResolvedSegment,
     range_value: ResolvedSegment
 ) -> i8 {
-    match length.kind < range_value.kind {
+    let outcome: i8 = match length.kind < range_value.kind {
         true -> -1i8,
         false ->
             match length.kind > range_value.kind {
@@ -88,7 +90,8 @@ public machine resolved_segment_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolved_segment_eq(
@@ -126,26 +129,29 @@ machine declared_lifetime_static_step(
 ) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: bool8 = match segment_index == segment_count {
         true -> true,
         false -> {
             let segment_kind: u8 = segments[segment_index].kind;
             let ok: bool8 = segment_kind == PSEG_FIELD || segment_kind == PSEG_CASE || segment_kind == PSEG_FIXED_INDEX || segment_kind == PSEG_REFERENT
                 || segment_kind == PSEG_ALL_ELEMENTS;
-            transition ok {
+            match ok {
                 false -> false,
                 true -> declared_lifetime_static_step(segments, segment_index + 1u64, segment_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declared_lifetime_path_is_static(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool8
-    requires segment_count <= segments.length {
+    requires segment_count <= segments.length
+{
     declared_lifetime_static_step(segments, 0u64, segment_count)
 }
 
@@ -156,24 +162,27 @@ machine is_static_path_step(
 ) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: bool8 = match segment_index == segment_count {
         true -> true,
         false -> {
             let segment_kind: u8 = segments[segment_index].kind;
-            transition segment_kind == PSEG_ALL_ELEMENTS || segment_kind == PSEG_RUNTIME_INDEX {
+            match segment_kind == PSEG_ALL_ELEMENTS || segment_kind == PSEG_RUNTIME_INDEX {
                 true -> false,
                 false -> is_static_path_step(segments, segment_index + 1u64, segment_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_static_structural_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool8
-    requires segment_count <= segments.length {
+    requires segment_count <= segments.length
+{
     is_static_path_step(segments, 0u64, segment_count)
 }
 
@@ -185,8 +194,9 @@ machine is_scalar_store_path_step(
 ) -> bool8
     requires segment_index <= segment_count
     requires segment_count <= segments.length
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: bool8 = match segment_index == segment_count {
         true -> true,
         false -> {
             let segment: StructuralPathSeg = segments[segment_index];
@@ -194,19 +204,21 @@ machine is_scalar_store_path_step(
                 true -> segment.a != 0u64,
                 false -> segment.kind == PSEG_CASE || segment.kind == PSEG_FIXED_INDEX || (allow_runtime && segment.kind == PSEG_RUNTIME_INDEX)
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true -> is_scalar_store_path_step(segments, segment_index + 1u64, segment_count, allow_runtime)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_structural_scalar_store_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool8
-    requires segment_count <= segments.length {
+    requires segment_count <= segments.length
+{
     is_scalar_store_path_step(segments, 0u64, segment_count, true)
 }
 
@@ -215,7 +227,8 @@ public machine is_static_structural_scalar_store_path(
     segments: @[StructuralPathSeg],
     segment_count: u64
 ) -> bool8
-    requires segment_count <= segments.length {
+    requires segment_count <= segments.length
+{
     is_scalar_store_path_step(segments, 0u64, segment_count, false)
 }
 
@@ -229,12 +242,13 @@ machine extract_runtime_indexes_step(
     requires segment_index <= segment_count
     requires segment_count <= segments.length
     requires output_length <= output.length
-    terminates by segment_count - segment_index {
-    transition segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: u64 = match segment_index == segment_count {
         true -> output_length,
         false -> {
             let segment: StructuralPathSeg = segments[segment_index];
-            transition segment.kind == PSEG_RUNTIME_INDEX && output_length < output.length {
+            match segment.kind == PSEG_RUNTIME_INDEX && output_length < output.length {
                 true -> {
                     output[output_length] = RuntimeIndexEntry { index_value: segment.a, obligation: segment.b };
                     extract_runtime_indexes_step(segments, segment_index + 1u64, segment_count, output, output_length + 1u64)
@@ -242,7 +256,8 @@ machine extract_runtime_indexes_step(
                 false -> extract_runtime_indexes_step(segments, segment_index + 1u64, segment_count, output, output_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_runtime_indexes(
@@ -250,6 +265,7 @@ public machine extract_runtime_indexes(
     segment_count: u64,
     output: @mutable [RuntimeIndexEntry]
 ) -> u64
-    requires segment_count <= segments.length {
+    requires segment_count <= segments.length
+{
     extract_runtime_indexes_step(segments, 0u64, segment_count, output, 0u64)
 }

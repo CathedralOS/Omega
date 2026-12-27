@@ -66,7 +66,7 @@ public machine for_build(
 machine planner_policy(
     setting: u8
 ) -> u8 {
-    match {
+    transition {
         setting == |settings|::ENGINE_POLICY_IF_AVAILABLE -> |planner|::ENGINE_POLICY_IF_AVAILABLE,
         setting == |settings|::ENGINE_POLICY_REQUIRED -> |planner|::ENGINE_POLICY_REQUIRED,
         setting == |settings|::ENGINE_POLICY_DISABLED -> |planner|::ENGINE_POLICY_DISABLED,
@@ -79,7 +79,7 @@ machine planner_policy(
 public machine psi_status(
     plan: Plan
 ) -> @[u8] {
-    match {
+    transition {
         !plan.psi -> "explicitly disabled",
         plan.psi_required -> "scheduled (required)",
         _ -> "scheduled (if available)"
@@ -91,7 +91,7 @@ public machine native_status(
     compare: bool8
 ) -> @[u8] {
     let required: bool8 = compare || plan.native_required;
-    match {
+    transition {
         plan.native_disabled -> "explicitly disabled",
         plan.native && required -> "scheduled (required)",
         plan.native -> "scheduled (if available)",

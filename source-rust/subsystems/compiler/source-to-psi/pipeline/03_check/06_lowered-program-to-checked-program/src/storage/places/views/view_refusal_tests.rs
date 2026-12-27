@@ -140,10 +140,10 @@ machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
 machine inspect(buffer: @[u8; 12], count: u64) requires count <= 12 {
     let path: @[u8] = @buffer[0..count];
     let suffix: @[u8] = @buffer[count..12];
-    transition |byte_observation|::no_nul(path) {
+    match |byte_observation|::no_nul(path) {
         true -> require_path(path),
         false -> {}
-    }
+    };
 }
 "#;
     let verdict = judge_with_byte_observation(guarded);
@@ -151,10 +151,7 @@ machine inspect(buffer: @[u8; 12], count: u64) requires count <= 12 {
 
     for invalid in [
         guarded.replace("true -> require_path(path)", "true -> require_path(suffix)"),
-        guarded.replace(
-            "transition |byte_observation|::no_nul(path)",
-            "transition count < 12",
-        ),
+        guarded.replace("match |byte_observation|::no_nul(path)", "match count < 12"),
         guarded.replace(
             "true -> require_path(path),\n        false -> {}",
             "true -> {},\n        false -> require_path(path)",
@@ -173,14 +170,14 @@ fn evaluating_a_window_keeps_its_inherited_and_previous_facts() {
     let inherited = r#"
 machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
 machine inspect(buffer: @[u8], count: u64) requires count <= buffer.length {
-    transition |byte_observation|::no_nul(buffer) {
+    match |byte_observation|::no_nul(buffer) {
         true -> {
             let path: @[u8] = @buffer[0..count];
             _ = |byte_observation|::no_nul(path);
             require_path(path);
         },
         false -> {}
-    }
+    };
 }
 "#;
     let verdict = judge_with_byte_observation(inherited);
@@ -194,10 +191,10 @@ machine require_path(path: @[u8]) requires |byte_observation|::no_nul(path) {}
 machine inspect(count: u64) requires count <= 12 {
     mutable buffer: [u8; 12] = "project.json";
     let path: @[u8] = @buffer[0..count];
-    transition |byte_observation|::no_nul(path) {
+    match |byte_observation|::no_nul(path) {
         true -> require_path(path),
         false -> {}
-    }
+    };
 }
 "#;
     let verdict = judge_with_byte_observation(guarded);

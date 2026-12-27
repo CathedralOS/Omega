@@ -54,15 +54,17 @@ machine find_domain(
 ) -> u64
     requires index <= domains.length
     ensures result <= domains.length
-    terminates by domains.length - index {
-    match index >= domains.length {
+    terminates by domains.length - index
+{
+    let outcome: u64 = match index >= domains.length {
         true -> domains.length,
         false ->
             match domains[index].id == id {
                 true -> index,
                 false -> find_domain(domains, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_qual_set(
@@ -72,15 +74,17 @@ machine find_qual_set(
 ) -> u64
     requires index <= sets.length
     ensures result <= sets.length
-    terminates by sets.length - index {
-    match index >= sets.length {
+    terminates by sets.length - index
+{
+    let outcome: u64 = match index >= sets.length {
         true -> sets.length,
         false ->
             match sets[index].id == id {
                 true -> index,
                 false -> find_qual_set(sets, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_declarations(
@@ -92,7 +96,7 @@ public machine validate_declarations(
     set_dom_pool: @[u64]
 ) -> u32 {
     let res1: u32 = check_results(boundaries, domains, sets, set_dom_pool, 0u64);
-    match res1 != ERR_OK {
+    transition res1 != ERR_OK {
         true -> res1,
         false -> check_all_reqs(boundaries, param_types, reqs, domains, 0u64)
     }
@@ -108,8 +112,9 @@ public machine validate_declarations(
         requires start <= pool.length
         requires count <= pool.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: u32 = match index >= count {
             true -> ERR_OK,
             false -> {
                 let d_idx: u64 = find_domain(domains, pool[start + index], 0u64);
@@ -122,7 +127,8 @@ public machine validate_declarations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_results(
@@ -133,8 +139,9 @@ public machine validate_declarations(
         index: u64
     ) -> u32
         requires index <= boundaries.length
-        terminates by boundaries.length - index {
-        match index >= boundaries.length {
+        terminates by boundaries.length - index
+    {
+        let outcome: u32 = match index >= boundaries.length {
             true -> ERR_OK,
             false -> {
                 let right: BoundaryScalarSpec = boundaries[index];
@@ -163,7 +170,8 @@ public machine validate_declarations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_boundary_reqs(
@@ -181,8 +189,9 @@ public machine validate_declarations(
         requires r_start <= reqs.length
         requires r_count <= reqs.length - r_start
         requires index <= r_count
-        terminates by r_count - index {
-        match index >= r_count {
+        terminates by r_count - index
+    {
+        let outcome: u32 = match index >= r_count {
             true -> ERR_OK,
             false -> {
                 let req: ScalarReqRow = reqs[r_start + index];
@@ -209,7 +218,8 @@ public machine validate_declarations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_all_reqs(
@@ -220,8 +230,9 @@ public machine validate_declarations(
         index: u64
     ) -> u32
         requires index <= boundaries.length
-        terminates by boundaries.length - index {
-        match index >= boundaries.length {
+        terminates by boundaries.length - index
+    {
+        let outcome: u32 = match index >= boundaries.length {
             true -> ERR_OK,
             false -> {
                 let right: BoundaryScalarSpec = boundaries[index];
@@ -252,7 +263,8 @@ public machine validate_declarations(
                     false -> check_all_reqs(boundaries, param_types, reqs, domains, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,7 +275,7 @@ public machine validate_arguments(
     sets: @[QualSetRow],
     set_dom_pool: @[u64]
 ) -> u32 {
-    match reqs.length == 0u64 {
+    transition reqs.length == 0u64 {
         true -> ERR_OK,
         false -> walk(reqs, arguments, values, sets, set_dom_pool, 0u64)
     }
@@ -275,15 +287,17 @@ public machine validate_arguments(
     ) -> u64
         requires index <= values.length
         ensures result <= values.length
-        terminates by values.length - index {
-        match index >= values.length {
+        terminates by values.length - index
+    {
+        let outcome: u64 = match index >= values.length {
             true -> values.length,
             false ->
                 match values[index].value_id == id {
                     true -> index,
                     false -> find_val(values, id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine pool_contains(
@@ -296,15 +310,17 @@ public machine validate_arguments(
         requires start <= pool.length
         requires count <= pool.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false ->
                 match pool[start + index] == needle {
                     true -> true,
                     false -> pool_contains(pool, start, count, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -316,8 +332,9 @@ public machine validate_arguments(
         index: u64
     ) -> u32
         requires index <= reqs.length
-        terminates by reqs.length - index {
-        match index >= reqs.length {
+        terminates by reqs.length - index
+    {
+        let outcome: u32 = match index >= reqs.length {
             true -> ERR_OK,
             false -> {
                 let req: ScalarReqRow = reqs[index];
@@ -356,7 +373,8 @@ public machine validate_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -375,8 +393,9 @@ public machine validate_provider(
         index: u64
     ) -> bool8
         requires index <= reqs.length
-        terminates by reqs.length - index {
-        match index >= reqs.length {
+        terminates by reqs.length - index
+    {
+        let outcome: bool8 = match index >= reqs.length {
             true -> false,
             false -> {
                 let row: ScalarReqRow = reqs[index];
@@ -385,7 +404,8 @@ public machine validate_provider(
                     false -> req_matches(reqs, arg_idx, domain_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_param_doms(
@@ -399,15 +419,17 @@ public machine validate_provider(
         requires start <= pool.length
         requires count <= pool.length - start
         requires index <= count
-        terminates by count - index {
-        match index >= count {
+        terminates by count - index
+    {
+        let outcome: u32 = match index >= count {
             true -> ERR_OK,
             false ->
                 match !req_matches(reqs, arg_idx, pool[start + index], 0u64) {
                     true -> ERR_PROVIDER_UNDECLARED_DOMAIN,
                     false -> check_param_doms(reqs, arg_idx, pool, start, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_params(
@@ -418,8 +440,9 @@ public machine validate_provider(
         index: u64
     ) -> u32
         requires index <= param_qual_sets.length
-        terminates by param_qual_sets.length - index {
-        match index >= param_qual_sets.length {
+        terminates by param_qual_sets.length - index
+    {
+        let outcome: u32 = match index >= param_qual_sets.length {
             true -> ERR_OK,
             false -> {
                 let qset: u64 = param_qual_sets[index];
@@ -452,6 +475,7 @@ public machine validate_provider(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

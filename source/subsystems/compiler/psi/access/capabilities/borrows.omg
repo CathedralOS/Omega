@@ -76,7 +76,7 @@ public data RetainedBorrowCustody [copy] {
 public machine restoration_class_is_exclusive(
     cls: TerminalReborrowRestorationClass
 ) -> bool8 {
-    match cls {
+    transition cls {
         TerminalReborrowRestorationClass::ExclusiveReactivation -> true,
         TerminalReborrowRestorationClass::SharedFreezeRestoration -> false
     }
@@ -85,7 +85,7 @@ public machine restoration_class_is_exclusive(
 public machine boundary_statement_index(
     source: TerminalBorrowBoundarySource
 ) -> u64 {
-    match source {
+    transition source {
         TerminalBorrowBoundarySource::Statement { statement_index } -> statement_index,
         TerminalBorrowBoundarySource::Call { statement_index, call_ordinal as _, target_identity as _ } -> statement_index
     }
@@ -94,7 +94,7 @@ public machine boundary_statement_index(
 public machine boundary_is_call(
     source: TerminalBorrowBoundarySource
 ) -> bool8 {
-    match source {
+    transition source {
         TerminalBorrowBoundarySource::Statement { statement_index as _ } -> false,
         TerminalBorrowBoundarySource::Call { statement_index as _, call_ordinal as _, target_identity as _ } -> true
     }
@@ -104,7 +104,7 @@ public machine boundary_source_eq(
     left_source: TerminalBorrowBoundarySource,
     right_source: TerminalBorrowBoundarySource
 ) -> bool8 {
-    match left_source {
+    let outcome: bool8 = match left_source {
         TerminalBorrowBoundarySource::Statement { statement_index as left_statement } ->
             match right_source {
                 TerminalBorrowBoundarySource::Statement { statement_index as right_statement } -> left_statement == right_statement,
@@ -116,14 +116,15 @@ public machine boundary_source_eq(
                     left_statement == right_statement && left_ordinal == right_ordinal && left_target == right_target,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine owner_segment_eq(
     left_segment: TerminalBorrowOwnerSegment,
     right_segment: TerminalBorrowOwnerSegment
 ) -> bool8 {
-    match left_segment {
+    let outcome: bool8 = match left_segment {
         TerminalBorrowOwnerSegment::Field { identity as left_identity } ->
             match right_segment {
                 TerminalBorrowOwnerSegment::Field { identity as right_identity } -> left_identity == right_identity,
@@ -144,14 +145,15 @@ public machine owner_segment_eq(
                 TerminalBorrowOwnerSegment::DynamicIndex -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine place_segment_eq(
     left_segment: TerminalBorrowPlaceSegment,
     right_segment: TerminalBorrowPlaceSegment
 ) -> bool8 {
-    match left_segment {
+    let outcome: bool8 = match left_segment {
         TerminalBorrowPlaceSegment::Field { identity as left_identity } ->
             match right_segment {
                 TerminalBorrowPlaceSegment::Field { identity as right_identity } -> left_identity == right_identity,
@@ -177,14 +179,15 @@ public machine place_segment_eq(
                 TerminalBorrowPlaceSegment::CapturedSelector { identity as right_identity } -> left_identity == right_identity,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine retained_root_eq(
     left_root: RetainedBorrowPlaceRoot,
     right_root: RetainedBorrowPlaceRoot
 ) -> bool8 {
-    match left_root {
+    let outcome: bool8 = match left_root {
         RetainedBorrowPlaceRoot::Parameter { position as left_position, identity as left_identity } ->
             match right_root {
                 RetainedBorrowPlaceRoot::Parameter { position as right_position, identity as right_identity } ->
@@ -196,7 +199,8 @@ public machine retained_root_eq(
                 RetainedBorrowPlaceRoot::Result -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine retained_custody_lifetime_in_bounds(

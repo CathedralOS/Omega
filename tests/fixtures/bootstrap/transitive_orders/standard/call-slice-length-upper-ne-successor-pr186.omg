@@ -1,7 +1,7 @@
 machine find_sep(s: @[u8]) -> u64
     ensures result <= s.length
 {
-    match s.length > 0u64 {
+    transition s.length > 0u64 {
         true -> 0u64,
         _ -> s.length
     }
@@ -12,7 +12,7 @@ machine tail_byte(s: @[u8], end: u64) -> u8
 {
     let trimmed: @[u8] = @s[0u64..end];
     let sep: u64 = find_sep(trimmed);
-    match sep == trimmed.length {
+    let outcome: u8 = match sep == trimmed.length {
         true -> 0u8,
         _ -> {
             let start: u64 = sep + 1u64;
@@ -21,7 +21,8 @@ machine tail_byte(s: @[u8], end: u64) -> u8
                 _ -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

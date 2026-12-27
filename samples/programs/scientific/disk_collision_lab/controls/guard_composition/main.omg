@@ -40,10 +40,10 @@ machine main(
     machine check(
         probe: @mutable Probe
     ) {
-        transition accepted(probe, probe.selected) && |math|::abs_f64(probe.reading - 1.0) <= 0.000000001 {
+        match accepted(probe, probe.selected) && |math|::abs_f64(probe.reading - 1.0) <= 0.000000001 {
             true -> passed(probe),
             _ -> failed(probe)
-        }
+        };
     }
 
     machine passed(

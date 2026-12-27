@@ -71,14 +71,15 @@ public data FieldStoragePlacement [copy] {
 public machine validate_opaque_relations(
     relations: @[OpaqueRelationSpec]
 ) -> u32 {
-    match relations.length == 0u64 {
+    let outcome: u32 = match relations.length == 0u64 {
         true -> ERR_OK,
         false ->
             match relations.length >= 2u64 && !is_strictly_increasing(relations, 1u64) {
                 true -> ERR_NOT_INCREASING,
                 false -> walk(relations, 0u64)
             }
-    }
+    };
+    outcome
 
     machine is_strictly_increasing(
         relations: @[OpaqueRelationSpec],
@@ -86,15 +87,17 @@ public machine validate_opaque_relations(
     ) -> bool8
         requires index >= 1u64
         requires index <= relations.length
-        terminates by relations.length - index {
-        match index >= relations.length {
+        terminates by relations.length - index
+    {
+        let outcome: bool8 = match index >= relations.length {
             true -> true,
             false ->
                 match relations[index - 1u64].opaque_id < relations[index].opaque_id {
                     false -> false,
                     true -> is_strictly_increasing(relations, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -102,8 +105,9 @@ public machine validate_opaque_relations(
         index: u64
     ) -> u32
         requires index <= relations.length
-        terminates by relations.length - index {
-        match index >= relations.length {
+        terminates by relations.length - index
+    {
+        let outcome: u32 = match index >= relations.length {
             true -> ERR_OK,
             false -> {
                 let range_value: OpaqueRelationSpec = relations[index];
@@ -140,7 +144,8 @@ public machine validate_opaque_relations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -152,16 +157,17 @@ public machine is_inert_carrier(
     let basic_ok: bool8 = !spec.owns_linear_claim && spec.multiplicity <= MULT_AFFINE && disposition <= DISP_CHECKED_SEMANTIC_COPY && !spec.has_nominal_cleanup
         && spec.no_code_affine_cleanup && (disposition != DISP_CHECKED_SEMANTIC_COPY || spec.multiplicity == MULT_UNRESTRICTED) && !spec.is_dynamic_fixed_array
         && !spec.is_forbidden_shape;
-    match !basic_ok {
+    let outcome: bool8 = match !basic_ok {
         true -> false,
         false -> !contains_sorted_u64(sorted_opaque_ids, spec.type_id)
-    }
+    };
+    outcome
 
     machine contains_sorted_u64(
         sorted: @[u64],
         needle: u64
     ) -> bool8 {
-        match sorted.length == 0u64 {
+        let outcome: bool8 = match sorted.length == 0u64 {
             true -> false,
             false -> {
                 let first: u64 = sorted[0u64];
@@ -189,7 +195,8 @@ public machine is_inert_carrier(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bsearch_u64(
@@ -199,8 +206,9 @@ public machine is_inert_carrier(
         hi: u64
     ) -> bool8
         requires lo <= hi
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo >= hi {
             true -> false,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -219,7 +227,8 @@ public machine is_inert_carrier(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -227,7 +236,7 @@ public machine same_fields(
     left: @[FieldCoordSpec],
     right: @[FieldCoordSpec]
 ) -> bool8 {
-    match left.length != right.length {
+    transition left.length != right.length {
         true -> false,
         false -> walk(left, right, 0u64)
     }
@@ -239,8 +248,9 @@ public machine same_fields(
     ) -> bool8
         requires left.length == right.length
         requires index <= left.length
-        terminates by left.length - index {
-        match index >= left.length {
+        terminates by left.length - index
+    {
+        let outcome: bool8 = match index >= left.length {
             true -> true,
             false -> {
                 let left_bound: FieldCoordSpec = left[index];
@@ -251,7 +261,8 @@ public machine same_fields(
                     true -> walk(left, right, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,7 +274,7 @@ public machine same_repositioned_placements(
     left_placements: @[FieldStoragePlacement],
     right_placements: @[FieldStoragePlacement]
 ) -> bool8 {
-    match left_placements.length != right_placements.length {
+    transition left_placements.length != right_placements.length {
         true -> false,
         false -> walk(left_fields, right_fields, left_placements, right_placements, 0u64)
     }
@@ -275,15 +286,17 @@ public machine same_repositioned_placements(
     ) -> u64
         requires index <= fields.length
         ensures result <= fields.length
-        terminates by fields.length - index {
-        match index >= fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: u64 = match index >= fields.length {
             true -> fields.length,
             false ->
                 match fields[index].field_id == field_id {
                     true -> index,
                     false -> find_ordinal(fields, field_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -295,8 +308,9 @@ public machine same_repositioned_placements(
     ) -> bool8
         requires left_placements.length == right_placements.length
         requires index <= left_placements.length
-        terminates by left_placements.length - index {
-        match index >= left_placements.length {
+        terminates by left_placements.length - index
+    {
+        let outcome: bool8 = match index >= left_placements.length {
             true -> true,
             false -> {
                 let lp: FieldStoragePlacement = left_placements[index];
@@ -313,6 +327,7 @@ public machine same_repositioned_placements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

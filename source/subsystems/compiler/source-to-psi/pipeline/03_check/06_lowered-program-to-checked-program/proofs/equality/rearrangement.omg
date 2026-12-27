@@ -82,8 +82,9 @@ machine step_summand_outer(
     ensures result.next_sp <= stack.length
     ensures result.next_rp == rp
     ensures result.pot_drop >= 1u64
-    ensures result.pot_drop <= rem_pot {
-    match expands_mode == EXPAND_RIGHT || expands_mode == EXPAND_LEFT {
+    ensures result.pot_drop <= rem_pot
+{
+    let outcome: SummandStepOutcome = match expands_mode == EXPAND_RIGHT || expands_mode == EXPAND_LEFT {
         true ->
             match frame.tree_depth < MAX_TREE_DEPTH {
                 false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
@@ -140,7 +141,8 @@ machine step_summand_outer(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine step_summand_state_0(
@@ -168,9 +170,10 @@ machine step_summand_state_0(
     ensures result.next_sp <= stack.length
     ensures result.next_rp <= results.length
     ensures result.pot_drop >= 1u64
-    ensures result.pot_drop <= rem_pot {
+    ensures result.pot_drop <= rem_pot
+{
     let inner: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, byte_length, inner_op, frame.term, eq_stack);
-    match inner.found {
+    let outcome: SummandStepOutcome = match inner.found {
         true ->
             match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
                 false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
@@ -222,7 +225,8 @@ machine step_summand_state_0(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_summand_state_1(
@@ -241,8 +245,9 @@ machine step_summand_state_1(
     ensures result.next_sp <= stack.length
     ensures result.next_rp <= results.length
     ensures result.pot_drop >= 1u64
-    ensures result.pot_drop <= rem_pot {
-    match rp > 0u64 && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
+    ensures result.pot_drop <= rem_pot
+{
+    let outcome: SummandStepOutcome = match rp > 0u64 && top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
         false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
         true -> {
             let w_new: u64 = |abs|::postorder_weight(frame.tree_depth, 2u8) + |abs|::postorder_weight(frame.tree_depth + 1u64, 0u8);
@@ -273,7 +278,8 @@ machine step_summand_state_1(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_summand_state_2(
@@ -290,8 +296,9 @@ machine step_summand_state_2(
     ensures result.next_sp == top_idx
     ensures result.next_rp <= results.length
     ensures result.pot_drop >= 1u64
-    ensures result.pot_drop <= rem_pot {
-    match rp > 0u64 {
+    ensures result.pot_drop <= rem_pot
+{
+    let outcome: SummandStepOutcome = match rp > 0u64 {
         false -> SummandStepOutcome { ok: false, next_sp: top_idx, next_rp: rp, pot_drop: w_old },
         true -> {
             let right_val: u64 = results[rp - 1u64];
@@ -314,7 +321,8 @@ machine step_summand_state_2(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_summands_step(
@@ -333,8 +341,9 @@ machine count_summands_step(
     requires byte_length <= nodes.length
     requires sp <= stack.length
     requires rp <= results.length
-    terminates by rem_pot {
-    match sp == 0u64 {
+    terminates by rem_pot
+{
+    let selected_outcome: SummandCountResult = match sp == 0u64 {
         true ->
             match rp > 0u64 {
                 true -> SummandCountResult { ok: true, count: results[rp - 1u64] },
@@ -350,36 +359,30 @@ machine count_summands_step(
                     match w_old <= rem_pot {
                         false -> SummandCountResult { ok: false, count: 0u64 },
                         true -> {
-                            let outcome: SummandStepOutcome = match frame.
-                            state == 0u8 {
-                                true -> step_summand_state_0(
-                                    nodes,
-                                    byte_length,
-                                    outer_op,
-                                    inner_op,
-                                    expands_mode,
-                                    frame,
-                                    stack,
-                                    top_idx,
-                                    sp,
-                                    results,
-                                    rp,
-                                    eq_stack,
-                                    w_old,
-                                    rem_pot
-                                ), false -> match frame.
-                                state == 1u8 {
-                                    true -> step_summand_state_1(frame, stack, top_idx, @results[..], rp, w_old, rem_pot), false -> step_summand_state_2(
+                            let outcome: SummandStepOutcome = match frame.state == 0u8 {
+                                true ->
+                                    step_summand_state_0(
+                                        nodes,
+                                        byte_length,
+                                        outer_op,
+                                        inner_op,
+                                        expands_mode,
                                         frame,
+                                        stack,
                                         top_idx,
+                                        sp,
                                         results,
                                         rp,
+                                        eq_stack,
                                         w_old,
                                         rem_pot
-                                    )
-                                }
-                            }
-                            ;
+                                    ),
+                                false ->
+                                    match frame.state == 1u8 {
+                                        true -> step_summand_state_1(frame, stack, top_idx, @results[..], rp, w_old, rem_pot),
+                                        false -> step_summand_state_2(frame, top_idx, results, rp, w_old, rem_pot)
+                                    }
+                            };
                             match outcome.ok {
                                 false -> SummandCountResult { ok: false, count: 0u64 },
                                 true ->
@@ -402,7 +405,8 @@ machine count_summands_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine count_summands_with_scratch(
@@ -416,8 +420,9 @@ public machine count_summands_with_scratch(
     results_scratch: @mutable [u64],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> SummandCountResult
-    requires byte_length <= nodes.length {
-    match stack_scratch.length == 0u64 || results_scratch.length == 0u64 || eq_stack.length == 0u64 {
+    requires byte_length <= nodes.length
+{
+    let outcome: SummandCountResult = match stack_scratch.length == 0u64 || results_scratch.length == 0u64 || eq_stack.length == 0u64 {
         true -> SummandCountResult { ok: false, count: 0u64 },
         false -> {
             stack_scratch[0u64] = SummandFrame {
@@ -441,7 +446,8 @@ public machine count_summands_with_scratch(
                 |abs|::postorder_weight(0u64, 0u8)
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine summands_within_budget(
@@ -458,8 +464,9 @@ machine is_mutual_dist_step(
     position: u64
 ) -> bool8
     requires position <= dists.length
-    terminates by dists.length - position {
-    match position < dists.length {
+    terminates by dists.length - position
+{
+    let outcome: bool8 = match position < dists.length {
         false -> false,
         true -> {
             let other: DistributionLaw = dists[position];
@@ -468,7 +475,8 @@ machine is_mutual_dist_step(
                 false -> is_mutual_dist_step(dists, law, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dir_seen_step(
@@ -481,8 +489,9 @@ machine dir_seen_step(
 ) -> bool8
     requires dir_len <= dirs.length
     requires position <= dir_len
-    terminates by dir_len - position {
-    match position < dir_len {
+    terminates by dir_len - position
+{
+    let outcome: bool8 = match position < dir_len {
         false -> false,
         true -> {
             let index: u64 = dirs[position];
@@ -495,7 +504,8 @@ machine dir_seen_step(
                 false -> dir_seen_step(dists, dirs, dir_len, position + 1u64, outer_op, inner_op)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PartitionDistsResult [copy] {
@@ -525,8 +535,9 @@ machine partition_dists_step(
     requires position <= dists.length
     requires one_way_len <= one_way.length
     requires dir_len <= dirs.length
-    terminates by dists.length - position {
-    match position < dists.length {
+    terminates by dists.length - position
+{
+    let outcome: PartitionDistsResult = match position < dists.length {
         false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: false },
         true -> {
             let law: DistributionLaw = dists[position];
@@ -555,7 +566,8 @@ machine partition_dists_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_slice_step(
@@ -569,8 +581,9 @@ machine copy_u64_slice_step(
     requires position <= count
     requires dst_at <= destination.length
     ensures result.next_at >= dst_at && result.next_at <= destination.length
-    terminates by count - position {
-    match position < count {
+    terminates by count - position
+{
+    let outcome: CopySliceResult = match position < count {
         false -> CopySliceResult { ok: true, next_at: dst_at },
         true ->
             match dst_at < destination.length {
@@ -580,7 +593,8 @@ machine copy_u64_slice_step(
                     copy_u64_slice_step(source, count, position + 1u64, destination, dst_at + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_matching_dir_step(
@@ -594,8 +608,9 @@ machine append_matching_dir_step(
     requires position <= dists.length
     requires dst_at <= destination.length
     ensures result.next_at >= dst_at && result.next_at <= destination.length
-    terminates by dists.length - position {
-    match position < dists.length {
+    terminates by dists.length - position
+{
+    let outcome: CopySliceResult = match position < dists.length {
         false -> CopySliceResult { ok: true, next_at: dst_at },
         true -> {
             let current: DistributionLaw = dists[position];
@@ -611,7 +626,8 @@ machine append_matching_dir_step(
                 false -> append_matching_dir_step(dists, outer_op, inner_op, position + 1u64, destination, dst_at)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mutual_attempts_step(
@@ -631,8 +647,9 @@ machine emit_mutual_attempts_step(
     requires dir_pos <= dir_len
     requires attempt_idx < offsets_out.length
     requires entry_cursor <= entries_out.length
-    terminates by dir_len - dir_pos {
-    match dir_pos < dir_len {
+    terminates by dir_len - dir_pos
+{
+    let outcome: ExpansionAttemptsResult = match dir_pos < dir_len {
         false -> ExpansionAttemptsResult {
                 ok: true,
                 attempt_count: attempt_idx,
@@ -699,7 +716,8 @@ machine emit_mutual_attempts_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Flat CSR port of `search.rs::expansion_attempts` over caller-owned scratch slices:
@@ -712,10 +730,11 @@ public machine build_expansion_attempts_with_scratch(
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
 ) -> ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64 {
+    requires offsets_out.length >= 2u64
+{
     offsets_out[0u64] = 0u64;
     offsets_out[1u64] = 0u64;
-    match dists.length == 0u64 {
+    let outcome: ExpansionAttemptsResult = match dists.length == 0u64 {
         true -> ExpansionAttemptsResult { ok: true, attempt_count: 1u64, total_entries: 0u64 },
         false -> {
             let part: PartitionDistsResult = partition_dists_step(dists, 0u64, one_way_scratch, 0u64, dirs_scratch, 0u64);
@@ -753,7 +772,8 @@ public machine build_expansion_attempts_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flattens an associative chain of `op` in left-to-right operand order.
@@ -785,9 +805,10 @@ machine step_flatten_assoc_frame(
     ensures result.next_sp <= stack.length
     ensures result.next_out_len <= out.length
     ensures result.pot_drop >= 1u64
-    ensures result.pot_drop <= rem_pot {
+    ensures result.pot_drop <= rem_pot
+{
     let pair: |abs|::BinaryOperands = |abs|::operands_of_with_scratch(nodes, byte_length, operation, frame.term, eq_stack);
-    match pair.found {
+    let outcome: FlattenStepOutcome = match pair.found {
         true ->
             match top_idx + 1u64 < stack.length && frame.tree_depth < MAX_TREE_DEPTH {
                 false -> FlattenStepOutcome {
@@ -838,7 +859,8 @@ machine step_flatten_assoc_frame(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine flatten_assoc_step(
@@ -856,8 +878,9 @@ machine flatten_assoc_step(
     requires sp <= stack.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by rem_pot {
-    match sp == 0u64 {
+    terminates by rem_pot
+{
+    let selected_outcome: FlattenAssocResult = match sp == 0u64 {
         true -> FlattenAssocResult { ok: true, count: out_len },
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -902,7 +925,8 @@ machine flatten_assoc_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Adjacent insertion sort counting exact commutation swaps for canonical AC ordering.
@@ -917,8 +941,9 @@ machine sort_insert_step(
     requires inner_index < ops.length
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates by inner_index {
-    match inner_index == 0u64 {
+    terminates by inner_index
+{
+    let outcome: u64 = match inner_index == 0u64 {
         true -> swaps,
         false -> {
             let prev: u64 = ops[inner_index - 1u64];
@@ -940,7 +965,8 @@ machine sort_insert_step(
                 false -> swaps
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_operands_step(
@@ -956,14 +982,16 @@ machine sort_operands_step(
     requires index <= count
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> swaps,
         true -> {
             let next_swaps: u64 = sort_insert_step(nodes, byte_length, ops, index, swaps);
             sort_operands_step(nodes, byte_length, ops, count, index + 1u64, next_swaps)
         }
-    }
+    };
+    outcome
 }
 
 // Rebuilds canonical right-nested application `op(a, op(b, c))`.
@@ -977,8 +1005,9 @@ machine rebuild_right_nested_step(
 ) -> |abs|::ArenaWriteResult
     requires byte_length <= nodes.length
     requires index <= ops.length
-    terminates by index {
-    match index == 0u64 {
+    terminates by index
+{
+    let outcome: |abs|::ArenaWriteResult = match index == 0u64 {
         true -> |abs|::ArenaWriteResult { ok: true, handle: accumulator, next_len: byte_length },
         false -> {
             let prev_idx: u64 = index - 1u64;
@@ -1007,7 +1036,8 @@ machine rebuild_right_nested_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operands_are_sorted(
@@ -1021,8 +1051,9 @@ machine operands_are_sorted(
     requires count <= ops.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let prev: u64 = ops[index - 1u64];
@@ -1040,7 +1071,8 @@ machine operands_are_sorted(
                 false -> operands_are_sorted(nodes, byte_length, ops, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_ac_operands_with_scratch(
@@ -1053,8 +1085,9 @@ public machine canonicalize_ac_operands_with_scratch(
     stack_scratch: @mutable [FlattenFrame],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> AcCanonicalResult
-    requires byte_length <= nodes.length {
-    match stack_scratch.length == 0u64 || eq_stack.length == 0u64 {
+    requires byte_length <= nodes.length
+{
+    let outcome: AcCanonicalResult = match stack_scratch.length == 0u64 || eq_stack.length == 0u64 {
         true -> AcCanonicalResult {
                 ok: false,
                 operand_count: 0u64,
@@ -1107,5 +1140,6 @@ public machine canonicalize_ac_operands_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

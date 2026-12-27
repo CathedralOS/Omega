@@ -23,7 +23,7 @@ machine main() crashes? Trap {
         && signed(1u13, -1i64) == 4096u13
         && signed(1u13, -9223372036854775808i64) == 32u13 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }
 ",
     );

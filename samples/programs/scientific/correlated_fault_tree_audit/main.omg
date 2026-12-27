@@ -260,7 +260,8 @@ machine main(
         requires main.index >= 0 && main.index < 8
         terminates? {
         main.total = main.total + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
-        transition |logic|::fails(@main.terms, main.input[0], main.index) {
+        let selected_branch: bool8 = |logic|::fails(@main.terms, main.input[0], main.index);
+        transition selected_branch {
             true -> failed_weight(main),
             _ -> next_weight(main)
         }
@@ -326,7 +327,8 @@ machine main(
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
-        transition |logic|::minimal_cut(@main.terms, main.input[0], main.index) {
+        let selected_branch: bool8 = |logic|::minimal_cut(@main.terms, main.input[0], main.index);
+        transition selected_branch {
             true -> emit_cut(main),
             _ -> next_cut(main)
         }
@@ -432,7 +434,8 @@ machine main(
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
-        transition |logic|::fails(@main.terms, main.input[0], offset) {
+        let selected_branch: bool8 = |logic|::fails(@main.terms, main.input[0], offset);
+        transition selected_branch {
             true -> add_repair(main, on),
             _ -> force(main, on)
         }
@@ -456,7 +459,8 @@ machine main(
     )
         requires main.index >= 0 && main.index < 8
         terminates? {
-        transition |logic|::fails(@main.terms, main.input[0], on) {
+        let selected_branch: bool8 = |logic|::fails(@main.terms, main.input[0], on);
+        transition selected_branch {
             true -> add_force(main),
             _ -> next_audit(main)
         }

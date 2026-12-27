@@ -108,10 +108,11 @@ machine ranking(
         identifier: u64 in |numeric_policy|::Wrapping,
         rank: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping {
-        transition |exact|::less(other, value) || (!|exact|::less(value, other) && identifier > 1) {
+        let outcome: u64 in |numeric_policy|::Wrapping = match |exact|::less(other, value) || (!|exact|::less(value, other) && identifier > 1) {
             true -> second(value, last, identifier, rank + 1),
             false -> second(value, last, identifier, rank)
-        }
+        };
+        outcome
     }
 
     machine second(
@@ -120,10 +121,11 @@ machine ranking(
         identifier: u64 in |numeric_policy|::Wrapping,
         rank: u64 in |numeric_policy|::Wrapping
     ) -> u64 in |numeric_policy|::Wrapping {
-        transition |exact|::less(last, value) || (!|exact|::less(value, last) && identifier == 3) {
+        let outcome: u64 in |numeric_policy|::Wrapping = match |exact|::less(last, value) || (!|exact|::less(value, last) && identifier == 3) {
             true -> (rank + 1),
             false -> rank
-        }
+        };
+        outcome
     }
 }
 
@@ -136,10 +138,11 @@ machine correction(
     last_rank: u64 in |numeric_policy|::Wrapping
 ) -> |exact|::Fraction {
     let initial: |exact|::Fraction = |exact|::scaled(value, rank);
-    transition other_rank > rank {
+    let outcome: |exact|::Fraction = match other_rank > rank {
         true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
         false -> finish(initial, last, rank, last_rank, initial)
-    }
+    };
+    outcome
 
     machine finish(
         initial: |exact|::Fraction,
@@ -149,10 +152,11 @@ machine correction(
         candidate: |exact|::Fraction
     ) -> |exact|::Fraction {
         let current: |exact|::Fraction = |exact|::minimum(initial, candidate);
-        transition last_rank > rank {
+        let outcome: |exact|::Fraction = match last_rank > rank {
             true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
             false -> current
-        }
+        };
+        outcome
     }
 }
 

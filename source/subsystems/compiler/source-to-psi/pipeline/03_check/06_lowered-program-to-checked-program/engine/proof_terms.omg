@@ -26,7 +26,7 @@ public machine instruction(
     value: u32
 ) -> |ir|::LoweredInst {
     let id: u64 = value as u64;
-    match id > 0u64 && id <= program.insts.length && id <= (program.inst_count as u64) {
+    transition id > 0u64 && id <= program.insts.length && id <= (program.inst_count as u64) {
         true -> |ir|::insts_at(program, id - 1u64),
         false -> |ir|::LoweredInst { .. }
     }
@@ -38,13 +38,14 @@ public machine literal(
     value: u64
 ) -> |graph|::Endpoint {
     let width: u32 = problem.width;
-    transition value <= 9223372036854775807u64 {
+    let outcome: |graph|::Endpoint = match value <= 9223372036854775807u64 {
         false -> |graph|::point(|graph|::INVALID),
         true -> {
             let zero: |graph|::Endpoint = |bindings|::bind(@mutable problem.arena, cells, |graph|::TermKey { origin: |bindings|::ZERO,.. }, width);
             |graph|::Endpoint { subject: zero.subject, offset: value as i64 }
         }
-    }
+    };
+    outcome
 }
 
 machine project(
@@ -59,7 +60,7 @@ machine project(
         true -> |bindings|::bind(@mutable problem.arena, cells, |graph|::TermKey { origin: |bindings|::FIELD, root: parent.subject, field: field,.. }, width),
         false -> parent
     };
-    match length {
+    transition length {
         true -> |bindings|::bind(@mutable problem.arena, cells, |graph|::TermKey { origin: |bindings|::EXTENT, root: first.subject,.. }, width),
         false -> first
     }
@@ -76,7 +77,7 @@ public machine parameter(
 ) -> |graph|::Endpoint {
     let owner: u64 = (problem.machine_id as u64) -| 1u64;
     let id: u64 = local as u64;
-    transition {
+    let outcome: |graph|::Endpoint = match {
         problem.machine_id == 0u32 || owner >= program.machines.length || id == 0u64 || id > program.locals.length || id >(program.local_count as u64) ->
             |graph|::point(|graph|::INVALID),
         _ -> {
@@ -84,7 +85,7 @@ public machine parameter(
             let start: u64 = machine_row.param_start as u64;
             let row: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1u64);
             let width: u32 = problem.width;
-            transition {
+            match {
                 id <= start || id > start + (machine_row.param_count as u64) || !row.is_param || row.is_mutable -> |graph|::point(|graph|::INVALID),
                 !length && field == 0u32 && row.type_id != problem.carrier -> |graph|::point(|graph|::INVALID),
                 (length && problem.carrier != |types|::TYPE_U64) || (field == 0u32 && inner != 0u32) -> |graph|::point(|graph|::INVALID),
@@ -100,7 +101,8 @@ public machine parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine identity_source(
@@ -110,20 +112,20 @@ public machine identity_source(
     cells: @mutable [|graph|::Cell],
     identity: u64
 ) -> |graph|::Endpoint {
-    transition identity == 0u64 || identity > program.result_field_identity_count || identity > program.result_field_identities.length {
+    let outcome: |graph|::Endpoint = match identity == 0u64 || identity > program.result_field_identity_count || identity > program.result_field_identities.length {
         true -> |graph|::point(|graph|::INVALID),
         false -> {
             let goal: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, identity - 1u64);
             let local: u64 = goal.parameter as u64;
             let depth: u64 = |fields|::length_identity_depth(goal);
-            transition {
+            match {
                 !goal.result_is_length || goal.owner != (problem.machine_id as u64) -| 1u64 || local == 0u64 || local > program.locals.length ->
                     |graph|::point(|graph|::INVALID),
                 depth == 0u64 -> parameter(program, problem, cells, goal.parameter, 0u32, 0u32, false),
                 _ -> {
                     let kind: u8 = |types|::type_kind(@facts.pool, |ir|::locals_at(program, local - 1u64).type_id);
                     let first: u32 = |fields|::length_identity_offset_at(goal, 0u64);
-                    transition (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && first < 4294967295u32 && depth <= 8u64 {
+                    match (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && first < 4294967295u32 && depth <= 8u64 {
                         false -> |graph|::point(|graph|::INVALID),
                         true -> {
                             let root: |graph|::Endpoint = parameter(program, problem, cells, goal.parameter, first + 1u32, 0u32, false);
@@ -133,7 +135,8 @@ public machine identity_source(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine suffix(
         problem: @mutable Problem,
@@ -144,12 +147,13 @@ public machine identity_source(
         depth: u64
     ) -> |graph|::Endpoint
         requires step <= depth
-        terminates by depth - step {
-        transition step == depth || current.subject == |graph|::INVALID {
+        terminates by depth - step
+    {
+        let outcome: |graph|::Endpoint = match step == depth || current.subject == |graph|::INVALID {
             true -> current,
             false -> {
                 let offset: u32 = |fields|::length_identity_offset_at(goal, step);
-                transition offset < 4294967295u32 {
+                match offset < 4294967295u32 {
                     false -> |graph|::point(|graph|::INVALID),
                     true -> {
                         let child: |graph|::Endpoint = project(problem, cells, current, offset + 1u32, false);
@@ -157,7 +161,8 @@ public machine identity_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -180,9 +185,11 @@ machine root_value(
     facts: @|types|::LoweredTypes,
     value: u32
 ) -> u32
-    terminates by value {
+    terminates by value
+{
     let row: |ir|::LoweredInst = instruction(program, value);
-    transition row.arg_a < value && field_read(program, facts, value) {
+    let selected_branch: bool8 = row.arg_a < value && field_read(program, facts, value);
+    transition selected_branch {
         true -> root_value(program, facts, row.arg_a),
         false -> value
     }
@@ -193,7 +200,8 @@ machine child_of(
     value: u32,
     parent: u32
 ) -> u32
-    terminates by value {
+    terminates by value
+{
     let row: |ir|::LoweredInst = instruction(program, value);
     transition {
         row.arg_a == parent -> value,
@@ -212,14 +220,15 @@ machine path(
     length: bool8,
     remaining: u64
 ) -> |graph|::Endpoint
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |graph|::Endpoint = match {
         parent == value -> project(problem, cells, base, 0u32, length),
         remaining == 0u64 -> |graph|::point(|graph|::INVALID),
         _ -> {
             let child: u32 = child_of(program, value, parent);
             let row: |ir|::LoweredInst = instruction(program, child);
-            transition child > parent && row.arg_b < 4294967295u32 {
+            match child > parent && row.arg_b < 4294967295u32 {
                 false -> |graph|::point(|graph|::INVALID),
                 true -> {
                     let next: |graph|::Endpoint = project(problem, cells, base, row.arg_b + 1u32, false);
@@ -227,7 +236,8 @@ machine path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine subject(
@@ -263,11 +273,12 @@ public machine operand(
     modular: bool8,
     displacement: i64
 ) -> |graph|::Endpoint
-    terminates by value {
+    terminates by value
+{
     let row: |ir|::LoweredInst = instruction(program, value);
     let slot: u64 = (value as u64) -| 1u64;
     let carrier: u32 = problem.carrier;
-    transition {
+    let outcome: |graph|::Endpoint = match {
         value == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) -> |graph|::point(|graph|::INVALID),
         length && carrier != |types|::TYPE_U64 -> |graph|::point(|graph|::INVALID),
         !length && row.type_id != carrier -> |graph|::point(|graph|::INVALID),
@@ -288,14 +299,14 @@ public machine operand(
                 row.arg_b,
                 true
             )));
-            transition right.op == |ir|::OP_CONST_UINT && right.type_id == carrier && right.imm_u64 <= 9223372036854775807u64 && (exact || wrapping) {
+            match right.op == |ir|::OP_CONST_UINT && right.type_id == carrier && right.imm_u64 <= 9223372036854775807u64 && (exact || wrapping) {
                 true -> {
                     let sum: |graph|::Endpoint = |graph|::shift(
                         |graph|::Endpoint { subject: 0u32, offset: displacement },
                         right.imm_u64 as i64,
                         row.op == |ir|::OP_SUB
                     );
-                    transition sum.subject == |graph|::INVALID {
+                    match sum.subject == |graph|::INVALID {
                         true -> sum,
                         false -> operand(program, facts, verdict, workspace, problem, cells, row.arg_a, false, modular, sum.offset)
                     }
@@ -304,5 +315,6 @@ public machine operand(
             }
         },
         _ -> |graph|::shift(subject(program, facts, problem, cells, value, length), displacement, false)
-    }
+    };
+    outcome
 }

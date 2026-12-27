@@ -8,15 +8,17 @@ public trait ZmmTests {
 public data ZmmTestFn = machine() crashes? Trap;
 
 public machine run_zmm_test<const Test: ZmmTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -53,7 +55,8 @@ machine mk_row(
 
 public machine test_zmm_classify_and_feature_gating()
     satisfies ZmmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f_add: |zmm|::ZmmOpSpec = |zmm|::zmm_classify_op(|zmm|::ZMM_KIND_ADD_I32X8, 0u8);
     assert_true(f_add.category == |zmm|::ZMM_CAT_BINARY && f_add.avx512f_only && f_add.count == 2u8);
 
@@ -76,7 +79,8 @@ public machine test_zmm_classify_and_feature_gating()
 
 public machine test_zmm_average_inputs_and_group_hoisting()
     satisfies ZmmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let avg_rows: [|zmm|::ZmmRow; 7] = [
         mk_row(1u32, |zmm|::ZMM_KIND_EXTRACT_LO_128_OF_256, 0u32, 1u32, 0u32, true, 10u32),
         mk_row(2u32, |zmm|::ZMM_KIND_EXTRACT_LO_128_OF_256, 0u32, 2u32, 0u32, true, 11u32),
@@ -123,7 +127,8 @@ public machine test_zmm_average_inputs_and_group_hoisting()
 
 public machine test_zmm_coalesce_adjacent_256_stores_reuses_parent()
     satisfies ZmmTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fa: |zmm|::ZmmRow = mk_row(1u32, |zmm|::ZMM_KIND_FRAME_ADDR, 16u32, 0u32, 0u32, true, 10u32);
     fa.is_local_slot = true;
     fa.slot_id = 7u32;

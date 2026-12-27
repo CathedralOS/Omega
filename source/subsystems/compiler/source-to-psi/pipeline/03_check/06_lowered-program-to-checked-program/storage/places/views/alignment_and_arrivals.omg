@@ -79,7 +79,7 @@ public data FxStateAlignmentGoal [copy] {
 public machine resolve_fx_state_alignment_goal(
     input: FxStateAlignmentInput
 ) -> FxStateAlignmentGoal {
-    match input.has_single_backed_place {
+    let outcome: FxStateAlignmentGoal = match input.has_single_backed_place {
         true -> {
             let min_align: u64 = match input.bound_minimum >= input.layout_minimum {
                 true -> input.bound_minimum,
@@ -110,7 +110,8 @@ public machine resolve_fx_state_alignment_goal(
                 true -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_ACTUAL_TERM, proven_alignment: 0u64 },
                 false -> FxStateAlignmentGoal { goal_kind: ALIGN_GOAL_FALLBACK_ONE, proven_alignment: 1u64 }
             }
-    }
+    };
+    outcome
 }
 
 public data AlignmentAtCallInput [copy] {
@@ -132,7 +133,7 @@ public data AlignmentAtCallInput [copy] {
 public machine check_alignment_at_call(
     input: AlignmentAtCallInput
 ) -> u64 {
-    match input.formal_access == |vc|::ACCESS_OWNED || input.formal_access > |vc|::ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u64 = match input.formal_access == |vc|::ACCESS_OWNED || input.formal_access > |vc|::ACCESS_WRITE_ONLY_BORROW {
         true -> ALIGN_CALL_ERR_OWNED_FORMAL,
         false -> {
             let same_type: bool8 = match input.actual_shape_kind == SHAPE_TYPED {
@@ -156,7 +157,8 @@ public machine check_alignment_at_call(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -198,21 +200,23 @@ machine zero_bool_buf(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             buffer[index] = false;
             zero_bool_buf(buffer, count, index + 1u64)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -234,7 +238,7 @@ machine matching_views(
     incoming: ArrivalView,
     allow_rename: bool8
 ) -> bool8 {
-    match selected {
+    let outcome: bool8 = match selected {
         ArrivalView::Bytes -> incoming in ArrivalView::Bytes,
         ArrivalView::Elements { id } ->
             match incoming {
@@ -242,7 +246,8 @@ machine matching_views(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine push_incoming_edges(
@@ -260,7 +265,8 @@ machine push_incoming_edges(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length {
+    ensures result.len <= worklist.length
+{
     let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
     transition {
         start > incoming_edges.length || remaining > incoming_edges.length - start -> refused,
@@ -284,17 +290,18 @@ machine push_incoming_edges(
         requires index <= end && end <= incoming_edges.length
         requires work_len <= worklist.length
         ensures result.len <= worklist.length
-        terminates by end - index {
+        terminates by end - index
+    {
         let refused: IncomingPushResult = IncomingPushResult { ok: false, len: work_len };
-        transition index == end {
+        let outcome: IncomingPushResult = match index == end {
             true -> IncomingPushResult { ok: true, len: work_len },
             false -> {
                 let next: u64 = incoming_edges[index];
-                transition next < node_count && next < nodes.length && next < seen.length {
+                match next < node_count && next < nodes.length && next < seen.length {
                     false -> refused,
                     true -> {
                         let incoming: ArrivalPlaceNode = nodes[next];
-                        transition {
+                        match {
                             !matching_views(selected, incoming.view, allow_rename) -> refused,
                             seen[next] -> step(nodes, node_count, selected, index + 1u64, end, allow_rename, incoming_edges, seen, worklist, work_len),
                             work_len >= worklist.length -> refused,
@@ -306,7 +313,8 @@ machine push_incoming_edges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -315,7 +323,7 @@ machine follows_view_source(
     source: ArrivalPlaceNode,
     requested_access: u64
 ) -> bool8 {
-    match {
+    transition {
         node.op_kind == VIEW_OP_WHOLE_REPRESENTATION -> requested_access == |vc|::ACCESS_SHARED_BORROW && source.view in ArrivalView::Elements,
         node.op_kind == VIEW_OP_ESTABLISH_WHOLE || node.op_kind == VIEW_OP_SUBSLICE || node.op_kind == VIEW_OP_LEAF_COPY || node.op_kind == VIEW_OP_CASE_LEAF_COPY ->
             matching_views(node.view, source.view, false),
@@ -337,14 +345,15 @@ machine view_arrival_dfs_step(
     requires node_count <= nodes.length
     requires node_count <= seen.length
     requires work_len <= worklist.length
-    terminates by steps_left {
-    transition {
+    terminates by steps_left
+{
+    let outcome: bool8 = match {
         work_len == 0u64 -> entered,
         steps_left == 0u64 -> false,
         _ -> {
             let top: u64 = work_len - 1u64;
             let current: u64 = worklist[top];
-            transition {
+            match {
                 current >= node_count -> false,
                 seen[current] -> view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, top, entered, steps_left - 1u64),
                 _ -> {
@@ -354,7 +363,7 @@ machine view_arrival_dfs_step(
                         ArrivalView::Elements { id } -> id == query.target_element,
                         _ -> false
                     };
-                    transition {
+                    match {
                         reached -> view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, top, true, steps_left - 1u64),
                         node.has_segments || node.view in ArrivalView::Other -> false,
                         node.root_kind == PLACE_BLOCK_PARAM -> {
@@ -370,7 +379,7 @@ machine view_arrival_dfs_step(
                                 worklist,
                                 top
                             );
-                            transition pushed.ok {
+                            match pushed.ok {
                                 false -> false,
                                 true -> view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, pushed.len, entered, steps_left - 1u64)
                             }
@@ -378,11 +387,11 @@ machine view_arrival_dfs_step(
                         node.root_kind != PLACE_OP_RESULT -> false,
                         _ -> {
                             let operand: u64 = node.op_source_node;
-                            transition operand < node_count && operand < nodes.length {
+                            match operand < node_count && operand < nodes.length {
                                 false -> false,
                                 true -> {
                                     let source: ArrivalPlaceNode = nodes[operand];
-                                    transition follows_view_source(node, source, query.requested_access) {
+                                    match follows_view_source(node, source, query.requested_access) {
                                         false -> false,
                                         true -> {
                                             worklist[top] = operand;
@@ -406,7 +415,8 @@ machine view_arrival_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `arrivals.rs::view_arrives_with_element`.
@@ -424,8 +434,9 @@ public machine view_arrives_with_element(
 ) -> bool8
     requires node_count <= nodes.length
     requires node_count <= seen.length
-    requires worklist.length >= 1u64 {
-    match start_node < node_count && (requested_access == |vc|::ACCESS_SHARED_BORROW || requested_access == |vc|::ACCESS_MUTABLE_BORROW) {
+    requires worklist.length >= 1u64
+{
+    let outcome: bool8 = match start_node < node_count && (requested_access == |vc|::ACCESS_SHARED_BORROW || requested_access == |vc|::ACCESS_MUTABLE_BORROW) {
         false -> false,
         true -> {
             let _z: u64 = zero_bool_buf(seen, node_count, 0u64);
@@ -438,7 +449,8 @@ public machine view_arrives_with_element(
             };
             view_arrival_dfs_step(nodes, node_count, incoming_edges, query, seen, worklist, 1u64, false, step_limit)
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -449,7 +461,7 @@ public machine field_shape_of(
     field_kind: u64,
     atomic_supported: bool8
 ) -> u64 {
-    match field_kind == FIELD_ATOMIC {
+    let outcome: u64 = match field_kind == FIELD_ATOMIC {
         true ->
             match atomic_supported {
                 true -> SHAPE_ATOMIC,
@@ -469,5 +481,6 @@ public machine field_shape_of(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

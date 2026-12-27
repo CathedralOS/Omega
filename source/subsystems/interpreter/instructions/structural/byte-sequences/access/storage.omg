@@ -41,11 +41,11 @@ public machine budget_grow(
     ledger: BudgetLedger,
     delta: u64
 ) -> BudgetOpResult {
-    transition (delta > U64_MAX_VALUE - ledger.live_bytes) {
+    let outcome: BudgetOpResult = match (delta > U64_MAX_VALUE - ledger.live_bytes) {
         true -> BudgetOpResult { status: BS_ERR_BUDGET_EXCEEDED, ledger: ledger },
         false -> {
             let next_live: u64 = ledger.live_bytes + delta;
-            transition (next_live > ledger.limit_bytes) {
+            match (next_live > ledger.limit_bytes) {
                 true -> BudgetOpResult { status: BS_ERR_BUDGET_EXCEEDED, ledger: ledger },
                 false ->
                     BudgetOpResult {
@@ -58,7 +58,8 @@ public machine budget_grow(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_shrink(
@@ -88,16 +89,17 @@ public machine copy_bytes_loop(
     index: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
-            transition (src_start > U64_MAX_VALUE - index || dst_start > U64_MAX_VALUE - index) {
+            match (src_start > U64_MAX_VALUE - index || dst_start > U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
                     let sp: u64 = src_start + index;
                     let dp: u64 = dst_start + index;
-                    transition (sp >= source.length || dp >= destination.length) {
+                    match (sp >= source.length || dp >= destination.length) {
                         true -> {},
                         false -> {
                             destination[dp] = source[sp];
@@ -107,7 +109,7 @@ public machine copy_bytes_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `ByteSequenceStorage::copy`: reserves budget and copies directly
@@ -119,12 +121,13 @@ public machine storage_copy_into(
     destination: @mutable [u8]
 ) -> StorageCopyResult
     requires src_len <= source.length
-    ensures result.new_len <= destination.length {
-    transition (src_len > destination.length) {
+    ensures result.new_len <= destination.length
+{
+    let outcome: StorageCopyResult = match (src_len > destination.length) {
         true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
         false -> {
             let grown: BudgetOpResult = budget_grow(ledger, src_len);
-            transition (grown.status != BS_OK) {
+            match (grown.status != BS_OK) {
                 true -> StorageCopyResult { status: grown.status, new_len: 0u64, ledger: ledger },
                 false -> {
                     copy_bytes_loop(source, 0u64, destination, 0u64, src_len, 0u64);
@@ -132,7 +135,8 @@ public machine storage_copy_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteSequenceStorage::concat` / `execute_byte_sequence_concatenation`:
@@ -147,16 +151,17 @@ public machine storage_concat_into(
     destination: @mutable [u8]
 ) -> StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
-    ensures result.new_len <= destination.length {
-    transition (left_len > U64_MAX_VALUE - right_len) {
+    ensures result.new_len <= destination.length
+{
+    let outcome: StorageCopyResult = match (left_len > U64_MAX_VALUE - right_len) {
         true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
         false -> {
             let total: u64 = left_len + right_len;
-            transition (total > capacity || total > destination.length) {
+            match (total > capacity || total > destination.length) {
                 true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
                 false -> {
                     let grown: BudgetOpResult = budget_grow(ledger, total);
-                    transition (grown.status != BS_OK) {
+                    match (grown.status != BS_OK) {
                         true -> StorageCopyResult { status: grown.status, new_len: 0u64, ledger: ledger },
                         false -> {
                             copy_bytes_loop(left, 0u64, destination, 0u64, left_len, 0u64);
@@ -167,7 +172,8 @@ public machine storage_concat_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ByteSequenceStorage::replace`: stages growth against budget before
@@ -180,19 +186,20 @@ public machine storage_replace_into(
     buffer: @mutable [u8]
 ) -> StorageCopyResult
     requires current_len <= buffer.length && replacement_len <= replacement.length
-    ensures result.new_len <= buffer.length {
-    transition (replacement_len > buffer.length) {
+    ensures result.new_len <= buffer.length
+{
+    let outcome: StorageCopyResult = match (replacement_len > buffer.length) {
         true -> StorageCopyResult {
                 status: BS_ERR_CAPACITY,
                 new_len: current_len,
                 ledger: ledger
             },
         false -> {
-            transition (replacement_len > current_len) {
+            match (replacement_len > current_len) {
                 true -> {
                     let added: u64 = replacement_len - current_len;
                     let grown: BudgetOpResult = budget_grow(ledger, added);
-                    transition (grown.status != BS_OK) {
+                    match (grown.status != BS_OK) {
                         true -> StorageCopyResult { status: grown.status, new_len: current_len, ledger: ledger },
                         false -> {
                             copy_bytes_loop(replacement, 0u64, buffer, 0u64, replacement_len, 0u64);
@@ -207,7 +214,7 @@ public machine storage_replace_into(
                 false -> {
                     let freed: u64 = current_len - replacement_len;
                     let shrunk: BudgetOpResult = budget_shrink(ledger, freed);
-                    transition (shrunk.status != BS_OK) {
+                    match (shrunk.status != BS_OK) {
                         true -> StorageCopyResult { status: shrunk.status, new_len: current_len, ledger: ledger },
                         false -> {
                             copy_bytes_loop(replacement, 0u64, buffer, 0u64, replacement_len, 0u64);
@@ -221,5 +228,6 @@ public machine storage_replace_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }

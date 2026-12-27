@@ -9,9 +9,10 @@ machine need(ws: @mutable Pool, src: @[u32], tag: u64) -> u64
 machine bad(ws: @mutable Pool, src: @[u32]) -> u64
     terminates?
 {
-    transition ws.len <= 512u64 && src.length <= 512u64 - ws.len {
+    let outcome: u64 = match ws.len <= 512u64 && src.length <= 512u64 - ws.len {
         true -> need(ws, src, bump(1u64)),
         _ -> 0u64
-    }
+    };
+    outcome
 }
 machine main() -> u8 terminates? { mutable p: Pool; mutable s: [u32; 1]; let _: u64 = bad(@mutable p, @s[0..1]); 0 }

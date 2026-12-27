@@ -835,13 +835,13 @@ public machine test_nested_rows_grow_across_live_issuers(
     )
         terminates by remaining
     {
-        transition remaining == 0 {
+        match remaining == 0 {
             true -> {},
             false -> {
                 _ = |registrations|::issue(registrations, issued, |registrations|::Purpose::Product, 8);
                 issue_more(registrations, issued, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -1250,7 +1250,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
         @mutable scratch[..],
         @mutable members[..]
     );
-    transition acquired {
+    match acquired {
         |bundled|::Acquisition::Acquired { slot, package_key, directory, count, entry, content,.. } -> {
             check(directory == 0 && count == 3 && entry in |member|::EntryPath::Build);
             mutable plan: |planner|::ValidatedBuildPlan;
@@ -1584,7 +1584,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine set_dep0_alias_def(

@@ -1,4 +1,4 @@
-// Parses `transition` dispatch blocks, their subject tuples, arm patterns/guards, and block or target arms into a `TableDispatch` statement.
+// Parses `transition` dispatch blocks, their subject tuples, arm patterns/guards, and terminal exits into a `TableDispatch` statement.
 
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
@@ -61,16 +61,17 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
                     rest,
                 )
             } else {
-                // A block arm runs its statements, then completes the machine
-                // with its final value or terminal call, as `{}` completes it
-                // with Unit.
+                // The only nonempty braced exit is a standalone crash.
+                // Preserve its normal block node for the lowering stages.
+                if !after_open.at_contextual("crash") {
+                    let issue = syntax_trees::dispatch::Violation {
+                        rule: syntax_trees::dispatch::Rule::ArmBlock,
+                        span: input.first_source_span().unwrap_or_default(),
+                    };
+                    return Err(crate::ParseError::dispatch_issue(issue));
+                }
                 let (block, rest) =
                     crate::statements::sequence::parse_block_value(syntax_trees, input)?;
-                let block = if bindings.is_empty() {
-                    block
-                } else {
-                    crate::patterns::bindings::rewrite_row_bindings(syntax_trees, block, &bindings)
-                };
                 (
                     syntax_trees
                         .statements

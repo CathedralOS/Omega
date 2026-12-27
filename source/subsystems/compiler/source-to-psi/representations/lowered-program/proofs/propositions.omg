@@ -104,7 +104,7 @@ public machine mp_share_body_header(
             header.body_shared = true;
         },
         false -> {}
-    }
+    };
 }
 
 machine mp_slice_eq_u64(
@@ -127,16 +127,18 @@ machine mp_slice_eq_u64(
         index: u64
     ) -> bool8
         requires index <= byte_length && start <= buffer.length && byte_length <= buffer.length - start && byte_length <= other.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
-                transition buffer[start + index] == other[index] {
+                match buffer[start + index] == other[index] {
                     true -> cmp(buffer, start, byte_length, other, index + 1u64),
                     _ -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -146,15 +148,16 @@ machine mp_intern_u64_span_slice(
     items: @[u64],
     item_len: u64
 ) -> SpanInternResult {
-    transition item_len == 0u64 {
+    let outcome: SpanInternResult = match item_len == 0u64 {
         true -> SpanInternResult { ok: true, span: prop_span_empty() },
         _ -> {
-            transition item_len > items.length || $buf_len > buffer.length {
+            match item_len > items.length || $buf_len > buffer.length {
                 true -> SpanInternResult { ok: false, span: prop_span_empty() },
                 _ -> find(buffer, buf_len, $buf_len, items, item_len, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine find(
         buffer: @mutable [u64],
@@ -165,16 +168,17 @@ machine mp_intern_u64_span_slice(
         start: u64
     ) -> SpanInternResult
         requires start <= cur_len && cur_len <= buffer.length && item_len <= items.length
-        terminates by cur_len - start {
-        transition start < cur_len && item_len <= cur_len - start {
+        terminates by cur_len - start
+    {
+        let outcome: SpanInternResult = match start < cur_len && item_len <= cur_len - start {
             true -> {
-                transition mp_slice_eq_u64(@buffer[..], start, item_len, items, item_len) {
+                match mp_slice_eq_u64(@buffer[..], start, item_len, items, item_len) {
                     true -> SpanInternResult { ok: true, span: PropSpan { start: start, len: item_len } },
                     _ -> find(buffer, buf_len, cur_len, items, item_len, start + 1u64)
                 }
             },
             _ -> {
-                transition item_len <= buffer.length - cur_len {
+                match item_len <= buffer.length - cur_len {
                     true -> {
                         copy_in(buffer, cur_len, items, item_len, 0u64);
                         $buf_len = cur_len + item_len;
@@ -183,7 +187,8 @@ machine mp_intern_u64_span_slice(
                     _ -> SpanInternResult { ok: false, span: prop_span_empty() }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_in(
@@ -194,14 +199,15 @@ machine mp_intern_u64_span_slice(
         index: u64
     )
         requires index <= item_len && cur_len <= buffer.length && item_len <= buffer.length - cur_len && item_len <= items.length
-        terminates by item_len - index {
-        transition index < item_len {
+        terminates by item_len - index
+    {
+        match index < item_len {
             true -> {
                 buffer[cur_len + index] = items[index];
                 copy_in(buffer, cur_len, items, item_len, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -211,10 +217,10 @@ machine mp_insert_sorted_unique_slice(
     value: u64
 ) -> bool8 {
     let current: u64 = $byte_length;
-    transition current > scratch.length {
+    let outcome: bool8 = match current > scratch.length {
         true -> false,
         _ -> {
-            transition current == 0u64 {
+            match current == 0u64 {
                 true ->
                     match scratch.length > 0u64 {
                         false -> false,
@@ -226,7 +232,7 @@ machine mp_insert_sorted_unique_slice(
                     },
                 _ -> {
                     let tail_value: u64 = scratch[current - 1u64];
-                    transition tail_value < value {
+                    match tail_value < value {
                         true ->
                             match current < scratch.length {
                                 false -> false,
@@ -237,7 +243,7 @@ machine mp_insert_sorted_unique_slice(
                                 }
                             },
                         _ -> {
-                            transition tail_value == value {
+                            match tail_value == value {
                                 true -> true,
                                 _ -> {
                                     let position: u64 = locate(@scratch[..], 0u64, current, value);
@@ -265,7 +271,8 @@ machine mp_insert_sorted_unique_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine locate(
         scratch: @[u64],
@@ -274,8 +281,9 @@ machine mp_insert_sorted_unique_slice(
         value: u64
     ) -> u64
         requires low_index <= scratch.length && span <= scratch.length - low_index
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -291,7 +299,8 @@ machine mp_insert_sorted_unique_slice(
                 }
             },
             _ -> low_index
-        }
+        };
+        outcome
     }
 
     machine shift(
@@ -300,14 +309,15 @@ machine mp_insert_sorted_unique_slice(
         inner_index: u64
     )
         requires position <= inner_index && inner_index < scratch.length
-        terminates by inner_index - position {
-        transition inner_index > position {
+        terminates by inner_index - position
+    {
+        match inner_index > position {
             true -> {
                 scratch[inner_index] = scratch[inner_index - 1u64];
                 shift(scratch, position, inner_index - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -329,16 +339,18 @@ public machine mp_find_node_slice(
         limit: u64
     ) -> u64
         requires index <= limit && limit <= nodes.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true -> {
-                transition prop_node_eq(nodes[index], node) {
+                match prop_node_eq(nodes[index], node) {
                     true -> index,
                     _ -> scan(nodes, node, index + 1u64, limit)
                 }
             },
             _ -> MP_INVALID_FACT
-        }
+        };
+        outcome
     }
 }
 
@@ -350,7 +362,7 @@ machine mp_intern_node_with_inputs_slice(
     prop_inputs: PropInputs
 ) -> u64 {
     let existing: u64 = mp_find_node_slice(@nodes[..], header.node_len, node);
-    match existing != MP_INVALID_FACT {
+    let outcome: u64 = match existing != MP_INVALID_FACT {
         true -> existing,
         _ ->
             match header.node_len < nodes.length && header.node_len < inputs.length {
@@ -363,7 +375,8 @@ machine mp_intern_node_with_inputs_slice(
                     id
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine mp_intern_truth_slice(
@@ -435,7 +448,7 @@ public machine mp_intern_binary_values_slice(
 ) -> u64 {
     let node: PropNode = PropNode { kind: kind, a: left_val, b: right_val };
     let existing: u64 = mp_find_node_slice(@nodes[..], header.node_len, node);
-    match existing != MP_INVALID_FACT {
+    let outcome: u64 = match existing != MP_INVALID_FACT {
         true -> existing,
         _ -> {
             mutable scratch: [u64; 2];
@@ -462,7 +475,8 @@ public machine mp_intern_binary_values_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mp_combine_child_inputs_slice(
@@ -473,20 +487,20 @@ machine mp_combine_child_inputs_slice(
     part_len: u64,
     scratch: @mutable [u64]
 ) -> CombineInputsResult {
-    transition part_len > parts.length || header.node_len > inputs.length || header.input_value_len > input_values.length {
+    let outcome: CombineInputsResult = match part_len > parts.length || header.node_len > inputs.length || header.input_value_len > input_values.length {
         true -> CombineInputsResult {
                 ok: false,
                 inputs: PropInputs { span: prop_span_empty(), complete: false }
             },
         _ -> {
             let node_limit: u64 = header.node_len;
-            transition part_len == 0u64 {
+            match part_len == 0u64 {
                 true -> CombineInputsResult {
                         ok: true,
                         inputs: PropInputs { span: prop_span_empty(), complete: true }
                     },
                 _ -> {
-                    transition part_len == 1u64 {
+                    match part_len == 1u64 {
                         true -> {
                             let first: u64 = parts[0u64];
                             match first < node_limit {
@@ -543,7 +557,8 @@ machine mp_combine_child_inputs_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine inspect(
         inputs: @[PropInputs],
@@ -554,8 +569,9 @@ machine mp_combine_child_inputs_slice(
         accumulator: InspectSummary
     ) -> InspectSummary
         requires index <= limit && limit <= parts.length && node_limit <= inputs.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: InspectSummary = match index < limit {
             true -> {
                 let child: u64 = parts[index];
                 let next: InspectSummary = match child < node_limit {
@@ -600,7 +616,8 @@ machine mp_combine_child_inputs_slice(
                 inspect(inputs, parts, limit, node_limit, index + 1u64, next)
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 
     machine merge_parts(
@@ -614,8 +631,9 @@ machine mp_combine_child_inputs_slice(
         index: u64
     ) -> bool8
         requires index <= limit && limit <= parts.length && node_limit <= inputs.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             true -> {
                 let child: u64 = parts[index];
                 let step_ok: bool8 = match child < node_limit {
@@ -634,7 +652,8 @@ machine mp_combine_child_inputs_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine merge_vals(
@@ -646,8 +665,9 @@ machine mp_combine_child_inputs_slice(
         key: u64
     ) -> bool8
         requires key <= byte_length && start <= input_values.length && byte_length <= input_values.length - start
-        terminates by byte_length - key {
-        transition key < byte_length {
+        terminates by byte_length - key
+    {
+        let outcome: bool8 = match key < byte_length {
             true -> {
                 let value: u64 = input_values[start + key];
                 match mp_insert_sorted_unique_slice(scratch, slen, value) {
@@ -656,7 +676,8 @@ machine mp_combine_child_inputs_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -672,7 +693,7 @@ public machine mp_intern_conjunction_slice(
 ) -> u64 {
     mutable mlen: u64 = header.member_len;
     let mspan_res: SpanInternResult = mp_intern_u64_span_slice(members, @mutable mlen, parts, part_len);
-    match !mspan_res.ok {
+    let outcome: u64 = match !mspan_res.ok {
         true -> MP_INVALID_FACT,
         _ -> {
             header.member_len = mlen;
@@ -693,7 +714,8 @@ public machine mp_intern_conjunction_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mp_intern_implication_slice(
@@ -707,7 +729,7 @@ public machine mp_intern_implication_slice(
 ) -> u64 {
     let node: PropNode = PropNode { kind: NODE_IMPLICATION, a: premise, b: conclusion };
     let existing: u64 = mp_find_node_slice(@nodes[..], header.node_len, node);
-    match existing != MP_INVALID_FACT {
+    let outcome: u64 = match existing != MP_INVALID_FACT {
         true -> existing,
         _ -> {
             let parts: [u64; 2] = [premise, conclusion];
@@ -717,7 +739,8 @@ public machine mp_intern_implication_slice(
                 _ -> mp_intern_node_with_inputs_slice(header, nodes, inputs, node, combined.inputs)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mp_inputs_of_slice(
@@ -729,10 +752,11 @@ public machine mp_inputs_of_slice(
         true -> node_len,
         _ -> inputs.length
     };
-    match fact_id < limit {
+    let outcome: PropInputs = match fact_id < limit {
         true -> inputs[fact_id],
         _ -> PropInputs { span: prop_span_empty(), complete: false }
-    }
+    };
+    outcome
 }
 
 public machine mp_input_value_at_slice(
@@ -740,7 +764,7 @@ public machine mp_input_value_at_slice(
     span: PropSpan,
     index: u64
 ) -> u64 {
-    match index < span.len && span.start <= input_values.length && span.len <= input_values.length - span.start {
+    transition index < span.len && span.start <= input_values.length && span.len <= input_values.length - span.start {
         true -> input_values[span.start + index],
         _ -> 0u64
     }
@@ -755,7 +779,7 @@ public machine mp_is_declaration_identity_slice(
         true -> node_len,
         _ -> nodes.length
     };
-    match fact_id < limit {
+    transition fact_id < limit {
         false -> false,
         _ -> nodes[fact_id].kind == NODE_DECLARATION_IDENTITY
     }
@@ -774,11 +798,11 @@ public machine mp_conjuncts_slice(
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> bool8 {
-    transition node_len > nodes.length || root >= node_len {
+    let outcome: bool8 = match node_len > nodes.length || root >= node_len {
         true -> false,
         _ -> {
             let root_node: PropNode = nodes[root];
-            transition root_node.kind == NODE_CONJUNCTION {
+            match root_node.kind == NODE_CONJUNCTION {
                 false -> {
                     let position: u64 = $out_len;
                     match position < out.length {
@@ -791,7 +815,7 @@ public machine mp_conjuncts_slice(
                     }
                 },
                 _ -> {
-                    transition node_len >= MP_CONJUNCT_TRAVERSAL_STRIDE || stack.length >= MP_CONJUNCT_TRAVERSAL_STRIDE || visited.length < node_len {
+                    match node_len >= MP_CONJUNCT_TRAVERSAL_STRIDE || stack.length >= MP_CONJUNCT_TRAVERSAL_STRIDE || visited.length < node_len {
                         true -> false,
                         _ -> {
                             zero_visited(visited, node_len, 0u64);
@@ -806,7 +830,8 @@ public machine mp_conjuncts_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine zero_visited(
         buffer: @mutable [u8],
@@ -814,14 +839,15 @@ public machine mp_conjuncts_slice(
         index: u64
     )
         requires limit <= buffer.length && index <= limit
-        terminates by limit - index {
+        terminates by limit - index
+    {
         match index >= limit {
             true -> {},
             _ -> {
                 buffer[index] = 0u8;
                 zero_visited(buffer, limit, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_members_rev_loop(
@@ -832,15 +858,16 @@ public machine mp_conjuncts_slice(
     )
         requires key <= sub_members.length
         requires dst_end <= stack.length && key <= dst_end
-        terminates by key {
-        transition key > 0u64 {
+        terminates by key
+    {
+        match key > 0u64 {
             true -> {
                 let index: u64 = key - 1u64;
                 stack[dst_end - key] = sub_members[index];
                 push_members_rev_loop(sub_members, index, stack, dst_end)
             },
             false -> {}
-        }
+        };
     }
 
     machine push_members_rev(
@@ -851,15 +878,17 @@ public machine mp_conjuncts_slice(
         sp: u64
     ) -> PushMembersResult
         requires sp <= stack.length
-        ensures !result.ok || result.next_sp <= stack.length {
-        match start <= members.length && byte_length <= members.length - start && byte_length <= stack.length - sp {
+        ensures !result.ok || result.next_sp <= stack.length
+    {
+        let outcome: PushMembersResult = match start <= members.length && byte_length <= members.length - start && byte_length <= stack.length - sp {
             false -> PushMembersResult { ok: false, next_sp: sp },
             true -> {
                 let next_sp: u64 = sp + byte_length;
                 push_members_rev_loop(@members[start..start + byte_length], byte_length, stack, next_sp);
                 PushMembersResult { ok: true, next_sp: next_sp }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -875,8 +904,9 @@ public machine mp_conjuncts_slice(
     ) -> bool8
         requires limit <= nodes.length && limit <= visited.length && limit < MP_CONJUNCT_TRAVERSAL_STRIDE
         requires stack.length < MP_CONJUNCT_TRAVERSAL_STRIDE && sp_val <= stack.length && rem_unvisited < MP_CONJUNCT_TRAVERSAL_STRIDE
-        terminates by MP_CONJUNCT_TRAVERSAL_STRIDE * rem_unvisited + sp_val {
-        transition sp_val > 0u64 {
+        terminates by MP_CONJUNCT_TRAVERSAL_STRIDE * rem_unvisited + sp_val
+    {
+        let outcome: bool8 = match sp_val > 0u64 {
             true -> {
                 let next_sp: u64 = sp_val - 1u64;
                 let current: u64 = stack[next_sp];
@@ -914,6 +944,7 @@ public machine mp_conjuncts_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

@@ -20,7 +20,7 @@ machine split_run_loop(cursor: u64, run_end: u64, max_width: u64, acc: u64) -> u
             }
         }
     };
-    match acc < 1000000u64 {
+    transition acc < 1000000u64 {
         true -> split_run_loop(cursor + step, run_end, max_width, acc + 1u64),
         false -> acc
     }

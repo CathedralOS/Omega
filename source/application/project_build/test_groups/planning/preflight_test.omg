@@ -16,7 +16,8 @@ public trait EnginePolicyTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -29,7 +30,7 @@ machine incomplete(
     result: |policy|::Result,
     expected: |policy|::Reason
 ) -> bool8 {
-    match result {
+    let outcome: bool8 = match result {
         |policy|::Result::Incomplete { group, reason } ->
             group == 1 && match expected {
                 |policy|::Reason::EntryContract -> reason in |policy|::Reason::EntryContract,
@@ -37,12 +38,14 @@ machine incomplete(
                 |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine test_every_selected_satisfier_needs_a_supported_contract()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -67,7 +70,8 @@ public machine test_every_selected_satisfier_needs_a_supported_contract()
 
 public machine test_psi_keeps_selected_entries_even_when_one_engine_is_disabled()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -98,7 +102,8 @@ public machine test_psi_keeps_selected_entries_even_when_one_engine_is_disabled(
 
 public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisfy_required_native()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -129,7 +134,8 @@ public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisf
 
 public machine test_build_schedules_each_permitted_host_engine()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
     let both: |engine_plan|::Plan = |engine_plan|::for_build(@group, host, host, false);
@@ -151,7 +157,8 @@ public machine test_build_schedules_each_permitted_host_engine()
 
 public machine test_cross_target_keeps_psi_and_records_missing_required_native()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -191,7 +198,8 @@ public machine test_cross_target_keeps_psi_and_records_missing_required_native()
 
 public machine test_later_unsupported_inputs_stop_both_runners_before_execution()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster: |roster|::Plan;
     mutable groups: [|returned|::Registration; 2];
     mutable rows: [|declarations|::AdmittedTestGroupRow; 2];
@@ -262,7 +270,8 @@ machine same(
 
 public machine test_plan_describes_the_scheduled_engines()
     satisfies EnginePolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable group: |returned|::Registration;
     let host: u8 = |targets|::PROFILE_LINUX_X64;
     let other: u8 = |targets|::PROFILE_LINUX_ARM64;

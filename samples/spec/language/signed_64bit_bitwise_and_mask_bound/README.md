@@ -36,7 +36,7 @@ All 10 applications pass with `native exit 0` and `interp exit: 0`.
 ### The oracle discriminates
 
 The recorded 0 exit is discriminating:
-- At runtime, with `raw == 116i64` and mask `63i64`, `masked == 52i64`, `headroom == 63i64 - 52i64 == 11i64`, `margin == 52i64 - 40i64 == 12i64`, and `headroom + margin == 23i64`. The transition `probe() == 23 { true -> done() _ -> bad() }` exits 0. A 1-token perturbation of the demanded result (`transition probe() == 23` to `transition probe() == 24`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
+- At runtime, with `raw == 116i64` and mask `63i64`, `masked == 52i64`, `headroom == 63i64 - 52i64 == 11i64`, `margin == 52i64 - 40i64 == 12i64`, and `headroom + margin == 23i64`. The local match `match probe() == 23 { true -> done(), _ -> bad() };` exits 0. A 1-token perturbation of the demanded result (`match probe() == 23` to `match probe() == 24`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
 - In each invalid twin, `raw` lower bound is widened from `112i64` to `64i64` (or constant `RAW` set to `64i64`). Bitwise AND analysis synthesizes `masked in [0, 63]`, which fails the required interval `masked >= 40 && masked <= 63` on `verify_masked`. Proof obligation checking statically detects the violated contract under the **Contract precondition** obligation class, failing closed with `cannot prove requires contract for call`. None reaches native execution.
 
 Check all nine invalid twins with:

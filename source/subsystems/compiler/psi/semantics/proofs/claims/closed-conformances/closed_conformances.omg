@@ -113,8 +113,9 @@ machine all_kinds_valid_binder_loop(
     index: u64
 ) -> bool8
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    match index < kinds.length {
+    terminates by kinds.length - index
+{
+    let outcome: bool8 = match index < kinds.length {
         false -> true,
         true -> {
             let key: u8 = kinds[index];
@@ -123,7 +124,8 @@ machine all_kinds_valid_binder_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_kinds_in_finite_range_loop(
@@ -131,8 +133,9 @@ machine all_kinds_in_finite_range_loop(
     index: u64
 ) -> bool8
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    match index < kinds.length {
+    terminates by kinds.length - index
+{
+    let outcome: bool8 = match index < kinds.length {
         false -> true,
         true -> {
             let key: u8 = kinds[index];
@@ -141,7 +144,8 @@ machine all_kinds_in_finite_range_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_tuple_lens_match_loop(
@@ -150,15 +154,17 @@ machine all_tuple_lens_match_loop(
     index: u64
 ) -> bool8
     requires index <= tuple_lens.length
-    terminates by tuple_lens.length - index {
-    match index < tuple_lens.length {
+    terminates by tuple_lens.length - index
+{
+    let outcome: bool8 = match index < tuple_lens.length {
         false -> true,
         true ->
             match tuple_lens[index] == expected_len {
                 true -> all_tuple_lens_match_loop(tuple_lens, expected_len, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_schema_classification(
@@ -169,7 +175,7 @@ public machine validate_schema_classification(
     finite_tuple_lens: @[u64]
 ) -> u32 {
     let generic: bool8 = lifetime_param_count != 0u32 || param_kinds.length > 0u64;
-    match schema_kind {
+    let outcome: u32 = match schema_kind {
         0u8 ->
             match !generic && !has_finite_tuples {
                 true -> ERR_OK,
@@ -189,7 +195,8 @@ public machine validate_schema_classification(
                 false -> ERR_SCHEMA_CLASS
             },
         _ -> ERR_SCHEMA_CLASS
-    }
+    };
+    outcome
 }
 
 public machine binder_category_matches(
@@ -204,7 +211,7 @@ public machine argument_matches_param(
     expected: ReachArgSpec,
     actual: ReachParamSpec
 ) -> bool8 {
-    match expected.kind {
+    let outcome: bool8 = match expected.kind {
         1u8 -> actual.kind == PARAM_TYPE && expected.identity == actual.identity,
         6u8 -> actual.kind == PARAM_PROPOSITION && expected.identity == actual.identity,
         2u8 ->
@@ -216,7 +223,8 @@ public machine argument_matches_param(
         5u8 -> actual.kind == PARAM_CONST && expected.value_identity == actual.identity,
         4u8 -> actual.kind == PARAM_MACHINE && expected.identity == actual.identity && expected.commitment == actual.commitment,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine strictly_increasing_u64_loop(
@@ -224,8 +232,9 @@ machine strictly_increasing_u64_loop(
     index: u64
 ) -> bool8
     requires index <= keys.length
-    terminates by keys.length - index {
-    match index < keys.length {
+    terminates by keys.length - index
+{
+    let outcome: bool8 = match index < keys.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -236,7 +245,8 @@ machine strictly_increasing_u64_loop(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine count_schema_rows_loop(
@@ -247,8 +257,9 @@ machine count_schema_rows_loop(
 ) -> u64
     requires index <= rows.length
     requires count <= index
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> count,
         true -> {
             let next_c: u64 = match rows[index].schema_id == schema_id {
@@ -257,7 +268,8 @@ machine count_schema_rows_loop(
             };
             count_schema_rows_loop(rows, schema_id, index + 1u64, next_c)
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_tuple_rows_loop(
@@ -269,8 +281,9 @@ machine count_matching_tuple_rows_loop(
 ) -> u64
     requires index <= rows.length
     requires count <= index
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> count,
         true -> {
             let row: SchemaRowSummary = rows[index];
@@ -280,7 +293,8 @@ machine count_matching_tuple_rows_loop(
             };
             count_matching_tuple_rows_loop(rows, schema_id, tuple_key, index + 1u64, next_c)
         }
-    }
+    };
+    outcome
 }
 
 machine check_nongeneric_row_loop(
@@ -292,8 +306,9 @@ machine check_nongeneric_row_loop(
 ) -> u32
     requires index <= rows.length
     requires found <= 1u64
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u32 = match index < rows.length {
         false ->
             match found == 1u64 {
                 true -> ERR_OK,
@@ -310,7 +325,8 @@ machine check_nongeneric_row_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_finite_tuples_covered_loop(
@@ -320,15 +336,17 @@ machine check_finite_tuples_covered_loop(
     index: u64
 ) -> bool8
     requires index <= tuple_keys.length
-    terminates by tuple_keys.length - index {
-    match index < tuple_keys.length {
+    terminates by tuple_keys.length - index
+{
+    let outcome: bool8 = match index < tuple_keys.length {
         false -> true,
         true ->
             match count_matching_tuple_rows_loop(rows, schema_id, tuple_keys[index], 0u64, 0u64) == 1u64 {
                 true -> check_finite_tuples_covered_loop(rows, schema_id, tuple_keys, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_schema_row_coverage(
@@ -338,7 +356,7 @@ public machine validate_schema_row_coverage(
     finite_tuple_keys: @[u64],
     rows: @[SchemaRowSummary]
 ) -> u32 {
-    match schema_kind {
+    let outcome: u32 = match schema_kind {
         1u8 ->
             match count_schema_rows_loop(rows, schema_id, 0u64, 0u64) == 0u64 {
                 true -> ERR_OK,
@@ -364,7 +382,8 @@ public machine validate_schema_row_coverage(
                     }
             },
         _ -> ERR_SCHEMA_CLASS
-    }
+    };
+    outcome
 }
 
 machine app_key_lt(
@@ -373,14 +392,15 @@ machine app_key_lt(
     commitment: u64,
     fingerprint: u64
 ) -> bool8 {
-    match left.owner != owner {
+    let outcome: bool8 = match left.owner != owner {
         true -> left.owner < owner,
         false ->
             match left.commitment != commitment {
                 true -> left.commitment < commitment,
                 false -> left.fingerprint < fingerprint
             }
-    }
+    };
+    outcome
 }
 
 machine app_key_eq(
@@ -397,8 +417,9 @@ machine apps_sorted_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires index <= apps.length
-    terminates by apps.length - index {
-    match index < apps.length {
+    terminates by apps.length - index
+{
+    let outcome: bool8 = match index < apps.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -412,7 +433,8 @@ machine apps_sorted_non_decreasing_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_dispatch_loop(
@@ -424,8 +446,9 @@ machine lower_bound_dispatch_loop(
     span: u64
 ) -> u64
     requires lo <= apps.length && span <= apps.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -441,7 +464,8 @@ machine lower_bound_dispatch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dispatch_application_lookup(
@@ -452,7 +476,7 @@ public machine dispatch_application_lookup(
     commitment: u64,
     fingerprint: u64
 ) -> LookupResult {
-    match callee == realization {
+    let outcome: LookupResult = match callee == realization {
         false -> LookupResult { status: ERR_DISPATCH_CALLEE, value: 0u64 },
         true ->
             match apps_sorted_non_decreasing_loop(sorted_apps, 0u64) {
@@ -483,7 +507,8 @@ public machine dispatch_application_lookup(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clause_key_lt(
@@ -491,7 +516,7 @@ machine clause_key_lt(
     owner: u64,
     decl_id: u64
 ) -> bool8 {
-    match entry.owner != owner {
+    transition entry.owner != owner {
         true -> entry.owner < owner,
         false -> entry.decl_id < decl_id
     }
@@ -502,8 +527,9 @@ machine clauses_sorted_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -517,7 +543,8 @@ machine clauses_sorted_non_decreasing_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_clause_loop(
@@ -528,8 +555,9 @@ machine lower_bound_clause_loop(
     span: u64
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -545,7 +573,8 @@ machine lower_bound_clause_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_clause_operation(
@@ -553,7 +582,7 @@ public machine resolve_clause_operation(
     owner: u64,
     decl_id: u64
 ) -> LookupResult {
-    match clauses_sorted_non_decreasing_loop(sorted_entries, 0u64) {
+    let outcome: LookupResult = match clauses_sorted_non_decreasing_loop(sorted_entries, 0u64) {
         false -> LookupResult { status: ERR_CLAUSE_CONFLICT, value: 0u64 },
         true -> {
             let position: u64 = lower_bound_clause_loop(sorted_entries, owner, decl_id, 0u64, sorted_entries.length);
@@ -584,14 +613,15 @@ public machine resolve_clause_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_clause_contract_purity(
     field_value: ClausePurityFlags
 ) -> u32 {
-    match field_value.terminates && field_value.declared_reach_empty && field_value.declared_crash_empty && field_value.sync_entries_empty && !field_value.may_suspend
-            && !field_value.may_block && field_value.requires_empty && field_value.source_requires_empty && field_value.membership_requires_empty
+    transition field_value.terminates && field_value.declared_reach_empty && field_value.declared_crash_empty && field_value.sync_entries_empty
+            && !field_value.may_suspend && !field_value.may_block && field_value.requires_empty && field_value.source_requires_empty && field_value.membership_requires_empty
             && field_value.entry_claims_empty && field_value.content_claims_empty && field_value.erased_proof_empty && field_value.erased_scalar_empty
             && field_value.published_writes_empty {
         true -> ERR_OK,
@@ -606,7 +636,7 @@ public machine validate_selected_effects_match(
     let bad_sync: bool8 = !entry.has_declared_sync && !entry.sync_matches_body;
     let bad_crash: bool8 = !entry.has_declared_crash && !entry.crash_matches_body;
     let bad_deferred: bool8 = !entry.has_declared_sync && !entry.deferred_invocations_match;
-    match bad_reach || bad_sync || bad_crash || bad_deferred {
+    transition bad_reach || bad_sync || bad_crash || bad_deferred {
         true -> ERR_EFFECTS_MISMATCH,
         false -> ERR_OK
     }

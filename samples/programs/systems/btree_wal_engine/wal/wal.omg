@@ -60,10 +60,11 @@ public machine append(
     log: @mutable Log,
     record: Record
 ) -> bool8 {
-    transition log.count < 64 && valid(record) {
+    let outcome: bool8 = match log.count < 64 && valid(record) {
         true -> encode(log, log.count, record),
         _ -> false
-    }
+    };
+    outcome
 
     machine encode(
         log: @mutable Log,
@@ -99,8 +100,9 @@ public machine decode(
         key: frame[3] as u64,
         value: word(frame[4], frame[5])
     };
-    transition frame[0] == 183 && (frame[1] as u64) == sequence && valid(record) && checksum(frame) == word(frame[6], frame[7]) {
+    let outcome: Record = match frame[0] == 183 && (frame[1] as u64) == sequence && valid(record) && checksum(frame) == word(frame[6], frame[7]) {
         true -> record,
         _ -> Record { kind: 0, key: 0, value: 0 }
-    }
+    };
+    outcome
 }

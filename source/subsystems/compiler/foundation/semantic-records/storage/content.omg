@@ -55,7 +55,7 @@ public machine content_hash_projection_term(
     segments: @[ContentPlaceSegmentView],
     names: @[u8]
 ) -> bool8 {
-    match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
+    let outcome: bool8 = match proj.place_kind == PLACE_KIND_PARAMETER || proj.place_kind == PLACE_KIND_RESULT || proj.place_kind == PLACE_KIND_OP_RESULT {
         false -> false,
         true -> {
             |fnv|::fnv1a_byte(handle, 1u8); // ContentTerm::Projection tag
@@ -66,7 +66,8 @@ public machine content_hash_projection_term(
             |fnv|::fnv1a_u64(handle, segments.length);
             hash_segments(handle, segments, names, 0u64)
         }
-    }
+    };
+    outcome
 
     machine hash_place_kind(
         handle: @mutable |fnv|::Fnv1a,
@@ -93,8 +94,9 @@ public machine content_hash_projection_term(
         segment_index: u64
     ) -> bool8
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index {
-        transition segment_index < segments.length {
+        terminates by segments.length - segment_index
+    {
+        let outcome: bool8 = match segment_index < segments.length {
             true -> {
                 let seg: ContentPlaceSegmentView = segments[segment_index];
                 match seg.kind {
@@ -125,7 +127,8 @@ public machine content_hash_projection_term(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -152,10 +155,11 @@ public machine content_conservation_fingerprint_pair(
         true -> content_hash_projection_term(@mutable handle, right, right_segs, names),
         false -> false
     };
-    match ok_r {
+    let outcome: OptFingerprint = match ok_r {
         true -> OptFingerprint { some: true, fingerprint: |fnv|::fnv1a_finish(handle) },
         false -> OptFingerprint { some: false, fingerprint: 0u64 }
-    }
+    };
+    outcome
 }
 
 // ContentProjectionScalar canonical variant ranks (`content_projection_scalar_rank`).
@@ -187,7 +191,7 @@ machine segments_equal(
     right: ContentPlaceSegmentView,
     names: @[u8]
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         false ->
             match left.kind == CONTENT_SEG_FIXED_INDEX {
@@ -203,7 +207,8 @@ machine segments_equal(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine bytes_slice_equal(
         bytes: @[u8],
@@ -215,15 +220,17 @@ machine segments_equal(
         requires left_start <= bytes.length && length <= bytes.length - left_start
         requires right_start <= bytes.length && length <= bytes.length - right_start
         requires offset <= length
-        terminates by length - offset {
-        transition offset < length {
+        terminates by length - offset
+    {
+        let outcome: bool8 = match offset < length {
             false -> true,
             true ->
                 match bytes[left_start + offset] == bytes[right_start + offset] {
                     false -> false,
                     true -> bytes_slice_equal(bytes, left_start, right_start, length, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -238,7 +245,7 @@ public machine content_places_are_case_alternatives(
     right_segments: @[ContentPlaceSegmentView],
     names: @[u8]
 ) -> bool8 {
-    match left_root == right_root && left_version == right_version {
+    let outcome: bool8 = match left_root == right_root && left_version == right_version {
         false -> false,
         true -> {
             let common_length: u64 = match left_segments.length < right_segments.length {
@@ -247,7 +254,8 @@ public machine content_places_are_case_alternatives(
             };
             find_first_difference(left_segments, right_segments, names, common_length, 0u64)
         }
-    }
+    };
+    outcome
 
     machine find_first_difference(
         left_segments: @[ContentPlaceSegmentView],
@@ -258,8 +266,9 @@ public machine content_places_are_case_alternatives(
     ) -> bool8
         requires common_length <= left_segments.length && common_length <= right_segments.length
         requires segment_index <= common_length
-        terminates by common_length - segment_index {
-        transition segment_index < common_length {
+        terminates by common_length - segment_index
+    {
+        let outcome: bool8 = match segment_index < common_length {
             false -> false,
             true -> {
                 let left_seg: ContentPlaceSegmentView = left_segments[segment_index];
@@ -269,7 +278,8 @@ public machine content_places_are_case_alternatives(
                     false -> left_seg.kind == CONTENT_SEG_CASE && right_seg.kind == CONTENT_SEG_CASE
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -279,7 +289,7 @@ public machine content_validate_projection_leaf(
     projection_fingerprint: u64,
     segments: @[ContentPlaceSegmentView]
 ) -> u8 {
-    match projection_fingerprint == 0u64 {
+    transition projection_fingerprint == 0u64 {
         true -> CONTENT_ERR_ZERO_FINGERPRINT,
         false -> scan_segments(segments, 0u64, false)
     }
@@ -290,8 +300,9 @@ public machine content_validate_projection_leaf(
         saw_empty_field: bool8
     ) -> u8
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index {
-        transition segment_index < segments.length {
+        terminates by segments.length - segment_index
+    {
+        let outcome: u8 = match segment_index < segments.length {
             false ->
                 match saw_empty_field {
                     true -> CONTENT_ERR_EMPTY_FIELD_NAME,
@@ -307,7 +318,8 @@ public machine content_validate_projection_leaf(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,8 +329,9 @@ public machine content_validate_separation_members(
     member_ranks: @[u64],
     member_is_separate: @[bool8]
 ) -> u8
-    requires member_ranks.length == member_is_separate.length {
-    match member_ranks.length < 2u64 {
+    requires member_ranks.length == member_is_separate.length
+{
+    let outcome: u8 = match member_ranks.length < 2u64 {
         true -> CONTENT_ERR_SEPARATION_ARITY,
         false ->
             match any_nested(member_is_separate, 0u64) {
@@ -329,22 +342,25 @@ public machine content_validate_separation_members(
                         false -> CONTENT_ERR_SEPARATION_ORDER
                     }
             }
-    }
+    };
+    outcome
 
     machine any_nested(
         flags: @[bool8],
         member_index: u64
     ) -> bool8
         requires member_index <= flags.length
-        terminates by flags.length - member_index {
-        transition member_index < flags.length {
+        terminates by flags.length - member_index
+    {
+        let outcome: bool8 = match member_index < flags.length {
             false -> false,
             true ->
                 match flags[member_index] {
                     true -> true,
                     false -> any_nested(flags, member_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine strictly_ascending(
@@ -352,14 +368,16 @@ public machine content_validate_separation_members(
         member_index: u64
     ) -> bool8
         requires ranks.length >= 2u64 && member_index >= 1u64 && member_index <= ranks.length
-        terminates by ranks.length - member_index {
-        transition member_index < ranks.length {
+        terminates by ranks.length - member_index
+    {
+        let outcome: bool8 = match member_index < ranks.length {
             false -> true,
             true ->
                 match ranks[member_index - 1u64] < ranks[member_index] {
                     false -> false,
                     true -> strictly_ascending(ranks, member_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

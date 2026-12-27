@@ -75,7 +75,8 @@ public machine number(
         blocks?
         terminates? {
         let value: i32 = blocks? character(reader);
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? sign(reader, value)
         }
@@ -215,13 +216,14 @@ public machine number(
         decimal: bool8,
         divisor: i64 in |numeric_policy|::Wrapping
     ) -> Number {
-        transition divisor > 0 && digits > 0 && accumulated <= 1000 * divisor && (!decimal || fraction > 0) && (whitespace(value) || value == -1) {
+        let outcome: Number = match divisor > 0 && digits > 0 && accumulated <= 1000 * divisor && (!decimal || fraction > 0) && (whitespace(value) || value == -1) {
             true -> Number {
                     valid: true,
                     value: sign * accumulated * (1000000000 / divisor)
                 },
             _ -> Number { valid: false, value: 0 as + |numeric_policy|::Wrapping }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,7 +256,8 @@ public machine ended(
     ) -> bool8
         blocks?
         terminates? {
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? scan(reader),
             _ -> false
         }

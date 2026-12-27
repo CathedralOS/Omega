@@ -26,7 +26,8 @@ public trait DependencyDeclarationsProjectionTests {
 public data TestFn = machine(bufs: @mutable ProjectionBufs) crashes? Trap;
 
 public machine with_projection_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ProjectionBufs;
     Test(@mutable bufs);
 }
@@ -34,7 +35,8 @@ public machine with_projection_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -50,14 +52,15 @@ machine copy_lit_loop(
     index: u64
 )
     requires base <= 512u64, lit.length <= 512u64 - base, index <= lit.length
-    terminates by lit.length - index {
-    transition index < lit.length {
+    terminates by lit.length - index
+{
+    match index < lit.length {
         true -> {
             destination[base + index] = lit[index];
             copy_lit_loop(destination, base, lit, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine push_str(
@@ -65,14 +68,15 @@ machine push_str(
     lit: @[u8]
 ) -> |pp|::TextSpan {
     let base: u64 = bufs.pool_len;
-    transition base <= 512u64 && lit.length <= 512u64 - base {
+    let outcome: |pp|::TextSpan = match base <= 512u64 && lit.length <= 512u64 - base {
         true -> {
             copy_lit_loop(@mutable bufs.pool, base, lit, 0u64);
             bufs.pool_len = base + lit.length;
             |pp|::TextSpan { start: base, len: lit.length }
         },
         false -> |pp|::empty_span()
-    }
+    };
+    outcome
 }
 
 machine make_valid_build_item(
@@ -293,7 +297,8 @@ public machine test_entry_and_vocab_policy(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pool_len = 0;
 
     // 1. Authored `data Source` rejected.
@@ -346,7 +351,8 @@ public machine test_direct_and_aliased_rows_and_sources(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pool_len = 0;
 
     // Items: `use {omega}/build/dependency.omg;` + `machine build(builder: @mutable BuildPlan)`
@@ -550,7 +556,8 @@ public machine test_negative_rows_and_git_fields(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pool_len = 0;
 
     bufs.items[0] = make_dep_import(bufs, "dependency");
@@ -728,14 +735,15 @@ public machine test_negative_rows_and_git_fields(
         count: u64
     )
         requires index <= count && count <= fields.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 fields[index] = |pp|::StructFieldNode { name: sel_name, value_expr: 0u64 };
                 fill_selection_fields(fields, sel_name, index + 1u64, count)
             }
-        }
+        };
     }
 }
 
@@ -760,8 +768,9 @@ machine build_aliased_git_rows(
 )
     requires row_count <= 24u64 && row_idx <= row_count
     requires exprs.length >= 128u64 && fields.length >= 96u64 && args.length >= 120u64 && stmts.length >= 72u64
-    terminates by row_count - row_idx {
-    transition row_idx < row_count {
+    terminates by row_count - row_idx
+{
+    match row_idx < row_count {
         false -> {},
         true -> {
             let eb: u64 = 8u64 + (row_idx * 5u64);
@@ -938,14 +947,15 @@ machine build_aliased_git_rows(
                 row_count
             )
         }
-    }
+    };
 }
 
 public machine test_project_editable_build_dependencies_above_16_rows_and_48_calls(
     bufs: @mutable ProjectionBufs
 )
     satisfies DependencyDeclarationsProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.pool_len = 0u64;
     bufs.items[0] = make_dep_import(bufs, "dependency");
     bufs.items[1] = make_valid_build_item(bufs, 0u64, 60u64);

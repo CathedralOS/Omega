@@ -205,7 +205,7 @@ public data DownstreamProofMatch [copy] {
 machine saturating_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -229,15 +229,17 @@ machine digest_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> false,
                     false -> scan_zero(bytes, byte_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -245,7 +247,7 @@ public machine digests_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> cmp_eq(left, right, 0u64),
         false -> false
     }
@@ -256,15 +258,17 @@ public machine digests_equal(
         byte_index: u64
     ) -> bool8
         requires byte_index <= lhs.length && lhs.length == rhs.length
-        terminates by lhs.length - byte_index {
-        transition byte_index < lhs.length {
+        terminates by lhs.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < lhs.length {
             true ->
                 match lhs[byte_index] == rhs[byte_index] {
                     true -> cmp_eq(lhs, rhs, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -278,7 +282,7 @@ machine compare_bytes(
         false -> right.length
     };
     let diff: i8 = cmp_loop(left, right, min_len, 0u64);
-    match diff != 0i8 {
+    let outcome: i8 = match diff != 0i8 {
         true -> diff,
         false ->
             match left.length < right.length {
@@ -289,7 +293,8 @@ machine compare_bytes(
                         false -> 0i8
                     }
             }
-    }
+    };
+    outcome
 
     machine cmp_loop(
         lhs: @[u8],
@@ -298,8 +303,9 @@ machine compare_bytes(
         byte_index: u64
     ) -> i8
         requires byte_index <= limit && limit <= lhs.length && limit <= rhs.length
-        terminates by limit - byte_index {
-        transition byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: i8 = match byte_index < limit {
             true ->
                 match lhs[byte_index] < rhs[byte_index] {
                     true -> -1i8,
@@ -310,7 +316,8 @@ machine compare_bytes(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -318,56 +325,60 @@ machine compare_u8(
     left: u8,
     right: u8
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine compare_u32(
     left: u32,
     right: u32
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine compare_u64(
     left: u64,
     right: u64
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine compare_i128(
     left: |vr|::I128,
     right: |vr|::I128
 ) -> i8 {
-    match |vr|::i128_lt(left, right) {
+    let outcome: i8 = match |vr|::i128_lt(left, right) {
         true -> -1i8,
         false ->
             match |vr|::i128_gt(left, right) {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine dde_domain_nul(
@@ -434,7 +445,7 @@ public machine clause_origin_eq(
     left: EntryContractClauseOrigin,
     right: EntryContractClauseOrigin
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match left.kind {
@@ -444,7 +455,8 @@ public machine clause_origin_eq(
                 3u8 -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine compare_clause_origin(
@@ -452,7 +464,7 @@ public machine compare_clause_origin(
     right: EntryContractClauseOrigin
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    let outcome: i8 = match kind_cmp != 0i8 {
         true -> kind_cmp,
         false ->
             match left.kind {
@@ -467,7 +479,8 @@ public machine compare_clause_origin(
                 },
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine encode_clause_origin(
@@ -489,7 +502,7 @@ machine encode_clause_origin(
             |dde|::dde_u64(encoder, origin.obligation_id);
         },
         _ -> |dde|::dde_byte(encoder, 3u8)
-    }
+    };
 }
 
 public machine sealed_owner_operation(
@@ -522,7 +535,7 @@ public machine compare_sealed_owner(
     right: SealedSiteOwner
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    transition kind_cmp != 0i8 {
         true -> kind_cmp,
         false -> compare_u64(left.site_id, right.site_id)
     }
@@ -558,7 +571,7 @@ public machine compare_physical_carrier(
     right: PhysicalCarrier
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    transition kind_cmp != 0i8 {
         true -> kind_cmp,
         false -> compare_u32(left.handle, right.handle)
     }
@@ -567,7 +580,7 @@ public machine compare_physical_carrier(
 public machine physical_carrier_encoded_id(
     carrier: PhysicalCarrier
 ) -> u32 {
-    match carrier.handle <= MAX_CARRIER_HANDLE {
+    let outcome: u32 = match carrier.handle <= MAX_CARRIER_HANDLE {
         false -> |ft|::UNASSIGNED_CARRIER_ID,
         true ->
             match carrier.kind {
@@ -576,7 +589,8 @@ public machine physical_carrier_encoded_id(
                 2u8 -> ECLASS_TAG_BITS | carrier.handle,
                 _ -> |ft|::UNASSIGNED_CARRIER_ID
             }
-    }
+    };
+    outcome
 }
 
 public machine integrity_ok(
@@ -693,7 +707,7 @@ public machine entry_range_provenance_has_canonical_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     row: EntryContractRangeProvenance
 ) -> bool8 {
-    match digest_is_zero(@row.clause_digest[..]) || |vr|::i128_gt(row.proved_range.min, row.proved_range.max) {
+    let outcome: bool8 = match digest_is_zero(@row.clause_digest[..]) || |vr|::i128_gt(row.proved_range.min, row.proved_range.max) {
         true -> false,
         false -> {
             let valid_clause_index: bool8 = match row.clause_origin.kind {
@@ -737,13 +751,14 @@ public machine entry_range_provenance_has_canonical_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_range_provenance_supporting_evidence(
     row: EntryContractRangeProvenance
 ) -> |ft|::SupportingEvidenceKind {
-    match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
+    transition row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
         true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
         false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
     }
@@ -818,7 +833,8 @@ public machine entry_order_provenance_has_canonical_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     row: EntryContractOrderProvenance
 ) -> bool8 {
-    match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8 || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
+    let outcome: bool8 = match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8
+            || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
         true -> false,
         false -> {
             let valid_origin: bool8 = match row.clause_origin.kind {
@@ -844,13 +860,14 @@ public machine entry_order_provenance_has_canonical_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_order_provenance_supporting_evidence(
     row: EntryContractOrderProvenance
 ) -> |ft|::SupportingEvidenceKind {
-    match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
+    transition row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
         true -> |ft|::evidence_sealed_obligation(row.provenance_identity),
         false -> |ft|::evidence_contract_clause(row.clause_origin.clause_index)
     }
@@ -865,7 +882,7 @@ public machine compare_subject(
     right: |ft|::FactSubjectIdentity
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    let outcome: i8 = match kind_cmp != 0i8 {
         true -> kind_cmp,
         false ->
             match left.kind {
@@ -895,7 +912,8 @@ public machine compare_subject(
                 },
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 public machine compare_scope(
@@ -903,14 +921,15 @@ public machine compare_scope(
     right: |ft|::FactValidityScope
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    let outcome: i8 = match kind_cmp != 0i8 {
         true -> kind_cmp,
         false ->
             match left.kind == |ft|::SCOPE_MACHINE_ENTRY {
                 true -> 0i8,
                 false -> compare_u64(left.site, right.site)
             }
-    }
+    };
+    outcome
 }
 
 public machine compare_disposition(
@@ -918,7 +937,7 @@ public machine compare_disposition(
     right: |ft|::BoundaryDisposition
 ) -> i8 {
     let kind_cmp: i8 = compare_u8(left.kind, right.kind);
-    match kind_cmp != 0i8 {
+    let outcome: i8 = match kind_cmp != 0i8 {
         true -> kind_cmp,
         false ->
             match left.kind {
@@ -946,7 +965,8 @@ public machine compare_disposition(
                 4u8 -> compare_u32(left.physical_carrier, right.physical_carrier),
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 public machine disposition_eq(
@@ -1007,7 +1027,7 @@ public machine compare_sealed_site_fact(
     right: SealedSiteFact
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
-    match m_cmp != 0i8 {
+    let outcome: i8 = match m_cmp != 0i8 {
         true -> m_cmp,
         false -> {
             let o_cmp: i8 = compare_sealed_owner(left.owner, right.owner);
@@ -1040,7 +1060,8 @@ public machine compare_sealed_site_fact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_sealed_index_order(
@@ -1048,7 +1069,7 @@ public machine compare_sealed_index_order(
     right: |vr|::SealedIndexOrder
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
-    match m_cmp != 0i8 {
+    let outcome: i8 = match m_cmp != 0i8 {
         true -> m_cmp,
         false -> {
             let op_cmp: i8 = compare_u64(left.operation_id, right.operation_id);
@@ -1075,7 +1096,8 @@ public machine compare_sealed_index_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_optional_operation(
@@ -1084,7 +1106,7 @@ machine compare_optional_operation(
     right_has: bool8,
     right_id: u64
 ) -> i8 {
-    match left_has == right_has {
+    let outcome: i8 = match left_has == right_has {
         false ->
             match left_has {
                 false -> -1i8,
@@ -1095,7 +1117,8 @@ machine compare_optional_operation(
                 false -> 0i8,
                 true -> compare_u64(left_id, right_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine compare_retained_proof(
@@ -1103,7 +1126,7 @@ public machine compare_retained_proof(
     right: RetainedProofIdentity
 ) -> i8 {
     let ob_cmp: i8 = compare_u64(left.obligation_id, right.obligation_id);
-    match ob_cmp != 0i8 {
+    let outcome: i8 = match ob_cmp != 0i8 {
         true -> ob_cmp,
         false -> {
             let d_cmp: i8 = compare_bytes(@left.accepted_fact[..], @right.accepted_fact[..]);
@@ -1124,7 +1147,8 @@ public machine compare_retained_proof(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_pending_batch_key(
@@ -1132,7 +1156,7 @@ machine compare_pending_batch_key(
     right: PendingCarrierBatch
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
-    match m_cmp != 0i8 {
+    transition m_cmp != 0i8 {
         true -> m_cmp,
         false -> compare_physical_carrier(left.carrier, right.carrier)
     }

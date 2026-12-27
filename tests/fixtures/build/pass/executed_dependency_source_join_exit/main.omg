@@ -2,10 +2,10 @@
 use {selected}/main.omg as selected;
 
 machine main() crashes? Trap {
-    transition |selected|::answer() == 73u32 {
+    match |selected|::answer() == 73u32 {
         true -> done(),
         false -> bad()
-    }
+    };
 }
 
 machine done() { }

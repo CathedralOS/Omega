@@ -43,9 +43,7 @@ machine visit(
     rows: @mutable [Row; 3],
     cursor: @mutable Cursor
 ) {
-    transition {
-        _ -> apply(@mutable rows[choose_row(cursor)].cells[choose_column(cursor)], replacement(cursor))
-    }
+    apply(@mutable rows[choose_row(cursor)].cells[choose_column(cursor)], replacement(cursor))
 
     machine apply(
         value: @mutable i32 in |numeric_policy|::Wrapping,

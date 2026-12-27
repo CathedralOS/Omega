@@ -18,7 +18,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -45,7 +46,8 @@ machine contains(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition {
         index >= entries.length -> false,
         entries[index] == symbol -> true,
@@ -62,7 +64,8 @@ machine fixture(
     accepted: bool8
 )
     requires split <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     match same_scope {
         true -> {},
@@ -131,10 +134,11 @@ machine fixture(
     )
         requires split <= bytes.length && files.length >= 1 && bindings.length >= 1
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|batch|::parse_selected(files, bytes, all, 1, pages) in |batch|::BatchResult::Complete);
         check(|packed|::read(|packed|::view(pages), 0, pages_entry));
-        transition |resolve_batch|::resolve_imported_with_entry(
+        match |resolve_batch|::resolve_imported_with_entry(
                 @bytes[..split],
                 files[0],
                 @pages_entry.roots,
@@ -154,7 +158,7 @@ machine fixture(
                 check(mode != 0 && ready != 0 && idle != 0 && ready != idle);
                 let count: u64 = pages_entry.roots.tables.expressions.count;
                 |resolve_batch|::load_binding(first, symbols);
-                transition count <= symbols.expr_syms.length {
+                match count <= symbols.expr_syms.length {
                     true -> {
                         check(contains (@|side|::expr_syms_slice(symbols)[..count], ready, 0));
                         check(contains (@|side|::expr_syms_slice(symbols)[..count], idle, 0));
@@ -169,13 +173,14 @@ machine fixture(
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
 public machine test_qualified_pattern_selected()
     satisfies QualifiedPatternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     fixture(
         "use a.omg as src; machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool8); case Idle; }",
         177,
@@ -198,7 +203,8 @@ public machine test_qualified_pattern_selected()
 
 public machine test_qualified_pattern_refused()
     satisfies QualifiedPatternTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     fixture(
         "use a.omg as src; data Mode { case Ready(ok: bool8); case Idle; } machine inspect(x: |src|::Mode) -> bool8 { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Pending(ok: bool8); case Idle; }",
         225,

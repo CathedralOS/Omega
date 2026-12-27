@@ -83,7 +83,8 @@ public machine find_block_by_source(
 ) -> u64
     requires block_count <=
     blocks.length
-    ensures result <= block_count {
+    ensures result <= block_count
+{
     bsearch_loop(blocks, block_count, target_source, 0u64, block_count)
 
     machine bsearch_loop(
@@ -95,8 +96,9 @@ public machine find_block_by_source(
     ) -> u64
         requires limit <= rows.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> limit,
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -106,7 +108,7 @@ public machine find_block_by_source(
                     true -> {
                         let mid: u64 = lo + half;
                         let source: u64 = rows[mid].source_block;
-                        transition source == target {
+                        match source == target {
                             true -> mid,
                             false ->
                                 match source < target {
@@ -117,7 +119,8 @@ public machine find_block_by_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -129,9 +132,10 @@ public machine block_has_call_in_fragment(
     frag_start: u32,
     frag_end: u32
 ) -> bool8
-    requires call_start <= call_end && call_end <= call_points.length {
+    requires call_start <= call_end && call_end <= call_points.length
+{
     let index: u64 = upper_bound_loop(call_points, frag_start, call_start, call_end - call_start);
-    match index < call_end {
+    transition index < call_end {
         true -> call_points[index] < frag_end,
         false -> false
     }
@@ -144,8 +148,9 @@ public machine block_has_call_in_fragment(
     ) -> u64
         requires lo <= points.length && span <= points.length - lo
         ensures result <= points.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> lo,
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -161,7 +166,8 @@ public machine block_has_call_in_fragment(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -176,14 +182,15 @@ machine sort_scalar_events(
     events: @mutable [ScalarEvent],
     count: u64
 )
-    requires count <= events.length {
-    transition count <= 1u64 {
+    requires count <= events.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_heap(events, count, count / 2u64);
             drain_heap(events, count);
         }
-    }
+    };
 
     machine sift_down(
         array: @mutable [ScalarEvent],
@@ -191,9 +198,10 @@ machine sort_scalar_events(
         root: u64
     )
         requires heap_len <= array.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -208,7 +216,7 @@ machine sort_scalar_events(
                     },
                     false -> left
                 };
-                transition largest_child > root && heap_len - largest_child < heap_len - root && event_less(array[root], array[largest_child]) {
+                match largest_child > root && heap_len - largest_child < heap_len - root && event_less(array[root], array[largest_child]) {
                     false -> {},
                     true -> {
                         let temporary: ScalarEvent = array[root];
@@ -218,7 +226,7 @@ machine sort_scalar_events(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -227,15 +235,16 @@ machine sort_scalar_events(
         remaining: u64
     )
         requires byte_length <= array.length && remaining <= byte_length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let index: u64 = remaining - 1u64;
                 sift_down(array, byte_length, index);
                 build_heap(array, byte_length, index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -243,8 +252,9 @@ machine sort_scalar_events(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -254,7 +264,7 @@ machine sort_scalar_events(
                 sift_down(array, last, 0u64);
                 drain_heap(array, last)
             }
-        }
+        };
     }
 }
 
@@ -262,14 +272,15 @@ machine sort_u32_slice(
     items: @mutable [u32],
     count: u64
 )
-    requires count <= items.length {
-    transition count <= 1u64 {
+    requires count <= items.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_heap(items, count, count / 2u64);
             drain_heap(items, count);
         }
-    }
+    };
 
     machine sift_down(
         array: @mutable [u32],
@@ -277,9 +288,10 @@ machine sort_u32_slice(
         root: u64
     )
         requires heap_len <= array.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -294,7 +306,7 @@ machine sort_u32_slice(
                     },
                     false -> left
                 };
-                transition largest_child > root && heap_len - largest_child < heap_len - root && array[root] < array[largest_child] {
+                match largest_child > root && heap_len - largest_child < heap_len - root && array[root] < array[largest_child] {
                     false -> {},
                     true -> {
                         let temporary: u32 = array[root];
@@ -304,7 +316,7 @@ machine sort_u32_slice(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -313,15 +325,16 @@ machine sort_u32_slice(
         remaining: u64
     )
         requires byte_length <= array.length && remaining <= byte_length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let index: u64 = remaining - 1u64;
                 sift_down(array, byte_length, index);
                 build_heap(array, byte_length, index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -329,8 +342,9 @@ machine sort_u32_slice(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             false -> {},
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -340,7 +354,7 @@ machine sort_u32_slice(
                 sift_down(array, last, 0u64);
                 drain_heap(array, last)
             }
-        }
+        };
     }
 }
 
@@ -349,7 +363,8 @@ machine init_u32_slice(
     count: u64,
     fill: u32
 )
-    requires count <= buffer.length {
+    requires count <= buffer.length
+{
     loop_init(buffer, count, fill, 0u64)
 
     machine loop_init(
@@ -359,14 +374,15 @@ machine init_u32_slice(
         index: u64
     )
         requires limit <= array.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 array[index] = value;
                 loop_init(array, limit, value, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -395,7 +411,7 @@ public machine compute_scalar_ranges(
 ) -> ScalarRangesOutcome {
     let basic_ok: bool8 = block_count <= blocks.length && block_count < 4294967295u64 && block_count <= pred_head.length && block_count + 1u64 <= call_offsets.length
         && block_count <= ends.length && block_count <= touched.length && block_count <= out_domains.length;
-    transition basic_ok {
+    let outcome: ScalarRangesOutcome = match basic_ok {
         false -> ScalarRangesOutcome {
                 status: SCALAR_ERR_CAPACITY,
                 block_count: 0u64,
@@ -431,7 +447,7 @@ public machine compute_scalar_ranges(
                     error_value: 0u64
                 }
             );
-            transition built.status != SCALAR_OK {
+            match built.status != SCALAR_OK {
                 true ->
                     ScalarRangesOutcome {
                         status: built.status,
@@ -441,8 +457,8 @@ public machine compute_scalar_ranges(
                         error_value: built.error_value
                     },
                 false -> {
-                    transition built.def_count <= definitions.length && built.read_count <= reads.length && built.def_count <= out_vregs.length
-                            && built.pred_count <= pred_nodes.length && built.call_count <= call_points.length {
+                    match built.def_count <= definitions.length && built.read_count <= reads.length && built.def_count <= out_vregs.length && built.pred_count <= pred_nodes.length
+                            && built.call_count <= call_points.length {
                         false ->
                             ScalarRangesOutcome {
                                 status: SCALAR_ERR_CAPACITY,
@@ -480,7 +496,8 @@ public machine compute_scalar_ranges(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine add_succs_loop(
         all_blocks: @[ScalarBlockSpan],
@@ -495,8 +512,9 @@ public machine compute_scalar_ranges(
         p_count: u64
     ) -> BuildPassState
         requires b_count <= all_blocks.length && b_count <= p_head.length && s_cur <= s_end && s_end <= all_succs.length
-        terminates by s_end - s_cur {
-        transition s_cur < s_end {
+        terminates by s_end - s_cur
+    {
+        let outcome: BuildPassState = match s_cur < s_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
                     pred_count: p_count,
@@ -508,7 +526,7 @@ public machine compute_scalar_ranges(
             true -> {
                 let target_src: u64 = all_succs[s_cur];
                 let succ_idx: u64 = find_block_by_source(all_blocks, b_count, target_src);
-                transition succ_idx >= b_count {
+                match succ_idx >= b_count {
                     true ->
                         BuildPassState {
                             status: SCALAR_ERR_MISSING_SUCCESSOR,
@@ -519,7 +537,7 @@ public machine compute_scalar_ranges(
                             error_value: target_src
                         },
                     false -> {
-                        transition p_count >= p_nodes.length || p_count >= 4294967295u64 {
+                        match p_count >= p_nodes.length || p_count >= 4294967295u64 {
                             true ->
                                 BuildPassState {
                                     status: SCALAR_ERR_CAPACITY,
@@ -538,7 +556,8 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_params_loop(
@@ -550,8 +569,9 @@ public machine compute_scalar_ranges(
         d_count: u64
     ) -> BuildPassState
         requires p_cur <= p_end && p_end <= all_params.length
-        terminates by p_end - p_cur {
-        transition p_cur < p_end {
+        terminates by p_end - p_cur
+    {
+        let outcome: BuildPassState = match p_cur < p_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
                     pred_count: 0u64,
@@ -561,7 +581,7 @@ public machine compute_scalar_ranges(
                     error_value: 0u64
                 },
             true -> {
-                transition d_count >= defs.length {
+                match d_count >= defs.length {
                     true ->
                         BuildPassState {
                             status: SCALAR_ERR_CAPACITY,
@@ -577,7 +597,8 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_inst_reads_loop(
@@ -590,8 +611,9 @@ public machine compute_scalar_ranges(
         r_count: u64
     ) -> BuildPassState
         requires r_cur <= r_end && r_end <= all_reads.length
-        terminates by r_end - r_cur {
-        transition r_cur < r_end {
+        terminates by r_end - r_cur
+    {
+        let outcome: BuildPassState = match r_cur < r_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
                     pred_count: 0u64,
@@ -601,7 +623,7 @@ public machine compute_scalar_ranges(
                     error_value: 0u64
                 },
             true -> {
-                transition r_count >= out_r.length {
+                match r_count >= out_r.length {
                     true ->
                         BuildPassState {
                             status: SCALAR_ERR_CAPACITY,
@@ -617,7 +639,8 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_insts_loop(
@@ -632,8 +655,9 @@ public machine compute_scalar_ranges(
         st: BlockInstState
     ) -> BlockInstState
         requires i_cur <= i_end && i_end <= all_insts.length
-        terminates by i_end - i_cur {
-        transition {
+        terminates by i_end - i_cur
+    {
+        let outcome: BlockInstState = match {
             i_cur >= i_end -> st,
             st.end_point > 4294967293u32 ->
                 BlockInstState {
@@ -658,7 +682,7 @@ public machine compute_scalar_ranges(
                 let r_start: u64 = inst.read_start as u64;
                 let r_len: u64 = inst.read_len as u64;
                 let reads_span_ok: bool8 = r_start <= all_reads.length && r_len <= all_reads.length - r_start;
-                transition !call_ok || !reads_span_ok {
+                match !call_ok || !reads_span_ok {
                     true ->
                         BlockInstState {
                             status: SCALAR_ERR_CAPACITY,
@@ -670,7 +694,7 @@ public machine compute_scalar_ranges(
                     false -> {
                         let rd_res: BuildPassState = add_inst_reads_loop(all_reads, block_idx, pt, r_start, r_start + r_len, out_r, st.read_count);
                         let write_ok: bool8 = !inst.has_write || st.def_count < defs.length;
-                        transition {
+                        match {
                             rd_res.status != SCALAR_OK ->
                                 BlockInstState {
                                     status: rd_res.status,
@@ -717,7 +741,8 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_blocks_loop(
@@ -744,8 +769,9 @@ public machine compute_scalar_ranges(
             && b_count < c_offsets.length
             && b_count <= domains.length
             && b_idx <= b_count
-        terminates by b_count - b_idx {
-        transition b_idx < b_count {
+        terminates by b_count - b_idx
+    {
+        let outcome: BuildPassState = match b_idx < b_count {
             false -> st,
             true -> {
                 let block_id: ScalarBlockSpan = all_blocks[b_idx];
@@ -757,7 +783,7 @@ public machine compute_scalar_ranges(
                 let i_len: u64 = block_id.inst_len as u64;
                 let spans_ok: bool8 = s_start <= all_succs.length && s_len <= all_succs.length - s_start && p_start <= all_params.length && p_len <= all_params.length - p_start
                     && i_start <= all_insts.length && i_len <= all_insts.length - i_start;
-                transition spans_ok {
+                match spans_ok {
                     false ->
                         BuildPassState {
                             status: SCALAR_ERR_CAPACITY,
@@ -780,7 +806,7 @@ public machine compute_scalar_ranges(
                             p_nodes,
                             st.pred_count
                         );
-                        transition succ_res.status != SCALAR_OK {
+                        match succ_res.status != SCALAR_OK {
                             true -> succ_res,
                             false -> {
                                 let param_res: BuildPassState = add_params_loop(all_params, b_idx as u32, p_start, p_start + p_len, defs, st.def_count);
@@ -812,7 +838,7 @@ public machine compute_scalar_ranges(
                                             read_count: st.read_count
                                         }
                                 };
-                                transition {
+                                match {
                                     param_res.status != SCALAR_OK -> param_res,
                                     inst_res.status != SCALAR_OK || inst_res.call_count >= 4294967295u64 ->
                                         BuildPassState {
@@ -865,7 +891,8 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine consume_reads_loop(
@@ -880,8 +907,9 @@ public machine compute_scalar_ranges(
     ) -> u64
         requires r_count <= sorted_reads.length && r_cur <= r_count && b_count <= b_ends.length && b_count <= b_touched.length
         ensures result <= r_count
-        terminates by r_count - r_cur {
-        transition r_cur < r_count && sorted_reads[r_cur].value == target_value {
+        terminates by r_count - r_cur
+    {
+        let outcome: u64 = match r_cur < r_count && sorted_reads[r_cur].value == target_value {
             false -> r_cur,
             true -> {
                 let ev: ScalarEvent = sorted_reads[r_cur];
@@ -907,7 +935,8 @@ public machine compute_scalar_ranges(
                 };
                 consume_reads_loop(sorted_reads, r_count, r_cur + 1u64, target_value, b_count, b_ends, b_touched, t_count)
             }
-        }
+        };
+        outcome
     }
 
     machine walk_preds_loop(
@@ -922,8 +951,9 @@ public machine compute_scalar_ranges(
         t_count: @mutable u64
     )
         requires p_count <= p_nodes.length && b_count <= domains.length && b_count <= b_ends.length && b_count <= b_touched.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && cursor != PRED_NONE && (cursor as u64) < p_count {
+        terminates by remaining_steps
+    {
+        match remaining_steps > 0u64 && cursor != PRED_NONE && (cursor as u64) < p_count {
             false -> {},
             true -> {
                 let node: PredEdgeNode = p_nodes[cursor as u64];
@@ -943,7 +973,7 @@ public machine compute_scalar_ranges(
                 };
                 walk_preds_loop(p_nodes, p_count, domains, b_count, node.next_node, remaining_steps - 1u64, b_ends, b_touched, t_count)
             }
-        }
+        };
     }
 
     machine propagate_back_loop(
@@ -963,8 +993,9 @@ public machine compute_scalar_ranges(
             && b_count <= b_ends.length
             && b_count <= b_touched.length
             && pending <= b_count
-        terminates by b_count - pending {
-        transition pending < $t_count && pending < b_count {
+        terminates by b_count - pending
+    {
+        match pending < $t_count && pending < b_count {
             false -> {},
             true -> {
                 let block: u64 = b_touched[pending] as u64;
@@ -976,7 +1007,7 @@ public machine compute_scalar_ranges(
                 };
                 propagate_back_loop(p_head, p_nodes, p_count, domains, b_count, b_ends, b_touched, t_count, pending + 1u64)
             }
-        }
+        };
     }
 
     machine emit_frags_loop(
@@ -1002,8 +1033,9 @@ public machine compute_scalar_ranges(
             && t_cur <= t_count
             && frag_base <= frags_out.length
             && t_count <= frags_out.length - frag_base
-        terminates by t_count - t_cur {
-        transition t_cur < t_count {
+        terminates by t_count - t_cur
+    {
+        let outcome: bool8 = match t_cur < t_count {
             false -> seen_cross,
             true -> {
                 let blk_u32: u32 = b_touched[t_cur];
@@ -1049,7 +1081,8 @@ public machine compute_scalar_ranges(
                     seen_cross || crosses_here
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine solve_defs_loop(
@@ -1087,8 +1120,9 @@ public machine compute_scalar_ranges(
             && d_cur <= d_count
             && r_cur <= r_count
             && frag_cursor <= frags_out.length
-        terminates by d_count - d_cur {
-        transition d_cur < d_count {
+        terminates by d_count - d_cur
+    {
+        let outcome: ScalarRangesOutcome = match d_cur < d_count {
             false ->
                 match r_cur < r_count {
                     true ->
@@ -1112,7 +1146,7 @@ public machine compute_scalar_ranges(
                 let is_dup: bool8 = d_cur > 0u64 && defs[d_cur - 1u64].value == def_ev.value;
                 let has_undef_before: bool8 = r_cur < r_count && sorted_reads[r_cur].value < def_ev.value;
                 let def_blk: u64 = def_ev.block as u64;
-                transition {
+                match {
                     is_dup ->
                         ScalarRangesOutcome {
                             status: SCALAR_ERR_DUPLICATE_DEF,
@@ -1143,7 +1177,7 @@ public machine compute_scalar_ranges(
                         mutable t_count: u64 = 1u64;
                         let next_r_cur: u64 = consume_reads_loop(sorted_reads, r_count, r_cur, def_ev.value, b_count, b_ends, b_touched, @mutable t_count);
                         propagate_back_loop(p_head, p_nodes, p_count, domains, b_count, b_ends, b_touched, @mutable t_count, 1u64);
-                        transition t_count > b_touched.length || t_count > frags_out.length - frag_cursor || frag_cursor >= 4294967295u64 || t_count >= 4294967295u64 {
+                        match t_count > b_touched.length || t_count > frags_out.length - frag_cursor || frag_cursor >= 4294967295u64 || t_count >= 4294967295u64 {
                             true ->
                                 ScalarRangesOutcome {
                                     status: SCALAR_ERR_CAPACITY,
@@ -1201,6 +1235,7 @@ public machine compute_scalar_ranges(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

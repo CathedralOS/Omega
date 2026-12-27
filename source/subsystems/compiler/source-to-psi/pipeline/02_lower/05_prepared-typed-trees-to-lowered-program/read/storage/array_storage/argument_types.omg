@@ -72,8 +72,9 @@ machine forwarded_pair_loop(
 ) -> bool8
     requires index <= req_vals.length
     requires index <= sup_vals.length
-    terminates by req_vals.length - index {
-    match index < req_vals.length && index < sup_vals.length {
+    terminates by req_vals.length - index
+{
+    let outcome: bool8 = match index < req_vals.length && index < sup_vals.length {
         false -> false,
         true -> {
             let rv: FormalValueSlot = req_vals[index];
@@ -83,7 +84,8 @@ machine forwarded_pair_loop(
                 false -> forwarded_pair_loop(req_vals, sup_vals, input_id, formal_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine forwarded_extent_matches(
@@ -94,7 +96,7 @@ public machine forwarded_extent_matches(
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
 ) -> bool8 {
-    match actual.kind == EXTENT_PARAMETER && expected.kind == EXTENT_PARAMETER && actual.owner == caller && expected.owner == callee {
+    transition actual.kind == EXTENT_PARAMETER && expected.kind == EXTENT_PARAMETER && actual.owner == caller && expected.owner == callee {
         false -> false,
         true -> forwarded_pair_loop(req_vals, sup_vals, actual.value_or_len, expected.value_or_len, 0u64)
     }
@@ -122,8 +124,9 @@ machine match_record_fields_loop(
     requires count <= fields.length - e_start
     requires index <= count
     requires depth <= 16u64
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> matched_descendant,
         true -> {
             let af: RecordFieldDesc = fields[a_start + index];
@@ -175,7 +178,8 @@ machine match_record_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_array_dimensions_loop(
@@ -189,8 +193,9 @@ machine match_array_dimensions_loop(
     step: u64
 ) -> bool8
     requires step <= records.length
-    terminates by records.length - step {
-    match actual == expected {
+    terminates by records.length - step
+{
+    let outcome: bool8 = match actual == expected {
         true -> true,
         false ->
             match step == records.length || actual >= records.length || expected >= records.length {
@@ -218,7 +223,8 @@ machine match_array_dimensions_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine array_argument_storage_matches(
@@ -231,7 +237,7 @@ public machine array_argument_storage_matches(
     req_vals: @[FormalValueSlot],
     sup_vals: @[FormalValueSlot]
 ) -> bool8 {
-    match actual == expected {
+    let outcome: bool8 = match actual == expected {
         true -> true,
         false ->
             match actual >= records.length || expected >= records.length {
@@ -273,7 +279,8 @@ public machine array_argument_storage_matches(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path pre-check: only compute formal values if at least one parameter
@@ -285,8 +292,9 @@ machine has_differing_record_pair_loop(
 ) -> bool8
     requires index <= required.length
     requires index <= supplied.length
-    terminates by required.length - index {
-    match index < required.length && index < supplied.length {
+    terminates by required.length - index
+{
+    let outcome: bool8 = match index < required.length && index < supplied.length {
         false -> false,
         true -> {
             let left: ParamTypeSlot = required[index];
@@ -296,7 +304,8 @@ machine has_differing_record_pair_loop(
                 false -> has_differing_record_pair_loop(required, supplied, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_forwarded_loop(
@@ -314,8 +323,9 @@ machine apply_forwarded_loop(
     requires index <= required.length
     requires index <= supplied.length
     requires updated <= index
-    terminates by required.length - index {
-    match index < required.length && index < supplied.length {
+    terminates by required.length - index
+{
+    let outcome: u64 = match index < required.length && index < supplied.length {
         false -> updated,
         true -> {
             let left: ParamTypeSlot = required[index];
@@ -332,7 +342,8 @@ machine apply_forwarded_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_forwarded_array_lengths(
@@ -346,11 +357,12 @@ public machine apply_forwarded_array_lengths(
     required: @[ParamTypeSlot],
     supplied: @mutable [ParamTypeSlot]
 ) -> ForwardResult {
-    match !rigid || !has_differing_record_pair_loop(required, @supplied[..], 0u64) {
+    let outcome: ForwardResult = match !rigid || !has_differing_record_pair_loop(required, @supplied[..], 0u64) {
         true -> ForwardResult { updated_count: 0u64, computed_formal_values: false },
         false -> {
             let count: u64 = apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, 0u64, 0u64);
             ForwardResult { updated_count: count, computed_formal_values: true }
         }
-    }
+    };
+    outcome
 }

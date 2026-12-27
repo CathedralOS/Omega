@@ -106,8 +106,9 @@ machine find_template(
     index: u64
 ) -> u64
     requires index <= templates.length
-    ensures result <= templates.length {
-    match index == 0u64 && templates.length > 0u64 {
+    ensures result <= templates.length
+{
+    let outcome: u64 = match index == 0u64 && templates.length > 0u64 {
         true -> {
             let s64: u64 = sym as u64;
             match s64 > 0u64 && s64 - 1u64 < templates.length && templates[s64 - 1u64].symbol == sym {
@@ -132,7 +133,8 @@ machine find_template(
             }
         },
         false -> scan(templates, sym, index)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[GenericTemplate],
@@ -141,15 +143,17 @@ machine find_template(
     ) -> u64
         requires position <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: u64 = match position < rows.length {
             true ->
                 match rows[position].symbol == wanted {
                     true -> position,
                     false -> scan(rows, wanted, position + 1u64)
                 },
             false -> rows.length
-        }
+        };
+        outcome
     }
 }
 
@@ -164,8 +168,9 @@ machine find_existing_spec(
 ) -> u64
     requires table_len <= table.length && index <= table_len
     ensures result <= table_len
-    terminates by table_len - index {
-    transition index < table_len {
+    terminates by table_len - index
+{
+    let outcome: u64 = match index < table_len {
         true -> {
             let entry: GeneratedSpecEntry = table[index];
             match entry.template == template && entry.arity == arity && entry.arg0 == arg0 && entry.arg1 == arg1 {
@@ -174,7 +179,8 @@ machine find_existing_spec(
             }
         },
         _ -> table_len
-    }
+    };
+    outcome
 }
 
 // Selects or synthesizes a canonical specialization for a generic proposition /
@@ -196,8 +202,9 @@ public machine select_specialization_instance(
     next_gen_sym: u32
 ) -> SelectSpecResult
     requires table_len <= table.length
-    ensures result.next_table_len <= table.length {
-    match arg_len == 0u32 {
+    ensures result.next_table_len <= table.length
+{
+    let outcome: SelectSpecResult = match arg_len == 0u32 {
         true ->
             SelectSpecResult {
                 status: SPEC_OK,
@@ -393,7 +400,8 @@ public machine select_specialization_instance(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Closes every eligible generic quotient application in `rows[0..row_len]`.
@@ -414,7 +422,8 @@ public machine close_quotients(
     next_gen_sym: u32
 ) -> CloseQuotientsResult
     requires row_len <= rows.length && prop_len <= prop_table.length && conf_len <= conf_table.length
-    ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length {
+    ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
+{
     walk(prop_templates, conf_templates, type_refs, arg_pool, rows, row_len, 0u64, prop_table, prop_len, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
     machine walk(
@@ -435,8 +444,9 @@ public machine close_quotients(
     ) -> CloseQuotientsResult
         requires row_len <= rows.length && position <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
         ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-        terminates by row_len - position {
-        transition position < row_len {
+        terminates by row_len - position
+    {
+        let outcome: CloseQuotientsResult = match position < row_len {
             true -> {
                 let row: QuotientDataRow = rows[position];
                 let needs_close: bool8 = row.has_quotient && row.type_param_count == 0u32 && (row.relation_arg_len > 0u32 || (row.has_equivalence
@@ -660,7 +670,8 @@ public machine close_quotients(
                     next_conf_len: conf_len,
                     next_gen_sym: gen_sym
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -692,7 +703,7 @@ public machine resolve_default_owner(
         node: u32
     ) -> u32 {
         let ci: u64 = node as u64;
-        match node != 0u32 && ci < parents.length {
+        let outcome: u32 = match node != 0u32 && ci < parents.length {
             false -> 0u32,
             true -> {
                 let edge: DefaultParentEdge = parents[ci];
@@ -701,7 +712,8 @@ public machine resolve_default_owner(
                     false -> edge.parent_symbol
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_enclosing(
@@ -712,9 +724,10 @@ public machine resolve_default_owner(
         declaring_trait: u32,
         remaining_steps: u64
     ) -> DefaultOwnerResult
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         let ci: u64 = current as u64;
-        transition remaining_steps == 0u64 || current == 0u32 || ci >= parents.length {
+        let outcome: DefaultOwnerResult = match remaining_steps == 0u64 || current == 0u32 || ci >= parents.length {
             true -> owner_not_found(),
             _ -> {
                 let edge: DefaultParentEdge = parents[ci];
@@ -743,7 +756,8 @@ public machine resolve_default_owner(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_owners(
@@ -758,8 +772,9 @@ public machine resolve_default_owner(
         sel_req: u32
     ) -> DefaultOwnerResult
         requires index <= owners.length
-        terminates by owners.length - index {
-        transition index < owners.length {
+        terminates by owners.length - index
+    {
+        let outcome: DefaultOwnerResult = match index < owners.length {
             true -> {
                 let start_owner: u32 = owners[index];
                 let enc: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
@@ -802,7 +817,8 @@ public machine resolve_default_owner(
                     machine_symbol: sel_machine,
                     requirement: sel_req
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -815,9 +831,10 @@ machine peel_callable_loop(
     depth: u64
 ) -> u32
     requires depth <= nodes.length
-    terminates by nodes.length - depth {
+    terminates by nodes.length - depth
+{
     let position: u64 = carrier as u64;
-    transition depth < nodes.length && position < nodes.length {
+    let outcome: u32 = match depth < nodes.length && position < nodes.length {
         false -> 0u32,
         true -> {
             let node: |ifam|::TypeRefNode = nodes[position];
@@ -834,7 +851,8 @@ machine peel_callable_loop(
                 _ -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_callable_contract(

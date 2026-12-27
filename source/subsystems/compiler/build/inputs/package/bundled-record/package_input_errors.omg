@@ -64,20 +64,20 @@ public machine error_code_is_valid(
 public machine error_category(
     code: u8
 ) -> u8 {
-    transition code <= ERR_MISSING_ROOT_PACKAGE {
+    let outcome: u8 = match code <= ERR_MISSING_ROOT_PACKAGE {
         true -> CATEGORY_SOURCE_ROOT,
         _ -> {
-            transition code <= ERR_DEPENDENCY_CYCLE {
+            match code <= ERR_DEPENDENCY_CYCLE {
                 true -> CATEGORY_GRAPH_STRUCTURE,
                 _ -> {
-                    transition (code >= ERR_ROOT_BUILD_HANDOFF && code <= ERR_MISSING_BUILD_HANDOFF) || (code >= ERR_BUILD_HANDOFF_CLOSURE_MISMATCH
+                    match (code >= ERR_ROOT_BUILD_HANDOFF && code <= ERR_MISSING_BUILD_HANDOFF) || (code >= ERR_BUILD_HANDOFF_CLOSURE_MISMATCH
                             && code <= ERR_BUILD_HANDOFF_EXEC_PROFILE_MISMATCH) {
                         true -> CATEGORY_BUILD_HANDOFF,
                         _ -> {
-                            transition code >= ERR_ROOT_INDEPENDENT_COMPONENT && code <= ERR_DUPLICATE_INDEPENDENT_COMPONENT {
+                            match code >= ERR_ROOT_INDEPENDENT_COMPONENT && code <= ERR_DUPLICATE_INDEPENDENT_COMPONENT {
                                 true -> CATEGORY_COMPONENT_DESCRIPTION,
                                 _ -> {
-                                    transition code == ERR_FOREIGN_SEMANTIC_BINDING_PACKAGE || code == ERR_DUPLICATE_SEMANTIC_BINDING_ROLE {
+                                    match code == ERR_FOREIGN_SEMANTIC_BINDING_PACKAGE || code == ERR_DUPLICATE_SEMANTIC_BINDING_ROLE {
                                         true -> CATEGORY_SEMANTIC_BINDING,
                                         _ -> CATEGORY_UNKNOWN
                                     }
@@ -88,7 +88,8 @@ public machine error_category(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine error_involves_secondary_package(

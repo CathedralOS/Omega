@@ -42,14 +42,15 @@ machine clear_bool_slice(
 )
     requires count <= flags.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    match cursor == count {
         true -> {},
         false -> {
             flags[cursor] = false;
             clear_bool_slice(flags, cursor + 1u64, count)
         }
-    }
+    };
 }
 
 data PushOutcome [copy] {
@@ -73,11 +74,12 @@ machine push_seed_slice(
     requires cursor <= seed_count
     requires pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by seed_count - cursor {
-    transition cursor == seed_count {
+    terminates by seed_count - cursor
+{
+    let outcome: PushOutcome = match cursor == seed_count {
         true -> PushOutcome { ok: true, pending_count: pending_count },
         false -> {
-            transition pending_count >= pending.length {
+            match pending_count >= pending.length {
                 true -> PushOutcome { ok: false, pending_count: pending_count },
                 false -> {
                     pending[pending_count] = seeds[cursor];
@@ -85,7 +87,8 @@ machine push_seed_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_declaration_roots(
@@ -99,16 +102,17 @@ machine seed_declaration_roots(
     requires cursor <= node_count
     requires pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by node_count - cursor {
-    transition cursor == node_count {
+    terminates by node_count - cursor
+{
+    let outcome: PushOutcome = match cursor == node_count {
         true -> PushOutcome { ok: true, pending_count: pending_count },
         false -> {
             let node: ConstraintNode = nodes[cursor];
             let is_constrained_shape: bool8 = node.shape_kind == SHAPE_OTHER_RECORD || node.shape_kind == SHAPE_TARGET_SUM;
             let should_seed: bool8 = node.is_toolchain_contract || is_constrained_shape;
-            transition should_seed {
+            match should_seed {
                 true -> {
-                    transition pending_count >= pending.length {
+                    match pending_count >= pending.length {
                         true -> PushOutcome { ok: false, pending_count: pending_count },
                         false -> {
                             pending[pending_count] = node.type_id;
@@ -119,7 +123,8 @@ machine seed_declaration_roots(
                 false -> seed_declaration_roots(nodes, cursor + 1u64, node_count, pending, pending_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_field_refs(
@@ -133,14 +138,15 @@ machine push_field_refs(
     requires cursor <= end_index
     requires pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: PushOutcome = match cursor == end_index {
         true -> PushOutcome { ok: true, pending_count: pending_count },
         false -> {
             let field_ref: ConstraintFieldRef = field_refs[cursor];
-            transition field_ref.has_structural_type {
+            match field_ref.has_structural_type {
                 true -> {
-                    transition pending_count >= pending.length {
+                    match pending_count >= pending.length {
                         true -> PushOutcome { ok: false, pending_count: pending_count },
                         false -> {
                             pending[pending_count] = field_ref.structural_type_id;
@@ -151,7 +157,8 @@ machine push_field_refs(
                 false -> push_field_refs(field_refs, cursor + 1u64, end_index, pending, pending_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match Rust's dense offset lookup first. A standalone analysis input
@@ -161,16 +168,17 @@ machine declaration_index(
     nodes: @[ConstraintNode],
     type_id: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         nodes.length == 0 || type_id == 0 -> nodes.length,
         _ -> {
             let offset: u64 = type_id -| nodes[0].type_id;
-            transition offset < nodes.length && nodes[offset].type_id == type_id {
+            match offset < nodes.length && nodes[offset].type_id == type_id {
                 true -> offset,
                 false -> search(nodes, type_id, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         nodes: @[ConstraintNode],
@@ -178,7 +186,8 @@ machine declaration_index(
         cursor: u64
     ) -> u64
         requires cursor <= nodes.length
-        terminates by nodes.length - cursor {
+        terminates by nodes.length - cursor
+    {
         transition {
             cursor == nodes.length -> nodes.length,
             nodes[cursor].type_id == type_id -> cursor,
@@ -198,14 +207,15 @@ machine visit_owner(
     constrained: @mutable [bool8]
 ) -> PushOutcome
     requires top < pending.length, nodes.length <= visited.length
-    ensures result.pending_count <= pending.length {
+    ensures result.pending_count <= pending.length
+{
     let slot: u64 = declaration_index(nodes, pending[top]);
-    transition slot >= nodes.length || visited[slot] {
+    let outcome: PushOutcome = match slot >= nodes.length || visited[slot] {
         true -> PushOutcome { ok: true, pending_count: top },
         false -> {
             let node: ConstraintNode = nodes[slot];
             let identity: u64 = node.declaration_identity as u64;
-            transition node.shape_kind > SHAPE_OTHER || (node.has_declaration_identity && identity >= constrained.length) {
+            match node.shape_kind > SHAPE_OTHER || (node.has_declaration_identity && identity >= constrained.length) {
                 true -> PushOutcome { ok: false, pending_count: top },
                 false -> {
                     visited[slot] = true;
@@ -215,7 +225,7 @@ machine visit_owner(
                         },
                         false -> {}
                     };
-                    transition {
+                    match {
                         node.shape_kind == SHAPE_REFERENCE || node.shape_kind == SHAPE_FIXED_ARRAY || node.shape_kind == SHAPE_ELEMENT_VIEW -> {
                             pending[top] = node.child_type_id;
                             PushOutcome { ok: true, pending_count: top + 1 }
@@ -227,7 +237,8 @@ machine visit_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_worklist(
@@ -241,22 +252,24 @@ machine propagate_worklist(
     remaining_steps: u64
 ) -> PropagateOutcome
     requires nodes.length <= visited.length, pending_count <= pending.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let peak: u64 = match pending_count > peak_pending {
         true -> pending_count,
         false -> peak_pending
     };
-    transition {
+    let outcome: PropagateOutcome = match {
         pending_count == 0 -> PropagateOutcome { ok: true, peak_pending: peak },
         remaining_steps == 0 -> PropagateOutcome { ok: false, peak_pending: peak },
         _ -> {
             let next: PushOutcome = visit_owner(nodes, field_refs, pending, pending_count - 1, visited, constrained);
-            transition next.ok {
+            match next.ok {
                 false -> PropagateOutcome { ok: false, peak_pending: peak },
                 true -> propagate_worklist(nodes, field_refs, pending, next.pending_count, peak, visited, constrained, remaining_steps - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `layout/constraints.rs::declarations`:
@@ -278,15 +291,16 @@ public machine collect_constrained_declarations(
     requires node_count <= nodes.length
     requires external_seed_count <= external_seeds.length
     requires node_count <= visited_scratch.length
-    requires identity_count <= constrained_out.length {
+    requires identity_count <= constrained_out.length
+{
     clear_bool_slice(constrained_out, 0u64, identity_count);
     clear_bool_slice(visited_scratch, 0u64, node_count);
     let after_external: PushOutcome = push_seed_slice(external_seeds, 0u64, external_seed_count, pending_scratch, 0u64);
-    transition !after_external.ok {
+    let outcome: ConstraintsOutcome = match !after_external.ok {
         true -> ConstraintsOutcome { ok: false, peak_scratch_bytes: initial_peak_bytes },
         false -> {
             let initial_pending: PushOutcome = seed_declaration_roots(nodes, 0u64, node_count, pending_scratch, after_external.pending_count);
-            transition !initial_pending.ok {
+            match !initial_pending.ok {
                 true -> ConstraintsOutcome { ok: false, peak_scratch_bytes: initial_peak_bytes },
                 false -> {
                     let step_budget: u64 = initial_pending.pending_count +% field_refs.length +% node_count +% 1u64;
@@ -312,5 +326,6 @@ public machine collect_constrained_declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 }

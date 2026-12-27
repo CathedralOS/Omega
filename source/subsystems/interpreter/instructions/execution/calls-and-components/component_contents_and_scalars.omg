@@ -67,8 +67,9 @@ machine rehome_path_step_loop(
     in_case_fields: bool8
 ) -> u8
     requires step_index <= steps.length
-    terminates by steps.length - step_index {
-    match step_index < steps.length {
+    terminates by steps.length - step_index
+{
+    let outcome: u8 = match step_index < steps.length {
         false ->
             match in_case_fields {
                 true -> REHOME_MALFORMED,
@@ -110,7 +111,8 @@ machine rehome_path_step_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_component_rehome_path(
@@ -118,7 +120,7 @@ public machine validate_component_rehome_path(
     root_owner_identities_match: bool8,
     steps: @[RehomeSegmentStep]
 ) -> u8 {
-    match root_type_identities_match && root_owner_identities_match {
+    transition root_type_identities_match && root_owner_identities_match {
         false -> REHOME_MALFORMED,
         true -> rehome_path_step_loop(steps, 0u64, false)
     }
@@ -129,15 +131,17 @@ machine any_atomic_cell(
     cell_index: u64
 ) -> bool8
     requires cell_index <= cells.length
-    terminates by cells.length - cell_index {
-    match cell_index < cells.length {
+    terminates by cells.length - cell_index
+{
+    let outcome: bool8 = match cell_index < cells.length {
         false -> false,
         true ->
             match cells[cell_index].is_atomic_cell {
                 true -> true,
                 false -> any_atomic_cell(cells, cell_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PreparedScalarArgument::mutated_home` with O(1) mutable borrow fast path.
@@ -145,14 +149,15 @@ public machine component_scalar_argument_may_mutate(
     access: u8,
     cells: @[ScalarCellLoanInfo]
 ) -> bool8 {
-    match cells.length == 0u64 {
+    let outcome: bool8 = match cells.length == 0u64 {
         true -> false,
         false ->
             match access != SCALAR_ACCESS_SHARED {
                 true -> true,
                 false -> any_atomic_cell(cells, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine component_scalar_loans_may_alias(
@@ -168,7 +173,7 @@ public machine validate_component_scalar_establish_cell(
     cell_info: ScalarCellLoanInfo,
     establish_check: EstablishCellCheck
 ) -> u8 {
-    match establish_check.parameter_access > SCALAR_ACCESS_MUTABLE || establish_check.loan_access > SCALAR_ACCESS_MUTABLE || establish_check.parameter_access != establish_check.loan_access {
+    let outcome: u8 = match establish_check.parameter_access > SCALAR_ACCESS_MUTABLE || establish_check.loan_access > SCALAR_ACCESS_MUTABLE || establish_check.parameter_access != establish_check.loan_access {
         true -> ESTABLISH_MALFORMED,
         false ->
             match cell_info.scalar_type_matches && cell_info.stored_scalar_matches && cell_info.restriction_matches {
@@ -184,5 +189,6 @@ public machine validate_component_scalar_establish_cell(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

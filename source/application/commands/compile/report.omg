@@ -30,17 +30,19 @@ public machine write(
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable buffer: [u8; 4096];
-    transition |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length > 0 && length <= buffer.length {
+            match length > 0 && length <= buffer.length {
                 false -> refused(""),
                 true -> blocks? write_path(@buffer[..length], entry, rows, portable_manifest, floor_only, verify, windows)
             }
         },
         _ -> refused("")
-    }
+    };
+    outcome
 }
 
 // Writes the failure observation matching `compile.rs:390` when `--report-file`
@@ -53,23 +55,26 @@ public machine write_failure(
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable buffer: [u8; 4096];
-    transition |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length > 0 && length <= buffer.length {
+            match length > 0 && length <= buffer.length {
                 false -> refused(""),
                 true -> blocks? write_failure_path(@buffer[..length], target_name, message, windows)
             }
         },
         _ -> refused("")
-    }
+    };
+    outcome
 }
 
 machine refused(
     path: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     report_error(path, "")
 }
 
@@ -77,7 +82,8 @@ machine report_error(
     path: @[u8],
     detail: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("cannot write compile report to `");
     |err|::ErrorConsole::write(path);
     |err|::ErrorConsole::write("`");
@@ -95,9 +101,10 @@ machine prepare_path(
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
-    transition {
+    let outcome: bool8 = match {
         parts.parent_end > path.length -> refused(path),
         parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
         _ ->
@@ -105,7 +112,8 @@ machine prepare_path(
                 true -> true,
                 false -> refused(path)
             }
-    }
+    };
+    outcome
 }
 
 machine write_path(
@@ -119,15 +127,17 @@ machine write_path(
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition blocks? prepare_path(path, windows) {
+    terminates?
+{
+    let outcome: bool8 = match blocks? prepare_path(path, windows) {
         false -> false,
         true ->
             match |bytes|::no_nul(path) {
                 true -> blocks? publish(path, entry, rows, portable_manifest, floor_only, verify, windows),
                 false -> refused(path)
             }
-    }
+    };
+    outcome
 }
 
 machine write_failure_path(
@@ -138,15 +148,17 @@ machine write_failure_path(
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition blocks? prepare_path(path, windows) {
+    terminates?
+{
+    let outcome: bool8 = match blocks? prepare_path(path, windows) {
         false -> false,
         true ->
             match |bytes|::no_nul(path) {
                 true -> blocks? publish_failure(path, target_name, message),
                 false -> refused(path)
             }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -161,8 +173,9 @@ machine publish(
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
-    transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: bool8 = match blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
             let written: bool8 = blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, 0);
@@ -172,7 +185,8 @@ machine publish(
                 false -> refused(path)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_failure(
@@ -183,8 +197,9 @@ machine publish_failure(
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
-    transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: bool8 = match blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
             let ok_target_prefix: bool8 = blocks? |files|::write_all(file, "target: ", 0);
@@ -198,7 +213,8 @@ machine publish_failure(
                 false -> refused(path)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_rows(
@@ -214,16 +230,18 @@ machine write_rows(
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires index <= rows.length {
-    transition index == rows.length {
+    requires index <= rows.length
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
-            transition blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows) {
+            match blocks? write_row(file, entry, @rows[index], portable_manifest, floor_only, verify, windows) {
                 true -> blocks? write_rows(file, entry, rows, portable_manifest, floor_only, verify, windows, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_row(
@@ -237,8 +255,9 @@ machine write_row(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition row.destination {
+    terminates?
+{
+    let outcome: bool8 = match row.destination {
         |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length {
                 true -> blocks? write_native(file, @row.storage[..directory_end], row.target, windows, portable_manifest),
@@ -251,7 +270,8 @@ machine write_row(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // A successful source check uses the same summary on stdout and in
@@ -261,7 +281,8 @@ public machine check_summary(
     entry: @[u8],
     selected: u64
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let start: u64 = |src|::append_bytes(output, 0, "compiled ");
     let label: u64 = match selected == 0 {
         true -> |src|::append_bytes(output, start, "source from "),
@@ -284,9 +305,10 @@ machine write_check(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let target_name: @[u8] = |profile|::profile_target_name(target);
-    transition target_name.length <= 128 && entry.length <= 4096 {
+    let outcome: bool8 = match target_name.length <= 128 && entry.length <= 4096 {
         false -> false,
         true -> {
             mutable text: [u8; 4608];
@@ -303,7 +325,7 @@ machine write_check(
                 false -> element
             };
             let end: u64 = |src|::append_bytes(@mutable text[..], field_value, "\n");
-            transition end < text.length && blocks? |files|::write_all(file, @text[..end], 0) {
+            match end < text.length && blocks? |files|::write_all(file, @text[..end], 0) {
                 false -> false,
                 true -> {
                     let length: u64 = check_summary(@mutable text[..], entry, selected_files);
@@ -311,7 +333,8 @@ machine write_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_nonzero_byte(
@@ -319,15 +342,17 @@ machine has_nonzero_byte(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition index < slice.length {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match index < slice.length {
         false -> false,
         true ->
             match slice[index] != 0u8 {
                 true -> true,
                 false -> has_nonzero_byte(slice, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine append_manifest_line(
@@ -337,9 +362,10 @@ machine append_manifest_line(
     require_nonzero: bool8
 ) -> |compile_report|::ReportWriteResult
     requires start <= text.length
-    ensures result.len <= text.length {
+    ensures result.len <= text.length
+{
     let should_emit: bool8 = portable_manifest.length == 32u64 && (!require_nonzero || has_nonzero_byte(portable_manifest, 0u64));
-    match should_emit {
+    transition should_emit {
         true -> |compile_report|::format_psi_manifest_line(text, start, portable_manifest),
         false -> |compile_report|::ReportWriteResult { status: |compile_report|::REPORT_OK, len: start }
     }
@@ -354,9 +380,10 @@ machine write_psi(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let target_name: @[u8] = |profile|::profile_target_name(target);
-    transition target_name.length <= 128 && entry.length <= 4096 && psi_path.length <= 4096 {
+    let outcome: bool8 = match target_name.length <= 128 && entry.length <= 4096 && psi_path.length <= 4096 {
         false -> false,
         true -> {
             mutable text: [u8; 9216];
@@ -368,12 +395,13 @@ machine write_psi(
             let field_value: u64 = |src|::append_bytes(@mutable text[..], element, psi_path);
             let line_end: u64 = |src|::append_bytes(@mutable text[..], field_value, "\n");
             let manifest_line: |compile_report|::ReportWriteResult = append_manifest_line(@mutable text[..], line_end, portable_manifest, false);
-            transition manifest_line.status == |compile_report|::REPORT_OK && manifest_line.len < text.length {
+            match manifest_line.status == |compile_report|::REPORT_OK && manifest_line.len < text.length {
                 true -> blocks? |files|::write_all(file, @text[..manifest_line.len], 0),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 const REPORT_PATH_SMALL: u64 = 512u64;
@@ -390,10 +418,11 @@ machine write_native_in(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, executable);
     let target_name: @[u8] = |profile|::profile_target_name(target);
-    transition name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
+    let outcome: bool8 = match name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
         false -> false,
         true -> {
             let start: u64 = |src|::append_bytes(text, 0, "product: native artifact\ntarget: ");
@@ -402,7 +431,7 @@ machine write_native_in(
             // Saved-Psi native builds record the 32-byte manifest digest; omit
             // zero-initialized manifests on direct source-to-native builds.
             let manifest_line: |compile_report|::ReportWriteResult = append_manifest_line(text, line_start, portable_manifest, true);
-            transition manifest_line.status != |compile_report|::REPORT_OK || manifest_line.len > text.length {
+            match manifest_line.status != |compile_report|::REPORT_OK || manifest_line.len > text.length {
                 true -> false,
                 false -> {
                     let artifact_kind: u8 = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
@@ -415,14 +444,15 @@ machine write_native_in(
                         artifact_kind,
                         @executable[..name.len]
                     );
-                    transition pub_line.status != |compile_report|::REPORT_OK || pub_line.len > text.length {
+                    match pub_line.status != |compile_report|::REPORT_OK || pub_line.len > text.length {
                         true -> false,
                         false -> blocks? finish_native_report(file, text, pub_line.len, target)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_native_report(
@@ -434,7 +464,8 @@ machine finish_native_report(
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires pub_end <= text.length {
+    requires pub_end <= text.length
+{
     // Native admission closes direct calls and requires zero service
     // reach and invocations in each machine envelope. A ProcessExit
     // boundary cannot occur in this admitted program.
@@ -443,18 +474,19 @@ machine finish_native_report(
         pub_end,
         |compile_report|::EXIT_ADMISSION_EXCLUDED
     );
-    transition adm_line.status == |compile_report|::REPORT_OK && adm_line.len <= text.length {
+    let outcome: bool8 = match adm_line.status == |compile_report|::REPORT_OK && adm_line.len <= text.length {
         false -> false,
         true -> {
             let evidence: u64 = |src|::append_bytes(text, adm_line.len, "trap-presentation: ");
             let trap: u64 = describe_trap(text, evidence, target);
             let length: u64 = |src|::append_bytes(text, trap, "\n");
-            transition length < text.length {
+            match length < text.length {
                 true -> blocks? |files|::write_all(file, @text[..length], 0),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_native_small(
@@ -466,7 +498,8 @@ machine write_native_small(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable executable: [u8; REPORT_PATH_SMALL];
     mutable text: [u8; REPORT_PATH_SMALL + 512u64];
     blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
@@ -481,7 +514,8 @@ machine write_native_medium(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable executable: [u8; REPORT_PATH_MEDIUM];
     mutable text: [u8; REPORT_PATH_MEDIUM + 512u64];
     blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
@@ -496,7 +530,8 @@ machine write_native_large(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     mutable executable: [u8; 16896];
     mutable text: [u8; 17408];
     blocks? write_native_in(file, directory, target, windows, portable_manifest, @mutable executable[..], @mutable text[..])
@@ -511,7 +546,8 @@ machine write_native(
 ) -> bool8
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     let bound: u64 = directory.length +| 64u64;
     transition {
         bound <= REPORT_PATH_SMALL -> blocks? write_native_small(file, directory, target, windows, portable_manifest),
@@ -526,9 +562,10 @@ machine describe_trap(
     target: u8
 ) -> u64
     requires start <= text.length
-    ensures result <= text.length {
+    ensures result <= text.length
+{
     let trap: |observations|::OptExitObservation = |observations|::trap_presentation(target);
-    transition {
+    let outcome: u64 = match {
         !trap.some -> |src|::append_bytes(text, start, "unknown"),
         trap.obs.kind == |observations|::EXIT_OBS_WASM_TRAP -> |src|::append_bytes(text, start, "wasm trap"),
         trap.obs.kind == |observations|::EXIT_OBS_TERMINATED -> |src|::append_bytes(text, start, "terminated without an exit code"),
@@ -539,7 +576,7 @@ machine describe_trap(
             };
             let position: u64 = |src|::append_bytes(text, start, prefix);
             let code: i64 = trap.obs.value as i64;
-            transition code < 0i64 {
+            match code < 0i64 {
                 true -> {
                     let sign: u64 = |src|::append_bytes(text, position, "-");
                     |src|::append_u64_decimal(text, sign, (0i64 - code) as u64)
@@ -547,5 +584,6 @@ machine describe_trap(
                 false -> |src|::append_u64_decimal(text, position, code as u64)
             }
         }
-    }
+    };
+    outcome
 }

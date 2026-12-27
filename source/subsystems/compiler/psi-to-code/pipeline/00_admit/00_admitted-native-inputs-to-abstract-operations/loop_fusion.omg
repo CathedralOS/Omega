@@ -68,8 +68,9 @@ public machine flat_map_get(
         span: u64
     ) -> OptU64
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: OptU64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -77,10 +78,10 @@ public machine flat_map_get(
                     true -> {
                         let mid: u64 = lo + half;
                         let kind: u64 = rows[mid].key;
-                        transition kind == key {
+                        match kind == key {
                             true -> OptU64 { some: true, value: rows[mid].value },
                             false -> {
-                                transition kind < key {
+                                match kind < key {
                                     true -> bsearch(rows, key, mid + 1u64, span_m1 - half),
                                     false -> bsearch(rows, key, lo, half)
                                 }
@@ -91,7 +92,8 @@ public machine flat_map_get(
                 }
             },
             false -> OptU64 { some: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -109,16 +111,18 @@ public machine flat_map_is_strictly_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
-                transition rows[index - 1u64].key >= rows[index].key {
+                match rows[index - 1u64].key >= rows[index].key {
                     true -> false,
                     false -> check(rows, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -131,10 +135,11 @@ public machine flat_map_insert(
     value: u64
 ) -> FlatMapInsertResult
     requires count <= rows.length
-    ensures result.new_count <= rows.length {
-    transition count == 0u64 {
+    ensures result.new_count <= rows.length
+{
+    let outcome: FlatMapInsertResult = match count == 0u64 {
         true -> {
-            transition rows.length == 0u64 {
+            match rows.length == 0u64 {
                 true -> FlatMapInsertResult {
                         ok: false,
                         replaced: false,
@@ -155,9 +160,9 @@ public machine flat_map_insert(
         false -> {
             let last_index: u64 = count - 1u64;
             let last_row: FlatMapRow = rows[last_index];
-            transition last_row.key < key {
+            match last_row.key < key {
                 true -> {
-                    transition count < rows.length {
+                    match count < rows.length {
                         false -> FlatMapInsertResult {
                                 ok: false,
                                 replaced: false,
@@ -176,7 +181,7 @@ public machine flat_map_insert(
                     }
                 },
                 false -> {
-                    transition last_row.key == key {
+                    match last_row.key == key {
                         true -> {
                             rows[last_index] = FlatMapRow { key: key, value: value };
                             FlatMapInsertResult {
@@ -188,10 +193,10 @@ public machine flat_map_insert(
                         },
                         false -> {
                             let position: u64 = lower_bound(rows, key, 0u64, count, count);
-                            transition position < count {
+                            match position < count {
                                 true -> {
                                     let existing: FlatMapRow = rows[position];
-                                    transition existing.key == key {
+                                    match existing.key == key {
                                         true -> {
                                             rows[position] = FlatMapRow { key: key, value: value };
                                             FlatMapInsertResult {
@@ -202,7 +207,7 @@ public machine flat_map_insert(
                                             }
                                         },
                                         false -> {
-                                            transition count < rows.length {
+                                            match count < rows.length {
                                                 false -> FlatMapInsertResult {
                                                         ok: false,
                                                         replaced: false,
@@ -235,7 +240,8 @@ public machine flat_map_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         buffer: @[FlatMapRow],
@@ -246,20 +252,21 @@ public machine flat_map_insert(
     ) -> u64
         requires low_index <= upper_bound && upper_bound <= buffer.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition buffer[mid].key < target {
+                        match buffer[mid].key < target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
                                     false -> low_index
                                 }
@@ -269,7 +276,8 @@ public machine flat_map_insert(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -278,14 +286,15 @@ public machine flat_map_insert(
         cursor: u64
     )
         requires insert_index <= cursor && cursor < buffer.length
-        terminates by cursor - insert_index {
-        transition cursor > insert_index {
+        terminates by cursor - insert_index
+    {
+        match cursor > insert_index {
             false -> {},
             true -> {
                 buffer[cursor] = buffer[cursor - 1u64];
                 shift_right(buffer, insert_index, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -297,10 +306,11 @@ public machine flat_set_insert(
     key: u64
 ) -> FlatSetInsertResult
     requires count <= items.length
-    ensures result.new_count <= items.length {
-    transition count == 0u64 {
+    ensures result.new_count <= items.length
+{
+    let outcome: FlatSetInsertResult = match count == 0u64 {
         true -> {
-            transition items.length == 0u64 {
+            match items.length == 0u64 {
                 true -> FlatSetInsertResult { ok: false, inserted: false, new_count: 0u64 },
                 false -> {
                     items[0u64] = key;
@@ -310,9 +320,9 @@ public machine flat_set_insert(
         },
         false -> {
             let last_key: u64 = items[count - 1u64];
-            transition last_key < key {
+            match last_key < key {
                 true -> {
-                    transition count < items.length {
+                    match count < items.length {
                         false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count },
                         true -> {
                             items[count] = key;
@@ -321,16 +331,16 @@ public machine flat_set_insert(
                     }
                 },
                 false -> {
-                    transition last_key == key {
+                    match last_key == key {
                         true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
                         false -> {
                             let position: u64 = lower_bound(items, key, 0u64, count, count);
-                            transition position < count {
+                            match position < count {
                                 true -> {
-                                    transition items[position] == key {
+                                    match items[position] == key {
                                         true -> FlatSetInsertResult { ok: true, inserted: false, new_count: count },
                                         false -> {
-                                            transition count < items.length {
+                                            match count < items.length {
                                                 false -> FlatSetInsertResult { ok: false, inserted: false, new_count: count },
                                                 true -> {
                                                     shift_right(items, position, count);
@@ -348,7 +358,8 @@ public machine flat_set_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         buffer: @[u64],
@@ -359,20 +370,21 @@ public machine flat_set_insert(
     ) -> u64
         requires low_index <= upper_bound && upper_bound <= buffer.length && remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        transition buffer[mid] < target {
+                        match buffer[mid] < target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> lower_bound(buffer, target, next_low, upper_bound, next_span),
                                     false -> low_index
                                 }
@@ -382,7 +394,8 @@ public machine flat_set_insert(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -391,14 +404,15 @@ public machine flat_set_insert(
         cursor: u64
     )
         requires insert_index <= cursor && cursor < buffer.length
-        terminates by cursor - insert_index {
-        transition cursor > insert_index {
+        terminates by cursor - insert_index
+    {
+        match cursor > insert_index {
             false -> {},
             true -> {
                 buffer[cursor] = buffer[cursor - 1u64];
                 shift_right(buffer, insert_index, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -407,17 +421,19 @@ machine loop_memory_accesses_valid(
     index: u64
 ) -> bool8
     requires index <= accesses.length
-    terminates by accesses.length - index {
-    transition index < accesses.length {
+    terminates by accesses.length - index
+{
+    let outcome: bool8 = match index < accesses.length {
         true -> {
             let accumulator: LoopMemoryAccess = accesses[index];
-            transition accumulator.access_kind <= ACCESS_WRITE && accumulator.index_kind <= INDEX_OTHER {
+            match accumulator.access_kind <= ACCESS_WRITE && accumulator.index_kind <= INDEX_OTHER {
                 true -> loop_memory_accesses_valid(accesses, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `loop_fusion.rs` cross-loop RAW/WAR/WAW dependence legality:
@@ -429,21 +445,23 @@ public machine check_loop_fusion_legality(
     l1_accesses: @[LoopMemoryAccess],
     l2_accesses: @[LoopMemoryAccess]
 ) -> u8 {
-    transition !l1.starts_at_zero || !l2.starts_at_zero || !l1.unit_stride_plus_one || !l2.unit_stride_plus_one || !l1.strict_less_than || !l2.strict_less_than
-            || !l1.empty_cleanups || !l2.empty_cleanups || l1.iv_type_tag != l2.iv_type_tag || l1.iv_bits != l2.iv_bits || l1.bound_value != l2.bound_value {
+    let outcome: u8 = match !l1.starts_at_zero || !l2.starts_at_zero || !l1.unit_stride_plus_one || !l2.unit_stride_plus_one || !l1.strict_less_than
+            || !l2.strict_less_than || !l1.empty_cleanups || !l2.empty_cleanups || l1.iv_type_tag != l2.iv_type_tag || l1.iv_bits != l2.iv_bits
+            || l1.bound_value != l2.bound_value {
         true -> FUSE_ERR_BOUND_OR_TYPE_MISMATCH,
         false -> {
-            transition !l1.all_ops_allowed || !l2.all_ops_allowed {
+            match !l1.all_ops_allowed || !l2.all_ops_allowed {
                 true -> FUSE_ERR_DISALLOWED_OP,
                 false -> {
-                    transition !loop_memory_accesses_valid(l1_accesses, 0u64) || !loop_memory_accesses_valid(l2_accesses, 0u64) {
+                    match !loop_memory_accesses_valid(l1_accesses, 0u64) || !loop_memory_accesses_valid(l2_accesses, 0u64) {
                         true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
                         false -> check_pairs(l1_accesses, l2_accesses, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_pairs(
         second_arg: @[LoopMemoryAccess],
@@ -451,16 +469,18 @@ public machine check_loop_fusion_legality(
         index: u64
     ) -> u8
         requires index <= second_arg.length
-        terminates by second_arg.length - index {
-        transition index < second_arg.length {
+        terminates by second_arg.length - index
+    {
+        let outcome: u8 = match index < second_arg.length {
             true -> {
-                transition !check_against_l2(second_arg[index], a2, 0u64) {
+                match !check_against_l2(second_arg[index], a2, 0u64) {
                     true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
                     false -> check_pairs(second_arg, a2, index + 1u64)
                 }
             },
             false -> FUSE_OK
-        }
+        };
+        outcome
     }
 
     machine check_against_l2(
@@ -469,20 +489,22 @@ public machine check_loop_fusion_legality(
         inner_index: u64
     ) -> bool8
         requires inner_index <= a2.length
-        terminates by a2.length - inner_index {
-        transition inner_index < a2.length {
+        terminates by a2.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < a2.length {
             true -> {
                 let acc2: LoopMemoryAccess = a2[inner_index];
                 let same_place: bool8 = acc1.root_place == acc2.root_place;
                 let any_write: bool8 = acc1.access_kind == ACCESS_WRITE || acc2.access_kind == ACCESS_WRITE;
                 let both_iv: bool8 = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
-                transition same_place && any_write && !both_iv {
+                match same_place && any_write && !both_iv {
                     true -> false,
                     false -> check_against_l2(acc1, a2, inner_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -582,28 +604,29 @@ public machine resolve_binding_chain(
         l1_entry: @[FlatMapRow],
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> cur_id,
             true -> {
                 let step0: OptU64 = flat_map_get(l2_body, cur_id);
-                transition step0.some {
+                match step0.some {
                     true -> chase(step0.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                     false -> {
                         let step1: OptU64 = flat_map_get(l2_entry, cur_id);
-                        transition step1.some {
+                        match step1.some {
                             true -> chase(step1.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                             false -> {
                                 let step2: OptU64 = flat_map_get(bridge, cur_id);
-                                transition step2.some {
+                                match step2.some {
                                     true -> chase(step2.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                                     false -> {
                                         let step3: OptU64 = flat_map_get(l1_body, cur_id);
-                                        transition step3.some {
+                                        match step3.some {
                                             true -> chase(step3.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                                             false -> {
                                                 let step4: OptU64 = flat_map_get(l1_entry, cur_id);
-                                                transition step4.some {
+                                                match step4.some {
                                                     true -> chase(step4.value, l2_body, l2_entry, bridge, l1_body, l1_entry, remaining - 1u64),
                                                     false -> cur_id
                                                 }
@@ -616,7 +639,8 @@ public machine resolve_binding_chain(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -633,7 +657,7 @@ public machine bounds_provably_equal(
     l1_body_places: @[FlatMapRow],
     l1_entry_places: @[FlatMapRow]
 ) -> bool8 {
-    transition b1_origin == b2_origin {
+    let outcome: bool8 = match b1_origin == b2_origin {
         true -> true,
         false -> {
             let c1: OptU64 = flat_map_get(consts, b1_origin);
@@ -643,7 +667,7 @@ public machine bounds_provably_equal(
                 false -> {
                     let second_param: OptU64 = flat_map_get(length_sources, b1_origin);
                     let p2: OptU64 = flat_map_get(length_sources, b2_origin);
-                    transition second_param.some && p2.some {
+                    match second_param.some && p2.some {
                         true -> {
                             let second_value: u64 = resolve_binding_chain(
                                 second_param.value,
@@ -661,7 +685,8 @@ public machine bounds_provably_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors alias-freedom check across a block's structural parameters:
@@ -676,16 +701,18 @@ public machine check_structural_params_alias_free(
         left_index: u64
     ) -> bool8
         requires left_index <= roots.length
-        terminates by roots.length - left_index {
-        transition left_index < roots.length {
+        terminates by roots.length - left_index
+    {
+        let outcome: bool8 = match left_index < roots.length {
             false -> true,
             true -> {
-                transition has_match(roots, roots[left_index], left_index + 1u64) {
+                match has_match(roots, roots[left_index], left_index + 1u64) {
                     true -> false,
                     false -> outer(roots, left_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_match(
@@ -694,16 +721,18 @@ public machine check_structural_params_alias_free(
         right_index: u64
     ) -> bool8
         requires right_index <= roots.length
-        terminates by roots.length - right_index {
-        transition right_index < roots.length {
+        terminates by roots.length - right_index
+    {
+        let outcome: bool8 = match right_index < roots.length {
             false -> false,
             true -> {
-                transition roots[right_index] == target_root {
+                match roots[right_index] == target_root {
                     true -> true,
                     false -> has_match(roots, target_root, right_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -738,21 +767,22 @@ public machine check_bridge_hoist_operands_ok(
         defs: @[FlatMapRow]
     ) -> bool8
         requires val_index <= values.length
-        terminates by values.length - val_index {
-        transition val_index < values.length {
+        terminates by values.length - val_index
+    {
+        let outcome: bool8 = match val_index < values.length {
             false -> true,
             true -> {
                 let entry_value: u64 = values[val_index];
                 let forbidden_l1: bool8 = entry_value == iv_h || entry_value == iv_b || entry_value == iv_n || entry_value == cond_val;
-                transition forbidden_l1 {
+                match forbidden_l1 {
                     true -> false,
                     false -> {
                         let mapped: OptU64 = flat_map_get(smap, entry_value);
-                        transition mapped.some {
+                        match mapped.some {
                             true -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs),
                             false -> {
                                 let def_blk: OptU64 = flat_map_get(defs, entry_value);
-                                transition def_blk.some && (def_blk.value == h1_blk || def_blk.value == b1_blk) {
+                                match def_blk.some && (def_blk.value == h1_blk || def_blk.value == b1_blk) {
                                     true -> false,
                                     false -> scan(values, val_index + 1u64, iv_h, iv_b, iv_n, cond_val, h1_blk, b1_blk, smap, defs)
                                 }
@@ -761,7 +791,8 @@ public machine check_bridge_hoist_operands_ok(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -792,7 +823,8 @@ machine find_write(
 ) -> u64
     requires index <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition {
         index == entries.length -> index,
         entries[index].root_place == root -> index,
@@ -806,14 +838,16 @@ machine invalidate(
     index: u64
 ) -> u64
     requires count <= live.length
-    ensures result <= count {
-    transition index < count {
+    ensures result <= count
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true -> {
             live[index] = live[count - 1];
             count - 1
         }
-    }
+    };
+    outcome
 }
 
 // Only a valid result publishes the two output prefixes. The scratch is
@@ -826,7 +860,8 @@ public machine plan_body2_ssa_forwarding(
     forwarded: @mutable [ForwardedPair],
     skipped: @mutable [u64]
 ) -> SsaForwardingSummary
-    ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length {
+    ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length
+{
     collect(producer, consumer, iv_next, live, forwarded, skipped, 0, 0)
 
     machine collect(
@@ -841,18 +876,19 @@ public machine plan_body2_ssa_forwarding(
     ) -> SsaForwardingSummary
         requires index <= producer.length && count <= live.length
         ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length
-        terminates by producer.length - index {
-        transition index == producer.length {
+        terminates by producer.length - index
+    {
+        let outcome: SsaForwardingSummary = match index == producer.length {
             true -> scan(consumer, iv_next, live, forwarded, skipped, 0, count, 0, 0),
             false -> {
                 let row: BodyOpForwardingRow = producer[index];
-                transition {
+                match {
                     row.op_kind > BODY_OP_WRITE_OTHER -> SsaForwardingSummary { valid: false, .. },
                     row.op_kind != BODY_OP_WRITE_IV && row.op_kind != BODY_OP_WRITE_OTHER ->
                         collect(producer, consumer, iv_next, live, forwarded, skipped, index + 1, count),
                     _ -> {
                         let slot: u64 = find_write(@live[..count], row.root_place, 0);
-                        transition {
+                        match {
                             row.op_kind == BODY_OP_WRITE_OTHER || !row.has_scalar_write_value -> {
                                 let next: u64 = invalidate(live, count, slot);
                                 collect(producer, consumer, iv_next, live, forwarded, skipped, index + 1, next)
@@ -874,7 +910,8 @@ public machine plan_body2_ssa_forwarding(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -890,8 +927,9 @@ public machine plan_body2_ssa_forwarding(
     ) -> SsaForwardingSummary
         requires index <= consumer.length && count <= live.length && pairs <= forwarded.length && skips <= skipped.length
         ensures result.forwarded_count <= forwarded.length && result.skipped_count <= skipped.length
-        terminates by consumer.length - index {
-        transition index == consumer.length {
+        terminates by consumer.length - index
+    {
+        let outcome: SsaForwardingSummary = match index == consumer.length {
             true -> SsaForwardingSummary { valid: true, forwarded_count: pairs, skipped_count: skips },
             false -> {
                 let row: BodyOpForwardingRow = consumer[index];
@@ -915,11 +953,11 @@ public machine plan_body2_ssa_forwarding(
                             _ -> ConsumerAction::Keep
                         }
                 };
-                transition {
+                match {
                     row.op_kind > BODY_OP_WRITE_OTHER -> SsaForwardingSummary { valid: false, .. },
                     // Only operations retained in the fused body consume their operands.
                     action in ConsumerAction::Keep -> {
-                        transition row.uses_unavailable_value {
+                        match row.uses_unavailable_value {
                             true -> SsaForwardingSummary { valid: false, .. },
                             false -> {
                                 let next: u64 = match row.op_kind == BODY_OP_WRITE_IV || row.op_kind == BODY_OP_WRITE_OTHER {
@@ -933,7 +971,7 @@ public machine plan_body2_ssa_forwarding(
                     skips >= skipped.length -> SsaForwardingSummary { valid: false, .. },
                     _ -> {
                         skipped[skips] = index;
-                        transition action {
+                        match action {
                             ConsumerAction::Forward { pair } ->
                                 match pairs < forwarded.length {
                                     false -> SsaForwardingSummary { valid: false, .. },
@@ -947,7 +985,8 @@ public machine plan_body2_ssa_forwarding(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -958,7 +997,7 @@ public const LOOP_ACCESS_FLAG_NON_IV_WRITE: u64 = 4u64;
 machine access_flag_bits(
     access: LoopMemoryAccess
 ) -> u64 {
-    match access.access_kind == ACCESS_WRITE {
+    let outcome: u64 = match access.access_kind == ACCESS_WRITE {
         true ->
             match access.index_kind != INDEX_IV {
                 true -> LOOP_ACCESS_FLAG_WRITE | LOOP_ACCESS_FLAG_NON_IV_WRITE,
@@ -969,7 +1008,8 @@ machine access_flag_bits(
                 true -> LOOP_ACCESS_FLAG_NON_IV_READ,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the O((|B1| + |B2|) log P1) 3-bit per-place FlatMap cross-loop
@@ -980,7 +1020,7 @@ public machine check_cross_loop_dependence_flat_map(
     loop2_accesses: @[LoopMemoryAccess],
     place_flags_scratch: @mutable [FlatMapRow]
 ) -> u8 {
-    transition !loop_memory_accesses_valid(loop1_accesses, 0u64) || !loop_memory_accesses_valid(loop2_accesses, 0u64) {
+    let outcome: u8 = match !loop_memory_accesses_valid(loop1_accesses, 0u64) || !loop_memory_accesses_valid(loop2_accesses, 0u64) {
         true -> FUSE_ERR_CROSS_LOOP_DEPENDENCE,
         false -> {
             let build_count: u64 = collect_loop1_flags(loop1_accesses, 0u64, place_flags_scratch, 0u64);
@@ -993,7 +1033,8 @@ public machine check_cross_loop_dependence_flat_map(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_loop1_flags(
         accesses: @[LoopMemoryAccess],
@@ -1002,8 +1043,9 @@ public machine check_cross_loop_dependence_flat_map(
         entry_count: u64
     ) -> u64
         requires access_index <= accesses.length && entry_count <= flags_map.length
-        terminates by accesses.length - access_index {
-        transition access_index < accesses.length {
+        terminates by accesses.length - access_index
+    {
+        let outcome: u64 = match access_index < accesses.length {
             false -> entry_count,
             true -> {
                 let access: LoopMemoryAccess = accesses[access_index];
@@ -1019,7 +1061,8 @@ public machine check_cross_loop_dependence_flat_map(
                     true -> collect_loop1_flags(accesses, access_index + 1u64, flags_map, inserted.new_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_loop2_accesses(
@@ -1028,8 +1071,9 @@ public machine check_cross_loop_dependence_flat_map(
         loop1_flags: @[FlatMapRow]
     ) -> u8
         requires access_index <= accesses.length
-        terminates by accesses.length - access_index {
-        transition access_index < accesses.length {
+        terminates by accesses.length - access_index
+    {
+        let outcome: u8 = match access_index < accesses.length {
             false -> FUSE_OK,
             true -> {
                 let access: LoopMemoryAccess = accesses[access_index];
@@ -1050,7 +1094,8 @@ public machine check_cross_loop_dependence_flat_map(
                     false -> check_loop2_accesses(accesses, access_index + 1u64, loop1_flags)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1166,8 +1211,9 @@ machine flat_set_strictly_sorted(
     items: @[u64],
     count: u64
 ) -> bool8
-    requires count <= items.length {
-    match count <= 1u64 {
+    requires count <= items.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> step(items, count, 1u64)
     }
@@ -1178,15 +1224,17 @@ machine flat_set_strictly_sorted(
         index: u64
     ) -> bool8
         requires count <= items.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match items[index - 1u64] < items[index] {
                     true -> step(items, count, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1196,11 +1244,13 @@ public machine flat_set_contains(
     count: u64,
     key: u64
 ) -> bool8
-    requires count <= items.length {
-    match flat_set_strictly_sorted(items, count) {
+    requires count <= items.length
+{
+    let outcome: bool8 = match flat_set_strictly_sorted(items, count) {
         false -> false,
         true -> bsearch(items, 0u64, count, key)
-    }
+    };
+    outcome
 
     machine bsearch(
         items: @[u64],
@@ -1209,8 +1259,9 @@ public machine flat_set_contains(
         key: u64
     ) -> bool8
         requires lo <= hi && hi <= items.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo < hi {
             false -> false,
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1234,7 +1285,8 @@ public machine flat_set_contains(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1246,7 +1298,7 @@ public machine check_tail_chain_fusion_legality(
     call_struct_args: @[TailCallStructArgRow],
     used_f1_sidx_scratch: @mutable [u64]
 ) -> u8 {
-    match count.f1_machine_id == count.entry_machine_id || count.f1_address_taken {
+    let outcome: u8 = match count.f1_machine_id == count.entry_machine_id || count.f1_address_taken {
         true -> TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN,
         false -> {
             let f2_exits_cleanly: bool8 = match count.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
@@ -1281,22 +1333,25 @@ public machine check_tail_chain_fusion_legality(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_callers_zero(
         callers: @[bool8],
         index: u64
     ) -> bool8
         requires index <= callers.length
-        terminates by callers.length - index {
-        transition index < callers.length {
+        terminates by callers.length - index
+    {
+        let outcome: bool8 = match index < callers.length {
             false -> true,
             true ->
                 match callers[index] {
                     true -> all_callers_zero(callers, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine check_struct_args(
@@ -1306,8 +1361,9 @@ public machine check_tail_chain_fusion_legality(
         used_count: u64
     ) -> bool8
         requires index <= args.length && used_count <= used_set.length
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: bool8 = match index < args.length {
             false -> true,
             true -> {
                 let row: TailCallStructArgRow = args[index];
@@ -1322,7 +1378,8 @@ public machine check_tail_chain_fusion_legality(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1336,7 +1393,7 @@ public machine mark_dead_pure_b2_ops(
     skip_flags: @mutable [bool8],
     live_scratch: @mutable [u64]
 ) -> bool8 {
-    match ops.length != skip_flags.length {
+    transition ops.length != skip_flags.length {
         true -> false,
         false -> walk_rev(ops, skip_flags, live_scratch, 0u64, ops.length)
     }
@@ -1349,8 +1406,9 @@ public machine mark_dead_pure_b2_ops(
         remaining: u64
     ) -> bool8
         requires ops.length == skip_flags.length && remaining <= ops.length && live_count <= live_scratch.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -1387,6 +1445,7 @@ public machine mark_dead_pure_b2_ops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

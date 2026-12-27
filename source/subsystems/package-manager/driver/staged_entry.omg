@@ -28,18 +28,19 @@ public machine staged_entry(
         false -> 0u64
     };
     let end: u64 = trim(path, path.length, prefix, windows);
-    transition end <= prefix || end > path.length {
+    let outcome: StagedEntry = match end <= prefix || end > path.length {
         true -> StagedEntry { parent_end: prefix, name_start: 0, name_end: 0 },
         false -> {
             let start: u64 = component(path, end, prefix, windows);
             let parent: u64 = trim(path, start, prefix, windows);
-            transition {
+            match {
                 start >= end -> StagedEntry { parent_end: 0, name_start: 0, name_end: 0 },
                 (end - start == 2 && path[start] == 46u8 && path[start + 1] == 46u8) -> StagedEntry { parent_end: parent, name_start: 0, name_end: 0 },
                 _ -> StagedEntry { parent_end: parent, name_start: start, name_end: end }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trim(
@@ -48,13 +49,15 @@ machine trim(
     prefix: u64,
     windows: bool8
 ) -> u64
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u64 = match {
         end <= prefix || end > path.length -> end,
         separator(path[end - 1], windows) && end - 1 > prefix -> trim(path, end - 1, prefix, windows),
         path[end - 1] == 46u8 && (end - 1 == prefix || (end >= 2 && separator(path[end - 2], windows))) -> trim(path, end - 1, prefix, windows),
         _ -> end
-    }
+    };
+    outcome
 }
 
 machine component(
@@ -63,11 +66,13 @@ machine component(
     prefix: u64,
     windows: bool8
 ) -> u64
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u64 = match {
         end <= prefix || end > path.length || separator(path[end - 1], windows) -> end,
         _ -> component(path, end - 1, prefix, windows)
-    }
+    };
+    outcome
 }
 
 // workspace_check.rs::discover_check_root only needs the first two
@@ -98,14 +103,15 @@ public machine observe_check_entry(
         false -> |discovery|::ENTRY_DIRECTORY_OR_OTHER
     };
     let outcome: |discovery|::DiscoverRootResult = |discovery|::discover_check_root(@entries.kinds[..], slot + 1);
-    transition {
+    let selected_outcome: CheckObservation = match {
         outcome.err == |discovery|::ERR_MULTIPLE_ENCLOSING_BUILDS -> CheckObservation::Multiple,
         outcome.err != |discovery|::STATUS_OK || length == 0 -> CheckObservation::NotFile,
         _ -> {
             entries.selected_length = length;
             CheckObservation::Selected
         }
-    }
+    };
+    selected_outcome
 }
 
 // Canonical host paths include the volume root. Windows canonicalize may
@@ -113,7 +119,7 @@ public machine observe_check_entry(
 public machine check_root_length(
     directory: @[u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         directory.length == 0 -> 0,
         directory[0] == 47 -> 1,
         directory.length >= 3 && directory[1] == 58 && directory[2] == 92 -> 3,
@@ -125,7 +131,8 @@ public machine check_root_length(
                 _ -> 0
             },
         _ -> share(directory, 2, false)
-    }
+    };
+    outcome
 
     machine share(
         path: @[u8],
@@ -133,8 +140,9 @@ public machine check_root_length(
         server: bool8
     ) -> u64
         requires index <= path.length
-        terminates by path.length - index {
-        transition {
+        terminates by path.length - index
+    {
+        let outcome: u64 = match {
             index == path.length ->
                 match server {
                     true -> index,
@@ -142,6 +150,7 @@ public machine check_root_length(
                 },
             path[index] == 92 && server -> index,
             _ -> share(path, index + 1, server || path[index] == 92)
-        }
+        };
+        outcome
     }
 }

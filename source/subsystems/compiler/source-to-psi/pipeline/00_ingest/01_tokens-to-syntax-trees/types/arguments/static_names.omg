@@ -21,13 +21,13 @@ public machine parse_static_name(
 ) -> NameResult {
     // Fast path for plain unqualified single-segment names (`u64`, `bool8`, `MyType`).
     let first_code: u8 = |input|::cursor_code(stream, cursor);
-    transition |tokens|::compact_is_identifier_for_parser(first_code) {
+    let outcome: NameResult = match |tokens|::compact_is_identifier_for_parser(first_code) {
         true -> {
             let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition !allow_members || |input|::cursor_code(stream, after_first) != |input|::PUNCT_COLON_COLON {
+            match !allow_members || |input|::cursor_code(stream, after_first) != |input|::PUNCT_COLON_COLON {
                 true -> {
                     let slot: u64 = table.used;
-                    transition slot < table.names.length && slot < 4294967295u64 {
+                    match slot < table.names.length && slot < 4294967295u64 {
                         false -> NameResult::Full,
                         true -> {
                             let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
@@ -56,7 +56,8 @@ public machine parse_static_name(
             }
         },
         false -> parse_static_name_qualified(stream, cursor, generation, allow_members, table)
-    }
+    };
+    outcome
 }
 
 machine parse_static_name_qualified(
@@ -66,13 +67,13 @@ machine parse_static_name_qualified(
     allow_members: bool8,
     table: @mutable |types|::TypeReferenceTable
 ) -> NameResult {
-    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+    let outcome: NameResult = match |input|::take_optional_file_qualifier(stream, cursor, generation) {
         |input|::FileQualifierResult::Expected { site, code } -> NameResult::Expected { site: site, code: code },
         |input|::FileQualifierResult::Taken { qualifier, offset, rest } -> {
             let start: u64 = table.used;
-            transition start <= table.names.length {
+            match start <= table.names.length {
                 true -> {
-                    transition members(stream, rest, generation, allow_members, start, table) {
+                    match members(stream, rest, generation, allow_members, start, table) {
                         PathResult::Expected { site } -> NameResult::Expected { site: site, code: |tokens|::KIND_IDENTIFIER },
                         PathResult::Full -> NameResult::Full,
                         PathResult::Parsed { path, rest as after } -> {
@@ -92,7 +93,8 @@ machine parse_static_name_qualified(
                 false -> NameResult::Full
             }
         }
-    }
+    };
+    outcome
 }
 
 data PathResult [copy] {
@@ -111,20 +113,30 @@ machine members(
     table: @mutable |types|::TypeReferenceTable
 ) -> PathResult
     requires table.used <= slot && slot <= table.names.length
-    terminates by table.names.length - slot {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    terminates by table.names.length - slot
+{
+    let outcome: PathResult = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let start: u64 = table.used;
-            transition start <= slot && slot < table.names.length && table.names.length <= 4294967294u64 {
+            match start <= slot && slot < table.names.length && table.names.length <= 4294967294u64 {
                 false -> PathResult::Full,
                 true -> {
                     let names: @mutable [|ids|::Identifier] = |types|::tref_names_mut_slice(table);
                     names[slot] = member;
-                    transition allow_members && |input|::at_path_member(stream, rest) {
+                    match allow_members && |input|::at_path_member(stream, rest) {
                         true -> {
                             mutable next_used: u64 = start;
-                            let step_result: PathResult = members_step(stream, |input|::cursor_advance(stream, rest), generation, allow_members, start, slot + 1, names, @mutable next_used);
+                            let step_result: PathResult = members_step(
+                                stream,
+                                |input|::cursor_advance(stream, rest),
+                                generation,
+                                allow_members,
+                                start,
+                                slot + 1,
+                                names,
+                                @mutable next_used
+                            );
                             table.used = next_used;
                             step_result
                         },
@@ -138,7 +150,8 @@ machine members(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine members_step(
         stream: @|tokens|::CompactTokenStream,
@@ -151,15 +164,16 @@ machine members(
         used_out: @mutable u64
     ) -> PathResult
         requires start <= slot && slot <= names.length && names.length <= 4294967294u64
-        terminates by names.length - slot {
-        transition |input|::take_identifier(stream, cursor, generation) {
+        terminates by names.length - slot
+    {
+        let outcome: PathResult = match |input|::take_identifier(stream, cursor, generation) {
             |input|::IdentifierResult::Refused { .. } -> PathResult::Expected { site: cursor },
             |input|::IdentifierResult::Taken { member, rest } -> {
-                transition slot < names.length {
+                match slot < names.length {
                     false -> PathResult::Full,
                     true -> {
                         names[slot] = member;
-                        transition allow_members && |input|::at_path_member(stream, rest) {
+                        match allow_members && |input|::at_path_member(stream, rest) {
                             true -> members_step(stream, |input|::cursor_advance(stream, rest), generation, allow_members, start, slot + 1, names, used_out),
                             false -> {
                                 let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
@@ -171,6 +185,7 @@ machine members(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

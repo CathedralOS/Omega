@@ -24,7 +24,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> |acc|::CheckedU64 {
-    match right <= |acc|::U64_MAX - left {
+    transition right <= |acc|::U64_MAX - left {
         true -> |acc|::CheckedU64 { ok: true, value: left + right },
         _ -> |acc|::CheckedU64 { ok: false, value: 0u64 }
     }
@@ -38,7 +38,7 @@ public machine sponsored_meter(
     quantum: u64,
     out: @mutable EvaluationWorkMeter
 ) -> u8 {
-    match inv.measurement.work_schedule != |c|::CURRENT_WORK_SCHEDULE_MARKER {
+    let outcome: u8 = match inv.measurement.work_schedule != |c|::CURRENT_WORK_SCHEDULE_MARKER {
         true -> WORK_METER_ERR_MEASUREMENT_MISMATCH,
         _ ->
             match has_quantum && quantum == 0u64 {
@@ -53,7 +53,8 @@ public machine sponsored_meter(
                     WORK_METER_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `unsponsored_meter(quantum)`: records work without charging a sponsor account.
@@ -83,7 +84,7 @@ public machine meter_flush_sponsored(
     sponsor: @mutable |acc|::BuildEvaluationSponsor,
     inv: @mutable |acc|::EvaluationInvocationAccount
 ) -> u8 {
-    match !meter.sponsored {
+    let selected_outcome: u8 = match !meter.sponsored {
         true -> WORK_METER_OK,
         false ->
             match meter.invocation_id == inv.invocation_id && inv.sponsor_id == sponsor.sponsor_id {
@@ -105,7 +106,8 @@ public machine meter_flush_sponsored(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Charges `units` through the meter: if `has_quantum`, buffers until reaching `quantum`
@@ -118,7 +120,7 @@ public machine meter_charge_sponsored(
 ) -> u8 {
     let next_total: |acc|::CheckedU64 = checked_add_u64(meter.total_units, units);
     let next_pending: |acc|::CheckedU64 = checked_add_u64(meter.pending_units, units);
-    match next_total.ok && next_pending.ok {
+    let selected_outcome: u8 = match next_total.ok && next_pending.ok {
         false -> WORK_METER_ERR_OVERFLOW,
         true ->
             match !meter.sponsored {
@@ -154,7 +156,8 @@ public machine meter_charge_sponsored(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine meter_charge_unsponsored(
@@ -162,11 +165,12 @@ public machine meter_charge_unsponsored(
     units: u64
 ) -> u8 {
     let next_total: |acc|::CheckedU64 = checked_add_u64(meter.total_units, units);
-    match next_total.ok {
+    let outcome: u8 = match next_total.ok {
         true -> {
             meter.total_units = next_total.value;
             WORK_METER_OK
         },
         _ -> WORK_METER_ERR_OVERFLOW
-    }
+    };
+    outcome
 }

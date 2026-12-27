@@ -2,6 +2,6 @@ data Arena { handle:u16; }
         machine see(arena:@Arena)->u16 { arena.handle }
         machine set(arena:@mutable Arena)->u16 { arena.handle=42; arena.handle }
 
-        machine run(arena:@mutable Arena)->u16 { let old:u16=see(arena); arena.handle=42; match old==41 {true->arena.handle,_->0} }
+        machine run(arena:@mutable Arena)->u16 { let old:u16=see(arena); arena.handle=42; transition old==41 {true->arena.handle,_->0} }
         machine main()->u8 { mutable arena:Arena; arena.handle=41;
-            match run(@mutable arena)==42u16 { true -> 42, _ -> 7 } }
+            let outcome: u8 = match run(@mutable arena)==42u16 { true -> 42, _ -> 7 }; outcome }

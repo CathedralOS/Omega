@@ -358,10 +358,10 @@ use {hardware}/simd/u8x32.omg;
 use {hardware}/simd/u8x64.omg;
 
 public machine main() crashes? Trap {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
         true -> combine(),
         false -> {}
-    }
+    };
 }
 
 machine combine() crashes? Trap {

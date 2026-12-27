@@ -49,7 +49,7 @@ public machine classify_constructor_relabel_action(
     has_case: bool8,
     struct_field_count: u32
 ) -> u8 {
-    match expr_kind {
+    let outcome: u8 = match expr_kind {
         1u8 -> RELABEL_DESCEND_BLOCK_TAIL,
         2u8 -> RELABEL_DESCEND_MATCH_ARMS,
         3u8 ->
@@ -80,7 +80,8 @@ public machine classify_constructor_relabel_action(
                     }
             },
         _ -> RELABEL_SKIP
-    }
+    };
+    outcome
 }
 
 public const TYPE_WRAP_OTHER: u8 = 0u8;
@@ -102,8 +103,9 @@ machine peel_membership_step(
     current: u32,
     remaining: u64
 ) -> PeelTypeOutcome
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: PeelTypeOutcome = match remaining == 0u64 {
         true -> PeelTypeOutcome { valid: false, resolved: 0u32 },
         false -> {
             let index: u64 = current as u64;
@@ -119,7 +121,8 @@ machine peel_membership_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine peel_membership_subject_type(
@@ -137,8 +140,9 @@ machine any_destructure_pattern_step(
     cursor: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false ->
             match cursor < patterns.length {
@@ -149,7 +153,8 @@ machine any_destructure_pattern_step(
                         false -> any_destructure_pattern_step(patterns, cursor + 1u64, remaining - 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine match_needs_destructure_relabel(
@@ -168,7 +173,7 @@ public machine select_pattern_expected_type_source(
     pattern_has_app_type: bool8,
     subject_has_type: bool8
 ) -> u8 {
-    match !is_structural && captured_by_frontier {
+    let outcome: u8 = match !is_structural && captured_by_frontier {
         true -> EXPECTED_SOURCE_NONE,
         false ->
             match pattern_has_app_type {
@@ -179,7 +184,8 @@ public machine select_pattern_expected_type_source(
                         false -> EXPECTED_SOURCE_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine transition_pattern_needs_writeback(

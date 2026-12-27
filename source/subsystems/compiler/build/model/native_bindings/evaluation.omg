@@ -1,7 +1,7 @@
 // Decode the BER3 evaluation shared by materializations. A reference can
 // name only a completed receipt of the same type in this compilation.
 use {omega_record_storage}/reader.omg as rr;
-use {omega_record_storage}/limits.omg as limits;
+use {omega_record_storage}/limits.omg;
 use native_bindings/fields.omg as f;
 use contracts.omg as c;
 
@@ -89,10 +89,12 @@ machine optional_digest(
     cursor: @mutable |f|::Cursor,
     bytes: @[u8]
 ) {
-    transition |f|::flag(cursor, bytes) {
-        true -> { _ = |f|::digest(cursor, bytes); },
+    match |f|::flag(cursor, bytes) {
+        true -> {
+            _ = |f|::digest(cursor, bytes);
+        },
         false -> {}
-    }
+    };
 }
 
 machine preparations_loop(
@@ -100,8 +102,9 @@ machine preparations_loop(
     bytes: @[u8],
     left: u64
 )
-    terminates by left {
-    transition left > 0u64 && cursor.status.code == |limits|::REC_OK {
+    terminates by left
+{
+    match left > 0u64 && cursor.status.code == |limits|::REC_OK {
         false -> {},
         true -> {
             let purpose: u8 = |f|::byte(cursor, bytes);
@@ -113,7 +116,7 @@ machine preparations_loop(
             optional_digest(cursor, bytes);
             preparations_loop(cursor, bytes, left - 1u64)
         }
-    }
+    };
 }
 
 machine preparations(
@@ -124,13 +127,16 @@ machine preparations(
     let identity: u64 = |f|::wide(cursor, bytes);
     let first: bool8 = |f|::flag(cursor, bytes);
     let offset: u64 = |f|::shared(cursor, slots, identity, PREPARATIONS, first, PREPARATIONS_BYTES);
-    transition first && cursor.status.code == |limits|::REC_OK {
+    match first && cursor.status.code == |limits|::REC_OK {
         true -> {
             let count: u64 = |f|::sequence(cursor, bytes, PREPARATION_BYTES);
             // The schema is flat here, but its owning Record path includes
             // Vec, binding, Arc, evaluation, Arc, preparations, Vec. Each
             // nonempty list additionally enters a preparation and its scope.
-            let depth: u64 = match count == 0u64 { true -> 7u64, false -> 9u64 };
+            let depth: u64 = match count == 0u64 {
+                true -> 7u64,
+                false -> 9u64
+            };
             match cursor.reader.remaining_depth < depth {
                 true -> {
                     let position: u64 = cursor.reader.position;
@@ -141,7 +147,7 @@ machine preparations(
             |f|::publish(cursor, slots, identity, PREPARATIONS, offset);
         },
         false -> {}
-    }
+    };
 }
 
 public machine evaluation(

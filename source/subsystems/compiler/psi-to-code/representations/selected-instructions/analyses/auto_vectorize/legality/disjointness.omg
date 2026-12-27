@@ -85,12 +85,13 @@ machine is_mutable_or_write_only(
 public machine parameter_is_exclusive(
     param: @StructuralParamContract
 ) -> bool8 {
-    match is_mutable_or_write_only(param.access) || param.access == STRUCTURAL_ACCESS_OWNED {
+    let outcome: bool8 = match is_mutable_or_write_only(param.access) || param.access == STRUCTURAL_ACCESS_OWNED {
         true -> true,
         false ->
             param.has_type_decl && param.has_view_access && is_mutable_or_write_only(param.view_access) && (param.type_shape == SHAPE_ELEMENT_VIEW
                 || param.type_shape == SHAPE_BYTE_SEQ_BORROWED_VIEW || param.type_shape == SHAPE_BYTE_SEQ_BOUNDED_VIEW)
-    }
+    };
+    outcome
 }
 
 machine has_exclusive_param_loop(
@@ -98,15 +99,17 @@ machine has_exclusive_param_loop(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         true ->
             match parameter_is_exclusive(@params[index]) {
                 true -> true,
                 false -> has_exclusive_param_loop(params, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine has_exclusive_structural_parameter(
@@ -121,15 +124,17 @@ machine slice_contains_u32_loop(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         true ->
             match items[index] == target {
                 true -> true,
                 false -> slice_contains_u32_loop(items, target, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine params_have_exclusive_place_loop(
@@ -138,15 +143,17 @@ machine params_have_exclusive_place_loop(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         true ->
             match params[index].place_id == place_id {
                 true -> parameter_is_exclusive(@params[index]),
                 false -> params_have_exclusive_place_loop(params, place_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine params_contain_place_loop(
@@ -155,15 +162,17 @@ machine params_contain_place_loop(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         true ->
             match params[index].place_id == place_id {
                 true -> true,
                 false -> params_contain_place_loop(params, place_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine all_src_places_declared_loop(
@@ -173,8 +182,9 @@ machine all_src_places_declared_loop(
     index: u64
 ) -> bool8
     requires index <= src_places.length
-    terminates by src_places.length - index {
-    transition index < src_places.length {
+    terminates by src_places.length - index
+{
+    let outcome: bool8 = match index < src_places.length {
         true -> {
             let position: u32 = src_places[index];
             let known: bool8 = params_contain_place_loop(params, position, 0u64) || slice_contains_u32_loop(local_places, position, 0u64);
@@ -184,7 +194,8 @@ machine all_src_places_declared_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine proves_stage03_disjointness(
@@ -194,7 +205,7 @@ public machine proves_stage03_disjointness(
     dst_place: u32,
     src_places: @[u32]
 ) -> bool8 {
-    match !has_structural || src_places.length == 0u64 {
+    let outcome: bool8 = match !has_structural || src_places.length == 0u64 {
         true -> false,
         false ->
             match slice_contains_u32_loop(src_places, dst_place, 0u64) {
@@ -205,7 +216,8 @@ public machine proves_stage03_disjointness(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine unit_stride_load_bytes(
@@ -215,7 +227,7 @@ public machine unit_stride_load_bytes(
     scale: u8,
     promoted: bool8
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         kind == MEM_KIND_LOAD8_INDEXED -> 1u8,
         kind == MEM_KIND_LOAD8_OFFSET && byte_offset == 0u32 -> 1u8,
         kind == MEM_KIND_LOAD16_INDEXED -> 2u8,
@@ -234,7 +246,8 @@ public machine unit_stride_load_bytes(
                 },
                 false -> 0u8
             }
-    }
+    };
+    outcome
 }
 
 public machine is_narrow_store(
@@ -251,7 +264,7 @@ public machine signed_lane_width(
     is_signed: bool8,
     bits: u8
 ) -> u8 {
-    match ext_kind == EXT_KIND_SIGN_EXTEND_I8 {
+    let outcome: u8 = match ext_kind == EXT_KIND_SIGN_EXTEND_I8 {
         true -> 8u8,
         false ->
             match ext_kind == EXT_KIND_SIGN_EXTEND_I16 {
@@ -262,7 +275,8 @@ public machine signed_lane_width(
                         false -> 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_last_def_loop(
@@ -274,8 +288,9 @@ machine find_last_def_loop(
 ) -> u64
     requires index <= insts.length
     requires !found || best_idx < insts.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: u64 = match index < insts.length {
         true -> {
             let matches_def: bool8 = insts[index].has_def && insts[index].def_vreg == ptr_vreg;
             match matches_def {
@@ -288,7 +303,8 @@ machine find_last_def_loop(
                 true -> best_idx,
                 false -> insts.length
             }
-    }
+    };
+    outcome
 }
 
 machine any_def_after_loop(
@@ -298,8 +314,9 @@ machine any_def_after_loop(
     ptr_vreg: u32
 ) -> bool8
     requires index <= insts.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: bool8 = match index < insts.length {
         true -> {
             let clobbers: bool8 = insts[index].has_def && (insts[index].def_vreg == root_vreg || insts[index].def_vreg == ptr_vreg);
             match clobbers {
@@ -308,7 +325,8 @@ machine any_def_after_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine find_field_root(
@@ -316,13 +334,13 @@ public machine find_field_root(
     byte_offset: u32,
     entry_insts: @[EntryBlockInstSpec]
 ) -> FieldRootResult {
-    match base.kind == BASE_PTR_DIRECT {
+    let outcome: FieldRootResult = match base.kind == BASE_PTR_DIRECT {
         true ->
             match byte_offset == 0u32 {
                 true -> FieldRootResult { found: true, root_vreg: base.vreg },
                 false -> {
                     let def_idx: u64 = find_last_def_loop(entry_insts, base.vreg, 0u64, false, 0u64);
-                    transition def_idx < entry_insts.length {
+                    match def_idx < entry_insts.length {
                         true -> {
                             let addr_kind: u8 = entry_insts[def_idx].kind;
                             let addr_off: u32 = entry_insts[def_idx].byte_offset;
@@ -346,14 +364,15 @@ public machine find_field_root(
                 true -> FieldRootResult { found: true, root_vreg: base.vreg },
                 false -> FieldRootResult { found: false, root_vreg: 0u32 }
             }
-    }
+    };
+    outcome
 }
 
 machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -376,12 +395,12 @@ public machine disjoint_array_fields(
         read_acc.extent,
         write_acc.extent
     );
-    match basic_ok {
+    let outcome: bool8 = match basic_ok {
         false -> false,
         true -> {
             // `read_acc.byte_offset` and `write_acc.byte_offset` are `u32`, so `high - low <= u32::MAX`.
             // Any `const_end > u32::MAX` with `width >= 1` therefore has `const_end * width > high - low`.
-            transition width64 >= 1u64 && width64 <= 255u64 && const_end <= 4294967295u64 {
+            match width64 >= 1u64 && width64 <= 255u64 && const_end <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let bytes: u64 = const_end * width64;
@@ -395,7 +414,7 @@ public machine disjoint_array_fields(
                         true -> w_off,
                         false -> r_off
                     };
-                    transition high >= low && high - low >= bytes {
+                    match high >= low && high - low >= bytes {
                         false -> false,
                         true -> {
                             let r_root: FieldRootResult = find_field_root(read_base, read_acc.byte_offset, entry_insts);
@@ -411,7 +430,8 @@ public machine disjoint_array_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // StructuralPlaceKind tags for `has_inlined_loop_storage` / root checks (`ea5c44df`).
@@ -491,8 +511,9 @@ public machine has_inlined_loop_storage(
         saw_owned_local: bool8
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let kind: u8 = items[idx].kind;
@@ -503,7 +524,8 @@ public machine has_inlined_loop_storage(
                     false -> scan_places(items, idx + 1u64, next_bp, next_ol)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -522,8 +544,9 @@ machine find_forwarded_slot(
     ) -> u64
         requires idx <= items.length && matched_idx <= items.length
         ensures result <= items.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: u64 = match idx >= items.length {
             true -> matched_idx,
             false ->
                 match items[idx].loaded_vreg == target {
@@ -534,7 +557,8 @@ machine find_forwarded_slot(
                             false -> scan_slots(items, target, idx + 1u64, true, idx)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -546,7 +570,7 @@ machine find_entry_binding(
     base_vreg: u32
 ) -> u64 {
     let slot_idx: u64 = find_forwarded_slot(slots, base_vreg);
-    match base_kind != BASE_PTR_DIRECT || slot_idx >= slots.length {
+    transition base_kind != BASE_PTR_DIRECT || slot_idx >= slots.length {
         true -> bindings.length,
         false -> scan_bindings(bindings, place_id, slots[slot_idx].slot_id, 0u64, false, bindings.length)
     }
@@ -561,8 +585,9 @@ machine find_entry_binding(
     ) -> u64
         requires idx <= items.length && matched_idx <= items.length
         ensures result <= items.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: u64 = match idx >= items.length {
             true -> matched_idx,
             false -> {
                 let row: ForwardedEntryBinding = items[idx];
@@ -575,7 +600,8 @@ machine find_entry_binding(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -584,10 +610,11 @@ machine root_place_is_exclusive_storage(
     places: @[ForwardedPlaceDecl],
     place_id: u32
 ) -> bool8 {
-    match params_have_exclusive_place_loop(params, place_id, 0u64) {
+    let outcome: bool8 = match params_have_exclusive_place_loop(params, place_id, 0u64) {
         true -> true,
         false -> scan_owned(places, place_id, 0u64)
-    }
+    };
+    outcome
 
     machine scan_owned(
         items: @[ForwardedPlaceDecl],
@@ -595,8 +622,9 @@ machine root_place_is_exclusive_storage(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let row: ForwardedPlaceDecl = items[idx];
@@ -605,7 +633,8 @@ machine root_place_is_exclusive_storage(
                     false -> scan_owned(items, target, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -614,10 +643,11 @@ machine root_place_is_distinct_known_storage(
     places: @[ForwardedPlaceDecl],
     place_id: u32
 ) -> bool8 {
-    match params_contain_place_loop(params, place_id, 0u64) {
+    let outcome: bool8 = match params_contain_place_loop(params, place_id, 0u64) {
         true -> true,
         false -> scan_known(places, place_id, 0u64)
-    }
+    };
+    outcome
 
     machine scan_known(
         items: @[ForwardedPlaceDecl],
@@ -625,8 +655,9 @@ machine root_place_is_distinct_known_storage(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let row: ForwardedPlaceDecl = items[idx];
@@ -635,7 +666,8 @@ machine root_place_is_distinct_known_storage(
                     false -> scan_known(items, target, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -652,7 +684,7 @@ public machine proves_forwarded_block_parameter_disjointness(
     let elem_u32: u32 = spec.elem_size as u32;
     let store_shape_ok: bool8 = spec.store_is_write_indexed_prim && spec.store_has_extent && spec.store_place == spec.dst_place && spec.store_stride == elem_u32
         && spec.store_byte_count == elem_u32;
-    transition !spec.has_structural || dst_idx >= bindings.length || !store_shape_ok {
+    let outcome: bool8 = match !spec.has_structural || dst_idx >= bindings.length || !store_shape_ok {
         true -> false,
         false -> {
             let dst: ForwardedEntryBinding = bindings[dst_idx];
@@ -669,7 +701,8 @@ public machine proves_forwarded_block_parameter_disjointness(
                 false -> check_loads(spec, dst, dst_end, params, places, slots, bindings, loads, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 
     machine check_one_forwarded_load(
         spec: ForwardedMapSpec,
@@ -680,7 +713,7 @@ public machine proves_forwarded_block_parameter_disjointness(
         src: ForwardedEntryBinding,
         load: ForwardedLoadNodeSpec
     ) -> bool8 {
-        match src.root_place != dst.root_place {
+        let outcome: bool8 = match src.root_place != dst.root_place {
             true -> root_place_is_distinct_known_storage(params, places, src.root_place),
             false -> {
                 let src_end: u64 = (src.byte_offset as u64) +| (src.byte_count as u64);
@@ -694,7 +727,8 @@ public machine proves_forwarded_block_parameter_disjointness(
                 };
                 acc_ok && (!spec.has_const_limit || load_elems <= load.extent) && load_elems <= 4294967295u64 && ((load_elems *| (load.access_stride as u64)) +| (load.access_offset as u64)) <= (src.byte_count as u64)
             }
-        }
+        };
+        outcome
     }
 
     machine check_loads(
@@ -710,8 +744,9 @@ public machine proves_forwarded_block_parameter_disjointness(
         saw_load: bool8
     ) -> bool8
         requires idx <= loads.length
-        terminates by loads.length - idx {
-        transition idx >= loads.length {
+        terminates by loads.length - idx
+    {
+        let outcome: bool8 = match idx >= loads.length {
             true -> saw_load,
             false -> {
                 let load: ForwardedLoadNodeSpec = loads[idx];
@@ -732,6 +767,7 @@ public machine proves_forwarded_block_parameter_disjointness(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

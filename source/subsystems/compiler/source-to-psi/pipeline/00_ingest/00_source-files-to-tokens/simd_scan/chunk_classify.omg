@@ -24,7 +24,8 @@ public machine classify_chunk64(
 ) -> |tm|::ChunkMasks
     requires source.length >= 72u64
         && position <= source.length - 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     mutable masks: |tm|::ChunkMasks;
     classify_chunk64_into(source, position, @mutable masks);
     masks
@@ -110,13 +111,14 @@ public machine identifier_end(
 ) -> u64
     requires position <= end && end <= source.length
     ensures result >= position && result <= end
-    terminates by end - position {
-    transition end >= 64u64 && position <= end - 64u64 {
+    terminates by end - position
+{
+    let outcome: u64 = match end >= 64u64 && position <= end - 64u64 {
         false -> |identifiers|::identifier_end(@source[..end], position),
         true -> {
             // Most spellings end in the first word.
             let first: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position));
-            transition first != 0u64 {
+            match first != 0u64 {
                 true -> |words|::first_offset(position, end, first),
                 false -> {
                     let stops_8: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 8u64));
@@ -126,7 +128,7 @@ public machine identifier_end(
                     let stops_40: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 40u64));
                     let stops_48: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 48u64));
                     let stops_56: u64 = |words|::identifier_stops(|bytes|::load_u64_le(source, position + 56u64));
-                    transition {
+                    match {
                         stops_8 != 0u64 -> |words|::first_offset(position + 8u64, end, stops_8),
                         stops_16 != 0u64 -> |words|::first_offset(position + 16u64, end, stops_16),
                         stops_24 != 0u64 -> |words|::first_offset(position + 24u64, end, stops_24),
@@ -139,7 +141,8 @@ public machine identifier_end(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check whether any byte at a set bit of `mask` inside `chunk[0..64]` is 'e' or 'E'.
@@ -148,23 +151,25 @@ machine has_exponent_in_mask(
     mask: u64
 ) -> bool8
     requires chunk.length == 72u64
-    terminates by mask {
-    transition mask != 0u64 {
+    terminates by mask
+{
+    let outcome: bool8 = match mask != 0u64 {
         false -> false,
         true -> {
             let key: u64 = |int_ops|::trailing_zeros_u64(mask) % 64u64;
-            transition (chunk[key] | 32u8) == 101u8 {
+            match (chunk[key] | 32u8) == 101u8 {
                 true -> true,
                 false -> {
                     let next_mask: u64 = mask & (mask -% 1u64);
-                    transition next_mask < mask {
+                    match next_mask < mask {
                         true -> has_exponent_in_mask(chunk, next_mask),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check digit tokens directly without running a 64-byte NEON exponent scan.
@@ -176,8 +181,9 @@ machine scan_bad_digits_direct(
     accumulator: u64
 ) -> u64
     requires chunk.length == 72u64
-    terminates by ds {
-    match ds != 0u64 {
+    terminates by ds
+{
+    let outcome: u64 = match ds != 0u64 {
         true -> {
             let depth: u64 = |int_ops|::trailing_zeros_u64(ds) % 64u64;
             let next_ds: u64 = ds & (ds -% 1u64);
@@ -203,13 +209,14 @@ machine scan_bad_digits_direct(
                     }
                 }
             };
-            transition next_ds < ds {
+            match next_ds < ds {
                 true -> scan_bad_digits_direct(chunk, ident_cont, non_digits, next_ds, next_acc),
                 _ -> next_acc
             }
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 // Check short radix prefixes (`0x`/`0X`/`0b`/`0B`/`0o`/`0O`) only at `digit_starts & next_ident_nondigit`.
@@ -219,8 +226,9 @@ machine scan_radix_candidates_at(
     accumulator: u64
 ) -> u64
     requires chunk.length == 72u64
-    terminates by cands {
-    transition cands != 0u64 {
+    terminates by cands
+{
+    let outcome: u64 = match cands != 0u64 {
         false -> accumulator,
         true -> {
             let key: u64 = |int_ops|::trailing_zeros_u64(cands) % 64u64;
@@ -236,12 +244,13 @@ machine scan_radix_candidates_at(
                 true -> accumulator | (1u64 <<% key),
                 false -> accumulator
             };
-            transition next_cands < cands {
+            match next_cands < cands {
                 true -> scan_radix_candidates_at(chunk, next_cands, next_acc),
                 false -> next_acc
             }
         }
-    }
+    };
+    outcome
 }
 
 data OpScanResult [copy] {
@@ -257,7 +266,8 @@ machine scan_op_candidates_at(
     cands: u64,
     out: @mutable OpScanResult
 )
-    requires chunk.length == 72u64 {
+    requires chunk.length == 72u64
+{
     let first_tbl: @[u8; 256] = @|tm|::OP_FIRST_BYTE;
     let second_tbl: @[u8; 256] = @|tm|::OP_SECOND_BYTE;
     step_op(chunk, cands, first_tbl, second_tbl, 0u64, 0u64, 0u64, out)
@@ -273,8 +283,9 @@ machine scan_op_candidates_at(
         out: @mutable OpScanResult
     )
         requires chunk.length == 72u64
-        terminates by cands {
-        transition cands != 0u64 {
+        terminates by cands
+    {
+        match cands != 0u64 {
             false -> {
                 out.pairs = pairs;
                 out.triples = triples;
@@ -307,7 +318,7 @@ machine scan_op_candidates_at(
                     true -> bad_ops | bit,
                     false -> bad_ops
                 };
-                transition next_cands < cands {
+                match next_cands < cands {
                     true -> step_op(chunk, next_cands, first_tbl, second_tbl, next_pairs, next_triples, next_bad_ops, out),
                     false -> {
                         out.pairs = next_pairs;
@@ -316,7 +327,7 @@ machine scan_op_candidates_at(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -326,9 +337,10 @@ machine classify_single_fast_op(
     chunk: @[u8],
     key: u64
 ) -> u64
-    requires chunk.length == 72u64, key < 64u64 {
+    requires chunk.length == 72u64, key < 64u64
+{
     let b0: u8 = chunk[key];
-    transition b0 != 47u8 && b0 != 46u8 && b0 != 60u8 {
+    let outcome: u64 = match b0 != 47u8 && b0 != 46u8 && b0 != 60u8 {
         false -> 2u64,
         true -> {
             let b1: u8 = chunk[key + 1u64];
@@ -337,7 +349,8 @@ machine classify_single_fast_op(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // Acyclic 1-candidate dirty op classifier: returns bitmask flags (bit 0 = pair, bit 1 = triple, bit 2 = bad_op).
@@ -345,7 +358,8 @@ machine classify_single_dirty_op(
     chunk: @[u8],
     key: u64
 ) -> u64
-    requires chunk.length == 72u64, key < 64u64 {
+    requires chunk.length == 72u64, key < 64u64
+{
     let b0: u8 = chunk[key];
     let b1: u8 = chunk[key + 1u64];
     let pc: u8 = |tm|::OP_FIRST_BYTE[b0 as u64] & |tm|::OP_SECOND_BYTE[b1 as u64];
@@ -378,7 +392,8 @@ machine always_complex64(
 ) -> u64
     requires source.length >= 64u64
         && position <= source.length - 64u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::C2_FAST_LO_BYTES);
     let hi2: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::C2_FAST_HI_BYTES);
     let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
@@ -447,7 +462,8 @@ machine step_dirty_count(
     requires end >= 72u64
         && position <= end - 72u64
         && end <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let prev_ident: u64 = flags & 1u64;
     let has_complex: u64 = (flags >> 1u64) & 1u64;
     let ident_cont: u64 = (~ws) & (~not_ws_or_id);
@@ -519,7 +535,7 @@ machine step_dirty_count(
         true -> true,
         false -> digit_starts == 0u64 || ((~ident_cont) != 0u64 && |int_ops|::leading_zeros_u64(digit_starts) > |int_ops|::leading_zeros_u64(~ident_cont))
     };
-    transition {
+    let outcome: u64 = match {
         radix != 0u64 -> {
             let safe_pos: u64 = match prev_ident != 0u64 {
                 true -> identifier_end(source, position, end),
@@ -536,7 +552,7 @@ machine step_dirty_count(
                 true -> |int_ops|::trailing_zeros_u64(bad) % 64u64,
                 false -> 64u64
             };
-            transition first_bad >= last_bit && last_bit > 0u64 {
+            match first_bad >= last_bit && last_bit > 0u64 {
                 true -> {
                     let prefix_mask: u64 = (1u64 <<% last_bit) -% 1u64;
                     let chunk_count: u64 = |int_ops|::count_ones_u64(starts & prefix_mask);
@@ -562,7 +578,8 @@ machine step_dirty_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unified fixed-64-byte stride SIMD fast-run counter shared across ARM64 NEON and x86-64.
@@ -580,7 +597,8 @@ public machine count_fast_run_avx2(
     out_is_radix: @mutable bool8
 ) -> u64
     requires start <= end && end <= source.length && |x86|::cpu_supports(|x86|::Feature::Avx2)
-    ensures result <= end {
+    ensures result <= end
+{
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::C1_FAST_LO_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::C1_FAST_HI_BYTES_32);
     let lo2: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::C2_FAST_LO_BYTES_32);
@@ -610,8 +628,9 @@ public machine count_fast_run_avx2(
     ) -> u64
         requires position <= end && end <= source.length && prev_ident <= 1u64 && |x86|::cpu_supports(|x86|::Feature::Avx2)
         ensures result <= end
-        terminates by end - position {
-        transition end >= 72u64 && position <= end - 72u64 {
+        terminates by end - position
+    {
+        let outcome: u64 = match end >= 72u64 && position <= end - 72u64 {
             false -> {
                 $out_added = added;
                 $out_is_radix = false;
@@ -661,7 +680,7 @@ public machine count_fast_run_avx2(
                 let fast_cands: u64 = possible_first & ((not_ws_or_id | digits) >> 1u64);
                 let edge_pf: u64 = possible_first & (1u64 <<% 63u64);
 
-                transition (has_complex | digit_starts | fast_cands | edge_pf) == 0u64 {
+                match (has_complex | digit_starts | fast_cands | edge_pf) == 0u64 {
                     true -> {
                         let starts: u64 = id_starts | not_ws_or_id;
                         let chunk_count: u64 = |int_ops|::count_ones_u64(starts);
@@ -685,7 +704,7 @@ public machine count_fast_run_avx2(
                         )
                     },
                     false -> {
-                        transition {
+                        match {
                             (has_complex | fast_cands | edge_pf | possible_first) == 0u64 && ((ident_cont & (1u64 <<% 63u64)) | ((ident_cont & (~digits)) & (digits <<% 1u64))) == 0u64 -> {
                                 let starts: u64 = id_starts | not_ws_or_id;
                                 let chunk_count: u64 = |int_ops|::count_ones_u64(starts);
@@ -731,7 +750,7 @@ public machine count_fast_run_avx2(
                             (has_complex | digit_starts | edge_pf) == 0u64 && (fast_cands & (fast_cands -% 1u64)) == 0u64 -> {
                                 let key: u64 = |int_ops|::trailing_zeros_u64(fast_cands) % 64u64;
                                 let fast_op: u64 = classify_single_fast_op(@source[position..position + 72u64], key);
-                                transition fast_op < 2u64 {
+                                match fast_op < 2u64 {
                                     true -> {
                                         let starts: u64 = id_starts | not_ws_or_id;
                                         let chunk_count: u64 = |int_ops|::count_ones_u64(starts) -% fast_op;
@@ -806,7 +825,8 @@ public machine count_fast_run_avx2(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_dirty_avx2(
@@ -833,13 +853,14 @@ public machine count_fast_run_avx2(
     ) -> u64
         requires end >= 72u64 && position <= end - 72u64 && end <= source.length && |x86|::cpu_supports(|x86|::Feature::Avx2)
         ensures result <= end
-        terminates by end - position {
+        terminates by end - position
+    {
         let packed: u64 = step_dirty_count(source, position, end, not_ws_or_id, ws, digits, possible_first, flags);
         let res_next_pos: u64 = packed & 1099511627775u64;
         let res_chunk_count: u64 = (packed >> 40u64) & 255u64;
         let res_done: u64 = (packed >> 48u64) & 255u64;
         let res_is_radix: u64 = (packed >> 56u64) & 1u64;
-        transition {
+        let outcome: u64 = match {
             res_done == 0u64 && res_next_pos > position && res_next_pos <= end ->
                 step_avx2(source, res_next_pos, end, added +% res_chunk_count, 0u64, lo1, hi1, lo2, hi2, mask0f, zero, v_ws, v_pf, out_added, out_is_radix),
             res_done == 2u64 && res_next_pos > position && res_next_pos <= end ->
@@ -868,7 +889,8 @@ public machine count_fast_run_avx2(
                     false -> position
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -880,11 +902,13 @@ public machine count_fast_run(
     out_is_radix: @mutable bool8
 ) -> u64
     requires start <= end && end <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
-    ensures result <= end {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    ensures result <= end
+{
+    let outcome: u64 = match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> count_fast_run_avx2(source, start, end, out_added, out_is_radix),
         false -> count_fast_run_16(source, start, end, out_added, out_is_radix)
-    }
+    };
+    outcome
 }
 
 machine count_fast_run_16(
@@ -895,7 +919,8 @@ machine count_fast_run_16(
     out_is_radix: @mutable bool8
 ) -> u64
     requires start <= end && end <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon)
-    ensures result <= end {
+    ensures result <= end
+{
     let tables: FastCountTables = fast_count_tables();
     step(source, start, end, 0u64, 0u64, @tables, out_added, out_is_radix)
 
@@ -914,8 +939,9 @@ machine count_fast_run_16(
             && prev_ident <= 1u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         ensures result <= end
-        terminates by end - position {
-        transition end >= 72u64 && position <= end - 72u64 {
+        terminates by end - position
+    {
+        let outcome: u64 = match end >= 72u64 && position <= end - 72u64 {
             false -> {
                 $out_added = added;
                 $out_is_radix = false;
@@ -999,7 +1025,7 @@ machine count_fast_run_16(
                 let fast_cands: u64 = possible_first & ((not_ws_or_id | digits) >> 1u64);
                 let edge_pf: u64 = possible_first & (1u64 <<% 63u64);
 
-                transition (has_complex | digit_starts | fast_cands | edge_pf) == 0u64 {
+                match (has_complex | digit_starts | fast_cands | edge_pf) == 0u64 {
                     true -> {
                         let starts: u64 = id_starts | not_ws_or_id;
                         let chunk_count: u64 = |int_ops|::count_ones_u64(starts);
@@ -1007,7 +1033,7 @@ machine count_fast_run_16(
                         step(source, (position + 72u64) - 8u64, end, added +% chunk_count, next_prev_ident, tables, out_added, out_is_radix)
                     },
                     false -> {
-                        transition {
+                        match {
                             (has_complex | fast_cands | edge_pf | possible_first) == 0u64 && ((ident_cont & (1u64 <<% 63u64)) | ((ident_cont & (~digits)) & (digits <<% 1u64))) == 0u64 -> {
                                 let starts: u64 = id_starts | not_ws_or_id;
                                 let chunk_count: u64 = |int_ops|::count_ones_u64(starts);
@@ -1021,7 +1047,7 @@ machine count_fast_run_16(
                             (has_complex | digit_starts | edge_pf) == 0u64 && (fast_cands & (fast_cands -% 1u64)) == 0u64 -> {
                                 let key: u64 = |int_ops|::trailing_zeros_u64(fast_cands) % 64u64;
                                 let fast_op: u64 = classify_single_fast_op(@source[position..position + 72u64], key);
-                                transition fast_op < 2u64 {
+                                match fast_op < 2u64 {
                                     true -> {
                                         let starts: u64 = id_starts | not_ws_or_id;
                                         let chunk_count: u64 = |int_ops|::count_ones_u64(starts) -% fast_op;
@@ -1066,7 +1092,8 @@ machine count_fast_run_16(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_dirty(
@@ -1089,13 +1116,14 @@ machine count_fast_run_16(
             && end <= source.length, |x86|::cpu_supports(|x86|::Feature::Ssse3)
             || |arm|::cpu_supports(|arm|::Feature::Neon)
         ensures result <= end
-        terminates by end - position {
+        terminates by end - position
+    {
         let packed: u64 = step_dirty_count(source, position, end, not_ws_or_id, ws, digits, possible_first, flags);
         let res_next_pos: u64 = packed & 1099511627775u64;
         let res_chunk_count: u64 = (packed >> 40u64) & 255u64;
         let res_done: u64 = (packed >> 48u64) & 255u64;
         let res_is_radix: u64 = (packed >> 56u64) & 1u64;
-        transition {
+        let outcome: u64 = match {
             res_done == 0u64 && res_next_pos > position && res_next_pos <= end ->
                 step(source, res_next_pos, end, added +% res_chunk_count, 0u64, tables, out_added, out_is_radix),
             res_done == 2u64 && res_next_pos > position && res_next_pos <= end ->
@@ -1108,7 +1136,8 @@ machine count_fast_run_16(
                     false -> position
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1122,7 +1151,8 @@ public machine classify_chunk64_fast_avx2(
     position: u64,
     include_edge_lane: bool8
 ) -> FastChunkMasks
-    requires source.length >= 72u64 && position <= source.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    requires source.length >= 72u64 && position <= source.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::C1_FAST_LO_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::C1_FAST_HI_BYTES_32);
     let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
@@ -1204,11 +1234,13 @@ public machine classify_chunk64_fast(
 ) -> FastChunkMasks
     requires source.length >= 72u64
         && position <= source.length - 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    let outcome: FastChunkMasks = match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> classify_chunk64_fast_avx2(source, position, include_edge_lane),
         false -> classify_chunk64_fast_16(source, position, include_edge_lane)
-    }
+    };
+    outcome
 }
 
 machine classify_chunk64_fast_16(
@@ -1218,7 +1250,8 @@ machine classify_chunk64_fast_16(
 ) -> FastChunkMasks
     requires source.length >= 72u64
         && position <= source.length - 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::C1_FAST_LO_BYTES);
     let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::C1_FAST_HI_BYTES);
     let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::C2_FAST_LO_BYTES);
@@ -1328,7 +1361,8 @@ public machine classify_chunk64_into_avx2(
     position: u64,
     masks: @mutable |tm|::ChunkMasks
 )
-    requires source.length >= 72u64 && position <= source.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    requires source.length >= 72u64 && position <= source.length - 72u64 && |x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let lo1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::LO1_BYTES_32);
     let hi1: |simd|::Lanes<u8, 32> = |u8x32|::load(@|tm|::HI1_BYTES_32);
     let mask0f: |simd|::Lanes<u8, 32> = |u8x32|::splat(15u8);
@@ -1414,11 +1448,12 @@ public machine classify_chunk64_into(
 )
     requires source.length >= 72u64
         && position <= source.length - 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
+    match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> classify_chunk64_into_avx2(source, position, masks),
         false -> classify_chunk64_into_16(source, position, masks)
-    }
+    };
 }
 
 machine classify_chunk64_into_16(
@@ -1428,7 +1463,8 @@ machine classify_chunk64_into_16(
 )
     requires source.length >= 72u64
         && position <= source.length - 72u64, |x86|::cpu_supports(|x86|::Feature::Ssse3)
-        || |arm|::cpu_supports(|arm|::Feature::Neon) {
+        || |arm|::cpu_supports(|arm|::Feature::Neon)
+{
     let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::LO1_BYTES);
     let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::HI1_BYTES);
     let lo2: |simd|::Lanes<u8, 16> = |u8x16|::load(@|tm|::LO2_BYTES);

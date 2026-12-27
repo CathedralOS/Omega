@@ -43,7 +43,7 @@ machine binding_cmp(
     right: @DependencySelectionRecord
 ) -> i8 {
     let c0: i8 = digest32_cmp(@left.requester_digest, @right.requester_digest);
-    match c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         _ ->
             match left.purpose < right.purpose {
@@ -54,7 +54,8 @@ machine binding_cmp(
                         false -> |mrg|::text_compare(text_pool, left.alias_start, left.alias_len, text_pool, right.alias_start, right.alias_len)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const SORT_INDEX_SLOT_BYTES_U32: u64 = 4u64;
@@ -67,15 +68,17 @@ machine is_deps_already_sorted(
     entry_index: u64
 ) -> bool8
     requires count <= deps.length && entry_index <= count
-    terminates by count - entry_index {
-    transition entry_index < count && entry_index > 0u64 {
+    terminates by count - entry_index
+{
+    let outcome: bool8 = match entry_index < count && entry_index > 0u64 {
         true ->
             match binding_cmp(text_pool, @deps[entry_index - 1u64], @deps[entry_index]) <= 0i8 {
                 true -> is_deps_already_sorted(text_pool, deps, count, entry_index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine dep_idx_lt(
@@ -86,13 +89,14 @@ machine dep_idx_lt(
 ) -> bool8 {
     let au: u64 = a_idx as u64;
     let bu: u64 = b_idx as u64;
-    match au < deps.length && bu < deps.length {
+    let outcome: bool8 = match au < deps.length && bu < deps.length {
         true -> {
             let count: i8 = binding_cmp(text_pool, @deps[au], @deps[bu]);
             count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
-    }
+    };
+    outcome
 }
 
 machine sort_dep_indices_u32(
@@ -101,7 +105,8 @@ machine sort_dep_indices_u32(
     count: u64,
     order: @mutable [u32]
 )
-    requires count <= MAX_U32_DEPS && count <= deps.length && count <= order.length {
+    requires count <= MAX_U32_DEPS && count <= deps.length && count <= order.length
+{
     init_order(order, count, 0u64);
     match count > 1u64 {
         true -> {
@@ -117,14 +122,15 @@ machine sort_dep_indices_u32(
         index: u64
     )
         requires count <= MAX_U32_DEPS && count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = index as u32;
                 init_order(order, count, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine sift_down(
@@ -135,9 +141,10 @@ machine sort_dep_indices_u32(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root {
+        terminates by end - root
+    {
         let tail_count: u64 = end - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -151,7 +158,7 @@ machine sort_dep_indices_u32(
                     },
                     _ -> left
                 };
-                transition best > root && end - best < end - root && dep_idx_lt(text_pool, deps, order[root], order[best]) {
+                match best > root && end - best < end - root && dep_idx_lt(text_pool, deps, order[root], order[best]) {
                     true -> {
                         let temporary: u32 = order[root];
                         order[root] = order[best];
@@ -162,7 +169,7 @@ machine sort_dep_indices_u32(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -173,14 +180,15 @@ machine sort_dep_indices_u32(
         position: u64
     )
         requires count <= order.length && position <= count
-        terminates by position {
-        transition position > 0u64 {
+        terminates by position
+    {
+        match position > 0u64 {
             true -> {
                 sift_down(text_pool, deps, order, position - 1u64, count);
                 build_heap(text_pool, deps, order, count, position - 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -190,8 +198,9 @@ machine sort_dep_indices_u32(
         end: u64
     )
         requires end <= order.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u32 = order[0u64];
@@ -201,7 +210,7 @@ machine sort_dep_indices_u32(
                 drain_heap(text_pool, deps, order, last)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -211,15 +220,17 @@ machine deps_valid(
     index: u64
 ) -> bool8
     requires index <= deps.length
-    terminates by deps.length - index {
-    transition index < deps.length {
+    terminates by deps.length - index
+{
+    let outcome: bool8 = match index < deps.length {
         true ->
             match deps[index].alias_start <= text_pool.length && deps[index].alias_len <= text_pool.length - deps[index].alias_start {
                 true -> deps_valid(text_pool, deps, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine prepare_dep_order_u32(
@@ -228,9 +239,10 @@ machine prepare_dep_order_u32(
     budget: @mutable |lim|::Budget,
     ord: @mutable [u32]
 ) -> u8
-    requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length {
+    requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length
+{
     let sorted: bool8 = deps.length <= 1u64 || is_deps_already_sorted(text_pool, deps, deps.length, 1u64);
-    match sorted {
+    let outcome: u8 = match sorted {
         true -> {
             init_identity_u32(ord, deps.length, 0u64);
             |lim|::CMP_OK
@@ -245,7 +257,8 @@ machine prepare_dep_order_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_identity_u32(
         order: @mutable [u32],
@@ -253,14 +266,15 @@ machine prepare_dep_order_u32(
         index: u64
     )
         requires count <= MAX_U32_DEPS && count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = index as u32;
                 init_identity_u32(order, count, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -282,7 +296,7 @@ public machine compare_replacements_unbounded(
     new_ord: @mutable [u32],
     out: @mutable [SourceReplacementRecord]
 ) -> ReplacementsResult {
-    match !has_baseline {
+    let outcome: ReplacementsResult = match !has_baseline {
         true -> ReplacementsResult { status: |lim|::CMP_OK, count: 0u64 },
         _ ->
             match old_deps.length > MAX_U32_DEPS || new_deps.length > MAX_U32_DEPS || old_deps.length > old_ord.length || new_deps.length > new_ord.length {
@@ -390,7 +404,8 @@ public machine compare_replacements_unbounded(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine count_walk_u32(
         text_pool: @[u8],
@@ -404,8 +419,9 @@ public machine compare_replacements_unbounded(
     ) -> u64
         requires old_deps.length <= MAX_U32_DEPS && new_deps.length <= MAX_U32_DEPS
         requires old_deps.length <= old_ord.length && new_deps.length <= new_ord.length && oi <= old_deps.length && ni <= new_deps.length
-        terminates by old_deps.length - oi + new_deps.length - ni {
-        transition oi < old_deps.length && ni < new_deps.length {
+        terminates by old_deps.length - oi + new_deps.length - ni
+    {
+        let outcome: u64 = match oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi] as u64;
                 let n_idx: u64 = new_ord[ni] as u64;
@@ -432,7 +448,8 @@ public machine compare_replacements_unbounded(
                 }
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 
     machine emit_walk_u32(
@@ -454,8 +471,9 @@ public machine compare_replacements_unbounded(
             && oi <= old_deps.length
             && ni <= new_deps.length
             && written <= out.length
-        terminates by old_deps.length - oi + new_deps.length - ni {
-        transition oi < old_deps.length && ni < new_deps.length {
+        terminates by old_deps.length - oi + new_deps.length - ni
+    {
+        let outcome: u64 = match oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi] as u64;
                 let n_idx: u64 = new_ord[ni] as u64;
@@ -475,7 +493,7 @@ public machine compare_replacements_unbounded(
                                             true -> {
                                                 let start: u64 = prev.alias_start;
                                                 let length: u64 = prev.alias_len;
-                                                transition start <= text_pool.length && length <= text_pool.length - start {
+                                                match start <= text_pool.length && length <= text_pool.length - start {
                                                     false -> written,
                                                     true -> {
                                                         let rfp: [u8; 32] = |fp|::source_replacement_fingerprint(
@@ -536,6 +554,7 @@ public machine compare_replacements_unbounded(
                 }
             },
             _ -> written
-        }
+        };
+        outcome
     }
 }

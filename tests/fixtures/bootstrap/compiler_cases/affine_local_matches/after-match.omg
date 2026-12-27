@@ -10,7 +10,7 @@ machine main() -> u8 {
         Choice::Empty -> 0,
         Choice::Item { code } -> code
     };
-    match current {
+    transition current {
         Choice::Empty -> 0,
         Choice::Item { code } -> code
     }

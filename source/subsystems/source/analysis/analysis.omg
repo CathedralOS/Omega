@@ -45,7 +45,8 @@ public machine entry_jump_body(
     start: u64,
     end: u64
 ) -> EntryJumpBody
-    requires start <= end {
+    requires start <= end
+{
     EntryJumpBody {
         machine_id: machine_id,
         target: target,
@@ -86,12 +87,13 @@ machine find_decl_identity_for_type(
     target_type_id: u64
 ) -> |ordering|::CheckedU32
     requires cursor <= declarations.length
-    terminates by declarations.length - cursor {
-    transition cursor == declarations.length {
+    terminates by declarations.length - cursor
+{
+    let outcome: |ordering|::CheckedU32 = match cursor == declarations.length {
         true -> |ordering|::CheckedU32 { ok: false, value: 0u32 },
         false -> {
             let decl: |layout|::RecordDeclSpec = declarations[cursor];
-            transition decl.type_id == target_type_id {
+            match decl.type_id == target_type_id {
                 true -> |ordering|::CheckedU32 {
                         ok: decl.has_declaration_identity,
                         value: decl.declaration_identity
@@ -99,7 +101,8 @@ machine find_decl_identity_for_type(
                 false -> find_decl_identity_for_type(declarations, cursor + 1u64, target_type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_in_unique_list(
@@ -109,16 +112,18 @@ machine path_in_unique_list(
     target_path: |model|::TextSlice
 ) -> bool8
     requires cursor <= unique_paths.length
-    terminates by unique_paths.length - cursor {
-    transition cursor == unique_paths.length {
+    terminates by unique_paths.length - cursor
+{
+    let outcome: bool8 = match cursor == unique_paths.length {
         true -> false,
         false -> {
-            transition |model|::text_slices_equal(text_pool, unique_paths[cursor], text_pool, target_path) {
+            match |model|::text_slices_equal(text_pool, unique_paths[cursor], text_pool, target_path) {
                 true -> true,
                 false -> path_in_unique_list(text_pool, unique_paths, cursor + 1u64, target_path)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_entry_body(
@@ -127,7 +132,8 @@ machine find_entry_body(
     cursor: u64
 ) -> EntryJumpBody
     requires cursor <= bodies.length
-    terminates by bodies.length - cursor {
+    terminates by bodies.length - cursor
+{
     transition {
         cursor == bodies.length -> EntryJumpBody { .. },
         bodies[cursor].machine_id == machine_id -> bodies[cursor],
@@ -162,7 +168,7 @@ public machine findings_are_duplicate(
     later: |model|::Finding
 ) -> bool8 {
     // Match the observation once, then establish which entity it describes.
-    transition {
+    let outcome: bool8 = match {
         first.observation != later.observation || first.advice != later.advice -> false,
         |model|::compare_opt_location(text_pool, first.has_location, first.location, text_pool, later.has_location, later.location) != |model|::ORDER_EQUAL ->
             false,
@@ -176,7 +182,8 @@ public machine findings_are_duplicate(
         },
         first.has_location && path_in_unique_list(text_pool, unique_source_paths, 0, first.location.path) -> true,
         _ -> same_body_after_distinct_jumps(semantic, find_entry_body(entry_bodies, first.subject_id, 0), find_entry_body(entry_bodies, later.subject_id, 0))
-    }
+    };
+    outcome
 }
 
 machine findings_non_decreasing_loop(
@@ -190,11 +197,12 @@ machine findings_non_decreasing_loop(
 ) -> bool8
     requires finding_count <= findings.length
     requires index <= finding_count
-    terminates by finding_count - index {
-    transition index < finding_count {
+    terminates by finding_count - index
+{
+    let outcome: bool8 = match index < finding_count {
         false -> true,
         true -> {
-            transition index > 0u64 && |model|::compare_findings_display_order(
+            match index > 0u64 && |model|::compare_findings_display_order(
                     text_pool,
                     padding_fields,
                     padding_orders,
@@ -206,7 +214,8 @@ machine findings_non_decreasing_loop(
                 false -> findings_non_decreasing_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_findings_loop(
@@ -220,9 +229,10 @@ machine sift_down_findings_loop(
 )
     requires heap_size <= findings.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -244,7 +254,7 @@ machine sift_down_findings_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && |model|::compare_findings_display_order(
+            match heap_size - largest_child < heap_size - root_index && |model|::compare_findings_display_order(
                     text_pool,
                     padding_fields,
                     padding_orders,
@@ -261,7 +271,7 @@ machine sift_down_findings_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_findings_heap_loop(
@@ -275,15 +285,16 @@ machine build_findings_heap_loop(
 )
     requires finding_count <= findings.length
     requires next_start <= finding_count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, root_index, finding_count);
             build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, root_index)
         }
-    }
+    };
 }
 
 machine drain_findings_heap_loop(
@@ -295,8 +306,9 @@ machine drain_findings_heap_loop(
     heap_size: u64
 )
     requires heap_size <= findings.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -306,7 +318,7 @@ machine drain_findings_heap_loop(
             sift_down_findings_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, 0u64, last_index);
             drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, last_index)
         }
-    }
+    };
 }
 
 public machine sort_findings_display_order(
@@ -319,23 +331,16 @@ public machine sort_findings_display_order(
     finding_count: u64
 )
     requires finding_count <= findings.length
-    requires cursor <= finding_count {
+    requires cursor <= finding_count
+{
     let _unused_cursor: u64 = cursor;
-    transition finding_count > 1u64 && !findings_non_decreasing_loop(
-            text_pool,
-            padding_fields,
-            padding_orders,
-            sparse_fields,
-            @findings[..],
-            finding_count,
-            1u64
-        ) {
+    match finding_count > 1u64 && !findings_non_decreasing_loop(text_pool, padding_fields, padding_orders, sparse_fields, @findings[..], finding_count, 1u64) {
         true -> {
             build_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count, finding_count / 2u64);
             drain_findings_heap_loop(text_pool, padding_fields, padding_orders, sparse_fields, findings, finding_count);
         },
         false -> {}
-    }
+    };
 }
 
 public machine dedup_sorted_findings(
@@ -356,8 +361,9 @@ public machine dedup_sorted_findings(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor {
-    transition read_cursor == total_count {
+    terminates by total_count - read_cursor
+{
+    let outcome: u64 = match read_cursor == total_count {
         true -> write_count,
         false -> {
             let current: |model|::Finding = findings[read_cursor];
@@ -395,7 +401,8 @@ public machine dedup_sorted_findings(
                 total_count
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `analysis.rs::run`: executes layout + padding, sorts/deduplicates
@@ -434,9 +441,10 @@ public machine analyze_padding_module(
     requires decl_count <= constraint_nodes.length
     requires external_seed_count <= external_seeds.length
     requires decl_count <= visited_scratch.length
-    requires identity_count <= constrained_scratch.length {
+    requires identity_count <= constrained_scratch.length
+{
     mutable times: |timings|::Timings = |timings|::timings_default();
-    transition |model|::config_validate(config) != |model|::CONFIG_OK {
+    let outcome: AnalyzeOutcome = match |model|::config_validate(config) != |model|::CONFIG_OK {
         true ->
             AnalyzeOutcome {
                 status: ANALYZE_ERR_CONFIG,
@@ -467,7 +475,7 @@ public machine analyze_padding_module(
                 placements_scratch
             );
             times.layout = |timings|::stage_record_measurement(times.layout, timed, 1u64, 0u64);
-            transition built.status != |layout|::LAYOUT_OK {
+            match built.status != |layout|::LAYOUT_OK {
                 true ->
                     AnalyzeOutcome {
                         status: match {
@@ -505,7 +513,7 @@ public machine analyze_padding_module(
                         constrained_scratch,
                         0u64
                     );
-                    transition config.padding && !constrained_res.ok {
+                    match config.padding && !constrained_res.ok {
                         true ->
                             AnalyzeOutcome {
                                 status: ANALYZE_ERR_CAPACITY,
@@ -614,7 +622,8 @@ public machine analyze_padding_module(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine analysis_operation_is_independent(
@@ -645,7 +654,8 @@ public machine analysis_decode_report(
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @mutable [|model|::TextSlice]
 ) -> |sa_dec|::DecodeOutcome
-    requires input_length <= input.length {
+    requires input_length <= input.length
+{
     |sa_dec|::decode_report(
         input,
         input_length,

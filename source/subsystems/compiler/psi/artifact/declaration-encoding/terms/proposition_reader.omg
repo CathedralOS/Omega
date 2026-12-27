@@ -36,7 +36,7 @@ public machine read_list_framed_with_scratch(
     scratch: @mutable PropositionScratch
 ) -> |w|::ReadU64Result {
     let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
-    transition count.status == |err|::CODEC_OK {
+    let outcome: |w|::ReadU64Result = match count.status == |err|::CODEC_OK {
         false -> count,
         true -> {
             let status: u8 = framed_items(reader, bytes, scratch, count.value);
@@ -45,7 +45,8 @@ public machine read_list_framed_with_scratch(
                 false -> |w|::ReadU64Result { status: status, value: 0 }
             }
         }
-    }
+    };
+    outcome
 
     machine framed_items(
         reader: @mutable |w|::WireReader,
@@ -53,17 +54,19 @@ public machine read_list_framed_with_scratch(
         scratch: @mutable PropositionScratch,
         remaining: u64
     ) -> u8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0 {
             true -> |err|::CODEC_OK,
             false -> {
                 let status: u8 = read_framed_status_with_scratch(reader, bytes, scratch);
-                transition status != |err|::CODEC_OK {
+                match status != |err|::CODEC_OK {
                     true -> status,
                     false -> framed_items(reader, bytes, scratch, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -72,13 +75,14 @@ public machine read_list(
     bytes: @[u8],
     kind: ListKind
 ) -> |w|::ReadU64Result {
-    match kind {
+    let outcome: |w|::ReadU64Result = match kind {
         ListKind::Claims -> {
             mutable scratch: PropositionScratch;
             read_list_framed_with_scratch(reader, bytes, @mutable scratch)
         },
         _ -> read_list_canonical(reader, bytes, kind in ListKind::Set)
-    }
+    };
+    outcome
 }
 
 machine read_list_canonical(
@@ -88,7 +92,7 @@ machine read_list_canonical(
 ) -> |w|::ReadU64Result {
     // Bound by the count field alone so an empty table reaches the root check.
     let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 4);
-    transition count.status == |err|::CODEC_OK {
+    let outcome: |w|::ReadU64Result = match count.status == |err|::CODEC_OK {
         false -> count,
         true -> {
             mutable scratch: PropositionScratch;
@@ -100,7 +104,8 @@ machine read_list_canonical(
                 false -> |w|::ReadU64Result { status: status, value: 0 }
             }
         }
-    }
+    };
+    outcome
 
     machine items(
         reader: @mutable |w|::WireReader,
@@ -111,14 +116,15 @@ machine read_list_canonical(
         previous: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0 {
             true -> |err|::CODEC_OK,
             false -> {
                 let start: u64 = reader.offset;
                 let status: u8 = read_in_slices(reader, bytes, scratch, roots).status;
                 let end: u64 = reader.offset;
-                transition {
+                match {
                     status != |err|::CODEC_OK -> status,
                     previous > start || start > end || end > bytes.length -> |err|::CODEC_ERR_UNEXPECTED_END,
                     sorted && previous < start && compare_bytes(@bytes[previous..start], @bytes[start..end], 0) != BEFORE ->
@@ -126,7 +132,8 @@ machine read_list_canonical(
                     _ -> items(reader, bytes, scratch, roots, sorted, start, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -150,7 +157,8 @@ public machine read_framed_status_with_scratch(
         scratch: @mutable PropositionScratch,
         remaining: u32
     ) -> u8
-        terminates by remaining {
+        terminates by remaining
+    {
         let status: u8 = |prop|::decode_proposition_row_framed(
             reader,
             bytes,
@@ -158,17 +166,18 @@ public machine read_framed_status_with_scratch(
             @mutable scratch.math_stack,
             @mutable scratch.scalar_stack
         );
-        transition status != |err|::CODEC_OK {
+        let outcome: u8 = match status != |err|::CODEC_OK {
             true -> status,
             false -> {
                 let pushed: u8 = |table|::term_table_push_row(@mutable scratch.prop_stack);
-                transition {
+                match {
                     pushed != |err|::CODEC_OK -> pushed,
                     remaining > 1u32 -> read_framed_rows(reader, bytes, scratch, remaining - 1u32),
                     _ -> |table|::term_table_finish_single_root(@scratch.prop_stack)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -188,14 +197,15 @@ machine read_in_slices(
     roots: @mutable [Clause]
 ) -> |prop|::Statement {
     let status: u8 = |table|::term_table_begin_into(@mutable scratch.prop_stack, reader, bytes, 1);
-    transition {
+    let outcome: |prop|::Statement = match {
         status != |err|::CODEC_OK -> |prop|::Statement { status: status, .. },
         scratch.prop_stack.row_count == 0 -> |prop|::Statement { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
         _ -> {
             let start: u64 = reader.offset;
             read_rows(reader, bytes, scratch, roots, start, scratch.prop_stack.row_count, |err|::CODEC_OK)
         }
-    }
+    };
+    outcome
 }
 
 machine read_canonical_standalone(
@@ -212,13 +222,14 @@ public machine read(
     bytes: @[u8],
     mode: Mode
 ) -> |prop|::Statement {
-    match mode {
+    let outcome: |prop|::Statement = match mode {
         Mode::Framed -> {
             mutable scratch: PropositionScratch;
             read_framed_with_scratch(reader, bytes, @mutable scratch)
         },
         Mode::Canonical -> read_canonical_standalone(reader, bytes)
-    }
+    };
+    outcome
 }
 
 // Track the child spans alongside the live postorder handles. Once an
@@ -232,7 +243,8 @@ machine read_rows(
     remaining: u32,
     order: u8
 ) -> |prop|::Statement
-    terminates by remaining {
+    terminates by remaining
+{
     let row: u64 = reader.offset;
     let live: u64 = scratch.prop_stack.len;
     let current: u32 = scratch.prop_stack.current_row;
@@ -245,20 +257,20 @@ machine read_rows(
         @mutable scratch.scalar_stack,
         @mutable operands
     );
-    transition {
+    let outcome: |prop|::Statement = match {
         status != |err|::CODEC_OK -> |prop|::Statement { status: status, .. },
         row >= bytes.length -> |prop|::Statement { status: |err|::CODEC_ERR_UNEXPECTED_END, .. },
         _ -> {
             let base: u64 = scratch.prop_stack.len;
             let pushed: u8 = |table|::term_table_push_row(@mutable scratch.prop_stack);
-            transition pushed == |err|::CODEC_OK {
+            match pushed == |err|::CODEC_OK {
                 false -> |prop|::Statement { status: pushed, .. },
                 true -> {
                     let checked: u8 = match roots.length == 0 || order != |err|::CODEC_OK {
                         true -> order,
                         false -> record(bytes, roots, base, live, current, row, reader.offset, operands)
                     };
-                    transition {
+                    match {
                         remaining > 1 -> read_rows(reader, bytes, scratch, roots, start, remaining - 1, checked),
                         _ -> {
                             let finish: u8 = |table|::term_table_finish_single_root(@scratch.prop_stack);
@@ -279,7 +291,8 @@ machine read_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record(
@@ -292,7 +305,7 @@ machine record(
     end: u64,
     operands: |prop|::Operands
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         base > live || live > roots.length || base >= roots.length || row >= bytes.length -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
         _ -> {
             let first: u32 = match base < live {
@@ -303,7 +316,7 @@ machine record(
                 true -> roots[base].start,
                 false -> row
             };
-            transition {
+            match {
                 first > current || current == 4294967295u32 -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                 _ -> {
                     let status: u8 = check_row(bytes, bytes[row], operands, end, @roots[base..live]);
@@ -318,7 +331,8 @@ machine record(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const BEFORE: u8 = 1;
@@ -340,8 +354,9 @@ machine compare_bytes(
     position: u64
 ) -> u8
     requires position <= left_slice.length && position <= bytes.length
-    terminates by left_slice.length - position {
-    transition {
+    terminates by left_slice.length - position
+{
+    let outcome: u8 = match {
         position == left_slice.length && position == bytes.length -> SAME,
         position == left_slice.length -> BEFORE,
         position == bytes.length -> AFTER,
@@ -352,7 +367,8 @@ machine compare_bytes(
         left_slice[position] < bytes[position] -> BEFORE,
         left_slice[position] > bytes[position] -> AFTER,
         _ -> compare_bytes(left_slice, bytes, position + 1)
-    }
+    };
+    outcome
 }
 
 // Clause order uses little-endian checking-identity bytes, including the row count.
@@ -364,12 +380,13 @@ machine compare_count(
     mutable right: [u8; 4];
     mutable aw: |w|::WireWriter;
     mutable bw: |w|::WireWriter;
-    transition {
+    let outcome: u8 = match {
         first == second -> SAME,
         |w|::write_u32(@mutable aw, @mutable left[..], first) != |err|::CODEC_OK -> INVALID,
         |w|::write_u32(@mutable bw, @mutable right[..], second) != |err|::CODEC_OK -> INVALID,
         _ -> compare_bytes(@left[..], @right[..], 0)
-    }
+    };
+    outcome
 }
 
 // Equal postorder row prefixes imply equal local child handles. As in
@@ -381,7 +398,7 @@ machine precedes(
     right: Clause
 ) -> bool8 {
     let count: u8 = compare_count(left.count, right.count);
-    transition {
+    let outcome: bool8 = match {
         count != SAME -> count == BEFORE,
         left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
         left.count == 1 -> compare_bytes(@bytes[left.start..left.end], @bytes[right.start..right.end], 0) == BEFORE,
@@ -393,7 +410,8 @@ machine precedes(
             stack.row_count = left.first + left.count;
             compare_rows(bytes, @mutable reader, @mutable stack, left.count as u64, left.end, true, right.start, right.end) == BEFORE
         }
-    }
+    };
+    outcome
 }
 
 machine compare_rows(
@@ -406,8 +424,9 @@ machine compare_rows(
     other: u64,
     limit: u64
 ) -> u8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u8 = match {
         remaining == 0 && other != limit -> INVALID,
         remaining == 0 -> SAME,
         _ -> {
@@ -417,7 +436,7 @@ machine compare_rows(
             let status: u8 = |prop|::decode_proposition_row(reader, bytes, stack, @mutable operands);
             let stop: u64 = reader.offset;
             let base: u64 = stack.len;
-            transition {
+            match {
                 status != |err|::CODEC_OK || base > live || live > |table|::TERM_STACK_CAP -> INVALID,
                 start > stop || stop > end || end > bytes.length || other > limit || limit > bytes.length -> INVALID,
                 (live - base) * 4 > stop - start -> INVALID,
@@ -429,7 +448,7 @@ machine compare_rows(
                         true -> compare_prefix(@bytes[start..start + payload], @bytes[other..limit]),
                         false -> INVALID
                     };
-                    transition {
+                    match {
                         comparison != SAME -> comparison,
                         stop - start > limit - other -> INVALID,
                         _ -> compare_rows(bytes, reader, stack, remaining - 1, end, true, other + (stop - start), limit)
@@ -437,14 +456,15 @@ machine compare_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_prefix(
     payload: @[u8],
     rest: @[u8]
 ) -> u8 {
-    match payload.length <= rest.length {
+    transition payload.length <= rest.length {
         true -> compare_bytes(payload, @rest[..payload.length], 0),
         false -> compare_bytes(payload, rest, 0)
     }
@@ -457,14 +477,16 @@ machine check_members(
     tag: u8
 ) -> u8
     requires index <= roots.length
-    terminates by roots.length - index {
-    transition {
+    terminates by roots.length - index
+{
+    let outcome: u8 = match {
         index == roots.length -> |err|::CODEC_OK,
         roots[index].tag == tag && tag == |prop|::CONJUNCTION -> |err|::CODEC_ERR_NESTED_CONJUNCTION,
         roots[index].tag == tag -> |err|::CODEC_ERR_NESTED_DISJUNCTION,
         index > 0 && !precedes(bytes, roots[index - 1], roots[index]) -> |err|::CODEC_ERR_NON_CANONICAL_ORDER,
         _ -> check_members(bytes, roots, index + 1, tag)
-    }
+    };
+    outcome
 }
 
 // Structural operands use the semantic field order. Compare numeric
@@ -476,15 +498,16 @@ machine compare_paths(
     first: u64,
     second: u64
 ) -> u8
-    terminates by first {
-    transition {
+    terminates by first
+{
+    let outcome: u8 = match {
         first == 0 && second == 0 -> SAME,
         first == 0 -> BEFORE,
         second == 0 -> AFTER,
         _ -> {
             let first_value: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(left, bytes);
             let second_value: |field|::ReadCanonicalSegmentResult = |field|::decode_canonical_structural_segment(right, bytes);
-            transition {
+            match {
                 first_value.status != |err|::CODEC_OK || second_value.status != |err|::CODEC_OK -> INVALID,
                 first_value.segment.tag < second_value.segment.tag -> BEFORE,
                 first_value.segment.tag > second_value.segment.tag -> AFTER,
@@ -493,7 +516,8 @@ machine compare_paths(
                 _ -> compare_paths(bytes, left, right, first - 1, second - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_fields(
@@ -505,7 +529,7 @@ machine compare_fields(
     mutable second_value: |w|::WireReader = |w|::WireReader { offset: right };
     let first: |w|::ReadU64Result = |w|::read_id(@mutable first_value, bytes);
     let second: |w|::ReadU64Result = |w|::read_id(@mutable second_value, bytes);
-    transition {
+    let outcome: u8 = match {
         first.status != |err|::CODEC_OK || second.status != |err|::CODEC_OK -> INVALID,
         first.value < second.value -> BEFORE,
         first.value > second.value -> AFTER,
@@ -517,7 +541,8 @@ machine compare_fields(
                 false -> INVALID
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_row(
@@ -527,7 +552,7 @@ machine check_row(
     end: u64,
     children: @[Clause]
 ) -> u8 {
-    transition tag == |prop|::CONJUNCTION || tag == |prop|::DISJUNCTION {
+    let outcome: u8 = match tag == |prop|::CONJUNCTION || tag == |prop|::DISJUNCTION {
         true -> check_members(bytes, children, 0, tag),
         false -> {
             let left: u64 = operands.left;
@@ -545,7 +570,8 @@ machine check_row(
                 _ -> |err|::CODEC_ERR_MALFORMED_PROPOSITION
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both tables have already passed the canonical postorder stack check.
@@ -558,7 +584,7 @@ public machine matches_children(
     first: u64,
     expected: @[|prop|::Statement]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         parent.status != |err|::CODEC_OK || parent.rows > |w|::U32_MAX_U64 || first > parent.children || expected.length > parent.children - first -> false,
         expected.length == 0 -> true,
         parent.children > |table|::TERM_STACK_CAP || parent.end > bytes.length || parent.end < parent.children * 4 -> false,
@@ -579,7 +605,8 @@ public machine matches_children(
             mutable ends: |w|::WireReader = |w|::WireReader { offset: parent.end - (parent.children - first) * 4 };
             skipped && children(bytes, @mutable reader, @mutable table, @mutable ends, expected, 0) && reader.offset <= handles
         }
-    }
+    };
+    outcome
 
     machine children(
         bytes: @[u8],
@@ -590,21 +617,23 @@ public machine matches_children(
         index: u64
     ) -> bool8
         requires index <= expected.length
-        terminates by expected.length - index {
-        transition index < expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: bool8 = match index < expected.length {
             false -> true,
             true -> {
                 let item: |prop|::Statement = expected[index];
                 // A valid statement may also be a proper prefix of a larger
                 // subtree. Require its last row to be the selected child root.
                 let last: |w|::ReadU32Result = |w|::read_u32(ends, bytes);
-                transition {
+                match {
                     last.status != |err|::CODEC_OK || item.status != |err|::CODEC_OK || item.rows == 0 -> false,
                     (table.current_row as u64) >(last.value as u64) || item.rows != (last.value as u64) + 1 - (table.current_row as u64) -> false,
                     compare_rows(bytes, reader, table, item.rows, bytes.length, true, item.start, item.end) != SAME -> false,
                     _ -> children(bytes, reader, table, ends, expected, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

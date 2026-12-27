@@ -62,20 +62,21 @@ machine visit(
 ) -> Step
     requires plan.group_count <= plan.groups.length && plan.group_count <= totals.unmatched.length
     requires ordinal <= plan.group_count && position <= plan.count && plan.count <= plan.tests.length
-    terminates by plan.group_count - ordinal {
+    terminates by plan.group_count - ordinal
+{
     // The finished groups and the recorded tests in this group must
     // account for the exact prefix consumed from the prepared plan.
     let start: u64 = match ordinal == 0 {
         true -> 0,
         false -> plan.groups[ordinal - 1].end
     };
-    transition {
+    let outcome: Step = match {
         totals.executed != start || position < start || group.executed != position - start -> Step::Invalid,
         ordinal == plan.group_count && position != plan.count -> Step::Invalid,
         ordinal == plan.group_count -> Step::Done { totals: totals, last_failure: last_failure },
         _ -> {
             let row: Group = plan.groups[ordinal];
-            transition {
+            match {
                 row.end < position || row.end > plan.count || (row.skipped && row.end != position) -> Step::Invalid,
                 position == row.end -> {
                     let updated: |counts|::Totals = match row.skipped {
@@ -100,7 +101,8 @@ machine visit(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record(

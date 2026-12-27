@@ -21,15 +21,20 @@ machine sparse_view(
     terminates by rows.length - position
 {
     transition position < rows.length {
-        true -> {
+        true -> sparse_view_advance(rows, position),
+        false -> 0
+    }
+
+    machine sparse_view_advance(rows: @[Row], position: u64) -> u64
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length {
             let key: u64 = rows[position].key;
             transition key == 1 {
                 true -> key,
                 false -> sparse_view(rows, position + 1)
             }
-        },
-        false -> 0
-    }
+        }
 }
 
 machine nested_array(
@@ -40,15 +45,20 @@ machine nested_array(
     terminates by 4 - position
 {
     transition position < 4 {
-        true -> {
+        true -> nested_array_advance(rows, position),
+        false -> 0
+    }
+
+    machine nested_array_advance(rows: @[Row; 4], position: u64) -> u64
+    requires position <= 4
+    terminates by 4 - position
+        requires position < 4 {
             let stamp: u64 = rows[position].metadata.stamp;
             transition stamp == 1 {
                 true -> stamp,
                 false -> nested_array(rows, position + 1)
             }
-        },
-        false -> 0
-    }
+        }
 }
 
 machine conditional(
@@ -60,21 +70,38 @@ machine conditional(
     terminates by rows.length - position
 {
     transition position < rows.length {
-        true -> {
-            transition select {
-                true -> {
-                    let key: u64 = rows[position].key;
-                    conditional(rows, position + 1, key == 0)
-                },
-                false -> {
-                    let tag: u64 = rows[position].tag;
-                    conditional(rows, position + 1, tag == 0)
-                }
-            }
-        },
+        true -> conditional_advance(rows, position, select),
         false -> {
         }
     }
+
+    machine conditional_advance(rows: @[Row], position: u64, select: bool8)
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length {
+            transition select {
+                true -> conditional_step_2(rows, position, select),
+                false -> conditional_step_3(rows, position, select)
+            }
+
+            machine conditional_step_2(rows: @[Row], position: u64, select: bool8)
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length
+                requires select {
+                    let key: u64 = rows[position].key;
+                    conditional(rows, position + 1, key == 0)
+                }
+
+            machine conditional_step_3(rows: @[Row], position: u64, select: bool8)
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length
+                requires !(select) {
+                    let tag: u64 = rows[position].tag;
+                    conditional(rows, position + 1, tag == 0)
+                }
+        }
 }
 
 machine dense(
@@ -85,7 +112,15 @@ machine dense(
     terminates by rows.length - position
 {
     transition position < rows.length {
-        true -> {
+        true -> dense_advance(rows, position),
+        false -> {
+        }
+    }
+
+    machine dense_advance(rows: @[Row], position: u64)
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length {
             let key: u64 = rows[position].key;
             let tag: u64 = rows[position].tag;
             let stamp: u64 = rows[position].metadata.stamp;
@@ -94,10 +129,7 @@ machine dense(
             let third: u64 = rows[position].third;
             let fourth: u64 = rows[position].fourth;
             dense(rows, position + 1)
-        },
-        false -> {
         }
-    }
 }
 
 machine invariant(
@@ -111,11 +143,16 @@ machine invariant(
     transition remaining == 0 {
         true -> {
         },
-        false -> {
+        false -> invariant_advance(rows, selected, remaining)
+    }
+
+    machine invariant_advance(rows: @[Row], selected: u64, remaining: u64)
+    requires selected < rows.length
+    terminates by remaining
+        requires remaining != 0 {
             let key: u64 = rows[selected].key;
             invariant(rows, selected, remaining - 1)
         }
-    }
 }
 
 machine read_tag(
@@ -135,14 +172,19 @@ machine delegated(
     terminates by rows.length - position
 {
     transition position < rows.length {
-        true -> {
-            let key: u64 = rows[position].key;
-            let tag: u64 = read_tag(rows, position);
-            delegated(rows, position + 1)
-        },
+        true -> delegated_advance(rows, position),
         false -> {
         }
     }
+
+    machine delegated_advance(rows: @[Row], position: u64)
+    requires position <= rows.length
+    terminates by rows.length - position
+        requires position < rows.length {
+            let key: u64 = rows[position].key;
+            let tag: u64 = read_tag(rows, position);
+            delegated(rows, position + 1)
+        }
 }
 
 machine whole(
@@ -153,14 +195,19 @@ machine whole(
     terminates by 4 - position
 {
     transition position < 4 {
-        true -> {
-            let key: u64 = rows[position].key;
-            let row: Row = rows[position];
-            whole(rows, position + 1)
-        },
+        true -> whole_advance(rows, position),
         false -> {
         }
     }
+
+    machine whole_advance(rows: @[Row; 4], position: u64)
+    requires position <= 4
+    terminates by 4 - position
+        requires position < 4 {
+            let key: u64 = rows[position].key;
+            let row: Row = rows[position];
+            whole(rows, position + 1)
+        }
 }
 
 machine aliased(
@@ -172,14 +219,19 @@ machine aliased(
     terminates by 4 - position
 {
     transition position < 4 {
-        true -> {
-            let key: u64 = rows[position].key;
-            let stamp: u64 = alternate[position].metadata.stamp;
-            aliased(rows, alternate, position + 1)
-        },
+        true -> aliased_advance(rows, alternate, position),
         false -> {
         }
     }
+
+    machine aliased_advance(rows: @[Row; 4], alternate: @[Row; 4], position: u64)
+    requires position <= 4
+    terminates by 4 - position
+        requires position < 4 {
+            let key: u64 = rows[position].key;
+            let stamp: u64 = alternate[position].metadata.stamp;
+            aliased(rows, alternate, position + 1)
+        }
 }
 
 machine sparse_write(
@@ -190,14 +242,19 @@ machine sparse_write(
     terminates by 4 - position
 {
     transition position < 4 {
-        true -> {
-            rows[position].key = position;
-            rows[position].tag = position;
-            sparse_write(rows, position + 1)
-        },
+        true -> sparse_write_advance(rows, position),
         false -> {
         }
     }
+
+    machine sparse_write_advance(rows: @mutable [Row; 4], position: u64)
+    requires position <= 4
+    terminates by 4 - position
+        requires position < 4 {
+            rows[position].key = position;
+            rows[position].tag = position;
+            sparse_write(rows, position + 1)
+        }
 }
 
 machine main() {

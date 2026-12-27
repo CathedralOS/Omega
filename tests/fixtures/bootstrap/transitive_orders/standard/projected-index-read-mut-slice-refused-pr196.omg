@@ -15,13 +15,14 @@ machine need_le_max(x: u64) -> u64
 machine bad_mut_read(bodies: @mutable [Body], cslot: u64) -> u64
     requires cslot < bodies.length
 {
-    transition !(bodies[cslot].def_count > MAX_VALS) {
+    let outcome: u64 = match !(bodies[cslot].def_count > MAX_VALS) {
         true -> {
             bodies[cslot].def_count = 99u64;
             need_le_max(bodies[cslot].def_count)
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

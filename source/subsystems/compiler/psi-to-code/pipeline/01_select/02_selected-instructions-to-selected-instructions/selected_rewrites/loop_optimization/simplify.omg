@@ -100,7 +100,8 @@ data CseMatch [copy] {
 public machine total_changes(
     stats: LoopSimplificationStats
 ) -> u64
-    reaches none {
+    reaches none
+{
     stats.folded_shared_addresses +| stats.eliminated_duplicate_broadcasts +| stats.folded_displacements +| stats.eliminated_redundant_copies
 }
 
@@ -112,15 +113,17 @@ machine u32_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u32_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_alias(
@@ -129,7 +132,8 @@ machine resolve_alias(
     register: u32
 ) -> u32
     requires count <= aliases.length
-    reaches none {
+    reaches none
+{
     follow(aliases, count, register, 0u8)
 
     machine follow(
@@ -140,8 +144,9 @@ machine resolve_alias(
     ) -> u32
         requires count <= aliases.length && depth <= 8u8
         reaches none
-        terminates by 8u8 - depth {
-        transition depth < 8u8 {
+        terminates by 8u8 - depth
+    {
+        let outcome: u32 = match depth < 8u8 {
             false -> current,
             true -> {
                 let next: u32 = find_latest(aliases, count, current, count);
@@ -150,7 +155,8 @@ machine resolve_alias(
                     false -> follow(aliases, count, next, depth + 1u8)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_latest(
@@ -161,8 +167,9 @@ machine resolve_alias(
     ) -> u32
         requires count <= aliases.length && remaining <= count
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining > 0u64 {
             false -> target,
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -172,7 +179,8 @@ machine resolve_alias(
                     false -> find_latest(aliases, count, target, idx)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -184,8 +192,9 @@ machine find_active_copy(
 ) -> u32
     requires count <= copies.length && remaining <= count
     reaches none
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0u64 {
         false -> destination,
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -195,7 +204,8 @@ machine find_active_copy(
                 false -> find_active_copy(copies, count, destination, idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_uses(
@@ -210,8 +220,9 @@ machine rewrite_uses(
 )
     requires start <= operands.length && count <= operands.length - start && offset <= count && alias_count <= aliases.length && copy_count <= copies.length
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let op_idx: u64 = start + offset;
@@ -229,7 +240,7 @@ machine rewrite_uses(
             };
             rewrite_uses(operands, start, count, offset + 1u64, aliases, alias_count, copies, copy_count)
         }
-    }
+    };
 }
 
 machine find_addr_offset(
@@ -241,8 +252,9 @@ machine find_addr_offset(
     requires count <= offsets.length && remaining <= count
     ensures result <= count
     reaches none
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         false -> count,
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -252,13 +264,15 @@ machine find_addr_offset(
                 false -> find_addr_offset(offsets, count, result_vreg, idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_foldable_mem_op(
     op_tag: u16
 ) -> bool8
-    reaches none {
+    reaches none
+{
     op_tag == SIMP_OP_PACKED_LOAD_128 || op_tag == SIMP_OP_PACKED_STORE_128 || op_tag == SIMP_OP_PACKED_LOAD_256 || op_tag == SIMP_OP_PACKED_STORE_256
 }
 
@@ -270,9 +284,10 @@ machine try_fold_displacement(
     addr_count: u64
 ) -> bool8
     requires pos < insts.length && addr_count <= offsets.length
-    reaches none {
+    reaches none
+{
     let inst: SimpInstRow = insts[pos];
-    match is_foldable_mem_op(inst.op_tag) && inst.operand_count >= 1u64 && inst.operand_start < operands.length {
+    let outcome: bool8 = match is_foldable_mem_op(inst.op_tag) && inst.operand_count >= 1u64 && inst.operand_start < operands.length {
         false -> false,
         true -> {
             let base_op: SimpOperandRow = operands[inst.operand_start];
@@ -305,7 +320,8 @@ machine try_fold_displacement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate_register(
@@ -326,7 +342,8 @@ machine invalidate_register(
         && addr_count <= offsets.length
         && copy_count <= copies.length
         && alias_count <= aliases.length
-    reaches none {
+    reaches none
+{
     kill_cse(register, cse_table, cse_count, cse_inputs, cse_input_total, 0u64);
     kill_offsets(register, offsets, addr_count, 0u64);
     kill_copies(register, copies, copy_count, 0u64);
@@ -342,8 +359,9 @@ machine invalidate_register(
     )
         requires count <= table.length && input_total <= inputs.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: CseEntry = table[index];
@@ -368,7 +386,7 @@ machine invalidate_register(
                 };
                 kill_cse(register, table, count, inputs, input_total, index + 1u64)
             }
-        }
+        };
     }
 
     machine input_contains(
@@ -381,15 +399,17 @@ machine invalidate_register(
     ) -> bool8
         requires input_total <= inputs.length && start <= input_total && count <= input_total - start && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true ->
                 match inputs[start + offset] == needle {
                     true -> true,
                     false -> input_contains(inputs, input_total, start, count, needle, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine kill_offsets(
@@ -400,8 +420,9 @@ machine invalidate_register(
     )
         requires count <= table.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: AddressOffsetDef = table[index];
@@ -418,7 +439,7 @@ machine invalidate_register(
                 };
                 kill_offsets(register, table, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine kill_copies(
@@ -429,8 +450,9 @@ machine invalidate_register(
     )
         requires count <= table.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: CopyDef = table[index];
@@ -446,7 +468,7 @@ machine invalidate_register(
                 };
                 kill_copies(register, table, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine kill_aliases(
@@ -457,8 +479,9 @@ machine invalidate_register(
     )
         requires count <= table.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: AliasPair = table[index];
@@ -474,7 +497,7 @@ machine invalidate_register(
                 };
                 kill_aliases(register, table, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -484,9 +507,10 @@ machine match_simple_copy(
     operand_total: u64
 ) -> SimpleCopyMatch
     requires operand_total <= operands.length
-    reaches none {
+    reaches none
+{
     let is_copy: bool8 = inst.op_tag == SIMP_OP_COPY_I64 || inst.op_tag == SIMP_OP_PACKED_COPY_128 || inst.op_tag == SIMP_OP_PACKED_COPY_256;
-    match is_copy && inst.operand_count == 2u64 && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start
+    let outcome: SimpleCopyMatch = match is_copy && inst.operand_count == 2u64 && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start
             && operands.length >= 2u64 && inst.operand_start <= operands.length - 2u64 {
         false -> SimpleCopyMatch { matched: false, source: 0u32, destination: 0u32 },
         true -> {
@@ -497,14 +521,16 @@ machine match_simple_copy(
                 false -> SimpleCopyMatch { matched: false, source: 0u32, destination: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cse_category_for(
     op_tag: u16
 ) -> u8
-    reaches none {
-    match op_tag == SIMP_OP_ADDRESS_OFFSET || op_tag == SIMP_OP_WRAPPING_ADD_I64_IMM {
+    reaches none
+{
+    let outcome: u8 = match op_tag == SIMP_OP_ADDRESS_OFFSET || op_tag == SIMP_OP_WRAPPING_ADD_I64_IMM {
         true -> CSE_CATEGORY_ADDRESS,
         false ->
             match op_tag == SIMP_OP_MATERIALIZE_I64 || op_tag == SIMP_OP_PACKED_ZERO_128 || op_tag == SIMP_OP_PACKED_SSE_ZERO_128 || op_tag == SIMP_OP_PACKED_ZERO_256
@@ -512,7 +538,8 @@ machine cse_category_for(
                 true -> CSE_CATEGORY_BROADCAST,
                 false -> CSE_CATEGORY_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine match_cse_producer(
@@ -521,10 +548,11 @@ machine match_cse_producer(
     operand_total: u64
 ) -> CseMatch
     requires operand_total <= operands.length
-    reaches none {
+    reaches none
+{
     let category: u8 = cse_category_for(inst.op_tag);
-    match category != CSE_CATEGORY_NONE && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start && inst.operand_start <= operands.length
-            && inst.operand_count <= operands.length - inst.operand_start {
+    let outcome: CseMatch = match category != CSE_CATEGORY_NONE && inst.operand_start <= operand_total && inst.operand_count <= operand_total - inst.operand_start
+            && inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
         false -> CseMatch { category: CSE_CATEGORY_NONE, result: 0u32, input_count: 0u64 },
         true -> {
             let scan_res: CseMatch = scan_ops(operands, inst.operand_start, inst.operand_count, 0u64, false, 0u32, 0u64, category);
@@ -537,7 +565,8 @@ machine match_cse_producer(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_ops(
         operands: @[SimpOperandRow],
@@ -551,8 +580,9 @@ machine match_cse_producer(
     ) -> CseMatch
         requires start <= operands.length && count <= operands.length - start && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: CseMatch = match offset < count {
             false ->
                 match has_def {
                     true -> CseMatch {
@@ -573,7 +603,8 @@ machine match_cse_producer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine uses_contain(
@@ -585,8 +616,9 @@ machine match_cse_producer(
     ) -> bool8
         requires start <= operands.length && count <= operands.length - start && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true -> {
                 let op: SimpOperandRow = operands[start + offset];
@@ -595,7 +627,8 @@ machine match_cse_producer(
                     false -> uses_contain(operands, start, count, needle, offset + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -620,8 +653,9 @@ machine find_matching_cse(
         && index <= cse_count
     ensures result <= cse_count
     reaches none
-    terminates by cse_count - index {
-    transition index < cse_count {
+    terminates by cse_count - index
+{
+    let outcome: u64 = match index < cse_count {
         false -> cse_count,
         true -> {
             let entry: CseEntry = table[index];
@@ -636,7 +670,8 @@ machine find_matching_cse(
                 false -> find_matching_cse(inst, operands, operand_total, input_count, table, cse_count, cse_inputs, cse_input_total, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 
     machine compare_uses(
         operands: @[SimpOperandRow],
@@ -655,8 +690,9 @@ machine find_matching_cse(
             && in_count <= cse_inputs.length - in_start
             && in_offset <= in_count
         reaches none
-        terminates by op_count - op_offset {
-        transition op_offset < op_count {
+        terminates by op_count - op_offset
+    {
+        let outcome: bool8 = match op_offset < op_count {
             false -> in_offset == in_count,
             true -> {
                 let op: SimpOperandRow = operands[op_start + op_offset];
@@ -669,7 +705,8 @@ machine find_matching_cse(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -684,8 +721,9 @@ machine copy_uses_to_cse_inputs(
     requires op_start <= operands.length && op_count <= operands.length - op_start && op_offset <= op_count && write_pos <= cse_inputs.length
     ensures result <= cse_inputs.length
     reaches none
-    terminates by op_count - op_offset {
-    transition op_offset < op_count {
+    terminates by op_count - op_offset
+{
+    let outcome: u64 = match op_offset < op_count {
         false -> write_pos,
         true -> {
             let op: SimpOperandRow = operands[op_start + op_offset];
@@ -701,7 +739,8 @@ machine copy_uses_to_cse_inputs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate_all_defs(
@@ -725,8 +764,9 @@ machine invalidate_all_defs(
         && state.copy_len <= copies.length
         && state.alias_len <= aliases.length
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let op: SimpOperandRow = operands[start + offset];
@@ -749,7 +789,7 @@ machine invalidate_all_defs(
             };
             invalidate_all_defs(operands, start, count, offset + 1u64, state, cse_table, cse_inputs, offsets, copies, aliases)
         }
-    }
+    };
 }
 
 public machine simplify_loop_body_block(
@@ -767,7 +807,8 @@ public machine simplify_loop_body_block(
     remove_flags: @mutable [bool8]
 ) -> LoopSimplificationStats
     requires inst_count <= insts.length && operand_total <= operands.length && external_use_count <= external_uses.length && inst_count <= remove_flags.length
-    reaches none {
+    reaches none
+{
     clear_remove_flags(remove_flags, inst_count, 0u64);
     let init_state: SimpState = SimpState {
         stats: LoopSimplificationStats {
@@ -808,14 +849,15 @@ public machine simplify_loop_body_block(
     )
         requires count <= flags.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 flags[index] = false;
                 clear_remove_flags(flags, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine step(
@@ -840,8 +882,9 @@ public machine simplify_loop_body_block(
             && inst_count <= remove_flags.length
             && pos <= inst_count
         reaches none
-        terminates by inst_count - pos {
-        transition pos < inst_count {
+        terminates by inst_count - pos
+    {
+        let outcome: SimpState = match pos < inst_count {
             false -> state,
             true -> {
                 let bounds_ok: bool8 = state.cse_len <= cse_table.length && state.cse_input_len <= cse_inputs.length && state.addr_len <= offsets.length
@@ -937,7 +980,8 @@ public machine simplify_loop_body_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_inst(
@@ -967,9 +1011,10 @@ public machine simplify_loop_body_block(
             && state.addr_len <= offsets.length
             && state.copy_len <= copies.length
             && state.alias_len <= aliases.length
-        reaches none {
+        reaches none
+    {
         let copy_m: SimpleCopyMatch = match_simple_copy(inst, operands, operand_total);
-        match copy_m.matched {
+        let outcome: SimpState = match copy_m.matched {
             true ->
                 handle_copy(
                     inst,
@@ -996,7 +1041,8 @@ public machine simplify_loop_body_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_copy(
@@ -1023,8 +1069,9 @@ public machine simplify_loop_body_block(
             && state.addr_len <= offsets.length
             && state.copy_len <= copies.length
             && state.alias_len <= aliases.length
-        reaches none {
-        match copy_m.source == copy_m.destination {
+        reaches none
+    {
+        let outcome: SimpState = match copy_m.source == copy_m.destination {
             true ->
                 match inst.has_work_provenance {
                     true -> state,
@@ -1107,7 +1154,8 @@ public machine simplify_loop_body_block(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine handle_cse(
@@ -1135,7 +1183,8 @@ public machine simplify_loop_body_block(
             && state.addr_len <= offsets.length
             && state.copy_len <= copies.length
             && state.alias_len <= aliases.length
-        reaches none {
+        reaches none
+    {
         let hit: u64 = find_matching_cse(
             inst,
             operands,
@@ -1147,7 +1196,7 @@ public machine simplify_loop_body_block(
             state.cse_input_len,
             0u64
         );
-        match hit < state.cse_len {
+        let outcome: SimpState = match hit < state.cse_len {
             true -> {
                 let canonical: u32 = cse_table[hit].result;
                 invalidate_register(
@@ -1250,10 +1299,9 @@ public machine simplify_loop_body_block(
                             result: cse_m.result
                         };
                         let next_addr_len: u64 = match inst.op_tag == SIMP_OP_ADDRESS_OFFSET && inst.operand_count == 2u64 && operands.length >= 2u64
-                            && inst.operand_start <= operands.length - 2u64 &&
-                        state.addr_len < offsets.length {
-                            false ->
-                            state.addr_len, true -> {
+                                && inst.operand_start <= operands.length - 2u64 && state.addr_len < offsets.length {
+                            false -> state.addr_len,
+                            true -> {
                                 let base_vreg: u32 = operands[inst.operand_start].vreg;
                                 let dst_vreg: u32 = operands[inst.operand_start + 1u64].vreg;
                                 offsets[state.addr_len] = AddressOffsetDef {
@@ -1264,8 +1312,7 @@ public machine simplify_loop_body_block(
                                 };
                                 state.addr_len + 1u64
                             }
-                        }
-                        ;
+                        };
                         SimpState {
                             stats: state.stats,
                             cse_len: state.cse_len + 1u64,
@@ -1277,6 +1324,7 @@ public machine simplify_loop_body_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

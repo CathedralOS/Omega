@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 7;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "short_outer_request",
         1 -> "formation_failure_forwarded",
         2 -> "sort_provision_forwarded",
@@ -154,7 +154,7 @@ machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

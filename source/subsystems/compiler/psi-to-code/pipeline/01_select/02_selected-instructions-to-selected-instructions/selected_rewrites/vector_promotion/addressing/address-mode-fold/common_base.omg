@@ -94,7 +94,7 @@ machine make_candidate(
 ) -> Candidate {
     let entry_index: u64 = inst.index as u64;
     let scalar: bool8 = inst.width == 1u8 || inst.width == 2u8 || inst.width == 4u8 || inst.width == 8u8;
-    transition inst.can_fold && inst.immediate_admitted && inst.operand_count == 3u8 && (inst.kind == LOAD_INDEXED || inst.kind == STORE_INDEXED)
+    let outcome: Candidate = match inst.can_fold && inst.immediate_admitted && inst.operand_count == 3u8 && (inst.kind == LOAD_INDEXED || inst.kind == STORE_INDEXED)
             && !inst.signed && inst.offset == 0i64 && scalar && (inst.scale == 1u8 || inst.scale == inst.width) && single_def(facts, inst.base)
             && single_def(facts, inst.index) && entry_index < offsets.length {
         true -> {
@@ -105,7 +105,7 @@ machine make_candidate(
             };
             let bytes: u64 = (original.offset as u64) * (inst.scale as u64);
             let width: u32 = inst.width as u32;
-            transition bytes <= 4294967295u64 && width > 0u32 {
+            match bytes <= 4294967295u64 && width > 0u32 {
                 true -> {
                     let offset: u32 = bytes as u32;
                     Candidate {
@@ -124,7 +124,8 @@ machine make_candidate(
             }
         },
         _ -> empty_candidate()
-    }
+    };
+    outcome
 }
 
 // Reset only register entries addressed by this block.
@@ -135,8 +136,9 @@ machine clear_block_scratch(
     position: u64
 )
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position < rows.length {
+    terminates by rows.length - position
+{
+    match position < rows.length {
         true -> {
             let register: u64 = rows[position].index as u64;
             match register < offsets.length && register < uses.length {
@@ -149,7 +151,7 @@ machine clear_block_scratch(
             clear_block_scratch(rows, offsets, uses, position + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine collect(
@@ -162,8 +164,9 @@ machine collect(
     byte_length: u64
 ) -> u64
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position < rows.length && position < candidates.length && byte_length < order.length {
+    terminates by rows.length - position
+{
+    let outcome: u64 = match position < rows.length && position < candidates.length && byte_length < order.length {
         true -> {
             let inst: Instruction = rows[position];
             let destination: u64 = inst.index as u64;
@@ -186,7 +189,8 @@ machine collect(
             collect(rows, facts, offsets, candidates, order, position + 1u64, next)
         },
         _ -> byte_length
-    }
+    };
+    outcome
 }
 
 machine same_address(
@@ -203,7 +207,7 @@ machine position_before(
     lhs: u64,
     rhs: u64
 ) -> bool8 {
-    transition lhs < candidates.length && rhs < candidates.length {
+    let outcome: bool8 = match lhs < candidates.length && rhs < candidates.length {
         true -> {
             let left: Candidate = candidates[lhs];
             let right: Candidate = candidates[rhs];
@@ -211,7 +215,8 @@ machine position_before(
                 && left.scale < right.scale) || (left.base == right.base && left.index == right.index && left.scale == right.scale && lhs < rhs)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine sift_down(
@@ -222,12 +227,13 @@ machine sift_down(
 )
     requires root <= end
     requires end <= order.length
-    terminates by end - root {
-    transition root < end {
+    terminates by end - root
+{
+    match root < end {
         false -> {},
         true -> {
             let remaining_after_root: u64 = (end - root) - 1u64;
-            transition root < remaining_after_root {
+            match root < remaining_after_root {
                 false -> {},
                 true -> {
                     let tail_count: u64 = remaining_after_root - root;
@@ -242,7 +248,7 @@ machine sift_down(
                         },
                         _ -> left
                     };
-                    transition child < end && end - child < end - root && position_before(candidates, order[root], order[child]) {
+                    match child < end && end - child < end - root && position_before(candidates, order[root], order[child]) {
                         true -> {
                             let saved: u64 = order[root];
                             order[root] = order[child];
@@ -254,7 +260,7 @@ machine sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify(
@@ -262,8 +268,9 @@ machine heapify(
     order: @mutable [u64],
     parents: u64
 )
-    terminates by parents {
-    transition parents > 0u64 && parents <= order.length {
+    terminates by parents
+{
+    match parents > 0u64 && parents <= order.length {
         true -> {
             let root: u64 = parents - 1u64;
             let end: u64 = order.length;
@@ -271,7 +278,7 @@ machine heapify(
             heapify(candidates, order, root)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_order(
@@ -279,8 +286,9 @@ machine sort_order(
     order: @mutable [u64],
     end: u64
 )
-    terminates by end {
-    transition end > 1u64 && end <= order.length {
+    terminates by end
+{
+    match end > 1u64 && end <= order.length {
         true -> {
             let last: u64 = end - 1u64;
             let saved: u64 = order[0u64];
@@ -290,7 +298,7 @@ machine sort_order(
             sort_order(candidates, order, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine count_group(
@@ -302,11 +310,12 @@ machine count_group(
     position: u64
 ) -> u64
     requires position <= order.length
-    terminates by order.length - position {
-    transition position < order.length {
+    terminates by order.length - position
+{
+    let outcome: u64 = match position < order.length {
         true -> {
             let at: u64 = order[position];
-            transition at < rows.length && at < candidates.length && same_address(first, candidates[at]) {
+            match at < rows.length && at < candidates.length && same_address(first, candidates[at]) {
                 true -> {
                     let old: u32 = rows[at].index;
                     let register: u64 = old as u64;
@@ -322,7 +331,8 @@ machine count_group(
             }
         },
         _ -> position
-    }
+    };
+    outcome
 }
 
 machine pays_for_add(
@@ -335,15 +345,16 @@ machine pays_for_add(
     end: u64
 ) -> bool8
     requires position <= order.length
-    terminates by order.length - position {
-    transition position < end && position < order.length {
+    terminates by order.length - position
+{
+    let outcome: bool8 = match position < end && position < order.length {
         true -> {
             let at: u64 = order[position];
-            transition at < rows.length {
+            match at < rows.length {
                 true -> {
                     let old: u32 = rows[at].index;
                     let register: u64 = old as u64;
-                    transition old != index && register < facts.length && register < uses.length && facts[register].uses == uses[register] {
+                    match old != index && register < facts.length && register < uses.length && facts[register].uses == uses[register] {
                         true -> true,
                         _ -> pays_for_add(rows, order, facts, uses, index, position + 1u64, end)
                     }
@@ -352,7 +363,8 @@ machine pays_for_add(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine finish_group(
@@ -365,8 +377,9 @@ machine finish_group(
     end: u64
 )
     requires position <= order.length
-    terminates by order.length - position {
-    transition position < end && position < order.length {
+    terminates by order.length - position
+{
+    match position < end && position < order.length {
         true -> {
             let at: u64 = order[position];
             match at < rows.length && at < candidates.length {
@@ -407,7 +420,7 @@ machine finish_group(
             finish_group(rows, candidates, order, uses, later, position + 1u64, end)
         },
         false -> {}
-    }
+    };
 }
 
 machine group_accesses(
@@ -422,11 +435,12 @@ machine group_accesses(
     groups: u64
 ) -> u64
     requires position <= order.length
-    terminates by order.length - position {
-    transition position < order.length {
+    terminates by order.length - position
+{
+    let outcome: u64 = match position < order.length {
         true -> {
             let at: u64 = order[position];
-            transition at < candidates.length && candidates[at].valid && groups <= 4294967295u64 && groups <= 4294967295u64 - (next_register as u64)
+            match at < candidates.length && candidates[at].valid && groups <= 4294967295u64 && groups <= 4294967295u64 - (next_register as u64)
                     && groups <= 4294967295u64 - (next_instruction as u64) {
                 true -> {
                     let candidate: Candidate = candidates[at];
@@ -448,7 +462,7 @@ machine group_accesses(
                         true -> groups + 1u64,
                         _ -> groups
                     };
-                    transition end > position && end <= order.length && order.length - end < order.length - position {
+                    match end > position && end <= order.length && order.length - end < order.length - position {
                         true -> group_accesses(rows, facts, candidates, order, uses, next_register, next_instruction, end, next_groups),
                         _ -> next_groups
                     }
@@ -457,13 +471,14 @@ machine group_accesses(
             }
         },
         _ -> groups
-    }
+    };
+    outcome
 }
 
 machine scale_to_shift(
     scale: u8
 ) -> i64 {
-    match scale {
+    transition scale {
         1u8 -> 0i64,
         2u8 -> 1i64,
         4u8 -> 2i64,
@@ -481,11 +496,12 @@ machine emit_rows(
     out: u64
 ) -> u64
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position < rows.length {
+    terminates by rows.length - position
+{
+    let outcome: u64 = match position < rows.length {
         false -> out,
         true -> {
-            transition position < candidates.length && out < output.length {
+            match position < candidates.length && out < output.length {
                 false -> 0u64,
                 true -> {
                     let original: Instruction = rows[position];
@@ -493,7 +509,7 @@ machine emit_rows(
                     match candidate.insert {
                         true -> {
                             let shift: i64 = scale_to_shift(candidate.scale);
-                            transition shift >= 0i64 && out + 1u64 < output.length {
+                            match shift >= 0i64 && out + 1u64 < output.length {
                                 false -> 0u64,
                                 true -> {
                                     output[out] = Instruction {
@@ -573,7 +589,8 @@ machine emit_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Supply whole-function use counts, including terminator and outgoing-edge
@@ -597,21 +614,21 @@ public machine fold_aarch64_common_base(
     output: @mutable [Instruction]
 ) -> Result {
     let count: u64 = rows.length;
-    transition !settled && add_admitted && count >= 2u64 && count <= candidates.length && count <= order.length && offsets.length >= facts.length
+    let outcome: Result = match !settled && add_admitted && count >= 2u64 && count <= candidates.length && count <= order.length && offsets.length >= facts.length
             && uses.length >= facts.length && count <= 4294967295u64 - (next_register as u64) && count <= 4294967295u64 - (next_instruction as u64)
             && count <= output.length && count / 2u64 <= output.length - count && (next_register as u64) >= facts.length {
         true -> {
             clear_block_scratch(rows, offsets, uses, 0u64);
             let byte_length: u64 = collect(rows, facts, offsets, candidates, order, 0u64, 0u64);
-            transition byte_length >= 2u64 && byte_length <= order.length {
+            match byte_length >= 2u64 && byte_length <= order.length {
                 true -> {
                     heapify(candidates, @mutable order[0u64..byte_length], byte_length / 2u64);
                     sort_order(candidates, @mutable order[0u64..byte_length], byte_length);
                     let groups: u64 = group_accesses(rows, facts, candidates, @order[0u64..byte_length], uses, next_register, next_instruction, 0u64, 0u64);
-                    transition groups > 0u64 {
+                    match groups > 0u64 {
                         true -> {
                             let emitted: u64 = emit_rows(rows, candidates, output, add_constraint, 0u64, 0u64);
-                            transition emitted >= count {
+                            match emitted >= count {
                                 true -> Result { groups: groups, length: emitted },
                                 _ -> Result { groups: 0u64, length: 0u64 }
                             }
@@ -623,5 +640,6 @@ public machine fold_aarch64_common_base(
             }
         },
         _ -> Result { groups: 0u64, length: 0u64 }
-    }
+    };
+    outcome
 }

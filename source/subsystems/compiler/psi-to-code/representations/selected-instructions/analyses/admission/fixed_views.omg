@@ -60,8 +60,9 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool8
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    transition (span > 0u64) {
+    terminates by span
+{
+    let outcome: bool8 = match (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
@@ -70,10 +71,10 @@ machine binary_search_u16_slice_loop(
                 true -> {
                     let mid: u64 = lo + half;
                     let value: u16 = buffer[mid];
-                    transition (value == needle) {
+                    match (value == needle) {
                         true -> true,
                         false -> {
-                            transition (value < needle) {
+                            match (value < needle) {
                                 true -> binary_search_u16_slice_loop(buffer, mid + 1u64, span_m1 - half, needle),
                                 false -> binary_search_u16_slice_loop(buffer, lo, half, needle)
                             }
@@ -83,7 +84,8 @@ machine binary_search_u16_slice_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine slice_is_non_decreasing_u16(
@@ -92,16 +94,18 @@ machine slice_is_non_decreasing_u16(
     hi: u64
 ) -> bool8
     requires lo <= hi && hi <= buffer.length
-    terminates by hi - lo {
-    transition (hi < 2u64 || lo >= hi - 1u64) {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match (hi < 2u64 || lo >= hi - 1u64) {
         true -> true,
         false -> {
-            transition (buffer[lo] > buffer[lo + 1u64]) {
+            match (buffer[lo] > buffer[lo + 1u64]) {
                 true -> false,
                 false -> slice_is_non_decreasing_u16(buffer, lo + 1u64, hi)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_pinned_owner(
@@ -113,15 +117,16 @@ machine scan_pinned_owner(
     has_entry: bool8
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition (offset >= byte_length) {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match (offset >= byte_length) {
         true -> has_entry,
         false -> {
-            transition (start > constraints.length || offset >= constraints.length - start) {
+            match (start > constraints.length || offset >= constraints.length - start) {
                 true -> false,
                 false -> {
                     let count: VirtualFixedConstraint = constraints[start + offset];
-                    transition (count.site_kind > SITE_OPERAND_DEF || count.view != owner) {
+                    match (count.site_kind > SITE_OPERAND_DEF || count.view != owner) {
                         true -> false,
                         false -> {
                             let next_entry: bool8 = has_entry || count.site_kind == SITE_ENTRY;
@@ -131,7 +136,8 @@ machine scan_pinned_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pinned_execution_owner(
@@ -144,18 +150,18 @@ public machine pinned_execution_owner(
     c_start: u64,
     c_len: u64
 ) -> FixedViewResult {
-    transition (!has_owner || c_len == 0u64 || avail_start > available.length || avail_len > available.length - avail_start || c_start > constraints.length
-            || c_len > constraints.length - c_start) {
+    let outcome: FixedViewResult = match (!has_owner || c_len == 0u64 || avail_start > available.length || avail_len > available.length - avail_start
+            || c_start > constraints.length || c_len > constraints.length - c_start) {
         true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
         false -> {
-            transition (!slice_is_non_decreasing_u16(available, avail_start, avail_start + avail_len)) {
+            match (!slice_is_non_decreasing_u16(available, avail_start, avail_start + avail_len)) {
                 true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
                 false -> {
                     let owner_is_available: bool8 = binary_search_u16_slice(available, avail_start, avail_len, owner);
-                    transition (owner_is_available) {
+                    match (owner_is_available) {
                         true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
                         false -> {
-                            transition (scan_pinned_owner(constraints, c_start, c_len, 0u64, owner, false)) {
+                            match (scan_pinned_owner(constraints, c_start, c_len, 0u64, owner, false)) {
                                 true -> FixedViewResult { status: FIXED_ONE, view: owner },
                                 false -> FixedViewResult { status: FIXED_NONE, view: 0u16 }
                             }
@@ -164,7 +170,8 @@ public machine pinned_execution_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_u16(
@@ -181,10 +188,10 @@ machine combine_fixed_view(
     accumulator: FixedViewResult,
     view: u16
 ) -> FixedViewResult {
-    transition (accumulator.status == FIXED_NONE) {
+    let outcome: FixedViewResult = match (accumulator.status == FIXED_NONE) {
         true -> FixedViewResult { status: FIXED_ONE, view: view },
         false -> {
-            transition (accumulator.status == FIXED_ONE && accumulator.view == view) {
+            match (accumulator.status == FIXED_ONE && accumulator.view == view) {
                 true -> accumulator,
                 false -> FixedViewResult {
                         status: FIXED_AMBIGUOUS,
@@ -192,7 +199,8 @@ machine combine_fixed_view(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data EntryTransitionsResult [copy] {
@@ -221,20 +229,21 @@ machine for_early_clobber_loop(
     accumulator: FixedViewResult
 ) -> FixedViewResult
     requires offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: FixedViewResult = match (offset >= c_len) {
         true -> accumulator,
         false -> {
-            transition (c_start > constraints.length || offset >= constraints.length - c_start) {
+            match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
                 false -> {
                     let count: VirtualFixedConstraint = constraints[c_start + offset];
-                    transition (count.site_kind > SITE_OPERAND_DEF) {
+                    match (count.site_kind > SITE_OPERAND_DEF) {
                         true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: count.view },
                         false -> {
                             let matches: bool8 = count.site_kind == SITE_OPERAND_DEF && count.position == early.position && count.instruction == early.instruction
                                 && count.operand == early.def_operand;
-                            transition (matches) {
+                            match (matches) {
                                 true -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, combine_fixed_view(accumulator, count.view)),
                                 false -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, accumulator)
                             }
@@ -243,7 +252,8 @@ machine for_early_clobber_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine at_live_point(
@@ -256,10 +266,10 @@ public machine at_live_point(
     entry_block: u32,
     entry_point: u32
 ) -> FixedViewResult {
-    transition (c_start > constraints.length || c_len > constraints.length - c_start) {
+    let outcome: FixedViewResult = match (c_start > constraints.length || c_len > constraints.length - c_start) {
         true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
         false -> {
-            transition (c_len == 0u64) {
+            match (c_len == 0u64) {
                 true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
                 false ->
                     at_live_point_loop(
@@ -276,7 +286,8 @@ public machine at_live_point(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine at_live_point_loop(
@@ -292,20 +303,21 @@ machine at_live_point_loop(
     accumulator: FixedViewResult
 ) -> FixedViewResult
     requires offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: FixedViewResult = match (offset >= c_len) {
         true -> accumulator,
         false -> {
-            transition (c_start > constraints.length || offset >= constraints.length - c_start) {
+            match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: 0u16 },
                 false -> {
                     let count: VirtualFixedConstraint = constraints[c_start + offset];
-                    transition (count.site_kind > SITE_OPERAND_DEF) {
+                    match (count.site_kind > SITE_OPERAND_DEF) {
                         true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: count.view },
                         false -> {
                             let applies: bool8 = (count.site_kind == SITE_ENTRY && has_entry && entry_block == block && entry_point == point)
                                 || ((count.site_kind == SITE_OPERAND_USE || count.site_kind == SITE_OPERAND_DEF) && count.point == point);
-                            transition (applies) {
+                            match (applies) {
                                 true ->
                                     at_live_point_loop(
                                         constraints,
@@ -338,7 +350,8 @@ machine at_live_point_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u16(
@@ -347,9 +360,10 @@ machine sift_down_u16(
     root_index: u64
 )
     requires heap_len <= buffer.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition (tail_count > root_index + 1u64) {
+    match (tail_count > root_index + 1u64) {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -363,7 +377,7 @@ machine sift_down_u16(
                 },
                 false -> left_child
             };
-            transition (largest_child > root_index && heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index]) {
+            match (largest_child > root_index && heap_len - largest_child < heap_len - root_index && buffer[largest_child] > buffer[root_index]) {
                 true -> {
                     let temporary: u16 = buffer[root_index];
                     buffer[root_index] = buffer[largest_child];
@@ -374,7 +388,7 @@ machine sift_down_u16(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_u16_heap(
@@ -383,15 +397,16 @@ machine build_u16_heap(
     remaining: u64
 )
     requires count <= buffer.length && remaining <= count
-    terminates by remaining {
-    transition (remaining > 0u64) {
+    terminates by remaining
+{
+    match (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_u16(buffer, count, node_index);
             build_u16_heap(buffer, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_u16_heap(
@@ -399,8 +414,9 @@ machine extract_u16_heap(
     heap_len: u64
 )
     requires heap_len <= buffer.length
-    terminates by heap_len {
-    transition (heap_len > 1u64) {
+    terminates by heap_len
+{
+    match (heap_len > 1u64) {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_value: u16 = buffer[0u64];
@@ -410,7 +426,7 @@ machine extract_u16_heap(
             extract_u16_heap(buffer, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_sorted_u16_loop(
@@ -421,12 +437,13 @@ machine dedup_sorted_u16_loop(
 ) -> u64
     requires count <= buffer.length && read_index <= count && write_index <= read_index && write_index > 0u64
     ensures result <= count
-    terminates by count - read_index {
-    transition (read_index < count) {
+    terminates by count - read_index
+{
+    let outcome: u64 = match (read_index < count) {
         true -> {
             let value: u16 = buffer[read_index];
             let prev: u16 = buffer[write_index - 1u64];
-            transition (value == prev) {
+            match (value == prev) {
                 true -> dedup_sorted_u16_loop(buffer, count, read_index + 1u64, write_index),
                 false -> {
                     buffer[write_index] = value;
@@ -435,7 +452,8 @@ machine dedup_sorted_u16_loop(
             }
         },
         false -> write_index
-    }
+    };
+    outcome
 }
 
 machine sort_dedup_u16(
@@ -443,15 +461,17 @@ machine sort_dedup_u16(
     count: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= count {
-    transition (count <= 1u64) {
+    ensures result <= count
+{
+    let outcome: u64 = match (count <= 1u64) {
         true -> count,
         false -> {
             build_u16_heap(buffer, count, count / 2u64);
             extract_u16_heap(buffer, count);
             dedup_sorted_u16_loop(buffer, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 data CompactAppendResult [copy] {
@@ -465,18 +485,19 @@ machine append_view_compacting(
     value: u16
 ) -> CompactAppendResult
     requires byte_length <= buffer.length
-    ensures result.count <= buffer.length {
-    transition (byte_length < buffer.length) {
+    ensures result.count <= buffer.length
+{
+    let outcome: CompactAppendResult = match (byte_length < buffer.length) {
         true -> {
             buffer[byte_length] = value;
             CompactAppendResult { ok: true, count: byte_length + 1u64 }
         },
         false -> {
             let compacted: u64 = sort_dedup_u16(buffer, byte_length);
-            transition (binary_search_u16_slice(buffer, 0u64, compacted, value)) {
+            match (binary_search_u16_slice(buffer, 0u64, compacted, value)) {
                 true -> CompactAppendResult { ok: true, count: compacted },
                 false -> {
-                    transition (compacted < buffer.length) {
+                    match (compacted < buffer.length) {
                         true -> {
                             buffer[compacted] = value;
                             CompactAppendResult { ok: true, count: compacted + 1u64 }
@@ -486,7 +507,8 @@ machine append_view_compacting(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_distinct_views(
@@ -499,19 +521,20 @@ machine collect_distinct_views(
 ) -> CompactAppendResult
     requires offset <= c_len && count <= scratch.length
     ensures result.count <= scratch.length
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: CompactAppendResult = match (offset >= c_len) {
         true -> CompactAppendResult { ok: true, count: sort_dedup_u16(scratch, count) },
         false -> {
-            transition (c_start > constraints.length || offset >= constraints.length - c_start) {
+            match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> CompactAppendResult { ok: false, count: 0u64 },
                 false -> {
                     let third: VirtualFixedConstraint = constraints[c_start + offset];
-                    transition (third.site_kind > SITE_OPERAND_DEF) {
+                    match (third.site_kind > SITE_OPERAND_DEF) {
                         true -> CompactAppendResult { ok: false, count: 0u64 },
                         false -> {
                             let step: CompactAppendResult = append_view_compacting(scratch, count, third.view);
-                            transition (!step.ok) {
+                            match (!step.ok) {
                                 true -> CompactAppendResult { ok: false, count: 0u64 },
                                 false -> collect_distinct_views(constraints, c_start, c_len, offset + 1u64, scratch, step.count)
                             }
@@ -520,7 +543,8 @@ machine collect_distinct_views(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_transitions_for_constraint(
@@ -532,18 +556,19 @@ machine emit_transitions_for_constraint(
     out_len: u64
 ) -> EntryTransitionsResult
     requires p_idx <= pinned_len
-    terminates by pinned_len - p_idx {
-    transition (p_idx >= pinned_len) {
+    terminates by pinned_len - p_idx
+{
+    let outcome: EntryTransitionsResult = match (p_idx >= pinned_len) {
         true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
-            transition (p_idx >= pinned.length) {
+            match (p_idx >= pinned.length) {
                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
                     let from_v: u16 = pinned[p_idx];
-                    transition (from_v == third.view) {
+                    match (from_v == third.view) {
                         true -> emit_transitions_for_constraint(pinned, pinned_len, p_idx + 1u64, third, out, out_len),
                         false -> {
-                            transition (out_len >= out.length) {
+                            match (out_len >= out.length) {
                                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                                 false -> {
                                     out[out_len] = EntryFixedViewTransition {
@@ -562,7 +587,8 @@ machine emit_transitions_for_constraint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_transitions_loop(
@@ -576,18 +602,19 @@ machine emit_transitions_loop(
     out_len: u64
 ) -> EntryTransitionsResult
     requires offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: EntryTransitionsResult = match (offset >= c_len) {
         true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
-            transition (c_start > constraints.length || offset >= constraints.length - c_start) {
+            match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
                     let third: VirtualFixedConstraint = constraints[c_start + offset];
-                    transition (third.site_kind == SITE_OPERAND_USE) {
+                    match (third.site_kind == SITE_OPERAND_USE) {
                         true -> {
                             let step: EntryTransitionsResult = emit_transitions_for_constraint(pinned, pinned_len, 0u64, third, out, out_len);
-                            transition (!step.ok) {
+                            match (!step.ok) {
                                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                                 false -> emit_transitions_loop(constraints, c_start, c_len, offset + 1u64, pinned, pinned_len, out, step.count)
                             }
@@ -597,7 +624,8 @@ machine emit_transitions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_two_distinct_views(
@@ -608,21 +636,23 @@ machine has_two_distinct_views(
     first_view: u16
 ) -> bool8
     requires offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: bool8 = match (offset >= c_len) {
         true -> false,
         false -> {
-            transition (c_start > constraints.length || offset >= constraints.length - c_start) {
+            match (c_start > constraints.length || offset >= constraints.length - c_start) {
                 true -> false,
                 false -> {
-                    transition (constraints[c_start + offset].view != first_view) {
+                    match (constraints[c_start + offset].view != first_view) {
                         true -> true,
                         false -> has_two_distinct_views(constraints, c_start, c_len, offset + 1u64, first_view)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_constraints_valid_site_kind(
@@ -632,16 +662,18 @@ machine all_constraints_valid_site_kind(
     offset: u64
 ) -> bool8
     requires c_start <= constraints.length && c_len <= constraints.length - c_start && offset <= c_len
-    terminates by c_len - offset {
-    transition (offset >= c_len) {
+    terminates by c_len - offset
+{
+    let outcome: bool8 = match (offset >= c_len) {
         true -> true,
         false -> {
-            transition (constraints[c_start + offset].site_kind > SITE_OPERAND_DEF) {
+            match (constraints[c_start + offset].site_kind > SITE_OPERAND_DEF) {
                 true -> false,
                 false -> all_constraints_valid_site_kind(constraints, c_start, c_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_entry_transitions(
@@ -651,24 +683,24 @@ public machine try_entry_transitions(
     pinned_scratch: @mutable [u16],
     out: @mutable [EntryFixedViewTransition]
 ) -> EntryTransitionsResult {
-    transition (c_start > constraints.length || c_len > constraints.length - c_start) {
+    let outcome: EntryTransitionsResult = match (c_start > constraints.length || c_len > constraints.length - c_start) {
         true -> EntryTransitionsResult { ok: false, count: 0u64 },
         false -> {
-            transition (!all_constraints_valid_site_kind(constraints, c_start, c_len, 0u64)) {
+            match (!all_constraints_valid_site_kind(constraints, c_start, c_len, 0u64)) {
                 true -> EntryTransitionsResult { ok: false, count: 0u64 },
                 false -> {
-                    transition (c_len < 2u64 || c_start >= constraints.length) {
+                    match (c_len < 2u64 || c_start >= constraints.length) {
                         true -> EntryTransitionsResult { ok: true, count: 0u64 },
                         false -> {
                             let first_view: u16 = constraints[c_start].view;
-                            transition (!has_two_distinct_views(constraints, c_start, c_len, 1u64, first_view)) {
+                            match (!has_two_distinct_views(constraints, c_start, c_len, 1u64, first_view)) {
                                 true -> EntryTransitionsResult { ok: true, count: 0u64 },
                                 false -> {
                                     let pinned: CompactAppendResult = collect_distinct_views(constraints, c_start, c_len, 0u64, pinned_scratch, 0u64);
-                                    transition (!pinned.ok) {
+                                    match (!pinned.ok) {
                                         true -> EntryTransitionsResult { ok: false, count: 0u64 },
                                         false -> {
-                                            transition (pinned.count < 2u64) {
+                                            match (pinned.count < 2u64) {
                                                 true -> EntryTransitionsResult { ok: true, count: 0u64 },
                                                 false -> emit_transitions_loop(constraints, c_start, c_len, 0u64, pinned_scratch, pinned.count, out, 0u64)
                                             }
@@ -681,7 +713,8 @@ public machine try_entry_transitions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_transitions(

@@ -24,15 +24,15 @@ public machine parse_machine_parameter_contracts(
     generation: u32
 ) -> Result {
     let keyword: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
+    let outcome: Result = match {
         |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE -> Result::Absent,
         !|keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "requires") -> Result::Absent,
         _ -> {
-            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, keyword), generation) {
+            match |input|::take_identifier(stream, |input|::cursor_advance(stream, keyword), generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
+                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_COLON_COLON {
                         true -> Result::Refused { issue: Issue::Qualified, site: rest },
                         false ->
                             Result::Refused {
@@ -46,5 +46,6 @@ public machine parse_machine_parameter_contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 }

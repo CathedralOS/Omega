@@ -141,7 +141,7 @@ public machine normalized_foreign_terminal_mechanism(
     validated_matches_plan: u64,
     validated_commitment: u64
 ) -> ForeignMechanismResult {
-    match validated_ok == 1 && validated_matches_plan == 1 {
+    transition validated_ok == 1 && validated_matches_plan == 1 {
         true -> ForeignMechanismResult {
                 status: EM_OK,
                 locator_digest: locator_digest,
@@ -165,8 +165,9 @@ machine find_unique_flat_boundary(
 ) -> u64
     requires count <= decls.length && index <= count && first_idx <= count && matches <= index
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match decls[index].id == boundary {
                 true ->
@@ -181,7 +182,8 @@ machine find_unique_flat_boundary(
                 true -> first_idx,
                 false -> count
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_structural_type(
@@ -194,8 +196,9 @@ machine find_unique_structural_type(
 ) -> u64
     requires count <= types.length && index <= count && first_idx <= count && matches <= index
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true ->
             match types[index].id == type_id {
                 true ->
@@ -210,7 +213,8 @@ machine find_unique_structural_type(
                 true -> first_idx,
                 false -> count
             }
-    }
+    };
+    outcome
 }
 
 machine accesses_match_span_loop(
@@ -226,15 +230,17 @@ machine accesses_match_span_loop(
         && decl_start <= decl_params.length
         && count <= decl_params.length - decl_start
         && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match call_accesses[call_start + index] != decl_params[decl_start + index].access {
                 true -> false,
                 false -> accesses_match_span_loop(call_accesses, call_start, decl_params, decl_start, count, index + 1)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine stream_check_flat_syscall_calls(
@@ -251,8 +257,9 @@ machine stream_check_flat_syscall_calls(
         && decl.structural_start <= structurals.length
         && decl.structural_count <= structurals.length - decl.structural_start
         && index <= call_count
-    terminates by call_count - index {
-    transition index < call_count {
+    terminates by call_count - index
+{
+    let outcome: u64 = match index < call_count {
         true -> {
             let count: FlatSyscallCallSite = calls[index];
             match count.boundary != boundary {
@@ -284,7 +291,8 @@ machine stream_check_flat_syscall_calls(
                 true -> EM_OK,
                 false -> ERR_NO_CALL_OCCURRENCE
             }
-    }
+    };
+    outcome
 }
 
 machine count_param_lanes_span(
@@ -298,8 +306,9 @@ machine count_param_lanes_span(
     exp_structurals: u64
 ) -> bool8
     requires order_start <= order.length && order_len <= order.length - order_start && index <= order_len && scalars <= index && structurals <= index
-    terminates by order_len - index {
-    transition index < order_len {
+    terminates by order_len - index
+{
+    let outcome: bool8 = match index < order_len {
         true -> {
             let lane: u64 = order[order_start + index];
             match lane == LANE_SCALAR {
@@ -314,7 +323,8 @@ machine count_param_lanes_span(
         false -> {
             scalars == exp_scalars && structurals == exp_structurals
         }
-    }
+    };
+    outcome
 }
 
 machine encode_scalars_span_loop(
@@ -325,8 +335,9 @@ machine encode_scalars_span_loop(
     accumulator: u64
 ) -> SyscallMechanismResult
     requires scalar_start <= scalars.length && count <= scalars.length - scalar_start && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: SyscallMechanismResult = match index < count {
         true -> {
             let state: ScalarParamDesc = scalars[scalar_start + index];
             match state.kind == SCALAR_CALLABLE {
@@ -363,7 +374,8 @@ machine encode_scalars_span_loop(
                 syscall_number: 0,
                 contract_commitment: accumulator
             }
-    }
+    };
+    outcome
 }
 
 machine encode_structurals_span_loop(
@@ -376,8 +388,9 @@ machine encode_structurals_span_loop(
     accumulator: u64
 ) -> SyscallMechanismResult
     requires param_start <= params.length && count <= params.length - param_start && type_count <= types.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: SyscallMechanismResult = match index < count {
         true -> {
             let parameter: StructuralParamDesc = params[param_start + index];
             match parameter.has_root_quals != 0 || parameter.has_projected_quals != 0 {
@@ -438,7 +451,8 @@ machine encode_structurals_span_loop(
                 syscall_number: 0,
                 contract_commitment: accumulator
             }
-    }
+    };
+    outcome
 }
 
 machine syscall_mechanism_err(
@@ -466,10 +480,11 @@ machine encode_flat_syscall_mechanism(
     types: @[StructuralTypeDecl],
     type_count: u64
 ) -> SyscallMechanismResult
-    requires call_count <= calls.length && type_count <= types.length {
+    requires call_count <= calls.length && type_count <= types.length
+{
     let spans_valid: bool8 = decl.order_start <= parameter_orders.length && decl.order_len <= parameter_orders.length - decl.order_start && decl.scalar_start <= scalars.length
         && decl.scalar_count <= scalars.length - decl.scalar_start && decl.structural_start <= structurals.length && decl.structural_count <= structurals.length - decl.structural_start;
-    match {
+    let outcome: SyscallMechanismResult = match {
         decl.identity == 0 -> syscall_mechanism_err(ERR_EMPTY_BOUNDARY_IDENTITY),
         decl.requires_count != 0 -> syscall_mechanism_err(ERR_STRUCTURAL_REQS_UNSUPPORTED),
         !spans_valid -> syscall_mechanism_err(ERR_CAPACITY),
@@ -523,7 +538,8 @@ machine encode_flat_syscall_mechanism(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine conservative_syscall_terminal_mechanism_csr(
@@ -543,7 +559,7 @@ public machine conservative_syscall_terminal_mechanism_csr(
     types: @[StructuralTypeDecl],
     type_count: u64
 ) -> SyscallMechanismResult {
-    match {
+    let outcome: SyscallMechanismResult = match {
         plan_psi != closed_psi -> syscall_mechanism_err(ERR_PLAN_PSI_MISMATCH),
         target != TARGET_LINUX_X64 && target != TARGET_LINUX_ARM64 && target != TARGET_LINUX_RISCV64 -> syscall_mechanism_err(ERR_UNSUPPORTED_TARGET),
         syscall_number > U32_MAX -> syscall_mechanism_err(ERR_SYSCALL_NUMBER_RANGE),
@@ -569,7 +585,8 @@ public machine conservative_syscall_terminal_mechanism_csr(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -583,8 +600,9 @@ machine verify_posix_pairs_loop(
     accumulator: u64
 ) -> PosixCheckResult
     requires count <= pairs.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: PosixCheckResult = match index < count {
         true -> {
             let position: PosixCallPair = pairs[index];
             match position.selected_site != position.original_site || position.selected_structural_count != 0 || position.original_structural_count != 0
@@ -597,7 +615,8 @@ machine verify_posix_pairs_loop(
             }
         },
         false -> PosixCheckResult { status: EM_OK, checked_contract_digest: accumulator }
-    }
+    };
+    outcome
 }
 
 public machine verify_posix_checked_mechanism(
@@ -613,7 +632,7 @@ public machine verify_posix_checked_mechanism(
     pairs: @[PosixCallPair],
     pair_count: u64
 ) -> PosixCheckResult {
-    match plan_psi != artifact_psi || locator_matches != 1 || impl_contract_matches != 1 || signature_admitted != 1 || unmatched_original_calls != 0
+    transition plan_psi != artifact_psi || locator_matches != 1 || impl_contract_matches != 1 || signature_admitted != 1 || unmatched_original_calls != 0
             || pair_count == 0 || pair_count > pairs.length {
         true -> PosixCheckResult {
                 status: ERR_POSIX_CONTRACT_REFUSED,
@@ -632,8 +651,9 @@ machine classify_posix_leaves_loop(
     upgraded_count: u64
 ) -> u64
     requires count <= leaves.length && index <= count && upgraded_count <= index
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let leaf: PosixLeaf = leaves[index];
             // Short-circuit AdmittedPlan before contract lookup.
@@ -651,7 +671,8 @@ machine classify_posix_leaves_loop(
             }
         },
         false -> upgraded_count
-    }
+    };
+    outcome
 }
 
 public machine classify_checked_posix_calls(

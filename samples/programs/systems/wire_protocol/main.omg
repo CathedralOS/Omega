@@ -310,14 +310,14 @@ machine packet_readings(
     info: @|reflect|::FieldInfo,
     readings: @SensorReadings
 ) {
-    transition readings.count <= readings.values.length {
+    match readings.count <= readings.values.length {
         true -> {
             |compact_binary|::compact_packed_field::<i32>(context, info, @readings.values[0u64..readings.count]);
         },
         false -> {
             context.valid = false;
         }
-    }
+    };
 }
 
 machine packet_encode<const N: u64>(
@@ -327,10 +327,10 @@ machine packet_encode<const N: u64>(
 ) {
     mutable scratch: [u8; N];
     mutable fields: [|wire|::EncodedField; 3];
-    transition |compact_binary|::encode::<SensorPacketValue, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
+    match |compact_binary|::encode::<SensorPacketValue, packet_fields>(value, @mutable out[..], @mutable scratch[..], @mutable fields[..], 10000u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
-    }
+    };
 
     machine finish(
         written: @mutable u64,
@@ -355,10 +355,10 @@ machine packet_header(
     mutable bytes: [u8; 16];
     mutable scratch: [u8; 16];
     mutable fields: [|wire|::EncodedField; 1];
-    transition |compact_binary|::encode::<RoomHeaderValue, packet_header_fields>(value, @mutable bytes[..], @mutable scratch[..], @mutable fields[..], 100u64) {
+    match |compact_binary|::encode::<RoomHeaderValue, packet_header_fields>(value, @mutable bytes[..], @mutable scratch[..], @mutable fields[..], 100u64) {
         |wire|::EncodeResult::Encoded { next } -> bounded(context, info, @bytes[..], next),
         _ -> invalid(context)
-    }
+    };
 
     machine bounded(
         context: @mutable |wire|::EncodeContext,
@@ -437,10 +437,11 @@ machine packet_construct(
     ) -> |wire|::DecodeResult<SensorPacketValue>
         requires fields.length == 3u64, start <= end, end <= bytes.length {
         mutable words: [u64; 4];
-        transition |compact_binary|::read_packed(@bytes[start..end], @mutable words[..], 100u64) {
+        let outcome: |wire|::DecodeResult<SensorPacketValue> = match |compact_binary|::read_packed(@bytes[start..end], @mutable words[..], 100u64) {
             |wire|::PackedRead::Read { count } -> root(bytes, fields, @words[..], count),
             _ -> |wire|::DecodeResult::Invalid
-        }
+        };
+        outcome
     }
 
     machine root(
@@ -491,10 +492,11 @@ machine packet_construct(
         header: @mutable [|wire|::ScalarSlot]
     ) -> |wire|::DecodeResult<SensorPacketValue>
         requires words.length == 4u64 && header.length == 1u64 {
-        transition |compact_binary|::read_payload_fields(bytes, header, 1u64, 0u64, 100u64) {
+        let outcome: |wire|::DecodeResult<SensorPacketValue> = match |compact_binary|::read_payload_fields(bytes, header, 1u64, 0u64, 100u64) {
             |wire|::FrameRead::Read { next } -> closed_header(bytes, next, depth, words, count, header[0u64].unsigned),
             _ -> |wire|::DecodeResult::Invalid
-        }
+        };
+        outcome
     }
 
     machine closed_header(
@@ -506,7 +508,7 @@ machine packet_construct(
         room: u64
     ) -> |wire|::DecodeResult<SensorPacketValue>
         requires words.length == 4u64 {
-        transition next == bytes.length {
+        let outcome: |wire|::DecodeResult<SensorPacketValue> = match next == bytes.length {
             true ->
                 values(
                     room,
@@ -518,7 +520,8 @@ machine packet_construct(
                     |compact_binary|::signed_from_word(words[3u64])
                 ),
             false -> |wire|::DecodeResult::Invalid
-        }
+        };
+        outcome
     }
 
     machine values(
@@ -579,10 +582,10 @@ machine packet_decode<const N: u64>(
     verdict: @mutable PacketVerdict
 ) {
     mutable fields: [|wire|::ScalarSlot; 3];
-    transition |compact_binary|::decode_record::<SensorPacketValue, packet_plan, packet_construct>(@bytes[..], @mutable fields[..], read, 10000u64) {
+    match |compact_binary|::decode_record::<SensorPacketValue, packet_plan, packet_construct>(@bytes[..], @mutable fields[..], read, 10000u64) {
         |wire|::DecodeResult::Sound { value as decoded } -> commit(value, decoded, verdict),
         _ -> invalid(verdict)
-    }
+    };
 
     machine commit(
         value: @mutable SensorPacketValue,
@@ -689,11 +692,12 @@ machine policy_matches(
         remaining_steps: u64
     ) -> bool8
         requires index < schema.field_count && index < 32u64 && remaining_steps > 1u64 {
-        transition policy_member_matches(
+        let selected_branch: bool8 = policy_member_matches(
                 @schema.fields[index].kind,
                 @plan.fields[index],
                 |numeric_conversion|::narrow_i64_to_u64_wrapping(schema.fields[index].number)
-            ) {
+            );
+        transition selected_branch {
             true -> policy_matches(schema, plan, index + 1u64, remaining_steps - 1u64),
             false -> false
         }

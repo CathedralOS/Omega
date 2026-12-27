@@ -3,10 +3,15 @@ machine walk(start: u64, end: u64, remaining: u64) -> u8
     terminates by remaining
 {
     transition start < end && end <= remaining {
-        true -> {
-            walk(start, end, remaining - (end - start))
-        },
+        true -> walk_advance(start, end, remaining),
         _ -> 42
     }
+
+    machine walk_advance(start: u64, end: u64, remaining: u64) -> u8
+    requires remaining <= 4194304
+    terminates by remaining
+        requires start < end && end <= remaining {
+            walk(start, end, remaining - (end - start))
+        }
 }
 machine main() -> u8 { walk(1, 4, 7) }

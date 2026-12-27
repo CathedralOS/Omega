@@ -37,8 +37,9 @@ public machine join_match_arm_types(
         has_anonymous: bool8
     ) -> TypeJoinResult
         requires index <= arms.length
-        terminates by arms.length - index {
-        transition index == arms.length {
+        terminates by arms.length - index
+    {
+        let outcome: TypeJoinResult = match index == arms.length {
             true ->
                 match has_anonymous && !declared_is_numeric {
                     true -> TypeJoinResult { .. },
@@ -46,14 +47,15 @@ public machine join_match_arm_types(
                 },
             false -> {
                 let arm: MatchArmType = arms[index];
-                transition {
+                match {
                     arm.is_anonymous_numeric -> join(arms, index + 1, declared, declared_is_numeric, true),
                     !arm.has_type || (declared.valid && declared.type_id != arm.type_id) -> TypeJoinResult { .. },
                     declared.valid -> join(arms, index + 1, declared, declared_is_numeric, has_anonymous),
                     _ -> join(arms, index + 1, TypeJoinResult { valid: true, type_id: arm.type_id }, arm.is_numeric_builtin, has_anonymous)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -64,7 +66,7 @@ public machine resolve_arithmetic_binary_type(
     right: BinaryOperandInfo
 ) -> TypeJoinResult {
     let invalid: TypeJoinResult = TypeJoinResult { valid: false, type_id: 0u32 };
-    match (!left.is_anonymous && !left.has_type) || (!right.is_anonymous && !right.has_type) {
+    let outcome: TypeJoinResult = match (!left.is_anonymous && !left.has_type) || (!right.is_anonymous && !right.has_type) {
         true -> invalid,
         false ->
             match is_shift {
@@ -101,5 +103,6 @@ public machine resolve_arithmetic_binary_type(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

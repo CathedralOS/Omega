@@ -18,7 +18,7 @@ machine assert_eq_u32(
 )
     crashes? Trap
 {
-    match actual == expected {
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -514,7 +514,7 @@ machine assert_entry(
 )
     crashes? Trap
 {
-    match actual == expected {
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;

@@ -38,20 +38,21 @@ public machine direct_call_role_matches(
     call_role: u64,
     op_result_role: u64
 ) -> u64 {
-    transition (call_role > ROLE_STRUCTURAL || op_result_role > ROLE_STRUCTURAL) {
+    let outcome: u64 = match (call_role > ROLE_STRUCTURAL || op_result_role > ROLE_STRUCTURAL) {
         true -> ROLE_MALFORMED,
         false -> {
-            transition (call_role == op_result_role) {
+            match (call_role == op_result_role) {
                 true -> ROLE_OK,
                 false -> {
-                    transition (call_role == ROLE_STRUCTURAL) {
+                    match (call_role == ROLE_STRUCTURAL) {
                         true -> ROLE_MISSING_STRUCTURAL_RESULT,
                         false -> ROLE_MALFORMED
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_params_slice_loop(
@@ -65,8 +66,9 @@ machine partition_params_slice_loop(
     requires index <= specs.length
     requires owned_count <= out_owned_array_positions.length
     requires opaque_count <= out_opaque_positions.length
-    terminates by specs.length - index {
-    transition (index >= specs.length) {
+    terminates by specs.length - index
+{
+    let outcome: ProviderPartitionSliceResult = match (index >= specs.length) {
         true -> ProviderPartitionSliceResult {
                 ok: true,
                 owned_array_count: owned_count,
@@ -74,9 +76,9 @@ machine partition_params_slice_loop(
             },
         false -> {
             let spec: ProviderParamSpec = specs[index];
-            transition (spec.is_owned && spec.is_scalar_array) {
+            match (spec.is_owned && spec.is_scalar_array) {
                 true -> {
-                    transition (owned_count >= out_owned_array_positions.length) {
+                    match (owned_count >= out_owned_array_positions.length) {
                         true -> ProviderPartitionSliceResult {
                                 ok: false,
                                 owned_array_count: owned_count,
@@ -89,7 +91,7 @@ machine partition_params_slice_loop(
                     }
                 },
                 false -> {
-                    transition (opaque_count >= out_opaque_positions.length) {
+                    match (opaque_count >= out_opaque_positions.length) {
                         true -> ProviderPartitionSliceResult {
                                 ok: false,
                                 owned_array_count: owned_count,
@@ -103,7 +105,8 @@ machine partition_params_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProviderParamBucketCounts [copy] {
@@ -120,17 +123,19 @@ machine count_provider_param_buckets_loop(
     requires spec_index <= specs.length
     requires owned_count <= spec_index
     requires opaque_count <= spec_index
-    terminates by specs.length - spec_index {
-    transition (spec_index >= specs.length) {
+    terminates by specs.length - spec_index
+{
+    let outcome: ProviderParamBucketCounts = match (spec_index >= specs.length) {
         true -> ProviderParamBucketCounts { owned_array_count: owned_count, opaque_count: opaque_count },
         false -> {
             let spec: ProviderParamSpec = specs[spec_index];
-            transition (spec.is_owned && spec.is_scalar_array) {
+            match (spec.is_owned && spec.is_scalar_array) {
                 true -> count_provider_param_buckets_loop(specs, spec_index + 1u64, owned_count + 1u64, opaque_count),
                 false -> count_provider_param_buckets_loop(specs, spec_index + 1u64, owned_count, opaque_count + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded single-pass partition of checked-provider parameters into caller-owned slices.
@@ -157,10 +162,11 @@ public machine boundary_wait_decision(
     last_park_cursor: u64
 ) -> BoundaryWaitResult
     requires last_park_cursor < 18446744073709551615u64
-    ensures result.next_park_cursor <= last_park_cursor + 1u64 {
-    transition (!ready) {
+    ensures result.next_park_cursor <= last_park_cursor + 1u64
+{
+    let outcome: BoundaryWaitResult = match (!ready) {
         true -> {
-            transition (!has_suspension_crossing) {
+            match (!has_suspension_crossing) {
                 true ->
                     BoundaryWaitResult {
                         status: WAIT_REJECTED_NO_CROSSING,
@@ -169,7 +175,7 @@ public machine boundary_wait_decision(
                         next_park_cursor: last_park_cursor
                     },
                 false -> {
-                    transition (has_existing_park) {
+                    match (has_existing_park) {
                         true ->
                             BoundaryWaitResult {
                                 status: WAIT_AWAITING_EFFECT,
@@ -191,7 +197,7 @@ public machine boundary_wait_decision(
             }
         },
         false -> {
-            transition (computed) {
+            match (computed) {
                 true -> BoundaryWaitResult {
                         status: WAIT_ADVANCE,
                         has_park: false,
@@ -206,5 +212,6 @@ public machine boundary_wait_decision(
                     }
             }
         }
-    }
+    };
+    outcome
 }

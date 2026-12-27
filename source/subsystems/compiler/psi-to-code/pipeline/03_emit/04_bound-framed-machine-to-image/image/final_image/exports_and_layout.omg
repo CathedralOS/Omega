@@ -60,8 +60,9 @@ public machine layout_section_address(
     image_layout: FinalImageLayoutRecord,
     section_kind: u8
 ) -> SectionAddressLookup
-    reaches none {
-    match section_kind == |sdb|::BUILD_SEC_TEXT {
+    reaches none
+{
+    let outcome: SectionAddressLookup = match section_kind == |sdb|::BUILD_SEC_TEXT {
         true -> SectionAddressLookup { has_address: true, address: image_layout.text_address },
         false ->
             match section_kind == |sdb|::BUILD_SEC_DATA {
@@ -72,7 +73,8 @@ public machine layout_section_address(
                         false -> SectionAddressLookup { has_address: false, address: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine matches_handle(
@@ -89,7 +91,7 @@ public machine final_image_symbol_address(
 ) -> SectionAddressLookup {
     let missing: SectionAddressLookup = SectionAddressLookup { has_address: false, address: 0u64 };
     let slot: u64 = handle.slot as u64;
-    match slot < symbols.length && matches_handle(symbols[slot].handle, handle) {
+    let outcome: SectionAddressLookup = match slot < symbols.length && matches_handle(symbols[slot].handle, handle) {
         false -> missing,
         true -> {
             let symbol: |sdb|::DigestSymbolRow = symbols[slot];
@@ -99,7 +101,8 @@ public machine final_image_symbol_address(
                 true -> SectionAddressLookup { has_address: true, address: base.address + symbol.offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_shared_library_exports(
@@ -110,8 +113,9 @@ public machine validate_shared_library_exports(
     name_pool: @[u8],
     allow_ordinals: bool8
 ) -> u64
-    reaches none {
-    match exports.length == 0u64 {
+    reaches none
+{
+    transition exports.length == 0u64 {
         true -> EXPORT_ERR_EMPTY_ROSTER,
         false ->
             check_entries(symbols, text_byte_length, data_byte_length, exports, name_pool, allow_ordinals, 0u64, false, 0u16, true, false, 0u64, 0u64, true)
@@ -123,15 +127,17 @@ public machine validate_shared_library_exports(
     ) -> bool8
         requires byte_index <= bytes.length
         reaches none
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             false -> false,
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> true,
                     false -> slice_contains_zero(bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine slices_equal(
@@ -142,15 +148,17 @@ public machine validate_shared_library_exports(
         requires left_bytes.length == right_bytes.length
         requires byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index {
-        transition byte_index < left_bytes.length {
+        terminates by left_bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left_bytes.length {
             false -> true,
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
                     false -> false,
                     true -> slices_equal(left_bytes, right_bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     // Returns 0u8 if left == right, 1u8 if left < right, 2u8 if left > right.
@@ -161,8 +169,9 @@ public machine validate_shared_library_exports(
     ) -> u8
         requires byte_index <= left_bytes.length && byte_index <= right_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index {
-        transition byte_index < left_bytes.length && byte_index < right_bytes.length {
+        terminates by left_bytes.length - byte_index
+    {
+        let outcome: u8 = match byte_index < left_bytes.length && byte_index < right_bytes.length {
             false ->
                 match left_bytes.length < right_bytes.length {
                     true -> 1u8,
@@ -181,7 +190,8 @@ public machine validate_shared_library_exports(
                             false -> compare_slices(left_bytes, right_bytes, byte_index + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine symbol_span_valid(
@@ -189,15 +199,17 @@ public machine validate_shared_library_exports(
         text_length: u64,
         data_length: u64
     ) -> bool8
-        reaches none {
-        match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
+        reaches none
+    {
+        let outcome: bool8 = match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
             true -> symbol_row.size > 0u64 && symbol_row.size <= text_length && symbol_row.offset <= text_length - symbol_row.size,
             false ->
                 match symbol_row.kind == |sdb|::BUILD_SYM_OBJECT && symbol_row.section == |sdb|::BUILD_SEC_DATA {
                     true -> symbol_row.size > 0u64 && symbol_row.size <= data_length && symbol_row.offset <= data_length - symbol_row.size,
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine has_prior_duplicate_ordinal(
@@ -209,8 +221,9 @@ public machine validate_shared_library_exports(
         requires current_index < export_rows.length
         requires prior_index <= current_index
         reaches none
-        terminates by current_index - prior_index {
-        transition prior_index < current_index {
+        terminates by current_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < current_index {
             false -> false,
             true -> {
                 let prior_row: SharedLibraryExportRow = export_rows[prior_index];
@@ -219,7 +232,8 @@ public machine validate_shared_library_exports(
                     false -> has_prior_duplicate_ordinal(export_rows, current_index, prior_index + 1u64, target_ordinal)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_prior_duplicate_name(
@@ -234,8 +248,9 @@ public machine validate_shared_library_exports(
         requires prior_index <= current_index
         requires name_length <= pool.length && name_start <= pool.length - name_length
         reaches none
-        terminates by current_index - prior_index {
-        transition prior_index < current_index {
+        terminates by current_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < current_index {
             false -> false,
             true -> {
                 let prior_row: SharedLibraryExportRow = export_rows[prior_index];
@@ -248,7 +263,8 @@ public machine validate_shared_library_exports(
                     false -> has_prior_duplicate_name(export_rows, pool, current_index, prior_index + 1u64, name_start, name_length)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_entries(
@@ -270,8 +286,9 @@ public machine validate_shared_library_exports(
         requires export_index <= export_rows.length
         requires !has_previous_name || (previous_name_length <= pool.length && previous_name_start <= pool.length - previous_name_length)
         reaches none
-        terminates by export_rows.length - export_index {
-        transition export_index < export_rows.length {
+        terminates by export_rows.length - export_index
+    {
+        let outcome: u64 = match export_index < export_rows.length {
             false -> EXPORT_VALID,
             true -> {
                 let row: SharedLibraryExportRow = export_rows[export_index];
@@ -429,7 +446,8 @@ public machine validate_shared_library_exports(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -441,7 +459,8 @@ public machine state_footprint_evidence_digest(
     out_digest: @mutable [u8]
 )
     requires out_digest.length >= 32u64
-    reaches none {
+    reaches none
+{
     let domain: [u8; 41] = "omega.state-footprint-evidence.blake3.v1\0";
     |de|::dde_init(encoder, @domain[..]);
     |de|::dde_u64(encoder, registers.length);
@@ -459,15 +478,16 @@ public machine state_footprint_evidence_digest(
         registers.length
         reaches none
         terminates by
-        registers.length - register_index {
-        transition register_index < registers.length {
+        registers.length - register_index
+    {
+        match register_index < registers.length {
             false -> {},
             true -> {
                 |de|::dde_byte(enc, registers[register_index].register_class);
                 |de|::dde_byte(enc, registers[register_index].register_index);
                 feed_registers(enc, registers, register_index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_digest_bytes(
@@ -477,14 +497,15 @@ public machine state_footprint_evidence_digest(
     )
         requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -498,7 +519,8 @@ public machine state_effects_evidence_digest(
 )
     requires footprint_digest.length == 32u64
     requires out_digest.length >= 32u64
-    reaches none {
+    reaches none
+{
     let domain: [u8; 36] = "omega.entry-state-effects.blake3.v1\0";
     |de|::dde_init(encoder, @domain[..]);
     |de|::dde_raw(encoder, footprint_digest);
@@ -517,15 +539,16 @@ public machine state_effects_evidence_digest(
         registers.length
         reaches none
         terminates by
-        registers.length - register_index {
-        transition register_index < registers.length {
+        registers.length - register_index
+    {
+        match register_index < registers.length {
             false -> {},
             true -> {
                 |de|::dde_byte(enc, registers[register_index].register_class);
                 |de|::dde_byte(enc, registers[register_index].register_index);
                 feed_read_registers(enc, registers, register_index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_digest_bytes(
@@ -535,13 +558,14 @@ public machine state_effects_evidence_digest(
     )
         requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             false -> {},
             true -> {
                 destination[byte_index] = source[byte_index];
                 copy_digest_bytes(source, destination, byte_index + 1u64)
             }
-        }
+        };
     }
 }

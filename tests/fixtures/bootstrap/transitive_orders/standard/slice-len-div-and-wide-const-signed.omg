@@ -8,13 +8,14 @@ machine need_64(x: u64) -> u64
 }
 
 machine touch_buf(buf: @mutable [u64]) -> u64 {
-    match buf.length > 0u64 {
+    let outcome: u64 = match buf.length > 0u64 {
         true -> {
             buf[0u64] = 9u64;
             buf[0u64]
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine guarded_slice_len_div(
@@ -22,7 +23,7 @@ machine guarded_slice_len_div(
     words: u64,
     buf: @mutable [u64]
 ) -> u64 {
-    match words == 0u64 || literals.length / words > 64u64 {
+    let outcome: u64 = match words == 0u64 || literals.length / words > 64u64 {
         true -> 0u64,
         false -> {
             let count: u64 = literals.length / words;
@@ -33,21 +34,23 @@ machine guarded_slice_len_div(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine guarded_mut_slice_len_div(
     buf: @mutable [u64],
     words: u64
 ) -> u64 {
-    match words == 0u64 || buf.length / words > 64u64 {
+    let outcome: u64 = match words == 0u64 || buf.length / words > 64u64 {
         true -> 0u64,
         false -> {
             let count: u64 = buf.length / words;
             _ = touch_buf(buf);
             need_64(count)
         }
-    }
+    };
+    outcome
 }
 
 machine guarded_sub_index(
@@ -57,7 +60,7 @@ machine guarded_sub_index(
     flen: u64,
     x: u64
 ) -> u64 {
-    match x >= a.length || x >= b.length || flen == 0u64 || flen > flags.length {
+    let outcome: u64 = match x >= a.length || x >= b.length || flen == 0u64 || flen > flags.length {
         true -> 0u64,
         false ->
             match flen <= 1u64 {
@@ -71,18 +74,19 @@ machine guarded_sub_index(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine wide_pos_to_i64(mag: u64) -> i64 {
-    match mag == 0u64 || mag > (SAFE_I64_LIMIT as u64) {
+    transition mag == 0u64 || mag > (SAFE_I64_LIMIT as u64) {
         true -> 0i64,
         false -> mag as i64
     }
 }
 
 machine wide_neg_and_add(a: i64, b: i64) -> i64 {
-    match a < -SAFE_I64_LIMIT || a > SAFE_I64_LIMIT || b < -SAFE_I64_LIMIT || b > SAFE_I64_LIMIT {
+    let outcome: i64 = match a < -SAFE_I64_LIMIT || a > SAFE_I64_LIMIT || b < -SAFE_I64_LIMIT || b > SAFE_I64_LIMIT {
         true -> 0i64,
         false -> {
             let na: i64 = -a;
@@ -91,7 +95,8 @@ machine wide_neg_and_add(a: i64, b: i64) -> i64 {
                 false -> 0i64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
@@ -104,7 +109,7 @@ machine main() -> u8 {
     let r4: i64 = wide_pos_to_i64(1000000000000u64);
     let r5: i64 = wide_neg_and_add(-1000000000000i64, 500000000000i64);
     let r6: u8 = SMALL_I64 as u8;
-    match r1 == 12u64 && r2 == 2u64 && r3 == 1u64 && r4 == 1000000000000i64 && r5 == 1500000000000i64 && r6 == 42u8 {
+    transition r1 == 12u64 && r2 == 2u64 && r3 == 1u64 && r4 == 1000000000000i64 && r5 == 1500000000000i64 && r6 == 42u8 {
         true -> 42u8,
         false -> 1u8
     }

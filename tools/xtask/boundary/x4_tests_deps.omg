@@ -39,7 +39,7 @@ machine check_forbidden_case(
         is_build
     );
     let init_outcome: |dependencies|::ViolationCreateOutcome = |dependencies|::violations_create();
-    transition init_outcome {
+    match init_outcome {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata);
             crash Trap;
@@ -54,7 +54,7 @@ machine check_forbidden_case(
             |dependencies|::metadata_release(move metadata);
             |x4_tests_helpers|::require_true(is_clean == expected_permitted);
         }
-    }
+    };
 }
 
 public machine test_deps_facade_boundaries()
@@ -192,7 +192,7 @@ public machine test_deps_stale_allowances()
             |dependencies|::metadata_release(move with_one_edge);
             |x4_tests_helpers|::require_true(empty_matched && single_matched);
         }
-    }
+    };
 }
 
 public machine run_external_source_reader_test()
@@ -345,7 +345,7 @@ public machine run_external_source_reader_test()
         |dependencies|::PackageInsertOutcome::Ok { metadata as metadata_step_six, package_index as record_index } ->
             |x4_tests_helpers|::add_dependency_checked(move metadata_step_six, record_index, "lower", |paths|::psi_stage_at(5u64), false, false)
     };
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata_complete);
             crash Trap;
@@ -370,7 +370,7 @@ public machine run_external_source_reader_test()
             |dependencies|::metadata_release(move metadata_complete);
             |x4_tests_helpers|::require_true(has_all);
         }
-    }
+    };
 }
 
 machine test_selection_earlier_forms(
@@ -405,7 +405,7 @@ machine test_selection_earlier_forms(
     );
     let metadata_complete: |dependencies|::CargoMetadata = |x4_tests_helpers|::insert_package(move metadata_step_two, "optimization-unit", unit);
     let roots: [@[u8]; 1] = [plan];
-    transition |dependencies|::violations_create() {
+    match |dependencies|::violations_create() {
         |dependencies|::ViolationCreateOutcome::Failed -> {
             |dependencies|::metadata_release(move metadata_complete);
             crash Trap;
@@ -426,7 +426,7 @@ machine test_selection_earlier_forms(
             |dependencies|::metadata_release(move metadata_complete);
             |x4_tests_helpers|::require_true(count_matched);
         }
-    }
+    };
 }
 
 public machine test_missing_production_package()
@@ -602,7 +602,7 @@ public machine test_every_later_form()
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition form_index < total {
+        match form_index < total {
             false -> {},
             true -> {
                 let form: @[u8] = |representations|::after_selection_at(form_index);
@@ -652,7 +652,7 @@ public machine test_every_later_form()
                 |x4_tests_helpers|::require_true(matched);
                 step(form_index +| 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -1049,7 +1049,7 @@ public machine test_psi_record_readers()
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition owner_index < owners.length {
+        match owner_index < owners.length {
             false -> {},
             true -> {
                 let owner: @[u8] = owners[owner_index];
@@ -1136,7 +1136,7 @@ public machine test_psi_record_readers()
                 |x4_tests_helpers|::require_true(matched);
                 step(owner_index +| 1u64, owners)
             }
-        }
+        };
     }
 }
 
@@ -1349,7 +1349,7 @@ public machine test_cargo_metadata_json_parse()
                 }
             }
     };
-    transition |dependencies|::parse_cargo_metadata_json(json_payload) {
+    match |dependencies|::parse_cargo_metadata_json(json_payload) {
         |dependencies|::CargoMetadataCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1388,7 +1388,7 @@ public machine test_cargo_metadata_json_parse()
                     |x4_tests_helpers|::require_true(matched);
                 }
             }
-    }
+    };
 }
 
 public machine test_cargo_metadata_json_regressions()
@@ -1446,13 +1446,14 @@ public machine test_cargo_metadata_json_regressions()
         crashes? Abort
         terminates?
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-        transition |dependencies|::parse_cargo_metadata_json(json_payload) {
+        let outcome: bool8 = match |dependencies|::parse_cargo_metadata_json(json_payload) {
             |dependencies|::CargoMetadataCreateOutcome::Failed -> true,
             |dependencies|::CargoMetadataCreateOutcome::Ok { metadata } -> {
                 |dependencies|::metadata_release(move metadata);
                 false
             }
-        }
+        };
+        outcome
     }
 }
 

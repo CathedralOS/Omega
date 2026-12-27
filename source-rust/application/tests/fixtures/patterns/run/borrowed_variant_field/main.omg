@@ -38,10 +38,10 @@ public machine main()
     let row: Row = Row { value: 42 };
     let cell: Cell = Cell::Linked { row: @row };
     let envelope: Envelope = Envelope { event: Event::Selected { cell: cell } };
-    transition read(envelope) == 42 {
+    match read(envelope) == 42 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

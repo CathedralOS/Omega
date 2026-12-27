@@ -10,20 +10,26 @@ machine reduce_elem(size: u32, val: u64) -> Reduced
     terminates by size
 {
     transition size > 2u32 {
-        true -> {
+        true -> reduce_elem_advance(size, val),
+        _ -> Reduced { size: size, val: val }
+    }
+
+    machine reduce_elem_advance(size: u32, val: u64) -> Reduced
+    requires size == 2u32 || size == 4u32 || size == 8u32 || size == 16u32
+    ensures result.size >= 2u32 && result.size <= 16u32
+    terminates by size
+        requires size > 2u32 {
             let half: u32 = match size {
                 16u32 -> 8u32,
                 8u32 -> 4u32,
                 _ -> 2u32
             };
             let mask: u64 = (1u64 <<% (half as u64)) -% 1u64;
-            match (val & mask) == ((val >> (half as u64)) & mask) {
+            transition (val & mask) == ((val >> (half as u64)) & mask) {
                 true -> reduce_elem(half, val & mask),
                 _ -> Reduced { size: size, val: val }
             }
-        },
-        _ -> Reduced { size: size, val: val }
-    }
+        }
 }
 
 public machine main() -> u8 {

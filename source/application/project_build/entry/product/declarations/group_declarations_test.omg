@@ -20,8 +20,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -57,7 +58,8 @@ data Page [linear] {
 machine page_create(
 ) -> Page
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -107,7 +109,8 @@ machine page_create(
 machine page_release(
     page: Page
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let {
         file as _,
         product,
@@ -131,7 +134,8 @@ machine name(
     start: u64,
     end: u64
 ) -> |ids|::Identifier
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |ids|::ident_source_backed(generation, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 } })
 }
 
@@ -191,7 +195,8 @@ machine insert(
     index: u32,
     start: u64
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let key: u32 = |symbols|::intern_name(@mutable page.product.names, spelling);
     let symbol: u32 = |symbols|::insert_symbol_raw(@mutable page.product, kind, parent, key, true, index, start, start +| spelling.length);
     check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && (symbol as u64) <= page.typed.sym_types.length);
@@ -213,7 +218,8 @@ machine verify(
     inputs: @Inputs
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check(|declarations|::bare_fixture("setup"));
     check(!|declarations|::bare_fixture(""));
     check(!|declarations|::bare_fixture("|fx|::setup"));
@@ -312,7 +318,8 @@ machine check_additional(
     inputs: @Inputs,
     page: @mutable Page
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let scope: u32 = |symbols|::insert_symbol_raw(@mutable page.product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= page.product.module_filename.length);
     let slot: u64 = (scope - 1) as u64;

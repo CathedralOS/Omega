@@ -120,7 +120,7 @@ public machine canonical_target_frame_contract(
         return_or_link_size_bytes: 0u32,
         commit_granule_bytes: 0u64
     };
-    match target_architecture == |target_profile|::ARCH_X86_64 {
+    let outcome: TargetContractOutcome = match target_architecture == |target_profile|::ARCH_X86_64 {
         true ->
             match frame_abi == |frame_layout|::ABI_SYSV_AMD64 {
                 true ->
@@ -199,7 +199,8 @@ public machine canonical_target_frame_contract(
                     },
                 false -> TargetContractOutcome { valid: false, contract: empty_contract, protocol_abi: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 machine empty_bound_body(
@@ -262,14 +263,15 @@ machine fail_allocation(
 machine map_layout_custody_to_protocol(
     layout_custody_kind: u8
 ) -> u8 {
-    match layout_custody_kind == |frame_layout|::RET_CALLER_STACK {
+    let outcome: u8 = match layout_custody_kind == |frame_layout|::RET_CALLER_STACK {
         true -> |frame_protocol|::CUSTODY_CALLER_STACK_SLOT,
         false ->
             match layout_custody_kind == |frame_layout|::RET_SAVED_LINK {
                 true -> |frame_protocol|::CUSTODY_SAVED_LINK_SLOT,
                 false -> |frame_protocol|::CUSTODY_LIVE_LINK_REGISTER
             }
-    }
+    };
+    outcome
 }
 
 machine populate_solved_homes_loop(
@@ -285,8 +287,9 @@ machine populate_solved_homes_loop(
     requires domain_index <= domain_count && domain_count <= 4294967296u64
     requires domain_count <= solved_assigned_homes.length && domain_count <= domain_register_classes.length
     requires domain_count <= invariant_homes.length && domain_count <= preservation_homes.length && domain_count <= assigned_physical_views.length
-    terminates by domain_count - domain_index {
-    transition domain_index < domain_count {
+    terminates by domain_count - domain_index
+{
+    let outcome: bool8 = match domain_index < domain_count {
         false -> true,
         true -> {
             let solver_view_index: u64 = solved_assigned_homes[domain_index];
@@ -315,7 +318,8 @@ machine populate_solved_homes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_callee_save_slots_loop(
@@ -326,8 +330,9 @@ machine copy_callee_save_slots_loop(
 )
     requires slot_index <= slot_count
     requires slot_count <= callee_save_storage_slots.length && slot_count <= callee_save_frame_slots.length
-    terminates by slot_count - slot_index {
-    transition slot_index < slot_count {
+    terminates by slot_count - slot_index
+{
+    match slot_index < slot_count {
         false -> {},
         true -> {
             let derived_slot: |callee_save_storage|::CalleeSaveSlotOut = callee_save_storage_slots[slot_index];
@@ -340,7 +345,7 @@ machine copy_callee_save_slots_loop(
             };
             copy_callee_save_slots_loop(slot_count, slot_index + 1u64, callee_save_storage_slots, callee_save_frame_slots)
         }
-    }
+    };
 }
 
 // `plan_target_frame_protocols` reverses unwind-restore order into ascending save
@@ -353,8 +358,9 @@ machine populate_unwind_restores_reversed_loop(
 )
     requires slot_index <= slot_count
     requires slot_count <= callee_save_frame_slots.length && slot_count <= unwind_restore_rows.length
-    terminates by slot_count - slot_index {
-    transition slot_index < slot_count {
+    terminates by slot_count - slot_index
+{
+    match slot_index < slot_count {
         false -> {},
         true -> {
             let source_index: u64 = (slot_count - 1u64) - slot_index;
@@ -366,7 +372,7 @@ machine populate_unwind_restores_reversed_loop(
             };
             populate_unwind_restores_reversed_loop(slot_count, slot_index + 1u64, callee_save_frame_slots, unwind_restore_rows)
         }
-    }
+    };
 }
 
 // Executes the full canonical Stage 03 pipeline for one selected function over
@@ -418,7 +424,7 @@ public machine allocate_and_bind_function_into(
     manifest_overflow_scratch: @mutable [u16]
 ) -> Stage03AllocatedBoundFunction {
     let target_contract: TargetContractOutcome = canonical_target_frame_contract(request.target.architecture, request.frame_abi);
-    match !target_contract.valid {
+    let outcome: Stage03AllocatedBoundFunction = match !target_contract.valid {
         true -> fail_allocation(ALLOC_ERR_UNSUPPORTED_TARGET_ABI, request.frame_abi as u32, request),
         false -> {
             let guard_status: u8 = |call_plan_guard|::validate_descriptor_input_guard(
@@ -547,7 +553,8 @@ public machine allocate_and_bind_function_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine continue_after_homes(
         request: Stage03AllocationRequest,
@@ -583,7 +590,8 @@ public machine allocate_and_bind_function_into(
         planned_frame_slots: @mutable [|frame_protocol|::PlannedFrameSlot],
         manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
-        requires local_slots.length <= placed_local_slots.length && planned_protocol_functions.length >= 1u64 {
+        requires local_slots.length <= placed_local_slots.length && planned_protocol_functions.length >= 1u64
+    {
         let function_rows: [|preservation|::FunctionRow; 1] = [|preservation|::FunctionRow { machine_id: request.machine_id, home_machine_id: request.machine_id, is_hardware_entry: request.is_hardware_entry, block_count: request.block_count, inst_start: 0u64, inst_end: instructions.length, home_start: 0u64, home_end: domain_count }];
         let preservation_outcome: |preservation|::PreservationResult = |preservation|::derive_callee_saved_requirements(
             |preservation|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
@@ -605,7 +613,7 @@ public machine allocate_and_bind_function_into(
             preservation_witnesses,
             modified_callee_units
         );
-        match preservation_outcome.status != |preservation|::PRES_OK || preservation_outcome.modified_unit_count > modified_callee_units.length {
+        let outcome: Stage03AllocatedBoundFunction = match preservation_outcome.status != |preservation|::PRES_OK || preservation_outcome.modified_unit_count > modified_callee_units.length {
             true -> fail_allocation(ALLOC_ERR_PRESERVATION, preservation_outcome.status, request),
             false -> {
                 let storage_outcome: |callee_save_storage|::CalleeSaveStorageResult = |callee_save_storage|::derive_callee_save_storage(
@@ -673,7 +681,8 @@ public machine allocate_and_bind_function_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_after_layout(
@@ -696,7 +705,8 @@ public machine allocate_and_bind_function_into(
         manifest_overflow_scratch: @mutable [u16]
     ) -> Stage03AllocatedBoundFunction
         requires saved_slot_count <= callee_save_frame_slots.length && saved_slot_count <= unwind_restore_rows.length
-        requires planned_protocol_functions.length >= 1u64 {
+        requires planned_protocol_functions.length >= 1u64
+    {
         populate_unwind_restores_reversed_loop(saved_slot_count, 0u64, callee_save_frame_slots, unwind_restore_rows);
         let protocol_custody: u8 = map_layout_custody_to_protocol(layout_outcome.return_custody_kind);
         let protocol_header: |frame_protocol|::FrameProtocolHeader = |frame_protocol|::FrameProtocolHeader {
@@ -720,7 +730,7 @@ public machine allocate_and_bind_function_into(
             planned_protocol_functions,
             planned_frame_slots
         );
-        match protocol_plan.status != |frame_protocol|::PROTO_OK || protocol_plan.planned_count != 1u64 {
+        let outcome: Stage03AllocatedBoundFunction = match protocol_plan.status != |frame_protocol|::PROTO_OK || protocol_plan.planned_count != 1u64 {
             true -> fail_allocation(ALLOC_ERR_FRAME_PROTOCOL, protocol_plan.status as u32, request),
             false -> {
                 let manifest_stats: |alloc_manifest|::ManifestStatistics = |alloc_manifest|::reconstruct_manifest_statistics(
@@ -734,7 +744,7 @@ public machine allocate_and_bind_function_into(
                     false -> {
                         match request.imports {
                             |imp|::ImportPlan::Planned { program } -> {
-                                transition !|target_profile|::native_target_eq(program.target, request.target) {
+                                match !|target_profile|::native_target_eq(program.target, request.target) {
                                     true -> fail_allocation(ALLOC_ERR_IMPORT_RECIPE, 2u32, request),
                                     false -> {
                                         match layout_outcome.frame_size_bytes > 4294967295u64 {
@@ -814,6 +824,7 @@ public machine allocate_and_bind_function_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

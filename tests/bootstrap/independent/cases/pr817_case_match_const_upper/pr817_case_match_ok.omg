@@ -15,15 +15,15 @@ machine check_b(flag: bool8) -> Binding reaches none {
 machine f(flag: bool8, flag2: bool8, cf: @mutable [u8], builds: @mutable BS) -> SE
     ensures result.file_count <= cf.length && result.member_count <= builds.members.length && result.edge_count <= builds.pe.length && result.build_edge_count <= builds.be.length
     reaches none {
-    transition flag {
+    let outcome: SE = match flag {
         true -> fail(0u64),
         false -> {
             let edges: ECR = get_edges(@mutable builds.pe[..], @mutable builds.be[..]);
-            transition flag2 {
+            match flag2 {
                 true -> fail(1u64),
                 false -> {
                     let snaps: SCR = get_snaps(cf, @mutable builds.members[..]);
-                    transition snaps.status != 0u8 {
+                    match snaps.status != 0u8 {
                         true -> fail(2u64),
                         false -> match check_b(flag) {
                             Binding::Mismatch { offset } -> fail(offset),
@@ -33,7 +33,8 @@ machine f(flag: bool8, flag2: bool8, cf: @mutable [u8], builds: @mutable BS) -> 
                 }
             }
         }
-    }
+    };
+    outcome
     machine fail(offset: u64) -> SE reaches none ensures result.file_count == 0u64 && result.member_count == 0u64 && result.edge_count == 0u64 && result.build_edge_count == 0u64 {
         SE { status: 1u8, file_count: 0u64, member_count: 0u64, edge_count: 0u64, build_edge_count: 0u64 }
     }

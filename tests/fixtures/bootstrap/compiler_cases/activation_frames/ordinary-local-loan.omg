@@ -3,7 +3,7 @@ machine outer()->u8 {
         tmp[1]=513u16;
         read(@mutable tmp)
         machine read(items:@mutable [u16;3])->u8 {
-            match items[1]==513 { true -> 42, _ -> 7 }
+            transition items[1]==513 { true -> 42, _ -> 7 }
         }
     }
     machine main()->u8 { outer() }

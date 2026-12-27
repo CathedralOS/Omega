@@ -77,11 +77,12 @@ machine route_exists_in_prefix(
     route_index: u64
 ) -> bool8
     requires prefix_limit <= routes.length && route_index <= prefix_limit
-    terminates by prefix_limit - route_index {
-    transition route_index < prefix_limit {
+    terminates by prefix_limit - route_index
+{
+    let outcome: bool8 = match route_index < prefix_limit {
         true -> {
             let candidate: ProgressRouteRow = routes[route_index];
-            transition candidate.route_kind == target_route.route_kind && candidate.requirement_identity == target_route.requirement_identity {
+            match candidate.route_kind == target_route.route_kind && candidate.requirement_identity == target_route.requirement_identity {
                 true -> {
                     true
                 },
@@ -93,7 +94,8 @@ machine route_exists_in_prefix(
         false -> {
             false
         }
-    }
+    };
+    outcome
 }
 
 machine validate_progress_routes_loop(
@@ -102,21 +104,22 @@ machine validate_progress_routes_loop(
     route_index: u64
 ) -> u8
     requires route_count <= routes.length && route_index <= route_count
-    terminates by route_count - route_index {
-    transition route_index < route_count {
+    terminates by route_count - route_index
+{
+    let outcome: u8 = match route_index < route_count {
         true -> {
             let route: ProgressRouteRow = routes[route_index];
-            transition route.requirement_identity == 0u64 {
+            match route.requirement_identity == 0u64 {
                 true -> {
                     VALIDATION_PREMISE_INVALID_ROUTE_IDENTITY
                 },
                 false -> {
-                    transition route.route_kind != ROUTE_KIND_BOUNDARY_REQUIREMENT {
+                    match route.route_kind != ROUTE_KIND_BOUNDARY_REQUIREMENT {
                         true -> {
                             VALIDATION_PREMISE_NON_BOUNDARY_ROUTE
                         },
                         false -> {
-                            transition route_exists_in_prefix(routes, route_index, route, 0u64) {
+                            match route_exists_in_prefix(routes, route_index, route, 0u64) {
                                 true -> {
                                     VALIDATION_PREMISE_DUPLICATE_ROUTE
                                 },
@@ -132,7 +135,8 @@ machine validate_progress_routes_loop(
         false -> {
             VALIDATION_OK
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `plans/validation.rs` termination premise checks over unbounded route slices.
@@ -140,7 +144,7 @@ public machine validate_progress_premise_slice(
     header: ProgressPremiseHeader,
     routes: @[ProgressRouteRow]
 ) -> u8 {
-    match !header.method_terminates_guarantee {
+    let outcome: u8 = match !header.method_terminates_guarantee {
         true -> VALIDATION_PREMISE_WITHOUT_TERMINATION,
         false -> {
             match !header.profile_non_empty {
@@ -169,14 +173,15 @@ public machine validate_progress_premise_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entry_claim_strictly_less(
     left: EntryClaimRow,
     right: EntryClaimRow
 ) -> bool8 {
-    match left.parameter_index != right.parameter_index {
+    let outcome: bool8 = match left.parameter_index != right.parameter_index {
         true -> left.parameter_index < right.parameter_index,
         false -> {
             match left.carrier_identity != right.carrier_identity {
@@ -184,7 +189,8 @@ machine entry_claim_strictly_less(
                 false -> left.domain_identity < right.domain_identity
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_entry_claims_loop(
@@ -194,33 +200,34 @@ machine validate_entry_claims_loop(
     claim_index: u64
 ) -> u8
     requires claim_count <= claims.length && claim_index <= claim_count
-    terminates by claim_count - claim_index {
-    transition claim_index < claim_count {
+    terminates by claim_count - claim_index
+{
+    let outcome: u8 = match claim_index < claim_count {
         true -> {
             let claim: EntryClaimRow = claims[claim_index];
-            transition claim.parameter_index >= parameter_count {
+            match claim.parameter_index >= parameter_count {
                 true -> {
                     CLAIM_PARAMETER_OUT_OF_RANGE
                 },
                 false -> {
-                    transition claim.domain_identity == 0u64 {
+                    match claim.domain_identity == 0u64 {
                         true -> {
                             CLAIM_MISSING_DOMAIN
                         },
                         false -> {
-                            transition claim.carrier_identity == 0u64 {
+                            match claim.carrier_identity == 0u64 {
                                 true -> {
                                     CLAIM_MISSING_CARRIER
                                 },
                                 false -> {
-                                    transition claim.carry_policy != CARRY_POLICY_STRICT {
+                                    match claim.carry_policy != CARRY_POLICY_STRICT {
                                         true -> {
                                             CLAIM_NOT_BORN_STRICT
                                         },
                                         false -> {
-                                            transition claim_index > 0u64 {
+                                            match claim_index > 0u64 {
                                                 true -> {
-                                                    transition entry_claim_strictly_less(claims[claim_index - 1u64], claim) {
+                                                    match entry_claim_strictly_less(claims[claim_index - 1u64], claim) {
                                                         true -> {
                                                             validate_entry_claims_loop(claims, claim_count, parameter_count, claim_index + 1u64)
                                                         },
@@ -245,7 +252,8 @@ machine validate_entry_claims_loop(
         false -> {
             CLAIM_OK
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `plans/validation.rs` entry-claim custody and ordering checks over unbounded slices.
@@ -262,23 +270,24 @@ machine validate_result_claims_loop(
     claim_index: u64
 ) -> u8
     requires claim_count <= claims.length && claim_index <= claim_count
-    terminates by claim_count - claim_index {
-    transition claim_index < claim_count {
+    terminates by claim_count - claim_index
+{
+    let outcome: u8 = match claim_index < claim_count {
         true -> {
             let claim: ResultClaimRow = claims[claim_index];
-            transition claim.domain_identity == 0u64 {
+            match claim.domain_identity == 0u64 {
                 true -> {
                     CLAIM_MISSING_DOMAIN
                 },
                 false -> {
-                    transition claim.carry_policy != CARRY_POLICY_STRICT {
+                    match claim.carry_policy != CARRY_POLICY_STRICT {
                         true -> {
                             CLAIM_NOT_BORN_STRICT
                         },
                         false -> {
-                            transition claim_index > 0u64 {
+                            match claim_index > 0u64 {
                                 true -> {
-                                    transition claims[claim_index - 1u64].domain_identity < claim.domain_identity {
+                                    match claims[claim_index - 1u64].domain_identity < claim.domain_identity {
                                         true -> {
                                             validate_result_claims_loop(claims, claim_count, claim_index + 1u64)
                                         },
@@ -299,7 +308,8 @@ machine validate_result_claims_loop(
         false -> {
             CLAIM_OK
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `plans/validation.rs` result presence and result-claim custody checks over unbounded slices.
@@ -308,7 +318,7 @@ public machine validate_result_claims_slice(
     result_type_identity_valid: bool8,
     claims: @[ResultClaimRow]
 ) -> u8 {
-    match has_result != result_type_identity_valid {
+    let outcome: u8 = match has_result != result_type_identity_valid {
         true -> CLAIM_RESULT_PRESENCE_MISMATCH,
         false -> {
             match claims.length > 0u64 && (!has_result || !result_type_identity_valid) {
@@ -316,7 +326,8 @@ public machine validate_result_claims_slice(
                 false -> validate_result_claims_loop(claims, claims.length, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `service_schemas.rs::ServiceCallingPlan::agrees_with` + zero-commitment check.
@@ -347,11 +358,12 @@ machine has_zero_commitment_loop(
     application_index: u64
 ) -> bool8
     requires application_count <= applications.length && application_index <= application_count
-    terminates by application_count - application_index {
-    transition application_index < application_count {
+    terminates by application_count - application_index
+{
+    let outcome: bool8 = match application_index < application_count {
         true -> {
             let row: CallingApplicationRow = applications[application_index];
-            transition row.requirement_identity == requirement_identity && row.commitment_digest == 0u64 {
+            match row.requirement_identity == requirement_identity && row.commitment_digest == 0u64 {
                 true -> {
                     true
                 },
@@ -363,7 +375,8 @@ machine has_zero_commitment_loop(
         false -> {
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine requirement_has_zero_calling_commitment_slice(
@@ -443,7 +456,7 @@ public data SelectedRowBinding [copy] {
 public machine validate_plan_header(
     header: PlanHeaderCheck
 ) -> u8 {
-    match header.has_provider_declaration && header.provider_declaration_empty {
+    let outcome: u8 = match header.has_provider_declaration && header.provider_declaration_empty {
         true -> PLAN_HEADER_EMPTY_SELECTING_DECL,
         false ->
             match header.numeric_realization_count > 0u64 && header.numeric_realization_count != header.row_count {
@@ -462,7 +475,8 @@ public machine validate_plan_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `plans/validation.rs` `service_reach` validity: non-empty strictly increasing IDs.
@@ -476,8 +490,9 @@ public machine validate_service_reach_ids(
         reach_index: u64
     ) -> bool8
         requires reach_index <= reach_ids.length
-        terminates by reach_ids.length - reach_index {
-        transition reach_index < reach_ids.length {
+        terminates by reach_ids.length - reach_index
+    {
+        let outcome: bool8 = match reach_index < reach_ids.length {
             true -> {
                 let current_id: u64 = reach_ids[reach_index];
                 match current_id == 0u64 {
@@ -490,7 +505,8 @@ public machine validate_service_reach_ids(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -498,7 +514,7 @@ public machine validate_service_reach_ids(
 public machine validate_provider_row_binding(
     row: ProviderRowBindingCheck
 ) -> u8 {
-    match row.declared_requirement_id == 0u64 {
+    let outcome: u8 = match row.declared_requirement_id == 0u64 {
         true -> ROW_ERR_MISSING_DECLARED_COORDINATE,
         false -> {
             let allows_specialized_native: bool8 = row.binding_kind == BINDING_KIND_IMPORT || row.binding_kind == BINDING_KIND_SYSCALL;
@@ -543,7 +559,8 @@ public machine validate_provider_row_binding(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `plans/validation.rs` duplicate selected-requirement detection and
@@ -567,7 +584,7 @@ public machine validate_plan_row_coverage(
             }
         }
     };
-    match has_duplicate {
+    let outcome: u8 = match has_duplicate {
         true -> COVERAGE_ERR_DUPLICATE_SELECTED_REQUIREMENT,
         false ->
             match any_row_unmatched(methods, rows, 0u64) {
@@ -582,7 +599,8 @@ public machine validate_plan_row_coverage(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     // Fast path: 0 = strictly ascending (unique), 1 = adjacent duplicate, 2 = unsorted (fallback).
     machine scan_selected_requirements_ascending(
@@ -590,8 +608,9 @@ public machine validate_plan_row_coverage(
         row_index: u64
     ) -> u8
         requires row_index >= 1u64 && row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: u8 = match row_index < rows.length {
             true -> {
                 let previous_requirement: u64 = rows[row_index - 1u64].selected_requirement_identity;
                 let current_requirement: u64 = rows[row_index].selected_requirement_identity;
@@ -605,7 +624,8 @@ public machine validate_plan_row_coverage(
                 }
             },
             false -> 0u8
-        }
+        };
+        outcome
     }
 
     machine has_duplicate_selected_requirement(
@@ -613,15 +633,17 @@ public machine validate_plan_row_coverage(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true ->
                 match requirement_exists_after(rows, rows[row_index].selected_requirement_identity, row_index + 1u64) {
                     true -> true,
                     false -> has_duplicate_selected_requirement(rows, row_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine requirement_exists_after(
@@ -630,15 +652,17 @@ public machine validate_plan_row_coverage(
         peer_index: u64
     ) -> bool8
         requires peer_index <= rows.length
-        terminates by rows.length - peer_index {
-        transition peer_index < rows.length {
+        terminates by rows.length - peer_index
+    {
+        let outcome: bool8 = match peer_index < rows.length {
             true ->
                 match rows[peer_index].selected_requirement_identity == target_requirement {
                     true -> true,
                     false -> requirement_exists_after(rows, target_requirement, peer_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine row_matches_any_method(
@@ -647,8 +671,9 @@ public machine validate_plan_row_coverage(
         method_index: u64
     ) -> bool8
         requires method_index <= methods.length
-        terminates by methods.length - method_index {
-        transition method_index < methods.length {
+        terminates by methods.length - method_index
+    {
+        let outcome: bool8 = match method_index < methods.length {
             true -> {
                 let method: SchemaMethodSlot = methods[method_index];
                 match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity && row.method_name_hash == method.method_name_hash {
@@ -657,7 +682,8 @@ public machine validate_plan_row_coverage(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine any_row_unmatched(
@@ -666,15 +692,17 @@ public machine validate_plan_row_coverage(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true ->
                 match !row_matches_any_method(methods, rows[row_index], 0u64) {
                     true -> true,
                     false -> any_row_unmatched(methods, rows, row_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine method_bound_by_any_row(
@@ -683,8 +711,9 @@ public machine validate_plan_row_coverage(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true -> {
                 let row: SelectedRowBinding = rows[row_index];
                 match row.declared_requirement_identity != 0u64 && method.requirement_identity == row.declared_requirement_identity && row.method_name_hash == method.method_name_hash {
@@ -693,7 +722,8 @@ public machine validate_plan_row_coverage(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine all_required_methods_bound(
@@ -702,8 +732,9 @@ public machine validate_plan_row_coverage(
         method_index: u64
     ) -> bool8
         requires method_index <= methods.length
-        terminates by methods.length - method_index {
-        transition method_index < methods.length {
+        terminates by methods.length - method_index
+    {
+        let outcome: bool8 = match method_index < methods.length {
             true -> {
                 let method: SchemaMethodSlot = methods[method_index];
                 match method.is_generic_template || method_bound_by_any_row(method, rows, 0u64) {
@@ -712,6 +743,7 @@ public machine validate_plan_row_coverage(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

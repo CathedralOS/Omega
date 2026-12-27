@@ -45,7 +45,8 @@ public machine start(
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |os_vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     // Build arguments belong to the root invocation alone. Neither the
     // spans nor their packed backing enter a child or successor receiver.
     let count: u64 = match nested {
@@ -59,7 +60,7 @@ public machine start(
     workspace.published_entry = 0;
     workspace.published_length = 0;
     |installed|::clear(@mutable workspace.dependencies, session_buffers);
-    transition {
+    let outcome: |receiver|::Invocation = match {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication { reason: 30u8 },
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
         !|decode|::prepare(dec_scratch, @artifact[..written]) -> |receiver|::Invocation::Capacity,
@@ -93,7 +94,8 @@ public machine start(
                 @mutable workspace.product_text[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_named_product(
@@ -102,8 +104,9 @@ public machine apply_named_product(
     manifest: @mutable |planner|::ParsedBuildManifest,
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition result {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match result {
         |receiver|::Invocation::Completed { destination,.. } ->
             match destination {
                 |product|::Destination::Named { length,.. } ->
@@ -116,26 +119,28 @@ public machine apply_named_product(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine malformed_code(
     result: |receiver|::Invocation
 ) -> u64 {
-    match result {
+    let outcome: u64 = match result {
         |receiver|::Invocation::Stopped { event } ->
             match event {
                 |engine|::RunEvent::Malformed { code } -> code as u64,
                 _ -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine diagnostic(
     result: |receiver|::Invocation
 ) -> @[u8] {
-    match result {
+    let outcome: @[u8] = match result {
         |receiver|::Invocation::PackageRoot -> "a package Product cannot bind an executable root",
         |receiver|::Invocation::MissingQueryProduct -> "Build query requires a selected named Product",
         |receiver|::Invocation::ChangedQueryProduct { returned } ->
@@ -324,5 +329,6 @@ public machine diagnostic(
                     },
                 _ -> "Build returned an invalid product"
             }
-    }
+    };
+    outcome
 }

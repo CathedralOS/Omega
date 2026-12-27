@@ -148,26 +148,27 @@ data ColGroup0CreateOutcome {
 
 machine colgroup0_create(
 ) -> ColGroup0CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u8>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup0CreateOutcome = match |dyn|::allocate::<u8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup0CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as tokens_decoded_bytes } -> {
-            transition |dyn|::allocate::<u8>(0u64) {
+            match |dyn|::allocate::<u8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move tokens_decoded_bytes);
                     ColGroup0CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as spelling_bytes } -> {
-                    transition |dyn|::allocate::<|string_pool|::Occurrence>(0u64) {
+                    match |dyn|::allocate::<|string_pool|::Occurrence>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move spelling_bytes);
                             |dyn|::release::<u8>(move tokens_decoded_bytes);
                             ColGroup0CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as spelling_entries } -> {
-                            transition |dyn|::allocate::<|parser|::Root>(0u64) {
+                            match |dyn|::allocate::<|parser|::Root>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|string_pool|::Occurrence>(move spelling_entries);
                                     |dyn|::release::<u8>(move spelling_bytes);
@@ -175,7 +176,7 @@ machine colgroup0_create(
                                     ColGroup0CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as roots_items } -> {
-                                    transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+                                    match |dyn|::allocate::<|ids|::Identifier>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|parser|::Root>(move roots_items);
                                             |dyn|::release::<|string_pool|::Occurrence>(move spelling_entries);
@@ -184,7 +185,7 @@ machine colgroup0_create(
                                             ColGroup0CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as roots_members } -> {
-                                            transition |dyn|::allocate::<|imports|::UseItem>(0u64) {
+                                            match |dyn|::allocate::<|imports|::UseItem>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|ids|::Identifier>(move roots_members);
                                                     |dyn|::release::<|parser|::Root>(move roots_items);
@@ -194,7 +195,7 @@ machine colgroup0_create(
                                                     ColGroup0CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as roots_imports } -> {
-                                                    transition |dyn|::allocate::<|machines|::Machine>(0u64) {
+                                                    match |dyn|::allocate::<|machines|::Machine>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|imports|::UseItem>(move roots_imports);
                                                             |dyn|::release::<|ids|::Identifier>(move roots_members);
@@ -205,7 +206,7 @@ machine colgroup0_create(
                                                             ColGroup0CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as roots_signatures_items } -> {
-                                                            transition |dyn|::allocate::<|machines|::ConformanceMember>(0u64) {
+                                                            match |dyn|::allocate::<|machines|::ConformanceMember>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|machines|::Machine>(move roots_signatures_items);
                                                                     |dyn|::release::<|imports|::UseItem>(move roots_imports);
@@ -244,13 +245,15 @@ machine colgroup0_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup0_release(
     value: ColGroup0
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         tokens_decoded_bytes,
         spelling_bytes,
@@ -288,26 +291,27 @@ data ColGroup1CreateOutcome {
 
 machine colgroup1_create(
 ) -> ColGroup1CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|machines|::SatisfiesClause>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup1CreateOutcome = match |dyn|::allocate::<|machines|::SatisfiesClause>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup1CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as roots_clauses_realizations } -> {
-            transition |dyn|::allocate::<|machines|::OperationalClause>(0u64) {
+            match |dyn|::allocate::<|machines|::OperationalClause>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|machines|::SatisfiesClause>(move roots_clauses_realizations);
                     ColGroup1CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as roots_clauses_items } -> {
-                    transition |dyn|::allocate::<|machines|::ProofFact>(0u64) {
+                    match |dyn|::allocate::<|machines|::ProofFact>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|machines|::OperationalClause>(move roots_clauses_items);
                             |dyn|::release::<|machines|::SatisfiesClause>(move roots_clauses_realizations);
                             ColGroup1CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as roots_clauses_facts } -> {
-                            transition |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
+                            match |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|machines|::ProofFact>(move roots_clauses_facts);
                                     |dyn|::release::<|machines|::OperationalClause>(move roots_clauses_items);
@@ -315,7 +319,7 @@ machine colgroup1_create(
                                     ColGroup1CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as roots_clauses_fact_spans } -> {
-                                    transition |dyn|::allocate::<|machines|::NativeCallbackParameterNode>(0u64) {
+                                    match |dyn|::allocate::<|machines|::NativeCallbackParameterNode>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|rel|::SyntaxSourceSpan>(move roots_clauses_fact_spans);
                                             |dyn|::release::<|machines|::ProofFact>(move roots_clauses_facts);
@@ -324,7 +328,7 @@ machine colgroup1_create(
                                             ColGroup1CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as roots_parameters_callbacks } -> {
-                                            transition |dyn|::allocate::<|machines|::StateParameterNode>(0u64) {
+                                            match |dyn|::allocate::<|machines|::StateParameterNode>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|machines|::NativeCallbackParameterNode>(move roots_parameters_callbacks);
                                                     |dyn|::release::<|rel|::SyntaxSourceSpan>(move roots_clauses_fact_spans);
@@ -334,7 +338,7 @@ machine colgroup1_create(
                                                     ColGroup1CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as roots_parameters_items } -> {
-                                                    transition |dyn|::allocate::<|qualifiers|::FileQualifier>(0u64) {
+                                                    match |dyn|::allocate::<|qualifiers|::FileQualifier>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|machines|::StateParameterNode>(move roots_parameters_items);
                                                             |dyn|::release::<|machines|::NativeCallbackParameterNode>(move roots_parameters_callbacks);
@@ -345,7 +349,7 @@ machine colgroup1_create(
                                                             ColGroup1CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as roots_qualifiers_rows } -> {
-                                                            transition |dyn|::allocate::<u64>(0u64) {
+                                                            match |dyn|::allocate::<u64>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|qualifiers|::FileQualifier>(move roots_qualifiers_rows);
                                                                     |dyn|::release::<|machines|::StateParameterNode>(move roots_parameters_items);
@@ -384,13 +388,15 @@ machine colgroup1_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup1_release(
     value: ColGroup1
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         roots_clauses_realizations,
         roots_clauses_items,
@@ -428,26 +434,27 @@ data ColGroup2CreateOutcome {
 
 machine colgroup2_create(
 ) -> ColGroup2CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u64>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup2CreateOutcome = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup2CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as trees_retired_payload_fields_values } -> {
-            transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+            match |dyn|::allocate::<|ids|::Identifier>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u64>(move trees_retired_payload_fields_values);
                     ColGroup2CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as trees_generics_lifetimes } -> {
-                    transition |dyn|::allocate::<|declarations|::TypeParameter>(0u64) {
+                    match |dyn|::allocate::<|declarations|::TypeParameter>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|ids|::Identifier>(move trees_generics_lifetimes);
                             |dyn|::release::<u64>(move trees_retired_payload_fields_values);
                             ColGroup2CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as trees_generics_types } -> {
-                            transition |dyn|::allocate::<|math|::TypeNode>(0u64) {
+                            match |dyn|::allocate::<|math|::TypeNode>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|declarations|::TypeParameter>(move trees_generics_types);
                                     |dyn|::release::<|ids|::Identifier>(move trees_generics_lifetimes);
@@ -455,7 +462,7 @@ machine colgroup2_create(
                                     ColGroup2CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as trees_mathematics_types } -> {
-                                    transition |dyn|::allocate::<|math|::Parameter>(0u64) {
+                                    match |dyn|::allocate::<|math|::Parameter>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|math|::TypeNode>(move trees_mathematics_types);
                                             |dyn|::release::<|declarations|::TypeParameter>(move trees_generics_types);
@@ -464,7 +471,7 @@ machine colgroup2_create(
                                             ColGroup2CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as trees_mathematics_parameters } -> {
-                                            transition |dyn|::allocate::<|declarations|::DataMember>(0u64) {
+                                            match |dyn|::allocate::<|declarations|::DataMember>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|math|::Parameter>(move trees_mathematics_parameters);
                                                     |dyn|::release::<|math|::TypeNode>(move trees_mathematics_types);
@@ -474,7 +481,7 @@ machine colgroup2_create(
                                                     ColGroup2CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as trees_data_members } -> {
-                                                    transition |dyn|::allocate::<|declarations|::DataDefinition>(0u64) {
+                                                    match |dyn|::allocate::<|declarations|::DataDefinition>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|declarations|::DataMember>(move trees_data_members);
                                                             |dyn|::release::<|math|::Parameter>(move trees_mathematics_parameters);
@@ -485,7 +492,7 @@ machine colgroup2_create(
                                                             ColGroup2CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as trees_inline_data_defs } -> {
-                                                            transition |dyn|::allocate::<|declarations|::DataMember>(0u64) {
+                                                            match |dyn|::allocate::<|declarations|::DataMember>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|declarations|::DataDefinition>(move trees_inline_data_defs);
                                                                     |dyn|::release::<|declarations|::DataMember>(move trees_data_members);
@@ -524,13 +531,15 @@ machine colgroup2_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup2_release(
     value: ColGroup2
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         trees_retired_payload_fields_values,
         trees_generics_lifetimes,
@@ -568,26 +577,27 @@ data ColGroup3CreateOutcome {
 
 machine colgroup3_create(
 ) -> ColGroup3CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|declarations|::DataField>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup3CreateOutcome = match |dyn|::allocate::<|declarations|::DataField>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup3CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as trees_payload_fields } -> {
-            transition |dyn|::allocate::<|declarations|::CapabilityMember>(0u64) {
+            match |dyn|::allocate::<|declarations|::CapabilityMember>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|declarations|::DataField>(move trees_payload_fields);
                     ColGroup3CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as trees_capability_members } -> {
-                    transition |dyn|::allocate::<|machines|::Machine>(0u64) {
+                    match |dyn|::allocate::<|machines|::Machine>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
                             |dyn|::release::<|declarations|::DataField>(move trees_payload_fields);
                             ColGroup3CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as trees_nested_machines_items } -> {
-                            transition |dyn|::allocate::<|values|::MatchSubjectCapture>(0u64) {
+                            match |dyn|::allocate::<|values|::MatchSubjectCapture>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|machines|::Machine>(move trees_nested_machines_items);
                                     |dyn|::release::<|declarations|::CapabilityMember>(move trees_capability_members);
@@ -595,7 +605,7 @@ machine colgroup3_create(
                                     ColGroup3CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as expr_subjects } -> {
-                                    transition |dyn|::allocate::<|values|::MatchPattern>(0u64) {
+                                    match |dyn|::allocate::<|values|::MatchPattern>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
                                             |dyn|::release::<|machines|::Machine>(move trees_nested_machines_items);
@@ -604,7 +614,7 @@ machine colgroup3_create(
                                             ColGroup3CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as expr_patterns } -> {
-                                            transition |dyn|::allocate::<|values|::TableMatchField>(0u64) {
+                                            match |dyn|::allocate::<|values|::TableMatchField>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|values|::MatchPattern>(move expr_patterns);
                                                     |dyn|::release::<|values|::MatchSubjectCapture>(move expr_subjects);
@@ -614,7 +624,7 @@ machine colgroup3_create(
                                                     ColGroup3CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as expr_match_fields } -> {
-                                                    transition |dyn|::allocate::<|values|::TableMatchArm>(0u64) {
+                                                    match |dyn|::allocate::<|values|::TableMatchArm>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|values|::TableMatchField>(move expr_match_fields);
                                                             |dyn|::release::<|values|::MatchPattern>(move expr_patterns);
@@ -625,7 +635,7 @@ machine colgroup3_create(
                                                             ColGroup3CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as expr_arms } -> {
-                                                            transition |dyn|::allocate::<|values|::ExpressionQualifier>(0u64) {
+                                                            match |dyn|::allocate::<|values|::ExpressionQualifier>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|values|::TableMatchArm>(move expr_arms);
                                                                     |dyn|::release::<|values|::TableMatchField>(move expr_match_fields);
@@ -664,13 +674,15 @@ machine colgroup3_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup3_release(
     value: ColGroup3
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         trees_payload_fields,
         trees_capability_members,
@@ -708,26 +720,27 @@ data ColGroup4CreateOutcome {
 
 machine colgroup4_create(
 ) -> ColGroup4CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|values|::ExpressionNode>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup4CreateOutcome = match |dyn|::allocate::<|values|::ExpressionNode>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup4CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as expr_nodes } -> {
-            transition |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
+            match |dyn|::allocate::<|rel|::SyntaxSourceSpan>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|values|::ExpressionNode>(move expr_nodes);
                     ColGroup4CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as expr_spans } -> {
-                    transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                    match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|rel|::SyntaxSourceSpan>(move expr_spans);
                             |dyn|::release::<|values|::ExpressionNode>(move expr_nodes);
                             ColGroup4CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as expr_expression_handles } -> {
-                            transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+                            match |dyn|::allocate::<|ids|::Identifier>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|rel|::PageHandle>(move expr_expression_handles);
                                     |dyn|::release::<|rel|::SyntaxSourceSpan>(move expr_spans);
@@ -735,7 +748,7 @@ machine colgroup4_create(
                                     ColGroup4CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as expr_path_members } -> {
-                                    transition |dyn|::allocate::<u8>(0u64) {
+                                    match |dyn|::allocate::<u8>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|ids|::Identifier>(move expr_path_members);
                                             |dyn|::release::<|rel|::PageHandle>(move expr_expression_handles);
@@ -744,7 +757,7 @@ machine colgroup4_create(
                                             ColGroup4CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as expr_path_text_owned_bytes } -> {
-                                            transition |dyn|::allocate::<|values|::TableStructLiteralField>(0u64) {
+                                            match |dyn|::allocate::<|values|::TableStructLiteralField>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<u8>(move expr_path_text_owned_bytes);
                                                     |dyn|::release::<|ids|::Identifier>(move expr_path_members);
@@ -754,7 +767,7 @@ machine colgroup4_create(
                                                     ColGroup4CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as expr_fields } -> {
-                                                    transition |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
+                                                    match |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|values|::TableStructLiteralField>(move expr_fields);
                                                             |dyn|::release::<u8>(move expr_path_text_owned_bytes);
@@ -765,7 +778,7 @@ machine colgroup4_create(
                                                             ColGroup4CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as expr_static_arguments } -> {
-                                                            transition |dyn|::allocate::<u32>(0u64) {
+                                                            match |dyn|::allocate::<u32>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|values|::StaticMachineArgument>(move expr_static_arguments);
                                                                     |dyn|::release::<|values|::TableStructLiteralField>(move expr_fields);
@@ -804,13 +817,15 @@ machine colgroup4_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup4_release(
     value: ColGroup4
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         expr_nodes,
         expr_spans,
@@ -848,26 +863,27 @@ data ColGroup5CreateOutcome {
 
 machine colgroup5_create(
 ) -> ColGroup5CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup5CreateOutcome = match |dyn|::allocate::<|ids|::Identifier>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup5CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as expr_lifetimes } -> {
-            transition |dyn|::allocate::<|values|::TableMemberExpression>(0u64) {
+            match |dyn|::allocate::<|values|::TableMemberExpression>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|ids|::Identifier>(move expr_lifetimes);
                     ColGroup5CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as expr_member_expressions } -> {
-                    transition |dyn|::allocate::<|values|::TableCallExpression>(0u64) {
+                    match |dyn|::allocate::<|values|::TableCallExpression>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|values|::TableMemberExpression>(move expr_member_expressions);
                             |dyn|::release::<|ids|::Identifier>(move expr_lifetimes);
                             ColGroup5CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as expr_call_expressions } -> {
-                            transition |dyn|::allocate::<|values|::TableIntegerExpression>(0u64) {
+                            match |dyn|::allocate::<|values|::TableIntegerExpression>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|values|::TableCallExpression>(move expr_call_expressions);
                                     |dyn|::release::<|values|::TableMemberExpression>(move expr_member_expressions);
@@ -875,7 +891,7 @@ machine colgroup5_create(
                                     ColGroup5CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as expr_integer_expressions } -> {
-                                    transition |dyn|::allocate::<|values|::TableCastExpression>(0u64) {
+                                    match |dyn|::allocate::<|values|::TableCastExpression>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|values|::TableIntegerExpression>(move expr_integer_expressions);
                                             |dyn|::release::<|values|::TableCallExpression>(move expr_call_expressions);
@@ -884,7 +900,7 @@ machine colgroup5_create(
                                             ColGroup5CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as expr_cast_expressions } -> {
-                                            transition |dyn|::allocate::<|values|::TableStructLiteral>(0u64) {
+                                            match |dyn|::allocate::<|values|::TableStructLiteral>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|values|::TableCastExpression>(move expr_cast_expressions);
                                                     |dyn|::release::<|values|::TableIntegerExpression>(move expr_integer_expressions);
@@ -894,7 +910,7 @@ machine colgroup5_create(
                                                     ColGroup5CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as expr_struct_literals } -> {
-                                                    transition |dyn|::allocate::<|float_spelling|::FloatSpelling>(0u64) {
+                                                    match |dyn|::allocate::<|float_spelling|::FloatSpelling>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|values|::TableStructLiteral>(move expr_struct_literals);
                                                             |dyn|::release::<|values|::TableCastExpression>(move expr_cast_expressions);
@@ -905,7 +921,7 @@ machine colgroup5_create(
                                                             ColGroup5CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as expr_float_spellings } -> {
-                                                            transition |dyn|::allocate::<|values|::TableMembershipExpression>(0u64) {
+                                                            match |dyn|::allocate::<|values|::TableMembershipExpression>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|float_spelling|::FloatSpelling>(move expr_float_spellings);
                                                                     |dyn|::release::<|values|::TableStructLiteral>(move expr_struct_literals);
@@ -944,13 +960,15 @@ machine colgroup5_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup5_release(
     value: ColGroup5
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         expr_lifetimes,
         expr_member_expressions,
@@ -988,26 +1006,27 @@ data ColGroup6CreateOutcome {
 
 machine colgroup6_create(
 ) -> ColGroup6CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|values|::TableNameExtra>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup6CreateOutcome = match |dyn|::allocate::<|values|::TableNameExtra>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup6CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as expr_name_extras } -> {
-            transition |dyn|::allocate::<|assembly|::AuthoredAssembly>(0u64) {
+            match |dyn|::allocate::<|assembly|::AuthoredAssembly>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|values|::TableNameExtra>(move expr_name_extras);
                     ColGroup6CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as flow_assembly_graphs } -> {
-                    transition |dyn|::allocate::<|assembly|::Block>(0u64) {
+                    match |dyn|::allocate::<|assembly|::Block>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|assembly|::AuthoredAssembly>(move flow_assembly_graphs);
                             |dyn|::release::<|values|::TableNameExtra>(move expr_name_extras);
                             ColGroup6CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flow_assembly_blocks } -> {
-                            transition |dyn|::allocate::<|assembly|::Instruction>(0u64) {
+                            match |dyn|::allocate::<|assembly|::Instruction>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|assembly|::Block>(move flow_assembly_blocks);
                                     |dyn|::release::<|assembly|::AuthoredAssembly>(move flow_assembly_graphs);
@@ -1015,7 +1034,7 @@ machine colgroup6_create(
                                     ColGroup6CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as flow_assembly_instructions } -> {
-                                    transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                                    match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|assembly|::Instruction>(move flow_assembly_instructions);
                                             |dyn|::release::<|assembly|::Block>(move flow_assembly_blocks);
@@ -1024,7 +1043,7 @@ machine colgroup6_create(
                                             ColGroup6CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as flow_assembly_operands } -> {
-                                            transition |dyn|::allocate::<|assembly|::Fact>(0u64) {
+                                            match |dyn|::allocate::<|assembly|::Fact>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|rel|::PageHandle>(move flow_assembly_operands);
                                                     |dyn|::release::<|assembly|::Instruction>(move flow_assembly_instructions);
@@ -1034,7 +1053,7 @@ machine colgroup6_create(
                                                     ColGroup6CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as flow_assembly_facts } -> {
-                                                    transition |dyn|::allocate::<|assembly|::RegisterBinding>(0u64) {
+                                                    match |dyn|::allocate::<|assembly|::RegisterBinding>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|assembly|::Fact>(move flow_assembly_facts);
                                                             |dyn|::release::<|rel|::PageHandle>(move flow_assembly_operands);
@@ -1045,7 +1064,7 @@ machine colgroup6_create(
                                                             ColGroup6CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as flow_assembly_registers } -> {
-                                                            transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                                                            match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|assembly|::RegisterBinding>(move flow_assembly_registers);
                                                                     |dyn|::release::<|assembly|::Fact>(move flow_assembly_facts);
@@ -1084,13 +1103,15 @@ machine colgroup6_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup6_release(
     value: ColGroup6
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         expr_name_extras,
         flow_assembly_graphs,
@@ -1128,26 +1149,27 @@ data ColGroup7CreateOutcome {
 
 machine colgroup7_create(
 ) -> ColGroup7CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup7CreateOutcome = match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup7CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as flow_block_statements } -> {
-            transition |dyn|::allocate::<|flow|::TableDispatch>(0u64) {
+            match |dyn|::allocate::<|flow|::TableDispatch>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|rel|::PageHandle>(move flow_block_statements);
                     ColGroup7CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as flow_dispatches_items } -> {
-                    transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                    match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|flow|::TableDispatch>(move flow_dispatches_items);
                             |dyn|::release::<|rel|::PageHandle>(move flow_block_statements);
                             ColGroup7CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flow_dispatches_subjects } -> {
-                            transition |dyn|::allocate::<|flow|::DispatchArm>(0u64) {
+                            match |dyn|::allocate::<|flow|::DispatchArm>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|rel|::PageHandle>(move flow_dispatches_subjects);
                                     |dyn|::release::<|flow|::TableDispatch>(move flow_dispatches_items);
@@ -1155,7 +1177,7 @@ machine colgroup7_create(
                                     ColGroup7CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as flow_dispatches_arms } -> {
-                                    transition |dyn|::allocate::<|flow|::DispatchPattern>(0u64) {
+                                    match |dyn|::allocate::<|flow|::DispatchPattern>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|flow|::DispatchArm>(move flow_dispatches_arms);
                                             |dyn|::release::<|rel|::PageHandle>(move flow_dispatches_subjects);
@@ -1164,7 +1186,7 @@ machine colgroup7_create(
                                             ColGroup7CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as flow_dispatches_patterns } -> {
-                                            transition |dyn|::allocate::<|flow|::TableOutcomeProofSelector>(0u64) {
+                                            match |dyn|::allocate::<|flow|::TableOutcomeProofSelector>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|flow|::DispatchPattern>(move flow_dispatches_patterns);
                                                     |dyn|::release::<|flow|::DispatchArm>(move flow_dispatches_arms);
@@ -1174,7 +1196,7 @@ machine colgroup7_create(
                                                     ColGroup7CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as flow_dispatches_outcome_proof_selectors } -> {
-                                                    transition |dyn|::allocate::<|flow|::StatementNode>(0u64) {
+                                                    match |dyn|::allocate::<|flow|::StatementNode>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|flow|::TableOutcomeProofSelector>(move flow_dispatches_outcome_proof_selectors);
                                                             |dyn|::release::<|flow|::DispatchPattern>(move flow_dispatches_patterns);
@@ -1185,7 +1207,7 @@ machine colgroup7_create(
                                                             ColGroup7CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as flow_statements } -> {
-                                                            transition |dyn|::allocate::<|flow|::TableLocalData>(0u64) {
+                                                            match |dyn|::allocate::<|flow|::TableLocalData>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|flow|::StatementNode>(move flow_statements);
                                                                     |dyn|::release::<|flow|::TableOutcomeProofSelector>(move flow_dispatches_outcome_proof_selectors);
@@ -1224,13 +1246,15 @@ machine colgroup7_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup7_release(
     value: ColGroup7
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         flow_block_statements,
         flow_dispatches_items,
@@ -1268,26 +1292,27 @@ data ColGroup8CreateOutcome {
 
 machine colgroup8_create(
 ) -> ColGroup8CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|flow|::TableTransition>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup8CreateOutcome = match |dyn|::allocate::<|flow|::TableTransition>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup8CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as flow_transitions } -> {
-            transition |dyn|::allocate::<|flow|::TableProofOutputBindingStatement>(0u64) {
+            match |dyn|::allocate::<|flow|::TableProofOutputBindingStatement>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|flow|::TableTransition>(move flow_transitions);
                     ColGroup8CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as flow_proof_output_bindings } -> {
-                    transition |dyn|::allocate::<|flow|::TableAssignment>(0u64) {
+                    match |dyn|::allocate::<|flow|::TableAssignment>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|flow|::TableProofOutputBindingStatement>(move flow_proof_output_bindings);
                             |dyn|::release::<|flow|::TableTransition>(move flow_transitions);
                             ColGroup8CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flow_assignments } -> {
-                            transition |dyn|::allocate::<|flow|::TransitionTargetNode>(0u64) {
+                            match |dyn|::allocate::<|flow|::TransitionTargetNode>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|flow|::TableAssignment>(move flow_assignments);
                                     |dyn|::release::<|flow|::TableProofOutputBindingStatement>(move flow_proof_output_bindings);
@@ -1295,7 +1320,7 @@ machine colgroup8_create(
                                     ColGroup8CreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as flow_targets } -> {
-                                    transition |dyn|::allocate::<|flow|::TableProofOutputSelector>(0u64) {
+                                    match |dyn|::allocate::<|flow|::TableProofOutputSelector>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|flow|::TransitionTargetNode>(move flow_targets);
                                             |dyn|::release::<|flow|::TableAssignment>(move flow_assignments);
@@ -1304,7 +1329,7 @@ machine colgroup8_create(
                                             ColGroup8CreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as flow_selectors } -> {
-                                            transition |dyn|::allocate::<u8>(0u64) {
+                                            match |dyn|::allocate::<u8>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|flow|::TableProofOutputSelector>(move flow_selectors);
                                                     |dyn|::release::<|flow|::TransitionTargetNode>(move flow_targets);
@@ -1314,7 +1339,7 @@ machine colgroup8_create(
                                                     ColGroup8CreateOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as flow_generated_names_owned_bytes } -> {
-                                                    transition |dyn|::allocate::<u8>(0u64) {
+                                                    match |dyn|::allocate::<u8>(0u64) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<u8>(move flow_generated_names_owned_bytes);
                                                             |dyn|::release::<|flow|::TableProofOutputSelector>(move flow_selectors);
@@ -1325,7 +1350,7 @@ machine colgroup8_create(
                                                             ColGroup8CreateOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as refs_generated_names_owned_bytes } -> {
-                                                            transition |dyn|::allocate::<|types|::TypeReferenceNode>(0u64) {
+                                                            match |dyn|::allocate::<|types|::TypeReferenceNode>(0u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<u8>(move refs_generated_names_owned_bytes);
                                                                     |dyn|::release::<u8>(move flow_generated_names_owned_bytes);
@@ -1364,13 +1389,15 @@ machine colgroup8_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup8_release(
     value: ColGroup8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         flow_transitions,
         flow_proof_output_bindings,
@@ -1404,26 +1431,27 @@ data ColGroup9CreateOutcome {
 
 machine colgroup9_create(
 ) -> ColGroup9CreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColGroup9CreateOutcome = match |dyn|::allocate::<|ids|::Identifier>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             ColGroup9CreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as refs_names } -> {
-            transition |dyn|::allocate::<|types|::DomainConstraint>(0u64) {
+            match |dyn|::allocate::<|types|::DomainConstraint>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|ids|::Identifier>(move refs_names);
                     ColGroup9CreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as refs_constraints } -> {
-                    transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                    match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|types|::DomainConstraint>(move refs_constraints);
                             |dyn|::release::<|ids|::Identifier>(move refs_names);
                             ColGroup9CreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as refs_arguments } -> {
-                            transition |dyn|::allocate::<|ids|::Identifier>(0u64) {
+                            match |dyn|::allocate::<|ids|::Identifier>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|rel|::PageHandle>(move refs_arguments);
                                     |dyn|::release::<|types|::DomainConstraint>(move refs_constraints);
@@ -1446,13 +1474,15 @@ machine colgroup9_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine colgroup9_release(
     value: ColGroup9
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { refs_names, refs_constraints, refs_arguments, refs_lifetimes } = move value;
     |dyn|::release::<|ids|::Identifier>(move refs_lifetimes);
     |dyn|::release::<|rel|::PageHandle>(move refs_arguments);
@@ -1577,26 +1607,27 @@ data HalfBCreateOutcome {
 
 machine halfa_create(
 ) -> HalfACreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition colgroup0_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: HalfACreateOutcome = match colgroup0_create() {
         ColGroup0CreateOutcome::Failed -> {
             HalfACreateOutcome::Failed
         },
         ColGroup0CreateOutcome::Ok { value as g0 } -> {
-            transition colgroup1_create() {
+            match colgroup1_create() {
                 ColGroup1CreateOutcome::Failed -> {
                     colgroup0_release(move g0);
                     HalfACreateOutcome::Failed
                 },
                 ColGroup1CreateOutcome::Ok { value as g1 } -> {
-                    transition colgroup2_create() {
+                    match colgroup2_create() {
                         ColGroup2CreateOutcome::Failed -> {
                             colgroup1_release(move g1);
                             colgroup0_release(move g0);
                             HalfACreateOutcome::Failed
                         },
                         ColGroup2CreateOutcome::Ok { value as g2 } -> {
-                            transition colgroup3_create() {
+                            match colgroup3_create() {
                                 ColGroup3CreateOutcome::Failed -> {
                                     colgroup2_release(move g2);
                                     colgroup1_release(move g1);
@@ -1604,7 +1635,7 @@ machine halfa_create(
                                     HalfACreateOutcome::Failed
                                 },
                                 ColGroup3CreateOutcome::Ok { value as g3 } -> {
-                                    transition colgroup4_create() {
+                                    match colgroup4_create() {
                                         ColGroup4CreateOutcome::Failed -> {
                                             colgroup3_release(move g3);
                                             colgroup2_release(move g2);
@@ -1631,13 +1662,15 @@ machine halfa_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine halfa_release(
     value: HalfA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { g0, g1, g2, g3, g4 } = move value;
     colgroup4_release(move g4);
     colgroup3_release(move g3);
@@ -1648,26 +1681,27 @@ machine halfa_release(
 
 machine halfb_create(
 ) -> HalfBCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition colgroup5_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: HalfBCreateOutcome = match colgroup5_create() {
         ColGroup5CreateOutcome::Failed -> {
             HalfBCreateOutcome::Failed
         },
         ColGroup5CreateOutcome::Ok { value as g5 } -> {
-            transition colgroup6_create() {
+            match colgroup6_create() {
                 ColGroup6CreateOutcome::Failed -> {
                     colgroup5_release(move g5);
                     HalfBCreateOutcome::Failed
                 },
                 ColGroup6CreateOutcome::Ok { value as g6 } -> {
-                    transition colgroup7_create() {
+                    match colgroup7_create() {
                         ColGroup7CreateOutcome::Failed -> {
                             colgroup6_release(move g6);
                             colgroup5_release(move g5);
                             HalfBCreateOutcome::Failed
                         },
                         ColGroup7CreateOutcome::Ok { value as g7 } -> {
-                            transition colgroup8_create() {
+                            match colgroup8_create() {
                                 ColGroup8CreateOutcome::Failed -> {
                                     colgroup7_release(move g7);
                                     colgroup6_release(move g6);
@@ -1675,7 +1709,7 @@ machine halfb_create(
                                     HalfBCreateOutcome::Failed
                                 },
                                 ColGroup8CreateOutcome::Ok { value as g8 } -> {
-                                    transition colgroup9_create() {
+                                    match colgroup9_create() {
                                         ColGroup9CreateOutcome::Failed -> {
                                             colgroup8_release(move g8);
                                             colgroup7_release(move g7);
@@ -1702,13 +1736,15 @@ machine halfb_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine halfb_release(
     value: HalfB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { g5, g6, g7, g8, g9 } = move value;
     colgroup9_release(move g9);
     colgroup8_release(move g8);
@@ -1719,17 +1755,18 @@ machine halfb_release(
 
 public machine block_create(
 ) -> BlockCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<DirectoryEntry>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BlockCreateOutcome = match |dyn|::allocate::<DirectoryEntry>(0u64) {
         |dyn|::CreateOutcome::Failed -> BlockCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as entries } -> {
-            transition halfa_create() {
+            match halfa_create() {
                 HalfACreateOutcome::Failed -> {
                     |dyn|::release::<DirectoryEntry>(move entries);
                     BlockCreateOutcome::Failed
                 },
                 HalfACreateOutcome::Ok { value as ha } -> {
-                    transition halfb_create() {
+                    match halfb_create() {
                         HalfBCreateOutcome::Failed -> {
                             halfa_release(move ha);
                             |dyn|::release::<DirectoryEntry>(move entries);
@@ -1740,7 +1777,8 @@ public machine block_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assemble_block(
@@ -1926,7 +1964,8 @@ machine assemble_block(
 public machine block_release(
     block: Block
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         packed_count as _,
         entries,
@@ -2089,14 +2128,16 @@ public machine block_release(
 public machine block_clear(
     block: @mutable Block
 )
-    reaches none {
+    reaches none
+{
     block.packed_count = 0u64;
 }
 
 public machine view<'a>(
     block: @'a Block
 ) -> View<'a>
-    ensures result.len == block.packed_count {
+    ensures result.len == block.packed_count
+{
     View { block: block, start: 0u64, len: block.packed_count }
 }
 
@@ -2134,7 +2175,8 @@ public machine tail<'a>(
 public machine length<'a>(
     v: View<'a>
 ) -> u64
-    ensures result == v.len {
+    ensures result == v.len
+{
     v.len
 }
 
@@ -2143,13 +2185,14 @@ public machine source_file<'a>(
     index: u64
 ) -> |custody|::SourceFile {
     let entries: @[DirectoryEntry] = |dyn|::as_slice::<DirectoryEntry>(@v.block.entries);
-    transition index < v.len && v.start <= entries.length && index < entries.length - v.start {
+    let outcome: |custody|::SourceFile = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         true -> entries[v.start + index].file,
         false -> |custody|::SourceFile {
                 source_id: |source_text|::source_id_new(18446744073709551615u64),
                 ..
             }
-    }
+    };
+    outcome
 }
 
 public machine set_source_file(
@@ -2157,14 +2200,15 @@ public machine set_source_file(
     index: u64,
     file: |custody|::SourceFile
 )
-    ensures block.packed_count == old(block.packed_count) {
+    ensures block.packed_count == old(block.packed_count)
+{
     let entries: @mutable [DirectoryEntry] = |dyn|::as_mut_slice::<DirectoryEntry>(@mutable block.entries);
-    transition index < block.packed_count && index < entries.length {
+    match index < block.packed_count && index < entries.length {
         true -> {
             entries[index].file = file;
         },
         false -> {}
-    }
+    };
 }
 
 public machine blocks_for(
@@ -2285,8 +2329,9 @@ machine root_kinds(
     remaining: u64,
     kinds: u32
 ) -> u32
-    terminates by remaining {
-    transition remaining > 0 && remaining <= roots.items.length {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0 && remaining <= roots.items.length {
         false -> kinds,
         true -> {
             let kind: u32 = match |parser|::root_items_get(roots, remaining - 1) {
@@ -2304,7 +2349,8 @@ machine root_kinds(
             };
             root_kinds(roots, remaining - 1, kinds | kind)
         }
-    }
+    };
+    outcome
 }
 
 public machine file_summary(
@@ -2312,7 +2358,7 @@ public machine file_summary(
     index: u64
 ) -> FileSummary {
     let entries: @[DirectoryEntry] = |dyn|::as_slice::<DirectoryEntry>(@view.block.entries);
-    transition index >= view.len || view.start > entries.length || index >= entries.length - view.start {
+    let outcome: FileSummary = match index >= view.len || view.start > entries.length || index >= entries.length - view.start {
         true -> FileSummary { .. },
         false -> {
             FileSummary {
@@ -2322,7 +2368,8 @@ public machine file_summary(
                 expressions: entries[view.start + index].expr_nodes.len
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lacks_kinds(
@@ -2337,8 +2384,9 @@ machine store_group_0(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.tokens_decoded_bytes.start > 18446744073709551615u64 - entry.tokens_decoded_bytes.len -> false,
         entry.tokens_decoded_bytes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable block.tokens_decoded_bytes, entry.tokens_decoded_bytes.start + entry.tokens_decoded_bytes.len) ->
             false,
@@ -2382,7 +2430,8 @@ machine store_group_0(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_0(
@@ -2390,8 +2439,9 @@ machine load_group_0(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.tokens_decoded_bytes.len > 0 && !|tokens|::stream_reserve_literal_bytes(@mutable page.tokens, entry.tokens_decoded_bytes.len) -> false,
         entry.tokens_decoded_bytes.len > 0 && !|slice|::copy_bytes_range(|dyn|::as_slice::<u8>(@block.tokens_decoded_bytes), |tokens|::stream_decoded_bytes_mut(@mutable page.tokens), entry.tokens_decoded_bytes.start, 0u64, entry.tokens_decoded_bytes.len) ->
             false,
@@ -2417,7 +2467,8 @@ machine load_group_0(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_1(
@@ -2425,8 +2476,9 @@ machine store_group_1(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.roots_clauses_realizations.start > 18446744073709551615u64 - entry.roots_clauses_realizations.len -> false,
         entry.roots_clauses_realizations.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|machines|::SatisfiesClause>(@mutable block.roots_clauses_realizations, entry.roots_clauses_realizations.start + entry.roots_clauses_realizations.len) ->
             false,
@@ -2470,7 +2522,8 @@ machine store_group_1(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_1(
@@ -2478,8 +2531,9 @@ machine load_group_1(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.roots_clauses_realizations.len > 0 && !|slice|::copy_range::<|machines|::SatisfiesClause>(|dyn|::as_slice::<|machines|::SatisfiesClause>(@block.roots_clauses_realizations), |machines|::clause_realizations_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_realizations.start, 0u64, entry.roots_clauses_realizations.len) ->
             false,
         entry.roots_clauses_items.len > 0 && !|slice|::copy_range::<|machines|::OperationalClause>(|dyn|::as_slice::<|machines|::OperationalClause>(@block.roots_clauses_items), |machines|::clause_items_mut_slice(@mutable page.roots.clauses), entry.roots_clauses_items.start, 0u64, entry.roots_clauses_items.len) ->
@@ -2499,7 +2553,8 @@ machine load_group_1(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_2(
@@ -2507,8 +2562,9 @@ machine store_group_2(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.trees_retired_payload_fields_values.start > 18446744073709551615u64 - entry.trees_retired_payload_fields_values.len -> false,
         entry.trees_retired_payload_fields_values.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable block.trees_retired_payload_fields_values, entry.trees_retired_payload_fields_values.start + entry.trees_retired_payload_fields_values.len) ->
             false,
@@ -2552,7 +2608,8 @@ machine store_group_2(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_2(
@@ -2560,8 +2617,9 @@ machine load_group_2(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.trees_retired_payload_fields_values.len > 0 && !|slice|::copy_range::<u64>(|dyn|::as_slice::<u64>(@block.trees_retired_payload_fields_values), |trees|::retired_values_mut_slice(@mutable page.roots.tables.retired_payload_fields), entry.trees_retired_payload_fields_values.start, 0u64, entry.trees_retired_payload_fields_values.len) ->
             false,
         entry.trees_generics_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.trees_generics_lifetimes), |decl|::gen_lifetimes_mut_slice(@mutable page.roots.tables.generics), entry.trees_generics_lifetimes.start, 0u64, entry.trees_generics_lifetimes.len) ->
@@ -2581,7 +2639,8 @@ machine load_group_2(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_3(
@@ -2589,8 +2648,9 @@ machine store_group_3(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.trees_payload_fields.start > 18446744073709551615u64 - entry.trees_payload_fields.len -> false,
         entry.trees_payload_fields.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|declarations|::DataField>(@mutable block.trees_payload_fields, entry.trees_payload_fields.start + entry.trees_payload_fields.len) ->
             false,
@@ -2634,7 +2694,8 @@ machine store_group_3(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_3(
@@ -2642,8 +2703,9 @@ machine load_group_3(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.trees_payload_fields.len > 0 && !|slice|::copy_range::<|declarations|::DataField>(|dyn|::as_slice::<|declarations|::DataField>(@block.trees_payload_fields), |trees|::tables_payload_fields_mut_slice(@mutable page.roots.tables), entry.trees_payload_fields.start, 0u64, entry.trees_payload_fields.len) ->
             false,
         entry.trees_capability_members.len > 0 && !|slice|::copy_range::<|declarations|::CapabilityMember>(|dyn|::as_slice::<|declarations|::CapabilityMember>(@block.trees_capability_members), |trees|::tables_capability_members_mut_slice(@mutable page.roots.tables), entry.trees_capability_members.start, 0u64, entry.trees_capability_members.len) ->
@@ -2663,7 +2725,8 @@ machine load_group_3(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_4(
@@ -2671,8 +2734,9 @@ machine store_group_4(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_nodes.start > 18446744073709551615u64 - entry.expr_nodes.len -> false,
         entry.expr_nodes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::ExpressionNode>(@mutable block.expr_nodes, entry.expr_nodes.start + entry.expr_nodes.len) ->
             false,
@@ -2716,7 +2780,8 @@ machine store_group_4(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_4(
@@ -2724,8 +2789,9 @@ machine load_group_4(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_nodes.len > 0 && !|slice|::copy_range::<|values|::ExpressionNode>(|dyn|::as_slice::<|values|::ExpressionNode>(@block.expr_nodes), |values|::expr_nodes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_nodes.start, 0u64, entry.expr_nodes.len) ->
             false,
         entry.expr_spans.len > 0 && !|slice|::copy_range::<|rel|::SyntaxSourceSpan>(|dyn|::as_slice::<|rel|::SyntaxSourceSpan>(@block.expr_spans), |values|::expr_spans_mut_slice(@mutable page.roots.tables.expressions), entry.expr_spans.start, 0u64, entry.expr_spans.len) ->
@@ -2745,7 +2811,8 @@ machine load_group_4(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_5(
@@ -2753,8 +2820,9 @@ machine store_group_5(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_lifetimes.start > 18446744073709551615u64 - entry.expr_lifetimes.len -> false,
         entry.expr_lifetimes.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.expr_lifetimes, entry.expr_lifetimes.start + entry.expr_lifetimes.len) ->
             false,
@@ -2798,7 +2866,8 @@ machine store_group_5(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_5(
@@ -2806,8 +2875,9 @@ machine load_group_5(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_lifetimes.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.expr_lifetimes), |values|::expr_lifetimes_mut_slice(@mutable page.roots.tables.expressions), entry.expr_lifetimes.start, 0u64, entry.expr_lifetimes.len) ->
             false,
         entry.expr_member_expressions.len > 0 && !|slice|::copy_range::<|values|::TableMemberExpression>(|dyn|::as_slice::<|values|::TableMemberExpression>(@block.expr_member_expressions), |values|::expr_member_expressions_mut_slice(@mutable page.roots.tables.expressions), entry.expr_member_expressions.start, 0u64, entry.expr_member_expressions.len) ->
@@ -2827,7 +2897,8 @@ machine load_group_5(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_6(
@@ -2835,8 +2906,9 @@ machine store_group_6(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_name_extras.start > 18446744073709551615u64 - entry.expr_name_extras.len -> false,
         entry.expr_name_extras.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|values|::TableNameExtra>(@mutable block.expr_name_extras, entry.expr_name_extras.start + entry.expr_name_extras.len) ->
             false,
@@ -2880,7 +2952,8 @@ machine store_group_6(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_6(
@@ -2888,8 +2961,9 @@ machine load_group_6(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.expr_name_extras.len > 0 && !|slice|::copy_range::<|values|::TableNameExtra>(|dyn|::as_slice::<|values|::TableNameExtra>(@block.expr_name_extras), |values|::expr_name_extras_mut_slice(@mutable page.roots.tables.expressions), entry.expr_name_extras.start, 0u64, entry.expr_name_extras.len) ->
             false,
         entry.flow_assembly_graphs.len > 0 && !|slice|::copy_range::<|assembly|::AuthoredAssembly>(|dyn|::as_slice::<|assembly|::AuthoredAssembly>(@block.flow_assembly_graphs), |assembly|::asm_graphs_mut_slice(@mutable page.roots.tables.statements.assembly), entry.flow_assembly_graphs.start, 0u64, entry.flow_assembly_graphs.len) ->
@@ -2909,7 +2983,8 @@ machine load_group_6(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_7(
@@ -2917,8 +2992,9 @@ machine store_group_7(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.flow_block_statements.start > 18446744073709551615u64 - entry.flow_block_statements.len -> false,
         entry.flow_block_statements.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|rel|::PageHandle>(@mutable block.flow_block_statements, entry.flow_block_statements.start + entry.flow_block_statements.len) ->
             false,
@@ -2962,7 +3038,8 @@ machine store_group_7(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_7(
@@ -2970,8 +3047,9 @@ machine load_group_7(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.flow_block_statements.len > 0 && !|slice|::copy_range::<|rel|::PageHandle>(|dyn|::as_slice::<|rel|::PageHandle>(@block.flow_block_statements), |flow|::stmt_block_statements_mut_slice(@mutable page.roots.tables.statements), entry.flow_block_statements.start, 0u64, entry.flow_block_statements.len) ->
             false,
         entry.flow_dispatches_items.len > 0 && !|slice|::copy_range::<|flow|::TableDispatch>(|dyn|::as_slice::<|flow|::TableDispatch>(@block.flow_dispatches_items), |flow|::disp_items_mut_slice(@mutable page.roots.tables.statements.dispatches), entry.flow_dispatches_items.start, 0u64, entry.flow_dispatches_items.len) ->
@@ -2991,7 +3069,8 @@ machine load_group_7(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_8(
@@ -2999,8 +3078,9 @@ machine store_group_8(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.flow_transitions.start > 18446744073709551615u64 - entry.flow_transitions.len -> false,
         entry.flow_transitions.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|flow|::TableTransition>(@mutable block.flow_transitions, entry.flow_transitions.start + entry.flow_transitions.len) ->
             false,
@@ -3044,7 +3124,8 @@ machine store_group_8(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_8(
@@ -3052,8 +3133,9 @@ machine load_group_8(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.flow_transitions.len > 0 && !|slice|::copy_range::<|flow|::TableTransition>(|dyn|::as_slice::<|flow|::TableTransition>(@block.flow_transitions), |flow|::stmt_transitions_mut_slice(@mutable page.roots.tables.statements), entry.flow_transitions.start, 0u64, entry.flow_transitions.len) ->
             false,
         entry.flow_proof_output_bindings.len > 0 && !|slice|::copy_range::<|flow|::TableProofOutputBindingStatement>(|dyn|::as_slice::<|flow|::TableProofOutputBindingStatement>(@block.flow_proof_output_bindings), |flow|::stmt_proof_output_bindings_mut_slice(@mutable page.roots.tables.statements), entry.flow_proof_output_bindings.start, 0u64, entry.flow_proof_output_bindings.len) ->
@@ -3073,7 +3155,8 @@ machine load_group_8(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_group_9(
@@ -3081,8 +3164,9 @@ machine store_group_9(
     page: @|syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.refs_names.start > 18446744073709551615u64 - entry.refs_names.len -> false,
         entry.refs_names.len > 0 && !|dyn|::ensure_len_zeroed_in_place::<|ids|::Identifier>(@mutable block.refs_names, entry.refs_names.start + entry.refs_names.len) ->
             false,
@@ -3106,7 +3190,8 @@ machine store_group_9(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 machine load_group_9(
@@ -3114,8 +3199,9 @@ machine load_group_9(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.refs_names.len > 0 && !|slice|::copy_range::<|ids|::Identifier>(|dyn|::as_slice::<|ids|::Identifier>(@block.refs_names), |types|::tref_names_mut_slice(@mutable page.roots.tables.type_references), entry.refs_names.start, 0u64, entry.refs_names.len) ->
             false,
         entry.refs_constraints.len > 0 && !|slice|::copy_range::<|types|::DomainConstraint>(|dyn|::as_slice::<|types|::DomainConstraint>(@block.refs_constraints), |types|::tref_constraints_mut_slice(@mutable page.roots.tables.type_references), entry.refs_constraints.start, 0u64, entry.refs_constraints.len) ->
@@ -3127,7 +3213,8 @@ machine load_group_9(
         _ -> {
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine append(
@@ -3136,8 +3223,9 @@ public machine append(
     file: |custody|::SourceFile,
     parsed: @|syntax|::ParsedText
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         parsed.roots.tables.text.count != 1 || parsed.roots.tables.text.sources[0].generation == 0 -> false,
         index > 0 && block.packed_count != index -> false,
         index == 18446744073709551615u64 -> false,
@@ -3154,7 +3242,7 @@ public machine append(
                     describe(file, parsed, @entries[index - 1u64], kinds)
                 }
             };
-            transition {
+            match {
                 !store_group_0(block, parsed, @entry) -> false,
                 !store_group_1(block, parsed, @entry) -> false,
                 !store_group_2(block, parsed, @entry) -> false,
@@ -3167,7 +3255,7 @@ public machine append(
                 !store_group_9(block, parsed, @entry) -> false,
                 _ -> {
                     let entries_mut: @mutable [DirectoryEntry] = |dyn|::as_mut_slice::<DirectoryEntry>(@mutable block.entries);
-                    transition index < entries_mut.length {
+                    match index < entries_mut.length {
                         true -> {
                             entries_mut[index] = entry;
                             block.packed_count = index + 1u64;
@@ -3178,7 +3266,8 @@ public machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read<'a>(
@@ -3186,19 +3275,21 @@ public machine read<'a>(
     index: u64,
     page: @mutable |syntax|::ParsedText
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |tokens|::stream_init(@mutable page.tokens, 0u32);
     page.roots.count = 0;
     page.roots.import_count = 0;
     |owner|::owner_init(@mutable page.roots.tables.text);
     page.roots.tables.expressions.count = 0;
     let entries: @[DirectoryEntry] = |dyn|::as_slice::<DirectoryEntry>(@v.block.entries);
-    transition index < v.len && v.start <= entries.length && index < entries.length - v.start {
+    let outcome: bool8 = match index < v.len && v.start <= entries.length && index < entries.length - v.start {
         false -> false,
         true -> {
             restore(v.block, page, @entries[v.start + index])
         }
-    }
+    };
+    outcome
 }
 
 machine restore(
@@ -3206,8 +3297,9 @@ machine restore(
     page: @mutable |syntax|::ParsedText,
     entry: @DirectoryEntry
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         entry.source.generation == 0 -> false,
         entry.roots_members.len > 4294967295u64 -> false,
         entry.roots_signatures_items.len > 4294967295u64 -> false,
@@ -3358,5 +3450,6 @@ machine restore(
             page.roots.tables.type_references.lifetime_count = entry.refs_lifetimes.len;
             retained_handle.arena_index != 0u32
         }
-    }
+    };
+    outcome
 }

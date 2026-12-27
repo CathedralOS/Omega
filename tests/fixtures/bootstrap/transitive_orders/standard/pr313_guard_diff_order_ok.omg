@@ -9,7 +9,7 @@ data Partitions [copy] {
 }
 
 machine check_sum_order(p: Partitions, base_addr: u64) -> u64 {
-    match 16u64 > MAX_U64 - p.saved_offset {
+    let outcome: u64 = match 16u64 > MAX_U64 - p.saved_offset {
         true -> 1u64,
         false -> {
             let cont_end: u64 = p.saved_offset + 16u64;
@@ -28,7 +28,8 @@ machine check_sum_order(p: Partitions, base_addr: u64) -> u64 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -39,8 +40,9 @@ public machine main() -> u8 {
         alloc_offset: 40u64,
         end_offset: 64u64
     };
-    transition check_sum_order(p, 26u64) == 42u64 {
+    let outcome: u8 = match check_sum_order(p, 26u64) == 42u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

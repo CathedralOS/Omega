@@ -10,7 +10,8 @@ public data SelectedExpressionsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_selected_expressions_test<const Test: SelectedExpressionsTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -123,7 +127,8 @@ machine test_eq(
 public machine test_expression_folding_canonicalization_and_identities()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable arena: |se|::ExprArena;
 
     // Constant folding: 10 + 32 = 42.
@@ -164,7 +169,8 @@ public machine test_expression_folding_canonicalization_and_identities()
 public machine test_provenance_insensitive_eq_and_unique_operand()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable arena: |se|::ExprArena;
 
     // Two RootBoundary nodes with different instruction provenance compare equal.
@@ -240,8 +246,9 @@ machine build_load_chain_slice(
     prov_base: u64
 ) -> |se|::ExprRef
     requires remaining <= 64u64 && prov_base <= 1000u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: |se|::ExprRef = match remaining == 0u64 {
         true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
         _ -> {
             let next: |se|::ExprRef = |se|::expr_load_slice(nodes, count, cur_id, 8u64, prov_base + remaining);
@@ -250,7 +257,8 @@ machine build_load_chain_slice(
                 _ -> build_load_chain_slice(nodes, count, next.node_id, remaining - 1u64, prov_base)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_unbounded_operands(
@@ -258,20 +266,22 @@ machine init_unbounded_operands(
     index: u64
 )
     requires ops.length == 20u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         true -> {
             ops[index] = |se|::InstrOperand { operand_index: index, virtual_register: 100u64 + index };
             init_unbounded_operands(ops, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_selected_expressions_slices()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // Caller-owned 96-node arena (> MAX_NODES=32) with depth-24 load chains (> MAX_EQ_DEPTH=16).
     mutable nodes: [|se|::ExprNode; 96];
     mutable count: u64 = 0u64;
@@ -377,8 +387,9 @@ machine verify_pow2_mul_shifts_loop(
     requires shift >= 1u64 && shift <= 64u64
     terminates by 64u64 - shift
     crashes? Trap
-    reaches none {
-    transition shift < 64u64 {
+    reaches none
+{
+    match shift < 64u64 {
         false -> {},
         true -> {
             mutable arena: |se|::ExprArena;
@@ -391,13 +402,14 @@ machine verify_pow2_mul_shifts_loop(
             require_true(node.kind == |se|::WORD_BINARY && node.op == |se|::BIN_LEFT && shift_node.kind == |se|::WORD_CONSTANT && shift_node.imm_or_id == shift);
             verify_pow2_mul_shifts_loop(shift + 1u64)
         }
-    }
+    };
 }
 
 public machine test_selected_expressions_pow2_mul_all_63_shifts()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     verify_pow2_mul_shifts_loop(1u64);
 }
 
@@ -408,8 +420,9 @@ machine build_binary_right_spine(
     remaining: u64
 ) -> |se|::ExprRef
     requires remaining <= 16u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: |se|::ExprRef = match remaining == 0u64 {
         true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
         _ -> {
             let next: |se|::ExprRef = test_bin(arena, |se|::BIN_XOR, leaf_id, cur_id);
@@ -418,13 +431,15 @@ machine build_binary_right_spine(
                 _ -> build_binary_right_spine(arena, leaf_id, next.node_id, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_selected_expressions_depth16_modular_folding_and_zero_leak()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Depth-16 right-leaning binary tree requires worklist stack height 17 (`MAX_EQ_DEPTH + 1`).
     mutable depth_arena: |se|::ExprArena;
     let first_param: |se|::ExprRef = test_param(@mutable depth_arena, 0u64);

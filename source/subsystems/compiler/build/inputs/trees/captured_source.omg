@@ -63,10 +63,11 @@ public machine snapshot_path_is_canonical(
     path: @[u8],
     allow_empty: bool8
 ) -> bool8 {
-    transition path.length == 0u64 {
+    let outcome: bool8 = match path.length == 0u64 {
         true -> allow_empty,
         false -> |pp|::validate_canonical_relative_path(path) == |pp|::PATH_OK
-    }
+    };
+    outcome
 }
 
 machine empty_lookup(
@@ -90,10 +91,10 @@ public machine captured_source_lookup(
     paths: @[u8],
     path: @[u8]
 ) -> SnapshotLookupResult {
-    transition !snapshot_path_is_canonical(path, true) {
+    let outcome: SnapshotLookupResult = match !snapshot_path_is_canonical(path, true) {
         true -> empty_lookup(SNAP_ERR_INVALID_PATH),
         false -> {
-            transition path.length == 0u64 {
+            match path.length == 0u64 {
                 true ->
                     SnapshotLookupResult {
                         status: SNAP_OK,
@@ -106,7 +107,7 @@ public machine captured_source_lookup(
                     },
                 false -> {
                     let direct_lookup: |sot|::LookupResult = |sot|::lookup_entry(entries, paths, path);
-                    transition direct_lookup.found && direct_lookup.index < entries.length {
+                    match direct_lookup.found && direct_lookup.index < entries.length {
                         true -> {
                             let entry: |sot|::TreeEntryRef = entries[direct_lookup.index];
                             SnapshotLookupResult {
@@ -121,7 +122,7 @@ public machine captured_source_lookup(
                         },
                         false -> {
                             let parent_status: u8 = check_parents(entries, paths, path, 0u64);
-                            transition parent_status != SNAP_OK {
+                            match parent_status != SNAP_OK {
                                 true -> empty_lookup(parent_status),
                                 false -> empty_lookup(SNAP_ERR_NOT_FOUND)
                             }
@@ -130,7 +131,8 @@ public machine captured_source_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_parents(
@@ -140,20 +142,21 @@ machine check_parents(
     byte_index: u64
 ) -> u8
     requires byte_index <= path.length
-    terminates by path.length - byte_index {
-    transition byte_index < path.length {
+    terminates by path.length - byte_index
+{
+    let outcome: u8 = match byte_index < path.length {
         true -> {
-            transition path[byte_index] == 47u8 {
+            match path[byte_index] == 47u8 {
                 true -> {
                     let prefix: @[u8] = path[0u64..byte_index];
                     let parent: |sot|::LookupResult = |sot|::lookup_entry(entries, paths, prefix);
-                    transition parent.found && parent.index < entries.length {
+                    match parent.found && parent.index < entries.length {
                         true -> {
                             let kind: u8 = entries[parent.index].kind;
-                            transition kind == |sot|::ENTRY_DIRECTORY {
+                            match kind == |sot|::ENTRY_DIRECTORY {
                                 true -> check_parents(entries, paths, path, byte_index + 1u64),
                                 false -> {
-                                    transition kind == |sot|::ENTRY_SYMLINK {
+                                    match kind == |sot|::ENTRY_SYMLINK {
                                         true -> SNAP_ERR_SYMLINK_TRAVERSAL,
                                         false -> SNAP_ERR_NOT_DIRECTORY
                                     }
@@ -167,7 +170,8 @@ machine check_parents(
             }
         },
         false -> SNAP_OK
-    }
+    };
+    outcome
 }
 
 // The bundled lineage uses the complete toolchain library's normalized
@@ -200,18 +204,23 @@ public machine toolchain_tree_identity(
         previous_end: u64
     ) -> ToolchainTreeIdentity
         requires index <= entries.length, previous_start <= previous_end, previous_end <= paths.length
-        terminates by entries.length - index {
-        transition index == entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: ToolchainTreeIdentity = match index == entries.length {
             true -> ToolchainTreeIdentity { ok: true, digest: |digest|::dde_finish(encoder) },
             false -> {
                 let entry: |sot|::TreeEntryRef = entries[index];
                 let start: u64 = entry.path_start;
                 let length: u64 = entry.path_len;
-                transition start <= paths.length && length <= paths.length - start {
+                match start <= paths.length && length <= paths.length - start {
                     true -> {
                         let path: @[u8] = paths[start..start + length];
-                        transition |sot|::cmp_bytes(paths[previous_start..previous_end], path) < 0i8 && snapshot_path_is_canonical(path, false)
-                                && check_parents(entries[..index], paths, path, 0) == SNAP_OK && encode_entry(encoder, path, entry, payloads) {
+                        match |sot|::cmp_bytes(paths[previous_start..previous_end], path) < 0i8 && snapshot_path_is_canonical(path, false) && check_parents(
+                                entries[..index],
+                                paths,
+                                path,
+                                0
+                            ) == SNAP_OK && encode_entry(encoder, path, entry, payloads) {
                             true -> encode(encoder, entries, paths, payloads, index + 1, start, start + length),
                             false -> ToolchainTreeIdentity { ok: false, .. }
                         }
@@ -219,7 +228,8 @@ public machine toolchain_tree_identity(
                     false -> ToolchainTreeIdentity { ok: false, .. }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_entry(
@@ -232,7 +242,7 @@ public machine toolchain_tree_identity(
         |digest|::dde_bytes(encoder, path);
         let start: u64 = entry.payload_start;
         let length: u64 = entry.payload_len;
-        transition {
+        let outcome: bool8 = match {
             entry.kind == |sot|::ENTRY_DIRECTORY && length == 0 && !entry.executable -> {
                 |digest|::dde_raw(encoder, "directory");
                 |digest|::dde_u16(encoder, 365u16); // Normalized directory mode 0555.
@@ -251,7 +261,8 @@ public machine toolchain_tree_identity(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -278,16 +289,17 @@ machine entries_strictly_sorted(
     entries: @[|sot|::TreeEntryRef],
     paths: @[u8]
 ) -> bool8 {
-    transition entries.length == 0u64 {
+    let outcome: bool8 = match entries.length == 0u64 {
         true -> true,
         false -> {
             let e0: |sot|::TreeEntryRef = entries[0u64];
-            transition e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
+            match e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
                 false -> false,
                 true -> scan(entries, paths, 1u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         es: @[|sot|::TreeEntryRef],
@@ -296,8 +308,9 @@ machine entries_strictly_sorted(
     ) -> bool8
         requires index >= 1u64
         requires index <= es.length
-        terminates by es.length - index {
-        transition index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: bool8 = match index < es.length {
             false -> true,
             true -> {
                 let left: |sot|::TreeEntryRef = es[index - 1u64];
@@ -306,16 +319,16 @@ machine entries_strictly_sorted(
                 let apl: u64 = left.path_len;
                 let bps: u64 = right.path_start;
                 let bpl: u64 = right.path_len;
-                transition aps <= ps.length {
+                match aps <= ps.length {
                     false -> false,
                     true -> {
-                        transition apl <= ps.length - aps {
+                        match apl <= ps.length - aps {
                             false -> false,
                             true -> {
-                                transition bps <= ps.length {
+                                match bps <= ps.length {
                                     false -> false,
                                     true -> {
-                                        transition bpl <= ps.length - bps {
+                                        match bpl <= ps.length - bps {
                                             false -> false,
                                             true ->
                                                 match |sot|::cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
@@ -330,7 +343,8 @@ machine entries_strictly_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -343,16 +357,16 @@ public machine captured_source_read(
     count: u64
 ) -> SnapshotReadResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
-    transition lk.status != SNAP_OK {
+    let outcome: SnapshotReadResult = match lk.status != SNAP_OK {
         true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
         false -> {
-            transition lk.kind == |sot|::ENTRY_SYMLINK {
+            match lk.kind == |sot|::ENTRY_SYMLINK {
                 true -> SnapshotReadResult { status: SNAP_ERR_SYMLINK_TRAVERSAL, start: 0u64, len: 0u64 },
                 false -> {
-                    transition lk.kind != |sot|::ENTRY_FILE {
+                    match lk.kind != |sot|::ENTRY_FILE {
                         true -> SnapshotReadResult { status: SNAP_ERR_NOT_FILE, start: 0u64, len: 0u64 },
                         false -> {
-                            transition count > U64_MAX - offset || offset > lk.payload_len {
+                            match count > U64_MAX - offset || offset > lk.payload_len {
                                 true -> SnapshotReadResult { status: SNAP_ERR_INVALID_RANGE, start: 0u64, len: 0u64 },
                                 false -> {
                                     let avail: u64 = lk.payload_len - offset;
@@ -360,7 +374,7 @@ public machine captured_source_read(
                                         true -> count,
                                         false -> avail
                                     };
-                                    transition offset <= U64_MAX - lk.payload_start {
+                                    match offset <= U64_MAX - lk.payload_start {
                                         true -> SnapshotReadResult { status: SNAP_OK, start: lk.payload_start + offset, len: take },
                                         false -> SnapshotReadResult { status: SNAP_ERR_INVALID_RANGE, start: 0u64, len: 0u64 }
                                     }
@@ -371,7 +385,8 @@ public machine captured_source_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CapturedBuildSourceInput::read_link`.
@@ -381,10 +396,10 @@ public machine captured_source_read_link(
     path: @[u8]
 ) -> SnapshotReadResult {
     let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
-    transition lk.status != SNAP_OK {
+    let outcome: SnapshotReadResult = match lk.status != SNAP_OK {
         true -> SnapshotReadResult { status: lk.status, start: 0u64, len: 0u64 },
         false -> {
-            transition lk.kind == |sot|::ENTRY_SYMLINK {
+            match lk.kind == |sot|::ENTRY_SYMLINK {
                 true -> SnapshotReadResult {
                         status: SNAP_OK,
                         start: lk.payload_start,
@@ -393,7 +408,8 @@ public machine captured_source_read_link(
                 false -> SnapshotReadResult { status: SNAP_ERR_NOT_SYMLINK, start: 0u64, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_slash(
@@ -401,16 +417,18 @@ machine slice_contains_slash(
     byte_index: u64
 ) -> bool8
     requires byte_index <= buffer.length
-    terminates by buffer.length - byte_index {
-    transition byte_index < buffer.length {
+    terminates by buffer.length - byte_index
+{
+    let outcome: bool8 = match byte_index < buffer.length {
         true -> {
-            transition buffer[byte_index] == 47u8 {
+            match buffer[byte_index] == 47u8 {
                 true -> true,
                 false -> slice_contains_slash(buffer, byte_index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine slice_starts_with(
@@ -429,16 +447,18 @@ machine slice_starts_with(
     ) -> bool8
         requires bytes.length <= left_slice.length
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true -> {
-                transition left_slice[byte_index] == bytes[byte_index] {
+                match left_slice[byte_index] == bytes[byte_index] {
                     true -> scan_eq(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -449,8 +469,9 @@ machine lower_bound_subtree_entry(
     paths: @[u8],
     target: @[u8]
 ) -> u64
-    ensures result <= entries.length {
-    match entries.length == 0u64 {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match entries.length == 0u64 {
         true -> 0u64,
         false ->
             match entry_at_precedes_subtree(entries, paths, 0u64, target) {
@@ -471,7 +492,8 @@ machine lower_bound_subtree_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine entry_at_precedes_subtree(
         ents: @[|sot|::TreeEntryRef],
@@ -479,11 +501,12 @@ machine lower_bound_subtree_entry(
         index: u64,
         quotient: @[u8]
     ) -> bool8
-        requires index < ents.length {
+        requires index < ents.length
+    {
         let entry: |sot|::TreeEntryRef = ents[index];
         let ps: u64 = entry.path_start;
         let pl: u64 = entry.path_len;
-        match ps <= pbuf.length && pl <= pbuf.length - ps {
+        transition ps <= pbuf.length && pl <= pbuf.length - ps {
             true -> entry_precedes_subtree(pbuf[ps..ps + pl], quotient),
             false -> false
         }
@@ -493,17 +516,17 @@ machine lower_bound_subtree_entry(
         member: @[u8],
         prefix: @[u8]
     ) -> bool8 {
-        transition member.length < prefix.length {
+        let outcome: bool8 = match member.length < prefix.length {
             true -> |sot|::cmp_bytes(member, prefix) < 0i8,
             false -> {
                 let head_cmp: i8 = |sot|::cmp_bytes(member[0u64..prefix.length], prefix);
-                transition head_cmp < 0i8 {
+                match head_cmp < 0i8 {
                     true -> true,
                     false -> {
-                        transition head_cmp > 0i8 {
+                        match head_cmp > 0i8 {
                             true -> false,
                             false -> {
-                                transition member.length == prefix.length {
+                                match member.length == prefix.length {
                                     true -> true,
                                     false -> {
                                         let next_byte: u8 = member[prefix.length];
@@ -515,7 +538,8 @@ machine lower_bound_subtree_entry(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bsearch(
@@ -528,28 +552,29 @@ machine lower_bound_subtree_entry(
         requires lo <= hi
         requires hi <= ents.length
         ensures result <= ents.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 let entry: |sot|::TreeEntryRef = ents[mid];
                 let ps: u64 = entry.path_start;
                 let pl: u64 = entry.path_len;
-                transition ps <= pbuf.length {
+                match ps <= pbuf.length {
                     true -> {
-                        transition pl <= pbuf.length - ps {
+                        match pl <= pbuf.length - ps {
                             true -> {
                                 let mp: @[u8] = pbuf[ps..ps + pl];
-                                transition entry_precedes_subtree(mp, quotient) {
+                                match entry_precedes_subtree(mp, quotient) {
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
-                                        transition hi - next_lo < hi - lo {
+                                        match hi - next_lo < hi - lo {
                                             true -> bsearch(ents, pbuf, quotient, next_lo, hi),
                                             false -> hi
                                         }
                                     },
                                     false -> {
-                                        transition mid - lo < hi - lo {
+                                        match mid - lo < hi - lo {
                                             true -> bsearch(ents, pbuf, quotient, lo, mid),
                                             false -> hi
                                         }
@@ -563,7 +588,8 @@ machine lower_bound_subtree_entry(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -576,20 +602,20 @@ public machine captured_source_list(
     path: @[u8],
     out_indices: @mutable [u64]
 ) -> SnapshotListResult {
-    transition !entries_strictly_sorted(entries, paths) {
+    let outcome: SnapshotListResult = match !entries_strictly_sorted(entries, paths) {
         true -> SnapshotListResult { status: SNAP_ERR_INVALID_PATH, count: 0u64 },
         false -> {
             let lk: SnapshotLookupResult = captured_source_lookup(entries, paths, path);
-            transition lk.status != SNAP_OK {
+            match lk.status != SNAP_OK {
                 true -> SnapshotListResult { status: lk.status, count: 0u64 },
                 false -> {
-                    transition lk.kind != |sot|::ENTRY_DIRECTORY {
+                    match lk.kind != |sot|::ENTRY_DIRECTORY {
                         true -> SnapshotListResult { status: SNAP_ERR_NOT_DIRECTORY, count: 0u64 },
                         false -> {
-                            transition path.length == 0u64 {
+                            match path.length == 0u64 {
                                 true -> {
                                     let chk: SnapshotListResult = check_root(entries, paths, out_indices.length, 0u64, 0u64);
-                                    transition chk.status != SNAP_OK {
+                                    match chk.status != SNAP_OK {
                                         true -> SnapshotListResult { status: chk.status, count: 0u64 },
                                         false -> scan_root(entries, paths, out_indices, 0u64, 0u64)
                                     }
@@ -597,7 +623,7 @@ public machine captured_source_list(
                                 false -> {
                                     let start: u64 = lower_bound_subtree_entry(entries, paths, path);
                                     let chk: SnapshotListResult = check_subtree(entries, paths, path, out_indices.length, start, 0u64);
-                                    transition chk.status != SNAP_OK {
+                                    match chk.status != SNAP_OK {
                                         true -> SnapshotListResult { status: chk.status, count: 0u64 },
                                         false -> scan_subtree(entries, paths, path, out_indices, start, 0u64)
                                     }
@@ -608,7 +634,8 @@ public machine captured_source_list(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_root(
         ents: @[|sot|::TreeEntryRef],
@@ -619,18 +646,19 @@ public machine captured_source_list(
     ) -> SnapshotListResult
         requires entry_index <= ents.length
         requires needed <= capacity
-        terminates by ents.length - entry_index {
-        transition entry_index < ents.length {
+        terminates by ents.length - entry_index
+    {
+        let outcome: SnapshotListResult = match entry_index < ents.length {
             true -> {
                 let entry: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = entry.path_start;
                 let pl: u64 = entry.path_len;
-                transition ps <= pbuf.length && pl <= pbuf.length - ps {
+                match ps <= pbuf.length && pl <= pbuf.length - ps {
                     true -> {
                         let mp: @[u8] = pbuf[ps..ps + pl];
-                        transition mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
+                        match mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
                             true -> {
-                                transition needed < capacity {
+                                match needed < capacity {
                                     true -> check_root(ents, pbuf, capacity, entry_index + 1u64, needed + 1u64),
                                     false -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
                                 }
@@ -642,7 +670,8 @@ public machine captured_source_list(
                 }
             },
             false -> SnapshotListResult { status: SNAP_OK, count: needed }
-        }
+        };
+        outcome
     }
 
     machine check_subtree(
@@ -655,23 +684,24 @@ public machine captured_source_list(
     ) -> SnapshotListResult
         requires entry_index <= ents.length
         requires needed <= capacity
-        terminates by ents.length - entry_index {
-        transition entry_index < ents.length {
+        terminates by ents.length - entry_index
+    {
+        let outcome: SnapshotListResult = match entry_index < ents.length {
             true -> {
                 let entry: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = entry.path_start;
                 let pl: u64 = entry.path_len;
-                transition ps <= pbuf.length && pl <= pbuf.length - ps {
+                match ps <= pbuf.length && pl <= pbuf.length - ps {
                     true -> {
                         let mp: @[u8] = pbuf[ps..ps + pl];
-                        transition !slice_starts_with(mp, prefix) || mp.length <= prefix.length || mp[prefix.length] != 47u8 {
+                        match !slice_starts_with(mp, prefix) || mp.length <= prefix.length || mp[prefix.length] != 47u8 {
                             true -> SnapshotListResult { status: SNAP_OK, count: needed },
                             false -> {
                                 let suffix_start: u64 = prefix.length + 1u64;
                                 let suffix: @[u8] = mp[suffix_start..mp.length];
-                                transition suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
+                                match suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
                                     true -> {
-                                        transition needed < capacity {
+                                        match needed < capacity {
                                             true -> check_subtree(ents, pbuf, prefix, capacity, entry_index + 1u64, needed + 1u64),
                                             false -> SnapshotListResult { status: SNAP_ERR_BUFFER_TOO_SMALL, count: 0u64 }
                                         }
@@ -685,7 +715,8 @@ public machine captured_source_list(
                 }
             },
             false -> SnapshotListResult { status: SNAP_OK, count: needed }
-        }
+        };
+        outcome
     }
 
     machine scan_root(
@@ -696,20 +727,21 @@ public machine captured_source_list(
         written: u64
     ) -> SnapshotListResult
         requires entry_index <= ents.length
-        terminates by ents.length - entry_index {
-        transition entry_index < ents.length {
+        terminates by ents.length - entry_index
+    {
+        let outcome: SnapshotListResult = match entry_index < ents.length {
             true -> {
                 let entry: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = entry.path_start;
                 let pl: u64 = entry.path_len;
-                transition ps <= pbuf.length {
+                match ps <= pbuf.length {
                     true -> {
-                        transition pl <= pbuf.length - ps {
+                        match pl <= pbuf.length - ps {
                             true -> {
                                 let mp: @[u8] = pbuf[ps..ps + pl];
-                                transition mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
+                                match mp.length > 0u64 && !slice_contains_slash(mp, 0u64) {
                                     true -> {
-                                        transition written < out.length {
+                                        match written < out.length {
                                             true -> {
                                                 out[written] = entry_index;
                                                 scan_root(ents, pbuf, out, entry_index + 1u64, written + 1u64)
@@ -727,7 +759,8 @@ public machine captured_source_list(
                 }
             },
             false -> SnapshotListResult { status: SNAP_OK, count: written }
-        }
+        };
+        outcome
     }
 
     machine scan_subtree(
@@ -739,25 +772,26 @@ public machine captured_source_list(
         written: u64
     ) -> SnapshotListResult
         requires entry_index <= ents.length
-        terminates by ents.length - entry_index {
-        transition entry_index < ents.length {
+        terminates by ents.length - entry_index
+    {
+        let outcome: SnapshotListResult = match entry_index < ents.length {
             true -> {
                 let entry: |sot|::TreeEntryRef = ents[entry_index];
                 let ps: u64 = entry.path_start;
                 let pl: u64 = entry.path_len;
-                transition ps <= pbuf.length {
+                match ps <= pbuf.length {
                     true -> {
-                        transition pl <= pbuf.length - ps {
+                        match pl <= pbuf.length - ps {
                             true -> {
                                 let mp: @[u8] = pbuf[ps..ps + pl];
-                                transition !slice_starts_with(mp, prefix) || mp.length <= prefix.length || mp[prefix.length] != 47u8 {
+                                match !slice_starts_with(mp, prefix) || mp.length <= prefix.length || mp[prefix.length] != 47u8 {
                                     true -> SnapshotListResult { status: SNAP_OK, count: written },
                                     false -> {
                                         let suffix_start: u64 = prefix.length + 1u64;
                                         let suffix: @[u8] = mp[suffix_start..mp.length];
-                                        transition suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
+                                        match suffix.length > 0u64 && !slice_contains_slash(suffix, 0u64) {
                                             true -> {
-                                                transition written < out.length {
+                                                match written < out.length {
                                                     true -> {
                                                         out[written] = entry_index;
                                                         scan_subtree(ents, pbuf, prefix, out, entry_index + 1u64, written + 1u64)
@@ -777,7 +811,8 @@ public machine captured_source_list(
                 }
             },
             false -> SnapshotListResult { status: SNAP_OK, count: written }
-        }
+        };
+        outcome
     }
 }
 
@@ -791,13 +826,14 @@ public machine captured_source_is_subset_of(
     full_paths: @[u8],
     full_payloads: @[u8]
 ) -> bool8 {
-    transition sub_entries.length > full_entries.length || !entries_strictly_sorted(sub_entries, sub_paths) || !entries_strictly_sorted(
+    let outcome: bool8 = match sub_entries.length > full_entries.length || !entries_strictly_sorted(sub_entries, sub_paths) || !entries_strictly_sorted(
             full_entries,
             full_paths
         ) {
         true -> false,
         false -> merge_check(sub_entries, sub_paths, sub_payloads, full_entries, full_paths, full_payloads, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine payload_matches(
         left_slice: @[u8],
@@ -807,16 +843,16 @@ public machine captured_source_is_subset_of(
         b_start: u64,
         b_len: u64
     ) -> bool8 {
-        transition a_len != b_len {
+        let outcome: bool8 = match a_len != b_len {
             true -> false,
             false -> {
-                transition a_start <= left_slice.length {
+                match a_start <= left_slice.length {
                     true -> {
-                        transition a_len <= left_slice.length - a_start {
+                        match a_len <= left_slice.length - a_start {
                             true -> {
-                                transition b_start <= bytes.length {
+                                match b_start <= bytes.length {
                                     true -> {
-                                        transition b_len <= bytes.length - b_start {
+                                        match b_len <= bytes.length - b_start {
                                             true -> |sot|::cmp_bytes(left_slice[a_start..a_start + a_len], bytes[b_start..b_start + b_len]) == 0i8,
                                             false -> false
                                         }
@@ -830,7 +866,8 @@ public machine captured_source_is_subset_of(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine merge_check(
@@ -845,10 +882,11 @@ public machine captured_source_is_subset_of(
     ) -> bool8
         requires sub_index <= se.length
         requires full_index <= fe.length
-        terminates by fe.length - full_index {
-        transition sub_index < se.length {
+        terminates by fe.length - full_index
+    {
+        let outcome: bool8 = match sub_index < se.length {
             true -> {
-                transition full_index < fe.length {
+                match full_index < fe.length {
                     true -> {
                         let left: |sot|::TreeEntryRef = se[sub_index];
                         let right: |sot|::TreeEntryRef = fe[full_index];
@@ -856,16 +894,16 @@ public machine captured_source_is_subset_of(
                         let apl: u64 = left.path_len;
                         let bps: u64 = right.path_start;
                         let bpl: u64 = right.path_len;
-                        transition aps <= sp.length {
+                        match aps <= sp.length {
                             true -> {
-                                transition apl <= sp.length - aps {
+                                match apl <= sp.length - aps {
                                     true -> {
-                                        transition bps <= fp.length {
+                                        match bps <= fp.length {
                                             true -> {
-                                                transition bpl <= fp.length - bps {
+                                                match bpl <= fp.length - bps {
                                                     true -> {
                                                         let cmp: i8 = |sot|::cmp_bytes(sp[aps..aps + apl], fp[bps..bps + bpl]);
-                                                        transition cmp == 0i8 {
+                                                        match cmp == 0i8 {
                                                             true -> {
                                                                 let kind_ok: bool8 = is_known_entry_kind(left.kind) && left.kind == right.kind
                                                                     && (left.kind != |sot|::ENTRY_FILE || left.executable == right.executable);
@@ -877,14 +915,14 @@ public machine captured_source_is_subset_of(
                                                                     right.payload_start,
                                                                     right.payload_len
                                                                 );
-                                                                transition kind_ok && bytes_ok {
+                                                                match kind_ok && bytes_ok {
                                                                     true -> merge_check(se, sp, sb, fe, fp, fb, sub_index + 1u64, full_index + 1u64),
                                                                     false -> false
                                                                 }
                                                             },
                                                             false -> {
                                                                 // cmp > 0i8 means sub path > full path: advance full_index.
-                                                                transition cmp > 0i8 {
+                                                                match cmp > 0i8 {
                                                                     true -> merge_check(se, sp, sb, fe, fp, fb, sub_index, full_index + 1u64),
                                                                     false -> false
                                                                 }
@@ -907,6 +945,7 @@ public machine captured_source_is_subset_of(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

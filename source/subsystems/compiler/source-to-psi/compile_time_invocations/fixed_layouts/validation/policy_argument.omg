@@ -14,13 +14,13 @@ public machine policy_argument(
     let removed: u64 = reflected.retired_count;
     mutable retired: [u64; 64];
     mutable order: [u64; 64];
-    transition {
+    let outcome: |option|::Optional<|layout|::Schema> = match {
         reflected.subject == 0 || count > reflected.fields.length || count > reflected.positions.length || count > order.length -> |option|::Optional::None,
         removed > reflected.retired.length || removed > retired.length -> |option|::Optional::None,
         !|plans|::copy_retired(@reflected.retired[..removed], @mutable retired[..], 0) -> |option|::Optional::None,
         _ -> {
             mutable fields: [|layout|::SchemaField; 64] = unused_fields();
-            transition {
+            match {
                 count > fields.length -> |option|::Optional::None,
                 !supply_fields(reflected, @mutable fields[..count], @mutable order[..count], 0) -> |option|::Optional::None,
                 !|plans|::complete_order(@reflected.positions[..count], @order[..count], 0) -> |option|::Optional::None,
@@ -38,7 +38,8 @@ public machine policy_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine supply_fields(
@@ -48,21 +49,22 @@ machine supply_fields(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match {
         index == fields.length -> true,
         index >= reflected.fields.length || index >= reflected.positions.length -> false,
         _ -> {
             let field: |checked_schema|::CheckedSchemaField = reflected.fields[index];
             let position: u64 = reflected.positions[index] as u64;
-            transition {
+            match {
                 position >= order.length || position >= reflected.declarations.length || (!field.has_identity && position != index) -> false,
                 field.key == 0 || field.align == 0 || field.align > 16 -> false,
                 field.kind != |checked_schema|::FIELD_KIND_SCALAR || field.layout_source != |checked_schema|::LAYOUT_SOURCE_SCALAR -> false,
                 _ -> {
                     let row: |reflection|::ReflectedTypeRow = reflected.declarations[position];
                     let facts: |reflection|::LayoutTargetFacts = |plans|::target_facts(reflected.target);
-                    transition !|plans|::matches_field(row, field, facts, |reflection|::representation_bits(row, facts)) {
+                    match !|plans|::matches_field(row, field, facts, |reflection|::representation_bits(row, facts)) {
                         true -> false,
                         false -> {
                             let identity: |option|::Optional<u64> = match field.has_identity {
@@ -84,7 +86,8 @@ machine supply_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero alignment violates SchemaField's invariant, including in every

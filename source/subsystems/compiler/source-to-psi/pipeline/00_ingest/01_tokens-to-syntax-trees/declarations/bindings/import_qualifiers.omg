@@ -24,17 +24,20 @@ public data PendingCreateOutcome {
 
 public machine pending_create(
 ) -> PendingCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|uses|::Occurrence>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PendingCreateOutcome = match |dyn|::allocate::<|uses|::Occurrence>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as rows } -> PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
-    }
+    };
+    outcome
 }
 
 public machine pending_release(
     pending: Pending
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { rows, count as _ } = move pending;
     |dyn|::release::<|uses|::Occurrence>(move rows);
 }
@@ -42,7 +45,8 @@ public machine pending_release(
 public machine pending_clear(
     pending: @mutable Pending
 )
-    reaches none {
+    reaches none
+{
     pending.count = 0u64;
 }
 
@@ -51,7 +55,8 @@ machine ensure_pending_row_slot(
     slot: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    ensures !result || pending.rows.length > slot {
+    ensures !result || pending.rows.length > slot
+{
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> |dyn|::ensure_len_zeroed_in_place::<|uses|::Occurrence>(@mutable pending.rows, slot + 1u64)
@@ -94,7 +99,7 @@ public machine close_declaration(
     let recorded: u64 = tables.expressions.qualifier_count;
     let used: u64 = tables.type_references.constraint_count;
     let start: u64 = pending.count;
-    transition {
+    let outcome: bool8 = match {
         first.types > end || end > tables.type_references.nodes.length || used > tables.type_references.constraints.length || owner.start >= owner.end -> false,
         first.expressions > recorded || recorded > tables.expressions.qualifiers.length -> false,
         !record_qualifier(pending, head, owner.start as u64) -> false,
@@ -105,7 +110,7 @@ public machine close_declaration(
         _ -> {
             let limit: u64 = pending.count;
             let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-            transition start <= limit && limit <= rows_view.length {
+            match start <= limit && limit <= rows_view.length {
                 false -> false,
                 true -> {
                     |uses|::close_declaration(@mutable rows_view[start..limit], region, owner, body);
@@ -113,7 +118,8 @@ public machine close_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine record_expressions(
         pending: @mutable Pending,
@@ -121,15 +127,16 @@ public machine close_declaration(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> true,
             false -> {
                 let row: |values|::ExpressionQualifier = rows[index];
-                transition row.alias.start < row.alias.end && ensure_pending_row_slot(pending, pending.count) {
+                match row.alias.start < row.alias.end && ensure_pending_row_slot(pending, pending.count) {
                     true -> {
                         let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-                        transition |uses|::record(rows_view, @mutable pending.count, row.offset, row.alias) {
+                        match |uses|::record(rows_view, @mutable pending.count, row.offset, row.alias) {
                             true -> record_expressions(pending, rows, index + 1),
                             false -> false
                         }
@@ -137,7 +144,8 @@ public machine close_declaration(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect(
@@ -147,8 +155,9 @@ public machine close_declaration(
         index: u64
     ) -> bool8
         requires index <= nodes.length
-        terminates by nodes.length - index {
-        transition index == nodes.length {
+        terminates by nodes.length - index
+    {
+        let outcome: bool8 = match index == nodes.length {
             true -> true,
             false -> {
                 let node: |types|::TypeReferenceNode = nodes[index];
@@ -173,12 +182,13 @@ public machine close_declaration(
                     |types|::TypeReferenceNode::ConstExpression -> true,
                     |types|::TypeReferenceNode::FixedArray -> true
                 };
-                transition accepted {
+                match accepted {
                     true -> collect(pending, nodes, domains, index + 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_domains(
@@ -187,16 +197,18 @@ public machine close_declaration(
         index: u64
     ) -> bool8
         requires index <= domains.length
-        terminates by domains.length - index {
-        transition index == domains.length {
+        terminates by domains.length - index
+    {
+        let outcome: bool8 = match index == domains.length {
             true -> true,
             false -> {
-                transition record_name(pending, domains[index].name) {
+                match record_name(pending, domains[index].name) {
                     true -> record_domains(pending, domains, index + 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_name(
@@ -212,7 +224,7 @@ public machine close_declaration(
         offset: u64
     ) -> bool8 {
         let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
-        match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+        let outcome: bool8 = match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
             true ->
                 alias.start < alias.end && ensure_pending_row_slot(pending, pending.count) && |uses|::record(
@@ -221,7 +233,8 @@ public machine close_declaration(
                     offset,
                     alias
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -234,7 +247,8 @@ machine alias_key(
     start: u32,
     end: u32
 ) -> u64
-    requires start < end, (end as u64) <= source.length {
+    requires start < end, (end as u64) <= source.length
+{
     (((end - start) as u64) << 16u64) | ((source[start as u64] as u64) << 8u64) | (source[(end - 1u32) as u64] as u64)
 }
 
@@ -244,13 +258,14 @@ machine fill_alias_keys(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let start: u32 = rows[index].alias.start;
             let end: u32 = rows[index].alias.end;
-            transition start < end && (end as u64) <= source.length {
+            match start < end && (end as u64) <= source.length {
                 false -> false,
                 true -> {
                     rows[index].alias_key = alias_key(source, start, end);
@@ -258,7 +273,8 @@ machine fill_alias_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine attach(
@@ -271,17 +287,17 @@ public machine attach(
 ) -> bool8 {
     let count: u64 = pending.count;
     let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-    transition count <= rows_mut.length {
+    let outcome: bool8 = match count <= rows_mut.length {
         false -> false,
         true -> {
-            transition count == 0 || items.length == 0 {
+            match count == 0 || items.length == 0 {
                 true -> true,
                 false -> {
-                    transition fill_alias_keys(source, @mutable rows_mut[0..count], 0) {
+                    match fill_alias_keys(source, @mutable rows_mut[0..count], 0) {
                         false -> false,
                         true -> {
                             let reflect_alias: |spans|::SyntaxSpan = find_reflect_alias(source, items, members, 0);
-                            transition items.length > 4 && count > 32 {
+                            match items.length > 4 && count > 32 {
                                 true -> {
                                     sort_rows_by_key_and_offset(@mutable rows_mut[0..count]);
                                     group_sorted(source, generation, items, reflect_alias, @rows_mut[0..count], output, 0)
@@ -293,7 +309,8 @@ public machine attach(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compare by (alias_key, offset) so equal aliases form contiguous runs in
@@ -310,13 +327,13 @@ machine sort_rows_by_key_and_offset(
     rows: @mutable [|uses|::Occurrence]
 ) {
     let count: u64 = rows.length;
-    transition count > 1 {
+    match count > 1 {
         false -> {},
         true -> {
             heapify(rows, count / 2, count);
             drain(rows, count);
         }
-    }
+    };
 
     machine heapify(
         rows: @mutable [|uses|::Occurrence],
@@ -324,14 +341,15 @@ machine sort_rows_by_key_and_offset(
         count: u64
     )
         requires remaining <= count && count <= rows.length
-        terminates by remaining {
-        transition remaining > 0 {
+        terminates by remaining
+    {
+        match remaining > 0 {
             false -> {},
             true -> {
                 sift_down(rows, remaining - 1, count, count);
                 heapify(rows, remaining - 1, count)
             }
-        }
+        };
     }
 
     machine drain(
@@ -339,8 +357,9 @@ machine sort_rows_by_key_and_offset(
         end: u64
     )
         requires end <= rows.length
-        terminates by end {
-        transition end > 1 {
+        terminates by end
+    {
+        match end > 1 {
             false -> {},
             true -> {
                 let last: u64 = end - 1;
@@ -350,7 +369,7 @@ machine sort_rows_by_key_and_offset(
                 sift_down(rows, 0, last, last);
                 drain(rows, last)
             }
-        }
+        };
     }
 
     machine sift_down(
@@ -360,9 +379,10 @@ machine sort_rows_by_key_and_offset(
         budget: u64
     )
         requires root < limit && limit <= rows.length
-        terminates by budget {
+        terminates by budget
+    {
         let left: u64 = root *% 2 +% 1;
-        transition budget == 0 || left >= limit {
+        match budget == 0 || left >= limit {
             true -> {},
             false -> {
                 let right: u64 = left +% 1;
@@ -378,7 +398,7 @@ machine sort_rows_by_key_and_offset(
                     true -> right,
                     false -> largest_left
                 };
-                transition largest == root || largest >= limit {
+                match largest == root || largest >= limit {
                     true -> {},
                     false -> {
                         let saved: |uses|::Occurrence = rows[root];
@@ -388,7 +408,7 @@ machine sort_rows_by_key_and_offset(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -400,17 +420,19 @@ machine first_row_with_key(
 ) -> u64
     requires low <= high && high <= rows.length
     ensures result <= rows.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let middle: u64 = low + (high - low) / 2;
-            transition rows[middle].alias_key < key {
+            match rows[middle].alias_key < key {
                 true -> first_row_with_key(rows, key, middle + 1, high),
                 false -> first_row_with_key(rows, key, low, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_sorted(
@@ -423,18 +445,19 @@ machine group_sorted(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
         true -> true,
         false -> {
             let alias: |spans|::SyntaxSpan = items[index].alias.source_span.span;
             let first: u64 = output.used;
-            transition {
+            match {
                 alias.start >= alias.end || alias.end > source.length -> false,
                 _ -> {
                     let key: u64 = alias_key(source, alias.start, alias.end);
                     let run_start: u64 = first_row_with_key(rows, key, 0, rows.length);
-                    transition !append_run_matches(source, @source[(alias.start as u64)..(alias.end as u64)], key, reflect_alias, rows, output, run_start) {
+                    match !append_run_matches(source, @source[(alias.start as u64)..(alias.end as u64)], key, reflect_alias, rows, output, run_start) {
                         true -> false,
                         false -> {
                             let end: u64 = output.used;
@@ -453,7 +476,8 @@ machine group_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_run_matches(
@@ -466,18 +490,19 @@ machine append_run_matches(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length || rows[index].alias_key != key {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length || rows[index].alias_key != key {
         true -> true,
         false -> {
             let start: u64 = rows[index].alias.start as u64;
             let end: u64 = rows[index].alias.end as u64;
-            transition {
+            match {
                 start >= end || end > source.length -> false,
                 !|keywords|::lexeme_equals(@source[start..end], alias) -> append_run_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 _ -> {
                     let slot: u64 = output.used;
-                    transition slot >= output.rows.length {
+                    match slot >= output.rows.length {
                         true -> false,
                         false -> {
                             let row: |uses|::Occurrence = rows[index];
@@ -490,7 +515,8 @@ machine append_run_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_linear(
@@ -503,13 +529,14 @@ machine group_linear(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
         true -> true,
         false -> {
             let alias: |spans|::SyntaxSpan = items[index].alias.source_span.span;
             let first: u64 = output.used;
-            transition {
+            match {
                 alias.start >= alias.end || alias.end > source.length -> false,
                 !append_matches(source, @source[(alias.start as u64)..(alias.end as u64)], alias_key(source, alias.start, alias.end), reflect_alias, rows, output, 0) ->
                     false,
@@ -528,7 +555,8 @@ machine group_linear(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_matches(
@@ -541,19 +569,20 @@ machine append_matches(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let start: u64 = rows[index].alias.start as u64;
             let end: u64 = rows[index].alias.end as u64;
-            transition {
+            match {
                 rows[index].alias_key != key -> append_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 start >= end || end > source.length -> false,
                 !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 _ -> {
                     let slot: u64 = output.used;
-                    transition slot >= output.rows.length {
+                    match slot >= output.rows.length {
                         true -> false,
                         false -> {
                             let row: |uses|::Occurrence = rows[index];
@@ -566,7 +595,8 @@ machine append_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_reflect_use(
@@ -574,14 +604,15 @@ machine is_reflect_use(
     role: |uses|::QualifierUse,
     reflect_alias: |spans|::SyntaxSpan
 ) -> bool8 {
-    match role {
+    let outcome: bool8 = match role {
         |uses|::QualifierUse::Description { api } ->
             reflect_alias.start < reflect_alias.end && reflect_alias.end <= source.length && api.start < api.end && api.end <= source.length && |keywords|::lexeme_equals(
                 @source[(api.start as u64)..(api.end as u64)],
                 @source[(reflect_alias.start as u64)..(reflect_alias.end as u64)]
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // The file's checked imports have unique aliases. Find `{omega}/language/core/types/reflect.omg`
@@ -593,8 +624,9 @@ machine find_reflect_alias(
     index: u64
 ) -> |spans|::SyntaxSpan
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: |spans|::SyntaxSpan = match index < items.length {
         false -> |spans|::SyntaxSpan { start: 0u32, end: 0u32 },
         true -> {
             let item: |imports|::UseItem = items[index];
@@ -602,12 +634,13 @@ machine find_reflect_alias(
             let matches_reflect: bool8 = named(source, item.root, "omega") && item.components.count == 4 && first > 0 && first + 2 < members.length
                 && named(source, members[first - 1], "language") && named(source, members[first], "core") && named(source, members[first + 1], "types")
                 && named(source, members[first + 2], "reflect");
-            transition matches_reflect {
+            match matches_reflect {
                 true -> item.alias.source_span.span,
                 false -> find_reflect_alias(source, items, members, index + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine named(
         source: @[u8],
@@ -631,10 +664,11 @@ public machine product_only(
 ) -> bool8 {
     let first: u64 = item.qualifiers.start.arena_index as u64;
     let count: u64 = item.qualifiers.count as u64;
-    transition first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
+    let outcome: bool8 = match first > 0 && count > 0 && item.qualifiers.start.generation == generation && first - 1 + count <= page.used && page.used <= page.rows.length {
         true -> !|page|::used_in_build(item.root.kind != |ids|::IDENT_KIND_MISSING, @page.rows[first - 1..first - 1 + count]),
         false -> false
-    }
+    };
+    outcome
 }
 
 // Return true iff this import has a valid non-empty qualifier range, at least
@@ -659,8 +693,9 @@ public machine description_only(
         saw_description: bool8
     ) -> bool8
         requires at <= rows.length
-        terminates by rows.length - at {
-        transition at == rows.length {
+        terminates by rows.length - at
+    {
+        let outcome: bool8 = match at == rows.length {
             true -> saw_description,
             false ->
                 match rows[at].role {
@@ -668,6 +703,7 @@ public machine description_only(
                     |page|::FileQualifierRole::Description -> scan_roles(rows, at + 1, true),
                     |page|::FileQualifierRole::Product -> scan_roles(rows, at + 1, saw_description)
                 }
-        }
+        };
+        outcome
     }
 }

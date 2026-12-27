@@ -8,7 +8,8 @@ public trait CompilerDriverRewriteAnalysisTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_remap_span_and_overlap_refusal()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let edits: [|rw|::EditDelta; 2] = [
         |rw|::EditDelta { old_start: 2u64, old_end: 5u64, new_len: 1u64 },
         |rw|::EditDelta { old_start: 10u64, old_end: 12u64, new_len: 6u64 }
@@ -40,7 +42,8 @@ public machine test_remap_span_and_overlap_refusal()
 
 public machine test_call_marker_strip_and_stripped_effects()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Negative twin: generic template without universal generic check form fails closed
     let unchecked_gen: |rw|::CallSiteAccum = |rw|::CallSiteAccum {
         has_suspend: true,
@@ -84,7 +87,8 @@ public machine test_call_marker_strip_and_stripped_effects()
 
 public machine test_effect_fixpoint_chain_and_fail_closed()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|rw|::MachineEffectNode; 8];
     // Node 0 -> Node 1 -> Node 2 (non-rewritable boundary suspending + crash bit 2 + service bit 4)
     // Node 3 has an unresolved call edge (must fail closed to all effects)
@@ -179,8 +183,9 @@ machine insert_sym_keys_64_reverse(
     requires byte_length <= items.length && remaining <= 64u64
     ensures result <= items.length
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match remaining == 0u64 {
         true -> byte_length,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -192,7 +197,8 @@ machine insert_sym_keys_64_reverse(
             assert_true(outcome.ok);
             insert_sym_keys_64_reverse(items, outcome.new_len, index)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_sym_keys_64(
@@ -201,8 +207,9 @@ machine verify_sym_keys_64(
     index: u64
 ) -> bool8
     requires byte_length <= items.length && index <= 64u64
-    terminates by 64u64 - index {
-    transition index == 64u64 {
+    terminates by 64u64 - index
+{
+    let outcome: bool8 = match index == 64u64 {
         true -> true,
         false -> {
             let k_hit: |rw|::SymbolKey = |rw|::SymbolKey {
@@ -215,7 +222,8 @@ machine verify_sym_keys_64(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_64_deep_effect_graph(
@@ -224,8 +232,9 @@ machine build_64_deep_effect_graph(
     index: u64
 )
     requires nodes.length == 64u64 && edges.length == 65u64 && index <= 64u64
-    terminates by 64u64 - index {
-    transition index < 64u64 {
+    terminates by 64u64 - index
+{
+    match index < 64u64 {
         false -> {},
         true -> {
             // Chain 0 -> 1 -> ... -> 59 (depth 60 > legacy 16-round cap!) with back-edge 30 -> 20,
@@ -261,7 +270,7 @@ machine build_64_deep_effect_graph(
             };
             build_64_deep_effect_graph(nodes, edges, index + 1u64)
         }
-    }
+    };
 }
 
 machine dirty_u64_loop(
@@ -269,14 +278,15 @@ machine dirty_u64_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = 5555u64 + ((index % 11u64) * 7u64);
             dirty_u64_loop(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine dirty_bool_loop(
@@ -284,19 +294,21 @@ machine dirty_bool_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = true;
             dirty_bool_loop(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_unbounded_symbol_key_slices_and_64deep_effect_worklist()
     satisfies CompilerDriverRewriteAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unbounded SymbolKey slice set: 64 reverse inserts,
     // duplicate-on-full ok, and fail-closed 65th distinct key.
     mutable keys: [|rw|::SymbolKey; 64] = zero_value::<[|rw|::SymbolKey; 64]>();

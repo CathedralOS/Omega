@@ -101,14 +101,15 @@ public machine catalog_contract_index(
     byte_length: u64,
     id: u32
 ) -> u64
-    requires byte_length <= contracts.length {
-    transition id == 0u32 {
+    requires byte_length <= contracts.length
+{
+    let outcome: u64 = match id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < byte_length {
+            match ordinal < byte_length {
                 true -> {
-                    transition contracts[ordinal].id == id {
+                    match contracts[ordinal].id == id {
                         true -> ordinal,
                         false -> CATALOG_NOT_FOUND
                     }
@@ -116,7 +117,8 @@ public machine catalog_contract_index(
                 false -> CATALOG_NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1-based indexed descriptor lookup verifying id matches.
@@ -125,14 +127,15 @@ public machine catalog_descriptor_index(
     byte_length: u64,
     id: u32
 ) -> u64
-    requires byte_length <= descriptors.length {
-    transition id == 0u32 {
+    requires byte_length <= descriptors.length
+{
+    let outcome: u64 = match id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < byte_length {
+            match ordinal < byte_length {
                 true -> {
-                    transition descriptors[ordinal].id == id {
+                    match descriptors[ordinal].id == id {
                         true -> ordinal,
                         false -> CATALOG_NOT_FOUND
                     }
@@ -140,7 +143,8 @@ public machine catalog_descriptor_index(
                 false -> CATALOG_NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1-based indexed machine/boundary envelope lookup verifying presence and owner_id.
@@ -149,15 +153,16 @@ public machine catalog_indexed_envelope(
     byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires byte_length <= envelopes.length {
-    transition owner_id == 0u32 {
+    requires byte_length <= envelopes.length
+{
+    let outcome: u64 = match owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (owner_id - 1u32) as u64;
-            transition ordinal < byte_length {
+            match ordinal < byte_length {
                 true -> {
                     let row: TerminalIndexedEnvelope = envelopes[ordinal];
-                    transition row.present && row.owner_id == owner_id {
+                    match row.present && row.owner_id == owner_id {
                         true -> ordinal,
                         false -> CATALOG_NOT_FOUND
                     }
@@ -165,7 +170,8 @@ public machine catalog_indexed_envelope(
                 false -> CATALOG_NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decl_env_partition_point(
@@ -176,24 +182,25 @@ machine decl_env_partition_point(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= rows.length - low_index {
+            match half_span < remaining_span && half_span <= rows.length - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition rows[middle_index].contract < contract {
+                    match rows[middle_index].contract < contract {
                         true -> {
                             let next_low: u64 = middle_index + 1u64;
                             let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && next_low <= rows.length {
+                            match tail_span > 0u64 && next_low <= rows.length {
                                 false -> low_index,
                                 true -> {
                                     let right_span: u64 = tail_span - 1u64;
-                                    transition right_span < remaining_span && right_span <= rows.length - next_low {
+                                    match right_span < remaining_span && right_span <= rows.length - next_low {
                                         true -> decl_env_partition_point(rows, next_low, right_span, contract),
                                         false -> low_index
                                     }
@@ -205,7 +212,8 @@ machine decl_env_partition_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unique declaration_envelope lookup in contract-sorted rows (rejects duplicate contract ids).
@@ -214,8 +222,9 @@ public machine catalog_declaration_envelope_index(
     byte_length: u64,
     contract: u32
 ) -> u64
-    requires byte_length <= rows.length {
-    match byte_length == 0u64 {
+    requires byte_length <= rows.length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let first_contract: u32 = rows[0u64].contract;
@@ -249,16 +258,16 @@ public machine catalog_declaration_envelope_index(
                                                     },
                                                 false -> {
                                                     let position: u64 = decl_env_partition_point(rows, 0u64, byte_length, contract);
-                                                    transition position < byte_length {
+                                                    match position < byte_length {
                                                         false -> CATALOG_NOT_FOUND,
                                                         true -> {
-                                                            transition rows[position].contract != contract {
+                                                            match rows[position].contract != contract {
                                                                 true -> CATALOG_NOT_FOUND,
                                                                 false -> {
                                                                     let next_position: u64 = position + 1u64;
-                                                                    transition next_position < byte_length {
+                                                                    match next_position < byte_length {
                                                                         true -> {
-                                                                            transition rows[next_position].contract == contract {
+                                                                            match rows[next_position].contract == contract {
                                                                                 true -> CATALOG_NOT_FOUND,
                                                                                 false -> position
                                                                             }
@@ -277,7 +286,8 @@ public machine catalog_declaration_envelope_index(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_slice_eq_step(
@@ -293,18 +303,20 @@ machine u32_slice_eq_step(
     requires item_count <= left.length - left_start
     requires right_start <= right.length
     requires item_count <= right.length - right_start
-    terminates by item_count - item_index {
-    transition item_index == item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index == item_count {
         true -> true,
         false -> {
             let left_value: u32 = left[left_start + item_index];
             let right_value: u32 = right[right_start + item_index];
-            transition left_value == right_value {
+            match left_value == right_value {
                 false -> false,
                 true -> u32_slice_eq_step(left, left_start, right, right_start, item_index + 1u64, item_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_eq_step(
@@ -320,18 +332,20 @@ machine u64_slice_eq_step(
     requires item_count <= left.length - left_start
     requires right_start <= right.length
     requires item_count <= right.length - right_start
-    terminates by item_count - item_index {
-    transition item_index == item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index == item_count {
         true -> true,
         false -> {
             let left_value: u64 = left[left_start + item_index];
             let right_value: u64 = right[right_start + item_index];
-            transition left_value == right_value {
+            match left_value == right_value {
                 false -> false,
                 true -> u64_slice_eq_step(left, left_start, right, right_start, item_index + 1u64, item_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_contains_step(
@@ -344,16 +358,18 @@ machine u32_contains_step(
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
-    terminates by item_count - item_index {
-    transition item_index == item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index == item_count {
         true -> false,
         false -> {
-            transition haystack[haystack_start + item_index] == needle {
+            match haystack[haystack_start + item_index] == needle {
                 true -> true,
                 false -> u32_contains_step(haystack, haystack_start, item_index + 1u64, item_count, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_subset_step(
@@ -370,16 +386,18 @@ machine u32_subset_step(
     requires src_len <= source.length - src_start
     requires dst_start <= destination.length
     requires dst_len <= destination.length - dst_start
-    terminates by src_len - item_index {
-    transition item_index == src_len {
+    terminates by src_len - item_index
+{
+    let outcome: bool8 = match item_index == src_len {
         true -> true,
         false -> {
-            transition u32_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
+            match u32_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
                 false -> false,
                 true -> u32_subset_step(source, src_start, item_index + 1u64, src_len, destination, dst_start, dst_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_contains_step(
@@ -392,16 +410,18 @@ machine u64_contains_step(
     requires item_index <= item_count
     requires haystack_start <= haystack.length
     requires item_count <= haystack.length - haystack_start
-    terminates by item_count - item_index {
-    transition item_index == item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index == item_count {
         true -> false,
         false -> {
-            transition haystack[haystack_start + item_index] == needle {
+            match haystack[haystack_start + item_index] == needle {
                 true -> true,
                 false -> u64_contains_step(haystack, haystack_start, item_index + 1u64, item_count, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_subset_step(
@@ -418,16 +438,18 @@ machine u64_subset_step(
     requires src_len <= source.length - src_start
     requires dst_start <= destination.length
     requires dst_len <= destination.length - dst_start
-    terminates by src_len - item_index {
-    transition item_index == src_len {
+    terminates by src_len - item_index
+{
+    let outcome: bool8 = match item_index == src_len {
         true -> true,
         false -> {
-            transition u64_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
+            match u64_contains_step(destination, dst_start, 0u64, dst_len, source[src_start + item_index]) {
                 false -> false,
                 true -> u64_subset_step(source, src_start, item_index + 1u64, src_len, destination, dst_start, dst_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine termination_widens_fields(
@@ -436,28 +458,29 @@ machine termination_widens_fields(
     dst_kind: u8,
     dst_premise: u64
 ) -> bool8 {
-    transition src_kind > TERM_TERMINATES || dst_kind > TERM_TERMINATES {
+    let outcome: bool8 = match src_kind > TERM_TERMINATES || dst_kind > TERM_TERMINATES {
         true -> false,
         false -> {
-            transition dst_kind == TERM_NOT_GUARANTEED {
+            match dst_kind == TERM_NOT_GUARANTEED {
                 true -> true,
                 false -> src_kind == dst_kind && src_premise == dst_premise
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine contract_structural_widens_from(
     destination: TerminalCallableContract,
     source: TerminalCallableContract
 ) -> bool8 {
-    transition destination.id == source.id || destination.has_requirement {
+    let outcome: bool8 = match destination.id == source.id || destination.has_requirement {
         true -> false,
         false -> {
             let lengths_valid: bool8 = source.scalar_param_len <= 8u64 && destination.scalar_param_len <= 8u64 && source.structural_param_len <= 8u64
                 && destination.structural_param_len <= 8u64 && source.envelope.service_reach_len <= 8u64 && destination.envelope.service_reach_len <= 8u64
                 && source.envelope.invocations_len <= 8u64 && destination.envelope.invocations_len <= 8u64;
-            transition lengths_valid {
+            match lengths_valid {
                 false -> false,
                 true -> {
                     let cheap_ok: bool8 = (!source.envelope.suspends || destination.envelope.suspends) && (!source.envelope.blocks || destination.envelope.blocks)
@@ -472,7 +495,7 @@ public machine contract_structural_widens_from(
                         destination.envelope.termination_kind,
                         destination.envelope.termination_premise_hash
                     );
-                    transition cheap_ok {
+                    match cheap_ok {
                         false -> false,
                         true -> {
                             u32_slice_eq_step(@source.scalar_param_types[..], 0u64, @destination.scalar_param_types[..], 0u64, 0u64, source.scalar_param_len)
@@ -505,7 +528,8 @@ public machine contract_structural_widens_from(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine catalog_structural_widens_from(
@@ -514,18 +538,20 @@ public machine catalog_structural_widens_from(
     destination: u32,
     actual: u32
 ) -> bool8
-    requires byte_length <= contracts.length {
-    transition destination == actual {
+    requires byte_length <= contracts.length
+{
+    let outcome: bool8 = match destination == actual {
         true -> false,
         false -> {
             let dst_index: u64 = catalog_contract_index(contracts, byte_length, destination);
             let src_index: u64 = catalog_contract_index(contracts, byte_length, actual);
-            transition dst_index < byte_length && src_index < byte_length {
+            match dst_index < byte_length && src_index < byte_length {
                 false -> false,
                 true -> contract_structural_widens_from(contracts[dst_index], contracts[src_index])
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1-based indexed lookup for flat pool-backed contract summaries.
@@ -534,14 +560,15 @@ public machine catalog_contract_summary_index(
     byte_length: u64,
     id: u32
 ) -> u64
-    requires byte_length <= contracts.length {
-    transition id == 0u32 {
+    requires byte_length <= contracts.length
+{
+    let outcome: u64 = match id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (id - 1u32) as u64;
-            transition ordinal < byte_length {
+            match ordinal < byte_length {
                 true -> {
-                    transition contracts[ordinal].id == id {
+                    match contracts[ordinal].id == id {
                         true -> ordinal,
                         false -> CATALOG_NOT_FOUND
                     }
@@ -549,7 +576,8 @@ public machine catalog_contract_summary_index(
                 false -> CATALOG_NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1-based indexed lookup for flat pool-backed machine/boundary envelopes.
@@ -558,15 +586,16 @@ public machine catalog_indexed_envelope_summary(
     byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires byte_length <= envelopes.length {
-    transition owner_id == 0u32 {
+    requires byte_length <= envelopes.length
+{
+    let outcome: u64 = match owner_id == 0u32 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let ordinal: u64 = (owner_id - 1u32) as u64;
-            transition ordinal < byte_length {
+            match ordinal < byte_length {
                 true -> {
                     let row: TerminalIndexedEnvelopeSummary = envelopes[ordinal];
-                    transition row.present && row.owner_id == owner_id {
+                    match row.present && row.owner_id == owner_id {
                         true -> ordinal,
                         false -> CATALOG_NOT_FOUND
                     }
@@ -574,7 +603,8 @@ public machine catalog_indexed_envelope_summary(
                 false -> CATALOG_NOT_FOUND
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decl_env_summary_partition_point(
@@ -585,24 +615,25 @@ machine decl_env_summary_partition_point(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= rows.length - low_index {
+            match half_span < remaining_span && half_span <= rows.length - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition rows[middle_index].contract < contract {
+                    match rows[middle_index].contract < contract {
                         true -> {
                             let next_low: u64 = middle_index + 1u64;
                             let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && next_low <= rows.length {
+                            match tail_span > 0u64 && next_low <= rows.length {
                                 false -> low_index,
                                 true -> {
                                     let right_span: u64 = tail_span - 1u64;
-                                    transition right_span < remaining_span && right_span <= rows.length - next_low {
+                                    match right_span < remaining_span && right_span <= rows.length - next_low {
                                         true -> decl_env_summary_partition_point(rows, next_low, right_span, contract),
                                         false -> low_index
                                     }
@@ -614,7 +645,8 @@ machine decl_env_summary_partition_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unique declaration envelope lookup over flat contract-sorted summary rows.
@@ -623,8 +655,9 @@ public machine catalog_declaration_envelope_summary_index(
     byte_length: u64,
     contract: u32
 ) -> u64
-    requires byte_length <= rows.length {
-    match byte_length == 0u64 {
+    requires byte_length <= rows.length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> CATALOG_NOT_FOUND,
         false -> {
             let first_contract: u32 = rows[0u64].contract;
@@ -658,16 +691,16 @@ public machine catalog_declaration_envelope_summary_index(
                                                     },
                                                 false -> {
                                                     let position: u64 = decl_env_summary_partition_point(rows, 0u64, byte_length, contract);
-                                                    transition position < byte_length {
+                                                    match position < byte_length {
                                                         false -> CATALOG_NOT_FOUND,
                                                         true -> {
-                                                            transition rows[position].contract != contract {
+                                                            match rows[position].contract != contract {
                                                                 true -> CATALOG_NOT_FOUND,
                                                                 false -> {
                                                                     let next_position: u64 = position + 1u64;
-                                                                    transition next_position < byte_length {
+                                                                    match next_position < byte_length {
                                                                         true -> {
-                                                                            transition rows[next_position].contract == contract {
+                                                                            match rows[next_position].contract == contract {
                                                                                 true -> CATALOG_NOT_FOUND,
                                                                                 false -> position
                                                                             }
@@ -686,7 +719,8 @@ public machine catalog_declaration_envelope_summary_index(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded pool-backed structural widening check (lifts the 8-item parameter and reach caps).
@@ -698,7 +732,7 @@ public machine contract_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8 {
-    transition destination.id == source.id || destination.has_requirement {
+    let outcome: bool8 = match destination.id == source.id || destination.has_requirement {
         true -> false,
         false -> {
             let src_scalar_start: u64 = source.scalar_param_start as u64;
@@ -724,7 +758,7 @@ public machine contract_summary_structural_widens_from(
                 && src_reach_start <= service_reach_pool.length && src_reach_len <= service_reach_pool.length - src_reach_start && dst_reach_start <= service_reach_pool.length
                 && dst_reach_len <= service_reach_pool.length - dst_reach_start && src_inv_start <= invocations_pool.length && src_inv_len <= invocations_pool.length - src_inv_start
                 && dst_inv_start <= invocations_pool.length && dst_inv_len <= invocations_pool.length - dst_inv_start;
-            transition spans_valid {
+            match spans_valid {
                 false -> false,
                 true -> {
                     let cheap_ok: bool8 = (!source.envelope.suspends || destination.envelope.suspends) && (!source.envelope.blocks || destination.envelope.blocks)
@@ -739,7 +773,7 @@ public machine contract_summary_structural_widens_from(
                         destination.envelope.termination_kind,
                         destination.envelope.termination_premise_hash
                     );
-                    transition cheap_ok {
+                    match cheap_ok {
                         false -> false,
                         true -> {
                             u32_slice_eq_step(scalar_param_pool, src_scalar_start, scalar_param_pool, dst_scalar_start, 0u64, src_scalar_len)
@@ -751,7 +785,8 @@ public machine contract_summary_structural_widens_from(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine catalog_summary_structural_widens_from(
@@ -764,13 +799,14 @@ public machine catalog_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8
-    requires byte_length <= contracts.length {
-    transition destination == actual {
+    requires byte_length <= contracts.length
+{
+    let outcome: bool8 = match destination == actual {
         true -> false,
         false -> {
             let dst_index: u64 = catalog_contract_summary_index(contracts, byte_length, destination);
             let src_index: u64 = catalog_contract_summary_index(contracts, byte_length, actual);
-            transition dst_index < byte_length && src_index < byte_length {
+            match dst_index < byte_length && src_index < byte_length {
                 false -> false,
                 true ->
                     contract_summary_structural_widens_from(
@@ -783,5 +819,6 @@ public machine catalog_summary_structural_widens_from(
                     )
             }
         }
-    }
+    };
+    outcome
 }

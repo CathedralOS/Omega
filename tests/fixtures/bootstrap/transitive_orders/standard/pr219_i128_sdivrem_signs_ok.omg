@@ -23,7 +23,7 @@ public machine main() -> u8 {
     let n3: i64 = -3i64;
     let p7: i64 = 7i64;
     let bn: i64 = -1000000000i64;
-    match p3 != 0i64 && n3 != 0i64 && p7 != 0i64 && bn != 0i64 {
+    let outcome: u8 = match p3 != 0i64 && n3 != 0i64 && p7 != 0i64 && bn != 0i64 {
         true -> {
             let q_pp: i128 = solve_div(10i64, 3i64, p3);
             let r_pp: i128 = solve_mod(10i64, 3i64, p3);
@@ -54,5 +54,6 @@ public machine main() -> u8 {
             }
         },
         false -> 1u8
-    }
+    };
+    outcome
 }

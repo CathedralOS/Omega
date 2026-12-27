@@ -1,7 +1,7 @@
 
 data Arena { gens: [u32; 16]; }
 machine bad(a: @mutable Arena, idx: u64, other: u64) -> u32 requires idx < 16u64 && other < 16u64 {
-    match a.gens[idx] < 4294967295u32 {
+    transition a.gens[idx] < 4294967295u32 {
         true -> a.gens[other] + 1u32,
         _ -> 1u32
     }

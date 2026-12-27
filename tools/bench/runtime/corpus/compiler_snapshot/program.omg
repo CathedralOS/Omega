@@ -1171,7 +1171,7 @@ public machine fnv1a_span(
     byte_length: u64
 ) -> u64
     terminates? {
-    transition byte_length {
+    let outcome: u64 = match byte_length {
         1 ->
             match start < source.length {
                 true -> h1(source, start),
@@ -1198,7 +1198,8 @@ public machine fnv1a_span(
                 true -> step(source, start, byte_length, 0, 14695981039346656037),
                 _ -> 14695981039346656037
             }
-    }
+    };
+    outcome
 
     machine h1(
         source: @[u8],
@@ -1296,7 +1297,7 @@ machine spans_equal_arena(
         byte_length: u64
     ) -> bool8
         terminates? {
-        transition byte_length {
+        let outcome: bool8 = match byte_length {
             1 ->
                 match a_s < source.length && b_s < source.length {
                     true -> eq1(source, a_s, b_s),
@@ -1323,7 +1324,8 @@ machine spans_equal_arena(
                     true -> step(source, a_s, b_s, byte_length, 0),
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine eq1(
@@ -1538,10 +1540,16 @@ public machine index_decl(
         requires did < 512, slot < 1024, steps < 1024
         terminates? {
         let current: u64 = prog.decl_buckets[slot] as u64;
-        transition {
-            current == 0 -> write_b(prog, did, slot),
-            current < 512 && decl_is_dup(source, prog, declaration, current) -> fail_program(prog, declaration.name_start),
-            current < 512 -> walk(source, prog, did, declaration, (slot + 1) & 1023, steps + 1),
+        let chosen_arm: u32 = match {
+            current == 0 -> 0u32,
+            current < 512 && decl_is_dup(source, prog, declaration, current) -> 1u32,
+            current < 512 -> 2u32,
+            _ -> 3u32,
+        };
+        transition chosen_arm {
+            0u32 -> write_b(prog, did, slot),
+            1u32 -> fail_program(prog, declaration.name_start),
+            2u32 -> walk(source, prog, did, declaration, (slot + 1) & 1023, steps + 1),
             _ -> fail_program(prog, declaration.name_start)
         }
     }
@@ -1615,10 +1623,16 @@ public machine lookup_decl_scoped(
         requires slot < 1024, steps < 1024
         terminates? {
         let current: u64 = prog.decl_buckets[slot] as u64;
-        transition {
-            current == 0 -> 0,
-            decl_matches_query(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> current,
-            current < 512 -> walk(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & 1023, steps + 1),
+        let chosen_arm: u32 = match {
+            current == 0 -> 0u32,
+            decl_matches_query(source, prog, current, parent_decl, file_id, want_kind, require_pub, name_s, name_l) -> 1u32,
+            current < 512 -> 2u32,
+            _ -> 3u32,
+        };
+        transition chosen_arm {
+            0u32 -> 0,
+            1u32 -> current,
+            2u32 -> walk(source, prog, parent_decl, file_id, want_kind, require_pub, name_s, name_l, (slot + 1) & 1023, steps + 1),
             _ -> 0
         }
     }
@@ -2096,7 +2110,8 @@ public machine intern_type(
     ) -> u16
         requires index < 256
         terminates? {
-        transition type_entry_eq(prog.types[index], entry) {
+        let selected_branch: bool8 = type_entry_eq(prog.types[index], entry);
+        transition selected_branch {
             true -> (index as u16),
             _ -> walk(prog, entry, index + 1)
         }
@@ -2513,7 +2528,8 @@ public machine intern_invoke_bit(
     ) -> u8
         requires index < 63
         terminates? {
-        transition spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl) {
+        let selected_branch: bool8 = spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl);
+        transition selected_branch {
             true -> ((index + 1) as u8),
             _ -> walk(source, eff, ns, nl, index + 1)
         }
@@ -2583,7 +2599,8 @@ public machine lookup_invoke_bit(
     ) -> u8
         requires index < 63
         terminates? {
-        transition spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl) {
+        let selected_branch: bool8 = spans_equal_arena(source, eff.invoke_name_start[index], eff.invoke_name_len[index], ns, nl);
+        transition selected_branch {
             true -> ((index + 1) as u8),
             _ -> walk(source, eff, ns, nl, index + 1)
         }
@@ -4333,7 +4350,14 @@ public machine is_logical_filename(
         transition {
             byte == 47 && comp_len > 0 -> walk(source, index + 1, end, 0),
             is_ok ->
-                walk(
+                step_finish(source, index, end, comp_len, is_ok),
+            _ -> false
+        }
+
+        machine step_finish(source: @[u8], index: u64, end: u64, comp_len: u64, is_ok: bool8) -> bool8
+        requires index < end, end < 2000000000, end <= source.length
+        terminates?
+            requires is_ok { walk(
                     source,
                     index + 1,
                     end,
@@ -4341,9 +4365,7 @@ public machine is_logical_filename(
                         true -> comp_len + 1,
                         _ -> comp_len
                     }
-                ),
-            _ -> false
-        }
+                ) }
     }
 }
 
@@ -4367,13 +4389,14 @@ public machine is_builtin_type_name(
         requires slice < 1000000000, left_bound > 0, left_bound < 1000000000, slice < source.length, left_bound <= source.length - slice
         terminates? {
         let b0: u8 = source[slice];
-        transition {
+        let outcome: bool8 = match {
             (b0 == 105 || b0 == 117) && all_digits(source, slice + 1, slice + left_bound) -> true,
             left_bound == 3 && slice + 3 <= source.length -> is_flt(source, slice),
             left_bound == 4 && slice + 4 <= source.length -> is_bool(source, slice),
             left_bound == 7 && slice + 7 <= source.length -> is_addr(source, slice),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine is_flt(
@@ -4559,10 +4582,11 @@ public machine resolve_pkg_dep(
     root_l: u64
 ) -> u16
     terminates? {
-    transition span_is_omega(source, root_s, root_l) {
+    let outcome: u16 = match span_is_omega(source, root_s, root_l) {
         true -> PKG_OMEGA,
         _ -> walk(source, prog, from_pkg, root_s, root_l, 1)
-    }
+    };
+    outcome
 
     machine walk(
         source: @[u8],
@@ -4589,13 +4613,14 @@ public machine resolve_pkg_dep(
     ) -> u16
         requires index < 32
         terminates? {
-        transition prog.mods.dep_from_pkg[index] == from_pkg && spans_equal_arena(
+        let selected_branch: bool8 = prog.mods.dep_from_pkg[index] == from_pkg && spans_equal_arena(
                 source,
                 prog.mods.dep_name_start[index],
                 prog.mods.dep_name_len[index],
                 rs,
                 rl
-            ) {
+            );
+        transition selected_branch {
             true -> prog.mods.dep_to_pkg[index],
             _ -> walk(source, prog, from_pkg, rs, rl, index + 1)
         }
@@ -4638,7 +4663,8 @@ public machine lookup_file_in_pkg(
         requires index < 64
         terminates? {
         let field_value: SourceFile = prog.files[index];
-        transition prog.mods.file_pkg_id[index] == pkg_id && spans_equal_arena(source, field_value.path_start, field_value.path_len, rs, rl) {
+        let selected_branch: bool8 = prog.mods.file_pkg_id[index] == pkg_id && spans_equal_arena(source, field_value.path_start, field_value.path_len, rs, rl);
+        transition selected_branch {
             true -> index,
             _ -> walk(source, prog, pkg_id, rs, rl, index + 1)
         }
@@ -4694,7 +4720,8 @@ public machine resolve_file_alias(
             true -> prog.mods.imp_eff_alias_len[index],
             _ -> imp.alias_len
         };
-        transition imp.file_id == cur_fid && eff_l > 0 && spans_equal_arena(source, eff_s, eff_l, as_s, as_l) {
+        let selected_branch: bool8 = imp.file_id == cur_fid && eff_l > 0 && spans_equal_arena(source, eff_s, eff_l, as_s, as_l);
+        transition selected_branch {
             true -> match_target(source, prog, cur_pkg, index),
             _ -> walk(source, prog, cur_fid, cur_pkg, as_s, as_l, index + 1)
         }
@@ -4804,7 +4831,7 @@ public machine public_decl_address(
         let pkg_h: u64 = fnv1a_mix_u64(14695981039346656037u64, prog.mods.file_pkg_id[fid] as u64);
         let path_h: u64 = fnv1a_mix_u64(pkg_h, fnv1a_span(source, field_value.path_start, field_value.path_len));
         let addr: u64 = fnv1a_mix_u64(path_h, fnv1a_span(source, declaration.name_start, declaration.name_len));
-        match addr == 0 {
+        transition addr == 0 {
             true -> 1,
             _ -> addr
         }
@@ -6216,7 +6243,7 @@ machine resolve_stream_scalar_ty(
     let k_f64: [u8; 3] = "f64";
     let k_nev: [u8; 5] = "Never";
     let k_addr: [u8; 7] = "address";
-    transition {
+    let outcome: u16 = match {
         left_bound == 0 -> 1, // TY_UNIT
         span_eq_lit_a(source, slice, left_bound, @k_bool[..]) -> 2,
         span_eq_lit_a(source, slice, left_bound, @k_u8[..]) -> 3,
@@ -6234,7 +6261,8 @@ machine resolve_stream_scalar_ty(
         slice < 1000000000 && left_bound >= 2 && slice < source.length && source[slice] == 91 -> 6, // TY_ARRAY ([T; N])
         slice < 1000000000 && left_bound >= 2 && slice + 1 < source.length && source[slice] == 64 -> chk_at(source, slice + 1, left_bound - 1),
         _ -> 0
-    }
+    };
+    outcome
 
     machine chk_at(
         source: @[u8],
@@ -6249,7 +6277,7 @@ machine resolve_stream_scalar_ty(
             true -> second_param + remaining,
             _ -> source.length
         };
-        transition {
+        let outcome: u16 = match {
             source[second_param] == 91 ->
                 match bracket_has_semi(source, second_param + 1, end) {
                     true -> 7,
@@ -6259,7 +6287,8 @@ machine resolve_stream_scalar_ty(
                 chk_mut_after(source, second_param + 7, end),
             remaining >= 5 && span_eq_lit_a(source, second_param, 5, @k_wr[..]) -> 18, // TY_BORROW_WRITE
             _ -> 7 // TY_BORROW
-        }
+        };
+        outcome
 
         machine chk_mut_after(
             source: @[u8],
@@ -6285,12 +6314,18 @@ machine resolve_stream_scalar_ty(
             transition {
                 byte == 32 || byte == 9 || byte == 10 || byte == 13 -> chk_mut_after(source, position + 1, end),
                 byte == 91 ->
-                    match bracket_has_semi(source, position + 1, end) {
-                        true -> 8,
-                        _ -> 99
-                    },
+                    peek_m_finish(source, position, end, byte),
                 _ -> 8
             }
+
+            machine peek_m_finish(source: @[u8], position: u64, end: u64, byte: u8) -> u16
+            requires position < end, end <= source.length
+            terminates?
+                requires byte == 91 { let outcome: u16 = match bracket_has_semi(source, position + 1, end) {
+                        true -> 8,
+                        _ -> 99
+                    };
+                outcome }
         }
 
         machine bracket_has_semi(
@@ -6479,7 +6514,7 @@ public machine stream_decl_record_batch(
         terminates? {
         let nh: u64 = fnv1a_span(source, declaration.name_start, declaration.name_len);
         let dup: u64 = stream_decl_lookup(sidx, pkg_id, fhash, nh, declaration.kind, false);
-        transition {
+        match {
             dup > 0 -> {},
             sidx.count < 8191 -> insert_one(source, prog, declaration, nh, pkg_id, fhash, sidx),
             _ -> {
@@ -6490,7 +6525,7 @@ public machine stream_decl_record_batch(
                     _ -> {}
                 };
             }
-        }
+        };
     }
 
     machine record_sum_variants(
@@ -6574,7 +6609,13 @@ public machine stream_decl_record_batch(
         terminates? {
         transition {
             key < mc && key < 256 && fm < 512 && fm + key < 512 && sidx.field_count < 16384 -> step_f(source, prog, fm, mc, sidx, key, fm + key, accumulator),
-            key < mc && key < 256 && fm < 512 && fm + key < 512 -> {
+            key < mc && key < 256 && fm < 512 && fm + key < 512 -> record_data_fields_finish(fm, mc, sidx, key, accumulator),
+            _ -> accumulator
+        }
+
+        machine record_data_fields_finish(fm: u64, mc: u64, sidx: @mutable StreamDeclIndex, key: u64, accumulator: u16) -> u16
+        terminates?
+            requires key < mc && key < 256 && fm < 512 && fm + key < 512 {
                 match sidx.overflow_count < 1000000000 {
                     true -> {
                         sidx.overflow_count = sidx.overflow_count + 1;
@@ -6582,9 +6623,7 @@ public machine stream_decl_record_batch(
                     _ -> {}
                 };
                 accumulator
-            },
-            _ -> accumulator
-        }
+            }
 
         machine step_f(
             source: @[u8],
@@ -6654,7 +6693,7 @@ public machine stream_decl_record_batch(
                 true -> (byte_off as u32),
                 _ -> 4294967295u32
             };
-            transition {
+            let outcome: StreamFieldSummary = match {
                 te.kind == TYK_ARRAY -> build_arr_field(source, prog, fnh, boff, te),
                 te.kind == TYK_SLICE ->
                     StreamFieldSummary {
@@ -6698,7 +6737,8 @@ public machine stream_decl_record_batch(
                         type_id: 0,
                         elem_type_id: 0
                     }
-            }
+            };
+            outcome
         }
 
         machine build_arr_field(
@@ -6777,7 +6817,7 @@ public machine stream_decl_record_batch(
             te: TypeEntry
         ) -> u16
             terminates? {
-            match te.elem_ty != 0 {
+            let outcome: u16 = match te.elem_ty != 0 {
                 true -> te.elem_ty,
                 _ ->
                     match te.bit_width {
@@ -6788,7 +6828,8 @@ public machine stream_decl_record_batch(
                         64 -> 5,
                         _ -> 0
                     }
-            }
+            };
+            outcome
         }
 
         machine decl_nh(
@@ -6799,7 +6840,7 @@ public machine stream_decl_record_batch(
             requires did < 512
             terminates? {
             let declaration: Decl = prog.decls[did];
-            match declaration.name_len > 0 {
+            transition declaration.name_len > 0 {
                 true -> fnv1a_span(source, declaration.name_start, declaration.name_len),
                 _ -> declaration.name_start
             }
@@ -6819,7 +6860,13 @@ public machine stream_decl_record_batch(
         transition {
             key < pc && key < 64 && fp < 1024 && fp + key < 1024 && sidx.param_ty_count < 16384 ->
                 step_p(source, prog, fp, pc, sidx, key, fp + key, accumulator),
-            key < pc && key < 64 && fp < 1024 && fp + key < 1024 -> {
+            key < pc && key < 64 && fp < 1024 && fp + key < 1024 -> record_mach_params_finish(fp, pc, sidx, key, accumulator),
+            _ -> accumulator
+        }
+
+        machine record_mach_params_finish(fp: u64, pc: u64, sidx: @mutable StreamDeclIndex, key: u64, accumulator: u16) -> u16
+        terminates?
+            requires key < pc && key < 64 && fp < 1024 && fp + key < 1024 {
                 match sidx.overflow_count < 1000000000 {
                     true -> {
                         sidx.overflow_count = sidx.overflow_count + 1;
@@ -6827,9 +6874,7 @@ public machine stream_decl_record_batch(
                     _ -> {}
                 };
                 accumulator
-            },
-            _ -> accumulator
-        }
+            }
 
         machine step_p(
             source: @[u8],

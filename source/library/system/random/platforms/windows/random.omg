@@ -6,12 +6,13 @@ public WindowsX64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 4294967295 {
             true -> 4294967295,
             false -> destination.length
         };
-        transition count > 0 && count <= 4294967295 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 4294967295 && count <= destination.length {
             true -> {
                 let status: i32 = blocks? |windows_random_io|::WindowsX64Io::generate(0, @mutable destination[0..count], 2);
                 match status == 0 {
@@ -20,7 +21,8 @@ public WindowsX64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -29,12 +31,13 @@ public WindowsArm64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 4294967295 {
             true -> 4294967295,
             false -> destination.length
         };
-        transition count > 0 && count <= 4294967295 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 4294967295 && count <= destination.length {
             true -> {
                 let status: i32 = blocks? |windows_random_io|::WindowsArm64Io::generate(0, @mutable destination[0..count], 2);
                 match status == 0 {
@@ -43,6 +46,7 @@ public WindowsArm64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }

@@ -6,7 +6,8 @@ public machine prepare(
     pool: @mutable |strings|::StringPool,
     text: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |strings|::clear(pool);
     pool.length = text.length;
     match text.length > 0 && !|strings|::intern(pool, 0, text) {
@@ -14,5 +15,5 @@ public machine prepare(
             crash Trap;
         },
         false -> {}
-    }
+    };
 }

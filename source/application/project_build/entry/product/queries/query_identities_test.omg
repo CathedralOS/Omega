@@ -31,33 +31,38 @@ public trait QueryIdentityTests {
 machine create_tables(
 ) -> |trees|::SyntaxTreeTables
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |trees|::syntax_tree_tables_create() {
+    crashes? Trap
+{
+    let outcome: |trees|::SyntaxTreeTables = match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_typed(
 ) -> |typing|::TypedSyntaxSideTable
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |typing|::typed_syntax_side_table_create() {
+    crashes? Trap
+{
+    let outcome: |typing|::TypedSyntaxSideTable = match |typing|::typed_syntax_side_table_create() {
         |typing|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
         |typing|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -77,7 +82,8 @@ machine name(
     start: u64,
     end: u64
 ) -> |ids|::Identifier
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |ids|::ident_source_backed(7, |syntax|::SyntaxSourceSpan { source_id: 4, span: |syntax|::SyntaxSpan { start: start as u32, end: end as u32 } })
 }
 
@@ -100,7 +106,8 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
 )
     satisfies QueryIdentityTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "/p/tables.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::field(|t|::Services::allocate_pages); }public data Result { case Ok; } public data Services { allocate_pages: address; }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -267,7 +274,8 @@ public machine test_field_type_uses_the_imported_record_declaration(
 )
     satisfies QueryIdentityTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "/p/packet.omguse types/header.omg as doc; public data Packet { header: |doc|::Header; }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -379,7 +387,8 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
 )
     satisfies QueryIdentityTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "/p/tables.omgpublic data Result { case Empty; case Ok(seed: address, value: address); }";
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;

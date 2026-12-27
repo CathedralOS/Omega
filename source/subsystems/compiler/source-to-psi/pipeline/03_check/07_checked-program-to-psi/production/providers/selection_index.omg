@@ -26,7 +26,7 @@ public data Outcome {
 public machine create(
     count: u64
 ) -> Outcome {
-    match |dyn|::allocate_zeroed::<u64>(count) {
+    let outcome: Outcome = match |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> Outcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as keys } ->
             match |dyn|::allocate_zeroed::<Slot>(count) {
@@ -36,7 +36,8 @@ public machine create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as slots } -> Outcome::Ok { index: Index { keys: move keys, slots: move slots } }
             }
-    }
+    };
+    outcome
 }
 
 public machine release(
@@ -71,14 +72,15 @@ machine order(
     slots: @mutable [Slot],
     groups: bool8
 ) -> bool8 {
-    transition keys.length != rows.length || slots.length != rows.length {
+    let outcome: bool8 = match keys.length != rows.length || slots.length != rows.length {
         true -> false,
         false -> {
             fill(typed, rows, keys, groups, rows.length);
             |ordering|::heapsort_u64_prefix_if_unsorted(keys, keys.length);
             link(typed, rows, @keys[..], slots, groups, rows.length)
         }
-    }
+    };
+    outcome
 
     machine row_key(
         typed: @|types|::LoweredTypes,
@@ -100,14 +102,15 @@ machine order(
         left: u64
     )
         requires left <= rows.length && left <= keys.length
-        terminates by left {
-        transition left == 0 {
+        terminates by left
+    {
+        match left == 0 {
             true -> {},
             false -> {
                 keys[left - 1] = row_key(typed, rows[left - 1], groups);
                 fill(typed, rows, keys, groups, left - 1)
             }
-        }
+        };
     }
 
     machine link(
@@ -119,13 +122,14 @@ machine order(
         left: u64
     ) -> bool8
         requires left <= rows.length && left <= slots.length
-        terminates by left {
-        transition left == 0 {
+        terminates by left
+    {
+        let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
                 let found: |ordering|::U64SearchResult = |ordering|::binary_search_u64_index_prefix(keys, keys.length, row_key(typed, rows[left - 1], groups));
                 let rank: u64 = found.index;
-                transition {
+                match {
                     !found.found || rank >= slots.length -> false,
                     groups -> {
                         slots[left - 1].group = rank;
@@ -139,7 +143,8 @@ machine order(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -162,11 +167,11 @@ public machine mark_called(
     selection: u64
 ) -> bool8 {
     let slots: @mutable [Slot] = |dyn|::as_mut_slice::<Slot>(@mutable index.slots);
-    transition selection >= slots.length {
+    let outcome: bool8 = match selection >= slots.length {
         true -> false,
         false -> {
             let group: u64 = slots[selection].group;
-            transition group >= slots.length {
+            match group >= slots.length {
                 true -> false,
                 false -> {
                     slots[group].called = true;
@@ -174,7 +179,8 @@ public machine mark_called(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publishes_group(
@@ -182,11 +188,12 @@ public machine publishes_group(
     selection: u64
 ) -> bool8 {
     let slots: @[Slot] = |dyn|::as_slice::<Slot>(@index.slots);
-    transition selection >= slots.length {
+    let outcome: bool8 = match selection >= slots.length {
         true -> false,
         false -> {
             let group: u64 = slots[selection].group;
             group < slots.length && slots[group].called && slots[group].first == selection + 1
         }
-    }
+    };
+    outcome
 }

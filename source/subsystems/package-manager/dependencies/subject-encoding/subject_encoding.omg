@@ -15,8 +15,9 @@ machine authored_loop(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length && !enc.failed {
+    terminates by rows.length - index
+{
+    match index < rows.length && !enc.failed {
         true -> {
             let row: @|wire|::WireAuthoredUse = @rows[index];
             |selection|::request(enc, pool, @row.request);
@@ -24,7 +25,7 @@ machine authored_loop(
             authored_loop(enc, pool, rows, services, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine scope(
@@ -35,13 +36,15 @@ machine scope(
     offset: u64,
     size: u64
 ) {
-    transition offset <= rows.length && size <= rows.length - offset {
+    match offset <= rows.length && size <= rows.length - offset {
         true -> {
             |f|::count(enc, size);
             authored_loop(enc, pool, @rows[offset..offset + size], services, 0u64);
         },
-        false -> { enc.failed = true; }
-    }
+        false -> {
+            enc.failed = true;
+        }
+    };
 }
 
 machine packages_loop(
@@ -53,8 +56,9 @@ machine packages_loop(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length && !enc.failed {
+    terminates by rows.length - index
+{
+    match index < rows.length && !enc.failed {
         true -> {
             let row: @|wire|::WirePackageEntry = @rows[index];
             |f|::identity(enc, pool, @row.source);
@@ -64,7 +68,7 @@ machine packages_loop(
             packages_loop(enc, pool, rows, authored, services, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine edges_loop(
@@ -74,8 +78,9 @@ machine edges_loop(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length && !enc.failed {
+    terminates by rows.length - index
+{
+    match index < rows.length && !enc.failed {
         true -> {
             let row: @|wire|::WireEdgeEntry = @rows[index];
             |f|::key(enc, pool, @row.requester);
@@ -87,7 +92,7 @@ machine edges_loop(
             edges_loop(enc, pool, rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine subject(
@@ -103,10 +108,11 @@ machine subject(
     catalog_count: u64
 ) {
     let target: @[u8] = |wire|::target_profile_identity(header.target_id);
-    transition target.length > 0u64
-        && package_offset <= packages.length && header.package_count <= packages.length - package_offset
-        && edge_offset <= edges.length && header.edge_count <= edges.length - edge_offset {
-        false -> { enc.failed = true; },
+    match target.length > 0u64 && package_offset <= packages.length && header.package_count <= packages.length - package_offset && edge_offset <= edges.length
+            && header.edge_count <= edges.length - edge_offset {
+        false -> {
+            enc.failed = true;
+        },
         true -> {
             |f|::fixed(enc, "OMEGA-SOURCE-CLOSURE-SUBJECT\0");
             |f|::short(enc, 13u16);
@@ -119,7 +125,7 @@ machine subject(
             edges_loop(enc, pool, @edges[edge_offset..edge_offset + header.edge_count], 0u64);
             |f|::count(enc, catalog_count);
         }
-    }
+    };
 }
 
 machine catalog_request(
@@ -139,7 +145,9 @@ machine catalog_request(
             |f|::lineage(enc, pool, @row.observer_source.key.lineage);
             |f|::resolution(enc, pool, @row.observer_source.resolution);
         },
-        _ -> { enc.failed = true; }
+        _ -> {
+            enc.failed = true;
+        }
     };
     match row.has_preparation {
         true -> {
@@ -166,15 +174,29 @@ machine catalog_loop(
     index: u64
 )
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length && !enc.failed {
+    terminates by rows.length - index
+{
+    match index < rows.length && !enc.failed {
         true -> {
             let row: @|wire|::WireCatalogDependency = @rows[index];
             catalog_request(enc, pool, row, services);
             mutable nested: |f|::Encoder = |f|::counting(enc.maximum);
-            subject(@mutable nested, pool, @row.provider_header, packages, authored, services, edges, row.provider_package_offset, row.provider_edge_offset, 0u64);
+            subject(
+                @mutable nested,
+                pool,
+                @row.provider_header,
+                packages,
+                authored,
+                services,
+                edges,
+                row.provider_package_offset,
+                row.provider_edge_offset,
+                0u64
+            );
             match nested.failed {
-                true -> { enc.failed = true; },
+                true -> {
+                    enc.failed = true;
+                },
                 false -> {
                     |f|::count(enc, nested.length);
                     subject(enc, pool, @row.provider_header, packages, authored, services, edges, row.provider_package_offset, row.provider_edge_offset, 0u64);
@@ -183,7 +205,7 @@ machine catalog_loop(
             catalog_loop(enc, pool, packages, authored, services, edges, rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine encode(
@@ -213,7 +235,7 @@ public machine fingerprint(
 ) -> bool8 {
     mutable enc: |f|::Encoder = |f|::counting(maximum_record_bytes);
     encode(@mutable enc, pool, header, packages, authored, services, edges, catalogs);
-    match enc.failed {
+    let outcome: bool8 = match enc.failed {
         true -> false,
         false -> {
             let size: u64 = enc.length;
@@ -232,5 +254,6 @@ public machine fingerprint(
                 }
             }
         }
-    }
+    };
+    outcome
 }

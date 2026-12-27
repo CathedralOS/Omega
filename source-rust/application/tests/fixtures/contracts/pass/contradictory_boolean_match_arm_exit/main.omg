@@ -5,10 +5,10 @@ machine pick(count: u64) -> u64
 requires count >= 10
 {
     let flag: bool8 = count >= 10;
-    match flag { true -> count, false -> count - 100u64 }
+    transition flag { true -> count, false -> count - 100u64 }
 }
 machine main() crashes? Trap {
-    transition pick(12) == 12 && pick(99) == 99 { true -> done(), _ -> bad() }
+    match pick(12) == 12 && pick(99) == 99 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

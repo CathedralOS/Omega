@@ -45,21 +45,21 @@ public machine local_slot_is_place_storage(
     place: u64,
     structural_places: @[StructuralPlaceDecl]
 ) -> bool8 {
-    transition slot.kind == SLOT_STRUCTURAL_PARAM || slot.kind == SLOT_STRUCTURAL_BLOCK_PARAM {
+    let outcome: bool8 = match slot.kind == SLOT_STRUCTURAL_PARAM || slot.kind == SLOT_STRUCTURAL_BLOCK_PARAM {
         true -> {
             slot.place == place
         },
         _ -> {
-            transition slot.kind != SLOT_STRUCTURAL_LOCAL || slot.place != place {
+            match slot.kind != SLOT_STRUCTURAL_LOCAL || slot.place != place {
                 true -> false,
                 _ -> {
-                    transition place >= 1u64 {
+                    match place >= 1u64 {
                         true -> {
                             let guess: u64 = place - 1u64;
-                            transition guess < structural_places.length {
+                            match guess < structural_places.length {
                                 true -> {
                                     let row: StructuralPlaceDecl = structural_places[guess];
-                                    transition row.place_id == place {
+                                    match row.place_id == place {
                                         true -> {
                                             row.is_op_result && row.producer_op == slot.operation
                                         },
@@ -74,7 +74,8 @@ public machine local_slot_is_place_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         places: @[StructuralPlaceDecl],
@@ -83,17 +84,19 @@ public machine local_slot_is_place_storage(
         index: u64
     ) -> bool8
         requires index <= places.length
-        terminates by places.length - index {
-        transition index < places.length {
+        terminates by places.length - index
+    {
+        let outcome: bool8 = match index < places.length {
             true -> {
                 let row: StructuralPlaceDecl = places[index];
-                transition row.place_id == place && row.is_op_result && row.producer_op == operation {
+                match row.place_id == place && row.is_op_result && row.producer_op == operation {
                     true -> true,
                     _ -> scan(places, place, operation, index + 1u64)
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -108,14 +111,15 @@ public machine extent_intersects(
     let count: u64 = byte_count as u64;
     let acc_off: u64 = access.byte_offset as u64;
     let acc_cnt: u64 = access.byte_count as u64;
-    transition dynamic_reach {
+    let outcome: bool8 = match dynamic_reach {
         true -> {
             offset < acc_off + acc_cnt
         },
         _ -> {
             acc_off < offset + count && offset < acc_off + acc_cnt
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `place_storage::resolved_sequence_position`.
@@ -124,20 +128,21 @@ public machine resolved_sequence_position(
     instruction_rows: @[MemoryAccessExtent]
 ) -> OptU64 {
     let base: u64 = access.byte_offset as u64;
-    transition access.role_kind == ROLE_BYTE_SEQUENCE {
+    let outcome: OptU64 = match access.role_kind == ROLE_BYTE_SEQUENCE {
         true -> {
-            transition access.has_const_index && access.const_index <= 18446744073709551615u64 - base {
+            match access.has_const_index && access.const_index <= 18446744073709551615u64 - base {
                 true -> OptU64 { some: true, value: base + access.const_index },
                 _ -> OptU64 { some: false, value: 0u64 }
             }
         },
         _ -> {
-            transition access.role_kind == ROLE_INDEXED {
+            match access.role_kind == ROLE_INDEXED {
                 true -> fold_indexed(access.origin, access.place, instruction_rows, 0u64, base),
                 _ -> OptU64 { some: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 
     machine fold_indexed(
         origin: u64,
@@ -147,23 +152,24 @@ public machine resolved_sequence_position(
         landed: u64
     ) -> OptU64
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: OptU64 = match index < rows.length {
             true -> {
                 let elem: MemoryAccessExtent = rows[index];
-                transition elem.origin == origin && elem.place == place && elem.role_kind == ROLE_INDEXED {
+                match elem.origin == origin && elem.place == place && elem.role_kind == ROLE_INDEXED {
                     true -> {
-                        transition !elem.has_const_index {
+                        match !elem.has_const_index {
                             true -> OptU64 { some: false, value: 0u64 },
                             _ -> {
                                 let stride: u64 = elem.stride as u64;
-                                transition stride == 0u64 {
+                                match stride == 0u64 {
                                     true -> fold_indexed(origin, place, rows, index + 1u64, landed),
                                     _ -> {
-                                        transition elem.const_index <= 4294967295u64 {
+                                        match elem.const_index <= 4294967295u64 {
                                             true -> {
                                                 let delta: u64 = elem.const_index * stride;
-                                                transition delta <= 18446744073709551615u64 - landed {
+                                                match delta <= 18446744073709551615u64 - landed {
                                                     true -> fold_indexed(origin, place, rows, index + 1u64, landed + delta),
                                                     _ -> OptU64 { some: false, value: 0u64 }
                                                 }
@@ -179,7 +185,8 @@ public machine resolved_sequence_position(
                 }
             },
             _ -> OptU64 { some: true, value: landed }
-        }
+        };
+        outcome
     }
 }
 
@@ -194,9 +201,9 @@ public machine extent_reached_by(
     let position: OptU64 = resolved_sequence_position(access, instruction_rows);
     let start: u64 = byte_offset as u64;
     let count: u64 = byte_count as u64;
-    transition position.some {
+    let outcome: bool8 = match position.some {
         true -> {
-            transition dynamic_reach {
+            match dynamic_reach {
                 true -> {
                     position.value >= start
                 },
@@ -206,12 +213,13 @@ public machine extent_reached_by(
             }
         },
         _ -> {
-            transition dynamic_reach {
+            match dynamic_reach {
                 true -> true,
                 _ -> {
                     (access.byte_offset as u64) < start + count
                 }
             }
         }
-    }
+    };
+    outcome
 }

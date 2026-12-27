@@ -51,16 +51,17 @@ machine validate_identity_slots(
     requires index <= identities.length
     terminates by identities.length - index
 {
-    transition index == identities.length {
+    let outcome: bool8 = match index == identities.length {
         true -> true,
         false -> {
             let slot: |prefix|::IdentitySlot = identities[index];
-            transition slot.start <= slot.end && slot.end <= semantic.length {
+            match slot.start <= slot.end && slot.end <= semantic.length {
                 false -> false,
                 true -> validate_identity_slots(semantic, identities, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_byte(
@@ -77,7 +78,7 @@ machine write_byte(
         false -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine copy_bytes(
@@ -101,7 +102,7 @@ machine copy_bytes(
         requires destination.length == source.length && offset <= source.length
         terminates by source.length - offset
     {
-        transition {
+        match {
             source.length - offset >= 8u64 -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                 copy_words_loop(destination, source, offset + 8u64)
@@ -111,7 +112,7 @@ machine copy_bytes(
                 copy_words_loop(destination, source, offset + 4u64)
             },
             _ -> {
-                transition offset < source.length {
+                match offset < source.length {
                     true -> {
                         destination[offset] = source[offset];
                         copy_words_loop(destination, source, offset + 1u64)
@@ -119,7 +120,7 @@ machine copy_bytes(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -137,7 +138,7 @@ machine write_slice(
         false -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_bool(
@@ -145,7 +146,7 @@ machine write_bool(
     out: @mutable [u8],
     value: bool8
 ) {
-    match value {
+    transition value {
         true -> write_slice(cursor, out, "true"),
         false -> write_slice(cursor, out, "false")
     }
@@ -163,7 +164,7 @@ machine write_u64(
             let start: u64 = fill_u64_digits(@mutable digits[..], value, 24u64);
             write_slice(cursor, out, @digits[start..24u64]);
         }
-    }
+    };
 
     machine fill_u64_digits(
         digits: @mutable [u8],
@@ -174,7 +175,7 @@ machine write_u64(
         ensures result <= position
         terminates by position
     {
-        transition remaining > 0u64 && position > 0u64 {
+        let outcome: u64 = match remaining > 0u64 && position > 0u64 {
             true -> {
                 let pointer: u64 = position - 1u64;
                 let depth: u64 = remaining % 10u64;
@@ -182,7 +183,8 @@ machine write_u64(
                 fill_u64_digits(digits, remaining / 10u64, pointer)
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -199,7 +201,7 @@ machine write_u128(
             let start: u64 = fill_u128_digits(@mutable digits[..], hi, lo, 40u64);
             write_slice(cursor, out, @digits[start..40u64]);
         }
-    }
+    };
 
     machine fill_u128_digits(
         digits: @mutable [u8],
@@ -211,7 +213,7 @@ machine write_u128(
         ensures result <= position
         terminates by position
     {
-        transition (hi > 0u64 || lo > 0u64) && position > 0u64 {
+        let outcome: u64 = match (hi > 0u64 || lo > 0u64) && position > 0u64 {
             true -> {
                 let pointer: u64 = position - 1u64;
                 let q_hi: u64 = hi / 10u64;
@@ -225,7 +227,8 @@ machine write_u128(
                 fill_u128_digits(digits, q_hi, q_lo, pointer)
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -250,7 +253,7 @@ machine write_identity(
                 true -> write_slice(cursor, out, @semantic[slot.start..slot.end])
             }
         }
-    }
+    };
 }
 
 machine find_structural_type_identity(
@@ -288,7 +291,7 @@ machine write_attachment_identity(
                 false -> write_slice(cursor, out, "none")
             }
         }
-    }
+    };
 }
 
 // ============================================================================
@@ -316,7 +319,7 @@ machine write_header(
             write_u64(cursor, out, id);
             write_byte(cursor, out, 10u8);
         }
-    }
+    };
 }
 
 // ============================================================================
@@ -334,7 +337,7 @@ machine write_provider_candidates(
     requires index <= candidates.length
     terminates by candidates.length - index
 {
-    transition index == candidates.length || !cursor.ok {
+    match index == candidates.length || !cursor.ok {
         true -> {},
         false -> {
             let row: |provider_schema|::ProviderCandidateRow = candidates[index];
@@ -351,7 +354,7 @@ machine write_provider_candidates(
             write_byte(cursor, out, 10u8);
             write_provider_candidates(cursor, out, semantic, identities, candidates, index + 1u64)
         }
-    }
+    };
 }
 
 // Only explicit exports expose members. The reader already joined them to
@@ -365,11 +368,11 @@ machine write_provider_exports(
 )
     terminates by exports.length
 {
-    transition {
+    match {
         exports.length == 0 || !cursor.ok -> {},
         _ -> {
             let row: |provider_schema|::ProviderExportRow = exports[0];
-            transition {
+            match {
                 row.members_start > row.end || row.end > semantic.length -> {
                     cursor.ok = false;
                 },
@@ -379,7 +382,7 @@ machine write_provider_exports(
                 }
             }
         }
-    }
+    };
 
     machine write_members(
         cursor: @mutable ReportCursor,
@@ -392,7 +395,7 @@ machine write_provider_exports(
     )
         terminates by remaining
     {
-        transition {
+        match {
             !cursor.ok -> {},
             remaining == 0 -> {
                 cursor.ok = members.length == 0;
@@ -403,7 +406,7 @@ machine write_provider_exports(
             _ -> {
                 let boundary: u64 = |byte_obs|::load_u64_le(members, 0);
                 let callable: u64 = |byte_obs|::load_u64_le(members, 8);
-                transition {
+                match {
                     boundary == 0 || callable == 0 -> {
                         cursor.ok = false;
                     },
@@ -423,7 +426,7 @@ machine write_provider_exports(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -452,7 +455,7 @@ data CapacityPrintFrame [copy] {
 machine hex_lower_digit(
     nibble: u8
 ) -> u8 {
-    match nibble < 10u8 {
+    transition nibble < 10u8 {
         true -> 48u8 +% nibble,
         false -> 87u8 +% nibble
     }
@@ -492,7 +495,7 @@ machine write_rust_debug_string(
         requires index <= source.length
         terminates by source.length - index
     {
-        transition index == source.length || !cursor.ok {
+        match index == source.length || !cursor.ok {
             true -> {},
             false -> {
                 let byte: u8 = source[index];
@@ -535,7 +538,7 @@ machine write_rust_debug_string(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -551,7 +554,7 @@ machine write_rust_debug_span(
             cursor.ok = false;
         },
         true -> write_rust_debug_string(cursor, out, @bytes[start..start + byte_length])
-    }
+    };
 }
 
 machine write_debug_string_at(
@@ -567,7 +570,7 @@ machine write_debug_string_at(
             cursor.ok = false;
         },
         true -> write_rust_debug_span(cursor, out, bytes, sp.start, sp.len)
-    }
+    };
 }
 
 machine write_debug_string_list_at(
@@ -587,7 +590,7 @@ machine write_debug_string_list_at(
             write_list_loop(cursor, out, @mutable reader, bytes, 0u64, item_count.value);
             write_byte(cursor, out, 93u8);
         }
-    }
+    };
 
     machine write_list_loop(
         cursor: @mutable ReportCursor,
@@ -600,7 +603,7 @@ machine write_debug_string_list_at(
         requires index <= count
         terminates by count - index
     {
-        transition index == count || !cursor.ok {
+        match index == count || !cursor.ok {
             true -> {},
             false -> {
                 let sp: |wire|::ReadSpanResult = |wire|::read_string_span(rd, source);
@@ -618,7 +621,7 @@ machine write_debug_string_list_at(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -638,7 +641,7 @@ machine write_fingerprint(
             write_slice(cursor, out, @hex[..]);
             write_byte(cursor, out, 10u8);
         }
-    }
+    };
 }
 
 // ============================================================================
@@ -671,7 +674,7 @@ machine write_boundary_name(
     boundary_id: u64
 ) {
     let found: u64 = find_boundary_identity(boundaries, 0u64, boundary_id);
-    match found < boundaries.length {
+    transition found < boundaries.length {
         true -> write_identity(cursor, out, semantic, identities, boundaries[found].identity),
         false -> write_slice(cursor, out, "unknown")
     }
@@ -721,7 +724,7 @@ machine write_machine_attachment_by_id(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_hex_u8(
@@ -751,7 +754,7 @@ machine skip_rank_tuple_wire(
     bytes: @[u8]
 ) -> |wire|::ReadU64Result {
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 10u64);
-    transition {
+    let outcome: |wire|::ReadU64Result = match {
         count.status != |codec|::CODEC_OK -> |wire|::ReadU64Result { status: count.status, value: 0u64 },
         count.value == 0u64 -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 },
         _ -> {
@@ -761,7 +764,8 @@ machine skip_rank_tuple_wire(
                 false -> |wire|::ReadU64Result { status: status, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_rank_tuple_entries_wire(
         reader: @mutable |wire|::WireReader,
@@ -770,7 +774,7 @@ machine skip_rank_tuple_wire(
     ) -> u8
         terminates by remaining
     {
-        match remaining == 0u64 {
+        let outcome: u8 = match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let ty_status: u8 = |places|::decode_integer_type_wire(reader, bytes).status;
@@ -783,7 +787,8 @@ machine skip_rank_tuple_wire(
                     false -> skip_rank_tuple_entries_wire(reader, bytes, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -795,7 +800,7 @@ machine skip_remaining_block_ranks_wire(
 ) -> u8
     terminates by remaining
 {
-    match remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -803,7 +808,7 @@ machine skip_remaining_block_ranks_wire(
                 true -> block.status,
                 false -> {
                     let tuple: |wire|::ReadU64Result = skip_rank_tuple_wire(reader, bytes);
-                    transition {
+                    match {
                         tuple.status != |codec|::CODEC_OK -> tuple.status,
                         tuple.value != expected_width -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> skip_remaining_block_ranks_wire(reader, bytes, remaining - 1u64, expected_width)
@@ -811,7 +816,8 @@ machine skip_remaining_block_ranks_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_rank_edges_wire(
@@ -823,7 +829,7 @@ machine hash_rank_edges_wire(
 ) -> u8
     terminates by remaining
 {
-    match remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -842,12 +848,12 @@ machine hash_rank_edges_wire(
                     |digest|::dde_u64(enc, source_id.value);
                     |digest|::dde_u64(enc, target_id.value);
                     let tuple: |wire|::ReadU64Result = skip_rank_tuple_wire(reader, bytes);
-                    transition {
+                    match {
                         tuple.status != |codec|::CODEC_OK -> tuple.status,
                         tuple.value != expected_width -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
                             let cmp: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                            transition {
+                            match {
                                 cmp.status != |codec|::CODEC_OK -> cmp.status,
                                 cmp.value != 1u8 && cmp.value != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                                 _ -> hash_rank_edges_wire(reader, bytes, enc, remaining - 1u64, expected_width)
@@ -857,5 +863,6 @@ machine hash_rank_edges_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }

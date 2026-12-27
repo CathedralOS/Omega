@@ -30,7 +30,7 @@ public machine eval_clauses_for_case(
     root: u64,
     variant_case_id: u32
 ) -> u8 {
-    match nodes.length > vals.length || root >= nodes.length {
+    transition nodes.length > vals.length || root >= nodes.length {
         true -> CLAUSE_VAL_UNKNOWN,
         false -> walk(nodes, vals, root, variant_case_id, nodes.length)
     }
@@ -45,8 +45,9 @@ public machine eval_clauses_for_case(
         requires nodes.length <= vals.length
         requires root < nodes.length
         requires remaining <= nodes.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining > 0u64 {
             false -> vals[root],
             true -> {
                 let index: u64 = nodes.length - remaining;
@@ -84,6 +85,7 @@ public machine eval_clauses_for_case(
                 vals[index] = value;
                 walk(nodes, vals, root, variant_case_id, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }

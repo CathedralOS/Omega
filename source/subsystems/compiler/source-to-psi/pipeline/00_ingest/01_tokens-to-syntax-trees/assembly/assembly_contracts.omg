@@ -25,7 +25,7 @@ public const ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND: u32 = 2u32;
 public machine classify_assembly_clause_word(
     word_bytes: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 7u64 {
+    let outcome: u32 = match word_bytes.length == 7u64 {
         true -> {
             let is_ensures: bool8 = word_bytes[0u64] == 101u8 && word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8
                 && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
@@ -35,9 +35,9 @@ public machine classify_assembly_clause_word(
             }
         },
         false -> {
-            transition word_bytes.length == 8u64 {
+            match word_bytes.length == 8u64 {
                 true -> {
-                    transition word_bytes[0u64] == 114u8 {
+                    match word_bytes[0u64] == 114u8 {
                         true -> {
                             let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
                                 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
@@ -57,7 +57,7 @@ public machine classify_assembly_clause_word(
                     }
                 },
                 false -> {
-                    transition word_bytes.length == 9u64 {
+                    match word_bytes.length == 9u64 {
                         true -> {
                             let is_registers: bool8 = word_bytes[0u64] == 114u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 103u8 && word_bytes[3u64] == 105u8
                                 && word_bytes[4u64] == 115u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 114u8
@@ -68,7 +68,7 @@ public machine classify_assembly_clause_word(
                             }
                         },
                         false -> {
-                            transition word_bytes.length == 10u64 {
+                            match word_bytes.length == 10u64 {
                                 true -> {
                                     let is_terminates: bool8 = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
                                         && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
@@ -85,7 +85,8 @@ public machine classify_assembly_clause_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check whether the trailing two members of an assembly loop rank view path spell
@@ -94,21 +95,21 @@ public machine is_descending_nat_view_tail(
     order_member_bytes: @[u8],
     last_member_bytes: @[u8]
 ) -> bool8 {
-    transition last_member_bytes.length == 10u64 {
+    let outcome: bool8 = match last_member_bytes.length == 10u64 {
         false -> false,
         true -> {
             let is_descending: bool8 = last_member_bytes[0u64] == 68u8 && last_member_bytes[1u64] == 101u8 && last_member_bytes[2u64] == 115u8
                 && last_member_bytes[3u64] == 99u8 && last_member_bytes[4u64] == 101u8 && last_member_bytes[5u64] == 110u8 && last_member_bytes[6u64] == 100u8
                 && last_member_bytes[7u64] == 105u8 && last_member_bytes[8u64] == 110u8 && last_member_bytes[9u64] == 103u8;
-            transition is_descending {
+            match is_descending {
                 false -> false,
                 true -> {
-                    transition order_member_bytes.length == 3u64 {
+                    match order_member_bytes.length == 3u64 {
                         true -> {
                             order_member_bytes[0u64] == 78u8 && order_member_bytes[1u64] == 97u8 && order_member_bytes[2u64] == 116u8
                         },
                         false -> {
-                            transition order_member_bytes.length >= 6u64 {
+                            match order_member_bytes.length >= 6u64 {
                                 false -> false,
                                 true -> {
                                     let suffix_start: u64 = order_member_bytes.length - 6u64;
@@ -122,7 +123,8 @@ public machine is_descending_nat_view_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check entry-only register bindings and local ranking clauses.
@@ -134,7 +136,7 @@ public machine validate_assembly_contract_state(
     registers_clause_count: u32,
     has_clobbers: bool8
 ) -> u32 {
-    match is_root_block && ranking_count > 0u32 {
+    let outcome: u32 = match is_root_block && ranking_count > 0u32 {
         true -> ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED,
         false ->
             match ranking_count > 1u32 {
@@ -157,7 +159,8 @@ public machine validate_assembly_contract_state(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Classify whether an assembly transfer mnemonic (`jmp` or `b`) parses as a transition target
@@ -180,20 +183,21 @@ public machine classify_assembly_transfer_operands(
             }
         }
     };
-    transition is_branch_mnemonic {
+    let outcome: u32 = match is_branch_mnemonic {
         false -> ASSEMBLY_TRANSFER_NONE,
         true -> {
-            transition is_at_instruction_end {
+            match is_at_instruction_end {
                 true -> ASSEMBLY_TRANSFER_NONE,
                 false -> {
-                    transition is_bare_identifier_before_end {
+                    match is_bare_identifier_before_end {
                         true -> ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND,
                         false -> ASSEMBLY_TRANSFER_TRANSITION_TARGET
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const ASM_TOK_OTHER: u32 = 0u32;
@@ -215,7 +219,7 @@ public machine assembly_label_starts(
     first_is_name_like: bool8,
     second_token_kind: u32
 ) -> bool8 {
-    match first_is_name_like {
+    let outcome: bool8 = match first_is_name_like {
         false -> false,
         true ->
             match second_token_kind {
@@ -224,5 +228,6 @@ public machine assembly_label_starts(
                 5u32 -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }

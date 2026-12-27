@@ -33,7 +33,7 @@ public machine violations_create(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |runtime|::arena_create(4096u64) {
+    let outcome: ViolationCreateOutcome = match |runtime|::arena_create(4096u64) {
         |runtime|::TextArenaCreateOutcome::Failed -> ViolationCreateOutcome::Failed,
         |runtime|::TextArenaCreateOutcome::Ok { arena } ->
             match |runtime|::record_list_create(16u64, 32u64) {
@@ -45,7 +45,8 @@ public machine violations_create(
                         list: ViolationList { arena: move arena, entries: move list }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine violations_release(
@@ -68,7 +69,7 @@ public machine violations_push(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let ViolationList { arena, entries } = move list;
-    transition |runtime|::arena_push_bytes(move arena, message) {
+    let outcome: ViolationListOutcome = match |runtime|::arena_push_bytes(move arena, message) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
             ViolationListOutcome::Failed {
                 list: ViolationList { arena: move failed_arena, entries: move entries }
@@ -84,7 +85,8 @@ public machine violations_push(
                         list: ViolationList { arena: move next_arena, entries: move next_entries }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine violations_push_joined2(
@@ -96,7 +98,7 @@ public machine violations_push_joined2(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let ViolationList { arena, entries } = move list;
-    transition |runtime|::arena_push_joined2(move arena, first, second) {
+    let outcome: ViolationListOutcome = match |runtime|::arena_push_joined2(move arena, first, second) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
             ViolationListOutcome::Failed {
                 list: ViolationList { arena: move failed_arena, entries: move entries }
@@ -112,7 +114,8 @@ public machine violations_push_joined2(
                         list: ViolationList { arena: move next_arena, entries: move next_entries }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine violations_push_joined3(
@@ -125,7 +128,7 @@ public machine violations_push_joined3(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let ViolationList { arena, entries } = move list;
-    transition |runtime|::arena_push_joined3(move arena, first, second, third) {
+    let outcome: ViolationListOutcome = match |runtime|::arena_push_joined3(move arena, first, second, third) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
             ViolationListOutcome::Failed {
                 list: ViolationList { arena: move failed_arena, entries: move entries }
@@ -141,7 +144,8 @@ public machine violations_push_joined3(
                         list: ViolationList { arena: move next_arena, entries: move next_entries }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine violations_push_joined4(
@@ -155,7 +159,7 @@ public machine violations_push_joined4(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let total_bytes: u64 = first.length +| second.length +| third.length +| fourth.length;
-    transition |byte_buffers|::buffer_allocate(total_bytes +| 8u64) {
+    let outcome: ViolationListOutcome = match |byte_buffers|::buffer_allocate(total_bytes +| 8u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> ViolationListOutcome::Failed { list: move list },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
@@ -177,7 +181,8 @@ public machine violations_push_joined4(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Dynamic Cargo metadata graph ---
@@ -252,7 +257,7 @@ public machine metadata_create_sized(
     let dependency_slots: u64 = |byte_buffers|::max_u64(dependency_hint, 128u64);
     let bucket_slots: u64 = |byte_buffers|::max_u64(package_slots *| 4u64, 256u64);
     let initial_arena: u64 = |byte_buffers|::max_u64(arena_hint, 8192u64);
-    transition |runtime|::arena_create(initial_arena) {
+    let outcome: CargoMetadataCreateOutcome = match |runtime|::arena_create(initial_arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> CargoMetadataCreateOutcome::Failed,
         |runtime|::TextArenaCreateOutcome::Ok { arena as arena_init } ->
             match |runtime|::normalize_lexical_to_arena(workspace_root, move arena_init) {
@@ -295,7 +300,8 @@ public machine metadata_create_sized(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine metadata_release(
@@ -332,7 +338,7 @@ machine metadata_flatten_arena(
         dependencies,
         dir_to_package
     } = move metadata;
-    transition |runtime|::arena_ensure_flat(move original_arena) {
+    let outcome: CargoMetadataCreateOutcome = match |runtime|::arena_ensure_flat(move original_arena) {
         |runtime|::TextArenaCreateOutcome::Failed -> {
             |runtime|::record_list_release(move packages);
             |runtime|::record_list_release(move dependencies);
@@ -367,7 +373,8 @@ machine metadata_flatten_arena(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine metadata_package_name_span(
@@ -447,7 +454,7 @@ public machine normalize_relative_to_arena(
     reaches |virtual_memory|::OsPageMemory {
     let normalized_root: @[u8] = strip_windows_verbatim_prefix(workspace_root);
     let normalized_target: @[u8] = strip_windows_verbatim_prefix(target_path);
-    transition |runtime|::normalize_lexical_to_arena(normalized_root, move arena) {
+    let outcome: |runtime|::TextArenaPushOutcome = match |runtime|::normalize_lexical_to_arena(normalized_root, move arena) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_root } -> |runtime|::TextArenaPushOutcome::Failed { arena: move failed_root },
         |runtime|::TextArenaPushOutcome::Ok { arena as with_root, span as root_span } ->
             match |runtime|::normalize_lexical_to_arena(normalized_target, move with_root) {
@@ -491,14 +498,15 @@ public machine normalize_relative_to_arena(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine strip_windows_drive_insensitive(
         root_slice: @[u8],
         target_slice: @[u8]
     ) -> |byte_buffers|::FindOutcome
         reaches none {
-        transition root_slice.length >= 2u64 && target_slice.length >= root_slice.length && root_slice[1] == 58u8 && target_slice[1] == 58u8 {
+        let outcome: |byte_buffers|::FindOutcome = match root_slice.length >= 2u64 && target_slice.length >= root_slice.length && root_slice[1] == 58u8 && target_slice[1] == 58u8 {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true -> {
                 let drive_match: bool8 = to_lower_ascii(root_slice[0]) == to_lower_ascii(target_slice[0]);
@@ -515,7 +523,8 @@ public machine normalize_relative_to_arena(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine to_lower_ascii(
@@ -562,7 +571,7 @@ public machine metadata_add_package(
         dependencies,
         dir_to_package
     } = move metadata;
-    transition |runtime|::arena_push_bytes(move arena, name) {
+    let outcome: PackageInsertOutcome = match |runtime|::arena_push_bytes(move arena, name) {
         |runtime|::TextArenaPushOutcome::Failed { arena as failed_arena } ->
             PackageInsertOutcome::Failed {
                 metadata: CargoMetadata {
@@ -648,7 +657,8 @@ public machine metadata_add_package(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine push_relative_directory(
         workspace_root_span: |runtime|::TextSpan,
@@ -659,7 +669,7 @@ public machine metadata_add_package(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        match |runtime|::arena_copy_to_new_buffer(@arena, workspace_root_span) {
+        let outcome: |runtime|::TextArenaPushOutcome = match |runtime|::arena_copy_to_new_buffer(@arena, workspace_root_span) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_root_buffer } ->
                 match |runtime|::arena_copy_to_new_buffer(@arena, manifest_span) {
@@ -686,7 +696,8 @@ public machine metadata_add_package(
                         push_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -711,7 +722,7 @@ public machine metadata_add_dependency(
         dependencies,
         dir_to_package
     } = move metadata;
-    transition package_index < packages.count {
+    let outcome: CargoMetadataUpdateOutcome = match package_index < packages.count {
         false ->
             CargoMetadataUpdateOutcome::Failed {
                 metadata: CargoMetadata {
@@ -750,7 +761,8 @@ public machine metadata_add_dependency(
                         has_test_support
                     )
             }
-    }
+    };
+    outcome
 
     machine push_dependency_paths(
         arena: |runtime|::TextArena,
@@ -770,7 +782,7 @@ public machine metadata_add_dependency(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition has_path {
+        let outcome: CargoMetadataUpdateOutcome = match has_path {
             false ->
                 commit_dependency_record(
                     move arena,
@@ -835,7 +847,8 @@ public machine metadata_add_dependency(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_root_and_normalize_relative(
@@ -847,7 +860,7 @@ public machine metadata_add_dependency(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(@arena, workspace_root) {
+        let outcome: |runtime|::TextArenaPushOutcome = match |runtime|::arena_copy_to_new_buffer(@arena, workspace_root) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |runtime|::TextArenaPushOutcome::Failed { arena: move arena },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as active_root_buffer } -> {
                 let root_slice_full: @[u8] = |pages|::as_slice::<u8>(@active_root_buffer.run);
@@ -859,7 +872,8 @@ public machine metadata_add_dependency(
                 |byte_buffers|::buffer_release(move active_root_buffer);
                 normalize_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine commit_dependency_record(
@@ -880,7 +894,7 @@ public machine metadata_add_dependency(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::record_list_push_zeroed(move dependencies) {
+        let outcome: CargoMetadataUpdateOutcome = match |runtime|::record_list_push_zeroed(move dependencies) {
             |runtime|::RecordListPushOutcome::Failed { list as failed_dependencies } ->
                 CargoMetadataUpdateOutcome::Failed {
                     metadata: CargoMetadata {
@@ -938,7 +952,8 @@ public machine metadata_add_dependency(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -966,7 +981,7 @@ public machine parse_cargo_metadata_json(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(4096u64) {
+    let outcome: CargoMetadataCreateOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> CargoMetadataCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as scratch_init } -> {
             let root_scan_outcome: JsonRootScan = scan_for_workspace_root(json_bytes, move scratch_init);
@@ -1012,7 +1027,8 @@ public machine parse_cargo_metadata_json(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_whitespace(
         json: @[u8],
@@ -1021,7 +1037,7 @@ public machine parse_cargo_metadata_json(
         requires cursor <= json.length
         reaches none
         terminates by json.length - cursor {
-        transition cursor < json.length {
+        let outcome: u64 = match cursor < json.length {
             false -> cursor,
             true -> {
                 let byte: u8 = json[cursor];
@@ -1030,7 +1046,8 @@ public machine parse_cargo_metadata_json(
                     false -> cursor
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_string(
@@ -1052,7 +1069,7 @@ public machine parse_cargo_metadata_json(
             requires position <= json.length
             reaches none
             terminates by json.length - position {
-            transition position < json.length {
+            let outcome: u64 = match position < json.length {
                 false -> position,
                 true ->
                     match json[position] == 92u8 {
@@ -1067,7 +1084,8 @@ public machine parse_cargo_metadata_json(
                                 false -> scan_body(json, position + 1u64)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1079,7 +1097,7 @@ public machine parse_cargo_metadata_json(
         reaches none
         terminates? {
         let start: u64 = skip_whitespace(json, cursor);
-        transition start < json.length {
+        let outcome: u64 = match start < json.length {
             false -> start,
             true -> {
                 let byte: u8 = json[start];
@@ -1092,7 +1110,8 @@ public machine parse_cargo_metadata_json(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine skip_primitive(
             json: @[u8],
@@ -1101,7 +1120,7 @@ public machine parse_cargo_metadata_json(
             requires position <= json.length
             reaches none
             terminates by json.length - position {
-            transition position < json.length {
+            let outcome: u64 = match position < json.length {
                 false -> position,
                 true -> {
                     let byte_now: u8 = json[position];
@@ -1111,7 +1130,8 @@ public machine parse_cargo_metadata_json(
                         false -> skip_primitive(json, position + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine skip_composite(
@@ -1122,7 +1142,7 @@ public machine parse_cargo_metadata_json(
             requires position <= json.length
             reaches none
             terminates? {
-            transition depth > 0u64 && position < json.length {
+            let outcome: u64 = match depth > 0u64 && position < json.length {
                 false -> position,
                 true -> {
                     let byte: u8 = json[position];
@@ -1145,7 +1165,8 @@ public machine parse_cargo_metadata_json(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1162,7 +1183,7 @@ public machine parse_cargo_metadata_json(
         mutable working: |byte_buffers|::DynamicBytes = move scratch_buffer;
         |byte_buffers|::buffer_clear(@mutable working);
         let start: u64 = skip_whitespace(json, cursor);
-        transition start < json.length && json[start] == 34u8 {
+        let outcome: StringDecodeOutcome = match start < json.length && json[start] == 34u8 {
             false -> StringDecodeOutcome::Failed { buffer: move working },
             true -> {
                 let quote_end: u64 = find_string_close(json, start + 1u64);
@@ -1172,7 +1193,8 @@ public machine parse_cargo_metadata_json(
                     |byte_buffers|::BufferReuseOutcome::Ok { buffer as exact } -> decode_chars(json, start + 1u64, move exact)
                 }
             }
-        }
+        };
+        outcome
 
         machine find_string_close(
             json: @[u8],
@@ -1181,7 +1203,7 @@ public machine parse_cargo_metadata_json(
             requires position <= json.length
             reaches none
             terminates? {
-            transition position < json.length {
+            let outcome: u64 = match position < json.length {
                 false -> json.length,
                 true ->
                     match json[position] == 34u8 {
@@ -1196,7 +1218,8 @@ public machine parse_cargo_metadata_json(
                                 false -> find_string_close(json, position + 1u64)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine decode_chars(
@@ -1208,7 +1231,7 @@ public machine parse_cargo_metadata_json(
             reaches none
             terminates? {
             mutable working: |byte_buffers|::DynamicBytes = move buffer;
-            transition position < json.length {
+            let outcome: StringDecodeOutcome = match position < json.length {
                 false -> StringDecodeOutcome::Failed { buffer: move working },
                 true -> {
                     let byte: u8 = json[position];
@@ -1254,7 +1277,8 @@ public machine parse_cargo_metadata_json(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine write_escape_and_continue(
@@ -1267,7 +1291,8 @@ public machine parse_cargo_metadata_json(
             terminates?
             reaches none {
             mutable working: |byte_buffers|::DynamicBytes = move buffer;
-            transition |byte_buffers|::buffer_write_byte(@mutable working, unescaped_byte) {
+            let selected_branch: bool8 = |byte_buffers|::buffer_write_byte(@mutable working, unescaped_byte);
+            transition selected_branch {
                 false -> StringDecodeOutcome::Failed { buffer: move working },
                 true -> decode_chars(json, next_position, move working)
             }
@@ -1283,7 +1308,7 @@ public machine parse_cargo_metadata_json(
             reaches none {
             mutable working: |byte_buffers|::DynamicBytes = move buffer;
             let code_unit_signed: i64 = parse_hex4_u16(@json[(position + 2u64)..(position + 6u64)]);
-            transition code_unit_signed < 0i64 {
+            let outcome: StringDecodeOutcome = match code_unit_signed < 0i64 {
                 true -> StringDecodeOutcome::Failed { buffer: move working },
                 false -> {
                     let code_unit: u64 = code_unit_signed as u64;
@@ -1318,7 +1343,8 @@ public machine parse_cargo_metadata_json(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine write_utf8_scalar(
@@ -1326,7 +1352,7 @@ public machine parse_cargo_metadata_json(
             scalar_value: u64
         ) -> bool8
             reaches none {
-            transition scalar_value < 128u64 {
+            let outcome: bool8 = match scalar_value < 128u64 {
                 true -> |byte_buffers|::buffer_write_byte(buffer, scalar_value as u8),
                 false ->
                     match scalar_value < 2048u64 {
@@ -1350,7 +1376,8 @@ public machine parse_cargo_metadata_json(
                                         && |byte_buffers|::buffer_write_byte(buffer, ((128u64 | (scalar_value & 63u64)) & 255u64) as u8)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine find_plain_run(
@@ -1361,7 +1388,7 @@ public machine parse_cargo_metadata_json(
             reaches none
             terminates by json.length - position
             ensures result >= position && result <= json.length {
-            transition position < json.length {
+            let outcome: u64 = match position < json.length {
                 false -> position,
                 true -> {
                     let byte: u8 = json[position];
@@ -1370,7 +1397,8 @@ public machine parse_cargo_metadata_json(
                         false -> find_plain_run(json, position + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine parse_hex4_u16(
@@ -1378,7 +1406,7 @@ public machine parse_cargo_metadata_json(
         ) -> i64
             reaches none
             ensures result >= -1i64 && result <= 65535i64 {
-            transition digits.length >= 4u64 {
+            let outcome: i64 = match digits.length >= 4u64 {
                 false -> -1i64,
                 true -> {
                     let nibble_zero: i64 = hex_nibble(digits[0]);
@@ -1390,7 +1418,8 @@ public machine parse_cargo_metadata_json(
                         false -> ((nibble_zero * 4096i64) + (nibble_one * 256i64) + (nibble_two * 16i64) + nibble_three)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine hex_nibble(
@@ -1398,7 +1427,7 @@ public machine parse_cargo_metadata_json(
         ) -> i64
             reaches none
             ensures result >= -1i64 && result <= 15i64 {
-            transition byte >= 48u8 && byte <= 57u8 {
+            let outcome: i64 = match byte >= 48u8 && byte <= 57u8 {
                 true -> (byte - 48u8) as i64,
                 false ->
                     match byte >= 97u8 && byte <= 102u8 {
@@ -1409,7 +1438,8 @@ public machine parse_cargo_metadata_json(
                                 false -> -1i64
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1438,7 +1468,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let key_position: u64 = skip_whitespace(json, position);
-            transition key_position < json.length {
+            let outcome: JsonRootScan = match key_position < json.length {
                 false -> JsonRootScan::Failed { scratch: move scratch },
                 true ->
                     match json[key_position] == 125u8 {
@@ -1485,7 +1515,8 @@ public machine parse_cargo_metadata_json(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1494,7 +1525,7 @@ public machine parse_cargo_metadata_json(
         cursor: u64
     ) -> u64
         reaches none {
-        transition cursor <= json.length {
+        let outcome: u64 = match cursor <= json.length {
             false -> json.length +| 1u64,
             true -> {
                 let position: u64 = skip_whitespace(json, cursor);
@@ -1503,7 +1534,8 @@ public machine parse_cargo_metadata_json(
                     false -> json.length +| 1u64
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_top_packages(
@@ -1516,13 +1548,14 @@ public machine parse_cargo_metadata_json(
         crashes? Abort
         reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
         let start: u64 = skip_whitespace(json, 0u64);
-        transition start < json.length && json[start] == 123u8 {
+        let outcome: CargoMetadataUpdateOutcome = match start < json.length && json[start] == 123u8 {
             false -> {
                 |byte_buffers|::buffer_release(move scratch);
                 CargoMetadataUpdateOutcome::Failed { metadata: move metadata }
             },
             true -> walk_top_fields(json, start + 1u64, move metadata, move scratch)
-        }
+        };
+        outcome
 
         machine walk_top_fields(
             json: @[u8],
@@ -1536,7 +1569,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
             let key_position: u64 = skip_whitespace(json, position);
-            transition key_position < json.length && json[key_position] != 125u8 {
+            let outcome: CargoMetadataUpdateOutcome = match key_position < json.length && json[key_position] != 125u8 {
                 false -> {
                     |byte_buffers|::buffer_release(move scratch);
                     CargoMetadataUpdateOutcome::Failed { metadata: move metadata }
@@ -1591,7 +1624,8 @@ public machine parse_cargo_metadata_json(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1622,7 +1656,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
             let item_position: u64 = skip_whitespace(json, position);
-            transition item_position < json.length {
+            let outcome: CargoMetadataUpdateOutcome = match item_position < json.length {
                 false -> CargoMetadataUpdateOutcome::Failed { metadata: move metadata },
                 true ->
                     match json[item_position] == 93u8 {
@@ -1638,7 +1672,8 @@ public machine parse_cargo_metadata_json(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_one_package(
@@ -1651,7 +1686,7 @@ public machine parse_cargo_metadata_json(
             crashes? Trap
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-            match |byte_buffers|::buffer_allocate(4096u64) {
+            let outcome: CargoMetadataUpdateOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> CargoMetadataUpdateOutcome::Failed { metadata: move metadata },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as key_buffer } ->
                     match |byte_buffers|::buffer_allocate(4096u64) {
@@ -1670,7 +1705,8 @@ public machine parse_cargo_metadata_json(
                                     scan_package_fields(json, cursor, move metadata, move key_buffer, move name_buffer, move manifest_buffer, 0u64, false)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_package_fields(
@@ -1689,7 +1725,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
             let field_position: u64 = skip_whitespace(json, position);
-            transition field_position < json.length {
+            let outcome: CargoMetadataUpdateOutcome = match field_position < json.length {
                 false -> {
                     |byte_buffers|::buffer_release(move key_buffer);
                     |byte_buffers|::buffer_release(move name_buffer);
@@ -1864,7 +1900,8 @@ public machine parse_cargo_metadata_json(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1897,7 +1934,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
             let item_position: u64 = skip_whitespace(json, position);
-            transition item_position < json.length {
+            let outcome: CargoMetadataUpdateOutcome = match item_position < json.length {
                 false -> CargoMetadataUpdateOutcome::Failed { metadata: move metadata },
                 true ->
                     match json[item_position] == 93u8 {
@@ -1913,7 +1950,8 @@ public machine parse_cargo_metadata_json(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_one_dependency(
@@ -1927,7 +1965,7 @@ public machine parse_cargo_metadata_json(
             crashes? Trap
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
-            match |byte_buffers|::buffer_allocate(4096u64) {
+            let outcome: CargoMetadataUpdateOutcome = match |byte_buffers|::buffer_allocate(4096u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> CargoMetadataUpdateOutcome::Failed { metadata: move metadata },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as key_buffer } ->
                     match |byte_buffers|::buffer_allocate(4096u64) {
@@ -1968,7 +2006,8 @@ public machine parse_cargo_metadata_json(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_dependency_fields(
@@ -1991,7 +2030,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |process_authority|::StandardError + |virtual_memory|::OsPageMemory {
             let field_position: u64 = skip_whitespace(json, position);
-            transition field_position < json.length {
+            let outcome: CargoMetadataUpdateOutcome = match field_position < json.length {
                 false -> release_four_and_fail(move key_buffer, move name_buffer, move path_buffer, move scratch_buffer, move metadata),
                 true ->
                     match json[field_position] == 125u8 {
@@ -2068,7 +2107,8 @@ public machine parse_cargo_metadata_json(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine release_four_and_fail(
@@ -2110,7 +2150,7 @@ public machine parse_cargo_metadata_json(
             let key_slice_full: @[u8] = |pages|::as_slice::<u8>(@key_buffer.run);
             let key_slice: @[u8] = @key_slice_full[0..|byte_buffers|::min_u64(key_buffer.length, key_slice_full.length)];
             let val_position: u64 = skip_whitespace(json, after_colon);
-            transition |byte_buffers|::slice_equal(key_slice, "name") {
+            let outcome: CargoMetadataUpdateOutcome = match |byte_buffers|::slice_equal(key_slice, "name") {
                 true ->
                     match decode_json_string(json, after_colon, move name_buffer) {
                         StringDecodeOutcome::Failed { buffer as failed_name } ->
@@ -2344,7 +2384,8 @@ public machine parse_cargo_metadata_json(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_features_for_test_support(
@@ -2359,7 +2400,7 @@ public machine parse_cargo_metadata_json(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let start: u64 = skip_whitespace(json, cursor);
-            transition start < json.length && json[start] == 91u8 {
+            let outcome: FeaturesCheckOutcome = match start < json.length && json[start] == 91u8 {
                 false -> {
                     let next_end: u64 = skip_value(json, cursor);
                     FeaturesCheckOutcome::Ok {
@@ -2369,7 +2410,8 @@ public machine parse_cargo_metadata_json(
                     }
                 },
                 true -> walk_feat(json, start + 1u64, move scratch_buffer, initial_found)
-            }
+            };
+            outcome
 
             machine walk_feat(
                 json: @[u8],
@@ -2383,7 +2425,7 @@ public machine parse_cargo_metadata_json(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let item_position: u64 = skip_whitespace(json, position);
-                transition item_position < json.length {
+                let outcome: FeaturesCheckOutcome = match item_position < json.length {
                     false -> FeaturesCheckOutcome::Failed { buffer: move buffer },
                     true ->
                         match json[item_position] == 93u8 {
@@ -2427,7 +2469,8 @@ public machine parse_cargo_metadata_json(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -2441,7 +2484,7 @@ public machine load_workspace_metadata(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |process_authority|::StandardError + |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(65536u64) {
+    let outcome: CargoMetadataCreateOutcome = match |byte_buffers|::buffer_allocate(65536u64) {
         |byte_buffers|::BufferCreateOutcome::Failed -> CargoMetadataCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as stdout_buffer } ->
             match |byte_buffers|::buffer_allocate(4096u64) {
@@ -2492,5 +2535,6 @@ public machine load_workspace_metadata(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

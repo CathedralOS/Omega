@@ -125,14 +125,15 @@ machine fail_baseline(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             out.failed = true;
             out.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine push_span(
@@ -141,10 +142,11 @@ machine push_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -152,7 +154,7 @@ machine push_span(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_bool(
@@ -160,7 +162,8 @@ machine push_bool(
     buffer: @mutable [u8],
     value: bool8
 )
-    reaches none {
+    reaches none
+{
     match value {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "true");
@@ -168,7 +171,7 @@ machine push_bool(
         false -> {
             _ = |prep|::bounded_push(out, buffer, "false");
         }
-    }
+    };
 }
 
 machine push_nominal_id(
@@ -178,10 +181,11 @@ machine push_nominal_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
+            match ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
                 true -> {
                     _ = |prep|::render_nominal_owner_name_indexed(
                         out,
@@ -197,7 +201,7 @@ machine push_nominal_id(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_service_id(
@@ -207,7 +211,8 @@ machine push_service_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     push_nominal_id(out, buffer, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
@@ -216,14 +221,15 @@ machine push_service_id(
             _ = |prep|::bounded_push(out, buffer, ")");
         },
         false -> {}
-    }
+    };
 }
 
 machine cmp_digest32(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> i8
-    reaches none {
+    reaches none
+{
     scan(left_slice, bytes, 0u64)
 
     machine scan(
@@ -233,8 +239,9 @@ machine cmp_digest32(
     ) -> i8
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: i8 = match byte_index < 32u64 {
             true ->
                 match lhs[byte_index] < rhs[byte_index] {
                     true -> -1i8,
@@ -245,7 +252,8 @@ machine cmp_digest32(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -254,8 +262,9 @@ public machine contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
 ) -> bool8
-    reaches none {
-    match digests.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match digests.length == 0u64 {
         true -> false,
         false -> {
             let first_cmp: i8 = cmp_digest32(@digests[0u64], target);
@@ -284,7 +293,8 @@ public machine contains_sorted_digest32(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         sorted: @[[u8; 32]],
@@ -294,8 +304,9 @@ public machine contains_sorted_digest32(
     ) -> bool8
         requires lo <= sorted.length && span <= sorted.length - lo
         reaches none
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 let remaining: u64 = span - half;
@@ -316,7 +327,8 @@ public machine contains_sorted_digest32(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -327,16 +339,18 @@ machine find_newline(
     requires position <= bytes.length
     ensures position <= result && result <= bytes.length
     reaches none
-    terminates by bytes.length - position {
-    transition position < bytes.length {
+    terminates by bytes.length - position
+{
+    let outcome: u64 = match position < bytes.length {
         true -> {
-            transition bytes[position] == 10u8 {
+            match bytes[position] == 10u8 {
                 true -> position,
                 false -> find_newline(bytes, position + 1u64)
             }
         },
         false -> bytes.length
-    }
+    };
+    outcome
 }
 
 // Emits `text.lines()` prefixed with `"  "` (handling CRLF like Rust `str::lines()`).
@@ -349,8 +363,9 @@ machine emit_indented_lines(
 )
     requires position <= text.length
     reaches none
-    terminates by remaining_lines {
-    transition position < text.length && remaining_lines > 0u64 && !out.failed {
+    terminates by remaining_lines
+{
+    match position < text.length && remaining_lines > 0u64 && !out.failed {
         true -> {
             let nl: u64 = find_newline(text, position);
             let line_end: u64 = match nl < text.length && nl > position && text[nl - 1u64] == 13u8 {
@@ -367,7 +382,7 @@ machine emit_indented_lines(
             emit_indented_lines(out, buffer, text, next_pos, remaining_lines - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `policy.rs::render` 1:1.
@@ -421,7 +436,8 @@ public machine render_policy_baseline(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match header.verbose && !header.has_canonical_policy_text {
@@ -589,7 +605,7 @@ public machine render_policy_baseline(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 machine render_policy_baseline_inner(
@@ -642,7 +658,8 @@ machine render_policy_baseline_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             // 1. Header + declaration counts.
@@ -784,7 +801,7 @@ machine render_policy_baseline_inner(
             }
         },
         false -> {}
-    }
+    };
 
     machine emit_type_aliases(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -796,8 +813,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 let row: PublicTypeAliasRow = items[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    ");
@@ -808,7 +826,7 @@ machine render_policy_baseline_inner(
                 emit_type_aliases(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_math_defs(
@@ -821,8 +839,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 let row: MathematicalDefinitionRow = items[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  mathematical definition ");
@@ -833,7 +852,7 @@ machine render_policy_baseline_inner(
                 emit_math_defs(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_domains(
@@ -856,8 +875,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= all_domains.length
         reaches none
-        terminates by all_domains.length - index {
-        transition index < all_domains.length && !inner_out.failed {
+        terminates by all_domains.length - index
+    {
+        match index < all_domains.length && !inner_out.failed {
             true -> {
                 mutable dom: |psr|::DomainShapeRow = all_domains[index];
                 match accepted_restricted.length > 0u64 && index < digests.length {
@@ -893,7 +913,7 @@ machine render_policy_baseline_inner(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_constants(
@@ -906,8 +926,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  constant ");
                 push_nominal_id(inner_out, inner_buf, @items[index], entries, inner_pool);
@@ -915,7 +936,7 @@ machine render_policy_baseline_inner(
                 emit_constants(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_callables(
@@ -933,14 +954,15 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 |psr|::render_callable(inner_out, inner_buf, @items[index], services, invocations, flows, installations, contracts, entries, inner_pool);
                 emit_callables(inner_out, inner_buf, items, services, invocations, flows, installations, contracts, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_trait_requirements(
@@ -956,8 +978,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= reqs.length
         reaches none
-        terminates by reqs.length - index {
-        transition index < reqs.length && !inner_out.failed {
+        terminates by reqs.length - index
+    {
+        match index < reqs.length && !inner_out.failed {
             true -> {
                 let req: TraitRequirementRow = reqs[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    requirement ");
@@ -1021,7 +1044,7 @@ machine render_policy_baseline_inner(
                 emit_trait_requirements(inner_out, inner_buf, reqs, services, invocations, contracts, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_traits(
@@ -1038,8 +1061,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= all_traits.length
         reaches none
-        terminates by all_traits.length - index {
-        transition index < all_traits.length && !inner_out.failed {
+        terminates by all_traits.length - index
+    {
+        match index < all_traits.length && !inner_out.failed {
             true -> {
                 let tr: PublicTraitRow = all_traits[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  trait ");
@@ -1065,7 +1089,7 @@ machine render_policy_baseline_inner(
                 emit_traits(inner_out, inner_buf, all_traits, reqs, services, invocations, contracts, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_operators(
@@ -1079,8 +1103,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= ops.length
         reaches none
-        terminates by ops.length - index {
-        transition index < ops.length && !inner_out.failed {
+        terminates by ops.length - index
+    {
+        match index < ops.length && !inner_out.failed {
             true -> {
                 let operation: PublicOperatorRow = ops[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  operator ");
@@ -1101,7 +1126,7 @@ machine render_policy_baseline_inner(
                 emit_operators(inner_out, inner_buf, ops, contracts, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_external_supplies(
@@ -1114,8 +1139,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= supplies.length
         reaches none
-        terminates by supplies.length - index {
-        transition index < supplies.length && !inner_out.failed {
+        terminates by supplies.length - index
+    {
+        match index < supplies.length && !inner_out.failed {
             true -> {
                 let sup: ExternalSupplyRow = supplies[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    external ");
@@ -1126,7 +1152,7 @@ machine render_policy_baseline_inner(
                 emit_external_supplies(inner_out, inner_buf, supplies, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_native_bindings(
@@ -1143,8 +1169,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= bindings.length
         reaches none
-        terminates by bindings.length - index {
-        transition index < bindings.length && !inner_out.failed {
+        terminates by bindings.length - index
+    {
+        match index < bindings.length && !inner_out.failed {
             true -> {
                 let row: PolicyNativeBindingRow = bindings[index];
                 match row.angle_item_offset <= angle_items.length && row.angle_item_count <= angle_items.length - row.angle_item_offset {
@@ -1183,7 +1210,7 @@ machine render_policy_baseline_inner(
                 emit_native_bindings(inner_out, inner_buf, bindings, angle_items, methods, services, invocations, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_terminal_perms(
@@ -1196,8 +1223,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= perms.length
         reaches none
-        terminates by perms.length - index {
-        transition index < perms.length && !inner_out.failed {
+        terminates by perms.length - index
+    {
+        match index < perms.length && !inner_out.failed {
             true -> {
                 let perm: TerminalPermissionEntryRow = perms[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    permission ");
@@ -1208,7 +1236,7 @@ machine render_policy_baseline_inner(
                 emit_terminal_perms(inner_out, inner_buf, perms, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_terminal_methods(
@@ -1223,14 +1251,15 @@ machine render_policy_baseline_inner(
     )
         requires index <= methods.length
         reaches none
-        terminates by methods.length - index {
-        transition index < methods.length && !inner_out.failed {
+        terminates by methods.length - index
+    {
+        match index < methods.length && !inner_out.failed {
             true -> {
                 |psr|::render_service_method(inner_out, inner_buf, @methods[index], services, invocations, entries, inner_pool);
                 emit_terminal_methods(inner_out, inner_buf, methods, services, invocations, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_terminal_services(
@@ -1247,8 +1276,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= t_services.length
         reaches none
-        terminates by t_services.length - index {
-        transition index < t_services.length && !inner_out.failed {
+        terminates by t_services.length - index
+    {
+        match index < t_services.length && !inner_out.failed {
             true -> {
                 let svc: TerminalPermissionServiceRow = t_services[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    service ");
@@ -1283,7 +1313,7 @@ machine render_policy_baseline_inner(
                 emit_terminal_services(inner_out, inner_buf, t_services, perms, methods, services, invocations, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_carried_types(
@@ -1296,8 +1326,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 let row: CarriedTypeDependencyRow = items[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    carried type ");
@@ -1308,7 +1339,7 @@ machine render_policy_baseline_inner(
                 emit_carried_types(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_boundary_demands(
@@ -1321,8 +1352,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 let row: BoundaryDemandRow = items[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  boundary-demand ");
@@ -1333,7 +1365,7 @@ machine render_policy_baseline_inner(
                 emit_boundary_demands(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_boundary_realizations(
@@ -1346,8 +1378,9 @@ machine render_policy_baseline_inner(
     )
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        transition index < items.length && !inner_out.failed {
+        terminates by items.length - index
+    {
+        match index < items.length && !inner_out.failed {
             true -> {
                 let row: BoundaryRealizationRow = items[index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  boundary-realization ");
@@ -1360,6 +1393,6 @@ machine render_policy_baseline_inner(
                 emit_boundary_realizations(inner_out, inner_buf, items, entries, inner_pool, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

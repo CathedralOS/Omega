@@ -119,7 +119,7 @@ machine row_reads_reg(
 machine copy_cost_for_target(
     target_is_x86: bool8
 ) -> u32 {
-    match target_is_x86 {
+    transition target_is_x86 {
         true -> 3u32,
         false -> 4u32
     }
@@ -151,7 +151,7 @@ public machine transfer_price_row(
                     }
             }
     };
-    match expected_cost == 0u32 || !row.has_bytes || row.encoded_bytes != expected_cost {
+    transition expected_cost == 0u32 || !row.has_bytes || row.encoded_bytes != expected_cost {
         true -> TransferPriceResult { status: XFER_STATUS_WRONG_PRICE, total_bytes: 0u32 },
         false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: expected_cost }
     }
@@ -172,7 +172,7 @@ machine mixed_row_price(
     target_is_x86: bool8
 ) -> u32 {
     let copy_cost: u32 = copy_cost_for_target(target_is_x86);
-    match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
+    let outcome: u32 = match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
         true -> copy_cost,
         false ->
             match (row.inst_kind == XINST_SELECT_EQ || row.inst_kind == XINST_SELECT_NE) && row.read_count == 2u8 {
@@ -243,7 +243,8 @@ machine mixed_row_price(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine transfer_mixed_price_loop(
@@ -253,8 +254,9 @@ machine transfer_mixed_price_loop(
     accumulator: u32
 ) -> TransferPriceResult
     requires inst_index <= instructions.length
-    terminates by instructions.length - inst_index {
-    match inst_index < instructions.length {
+    terminates by instructions.length - inst_index
+{
+    let outcome: TransferPriceResult = match inst_index < instructions.length {
         false -> TransferPriceResult { status: XFER_STATUS_OK, total_bytes: accumulator },
         true -> {
             let row: TransferInstRow = instructions[inst_index];
@@ -264,7 +266,8 @@ machine transfer_mixed_price_loop(
                 false -> transfer_mixed_price_loop(instructions, target_is_x86, inst_index + 1u64, accumulator + cost)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `transfers.rs::mixed_price`.
@@ -282,8 +285,9 @@ machine check_effects_slice_loop(
     inst_index: u64
 ) -> u8
     requires inst_index <= rows.length
-    terminates by rows.length - inst_index {
-    match inst_index < rows.length {
+    terminates by rows.length - inst_index
+{
+    let outcome: u8 = match inst_index < rows.length {
         false -> XFER_STATUS_OK,
         true -> {
             let row: TransferInstRow = rows[inst_index];
@@ -294,7 +298,8 @@ machine check_effects_slice_loop(
                 false -> check_effects_slice_loop(rows, target_is_x86, mixed, inst_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_transfer_effects(
@@ -304,7 +309,7 @@ public machine check_transfer_effects(
     mixed: bool8
 ) -> u8 {
     let s0: u8 = check_effects_slice_loop(original, target_is_x86, mixed, 0u64);
-    match s0 != XFER_STATUS_OK {
+    transition s0 != XFER_STATUS_OK {
         true -> s0,
         false -> check_effects_slice_loop(retained, target_is_x86, mixed, 0u64)
     }
@@ -319,15 +324,17 @@ machine u32_in_prefix_loop(
     slot_index: u64
 ) -> bool8
     requires slot_index <= count
-    terminates by count - slot_index {
-    match slot_index < count && slot_index < values.length {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count && slot_index < values.length {
         false -> false,
         true ->
             match values[slot_index] == target {
                 true -> true,
                 false -> u32_in_prefix_loop(values, count, target, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_orig_by_dest_loop(
@@ -336,15 +343,17 @@ machine find_orig_by_dest_loop(
     inst_index: u64
 ) -> u64
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: u64 = match inst_index < original.length {
         false -> original.length,
         true ->
             match original[inst_index].destination == destination {
                 true -> inst_index,
                 false -> find_orig_by_dest_loop(original, destination, inst_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine any_later_reads_reg_loop(
@@ -353,15 +362,17 @@ machine any_later_reads_reg_loop(
     inst_index: u64
 ) -> bool8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index {
-    match inst_index < retained.length {
+    terminates by retained.length - inst_index
+{
+    let outcome: bool8 = match inst_index < retained.length {
         false -> false,
         true ->
             match row_reads_reg(retained[inst_index], register) {
                 true -> true,
                 false -> any_later_reads_reg_loop(retained, register, inst_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine orig_has_inst_id_loop(
@@ -370,15 +381,17 @@ machine orig_has_inst_id_loop(
     inst_index: u64
 ) -> bool8
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: bool8 = match inst_index < original.length {
         false -> false,
         true ->
             match original[inst_index].instruction_id == target_id {
                 true -> true,
                 false -> orig_has_inst_id_loop(original, target_id, inst_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_identities_loop(
@@ -388,8 +401,9 @@ machine verify_identities_loop(
     seen_ids: @mutable [u32]
 ) -> u8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index {
-    match inst_index < retained.length {
+    terminates by retained.length - inst_index
+{
+    let outcome: u8 = match inst_index < retained.length {
         false -> XFER_STATUS_OK,
         true -> {
             let row: TransferInstRow = retained[inst_index];
@@ -421,7 +435,8 @@ machine verify_identities_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `transfers.rs::identities`.
@@ -432,7 +447,7 @@ public machine verify_transfer_identities_slice(
     retained: @[TransferInstRow],
     seen_ids: @mutable [u32]
 ) -> u8 {
-    match retained.length > seen_ids.length {
+    transition retained.length > seen_ids.length {
         true -> XFER_STATUS_CAPACITY_EXCEEDED,
         false -> verify_identities_loop(original, retained, 0u64, seen_ids)
     }
@@ -447,8 +462,9 @@ machine find_premise_bits_loop(
     out_bits: @mutable u64
 ) -> bool8
     requires slot_index <= premises.length
-    terminates by premises.length - slot_index {
-    match slot_index < premises.length {
+    terminates by premises.length - slot_index
+{
+    let outcome: bool8 = match slot_index < premises.length {
         false -> false,
         true ->
             match premises[slot_index].register_id == register {
@@ -458,7 +474,8 @@ machine find_premise_bits_loop(
                 },
                 false -> find_premise_bits_loop(premises, register, slot_index + 1u64, out_bits)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `transfers.rs:399-436` (tied equal-literal select -> first-arm copy).
@@ -481,7 +498,7 @@ public machine verify_single_select_transfer(
     };
     let kind_ok: bool8 = (select_row.inst_kind == XINST_SELECT_EQ || select_row.inst_kind == XINST_SELECT_NE) && select_row.read_count == 2u8
         && select_row.read0 != select_row.read1 && select_row.uses > 0u32;
-    match !kind_ok {
+    let outcome: u8 = match !kind_ok {
         true -> XFER_STATUS_WRONG_SELECT_TRANSFER,
         false -> {
             mutable left_bits: u64 = 0u64;
@@ -498,7 +515,8 @@ public machine verify_single_select_transfer(
                 false -> XFER_STATUS_WRONG_SELECT_TRANSFER
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_reg_in_slice_loop(
@@ -508,15 +526,17 @@ machine find_reg_in_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= count
-    terminates by count - slot_index {
-    match slot_index < count && slot_index < registers.length {
+    terminates by count - slot_index
+{
+    let outcome: u64 = match slot_index < count && slot_index < registers.length {
         false -> count,
         true ->
             match registers[slot_index] == target_reg {
                 true -> slot_index,
                 false -> find_reg_in_slice_loop(registers, count, target_reg, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_expr_in_slice_loop(
@@ -526,15 +546,17 @@ machine find_expr_in_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= count
-    terminates by count - slot_index {
-    match slot_index < count && slot_index < exprs.length {
+    terminates by count - slot_index
+{
+    let outcome: u64 = match slot_index < count && slot_index < exprs.length {
         false -> count,
         true ->
             match expr_equal(exprs[slot_index], target_expr) {
                 true -> slot_index,
                 false -> find_expr_in_slice_loop(exprs, count, target_expr, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine record_source_if_new(
@@ -546,7 +568,7 @@ machine record_source_if_new(
     source_exprs: @mutable [TransferExpr],
     counts: @mutable TransferSliceCounts
 ) -> u8 {
-    match find_reg_in_slice_loop(@state_regs[..], counts.state_count, source_reg, 0u64) < counts.state_count {
+    let outcome: u8 = match find_reg_in_slice_loop(@state_regs[..], counts.state_count, source_reg, 0u64) < counts.state_count {
         true -> XFER_STATUS_OK,
         false ->
             match counts.state_count < state_regs.length && counts.state_count < state_exprs.length && counts.source_count < source_regs.length
@@ -569,7 +591,8 @@ machine record_source_if_new(
                     XFER_STATUS_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine count_internal_reads_loop(
@@ -579,8 +602,9 @@ machine count_internal_reads_loop(
     accumulator: u32
 ) -> u32
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: u32 = match inst_index < original.length {
         false -> accumulator,
         true -> {
             let row: TransferInstRow = original[inst_index];
@@ -594,7 +618,8 @@ machine count_internal_reads_loop(
             };
             count_internal_reads_loop(original, register, inst_index + 1u64, second_arg)
         }
-    }
+    };
+    outcome
 }
 
 machine build_original_classes_loop(
@@ -614,8 +639,9 @@ machine build_original_classes_loop(
     counts: @mutable TransferSliceCounts
 ) -> u8
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: u8 = match inst_index < original.length {
         false -> XFER_STATUS_OK,
         true -> {
             let row: TransferInstRow = original[inst_index];
@@ -740,7 +766,8 @@ machine build_original_classes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_uses_are_dead_copies_loop(
@@ -749,8 +776,9 @@ machine all_uses_are_dead_copies_loop(
     inst_index: u64
 ) -> bool8
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: bool8 = match inst_index < original.length {
         false -> true,
         true -> {
             let row: TransferInstRow = original[inst_index];
@@ -763,7 +791,8 @@ machine all_uses_are_dead_copies_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prune_dead_copy_sources_loop(
@@ -775,8 +804,9 @@ machine prune_dead_copy_sources_loop(
     write_index: u64
 ) -> u64
     requires read_index <= source_count && write_index <= read_index
-    terminates by source_count - read_index {
-    match read_index < source_count && read_index < source_regs.length && read_index < source_exprs.length {
+    terminates by source_count - read_index
+{
+    let outcome: u64 = match read_index < source_count && read_index < source_regs.length && read_index < source_exprs.length {
         false -> write_index,
         true -> {
             let register: u32 = source_regs[read_index];
@@ -790,7 +820,8 @@ machine prune_dead_copy_sources_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_sources_in_classes_loop(
@@ -801,15 +832,17 @@ machine all_sources_in_classes_loop(
     slot_index: u64
 ) -> bool8
     requires slot_index <= source_count
-    terminates by source_count - slot_index {
-    match slot_index < source_count && slot_index < source_exprs.length {
+    terminates by source_count - slot_index
+{
+    let outcome: bool8 = match slot_index < source_count && slot_index < source_exprs.length {
         false -> true,
         true ->
             match find_expr_in_slice_loop(classes, class_count, source_exprs[slot_index], 0u64) < class_count {
                 true -> all_sources_in_classes_loop(source_exprs, source_count, classes, class_count, slot_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_output_for_root_loop(
@@ -819,15 +852,17 @@ machine find_first_output_for_root_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= output_count
-    terminates by output_count - slot_index {
-    match slot_index < output_count && slot_index < output_roots.length {
+    terminates by output_count - slot_index
+{
+    let outcome: u64 = match slot_index < output_count && slot_index < output_roots.length {
         false -> output_count,
         true ->
             match output_roots[slot_index] == root_index {
                 true -> slot_index,
                 false -> find_first_output_for_root_loop(output_roots, output_count, root_index, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine last_read_in_original_loop(
@@ -839,8 +874,9 @@ machine last_read_in_original_loop(
     out_pos: @mutable u64
 ) -> bool8
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: bool8 = match inst_index < original.length {
         false -> {
             $out_pos = best_pos;
             found
@@ -850,7 +886,8 @@ machine last_read_in_original_loop(
                 true -> last_read_in_original_loop(original, register, inst_index + 1u64, true, inst_index, out_pos),
                 false -> last_read_in_original_loop(original, register, inst_index + 1u64, found, best_pos, out_pos)
             }
-    }
+    };
+    outcome
 }
 
 machine count_outputs_before_pos_loop(
@@ -860,15 +897,17 @@ machine count_outputs_before_pos_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= output_count
-    terminates by output_count - slot_index {
-    match slot_index < output_count && slot_index < output_positions.length {
+    terminates by output_count - slot_index
+{
+    let outcome: u64 = match slot_index < output_count && slot_index < output_positions.length {
         false -> slot_index,
         true ->
             match output_positions[slot_index] < pos_limit {
                 true -> count_outputs_before_pos_loop(output_positions, output_count, pos_limit, slot_index + 1u64),
                 false -> slot_index
             }
-    }
+    };
+    outcome
 }
 
 machine scan_class_sources_loop(
@@ -887,8 +926,9 @@ machine scan_class_sources_loop(
     tied: @mutable bool8
 )
     requires source_index <= source_count
-    terminates by source_count - source_index {
-    transition source_index < source_count && source_index < source_regs.length && source_index < source_exprs.length {
+    terminates by source_count - source_index
+{
+    match source_index < source_count && source_index < source_regs.length && source_index < source_exprs.length {
         true -> {
             match expr_equal(source_exprs[source_index], class_expr) {
                 true -> {
@@ -938,7 +978,7 @@ machine scan_class_sources_loop(
             )
         },
         false -> {}
-    }
+    };
 }
 
 machine any_original_zero_materialize_loop(
@@ -946,15 +986,17 @@ machine any_original_zero_materialize_loop(
     inst_index: u64
 ) -> bool8
     requires inst_index <= original.length
-    terminates by original.length - inst_index {
-    match inst_index < original.length {
+    terminates by original.length - inst_index
+{
+    let outcome: bool8 = match inst_index < original.length {
         false -> false,
         true ->
             match original[inst_index].read_count == 0u8 {
                 true -> true,
                 false -> any_original_zero_materialize_loop(original, inst_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_expected_actions_loop(
@@ -974,8 +1016,9 @@ machine build_expected_actions_loop(
     expected_actions: @mutable [TransferExpectedAction]
 ) -> u8
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    match class_index < class_count && class_index < classes.length && class_index < expected_actions.length {
+    terminates by class_count - class_index
+{
+    let outcome: u8 = match class_index < class_count && class_index < classes.length && class_index < expected_actions.length {
         false -> XFER_STATUS_OK,
         true -> {
             let class_expr: TransferExpr = classes[class_index];
@@ -1135,7 +1178,8 @@ machine build_expected_actions_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_written_mask_loop(
@@ -1144,14 +1188,15 @@ machine clear_written_mask_loop(
     slot_index: u64
 )
     requires slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count && slot_index < mask.length {
+    terminates by count - slot_index
+{
+    match slot_index < count && slot_index < mask.length {
         true -> {
             mask[slot_index] = false;
             clear_written_mask_loop(mask, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine any_written_output_at_or_after_loop(
@@ -1162,15 +1207,17 @@ machine any_written_output_at_or_after_loop(
     slot_index: u64
 ) -> bool8
     requires slot_index <= output_count
-    terminates by output_count - slot_index {
-    match slot_index < output_count && slot_index < written_mask.length && slot_index < output_positions.length {
+    terminates by output_count - slot_index
+{
+    let outcome: bool8 = match slot_index < output_count && slot_index < written_mask.length && slot_index < output_positions.length {
         false -> false,
         true ->
             match written_mask[slot_index] && output_positions[slot_index] >= pos_limit {
                 true -> true,
                 false -> any_written_output_at_or_after_loop(written_mask, output_positions, output_count, pos_limit, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_retained_read_order(
@@ -1182,7 +1229,7 @@ machine check_retained_read_order(
     written_mask: @[bool8]
 ) -> u8 {
     let prod: u64 = find_reg_in_slice_loop(output_regs, output_count, source_reg, 0u64);
-    match prod < output_count && prod < written_mask.length {
+    let outcome: u8 = match prod < output_count && prod < written_mask.length {
         true ->
             match !written_mask[prod] {
                 true -> XFER_STATUS_PRECEDES_DEFINITION,
@@ -1200,7 +1247,8 @@ machine check_retained_read_order(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_retained_dataflow_loop(
@@ -1217,8 +1265,9 @@ machine verify_retained_dataflow_loop(
     written_mask: @mutable [bool8]
 ) -> u8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index {
-    match inst_index < retained.length {
+    terminates by retained.length - inst_index
+{
+    let outcome: u8 = match inst_index < retained.length {
         false -> XFER_STATUS_OK,
         true -> {
             let row: TransferInstRow = retained[inst_index];
@@ -1319,7 +1368,8 @@ machine verify_retained_dataflow_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_retained_uses_loop(
@@ -1327,15 +1377,17 @@ machine any_retained_uses_loop(
     inst_index: u64
 ) -> bool8
     requires inst_index <= retained.length
-    terminates by retained.length - inst_index {
-    match inst_index < retained.length {
+    terminates by retained.length - inst_index
+{
+    let outcome: bool8 = match inst_index < retained.length {
         false -> false,
         true ->
             match retained[inst_index].uses != 0u32 {
                 true -> true,
                 false -> any_retained_uses_loop(retained, inst_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_copy_propagation_transfer_core(
@@ -1361,7 +1413,7 @@ machine verify_copy_propagation_transfer_core(
     counts.source_count = 0u64;
     counts.output_count = 0u64;
     counts.class_count = 0u64;
-    match original.length == 0u64 || retained.length > original.length {
+    let outcome: TransferVerifyResult = match original.length == 0u64 || retained.length > original.length {
         true -> TransferVerifyResult {
                 status: XFER_STATUS_INVALID_SPAN,
                 initial_bytes: 0u32,
@@ -1514,7 +1566,8 @@ machine verify_copy_propagation_transfer_core(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `transfers.rs::verify` non-mixed
@@ -1573,8 +1626,9 @@ machine copy_source(
     register_id: u32
 ) -> TransferExpr
     requires remaining <= rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: TransferExpr = match remaining == 0u64 {
         true -> TransferExpr { kind: EXPR_INPUT, val0: register_id as u64, val1: 0u32 },
         false -> {
             let prior: u64 = remaining - 1u64;
@@ -1588,7 +1642,8 @@ machine copy_source(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_copy_destinations(
@@ -1600,8 +1655,9 @@ machine check_copy_destinations(
     position: u64
 ) -> bool8
     requires position <= rows.length
-    terminates by rows.length - position {
-    match position < rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position < rows.length {
         false -> true,
         true -> {
             let row: TransferInstRow = rows[position];
@@ -1621,7 +1677,8 @@ machine check_copy_destinations(
                 true -> check_copy_destinations(original, retained, rows, original_side, minimum, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_copy_program_unbounded(

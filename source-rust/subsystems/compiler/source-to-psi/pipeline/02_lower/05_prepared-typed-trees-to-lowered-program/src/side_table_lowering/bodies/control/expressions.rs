@@ -1207,9 +1207,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     Unserved::Expression("unresolved SavedSubject capture")
                         .at_machine(self.machine_id)
                 }),
-            ExpressionNode::Match(match_expr) => {
-                self.lower_match_expression(handle, *match_expr, result_type, source)
-            }
+            ExpressionNode::Match(match_expr) => self.lower_match_expression(
+                handle,
+                *match_expr,
+                destination,
+                expected,
+                result_type,
+                source,
+            ),
             ExpressionNode::Name {
                 members,
                 application,

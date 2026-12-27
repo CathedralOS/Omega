@@ -48,7 +48,7 @@ public data TypePredicateRetainResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -61,14 +61,15 @@ machine bitmap_lookup_symbol(
     let slot: u64 = symbol as u64;
     let word_index: u64 = slot >> 6u64;
     let bit_mask: u64 = 1u64 << (slot & 63u64);
-    match word_index >= type_parameter_bitmap.length {
+    let outcome: u8 = match word_index >= type_parameter_bitmap.length {
         true -> ROLE_INVALID,
         false ->
             match (type_parameter_bitmap[word_index] & bit_mask) != 0u64 {
                 true -> ROLE_TYPE,
                 false -> ROLE_VALUE
             }
-    }
+    };
+    outcome
 }
 
 machine classify_type_role(
@@ -85,16 +86,17 @@ machine classify_type_role(
         depth: u32
     ) -> u8
         requires depth <= 128u32
-        terminates by 128u32 - depth {
+        terminates by 128u32 - depth
+    {
         let slot: u64 = current_index as u64;
-        transition depth >= 128u32 || current_index == PREDICATE_ABSENT || slot >= expression_table.length {
+        let outcome: u8 = match depth >= 128u32 || current_index == PREDICATE_ABSENT || slot >= expression_table.length {
             true -> ROLE_INVALID,
             false -> {
                 let row: PredicateExpressionRow = expression_table[slot];
-                transition row.expression_kind == EXPR_KIND_TYPE_EXPRESSION {
+                match row.expression_kind == EXPR_KIND_TYPE_EXPRESSION {
                     true -> ROLE_TYPE,
                     false -> {
-                        transition row.expression_kind == EXPR_KIND_NAME {
+                        match row.expression_kind == EXPR_KIND_NAME {
                             true -> {
                                 match row.symbol == PREDICATE_ABSENT {
                                     true -> ROLE_VALUE,
@@ -114,7 +116,7 @@ machine classify_type_role(
                             },
                             false -> {
                                 let is_wrapper: bool8 = row.expression_kind == EXPR_KIND_BORROW || row.expression_kind == EXPR_KIND_SINGLE_ELEMENT_ARRAY;
-                                transition !is_wrapper {
+                                match !is_wrapper {
                                     true -> ROLE_VALUE,
                                     false -> walk_role(expression_table, bitmap, row.left_child, depth + 1u32)
                                 }
@@ -123,7 +125,8 @@ machine classify_type_role(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,7 +157,7 @@ public machine retain_type_predicate_operands(
         operand_index: u32
     ) -> u64 {
         let slot: u64 = operand_index as u64;
-        match operand_index == PREDICATE_ABSENT || slot >= expression_table.length {
+        let outcome: u64 = match operand_index == PREDICATE_ABSENT || slot >= expression_table.length {
             true -> 0u64,
             false -> {
                 let row: PredicateExpressionRow = expression_table[slot];
@@ -173,7 +176,8 @@ public machine retain_type_predicate_operands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_loop(
@@ -184,8 +188,9 @@ public machine retain_type_predicate_operands(
         materialized_count: u64
     ) -> TypePredicateRetainResult
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        transition candidate_index >= candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: TypePredicateRetainResult = match candidate_index >= candidates.length {
             true ->
                 TypePredicateRetainResult {
                     status: PREDICATE_RETAIN_OK,
@@ -196,7 +201,7 @@ public machine retain_type_predicate_operands(
             false -> {
                 let expression_index: u32 = candidates[candidate_index];
                 let slot: u64 = expression_index as u64;
-                transition slot >= expression_table.length {
+                match slot >= expression_table.length {
                     true ->
                         TypePredicateRetainResult {
                             status: PREDICATE_RETAIN_CAPACITY_EXCEEDED,
@@ -207,12 +212,12 @@ public machine retain_type_predicate_operands(
                     false -> {
                         let row: PredicateExpressionRow = expression_table[slot];
                         let is_equality: bool8 = row.expression_kind == EXPR_KIND_BINARY_EQUAL || row.expression_kind == EXPR_KIND_BINARY_NOT_EQUAL;
-                        transition !is_equality {
+                        match !is_equality {
                             true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                             false -> {
                                 let left_role: u8 = classify_type_role(expression_table, bitmap, row.left_child);
                                 let right_role: u8 = classify_type_role(expression_table, bitmap, row.right_child);
-                                transition left_role == ROLE_INVALID || right_role == ROLE_INVALID {
+                                match left_role == ROLE_INVALID || right_role == ROLE_INVALID {
                                     true ->
                                         TypePredicateRetainResult {
                                             status: PREDICATE_RETAIN_CAPACITY_EXCEEDED,
@@ -223,10 +228,10 @@ public machine retain_type_predicate_operands(
                                     false -> {
                                         let left_is_type: bool8 = left_role == ROLE_TYPE;
                                         let right_is_type: bool8 = right_role == ROLE_TYPE;
-                                        transition !left_is_type && !right_is_type {
+                                        match !left_is_type && !right_is_type {
                                             true -> retain_loop(expression_table, candidates, candidate_index + 1u64, bitmap, materialized_count),
                                             false -> {
-                                                transition left_is_type && right_is_type {
+                                                match left_is_type && right_is_type {
                                                     true -> {
                                                         let left_added: u64 = materialize_operand(expression_table, row.left_child);
                                                         let right_added: u64 = materialize_operand(expression_table, row.right_child);
@@ -276,6 +281,7 @@ public machine retain_type_predicate_operands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

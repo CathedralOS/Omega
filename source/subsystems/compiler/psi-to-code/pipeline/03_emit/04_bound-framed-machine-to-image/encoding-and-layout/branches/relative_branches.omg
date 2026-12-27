@@ -34,17 +34,17 @@ public machine validate_jump_displacement(
     recorded_disp: i64,
     elided: bool8
 ) -> bool8 {
-    transition elided {
+    let outcome: bool8 = match elided {
         true -> {
             inst_len == 0u64 && is_valid_fallthrough(arch, inst_offset, target_offset) && recorded_disp == 0i64
         },
         _ -> {
-            transition inst_len == 0u64 || decoded_target != target_offset {
+            match inst_len == 0u64 || decoded_target != target_offset {
                 true -> false,
                 _ -> {
-                    transition arch == |tp|::ARCH_X86_64 {
+                    match arch == |tp|::ARCH_X86_64 {
                         true -> {
-                            transition inst_len > 18446744073709551615u64 - inst_offset {
+                            match inst_len > 18446744073709551615u64 - inst_offset {
                                 true -> false,
                                 _ -> {
                                     let depth: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset + inst_len);
@@ -53,7 +53,7 @@ public machine validate_jump_displacement(
                             }
                         },
                         _ -> {
-                            transition arch == |tp|::ARCH_AARCH64 {
+                            match arch == |tp|::ARCH_AARCH64 {
                                 true -> {
                                     let delta: |br|::DeltaResult = |br|::checked_delta(target_offset, inst_offset);
                                     delta.ok && delta.value == recorded_disp
@@ -65,7 +65,8 @@ public machine validate_jump_displacement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_branch_row` conditional branch fallthrough + displacement verification.
@@ -78,23 +79,23 @@ public machine validate_conditional_branch(
     decoded_target: u64,
     recorded_disp: i64
 ) -> bool8 {
-    transition inst_len == 0u64 || decoded_target != taken_offset {
+    let outcome: bool8 = match inst_len == 0u64 || decoded_target != taken_offset {
         true -> false,
         _ -> {
-            transition inst_len > 18446744073709551615u64 - inst_offset {
+            match inst_len > 18446744073709551615u64 - inst_offset {
                 true -> false,
                 _ -> {
                     let end: u64 = inst_offset + inst_len;
-                    transition !is_valid_fallthrough(arch, end, fallthrough_offset) {
+                    match !is_valid_fallthrough(arch, end, fallthrough_offset) {
                         true -> false,
                         _ -> {
-                            transition arch == |tp|::ARCH_X86_64 {
+                            match arch == |tp|::ARCH_X86_64 {
                                 true -> {
                                     let depth: |br|::DeltaResult = |br|::checked_delta(taken_offset, end);
                                     depth.ok && depth.value == recorded_disp
                                 },
                                 _ -> {
-                                    transition arch == |tp|::ARCH_AARCH64 {
+                                    match arch == |tp|::ARCH_AARCH64 {
                                         true -> {
                                             let delta: |br|::DeltaResult = |br|::checked_delta(taken_offset, inst_offset);
                                             delta.ok && delta.value == recorded_disp
@@ -108,7 +109,8 @@ public machine validate_conditional_branch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the alignment-padding suffix appended in `relative_branches.rs`:
@@ -120,16 +122,17 @@ public machine append_function_alignment_padding(
     out_bytes: @mutable [u8],
     padding_start: u64
 ) -> AlignmentPaddingResult
-    requires padding_start <= out_bytes.length {
+    requires padding_start <= out_bytes.length
+{
     let padded: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(arch, body_byte_count);
-    transition padded.status != |tplace|::TP_OK {
+    let outcome: AlignmentPaddingResult = match padded.status != |tplace|::TP_OK {
         true -> AlignmentPaddingResult {
                 status: padded.status,
                 placed_length: 0u64,
                 end_offset: padding_start
             },
         false -> {
-            transition padded.byte_count < body_byte_count {
+            match padded.byte_count < body_byte_count {
                 true -> AlignmentPaddingResult {
                         status: |tplace|::TP_ERR_ARTIFACT_MISMATCH,
                         placed_length: 0u64,
@@ -137,7 +140,7 @@ public machine append_function_alignment_padding(
                     },
                 false -> {
                     let padding_len: u64 = padded.byte_count - body_byte_count;
-                    transition padding_len > out_bytes.length - padding_start {
+                    match padding_len > out_bytes.length - padding_start {
                         true -> AlignmentPaddingResult {
                                 status: |tplace|::TP_ERR_CAPACITY,
                                 placed_length: padded.byte_count,
@@ -158,5 +161,6 @@ public machine append_function_alignment_padding(
                 }
             }
         }
-    }
+    };
+    outcome
 }

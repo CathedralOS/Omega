@@ -9,7 +9,7 @@ machine bad(entries: @[u64], start: u64) -> u64
     requires start < entries.length
 {
     let end_len: u64 = no_ensures(entries, start, entries.length);
-    match start < end_len {
+    transition start < end_len {
         true -> entries[end_len - 1u64],
         false -> 0u64
     }

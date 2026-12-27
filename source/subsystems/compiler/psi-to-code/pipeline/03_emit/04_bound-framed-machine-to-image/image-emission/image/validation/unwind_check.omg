@@ -50,7 +50,8 @@ machine read_u32_le(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = bytes[offset + 1u64] as u32;
     let b2: u32 = bytes[offset + 2u64] as u32;
@@ -63,7 +64,8 @@ machine read_u64_le(
     offset: u64
 ) -> u64
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-    reaches none {
+    reaches none
+{
     let lo: u64 = read_u32_le(bytes, offset) as u64;
     let hi: u64 = read_u32_le(bytes, offset + 4u64) as u64;
     lo | (hi << 32u64)
@@ -74,8 +76,9 @@ machine read_u64_le(
 public machine read_pe32_plus_image_base(
     bytes: @[u8]
 ) -> PeImageBaseResult
-    reaches none {
-    match bytes.length >= 64u64 {
+    reaches none
+{
+    let outcome: PeImageBaseResult = match bytes.length >= 64u64 {
         false -> PeImageBaseResult { status: UW_ERR_TRUNCATED, image_base: 0u64 },
         true -> {
             let pe: u64 = read_u32_le(bytes, 60u64) as u64;
@@ -85,7 +88,8 @@ public machine read_pe32_plus_image_base(
                 true -> PeImageBaseResult { status: UW_OK, image_base: read_u64_le(bytes, base_off) }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes `.text` RVA relative to PE32+ `image_base` (rejecting text below
@@ -94,8 +98,9 @@ public machine compute_pe_text_rva(
     text_address: u64,
     image_base: u64
 ) -> PeTextRvaResult
-    reaches none {
-    match text_address >= image_base {
+    reaches none
+{
+    let outcome: PeTextRvaResult = match text_address >= image_base {
         false -> PeTextRvaResult { status: UW_ERR_TEXT_BELOW_BASE, text_rva: 0u32 },
         true -> {
             let delta: u64 = text_address - image_base;
@@ -104,7 +109,8 @@ public machine compute_pe_text_rva(
                 false -> PeTextRvaResult { status: UW_ERR_OVERFLOW, text_rva: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes a placed function's `[begin_rva, end_rva)` span inside `.text` with
@@ -115,8 +121,9 @@ public machine compute_pe_frame_span(
     function_text_offset: u64,
     byte_count: u64
 ) -> PeFrameSpanResult
-    reaches none {
-    match body_offset <= 18446744073709551615u64 - function_text_offset {
+    reaches none
+{
+    let outcome: PeFrameSpanResult = match body_offset <= 18446744073709551615u64 - function_text_offset {
         false -> PeFrameSpanResult { status: UW_ERR_OVERFLOW, begin_rva: 0u32, end_rva: 0u32 },
         true -> {
             let offset: u64 = body_offset + function_text_offset;
@@ -136,7 +143,8 @@ public machine compute_pe_frame_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parses a register view name into its canonical unwind register class and
@@ -145,8 +153,9 @@ public machine compute_pe_frame_span(
 public machine parse_unwind_register(
     name: @[u8]
 ) -> UnwindRegResult
-    reaches none {
-    match name.length {
+    reaches none
+{
+    transition name.length {
         2u64 -> parse_len2(name),
         3u64 -> parse_len3(name),
         4u64 -> parse_len4(name),
@@ -157,8 +166,9 @@ public machine parse_unwind_register(
     machine digit(
         byte: u8
     ) -> u8
-        reaches none {
-        match byte >= 48u8 && byte <= 57u8 {
+        reaches none
+    {
+        transition byte >= 48u8 && byte <= 57u8 {
             true -> byte - 48u8,
             false -> 255u8
         }
@@ -168,10 +178,11 @@ public machine parse_unwind_register(
         hi: u8,
         lo: u8
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let d0: u8 = digit(hi);
         let d1: u8 = digit(lo);
-        match d0 <= 9u8 && d1 <= 9u8 && d0 > 0u8 {
+        transition d0 <= 9u8 && d1 <= 9u8 && d0 > 0u8 {
             true -> d0 * 10u8 + d1,
             false -> 255u8
         }
@@ -181,10 +192,11 @@ public machine parse_unwind_register(
         slice: @[u8]
     ) -> UnwindRegResult
         requires slice.length == 2u64
-        reaches none {
+        reaches none
+    {
         let c0: u8 = slice[0u64];
         let depth: u8 = digit(slice[1u64]);
-        match depth > 9u8 {
+        let outcome: UnwindRegResult = match depth > 9u8 {
             true -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 },
             false ->
                 match c0 {
@@ -209,18 +221,20 @@ public machine parse_unwind_register(
                         },
                     _ -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_len3(
         slice: @[u8]
     ) -> UnwindRegResult
         requires slice.length == 3u64
-        reaches none {
+        reaches none
+    {
         let c0: u8 = slice[0u64];
         let c1: u8 = slice[1u64];
         let c2: u8 = slice[2u64];
-        match c0 == 114u8 && c1 == 97u8 && c2 == 120u8 {
+        let outcome: UnwindRegResult = match c0 == 114u8 && c1 == 97u8 && c2 == 120u8 {
             true -> UnwindRegResult { status: UW_OK, reg_class: REG_CLASS_X86_GPR, reg_index: 0u8 },
             false ->
                 match c0 == 114u8 && c1 == 99u8 && c2 == 120u8 {
@@ -247,7 +261,8 @@ public machine parse_unwind_register(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_len3_num(
@@ -255,9 +270,10 @@ public machine parse_unwind_register(
         c1: u8,
         c2: u8
     ) -> UnwindRegResult
-        reaches none {
+        reaches none
+    {
         let count: u8 = parse_u8_2(c1, c2);
-        match c0 {
+        let outcome: UnwindRegResult = match c0 {
             114u8 ->
                 match count >= 10u8 && count <= 15u8 {
                     true -> UnwindRegResult {
@@ -286,16 +302,18 @@ public machine parse_unwind_register(
                     false -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
                 },
             _ -> UnwindRegResult { status: UW_ERR_UNKNOWN_REG, reg_class: 0u8, reg_index: 0u8 }
-        }
+        };
+        outcome
     }
 
     machine parse_len4(
         slice: @[u8]
     ) -> UnwindRegResult
         requires slice.length == 4u64
-        reaches none {
+        reaches none
+    {
         let depth: u8 = digit(slice[3u64]);
-        match slice[0u64] == 120u8 && slice[1u64] == 109u8 && slice[2u64] == 109u8 && depth <= 9u8 {
+        transition slice[0u64] == 120u8 && slice[1u64] == 109u8 && slice[2u64] == 109u8 && depth <= 9u8 {
             true -> UnwindRegResult {
                     status: UW_OK,
                     reg_class: REG_CLASS_X86_XMM,
@@ -309,9 +327,10 @@ public machine parse_unwind_register(
         slice: @[u8]
     ) -> UnwindRegResult
         requires slice.length == 5u64
-        reaches none {
+        reaches none
+    {
         let count: u8 = parse_u8_2(slice[3u64], slice[4u64]);
-        match slice[0u64] == 120u8 && slice[1u64] == 109u8 && slice[2u64] == 109u8 && count >= 10u8 && count < 16u8 {
+        transition slice[0u64] == 120u8 && slice[1u64] == 109u8 && slice[2u64] == 109u8 && count >= 10u8 && count < 16u8 {
             true -> UnwindRegResult {
                     status: UW_OK,
                     reg_class: REG_CLASS_X86_XMM,
@@ -328,8 +347,9 @@ public machine validate_unwind_frames_match(
     expected: @[PeUnwindFrameSummary],
     found: @[PeUnwindFrameSummary]
 ) -> u8
-    reaches none {
-    match expected.length != found.length {
+    reaches none
+{
+    transition expected.length != found.length {
         true -> UW_ERR_FRAME_MISMATCH,
         false -> cmp(expected, found, 0u64)
     }
@@ -341,8 +361,9 @@ public machine validate_unwind_frames_match(
     ) -> u8
         requires exp.length == got.length && index <= exp.length
         reaches none
-        terminates by exp.length - index {
-        transition index < exp.length {
+        terminates by exp.length - index
+    {
+        let outcome: u8 = match index < exp.length {
             false -> UW_OK,
             true -> {
                 let entry: PeUnwindFrameSummary = exp[index];
@@ -353,7 +374,8 @@ public machine validate_unwind_frames_match(
                     false -> UW_ERR_FRAME_MISMATCH
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -381,14 +403,15 @@ machine copy_planned_frames(
     index: u64
 )
     requires src.length <= dest.length && index <= src.length
-    terminates by src.length - index {
-    transition index < src.length {
+    terminates by src.length - index
+{
+    match index < src.length {
         false -> {},
         true -> {
             dest[index] = src[index];
             copy_planned_frames(src, dest, index + 1u64)
         }
-    }
+    };
 }
 
 machine sort_planned_frames(
@@ -397,14 +420,15 @@ machine sort_planned_frames(
     index: u64
 )
     requires count <= frames.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             shift_frame_left(frames, index, frames[index]);
             sort_planned_frames(frames, count, index + 1u64)
         }
-    }
+    };
 
     machine shift_frame_left(
         entries: @mutable [PlannedUnwindFrame],
@@ -412,8 +436,9 @@ machine sort_planned_frames(
         item: PlannedUnwindFrame
     )
         requires pos < entries.length
-        terminates by pos {
-        transition pos > 0u64 && item.begin_rva < entries[pos - 1u64].begin_rva {
+        terminates by pos
+    {
+        match pos > 0u64 && item.begin_rva < entries[pos - 1u64].begin_rva {
             true -> {
                 entries[pos] = entries[pos - 1u64];
                 shift_frame_left(entries, pos - 1u64, item)
@@ -421,7 +446,7 @@ machine sort_planned_frames(
             false -> {
                 entries[pos] = item;
             }
-        }
+        };
     }
 }
 
@@ -438,16 +463,18 @@ machine compare_saved_slices(
         && planned_start <= planned_saved.length
         && count <= planned_saved.length - planned_start
         && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition |ur|::pe_saved_eq(found_saved[found_start + index], planned_saved[planned_start + index]) {
+            match |ur|::pe_saved_eq(found_saved[found_start + index], planned_saved[planned_start + index]) {
                 true -> compare_saved_slices(found_saved, found_start, planned_saved, planned_start, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_frames_and_saved(
@@ -459,8 +486,9 @@ machine compare_frames_and_saved(
     index: u64
 ) -> bool8
     requires count <= found.length && count <= expected.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let got: |ur|::PeFunctionFrame = found[index];
@@ -468,12 +496,13 @@ machine compare_frames_and_saved(
             let header_ok: bool8 = got.begin_rva == exp.begin_rva && got.end_rva == exp.end_rva && got.frame_bytes == exp.frame_bytes && got.saved_count == exp.saved_count;
             let bounds_ok: bool8 = got.saved_start <= found_saved.length && got.saved_count <= found_saved.length - got.saved_start && exp.saved_start <= expected_saved.length
                 && exp.saved_count <= expected_saved.length - exp.saved_start;
-            transition header_ok && bounds_ok && compare_saved_slices(found_saved, got.saved_start, expected_saved, exp.saved_start, exp.saved_count, 0u64) {
+            match header_ok && bounds_ok && compare_saved_slices(found_saved, got.saved_start, expected_saved, exp.saved_start, exp.saved_count, 0u64) {
                 true -> compare_frames_and_saved(found, found_saved, expected, expected_saved, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reads back a finished PE32+ image's `.pdata`/`.xdata` unwind records via
@@ -495,7 +524,7 @@ public machine validate_pe_unwind_image(
     sorted_saved_scratch: @mutable [|ur|::PeSavedRegister]
 ) -> PeUnwindValidateResult {
     let base_res: PeImageBaseResult = read_pe32_plus_image_base(image_bytes);
-    transition base_res.status != UW_OK {
+    let outcome: PeUnwindValidateResult = match base_res.status != UW_OK {
         true -> PeUnwindValidateResult {
                 status: base_res.status,
                 decode_status: 0u8,
@@ -504,7 +533,7 @@ public machine validate_pe_unwind_image(
             },
         false -> {
             let text_res: PeTextRvaResult = compute_pe_text_rva(text_address, base_res.image_base);
-            transition text_res.status != UW_OK {
+            match text_res.status != UW_OK {
                 true -> PeUnwindValidateResult {
                         status: text_res.status,
                         decode_status: 0u8,
@@ -512,7 +541,7 @@ public machine validate_pe_unwind_image(
                         expected_frames: planned_frames.length
                     },
                 false -> {
-                    transition planned_frames.length > sorted_planned_scratch.length || planned_saved.length > sorted_saved_scratch.length {
+                    match planned_frames.length > sorted_planned_scratch.length || planned_saved.length > sorted_saved_scratch.length {
                         true ->
                             PeUnwindValidateResult {
                                 status: UW_ERR_BUFFER_TOO_SMALL,
@@ -538,7 +567,8 @@ public machine validate_pe_unwind_image(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_saved(
         src: @[|ur|::PeSavedRegister],
@@ -546,14 +576,15 @@ public machine validate_pe_unwind_image(
         index: u64
     )
         requires src.length <= dest.length && index <= src.length
-        terminates by src.length - index {
-        transition index < src.length {
+        terminates by src.length - index
+    {
+        match index < src.length {
             false -> {},
             true -> {
                 dest[index] = src[index];
                 copy_saved(src, dest, index + 1u64)
             }
-        }
+        };
     }
 
     machine sort_planned_saved(
@@ -563,23 +594,25 @@ public machine validate_pe_unwind_image(
         index: u64
     ) -> bool8
         requires count <= frames.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let frame: PlannedUnwindFrame = frames[index];
-                transition frame.saved_start <= saved.length && frame.saved_count <= saved.length - frame.saved_start {
+                match frame.saved_start <= saved.length && frame.saved_count <= saved.length - frame.saved_start {
                     false -> false,
                     true -> {
                         let dup: bool8 = |ur|::sort_and_has_duplicate_saved(saved, frame.saved_start, frame.saved_count);
-                        transition dup {
+                        match dup {
                             true -> false,
                             false -> sort_planned_saved(frames, count, saved, index + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_decoded_against_plan(
@@ -595,13 +628,14 @@ public machine validate_pe_unwind_image(
         ord_frames: @mutable [PlannedUnwindFrame],
         ord_saved: @mutable [|ur|::PeSavedRegister]
     ) -> PeUnwindValidateResult
-        requires exp_frames.length <= ord_frames.length && exp_saved.length <= ord_saved.length {
+        requires exp_frames.length <= ord_frames.length && exp_saved.length <= ord_saved.length
+    {
         copy_planned_frames(exp_frames, ord_frames, 0u64);
         copy_saved(exp_saved, ord_saved, 0u64);
         sort_planned_frames(ord_frames, exp_frames.length, 0u64);
         let plan_ok: bool8 = sort_planned_saved(@ord_frames[..], exp_frames.length, ord_saved, 0u64);
         let decoded: |ur|::PeReadFramesResult = |ur|::read_pe_function_frames_into(img, secs, got_frames, got_saved, got_epis, child_x64, epi_tmp);
-        transition {
+        let outcome: PeUnwindValidateResult = match {
             !plan_ok ->
                 PeUnwindValidateResult {
                     status: UW_ERR_FRAME_MISMATCH,
@@ -637,6 +671,7 @@ public machine validate_pe_unwind_image(
                     found_frames: decoded.frame_count,
                     expected_frames: exp_frames.length
                 }
-        }
+        };
+        outcome
     }
 }

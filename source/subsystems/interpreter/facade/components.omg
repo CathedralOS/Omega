@@ -108,14 +108,15 @@ machine clear_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         false -> {},
         true -> {
             slots[index] = ComponentSlot { .. };
             clear_slots(slots, index + 1)
         }
-    }
+    };
 }
 
 // A search returns the matching row or the first vacancy. In a full table
@@ -124,10 +125,11 @@ machine locate(
     slots: @[ComponentSlot],
     id: u64
 ) -> u64 {
-    transition slots.length == 0 {
+    let outcome: u64 = match slots.length == 0 {
         true -> slots.length,
         false -> probe(slots, id, hash_component_id(id) % slots.length, slots.length)
-    }
+    };
+    outcome
 
     machine probe(
         slots: @[ComponentSlot],
@@ -136,7 +138,8 @@ machine locate(
         remaining: u64
     ) -> u64
         requires index < slots.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> slots.length,
             slots[index].id == id || slots[index].id == 0 -> index,
@@ -152,8 +155,9 @@ machine index_components(
     index: u64
 ) -> bool8
     requires index <= components.length
-    terminates by components.length - index {
-    transition index < components.length {
+    terminates by components.length - index
+{
+    let outcome: bool8 = match index < components.length {
         false -> true,
         true -> {
             let id: u64 = components[index].component_id;
@@ -168,7 +172,8 @@ machine index_components(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stamp a receiver's complete child list before descending. Different
@@ -180,8 +185,9 @@ machine check_children(
     index: u64
 ) -> bool8
     requires index <= children.length
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    let outcome: bool8 = match index < children.length {
         false -> true,
         true -> {
             let child: u64 = locate(@slots[..], children[index]);
@@ -194,7 +200,8 @@ machine check_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_binding(
@@ -229,7 +236,7 @@ machine merge_child_height(
     child_height: u64,
     max_depth: u64
 ) -> bool8 {
-    transition child_height >= max_depth {
+    let outcome: bool8 = match child_height >= max_depth {
         true -> false,
         false -> {
             let height: u64 = child_height + 1;
@@ -241,7 +248,8 @@ machine merge_child_height(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Process each reachable edge and finish each distinct component once.
@@ -258,9 +266,10 @@ machine walk(
     steps: u64
 ) -> PrepareComponentOutcome
     requires cursor < slots.length
-    terminates by steps {
+    terminates by steps
+{
     let slot: ComponentSlot = slots[cursor];
-    transition {
+    let outcome: PrepareComponentOutcome = match {
         steps == 0 || slot.row >= components.length -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, visited),
         _ -> {
             let component: RuntimeComponentRecord = components[slot.row];
@@ -307,7 +316,8 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Pass the complete active roster and the flat child IDs. The result
@@ -322,7 +332,7 @@ public machine prepare_component_binding(
     max_steps: u64,
     slots: @mutable [ComponentSlot]
 ) -> PrepareComponentOutcome {
-    transition {
+    let outcome: PrepareComponentOutcome = match {
         components.length == 0 || root_component_id == 0 -> failed(|hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION, 0),
         slots.length < components.length -> failed(|hb|::RUNTIME_ERR_COMPONENT_BINDING, 0),
         _ -> {
@@ -341,7 +351,8 @@ public machine prepare_component_binding(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine dispatch_prepared_component_call(
@@ -349,7 +360,7 @@ public machine dispatch_prepared_component_call(
     dispatch_request: @|disp|::CallAndComponentDispatchRequest,
     return_check: |decl_inst|::ComponentReturnCheckInput
 ) -> ComponentCallDispatchOutcome {
-    match prep.error_code != |hb|::RUNTIME_ERR_OK {
+    let outcome: ComponentCallDispatchOutcome = match prep.error_code != |hb|::RUNTIME_ERR_OK {
         true ->
             ComponentCallDispatchOutcome {
                 error_code: prep.error_code,
@@ -396,5 +407,6 @@ public machine dispatch_prepared_component_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }

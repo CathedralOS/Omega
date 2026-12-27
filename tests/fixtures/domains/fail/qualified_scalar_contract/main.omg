@@ -4,10 +4,10 @@
 domain u16::Small requires self <= 10;
 
 machine main() crashes? Trap {
-    transition headroom(7) == 3 && headroom(2) == 8 {
+    match headroom(7) == 3 && headroom(2) == 8 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine headroom(value: u8) -> u8 requires value in u16::Small {
         10 - value
     }

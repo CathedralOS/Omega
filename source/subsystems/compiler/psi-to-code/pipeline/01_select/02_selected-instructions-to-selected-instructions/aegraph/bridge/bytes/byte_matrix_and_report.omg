@@ -176,7 +176,7 @@ public machine u128_ge(
     left: Unsigned128,
     right: Unsigned128
 ) -> bool8 {
-    match left.high != right.high {
+    transition left.high != right.high {
         true -> left.high > right.high,
         false -> left.low >= right.low
     }
@@ -259,7 +259,7 @@ machine apply_matrix_binary_op(
     left: u64,
     right: u64
 ) -> u64 {
-    match op_kind == MATRIX_OP_ADD {
+    let outcome: u64 = match op_kind == MATRIX_OP_ADD {
         true -> left +% right,
         false ->
             match op_kind == MATRIX_OP_SUB {
@@ -278,7 +278,8 @@ machine apply_matrix_binary_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Case::reference(inputs)` (`byte_matrix.rs:41-71`).
@@ -286,7 +287,7 @@ public machine evaluate_matrix_reference(
     case_spec: MatrixCase,
     inputs: @[u64]
 ) -> MatrixExpectedOutputs {
-    match inputs.length < MATRIX_INPUT_COUNT {
+    let outcome: MatrixExpectedOutputs = match inputs.length < MATRIX_INPUT_COUNT {
         true -> MatrixExpectedOutputs { out0: 0u64, out1: 0u64, out2: 0u64 },
         false -> {
             let first: u64 = apply_matrix_binary_op(case_spec.op0, inputs[0u64], inputs[1u64]);
@@ -326,13 +327,14 @@ public machine evaluate_matrix_reference(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_op_to_inst_kind(
     op_kind: u8
 ) -> u8 {
-    match op_kind == MATRIX_OP_ADD {
+    let outcome: u8 = match op_kind == MATRIX_OP_ADD {
         true -> MATRIX_INST_WRAP_ADD_I64,
         false ->
             match op_kind == MATRIX_OP_SUB {
@@ -351,7 +353,8 @@ machine binary_op_to_inst_kind(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_matrix_inst(
@@ -365,7 +368,7 @@ machine push_matrix_inst(
     inst_len: @mutable u64
 ) -> u32 {
     let slot: u64 = $inst_len;
-    match slot < out_insts.length && slot < 32u64 {
+    let outcome: u32 = match slot < out_insts.length && slot < 32u64 {
         false -> 0u32,
         true -> {
             let dest_reg: u32 = (MATRIX_INPUT_COUNT + slot) as u32;
@@ -382,7 +385,8 @@ machine push_matrix_inst(
             $inst_len = slot + 1u64;
             dest_reg
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Case::emit` (`byte_matrix.rs:73-138`).
@@ -421,7 +425,7 @@ public machine emit_matrix_region(
     let right_arm: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op3), 2u8, right, 6u32, 0u64, 0u8, out_insts, @mutable inst_len);
     let joined: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op4), 2u8, left_arm, right_arm, 0u64, 0u8, out_insts, @mutable inst_len);
     let result: u32 = push_matrix_inst(binary_op_to_inst_kind(case_spec.op5), 2u8, joined, shared, 0u64, 0u8, out_insts, @mutable inst_len);
-    match case_spec.demand == 0u8 {
+    let outcome: MatrixEmitSummary = match case_spec.demand == 0u8 {
         true -> MatrixEmitSummary {
                 instruction_count: inst_len,
                 output_count: 1u64,
@@ -459,7 +463,8 @@ public machine emit_matrix_region(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_matrix_instruction(
@@ -470,7 +475,7 @@ machine eval_matrix_instruction(
     out_result: @mutable u64
 ) -> u8 {
     let shift_bits: u64 = inst.shift_amount as u64;
-    match {
+    let outcome: u8 = match {
         inst.kind == MATRIX_INST_MATERIALIZE_I64 -> {
             $out_result = inst.immediate;
             MATRIX_STATUS_OK
@@ -537,7 +542,8 @@ machine eval_matrix_instruction(
             MATRIX_STATUS_OK
         },
         _ -> MATRIX_STATUS_UNSUPPORTED_OP
-    }
+    };
+    outcome
 }
 
 machine zero_u8_slice_loop(
@@ -545,14 +551,16 @@ machine zero_u8_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    match cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: u64 = match cursor >= buffer.length {
         true -> cursor,
         false -> {
             buffer[cursor] = 0u8;
             zero_u8_slice_loop(buffer, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u64_slice_loop(
@@ -560,14 +568,16 @@ machine zero_u64_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    match cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: u64 = match cursor >= buffer.length {
         true -> cursor,
         false -> {
             buffer[cursor] = 0u64;
             zero_u64_slice_loop(buffer, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_inputs_defined_loop(
@@ -576,14 +586,16 @@ machine mark_inputs_defined_loop(
 ) -> u64
     requires cursor <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= defined.length
-    terminates by MATRIX_INPUT_COUNT - cursor {
-    match cursor >= MATRIX_INPUT_COUNT {
+    terminates by MATRIX_INPUT_COUNT - cursor
+{
+    let outcome: u64 = match cursor >= MATRIX_INPUT_COUNT {
         true -> cursor,
         false -> {
             defined[cursor] = 1u8;
             mark_inputs_defined_loop(defined, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine check_ssa_loop(
@@ -594,8 +606,9 @@ machine check_ssa_loop(
 ) -> u8
     requires inst_cursor <= inst_count
     requires inst_count <= insts.length
-    terminates by inst_count - inst_cursor {
-    match inst_cursor >= inst_count {
+    terminates by inst_count - inst_cursor
+{
+    let outcome: u8 = match inst_cursor >= inst_count {
         true -> MATRIX_STATUS_OK,
         false -> {
             let inst: MatrixInstruction = insts[inst_cursor];
@@ -622,7 +635,8 @@ machine check_ssa_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_inputs_to_regs_loop(
@@ -634,14 +648,16 @@ machine copy_inputs_to_regs_loop(
     requires MATRIX_INPUT_COUNT <= inputs.length
     requires MATRIX_INPUT_COUNT <=
     registers.length
-    terminates by MATRIX_INPUT_COUNT - cursor {
-    match cursor >= MATRIX_INPUT_COUNT {
+    terminates by MATRIX_INPUT_COUNT - cursor
+{
+    let outcome: u64 = match cursor >= MATRIX_INPUT_COUNT {
         true -> cursor,
         false -> {
             registers[cursor] = inputs[cursor];
             copy_inputs_to_regs_loop(inputs, registers, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine execute_insts_loop(
@@ -652,8 +668,9 @@ machine execute_insts_loop(
 ) -> u8
     requires inst_cursor <= inst_count
     requires inst_count <= insts.length
-    terminates by inst_count - inst_cursor {
-    match inst_cursor >= inst_count {
+    terminates by inst_count - inst_cursor
+{
+    let outcome: u8 = match inst_cursor >= inst_count {
         true -> MATRIX_STATUS_OK,
         false -> {
             let inst: MatrixInstruction = insts[inst_cursor];
@@ -688,7 +705,8 @@ machine execute_insts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `execute(region, inputs)` (`byte_matrix.rs:143-188`).
@@ -698,20 +716,21 @@ public machine execute_matrix_region(
     inputs: @[u64],
     registers: @mutable [u64]
 ) -> u8 {
-    match inst_count <= insts.length && inputs.length >= MATRIX_INPUT_COUNT && registers.length >= MATRIX_REGISTER_COUNT {
+    let outcome: u8 = match inst_count <= insts.length && inputs.length >= MATRIX_INPUT_COUNT && registers.length >= MATRIX_REGISTER_COUNT {
         false -> MATRIX_STATUS_INVALID_REGISTER,
         true -> {
             _ = zero_u64_slice_loop(registers, 0u64);
             _ = copy_inputs_to_regs_loop(inputs, registers, 0u64);
             execute_insts_loop(insts, 0u64, inst_count, registers)
         }
-    }
+    };
+    outcome
 }
 
 machine sample_7_bit_value(
     position: u64
 ) -> u64 {
-    match position {
+    transition position {
         0u64 -> 1u64,
         1u64 -> 512u64,
         2u64 -> 262144u64,
@@ -731,8 +750,9 @@ machine fill_sample_inputs_loop(
 ) -> u64
     requires position <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= out_inputs.length
-    terminates by MATRIX_INPUT_COUNT - position {
-    match position >= MATRIX_INPUT_COUNT {
+    terminates by MATRIX_INPUT_COUNT - position
+{
+    let outcome: u64 = match position >= MATRIX_INPUT_COUNT {
         true -> position,
         false -> {
             let value: u64 = match sample_index {
@@ -765,7 +785,8 @@ machine fill_sample_inputs_loop(
             out_inputs[position] = value;
             fill_sample_inputs_loop(sample_index, position + 1u64, xorshift_state, out_inputs)
         }
-    }
+    };
+    outcome
 }
 
 machine verify_samples_loop(
@@ -782,8 +803,9 @@ machine verify_samples_loop(
     requires MATRIX_INPUT_COUNT <= sample_inputs.length
     requires MATRIX_REGISTER_COUNT <=
     registers.length
-    terminates by 16u64 - sample_index {
-    match sample_index >= 16u64 {
+    terminates by 16u64 - sample_index
+{
+    let outcome: u8 = match sample_index >= 16u64 {
         true -> MATRIX_STATUS_OK,
         false -> {
             _ = fill_sample_inputs_loop(sample_index, 0u64, xorshift_state, sample_inputs);
@@ -805,7 +827,8 @@ machine verify_samples_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `check(index, case, ..., region, outputs)` (`byte_matrix.rs:190-271`).
@@ -817,7 +840,7 @@ public machine verify_matrix_region(
     summary: MatrixEmitSummary,
     workspace: @mutable ByteMatrixAndReportWorkspace
 ) -> u8 {
-    match inst_count <= insts.length {
+    let outcome: u8 = match inst_count <= insts.length {
         false -> MATRIX_STATUS_INVALID_REGISTER,
         true -> {
             _ = zero_u8_slice_loop(@mutable workspace.defined_regs[..], 0u64);
@@ -851,7 +874,8 @@ public machine verify_matrix_region(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -915,7 +939,7 @@ public machine totals_passes(
     totals: ByteReportTotals,
     uncaptured: u64
 ) -> bool8 {
-    match totals.solved == 0u64 {
+    let outcome: bool8 = match totals.solved == 0u64 {
         true -> false,
         false -> {
             let total: Unsigned128 = u128_add_u64(u128_from_u64(totals.captured), uncaptured);
@@ -926,7 +950,8 @@ public machine totals_passes(
             let excess_1000: Unsigned128 = u128_mul_small(totals.excess, 1000u64);
             u128_ge(solved_100, total_99) && u128_ge(optimal_1000, solved_997) && u128_ge(totals.minimum, excess_1000)
         }
-    }
+    };
+    outcome
 }
 
 machine find_or_insert_reason_loop(
@@ -938,8 +963,9 @@ machine find_or_insert_reason_loop(
 ) -> bool8
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
-    terminates by reason_count - reason_cursor {
-    match reason_cursor >= reason_count {
+    terminates by reason_count - reason_cursor
+{
+    let outcome: bool8 = match reason_cursor >= reason_count {
         true -> false,
         false ->
             match reasons[reason_cursor].reason_code == reason_code {
@@ -955,7 +981,8 @@ machine find_or_insert_reason_loop(
                 },
                 false -> find_or_insert_reason_loop(reasons, reason_cursor + 1u64, reason_count, reason_code, current_graph)
             }
-    }
+    };
+    outcome
 }
 
 machine note_report_reason(
@@ -995,8 +1022,9 @@ machine score_observations_loop(
 ) -> u64
     requires visit_cursor <= visit_count
     requires visit_count <= visits.length
-    terminates by visit_count - visit_cursor {
-    match visit_cursor >= visit_count {
+    terminates by visit_count - visit_cursor
+{
+    let outcome: u64 = match visit_cursor >= visit_count {
         true -> visit_cursor,
         false -> {
             let pair: ByteVisitPair = visits[visit_cursor];
@@ -1046,7 +1074,8 @@ machine score_observations_loop(
             };
             score_observations_loop(visits, visit_cursor + 1u64, visit_count, worst_excess, worst_limit, complete, workspace)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Report::observations(visits)` (`byte_report.rs:88-115`).
@@ -1054,7 +1083,7 @@ public machine record_report_observations(
     visits: @[ByteVisitPair],
     workspace: @mutable ByteMatrixAndReportWorkspace
 ) -> u8 {
-    match visits.length == 0u64 {
+    let outcome: u8 = match visits.length == 0u64 {
         true -> REPORT_STATUS_EMPTY_VISITS,
         false -> {
             workspace.unique_totals.captured = workspace.unique_totals.captured +% 1u64;
@@ -1071,7 +1100,8 @@ public machine record_report_observations(
             };
             REPORT_STATUS_OK
         }
-    }
+    };
+    outcome
 }
 
 machine all_reasons_skipped_loop(
@@ -1081,15 +1111,17 @@ machine all_reasons_skipped_loop(
 ) -> bool8
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
-    terminates by reason_count - reason_cursor {
-    match reason_cursor >= reason_count {
+    terminates by reason_count - reason_cursor
+{
+    let outcome: bool8 = match reason_cursor >= reason_count {
         true -> true,
         false ->
             match reason_is_skipped(reasons[reason_cursor].reason_code) {
                 false -> false,
                 true -> all_reasons_skipped_loop(reasons, reason_cursor + 1u64, reason_count)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Report::finish(arch, uncaptured, enforce)` (`byte_report.rs:117-137`).
@@ -1102,7 +1134,7 @@ public machine finish_byte_report(
         true -> workspace.reason_count,
         false -> REPORT_MAX_REASONS
     };
-    match !all_reasons_skipped_loop(@workspace.reasons[..], 0u64, count) {
+    let outcome: u8 = match !all_reasons_skipped_loop(@workspace.reasons[..], 0u64, count) {
         true -> REPORT_STATUS_INVALID_COMPARISON,
         false ->
             match !enforce {
@@ -1121,5 +1153,6 @@ public machine finish_byte_report(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

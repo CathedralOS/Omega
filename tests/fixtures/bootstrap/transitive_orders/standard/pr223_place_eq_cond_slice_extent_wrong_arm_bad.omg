@@ -16,7 +16,7 @@ machine bad_wrong_arm(
 ) -> u64
     requires used <= buf.length
     requires prev.len == incoming_len || incoming_len <= buf.length - used {
-    match prev.len == incoming_len {
+    transition prev.len == incoming_len {
         true -> take_tail(buf, used, incoming_len),
         false -> used
     }
@@ -25,8 +25,9 @@ machine bad_wrong_arm(
 public machine main() -> u8 {
     mutable buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let sp: Span = Span { start: 0u64, len: 3u64 };
-    match bad_wrong_arm(@mutable buf[..], 3u64, sp, 3u64) == 6u64 {
+    let outcome: u8 = match bad_wrong_arm(@mutable buf[..], 3u64, sp, 3u64) == 6u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

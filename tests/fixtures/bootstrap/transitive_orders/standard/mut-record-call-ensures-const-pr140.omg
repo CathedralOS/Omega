@@ -17,5 +17,5 @@ machine main() -> u8 {
     h.block_len = 1u64;
     h.blocks_compressed = 0u64;
     caller(@mutable h);
-    match h.block_len == 0u64 { true -> 42, _ -> 1 }
+    transition h.block_len == 0u64 { true -> 42, _ -> 1 }
 }

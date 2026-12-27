@@ -25,8 +25,11 @@ terminates by b
 {
     transition b {
         Peano::Zero -> (a),
-        Peano::Succ { prev } -> (pred(saturating_sub(a, prev)))
+        Peano::Succ { prev } -> saturating_sub_advance(a, b, prev)
     }
+
+    machine saturating_sub_advance(a: Peano, b: Peano, prev: Peano) -> Peano
+terminates by b { (pred(saturating_sub(a, prev))) }
 }
 
 machine succ_sub_succ(a: Peano, b: Peano) -> Peano
@@ -83,7 +86,7 @@ ensures
     machine again(a: Peano, p: Peano) -> Peano {
         _ = succ_sub_succ(p, p);
         _ = sub_self(p);
-        transition { _ -> (drain(before(a))) }
+        (drain(before(a)))
     }
 }
 

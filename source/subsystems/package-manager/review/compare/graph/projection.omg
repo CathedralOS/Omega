@@ -60,7 +60,7 @@ machine review_key_cmp(
     right: @CandidateReviewHeader
 ) -> i8 {
     let c0: i8 = |rep|::digest32_cmp(@left.key_digest, @right.key_digest);
-    match c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         _ ->
             match left.context.purpose < right.context.purpose {
@@ -71,7 +71,8 @@ machine review_key_cmp(
                         _ -> 0i8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine review_idx_lt(
@@ -79,13 +80,14 @@ machine review_idx_lt(
     a_idx: u64,
     b_idx: u64
 ) -> bool8 {
-    match a_idx < reviews.length && b_idx < reviews.length {
+    let outcome: bool8 = match a_idx < reviews.length && b_idx < reviews.length {
         true -> {
             let count: i8 = review_key_cmp(@reviews[a_idx], @reviews[b_idx]);
             count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
-    }
+    };
+    outcome
 }
 
 machine sort_review_indices(
@@ -93,7 +95,8 @@ machine sort_review_indices(
     count: u64,
     order: @mutable [u64]
 )
-    requires count <= reviews.length && count <= order.length {
+    requires count <= reviews.length && count <= order.length
+{
     init_order(order, count, 0u64);
     match count > 1u64 {
         true -> {
@@ -109,14 +112,15 @@ machine sort_review_indices(
         index: u64
     )
         requires count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = index;
                 init_order(order, count, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine sift_down(
@@ -126,9 +130,10 @@ machine sort_review_indices(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root {
+        terminates by end - root
+    {
         let tail_count: u64 = end - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -142,7 +147,7 @@ machine sort_review_indices(
                     },
                     _ -> left
                 };
-                transition best > root && end - best < end - root && review_idx_lt(reviews, order[root], order[best]) {
+                match best > root && end - best < end - root && review_idx_lt(reviews, order[root], order[best]) {
                     true -> {
                         let temporary: u64 = order[root];
                         order[root] = order[best];
@@ -153,7 +158,7 @@ machine sort_review_indices(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -163,14 +168,15 @@ machine sort_review_indices(
         position: u64
     )
         requires count <= order.length && position <= count
-        terminates by position {
-        transition position > 0u64 {
+        terminates by position
+    {
+        match position > 0u64 {
             true -> {
                 sift_down(reviews, order, position - 1u64, count);
                 build_heap(reviews, order, count, position - 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -179,8 +185,9 @@ machine sort_review_indices(
         end: u64
     )
         requires end <= order.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u64 = order[0u64];
@@ -190,7 +197,7 @@ machine sort_review_indices(
                 drain_heap(reviews, order, last)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -199,13 +206,14 @@ machine custody_idx_lt(
     a_idx: u64,
     b_idx: u64
 ) -> bool8 {
-    match a_idx < custodies.length && b_idx < custodies.length {
+    let outcome: bool8 = match a_idx < custodies.length && b_idx < custodies.length {
         true -> {
             let count: i8 = |rep|::digest32_cmp(@custodies[a_idx].key_digest, @custodies[b_idx].key_digest);
             count < 0i8 || (count == 0i8 && a_idx < b_idx)
         },
         _ -> a_idx < b_idx
-    }
+    };
+    outcome
 }
 
 machine sort_custody_indices(
@@ -213,7 +221,8 @@ machine sort_custody_indices(
     count: u64,
     order: @mutable [u64]
 )
-    requires count <= custodies.length && count <= order.length {
+    requires count <= custodies.length && count <= order.length
+{
     init_order(order, count, 0u64);
     match count > 1u64 {
         true -> {
@@ -229,14 +238,15 @@ machine sort_custody_indices(
         index: u64
     )
         requires count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = index;
                 init_order(order, count, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine sift_down(
@@ -246,9 +256,10 @@ machine sort_custody_indices(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root {
+        terminates by end - root
+    {
         let tail_count: u64 = end - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = end - rem_after_left;
@@ -262,7 +273,7 @@ machine sort_custody_indices(
                     },
                     _ -> left
                 };
-                transition best > root && end - best < end - root && custody_idx_lt(custodies, order[root], order[best]) {
+                match best > root && end - best < end - root && custody_idx_lt(custodies, order[root], order[best]) {
                     true -> {
                         let temporary: u64 = order[root];
                         order[root] = order[best];
@@ -273,7 +284,7 @@ machine sort_custody_indices(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -283,14 +294,15 @@ machine sort_custody_indices(
         position: u64
     )
         requires count <= order.length && position <= count
-        terminates by position {
-        transition position > 0u64 {
+        terminates by position
+    {
+        match position > 0u64 {
             true -> {
                 sift_down(custodies, order, position - 1u64, count);
                 build_heap(custodies, order, count, position - 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -299,8 +311,9 @@ machine sort_custody_indices(
         end: u64
     )
         requires end <= order.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let temporary: u64 = order[0u64];
@@ -310,7 +323,7 @@ machine sort_custody_indices(
                 drain_heap(custodies, order, last)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -321,7 +334,7 @@ machine roster_key_cmp(
     b_purpose: u8
 ) -> i8 {
     let c0: i8 = |rep|::digest32_cmp(a_key, b_key);
-    match c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         _ ->
             match a_purpose < b_purpose {
@@ -332,7 +345,8 @@ machine roster_key_cmp(
                         _ -> 0i8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_roster_sorted(
@@ -340,15 +354,17 @@ machine is_roster_sorted(
     index: u64
 ) -> bool8
     requires index <= roster.length
-    terminates by roster.length - index {
-    transition index < roster.length && index > 0u64 {
+    terminates by roster.length - index
+{
+    let outcome: bool8 = match index < roster.length && index > 0u64 {
         true ->
             match roster_key_cmp(@roster[index - 1u64].key_digest, roster[index - 1u64].purpose, @roster[index].key_digest, roster[index].purpose) <= 0i8 {
                 true -> is_roster_sorted(roster, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine roster_contains_bsearch(
@@ -359,8 +375,9 @@ machine roster_contains_bsearch(
     remaining_span: u64
 ) -> bool8
     requires low_index <= roster.length && remaining_span <= roster.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             match half_span < remaining_span && half_span < roster.length - low_index {
@@ -387,7 +404,8 @@ machine roster_contains_bsearch(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine roster_contains(
@@ -396,7 +414,7 @@ machine roster_contains(
     key: @[u8; 32],
     purpose: u8
 ) -> bool8 {
-    match roster_sorted {
+    transition roster_sorted {
         true -> roster_contains_bsearch(roster, key, purpose, 0u64, roster.length),
         _ -> scan(roster, key, purpose, 0u64)
     }
@@ -408,15 +426,17 @@ machine roster_contains(
         index: u64
     ) -> bool8
         requires index <= roster.length
-        terminates by roster.length - index {
-        transition index < roster.length {
+        terminates by roster.length - index
+    {
+        let outcome: bool8 = match index < roster.length {
             true ->
                 match roster[index].purpose == purpose && |rep|::digest32_cmp(@roster[index].key_digest, key) == 0i8 {
                     true -> true,
                     _ -> scan(roster, key, purpose, index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -455,7 +475,7 @@ public machine validate_candidate_reviews_unbounded(
         true -> max_pkgs * 2u64,
         _ -> |lim|::U64_MAX
     };
-    match reviews.length > max_reviews || custodies.length > max_pkgs {
+    let outcome: CandidateProjectionResult = match reviews.length > max_reviews || custodies.length > max_pkgs {
         true -> CandidateProjectionResult {
                 status: |lim|::CMP_ERR_LIMIT_PACKAGES,
                 count: 0u64,
@@ -541,7 +561,8 @@ public machine validate_candidate_reviews_unbounded(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_duplicates(
         reviews: @[CandidateReviewHeader],
@@ -550,8 +571,9 @@ public machine validate_candidate_reviews_unbounded(
         index: u64
     ) -> CandidateProjectionResult
         requires total_count <= reviews.length && total_count <= order.length && index <= total_count
-        terminates by total_count - index {
-        transition total_count >= 2u64 && index < total_count - 1u64 {
+        terminates by total_count - index
+    {
+        let outcome: CandidateProjectionResult = match total_count >= 2u64 && index < total_count - 1u64 {
             true -> {
                 let a_idx: u64 = order[index];
                 let b_idx: u64 = order[index + 1u64];
@@ -569,7 +591,8 @@ public machine validate_candidate_reviews_unbounded(
                     count: total_count,
                     offending_index: 0u64
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_each_review(
@@ -584,8 +607,9 @@ public machine validate_candidate_reviews_unbounded(
         index: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= order.length && index <= reviews.length
-        terminates by reviews.length - index {
-        transition index < reviews.length {
+        terminates by reviews.length - index
+    {
+        let outcome: CandidateProjectionResult = match index < reviews.length {
             true -> {
                 let r_idx: u64 = order[index];
                 match r_idx < reviews.length {
@@ -682,7 +706,8 @@ public machine validate_candidate_reviews_unbounded(
                     count: reviews.length,
                     offending_index: 0u64
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_less_reviews(
@@ -695,8 +720,9 @@ public machine validate_candidate_reviews_unbounded(
     ) -> SkipLessResult
         requires reviews.length <= rev_ord.length && ri <= reviews.length
         ensures result.next_ri <= reviews.length
-        terminates by reviews.length - ri {
-        transition ri < reviews.length {
+        terminates by reviews.length - ri
+    {
+        let outcome: SkipLessResult = match ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
                 match r_idx < reviews.length && |rep|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) < 0i8 {
@@ -719,7 +745,8 @@ public machine validate_candidate_reviews_unbounded(
                     has_unexpected: has_unexp,
                     unexpected_idx: unexp_idx
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_equal_reviews(
@@ -731,8 +758,9 @@ public machine validate_candidate_reviews_unbounded(
     ) -> MatchEqResult
         requires reviews.length <= rev_ord.length && ri <= reviews.length
         ensures result.next_ri <= reviews.length
-        terminates by reviews.length - ri {
-        transition ri < reviews.length {
+        terminates by reviews.length - ri
+    {
+        let outcome: MatchEqResult = match ri < reviews.length {
             true -> {
                 let r_idx: u64 = rev_ord[ri];
                 match r_idx < reviews.length && |rep|::digest32_cmp(@reviews[r_idx].key_digest, cust_key) == 0i8 {
@@ -745,7 +773,8 @@ public machine validate_candidate_reviews_unbounded(
                 }
             },
             _ -> MatchEqResult { status: |lim|::CMP_OK, next_ri: ri }
-        }
+        };
+        outcome
     }
 
     machine match_custodies(
@@ -759,8 +788,9 @@ public machine validate_candidate_reviews_unbounded(
         unexp_idx: u64
     ) -> CandidateProjectionResult
         requires reviews.length <= rev_ord.length && custodies.length <= cust_ord.length && ci <= custodies.length && ri <= reviews.length
-        terminates by custodies.length - ci {
-        transition ci < custodies.length {
+        terminates by custodies.length - ci
+    {
+        let outcome: CandidateProjectionResult = match ci < custodies.length {
             true -> {
                 let c_idx: u64 = cust_ord[ci];
                 match c_idx < custodies.length {
@@ -819,6 +849,7 @@ public machine validate_candidate_reviews_unbounded(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

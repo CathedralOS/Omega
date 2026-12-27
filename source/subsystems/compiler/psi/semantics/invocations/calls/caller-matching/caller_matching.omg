@@ -79,7 +79,7 @@ public machine caller_nominal_matches(
     declared: CallerNominal,
     revision_digest: u64
 ) -> bool8 {
-    match actual.path_id == declared.path_id {
+    let outcome: bool8 = match actual.path_id == declared.path_id {
         false -> false,
         true ->
             match actual.owner == OWNER_PACKAGE && declared.owner == OWNER_PACKAGE {
@@ -94,7 +94,8 @@ public machine caller_nominal_matches(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_telescope_args_loop(
@@ -103,8 +104,9 @@ machine check_telescope_args_loop(
     index: u64
 ) -> u64
     requires index <= static_args.length
-    terminates by static_args.length - index {
-    match index < static_args.length {
+    terminates by static_args.length - index
+{
+    let outcome: u64 = match index < static_args.length {
         false -> MATCH_TRUE,
         true ->
             match index < telescope.length {
@@ -130,7 +132,8 @@ machine check_telescope_args_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `caller_matches_machine` + `machine_caller_application_matches`
@@ -140,7 +143,7 @@ public machine caller_matches_machine(
     static_args: @[u64],
     telescope: @[TelescopeParamRow]
 ) -> u64 {
-    match input.is_exact_machine_route {
+    let outcome: u64 = match input.is_exact_machine_route {
         false -> MATCH_ERR_BAD_ROUTE,
         true ->
             match input.description_is_boundary {
@@ -184,7 +187,8 @@ public machine caller_matches_machine(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -197,15 +201,17 @@ machine find_domain_loop(
     index: u64
 ) -> LookupU64
     requires index <= domains.length
-    terminates by domains.length - index {
-    match index < domains.length {
+    terminates by domains.length - index
+{
+    let outcome: LookupU64 = match index < domains.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match domains[index].id == id {
                 true -> LookupU64 { found: true, value: index },
                 false -> find_domain_loop(domains, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_contains_loop(
@@ -215,8 +221,9 @@ machine u64_slice_contains_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match index < buffer.length {
@@ -227,7 +234,8 @@ machine u64_slice_contains_loop(
                         false -> u64_slice_contains_loop(buffer, byte_length, target, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ClosureCollectResult [copy] {
@@ -241,8 +249,9 @@ machine push_unique_id(
     id: u64
 ) -> ClosureCollectResult
     requires byte_length <= buffer.length
-    ensures result.len <= buffer.length {
-    match u64_slice_contains_loop(@buffer[..], byte_length, id, 0u64) {
+    ensures result.len <= buffer.length
+{
+    let outcome: ClosureCollectResult = match u64_slice_contains_loop(@buffer[..], byte_length, id, 0u64) {
         true -> ClosureCollectResult { ok: true, len: byte_length },
         false ->
             match byte_length < buffer.length {
@@ -252,7 +261,8 @@ machine push_unique_id(
                     ClosureCollectResult { ok: true, len: byte_length + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine expand_required_edges_loop(
@@ -265,8 +275,9 @@ machine expand_required_edges_loop(
 ) -> ClosureCollectResult
     requires offset <= byte_length && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: ClosureCollectResult = match offset < byte_length {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true ->
             match start <= req_edges.length && offset < req_edges.length - start {
@@ -280,7 +291,8 @@ machine expand_required_edges_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine closure_seed_loop(
@@ -291,8 +303,9 @@ machine closure_seed_loop(
 ) -> ClosureCollectResult
     requires index <= seeds.length && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by seeds.length - index {
-    match index < seeds.length {
+    terminates by seeds.length - index
+{
+    let outcome: ClosureCollectResult = match index < seeds.length {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true -> {
             let step: ClosureCollectResult = push_unique_id(out_buf, out_len, seeds[index]);
@@ -301,7 +314,8 @@ machine closure_seed_loop(
                 true -> closure_seed_loop(seeds, index + 1u64, out_buf, step.len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closure_bfs_loop(
@@ -315,8 +329,9 @@ machine closure_bfs_loop(
 ) -> ClosureCollectResult
     requires scan_idx <= out_buf.length && cur_len <= out_buf.length && steps <= max_steps
     ensures result.len <= out_buf.length
-    terminates by out_buf.length - scan_idx {
-    match scan_idx >= cur_len {
+    terminates by out_buf.length - scan_idx
+{
+    let outcome: ClosureCollectResult = match scan_idx >= cur_len {
         true -> ClosureCollectResult { ok: true, len: cur_len },
         false ->
             match steps < max_steps && scan_idx < out_buf.length {
@@ -337,7 +352,8 @@ machine closure_bfs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine domain_closure_collect(
@@ -348,7 +364,7 @@ public machine domain_closure_collect(
     fuel: u64
 ) -> ClosureCollectResult {
     let seeded: ClosureCollectResult = closure_seed_loop(seeds, 0u64, out_buf, 0u64);
-    match seeded.ok {
+    transition seeded.ok {
         false -> seeded,
         true -> closure_bfs_loop(domains, req_edges, out_buf, 0u64, seeded.len, 0u64, fuel)
     }
@@ -367,8 +383,9 @@ machine check_routed_domains_loop(
     index: u64
 ) -> LookupU64
     requires index <= req_len
-    terminates by req_len - index {
-    match index < req_len {
+    terminates by req_len - index
+{
+    let outcome: LookupU64 = match index < req_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match index < required_ids.length {
@@ -435,7 +452,8 @@ machine check_routed_domains_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `unauthorized_routed_domain` with lazy delivered-closure computation.
@@ -448,7 +466,7 @@ public machine find_unauthorized_routed_domain(
     deliv_buf: @mutable [u64],
     fuel: u64
 ) -> LookupU64 {
-    match required_seeds.length == 0u64 {
+    let outcome: LookupU64 = match required_seeds.length == 0u64 {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
             let req_res: ClosureCollectResult = domain_closure_collect(domains, req_edges, required_seeds, req_buf, fuel);
@@ -457,5 +475,6 @@ public machine find_unauthorized_routed_domain(
                 true -> check_routed_domains_loop(domains, req_edges, @req_buf[..], req_res.len, delivered_seeds, deliv_buf, false, 0u64, fuel, 0u64)
             }
         }
-    }
+    };
+    outcome
 }

@@ -130,7 +130,7 @@ public data ConstructResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -148,15 +148,17 @@ machine find_template_param(
         name_hash: u64
     ) -> u32
         requires index <= params.length
-        terminates by params.length - index {
-        match index == params.length {
+        terminates by params.length - index
+    {
+        let outcome: u32 = match index == params.length {
             true -> TE_ABSENT,
             false ->
                 match params[index].name_hash == name_hash {
                     true -> clamp_u64_to_u32(index),
                     false -> scan(params, index + 1u64, name_hash)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -172,15 +174,17 @@ machine is_invocation_lifetime(
         lifetime_hash: u64
     ) -> bool8
         requires index <= lifetimes.length
-        terminates by lifetimes.length - index {
-        match index == lifetimes.length {
+        terminates by lifetimes.length - index
+    {
+        let outcome: bool8 = match index == lifetimes.length {
             true -> false,
             false ->
                 match lifetimes[index] == lifetime_hash {
                     true -> true,
                     false -> scan(lifetimes, index + 1u64, lifetime_hash)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,8 +199,9 @@ machine push_u32_checked(
     value: u32
 ) -> PushLenResult
     requires stack_len <= stack.length
-    ensures result.len <= stack.length {
-    match value == TE_ABSENT {
+    ensures result.len <= stack.length
+{
+    let outcome: PushLenResult = match value == TE_ABSENT {
         true -> PushLenResult { ok: true, len: stack_len },
         false ->
             match stack_len < stack.length {
@@ -206,7 +211,8 @@ machine push_u32_checked(
                 },
                 false -> PushLenResult { ok: false, len: stack_len }
             }
-    }
+    };
+    outcome
 }
 
 machine push_arg_handles_checked(
@@ -217,7 +223,8 @@ machine push_arg_handles_checked(
     stack_len: u64
 ) -> PushLenResult
     requires start <= 4294967295u64 && count <= 4294967295u64 && stack_len <= stack.length
-    ensures result.len <= stack.length {
+    ensures result.len <= stack.length
+{
     push_step(arg_handles, start, count, 0u64, stack, stack_len)
 
     machine push_step(
@@ -230,8 +237,9 @@ machine push_arg_handles_checked(
     ) -> PushLenResult
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && stack_len <= stack.length
         ensures result.len <= stack.length
-        terminates by count - offset {
-        match offset == count {
+        terminates by count - offset
+    {
+        let outcome: PushLenResult = match offset == count {
             true -> PushLenResult { ok: true, len: stack_len },
             false -> {
                 let position: u64 = start + offset;
@@ -246,7 +254,8 @@ machine push_arg_handles_checked(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -264,7 +273,7 @@ public machine has_binder_mention(
     step_budget: u64
 ) -> bool8 {
     let seeded: PushLenResult = push_u32_checked(work_stack, 0u64, root);
-    match seeded.ok {
+    transition seeded.ok {
         false -> true,
         true -> drain(types, arg_handles, params, invocation_lifetimes, work_stack, seeded.len, step_budget)
     }
@@ -278,10 +287,11 @@ public machine has_binder_mention(
         top_idx: u64
     ) -> PushLenResult
         requires top_idx <= work_stack.length
-        ensures result.len <= work_stack.length {
+        ensures result.len <= work_stack.length
+    {
         let hit: PushLenResult = PushLenResult { ok: false, len: top_idx };
         let keep: PushLenResult = PushLenResult { ok: true, len: top_idx };
-        match node.kind {
+        let outcome: PushLenResult = match node.kind {
             0u32 ->
                 match find_template_param(params, node.name_hash) != TE_ABSENT {
                     true -> hit,
@@ -316,7 +326,8 @@ public machine has_binder_mention(
                 }
             },
             _ -> keep
-        }
+        };
+        outcome
     }
 
     machine drain(
@@ -329,8 +340,9 @@ public machine has_binder_mention(
         budget: u64
     ) -> bool8
         requires stack_len <= work_stack.length
-        terminates by budget {
-        match {
+        terminates by budget
+    {
+        let outcome: bool8 = match {
             stack_len == 0u64 -> false,
             budget == 0u64 -> true,
             _ -> {
@@ -347,7 +359,8 @@ public machine has_binder_mention(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -356,7 +369,7 @@ public machine classify_constructor_head(
     types: @[TypeNode]
 ) -> ConstructorHead {
     let index: u64 = handle as u64;
-    match index >= types.length {
+    let outcome: ConstructorHead = match index >= types.length {
         true -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 },
         false -> {
             let node: TypeNode = types[index];
@@ -386,7 +399,8 @@ public machine classify_constructor_head(
                 _ -> ConstructorHead { kind: HEAD_UNKNOWN, detail: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine distinct_constructors(
@@ -396,7 +410,7 @@ public machine distinct_constructors(
 ) -> bool8 {
     let ah: ConstructorHead = classify_constructor_head(actual, types);
     let ph: ConstructorHead = classify_constructor_head(pattern, types);
-    match ah.kind == HEAD_UNKNOWN || ph.kind == HEAD_UNKNOWN {
+    transition ah.kind == HEAD_UNKNOWN || ph.kind == HEAD_UNKNOWN {
         true -> false,
         false -> ah.kind != ph.kind || ah.detail != ph.detail
     }
@@ -409,14 +423,15 @@ machine equal_closed_type(
 ) -> bool8 {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
-    match li < types.length && ri < types.length {
+    let outcome: bool8 = match li < types.length && ri < types.length {
         true -> {
             let ln: TypeNode = types[li];
             let rn: TypeNode = types[ri];
             ln.closed_identity != TE_ABSENT && ln.closed_identity == rn.closed_identity
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine push_match_item(
@@ -425,14 +440,16 @@ machine push_match_item(
     item: MatchWorkItem
 ) -> PushLenResult
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length {
-    match work_len < worklist.length {
+    ensures result.len <= worklist.length
+{
+    let outcome: PushLenResult = match work_len < worklist.length {
         true -> {
             worklist[work_len] = item;
             PushLenResult { ok: true, len: work_len + 1u64 }
         },
         false -> PushLenResult { ok: false, len: work_len }
-    }
+    };
+    outcome
 }
 
 machine push_app_arg_items(
@@ -446,7 +463,8 @@ machine push_app_arg_items(
     work_len: u64
 ) -> PushLenResult
     requires p_start <= 4294967295u64 && a_start <= 4294967295u64 && spec_start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result.len <= worklist.length {
+    ensures result.len <= worklist.length
+{
     push_step(p_start, a_start, spec_start, count, count, arg_handles, param_specs, worklist, work_len)
 
     machine push_step(
@@ -467,8 +485,9 @@ machine push_app_arg_items(
             && remaining <= count
             && work_len <= worklist.length
         ensures result.len <= worklist.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: PushLenResult = match remaining == 0u64 {
             true -> PushLenResult { ok: true, len: work_len },
             false -> {
                 let offset: u64 = remaining - 1u64;
@@ -501,7 +520,8 @@ machine push_app_arg_items(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -510,9 +530,10 @@ machine bind_int_slot(
     pos_idx: u64,
     value: i64
 ) -> u32
-    requires pos_idx < bindings.length {
+    requires pos_idx < bindings.length
+{
     let existing: BindingSlot = bindings[pos_idx];
-    match existing.tag {
+    let outcome: u32 = match existing.tag {
         0u32 -> {
             bindings[pos_idx] = BindingSlot {
                 tag: BINDING_INT,
@@ -528,7 +549,8 @@ machine bind_int_slot(
                 false -> MATCH_ERR_CONFLICT
             },
         _ -> MATCH_ERR_KIND_MISMATCH
-    }
+    };
+    outcome
 }
 
 machine bind_bool_slot(
@@ -536,9 +558,10 @@ machine bind_bool_slot(
     pos_idx: u64,
     value: bool8
 ) -> u32
-    requires pos_idx < bindings.length {
+    requires pos_idx < bindings.length
+{
     let existing: BindingSlot = bindings[pos_idx];
-    match existing.tag {
+    let outcome: u32 = match existing.tag {
         0u32 -> {
             bindings[pos_idx] = BindingSlot {
                 tag: BINDING_BOOL,
@@ -554,7 +577,8 @@ machine bind_bool_slot(
                 false -> MATCH_ERR_CONFLICT
             },
         _ -> MATCH_ERR_KIND_MISMATCH
-    }
+    };
+    outcome
 }
 
 data MatchStepOutcome [copy] {
@@ -568,8 +592,9 @@ machine match_fixed_len_item(
     params: @[TemplateParam],
     bindings: @mutable [BindingSlot]
 ) -> u32
-    requires params.length <= bindings.length {
-    match pnode.length_is_param {
+    requires params.length <= bindings.length
+{
+    let outcome: u32 = match pnode.length_is_param {
         false ->
             match pnode.length_value == anode.length_value {
                 true -> MATCH_OK,
@@ -589,7 +614,8 @@ machine match_fixed_len_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_const_int_item(
@@ -600,9 +626,10 @@ machine match_const_int_item(
     params: @[TemplateParam],
     bindings: @mutable [BindingSlot]
 ) -> u32
-    requires params.length <= bindings.length {
+    requires params.length <= bindings.length
+{
     let si: u64 = spec_index as u64;
-    match si >= param_specs.length || !anode.is_int_literal {
+    let outcome: u32 = match si >= param_specs.length || !anode.is_int_literal {
         true -> MATCH_ERR_OPEN_LEAF,
         false -> {
             let spec: ConstructorParamSpec = param_specs[si];
@@ -625,7 +652,8 @@ machine match_const_int_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_const_bool_item(
@@ -634,8 +662,9 @@ machine match_const_bool_item(
     params: @[TemplateParam],
     bindings: @mutable [BindingSlot]
 ) -> u32
-    requires params.length <= bindings.length {
-    match !anode.is_bool_literal {
+    requires params.length <= bindings.length
+{
+    let outcome: u32 = match !anode.is_bool_literal {
         true -> MATCH_ERR_OPEN_LEAF,
         false -> {
             let pos_idx: u64 = find_template_param(params, pnode.name_hash) as u64;
@@ -652,7 +681,8 @@ machine match_const_bool_item(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_type_leaf_item(
@@ -663,9 +693,10 @@ machine match_type_leaf_item(
     params: @[TemplateParam],
     bindings: @mutable [BindingSlot]
 ) -> u32
-    requires params.length <= bindings.length {
+    requires params.length <= bindings.length
+{
     let pos_idx: u64 = find_template_param(params, pnode.name_hash) as u64;
-    match pos_idx < params.length {
+    let outcome: u32 = match pos_idx < params.length {
         false ->
             match equal_closed_type(item.pattern_handle, item.actual_handle, types) {
                 true -> MATCH_OK,
@@ -699,7 +730,8 @@ machine match_type_leaf_item(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine match_type_app_item(
@@ -711,9 +743,10 @@ machine match_type_app_item(
     top_idx: u64
 ) -> MatchStepOutcome
     requires top_idx <= worklist.length
-    ensures result.next_len <= worklist.length {
+    ensures result.next_len <= worklist.length
+{
     let actual_is_app: bool8 = anode.kind == TYPE_KIND_GENERIC || anode.kind == TYPE_KIND_DOMAIN_CONSTRAINED;
-    match {
+    let outcome: MatchStepOutcome = match {
         !actual_is_app || pnode.decl_id == TE_ABSENT || pnode.decl_id != anode.decl_id -> MatchStepOutcome { status: MATCH_ERR_CONSTRUCTOR, next_len: top_idx },
         pnode.arg_count != anode.arg_count || pnode.arg_count != pnode.param_spec_count -> MatchStepOutcome { status: MATCH_ERR_ARITY, next_len: top_idx },
         (pnode.element_or_carrier == TE_ABSENT) != (anode.element_or_carrier == TE_ABSENT) ->
@@ -753,7 +786,8 @@ machine match_type_app_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_match_type_item(
@@ -770,8 +804,9 @@ machine step_match_type_item(
     top_idx: u64
 ) -> MatchStepOutcome
     requires params.length <= bindings.length && top_idx <= worklist.length
-    ensures result.next_len <= worklist.length {
-    match pnode.kind {
+    ensures result.next_len <= worklist.length
+{
+    let outcome: MatchStepOutcome = match pnode.kind {
         3u32 -> {
             let lt_ok: bool8 = match pnode.has_lifetime {
                 true -> is_invocation_lifetime(invocation_lifetimes, pnode.lifetime_hash),
@@ -865,7 +900,8 @@ machine step_match_type_item(
                 true -> MatchStepOutcome { status: MATCH_OK, next_len: top_idx },
                 false -> MatchStepOutcome { status: MATCH_ERR_OPEN_LEAF, next_len: top_idx }
             }
-    }
+    };
+    outcome
 }
 
 // Iterative structural type matcher mirroring type_structure.rs + applications.rs:
@@ -883,7 +919,8 @@ public machine match_type_structure(
     worklist: @mutable [MatchWorkItem],
     step_budget: u64
 ) -> u32
-    requires params.length <= bindings.length {
+    requires params.length <= bindings.length
+{
     let seeded: PushLenResult = push_match_item(
         worklist,
         0u64,
@@ -894,7 +931,7 @@ public machine match_type_structure(
             spec_index: TE_ABSENT
         }
     );
-    match seeded.ok {
+    transition seeded.ok {
         false -> MATCH_ERR_OPEN_LEAF,
         true -> drain_match(types, arg_handles, param_specs, params, invocation_lifetimes, bindings, worklist, seeded.len, step_budget)
     }
@@ -911,8 +948,9 @@ public machine match_type_structure(
         budget: u64
     ) -> u32
         requires params.length <= bindings.length && work_len <= worklist.length
-        terminates by budget {
-        match {
+        terminates by budget
+    {
+        let outcome: u32 = match {
             work_len == 0u64 -> MATCH_OK,
             budget == 0u64 -> MATCH_ERR_OPEN_LEAF,
             _ -> {
@@ -962,7 +1000,8 @@ public machine match_type_structure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -972,14 +1011,16 @@ machine push_construct_step(
     step: ConstructStep
 ) -> PushLenResult
     requires step_len <= steps.length
-    ensures result.len <= steps.length {
-    match step_len < steps.length {
+    ensures result.len <= steps.length
+{
+    let outcome: PushLenResult = match step_len < steps.length {
         true -> {
             steps[step_len] = step;
             PushLenResult { ok: true, len: step_len + 1u64 }
         },
         false -> PushLenResult { ok: false, len: step_len }
-    }
+    };
+    outcome
 }
 
 data ConstructStepOutcome [copy] {
@@ -993,7 +1034,8 @@ machine construct_result_err(
     status: u32,
     out_len: u64
 ) -> ConstructResult
-    ensures result.next_arena_len == out_len {
+    ensures result.next_arena_len == out_len
+{
     ConstructResult { status: status, handle: TE_ABSENT, next_arena_len: out_len }
 }
 
@@ -1003,7 +1045,8 @@ machine construct_step_fail(
     step_len: u64,
     val_len: u64
 ) -> ConstructStepOutcome
-    ensures result.next_out_len == out_len && result.next_step_len == step_len && result.next_val_len == val_len {
+    ensures result.next_out_len == out_len && result.next_step_len == step_len && result.next_val_len == val_len
+{
     ConstructStepOutcome {
         status: status,
         next_out_len: out_len,
@@ -1021,9 +1064,10 @@ machine push_emit_then_visit(
     val_len: u64
 ) -> ConstructStepOutcome
     requires top_idx <= steps.length
-    ensures result.next_step_len <= steps.length && result.next_out_len == out_len && result.next_val_len == val_len {
+    ensures result.next_step_len <= steps.length && result.next_out_len == out_len && result.next_val_len == val_len
+{
     let s1: PushLenResult = push_construct_step(steps, top_idx, emit_step);
-    match s1.ok {
+    let outcome: ConstructStepOutcome = match s1.ok {
         false -> construct_step_fail(CONSTRUCT_ERROR, out_len, top_idx, val_len),
         true -> {
             let s2: PushLenResult = push_construct_step(
@@ -1048,7 +1092,8 @@ machine push_emit_then_visit(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_constructed_type_node(
@@ -1064,8 +1109,9 @@ machine emit_constructed_type_node(
     val_len: u64
 ) -> ConstructStepOutcome
     requires out_len <= out_types.length && val_len <= value_stack.length
-    ensures result.next_out_len <= out_types.length && result.next_step_len == top_idx && result.next_val_len == val_len {
-    match val_len == 0u64 || out_len >= out_types.length || out_len >= 4294967295u64 {
+    ensures result.next_out_len <= out_types.length && result.next_step_len == top_idx && result.next_val_len == val_len
+{
+    let outcome: ConstructStepOutcome = match val_len == 0u64 || out_len >= out_types.length || out_len >= 4294967295u64 {
         true -> construct_step_fail(CONSTRUCT_ERROR, out_len, top_idx, val_len),
         false -> {
             let elem: u32 = value_stack[val_len - 1u64];
@@ -1099,7 +1145,8 @@ machine emit_constructed_type_node(
                 next_val_len: val_len
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_construct_visit_leaf(
@@ -1113,9 +1160,10 @@ machine step_construct_visit_leaf(
     val_len: u64
 ) -> ConstructStepOutcome
     requires params.length <= bindings.length && val_len <= value_stack.length
-    ensures result.next_out_len == out_len && result.next_step_len == top_idx && result.next_val_len <= value_stack.length {
+    ensures result.next_out_len == out_len && result.next_step_len == top_idx && result.next_val_len <= value_stack.length
+{
     let pos_idx: u64 = find_template_param(params, pnode.name_hash) as u64;
-    match pos_idx < params.length {
+    let outcome: ConstructStepOutcome = match pos_idx < params.length {
         false ->
             match pnode.closed_identity != TE_ABSENT && pattern_handle != TE_ABSENT {
                 false -> construct_step_fail(CONSTRUCT_ERROR, out_len, top_idx, val_len),
@@ -1156,7 +1204,8 @@ machine step_construct_visit_leaf(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine step_construct_visit_fixed_array(
@@ -1169,8 +1218,9 @@ machine step_construct_visit_fixed_array(
     val_len: u64
 ) -> ConstructStepOutcome
     requires params.length <= bindings.length && top_idx <= steps.length
-    ensures result.next_step_len <= steps.length && result.next_out_len == out_len && result.next_val_len == val_len {
-    match pnode.length_is_param {
+    ensures result.next_step_len <= steps.length && result.next_out_len == out_len && result.next_val_len == val_len
+{
+    let outcome: ConstructStepOutcome = match pnode.length_is_param {
         false ->
             push_emit_then_visit(
                 steps,
@@ -1220,7 +1270,8 @@ machine step_construct_visit_fixed_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_construct_visit(
@@ -1236,9 +1287,10 @@ machine step_construct_visit(
     val_len: u64
 ) -> ConstructStepOutcome
     requires params.length <= bindings.length && top_idx <= steps.length && val_len <= value_stack.length
-    ensures result.next_out_len == out_len && result.next_step_len <= steps.length && result.next_val_len <= value_stack.length {
+    ensures result.next_out_len == out_len && result.next_step_len <= steps.length && result.next_val_len <= value_stack.length
+{
     let pi: u64 = pattern_handle as u64;
-    match pi >= types.length {
+    let outcome: ConstructStepOutcome = match pi >= types.length {
         true -> construct_step_fail(CONSTRUCT_ERROR, out_len, top_idx, val_len),
         false -> {
             let pnode: TypeNode = types[pi];
@@ -1289,7 +1341,8 @@ machine step_construct_visit(
                 _ -> construct_step_fail(CONSTRUCT_ERROR, out_len, top_idx, val_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative bottom-up structural reconstruction into `out_types` using an explicit
@@ -1307,7 +1360,8 @@ public machine construct_type_structure(
     step_budget: u64
 ) -> ConstructResult
     requires params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length {
+    ensures result.next_arena_len <= out_types.length
+{
     let seeded: PushLenResult = push_construct_step(
         steps,
         0u64,
@@ -1320,7 +1374,7 @@ public machine construct_type_structure(
             length_value: 0i64
         }
     );
-    match seeded.ok {
+    transition seeded.ok {
         false -> construct_result_err(CONSTRUCT_ERROR, out_len),
         true -> drain_construct(types, params, invocation_lifetimes, bindings, out_types, out_len, steps, seeded.len, value_stack, 0u64, step_budget)
     }
@@ -1340,8 +1394,9 @@ public machine construct_type_structure(
     ) -> ConstructResult
         requires params.length <= bindings.length && out_len <= out_types.length && step_len <= steps.length && val_len <= value_stack.length
         ensures result.next_arena_len <= out_types.length
-        terminates by budget {
-        match {
+        terminates by budget
+    {
+        let selected_outcome: ConstructResult = match {
             step_len == 0u64 ->
                 match val_len > 0u64 {
                     true -> ConstructResult {
@@ -1403,6 +1458,7 @@ public machine construct_type_structure(
                         )
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }

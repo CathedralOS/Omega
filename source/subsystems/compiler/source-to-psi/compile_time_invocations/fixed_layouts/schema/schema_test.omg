@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_checked_schema_record_and_inactive_tails()
     satisfies CompileTimeFixedLayoutsSchemaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high_id: u64 = 18446744073709551615u64;
     let fields_in: [|s|::InputSchemaField; 2] = [
         |s|::InputSchemaField {
@@ -110,7 +112,8 @@ public machine test_checked_schema_record_and_inactive_tails()
 
 public machine test_checked_schema_sum_mixed_and_capacity_errors()
     satisfies CompileTimeFixedLayoutsSchemaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields_empty: [|s|::InputSchemaField; 0] = [];
     let fields_one: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 1u64, byte_size: 4u64, byte_alignment: 4u64, has_identity: true, identity: 42u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: |s|::LAYOUT_SOURCE_DEFAULT }];
     let case_pf_in: [|s|::InputSchemaField; 1] = [|s|::InputSchemaField { key: 101u64, byte_size: 2u64, byte_alignment: 2u64, has_identity: true, identity: 5u64, kind: |s|::FIELD_KIND_SCALAR, layout_source: |s|::LAYOUT_SOURCE_SCALAR }];
@@ -215,7 +218,8 @@ public machine test_checked_schema_sum_mixed_and_capacity_errors()
 
 public machine test_recast_storage_traversal_and_cycles()
     satisfies CompileTimeFixedLayoutsSchemaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Graph:
     // 0: constrained wrapper -> canonical_id = 1
     // 1: Named/Generic with members [0..3]: member0(non-erased -> 2), member1(erased -> 4), member2(non-erased -> 5)
@@ -347,7 +351,8 @@ public machine test_recast_storage_traversal_and_cycles()
 
 public machine test_rejects_invalid_tags_wrapping_spans_and_unknown_type_ref_kind()
     satisfies CompileTimeFixedLayoutsSchemaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_fields: [|s|::InputSchemaField; 0] = [];
     let empty_cases: [|s|::InputSchemaCase; 0] = [];
     let empty_ret: [u64; 0] = [];
@@ -442,8 +447,9 @@ machine fill_wide_recast_graph(
     index: u64
 )
     requires nodes.length == 162u64 && members.length == 160u64 && index <= 160u64
-    terminates by 160u64 - index {
-    transition index < 160u64 {
+    terminates by 160u64 - index
+{
+    match index < 160u64 {
         false -> {},
         true -> {
             let node_idx: u64 = index + 1u64;
@@ -462,12 +468,13 @@ machine fill_wide_recast_graph(
             };
             fill_wide_recast_graph(nodes, members, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_recast_storage_unbounded_stack_and_indexed_dfs()
     satisfies CompileTimeFixedLayoutsSchemaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wide closed data root (node 0) with 160 non-erased LayoutStorage members (> MAX_RECAST_STACK = 128),
     // each pointing to shared terminal node 161 (tests stack depth > 128 and shared-node deduplication).
     mutable nodes: [|s|::TypeRefNode; 162];

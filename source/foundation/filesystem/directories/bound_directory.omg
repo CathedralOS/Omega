@@ -37,7 +37,8 @@ public machine plan_bound_parent(
     relative: @[u8],
     reject_colon: bool8
 ) -> ParentSplitResult
-    reaches none {
+    reaches none
+{
     let invalid: ParentSplitResult = ParentSplitResult {
         status: BOUND_ERR_INVALID_INPUT,
         uses_borrowed_root: false,
@@ -46,10 +47,11 @@ public machine plan_bound_parent(
         leaf_start: 0u64,
         leaf_len: 0u64
     };
-    match !|dm|::valid_components(relative, reject_colon) {
+    let outcome: ParentSplitResult = match !|dm|::valid_components(relative, reject_colon) {
         true -> invalid,
         false -> scan_slashes(relative, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan_slashes(
         slice: @[u8],
@@ -58,7 +60,8 @@ public machine plan_bound_parent(
         leaf_start: u64
     ) -> ParentSplitResult
         requires index <= slice.length && leaf_start <= index && slash_count <= index
-        terminates by slice.length - index {
+        terminates by slice.length - index
+    {
         transition index < slice.length {
             false ->
                 ParentSplitResult {
@@ -69,11 +72,23 @@ public machine plan_bound_parent(
                     leaf_start: leaf_start,
                     leaf_len: slice.length - leaf_start
                 },
-            true ->
-                match slice[index] == 47u8 {
-                    true -> scan_slashes(slice, index + 1u64, slash_count + 1u64, index + 1u64),
-                    false -> scan_slashes(slice, index + 1u64, slash_count, leaf_start)
-                }
+            true -> scan_slashes_advance(slice, index, slash_count, leaf_start)
+        }
+
+        machine scan_slashes_advance(
+            slice: @[u8],
+            index: u64,
+            slash_count: u64,
+            leaf_start: u64
+        ) -> ParentSplitResult
+            requires index <= slice.length && leaf_start <= index && slash_count <= index
+            terminates by slice.length - index
+            requires index < slice.length
+        {
+            transition slice[index] == 47u8 {
+                true -> scan_slashes(slice, index + 1u64, slash_count + 1u64, index + 1u64),
+                false -> scan_slashes(slice, index + 1u64, slash_count, leaf_start)
+            }
         }
     }
 }
@@ -84,8 +99,9 @@ public machine verify_bound_open_read(
     pre_metadata_is_file: bool8,
     opened_handle_is_file: bool8
 ) -> u8
-    reaches none {
-    match pre_metadata_is_file && opened_handle_is_file {
+    reaches none
+{
+    transition pre_metadata_is_file && opened_handle_is_file {
         true -> BOUND_OK,
         false -> BOUND_ERR_NOT_REGULAR_FILE
     }
@@ -98,15 +114,17 @@ public machine verify_bound_open_write(
     pre_metadata_is_file: bool8,
     opened_handle_is_file: bool8
 ) -> u8
-    reaches none {
-    match pre_entry_exists && !pre_metadata_is_file {
+    reaches none
+{
+    let outcome: u8 = match pre_entry_exists && !pre_metadata_is_file {
         true -> BOUND_ERR_NOT_REGULAR_FILE,
         false ->
             match opened_handle_is_file {
                 true -> BOUND_OK,
                 false -> BOUND_ERR_NOT_REGULAR_FILE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BoundDirectory::resolve_regular_file_path`: requires canonical host
@@ -115,8 +133,9 @@ public machine verify_resolved_regular_file(
     canonical_within_host_root: bool8,
     same_os_handle_identity: bool8
 ) -> u8
-    reaches none {
-    match canonical_within_host_root && same_os_handle_identity {
+    reaches none
+{
+    transition canonical_within_host_root && same_os_handle_identity {
         true -> BOUND_OK,
         false -> BOUND_ERR_PERMISSION_DENIED
     }
@@ -130,8 +149,9 @@ public machine classify_bound_directory_entry(
     is_dir: bool8,
     is_file: bool8
 ) -> StagedEntryDecision
-    reaches none {
-    match !is_utf8_name {
+    reaches none
+{
+    let outcome: StagedEntryDecision = match !is_utf8_name {
         true -> StagedEntryDecision { status: BOUND_ERR_INVALID_INPUT, entry_kind: 0u8 },
         false ->
             match is_symlink {
@@ -146,5 +166,6 @@ public machine classify_bound_directory_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

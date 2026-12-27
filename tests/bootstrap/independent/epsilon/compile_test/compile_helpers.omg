@@ -18,14 +18,15 @@ public machine file_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(file_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(file_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::metadata_path(file_path as + |paths|::Path) {
                 |fs|::MetadataResult::Ok { .. } -> true,
                 |fs|::MetadataResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine ensure_directory(
@@ -33,14 +34,15 @@ public machine ensure_directory(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(directory_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
                 |fs|::UnitResult::Ok -> true,
                 |fs|::UnitResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine write_suffixed_file(
@@ -54,7 +56,7 @@ public machine write_suffixed_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
             match |byte_buffer|::buffer_push_slice(move name_init, artifact_name) {
@@ -77,7 +79,8 @@ public machine write_suffixed_file(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine write_named_file(
         directory: @[u8],
@@ -89,7 +92,7 @@ public machine write_suffixed_file(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match |byte_buffer|::join_path(directory, file_name, move path_init) {
@@ -105,7 +108,8 @@ public machine write_suffixed_file(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -120,7 +124,7 @@ public machine read_repo_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let selected_outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as rel_init } ->
             match |byte_buffer|::join_path(relative_prefix, relative_tail, move rel_init) {
@@ -136,7 +140,8 @@ public machine read_repo_file(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine read_from_root(
         repo_root: @[u8],
@@ -148,7 +153,7 @@ public machine read_repo_file(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as full_init } ->
                 match |byte_buffer|::join_path(repo_root, relative_path, move full_init) {
@@ -164,7 +169,8 @@ public machine read_repo_file(
                         append_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_file_exact(
@@ -176,10 +182,11 @@ public machine read_repo_file(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as scratch_init } -> blocks? append_from_scratch(path, move scratch_init, move output)
-        }
+        };
+        outcome
     }
 
     machine append_from_scratch(
@@ -192,7 +199,7 @@ public machine read_repo_file(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |byte_buffer|::read_file_exact(path, move scratch_init) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |byte_buffer|::read_file_exact(path, move scratch_init) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -204,7 +211,8 @@ public machine read_repo_file(
                 |byte_buffer|::buffer_close(move loaded_buffer);
                 pushed
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -247,13 +255,13 @@ public machine resolve_stage_binary(
     crashes? Abort {
     mutable active_output: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_output);
-    transition |byte_buffer|::join_path(directory, binary_name, move active_output) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::join_path(directory, binary_name, move active_output) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as plain_path } -> {
             let raw_plain: @[u8] = |pages|::as_slice::<u8>(@plain_path.run);
             let limit_plain: u64 = |byte_buffer|::min_u64(plain_path.length, raw_plain.length);
             let exists_plain: bool8 = blocks? file_exists(@raw_plain[0..limit_plain]);
-            transition exists_plain || host_kind != |process_mod|::HOST_WINDOWS_X64 {
+            match exists_plain || host_kind != |process_mod|::HOST_WINDOWS_X64 {
                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move plain_path },
                 false ->
                     match |byte_buffer|::buffer_push_slice(move plain_path, ".exe") {
@@ -262,7 +270,7 @@ public machine resolve_stage_binary(
                             let raw_exe: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                             let limit_exe: u64 = |byte_buffer|::min_u64(exe_path.length, raw_exe.length);
                             let exists_exe: bool8 = blocks? file_exists(@raw_exe[0..limit_exe]);
-                            transition exists_exe {
+                            match exists_exe {
                                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move exe_path },
                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move exe_path }
                             }
@@ -270,7 +278,8 @@ public machine resolve_stage_binary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine observe_executable(
@@ -287,7 +296,7 @@ public machine observe_executable(
     |byte_buffer|::buffer_clear(@mutable active_output);
     let empty_args: [@[u8]; 0] = [];
     let proc_result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(executable, @empty_args[..], payload, 0u64);
-    transition proc_result.ok && proc_result.exit_code == 0u32 {
+    let selected_outcome: |byte_buffer|::BufferGrowOutcome = match proc_result.ok && proc_result.exit_code == 0u32 {
         false -> {
             |process_mod|::release_process_result(move proc_result);
             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
@@ -299,7 +308,8 @@ public machine observe_executable(
             |process_mod|::release_process_result(move proc_result);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine observe_and_check_equal(
@@ -312,7 +322,7 @@ public machine observe_and_check_equal(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
             match blocks? observe_executable(executable, payload, move out_init) {
@@ -328,7 +338,8 @@ public machine observe_and_check_equal(
                     matched
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine compile_delta_artifact(
@@ -350,7 +361,7 @@ public machine compile_delta_artifact(
     mutable active_path_out: |byte_buffer|::ByteBuffer = move exe_path_out;
     |byte_buffer|::buffer_clear(@mutable active_path_out);
     let wrote_delta: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".delta", delta_source);
-    transition wrote_delta {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match wrote_delta {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
         true ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -364,14 +375,15 @@ public machine compile_delta_artifact(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                             let step_ok: bool8 = blocks? execute_delta_and_gamma(work_dir, delta_exe, gamma_exe, host_kind, artifact_name, @request_buffer);
                             |byte_buffer|::buffer_close(move request_buffer);
-                            transition step_ok {
+                            match step_ok {
                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
                                 true -> |byte_buffer|::join_path(work_dir, artifact_name, move active_path_out)
                             }
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine execute_delta_and_gamma(
         work_dir: @[u8],
@@ -390,13 +402,13 @@ public machine compile_delta_artifact(
         let req_limit: u64 = |byte_buffer|::min_u64(request_buffer.length, req_raw.length);
         let req_slice: @[u8] = @req_raw[0..req_limit];
         let wrote_req: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
-        transition wrote_req {
+        let outcome: bool8 = match wrote_req {
             false -> false,
             true -> {
                 let empty_args: [@[u8]; 0] = [];
                 let delta_result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(delta_exe, @empty_args[..], req_slice, 0u64);
                 let delta_ok: bool8 = delta_result.ok && delta_result.exit_code == 0u32 && delta_result.stderr.length == 0u64;
-                transition delta_ok {
+                match delta_ok {
                     false -> {
                         |process_mod|::release_process_result(move delta_result);
                         false
@@ -408,7 +420,8 @@ public machine compile_delta_artifact(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine realize_gamma_output(
@@ -425,7 +438,7 @@ public machine compile_delta_artifact(
         crashes? Abort {
         let gamma_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_source_buffer.run);
         let gamma_limit: u64 = |byte_buffer|::min_u64(gamma_source_buffer.length, gamma_raw.length);
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as bin_init } ->
                 match blocks? |process_mod|::build_gamma_artifact(work_dir, gamma_exe, @gamma_raw[0..gamma_limit], artifact_name, host_kind, move bin_init) {
@@ -438,7 +451,8 @@ public machine compile_delta_artifact(
                         true
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -457,7 +471,7 @@ public machine compile_epsilon_module(
     mutable active_generated: |byte_buffer|::ByteBuffer = move generated_out;
     |byte_buffer|::buffer_clear(@mutable active_generated);
     let wrote_src: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
-    transition wrote_src {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match wrote_src {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_generated },
         true ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -473,7 +487,7 @@ public machine compile_epsilon_module(
                             let obs_limit: u64 = |byte_buffer|::min_u64(obs_buffer.length, obs_raw.length);
                             let obs_slice: @[u8] = @obs_raw[0..obs_limit];
                             let wrote_obs: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
-                            transition wrote_obs && obs_slice.length >= 9u64 && |byte_buffer|::bytes_starts_with(obs_slice, "compiled\n") {
+                            match wrote_obs && obs_slice.length >= 9u64 && |byte_buffer|::bytes_starts_with(obs_slice, "compiled\n") {
                                 false -> {
                                     |byte_buffer|::buffer_close(move obs_buffer);
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_generated }
@@ -490,7 +504,8 @@ public machine compile_epsilon_module(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine compile_storage_program(
@@ -516,7 +531,7 @@ public machine compile_storage_program(
     mutable active_path_out: |byte_buffer|::ByteBuffer = move exe_path_out;
     |byte_buffer|::buffer_clear(@mutable active_path_out);
     let wrote_src: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
-    transition wrote_src {
+    let selected_outcome: |byte_buffer|::BufferGrowOutcome = match wrote_src {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
         true ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -547,7 +562,8 @@ public machine compile_storage_program(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine finish_storage_compile(
         repo_root: @[u8],
@@ -572,7 +588,7 @@ public machine compile_storage_program(
         let obs_limit: u64 = |byte_buffer|::min_u64(obs_buffer.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_limit];
         let wrote_obs: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
-        transition wrote_obs {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match wrote_obs {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
             true ->
                 match |composition_mod|::decode_module(obs_slice) {
@@ -619,7 +635,8 @@ public machine compile_storage_program(
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
                     |composition_mod|::DecodeModuleOutcome::Invalid -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -639,7 +656,7 @@ public machine run_epsilon_reference(
     crashes? Abort {
     mutable active_reply: |byte_buffer|::ByteBuffer = move reply_out;
     |byte_buffer|::buffer_clear(@mutable active_reply);
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_reply },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
             match |composition_mod|::epsilon_request(closure, epsilon_source, stdin_bytes, move req_init) {
@@ -652,7 +669,7 @@ public machine run_epsilon_reference(
                     let req_limit: u64 = |byte_buffer|::min_u64(req_buffer.length, req_raw.length);
                     let req_slice: @[u8] = @req_raw[0..req_limit];
                     let wrote_req: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
-                    transition wrote_req {
+                    match wrote_req {
                         false -> {
                             |byte_buffer|::buffer_close(move req_buffer);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_reply }
@@ -676,7 +693,8 @@ public machine run_epsilon_reference(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine check_reference_equal(
@@ -693,7 +711,7 @@ public machine check_reference_equal(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as reply_init } ->
             match blocks? run_epsilon_reference(work_dir, evaluator_exe, closure, epsilon_source, stdin_bytes, artifact_name, move reply_init) {
@@ -709,7 +727,8 @@ public machine check_reference_equal(
                     matched
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine check_compiled_and_reference(
@@ -749,7 +768,7 @@ public machine check_rejection_pair(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition expected_offset <= 4294967295u64 {
+    let outcome: bool8 = match expected_offset <= 4294967295u64 {
         false -> false,
         true ->
             match |byte_buffer|::buffer_open(64u64) {
@@ -765,7 +784,7 @@ public machine check_rejection_pair(
                             let limit: u64 = |byte_buffer|::min_u64(text_buffer.length, raw.length);
                             let text_ok: bool8 = blocks? observe_and_check_equal(compiler_exe, invalid_source, @raw[0..limit]);
                             |byte_buffer|::buffer_close(move text_buffer);
-                            transition text_ok {
+                            match text_ok {
                                 false -> false,
                                 true -> {
                                     let offset_u32: u32 = expected_offset as u32;
@@ -783,7 +802,8 @@ public machine check_rejection_pair(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine format_rejected_text(
         reason_code: u8,
@@ -793,7 +813,7 @@ public machine check_rejection_pair(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, "rejected ") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "rejected ") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
                 match |byte_buffer|::buffer_push_u64_decimal(move after_prefix, reason_code as u64) {
@@ -805,7 +825,8 @@ public machine check_rejection_pair(
                                 |byte_buffer|::buffer_push_u64_decimal(move after_space, expected_offset)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -823,7 +844,7 @@ public machine check_alpha_cross_check(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(256u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(256u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as g_name_init } ->
             match build_suffixed(artifact_name, ".gamma", move g_name_init) {
@@ -848,7 +869,8 @@ public machine check_alpha_cross_check(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine build_suffixed(
         prefix: @[u8],
@@ -858,10 +880,11 @@ public machine check_alpha_cross_check(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, prefix) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, prefix) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as headed } -> |byte_buffer|::buffer_push_slice(move headed, suffix)
-        }
+        };
+        outcome
     }
 
     machine load_gamma_and_run_alpha(
@@ -879,7 +902,7 @@ public machine check_alpha_cross_check(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match |byte_buffer|::join_path(work_dir, gamma_name, move path_init) {
@@ -890,7 +913,7 @@ public machine check_alpha_cross_check(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as gamma_path } -> {
                         let p_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_path.run);
                         let p_limit: u64 = |byte_buffer|::min_u64(gamma_path.length, p_raw.length);
-                        transition |byte_buffer|::buffer_open(4096u64) {
+                        match |byte_buffer|::buffer_open(4096u64) {
                             |byte_buffer|::BufferOpenOutcome::Failed -> {
                                 |byte_buffer|::buffer_close(move gamma_path);
                                 false
@@ -922,7 +945,8 @@ public machine check_alpha_cross_check(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_tape_and_observe(
@@ -942,7 +966,7 @@ public machine check_alpha_cross_check(
         crashes? Abort {
         let g_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_bytes.run);
         let g_limit: u64 = |byte_buffer|::min_u64(gamma_bytes.length, g_raw.length);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as tape_init } ->
                 match blocks? observe_executable(alpha_compiler_exe, @g_raw[0..g_limit], move tape_init) {
@@ -956,7 +980,8 @@ public machine check_alpha_cross_check(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_alpha_tape(
@@ -977,7 +1002,7 @@ public machine check_alpha_cross_check(
         let t_limit: u64 = |byte_buffer|::min_u64(tape_buffer.length, t_raw.length);
         let t_slice: @[u8] = @t_raw[0..t_limit];
         let wrote_tape: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.tape", t_slice);
-        transition wrote_tape {
+        let outcome: bool8 = match wrote_tape {
             false -> false,
             true -> {
                 let run: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, t_slice, payload, 0u64);
@@ -991,6 +1016,7 @@ public machine check_alpha_cross_check(
                 |process_mod|::release_process_result(move run);
                 ok
             }
-        }
+        };
+        outcome
     }
 }

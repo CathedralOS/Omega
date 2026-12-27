@@ -28,7 +28,8 @@ public trait ScalarArrayStoresTests {
 
 public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     // Fixed index store: place=1, path_len=1, SEG_FIXED_INDEX(2), index=2, stored_value=11.
@@ -234,7 +235,8 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
 
 public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_sources()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable table: |body|::ScalarBlocks;
     mutable table_rows: [|body|::ScalarBlock; 128];
     mutable table_params: [|body|::ScalarValue; 128];
@@ -315,7 +317,8 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
 
 public machine test_repeated_fieldless_enums_keep_independent_tags()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two occurrences of a 33-way enum require 66 independent case
     // observations if declarations and live selections are conflated.
     mutable wire: [u8; 739];
@@ -340,7 +343,8 @@ public machine test_repeated_fieldless_enums_keep_independent_tags()
         first: u64,
         id: u8
     )
-        requires first <= 695 && wire.length >= 739 {
+        requires first <= 695 && wire.length >= 739
+    {
         wire[first] = id;
         wire[first + 8] = id;
         wire[first + 12] = id;
@@ -354,8 +358,9 @@ public machine test_repeated_fieldless_enums_keep_independent_tags()
         remaining: u64
     )
         requires remaining <= 33 && wire.length >= 739
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 let first: u64 = 4 + (remaining - 1) * 20;
@@ -364,7 +369,7 @@ public machine test_repeated_fieldless_enums_keep_independent_tags()
                 wire[first + 12] = remaining as u8;
                 tags(wire, remaining - 1)
             }
-        }
+        };
     }
 
     machine declared(
@@ -409,7 +414,7 @@ public machine test_repeated_fieldless_enums_keep_independent_tags()
             ..
         };
         mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: 722 };
-        transition |homes|::declarations(wire, @mutable position, @records[..], @mutable locals, @mutable params[..]) {
+        let outcome: bool8 = match |homes|::declarations(wire, @mutable position, @records[..], @mutable locals, @mutable params[..]) {
             false -> false,
             true -> {
                 |homes|::refine_nested_cases(@mutable locals, 1, 0, 1, true);
@@ -420,13 +425,15 @@ public machine test_repeated_fieldless_enums_keep_independent_tags()
                     33
                 ).case_id == 33 && |homes|::member_case_fields(@locals, locals.members[0], 34).case_id == 0 && locals.excluded.by_place[0] == 0
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_mutable_fixed_array_parameter_and_pass_array()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Wire payload:
     //   [0..4)   primitive scalar u8: tag=SCALAR_INTEGER(2), sub=UNSIGNED(0), width=8u16 LE
     //   [4..21)  fixed array [u8; 3]: element_type=1u64 LE, EXTENT_LITERAL(0), length=3u64 LE
@@ -588,7 +595,8 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
 
 public machine test_restricted_byte_store_binds_both_obligations()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 132];
     bytes[0] = 1;
     bytes[8] = 2;
@@ -723,7 +731,7 @@ public machine test_restricted_byte_store_binds_both_obligations()
         mutable inputs: [|inputs|::Input; 0];
         mutable arguments: [u64; 0];
         let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult { code: |results|::OK, .. };
-        transition |body|::read_operands(
+        let outcome: bool8 = match |body|::read_operands(
                 bytes,
                 @mutable position,
                 @mutable routes,
@@ -749,13 +757,15 @@ public machine test_restricted_byte_store_binds_both_obligations()
                     false -> operation.store_obligation == 0 && operation.store_predicates == 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_runtime_record_element_leaf()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.total = 5;
@@ -1018,7 +1028,8 @@ public machine test_runtime_record_element_leaf()
 
 public machine test_projected_record_array_and_record_array_element_stores()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     // Record place 1 with 5 scalar slots: field 10 (u64) at slot 0, embedded array field 20 ([u8; 4]) at slots 1..5.
@@ -1243,7 +1254,8 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
 public machine test_zeroed_scalar_array_record_field_initializer()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.slots[0] = |homes|::Place {
@@ -1325,7 +1337,8 @@ public machine test_zeroed_scalar_array_record_field_initializer()
 
 public machine test_replace_record_array_element_and_affine_copy_member()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     // Place 1: [Item; 3] record array (fields_per_element = 2, record_element = 20).
@@ -1418,7 +1431,8 @@ public machine test_replace_record_array_element_and_affine_copy_member()
 
 public machine test_runtime_indexed_record_element_replace()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rt_pool: |body|::RuntimeIndexPool;
     mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable rr_pool: |body|::RecordResultPool;
@@ -1729,7 +1743,8 @@ public machine test_runtime_indexed_record_element_replace()
 
 public machine test_replace_record_field_element_runtime_twins()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.total = 6;
@@ -1796,7 +1811,8 @@ public machine test_replace_record_field_element_runtime_twins()
 
 public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.total = 10;
@@ -2021,7 +2037,8 @@ public machine test_field_runtime_indexed_replace_and_copy_operands_twins()
 
 public machine test_multi_segment_field_fixed_index_copy_member_twins()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.total = 4;
@@ -2081,7 +2098,8 @@ public machine test_multi_segment_field_fixed_index_copy_member_twins()
 
 public machine test_diverging_structural_result_flattening_twins()
     satisfies ScalarArrayStoresTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |homes|::Locals;
     locals.total = 2u64;
     locals.scalars[0] = |body|::scalar_type_to_wire(|body|::unsigned_type(8));

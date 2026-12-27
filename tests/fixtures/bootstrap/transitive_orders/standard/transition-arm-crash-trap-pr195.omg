@@ -18,19 +18,20 @@ machine clamp_pair(a: Pair, b: Pair) -> Pair
 machine nested_crash(limit: u64, pos: u64) -> u64
     crashes? Trap
 {
-    transition pos <= limit {
+    let outcome: u64 = match pos <= limit {
         false -> {
             crash Trap;
         },
         true -> {
-            transition pos < limit {
+            match pos < limit {
                 false -> {
                     crash Trap;
                 },
                 true -> limit - pos
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8
@@ -38,7 +39,7 @@ public machine main() -> u8
 {
     let p: Pair = clamp_pair(Pair { start: 10u64, end: 50u64 }, Pair { start: 30u64, end: 40u64 });
     let d: u64 = nested_crash(p.end, 8u64);
-    match p.start == 10u64 && p.end == 30u64 && d == 22u64 {
+    transition p.start == 10u64 && p.end == 30u64 && d == 22u64 {
         true -> 42u8,
         _ -> 1u8
     }

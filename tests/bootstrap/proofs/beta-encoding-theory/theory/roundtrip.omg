@@ -8,7 +8,7 @@ public const ROUNDTRIP_CASE_COUNT: u64 = 3;
 public machine roundtrip_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "all_256_split_join_roundtrips",
         1 -> "roundtrip_swapped_congruence_premises",
         2 -> "roundtrip_missing_normalization",
@@ -85,7 +85,7 @@ public machine build_roundtrip_case(
     let start_coord: u64 = 24 + definitions_bytes + prop_bytes + 12;
     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-    transition !rows.overflow && !request_state.overflow {
+    match !rows.overflow && !request_state.overflow {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
@@ -100,7 +100,7 @@ public machine build_roundtrip_case(
                     expected_state.overflow = true;
                 }
             }
-    }
+    };
 
     machine add_base_terms(
         rows: @mutable |literal_rows|::LiteralRows
@@ -116,11 +116,16 @@ public machine build_roundtrip_case(
             terminates by 256 - byte_value {
             transition byte_value < 256 {
                 false -> {},
-                true -> {
+                true -> bytes_loop_advance(rows, byte_value)
+            }
+
+            machine bytes_loop_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
+            requires byte_value <= 256
+            terminates by 256 - byte_value
+                requires byte_value < 256 {
                     _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
                     bytes_loop(rows, byte_value + 1)
                 }
-            }
         }
 
         machine nibbles_loop(
@@ -131,11 +136,16 @@ public machine build_roundtrip_case(
             terminates by 16 - nibble {
             transition nibble < 16 {
                 false -> {},
-                true -> {
+                true -> nibbles_loop_advance(rows, nibble)
+            }
+
+            machine nibbles_loop_advance(rows: @mutable |literal_rows|::LiteralRows, nibble: u64)
+            requires nibble <= 16
+            terminates by 16 - nibble
+                requires nibble < 16 {
                     _ = |literal_rows|::intern_term0(rows, 1u32, (259 + nibble) as u32);
                     nibbles_loop(rows, nibble + 1)
                 }
-            }
         }
     }
 
@@ -150,7 +160,13 @@ public machine build_roundtrip_case(
         terminates by 256 - byte_value {
         transition byte_value < 256 {
             false -> {},
-            true -> {
+            true -> build_rows_advance(rows, byte_value, composed_terms, explicit_terms, helper_terms)
+        }
+
+        machine build_rows_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64, composed_terms: @mutable [u32; 256], explicit_terms: @mutable [u32; 256], helper_terms: @mutable [u32; 256])
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+            requires byte_value < 256 {
                 let high: u64 = byte_value / 16;
                 let low: u64 = byte_value % 16;
                 let byte_term: u32 = (byte_value + 1) as u32;
@@ -177,7 +193,6 @@ public machine build_roundtrip_case(
                 helper_terms[byte_value] = helper;
                 build_rows(rows, byte_value + 1, composed_terms, explicit_terms, helper_terms)
             }
-        }
     }
 
     machine patch_proof4(
@@ -188,14 +203,14 @@ public machine build_roundtrip_case(
         w2: u32,
         w3: u32
     ) {
-        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
             false -> {
                 rows.overflow = true;
             },
             true -> {
                 let offset: u64 = rows.proof_offsets[proof_idx] as u64;
                 let length: u64 = rows.proof_lengths[proof_idx] as u64;
-                transition length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                match length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
                     false -> {
                         rows.overflow = true;
                     },
@@ -207,7 +222,7 @@ public machine build_roundtrip_case(
                     }
                 }
             }
-        }
+        };
     }
 
     machine patch_proof6(
@@ -220,14 +235,14 @@ public machine build_roundtrip_case(
         w4: u32,
         w5: u32
     ) {
-        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
             false -> {
                 rows.overflow = true;
             },
             true -> {
                 let offset: u64 = rows.proof_offsets[proof_idx] as u64;
                 let length: u64 = rows.proof_lengths[proof_idx] as u64;
-                transition length == 6 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 6 {
+                match length == 6 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 6 {
                     false -> {
                         rows.overflow = true;
                     },
@@ -241,6 +256,6 @@ public machine build_roundtrip_case(
                     }
                 }
             }
-        }
+        };
     }
 }

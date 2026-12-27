@@ -69,8 +69,9 @@ public data ConstructionValidationResult [copy] {
 machine ascii_lowercase(
     byte_value: u8
 ) -> u8
-    reaches none {
-    match byte_value >= 65u8 && byte_value <= 90u8 {
+    reaches none
+{
+    transition byte_value >= 65u8 && byte_value <= 90u8 {
         true -> byte_value + 32u8,
         false -> byte_value
     }
@@ -80,7 +81,8 @@ public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length != right.length {
         true -> false,
         false -> check_at(left, right, 0u64)
@@ -93,8 +95,9 @@ public machine bytes_equal(
     ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
-        terminates by left.length - byte_index {
-        transition byte_index >= left.length {
+        terminates by left.length - byte_index
+    {
+        let outcome: bool8 = match byte_index >= left.length {
             true -> true,
             false ->
                 match left.length >= 8u64 && byte_index <= left.length - 8u64 {
@@ -117,7 +120,8 @@ public machine bytes_equal(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -125,7 +129,8 @@ machine bytes_compare(
     left: @[u8],
     right: @[u8]
 ) -> i8
-    reaches none {
+    reaches none
+{
     let min_length: u64 = match left.length < right.length {
         true -> left.length,
         false -> right.length
@@ -140,8 +145,9 @@ machine bytes_compare(
     ) -> i8
         requires limit <= left.length && limit <= right.length && byte_index <= limit
         reaches none
-        terminates by limit - byte_index {
-        transition byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: i8 = match byte_index < limit {
             true -> {
                 let left_byte: u8 = left[byte_index];
                 let right_byte: u8 = right[byte_index];
@@ -163,7 +169,8 @@ machine bytes_compare(
                             false -> 1i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -173,7 +180,8 @@ machine bytes_strictly_less_non_prefix(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let min_length: u64 = match left.length < right.length {
         true -> left.length,
         false -> right.length
@@ -188,8 +196,9 @@ machine bytes_strictly_less_non_prefix(
     ) -> bool8
         requires limit <= left.length && limit <= right.length && byte_index <= limit
         reaches none
-        terminates by limit - byte_index {
-        transition byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: bool8 = match byte_index < limit {
             true -> {
                 let left_byte: u8 = left[byte_index];
                 let right_byte: u8 = right[byte_index];
@@ -199,7 +208,8 @@ machine bytes_strictly_less_non_prefix(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -208,22 +218,23 @@ public machine path_has_component_prefix(
     candidate: @[u8],
     prefix: @[u8]
 ) -> bool8
-    reaches none {
-    transition prefix.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match prefix.length == 0u64 {
         true -> true,
         false -> {
-            transition candidate.length < prefix.length {
+            match candidate.length < prefix.length {
                 true -> false,
                 false -> {
                     let prefix_matches: bool8 = bytes_equal(@candidate[0u64..prefix.length], prefix);
-                    transition !prefix_matches {
+                    match !prefix_matches {
                         true -> false,
                         false -> {
-                            transition candidate.length == prefix.length {
+                            match candidate.length == prefix.length {
                                 true -> true,
                                 false -> {
                                     // If prefix already ends with '/' (root "/"), any child matches.
-                                    transition prefix[prefix.length - 1u64] == 47u8 {
+                                    match prefix[prefix.length - 1u64] == 47u8 {
                                         true -> true,
                                         false -> {
                                             candidate[prefix.length] == 47u8
@@ -236,29 +247,33 @@ public machine path_has_component_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `local_package_root_excludes` (`.git`, `build`, case-insensitive `omega.lock`).
 public machine is_local_package_root_excluded(
     component: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let dot_git: [u8; 4] = [46u8, 103u8, 105u8, 116u8];
     let build_dir: [u8; 5] = [98u8, 117u8, 105u8, 108u8, 100u8];
     let lock_file: [u8; 10] = [
         111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 108u8, 111u8, 99u8, 107u8
     ];
-    transition bytes_equal(component, @dot_git[..]) || bytes_equal(component, @build_dir[..]) {
+    let outcome: bool8 = match bytes_equal(component, @dot_git[..]) || bytes_equal(component, @build_dir[..]) {
         true -> true,
         false -> equals_ascii_case_insensitive(component, @lock_file[..])
-    }
+    };
+    outcome
 
     machine equals_ascii_case_insensitive(
         left: @[u8],
         right: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         transition left.length != right.length {
             true -> false,
             false -> check_at(left, right, 0u64)
@@ -271,16 +286,18 @@ public machine is_local_package_root_excluded(
         ) -> bool8
             requires left.length == right.length && byte_index <= left.length
             reaches none
-            terminates by left.length - byte_index {
-            transition byte_index < left.length {
+            terminates by left.length - byte_index
+        {
+            let outcome: bool8 = match byte_index < left.length {
                 true -> {
-                    transition ascii_lowercase(left[byte_index]) == ascii_lowercase(right[byte_index]) {
+                    match ascii_lowercase(left[byte_index]) == ascii_lowercase(right[byte_index]) {
                         false -> false,
                         true -> check_at(left, right, byte_index + 1u64)
                     }
                 },
                 false -> true
-            }
+            };
+            outcome
         }
     }
 }
@@ -292,35 +309,38 @@ machine first_component_end(
     requires byte_index <= relative_path.length
     ensures result <= relative_path.length
     reaches none
-    terminates by relative_path.length - byte_index {
-    transition byte_index < relative_path.length {
+    terminates by relative_path.length - byte_index
+{
+    let outcome: u64 = match byte_index < relative_path.length {
         true -> {
-            transition relative_path[byte_index] == 47u8 {
+            match relative_path[byte_index] == 47u8 {
                 true -> byte_index,
                 false -> first_component_end(relative_path, byte_index + 1u64)
             }
         },
         false -> relative_path.length
-    }
+    };
+    outcome
 }
 
 machine capture_nodes_equal(
     parent_entry: CaptureEntryRow,
     child_entry: CaptureEntryRow
 ) -> bool8
-    reaches none {
-    transition parent_entry.node_kind != child_entry.node_kind {
+    reaches none
+{
+    let outcome: bool8 = match parent_entry.node_kind != child_entry.node_kind {
         true -> false,
         false -> {
-            transition parent_entry.node_kind == NODE_DIRECTORY {
+            match parent_entry.node_kind == NODE_DIRECTORY {
                 true -> true,
                 false -> {
-                    transition parent_entry.node_kind == NODE_SYMLINK {
+                    match parent_entry.node_kind == NODE_SYMLINK {
                         true -> {
                             |handoffs|::compare_digest_bytes(@parent_entry.content_digest, @child_entry.content_digest) == 0i8
                         },
                         false -> {
-                            transition parent_entry.node_kind == NODE_FILE {
+                            match parent_entry.node_kind == NODE_FILE {
                                 true -> {
                                     parent_entry.executable == child_entry.executable && |handoffs|::compare_digest_bytes(
                                         @parent_entry.content_digest,
@@ -334,7 +354,8 @@ machine capture_nodes_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `compatible_nested_capture` from `construction.rs`.
@@ -345,18 +366,20 @@ public machine compatible_nested_capture(
     child_entries: @[CaptureEntryRow],
     child_paths: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let ancestor_state: u8 = check_ancestors(parent_entries, parent_paths, relative_mount, 0u64, false);
     // 0 = conflict, 1 = disjoint (no child directory), 2 = child directory present
-    transition ancestor_state == 0u8 {
+    let outcome: bool8 = match ancestor_state == 0u8 {
         true -> false,
         false -> {
-            transition ancestor_state == 1u8 {
+            match ancestor_state == 1u8 {
                 true -> true,
                 false -> match_nested_members(parent_entries, parent_paths, relative_mount, child_entries, child_paths, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check_ancestors(
         parent_entries: @[CaptureEntryRow],
@@ -367,21 +390,22 @@ public machine compatible_nested_capture(
     ) -> u8
         requires parent_index <= parent_entries.length
         reaches none
-        terminates by parent_entries.length - parent_index {
-        transition parent_index < parent_entries.length {
+        terminates by parent_entries.length - parent_index
+    {
+        let outcome: u8 = match parent_index < parent_entries.length {
             true -> {
                 let entry: CaptureEntryRow = parent_entries[parent_index];
                 let start: u64 = entry.path_offset;
                 let length: u64 = entry.path_length;
-                transition start <= parent_paths.length && length <= parent_paths.length - start {
+                match start <= parent_paths.length && length <= parent_paths.length - start {
                     false -> 0u8,
                     true -> {
                         let end: u64 = start + length;
                         let entry_path: @[u8] = @parent_paths[start..end];
-                        transition path_has_component_prefix(relative_mount, entry_path) {
+                        match path_has_component_prefix(relative_mount, entry_path) {
                             false -> check_ancestors(parent_entries, parent_paths, relative_mount, parent_index + 1u64, has_child_directory),
                             true -> {
-                                transition entry.node_kind != NODE_DIRECTORY {
+                                match entry.node_kind != NODE_DIRECTORY {
                                     true -> 0u8,
                                     false -> {
                                         let is_exact_mount: bool8 = bytes_equal(entry_path, relative_mount);
@@ -405,7 +429,8 @@ public machine compatible_nested_capture(
                     false -> 1u8
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_nested_members(
@@ -419,18 +444,19 @@ public machine compatible_nested_capture(
     ) -> bool8
         requires parent_index <= parent_entries.length && child_index <= child_entries.length
         reaches none
-        terminates by parent_entries.length - parent_index {
-        transition parent_index < parent_entries.length {
+        terminates by parent_entries.length - parent_index
+    {
+        let outcome: bool8 = match parent_index < parent_entries.length {
             true -> {
                 let entry: CaptureEntryRow = parent_entries[parent_index];
                 let start: u64 = entry.path_offset;
                 let length: u64 = entry.path_length;
-                transition start <= parent_paths.length && length <= parent_paths.length - start {
+                match start <= parent_paths.length && length <= parent_paths.length - start {
                     false -> false,
                     true -> {
                         let end: u64 = start + length;
                         let entry_path: @[u8] = @parent_paths[start..end];
-                        transition path_has_component_prefix(entry_path, relative_mount) && entry_path.length > relative_mount.length && entry_path.length - relative_mount.length > 1u64 {
+                        match path_has_component_prefix(entry_path, relative_mount) && entry_path.length > relative_mount.length && entry_path.length - relative_mount.length > 1u64 {
                             false ->
                                 match_nested_members(parent_entries, parent_paths, relative_mount, child_entries, child_paths, parent_index + 1u64, child_index),
                             true -> {
@@ -438,7 +464,7 @@ public machine compatible_nested_capture(
                                 let member_path: @[u8] = @entry_path[member_start..entry_path.length];
                                 let first_end: u64 = first_component_end(member_path, 0u64);
                                 let first_component: @[u8] = @member_path[0u64..first_end];
-                                transition is_local_package_root_excluded(first_component) {
+                                match is_local_package_root_excluded(first_component) {
                                     true ->
                                         match_nested_members(
                                             parent_entries,
@@ -450,18 +476,18 @@ public machine compatible_nested_capture(
                                             child_index
                                         ),
                                     false -> {
-                                        transition child_index < child_entries.length {
+                                        match child_index < child_entries.length {
                                             false -> false,
                                             true -> {
                                                 let child_entry: CaptureEntryRow = child_entries[child_index];
                                                 let child_start: u64 = child_entry.path_offset;
                                                 let child_length: u64 = child_entry.path_length;
-                                                transition child_start <= child_paths.length && child_length <= child_paths.length - child_start {
+                                                match child_start <= child_paths.length && child_length <= child_paths.length - child_start {
                                                     false -> false,
                                                     true -> {
                                                         let child_end: u64 = child_start + child_length;
                                                         let child_path: @[u8] = @child_paths[child_start..child_end];
-                                                        transition bytes_equal(member_path, child_path) && capture_nodes_equal(entry, child_entry) {
+                                                        match bytes_equal(member_path, child_path) && capture_nodes_equal(entry, child_entry) {
                                                             false -> false,
                                                             true ->
                                                                 match_nested_members(
@@ -488,7 +514,8 @@ public machine compatible_nested_capture(
             false -> {
                 child_index == child_entries.length
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -501,20 +528,22 @@ machine clear_u64_slice(
 )
     requires count <= destination.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = 0u64;
             clear_u64_slice(destination, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine hash_package_digest(
     digest: @|graph|::PackageKeyDigest
 ) -> u64
-    reaches none {
+    reaches none
+{
     let w0: u64 = (digest.bytes[0u64] as u64) | ((digest.bytes[1u64] as u64) << 8u64) | ((digest.bytes[2u64] as u64) << 16u64) | ((digest.bytes[3u64] as u64) << 24u64) | ((digest.bytes[4u64] as u64) << 32u64) | ((digest.bytes[5u64] as u64) << 40u64) | ((digest.bytes[6u64] as u64) << 48u64) | ((digest.bytes[7u64] as u64) << 56u64);
     let w1: u64 = (digest.bytes[8u64] as u64) | ((digest.bytes[9u64] as u64) << 8u64) | ((digest.bytes[10u64] as u64) << 16u64) | ((digest.bytes[11u64] as u64) << 24u64) | ((digest.bytes[12u64] as u64) << 32u64) | ((digest.bytes[13u64] as u64) << 40u64) | ((digest.bytes[14u64] as u64) << 48u64) | ((digest.bytes[15u64] as u64) << 56u64);
     let combined: u64 = w0 ^ w1;
@@ -532,7 +561,8 @@ machine insert_digest_indexed(
 ) -> u8
     requires package_index < packages.length && package_index < MAX_U64
     requires digest_slots.length > 0u64
-    reaches none {
+    reaches none
+{
     let start: u64 = hash_package_digest(@packages[package_index].package_digest) % digest_slots.length;
     probe_insert(packages, digest_slots, package_index, start, digest_slots.length)
 
@@ -546,8 +576,9 @@ machine insert_digest_indexed(
         requires package_index < packages.length && package_index < MAX_U64
         requires digest_slots.length > 0u64 && position < digest_slots.length
         reaches none
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u8 = match probes_left == 0u64 {
             true -> 2u8,
             false -> {
                 let raw: u64 = digest_slots[position];
@@ -575,7 +606,8 @@ machine insert_digest_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -585,14 +617,16 @@ machine lookup_digest_indexed(
     target: @|graph|::PackageKeyDigest
 ) -> u64
     ensures result <= packages.length
-    reaches none {
-    transition packages.length == 0u64 || digest_slots.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match packages.length == 0u64 || digest_slots.length == 0u64 {
         true -> packages.length,
         false -> {
             let start: u64 = hash_package_digest(target) % digest_slots.length;
             probe_lookup(packages, digest_slots, target, start, digest_slots.length)
         }
-    }
+    };
+    outcome
 
     machine probe_lookup(
         packages: @[PackageSourceRow],
@@ -604,8 +638,9 @@ machine lookup_digest_indexed(
         requires digest_slots.length > 0u64 && position < digest_slots.length
         ensures result <= packages.length
         reaches none
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u64 = match probes_left == 0u64 {
             true -> packages.length,
             false -> {
                 let raw: u64 = digest_slots[position];
@@ -630,7 +665,8 @@ machine lookup_digest_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -640,7 +676,8 @@ public machine validate_toolchain_disjoint(
     string_pool: @[u8],
     toolchain_root: @[u8]
 ) -> ConstructionValidationResult
-    reaches none {
+    reaches none
+{
     check_at(packages, string_pool, toolchain_root, 0u64)
 
     machine check_at(
@@ -651,13 +688,14 @@ public machine validate_toolchain_disjoint(
     ) -> ConstructionValidationResult
         requires package_index <= packages.length
         reaches none
-        terminates by packages.length - package_index {
-        transition package_index < packages.length {
+        terminates by packages.length - package_index
+    {
+        let outcome: ConstructionValidationResult = match package_index < packages.length {
             true -> {
                 let row: PackageSourceRow = packages[package_index];
                 let start: u64 = row.acquired_root_offset;
                 let length: u64 = row.acquired_root_length;
-                transition start <= string_pool.length && length <= string_pool.length - start {
+                match start <= string_pool.length && length <= string_pool.length - start {
                     false -> ConstructionValidationResult {
                             status: CONSTRUCT_ERR_INVALID_SPAN,
                             failing_index: package_index
@@ -665,7 +703,7 @@ public machine validate_toolchain_disjoint(
                     true -> {
                         let end: u64 = start + length;
                         let acquired_root: @[u8] = @string_pool[start..end];
-                        transition path_has_component_prefix(acquired_root, toolchain_root) || path_has_component_prefix(toolchain_root, acquired_root) {
+                        match path_has_component_prefix(acquired_root, toolchain_root) || path_has_component_prefix(toolchain_root, acquired_root) {
                             true -> ConstructionValidationResult {
                                     status: CONSTRUCT_ERR_TOOLCHAIN_OVERLAP,
                                     failing_index: package_index
@@ -676,7 +714,8 @@ public machine validate_toolchain_disjoint(
                 }
             },
             false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -711,17 +750,18 @@ public machine validate_package_construction(
     nodes: @mutable [PackageVisit],
     links: @mutable [DependencyLink]
 ) -> ConstructionValidationResult
-    reaches none {
-    transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
+    reaches none
+{
+    let outcome: ConstructionValidationResult = match root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
         false -> {
-            transition packages.length >= MAX_U64 || dependencies.length > MAX_U64 - packages.length || packages.length > digest_slots.length
-                    || packages.length > nodes.length || dependencies.length > links.length {
+            match packages.length >= MAX_U64 || dependencies.length > MAX_U64 - packages.length || packages.length > digest_slots.length || packages.length > nodes.length
+                    || dependencies.length > links.length {
                 true -> ConstructionValidationResult { status: CONSTRUCT_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
                 false -> {
                     clear_u64_slice(digest_slots, 0u64, digest_slots.length);
                     let package_check: ConstructionValidationResult = validate_packages(root_package, packages, string_pool, 0u64, digest_slots, true);
-                    transition package_check.status != CONSTRUCT_OK {
+                    match package_check.status != CONSTRUCT_OK {
                         true -> package_check,
                         false -> {
                             let overlap_check: ConstructionValidationResult = match packages.length <= 1u64 || acquired_roots_sorted_and_disjoint(
@@ -732,11 +772,11 @@ public machine validate_package_construction(
                                 true -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 },
                                 false -> validate_root_overlaps(packages, string_pool, capture_entries, capture_paths, 0u64)
                             };
-                            transition overlap_check.status != CONSTRUCT_OK {
+                            match overlap_check.status != CONSTRUCT_OK {
                                 true -> overlap_check,
                                 false -> {
                                     let root_index: u64 = lookup_digest_indexed(packages, @digest_slots[..], root_package);
-                                    transition root_index == packages.length {
+                                    match root_index == packages.length {
                                         true -> ConstructionValidationResult {
                                                 status: CONSTRUCT_ERR_MISSING_ROOT_PACKAGE,
                                                 failing_index: 0u64
@@ -753,7 +793,7 @@ public machine validate_package_construction(
                                                 nodes,
                                                 links
                                             );
-                                            transition dep_check.status != CONSTRUCT_OK {
+                                            match dep_check.status != CONSTRUCT_OK {
                                                 true -> dep_check,
                                                 false -> {
                                                     nodes[root_index].mark = ACTIVE;
@@ -775,7 +815,8 @@ public machine validate_package_construction(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_packages(
         root_package: @|graph|::PackageKeyDigest,
@@ -788,12 +829,13 @@ public machine validate_package_construction(
         requires package_index <= packages.length
         requires packages.length < MAX_U64 && packages.length <= digest_slots.length
         reaches none
-        terminates by packages.length - package_index {
-        transition package_index < packages.length {
+        terminates by packages.length - package_index
+    {
+        let outcome: ConstructionValidationResult = match package_index < packages.length {
             true -> {
                 let row: PackageSourceRow = packages[package_index];
                 let is_root: bool8 = |handoffs|::compare_digest_bytes(@row.package_digest, root_package) == 0i8;
-                transition (!is_root) && row.has_canonical_metadata {
+                match (!is_root) && row.has_canonical_metadata {
                     true -> ConstructionValidationResult {
                             status: CONSTRUCT_ERR_NON_ROOT_METADATA,
                             failing_index: package_index
@@ -807,7 +849,7 @@ public machine validate_package_construction(
                         let acq_length: u64 = row.acquired_root_length;
                         let spans_ok: bool8 = name_start <= string_pool.length && name_length <= string_pool.length - name_start && root_start <= string_pool.length
                             && root_length <= string_pool.length - root_start && acq_start <= string_pool.length && acq_length <= string_pool.length - acq_start;
-                        transition !spans_ok {
+                        match !spans_ok {
                             true -> ConstructionValidationResult {
                                     status: CONSTRUCT_ERR_INVALID_SPAN,
                                     failing_index: package_index
@@ -819,21 +861,21 @@ public machine validate_package_construction(
                                 let package_name: @[u8] = @string_pool[name_start..name_end];
                                 let source_root: @[u8] = @string_pool[root_start..root_end];
                                 let acquired_root: @[u8] = @string_pool[acq_start..acq_end];
-                                transition !|graph|::is_snake_case(package_name) {
+                                match !|graph|::is_snake_case(package_name) {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_INVALID_PACKAGE_NAME,
                                             failing_index: package_index
                                         },
                                     false -> {
                                         let captured_root_ok: bool8 = (!row.has_captured_source) || (source_root.length > 0u64 && source_root[0u64] == 47u8);
-                                        transition !captured_root_ok {
+                                        match !captured_root_ok {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_RELATIVE_CAPTURED_ROOT,
                                                     failing_index: package_index
                                                 },
                                             false -> {
                                                 let preparing_check: u8 = check_preparing_root(row, source_root, string_pool);
-                                                transition preparing_check != CONSTRUCT_OK {
+                                                match preparing_check != CONSTRUCT_OK {
                                                     true -> ConstructionValidationResult { status: preparing_check, failing_index: package_index },
                                                     false -> {
                                                         let roots_strictly_ascending: bool8 = match package_index == 0u64 {
@@ -870,11 +912,11 @@ public machine validate_package_construction(
                                                                     0u64
                                                                 )
                                                         };
-                                                        transition prior != CONSTRUCT_OK {
+                                                        match prior != CONSTRUCT_OK {
                                                             true -> ConstructionValidationResult { status: prior, failing_index: package_index },
                                                             false -> {
                                                                 let inserted: u8 = insert_digest_indexed(packages, digest_slots, package_index);
-                                                                transition inserted == 0u8 {
+                                                                match inserted == 0u8 {
                                                                     true ->
                                                                         validate_packages(
                                                                             root_package,
@@ -906,7 +948,8 @@ public machine validate_package_construction(
                 }
             },
             false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_preparing_root(
@@ -914,16 +957,17 @@ public machine validate_package_construction(
         source_root: @[u8],
         string_pool: @[u8]
     ) -> u8
-        reaches none {
-        transition !row.has_preparing_source {
+        reaches none
+    {
+        let outcome: u8 = match !row.has_preparing_source {
             true -> CONSTRUCT_OK,
             false -> {
-                transition !row.has_captured_source {
+                match !row.has_captured_source {
                     true -> CONSTRUCT_ERR_PREPARING_ROOT_MISMATCH,
                     false -> {
                         let prep_start: u64 = row.preparing_root_offset;
                         let prep_length: u64 = row.preparing_root_length;
-                        transition prep_start <= string_pool.length && prep_length <= string_pool.length - prep_start {
+                        match prep_start <= string_pool.length && prep_length <= string_pool.length - prep_start {
                             false -> CONSTRUCT_ERR_INVALID_SPAN,
                             true -> {
                                 let prep_end: u64 = prep_start + prep_length;
@@ -937,7 +981,8 @@ public machine validate_package_construction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_prior_duplicates(
@@ -951,27 +996,28 @@ public machine validate_package_construction(
     ) -> u8
         requires limit_index <= packages.length && prior_index <= limit_index
         reaches none
-        terminates by limit_index - prior_index {
-        transition prior_index < limit_index {
+        terminates by limit_index - prior_index
+    {
+        let outcome: u8 = match prior_index < limit_index {
             true -> {
                 let prior: PackageSourceRow = packages[prior_index];
-                transition |handoffs|::compare_digest_bytes(@prior.package_digest, current_digest) == 0i8 {
+                match |handoffs|::compare_digest_bytes(@prior.package_digest, current_digest) == 0i8 {
                     true -> CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY,
                     false -> {
                         let root_start: u64 = prior.source_root_offset;
                         let root_length: u64 = prior.source_root_length;
                         let acq_start: u64 = prior.acquired_root_offset;
                         let acq_length: u64 = prior.acquired_root_length;
-                        transition root_start <= string_pool.length && root_length <= string_pool.length - root_start && acq_start <= string_pool.length
+                        match root_start <= string_pool.length && root_length <= string_pool.length - root_start && acq_start <= string_pool.length
                                 && acq_length <= string_pool.length - acq_start {
                             false -> CONSTRUCT_ERR_INVALID_SPAN,
                             true -> {
                                 let root_end: u64 = root_start + root_length;
                                 let acq_end: u64 = acq_start + acq_length;
-                                transition bytes_equal(@string_pool[root_start..root_end], current_source_root) {
+                                match bytes_equal(@string_pool[root_start..root_end], current_source_root) {
                                     true -> CONSTRUCT_ERR_DUPLICATE_SOURCE_ROOT,
                                     false -> {
-                                        transition bytes_equal(@string_pool[acq_start..acq_end], current_acquired_root) {
+                                        match bytes_equal(@string_pool[acq_start..acq_end], current_acquired_root) {
                                             true -> CONSTRUCT_ERR_DUPLICATE_ACQUIRED_ROOT,
                                             false ->
                                                 check_prior_duplicates(
@@ -992,7 +1038,8 @@ public machine validate_package_construction(
                 }
             },
             false -> CONSTRUCT_OK
-        }
+        };
+        outcome
     }
 
     // O(P) fast path: if `acquired_root` paths are strictly lexicographically ascending
@@ -1004,8 +1051,9 @@ public machine validate_package_construction(
     ) -> bool8
         requires package_index >= 1u64 && package_index <= packages.length
         reaches none
-        terminates by packages.length - package_index {
-        transition package_index < packages.length {
+        terminates by packages.length - package_index
+    {
+        let outcome: bool8 = match package_index < packages.length {
             false -> true,
             true -> {
                 let previous_row: PackageSourceRow = packages[package_index - 1u64];
@@ -1027,7 +1075,8 @@ public machine validate_package_construction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_root_overlaps(
@@ -1039,17 +1088,19 @@ public machine validate_package_construction(
     ) -> ConstructionValidationResult
         requires child_index <= packages.length
         reaches none
-        terminates by packages.length - child_index {
-        transition child_index < packages.length {
+        terminates by packages.length - child_index
+    {
+        let outcome: ConstructionValidationResult = match child_index < packages.length {
             true -> {
                 let pair_check: u8 = check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, 0u64);
-                transition pair_check != CONSTRUCT_OK {
+                match pair_check != CONSTRUCT_OK {
                     true -> ConstructionValidationResult { status: pair_check, failing_index: child_index },
                     false -> validate_root_overlaps(packages, string_pool, capture_entries, capture_paths, child_index + 1u64)
                 }
             },
             false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_child_against_parents(
@@ -1062,10 +1113,11 @@ public machine validate_package_construction(
     ) -> u8
         requires child_index < packages.length && parent_index <= packages.length
         reaches none
-        terminates by packages.length - parent_index {
-        transition parent_index < packages.length {
+        terminates by packages.length - parent_index
+    {
+        let outcome: u8 = match parent_index < packages.length {
             true -> {
-                transition parent_index == child_index {
+                match parent_index == child_index {
                     true -> check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, parent_index + 1u64),
                     false -> {
                         let parent_row: PackageSourceRow = packages[parent_index];
@@ -1074,7 +1126,7 @@ public machine validate_package_construction(
                         let parent_length: u64 = parent_row.acquired_root_length;
                         let child_start: u64 = child_row.acquired_root_offset;
                         let child_length: u64 = child_row.acquired_root_length;
-                        transition parent_start <= string_pool.length && parent_length <= string_pool.length - parent_start && child_start <= string_pool.length
+                        match parent_start <= string_pool.length && parent_length <= string_pool.length - parent_start && child_start <= string_pool.length
                                 && child_length <= string_pool.length - child_start {
                             false -> CONSTRUCT_ERR_INVALID_SPAN,
                             true -> {
@@ -1082,11 +1134,11 @@ public machine validate_package_construction(
                                 let child_end: u64 = child_start + child_length;
                                 let parent_root: @[u8] = @string_pool[parent_start..parent_end];
                                 let child_root: @[u8] = @string_pool[child_start..child_end];
-                                transition path_has_component_prefix(child_root, parent_root) && child_root.length > parent_root.length {
+                                match path_has_component_prefix(child_root, parent_root) && child_root.length > parent_root.length {
                                     false ->
                                         check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, parent_index + 1u64),
                                     true -> {
-                                        transition parent_row.has_acquired_capture && child_row.has_acquired_capture {
+                                        match parent_row.has_acquired_capture && child_row.has_acquired_capture {
                                             false -> CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS,
                                             true -> {
                                                 let rel_start: u64 = match parent_root.length > 0u64 && parent_root[parent_root.length - 1u64] == 47u8 {
@@ -1097,7 +1149,7 @@ public machine validate_package_construction(
                                                 let parent_cap_count: u64 = parent_row.capture_entry_count;
                                                 let child_cap_start: u64 = child_row.capture_entry_start;
                                                 let child_cap_count: u64 = child_row.capture_entry_count;
-                                                transition rel_start <= child_root.length && parent_cap_start <= capture_entries.length && parent_cap_count <= capture_entries.length - parent_cap_start
+                                                match rel_start <= child_root.length && parent_cap_start <= capture_entries.length && parent_cap_count <= capture_entries.length - parent_cap_start
                                                         && child_cap_start <= capture_entries.length && child_cap_count <= capture_entries.length - child_cap_start {
                                                     false -> CONSTRUCT_ERR_INVALID_SPAN,
                                                     true -> {
@@ -1111,7 +1163,7 @@ public machine validate_package_construction(
                                                             @capture_entries[child_cap_start..child_cap_end],
                                                             capture_paths
                                                         );
-                                                        transition compatible {
+                                                        match compatible {
                                                             false -> CONSTRUCT_ERR_OVERLAPPING_SOURCE_ROOTS,
                                                             true ->
                                                                 check_child_against_parents(
@@ -1135,7 +1187,8 @@ public machine validate_package_construction(
                 }
             },
             false -> CONSTRUCT_OK
-        }
+        };
+        outcome
     }
 
     // PackageCompilationInputs keeps separate, alias-ordered product and
@@ -1146,10 +1199,11 @@ public machine validate_package_construction(
         purpose: u8,
         alias_bytes: @[u8]
     ) -> i8
-        reaches none {
+        reaches none
+    {
         let start: u64 = prior.alias_offset;
         let length: u64 = prior.alias_len;
-        match prior.purpose != purpose {
+        let outcome: i8 = match prior.purpose != purpose {
             true ->
                 match prior.purpose < purpose {
                     true -> -1i8,
@@ -1160,7 +1214,8 @@ public machine validate_package_construction(
                     true -> bytes_compare(@string_pool[start..start + length], alias_bytes),
                     false -> 0i8
                 }
-        }
+        };
+        outcome
     }
 
     machine link_dependency(
@@ -1177,12 +1232,13 @@ public machine validate_package_construction(
     ) -> bool8
         requires edge_index < dependencies.length && dependencies.length <= links.length
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         let order: i8 = match current < edge_index {
             true -> compare_alias(dependencies[current], string_pool, dependencies[edge_index].purpose, alias_bytes),
             false -> 1i8
         };
-        transition order < 0i8 {
+        let outcome: bool8 = match order < 0i8 {
             true ->
                 match current < edge_index && remaining > 0u64 {
                     true -> {
@@ -1213,7 +1269,8 @@ public machine validate_package_construction(
                         true
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_dependencies(
@@ -1229,13 +1286,14 @@ public machine validate_package_construction(
         requires edge_index <= dependencies.length
         requires dependencies.length <= links.length && packages.length <= nodes.length
         reaches none
-        terminates by dependencies.length - edge_index {
-        transition edge_index < dependencies.length {
+        terminates by dependencies.length - edge_index
+    {
+        let outcome: ConstructionValidationResult = match edge_index < dependencies.length {
             true -> {
                 let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
                 let alias_start: u64 = edge.alias_offset;
                 let alias_length: u64 = edge.alias_len;
-                transition alias_start <= string_pool.length && alias_length <= string_pool.length - alias_start {
+                match alias_start <= string_pool.length && alias_length <= string_pool.length - alias_start {
                     false -> ConstructionValidationResult {
                             status: CONSTRUCT_ERR_INVALID_SPAN,
                             failing_index: edge_index
@@ -1243,21 +1301,21 @@ public machine validate_package_construction(
                     true -> {
                         let alias_end: u64 = alias_start + alias_length;
                         let alias_bytes: @[u8] = @string_pool[alias_start..alias_end];
-                        transition !|graph|::is_snake_case(alias_bytes) {
+                        match !|graph|::is_snake_case(alias_bytes) {
                             true -> ConstructionValidationResult {
                                     status: CONSTRUCT_ERR_INVALID_ALIAS,
                                     failing_index: edge_index
                                 },
                             false -> {
                                 let req_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.requester);
-                                transition req_index == packages.length {
+                                match req_index == packages.length {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_MISSING_REQUESTER,
                                             failing_index: edge_index
                                         },
                                     false -> {
                                         let tgt_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.target);
-                                        transition tgt_index == packages.length {
+                                        match tgt_index == packages.length {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_MISSING_TARGET,
                                                     failing_index: edge_index
@@ -1268,7 +1326,7 @@ public machine validate_package_construction(
                                                     @edge.requester,
                                                     root_package
                                                 ) != 0i8;
-                                                transition invalid_purpose || non_root_build {
+                                                match invalid_purpose || non_root_build {
                                                     true ->
                                                         ConstructionValidationResult {
                                                             status: CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY,
@@ -1301,7 +1359,7 @@ public machine validate_package_construction(
                                                             current,
                                                             edge_index
                                                         );
-                                                        transition unique {
+                                                        match unique {
                                                             false ->
                                                                 ConstructionValidationResult {
                                                                     status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
@@ -1331,7 +1389,8 @@ public machine validate_package_construction(
                 }
             },
             false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine reset_nodes(
@@ -1342,8 +1401,9 @@ public machine validate_package_construction(
     )
         requires index <= package_count && package_count <= nodes.length
         reaches none
-        terminates by package_count - index {
-        transition index < package_count {
+        terminates by package_count - index
+    {
+        match index < package_count {
             false -> {},
             true -> {
                 nodes[index] = PackageVisit {
@@ -1354,7 +1414,7 @@ public machine validate_package_construction(
                 };
                 reset_nodes(nodes, package_count, edge_count, index + 1u64)
             }
-        }
+        };
     }
 
     // Each step consumes one edge or finishes one package. Parent indices
@@ -1368,17 +1428,18 @@ public machine validate_package_construction(
     ) -> ConstructionValidationResult
         requires current < nodes.length
         reaches none
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: ConstructionValidationResult = match remaining == 0u64 {
             true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_SPAN, failing_index: current },
             false -> {
                 let cursor: u64 = nodes[current].cursor;
-                transition cursor < links.length {
+                match cursor < links.length {
                     true -> {
                         let link: DependencyLink = links[cursor];
                         nodes[current].cursor = link.next;
                         let target: u64 = link.target;
-                        transition target < nodes.length {
+                        match target < nodes.length {
                             false -> ConstructionValidationResult { status: CONSTRUCT_ERR_MISSING_TARGET, failing_index: cursor },
                             true ->
                                 match nodes[target].mark == UNVISITED {
@@ -1400,14 +1461,15 @@ public machine validate_package_construction(
                     false -> {
                         nodes[current].mark = COMPLETE;
                         let parent: u64 = nodes[current].parent;
-                        transition parent < nodes.length {
+                        match parent < nodes.length {
                             true -> walk(nodes, links, parent, first_cycle, remaining - 1u64),
                             false -> finish(@nodes[..], first_cycle, 0u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Construction diagnoses unreachable input rows before cycles.
@@ -1418,8 +1480,9 @@ public machine validate_package_construction(
     ) -> ConstructionValidationResult
         requires index <= nodes.length
         reaches none
-        terminates by nodes.length - index {
-        transition index < nodes.length {
+        terminates by nodes.length - index
+    {
+        let outcome: ConstructionValidationResult = match index < nodes.length {
             true ->
                 match nodes[index].mark == UNVISITED {
                     true -> ConstructionValidationResult {
@@ -1436,6 +1499,7 @@ public machine validate_package_construction(
                         },
                     false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }

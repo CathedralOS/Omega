@@ -46,9 +46,10 @@ machine loc_next_slot(
 ) -> u64
     requires slot < bucket_count
     ensures result < bucket_count
-    reaches none {
+    reaches none
+{
     let next: u64 = slot + 1u64;
-    match next == bucket_count {
+    transition next == bucket_count {
         true -> 0u64,
         false -> next
     }
@@ -61,16 +62,18 @@ machine linear_find_loc(
 ) -> LocLookupResult
     requires index <= locs.length
     reaches none
-    terminates by locs.length - index {
-    transition (index < locs.length) {
+    terminates by locs.length - index
+{
+    let outcome: LocLookupResult = match (index < locs.length) {
         false -> LocLookupResult { found: false, id: 0u64 },
         true -> {
-            transition (loc_key_eq(locs[index], key)) {
+            match (loc_key_eq(locs[index], key)) {
                 true -> LocLookupResult { found: true, id: index },
                 false -> linear_find_loc(locs, index + 1u64, key)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_buckets_slice(
@@ -79,14 +82,15 @@ machine clear_buckets_slice(
 )
     requires index <= buckets.length
     reaches none
-    terminates by buckets.length - index {
-    transition (index < buckets.length) {
+    terminates by buckets.length - index
+{
+    match (index < buckets.length) {
         false -> {},
         true -> {
             buckets[index] = LOC_EMPTY_BUCKET;
             clear_buckets_slice(buckets, index + 1u64)
         }
-    }
+    };
 }
 
 machine probe_insert_bucket_slice(
@@ -97,11 +101,12 @@ machine probe_insert_bucket_slice(
 ) -> bool8
     requires slot < buckets.length
     reaches none
-    terminates by steps_left {
-    transition (steps_left == 0u64) {
+    terminates by steps_left
+{
+    let outcome: bool8 = match (steps_left == 0u64) {
         true -> false,
         false -> {
-            transition (buckets[slot] == LOC_EMPTY_BUCKET) {
+            match (buckets[slot] == LOC_EMPTY_BUCKET) {
                 true -> {
                     buckets[slot] = entry_id;
                     true
@@ -109,7 +114,8 @@ machine probe_insert_bucket_slice(
                 false -> probe_insert_bucket_slice(buckets, loc_next_slot(slot, buckets.length), steps_left - 1u64, entry_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine populate_buckets_slice_loop(
@@ -121,19 +127,21 @@ machine populate_buckets_slice_loop(
 ) -> bool8
     requires byte_length <= locs.length && byte_length <= hashes.length && index <= byte_length && buckets.length > 0u64
     reaches none
-    terminates by byte_length - index {
-    transition (index < byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index < byte_length) {
         false -> true,
         true -> {
             let handle: u64 = loc_key_hash(locs[index]);
             hashes[index] = handle;
             let slot: u64 = handle % buckets.length;
-            transition (probe_insert_bucket_slice(buckets, slot, buckets.length, index)) {
+            match (probe_insert_bucket_slice(buckets, slot, buckets.length, index)) {
                 false -> false,
                 true -> populate_buckets_slice_loop(locs, hashes, buckets, index + 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BucketProbeResult [copy] {
@@ -155,18 +163,19 @@ machine probe_lookup_slice(
 ) -> BucketProbeResult
     requires byte_length <= locs.length && byte_length <= hashes.length && slot < buckets.length
     reaches none
-    terminates by steps_left {
-    transition (steps_left == 0u64) {
+    terminates by steps_left
+{
+    let outcome: BucketProbeResult = match (steps_left == 0u64) {
         true -> BucketProbeResult { found: false, id: 0u64, empty_slot: 0u64, has_empty: false },
         false -> {
             let entry: u64 = buckets[slot];
-            transition (entry == LOC_EMPTY_BUCKET) {
+            match (entry == LOC_EMPTY_BUCKET) {
                 true -> BucketProbeResult { found: false, id: 0u64, empty_slot: slot, has_empty: true },
                 false -> {
-                    transition (entry < byte_length) {
+                    match (entry < byte_length) {
                         false -> BucketProbeResult { found: false, id: 0u64, empty_slot: 0u64, has_empty: false },
                         true -> {
-                            transition (hashes[entry] == handle && loc_key_eq(locs[entry], key)) {
+                            match (hashes[entry] == handle && loc_key_eq(locs[entry], key)) {
                                 true -> BucketProbeResult { found: true, id: entry, empty_slot: slot, has_empty: false },
                                 false ->
                                     probe_lookup_slice(locs, hashes, byte_length, buckets, key, handle, loc_next_slot(slot, buckets.length), steps_left - 1u64)
@@ -176,7 +185,8 @@ machine probe_lookup_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine loc_table_lookup_slices(
@@ -187,13 +197,13 @@ public machine loc_table_lookup_slices(
     table_active: bool8,
     key: TransportLocKey
 ) -> LocLookupResult {
-    transition (byte_length <= locs.length && byte_length <= hashes.length) {
+    let selected_outcome: LocLookupResult = match (byte_length <= locs.length && byte_length <= hashes.length) {
         false -> LocLookupResult { found: false, id: 0u64 },
         true -> {
-            transition (table_active) {
+            match (table_active) {
                 false -> linear_find_loc(locs[0u64..byte_length], 0u64, key),
                 true -> {
-                    transition (buckets.length == 0u64) {
+                    match (buckets.length == 0u64) {
                         true -> LocLookupResult { found: false, id: 0u64 },
                         false -> {
                             let handle: u64 = loc_key_hash(key);
@@ -213,7 +223,8 @@ public machine loc_table_lookup_slices(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine loc_table_intern_linear(
@@ -223,9 +234,10 @@ machine loc_table_intern_linear(
     buckets: @mutable [u64],
     key: TransportLocKey
 ) -> LocInternSliceResult
-    requires byte_length <= locs.length && byte_length <= hashes.length {
+    requires byte_length <= locs.length && byte_length <= hashes.length
+{
     let hit: LocLookupResult = linear_find_loc(@locs[0u64..byte_length], 0u64, key);
-    transition (hit.found) {
+    let outcome: LocInternSliceResult = match (hit.found) {
         true -> LocInternSliceResult {
                 ok: true,
                 id: hit.id,
@@ -233,7 +245,7 @@ machine loc_table_intern_linear(
                 table_active: false
             },
         false -> {
-            transition (byte_length < locs.length && byte_length < hashes.length && byte_length < LOC_EMPTY_BUCKET) {
+            match (byte_length < locs.length && byte_length < hashes.length && byte_length < LOC_EMPTY_BUCKET) {
                 false -> LocInternSliceResult {
                         ok: false,
                         id: 0u64,
@@ -242,9 +254,9 @@ machine loc_table_intern_linear(
                     },
                 true -> {
                     let new_len: u64 = byte_length + 1u64;
-                    transition (new_len > LOC_LINEAR_LIMIT) {
+                    match (new_len > LOC_LINEAR_LIMIT) {
                         true -> {
-                            transition (buckets.length < new_len) {
+                            match (buckets.length < new_len) {
                                 true -> LocInternSliceResult {
                                         ok: false,
                                         id: 0u64,
@@ -254,7 +266,7 @@ machine loc_table_intern_linear(
                                 false -> {
                                     locs[byte_length] = key;
                                     clear_buckets_slice(buckets, 0u64);
-                                    transition (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_len)) {
+                                    match (populate_buckets_slice_loop(@locs[..], hashes, buckets, 0u64, new_len)) {
                                         true -> LocInternSliceResult {
                                                 ok: true,
                                                 id: byte_length,
@@ -284,7 +296,8 @@ machine loc_table_intern_linear(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine loc_table_intern_hashed(
@@ -294,8 +307,9 @@ machine loc_table_intern_hashed(
     buckets: @mutable [u64],
     key: TransportLocKey
 ) -> LocInternSliceResult
-    requires byte_length <= locs.length && byte_length <= hashes.length {
-    transition (buckets.length == 0u64) {
+    requires byte_length <= locs.length && byte_length <= hashes.length
+{
+    let selected_outcome: LocInternSliceResult = match (buckets.length == 0u64) {
         true -> LocInternSliceResult {
                 ok: false,
                 id: 0u64,
@@ -314,7 +328,7 @@ machine loc_table_intern_hashed(
                 handle % buckets.length,
                 buckets.length
             );
-            transition (outcome.found) {
+            match (outcome.found) {
                 true -> LocInternSliceResult {
                         ok: true,
                         id: outcome.id,
@@ -322,7 +336,7 @@ machine loc_table_intern_hashed(
                         table_active: true
                     },
                 false -> {
-                    transition (outcome.has_empty && outcome.empty_slot < buckets.length && byte_length < locs.length && byte_length < hashes.length
+                    match (outcome.has_empty && outcome.empty_slot < buckets.length && byte_length < locs.length && byte_length < hashes.length
                             && byte_length < LOC_EMPTY_BUCKET) {
                         false -> LocInternSliceResult {
                                 ok: false,
@@ -345,7 +359,8 @@ machine loc_table_intern_hashed(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine loc_table_intern_slices(
@@ -356,7 +371,7 @@ public machine loc_table_intern_slices(
     table_active: bool8,
     key: TransportLocKey
 ) -> LocInternSliceResult {
-    transition (byte_length <= locs.length && byte_length <= hashes.length) {
+    let outcome: LocInternSliceResult = match (byte_length <= locs.length && byte_length <= hashes.length) {
         false -> LocInternSliceResult {
                 ok: false,
                 id: 0u64,
@@ -364,12 +379,13 @@ public machine loc_table_intern_slices(
                 table_active: table_active
             },
         true -> {
-            transition (table_active) {
+            match (table_active) {
                 false -> loc_table_intern_linear(locs, hashes, byte_length, buckets, key),
                 true -> loc_table_intern_hashed(locs, hashes, byte_length, buckets, key)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of flat sorted `OverflowLocations = Vec<(DescriptorPosition, LocSet)>`
@@ -407,18 +423,20 @@ machine ov_strictly_sorted(
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        transition (index < rows.length) {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match (index < rows.length) {
             false -> true,
             true -> {
                 let prev: OverflowEntry = rows[index - 1u64];
                 let current: OverflowEntry = rows[index];
-                transition (pos_lt(prev.block, prev.ordinal, current.block, current.ordinal)) {
+                match (pos_lt(prev.block, prev.ordinal, current.block, current.ordinal)) {
                     true -> scan(rows, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -431,8 +449,9 @@ machine ov_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span {
-    match (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -448,7 +467,8 @@ machine ov_lower_bound(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ov_shift_right_slice(
@@ -458,15 +478,16 @@ machine ov_shift_right_slice(
 )
     requires position <= current && current < entries.length
     reaches none
-    terminates by current - position {
-    transition (current > position) {
+    terminates by current - position
+{
+    match (current > position) {
         false -> {},
         true -> {
             let prev: u64 = current - 1u64;
             entries[current] = entries[prev];
             ov_shift_right_slice(entries, position, prev)
         }
-    }
+    };
 }
 
 machine ov_insert_new_slice_at(
@@ -475,14 +496,15 @@ machine ov_insert_new_slice_at(
     position: u64,
     entry: OverflowEntry
 ) -> OverflowUpdateSliceResult {
-    transition (byte_length < entries.length && position <= byte_length) {
+    let outcome: OverflowUpdateSliceResult = match (byte_length < entries.length && position <= byte_length) {
         false -> OverflowUpdateSliceResult { ok: false, next_len: byte_length },
         true -> {
             ov_shift_right_slice(entries, position, byte_length);
             entries[position] = entry;
             OverflowUpdateSliceResult { ok: true, next_len: byte_length + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine overflow_union_mask_slices(
@@ -493,17 +515,17 @@ public machine overflow_union_mask_slices(
     mask: u64
 ) -> OverflowUpdateSliceResult {
     let fresh: OverflowEntry = OverflowEntry { block: block, ordinal: ordinal, mask: mask };
-    transition (byte_length <= entries.length) {
+    let outcome: OverflowUpdateSliceResult = match (byte_length <= entries.length) {
         false -> OverflowUpdateSliceResult { ok: false, next_len: byte_length },
         true -> {
-            transition (ov_strictly_sorted(@entries[0u64..byte_length])) {
+            match (ov_strictly_sorted(@entries[0u64..byte_length])) {
                 false -> OverflowUpdateSliceResult { ok: false, next_len: byte_length },
                 true -> {
                     let position: u64 = ov_lower_bound(@entries[0u64..byte_length], 0u64, byte_length, block, ordinal);
-                    transition (position < byte_length) {
+                    match (position < byte_length) {
                         true -> {
                             let current: OverflowEntry = entries[position];
-                            transition (current.block == block && current.ordinal == ordinal) {
+                            match (current.block == block && current.ordinal == ordinal) {
                                 true -> {
                                     entries[position] = OverflowEntry { block: block, ordinal: ordinal, mask: current.mask | mask };
                                     OverflowUpdateSliceResult { ok: true, next_len: byte_length }
@@ -516,7 +538,8 @@ public machine overflow_union_mask_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine overflow_get_mask_slices(
@@ -525,14 +548,14 @@ public machine overflow_get_mask_slices(
     block: u64,
     ordinal: u64
 ) -> u64 {
-    transition (byte_length <= entries.length) {
+    let outcome: u64 = match (byte_length <= entries.length) {
         false -> 0u64,
         true -> {
-            transition (ov_strictly_sorted(entries[0u64..byte_length])) {
+            match (ov_strictly_sorted(entries[0u64..byte_length])) {
                 false -> 0u64,
                 true -> {
                     let position: u64 = ov_lower_bound(entries[0u64..byte_length], 0u64, byte_length, block, ordinal);
-                    transition (position < byte_length) {
+                    match (position < byte_length) {
                         true -> {
                             let current: OverflowEntry = entries[position];
                             match (current.block == block && current.ordinal == ordinal) {
@@ -545,7 +568,8 @@ public machine overflow_get_mask_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of flat sorted `DescriptorResidenceRules::captures`
@@ -590,16 +614,18 @@ machine cap_strictly_sorted(
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        transition (index < rows.length) {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match (index < rows.length) {
             false -> true,
             true -> {
-                transition (cap_lt(rows[index - 1u64], rows[index])) {
+                match (cap_lt(rows[index - 1u64], rows[index])) {
                     true -> scan(rows, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -611,8 +637,9 @@ machine cap_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span {
-    match (span == 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span == 0u64) {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -628,7 +655,8 @@ machine cap_lower_bound(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cap_shift_right_slice(
@@ -638,15 +666,16 @@ machine cap_shift_right_slice(
 )
     requires position <= current && current < entries.length
     reaches none
-    terminates by current - position {
-    transition (current > position) {
+    terminates by current - position
+{
+    match (current > position) {
         false -> {},
         true -> {
             let prev: u64 = current - 1u64;
             entries[current] = entries[prev];
             cap_shift_right_slice(entries, position, prev)
         }
-    }
+    };
 }
 
 machine cap_insert_new_slice_at(
@@ -655,14 +684,15 @@ machine cap_insert_new_slice_at(
     position: u64,
     key: ResidenceCaptureKey
 ) -> ResidenceCaptureInsertSliceResult {
-    transition (byte_length < entries.length && position <= byte_length) {
+    let outcome: ResidenceCaptureInsertSliceResult = match (byte_length < entries.length && position <= byte_length) {
         false -> ResidenceCaptureInsertSliceResult { ok: false, next_len: byte_length },
         true -> {
             cap_shift_right_slice(entries, position, byte_length);
             entries[position] = key;
             ResidenceCaptureInsertSliceResult { ok: true, next_len: byte_length + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine residence_capture_insert_slices(
@@ -670,16 +700,16 @@ public machine residence_capture_insert_slices(
     byte_length: u64,
     key: ResidenceCaptureKey
 ) -> ResidenceCaptureInsertSliceResult {
-    transition (byte_length <= entries.length) {
+    let outcome: ResidenceCaptureInsertSliceResult = match (byte_length <= entries.length) {
         false -> ResidenceCaptureInsertSliceResult { ok: false, next_len: byte_length },
         true -> {
-            transition (cap_strictly_sorted(@entries[0u64..byte_length])) {
+            match (cap_strictly_sorted(@entries[0u64..byte_length])) {
                 false -> ResidenceCaptureInsertSliceResult { ok: false, next_len: byte_length },
                 true -> {
                     let position: u64 = cap_lower_bound(@entries[0u64..byte_length], 0u64, byte_length, key);
-                    transition (position < byte_length) {
+                    match (position < byte_length) {
                         true -> {
-                            transition (cap_eq(entries[position], key)) {
+                            match (cap_eq(entries[position], key)) {
                                 true -> ResidenceCaptureInsertSliceResult { ok: true, next_len: byte_length },
                                 false -> cap_insert_new_slice_at(entries, byte_length, position, key)
                             }
@@ -689,7 +719,8 @@ public machine residence_capture_insert_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine residence_capture_contains_slices(
@@ -697,19 +728,20 @@ public machine residence_capture_contains_slices(
     byte_length: u64,
     key: ResidenceCaptureKey
 ) -> bool8 {
-    transition (byte_length <= entries.length) {
+    let outcome: bool8 = match (byte_length <= entries.length) {
         false -> false,
         true -> {
-            transition (cap_strictly_sorted(entries[0u64..byte_length])) {
+            match (cap_strictly_sorted(entries[0u64..byte_length])) {
                 false -> false,
                 true -> {
                     let position: u64 = cap_lower_bound(entries[0u64..byte_length], 0u64, byte_length, key);
-                    transition (position < byte_length) {
+                    match (position < byte_length) {
                         true -> cap_eq(entries[position], key),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

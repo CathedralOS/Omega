@@ -1,7 +1,7 @@
 
 machine bad_copy(src: @[u8], i: u64, out: @mutable [u8], pos: u64) -> u64
 requires i <= src.length, pos <= out.length terminates? {
-    transition i < src.length {
+    let outcome: u64 = match i < src.length {
         true ->
             match pos <= out.length {
                 true -> {
@@ -11,7 +11,8 @@ requires i <= src.length, pos <= out.length terminates? {
                 _ -> pos
             },
         _ -> pos
-    }
+    };
+    outcome
 }
 machine main() -> u8 terminates? {
     mutable buf: [u8; 4];

@@ -61,33 +61,35 @@ public machine pair_kind_is_load(
 public machine pair_kind_stride(
     kind: u8
 ) -> u32 {
-    match kind == 1u8 || kind == 2u8 {
+    let outcome: u32 = match kind == 1u8 || kind == 2u8 {
         true -> 8u32,
         false ->
             match kind == 3u8 || kind == 4u8 {
                 true -> 16u32,
                 false -> 0u32
             }
-    }
+    };
+    outcome
 }
 
 public machine pair_kind_max_offset(
     kind: u8
 ) -> u32 {
-    match kind == 1u8 || kind == 2u8 {
+    let outcome: u32 = match kind == 1u8 || kind == 2u8 {
         true -> 504u32,
         false ->
             match kind == 3u8 || kind == 4u8 {
                 true -> 1008u32,
                 false -> 0u32
             }
-    }
+    };
+    outcome
 }
 
 public machine paired_result_kind(
     kind: u8
 ) -> u8 {
-    match kind {
+    transition kind {
         1u8 -> 5u8,
         2u8 -> 6u8,
         3u8 -> 7u8,
@@ -102,7 +104,7 @@ public machine intervals_disjoint(
     b_off: u32,
     b_len: u32
 ) -> bool8 {
-    match a_len == 0u32 || b_len == 0u32 {
+    let outcome: bool8 = match a_len == 0u32 || b_len == 0u32 {
         true -> false,
         false -> {
             let a_lo: u64 = a_off as u64;
@@ -111,7 +113,8 @@ public machine intervals_disjoint(
             let b_hi: u64 = b_lo + (b_len as u64);
             a_hi <= b_lo || b_hi <= a_lo
         }
-    }
+    };
+    outcome
 }
 
 machine is_barrier_or_unknown_kind(
@@ -126,14 +129,15 @@ machine is_disjoint_from_ptr_access(
     byte_offset: u32,
     stride: u32
 ) -> bool8 {
-    match !mid.reads_mem && !mid.writes_mem {
+    let outcome: bool8 = match !mid.reads_mem && !mid.writes_mem {
         true -> true,
         false ->
             match mid.base == base && mid.mem_bytes > 0u32 {
                 true -> intervals_disjoint(mid.byte_offset, mid.mem_bytes, byte_offset, stride),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine inst_writes_vreg(
@@ -159,7 +163,7 @@ machine check_window_safe(
     c2: PairInst,
     stride: u32
 ) -> bool8 {
-    match i2 <= insts.length && i2 <= removed.length {
+    let outcome: bool8 = match i2 <= insts.length && i2 <= removed.length {
         false -> false,
         true -> {
             let is_load: bool8 = pair_kind_is_load(c1.kind);
@@ -169,7 +173,8 @@ machine check_window_safe(
             };
             walk(insts, removed, start_k, i2, c1, c2, stride, is_load)
         }
-    }
+    };
+    outcome
 
     machine walk(
         insts: @[PairInst],
@@ -182,8 +187,9 @@ machine check_window_safe(
         is_load: bool8
     ) -> bool8
         requires key <= i2 && i2 <= insts.length && i2 <= removed.length
-        terminates by i2 - key {
-        transition key < i2 {
+        terminates by i2 - key
+    {
+        let outcome: bool8 = match key < i2 {
             false -> true,
             true ->
                 match removed[key] {
@@ -220,7 +226,8 @@ machine check_window_safe(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -232,7 +239,8 @@ machine find_pair_partner(
     stride: u32,
     max_off: u32
 ) -> MatchResult
-    requires i1 < insts.length {
+    requires i1 < insts.length
+{
     let remaining: u64 = insts.length - i1;
     let limit: u64 = match remaining > 17u64 {
         true -> i1 + 17u64,
@@ -253,7 +261,8 @@ machine find_pair_partner(
         is_load: bool8
     ) -> MatchResult
         requires i2 <= limit
-        terminates by limit - i2 {
+        terminates by limit - i2
+    {
         let none: MatchResult = MatchResult {
             found: false,
             i2: 0u64,
@@ -262,7 +271,7 @@ machine find_pair_partner(
             rt2: 0u32,
             first_is_low: false
         };
-        transition i2 < limit && i2 < insts.length && i2 < removed.length {
+        let outcome: MatchResult = match i2 < limit && i2 < insts.length && i2 < removed.length {
             false -> none,
             true ->
                 match removed[i2] {
@@ -319,7 +328,8 @@ machine find_pair_partner(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -330,7 +340,7 @@ public machine pair_adjacent_block_instructions(
     mem_remaps: @mutable [MemRemap],
     is_block_settled: bool8
 ) -> PairOutcome {
-    match is_block_settled {
+    transition is_block_settled {
         true -> PairOutcome { paired_count: 0u64, changed: false },
         false -> walk(insts, removed, origin_remaps, mem_remaps, 0u64, 0u64)
     }
@@ -344,8 +354,9 @@ public machine pair_adjacent_block_instructions(
         paired_count: u64
     ) -> PairOutcome
         requires i1 <= insts.length && paired_count <= i1
-        terminates by insts.length - i1 {
-        transition i1 < insts.length && i1 < removed.length {
+        terminates by insts.length - i1
+    {
+        let outcome: PairOutcome = match i1 < insts.length && i1 < removed.length {
             false -> PairOutcome { paired_count: paired_count, changed: paired_count > 0u64 },
             true ->
                 match removed[i1] {
@@ -456,7 +467,8 @@ public machine pair_adjacent_block_instructions(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -475,8 +487,9 @@ public machine apply_mem_remaps(
         updated: u64
     ) -> u64
         requires index <= access_insts.length && updated <= index
-        terminates by access_insts.length - index {
-        transition index < access_insts.length && index < access_is_write.length {
+        terminates by access_insts.length - index
+    {
+        let outcome: u64 = match index < access_insts.length && index < access_is_write.length {
             false -> updated,
             true -> {
                 let inst_id: u64 = access_insts[index] as u64;
@@ -495,6 +508,7 @@ public machine apply_mem_remaps(
                     false -> walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated)
                 }
             }
-        }
+        };
+        outcome
     }
 }

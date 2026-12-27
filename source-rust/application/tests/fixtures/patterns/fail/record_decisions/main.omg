@@ -1,7 +1,7 @@
 data Header [copy] { ok: u8; version: u8; }
 
 machine pick(header: @Header) -> u8 {
-    match header {
+    transition header {
         Header { ok: 0u8, version } -> version,
         Header { ok as _, version } if version == 3u8 -> 19u8,
     }
@@ -32,10 +32,11 @@ machine clear(flag: @mutable bool8) -> bool8 {
 }
 
 machine guarded(header: @Header, flag: @mutable bool8) -> u8 {
-    match header {
+    let outcome: u8 = match header {
         Header { ok: 0u8, version } if clear(flag) -> version,
         _ -> 2u8,
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {
@@ -53,9 +54,9 @@ machine main() crashes? Trap {
     let untouched: bool8 = guard_flag;
     let accepted: u8 = guarded(@one, @mutable guard_flag);
     let ordered: bool8 = skipped == 2u8 && untouched && accepted == 7u8 && !guard_flag;
-    transition ordered && both(@one, 7u8) && both(@two, 19u8) && both(@three, 11u8) && saved == 5u8 && !flag {
+    match ordered && both(@one, 7u8) && both(@two, 19u8) && both(@three, 11u8) && saved == 5u8 && !flag {
         true -> done(), false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

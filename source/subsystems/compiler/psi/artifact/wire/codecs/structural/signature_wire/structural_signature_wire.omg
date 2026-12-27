@@ -183,13 +183,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -197,13 +198,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -211,20 +213,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -234,28 +237,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_activation_op(
@@ -287,7 +292,7 @@ public machine is_unit_execution_tag(
 public machine validate_execution_for_encode(
     exec: ExecutionRecord
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         is_unit_execution_tag(exec.tag) -> OK,
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE && exec.sub_op != TAG_HOSTED_OP_PROCESS_EXIT -> ERR_INVALID_TAG,
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE ->
@@ -316,7 +321,8 @@ public machine validate_execution_for_encode(
                 false -> ERR_INVALID_TAG
             },
         _ -> ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine encode_execution(
@@ -325,7 +331,7 @@ public machine encode_execution(
     exec: ExecutionRecord
 ) -> WireCursor {
     let check: u32 = validate_execution_for_encode(exec);
-    match {
+    let outcome: WireCursor = match {
         check != OK -> WireCursor { code: check, offset: offset },
         is_unit_execution_tag(exec.tag) -> write_u8(buffer, offset, exec.tag),
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE -> {
@@ -361,7 +367,8 @@ public machine encode_execution(
                 true -> write_u8(buffer, after_execution_tag.offset, exec.sub_op)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_execution(
@@ -370,7 +377,7 @@ public machine decode_execution(
 ) -> DecodeExecution {
     let fallback: ExecutionRecord = ExecutionRecord { tag: 0u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match {
+    let outcome: DecodeExecution = match {
         first_value.code != OK -> DecodeExecution { code: first_value.code, offset: offset, value: fallback },
         is_unit_execution_tag(first_value.value) ->
             DecodeExecution {
@@ -452,7 +459,8 @@ public machine decode_execution(
             }
         },
         _ -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback }
-    }
+    };
+    outcome
 }
 
 public machine encode_completion(
@@ -460,7 +468,7 @@ public machine encode_completion(
     offset: u64,
     tag: u8
 ) -> WireCursor {
-    match tag == TAG_COMPLETION_NORMAL_RETURN || tag == TAG_COMPLETION_PROCESS_EXIT {
+    transition tag == TAG_COMPLETION_NORMAL_RETURN || tag == TAG_COMPLETION_PROCESS_EXIT {
         true -> write_u8(buffer, offset, tag),
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
     }
@@ -471,14 +479,15 @@ public machine decode_completion(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code == OK {
+    let outcome: ReadU8 = match range_value.code == OK {
         false -> range_value,
         true ->
             match range_value.value == TAG_COMPLETION_NORMAL_RETURN || range_value.value == TAG_COMPLETION_PROCESS_EXIT {
                 true -> range_value,
                 false -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_optional_structural_access(
@@ -486,7 +495,7 @@ public machine decode_optional_structural_access(
     offset: u64
 ) -> OptionalAccessDecoded {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code == OK {
+    let outcome: OptionalAccessDecoded = match range_value.code == OK {
         false -> OptionalAccessDecoded {
                 code: range_value.code,
                 offset: offset,
@@ -517,7 +526,8 @@ public machine decode_optional_structural_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_origin_root(
@@ -525,7 +535,7 @@ public machine encode_origin_root(
     offset: u64,
     root: OriginRootRecord
 ) -> WireCursor {
-    match root.tag == TAG_ORIGIN_ROOT_RESULT {
+    let outcome: WireCursor = match root.tag == TAG_ORIGIN_ROOT_RESULT {
         true -> write_u8(buffer, offset, TAG_ORIGIN_ROOT_RESULT),
         false ->
             match root.tag == TAG_ORIGIN_ROOT_PARAMETER {
@@ -544,7 +554,8 @@ public machine encode_origin_root(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_origin_root(
@@ -553,7 +564,7 @@ public machine decode_origin_root(
 ) -> DecodeOriginRoot {
     let fallback: OriginRootRecord = OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    transition {
+    let outcome: DecodeOriginRoot = match {
         first_value.code != OK -> DecodeOriginRoot { code: first_value.code, offset: offset, value: fallback },
         first_value.value == TAG_ORIGIN_ROOT_RESULT ->
             DecodeOriginRoot {
@@ -584,7 +595,8 @@ public machine decode_origin_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-fast zero-write guard mirroring Rust `NumericIntrinsic::write`:
@@ -595,12 +607,13 @@ public machine encode_optional_numeric_intrinsic_flag(
     has_meaning: bool8,
     encoding_supported: bool8
 ) -> WireCursor {
-    match has_meaning {
+    let outcome: WireCursor = match has_meaning {
         false -> write_u8(buffer, offset, 0u8),
         true ->
             match encoding_supported {
                 false -> WireCursor { code: ERR_UNSUPPORTED_NUMERIC_INTRINSIC, offset: offset },
                 true -> write_u8(buffer, offset, 1u8)
             }
-    }
+    };
+    outcome
 }

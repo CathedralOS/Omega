@@ -19,7 +19,7 @@ machine side_effect(out: @mutable [u8], value: u8) {
     match out.length > 0u64 {
         true -> { out[0] = value; },
         false -> {}
-    }
+    };
 }
 
 machine emit_add(out: @mutable [u8], op: @Op) -> u8 {
@@ -56,5 +56,5 @@ public machine main() -> u8 {
     good.code = OP_ADD;
     good.shift_amount = 42u8;
     good.flag = 0u8;
-    match emit_add(@mutable buf[..], @good) == 42u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match emit_add(@mutable buf[..], @good) == 42u8 && buf[0] == 42u8 { true -> 42u8, _ -> 1u8 }; outcome
 }

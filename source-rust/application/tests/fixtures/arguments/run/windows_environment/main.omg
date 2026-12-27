@@ -32,20 +32,20 @@ machine absent()
     reaches |process|::ProcessArguments
     crashes? Trap {
     mutable scratch: [u8; 1];
-    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_NOT_PRESENT", @mutable scratch[..]) {
+    match |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_NOT_PRESENT", @mutable scratch[..]) {
         |arguments|::EnvironmentRead::Missing -> {},
         _ -> require(false)
-    }
+    };
 }
 
 machine empty()
     reaches |process|::ProcessArguments
     crashes? Trap {
     mutable scratch: [u8; 1];
-    transition |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_EMPTY", @mutable scratch[..0]) {
+    match |arguments|::ProcessEnvironmentReader::read_variable("OMEGA_EMPTY", @mutable scratch[..0]) {
         |arguments|::EnvironmentRead::Ok { length } -> require(length == 0),
         _ -> require(false)
-    }
+    };
 }
 
 machine invalid(
@@ -54,10 +54,10 @@ machine invalid(
     reaches |process|::ProcessArguments
     crashes? Trap {
     mutable scratch: [u8; 1];
-    transition |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable scratch[..]) {
+    match |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable scratch[..]) {
         |arguments|::EnvironmentRead::InvalidEncoding -> {},
         _ -> require(false)
-    }
+    };
 }
 
 machine long_value(
@@ -66,31 +66,31 @@ machine long_value(
     reaches |process|::ProcessArguments
     crashes? Trap {
     mutable bytes: [u8; 4102];
-    transition |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable bytes[..4101]) {
+    match |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable bytes[..4101]) {
         |arguments|::EnvironmentRead::InsufficientStorage { required } -> {
             require(required == 4102);
-            transition |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable bytes[..]) {
+            match |arguments|::ProcessEnvironmentReader::read_variable(name, @mutable bytes[..]) {
                 |arguments|::EnvironmentRead::Ok { length } ->
                     require(length == 4102 && bytes[4095] == 97 && bytes[4096] == 195 && bytes[4097] == 169 && bytes[4098] == 240 && bytes[4101] == 128),
                 _ -> require(false)
             }
         },
         _ -> require(false)
-    }
+    };
 }
 
 machine path()
     reaches |process|::ProcessArguments
     crashes? Trap {
     mutable bytes: [u8; 4096];
-    transition |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..]) {
+    match |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..]) {
         |arguments|::EnvironmentRead::Ok { length } -> {
             require(length > 1 && bytes[0] != 0);
-            transition |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..1]) {
+            match |arguments|::ProcessEnvironmentReader::read_executable_path(@mutable bytes[..1]) {
                 |arguments|::EnvironmentRead::InsufficientStorage { required } -> require(required == length),
                 _ -> require(false)
             }
         },
         _ -> require(false)
-    }
+    };
 }

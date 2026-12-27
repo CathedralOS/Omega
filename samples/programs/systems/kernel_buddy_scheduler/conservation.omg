@@ -33,10 +33,10 @@ machine verify(
     terminates?
     crashes? Trap {
     let root: u64 = pool.nodes[0];
-    transition root <= 2 {
+    match root <= 2 {
         true -> scan(pool, 0, contribution(root, 0, 8), contribution(root, 2, 8)),
         false -> invalid()
-    }
+    };
 
     machine scan(
         pool: @|buddy|::Buddy,
@@ -68,13 +68,29 @@ machine verify(
         transition {
             pool.nodes[parent] != 1 && left == 0 && right == 0 -> scan(pool, parent + 1, available, allocated),
             pool.nodes[parent] == 1 && left <= 2 && right <= 2 && (left != 0 || right != 0) ->
-                scan(
-                    pool,
-                    parent + 1,
-                    available + contribution(left, 0, width) + contribution(right, 0, width),
-                    allocated + contribution(left, 2, width) + contribution(right, 2, width)
-                ),
+                count_children(pool, parent, available, allocated, width, right, left),
             _ -> invalid()
+        }
+
+        machine count_children(
+            pool: @|buddy|::Buddy,
+            parent: u64,
+            available: u64,
+            allocated: u64,
+            width: u64,
+            right: u64,
+            left: u64
+        )
+            requires width <= 8
+            requires parent < 7 && available <= 8 && allocated <= 8
+            terminates?
+            crashes? Trap {
+            scan(
+                pool,
+                parent + 1,
+                available + contribution(left, 0, width) + contribution(right, 0, width),
+                allocated + contribution(left, 2, width) + contribution(right, 2, width)
+            )
         }
     }
 

@@ -4,7 +4,7 @@ const I64_BELOW_HALF_MIN: i64 = -4611686018427387905i64;
 machine bad_double_neg(x: i64) -> i64
     requires x <= -1i64
 {
-    match x >= I64_BELOW_HALF_MIN {
+    transition x >= I64_BELOW_HALF_MIN {
         true -> x + x,
         false -> -1i64
     }

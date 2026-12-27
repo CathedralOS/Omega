@@ -97,28 +97,30 @@ machine lower_bound_u64(
 ) -> u64
     requires low <= high && high <= values.length
     ensures result <= high
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let mid: u64 = low + (high - low) / 2u64;
-            transition values[mid] < target {
+            match values[mid] < target {
                 true -> {
                     let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
+                    match high - next_low < high - low {
                         true -> lower_bound_u64(values, next_low, high, target),
                         false -> high
                     }
                 },
                 false -> {
-                    transition mid - low < high - low {
+                    match mid - low < high - low {
                         true -> lower_bound_u64(values, low, mid, target),
                         false -> low
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_contains_step(
@@ -129,16 +131,18 @@ machine domain_contains_step(
 ) -> bool8
     requires count <= domains.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor == count {
         true -> false,
         false -> {
-            transition domains[cursor] == target_domain {
+            match domains[cursor] == target_domain {
                 true -> true,
                 false -> domain_contains_step(domains, count, cursor + 1u64, target_domain)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice-backed membership check over `domains[0..count]`.
@@ -164,12 +168,13 @@ machine domain_remove_in_place_step(
     requires read_cursor <= count
     requires write_cursor <= read_cursor
     ensures result <= count
-    terminates by count - read_cursor {
-    transition read_cursor < count {
+    terminates by count - read_cursor
+{
+    let outcome: u64 = match read_cursor < count {
         false -> write_cursor,
         true -> {
             let candidate: u64 = domains[read_cursor];
-            transition candidate == target_domain {
+            match candidate == target_domain {
                 true -> domain_remove_in_place_step(domains, count, read_cursor + 1u64, target_domain, write_cursor),
                 false -> {
                     domains[write_cursor] = candidate;
@@ -177,7 +182,8 @@ machine domain_remove_in_place_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded in-place removal of `target_domain` from `domains[0..count]`.
@@ -186,7 +192,8 @@ public machine domain_slice_remove(
     count: u64,
     target_domain: u64
 ) -> u64
-    ensures result <= domains.length {
+    ensures result <= domains.length
+{
     transition count <= domains.length {
         false -> 0u64,
         true -> domain_remove_in_place_step(domains, count, 0u64, target_domain, 0u64)
@@ -200,14 +207,15 @@ machine shift_u64_right(
 )
     requires cursor < buffer.length
     requires insert_index <= cursor
-    terminates by cursor - insert_index {
-    transition cursor == insert_index {
+    terminates by cursor - insert_index
+{
+    match cursor == insert_index {
         true -> {},
         false -> {
             buffer[cursor] = buffer[cursor - 1u64];
             shift_u64_right(buffer, insert_index, cursor - 1u64)
         }
-    }
+    };
 }
 
 /// Unbounded sorted unique insertion into caller-owned `domains[0..count]`.
@@ -217,7 +225,8 @@ public machine domain_slice_insert_sorted(
     count: u64,
     new_domain: u64
 ) -> SliceCountOutcome
-    ensures result.count <= domains.length {
+    ensures result.count <= domains.length
+{
     insert_sorted_identity(domains, count, new_domain, LIFECYCLE_OK)
 }
 
@@ -227,15 +236,16 @@ machine insert_sorted_identity(
     identity: u64,
     duplicate_status: u8
 ) -> SliceCountOutcome
-    ensures result.count <= ids.length {
-    transition count <= ids.length {
+    ensures result.count <= ids.length
+{
+    let outcome: SliceCountOutcome = match count <= ids.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
             let position: u64 = lower_bound_u64(@ids[..], 0u64, count, identity);
-            transition position < count && ids[position] == identity {
+            match position < count && ids[position] == identity {
                 true -> SliceCountOutcome { status: duplicate_status, count: count },
                 false -> {
-                    transition count < ids.length {
+                    match count < ids.length {
                         false -> SliceCountOutcome { status: LIFECYCLE_ERR_CAPACITY, count: count },
                         true -> {
                             shift_u64_right(ids, position, count);
@@ -246,7 +256,8 @@ machine insert_sorted_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the sorted claim-path binary search in `lifecycle.rs::reject_access_transfer`.
@@ -258,28 +269,30 @@ machine lower_bound_transported(
 ) -> u64
     requires low <= high && high <= entries.length
     ensures result <= high
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let mid: u64 = low + (high - low) / 2u64;
-            transition entries[mid].path_tag < target_path_tag {
+            match entries[mid].path_tag < target_path_tag {
                 true -> {
                     let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
+                    match high - next_low < high - low {
                         true -> lower_bound_transported(entries, next_low, high, target_path_tag),
                         false -> high
                     }
                 },
                 false -> {
-                    transition mid - low < high - low {
+                    match mid - low < high - low {
                         true -> lower_bound_transported(entries, low, mid, target_path_tag),
                         false -> low
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_transported_right(
@@ -289,14 +302,15 @@ machine shift_transported_right(
 )
     requires cursor < entries.length
     requires insert_index <= cursor
-    terminates by cursor - insert_index {
-    transition cursor == insert_index {
+    terminates by cursor - insert_index
+{
+    match cursor == insert_index {
         true -> {},
         false -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_transported_right(entries, insert_index, cursor - 1u64)
         }
-    }
+    };
 }
 
 machine shift_transported_left(
@@ -306,14 +320,15 @@ machine shift_transported_left(
 )
     requires last_index < entries.length
     requires cursor <= last_index
-    terminates by last_index - cursor {
-    transition cursor == last_index {
+    terminates by last_index - cursor
+{
+    match cursor == last_index {
         true -> {},
         false -> {
             entries[cursor] = entries[cursor + 1u64];
             shift_transported_left(entries, cursor + 1u64, last_index)
         }
-    }
+    };
 }
 
 /// Unbounded sorted unique insertion into caller-owned `entries[0..count]`.
@@ -324,15 +339,16 @@ machine insert_transported_claim(
     count: u64,
     row: |storage|::ProjectedClaimRow
 ) -> SliceCountOutcome
-    ensures result.count <= entries.length {
-    transition count <= entries.length {
+    ensures result.count <= entries.length
+{
+    let outcome: SliceCountOutcome = match count <= entries.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
             let insert_at: u64 = lower_bound_transported(@entries[..], 0u64, count, row.path_tag);
-            transition insert_at < count && entries[insert_at].path_tag == row.path_tag {
+            match insert_at < count && entries[insert_at].path_tag == row.path_tag {
                 true -> SliceCountOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, count: count },
                 false -> {
-                    transition count < entries.length {
+                    match count < entries.length {
                         false -> SliceCountOutcome { status: LIFECYCLE_ERR_CAPACITY, count: count },
                         true -> {
                             shift_transported_right(entries, insert_at, count);
@@ -343,7 +359,8 @@ machine insert_transported_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded active result claim lookup and removal from caller-owned `entries[0..count]`.
@@ -352,15 +369,16 @@ machine remove_transported_claim(
     count: u64,
     path_tag: u64
 ) -> SliceRemoveOutcome
-    ensures result.count <= entries.length {
-    transition count <= entries.length {
+    ensures result.count <= entries.length
+{
+    let outcome: SliceRemoveOutcome = match count <= entries.length {
         false -> SliceRemoveOutcome { status: LIFECYCLE_ERR_MALFORMED, claim_id: 0u64, count: 0u64 },
         true -> {
-            transition count == 0u64 {
+            match count == 0u64 {
                 true -> SliceRemoveOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, .. },
                 false -> {
                     let position: u64 = lower_bound_transported(@entries[..], 0u64, count, path_tag);
-                    transition position < count && entries[position].path_tag == path_tag {
+                    match position < count && entries[position].path_tag == path_tag {
                         false -> SliceRemoveOutcome { status: LIFECYCLE_ERR_CLAIM_TRANSFER, count: count, .. },
                         true -> {
                             let found_claim: u64 = entries[position].claim_id;
@@ -377,7 +395,8 @@ machine remove_transported_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_initialization(
@@ -399,16 +418,18 @@ machine find_vacant_resident_slot(
 ) -> u64
     requires cursor <= residents.length
     ensures result <= residents.length
-    terminates by residents.length - cursor {
-    transition cursor == residents.length {
+    terminates by residents.length - cursor
+{
+    let outcome: u64 = match cursor == residents.length {
         true -> residents.length,
         false -> {
-            transition !residents[cursor].live {
+            match !residents[cursor].live {
                 true -> cursor,
                 false -> find_vacant_resident_slot(residents, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine initialization_status(
@@ -418,20 +439,20 @@ machine initialization_status(
 ) -> u8 {
     let valid_owner: bool8 = input.owner_kind == OWNER_EXTENT || (input.owner_kind == OWNER_RUN && input.has_singleton_domain);
     let valid_mults: bool8 = input.extent_multiplicity <= MULTIPLICITY_LINEAR && input.value_multiplicity <= MULTIPLICITY_LINEAR;
-    transition input.binding.has_resident || !valid_owner || !valid_mults || count > domains.length {
+    let outcome: u8 = match input.binding.has_resident || !valid_owner || !valid_mults || count > domains.length {
         true -> LIFECYCLE_ERR_MALFORMED,
         false -> {
             let qualified: bool8 = domain_slice_contains(domains, count, input.granted_domain) && domain_slice_contains(domains, count, input.vacant_domain)
                 && !domain_slice_contains(domains, count, input.resident_domain);
-            transition !qualified || !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 {
+            match !qualified || !input.extent_claim_is_root_only || input.extent_claim_count != 1u64 {
                 true -> LIFECYCLE_ERR_CLAIM_TRANSFER,
                 false -> {
-                    transition input.completion_receipt_count == 0u64 || input.completion_receipt_count - 1u64 != input.custody_claim_count {
+                    match input.completion_receipt_count == 0u64 || input.completion_receipt_count - 1u64 != input.custody_claim_count {
                         true -> LIFECYCLE_ERR_RECEIPT_MISMATCH,
                         false -> {
                             let extent_ok: bool8 = input.extent_multiplicity == MULTIPLICITY_UNRESTRICTED || input.extent_transfers;
                             let value_ok: bool8 = input.value_multiplicity == MULTIPLICITY_UNRESTRICTED || input.value_transfers;
-                            transition extent_ok && value_ok {
+                            match extent_ok && value_ok {
                                 true -> LIFECYCLE_OK,
                                 false -> LIFECYCLE_ERR_CLAIM_TRANSFER
                             }
@@ -440,7 +461,8 @@ machine initialization_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check the complete transfer before writing the prepared image. Removing
@@ -456,14 +478,14 @@ public machine complete_access_initialization_plan(
 ) -> InitializationPlanOutcome {
     let binding: |storage|::ProviderStorageBinding = input.binding;
     let status: u8 = initialization_status(input, @extent_domains[..], extent_domain_count);
-    transition status == LIFECYCLE_OK {
+    let outcome: InitializationPlanOutcome = match status == LIFECYCLE_OK {
         false -> fail_initialization(status, extent_domain_count, binding),
         true -> {
-            transition image.length > binding.length || binding.offset > header.byte_length || binding.length > header.byte_length - binding.offset {
+            match image.length > binding.length || binding.offset > header.byte_length || binding.length > header.byte_length - binding.offset {
                 true -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domain_count, binding),
                 false -> {
                     let slot: u64 = find_vacant_resident_slot(@residents[..], 0u64);
-                    transition slot < residents.length {
+                    match slot < residents.length {
                         false -> fail_initialization(LIFECYCLE_ERR_CAPACITY, extent_domain_count, binding),
                         true -> {
                             let written: |backing|::BackingHeaderResult = |backing|::write_backing_bytes_from(
@@ -473,7 +495,7 @@ public machine complete_access_initialization_plan(
                                 image,
                                 image.length
                             );
-                            transition written.ok {
+                            match written.ok {
                                 false -> fail_initialization(LIFECYCLE_ERR_MALFORMED, extent_domain_count, binding),
                                 true -> {
                                     let stripped: u64 = domain_slice_remove(extent_domains, extent_domain_count, input.vacant_domain);
@@ -516,22 +538,23 @@ public machine complete_access_initialization_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_rejection_operand(
     operand: RejectionOperandInput
 ) -> u8 {
-    transition operand.source_access != ACCESS_OWNED || operand.parameter_access != ACCESS_OWNED || operand.parameter_multiplicity > MULTIPLICITY_LINEAR {
+    let outcome: u8 = match operand.source_access != ACCESS_OWNED || operand.parameter_access != ACCESS_OWNED || operand.parameter_multiplicity > MULTIPLICITY_LINEAR {
         true -> LIFECYCLE_ERR_MALFORMED,
         false -> {
-            transition operand.actual_type_id != operand.expected_type_id {
+            match operand.actual_type_id != operand.expected_type_id {
                 true -> LIFECYCLE_ERR_MALFORMED,
                 false -> {
-                    transition operand.has_live_loan {
+                    match operand.has_live_loan {
                         true -> LIFECYCLE_ERR_CONTENT_MISMATCH,
                         false -> {
-                            transition operand.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED && !operand.transfers {
+                            match operand.parameter_multiplicity != MULTIPLICITY_UNRESTRICTED && !operand.transfers {
                                 true -> LIFECYCLE_ERR_CLAIM_TRANSFER,
                                 false -> LIFECYCLE_OK
                             }
@@ -540,7 +563,8 @@ machine validate_rejection_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stage_claims(
@@ -552,18 +576,20 @@ machine stage_claims(
     requires transported_count <= transported_scratch.length
     requires cursor <= source_claims.length
     ensures result.count <= transported_scratch.length
-    terminates by source_claims.length - cursor {
-    transition cursor == source_claims.length {
+    terminates by source_claims.length - cursor
+{
+    let outcome: SliceCountOutcome = match cursor == source_claims.length {
         true -> SliceCountOutcome { status: LIFECYCLE_OK, count: transported_count },
         false -> {
             let row: |storage|::ProjectedClaimRow = source_claims[cursor];
             let inserted: SliceCountOutcome = insert_transported_claim(transported_scratch, transported_count, row);
-            transition inserted.status != LIFECYCLE_OK {
+            match inserted.status != LIFECYCLE_OK {
                 true -> inserted,
                 false -> stage_claims(transported_scratch, inserted.count, source_claims, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_active_claims(
@@ -577,10 +603,11 @@ machine bind_active_claims(
     requires transported_count <= transported_scratch.length
     requires received_count <= received_scratch.length
     requires cursor <= result_claims.length
-    terminates by result_claims.length - cursor {
-    transition cursor == result_claims.length {
+    terminates by result_claims.length - cursor
+{
+    let outcome: RejectionCheckOutcome = match cursor == result_claims.length {
         true -> {
-            transition transported_count != 0u64 {
+            match transported_count != 0u64 {
                 true -> RejectionCheckOutcome {
                         status: LIFECYCLE_ERR_RECEIPT_MISMATCH,
                         received_count: received_count,
@@ -590,11 +617,11 @@ machine bind_active_claims(
             }
         },
         false -> {
-            transition !result_claims[cursor].active {
+            match !result_claims[cursor].active {
                 true -> bind_active_claims(transported_scratch, transported_count, received_scratch, received_count, result_claims, cursor + 1u64),
                 false -> {
                     let removed: SliceRemoveOutcome = remove_transported_claim(transported_scratch, transported_count, result_claims[cursor].path_tag);
-                    transition removed.status != LIFECYCLE_OK {
+                    match removed.status != LIFECYCLE_OK {
                         true -> RejectionCheckOutcome { status: removed.status, received_count: received_count, .. },
                         false -> {
                             let recorded: SliceCountOutcome = insert_sorted_identity(
@@ -603,7 +630,7 @@ machine bind_active_claims(
                                 removed.claim_id,
                                 LIFECYCLE_ERR_CLAIM_TRANSFER
                             );
-                            transition recorded.status != LIFECYCLE_OK {
+                            match recorded.status != LIFECYCLE_OK {
                                 true -> RejectionCheckOutcome { status: recorded.status, received_count: received_count, .. },
                                 false -> bind_active_claims(transported_scratch, removed.count, received_scratch, recorded.count, result_claims, cursor + 1u64)
                             }
@@ -612,7 +639,8 @@ machine bind_active_claims(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Mirror `lifecycle.rs::reject_access_transfer` over caller-owned scratch.
@@ -648,15 +676,15 @@ public machine reject_access_transfer_plan(
                     }
             }
     };
-    transition status != LIFECYCLE_OK {
+    let outcome: RejectionCheckOutcome = match status != LIFECYCLE_OK {
         true -> RejectionCheckOutcome { status: status, failure_tag: 0u8, received_count: 0u64 },
         false -> {
             let staged: SliceCountOutcome = stage_claims(transported_scratch, 0u64, transported_inputs, 0u64);
-            transition staged.status != LIFECYCLE_OK {
+            match staged.status != LIFECYCLE_OK {
                 true -> RejectionCheckOutcome { status: staged.status, .. },
                 false -> {
                     let bound: RejectionCheckOutcome = bind_active_claims(transported_scratch, staged.count, received_scratch, 0u64, result_claims, 0u64);
-                    transition bound.status != LIFECYCLE_OK {
+                    match bound.status != LIFECYCLE_OK {
                         true -> bound,
                         false ->
                             match bound.received_count == completion_receipt_count {
@@ -675,5 +703,6 @@ public machine reject_access_transfer_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

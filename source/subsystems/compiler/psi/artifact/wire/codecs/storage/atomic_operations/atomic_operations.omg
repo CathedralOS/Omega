@@ -107,13 +107,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -121,13 +122,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -135,20 +137,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -158,28 +161,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_memory_ordering(
@@ -212,7 +217,7 @@ public machine encode_once_custody(
     offset: u64,
     custody: OnceCustodyRecord
 ) -> WireCursor {
-    match is_canonical_once_custody(custody) {
+    let outcome: WireCursor = match is_canonical_once_custody(custody) {
         false -> WireCursor { code: ERR_INCONSISTENT_RESULT_CUSTODY, offset: offset },
         true ->
             match buffer.length < 3u64 {
@@ -228,7 +233,8 @@ public machine encode_once_custody(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_once_custody(
@@ -236,7 +242,7 @@ public machine decode_once_custody(
     offset: u64
 ) -> DecodeOnceCustody {
     let fallback: OnceCustodyRecord = OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 };
-    match buffer.length < 3u64 {
+    let outcome: DecodeOnceCustody = match buffer.length < 3u64 {
         true -> DecodeOnceCustody { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
         false ->
             match offset > buffer.length - 3u64 {
@@ -263,7 +269,8 @@ public machine decode_once_custody(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Fail-fast precheck mirroring Rust `encode_atomic_access`.
@@ -295,7 +302,7 @@ machine decode_atomic_event_err(
 machine validate_compare_exchange_event(
     event: AtomicEventRecord
 ) -> u32 {
-    transition event.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE && !is_canonical_once_custody(event.custody) {
+    let outcome: u32 = match event.tag == TAG_EVENT_COMPARE_EXCHANGE_ONCE && !is_canonical_once_custody(event.custody) {
         true -> ERR_INCONSISTENT_RESULT_CUSTODY,
         false ->
             match event.value_a == 0u64 || event.value_b == 0u64 {
@@ -306,13 +313,14 @@ machine validate_compare_exchange_event(
                         false -> ERR_INVALID_TAG
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_atomic_event_for_encode(
     event: AtomicEventRecord
 ) -> u32 {
-    transition event.tag == TAG_EVENT_LOAD {
+    let outcome: u32 = match event.tag == TAG_EVENT_LOAD {
         true ->
             match is_valid_memory_ordering(event.ordering_a) {
                 true -> OK,
@@ -347,7 +355,8 @@ public machine validate_atomic_event_for_encode(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_rmw_payload(
@@ -356,16 +365,17 @@ machine encode_rmw_payload(
     event: AtomicEventRecord
 ) -> WireCursor {
     let op_cursor: WireCursor = write_u8(buffer, offset, event.rmw_op);
-    transition op_cursor.code == OK {
+    let outcome: WireCursor = match op_cursor.code == OK {
         false -> op_cursor,
         true -> {
             let value_cursor: WireCursor = write_u64_le(buffer, op_cursor.offset, event.value_a);
-            transition value_cursor.code == OK {
+            match value_cursor.code == OK {
                 false -> value_cursor,
                 true -> write_u8(buffer, value_cursor.offset, event.ordering_a)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_compare_exchange_payload(
@@ -377,19 +387,19 @@ machine encode_compare_exchange_payload(
         true -> encode_once_custody(buffer, offset, event.custody),
         false -> WireCursor { code: OK, offset: offset }
     };
-    transition custody_cursor.code == OK {
+    let outcome: WireCursor = match custody_cursor.code == OK {
         false -> custody_cursor,
         true -> {
             let expected_cursor: WireCursor = write_u64_le(buffer, custody_cursor.offset, event.value_a);
-            transition expected_cursor.code == OK {
+            match expected_cursor.code == OK {
                 false -> expected_cursor,
                 true -> {
                     let desired_cursor: WireCursor = write_u64_le(buffer, expected_cursor.offset, event.value_b);
-                    transition desired_cursor.code == OK {
+                    match desired_cursor.code == OK {
                         false -> desired_cursor,
                         true -> {
                             let success_ord_cursor: WireCursor = write_u8(buffer, desired_cursor.offset, event.ordering_a);
-                            transition success_ord_cursor.code == OK {
+                            match success_ord_cursor.code == OK {
                                 false -> success_ord_cursor,
                                 true -> write_u8(buffer, success_ord_cursor.offset, event.ordering_b)
                             }
@@ -398,7 +408,8 @@ machine encode_compare_exchange_payload(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_atomic_event(
@@ -407,11 +418,11 @@ public machine encode_atomic_event(
     event: AtomicEventRecord
 ) -> WireCursor {
     let validation_code: u32 = validate_atomic_event_for_encode(event);
-    transition validation_code == OK {
+    let outcome: WireCursor = match validation_code == OK {
         false -> WireCursor { code: validation_code, offset: offset },
         true -> {
             let tag_cursor: WireCursor = write_u8(buffer, offset, event.tag);
-            transition tag_cursor.code == OK {
+            match tag_cursor.code == OK {
                 false -> tag_cursor,
                 true ->
                     match event.tag == TAG_EVENT_LOAD {
@@ -434,7 +445,8 @@ public machine encode_atomic_event(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_load_event(
@@ -443,7 +455,7 @@ machine decode_load_event(
     payload_offset: u64
 ) -> DecodeAtomicEvent {
     let ord_read: ReadU8 = read_u8(buffer, payload_offset);
-    transition ord_read.code == OK {
+    let outcome: DecodeAtomicEvent = match ord_read.code == OK {
         false -> decode_atomic_event_err(ord_read.code, start_offset),
         true ->
             match is_valid_memory_ordering(ord_read.value) {
@@ -463,7 +475,8 @@ machine decode_load_event(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine read_nonzero_u64_le(
@@ -471,14 +484,15 @@ machine read_nonzero_u64_le(
     offset: u64
 ) -> ReadU64 {
     let read_res: ReadU64 = read_u64_le(buffer, offset);
-    transition read_res.code == OK {
+    let outcome: ReadU64 = match read_res.code == OK {
         false -> read_res,
         true ->
             match read_res.value == 0u64 {
                 true -> ReadU64 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u64 },
                 false -> read_res
             }
-    }
+    };
+    outcome
 }
 
 machine read_memory_ordering(
@@ -486,14 +500,15 @@ machine read_memory_ordering(
     offset: u64
 ) -> ReadU8 {
     let read_res: ReadU8 = read_u8(buffer, offset);
-    transition read_res.code == OK {
+    let outcome: ReadU8 = match read_res.code == OK {
         false -> read_res,
         true ->
             match is_valid_memory_ordering(read_res.value) {
                 false -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 },
                 true -> read_res
             }
-    }
+    };
+    outcome
 }
 
 machine decode_store_or_swap_event(
@@ -503,11 +518,11 @@ machine decode_store_or_swap_event(
     tag: u8
 ) -> DecodeAtomicEvent {
     let value_read: ReadU64 = read_nonzero_u64_le(buffer, payload_offset);
-    transition value_read.code == OK {
+    let outcome: DecodeAtomicEvent = match value_read.code == OK {
         false -> decode_atomic_event_err(value_read.code, start_offset),
         true -> {
             let ord_read: ReadU8 = read_memory_ordering(buffer, value_read.offset);
-            transition ord_read.code == OK {
+            match ord_read.code == OK {
                 false -> decode_atomic_event_err(ord_read.code, start_offset),
                 true ->
                     DecodeAtomicEvent {
@@ -525,7 +540,8 @@ machine decode_store_or_swap_event(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_rmw_event(
@@ -534,18 +550,18 @@ machine decode_rmw_event(
     payload_offset: u64
 ) -> DecodeAtomicEvent {
     let op_read: ReadU8 = read_u8(buffer, payload_offset);
-    transition op_read.code == OK {
+    let outcome: DecodeAtomicEvent = match op_read.code == OK {
         false -> decode_atomic_event_err(op_read.code, start_offset),
         true ->
             match is_valid_rmw_op(op_read.value) {
                 false -> decode_atomic_event_err(ERR_INVALID_TAG, start_offset),
                 true -> {
                     let value_read: ReadU64 = read_nonzero_u64_le(buffer, op_read.offset);
-                    transition value_read.code == OK {
+                    match value_read.code == OK {
                         false -> decode_atomic_event_err(value_read.code, start_offset),
                         true -> {
                             let ord_read: ReadU8 = read_memory_ordering(buffer, value_read.offset);
-                            transition ord_read.code == OK {
+                            match ord_read.code == OK {
                                 false -> decode_atomic_event_err(ord_read.code, start_offset),
                                 true ->
                                     DecodeAtomicEvent {
@@ -566,7 +582,8 @@ machine decode_rmw_event(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_compare_exchange_tail(
@@ -577,11 +594,11 @@ machine decode_compare_exchange_tail(
     custody: OnceCustodyRecord
 ) -> DecodeAtomicEvent {
     let expected_read: ReadU64 = read_nonzero_u64_le(buffer, values_offset);
-    transition expected_read.code == OK {
+    let outcome: DecodeAtomicEvent = match expected_read.code == OK {
         false -> decode_atomic_event_err(expected_read.code, start_offset),
         true -> {
             let desired_read: ReadU64 = read_nonzero_u64_le(buffer, expected_read.offset);
-            transition desired_read.code == OK {
+            match desired_read.code == OK {
                 false -> decode_atomic_event_err(desired_read.code, start_offset),
                 true -> {
                     let success_ord_read: ReadU8 = read_u8(buffer, desired_read.offset);
@@ -593,7 +610,7 @@ machine decode_compare_exchange_tail(
                                 value: 0u8
                             }
                     };
-                    transition failure_ord_read.code == OK {
+                    match failure_ord_read.code == OK {
                         false -> decode_atomic_event_err(failure_ord_read.code, start_offset),
                         true ->
                             match is_valid_memory_ordering(success_ord_read.value) && is_valid_memory_ordering(failure_ord_read.value) {
@@ -617,7 +634,8 @@ machine decode_compare_exchange_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_compare_exchange_event(
@@ -645,7 +663,7 @@ public machine decode_atomic_event(
     offset: u64
 ) -> DecodeAtomicEvent {
     let tag_read: ReadU8 = read_u8(buffer, offset);
-    transition tag_read.code == OK {
+    let outcome: DecodeAtomicEvent = match tag_read.code == OK {
         false -> decode_atomic_event_err(tag_read.code, offset),
         true ->
             match tag_read.value == TAG_EVENT_LOAD {
@@ -664,5 +682,6 @@ public machine decode_atomic_event(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

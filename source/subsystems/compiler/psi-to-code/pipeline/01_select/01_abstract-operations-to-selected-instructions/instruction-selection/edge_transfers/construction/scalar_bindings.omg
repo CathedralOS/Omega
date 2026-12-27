@@ -9,7 +9,8 @@ public machine branch_targets(
     term: |ir|::AbstractTerminatorEntry,
     slot: u64
 ) -> |ir|::AbstractTerminatorEntry
-    requires slot < |selected|::MAX_SELECTED_BLOCKS {
+    requires slot < |selected|::MAX_SELECTED_BLOCKS
+{
     mutable result: |ir|::AbstractTerminatorEntry = term;
     let base: u64 = |ir|::MAX_ABSTRACT_BLOCKS + 2 * slot;
     match term.terminator_kind == |ir|::ADMIT_TERM_BRANCH {
@@ -58,10 +59,11 @@ public machine emit_slice_with_scratch(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
     let end: u64 = program.block_count;
-    transition {
+    let outcome: bool8 = match {
         edges.taken.count == 0 && edges.other.count == 0 -> true,
         end == 0 || end > si_blocks.length -> false,
         original.terminator_kind == |ir|::ADMIT_TERM_BRANCH ->
@@ -123,7 +125,8 @@ public machine emit_slice_with_scratch(
                 si_arg_param_bits
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine emit_slice(
@@ -149,9 +152,10 @@ public machine emit_slice(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
-    transition edges.taken.count == 0 && edges.other.count == 0 {
+    let outcome: bool8 = match edges.taken.count == 0 && edges.other.count == 0 {
         true -> true,
         false ->
             match |dyn|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
@@ -189,7 +193,8 @@ public machine emit_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine transfer_with_scratch(
@@ -219,13 +224,14 @@ machine transfer_with_scratch(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
     let end: u64 = binding_count;
     let edge_start: u64 = edge.start as u64;
     let edge_count: u64 = edge.count as u64;
-    transition {
+    let outcome: bool8 = match {
         edge_count == 0 -> true,
         end > binding_rows.length || edge_start > end || edge_count > end - edge_start || edge_start > binding_rows.length || edge_count > binding_rows.length - edge_start ->
             false,
@@ -235,7 +241,7 @@ machine transfer_with_scratch(
         program.instruction_count < before -> false,
         bridge == 0 -> {
             let start: u64 = si_blocks[slot - 1].instructions_start;
-            transition start <= before {
+            match start <= before {
                 false -> false,
                 true -> {
                     si_blocks[slot - 1].instructions_len = program.instruction_count - start;
@@ -258,7 +264,8 @@ machine transfer_with_scratch(
             program.block_count = slot + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Preserve the old value of a parameter only when a later assignment
@@ -286,7 +293,8 @@ machine parallel_copy_with_scratch(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let copied_ok: bool8 = last_reads(pairs, 0, temp, defined, last_read) && copies(
         pairs,
         0,
@@ -312,8 +320,9 @@ machine parallel_copy_with_scratch(
         saved_slots_buf: @mutable [u64]
     )
         requires last_read_buf.length >= |selected|::MAX_SELECTED_VREGS && saved_slots_buf.length >= |selected|::MAX_SELECTED_VREGS && row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
             false -> {},
             true -> {
                 let source_reg: u64 = rows[row_index].argument as u64;
@@ -334,7 +343,7 @@ machine parallel_copy_with_scratch(
                 };
                 clear_touched_scratch(rows, row_index + 1u64, last_read_buf, saved_slots_buf)
             }
-        }
+        };
     }
 
     machine last_reads(
@@ -345,22 +354,25 @@ machine parallel_copy_with_scratch(
         last_read: @mutable [u64]
     ) -> bool8
         requires last_read.length >= |selected|::MAX_SELECTED_VREGS && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let source: u64 = rows[index].argument as u64;
                 let destination: u64 = rows[index].parameter as u64;
-                transition limit <= |selected|::MAX_SELECTED_VREGS && source > 0 && source < limit && destination > 0 && destination < limit && source < available.length
-                        && available[source] {
-                    false -> false,
-                    true -> {
+                match {
+                    limit > |selected|::MAX_SELECTED_VREGS || source == 0 || source >= limit || destination == 0 || destination >= limit -> false,
+                    source >= available.length || !available[source] -> false,
+                    source < last_read.length -> {
                         last_read[source] = index;
                         last_reads(rows, index + 1, limit, available, last_read)
-                    }
+                    },
+                    _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copies(
@@ -386,13 +398,14 @@ machine parallel_copy_with_scratch(
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let source: u64 = rows[index].argument as u64;
                 let destination: u64 = rows[index].parameter as u64;
-                transition {
+                match {
                     source >= |selected|::MAX_SELECTED_VREGS || destination >= |selected|::MAX_SELECTED_VREGS -> false,
                     source == destination ->
                         copies(
@@ -416,9 +429,9 @@ machine parallel_copy_with_scratch(
                             true -> source,
                             false -> saved
                         };
-                        transition {
+                        match {
                             last_read[destination] <= index -> {
-                                transition emit_copy(
+                                match emit_copy(
                                         out,
                                         si_functions,
                                         si_blocks,
@@ -473,7 +486,8 @@ machine parallel_copy_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -495,9 +509,10 @@ machine emit_copy(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let at: u64 = program.instruction_count;
-    transition at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS && source < |selected|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS && source < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             si_instructions[at] = |selected|::SelectedInstructionEntry {
@@ -516,5 +531,6 @@ machine emit_copy(
             };
             true
         }
-    }
+    };
+    outcome
 }

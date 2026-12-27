@@ -27,7 +27,8 @@ public machine project(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let empty: [u32; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
         rows,
@@ -70,7 +71,8 @@ public machine returned(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     sources.length == plan.count && transfer(
         rows,
         plan,
@@ -116,8 +118,9 @@ machine transfer(
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         plan.count > rows.length || !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
         remaining == 0 -> true,
         index >= rows.length -> false,
@@ -146,7 +149,7 @@ machine transfer(
                         @mutable next
                     )
             };
-            transition bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS {
+            match bytes == 0 || bytes > 8 || offset + bytes > plan.bytes || value >= |selected|::MAX_SELECTED_VREGS {
                 true -> false,
                 false -> {
                     let mem_inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
@@ -172,7 +175,7 @@ machine transfer(
                         memory_width_bytes: bytes as u8,
                         ..
                     };
-                    transition {
+                    match {
                         !|word|::append(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @mem_inst) ->
                             false,
                         loading && (destination +| index >= |selected|::MAX_SELECTED_VREGS || !|word|::append_transfer(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, destination +| index, ty, |selected|::SEL_REG_CLASS_GPR64)) ->
@@ -200,5 +203,6 @@ machine transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }

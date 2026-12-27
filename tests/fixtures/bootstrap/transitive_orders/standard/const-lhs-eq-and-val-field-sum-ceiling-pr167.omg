@@ -8,7 +8,7 @@ machine check_bounds(e: Entry, ps: @[u8], spill: u64, total: u64) -> u8
     requires e.path_len <= ps.length - e.path_start
     requires e.path_start <= U64_MAX - e.path_len
 {
-    match total == 6u64 && e.path_start + e.path_len <= ps.length {
+    transition total == 6u64 && e.path_start + e.path_len <= ps.length {
         true -> 42u8,
         false -> 1u8
     }
@@ -17,7 +17,7 @@ machine check_const_eq(spill: u64, total: u64) -> u8
     requires spill <= 1000u64
     requires total == INLINE_WORDS + spill
 {
-    match total == 6u64 {
+    transition total == 6u64 {
         true -> 42u8,
         false -> 1u8
     }

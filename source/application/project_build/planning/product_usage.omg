@@ -37,7 +37,8 @@ data UsageBuffersOutcome {
 machine release_usage_buffers(
     buffers: UsageBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { rows, queue } = move buffers;
     |db|::release::<u64>(move queue);
     |db|::release::<Declaration>(move rows);
@@ -46,8 +47,9 @@ machine release_usage_buffers(
 machine allocate_usage_buffers(
     limit: u64
 ) -> UsageBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<Declaration>(limit) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: UsageBuffersOutcome = match |db|::allocate::<Declaration>(limit) {
         |db|::CreateOutcome::Failed -> UsageBuffersOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as raw_rows } ->
             match |db|::resize_zeroed::<Declaration>(move raw_rows, limit) {
@@ -73,7 +75,8 @@ machine allocate_usage_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data UsageState [copy] {
@@ -88,7 +91,7 @@ machine mark(
     index: u64
 ) -> bool8 {
     let next: u64 = state.count;
-    transition {
+    let outcome: bool8 = match {
         index >= rows.length -> false,
         rows[index].live -> true,
         next >= queue.length -> false,
@@ -98,7 +101,8 @@ machine mark(
             state.count = next + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Require a complete, ordered page of free, unambiguous machine declarations.
@@ -115,8 +119,9 @@ machine collect(
     limit: u64
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == limit -> state.found_entry,
         index >= rows.length || index >= checked.parsed.roots.items.length || index > 4294967295u64 -> false,
         _ -> {
@@ -127,7 +132,7 @@ machine collect(
                     let id: u64 = symbol as u64;
                     let start: u64 = declaration.span.span.start as u64;
                     let end: u64 = declaration.span.span.end as u64;
-                    transition {
+                    match {
                         id == 0 || id > |symbols|::MAX_SYMBOLS || id > checked.resolved.symbol_count as u64 -> false,
                         declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
                         declaration.span.source_id != 0 || start < previous || start >= end || end > source.length -> false,
@@ -135,7 +140,7 @@ machine collect(
                             let slot: u64 = id - 1;
                             let first: u64 = |symbols|::machine_name_spans_get(@checked.resolved, slot).span.start as u64;
                             let last: u64 = |symbols|::machine_name_spans_get(@checked.resolved, slot).span.end as u64;
-                            transition {
+                            match {
                                 !|symbols|::machine_overloads_get(@checked.resolved, slot).free || |symbols|::machine_overloads_get(@checked.resolved, slot).group != 0 ->
                                     false,
                                 |symbols|::machine_attached_data_get(@checked.resolved, slot) != 0 || |symbols|::symbol_is_public_get(@checked.resolved, slot) != declaration.is_public ->
@@ -154,7 +159,7 @@ machine collect(
                                         live: false
                                     };
                                     state.found_entry = state.found_entry || selected == symbol;
-                                    transition {
+                                    match {
                                         (selected == symbol || declaration.is_public) && !mark(rows, queue, state, index) -> false,
                                         _ -> collect(checked, source, selected, rows, queue, state, index + 1, end, limit)
                                     }
@@ -166,7 +171,8 @@ machine collect(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reference(
@@ -177,7 +183,7 @@ machine reference(
     state: @mutable UsageState
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 -> true,
         id > |symbols|::MAX_SYMBOLS || symbol > resolved.symbol_count -> false,
         |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_MACHINE -> true,
@@ -185,7 +191,8 @@ machine reference(
             let index: u64 = |symbols|::symbol_decl_index_get(resolved, id - 1) as u64;
             index < rows.length && rows[index].symbol == symbol && mark(rows, queue, state, index)
         }
-    }
+    };
+    outcome
 }
 
 // Use the original expression spans, including references folded away
@@ -200,8 +207,9 @@ machine follow(
     limit: u64
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == limit -> true,
         index >= checked.parsed.roots.tables.expressions.spans.length || index >= checked.resolved.expr_syms.length || index >= checked.typed.call_targets.length ->
             false,
@@ -209,7 +217,7 @@ machine follow(
             let span_row: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(@checked.parsed.roots.tables.expressions, index);
             let start: u64 = span_row.span.start as u64;
             let end: u64 = span_row.span.end as u64;
-            transition {
+            match {
                 span_row.source_id != 0 || start > end -> false,
                 start < owner.start || start >= owner.end -> follow(checked, owner, rows, queue, state, index + 1, limit),
                 end > owner.end || !reference(@checked.resolved, |symbols|::expr_syms_get(@checked.resolved, index), rows, queue, state) -> false,
@@ -217,7 +225,8 @@ machine follow(
                 _ -> follow(checked, owner, rows, queue, state, index + 1, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -229,24 +238,26 @@ machine visit(
     limit: u64
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == state.count -> true,
         index == limit || index >= queue.length -> false,
         _ -> {
             let root: u64 = queue[index];
-            transition {
+            match {
                 root >= limit || root >= rows.length -> false,
                 _ -> {
                     let owner: Declaration = rows[root];
-                    transition {
+                    match {
                         !follow(checked, owner, rows, queue, state, 0, checked.parsed.roots.tables.expressions.count) -> false,
                         _ -> visit(checked, rows, queue, state, index + 1, limit)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine report(
@@ -258,8 +269,9 @@ machine report(
 )
     reaches |process|::StandardError
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             let row: Declaration = rows[index];
@@ -279,7 +291,7 @@ machine report(
             };
             report(prefix, member, source, rows, index + 1)
         }
-    }
+    };
 }
 
 machine warn_with_buffers(
@@ -292,14 +304,15 @@ machine warn_with_buffers(
     rows: @mutable [Declaration],
     queue: @mutable [u64]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable state: UsageState;
-    transition {
+    match {
         !collect(checked, source, selected, rows, queue, @mutable state, 0, 0, limit) -> {},
         !visit(checked, rows, queue, @mutable state, 0, limit) -> {},
         limit > rows.length -> {},
         _ -> report(prefix, member, source, @rows[..limit], 0)
-    }
+    };
 }
 
 public machine warn(
@@ -308,7 +321,8 @@ public machine warn(
     bound_pool: @[u8],
     checked: @|frontend|::Stage06Workspace
 )
-    reaches |process|::StandardError + |vm|::OsPageMemory {
+    reaches |process|::StandardError + |vm|::OsPageMemory
+{
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let path: u64 = captured.path.start;
     let length: u64 = captured.path.len;
@@ -316,14 +330,14 @@ public machine warn(
     let used: u64 = product.files.used;
     let limit: u64 = checked.parsed.roots.count;
     let id: u64 = product.machine_id;
-    transition {
+    match {
         used > bound_pool.length || first >= used || captured.source.len == 0 || captured.source.len > used - first -> {},
         path > first || length == 0 || length > first - path -> {},
         !checked.verdict.admitted || !|ir|::is_ok(@checked.lowered) || checked.parsed.roots.import_count != 0 -> {},
         checked.verdict.checked_machine_count != checked.lowered.machine_count || limit != checked.lowered.machine_count as u64 -> {},
         id == 0 || id > limit || id > checked.lowered.machines.length -> {},
         _ -> {
-            transition allocate_usage_buffers(limit) {
+            match allocate_usage_buffers(limit) {
                 UsageBuffersOutcome::Failed -> {},
                 UsageBuffersOutcome::Ok { buffers as owned } -> {
                     mutable buffers: UsageBuffers = move owned;
@@ -341,5 +355,5 @@ public machine warn(
                 }
             }
         }
-    }
+    };
 }

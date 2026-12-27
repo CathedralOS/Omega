@@ -16,7 +16,8 @@ public trait PsiExecutionRuntimeTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine expect(
 
 public machine execution_contracts_and_packages_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let decl_contracts: [|ct|::DeclarationContractRow; 2] = [
         |ct|::DeclarationContractRow {
             id: 100u64,
@@ -197,7 +199,8 @@ public machine execution_contracts_and_packages_test()
 
 public machine suspension_plan_value_ids_and_fingerprint_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segments: [|susp|::SuspensionPathSegment; 5] = [
         |susp|::SuspensionPathSegment { kind: |susp|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
         |susp|::SuspensionPathSegment {
@@ -280,7 +283,8 @@ public machine suspension_plan_value_ids_and_fingerprint_test()
 
 public machine unoptimized_behavior_and_task_activation_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ops: [|unob|::OperationReachRow; 5] = [
         |unob|::OperationReachRow {
             operation_id: 1u64,
@@ -364,7 +368,8 @@ public machine unoptimized_behavior_and_task_activation_test()
 
 public machine test_wired_all_psi_execution_entrypoints()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let emp: |cr|::PossibilitiesSpan = |exec_ep|::exec_possibilities_span_empty();
     expect(|cr|::possibilities_span_is_bottom(emp));
     let empty_cv: [|cv|::TerminalCallableContract; 0] = [];
@@ -421,7 +426,8 @@ public machine test_wired_all_psi_execution_entrypoints()
 
 public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72 raw unsorted witnesses (48 unique values 100..335 step 5 + 24 duplicates).
     mutable pool: [u64; 72];
     fill_unsorted_pool(@mutable pool[..], 0u64);
@@ -496,8 +502,9 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
         index: u64
     )
         requires pool.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let raw: u64 = match index < 36u64 {
@@ -512,7 +519,7 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
                 pool[index] = 100u64 + key * 5u64;
                 fill_unsorted_pool(pool, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_sorted_pool(
@@ -520,14 +527,15 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
         index: u64
     )
         requires pool.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 pool[index] = 100u64 + index * 5u64;
                 fill_sorted_pool(pool, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_expected_48(
@@ -536,14 +544,15 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     )
         requires array.length >= 48u64 && index <= 48u64
         crashes? Trap
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 expect(array[index] == 100u64 + index * 5u64);
                 verify_expected_48(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_strictly_increasing(
@@ -553,8 +562,9 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     )
         requires byte_length <= array.length && index <= byte_length
         crashes? Trap
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 match index > 0u64 {
@@ -563,6 +573,6 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
                 };
                 verify_strictly_increasing(array, byte_length, index + 1u64)
             }
-        }
+        };
     }
 }

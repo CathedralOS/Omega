@@ -63,7 +63,7 @@ public machine lookup_ambiguous(
 public machine symbol_kind_bit(
     kind: u8
 ) -> u32 {
-    match kind {
+    transition kind {
         0u8 -> 1u32,
         1u8 -> 2u32,
         2u8 -> 4u32,
@@ -88,7 +88,7 @@ public machine lookup_push_candidate(
     current: SymbolLookup,
     symbol: u32
 ) -> SymbolLookup {
-    match current.tag {
+    transition current.tag {
         0u8 -> lookup_unique(symbol),
         1u8 -> lookup_ambiguous(current.first, symbol),
         _ -> current
@@ -103,7 +103,7 @@ public machine combine_source_type_lookups(
     primary: SymbolLookup,
     requirement: SymbolLookup
 ) -> SymbolLookup {
-    match primary.tag == LOOKUP_NOT_FOUND {
+    let outcome: SymbolLookup = match primary.tag == LOOKUP_NOT_FOUND {
         true -> requirement,
         false ->
             match requirement.tag == LOOKUP_NOT_FOUND {
@@ -118,7 +118,8 @@ public machine combine_source_type_lookups(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_scope_children_loop(
@@ -131,8 +132,9 @@ machine scan_scope_children_loop(
 ) -> SymbolLookup
     requires rows.length <= 4294967295u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: SymbolLookup = match index < rows.length {
         false -> answer,
         true -> {
             let row: LexicalSymbolRow = rows[index];
@@ -148,7 +150,8 @@ machine scan_scope_children_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lexical_walk_loop(
@@ -159,8 +162,9 @@ machine lexical_walk_loop(
     remaining: u64
 ) -> SymbolLookup
     requires rows.length <= 4294967295u64
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: SymbolLookup = match remaining == 0u64 {
         true -> lookup_not_found(),
         false -> {
             let scope_idx: u64 = scope as u64;
@@ -181,7 +185,8 @@ machine lexical_walk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -194,7 +199,8 @@ public machine lexical_declaration_lookup(
     name_id: u32,
     kind_mask: u32
 ) -> SymbolLookup
-    requires rows.length <= 4294967295u64 {
+    requires rows.length <= 4294967295u64
+{
     lexical_walk_loop(rows, scope, name_id, kind_mask, rows.length)
 }
 
@@ -218,8 +224,9 @@ machine merge_exact_and_leaf_loop(
     requires left <= exact_len
     requires right <= leaves_len
     requires written <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> written,
         false ->
             match left < exact_len {
@@ -322,7 +329,8 @@ machine merge_exact_and_leaf_loop(
                         false -> written
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine merge_exact_and_leaf_rosters(
@@ -335,7 +343,8 @@ public machine merge_exact_and_leaf_rosters(
     requires exact_len <= exact.length
     requires leaves_len <= leaves.length
     requires exact_len <= 1000000u64
-    requires leaves_len <= 1000000u64 {
+    requires leaves_len <= 1000000u64
+{
     merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, 0u64, 0u64, 0u64, exact_len + leaves_len)
 }
 
@@ -351,15 +360,17 @@ machine find_same_source_loop(
 ) -> SymbolLookup
     requires byte_length <= candidates.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SymbolLookup = match index < byte_length {
         false -> lookup_not_found(),
         true ->
             match candidates[index].source_id == reference_source {
                 true -> lookup_unique(candidates[index].symbol),
                 false -> find_same_source_loop(candidates, byte_length, reference_source, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_same_instance_loop(
@@ -369,15 +380,17 @@ machine find_same_instance_loop(
 ) -> SymbolLookup
     requires byte_length <= candidates.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SymbolLookup = match index < byte_length {
         false -> lookup_not_found(),
         true ->
             match candidates[index].same_checked_instance {
                 true -> lookup_unique(candidates[index].symbol),
                 false -> find_same_instance_loop(candidates, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine select_ordinary_top_level(
@@ -385,8 +398,9 @@ public machine select_ordinary_top_level(
     byte_length: u64,
     reference_source: u32
 ) -> SymbolLookup
-    requires byte_length <= candidates.length {
-    match byte_length == 0u64 {
+    requires byte_length <= candidates.length
+{
+    let outcome: SymbolLookup = match byte_length == 0u64 {
         true -> lookup_not_found(),
         false -> {
             let same_src: SymbolLookup = find_same_source_loop(candidates, byte_length, reference_source, 0u64);
@@ -401,7 +415,8 @@ public machine select_ordinary_top_level(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -415,15 +430,17 @@ machine has_same_package_loop(
 ) -> bool8
     requires byte_length <= candidates.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match candidates[index].same_source_package {
                 true -> true,
                 false -> has_same_package_loop(candidates, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine compact_same_package_loop(
@@ -435,8 +452,9 @@ machine compact_same_package_loop(
     requires byte_length <= candidates.length
     requires read <= byte_length
     requires write <= read
-    terminates by byte_length - read {
-    match read < byte_length {
+    terminates by byte_length - read
+{
+    let outcome: u64 = match read < byte_length {
         false -> write,
         true -> {
             let item: TopLevelCandidateInfo = candidates[read];
@@ -448,16 +466,19 @@ machine compact_same_package_loop(
                 false -> compact_same_package_loop(candidates, byte_length, read + 1u64, write)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine narrow_signature_free_candidates(
     candidates: @mutable [TopLevelCandidateInfo],
     byte_length: u64
 ) -> u64
-    requires byte_length <= candidates.length {
-    match has_same_package_loop(candidates, byte_length, 0u64) {
+    requires byte_length <= candidates.length
+{
+    let outcome: u64 = match has_same_package_loop(candidates, byte_length, 0u64) {
         false -> byte_length,
         true -> compact_same_package_loop(candidates, byte_length, 0u64, 0u64)
-    }
+    };
+    outcome
 }

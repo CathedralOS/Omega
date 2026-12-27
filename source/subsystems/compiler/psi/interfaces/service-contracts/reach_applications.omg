@@ -32,23 +32,24 @@ public machine resolve_reach_parameter_slot(
         true -> capture_count,
         false -> 0u64
     };
-    transition position < prefix {
+    let outcome: ReachParameterSlot = match position < prefix {
         true -> ReachParameterSlot { in_capture: true, valid: true, local_index: position },
         false -> {
             let local_index: u64 = position - prefix;
-            transition local_index < local_count {
+            match local_index < local_count {
                 true -> ReachParameterSlot { valid: true, local_index: local_index, .. },
                 false -> ReachParameterSlot { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reach_arg_same_identity(
     left: ClosedReachArg,
     right: ClosedReachArg
 ) -> bool8 {
-    match left.kind != right.kind || left.kind > ARG_CONFORMANCE || left.identity == 0u32 || right.identity == 0u32 {
+    let outcome: bool8 = match left.kind != right.kind || left.kind > ARG_CONFORMANCE || left.identity == 0u32 || right.identity == 0u32 {
         true -> false,
         false ->
             match left.kind == ARG_MACHINE {
@@ -59,5 +60,6 @@ public machine reach_arg_same_identity(
                         false -> left.identity == right.identity
                     }
             }
-    }
+    };
+    outcome
 }

@@ -22,7 +22,8 @@ public data VersioningCfgPlan [copy] {
 machine invalid_plan(
     feature: |fa|::CpuFeatureRef
 ) -> VersioningCfgPlan
-    reaches none {
+    reaches none
+{
     VersioningCfgPlan {
         valid: false,
         wide_step: 0u64,
@@ -47,8 +48,9 @@ public machine plan_runtime_versioned_loop_cfg(
     wide_guard_block: u32,
     next_block_id: u32
 ) -> VersioningCfgPlan
-    reaches none {
-    match !has_probe_constraint || !preheader_is_jump || candidate.step == 0u64 {
+    reaches none
+{
+    let outcome: VersioningCfgPlan = match !has_probe_constraint || !preheader_is_jump || candidate.step == 0u64 {
         true -> invalid_plan(feature),
         false ->
             match candidate.step > 9223372036854775807u64 {
@@ -104,5 +106,6 @@ public machine plan_runtime_versioned_loop_cfg(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

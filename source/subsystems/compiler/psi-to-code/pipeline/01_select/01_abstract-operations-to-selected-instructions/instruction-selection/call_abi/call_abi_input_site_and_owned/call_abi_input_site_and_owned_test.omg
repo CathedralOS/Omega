@@ -12,15 +12,17 @@ public trait CallAbiInputSiteAndOwnedTests {
 public data CallAbiInputSiteAndOwnedTestFn = machine() crashes? Trap;
 
 public machine run_call_abi_input_site_and_owned_test<const Test: CallAbiInputSiteAndOwnedTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +32,8 @@ machine assert_true(
 
 public machine test_use_cut_producer_and_single_pass_lookups()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blocks: [|ci|::BlockSpec; 2] = [
         |ci|::BlockSpec {
             block_id: 0u64,
@@ -120,7 +123,8 @@ public machine test_use_cut_producer_and_single_pass_lookups()
 
 public machine test_owned_argument_header_and_sources()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let header_ok: |ci|::OwnedArgHeaderSpec = |ci|::OwnedArgHeaderSpec {
         semantic_access: |ci|::ACCESS_OWNED,
         target_access: |ci|::ACCESS_OWNED,
@@ -176,7 +180,8 @@ public machine test_owned_argument_header_and_sources()
 
 public machine test_call_abi_ordering_banks_and_transfers()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Scalar stack slot validation.
     let s_ok: |cabi|::ScalarStackSlotResult = |cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 4u64, 4u64, |cabi|::CLASS_FLOAT, 4u64, 4u64);
     let s_bad_float1: |cabi|::ScalarStackSlotResult = |cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 1u64, 1u64, |cabi|::CLASS_FLOAT, 1u64, 1u64);
@@ -238,7 +243,8 @@ public machine test_call_abi_ordering_banks_and_transfers()
 
 public machine test_normalized_foreign_keys_ordinals_and_validation()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // entry_family & select_call_key
     assert_true(|nf|::entry_family(|nf|::MECH_FIXED_ACTIVATION) == |nf|::FAMILY_CALL);
     assert_true(|nf|::entry_family(|nf|::MECH_IMPORT) == |nf|::FAMILY_CALL);
@@ -559,7 +565,8 @@ public machine test_normalized_foreign_keys_ordinals_and_validation()
 
 public machine test_borrowed_argument_shapes_loans_and_validation()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // access_admits_referent rules.
     assert_true(|ba|::access_admits_referent(|nf|::ACCESS_SHARED_BORROW, |nf|::ACCESS_MUTABLE_BORROW));
     assert_true(!|ba|::access_admits_referent(|nf|::ACCESS_MUTABLE_BORROW, |nf|::ACCESS_SHARED_BORROW));
@@ -733,7 +740,8 @@ public machine test_borrowed_argument_shapes_loans_and_validation()
 
 public machine test_empty_call_inputs_and_borrow_classification()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. borrowed_argument.omg (positive mutable borrow vs negative shared/unknown)
     assert_true(|ba|::is_exclusive_borrow(|nf|::ACCESS_MUTABLE_BORROW));
     assert_true(!|ba|::is_exclusive_borrow(|nf|::ACCESS_SHARED_BORROW));
@@ -759,7 +767,8 @@ public machine test_empty_call_inputs_and_borrow_classification()
 
 public machine test_register_operands_are_complete_or_refused()
     satisfies CallAbiInputSiteAndOwnedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable args: [|cabi|::CallArgumentAbiDesc; 3] = [
         |cabi|::CallArgumentAbiDesc {
             value_class: |cabi|::CLASS_FLOAT,

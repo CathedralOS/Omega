@@ -5,7 +5,7 @@ data StepKind [copy] {
 }
 machine id_step(k: StepKind) -> StepKind { k }
 machine decode_arm_body(k: StepKind) -> u8 {
-    match k {
+    let outcome: u8 = match k {
         StepKind::Keep -> {
             let copy_k: StepKind = id_step(k);
             match copy_k {
@@ -14,7 +14,8 @@ machine decode_arm_body(k: StepKind) -> u8 {
             }
         },
         StepKind::Bump -> 33u8
-    }
+    };
+    outcome
 }
 machine slice_check(s: @[u32], limit: u64) -> u32
     requires limit <= s.length && limit > 0u64
@@ -36,9 +37,16 @@ machine count_bumps(kinds: @[StepKind], idx: u64, acc: u64) -> u64
     ensures result <= kinds.length
     terminates by kinds.length - idx
 {
-    match idx >= kinds.length {
+    transition idx >= kinds.length {
         true -> acc,
-        false -> {
+        false -> count_bumps_advance(kinds, idx, acc)
+    }
+
+    machine count_bumps_advance(kinds: @[StepKind], idx: u64, acc: u64) -> u64
+    requires idx <= kinds.length && acc <= idx
+    ensures result <= kinds.length
+    terminates by kinds.length - idx
+        requires idx < kinds.length {
             let k: StepKind = kinds[idx];
             let next_acc: u64 = match k {
                 StepKind::Keep -> acc,
@@ -46,7 +54,6 @@ machine count_bumps(kinds: @[StepKind], idx: u64, acc: u64) -> u64
             };
             count_bumps(kinds, idx + 1u64, next_acc)
         }
-    }
 }
 machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool8, rem: u64) -> u64
     requires start <= cur
@@ -55,7 +62,14 @@ machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool8, rem:
 {
     transition rem == 0u64 {
         true -> cur,
-        false -> {
+        false -> joined_step_advance(buf, start, cur, flag, rem)
+    }
+
+    machine joined_step_advance(buf: @mutable [u32], start: u64, cur: u64, flag: bool8, rem: u64) -> u64
+    requires start <= cur
+    ensures result >= cur
+    terminates by rem
+        requires rem > 0u64 {
             let next_cur: u64 = match cur < buf.length {
                 false -> cur,
                 true -> match flag {
@@ -68,7 +82,6 @@ machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool8, rem:
             };
             joined_step(buf, start, next_cur, false, rem - 1u64)
         }
-    }
 }
 data SpanRange [copy] {
     start: u64;
@@ -103,7 +116,7 @@ machine main() -> u8 {
     let after: u64 = joined_step(@mutable buf[..], 0u64, 0u64, true, 1u64);
     let min_ok: bool8 = check_i64_min(-9223372036854775807i64, 0i64);
     let tail: u64 = span_tail_len("abcdef", SpanRange { start: 2u64, end: 5u64 });
-    match last == 19u32 && bumps == 2u64 && arm_v == 11u8 && after == 1u64 && buf[0u64] == 7u32 && min_ok && tail == 4u64 {
+    transition last == 19u32 && bumps == 2u64 && arm_v == 11u8 && after == 1u64 && buf[0u64] == 7u32 && min_ok && tail == 4u64 {
         true -> 42u8,
         false -> 7u8
     }

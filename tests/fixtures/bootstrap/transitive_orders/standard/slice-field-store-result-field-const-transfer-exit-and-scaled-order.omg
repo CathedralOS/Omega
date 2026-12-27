@@ -19,7 +19,7 @@ machine retire_one(rows: @mutable [Row], idx: u64) {
             rows[idx].live = false;
         },
         false -> {}
-    }
+    };
 }
 
 machine make_carry(flag: bool8) -> CarryOut
@@ -56,15 +56,21 @@ machine scan_zeros(src: @[u8], offset: u64, seen: bool8) -> ScanPos
     terminates by src.length - offset
 {
     transition offset < src.length {
-        true -> {
+        true -> scan_zeros_advance(src, offset, seen),
+        _ -> ScanPos { offset: offset, seen: seen }
+    }
+
+    machine scan_zeros_advance(src: @[u8], offset: u64, seen: bool8) -> ScanPos
+    requires offset <= src.length
+    ensures result.offset <= src.length
+    terminates by src.length - offset
+        requires offset < src.length {
             let b: u8 = src[offset];
             transition b == 48u8 {
                 true -> scan_zeros(src, offset + 1u64, true),
                 _ -> ScanPos { offset: offset, seen: seen }
             }
-        },
-        _ -> ScanPos { offset: offset, seen: seen }
-    }
+        }
 }
 
 machine sum_words(words: @[u64], idx: u64, total: u64) -> u64
@@ -72,15 +78,20 @@ machine sum_words(words: @[u64], idx: u64, total: u64) -> u64
     terminates by words.length - idx
 {
     transition idx < words.length {
-        true -> {
+        true -> sum_words_advance(words, idx, total),
+        _ -> total
+    }
+
+    machine sum_words_advance(words: @[u64], idx: u64, total: u64) -> u64
+    requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64
+    terminates by words.length - idx
+        requires idx < words.length {
             let bits: u64 = words[idx];
-            match bits <= 64u64 {
+            transition bits <= 64u64 {
                 true -> sum_words(words, idx + 1u64, total + bits),
                 _ -> total
             }
-        },
-        _ -> total
-    }
+        }
 }
 
 machine main() -> u8 {

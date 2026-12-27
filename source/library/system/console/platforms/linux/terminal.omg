@@ -5,7 +5,8 @@ use {omega}/language/core/authority/process_authority.omg as process;
 machine raw_flags(
     state: @mutable |terminal|::State
 )
-    reaches none {
+    reaches none
+{
     // cfmakeraw masks on the kernel termios layout (TCGETS, not libc).
     state.input = state.input & 4294965780;
     state.output = state.output & 4294967294;
@@ -18,23 +19,27 @@ machine raw_flags(
 X86ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
     ) -> bool8
-        reaches |process|::StandardInput {
+        reaches |process|::StandardInput
+    {
         mutable state: |terminal|::State;
         |linux_terminal_io|::X86Io::input_mode(0, 21505, @mutable state) == 0
     }
 
     machine output_is_terminal(
     ) -> bool8
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable state: |terminal|::State;
         |linux_terminal_io|::X86Io::output_mode(1, 21505, @mutable state) == 0
     }
 
     machine output_size(
     ) -> |terminal|::Size
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable size: [u16; 4];
-        transition |linux_terminal_io|::X86Io::dimensions(1, 21523, @mutable size) == 0 {
+        let ok: bool8 = |linux_terminal_io|::X86Io::dimensions(1, 21523, @mutable size) == 0;
+        transition ok {
             true -> |terminal|::Size { columns: size[1] as u32, rows: size[0] as u32 },
             false -> |terminal|::Size { columns: 0, rows: 0 }
         }
@@ -45,21 +50,24 @@ X86ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         |linux_terminal_io|::X86Io::input_mode(0, 21505, state) == 0
     }
 
     machine make_raw(
         state: @mutable |terminal|::State
     )
-        reaches none {
+        reaches none
+    {
         raw_flags(state);
     }
 
     machine apply(
         state: @|terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         |linux_terminal_io|::X86Io::set_input(0, 21506, state) == 0
     }
 }
@@ -67,23 +75,27 @@ X86ConsoleMode satisfies |terminal|::NativeMode {
 Arm64ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
     ) -> bool8
-        reaches |process|::StandardInput {
+        reaches |process|::StandardInput
+    {
         mutable state: |terminal|::State;
         |linux_terminal_io|::Arm64Io::input_mode(0, 21505, @mutable state) == 0
     }
 
     machine output_is_terminal(
     ) -> bool8
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable state: |terminal|::State;
         |linux_terminal_io|::Arm64Io::output_mode(1, 21505, @mutable state) == 0
     }
 
     machine output_size(
     ) -> |terminal|::Size
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         mutable size: [u16; 4];
-        transition |linux_terminal_io|::Arm64Io::dimensions(1, 21523, @mutable size) == 0 {
+        let ok: bool8 = |linux_terminal_io|::Arm64Io::dimensions(1, 21523, @mutable size) == 0;
+        transition ok {
             true -> |terminal|::Size { columns: size[1] as u32, rows: size[0] as u32 },
             false -> |terminal|::Size { columns: 0, rows: 0 }
         }
@@ -94,21 +106,24 @@ Arm64ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         |linux_terminal_io|::Arm64Io::input_mode(0, 21505, state) == 0
     }
 
     machine make_raw(
         state: @mutable |terminal|::State
     )
-        reaches none {
+        reaches none
+    {
         raw_flags(state);
     }
 
     machine apply(
         state: @|terminal|::State
     ) -> bool8
-        reaches |terminal|::TerminalControl + |process|::StandardInput {
+        reaches |terminal|::TerminalControl + |process|::StandardInput
+    {
         |linux_terminal_io|::Arm64Io::set_input(0, 21506, state) == 0
     }
 }

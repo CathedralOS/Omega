@@ -49,7 +49,7 @@ public machine unwrap_referent_type(
     is_reference: bool8,
     referent_type: u64
 ) -> u64 {
-    match is_reference {
+    transition is_reference {
         true -> referent_type,
         false -> selected_type
     }
@@ -61,21 +61,23 @@ machine strictly_increasing_loop(
 ) -> bool8
     requires values.length >= 1u64
     requires index <= values.length - 1u64
-    terminates by values.length - index {
-    match index >= values.length - 1u64 {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index >= values.length - 1u64 {
         true -> true,
         false ->
             match values[index] < values[index + 1u64] {
                 true -> strictly_increasing_loop(values, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_increasing(
     values: @[u64]
 ) -> bool8 {
-    match values.length <= 1u64 {
+    transition values.length <= 1u64 {
         true -> true,
         false -> strictly_increasing_loop(values, 0u64)
     }
@@ -89,8 +91,9 @@ machine find_counterpart_loop(
     found_idx: u64
 ) -> CounterpartResult
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index >= entries.length {
+    terminates by entries.length - index
+{
+    let outcome: CounterpartResult = match index >= entries.length {
         true -> CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
         false ->
             match entries[index].placement_index == target_placement {
@@ -101,7 +104,8 @@ machine find_counterpart_loop(
                     },
                 false -> find_counterpart_loop(entries, index + 1u64, target_placement, found_count, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_unique_counterpart(
@@ -119,13 +123,14 @@ machine binary_search_loop(
 ) -> bool8
     requires low_index <= sorted.length
     requires span <= sorted.length - low_index
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span > 0u64 {
         false -> false,
         true -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < sorted.length - low_index {
+            match half <= span_m1 && half < sorted.length - low_index {
                 false -> false,
                 true -> {
                     let middle_index: u64 = low_index + half;
@@ -141,17 +146,19 @@ machine binary_search_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine binary_search_placement(
     sorted: @[u64],
     target: u64
 ) -> bool8 {
-    match is_strictly_increasing(sorted) {
+    let outcome: bool8 = match is_strictly_increasing(sorted) {
         false -> false,
         true -> binary_search_loop(sorted, 0u64, sorted.length, target)
-    }
+    };
+    outcome
 }
 
 public machine validate_simultaneous_pair_relation(
@@ -166,7 +173,7 @@ public machine validate_simultaneous_pair_relation(
         peer_placements,
         left_placement
     );
-    match ok {
+    transition ok {
         true -> PairRelationResult {
                 valid: true,
                 emit_disjoint_check: left_placement < right_placement
@@ -199,7 +206,7 @@ public machine validate_arrival_frame_agreement(
     let bad_tag: bool8 = (gate_byte_offset & 15u64) != 0u64 || vector > 255u64 || protocol > PROTOCOL_ACKNOWLEDGEMENT || frame_kind > FRAME_OPAQUE_FATAL;
     let expects_error: bool8 = x86_vector_has_error_code(vector);
     let bad_ack: bool8 = protocol == PROTOCOL_ACKNOWLEDGEMENT && ((expects_error && frame_kind != FRAME_ERROR_CODE) || (!expects_error && frame_kind != FRAME_NO_ERROR_CODE));
-    match bad_tag || bad_ack {
+    transition bad_tag || bad_ack {
         true -> ArrivalFrameResult { valid: false, vector: 0u64 },
         false -> ArrivalFrameResult { valid: true, vector: vector }
     }
@@ -228,8 +235,8 @@ public machine validate_runtime_stack_bounds(
     prior_root: u64
 ) -> RuntimeStackCheckResult {
     let invalid: RuntimeStackCheckResult = RuntimeStackCheckResult { valid: false, root_word: 0u64 };
-    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words == 0u64 || required_bytes == 0u64 || words > 1073741824u64 || backing > 4294967296u64
-            || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64 || (has_root_interval && root_start > root_end) {
+    let outcome: RuntimeStackCheckResult = match ist == 0u64 || ist > 7u64 || backing == 0u64 || words == 0u64 || required_bytes == 0u64 || words > 1073741824u64
+            || backing > 4294967296u64 || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64 || (has_root_interval && root_start > root_end) {
         true -> invalid,
         false -> {
             let end_addr: u64 = backing + words * 8u64;
@@ -259,5 +266,6 @@ public machine validate_runtime_stack_bounds(
                     }
             }
         }
-    }
+    };
+    outcome
 }

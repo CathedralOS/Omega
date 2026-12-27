@@ -26,16 +26,18 @@ machine prefix_compatible_loop(
     requires byte_length <= left_slice.length
     requires byte_length <= bytes.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> true,
         false -> {
-            transition (seg_compatible(left_slice[index], bytes[index])) {
+            match (seg_compatible(left_slice[index], bytes[index])) {
                 true -> prefix_compatible_loop(left_slice, bytes, byte_length, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine suffix_has_referent_loop(
@@ -43,16 +45,18 @@ machine suffix_has_referent_loop(
     index: u64
 ) -> bool8
     requires index <= selected.length
-    terminates by selected.length - index {
-    transition (index >= selected.length) {
+    terminates by selected.length - index
+{
+    let outcome: bool8 = match (index >= selected.length) {
         true -> false,
         false -> {
-            transition (selected[index].kind == 1u64) {
+            match (selected[index].kind == 1u64) {
                 true -> true,
                 false -> suffix_has_referent_loop(selected, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // MatchResult:
@@ -69,16 +73,18 @@ machine path_segs_valid(
     index: u64
 ) -> bool8
     requires index <= segs.length
-    terminates by segs.length - index {
-    transition (index >= segs.length) {
+    terminates by segs.length - index
+{
+    let outcome: bool8 = match (index >= segs.length) {
         true -> true,
         false -> {
-            transition (segs[index].kind <= 2u64) {
+            match (segs[index].kind <= 2u64) {
                 false -> false,
                 true -> path_segs_valid(segs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Permissions::policy_requirements` matching of `prefix` against `selected`.
@@ -87,15 +93,15 @@ public machine match_policy_requirement_path(
     selected: @[PathSeg],
     include_contents: bool8
 ) -> PolicyPathMatch {
-    transition (!path_segs_valid(prefix, 0u64) || !path_segs_valid(selected, 0u64)) {
+    let outcome: PolicyPathMatch = match (!path_segs_valid(prefix, 0u64) || !path_segs_valid(selected, 0u64)) {
         true -> PolicyPathMatch { status: 0u64, relative_len: 0u64 },
         false -> {
-            transition (prefix.length <= selected.length) {
+            match (prefix.length <= selected.length) {
                 true -> {
-                    transition (prefix_compatible_loop(prefix, selected, prefix.length, 0u64)) {
+                    match (prefix_compatible_loop(prefix, selected, prefix.length, 0u64)) {
                         false -> PolicyPathMatch { status: 0u64, relative_len: 0u64 },
                         true -> {
-                            transition (suffix_has_referent_loop(selected, prefix.length)) {
+                            match (suffix_has_referent_loop(selected, prefix.length)) {
                                 true -> PolicyPathMatch { status: 2u64, relative_len: 0u64 },
                                 false -> PolicyPathMatch { status: 1u64, relative_len: selected.length - prefix.length }
                             }
@@ -103,14 +109,15 @@ public machine match_policy_requirement_path(
                     }
                 },
                 false -> {
-                    transition (include_contents && prefix_compatible_loop(prefix, selected, selected.length, 0u64)) {
+                    match (include_contents && prefix_compatible_loop(prefix, selected, selected.length, 0u64)) {
                         true -> PolicyPathMatch { status: 1u64, relative_len: 0u64 },
                         false -> PolicyPathMatch { status: 0u64, relative_len: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_sorted_loop(
@@ -118,16 +125,18 @@ machine u64_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= xs.length
-    terminates by xs.length - index {
-    transition (index >= xs.length) {
+    terminates by xs.length - index
+{
+    let outcome: bool8 = match (index >= xs.length) {
         true -> true,
         false -> {
-            transition (xs[index - 1u64] <= xs[index]) {
+            match (xs[index - 1u64] <= xs[index]) {
                 false -> false,
                 true -> u64_sorted_loop(xs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_non_decreasing(
@@ -146,7 +155,8 @@ machine bsearch_u64_loop(
     span: u64
 ) -> bool8
     requires lo <= sorted.length
-    requires span <= sorted.length - lo {
+    requires span <= sorted.length - lo
+{
     |slice_ordering|::binary_search_u64_prefix(@sorted[lo..lo + span], span, target)
 }
 
@@ -156,16 +166,18 @@ machine find_routed_boundary_for_body_loop(
     index: u64
 ) -> u64
     requires index <= routed.length
-    terminates by routed.length - index {
-    transition (index >= routed.length) {
+    terminates by routed.length - index
+{
+    let outcome: u64 = match (index >= routed.length) {
         true -> 0u64,
         false -> {
-            transition (routed[index].body == machine_id) {
+            match (routed[index].body == machine_id) {
                 true -> routed[index].boundary,
                 false -> find_routed_boundary_for_body_loop(routed, machine_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Permissions::uncalled_routed_boundary`: returns boundary id (0 = None).
@@ -179,7 +191,7 @@ public machine uncalled_routed_boundary_lookup(
     sorted_incoming_callees: @[u64],
     routed_providers: @[|bar|::RoutedBodyRow]
 ) -> u64 {
-    transition (!u64_slice_non_decreasing(sorted_incoming_callees) || bsearch_u64_loop(
+    let outcome: u64 = match (!u64_slice_non_decreasing(sorted_incoming_callees) || bsearch_u64_loop(
             sorted_incoming_callees,
             machine_id,
             0u64,
@@ -188,7 +200,8 @@ public machine uncalled_routed_boundary_lookup(
         true -> 0u64,
         false ->
             routed_boundary_lookup(machine_id, has_public_input, is_module_entry, is_owner_or_literal, is_provider_export, root_is_parameter, routed_providers)
-    }
+    };
+    outcome
 }
 
 // Entry classification depends on routing even when another machine calls this body.
@@ -216,7 +229,7 @@ public machine is_entry_machine(
     sorted_private_helpers: @[u64],
     routed_boundary: u64
 ) -> bool8 {
-    transition ((!module_has_entry) && u64_slice_non_decreasing(sorted_private_helpers) && (!bsearch_u64_loop(
+    let outcome: bool8 = match ((!module_has_entry) && u64_slice_non_decreasing(sorted_private_helpers) && (!bsearch_u64_loop(
             sorted_private_helpers,
             machine_id,
             0u64,
@@ -228,7 +241,8 @@ public machine is_entry_machine(
         false -> {
             is_module_entry || is_callback_application
         }
-    }
+    };
+    outcome
 }
 
 public const PROVIDER_ARG_REJECTED: u64 = 0u64;
@@ -282,8 +296,8 @@ public machine classify_provider_argument_origin_check(
         route: PROVIDER_ARG_REJECTED,
         may_write: false
     };
-    match arg.formal_access >= 4u64 || arg.actual_access >= 4u64 || arg.formal_multiplicity > |bar|::MULTIPLICITY_LINEAR || arg.formal_access != arg.actual_access
-            || arg.formal_has_operation_rules || arg.type_has_governed_scalar {
+    let outcome: ProviderArgCheckOutcome = match arg.formal_access >= 4u64 || arg.actual_access >= 4u64 || arg.formal_multiplicity > |bar|::MULTIPLICITY_LINEAR
+            || arg.formal_access != arg.actual_access || arg.formal_has_operation_rules || arg.type_has_governed_scalar {
         true -> rejected,
         false -> {
             let mut_inline_view: bool8 = |bar|::inline_view_elements_admitted_with_scratch(
@@ -338,7 +352,8 @@ public machine classify_provider_argument_origin_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operation_permissions.rs` (`9c5499220b`, `33530268d7`, `5dac112bc0`,
@@ -359,8 +374,9 @@ public const OP_PERM_BORROW_MUTABLE: u8 = 2u8;
 machine core_resident_op_perm_access(
     sub_op: u8
 ) -> u8
-    reaches none {
-    match sub_op {
+    reaches none
+{
+    transition sub_op {
         4u8 -> OP_PERM_BORROW_SHARED,
         7u8 -> OP_PERM_BORROW_SHARED,
         10u8 -> OP_PERM_BORROW_SHARED,
@@ -384,8 +400,9 @@ machine core_resident_op_perm_access(
 machine core_each_op_perm_access(
     sub_op: u8
 ) -> u8
-    reaches none {
-    match sub_op {
+    reaches none
+{
+    transition sub_op {
         14u8 -> OP_PERM_BORROW_SHARED,
         23u8 -> OP_PERM_BORROW_SHARED,
         15u8 -> OP_PERM_BORROW_MUTABLE,
@@ -421,8 +438,9 @@ public machine classify_borrowed_provider_permission_access(
     is_extent_or_backed_range_view: bool8,
     view_param0_access: u8
 ) -> u8
-    reaches none {
-    match execution_kind {
+    reaches none
+{
+    let outcome: u8 = match execution_kind {
         1u8 ->
             match is_extent_or_backed_range_view && (view_param0_access == OP_PERM_BORROW_SHARED || view_param0_access == OP_PERM_BORROW_MUTABLE) {
                 true -> view_param0_access,
@@ -432,15 +450,17 @@ public machine classify_borrowed_provider_permission_access(
         4u8 -> OP_PERM_BORROW_MUTABLE,
         5u8 -> core_each_op_perm_access(sub_op),
         _ -> OP_PERM_BORROW_NONE
-    }
+    };
+    outcome
 }
 
 public machine is_sealed_borrow_view_permission_execution(
     execution_kind: u8,
     sub_op: u8
 ) -> bool8
-    reaches none {
-    match execution_kind {
+    reaches none
+{
+    transition execution_kind {
         2u8 -> sub_op == 10u8 || sub_op == 11u8,
         3u8 -> sub_op == 4u8 || sub_op == 5u8 || sub_op == 7u8 || sub_op == 10u8 || sub_op == 11u8,
         4u8 -> true,

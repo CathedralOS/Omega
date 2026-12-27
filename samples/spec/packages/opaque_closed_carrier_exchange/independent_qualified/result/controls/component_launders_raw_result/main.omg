@@ -33,10 +33,10 @@ machine observe(
 machine main()
     reaches |producer|::AddressParts, |producer|::AddressBridge, |producer|::UncheckedFactory
     crashes? Trap {
-    transition observe() {
+    match observe() {
         true -> done(),
         _ -> failed()
-    }
+    };
 
     machine done() {
     }

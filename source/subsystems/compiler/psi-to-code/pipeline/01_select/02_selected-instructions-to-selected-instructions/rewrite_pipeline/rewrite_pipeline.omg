@@ -54,7 +54,8 @@ machine fuse_aarch64_test_rr_at(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let cand: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
     match cand.opcode == |selected_ir|::SEL_OP_TEST_RR && cand.auxiliary_kind == |selected_ir|::SEL_TEST_RR_PLAIN {
         false -> {},
@@ -159,7 +160,8 @@ machine fold_algebraic_zero_or_neg_identities(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     match lhs_is_zero {
         true -> {
             si_instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
@@ -267,7 +269,7 @@ machine fold_algebraic_zero_or_neg_identities(
                             }
                     }
             }
-    }
+    };
 }
 
 machine update_tracked_flags_after_inst(
@@ -275,7 +277,8 @@ machine update_tracked_flags_after_inst(
     constants: @mutable |ctrack|::ConstantTrackTable,
     tracks: @[|ctrack|::VregTrack]
 )
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+{
     match final_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && |a64fuse|::is_valid_cmp_rr_variant(final_inst.auxiliary_kind, final_inst.shift_amount)
             && (final_inst.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (final_inst.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
             && tracks[(final_inst.source_left_vreg as u64)].known && tracks[(final_inst.source_right_vreg as u64)].known {
@@ -346,7 +349,7 @@ machine update_tracked_flags_after_inst(
                             }
                     }
             }
-    }
+    };
 }
 
 machine is_plain_cmp_rr_fast(
@@ -355,7 +358,8 @@ machine is_plain_cmp_rr_fast(
     tracks: @[|ctrack|::VregTrack],
     bv_defined: @[u16]
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let left_v: u64 = (inst.source_left_vreg as u64);
     let right_v: u64 = (inst.source_right_vreg as u64);
     !constants.has_live_mat_bool && !constants.has_pending_commuted_cmp && inst.auxiliary_kind == |selected_ir|::SEL_CMP_RR_PLAIN && inst.shift_amount == 0u8
@@ -375,7 +379,7 @@ machine try_fold_same_target_branch(
 ) -> bool8 {
     let kind: u8 = term.terminator_kind;
     let is_branch: bool8 = kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-    transition fold_enabled && is_branch && term.taken_target_block == term.fallthrough_target_block {
+    let outcome: bool8 = match fold_enabled && is_branch && term.taken_target_block == term.fallthrough_target_block {
         false -> false,
         true -> {
             term.high_result_vreg = 0u64;
@@ -386,7 +390,8 @@ machine try_fold_same_target_branch(
             term.inverted_condition_code = 0u8;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine fuse_or_finish_cond_branch(
@@ -414,7 +419,8 @@ machine fuse_or_finish_cond_branch(
         && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
-        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     match |branch_cfg|::try_fuse_trailing_cmp_mat_bool_branch(
             program,
             si_functions,
@@ -443,7 +449,7 @@ machine fuse_or_finish_cond_branch(
                 tracks,
                 bv_defined
             )
-    }
+    };
 }
 
 machine resolve_block_terminator(
@@ -474,7 +480,8 @@ machine resolve_block_terminator(
         && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
-        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     match try_fold_same_target_branch(@mutable si_terminators[block_cursor], constants.rules.fold_branches) {
         true -> {
             program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
@@ -578,7 +585,7 @@ machine resolve_block_terminator(
                     }
             }
         }
-    }
+    };
 }
 
 machine rewrite_block_instructions_loop(
@@ -616,8 +623,9 @@ machine rewrite_block_instructions_loop(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_end - cursor {
-    transition cursor < block_end {
+    terminates by block_end - cursor
+{
+    let outcome: u32 = match cursor < block_end {
         false -> |selected_ir|::REWRITE_OK,
         true -> {
             // Propagate in-block copy aliases into operand vregs before rewriting.
@@ -2526,7 +2534,8 @@ machine rewrite_block_instructions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_blocks_loop(
@@ -2566,14 +2575,15 @@ machine rewrite_blocks_loop(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by block_limit - block_cursor {
-    transition block_cursor < block_limit {
+    terminates by block_limit - block_cursor
+{
+    let outcome: u32 = match block_cursor < block_limit {
         false -> |selected_ir|::REWRITE_OK,
         true -> {
             let block_entry: @|selected_ir|::SelectedBlockEntry = @si_blocks[block_cursor];
             let start_pos: u64 = block_entry.instructions_start;
             let inst_len: u64 = block_entry.instructions_len;
-            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+            match start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
                 false ->
                     |ctrack|::record_rewrite_refusal(
                         program,
@@ -2677,7 +2687,7 @@ machine rewrite_blocks_loop(
                             let term: |selected_ir|::SelectedTerminatorEntry = si_terminators[block_cursor];
                             let is_cond_branch: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
                             let is_test_bit_branch: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                            transition (is_cond_branch && !|conditions|::valid(|conditions|::from_branch(term.branch_condition_kind))) || (is_test_bit_branch
+                            match (is_cond_branch && !|conditions|::valid(|conditions|::from_branch(term.branch_condition_kind))) || (is_test_bit_branch
                                     && term.branch_condition_kind >= 128u64) {
                                 true ->
                                     |ctrack|::record_rewrite_refusal(
@@ -2739,7 +2749,8 @@ machine rewrite_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FunctionWorkspace {
@@ -2756,7 +2767,8 @@ public data RewriteWorkspace {
 }
 
 data RewriteA0 [linear]
-    requires self.f_prev.base == self.base, self.f_prev.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.f_prev.base) + embed(self.f_prev.byte_length), embed(self.f_prev.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.f_prev.base == self.base, self.f_prev.byte_length > 0u64, self.u32s.byte_length > 0u64, embed(self.u32s.base) == embed(self.f_prev.base) + embed(self.f_prev.byte_length), embed(self.f_prev.byte_length) + embed(self.u32s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     f_prev: |page_slab|::SlabChunk<u64>;
@@ -2764,7 +2776,8 @@ data RewriteA0 [linear]
 }
 
 data RewriteA1 [linear]
-    requires self.u16s.base == self.base, self.u16s.byte_length > 0u64, self.u8s.byte_length > 0u64, embed(self.u8s.base) == embed(self.u16s.base) + embed(self.u16s.byte_length), embed(self.u16s.byte_length) + embed(self.u8s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.u16s.base == self.base, self.u16s.byte_length > 0u64, self.u8s.byte_length > 0u64, embed(self.u8s.base) == embed(self.u16s.base) + embed(self.u16s.byte_length), embed(self.u16s.byte_length) + embed(self.u8s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     u16s: |page_slab|::ChunkSplit16<u16>;
@@ -2772,7 +2785,8 @@ data RewriteA1 [linear]
 }
 
 data RewriteALo [linear]
-    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     a: RewriteA0;
@@ -2780,7 +2794,8 @@ data RewriteALo [linear]
 }
 
 data RewriteAHiLo [linear]
-    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.tracks.byte_length > 0u64, embed(self.tracks.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.tracks.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.tracks.byte_length > 0u64, embed(self.tracks.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.tracks.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     bools: |page_slab|::ChunkSplit8<bool8>;
@@ -2788,7 +2803,8 @@ data RewriteAHiLo [linear]
 }
 
 data RewriteAHi [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: RewriteAHiLo;
@@ -2796,7 +2812,8 @@ data RewriteAHi [linear]
 }
 
 data RewritePartA [linear]
-    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     lo: RewriteALo;
@@ -2804,7 +2821,8 @@ data RewritePartA [linear]
 }
 
 data RewriteRoot [linear]
-    requires self.part_a.base == self.base, self.part_a.byte_length > 0u64, self.part_b.byte_length > 0u64, embed(self.part_b.base) == embed(self.part_a.base) + embed(self.part_a.byte_length), embed(self.part_a.byte_length) + embed(self.part_b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    requires self.part_a.base == self.base, self.part_a.byte_length > 0u64, self.part_b.byte_length > 0u64, embed(self.part_b.base) == embed(self.part_a.base) + embed(self.part_a.byte_length), embed(self.part_a.byte_length) + embed(self.part_b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0
+{
     base: address;
     byte_length: u64;
     part_a: RewritePartA;
@@ -2813,7 +2831,8 @@ data RewriteRoot [linear]
 
 data RewriteSlab [linear]
     requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length)
+{
     ticket: |vm|::OsPageTicket;
     tail_slack: |page_slab|::Extent;
     root: RewriteRoot;
@@ -2828,7 +2847,8 @@ machine retire_rw_a0(
     a0: RewriteA0
 ) -> |page_slab|::Extent
     ensures result.base == a0.base, result.length == a0.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteA0 { base as _, byte_length as _, f_prev, u32s } = move a0;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move f_prev);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u32>(move u32s);
@@ -2839,7 +2859,8 @@ machine retire_rw_a1(
     a1: RewriteA1
 ) -> |page_slab|::Extent
     ensures result.base == a1.base, result.length == a1.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteA1 { base as _, byte_length as _, u16s, u8s } = move a1;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split16::<u16>(move u16s);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u8>(move u8s);
@@ -2850,7 +2871,8 @@ machine retire_rw_alo(
     alo: RewriteALo
 ) -> |page_slab|::Extent
     ensures result.base == alo.base, result.length == alo.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteALo { base as _, byte_length as _, a, b } = move alo;
     let e0: |page_slab|::Extent = retire_rw_a0(move a);
     let e1: |page_slab|::Extent = retire_rw_a1(move b);
@@ -2861,7 +2883,8 @@ machine retire_rw_ahilo(
     lo: RewriteAHiLo
 ) -> |page_slab|::Extent
     ensures result.base == lo.base, result.length == lo.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteAHiLo { base as _, byte_length as _, bools, tracks } = move lo;
     let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<bool8>(move bools);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<|ctrack|::VregTrack>(move tracks);
@@ -2872,7 +2895,8 @@ machine retire_rw_ahi(
     ahi: RewriteAHi
 ) -> |page_slab|::Extent
     ensures result.base == ahi.base, result.length == ahi.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteAHi { base as _, byte_length as _, lo, hi } = move ahi;
     let e0: |page_slab|::Extent = retire_rw_ahilo(move lo);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk2::<|available|::ConstantFlags, |operands|::Definition>(move hi);
@@ -2883,7 +2907,8 @@ machine retire_rw_part_a(
     pa: RewritePartA
 ) -> |page_slab|::Extent
     ensures result.base == pa.base, result.length == pa.byte_length
-    reaches none {
+    reaches none
+{
     let RewritePartA { base as _, byte_length as _, lo, hi } = move pa;
     let e0: |page_slab|::Extent = retire_rw_alo(move lo);
     let e1: |page_slab|::Extent = retire_rw_ahi(move hi);
@@ -2894,7 +2919,8 @@ machine retire_rw_root(
     root: RewriteRoot
 ) -> |page_slab|::Extent
     ensures result.base == root.base, result.length == root.byte_length
-    reaches none {
+    reaches none
+{
     let RewriteRoot { base as _, byte_length as _, part_a, part_b } = move root;
     let e0: |page_slab|::Extent = retire_rw_part_a(move part_a);
     let e1: |page_slab|::Extent = |page_slab|::retire_chunk8::<|flags|::Block, |available|::Definition, |available|::Condition, |reachability|::BlockSuccessorSpan, |jumps|::Route, u8, u8, u8>(move part_b);
@@ -2904,7 +2930,8 @@ machine retire_rw_root(
 machine release_rewrite_slab(
     slab: RewriteSlab
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let RewriteSlab { ticket, tail_slack, root } = move slab;
     let prefix: |page_slab|::Extent = retire_rw_root(move root);
     let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
@@ -2919,7 +2946,8 @@ machine build_rw_part_a(
     requires c_a.lo.hi.b.page_run.run.count == 2u64 * |ctrack|::MAX_REWRITE_VREGS
     requires c_a.hi.lo.a.page_run.run.count == (3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64
     ensures result.base == c_a.base, result.byte_length == c_a.byte_length
-    reaches none {
+    reaches none
+{
     let v: u64 = |ctrack|::MAX_REWRITE_VREGS;
     let blk: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
@@ -3018,7 +3046,8 @@ machine build_rw_part_a(
 }
 
 data RwPartAPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS)) * embed(size_of::<u64>()) <= embed(self.b0), embed((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64)) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64)) * embed(size_of::<u16>()) <= embed(self.b2), embed((2u64 * |ctrack|::MAX_REWRITE_VREGS)) * embed(size_of::<u8>()) <= embed(self.lo - self.llo - self.b2), embed(((3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64)) * embed(size_of::<bool8>()) <= embed(self.b4), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|ctrack|::VregTrack>()) <= embed(self.hlo - self.b4), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::ConstantFlags>()) <= embed(self.b6), embed(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) * embed(size_of::<|operands|::Definition>()) <= embed(self.total - self.lo - self.hlo - self.b6) {
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS)) * embed(size_of::<u64>()) <= embed(self.b0), embed((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64)) * embed(size_of::<u32>()) <= embed(self.llo - self.b0), embed(((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64)) * embed(size_of::<u16>()) <= embed(self.b2), embed((2u64 * |ctrack|::MAX_REWRITE_VREGS)) * embed(size_of::<u8>()) <= embed(self.lo - self.llo - self.b2), embed(((3u64 * |ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_FUNCTIONS + 2u64)) * embed(size_of::<bool8>()) <= embed(self.b4), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|ctrack|::VregTrack>()) <= embed(self.hlo - self.b4), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::ConstantFlags>()) <= embed(self.b6), embed(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) * embed(size_of::<|operands|::Definition>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+{
     total: u64;
     lo: u64;
     llo: u64;
@@ -3036,7 +3065,8 @@ data RwPartAPlanOutcome [copy] {
 
 machine plan_rw_part_a(
 ) -> RwPartAPlanOutcome
-    reaches none {
+    reaches none
+{
     let b0: u64 = |page_slab|::chunk_bytes::<u64>((2u64 * |selected_ir|::MAX_SELECTED_BLOCKS));
     let b1: u64 = |page_slab|::chunk_bytes::<u32>((|selected_ir|::MAX_SELECTED_BLOCKS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |ctrack|::MAX_REWRITE_VREGS + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + |selected_ir|::MAX_SELECTED_BLOCKS + 3u64));
     let b2: u64 = |page_slab|::chunk_bytes::<u16>(((4u64 * |ctrack|::MAX_REWRITE_VREGS) + |selected_ir|::MAX_SELECTED_INSTRUCTIONS + (4u64 * |ctrack|::MAX_REWRITE_VREGS) + 7u64));
@@ -3074,7 +3104,8 @@ machine adopt_rw_part_a(
 ) -> RewritePartA
     requires storage.length == plan.total, embed(storage.base) % 16 == 0, embed(storage.length) % 16 == 0
     ensures result.base == storage.base, result.byte_length == storage.length
-    reaches none {
+    reaches none
+{
     let chunk: |page_slab|::Chunk8<u64, u32, u16, u8, bool8, |ctrack|::VregTrack, |available|::ConstantFlags, |operands|::Definition> = |page_slab|::split_chunk8::<u64, u32, u16, u8, bool8, |ctrack|::VregTrack, |available|::ConstantFlags, |operands|::Definition>(
         move storage,
         plan.lo,
@@ -3097,7 +3128,8 @@ machine adopt_rw_part_a(
 }
 
 data RwPartBPlan [copy]
-    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|flags|::Block>()) <= embed(self.b0), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|available|::Definition>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::Condition>()) <= embed(self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|reachability|::BlockSuccessorSpan>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|jumps|::Route>()) <= embed(self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.hlo - self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.b6), embed(1u64) * embed(size_of::<u8>()) <= embed(self.total - self.lo - self.hlo - self.b6) {
+    requires self.b0 > 0u64, self.b0 < self.llo, self.llo < self.lo, self.b2 > 0u64, self.b2 < self.lo - self.llo, self.lo < self.total, self.b4 > 0u64, self.b4 < self.hlo, self.hlo < self.total - self.lo, self.b6 > 0u64, self.b6 < self.total - self.lo - self.hlo, embed(self.b0) % 16 == 0, embed(self.llo) % 16 == 0, embed(self.b2) % 16 == 0, embed(self.lo) % 16 == 0, embed(self.b4) % 16 == 0, embed(self.hlo) % 16 == 0, embed(self.b6) % 16 == 0, embed(self.total) % 16 == 0, self.total > 0u64, self.total <= 1073741840u64, embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|flags|::Block>()) <= embed(self.b0), embed(|ctrack|::MAX_REWRITE_VREGS) * embed(size_of::<|available|::Definition>()) <= embed(self.llo - self.b0), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|available|::Condition>()) <= embed(self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|reachability|::BlockSuccessorSpan>()) <= embed(self.lo - self.llo - self.b2), embed(|selected_ir|::MAX_SELECTED_BLOCKS) * embed(size_of::<|jumps|::Route>()) <= embed(self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.hlo - self.b4), embed(1u64) * embed(size_of::<u8>()) <= embed(self.b6), embed(1u64) * embed(size_of::<u8>()) <= embed(self.total - self.lo - self.hlo - self.b6)
+{
     total: u64;
     lo: u64;
     llo: u64;
@@ -3115,7 +3147,8 @@ data RwPartBPlanOutcome [copy] {
 
 machine plan_rw_part_b(
 ) -> RwPartBPlanOutcome
-    reaches none {
+    reaches none
+{
     let b0: u64 = |page_slab|::chunk_bytes::<|flags|::Block>(|selected_ir|::MAX_SELECTED_BLOCKS);
     let b1: u64 = |page_slab|::chunk_bytes::<|available|::Definition>(|ctrack|::MAX_REWRITE_VREGS);
     let b2: u64 = |page_slab|::chunk_bytes::<|available|::Condition>(|selected_ir|::MAX_SELECTED_BLOCKS);
@@ -3153,7 +3186,8 @@ machine adopt_rw_part_b(
 ) -> |page_slab|::Chunk8<|flags|::Block, |available|::Definition, |available|::Condition, |reachability|::BlockSuccessorSpan, |jumps|::Route, u8, u8, u8>
     requires storage.length == plan.total, embed(storage.base) % 16 == 0, embed(storage.length) % 16 == 0
     ensures result.base == storage.base, result.byte_length == storage.length
-    reaches none {
+    reaches none
+{
     let chunk: |page_slab|::Chunk8<|flags|::Block, |available|::Definition, |available|::Condition, |reachability|::BlockSuccessorSpan, |jumps|::Route, u8, u8, u8> = |page_slab|::split_chunk8::<|flags|::Block, |available|::Definition, |available|::Condition, |reachability|::BlockSuccessorSpan, |jumps|::Route, u8, u8, u8>(
         move storage,
         plan.lo,
@@ -3179,15 +3213,16 @@ machine alloc_rewrite_slab_with_plans(
     plan_a: RwPartAPlan,
     plan_b: RwPartBPlan
 ) -> RewriteSlabOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let total_bytes: u64 = plan_a.total + plan_b.total;
-    transition total_bytes > 1073741824u64 {
+    let outcome: RewriteSlabOutcome = match total_bytes > 1073741824u64 {
         true -> RewriteSlabOutcome::Failed,
         false ->
             match |page_slab|::alloc_zeroed_slab(total_bytes) {
                 |page_slab|::ZeroedSlabOutcome::Failed -> RewriteSlabOutcome::Failed,
                 |page_slab|::ZeroedSlabOutcome::Ok { slab as raw_slab } -> {
-                    transition raw_slab.storage.length != total_bytes {
+                    match raw_slab.storage.length != total_bytes {
                         true -> {
                             |page_slab|::release_zeroed_slab(move raw_slab);
                             RewriteSlabOutcome::Failed
@@ -3220,20 +3255,23 @@ machine alloc_rewrite_slab_with_plans(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_rewrite_slab(
 ) -> RewriteSlabOutcome
-    reaches |vm|::OsPageMemory {
-    match plan_rw_part_a() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: RewriteSlabOutcome = match plan_rw_part_a() {
         RwPartAPlanOutcome::Failed -> RewriteSlabOutcome::Failed,
         RwPartAPlanOutcome::Ok { plan as plan_a } ->
             match plan_rw_part_b() {
                 RwPartBPlanOutcome::Failed -> RewriteSlabOutcome::Failed,
                 RwPartBPlanOutcome::Ok { plan as plan_b } -> alloc_rewrite_slab_with_plans(plan_a, plan_b)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_unreachable_loop(
@@ -3261,8 +3299,9 @@ machine clear_unreachable_loop(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by range_end - cursor {
-    transition cursor < range_end {
+    terminates by range_end - cursor
+{
+    match cursor < range_end {
         false -> {},
         true -> {
             match !reachable[cursor - range_start] {
@@ -3302,7 +3341,7 @@ machine clear_unreachable_loop(
                 reachable
             )
         }
-    }
+    };
 }
 
 machine rewrite_function_local(
@@ -3355,10 +3394,11 @@ machine rewrite_function_local(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = block_end - block_start;
     let rules: |ctrack|::RewriteRules = constants.rules;
-    transition block_start >= block_end {
+    let outcome: bool8 = match block_start >= block_end {
         true -> true,
         false -> {
             let entry: u64 = match count == 1u64 && si_blocks[block_start].block_id == entry_block_id {
@@ -3381,7 +3421,7 @@ machine rewrite_function_local(
             let arch: u8 = |ctrack|::to_addr_arch(program.target_arch);
             let has_flags: bool8 = !program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) != 0u8;
             let reaching: bool8 = count > 1 && has_flags && (rules.fold_booleans || rules.fold_branches);
-            transition {
+            match {
                 entry < block_start || entry >= block_end -> false,
                 reaching && !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
                     false,
@@ -3411,7 +3451,8 @@ machine rewrite_function_local(
                     ) == |selected_ir|::REWRITE_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_single_return_block(
@@ -3478,13 +3519,14 @@ machine cleanup_single_return_block(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let need_flag_cfg: bool8 = compare && has_flags && (rules.repeated_compares || rules.dead_compares);
     let query: |available|::Query = match rules.equivalent_compares {
         true -> |available|::Query::Equivalent,
         false -> |available|::Query::Redundant
     };
-    transition {
+    let outcome: bool8 = match {
         need_flag_cfg && !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
             false,
         compare && has_flags && rules.repeated_compares && !|available|::analyze(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, block_start, 0u64, parameters, @succ_spans[..1u64], @succ_targets[..2u64], query, @mutable incoming[0..0], @mutable work.comparisons, a_defs, a_reached, a_input, a_queue) ->
@@ -3551,7 +3593,8 @@ machine cleanup_single_return_block(
             fw_threaded[fn_index] = false;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_recompute_reachability(
@@ -3584,7 +3627,8 @@ machine cleanup_recompute_reachability(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = block_end - block_start;
     let ok_succ: bool8 = |branch_cfg|::collect_successors(
         program,
@@ -3601,7 +3645,7 @@ machine cleanup_recompute_reachability(
         block_end,
         block_start
     );
-    transition !ok_succ {
+    let outcome: bool8 = match !ok_succ {
         true -> false,
         false -> {
             let post_live: u64 = |reachability|::mark_reachable_blocks(
@@ -3611,7 +3655,7 @@ machine cleanup_recompute_reachability(
                 @mutable fw_reach[..count],
                 @mutable fw_work[..count]
             );
-            transition post_live > 0 && post_live <= count {
+            match post_live > 0 && post_live <= count {
                 false -> false,
                 true -> {
                     clear_unreachable_loop(
@@ -3632,7 +3676,8 @@ machine cleanup_recompute_reachability(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_multi_block_scalar(
@@ -3695,7 +3740,8 @@ machine cleanup_multi_block_scalar(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = block_end - block_start;
     let live: u64 = |reachability|::mark_reachable_blocks(
         @succ_spans[..count],
@@ -3704,7 +3750,7 @@ machine cleanup_multi_block_scalar(
         @mutable fw_reach[..count],
         @mutable fw_work[..count]
     );
-    transition live > 0 && live <= count {
+    let outcome: bool8 = match live > 0 && live <= count {
         false -> false,
         true -> {
             clear_unreachable_loop(
@@ -3786,7 +3832,7 @@ machine cleanup_multi_block_scalar(
                 @mutable fw_routes[..count],
                 @mutable fw_work[..count]
             );
-            transition resolved {
+            match resolved {
                 false -> false,
                 true -> {
                     let before_t_folds: u64 = program.immediate_folds;
@@ -3833,7 +3879,8 @@ machine cleanup_multi_block_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_multi_block_function(
@@ -3914,7 +3961,8 @@ machine cleanup_multi_block_function(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = block_end - block_start;
     let entry: u64 = |branch_cfg|::find_block_slot_by_id(
         program,
@@ -3933,7 +3981,7 @@ machine cleanup_multi_block_function(
         true -> |available|::Query::Equivalent,
         false -> |available|::Query::Redundant
     };
-    transition {
+    let outcome: bool8 = match {
         entry < block_start || entry >= block_end -> false,
         !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, block_start, block_end, block_start) ->
             false,
@@ -3993,7 +4041,8 @@ machine cleanup_multi_block_function(
                 fw_routes,
                 fw_threaded
             )
-    }
+    };
+    outcome
 }
 
 machine rewrite_function_cleanup(
@@ -4072,9 +4121,10 @@ machine rewrite_function_cleanup(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = block_end - block_start;
-    transition block_start >= block_end {
+    let outcome: bool8 = match block_start >= block_end {
         true -> true,
         false -> {
             let single_term_kind: u8 = si_terminators[block_start].terminator_kind;
@@ -4082,7 +4132,7 @@ machine rewrite_function_cleanup(
                 || single_term_kind == |selected_ir|::SEL_TERM_RETURN_UNIT || single_term_kind == |selected_ir|::SEL_TERM_CRASH);
             let compare: bool8 = program.target_arch != |selected_ir|::SEL_ARCH_ALPHA;
             let has_flags: bool8 = !program.op_flags_valid || (program.batch_op_flags & |selected_ir|::SEL_BATCH_FLAG_FLAGS) != 0u8;
-            transition single_simple_return {
+            match single_simple_return {
                 true ->
                     cleanup_single_return_block(
                         program,
@@ -4167,7 +4217,8 @@ machine rewrite_function_cleanup(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_if_convert_arm64_unary_return_diamond(
@@ -4197,7 +4248,8 @@ machine try_if_convert_arm64_unary_return_diamond(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let term: |selected_ir|::SelectedTerminatorEntry = si_terminators[block_cursor];
     let taken_blk: |selected_ir|::SelectedBlockEntry = si_blocks[taken_slot];
     let fall_blk: |selected_ir|::SelectedBlockEntry = si_blocks[fall_slot];
@@ -4371,7 +4423,8 @@ machine if_convert_return_branches_in_range(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     // Every conversion replaces a branch between two short value returns, so
     // a function that starts without one cannot gain one here.
     match has_return_diamond(
@@ -4440,14 +4493,15 @@ machine if_convert_return_branches_in_range(
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by range_end - block_cursor {
-        transition block_cursor < range_end {
+        terminates by range_end - block_cursor
+    {
+        let outcome: bool8 = match block_cursor < range_end {
             false -> false,
             true -> {
                 let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[block_cursor];
                 let kind: u8 = term.terminator_kind;
                 let branches: bool8 = kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-                transition branches && returns_value(
+                match branches && returns_value(
                         source,
                         si_functions,
                         si_blocks,
@@ -4489,7 +4543,8 @@ machine if_convert_return_branches_in_range(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine returns_value(
@@ -4512,7 +4567,8 @@ machine if_convert_return_branches_in_range(
         requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    {
         let slot: u64 = |branch_cfg|::find_block_slot_by_id(
             source,
             si_functions,
@@ -4550,12 +4606,13 @@ machine if_convert_return_branches_in_range(
         requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    {
         let term: |selected_ir|::SelectedTerminatorEntry = si_terminators[block_cursor];
         let is_fused_cmp: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && term.branch_condition_kind >= 2u64 && term.branch_condition_kind <= 11u64;
         let is_cond_branch: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64);
         let is_test_bit: bool8 = term.terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
-        transition is_fused_cmp || is_cond_branch || is_test_bit {
+        match is_fused_cmp || is_cond_branch || is_test_bit {
             false -> {},
             true -> {
                 let taken_slot: u64 = |branch_cfg|::find_block_slot_by_id(
@@ -4584,7 +4641,7 @@ machine if_convert_return_branches_in_range(
                     range_end,
                     term.fallthrough_target_block
                 );
-                transition taken_slot >= range_start && taken_slot < range_end && fall_slot >= range_start && fall_slot < range_end && taken_slot != block_cursor
+                match taken_slot >= range_start && taken_slot < range_end && fall_slot >= range_start && fall_slot < range_end && taken_slot != block_cursor
                         && fall_slot != block_cursor {
                     false -> {},
                     true -> {
@@ -4606,7 +4663,7 @@ machine if_convert_return_branches_in_range(
                             true -> si_instructions[fall_blk.instructions_start].immediate_value,
                             false -> 0u64
                         };
-                        transition (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                        match (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
                                 && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE && (taken_term.high_result_vreg as u64) == 0
                                 && (fall_term.high_result_vreg as u64) == 0 {
                             false ->
@@ -4634,7 +4691,7 @@ machine if_convert_return_branches_in_range(
                                 let ilen: u64 = cur_blk.instructions_len;
                                 let same_empty: bool8 = taken_is_empty && fall_is_empty && taken_term.condition_vreg == fall_term.condition_vreg;
                                 let same_const: bool8 = taken_is_imm && fall_is_imm && taken_imm_val == fall_imm_val;
-                                transition same_empty {
+                                match same_empty {
                                     true -> {
                                         si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
                                             high_result_vreg: 0u64,
@@ -4648,7 +4705,7 @@ machine if_convert_return_branches_in_range(
                                         target.redundant_copies_removed = |ctrack|::saturating_inc_u64(target.redundant_copies_removed);
                                     },
                                     false -> {
-                                        transition same_const {
+                                        match same_const {
                                             true -> {
                                                 let run: |fresh|::Reservation = |fresh|::plan(registers, 1);
                                                 let fresh_vreg: u64 = run.last;
@@ -4737,7 +4794,7 @@ machine if_convert_return_branches_in_range(
                                                 let fused_ready: bool8 = is_fused_cmp && span_ok && ilen > 0u64 && last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                                                     && si_instructions[last_idx].writes_flags;
                                                 let cond_ready: bool8 = !is_fused_cmp && is_cond_branch && span_ok;
-                                                transition (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins {
+                                                match (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins {
                                                     false -> {},
                                                     true -> {
                                                         let run: |fresh|::Reservation = |fresh|::plan(registers, need_t +% need_f +% 1u64);
@@ -4909,7 +4966,7 @@ machine if_convert_return_branches_in_range(
                     }
                 }
             }
-        }
+        };
     }
 
     machine convert_loop(
@@ -4934,8 +4991,9 @@ machine if_convert_return_branches_in_range(
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by range_end - block_cursor {
-        transition block_cursor < range_end {
+        terminates by range_end - block_cursor
+    {
+        match block_cursor < range_end {
             false -> {},
             true -> {
                 try_if_convert_block(
@@ -4967,7 +5025,7 @@ machine if_convert_return_branches_in_range(
                     range_end
                 )
             }
-        }
+        };
     }
 }
 
@@ -5020,15 +5078,16 @@ machine rewrite_functions_local(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
             let byte_length: u64 = si_functions[index].blocks_len;
             let entry: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
+            match start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
@@ -5061,7 +5120,7 @@ machine rewrite_functions_local(
                         a_input,
                         a_queue
                     );
-                    transition ok {
+                    match ok {
                         false -> false,
                         true ->
                             rewrite_functions_local(
@@ -5095,7 +5154,8 @@ machine rewrite_functions_local(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_functions_cleanup(
@@ -5171,15 +5231,16 @@ machine rewrite_functions_cleanup(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
             let byte_length: u64 = si_functions[index].blocks_len;
             let entry: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
+            match start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
@@ -5225,7 +5286,7 @@ machine rewrite_functions_cleanup(
                         fw_routes,
                         fw_threaded
                     );
-                    transition ok {
+                    match ok {
                         false -> false,
                         true ->
                             rewrite_functions_cleanup(
@@ -5271,7 +5332,8 @@ machine rewrite_functions_cleanup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_functions_return_branches(
@@ -5305,15 +5367,16 @@ machine rewrite_functions_return_branches(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
             let byte_length: u64 = si_functions[index].blocks_len;
             let entry_block_id: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
+            match start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
                     let end: u64 = start + byte_length;
@@ -5353,7 +5416,7 @@ machine rewrite_functions_return_branches(
                                 end,
                                 entry_block_id
                             );
-                            transition {
+                            match {
                                 entry < start || entry >= end -> false,
                                 !|branch_cfg|::collect_successors(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, succ_spans, succ_targets, start, end, start) ->
                                     false,
@@ -5365,7 +5428,7 @@ machine rewrite_functions_return_branches(
                                         @mutable fw_reach[..byte_length],
                                         @mutable fw_work[..byte_length]
                                     );
-                                    transition live > 0 && live <= byte_length {
+                                    match live > 0 && live <= byte_length {
                                         false -> false,
                                         true -> {
                                             clear_unreachable_loop(
@@ -5409,7 +5472,8 @@ machine rewrite_functions_return_branches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_instructions(
@@ -5428,10 +5492,11 @@ machine pack_instructions(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let count: u64 = program.instruction_count;
     let blocks: u64 = program.block_count;
-    transition count <= si_instructions.length && blocks <= si_blocks.length {
+    let outcome: u32 = match count <= si_instructions.length && blocks <= si_blocks.length {
         false ->
             |ctrack|::record_rewrite_refusal(
                 program,
@@ -5465,7 +5530,8 @@ machine pack_instructions(
                     |selected_ir|::REWRITE_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Rust counts distinct flag units per instruction. This IR exposes one
@@ -5488,13 +5554,14 @@ machine finish_rewrite_packed(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let status: u32 = match needs_pack {
         true -> pack_instructions(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits),
         false -> |selected_ir|::REWRITE_OK
     };
     let count: u64 = program.instruction_count;
-    transition {
+    let outcome: u32 = match {
         status != |selected_ir|::REWRITE_OK -> status,
         count > si_instructions.length ->
             |ctrack|::record_rewrite_refusal(
@@ -5518,7 +5585,8 @@ machine finish_rewrite_packed(
             program.published_flag_units = flags;
             |selected_ir|::REWRITE_OK
         }
-    }
+    };
+    outcome
 
     machine count_writers(
         rows: @[|selected_ir|::SelectedInstructionEntry],
@@ -5526,8 +5594,9 @@ machine finish_rewrite_packed(
         writers: u64
     ) -> u64
         requires writers <= index && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index < rows.length {
             false -> writers,
             true -> {
                 let next: u64 = match rows[index].writes_flags {
@@ -5536,7 +5605,8 @@ machine finish_rewrite_packed(
                 };
                 count_writers(rows, index + 1, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5558,7 +5628,8 @@ public machine rewrite_selected_instructions(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     mutable workspace: RewriteWorkspace;
     rewrite_with_workspace(
         program,
@@ -5587,8 +5658,9 @@ public data RewriteBuffersOutcome {
 
 public machine alloc_rewrite_buffers(
 ) -> RewriteBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match alloc_rewrite_slab() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: RewriteBuffersOutcome = match alloc_rewrite_slab() {
         RewriteSlabOutcome::Failed -> RewriteBuffersOutcome::Failed,
         RewriteSlabOutcome::Ok { slab } -> {
             mutable empty_constants: |ctrack|::ConstantTrackTable;
@@ -5601,13 +5673,15 @@ public machine alloc_rewrite_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_rewrite_buffers(
     bufs: RewriteBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let RewriteBuffers { slab, .. } = move bufs;
     release_rewrite_slab(move slab);
 }
@@ -5618,14 +5692,15 @@ machine clear_threaded_flags(
     limit: u64
 )
     requires function_index <= limit && limit <= fw_threaded.length
-    terminates by limit - function_index {
-    transition function_index < limit {
+    terminates by limit - function_index
+{
+    match function_index < limit {
         false -> {},
         true -> {
             fw_threaded[function_index] = false;
             clear_threaded_flags(fw_threaded, function_index + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine rewrite_with_buffers(
@@ -5648,7 +5723,8 @@ public machine rewrite_with_buffers(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let _ws: @mutable RewriteWorkspace = workspace;
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
@@ -5659,7 +5735,7 @@ public machine rewrite_with_buffers(
         || rules.fold_branches);
     let cleanup: bool8 = rules.scalar || (!alpha && (rules.dead_compares || rules.repeated_compares));
 
-    transition {
+    let outcome: u32 = match {
         !program.admitted ->
             |ctrack|::record_rewrite_refusal(
                 program,
@@ -5721,7 +5797,8 @@ public machine rewrite_with_buffers(
                 cleanup,
                 bufs
             )
-    }
+    };
+    outcome
 }
 
 public machine rewrite_with_workspace(
@@ -5743,8 +5820,9 @@ public machine rewrite_with_workspace(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    match alloc_rewrite_buffers() {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let outcome: u32 = match alloc_rewrite_buffers() {
         RewriteBuffersOutcome::Failed ->
             |ctrack|::record_rewrite_refusal(
                 program,
@@ -5776,7 +5854,8 @@ public machine rewrite_with_workspace(
             release_rewrite_buffers(move bufs);
             status
         }
-    }
+    };
+    outcome
 }
 
 machine run_rewrite_bound_borrowed(
@@ -5804,7 +5883,8 @@ machine run_rewrite_bound_borrowed(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     let tracks: @mutable [|ctrack|::VregTrack] = |page_slab|::as_chunk_mut_slice::<|ctrack|::VregTrack>(@mutable bufs.slab.root.part_a.hi.lo.tracks);
     let dirty_vregs: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.slab.root.part_a.lo.b.u16s.tree.lo.lo.ab.left);
     let incoming: @mutable [|available|::ConstantFlags] = |page_slab|::as_chunk_mut_slice::<|available|::ConstantFlags>(@mutable bufs.slab.root.part_a.hi.hi.a);
@@ -5848,7 +5928,7 @@ machine run_rewrite_bound_borrowed(
     let ok_cfg: bool8 = dso_last.length == vregs && dso_dirty.length == vregs && dso_is_dirty.length == vregs && succ_spans.length == blks && succ_targets.length == 2u64 * blks
         && uc_inst.length == vregs && uc_term.length == vregs && uc_dirty.length == vregs && uc_mark.length == vregs && fw_reach.length == blks
         && fw_work.length == blks && fw_routes.length == blks && fw_threaded.length == fns;
-    transition ok_local && ok_analysis && ok_cfg {
+    let outcome: u32 = match ok_local && ok_analysis && ok_cfg {
         false ->
             |ctrack|::record_rewrite_refusal(
                 program,
@@ -5976,5 +6056,6 @@ machine run_rewrite_bound_borrowed(
                     )
             }
         }
-    }
+    };
+    outcome
 }

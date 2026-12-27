@@ -17,7 +17,8 @@ LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         fd: i64,
         offset: u64
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mmap(addr, length, prot, flags, fd, offset)
     }
 
@@ -25,7 +26,8 @@ LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
         addr: u64,
         length: u64
     ) -> i64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::munmap(addr, length)
     }
 }
@@ -34,14 +36,16 @@ public LinuxArm64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
     ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_vm|::try_allocate::<LinuxArm64VirtualMemorySyscalls>(byte_count)
     }
 
     machine deallocate(
         storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_vm|::deallocate::<LinuxArm64VirtualMemorySyscalls>(move storage);
     }
 }
@@ -51,15 +55,17 @@ LinuxArm64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         false
     }
 
     machine page_size(
     ) -> u64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let size: i32 = |linux_arm64_vm_io|::PageGeometry::query();
-        match size > 0 {
+        transition size > 0 {
             true -> size as u64,
             false -> 0
         }
@@ -68,7 +74,8 @@ LinuxArm64Pages satisfies |pages|::NativePages {
     machine reserve(
         length: u64
     ) -> u64
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let mapped: i64 = |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mmap(0, length, 0, 34, -1, 0);
         transition mapped > 0 {
             true -> mapped as u64,
@@ -80,7 +87,8 @@ LinuxArm64Pages satisfies |pages|::NativePages {
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mprotect(base, length, 3) == 0
     }
 
@@ -89,8 +97,9 @@ LinuxArm64Pages satisfies |pages|::NativePages {
         length: u64,
         protection: |pages|::Protection
     ) -> bool8
-        reaches |vm|::OsPageMemory {
-        transition protection {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: bool8 = match protection {
             |pages|::Protection::Decommit ->
                 |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mprotect(base, length, 0) == 0 && |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::madvise(
                     base,
@@ -99,14 +108,16 @@ LinuxArm64Pages satisfies |pages|::NativePages {
                 ) == 0,
             |pages|::Protection::ReadOnly -> |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mprotect(base, length, 1) == 0,
             |pages|::Protection::NoAccess -> |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::mprotect(base, length, 0) == 0
-        }
+        };
+        outcome
     }
 
     machine release(
         base: u64,
         length: u64
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         |linux_arm64_vm_io|::LinuxArm64VirtualMemoryIo::munmap(base, length) == 0
     }
 }

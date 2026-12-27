@@ -171,10 +171,11 @@ public machine select_entry(
     entry_name: @[u8]
 ) -> u64 {
     let count: u64 = program.machine_count as u64;
-    transition count > 0 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
+    let outcome: u64 = match count > 0 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
         false -> 0u64,
         true -> select(program, |resolved_table|::lookup_name_id(@program.types.publication.names, entry_name), entry_name.length == 0, 0, count, 0)
-    }
+    };
+    outcome
 
     machine select(
         program: @|lowered_ir|::LoweredProgram,
@@ -187,18 +188,19 @@ public machine select_entry(
         requires slot <= count && count <= program.machines.length
         terminates by count - slot
     {
-        transition {
+        let outcome: u64 = match {
             slot == count && selected == 0 && unbound -> count,
             slot == count -> selected,
             _ -> {
                 let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, slot);
-                transition {
+                match {
                     !matches_entry(program, row.sym_id, name, unbound) -> select(program, name, unbound, slot + 1, count, selected),
                     !unbound && (selected != 0 || row.param_count != 0 || row.block_count == 0) -> 0u64,
                     _ -> select(program, name, unbound, slot + 1, count, slot + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -210,11 +212,12 @@ public machine select_application_entry(
     entry_name: @[u8]
 ) -> u64 {
     let entry: u64 = select_entry(program, entry_name);
-    transition entry != 0 && entry_name.length != 0 && entry <= program.machines.length && |lowered_ir|::machines_at(program, entry - 1).return_type == |typed_table|::TYPE_UNIT
+    let outcome: u64 = match entry != 0 && entry_name.length != 0 && entry <= program.machines.length && |lowered_ir|::machines_at(program, entry - 1).return_type == |typed_table|::TYPE_UNIT
             && direct_execution(program) {
         true -> entry,
         false -> 0
-    }
+    };
+    outcome
 }
 
 // The same synchronous runner executes named applications and tests
@@ -237,23 +240,24 @@ machine direct_execution(
         requires remaining <= program.machines.length
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> !suspends_anywhere || ((program.inst_count as u64) <= program.insts.length && internal(typed, program, program.inst_count as u64)),
             _ -> {
                 let symbol: u64 = |lowered_ir|::machines_at(program, remaining - 1).sym_id as u64;
                 let index: u64 = symbol -| 1;
-                transition {
+                match {
                     symbol == 0 || index >= |typed_table|::MAX_SYMBOLS -> false,
                     _ -> {
                         let contract: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, index);
-                        transition {
+                        match {
                             contract.block_modality == |semantics|::MODALITY_MUST || contract.suspend_modality == |semantics|::MODALITY_MUST -> false,
                             _ -> direct(typed, program, remaining - 1, suspends_anywhere || contract.suspend_modality != |semantics|::MODALITY_NEVER)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine internal(
@@ -264,16 +268,17 @@ machine direct_execution(
         requires remaining <= program.insts.length
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             |lowered_ir|::insts_at(program, remaining - 1).op == |lowered_ir|::OP_BOUNDARY_CALL -> {
-                transition bound_internal_provider(typed, program, |lowered_ir|::insts_at(program, remaining - 1).arg_a) {
+                match bound_internal_provider(typed, program, |lowered_ir|::insts_at(program, remaining - 1).arg_a) {
                     true -> internal(typed, program, remaining - 1),
                     false -> false
                 }
             },
             _ -> internal(typed, program, remaining - 1)
-        }
+        };
+        outcome
     }
 
     machine bound_internal_provider(
@@ -282,7 +287,7 @@ machine direct_execution(
         application: u32
     ) -> bool8 {
         let app_slot: u64 = (application as u64) -| 1;
-        transition {
+        let outcome: bool8 = match {
             application == 0 || app_slot >= typed.boundary_applications.length || program.boundary_provider_selection_count > program.boundary_provider_selections.length ->
                 false,
             _ -> {
@@ -290,7 +295,8 @@ machine direct_execution(
                 let receiver: u32 = |typed_table|::boundary_application_at(typed, app_slot).receiver;
                 member != 0 && has_nonwaiting_selection(typed, program, member, receiver, program.boundary_provider_selection_count)
             }
-        }
+        };
+        outcome
     }
 
     machine has_nonwaiting_selection(
@@ -303,22 +309,22 @@ machine direct_execution(
         requires remaining <= program.boundary_provider_selections.length
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> false,
             _ -> {
                 let row: |lowered_ir|::BoundaryProviderSelection = |lowered_ir|::boundary_provider_selections_at(program, remaining - 1);
-                transition row.requirement_member != member || row.receiver != receiver {
+                match row.requirement_member != member || row.receiver != receiver {
                     true -> has_nonwaiting_selection(typed, program, member, receiver, remaining - 1),
                     false -> {
                         let machine_id: u64 = row.provider_machine as u64;
-                        transition {
+                        match {
                             machine_id == 0 || row.provider_machine > program.machine_count || machine_id > program.machines.length || machine_id > program.machine_meta.length ->
                                 false,
                             |lowered_ir|::machine_requirement_at(program, machine_id - 1) != member -> false,
                             _ -> {
                                 let impl_sym: u64 = |lowered_ir|::machines_at(program, machine_id - 1).sym_id as u64;
                                 let impl_slot: u64 = impl_sym -| 1;
-                                transition {
+                                match {
                                     impl_sym == 0 || impl_slot >= |typed_table|::MAX_SYMBOLS -> false,
                                     _ -> {
                                         let wait: |typed_table|::WaitingContract = |typed_table|::waiting_at(typed, impl_slot);
@@ -330,7 +336,8 @@ machine direct_execution(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -341,11 +348,12 @@ machine matches_entry(
     unbound: bool8
 ) -> bool8 {
     let key: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         key == 0 || key > |typed_table|::MAX_SYMBOLS -> false,
         unbound -> |typed_table|::declaration_at(@program.types, key - 1).default_entry,
         _ -> requested != 0 && |typed_table|::declaration_at(@program.types, key - 1).entry_name == requested
-    }
+    };
+    outcome
 }
 
 machine failed_publish_result(
@@ -508,7 +516,7 @@ public machine publish_checked_test(
     workspace.application_target = 0;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
     let slot: u64 = (machine_id as u64) -| 1;
-    transition {
+    let outcome: CanonicalPsiCustodyPublishResult = match {
         status != CANONICAL_PUB_OK -> failed_custody_result(status, 0, 0),
         !test_edge(resolved, program, slot, requirement) || slot >= program.machines.length || |lowered_ir|::machines_at(program, slot).param_count != 0 ->
             failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
@@ -526,7 +534,8 @@ public machine publish_checked_test(
                 workspace,
                 output
             )
-    }
+    };
+    outcome
 }
 
 machine closed_unit(
@@ -560,13 +569,13 @@ machine same_test_file(
 ) -> bool8 {
     let body: u64 = (test as u64) -| 1;
     let runner: u64 = (adapter as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         test == 0 || adapter == 0 || body >= resolved.symbol_kind.length || runner >= resolved.symbol_kind.length -> false,
         |resolved_table|::machine_origin_at(resolved, body).source_id != |resolved_table|::machine_origin_at(resolved, runner).source_id -> false,
         _ -> {
             let scope: u32 = |resolved_table|::symbol_parent_at(resolved, body);
             let slot: u64 = (scope as u64) -| 1;
-            transition {
+            match {
                 scope != |resolved_table|::symbol_parent_at(resolved, runner) || scope == 0 || scope > resolved.symbol_count || slot >= resolved.symbol_kind.length ->
                     false,
                 |resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IN_BUILD_SCOPE) -> false,
@@ -577,7 +586,8 @@ machine same_test_file(
                         && !|resolved_table|::symbol_flag_at(resolved, slot, |resolved_table|::PUB_FLAG_MODULE_IS_TOOLCHAIN)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The adapter supplies either no arguments or one mutable fixture. Join
@@ -590,14 +600,14 @@ machine test_inputs(
     adapter: bool8
 ) -> bool8 {
     let slot: u64 = (row.sym_id as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         row.sym_id <= |resolved_table|::ROOT_SYMBOL || slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length || row.spec_id == 0 -> false,
         |resolved_table|::machine_attached_data_at(resolved, slot) != 0 || |typed_table|::boundary_owner_at(typed, slot) != 0 -> false,
         _ -> {
             let signature: u32 = |typed_table|::sym_type_at(typed, slot) as u32;
             let argument: u64 = |typed_table|::type_data_a(@typed.pool, signature) as u64;
             let local: u64 = row.param_start as u64;
-            transition {
+            match {
                 |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE || |typed_table|::type_data_c(@typed.pool, signature) != |typed_table|::TYPE_UNIT ->
                     false,
                 |typed_table|::type_data_b(@typed.pool, signature) != row.param_count -> false,
@@ -614,7 +624,8 @@ machine test_inputs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Source selection has already resolved the closed adapter specialization.
@@ -633,7 +644,7 @@ public machine valid_test_adapter(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     let test: u64 = (machine_id as u64) -| 1;
     let runner: u64 = (adapter_id as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         machine_id == adapter_id || machine_symbol == adapter_symbol -> false,
         check_callable(resolved, program, verdict, machine_id, machine_symbol) != CANONICAL_PUB_OK -> false,
         check_callable(resolved, program, verdict, adapter_id, adapter_symbol) != CANONICAL_PUB_OK -> false,
@@ -647,7 +658,8 @@ public machine valid_test_adapter(
         !test_inputs(resolved, typed, program, |lowered_ir|::machines_at(program, test), false) || !test_inputs(resolved, typed, program, |lowered_ir|::machines_at(program, runner), true) ->
             false,
         _ -> direct_execution(program) && |test_invocation|::required(program, adapter_id, machine_id)
-    }
+    };
+    outcome
 }
 
 public machine publish_checked_adapter(
@@ -666,7 +678,15 @@ public machine publish_checked_adapter(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     workspace.boundaries.requests.entry_id = 0;
     workspace.application_target = 0;
-    transition valid_test_adapter(program, verdict, machine_id, machine_symbol, requirement, adapter_id, adapter_symbol) {
+    let outcome: CanonicalPsiCustodyPublishResult = match valid_test_adapter(
+            program,
+            verdict,
+            machine_id,
+            machine_symbol,
+            requirement,
+            adapter_id,
+            adapter_symbol
+        ) {
         false -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         true ->
             publish_selected(
@@ -681,7 +701,8 @@ public machine publish_checked_adapter(
                 workspace,
                 output
             )
-    }
+    };
+    outcome
 }
 
 machine check_callable(
@@ -693,7 +714,7 @@ machine check_callable(
 ) -> u8 {
     let id: u64 = machine_id as u64;
     let symbol: u64 = machine_symbol as u64;
-    match !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count {
+    let outcome: u8 = match !|checked_verdict|::is_admitted(verdict) || verdict.checked_machine_count != program.machine_count {
         true -> CANONICAL_PUB_NOT_ADMITTED,
         false ->
             match !|lowered_ir|::is_ok(program) {
@@ -706,7 +727,8 @@ machine check_callable(
                         false -> CANONICAL_PUB_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Publish checked code only. The activation still owns admission and the
@@ -728,7 +750,7 @@ public machine publish_build_entry(
     workspace.application_target = 0;
     |build_requests|::companion_name_pools_clear(companion_names);
     let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
-    transition record == |typed_table|::TYPE_NONE {
+    let outcome: CanonicalPsiCustodyPublishResult = match record == |typed_table|::TYPE_NONE {
         true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
         false -> {
             let published: CanonicalPsiCustodyPublishResult = publish_selected_with_names(
@@ -753,7 +775,8 @@ public machine publish_build_entry(
             };
             published
         }
-    }
+    };
+    outcome
 }
 
 // A retained program (for example a calling policy) has its own symbol,
@@ -784,7 +807,7 @@ machine max_machine_blocks_in_program(
         requires limit <= program.machines.length
         terminates by limit -| index
     {
-        transition index >= limit {
+        let outcome: u64 = match index >= limit {
             true -> best,
             false -> {
                 let count: u64 = |lowered_ir|::machines_at(program, index).block_count as u64;
@@ -794,7 +817,8 @@ machine max_machine_blocks_in_program(
                 };
                 scan(program, index + 1u64, limit, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -810,7 +834,7 @@ public machine append_checked_callable(
     let typed: @|typed_table|::LoweredTypes = @program.types;
     let base: u64 = workspace.input.machine_count;
     let status: u8 = check_callable(resolved, program, verdict, machine_id, machine_symbol);
-    transition {
+    let outcome: RetainedCallable = match {
         status != CANONICAL_PUB_OK -> {
             workspace.diagnostic_step = 11u8;
             workspace.diagnostic_code = status;
@@ -870,7 +894,7 @@ public machine append_checked_callable(
                             );
                             |build_requests|::companion_name_pools_release(move active_names);
                             |translation_arenas|::release(move active_arenas);
-                            transition translated == CANONICAL_PUB_OK {
+                            match translated == CANONICAL_PUB_OK {
                                 true -> RetainedCallable::Appended { machine_id: base +| (machine_id as u64) },
                                 false -> {
                                     // The caller still owns the original sealed bytes. Never
@@ -887,7 +911,8 @@ public machine append_checked_callable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Candidate and native rows are emitted in boundary order. Consume each
@@ -953,7 +978,7 @@ machine stage_selected(
     purpose: CallablePurpose,
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> CanonicalPsiPublishResult {
-    match |build_requests|::companion_name_pools_create() {
+    let outcome: CanonicalPsiPublishResult = match |build_requests|::companion_name_pools_create() {
         |build_requests|::CompanionNamePoolsOutcome::Failed -> {
             workspace.diagnostic_step = 1u8;
             workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
@@ -976,7 +1001,8 @@ machine stage_selected(
             |build_requests|::companion_name_pools_release(move active_names);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine stage_selected_with_names(
@@ -999,7 +1025,7 @@ machine stage_selected_with_names(
     let entry_id: u64 = |machine_order|::published(numbering, checked_entry);
     let machine_count: u64 = program.machine_count as u64;
     let size: u8 = program_size_status(machine_count);
-    transition {
+    let selected_outcome: CanonicalPsiPublishResult = match {
         !|checked_verdict|::is_admitted(verdict) -> {
             workspace.diagnostic_step = 18u8;
             workspace.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
@@ -1072,7 +1098,7 @@ machine stage_selected_with_names(
             let translate_error: u8 = outcome.error_code;
             let receiver_matches: bool8 = outcome.receiver_matches;
             let boundary_count: u64 = workspace.input.boundary_machine_count;
-            transition {
+            match {
                 translate_error != CANONICAL_PUB_OK -> {
                     workspace.diagnostic_step = 1u8;
                     workspace.diagnostic_code = refusal_status(translate_error, workspace.input.exhausted);
@@ -1135,7 +1161,8 @@ machine stage_selected_with_names(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine publish_selected(
@@ -1150,7 +1177,7 @@ machine publish_selected(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
-    match |build_requests|::companion_name_pools_create() {
+    let outcome: CanonicalPsiCustodyPublishResult = match |build_requests|::companion_name_pools_create() {
         |build_requests|::CompanionNamePoolsOutcome::Failed -> {
             workspace.diagnostic_step = 1u8;
             workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
@@ -1174,7 +1201,8 @@ machine publish_selected(
             |build_requests|::companion_name_pools_release(move active_names);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine publish_selected_with_names(
@@ -1191,7 +1219,7 @@ machine publish_selected_with_names(
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
     let machine_count: u64 = program.machine_count as u64;
-    transition {
+    let outcome: CanonicalPsiCustodyPublishResult = match {
         !|checked_verdict|::is_admitted(verdict) -> {
             workspace.diagnostic_step = 18u8;
             workspace.diagnostic_code = CANONICAL_PUB_NOT_ADMITTED;
@@ -1231,7 +1259,7 @@ machine publish_selected_with_names(
                 workspace,
                 companion_names
             );
-            transition staged.ok {
+            match staged.ok {
                 false -> failed_custody_result(staged.error_code, staged.entry_machine_id, staged.machine_count),
                 true -> {
                     workspace.application_target = 0;
@@ -1239,7 +1267,8 @@ machine publish_selected_with_names(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seal_publication(
@@ -1257,7 +1286,7 @@ machine seal_publication(
         output,
         true
     );
-    transition !published.ok || published.written == 0u64 || published.written > output.length {
+    let outcome: CanonicalPsiCustodyPublishResult = match !published.ok || published.written == 0u64 || published.written > output.length {
         true -> {
             workspace.diagnostic_step = 9u8;
             workspace.diagnostic_code = CANONICAL_PUB_ENCODE_FAILED;
@@ -1285,7 +1314,7 @@ machine seal_publication(
                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count)
                 },
                 |report|::ReopenedPublication::Checked { module } -> {
-                    transition |publication_checks|::owns_publication(custody.selections, @module) {
+                    match |publication_checks|::owns_publication(custody.selections, @module) {
                         false -> {
                             workspace.diagnostic_step = 15u8;
                             workspace.diagnostic_code = CANONICAL_PUB_CUSTODY_REFUSED;
@@ -1317,7 +1346,8 @@ machine seal_publication(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publishes an admitted `LoweredProgram` to canonical `PSIART` v4 (`PSITERM\0`) wire bytes
@@ -1353,7 +1383,7 @@ public machine verify_canonical_psiart_closed_module(
         closed_module: |publication_checks|::empty_closed_module_meta()
     };
     let decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(bytes, limits);
-    transition decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER
+    let outcome: CanonicalPsiClosedVerification = match decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER
             || !decoded_envelope.slices.has_publication {
         true -> fail,
         false -> {
@@ -1382,7 +1412,8 @@ public machine verify_canonical_psiart_closed_module(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_verification(
         decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult,

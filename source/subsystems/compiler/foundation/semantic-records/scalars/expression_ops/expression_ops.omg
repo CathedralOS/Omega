@@ -44,7 +44,7 @@ public machine integer_math_is_leaf(
 public machine integer_math_rank(
     kind: u8
 ) -> u8 {
-    match kind <= |scalar_terms|::MATH_KIND_REMAINDER {
+    transition kind <= |scalar_terms|::MATH_KIND_REMAINDER {
         true -> kind,
         false -> 255u8
     }
@@ -54,7 +54,7 @@ public machine integer_math_rank(
 public machine scalar_read_projection_rank(
     kind: u8
 ) -> u8 {
-    match kind <= |scalar_terms|::PROJ_INDEX {
+    transition kind <= |scalar_terms|::PROJ_INDEX {
         true -> kind,
         false -> 255u8
     }
@@ -71,7 +71,7 @@ public machine scalar_term_is_leaf(
 public machine scalar_term_rank(
     kind: u8
 ) -> u8 {
-    match kind <= |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS {
+    transition kind <= |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS {
         true -> kind,
         false -> 255u8
     }
@@ -81,8 +81,9 @@ public machine clamp_u64(
     value: u64,
     capacity: u64
 ) -> u64
-    ensures result <= capacity {
-    match value <= capacity {
+    ensures result <= capacity
+{
+    transition value <= capacity {
         true -> value,
         false -> capacity
     }
@@ -94,7 +95,7 @@ public machine scalar_term_arity_slice(
     projections: @[|scalar_terms|::ScalarReadProjectionEntry],
     node_index: u64
 ) -> u64 {
-    match node_index >= nodes.length {
+    transition node_index >= nodes.length {
         true -> 0u64,
         false -> compute_arity(nodes, projections, node_index)
     }
@@ -104,9 +105,10 @@ public machine scalar_term_arity_slice(
         projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         node_index: u64
     ) -> u64
-        requires node_index < nodes.length {
+        requires node_index < nodes.length
+    {
         let kind: u8 = nodes[node_index].kind;
-        match |scalar_terms|::full_scalar_is_unary_kind(kind) {
+        let outcome: u64 = match |scalar_terms|::full_scalar_is_unary_kind(kind) {
             true -> 1u64,
             false ->
                 match |scalar_terms|::full_scalar_is_binary_kind(kind) {
@@ -121,7 +123,8 @@ public machine scalar_term_arity_slice(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine count_proj_indices(
@@ -129,7 +132,7 @@ public machine scalar_term_arity_slice(
         start: u64,
         count: u64
     ) -> u64 {
-        match start <= projections.length && count <= projections.length - start {
+        transition start <= projections.length && count <= projections.length - start {
             false -> 0u64,
             true -> scan(projections, start, start + count, 0u64)
         }
@@ -142,14 +145,27 @@ public machine scalar_term_arity_slice(
         accumulator: u64
     ) -> u64
         requires position <= end && accumulator <= position && end <= projections.length
-        terminates by end - position {
-        match position < end {
+        terminates by end - position
+    {
+        transition position < end {
             false -> accumulator,
-            true ->
-                match projections[position].kind == |scalar_terms|::PROJ_INDEX {
-                    true -> scan(projections, position + 1u64, end, accumulator + 1u64),
-                    false -> scan(projections, position + 1u64, end, accumulator)
-                }
+            true -> scan_advance(projections, position, end, accumulator)
+        }
+
+        machine scan_advance(
+            projections: @[|scalar_terms|::ScalarReadProjectionEntry],
+            position: u64,
+            end: u64,
+            accumulator: u64
+        ) -> u64
+            requires position <= end && accumulator <= position && end <= projections.length
+            terminates by end - position
+            requires position < end
+        {
+            transition projections[position].kind == |scalar_terms|::PROJ_INDEX {
+                true -> scan(projections, position + 1u64, end, accumulator + 1u64),
+                false -> scan(projections, position + 1u64, end, accumulator)
+            }
         }
     }
 }
@@ -209,42 +225,45 @@ public machine cmp_u64(
     left_value: u64,
     right_value: u64
 ) -> u8 {
-    match left_value < right_value {
+    let outcome: u8 = match left_value < right_value {
         true -> EXPR_CMP_LT,
         false ->
             match left_value > right_value {
                 true -> EXPR_CMP_GT,
                 false -> EXPR_CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_i64(
     left_value: i64,
     right_value: i64
 ) -> u8 {
-    match left_value < right_value {
+    let outcome: u8 = match left_value < right_value {
         true -> EXPR_CMP_LT,
         false ->
             match left_value > right_value {
                 true -> EXPR_CMP_GT,
                 false -> EXPR_CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_bool(
     left_value: bool8,
     right_value: bool8
 ) -> u8 {
-    match left_value == right_value {
+    let outcome: u8 = match left_value == right_value {
         true -> EXPR_CMP_EQ,
         false ->
             match left_value {
                 false -> EXPR_CMP_LT,
                 true -> EXPR_CMP_GT
             }
-    }
+    };
+    outcome
 }
 
 public machine hash_mix_u8(
@@ -273,7 +292,7 @@ public machine cmp_integer_type(
     right_type: |integer_types|::IntegerType
 ) -> u8 {
     let carrier_ord: u8 = cmp_u64(left_type.carrier as u64, right_type.carrier as u64);
-    match carrier_ord != EXPR_CMP_EQ {
+    let outcome: u8 = match carrier_ord != EXPR_CMP_EQ {
         true -> carrier_ord,
         false -> {
             let sign_ord: u8 = cmp_u64(left_type.sign as u64, right_type.sign as u64);
@@ -298,7 +317,8 @@ public machine cmp_integer_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine hash_integer_type(
@@ -307,10 +327,11 @@ public machine hash_integer_type(
 ) -> u64 {
     let after_carrier: u64 = hash_mix_u8(state, integer_type.carrier);
     let after_sign: u64 = hash_mix_u8(after_carrier, integer_type.sign);
-    match integer_type.width.is_param {
+    let outcome: u64 = match integer_type.width.is_param {
         false -> hash_mix_u64(hash_mix_u8(after_sign, 0u8), integer_type.width.bits as u64),
         true -> hash_mix_u64(hash_mix_u64(hash_mix_u8(after_sign, 1u8), integer_type.width.param.owner), integer_type.width.param.value)
-    }
+    };
+    outcome
 }
 
 public machine cmp_integer_val(
@@ -318,24 +339,26 @@ public machine cmp_integer_val(
     right_val: |integer_types|::IntegerVal
 ) -> u8 {
     let sign_ord: u8 = cmp_bool(left_val.is_signed, right_val.is_signed);
-    match sign_ord != EXPR_CMP_EQ {
+    let outcome: u8 = match sign_ord != EXPR_CMP_EQ {
         true -> sign_ord,
         false ->
             match left_val.is_signed {
                 true -> cmp_i64(left_val.signed_val, right_val.signed_val),
                 false -> cmp_u64(left_val.unsigned_val, right_val.unsigned_val)
             }
-    }
+    };
+    outcome
 }
 
 public machine hash_integer_val(
     state: u64,
     value: |integer_types|::IntegerVal
 ) -> u64 {
-    match value.is_signed {
+    let outcome: u64 = match value.is_signed {
         true -> hash_mix_u64(hash_mix_u8(state, 1u8), |integer_types|::int_val_bits(value)),
         false -> hash_mix_u64(hash_mix_u8(state, 0u8), value.unsigned_val)
-    }
+    };
+    outcome
 }
 
 public machine cmp_scalar_type(
@@ -343,7 +366,7 @@ public machine cmp_scalar_type(
     right_type: |scalars|::ScalarTypeDesc
 ) -> u8 {
     let kind_ord: u8 = cmp_u64(left_type.kind as u64, right_type.kind as u64);
-    match kind_ord != EXPR_CMP_EQ {
+    let outcome: u8 = match kind_ord != EXPR_CMP_EQ {
         true -> kind_ord,
         false ->
             match left_type.kind {
@@ -365,7 +388,8 @@ public machine cmp_scalar_type(
                 4u8 -> cmp_u64(left_type.callable_contract_id, right_type.callable_contract_id),
                 _ -> EXPR_CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 public machine hash_scalar_type(
@@ -373,13 +397,14 @@ public machine hash_scalar_type(
     scalar_type: |scalars|::ScalarTypeDesc
 ) -> u64 {
     let after_kind: u64 = hash_mix_u8(state, scalar_type.kind);
-    match scalar_type.kind {
+    let outcome: u64 = match scalar_type.kind {
         1u8 -> after_kind,
         2u8 -> hash_mix_u64(hash_mix_u8(hash_mix_u8(after_kind, scalar_type.int_carrier), scalar_type.int_sign), scalar_type.int_bits as u64),
         3u8 -> hash_mix_u8(after_kind, scalar_type.float_format),
         4u8 -> hash_mix_u64(after_kind, scalar_type.callable_contract_id),
         _ -> after_kind
-    }
+    };
+    outcome
 }
 
 public machine cmp_canonical_segment(
@@ -387,14 +412,15 @@ public machine cmp_canonical_segment(
     right_seg: |scalar_terms|::CanonicalPathSegment
 ) -> u8 {
     let kind_ord: u8 = cmp_u64(left_seg.kind as u64, right_seg.kind as u64);
-    match kind_ord != EXPR_CMP_EQ {
+    let outcome: u8 = match kind_ord != EXPR_CMP_EQ {
         true -> kind_ord,
         false ->
             match left_seg.kind == |scalar_terms|::PATH_SEG_REFERENT {
                 true -> EXPR_CMP_EQ,
                 false -> cmp_u64(left_seg.value, right_seg.value)
             }
-    }
+    };
+    outcome
 }
 
 public machine hash_canonical_segment(
@@ -402,7 +428,7 @@ public machine hash_canonical_segment(
     segment: |scalar_terms|::CanonicalPathSegment
 ) -> u64 {
     let after_kind: u64 = hash_mix_u8(state, segment.kind);
-    match segment.kind == |scalar_terms|::PATH_SEG_REFERENT {
+    transition segment.kind == |scalar_terms|::PATH_SEG_REFERENT {
         true -> after_kind,
         false -> hash_mix_u64(after_kind, segment.value)
     }
@@ -414,14 +440,15 @@ public machine cmp_non_index_projection(
     right_proj: |scalar_terms|::ScalarReadProjectionEntry
 ) -> u8 {
     let rank_ord: u8 = cmp_u64(scalar_read_projection_rank(left_proj.kind) as u64, scalar_read_projection_rank(right_proj.kind) as u64);
-    match rank_ord != EXPR_CMP_EQ {
+    let outcome: u8 = match rank_ord != EXPR_CMP_EQ {
         true -> rank_ord,
         false ->
             match left_proj.kind == |scalar_terms|::PROJ_STATIC {
                 true -> cmp_canonical_segment(left_proj.static_segment, right_proj.static_segment),
                 false -> EXPR_CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_path_slice_ranges_slice(
@@ -432,7 +459,7 @@ public machine cmp_path_slice_ranges_slice(
     right_start: u64,
     right_len: u64
 ) -> u8 {
-    match left_start <= left_segments.length && left_len <= left_segments.length - left_start && right_start <= right_segments.length && right_len <= right_segments.length - right_start {
+    transition left_start <= left_segments.length && left_len <= left_segments.length - left_start && right_start <= right_segments.length && right_len <= right_segments.length - right_start {
         false -> cmp_u64(left_len, right_len),
         true -> scan_segments(@left_segments[left_start..left_start + left_len], @right_segments[right_start..right_start + right_len], 0u64)
     }
@@ -443,15 +470,26 @@ public machine cmp_path_slice_ranges_slice(
         offset: u64
     ) -> u8
         requires offset <= left.length && offset <= right.length
-        terminates by left.length - offset {
-        match offset < left.length && offset < right.length {
+        terminates by left.length - offset
+    {
+        transition offset < left.length && offset < right.length {
             false -> cmp_u64(left.length, right.length),
-            true -> {
-                let ord: u8 = cmp_canonical_segment(left[offset], right[offset]);
-                match ord != EXPR_CMP_EQ {
-                    true -> ord,
-                    false -> scan_segments(left, right, offset + 1u64)
-                }
+            true -> scan_segments_advance(left, right, offset)
+        }
+
+        machine scan_segments_advance(
+            left: @[|scalar_terms|::CanonicalPathSegment],
+            right: @[|scalar_terms|::CanonicalPathSegment],
+            offset: u64
+        ) -> u8
+            requires offset <= left.length && offset <= right.length
+            terminates by left.length - offset
+            requires offset < left.length && offset < right.length
+        {
+            let ord: u8 = cmp_canonical_segment(left[offset], right[offset]);
+            transition ord != EXPR_CMP_EQ {
+                true -> ord,
+                false -> scan_segments(left, right, offset + 1u64)
             }
         }
     }
@@ -464,7 +502,7 @@ public machine hash_path_slice_range_slice(
     count: u64
 ) -> u64 {
     let after_len: u64 = hash_mix_u64(state, count);
-    match start <= segments.length && count <= segments.length - start {
+    transition start <= segments.length && count <= segments.length - start {
         false -> after_len,
         true -> scan(after_len, segments, start, start + count)
     }
@@ -476,10 +514,24 @@ public machine hash_path_slice_range_slice(
         end: u64
     ) -> u64
         requires position <= end && end <= segments.length
-        terminates by end - position {
-        match position < end {
+        terminates by end - position
+    {
+        transition position < end {
             false -> accumulator,
-            true -> scan(hash_canonical_segment(accumulator, segments[position]), segments, position + 1u64, end)
+            true -> scan_advance(accumulator, segments, position, end)
+        }
+
+        machine scan_advance(
+            accumulator: u64,
+            segments: @[|scalar_terms|::CanonicalPathSegment],
+            position: u64,
+            end: u64
+        ) -> u64
+            requires position <= end && end <= segments.length
+            terminates by end - position
+            requires position < end
+        {
+            scan(hash_canonical_segment(accumulator, segments[position]), segments, position + 1u64, end)
         }
     }
 }
@@ -494,8 +546,9 @@ public machine push_step_slice(
     stack_len: u64,
     step: ExprPairStep
 ) -> u64
-    ensures result <= steps.length {
-    match stack_len < steps.length {
+    ensures result <= steps.length
+{
+    let outcome: u64 = match stack_len < steps.length {
         true -> {
             steps[stack_len] = step;
             stack_len + 1u64
@@ -504,7 +557,8 @@ public machine push_step_slice(
             $overflowed = true;
             steps.length
         }
-    }
+    };
+    outcome
 }
 
 // Compares two scalar nodes over arbitrary-length caller slices using an explicit
@@ -518,8 +572,9 @@ public machine push_hash_node_slice(
     stack_len: u64,
     node_index: u16
 ) -> u64
-    ensures result <= hash_stack.length {
-    match stack_len < hash_stack.length {
+    ensures result <= hash_stack.length
+{
+    let outcome: u64 = match stack_len < hash_stack.length {
         true -> {
             hash_stack[stack_len] = node_index;
             stack_len + 1u64
@@ -528,5 +583,6 @@ public machine push_hash_node_slice(
             $overflowed = true;
             hash_stack.length
         }
-    }
+    };
+    outcome
 }

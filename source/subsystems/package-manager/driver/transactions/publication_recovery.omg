@@ -46,12 +46,13 @@ machine classify(
     after: |journal|::JournalByteSpan
 ) -> |transaction|::FileContentMatch {
     // If publication was a no-op, take the completed edge first.
-    match {
+    let outcome: |transaction|::FileContentMatch = match {
         present && matches(contents, intent, after) -> |transaction|::FileContentMatch::MatchesAfter,
         present && has_before && matches(contents, intent, before) -> |transaction|::FileContentMatch::MatchesBefore,
         !present && !has_before && contents.length == 0 -> |transaction|::FileContentMatch::MatchesBefore,
         _ -> |transaction|::FileContentMatch::ThirdPartyEdit
-    }
+    };
+    outcome
 }
 
 machine proposal_matches(
@@ -85,7 +86,7 @@ public machine next_action(
         Request::ResumeUpdate -> view.command_kind == |journal|::COMMAND_UPDATE,
         Request::Discard -> view.command_kind == |journal|::COMMAND_INSTALL || view.command_kind == |journal|::COMMAND_UPDATE
     };
-    transition {
+    let outcome: Action = match {
         view.status != |journal|::JOURNAL_OK -> Action::InvalidJournal,
         !|views|::view_bytes_equal(intent, |views|::FieldSpan { offset: 0, length: intent.length }, pending) -> Action::ChangedJournal,
         !matching -> Action::DifferentCommand,
@@ -116,5 +117,6 @@ public machine next_action(
                     }
             }
         }
-    }
+    };
+    outcome
 }

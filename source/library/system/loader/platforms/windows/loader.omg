@@ -9,7 +9,8 @@ machine load_small(
     raw_path: @[u8]
 ) -> u64
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     mutable wide: [u16; 2048];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
@@ -23,7 +24,8 @@ machine load_large(
     raw_path: @[u8]
 ) -> u64
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
@@ -38,17 +40,19 @@ WindowsLoader satisfies |loader|::NativeLoader {
         path: @[u8] in |paths|::Path
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         let raw_path: @[u8] = path as - |paths|::Path;
-        transition raw_path.length >= 3 && ((raw_path[0] >= 65 && raw_path[0] <= 90) || (raw_path[0] >= 97 && raw_path[0] <= 122)) && raw_path[1] == 58
-                && (raw_path[2] == 92 || raw_path[2] == 47) {
+        let outcome: u64 = match raw_path.length >= 3 && ((raw_path[0] >= 65 && raw_path[0] <= 90) || (raw_path[0] >= 97 && raw_path[0] <= 122))
+                && raw_path[1] == 58 && (raw_path[2] == 92 || raw_path[2] == 47) {
             true ->
                 match raw_path.length < 2048 {
                     true -> blocks? load_small(raw_path),
                     false -> blocks? load_large(raw_path)
                 },
             false -> 0
-        }
+        };
+        outcome
     }
 
     machine lookup(
@@ -56,7 +60,8 @@ WindowsLoader satisfies |loader|::NativeLoader {
         name: @[u8; 512]
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         blocks? |windows_loader_io|::Imports::symbol(handle, name)
     }
 
@@ -64,7 +69,8 @@ WindowsLoader satisfies |loader|::NativeLoader {
         handle: u64
     ) -> bool8
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         let status: i32 = blocks? |windows_loader_io|::Imports::close(handle);
         status != 0
     }

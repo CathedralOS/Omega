@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_region_scopes_and_retention()
     satisfies RegionScopesAndProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Zero-param / zero-lifetime traits skip identity-scope framing.
     require_true(!|rs|::scope_identity_needs_frames(0u64, 0u64));
     require_true(|rs|::scope_identity_needs_frames(1u64, 0u64));
@@ -87,7 +89,8 @@ public machine test_region_scopes_and_retention()
 
 public machine test_service_projection_correspondence()
     satisfies RegionScopesAndProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scopes: [|sp|::CollectedScopeEntry; 2] = [
         |sp|::CollectedScopeEntry { declaration_symbol: 10u64, application_identity: 100u64 },
         |sp|::CollectedScopeEntry { declaration_symbol: 20u64, application_identity: 200u64 }
@@ -137,7 +140,8 @@ public machine test_service_projection_correspondence()
 
 public machine test_wired_all_region_scopes_and_projection_entrypoints()
     satisfies RegionScopesAndProjectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // region_scopes_and_retention.omg through facade
     require_true(|ep|::scope_identity_needs_frames(1u64, 0u64));
     require_true(!|ep|::scope_identity_needs_frames(0u64, 0u64));

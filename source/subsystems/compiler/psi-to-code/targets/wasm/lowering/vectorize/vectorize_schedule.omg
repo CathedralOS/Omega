@@ -374,7 +374,8 @@ machine empty_demand(
 
 machine invalid_schedule(
 ) -> VectorScheduleResult
-    ensures !result.valid && result.step_count == 0u64 && result.broadcast_count == 0u64 {
+    ensures !result.valid && result.step_count == 0u64 && result.broadcast_count == 0u64
+{
     VectorScheduleResult {
         valid: false,
         step_count: 0u64,
@@ -424,15 +425,16 @@ machine min_u64(
 machine array_end_checked(
     array: @VectorArray
 ) -> EndChecked {
-    transition array.stride > 0u64 && array.stride <= 8u64 {
+    let outcome: EndChecked = match array.stride > 0u64 && array.stride <= 8u64 {
         false -> EndChecked { ok: false, end: 0u64 },
         true -> {
-            transition array.count <= 0x0FFFFFFFFFFFFFFFu64 && array.offset <= 0x0FFFFFFFFFFFFFFFu64 {
+            match array.count <= 0x0FFFFFFFFFFFFFFFu64 && array.offset <= 0x0FFFFFFFFFFFFFFFu64 {
                 false -> EndChecked { ok: false, end: 0u64 },
                 true -> EndChecked { ok: true, end: array.offset + array.count * array.stride }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arrays_equal(
@@ -446,14 +448,15 @@ machine uniforms_equal(
     left: @VectorUniform,
     right: @VectorUniform
 ) -> bool8 {
-    transition left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         false ->
             match left.kind == UNIFORM_LOCAL {
                 true -> left.local == right.local && left.val_type == right.val_type,
                 false -> left.bits == right.bits
             }
-    }
+    };
+    outcome
 }
 
 machine is_multiply_subop(
@@ -467,19 +470,19 @@ machine load_aliases_output(
     array: @VectorArray,
     has_offset: bool8
 ) -> bool8 {
-    transition target.kind == TARGET_MAP {
+    let outcome: bool8 = match target.kind == TARGET_MAP {
         false -> false,
         true -> {
-            transition array.base == target.output.base {
+            match array.base == target.output.base {
                 false -> false,
                 true -> {
                     let arr_end: EndChecked = array_end_checked(array);
                     let out_end: EndChecked = array_end_checked(@target.output);
-                    transition arr_end.ok && out_end.ok {
+                    match arr_end.ok && out_end.ok {
                         false -> true,
                         true -> {
                             let overlaps: bool8 = array.offset < out_end.end && target.output.offset < arr_end.end;
-                            transition overlaps {
+                            match overlaps {
                                 false -> false,
                                 true -> !arrays_equal(array, @target.output) || has_offset
                             }
@@ -488,7 +491,8 @@ machine load_aliases_output(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_broadcast_loop(
@@ -499,16 +503,18 @@ machine find_broadcast_loop(
 ) -> u64
     requires count <= out_broadcasts.length && cursor <= count
     ensures result <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> count,
         true -> {
-            transition uniforms_equal(@out_broadcasts[cursor], source) {
+            match uniforms_equal(@out_broadcasts[cursor], source) {
                 true -> cursor,
                 false -> find_broadcast_loop(out_broadcasts, count, source, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_or_insert_broadcast(
@@ -517,12 +523,13 @@ machine find_or_insert_broadcast(
     source: @VectorUniform
 ) -> BroadcastInsertResult
     requires count <= out_broadcasts.length
-    ensures result.next_count <= out_broadcasts.length {
+    ensures result.next_count <= out_broadcasts.length
+{
     let found: u64 = find_broadcast_loop(@out_broadcasts[..], count, source, 0u64);
-    transition found < count {
+    let outcome: BroadcastInsertResult = match found < count {
         true -> BroadcastInsertResult { ok: true, slot: found, next_count: count, added: false },
         false -> {
-            transition count < out_broadcasts.length {
+            match count < out_broadcasts.length {
                 false -> BroadcastInsertResult { ok: false, slot: 0u64, next_count: count, added: false },
                 true -> {
                     out_broadcasts[count] = VectorUniform {
@@ -535,7 +542,8 @@ machine find_or_insert_broadcast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_reused_loop(
@@ -544,34 +552,37 @@ machine clear_reused_loop(
     cursor: u64
 )
     requires count <= out_reused.length && cursor <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    match cursor < count {
         false -> {},
         true -> {
             out_reused[cursor] = false;
             clear_reused_loop(out_reused, count, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine lanes_for_bytes(
     lane_bytes: u64
 ) -> u32
-    ensures result == 0u32 || result == 4u32 || result == 8u32 || result == 16u32 {
-    transition lane_bytes == 1u64 {
+    ensures result == 0u32 || result == 4u32 || result == 8u32 || result == 16u32
+{
+    let outcome: u32 = match lane_bytes == 1u64 {
         true -> 16u32,
         false -> {
-            transition lane_bytes == 2u64 {
+            match lane_bytes == 2u64 {
                 true -> 8u32,
                 false -> {
-                    transition lane_bytes == 4u64 {
+                    match lane_bytes == 4u64 {
                         true -> 4u32,
                         false -> 0u32
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_schedule(
@@ -587,8 +598,9 @@ machine finish_schedule(
     demand_in: |sc|::WasmSimd128,
     flags: ScheduleFlags
 ) -> VectorScheduleResult
-    ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count {
-    transition scheduled_count == node_count && demand_in.loads > 0u16 {
+    ensures result.step_count <= step_count && result.broadcast_count <= broadcast_count
+{
+    let outcome: VectorScheduleResult = match scheduled_count == node_count && demand_in.loads > 0u16 {
         false -> invalid_schedule(),
         true -> {
             let peak_with_reuse: u16 = sat_add_u16(demand_in.peak_vectors, reused_count);
@@ -606,14 +618,14 @@ machine finish_schedule(
                     }
             };
             let other_final: u16 = sat_add_u16(demand_in.other_arithmetic, extra_arith);
-            transition demand_in.multiplies == 0u16 && other_final == 0u16 {
+            match demand_in.multiplies == 0u16 && other_final == 0u16 {
                 true -> invalid_schedule(),
                 false -> {
                     let bound_ok: bool8 = match bound.kind == UNIFORM_CONSTANT {
                         true -> (bound.bits as u64) <= capacity_in,
                         false -> true
                     };
-                    transition bound_ok {
+                    match bound_ok {
                         false -> invalid_schedule(),
                         true -> {
                             let capacity_final: u64 = match bound.kind == UNIFORM_CONSTANT {
@@ -621,11 +633,11 @@ machine finish_schedule(
                                 false -> capacity_in
                             };
                             let lanes: u32 = lanes_for_bytes(lane_bytes);
-                            transition lanes > 0u32 {
+                            match lanes > 0u32 {
                                 false -> invalid_schedule(),
                                 true -> {
                                     let vectors: u64 = capacity_final / (lanes as u64);
-                                    transition vectors > 0u64 {
+                                    match vectors > 0u64 {
                                         false -> invalid_schedule(),
                                         true -> {
                                             let demand_final: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
@@ -660,7 +672,8 @@ machine finish_schedule(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pairwise_arith_cost(
@@ -699,20 +712,21 @@ machine schedule_dfs_step(
     requires pending_len <= pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps {
-    transition pending_len == 0u64 {
+    terminates by rem_steps
+{
+    let outcome: VectorScheduleResult = match pending_len == 0u64 {
         true -> finish_schedule(target, bound, lane_bytes, node_count, scheduled_count, step_count, broadcast_count, reused_count, capacity, demand, flags),
         false -> {
-            transition rem_steps == 0u64 {
+            match rem_steps == 0u64 {
                 true -> invalid_schedule(),
                 false -> {
                     let top_idx: u64 = pending_len - 1u64;
                     let entry_index: u64 = pending[top_idx].index;
                     let is_ready: bool8 = pending[top_idx].ready;
-                    transition entry_index < node_count {
+                    match entry_index < node_count {
                         false -> invalid_schedule(),
                         true -> {
-                            transition !is_ready {
+                            match !is_ready {
                                 true ->
                                     schedule_visit_unready(
                                         target,
@@ -767,7 +781,8 @@ machine schedule_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine schedule_visit_unready(
@@ -798,12 +813,13 @@ machine schedule_visit_unready(
     requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps {
-    transition rem_steps == 0u64 {
+    terminates by rem_steps
+{
+    let outcome: VectorScheduleResult = match rem_steps == 0u64 {
         true -> invalid_schedule(),
         false -> {
             let node_kind: u8 = nodes[entry_index].kind;
-            transition node_kind == NODE_BROADCAST {
+            match node_kind == NODE_BROADCAST {
                 true -> {
                     let was_scheduled: bool8 = scheduled[entry_index];
                     scheduled[entry_index] = true;
@@ -816,7 +832,7 @@ machine schedule_visit_unready(
                             }
                     };
                     let b_ins: BroadcastInsertResult = find_or_insert_broadcast(out_broadcasts, broadcast_count, @nodes[entry_index].uniform);
-                    transition b_ins.ok && step_count < out_steps.length {
+                    match b_ins.ok && step_count < out_steps.length {
                         false -> invalid_schedule(),
                         true -> {
                             out_steps[step_count] = VectorScheduleStep { kind: STEP_BROADCAST, index: b_ins.slot };
@@ -859,7 +875,7 @@ machine schedule_visit_unready(
                     }
                 },
                 false -> {
-                    transition scheduled[entry_index] {
+                    match scheduled[entry_index] {
                         true -> {
                             let was_reused: bool8 = out_reused[entry_index];
                             out_reused[entry_index] = true;
@@ -867,7 +883,7 @@ machine schedule_visit_unready(
                                 true -> reused_count,
                                 false -> sat_add_u16(reused_count, 1u16)
                             };
-                            transition step_count < out_steps.length {
+                            match step_count < out_steps.length {
                                 false -> invalid_schedule(),
                                 true -> {
                                     out_steps[step_count] = VectorScheduleStep { kind: STEP_REUSE, index: entry_index };
@@ -915,9 +931,9 @@ machine schedule_visit_unready(
                             let node_left: u64 = nodes[entry_index].left;
                             let node_right: u64 = nodes[entry_index].right;
                             let is_binary: bool8 = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
-                            transition is_binary {
+                            match is_binary {
                                 true -> {
-                                    transition node_left < entry_index && node_right < entry_index && base_len + 3u64 <= pending.length {
+                                    match node_left < entry_index && node_right < entry_index && base_len + 3u64 <= pending.length {
                                         false -> invalid_schedule(),
                                         true -> {
                                             pending[base_len + 1u64] = PendingFrame { index: node_right, ready: false };
@@ -950,9 +966,9 @@ machine schedule_visit_unready(
                                 false -> {
                                     let is_unary: bool8 = node_kind == NODE_SHIFT || node_kind == NODE_SIGN_EXTEND_HALF || node_kind == NODE_ABS
                                         || node_kind == NODE_PAIRWISE_SUM;
-                                    transition is_unary {
+                                    match is_unary {
                                         true -> {
-                                            transition node_left < entry_index && base_len + 2u64 <= pending.length {
+                                            match node_left < entry_index && base_len + 2u64 <= pending.length {
                                                 false -> invalid_schedule(),
                                                 true -> {
                                                     pending[base_len + 1u64] = PendingFrame { index: node_left, ready: false };
@@ -1012,7 +1028,8 @@ machine schedule_visit_unready(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine schedule_visit_ready(
@@ -1043,15 +1060,16 @@ machine schedule_visit_ready(
     requires base_len < pending.length && pending.length <= VECTOR_NODE_INDEX_LIMIT * 4u64
     requires step_count <= out_steps.length && broadcast_count <= out_broadcasts.length
     ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
-    terminates by rem_steps {
-    transition rem_steps == 0u64 || step_count >= out_steps.length {
+    terminates by rem_steps
+{
+    let outcome: VectorScheduleResult = match rem_steps == 0u64 || step_count >= out_steps.length {
         true -> invalid_schedule(),
         false -> {
             out_steps[step_count] = VectorScheduleStep { kind: STEP_COMPUTE, index: entry_index };
             let node_kind: u8 = nodes[entry_index].kind;
-            transition node_kind == NODE_LOAD {
+            match node_kind == NODE_LOAD {
                 true -> {
-                    transition load_aliases_output(target, @nodes[entry_index].array, nodes[entry_index].has_offset) {
+                    match load_aliases_output(target, @nodes[entry_index].array, nodes[entry_index].has_offset) {
                         true -> invalid_schedule(),
                         false -> {
                             let widen_cost: u16 = match nodes[entry_index].widening != WIDENING_NONE {
@@ -1099,9 +1117,9 @@ machine schedule_visit_ready(
                     }
                 },
                 false -> {
-                    transition node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF {
+                    match node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF {
                         true -> {
-                            transition depth > 0u16 {
+                            match depth > 0u16 {
                                 false -> invalid_schedule(),
                                 true -> {
                                     let next_depth: u16 = depth - 1u16;
@@ -1201,7 +1219,8 @@ machine schedule_visit_ready(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine schedule_counted_loop(
@@ -1217,9 +1236,10 @@ public machine schedule_counted_loop(
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
     reaches |vm|::OsPageMemory
-    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length {
+    ensures result.step_count <= out_steps.length && result.broadcast_count <= out_broadcasts.length
+{
     let lanes: u32 = lanes_for_bytes(lane_bytes);
-    transition lanes == 0u32 || node_count == 0u64 || node_count > VECTOR_NODE_INDEX_LIMIT || root >= node_count {
+    let outcome: VectorScheduleResult = match lanes == 0u32 || node_count == 0u64 || node_count > VECTOR_NODE_INDEX_LIMIT || root >= node_count {
         true -> invalid_schedule(),
         false -> {
             let pending_cap: u64 = node_count * 3u64 + 4u64;
@@ -1278,5 +1298,6 @@ public machine schedule_counted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }

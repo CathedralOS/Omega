@@ -79,7 +79,7 @@ public machine is_module_call(
 public machine direct_call_parts(
     operation: CallOperationSummary
 ) -> DirectCallParts {
-    transition is_module_call(operation.kind) && operation.callee != 0 {
+    let outcome: DirectCallParts = match is_module_call(operation.kind) && operation.callee != 0 {
         false -> DirectCallParts { .. },
         true -> {
             let role: u8 = match {
@@ -109,16 +109,18 @@ public machine direct_call_parts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine call_structural_arg_len(
     operation: CallOperationSummary
 ) -> u64 {
-    match operation.kind == OP_BOUNDARY_CALL || operation.kind == OP_CALL_MACHINE || (is_module_call(operation.kind) && operation.kind != OP_CALL) {
+    let outcome: u64 = match operation.kind == OP_BOUNDARY_CALL || operation.kind == OP_CALL_MACHINE || (is_module_call(operation.kind) && operation.kind != OP_CALL) {
         true -> operation.structural_arg_len,
         false -> 0
-    }
+    };
+    outcome
 }
 
 public machine nominal_call_type_key(

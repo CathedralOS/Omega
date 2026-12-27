@@ -4,13 +4,14 @@ data Out { tag: u8; }
 machine scan_punct(src: @[u8], idx: u64, out: @mutable Out) -> u8
 requires idx < src.length terminates? {
     let b: u8 = src[idx];
-    transition b {
+    let outcome: u8 = match b {
         43 -> match idx + 1 < src.length && (src[idx + 1] == 37 || src[idx + 1] == 124 || src[idx + 1] == 33) {
             true -> suffix(src, idx, out),
             _ -> single(out)
         },
         _ -> 0
-    }
+    };
+    outcome
     machine suffix(src: @[u8], idx: u64, out: @mutable Out) -> u8
     requires idx < src.length, idx + 1 < src.length terminates? {
         out.tag = src[idx + 1];

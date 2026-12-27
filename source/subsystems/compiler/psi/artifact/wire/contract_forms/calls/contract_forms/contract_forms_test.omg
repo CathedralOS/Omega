@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_equal_clauses_conjunction_and_routes()
     satisfies ContractFormsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Closed boolean equality folds to Truth/Falsehood.
     let bt: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
         kind: |cf|::TERM_BOOL,
@@ -172,7 +174,8 @@ public machine test_equal_clauses_conjunction_and_routes()
 
 public machine test_formal_storage_restatement_and_alignment()
     satisfies ContractFormsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Same-location-view only for whole SharedBorrow or MutableBorrow.
     require_true(|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 0u64));
     require_true(|cf|::formal_same_location_view(|cf|::ACCESS_MUTABLE_BORROW, 0u64));
@@ -311,7 +314,8 @@ public machine test_formal_storage_restatement_and_alignment()
 
 public machine test_clauses_and_routes_heapsorts_72()
     satisfies ContractFormsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 72 unsorted clauses (48 unique keys 100..570 step 10 + 24 duplicates).
     mutable clauses72: [|cf|::ClauseSpec; 72];
     mutable clauses_out: [|cf|::ClauseSpec; 72];
@@ -363,8 +367,9 @@ public machine test_clauses_and_routes_heapsorts_72()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let key: u64 = match index < 48u64 {
@@ -379,7 +384,7 @@ public machine test_clauses_and_routes_heapsorts_72()
                 };
                 fill_clauses_72(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_unique_48(
@@ -387,8 +392,9 @@ public machine test_clauses_and_routes_heapsorts_72()
         index: u64
     )
         requires destination.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 destination[index] = |cf|::ClauseSpec {
@@ -399,7 +405,7 @@ public machine test_clauses_and_routes_heapsorts_72()
                 };
                 fill_unique_48(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_clauses_48(
@@ -408,14 +414,15 @@ public machine test_clauses_and_routes_heapsorts_72()
     )
         requires array.length >= 48u64 && index <= 48u64
         crashes? Trap
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 require_true(array[index].order_key == 100u64 + index * 10u64);
                 verify_clauses_48(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_alts_72(
@@ -423,8 +430,9 @@ public machine test_clauses_and_routes_heapsorts_72()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let perm: u64 = (index * 29u64 + 11u64) % 72u64;
@@ -449,7 +457,7 @@ public machine test_clauses_and_routes_heapsorts_72()
                 };
                 fill_alts_72(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_bucket_preds_8(
@@ -459,14 +467,15 @@ public machine test_clauses_and_routes_heapsorts_72()
     )
         requires base <= 64u64 && base + 8u64 <= guards.length && index <= 8u64
         crashes? Trap
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
             false -> {},
             true -> {
                 let group: |cf|::RouteAltSpec = guards[base + index];
                 require_true(group.guard_kind == |cf|::GUARD_PREDICATE && group.pred_key == index * 10u64 + 10u64);
                 verify_bucket_preds_8(guards, base, index + 1u64)
             }
-        }
+        };
     }
 }

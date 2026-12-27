@@ -21,14 +21,16 @@ public data CallArgRow [copy] {
 public machine is_exclusive_borrow(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == |nf|::ACCESS_MUTABLE_BORROW || access == |nf|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_reading_borrow_access(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == |nf|::ACCESS_SHARED_BORROW || access == |nf|::ACCESS_MUTABLE_BORROW
 }
 
@@ -40,8 +42,9 @@ public machine access_admits_referent(
     requested: u8,
     root_access: u8
 ) -> bool8
-    reaches none {
-    match requested {
+    reaches none
+{
+    transition requested {
         0u8 -> root_access == |nf|::ACCESS_OWNED,
         1u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_SHARED_BORROW || root_access == |nf|::ACCESS_MUTABLE_BORROW,
         2u8 -> root_access == |nf|::ACCESS_OWNED || root_access == |nf|::ACCESS_MUTABLE_BORROW,
@@ -55,7 +58,8 @@ public machine count_prior_structural_args(
     argument_index: u64
 ) -> u64
     requires argument_index <= args.length
-    reaches none {
+    reaches none
+{
     scan(args, 0u64, argument_index, 0u64)
 
     machine scan(
@@ -66,15 +70,17 @@ public machine count_prior_structural_args(
     ) -> u64
         requires count <= index && index <= limit && limit <= xs.length
         terminates by limit - index
-        reaches none {
-        match index >= limit {
+        reaches none
+    {
+        let outcome: u64 = match index >= limit {
             true -> count,
             false ->
                 match xs[index].kind == ARG_KIND_STRUCTURAL {
                     true -> scan(xs, index + 1u64, limit, count + 1u64),
                     false -> scan(xs, index + 1u64, limit, count)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -82,7 +88,8 @@ public machine has_claim_transfer_for_structural_arg(
     transfer_arg_indices: @[u64],
     structural_argument_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(transfer_arg_indices, structural_argument_index, 0u64)
 
     machine scan(
@@ -92,15 +99,17 @@ public machine has_claim_transfer_for_structural_arg(
     ) -> bool8
         requires index <= ts.length
         terminates by ts.length - index
-        reaches none {
-        match index >= ts.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= ts.length {
             true -> false,
             false ->
                 match ts[index] == target {
                     true -> true,
                     false -> scan(ts, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -115,8 +124,9 @@ public machine stored_argument_placement_matches(
     expected_shape: |nf|::AbiValueShape,
     system_v_direct_slice: bool8
 ) -> bool8
-    reaches none {
-    match !stored_plan_placements_valid || (uses_direct_only_inputs && !target_is_machine) || argument_index >= call_plan_param_shapes.length {
+    reaches none
+{
+    let outcome: bool8 = match !stored_plan_placements_valid || (uses_direct_only_inputs && !target_is_machine) || argument_index >= call_plan_param_shapes.length {
         true -> false,
         false ->
             match !all_scalar_args_match(args, 0u64) {
@@ -125,7 +135,8 @@ public machine stored_argument_placement_matches(
                     |nf|::abi_shape_eq(call_plan_param_shapes[argument_index], expected_shape) || (target_is_machine && system_v_direct_slice
                         && |nf|::abi_shape_eq(call_plan_param_shapes[argument_index], |nf|::abi_shape_integer(16u32, 8u16)))
             }
-    }
+    };
+    outcome
 
     machine all_scalar_args_match(
         xs: @[CallArgRow],
@@ -133,8 +144,9 @@ public machine stored_argument_placement_matches(
     ) -> bool8
         requires index <= xs.length
         terminates by xs.length - index
-        reaches none {
-        match index >= xs.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= xs.length {
             true -> true,
             false -> {
                 let row: CallArgRow = xs[index];
@@ -143,7 +155,8 @@ public machine stored_argument_placement_matches(
                     false -> all_scalar_args_match(xs, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -217,7 +230,8 @@ public data BorrowedArgSpec [copy] {
 machine retained_root(
     spec: BorrowedArgSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let target: |arg|::TargetStructuralArgument = spec.target;
     let source_ok: bool8 = match {
         target.source_kind == |arg|::ARG_SRC_STRUCTURAL_HOME ->
@@ -247,8 +261,9 @@ machine slots_match(
 ) -> bool8
     requires position <= slots.length
     terminates by slots.length - position
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: bool8 = match {
         slots.length != projected.length || slots.length == 0u64 -> false,
         position < slots.length && position < projected.length -> {
             let slot: |arg|::PointerSlot = slots[position];
@@ -260,13 +275,15 @@ machine slots_match(
             }
         },
         _ -> position == slots.length
-    }
+    };
+    outcome
 }
 
 machine valid_loan(
     spec: BorrowedArgSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !spec.path_empty && retained_root(spec) && spec.projection_accessible && spec.projection_valid && spec.selected_type == spec.target.structural_type
         && spec.leaf_offset == spec.target.source_byte_offset && spec.runtime_indices_match
 }
@@ -277,7 +294,8 @@ machine valid_window(
     length: u64,
     stride: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let target: |arg|::TargetStructuralArgument = spec.target;
     retained_root(spec) && target.index_count == 0u64 && target.source_byte_offset == offset && target.has_fixed_array_length && target.fixed_array_length == length
         && target.has_element_stride && target.element_stride == stride
@@ -288,12 +306,13 @@ machine valid_derivation(
     slots: @[|arg|::PointerSlot],
     projected_slots: @[|arg|::PointerSlot]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let target: |arg|::TargetStructuralArgument = spec.target;
     let whole: bool8 = spec.path_empty && target.index_count == 0u64 && target.source_byte_offset == 0u64;
     let no_window: bool8 = !target.has_fixed_array_length && !target.has_element_stride;
     let plain: bool8 = no_window && !target.has_opened_referent;
-    match target.derivation {
+    let outcome: bool8 = match target.derivation {
         |arg|::StructuralArgumentDerivation::Owned -> false,
         |arg|::StructuralArgumentDerivation::WholeBorrow ->
             plain && whole && match {
@@ -325,7 +344,8 @@ machine valid_derivation(
         |arg|::StructuralArgumentDerivation::ByteOwnerView ->
             plain && is_reading_borrow_access(spec.semantic_access) && retained_root(spec) && spec.byte_owner_view_valid && target.source_byte_offset == spec.byte_owner_offset
                 && |nf|::abi_shape_eq(spec.target_shape, |nf|::abi_shape_borrowed_ref(16u32, 8u16))
-    }
+    };
+    outcome
 }
 
 public machine validate_borrowed_argument(
@@ -337,13 +357,14 @@ public machine validate_borrowed_argument(
     call_plan_param_shapes: @[|nf|::AbiValueShape],
     argument_index: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let target: |arg|::TargetStructuralArgument = spec.target;
     let expected: |nf|::AbiValueShape = match spec.has_opaque_transport {
         true -> spec.opaque_transport,
         false -> spec.internal_target_borrow_shape
     };
-    match {
+    let outcome: u8 = match {
         !spec.use_cut_found || !spec.has_structural_signature || argument_index >= args.length -> BA_ERR_PRECONDITION,
         args[argument_index].kind != ARG_KIND_STRUCTURAL || (!is_reading_borrow_access(spec.semantic_access) && !is_exclusive_borrow(spec.semantic_access)) ->
             BA_ERR_PRECONDITION,
@@ -356,5 +377,6 @@ public machine validate_borrowed_argument(
             BA_ERR_STORED_PLACEMENT,
         valid_derivation(spec, slots, projected_slots) -> BA_OK,
         _ -> BA_ERR_SOURCE
-    }
+    };
+    outcome
 }

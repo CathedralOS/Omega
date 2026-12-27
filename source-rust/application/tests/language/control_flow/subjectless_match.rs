@@ -83,10 +83,12 @@ fn complementary_guards_cover_values_and_transitions() {
 fn a_value_pattern_and_its_equality_guard_use_the_same_entry_fact() {
     let source = r#"machine select(value: u64) -> u64
 requires value == 7u64 {
-    match value { 7u64 -> 31u64 }
+    let chosen: u64 = match value { 7u64 -> 31u64 };
+    chosen
 }
 machine main() crashes? Trap {
-    transition select(7u64) == 31u64 { true -> {}, false -> { crash Trap; } }
+    let result: u64 = select(7u64);
+    transition result == 31u64 { true -> {}, false -> { crash Trap; } }
 }
 "#;
     for complete in [

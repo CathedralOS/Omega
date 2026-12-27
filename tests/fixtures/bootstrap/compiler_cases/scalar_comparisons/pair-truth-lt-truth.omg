@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    transition first() < second() { true -> 0, _ -> 42 }
+    let outcome: u8 = match first() < second() { true -> 0, _ -> 42 }; outcome
 }
 
 machine first() -> bool8 { true }

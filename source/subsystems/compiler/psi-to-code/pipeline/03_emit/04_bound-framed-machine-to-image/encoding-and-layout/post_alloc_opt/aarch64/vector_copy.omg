@@ -52,12 +52,13 @@ public machine const_state_set(
     reg: u64,
     value: u64
 ) -> u32
-    requires base <= values.length && A64_GPR_COUNT <= values.length - base {
-    transition reg < A64_GPR_COUNT {
+    requires base <= values.length && A64_GPR_COUNT <= values.length - base
+{
+    let outcome: u32 = match reg < A64_GPR_COUNT {
         false -> known_mask,
         true -> {
             let slot: u64 = base +% reg;
-            transition slot >= base && slot < values.length {
+            match slot >= base && slot < values.length {
                 false -> known_mask,
                 true -> {
                     values[slot] = value;
@@ -65,7 +66,8 @@ public machine const_state_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ConstState::get` returning `true` when `reg < 31` holds a known constant.
@@ -87,7 +89,8 @@ public machine const_state_meet(
     src_base: u64
 ) -> VcopyMeetResult
     requires dst_base <= dst_values.length && A64_GPR_COUNT <= dst_values.length - dst_base
-    requires src_base <= src_values.length && A64_GPR_COUNT <= src_values.length - src_base {
+    requires src_base <= src_values.length && A64_GPR_COUNT <= src_values.length - src_base
+{
     let common: u32 = dst_mask & src_mask & A64_GPR_MASK;
     let next_mask: u32 = filter_common(dst_values, dst_base, src_values, src_base, common, 0u64);
     VcopyMeetResult { changed: next_mask != dst_mask, mask: next_mask }
@@ -103,13 +106,14 @@ public machine const_state_meet(
         requires db <= dv.length && A64_GPR_COUNT <= dv.length - db
         requires sb <= sv.length && A64_GPR_COUNT <= sv.length - sb
         requires reg <= A64_GPR_COUNT
-        terminates by A64_GPR_COUNT - reg {
-        transition reg < A64_GPR_COUNT {
+        terminates by A64_GPR_COUNT - reg
+    {
+        let outcome: u32 = match reg < A64_GPR_COUNT {
             false -> mask,
             true -> {
                 let d_slot: u64 = db +% reg;
                 let s_slot: u64 = sb +% reg;
-                transition d_slot < dv.length && s_slot < sv.length {
+                match d_slot < dv.length && s_slot < sv.length {
                     false -> mask,
                     true -> {
                         let bit: u32 = 1u32 <<% (reg as u32);
@@ -122,7 +126,8 @@ public machine const_state_meet(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -140,7 +145,8 @@ public machine step_vector_copy_words(
     values: @mutable [u64],
     base: u64
 ) -> u32
-    requires base <= values.length && A64_GPR_COUNT <= values.length - base {
+    requires base <= values.length && A64_GPR_COUNT <= values.length - base
+{
     walk(words, 0u64, known_mask, values, base)
 
     machine step_one(
@@ -149,7 +155,8 @@ public machine step_vector_copy_words(
         vals: @mutable [u64],
         b: u64
     ) -> u32
-        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b {
+        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b
+    {
         let rd: u64 = (word & 31u32) as u64;
         let hw_shift: u64 = (((word >> 21u32) & 3u32) as u64) * 16u64;
         let imm16: u64 = ((word >> 5u32) & 0xffffu32) as u64;
@@ -172,7 +179,8 @@ public machine step_vector_copy_words(
         hw_shift: u64,
         imm16: u64
     ) -> u32
-        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b && rd < 32u64 {
+        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b && rd < 32u64
+    {
         transition hw_shift <= 16u64 {
             true -> const_state_set(mask, vals, b, rd, imm16 <<% hw_shift),
             false -> const_state_invalidate_mask(mask, 1u32 <<% (rd as u32))
@@ -187,12 +195,13 @@ public machine step_vector_copy_words(
         hw_shift: u64,
         imm16: u64
     ) -> u32
-        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b {
-        transition const_state_is_known(mask, rd) && rd < A64_GPR_COUNT {
+        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b
+    {
+        let outcome: u32 = match const_state_is_known(mask, rd) && rd < A64_GPR_COUNT {
             false -> mask,
             true -> {
                 let slot: u64 = b +% rd;
-                transition slot < vals.length {
+                match slot < vals.length {
                     false -> mask,
                     true -> {
                         let prev: u64 = vals[slot];
@@ -202,7 +211,8 @@ public machine step_vector_copy_words(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_mov_reg(
@@ -213,15 +223,16 @@ public machine step_vector_copy_words(
         rm: u64,
         is_w: bool8
     ) -> u32
-        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b {
-        transition rd >= A64_GPR_COUNT {
+        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b
+    {
+        let outcome: u32 = match rd >= A64_GPR_COUNT {
             true -> mask,
             false -> {
-                transition {
+                match {
                     rm == 31u64 -> const_state_set(mask, vals, b, rd, 0u64),
                     const_state_is_known(mask, rm) && rm < A64_GPR_COUNT -> {
                         let slot: u64 = b +% rm;
-                        transition slot < vals.length {
+                        match slot < vals.length {
                             false -> mask,
                             true -> {
                                 let raw: u64 = vals[slot];
@@ -236,7 +247,8 @@ public machine step_vector_copy_words(
                     _ -> const_state_invalidate_mask(mask, 1u32 <<% (rd as u32))
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_decoded(
@@ -258,14 +270,16 @@ public machine step_vector_copy_words(
         b: u64
     ) -> u32
         requires b <= vals.length && A64_GPR_COUNT <= vals.length - b && index <= ws.length
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: u32 = match index < ws.length {
             false -> mask,
             true -> {
                 let next_mask: u32 = step_one(ws[index], mask, vals, b);
                 walk(ws, index + 1u64, next_mask, vals, b)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -280,7 +294,8 @@ public machine transfer_vector_copy_block(
     values: @mutable [u64],
     base: u64
 ) -> u32
-    requires base <= values.length && A64_GPR_COUNT <= values.length - base {
+    requires base <= values.length && A64_GPR_COUNT <= values.length - base
+{
     let row_end: u64 = row_start +% row_len;
     transition row_end >= row_start && row_end <= rows.length {
         false -> 0u32,
@@ -293,8 +308,9 @@ public machine transfer_vector_copy_block(
         end_idx: u64
     ) -> bool8
         requires scan <= end_idx && end_idx <= ws.length
-        terminates by end_idx - scan {
-        transition scan < end_idx {
+        terminates by end_idx - scan
+    {
+        let outcome: bool8 = match scan < end_idx {
             false -> true,
             true -> {
                 match is_direct_branch_word(ws[scan]) {
@@ -302,7 +318,8 @@ public machine transfer_vector_copy_block(
                     true -> all_direct_branches(ws, scan + 1u64, end_idx)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine transfer_one(
@@ -312,32 +329,34 @@ public machine transfer_vector_copy_block(
         vals: @mutable [u64],
         b: u64
     ) -> u32
-        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b {
+        requires b <= vals.length && A64_GPR_COUNT <= vals.length - b
+    {
         let w_end: u64 = row.word_start +% row.word_len;
         let w_ok: bool8 = w_end >= row.word_start && w_end <= ws.length;
-        transition {
+        let outcome: u32 = match {
             row.kind == VCOPY_ROW_NONE -> mask,
             row.kind == VCOPY_ROW_BARRIER_OR_FIXUP || row.kind == VCOPY_ROW_OTHER_BRANCH -> 0u32,
             row.kind == VCOPY_ROW_DIRECT_BRANCH -> {
-                transition w_ok && all_direct_branches(ws, row.word_start, w_end) {
+                match w_ok && all_direct_branches(ws, row.word_start, w_end) {
                     true -> mask,
                     false -> 0u32
                 }
             },
             row.kind == VCOPY_ROW_VECTOR_LOOP -> {
-                transition row.has_loop_spec {
+                match row.has_loop_spec {
                     true -> const_state_invalidate_mask(mask, row.clobbered_gpr_mask),
                     false -> 0u32
                 }
             },
             row.kind == VCOPY_ROW_ORDINARY -> {
-                transition w_ok {
+                match w_ok {
                     true -> step_vector_copy_words(@ws[row.word_start..w_end], mask, vals, b),
                     false -> 0u32
                 }
             },
             _ -> 0u32
-        }
+        };
+        outcome
     }
 
     machine walk_rows(
@@ -350,14 +369,16 @@ public machine transfer_vector_copy_block(
         b: u64
     ) -> u32
         requires b <= vals.length && A64_GPR_COUNT <= vals.length - b && scan <= end_idx && end_idx <= rs.length
-        terminates by end_idx - scan {
-        transition scan < end_idx {
+        terminates by end_idx - scan
+    {
+        let outcome: u32 = match scan < end_idx {
             false -> mask,
             true -> {
                 let next_mask: u32 = transfer_one(rs[scan], ws, mask, vals, b);
                 walk_rows(rs, scan + 1u64, end_idx, ws, next_mask, vals, b)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -379,7 +400,7 @@ public machine propagate_vector_copy_constants(
     let slab_need: u64 = bcnt *% A64_GPR_COUNT;
     let slab_ok: bool8 = bcnt > 0u64 && (slab_need / A64_GPR_COUNT) == bcnt && bcnt <= entry_has.length && bcnt <= entry_masks.length && slab_need <= entry_values.length
         && A64_GPR_COUNT <= scratch_values.length && bcnt <= worklist.length && bcnt <= in_worklist.length;
-    transition slab_ok {
+    let outcome: bool8 = match slab_ok {
         false -> false,
         true -> {
             clear_blocks(bcnt, entry_has, entry_masks, in_worklist, 0u64);
@@ -394,7 +415,8 @@ public machine propagate_vector_copy_constants(
             };
             run_worklist(bcnt, blocks, succs, rows, words, entry_has, entry_masks, entry_values, scratch_values, worklist, in_worklist, 1u64, budget)
         }
-    }
+    };
+    outcome
 
     machine clear_blocks(
         cnt: u64,
@@ -404,8 +426,9 @@ public machine propagate_vector_copy_constants(
         index: u64
     )
         requires cnt <= has.length && cnt <= masks.length && cnt <= in_wl.length && index <= cnt
-        terminates by cnt - index {
-        transition index < cnt {
+        terminates by cnt - index
+    {
+        match index < cnt {
             false -> {},
             true -> {
                 has[index] = false;
@@ -413,7 +436,7 @@ public machine propagate_vector_copy_constants(
                 in_wl[index] = false;
                 clear_blocks(cnt, has, masks, in_wl, index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_state(
@@ -426,8 +449,9 @@ public machine propagate_vector_copy_constants(
         requires dst_base <= dst.length && A64_GPR_COUNT <= dst.length - dst_base
         requires src_base <= src.length && A64_GPR_COUNT <= src.length - src_base
         requires reg <= A64_GPR_COUNT
-        terminates by A64_GPR_COUNT - reg {
-        transition reg < A64_GPR_COUNT {
+        terminates by A64_GPR_COUNT - reg
+    {
+        match reg < A64_GPR_COUNT {
             false -> {},
             true -> {
                 let d_slot: u64 = dst_base +% reg;
@@ -440,7 +464,7 @@ public machine propagate_vector_copy_constants(
                 };
                 copy_state(dst, dst_base, src, src_base, reg + 1u64)
             }
-        }
+        };
     }
 
     machine relax_succs(
@@ -460,15 +484,17 @@ public machine propagate_vector_copy_constants(
         requires cnt <= has.length && cnt <= masks.length && cnt <= wl.length && cnt <= in_wl.length
         requires A64_GPR_COUNT <= scratch.length && scan <= end_idx && end_idx <= succ_list.length && wl_len <= cnt
         ensures result <= cnt
-        terminates by end_idx - scan {
-        transition scan < end_idx {
+        terminates by end_idx - scan
+    {
+        let outcome: u64 = match scan < end_idx {
             false -> wl_len,
             true -> {
                 let succ: u64 = succ_list[scan];
                 let next_wl: u64 = relax_one_succ(cnt, succ, out_mask, scratch, has, masks, vals, wl, in_wl, wl_len);
                 relax_succs(cnt, succ_list, scan + 1u64, end_idx, out_mask, scratch, has, masks, vals, wl, in_wl, next_wl)
             }
-        }
+        };
+        outcome
     }
 
     machine relax_one_succ(
@@ -485,13 +511,14 @@ public machine propagate_vector_copy_constants(
     ) -> u64
         requires cnt <= has.length && cnt <= masks.length && cnt <= wl.length && cnt <= in_wl.length
         requires A64_GPR_COUNT <= scratch.length && wl_len <= cnt
-        ensures result <= cnt {
+        ensures result <= cnt
+    {
         let base: u64 = succ *% A64_GPR_COUNT;
-        transition succ >= cnt || (base / A64_GPR_COUNT) != succ || base > vals.length || A64_GPR_COUNT > vals.length - base {
+        let outcome: u64 = match succ >= cnt || (base / A64_GPR_COUNT) != succ || base > vals.length || A64_GPR_COUNT > vals.length - base {
             true -> wl_len,
             false -> {
                 let updated: bool8 = merge_into_succ(succ, base, out_mask, scratch, has, masks, vals);
-                transition updated && !in_wl[succ] && wl_len < cnt {
+                match updated && !in_wl[succ] && wl_len < cnt {
                     false -> wl_len,
                     true -> {
                         in_wl[succ] = true;
@@ -500,7 +527,8 @@ public machine propagate_vector_copy_constants(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine merge_into_succ(
@@ -514,8 +542,9 @@ public machine propagate_vector_copy_constants(
     ) -> bool8
         requires succ < has.length && succ < masks.length
         requires base <= vals.length && A64_GPR_COUNT <= vals.length - base
-        requires A64_GPR_COUNT <= scratch.length {
-        transition !has[succ] {
+        requires A64_GPR_COUNT <= scratch.length
+    {
+        let outcome: bool8 = match !has[succ] {
             true -> {
                 copy_state(vals, base, scratch, 0u64, 0u64);
                 has[succ] = true;
@@ -527,7 +556,8 @@ public machine propagate_vector_copy_constants(
                 masks[succ] = res.mask;
                 res.changed
             }
-        }
+        };
+        outcome
     }
 
     machine run_worklist(
@@ -547,25 +577,26 @@ public machine propagate_vector_copy_constants(
     ) -> bool8
         requires cnt <= blks.length && cnt <= has.length && cnt <= masks.length
         requires A64_GPR_COUNT <= scratch.length && cnt <= wl.length && cnt <= in_wl.length && wl_len <= cnt
-        terminates by budget {
-        transition wl_len == 0u64 || budget == 0u64 {
+        terminates by budget
+    {
+        let outcome: bool8 = match wl_len == 0u64 || budget == 0u64 {
             true -> wl_len == 0u64,
             false -> {
                 let next_pop: u64 = wl_len - 1u64;
                 let blk: u64 = wl[next_pop];
-                transition blk >= cnt {
+                match blk >= cnt {
                     true -> false,
                     false -> {
                         in_wl[blk] = false;
                         let bbase: u64 = blk *% A64_GPR_COUNT;
-                        transition (bbase / A64_GPR_COUNT) != blk || bbase > vals.length || A64_GPR_COUNT > vals.length - bbase {
+                        match (bbase / A64_GPR_COUNT) != blk || bbase > vals.length || A64_GPR_COUNT > vals.length - bbase {
                             true -> false,
                             false -> {
                                 copy_state(scratch, 0u64, @vals[..], bbase, 0u64);
                                 let bdesc: VcopyBlockDesc = blks[blk];
                                 let out_mask: u32 = transfer_vector_copy_block(rs, bdesc.row_start, bdesc.row_len, ws, masks[blk], scratch, 0u64);
                                 let s_end: u64 = bdesc.succ_start +% bdesc.succ_len;
-                                transition s_end < bdesc.succ_start || s_end > succ_list.length {
+                                match s_end < bdesc.succ_start || s_end > succ_list.length {
                                     true -> false,
                                     false -> {
                                         let next_len: u64 = relax_succs(
@@ -590,6 +621,7 @@ public machine propagate_vector_copy_constants(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

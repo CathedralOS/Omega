@@ -10,7 +10,7 @@ public machine is_address_join(
     decls: @[|sch|::StructuralTypeDesc]
 ) -> bool8 {
     let borrow_ok: bool8 = param.access == |stc|::ACCESS_SHARED_BORROW || param.access == |stc|::ACCESS_MUTABLE_BORROW || param.access == |stc|::ACCESS_WRITE_ONLY_BORROW;
-    match borrow_ok && param.multiplicity == |sch|::MULT_UNRESTRICTED {
+    let outcome: bool8 = match borrow_ok && param.multiplicity == |sch|::MULT_UNRESTRICTED {
         false -> false,
         _ -> {
             let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
@@ -20,7 +20,8 @@ public machine is_address_join(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_descriptor_join(
@@ -29,7 +30,7 @@ public machine is_descriptor_join(
 ) -> bool8 {
     let access_ok: bool8 = |sch|::is_reading_borrow(param.access);
     let mult_ok: bool8 = param.multiplicity == |sch|::MULT_UNRESTRICTED || param.multiplicity == |sch|::MULT_AFFINE;
-    match access_ok && mult_ok {
+    let outcome: bool8 = match access_ok && mult_ok {
         false -> false,
         _ -> {
             let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
@@ -42,7 +43,8 @@ public machine is_descriptor_join(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_static_projection(
@@ -56,8 +58,9 @@ machine static_proj_loop(
     index: u64
 ) -> bool8
     requires index <= path.length
-    terminates by path.length - index {
-    match index < path.length {
+    terminates by path.length - index
+{
+    let outcome: bool8 = match index < path.length {
         false -> true,
         _ -> {
             let key: u8 = path[index].kind;
@@ -66,7 +69,8 @@ machine static_proj_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_address_projection(
@@ -80,8 +84,9 @@ machine addr_proj_loop(
     index: u64
 ) -> bool8
     requires index <= path.length
-    terminates by path.length - index {
-    match index < path.length {
+    terminates by path.length - index
+{
+    let outcome: bool8 = match index < path.length {
         false -> true,
         _ -> {
             let key: u8 = path[index].kind;
@@ -90,7 +95,8 @@ machine addr_proj_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Result of walking a borrowed projection path (may reach a declared type OR a raw byte element).
@@ -117,7 +123,7 @@ machine borrow_step(
     seg: |sch|::PathSegment,
     is_last: bool8
 ) -> BorrowStepResult {
-    match seg.kind {
+    let outcome: BorrowStepResult = match seg.kind {
         0u8 -> { // SEG_FIELD
             let fr: |sch|::PoolRange = match has_payload {
                 true -> payload_range,
@@ -287,7 +293,8 @@ machine borrow_step(
                 is_byte_element: false,
                 type_id: 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Walks a path from `root` through record/mixed/sum/array/view/reference/byte-sequence shapes.
@@ -299,7 +306,7 @@ public machine walk_borrowed_projection(
     path: @[|sch|::PathSegment]
 ) -> ProjectionWalkResult {
     let start_idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, root);
-    match start_idx.found && start_idx.index < decls.length {
+    transition start_idx.found && start_idx.index < decls.length {
         false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
         _ -> walk_borrowed_loop(decls, fields, cases, start_idx.index, false, |sch|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
     }
@@ -316,8 +323,9 @@ machine walk_borrowed_loop(
     entry_index: u64
 ) -> ProjectionWalkResult
     requires cur_idx < decls.length && entry_index <= path.length
-    terminates by path.length - entry_index {
-    match entry_index < path.length {
+    terminates by path.length - entry_index
+{
+    let outcome: ProjectionWalkResult = match entry_index < path.length {
         false ->
             match has_payload {
                 true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
@@ -377,7 +385,8 @@ machine walk_borrowed_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine referent_type(
@@ -387,7 +396,7 @@ public machine referent_type(
     root: u64,
     path: @[|sch|::PathSegment]
 ) -> |sch|::OptTypeId {
-    match is_address_projection(path) {
+    let selected_outcome: |sch|::OptTypeId = match is_address_projection(path) {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ -> {
             let outcome: ProjectionWalkResult = walk_borrowed_projection(decls, fields, cases, root, path);
@@ -396,7 +405,8 @@ public machine referent_type(
                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine permission_allows_access(
@@ -420,8 +430,9 @@ machine check_referents_for_access(
     entry_index: u64
 ) -> bool8
     requires entry_index <= path.length
-    terminates by path.length - entry_index {
-    match entry_index < path.length {
+    terminates by path.length - entry_index
+{
+    let outcome: bool8 = match entry_index < path.length {
         false -> true,
         _ ->
             match path[entry_index].kind != |sch|::SEG_REFERENT {
@@ -446,7 +457,8 @@ machine check_referents_for_access(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine borrowed_referent_type(
@@ -457,14 +469,15 @@ public machine borrowed_referent_type(
     path: @[|sch|::PathSegment],
     access: u8
 ) -> |sch|::OptTypeId {
-    match is_address_projection(path) && |sch|::is_valid_borrow_access(access) {
+    let outcome: |sch|::OptTypeId = match is_address_projection(path) && |sch|::is_valid_borrow_access(access) {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ ->
             match check_referents_for_access(decls, fields, cases, root, path, access, 0u64) {
                 false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> referent_type(decls, fields, cases, root, path)
             }
-    }
+    };
+    outcome
 }
 
 data CeilingResult [copy] {
@@ -484,8 +497,9 @@ machine check_referents_and_ceiling(
     entry_index: u64
 ) -> CeilingResult
     requires entry_index <= path.length
-    terminates by path.length - entry_index {
-    match entry_index < path.length {
+    terminates by path.length - entry_index
+{
+    let outcome: CeilingResult = match entry_index < path.length {
         false -> CeilingResult { ok: true, ceiling: ceiling },
         _ ->
             match path[entry_index].kind != |sch|::SEG_REFERENT {
@@ -520,7 +534,8 @@ machine check_referents_and_ceiling(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine ceiling_permits_destination(
@@ -541,7 +556,7 @@ public machine loan_access_permitted(
     source: u8,
     destination: u8
 ) -> bool8 {
-    match is_address_projection(path) && |sch|::is_valid_access(source) && |sch|::is_valid_borrow_access(destination) {
+    let outcome: bool8 = match is_address_projection(path) && |sch|::is_valid_access(source) && |sch|::is_valid_borrow_access(destination) {
         false -> false,
         _ -> {
             let cr: CeilingResult = check_referents_and_ceiling(decls, fields, cases, root, path, destination, source, 0u64);
@@ -550,5 +565,6 @@ public machine loan_access_permitted(
                 _ -> walk_borrowed_projection(decls, fields, cases, root, path).ok
             }
         }
-    }
+    };
+    outcome
 }

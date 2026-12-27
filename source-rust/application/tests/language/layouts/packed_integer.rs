@@ -294,10 +294,10 @@ use {hardware}/x86_64/x86_64.omg as x86;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Pclmulqdq) {
+    match |cpu|::cpu_supports(|cpu|::Feature::Pclmulqdq) {
         true -> exercise(),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -382,10 +382,10 @@ machine sum() -> u64 {
 }
 
 public machine main() crashes? Trap {
-    transition sum() == 66u64 {
+    match sum() == 66u64 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -1314,10 +1314,11 @@ use {hardware}/simd/simd.omg;
 use {hardware}/simd/u32x4.omg;
 
 machine dot_product(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|neon|::Uint8x16) -> |neon|::Uint32x4 {
-    transition |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
+    let outcome: |neon|::Uint32x4 = match |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
         true -> |neon_dotprod|::vdotq_u32(acc, left, right),
         false -> portable(acc, left, right)
-    }
+    };
+    outcome
     machine portable(acc: @|neon|::Uint32x4, left: @|neon|::Uint8x16, right: @|neon|::Uint8x16) -> |neon|::Uint32x4 {
         let initial: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: acc.lanes };
         let result: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@initial, @left.lanes, @right.lanes);
@@ -2652,14 +2653,14 @@ use {hardware}/x86_64/x86_64.omg as x86;
 use {omega}/language/core/hardware/x86_64.omg as cpu;
 
 public machine main() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Avx) &&
+    match |cpu|::cpu_supports(|cpu|::Feature::Avx) &&
         |cpu|::cpu_supports(|cpu|::Feature::Avx2) &&
         |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
         |cpu|::cpu_supports(|cpu|::Feature::Ssse3) &&
         |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
         true -> exercise(),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -2794,10 +2795,11 @@ use {hardware}/simd/simd.omg;
 use {hardware}/simd/u32x4.omg;
 
 machine dot_product(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|::Uint8x16) -> |arm|::Uint32x4 {
-    transition |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
+    let outcome: |arm|::Uint32x4 = match |cpu|::cpu_supports(|cpu|::Feature::DotProd) {
         true -> |arm_dotprod|::vdotq_u32(acc, left, right),
         false -> portable(acc, left, right)
-    }
+    };
+    outcome
     machine portable(acc: @|arm|::Uint32x4, left: @|arm|::Uint8x16, right: @|arm|::Uint8x16) -> |arm|::Uint32x4 {
         let initial: |simd|::Lanes<u32, 4> = |simd|::Lanes { values: acc.lanes };
         let result: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@initial, @left.lanes, @right.lanes);
@@ -3462,10 +3464,10 @@ public machine main() crashes? Trap {
 }
 
 machine check_x86() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+    match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
         true -> exercise(),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -4151,10 +4153,10 @@ public machine main() crashes? Trap {
 }
 
 machine check_x86() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
+    match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) {
         true -> exercise(),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -4355,11 +4357,11 @@ public machine main() crashes? Trap {
 }
 
 machine check_x86() crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
+    match |cpu|::cpu_supports(|cpu|::Feature::Sse4_1) &&
         |cpu|::cpu_supports(|cpu|::Feature::Sse4_2) {
         true -> exercise(),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -5081,11 +5083,11 @@ public machine main() crashes? Trap {
 }
 
 machine check_x86(one_plus_eps: f64, one_minus_eps: f64, neg_2_m104_bits: u64) crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
+    match |cpu|::cpu_supports(|cpu|::Feature::Fma) &&
         |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
         true -> exercise(one_plus_eps, one_minus_eps, neg_2_m104_bits),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -6165,10 +6167,10 @@ public machine main() crashes? Trap {
 }
 
 machine check_x86(hi_arr: [u8; 16], lo_arr: [u8; 16]) crashes? Trap {
-    transition |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
+    match |cpu|::cpu_supports(|cpu|::Feature::Ssse3) {
         true -> exercise(hi_arr, lo_arr),
         false -> unavailable()
-    }
+    };
     machine unavailable() {}
 }
 
@@ -7477,7 +7479,17 @@ requires src_stride <= 16384u64 && dst_stride <= 16384u64
 crashes? Trap
 terminates by rem {
     transition rem > 0u64 && s1 <= lim_s && d_off <= lim_d {
-        true -> {
+        true -> chroma_mla_loop_advance(src, src_stride, dst, dst_stride, rem, s1, d_off, top_h, w_ix, w_fx, w_iy, w_fy, c32, lim_s, lim_d),
+        false -> {}
+    }
+
+    machine chroma_mla_loop_advance(src: @[u8], src_stride: u64, dst: @mutable [u8], dst_stride: u64, rem: u64, s1: u64, d_off: u64, top_h: |simd|::Lanes<i16, 8>, w_ix: |simd|::Lanes<i16, 8>, w_fx: |simd|::Lanes<i16, 8>, w_iy: |simd|::Lanes<i16, 8>, w_fy: |simd|::Lanes<i16, 8>, c32: |simd|::Lanes<i16, 8>, lim_s: u64, lim_d: u64)
+requires src_stride <= 16384u64 && dst_stride <= 16384u64
+    && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
+    && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+crashes? Trap
+terminates by rem
+        requires rem > 0u64 && s1 <= lim_s && d_off <= lim_d {
             let vc: @[u8; 8] = @src[s1..(s1 + 8u64)] as @[u8; 8];
             let c: |simd|::Lanes<i16, 8> = |i16x8|::widen_u8x8(vc);
             let vd: @[u8; 8] = @src[(s1 + 1u64)..(s1 + 9u64)] as @[u8; 8];
@@ -7492,9 +7504,7 @@ terminates by rem {
             $dv = |i16x8|::saturating_narrow_u8x8(@sh);
             chroma_mla_loop(src, src_stride, dst, dst_stride, rem - 1u64, s1 + src_stride, d_off + dst_stride,
                 bot_h, w_ix, w_fx, w_iy, w_fy, c32, lim_s, lim_d)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine chroma_umlal_loop(
@@ -7510,7 +7520,17 @@ requires src_stride <= 16384u64 && dst_stride <= 16384u64
 crashes? Trap
 terminates by rem {
     transition rem > 0u64 && s0 <= lim_s && s1 <= lim_s && d_off <= lim_d {
-        true -> {
+        true -> chroma_umlal_loop_advance(src, src_stride, dst, dst_stride, rem, s0, s1, d_off, w00, w01, w10, w11, lim_s, lim_d),
+        false -> {}
+    }
+
+    machine chroma_umlal_loop_advance(src: @[u8], src_stride: u64, dst: @mutable [u8], dst_stride: u64, rem: u64, s0: u64, s1: u64, d_off: u64, w00: |simd|::Lanes<u8, 8>, w01: |simd|::Lanes<u8, 8>, w10: |simd|::Lanes<u8, 8>, w11: |simd|::Lanes<u8, 8>, lim_s: u64, lim_d: u64)
+requires src_stride <= 16384u64 && dst_stride <= 16384u64
+    && src.length >= 9u64 && src.length <= 268435456u64 && lim_s == src.length - 9u64
+    && dst.length >= 8u64 && dst.length <= 268435456u64 && lim_d == dst.length - 8u64
+crashes? Trap
+terminates by rem
+        requires rem > 0u64 && s0 <= lim_s && s1 <= lim_s && d_off <= lim_d {
             let r00: @[u8; 8] = @src[s0..(s0 + 8u64)] as @[u8; 8];
             let r01: @[u8; 8] = @src[(s0 + 1u64)..(s0 + 9u64)] as @[u8; 8];
             let r10: @[u8; 8] = @src[s1..(s1 + 8u64)] as @[u8; 8];
@@ -7523,9 +7543,7 @@ terminates by rem {
             $dv = |u16x8|::shift_right_round_narrow_u8x8::<6>(@a3);
             chroma_umlal_loop(src, src_stride, dst, dst_stride, rem - 1u64, s1, s1 + src_stride, d_off + dst_stride,
                 w00, w01, w10, w11, lim_s, lim_d)
-        },
-        false -> {}
-    }
+        }
 }
 
 public machine main() crashes? Trap {
@@ -8124,7 +8142,14 @@ machine udot_acc_loop(
 requires a.length >= 32u64 && a.length == b.length && lim == a.length - 32u64
 terminates by rem {
     transition rem > 0u64 && off <= lim {
-        true -> {
+        true -> udot_acc_loop_advance(a, b, off, rem, acc, lim),
+        false -> acc
+    }
+
+    machine udot_acc_loop_advance(a: @[u8], b: @[u8], off: u64, rem: u64, acc: |simd|::Lanes<u32, 4>, lim: u64) -> |simd|::Lanes<u32, 4>
+requires a.length >= 32u64 && a.length == b.length && lim == a.length - 32u64
+terminates by rem
+        requires rem > 0u64 && off <= lim {
             let a0: @[u8; 16] = @a[off..(off + 16u64)] as @[u8; 16];
             let a1: @[u8; 16] = @a[(off + 16u64)..(off + 32u64)] as @[u8; 16];
             let b0: @[u8; 16] = @b[off..(off + 16u64)] as @[u8; 16];
@@ -8132,9 +8157,7 @@ terminates by rem {
             let acc1: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@acc, a0, b0);
             let acc2: |simd|::Lanes<u32, 4> = |u32x4|::dot_add_u8x16(@acc1, a1, b1);
             udot_acc_loop(a, b, off + 32u64, rem - 1u64, acc2, lim)
-        },
-        false -> acc
-    }
+        }
 }
 
 machine sdot_acc_loop(
@@ -8143,13 +8166,18 @@ machine sdot_acc_loop(
 requires a.length >= 2u64 && a.length == b.length && lim == a.length - 2u64
 terminates by rem {
     transition rem > 0u64 && idx <= lim {
-        true -> {
+        true -> sdot_acc_loop_advance(a, b, idx, rem, acc, lim),
+        false -> acc
+    }
+
+    machine sdot_acc_loop_advance(a: @[[i8; 16]], b: @[[i8; 16]], idx: u64, rem: u64, acc: |simd|::Lanes<i32, 4>, lim: u64) -> |simd|::Lanes<i32, 4>
+requires a.length >= 2u64 && a.length == b.length && lim == a.length - 2u64
+terminates by rem
+        requires rem > 0u64 && idx <= lim {
             let acc1: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc, @a[idx], @b[idx]);
             let acc2: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc1, @a[idx + 1u64], @b[idx + 1u64]);
             sdot_acc_loop(a, b, idx + 2u64, rem - 1u64, acc2, lim)
-        },
-        false -> acc
-    }
+        }
 }
 
 machine copy_add_32b(
@@ -8158,7 +8186,14 @@ machine copy_add_32b(
 requires a.length >= 32u64 && a.length == b.length && a.length == dst.length && lim == a.length - 32u64
 terminates by rem {
     transition rem > 0u64 && off <= lim {
-        true -> {
+        true -> copy_add_32b_advance(a, b, dst, off, rem, lim),
+        false -> {}
+    }
+
+    machine copy_add_32b_advance(a: @[u8], b: @[u8], dst: @mutable [u8], off: u64, rem: u64, lim: u64)
+requires a.length >= 32u64 && a.length == b.length && a.length == dst.length && lim == a.length - 32u64
+terminates by rem
+        requires rem > 0u64 && off <= lim {
             let ra0: @[u8; 16] = @a[off..(off + 16u64)] as @[u8; 16];
             let ra1: @[u8; 16] = @a[(off + 16u64)..(off + 32u64)] as @[u8; 16];
             let rb0: @[u8; 16] = @b[off..(off + 16u64)] as @[u8; 16];
@@ -8174,9 +8209,7 @@ terminates by rem {
             let d1: @mutable [u8; 16] = @mutable dst[(off + 16u64)..(off + 32u64)] as @mutable [u8; 16];
             $d1 = s1.values;
             copy_add_32b(a, b, dst, off + 32u64, rem - 1u64, lim)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine or_bytes(buf: @[u8], idx: u64, acc: u64) -> u64
@@ -10011,7 +10044,7 @@ fn runtime_feature_wide_float_and_dot_match_psi() {
     // The first operations are in the probe successor itself. The accumulator
     // loops below them are separate recursive callees with guarded entries.
     let (prefix, body) = source.split_once("    let accumulator:").unwrap();
-    let (operations, suffix) = body.split_once("    machine done()").unwrap();
+    let (operations, suffix) = body.split_once("    transition correct").unwrap();
     for (feature, wide_float, wide_dot) in [
         ("Avx2", false, false),
         ("Avx512f", true, false),
@@ -10021,13 +10054,14 @@ fn runtime_feature_wide_float_and_dot_match_psi() {
         let guarded = format!(
             r#"use {{omega}}/language/core/hardware/x86_64.omg as x86;
 {prefix}
-    transition |x86|::cpu_supports(|x86|::Feature::{feature}) {{
+    let passed: bool8 = match |x86|::cpu_supports(|x86|::Feature::{feature}) {{
         true -> {{
             let accumulator:{operations}
+            correct
         }},
-        false -> {{}}
-    }}
-    machine done(){suffix}"#
+        false -> true
+    }};
+    transition passed{suffix}"#
         );
         let listing = runtime_feature_listing(&guarded, &[]);
         for (mnemonic, expected) in [
@@ -10411,7 +10445,14 @@ machine u8x32_avx2_nibble_loop(
 {
     transition pos <= limit {
         false -> (acc),
-        true -> {
+        true -> u8x32_avx2_nibble_loop_advance(input, pos, limit, mask_0f, lut_lo, lut_hi, acc)
+    }
+
+    machine u8x32_avx2_nibble_loop_advance(input: @[u8], pos: u64, limit: u64, mask_0f: @|simd|::Lanes<u8, 32>, lut_lo: @|simd|::Lanes<u8, 32>, lut_hi: @|simd|::Lanes<u8, 32>, acc: u64) -> u64
+    requires input.length >= 32u64 && limit == input.length - 32u64 && pos <= input.length
+    requires |x86|::cpu_supports(|x86|::Feature::Avx2)
+    terminates by input.length - pos
+        requires pos <= limit {
             let chunk: |simd|::Lanes<u8, 32> = |u8x32|::from_slice(input, pos);
             let lo: |simd|::Lanes<u8, 32> = |u8x32|::bit_and(@chunk, mask_0f);
             let hi_raw: |simd|::Lanes<u8, 32> = |u8x32|::shift_right_words::<4u64>(@chunk);
@@ -10423,7 +10464,6 @@ machine u8x32_avx2_nibble_loop(
             let count: u64 = |integer|::count_ones_u64(bits as u64);
             u8x32_avx2_nibble_loop(input, pos + 32u64, limit, mask_0f, lut_lo, lut_hi, acc +% count)
         }
-    }
 }
 
 machine u8x16_sse_acc_loop(
@@ -10438,13 +10478,18 @@ machine u8x16_sse_acc_loop(
 {
     transition pos <= limit {
         false -> (|u8x16|::low_u64(@acc)),
-        true -> {
+        true -> u8x16_sse_acc_loop_advance(input, pos, limit, key, acc)
+    }
+
+    machine u8x16_sse_acc_loop_advance(input: @[u8], pos: u64, limit: u64, key: @|simd|::Lanes<u8, 16>, acc: |simd|::Lanes<u8, 16>) -> u64
+    requires input.length >= 16u64 && limit == input.length - 16u64 && pos <= input.length
+    terminates by input.length - pos
+        requires pos <= limit {
             let chunk: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(input, pos);
             let mixed: |simd|::Lanes<u8, 16> = |u8x16|::bit_xor(@chunk, key);
             let next_acc: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_add(@acc, @mixed);
             u8x16_sse_acc_loop(input, pos + 16u64, limit, key, next_acc)
         }
-    }
 }
 
 machine f64_hot_loop(

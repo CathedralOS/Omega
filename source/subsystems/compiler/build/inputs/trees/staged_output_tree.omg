@@ -104,8 +104,9 @@ public machine cmp_bytes(
         byte_index: u64
     ) -> i8
         requires limit <= first_value.length && limit <= second_value.length && byte_index <= limit
-        terminates by limit - byte_index {
-        transition {
+        terminates by limit - byte_index
+    {
+        let outcome: i8 = match {
             limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(first_value, byte_index) == |byte_obs|::load_u64_le(second_value, byte_index) ->
                 scan(first_value, second_value, limit, byte_index + 8u64),
             byte_index < limit ->
@@ -126,7 +127,8 @@ public machine cmp_bytes(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -157,8 +159,9 @@ machine rfind_slash(
     ) -> u64
         requires byte_index <= bytes.length
         requires last <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: u64 = match byte_index < bytes.length {
             true -> {
                 let next_last: u64 = match bytes[byte_index] == 47u8 {
                     true -> byte_index,
@@ -167,7 +170,8 @@ machine rfind_slash(
                 scan(bytes, byte_index + 1, next_last)
             },
             false -> last
-        }
+        };
+        outcome
     }
 }
 
@@ -175,16 +179,17 @@ machine entries_are_strictly_sorted(
     entries: @[TreeEntryRef],
     paths: @[u8]
 ) -> bool8 {
-    transition entries.length == 0 {
+    let outcome: bool8 = match entries.length == 0 {
         true -> true,
         false -> {
             let e0: TreeEntryRef = entries[0];
-            transition e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
+            match e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
                 false -> false,
                 true -> scan(entries, paths, 1)
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         es: @[TreeEntryRef],
@@ -193,8 +198,9 @@ machine entries_are_strictly_sorted(
     ) -> bool8
         requires index >= 1
         requires index <= es.length
-        terminates by es.length - index {
-        transition index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: bool8 = match index < es.length {
             false -> true,
             true -> {
                 let left: TreeEntryRef = es[index - 1];
@@ -203,16 +209,16 @@ machine entries_are_strictly_sorted(
                 let apl: u64 = left.path_len;
                 let bps: u64 = right.path_start;
                 let bpl: u64 = right.path_len;
-                transition aps <= ps.length {
+                match aps <= ps.length {
                     false -> false,
                     true -> {
-                        transition apl <= ps.length - aps {
+                        match apl <= ps.length - aps {
                             false -> false,
                             true -> {
-                                transition bps <= ps.length {
+                                match bps <= ps.length {
                                     false -> false,
                                     true -> {
-                                        transition bpl <= ps.length - bps {
+                                        match bpl <= ps.length - bps {
                                             false -> false,
                                             true ->
                                                 match cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
@@ -227,7 +233,8 @@ machine entries_are_strictly_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -238,7 +245,7 @@ machine lookup_sorted_prefix(
     paths: @[u8],
     relative_path: @[u8]
 ) -> LookupResult {
-    match entries.length == 0 {
+    let outcome: LookupResult = match entries.length == 0 {
         true -> LookupResult { found: false, index: 0 },
         false -> {
             let first: TreeEntryRef = entries[0];
@@ -283,7 +290,8 @@ machine lookup_sorted_prefix(
                 false -> LookupResult { found: false, index: 0 }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         es: @[TreeEntryRef],
@@ -294,8 +302,9 @@ machine lookup_sorted_prefix(
     ) -> LookupResult
         requires lo <= hi
         requires hi <= es.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: LookupResult = match lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 let entry: TreeEntryRef = es[mid];
@@ -308,13 +317,13 @@ machine lookup_sorted_prefix(
                                 match cmp < 0i8 {
                                     true -> {
                                         let next_lo: u64 = mid + 1;
-                                        transition hi - next_lo < hi - lo {
+                                        match hi - next_lo < hi - lo {
                                             true -> bsearch(es, ps, target, next_lo, hi),
                                             false -> LookupResult { found: false, index: lo }
                                         }
                                     },
                                     false -> {
-                                        transition mid - lo < hi - lo {
+                                        match mid - lo < hi - lo {
                                             true -> bsearch(es, ps, target, lo, mid),
                                             false -> LookupResult { found: false, index: lo }
                                         }
@@ -326,7 +335,8 @@ machine lookup_sorted_prefix(
                 }
             },
             false -> LookupResult { found: false, index: lo }
-        }
+        };
+        outcome
     }
 }
 
@@ -336,10 +346,11 @@ public machine lookup_entry(
     paths: @[u8],
     relative_path: @[u8]
 ) -> LookupResult {
-    match entries.length == 0 || !entries_are_strictly_sorted(entries, paths) {
+    let outcome: LookupResult = match entries.length == 0 || !entries_are_strictly_sorted(entries, paths) {
         true -> LookupResult { found: false, index: 0 },
         false -> lookup_sorted_prefix(entries, paths, relative_path)
-    }
+    };
+    outcome
 }
 
 machine distinct_contains(
@@ -350,7 +361,8 @@ machine distinct_contains(
     length: u64
 ) -> bool8
     requires count <= digests.length
-    requires count <= lens.length {
+    requires count <= lens.length
+{
     scan(digests, lens, count, digest, length, 0)
 
     machine scan(
@@ -364,15 +376,17 @@ machine distinct_contains(
         requires count <= ds.length
         requires count <= ls.length
         requires entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        let outcome: bool8 = match entry_index < count {
             true ->
                 match ls[entry_index] == byte_length && digest_eq(@ds[entry_index], depth) {
                     true -> true,
                     false -> scan(ds, ls, count, depth, byte_length, entry_index + 1)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -381,14 +395,15 @@ machine clear_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         false -> {},
         true -> {
             slots[index] = 0u64;
             clear_slots(slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine digest_slot_hash(
@@ -420,8 +435,9 @@ machine probe_distinct_slot(
     requires slots.length > 0u64
     requires slot_pos < slots.length
     ensures !result.has_empty || result.empty_slot < slots.length
-    terminates by probes_left {
-    match probes_left == 0u64 {
+    terminates by probes_left
+{
+    let outcome: SlotProbeResult = match probes_left == 0u64 {
         true -> SlotProbeResult { found: false, empty_slot: 0u64, has_empty: false },
         false -> {
             let encoded: u64 = slots[slot_pos];
@@ -443,7 +459,8 @@ machine probe_distinct_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_commitment(
@@ -456,7 +473,8 @@ machine fail_hash_step(
     status: u8,
     distinct_count: u64
 ) -> EntryHashStep
-    ensures result.distinct_count <= distinct_count {
+    ensures result.distinct_count <= distinct_count
+{
     EntryHashStep {
         ok: false,
         status: status,
@@ -475,7 +493,7 @@ machine checked_retained_commitment_core(
     use_slots: bool8,
     scratch_slots: @mutable [u64]
 ) -> CommitmentResult {
-    match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
+    let outcome: CommitmentResult = match scratch_digests.length < entries.length || scratch_lens.length < entries.length || (use_slots && scratch_slots.length < entries.length) {
         true -> fail_commitment(TREE_SCRATCH_TOO_SMALL),
         false -> {
             match use_slots {
@@ -490,7 +508,8 @@ machine checked_retained_commitment_core(
             |de|::dde_u64(@mutable enc, entries.length);
             step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, use_slots, scratch_slots, 0, 0, 0, 0, 0, 0)
         }
-    }
+    };
+    outcome
 
     machine step(
         es: @[TreeEntryRef],
@@ -516,8 +535,9 @@ machine checked_retained_commitment_core(
         requires last_parent_start <= ps.length
         requires last_parent_len <= ps.length - last_parent_start
         requires last_parent_start <= U64_MAX - last_parent_len
-        terminates by es.length - entry_index {
-        transition entry_index < es.length {
+        terminates by es.length - entry_index
+    {
+        let outcome: CommitmentResult = match entry_index < es.length {
             true -> {
                 let entry: TreeEntryRef = es[entry_index];
                 match entry.path_start <= ps.length && entry.path_len <= ps.length - entry.path_start && entry.path_start <= U64_MAX - entry.path_len {
@@ -656,7 +676,8 @@ machine checked_retained_commitment_core(
                         file_bytes: file_bytes
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine parent_is_directory(
@@ -665,9 +686,10 @@ machine checked_retained_commitment_core(
         entry_index: u64,
         parent: @[u8]
     ) -> bool8
-        requires entry_index < es.length {
+        requires entry_index < es.length
+    {
         let outcome: LookupResult = lookup_sorted_prefix(@es[0..entry_index], ps, parent);
-        match outcome.found && outcome.index < entry_index {
+        transition outcome.found && outcome.index < entry_index {
             true -> es[outcome.index].kind == ENTRY_DIRECTORY,
             false -> false
         }
@@ -696,10 +718,11 @@ machine checked_retained_commitment_core(
         requires entry.path_start <= ps.length
         requires entry.path_len <= ps.length - entry.path_start
         requires entry.path_start <= U64_MAX - entry.path_len
-        ensures result.distinct_count <= entry_index + 1 {
+        ensures result.distinct_count <= entry_index + 1
+    {
         let path: @[u8] = @ps[entry.path_start..entry.path_start + entry.path_len];
         |de|::dde_bytes(enc, path);
-        match entry.kind {
+        let outcome: EntryHashStep = match entry.kind {
             0u8 -> {
                 |de|::dde_byte(enc, 0u8);
                 |de|::dde_u32(enc, DIRECTORY_MODE);
@@ -826,7 +849,8 @@ machine checked_retained_commitment_core(
                     false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
             _ -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
-        }
+        };
+        outcome
     }
 }
 

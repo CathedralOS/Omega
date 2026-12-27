@@ -9,13 +9,14 @@ machine push_items(
 ) -> PushResult
     requires f_len <= buffer.length
     ensures result.len >= f_len && result.len <= buffer.length {
-    transition f_len < buffer.length {
+    let outcome: PushResult = match f_len < buffer.length {
         true -> {
             buffer[f_len] = 7u32;
             PushResult { len: f_len + 1u64, overflow: false }
         },
         _ -> PushResult { len: f_len, overflow: true }
-    }
+    };
+    outcome
 }
 
 machine step(
@@ -25,14 +26,15 @@ machine step(
     requires f_len > 0u64 && f_len <= buffer.length {
     let next_len: u64 = f_len - 1u64;
     let pushed_res: PushResult = push_items(buffer, next_len);
-    transition pushed_res.overflow {
+    let outcome: u64 = match pushed_res.overflow {
         true -> 0u64,
         _ -> {
             let pushed: u64 = pushed_res.len;
             let added: u64 = pushed - next_len;
             added
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

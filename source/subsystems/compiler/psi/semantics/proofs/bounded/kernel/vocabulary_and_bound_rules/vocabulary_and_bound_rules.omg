@@ -42,14 +42,15 @@ public machine decode_fixed_magnitude_limbs(
     w0: u64,
     w1: u64
 ) -> FixedMagnitudeResult {
-    transition bit_length > 128u64 {
+    let outcome: FixedMagnitudeResult = match bit_length > 128u64 {
         true -> FixedMagnitudeResult { fits: false, negative: false, lo: 0u64, hi: 0u64 },
         false -> {
             let lo: u64 = select_u64(word_count >= 1u64, w0, 0u64);
             let hi: u64 = select_u64(word_count >= 2u64, w1, 0u64);
             FixedMagnitudeResult { fits: true, negative: negative, lo: lo, hi: hi }
         }
-    }
+    };
+    outcome
 }
 
 machine select_u64(
@@ -80,16 +81,16 @@ public machine classify_affine_accepted_rule(
     is_bitwise_within_prefix: bool8,
     is_multiple_remainder: bool8
 ) -> u64 {
-    transition is_remainder_within_dividend {
+    let outcome: u64 = match is_remainder_within_dividend {
         true -> RULE_REMAINDER_WITHIN_DIVIDEND,
         false -> {
-            transition is_quotient_at_most_dividend {
+            match is_quotient_at_most_dividend {
                 true -> RULE_QUOTIENT_AT_MOST_DIVIDEND,
                 false -> {
-                    transition is_bitwise_within_prefix {
+                    match is_bitwise_within_prefix {
                         true -> RULE_BITWISE_WITHIN_PREFIX,
                         false -> {
-                            transition is_multiple_remainder {
+                            match is_multiple_remainder {
                                 true -> RULE_MULTIPLE_REMAINDER,
                                 false -> RULE_AFFINE_BOUND
                             }
@@ -98,7 +99,8 @@ public machine classify_affine_accepted_rule(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `integer_bound_rules.rs::exact_definition_bound_relation` single-pass orientation check.
@@ -108,15 +110,16 @@ public machine check_exact_definition_orientation(
     second_is_value: bool8,
     first_matches_op: bool8
 ) -> u64 {
-    transition first_is_value && second_matches_op {
+    let outcome: u64 = match first_is_value && second_matches_op {
         true -> DEF_ORIENT_LEFT_VALUE,
         false -> {
-            transition second_is_value && first_matches_op {
+            match second_is_value && first_matches_op {
                 true -> DEF_ORIENT_RIGHT_VALUE,
                 false -> DEF_ORIENT_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `integer_bound_rules.rs::correlated_forbidden_roots_relation` ledger checks.
@@ -129,18 +132,18 @@ public machine check_correlated_ledger_boundaries(
     lower_bound_ledger: u64,
     upper_bound_ledger: u64
 ) -> u64 {
-    transition witness_def_count != semantic_len {
+    let outcome: u64 = match witness_def_count != semantic_len {
         true -> LEDGER_ERR_DEF_BOUNDARY,
         false -> {
-            transition has_semantic_citations && max_cited_semantic >= semantic_len {
+            match has_semantic_citations && max_cited_semantic >= semantic_len {
                 true -> LEDGER_ERR_UNKNOWN_SEMANTIC,
                 false -> {
-                    transition lower_bound_ledger < semantic_len || upper_bound_ledger < semantic_len {
+                    match lower_bound_ledger < semantic_len || upper_bound_ledger < semantic_len {
                         true -> LEDGER_ERR_REQ_BOUNDARY,
                         false -> {
                             let lower_idx: u64 = lower_bound_ledger - semantic_len;
                             let upper_idx: u64 = upper_bound_ledger - semantic_len;
-                            transition lower_idx >= assumption_len || upper_idx >= assumption_len {
+                            match lower_idx >= assumption_len || upper_idx >= assumption_len {
                                 true -> LEDGER_ERR_UNKNOWN_ASSUMPTION,
                                 false -> LEDGER_OK
                             }
@@ -149,7 +152,8 @@ public machine check_correlated_ledger_boundaries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `integer_bound_rules.rs`: `IntegerMathRemainderZero` is dispatched
@@ -158,7 +162,7 @@ public machine check_correlated_ledger_boundaries(
 public machine is_cited_integer_bound_rule(
     rule_kind: u64
 ) -> bool8 {
-    match rule_kind {
+    transition rule_kind {
         1u64 -> true,
         2u64 -> true,
         3u64 -> true,

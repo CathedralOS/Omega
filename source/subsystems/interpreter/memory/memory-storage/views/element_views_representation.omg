@@ -111,7 +111,7 @@ public data TypedSelectOutcome [copy] {
 public machine scalar_byte_width(
     desc: ClosedScalarDesc
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         desc.kind == SCALAR_INT && !desc.is_address ->
             match {
                 desc.bits == 8u16 -> 1u64,
@@ -123,7 +123,8 @@ public machine scalar_byte_width(
         desc.kind == SCALAR_FLOAT32 -> 4u64,
         desc.kind == SCALAR_FLOAT64 -> 8u64,
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 public data CheckedU64 [copy] {
@@ -135,7 +136,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match left <= U64_MAX_VAL - right {
+    transition left <= U64_MAX_VAL - right {
         true -> CheckedU64 { ok: true, val: left + right },
         false -> CheckedU64 { ok: false, val: 0u64 }
     }
@@ -145,14 +146,15 @@ machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match right == 0u64 {
+    let outcome: CheckedU64 = match right == 0u64 {
         true -> CheckedU64 { ok: true, val: 0u64 },
         false ->
             match left <= U64_MAX_VAL / right {
                 true -> CheckedU64 { ok: true, val: left *% right },
                 false -> CheckedU64 { ok: false, val: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine element_byte_offset_checked(
@@ -161,7 +163,7 @@ machine element_byte_offset_checked(
     stride: u64
 ) -> CheckedU64 {
     let prod: CheckedU64 = checked_mul_u64(element, stride);
-    match prod.ok {
+    transition prod.ok {
         false -> CheckedU64 { ok: false, val: 0u64 },
         true -> checked_add_u64(start_byte, prod.val)
     }
@@ -175,14 +177,15 @@ public machine validate_of_byte_binding(
     binding_kind: u8,
     layout_size: u64
 ) -> u8 {
-    match binding_kind != BINDING_MUTABLE_ARRAY && binding_kind != BINDING_IMMUTABLE {
+    let outcome: u8 = match binding_kind != BINDING_MUTABLE_ARRAY && binding_kind != BINDING_IMMUTABLE {
         true -> EVR_ERR_UNSUPPORTED_VARIANT,
         false ->
             match layout_size != 1u64 {
                 true -> EVR_ERR_MALFORMED,
                 false -> EVR_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_byte_endpoint(
@@ -190,7 +193,7 @@ public machine resolve_byte_endpoint(
     leaves: @[RepScalarLeafRow],
     element: u64
 ) -> ByteEndpointOutcome {
-    match leaves.length == 1u64 && view.layout_size == 1u64 && element < view.element_length {
+    let outcome: ByteEndpointOutcome = match leaves.length == 1u64 && view.layout_size == 1u64 && element < view.element_length {
         false -> ByteEndpointOutcome { status: EVR_ERR_MALFORMED, .. },
         true -> {
             let leaf: RepScalarLeafRow = leaves[0u64];
@@ -228,21 +231,23 @@ public machine resolve_byte_endpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine of_provider_bytes_length(
     byte_length: u64,
     layout_size: u64
 ) -> RepLengthOutcome {
-    match layout_size == 0u64 {
+    let outcome: RepLengthOutcome = match layout_size == 0u64 {
         true -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 },
         false ->
             match byte_length % layout_size == 0u64 {
                 false -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 },
                 true -> RepLengthOutcome { status: EVR_OK, element_length: byte_length / layout_size }
             }
-    }
+    };
+    outcome
 }
 
 public machine provider_byte_window(
@@ -250,7 +255,7 @@ public machine provider_byte_window(
     win_start: u64,
     win_end: u64
 ) -> ProviderWindowOutcome {
-    match view.storage_kind != STORAGE_PROVIDER {
+    let outcome: ProviderWindowOutcome = match view.storage_kind != STORAGE_PROVIDER {
         true -> ProviderWindowOutcome { status: EVR_NONE, .. },
         false ->
             match view.layout_size == 0u64 || win_start > win_end || win_end > view.element_length {
@@ -277,7 +282,8 @@ public machine provider_byte_window(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +297,7 @@ public machine resolve_leaf_byte_position(
     index: u64,
     leaf: RepScalarLeafRow
 ) -> LeafLookupOutcome {
-    match index >= win_len {
+    let outcome: LeafLookupOutcome = match index >= win_len {
         true -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
         false -> {
             let elem: CheckedU64 = checked_add_u64(win_start, index);
@@ -318,7 +324,8 @@ public machine resolve_leaf_byte_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_scalar_position_step(
@@ -332,8 +339,9 @@ machine find_scalar_position_step(
     expected_steps_tag: u64
 ) -> LeafLookupOutcome
     requires entry_index <= leaves.length
-    terminates by leaves.length - entry_index {
-    match entry_index < leaves.length {
+    terminates by leaves.length - entry_index
+{
+    let outcome: LeafLookupOutcome = match entry_index < leaves.length {
         false -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
         true -> {
             let leaf: RepScalarLeafRow = leaves[entry_index];
@@ -349,7 +357,8 @@ machine find_scalar_position_step(
                 false -> find_scalar_position_step(view, leaves, entry_index + 1u64, win_start, win_len, index, expected_type, expected_steps_tag)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_position_in_view(
@@ -373,8 +382,9 @@ machine search_rep_scalar_leaf(
     offset: u64
 ) -> LeafLookupOutcome
     requires index <= leaves.length
-    terminates by leaves.length - index {
-    match index < leaves.length {
+    terminates by leaves.length - index
+{
+    let outcome: LeafLookupOutcome = match index < leaves.length {
         false -> LeafLookupOutcome { status: EVR_ERR_MALFORMED, .. },
         true -> {
             let leaf: RepScalarLeafRow = leaves[index];
@@ -397,7 +407,8 @@ machine search_rep_scalar_leaf(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine representation_scalar_leaf(
@@ -417,7 +428,7 @@ public machine whole_representation_view_length(
     source_layout_size: u64,
     target_layout_size: u64
 ) -> RepLengthOutcome {
-    match source_access != ACCESS_SHARED_BORROW || source_layout_size == 0u64 || target_layout_size == 0u64 {
+    let outcome: RepLengthOutcome = match source_access != ACCESS_SHARED_BORROW || source_layout_size == 0u64 || target_layout_size == 0u64 {
         true -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 },
         false ->
             match source_layout_size % target_layout_size != 0u64 {
@@ -431,7 +442,8 @@ public machine whole_representation_view_length(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine representation_view_bounds_length(
@@ -440,7 +452,7 @@ public machine representation_view_bounds_length(
     extent: u64,
     stride: u64
 ) -> RepLengthOutcome {
-    match start <= end && end <= extent && stride > 0u64 {
+    let outcome: RepLengthOutcome = match start <= end && end <= extent && stride > 0u64 {
         false -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 },
         true -> {
             let span: u64 = end - start;
@@ -449,7 +461,8 @@ public machine representation_view_bounds_length(
                 false -> RepLengthOutcome { status: EVR_ERR_MALFORMED, element_length: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_le_step(
@@ -463,15 +476,17 @@ machine read_le_step(
     requires base <= bytes.length
     requires width <= bytes.length - base
     requires index <= width
-    terminates by width - index {
-    match index < width {
+    terminates by width - index
+{
+    let outcome: u64 = match index < width {
         false -> accumulator,
         true -> {
             let right: u64 = bytes[base + index] as u64;
             let shift: u64 = index * 8u64;
             read_le_step(bytes, base, width, index + 1u64, accumulator | (right << shift))
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_le_scalar_bits(
@@ -479,10 +494,11 @@ public machine decode_le_scalar_bits(
     base: u64,
     width: u64
 ) -> CheckedU64 {
-    match width > 0u64 && width <= 8u64 && base <= bytes.length && width <= bytes.length - base {
+    let outcome: CheckedU64 = match width > 0u64 && width <= 8u64 && base <= bytes.length && width <= bytes.length - base {
         false -> CheckedU64 { ok: false, val: 0u64 },
         true -> CheckedU64 { ok: true, val: read_le_step(bytes, base, width, 0u64, 0u64) }
-    }
+    };
+    outcome
 }
 
 machine write_le_step(
@@ -496,7 +512,8 @@ machine write_le_step(
     requires base <= bytes.length
     requires width <= bytes.length - base
     requires index <= width
-    terminates by width - index {
+    terminates by width - index
+{
     match index < width {
         false -> {},
         true -> {
@@ -504,7 +521,7 @@ machine write_le_step(
             bytes[base + index] = ((bits >> shift) & 255u64) as u8;
             write_le_step(bytes, base, width, index + 1u64, bits)
         }
-    }
+    };
 }
 
 public machine encode_le_scalar_bits(
@@ -513,13 +530,14 @@ public machine encode_le_scalar_bits(
     width: u64,
     bits: u64
 ) -> bool8 {
-    match width > 0u64 && width <= 8u64 && base <= bytes.length && width <= bytes.length - base {
+    let outcome: bool8 = match width > 0u64 && width <= 8u64 && base <= bytes.length && width <= bytes.length - base {
         false -> false,
         true -> {
             write_le_step(bytes, base, width, 0u64, bits);
             true
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -542,8 +560,9 @@ machine find_unique_typed_target_leaf(
     requires entry_index <= target_leaves.length
     requires count == 0u64 || found_idx < target_leaves.length
     ensures result.count != 1u64 || result.index < target_leaves.length
-    terminates by target_leaves.length - entry_index {
-    match entry_index < target_leaves.length {
+    terminates by target_leaves.length - entry_index
+{
+    let outcome: TypedMatchHit = match entry_index < target_leaves.length {
         false -> TypedMatchHit { count: count, index: found_idx },
         true -> {
             let type_entry: TypedLeafSpec = target_leaves[entry_index];
@@ -556,7 +575,8 @@ machine find_unique_typed_target_leaf(
                 false -> find_unique_typed_target_leaf(target_leaves, entry_index + 1u64, expected_type, steps_tag, count, found_idx)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_typed_element_leaf(
@@ -568,7 +588,7 @@ public machine select_typed_element_leaf(
     expected_type: u32,
     steps_tag: u64
 ) -> TypedSelectOutcome {
-    match index >= win_len || source_leaves_len != target_leaves.length {
+    let outcome: TypedSelectOutcome = match index >= win_len || source_leaves_len != target_leaves.length {
         true -> TypedSelectOutcome { status: EVR_ERR_MALFORMED, .. },
         false -> {
             let position: CheckedU64 = checked_add_u64(win_start, index);
@@ -587,7 +607,8 @@ public machine select_typed_element_leaf(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_typed_leaf_value(
@@ -610,7 +631,7 @@ public machine admit_typed_element_write(
     existing_stored_source_ok: bool8
 ) -> u8 {
     let field_ok: bool8 = !has_scalar_field || (stored_field_type == source_leaf.scalar_type_id && existing_stored_source_ok);
-    match view_access == ACCESS_MUTABLE_BORROW && incoming_target_ok && reinterpreted_source_ok && field_ok {
+    transition view_access == ACCESS_MUTABLE_BORROW && incoming_target_ok && reinterpreted_source_ok && field_ok {
         true -> EVR_OK,
         false -> EVR_ERR_MALFORMED
     }

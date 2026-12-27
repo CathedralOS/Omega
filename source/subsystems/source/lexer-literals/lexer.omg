@@ -146,14 +146,14 @@ machine suffix_at(
     start: u64,
     end: u64
 ) -> IntegerSuffix {
-    transition start < end && end <= source.length && end - start <= 21 && (source[start] == 117 || source[start] == 105) {
+    let outcome: IntegerSuffix = match start < end && end <= source.length && end - start <= 21 && (source[start] == 117 || source[start] == 105) {
         true -> {
             let signed: bool8 = source[start] == 105;
-            transition {
+            match {
                 start + 1 == end -> IntegerSuffix { length: 1, width: 0, is_signed: signed },
                 start + 1 < end && source[start + 1] != 48 -> {
                     let width: u64 = width_digits(source, start + 1, end, 0);
-                    transition width != 0 {
+                    match width != 0 {
                         true -> IntegerSuffix { length: end - start, width: width, is_signed: signed },
                         _ -> no_suffix()
                     }
@@ -162,7 +162,8 @@ machine suffix_at(
             }
         },
         _ -> no_suffix()
-    }
+    };
+    outcome
 
     machine width_digits(
         source: @[u8],
@@ -171,17 +172,19 @@ machine suffix_at(
         accumulator: u64
     ) -> u64
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index {
-        transition byte_index < end {
+        terminates by end - byte_index
+    {
+        let outcome: u64 = match byte_index < end {
             true -> {
                 let next: ParsedInt = accumulate_radix_byte(accumulator, 10, source[byte_index]);
-                transition next.ok {
+                match next.ok {
                     true -> width_digits(source, byte_index + 1, end, next.val),
                     _ -> 0
                 }
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -190,7 +193,7 @@ machine compact_suffix(
     suffix: IntegerSuffix
 ) -> u8 {
     let bit_width: u64 = suffix.width;
-    transition {
+    let outcome: u8 = match {
         suffix.length == 0 || bit_width > 64 -> INT_SUF_NONE,
         suffix.is_signed ->
             match bit_width {
@@ -210,7 +213,8 @@ machine compact_suffix(
                 64 -> INT_SUF_U64,
                 _ -> INT_SUF_UW_BASE + (bit_width as u8)
             }
-    }
+    };
+    outcome
 }
 
 // On a validated token, look back at most one sign and 20 digits.
@@ -231,15 +235,17 @@ public machine integer_suffix(
         end: u64
     ) -> IntegerSuffix
         requires byte_index <= end, end <= source.length
-        terminates by byte_index {
-        transition byte_index > 0 && byte_index - 1 > start && end - byte_index < 21 {
+        terminates by byte_index
+    {
+        let outcome: IntegerSuffix = match byte_index > 0 && byte_index - 1 > start && end - byte_index < 21 {
             true ->
                 match is_digit(source[byte_index - 1]) {
                     true -> scan_suffix_start(source, start, byte_index - 1, end),
                     _ -> suffix_at(source, byte_index - 1, end)
                 },
             _ -> no_suffix()
-        }
+        };
+        outcome
     }
 }
 
@@ -304,7 +310,8 @@ public machine parse_int_span(
         source: @[u8],
         start: u64
     ) -> ParsedInt
-        requires start < source.length {
+        requires start < source.length
+    {
         let first_byte: u8 = source[start];
         transition first_byte >= 48 && first_byte <= 57 {
             true -> ParsedInt {
@@ -320,7 +327,8 @@ public machine parse_int_span(
         source: @[u8],
         start: u64
     ) -> ParsedInt
-        requires start < 1000000000, start + 2 <= source.length {
+        requires start < 1000000000, start + 2 <= source.length
+    {
         let first_byte: u8 = source[start];
         let second_byte: u8 = source[start + 1];
         transition first_byte >= 48 && first_byte <= 57 && second_byte >= 48 && second_byte <= 57 {
@@ -338,7 +346,8 @@ public machine parse_int_span(
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, end <= source.length {
+        requires start < end, end <= source.length
+    {
         transition start + 1 < end && source[start] == 48 {
             true -> pick_radix(source, start, end),
             _ -> scan_int_digits(source, start, end, 10, 0, false)
@@ -350,7 +359,8 @@ public machine parse_int_span(
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, start + 1 < end, end <= source.length {
+        requires start < end, start + 1 < end, end <= source.length
+    {
         let radix: u64 = |numbers|::prefix_radix(source[start + 1]);
         transition radix == 10 {
             true -> scan_int_digits(source, start, end, 10, 0, false),
@@ -367,12 +377,13 @@ public machine parse_int_span(
         has_digit: bool8
     ) -> ParsedInt
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index {
-        transition byte_index < end {
+        terminates by end - byte_index
+    {
+        let outcome: ParsedInt = match byte_index < end {
             true -> {
                 let byte: u8 = source[byte_index];
                 let next_parsed: ParsedInt = accumulate_radix_byte(accumulator, radix, byte);
-                transition {
+                match {
                     byte == 95 -> scan_int_digits(source, byte_index + 1, end, radix, accumulator, has_digit),
                     next_parsed.ok -> scan_int_digits(source, byte_index + 1, end, radix, next_parsed.val, true),
                     byte == 117 || byte == 105 -> finish_suffix(source, byte_index, end, accumulator, has_digit),
@@ -380,7 +391,8 @@ public machine parse_int_span(
                 }
             },
             _ -> ParsedInt { val: accumulator, suf_kind: INT_SUF_NONE, ok: has_digit }
-        }
+        };
+        outcome
     }
 
     machine finish_suffix(
@@ -390,7 +402,8 @@ public machine parse_int_span(
         accumulator: u64,
         has_digit: bool8
     ) -> ParsedInt
-        requires byte_index < end, end <= source.length {
+        requires byte_index < end, end <= source.length
+    {
         let suffix_kind: u8 = compact_suffix(suffix_at(source, byte_index, end));
         transition has_digit && suffix_kind != INT_SUF_NONE {
             true -> ParsedInt { val: accumulator, suf_kind: suffix_kind, ok: true },
@@ -414,13 +427,15 @@ machine float_suffix_error(
     byte_index: u64,
     end: u64
 ) -> u16
-    requires byte_index < end, end <= source.length {
-    transition {
+    requires byte_index < end, end <= source.length
+{
+    let outcome: u16 = match {
         parse_float_suffix_kind(source, byte_index, end - byte_index) != FLT_SUF_NONE -> 0,
         end >= 4 && end - byte_index == 4 && (source[byte_index] == 114 || source[byte_index] == 82) && source[end - 3] == 101 && source[end - 2] == 97 && source[end - 1] == 108 ->
             ERR_RETIRED_REAL,
         _ -> ERR_FLOAT_SUFFIX
-    }
+    };
+    outcome
 }
 
 public machine parse_float_span(
@@ -520,13 +535,14 @@ machine scan(
         count: u64
     ) -> ScanResult
         requires byte_index <= source.length
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         let start: u64 = after_space(source, byte_index);
-        transition start < source.length {
+        let outcome: ScanResult = match start < source.length {
             false -> ScanResult { count: count, err_pos: 0, ok: true, .. },
             true -> {
                 let byte_class: u8 = BYTE_CLASS[source[start] as u64];
-                transition {
+                match {
                     byte_class == CLASS_WORD && source.length - start >= 8 -> {
                         let word: u64 = |byte_obs|::load_u64_le(source, start);
                         let stops: u64 = |words|::identifier_stops(word);
@@ -540,7 +556,7 @@ machine scan(
                             true -> long_word_kind(source, start, end),
                             false -> |lex|::short_word_kind(|words|::keep_lanes(word, |words|::first_lane(stops)))
                         };
-                        transition count < tokens.length && count + 1 < tokens.length && start < end {
+                        match count < tokens.length && count + 1 < tokens.length && start < end {
                             true -> {
                                 store_token(tokens, count + 1, kind, start, end);
                                 next_token(source, end, tokens, count + 1)
@@ -554,7 +570,7 @@ machine scan(
                             false -> operator_kind(source, start, byte_class)
                         };
                         let width: u64 = OPERATOR_WIDTH[(kind as u64) % 128] as u64;
-                        transition {
+                        match {
                             width != 0 && count < tokens.length && count + 1 < tokens.length && width <= source.length - start -> {
                                 store_operator(source, tokens, count, kind, start, start + width);
                                 next_token(source, start + width, tokens, count + 1)
@@ -563,7 +579,7 @@ machine scan(
                             _ -> {
                                 let step: LexStep = scan_operator_literal(source, start, kind);
                                 let end: u64 = step.end;
-                                transition {
+                                match {
                                     step.status == STEP_SKIP && end > start && end <= source.length -> next_token(source, end, tokens, count),
                                     step.status == STEP_EMIT && count < tokens.length && count + 1 < tokens.length && end > start && end <= source.length -> {
                                         store_token(tokens, count + 1, step.kind, start, end);
@@ -579,7 +595,7 @@ machine scan(
                     _ -> {
                         let step: LexStep = scan_literal(source, start, byte_class, tokens, count);
                         let end: u64 = step.end;
-                        transition step.status == STEP_EMIT && count < tokens.length && count + 1 < tokens.length && end > start && end <= source.length {
+                        match step.status == STEP_EMIT && count < tokens.length && count + 1 < tokens.length && end > start && end <= source.length {
                             true -> {
                                 store_token(tokens, count + 1, step.kind, start, end);
                                 next_token(source, end, tokens, count + 1)
@@ -589,7 +605,8 @@ machine scan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Most tokens follow a single space, so step over it without a branch.
@@ -598,15 +615,17 @@ machine scan(
         byte_index: u64
     ) -> u64
         requires byte_index <= source.length
-        ensures result >= byte_index, result <= source.length {
-        transition byte_index < source.length {
+        ensures result >= byte_index, result <= source.length
+    {
+        let outcome: u64 = match byte_index < source.length {
             true ->
                 match source[byte_index] == 32 {
                     true -> byte_index + 1,
                     false -> byte_index
                 },
             false -> byte_index
-        }
+        };
+        outcome
     }
 
     // Write each field on its own. Copying a whole record makes the processor
@@ -618,7 +637,8 @@ machine scan(
         start: u64,
         end: u64
     )
-        requires slot < tokens.length, start <= end {
+        requires slot < tokens.length, start <= end
+    {
         let row: @mutable |lex|::Token = @mutable tokens[slot];
         row.kind = kind;
         row.start = start;
@@ -634,7 +654,8 @@ machine scan(
         start: u64,
         end: u64
     )
-        requires count < tokens.length, count + 1 < tokens.length, start <= end {
+        requires count < tokens.length, count + 1 < tokens.length, start <= end
+    {
         match (kind == |lex|::TOK_LPAREN || kind == |lex|::TOK_COLON2) && count > 0 && tokens[count].kind == |lex|::TOK_MOVE {
             true -> {
                 tokens[count].kind = |lex|::TOK_IDENT;
@@ -699,8 +720,9 @@ machine scan(
         tokens: @[|lex|::Token],
         count: u64
     ) -> LexStep
-        requires start < source.length {
-        transition {
+        requires start < source.length
+    {
+        let outcome: LexStep = match {
             byte_class == CLASS_WORD -> {
                 let end: u64 = |identifiers|::identifier_end(source, start + 1);
                 emit_step(start, end, long_word_kind(source, start, end))
@@ -709,7 +731,8 @@ machine scan(
             byte_class == CLASS_QUOTE -> scan_string(source, start, start + 1),
             byte_class == CLASS_TICK -> scan_tick(source, start),
             _ -> fail_step(start)
-        }
+        };
+        outcome
     }
 
     machine scan_operator_literal(
@@ -717,7 +740,8 @@ machine scan(
         start: u64,
         kind: u16
     ) -> LexStep
-        requires start < source.length {
+        requires start < source.length
+    {
         transition {
             kind == STARTS_NUMBER -> emit_number(source, start),
             kind == STARTS_BLOCK_COMMENT && source.length - start >= 2 -> skip_block_comment(source, start, start + 2, 1),
@@ -729,37 +753,40 @@ machine scan(
         tokens: @[|lex|::Token],
         token_count: u64
     ) -> bool8 {
-        transition token_count > 0 && token_count < tokens.length {
+        let outcome: bool8 = match token_count > 0 && token_count < tokens.length {
             true -> {
                 let kind: u16 = tokens[token_count].kind;
-                transition {
+                match {
                     kind == |lex|::TOK_USE -> true,
                     kind == |lex|::TOK_SLASH || kind == |lex|::TOK_MINUS -> walk_use_path_prefix(tokens, token_count - 1),
                     _ -> false
                 }
             },
             _ -> false
-        }
+        };
+        outcome
 
         machine walk_use_path_prefix(
             tokens: @[|lex|::Token],
             token_index: u64
         ) -> bool8
             requires token_index < tokens.length
-            terminates by token_index {
-            transition token_index > 0 {
+            terminates by token_index
+        {
+            let outcome: bool8 = match token_index > 0 {
                 true -> {
                     let kind: u16 = tokens[token_index].kind;
                     let is_path_tok: bool8 = kind == |lex|::TOK_IDENT || kind == |lex|::TOK_INT || (kind >= 10 && kind <= 39 && kind != |lex|::TOK_AS)
                         || kind == |lex|::TOK_SLASH || kind == |lex|::TOK_MINUS || kind == |lex|::TOK_DOT || kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_RBRACE;
-                    transition {
+                    match {
                         kind == |lex|::TOK_USE -> true,
                         is_path_tok -> walk_use_path_prefix(tokens, token_index - 1),
                         _ -> false
                     }
                 },
                 _ -> false
-            }
+            };
+            outcome
         }
     }
 
@@ -770,12 +797,14 @@ machine scan(
         tokens: @[|lex|::Token],
         count: u64
     ) -> LexStep
-        requires start < source.length {
-        transition {
+        requires start < source.length
+    {
+        let outcome: LexStep = match {
             is_in_use_path(tokens, count) -> emit_step(start, |identifiers|::identifier_end(source, start + 1), |lex|::TOK_IDENT),
             source.length - start >= 8 -> scan_short_integer(source, start),
             _ -> emit_number(source, start)
-        }
+        };
+        outcome
     }
 
     // Decimal digits alone, or with a common unsigned suffix, that end inside
@@ -784,7 +813,8 @@ machine scan(
         source: @[u8],
         start: u64
     ) -> LexStep
-        requires start < source.length, source.length - start >= 8 {
+        requires start < source.length, source.length - start >= 8
+    {
         let word: u64 = |byte_obs|::load_u64_le(source, start);
         let stops: u64 = |words|::identifier_stops(word);
         let end: u64 = |words|::first_offset(start, source.length, stops);
@@ -803,8 +833,9 @@ machine scan(
         source: @[u8],
         start: u64
     ) -> LexStep
-        requires start < source.length {
-        transition start + 1 < source.length && |identifiers|::is_ident_start(source[start + 1]) {
+        requires start < source.length
+    {
+        let outcome: LexStep = match start + 1 < source.length && |identifiers|::is_ident_start(source[start + 1]) {
             true -> {
                 let end: u64 = |identifiers|::identifier_end(source, start + 1);
                 match end < source.length && source[end] == 39 {
@@ -818,7 +849,8 @@ machine scan(
                 }
             },
             _ -> fail_step(start)
-        }
+        };
+        outcome
     }
 
     // --- Integer & IEEE 754 Float literals ---
@@ -828,7 +860,8 @@ machine scan(
         source: @[u8],
         start: u64
     ) -> LexStep
-        requires start < source.length {
+        requires start < source.length
+    {
         let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
         let suffix_start: u64 = number.suffix_start;
         let end: u64 = number.end_offset;
@@ -846,7 +879,7 @@ machine scan(
             },
             _ -> float_suffix_error(source, suffix_start, end)
         };
-        transition issue == 0 {
+        let outcome: LexStep = match issue == 0 {
             true ->
                 emit_step(
                     start,
@@ -857,7 +890,8 @@ machine scan(
                     }
                 ),
             _ -> LexStep { status: STEP_FAIL, kind: issue, start: start, end: end }
-        }
+        };
+        outcome
     }
 
     // --- String literals ---
@@ -868,9 +902,10 @@ machine scan(
         cursor: u64
     ) -> LexStep
         requires start <= cursor, cursor <= source.length
-        terminates by source.length - cursor {
+        terminates by source.length - cursor
+    {
         let position: u64 = |windows|::skip_quoted_chunks(source, cursor);
-        transition {
+        let outcome: LexStep = match {
             position == source.length -> LexStep { status: STEP_FAIL, kind: 0, start: start, end: position },
             source[position] == 34 -> emit_step(start, position + 1, |lex|::TOK_STRING),
             source[position] == 10 || source[position] == 13 -> LexStep {
@@ -881,7 +916,7 @@ machine scan(
                 },
             source[position] == 92 -> {
                 let escape: |quoted|::QuotedEscape = |quoted|::read_escape(source, start, position);
-                transition escape.status == |quoted|::QUOTED_OK && escape.after > position && escape.after <= source.length {
+                match escape.status == |quoted|::QUOTED_OK && escape.after > position && escape.after <= source.length {
                     true -> scan_string(source, start, escape.after),
                     false -> LexStep {
                             status: STEP_FAIL,
@@ -892,7 +927,8 @@ machine scan(
                 }
             },
             _ -> scan_string(source, start, position + 1)
-        }
+        };
+        outcome
     }
 
     // --- Block comments ---
@@ -905,21 +941,22 @@ machine scan(
         depth: u64
     ) -> LexStep
         requires byte_index <= source.length, depth > 0
-        terminates by source.length - byte_index {
+        terminates by source.length - byte_index
+    {
         let position: u64 = |windows|::skip_block_comment_text(source, byte_index);
-        transition position < source.length && position + 1 < source.length {
+        let outcome: LexStep = match position < source.length && position + 1 < source.length {
             true -> {
                 let first_byte: u8 = source[position];
                 let second_byte: u8 = source[position + 1];
-                transition {
+                match {
                     first_byte == 47 && second_byte == 42 -> {
-                        transition depth < 64 {
+                        match depth < 64 {
                             true -> skip_block_comment(source, start, position + 2, depth + 1),
                             _ -> fail_step(position)
                         }
                     },
                     first_byte == 42 && second_byte == 47 -> {
-                        transition depth == 1 {
+                        match depth == 1 {
                             true -> LexStep { status: STEP_SKIP, kind: 0, start: start, end: position + 2 },
                             _ -> skip_block_comment(source, start, position + 2, depth - 1)
                         }
@@ -928,7 +965,8 @@ machine scan(
                 }
             },
             _ -> fail_step(start)
-        }
+        };
+        outcome
     }
 
     // --- Punctuation & multi-character operators ---
@@ -939,7 +977,8 @@ machine scan(
         start: u64,
         byte_class: u8
     ) -> u16
-        requires start < source.length, byte_class >= CLASS_OPERATOR {
+        requires start < source.length, byte_class >= CLASS_OPERATOR
+    {
         let row: u64 = ((byte_class - CLASS_OPERATOR) as u64) % 16;
         let kind: u16 = OPERATOR_KINDS[(row * 16 + column_at(source, start, 1)) % 256] as u16;
         transition kind == |lex|::TOK_SHL || kind == |lex|::TOK_SHR || kind == |lex|::TOK_DOT2 {
@@ -955,7 +994,8 @@ machine scan(
         distance: u64
     ) -> u64
         requires start < source.length
-        ensures result < 16 {
+        ensures result < 16
+    {
         transition distance < source.length - start {
             true -> (OPERATOR_COLUMN[source[start + distance] as u64] as u64) % 16,
             false -> 0
@@ -968,9 +1008,10 @@ machine scan(
         start: u64,
         kind: u16
     ) -> u16
-        requires start < source.length {
+        requires start < source.length
+    {
         let column: u64 = column_at(source, start, 2);
-        match {
+        transition {
             kind == |lex|::TOK_DOT2 && column == 4 -> |lex|::TOK_DOT2EQ,
             kind == |lex|::TOK_SHL && column == 1 -> |lex|::TOK_SHL_PCT,
             kind == |lex|::TOK_SHL && column == 2 -> |lex|::TOK_SHL_PIPE,

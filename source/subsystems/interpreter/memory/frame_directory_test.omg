@@ -13,7 +13,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -25,8 +26,9 @@ machine check(
 public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
     satisfies FrameDirectoryTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |storage|::create_interpreter_state() {
+    crashes? Trap
+{
+    match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> {
             crash Trap;
         },
@@ -53,5 +55,5 @@ public machine test_frame_directory_grows_for_large_scalar_and_place_ids()
             check(state.scalar_top == 2 && state.place_top == 2 && !|storage|::frame_get_place(@state, 8194u64).found);
             |storage|::release_interpreter_state(move state);
         }
-    }
+    };
 }

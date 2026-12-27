@@ -54,7 +54,7 @@ public const FOUNDATION_CLASSICAL: u8 = 3u8;
 public machine accepted_rule_foundation(
     rule: u8
 ) -> u8 {
-    match rule {
+    let outcome: u8 = match rule {
         0u8 -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
         1u8 -> FOUNDATION_TRUSTED_ADMISSION,
         2u8 -> FOUNDATION_CONSTRUCTIVE,
@@ -81,7 +81,8 @@ public machine accepted_rule_foundation(
                 true -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
                 false -> FOUNDATION_CLASSICAL
             }
-    }
+    };
+    outcome
 }
 
 public machine accepted_rule_is_provisional(
@@ -107,8 +108,9 @@ public machine proof_evidence_worst_foundation(
         worst: u8
     ) -> u8
         requires index <= rules.length
-        terminates by rules.length - index {
-        transition index < rules.length {
+        terminates by rules.length - index
+    {
+        let outcome: u8 = match index < rules.length {
             true -> {
                 let field_value: u8 = accepted_rule_foundation(rules[index]);
                 let next_worst: u8 = match field_value > worst {
@@ -118,7 +120,8 @@ public machine proof_evidence_worst_foundation(
                 scan(rules, index + 1u64, next_worst)
             },
             false -> worst
-        }
+        };
+        outcome
     }
 }
 
@@ -160,7 +163,7 @@ public machine check_non_derivation_route(
     class: ObligationClass,
     evidence: AdmissionEvidence
 ) -> u8 {
-    match route_tag {
+    let outcome: u8 = match route_tag {
         0u8 -> EVIDENCE_OK,
         1u8 -> EVIDENCE_OK,
         2u8 ->
@@ -174,7 +177,8 @@ public machine check_non_derivation_route(
             },
         3u8 -> EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION,
         _ -> EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE
-    }
+    };
+    outcome
 }
 
 // ---- Closed Integer Carrier Bounds (`kernel/kernel.rs`) ----
@@ -205,7 +209,7 @@ public machine fixed_carrier_min(
     sign: u8,
     bits: u8
 ) -> SignedEndpoint {
-    match bits >= 1u8 && bits <= 64u8 {
+    let outcome: SignedEndpoint = match bits >= 1u8 && bits <= 64u8 {
         true ->
             match sign {
                 0u8 -> SignedEndpoint { valid: true, is_negative: false, magnitude: 0u64 },
@@ -216,14 +220,15 @@ public machine fixed_carrier_min(
                 _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
         false -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine fixed_carrier_max(
     sign: u8,
     bits: u8
 ) -> SignedEndpoint {
-    match bits >= 1u8 && bits <= 64u8 {
+    let outcome: SignedEndpoint = match bits >= 1u8 && bits <= 64u8 {
         true ->
             match sign {
                 0u8 ->
@@ -253,7 +258,8 @@ public machine fixed_carrier_max(
                 _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
         false -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors kernel/kernel.rs::integer_carrier_bound. A one-word literal
@@ -278,7 +284,7 @@ public machine check_integer_carrier_bound_words(
     words: @[u64]
 ) -> bool8 {
     let is_zero: bool8 = !lit_is_negative && words.length == 1u64 && words[0u64] == 0u64;
-    transition {
+    let outcome: bool8 = match {
         spec.carrier == CARRIER_ADDRESS || spec.carrier == CARRIER_UNBOUNDED -> is_lower && spec.sign == SIGN_UNSIGNED && is_zero,
         spec.carrier != CARRIER_FIXED || spec.bits == 0u16 || spec.bits > MAX_FIXED_CARRIER_BITS -> false,
         is_lower && spec.sign == SIGN_UNSIGNED -> is_zero,
@@ -294,7 +300,7 @@ public machine check_integer_carrier_bound_words(
                 true -> 0u64,
                 false -> 0xffffffffffffffffu64
             };
-            transition {
+            match {
                 !high.valid || high.is_negative != lit_is_negative -> false,
                 // With only the sign bit in the top word (i65, i129, ...),
                 // the positive maximum omits that zero word.
@@ -303,7 +309,8 @@ public machine check_integer_carrier_bound_words(
                 _ -> words[last_word] == high.magnitude && all_equal(@words[0u64..last_word], fill, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine all_equal(
         words: @[u64],
@@ -311,7 +318,8 @@ public machine check_integer_carrier_bound_words(
         position: u64
     ) -> bool8
         requires position <= words.length
-        terminates by words.length - position {
+        terminates by words.length - position
+    {
         transition {
             position == words.length -> true,
             words[position] != expected -> false,
@@ -336,8 +344,9 @@ public machine utf8_floor_char_boundary(
     position: u64
 ) -> u64
     requires position <= bytes.length
-    ensures result <= position {
-    match position == bytes.length {
+    ensures result <= position
+{
+    transition position == bytes.length {
         true -> position,
         false -> walk_back(bytes, position)
     }
@@ -348,8 +357,9 @@ public machine utf8_floor_char_boundary(
     ) -> u64
         requires position <= bytes.length
         ensures result <= position
-        terminates by position {
-        transition position > 0u64 && position < bytes.length {
+        terminates by position
+    {
+        let outcome: u64 = match position > 0u64 && position < bytes.length {
             true -> {
                 let byte: u8 = bytes[position];
                 match (byte & 192u8) == 128u8 {
@@ -358,7 +368,8 @@ public machine utf8_floor_char_boundary(
                 }
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -368,8 +379,9 @@ public machine excerpt_render_bytes(
     source: @[u8],
     destination: @mutable [u8]
 ) -> ExcerptResult
-    requires destination.length >= EXCERPT_LIMIT + 3u64 {
-    match source.length <= EXCERPT_LIMIT {
+    requires destination.length >= EXCERPT_LIMIT + 3u64
+{
+    let outcome: ExcerptResult = match source.length <= EXCERPT_LIMIT {
         true -> {
             copy_n(source, destination, 0u64, source.length);
             ExcerptResult { len: source.length, truncated: false }
@@ -382,7 +394,8 @@ public machine excerpt_render_bytes(
             destination[cut + 2u64] = 166u8;
             ExcerptResult { len: cut + 3u64, truncated: true }
         }
-    }
+    };
+    outcome
 
     machine copy_n(
         source: @[u8],
@@ -391,13 +404,14 @@ public machine excerpt_render_bytes(
         count: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 destination[index] = source[index];
                 copy_n(source, destination, index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 }

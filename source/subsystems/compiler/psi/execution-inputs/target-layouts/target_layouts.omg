@@ -82,26 +82,28 @@ public data LifecycleAdmissionResult {
 machine is_power_of_two_u64(
     count: u64
 ) -> bool8 {
-    match count == 0u64 {
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             (count & (count - 1u64)) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine is_multiple_of_u64(
     value: u64,
     divisor: u64
 ) -> bool8
-    requires divisor != 0u64 {
+    requires divisor != 0u64
+{
     (value % divisor) == 0u64
 }
 
 public machine layout_target_facts_validate(
     facts: @LayoutTargetFacts
 ) -> bool8 {
-    match facts.profile_len == 0u64 || facts.pointer_size == 0u64 || facts.case_tag_size == 0u64 {
+    let outcome: bool8 = match facts.profile_len == 0u64 || facts.pointer_size == 0u64 || facts.case_tag_size == 0u64 {
         true -> false,
         false ->
             match is_power_of_two_u64(facts.pointer_alignment) && is_power_of_two_u64(facts.case_tag_alignment) {
@@ -113,7 +115,8 @@ public machine layout_target_facts_validate(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine bytes_span_eq(
@@ -126,8 +129,9 @@ public machine bytes_span_eq(
     requires a_start <= pool.length
     requires a_len <= pool.length - a_start
     requires b_start <= pool.length
-    requires b_len <= pool.length - b_start {
-    match a_len == b_len {
+    requires b_len <= pool.length - b_start
+{
+    transition a_len == b_len {
         false -> false,
         true -> loop_eq(pool, a_start, b_start, a_len, 0u64)
     }
@@ -144,15 +148,17 @@ public machine bytes_span_eq(
         requires b_start <= pool.length
         requires span_len <= pool.length - b_start
         requires byte_index <= span_len
-        terminates by span_len - byte_index {
-        transition byte_index < span_len {
+        terminates by span_len - byte_index
+    {
+        let outcome: bool8 = match byte_index < span_len {
             true ->
                 match pool[a_start + byte_index] == pool[b_start + byte_index] {
                     true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -166,7 +172,8 @@ public machine bytes_span_cmp(
     requires a_start <= pool.length
     requires a_len <= pool.length - a_start
     requires b_start <= pool.length
-    requires b_len <= pool.length - b_start {
+    requires b_len <= pool.length - b_start
+{
     loop_cmp(pool, a_start, a_len, b_start, b_len, 0u64)
 
     machine loop_cmp(
@@ -183,8 +190,9 @@ public machine bytes_span_cmp(
         requires b_len <= pool.length - b_start
         requires byte_index <= a_len
         requires byte_index <= b_len
-        terminates by a_len - byte_index {
-        transition byte_index < a_len && byte_index < b_len {
+        terminates by a_len - byte_index
+    {
+        let outcome: u8 = match byte_index < a_len && byte_index < b_len {
             true -> {
                 let left_byte: u8 = pool[a_start + byte_index];
                 let right_byte: u8 = pool[b_start + byte_index];
@@ -206,7 +214,8 @@ public machine bytes_span_cmp(
                             false -> CMP_EQUAL
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -218,8 +227,9 @@ public machine lifecycle_target_matches(
     requires input.target_start <= pool.length
     requires input.target_len <= pool.length - input.target_start
     requires target.profile_start <= pool.length
-    requires target.profile_len <= pool.length - target.profile_start {
-    match bytes_span_eq(pool, input.target_start, input.target_len, target.profile_start, target.profile_len) {
+    requires target.profile_len <= pool.length - target.profile_start
+{
+    let outcome: u8 = match bytes_span_eq(pool, input.target_start, input.target_len, target.profile_start, target.profile_len) {
         false -> LIFECYCLE_NO_MATCH,
         true ->
             match input.pointer_size != target.pointer_size || input.pointer_alignment != target.pointer_alignment {
@@ -234,7 +244,8 @@ public machine lifecycle_target_matches(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine realization_matches_target(
@@ -252,8 +263,9 @@ public machine admit_target_layouts_header(
     pool: @[u8]
 ) -> u8
     requires target.profile_start <= pool.length
-    requires target.profile_len <= pool.length - target.profile_start {
-    match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
+    requires target.profile_len <= pool.length - target.profile_start
+{
+    let outcome: u8 = match !|tc|::identity_eq(artifact_identity, selections.terminal_psi) {
         true -> LAYOUT_ERR_ARTIFACT_IDENTITY_MISMATCH,
         false ->
             match !layout_target_facts_validate(target) {
@@ -268,7 +280,8 @@ public machine admit_target_layouts_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_realization_for_target(
@@ -278,8 +291,9 @@ public machine find_realization_for_target(
     pool: @[u8]
 ) -> OptU64
     requires target_start <= pool.length
-    requires target_len <= pool.length - target_start {
-    match realizations.length == 0u64 || !realizations_valid_and_sorted(realizations, pool) {
+    requires target_len <= pool.length - target_start
+{
+    let outcome: OptU64 = match realizations.length == 0u64 || !realizations_valid_and_sorted(realizations, pool) {
         true -> OptU64 { found: false, value: 0u64 },
         false -> {
             let first_start: u64 = realizations[0u64].target_start;
@@ -322,7 +336,8 @@ public machine find_realization_for_target(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine realizations_valid_and_sorted_step(
         realizations: @[RealizationFacts],
@@ -331,8 +346,9 @@ public machine find_realization_for_target(
     ) -> bool8
         requires index >= 1u64
         requires index <= realizations.length
-        terminates by realizations.length - index {
-        transition index == realizations.length {
+        terminates by realizations.length - index
+    {
+        let outcome: bool8 = match index == realizations.length {
             true -> true,
             false -> {
                 let prev_start: u64 = realizations[index - 1u64].target_start;
@@ -348,14 +364,15 @@ public machine find_realization_for_target(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine realizations_valid_and_sorted(
         realizations: @[RealizationFacts],
         pool: @[u8]
     ) -> bool8 {
-        transition realizations.length == 0u64 {
+        let outcome: bool8 = match realizations.length == 0u64 {
             true -> true,
             false -> {
                 let s0: u64 = realizations[0u64].target_start;
@@ -365,7 +382,8 @@ public machine find_realization_for_target(
                     true -> realizations_valid_and_sorted_step(realizations, pool, 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine binary_search(
@@ -380,11 +398,12 @@ public machine find_realization_for_target(
         requires target_len <= pool.length - target_start
         requires low_index <= realizations.length
         requires remaining_span <= realizations.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptU64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= realizations.length - low_index {
+                match half_span < remaining_span && half_span <= realizations.length - low_index {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let row_start: u64 = realizations[middle_index].target_start;
@@ -399,7 +418,7 @@ public machine find_realization_for_target(
                                         match ord == CMP_LESS {
                                             true -> {
                                                 let tail_span: u64 = remaining_span - half_span;
-                                                transition tail_span > 0u64 && middle_index + 1u64 <= realizations.length && tail_span - 1u64 <= realizations.length - (middle_index + 1u64) {
+                                                match tail_span > 0u64 && middle_index + 1u64 <= realizations.length && tail_span - 1u64 <= realizations.length - (middle_index + 1u64) {
                                                     true -> binary_search(realizations, target_start, target_len, pool, middle_index + 1u64, tail_span - 1u64),
                                                     false -> OptU64 { found: false, value: 0u64 }
                                                 }
@@ -414,7 +433,8 @@ public machine find_realization_for_target(
                 }
             },
             false -> OptU64 { found: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -422,7 +442,7 @@ public machine find_resolved_record(
     record_ids: @[u32],
     id: u32
 ) -> OptU64 {
-    match record_ids.length == 0u64 || !ids_strictly_ascending(record_ids) {
+    let outcome: OptU64 = match record_ids.length == 0u64 || !ids_strictly_ascending(record_ids) {
         true -> OptU64 { found: false, value: 0u64 },
         false -> {
             let dense_hit: bool8 = match id > 0u32 {
@@ -465,7 +485,8 @@ public machine find_resolved_record(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ids_strictly_ascending_step(
         record_ids: @[u32],
@@ -473,16 +494,18 @@ public machine find_resolved_record(
     ) -> bool8
         requires index >= 1u64
         requires index <= record_ids.length
-        terminates by record_ids.length - index {
-        transition index == record_ids.length {
+        terminates by record_ids.length - index
+    {
+        let outcome: bool8 = match index == record_ids.length {
             true -> true,
             false -> {
-                transition record_ids[index - 1u64] < record_ids[index] {
+                match record_ids[index - 1u64] < record_ids[index] {
                     false -> false,
                     true -> ids_strictly_ascending_step(record_ids, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ids_strictly_ascending(
@@ -502,11 +525,12 @@ public machine find_resolved_record(
     ) -> OptU64
         requires low_index <= record_ids.length
         requires remaining_span <= record_ids.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: OptU64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= record_ids.length - low_index {
+                match half_span < remaining_span && half_span <= record_ids.length - low_index {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let current_id: u32 = record_ids[middle_index];
@@ -516,7 +540,7 @@ public machine find_resolved_record(
                                 match current_id < id {
                                     true -> {
                                         let tail_span: u64 = remaining_span - half_span;
-                                        transition tail_span > 0u64 && middle_index + 1u64 <= record_ids.length && tail_span - 1u64 <= record_ids.length - (middle_index + 1u64) {
+                                        match tail_span > 0u64 && middle_index + 1u64 <= record_ids.length && tail_span - 1u64 <= record_ids.length - (middle_index + 1u64) {
                                             true -> binary_search(record_ids, id, middle_index + 1u64, tail_span - 1u64),
                                             false -> OptU64 { found: false, value: 0u64 }
                                         }
@@ -529,7 +553,8 @@ public machine find_resolved_record(
                 }
             },
             false -> OptU64 { found: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -541,9 +566,10 @@ public machine admit_lifecycle_plans(
 ) -> LifecycleAdmissionResult
     requires target.profile_start <= pool.length
     requires target.profile_len <= pool.length - target.profile_start
-    requires plans.length <= out_boundaries.length {
+    requires plans.length <= out_boundaries.length
+{
     let validation: LifecycleAdmissionResult = validate_plans(plans, target, pool, 0u64, 0u64);
-    match validation.status != LAYOUT_ADMIT_OK {
+    let outcome: LifecycleAdmissionResult = match validation.status != LAYOUT_ADMIT_OK {
         true -> validation,
         false -> {
             let written: u64 = write_admitted_plans(plans, target, pool, out_boundaries, 0u64, 0u64);
@@ -555,7 +581,8 @@ public machine admit_lifecycle_plans(
                 duplicate_boundary: false
             }
         }
-    }
+    };
+    outcome
 
     machine plan_match_status(
         plan: @LifecyclePlanView,
@@ -563,15 +590,17 @@ public machine admit_lifecycle_plans(
         pool: @[u8]
     ) -> u8
         requires target.profile_start <= pool.length
-        requires target.profile_len <= pool.length - target.profile_start {
-        match plan.has_target {
+        requires target.profile_len <= pool.length - target.profile_start
+    {
+        let outcome: u8 = match plan.has_target {
             false -> LIFECYCLE_MATCH,
             true ->
                 match plan.target.target_start <= pool.length && plan.target.target_len <= pool.length - plan.target.target_start {
                     true -> lifecycle_target_matches(@plan.target, target, pool),
                     false -> LIFECYCLE_ERR_POINTER_GEOMETRY
                 }
-        }
+        };
+        outcome
     }
 
     machine prior_matching_has_boundary(
@@ -586,8 +615,9 @@ public machine admit_lifecycle_plans(
         requires target.profile_len <= pool.length - target.profile_start
         requires index <= limit
         requires limit <= plans.length
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
             true -> false,
             false -> {
                 match plans[index].boundary == boundary && plan_match_status(@plans[index], target, pool) == LIFECYCLE_MATCH {
@@ -595,7 +625,8 @@ public machine admit_lifecycle_plans(
                     false -> prior_matching_has_boundary(plans, target, pool, boundary, index + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_plans(
@@ -609,8 +640,9 @@ public machine admit_lifecycle_plans(
         requires target.profile_len <= pool.length - target.profile_start
         requires plan_index <= plans.length
         requires matched_count <= plan_index
-        terminates by plans.length - plan_index {
-        transition plan_index < plans.length {
+        terminates by plans.length - plan_index
+    {
+        let outcome: LifecycleAdmissionResult = match plan_index < plans.length {
             true -> {
                 let boundary: u32 = plans[plan_index].boundary;
                 let status: u8 = plan_match_status(@plans[plan_index], target, pool);
@@ -649,7 +681,8 @@ public machine admit_lifecycle_plans(
                     lifecycle_reason: LIFECYCLE_MATCH,
                     duplicate_boundary: false
                 }
-        }
+        };
+        outcome
     }
 
     machine write_admitted_plans(
@@ -665,8 +698,9 @@ public machine admit_lifecycle_plans(
         requires plans.length <= out_boundaries.length
         requires plan_index <= plans.length
         requires written_count <= plan_index
-        terminates by plans.length - plan_index {
-        transition plan_index < plans.length {
+        terminates by plans.length - plan_index
+    {
+        let outcome: u64 = match plan_index < plans.length {
             true -> {
                 let status: u8 = plan_match_status(@plans[plan_index], target, pool);
                 match status == LIFECYCLE_MATCH {
@@ -678,6 +712,7 @@ public machine admit_lifecycle_plans(
                 }
             },
             false -> written_count
-        }
+        };
+        outcome
     }
 }

@@ -95,14 +95,15 @@ public data ClampResult {
 public machine saturating_range_bytes(
     range: u8
 ) -> u8 {
-    match range == RANGE_SIGNED_HALFWORD {
+    let outcome: u8 = match range == RANGE_SIGNED_HALFWORD {
         true -> 2u8,
         false ->
             match range == RANGE_UNSIGNED_BYTE {
                 true -> 1u8,
                 false -> 0u8
             }
-    }
+    };
+    outcome
 }
 
 public machine saturating_scale_parse(
@@ -114,7 +115,7 @@ public machine saturating_scale_parse(
     let kinds_ok: bool8 = add_inst.kind == SCALE_INST_ADDRESS_OFFSET && extend_inst.kind == SCALE_INST_SIGN_EXTEND_I32 && shift_inst.kind == SCALE_INST_SHIFT_RIGHT_IMM
         && shift_inst.param >= 1u32 && shift_inst.param <= 31u32;
     let chain_ok: bool8 = add_inst.src_vreg == input_vreg && extend_inst.src_vreg == add_inst.dst_vreg && shift_inst.src_vreg == extend_inst.dst_vreg;
-    match kinds_ok && chain_ok {
+    transition kinds_ok && chain_ok {
         false -> ScaleParseResult { ok: false, bias: 0u32, shift: 0u8, result_vreg: 0u32 },
         true -> ScaleParseResult {
                 ok: true,
@@ -130,14 +131,15 @@ public machine saturating_scale_supported(
     caps: u32
 ) -> bool8 {
     let base_ok: bool8 = (caps & CAP_SCALE_BROADCAST_GPR) != 0u32 && (caps & CAP_SCALE_ADD_U32X4) != 0u32 && (caps & CAP_SCALE_SHIFT_RIGHT_I32X4) != 0u32;
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true ->
             match !has_when {
                 true -> true,
                 false -> (caps & CAP_SCALE_SELECT_I64) != 0u32 && (caps & CAP_SCALE_BIT_SELECT_I16X8) != 0u32
             }
-    }
+    };
+    outcome
 }
 
 machine entry_constant_loop(
@@ -146,8 +148,9 @@ machine entry_constant_loop(
     register: u32
 ) -> EntryConstResult
     requires remaining <= entry_insts.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: EntryConstResult = match remaining == 0u64 {
         true -> EntryConstResult { found: false, value: 0i64 },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -165,7 +168,8 @@ machine entry_constant_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_constant_lookup(
@@ -190,9 +194,9 @@ machine saturating_bound_check_values(
     result_vreg: u32
 ) -> BoundResult {
     let need_inc: bool8 = lower == includes_equal;
-    match need_inc {
+    let outcome: BoundResult = match need_inc {
         true -> {
-            transition threshold < 9223372036854775807i64 && endpoint < 9223372036854775807i64 {
+            match threshold < 9223372036854775807i64 && endpoint < 9223372036854775807i64 {
                 false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 },
                 true -> {
                     let adjusted: i64 = threshold + 1i64;
@@ -210,7 +214,7 @@ machine saturating_bound_check_values(
             }
         },
         false -> {
-            transition endpoint < 9223372036854775807i64 {
+            match endpoint < 9223372036854775807i64 {
                 false -> BoundResult { ok: false, lower: false, endpoint: 0i64, result_vreg: 0u32 },
                 true -> {
                     let ep_plus_one: i64 = endpoint + 1i64;
@@ -226,7 +230,8 @@ machine saturating_bound_check_values(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bound_fail(
@@ -243,7 +248,7 @@ public machine saturating_bound(
 ) -> BoundResult {
     let cond_ok: bool8 = select.is_select_i64 && (select.condition == COND_I64_LT || select.condition == COND_I64_LE || select.condition == COND_I64_GT
         || select.condition == COND_I64_GE);
-    match !cond_ok {
+    let outcome: BoundResult = match !cond_ok {
         true -> bound_fail(),
         false -> {
             let below: bool8 = select.condition == COND_I64_LT || select.condition == COND_I64_LE;
@@ -301,7 +306,8 @@ public machine saturating_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_clamp(
@@ -313,7 +319,7 @@ public machine saturating_clamp(
     sel2: @SelectInstSpec
 ) -> ClampResult {
     let b1: BoundResult = saturating_bound(entry_insts, cmp1, sel1, word, word);
-    match !b1.ok {
+    let outcome: ClampResult = match !b1.ok {
         true -> ClampResult { ok: false, range: RANGE_NONE, result_vreg: 0u32 },
         false -> {
             let b2: BoundResult = saturating_bound(entry_insts, cmp2, sel2, word, b1.result_vreg);
@@ -347,5 +353,6 @@ public machine saturating_clamp(
                 }
             }
         }
-    }
+    };
+    outcome
 }

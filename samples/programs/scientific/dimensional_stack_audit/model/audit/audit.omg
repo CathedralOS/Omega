@@ -44,7 +44,7 @@ public machine valid(
     assembly: @Assembly
 ) -> bool8
     terminates? {
-    transition bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(
+    let outcome: bool8 = match bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(
             assembly.temperature_high,
             100 as + |numeric_policy|::Saturating
         ) && assembly.temperature_low <= assembly.temperature_high && bounded(assembly.gauge_a_low, 10 as + |numeric_policy|::Saturating) && bounded(
@@ -59,7 +59,8 @@ public machine valid(
         ) && assembly.fit_low <= assembly.fit_high {
         true -> scan(assembly, 0),
         false -> (false)
-    }
+    };
+    outcome
 
     machine scan(
         assembly: @Assembly,
@@ -79,10 +80,11 @@ public machine valid(
         requires index < 3
         terminates? {
         let value: Contributor = assembly.contributors[index];
-        transition bounded(value.nominal, 1000 as + |numeric_policy|::Saturating) && value.tolerance >= 0 && value.tolerance <= 100 && bounded(
+        let selected_branch: bool8 = bounded(value.nominal, 1000 as + |numeric_policy|::Saturating) && value.tolerance >= 0 && value.tolerance <= 100 && bounded(
                 value.thermal,
                 10 as + |numeric_policy|::Saturating
-            ) && bounded(value.gauge_a, 10 as + |numeric_policy|::Saturating) && bounded(value.gauge_b, 10 as + |numeric_policy|::Saturating) {
+            ) && bounded(value.gauge_a, 10 as + |numeric_policy|::Saturating) && bounded(value.gauge_b, 10 as + |numeric_policy|::Saturating);
+        transition selected_branch {
             true -> scan(assembly, index + 1),
             false -> (false)
         }

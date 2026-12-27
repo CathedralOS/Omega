@@ -11,18 +11,20 @@ public machine proof_nodes_equal(
     right: u64,
     links: @mutable [u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let last: u64 = match left > right {
         true -> left,
         false -> right
     };
-    transition {
+    let outcome: bool8 = match {
         last >= nodes.length || last >= links.length -> false,
         _ -> {
             clear(links, last + 1);
             join(links, left, right) && compare(nodes, children, links, last + 1)
         }
-    }
+    };
+    outcome
 }
 
 // NO_CHILD marks an unreachable row. A self-link marks a reachable row,
@@ -32,14 +34,15 @@ machine clear(
     count: u64
 )
     requires count <= links.length
-    terminates by count {
-    transition {
+    terminates by count
+{
+    match {
         count == 0 -> {},
         _ -> {
             links[count - 1] = |evidence|::NO_CHILD;
             clear(links, count - 1)
         }
-    }
+    };
 }
 
 machine representative(
@@ -47,13 +50,14 @@ machine representative(
     index: u64
 ) -> u64
     requires index < links.length
-    terminates by index {
+    terminates by index
+{
     let parent: u64 = links[index];
-    transition {
+    let outcome: u64 = match {
         parent >= index -> index,
         _ -> {
             let grandparent: u64 = links[parent];
-            transition {
+            match {
                 grandparent >= parent -> parent,
                 _ -> {
                     links[index] = grandparent;
@@ -61,7 +65,8 @@ machine representative(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join(
@@ -69,12 +74,12 @@ machine join(
     left: u64,
     right: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         left >= links.length || right >= links.length -> false,
         _ -> {
             let left_value: u64 = representative(links, left);
             let second: u64 = representative(links, right);
-            transition {
+            match {
                 left_value >= links.length || second >= links.length -> false,
                 _ -> {
                     let first: u64 = match left_value < second {
@@ -87,7 +92,8 @@ machine join(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare(
@@ -97,20 +103,22 @@ machine compare(
     remaining: u64
 ) -> bool8
     requires remaining <= nodes.length && remaining <= links.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
             let index: u64 = remaining - 1;
             let peer: u64 = links[index];
-            transition {
+            match {
                 peer == |evidence|::NO_CHILD -> compare(nodes, children, links, index),
                 peer > index -> false,
                 !same_rule(nodes[index], nodes[peer], index, peer, children, links) -> false,
                 _ -> compare(nodes, children, links, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_rule(
@@ -121,7 +129,7 @@ machine same_rule(
     children: @[u64],
     links: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         first.rule_kind > |evidence|::RULE_INT_MATH_REMAINDER_ZERO || first.rule_kind != second.rule_kind -> false,
         first.conclusion_id != second.conclusion_id || first.aux0 != second.aux0 || first.aux1 != second.aux1 -> false,
         first.children_len != second.children_len -> false,
@@ -140,7 +148,8 @@ machine same_rule(
                 @children[second.children_start..second.children_start + second.children_len],
                 0
             )
-    }
+    };
+    outcome
 }
 
 machine leaf(
@@ -156,10 +165,11 @@ machine optional(
     left: u64,
     right: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         first == |evidence|::NO_CHILD || second == |evidence|::NO_CHILD -> first == second,
         _ -> first < left && second < right && join(links, first, second)
-    }
+    };
+    outcome
 }
 
 machine premises(
@@ -171,12 +181,14 @@ machine premises(
     index: u64
 ) -> bool8
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match {
         left_slice.length != bytes.length -> false,
         index == left_slice.length -> true,
         left_slice[index] >= left || bytes[index] >= right -> false,
         !join(links, left_slice[index], bytes[index]) -> false,
         _ -> premises(links, left, right, left_slice, bytes, index + 1)
-    }
+    };
+    outcome
 }

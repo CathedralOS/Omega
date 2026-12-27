@@ -482,7 +482,8 @@ public machine local_structurally_equal_shifted(
     focus: u64,
     depth: u64
 ) -> bool8
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     mutable stack: [|abstraction|::EqPair; 64];
     |abstraction|::structurally_equal_shifted_with_scratch(nodes, byte_length, target, focus, depth, @mutable stack[..])
 }
@@ -493,7 +494,8 @@ public machine local_operands_of(
     operation: u64,
     term: u64
 ) -> |abstraction|::BinaryOperands
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     mutable eq_stack: [|abstraction|::EqPair; 64];
     |abstraction|::operands_of_with_scratch(nodes, byte_length, operation, term, @mutable eq_stack[..])
 }
@@ -503,7 +505,8 @@ public machine local_term_size(
     byte_length: u64,
     root: u64
 ) -> u64
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     mutable stack: [|abstraction|::DepthNode; 64];
     |abstraction|::term_size_with_scratch(nodes, byte_length, root, @mutable stack[..])
 }
@@ -514,7 +517,8 @@ public machine local_mentions(
     needle: u64,
     root: u64
 ) -> bool8
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     mutable stack: [|abstraction|::DepthNode; 64];
     mutable eq_stack: [|abstraction|::EqPair; 64];
     mutable visited: [bool8; 256];
@@ -530,7 +534,8 @@ public machine local_shift_term(
 ) -> |abstraction|::ArenaWriteResult
     requires byte_length <= nodes.length
     requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64 {
+    requires cutoff <= 4611686018427387903u64
+{
     mutable stack: [|abstraction|::WalkFrame; 64];
     mutable results: [u64; 64];
     |abstraction|::shift_term_with_scratch(nodes, byte_length, term, cutoff, delta, @mutable stack[..], @mutable results[..])
@@ -544,21 +549,22 @@ public machine local_count_summands(
     expands_mode: u8,
     root: u64
 ) -> |rearrangement|::SummandCountResult
-    requires byte_length <= nodes.length {
-    transition |dyn|::allocate_zeroed::<|rearrangement|::SummandFrame>((byte_length +| 1u64) *| 2u64) {
+    requires byte_length <= nodes.length
+{
+    let selected_outcome: |rearrangement|::SummandCountResult = match |dyn|::allocate_zeroed::<|rearrangement|::SummandFrame>((byte_length +| 1u64) *| 2u64) {
         |dyn|::CreateOutcome::Failed -> {
             |rearrangement|::SummandCountResult { ok: false, count: 0u64 }
         },
         |dyn|::CreateOutcome::Ok { buffer as created_stack } -> {
             mutable stack: |dyn|::DynamicBuffer<|rearrangement|::SummandFrame> = move created_stack;
-            transition |dyn|::allocate_zeroed::<u64>((byte_length +| 1u64) *| 2u64) {
+            match |dyn|::allocate_zeroed::<u64>((byte_length +| 1u64) *| 2u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|rearrangement|::SummandFrame>(move stack);
                     |rearrangement|::SummandCountResult { ok: false, count: 0u64 }
                 },
                 |dyn|::CreateOutcome::Ok { buffer as created_results } -> {
                     mutable results: |dyn|::DynamicBuffer<u64> = move created_results;
-                    transition |dyn|::allocate_zeroed::<|abstraction|::EqPair>((byte_length +| 1u64) *| 2u64) {
+                    match |dyn|::allocate_zeroed::<|abstraction|::EqPair>((byte_length +| 1u64) *| 2u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u64>(move results);
                             |dyn|::release::<|rearrangement|::SummandFrame>(move stack);
@@ -586,7 +592,8 @@ public machine local_count_summands(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine local_canonicalize_ac_operands(
@@ -597,7 +604,8 @@ public machine local_canonicalize_ac_operands(
     root: u64,
     operands_out: @mutable [u64]
 ) -> |rearrangement|::AcCanonicalResult
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     mutable stack: [|rearrangement|::FlattenFrame; 64];
     mutable eq_stack: [|abstraction|::EqPair; 64];
     |rearrangement|::canonicalize_ac_operands_with_scratch(
@@ -639,7 +647,7 @@ public machine search_steps_budget_limit(
 public machine budget_limit_to_unproved_cause(
     budget_limit: BudgetLimitInfo
 ) -> UnprovedCauseInfo {
-    match budget_limit.kind == BUDGET_LIMIT_INDEX_EXPANSION_TERMS {
+    let outcome: UnprovedCauseInfo = match budget_limit.kind == BUDGET_LIMIT_INDEX_EXPANSION_TERMS {
         true ->
             match budget_limit.summands_known {
                 true ->
@@ -668,20 +676,22 @@ public machine budget_limit_to_unproved_cause(
                         requested: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine map_core_error_to_search_status(
     core_error: u8
 ) -> u8 {
-    match core_error == CORE_ERROR_STEP_CEILING {
+    let outcome: u8 = match core_error == CORE_ERROR_STEP_CEILING {
         true -> SEARCH_STATUS_BUDGET,
         false ->
             match core_error == CORE_ERROR_NONE {
                 true -> SEARCH_STATUS_PROVED,
                 false -> SEARCH_STATUS_KERNEL_ERROR
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `equality.rs::declaration_refusal`: separates foreign Identity table
@@ -689,7 +699,7 @@ public machine map_core_error_to_search_status(
 public machine classify_declaration_refusal(
     error_code: u8
 ) -> u8 {
-    match error_code >= DECL_ERR_MODULE_NO_MACHINE && error_code <= DECL_ERR_MISSING_FORMAL_ARGUMENT {
+    transition error_code >= DECL_ERR_MODULE_NO_MACHINE && error_code <= DECL_ERR_MISSING_FORMAL_ARGUMENT {
         true -> REFUSAL_REASON_FOREIGN_IDENTITY,
         false -> REFUSAL_REASON_UNSUPPORTED
     }
@@ -749,15 +759,17 @@ machine find_declaration_entry_step(
 ) -> u64
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u64 = match entry_index < entry_count {
         false -> NO_INDEX,
         true ->
             match named_keys_equal(entries[entry_index].key, key) {
                 true -> entry_index,
                 false -> find_declaration_entry_step(entries, entry_count, entry_index + 1u64, key)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_declaration_entry(
@@ -765,7 +777,8 @@ public machine find_declaration_entry(
     entry_count: u64,
     key: NamedKey
 ) -> u64
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     find_declaration_entry_step(entries, entry_count, 0u64, key)
 }
 
@@ -777,15 +790,17 @@ machine supplier_list_contains_step(
 ) -> bool8
     requires supplier_count <= suppliers.length
     requires supplier_index <= supplier_count
-    terminates by supplier_count - supplier_index {
-    match supplier_index < supplier_count {
+    terminates by supplier_count - supplier_index
+{
+    let outcome: bool8 = match supplier_index < supplier_count {
         false -> false,
         true ->
             match suppliers_equal(suppliers[supplier_index], target_supplier) {
                 true -> true,
                 false -> supplier_list_contains_step(suppliers, supplier_count, supplier_index + 1u64, target_supplier)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Declarations::entry` + `Declarations::declare`.
@@ -804,9 +819,10 @@ public machine declare_named_entry(
     requires entry_count <= entries.length
     requires supplier_count <= suppliers.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_entry_count <= entries.length {
+    ensures result.next_entry_count <= entries.length
+{
     let existing_index: u64 = find_declaration_entry(@entries[..], entry_count, key);
-    match existing_index < entry_count {
+    let outcome: DeclarationInsertResult = match existing_index < entry_count {
         true -> {
             let existing: DeclarationEntry = entries[existing_index];
             match existing.term_handle < node_count && nodes[existing.term_handle].kind == |abstraction|::TERM_CONST {
@@ -893,7 +909,8 @@ public machine declare_named_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -906,8 +923,9 @@ public machine insert_const_node(
     payload: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
-    match node_count < nodes.length {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match node_count < nodes.length {
         false -> |abstraction|::ArenaWriteResult {
                 ok: false,
                 handle: |abstraction|::NO_TERM,
@@ -922,7 +940,8 @@ public machine insert_const_node(
             };
             |abstraction|::ArenaWriteResult { ok: true, handle: node_count, next_len: node_count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_apply_node(
@@ -932,8 +951,9 @@ public machine insert_apply_node(
     argument_term: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
-    match node_count < nodes.length {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match node_count < nodes.length {
         false -> |abstraction|::ArenaWriteResult {
                 ok: false,
                 handle: |abstraction|::NO_TERM,
@@ -948,7 +968,8 @@ public machine insert_apply_node(
             };
             |abstraction|::ArenaWriteResult { ok: true, handle: node_count, next_len: node_count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_binary_apply_node(
@@ -959,9 +980,10 @@ public machine insert_binary_apply_node(
     second_argument: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
+    ensures result.next_len <= nodes.length
+{
     let partial: |abstraction|::ArenaWriteResult = insert_apply_node(nodes, node_count, operator_term, first_argument);
-    match partial.ok {
+    transition partial.ok {
         false -> partial,
         true -> insert_apply_node(nodes, partial.next_len, partial.handle, second_argument)
     }
@@ -979,8 +1001,9 @@ machine apply_argument_list_step(
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
     ensures result.next_len <= nodes.length
-    terminates by argument_count - argument_index {
-    match argument_index < argument_count {
+    terminates by argument_count - argument_index
+{
+    let outcome: |abstraction|::ArenaWriteResult = match argument_index < argument_count {
         false -> |abstraction|::ArenaWriteResult { ok: true, handle: accumulator, next_len: node_count },
         true -> {
             let applied: |abstraction|::ArenaWriteResult = insert_apply_node(nodes, node_count, accumulator, arguments[argument_index]);
@@ -989,7 +1012,8 @@ machine apply_argument_list_step(
                 true -> apply_argument_list_step(nodes, applied.next_len, applied.handle, arguments, argument_count, argument_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_arguments(
@@ -1001,7 +1025,8 @@ public machine apply_arguments(
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires argument_count <= arguments.length
-    ensures result.next_len <= nodes.length {
+    ensures result.next_len <= nodes.length
+{
     apply_argument_list_step(nodes, node_count, function_term, arguments, argument_count, 0u64)
 }
 
@@ -1023,15 +1048,17 @@ machine check_record_cycle_step(
 ) -> bool8
     requires declaring_count <= declaring.length
     requires declaring_index <= declaring_count
-    terminates by declaring_count - declaring_index {
-    match declaring_index < declaring_count {
+    terminates by declaring_count - declaring_index
+{
+    let outcome: bool8 = match declaring_index < declaring_count {
         false -> false,
         true ->
             match declaring[declaring_index] == record_type_id {
                 true -> true,
                 false -> check_record_cycle_step(declaring, declaring_count, declaring_index + 1u64, record_type_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine check_record_cycle(
@@ -1039,7 +1066,8 @@ public machine check_record_cycle(
     declaring_count: u64,
     record_type_id: u64
 ) -> bool8
-    requires declaring_count <= declaring.length {
+    requires declaring_count <= declaring.length
+{
     check_record_cycle_step(declaring, declaring_count, 0u64, record_type_id)
 }
 
@@ -1054,8 +1082,9 @@ machine build_tuple_step(
     requires node_count <= nodes.length
     requires component_index <= components.length
     ensures result.next_len <= nodes.length
-    terminates by component_index {
-    match component_index == 0u64 {
+    terminates by component_index
+{
+    let outcome: |abstraction|::ArenaWriteResult = match component_index == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: accumulator, next_len: node_count },
         false -> {
             let previous_index: u64 = component_index - 1u64;
@@ -1065,7 +1094,8 @@ machine build_tuple_step(
                 true -> build_tuple_step(nodes, paired.next_len, pair_constant, components, previous_index, paired.handle)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Right-nested tuple builder `(a, (b, c))`, matching `TermArena::tuple`.
@@ -1077,8 +1107,9 @@ public machine build_tuple_term(
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     requires component_count <= components.length
-    ensures result.next_len <= nodes.length {
-    match component_count == 0u64 {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match component_count == 0u64 {
         true -> |abstraction|::ArenaWriteResult {
                 ok: false,
                 handle: |abstraction|::NO_TERM,
@@ -1096,7 +1127,8 @@ public machine build_tuple_term(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine project_second_chain_step(
@@ -1108,8 +1140,9 @@ machine project_second_chain_step(
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
     ensures result.next_len <= nodes.length
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: |abstraction|::ArenaWriteResult = match remaining_steps == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: current_term, next_len: node_count },
         false -> {
             let next_term: |abstraction|::ArenaWriteResult = insert_apply_node(nodes, node_count, second_constant, current_term);
@@ -1118,7 +1151,8 @@ machine project_second_chain_step(
                 true -> project_second_chain_step(nodes, next_term.next_len, second_constant, next_term.handle, remaining_steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Projects component `position` of a `field_count`-ary right-nested product tuple.
@@ -1130,8 +1164,9 @@ public machine project_tuple_component(
     field_count: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
-    match field_count == 0u64 || !(position < field_count) {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match field_count == 0u64 || !(position < field_count) {
         true -> |abstraction|::ArenaWriteResult {
                 ok: false,
                 handle: |abstraction|::NO_TERM,
@@ -1152,7 +1187,8 @@ public machine project_tuple_component(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine project_tuple_maybe_seconds(
@@ -1162,8 +1198,9 @@ machine project_tuple_maybe_seconds(
     second_count: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
-    match second_count == 0u64 {
+    ensures result.next_len <= nodes.length
+{
+    let outcome: |abstraction|::ArenaWriteResult = match second_count == 0u64 {
         true -> |abstraction|::ArenaWriteResult { ok: true, handle: tuple_term, next_len: node_count },
         false -> {
             let second_const: |abstraction|::ArenaWriteResult = insert_const_node(nodes, node_count, BUILTIN_TUPLE_SECOND);
@@ -1172,7 +1209,8 @@ machine project_tuple_maybe_seconds(
                 true -> project_second_chain_step(nodes, second_const.next_len, second_const.handle, tuple_term, second_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_tuple_first_helper(
@@ -1181,9 +1219,10 @@ machine project_tuple_first_helper(
     tuple_term: u64
 ) -> |abstraction|::ArenaWriteResult
     requires node_count <= nodes.length
-    ensures result.next_len <= nodes.length {
+    ensures result.next_len <= nodes.length
+{
     let first_const: |abstraction|::ArenaWriteResult = insert_const_node(nodes, node_count, BUILTIN_TUPLE_FIRST);
-    match first_const.ok {
+    transition first_const.ok {
         false -> first_const,
         true -> insert_apply_node(nodes, first_const.next_len, first_const.handle, tuple_term)
     }
@@ -1197,15 +1236,17 @@ public machine find_product_record_step(
 ) -> u64
     requires record_count <= records.length
     requires record_index <= record_count
-    terminates by record_count - record_index {
-    match record_index < record_count {
+    terminates by record_count - record_index
+{
+    let outcome: u64 = match record_index < record_count {
         false -> NO_INDEX,
         true ->
             match records[record_index].record_type_id == record_type_id && is_product_record(records[record_index]) {
                 true -> record_index,
                 false -> find_product_record_step(records, record_count, record_index + 1u64, record_type_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_product_field_step(
@@ -1220,15 +1261,17 @@ machine find_product_field_step(
     requires field_start <= total_field_count
     requires field_count <= total_field_count - field_start
     requires field_offset <= field_count
-    terminates by field_count - field_offset {
-    match field_offset < field_count {
+    terminates by field_count - field_offset
+{
+    let outcome: u64 = match field_offset < field_count {
         false -> NO_INDEX,
         true ->
             match fields[field_start + field_offset].field_id == target_field_id {
                 true -> field_offset,
                 false -> find_product_field_step(fields, total_field_count, field_start, field_count, field_offset + 1u64, target_field_id)
             }
-    }
+    };
+    outcome
 }
 
 machine project_record_field_segment(
@@ -1243,8 +1286,9 @@ machine project_record_field_segment(
 ) -> FieldPathResult
     requires node_count <= nodes.length
     requires total_field_count <= fields.length
-    ensures result.next_node_count <= nodes.length {
-    match record.field_start <= total_field_count && record.field_count <= total_field_count - record.field_start {
+    ensures result.next_node_count <= nodes.length
+{
+    let outcome: FieldPathResult = match record.field_start <= total_field_count && record.field_count <= total_field_count - record.field_start {
         false ->
             FieldPathResult {
                 error_code: DECL_ERR_FIELD_OUTSIDE_RECORD,
@@ -1301,7 +1345,8 @@ machine project_record_field_segment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_single_field_segment(
@@ -1318,8 +1363,9 @@ machine resolve_single_field_segment(
     requires node_count <= nodes.length
     requires record_count <= records.length
     requires total_field_count <= fields.length
-    ensures result.next_node_count <= nodes.length {
-    match segment.kind == PATH_SEGMENT_FIELD {
+    ensures result.next_node_count <= nodes.length
+{
+    let outcome: FieldPathResult = match segment.kind == PATH_SEGMENT_FIELD {
         false ->
             FieldPathResult {
                 error_code: DECL_ERR_NON_FIELD_PATH_STEP,
@@ -1360,7 +1406,8 @@ machine resolve_single_field_segment(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_field_path_step(
@@ -1382,8 +1429,9 @@ machine resolve_field_path_step(
     requires path_length <= path.length
     requires segment_index <= path_length
     ensures result.next_node_count <= nodes.length
-    terminates by path_length - segment_index {
-    match segment_index < path_length {
+    terminates by path_length - segment_index
+{
+    let outcome: FieldPathResult = match segment_index < path_length {
         false -> FieldPathResult {
                 error_code: DECL_ERR_NONE,
                 term_handle: current_term,
@@ -1420,7 +1468,8 @@ machine resolve_field_path_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Declarations::field_path`.
@@ -1440,7 +1489,8 @@ public machine resolve_field_path(
     requires record_count <= records.length
     requires total_field_count <= fields.length
     requires path_length <= path.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     resolve_field_path_step(nodes, node_count, records, record_count, fields, total_field_count, start_term, start_carrier, path, path_length, 0u64)
 }
 
@@ -1457,15 +1507,17 @@ machine find_law_binder_step(
 ) -> u64
     requires binder_count <= binders.length
     requires binder_index <= binder_count
-    terminates by binder_count - binder_index {
-    match binder_index < binder_count {
+    terminates by binder_count - binder_index
+{
+    let outcome: u64 = match binder_index < binder_count {
         false -> NO_INDEX,
         true ->
             match binders[binder_index].kind == target_kind && binders[binder_index].binder_id == target_id {
                 true -> binder_index,
                 false -> find_law_binder_step(binders, binder_count, binder_index + 1u64, target_kind, target_id)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_all_binders_bound_step(
@@ -1475,15 +1527,17 @@ machine verify_all_binders_bound_step(
 ) -> bool8
     requires binder_count <= bound_flags.length
     requires binder_index <= binder_count
-    terminates by binder_count - binder_index {
-    match binder_index < binder_count {
+    terminates by binder_count - binder_index
+{
+    let outcome: bool8 = match binder_index < binder_count {
         false -> true,
         true ->
             match bound_flags[binder_index] {
                 false -> false,
                 true -> verify_all_binders_bound_step(bound_flags, binder_count, binder_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bind_single_law_citation_value(
@@ -1499,8 +1553,9 @@ machine bind_single_law_citation_value(
     requires node_count <= nodes.length
     requires binder_count <= binders.length
     requires binder_count <= bound_flags.length
-    requires binder_count <= bound_terms.length {
-    match field_carriers_equal(formal_value.carrier, supplied_value.carrier) {
+    requires binder_count <= bound_terms.length
+{
+    let outcome: u8 = match field_carriers_equal(formal_value.carrier, supplied_value.carrier) {
         false -> DECL_ERR_CITATION_CHANGED_TYPE,
         true -> {
             let is_structural_binder: bool8 = formal_value.operand_kind == OPERAND_INPUT && supplied_value.operand_kind == OPERAND_INPUT && formal_value.path_is_empty;
@@ -1539,7 +1594,8 @@ machine bind_single_law_citation_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_law_citation_values_step(
@@ -1561,8 +1617,9 @@ machine bind_law_citation_values_step(
     requires binder_count <= binders.length
     requires binder_count <= bound_flags.length
     requires binder_count <= bound_terms.length
-    terminates by value_count - value_index {
-    match value_index < value_count {
+    terminates by value_count - value_index
+{
+    let outcome: u8 = match value_index < value_count {
         false -> DECL_ERR_NONE,
         true -> {
             let error: u8 = bind_single_law_citation_value(
@@ -1592,7 +1649,8 @@ machine bind_law_citation_values_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_bool_prefix_step(
@@ -1602,14 +1660,15 @@ machine zero_bool_prefix_step(
 )
     requires count <= flags.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
             flags[index] = false;
             zero_bool_prefix_step(flags, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine bind_and_apply_law_citation(
@@ -1630,7 +1689,8 @@ machine bind_and_apply_law_citation(
     requires binder_count <= binders.length
     requires binder_count <= instantiated_arguments_out.length
     requires binder_count <= bound_flags.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     zero_bool_prefix_step(bound_flags, binder_count, 0u64);
     let bind_error: u8 = bind_law_citation_values_step(
         @nodes[..],
@@ -1644,7 +1704,7 @@ machine bind_and_apply_law_citation(
         bound_flags,
         instantiated_arguments_out
     );
-    match bind_error != DECL_ERR_NONE {
+    let outcome: LawCitationResult = match bind_error != DECL_ERR_NONE {
         true -> LawCitationResult {
                 error_code: bind_error,
                 instantiated_term: |abstraction|::NO_TERM,
@@ -1680,7 +1740,8 @@ machine bind_and_apply_law_citation(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Declarations::cite` over a caller-owned `bound_flags` scratch slice (dirty-scratch safe).
@@ -1707,8 +1768,9 @@ public machine validate_and_instantiate_law_citation_slice(
     requires actual_value_count <= actual_values.length
     requires binder_count <= binders.length
     requires binder_count <= instantiated_arguments_out.length
-    ensures result.next_node_count <= nodes.length {
-    match original_left != actual_left || original_right != actual_right || original_value_count != actual_value_count {
+    ensures result.next_node_count <= nodes.length
+{
+    let outcome: LawCitationResult = match original_left != actual_left || original_right != actual_right || original_value_count != actual_value_count {
         true ->
             LawCitationResult {
                 error_code: DECL_ERR_CITATION_CHANGED_ENDPOINTS,
@@ -1749,7 +1811,8 @@ public machine validate_and_instantiate_law_citation_slice(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1767,15 +1830,17 @@ machine find_operation_license_step(
     requires node_count <= nodes.length
     requires license_count <= licenses.length
     requires license_index <= license_count
-    terminates by license_count - license_index {
-    match license_index < license_count {
+    terminates by license_count - license_index
+{
+    let outcome: u64 = match license_index < license_count {
         false -> NO_INDEX,
         true ->
             match local_structurally_equal_shifted(nodes, node_count, licenses[license_index].operation, operation, 0u64) {
                 true -> license_index,
                 false -> find_operation_license_step(nodes, node_count, licenses, license_count, license_index + 1u64, operation)
             }
-    }
+    };
+    outcome
 }
 
 machine record_commutes_or_associates_law(
@@ -1787,8 +1852,9 @@ machine record_commutes_or_associates_law(
 ) -> u64
     requires node_count <= nodes.length
     requires license_count <= licenses_out.length
-    ensures result <= licenses_out.length {
-    match suppliers_equal(current_law.operation_supplier, current_law.supplier) {
+    ensures result <= licenses_out.length
+{
+    let outcome: u64 = match suppliers_equal(current_law.operation_supplier, current_law.supplier) {
         false -> license_count,
         true -> {
             let existing_index: u64 = find_operation_license_step(nodes, node_count, @licenses_out[..], license_count, 0u64, current_law.operation_term);
@@ -1840,7 +1906,8 @@ machine record_commutes_or_associates_law(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify_single_identity_law(
@@ -1860,8 +1927,9 @@ machine classify_single_identity_law(
     requires unit_law_count <= unit_laws_out.length
     ensures result.license_count <= licenses_out.length
     ensures result.distribution_count <= distributions_out.length
-    ensures result.unit_law_count <= unit_laws_out.length {
-    match !current_law.supplier.has_supplier {
+    ensures result.unit_law_count <= unit_laws_out.length
+{
+    let outcome: IdentityTableClassificationResult = match !current_law.supplier.has_supplier {
         true -> IdentityTableClassificationResult {
                 license_count: license_count,
                 distribution_count: distribution_count,
@@ -1925,7 +1993,8 @@ machine classify_single_identity_law(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine classify_identity_table_laws_step(
@@ -1947,8 +2016,9 @@ machine classify_identity_table_laws_step(
     requires license_count <= licenses_out.length
     requires distribution_count <= distributions_out.length
     requires unit_law_count <= unit_laws_out.length
-    terminates by law_count - law_index {
-    match law_index < law_count {
+    terminates by law_count - law_index
+{
+    let outcome: IdentityTableClassificationResult = match law_index < law_count {
         false -> IdentityTableClassificationResult {
                 license_count: license_count,
                 distribution_count: distribution_count,
@@ -1980,13 +2050,14 @@ machine classify_identity_table_laws_step(
                 next.unit_law_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine make_initial_operation_license(
     law: IdentityTableLawSpec
 ) -> OperationLicense {
-    match law.shape == OPERAND_LAW_COMMUTES {
+    transition law.shape == OPERAND_LAW_COMMUTES {
         true ->
             OperationLicense {
                 operation: law.operation_term,
@@ -2020,7 +2091,8 @@ public machine classify_identity_table_laws(
     unit_laws_out: @mutable [u64]
 ) -> IdentityTableClassificationResult
     requires node_count <= nodes.length
-    requires law_count <= laws.length {
+    requires law_count <= laws.length
+{
     classify_identity_table_laws_step(nodes, node_count, laws, law_count, 0u64, licenses_out, 0u64, distributions_out, 0u64, unit_laws_out, 0u64)
 }
 
@@ -2037,12 +2109,13 @@ public machine is_scalar_value_or_literal(
 public machine is_realized_scalar_term(
     summary: ScalarTermSummary
 ) -> bool8 {
-    match is_scalar_value_or_literal(summary.kind) {
+    let outcome: bool8 = match is_scalar_value_or_literal(summary.kind) {
         true -> true,
         false ->
             summary.kind == SCALAR_TERM_INTEGER_EQUAL && is_bridged_integer(summary.scalar_type, summary.left_type, summary.right_type) && is_scalar_value_or_literal(summary.left_kind)
                 && is_scalar_value_or_literal(summary.right_kind)
-    }
+    };
+    outcome
 }
 
 // 1:1 with `equality.rs:515-520`.
@@ -2054,7 +2127,7 @@ public machine is_callee_premise_fresh(
     borrowed_payload_current: bool8,
     unmodified_since_invocation: bool8
 ) -> bool8 {
-    match is_selected_borrow && has_invocation_operation {
+    transition is_selected_borrow && has_invocation_operation {
         true -> borrowed_payload_current,
         false -> (!is_congruence && is_formal) || (has_invocation_operation && unmodified_since_invocation)
     }
@@ -2067,7 +2140,7 @@ public machine should_admit_copy_axiom(
     left_named_in_entries: bool8,
     right_named_in_entries: bool8
 ) -> bool8 {
-    match !scalar_types_equal(left.scalar_type, right.scalar_type) || !is_scalar_value_or_literal(left.kind) || !is_scalar_value_or_literal(right.kind) {
+    let outcome: bool8 = match !scalar_types_equal(left.scalar_type, right.scalar_type) || !is_scalar_value_or_literal(left.kind) || !is_scalar_value_or_literal(right.kind) {
         true -> false,
         false ->
             match left.scalar_type.kind == SCALAR_KIND_IEEE_FLOAT {
@@ -2078,7 +2151,8 @@ public machine should_admit_copy_axiom(
                     !left_missing && !right_missing
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine u64_list_contains_step(
@@ -2089,15 +2163,17 @@ machine u64_list_contains_step(
 ) -> bool8
     requires value_count <= values.length
     requires value_index <= value_count
-    terminates by value_count - value_index {
-    match value_index < value_count {
+    terminates by value_count - value_index
+{
+    let outcome: bool8 = match value_index < value_count {
         false -> false,
         true ->
             match values[value_index] == target_value {
                 true -> true,
                 false -> u64_list_contains_step(values, value_count, value_index + 1u64, target_value)
             }
-    }
+    };
+    outcome
 }
 
 machine append_unique_u64(
@@ -2106,8 +2182,9 @@ machine append_unique_u64(
     new_value: u64
 ) -> u64
     requires value_count <= values.length
-    ensures result >= value_count && result <= values.length {
-    match u64_list_contains_step(@values[..], value_count, 0u64, new_value) {
+    ensures result >= value_count && result <= values.length
+{
+    let outcome: u64 = match u64_list_contains_step(@values[..], value_count, 0u64, new_value) {
         true -> value_count,
         false ->
             match value_count < values.length {
@@ -2117,7 +2194,8 @@ machine append_unique_u64(
                     value_count + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine admit_realized_scalar_pass_step(
@@ -2137,8 +2215,9 @@ machine admit_realized_scalar_pass_step(
     requires admitted_count <= admitted_rows_out.length
     ensures result.connected_count <= connected_terms.length
     ensures result.admitted_count <= admitted_rows_out.length
-    terminates by premise_count - premise_index {
-    match premise_index < premise_count {
+    terminates by premise_count - premise_index
+{
+    let outcome: ScalarClosureResult = match premise_index < premise_count {
         false -> ScalarClosureResult {
                 admitted_count: admitted_count,
                 connected_count: connected_count
@@ -2188,7 +2267,8 @@ machine admit_realized_scalar_pass_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_record_row(
@@ -2197,14 +2277,16 @@ machine maybe_record_row(
     row_id: u64
 ) -> u64
     requires row_count <= rows_out.length
-    ensures result <= rows_out.length {
-    match row_count < rows_out.length {
+    ensures result <= rows_out.length
+{
+    let outcome: u64 = match row_count < rows_out.length {
         false -> row_count,
         true -> {
             rows_out[row_count] = row_id;
             row_count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine append_pair_unique_u64(
@@ -2214,7 +2296,8 @@ machine append_pair_unique_u64(
     second_value: u64
 ) -> u64
     requires value_count <= values.length
-    ensures result <= values.length {
+    ensures result <= values.length
+{
     let after_first: u64 = append_unique_u64(values, value_count, first_value);
     append_unique_u64(values, after_first, second_value)
 }
@@ -2227,8 +2310,9 @@ machine maybe_append_pair_unique_u64(
     second_value: u64
 ) -> u64
     requires value_count <= values.length
-    ensures result <= values.length {
-    match should_append {
+    ensures result <= values.length
+{
+    transition should_append {
         false -> value_count,
         true -> append_pair_unique_u64(values, value_count, first_value, second_value)
     }
@@ -2258,8 +2342,9 @@ machine scalar_closure_sweep_step(
     requires admitted_count <= admitted_rows_out.length
     ensures result.connected_count <= connected_terms.length
     ensures result.admitted_count <= admitted_rows_out.length
-    terminates by premise_count - premise_index {
-    match premise_index < premise_count {
+    terminates by premise_count - premise_index
+{
+    let outcome: ClosureSweepResult = match premise_index < premise_count {
         false -> ClosureSweepResult {
                 progressed: progressed,
                 admitted_count: admitted_count,
@@ -2319,7 +2404,8 @@ machine scalar_closure_sweep_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine scalar_closure_fixpoint_step(
@@ -2336,8 +2422,9 @@ machine scalar_closure_fixpoint_step(
     requires premise_count <= used_flags.length
     requires connected_count <= connected_terms.length
     requires admitted_count <= admitted_rows_out.length
-    terminates by remaining_passes {
-    match remaining_passes == 0u64 {
+    terminates by remaining_passes
+{
+    let outcome: ScalarClosureResult = match remaining_passes == 0u64 {
         true -> ScalarClosureResult {
                 admitted_count: admitted_count,
                 connected_count: connected_count
@@ -2372,7 +2459,8 @@ machine scalar_closure_fixpoint_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `equality.rs:564-634` over a caller-owned `used_flags` slice (dirty-scratch safe).
@@ -2385,8 +2473,9 @@ public machine collect_connected_scalar_equalities_slice(
     used_flags: @mutable [bool8]
 ) -> ScalarClosureResult
     requires premise_count <= premises.length
-    requires initial_connected_count <= connected_terms.length {
-    match premise_count <= used_flags.length {
+    requires initial_connected_count <= connected_terms.length
+{
+    let outcome: ScalarClosureResult = match premise_count <= used_flags.length {
         false -> ScalarClosureResult {
                 admitted_count: 0u64,
                 connected_count: initial_connected_count
@@ -2414,7 +2503,8 @@ public machine collect_connected_scalar_equalities_slice(
                 premise_count
             )
         }
-    }
+    };
+    outcome
 }
 
 public const NO_NAMED_BUCKET: u32 = 4294967295u32;
@@ -2458,7 +2548,8 @@ public machine insert_declaration_entry_bucket(
     buckets: @mutable [u32],
     hashes: @mutable [u64]
 ) -> bool8
-    requires buckets.length > 0u64 && buckets.length <= 1048576u64 && entry_index < hashes.length && entry_index < 1048576u64 {
+    requires buckets.length > 0u64 && buckets.length <= 1048576u64 && entry_index < hashes.length && entry_index < 1048576u64
+{
     hashes[entry_index] = key_hash;
     let start_bucket: u64 = key_hash % buckets.length;
     place_step(entry_index as u32, start_bucket, buckets.length, buckets)
@@ -2470,8 +2561,9 @@ public machine insert_declaration_entry_bucket(
         buckets: @mutable [u32]
     ) -> bool8
         requires buckets.length > 0u64 && buckets.length <= 1048576u64 && bucket_index < buckets.length && remaining_steps <= buckets.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match remaining_steps > 0u64 {
             false -> false,
             true ->
                 match buckets[bucket_index] == NO_NAMED_BUCKET {
@@ -2487,7 +2579,8 @@ public machine insert_declaration_entry_bucket(
                         place_step(entry_slot, next_bucket, remaining_steps - 1u64, buckets)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2502,7 +2595,8 @@ public machine find_declaration_entry_indexed(
     key: NamedKey,
     key_hash: u64
 ) -> u64
-    requires entry_count <= entries.length && entry_count <= hashes.length && buckets.length > 0u64 && buckets.length <= 1048576u64 {
+    requires entry_count <= entries.length && entry_count <= hashes.length && buckets.length > 0u64 && buckets.length <= 1048576u64
+{
     let start_bucket: u64 = key_hash % buckets.length;
     probe_step(entries, entry_count, buckets, hashes, key, key_hash, start_bucket, buckets.length)
 
@@ -2522,8 +2616,9 @@ public machine find_declaration_entry_indexed(
             && buckets.length <= 1048576u64
             && bucket_index < buckets.length
             && remaining_steps <= buckets.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps > 0u64 {
             false -> NO_INDEX,
             true -> {
                 let slot: u32 = buckets[bucket_index];
@@ -2548,7 +2643,8 @@ public machine find_declaration_entry_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2596,14 +2692,16 @@ machine clear_record_decl_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             slots[slot_index] = RECORD_DECL_EMPTY_SLOT;
             clear_record_decl_slots_step(slot_index + 1u64, slot_count, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_record_decl_slot_step(
@@ -2617,8 +2715,9 @@ machine place_record_decl_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match slots[slot_index] == RECORD_DECL_EMPTY_SLOT {
@@ -2634,7 +2733,8 @@ machine place_record_decl_slot_step(
                     place_record_decl_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_record_decl_slots_step(
@@ -2648,15 +2748,17 @@ machine rebuild_record_decl_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> entry_limit,
         false -> {
             let start_slot: u64 = record_declaration_key_hash(entries[entry_index].record_id) % slot_count;
             _ = place_record_decl_slot_step(0u64, start_slot, slot_count, entry_index, slots);
             rebuild_record_decl_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine find_record_decl_inline_step(
@@ -2667,8 +2769,9 @@ machine find_record_decl_inline_step(
 ) -> RecordDeclarationLookup
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: RecordDeclarationLookup = match entry_index == entry_limit {
         true -> RecordDeclarationLookup { found: false, entry_index: 0u64, declaration_handle: 0u64 },
         false -> {
             let entry: RecordDeclarationEntry = entries[entry_index];
@@ -2681,7 +2784,8 @@ machine find_record_decl_inline_step(
                 false -> find_record_decl_inline_step(entry_index + 1u64, entry_limit, entries, record_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_record_decl_open_step(
@@ -2698,8 +2802,9 @@ machine find_record_decl_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: RecordDeclarationLookup = match probe_step == slot_count {
         true -> RecordDeclarationLookup { found: false, entry_index: 0u64, declaration_handle: 0u64 },
         false -> {
             let stored_entry_index: u64 = slots[slot_index];
@@ -2728,7 +2833,8 @@ machine find_record_decl_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_declaration_lookup(
@@ -2741,13 +2847,14 @@ public machine record_declaration_lookup(
         true -> table.entry_count,
         false -> entries.length
     };
-    match table.using_open_slots && slots.length > 0u64 {
+    let outcome: RecordDeclarationLookup = match table.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = record_declaration_key_hash(record_id) % slots.length;
             find_record_decl_open_step(0u64, start_slot, slots.length, entry_limit, entries, slots, record_id)
         },
         false -> find_record_decl_inline_step(0u64, entry_limit, entries, record_id)
-    }
+    };
+    outcome
 }
 
 public machine record_declaration_insert(
@@ -2762,7 +2869,7 @@ public machine record_declaration_insert(
         using_open_slots: table.using_open_slots
     };
     let existing: RecordDeclarationLookup = record_declaration_lookup(snap, @entries[..], @slots[..], record_id);
-    match existing.found {
+    let outcome: bool8 = match existing.found {
         true ->
             match existing.entry_index < entries.length {
                 false -> false,
@@ -2798,5 +2905,6 @@ public machine record_declaration_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }

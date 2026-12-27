@@ -65,7 +65,7 @@ public machine prepare_program_entry_receipt(
     artifact_semantic: |cm|::TerminalPsiIdentity,
     out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
 ) -> u8 {
-    match entry.resolved_count != 1u64 {
+    let outcome: u8 = match entry.resolved_count != 1u64 {
         true -> ENTRY_ERR_MULTIPLICITY,
         false -> {
             let declared_structural_result: bool8 = entry.is_structural_result && entry.declares_entry_result;
@@ -91,7 +91,8 @@ public machine prepare_program_entry_receipt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine custody_prepare(
@@ -103,7 +104,7 @@ public machine custody_prepare(
     has_physical_adapter: bool8,
     physical_adapter: EntryMachineDesc
 ) -> TerminalApplicationCustody {
-    match !has_entry_identity && !has_composition {
+    transition !has_entry_identity && !has_composition {
         true ->
             TerminalApplicationCustody {
                 has_entry: false,
@@ -132,7 +133,7 @@ public machine custody_prepare(
 machine project_root(
     desc: EntryMachineDesc
 ) -> TerminalAdmissionRoot {
-    match desc.resolved_count == 1u64 && desc.machine_id != 0u64 {
+    transition desc.resolved_count == 1u64 && desc.machine_id != 0u64 {
         true -> TerminalAdmissionRoot { ok: true, error_code: ENTRY_OK, machine_id: desc.machine_id },
         false -> TerminalAdmissionRoot {
                 ok: false,
@@ -161,7 +162,7 @@ public machine attach_application_roots_into(
         artifact_error: ENTRY_OK,
         artifact_semantic: artifact_meta.identity
     };
-    match !custody.has_entry {
+    let outcome: u8 = match !custody.has_entry {
         true -> {
             out_summary.status = ENTRY_OK;
             ENTRY_OK
@@ -227,7 +228,8 @@ public machine attach_application_roots_into(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine copy_callbacks(
         out_roots: @mutable [TerminalAdmissionRoot],
@@ -236,14 +238,16 @@ public machine attach_application_roots_into(
         write_position: u64
     ) -> u64
         requires callback_index <= callbacks.length && write_position <= out_roots.length
-        terminates by callbacks.length - callback_index {
-        transition callback_index < callbacks.length && write_position < out_roots.length {
+        terminates by callbacks.length - callback_index
+    {
+        let outcome: u64 = match callback_index < callbacks.length && write_position < out_roots.length {
             true -> {
                 out_roots[write_position] = callbacks[callback_index];
                 copy_callbacks(out_roots, callbacks, callback_index + 1u64, write_position + 1u64)
             },
             false -> write_position
-        }
+        };
+        outcome
     }
 }
 
@@ -252,7 +256,7 @@ public machine check_entry_receipt_request(
     source_machine_name: @[u8],
     out: @mutable |cpe|::CheckedProgramEntryTerminalReceipt
 ) -> u8 {
-    match !req.present {
+    let outcome: u8 = match !req.present {
         true -> ENTRY_ERR_MISSING_DECL,
         false ->
             match !req.artifact_ok {
@@ -263,5 +267,6 @@ public machine check_entry_receipt_request(
                     },
                 false -> prepare_program_entry_receipt(req.entry, source_machine_name, req.source_signature_identity, req.artifact_semantic, out)
             }
-    }
+    };
+    outcome
 }

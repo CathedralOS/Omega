@@ -83,8 +83,9 @@ machine scan_launcher_cases(
 ) -> LauncherCaseAccumulator
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index {
-    match candidate_index < candidate_count {
+    terminates by candidate_count - candidate_index
+{
+    let outcome: LauncherCaseAccumulator = match candidate_index < candidate_count {
         true -> {
             let candidate: LauncherCaseCandidate = candidates[candidate_index];
             let next_accumulated: LauncherCaseAccumulator = match candidate.name_tag == LAUNCHER_CASE_NAME_EXITED && !accumulated.has_exited {
@@ -154,16 +155,18 @@ machine scan_launcher_cases(
             scan_launcher_cases(candidates, candidate_count, candidate_index + 1u64, next_accumulated)
         },
         false -> accumulated
-    }
+    };
+    outcome
 }
 
 public machine admit_launcher_result_shape(
     candidates: @[LauncherCaseCandidate],
     candidate_count: u64
 ) -> LauncherResultShape
-    requires candidate_count <= candidates.length {
+    requires candidate_count <= candidates.length
+{
     let scanned: LauncherCaseAccumulator = scan_launcher_cases(candidates, candidate_count, 0u64, empty_launcher_accumulator());
-    match !scanned.has_exited {
+    let outcome: LauncherResultShape = match !scanned.has_exited {
         true ->
             LauncherResultShape {
                 status: RESULT_SHAPE_MISSING_EXITED,
@@ -230,14 +233,15 @@ public machine admit_launcher_result_shape(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_run_status_case(
     shape: LauncherResultShape,
     run_status: u8
 ) -> u64 {
-    match run_status == RUN_STATUS_EXITED {
+    let outcome: u64 = match run_status == RUN_STATUS_EXITED {
         true -> shape.exited_case,
         false ->
             match run_status == RUN_STATUS_START_FAILED {
@@ -248,7 +252,8 @@ public machine select_run_status_case(
                         false -> shape.timeout_case
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_borrowed_byte_elements(
@@ -259,8 +264,9 @@ machine scan_borrowed_byte_elements(
 ) -> u8
     requires element_count <= elements.length
     requires element_index <= element_count
-    terminates by element_count - element_index {
-    match element_index < element_count {
+    terminates by element_count - element_index
+{
+    let outcome: u8 = match element_index < element_count {
         true -> {
             let element: BorrowedByteElementSummary = elements[element_index];
             match !element.is_bytes || element.fixed_index != element_index {
@@ -273,7 +279,8 @@ machine scan_borrowed_byte_elements(
             }
         },
         false -> BYTE_VIEWS_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_borrowed_byte_views(
@@ -287,13 +294,15 @@ public machine validate_borrowed_byte_views(
     maximum_items: u64,
     maximum_total_bytes: u64
 ) -> u8
-    requires element_count <= elements.length {
-    match argument_index != expected_argument_index || !is_shared_borrow || !outer_path_is_empty || declared_length != element_count {
+    requires element_count <= elements.length
+{
+    let outcome: u8 = match argument_index != expected_argument_index || !is_shared_borrow || !outer_path_is_empty || declared_length != element_count {
         true -> BYTE_VIEWS_INVALID_ARGUMENT,
         false ->
             match declared_length > maximum_items {
                 true -> BYTE_VIEWS_OVER_LIMIT,
                 false -> scan_borrowed_byte_elements(elements, element_count, 0u64, maximum_total_bytes)
             }
-    }
+    };
+    outcome
 }

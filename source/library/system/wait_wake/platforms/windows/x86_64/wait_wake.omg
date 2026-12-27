@@ -53,7 +53,8 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks? {
+        blocks?
+    {
         let observed: u64 = $word;
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -65,7 +66,8 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
             expected: u64
         ) -> |core_wait|::WaitOutcome
             reaches |core_wait|::WaitWake
-            blocks? {
+            blocks?
+        {
             let compare: u64 = expected;
             let _ok: i32 = blocks? WindowsWaitWakeIo::wait_on_address(word, @compare, 8u64, 4294967295u32);
             |core_wait|::WaitOutcome::Woken
@@ -75,7 +77,8 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
     machine wake_one(
         word: @u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         notify_word(word);
         |core_wait|::WakeCount::Unreported
     }
@@ -84,13 +87,17 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
         word: @u64,
         limit: u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         // Only an unrestricted request permits a broadcast.
-        transition limit == 18446744073709551615u64 {
+        match limit == 18446744073709551615u64 {
             true -> {
                 WindowsWaitWakeIo::wake_by_address_all(word);
-                |core_wait|::WakeCount::Unreported
             },
+            false -> {}
+        };
+        transition limit == 18446744073709551615u64 {
+            true -> |core_wait|::WakeCount::Unreported,
             false -> limited(word, limit)
         }
 
@@ -99,16 +106,16 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
             remaining: u64
         ) -> |core_wait|::WakeCount
             reaches |core_wait|::WaitWake
-            terminates by remaining {
-            transition remaining > 0u64 {
-                true -> {
-                    notify_word(word);
-                    transition remaining == 1u64 {
-                        true -> |core_wait|::WakeCount::Unreported,
-                        false -> limited(word, remaining - 1u64)
-                    }
-                },
-                false -> |core_wait|::WakeCount::Known { count: 0u64 }
+            terminates by remaining
+        {
+            match remaining > 0u64 {
+                true -> notify_word(word),
+                false -> {}
+            };
+            transition {
+                remaining == 0u64 -> |core_wait|::WakeCount::Known { count: 0u64 },
+                remaining == 1u64 -> |core_wait|::WakeCount::Unreported,
+                _ -> limited(word, remaining - 1u64)
             }
         }
     }
@@ -117,7 +124,8 @@ public WindowsWaitWake satisfies |core_wait|::WaitWake {
 machine notify_word(
     word: @u64
 )
-    reaches |core_wait|::WaitWake {
+    reaches |core_wait|::WaitWake
+{
     WindowsWaitWakeIo::wake_by_address_single(word);
 }
 
@@ -127,7 +135,8 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks? {
+        blocks?
+    {
         let observed: u64 = word.load(Receive);
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -139,7 +148,8 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             expected: u64
         ) -> |core_wait|::WaitOutcome
             reaches |core_wait|::WaitWake
-            blocks? {
+            blocks?
+        {
             let compare: u64 = expected;
             let _ok: i32 = blocks? WindowsWaitWakeIo::atomic_wait_on_address(word, @compare, 8u64, 4294967295u32);
             |core_wait|::WaitOutcome::Woken
@@ -149,7 +159,8 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_one(
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         notify_atomic_word(word);
         |core_wait|::WakeCount::Unreported
     }
@@ -158,13 +169,17 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64,
         limit: u64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         // Only an unrestricted request permits a broadcast.
-        transition limit == 18446744073709551615u64 {
+        match limit == 18446744073709551615u64 {
             true -> {
                 WindowsWaitWakeIo::atomic_wake_by_address_all(word);
-                |core_wait|::WakeCount::Unreported
             },
+            false -> {}
+        };
+        transition limit == 18446744073709551615u64 {
+            true -> |core_wait|::WakeCount::Unreported,
             false -> limited(word, limit)
         }
 
@@ -173,16 +188,16 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             remaining: u64
         ) -> |core_wait|::WakeCount
             reaches |core_wait|::WaitWake
-            terminates by remaining {
-            transition remaining > 0u64 {
-                true -> {
-                    notify_atomic_word(word);
-                    transition remaining == 1u64 {
-                        true -> |core_wait|::WakeCount::Unreported,
-                        false -> limited(word, remaining - 1u64)
-                    }
-                },
-                false -> |core_wait|::WakeCount::Known { count: 0u64 }
+            terminates by remaining
+        {
+            match remaining > 0u64 {
+                true -> notify_atomic_word(word),
+                false -> {}
+            };
+            transition {
+                remaining == 0u64 -> |core_wait|::WakeCount::Known { count: 0u64 },
+                remaining == 1u64 -> |core_wait|::WakeCount::Unreported,
+                _ -> limited(word, remaining - 1u64)
             }
         }
     }
@@ -190,7 +205,8 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_all(
         word: @AtomicU64
     ) -> |core_wait|::WakeCount
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         WindowsWaitWakeIo::atomic_wake_by_address_all(word);
         |core_wait|::WakeCount::Unreported
     }
@@ -199,6 +215,7 @@ public WindowsAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
 machine notify_atomic_word(
     word: @AtomicU64
 )
-    reaches |core_wait|::WaitWake {
+    reaches |core_wait|::WaitWake
+{
     WindowsWaitWakeIo::atomic_wake_by_address_single(word);
 }

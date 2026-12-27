@@ -12,7 +12,8 @@ public trait IsaConformanceTests {
 public data IsaConformanceTestFn = machine() crashes? Trap;
 
 public machine run_isa_conformance_test<const Test: IsaConformanceTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -20,8 +21,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -31,7 +33,8 @@ machine require_true(
 
 public machine test_float_result_policy_oracles_inputs_and_mutations()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify form metadata across all 4 FloatResultPolicyForm variants
     let trap_f32: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(0u64);
     let trap_f64: |float_policy|::FloatResultPolicyForm = |float_policy|::form_by_index(1u64);
@@ -131,7 +134,8 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
 
 public machine test_narrow_load_conformance_aarch64_and_x86_64()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. AArch64 narrow-load conformance matching `isa-aarch64/selected_form_encoding/tests.rs` verbatim:
     //    bases: [x0(0), x1(1), x15(15), x28(28)], destination: x2(2),
     //    offsets(w): [0, w, 4095 * w],
@@ -208,7 +212,8 @@ public machine test_narrow_load_conformance_aarch64_and_x86_64()
 
 public machine test_system_call_and_effect_catalog_conformance()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Linux x86_64 arities 0..=6 conformance + Windows x86_64 rejection
     let x64_rows: [|syscall|::SystemCallConstraintRow; 7] = [
         |syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 0u64),
@@ -324,7 +329,8 @@ public machine test_system_call_and_effect_catalog_conformance()
 
 public machine test_wired_all_isa_conformance_entrypoints()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let form: |float_policy|::FloatResultPolicyForm = |entry|::isa_conformance_float_form_by_index(0u64);
     require_true(|entry|::isa_conformance_float_form_is_binary32(form));
     require_true(|entry|::isa_conformance_target_architecture(|harness|::TARGET_PROFILE_LINUX_X86_64) == |harness|::ARCH_X86_64);
@@ -341,7 +347,8 @@ public machine test_wired_all_isa_conformance_entrypoints()
 
 public machine test_narrow_load_unbounded_slices()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 12 AArch64 base registers (> MAX_NARROW_BASES = 8), 10 width-1 offsets,
     // 10 width-2 offsets, 10 invalid views, and 10 invalid offsets (> 8 each).
     mutable bases: [u16; 12] = [
@@ -456,15 +463,16 @@ machine fill_general_effect_rows(
     index: u64
 )
     requires rows.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         true -> {
             rows[index].constraint_family = |harness|::CONSTRAINT_FAMILY_GENERAL;
             rows[index].constraint_variant = index as u16;
             fill_general_effect_rows(rows, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_general_foreign_families(
@@ -472,19 +480,21 @@ machine fill_general_foreign_families(
     index: u64
 )
     requires families.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         true -> {
             families[index] = |harness|::CONSTRAINT_FAMILY_GENERAL;
             fill_general_foreign_families(families, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_system_call_effects_unbounded_slices()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24 declarations (> MAX_CATALOG_DECLARATIONS = 16) and 24 non-Linux normalized
     // foreign families (> 16), with syscall declarations placed past slot 16.
     mutable declarations: [|syscall|::MachineEffectDeclaration; 24];
@@ -632,7 +642,8 @@ public machine test_system_call_effects_unbounded_slices()
 
 public machine test_isa_conformance_hardening_rejections()
     satisfies IsaConformanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unknown target profile in summarize_conformance_suite cannot report all_passed.
     let pass_v: |harness|::ConformanceVerdict = |harness|::verdict_pass(1u64, 1u64);
     let unknown_summary: |harness|::ConformanceSuiteSummary = |harness|::summarize_conformance_suite(99u8, pass_v, pass_v, pass_v, pass_v);

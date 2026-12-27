@@ -20,5 +20,5 @@ machine run_outer(outer: Outer) -> u64 {
 
 public machine main() -> u8 {
     let o: Outer = Outer { inner: Inner { count: 3u64 } };
-    match run_outer(o) == 3u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match run_outer(o) == 3u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

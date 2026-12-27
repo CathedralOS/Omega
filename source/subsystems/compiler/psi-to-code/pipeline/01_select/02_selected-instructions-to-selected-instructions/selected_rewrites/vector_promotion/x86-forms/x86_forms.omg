@@ -72,7 +72,7 @@ public machine x86_has_feature(
 public machine is_decrement_by_one(
     row: X86InstRow
 ) -> bool8 {
-    match row.kind {
+    let outcome: bool8 = match row.kind {
         10u8 ->
             match row.is_unsigned_imm {
                 true -> row.imm_u64 == 1u64,
@@ -80,7 +80,8 @@ public machine is_decrement_by_one(
             },
         11u8 -> !row.is_unsigned_imm && row.imm_i64 == -1i64,
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `x86_forms.rs::match_blsr_pair`: detects `t = x - 1; d = x & t`
@@ -97,7 +98,7 @@ public machine match_blsr_pair(
     };
     let shape_ok: bool8 = is_decrement_by_one(first) && second.kind == X86_KIND_BITWISE_AND_I64 && first.operand_count == 2u8 && second.operand_count == 3u8
         && first.op0_vreg != first.op1_vreg;
-    match !shape_ok {
+    let outcome: BlsrPairMatch = match !shape_ok {
         true -> none,
         false -> {
             let source: u32 = first.op0_vreg;
@@ -113,7 +114,8 @@ public machine match_blsr_pair(
                 false -> none
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine block_has_blsr_pair(
@@ -126,15 +128,17 @@ public machine block_has_blsr_pair(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match items.length < 2u64 || idx >= items.length - 1u64 {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match items.length < 2u64 || idx >= items.length - 1u64 {
             true -> false,
             false ->
                 match match_blsr_pair(items[idx], items[idx + 1u64]).matched {
                     true -> true,
                     false -> scan_pairs(items, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -142,18 +146,20 @@ public machine needs_sse2_fallback(
     rows: @[X86InstRow],
     features: u32
 ) -> bool8 {
-    match x86_has_feature(features, X86_FEAT_AVX) {
+    let outcome: bool8 = match x86_has_feature(features, X86_FEAT_AVX) {
         true -> false,
         false -> scan_sse2(rows, 0u64)
-    }
+    };
+    outcome
 
     machine scan_sse2(
         items: @[X86InstRow],
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let kind: u8 = items[idx].kind;
@@ -163,22 +169,24 @@ public machine needs_sse2_fallback(
                     false -> scan_sse2(items, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine has_x86_form_candidate(
     rows: @[X86InstRow]
 ) -> bool8 {
-    match block_has_blsr_pair(rows) {
+    let outcome: bool8 = match block_has_blsr_pair(rows) {
         true -> true,
         false -> scan_any(rows, 0u64)
-    }
+    };
+    outcome
 
     machine is_candidate_kind(
         kind: u8
     ) -> bool8 {
-        match kind {
+        transition kind {
             1u8 -> true,
             2u8 -> true,
             3u8 -> true,
@@ -197,15 +205,17 @@ public machine has_x86_form_candidate(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false ->
                 match is_candidate_kind(items[idx].kind) {
                     true -> true,
                     false -> scan_any(items, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -227,15 +237,17 @@ public machine block_needs_x86_form_rewrite(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false ->
                 match items[idx].kind == k0 || items[idx].kind == k1 {
                     true -> true,
                     false -> has_kind_pair(items, k0, k1, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_vex_shift(
@@ -243,8 +255,9 @@ public machine block_needs_x86_form_rewrite(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let kind: u8 = items[idx].kind;
@@ -254,7 +267,8 @@ public machine block_needs_x86_form_rewrite(
                     false -> has_vex_shift(items, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,8 +331,9 @@ public machine plan_x86_form_block_rewrite(
         idx: u64
     ) -> bool8
         requires idx <= items.length
-        terminates by items.length - idx {
-        match idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: bool8 = match idx >= items.length {
             true -> false,
             false -> {
                 let kind: u8 = items[idx].kind;
@@ -327,7 +342,8 @@ public machine plan_x86_form_block_rewrite(
                     false -> any_kind(items, k0, k1, k2, idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rewrite_single_kind(
@@ -337,7 +353,7 @@ public machine plan_x86_form_block_rewrite(
         vex: bool8,
         sse2: bool8
     ) -> u8 {
-        match kind {
+        let outcome: u8 = match kind {
             1u8 ->
                 match tzcnt {
                     true -> X86_KIND_BMI1_TZCNT_U64,
@@ -379,7 +395,8 @@ public machine plan_x86_form_block_rewrite(
                     false -> kind
                 },
             _ -> kind
-        }
+        };
+        outcome
     }
 
     machine can_fold_blsr(
@@ -397,7 +414,7 @@ public machine plan_x86_form_block_rewrite(
         let pair: BlsrPairMatch = match_blsr_pair(first, second);
         let temp_idx: u64 = pair.temp_vreg as u64;
         let counts_ok: bool8 = temp_idx < uses.length && temp_idx < defs.length && uses[temp_idx] == 1u32 && defs[temp_idx] == 1u32;
-        match pair.matched && counts_ok && !first.has_fixed_view && !second.has_fixed_view {
+        transition pair.matched && counts_ok && !first.has_fixed_view && !second.has_fixed_view {
             true -> pair,
             false -> none
         }
@@ -419,8 +436,9 @@ public machine plan_x86_form_block_rewrite(
         expand_pairs: bool8
     ) -> X86BlockRewritePlan
         requires items.length <= dst.length && idx <= items.length && out_len <= idx
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: X86BlockRewritePlan = match idx >= items.length {
             true ->
                 X86BlockRewritePlan {
                     changed: true,
@@ -494,6 +512,7 @@ public machine plan_x86_form_block_rewrite(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -10,12 +10,12 @@ machine fill(
 ) -> u8
     requires count <= 4u64
     reaches none {
-    transition count == 0u64 {
+    let outcome: u8 = match count == 0u64 {
         true -> 0u8,
         _ -> {
             let top: u64 = count - 1u64;
             work.length = count;
-            transition skip {
+            match skip {
                 true -> {
                     work.length = top;
                     0u8
@@ -27,7 +27,8 @@ machine fill(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

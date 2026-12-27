@@ -29,7 +29,7 @@ public machine encode(
 ) -> |wire|::WireCursor {
     let start: u64 = contract.target.start;
     let size: u64 = contract.target.len;
-    transition {
+    let outcome: |wire|::WireCursor = match {
         size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
         start > text.length || size > text.length - start -> |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
         !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_UTF8, offset: offset },
@@ -42,7 +42,8 @@ public machine encode(
             let application: |wire|::WireCursor = |wire|::write_u32_le(output, declaration.offset, contract.schema_application);
             |wire|::copy_bytes_loop(output, application.offset, @contract.physical_source_digest[..], 0)
         }
-    }
+    };
+    outcome
 }
 
 public machine decode(
@@ -52,7 +53,7 @@ public machine decode(
     let length: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     let start: u64 = length.offset;
     let size: u64 = length.value as u64;
-    transition {
+    let outcome: Decoded = match {
         length.code != |wire|::OK -> Decoded { code: length.code, offset: offset, .. },
         size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> Decoded { code: |wire|::ERR_STRING_TOO_LONG, offset: offset, .. },
         start > 18446744073709551615u64 - size || start > input.length || size > input.length - start ->
@@ -61,7 +62,7 @@ public machine decode(
         _ -> {
             let end: u64 = start + size;
             let entry: |wire|::ReadU64 = |wire|::read_u64_le(input, end);
-            transition {
+            match {
                 entry.code != |wire|::OK -> Decoded { code: entry.code, offset: offset, .. },
                 entry.value == 0 -> Decoded { code: |wire|::ERR_ZERO_IDENTITY, offset: offset, .. },
                 end > 18446744073709551615u64 - FIXED_FIELDS || end > input.length || FIXED_FIELDS > input.length - end ->
@@ -83,5 +84,6 @@ public machine decode(
                 }
             }
         }
-    }
+    };
+    outcome
 }

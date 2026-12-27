@@ -93,14 +93,16 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match count < out.length {
         true -> {
             out[count] = inst;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine make_selected(
@@ -130,7 +132,8 @@ machine make_selected(
 public machine rv_align_up_16(
     bytes: i64
 ) -> i64
-    requires bytes >= 0i64 && bytes <= MAX_CALL_STACK_BYTES {
+    requires bytes >= 0i64 && bytes <= MAX_CALL_STACK_BYTES
+{
     let remaining: i64 = bytes % 16i64;
     transition remaining == 0i64 {
         true -> bytes,
@@ -175,7 +178,7 @@ const SYSCALL_UNSUPPORTED_ARGS: u8 = 0u8;
 public machine rv_syscall_expected_arguments(
     number: i64
 ) -> u8 {
-    match number {
+    transition number {
         64i64 -> 3u8,
         93i64 -> 1u8,
         94i64 -> 1u8,
@@ -190,12 +193,12 @@ public machine rv_scalar_location(
     stack_byte_offset: u32,
     value_byte_offset: u32
 ) -> RvScalarLocation {
-    transition value_byte_offset != 0u32 {
+    let outcome: RvScalarLocation = match value_byte_offset != 0u32 {
         true -> RvScalarLocation { stack_offset: 0i64, kind: SCALAR_LOC_INVALID, reg_num: 0u8 },
         false ->
             match loc_kind {
                 0u8 -> {
-                    transition reg_num >= |enc|::RV_A0 && reg_num <= |enc|::RV_A7 {
+                    match reg_num >= |enc|::RV_A0 && reg_num <= |enc|::RV_A7 {
                         true -> RvScalarLocation {
                                 stack_offset: 0i64,
                                 kind: SCALAR_LOC_INT_REG,
@@ -205,7 +208,7 @@ public machine rv_scalar_location(
                     }
                 },
                 1u8 -> {
-                    transition reg_num >= |enc|::RV_FA0 && reg_num <= 17u8 {
+                    match reg_num >= |enc|::RV_FA0 && reg_num <= 17u8 {
                         true -> RvScalarLocation {
                                 stack_offset: 0i64,
                                 kind: SCALAR_LOC_FLOAT_REG,
@@ -215,7 +218,7 @@ public machine rv_scalar_location(
                     }
                 },
                 2u8 -> {
-                    transition stack_byte_offset % 8u32 == 0u32 {
+                    match stack_byte_offset % 8u32 == 0u32 {
                         true -> RvScalarLocation {
                                 stack_offset: stack_byte_offset as i64,
                                 kind: SCALAR_LOC_STACK,
@@ -226,29 +229,33 @@ public machine rv_scalar_location(
                 },
                 _ -> RvScalarLocation { stack_offset: 0i64, kind: SCALAR_LOC_INVALID, reg_num: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 machine clamp_stack_bytes(
     value: i64
 ) -> i64
-    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES {
-    transition value < 0i64 {
+    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
+{
+    let outcome: i64 = match value < 0i64 {
         true -> 0i64,
         false -> {
-            transition value > MAX_CALL_STACK_BYTES {
+            match value > MAX_CALL_STACK_BYTES {
                 true -> MAX_CALL_STACK_BYTES,
                 false -> value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine max_i64(
     left: i64,
     right: i64
 ) -> i64
-    ensures result >= left && result >= right && (result == left || result == right) {
+    ensures result >= left && result >= right && (result == left || result == right)
+{
     transition left >= right {
         true -> left,
         false -> right
@@ -259,8 +266,9 @@ machine max_i64(
 public machine rv_outgoing_stack_end(
     loc: RvAbiLocation
 ) -> i64
-    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES {
-    match loc.kind {
+    ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
+{
+    let outcome: i64 = match loc.kind {
         2u8 -> {
             let slot_size: i64 = match loc.byte_size > 8u32 {
                 true -> loc.byte_size as i64,
@@ -280,7 +288,8 @@ public machine rv_outgoing_stack_end(
             clamp_stack_bytes(max_i64(ptr_end, copy_end))
         },
         _ -> 0i64
-    }
+    };
+    outcome
 }
 
 machine outgoing_stack_area_loop(
@@ -291,15 +300,17 @@ machine outgoing_stack_area_loop(
 ) -> i64
     requires count <= locations.length && index <= count && max_end >= 0i64 && max_end <= MAX_CALL_STACK_BYTES
     ensures result >= 0i64 && result <= MAX_CALL_STACK_BYTES
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: i64 = match index >= count {
         true -> max_end,
         false -> {
             let end: i64 = rv_outgoing_stack_end(locations[index]);
             let next_max: i64 = max_i64(max_end, end);
             outgoing_stack_area_loop(locations, index + 1u64, count, next_max)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of outgoing stack area calculation in `selection/calls.rs::call`:
@@ -308,7 +319,8 @@ public machine rv_outgoing_stack_area_bytes(
     locations: @[RvAbiLocation],
     count: u64
 ) -> i64
-    requires count <= locations.length {
+    requires count <= locations.length
+{
     let max_end: i64 = outgoing_stack_area_loop(locations, 0u64, count, 0i64);
     rv_align_up_16(max_end)
 }
@@ -323,16 +335,18 @@ public machine rv_select_outgoing_scalar_into(
     is_signed: bool8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
-    transition bits == 32u8 && !is_signed {
+    let outcome: u64 = match bits == 32u8 && !is_signed {
         true -> {
             let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, temp, source, zero, 0i64, 32u8, 0u8));
             push_selected(out, c1, make_selected(|prog|::OP_SHIFT_RIGHT, dest, temp, zero, 0i64, 32u8, 1u8))
         },
         false -> push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, dest, source, zero, 0i64, 0u8, 0u8))
-    }
+    };
+    outcome
 }
 
 machine store_chunk_bytes_loop(
@@ -345,8 +359,9 @@ machine store_chunk_bytes_loop(
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && byte_idx <= byte_size && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
     ensures result <= out.length
-    terminates by byte_size - byte_idx {
-    transition byte_idx >= byte_size {
+    terminates by byte_size - byte_idx
+{
+    let outcome: u64 = match byte_idx >= byte_size {
         true -> count,
         false -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -359,7 +374,8 @@ machine store_chunk_bytes_loop(
             };
             store_chunk_bytes_loop(out, c2, base, offset, byte_idx + 1u32, byte_size)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/calls.rs::store_chunk_from_int`.
@@ -372,10 +388,11 @@ public machine rv_select_store_chunk_from_int_into(
     byte_size: u32
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let third: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_THIRD);
-    match byte_size {
+    let outcome: u64 = match byte_size {
         0u32 -> count,
         8u32 -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, base, source, offset, |enc|::ACCESS_DOUBLE, 0u8)),
         4u32 -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, base, source, offset, |enc|::ACCESS_WORD, 0u8)),
@@ -385,7 +402,8 @@ public machine rv_select_store_chunk_from_int_into(
             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, third, source, zero, 0i64, 0u8, 0u8));
             store_chunk_bytes_loop(out, c1, base, offset, 0u32, byte_size)
         }
-    }
+    };
+    outcome
 }
 
 machine load_chunk_bytes_rev_loop(
@@ -399,8 +417,9 @@ machine load_chunk_bytes_rev_loop(
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && remaining <= byte_size && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
     ensures result <= out.length
-    terminates by remaining {
-    transition remaining == 0u32 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u32 {
         true -> count,
         false -> {
             let byte_idx: u32 = remaining - 1u32;
@@ -415,7 +434,8 @@ machine load_chunk_bytes_rev_loop(
             let c3: u64 = push_selected(out, c2, make_selected(OP_BINARY_OR, dest, dest, third, 0i64, |enc|::ALU_OR, 0u8));
             load_chunk_bytes_rev_loop(out, c3, dest, base, offset, byte_idx, byte_size)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `selection/calls.rs::load_chunk_to_int`.
@@ -430,10 +450,11 @@ public machine rv_select_load_chunk_to_int_into(
     byte_size: u32
 ) -> u64
     requires count <= out.length && byte_size <= 8u32 && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let same_reg: bool8 = dest.kind == base.kind && dest.reg_num == base.reg_num && dest.value_id == base.value_id;
-    match byte_size {
+    let outcome: u64 = match byte_size {
         0u32 -> count,
         8u32 -> push_selected(out, count, make_selected(|bnd|::OP_LOAD, dest, base, zero, offset, |enc|::ACCESS_DOUBLE, 0u8)),
         4u32 -> push_selected(out, count, make_selected(|bnd|::OP_LOAD, dest, base, zero, offset, |enc|::ACCESS_WORD, 0u8)),
@@ -451,7 +472,8 @@ public machine rv_select_load_chunk_to_int_into(
                     load_chunk_bytes_rev_loop(out, c1, dest, base, offset, byte_size, byte_size)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/calls.rs::parameter` for float and integer scalar parameters.
@@ -466,12 +488,13 @@ public machine rv_select_scalar_parameter_into(
     loc: RvScalarLocation
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let fp: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_FP);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let destination: |bnd|::RvRegSpec = value_reg(dest_value_id);
-    transition is_float {
+    let outcome: u64 = match is_float {
         true ->
             match loc.kind {
                 2u8 -> |prog|::rv_select_float_copy_into(out, count, destination, fixed_float_reg(loc.reg_num)),
@@ -491,7 +514,8 @@ public machine rv_select_scalar_parameter_into(
                 },
                 _ -> count
             }
-    }
+    };
+    outcome
 }
 
 machine make_slot_selected(
@@ -527,31 +551,32 @@ machine copy_tail_into(
 ) -> u64
     requires count <= out.length && remaining <= 64u32 && offset >= 0i64 && offset <= 64i64 && offset + (remaining as i64) <= 64i64
     ensures result <= out.length
-    terminates by remaining {
+    terminates by remaining
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let third: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_THIRD);
-    transition remaining >= 8u32 {
+    let outcome: u64 = match remaining >= 8u32 {
         true -> {
             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, |enc|::ACCESS_DOUBLE, 0u8));
             let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, |enc|::ACCESS_DOUBLE, 0u8));
             copy_tail_into(out, c2, destination, source, offset + 8i64, remaining - 8u32)
         },
         false -> {
-            transition remaining >= 4u32 {
+            match remaining >= 4u32 {
                 true -> {
                     let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, |enc|::ACCESS_WORD, 0u8));
                     let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, |enc|::ACCESS_WORD, 0u8));
                     copy_tail_into(out, c2, destination, source, offset + 4i64, remaining - 4u32)
                 },
                 false -> {
-                    transition remaining >= 2u32 {
+                    match remaining >= 2u32 {
                         true -> {
                             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, |enc|::ACCESS_HALF, 0u8));
                             let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, |enc|::ACCESS_HALF, 0u8));
                             copy_tail_into(out, c2, destination, source, offset + 2i64, remaining - 2u32)
                         },
                         false -> {
-                            transition remaining >= 1u32 {
+                            match remaining >= 1u32 {
                                 true -> {
                                     let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, |enc|::ACCESS_BYTE, 0u8));
                                     push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, |enc|::ACCESS_BYTE, 0u8))
@@ -563,7 +588,8 @@ machine copy_tail_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine structural_param_locs_loop(
@@ -575,8 +601,9 @@ machine structural_param_locs_loop(
 ) -> u64
     requires count <= out.length && loc_count <= locations.length && index <= loc_count
     ensures result <= out.length
-    terminates by loc_count - index {
-    transition index >= loc_count {
+    terminates by loc_count - index
+{
+    let outcome: u64 = match index >= loc_count {
         true -> count,
         false -> {
             let loc: RvAbiLocation = locations[index];
@@ -607,7 +634,8 @@ machine structural_param_locs_loop(
             };
             structural_param_locs_loop(out, c1, locations, index + 1u64, loc_count)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/calls.rs::Selector::structural_parameter`.
@@ -619,8 +647,9 @@ public machine rv_select_structural_parameter_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length {
-    transition loc_count == 0u64 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match loc_count == 0u64 {
         true -> count,
         false -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -628,7 +657,7 @@ public machine rv_select_structural_parameter_into(
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
             let first: RvAbiLocation = locations[0u64];
-            transition loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
+            match loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
                 true ->
                     match first.indirect_pointer_on_stack {
                         false ->
@@ -645,7 +674,8 @@ public machine rv_select_structural_parameter_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/calls.rs::Selector::return_value` for scalar & unit returns.
@@ -658,17 +688,19 @@ public machine rv_select_return_scalar_into(
     is_signed: bool8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let first_arg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
     let fa0: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FA0);
     let source: |bnd|::RvRegSpec = value_reg(src_value_id);
-    match ret_kind {
+    let outcome: u64 = match ret_kind {
         0u8 -> push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, first_arg, zero, zero, 0i64, 0u8, 0u8)),
         1u8 -> |prog|::rv_select_float_copy_into(out, count, fa0, source),
         2u8 -> rv_select_outgoing_scalar_into(out, count, first_arg, source, int_bits, is_signed),
         _ -> count
-    }
+    };
+    outcome
 }
 
 machine return_structural_locs_loop(
@@ -680,8 +712,9 @@ machine return_structural_locs_loop(
 ) -> u64
     requires count <= out.length && loc_count <= locations.length && index <= loc_count
     ensures result <= out.length
-    terminates by loc_count - index {
-    transition index >= loc_count {
+    terminates by loc_count - index
+{
+    let outcome: u64 = match index >= loc_count {
         true -> count,
         false -> {
             let loc: RvAbiLocation = locations[index];
@@ -702,7 +735,8 @@ machine return_structural_locs_loop(
             };
             return_structural_locs_loop(out, c1, locations, index + 1u64, loc_count)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `selection/calls.rs::Selector::return_structural_place`.
@@ -716,18 +750,19 @@ public machine rv_select_return_structural_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let first_arg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
     let second: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
-    transition loc_count == 0u64 {
+    let outcome: u64 = match loc_count == 0u64 {
         true -> push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, first_arg, zero, zero, 0i64, 0u8, 0u8)),
         false -> {
             let first: RvAbiLocation = locations[0u64];
-            transition loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
+            match loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
                 true -> {
                     let c1: u64 = push_selected(out, count, make_slot_selected(|bnd|::OP_LOAD_LOCAL, first_arg, zero, zero, sret_slot, 0u8, 0u8));
-                    transition first.byte_size <= 64u32 {
+                    match first.byte_size <= 64u32 {
                         true -> copy_tail_into(out, c1, first_arg, second, 0i64, first.byte_size),
                         false -> c1
                     }
@@ -735,7 +770,8 @@ public machine rv_select_return_structural_into(
                 false -> return_structural_locs_loop(out, count, locations, 0u64, loc_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized outgoing scalar argument marshaling in `selection/calls.rs::call`.
@@ -751,12 +787,13 @@ public machine rv_select_call_scalar_arg_into(
     loc: RvScalarLocation
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let sp: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_SP);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let source: |bnd|::RvRegSpec = value_reg(src_value_id);
-    transition is_float {
+    let outcome: u64 = match is_float {
         true ->
             match loc.kind {
                 2u8 -> |prog|::rv_select_float_copy_into(out, count, fixed_float_reg(loc.reg_num), source),
@@ -771,7 +808,7 @@ public machine rv_select_call_scalar_arg_into(
             match loc.kind {
                 1u8 -> rv_select_outgoing_scalar_into(out, count, fixed_int_reg(loc.reg_num), source, int_bits, is_signed),
                 3u8 -> {
-                    transition int_bits == 32u8 && !is_signed {
+                    match int_bits == 32u8 && !is_signed {
                         true -> {
                             let c1: u64 = rv_select_outgoing_scalar_into(out, count, temp, source, int_bits, is_signed);
                             push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, sp, temp, loc.stack_offset, |enc|::ACCESS_DOUBLE, 0u8))
@@ -781,7 +818,8 @@ public machine rv_select_call_scalar_arg_into(
                 },
                 _ -> count
             }
-    }
+    };
+    outcome
 }
 
 machine call_structural_arg_locs_loop(
@@ -793,8 +831,9 @@ machine call_structural_arg_locs_loop(
 ) -> u64
     requires count <= out.length && loc_count <= locations.length && index <= loc_count
     ensures result <= out.length
-    terminates by loc_count - index {
-    transition index >= loc_count {
+    terminates by loc_count - index
+{
+    let outcome: u64 = match index >= loc_count {
         true -> count,
         false -> {
             let loc: RvAbiLocation = locations[index];
@@ -825,7 +864,8 @@ machine call_structural_arg_locs_loop(
             };
             call_structural_arg_locs_loop(out, c1, locations, index + 1u64, loc_count)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `selection/calls.rs::Selector::marshal_structural_argument`
@@ -837,8 +877,9 @@ public machine rv_select_marshal_structural_arg_into(
     loc_count: u64
 ) -> u64
     requires count <= out.length && loc_count <= locations.length
-    ensures result <= out.length {
-    transition loc_count == 0u64 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match loc_count == 0u64 {
         true -> count,
         false -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -846,7 +887,7 @@ public machine rv_select_marshal_structural_arg_into(
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
             let first: RvAbiLocation = locations[0u64];
-            transition loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
+            match loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
                 true ->
                     match first.has_copy_stack_offset {
                         true -> {
@@ -855,7 +896,7 @@ public machine rv_select_marshal_structural_arg_into(
                             match first.indirect_pointer_on_stack {
                                 false -> {
                                     let target_reg: |bnd|::RvRegSpec = fixed_int_reg(first.reg_num);
-                                    transition inline_copy {
+                                    match inline_copy {
                                         true -> {
                                             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, target_reg, sp, zero, copy_off, 0u8, 0u8));
                                             copy_tail_into(out, c1, target_reg, second, 0i64, first.byte_size)
@@ -903,7 +944,8 @@ public machine rv_select_marshal_structural_arg_into(
                 false -> call_structural_arg_locs_loop(out, count, locations, 0u64, loc_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of call site frame adjust + optional `sret` `a0` + `OP_CALL` + frame restore in `selection/calls.rs::call`.
@@ -916,7 +958,8 @@ public machine rv_select_call_site_into(
     sret_local_slot: u64
 ) -> u64
     requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= MAX_CALL_STACK_BYTES
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let sp: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_SP);
     let first_arg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
@@ -929,10 +972,11 @@ public machine rv_select_call_site_into(
         false -> c1
     };
     let c3: u64 = push_selected(out, c2, make_slot_selected(OP_CALL, zero, zero, zero, callee_machine_id, 0u8, 0u8));
-    match stack_bytes > 0i64 {
+    let outcome: u64 = match stack_bytes > 0i64 {
         true -> push_selected(out, c3, make_selected(|bnd|::OP_ADD_IMM, sp, sp, zero, stack_bytes, 0u8, 0u8)),
         false -> c3
-    }
+    };
+    outcome
 }
 
 // 1:1 port of scalar & structural call result reception in `selection/calls.rs::call`.
@@ -948,20 +992,21 @@ public machine rv_select_call_result_into(
     structural_loc_count: u64
 ) -> u64
     requires count <= out.length && structural_loc_count <= structural_locs.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let first_arg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
     let fa0: |bnd|::RvRegSpec = fixed_float_reg(|enc|::RV_FA0);
     let second: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_SECOND);
-    match ret_kind {
+    let outcome: u64 = match ret_kind {
         1u8 -> |prog|::rv_select_float_copy_into(out, count, value_reg(dest_value_id), fa0),
         2u8 -> |prog|::rv_select_normalize_into(out, count, value_reg(dest_value_id), first_arg, int_bits, is_signed),
         _ -> {
-            transition structural_loc_count == 0u64 {
+            match structural_loc_count == 0u64 {
                 true -> count,
                 false -> {
                     let first: RvAbiLocation = structural_locs[0u64];
-                    transition structural_loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
+                    match structural_loc_count == 1u64 && first.kind == ABI_LOC_INDIRECT {
                         true -> count,
                         false -> {
                             let c1: u64 = push_selected(out, count, make_slot_selected(|bnd|::OP_ADDRESS_LOCAL, second, zero, zero, result_slot, 0u8, 0u8));
@@ -971,7 +1016,8 @@ public machine rv_select_call_result_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Linux RV64 `ecall` emission in `selection/calls.rs::Selector::syscall`
@@ -993,9 +1039,10 @@ public machine rv_select_syscall_into(
     bounds_label_id: u64
 ) -> u64
     requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= MAX_CALL_STACK_BYTES
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let expected: u8 = rv_syscall_expected_arguments(syscall_number);
-    transition expected == 0u8 {
+    let outcome: u64 = match expected == 0u8 {
         true -> count,
         false -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -1052,5 +1099,6 @@ public machine rv_select_syscall_into(
                 false -> c5
             }
         }
-    }
+    };
+    outcome
 }

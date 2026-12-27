@@ -14,7 +14,7 @@ public machine matches(
     boundary: @|calling|::BoundaryMachineRow,
     body: @|contracts|::MachineContractSummary
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         boundary.scalar_parameter_count != body.scalar_parameter_count || boundary.structural_parameter_count != body.structural_parameter_count -> false,
         body.erased_scalar_formal_count != 0 || body.erased_proof_formal_count != 0 -> false,
         boundary.result_tag != body.result_tag || boundary.end > bytes.length || body.end > bytes.length -> false,
@@ -30,7 +30,8 @@ public machine matches(
                 true
             ) && result(required, boundary.result_start, actual, body.result_start, body.result_tag)
         }
-    }
+    };
+    outcome
 }
 
 machine same_type(
@@ -50,7 +51,7 @@ machine parameters(
 ) -> bool8 {
     mutable first: |wire|::WireReader = |wire|::WireReader { offset: left };
     mutable second: |wire|::WireReader = |wire|::WireReader { offset: right };
-    transition count == 0 {
+    let outcome: bool8 = match count == 0 {
         true -> true,
         false -> {
             let total_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable first, required, 1);
@@ -65,7 +66,8 @@ machine parameters(
                 0
             )
         }
-    }
+    };
+    outcome
 
     machine pairs(
         required: @[u8],
@@ -77,8 +79,9 @@ machine parameters(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
             true -> true,
             false -> {
                 let ok: bool8 = match structural {
@@ -97,12 +100,13 @@ machine parameters(
                         )
                     }
                 };
-                transition ok {
+                match ok {
                     false -> false,
                     true -> pairs(required, left, actual, right, count, structural, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -115,13 +119,13 @@ machine result(
 ) -> bool8 {
     mutable first: |wire|::WireReader = |wire|::WireReader { offset: left };
     mutable second: |wire|::WireReader = |wire|::WireReader { offset: right };
-    transition {
+    let outcome: bool8 = match {
         tag == |tags|::CALL_RESULT_UNIT -> true,
         left >= required.length || right >= actual.length || required[left] != tag || actual[right] != tag -> false,
         _ -> {
             first.offset = left + 1;
             second.offset = right + 1;
-            transition {
+            match {
                 tag == |tags|::CALL_RESULT_SCALAR -> {
                     let first_value: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable first, required);
                     let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable first, required);
@@ -141,5 +145,6 @@ machine result(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

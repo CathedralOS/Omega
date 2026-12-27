@@ -43,8 +43,9 @@ public data DynamicInstalledSourcesOutcome {
 public machine allocate_dynamic_installed_sources(
     initial_bytes: u64
 ) -> DynamicInstalledSourcesOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<u8>(initial_bytes) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DynamicInstalledSourcesOutcome = match |dynamic_buffer|::allocate::<u8>(initial_bytes) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicInstalledSourcesOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
             DynamicInstalledSourcesOutcome::Ok {
@@ -54,13 +55,15 @@ public machine allocate_dynamic_installed_sources(
                     calling_page_dirty: false
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_dynamic_installed_sources(
     sources: DynamicInstalledSources
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { contracts as _, bytes, calling_page_dirty as _ } = move sources;
     |dynamic_buffer|::release::<u8>(move bytes);
 }
@@ -73,8 +76,9 @@ public machine append_dynamic_installed_target(
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
+    crashes? Trap
+{
+    let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
             let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@sources.bytes);
@@ -94,7 +98,7 @@ public machine append_dynamic_installed_target(
                 @mutable workspace.storage,
                 @mutable workspace.names
             );
-            transition binding in |vocabulary|::Binding::Bound {
+            match binding in |vocabulary|::Binding::Bound {
                 false -> false,
                 true ->
                     append_projection(
@@ -108,7 +112,8 @@ public machine append_dynamic_installed_target(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public data InstalledProjection [linear] {
@@ -139,17 +144,18 @@ data SmallProjectionFieldsOutcome {
 
 machine small_projection_fields_create(
 ) -> SmallProjectionFieldsOutcome
-    reaches |vm|::OsPageMemory {
-    transition |projection|::local_surface_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SmallProjectionFieldsOutcome = match |projection|::local_surface_create() {
         |projection|::LocalSurfaceCreateOutcome::Failed -> SmallProjectionFieldsOutcome::Failed,
         |projection|::LocalSurfaceCreateOutcome::Ok { surface } -> {
-            transition |identity|::names_create() {
+            match |identity|::names_create() {
                 |identity|::NamesCreateOutcome::Failed -> {
                     |projection|::local_surface_release(move surface);
                     SmallProjectionFieldsOutcome::Failed
                 },
                 |identity|::NamesCreateOutcome::Ok { names } -> {
-                    transition |syntax|::parsed_text_create() {
+                    match |syntax|::parsed_text_create() {
                         |syntax|::ParsedTextCreateOutcome::Failed -> {
                             |identity|::names_release(move names);
                             |projection|::local_surface_release(move surface);
@@ -167,17 +173,19 @@ machine small_projection_fields_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine installed_projection_create(
 ) -> InstalledProjectionCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition small_projection_fields_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: InstalledProjectionCreateOutcome = match small_projection_fields_create() {
         SmallProjectionFieldsOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
         SmallProjectionFieldsOutcome::Ok { fields } -> {
             let { surface, names, calling_page } = move fields;
-            transition |frontend|::workspace_create() {
+            match |frontend|::workspace_create() {
                 |frontend|::WorkspaceCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move calling_page);
                     |identity|::names_release(move names);
@@ -185,7 +193,7 @@ public machine installed_projection_create(
                     InstalledProjectionCreateOutcome::Failed
                 },
                 |frontend|::WorkspaceCreateOutcome::Ok { workspace as candidates } -> {
-                    transition |storage_parent|::page_create() {
+                    match |storage_parent|::page_create() {
                         |storage_parent|::PageCreateOutcome::Failed -> {
                             |frontend|::workspace_release(move candidates);
                             |syntax|::parsed_text_release(move calling_page);
@@ -194,7 +202,7 @@ public machine installed_projection_create(
                             InstalledProjectionCreateOutcome::Failed
                         },
                         |storage_parent|::PageCreateOutcome::Ok { page as storage } -> {
-                            transition |plans|::shapes_create() {
+                            match |plans|::shapes_create() {
                                 |plans|::ShapesCreateOutcome::Failed -> {
                                     |storage_parent|::page_release(move storage);
                                     |frontend|::workspace_release(move candidates);
@@ -221,13 +229,15 @@ public machine installed_projection_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine installed_projection_release(
     projection: InstalledProjection
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         candidates,
         surface,
@@ -255,8 +265,9 @@ public machine append_installed_target(
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
+    crashes? Trap
+{
+    let outcome: bool8 = match |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
             let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
@@ -275,7 +286,7 @@ public machine append_installed_target(
                 @mutable workspace.storage,
                 @mutable workspace.names
             );
-            transition binding in |vocabulary|::Binding::Bound {
+            match binding in |vocabulary|::Binding::Bound {
                 false -> false,
                 true ->
                     append_projection(
@@ -289,7 +300,8 @@ public machine append_installed_target(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_policy_paged(
@@ -298,7 +310,8 @@ machine check_policy_paged(
     selected_surface: @|projection|::LocalSurface
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types)
 }
 
@@ -312,14 +325,15 @@ machine append_projection(
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let declaration: u64 = names.declaration.length;
     let application: u64 = names.application.length;
     let surface_bytes: @[u8] = |surface_codec|::surface_slice(@names.service);
     let surface: u64 = names.service.length;
     let machine_name: u64 = names.policy_machine.length;
     let entry_name: u64 = names.policy_entry.length;
-    transition selected {
+    let outcome: bool8 = match selected {
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
@@ -353,7 +367,8 @@ machine append_projection(
                     )
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine select_installed_entry(
@@ -363,9 +378,10 @@ public machine select_installed_entry(
     generation: u32,
     workspace: @mutable |frontend|::Workspace
 ) -> |frontend|::Selection
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
-    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
+    let outcome: |frontend|::Selection = match profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
         true ->
             |frontend|::select_owned_entry(
                 profile,
@@ -376,7 +392,8 @@ public machine select_installed_entry(
                 workspace
             ),
         false -> |frontend|::Selection::InvalidSource
-    }
+    };
+    outcome
 }
 
 machine project_installed_entry_paged(
@@ -393,8 +410,9 @@ machine project_installed_entry_paged(
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |vm_pages|::allocate_zeroed::<|plans|::EntryPlanScratch>(1u64) {
+    crashes? Trap
+{
+    let outcome: |vocabulary|::Binding = match |vm_pages|::allocate_zeroed::<|plans|::EntryPlanScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |vocabulary|::Binding::Refused,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable scratch_buf: |vm_pages|::PageBuffer<|plans|::EntryPlanScratch> = move owned;
@@ -420,7 +438,8 @@ machine project_installed_entry_paged(
             |vm_pages|::release_plain::<|plans|::EntryPlanScratch>(move scratch_buf);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine project_installed_entry_with_scratch(
@@ -438,7 +457,8 @@ machine project_installed_entry_with_scratch(
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> |vocabulary|::Binding
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match already_clean {
         true -> {},
         false -> {
@@ -449,14 +469,14 @@ machine project_installed_entry_with_scratch(
         }
     };
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
-    transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
+    let outcome: |vocabulary|::Binding = match profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
         false -> |vocabulary|::Binding::Refused,
         true -> {
             let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
             let input: @[u8] = @bytes[..sources.byte_count];
             let shapes: |driver|::EntryContractSourceFile = |seed|::installed_shapes_file(sources, bytes, profile.entry_contract);
             let complete: bool8 = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
-            transition file.is_selected && complete {
+            match file.is_selected && complete {
                 false -> |vocabulary|::Binding::Refused,
                 true -> {
                     let local: |projection|::Result = |projection|::project_owned_entry(
@@ -472,16 +492,8 @@ machine project_installed_entry_with_scratch(
                         |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
                         _ -> |vocabulary|::Binding::Refused
                     };
-                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(
-                            slot,
-                            sources,
-                            shapes,
-                            input,
-                            generation,
-                            workspace,
-                            surface,
-                            storage
-                        ) || !retain_selected_in(
+                    match binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, shapes, input, generation, workspace, surface, storage)
+                            || !retain_selected_in(
                             slot,
                             @sources.files[..sources.file_count],
                             shapes,
@@ -520,7 +532,8 @@ machine project_installed_entry_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_installed_shapes_in(
@@ -537,7 +550,8 @@ machine bind_installed_shapes_in(
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
     transition records_slots.length > 0u64 {
         true ->
@@ -572,7 +586,8 @@ machine bind_installed_shapes(
     helpers: @mutable |plans|::Shapes
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let records_slots: @[|plans|::RecordPage] = |vm_pages|::as_slice::<|plans|::RecordPage>(@names.records_page);
     transition records_slots.length > 0u64 {
         true ->
@@ -608,7 +623,8 @@ machine retain_selected_in(
     names: @mutable |identity|::Names,
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = workspace.file_index;
     let shapes_start: u64 = shapes.source.offset;
     let shapes_size: u64 = shapes.source.length;
@@ -616,7 +632,7 @@ machine retain_selected_in(
         true -> @input[shapes_start..shapes_start + shapes_size],
         false -> ""
     };
-    transition surface.selection {
+    let outcome: bool8 = match surface.selection {
         |frontend|::Selection::Selected { source_id,.. } ->
             match index < files.length && files[index].source_id == source_id as u64 {
                 true ->
@@ -638,7 +654,8 @@ machine retain_selected_in(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine project_installed_entry(
@@ -654,7 +671,8 @@ public machine project_installed_entry(
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     project_installed_entry_in(slot, sources, bytes, generation, false, workspace, surface, calling_page, helpers, storage, names)
 }
 
@@ -672,7 +690,8 @@ machine project_installed_entry_in(
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match already_clean {
         true -> {},
         false -> {
@@ -683,7 +702,7 @@ machine project_installed_entry_in(
         }
     };
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
-    transition {
+    let outcome: |vocabulary|::Binding = match {
         !profile.has_entry_contract -> |vocabulary|::Binding::Refused,
         sources.byte_count > bytes.length -> |vocabulary|::Binding::Refused,
         sources.file_count > sources.files.length -> |vocabulary|::Binding::Refused,
@@ -693,7 +712,7 @@ machine project_installed_entry_in(
             // Only UEFI has a target-specific helper closure without entry_shapes.omg.
             let shapes: |driver|::EntryContractSourceFile = |seed|::installed_shapes_file(sources, bytes, profile.entry_contract);
             let complete: bool8 = slot.owner == |targets|::PROFILE_UEFI_X64 || shapes.is_selected;
-            transition file.is_selected && complete {
+            match file.is_selected && complete {
                 false -> |vocabulary|::Binding::Refused,
                 true -> {
                     let local: |projection|::Result = |projection|::project_owned_entry(
@@ -709,16 +728,8 @@ machine project_installed_entry_in(
                         |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
                         _ -> |vocabulary|::Binding::Refused
                     };
-                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(
-                            slot,
-                            sources,
-                            shapes,
-                            input,
-                            generation,
-                            workspace,
-                            surface,
-                            storage
-                        ) || !retain_selected(
+                    match binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, shapes, input, generation, workspace, surface, storage)
+                            || !retain_selected(
                             slot,
                             @sources.files[..sources.file_count],
                             shapes,
@@ -755,7 +766,8 @@ machine project_installed_entry_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine installed_profile(
@@ -766,12 +778,12 @@ machine installed_profile(
     let missing: |driver|::SourceTargetProfile = |driver|::SourceTargetProfile { .. };
     mutable profile: |driver|::SourceTargetProfile;
     let package: u8 = slot.physical_contract_package;
-    transition {
+    let outcome: |driver|::SourceTargetProfile = match {
         !|targets|::profile_recognizes_entry_slot(slot.owner, slot) || !|seed|::project_installed_contract(sources, slot.owner, @mutable profile) -> missing,
         sources.byte_count > bytes.length || sources.file_count > sources.files.length -> missing,
         _ -> {
             let input: @[u8] = @bytes[..sources.byte_count];
-            transition !profile.entry_contract.has_package_owner && |views|::view_bytes_equal(
+            match !profile.entry_contract.has_package_owner && |views|::view_bytes_equal(
                     input,
                     profile.entry_contract.manifest_identity,
                     |physical|::entry_pkg_manifest_identity(package)
@@ -780,7 +792,8 @@ machine installed_profile(
                 false -> missing
             }
         }
-    }
+    };
+    outcome
 }
 
 // The selected entry owns the use alias. Resolve its remaining direct
@@ -796,11 +809,12 @@ machine complete_parents(
     surface: @mutable |projection|::LocalSurface,
     storage: @mutable |storage_parent|::Page
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     let index: u64 = workspace.file_index;
     let count: u64 = sources.file_count;
     let first: u64 = sources.files[0].source_id;
-    transition {
+    let outcome: bool8 = match {
         slot.slot_kind == |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.owner == |targets|::PROFILE_UEFI_X64 -> surface.import_count == 0,
         surface.import_count != 1 || surface.imports.length == 0 || !shapes.is_selected || index >= count || count > sources.files.length || first > 4294967295 || count > 4294967295 - first ->
             false,
@@ -814,13 +828,13 @@ machine complete_parents(
             let shapes_route: u64 = shapes.relative_source.offset;
             let shapes_route_len: u64 = shapes.relative_source.length;
             let parent: |projection|::ImportedParent = |dynamic_buffer|::as_slice::<|projection|::ImportedParent>(@surface.imports)[0];
-            transition {
+            match {
                 start > input.length || size > input.length - start -> false,
                 shapes_start > input.length || shapes_size > input.length - shapes_start -> false,
                 shapes_route > input.length || shapes_route_len > input.length - shapes_route -> false,
                 _ -> {
                     let ordinal: u64 = |storage_parent|::storage_import(@input[start..start + size], @workspace.page.roots, parent, generation);
-                    transition {
+                    match {
                         !|frontend|::has_import(workspace, ordinal) -> false,
                         !|storage_parent|::project_parent(|targets|::entry_slot_semantic_arrival_requirement(slot), @input[shapes_route..shapes_route + shapes_route_len], @input[shapes_start..shapes_start + shapes_size], shapes.source_id as u32, generation, parent, ordinal, storage) ->
                             false,
@@ -832,7 +846,8 @@ machine complete_parents(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine consecutive(
         files: @[|driver|::EntryContractSourceFile],
@@ -840,7 +855,8 @@ machine complete_parents(
         index: u64
     ) -> bool8
         requires index <= files.length
-        terminates by files.length - index {
+        terminates by files.length - index
+    {
         transition {
             index == files.length -> true,
             files[index].source_id != first +| index -> false,
@@ -865,7 +881,8 @@ machine retain_selected(
     generation: u32,
     names: @mutable |identity|::Names
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = workspace.file_index;
     let shapes_start: u64 = shapes.source.offset;
     let shapes_size: u64 = shapes.source.length;
@@ -873,7 +890,7 @@ machine retain_selected(
         true -> @input[shapes_start..shapes_start + shapes_size],
         false -> ""
     };
-    transition surface.selection {
+    let outcome: bool8 = match surface.selection {
         |frontend|::Selection::Selected { source_id,.. } ->
             match index < files.length && files[index].source_id == source_id as u64 {
                 true ->
@@ -894,5 +911,6 @@ machine retain_selected(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }

@@ -4,4 +4,4 @@ machine change(buf:@mutable [u16;4])->u16 {buf[0]=99;1}
             mutable buf:[u16;4]; mutable other:[u16;4];
             inspect(@buf[..n],change(@mutable buf))
         }
-        machine main()->u8 {match choose(2)==1 {true->42,_->7}}
+        machine main()->u8 {let outcome: u8 = match choose(2)==1 {true->42,_->7}; outcome}

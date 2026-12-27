@@ -108,8 +108,9 @@ public machine is_wide_integer(
 public machine wide_limbs(
     bit_width: u64
 ) -> u64
-    ensures result <= 64u64 {
-    match bit_width == 0u64 || bit_width > 4096u64 {
+    ensures result <= 64u64
+{
+    transition bit_width == 0u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> (bit_width + 63u64) / 64u64
     }
@@ -124,8 +125,9 @@ public machine wide_slot_bytes(
 public machine wide_mem_bytes(
     bit_width: u64
 ) -> u64
-    ensures result <= 512u64 {
-    match bit_width == 0u64 || bit_width > 4096u64 {
+    ensures result <= 512u64
+{
+    transition bit_width == 0u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> (bit_width + 7u64) / 8u64
     }
@@ -134,7 +136,7 @@ public machine wide_mem_bytes(
 public machine needs_top_limb_canonicalize(
     bit_width: u64
 ) -> bool8 {
-    match bit_width > 64u64 && bit_width <= 4096u64 {
+    transition bit_width > 64u64 && bit_width <= 4096u64 {
         true -> (bit_width % 64u64) != 0u64,
         false -> false
     }
@@ -151,8 +153,9 @@ machine plan_tail_chunks(
     requires tail_bytes < 8u64
     requires tail_base <= 512u64
     requires chunk_count <= out_chunks.length
-    terminates by tail_bytes - byte_position {
-    match byte_position >= tail_bytes {
+    terminates by tail_bytes - byte_position
+{
+    let outcome: u64 = match byte_position >= tail_bytes {
         true -> chunk_count,
         false -> {
             let remaining_bytes: u64 = tail_bytes - byte_position;
@@ -176,7 +179,8 @@ machine plan_tail_chunks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_memory_transfer(
@@ -194,7 +198,7 @@ public machine plan_wide_memory_transfer(
         base_byte_offset: 0u64,
         needs_canonicalize: false
     };
-    match is_wide_integer(true, bit_width) {
+    let outcome: WideMemoryTransferPlan = match is_wide_integer(true, bit_width) {
         false -> invalid,
         true -> {
             let total_bytes: u64 = wide_mem_bytes(bit_width);
@@ -219,7 +223,8 @@ public machine plan_wide_memory_transfer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_wide_slot_entry(
@@ -230,15 +235,17 @@ machine has_wide_slot_entry(
 ) -> bool8
     requires slot_len <= slots.length
     requires slot_index <= slot_len
-    terminates by slot_len - slot_index {
-    match slot_index >= slot_len {
+    terminates by slot_len - slot_index
+{
+    let outcome: bool8 = match slot_index >= slot_len {
         true -> false,
         false ->
             match slots[slot_index].value_id == value_id {
                 true -> true,
                 false -> has_wide_slot_entry(slots, slot_len, slot_index + 1u64, value_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine ensure_wide_slot(
@@ -247,7 +254,7 @@ public machine ensure_wide_slot(
     value_id: u64,
     bit_width: u64
 ) -> u64 {
-    match slot_len > slots.length || !is_wide_integer(true, bit_width) {
+    let outcome: u64 = match slot_len > slots.length || !is_wide_integer(true, bit_width) {
         true -> slot_len,
         false -> {
             let exists: bool8 = has_wide_slot_entry(slots, slot_len, 0u64, value_id);
@@ -267,7 +274,8 @@ public machine ensure_wide_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SplitScanResult [copy] {
@@ -294,7 +302,8 @@ machine scan_split_locations(
     requires covered_bytes <= expected_bytes
     requires reg_count <= location_index
     requires stack_count <= location_index
-    terminates by locations.length - location_index {
+    terminates by locations.length - location_index
+{
     let invalid: SplitScanResult = SplitScanResult {
         valid: false,
         reg_count: 0u64,
@@ -303,7 +312,7 @@ machine scan_split_locations(
         max_end: 0u64,
         max_align: 8u64
     };
-    match location_index >= locations.length {
+    let outcome: SplitScanResult = match location_index >= locations.length {
         true ->
             SplitScanResult {
                 valid: covered_bytes == expected_bytes,
@@ -373,7 +382,8 @@ machine scan_split_locations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_entry_parameter(
@@ -388,7 +398,7 @@ public machine plan_wide_entry_parameter(
         stack_chunk_count: 0u64
     };
     let expected_bytes: u64 = wide_slot_bytes(bit_width);
-    match !is_wide_integer(true, bit_width) || shape_byte_size != expected_bytes || locations.length == 0u64 {
+    let outcome: WideEntryParamPlan = match !is_wide_integer(true, bit_width) || shape_byte_size != expected_bytes || locations.length == 0u64 {
         true -> invalid,
         false -> {
             let limb_count: u64 = wide_limbs(bit_width);
@@ -461,7 +471,8 @@ public machine plan_wide_entry_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_call_argument(
@@ -479,7 +490,7 @@ public machine plan_wide_call_argument(
         span_alignment: 0u64
     };
     let expected_bytes: u64 = wide_slot_bytes(bit_width);
-    match !is_wide_integer(true, bit_width) || shape_byte_size != expected_bytes || shape_alignment != 8u64 || locations.length == 0u64 {
+    let outcome: WideCallArgPlan = match !is_wide_integer(true, bit_width) || shape_byte_size != expected_bytes || shape_alignment != 8u64 || locations.length == 0u64 {
         true -> invalid,
         false ->
             match locations.length == 1u64 {
@@ -598,7 +609,8 @@ public machine plan_wide_call_argument(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine are_all_register_locations(
@@ -606,15 +618,17 @@ machine are_all_register_locations(
     location_index: u64
 ) -> bool8
     requires location_index <= locations.length
-    terminates by locations.length - location_index {
-    match location_index >= locations.length {
+    terminates by locations.length - location_index
+{
+    let outcome: bool8 = match location_index >= locations.length {
         true -> true,
         false ->
             match locations[location_index].kind == LOC_KIND_REGISTER {
                 true -> are_all_register_locations(locations, location_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_call_result(
@@ -633,7 +647,7 @@ public machine plan_wide_call_result(
         selector_insert_index: 0u64,
         needs_post_call_stores: false
     };
-    match !shape_matches || has_structural_result || arg_operand_count > 1073741823u64 {
+    let outcome: WideCallResultPlan = match !shape_matches || has_structural_result || arg_operand_count > 1073741823u64 {
         true -> invalid,
         false ->
             match is_indirect {
@@ -672,7 +686,8 @@ public machine plan_wide_call_result(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_return(
@@ -687,7 +702,7 @@ public machine plan_wide_return(
         limb_copies: 0u64,
         fragment_count: 0u64
     };
-    match !is_wide_integer(true, expected_bits) || actual_bits != expected_bits || !shape_matches {
+    let outcome: WideReturnPlan = match !is_wide_integer(true, expected_bits) || actual_bits != expected_bits || !shape_matches {
         true -> invalid,
         false ->
             match is_indirect {
@@ -706,15 +721,17 @@ public machine plan_wide_return(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_wide_edge_copy(
     source_bit_width: u64,
     dest_bit_width: u64
 ) -> WideEdgeCopyPlan {
-    match is_wide_integer(true, source_bit_width) && source_bit_width == dest_bit_width {
+    let outcome: WideEdgeCopyPlan = match is_wide_integer(true, source_bit_width) && source_bit_width == dest_bit_width {
         true -> WideEdgeCopyPlan { valid: true, limb_copies: wide_limbs(source_bit_width) },
         false -> WideEdgeCopyPlan { valid: false, limb_copies: 0u64 }
-    }
+    };
+    outcome
 }

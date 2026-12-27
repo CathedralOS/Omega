@@ -6,7 +6,7 @@ machine check_two(bytes: @[u8], start: u64) -> u64
         true -> bytes[start + 1u64],
         false -> 0u8
     };
-    match second_byte == 37u8 {
+    transition second_byte == 37u8 {
         true -> start + 2u64,
         false -> start + 1u64
     }
@@ -14,5 +14,5 @@ machine check_two(bytes: @[u8], start: u64) -> u64
 
 public machine main() -> u8 {
     let buf: [u8; 3] = [1u8, 37u8, 9u8];
-    match check_two(@buf[..], 0u64) == 2u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match check_two(@buf[..], 0u64) == 2u64 { true -> 42u8, false -> 1u8 }; outcome
 }

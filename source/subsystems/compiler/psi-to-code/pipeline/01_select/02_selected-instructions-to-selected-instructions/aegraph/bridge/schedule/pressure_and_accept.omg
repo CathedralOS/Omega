@@ -49,14 +49,16 @@ machine reset_u64_loop(
 ) -> u64
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> 0u64,
         false -> {
             buffer[index] = 0u64;
             reset_u64_loop(buffer, index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine reset_u8_loop(
@@ -66,14 +68,16 @@ machine reset_u8_loop(
 ) -> u64
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> 0u64,
         false -> {
             buffer[index] = 0u8;
             reset_u8_loop(buffer, index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine inc_u64_if_def(
@@ -83,10 +87,10 @@ machine inc_u64_if_def(
 ) -> u64 {
     let index: u64 = value as u64;
     let rlen: u64 = rem_uses.length;
-    transition index < rlen && index < defined_in_region.length && defined_in_region[index] != 0u8 {
+    let outcome: u64 = match index < rlen && index < defined_in_region.length && defined_in_region[index] != 0u8 {
         true -> {
             let current: u64 = rem_uses[index];
-            transition current < 18446744073709551615u64 {
+            match current < 18446744073709551615u64 {
                 true -> {
                     rem_uses[index] = current + 1u64;
                     1u64
@@ -95,7 +99,8 @@ machine inc_u64_if_def(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine maybe_inc_u64_if_def(
@@ -119,8 +124,9 @@ machine region_count_uses_loop(
 ) -> u64
     requires index <= end
     requires end <= insts.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: u64 = match index >= end {
         true -> 0u64,
         false -> {
             let inst: |rp|::BridgeInst = insts[index];
@@ -129,7 +135,8 @@ machine region_count_uses_loop(
             _ = maybe_inc_u64_if_def(inst.use_count >= 3u8, rem_uses, defined_in_region, inst.op2);
             region_count_uses_loop(insts, index + 1u64, end, defined_in_region, rem_uses)
         }
-    }
+    };
+    outcome
 }
 
 machine inc_u64_at(
@@ -138,10 +145,10 @@ machine inc_u64_at(
 ) -> u64 {
     let index: u64 = value as u64;
     let rlen: u64 = rem_uses.length;
-    transition index < rlen {
+    let outcome: u64 = match index < rlen {
         true -> {
             let current: u64 = rem_uses[index];
-            transition current < 18446744073709551615u64 {
+            match current < 18446744073709551615u64 {
                 true -> {
                     rem_uses[index] = current + 1u64;
                     1u64
@@ -150,7 +157,8 @@ machine inc_u64_at(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine add_live_out_uses_loop(
@@ -161,14 +169,16 @@ machine add_live_out_uses_loop(
 ) -> u64
     requires index <= count
     requires count <= live_out_vregs.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> 0u64,
         false -> {
             _ = inc_u64_at(rem_uses, live_out_vregs[index]);
             add_live_out_uses_loop(live_out_vregs, index + 1u64, count, rem_uses)
         }
-    }
+    };
+    outcome
 }
 
 machine consume_live_reg(
@@ -180,11 +190,11 @@ machine consume_live_reg(
     let index: u64 = value as u64;
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
-    transition index < rlen && index < llen && live[index] != 0u8 && rem_uses[index] > 0u64 {
+    let outcome: u64 = match index < rlen && index < llen && live[index] != 0u8 && rem_uses[index] > 0u64 {
         true -> {
             let next_rem: u64 = rem_uses[index] - 1u64;
             rem_uses[index] = next_rem;
-            transition next_rem == 0u64 && current > 0u64 {
+            match next_rem == 0u64 && current > 0u64 {
                 true -> {
                     live[index] = 0u8;
                     current - 1u64
@@ -193,7 +203,8 @@ machine consume_live_reg(
             }
         },
         false -> current
-    }
+    };
+    outcome
 }
 
 machine define_live_reg(
@@ -204,14 +215,15 @@ machine define_live_reg(
 ) -> LiveCounters {
     let index: u64 = value as u64;
     let llen: u64 = live.length;
-    transition index < rem_uses.length && index < llen && rem_uses[index] > 0u64 && live[index] == 0u8 && lc.cur < 18446744073709551615u64 {
+    let outcome: LiveCounters = match index < rem_uses.length && index < llen && rem_uses[index] > 0u64 && live[index] == 0u8 && lc.cur < 18446744073709551615u64 {
         true -> {
             live[index] = 1u8;
             let nc: u64 = lc.cur + 1u64;
             LiveCounters { cur: nc, peak: max_u64(lc.peak, nc) }
         },
         false -> lc
-    }
+    };
+    outcome
 }
 
 machine region_peak_step_loop(
@@ -224,8 +236,9 @@ machine region_peak_step_loop(
 ) -> u64
     requires index <= end
     requires end <= insts.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: u64 = match index >= end {
         true -> lc.peak,
         false -> {
             let inst: |rp|::BridgeInst = insts[index];
@@ -236,7 +249,8 @@ machine region_peak_step_loop(
             let after_def: LiveCounters = maybe_define(inst.has_dst, rem_uses, live, inst.dst, after_use);
             region_peak_step_loop(insts, index + 1u64, end, rem_uses, live, after_def)
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_consume(
@@ -276,7 +290,8 @@ public machine region_peak_live_regs(
     live: @mutable [u8]
 ) -> u64
     requires end <= insts.length
-    requires live_out_count <= live_out_vregs.length {
+    requires live_out_count <= live_out_vregs.length
+{
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
     let clamped_start: u64 = match start <= end {
@@ -308,10 +323,10 @@ machine inc_sched_use_if_computed(
 ) -> u64 {
     let index: u64 = count as u64;
     let rlen: u64 = rem_uses.length;
-    transition index < rlen && node_is_computed_at(nodes, count) {
+    let outcome: u64 = match index < rlen && node_is_computed_at(nodes, count) {
         true -> {
             let current: u64 = rem_uses[index];
-            transition current < 18446744073709551615u64 {
+            match current < 18446744073709551615u64 {
                 true -> {
                     rem_uses[index] = current + 1u64;
                     1u64
@@ -320,7 +335,8 @@ machine inc_sched_use_if_computed(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine maybe_inc_sched_use(
@@ -340,7 +356,7 @@ machine sched_count_one(
     cid: u64,
     rem_uses: @mutable [u64]
 ) -> u64 {
-    transition cid < nodes.length {
+    let outcome: u64 = match cid < nodes.length {
         true -> {
             let nd: SchedNode = nodes[cid];
             let has0: bool8 = nd.arity >= 1u8;
@@ -351,7 +367,8 @@ machine sched_count_one(
             maybe_inc_sched_use(has2, nodes, rem_uses, nd.c2)
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine sched_count_uses_loop(
@@ -363,15 +380,17 @@ machine sched_count_uses_loop(
 ) -> u64
     requires index <= sched_len
     requires sched_len <= sched.length
-    terminates by sched_len - index {
-    transition index >= sched_len {
+    terminates by sched_len - index
+{
+    let outcome: u64 = match index >= sched_len {
         true -> 0u64,
         false -> {
             let cid: u64 = sched[index] as u64;
             _ = sched_count_one(nodes, cid, rem_uses);
             sched_count_uses_loop(sched, nodes, index + 1u64, sched_len, rem_uses)
         }
-    }
+    };
+    outcome
 }
 
 machine sched_add_roots_loop(
@@ -383,14 +402,16 @@ machine sched_add_roots_loop(
 ) -> u64
     requires index <= root_len
     requires root_len <= roots.length
-    terminates by root_len - index {
-    transition index >= root_len {
+    terminates by root_len - index
+{
+    let outcome: u64 = match index >= root_len {
         true -> 0u64,
         false -> {
             _ = inc_sched_use_if_computed(nodes, rem_uses, roots[index]);
             sched_add_roots_loop(roots, nodes, index + 1u64, root_len, rem_uses)
         }
-    }
+    };
+    outcome
 }
 
 machine sched_peak_step_loop(
@@ -404,13 +425,14 @@ machine sched_peak_step_loop(
 ) -> u64
     requires index <= sched_len
     requires sched_len <= sched.length
-    terminates by sched_len - index {
-    transition index >= sched_len {
+    terminates by sched_len - index
+{
+    let outcome: u64 = match index >= sched_len {
         true -> lc.peak,
         false -> {
             let count: u32 = sched[index];
             let cid: u64 = count as u64;
-            transition cid < nodes.length && nodes[cid].is_computed {
+            match cid < nodes.length && nodes[cid].is_computed {
                 true -> {
                     let nd: SchedNode = nodes[cid];
                     let has0: bool8 = nd.arity >= 1u8;
@@ -426,7 +448,8 @@ machine sched_peak_step_loop(
                 false -> sched_peak_step_loop(sched, nodes, index + 1u64, sched_len, rem_uses, live, lc)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine schedule_peak_live_regs(
@@ -439,7 +462,8 @@ public machine schedule_peak_live_regs(
     live: @mutable [u8]
 ) -> u64
     requires sched_len <= sched.length
-    requires root_len <= roots.length {
+    requires root_len <= roots.length
+{
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
     _ = reset_u64_loop(rem_uses, 0u64, rlen);
@@ -472,18 +496,20 @@ machine ext_overlap_loop(
 ) -> bool8
     requires index <= count
     requires count <= used_ext.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> false,
         false -> {
             let vi: u64 = used_ext[index] as u64;
             let overlaps: bool8 = check_one_ext_overlap(vi, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use);
-            transition overlaps {
+            match overlaps {
                 true -> true,
                 false -> ext_overlap_loop(used_ext, index + 1u64, count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_one_ext_overlap(
@@ -493,14 +519,15 @@ machine check_one_ext_overlap(
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool8 {
-    transition vi < orig_last_ext_use.length && vi < new_last_ext_use.length {
+    let outcome: bool8 = match vi < orig_last_ext_use.length && vi < new_last_ext_use.length {
         true -> {
             let ou: u64 = orig_last_ext_use[vi];
             let nu: u64 = new_last_ext_use[vi];
             ou != NONE_POS && nu != NONE_POS && ou <= orig_pos && nu > sched_idx
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine can_assign_primary_root(
@@ -511,7 +538,8 @@ public machine can_assign_primary_root(
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool8
-    requires used_ext_count <= used_ext.length {
+    requires used_ext_count <= used_ext.length
+{
     !ext_overlap_loop(used_ext, 0u64, used_ext_count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
 }
 
@@ -531,12 +559,13 @@ machine is_inst_surviving(
     inst_id: u32
 ) -> bool8 {
     let index: u64 = inst_id as u64;
-    transition index < surviving.length {
+    let outcome: bool8 = match index < surviving.length {
         true -> {
             surviving[index] != 0u8
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine sync_one_vreg_origin(
@@ -545,10 +574,10 @@ machine sync_one_vreg_origin(
     surviving_insts: @[u8],
     entry_anchor_inst: u32
 ) -> VregMeta {
-    transition vr.origin_kind != VO_PARAM {
+    let outcome: VregMeta = match vr.origin_kind != VO_PARAM {
         true -> {
             let def_id: u32 = get_u32_at_or_none(defining_inst, vr.id);
-            transition def_id != |rp|::NONE_U32 {
+            match def_id != |rp|::NONE_U32 {
                 true -> VregMeta {
                         id: vr.id,
                         origin_kind: vr.origin_kind,
@@ -556,7 +585,7 @@ machine sync_one_vreg_origin(
                         entry_fixed_view: vr.entry_fixed_view
                     },
                 false -> {
-                    transition vr.entry_fixed_view && !is_inst_surviving(surviving_insts, vr.origin_inst) {
+                    match vr.entry_fixed_view && !is_inst_surviving(surviving_insts, vr.origin_inst) {
                         true -> VregMeta {
                                 id: vr.id,
                                 origin_kind: vr.origin_kind,
@@ -569,7 +598,8 @@ machine sync_one_vreg_origin(
             }
         },
         false -> vr
-    }
+    };
+    outcome
 }
 
 machine sync_origins_loop(
@@ -582,15 +612,17 @@ machine sync_origins_loop(
 ) -> u64
     requires index <= vreg_count
     requires vreg_count <= vregs.length
-    terminates by vreg_count - index {
-    transition index >= vreg_count {
+    terminates by vreg_count - index
+{
+    let outcome: u64 = match index >= vreg_count {
         true -> 0u64,
         false -> {
             let current: VregMeta = vregs[index];
             vregs[index] = sync_one_vreg_origin(current, defining_inst, surviving_insts, entry_anchor_inst);
             sync_origins_loop(vregs, index + 1u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
         }
-    }
+    };
+    outcome
 }
 
 public machine sync_vreg_origins(
@@ -600,6 +632,7 @@ public machine sync_vreg_origins(
     surviving_insts: @[u8],
     entry_anchor_inst: u32
 ) -> u64
-    requires vreg_count <= vregs.length {
+    requires vreg_count <= vregs.length
+{
     sync_origins_loop(vregs, 0u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
 }

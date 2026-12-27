@@ -9,8 +9,9 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -22,8 +23,9 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -35,8 +37,9 @@ machine assert_eq_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
-    match actual == expected {
+    crashes? Trap
+{
+    transition actual == expected {
         true -> {},
         false -> {
             crash Trap;
@@ -46,7 +49,8 @@ machine assert_eq_bool(
 
 public machine test_routes_params_and_qualifications()
     satisfies OperationValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Type 1: Sum with case 7 -> field 11 -> Type 2 (FixedArray len 4 of Type 3 leaf)
     let types: [|ov|::TypeNode; 4] = [
         |ov|::TypeNode {
@@ -243,7 +247,8 @@ public machine test_routes_params_and_qualifications()
 
 public machine test_atomic_activation_writes_and_claims()
     satisfies OperationValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ops_ok: [u64; 1] = [64u64];
     let atomic_ok: |ov|::AtomicAccessSpec = |ov|::AtomicAccessSpec {
         ordering_legal: true,

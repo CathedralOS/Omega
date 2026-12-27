@@ -83,7 +83,7 @@ public data HwStructParam [copy] {
 public machine validate_exit_wire_tag(
     tag: u8
 ) -> u32 {
-    match tag == TAG_ADJACENT || tag == TAG_SCALAR_RETURN || tag == TAG_HARDWARE_ENTRY_EXIT {
+    transition tag == TAG_ADJACENT || tag == TAG_SCALAR_RETURN || tag == TAG_HARDWARE_ENTRY_EXIT {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -93,7 +93,7 @@ public machine validate_register_slot(
     slot: u8,
     scratch_slot_count: u8
 ) -> u32 {
-    match slot < scratch_slot_count {
+    transition slot < scratch_slot_count {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -102,7 +102,7 @@ public machine validate_register_slot(
 public machine validate_hardware_entry_tag(
     tag: u8
 ) -> u32 {
-    match tag == HW_IDT_NO_ERROR || tag == HW_IDT_ERROR_CODE || tag == HW_SYSCALL {
+    transition tag == HW_IDT_NO_ERROR || tag == HW_IDT_ERROR_CODE || tag == HW_SYSCALL {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -123,7 +123,7 @@ public machine validate_scalar_return(
     reg_target: u8,
     value_live_32bit_non_addr: bool8
 ) -> u32 {
-    match term_kind == TERM_RETURN {
+    let outcome: u32 = match term_kind == TERM_RETURN {
         false -> ERR_SCALAR_RETURN_TERM,
         true ->
             match cleanup_count == 0u64 {
@@ -138,7 +138,8 @@ public machine validate_scalar_return(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Adjacent register exit ---
@@ -150,8 +151,9 @@ machine check_adjacent_bindings(
     seen_mask: u64
 ) -> u32
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    match index >= bindings.length {
+    terminates by bindings.length - index
+{
+    let outcome: u32 = match index >= bindings.length {
         true -> OK,
         false -> {
             let right: RegisterEdgeBinding = bindings[index];
@@ -178,7 +180,8 @@ machine check_adjacent_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_adjacent(
@@ -193,7 +196,7 @@ public machine validate_adjacent(
     machine_target: u8,
     bindings: @[RegisterEdgeBinding]
 ) -> u32 {
-    match term_kind == TERM_JUMP || term_kind == TERM_CONDITIONAL {
+    let outcome: u32 = match term_kind == TERM_JUMP || term_kind == TERM_CONDITIONAL {
         false -> ERR_ADJACENT_TERM,
         true ->
             match edge_target == constraint_target && edge_target != block_id && cleanup_count == 0u64 {
@@ -212,7 +215,8 @@ public machine validate_adjacent(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Hardware entry exit (IDT & SYSCALL) ---
@@ -225,8 +229,9 @@ machine check_blocks_hw_consistency(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: u32 = match index >= blocks.length {
         true -> OK,
         false -> {
             let block: MachineBlockSummary = blocks[index];
@@ -239,7 +244,8 @@ machine check_blocks_hw_consistency(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_linear_opaque_param(
@@ -264,8 +270,9 @@ machine check_idt_params(
     saw_ack: bool8
 ) -> u32
     requires index <= params.length
-    terminates by params.length - index {
-    match index >= params.length {
+    terminates by params.length - index
+{
+    let outcome: u32 = match index >= params.length {
         true ->
             match entry == HW_IDT_ERROR_CODE && !saw_frame {
                 true -> ERR_HW_IDT_ERROR_FRAME_REQUIRED,
@@ -282,7 +289,8 @@ machine check_idt_params(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_linear_opaque(
@@ -290,15 +298,17 @@ machine all_linear_opaque(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index >= params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index >= params.length {
         true -> true,
         false ->
             match is_linear_opaque_param(params[index]) {
                 false -> false,
                 true -> all_linear_opaque(params, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_hardware_entry(
@@ -311,7 +321,7 @@ public machine validate_hardware_entry(
     all_scalar_params_u64: bool8,
     struct_params: @[HwStructParam]
 ) -> u32 {
-    match term_kind == TERM_PRIVILEGE_EXIT {
+    let outcome: u32 = match term_kind == TERM_PRIVILEGE_EXIT {
         false -> ERR_HW_PRIVILEGE_EXIT,
         true ->
             match machine_target == TARGET_X86_64 {
@@ -364,5 +374,6 @@ public machine validate_hardware_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

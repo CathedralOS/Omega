@@ -20,7 +20,7 @@ machine encode_descriptor(
     bytes: @mutable [u8],
     source: @|operands|::StructuralArgument
 ) -> u8 {
-    match source.path.len == 0 {
+    let outcome: u8 = match source.path.len == 0 {
         true -> |wire|::write_id(writer, bytes, source.place),
         false -> {
             // A zero place introduces a singleton list of projected arguments.
@@ -36,7 +36,8 @@ machine encode_descriptor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_element_view_read(
@@ -44,7 +45,7 @@ public machine encode_element_view_read(
     bytes: @mutable [u8],
     operation: @ElementViewRead
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         operation.source.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         operation.path.len > |places|::PL_MAX_SEGMENTS || operation.source.path.len > |places|::PL_MAX_SEGMENTS -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         _ -> {
@@ -74,7 +75,8 @@ public machine encode_element_view_read(
                 false -> obligation
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_descriptor(
@@ -83,7 +85,7 @@ machine decode_descriptor(
     source: @mutable |operands|::StructuralArgument
 ) -> u8 {
     let place: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         place.status != |codec|::CODEC_OK -> place.status,
         place.value != 0 -> {
             source.place = place.value;
@@ -93,15 +95,15 @@ machine decode_descriptor(
         },
         _ -> {
             let count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            transition {
+            match {
                 count.status != |codec|::CODEC_OK -> count.status,
                 count.value != 1 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
                     let status: u8 = |operands|::decode_structural_argument(reader, bytes, source);
-                    transition {
+                    match {
                         status != |codec|::CODEC_OK -> status,
                         _ -> {
-                            transition source.path.len == 0 || source.access != |tags|::ACCESS_SHARED_BORROW {
+                            match source.path.len == 0 || source.access != |tags|::ACCESS_SHARED_BORROW {
                                 true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                 false -> |codec|::CODEC_OK
                             }
@@ -110,7 +112,8 @@ machine decode_descriptor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_element(
@@ -122,7 +125,7 @@ machine decode_element(
     let index: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let length: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         index.status != |codec|::CODEC_OK -> index.status,
         length.status != |codec|::CODEC_OK -> length.status,
         obligation.status != |codec|::CODEC_OK -> obligation.status,
@@ -141,7 +144,8 @@ machine decode_element(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publish the operation and cursor together only after the final path.
@@ -152,7 +156,7 @@ public machine decode_element_view_read(
 ) -> u8 {
     mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value != |storage|::OP_ELEMENT_VIEW_READ && tag.value != |storage|::OP_ELEMENT_VIEW_READ_PROJECTED -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
@@ -171,5 +175,6 @@ public machine decode_element_view_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }

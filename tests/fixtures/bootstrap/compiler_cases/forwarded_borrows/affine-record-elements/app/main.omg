@@ -4,5 +4,5 @@ use {kernel}/fill.omg; use {types}/types.omg;
             mutable out:[|types|::Decl;3];
             let before:u32=|fill|::read(@out);
             let n:u32=|fill|::write(@mutable out);
-            match before==0 && n==42 && out[2].kind==5 && out[1].body==0 {true->42,_->7}
+            transition before==0 && n==42 && out[2].kind==5 && out[1].body==0 {true->42,_->7}
         }

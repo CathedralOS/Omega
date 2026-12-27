@@ -30,7 +30,8 @@ public trait AdmitCallingPolicyPlansTests {
 public data AdmitCallingPolicyPlansTestFn = machine() crashes? Trap;
 
 public machine run_admit_calling_policy_plans_test<const Test: AdmitCallingPolicyPlansTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -38,8 +39,9 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -49,7 +51,8 @@ machine require_ok(
 
 public machine test_default_abi_eligibility_and_entry_control()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let formals: [|cp|::FormalParamRow; 3] = [
         |cp|::FormalParamRow { ordinal: 0u32, kind: 1u8, is_callback: false },
         |cp|::FormalParamRow { ordinal: 1u32, kind: 2u8, is_callback: true },
@@ -84,7 +87,8 @@ public machine test_default_abi_eligibility_and_entry_control()
 
 public machine test_callback_private_slots_half_open_and_identity_collisions()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|cp|::ByteInterval; 2] = [
         |cp|::ByteInterval { start: 0u64, end: 8u64 },
         |cp|::ByteInterval { start: 24u64, end: 32u64 }
@@ -153,7 +157,8 @@ public machine test_callback_private_slots_half_open_and_identity_collisions()
 
 public machine test_flat_sorted_policy_cache_upsert_and_lookup()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_row: |cp|::PolicyCacheRow = |cp|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
     mutable rows: [|cp|::PolicyCacheRow; 4] = [zero_row, zero_row, zero_row, zero_row];
     let n1: u64 = |cp|::cache_upsert(@mutable rows[..], 0u64, 2u64, 50u64, 10u32);
@@ -167,7 +172,8 @@ public machine test_flat_sorted_policy_cache_upsert_and_lookup()
 
 public machine test_repeated_fields_and_policy_custody()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. callback-storage-and-signatures
     require_ok(|cbs|::validate_repeated_field_bounds(
         |cbs|::RepeatedFieldSpec {
@@ -196,7 +202,8 @@ public machine test_repeated_fields_and_policy_custody()
 
 public machine test_policy_cache_fail_closed_and_tail_append()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_row: |cp|::PolicyCacheRow = |cp|::PolicyCacheRow { key_hi: 0u64, key_lo: 0u64, value_index: 0u32 };
     mutable rows: [|cp|::PolicyCacheRow; 3] = [zero_row, zero_row, zero_row];
     // Monotonic tail-append path and capacity saturation.
@@ -222,7 +229,8 @@ public machine test_policy_cache_fail_closed_and_tail_append()
 
 public machine test_calling_policy_entry_contract()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_OK);
     require_ok(|cp|::validate_calling_policy_entry_contract(1u64, 0u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_MISSING_PROVIDER);
     require_ok(|cp|::validate_calling_policy_entry_contract(0u64, 1u64, 1u64, true, 7u64, 7u64) == |cp|::CALLING_EXEC_REFUSE_NON_EMPTY_SCALAR_PARAMS);
@@ -233,7 +241,8 @@ public machine test_calling_policy_entry_contract()
 
 public machine test_build_time_decoding_shapes_dispatch_and_callback_targets()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Counted-array capacity ceilings.
     require_ok(|btd|::validate_counted_array_bounds(32u64, |btd|::PARAMETER_CAPACITY, 32u64) == |btd|::DECODE_OK);
     require_ok(|btd|::validate_counted_array_bounds(33u64, |btd|::PARAMETER_CAPACITY, 40u64) == |btd|::DECODE_ERR_COUNT_EXCEEDS_CAPACITY);
@@ -325,7 +334,8 @@ public machine test_build_time_decoding_shapes_dispatch_and_callback_targets()
 
 public machine test_build_time_decoding_locations_entry_control_and_state_plan()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Register & location decoding (Register, Stack, Indirect, range checks).
     let loc_reg: |btd|::DecodedValueLocation = |btd|::decode_value_location(|btd|::LOC_REGISTER, |btd|::REG_AARCH64_X, 0u64, 0u8, false, 0u64, 0u64, 8u64, 8u64);
     let loc_ind: |btd|::DecodedValueLocation = |btd|::decode_value_location(
@@ -458,7 +468,8 @@ public machine test_build_time_decoding_locations_entry_control_and_state_plan()
 
 public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: PlanTestStorage;
     // 1. Direct twin of Rust `dispatch_projection_preserves_public_ordinals_and_native_only_lanes`
     //    (`boundary_signatures.rs:199-272`) — without and with a private callback lane.
@@ -518,7 +529,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(move_no_cb.status == |bs|::OPAQUE_MOVE_OK && move_no_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_no_cb.formal_ordinal == 1u32
@@ -538,7 +549,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(move_no_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
@@ -586,7 +597,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(move_with_cb.status == |bs|::OPAQUE_MOVE_OK && move_with_cb.role == |bs|::MOVEMENT_ROLE_PARAMETER && move_with_cb.formal_ordinal == 1u32
@@ -606,7 +617,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(move_with_cb_disp.status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
@@ -684,7 +695,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(res_move.status == |bs|::OPAQUE_MOVE_OK && res_move.role == |bs|::MOVEMENT_ROLE_RESULT && res_move.path_len == 3u64 && workspace.output[0u64].kind == |bs|::PATH_ELEM_RECORD_FIELD
@@ -708,7 +719,7 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ) == |bs|::OPAQUE_MOVE_OK);
     require_ok(|bs|::validate_opaque_movements_into(
@@ -726,14 +737,15 @@ public machine test_boundary_signatures_dispatch_projection_and_nested_paths()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ) == |bs|::OPAQUE_MOVE_OK);
 }
 
 public machine test_boundary_signatures_fail_closed_invariants()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: PlanTestStorage;
     let empty_fields: [|bs|::BoundaryFieldEdge; 0] = [];
 
@@ -793,7 +805,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_SHAPE_OUT_OF_RANGE);
     require_ok(|bs|::boundary_shape_path_into(
         @bad_shapes[..],
@@ -803,7 +815,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_FIXED_ARRAY_NOT_POSTORDER);
     require_ok(|bs|::boundary_shape_path_into(
         @bad_shapes[..],
@@ -813,7 +825,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_MULTIPLE_RECORD_FIELD_PATHS);
     require_ok(|bs|::boundary_shape_path_into(
         @bad_shapes[..],
@@ -823,7 +835,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_RECORD_NOT_POSTORDER);
     require_ok(|bs|::boundary_shape_path_into(
         @bad_shapes[..],
@@ -833,7 +845,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_UNKNOWN_SHAPE_CLASS);
     require_ok(|bs|::boundary_shape_path_into(
         @bad_shapes[..],
@@ -843,7 +855,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.stack[..],
         @mutable workspace.current[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..]
+        @mutable workspace.state[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_RECORD_FIELD_SPAN_OUT_OF_RANGE);
 
     // 2. Occurrence count != 1 (0 occurrences and 2 occurrences), missing result placement, missing param placement.
@@ -887,7 +899,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
     // 2 occurrences (params=[0, 0])
@@ -906,7 +918,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE);
     // Missing parameter placement (parameter_count == 0)
@@ -925,7 +937,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_PARAMETER_PLACEMENT);
     // Missing result placement (has_result == false)
@@ -944,7 +956,7 @@ public machine test_boundary_signatures_fail_closed_invariants()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     ).status == |bs|::OPAQUE_MOVE_ERR_MISSING_RESULT_PLACEMENT);
 
@@ -995,7 +1007,8 @@ public machine test_boundary_signatures_fail_closed_invariants()
 
 public machine test_policy_signature_capacities_and_nominal_binder_guard()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
     // 1. Signature capacity ceilings.
@@ -1086,7 +1099,8 @@ public machine test_policy_signature_capacities_and_nominal_binder_guard()
 
 public machine test_policy_signature_native_only_callback_and_dispatch_only()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
     // Mirrors `canonical_input_keeps_native_only_arguments_and_callback_obligations`.
@@ -1421,7 +1435,8 @@ public machine test_policy_signature_native_only_callback_and_dispatch_only()
 
 public machine test_default_plan_computation()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slots: [u64; 0] = [];
     mutable workspace: PlanTestStorage;
     let shapes: [|bs|::BoundaryShapeNode; 2] = [
@@ -1512,7 +1527,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(ok_app.status == |pc|::PC_OK && !ok_app.has_owner && ok_app.callback_context_closed && ok_app.passed_parameter_count == 2u64 && ok_app.synthesized_callback_mat_count == 1u64
@@ -1543,7 +1558,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(ok_owner.status == |pc|::PC_OK && ok_owner.has_owner && ok_owner.has_dispatch_only && ok_owner.dispatch_only_formal == 0u32 && ok_owner.passed_parameter_count == 1u64
@@ -1573,7 +1588,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(bad_owner.status == |pc|::PC_ERR_EMPTY_OWNER);
@@ -1602,7 +1617,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(bad_field_demand.status == |pc|::PC_ERR_POLICY_VALIDATION && bad_field_demand.sub_status == (|ps|::PS_ERR_OMITTED_CALLBACK_DEMAND as u32));
@@ -1632,7 +1647,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(bad_opaque.status == |pc|::PC_ERR_OPAQUE_MOVEMENT && bad_opaque.sub_status == |bs|::OPAQUE_MOVE_ERR_DISPATCH_ONLY_FORMAL);
@@ -1665,7 +1680,7 @@ public machine test_default_plan_computation()
         @mutable workspace.current[..],
         @mutable workspace.scratch[..],
         @mutable workspace.output[..],
-        @mutable workspace.state [..],
+        @mutable workspace.state[..],
         @mutable workspace.seen[..]
     );
     require_ok(bad_zero_binder.status == |pc|::PC_ERR_ZERO_CALLBACK_BINDER);
@@ -1688,8 +1703,9 @@ machine fill_unbounded_shapes_chain(
     index: u64
 )
     requires shapes.length == 270u64 && index <= 270u64
-    terminates by 270u64 - index {
-    transition index < 270u64 {
+    terminates by 270u64 - index
+{
+    match index < 270u64 {
         false -> {},
         true -> {
             // Nodes 0..249 are scalar integers; nodes 250..269 form a 20-deep fixed-array chain pointing down to 249.
@@ -1715,7 +1731,7 @@ machine fill_unbounded_shapes_chain(
             };
             fill_unbounded_shapes_chain(shapes, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_unbounded_params_70(
@@ -1724,8 +1740,9 @@ machine fill_unbounded_params_70(
     index: u64
 )
     requires params.length == 70u64 && native_params.length == 70u64 && index <= 70u64
-    terminates by 70u64 - index {
-    transition index < 70u64 {
+    terminates by 70u64 - index
+{
+    match index < 70u64 {
         false -> {},
         true -> {
             let root: u16 = match index == 69u64 {
@@ -1743,12 +1760,13 @@ machine fill_unbounded_params_70(
             };
             fill_unbounded_params_70(params, native_params, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_boundary_shape_path_projection_and_opaque_movements()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercise 270 shapes, a 20-step path and 70 semantic formals.
     mutable shapes: [|bs|::BoundaryShapeNode; 270];
     fill_unbounded_shapes_chain(@mutable shapes[..], 0u64);
@@ -1906,8 +1924,9 @@ machine fill_unbounded_default_params_70(
     index: u64
 )
     requires params.length == 70u64 && default_params.length == 70u64 && spec_rows.length == 70u64 && abi_rows.length == 70u64 && index <= 70u64
-    terminates by 70u64 - index {
-    transition index < 70u64 {
+    terminates by 70u64 - index
+{
+    match index < 70u64 {
         false -> {},
         true -> {
             let root: u16 = match index == 69u64 {
@@ -1936,12 +1955,13 @@ machine fill_unbounded_default_params_70(
             };
             fill_unbounded_default_params_70(params, default_params, spec_rows, abi_rows, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_policy_signature_and_default_plan_computation_into()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slots: [u64; 0] = [];
     // 270 shapes (> 256), depth 20 (> 16), 70 native/semantic parameters (> 32 and > 64).
     mutable shapes: [|bs|::BoundaryShapeNode; 270];
@@ -2077,7 +2097,8 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
 
 public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling()
     satisfies AdmitCallingPolicyPlansTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 61 occupied fields (reverse order, with overlapping nested field) + 61 private slots (reverse order, prime 100%-load identity tables, dirty scratch).
     mutable fields: [|cp|::ByteInterval; 61];
     mutable slots: [|cp|::PrivateSlotDesc; 61];
@@ -2172,14 +2193,15 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
         index: u64
     )
         requires index <= table.length
-        terminates by table.length - index {
-        transition index < table.length {
+        terminates by table.length - index
+    {
+        match index < table.length {
             false -> {},
             true -> {
                 table[index] = 88888u64;
                 dirty_fill_u64(table, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_disjoint_layout(
@@ -2188,8 +2210,9 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
         index: u64
     )
         requires fields.length == 61u64 && slots.length == 61u64 && index <= 61u64
-        terminates by 61u64 - index {
-        transition index < 61u64 {
+        terminates by 61u64 - index
+    {
+        match index < 61u64 {
             false -> {},
             true -> {
                 let rev: u64 = 60u64 - index;
@@ -2205,7 +2228,7 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
                 };
                 fill_disjoint_layout(fields, slots, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_unsorted_cache(
@@ -2213,8 +2236,9 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
         index: u64
     )
         requires rows.length == 128u64 && index <= 64u64
-        terminates by 64u64 - index {
-        transition index < 64u64 {
+        terminates by 64u64 - index
+    {
+        match index < 64u64 {
             false -> {},
             true -> {
                 let key: u64 = 63u64 - index;
@@ -2223,7 +2247,7 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
                 rows[index + 64u64] = |cp|::PolicyCacheRow { key_hi: 1u64, key_lo: key, value_index: value };
                 fill_unsorted_cache(rows, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_sorted_cache_lookups(
@@ -2233,15 +2257,16 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     )
         crashes? Trap
         requires byte_length == 64u64 && byte_length <= rows.length && index <= 64u64
-        terminates by 64u64 - index {
-        transition index < 64u64 {
+        terminates by 64u64 - index
+    {
+        match index < 64u64 {
             false -> {},
             true -> {
                 let expected: u32 = 1000u32 + (index as u32);
                 require_ok(|cp|::cache_lookup_sorted(rows, byte_length, 1u64, index) == expected);
                 verify_sorted_cache_lookups(rows, byte_length, index + 1u64)
             }
-        }
+        };
     }
 
     machine append_sorted_keys(
@@ -2251,13 +2276,15 @@ public machine test_indexed_private_slots_sweep_and_sorted_policy_cache_scaling(
     ) -> u64
         requires cur_len <= rows.length && next_key <= 96u64
         ensures result <= rows.length
-        terminates by 96u64 - next_key {
-        transition next_key < 96u64 {
+        terminates by 96u64 - next_key
+    {
+        let outcome: u64 = match next_key < 96u64 {
             false -> cur_len,
             true -> {
                 let next_len: u64 = |cp|::cache_upsert_sorted(rows, cur_len, 1u64, next_key, 1000u32 + (next_key as u32));
                 append_sorted_keys(rows, next_len, next_key + 1u64)
             }
-        }
+        };
+        outcome
     }
 }

@@ -91,15 +91,17 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
-    match start <= limit {
+    ensures result <= limit
+{
+    let outcome: u64 = match start <= limit {
         true ->
             match offset < limit - start {
                 true -> start + offset,
                 false -> limit
             },
         false -> limit
-    }
+    };
+    outcome
 }
 
 data DeferSearchResult [copy] {
@@ -116,8 +118,9 @@ machine search_defer_anchor_loop(
     key: u64
 ) -> DeferSearchResult
     requires key <= ilen
-    terminates by ilen - key {
-    transition key < ilen {
+    terminates by ilen - key
+{
+    let outcome: DeferSearchResult = match key < ilen {
         true -> {
             let position: u64 = index_in_bounds(istart, key, insts.length);
             match position < insts.length {
@@ -140,7 +143,8 @@ machine search_defer_anchor_loop(
             }
         },
         false -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine check_defs_live_units_loop(
@@ -154,8 +158,9 @@ machine check_defs_live_units_loop(
     def_ordinal: u64
 ) -> u8
     requires def_ordinal <= defs.length
-    terminates by defs.length - def_ordinal {
-    transition def_ordinal < defs.length {
+    terminates by defs.length - def_ordinal
+{
+    let outcome: u8 = match def_ordinal < defs.length {
         true -> {
             let def_spec: UnitDefSpec = defs[def_ordinal];
             match def_spec.block_index < blocks.length {
@@ -220,7 +225,8 @@ machine check_defs_live_units_loop(
             }
         },
         false -> UNIT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine check_uses_live_units_loop(
@@ -231,8 +237,9 @@ machine check_uses_live_units_loop(
     use_index: u64
 ) -> u8
     requires use_index <= uses.length
-    terminates by uses.length - use_index {
-    transition use_index < uses.length {
+    terminates by uses.length - use_index
+{
+    let outcome: u8 = match use_index < uses.length {
         true -> {
             let site: UnitUseSite = uses[use_index];
             match site.block_index < blocks.length {
@@ -270,7 +277,8 @@ machine check_uses_live_units_loop(
             }
         },
         false -> UNIT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_spill/unit_effects.rs::preserve_or_defer_live_units` 1:1.
@@ -286,7 +294,7 @@ public machine preserve_or_defer_live_units(
     defer_count: @mutable u64
 ) -> u8 {
     $defer_count = 0u64;
-    match (reload_clobber_mask | store_clobber_mask) == 0u64 {
+    let outcome: u8 = match (reload_clobber_mask | store_clobber_mask) == 0u64 {
         true -> UNIT_STATUS_OK,
         false -> {
             let def_st: u8 = check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, 0u64);
@@ -307,7 +315,8 @@ public machine preserve_or_defer_live_units(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- Spill transfer descriptor & clobber/cost derivation (`derivation/constraints.rs`) ----------
@@ -316,7 +325,7 @@ public machine preserve_or_defer_live_units(
 public machine spill_slot_descriptor(
     transfer_kind: u8
 ) -> SpillSlotDescriptor {
-    match transfer_kind == SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME || transfer_kind == SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME {
+    let outcome: SpillSlotDescriptor = match transfer_kind == SPILL_TRANSFER_GPR_WORD_DIRECT_FRAME || transfer_kind == SPILL_TRANSFER_FLOAT_WORD_CARRIER_DIRECT_FRAME {
         true -> SpillSlotDescriptor {
                 byte_size: 8u32,
                 alignment: 8u16,
@@ -397,7 +406,8 @@ public machine spill_slot_descriptor(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine effective_row_clobbers(
@@ -406,7 +416,7 @@ machine effective_row_clobbers(
     flags_mask: u64
 ) -> u64 {
     let flags_only: bool8 = x86_align_one && flags_mask != 0u64 && raw_clobbers != 0u64 && (raw_clobbers & (~flags_mask)) == 0u64;
-    match flags_only {
+    transition flags_only {
         true -> 0u64,
         false -> raw_clobbers
     }
@@ -451,7 +461,7 @@ public machine derive_spill_access_plan(
         store_cost: 0u64,
         has_access_clobbers: false
     };
-    match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 2u64 {
+    let outcome: SpillAccessPlan = match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 2u64 {
         true -> mismatch,
         false -> {
             let packed: bool8 = width != SPILL_WIDTH_WORD;
@@ -566,5 +576,6 @@ public machine derive_spill_access_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

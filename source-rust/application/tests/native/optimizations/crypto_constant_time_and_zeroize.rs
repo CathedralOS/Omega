@@ -452,7 +452,7 @@ machine ct_is_zero_u8_mask(value: u8) -> u8 {
 }
 
 machine ct_match_if_converted_mask(ct_diff: u8) -> u8 {
-    match ct_diff == 0u8 {
+    transition ct_diff == 0u8 {
         true -> 255u8,
         false -> 0u8,
     }
@@ -575,12 +575,17 @@ machine ct_compare_32_loop(left: @[u8; 32], right: @[u8; 32], byte_index: u64, a
     terminates by 32u64 - byte_index
 {
     transition byte_index < 32u64 {
-        true -> {
-            let next_acc: u8 = acc | (left[byte_index] ^ right[byte_index]);
-            ct_compare_32_loop(left, right, byte_index + 1u64, next_acc)
-        },
+        true -> ct_compare_32_loop_advance(left, right, byte_index, acc),
         false -> acc
     }
+
+    machine ct_compare_32_loop_advance(left: @[u8; 32], right: @[u8; 32], byte_index: u64, acc: u8) -> u8
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+        requires byte_index < 32u64 {
+            let next_acc: u8 = acc | (left[byte_index] ^ right[byte_index]);
+            ct_compare_32_loop(left, right, byte_index + 1u64, next_acc)
+        }
 }
 
 machine ct_select_buf32(mask: u8, left: @[u8; 32], right: @[u8; 32], output: @mutable [u8; 32]) {
@@ -598,12 +603,17 @@ machine ct_select_buf32_loop(
     terminates by 32u64 - byte_index
 {
     transition byte_index < 32u64 {
-        true -> {
-            output[byte_index] = (mask & left[byte_index]) | (~mask & right[byte_index]);
-            ct_select_buf32_loop(mask, left, right, output, byte_index + 1u64)
-        },
+        true -> ct_select_buf32_loop_advance(mask, left, right, output, byte_index),
         false -> {}
     }
+
+    machine ct_select_buf32_loop_advance(mask: u8, left: @[u8; 32], right: @[u8; 32], output: @mutable [u8; 32], byte_index: u64)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+        requires byte_index < 32u64 {
+            output[byte_index] = (mask & left[byte_index]) | (~mask & right[byte_index]);
+            ct_select_buf32_loop(mask, left, right, output, byte_index + 1u64)
+        }
 }
 
 public machine main() {
@@ -913,7 +923,14 @@ machine chacha20_double_rounds(state: @mutable [u32; 16], round_index: u64)
     terminates by 10u64 - round_index
 {
     transition round_index < 10u64 {
-        true -> {
+        true -> chacha20_double_rounds_advance(state, round_index),
+        false -> {}
+    }
+
+    machine chacha20_double_rounds_advance(state: @mutable [u32; 16], round_index: u64)
+    requires round_index <= 10u64
+    terminates by 10u64 - round_index
+        requires round_index < 10u64 {
             chacha_quarter_round(state, 0u64, 4u64, 8u64, 12u64);
             chacha_quarter_round(state, 1u64, 5u64, 9u64, 13u64);
             chacha_quarter_round(state, 2u64, 6u64, 10u64, 14u64);
@@ -923,9 +940,7 @@ machine chacha20_double_rounds(state: @mutable [u32; 16], round_index: u64)
             chacha_quarter_round(state, 2u64, 7u64, 8u64, 13u64);
             chacha_quarter_round(state, 3u64, 4u64, 9u64, 14u64);
             chacha20_double_rounds(state, round_index + 1u64)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine copy_u32_16(source: @[u32; 16], destination: @mutable [u32; 16], word_index: u64)
@@ -933,12 +948,17 @@ machine copy_u32_16(source: @[u32; 16], destination: @mutable [u32; 16], word_in
     terminates by 16u64 - word_index
 {
     transition word_index < 16u64 {
-        true -> {
-            destination[word_index] = source[word_index];
-            copy_u32_16(source, destination, word_index + 1u64)
-        },
+        true -> copy_u32_16_advance(source, destination, word_index),
         false -> {}
     }
+
+    machine copy_u32_16_advance(source: @[u32; 16], destination: @mutable [u32; 16], word_index: u64)
+    requires word_index <= 16u64
+    terminates by 16u64 - word_index
+        requires word_index < 16u64 {
+            destination[word_index] = source[word_index];
+            copy_u32_16(source, destination, word_index + 1u64)
+        }
 }
 
 machine finalize_chacha_block(
@@ -951,13 +971,18 @@ machine finalize_chacha_block(
     terminates by 16u64 - word_index
 {
     transition word_index < 16u64 {
-        true -> {
+        true -> finalize_chacha_block_advance(initial_state, working_state, output, word_index),
+        false -> {}
+    }
+
+    machine finalize_chacha_block_advance(initial_state: @[u32; 16], working_state: @[u32; 16], output: @mutable [u8; 64], word_index: u64)
+    requires word_index <= 16u64
+    terminates by 16u64 - word_index
+        requires word_index < 16u64 {
             let sum_word: u32 = wrap_add_u32(working_state[word_index], initial_state[word_index]);
             store_u32_le(output, word_index * 4u64, sum_word);
             finalize_chacha_block(initial_state, working_state, output, word_index + 1u64)
-        },
-        false -> {}
-    }
+        }
 }
 
 machine chacha20_block(
@@ -1011,12 +1036,17 @@ machine ct_select_32(
     terminates by 32u64 - byte_index
 {
     transition byte_index < 32u64 {
-        true -> {
-            output[byte_index] = (mask & left[byte_index]) | (~mask & right[byte_index]);
-            ct_select_32(mask, left, right, output, byte_index + 1u64)
-        },
+        true -> ct_select_32_advance(mask, left, right, output, byte_index),
         false -> {}
     }
+
+    machine ct_select_32_advance(mask: u8, left: @[u8; 32], right: @[u8; 32], output: @mutable [u8; 32], byte_index: u64)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+        requires byte_index < 32u64 {
+            output[byte_index] = (mask & left[byte_index]) | (~mask & right[byte_index]);
+            ct_select_32(mask, left, right, output, byte_index + 1u64)
+        }
 }
 
 machine xor_bytes_64(
@@ -1029,12 +1059,17 @@ machine xor_bytes_64(
     terminates by 64u64 - byte_index
 {
     transition byte_index < 64u64 {
-        true -> {
-            output[byte_index] = left[byte_index] ^ right[byte_index];
-            xor_bytes_64(left, right, output, byte_index + 1u64)
-        },
+        true -> xor_bytes_64_advance(left, right, output, byte_index),
         false -> {}
     }
+
+    machine xor_bytes_64_advance(left: @[u8; 64], right: @[u8; 64], output: @mutable [u8; 64], byte_index: u64)
+    requires byte_index <= 64u64
+    terminates by 64u64 - byte_index
+        requires byte_index < 64u64 {
+            output[byte_index] = left[byte_index] ^ right[byte_index];
+            xor_bytes_64(left, right, output, byte_index + 1u64)
+        }
 }
 
 machine fill_sequential_32(buffer: @mutable [u8; 32], byte_index: u64)
@@ -1042,12 +1077,17 @@ machine fill_sequential_32(buffer: @mutable [u8; 32], byte_index: u64)
     terminates by 32u64 - byte_index
 {
     transition byte_index < 32u64 {
-        true -> {
-            buffer[byte_index] = byte_index as u8;
-            fill_sequential_32(buffer, byte_index + 1u64)
-        },
+        true -> fill_sequential_32_advance(buffer, byte_index),
         false -> {}
     }
+
+    machine fill_sequential_32_advance(buffer: @mutable [u8; 32], byte_index: u64)
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
+        requires byte_index < 32u64 {
+            buffer[byte_index] = byte_index as u8;
+            fill_sequential_32(buffer, byte_index + 1u64)
+        }
 }
 
 machine fill_plaintext_64(buffer: @mutable [u8; 64], byte_index: u64)
@@ -1055,12 +1095,17 @@ machine fill_plaintext_64(buffer: @mutable [u8; 64], byte_index: u64)
     terminates by 64u64 - byte_index
 {
     transition byte_index < 64u64 {
-        true -> {
-            buffer[byte_index] = ((byte_index * 3u64 + 7u64) & 255u64) as u8;
-            fill_plaintext_64(buffer, byte_index + 1u64)
-        },
+        true -> fill_plaintext_64_advance(buffer, byte_index),
         false -> {}
     }
+
+    machine fill_plaintext_64_advance(buffer: @mutable [u8; 64], byte_index: u64)
+    requires byte_index <= 64u64
+    terminates by 64u64 - byte_index
+        requires byte_index < 64u64 {
+            buffer[byte_index] = ((byte_index * 3u64 + 7u64) & 255u64) as u8;
+            fill_plaintext_64(buffer, byte_index + 1u64)
+        }
 }
 
 machine zeroize_atomic_secret(secret_words: @mutable [AtomicU64; 8]) {
@@ -1096,12 +1141,18 @@ machine emit_hex_slice(bytes: @[u8], byte_index: u64)
     terminates by bytes.length - byte_index
 {
     transition byte_index < bytes.length {
-        true -> {
-            emit_hex_byte(bytes[byte_index]);
-            emit_hex_slice(bytes, byte_index + 1u64)
-        },
+        true -> emit_hex_slice_advance(bytes, byte_index),
         false -> {}
     }
+
+    machine emit_hex_slice_advance(bytes: @[u8], byte_index: u64)
+    requires byte_index <= bytes.length
+    reaches |process_authority|::StandardOutput
+    terminates by bytes.length - byte_index
+        requires byte_index < bytes.length {
+            emit_hex_byte(bytes[byte_index]);
+            emit_hex_slice(bytes, byte_index + 1u64)
+        }
 }
 
 public machine main() reaches |process_authority|::StandardOutput {

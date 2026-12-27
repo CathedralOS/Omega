@@ -19,7 +19,8 @@ public machine equal_lanes(
     word: u64,
     target: u8
 ) -> u64
-    reaches none {
+    reaches none
+{
     let difference: u64 = word ^ ((target as u64) *% LANE_ONES);
     let nonzero: u64 = (((difference & LANE_LOW_BITS) +% LANE_LOW_BITS) | difference) & LANE_HIGH_BITS;
     nonzero ^ LANE_HIGH_BITS
@@ -32,7 +33,8 @@ public machine first_equal_lanes(
     word: u64,
     target: u8
 ) -> u64
-    reaches none {
+    reaches none
+{
     let difference: u64 = word ^ ((target as u64) *% LANE_ONES);
     (difference -% LANE_ONES) & (difference ^ ALL_BITS) & LANE_HIGH_BITS
 }
@@ -42,7 +44,8 @@ public machine first_lane(
     mask: u64
 ) -> u64
     ensures result < 8
-    reaches none {
+    reaches none
+{
     (|int_ops|::trailing_zeros_u64(mask) >> 3u64) % 8u64
 }
 
@@ -54,7 +57,8 @@ public machine first_offset(
 ) -> u64
     requires cursor <= window_end, window_end - cursor >= 8
     ensures result >= cursor, result < window_end
-    reaches none {
+    reaches none
+{
     let lane: u64 = first_lane(mask);
     advance(cursor, window_end, lane)
 }
@@ -67,7 +71,8 @@ public machine advance(
 ) -> u64
     requires cursor <= window_end, lane < window_end - cursor
     ensures result >= cursor, result < window_end
-    reaches none {
+    reaches none
+{
     cursor + lane
 }
 
@@ -76,7 +81,8 @@ public machine last_lane(
     mask: u64
 ) -> u64
     ensures result < 8
-    reaches none {
+    reaches none
+{
     ((63u64 -% |int_ops|::leading_zeros_u64(mask)) >> 3u64) % 8u64
 }
 
@@ -85,7 +91,8 @@ public machine keep_lanes(
     word: u64,
     lane_count: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let shift: u64 = (64u64 -% (lane_count *% 8u64)) % 64u64;
     word & (ALL_BITS >> shift)
 }
@@ -95,7 +102,8 @@ public machine count_lanes(
     mask: u64
 ) -> u64
     ensures result <= 255
-    reaches none {
+    reaches none
+{
     (((mask >> 7u64) *% LANE_ONES) >> 56u64) % 256u64
 }
 
@@ -104,7 +112,8 @@ public machine count_lanes(
 public machine identifier_stops(
     word: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let ascii: u64 = word & LANE_LOW_BITS;
     let folded: u64 = ascii | CASE_BITS;
     let letters: u64 = (folded +% 0x1f1f1f1f1f1f1f1fu64) & ((folded +% 0x0505050505050505u64) ^ ALL_BITS);
@@ -118,7 +127,8 @@ public machine identifier_stops(
 public machine digit_stops(
     word: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let ascii: u64 = word & LANE_LOW_BITS;
     let digits: u64 = (ascii +% 0x5050505050505050u64) & ((ascii +% 0x4646464646464646u64) ^ ALL_BITS) & (word ^ ALL_BITS);
     (digits & LANE_HIGH_BITS) ^ LANE_HIGH_BITS
@@ -131,11 +141,13 @@ public machine load_short(
     byte_length: u64
 ) -> u64
     requires start <= source.length, byte_length <= source.length - start, byte_length <= 8
-    reaches none {
-    transition source.length - start >= 8u64 && byte_length != 0u64 {
+    reaches none
+{
+    let outcome: u64 = match source.length - start >= 8u64 && byte_length != 0u64 {
         true -> keep_lanes(|byte_obs|::load_u64_le(source, start), byte_length),
         false -> pack(@source[start..start + byte_length], 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine pack(
         bytes: @[u8],
@@ -144,7 +156,8 @@ public machine load_short(
     ) -> u64
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition index < bytes.length {
             true -> pack(bytes, index + 1u64, word | ((bytes[index] as u64) <<% ((index *% 8u64) % 64u64))),
             false -> word

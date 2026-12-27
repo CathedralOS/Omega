@@ -41,17 +41,18 @@ machine opt_u32_eq(
     has_b: bool8,
     right: u32
 ) -> bool8 {
-    transition (has_a != has_b) {
+    let outcome: bool8 = match (has_a != has_b) {
         true -> false,
         false -> {
-            transition (!has_a) {
+            match (!has_a) {
                 true -> true,
                 false -> {
                     left == right
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine adapter_lt(
@@ -77,9 +78,10 @@ machine sift_down_adapters(
     heap_size: u64
 )
     requires heap_size <= adapters.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -94,7 +96,7 @@ machine sift_down_adapters(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && adapter_lt(adapters[root_index], adapters[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && adapter_lt(adapters[root_index], adapters[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: |pi|::SelectedProviderAdapter = adapters[root_index];
@@ -104,7 +106,7 @@ machine sift_down_adapters(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_adapters_heap(
@@ -113,7 +115,8 @@ machine build_adapters_heap(
     adapter_count: u64
 )
     requires adapter_count <= adapters.length && remaining_roots <= adapter_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -121,7 +124,7 @@ machine build_adapters_heap(
             sift_down_adapters(adapters, root_index, adapter_count);
             build_adapters_heap(adapters, root_index, adapter_count)
         }
-    }
+    };
 }
 
 machine drain_adapters_heap(
@@ -129,7 +132,8 @@ machine drain_adapters_heap(
     heap_size: u64
 )
     requires heap_size <= adapters.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -140,21 +144,22 @@ machine drain_adapters_heap(
             sift_down_adapters(adapters, 0u64, last_index);
             drain_adapters_heap(adapters, last_index)
         }
-    }
+    };
 }
 
 machine sort_adapters_heapsort(
     adapters: @mutable [|pi|::SelectedProviderAdapter],
     adapter_count: u64
 )
-    requires adapter_count <= adapters.length {
+    requires adapter_count <= adapters.length
+{
     match adapter_count <= 1u64 {
         true -> {},
         false -> {
             build_adapters_heap(adapters, adapter_count / 2u64, adapter_count);
             drain_adapters_heap(adapters, adapter_count)
         }
-    }
+    };
 }
 
 machine has_dup_adapter_iter(
@@ -163,16 +168,18 @@ machine has_dup_adapter_iter(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (adapter_key_eq(buffer[index - 1u64], buffer[index])) {
+            match (adapter_key_eq(buffer[index - 1u64], buffer[index])) {
                 true -> true,
                 false -> has_dup_adapter_iter(buffer, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_adapters_iter(
@@ -182,24 +189,25 @@ machine collect_adapters_iter(
     written: u64
 ) -> Collected
     requires index <= inputs.length && written <= out_rows.length
-    terminates by inputs.length - index {
-    transition (index >= inputs.length) {
+    terminates by inputs.length - index
+{
+    let outcome: Collected = match (index >= inputs.length) {
         true -> Collected { status: PB_OK, count: written },
         false -> {
             let inp: AdapterPlanRowInput = inputs[index];
-            transition (!inp.is_checked_adapter) {
+            match (!inp.is_checked_adapter) {
                 true -> collect_adapters_iter(inputs, index + 1u64, out_rows, written),
                 false -> {
                     let pkg_ok: bool8 = opt_u32_eq(inp.has_machine_package, inp.machine_package_id, inp.has_origin_package, inp.origin_package_id);
                     let custody_bad: bool8 = inp.provider_type_id == 0u32 || inp.selected_requirement_id == 0u32 || inp.requirement_id == 0u32
                         || !pkg_ok;
-                    transition (custody_bad) {
+                    match (custody_bad) {
                         true -> Collected { status: PB_ERR_INCOMPLETE_CUSTODY, count: written },
                         false -> {
-                            transition (!inp.has_provider_declaration || inp.provider_declaration_id == 0u32) {
+                            match (!inp.has_provider_declaration || inp.provider_declaration_id == 0u32) {
                                 true -> Collected { status: PB_ERR_NO_SELECTING_DECL, count: written },
                                 false -> {
-                                    transition {
+                                    match {
                                         inp.machine_identity_id == 0 -> Collected { status: PB_ERR_EMPTY_MACHINE_ID, count: 0 },
                                         written >= out_rows.length -> Collected { status: PB_ERR_CAPACITY, count: written },
                                         _ -> {
@@ -221,7 +229,8 @@ machine collect_adapters_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain_selected_provider_adapters(
@@ -230,17 +239,17 @@ public machine retain_selected_provider_adapters(
     rows: @mutable [|pi|::SelectedProviderAdapter],
     start: u64
 ) -> RetainAdaptersOutcome {
-    transition start <= rows.length {
+    let outcome: RetainAdaptersOutcome = match start <= rows.length {
         false -> RetainAdaptersOutcome { status: PB_ERR_CAPACITY, .. },
         true -> {
             let out: @mutable [|pi|::SelectedProviderAdapter] = @mutable rows[start..];
             let col: Collected = collect_adapters_iter(inputs, 0, out, 0);
-            transition {
+            match {
                 col.status != PB_OK -> RetainAdaptersOutcome { status: col.status, .. },
                 col.count > out.length -> RetainAdaptersOutcome { status: PB_ERR_CAPACITY, .. },
                 _ -> {
                     sort_adapters_heapsort(out, col.count);
-                    transition col.count > 1 && has_dup_adapter_iter(out, col.count, 1) {
+                    match col.count > 1 && has_dup_adapter_iter(out, col.count, 1) {
                         true -> RetainAdaptersOutcome { status: PB_ERR_DUPLICATE_ADAPTER, .. },
                         false ->
                             RetainAdaptersOutcome {
@@ -251,7 +260,8 @@ public machine retain_selected_provider_adapters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_digest_iter(
@@ -260,16 +270,18 @@ machine contains_digest_iter(
     index: u64
 ) -> bool8
     requires index <= digests.length
-    terminates by digests.length - index {
-    transition (index >= digests.length) {
+    terminates by digests.length - index
+{
+    let outcome: bool8 = match (index >= digests.length) {
         true -> false,
         false -> {
-            transition (|pi|::same_plan(digests[index], target)) {
+            match (|pi|::same_plan(digests[index], target)) {
                 true -> true,
                 false -> contains_digest_iter(digests, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine filter_imports_iter(
@@ -280,13 +292,14 @@ machine filter_imports_iter(
     write_idx: u64
 ) -> u64
     requires byte_length <= rows.length && read_idx <= byte_length && write_idx <= read_idx
-    terminates by byte_length - read_idx {
-    transition (read_idx >= byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
             let range_value: |pi|::SelectedProviderAdapter = rows[read_idx];
             let is_imp: bool8 = contains_digest_iter(imported, range_value.provider_plan_digest, 0u64);
-            transition (is_imp) {
+            match (is_imp) {
                 true -> filter_imports_iter(rows, byte_length, imported, read_idx + 1u64, write_idx),
                 false -> {
                     rows[write_idx] = range_value;
@@ -294,7 +307,8 @@ machine filter_imports_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Imported suppliers leave local reach but remain part of the selected closure.
@@ -303,7 +317,7 @@ public machine adapters_without_imports(
     adapters: |pi|::SelectedProviderAdapters,
     imported: @[|pi|::ProviderPlanDigest]
 ) -> RetainAdaptersOutcome {
-    transition {
+    let outcome: RetainAdaptersOutcome = match {
         adapters.start > rows.length || adapters.count > rows.length - adapters.start -> RetainAdaptersOutcome { status: PB_ERR_CAPACITY, .. },
         imported.length == 0 -> RetainAdaptersOutcome { status: PB_OK, adapters: adapters },
         _ -> {
@@ -311,5 +325,6 @@ public machine adapters_without_imports(
             local.count = filter_imports_iter(@mutable rows[adapters.start..], adapters.count, imported, 0, 0);
             RetainAdaptersOutcome { status: PB_OK, adapters: local }
         }
-    }
+    };
+    outcome
 }

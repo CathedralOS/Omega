@@ -80,7 +80,7 @@ public machine feedback_extent(
     let shape_ok: bool8 = input.block_count >= 2u64 && input.block_count <= 32u64 && input.register_count <= MAX_FEEDBACK_REGS && input.call_count >= 1u64
         && input.call_count <= 8u64 && !input.has_memory_accesses && !input.has_foreign_calls && !input.has_boundary_settlements && input.ids_are_positions
         && input.total_rows_with_terminators <= 256u64 && input.xor_count >= 2u64;
-    match shape_ok {
+    transition shape_ok {
         false -> FeedbackExtentResult { admitted: false, charge: 0u64 },
         true -> FeedbackExtentResult {
                 admitted: true,
@@ -99,8 +99,9 @@ machine eval_serial_work_loop(
 ) -> bool8
     requires row_count <= rows.length && index <= row_count
     requires reg_count <= has_depth.length && reg_count <= depths.length
-    terminates by row_count - index {
-    match index >= row_count {
+    terminates by row_count - index
+{
+    let outcome: bool8 = match index >= row_count {
         true -> true,
         false -> {
             let row: CalleeRow = rows[index];
@@ -153,7 +154,8 @@ machine eval_serial_work_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_depth_scratch(
@@ -163,15 +165,16 @@ machine clear_depth_scratch(
     index: u64
 )
     requires count <= has_depth.length && count <= depths.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             has_depth[index] = false;
             depths[index] = 0u64;
             clear_depth_scratch(has_depth, depths, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Follow the returned word through a small, straight-line scalar leaf.
@@ -189,11 +192,13 @@ public machine has_serial_work(
     has_depth: @mutable [bool8],
     depths: @mutable [u64]
 ) -> bool8
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     let ep: u64 = entry_param_reg as u64;
     let rr: u64 = return_reg as u64;
-    match register_count > limits.callee_regs || row_count > limits.callee_rows || block_count != 1u64 || !ids_are_positions || !is_return || entry_param_reg == |po|::NO_REGISTER
-            || ep >= register_count || return_reg == |po|::NO_REGISTER || rr >= register_count || register_count > has_depth.length || register_count > depths.length {
+    let outcome: bool8 = match register_count > limits.callee_regs || row_count > limits.callee_rows || block_count != 1u64 || !ids_are_positions
+            || !is_return || entry_param_reg == |po|::NO_REGISTER || ep >= register_count || return_reg == |po|::NO_REGISTER || rr >= register_count
+            || register_count > has_depth.length || register_count > depths.length {
         true -> false,
         false -> {
             clear_depth_scratch(has_depth, depths, register_count, 0u64);
@@ -202,7 +207,8 @@ public machine has_serial_work(
             let ok: bool8 = eval_serial_work_loop(rows, 0u64, row_count, has_depth, depths, register_count);
             ok && has_depth[rr] && depths[rr] >= 2u64
         }
-    }
+    };
+    outcome
 }
 
 // Reverse-walk a slice of rows following CopyI64 definitions back to the source register
@@ -213,8 +219,9 @@ public machine copy_source_loop(
     value: u32
 ) -> u32
     requires remaining <= rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> value,
         false -> {
             let row: |po|::SelectedRow = rows[remaining - 1u64];
@@ -227,7 +234,8 @@ public machine copy_source_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_carried_binding_loop(
@@ -242,8 +250,9 @@ machine find_carried_binding_loop(
 ) -> u32
     requires tail_count <= tail_rows.length && edge_count <= edge_rows.length
     requires binding_count <= bindings.length && index <= binding_count
-    terminates by binding_count - index {
-    match index >= binding_count {
+    terminates by binding_count - index
+{
+    let outcome: u32 = match index >= binding_count {
         true -> |po|::NO_REGISTER,
         false -> {
             let binding: EdgeBinding = bindings[index];
@@ -259,7 +268,8 @@ machine find_carried_binding_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve the loop-header parameter fed by the call result through `body -> edge -> header`
@@ -275,8 +285,9 @@ public machine carried_input(
     binding_count: u64,
     header_branches_to_body: bool8
 ) -> u32
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
-    match binding_count > limits.edge_bindings || edge_count > limits.edge_rows || !header_branches_to_body || call_index >= body_count {
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
+{
+    let outcome: u32 = match binding_count > limits.edge_bindings || edge_count > limits.edge_rows || !header_branches_to_body || call_index >= body_count {
         true -> |po|::NO_REGISTER,
         false -> {
             let call_result: u32 = body_rows[call_index].defined_register;
@@ -289,7 +300,8 @@ public machine carried_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_first_xor_loop(
@@ -299,15 +311,17 @@ machine find_first_xor_loop(
 ) -> u64
     requires count <= rows.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false ->
             match rows[index].kind == |po|::KIND_BITWISE_XOR_I64 {
                 true -> index,
                 false -> find_first_xor_loop(rows, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine find_last_xor_loop(
@@ -316,15 +330,17 @@ machine find_last_xor_loop(
     not_found: u64
 ) -> u64
     requires remaining <= rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> not_found,
         false ->
             match rows[remaining - 1u64].kind == |po|::KIND_BITWISE_XOR_I64 {
                 true -> remaining - 1u64,
                 false -> find_last_xor_loop(rows, remaining - 1u64, not_found)
             }
-    }
+    };
+    outcome
 }
 
 machine window_ops_admitted_loop(
@@ -333,8 +349,9 @@ machine window_ops_admitted_loop(
     end: u64
 ) -> bool8
     requires end <= rows.length && index <= end
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let row: |po|::SelectedRow = rows[index];
@@ -345,7 +362,8 @@ machine window_ops_admitted_loop(
                 true -> window_ops_admitted_loop(rows, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_post_window_call_loop(
@@ -355,8 +373,9 @@ machine find_post_window_call_loop(
 ) -> u64
     requires count <= rows.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false -> {
             let kind: u8 = rows[index].kind;
@@ -369,7 +388,8 @@ machine find_post_window_call_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data TraceLateResult [copy] {
@@ -386,8 +406,9 @@ machine trace_xor_chain_loop(
     late_op: u8
 ) -> TraceLateResult
     requires end <= rows.length && index <= end
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: TraceLateResult = match index >= end {
         true -> TraceLateResult { ok: has_late, late_operand: late_op },
         false -> {
             let row: |po|::SelectedRow = rows[index];
@@ -404,7 +425,8 @@ machine trace_xor_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_window_uses_of_reg_loop(
@@ -415,8 +437,9 @@ machine count_window_uses_of_reg_loop(
     accumulator: u64
 ) -> u64
     requires end <= rows.length && index <= end && accumulator <= 1048576u64
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: u64 = match index >= end {
         true -> accumulator,
         false -> {
             let row: |po|::SelectedRow = rows[index];
@@ -434,7 +457,8 @@ machine count_window_uses_of_reg_loop(
                 false -> 1048576u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine window_defs_neither_loop(
@@ -445,8 +469,9 @@ machine window_defs_neither_loop(
     reg_b: u32
 ) -> bool8
     requires end <= rows.length && index <= end
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false -> {
             let def_r: u32 = rows[index].defined_register;
@@ -455,7 +480,8 @@ machine window_defs_neither_loop(
                 false -> window_defs_neither_loop(rows, index + 1u64, end, reg_a, reg_b)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_xors_private_loop(
@@ -468,8 +494,9 @@ machine prefix_xors_private_loop(
 ) -> bool8
     requires last <= rows.length && index <= last
     requires reg_count <= mentions.length && reg_count <= origins.length
-    terminates by last - index {
-    match index >= last {
+    terminates by last - index
+{
+    let selected_outcome: bool8 = match index >= last {
         true -> true,
         false -> {
             let row: |po|::SelectedRow = rows[index];
@@ -490,7 +517,8 @@ machine prefix_xors_private_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine empty_plan(
@@ -523,8 +551,9 @@ public machine plan_feedback_exchange(
     reg_count: u64
 ) -> FeedbackExchangePlan
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-    requires reg_count <= mentions.length && reg_count <= origins.length {
-    match body_count > limits.body_rows || body_count < 3u64 || !callee_has_serial_work {
+    requires reg_count <= mentions.length && reg_count <= origins.length
+{
+    let outcome: FeedbackExchangePlan = match body_count > limits.body_rows || body_count < 3u64 || !callee_has_serial_work {
         true -> empty_plan(),
         false -> {
             let first: u64 = find_first_xor_loop(body_rows, 0u64, body_count);
@@ -638,7 +667,8 @@ public machine plan_feedback_exchange(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Apply a planned XOR feedback exchange in place (`feedback.rs::plan`).
@@ -647,8 +677,9 @@ public machine apply_feedback_exchange(
     body_count: u64,
     plan: FeedbackExchangePlan
 ) -> bool8
-    requires body_count <= body_rows.length {
-    match !plan.found || plan.first_row >= body_count || plan.last_row >= body_count || plan.first_row >= plan.last_row {
+    requires body_count <= body_rows.length
+{
+    let outcome: bool8 = match !plan.found || plan.first_row >= body_count || plan.last_row >= body_count || plan.first_row >= plan.last_row {
         true -> false,
         false -> {
             let r_first: |po|::SelectedRow = body_rows[plan.first_row];
@@ -697,5 +728,6 @@ public machine apply_feedback_exchange(
             };
             true
         }
-    }
+    };
+    outcome
 }

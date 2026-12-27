@@ -31,7 +31,7 @@ machine sat_add(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> max_u64,
         false -> left + right
     }
@@ -49,8 +49,9 @@ machine slices_equal_loop(
     requires b_start <= pool.length
     requires byte_length <= pool.length - b_start
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset >= byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset >= byte_length {
         true -> true,
         false -> {
             let av: u64 = pool[a_start + offset];
@@ -60,7 +61,8 @@ machine slices_equal_loop(
                 true -> slices_equal_loop(pool, a_start, b_start, byte_length, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ClauseCheckpointHeader [copy] {
@@ -91,14 +93,15 @@ machine zero_words_loop(
     index: u64
 )
     requires count <= words.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             words[index] = 0u64;
             zero_words_loop(words, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_words_loop(
@@ -108,14 +111,15 @@ machine copy_words_loop(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_words_loop(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine restore_active_words_from_slab(
@@ -126,7 +130,8 @@ machine restore_active_words_from_slab(
 )
     requires word_offset <= checkpoint_words.length
     requires words_per_checkpoint <= checkpoint_words.length - word_offset
-    requires words_per_checkpoint <= active_words.length {
+    requires words_per_checkpoint <= active_words.length
+{
     let source: @[u64] = @checkpoint_words[word_offset..word_offset + words_per_checkpoint];
     copy_words_loop(source, active_words, words_per_checkpoint, 0u64)
 }
@@ -139,7 +144,8 @@ machine save_active_words_to_slab(
 )
     requires words_per_checkpoint <= active_words.length
     requires word_offset <= checkpoint_words.length
-    requires words_per_checkpoint <= checkpoint_words.length - word_offset {
+    requires words_per_checkpoint <= checkpoint_words.length - word_offset
+{
     let destination: @mutable [u64] = @mutable checkpoint_words[word_offset..word_offset + words_per_checkpoint];
     copy_words_loop(active_words, destination, words_per_checkpoint, 0u64)
 }
@@ -149,7 +155,7 @@ machine call_matches_checkpoint_header(
     call: ClauseCallRow,
     cp: ClauseCheckpointHeader
 ) -> bool8 {
-    match cp.at_completion == call.at_completion {
+    let outcome: bool8 = match cp.at_completion == call.at_completion {
         false -> false,
         true ->
             match cp.premise_len <= call.premise_len {
@@ -172,7 +178,8 @@ machine call_matches_checkpoint_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine unwind_checkpoint_headers_loop(
@@ -183,8 +190,9 @@ machine unwind_checkpoint_headers_loop(
 ) -> u64
     requires cp_len <= checkpoints.length
     ensures result <= cp_len
-    terminates by cp_len {
-    match cp_len == 0u64 {
+    terminates by cp_len
+{
+    let outcome: u64 = match cp_len == 0u64 {
         true -> 0u64,
         false -> {
             let top: ClauseCheckpointHeader = checkpoints[cp_len - 1u64];
@@ -193,7 +201,8 @@ machine unwind_checkpoint_headers_loop(
                 false -> unwind_checkpoint_headers_loop(pool, call, checkpoints, cp_len - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_remainder_slices_loop(
@@ -211,8 +220,9 @@ machine eval_remainder_slices_loop(
     requires byte_length <= pool.length - start
     requires offset <= byte_length
     requires words_per_checkpoint <= active_words.length
-    terminates by byte_length - offset {
-    match offset >= byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: EvalPremisesSlicesOut = match offset >= byte_length {
         true -> EvalPremisesSlicesOut { ok: true, evaluated: evaluated },
         false -> {
             let pid: u64 = pool[start + offset];
@@ -240,7 +250,8 @@ machine eval_remainder_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_call_remainder_slices(
@@ -251,8 +262,9 @@ machine eval_call_remainder_slices(
     words_per_checkpoint: u64,
     active_words: @mutable [u64]
 ) -> EvalPremisesSlicesOut
-    requires words_per_checkpoint <= active_words.length {
-    match prefix_len > call.premise_len {
+    requires words_per_checkpoint <= active_words.length
+{
+    let outcome: EvalPremisesSlicesOut = match prefix_len > call.premise_len {
         true -> EvalPremisesSlicesOut { ok: false, evaluated: 0u64 },
         false ->
             match call.premise_start > pool.length {
@@ -274,7 +286,8 @@ machine eval_call_remainder_slices(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine requirement_proved_slices(
@@ -284,8 +297,9 @@ machine requirement_proved_slices(
     words_per_checkpoint: u64,
     active_words: @[u64]
 ) -> bool8
-    requires words_per_checkpoint <= active_words.length {
-    match req_id == 0u64 {
+    requires words_per_checkpoint <= active_words.length
+{
+    let outcome: bool8 = match req_id == 0u64 {
         true -> true,
         false -> {
             let word_idx: u64 = req_id >> 6u64;
@@ -298,7 +312,8 @@ machine requirement_proved_slices(
                 true -> (active_words[word_idx] & (1u64 << (req_id & 63u64))) != 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_push_checkpoint_slices(
@@ -315,13 +330,14 @@ machine maybe_push_checkpoint_slices(
 ) -> u64
     requires words_per_checkpoint <= active_words.length
     requires cp_len <= checkpoints.length
-    ensures result <= checkpoints.length {
+    ensures result <= checkpoints.length
+{
     let has_more_calls: bool8 = match call_count == 0u64 {
         true -> false,
         false -> call_index < call_count - 1u64
     };
     let should_push: bool8 = has_more_calls && (rem_len > 0u64 || cp_len == 0u64);
-    match should_push {
+    let outcome: u64 = match should_push {
         false -> cp_len,
         true ->
             match cp_len < checkpoints.length && next_word_offset <= checkpoint_words.length && words_per_checkpoint <= checkpoint_words.length - next_word_offset {
@@ -337,7 +353,8 @@ machine maybe_push_checkpoint_slices(
                     cp_len + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_calls_slices_loop(
@@ -358,8 +375,9 @@ machine check_calls_slices_loop(
     requires position <= call_count
     requires words_per_checkpoint <= active_words.length
     requires cp_len <= checkpoints.length
-    terminates by call_count - position {
-    match position >= call_count {
+    terminates by call_count - position
+{
+    let outcome: ClauseCheckOut = match position >= call_count {
         true -> ClauseCheckOut {
                 ok: true,
                 failed_call_index: 0u64,
@@ -482,7 +500,8 @@ machine check_calls_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded multi-word bitset variant of `check_clause_applications`.
@@ -499,8 +518,9 @@ public machine check_clause_applications_slices(
     checkpoints: @mutable [ClauseCheckpointHeader],
     checkpoint_words: @mutable [u64]
 ) -> ClauseCheckOut
-    requires call_count <= calls.length {
-    match call_count == 0u64 {
+    requires call_count <= calls.length
+{
+    let outcome: ClauseCheckOut = match call_count == 0u64 {
         true -> ClauseCheckOut {
                 ok: true,
                 failed_call_index: 0u64,
@@ -531,7 +551,8 @@ public machine check_clause_applications_slices(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -643,7 +664,8 @@ machine equations_contain_fact(
     equation_count: u64,
     candidate: FormedEquationFact
 ) -> bool8
-    requires equation_count <= equations.length {
+    requires equation_count <= equations.length
+{
     scan_facts(equations, equation_count, candidate, 0u64)
 
     machine scan_facts(
@@ -654,15 +676,17 @@ machine equations_contain_fact(
     ) -> bool8
         requires equation_count <= equations.length
         requires entry_index <= equation_count
-        terminates by equation_count - entry_index {
-        transition entry_index == equation_count {
+        terminates by equation_count - entry_index
+    {
+        let outcome: bool8 = match entry_index == equation_count {
             true -> false,
             false ->
                 match formed_equation_equals(equations[entry_index], candidate) {
                     true -> true,
                     false -> scan_facts(equations, equation_count, candidate, entry_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -673,7 +697,8 @@ machine equations_have_application_carrier(
     application_id: u64,
     carrier: ScalarCarrierKey
 ) -> bool8
-    requires equation_count <= equations.length {
+    requires equation_count <= equations.length
+{
     scan_app(equations, equation_count, fact_kind, application_id, carrier, 0u64)
 
     machine scan_app(
@@ -686,8 +711,9 @@ machine equations_have_application_carrier(
     ) -> bool8
         requires equation_count <= equations.length
         requires entry_index <= equation_count
-        terminates by equation_count - entry_index {
-        transition entry_index == equation_count {
+        terminates by equation_count - entry_index
+    {
+        let outcome: bool8 = match entry_index == equation_count {
             true -> false,
             false -> {
                 let row: FormedEquationFact = equations[entry_index];
@@ -697,7 +723,8 @@ machine equations_have_application_carrier(
                     false -> scan_app(equations, equation_count, fact_kind, application_id, carrier, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -713,14 +740,15 @@ public machine form_application_literal_equation(
     equation_count: u64
 ) -> FactFormationResult
     requires equation_count <= equations.length
-    ensures result.equation_count <= equations.length {
+    ensures result.equation_count <= equations.length
+{
     let valid_rhs: bool8 = match rhs_kind {
         1u8 -> carrier.kind == SCALAR_CARRIER_INTEGER,
         2u8 -> carrier.kind == SCALAR_CARRIER_BOOLEAN,
         3u8 -> carrier.kind == SCALAR_CARRIER_FLOAT,
         _ -> false
     };
-    transition application_id == 0u64 || !valid_rhs {
+    let outcome: FactFormationResult = match application_id == 0u64 || !valid_rhs {
         true -> FactFormationResult {
                 succeeded: false,
                 appended: false,
@@ -756,7 +784,8 @@ public machine form_application_literal_equation(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine catalog_has_unique_layout_alignment_bound(
@@ -764,7 +793,7 @@ machine catalog_has_unique_layout_alignment_bound(
     application_id: u64,
     subject_carrier: ScalarCarrierKey
 ) -> bool8 {
-    match application_id == 0u64 || subject_carrier.kind != SCALAR_CARRIER_INTEGER {
+    transition application_id == 0u64 || subject_carrier.kind != SCALAR_CARRIER_INTEGER {
         true -> false,
         false -> scan_catalog(catalog, application_id, subject_carrier, 0u64, catalog.length)
     }
@@ -778,8 +807,9 @@ machine catalog_has_unique_layout_alignment_bound(
     ) -> bool8
         requires entry_index <= catalog.length
         requires found_slot <= catalog.length
-        terminates by catalog.length - entry_index {
-        transition entry_index == catalog.length {
+        terminates by catalog.length - entry_index
+    {
+        let outcome: bool8 = match entry_index == catalog.length {
             true ->
                 match found_slot < catalog.length {
                     false -> false,
@@ -790,7 +820,7 @@ machine catalog_has_unique_layout_alignment_bound(
                 },
             false -> {
                 let hit: bool8 = catalog[entry_index].application_id == application_id;
-                transition hit && found_slot < catalog.length {
+                match hit && found_slot < catalog.length {
                     true -> false,
                     false -> {
                         let next_found: u64 = match hit {
@@ -801,7 +831,8 @@ machine catalog_has_unique_layout_alignment_bound(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -818,8 +849,9 @@ machine collect_embedded_scalar_bounds_loop(
     requires stack_len <= scalar_stack.length
     requires equation_count <= equations.length
     ensures result.equation_count <= equations.length
-    terminates by remaining_steps {
-    transition {
+    terminates by remaining_steps
+{
+    let outcome: DivisorFormationResult = match {
         stack_len == 0u64 -> DivisorFormationResult {
                 succeeded: true,
                 equation_count: equation_count,
@@ -833,7 +865,7 @@ machine collect_embedded_scalar_bounds_loop(
         _ -> {
             let popped_len: u64 = stack_len - 1u64;
             let node_index: u64 = scalar_stack[popped_len];
-            transition node_index >= scalar_nodes.length {
+            match node_index >= scalar_nodes.length {
                 true -> DivisorFormationResult {
                         succeeded: false,
                         equation_count: equation_count,
@@ -841,7 +873,7 @@ machine collect_embedded_scalar_bounds_loop(
                     },
                 false -> {
                     let node: EmbeddedScalarNode = scalar_nodes[node_index];
-                    transition {
+                    match {
                         node.kind == EMBED_SCALAR_APPLICATION -> {
                             let emits_bound: bool8 = catalog_has_unique_layout_alignment_bound(catalog, node.application_id, node.carrier);
                             let candidate: FormedEquationFact = FormedEquationFact {
@@ -852,7 +884,7 @@ machine collect_embedded_scalar_bounds_loop(
                                 rhs_bits: 1u64
                             };
                             let should_append: bool8 = emits_bound && !equations_contain_fact(@equations[..], equation_count, candidate);
-                            transition should_append && equation_count >= equations.length {
+                            match should_append && equation_count >= equations.length {
                                 true -> DivisorFormationResult {
                                         succeeded: false,
                                         equation_count: equation_count,
@@ -943,7 +975,8 @@ machine collect_embedded_scalar_bounds_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_divisor_bounds_loop(
@@ -961,8 +994,9 @@ machine collect_divisor_bounds_loop(
     requires divisor_stack_len <= divisor_stack.length
     requires equation_count <= equations.length
     ensures result.equation_count <= equations.length
-    terminates by remaining_steps {
-    transition {
+    terminates by remaining_steps
+{
+    let outcome: DivisorFormationResult = match {
         divisor_stack_len == 0u64 -> DivisorFormationResult {
                 succeeded: true,
                 equation_count: equation_count,
@@ -976,7 +1010,7 @@ machine collect_divisor_bounds_loop(
         _ -> {
             let popped_len: u64 = divisor_stack_len - 1u64;
             let node_index: u64 = divisor_stack[popped_len];
-            transition node_index >= divisor_nodes.length {
+            match node_index >= divisor_nodes.length {
                 true -> DivisorFormationResult {
                         succeeded: false,
                         equation_count: equation_count,
@@ -984,7 +1018,7 @@ machine collect_divisor_bounds_loop(
                     },
                 false -> {
                     let node: DivisorMathNode = divisor_nodes[node_index];
-                    transition {
+                    match {
                         node.kind == DIVISOR_NODE_EMBED ->
                             match node.embed_root == NO_TERM_CHILD || scalar_stack.length == 0u64 {
                                 true -> DivisorFormationResult {
@@ -1065,7 +1099,8 @@ machine collect_divisor_bounds_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clauses.rs::computed_integer_math`: walks the divisor term of an
@@ -1084,8 +1119,9 @@ public machine collect_divisor_layout_bounds(
     max_steps: u64
 ) -> DivisorFormationResult
     requires equation_count <= equations.length
-    ensures result.equation_count <= equations.length {
-    transition divisor_root >= divisor_nodes.length || divisor_stack.length == 0u64 || max_steps == 0u64 {
+    ensures result.equation_count <= equations.length
+{
+    let outcome: DivisorFormationResult = match divisor_root >= divisor_nodes.length || divisor_stack.length == 0u64 || max_steps == 0u64 {
         true -> DivisorFormationResult {
                 succeeded: false,
                 equation_count: equation_count,
@@ -1095,5 +1131,6 @@ public machine collect_divisor_layout_bounds(
             divisor_stack[0u64] = divisor_root;
             collect_divisor_bounds_loop(catalog, divisor_nodes, scalar_nodes, divisor_stack, 1u64, scalar_stack, equations, equation_count, 0u64, max_steps)
         }
-    }
+    };
+    outcome
 }

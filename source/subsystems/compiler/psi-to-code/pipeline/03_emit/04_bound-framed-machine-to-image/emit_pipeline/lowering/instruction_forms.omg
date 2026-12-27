@@ -53,7 +53,7 @@ machine encode_integer_form(
         text_len: 0,
         encoded_count: cursor.encoded_count
     };
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         layout.left == layout.right || layout.left == layout.scratch || layout.right == layout.scratch -> bad_form,
         inst.register_class != |machine_forms|::REG_CLASS_GPR64 || inst.reads_flags -> bad_form,
         division && (!x86 || inst.auxiliary_kind > |machine_forms|::DIV_WRAPPING_SIGNED) -> bad_form,
@@ -79,7 +79,7 @@ machine encode_integer_form(
             let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(source);
             let operand_bits: u16 = |arithmetic|::saturating_carrier_bits(operand);
             let operand_signed: bool8 = |arithmetic|::saturating_carrier_is_signed(operand);
-            transition {
+            match {
                 arch == |machine_forms|::ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
                     let first: u64 = |arm64_integer|::append_aarch64_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len);
                     let second: u64 = match {
@@ -214,13 +214,14 @@ machine encode_integer_form(
                 _ -> bad_form
             }
         }
-    }
+    };
+    outcome
 
     machine valid_reg(
         register: u8,
         x86: bool8
     ) -> bool8 {
-        match x86 {
+        transition x86 {
             true -> register < 16 && register != 4,
             false -> register <= 30
         }

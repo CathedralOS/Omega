@@ -599,14 +599,15 @@ public machine check_membership_cluster(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.contract_domain_count <= bundle.contract_domains.length && bundle.contract_mutable_pair_count <= bundle.contract_mutable_pairs.length
         && bundle.contract_whole_pool_count <= bundle.contract_whole_pool.length && bundle.promise_domain_count <= bundle.promise_domains.length
         && bundle.promise_required_fact_count <= bundle.promise_required_facts.length && bundle.promise_selected_explicit_count <= bundle.promise_selected_explicit.length
         && bundle.promise_selected_declared_count <= bundle.promise_selected_declared.length && bundle.promise_domain_edge_count <= bundle.promise_domain_edges.length
         && bundle.state_dep_pool_count <= bundle.state_dep_pool.length && bundle.state_write_count <= bundle.state_writes.length && bundle.validation_roster_count <= bundle.validation_roster.length
         && bundle.validation_domain_count <= bundle.validation_domains.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -657,21 +658,23 @@ public machine check_membership_cluster(
                 @bundle.validation_domains[..bundle.validation_domain_count]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_content_quotients_and_forwarding(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.interval_input_count <= bundle.interval_inputs.length && bundle.interval_output_count <= bundle.interval_outputs.length
         && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_node_count <= bundle.opacity_nodes.length && bundle.opacity_edge_count <= bundle.opacity_edges.length
         && bundle.forwarding_entry_claim_count <= bundle.forwarding_entry_claims.length && bundle.forwarding_op_count <= bundle.forwarding_ops.length
         && bundle.forwarding_block_count <= bundle.forwarding_blocks.length && bundle.shape_parent_operand_count <= bundle.shape_parent_operands.length
         && bundle.shape_inherited_count <= bundle.shape_inherited_memberships.length && bundle.shape_derived_count <= bundle.shape_derived_memberships.length
         && bundle.shape_declared_count <= bundle.shape_declared_memberships.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -715,21 +718,23 @@ public machine check_content_quotients_and_forwarding(
                 @bundle.shape_declared_memberships[..bundle.shape_declared_count]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_closed_conformances_predicates_and_reach(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.conformance_param_kind_count <= bundle.conformance_param_kinds.length && bundle.conformance_row_count <= bundle.conformance_rows.length
         && bundle.predicate_prop_count <= bundle.predicate_props.length && bundle.predicate_prop_child_count <= bundle.predicate_prop_children.length
         && bundle.predicate_scalar_count <= bundle.predicate_scalars.length && (bundle.predicate_root_id as u64) < bundle.predicate_prop_count
         && bundle.reach_telescope_count <= bundle.reach_telescope_kinds.length && bundle.reach_telescope_count <= bundle.reach_telescope_params.length
         && bundle.reach_service_count <= bundle.reach_services.length && bundle.reach_parent_id_count <= bundle.reach_parent_ids.length && bundle.reach_service_row_len <= bundle.reach_service_row.length
         && bundle.reach_callback_binding_count <= bundle.reach_callback_bindings.length && bundle.reach_dependency_count <= bundle.reach_dependencies.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -779,5 +784,6 @@ public machine check_closed_conformances_predicates_and_reach(
                 @occurrences[..]
             )
         }
-    }
+    };
+    outcome
 }

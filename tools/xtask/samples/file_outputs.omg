@@ -40,7 +40,7 @@ public machine is_safe_relative_path(
         requires start_offset <= path.length
         terminates by path.length - start_offset
         reaches none {
-        transition start_offset >= path.length {
+        let outcome: bool8 = match start_offset >= path.length {
             true -> false,
             false -> {
                 let first_slash: u64 = |byte_text|::find_byte(path, 47u8, start_offset);
@@ -60,7 +60,8 @@ public machine is_safe_relative_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_forbidden_separator(
@@ -76,7 +77,7 @@ public machine is_safe_relative_path(
             requires position <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: bool8 = match position >= bytes.length {
                 true -> false,
                 false -> {
                     let current: u8 = bytes[position];
@@ -85,7 +86,8 @@ public machine is_safe_relative_path(
                         false -> check_byte(bytes, position + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -100,7 +102,7 @@ public machine snapshot_regular_file(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition is_safe_relative_path(relative_path) {
+    let outcome: SnapshotOutcome = match is_safe_relative_path(relative_path) {
         false -> SnapshotOutcome::Rejected,
         true ->
             match blocks? |host_io|::symlink_stat(source_root) {
@@ -123,7 +125,8 @@ public machine snapshot_regular_file(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine walk_and_check_components(
         source_root: @[u8],
@@ -136,7 +139,7 @@ public machine snapshot_regular_file(
         crashes? Trap
         crashes? Abort {
         let required_path_bytes: u64 = |page_arena|::checked_add_u64(source_root.length, |page_arena|::checked_add_u64(relative_path.length, 2u64));
-        transition |page_arena|::open_arena(required_path_bytes) {
+        let outcome: SnapshotOutcome = match |page_arena|::open_arena(required_path_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> SnapshotOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
                 match |page_arena|::arena_push_slice(move path_arena, source_root) {
@@ -146,7 +149,8 @@ public machine snapshot_regular_file(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as seeded } -> blocks? step_component(move seeded, relative_path, 0u64, destination_file)
                 }
-        }
+        };
+        outcome
     }
 
     machine step_component(
@@ -161,7 +165,7 @@ public machine snapshot_regular_file(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= relative_path.length {
+        let outcome: SnapshotOutcome = match offset >= relative_path.length {
             true -> blocks? copy_verified_target(move working_arena, destination_file),
             false -> {
                 let slash_offset: u64 = |byte_text|::find_byte(relative_path, 47u8, offset);
@@ -237,7 +241,8 @@ public machine snapshot_regular_file(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_grow_slice(
             grow_state: |page_arena|::ArenaGrowOutcome,
@@ -286,7 +291,7 @@ public machine snapshot_regular_file(
                 false
             }
         };
-        match is_regular {
+        let outcome: SnapshotOutcome = match is_regular {
             false -> {
                 |page_arena|::arena_close(move target_arena);
                 SnapshotOutcome::Rejected
@@ -319,7 +324,8 @@ public machine snapshot_regular_file(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine ensure_parent_directory_exists(
             destination_path: @[u8]
@@ -344,7 +350,7 @@ public machine snapshot_regular_file(
             ensures result <= path.length
             terminates by limit
             reaches none {
-            transition limit == 0u64 {
+            let outcome: u64 = match limit == 0u64 {
                 true -> path.length,
                 false -> {
                     let current_byte: u8 = path[limit - 1u64];
@@ -353,7 +359,8 @@ public machine snapshot_regular_file(
                         false -> rfind_path_separator(path, limit - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -365,7 +372,7 @@ public machine compare_output_byte_slices(
     second_present: bool8
 ) -> OutputCompareOutcome
     reaches none {
-    transition !first_present && !second_present {
+    let outcome: OutputCompareOutcome = match !first_present && !second_present {
         true -> OutputCompareOutcome::Matched,
         false ->
             match first_present && !second_present {
@@ -376,7 +383,8 @@ public machine compare_output_byte_slices(
                         false -> first_byte_difference(left_bytes, right_bytes, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine compare_optional_files(
@@ -390,7 +398,7 @@ public machine compare_optional_files(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition !first_present && !second_present {
+    let outcome: OutputCompareOutcome = match !first_present && !second_present {
         true -> OutputCompareOutcome::Matched,
         false ->
             match first_present && !second_present {
@@ -401,7 +409,8 @@ public machine compare_optional_files(
                         false -> blocks? compare_two_files(first_path, second_path)
                     }
             }
-    }
+    };
+    outcome
 
     machine compare_two_files(
         left_path: @[u8],
@@ -412,7 +421,7 @@ public machine compare_optional_files(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_file_exact(left_path) {
+        let outcome: OutputCompareOutcome = match blocks? |host_io|::read_file_exact(left_path) {
             |host_io|::FileReadOutcome::Failed { kind as left_error } -> {
                 let _unused_left_error: |filesystem|::ErrorKind = left_error;
                 OutputCompareOutcome::Failed
@@ -435,7 +444,8 @@ public machine compare_optional_files(
                         verdict
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -447,7 +457,7 @@ machine first_byte_difference(
     requires offset <= left.length, offset <= right.length
     terminates by left.length - offset
     reaches none {
-    transition offset >= left.length || offset >= right.length {
+    let outcome: OutputCompareOutcome = match offset >= left.length || offset >= right.length {
         true ->
             match left.length == right.length {
                 true -> OutputCompareOutcome::Matched,
@@ -458,5 +468,6 @@ machine first_byte_difference(
                 true -> OutputCompareOutcome::DiffersAtByte { offset: offset },
                 false -> first_byte_difference(left, right, offset + 1u64)
             }
-    }
+    };
+    outcome
 }

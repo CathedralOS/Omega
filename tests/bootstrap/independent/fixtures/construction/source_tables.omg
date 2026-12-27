@@ -37,5 +37,5 @@ public machine entry_start() -> u8 reaches |process_exit|::ProcessExit terminate
     input.bytes[0] = 97;
     input.rows[9] = 1;
     let bad_build: bool8 = !|build_sources|::build_evidence_valid(@input);
-    match bad_product && bad_build { true -> 42, _ -> 7 }
+    transition bad_product && bad_build { true -> 42, _ -> 7 }
 }

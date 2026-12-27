@@ -54,10 +54,10 @@ machine main()
     crashes? Trap {
     let packet: string = Other { before: 11, value: 9, after: 13 };
     let result: u64 = consume(packet);
-    transition result == 2 && size_of::<string>() == 24 && size_of::<@string>() == 8 {
+    match result == 2 && size_of::<string>() == 24 && size_of::<@string>() == 8 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

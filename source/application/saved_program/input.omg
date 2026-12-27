@@ -42,11 +42,13 @@ public machine snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |bytes|::no_nul(path) {
+    crashes? Abort
+{
+    let outcome: Snapshot = match |bytes|::no_nul(path) {
         false -> Snapshot::Failed { reason: ReadError::InvalidPath },
         true -> blocks? open_snapshot(path, limited, limit)
-    }
+    };
+    outcome
 }
 
 machine open_snapshot(
@@ -59,15 +61,17 @@ machine open_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+    crashes? Abort
+{
+    let outcome: Snapshot = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
         |fs|::OpenResult::Ok { file } -> {
             let result: Snapshot = blocks? read_snapshot(file, limited, limit);
             _ = blocks? |fs|::Filesystem::close(file);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine read_snapshot(
@@ -79,7 +83,8 @@ machine read_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let stop: u64 = match limited && limit < 18446744073709551615u64 {
         true -> limit + 1,
         false -> 18446744073709551615u64
@@ -92,21 +97,21 @@ machine read_snapshot(
             },
         _ -> 0
     };
-    transition {
+    let outcome: Snapshot = match {
         limited && hint > limit -> Snapshot::Failed { reason: ReadError::HostLimit { bytes: limit } },
         _ -> {
             let size: u64 = match hint > 0 && hint < 9223372036854775808u64 {
                 true -> |vm|::page_round_up_4k(hint + 1),
                 false -> 8192
             };
-            transition |pages|::allocate(size) {
+            match |pages|::allocate(size) {
                 |pages|::Allocation::Failed -> Snapshot::Failed { reason: ReadError::AllocationFailed },
                 |pages|::Allocation::Ready { buffer } -> {
-                    transition blocks? |pages|::read_to_end(file, move buffer, 0, stop) {
+                    match blocks? |pages|::read_to_end(file, move buffer, 0, stop) {
                         |pages|::Result::Failed { kind } -> Snapshot::Failed { reason: ReadError::Io { kind: kind } },
                         |pages|::Result::OutOfMemory -> Snapshot::Failed { reason: ReadError::AllocationFailed },
                         |pages|::Result::Loaded { buffer as loaded, length } -> {
-                            transition limited && length > limit {
+                            match limited && length > limit {
                                 true -> {
                                     |pages|::release(move loaded);
                                     Snapshot::Failed { reason: ReadError::HostLimit { bytes: limit } }
@@ -118,7 +123,8 @@ machine read_snapshot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_artifact(
@@ -129,11 +135,13 @@ public machine read_artifact(
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: Result = match |bytes|::no_nul(path) {
         false -> Result::Failed { reason: ReadError::InvalidPath },
         true -> blocks? open_and_read(path, output, has_limit, limit)
-    }
+    };
+    outcome
 }
 
 machine open_and_read(
@@ -145,15 +153,17 @@ machine open_and_read(
     requires |bytes|::no_nul(path)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+    terminates?
+{
+    let outcome: Result = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
         |fs|::OpenResult::Ok { file } -> {
             let result: Result = blocks? read_open(file, output, has_limit, limit);
             _ = blocks? |fs|::Filesystem::close(file);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine read_open(
@@ -164,22 +174,24 @@ machine read_open(
 ) -> Result
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     let window: |policy|::ArtifactReadWindow = |policy|::artifact_read_window(has_limit, limit, output.length);
-    transition has_limit {
+    let outcome: Result = match has_limit {
         false -> blocks? fill(file, output, window, 0),
         true -> {
             match blocks? |fs|::Filesystem::metadata(file) {
                 |fs|::MetadataResult::Error { kind } -> Result::Failed { reason: ReadError::Io { kind: kind } },
                 |fs|::MetadataResult::Ok { meta } -> {
-                    transition meta.length >= 0 && |policy|::check_artifact_read_size(has_limit, limit, meta.length as u64) in |policy|::ArtifactReadStatus::ExceedsLimit {
+                    match meta.length >= 0 && |policy|::check_artifact_read_size(has_limit, limit, meta.length as u64) in |policy|::ArtifactReadStatus::ExceedsLimit {
                         true -> Result::Failed { reason: ReadError::HostLimit { bytes: limit } },
                         false -> blocks? fill(file, output, window, 0)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill(
@@ -191,7 +203,8 @@ machine fill(
     requires position <= window.length && window.length <= output.length
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates? {
+    terminates?
+{
     // Probe EOF at equality, even for an explicit zero-byte limit.
     let remaining: u64 = window.length - position;
     let step: u64 = match remaining > 65536u64 {
@@ -205,14 +218,14 @@ machine fill(
         },
         false -> blocks? |fs|::Filesystem::read(file, @mutable output[position..position + step], step)
     };
-    match read {
+    let outcome: Result = match read {
         |fs|::IoResult::Error { kind } ->
             match kind {
                 |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, window, position),
                 _ -> Result::Failed { reason: ReadError::Io { kind: kind } }
             },
         |fs|::IoResult::Ok { count } -> {
-            transition {
+            match {
                 count == 0 -> Result::Ok { length: position },
                 step == 0 && window.host_limited -> Result::Failed { reason: ReadError::HostLimit { bytes: window.length } },
                 step == 0 -> Result::Failed { reason: ReadError::WorkspaceFull },
@@ -222,14 +235,16 @@ machine fill(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller supplies its own command prefix and path, where required.
 public machine report(
     reason: ReadError
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match reason {
         ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
         ReadError::Io { kind } -> |err|::ErrorConsole::write_line(|errors|::message(kind, "could not read file")),
@@ -242,5 +257,5 @@ public machine report(
             |err|::ErrorConsole::write(@decimal[..length]);
             |err|::ErrorConsole::write_line(" bytes");
         }
-    }
+    };
 }

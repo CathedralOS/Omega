@@ -6,7 +6,7 @@ machine second_of(pair: @Pair) -> i32 {
 }
 machine main() crashes? Trap {
     let pair: Pair = Pair { first: 3, second: 7 };
-    transition second_of(@pair) == 7 { true -> done(), false -> failed() }
+    match second_of(@pair) == 7 { true -> done(), false -> failed() };
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

@@ -67,8 +67,9 @@ public data ResidencyError [copy] {
 public machine slot_reason_matches_id(
     slot: StorageSlotRow
 ) -> bool8
-    reaches none {
-    match slot.id {
+    reaches none
+{
+    let outcome: bool8 = match slot.id {
         LocalStorageSlotId::Structural { operation as id_op, place as id_place } ->
             match slot.reason {
                 StackSlotReason::EscapedAddress { place } -> id_place == place,
@@ -137,14 +138,16 @@ public machine slot_reason_matches_id(
                 StackSlotReason::WideIntegerHome -> false
             },
         LocalStorageSlotId::Inlined -> false
-    }
+    };
+    outcome
 
     machine edge_reason_matches(
         id_edge: u64,
         reason: StackSlotReason
     ) -> bool8
-        reaches none {
-        match reason {
+        reaches none
+    {
+        transition reason {
             StackSlotReason::EdgeTransferScratch { edge } -> id_edge == edge,
             StackSlotReason::EscapedAddress { place as _ } -> false,
             StackSlotReason::NonRegisterAggregate { place as _ } -> false,
@@ -161,8 +164,9 @@ public machine slot_reason_matches_id(
         id_op: u64,
         reason: StackSlotReason
     ) -> bool8
-        reaches none {
-        match reason {
+        reaches none
+    {
+        transition reason {
             StackSlotReason::BoundaryStaging { operation } -> id_op == operation,
             StackSlotReason::NonInlinedAbiCall { operation } -> id_op == operation,
             StackSlotReason::EscapedAddress { place as _ } -> false,
@@ -178,8 +182,9 @@ public machine slot_reason_matches_id(
     machine wide_reason_matches(
         reason: StackSlotReason
     ) -> bool8
-        reaches none {
-        match reason {
+        reaches none
+    {
+        transition reason {
             StackSlotReason::WideIntegerHome -> true,
             StackSlotReason::EscapedAddress { place as _ } -> false,
             StackSlotReason::NonRegisterAggregate { place as _ } -> false,
@@ -211,8 +216,9 @@ public machine verify_stage01_register_residency(
         && slot_count <= slots.length
         && vreg_count <= vregs.length
         && operand_count <= operands.length
-    reaches none {
-    match !all_constraints_resolved {
+    reaches none
+{
+    let outcome: ResidencyError = match !all_constraints_resolved {
         true -> ResidencyError::MissingInstructionConstraint,
         false -> {
             let fact_err: ResidencyError = check_facts(place_facts, fact_count, decisions, decision_count, 0u64);
@@ -227,13 +233,15 @@ public machine verify_stage01_register_residency(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine err_is_ok(
         err: ResidencyError
     ) -> bool8
-        reaches none {
-        match err {
+        reaches none
+    {
+        transition err {
             ResidencyError::Ok -> true,
             ResidencyError::UnclassifiedVectorPlace -> false,
             ResidencyError::SlotReasonMismatch -> false,
@@ -254,16 +262,18 @@ public machine verify_stage01_register_residency(
         place: u64
     ) -> bool8
         requires decision_count <= decisions.length
-        reaches none {
+        reaches none
+    {
         let idx: u64 = |vssa|::lookup_decision(decisions, decision_count, place);
-        match idx < decision_count {
+        let outcome: bool8 = match idx < decision_count {
             false -> false,
             true ->
                 match decisions[idx].decision {
                     |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> true,
                     |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine is_memory_required(
@@ -272,16 +282,18 @@ public machine verify_stage01_register_residency(
         place: u64
     ) -> bool8
         requires decision_count <= decisions.length
-        reaches none {
+        reaches none
+    {
         let idx: u64 = |vssa|::lookup_decision(decisions, decision_count, place);
-        match idx < decision_count {
+        let outcome: bool8 = match idx < decision_count {
             false -> false,
             true ->
                 match decisions[idx].decision {
                     |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> true,
                     |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine find_fact(
@@ -293,15 +305,17 @@ public machine verify_stage01_register_residency(
         requires fact_count <= place_facts.length && index <= fact_count
         ensures result <= fact_count
         reaches none
-        terminates by fact_count - index {
-        transition index < fact_count {
+        terminates by fact_count - index
+    {
+        let outcome: u64 = match index < fact_count {
             false -> fact_count,
             true ->
                 match place_facts[index].place == place {
                     true -> index,
                     false -> find_fact(place_facts, fact_count, place, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_vreg(
@@ -313,15 +327,17 @@ public machine verify_stage01_register_residency(
         requires vreg_count <= vregs.length && index <= vreg_count
         ensures result <= vreg_count
         reaches none
-        terminates by vreg_count - index {
-        transition index < vreg_count {
+        terminates by vreg_count - index
+    {
+        let outcome: u64 = match index < vreg_count {
             false -> vreg_count,
             true ->
                 match vregs[index].register_id == register_id {
                     true -> index,
                     false -> find_vreg(vregs, vreg_count, register_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_facts(
@@ -333,8 +349,9 @@ public machine verify_stage01_register_residency(
     ) -> ResidencyError
         requires fact_count <= place_facts.length && decision_count <= decisions.length && index <= fact_count
         reaches none
-        terminates by fact_count - index {
-        transition index < fact_count {
+        terminates by fact_count - index
+    {
+        let outcome: ResidencyError = match index < fact_count {
             false -> ResidencyError::Ok,
             true -> {
                 let fact: |vssa|::PlaceFactRow = place_facts[index];
@@ -344,7 +361,8 @@ public machine verify_stage01_register_residency(
                     false -> check_facts(place_facts, fact_count, decisions, decision_count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_slots(
@@ -358,8 +376,9 @@ public machine verify_stage01_register_residency(
     ) -> ResidencyError
         requires slot_count <= slots.length && fact_count <= place_facts.length && decision_count <= decisions.length && index <= slot_count
         reaches none
-        terminates by slot_count - index {
-        transition index < slot_count {
+        terminates by slot_count - index
+    {
+        let outcome: ResidencyError = match index < slot_count {
             false -> ResidencyError::Ok,
             true -> {
                 let slot: StorageSlotRow = slots[index];
@@ -374,7 +393,8 @@ public machine verify_stage01_register_residency(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_slot_reason(
@@ -385,8 +405,9 @@ public machine verify_stage01_register_residency(
         decision_count: u64
     ) -> ResidencyError
         requires fact_count <= place_facts.length && decision_count <= decisions.length
-        reaches none {
-        match reason {
+        reaches none
+    {
+        let outcome: ResidencyError = match reason {
             StackSlotReason::NonRegisterAggregate { place } ->
                 match is_register_ssa(decisions, decision_count, place) {
                     true -> ResidencyError::RegisterSsaVectorStackSlot,
@@ -420,7 +441,8 @@ public machine verify_stage01_register_residency(
             StackSlotReason::BoundaryStaging { operation as _ } -> ResidencyError::Ok,
             StackSlotReason::WideIntegerHome -> ResidencyError::Ok,
             StackSlotReason::RegisterSpill { register_id as _ } -> ResidencyError::Ok
-        }
+        };
+        outcome
     }
 
     machine check_operands(
@@ -432,8 +454,9 @@ public machine verify_stage01_register_residency(
     ) -> ResidencyError
         requires operand_count <= operands.length && vreg_count <= vregs.length && index <= operand_count
         reaches none
-        terminates by operand_count - index {
-        transition index < operand_count {
+        terminates by operand_count - index
+    {
+        let outcome: ResidencyError = match index < operand_count {
             false -> ResidencyError::Ok,
             true -> {
                 let op: OperandCheckRow = operands[index];
@@ -451,6 +474,7 @@ public machine verify_stage01_register_residency(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

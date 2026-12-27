@@ -75,9 +75,21 @@ public machine encode(
         terminates? {
         let value: i32 = records.values[index];
         transition value >= 0 && value <= 4095 {
-            true -> rounded(records, stream, index, previous, cursor, quantize(value, records.tolerance)),
+            true -> sample_finish(records, stream, index, previous, cursor, value),
             _ -> invalid()
         }
+
+        machine sample_finish(records: @|model|::SensorBlock, stream: @mutable |model|::SensorStream, index: i32, previous: i32, cursor: i32, value: i32) -> bool8
+        requires index >= 0
+            && index < 16
+            && previous >= 0
+            && previous <= 4095
+            && cursor >= 5
+            && cursor <= 50
+            && records.tolerance >= 0
+            && records.tolerance <= 7
+        terminates?
+            requires value >= 0 && value <= 4095 { rounded(records, stream, index, previous, cursor, quantize(value, records.tolerance)) }
     }
 
     machine rounded(
@@ -371,9 +383,14 @@ public machine certify(
         let first: i32 = original.values[index];
         let second: i32 = decoded.values[index];
         transition first >= 0 && first <= 4095 && second >= 0 && second <= 4095 {
-            true -> error(original, decoded, index, maximum, |math|::abs_i32(first - second)),
+            true -> sample_finish(original, decoded, index, maximum, second, first),
             _ -> invalid()
         }
+
+        machine sample_finish(original: @|model|::SensorBlock, decoded: @|model|::SensorBlock, index: i32, maximum: i32, second: i32, first: i32) -> i32
+        requires index >= 0 && index < 16
+        terminates?
+            requires first >= 0 && first <= 4095 && second >= 0 && second <= 4095 { error(original, decoded, index, maximum, |math|::abs_i32(first - second)) }
     }
 
     machine error(
@@ -385,9 +402,13 @@ public machine certify(
     ) -> i32
         terminates? {
         transition index >= 0 && index < 16 && difference <= original.tolerance {
-            true -> advance(original, decoded, index, |math|::max_i32(maximum, difference)),
+            true -> error_finish(original, decoded, index, maximum, difference),
             _ -> invalid()
         }
+
+        machine error_finish(original: @|model|::SensorBlock, decoded: @|model|::SensorBlock, index: i32, maximum: i32, difference: i32) -> i32
+        terminates?
+            requires index >= 0 && index < 16 && difference <= original.tolerance { advance(original, decoded, index, |math|::max_i32(maximum, difference)) }
     }
 
     machine advance(

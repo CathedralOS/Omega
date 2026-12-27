@@ -259,7 +259,8 @@ machine scan(
         requires start < bytes.length && count < positions.length
         terminates?
         crashes? Trap {
-        transition prefix(bytes[start..], pattern) {
+        let selected_branch: bool8 = prefix(bytes[start..], pattern);
+        transition selected_branch {
             true -> record(bytes, pattern, positions, start, count),
             false -> next(bytes, pattern, positions, start + 1, count)
         }

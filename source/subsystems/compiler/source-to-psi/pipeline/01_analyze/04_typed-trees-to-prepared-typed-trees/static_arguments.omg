@@ -29,7 +29,7 @@ public data WideAllocation {
 public machine allocate_arguments(
     count: u64
 ) -> WideAllocation {
-    match |dyn|::allocate_zeroed::<u32>(count) {
+    let outcome: WideAllocation = match |dyn|::allocate_zeroed::<u32>(count) {
         |dyn|::CreateOutcome::Failed -> {
             WideAllocation::Failed
         },
@@ -66,7 +66,8 @@ public machine allocate_arguments(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_arguments(
@@ -92,10 +93,10 @@ public machine canonical_type_symbol(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TYPE_ALIAS {
+    let outcome: u32 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_TYPE_ALIAS {
         false -> symbol,
         true -> {
-            transition id <= typed.sym_types.length && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
+            match id <= typed.sym_types.length && |rside|::type_parameters_get(resolved, id - 1).count == 0 {
                 false -> |rside|::SYMBOL_NONE,
                 true -> {
                     let target: u32 = |tside|::sym_types_get(typed, id - 1);
@@ -107,7 +108,8 @@ public machine canonical_type_symbol(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A bare name can also denote a binder or a value. Only closed types
@@ -117,7 +119,7 @@ public machine concrete_type_symbol(
     symbol: u32
 ) -> u32 {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+    let outcome: u32 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
         false -> |rside|::SYMBOL_NONE,
         true -> {
             let kind: u8 = |rside|::symbol_kind_get(resolved, id - 1);
@@ -127,7 +129,8 @@ public machine concrete_type_symbol(
                 false -> |rside|::SYMBOL_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Walks outward through nested states to find the nearest enclosing owner
@@ -143,13 +146,14 @@ public machine enclosing_generic_owner(
         current_symbol: u32,
         remaining_steps: u64
     ) -> u32
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         let symbol_id: u64 = current_symbol as u64;
-        transition remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
+        let outcome: u32 = match remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let has_own_generics: bool8 = symbol_id <= resolved.type_parameters.length && |rside|::type_parameters_get(resolved, symbol_id - 1u64).count > 0u32;
-                transition has_own_generics {
+                match has_own_generics {
                     true -> current_symbol,
                     false ->
                         match |rside|::symbol_kind_get(resolved, symbol_id - 1u64) == |rside|::KIND_STATE {
@@ -158,7 +162,8 @@ public machine enclosing_generic_owner(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -168,7 +173,7 @@ public machine caller_binder(
     symbol: u32
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
+    let outcome: bool8 = match id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
         true -> {
             let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
             let binder_parent: u32 = |rside|::symbol_parent_get(resolved, id - 1);
@@ -176,7 +181,8 @@ public machine caller_binder(
                 && binder_parent == generic_owner))
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // A compound operand can still contain caller parameters even when
@@ -188,11 +194,12 @@ public machine static_structure(
     supplied: u32
 ) -> u32 {
     let kind: u8 = |tside|::type_kind(@typed.pool, supplied);
-    transition {
+    let outcome: u32 = match {
         enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE) ->
             supplied,
         _ -> |tside|::structured_argument(resolved, @typed.pool, supplied)
-    }
+    };
+    outcome
 }
 
 // Preparation keys use declaration symbols, not indices in the type pool.
@@ -205,9 +212,10 @@ public machine extract_inferred_arguments(
     structures: @mutable [u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= result_symbols.length && result <= structures.length {
+    ensures result <= result_symbols.length && result <= structures.length
+{
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
-    transition count <= result_symbols.length && count <= structures.length && fill(
+    let outcome: u64 = match count <= result_symbols.length && count <= structures.length && fill(
             resolved,
             typed,
             caller,
@@ -222,7 +230,8 @@ public machine extract_inferred_arguments(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
             0
         }
-    }
+    };
+    outcome
 
     machine fill(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -235,14 +244,15 @@ public machine extract_inferred_arguments(
         structures: @mutable [u32]
     ) -> bool8
         requires offset <= count && count <= MAX_U32_U64 && count <= result_symbols.length && count <= structures.length
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let index: u64 = (base as u64) + offset;
-        transition {
+        let outcome: bool8 = match {
             offset >= count -> true,
             index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
             _ -> {
                 let argument: InferredStaticArg = inferred_arg_from_type(resolved, typed, caller, |tside|::pool_args_get(@typed.pool, index));
-                transition argument.found {
+                match argument.found {
                     false -> false,
                     true -> {
                         result_symbols[offset] = argument.symbol;
@@ -251,7 +261,8 @@ public machine extract_inferred_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -283,7 +294,7 @@ machine find_generic_param_symbol(
         true -> cap_p,
         false -> kinds.length
     };
-    transition {
+    let outcome: u32 = match {
         owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
         |rside|::child_list_ready(resolved) ->
             walk_children(
@@ -298,7 +309,8 @@ machine find_generic_param_symbol(
                 |rside|::MAX_SYMBOLS
             ),
         _ -> walk_all(parents, kinds, owner, 0u64, 0u64, target_offset, scan_limit)
-    }
+    };
+    outcome
 
     machine walk_children(
         parents: @[u32],
@@ -312,8 +324,9 @@ machine find_generic_param_symbol(
         remaining: u64
     ) -> u32
         requires limit <= parents.length && limit <= kinds.length
-        terminates by remaining {
-        transition child == |rside|::SYMBOL_NONE || remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match child == |rside|::SYMBOL_NONE || remaining == 0u64 {
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let slot: u64 = (child - 1u32) as u64;
@@ -321,7 +334,7 @@ machine find_generic_param_symbol(
                     true -> next_siblings[slot],
                     false -> |rside|::SYMBOL_NONE
                 };
-                transition slot < limit && parents[slot] == owner && kinds[slot] == |rside|::KIND_GENERIC_PARAM {
+                match slot < limit && parents[slot] == owner && kinds[slot] == |rside|::KIND_GENERIC_PARAM {
                     true ->
                         match seen == target_offset {
                             true -> child,
@@ -330,7 +343,8 @@ machine find_generic_param_symbol(
                     false -> walk_children(parents, kinds, next_siblings, owner, next, seen, target_offset, limit, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_all(
@@ -343,8 +357,9 @@ machine find_generic_param_symbol(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= parents.length && limit <= kinds.length
-        terminates by limit - index {
-        transition {
+        terminates by limit - index
+    {
+        let outcome: u32 = match {
             index >= limit -> |rside|::SYMBOL_NONE,
             parents[index] == owner && kinds[index] == |rside|::KIND_GENERIC_PARAM ->
                 match seen == target_offset {
@@ -352,7 +367,8 @@ machine find_generic_param_symbol(
                     false -> walk_all(parents, kinds, owner, index + 1u64, seen +| 1u64, target_offset, limit)
                 },
             _ -> walk_all(parents, kinds, owner, index + 1u64, seen, target_offset, limit)
-        }
+        };
+        outcome
     }
 }
 
@@ -376,7 +392,7 @@ machine inferred_builtin_symbol(
         true -> cap_k,
         false -> sym_types.length
     };
-    transition type_id == |tside|::TYPE_NONE {
+    let outcome: u32 = match type_id == |tside|::TYPE_NONE {
         true -> |rside|::SYMBOL_NONE,
         false ->
             match |rside|::child_list_ready(resolved) {
@@ -392,7 +408,8 @@ machine inferred_builtin_symbol(
                     ),
                 false -> scan_all(kinds, sym_types, type_id, 0u64, scan_limit)
             }
-    }
+    };
+    outcome
 
     machine walk_root(
         kinds: @[u8],
@@ -404,8 +421,9 @@ machine inferred_builtin_symbol(
         remaining: u64
     ) -> u32
         requires limit <= kinds.length && limit <= sym_types.length
-        terminates by remaining {
-        transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let slot: u64 = (symbol - 1u32) as u64;
@@ -413,12 +431,13 @@ machine inferred_builtin_symbol(
                     true -> next_siblings[slot],
                     false -> |rside|::SYMBOL_NONE
                 };
-                transition slot < limit && kinds[slot] == |rside|::KIND_BUILTIN_TYPE && sym_types[slot] == type_id {
+                match slot < limit && kinds[slot] == |rside|::KIND_BUILTIN_TYPE && sym_types[slot] == type_id {
                     true -> symbol,
                     false -> walk_root(kinds, sym_types, next_siblings, type_id, next, limit, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_all(
@@ -429,7 +448,8 @@ machine inferred_builtin_symbol(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= kinds.length && limit <= sym_types.length
-        terminates by limit - index {
+        terminates by limit - index
+    {
         transition {
             index >= limit -> |rside|::SYMBOL_NONE,
             kinds[index] == |rside|::KIND_BUILTIN_TYPE && sym_types[index] == type_id -> (index + 1u64) as u32,
@@ -444,7 +464,7 @@ machine inferred_arg_from_type(
     caller: u32,
     actual_type: u32
 ) -> InferredStaticArg {
-    transition actual_type == |tside|::TYPE_NONE {
+    let outcome: InferredStaticArg = match actual_type == |tside|::TYPE_NONE {
         true -> InferredStaticArg { .. },
         false -> {
             let structure: u32 = match |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_CONST_INTEGER {
@@ -468,7 +488,8 @@ machine inferred_arg_from_type(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // unify_type_param_from_reference starts at depth zero and visits
@@ -512,8 +533,9 @@ machine match_generic_param(
         level: u64,
         fuel: u64
     ) -> InferredStaticArg
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: InferredStaticArg = match {
             level >= path.length || fuel == 0 -> InferredStaticArg { .. },
             _ -> {
                 let cursor: InferenceCursor = path[level];
@@ -521,11 +543,11 @@ machine match_generic_param(
                     true -> match_current_param(tables, resolved, typed, prepared, caller, param_symbol, cursor.formal_type, cursor.actual_type),
                     false -> InferredStaticArg { .. }
                 };
-                transition direct.found {
+                match direct.found {
                     true -> direct,
                     false -> {
                         let child: InferenceCursor = next_argument(typed, cursor);
-                        transition {
+                        match {
                             level + 1 < path.length && child.present && cursor.next_child < MAX_U64 -> {
                                 path[level].next_child = cursor.next_child + 1;
                                 path[level + 1] = child;
@@ -537,7 +559,8 @@ machine match_generic_param(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine next_argument(
@@ -549,7 +572,7 @@ machine match_generic_param(
         let offset: u64 = cursor.next_child;
         let kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
         let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
-        transition {
+        let outcome: InferenceCursor = match {
             formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferenceCursor { .. },
             offset == 0 && kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_SLICE ->
                 slice_elements(@typed.pool, |tside|::type_data_a(@typed.pool, formal_type), actual_type),
@@ -561,7 +584,7 @@ machine match_generic_param(
             kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) -> {
                 let formal_base: u64 = |tside|::type_data_b(@typed.pool, formal_type) as u64;
                 let actual_base: u64 = |tside|::type_data_b(@typed.pool, actual_type) as u64;
-                transition {
+                match {
                     offset >= (|tside|::type_data_c(@typed.pool, formal_type) as u64) -> InferenceCursor { .. },
                     formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferenceCursor { .. },
                     actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferenceCursor { .. },
@@ -575,7 +598,8 @@ machine match_generic_param(
                 }
             },
             _ -> InferenceCursor { .. }
-        }
+        };
+        outcome
     }
 }
 
@@ -586,10 +610,11 @@ machine slice_elements(
     formal: u32,
     actual: u32
 ) -> InferenceCursor {
-    match |tside|::type_kind(pool, formal) == |tside|::TY_KIND_SLICE && |tside|::type_kind(pool, actual) == |tside|::TY_KIND_SLICE {
+    let outcome: InferenceCursor = match |tside|::type_kind(pool, formal) == |tside|::TY_KIND_SLICE && |tside|::type_kind(pool, actual) == |tside|::TY_KIND_SLICE {
         true -> elements(pool, formal, actual),
         false -> InferenceCursor { .. }
-    }
+    };
+    outcome
 }
 
 machine elements(
@@ -617,7 +642,7 @@ machine match_current_param(
 ) -> InferredStaticArg {
     let formal_kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
     let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
-    transition {
+    let outcome: InferredStaticArg = match {
         formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
         formal_kind == |tside|::TY_KIND_GENERIC_PARAM ->
             match |tside|::type_data_a(@typed.pool, formal_type) == param_symbol {
@@ -631,7 +656,8 @@ machine match_current_param(
                 _ -> InferredStaticArg { .. }
             },
         _ -> InferredStaticArg { .. }
-    }
+    };
+    outcome
 }
 
 machine inferred_extent(
@@ -641,7 +667,7 @@ machine inferred_extent(
     caller: u32,
     extent: |tside|::FixedArrayLength
 ) -> InferredStaticArg {
-    transition extent {
+    let outcome: InferredStaticArg = match extent {
         |tside|::FixedArrayLength::Literal { value } -> constant_extent(value),
         |tside|::FixedArrayLength::ConstParameter { symbol } ->
             match caller_binder(resolved, caller, symbol) {
@@ -650,7 +676,7 @@ machine inferred_extent(
             },
         |tside|::FixedArrayLength::Expression { module, type_reference } -> {
             let index: u64 = type_reference.arena_index as u64;
-            transition {
+            match {
                 module != resolved.active_module || index == 0 || index > tables.type_references.nodes.length -> InferredStaticArg { .. },
                 _ ->
                     match |type_nodes|::tref_nodes_get(@tables.type_references, index - 1) {
@@ -666,13 +692,14 @@ machine inferred_extent(
             }
         },
         |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
-    }
+    };
+    outcome
 }
 
 machine constant_extent(
     value: u64
 ) -> InferredStaticArg {
-    match value <= MAX_U32_U64 {
+    transition value <= MAX_U32_U64 {
         true -> InferredStaticArg { found: true, has_const: true, const_val: value, .. },
         false -> InferredStaticArg { .. }
     }
@@ -693,7 +720,8 @@ public machine infer_trailing_static_arguments(
     has_consts_out: @mutable [bool8],
     const_vals_out: @mutable [u64]
 ) -> u64
-    requires start_offset <= expected_count {
+    requires start_offset <= expected_count
+{
     let target_slot: u64 = (target_sym as u64) -| 1u64;
     let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
         true -> |tside|::sym_types_get(typed, target_slot),
@@ -703,7 +731,7 @@ public machine infer_trailing_static_arguments(
     let param_count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
     let arg_count: u64 = arguments.count as u64;
     let arg_base: u64 = (arguments.start.arena_index as u64) -| 1u64;
-    transition {
+    let outcome: u64 = match {
         |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> start_offset,
         arguments.start.arena_index == 0u32 || arg_count == 0u64 || arg_count != param_count -> start_offset,
         arg_base > tables.expressions.expression_handles.length || param_count > tables.expressions.expression_handles.length - arg_base -> start_offset,
@@ -728,7 +756,8 @@ public machine infer_trailing_static_arguments(
                 has_consts_out,
                 const_vals_out
             )
-    }
+    };
+    outcome
 
     machine infer_loop(
         tables: @|trees|::SyntaxTreeTables,
@@ -752,12 +781,13 @@ public machine infer_trailing_static_arguments(
         requires expected_count <= has_consts_out.length && expected_count <= const_vals_out.length
         requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
         requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by expected_count - offset {
-        transition offset >= expected_count {
+        terminates by expected_count - offset
+    {
+        let outcome: u64 = match offset >= expected_count {
             true -> expected_count,
             false -> {
                 let param_symbol: u32 = find_generic_param_symbol(resolved, target_sym, offset);
-                transition param_symbol == |rside|::SYMBOL_NONE {
+                match param_symbol == |rside|::SYMBOL_NONE {
                     true -> offset,
                     false -> {
                         let inferred_arg: InferredStaticArg = scan_params(
@@ -772,7 +802,7 @@ public machine infer_trailing_static_arguments(
                             param_count,
                             0u64
                         );
-                        transition inferred_arg.found {
+                        match inferred_arg.found {
                             false -> offset,
                             true -> {
                                 type_args_out[offset] = inferred_arg.symbol;
@@ -801,7 +831,8 @@ public machine infer_trailing_static_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_params(
@@ -819,8 +850,9 @@ public machine infer_trailing_static_arguments(
         requires arg_index <= param_count
         requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
         requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by param_count - arg_index {
-        transition arg_index >= param_count {
+        terminates by param_count - arg_index
+    {
+        let outcome: InferredStaticArg = match arg_index >= param_count {
             true -> InferredStaticArg { .. },
             false -> {
                 let arg_handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, arg_base + arg_index);
@@ -831,11 +863,12 @@ public machine infer_trailing_static_arguments(
                 };
                 let formal_type: u32 = |tside|::pool_args_get(@typed.pool, param_base + arg_index);
                 let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type);
-                transition candidate.found {
+                match candidate.found {
                     true -> candidate,
                     false -> scan_params(tables, resolved, typed, prepared, caller, param_symbol, param_base, arg_base, param_count, arg_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

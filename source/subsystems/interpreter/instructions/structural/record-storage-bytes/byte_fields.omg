@@ -75,12 +75,13 @@ machine borrowed_length_ok(
     byte_length: u64,
     capacity: u64
 ) -> bool8 {
-    transition (carrier_kind == CARRIER_BORROWED_BOUNDED) {
+    let outcome: bool8 = match (carrier_kind == CARRIER_BORROWED_BOUNDED) {
         true -> {
             byte_length == capacity
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_borrowed_view(
@@ -102,20 +103,20 @@ machine check_borrowed_view(
 public machine prepare_constructor_byte_field_check(
     input: ByteFieldCheckInput
 ) -> u64 {
-    transition (input.carrier_kind == CARRIER_NONE) {
+    let outcome: u64 = match (input.carrier_kind == CARRIER_NONE) {
         true -> BYTE_FIELD_NOT_BYTE,
         false -> {
             let arg_ok: bool8 = input.is_access_child && input.arg_access == ACCESS_OWNED && input.arg_path_len == 0u64;
-            transition (!arg_ok) {
+            match (!arg_ok) {
                 true -> BYTE_FIELD_MALFORMED,
                 false -> {
-                    transition (input.carrier_kind == CARRIER_SHARED_VIEW) {
+                    match (input.carrier_kind == CARRIER_SHARED_VIEW) {
                         true -> check_shared_view(input),
                         false -> {
-                            transition (input.carrier_kind == CARRIER_BOUNDED_OWNED) {
+                            match (input.carrier_kind == CARRIER_BOUNDED_OWNED) {
                                 true -> check_bounded_owned(input),
                                 false -> {
-                                    transition (input.carrier_kind == CARRIER_BORROWED_UNBOUNDED || input.carrier_kind == CARRIER_BORROWED_BOUNDED) {
+                                    match (input.carrier_kind == CARRIER_BORROWED_UNBOUNDED || input.carrier_kind == CARRIER_BORROWED_BOUNDED) {
                                         true -> check_borrowed_view(input),
                                         false -> BYTE_FIELD_MALFORMED
                                     }
@@ -126,5 +127,6 @@ public machine prepare_constructor_byte_field_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }

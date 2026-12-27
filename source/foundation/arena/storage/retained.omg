@@ -50,7 +50,7 @@ public machine handle_to_local(
     page_start: u64
 ) -> |h|::Handle {
     let raw: u64 = handle.arena_index as u64;
-    match raw > page_start {
+    transition raw > page_start {
         true -> |h|::handle_from_parts((raw - page_start) as u32, handle.generation),
         false -> |h|::handle_from_parts(0u32, handle.generation)
     }
@@ -60,7 +60,7 @@ public machine handle_to_absolute(
     handle: |h|::Handle,
     page_start: u64
 ) -> |h|::Handle {
-    match |h|::handle_is_valid(handle) {
+    let outcome: |h|::Handle = match |h|::handle_is_valid(handle) {
         false -> handle,
         true -> {
             let raw: u64 = handle.arena_index as u64;
@@ -73,7 +73,8 @@ public machine handle_to_absolute(
                 false -> |h|::handle_invalid()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine span_to_local(
@@ -97,13 +98,25 @@ machine fill_slot_map_loop(
     slot_index: u64
 )
     requires slot_index <= end && end <= page_by_slot.length
-    terminates by end - slot_index {
-    match slot_index < end {
-        true -> {
-            page_by_slot[slot_index] = page_position;
-            fill_slot_map_loop(page_by_slot, end, page_position, slot_index + 1u64)
-        },
+    terminates by end - slot_index
+{
+    transition slot_index < end {
+        true -> fill_slot_map_loop_advance(page_by_slot, end, page_position, slot_index),
         false -> {}
+    }
+
+    machine fill_slot_map_loop_advance(
+        page_by_slot: @mutable [u32],
+        end: u64,
+        page_position: u32,
+        slot_index: u64
+    )
+        requires slot_index <= end && end <= page_by_slot.length
+        terminates by end - slot_index
+        requires slot_index < end
+    {
+        page_by_slot[slot_index] = page_position;
+        fill_slot_map_loop(page_by_slot, end, page_position, slot_index + 1u64)
     }
 }
 
@@ -120,7 +133,7 @@ public machine finish_append_page_meta(
     max_generation: u32,
     page_identity: u64
 ) -> u8 {
-    match appended_len == 0u64 {
+    let outcome: u8 = match appended_len == 0u64 {
         true -> RET_OK,
         false ->
             match appended_live <= appended_len && fresh_generation > 0u32 && max_generation >= fresh_generation {
@@ -165,7 +178,8 @@ public machine finish_append_page_meta(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_handle_page(
@@ -176,7 +190,7 @@ public machine lookup_handle_page(
     handle: |h|::Handle
 ) -> PageLookupResult {
     let raw_idx: u64 = handle.arena_index as u64;
-    match raw_idx > 0u64 && handle.generation > 0u32 {
+    let outcome: PageLookupResult = match raw_idx > 0u64 && handle.generation > 0u32 {
         false -> PageLookupResult {
                 found: false,
                 in_appended: false,
@@ -230,7 +244,8 @@ public machine lookup_handle_page(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log P) partition point finding the first retained page with `start + len > slot`.
@@ -241,50 +256,85 @@ machine first_overlapping_page_bsearch(
     slot: u64
 ) -> u64
     requires low <= high && high <= pages.length
-    terminates by high - low {
-    match low < high {
-        true -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let page_meta: RetainedPageMeta = pages[mid];
-            let page_end: u64 = match page_meta.len <= U32_MAX_U64 {
-                true ->
-                    match page_meta.start <= U32_MAX_U64 {
-                        true -> page_meta.start + page_meta.len,
-                        false -> U32_MAX_U64
-                    },
-                false -> U32_MAX_U64
-            };
-            match page_end <= slot {
-                true -> {
-                    let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
-                        true -> first_overlapping_page_bsearch(pages, next_low, high, slot),
-                        _ -> next_low
-                    }
-                },
-                false -> {
-                    transition mid - low < high - low {
-                        true -> first_overlapping_page_bsearch(pages, low, mid, slot),
-                        _ -> mid
-                    }
-                }
-            }
-        },
+    terminates by high - low
+{
+    transition low < high {
+        true -> first_overlapping_page_bsearch_advance(pages, low, high, slot),
         false -> low
+    }
+
+    machine first_overlapping_page_bsearch_advance(
+        pages: @[RetainedPageMeta],
+        low: u64,
+        high: u64,
+        slot: u64
+    ) -> u64
+        requires low <= high && high <= pages.length
+        terminates by high - low
+        requires low < high
+    {
+        let mid: u64 = low + ((high - low) / 2u64);
+        let page_meta: RetainedPageMeta = pages[mid];
+        let page_end: u64 = match page_meta.len <= U32_MAX_U64 {
+            true ->
+                match page_meta.start <= U32_MAX_U64 {
+                    true -> page_meta.start + page_meta.len,
+                    false -> U32_MAX_U64
+                },
+            false -> U32_MAX_U64
+        };
+        transition page_end <= slot {
+            true -> first_overlapping_page_bsearch_step_2(pages, low, high, slot, page_end, mid),
+            false -> first_overlapping_page_bsearch_step_3(pages, low, high, slot, page_end, mid)
+        }
+
+        machine first_overlapping_page_bsearch_step_2(
+            pages: @[RetainedPageMeta],
+            low: u64,
+            high: u64,
+            slot: u64,
+            page_end: u64,
+            mid: u64
+        ) -> u64
+            requires low <= high && high <= pages.length
+            terminates by high - low
+            requires low <= mid && mid < high
+            requires page_end <= slot
+        {
+            let next_low: u64 = mid + 1u64;
+            first_overlapping_page_bsearch(pages, next_low, high, slot)
+        }
+
+        machine first_overlapping_page_bsearch_step_3(
+            pages: @[RetainedPageMeta],
+            low: u64,
+            high: u64,
+            slot: u64,
+            page_end: u64,
+            mid: u64
+        ) -> u64
+            requires low <= high && high <= pages.length
+            terminates by high - low
+            requires low <= mid && mid < high
+            requires page_end > slot
+        {
+            first_overlapping_page_bsearch(pages, low, mid, slot)
+        }
     }
 }
 
 machine page_end_clamped(
     page_meta: RetainedPageMeta
 ) -> u64 {
-    match page_meta.len <= U32_MAX_U64 {
+    let outcome: u64 = match page_meta.len <= U32_MAX_U64 {
         true ->
             match page_meta.start <= U32_MAX_U64 {
                 true -> page_meta.start + page_meta.len,
                 false -> U32_MAX_U64
             },
         false -> U32_MAX_U64
-    }
+    };
+    outcome
 }
 
 public machine first_page_for_slot(
@@ -292,7 +342,7 @@ public machine first_page_for_slot(
     page_count: u64,
     slot: u64
 ) -> u64 {
-    match page_count <= pages.length {
+    let outcome: u64 = match page_count <= pages.length {
         false -> page_count,
         true ->
             match page_count == 0u64 {
@@ -317,7 +367,8 @@ public machine first_page_for_slot(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RetainedArena::first_page_index`: O(1) page start lookup via `page_by_slot`.
@@ -327,7 +378,7 @@ public machine first_page_for_slot_direct(
     append_start: u64,
     slot: u64
 ) -> u64 {
-    match slot < append_start && slot < page_by_slot.length {
+    let outcome: u64 = match slot < append_start && slot < page_by_slot.length {
         true -> {
             let page_index: u64 = page_by_slot[slot] as u64;
             match page_index < page_count {
@@ -336,7 +387,8 @@ public machine first_page_for_slot_direct(
             }
         },
         false -> page_count
-    }
+    };
+    outcome
 }
 
 public machine page_range_overlap(
@@ -345,7 +397,7 @@ public machine page_range_overlap(
     range_start: u64,
     range_end: u64
 ) -> SplitSliceResult {
-    match page_start <= U32_MAX_U64 {
+    let outcome: SplitSliceResult = match page_start <= U32_MAX_U64 {
         false -> SplitSliceResult { has_overlap: false, local_lo: 0u64, local_hi: 0u64 },
         true ->
             match page_len <= U32_MAX_U64 {
@@ -370,7 +422,8 @@ public machine page_range_overlap(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_pages_fit_loop(
@@ -380,14 +433,27 @@ machine check_pages_fit_loop(
     page_index: u64
 ) -> bool8
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index {
-    match page_index < count {
-        true ->
-            match pages[page_index].len <= max_rows {
-                true -> check_pages_fit_loop(pages, count, max_rows, page_index + 1u64),
-                false -> false
-            },
+    terminates by count - page_index
+{
+    transition page_index < count {
+        true -> check_pages_fit_loop_advance(pages, count, max_rows, page_index),
         false -> true
+    }
+
+    machine check_pages_fit_loop_advance(
+        pages: @[RetainedPageMeta],
+        count: u64,
+        max_rows: u64,
+        page_index: u64
+    ) -> bool8
+        requires page_index <= count && count <= pages.length
+        terminates by count - page_index
+        requires page_index < count
+    {
+        transition pages[page_index].len <= max_rows {
+            true -> check_pages_fit_loop(pages, count, max_rows, page_index + 1u64),
+            false -> false
+        }
     }
 }
 
@@ -397,14 +463,15 @@ public machine retained_pages_fit(
     appended_len: u64,
     max_rows: u64
 ) -> bool8 {
-    match appended_len <= max_rows {
+    let outcome: bool8 = match appended_len <= max_rows {
         true ->
             match page_count <= pages.length {
                 true -> check_pages_fit_loop(pages, page_count, max_rows, 0u64),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine max_generation_loop(
@@ -414,21 +481,33 @@ machine max_generation_loop(
     best_generation: u32
 ) -> u32
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index {
-    match page_index < count {
-        true -> {
-            let page_meta: RetainedPageMeta = pages[page_index];
-            let candidate: u32 = match page_meta.max_generation > page_meta.fresh_generation {
-                true -> page_meta.max_generation,
-                false -> page_meta.fresh_generation
-            };
-            let next_best: u32 = match candidate > best_generation {
-                true -> candidate,
-                false -> best_generation
-            };
-            max_generation_loop(pages, count, page_index + 1u64, next_best)
-        },
+    terminates by count - page_index
+{
+    transition page_index < count {
+        true -> max_generation_loop_advance(pages, count, page_index, best_generation),
         false -> best_generation
+    }
+
+    machine max_generation_loop_advance(
+        pages: @[RetainedPageMeta],
+        count: u64,
+        page_index: u64,
+        best_generation: u32
+    ) -> u32
+        requires page_index <= count && count <= pages.length
+        terminates by count - page_index
+        requires page_index < count
+    {
+        let page_meta: RetainedPageMeta = pages[page_index];
+        let candidate: u32 = match page_meta.max_generation > page_meta.fresh_generation {
+            true -> page_meta.max_generation,
+            false -> page_meta.fresh_generation
+        };
+        let next_best: u32 = match candidate > best_generation {
+            true -> candidate,
+            false -> best_generation
+        };
+        max_generation_loop(pages, count, page_index + 1u64, next_best)
     }
 }
 
@@ -438,7 +517,7 @@ public machine next_retired_generation(
     page_count: u64,
     appended_max_generation: u32
 ) -> NextGenResult {
-    match page_count <= pages.length {
+    let outcome: NextGenResult = match page_count <= pages.length {
         false -> NextGenResult { status: RET_ERR_CAPACITY, generation: 0u32 },
         true -> {
             let latest: u32 = max_generation_loop(pages, page_count, 0u64, appended_max_generation);
@@ -447,7 +526,8 @@ public machine next_retired_generation(
                 false -> NextGenResult { status: RET_OK, generation: latest + 1u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_dense_gen_loop(
@@ -457,15 +537,27 @@ machine check_dense_gen_loop(
     page_index: u64
 ) -> bool8
     requires page_index <= count && count <= pages.length
-    terminates by count - page_index {
-    match page_index < count {
+    terminates by count - page_index
+{
+    transition page_index < count {
         false -> true,
-        true -> {
-            let position: RetainedPageMeta = pages[page_index];
-            match position.live_count == position.len && (position.len == 0u64 || (position.fresh_generation == target_gen && position.max_generation == target_gen)) {
-                true -> check_dense_gen_loop(pages, count, target_gen, page_index + 1u64),
-                false -> false
-            }
+        true -> check_dense_gen_loop_advance(pages, count, target_gen, page_index)
+    }
+
+    machine check_dense_gen_loop_advance(
+        pages: @[RetainedPageMeta],
+        count: u64,
+        target_gen: u32,
+        page_index: u64
+    ) -> bool8
+        requires page_index <= count && count <= pages.length
+        terminates by count - page_index
+        requires page_index < count
+    {
+        let position: RetainedPageMeta = pages[page_index];
+        transition position.live_count == position.len && (position.len == 0u64 || (position.fresh_generation == target_gen && position.max_generation == target_gen)) {
+            true -> check_dense_gen_loop(pages, count, target_gen, page_index + 1u64),
+            false -> false
         }
     }
 }
@@ -479,14 +571,15 @@ public machine has_dense_generation_meta(
     appended_fresh_gen: u32,
     appended_max_gen: u32
 ) -> bool8 {
-    match page_count <= pages.length && appended_live == appended_len {
+    let outcome: bool8 = match page_count <= pages.length && appended_live == appended_len {
         false -> false,
         true ->
             match appended_len == 0u64 || appended_max_gen == appended_fresh_gen {
                 false -> false,
                 true -> check_dense_gen_loop(pages, page_count, appended_fresh_gen, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_pages_scan(
@@ -499,41 +592,98 @@ machine validate_pages_scan(
     requires page_index <= count && count <= pages.length
     requires expected_start <= U32_MAX_U64
     requires retired_acc <= U32_MAX_U64
-    terminates by count - page_index {
-    match page_index < count {
+    terminates by count - page_index
+{
+    transition page_index < count {
         false -> ValidatePagesResult {
                 status: RET_OK,
                 expected_start: expected_start,
                 total_retired: retired_acc
             },
-        true -> {
-            let position: RetainedPageMeta = pages[page_index];
-            match position.start == expected_start && position.len > 0u64 && position.live_count <= position.len && position.fresh_generation > 0u32
-                    && position.max_generation >= position.fresh_generation {
+        true -> validate_pages_scan_advance(pages, count, page_index, expected_start, retired_acc)
+    }
+
+    machine validate_pages_scan_advance(
+        pages: @[RetainedPageMeta],
+        count: u64,
+        page_index: u64,
+        expected_start: u64,
+        retired_acc: u64
+    ) -> ValidatePagesResult
+        requires page_index <= count && count <= pages.length
+        requires expected_start <= U32_MAX_U64
+        requires retired_acc <= U32_MAX_U64
+        terminates by count - page_index
+        requires page_index < count
+    {
+        let position: RetainedPageMeta = pages[page_index];
+        transition position.start == expected_start && position.len > 0u64 && position.live_count <= position.len && position.fresh_generation > 0u32
+                && position.max_generation >= position.fresh_generation {
+            false -> ValidatePagesResult {
+                    status: RET_ERR_INVALID_PAGE,
+                    expected_start: expected_start,
+                    total_retired: retired_acc
+                },
+            true -> validate_pages_scan_step_2(pages, count, page_index, expected_start, retired_acc, position)
+        }
+
+        machine validate_pages_scan_step_2(
+            pages: @[RetainedPageMeta],
+            count: u64,
+            page_index: u64,
+            expected_start: u64,
+            retired_acc: u64,
+            position: RetainedPageMeta
+        ) -> ValidatePagesResult
+            requires page_index <= count && count <= pages.length
+            requires expected_start <= U32_MAX_U64
+            requires retired_acc <= U32_MAX_U64
+            terminates by count - page_index
+            requires page_index < count
+            requires position.start == expected_start
+                && position.len > 0u64
+                && position.live_count <= position.len
+                && position.fresh_generation > 0u32
+                && position.max_generation >= position.fresh_generation
+        {
+            transition position.len <= U32_MAX_U64 - expected_start {
                 false -> ValidatePagesResult {
-                        status: RET_ERR_INVALID_PAGE,
+                        status: RET_ERR_OVERFLOW,
                         expected_start: expected_start,
                         total_retired: retired_acc
                     },
-                true ->
-                    match position.len <= U32_MAX_U64 - expected_start {
-                        false -> ValidatePagesResult {
-                                status: RET_ERR_OVERFLOW,
-                                expected_start: expected_start,
-                                total_retired: retired_acc
-                            },
-                        true -> {
-                            let page_retired: u64 = position.len - position.live_count;
-                            match page_retired <= U32_MAX_U64 - retired_acc {
-                                false -> ValidatePagesResult {
-                                        status: RET_ERR_OVERFLOW,
-                                        expected_start: expected_start,
-                                        total_retired: retired_acc
-                                    },
-                                true -> validate_pages_scan(pages, count, page_index + 1u64, expected_start + position.len, retired_acc + page_retired)
-                            }
-                        }
-                    }
+                true -> validate_pages_scan_step_3(pages, count, page_index, expected_start, retired_acc, position)
+            }
+
+            machine validate_pages_scan_step_3(
+                pages: @[RetainedPageMeta],
+                count: u64,
+                page_index: u64,
+                expected_start: u64,
+                retired_acc: u64,
+                position: RetainedPageMeta
+            ) -> ValidatePagesResult
+                requires page_index <= count && count <= pages.length
+                requires expected_start <= U32_MAX_U64
+                requires retired_acc <= U32_MAX_U64
+                terminates by count - page_index
+                requires page_index < count
+                requires position.start == expected_start
+                    && position.len > 0u64
+                    && position.live_count <= position.len
+                    && position.fresh_generation > 0u32
+                    && position.max_generation >= position.fresh_generation
+                requires position.len <= U32_MAX_U64 - expected_start
+            {
+                let page_retired: u64 = position.len - position.live_count;
+                transition page_retired <= U32_MAX_U64 - retired_acc {
+                    false -> ValidatePagesResult {
+                            status: RET_ERR_OVERFLOW,
+                            expected_start: expected_start,
+                            total_retired: retired_acc
+                        },
+                    true -> validate_pages_scan(pages, count, page_index + 1u64, expected_start + position.len, retired_acc + page_retired)
+                }
             }
         }
     }
@@ -547,7 +697,7 @@ public machine validate_retained_pages(
     appended_len: u64,
     appended_live: u64
 ) -> ValidatePagesResult {
-    match page_count <= pages.length && appended_live <= appended_len {
+    let outcome: ValidatePagesResult = match page_count <= pages.length && appended_live <= appended_len {
         false -> ValidatePagesResult {
                 status: RET_ERR_INVALID_PAGE,
                 expected_start: 0u64,
@@ -602,7 +752,8 @@ public machine validate_retained_pages(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RetainedArena::shared_prefix_end`: returns the slot offset past all
@@ -618,7 +769,7 @@ public machine shared_page_prefix_end(
     right_start: u64,
     right_appended_id: u64
 ) -> u64 {
-    match left_count <= left_pages.length && right_count <= right_pages.length {
+    let outcome: u64 = match left_count <= left_pages.length && right_count <= right_pages.length {
         false -> 0u64,
         true -> {
             let base: u64 = scan_shared(left_pages, left_count, right_pages, right_count, 0u64, 0u64);
@@ -644,7 +795,8 @@ public machine shared_page_prefix_end(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_shared(
         lp: @[RetainedPageMeta],
@@ -656,17 +808,32 @@ public machine shared_page_prefix_end(
     ) -> u64
         requires index <= lc && lc <= lp.length && rc <= rp.length && accumulator <= U32_MAX_U64
         ensures result <= U32_MAX_U64
-        terminates by lc - index {
+        terminates by lc - index
+    {
         transition index < lc && index < rc {
             false -> accumulator,
-            true -> {
-                let left: RetainedPageMeta = lp[index];
-                let right: RetainedPageMeta = rp[index];
-                match left.start == accumulator && right.start == accumulator && left.len == right.len && left.page_identity != 0u64 && left.page_identity == right.page_identity
-                        && left.len <= U32_MAX_U64 - accumulator {
-                    true -> scan_shared(lp, lc, rp, rc, index + 1u64, accumulator + left.len),
-                    false -> accumulator
-                }
+            true -> scan_shared_advance(lp, lc, rp, rc, index, accumulator)
+        }
+
+        machine scan_shared_advance(
+            lp: @[RetainedPageMeta],
+            lc: u64,
+            rp: @[RetainedPageMeta],
+            rc: u64,
+            index: u64,
+            accumulator: u64
+        ) -> u64
+            requires index <= lc && lc <= lp.length && rc <= rp.length && accumulator <= U32_MAX_U64
+            ensures result <= U32_MAX_U64
+            terminates by lc - index
+            requires index < lc && index < rc
+        {
+            let left: RetainedPageMeta = lp[index];
+            let right: RetainedPageMeta = rp[index];
+            transition left.start == accumulator && right.start == accumulator && left.len == right.len && left.page_identity != 0u64 && left.page_identity == right.page_identity
+                    && left.len <= U32_MAX_U64 - accumulator {
+                true -> scan_shared(lp, lc, rp, rc, index + 1u64, accumulator + left.len),
+                false -> accumulator
             }
         }
     }

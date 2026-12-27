@@ -1,6 +1,6 @@
 
 machine bad(ds: u64, de: u64, new_end: u64) -> u32 {
-    match ds <= de && de <= 4294967296u64 {
+    let outcome: u32 = match ds <= de && de <= 4294967296u64 {
         true -> {
             let safe_end: u64 = match new_end >= ds && new_end <= de {
                 true -> new_end,
@@ -9,6 +9,7 @@ machine bad(ds: u64, de: u64, new_end: u64) -> u32 {
             safe_end as u32
         },
         _ -> 0u32
-    }
+    };
+    outcome
 }
 machine main() -> u8 { let _: u32 = bad(10u64, 4294967296u64, 4294967296u64); 0 }

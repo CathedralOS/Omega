@@ -108,7 +108,8 @@ machine read_u32_win(
     width: @[u8]
 ) -> u32
     requires width.length >= 4u64
-    reaches none {
+    reaches none
+{
     |cb|::u32_from_le_bytes(width[0u64], width[1u64], width[2u64], width[3u64])
 }
 
@@ -116,7 +117,8 @@ machine read_u64_win(
     width: @[u8]
 ) -> u64
     requires width.length >= 8u64
-    reaches none {
+    reaches none
+{
     |cb|::u64_from_le_bytes(width[0u64], width[1u64], width[2u64], width[3u64], width[4u64], width[5u64], width[6u64], width[7u64])
 }
 
@@ -125,7 +127,8 @@ machine write_u32_win(
     value: u32
 )
     requires width.length >= 4u64
-    reaches none {
+    reaches none
+{
     width[0u64] = (value & 255u32) as u8;
     width[1u64] = ((value >> 8u32) & 255u32) as u8;
     width[2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -137,7 +140,8 @@ machine write_u64_win(
     value: u64
 )
     requires width.length >= 8u64
-    reaches none {
+    reaches none
+{
     width[0u64] = (value & 255u64) as u8;
     width[1u64] = ((value >> 8u64) & 255u64) as u8;
     width[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -166,7 +170,8 @@ machine write_evidence_owner_win(
     owner: EvidenceCallableOwner
 )
     requires win.length >= 9u64
-    reaches none {
+    reaches none
+{
     win[0u64] = owner.tag;
     write_u64_win(@mutable win[1u64..9u64], owner.id);
 }
@@ -177,10 +182,11 @@ machine read_evidence_owner_win(
     next_off: u64
 ) -> DecodeEvidenceOwnerResult
     requires win.length >= 9u64
-    reaches none {
+    reaches none
+{
     let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
     let target: u8 = win[0u64];
-    match target != EVIDENCE_OWNER_MACHINE && target != EVIDENCE_OWNER_RUNTIME {
+    let outcome: DecodeEvidenceOwnerResult = match target != EVIDENCE_OWNER_MACHINE && target != EVIDENCE_OWNER_RUNTIME {
         true -> DecodeEvidenceOwnerResult {
                 status: |md|::CALLABLE_ERR_INVALID_TAG,
                 next_offset: offset,
@@ -201,7 +207,8 @@ machine read_evidence_owner_win(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_evidence_owner(
@@ -209,8 +216,9 @@ public machine encode_evidence_owner(
     offset: u64,
     owner: EvidenceCallableOwner
 ) -> |md|::EncodeResult
-    reaches none {
-    match owner.tag != EVIDENCE_OWNER_MACHINE && owner.tag != EVIDENCE_OWNER_RUNTIME {
+    reaches none
+{
+    let outcome: |md|::EncodeResult = match owner.tag != EVIDENCE_OWNER_MACHINE && owner.tag != EVIDENCE_OWNER_RUNTIME {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
             match owner.id == 0u64 {
@@ -230,16 +238,18 @@ public machine encode_evidence_owner(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_evidence_owner(
     buffer: @[u8],
     offset: u64
 ) -> DecodeEvidenceOwnerResult
-    reaches none {
+    reaches none
+{
     let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
-    match offset <= buffer.length && 9u64 <= buffer.length - offset {
+    transition offset <= buffer.length && 9u64 <= buffer.length - offset {
         false -> DecodeEvidenceOwnerResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: offset,
@@ -269,7 +279,8 @@ machine write_ref_origin_win(
     hdr: ReferenceOriginHeader
 )
     requires win.length >= 11u64
-    reaches none {
+    reaches none
+{
     win[0u64] = hdr.kind;
     write_u64_win(@mutable win[1u64..9u64], hdr.id);
     win[9u64] = hdr.access;
@@ -282,7 +293,8 @@ machine read_ref_origin_win(
     next_off: u64
 ) -> DecodeRefOriginResult
     requires win.length >= 11u64
-    reaches none {
+    reaches none
+{
     let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
     let key: u8 = win[0u64];
     let id: u64 = read_u64_win(@win[1u64..9u64]);
@@ -291,7 +303,7 @@ machine read_ref_origin_win(
     let kind_ok: bool8 = key >= REF_ORIGIN_PARAMETER && key <= REF_ORIGIN_UPGRADED_PARAMETER;
     let access_ok: bool8 = accumulator >= ACCESS_OWNED && accumulator <= ACCESS_WRITE_ONLY_BORROW;
     let extent_ok: bool8 = ext == REF_EXTENT_PROJECTED || ext == REF_EXTENT_WITHIN_REGION;
-    match !kind_ok || !access_ok || !extent_ok {
+    let outcome: DecodeRefOriginResult = match !kind_ok || !access_ok || !extent_ok {
         true -> DecodeRefOriginResult {
                 status: |md|::CALLABLE_ERR_INVALID_TAG,
                 next_offset: offset,
@@ -319,7 +331,8 @@ machine read_ref_origin_win(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encode_function_result` / `decode_function_result`:
@@ -329,11 +342,12 @@ public machine encode_reference_origin_header(
     offset: u64,
     hdr: ReferenceOriginHeader
 ) -> |md|::EncodeResult
-    reaches none {
+    reaches none
+{
     let kind_ok: bool8 = hdr.kind >= REF_ORIGIN_PARAMETER && hdr.kind <= REF_ORIGIN_UPGRADED_PARAMETER;
     let access_ok: bool8 = hdr.access >= ACCESS_OWNED && hdr.access <= ACCESS_WRITE_ONLY_BORROW;
     let extent_ok: bool8 = hdr.extent == REF_EXTENT_PROJECTED || hdr.extent == REF_EXTENT_WITHIN_REGION;
-    match !kind_ok || !access_ok || !extent_ok {
+    let outcome: |md|::EncodeResult = match !kind_ok || !access_ok || !extent_ok {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
             match hdr.id == 0u64 {
@@ -357,16 +371,18 @@ public machine encode_reference_origin_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_reference_origin_header(
     buffer: @[u8],
     offset: u64
 ) -> DecodeRefOriginResult
-    reaches none {
+    reaches none
+{
     let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
-    match offset <= buffer.length && 11u64 <= buffer.length - offset {
+    transition offset <= buffer.length && 11u64 <= buffer.length - offset {
         false -> DecodeRefOriginResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: offset,
@@ -395,7 +411,8 @@ machine write_lifetime_dep_win(
     dep: LifetimeDependencyHeader
 )
     requires win.length >= 6u64
-    reaches none {
+    reaches none
+{
     win[0u64] = dep.kind;
     write_u32_win(@mutable win[1u64..5u64], dep.argument_index);
     win[5u64] = dep.access;
@@ -407,14 +424,15 @@ machine read_lifetime_dep_win(
     next_off: u64
 ) -> DecodeLifetimeDepResult
     requires win.length >= 6u64
-    reaches none {
+    reaches none
+{
     let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
     let key: u8 = win[0u64];
     let arg_idx: u32 = read_u32_win(@win[1u64..5u64]);
     let accumulator: u8 = win[5u64];
     let kind_ok: bool8 = key == LIFETIME_DEP_REFERENT || key == LIFETIME_DEP_STORED;
     let access_ok: bool8 = accumulator >= ACCESS_OWNED && accumulator <= ACCESS_WRITE_ONLY_BORROW;
-    match !kind_ok || !access_ok {
+    transition !kind_ok || !access_ok {
         true -> DecodeLifetimeDepResult {
                 status: |md|::CALLABLE_ERR_INVALID_TAG,
                 next_offset: offset,
@@ -434,10 +452,11 @@ public machine encode_lifetime_dependency_header(
     offset: u64,
     dep: LifetimeDependencyHeader
 ) -> |md|::EncodeResult
-    reaches none {
+    reaches none
+{
     let kind_ok: bool8 = dep.kind == LIFETIME_DEP_REFERENT || dep.kind == LIFETIME_DEP_STORED;
     let access_ok: bool8 = dep.access >= ACCESS_OWNED && dep.access <= ACCESS_WRITE_ONLY_BORROW;
-    match !kind_ok || !access_ok {
+    let outcome: |md|::EncodeResult = match !kind_ok || !access_ok {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
             match offset <= buffer.length && 6u64 <= buffer.length - offset {
@@ -450,16 +469,18 @@ public machine encode_lifetime_dependency_header(
                     |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset + 6u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_lifetime_dependency_header(
     buffer: @[u8],
     offset: u64
 ) -> DecodeLifetimeDepResult
-    reaches none {
+    reaches none
+{
     let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
-    match offset <= buffer.length && 6u64 <= buffer.length - offset {
+    transition offset <= buffer.length && 6u64 <= buffer.length - offset {
         false -> DecodeLifetimeDepResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: offset,
@@ -474,7 +495,8 @@ public machine decode_lifetime_dependency_header(
 public machine is_valid_primitive_judgment_tag(
     tag: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     tag <= PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL
 }
 
@@ -484,8 +506,9 @@ public machine is_valid_primitive_judgment_tag(
 public machine proof_rule_layout(
     tag: u8
 ) -> ProofRuleLayout
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         tag == 0 || tag == RULE_DISJUNCTION_ELIMINATION -> layout(PAYLOAD_CHILD_COUNT, 1),
         tag == 1 || tag == RULE_IMPLICATION_INTRODUCTION || tag == RULE_EQUALITY_SYMMETRY || tag == RULE_ORDER_WEAKENING || tag == 14 || tag == 28 ->
             layout(PAYLOAD_NONE, 1),
@@ -518,7 +541,8 @@ public machine proof_rule_layout(
 public machine validate_reach_parameter_kinds(
     kinds: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan(kinds, 0u64)
 
     machine scan(
@@ -526,14 +550,16 @@ public machine validate_reach_parameter_kinds(
         index: u64
     ) -> u8
         requires index <= slice.length
-        terminates by slice.length - index {
-        match index == slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: u8 = match index == slice.length {
             true -> |md|::CALLABLE_OK,
             false ->
                 match slice[index] > 5u8 {
                     true -> |md|::CALLABLE_ERR_INVALID_TAG,
                     false -> scan(slice, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

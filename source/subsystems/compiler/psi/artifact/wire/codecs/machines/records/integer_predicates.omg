@@ -29,7 +29,7 @@ public machine dependencies(
     left: Dependency,
     right: Dependency
 ) -> Dependency {
-    match left {
+    let outcome: Dependency = match left {
         Dependency::NeedsProof -> Dependency::NeedsProof,
         Dependency::Literal -> right,
         Dependency::Unchanged ->
@@ -38,7 +38,8 @@ public machine dependencies(
                 Dependency::Literal -> Dependency::Unchanged,
                 Dependency::Unchanged -> Dependency::Unchanged
             }
-    }
+    };
+    outcome
 }
 
 public data Field [copy] {
@@ -72,9 +73,10 @@ public machine evaluate(
         live: u64,
         remaining: u32
     ) -> Field
-        terminates by remaining {
+        terminates by remaining
+    {
         let invalid: Field = Field { .. };
-        transition {
+        let outcome: Field = match {
             remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
             remaining == 0 || live > stack.length -> invalid,
             _ -> {
@@ -87,7 +89,7 @@ public machine evaluate(
                     29 -> |ops|::OP_EXACT_INTEGER_REMAINDER,
                     _ -> 0
                 };
-                transition {
+                match {
                     kind != 0 && live >= 2 -> {
                         let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
                         let left: |ranges|::ScalarInterval = stack[live - 2].value;
@@ -95,7 +97,7 @@ public machine evaluate(
                         _ = |wire|::read_u32(reader, bytes);
                         _ = |wire|::read_u32(reader, bytes);
                         let value: |ranges|::ScalarInterval = exact(kind, ty, left, right);
-                        transition value.valid {
+                        match value.valid {
                             false -> invalid,
                             true -> {
                                 let inputs: Dependency = dependencies(stack[live - 2].dependency, stack[live - 1].dependency);
@@ -109,14 +111,15 @@ public machine evaluate(
                         let field: Field = leaf(bytes, reader, subject, fields, tag);
                         let value: |ranges|::ScalarInterval = field.value;
                         stack[live] = field;
-                        transition value.valid && value.lo <= value.hi {
+                        match value.valid && value.lo <= value.hi {
                             false -> invalid,
                             true -> rows(bytes, reader, subject, fields, stack, live + 1, remaining - 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -130,7 +133,7 @@ machine exact(
     right: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval {
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         !|scalar|::same_type(ty, left.ty) || !|scalar|::same_type(ty, right.ty) -> invalid,
         (kind == |ops|::OP_EXACT_INTEGER_DIVIDE || kind == |ops|::OP_EXACT_INTEGER_REMAINDER) && (left.lo < 0 || right.lo <= 0) -> invalid,
         kind == |ops|::OP_EXACT_INTEGER_REMAINDER -> |ranges|::structural(kind, 0, left, right, ty),
@@ -142,7 +145,8 @@ machine exact(
                 false -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine leaf(
@@ -153,7 +157,7 @@ machine leaf(
     tag: u8
 ) -> Field {
     let invalid: Field = Field { .. };
-    transition {
+    let outcome: Field = match {
         tag == 3 -> {
             Field {
                 value: literal(bytes, reader),
@@ -166,7 +170,7 @@ machine leaf(
             mutable path: |homes|::FieldPath;
             mutable key: |homes|::FieldKey;
             let payload: bool8 = subject.selected != 0;
-            transition {
+            match {
                 root == 0 || root != subject.root -> invalid,
                 |homes|::read_field_path(reader, bytes, false, @mutable path) != |err|::CODEC_OK -> invalid,
                 payload && (path.len != 2 || path.segments[0].tag != |paths|::SEG_CASE || path.segments[0].value != subject.selected) -> invalid,
@@ -175,7 +179,8 @@ machine leaf(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 
     machine bind_key(
         path: @|homes|::FieldPath,
@@ -183,13 +188,14 @@ machine leaf(
         index: u64
     ) -> bool8
         requires index <= path.segments.length
-        terminates by path.segments.length - index {
-        transition {
+        terminates by path.segments.length - index
+    {
+        let outcome: bool8 = match {
             index == path.len -> key.depth != 0,
             index >= path.segments.length || key.depth >= key.ids.length -> false,
             _ -> {
                 let segment: |paths|::CanonicalStructuralSegment = path.segments[index];
-                transition {
+                match {
                     segment.tag == |paths|::SEG_FIELD && segment.value != 0 -> {
                         key.ids[key.depth] = segment.value;
                         key.depth = key.depth + 1;
@@ -207,7 +213,8 @@ machine leaf(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup(
@@ -217,13 +224,15 @@ machine leaf(
         ty: |scalar|::ScalarType
     ) -> Field
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition {
+        terminates by fields.length - index
+    {
+        let outcome: Field = match {
             index == fields.length -> Field { .. },
             fields[index].key.depth == key.depth && fields[index].key.element == key.element && fields[index].key.record_depth == key.record_depth && fields[index].key.record_element == key.record_element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
                 fields[index],
             _ -> lookup(fields, index + 1, key, ty)
-        }
+        };
+        outcome
     }
 
     machine same(
@@ -231,7 +240,8 @@ machine leaf(
         right: @|homes|::FieldKey,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> true,
             remaining > left.ids.length || remaining > right.ids.length || left.ids[remaining - 1] != right.ids[remaining - 1] -> false,
@@ -249,8 +259,9 @@ public machine literal(
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     let ty: |scalar|::ScalarType = |scalar|::admitted_type(|places|::decode_integer_type_wire(reader, bytes).value);
     mutable literal: |integers|::IntegerValue;
-    transition |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
+    let outcome: |ranges|::ScalarInterval = match |integers|::read_value(reader, bytes, @mutable literal) == |err|::CODEC_OK {
         true -> |scalar|::literal_range(literal.low, ty),
         false -> invalid
-    }
+    };
+    outcome
 }

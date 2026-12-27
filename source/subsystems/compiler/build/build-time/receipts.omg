@@ -25,8 +25,9 @@ machine checked_sum_u64(
     ) -> SumResult
         requires index <= vs.length
         requires accumulator <= PURE_PSI_WORK_BUDGET
-        terminates by vs.length - index {
-        transition index < vs.length {
+        terminates by vs.length - index
+    {
+        let outcome: SumResult = match index < vs.length {
             true -> {
                 let value: u64 = vs[index];
                 match value <= PURE_PSI_WORK_BUDGET {
@@ -41,7 +42,8 @@ machine checked_sum_u64(
                 }
             },
             false -> SumResult { ok: true, total: accumulator }
-        }
+        };
+        outcome
     }
 }
 
@@ -52,16 +54,17 @@ public machine validate_work_charge(
     total_units: u64,
     attribution_units: @[u64]
 ) -> u8 {
-    transition !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
+    let outcome: u8 = match !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
         true -> CHARGE_POLICY_CHANGED,
         false -> {
             let sum: SumResult = checked_sum_u64(attribution_units);
-            transition sum.ok && sum.total == total_units {
+            match sum.ok && sum.total == total_units {
                 false -> CHARGE_ATTRIBUTION_INCONSISTENT,
                 true -> CHARGE_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_scalar_charge(

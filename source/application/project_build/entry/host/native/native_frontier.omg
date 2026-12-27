@@ -37,7 +37,8 @@ machine validate_with_pending(
     pending: @mutable [bool8]
 ) -> bool8
     requires calls <= companion.calls.length && calls <= pending.length
-    requires pairs <= pairs_view.length {
+    requires pairs <= pairs_view.length
+{
     let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
     session.call_count <= calls_view.length && |roster|::ordinary(companion, @calls_view[..session.call_count], site) == 1 && walk(
         @companion.calls[..calls],
@@ -67,7 +68,8 @@ machine validate_pending_small(
     site: |requests|::Site
 ) -> bool8
     requires calls <= companion.calls.length && calls <= PENDING_SMALL
-    requires pairs <= pairs_view.length {
+    requires pairs <= pairs_view.length
+{
     mutable pending: [bool8; PENDING_SMALL];
     validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
 }
@@ -84,7 +86,8 @@ machine validate_pending_medium(
     site: |requests|::Site
 ) -> bool8
     requires calls <= companion.calls.length && calls <= PENDING_MEDIUM
-    requires pairs <= pairs_view.length {
+    requires pairs <= pairs_view.length
+{
     mutable pending: [bool8; PENDING_MEDIUM];
     validate_with_pending(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site, @mutable pending[..])
 }
@@ -102,8 +105,9 @@ machine validate_pending_large(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires calls <= companion.calls.length
-    requires pairs <= pairs_view.length {
-    transition |db|::allocate_zeroed::<bool8>(calls) {
+    requires pairs <= pairs_view.length
+{
+    let outcome: bool8 = match |db|::allocate_zeroed::<bool8>(calls) {
         |db|::CreateOutcome::<bool8>::Failed -> false,
         |db|::CreateOutcome::<bool8>::Ok { buffer as owned_pending } -> {
             mutable pending: |db|::DynamicBuffer<bool8> = move owned_pending;
@@ -122,7 +126,8 @@ machine validate_pending_large(
             |db|::release::<bool8>(move pending);
             ok
         }
-    }
+    };
+    outcome
 }
 
 public machine validate(
@@ -134,7 +139,8 @@ public machine validate(
     resolved: @|facts|::Publication,
     typed: @|lowered|::LoweredTypes
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let owner: |tickets|::Owner = |tickets|::Owner {
         invocation: session.last_activation,
         fingerprint: companion.fingerprint
@@ -150,7 +156,7 @@ public machine validate(
     let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
     let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
     let rows_view: @[|returned_native|::Binding] = |returned_native|::rows_slice(@buffers.returned_native);
-    transition {
+    let outcome: bool8 = match {
         !returned || companion.refused || entry == 0 || entry != companion.entry_id || session.query_serial != 0 -> false,
         owner.invocation == 0 || owner.invocation != session.host.registrations.owner.activation_id || !|tickets|::returned_to(@session.host.roots, owner) ->
             false,
@@ -171,14 +177,15 @@ public machine validate(
                 boundary_id: first.boundary_id
             };
             let pairs_view: @[|tickets|::Pair] = |tickets|::pairs_slice(@buffers.activation);
-            transition {
+            match {
                 pairs > pairs_view.length -> false,
                 calls <= PENDING_SMALL -> validate_pending_small(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site),
                 calls <= PENDING_MEDIUM -> validate_pending_medium(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site),
                 _ -> validate_pending_large(companion, calls, pairs_view, pairs, session, buffers, resolved, typed, site)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_owner(
@@ -199,7 +206,7 @@ machine same_locator(
     left: |native|::Locator,
     right: |native|::Locator
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         |native|::Locator::FunctionField -> right in |native|::Locator::FunctionField,
         |native|::Locator::Import { object_length, symbol_length, version_length } ->
             match right {
@@ -214,7 +221,8 @@ machine same_locator(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Applied arguments belong to the original written range. The interned
@@ -266,14 +274,14 @@ machine checked(
     let name: @[u8] = |companion_names|::path(names, declaration.operand.subject.name);
     let selections_view: @[|sites|::Selection] = |sites|::selections_slice(@buffers.native_sites);
     let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > typed.selection_count || id > typed.selections.length || name.length == 0 -> false,
         slot >= formations_view.length || slot >= selections_view.length -> false,
         !selected(expected, selections_view[slot], @buffers.native_site_names, name) -> false,
         !selected(expected, formations_view[slot], @buffers.native_names, name) -> false,
         _ -> {
             let row: |lowered|::BuildSelection = |lowered|::selection_at(typed, id - 1);
-            transition {
+            match {
                 !same_operand(declaration.operand, |retained_inputs|::operands(row.operands)) || !|bytes|::bytes_equal(name, |facts|::path(@typed.selection_names, row.operands.subject.name)) ->
                     false,
                 !(|source|::native_action(resolved, typed, occurrence, row.prepare) in |native|::Action::Prepare) -> false,
@@ -284,7 +292,8 @@ machine checked(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_native(
@@ -292,7 +301,8 @@ machine next_native(
     index: u64
 ) -> u64
     requires index <= pairs.length
-    terminates by pairs.length - index {
+    terminates by pairs.length - index
+{
     transition {
         index == pairs.length -> index,
         pairs[index].selection in |tickets|::Selection::Native -> index,
@@ -317,13 +327,14 @@ machine walk(
     pair: u64
 ) -> bool8
     requires cursor <= calls.length && pair <= pairs.length
-    terminates by calls.length - cursor {
-    transition {
+    terminates by calls.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == calls.length -> prepared == slot && slot == session.native.formation_count && next_native(pairs, pair) == pairs.length,
         cursor >= pending.length || prepared > cursor || slot > prepared -> false,
         _ -> {
             let row: |source|::Call = calls[cursor];
-            transition row.request {
+            match row.request {
                 |source|::Request::Unsupported -> false,
                 |source|::Request::PrepareNative { .. } -> {
                     pending[cursor] = true;
@@ -349,7 +360,7 @@ machine walk(
                         storage,
                         locator
                     );
-                    transition index < pairs.length && valid_commit {
+                    match index < pairs.length && valid_commit {
                         false -> false,
                         true -> walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared, slot + 1, index + 1)
                     }
@@ -357,7 +368,8 @@ machine walk(
                 _ -> walk(calls, names, pairs, session, buffers, resolved, typed, pending, cursor + 1, prepared, slot, pair)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_commit_native(
@@ -378,7 +390,7 @@ machine verify_commit_native(
     storage: u64,
     locator: |native|::Locator
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index >= pairs.length || slot >= session.native.formation_count || storage == 0 -> false,
         preparation == 0 || preparation > cursor || preparation > calls.length || preparation > pending.length || !pending[preparation - 1] -> false,
         _ -> {
@@ -388,7 +400,7 @@ machine verify_commit_native(
                 |tickets|::Selection::Native { index as ordinal,.. } -> ordinal == slot,
                 _ -> false
             };
-            transition {
+            match {
                 !matched || !same_site(start, installed_pair.prepare) || !same_site(row, installed_pair.commit) -> false,
                 start.machine_id != row.machine_id || start.operation_id >= row.operation_id -> false,
                 _ ->
@@ -412,7 +424,8 @@ machine verify_commit_native(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An installed site may execute any number of times, including zero.
@@ -423,22 +436,23 @@ machine executions(
     cursor: u64
 ) -> bool8
     requires cursor <= session.native.count
-    terminates by session.native.count - cursor {
+    terminates by session.native.count - cursor
+{
     let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
     let executed_rows: @[|returned_native|::Binding] = |returned_native|::rows_slice(@buffers.returned_native);
     let formations_view: @[|sites|::Selection] = |returned_native|::formations_slice(@buffers.returned_native);
-    transition {
+    let outcome: bool8 = match {
         cursor == session.native.count -> true,
         cursor >= executed_rows.length || cursor >= native_rows.length -> false,
         _ -> {
             let event: |tickets|::Native = native_rows[cursor];
             let slot: u64 = executed_rows[cursor].formation;
-            transition {
+            match {
                 slot != event.index || slot >= session.native.formation_count || slot >= formations_view.length -> false,
                 event.locator_id != cursor + 1 || event.target != executed_rows[cursor].target -> false,
                 _ -> {
                     let declaration: |sites|::Declaration = formations_view[slot].declaration;
-                    transition {
+                    match {
                         !same_declaration(declaration, executed_rows[cursor].declaration) -> false,
                         declaration.operand.subject.name != executed_rows[cursor].declaration.operand.subject.name -> false,
                         _ -> executions(session, buffers, cursor + 1)
@@ -446,5 +460,6 @@ machine executions(
                 }
             }
         }
-    }
+    };
+    outcome
 }

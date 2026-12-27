@@ -65,23 +65,24 @@ public machine verify_function_register_homes(
     interference: @[InterferenceEdge],
     assigned_buf: @mutable [AssignedSlot]
 ) -> InvariantResult {
-    transition vreg_count > assigned_buf.length {
+    let outcome: InvariantResult = match vreg_count > assigned_buf.length {
         true -> InvariantResult { error: INV_ERR_CAPACITY, primary: 0u64, secondary: 0u64 },
         false -> {
             clear_assigned(assigned_buf, vreg_count, 0u64);
             let ins: InvariantResult = insert_homes(vreg_count, view_footprint_masks.length, assignments, assigned_buf, 0u64);
-            transition ins.error != INV_OK {
+            match ins.error != INV_OK {
                 true -> ins,
                 false -> {
                     let live_chk: InvariantResult = check_live(vreg_count, ranges, assigned_buf, 0u64);
-                    transition live_chk.error != INV_OK {
+                    match live_chk.error != INV_OK {
                         true -> live_chk,
                         false -> check_interference(vreg_count, view_footprint_masks, interference, assigned_buf, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_assigned(
         buffer: @mutable [AssignedSlot],
@@ -89,14 +90,15 @@ public machine verify_function_register_homes(
         slot_index: u64
     )
         requires slot_count <= buffer.length && slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        match slot_index < slot_count {
             true -> {
                 buffer[slot_index] = AssignedSlot { assigned: false, view_id: 0u32 };
                 clear_assigned(buffer, slot_count, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine insert_homes(
@@ -107,27 +109,28 @@ public machine verify_function_register_homes(
         assignment_index: u64
     ) -> InvariantResult
         requires vreg_count <= buffer.length && assignment_index <= assignments.length
-        terminates by assignments.length - assignment_index {
-        transition assignment_index < assignments.length {
+        terminates by assignments.length - assignment_index
+    {
+        let outcome: InvariantResult = match assignment_index < assignments.length {
             true -> {
                 let row: HomeAssignmentRow = assignments[assignment_index];
                 let view_id: u64 = row.view_id as u64;
                 let vreg_id: u64 = row.vreg as u64;
-                transition view_id >= view_count {
+                match view_id >= view_count {
                     true -> InvariantResult {
                             error: INV_ERR_UNKNOWN_VIEW,
                             primary: vreg_id,
                             secondary: view_id
                         },
                     false -> {
-                        transition vreg_id >= vreg_count || vreg_id >= buffer.length {
+                        match vreg_id >= vreg_count || vreg_id >= buffer.length {
                             true -> InvariantResult {
                                     error: INV_ERR_CAPACITY,
                                     primary: vreg_id,
                                     secondary: view_id
                                 },
                             false -> {
-                                transition buffer[vreg_id].assigned {
+                                match buffer[vreg_id].assigned {
                                     true -> InvariantResult {
                                             error: INV_ERR_DUPLICATE_HOME,
                                             primary: vreg_id,
@@ -144,7 +147,8 @@ public machine verify_function_register_homes(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_live(
@@ -154,16 +158,17 @@ public machine verify_function_register_homes(
         range_index: u64
     ) -> InvariantResult
         requires vreg_count <= buffer.length && range_index <= ranges.length
-        terminates by ranges.length - range_index {
-        transition range_index < ranges.length {
+        terminates by ranges.length - range_index
+    {
+        let outcome: InvariantResult = match range_index < ranges.length {
             true -> {
                 let range: LiveRangeRow = ranges[range_index];
                 let vreg_id: u64 = range.vreg as u64;
-                transition range.is_live {
+                match range.is_live {
                     true -> {
-                        transition vreg_id < vreg_count && vreg_id < buffer.length {
+                        match vreg_id < vreg_count && vreg_id < buffer.length {
                             true -> {
-                                transition !buffer[vreg_id].assigned {
+                                match !buffer[vreg_id].assigned {
                                     true -> InvariantResult {
                                             error: INV_ERR_MISSING_HOME,
                                             primary: vreg_id,
@@ -183,7 +188,8 @@ public machine verify_function_register_homes(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_interference(
@@ -194,26 +200,27 @@ public machine verify_function_register_homes(
         edge_index: u64
     ) -> InvariantResult
         requires vreg_count <= buffer.length && edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: InvariantResult = match edge_index < edges.length {
             true -> {
                 let edge: InterferenceEdge = edges[edge_index];
                 let lo: u64 = edge.lower as u64;
                 let hi: u64 = edge.higher as u64;
-                transition lo < vreg_count && hi < vreg_count && lo < buffer.length && hi < buffer.length {
+                match lo < vreg_count && hi < vreg_count && lo < buffer.length && hi < buffer.length {
                     true -> {
                         let slot_a: AssignedSlot = buffer[lo];
                         let slot_b: AssignedSlot = buffer[hi];
-                        transition slot_a.assigned && slot_b.assigned {
+                        match slot_a.assigned && slot_b.assigned {
                             true -> {
                                 let view_a: u64 = slot_a.view_id as u64;
                                 let view_b: u64 = slot_b.view_id as u64;
-                                transition view_a == view_b {
+                                match view_a == view_b {
                                     true -> InvariantResult { error: INV_ERR_OVERLAPPING_REG, primary: lo, secondary: hi },
                                     false -> {
-                                        transition view_a < masks.length && view_b < masks.length {
+                                        match view_a < masks.length && view_b < masks.length {
                                             true -> {
-                                                transition (masks[view_a] & masks[view_b]) != 0u64 {
+                                                match (masks[view_a] & masks[view_b]) != 0u64 {
                                                     true -> InvariantResult { error: INV_ERR_OVERLAPPING_REG, primary: lo, secondary: hi },
                                                     false -> check_interference(vreg_count, masks, edges, buffer, edge_index + 1u64)
                                                 }
@@ -230,7 +237,8 @@ public machine verify_function_register_homes(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -242,22 +250,23 @@ public machine verify_spill_slot_disjointness(
     interference: @[InterferenceEdge],
     slot_buf: @mutable [SpillSlotCell]
 ) -> InvariantResult {
-    transition spill_slots.length == 0u64 && interference.length == 0u64 {
+    let outcome: InvariantResult = match spill_slots.length == 0u64 && interference.length == 0u64 {
         true -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 },
         false -> {
-            transition vreg_count > slot_buf.length {
+            match vreg_count > slot_buf.length {
                 true -> InvariantResult { error: INV_ERR_CAPACITY, primary: 0u64, secondary: 0u64 },
                 false -> {
                     clear_cells(slot_buf, vreg_count, 0u64);
                     let fill_res: InvariantResult = fill_cells(vreg_count, spill_slots, slot_buf, 0u64);
-                    transition fill_res.error != INV_OK {
+                    match fill_res.error != INV_OK {
                         true -> fill_res,
                         false -> check_edges(vreg_count, interference, slot_buf, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_cells(
         buffer: @mutable [SpillSlotCell],
@@ -265,14 +274,15 @@ public machine verify_spill_slot_disjointness(
         cell_index: u64
     )
         requires cell_count <= buffer.length && cell_index <= cell_count
-        terminates by cell_count - cell_index {
-        transition cell_index < cell_count {
+        terminates by cell_count - cell_index
+    {
+        match cell_index < cell_count {
             true -> {
                 buffer[cell_index] = SpillSlotCell { assigned: false, slot_id: 0u64 };
                 clear_cells(buffer, cell_count, cell_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine fill_cells(
@@ -282,19 +292,20 @@ public machine verify_spill_slot_disjointness(
         spill_index: u64
     ) -> InvariantResult
         requires cell_count <= buffer.length && spill_index <= spills.length
-        terminates by spills.length - spill_index {
-        transition spill_index < spills.length {
+        terminates by spills.length - spill_index
+    {
+        let outcome: InvariantResult = match spill_index < spills.length {
             true -> {
                 let spill: SpillSlotAssignment = spills[spill_index];
                 let vreg_id: u64 = spill.vreg as u64;
-                transition vreg_id < cell_count {
+                match vreg_id < cell_count {
                     false -> InvariantResult {
                             error: INV_ERR_CAPACITY,
                             primary: vreg_id,
                             secondary: cell_count
                         },
                     true -> {
-                        transition buffer[vreg_id].assigned {
+                        match buffer[vreg_id].assigned {
                             true -> InvariantResult {
                                     error: INV_ERR_DUPLICATE_HOME,
                                     primary: vreg_id,
@@ -309,7 +320,8 @@ public machine verify_spill_slot_disjointness(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_edges(
@@ -319,17 +331,18 @@ public machine verify_spill_slot_disjointness(
         edge_index: u64
     ) -> InvariantResult
         requires cell_count <= buffer.length && edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: InvariantResult = match edge_index < edges.length {
             true -> {
                 let edge: InterferenceEdge = edges[edge_index];
                 let lo: u64 = edge.lower as u64;
                 let hi: u64 = edge.higher as u64;
-                transition lo < cell_count && hi < cell_count {
+                match lo < cell_count && hi < cell_count {
                     true -> {
                         let cell_a: SpillSlotCell = buffer[lo];
                         let cell_b: SpillSlotCell = buffer[hi];
-                        transition cell_a.assigned && cell_b.assigned && cell_a.slot_id == cell_b.slot_id {
+                        match cell_a.assigned && cell_b.assigned && cell_a.slot_id == cell_b.slot_id {
                             true -> InvariantResult { error: INV_ERR_OVERLAPPING_SPILL, primary: lo, secondary: hi },
                             false -> check_edges(cell_count, edges, buffer, edge_index + 1u64)
                         }
@@ -338,7 +351,8 @@ public machine verify_spill_slot_disjointness(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -355,12 +369,13 @@ public machine verify_frame_layout_disjointness(
         offset: u64,
         size: u64
     ) -> u64 {
-        transition size <= 18446744073709551615u64 - offset {
+        let outcome: u64 = match size <= 18446744073709551615u64 - offset {
             true -> {
                 offset + size
             },
             false -> 18446744073709551615u64
-        }
+        };
+        outcome
     }
 
     machine scan_bounds_and_sorted(
@@ -378,11 +393,12 @@ public machine verify_frame_layout_disjointness(
         ov_second: u64
     ) -> InvariantResult
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: InvariantResult = match slot_index < slots.length {
             true -> {
                 let slot: FrameSlotInterval = slots[slot_index];
-                transition slot.size > 18446744073709551615u64 - slot.offset {
+                match slot.size > 18446744073709551615u64 - slot.offset {
                     true -> InvariantResult {
                             error: INV_ERR_SLOT_OUT_OF_BOUNDS,
                             primary: slot.slot_id,
@@ -390,14 +406,14 @@ public machine verify_frame_layout_disjointness(
                         },
                     false -> {
                         let end: u64 = slot.offset + slot.size;
-                        transition end > frame_size {
+                        match end > frame_size {
                             true -> InvariantResult {
                                     error: INV_ERR_SLOT_OUT_OF_BOUNDS,
                                     primary: slot.slot_id,
                                     secondary: end
                                 },
                             false -> {
-                                transition slot.size == 0u64 {
+                                match slot.size == 0u64 {
                                     true ->
                                         scan_bounds_and_sorted(
                                             frame_size,
@@ -414,7 +430,7 @@ public machine verify_frame_layout_disjointness(
                                             ov_second
                                         ),
                                     false -> {
-                                        transition !sorted || !has_prev {
+                                        match !sorted || !has_prev {
                                             true ->
                                                 scan_bounds_and_sorted(
                                                     frame_size,
@@ -432,7 +448,7 @@ public machine verify_frame_layout_disjointness(
                                                 ),
                                             false -> {
                                                 let out_of_order: bool8 = slot.offset < prev_start || (slot.offset == prev_start && end < prev_end);
-                                                transition out_of_order {
+                                                match out_of_order {
                                                     true ->
                                                         scan_bounds_and_sorted(
                                                             frame_size,
@@ -449,7 +465,7 @@ public machine verify_frame_layout_disjointness(
                                                             0u64
                                                         ),
                                                     false -> {
-                                                        transition slot.offset < prev_end && !has_overlap {
+                                                        match slot.offset < prev_end && !has_overlap {
                                                             true ->
                                                                 scan_bounds_and_sorted(
                                                                     frame_size,
@@ -493,9 +509,9 @@ public machine verify_frame_layout_disjointness(
                 }
             },
             false -> {
-                transition sorted {
+                match sorted {
                     true -> {
-                        transition has_overlap {
+                        match has_overlap {
                             true -> InvariantResult {
                                     error: INV_ERR_OVERLAPPING_FRAME,
                                     primary: ov_first,
@@ -506,14 +522,14 @@ public machine verify_frame_layout_disjointness(
                     },
                     false -> {
                         let copied: InvariantResult = copy_nonempty(slots, sort_buf, 0u64, 0u64);
-                        transition copied.error != INV_OK {
+                        match copied.error != INV_OK {
                             true -> copied,
                             false -> {
                                 let count: u64 = copied.primary;
-                                transition count < 2u64 {
+                                match count < 2u64 {
                                     true -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 },
                                     false -> {
-                                        transition count <= sort_buf.length {
+                                        match count <= sort_buf.length {
                                             true -> {
                                                 sort_intervals_heapsort(sort_buf, count);
                                                 check_sorted_adjacent(sort_buf, count, 1u64)
@@ -531,7 +547,8 @@ public machine verify_frame_layout_disjointness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_nonempty(
@@ -541,13 +558,14 @@ public machine verify_frame_layout_disjointness(
         out_len: u64
     ) -> InvariantResult
         requires slot_index <= slots.length && out_len <= buffer.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: InvariantResult = match slot_index < slots.length {
             true -> {
                 let slot: FrameSlotInterval = slots[slot_index];
-                transition slot.size > 0u64 {
+                match slot.size > 0u64 {
                     true -> {
-                        transition out_len < buffer.length {
+                        match out_len < buffer.length {
                             true -> {
                                 buffer[out_len] = slot;
                                 copy_nonempty(slots, buffer, slot_index + 1u64, out_len + 1u64)
@@ -563,7 +581,8 @@ public machine verify_frame_layout_disjointness(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: out_len, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine interval_lt(
@@ -581,9 +600,10 @@ public machine verify_frame_layout_disjointness(
         heap_count: u64
     )
         requires heap_count <= buffer.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -598,7 +618,7 @@ public machine verify_frame_layout_disjointness(
                     },
                     false -> left_child
                 };
-                transition heap_count - best_child < heap_count - root_index && interval_lt(buffer[root_index], buffer[best_child]) {
+                match heap_count - best_child < heap_count - root_index && interval_lt(buffer[root_index], buffer[best_child]) {
                     false -> {},
                     true -> {
                         let saved_root: FrameSlotInterval = buffer[root_index];
@@ -608,7 +628,7 @@ public machine verify_frame_layout_disjointness(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_intervals_heap(
@@ -617,7 +637,8 @@ public machine verify_frame_layout_disjointness(
         slot_count: u64
     )
         requires slot_count <= buffer.length && remaining_roots <= slot_count
-        terminates by remaining_roots {
+        terminates by remaining_roots
+    {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -625,7 +646,7 @@ public machine verify_frame_layout_disjointness(
                 sift_down_intervals(buffer, root_index, slot_count);
                 build_intervals_heap(buffer, root_index, slot_count)
             }
-        }
+        };
     }
 
     machine drain_intervals_heap(
@@ -633,7 +654,8 @@ public machine verify_frame_layout_disjointness(
         heap_count: u64
     )
         requires heap_count <= buffer.length
-        terminates by heap_count {
+        terminates by heap_count
+    {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -644,21 +666,22 @@ public machine verify_frame_layout_disjointness(
                 sift_down_intervals(buffer, 0u64, last_index);
                 drain_intervals_heap(buffer, last_index)
             }
-        }
+        };
     }
 
     machine sort_intervals_heapsort(
         buffer: @mutable [FrameSlotInterval],
         slot_count: u64
     )
-        requires slot_count <= buffer.length {
+        requires slot_count <= buffer.length
+    {
         match slot_count <= 1u64 {
             true -> {},
             false -> {
                 build_intervals_heap(buffer, slot_count / 2u64, slot_count);
                 drain_intervals_heap(buffer, slot_count)
             }
-        }
+        };
     }
 
     machine check_sorted_adjacent(
@@ -667,13 +690,14 @@ public machine verify_frame_layout_disjointness(
         slot_index: u64
     ) -> InvariantResult
         requires slot_count <= buffer.length && slot_index >= 1u64 && slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        let outcome: InvariantResult = match slot_index < slot_count {
             true -> {
                 let prev: FrameSlotInterval = buffer[slot_index - 1u64];
                 let curr: FrameSlotInterval = buffer[slot_index];
                 let prev_end: u64 = saturating_end(prev.offset, prev.size);
-                transition curr.offset < prev_end {
+                match curr.offset < prev_end {
                     true -> InvariantResult {
                             error: INV_ERR_OVERLAPPING_FRAME,
                             primary: prev.slot_id,
@@ -683,6 +707,7 @@ public machine verify_frame_layout_disjointness(
                 }
             },
             false -> InvariantResult { error: INV_OK, primary: 0u64, secondary: 0u64 }
-        }
+        };
+        outcome
     }
 }

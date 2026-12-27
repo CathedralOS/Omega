@@ -167,8 +167,6 @@ public machine resolve(
     ) -> u64
         terminates?
         requires pointer < 65536, level < 3 {
-        transition {
-            _ -> follow(image, pointer + (|convert|::widen_u8_to_u64(offsets[level])), offsets, level + 1)
-        }
+        follow(image, pointer + (|convert|::widen_u8_to_u64(offsets[level])), offsets, level + 1)
     }
 }

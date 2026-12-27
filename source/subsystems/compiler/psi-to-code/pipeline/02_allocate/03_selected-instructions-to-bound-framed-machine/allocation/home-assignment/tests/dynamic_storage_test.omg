@@ -13,15 +13,17 @@ public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -32,7 +34,8 @@ machine check(
 public machine test_multiword_candidates_and_repeated_edges()
     satisfies SolverStorageTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable problem: |solver|::SolverProblem = |inputs|::problem_with_storage(66u64, 65u64, 129u64, 129u64, 129u64);
     |inputs|::update_view(@mutable problem, 0u64, 1u64, 1u64, 0u64);
     |inputs|::update_view(@mutable problem, 64u64, 2u64, 2u64, 0u64);
@@ -71,8 +74,9 @@ machine fill(
 )
     requires index <= 129u64
     crashes? Trap
-    terminates by 129u64 - index {
-    transition index < 129u64 {
+    terminates by 129u64 - index
+{
+    match index < 129u64 {
         false -> {},
         true -> {
             match index < 66u64 {
@@ -87,5 +91,5 @@ machine fill(
             |inputs|::put::<|solver|::SolverEdge>(@mutable problem.copies, index, edge);
             fill(problem, index + 1u64)
         }
-    }
+    };
 }

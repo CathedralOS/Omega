@@ -809,7 +809,7 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
             let owner: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, view, true, 1u32, 0u64, 0u64);
             require_true(owner != |side|::SYMBOL_NONE);
             let slot: u64 = (owner as u64) -| 1u64;
-            transition slot < table.data_lifetime_count.length {
+            match slot < table.data_lifetime_count.length {
                 false -> {
                     |side|::resolved_syntax_side_table_release(move table);
                     require_true(false);
@@ -835,7 +835,7 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_wired_all_symbol_table_entrypoints(
@@ -917,7 +917,7 @@ machine push_80_owner_rows(
     requires rows.length == 80u64 && index <= 80u64
     terminates by 80u64 - index
 {
-    transition index < 80u64 {
+    let selected_outcome: u64 = match index < 80u64 {
         false -> byte_length,
         true -> {
             // Insert descending owner indices (79..0) mod 20 so every push exercises binary search + shift.
@@ -935,7 +935,8 @@ machine push_80_owner_rows(
                 false -> byte_length
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine intern_37_domains(
@@ -948,7 +949,7 @@ machine intern_37_domains(
     requires index <= 37u64
     terminates by 37u64 - index
 {
-    transition index < 37u64 {
+    let selected_outcome: |st|::SdtSliceInternResult = match index < 37u64 {
         false -> |st|::SdtSliceInternResult {
                 ok: true,
                 id: 0u32,
@@ -968,7 +969,8 @@ machine intern_37_domains(
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine intern_40_abstract_chain(
@@ -981,7 +983,7 @@ machine intern_40_abstract_chain(
     requires index <= 40u64
     terminates by 40u64 - index
 {
-    transition index < 40u64 {
+    let selected_outcome: |st|::SrrSliceInternResult = match index < 40u64 {
         false -> |st|::SrrSliceInternResult {
                 ok: true,
                 id: prev_id,
@@ -995,7 +997,8 @@ machine intern_40_abstract_chain(
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine dirty_bools(
@@ -1005,13 +1008,13 @@ machine dirty_bools(
     requires index <= buffer.length
     terminates by buffer.length - index
 {
-    transition index < buffer.length {
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = true;
             dirty_bools(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
@@ -1229,7 +1232,7 @@ machine insert_600_symbol_rows(
     requires index <= 600u64
     terminates by 600u64 - index
 {
-    transition index < 600u64 {
+    let selected_outcome: |stor|::SymRowsInsertResult = match index < 600u64 {
         false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
         true -> {
             let node: |stor|::SymbolNode = |stor|::SymbolNode {
@@ -1244,7 +1247,8 @@ machine insert_600_symbol_rows(
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine test_unbounded_symbol_rows_storage_slices(
@@ -1651,7 +1655,7 @@ public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
         terminates by 5000 - index
         crashes? Trap
     {
-        transition index < 5000 {
+        match index < 5000 {
             false -> {},
             true -> {
                 let key: [u8; 3] = [120u8, (index / 256) as u8, (index % 256) as u8];
@@ -1660,7 +1664,7 @@ public machine test_growing_indexes_preserve_aliases_domains_and_declarations(
                 require_true(item != 0 && name != 0 && |side|::domain_push(symbols, |side|::MembershipDomain { symbol: item,.. }));
                 grow(symbols, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1717,6 +1721,6 @@ public machine test_selection_rows_grow_past_4096_files(
                 implementations[index] = true;
                 namespaces[index] = |ssel|::SourceNamespace { source_id: index, .. };
             }
-        }
+        };
     }
 }

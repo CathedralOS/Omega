@@ -1,5 +1,5 @@
 machine count(n: u8) -> u8 terminates? {
-    match n > 0u8 {
+    transition n > 0u8 {
         true -> resume(n - 1u8),
         false -> 42u8
     }

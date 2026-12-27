@@ -20,7 +20,7 @@ public machine valid_for(
     policy: Policy,
     generation: u32
 ) -> bool8 {
-    match policy {
+    transition policy {
         Policy::Absent -> true,
         Policy::Invalid -> false,
         Policy::Named { argument,.. } -> generation != 0 && argument.generation == generation && argument.arena_index != 0
@@ -56,14 +56,15 @@ machine named(
 ) -> |types|::StaticName {
     let id: u64 = handle.arena_index as u64;
     let missing: |types|::StaticName = |types|::StaticName { .. };
-    transition id > 0 && id <= types.count && id <= types.nodes.length {
+    let outcome: |types|::StaticName = match id > 0 && id <= types.count && id <= types.nodes.length {
         true ->
             match |types|::tref_nodes_get(types, id - 1) {
                 |types|::TypeReferenceNode::Named { name } -> name,
                 _ -> missing
             },
         false -> missing
-    }
+    };
+    outcome
 }
 
 machine calling_import(
@@ -74,8 +75,9 @@ machine calling_import(
     found: u64
 ) -> u64
     requires index <= roots.import_count
-    terminates by roots.import_count - index {
-    transition {
+    terminates by roots.import_count - index
+{
+    let outcome: u64 = match {
         index == roots.import_count -> found,
         index >= roots.imports.length -> roots.import_count,
         // Resolve the qualifier here. The selected vocabulary supplies its
@@ -84,7 +86,8 @@ machine calling_import(
             calling_import(source, roots, qualifier, index + 1, found),
         found != roots.import_count || |parser|::root_imports_get(roots, index).root.kind != |ids|::IDENT_KIND_MISSING -> roots.import_count,
         _ -> calling_import(source, roots, qualifier, index + 1, index)
-    }
+    };
+    outcome
 }
 
 machine provider(
@@ -95,8 +98,9 @@ machine provider(
     found: u64
 ) -> u64
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: u64 = match {
         index == roots.count -> found,
         index >= roots.items.length -> roots.count,
         _ -> {
@@ -105,13 +109,14 @@ machine provider(
                 |parser|::Root::Conformance { declaration } -> |keywords|::lexeme_equals(text(source, declaration.alias), alias),
                 _ -> false
             };
-            transition {
+            match {
                 !same -> provider(source, roots, alias, index + 1, found),
                 found != roots.count -> roots.count,
                 _ -> provider(source, roots, alias, index + 1, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine qualified(
@@ -134,13 +139,13 @@ machine plan(
     index: u64,
     qualifier: @[u8]
 ) -> bool8 {
-    transition index < roots.conformances.used as u64 && index < roots.conformances.items.length {
+    let outcome: bool8 = match index < roots.conformances.used as u64 && index < roots.conformances.items.length {
         false -> false,
         true ->
             match |declarations|::conf_items_get(@roots.conformances, index) {
                 |declarations|::ConformanceMember::Machine { declaration, entry } -> {
                     let slot: u64 = declaration.parameters.start.arena_index as u64;
-                    transition |keywords|::lexeme_equals(text(source, entry), "plan") && !declaration.bodyless && !declaration.boundary && declaration.path.count == 1
+                    match |keywords|::lexeme_equals(text(source, entry), "plan") && !declaration.bodyless && !declaration.boundary && declaration.path.count == 1
                             && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && declaration.native_callback_parameters.count == 0
                             && declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
                         false -> false,
@@ -158,7 +163,8 @@ machine plan(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine select_applied(
@@ -172,7 +178,7 @@ machine select_applied(
 ) -> Policy {
     let qualifier: @[u8] = text(source, base.qualifier);
     let first: u64 = arguments.start.arena_index as u64;
-    transition {
+    let outcome: Policy = match {
         !|keywords|::lexeme_equals(text(source, leaf(@roots.tables.type_references, base)), "Calling") -> previous,
         !(previous in Policy::Absent) || qualifier.length == 0 || lifetimes.count != 0 || arguments.count != 1 -> Policy::Invalid,
         first == 0 || first > roots.tables.type_references.argument_count || first > roots.tables.type_references.arguments.length -> Policy::Invalid,
@@ -182,16 +188,20 @@ machine select_applied(
             let alias: @[u8] = text(source, leaf(@roots.tables.type_references, parameter));
             let file: u64 = calling_import(source, roots, qualifier, 0, roots.import_count);
             let index: u64 = provider(source, roots, alias, 0, roots.count);
-            transition {
+            match {
                 parameter.qualifier.kind != |ids|::IDENT_KIND_MISSING || alias.length == 0 || file >= roots.import_count -> Policy::Invalid,
                 index >= roots.count || index >= roots.items.length -> Policy::Invalid,
                 _ ->
                     match |parser|::root_items_get(roots, index) {
                         |parser|::Root::Conformance { declaration } -> {
                             let id: u64 = declaration.members.start.arena_index as u64;
-                            transition declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
-                                    && qualified(source, roots, declaration.trait_reference, qualifier, "CallingPolicy") && declaration.members.count == 1
-                                    && id > 0 {
+                            match declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 && qualified(
+                                    source,
+                                    roots,
+                                    declaration.trait_reference,
+                                    qualifier,
+                                    "CallingPolicy"
+                                ) && declaration.members.count == 1 && id > 0 {
                                 false -> Policy::Invalid,
                                 true ->
                                     match plan(source, roots, id - 1, qualifier) {
@@ -211,7 +221,8 @@ machine select_applied(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -224,8 +235,8 @@ public machine select(
     let index: u64 = reference.arena_index as u64;
     // The installed entry was parsed on its own page. Never reuse an
     // argument from a prior selection that occupied the same slot.
-    transition reference.generation != 0 && roots.tables.text.count == 1 && roots.tables.text.sources[0].generation == reference.generation && roots.tables.text.sources[0].text_len as u64 == source.length
-            && index > 0 && index <= roots.tables.type_references.count && index <= roots.tables.type_references.nodes.length {
+    let outcome: Policy = match reference.generation != 0 && roots.tables.text.count == 1 && roots.tables.text.sources[0].generation == reference.generation
+            && roots.tables.text.sources[0].text_len as u64 == source.length && index > 0 && index <= roots.tables.type_references.count && index <= roots.tables.type_references.nodes.length {
         false -> Policy::Invalid,
         true ->
             match |types|::tref_nodes_get(@roots.tables.type_references, index - 1) {
@@ -233,5 +244,6 @@ public machine select(
                     select_applied(source, roots, base_name, lifetime_arguments, arguments, ordinal, previous),
                 _ -> previous
             }
-    }
+    };
+    outcome
 }

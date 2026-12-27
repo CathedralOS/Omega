@@ -19,7 +19,8 @@ MappingAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(install_view)] });
         |access|::allow_writers(@mutable plan, schema, []);
         |access|::allow_readers(
@@ -98,7 +99,8 @@ public machine map(
     file: |fs|::File
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+{
     blocks? map_checked(file, 0, 0, true)
 }
 
@@ -108,7 +110,8 @@ public machine map_range(
     length: u64
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+{
     blocks? map_checked(file, offset, length, false)
 }
 
@@ -116,15 +119,17 @@ machine file_size(
     file: |fs|::File
 ) -> u64
     blocks?
-    reaches |authority|::FilesystemMetadataQuery {
-    transition blocks? |fs|::Filesystem::metadata(file) {
+    reaches |authority|::FilesystemMetadataQuery
+{
+    let outcome: u64 = match blocks? |fs|::Filesystem::metadata(file) {
         |fs|::MetadataResult::Ok { meta } ->
             match |fs|::metadata_is_file(@meta) && meta.length > 0 {
                 true -> meta.length as u64,
                 false -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Align the native offset down to 64 KiB for all hosted file views. Only
@@ -157,18 +162,30 @@ machine map_checked(
     whole: bool8
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery
+{
     let size: u64 = blocks? file_size(file);
     let length: u64 = match whole {
         true -> size,
         false -> requested
     };
-    transition aligned_span(size, offset, length) {
-        Span::Valid { start, mapped_length, skip } -> {
-            let origin: u64 = blocks? NativeMapping::install(file, start, mapped_length);
-            blocks? install_view(origin, mapped_length, length, skip, false)
-        },
+    let span: Span = aligned_span(size, offset, length);
+    transition span {
+        Span::Valid { start, mapped_length, skip } -> blocks? install(file, start, mapped_length, length, skip),
         Span::Invalid -> MapResult::Error
+    }
+
+    machine install(
+        file: |fs|::File,
+        start: u64,
+        mapped_length: u64,
+        length: u64,
+        skip: u64
+    ) -> MapResult
+        blocks?
+    {
+        let origin: u64 = blocks? NativeMapping::install(file, start, mapped_length);
+        blocks? install_view(origin, mapped_length, length, skip, false)
     }
 }
 
@@ -178,14 +195,26 @@ public machine map_writable(
     length: u64
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery {
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery
+{
     let size: u64 = blocks? file_size(file);
-    transition aligned_span(size, offset, length) {
-        Span::Valid { start, mapped_length, skip } -> {
-            let origin: u64 = blocks? NativeMapping::install_shared(file, start, mapped_length);
-            blocks? install_view(origin, mapped_length, length, skip, true)
-        },
+    let span: Span = aligned_span(size, offset, length);
+    transition span {
+        Span::Valid { start, mapped_length, skip } -> blocks? install(file, start, mapped_length, length, skip),
         Span::Invalid -> MapResult::Error
+    }
+
+    machine install(
+        file: |fs|::File,
+        start: u64,
+        mapped_length: u64,
+        length: u64,
+        skip: u64
+    ) -> MapResult
+        blocks?
+    {
+        let origin: u64 = blocks? NativeMapping::install_shared(file, start, mapped_length);
+        blocks? install_view(origin, mapped_length, length, skip, true)
     }
 }
 
@@ -197,7 +226,8 @@ machine install_view(
     writable: bool8
 ) -> MapResult
     blocks?
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition {
         origin == 0 -> MapResult::Error,
         skip <= 18446744073709551615u64 - origin && mapped_length <= 18446744073709551615u64 - origin ->
@@ -212,10 +242,17 @@ machine install_view(
                     } as + Region::Installed
                 }
             },
-        _ -> {
-            _ = blocks? NativeMapping::release(origin, mapped_length);
-            MapResult::Error
-        }
+        _ -> blocks? release_failed(origin, mapped_length)
+    }
+
+    machine release_failed(
+        origin: u64,
+        mapped_length: u64
+    ) -> MapResult
+        blocks?
+    {
+        _ = blocks? NativeMapping::release(origin, mapped_length);
+        MapResult::Error
     }
 }
 
@@ -225,7 +262,8 @@ public machine write(
     source: @[u8]
 ) -> bool8
     blocks?
-    reaches |authority|::FilesystemContentWrite {
+    reaches |authority|::FilesystemContentWrite
+{
     transition {
         !mapping.region.writable || offset > mapping.region.length -> false,
         source.length > mapping.region.length - offset -> false,
@@ -239,7 +277,8 @@ public machine flush(
     mapping: @Mapping
 ) -> bool8
     blocks?
-    reaches |authority|::FilesystemContentWrite {
+    reaches |authority|::FilesystemContentWrite
+{
     transition mapping.region.writable {
         true -> blocks? NativeMapping::flush(mapping.region.origin, mapping.region.mapped_length),
         false -> false
@@ -260,7 +299,8 @@ public machine read(
     destination: @mutable [u8]
 ) -> bool8
     blocks?
-    reaches |authority|::FilesystemContentRead {
+    reaches |authority|::FilesystemContentRead
+{
     transition {
         offset > mapping.region.length -> false,
         destination.length > mapping.region.length - offset -> false,
@@ -275,7 +315,8 @@ public machine unmap(
     mapping: Mapping
 ) -> bool8
     blocks?
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let released: bool8 = blocks? NativeMapping::release(mapping.region.origin, mapping.region.mapped_length);
     let Mapping { region } = move mapping;
     released

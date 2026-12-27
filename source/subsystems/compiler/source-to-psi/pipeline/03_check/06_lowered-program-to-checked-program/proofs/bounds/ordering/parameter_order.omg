@@ -30,7 +30,7 @@ machine bit(
 ) -> u64 {
     let id: u64 = local as u64;
     let position: u64 = id -| query.first -| 1;
-    transition {
+    let outcome: u64 = match {
         id <= query.first || position >= query.count || position >= 64 || id > program.locals.length || id > program.local_count as u64 -> 0,
         _ -> {
             let row: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1);
@@ -50,7 +50,8 @@ machine bit(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // A branch proving x != b only strengthens a known x <= b. On its own
@@ -62,7 +63,7 @@ machine follow(
     strict: bool8
 ) -> Bounds {
     let tighter: bool8 = strict || (known.below & from) != 0 || (known.different & to) != 0;
-    match (known.at_most & from) != 0 {
+    let outcome: Bounds = match (known.at_most & from) != 0 {
         false -> known,
         true ->
             Bounds {
@@ -73,7 +74,8 @@ machine follow(
                 },
                 different: known.different
             }
-    }
+    };
+    outcome
 }
 
 machine apply_edge(
@@ -83,7 +85,7 @@ machine apply_edge(
     edge: |ir|::ParameterComparison
 ) -> Bounds {
     let equal: bool8 = edge.relation in |ir|::ParameterRelation::Equal;
-    transition {
+    let outcome: Bounds = match {
         edge.owner != query.owner || edge.carrier != query.carrier || (query.equality_only && !equal) -> known,
         _ -> {
             let first: u64 = bit(program, query, edge.left, edge.left_length);
@@ -94,7 +96,8 @@ machine apply_edge(
                 false -> forward
             }
         }
-    }
+    };
+    outcome
 }
 
 machine close(
@@ -120,7 +123,8 @@ machine close(
         first: u64,
         remaining: u64
     ) -> Bounds
-        terminates by remaining {
+        terminates by remaining
+    {
         let next: Bounds = scan(program, query, known, indexed, first, program.comparison_count);
         transition remaining <= 1 || (known.at_most == next.at_most && known.below == next.below) {
             true -> next,
@@ -136,8 +140,9 @@ machine close(
         id: u64,
         remaining: u64
     ) -> Bounds
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: Bounds = match {
             id == 0 || id > program.comparison_count || id > program.comparisons.length || remaining == 0 -> known,
             _ -> {
                 let next: u64 = match indexed {
@@ -146,7 +151,8 @@ machine close(
                 };
                 scan(program, query, apply_edge(program, query, known, |ir|::comparisons_at(program, id - 1)), indexed, next, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -156,7 +162,7 @@ machine promised(
     program: @|ir|::LoweredProgram,
     goal: |ir|::ParameterComparison
 ) -> bool8 {
-    transition goal.owner < program.machines.length && goal.owner < program.machine_count as u64 {
+    let outcome: bool8 = match goal.owner < program.machines.length && goal.owner < program.machine_count as u64 {
         false -> false,
         true -> {
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, goal.owner);
@@ -176,7 +182,8 @@ machine promised(
                 false -> (bounds.at_most & end) != 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Transitive order between two `u64` scalar/length parameters of one machine
@@ -205,7 +212,8 @@ machine typed_entry_order(
 ) -> |branches|::Order {
     let unknown: |branches|::Order = |branches|::Order { less: true, equal: true, greater: true };
     let id: u64 = machine_id as u64;
-    transition id == 0u64 || id > program.machines.length || machine_id > program.machine_count || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE {
+    let outcome: |branches|::Order = match id == 0u64 || id > program.machines.length || machine_id > program.machine_count || left_local == |ir|::LOCAL_NONE
+            || right_local == |ir|::LOCAL_NONE {
         true -> unknown,
         false -> {
             let row: |ir|::LoweredMachine = |ir|::machines_at(program, id - 1u64);
@@ -219,11 +227,11 @@ machine typed_entry_order(
             };
             let start: u64 = bit(program, query, left_local, left_length);
             let end: u64 = bit(program, query, right_local, right_length);
-            transition start == 0u64 || end == 0u64 || start == end {
+            match start == 0u64 || end == 0u64 || start == end {
                 true -> unknown,
                 false -> {
                     let bounds: Bounds = close(program, query, Bounds { at_most: start,.. });
-                    transition {
+                    match {
                         (bounds.below & end) != 0u64 -> |branches|::Order { less: true, equal: false, greater: false },
                         (bounds.at_most & end) != 0u64 -> {
                             let eq_query: Query = Query {
@@ -246,7 +254,8 @@ machine typed_entry_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Start from the comparisons that dominate this use. Only a parameter
@@ -297,7 +306,7 @@ machine condition_excluded(
     negative: @|branches|::BlockSet
 ) -> bool8 {
     let flag: u64 = guard.entry_flag_local as u64;
-    transition {
+    let outcome: bool8 = match {
         flag == 0u64 || flag > program.locals.length || flag >(program.local_count as u64) -> false,
         _ -> {
             let local: |ir|::LoweredLocal = |ir|::locals_at(program, flag - 1u64);
@@ -310,7 +319,8 @@ machine condition_excluded(
                 0u64
             )
         }
-    }
+    };
+    outcome
 
     machine excluded_on_path(
         flag: u32,
@@ -321,19 +331,21 @@ machine condition_excluded(
         slot: u64
     ) -> bool8
         requires slot <= edges.length
-        terminates by edges.length - slot {
-        transition slot == edges.length || (slot >= positive.limit && slot >= negative.limit) {
+        terminates by edges.length - slot
+    {
+        let outcome: bool8 = match slot == edges.length || (slot >= positive.limit && slot >= negative.limit) {
             true -> false,
             false -> {
                 let yes: bool8 = |branches|::has_block(positive, slot);
                 let no: bool8 = |branches|::has_block(negative, slot);
                 let edge: |branches|::Branch = edges[slot];
-                transition yes != no && yes != alternative && edge.left.local == flag && edge.left.delta == 0i128 && |branches|::is_boolean_truth_branch(edge) {
+                match yes != no && yes != alternative && edge.left.local == flag && edge.left.delta == 0i128 && |branches|::is_boolean_truth_branch(edge) {
                     true -> true,
                     false -> excluded_on_path(flag, alternative, edges, positive, negative, slot + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -355,7 +367,7 @@ machine active_order(
     negative: @|branches|::BlockSet
 ) -> ConditionalOrder {
     let guard: |ir|::ResultBoolGuard = |ir|::result_bool_guards_at(program, slot);
-    transition guard.owner == owner && guard.row_kind == |ir|::RBG_KIND_ENTRY_COND_ORDER && guard.has_const_bound == constant {
+    let outcome: ConditionalOrder = match guard.owner == owner && guard.row_kind == |ir|::RBG_KIND_ENTRY_COND_ORDER && guard.has_const_bound == constant {
         false -> ConditionalOrder::Inactive,
         true ->
             match guard.predicate {
@@ -376,7 +388,8 @@ machine active_order(
                 },
                 _ -> ConditionalOrder::Inactive
             }
-    }
+    };
+    outcome
 }
 
 // Close unconditional comparisons before each pass over the guards that
@@ -392,18 +405,20 @@ machine close_on_path(
     negative: @|branches|::BlockSet,
     remaining: u64
 ) -> Bounds
-    terminates by remaining {
+    terminates by remaining
+{
     let closed: Bounds = close(program, query, known);
-    transition remaining == 0 || closed.at_most == 0 || program.result_bool_guard_count == 0 || (positive.limit == 0 && negative.limit == 0) {
+    let outcome: Bounds = match remaining == 0 || closed.at_most == 0 || program.result_bool_guard_count == 0 || (positive.limit == 0 && negative.limit == 0) {
         true -> closed,
         false -> {
             let next: Bounds = conditional_bounds(program, query, closed, edges, positive, negative, 0u64);
-            transition next.at_most == closed.at_most && next.below == closed.below {
+            match next.at_most == closed.at_most && next.below == closed.below {
                 true -> closed,
                 false -> close_on_path(program, query, next, edges, positive, negative, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 
     machine conditional_bounds(
         program: @|ir|::LoweredProgram,
@@ -414,8 +429,9 @@ machine close_on_path(
         negative: @|branches|::BlockSet,
         slot: u64
     ) -> Bounds
-        terminates by program.result_bool_guard_count -| slot {
-        transition slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
+        terminates by program.result_bool_guard_count -| slot
+    {
+        let outcome: Bounds = match slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS {
             true -> known,
             false -> {
                 let next: Bounds = match active_order(program, query.owner, slot, false, edges, positive, negative) {
@@ -425,7 +441,8 @@ machine close_on_path(
                 };
                 conditional_bounds(program, query, next, edges, positive, negative, slot + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -465,7 +482,7 @@ machine bounded_parameters(
     requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
     terminates by query.count - index
 {
-    transition index == query.count {
+    let outcome: Endpoints = match index == query.count {
         true -> guarded_endpoints(program, query, limit, edges, positive, negative, 0u64, known),
         false -> {
             let slot: u64 = query.first + index;
@@ -504,7 +521,8 @@ machine bounded_parameters(
             };
             bounded_parameters(program, query, limit, edges, positive, negative, index + 1, next)
         }
-    }
+    };
+    outcome
 
     machine guarded_endpoints(
         program: @|ir|::LoweredProgram,
@@ -518,7 +536,8 @@ machine bounded_parameters(
     ) -> Endpoints
         terminates by program.result_bool_guard_count -| slot
     {
-        transition slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS || (positive.limit == 0 && negative.limit == 0) {
+        let outcome: Endpoints = match slot >= program.result_bool_guard_count || slot >= |ir|::MAX_RESULT_BOOL_GUARDS || (positive.limit == 0
+                && negative.limit == 0) {
             true -> known,
             false -> {
                 // Only subject <= constant (or < constant) supplies an upper bound.
@@ -534,7 +553,8 @@ machine bounded_parameters(
                 };
                 guarded_endpoints(program, query, limit, edges, positive, negative, slot + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -550,7 +570,7 @@ machine ordered(
     negative: @|branches|::BlockSet
 ) -> bool8 {
     let id: u64 = machine_id as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.machines.length || machine_id > program.machine_count -> false,
         value.local == 0 && (strict || !value.range.known || value.range.minimum != value.range.maximum) -> false,
         _ -> {
@@ -564,7 +584,7 @@ machine ordered(
                 lengths: carrier == |types|::TYPE_U64,
                 ..
             };
-            transition query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first {
+            match query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first {
                 false -> false,
                 true -> {
                     let endpoints: Endpoints = match target {
@@ -577,7 +597,7 @@ machine ordered(
                     // A machine can establish the order entirely in its body,
                     // even when the program has no entry comparisons.
                     let direct: Bounds = bounds_from_branches(program, query, value, edges, positive, negative, Bounds { .. }, 0);
-                    transition {
+                    match {
                         matches(direct, mask, inclusive_mask, strict) -> true,
                         mask == 0 -> false,
                         _ -> {
@@ -638,7 +658,8 @@ machine ordered(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // The initial branch scan already followed an unshifted operand.
     machine already_followed(
@@ -646,13 +667,14 @@ machine ordered(
         query: Query,
         value: |branches|::Operand
     ) -> Bounds {
-        match value.delta == 0i128 {
+        let outcome: Bounds = match value.delta == 0i128 {
             true -> Bounds {
                     at_most: bit(program, query, value.local, false) | bit(program, query, value.local, true),
                     ..
                 },
             false -> Bounds { .. }
-        }
+        };
+        outcome
     }
 
     // A branch can connect two entry chains. Follow a reached parameter
@@ -672,15 +694,16 @@ machine ordered(
         remaining: u64
     ) -> Bounds
         requires query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
-        terminates by remaining {
+        terminates by remaining
+    {
         let pending: u64 = (known.at_most & (~followed.at_most)) | (known.below & (~followed.below));
-        transition {
+        let outcome: Bounds = match {
             pending == 0 || remaining == 0 || (positive.limit == 0 && negative.limit == 0) -> known,
             matches(known, mask, inclusive_mask, strict) -> known,
             _ -> {
                 let index: u64 = |bits|::trailing_zeros_u64(pending) as u64;
                 let slot: u64 = query.first +| index;
-                transition index >= query.count || index >= 64u64 || slot >= 4294967294u64 {
+                match index >= query.count || index >= 64u64 || slot >= 4294967294u64 {
                     true -> known,
                     false -> {
                         let position: u64 = 1u64 << index;
@@ -707,7 +730,8 @@ machine ordered(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // x <= p and p != q do not establish x < q. Follow comparisons
@@ -724,10 +748,11 @@ machine ordered(
         remaining: u64
     ) -> bool8
         requires query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = |bits|::trailing_zeros_u64(pending) as u64;
         let slot: u64 = query.first +| index;
-        transition {
+        let outcome: bool8 = match {
             pending == 0 || remaining == 0 || (positive.limit == 0 && negative.limit == 0) -> false,
             index >= query.count || index >= 64u64 || slot >= 4294967294u64 -> false,
             _ -> {
@@ -753,12 +778,13 @@ machine ordered(
                         (ordered.below & mask) != 0
                     }
                 };
-                transition proved {
+                match proved {
                     true -> true,
                     false -> strict_via_distinct_parameter(program, query, reached, mask, edges, positive, negative, pending & (~position), remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches(
@@ -767,7 +793,7 @@ machine ordered(
         inclusive_mask: u64,
         strict: bool8
     ) -> bool8 {
-        match strict {
+        transition strict {
             true -> (known.below & mask) != 0 || (known.at_most & inclusive_mask) != 0,
             false -> (known.at_most & mask) != 0
         }
@@ -784,8 +810,9 @@ machine ordered(
         index: u64
     ) -> Bounds
         requires index <= query.count && query.count <= 64 && query.first <= program.locals.length && query.count <= program.locals.length - query.first
-        terminates by query.count - index {
-        transition index == query.count {
+        terminates by query.count - index
+    {
+        let outcome: Bounds = match index == query.count {
             true -> close_on_path(program, query, known, edges, positive, negative, query.count * 2u64),
             false -> {
                 let slot: u64 = query.first + index;
@@ -811,7 +838,8 @@ machine ordered(
                 };
                 bounds_from_branches(program, query, value, edges, positive, negative, next, index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -821,11 +849,12 @@ machine successor_base(
 ) -> u32 {
     let left_slot: u64 = (addition.arg_a as u64) -| 1u64;
     let right_slot: u64 = (addition.arg_b as u64) -| 1u64;
-    match {
+    let outcome: u32 = match {
         addition.arg_b != 0u32 && right_slot < program.insts.length && (|ir|::insts_at(program, right_slot).op == |ir|::OP_CONST_UINT || |ir|::insts_at(program, right_slot).op == |ir|::OP_CONST_INT) && |ir|::insts_at(program, right_slot).imm_u64 == 1u64 ->
             addition.arg_a,
         addition.arg_a != 0u32 && left_slot < program.insts.length && (|ir|::insts_at(program, left_slot).op == |ir|::OP_CONST_UINT || |ir|::insts_at(program, left_slot).op == |ir|::OP_CONST_INT) && |ir|::insts_at(program, left_slot).imm_u64 == 1u64 ->
             addition.arg_b,
         _ -> 0u32
-    }
+    };
+    outcome
 }

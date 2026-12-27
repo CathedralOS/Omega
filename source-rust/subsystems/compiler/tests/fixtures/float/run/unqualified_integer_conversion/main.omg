@@ -26,7 +26,7 @@ requires value == value && value > -1.0f64 && value < 4294967296.0f64
     converted
 }
 machine main() crashes? Trap {
-    transition signed32(42.75f32) == 42i32
+    let valid: bool8 = signed32(42.75f32) == 42i32
         && signed32(-42.75f32) == -42i32
         && signed64(42.75f64) == 42i32
         && signed64(-42.75f64) == -42i32
@@ -41,10 +41,11 @@ machine main() crashes? Trap {
         && unsigned32(4294967040.0f32) == 4294967040u32
         && unsigned64(4294967295.75f64) == 4294967295u32
         && signed32(-0.0f32) == 0i32 && signed64(0.0f64) == 0i32
-        && unsigned32(0.0f32) == 0u32 && unsigned64(-0.0f64) == 0u32 {
+        && unsigned32(0.0f32) == 0u32 && unsigned64(-0.0f64) == 0u32;
+    transition valid {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

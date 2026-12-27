@@ -15,7 +15,7 @@ public data CallBoundsResult [copy] {
 public machine parse_call_bounds(
     bytes: @[u8]
 ) -> CallBoundsResult {
-    match bytes.length < 3u64 {
+    let outcome: CallBoundsResult = match bytes.length < 3u64 {
         true -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
         false -> {
             let last_idx: u64 = bytes.length - 1u64;
@@ -24,7 +24,8 @@ public machine parse_call_bounds(
                 false -> find_open(bytes, 0u64, last_idx)
             }
         }
-    }
+    };
+    outcome
 
     machine is_tag_byte(
         byte: u8
@@ -38,8 +39,9 @@ public machine parse_call_bounds(
         last_idx: u64
     ) -> CallBoundsResult
         requires current <= last_idx && last_idx < bytes.length
-        terminates by last_idx - current {
-        transition current < last_idx {
+        terminates by last_idx - current
+    {
+        let outcome: CallBoundsResult = match current < last_idx {
             false -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
             true -> {
                 let byte: u8 = bytes[current];
@@ -67,7 +69,8 @@ public machine parse_call_bounds(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_balanced(
@@ -77,8 +80,9 @@ public machine parse_call_bounds(
         depth: u64
     ) -> bool8
         requires current <= end && end <= bytes.length
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        let outcome: bool8 = match current < end {
             false -> {
                 depth == 0u64
             },
@@ -111,7 +115,8 @@ public machine parse_call_bounds(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -129,7 +134,7 @@ public machine next_top_level_part(
     offset: u64,
     done: bool8
 ) -> TopLevelPartResult {
-    match done || offset > bytes.length {
+    transition done || offset > bytes.length {
         true -> TopLevelPartResult {
                 has_part: false,
                 part_start: 0u64,
@@ -147,8 +152,9 @@ public machine next_top_level_part(
         depth: u64
     ) -> TopLevelPartResult
         requires current <= bytes.length
-        terminates by bytes.length - current {
-        transition current < bytes.length {
+        terminates by bytes.length - current
+    {
+        let outcome: TopLevelPartResult = match current < bytes.length {
             false -> TopLevelPartResult {
                     has_part: true,
                     part_start: start,
@@ -206,7 +212,8 @@ public machine next_top_level_part(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -230,8 +237,9 @@ public machine scan_atom_payload(
         saw_escape: bool8
     ) -> AtomPayloadScan
         requires current <= bytes.length
-        terminates by bytes.length - current {
-        transition current < bytes.length {
+        terminates by bytes.length - current
+    {
+        let outcome: AtomPayloadScan = match current < bytes.length {
             false -> AtomPayloadScan {
                     ok: false,
                     payload_len: 0u64,
@@ -265,6 +273,7 @@ public machine scan_atom_payload(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -11,13 +11,14 @@ machine scan_span(pool: @[u64], start: u64, input: @[u64], len: u64) -> u64
 machine bad_disjunct(pool: @[u64], rec: SpanRec, input: @[u64]) -> u64 {
     let valid_decl: bool8 = rec.start <= pool.length && rec.len <= pool.length - rec.start;
     let same_len: bool8 = valid_decl || rec.len == input.length;
-    match same_len {
+    let outcome: u64 = match same_len {
         false -> 0u64,
         true -> {
             let sum: u64 = scan_span(pool, rec.start, input, input.length);
             sum
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable pool: [u64; 4] = [1u64, 20u64, 3u64, 4u64];

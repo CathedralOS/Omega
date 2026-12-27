@@ -35,7 +35,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -48,7 +49,8 @@ machine lex(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
 ) -> |input|::ParserCursor
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == |lexer|::OK && stream.finished);
     |input|::cursor_new(stream, 1u32)
@@ -59,10 +61,22 @@ machine advance(
     cursor: |input|::ParserCursor,
     count: u64
 ) -> |input|::ParserCursor
-    terminates by count {
+    terminates by count
+{
     transition count == 0u64 {
         true -> cursor,
-        false -> advance(stream, |input|::cursor_advance(stream, cursor), count - 1u64)
+        false -> advance_advance(stream, move cursor, count)
+    }
+
+    machine advance_advance(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        count: u64
+    ) -> |input|::ParserCursor
+        terminates by count
+        requires count > 0u64
+    {
+        advance(stream, |input|::cursor_advance(stream, cursor), count - 1u64)
     }
 }
 
@@ -71,7 +85,8 @@ machine word<'text>(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> @'text [u8]
-    crashes? Trap {
+    crashes? Trap
+{
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos as u64);
     transition span.start < span.end && (span.end as u64) <= source.length {
         true -> @source[(span.start as u64)..(span.end as u64)],
@@ -83,7 +98,8 @@ machine word<'text>(
 
 public machine test_compact_decimal_and_operator_boundaries()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -108,7 +124,8 @@ public machine test_compact_decimal_and_operator_boundaries()
 
 public machine test_compact_keyword_vocabulary()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Keep a full lookahead window beyond the last keyword. The last
     // examples include near matches with the same length and leading pair.
     let source: @[u8] = "as calling_convention capability contains data else false foreign host if let library loop machine match owns platform public return self state struct target transition true use when while matcx sele whez machinX callinx_convention abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
@@ -161,7 +178,8 @@ public machine test_compact_keyword_vocabulary()
 
 public machine test_compact_runs_cross_simd_windows()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -193,7 +211,8 @@ public machine test_compact_runs_cross_simd_windows()
 
 public machine test_declaration_with_nested_comment_and_literals()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "public machine foo(x: u64) -> u64 /* nested /* c */ */ { \"hi\\n\"; 0x10u64 }";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -216,7 +235,8 @@ public machine test_declaration_with_nested_comment_and_literals()
 
 public machine test_comment_and_escape_refusals()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -237,7 +257,8 @@ machine parse_import(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
 ) -> |imports|::ImportResult
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |input|::ParserCursor = lex(source, stream);
     mutable members: [|ids|::Identifier; 1];
     |imports|::parse_use_item(source, stream, |input|::cursor_advance(stream, first), @mutable members[..], 0u32, 1u32)
@@ -245,7 +266,8 @@ machine parse_import(
 
 public machine test_expected_token_describes_compact_kinds()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -268,7 +290,8 @@ public machine test_expected_token_describes_compact_kinds()
         source: @[u8],
         message: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         _ = lex(source, stream);
         check(stream.token_len == 1);
         // Inspect the raw token before the semantic cursor skips trivia.
@@ -282,7 +305,8 @@ public machine test_expected_token_describes_compact_kinds()
 
 public machine test_missing_import_component()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -312,7 +336,8 @@ public machine test_missing_import_component()
 
 public machine test_declaration_heads_after_import()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use foo.omg; public data Pair [copy] { a: u64; } public machine add(x: u64) -> u64 requires x > 0 crashes? Trap { x }";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -343,7 +368,8 @@ public machine test_declaration_heads_after_import()
 
 public machine test_retired_words_and_conflicting_properties()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -372,7 +398,8 @@ public machine test_retired_words_and_conflicting_properties()
 // diagnostic for a misplaced closer depends on the grammar at that token.
 public machine test_import_delimiter_diagnostics()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -390,7 +417,8 @@ public machine test_import_delimiter_diagnostics()
 
 public machine test_declaration_prefix_diagnostics()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -423,7 +451,8 @@ machine check_parse_diagnostic(
     end: u64,
     message: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parse_text(source, text) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == start && error.end == end);
@@ -440,7 +469,8 @@ machine check_parse_diagnostic(
 
 public machine test_unterminated_literals_follow_the_lexer()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -473,7 +503,8 @@ public machine test_unterminated_literals_follow_the_lexer()
 
 public machine test_parse_text_refuses_retired_and_public_roots()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -520,7 +551,8 @@ public machine test_parse_text_refuses_retired_and_public_roots()
 
 public machine test_data_members_fill_across_declarations()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -563,22 +595,35 @@ public machine test_data_members_fill_across_declarations()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let prefix: u64 = |src|::append_bytes(output, start, "data D");
-                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-                let next: u64 = |src|::append_bytes(output, name, " { case A; case B; case C; case D; case E; case F; case G; case H; } ");
-                variants(output, next, remaining - 1)
-            }
+            false -> variants_advance(output, start, remaining)
+        }
+
+        machine variants_advance(
+            output: @mutable [u8],
+            start: u64,
+            remaining: u64
+        ) -> u64
+            requires start <= output.length
+            ensures result <= output.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let prefix: u64 = |src|::append_bytes(output, start, "data D");
+            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |src|::append_bytes(output, name, " { case A; case B; case C; case D; case E; case F; case G; case H; } ");
+            variants(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_parse_text_trait_and_capability_roots()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -623,7 +668,8 @@ public machine test_parse_text_trait_and_capability_roots()
 
 public machine test_capability_field_spans_and_qualified_types()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -669,7 +715,8 @@ public machine test_capability_field_spans_and_qualified_types()
 
 public machine test_capability_field_errors_rewind_the_file()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -695,7 +742,8 @@ public machine test_capability_field_errors_rewind_the_file()
         start: u64,
         end: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> check(error.start == start && error.end == end),
             _ -> check(false)
@@ -706,7 +754,8 @@ public machine test_capability_field_errors_rewind_the_file()
 
 public machine test_capability_state_member_boundaries()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -730,7 +779,8 @@ public machine test_capability_state_member_boundaries()
         file: @mutable |syntax|::ParsedText,
         source: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
         check(file.roots.tables.capability_member_count == 3 && file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 3);
         match |trees|::tables_capability_members_get(@file.roots.tables, 0) {
@@ -752,7 +802,8 @@ public machine test_capability_state_member_boundaries()
 
 public machine test_capability_signatures_and_contract_facts()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -783,7 +834,8 @@ public machine test_capability_signatures_and_contract_facts()
 
 public machine test_capability_state_contract_errors()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -818,7 +870,8 @@ public machine test_capability_state_contract_errors()
         end: u64,
         message: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -836,7 +889,8 @@ public machine test_capability_state_contract_errors()
 
 public machine test_root_constants_fill_the_file_and_rewind()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -868,22 +922,35 @@ public machine test_root_constants_fill_the_file_and_rewind()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let prefix: u64 = |src|::append_bytes(output, start, "const N");
-                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-                let next: u64 = |src|::append_bytes(output, name, ":u8=0;");
-                write_constants(output, next, remaining - 1)
-            }
+            false -> write_constants_advance(output, start, remaining)
+        }
+
+        machine write_constants_advance(
+            output: @mutable [u8],
+            start: u64,
+            remaining: u64
+        ) -> u64
+            requires start <= output.length
+            ensures result <= output.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let prefix: u64 = |src|::append_bytes(output, start, "const N");
+            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |src|::append_bytes(output, name, ":u8=0;");
+            write_constants(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_parameters_fill_across_machine_bodies()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -918,26 +985,39 @@ public machine test_parameters_fill_across_machine_bodies()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let prefix: u64 = |src|::append_bytes(output, start, "machine f");
-                let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
-                let next: u64 = |src|::append_bytes(
-                    output,
-                    name,
-                    "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) {} } "
-                );
-                write_machines(output, next, remaining - 1)
-            }
+            false -> write_machines_advance(output, start, remaining)
+        }
+
+        machine write_machines_advance(
+            output: @mutable [u8],
+            start: u64,
+            remaining: u64
+        ) -> u64
+            requires start <= output.length
+            ensures result <= output.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let prefix: u64 = |src|::append_bytes(output, start, "machine f");
+            let name: u64 = |src|::append_u64_decimal(output, prefix, remaining);
+            let next: u64 = |src|::append_bytes(
+                output,
+                name,
+                "(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) { machine child(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8,g:u8,h:u8,i:u8,j:u8,k:u8,l:u8,m:u8,n:u8,o:u8,p:u8) {} } "
+            );
+            write_machines(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_policy_signature_pages_across_declarations()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -976,7 +1056,8 @@ public machine test_policy_signature_pages_across_declarations()
         facts: u64
     ) -> |machines|::MachineResult
         requires parameters <= 4294967295, clauses <= 4294967295, facts <= 4294967295
-        crashes? Trap {
+        crashes? Trap
+    {
         let source: @[u8] = "machine f<T>(x: T in D) -> T in D requires true ensures true;";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
@@ -991,7 +1072,8 @@ public machine test_policy_signature_pages_across_declarations()
 
 public machine test_requirement_realizations_share_the_file_page()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1016,7 +1098,8 @@ public machine test_requirement_realizations_share_the_file_page()
         used: u64
     ) -> |machines|::MachineResult
         requires used <= 4294967295
-        crashes? Trap {
+        crashes? Trap
+    {
         let source: @[u8] = "machine f() satisfies Tests::run {}";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
@@ -1031,12 +1114,13 @@ machine parse_signature_at_cursor(
     file: @mutable |syntax|::ParsedText,
     cursor: |input|::ParserCursor
 ) -> |machines|::MachineResult
-    crashes? Trap {
-    transition |refs|::stack_create() {
+    crashes? Trap
+{
+    let outcome: |machines|::MachineResult = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |machines|::MachineResult::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created_ref } -> {
             mutable reference_stack: |refs|::Stack = move created_ref;
-            transition |body|::sequence_stack_create() {
+            match |body|::sequence_stack_create() {
                 |body|::SequenceStackCreateOutcome::Failed -> {
                     |refs|::stack_release(move reference_stack);
                     |machines|::MachineResult::Incomplete
@@ -1066,12 +1150,14 @@ machine parse_signature_at_cursor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_domain_carriers_and_indices()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1112,7 +1198,8 @@ public machine test_domain_carriers_and_indices()
 
 public machine test_domain_refusal_rewinds_the_file()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1146,7 +1233,8 @@ public machine test_domain_refusal_rewinds_the_file()
         start: u64,
         end: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> check(error.start == start && error.end == end),
             _ -> check(false)
@@ -1158,7 +1246,8 @@ public machine test_domain_refusal_rewinds_the_file()
 
 public machine test_import_components_fill_independently_of_root_count()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1190,21 +1279,34 @@ public machine test_import_components_fill_independently_of_root_count()
     ) -> u64
         requires offset <= out.length
         ensures result <= out.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> offset,
-            false -> {
-                let prefix: u64 = |src|::append_bytes(out, offset, "use a/b/c/d/e/f/g/module");
-                let name: u64 = |src|::append_u64_decimal(out, prefix, remaining);
-                imports_source(out, |src|::append_bytes(out, name, ".omg; "), remaining - 1)
-            }
+            false -> imports_source_advance(out, offset, remaining)
+        }
+
+        machine imports_source_advance(
+            out: @mutable [u8],
+            offset: u64,
+            remaining: u64
+        ) -> u64
+            requires offset <= out.length
+            ensures result <= out.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let prefix: u64 = |src|::append_bytes(out, offset, "use a/b/c/d/e/f/g/module");
+            let name: u64 = |src|::append_u64_decimal(out, prefix, remaining);
+            imports_source(out, |src|::append_bytes(out, name, ".omg; "), remaining - 1)
         }
     }
 }
 
 public machine test_provider_calls_share_file_storage_across_bodies()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1233,20 +1335,33 @@ public machine test_provider_calls_share_file_storage_across_bodies()
     ) -> u64
         requires offset <= out.length
         ensures result <= out.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining == 0 {
             true -> offset,
-            false -> {
-                let next: u64 = |src|::append_bytes(out, offset, "Build::bind::<|p|::T>(|p|::x);");
-                calls(out, next, remaining - 1)
-            }
+            false -> calls_advance(out, offset, remaining)
+        }
+
+        machine calls_advance(
+            out: @mutable [u8],
+            offset: u64,
+            remaining: u64
+        ) -> u64
+            requires offset <= out.length
+            ensures result <= out.length
+            terminates by remaining
+            requires remaining != 0
+        {
+            let next: u64 = |src|::append_bytes(out, offset, "Build::bind::<|p|::T>(|p|::x);");
+            calls(out, next, remaining - 1)
         }
     }
 }
 
 public machine test_computed_measure_keeps_signature_and_expression()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1283,7 +1398,8 @@ public machine test_computed_measure_keeps_signature_and_expression()
 
 public machine test_lexicographic_measure_publishes_only_its_components()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1337,7 +1453,8 @@ public machine test_lexicographic_measure_publishes_only_its_components()
 
 public machine test_measure_errors_rewind_the_file()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1363,7 +1480,8 @@ machine append_test_bytes(
     cursor: @mutable u64,
     text: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     append_step(destination, cursor, text, 0u64);
 
     machine append_step(
@@ -1374,16 +1492,29 @@ machine append_test_bytes(
     )
         requires index <= text.length
         terminates by text.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < text.length {
             false -> {},
-            true -> {
-                let slot: u64 = $cursor;
-                check(slot < destination.length);
-                destination[slot] = text[index];
-                $cursor = slot + 1u64;
-                append_step(destination, cursor, text, index + 1u64)
-            }
+            true -> append_step_advance(destination, cursor, text, index)
+        }
+
+        machine append_step_advance(
+            destination: @mutable [u8],
+            cursor: @mutable u64,
+            text: @[u8],
+            index: u64
+        )
+            requires index <= text.length
+            terminates by text.length - index
+            crashes? Trap
+            requires index < text.length
+        {
+            let slot: u64 = $cursor;
+            check(slot < destination.length);
+            destination[slot] = text[index];
+            $cursor = slot + 1u64;
+            append_step(destination, cursor, text, index + 1u64)
         }
     }
 }
@@ -1394,7 +1525,8 @@ machine append_3_digits(
     value: u64
 )
     requires value < 1000u64
-    crashes? Trap {
+    crashes? Trap
+{
     let hundreds: u8 = ((value / 100u64) as u8) + 48u8;
     let tens: u8 = (((value / 10u64) % 10u64) as u8) + 48u8;
     let ones: u8 = ((value % 10u64) as u8) + 48u8;
@@ -1404,7 +1536,8 @@ machine append_3_digits(
 
 public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
     satisfies IngestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 210 imports x 5 path members = 1,050 (> ROOT_MEMBER_CAPACITY = 1,024, > ROOT_IMPORT_CAPACITY = 192),
     // 1 trait with 655 machine signatures (> MACHINE_PAGE_CAPACITY = 640),
     // and 615 const declarations => 826 top-level items (> ROOT_ITEM_CAPACITY = 768).
@@ -1450,15 +1583,28 @@ public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
     )
         requires index <= limit && limit <= 1000u64
         terminates by limit - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < limit {
             false -> {},
-            true -> {
-                append_test_bytes(destination, cursor, "use a/b/c/d/p");
-                append_3_digits(destination, cursor, index);
-                append_test_bytes(destination, cursor, ".omg;\n");
-                append_imports(destination, cursor, index + 1u64, limit)
-            }
+            true -> append_imports_advance(destination, cursor, index, limit)
+        }
+
+        machine append_imports_advance(
+            destination: @mutable [u8],
+            cursor: @mutable u64,
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= 1000u64
+            terminates by limit - index
+            crashes? Trap
+            requires index < limit
+        {
+            append_test_bytes(destination, cursor, "use a/b/c/d/p");
+            append_3_digits(destination, cursor, index);
+            append_test_bytes(destination, cursor, ".omg;\n");
+            append_imports(destination, cursor, index + 1u64, limit)
         }
     }
 
@@ -1470,15 +1616,28 @@ public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
     )
         requires index <= limit && limit <= 1000u64
         terminates by limit - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < limit {
             false -> {},
-            true -> {
-                append_test_bytes(destination, cursor, "machine m");
-                append_3_digits(destination, cursor, index);
-                append_test_bytes(destination, cursor, "();\n");
-                append_trait_machines(destination, cursor, index + 1u64, limit)
-            }
+            true -> append_trait_machines_advance(destination, cursor, index, limit)
+        }
+
+        machine append_trait_machines_advance(
+            destination: @mutable [u8],
+            cursor: @mutable u64,
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= 1000u64
+            terminates by limit - index
+            crashes? Trap
+            requires index < limit
+        {
+            append_test_bytes(destination, cursor, "machine m");
+            append_3_digits(destination, cursor, index);
+            append_test_bytes(destination, cursor, "();\n");
+            append_trait_machines(destination, cursor, index + 1u64, limit)
         }
     }
 
@@ -1490,15 +1649,28 @@ public machine test_dynamic_root_items_members_imports_and_machine_page_growth()
     )
         requires index <= limit && limit <= 1000u64
         terminates by limit - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < limit {
             false -> {},
-            true -> {
-                append_test_bytes(destination, cursor, "const c");
-                append_3_digits(destination, cursor, index);
-                append_test_bytes(destination, cursor, ": u64 = 0u64;\n");
-                append_consts(destination, cursor, index + 1u64, limit)
-            }
+            true -> append_consts_advance(destination, cursor, index, limit)
+        }
+
+        machine append_consts_advance(
+            destination: @mutable [u8],
+            cursor: @mutable u64,
+            index: u64,
+            limit: u64
+        )
+            requires index <= limit && limit <= 1000u64
+            terminates by limit - index
+            crashes? Trap
+            requires index < limit
+        {
+            append_test_bytes(destination, cursor, "const c");
+            append_3_digits(destination, cursor, index);
+            append_test_bytes(destination, cursor, ": u64 = 0u64;\n");
+            append_consts(destination, cursor, index + 1u64, limit)
         }
     }
 }

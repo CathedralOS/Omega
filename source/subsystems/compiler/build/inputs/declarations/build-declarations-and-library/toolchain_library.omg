@@ -74,21 +74,23 @@ public machine toolchain_recover_development_root(
         index: u64
     ) -> DevRootRecovery
         requires index <= ancestors_have_core_dir.length
-        terminates by ancestors_have_core_dir.length - index {
-        transition index == ancestors_have_core_dir.length {
+        terminates by ancestors_have_core_dir.length - index
+    {
+        let outcome: DevRootRecovery = match index == ancestors_have_core_dir.length {
             true -> {
-                transition has_recorded {
+                match has_recorded {
                     true -> DevRootRecovery { kind: DEV_ROOT_RECORDED, ancestor_index: 0u64 },
                     false -> DevRootRecovery { kind: DEV_ROOT_NONE, ancestor_index: 0u64 }
                 }
             },
             false -> {
-                transition ancestors_have_core_dir[index] {
+                match ancestors_have_core_dir[index] {
                     true -> DevRootRecovery { kind: DEV_ROOT_ANCESTOR, ancestor_index: index },
                     false -> walk(has_recorded, ancestors_have_core_dir, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,7 +103,7 @@ public machine validate_capture(
     expected_digest: @[u8],
     actual_digest: @[u8]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !root_is_absolute -> TOOLCHAIN_ERR_RELATIVE_ROOT,
         !has_core_dir -> TOOLCHAIN_ERR_MISSING_CORE,
         contains_symlink -> TOOLCHAIN_ERR_CONTAINS_SYMLINK,
@@ -110,7 +112,8 @@ public machine validate_capture(
                 true -> TOOLCHAIN_ERR_DIGEST_MISMATCH,
                 false -> TOOLCHAIN_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `toolchain_library.rs::select` (`OnceLock` idempotence and refusal rules).
@@ -118,16 +121,16 @@ public machine toolchain_once_select(
     cell: @mutable ToolchainOnceCell,
     root_id: u64
 ) -> u8 {
-    transition cell.state == LOCK_UNSET {
+    let outcome: u8 = match cell.state == LOCK_UNSET {
         true -> {
             cell.state = LOCK_SELECTED;
             cell.selected_root_id = root_id;
             TOOLCHAIN_OK
         },
         false -> {
-            transition cell.state == LOCK_SELECTED {
+            match cell.state == LOCK_SELECTED {
                 true -> {
-                    transition cell.selected_root_id == root_id {
+                    match cell.selected_root_id == root_id {
                         true -> TOOLCHAIN_OK,
                         false -> TOOLCHAIN_ERR_ALREADY_SELECTED_DIFFERENT
                     }
@@ -135,5 +138,6 @@ public machine toolchain_once_select(
                 false -> TOOLCHAIN_ERR_DISCOVERY_ALREADY_FAILED
             }
         }
-    }
+    };
+    outcome
 }

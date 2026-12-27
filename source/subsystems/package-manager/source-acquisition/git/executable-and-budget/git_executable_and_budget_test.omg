@@ -8,7 +8,8 @@ public trait GitExecutableAndBudgetTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_git_command_deadline_and_error_projection()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Remaining > GIT_COMMAND_TIMEOUT_MS (120s): capped to 120s, does NOT project to resolution timeout
     let plenty: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(300000u64, 600000u64);
     assert_true(plenty.timeout_ms == |geb|::GIT_COMMAND_TIMEOUT_MS);
@@ -42,7 +44,8 @@ public machine test_git_command_deadline_and_error_projection()
 
 public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
         timeout_ms: 100000u64,
         launches: 0u64,
@@ -76,7 +79,8 @@ public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
 
 public machine test_primary_git_launchability_and_windows_git_exe()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "GiT.ExE" (7 bytes) accepted on Windows; "GiT.cmd" rejected
     let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection_slice(true, false, false, true, true, true, 0u64, "GiT.ExE");
     assert_true(win_ok.err == |geb|::EXEC_OK);
@@ -126,19 +130,21 @@ machine fill_long_unix_basename_24_loop(
     index: u64
 )
     requires buffer.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition (index >= 24u64) {
+    terminates by 24u64 - index
+{
+    match (index >= 24u64) {
         true -> {},
         false -> {
             buffer[index] = 103u8; // 'g'
             fill_long_unix_basename_24_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_executable_selection_24()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24-byte Unix executable basename (>16-byte fixed array cap) succeeds via slice entrypoint.
     mutable unix_name: [u8; 24];
     fill_long_unix_basename_24_loop(@mutable unix_name[..], 0u64);
@@ -170,7 +176,8 @@ public machine test_unbounded_slice_executable_selection_24()
 
 public machine test_frozen_path_snapshot_validation()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|geb|::verify_frozen_path_entry_slice("/usr/bin", false, false) == |geb|::PATH_OK);
     assert_true(|geb|::verify_frozen_path_entry_slice("", false, false) == |geb|::PATH_ERR_EMPTY);
     assert_true(|geb|::verify_frozen_path_entry_slice("bin", false, false) == |geb|::PATH_ERR_NOT_ABSOLUTE);

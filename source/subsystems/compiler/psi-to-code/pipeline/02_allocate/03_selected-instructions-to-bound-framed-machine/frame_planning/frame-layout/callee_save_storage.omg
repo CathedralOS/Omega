@@ -43,7 +43,7 @@ public machine align_up_storage(
     value: u64,
     alignment: u64
 ) -> AlignResult {
-    match alignment == 0u64 {
+    let outcome: AlignResult = match alignment == 0u64 {
         true -> AlignResult { ok: false, value: 0u64 },
         false -> {
             let mask: u64 = alignment - 1u64;
@@ -60,7 +60,8 @@ public machine align_up_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data UncoveredLookup [copy] {
@@ -77,9 +78,10 @@ public machine derive_callee_save_storage(
     out_slots: @mutable [CalleeSaveSlotOut]
 ) -> CalleeSaveStorageResult
     requires modified_count <= modified_units.length
-    requires group_count <= groups.length {
+    requires group_count <= groups.length
+{
     let step: DeriveStep = derive_groups_step(0u64, group_count, 0u64, 0u64, 1u64, 0u64, modified_units, modified_count, groups, group_units, out_slots);
-    match step.status != STORAGE_OK {
+    let outcome: CalleeSaveStorageResult = match step.status != STORAGE_OK {
         true -> CalleeSaveStorageResult {
                 status: step.status,
                 unknown_unit: 0u16,
@@ -108,7 +110,8 @@ public machine derive_callee_save_storage(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data DeriveStep [copy] {
@@ -135,8 +138,9 @@ machine derive_groups_step(
     requires index <= group_count
     requires group_count <= groups.length
     requires modified_count <= modified_units.length
-    terminates by group_count - index {
-    match index >= group_count {
+    terminates by group_count - index
+{
+    let outcome: DeriveStep = match index >= group_count {
         true -> DeriveStep {
                 status: STORAGE_OK,
                 slot_count: slot_count,
@@ -270,7 +274,8 @@ machine derive_groups_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_modified_in_group(
@@ -286,8 +291,9 @@ machine count_modified_in_group(
     requires modified_count <= modified_units.length
     requires u_start <= u_end
     requires u_end <= group_units.length
-    terminates by modified_count - index {
-    match index >= modified_count {
+    terminates by modified_count - index
+{
+    let outcome: u64 = match index >= modified_count {
         true -> accumulator,
         false -> {
             let unit: u16 = modified_units[index];
@@ -299,7 +305,8 @@ machine count_modified_in_group(
             };
             count_modified_in_group(index + 1u64, modified_count, next_acc, modified_units, group_units, u_start, u_end)
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u16(
@@ -310,8 +317,9 @@ machine slice_contains_u16(
 ) -> bool8
     requires index <= end
     requires end <= buffer.length
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> false,
         false -> {
             match buffer[index] == needle {
@@ -319,7 +327,8 @@ machine slice_contains_u16(
                 false -> slice_contains_u16(buffer, index + 1u64, end, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_uncovered_unit(
@@ -333,8 +342,9 @@ machine find_uncovered_unit(
     requires index <= modified_count
     requires modified_count <= modified_units.length
     requires group_count <= groups.length
-    terminates by modified_count - index {
-    match index >= modified_count {
+    terminates by modified_count - index
+{
+    let outcome: UncoveredLookup = match index >= modified_count {
         true -> UncoveredLookup { found: false, unit: 65535u16 },
         false -> {
             let unit: u16 = modified_units[index];
@@ -343,7 +353,8 @@ machine find_uncovered_unit(
                 false -> UncoveredLookup { found: true, unit: unit }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unit_in_any_group(
@@ -355,8 +366,9 @@ machine unit_in_any_group(
 ) -> bool8
     requires index <= group_count
     requires group_count <= groups.length
-    terminates by group_count - index {
-    match index >= group_count {
+    terminates by group_count - index
+{
+    let outcome: bool8 = match index >= group_count {
         true -> false,
         false -> {
             let grp: StorageGroupSpec = groups[index];
@@ -369,5 +381,6 @@ machine unit_in_any_group(
                 false -> unit_in_any_group(index + 1u64, group_count, unit, groups, group_units)
             }
         }
-    }
+    };
+    outcome
 }

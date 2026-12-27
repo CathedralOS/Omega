@@ -31,12 +31,12 @@ machine jump_facts(
     slot: u64,
     ty: u32
 ) -> ArgumentFacts {
-    transition slot < program.blocks.length {
+    let outcome: ArgumentFacts = match slot < program.blocks.length {
         false -> ArgumentFacts { .. },
         true -> {
             let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
             let value: u64 = jump.term_val_a as u64;
-            transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
+            match jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
                     && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (|lpir|::insts_at(program, value - 1).type_id == ty
                     || |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lpir|::insts_at(program, value - 1).type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
                     @facts.pool,
@@ -50,7 +50,8 @@ machine jump_facts(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Every feasible predecessor jumping into a block parameter must pass an
@@ -69,8 +70,9 @@ machine check_block_param_types(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by end - edge {
-    transition edge < end && |cverdict|::is_ok(verdict) {
+    terminates by end - edge
+{
+    match edge < end && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
@@ -115,7 +117,7 @@ machine check_block_param_types(
             };
             check_block_param_types(program, facts, workspace, first, expected_ty, edge + 1u64, end, machine_idx, block_idx, inst_id, verdict)
         }
-    }
+    };
 }
 
 // The lowered jump carries one value for the leading block parameter. In
@@ -133,19 +135,20 @@ machine argument_bounds(
     result: ArgumentFacts
 ) -> ArgumentFacts
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by end - edge {
-    transition edge < end {
+    terminates by end - edge
+{
+    let outcome: ArgumentFacts = match edge < end {
         false -> result,
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
+            match source < |check_workspace|::MAX_MACHINE_BLOCKS {
                 false -> ArgumentFacts { .. },
                 true -> {
-                    transition |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
+                    match |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                         true -> argument_bounds(program, facts, workspace, verdict, first, ty, edge + 1, end, result),
                         false -> {
                             let incoming: ArgumentFacts = jump_facts(program, facts, workspace, verdict, (first as u64) + source, ty);
-                            transition incoming.range.known && |check_workspace|::block_checked_at(workspace, source) {
+                            match incoming.range.known && |check_workspace|::block_checked_at(workspace, source) {
                                 false -> ArgumentFacts { .. },
                                 true -> {
                                     let next: ArgumentFacts = match result.range.known {
@@ -164,7 +167,8 @@ machine argument_bounds(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine argument_collection_length(
@@ -176,34 +180,32 @@ machine argument_collection_length(
     result: |cverdict|::Interval
 ) -> |cverdict|::Interval
     requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
-    terminates by end - edge {
-    transition edge < end {
+    terminates by end - edge
+{
+    let outcome: |cverdict|::Interval = match edge < end {
         false -> result,
         true -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
-            transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
+            match source < |check_workspace|::MAX_MACHINE_BLOCKS {
                 false -> |cverdict|::Interval { .. },
                 true -> {
-                    transition |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
+                    match |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                         true -> argument_collection_length(program, workspace, first, edge + 1u64, end, result),
                         false -> {
                             let pred: u64 = (first as u64) + source;
-                            transition |check_workspace|::block_checked_at(workspace, source) && pred < program.blocks.length && |lpir|::blocks_at(
-                                    program,
-                                    pred
-                                ).terminator_kind == |lpir|::TERM_JUMP {
+                            match |check_workspace|::block_checked_at(workspace, source) && pred < program.blocks.length && |lpir|::blocks_at(program, pred).terminator_kind == |lpir|::TERM_JUMP {
                                 false -> |cverdict|::Interval { .. },
                                 true -> {
                                     let arg_id: u64 = |lpir|::blocks_at(program, pred).term_val_a as u64;
-                                    transition arg_id > 0u64 {
+                                    match arg_id > 0u64 {
                                         false -> |cverdict|::Interval { .. },
                                         true -> {
                                             let arg_slot: u64 = arg_id - 1u64;
-                                            transition |check_workspace|::inst_slot_in_window(workspace, arg_slot) {
+                                            match |check_workspace|::inst_slot_in_window(workspace, arg_slot) {
                                                 false -> |cverdict|::Interval { .. },
                                                 true -> {
                                                     let incoming: |cverdict|::Interval = |check_workspace|::collection_length_at(workspace, arg_slot);
-                                                    transition incoming.known {
+                                                    match incoming.known {
                                                         false -> |cverdict|::Interval { .. },
                                                         true -> {
                                                             let next: |cverdict|::Interval = match result.known {
@@ -224,5 +226,6 @@ machine argument_collection_length(
                 }
             }
         }
-    }
+    };
+    outcome
 }

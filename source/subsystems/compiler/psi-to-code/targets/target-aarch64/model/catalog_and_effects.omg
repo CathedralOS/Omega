@@ -384,16 +384,18 @@ public machine digests_equal(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true -> {
-                transition left_slice[byte_index] == bytes[byte_index] {
+                match left_slice[byte_index] == bytes[byte_index] {
                     true -> eq_at(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -402,7 +404,7 @@ public machine check_aarch64_catalog_model(
     model_digest: [u8; 32],
     canonical_digest: [u8; 32]
 ) -> u8 {
-    transition arch != |tp|::ARCH_AARCH64 {
+    let outcome: u8 = match arch != |tp|::ARCH_AARCH64 {
         true -> CAT_ERR_ARCH_MISMATCH,
         false -> {
             match digests_equal(model_digest, canonical_digest) {
@@ -410,14 +412,15 @@ public machine check_aarch64_catalog_model(
                 false -> CAT_ERR_NON_CANONICAL_MODEL
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_aarch64_effect_catalog_inputs(
     target: |tp|::NativeTarget,
     constraints_arch: u8
 ) -> u8 {
-    transition target.architecture != |tp|::ARCH_AARCH64 || constraints_arch != |tp|::ARCH_AARCH64 {
+    let outcome: u8 = match target.architecture != |tp|::ARCH_AARCH64 || constraints_arch != |tp|::ARCH_AARCH64 {
         true -> EFF_ERR_ARCH_MISMATCH,
         false -> {
             match |ck|::aarch64_selected_abi(target) == |ck|::ABI_NONE {
@@ -425,7 +428,8 @@ public machine check_aarch64_effect_catalog_inputs(
                 false -> EFF_ERR_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact total count of required AArch64 register constraints (`constraint_catalog.rs:2821-2857`).
@@ -478,8 +482,9 @@ machine fixed_op(
 machine op_shape_len(
     shape: u8
 ) -> u64
-    ensures result <= 5u64 {
-    match shape {
+    ensures result <= 5u64
+{
+    transition shape {
         0u8 -> 0u64,
         1u8 -> 1u64,
         2u8 -> 1u64,
@@ -505,9 +510,10 @@ machine op_shape_item(
     shape: u8,
     index: u64
 ) -> |cc|::RegisterOperandConstraint
-    requires index < 5u64 {
+    requires index < 5u64
+{
     let position: u16 = index as u16;
-    match shape {
+    let outcome: |cc|::RegisterOperandConstraint = match shape {
         1u8 -> alloc_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false),
         2u8 -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false),
         8u8 -> fixed_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(0u8)),
@@ -570,14 +576,16 @@ machine op_shape_item(
             }
         },
         _ -> alloc_op(0u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, false)
-    }
+    };
+    outcome
 }
 
 machine imp_use_len(
     imp: u8
 ) -> u64
-    ensures result <= 2u64 {
-    match imp {
+    ensures result <= 2u64
+{
+    transition imp {
         2u8 -> 1u64,
         3u8 -> 1u64,
         5u8 -> 1u64,
@@ -595,7 +603,7 @@ machine imp_use_unit(
     imp: u8,
     index: u64
 ) -> u16 {
-    match imp {
+    let outcome: u16 = match imp {
         2u8 -> |fe|::UNIT_NZCV,
         3u8 -> |fe|::UNIT_NZCV,
         4u8 -> {
@@ -626,14 +634,16 @@ machine imp_use_unit(
             }
         },
         _ -> 0u16
-    }
+    };
+    outcome
 }
 
 machine imp_def_len(
     imp: u8
 ) -> u64
-    ensures result <= 1u64 {
-    match imp {
+    ensures result <= 1u64
+{
+    transition imp {
         1u8 -> 1u64,
         3u8 -> 1u64,
         4u8 -> 1u64,
@@ -648,7 +658,7 @@ machine imp_def_len(
 machine imp_def_unit(
     imp: u8
 ) -> u16 {
-    match imp {
+    transition imp {
         1u8 -> |fe|::UNIT_NZCV,
         3u8 -> |fe|::UNIT_NZCV,
         8u8 -> |fe|::UNIT_NZCV,
@@ -663,8 +673,9 @@ machine imp_def_unit(
 machine clob_len(
     clob: u8
 ) -> u64
-    ensures result <= 9u64 {
-    match clob {
+    ensures result <= 9u64
+{
+    transition clob {
         1u8 -> 1u64,
         2u8 -> 2u64,
         3u8 -> 4u64,
@@ -683,7 +694,7 @@ machine clob_unit(
     clob: u8,
     index: u64
 ) -> u16 {
-    match clob {
+    let outcome: u16 = match clob {
         1u8 -> |fe|::UNIT_NZCV,
         2u8 -> {
             match index == 0u64 {
@@ -761,7 +772,8 @@ machine clob_unit(
             }
         },
         _ -> 0u16
-    }
+    };
+    outcome
 }
 
 public machine append_core_constraint_row(
@@ -780,7 +792,8 @@ public machine append_core_constraint_row(
     let n_defs: u64 = imp_def_len(imp);
     let n_clobs: u64 = clob_len(clob);
     let n_units: u64 = n_uses + n_defs + n_clobs;
-    transition !current.ok || !tags_valid || current.row_len >= rows.length || current.row_len > 65535u64 || current.op_len > 1000000000u64 || current.unit_len > 1000000000u64 {
+    let outcome: |ck|::CallRowPoolCursor = match !current.ok || !tags_valid || current.row_len >= rows.length || current.row_len > 65535u64 || current.op_len > 1000000000u64
+            || current.unit_len > 1000000000u64 {
         true -> |ck|::CallRowPoolCursor {
                 ok: false,
                 row_len: current.row_len,
@@ -788,7 +801,7 @@ public machine append_core_constraint_row(
                 unit_len: current.unit_len
             },
         false -> {
-            transition current.op_len + n_ops > op_pool.length || current.unit_len + n_units > unit_pool.length {
+            match current.op_len + n_ops > op_pool.length || current.unit_len + n_units > unit_pool.length {
                 true -> |ck|::CallRowPoolCursor {
                         ok: false,
                         row_len: current.row_len,
@@ -830,7 +843,8 @@ public machine append_core_constraint_row(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_ops(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
@@ -840,14 +854,15 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires operand_index <= count && count <= 5u64 && base <= 1000000000u64 && base + count <= op_pool.length
-        terminates by count - operand_index {
-        transition operand_index < count {
+        terminates by count - operand_index
+    {
+        match operand_index < count {
             true -> {
                 op_pool[base + operand_index] = op_shape_item(shape, operand_index);
                 write_ops(op_pool, base, shape, operand_index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine write_uses(
@@ -858,14 +873,15 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires use_index <= count && count <= 2u64 && base <= 1000000000u64 && base + count <= unit_pool.length
-        terminates by count - use_index {
-        transition use_index < count {
+        terminates by count - use_index
+    {
+        match use_index < count {
             true -> {
                 unit_pool[base + use_index] = imp_use_unit(imp, use_index);
                 write_uses(unit_pool, base, imp, use_index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine write_def(
@@ -874,13 +890,14 @@ public machine append_core_constraint_row(
         imp: u8,
         count: u64
     )
-        requires count <= 1u64 && base <= 1000000002u64 && base + count <= unit_pool.length {
-        transition count == 1u64 {
+        requires count <= 1u64 && base <= 1000000002u64 && base + count <= unit_pool.length
+    {
+        match count == 1u64 {
             true -> {
                 unit_pool[base] = imp_def_unit(imp);
             },
             false -> {}
-        }
+        };
     }
 
     machine write_clobs(
@@ -891,14 +908,15 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires clobber_index <= count && count <= 9u64 && base <= 1000000003u64 && base + count <= unit_pool.length
-        terminates by count - clobber_index {
-        transition clobber_index < count {
+        terminates by count - clobber_index
+    {
+        match clobber_index < count {
             true -> {
                 unit_pool[base + clobber_index] = clob_unit(clob, clobber_index);
                 write_clobs(unit_pool, base, clob, clobber_index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -931,7 +949,7 @@ public machine append_aarch64_core_sample_rows(
     machine sample_spec(
         entry_index: u64
     ) -> CoreRowSpec {
-        match entry_index {
+        let outcome: CoreRowSpec = match entry_index {
             0u64 -> core_row(|ck|::key_ret(|ck|::RET_AAPCS64_I64), OP_SHAPE_RET_X0, IMP_SP_X30_USE_PC_DEF, CLOB_NONE),
             1u64 -> core_row(|ck|::key_ret(|ck|::RET_DARWIN_I64), OP_SHAPE_RET_X0, IMP_SP_X30_USE_PC_DEF, CLOB_NONE),
             2u64 -> core_row(|ck|::key_ret(|ck|::RET_AAPCS64_UNIT), OP_SHAPE_NONE, IMP_SP_X30_USE_PC_DEF, CLOB_NONE),
@@ -952,7 +970,8 @@ public machine append_aarch64_core_sample_rows(
             17u64 -> core_row(|ck|::key_insn(|ck|::INSN_ACCESSOR_WRITE), OP_SHAPE_USE_USE_GPR, IMP_NONE, CLOB_NONE),
             18u64 -> core_row(|ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_READ), OP_SHAPE_DEF_GPR, IMP_NONE, CLOB_X9_X15),
             _ -> core_row(|ck|::key_insn(|ck|::INSN_SYSTEM_REGISTER_WRITE), OP_SHAPE_USE_GPR, IMP_NONE, CLOB_X9_X10_X11_X15)
-        }
+        };
+        outcome
     }
 
     machine emit_sample(
@@ -963,8 +982,9 @@ public machine append_aarch64_core_sample_rows(
         entry_index: u64
     ) -> |ck|::CallRowPoolCursor
         requires entry_index <= 20u64
-        terminates by 20u64 - entry_index {
-        transition entry_index < 20u64 && current.ok {
+        terminates by 20u64 - entry_index
+    {
+        let outcome: |ck|::CallRowPoolCursor = match entry_index < 20u64 && current.ok {
             true -> {
                 let spec: CoreRowSpec = sample_spec(entry_index);
                 let next_cursor: |ck|::CallRowPoolCursor = append_core_constraint_row(
@@ -980,7 +1000,8 @@ public machine append_aarch64_core_sample_rows(
                 emit_sample(rows, op_pool, unit_pool, next_cursor, entry_index + 1u64)
             },
             false -> current
-        }
+        };
+        outcome
     }
 }
 
@@ -991,10 +1012,10 @@ public machine aarch64_normalized_foreign_call_base_key(
     is_supervisor: bool8
 ) -> |ck|::OptKey {
     let abi: u8 = |ck|::aarch64_selected_abi(target);
-    transition abi == |ck|::ABI_NONE {
+    let outcome: |ck|::OptKey = match abi == |ck|::ABI_NONE {
         true -> |ck|::OptKey { some: false, key: |ck|::key_call(0u32) },
         false -> {
-            transition is_supervisor {
+            match is_supervisor {
                 true -> |ck|::OptKey { some: true, key: |ck|::key_syscall(100u32) },
                 false -> {
                     match abi == |ck|::ABI_AAPCS64 {
@@ -1010,7 +1031,8 @@ public machine aarch64_normalized_foreign_call_base_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_call_declaration(
@@ -1093,16 +1115,17 @@ public machine classify_normalized_foreign_call(
         cb_bytes: u16
     ) -> NormalizedForeignCallEffect
         requires callback_index <= callbacks.length
-        terminates by callbacks.length - callback_index {
-        transition callback_index < callbacks.length {
+        terminates by callbacks.length - callback_index
+    {
+        let outcome: NormalizedForeignCallEffect = match callback_index < callbacks.length {
             true -> {
                 let cb: Aarch64CallbackSpec = callbacks[callback_index];
-                transition !cb.operation_matches || !cb.has_single_reg {
+                match !cb.operation_matches || !cb.has_single_reg {
                     true -> fail_foreign(),
                     false -> {
-                        transition cb.is_field {
+                        match cb.is_field {
                             true -> {
-                                transition !cb.field_bytes_ok || field_dests == 65535u16 || (cb.field_bytes as u32) >(65535u32 - (cb_bytes as u32)) {
+                                match !cb.field_bytes_ok || field_dests == 65535u16 || (cb.field_bytes as u32) >(65535u32 - (cb_bytes as u32)) {
                                     true -> fail_foreign(),
                                     false ->
                                         walk_callbacks(
@@ -1119,7 +1142,7 @@ public machine classify_normalized_foreign_call(
                                 }
                             },
                             false -> {
-                                transition reg_dests == 65535u16 || 8u32 >(65535u32 - (cb_bytes as u32)) {
+                                match reg_dests == 65535u16 || 8u32 >(65535u32 - (cb_bytes as u32)) {
                                     true -> fail_foreign(),
                                     false ->
                                         walk_callbacks(
@@ -1140,7 +1163,8 @@ public machine classify_normalized_foreign_call(
                 }
             },
             false -> finish_foreign(key, is_supervisor, is_table, table_byte_offset, reg_dests, field_dests, cb_bytes)
-        }
+        };
+        outcome
     }
 
     machine finish_foreign(
@@ -1161,7 +1185,7 @@ public machine classify_normalized_foreign_call(
             false -> 0u32
         };
         let variant: u32 = has_reg + has_field;
-        transition !is_supervisor && !is_table && cb_bytes > 65531u16 {
+        let outcome: NormalizedForeignCallEffect = match !is_supervisor && !is_table && cb_bytes > 65531u16 {
             true -> fail_foreign(),
             false -> {
                 let byte_count: u16 = match is_supervisor || is_table {
@@ -1225,7 +1249,8 @@ public machine classify_normalized_foreign_call(
                     encoded_control: enc_ctrl
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1240,8 +1265,9 @@ public machine aarch64_target_has_dotprod(
 public machine aarch64_packed_load_width(
     sem: u16
 ) -> u16
-    ensures result <= 7u16 {
-    match sem {
+    ensures result <= 7u16
+{
+    transition sem {
         31u16 -> 3u16,
         32u16 -> 5u16,
         33u16 -> 6u16,
@@ -1254,7 +1280,7 @@ public machine aarch64_semantic_memory_effect(
     sem: u16,
     accessor_write: bool8
 ) -> u8 {
-    match sem {
+    let outcome: u8 = match sem {
         52u16 -> {
             match accessor_write {
                 true -> MEM_WRITE_POINTER,
@@ -1307,13 +1333,14 @@ public machine aarch64_semantic_memory_effect(
         70u16 -> MEM_PACKED_UNARY_4_TO_16,
         71u16 -> MEM_PACKED_UNARY_16_TO_4,
         _ -> aarch64_extended_memory_effect(sem)
-    }
+    };
+    outcome
 }
 
 machine aarch64_extended_memory_effect(
     sem: u16
 ) -> u8 {
-    match sem {
+    transition sem {
         84u16 -> MEM_COPY_BYTES,
         85u16 -> MEM_COPY_BYTES,
         86u16 -> |fe|::MEM_TEMPORARY_STACK,
@@ -1361,7 +1388,7 @@ public machine aarch64_semantic_trap_behavior(
     sem: u16
 ) -> u8 {
     let mem: u8 = aarch64_semantic_memory_effect(sem, false);
-    match mem != |fe|::MEM_NONE {
+    transition mem != |fe|::MEM_NONE {
         true -> |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
         false -> |fe|::TRAP_NEVER
     }
@@ -1370,7 +1397,7 @@ public machine aarch64_semantic_trap_behavior(
 public machine aarch64_semantic_barrier(
     sem: u16
 ) -> u8 {
-    match sem {
+    transition sem {
         52u16 -> |fe|::BARRIER_EXTERNAL_EFFECT,
         15u16 -> |fe|::BARRIER_CONTROL_FLOW,
         16u16 -> |fe|::BARRIER_CONTROL_FLOW,
@@ -1388,7 +1415,7 @@ public machine aarch64_semantic_alternative_variant(
 ) -> u32 {
     let is_dotprod_form: bool8 = sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG || sem == MSEM_PACKED_SDOT_ADD_I8X16
         || sem == MSEM_PACKED_SDOT_ADD_I8X16_REG;
-    match is_dotprod_form && !has_dotprod {
+    transition is_dotprod_form && !has_dotprod {
         true -> 1u32,
         false -> 0u32
     }
@@ -1433,7 +1460,7 @@ public machine aarch64_semantic_size(
     has_dotprod: bool8
 ) -> |fe|::SizeKnowledge {
     let pw: u16 = aarch64_packed_load_width(sem);
-    transition pw >= 3u16 {
+    let outcome: |fe|::SizeKnowledge = match pw >= 3u16 {
         true -> size_exact((2u16 * pw - 1u16) * 4u16),
         false -> {
             match sem {
@@ -1490,14 +1517,15 @@ public machine aarch64_semantic_size(
                 _ -> aarch64_extended_size(sem, has_dotprod)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine aarch64_extended_size(
     sem: u16,
     has_dotprod: bool8
 ) -> |fe|::SizeKnowledge {
-    match sem {
+    let outcome: |fe|::SizeKnowledge = match sem {
         84u16 -> size_exact(176u16),
         85u16 -> size_exact(104u16),
         86u16 -> size_exact(|fe|::PROBE_BYTES),
@@ -1559,7 +1587,8 @@ machine aarch64_extended_size(
         175u16 -> size_range(4u16, 12u16),
         176u16 -> size_exact(4u16),
         _ -> size_exact(4u16)
-    }
+    };
+    outcome
 }
 
 machine ul0(
@@ -1723,7 +1752,7 @@ machine eff_seq(
         index: u8,
         value: u16
     ) -> u16 {
-        match index < count {
+        transition index < count {
             true -> value,
             false -> 0u16
         }
@@ -1767,7 +1796,7 @@ machine choose_unit_list(
     first_list: |fe|::UnitList,
     second_list: |fe|::UnitList
 ) -> |fe|::UnitList {
-    match pick_first {
+    transition pick_first {
         true -> first_list,
         false -> second_list
     }
@@ -1786,7 +1815,7 @@ public machine aarch64_semantic_encoded_effects(
     let q28_31: |fe|::UnitList = ul8(UNIT_Q28_LO, UNIT_Q28_HI, UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
     let q30_31: |fe|::UnitList = ul4(UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
     let q31_only: |fe|::UnitList = ul2(UNIT_Q31_LO, UNIT_Q31_HI);
-    match sem {
+    let outcome: |fe|::EncodedFormEffects = match sem {
         1u16 -> eff_pure(0u8, 1u8, ul0(), ul0(), ul0()),
         2u16 -> eff_pure(0u8, 1u8, ul0(), ul0(), ul0()),
         3u16 -> eff_pure(1u8, 1u8, ul0(), ul0(), ul0()),
@@ -1872,7 +1901,8 @@ public machine aarch64_semantic_encoded_effects(
         82u16 -> eff_pure(1u8, 1u8, ul0(), ul0(), q31_only),
         83u16 -> eff_pure(1u8, 1u8, ul0(), ul0(), q31_only),
         _ -> aarch64_extended_encoded_effects(sem, has_dotprod)
-    }
+    };
+    outcome
 }
 
 machine eff_reg_plain(
@@ -1943,7 +1973,7 @@ machine aarch64_extended_encoded_effects(
     let q29_31: |fe|::UnitList = ul6(UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
     let q30_31: |fe|::UnitList = ul4(UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
     let q31_only: |fe|::UnitList = ul2(UNIT_Q31_LO, UNIT_Q31_HI);
-    match sem {
+    let outcome: |fe|::EncodedFormEffects = match sem {
         84u16 -> eff_mem_fault(3u8, 2u8, 3u16, 4u16, 0u16, q0_3, MEM_COPY_BYTES, 0u16),
         85u16 -> eff_mem_fault(3u8, 2u8, 3u16, 4u16, 0u16, ul1(|fe|::UNIT_NZCV), MEM_COPY_BYTES, 0u16),
         87u16 -> eff_reg_plain(1u8, 0u8, ul0(), ul0()),
@@ -2011,7 +2041,8 @@ machine aarch64_extended_encoded_effects(
         175u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
         176u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
         _ -> eff_reg_plain(0u8, 0u8, ul0(), ul0())
-    }
+    };
+    outcome
 }
 
 machine form_decl_to_machine_decl(
@@ -2062,7 +2093,7 @@ machine aarch64_delegated_form_decl(
     target: |tp|::NativeTarget,
     constraint_variant: u32
 ) -> MachineEffectDecl {
-    match sem {
+    let outcome: MachineEffectDecl = match sem {
         86u16 -> form_decl_to_machine_decl(sem, |fe|::cpu_probe(constraint_variant)),
         89u16 -> form_decl_to_machine_decl(sem, |fe|::memory_fence_declaration(constraint_variant)),
         90u16 -> form_decl_to_machine_decl(sem, |fe|::register_access_declaration(true, constraint_variant)),
@@ -2107,7 +2138,8 @@ machine aarch64_delegated_form_decl(
         119u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_SHIFT_LEFT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
         120u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_SHIFT_RIGHT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
         _ -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant)
-    }
+    };
+    outcome
 }
 
 machine is_delegated_form_semantic(
@@ -2124,13 +2156,13 @@ public machine aarch64_machine_effect_declaration(
     accessor_bytes: u16
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: MachineEffectDecl = match input_err != EFF_ERR_NONE {
         true -> fail_machine_effect_decl(input_err, sem, constraint_variant),
         false -> {
-            transition sem == 0u16 || sem > MSEM_MAX_SUPPORTED {
+            match sem == 0u16 || sem > MSEM_MAX_SUPPORTED {
                 true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant),
                 false -> {
-                    transition is_delegated_form_semantic(sem) {
+                    match is_delegated_form_semantic(sem) {
                         true -> aarch64_delegated_form_decl(sem, target, constraint_variant),
                         false -> {
                             let has_dotprod: bool8 = aarch64_target_has_dotprod(target);
@@ -2151,7 +2183,8 @@ public machine aarch64_machine_effect_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine aarch64_atomic_machine_effect_declaration(
@@ -2161,10 +2194,10 @@ public machine aarch64_atomic_machine_effect_declaration(
     constraint_variant: u32
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: MachineEffectDecl = match input_err != EFF_ERR_NONE {
         true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
         false -> {
-            transition operation > |fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE || width > |fe|::ATOMIC_WIDTH_64 {
+            match operation > |fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE || width > |fe|::ATOMIC_WIDTH_64 {
                 true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
                 false -> {
                     let sem: u16 = MSEM_ATOMIC_LOAD + (operation as u16);
@@ -2172,7 +2205,8 @@ public machine aarch64_atomic_machine_effect_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine aarch64_saturating_machine_effect_declaration(
@@ -2182,10 +2216,10 @@ public machine aarch64_saturating_machine_effect_declaration(
     constraint_variant: u32
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: MachineEffectDecl = match input_err != EFF_ERR_NONE {
         true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
         false -> {
-            transition operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 {
+            match operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 {
                 true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
                 false -> {
                     let base: MachineEffectDecl = aarch64_saturating_effect_size_and_flags(operation, carrier);
@@ -2205,7 +2239,8 @@ public machine aarch64_saturating_machine_effect_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine aarch64_trapping_machine_effect_declaration(
@@ -2216,10 +2251,10 @@ public machine aarch64_trapping_machine_effect_declaration(
     constraint_variant: u32
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: MachineEffectDecl = match input_err != EFF_ERR_NONE {
         true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
         false -> {
-            transition operation > |fe|::TRAP_OP_SHIFT_RIGHT || carrier > |sat|::SAT_CARRIER_U64 {
+            match operation > |fe|::TRAP_OP_SHIFT_RIGHT || carrier > |sat|::SAT_CARRIER_U64 {
                 true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
                 false -> {
                     let sem: u16 = MSEM_TRAPPING_CONVERT + (operation as u16);
@@ -2227,7 +2262,8 @@ public machine aarch64_trapping_machine_effect_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Saturating integer effect summary delegating 1:1 to `saturating_forms.omg`.
@@ -2336,13 +2372,13 @@ public machine validate_aarch64_register_constraint_catalog(
     unit_pool: @[u16]
 ) -> Aarch64CatalogValidationResult {
     let model_check: u8 = check_aarch64_catalog_model(model_arch, model_digest, canonical_digest);
-    transition model_check != CAT_ERR_NONE {
+    let outcome: Aarch64CatalogValidationResult = match model_check != CAT_ERR_NONE {
         true -> fail_aarch64_catalog(model_check, |cc|::CCAT_OK, 0u16, 0u16, |ck|::key_call(0u32)),
         false -> {
-            transition catalog_arch != |tp|::ARCH_AARCH64 {
+            match catalog_arch != |tp|::ARCH_AARCH64 {
                 true -> fail_aarch64_catalog(CAT_ERR_ARCH_MISMATCH, |cc|::CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, |ck|::key_call(0u32)),
                 false -> {
-                    transition required.length == 0u64 || constraints.length == 0u64 {
+                    match required.length == 0u64 || constraints.length == 0u64 {
                         true -> fail_aarch64_catalog(CAT_ERR_STRUCTURAL, |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS, 0u16, 0u16, |ck|::key_call(0u32)),
                         false -> {
                             let structural: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
@@ -2360,7 +2396,7 @@ public machine validate_aarch64_register_constraint_catalog(
                                 operand_pool,
                                 unit_pool
                             );
-                            transition structural.error != |cc|::CCAT_OK {
+                            match structural.error != |cc|::CCAT_OK {
                                 true ->
                                     fail_aarch64_catalog(
                                         CAT_ERR_STRUCTURAL,
@@ -2384,7 +2420,8 @@ public machine validate_aarch64_register_constraint_catalog(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unit_is_call_clobbered(
@@ -2407,8 +2444,9 @@ machine append_base_register_unit_call_rows(
     darwin: bool8
 ) -> |ck|::CallRowPoolCursor
     requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_pool.length
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length {
-    transition !current.ok || current.unit_len > 1000000000u64 || current.unit_len + 4u64 > unit_pool.length {
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length
+{
+    let outcome: |ck|::CallRowPoolCursor = match !current.ok || current.unit_len > 1000000000u64 || current.unit_len + 4u64 > unit_pool.length {
         true -> |ck|::CallRowPoolCursor {
                 ok: false,
                 row_len: current.row_len,
@@ -2424,7 +2462,7 @@ machine append_base_register_unit_call_rows(
             unit_pool[imp_def_start + 1u64] = |fe|::UNIT_PC;
             let clob_start: u64 = imp_def_start + 2u64;
             let clob_end: u64 = write_caller_saved_clobbers(unit_pool, clob_start, darwin, 0u16);
-            transition clob_end == clob_start {
+            match clob_end == clob_start {
                 true -> |ck|::CallRowPoolCursor {
                         ok: false,
                         row_len: current.row_len,
@@ -2445,7 +2483,8 @@ machine append_base_register_unit_call_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_caller_saved_clobbers(
         unit_pool: @mutable [u16],
@@ -2455,12 +2494,13 @@ machine append_base_register_unit_call_rows(
     ) -> u64
         requires write_pos <= unit_pool.length && unit_id <= 101u16
         ensures result <= unit_pool.length
-        terminates by 101u16 - unit_id {
-        transition unit_id < 101u16 {
+        terminates by 101u16 - unit_id
+    {
+        let outcome: u64 = match unit_id < 101u16 {
             true -> {
-                transition unit_is_call_clobbered(unit_id, darwin) {
+                match unit_is_call_clobbered(unit_id, darwin) {
                     true -> {
-                        transition write_pos < unit_pool.length {
+                        match write_pos < unit_pool.length {
                             true -> {
                                 unit_pool[write_pos] = unit_id;
                                 write_caller_saved_clobbers(unit_pool, write_pos + 1u64, darwin, unit_id + 1u16)
@@ -2472,7 +2512,8 @@ machine append_base_register_unit_call_rows(
                 }
             },
             false -> write_pos
-        }
+        };
+        outcome
     }
 
     machine emit_unit_rows(
@@ -2488,11 +2529,12 @@ machine append_base_register_unit_call_rows(
     ) -> |ck|::CallRowPoolCursor
         requires current.row_len <= rows.length && current.op_len <= op_pool.length && current.unit_len <= unit_cap && arity <= 9u64
         ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
-        terminates by 9u64 - arity {
-        transition current.ok && arity < 9u64 {
+        terminates by 9u64 - arity
+    {
+        let outcome: |ck|::CallRowPoolCursor = match current.ok && arity < 9u64 {
             true -> {
                 let op_start: u64 = current.op_len;
-                transition current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 && op_start + arity <= op_pool.length {
+                match current.row_len < rows.length && current.row_len < 65535u64 && op_start <= 1000000000u64 && op_start + arity <= op_pool.length {
                     true -> {
                         write_arg_ops(op_pool, op_start, 0u64, arity);
                         rows[current.row_len] = |cc|::RegisterInstructionConstraint {
@@ -2520,7 +2562,8 @@ machine append_base_register_unit_call_rows(
                 }
             },
             false -> current
-        }
+        };
+        outcome
     }
 
     machine write_arg_ops(
@@ -2530,14 +2573,15 @@ machine append_base_register_unit_call_rows(
         arity: u64
     )
         requires base_offset <= 1000000000u64 && arity <= 8u64 && arg_index <= arity && base_offset + arity <= op_pool.length
-        terminates by arity - arg_index {
-        transition arg_index < arity {
+        terminates by arity - arg_index
+    {
+        match arg_index < arity {
             true -> {
                 op_pool[base_offset + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
                 write_arg_ops(op_pool, base_offset, arg_index + 1u64, arity)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2545,14 +2589,15 @@ machine heapsort_constraint_rows(
     rows: @mutable [|cc|::RegisterInstructionConstraint],
     row_count: u64
 )
-    requires row_count <= rows.length {
-    transition row_count <= 1u64 || row_count > 1000000000u64 {
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 || row_count > 1000000000u64 {
         true -> {},
         false -> {
             heapify_loop(rows, row_count, row_count / 2u64);
             extract_loop(rows, row_count)
         }
-    }
+    };
 
     machine sift_down(
         rows: @mutable [|cc|::RegisterInstructionConstraint],
@@ -2560,9 +2605,10 @@ machine heapsort_constraint_rows(
         heap_end: u64
     )
         requires heap_end <= rows.length && heap_end <= 1000000000u64 && root_index < heap_end
-        terminates by heap_end - root_index {
+        terminates by heap_end - root_index
+    {
         let left_child: u64 = 2u64 * root_index + 1u64;
-        transition left_child < heap_end {
+        match left_child < heap_end {
             true -> {
                 let largest_after_left: u64 = match |cc|::constraint_key_cmp(rows[left_child].key, rows[root_index].key) > 0i8 {
                     true -> left_child,
@@ -2577,7 +2623,7 @@ machine heapsort_constraint_rows(
                         },
                     false -> largest_after_left
                 };
-                transition largest_index > root_index && largest_index < heap_end {
+                match largest_index > root_index && largest_index < heap_end {
                     true -> {
                         let saved_row: |cc|::RegisterInstructionConstraint = rows[root_index];
                         rows[root_index] = rows[largest_index];
@@ -2588,7 +2634,7 @@ machine heapsort_constraint_rows(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_loop(
@@ -2597,15 +2643,16 @@ machine heapsort_constraint_rows(
         remaining: u64
     )
         requires row_count <= rows.length && row_count <= 1000000000u64 && remaining <= row_count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let next_root: u64 = remaining - 1u64;
                 sift_down(rows, next_root, row_count);
                 heapify_loop(rows, row_count, next_root)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_loop(
@@ -2613,8 +2660,9 @@ machine heapsort_constraint_rows(
         heap_end: u64
     )
         requires heap_end <= rows.length && heap_end <= 1000000000u64
-        terminates by heap_end {
-        transition heap_end > 1u64 {
+        terminates by heap_end
+    {
+        match heap_end > 1u64 {
             true -> {
                 let next_end: u64 = heap_end - 1u64;
                 let saved_row: |cc|::RegisterInstructionConstraint = rows[0u64];
@@ -2624,7 +2672,7 @@ machine heapsort_constraint_rows(
                 extract_loop(rows, next_end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2635,8 +2683,9 @@ machine finalize_sorted_catalog_rows(
     row_index: u64
 )
     requires row_count <= rows.length && row_count <= required_out.length && row_count <= 65535u64 && row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    match row_index < row_count {
         true -> {
             let current_row: |cc|::RegisterInstructionConstraint = rows[row_index];
             rows[row_index] = |cc|::RegisterInstructionConstraint {
@@ -2651,7 +2700,7 @@ machine finalize_sorted_catalog_rows(
             finalize_sorted_catalog_rows(rows, required_out, row_count, row_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Builds a target-scoped AArch64 register constraint catalog combining core instruction rows,
@@ -2665,9 +2714,10 @@ public machine aarch64_register_constraint_catalog_for(
     unit_pool: @mutable [u16],
     required_out: @mutable [|cc|::RegisterConstraintKey]
 ) -> Aarch64CatalogBuildResult
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length && result.row_len <= required_out.length {
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length && result.row_len <= required_out.length
+{
     let abi: u8 = |ck|::aarch64_selected_abi(target);
-    transition abi == |ck|::ABI_NONE {
+    let outcome: Aarch64CatalogBuildResult = match abi == |ck|::ABI_NONE {
         true -> Aarch64CatalogBuildResult {
                 ok: false,
                 abi: |ck|::ABI_NONE,
@@ -2689,7 +2739,7 @@ public machine aarch64_register_constraint_catalog_for(
                 IMP_NONE,
                 CLOB_Q0_3_NZCV
             );
-            transition !after_vec_copy.ok || after_vec_copy.row_len > rows.length || after_vec_copy.op_len > op_pool.length || after_vec_copy.unit_len > unit_pool.length {
+            match !after_vec_copy.ok || after_vec_copy.row_len > rows.length || after_vec_copy.op_len > op_pool.length || after_vec_copy.unit_len > unit_pool.length {
                 true -> Aarch64CatalogBuildResult {
                         ok: false,
                         abi: abi,
@@ -2720,7 +2770,7 @@ public machine aarch64_register_constraint_catalog_for(
                         darwin
                     );
                     let after_vector: |ck|::CallRowPoolCursor = |ck|::append_aarch64_vector_call_constraints(rows, op_pool, unit_pool, after_indirect, darwin);
-                    transition !after_vector.ok || after_vector.row_len > rows.length || after_vector.row_len > required_out.length || after_vector.row_len > 65535u64 {
+                    match !after_vector.ok || after_vector.row_len > rows.length || after_vector.row_len > required_out.length || after_vector.row_len > 65535u64 {
                         true -> Aarch64CatalogBuildResult {
                                 ok: false,
                                 abi: abi,
@@ -2743,7 +2793,8 @@ public machine aarch64_register_constraint_catalog_for(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- AArch64 Machine-Effect Catalog Builder & Validator (`machine_effects.rs`) ---
@@ -2775,16 +2826,18 @@ public machine aarch64_machine_effect_catalog(
     constraints_arch: u8,
     decls_out: @mutable [MachineEffectDecl]
 ) -> Aarch64EffectCatalogBuildResult
-    ensures result.decl_len <= decls_out.length {
+    ensures result.decl_len <= decls_out.length
+{
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, constraints_arch);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: Aarch64EffectCatalogBuildResult = match input_err != EFF_ERR_NONE {
         true -> Aarch64EffectCatalogBuildResult { err: input_err, abi: |ck|::ABI_NONE, decl_len: 0u64 },
         false -> {
             let abi: u8 = |ck|::aarch64_selected_abi(target);
             let hosted_io: bool8 = target_supports_hosted_io(target);
             emit_catalog_rows(target, abi, hosted_io, decls_out, 1u16, 0u64)
         }
-    }
+    };
+    outcome
 
     machine emit_catalog_rows(
         target: |tp|::NativeTarget,
@@ -2796,16 +2849,17 @@ public machine aarch64_machine_effect_catalog(
     ) -> Aarch64EffectCatalogBuildResult
         requires sem >= 1u16 && sem <= 177u16 && write_index <= decls_out.length
         ensures result.decl_len <= decls_out.length
-        terminates by 177u16 - sem {
-        transition sem <= MSEM_MAX_SUPPORTED {
+        terminates by 177u16 - sem
+    {
+        let outcome: Aarch64EffectCatalogBuildResult = match sem <= MSEM_MAX_SUPPORTED {
             true -> {
-                transition catalog_includes_semantic(sem, hosted_io) {
+                match catalog_includes_semantic(sem, hosted_io) {
                     true -> {
-                        transition write_index >= decls_out.length {
+                        match write_index >= decls_out.length {
                             true -> Aarch64EffectCatalogBuildResult { err: EFF_ERR_BUFFER_TOO_SMALL, abi: abi, decl_len: 0u64 },
                             false -> {
                                 let decl: MachineEffectDecl = aarch64_machine_effect_declaration(sem, target, sem as u32, false, 8u16);
-                                transition decl.err != EFF_ERR_NONE {
+                                match decl.err != EFF_ERR_NONE {
                                     true -> Aarch64EffectCatalogBuildResult { err: decl.err, abi: abi, decl_len: 0u64 },
                                     false -> {
                                         decls_out[write_index] = decl;
@@ -2819,7 +2873,8 @@ public machine aarch64_machine_effect_catalog(
                 }
             },
             false -> Aarch64EffectCatalogBuildResult { err: EFF_ERR_NONE, abi: abi, decl_len: write_index }
-        }
+        };
+        outcome
     }
 }
 
@@ -2827,10 +2882,10 @@ machine size_knowledge_valid(
     size: |fe|::SizeKnowledge
 ) -> bool8 {
     let min_aligned: bool8 = (size.minimum_bytes % 4u16) == 0u16;
-    transition size.kind == |fe|::SIZE_EXACT {
+    let outcome: bool8 = match size.kind == |fe|::SIZE_EXACT {
         true -> size.has_maximum && size.minimum_bytes == size.maximum_bytes && size.minimum_bytes > 0u16 && min_aligned,
         false -> {
-            transition size.kind == |fe|::SIZE_ENCODER_RESOLVED {
+            match size.kind == |fe|::SIZE_ENCODER_RESOLVED {
                 true -> {
                     match size.has_maximum {
                         true -> min_aligned && size.maximum_bytes >= size.minimum_bytes && size.maximum_bytes > 0u16 && (size.maximum_bytes % 4u16) == 0u16,
@@ -2840,7 +2895,8 @@ machine size_knowledge_valid(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine size_knowledge_eq(
@@ -2890,10 +2946,10 @@ public machine validate_aarch64_machine_effect_catalog(
     decls: @[MachineEffectDecl]
 ) -> Aarch64EffectCatalogValidationResult {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, constraints_arch);
-    transition input_err != EFF_ERR_NONE {
+    let outcome: Aarch64EffectCatalogValidationResult = match input_err != EFF_ERR_NONE {
         true -> Aarch64EffectCatalogValidationResult { err: input_err, bad_index: 0u64, bad_semantic: 0u16 },
         false -> {
-            transition decls.length == 0u64 {
+            match decls.length == 0u64 {
                 true -> Aarch64EffectCatalogValidationResult {
                         err: EFF_ERR_EMPTY_CATALOG,
                         bad_index: 0u64,
@@ -2902,7 +2958,8 @@ public machine validate_aarch64_machine_effect_catalog(
                 false -> validate_loop(target, decls, 0u64, 0u16)
             }
         }
-    }
+    };
+    outcome
 
     machine validate_loop(
         target: |tp|::NativeTarget,
@@ -2911,12 +2968,13 @@ public machine validate_aarch64_machine_effect_catalog(
         previous_semantic: u16
     ) -> Aarch64EffectCatalogValidationResult
         requires entry_index <= decls.length
-        terminates by decls.length - entry_index {
-        transition entry_index < decls.length {
+        terminates by decls.length - entry_index
+    {
+        let outcome: Aarch64EffectCatalogValidationResult = match entry_index < decls.length {
             true -> {
                 let decl: MachineEffectDecl = decls[entry_index];
                 let row_err: u8 = validate_single_row(target, decl, entry_index, previous_semantic);
-                transition row_err != EFF_ERR_NONE {
+                match row_err != EFF_ERR_NONE {
                     true -> Aarch64EffectCatalogValidationResult {
                             err: row_err,
                             bad_index: entry_index,
@@ -2926,7 +2984,8 @@ public machine validate_aarch64_machine_effect_catalog(
                 }
             },
             false -> Aarch64EffectCatalogValidationResult { err: EFF_ERR_NONE, bad_index: 0u64, bad_semantic: 0u16 }
-        }
+        };
+        outcome
     }
 
     machine validate_single_row(
@@ -2935,14 +2994,15 @@ public machine validate_aarch64_machine_effect_catalog(
         entry_index: u64,
         previous_semantic: u16
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             decl.err != EFF_ERR_NONE -> EFF_ERR_STRUCTURAL,
             decl.semantic == 0u16 || decl.semantic > MSEM_MAX_SUPPORTED -> EFF_ERR_TARGET_SEMANTIC_MISMATCH,
             entry_index > 0u64 && decl.semantic <= previous_semantic -> EFF_ERR_UNSORTED_OR_DUPLICATE,
             !size_knowledge_valid(decl.size) -> EFF_ERR_INVALID_SIZE_BOUNDS,
             !decl_effects_consistent(decl) -> EFF_ERR_EFFECT_INCONSISTENCY,
             _ -> check_canonical_agreement(target, decl)
-        }
+        };
+        outcome
     }
 
     machine check_canonical_agreement(
@@ -2956,9 +3016,10 @@ public machine validate_aarch64_machine_effect_catalog(
             decl.memory == MEM_WRITE_POINTER,
             decl.effects.memory_bytes
         );
-        match decl_matches_canonical(decl, canonical) {
+        let outcome: u8 = match decl_matches_canonical(decl, canonical) {
             true -> EFF_ERR_NONE,
             false -> EFF_ERR_TARGET_SEMANTIC_MISMATCH
-        }
+        };
+        outcome
     }
 }

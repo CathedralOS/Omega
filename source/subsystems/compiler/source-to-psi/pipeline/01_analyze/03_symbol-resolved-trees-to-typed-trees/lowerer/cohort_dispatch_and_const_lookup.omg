@@ -34,15 +34,16 @@ machine linear_const_scan(
     cursor: u64
 ) -> ConstLookupOutcome
     requires cursor <= typed_const_symbols.length
-    terminates by typed_const_symbols.length - cursor {
-    transition cursor == typed_const_symbols.length {
+    terminates by typed_const_symbols.length - cursor
+{
+    let outcome: ConstLookupOutcome = match cursor == typed_const_symbols.length {
         true -> ConstLookupOutcome {
                 found: false,
                 handle_index: 0u64,
                 used_ordinal_fast_path: false
             },
         false -> {
-            transition typed_const_symbols[cursor] == target_symbol {
+            match typed_const_symbols[cursor] == target_symbol {
                 true -> ConstLookupOutcome {
                         found: true,
                         handle_index: cursor,
@@ -51,7 +52,8 @@ machine linear_const_scan(
                 false -> linear_const_scan(typed_const_symbols, target_symbol, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lower_const_initializer_evidence`: checks the 1:1 lockstep ordinal
@@ -79,7 +81,8 @@ public machine plan_cohort_machine_dispatch(
     machine_frontier: u64,
     completed_count: u64
 ) -> CohortMachineDispatchPlan
-    requires machine_frontier <= total_machines {
+    requires machine_frontier <= total_machines
+{
     let new_count: u64 = total_machines - machine_frontier;
     transition completed_count == 0u64 || machine_frontier == 0u64 {
         true -> CohortMachineDispatchPlan {
@@ -105,8 +108,9 @@ machine count_erased_before_loop(
 ) -> u64
     requires cursor <= proof_calls.length
     requires accumulator <= cursor
-    terminates by proof_calls.length - cursor {
-    transition cursor < proof_calls.length {
+    terminates by proof_calls.length - cursor
+{
+    let outcome: u64 = match cursor < proof_calls.length {
         false -> accumulator,
         true -> {
             let row: ProofOutputCallRow = proof_calls[cursor];
@@ -117,7 +121,8 @@ machine count_erased_before_loop(
             };
             count_erased_before_loop(proof_calls, machine_symbol, state_symbol, statement_index, cursor + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lower_evidence_forwarding`: subtracts prior erased proof-output calls
@@ -129,12 +134,13 @@ public machine compute_evidence_forwarding_index(
     statement_index: u64
 ) -> u64 {
     let erased: u64 = count_erased_before_loop(proof_calls, machine_symbol, state_symbol, statement_index, 0u64, 0u64);
-    transition erased >= statement_index {
+    let outcome: u64 = match erased >= statement_index {
         true -> 0u64,
         false -> {
             statement_index - erased
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `check_static_value_shadowing`: refuses missing declarations and
@@ -144,15 +150,16 @@ public machine check_static_value_shadowing_overlap(
     is_const_or_value_param: bool8,
     bound_is_universe_sort: bool8
 ) -> u8 {
-    transition !has_parameter_decl {
+    let outcome: u8 = match !has_parameter_decl {
         true -> SHADOW_ERR_MISSING_DECL,
         false -> {
-            transition !is_const_or_value_param || bound_is_universe_sort {
+            match !is_const_or_value_param || bound_is_universe_sort {
                 true -> SHADOW_ALLOW,
                 false -> SHADOW_ERR_CONFLICT
             }
         }
-    }
+    };
+    outcome
 }
 
 public const SYM_KIND_OTHER: u8 = 0u8;
@@ -171,7 +178,7 @@ public machine classify_const_call_target_probe(
     target_is_valid: bool8,
     symbol_kind: u8
 ) -> u8 {
-    transition !target_is_valid {
+    let outcome: u8 = match !target_is_valid {
         true -> CONST_CALL_PROBE_NONE,
         false ->
             match symbol_kind == SYM_KIND_STATE {
@@ -182,7 +189,8 @@ public machine classify_const_call_target_probe(
                         false -> CONST_CALL_PROBE_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data TypeJoinEntry [copy] {
@@ -207,8 +215,9 @@ machine scan_type_join_entries(
     requires cursor <= entries.length
     requires cursor != 0u64 || chosen.type_handle == 0u32
     requires identity_queries <= cursor
-    terminates by entries.length - cursor {
-    transition cursor == entries.length {
+    terminates by entries.length - cursor
+{
+    let outcome: TypeJoinOutcome = match cursor == entries.length {
         true -> TypeJoinOutcome {
                 agreed: chosen.type_handle != 0u32,
                 chosen_type_handle: chosen.type_handle,
@@ -217,7 +226,7 @@ machine scan_type_join_entries(
         false -> {
             let entry: TypeJoinEntry = entries[cursor];
             let next_index: u64 = cursor + 1u64;
-            transition {
+            match {
                 !entry.present && !require_all_present -> scan_type_join_entries(entries, require_all_present, next_index, chosen, identity_queries),
                 !entry.present || entry.type_handle == 0u32 -> TypeJoinOutcome { identity_queries: identity_queries, .. },
                 chosen.type_handle == 0u32 -> scan_type_join_entries(entries, require_all_present, next_index, entry, identity_queries),
@@ -228,14 +237,15 @@ machine scan_type_join_entries(
                         true -> 2u64,
                         false -> identity_queries + 1u64
                     };
-                    transition chosen.normalized_identity == entry.normalized_identity {
+                    match chosen.normalized_identity == entry.normalized_identity {
                         true -> scan_type_join_entries(entries, require_all_present, next_index, chosen, next_queries),
                         false -> TypeJoinOutcome { identity_queries: next_queries, .. }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `constant_initializers::infer_expression_type` for `ArrayLiteral` and

@@ -28,17 +28,18 @@ public machine finite(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> false,
         false -> {
             let test: Test = read(tables, resolved, typed, subject, condition, arms);
-            transition {
+            match {
                 test.expected == 0 -> false,
                 test.rest.arena_index == 0 -> true,
                 _ -> finite(tables, resolved, typed, subject, test.rest, arms, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -57,7 +58,7 @@ public machine read(
         false -> pair
     };
     let invalid: Test = Test { .. };
-    transition {
+    let outcome: Test = match {
         slot >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot)) -> invalid,
         conjunction && (pair.right >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, pair.right))) -> invalid,
         !equality.valid || !(equality.operator in |exprs|::BinaryOperator::Equal) -> invalid,
@@ -67,7 +68,7 @@ public machine read(
             let field: u32 = |types|::member_fields_get(typed, equality.left);
             let carrier: u32 = |types|::expr_types_get(typed, equality.left);
             let expected: u32 = |types|::expr_types_get(typed, equality.right);
-            transition {
+            match {
                 field == 0 || field > resolved.symbol_count || field as u64 > resolved.symbol_kind.length || |symbols|::symbol_kind_get(resolved, (field - 1) as u64) != |symbols|::KIND_FIELD ->
                     invalid,
                 conjunction && pair.left >= 4294967295u64 -> invalid,
@@ -79,7 +80,7 @@ public machine read(
                             },
                         false -> |rel|::PageHandle { .. }
                     };
-                    transition |exprs|::expr_nodes_get(@tables.expressions, equality.right) {
+                    match |exprs|::expr_nodes_get(@tables.expressions, equality.right) {
                         |exprs|::ExpressionNode::Boolean { value } if |types|::is_boolean_type(@typed.pool, carrier) && |types|::is_boolean_type(@typed.pool, expected) ->
                             Test {
                                 field: field,
@@ -93,7 +94,7 @@ public machine read(
                         |exprs|::ExpressionNode::Name { .. } if equality.right < resolved.expr_syms.length -> {
                             let variant: u32 = |symbols|::expr_syms_get(resolved, equality.right);
                             let id: u64 = variant as u64;
-                            transition variant != 0 && variant <= resolved.symbol_count && id <= typed.variant_owner.length && id <= typed.variant_arity.length
+                            match variant != 0 && variant <= resolved.symbol_count && id <= typed.variant_owner.length && id <= typed.variant_arity.length
                                     && |types|::variant_owner_get(typed, id - 1) <= resolved.symbol_count && |types|::variant_arity_get(typed, id - 1) == 0
                                     && |types|::case_matches_subject(typed, variant, carrier) {
                                 true -> Test {
@@ -112,7 +113,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projects_subject(
@@ -120,11 +122,11 @@ machine projects_subject(
     slot: u64,
     subject: |rel|::PageHandle
 ) -> bool8 {
-    transition |exprs|::expr_nodes_get(table, slot) {
+    let outcome: bool8 = match |exprs|::expr_nodes_get(table, slot) {
         |exprs|::ExpressionNode::Member { slot as member } if (member as u64) < table.member_expressions.length -> {
             let receiver: |rel|::PageHandle = |exprs|::expr_member_expressions_get(table, member as u64).receiver;
             let saved: u64 = |exprs|::expression_slot(table, receiver, subject.generation);
-            transition saved < slot {
+            match saved < slot {
                 false -> false,
                 true ->
                     match |exprs|::expr_nodes_get(table, saved) {
@@ -135,7 +137,8 @@ machine projects_subject(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // No equality ladder can enumerate more distinct values than it has
@@ -151,7 +154,7 @@ machine integer_test(
     rest: |rel|::PageHandle
 ) -> Test {
     let width: u32 = |types|::type_data_b(@typed.pool, carrier);
-    transition {
+    let outcome: Test = match {
         width == 0 || width >= 32 || width > 4294967295u32 - symbols || literal as u64 >= table.integer_expressions.length -> Test { .. },
         _ -> {
             let mask: u64 = |bits|::bit_width_mask_u64(width as u64);
@@ -175,5 +178,6 @@ machine integer_test(
                 false -> Test { .. }
             }
         }
-    }
+    };
+    outcome
 }

@@ -24,13 +24,14 @@ machine pack(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: Result = match index < blocks.length {
             false -> Result::Packed { count: write },
             true -> {
                 let start: u64 = blocks[index].instructions_start;
                 let length: u64 = blocks[index].instructions_len;
-                transition {
+                match {
                     start > instructions.length || length > instructions.length - start || write > instructions.length || length > instructions.length - write ->
                         Result::Invalid { block: index },
                     length == 0 -> {
@@ -50,7 +51,8 @@ machine pack(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine move_left(
@@ -60,13 +62,14 @@ machine pack(
         count: u64
     )
         requires to <= from && from <= rows.length && count <= rows.length - from
-        terminates by count {
-        transition count > 0 && to < from && from < rows.length {
+        terminates by count
+    {
+        match count > 0 && to < from && from < rows.length {
             true -> {
                 rows[to] = rows[from];
                 move_left(rows, from + 1, to + 1, count - 1)
             },
             false -> {}
-        }
+        };
     }
 }

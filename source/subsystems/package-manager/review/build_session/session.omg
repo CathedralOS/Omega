@@ -69,14 +69,15 @@ machine clear_slots(
     index: u64
 )
     requires count <= slots.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             slots[index] = SourceBindingSlot { bound: false, binding_id: 0u64 };
             clear_slots(slots, count, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine source_bindings_slice_size_for(
@@ -84,7 +85,7 @@ public machine source_bindings_slice_size_for(
     current_count: u64,
     package_count: u64
 ) -> bool8 {
-    match package_count > slots.length {
+    let outcome: bool8 = match package_count > slots.length {
         true -> false,
         _ -> {
             match current_count != package_count {
@@ -93,7 +94,8 @@ public machine source_bindings_slice_size_for(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine source_bindings_slice_set(
@@ -102,13 +104,14 @@ public machine source_bindings_slice_set(
     position: u64,
     binding_id: u64
 ) -> bool8 {
-    match active_count <= slots.length && position < active_count {
+    let outcome: bool8 = match active_count <= slots.length && position < active_count {
         true -> {
             slots[position] = SourceBindingSlot { bound: true, binding_id: binding_id };
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine source_bindings_slice_get(
@@ -116,7 +119,7 @@ public machine source_bindings_slice_get(
     active_count: u64,
     position: u64
 ) -> SourceBindingSlot {
-    match active_count <= slots.length && position < active_count {
+    transition active_count <= slots.length && position < active_count {
         true -> slots[position],
         _ -> SourceBindingSlot { bound: false, binding_id: 0u64 }
     }
@@ -136,7 +139,7 @@ public machine session_create(
 public machine session_require_open(
     session: @PackageBuildSession
 ) -> u8 {
-    match session.active {
+    transition session.active {
         true -> SESSION_OK,
         _ -> SESSION_ERR_CLOSED
     }
@@ -150,7 +153,7 @@ public machine session_reserve_occurrence(
     session: @mutable PackageBuildSession,
     host_create_ok: bool8
 ) -> ReserveOccurrenceResult {
-    match !session.active {
+    let outcome: ReserveOccurrenceResult = match !session.active {
         true -> ReserveOccurrenceResult { status: SESSION_ERR_CLOSED, occurrence_sequence: 0u64 },
         _ ->
             match session.next_occurrence == U64_MAX {
@@ -177,7 +180,8 @@ public machine session_reserve_occurrence(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `build_session.rs::close`: idempotent when already closed.
@@ -185,7 +189,7 @@ public machine session_close(
     session: @mutable PackageBuildSession,
     host_cleanup_ok: bool8
 ) -> u8 {
-    match !session.active {
+    let outcome: u8 = match !session.active {
         true -> SESSION_OK,
         _ ->
             match !host_cleanup_ok {
@@ -196,7 +200,8 @@ public machine session_close(
                     SESSION_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `build_session.rs::dispose`:
@@ -208,7 +213,7 @@ public machine session_dispose_preserving_primary(
     host_cleanup_ok: bool8
 ) -> u8 {
     let cleanup: u8 = session_close(session, host_cleanup_ok);
-    match primary_status != 0u8 {
+    transition primary_status != 0u8 {
         true -> primary_status,
         _ -> cleanup
     }

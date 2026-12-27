@@ -93,15 +93,17 @@ public machine review_slice_count_for(
         accumulator: u64
     ) -> u64
         requires limit <= reviews.length && index <= limit && accumulator <= index
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true ->
                 match reviews[index].package_id == package_id {
                     true -> scan(reviews, limit, package_id, index + 1u64, accumulator + 1u64),
                     _ -> scan(reviews, limit, package_id, index + 1u64, accumulator)
                 },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -124,15 +126,17 @@ public machine review_slice_occurrence(
         entry_index: u64
     ) -> OptReviewIndex
         requires limit <= reviews.length && entry_index <= limit
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        let outcome: OptReviewIndex = match entry_index < limit {
             true ->
                 match reviews[entry_index].package_id == package_id && reviews[entry_index].context.purpose == purpose {
                     true -> OptReviewIndex { found: true, index: entry_index },
                     _ -> scan(reviews, limit, package_id, purpose, entry_index + 1u64)
                 },
             _ -> OptReviewIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -153,15 +157,17 @@ public machine custody_entries_find(
         entry_index: u64
     ) -> OptReviewIndex
         requires limit <= entries.length && entry_index <= limit
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        let outcome: OptReviewIndex = match entry_index < limit {
             true ->
                 match entries[entry_index].package_id == package_id {
                     true -> OptReviewIndex { found: true, index: entry_index },
                     _ -> scan(entries, limit, package_id, entry_index + 1u64)
                 },
             _ -> OptReviewIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,8 +201,9 @@ public machine verify_selected_source_custody_slice(
         entry_index: u64
     ) -> CustodyVerifyResult
         requires count <= entries.length && entry_index <= scope_packages.length
-        terminates by scope_packages.length - entry_index {
-        transition entry_index < scope_packages.length {
+        terminates by scope_packages.length - entry_index
+    {
+        let outcome: CustodyVerifyResult = match entry_index < scope_packages.length {
             true -> {
                 let source_pkg: u32 = scope_packages[entry_index];
                 let hit: OptReviewIndex = custody_entries_find(entries, count, source_pkg);
@@ -239,6 +246,7 @@ public machine verify_selected_source_custody_slice(
                     source_package: 0u32,
                     phase: phase
                 }
-        }
+        };
+        outcome
     }
 }

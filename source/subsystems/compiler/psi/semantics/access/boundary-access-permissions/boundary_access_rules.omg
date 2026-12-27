@@ -36,8 +36,9 @@ machine inline_declaration_handle(
     index: u64
 ) -> u64
     requires index <= declarations.length
-    terminates by declarations.length - index {
-    match {
+    terminates by declarations.length - index
+{
+    transition {
         index == declarations.length -> 0u64,
         declarations[index].type_id == identity -> index + 1u64,
         _ -> inline_declaration_handle(declarations, identity, index + 1u64)
@@ -50,8 +51,9 @@ machine includes_identity(
     count: u64
 ) -> bool8
     requires count <= scheduled.length
-    terminates by count {
-    match {
+    terminates by count
+{
+    transition {
         count == 0u64 -> false,
         scheduled[count - 1u64] == identity -> true,
         _ -> includes_identity(scheduled, identity, count - 1u64)
@@ -66,8 +68,9 @@ machine enqueue_child(
     identity: u64
 ) -> u64
     requires count <= scheduled.length
-    ensures result <= scheduled.length {
-    match {
+    ensures result <= scheduled.length
+{
+    let outcome: u64 = match {
         count == 0u64 || identity == 0u64 -> count,
         includes_identity(@scheduled[..], identity, count) -> count,
         count == scheduled.length -> 0u64,
@@ -75,7 +78,8 @@ machine enqueue_child(
             scheduled[count] = identity;
             count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine inline_children(
@@ -84,8 +88,9 @@ machine inline_children(
     count: u64
 ) -> u64
     requires count <= scheduled.length
-    ensures result <= scheduled.length {
-    match {
+    ensures result <= scheduled.length
+{
+    let outcome: u64 = match {
         declaration.has_erased_lifetimes -> 0u64,
         declaration.shape_kind <= 1u64 && non_address_scalar(declaration.scalar_kind) -> count,
         declaration.shape_kind == 2u64 -> count,
@@ -95,7 +100,8 @@ machine inline_children(
             enqueue_child(scheduled, first, declaration.child_b)
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine check_scheduled_types(
@@ -105,8 +111,9 @@ machine check_scheduled_types(
     count: u64
 ) -> bool8
     requires cursor <= scheduled.length && count <= scheduled.length
-    terminates by scheduled.length - cursor {
-    match {
+    terminates by scheduled.length - cursor
+{
+    let outcome: bool8 = match {
         count == 0u64 -> false,
         cursor >= count -> true,
         _ -> {
@@ -119,7 +126,8 @@ machine check_scheduled_types(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // One entry per reachable identity suffices, including on cycles.
@@ -128,13 +136,14 @@ public machine inline_data_with_scratch(
     root: u64,
     scheduled: @mutable [u64]
 ) -> bool8 {
-    match root == 0u64 || scheduled.length == 0u64 {
+    let outcome: bool8 = match root == 0u64 || scheduled.length == 0u64 {
         true -> false,
         false -> {
             scheduled[0] = root;
             check_scheduled_types(declarations, scheduled, 0u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // AccessOperation: 0 = Read, 1 = Write, 2 = CompoundMutation
@@ -157,22 +166,23 @@ public machine classify_closed_boundary_arg_access(
     arg_shape_kind: u64,
     has_shared_mutation: bool8
 ) -> ClassifiedBoundaryAccess {
-    transition (arg_shape_kind >= 5u64 || formal_access >= 4u64) {
+    let outcome: ClassifiedBoundaryAccess = match (arg_shape_kind >= 5u64 || formal_access >= 4u64) {
         true -> ClassifiedBoundaryAccess { ok: false, operation: 0u64, is_borrowed_byte_view: false },
         false -> {
             let shared_can_write: bool8 = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
             let is_bytes: bool8 = arg_shape_kind == 2u64;
-            transition (formal_access == 2u64 && (!shared_can_write)) {
+            match (formal_access == 2u64 && (!shared_can_write)) {
                 true -> ClassifiedBoundaryAccess { ok: true, operation: 0u64, is_borrowed_byte_view: is_bytes },
                 false -> {
-                    transition (formal_access == 3u64) {
+                    match (formal_access == 3u64) {
                         true -> ClassifiedBoundaryAccess { ok: true, operation: 1u64, is_borrowed_byte_view: is_bytes },
                         false -> ClassifiedBoundaryAccess { ok: true, operation: 2u64, is_borrowed_byte_view: is_bytes }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_accesses::routed_bodies` partition range on sorted (boundary, body) rows.
@@ -191,16 +201,18 @@ machine routed_rows_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition (index >= rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match (index >= rows.length) {
         true -> true,
         false -> {
-            transition (rows[index - 1u64].boundary <= rows[index].boundary) {
+            match (rows[index - 1u64].boundary <= rows[index].boundary) {
                 false -> false,
                 true -> routed_rows_sorted_loop(rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine routed_rows_non_decreasing(
@@ -221,18 +233,19 @@ machine lower_bound_routed_loop(
     requires lo <= hi
     requires hi <= rows.length
     ensures result <= rows.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: u64 = match (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition (lo <= mid && mid < hi) {
+            match (lo <= mid && mid < hi) {
                 false -> lo,
                 true -> {
-                    transition (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
+                    match (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
                         false -> lo,
                         true -> {
-                            transition (rows[mid].boundary < target) {
+                            match (rows[mid].boundary < target) {
                                 true -> lower_bound_routed_loop(rows, target, mid + 1u64, hi),
                                 false -> lower_bound_routed_loop(rows, target, lo, mid)
                             }
@@ -241,7 +254,8 @@ machine lower_bound_routed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_routed_loop(
@@ -253,18 +267,19 @@ machine upper_bound_routed_loop(
     requires lo <= hi
     requires hi <= rows.length
     ensures result <= rows.length
-    terminates by hi - lo {
-    transition (lo >= hi) {
+    terminates by hi - lo
+{
+    let outcome: u64 = match (lo >= hi) {
         true -> lo,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition (lo <= mid && mid < hi) {
+            match (lo <= mid && mid < hi) {
                 false -> lo,
                 true -> {
-                    transition (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
+                    match (hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo) {
                         false -> lo,
                         true -> {
-                            transition (rows[mid].boundary <= target) {
+                            match (rows[mid].boundary <= target) {
                                 true -> upper_bound_routed_loop(rows, target, mid + 1u64, hi),
                                 false -> upper_bound_routed_loop(rows, target, lo, mid)
                             }
@@ -273,21 +288,23 @@ machine upper_bound_routed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine routed_bodies_range(
     rows: @[RoutedBodyRow],
     boundary: u64
 ) -> SliceRange {
-    transition (routed_rows_non_decreasing(rows)) {
+    let outcome: SliceRange = match (routed_rows_non_decreasing(rows)) {
         false -> SliceRange { start: 0u64, end: 0u64 },
         true -> {
             let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length);
             let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length);
             SliceRange { start: start, end: end }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_accesses::witness_supplies_root` with early return on extra uses.
@@ -307,18 +324,20 @@ machine scan_witness_ops_loop(
     from_formal: bool8
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition (index >= ops.length) {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match (index >= ops.length) {
         true -> from_formal,
         false -> {
             let operation: WitnessOpRow = ops[index];
             let next_from: bool8 = from_formal || (operation.is_move_from_formal && operation.result_place == root && operation.result_type_matches);
-            transition (operation.op_id != forward_op_id && operation.uses_root_outside_forward) {
+            match (operation.op_id != forward_op_id && operation.uses_root_outside_forward) {
                 true -> false,
                 false -> scan_witness_ops_loop(ops, forward_op_id, root, index + 1u64, next_from)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine witness_supplies_root_check(
@@ -332,15 +351,16 @@ public machine witness_supplies_root_check(
     ops: @[WitnessOpRow],
     any_other_terminator_uses_root: bool8
 ) -> bool8 {
-    transition (formal_place == root) {
+    let outcome: bool8 = match (formal_place == root) {
         true -> true,
         false -> {
-            transition (formal_owned && actual_owned && actual_place == root && actual_path_empty && (!any_other_terminator_uses_root)) {
+            match (formal_owned && actual_owned && actual_place == root && actual_path_empty && (!any_other_terminator_uses_root)) {
                 false -> false,
                 true -> scan_witness_ops_loop(ops, forward_op_id, root, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 public const FORMAL_ACCESS_OWNED: u64 = 0u64;
@@ -371,7 +391,8 @@ public machine inline_view_elements_admitted_with_scratch(
     target_access: u64,
     scheduled: @mutable [u64]
 ) -> bool8 {
-    match !is_element_view || !has_query || formal_access >= 4u64 || target_access >= 4u64 || formal_multiplicity > MULTIPLICITY_LINEAR || !element_shared_mutation_is_none {
+    let outcome: bool8 = match !is_element_view || !has_query || formal_access >= 4u64 || target_access >= 4u64 || formal_multiplicity > MULTIPLICITY_LINEAR
+            || !element_shared_mutation_is_none {
         true -> false,
         false -> {
             let direct_mut_slice: bool8 = !view_has_declared_access && formal_access == FORMAL_ACCESS_MUTABLE_BORROW && formal_multiplicity == MULTIPLICITY_UNRESTRICTED;
@@ -385,7 +406,8 @@ public machine inline_view_elements_admitted_with_scratch(
                 true -> inline_data_with_scratch(declarations, element_type_id, scheduled)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_accesses.rs` (`9c5499220b`, `33530268d7`, `3921e43d68`):
@@ -408,8 +430,9 @@ public machine is_read_only_compiler_primitive_boundary(
     sub_op: u8,
     has_attachment: bool8
 ) -> bool8
-    reaches none {
-    match has_attachment {
+    reaches none
+{
+    let outcome: bool8 = match has_attachment {
         true -> false,
         false ->
             match execution_kind {
@@ -421,5 +444,6 @@ public machine is_read_only_compiler_primitive_boundary(
                 6u8 -> sub_op <= CORE_EACH_OP_MAX,
                 _ -> false
             }
-    }
+    };
+    outcome
 }

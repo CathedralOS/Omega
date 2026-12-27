@@ -20,8 +20,9 @@ machine push_data_fields_to_type_stack_loop(
     requires field_offset <= fields_length
     requires stack_length <= pending_types.length
     ensures result <= pending_types.length
-    terminates by fields_length - field_offset {
-    transition field_offset < fields_length {
+    terminates by fields_length - field_offset
+{
+    let outcome: u64 = match field_offset < fields_length {
         false -> stack_length,
         true -> {
             let field: |demanded|::DataFieldRecord = data_fields[fields_start + field_offset];
@@ -43,7 +44,8 @@ machine push_data_fields_to_type_stack_loop(
                 next_stack
             )
         }
-    }
+    };
+    outcome
 }
 
 machine scan_zeroed_type_domains_loop(
@@ -79,8 +81,9 @@ machine scan_zeroed_type_domains_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires stack_length <= pending_zero_types.length
-    terminates by remaining_steps {
-    transition stack_length > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    match stack_length > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
@@ -276,7 +279,7 @@ machine scan_zeroed_type_domains_loop(
                     }
             }
         }
-    }
+    };
 }
 
 machine scan_zeroed_type_domains(
@@ -309,7 +312,8 @@ machine scan_zeroed_type_domains(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     match root_type == |demanded|::INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
@@ -350,7 +354,7 @@ machine scan_zeroed_type_domains(
                 max_steps
             )
         }
-    }
+    };
 }
 
 // Mirrors `DomainDemandCollector::scan_logical_input_type` (`CheckedShape` data fields).
@@ -388,8 +392,9 @@ machine scan_logical_input_type_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires stack_length <= pending_logical_types.length
-    terminates by remaining_steps {
-    transition stack_length > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    match stack_length > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
@@ -579,7 +584,7 @@ machine scan_logical_input_type_loop(
                     }
             }
         }
-    }
+    };
 }
 
 machine scan_logical_input_type(
@@ -613,7 +618,8 @@ machine scan_logical_input_type(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     match root_type == |demanded|::INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
@@ -652,5 +658,5 @@ machine scan_logical_input_type(
                 max_steps
             )
         }
-    }
+    };
 }

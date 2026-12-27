@@ -21,7 +21,8 @@ public trait RestrictedBuildGrantsTests {
 public data TestFn = machine(bufs: @mutable GrantTestBufs) crashes? Trap;
 
 public machine with_grant_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: GrantTestBufs;
     Test(@mutable bufs);
 }
@@ -29,7 +30,8 @@ public machine with_grant_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -45,14 +47,15 @@ machine copy_bytes_at(
     index: u64
 )
     requires offset <= 96u64, source.length <= 96u64 - offset, index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             destination[offset + index] = source[index];
             copy_bytes_at(destination, offset, source, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.
@@ -60,7 +63,8 @@ public machine test_upsert_and_blake3_phase_keys(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable comp_id: [u8; 32];
     comp_id[0] = 0x11u8;
     mutable prog_id: [u8; 32];
@@ -108,7 +112,8 @@ public machine test_occurrence_build_grants(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.sections[0] = |rbg|::SectionOriginMatch {
         match_count: 1,
         package_name_id: 7,
@@ -153,7 +158,8 @@ public machine test_decision_document_parsing(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|rbg|::review_doc_format_valid("header\n"));
     require_true(!|rbg|::review_doc_format_valid("header"));
     require_true(!|rbg|::review_doc_format_valid("header\r\n"));
@@ -188,7 +194,8 @@ public machine test_merge_sorted_requests(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable k1: [u8; 32];
     k1[0] = 1u8;
     mutable k2: [u8; 32];
@@ -236,8 +243,9 @@ machine bytes_eq_loop(
     byte_index: u64
 ) -> bool8
     requires left.length == right.length, byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true -> {
             let left_byte: u8 = left[byte_index];
@@ -247,7 +255,8 @@ machine bytes_eq_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq(
@@ -267,14 +276,15 @@ machine write_slice_at(
     index: u64
 )
     requires offset <= destination.length, source.length <= destination.length - offset, index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[offset + index] = source[index];
             write_slice_at(destination, offset, source, index + 1u64)
         }
-    }
+    };
 }
 
 // Test 5: Full `review-build.txt` render & streaming decision recovery (positive & negative twins).
@@ -282,7 +292,8 @@ public machine test_review_document_render_and_decisions_round_trip(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable k1: [u8; 32];
     k1[0] = 0x01u8;
     mutable k2: [u8; 32];
@@ -401,19 +412,21 @@ machine upsert_descending_evens(
     count: u64
 ) -> |rbg|::UpsertResult
     requires count <= rows.length && count <= 100u64 && cur_len <= count && step <= count
-    terminates by count - step {
-    transition step < count {
+    terminates by count - step
+{
+    let selected_outcome: |rbg|::UpsertResult = match step < count {
         false -> |rbg|::UpsertResult { err: |rbg|::GRANT_OK, new_len: cur_len },
         true -> {
             // Insert descending even keys: 48, 46, ..., 2 -> exercises binary search + shift on every step.
             let tag: u8 = ((count - step) * 2u64) as u8;
             let outcome: |rbg|::UpsertResult = |rbg|::upsert_request_slice(rows, cur_len, make_key32(tag), 1000u64 + (tag as u64));
-            transition outcome.err == |rbg|::GRANT_OK && outcome.new_len <= count {
+            match outcome.err == |rbg|::GRANT_OK && outcome.new_len <= count {
                 true -> upsert_descending_evens(rows, outcome.new_len, step + 1u64, count),
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine fill_incoming_rows(
@@ -422,8 +435,9 @@ machine fill_incoming_rows(
     count: u64
 )
     requires count <= rows.length && count <= 100u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             // Strictly ascending keys 1, 2, ..., 24 (overlaps 12 even keys 2..24 with incoming-wins hash 9000 + tag).
@@ -431,7 +445,7 @@ machine fill_incoming_rows(
             rows[index] = |rbg|::RequestRow { key: make_key32(tag), text_hash: 9000u64 + (tag as u64) };
             fill_incoming_rows(rows, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_sections(
@@ -440,8 +454,9 @@ machine fill_sections(
     count: u64
 )
     requires count <= sections.length && count <= 64u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             sections[index] = |rbg|::SectionOriginMatch {
@@ -452,7 +467,7 @@ machine fill_sections(
             };
             fill_sections(sections, index + 1u64, count)
         }
-    }
+    };
 }
 
 // Test 6: Unbounded slice-backed upsert (>16 rows), merge (>16 -> 36 rows), and deployment selection (>8 deployments).
@@ -460,7 +475,8 @@ public machine test_unbounded_grant_upsert_merge_and_deployment_selection(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Upsert 24 descending even keys (> MAX_REQUEST_ROWS = 16).
     mutable existing: [|rbg|::RequestRow; 24];
     let up_res: |rbg|::UpsertResult = upsert_descending_evens(@mutable existing[..], 0u64, 0u64, 24u64);
@@ -516,7 +532,8 @@ public machine test_review_render_and_recover_atomicity(
     bufs: @mutable GrantTestBufs
 )
     satisfies RestrictedBuildGrantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let k1: [u8; 32] = make_key32(10u8);
     let k2: [u8; 32] = make_key32(20u8);
     let desc_pool: @[u8] = "run alpha\nrun beta";
@@ -532,7 +549,7 @@ public machine test_review_render_and_recover_atomicity(
     let full_res: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(@rows[..], desc_pool, @accepted[..], @mutable full_doc[..]);
     let full_len: u64 = full_res.written;
     require_true(full_res.err == |rbg|::GRANT_OK);
-    transition full_len > 64u64 && full_len <= full_doc.length {
+    match full_len > 64u64 && full_len <= full_doc.length {
         false -> {
             crash Trap;
         },
@@ -587,5 +604,5 @@ public machine test_review_render_and_recover_atomicity(
             );
             require_true(tamp_small.err == |rbg|::ERR_FINDINGS_CHANGED && tamp_small.accepted_count == 0u64 && one_slot[0u64][0u64] == 0xEEu8);
         }
-    }
+    };
 }

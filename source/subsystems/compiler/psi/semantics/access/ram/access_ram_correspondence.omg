@@ -96,15 +96,16 @@ public machine check_access_reference_gate(
     ref_type: AccessTypeRow,
     source_access: u8
 ) -> u8 {
-    transition ref_type.type_id == NO_TYPE_ID || ref_type.child_type == NO_TYPE_ID || ref_type.shape != AR_SHAPE_REFERENCE {
+    let outcome: u8 = match ref_type.type_id == NO_TYPE_ID || ref_type.child_type == NO_TYPE_ID || ref_type.shape != AR_SHAPE_REFERENCE {
         true -> CORR_BAD_REF_ACCESS,
         false -> {
-            transition access_admits_borrow(ref_type.access, source_access) {
+            match access_admits_borrow(ref_type.access, source_access) {
                 true -> CORR_OK,
                 false -> CORR_BAD_REF_ACCESS
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access_ram_plan_correspondence` single-fragment scalar descriptor check.
@@ -113,13 +114,13 @@ public machine check_scalar_descriptor_encoding(
     source_byte_offset: u64,
     source_width_bits: u16
 ) -> bool8 {
-    transition !field.has_descriptor {
+    let outcome: bool8 = match !field.has_descriptor {
         true -> true,
         false -> {
-            transition field.desc_fragment_count != 1u8 {
+            match field.desc_fragment_count != 1u8 {
                 true -> false,
                 false -> {
-                    transition source_byte_offset > 2305843009213693951u64 {
+                    match source_byte_offset > 2305843009213693951u64 {
                         true -> false,
                         false -> {
                             let expected_bit_offset: u64 = source_byte_offset * 8u64;
@@ -130,7 +131,8 @@ public machine check_scalar_descriptor_encoding(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Dense catalogs are indexed directly. Other catalogs keep Rust's
@@ -140,7 +142,8 @@ machine dense_types(
     position: u64
 ) -> bool8
     requires position <= types.length
-    terminates by types.length - position {
+    terminates by types.length - position
+{
     transition {
         position == types.length -> true,
         types[position].type_id != position + 1u64 -> false,
@@ -155,7 +158,8 @@ machine type_handle(
     position: u64
 ) -> u64
     requires position <= types.length
-    terminates by types.length - position {
+    terminates by types.length - position
+{
     transition {
         type_id == NO_TYPE_ID || position == types.length -> 0u64,
         dense && type_id > types.length -> 0u64,
@@ -172,7 +176,8 @@ machine unique_schema_field(
     selected: u64
 ) -> u64
     requires position <= fields.length
-    terminates by fields.length - position {
+    terminates by fields.length - position
+{
     transition {
         position == fields.length -> selected,
         fields[position].erased || fields[position].identity != identity -> unique_schema_field(fields, identity, position + 1u64, selected),
@@ -195,16 +200,17 @@ machine resolve_region_resident(
     observation: u8,
     remaining: u64
 ) -> RegionResident
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: RegionResident = match {
         remaining == 0u64 || observation > OBS_ATOMIC -> RegionResident::Invalid,
         _ -> {
             let handle: u64 = type_handle(types, dense, current, 0u64);
-            transition {
+            match {
                 handle == 0u64 || handle > types.length -> RegionResident::Invalid,
                 _ -> {
                     let row: AccessTypeRow = types[handle - 1u64];
-                    transition {
+                    match {
                         row.shape == AR_SHAPE_FIXED_ARRAY && row.array_len != 0u64 ->
                             resolve_region_resident(types, dense, row.child_type, observation, remaining - 1u64),
                         row.shape == AR_SHAPE_PRIMITIVE_SCALAR -> RegionResident::Scalar,
@@ -215,7 +221,8 @@ machine resolve_region_resident(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data FieldResult [copy] {
@@ -227,7 +234,7 @@ machine scalar_correspondence(
     source: SchemaFieldRow,
     field: PlanFieldRow
 ) -> FieldResult {
-    transition {
+    let outcome: FieldResult = match {
         source.scalar_byte_width == 0u16 || source.scalar_byte_width > 8191u16 -> FieldResult::Rejected { status: CORR_BAD_SCALAR_ENCODING },
         _ -> {
             let width: u16 = source.scalar_byte_width * 8u16;
@@ -246,7 +253,8 @@ machine scalar_correspondence(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_correspondence(
@@ -255,7 +263,7 @@ machine field_correspondence(
     source: SchemaFieldRow,
     field: PlanFieldRow
 ) -> FieldResult {
-    transition {
+    let outcome: FieldResult = match {
         !field.has_region -> scalar_correspondence(source, field),
         source.byte_offset != field.region_byte_offset || source.byte_length != field.region_byte_length ->
             FieldResult::Rejected { status: CORR_REGION_MISMATCH },
@@ -278,7 +286,8 @@ machine field_correspondence(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine access_ram_plan_correspondence(
@@ -325,14 +334,15 @@ machine check_ram_plan(
     write_fields: bool8,
     output: @mutable [FieldCorrRow]
 ) -> PlanCorrResult {
-    transition {
+    let outcome: PlanCorrResult = match {
         plan_schema == NO_TYPE_ID || plan_schema != source_schema || source_contains_access_carrier ->
             PlanCorrResult { status: CORR_SCHEMA_MISMATCH, field_count: 0u64 },
         _ -> {
             let dense: bool8 = has_region(plan_fields, 0u64) && dense_types(types, 0u64);
             check_fields(types, dense, schema_fields, plan_fields, write_fields, output, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 
     // Scalar-only plans need no type catalog scan.
     machine has_region(
@@ -340,7 +350,8 @@ machine check_ram_plan(
         position: u64
     ) -> bool8
         requires position <= fields.length
-        terminates by fields.length - position {
+        terminates by fields.length - position
+    {
         transition {
             position == fields.length -> false,
             fields[position].has_region && !fields[position].inaccessible -> true,
@@ -359,21 +370,22 @@ machine check_ram_plan(
         written: u64
     ) -> PlanCorrResult
         requires position <= plan_fields.length && written <= output.length
-        terminates by plan_fields.length - position {
-        transition {
+        terminates by plan_fields.length - position
+    {
+        let outcome: PlanCorrResult = match {
             position == plan_fields.length -> PlanCorrResult { status: CORR_OK, field_count: written },
             plan_fields[position].inaccessible -> check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written),
             _ -> {
                 let field: PlanFieldRow = plan_fields[position];
                 let handle: u64 = unique_schema_field(schema_fields, field.schema_field_identity, 0u64, 0u64);
-                transition {
+                match {
                     handle == 0u64 || handle > schema_fields.length -> PlanCorrResult { status: CORR_MISSING_UNIQUE_FIELD, field_count: 0u64 },
                     _ -> {
                         let result: FieldResult = field_correspondence(types, dense, schema_fields[handle - 1u64], field);
-                        transition result {
+                        match result {
                             FieldResult::Rejected { status } -> PlanCorrResult { status: status, field_count: 0u64 },
                             FieldResult::Matched { field as matched } -> {
-                                transition {
+                                match {
                                     !write_fields -> check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written),
                                     written == output.length -> PlanCorrResult { status: CORR_BAD_SCALAR_ENCODING, field_count: 0u64 },
                                     _ -> {
@@ -386,6 +398,7 @@ machine check_ram_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -14,7 +14,7 @@ machine write_structural_types(
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
             && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES && input.requirement_list_count <= input.structural_type_count {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
@@ -27,7 +27,8 @@ machine write_structural_types(
             };
             |codec_bytes|::WriteResult { ok: s1 == |decl_err|::CODEC_OK, next_pos: writer.offset }
         }
-    }
+    };
+    outcome
 
     machine write_fields(
         input: @|canon|::CanonicalPublishInput,
@@ -39,8 +40,9 @@ machine write_structural_types(
         offset: u64
     ) -> u8
         requires offset <= count, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: u8 = match offset == count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
                 let index: u64 = first + offset;
@@ -70,7 +72,8 @@ machine write_structural_types(
                     false -> st
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_cases(
@@ -83,15 +86,16 @@ machine write_structural_types(
         offset: u64
     ) -> u8
         requires offset <= count, first <= input.structural_case_count, count <= input.structural_case_count - first, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: u8 = match offset == count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
                 let index: u64 = first + offset;
                 let third: |canon|::PublishedStructuralCase = input.structural_cases[index];
                 let ff: u64 = third.first_field;
                 let fc: u64 = third.field_count;
-                transition ff <= input.structural_field_count && fc <= input.structural_field_count - ff {
+                match ff <= input.structural_field_count && fc <= input.structural_field_count - ff {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
                         let cid: u32 = scratch.structural_case_id_idx[index];
@@ -107,7 +111,8 @@ machine write_structural_types(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_record(
@@ -118,8 +123,9 @@ machine write_structural_types(
         spec: |canon|::PublishedStructuralTypeSpec,
         application: u32
     ) -> u8
-        requires input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
-        transition {
+        requires input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+    {
+        let outcome: u8 = match {
             spec.first_field > input.structural_field_count || spec.field_count > input.structural_field_count - spec.first_field ->
                 |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
             spec.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT && application == 0 -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -132,7 +138,8 @@ machine write_structural_types(
                     false -> status
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Recheck the exact range at publication because callers can also
@@ -145,7 +152,7 @@ machine write_structural_types(
         writer: @mutable |decl_wire|::WireWriter,
         index: u64
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             index >= input.requirement_lists.length -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
             _ -> {
                 let start: u64 = match index == 0 {
@@ -153,7 +160,7 @@ machine write_structural_types(
                     false -> input.requirement_lists[index - 1].end
                 };
                 let end: u64 = input.requirement_lists[index].end;
-                transition {
+                match {
                     start >= end || end > input.requirement_bytes.length -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
                         let bytes: @[u8] = @input.requirement_bytes[start..end];
@@ -164,7 +171,8 @@ machine write_structural_types(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_types(
@@ -176,8 +184,9 @@ machine write_structural_types(
         list: u64
     ) -> u8
         requires type_index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-        terminates by input.structural_type_count - type_index {
-        transition {
+        terminates by input.structural_type_count - type_index
+    {
+        let outcome: u8 = match {
             type_index == input.structural_type_count && list != input.requirement_list_count -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
             type_index == input.structural_type_count -> |decl_err|::CODEC_OK,
             _ -> {
@@ -240,19 +249,20 @@ machine write_structural_types(
                             _ -> |decl_err|::CODEC_ERR_INVALID_TAG
                         }
                 };
-                transition {
+                match {
                     s1 != |decl_err|::CODEC_OK -> s1,
                     !gated -> walk_types(input, scratch, semantic_out, writer, type_index + 1, list),
                     _ -> {
                         let tail: u8 = write_requirements(input, scratch, semantic_out, writer, list);
-                        transition tail == |decl_err|::CODEC_OK {
+                        match tail == |decl_err|::CODEC_OK {
                             true -> walk_types(input, scratch, semantic_out, writer, type_index + 1, list + 1),
                             false -> tail
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -262,7 +272,7 @@ machine write_structural_referents(
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -277,7 +287,8 @@ machine write_structural_referents(
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_referents(
         input: @|canon|::CanonicalPublishInput,
@@ -287,8 +298,9 @@ machine write_structural_referents(
         ref_index: u64
     ) -> u8
         requires ref_index <= input.structural_referent_count, input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS
-        terminates by input.structural_referent_count - ref_index {
-        transition ref_index == input.structural_referent_count {
+        terminates by input.structural_referent_count - ref_index
+    {
+        let outcome: u8 = match ref_index == input.structural_referent_count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
                 let spec: |canon|::PublishedStructuralReferentSpec = input.structural_referents[ref_index];
@@ -299,7 +311,8 @@ machine write_structural_referents(
                     false -> state
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -309,7 +322,7 @@ machine write_structural_domains(
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
+    let outcome: |codec_bytes|::WriteResult = match input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
             && input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES && offset <= |canon|::CANONICAL_MAX_SEMANTIC_BYTES {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
@@ -325,7 +338,8 @@ machine write_structural_domains(
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_domain_routes(
         input: @|canon|::CanonicalPublishInput,
@@ -336,8 +350,9 @@ machine write_structural_domains(
         out: @mutable [|sdomain|::EstablishmentRouteWire]
     )
         requires offset <= count, count <= out.length, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        match offset == count {
             true -> {},
             _ -> {
                 let index: u64 = first + offset;
@@ -348,7 +363,7 @@ machine write_structural_domains(
                 };
                 collect_domain_routes(input, scratch, first, count, offset + 1u64, out)
             }
-        }
+        };
     }
 
     machine walk_domains(
@@ -359,8 +374,9 @@ machine write_structural_domains(
         domain_index: u64
     ) -> u8
         requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES
-        terminates by input.structural_domain_count - domain_index {
-        transition domain_index < input.structural_domain_count {
+        terminates by input.structural_domain_count - domain_index
+    {
+        let outcome: u8 = match domain_index < input.structural_domain_count {
             false -> |decl_err|::CODEC_OK,
             true -> {
                 let spec: |canon|::PublishedStructuralDomainSpec = input.structural_domains[domain_index];
@@ -380,7 +396,7 @@ machine write_structural_domains(
                     true -> spec.route_count,
                     false -> 0u64
                 };
-                transition p_start <= input.domain_prereq_count && p_count <= input.domain_prereq_count - p_start && r_start <= input.domain_route_count
+                match p_start <= input.domain_prereq_count && p_count <= input.domain_prereq_count - p_start && r_start <= input.domain_route_count
                         && r_count <= input.domain_route_count - r_start && r_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES {
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> {
@@ -407,7 +423,8 @@ machine write_structural_domains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -417,7 +434,7 @@ machine write_native_layouts(
     semantic_out: @mutable [u8],
     offset: u64
 ) -> |codec_bytes|::WriteResult {
-    transition input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
+    let outcome: |codec_bytes|::WriteResult = match input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::writer_new();
@@ -429,7 +446,8 @@ machine write_native_layouts(
             };
             |codec_bytes|::WriteResult { ok: s1 == |decl_err|::CODEC_OK, next_pos: writer.offset }
         }
-    }
+    };
+    outcome
 
     // Every declared field has a layout identity, including erased
     // fields. The layout encoder decides which fields need storage.
@@ -442,8 +460,9 @@ machine write_native_layouts(
         out: @mutable [|layout|::NativeNominalField]
     )
         requires offset <= count, count <= out.length, first <= input.structural_field_count, count <= input.structural_field_count - first, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        match offset == count {
             true -> {},
             _ -> {
                 let index: u64 = first + offset;
@@ -453,7 +472,7 @@ machine write_native_layouts(
                 };
                 collect_record_fields(input, scratch, first, count, offset + 1u64, out)
             }
-        }
+        };
     }
 
     machine walk_records(
@@ -464,8 +483,9 @@ machine write_native_layouts(
         type_index: u64
     ) -> u8
         requires type_index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
-        terminates by input.structural_type_count - type_index {
-        transition type_index == input.structural_type_count {
+        terminates by input.structural_type_count - type_index
+    {
+        let outcome: u8 = match type_index == input.structural_type_count {
             true -> |decl_err|::CODEC_OK,
             _ -> {
                 let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[type_index];
@@ -493,6 +513,7 @@ machine write_native_layouts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

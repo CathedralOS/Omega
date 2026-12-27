@@ -26,7 +26,7 @@ public machine emit(
     };
     let indexed: bool8 = arity > 0 || predicate.indices.count > 0;
     let kind: u8 = |types|::type_kind(@typed.pool, carrier);
-    transition {
+    let outcome: u32 = match {
         indexed && (predicate.facts.count != 0 || predicate.subject == 0 || !|types|::domain_arity_matches(typed, domain, arity)) -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, start, end, domain);
             |ir|::VALUE_NONE
@@ -42,7 +42,8 @@ public machine emit(
             };
             |ir|::append_inst(program, block, |ir|::OP_CAST, carrier, input, obligation, 0)
         }
-    }
+    };
+    outcome
 }
 
 // Give the same immutable bytes to checking and publication for either
@@ -55,14 +56,14 @@ machine byte_literal(
     input: u32
 ) -> bool8 {
     let id: u64 = input as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.insts.length -> false,
         _ -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             let first: u64 = row.arg_a as u64;
             let count: u64 = row.arg_b as u64;
             let start: u64 = program.literal_count;
-            transition {
+            match {
                 row.type_id != carrier -> false,
                 row.op == |ir|::OP_CONST_BYTES -> true,
                 // Keep each addition on the same carrier as a separate byte obligation.
@@ -82,7 +83,8 @@ machine byte_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Only the successful constructor commits the new literal span.
     machine collect(
@@ -94,20 +96,21 @@ machine byte_literal(
         offset: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let arg: u64 = first +| offset;
         let at: u64 = start +| offset;
-        transition {
+        let outcome: bool8 = match {
             offset == count -> true,
             arg >= program.args.length || at >= program.literal_bytes.length -> false,
             _ -> {
                 let value: u64 = |ir|::args_at(program, arg) as u64;
-                transition {
+                match {
                     value == 0 || value >= id || value > program.insts.length -> false,
                     _ -> {
                         let element: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
                         let byte: u64 = element.imm_u64;
-                        transition byte <= 255 && element.op == |ir|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
+                        match byte <= 255 && element.op == |ir|::OP_CONST_UINT && element.type_id == |types|::TYPE_U8 {
                             false -> false,
                             true -> {
                                 let mut_slice_1: @mutable [u8] = |ir|::literal_bytes_mut_slice(program);
@@ -118,6 +121,7 @@ machine byte_literal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

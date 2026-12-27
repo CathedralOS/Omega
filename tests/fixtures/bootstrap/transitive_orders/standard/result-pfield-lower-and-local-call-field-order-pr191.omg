@@ -20,18 +20,35 @@ machine walk_topo(cap: u64, head: u64, st: StepState) -> u64
 {
     transition head >= st.tail {
         true -> head,
-        false -> match head == 0u64 {
-            true -> {
+        false -> walk_topo_advance(cap, head, st)
+    }
+
+    machine walk_topo_advance(cap: u64, head: u64, st: StepState) -> u64
+    requires head <= st.tail && st.tail <= cap
+    terminates by cap - head
+        requires head < st.tail { transition head == 0u64 {
+            true -> walk_topo_step_2(cap, head, st),
+            false -> walk_topo_step_3(cap, head, st)
+        }
+
+        machine walk_topo_step_2(cap: u64, head: u64, st: StepState) -> u64
+    requires head <= st.tail && st.tail <= cap
+    terminates by cap - head
+        requires head < st.tail
+            requires head == 0u64 {
                 let s1: StepState = advance_one(cap, true, st);
                 let s2: StepState = advance_one(cap, true, s1);
                 walk_topo(cap, head + 1u64, s2)
-            },
-            false -> {
+            }
+
+        machine walk_topo_step_3(cap: u64, head: u64, st: StepState) -> u64
+    requires head <= st.tail && st.tail <= cap
+    terminates by cap - head
+        requires head < st.tail
+            requires head > 0u64 {
                 let s0: StepState = StepState { ok: true, tail: st.tail };
                 walk_topo(cap, head + 1u64, s0)
-            }
-        }
-    }
+            } }
 }
 
 public machine main() -> u8 {

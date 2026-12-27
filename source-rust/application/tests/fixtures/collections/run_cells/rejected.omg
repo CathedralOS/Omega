@@ -10,20 +10,22 @@ machine reject_move<T>(
     second: ReadOnlyVacant
 ) -> RejectedRecovered<T>
     crashes? Trap {
-    transition initialize_cell::<T>(move first, move value) {
+    let outcome: RejectedRecovered<T> = match initialize_cell::<T>(move first, move value) {
         CellOutcome::Ready { view as live } -> after_init(move live, move second),
         CellOutcome::Rejected { returned } -> fail_init(move returned, move second)
-    }
+    };
+    outcome
 
     machine after_init(
         live: CellRun<T>,
         second: ReadOnlyVacant
     ) -> RejectedRecovered<T>
         crashes? Trap {
-        transition relocate_to_read_only::<T>(move live, move second) {
+        let outcome: RejectedRecovered<T> = match relocate_to_read_only::<T>(move live, move second) {
             CellOutcome::Rejected { returned } -> after_reject(move returned),
             CellOutcome::Ready { view } -> fail_ready(move view)
-        }
+        };
+        outcome
     }
 
     machine after_reject(
@@ -42,13 +44,14 @@ machine reject_move<T>(
         custody: ReadOnlyVacant
     ) -> RejectedRecovered<T>
         requires source.count == 1u64 {
-        match extract_cell::<T>(move source) {
+        let outcome: RejectedRecovered<T> = match extract_cell::<T>(move source) {
             CellExtraction::Moved { storage, value as recovered } -> RejectedRecovered {
                     first: move storage,
                     second: move custody,
                     value: move recovered
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_init(

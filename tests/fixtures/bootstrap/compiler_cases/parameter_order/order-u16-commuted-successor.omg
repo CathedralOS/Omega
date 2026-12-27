@@ -4,5 +4,5 @@ machine advance(position: u16, end: u16) -> u16 requires position < end {
 
 machine main() -> u8 {
     let next: u16 = advance(65534, 65535);
-    match next == 65535 { true -> 42, _ -> 7 }
+    transition next == 65535 { true -> 42, _ -> 7 }
 }

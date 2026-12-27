@@ -72,7 +72,8 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
@@ -80,18 +81,21 @@ machine match_bundled(
     path: @[u8],
     file: u8
 ) -> BundledFileResult
-    reaches none {
-    match bytes_eq(path, bundled_file_core_relative_path(file)) {
+    reaches none
+{
+    let outcome: BundledFileResult = match bytes_eq(path, bundled_file_core_relative_path(file)) {
         true -> BundledFileResult { found: true, file: file },
         false -> BundledFileResult { found: false, file: 0u8 }
-    }
+    };
+    outcome
 }
 
 public machine bundled_file_core_relative_path(
     file: u8
 ) -> @[u8]
-    reaches none {
-    match file {
+    reaches none
+{
+    transition file {
         0u8 -> "memory/access.omg",
         1u8 -> "concurrency/activation.omg",
         2u8 -> "hardware/assembly.omg",
@@ -154,7 +158,8 @@ public machine bundled_file_core_relative_path(
 public machine bundled_file_from_core_relative_path(
     path: @[u8]
 ) -> BundledFileResult
-    reaches none {
+    reaches none
+{
     transition path.length == 0u64 {
         true -> BundledFileResult { found: false, file: 0u8 },
         false -> lookup_nonempty(path)
@@ -164,15 +169,16 @@ public machine bundled_file_from_core_relative_path(
         path: @[u8]
     ) -> BundledFileResult
         requires path.length > 0u64
-        reaches none {
+        reaches none
+    {
         let none: BundledFileResult = BundledFileResult { found: false, file: 0u8 };
-        match path[0] {
+        let outcome: BundledFileResult = match path[0] {
             97u8 ->
                 match path.length {
                     20u64 -> match_bundled(path, BF_CORE_ALPHA_PRIMITIVES),
                     28u64 -> match_bundled(path, BF_CORE_TIME_AUTHORITY),
                     31u64 -> {
-                        transition {
+                        match {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_NETWORK_AUTHORITY)) ->
                                 BundledFileResult { found: true, file: BF_CORE_NETWORK_AUTHORITY },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_PROCESS_AUTHORITY)) ->
@@ -211,7 +217,7 @@ public machine bundled_file_from_core_relative_path(
                     22u64 -> match_bundled(path, BF_CORE_INTERRUPT),
                     24u64 -> match_bundled(path, BF_CORE_CODE_LAYOUT),
                     25u64 -> {
-                        transition {
+                        match {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_CACHE_MEMORY)) ->
                                 BundledFileResult { found: true, file: BF_CORE_CACHE_MEMORY },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_CODE_SEGMENT)) ->
@@ -232,7 +238,7 @@ public machine bundled_file_from_core_relative_path(
                     12u64 -> match_bundled(path, BF_CORE_NAT),
                     15u64 -> match_bundled(path, BF_CORE_EACH),
                     17u64 -> {
-                        transition {
+                        match {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_ACCESS)) -> BundledFileResult { found: true, file: BF_CORE_ACCESS },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_LAYOUT)) -> BundledFileResult { found: true, file: BF_CORE_LAYOUT },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_REGION)) -> BundledFileResult { found: true, file: BF_CORE_REGION },
@@ -241,7 +247,7 @@ public machine bundled_file_from_core_relative_path(
                         }
                     },
                     18u64 -> {
-                        transition {
+                        match {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_BACKING)) -> BundledFileResult { found: true, file: BF_CORE_BACKING },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_MEASURE)) -> BundledFileResult { found: true, file: BF_CORE_MEASURE },
                             _ -> none
@@ -261,7 +267,7 @@ public machine bundled_file_from_core_relative_path(
             112u8 ->
                 match path.length {
                     18u64 -> {
-                        transition {
+                        match {
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_EQUALITY)) -> BundledFileResult { found: true, file: BF_CORE_EQUALITY },
                             bytes_eq(path, bundled_file_core_relative_path(BF_CORE_RELATION)) -> BundledFileResult { found: true, file: BF_CORE_RELATION },
                             _ -> none
@@ -285,14 +291,16 @@ public machine bundled_file_from_core_relative_path(
                 },
             119u8 -> match_bundled(path, BF_CORE_WASM_PRIMITIVES),
             _ -> none
-        }
+        };
+        outcome
     }
 }
 
 public machine bundled_file_has_pinned_revision(
     file: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     file < 64u8 && ((PINNED_REVISION_MASK >>(file as u64)) & 1u64) != 0u64
 }
 
@@ -313,8 +321,9 @@ public data BuildCompanionResult [copy] {
 public machine companion_package_directory(
     companion: u8
 ) -> @[u8]
-    reaches none {
-    match companion {
+    reaches none
+{
+    transition companion {
         0u8 -> "core",
         1u8 -> "build",
         2u8 -> "build",
@@ -327,8 +336,9 @@ public machine companion_package_directory(
 public machine companion_package_relative_path(
     companion: u8
 ) -> @[u8]
-    reaches none {
-    match companion {
+    reaches none
+{
+    transition companion {
         0u8 -> "sandbox/streams.omg",
         1u8 -> "program.omg",
         2u8 -> "filesystem.omg",
@@ -342,11 +352,12 @@ public machine companion_from_package_path(
     directory: @[u8],
     path: @[u8]
 ) -> BuildCompanionResult
-    reaches none {
+    reaches none
+{
     let none: BuildCompanionResult = BuildCompanionResult { found: false, companion: 0u8 };
-    match directory.length {
+    let outcome: BuildCompanionResult = match directory.length {
         4u64 -> {
-            transition {
+            match {
                 bytes_eq(directory, "core") && bytes_eq(path, "sandbox/streams.omg") ->
                     BuildCompanionResult { found: true, companion: COMPANION_SANDBOX_STREAMS },
                 bytes_eq(directory, "core") && bytes_eq(path, "sandbox/datagram.omg") ->
@@ -355,18 +366,19 @@ public machine companion_from_package_path(
             }
         },
         5u64 -> {
-            transition {
+            match {
                 bytes_eq(directory, "build") && bytes_eq(path, "program.omg") -> BuildCompanionResult { found: true, companion: COMPANION_BUILD_PROGRAM },
                 bytes_eq(directory, "build") && bytes_eq(path, "filesystem.omg") -> BuildCompanionResult { found: true, companion: COMPANION_BUILD_FILESYSTEM },
                 _ -> none
             }
         },
         6u64 -> {
-            transition bytes_eq(directory, "system") && bytes_eq(path, "filesystem.omg") {
+            match bytes_eq(directory, "system") && bytes_eq(path, "filesystem.omg") {
                 true -> BuildCompanionResult { found: true, companion: COMPANION_SYSTEM_FILESYSTEM },
                 false -> none
             }
         },
         _ -> none
-    }
+    };
+    outcome
 }

@@ -114,7 +114,7 @@ public machine selected_byte_output_shape_is_exact(
     let base_ok: bool8 = single_i32_register_argument_matches(settlement, false, 0u32) && argument.source_kind == ARG_SOURCE_SELECTED_BOUNDARY
         && argument.scalar_is_signed_i32 && (settlement.execution_kind == EXECUTION_ADMITTED_PROVIDER || settlement.execution_kind == EXECUTION_BUILTIN_WRITE_BYTE_I32)
         && settlement.realization_kind == REALIZATION_HOSTED_WRITE_BYTE_I32 && settlement_carries_only_runtime_scalars(settlement);
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true -> {
             match target_kind == TARGET_LINUX_X64 {
@@ -133,7 +133,8 @@ public machine selected_byte_output_shape_is_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selected_byte_output_bytes_are_exact(
@@ -162,7 +163,7 @@ public machine process_exit_shape_is_exact(
     let base_ok: bool8 = single_i32_register_argument_matches(settlement, false, 0u32) && argument.source_kind == ARG_SOURCE_SELECTED_PROCESS_EXIT
         && argument.scalar_is_signed_i32 && settlement.execution_kind == EXECUTION_BUILTIN_EXIT_PROCESS_I32 && settlement.realization_kind == REALIZATION_HOSTED_EXIT_PROCESS_I32
         && settlement_carries_only_runtime_scalars(settlement);
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true -> {
             match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_MACOS_X64 {
@@ -181,7 +182,8 @@ public machine process_exit_shape_is_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine process_exit_bytes_are_exact(

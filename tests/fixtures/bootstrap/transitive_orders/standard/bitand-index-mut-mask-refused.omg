@@ -5,7 +5,7 @@ machine probe(words: @[u64], pos: u64) -> u64
     mutable mask: u64 = 100u64;
     let cur: u64 = pos & mask;
     mask = 1u64;
-    match mask < words.length {
+    transition mask < words.length {
         true -> words[cur],
         _ -> 0u64
     }

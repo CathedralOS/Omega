@@ -94,7 +94,8 @@ public data RecordReader {
 public machine rr_header_of(
     reader: @RecordReader
 ) -> RecordReaderHeader
-    reaches none {
+    reaches none
+{
     RecordReaderHeader {
         limits: reader.limits,
         position: reader.position,
@@ -113,7 +114,8 @@ public machine rr_header_write(
     reader: @mutable RecordReader,
     handle: RecordReaderHeader
 )
-    reaches none {
+    reaches none
+{
     reader.limits = handle.limits;
     reader.position = handle.position;
     reader.remaining_allocation = handle.remaining_allocation;
@@ -131,8 +133,9 @@ public machine rr_init_header(
     bytes_len: u64,
     limits: |lim|::RecordLimits
 ) -> |lim|::RecordStatus
-    reaches none {
-    match bytes_len > limits.bytes {
+    reaches none
+{
+    let outcome: |lim|::RecordStatus = match bytes_len > limits.bytes {
         true -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, 0),
         _ -> {
             handle.limits = limits;
@@ -147,7 +150,8 @@ public machine rr_init_header(
             handle.gen_count = 0;
             |lim|::status_ok(0)
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_init(
@@ -155,7 +159,8 @@ public machine rr_init(
     bytes_len: u64,
     limits: |lim|::RecordLimits
 ) -> |lim|::RecordStatus
-    reaches none {
+    reaches none
+{
     mutable handle: RecordReaderHeader = rr_header_of(reader);
     let st: |lim|::RecordStatus = rr_init_header(@mutable handle, bytes_len, limits);
     match st.code == |lim|::REC_OK {
@@ -176,8 +181,9 @@ public machine rr_init_beside_slice(
     external_type_tag: u64,
     external_value_id: u64
 ) -> |lim|::RecordStatus
-    reaches none {
-    match bytes_len > limits.bytes {
+    reaches none
+{
+    let outcome: |lim|::RecordStatus = match bytes_len > limits.bytes {
         true -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, 0u64),
         _ ->
             match shared_slots.length > 0u64 {
@@ -200,7 +206,8 @@ public machine rr_init_beside_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_take(
@@ -209,7 +216,7 @@ public machine rr_take(
     length: u64
 ) -> TakeResult {
     let cursor_position: u64 = reader.position;
-    match cursor_position <= bytes.length && length <= bytes.length - cursor_position {
+    let outcome: TakeResult = match cursor_position <= bytes.length && length <= bytes.length - cursor_position {
         true -> {
             let end: u64 = cursor_position + length;
             reader.position = end;
@@ -224,32 +231,35 @@ public machine rr_take(
                 start: 0,
                 end: 0
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_allocate(
     reader: @mutable RecordReader,
     amount: u64
 ) -> |lim|::RecordStatus {
-    match amount <= reader.remaining_allocation {
+    let outcome: |lim|::RecordStatus = match amount <= reader.remaining_allocation {
         true -> {
             reader.remaining_allocation = reader.remaining_allocation - amount;
             |lim|::status_ok(reader.position)
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, reader.position)
-    }
+    };
+    outcome
 }
 
 public machine rr_enter_record(
     reader: @mutable RecordReader
 ) -> |lim|::RecordStatus {
-    match reader.remaining_depth > 0 {
+    let outcome: |lim|::RecordStatus = match reader.remaining_depth > 0 {
         true -> {
             reader.remaining_depth = reader.remaining_depth - 1;
             |lim|::status_ok(reader.position)
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_DEPTH_LIMIT, reader.position)
-    }
+    };
+    outcome
 }
 
 public machine rr_leave_record(
@@ -267,7 +277,7 @@ public machine rr_finish(
     reader: @RecordReader,
     bytes: @[u8]
 ) -> |lim|::RecordStatus {
-    match reader.position == bytes.length {
+    transition reader.position == bytes.length {
         true -> |lim|::status_ok(reader.position),
         _ -> |lim|::status_err(|lim|::REC_ERR_TRAILING, reader.position)
     }
@@ -280,7 +290,7 @@ public machine rr_commit_budget(
     shared_limits: @mutable |lim|::RecordLimits
 ) -> |lim|::RecordStatus {
     let fin: |lim|::RecordStatus = rr_finish(reader, bytes);
-    match fin.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match fin.code == |lim|::REC_OK {
         false -> fin,
         true ->
             match reader.remaining_allocation <= reader.limits.allocation {
@@ -306,7 +316,8 @@ public machine rr_commit_budget(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_u8(
@@ -314,7 +325,7 @@ public machine rr_read_u8(
     bytes: @[u8]
 ) -> ReadU8Res {
     let cursor_position: u64 = reader.position;
-    match cursor_position < bytes.length {
+    let outcome: ReadU8Res = match cursor_position < bytes.length {
         true -> {
             let entry_value: u8 = bytes[cursor_position];
             reader.position = cursor_position + 1;
@@ -327,7 +338,8 @@ public machine rr_read_u8(
                 status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, cursor_position),
                 value: 0u8
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_u16(
@@ -335,7 +347,7 @@ public machine rr_read_u16(
     bytes: @[u8]
 ) -> ReadU16Res {
     let cursor_position: u64 = reader.position;
-    match bytes.length >= 2 && cursor_position <= bytes.length - 2 {
+    let outcome: ReadU16Res = match bytes.length >= 2 && cursor_position <= bytes.length - 2 {
         true -> {
             let opt: |cb|::OptU16 = |cb|::u16_at(bytes, cursor_position);
             match opt.some {
@@ -356,7 +368,8 @@ public machine rr_read_u16(
                 status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, cursor_position),
                 value: 0u16
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_u32(
@@ -364,7 +377,7 @@ public machine rr_read_u32(
     bytes: @[u8]
 ) -> ReadU32Res {
     let cursor_position: u64 = reader.position;
-    match bytes.length >= 4 && cursor_position <= bytes.length - 4 {
+    let outcome: ReadU32Res = match bytes.length >= 4 && cursor_position <= bytes.length - 4 {
         true -> {
             let opt: |cb|::OptU32 = |cb|::u32_at(bytes, cursor_position);
             match opt.some {
@@ -385,7 +398,8 @@ public machine rr_read_u32(
                 status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, cursor_position),
                 value: 0u32
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_u64(
@@ -393,7 +407,7 @@ public machine rr_read_u64(
     bytes: @[u8]
 ) -> ReadU64Res {
     let cursor_position: u64 = reader.position;
-    match bytes.length >= 8 && cursor_position <= bytes.length - 8 {
+    let outcome: ReadU64Res = match bytes.length >= 8 && cursor_position <= bytes.length - 8 {
         true -> {
             let opt: |cb|::OptU64 = |cb|::u64_at(bytes, cursor_position);
             match opt.some {
@@ -414,7 +428,8 @@ public machine rr_read_u64(
                 status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, cursor_position),
                 value: 0u64
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_i64(
@@ -422,7 +437,7 @@ public machine rr_read_i64(
     bytes: @[u8]
 ) -> ReadI64Res {
     let cursor_position: u64 = reader.position;
-    match bytes.length >= 8u64 && cursor_position <= bytes.length - 8u64 {
+    let outcome: ReadI64Res = match bytes.length >= 8u64 && cursor_position <= bytes.length - 8u64 {
         true -> {
             let value: i64 = |cb|::i64_from_le_bytes(
                 bytes[cursor_position],
@@ -444,7 +459,8 @@ public machine rr_read_i64(
                 status: |lim|::status_err(|lim|::REC_ERR_TRUNCATED, cursor_position),
                 value: 0i64
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_bool(
@@ -452,7 +468,7 @@ public machine rr_read_bool(
     bytes: @[u8]
 ) -> ReadBoolRes {
     let byte: ReadU8Res = rr_read_u8(reader, bytes);
-    match byte.status.code == |lim|::REC_OK {
+    let outcome: ReadBoolRes = match byte.status.code == |lim|::REC_OK {
         true ->
             match byte.value {
                 0u8 -> ReadBoolRes { status: byte.status, value: false },
@@ -463,7 +479,8 @@ public machine rr_read_bool(
                     }
             },
         _ -> ReadBoolRes { status: byte.status, value: false }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_var_u64(
@@ -471,7 +488,7 @@ public machine rr_read_var_u64(
     bytes: @[u8]
 ) -> ReadU64Res {
     let first_byte: ReadU8Res = rr_read_u8(wire_reader, bytes);
-    match first_byte.status.code != |lim|::REC_OK {
+    let outcome: ReadU64Res = match first_byte.status.code != |lim|::REC_OK {
         true -> ReadU64Res { status: first_byte.status, value: 0u64 },
         _ ->
             match first_byte.value < 128u8 {
@@ -497,7 +514,8 @@ public machine rr_read_var_u64(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine read_group(
         reader: @mutable RecordReader,
@@ -506,32 +524,103 @@ public machine rr_read_var_u64(
         value: u64
     ) -> ReadU64Res
         requires shift <= 63u64
-        terminates by 63u64 - shift {
+        terminates by 63u64 - shift
+    {
         let next_byte: ReadU8Res = rr_read_u8(reader, bytes);
         transition {
             next_byte.status.code != |lim|::REC_OK -> ReadU64Res { status: next_byte.status, value: 0u64 },
-            shift == 63u64 && next_byte.value == 0u8 ->
+            shift == 63u64 && next_byte.value == 0u8 -> read_group_finish(reader, shift, value, next_byte),
+            shift == 63u64 && next_byte.value > 1u8 -> read_group_finish_3(reader, shift, value, next_byte),
+            _ -> read_group_advance(reader, bytes, shift, value, next_byte)
+        }
+
+        machine read_group_finish(
+            reader: @mutable RecordReader,
+            shift: u64,
+            value: u64,
+            next_byte: ReadU8Res
+        ) -> ReadU64Res
+            requires shift <= 63u64
+            terminates by 63u64 - shift
+            requires shift == 63u64 && next_byte.value == 0u8
+        {
+            ReadU64Res {
+                status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, reader.position),
+                value: 0u64
+            }
+        }
+
+        machine read_group_finish_3(
+            reader: @mutable RecordReader,
+            shift: u64,
+            value: u64,
+            next_byte: ReadU8Res
+        ) -> ReadU64Res
+            requires shift <= 63u64
+            terminates by 63u64 - shift
+            requires shift == 63u64 && next_byte.value > 1u8
+        {
+            ReadU64Res {
+                status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, reader.position),
+                value: 0u64
+            }
+        }
+
+        machine read_group_advance(
+            reader: @mutable RecordReader,
+            bytes: @[u8],
+            shift: u64,
+            value: u64,
+            next_byte: ReadU8Res
+        ) -> ReadU64Res
+            requires shift <= 63u64
+            terminates by 63u64 - shift
+            requires !(shift == 63u64 && next_byte.value == 0u8)
+            requires !(shift == 63u64 && next_byte.value > 1u8)
+        {
+            let combined: u64 = value | ((next_byte.value as u64 & 127u64) <<% shift);
+            transition {
+                next_byte.value == 0u8 -> read_group_step_2(reader, shift, value, next_byte),
+                next_byte.value < 128u8 -> ReadU64Res { status: next_byte.status, value: combined },
+                shift <= 56u64 -> read_group(reader, bytes, shift + 7u64, combined),
+                _ -> read_group_step_3(reader, shift, value, next_byte)
+            }
+
+            machine read_group_step_2(
+                reader: @mutable RecordReader,
+                shift: u64,
+                value: u64,
+                next_byte: ReadU8Res
+            ) -> ReadU64Res
+                requires shift <= 63u64
+                terminates by 63u64 - shift
+                requires !(shift == 63u64 && next_byte.value == 0u8)
+                requires !(shift == 63u64 && next_byte.value > 1u8)
+                requires next_byte.value == 0u8
+            {
                 ReadU64Res {
                     status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, reader.position),
                     value: 0u64
-                },
-            shift == 63u64 && next_byte.value > 1u8 -> ReadU64Res {
+                }
+            }
+
+            machine read_group_step_3(
+                reader: @mutable RecordReader,
+                shift: u64,
+                value: u64,
+                next_byte: ReadU8Res
+            ) -> ReadU64Res
+                requires shift <= 63u64
+                terminates by 63u64 - shift
+                requires !(shift == 63u64 && next_byte.value == 0u8)
+                requires !(shift == 63u64 && next_byte.value > 1u8)
+                requires next_byte.value > 0u8
+                requires next_byte.value >= 128u8
+                requires shift > 56u64
+            {
+                ReadU64Res {
                     status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, reader.position),
                     value: 0u64
-                },
-            _ -> {
-                let combined: u64 = value | ((next_byte.value as u64 & 127u64) <<% shift);
-                transition {
-                    next_byte.value == 0u8 -> ReadU64Res {
-                            status: |lim|::status_err(|lim|::REC_ERR_NONCANONICAL_VARINT, reader.position),
-                            value: 0u64
-                        },
-                    next_byte.value < 128u8 -> ReadU64Res { status: next_byte.status, value: combined },
-                    shift <= 56u64 -> read_group(reader, bytes, shift + 7u64, combined),
-                    _ -> ReadU64Res {
-                            status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, reader.position),
-                            value: 0u64
-                        }
                 }
             }
         }
@@ -543,7 +632,7 @@ public machine rr_read_var_u32(
     bytes: @[u8]
 ) -> ReadU32Res {
     let raw: ReadU64Res = rr_read_var_u64(reader, bytes);
-    match raw.status.code != |lim|::REC_OK {
+    let outcome: ReadU32Res = match raw.status.code != |lim|::REC_OK {
         true -> ReadU32Res { status: raw.status, value: 0u32 },
         _ ->
             match raw.value <= 4294967295u64 {
@@ -553,7 +642,8 @@ public machine rr_read_var_u32(
                         value: 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine rr_sequence(
@@ -580,21 +670,22 @@ machine charge_sequence(
     lr: ReadU64Res,
     elem_size: u64
 ) -> ReadU64Res {
-    match lr.status.code == |lim|::REC_OK {
+    let outcome: ReadU64Res = match lr.status.code == |lim|::REC_OK {
         true ->
             match lr.value == 0u64 {
                 true -> lr,
                 _ -> check_budgets(reader, lr.value, elem_size)
             },
         _ -> lr
-    }
+    };
+    outcome
 
     machine check_budgets(
         reader: @mutable RecordReader,
         length: u64,
         elem_size: u64
     ) -> ReadU64Res {
-        match length <= reader.remaining_elements {
+        let outcome: ReadU64Res = match length <= reader.remaining_elements {
             true ->
                 match elem_size {
                     0u64 -> {
@@ -619,7 +710,8 @@ machine charge_sequence(
                     status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, reader.position),
                     value: 0
                 }
-        }
+        };
+        outcome
     }
 
     machine charge_alloc(
@@ -627,8 +719,9 @@ machine charge_sequence(
         length: u64,
         elem_size: u64
     ) -> ReadU64Res
-        requires elem_size > 0 && length <= reader.remaining_elements {
-        match length <= reader.remaining_allocation / elem_size {
+        requires elem_size > 0 && length <= reader.remaining_elements
+    {
+        let outcome: ReadU64Res = match length <= reader.remaining_allocation / elem_size {
             true -> {
                 let lw: u64 in |numeric_policy|::Wrapping = length as + |numeric_policy|::Wrapping;
                 let ew: u64 in |numeric_policy|::Wrapping = elem_size as + |numeric_policy|::Wrapping;
@@ -647,7 +740,8 @@ machine charge_sequence(
                     status: |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, reader.position),
                     value: 0
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -673,7 +767,7 @@ machine read_text(
     bytes: @[u8],
     length_result: ReadU64Res
 ) -> TakeResult {
-    match length_result.status.code == |lim|::REC_OK {
+    let outcome: TakeResult = match length_result.status.code == |lim|::REC_OK {
         true ->
             match length_result.value == 0u64 {
                 true -> {
@@ -701,7 +795,8 @@ machine read_text(
                 }
             },
         _ -> TakeResult { status: length_result.status, start: 0, end: 0 }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_duration(
@@ -709,7 +804,7 @@ public machine rr_read_duration(
     bytes: @[u8]
 ) -> ReadDurationRes {
     let sr: ReadU64Res = rr_read_u64(reader, bytes);
-    match sr.status.code == |lim|::REC_OK {
+    let outcome: ReadDurationRes = match sr.status.code == |lim|::REC_OK {
         true -> {
             let nr: ReadU32Res = rr_read_u32(reader, bytes);
             match nr.status.code == |lim|::REC_OK {
@@ -726,7 +821,8 @@ public machine rr_read_duration(
             }
         },
         _ -> ReadDurationRes { status: sr.status, secs: 0, nanos: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_nonzero_u64(
@@ -734,7 +830,7 @@ public machine rr_read_nonzero_u64(
     bytes: @[u8]
 ) -> ReadU64Res {
     let vr: ReadU64Res = rr_read_u64(reader, bytes);
-    match vr.status.code == |lim|::REC_OK {
+    let outcome: ReadU64Res = match vr.status.code == |lim|::REC_OK {
         true ->
             match vr.value > 0 {
                 true -> vr,
@@ -744,21 +840,24 @@ public machine rr_read_nonzero_u64(
                     }
             },
         _ -> vr
-    }
+    };
+    outcome
 }
 
 machine rr_allocate_header(
     handle: @mutable RecordReaderHeader,
     amount: u64
 ) -> |lim|::RecordStatus
-    reaches none {
-    match amount <= handle.remaining_allocation {
+    reaches none
+{
+    let outcome: |lim|::RecordStatus = match amount <= handle.remaining_allocation {
         true -> {
             handle.remaining_allocation = handle.remaining_allocation - amount;
             |lim|::status_ok(handle.position)
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, handle.position)
-    }
+    };
+    outcome
 }
 
 // Reserve the next 1-based shared-object slot in publication order over a caller-owned slice.
@@ -767,8 +866,9 @@ public machine rr_begin_shared_slice(
     shared_slots: @mutable [SharedSlot],
     identity: u64
 ) -> |lim|::RecordStatus
-    reaches none {
-    match handle.shared_count < shared_slots.length && handle.shared_count < 18446744073709551615u64 && identity == handle.shared_count + 1u64 {
+    reaches none
+{
+    let outcome: |lim|::RecordStatus = match handle.shared_count < shared_slots.length && handle.shared_count < 18446744073709551615u64 && identity == handle.shared_count + 1u64 {
         true ->
             match handle.remaining_elements > 0u64 {
                 true -> {
@@ -787,7 +887,8 @@ public machine rr_begin_shared_slice(
                 _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, handle.position)
             },
         _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_ORDER, handle.position)
-    }
+    };
+    outcome
 }
 
 public machine rr_finish_shared_slice(
@@ -798,8 +899,9 @@ public machine rr_finish_shared_slice(
     value_id: u64,
     value_bytes: u64
 ) -> |lim|::RecordStatus
-    reaches none {
-    match handle.has_external && handle.external_type_tag == type_tag {
+    reaches none
+{
+    let outcome: |lim|::RecordStatus = match handle.has_external && handle.external_type_tag == type_tag {
         true -> |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, handle.position),
         false ->
             match identity > 0u64 && identity <= handle.shared_count && identity <= shared_slots.length {
@@ -821,7 +923,8 @@ public machine rr_finish_shared_slice(
                 },
                 _ -> |lim|::status_err(|lim|::REC_ERR_SHARED_ORDER, handle.position)
             }
-    }
+    };
+    outcome
 }
 
 // Look up a previously completed shared object over a caller-owned slice (rejects forward, cyclic, or wrong-type refs).
@@ -831,8 +934,9 @@ public machine rr_shared_slice(
     identity: u64,
     expected_type_tag: u64
 ) -> ReadU64Res
-    reaches none {
-    match identity > 0u64 && identity <= handle.shared_count && identity <= shared_slots.length {
+    reaches none
+{
+    let outcome: ReadU64Res = match identity > 0u64 && identity <= handle.shared_count && identity <= shared_slots.length {
         true -> {
             let slot: SharedSlot = shared_slots[identity - 1u64];
             match slot.state == SLOT_FILLED && slot.type_tag == expected_type_tag {
@@ -850,7 +954,8 @@ public machine rr_shared_slice(
                 status: |lim|::status_err(|lim|::REC_ERR_SHARED_MISSING, handle.position),
                 value: 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine rr_has_domain_slice_loop(
@@ -861,15 +966,28 @@ machine rr_has_domain_slice_loop(
 ) -> bool8
     requires domain_index <= domain_count && domain_count <= gen_domains.length
     reaches none
-    terminates by domain_count - domain_index {
+    terminates by domain_count - domain_index
+{
     transition domain_index < domain_count {
-        true -> {
-            match gen_domains[domain_index] == domain_tag {
-                true -> true,
-                _ -> rr_has_domain_slice_loop(gen_domains, domain_tag, domain_index + 1u64, domain_count)
-            }
-        },
+        true -> rr_has_domain_slice_loop_advance(gen_domains, domain_tag, domain_index, domain_count),
         _ -> false
+    }
+
+    machine rr_has_domain_slice_loop_advance(
+        gen_domains: @[u64],
+        domain_tag: u64,
+        domain_index: u64,
+        domain_count: u64
+    ) -> bool8
+        requires domain_index <= domain_count && domain_count <= gen_domains.length
+        reaches none
+        terminates by domain_count - domain_index
+        requires domain_index < domain_count
+    {
+        transition gen_domains[domain_index] == domain_tag {
+            true -> true,
+            _ -> rr_has_domain_slice_loop(gen_domains, domain_tag, domain_index + 1u64, domain_count)
+        }
     }
 }
 
@@ -879,9 +997,10 @@ public machine rr_remap_generations_slice(
     gen_domains: @mutable [u64],
     domain_tag: u64
 ) -> |lim|::RecordStatus
-    reaches none {
+    reaches none
+{
     let domain_count: u64 = handle.gen_domain_count;
-    match domain_count <= gen_domains.length {
+    let outcome: |lim|::RecordStatus = match domain_count <= gen_domains.length {
         false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, handle.position),
         true ->
             match rr_has_domain_slice_loop(@gen_domains[..], domain_tag, 0u64, domain_count) {
@@ -896,7 +1015,8 @@ public machine rr_remap_generations_slice(
                         _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, handle.position)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine rr_gen_less(
@@ -904,7 +1024,8 @@ machine rr_gen_less(
     domain_tag: u64,
     original: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     entry.domain_tag < domain_tag || (entry.domain_tag == domain_tag && entry.original < original)
 }
 
@@ -918,27 +1039,32 @@ machine rr_gen_lower_bound_slice(
     requires low <= high && high <= gen_entries.length
     ensures result >= low, result <= high
     reaches none
-    terminates by high - low {
+    terminates by high - low
+{
     transition low < high {
-        true -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            transition rr_gen_less(gen_entries[mid], domain_tag, original) {
-                true -> {
-                    let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
-                        true -> rr_gen_lower_bound_slice(gen_entries, next_low, high, domain_tag, original),
-                        _ -> next_low
-                    }
-                },
-                _ -> {
-                    transition mid - low < high - low {
-                        true -> rr_gen_lower_bound_slice(gen_entries, low, mid, domain_tag, original),
-                        _ -> mid
-                    }
-                }
-            }
-        },
+        true -> rr_gen_lower_bound_slice_advance(gen_entries, low, high, domain_tag, original),
         _ -> low
+    }
+
+    machine rr_gen_lower_bound_slice_advance(
+        gen_entries: @[GenRemapEntry],
+        low: u64,
+        high: u64,
+        domain_tag: u64,
+        original: u32
+    ) -> u64
+        requires low <= high && high <= gen_entries.length
+        ensures result >= low, result <= high
+        reaches none
+        terminates by high - low
+        requires low < high
+    {
+        let mid: u64 = low + ((high - low) / 2u64);
+        let selected_branch: bool8 = rr_gen_less(gen_entries[mid], domain_tag, original);
+        transition selected_branch {
+            true -> rr_gen_lower_bound_slice(gen_entries, mid + 1u64, high, domain_tag, original),
+            false -> rr_gen_lower_bound_slice(gen_entries, low, mid, domain_tag, original)
+        }
     }
 }
 
@@ -950,25 +1076,26 @@ machine rr_gen_lookup_slot_slice(
 ) -> u64
     requires count <= gen_entries.length
     ensures result <= count
-    reaches none {
-    transition count == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
-            transition rr_gen_less(gen_entries[0u64], domain_tag, original) {
+            match rr_gen_less(gen_entries[0u64], domain_tag, original) {
                 false -> 0u64,
                 true -> {
                     let last_idx: u64 = count - 1u64;
-                    transition last_idx == 0u64 {
+                    match last_idx == 0u64 {
                         true -> 1u64,
                         false -> {
                             let last: GenRemapEntry = gen_entries[last_idx];
-                            transition last.domain_tag == domain_tag && last.original == original {
+                            match last.domain_tag == domain_tag && last.original == original {
                                 true -> last_idx,
                                 false -> {
-                                    transition rr_gen_less(last, domain_tag, original) {
+                                    match rr_gen_less(last, domain_tag, original) {
                                         true -> count,
                                         false -> {
-                                            transition last_idx == 1u64 {
+                                            match last_idx == 1u64 {
                                                 true -> 1u64,
                                                 false -> rr_gen_lower_bound_slice(gen_entries, 1u64, last_idx, domain_tag, original)
                                             }
@@ -981,7 +1108,8 @@ machine rr_gen_lookup_slot_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rr_gen_shift_right_slice(
@@ -991,13 +1119,25 @@ machine rr_gen_shift_right_slice(
 )
     requires insert_position <= current_index && current_index < gen_entries.length
     reaches none
-    terminates by current_index - insert_position {
+    terminates by current_index - insert_position
+{
     transition current_index > insert_position {
-        true -> {
-            gen_entries[current_index] = gen_entries[current_index - 1u64];
-            rr_gen_shift_right_slice(gen_entries, insert_position, current_index - 1u64)
-        },
+        true -> rr_gen_shift_right_slice_advance(gen_entries, insert_position, current_index),
         _ -> {}
+    }
+
+    machine rr_gen_shift_right_slice_advance(
+        gen_entries: @mutable [GenRemapEntry],
+        insert_position: u64,
+        current_index: u64
+    )
+        requires insert_position <= current_index && current_index < gen_entries.length
+        reaches none
+        terminates by current_index - insert_position
+        requires current_index > insert_position
+    {
+        gen_entries[current_index] = gen_entries[current_index - 1u64];
+        rr_gen_shift_right_slice(gen_entries, insert_position, current_index - 1u64)
     }
 }
 
@@ -1012,9 +1152,10 @@ public machine rr_define_generation_slice(
     restored: u32,
     payload_hash: u64
 ) -> ReadU32Res
-    reaches none {
+    reaches none
+{
     let count: u64 = handle.gen_count;
-    match count <= gen_entries.length {
+    let outcome: ReadU32Res = match count <= gen_entries.length {
         false -> ReadU32Res {
                 status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, handle.position),
                 value: 0u32
@@ -1070,7 +1211,8 @@ public machine rr_define_generation_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Look up a remapped generation over caller-owned domain and entry slices.
@@ -1081,9 +1223,10 @@ public machine rr_generation_slice(
     domain_tag: u64,
     original: u32
 ) -> ReadU32Res
-    reaches none {
+    reaches none
+{
     let domain_count: u64 = handle.gen_domain_count;
-    match domain_count == 0u64 {
+    let outcome: ReadU32Res = match domain_count == 0u64 {
         true -> ReadU32Res { status: |lim|::status_ok(handle.position), value: original },
         _ -> {
             let count: u64 = handle.gen_count;
@@ -1120,5 +1263,6 @@ public machine rr_generation_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }

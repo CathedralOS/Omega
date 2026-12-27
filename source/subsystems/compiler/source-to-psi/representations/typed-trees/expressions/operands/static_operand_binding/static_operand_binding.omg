@@ -115,39 +115,44 @@ public machine cmp_u32(
     left: u32,
     right: u32
 ) -> u8
-    reaches none {
-    match left < right {
+    reaches none
+{
+    let outcome: u8 = match left < right {
         true -> ORD_LESS,
         false ->
             match left > right {
                 true -> ORD_GREATER,
                 false -> ORD_EQUAL
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_u64(
     left: u64,
     right: u64
 ) -> u8
-    reaches none {
-    match left < right {
+    reaches none
+{
+    let outcome: u8 = match left < right {
         true -> ORD_LESS,
         false ->
             match left > right {
                 true -> ORD_GREATER,
                 false -> ORD_EQUAL
             }
-    }
+    };
+    outcome
 }
 
 public machine cmp_symbol_key(
     left: SymbolKey,
     right: SymbolKey
 ) -> u8
-    reaches none {
+    reaches none
+{
     let c0: u8 = cmp_u32(left.arena_index, right.arena_index);
-    match c0 == ORD_EQUAL {
+    transition c0 == ORD_EQUAL {
         true -> cmp_u32(left.generation, right.generation),
         false -> c0
     }
@@ -159,8 +164,9 @@ public machine identity_cmp(
     right: IdentityKey,
     trait_args: @[u64]
 ) -> u8
-    reaches none {
-    match left.kind != right.kind {
+    reaches none
+{
+    let outcome: u8 = match left.kind != right.kind {
         true ->
             match left.kind < right.kind {
                 true -> ORD_LESS,
@@ -201,7 +207,8 @@ public machine identity_cmp(
                         false -> cmp_u64(left.primary_id, right.primary_id)
                     }
             }
-    }
+    };
+    outcome
 
     machine cmp_u64_spans(
         pool: @[u64],
@@ -214,8 +221,9 @@ public machine identity_cmp(
     ) -> u8
         requires index <= limit
         reaches none
-        terminates by limit - index {
-        match index < limit {
+        terminates by limit - index
+    {
+        let outcome: u8 = match index < limit {
             false -> cmp_u64(l_len, r_len),
             true -> {
                 match l_start <= pool.length && index < pool.length - l_start && r_start <= pool.length && index < pool.length - r_start {
@@ -229,7 +237,8 @@ public machine identity_cmp(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,8 +249,9 @@ public machine find_operand_parameter(
     hint_index: u64,
     parameter: u32
 ) -> u64
-    reaches none {
-    match hint_index < parameters.length {
+    reaches none
+{
+    let outcome: u64 = match hint_index < parameters.length {
         true -> {
             match parameters[hint_index].symbol == parameter {
                 true -> hint_index,
@@ -249,7 +259,8 @@ public machine find_operand_parameter(
             }
         },
         false -> scan(parameters, parameter, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         params: @[TypeParamSummary],
@@ -258,15 +269,17 @@ public machine find_operand_parameter(
     ) -> u64
         requires index <= params.length
         reaches none
-        terminates by params.length - index {
-        match index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: u64 = match index < params.length {
             false -> params.length,
             true ->
                 match params[index].symbol == target {
                     true -> index,
                     false -> scan(params, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -278,8 +291,9 @@ public machine plan_operand_post_checks(
     parameters: @[TypeParamSummary],
     operands: @[OperandSummary]
 ) -> BindingPassPlan
-    reaches none {
-    match operands.length == 0u64 {
+    reaches none
+{
+    transition operands.length == 0u64 {
         true -> BindingPassPlan {
                 status: BIND_OK,
                 needs_bindings_table: false,
@@ -299,8 +313,9 @@ public machine plan_operand_post_checks(
     ) -> BindingPassPlan
         requires index <= ops.length, nom_count <= index, rec_count <= index
         reaches none
-        terminates by ops.length - index {
-        match index < ops.length {
+        terminates by ops.length - index
+    {
+        let outcome: BindingPassPlan = match index < ops.length {
             false -> BindingPassPlan {
                     status: BIND_OK,
                     needs_bindings_table: needs_bindings,
@@ -343,7 +358,8 @@ public machine plan_operand_post_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -352,8 +368,9 @@ public machine type_argument_meets_bounds(
     required_multiplicity: u8,
     actual_multiplicity: u8
 ) -> u8
-    reaches none {
-    match required_multiplicity == MULT_AFFINE || actual_multiplicity == required_multiplicity {
+    reaches none
+{
+    transition required_multiplicity == MULT_AFFINE || actual_multiplicity == required_multiplicity {
         true -> BIND_OK,
         false -> BIND_REJECTED_MULTIPLICITY
     }
@@ -365,7 +382,8 @@ public machine judge_nominal_candidates(
     required_trait: u32,
     candidates: @[NominalCandidate]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan(required_requirement, required_trait, candidates, 0u64, 0u64)
 
     machine scan(
@@ -377,8 +395,9 @@ public machine judge_nominal_candidates(
     ) -> u8
         requires index <= cands.length, exact_matches <= index
         reaches none
-        terminates by cands.length - index {
-        match index < cands.length {
+        terminates by cands.length - index
+    {
+        let outcome: u8 = match index < cands.length {
             false ->
                 match exact_matches == 1u64 {
                     true -> BIND_OK,
@@ -399,7 +418,8 @@ public machine judge_nominal_candidates(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -411,7 +431,8 @@ public machine unify_inferred_lifetimes(
     out_act_decls: @mutable [u32],
     out_act_slots: @mutable [u32]
 ) -> LifetimeInferResult
-    reaches none {
+    reaches none
+{
     step(owner_declaration, pairs, out_req_slots, out_act_decls, out_act_slots, 0u64, 0u64)
 
     machine find_recorded(
@@ -422,15 +443,17 @@ public machine unify_inferred_lifetimes(
     ) -> u64
         requires index <= byte_length, byte_length <= req_slots.length
         reaches none
-        terminates by byte_length - index {
-        match index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u64 = match index < byte_length {
             false -> byte_length,
             true ->
                 match req_slots[index] == target_slot {
                     true -> index,
                     false -> find_recorded(req_slots, target_slot, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -444,8 +467,9 @@ public machine unify_inferred_lifetimes(
     ) -> LifetimeInferResult
         requires index <= source.length, count <= req_slots.length, count <= act_decls.length, count <= act_slots.length
         reaches none
-        terminates by source.length - index {
-        match index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: LifetimeInferResult = match index < source.length {
             false -> LifetimeInferResult { status: BIND_OK, count: count },
             true -> {
                 let position: LifetimePair = source[index];
@@ -480,7 +504,8 @@ public machine unify_inferred_lifetimes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -488,8 +513,9 @@ public machine unify_inferred_lifetimes(
 public machine gate_requirement_preparation(
     input: RequirementPrepInput
 ) -> u8
-    reaches none {
-    match input.param_count == 0u64 && input.keeps_declared_signatures {
+    reaches none
+{
+    let outcome: u8 = match input.param_count == 0u64 && input.keeps_declared_signatures {
         true -> BIND_SKIPPED_OPEN_OR_UNCHANGED,
         false ->
             match input.lifetime_arg_count > 0u64 {
@@ -508,7 +534,8 @@ public machine gate_requirement_preparation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data OwnerLifetimeRecordResult [copy] {
@@ -526,15 +553,17 @@ machine find_req_region_step(
     requires req_regions.length <= 1000000u64
     requires index <= count
     ensures result <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> count,
         false ->
             match req_regions[index] == target {
                 true -> index,
                 false -> find_req_region_step(req_regions, count, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `record_match` inside `infer_owner_lifetime_bindings`:
@@ -552,8 +581,9 @@ public machine record_inferred_owner_lifetime_match(
 ) -> OwnerLifetimeRecordResult
     requires bound_req.length <= 1000000u64
     requires bound_act.length == bound_req.length
-    requires count <= bound_req.length {
-    match req_decl != owner_declaration {
+    requires count <= bound_req.length
+{
+    let outcome: OwnerLifetimeRecordResult = match req_decl != owner_declaration {
         true -> OwnerLifetimeRecordResult { status: BIND_OK, count: count },
         false ->
             match !supplier_matches_actual {
@@ -578,14 +608,16 @@ public machine record_inferred_owner_lifetime_match(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine needs_applied_schema_instantiation(
     earlier_binding_count: u64,
     lifetime_binding_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     earlier_binding_count > 0u64 || lifetime_binding_count > 0u64
 }
 
@@ -594,6 +626,7 @@ public machine bound_argument_needs_substitution(
     bound_ref: u64,
     written_ref: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     substitution_count > 0u64 || bound_ref != written_ref
 }

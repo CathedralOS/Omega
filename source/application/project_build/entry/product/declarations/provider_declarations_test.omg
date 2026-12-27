@@ -41,7 +41,7 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |companion_names|::companion_names_create() {
+    match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -50,7 +50,7 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
             run_provider_selection_checks(product, @mutable names);
             |companion_names|::companion_names_release(move names);
         }
-    }
+    };
 }
 
 machine run_provider_selection_checks(
@@ -132,10 +132,11 @@ machine allocate_test_choices(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |declarations|::choices_create() {
+    let outcome: |declarations|::Choices = match |declarations|::choices_create() {
         |declarations|::ChoicesOutcome::Ok { choices } -> move choices,
         |declarations|::ChoicesOutcome::Failed -> fail_choices()
-    }
+    };
+    outcome
 }
 
 machine fail_choices(

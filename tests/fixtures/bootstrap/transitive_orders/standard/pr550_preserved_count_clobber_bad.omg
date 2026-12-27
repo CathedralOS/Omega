@@ -12,14 +12,14 @@ machine forward(first: @mutable [u8], second: @mutable [u8], value: u64) -> u8 {
     mutable used: u64 = 0u64;
     mutable other: u64 = 0u64;
     let status: u8 = set_count(@mutable used, value);
-    transition status != 0u8 {
+    let outcome: u8 = match status != 0u8 {
         true -> 0u8,
         _ -> {
-            transition other > first.length || used > second.length {
+            match other > first.length || used > second.length {
                 true -> 0u8,
                 _ -> {
                     let result_code: u8 = set_count(@mutable used, value);
-                    transition result_code != 0u8 {
+                    match result_code != 0u8 {
                         true -> 0u8,
                         _ -> {
                             let answer: u8 = consume(@second[..], used, 0u64);
@@ -29,7 +29,8 @@ machine forward(first: @mutable [u8], second: @mutable [u8], value: u64) -> u8 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

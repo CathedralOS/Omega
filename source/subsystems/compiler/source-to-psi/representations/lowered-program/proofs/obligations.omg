@@ -112,15 +112,17 @@ public machine obligation_slice_push(
     byte_length: u64,
     row: ObligationRow
 ) -> ObligationPushSliceResult
-    ensures result.next_len <= rows.length || result.id == 0u64 {
-    match row.kind < OBL_KIND_COUNT && byte_length < rows.length && byte_length < 18446744073709551615u64 {
+    ensures result.next_len <= rows.length || result.id == 0u64
+{
+    let outcome: ObligationPushSliceResult = match row.kind < OBL_KIND_COUNT && byte_length < rows.length && byte_length < 18446744073709551615u64 {
         false -> ObligationPushSliceResult { id: 0u64, next_len: byte_length },
         true -> {
             rows[byte_length] = row;
             let next_len: u64 = byte_length + 1u64;
             ObligationPushSliceResult { id: next_len, next_len: next_len }
         }
-    }
+    };
+    outcome
 }
 
 public machine obligation_slice_get(
@@ -129,14 +131,15 @@ public machine obligation_slice_get(
     obligation_id: u64,
     out: @mutable ObligationRow
 ) -> bool8 {
-    match obligation_id >= 1u64 && obligation_id <= byte_length && byte_length <= rows.length {
+    let outcome: bool8 = match obligation_id >= 1u64 && obligation_id <= byte_length && byte_length <= rows.length {
         true -> {
             let index: u64 = obligation_id - 1u64;
             $out = rows[index];
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine obligation_slice_count_conserved_loop(
@@ -147,8 +150,9 @@ machine obligation_slice_count_conserved_loop(
 ) -> u64
     requires index <= limit && limit <= rows.length && accumulator <= index
     ensures result <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         true -> {
             let row: ObligationRow = rows[index];
             let inc: u64 = match obligation_kind_is_conserved(row.kind) {
@@ -158,7 +162,8 @@ machine obligation_slice_count_conserved_loop(
             obligation_slice_count_conserved_loop(rows, index + 1u64, limit, accumulator + inc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine obligation_slice_count_conserved(
@@ -180,8 +185,9 @@ machine obligation_slice_count_preceding_loop(
 ) -> u64
     requires index <= limit && limit <= rows.length && accumulator <= index
     ensures result <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         true -> {
             let row: ObligationRow = rows[index];
             let inc: u64 = match obligation_kind_precedes_execution(row.kind) {
@@ -191,7 +197,8 @@ machine obligation_slice_count_preceding_loop(
             obligation_slice_count_preceding_loop(rows, index + 1u64, limit, accumulator + inc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine obligation_slice_count_preceding(

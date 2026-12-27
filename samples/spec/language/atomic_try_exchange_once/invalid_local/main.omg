@@ -14,13 +14,14 @@ machine probe(
     cells.untouched.store(17, NoOrdering);
     let outcome: |layout|::AtomicTryExchangeOnceOutcome<u32> = cells.selected
         .compare_exchange_once(10, 99, ReceivePublish, Receive);
-    transition outcome {
+    let selected_outcome: bool8 = match outcome {
         |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } -> (false),
         |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } ->
             (displaced == 10 && cells.selected.load(NoOrdering) == 99 && cells.untouched.load(NoOrdering) == 17),
         |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } ->
             (proposed == 99 && cells.selected.load(NoOrdering) == 10 && cells.untouched.load(NoOrdering) == 17)
-    }
+    };
+    selected_outcome
 }
 
 machine mismatch(
@@ -30,21 +31,22 @@ machine mismatch(
     cells.untouched.store(17, NoOrdering);
     let outcome: |layout|::AtomicTryExchangeOnceOutcome<u32> = cells.selected
         .compare_exchange_once(9, 99, ReceivePublish, Receive);
-    transition outcome {
+    let selected_outcome: bool8 = match outcome {
         |layout|::AtomicTryExchangeOnceOutcome::Mismatched { proposed } ->
             (proposed == 99 && cells.selected.load(NoOrdering) == 10 && cells.untouched.load(NoOrdering) == 17),
         |layout|::AtomicTryExchangeOnceOutcome::Exchanged { displaced } -> (false),
         |layout|::AtomicTryExchangeOnceOutcome::Uncommitted { proposed } -> (false)
-    }
+    };
+    selected_outcome
 }
 
 machine main()
     crashes? Trap {
     let cells: Cells;
-    transition probe(@cells) && mismatch(@cells) {
+    match probe(@cells) && mismatch(@cells) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

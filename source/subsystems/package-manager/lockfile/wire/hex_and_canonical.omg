@@ -11,27 +11,29 @@ public data CanonicalU64Result [copy] {
 public machine lower_hex_digit(
     nibble: u8
 ) -> u8 {
-    match nibble < 10u8 {
+    let outcome: u8 = match nibble < 10u8 {
         true -> 48u8 + nibble,
         false ->
             match nibble < 16u8 {
                 true -> 87u8 + nibble,
                 false -> 48u8
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_lower_hex_nibble(
     byte: u8
 ) -> u8 {
-    match byte >= 48u8 && byte <= 57u8 {
+    let outcome: u8 = match byte >= 48u8 && byte <= 57u8 {
         true -> byte - 48u8,
         false ->
             match byte >= 97u8 && byte <= 102u8 {
                 true -> (byte - 97u8) + 10u8,
                 false -> 255u8
             }
-    }
+    };
+    outcome
 }
 
 machine encode_hex_step(
@@ -42,8 +44,9 @@ machine encode_hex_step(
     out_pos: u64
 ) -> u64
     requires index <= count
-    terminates by count - index {
-    match index >= count || index >= source.length {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count || index >= source.length {
         true -> out_pos,
         false ->
             match out.length < 2u64 || out_pos > out.length - 2u64 {
@@ -57,14 +60,15 @@ machine encode_hex_step(
                     encode_hex_step(source, count, index + 1u64, out, out_pos + 2u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_hex(
     source: @[u8],
     out: @mutable [u8]
 ) -> u64 {
-    match source.length <= 9223372036854775807u64 && source.length * 2u64 <= out.length {
+    transition source.length <= 9223372036854775807u64 && source.length * 2u64 <= out.length {
         false -> 0u64,
         true -> encode_hex_step(source, source.length, 0u64, out, 0u64)
     }
@@ -76,14 +80,15 @@ machine copy_digest_bytes(
     slot: u64
 )
     requires out.length >= 32u64 && slot <= 32u64
-    terminates by 32u64 - slot {
-    transition slot < 32u64 {
+    terminates by 32u64 - slot
+{
+    match slot < 32u64 {
         false -> {},
         true -> {
             out[slot] = source[slot];
             copy_digest_bytes(source, out, slot + 1u64)
         }
-    }
+    };
 }
 
 machine decode_hex_digest_step(
@@ -92,8 +97,9 @@ machine decode_hex_digest_step(
     slot: u64
 ) -> bool8
     requires slot <= 32u64
-    terminates by 32u64 - slot {
-    match slot >= 32u64 {
+    terminates by 32u64 - slot
+{
+    let outcome: bool8 = match slot >= 32u64 {
         true -> true,
         false -> {
             let hi_pos: u64 = slot * 2u64;
@@ -113,14 +119,15 @@ machine decode_hex_digest_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_hex_digest(
     text: @[u8],
     out: @mutable [u8]
 ) -> bool8 {
-    match text.length != 64u64 || out.length < 32u64 {
+    let outcome: bool8 = match text.length != 64u64 || out.length < 32u64 {
         true -> false,
         false -> {
             mutable staged: [u8; 32] = zero_value::<[u8; 32]>();
@@ -132,7 +139,8 @@ public machine decode_hex_digest(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_canonical_u64_step(
@@ -142,8 +150,9 @@ machine parse_canonical_u64_step(
     accumulator: u64
 ) -> CanonicalU64Result
     requires index <= count
-    terminates by count - index {
-    match index >= count || index >= text.length {
+    terminates by count - index
+{
+    let outcome: CanonicalU64Result = match index >= count || index >= text.length {
         true -> CanonicalU64Result { ok: true, value: accumulator },
         false -> {
             let byte: u8 = text[index];
@@ -158,18 +167,20 @@ machine parse_canonical_u64_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_canonical_u64(
     text: @[u8]
 ) -> CanonicalU64Result {
-    match text.length == 0u64 || text.length > 20u64 {
+    let outcome: CanonicalU64Result = match text.length == 0u64 || text.length > 20u64 {
         true -> CanonicalU64Result { ok: false, value: 0u64 },
         false ->
             match text.length > 1u64 && text[0u64] == 48u8 {
                 true -> CanonicalU64Result { ok: false, value: 0u64 },
                 false -> parse_canonical_u64_step(text, text.length, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }

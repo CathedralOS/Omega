@@ -29,7 +29,8 @@ public trait RegisterEnvironmentTests {
 }
 
 public machine with_reg_env_bufs<const Test: RegEnvTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: RegEnvTestBufs;
     Test(@mutable bufs);
 }
@@ -38,8 +39,9 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -53,14 +55,15 @@ machine intern_name(
 ) -> |rv|::SliceRange {
     let start: u64 = bufs.name_len;
     let byte_length: u64 = source.length;
-    match start <= 512u64 && byte_length <= 512u64 - start {
+    let outcome: |rv|::SliceRange = match start <= 512u64 && byte_length <= 512u64 - start {
         true -> {
             copy_loop(bufs, start, source, byte_length, 0u64);
             bufs.name_len = start + byte_length;
             |rv|::SliceRange { start: start, end: start + byte_length }
         },
         _ -> |rv|::SliceRange { start: 0u64, end: 0u64 }
-    }
+    };
+    outcome
 
     machine copy_loop(
         bufs: @mutable RegEnvTestBufs,
@@ -70,14 +73,15 @@ machine intern_name(
         byte_index: u64
     )
         requires start <= 512u64 && byte_length <= 512u64 - start && byte_length <= source.length && byte_index <= byte_length
-        terminates by byte_length - byte_index {
+        terminates by byte_length - byte_index
+    {
         match byte_index < byte_length {
             true -> {
                 bufs.name_pool[start + byte_index] = source[byte_index];
                 copy_loop(bufs, start, source, byte_length, byte_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -96,7 +100,8 @@ machine make_target(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
     out
@@ -107,14 +112,15 @@ machine make_digest(
         byte_index: u64
     )
         requires destination.length == 32u64 && seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
+        terminates by 32u64 - byte_index
+    {
         match byte_index < 32u64 {
             true -> {
                 destination[byte_index] = seed + (byte_index as u8);
                 fill(destination, seed, byte_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -122,7 +128,8 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let macos_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_MACHO);
     let win_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_COFF);
@@ -212,7 +219,8 @@ public machine test_conservative_baseline_reservation_policy(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.name_len = 0u64;
     let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
     let n_fp: |rv|::SliceRange = intern_name(bufs, "frame.pointer");
@@ -301,7 +309,8 @@ public machine test_assemble_environment_validation_and_identity_sealing(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.name_len = 0u64;
     let n_plat: |rv|::SliceRange = intern_name(bufs, |cat|::aarch64_platform_reservation_overlay());
     let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
@@ -489,7 +498,8 @@ public machine test_target_exit_abi_model_binding_and_syscalls(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let phys_id: [u8; 32] = make_digest(0x41u8);
     let other_id: [u8; 32] = make_digest(0x42u8);
@@ -518,7 +528,8 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: |al|::AlphaPhysicalModel;
     |al|::build_alpha_physical_register_model(@mutable model);
 
@@ -585,8 +596,9 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     )
         requires slot <= 246
         crashes? Trap
-        terminates by 246 - slot {
-        transition slot < 246 {
+        terminates by 246 - slot
+    {
+        match slot < 246 {
             true -> {
                 let expected: u64 = match {
                     slot == 0 -> 0,
@@ -597,7 +609,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
                 check_clobbers(mask, slot + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_views(
@@ -606,7 +618,8 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     )
         requires index <= 256u64
         terminates by 256u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index >= 256u64 {
             true -> {},
             false -> {
@@ -621,7 +634,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
                 require_true(mask.class_view_pool[index] == value.id && mask.view_unit_pool[index] == unit_value.id);
                 check_views(mask, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -629,7 +642,8 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: |rv64|::Riscv64PhysicalModel;
     |re|::register_environment_build_riscv64_model(@mutable model);
 
@@ -676,7 +690,8 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires slot <= 8u64
         terminates by 8u64 - slot
-        crashes? Trap {
+        crashes? Trap
+    {
         match slot >= 8u64 {
             true -> {},
             false -> {
@@ -684,7 +699,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
                 require_true(mask.view_unit_pool[72u64 + slot] == ((42u64 + slot) as u16));
                 check_args(mask, slot + 1u64)
             }
-        }
+        };
     }
 
     machine check_views(
@@ -693,7 +708,8 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires index <= 64u64
         terminates by 64u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index >= 64u64 {
             true -> {},
             false -> {
@@ -731,7 +747,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
                 require_true(mask.class_view_pool[index] == value.id && mask.view_unit_pool[index] == unit_value.id);
                 check_views(mask, index + 1u64)
             }
-        }
+        };
     }
 
     machine check_callee_pool(
@@ -740,7 +756,8 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires index <= 24u64
         terminates by 24u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index >= 24u64 {
             true -> {},
             false -> {
@@ -750,7 +767,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
                 require_true(!|rv64|::riscv64_unit_is_fixed(unit_value));
                 check_callee_pool(mask, index + 1u64)
             }
-        }
+        };
     }
 
     machine check_caller_pool(
@@ -759,7 +776,8 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires index <= 36u64
         terminates by 36u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index >= 36u64 {
             true -> {},
             false -> {
@@ -769,7 +787,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
                 require_true(!|rv64|::riscv64_unit_is_fixed(unit_value));
                 check_caller_pool(mask, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -777,7 +795,8 @@ public machine test_wired_all_register_environment_entrypoints(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lk: |al|::AlphaRegisterLookup = |re|::register_environment_alpha_register(5u16);
     require_true(lk.found && lk.register == 5u8);
 
@@ -836,14 +855,15 @@ public machine test_wired_all_register_environment_entrypoints(
         index: u64
     )
         requires destination.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         match index < 32u64 {
             true -> {
                 destination[index] = 1000u32 + (index as u32);
                 fill_keys(destination, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_reverse_overlays(
@@ -852,7 +872,8 @@ public machine test_wired_all_register_environment_entrypoints(
         index: u64
     )
         requires pool.length == 256u64 && destination.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
+        terminates by 48u64 - index
+    {
         match index < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - index;
@@ -869,7 +890,7 @@ public machine test_wired_all_register_environment_entrypoints(
                 fill_reverse_overlays(pool, destination, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine copy_sorted_inputs(
@@ -878,7 +899,8 @@ public machine test_wired_all_register_environment_entrypoints(
         index: u64
     )
         requires source.length == 48u64 && destination.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
+        terminates by 48u64 - index
+    {
         match index < 48u64 {
             true -> {
                 destination[index] = |rm|::RegisterReservationOverlay {
@@ -889,7 +911,7 @@ public machine test_wired_all_register_environment_entrypoints(
                 copy_sorted_inputs(source, destination, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine verify_sorted_overlays(
@@ -899,7 +921,8 @@ public machine test_wired_all_register_environment_entrypoints(
     )
         requires pool.length == 256u64 && sorted.length == 48u64 && index <= 48u64
         terminates by 48u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index < 48u64 {
             true -> {
                 let range_value: |rv|::SliceRange = sorted[index];
@@ -909,6 +932,6 @@ public machine test_wired_all_register_environment_entrypoints(
                 verify_sorted_overlays(pool, sorted, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

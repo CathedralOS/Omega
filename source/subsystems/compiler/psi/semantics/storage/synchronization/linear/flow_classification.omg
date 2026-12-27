@@ -96,7 +96,7 @@ public machine single_token_kind(
 public machine token_kinds_for_owner(
     owner_tag: u8
 ) -> TokenKindList {
-    match {
+    transition {
         owner_tag == OWNER_GUARD || owner_tag == OWNER_RELEASE_SEAL -> single_token_kind(|tw|::GUARD),
         owner_tag == OWNER_OBLIGATION || owner_tag == OWNER_COMPLETION || owner_tag == OWNER_FULFILLMENT_SEAL -> single_token_kind(|tw|::OBLIGATION),
         owner_tag == OWNER_CHANNEL_SENDER || owner_tag == OWNER_CLOSE_SEAL -> single_token_kind(|tw|::CHANNEL_SENDER),
@@ -134,7 +134,7 @@ public machine is_paired_channel_owner(
 public machine kind_rank(
     kind: u64
 ) -> u8 {
-    match {
+    transition {
         kind == |tw|::GUARD -> 0u8,
         kind == |tw|::OBLIGATION -> 1u8,
         kind == |tw|::CHANNEL_SENDER -> 2u8,
@@ -159,8 +159,9 @@ public machine type_position(
     type_rows: @[FlowTypeRow],
     type_id: u64
 ) -> u64
-    ensures result <= type_rows.length {
-    match type_id > 0u64 && type_id <= type_rows.length {
+    ensures result <= type_rows.length
+{
+    let outcome: u64 = match type_id > 0u64 && type_id <= type_rows.length {
         true -> {
             let slot: u64 = type_id - 1u64;
             let ordered_ok: bool8 = slot == 0u64 || type_rows[slot - 1u64].type_id < type_id;
@@ -170,7 +171,8 @@ public machine type_position(
             }
         },
         false -> scan_type_position(type_rows, type_id, 0u64)
-    }
+    };
+    outcome
 
     machine scan_type_position(
         type_rows: @[FlowTypeRow],
@@ -179,15 +181,17 @@ public machine type_position(
     ) -> u64
         requires cursor <= type_rows.length
         ensures result <= type_rows.length
-        terminates by type_rows.length - cursor {
-        transition cursor >= type_rows.length {
+        terminates by type_rows.length - cursor
+    {
+        let outcome: u64 = match cursor >= type_rows.length {
             true -> type_rows.length,
             false ->
                 match type_rows[cursor].type_id == type_id {
                     true -> cursor,
                     false -> scan_type_position(type_rows, type_id, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -196,7 +200,7 @@ public machine owner_for_type(
     type_id: u64
 ) -> u8 {
     let slot: u64 = type_position(type_rows, type_id);
-    match slot < type_rows.length {
+    transition slot < type_rows.length {
         true -> type_rows[slot].owner_tag,
         false -> OWNER_OTHER
     }
@@ -232,14 +236,15 @@ public machine compute_carries_token_table(
     type_edges: @[FlowTypeEdge],
     out_carries: @mutable [bool8]
 ) -> bool8 {
-    match out_carries.length < type_rows.length {
+    let outcome: bool8 = match out_carries.length < type_rows.length {
         true -> false,
         false -> {
             seed_direct_tokens(type_rows, out_carries, 0u64);
             propagate_carries(type_rows, type_edges, out_carries, type_rows.length);
             true
         }
-    }
+    };
+    outcome
 
     machine seed_direct_tokens(
         type_rows: @[FlowTypeRow],
@@ -247,14 +252,15 @@ public machine compute_carries_token_table(
         cursor: u64
     )
         requires cursor <= type_rows.length && type_rows.length <= out_carries.length
-        terminates by type_rows.length - cursor {
-        transition cursor >= type_rows.length {
+        terminates by type_rows.length - cursor
+    {
+        match cursor >= type_rows.length {
             true -> {},
             false -> {
                 out_carries[cursor] = has_primary_token_kind(type_rows[cursor].owner_tag);
                 seed_direct_tokens(type_rows, out_carries, cursor + 1u64)
             }
-        }
+        };
     }
 
     machine propagate_edge_pass(
@@ -265,8 +271,9 @@ public machine compute_carries_token_table(
         changed: @mutable bool8
     )
         requires cursor <= type_edges.length && type_rows.length <= out_carries.length
-        terminates by type_edges.length - cursor {
-        transition cursor >= type_edges.length {
+        terminates by type_edges.length - cursor
+    {
+        match cursor >= type_edges.length {
             true -> {},
             false -> {
                 let edge: FlowTypeEdge = type_edges[cursor];
@@ -285,7 +292,7 @@ public machine compute_carries_token_table(
                 };
                 propagate_edge_pass(type_rows, type_edges, out_carries, cursor + 1u64, changed)
             }
-        }
+        };
     }
 
     machine propagate_carries(
@@ -295,8 +302,9 @@ public machine compute_carries_token_table(
         remaining_passes: u64
     )
         requires type_rows.length <= out_carries.length
-        terminates by remaining_passes {
-        transition remaining_passes == 0u64 {
+        terminates by remaining_passes
+    {
+        match remaining_passes == 0u64 {
             true -> {},
             false -> {
                 mutable changed: bool8 = false;
@@ -306,7 +314,7 @@ public machine compute_carries_token_table(
                     true -> propagate_carries(type_rows, type_edges, out_carries, remaining_passes - 1u64)
                 }
             }
-        }
+        };
     }
 }
 
@@ -318,7 +326,7 @@ public machine carries_token_lookup(
     type_id: u64
 ) -> bool8 {
     let slot: u64 = type_position(type_rows, type_id);
-    match slot < type_rows.length && slot < carries_table.length {
+    transition slot < type_rows.length && slot < carries_table.length {
         true -> carries_table[slot],
         false -> true
     }
@@ -337,8 +345,9 @@ public machine start_outcome_task_path(
         cursor: u64
     ) -> StartOutcomePath
         requires cursor <= cases.length
-        terminates by cases.length - cursor {
-        transition cursor >= cases.length {
+        terminates by cases.length - cursor
+    {
+        let outcome: StartOutcomePath = match cursor >= cases.length {
             true -> StartOutcomePath { found: false, case_id: 0u64, field_id: 0u64 },
             false -> {
                 let row: FlowCaseRow = cases[cursor];
@@ -351,6 +360,7 @@ public machine start_outcome_task_path(
                     false -> scan_cases(cases, sum_type_id, cursor + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

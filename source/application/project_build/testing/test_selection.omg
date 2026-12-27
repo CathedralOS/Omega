@@ -22,11 +22,12 @@ public machine plan(
     catalog: @mutable |group_catalog|::Catalog,
     selected: @mutable [bool8]
 ) -> Outcome
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let count: u64 = registrations.count;
     let operands: u64 = request.count;
     let used: u64 = request.used;
-    transition {
+    let outcome: Outcome = match {
         count > selected.length || operands > request.selectors.length || used > request.text.length -> invalid(),
         operands == 0 -> include_all(@mutable selected[..count], 0),
         !|group_catalog|::prepare(registrations, group_names, @request.text[..used], catalog) -> invalid(),
@@ -36,12 +37,12 @@ public machine plan(
             let groups: @[|selection|::Group] = @catalog.groups[..count];
             let tags: @[|selection|::Text] = @catalog.tags[..catalog.tag_count];
             let selectors: @[|selection|::Selector] = @request.selectors[..operands];
-            transition |selection|::select_all(text, groups, tags, selectors, selected) {
+            match |selection|::select_all(text, groups, tags, selectors, selected) {
                 |selection|::Selection::Selected -> Outcome::Ready,
                 |selection|::Selection::Skipped -> Outcome::Empty,
                 |selection|::Selection::InvalidRegistration -> invalid(),
                 |selection|::Selection::Unknown { operand } -> {
-                    transition operand < selectors.length {
+                    match operand < selectors.length {
                         false -> invalid(),
                         true -> {
                             |diagnostic|::report(text, selectors, groups, tags, operand);
@@ -51,17 +52,19 @@ public machine plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Without a Build, a source has no registered test groups or tags.
 public machine report_unregistered(
     request: @|options|::Request
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let groups: [|selection|::Group; 0] = [];
     let tags: [|selection|::Text; 0] = [];
-    match request.count > 0 && request.count <= request.selectors.length && request.used <= request.text.length {
+    transition request.count > 0 && request.count <= request.selectors.length && request.used <= request.text.length {
         true -> |diagnostic|::report(@request.text[..request.used], @request.selectors[..request.count], @groups[..], @tags[..], 0),
         false -> {}
     }
@@ -69,7 +72,8 @@ public machine report_unregistered(
 
 machine invalid(
 ) -> Outcome
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write_line("omega: invalid test registration or selector storage");
     Outcome::Failed
 }
@@ -80,13 +84,15 @@ machine include_all(
     index: u64
 ) -> Outcome
     requires index <= selected.length
-    terminates by selected.length - index {
-    transition {
+    terminates by selected.length - index
+{
+    let outcome: Outcome = match {
         selected.length == 0 -> Outcome::Empty,
         index == selected.length -> Outcome::Ready,
         _ -> {
             selected[index] = true;
             include_all(selected, index + 1)
         }
-    }
+    };
+    outcome
 }

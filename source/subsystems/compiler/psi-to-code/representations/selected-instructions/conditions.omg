@@ -22,7 +22,7 @@ public data Encoding [copy] {
 public machine encoding(
     condition: u8
 ) -> Encoding {
-    match {
+    transition {
         condition == EQ -> Encoding { branch: 3, auxiliary: 0, inverse: NE, swapped: EQ },
         condition == NE -> Encoding { branch: 2, auxiliary: 5, inverse: EQ, swapped: NE },
         condition == ULT -> Encoding { branch: 4, auxiliary: 2, inverse: UGE, swapped: UGT },
@@ -42,7 +42,7 @@ public machine oriented(
     invert: bool8
 ) -> Encoding {
     let row: Encoding = encoding(condition);
-    match invert {
+    transition invert {
         true -> encoding(row.inverse),
         false -> row
     }
@@ -57,7 +57,7 @@ public machine valid(
 public machine from_branch(
     kind: u64
 ) -> u8 {
-    match kind {
+    transition kind {
         2 -> NE,
         3 -> EQ,
         4 -> ULT,
@@ -75,7 +75,7 @@ public machine from_branch(
 public machine from_boolean(
     auxiliary: u8
 ) -> u8 {
-    match auxiliary {
+    transition auxiliary {
         0 -> EQ,
         1 -> ILT,
         2 -> ULT,
@@ -97,7 +97,7 @@ public machine evaluate(
 ) -> bool8 {
     let sl: u64 = left ^ 9223372036854775808u64;
     let sr: u64 = right ^ 9223372036854775808u64;
-    match {
+    transition {
         condition == EQ -> left == right,
         condition == NE -> left != right,
         condition == ULT -> left < right,

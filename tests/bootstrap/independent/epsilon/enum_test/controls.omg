@@ -50,14 +50,15 @@ public machine file_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(file_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(file_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::metadata_path(file_path as + |paths|::Path) {
                 |fs|::MetadataResult::Ok { meta } -> |fs|::metadata_is_file(@meta),
                 |fs|::MetadataResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine write_work_file(
@@ -70,7 +71,7 @@ public machine write_work_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |byte_buffer|::join_path(work_dir, file_name, move path_init) {
@@ -86,7 +87,8 @@ public machine write_work_file(
                     wrote
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_joined_file(
@@ -99,7 +101,7 @@ public machine read_joined_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |byte_buffer|::join_path(directory, relative_name, move path_init) {
@@ -115,7 +117,8 @@ public machine read_joined_file(
                     loaded
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_evaluator_reference(
@@ -134,7 +137,7 @@ public machine run_evaluator_reference(
     crashes? Abort {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    transition |byte_buffer|::buffer_open(64u64 +| source.length +| stdin_payload.length) {
+    let selected_outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(64u64 +| source.length +| stdin_payload.length) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
             match |composition_mod|::epsilon_request(closure, source, stdin_payload, move req_init) {
@@ -168,7 +171,8 @@ public machine run_evaluator_reference(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine write_obs_and_copy(
         work_dir: @[u8],
@@ -207,7 +211,7 @@ public machine run_evaluator_reference(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |byte_buffer|::buffer_push_slice(move name_init, label) {
@@ -230,7 +234,8 @@ public machine run_evaluator_reference(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -312,7 +317,7 @@ public machine check_compiler_and_eval_rejection(
             }
     };
     |byte_buffer|::buffer_close(move obs_buf);
-    transition expected_comp_ok && expected_offset <= 4294967295u64 {
+    let outcome: bool8 = match expected_comp_ok && expected_offset <= 4294967295u64 {
         false -> false,
         true ->
             match |byte_buffer|::buffer_open(64u64) {
@@ -333,7 +338,8 @@ public machine check_compiler_and_eval_rejection(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine build_rejected_line(
         code: u32,
@@ -344,7 +350,7 @@ public machine check_compiler_and_eval_rejection(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, "rejected ") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "rejected ") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } ->
                 match |byte_buffer|::buffer_push_u64_decimal(move step1, code as u64) {
@@ -355,7 +361,8 @@ public machine check_compiler_and_eval_rejection(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step3 } -> |byte_buffer|::buffer_push_u64_decimal(move step3, offset)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_suffixed_file(
@@ -369,7 +376,7 @@ public machine check_compiler_and_eval_rejection(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |byte_buffer|::buffer_push_slice(move name_init, label) {
@@ -392,7 +399,8 @@ public machine check_compiler_and_eval_rejection(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -453,7 +461,7 @@ public machine check_invalid_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_find_from(suffix, anchor, 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(suffix, anchor, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as anchor_offset } -> {
                 let total_offset: u64 = base_source.length +| anchor_offset;
@@ -492,7 +500,8 @@ public machine check_invalid_controls(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -569,7 +578,7 @@ public machine check_unsupported_controls(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_find_from(suffix, anchor, 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(suffix, anchor, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as anchor_offset } -> {
                 let total_offset: u64 = base_source.length +| anchor_offset;
@@ -608,7 +617,8 @@ public machine check_unsupported_controls(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_unsupported_single(
@@ -666,7 +676,7 @@ public machine check_unsupported_controls(
                 }
         };
         |byte_buffer|::buffer_close(move obs_buf);
-        transition line_ok {
+        let outcome: bool8 = match line_ok {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(64u64) {
@@ -687,7 +697,8 @@ public machine check_unsupported_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_unsupported_line(
@@ -698,10 +709,11 @@ public machine check_unsupported_controls(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, "unsupported ") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "unsupported ") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as step1 } -> |byte_buffer|::buffer_push_u64_decimal(move step1, offset)
-        }
+        };
+        outcome
     }
 
     machine write_suffixed_bytes(
@@ -715,7 +727,7 @@ public machine check_unsupported_controls(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |byte_buffer|::buffer_push_slice(move name_init, label) {
@@ -738,7 +750,8 @@ public machine check_unsupported_controls(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -760,7 +773,7 @@ public machine verify_alpha_cross_check(
         true -> ".exe",
         false -> ""
     };
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as pred_init } ->
             match |byte_buffer|::join_path(repo_root, "build/independent-native-reference", move pred_init) {
@@ -784,7 +797,8 @@ public machine verify_alpha_cross_check(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine prepare_and_run_alpha(
         repo_root: @[u8],
@@ -805,7 +819,7 @@ public machine verify_alpha_cross_check(
         let pred_raw: @[u8] = |pages|::as_slice::<u8>(@pred_dir.run);
         let pred_length: u64 = |byte_buffer|::min_u64(pred_dir.length, pred_raw.length);
         let pred_slice: @[u8] = @pred_raw[0..pred_length];
-        match |byte_buffer|::buffer_open(16u64 +| exe_suffix.length) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(16u64 +| exe_suffix.length) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |byte_buffer|::buffer_push_slice(move name_init, "alpha-compiler") {
@@ -838,7 +852,8 @@ public machine verify_alpha_cross_check(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine obtain_alpha_compiler(
@@ -857,7 +872,7 @@ public machine verify_alpha_cross_check(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ap_init } ->
                 match |byte_buffer|::join_path(pred_dir, artifact_name, move ap_init) {
@@ -885,7 +900,8 @@ public machine verify_alpha_cross_check(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_or_build_alpha_compiler(
@@ -917,7 +933,7 @@ public machine verify_alpha_cross_check(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(16384u64) {
+        let selected_outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(16384u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move runner_out },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as rep_init } ->
                 match blocks? read_joined_file(pred_dir, "report.json", move rep_init) {
@@ -935,7 +951,8 @@ public machine verify_alpha_cross_check(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine choose_predecessor_outcome(
@@ -965,7 +982,7 @@ public machine verify_alpha_cross_check(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? |byte_buffer|::read_file_exact(artifact_path, move runner_out) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |byte_buffer|::read_file_exact(artifact_path, move runner_out) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as art_buf } -> {
                 let art_raw: @[u8] = |pages|::as_slice::<u8>(@art_buf.run);
@@ -973,12 +990,13 @@ public machine verify_alpha_cross_check(
                 mutable hex_buf: [u8; 64];
                 let hashed: bool8 = |byte_buffer|::compute_sha256_hex(@art_raw[0..art_length], @mutable hex_buf);
                 let hash_ok: bool8 = hashed && |byte_buffer|::bytes_count(rep_slice, @hex_buf[..]) > 0u64;
-                transition hash_ok {
+                match hash_ok {
                     true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move art_buf },
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move art_buf }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_alpha_compiler_from_gamma(
@@ -991,7 +1009,7 @@ public machine verify_alpha_cross_check(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move runner_out },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match blocks? |process_mod|::gamma_backend_source(repo_root, "alpha", move src_init) {
@@ -1004,7 +1022,7 @@ public machine verify_alpha_cross_check(
                         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
                         let comp_res: |process_mod|::ProcessResult = blocks? run_simple_process(gamma_exe, @s_raw[0..s_length]);
                         |byte_buffer|::buffer_close(move src_buf);
-                        transition comp_res.ok && comp_res.exit_code == 0u32 && comp_res.stderr.length == 0u64 {
+                        match comp_res.ok && comp_res.exit_code == 0u32 && comp_res.stderr.length == 0u64 {
                             false -> {
                                 |process_mod|::release_process_result(move comp_res);
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move runner_out }
@@ -1029,7 +1047,8 @@ public machine verify_alpha_cross_check(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_alpha_runner(
@@ -1089,7 +1108,7 @@ public machine verify_alpha_cross_check(
         crashes? Trap
         crashes? Abort {
         let comp_res: |process_mod|::ProcessResult = blocks? run_simple_process(runner_exe, receipt);
-        transition comp_res.ok && comp_res.exit_code == 0u32 {
+        let outcome: bool8 = match comp_res.ok && comp_res.exit_code == 0u32 {
             false -> {
                 |process_mod|::release_process_result(move comp_res);
                 false
@@ -1131,7 +1150,8 @@ public machine verify_alpha_cross_check(
                 |byte_buffer|::buffer_close(move tape_buf);
                 seed_ok
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1144,7 +1164,7 @@ public machine write_enum_state_json(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(256u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(256u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as j_init } ->
             match |byte_buffer|::buffer_push_slice(move j_init, "{\n") {
@@ -1174,7 +1194,8 @@ public machine write_enum_state_json(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine write_enum_result_json(
@@ -1193,7 +1214,7 @@ public machine write_enum_result_json(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as j_init } ->
             match |byte_buffer|::buffer_push_slice(move j_init, "{\n") {
@@ -1225,7 +1246,8 @@ public machine write_enum_result_json(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_file_identity_field(
         work_dir: @[u8],
@@ -1239,7 +1261,7 @@ public machine write_enum_result_json(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as f_init } ->
                 match blocks? read_joined_file(work_dir, file_name, move f_init) {
@@ -1261,7 +1283,8 @@ public machine write_enum_result_json(
                         appended
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_part_two(
@@ -1279,7 +1302,7 @@ public machine write_enum_result_json(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_json_identity_field(move buffer, 1u64, "source", source, true) {
+        let outcome: bool8 = match |json_mod|::append_json_identity_field(move buffer, 1u64, "source", source, true) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 false
@@ -1307,7 +1330,8 @@ public machine write_enum_result_json(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_part_three(
@@ -1322,7 +1346,7 @@ public machine write_enum_result_json(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_json_identity_field(move buffer, 1u64, "receipt", receipt, true) {
+        let outcome: bool8 = match |json_mod|::append_json_identity_field(move buffer, 1u64, "receipt", receipt, true) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 false
@@ -1350,7 +1374,8 @@ public machine write_enum_result_json(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_counts_and_write(
@@ -1363,7 +1388,7 @@ public machine write_enum_result_json(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_json_u64_field(move buffer, 1u64, "byte_values", 256u64, true) {
+        let outcome: bool8 = match |json_mod|::append_json_u64_field(move buffer, 1u64, "byte_values", 256u64, true) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 false
@@ -1434,6 +1459,7 @@ public machine write_enum_result_json(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

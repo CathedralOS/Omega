@@ -238,15 +238,17 @@ machine find_type_index(
     index: u64
 ) -> u64
     requires index <= structural_types.length
-    terminates by structural_types.length - index {
-    transition index < structural_types.length {
+    terminates by structural_types.length - index
+{
+    let outcome: u64 = match index < structural_types.length {
         false -> structural_types.length,
         true ->
             match structural_types[index].type_id == type_id {
                 true -> index,
                 false -> find_type_index(structural_types, type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_root_index(
@@ -255,15 +257,17 @@ machine find_root_index(
     index: u64
 ) -> u64
     requires index <= caller_roots.length
-    terminates by caller_roots.length - index {
-    transition index < caller_roots.length {
+    terminates by caller_roots.length - index
+{
+    let outcome: u64 = match index < caller_roots.length {
         false -> caller_roots.length,
         true ->
             match caller_roots[index].place_id == place_id {
                 true -> index,
                 false -> find_root_index(caller_roots, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_arg_for_param(
@@ -272,15 +276,17 @@ machine find_arg_for_param(
     index: u64
 ) -> u64
     requires index <= args.length
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: u64 = match index < args.length {
         false -> args.length,
         true ->
             match args[index].param_place_id == param_place {
                 true -> index,
                 false -> find_arg_for_param(args, param_place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_place_size(
@@ -289,15 +295,17 @@ machine find_place_size(
     index: u64
 ) -> u32
     requires index <= place_facts.length
-    terminates by place_facts.length - index {
-    transition index < place_facts.length {
+    terminates by place_facts.length - index
+{
+    let outcome: u32 = match index < place_facts.length {
         false -> 0u32,
         true ->
             match place_facts[index].place_id == place_id {
                 true -> place_facts[index].byte_size,
                 false -> find_place_size(place_facts, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine path_has_runtime_index(
@@ -307,11 +315,12 @@ machine path_has_runtime_index(
     offset: u64
 ) -> bool8
     requires offset <= path_len
-    terminates by path_len - offset {
-    transition offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: bool8 = match offset < path_len {
         false -> false,
         true -> {
-            transition path_start <= segments.length && offset < segments.length - path_start {
+            match path_start <= segments.length && offset < segments.length - path_start {
                 false -> false,
                 true ->
                     match segments[path_start + offset].kind == SEG_RUNTIME_INDEX {
@@ -320,7 +329,8 @@ machine path_has_runtime_index(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_u64_present(
@@ -330,15 +340,17 @@ machine is_u64_present(
     index: u64
 ) -> bool8
     requires count <= values.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> is_u64_present(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data BorrowCheckFrame [copy] {
@@ -357,7 +369,8 @@ public machine structural_type_contains_borrowed_storage(
     type_id: u64,
     depth: u64
 ) -> bool8
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH {
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+{
     mutable stack: [BorrowCheckFrame; 16];
     let step_budget: u64 = 65536u64;
     descend_type(structural_types, fields, @mutable stack[..], 0u64, type_id, depth, step_budget)
@@ -372,17 +385,19 @@ public machine structural_type_contains_borrowed_storage(
         steps: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by (steps, 3u64) {
-        transition steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        terminates by (steps, 3u64)
+    {
+        let outcome: bool8 = match steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
             true -> true,
             false -> {
                 let type_index: u64 = find_type_index(structural_types, cur_type_id, 0u64);
-                transition type_index < structural_types.length {
+                match type_index < structural_types.length {
                     false -> true,
                     true -> inspect_declaration(structural_types, fields, stack, stack_len, structural_types[type_index], cur_depth + 1u64, steps - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inspect_declaration(
@@ -395,8 +410,9 @@ public machine structural_type_contains_borrowed_storage(
         steps: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by (steps, 2u64) {
-        transition declaration.shape == SHAPE_ELEMENT_VIEW || declaration.shape == SHAPE_REFERENCE {
+        terminates by (steps, 2u64)
+    {
+        let outcome: bool8 = match declaration.shape == SHAPE_ELEMENT_VIEW || declaration.shape == SHAPE_REFERENCE {
             true -> true,
             false ->
                 match declaration.shape == SHAPE_BYTE_SEQUENCE {
@@ -416,7 +432,8 @@ public machine structural_type_contains_borrowed_storage(
                                 enter_fields(structural_types, fields, stack, stack_len, declaration.field_start, declaration.field_count, next_depth, steps)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine enter_fields(
@@ -430,8 +447,9 @@ public machine structural_type_contains_borrowed_storage(
         steps: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by (steps, 1u64) {
-        transition field_start <= fields.length && field_count <= fields.length - field_start {
+        terminates by (steps, 1u64)
+    {
+        let outcome: bool8 = match field_start <= fields.length && field_count <= fields.length - field_start {
             false -> true,
             true ->
                 match field_count == 0u64 {
@@ -450,7 +468,8 @@ public machine structural_type_contains_borrowed_storage(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine resume_stack(
@@ -461,8 +480,9 @@ public machine structural_type_contains_borrowed_storage(
         steps: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by (steps, 0u64) {
-        transition steps == 0u64 {
+        terminates by (steps, 0u64)
+    {
+        let outcome: bool8 = match steps == 0u64 {
             true -> true,
             false ->
                 match stack_len == 0u64 {
@@ -470,7 +490,7 @@ public machine structural_type_contains_borrowed_storage(
                     false -> {
                         let top: u64 = stack_len - 1u64;
                         let frame: BorrowCheckFrame = stack[top];
-                        transition frame.offset >= frame.field_count {
+                        match frame.offset >= frame.field_count {
                             true -> resume_stack(structural_types, fields, stack, top, steps - 1u64),
                             false ->
                                 match frame.field_start <= fields.length && frame.field_count <= fields.length - frame.field_start {
@@ -489,7 +509,8 @@ public machine structural_type_contains_borrowed_storage(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resume_borrow_field(
@@ -502,8 +523,9 @@ public machine structural_type_contains_borrowed_storage(
         steps: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by (steps, 2u64) {
-        transition field.field_type_tag == FIELD_STRUCTURAL {
+        terminates by (steps, 2u64)
+    {
+        let outcome: bool8 = match field.field_type_tag == FIELD_STRUCTURAL {
             true ->
                 match steps == 0u64 {
                     true -> true,
@@ -514,7 +536,8 @@ public machine structural_type_contains_borrowed_storage(
                     true -> true,
                     false -> resume_stack(structural_types, fields, stack, stack_len, steps)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -536,7 +559,7 @@ machine call_structural_sound_to_inline(
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
-    transition operation.has_suspension_crossing || operation.has_opening || operation.has_claim_transfers {
+    let outcome: bool8 = match operation.has_suspension_crossing || operation.has_opening || operation.has_claim_transfers {
         true -> false,
         false ->
             match operation.call_result_is_structural {
@@ -550,7 +573,8 @@ machine call_structural_sound_to_inline(
                     target_ok && view_ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine op_kind_always_sound_to_inline(
@@ -571,7 +595,7 @@ machine release_or_always_sound_to_inline(
     // substitution after construction supplies only the active case while
     // retaining every case edge. Keep case-qualified releases out of the
     // inliner until every retained edge proves the path is live (#29071).
-    match kind == OP_RELEASE_REFERENCE {
+    transition kind == OP_RELEASE_REFERENCE {
         true -> !operation.path_is_case_copy,
         false -> op_kind_always_sound_to_inline(kind)
     }
@@ -581,7 +605,7 @@ machine terminator_or_default_sound_to_inline(
     operation: AbstractOpDesc
 ) -> bool8 {
     let kind: u8 = operation.kind;
-    match kind == OP_INVOKE_NO_NORMAL {
+    let outcome: bool8 = match kind == OP_INVOKE_NO_NORMAL {
         true -> !operation.has_claim_transfers,
         false ->
             match kind == OP_CRASH {
@@ -596,7 +620,8 @@ machine terminator_or_default_sound_to_inline(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine operation_call_or_default_sound_to_inline(
@@ -605,14 +630,15 @@ machine operation_call_or_default_sound_to_inline(
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
     let kind: u8 = operation.kind;
-    transition kind == OP_CALL_SCALAR {
+    let outcome: bool8 = match kind == OP_CALL_SCALAR {
         true -> !operation.has_suspension_crossing,
         false ->
             match kind == OP_CALL_STRUCTURAL {
                 true -> call_structural_sound_to_inline(operation, structural_types, fields),
                 false -> terminator_or_default_sound_to_inline(operation)
             }
-    }
+    };
+    outcome
 }
 
 machine operation_sound_to_inline(
@@ -621,7 +647,7 @@ machine operation_sound_to_inline(
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
     let kind: u8 = operation.kind;
-    transition kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_PRIVILEGED_OR_ACTIVATION {
+    let outcome: bool8 = match kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_PRIVILEGED_OR_ACTIVATION {
         true -> false,
         false ->
             match kind == OP_BORROW_AT {
@@ -632,7 +658,8 @@ machine operation_sound_to_inline(
                         false -> operation_call_or_default_sound_to_inline(operation, structural_types, fields)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Exported single-header check reused by both `callee_is_sound_to_inline` and
@@ -665,10 +692,11 @@ public machine callee_is_sound_to_inline(
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
-    match header_is_sound_to_inline(header) {
+    let outcome: bool8 = match header_is_sound_to_inline(header) {
         false -> false,
         true -> check_ops(operations, structural_types, fields, 0u64)
-    }
+    };
+    outcome
 
     machine check_ops(
         operations: @[AbstractOpDesc],
@@ -677,15 +705,17 @@ public machine callee_is_sound_to_inline(
         index: u64
     ) -> bool8
         requires index <= operations.length
-        terminates by operations.length - index {
-        transition index < operations.length {
+        terminates by operations.length - index
+    {
+        let outcome: bool8 = match index < operations.length {
             false -> true,
             true ->
                 match operation_sound_to_inline(operations[index], structural_types, fields) {
                     false -> false,
                     true -> check_ops(operations, structural_types, fields, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -698,7 +728,7 @@ machine checked_add_u32(
     left: u32,
     right: u32
 ) -> OptionalBytes {
-    match left <= 4294967295u32 - right {
+    transition left <= 4294967295u32 - right {
         true -> OptionalBytes { valid: true, bytes: left + right },
         false -> OptionalBytes { valid: false, bytes: 0u32 }
     }
@@ -708,7 +738,7 @@ machine checked_mul_u32(
     left: u32,
     right: u64
 ) -> OptionalBytes {
-    transition right <= 4294967295u64 {
+    let outcome: OptionalBytes = match right <= 4294967295u64 {
         false ->
             match left == 0u32 {
                 true -> OptionalBytes { valid: true, bytes: 0u32 },
@@ -717,12 +747,13 @@ machine checked_mul_u32(
         true -> {
             let left_u64: u64 = left as u64;
             let product: u64 = left_u64 * right;
-            transition product <= 4294967295u64 {
+            match product <= 4294967295u64 {
                 true -> OptionalBytes { valid: true, bytes: product as u32 },
                 false -> OptionalBytes { valid: false, bytes: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PlainCopyFrame [copy] {
@@ -744,7 +775,8 @@ public machine plain_copyable_value_bytes(
     type_id: u64,
     depth: u64
 ) -> OptionalBytes
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH {
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
+{
     mutable stack: [PlainCopyFrame; 16];
     let step_budget: u64 = 65536u64;
     descend_plain_type(structural_types, fields, @mutable stack[..], 0u64, type_id, depth, step_budget)
@@ -759,18 +791,20 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 5u64) {
+        terminates by (steps, 5u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+        let outcome: OptionalBytes = match steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
             true -> invalid,
             false -> {
                 let type_index: u64 = find_type_index(structural_types, cur_type_id, 0u64);
-                transition type_index < structural_types.length {
+                match type_index < structural_types.length {
                     false -> invalid,
                     true -> inspect_plain_decl(structural_types, fields, stack, stack_len, structural_types[type_index], cur_depth + 1u64, steps - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inspect_plain_decl(
@@ -783,9 +817,10 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 4u64) {
+        terminates by (steps, 4u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition declaration.owns_linear_claim || declaration.multiplicity != MULT_UNRESTRICTED || declaration.has_nominal_cleanup {
+        let outcome: OptionalBytes = match declaration.owns_linear_claim || declaration.multiplicity != MULT_UNRESTRICTED || declaration.has_nominal_cleanup {
             true -> invalid,
             false ->
                 match declaration.shape == SHAPE_PRIMITIVE_SCALAR {
@@ -800,7 +835,8 @@ public machine plain_copyable_value_bytes(
                             false -> enter_record(structural_types, fields, stack, stack_len, declaration, next_depth, steps)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine enter_array(
@@ -813,9 +849,10 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 3u64) {
+        terminates by (steps, 3u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition steps == 0u64 || !declaration.array_len_is_literal || stack_len >= stack.length {
+        let outcome: OptionalBytes = match steps == 0u64 || !declaration.array_len_is_literal || stack_len >= stack.length {
             true -> invalid,
             false -> {
                 stack[stack_len] = PlainCopyFrame {
@@ -829,7 +866,8 @@ public machine plain_copyable_value_bytes(
                 };
                 descend_plain_type(structural_types, fields, stack, stack_len + 1u64, declaration.element_type_id, next_depth, steps - 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine enter_record(
@@ -842,11 +880,12 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 2u64) {
+        terminates by (steps, 2u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
         let field_start: u64 = declaration.field_start;
         let field_count: u64 = declaration.field_count;
-        transition declaration.shape != SHAPE_RECORD || field_start > fields.length || field_count > fields.length - field_start {
+        let outcome: OptionalBytes = match declaration.shape != SHAPE_RECORD || field_start > fields.length || field_count > fields.length - field_start {
             true -> invalid,
             false ->
                 match field_count == 0u64 {
@@ -868,7 +907,8 @@ public machine plain_copyable_value_bytes(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine deliver_bytes(
@@ -880,9 +920,10 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 1u64) {
+        terminates by (steps, 1u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition steps == 0u64 {
+        let outcome: OptionalBytes = match steps == 0u64 {
             true -> invalid,
             false ->
                 match stack_len == 0u64 {
@@ -919,7 +960,8 @@ public machine plain_copyable_value_bytes(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resume_plain_stack(
@@ -930,17 +972,18 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 0u64) {
+        terminates by (steps, 0u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition steps == 0u64 || stack_len == 0u64 {
+        let outcome: OptionalBytes = match steps == 0u64 || stack_len == 0u64 {
             true -> invalid,
             false -> {
                 let top: u64 = stack_len - 1u64;
                 let frame: PlainCopyFrame = stack[top];
-                transition frame.offset >= frame.field_count {
+                match frame.offset >= frame.field_count {
                     true -> deliver_bytes(structural_types, fields, stack, top, frame.accum_bytes, steps - 1u64),
                     false -> {
-                        transition frame.field_start <= fields.length && frame.field_count <= fields.length - frame.field_start {
+                        match frame.field_start <= fields.length && frame.field_count <= fields.length - frame.field_start {
                             false -> invalid,
                             true -> {
                                 let field: StructuralFieldDesc = fields[frame.field_start + frame.offset];
@@ -959,7 +1002,8 @@ public machine plain_copyable_value_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resume_field(
@@ -972,9 +1016,10 @@ public machine plain_copyable_value_bytes(
         steps: u64
     ) -> OptionalBytes
         requires stack_len <= stack.length
-        terminates by (steps, 2u64) {
+        terminates by (steps, 2u64)
+    {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-        transition field.field_type_tag == FIELD_STRUCTURAL {
+        let outcome: OptionalBytes = match field.field_type_tag == FIELD_STRUCTURAL {
             true ->
                 match steps == 0u64 {
                     true -> invalid,
@@ -993,7 +1038,8 @@ public machine plain_copyable_value_bytes(
                             false -> invalid
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1007,7 +1053,7 @@ public machine plain_copyable_aggregate_bytes(
 ) -> OptionalBytes {
     let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
     let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
-    transition type_index < structural_types.length {
+    let outcome: OptionalBytes = match type_index < structural_types.length {
         false -> invalid,
         true -> {
             let declaration: StructuralTypeDesc = structural_types[type_index];
@@ -1032,7 +1078,8 @@ public machine plain_copyable_aggregate_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::is_materializable_shared_borrow_path` (`7cef984b`).
@@ -1067,8 +1114,9 @@ public machine is_materializable_shared_borrow_path(
         offset: u64
     ) -> OptionalTypeId
         requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count
-        terminates by field_count - offset {
-        transition offset < field_count {
+        terminates by field_count - offset
+    {
+        let outcome: OptionalTypeId = match offset < field_count {
             false -> OptionalTypeId { found: false, type_id: 0u64 },
             true -> {
                 let candidate: StructuralFieldDesc = fields[field_start + offset];
@@ -1081,7 +1129,8 @@ public machine is_materializable_shared_borrow_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_path_segment(
@@ -1092,11 +1141,11 @@ public machine is_materializable_shared_borrow_path(
         position: u64
     ) -> OptionalTypeId {
         let not_found: OptionalTypeId = OptionalTypeId { found: false, type_id: 0u64 };
-        transition segment.kind == SEG_FIELD {
+        let outcome: OptionalTypeId = match segment.kind == SEG_FIELD {
             true -> {
                 let field_start: u64 = declaration.field_start;
                 let field_count: u64 = declaration.field_count;
-                transition declaration.shape == SHAPE_RECORD && field_start <= fields.length && field_count <= fields.length - field_start {
+                match declaration.shape == SHAPE_RECORD && field_start <= fields.length && field_count <= fields.length - field_start {
                     false -> not_found,
                     true -> find_field_structural_type(fields, field_start, field_count, segment.field_identity, 0u64)
                 }
@@ -1126,7 +1175,8 @@ public machine is_materializable_shared_borrow_path(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_path(
@@ -1141,12 +1191,13 @@ public machine is_materializable_shared_borrow_path(
         expected_type: u64
     ) -> bool8
         requires path_start <= segments.length && path_len <= segments.length - path_start && position <= path_len
-        terminates by path_len - position {
-        transition position < path_len {
+        terminates by path_len - position
+    {
+        let outcome: bool8 = match position < path_len {
             false -> current_type == expected_type,
             true -> {
                 let type_index: u64 = find_type_index(structural_types, current_type, 0u64);
-                transition type_index < structural_types.length {
+                match type_index < structural_types.length {
                     false -> false,
                     true -> {
                         let next_type: OptionalTypeId = advance_path_segment(
@@ -1174,7 +1225,8 @@ public machine is_materializable_shared_borrow_path(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1189,8 +1241,9 @@ machine scan_place_refs_for_param(
     current: ParamEligibility
 ) -> ParamEligibility
     requires start <= place_refs.length && count <= place_refs.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: ParamEligibility = match offset < count {
         false -> current,
         true -> {
             let ref_entry: OpPlaceRef = place_refs[start + offset];
@@ -1208,7 +1261,8 @@ machine scan_place_refs_for_param(
             };
             scan_place_refs_for_param(place_refs, start, count, param_place, require_structural_field, check_mutable_forbid, offset + 1u64, updated)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_place_refs_forbid(
@@ -1219,15 +1273,17 @@ machine scan_place_refs_forbid(
     offset: u64
 ) -> bool8
     requires start <= place_refs.length && count <= place_refs.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true ->
             match place_refs[start + offset].place_id == param_place {
                 true -> true,
                 false -> scan_place_refs_forbid(place_refs, start, count, param_place, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine op_forbids_materialization_on_abc(
@@ -1278,7 +1334,7 @@ machine eligibility_for_op(
 ) -> ParamEligibility {
     let kind: u8 = operation.kind;
     let uses_abc: bool8 = operation.place_a == param_place || operation.place_b == param_place || operation.place_c == param_place;
-    transition op_needs_materialization_on_abc(kind) {
+    let outcome: ParamEligibility = match op_needs_materialization_on_abc(kind) {
         true -> ParamEligibility {
                 needs_materialization: current.needs_materialization || uses_abc,
                 forbids_materialization: current.forbids_materialization
@@ -1305,7 +1361,8 @@ machine eligibility_for_op(
                     },
                 false -> eligibility_for_other_op(operation, place_refs, structural_types, fields, param_place, current, uses_abc)
             }
-    }
+    };
+    outcome
 }
 
 machine eligibility_for_other_op(
@@ -1325,7 +1382,7 @@ machine eligibility_for_other_op(
                 forbids_materialization: true
             }
     };
-    transition kind == OP_STRUCTURAL_LEAF_COPY {
+    let outcome: ParamEligibility = match kind == OP_STRUCTURAL_LEAF_COPY {
         true ->
             match operation.place_a == param_place {
                 false -> current,
@@ -1359,7 +1416,8 @@ machine eligibility_for_other_op(
                         false -> eligibility_for_tail_op(operation, place_refs, structural_types, fields, param_place, current, uses_abc)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine eligibility_for_tail_op(
@@ -1372,7 +1430,7 @@ machine eligibility_for_tail_op(
     uses_abc: bool8
 ) -> ParamEligibility {
     let kind: u8 = operation.kind;
-    transition kind == OP_RETURN_STRUCTURAL {
+    let outcome: ParamEligibility = match kind == OP_RETURN_STRUCTURAL {
         true ->
             ParamEligibility {
                 needs_materialization: current.needs_materialization,
@@ -1398,7 +1456,8 @@ machine eligibility_for_tail_op(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::callee_param_materialization_eligibility` (`7cef984b`).
@@ -1429,14 +1488,16 @@ public machine callee_param_materialization_eligibility(
         current: ParamEligibility
     ) -> ParamEligibility
         requires index <= operations.length
-        terminates by operations.length - index {
-        transition index < operations.length {
+        terminates by operations.length - index
+    {
+        let outcome: ParamEligibility = match index < operations.length {
             false -> current,
             true -> {
                 let next_state: ParamEligibility = eligibility_for_op(operations[index], place_refs, structural_types, fields, param_place, current);
                 scan_ops(operations, place_refs, structural_types, fields, param_place, index + 1u64, next_state)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1453,12 +1514,12 @@ machine param_pair_is_materializable(
 ) -> bool8 {
     let eligible_header: bool8 = param.access == ACCESS_SHARED_BORROW && param.multiplicity == MULT_UNRESTRICTED && !param.has_qualifications
         && path_has_runtime_index(segments, arg.path_start, arg.path_len, 0u64);
-    transition !eligible_header {
+    let outcome: bool8 = match !eligible_header {
         true -> false,
         false -> {
             let size_res: OptionalBytes = plain_copyable_aggregate_bytes(structural_types, fields, place_facts, param.place_id, param.structural_type_id);
             let root_index: u64 = find_root_index(caller_roots, arg.arg_place_id, 0u64);
-            transition !size_res.valid || root_index >= caller_roots.length {
+            match !size_res.valid || root_index >= caller_roots.length {
                 true -> false,
                 false -> {
                     let path_ok: bool8 = is_materializable_shared_borrow_path(
@@ -1470,7 +1531,7 @@ machine param_pair_is_materializable(
                         arg.path_len,
                         param.structural_type_id
                     );
-                    transition !path_ok {
+                    match !path_ok {
                         true -> false,
                         false -> {
                             let elig: ParamEligibility = callee_param_materialization_eligibility(
@@ -1486,7 +1547,8 @@ machine param_pair_is_materializable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::collect_materializable_shared_borrow_params` (`7cef984b`).
@@ -1502,7 +1564,8 @@ public machine collect_materializable_shared_borrow_params(
     place_refs: @[OpPlaceRef],
     out_param_places: @mutable [u64]
 ) -> MaterializeResult
-    ensures result.count <= out_param_places.length {
+    ensures result.count <= out_param_places.length
+{
     let pair_count: u64 = match params.length < args.length {
         true -> params.length,
         false -> args.length
@@ -1526,8 +1589,9 @@ public machine collect_materializable_shared_borrow_params(
     ) -> MaterializeResult
         requires pair_count <= params.length && pair_count <= args.length && index <= pair_count && written <= out_param_places.length
         ensures result.count <= out_param_places.length
-        terminates by pair_count - index {
-        transition index < pair_count {
+        terminates by pair_count - index
+    {
+        let outcome: MaterializeResult = match index < pair_count {
             false -> MaterializeResult { ok: true, count: written },
             true -> {
                 let param: CalleeParamDesc = params[index];
@@ -1542,7 +1606,7 @@ public machine collect_materializable_shared_borrow_params(
                     operations,
                     place_refs
                 );
-                transition !should_materialize {
+                match !should_materialize {
                     true ->
                         collect_loop(
                             params,
@@ -1560,7 +1624,7 @@ public machine collect_materializable_shared_borrow_params(
                             written
                         ),
                     false -> {
-                        transition written < out_param_places.length {
+                        match written < out_param_places.length {
                             false -> MaterializeResult { ok: false, count: written },
                             true -> {
                                 out_param_places[written] = param.place_id;
@@ -1584,7 +1648,8 @@ public machine collect_materializable_shared_borrow_params(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1628,17 +1693,19 @@ public machine call_site_arguments_compatible(
         mat_count: u64,
         place_id: u64
     ) -> bool8
-        requires mat_count <= materialized.length {
-        match place_id == NO_PLACE || is_u64_present(materialized, mat_count, place_id, 0u64) {
+        requires mat_count <= materialized.length
+    {
+        let outcome: bool8 = match place_id == NO_PLACE || is_u64_present(materialized, mat_count, place_id, 0u64) {
             true -> false,
             false -> {
                 let arg_index: u64 = find_arg_for_param(args, place_id, 0u64);
-                transition arg_index < args.length {
+                match arg_index < args.length {
                     false -> false,
                     true -> path_has_runtime_index(segments, args[arg_index].path_start, args[arg_index].path_len, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_ref_has_runtime_index(
@@ -1653,8 +1720,9 @@ public machine call_site_arguments_compatible(
         offset: u64
     ) -> bool8
         requires mat_count <= materialized.length && start <= place_refs.length && count <= place_refs.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true -> {
                 let entry: OpPlaceRef = place_refs[start + offset];
@@ -1671,7 +1739,8 @@ public machine call_site_arguments_compatible(
                         any_ref_has_runtime_index(args, segments, materialized, mat_count, place_refs, start, count, require_structural_field, offset + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_call_arg_has_runtime_index(
@@ -1680,15 +1749,17 @@ public machine call_site_arguments_compatible(
         index: u64
     ) -> bool8
         requires index <= args.length
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: bool8 = match index < args.length {
             false -> false,
             true ->
                 match path_has_runtime_index(segments, args[index].path_start, args[index].path_len, 0u64) {
                     true -> true,
                     false -> any_call_arg_has_runtime_index(args, segments, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_param_index(
@@ -1697,15 +1768,17 @@ public machine call_site_arguments_compatible(
         index: u64
     ) -> u64
         requires index <= params.length
-        terminates by params.length - index {
-        transition index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: u64 = match index < params.length {
             false -> params.length,
             true ->
                 match params[index].place_id == place_id {
                     true -> index,
                     false -> find_param_index(params, place_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine ref_establishment_source_compatible(
@@ -1716,22 +1789,23 @@ public machine call_site_arguments_compatible(
         mat_count: u64,
         source_place: u64
     ) -> bool8
-        requires mat_count <= materialized.length {
-        match source_place == NO_PLACE || is_u64_present(materialized, mat_count, source_place, 0u64) {
+        requires mat_count <= materialized.length
+    {
+        let outcome: bool8 = match source_place == NO_PLACE || is_u64_present(materialized, mat_count, source_place, 0u64) {
             true -> true,
             false -> {
                 let arg_index: u64 = find_arg_for_param(args, source_place, 0u64);
                 let param_index: u64 = find_param_index(params, source_place, 0u64);
-                transition arg_index < args.length && param_index < params.length {
+                match arg_index < args.length && param_index < params.length {
                     false -> true,
                     true -> {
                         let arg: CallSiteArgDesc = args[arg_index];
                         let param: CalleeParamDesc = params[param_index];
-                        transition arg.path_len != 0u64 {
+                        match arg.path_len != 0u64 {
                             true -> false,
                             false -> {
                                 let root_index: u64 = find_root_index(caller_roots, arg.arg_place_id, 0u64);
-                                transition root_index < caller_roots.length {
+                                match root_index < caller_roots.length {
                                     false -> false,
                                     true -> caller_roots[root_index].structural_type_id == param.structural_type_id
                                 }
@@ -1740,7 +1814,8 @@ public machine call_site_arguments_compatible(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine op_kind_compat_passthrough(
@@ -1762,9 +1837,10 @@ public machine call_site_arguments_compatible(
         materialized: @[u64],
         mat_count: u64
     ) -> bool8
-        requires mat_count <= materialized.length {
+        requires mat_count <= materialized.length
+    {
         let kind: u8 = operation.kind;
-        transition kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_UPGRADE_MUTABILITY {
+        let outcome: bool8 = match kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_UPGRADE_MUTABILITY {
             true -> ref_establishment_source_compatible(params, args, caller_roots, materialized, mat_count, operation.place_a),
             false ->
                 match kind == OP_PACKED_UNARY || kind == OP_MOVE_OR_DECOMPOSE_STRUCTURAL || kind == OP_STRUCTURAL_CASE_MEMBERSHIP || kind == OP_RELEASE_REFERENCE {
@@ -1793,7 +1869,8 @@ public machine call_site_arguments_compatible(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine op_refs_compatible_at_call_site(
@@ -1804,11 +1881,12 @@ public machine call_site_arguments_compatible(
         materialized: @[u64],
         mat_count: u64
     ) -> bool8
-        requires mat_count <= materialized.length {
+        requires mat_count <= materialized.length
+    {
         let kind: u8 = operation.kind;
-        transition kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY {
+        let outcome: bool8 = match kind == OP_ESTABLISH_RECORD_OR_CASE || kind == OP_ESTABLISH_STRUCTURAL_ARRAY {
             true -> {
-                transition operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
+                match operation.op_arg_start <= place_refs.length && operation.op_arg_count <= place_refs.length - operation.op_arg_start {
                     false -> false,
                     true ->
                         !any_ref_has_runtime_index(
@@ -1830,7 +1908,7 @@ public machine call_site_arguments_compatible(
                     false ->
                         match kind == OP_JUMP_OR_BRANCH || kind == OP_STRUCTURAL_CASE {
                             true -> {
-                                transition operation.binding_arg_start <= place_refs.length && operation.binding_arg_count <= place_refs.length - operation.binding_arg_start {
+                                match operation.binding_arg_start <= place_refs.length && operation.binding_arg_count <= place_refs.length - operation.binding_arg_start {
                                     false -> false,
                                     true ->
                                         !any_ref_has_runtime_index(
@@ -1849,7 +1927,8 @@ public machine call_site_arguments_compatible(
                             false -> op_kind_compat_passthrough(kind)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_ops_compat(
@@ -1864,15 +1943,17 @@ public machine call_site_arguments_compatible(
         index: u64
     ) -> bool8
         requires mat_count <= materialized.length && index <= operations.length
-        terminates by operations.length - index {
-        transition index < operations.length {
+        terminates by operations.length - index
+    {
+        let outcome: bool8 = match index < operations.length {
             false -> true,
             true ->
                 match op_compatible_at_call_site(params, args, caller_roots, segments, operations[index], place_refs, materialized, mat_count) {
                     false -> false,
                     true -> check_ops_compat(params, args, caller_roots, segments, operations, place_refs, materialized, mat_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1907,7 +1988,7 @@ public machine collect_feature_probe_branch_blocks(
     guarded_out: @mutable [bool8]
 ) -> bool8 {
     let block_count: u64 = blocks.length;
-    transition block_count == 0u64 || in_degree_scratch.length < block_count || guarded_out.length < block_count {
+    let outcome: bool8 = match block_count == 0u64 || in_degree_scratch.length < block_count || guarded_out.length < block_count {
         true -> false,
         false -> {
             clear_u32(in_degree_scratch, block_count, 0u64);
@@ -1921,7 +2002,8 @@ public machine collect_feature_probe_branch_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_u32(
         buf: @mutable [u32],
@@ -1929,14 +2011,15 @@ public machine collect_feature_probe_branch_blocks(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        match idx >= count {
             true -> {},
             false -> {
                 buf[idx] = 0u32;
                 clear_u32(buf, count, idx + 1u64)
             }
-        }
+        };
     }
 
     machine clear_bool8(
@@ -1945,14 +2028,15 @@ public machine collect_feature_probe_branch_blocks(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        match idx >= count {
             true -> {},
             false -> {
                 buf[idx] = false;
                 clear_bool8(buf, count, idx + 1u64)
             }
-        }
+        };
     }
 
     machine contains_u64(
@@ -1962,15 +2046,17 @@ public machine collect_feature_probe_branch_blocks(
         idx: u64
     ) -> bool8
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx >= count {
             true -> false,
             false ->
                 match buf[idx] == needle {
                     true -> true,
                     false -> contains_u64(buf, count, needle, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_probes(
@@ -1981,8 +2067,9 @@ public machine collect_feature_probe_branch_blocks(
     ) -> u64
         requires idx <= items.length && probe_len <= probes.length
         ensures result <= probes.length
-        terminates by items.length - idx {
-        transition idx >= items.length {
+        terminates by items.length - idx
+    {
+        let outcome: u64 = match idx >= items.length {
             true -> probe_len,
             false -> {
                 let row: FeatureProbeOpRow = items[idx];
@@ -1996,7 +2083,8 @@ public machine collect_feature_probe_branch_blocks(
                     false -> collect_probes(items, idx + 1u64, probes, probe_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_block_index(
@@ -2007,15 +2095,17 @@ public machine collect_feature_probe_branch_blocks(
     ) -> u64
         requires count <= blks.length && idx <= count
         ensures result <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx >= count {
             true -> count,
             false ->
                 match blks[idx].block_id == target_id {
                     true -> idx,
                     false -> find_block_index(blks, count, target_id, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine bump_target(
@@ -2024,14 +2114,15 @@ public machine collect_feature_probe_branch_blocks(
         target_id: u64,
         degrees: @mutable [u32]
     )
-        requires count <= blks.length && count <= degrees.length {
+        requires count <= blks.length && count <= degrees.length
+    {
         let hit: u64 = find_block_index(blks, count, target_id, 0u64);
         match hit < count {
             true -> {
                 degrees[hit] = degrees[hit] +| 1u32;
             },
             false -> {}
-        }
+        };
     }
 
     machine count_degrees(
@@ -2041,8 +2132,9 @@ public machine collect_feature_probe_branch_blocks(
         idx: u64
     )
         requires count <= blks.length && count <= degrees.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        match idx >= count {
             true -> {},
             false -> {
                 let blk: FeatureProbeBlockRow = blks[idx];
@@ -2055,7 +2147,7 @@ public machine collect_feature_probe_branch_blocks(
                 };
                 count_degrees(blks, count, degrees, idx + 1u64)
             }
-        }
+        };
     }
 
     machine try_mark_arm(
@@ -2065,9 +2157,10 @@ public machine collect_feature_probe_branch_blocks(
         degrees: @[u32],
         guarded: @mutable [bool8]
     ) -> bool8
-        requires count <= blks.length && count <= degrees.length && count <= guarded.length {
+        requires count <= blks.length && count <= degrees.length && count <= guarded.length
+    {
         let hit: u64 = find_block_index(blks, count, target_id, 0u64);
-        match hit < count {
+        let outcome: bool8 = match hit < count {
             false -> false,
             true ->
                 match !blks[hit].is_entry && degrees[hit] == 1u32 {
@@ -2077,7 +2170,8 @@ public machine collect_feature_probe_branch_blocks(
                     },
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine mark_arms(
@@ -2091,8 +2185,9 @@ public machine collect_feature_probe_branch_blocks(
         any_marked: bool8
     ) -> bool8
         requires count <= blks.length && probe_len <= probes.length && count <= degrees.length && count <= guarded.length && idx <= count
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx >= count {
             true -> any_marked,
             false -> {
                 let blk: FeatureProbeBlockRow = blks[idx];
@@ -2106,7 +2201,8 @@ public machine collect_feature_probe_branch_blocks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2151,14 +2247,15 @@ machine native_slice_access_for_type(
     type_id: u64
 ) -> u8 {
     let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
-    transition type_index < structural_types.length {
+    let outcome: u8 = match type_index < structural_types.length {
         false -> ACCESS_NONE,
         true ->
             match structural_types[type_index].shape == SHAPE_ELEMENT_VIEW {
                 true -> structural_types[type_index].element_access,
                 false -> ACCESS_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Admits `OP_BOUNDARY_CALL` only when it is a sealed `BorrowSlice` /
@@ -2183,12 +2280,13 @@ public machine borrow_at_counted_slice_sound(
     borrow_desc: @CountedSliceBorrowAtDesc,
     structural_types: @[StructuralTypeDesc]
 ) -> bool8 {
-    transition borrow_desc.has_element_count {
+    let outcome: bool8 = match borrow_desc.has_element_count {
         true ->
             native_slice_access_for_type(structural_types, borrow_desc.result_structural_type_id) != ACCESS_NONE && !borrow_desc.escapes && !borrow_desc.has_opening
                 && !borrow_desc.has_claim_transfers,
         false -> borrow_desc.origin_resolved && !borrow_desc.escapes && !borrow_desc.has_opening && !borrow_desc.has_claim_transfers
-    }
+    };
+    outcome
 }
 
 machine any_arg_has_runtime_index(
@@ -2197,15 +2295,17 @@ machine any_arg_has_runtime_index(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    transition index >= args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index >= args.length {
         true -> false,
         false ->
             match path_has_runtime_index(segments, args[index].path_start, args[index].path_len, 0u64) {
                 true -> true,
                 false -> any_arg_has_runtime_index(args, segments, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Keep the extended accessor budget above `CALLER_MAX_OPS` strictly for calls
@@ -2224,8 +2324,9 @@ public machine accessor_runtime_index_allowed(
 ) -> bool8 {
     let over_caller_ceiling: bool8 = caller_ops > caller_max_ops || callee_ops > caller_max_ops - caller_ops;
     let larger_than_tiny: bool8 = callee_ops > tiny_wrapper_max_ops || callee_blocks > tiny_wrapper_max_blocks;
-    transition over_caller_ceiling && larger_than_tiny && !is_simd_or_bitop {
+    let outcome: bool8 = match over_caller_ceiling && larger_than_tiny && !is_simd_or_bitop {
         false -> true,
         true -> !any_arg_has_runtime_index(args, segments, 0u64)
-    }
+    };
+    outcome
 }

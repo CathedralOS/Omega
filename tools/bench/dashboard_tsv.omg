@@ -181,20 +181,22 @@ public machine map_overhead_key(
 ) -> u64
     ensures result <= OVERHEAD_STAGE_COUNT
     terminates? {
-    transition |text|::bytes_eq(scope, "Open") {
+    let outcome: u64 = match |text|::bytes_eq(scope, "Open") {
         true -> map_open(stage_name),
         false -> check_product(scope, stage_name)
-    }
+    };
+    outcome
 
     machine map_open(
         slice: @[u8]
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "execute Build:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "execute Build:") {
             true -> 0,
             false -> o1(slice)
-        }
+        };
+        outcome
     }
 
     machine o1(
@@ -202,10 +204,11 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "resolve sources:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "resolve sources:") {
             true -> 1,
             false -> o2(slice)
-        }
+        };
+        outcome
     }
 
     machine o2(
@@ -213,10 +216,11 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "dependency handoff:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "dependency handoff:") {
             true -> 2,
             false -> o3(slice)
-        }
+        };
+        outcome
     }
 
     machine o3(
@@ -228,7 +232,7 @@ public machine map_overhead_key(
             slice,
             "dispose session:"
         );
-        match misc {
+        transition misc {
             true -> 4,
             false -> OVERHEAD_STAGE_COUNT
         }
@@ -240,10 +244,11 @@ public machine map_overhead_key(
     ) -> u64
         ensures result <= OVERHEAD_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_eq(scope, "Product (source)") {
+        let outcome: u64 = match |text|::bytes_eq(scope, "Product (source)") {
             true -> map_product(slice),
             false -> OVERHEAD_STAGE_COUNT
-        }
+        };
+        outcome
     }
 
     machine map_product(
@@ -268,7 +273,7 @@ public machine map_overhead_key(
             slice,
             "Product/retain provider fallback:"
         ) || |text|::bytes_starts_with(slice, "selection admission:") || |text|::bytes_starts_with(slice, "publication / ");
-        match glue {
+        transition glue {
             true -> 4,
             false -> OVERHEAD_STAGE_COUNT
         }
@@ -285,9 +290,9 @@ public machine map_sub_stage_key(
 ) -> u64
     ensures result <= SUB_STAGE_COUNT
     terminates? {
-    transition |text|::bytes_starts_with(stage_name, "build-source-judgment:") {
+    let outcome: u64 = match |text|::bytes_starts_with(stage_name, "build-source-judgment:") {
         true -> {
-            transition |text|::bytes_eq(scope, "Build") {
+            match |text|::bytes_eq(scope, "Build") {
                 true -> 0,
                 false ->
                     match |text|::bytes_eq(scope, "Dependency Builds") {
@@ -297,17 +302,19 @@ public machine map_sub_stage_key(
             }
         },
         false -> s1(stage_name)
-    }
+    };
+    outcome
 
     machine s1(
         slice: @[u8]
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Source acquisition:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Source acquisition:") {
             true -> 2,
             false -> s2(slice)
-        }
+        };
+        outcome
     }
 
     machine s2(
@@ -315,10 +322,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "preparation / evaluate access plans:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "preparation / evaluate access plans:") {
             true -> 3,
             false -> s3(slice)
-        }
+        };
+        outcome
     }
 
     machine s3(
@@ -326,10 +334,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "preparation / discover values:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "preparation / discover values:") {
             true -> 4,
             false -> s4(slice)
-        }
+        };
+        outcome
     }
 
     machine s4(
@@ -337,10 +346,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "preparation / freeze:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "preparation / freeze:") {
             true -> 5,
             false -> s5(slice)
-        }
+        };
+        outcome
     }
 
     machine s5(
@@ -348,10 +358,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "preparation / share round callers:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "preparation / share round callers:") {
             true -> 6,
             false -> s6(slice)
-        }
+        };
+        outcome
     }
 
     machine s6(
@@ -359,10 +370,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Build/interpret:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Build/interpret:") {
             true -> 7,
             false -> s7(slice)
-        }
+        };
+        outcome
     }
 
     machine s7(
@@ -370,10 +382,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Build/admit:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Build/admit:") {
             true -> 8,
             false -> s8(slice)
-        }
+        };
+        outcome
     }
 
     machine s8(
@@ -381,10 +394,11 @@ public machine map_sub_stage_key(
     ) -> u64
         ensures result <= SUB_STAGE_COUNT
         terminates? {
-        transition |text|::bytes_starts_with(slice, "dependency handoff / capture declarations:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "dependency handoff / capture declarations:") {
             true -> 9,
             false -> SUB_STAGE_COUNT
-        }
+        };
+        outcome
     }
 }
 
@@ -407,20 +421,22 @@ public machine map_stage_key(
 ) -> u64
     ensures result <= TOTAL_STAGES
     terminates? {
-    transition |text|::bytes_starts_with(stage_name, "Psi 00:") {
+    let outcome: u64 = match |text|::bytes_starts_with(stage_name, "Psi 00:") {
         true -> 0,
         false -> c1(stage_name)
-    }
+    };
+    outcome
 
     machine c1(
         slice: @[u8]
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Psi 01:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Psi 01:") {
             true -> 1,
             false -> c2(slice)
-        }
+        };
+        outcome
     }
 
     machine c2(
@@ -428,10 +444,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Psi 02:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Psi 02:") {
             true -> 2,
             false -> c3(slice)
-        }
+        };
+        outcome
     }
 
     machine c3(
@@ -439,10 +456,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Psi 03:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Psi 03:") {
             true -> 3,
             false -> c4(slice)
-        }
+        };
+        outcome
     }
 
     machine c4(
@@ -450,10 +468,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "typed-source-preparation:") || |text|::bytes_starts_with(slice, "Psi 04:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "typed-source-preparation:") || |text|::bytes_starts_with(slice, "Psi 04:") {
             true -> 4,
             false -> c5(slice)
-        }
+        };
+        outcome
     }
 
     machine c5(
@@ -461,10 +480,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Psi 05:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Psi 05:") {
             true -> 5,
             false -> c6(slice)
-        }
+        };
+        outcome
     }
 
     machine c6(
@@ -472,10 +492,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Psi 06:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Psi 06:") {
             true -> 6,
             false -> c7(slice)
-        }
+        };
+        outcome
     }
 
     machine c7(
@@ -483,10 +504,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "terminal-production/publication:") || |text|::bytes_starts_with(slice, "Psi 07:") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "terminal-production/publication:") || |text|::bytes_starts_with(slice, "Psi 07:") {
             true -> 7,
             false -> c8(slice)
-        }
+        };
+        outcome
     }
 
     machine c8(
@@ -494,10 +516,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 00") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 00") {
             true -> 8,
             false -> c9(slice)
-        }
+        };
+        outcome
     }
 
     machine c9(
@@ -505,10 +528,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 01") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 01") {
             true -> 9,
             false -> c10(slice)
-        }
+        };
+        outcome
     }
 
     machine c10(
@@ -516,10 +540,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 02") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 02") {
             true -> 10,
             false -> c11(slice)
-        }
+        };
+        outcome
     }
 
     machine c11(
@@ -527,10 +552,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 03") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 03") {
             true -> 11,
             false -> c12(slice)
-        }
+        };
+        outcome
     }
 
     machine c12(
@@ -538,10 +564,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 04") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 04") {
             true -> 12,
             false -> c13(slice)
-        }
+        };
+        outcome
     }
 
     machine c13(
@@ -549,10 +576,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 05") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 05") {
             true -> 13,
             false -> c14(slice)
-        }
+        };
+        outcome
     }
 
     machine c14(
@@ -560,10 +588,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 06") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 06") {
             true -> 14,
             false -> c17(slice)
-        }
+        };
+        outcome
     }
 
     machine c17(
@@ -571,10 +600,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 07") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 07") {
             true -> 17,
             false -> c18(slice)
-        }
+        };
+        outcome
     }
 
     machine c18(
@@ -582,10 +612,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 08") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 08") {
             true -> 18,
             false -> c21(slice)
-        }
+        };
+        outcome
     }
 
     machine c21(
@@ -593,10 +624,11 @@ public machine map_stage_key(
     ) -> u64
         ensures result <= TOTAL_STAGES
         terminates? {
-        transition |text|::bytes_starts_with(slice, "Native 09") {
+        let outcome: u64 = match |text|::bytes_starts_with(slice, "Native 09") {
             true -> 21,
             false -> TOTAL_STAGES
-        }
+        };
+        outcome
     }
 }
 
@@ -791,13 +823,18 @@ public machine parse_decimal_tenths(
         terminates? {
         transition index < source.length {
             true -> step_whole(source, index, accumulator, saw),
-            false -> {
+            false -> parse_whole_finish(source, index, accumulator, saw)
+        }
+
+        machine parse_whole_finish(source: @[u8], index: u64, accumulator: u64, saw: bool8) -> |text|::ParsedU64
+        requires index <= source.length && accumulator <= 1800000000000000000
+        terminates?
+            requires index >= source.length {
                 transition saw {
                     true -> |text|::ParsedU64 { ok: true, value: accumulator * 10 },
                     false -> |text|::ParsedU64 { ok: false, value: 0 }
                 }
             }
-        }
     }
 
     machine step_whole(
@@ -811,13 +848,18 @@ public machine parse_decimal_tenths(
         let ch: u8 = source[index];
         transition ch == 46 {
             true -> parse_frac(source, index + 1, accumulator, saw),
-            false -> {
+            false -> step_whole_finish(source, index, accumulator, ch)
+        }
+
+        machine step_whole_finish(source: @[u8], index: u64, accumulator: u64, ch: u8) -> |text|::ParsedU64
+        requires index < source.length && accumulator <= 1800000000000000000
+        terminates?
+            requires ch != 46 {
                 transition ch >= 48 && ch <= 57 && accumulator <= 179999999999999999 {
                     true -> parse_whole(source, index + 1, accumulator * 10 + ((ch - 48) as u64), true),
                     false -> |text|::ParsedU64 { ok: false, value: 0 }
                 }
             }
-        }
     }
 
     machine parse_frac(
@@ -828,16 +870,16 @@ public machine parse_decimal_tenths(
     ) -> |text|::ParsedU64
         requires index <= source.length && whole <= 1800000000000000000
         terminates? {
-        transition index < source.length {
+        let outcome: |text|::ParsedU64 = match index < source.length {
             true -> {
                 let d1: u8 = source[index];
-                transition d1 >= 48 && d1 <= 57 {
+                match d1 >= 48 && d1 <= 57 {
                     true -> {
                         let base: u64 = whole * 10 + ((d1 - 48) as u64);
-                        transition source.length > 1 && index < source.length - 1 {
+                        match source.length > 1 && index < source.length - 1 {
                             true -> {
                                 let d2: u8 = source[index + 1];
-                                transition d2 >= 48 && d2 <= 57 {
+                                match d2 >= 48 && d2 <= 57 {
                                     true -> {
                                         let bump: u64 = match d2 >= 53 {
                                             true -> 1,
@@ -855,12 +897,13 @@ public machine parse_decimal_tenths(
                 }
             },
             false -> {
-                transition saw_whole {
+                match saw_whole {
                     true -> |text|::ParsedU64 { ok: true, value: whole * 10 },
                     false -> |text|::ParsedU64 { ok: false, value: 0 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -956,12 +999,17 @@ machine clear_workload(
         requires index <= TOTAL_STAGES
         terminates? {
         transition index < TOTAL_STAGES {
-            true -> {
-                clear_stage(@mutable width.stages[index]);
-                clear_stages(width, index + 1)
-            },
+            true -> clear_stages_advance(width, index),
             false -> {}
         }
+
+        machine clear_stages_advance(width: @mutable WorkloadEntry, index: u64)
+        requires index <= TOTAL_STAGES
+        terminates?
+            requires index < TOTAL_STAGES {
+                clear_stage(@mutable width.stages[index]);
+                clear_stages(width, index + 1)
+            }
     }
 
     machine clear_overhead(
@@ -971,13 +1019,18 @@ machine clear_workload(
         requires index <= OVERHEAD_STAGE_COUNT
         terminates? {
         transition index < OVERHEAD_STAGE_COUNT {
-            true -> {
+            true -> clear_overhead_advance(width, index),
+            false -> {}
+        }
+
+        machine clear_overhead_advance(width: @mutable WorkloadEntry, index: u64)
+        requires index <= OVERHEAD_STAGE_COUNT
+        terminates?
+            requires index < OVERHEAD_STAGE_COUNT {
                 width.overhead_us[index] = 0;
                 width.overhead_present[index] = false;
                 clear_overhead(width, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine clear_subs(
@@ -987,13 +1040,18 @@ machine clear_workload(
         requires index <= SUB_STAGE_COUNT
         terminates? {
         transition index < SUB_STAGE_COUNT {
-            true -> {
+            true -> clear_subs_advance(width, index),
+            false -> {}
+        }
+
+        machine clear_subs_advance(width: @mutable WorkloadEntry, index: u64)
+        requires index <= SUB_STAGE_COUNT
+        terminates?
+            requires index < SUB_STAGE_COUNT {
                 width.sub_us[index] = 0;
                 width.sub_present[index] = false;
                 clear_subs(width, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -1029,7 +1087,8 @@ public machine find_workload(
         terminates? {
         let nlen: u64 = summary.workloads[index].name_len;
         let nbuf: [u8; 64] = summary.workloads[index].name;
-        transition nlen <= 64 && |text|::bytes_eq(@nbuf[0..nlen], name) {
+        let selected_branch: bool8 = nlen <= 64 && |text|::bytes_eq(@nbuf[0..nlen], name);
+        transition selected_branch {
             true -> index,
             false -> walk(summary, index + 1, name)
         }
@@ -1068,7 +1127,8 @@ public machine find_runtime_row(
         terminates? {
         let nlen: u64 = summary.rows[index].name_len;
         let nbuf: [u8; 40] = summary.rows[index].name;
-        transition nlen <= 40 && |text|::bytes_eq(@nbuf[0..nlen], name) {
+        let selected_branch: bool8 = nlen <= 40 && |text|::bytes_eq(@nbuf[0..nlen], name);
+        transition selected_branch {
             true -> index,
             false -> walk(summary, index + 1, name)
         }
@@ -1107,7 +1167,8 @@ machine find_workload_mut(
         terminates? {
         let nlen: u64 = summary.workloads[index].name_len;
         let nbuf: [u8; 64] = summary.workloads[index].name;
-        transition nlen <= 64 && |text|::bytes_eq(@nbuf[0..nlen], name) {
+        let selected_branch: bool8 = nlen <= 64 && |text|::bytes_eq(@nbuf[0..nlen], name);
+        transition selected_branch {
             true -> index,
             false -> walk(summary, index + 1, name)
         }
@@ -1146,7 +1207,8 @@ machine find_runtime_row_mut(
         terminates? {
         let nlen: u64 = summary.rows[index].name_len;
         let nbuf: [u8; 40] = summary.rows[index].name;
-        transition nlen <= 40 && |text|::bytes_eq(@nbuf[0..nlen], name) {
+        let selected_branch: bool8 = nlen <= 40 && |text|::bytes_eq(@nbuf[0..nlen], name);
+        transition selected_branch {
             true -> index,
             false -> walk(summary, index + 1, name)
         }
@@ -1182,7 +1244,8 @@ machine scope_present(
         terminates? {
         let slen: u64 = accumulator.scope_lens[index];
         let sbuf: [u8; 32] = accumulator.scopes[index];
-        transition slen <= 32 && |text|::bytes_eq(@sbuf[0..slen], scope) {
+        let selected_branch: bool8 = slen <= 32 && |text|::bytes_eq(@sbuf[0..slen], scope);
+        transition selected_branch {
             true -> true,
             false -> walk(accumulator, index + 1, scope)
         }
@@ -1195,7 +1258,7 @@ machine add_scope(
 )
     terminates? {
     let index: u64 = accumulator.scope_count;
-    transition index < MAX_SCOPES {
+    match index < MAX_SCOPES {
         true -> {
             mutable sbuf: [u8; 32];
             accumulator.scope_lens[index] = |text|::copy_slice_clamped(scope, @mutable sbuf[..]);
@@ -1203,7 +1266,7 @@ machine add_scope(
             accumulator.scope_count = index + 1;
         },
         false -> {}
-    }
+    };
 }
 
 machine record_stage_row(
@@ -1226,7 +1289,7 @@ machine record_stage_row(
         },
         false -> {}
     };
-    transition !width.stages[key].present {
+    match !width.stages[key].present {
         true -> {
             width.stages[key].present = true;
             width.stages[key].elapsed_us = elapsed_us;
@@ -1244,7 +1307,7 @@ machine record_stage_row(
             width.stages[key].out_kind = okb;
         },
         false -> merge_existing(@mutable width.stages[key], scope, elapsed_us, has_in, in_units, in_kind, has_out, out_units, out_kind)
-    }
+    };
 
     machine merge_existing(
         accumulator: @mutable StageAccum,
@@ -1259,7 +1322,7 @@ machine record_stage_row(
     )
         terminates? {
         accumulator.elapsed_us = sat_add(accumulator.elapsed_us, elapsed_us);
-        transition !scope_present(accumulator, scope) {
+        match !scope_present(accumulator, scope) {
             true -> {
                 add_scope(accumulator, scope);
                 merge_distinct_in(accumulator, has_in, in_units, in_kind);
@@ -1274,7 +1337,7 @@ machine record_stage_row(
                     },
                     false -> {}
                 };
-                transition has_out {
+                match has_out {
                     true -> {
                         accumulator.has_out = true;
                         accumulator.out_units = out_units;
@@ -1283,7 +1346,7 @@ machine record_stage_row(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine merge_distinct_in(
@@ -1294,13 +1357,13 @@ machine record_stage_row(
     )
         terminates? {
         let cur_len: u64 = accumulator.in_kind_len;
-        transition has_in && cur_len <= 32 && |text|::bytes_eq(@accumulator.in_kind[0..cur_len], in_kind) {
+        match has_in && cur_len <= 32 && |text|::bytes_eq(@accumulator.in_kind[0..cur_len], in_kind) {
             true -> {
                 accumulator.in_units = sat_add(accumulator.in_units, in_units);
                 accumulator.has_in = true;
             },
             false -> {
-                transition !accumulator.has_in && has_in {
+                match !accumulator.has_in && has_in {
                     true -> {
                         accumulator.has_in = true;
                         accumulator.in_units = in_units;
@@ -1309,7 +1372,7 @@ machine record_stage_row(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine merge_distinct_out(
@@ -1320,13 +1383,13 @@ machine record_stage_row(
     )
         terminates? {
         let cur_len: u64 = accumulator.out_kind_len;
-        transition has_out && cur_len <= 32 && |text|::bytes_eq(@accumulator.out_kind[0..cur_len], out_kind) {
+        match has_out && cur_len <= 32 && |text|::bytes_eq(@accumulator.out_kind[0..cur_len], out_kind) {
             true -> {
                 accumulator.out_units = sat_add(accumulator.out_units, out_units);
                 accumulator.has_out = true;
             },
             false -> {
-                transition !accumulator.has_out && has_out {
+                match !accumulator.has_out && has_out {
                     true -> {
                         accumulator.has_out = true;
                         accumulator.out_units = out_units;
@@ -1335,7 +1398,7 @@ machine record_stage_row(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -1389,15 +1452,16 @@ public machine parse_compile_tsv(
         requires start <= end && end <= source.length
         ensures result >= start && result <= end
         terminates? {
-        transition end > start {
+        let outcome: u64 = match end > start {
             true -> {
-                transition source[end - 1] == 13 {
+                match source[end - 1] == 13 {
                     true -> (end - 1),
                     false -> end
                 }
             },
             false -> end
-        }
+        };
+        outcome
     }
 
     machine process_line(
@@ -1418,13 +1482,13 @@ public machine parse_compile_tsv(
         terminates? {
         mutable cols: TabCols;
         split_tabs(line, @mutable cols);
-        transition cols.count >= 1 && cols.starts[0] <= cols.ends[0] && cols.ends[0] <= line.length {
+        match cols.count >= 1 && cols.starts[0] <= cols.ends[0] && cols.ends[0] <= line.length {
             true -> {
                 let kind: @[u8] = @line[cols.starts[0]..cols.ends[0]];
-                transition |text|::bytes_eq(kind, "W") && cols.count >= 9 {
+                match |text|::bytes_eq(kind, "W") && cols.count >= 9 {
                     true -> parse_w_row(line, @cols, out),
                     false -> {
-                        transition |text|::bytes_eq(kind, "S") && cols.count >= 5 {
+                        match |text|::bytes_eq(kind, "S") && cols.count >= 5 {
                             true -> parse_s_row(line, @cols, out),
                             false -> {}
                         }
@@ -1432,7 +1496,7 @@ public machine parse_compile_tsv(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine parse_w_row(
@@ -1455,7 +1519,7 @@ public machine parse_compile_tsv(
         let e7: u64 = cols.ends[7];
         let s8: u64 = cols.starts[8];
         let e8: u64 = cols.ends[8];
-        transition index < MAX_WORKLOADS && s1 <= e1 && e1 <= line.length && s4 <= e4 && e4 <= line.length && s5 <= e5 && e5 <= line.length && s6 <= e6
+        match index < MAX_WORKLOADS && s1 <= e1 && e1 <= line.length && s4 <= e4 && e4 <= line.length && s5 <= e5 && e5 <= line.length && s6 <= e6
                 && e6 <= line.length && s7 <= e7 && e7 <= line.length && s8 <= e8 && e8 <= line.length {
             true -> {
                 clear_workload(@mutable out.workloads[index]);
@@ -1507,7 +1571,7 @@ public machine parse_compile_tsv(
                     false -> {}
                 };
                 out.total = index + 1;
-                transition pass {
+                match pass {
                     true -> {
                         out.passed = sat_add(out.passed, 1);
                     },
@@ -1515,7 +1579,7 @@ public machine parse_compile_tsv(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine parse_s_row(
@@ -1533,16 +1597,16 @@ public machine parse_compile_tsv(
         let e3: u64 = cols.ends[3];
         let s4: u64 = cols.starts[4];
         let e4: u64 = cols.ends[4];
-        transition s1 <= e1 && e1 <= line.length && s2 <= e2 && e2 <= line.length && s3 <= e3 && e3 <= line.length && s4 <= e4 && e4 <= line.length {
+        match s1 <= e1 && e1 <= line.length && s2 <= e2 && e2 <= line.length && s3 <= e3 && e3 <= line.length && s4 <= e4 && e4 <= line.length {
             true -> {
                 let widx: u64 = find_workload_mut(out, @line[s1..e1]);
-                transition widx < MAX_WORKLOADS {
+                match widx < MAX_WORKLOADS {
                     true -> apply_s_row(line, cols, out, widx, @line[s2..e2], @line[s3..e3], |text|::parse_u64(@line[s4..e4]).value),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine apply_s_row(
@@ -1701,14 +1765,14 @@ public machine parse_compile_tsv(
         };
 
         let sub_key: u64 = map_sub_stage_key(scope, stage_name);
-        transition sub_key < SUB_STAGE_COUNT {
+        match sub_key < SUB_STAGE_COUNT {
             true -> {
                 out.workloads[widx].has_sub_stages = true;
                 out.workloads[widx].sub_present[sub_key] = true;
                 out.workloads[widx].sub_us[sub_key] = sat_add(out.workloads[widx].sub_us[sub_key], elapsed_us);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1763,15 +1827,16 @@ public machine parse_runtime_tsv(
         requires start <= end && end <= source.length
         ensures result >= start && result <= end
         terminates? {
-        transition end > start {
+        let outcome: u64 = match end > start {
             true -> {
-                transition source[end - 1] == 13 {
+                match source[end - 1] == 13 {
                     true -> (end - 1),
                     false -> end
                 }
             },
             false -> end
-        }
+        };
+        outcome
     }
 
     machine process_line(
@@ -1792,15 +1857,15 @@ public machine parse_runtime_tsv(
         terminates? {
         mutable cols: TabCols;
         split_tabs(line, @mutable cols);
-        transition cols.count >= 15 && cols.starts[0] <= cols.ends[0] && cols.ends[0] <= line.length {
+        match cols.count >= 15 && cols.starts[0] <= cols.ends[0] && cols.ends[0] <= line.length {
             true -> {
-                transition |text|::bytes_eq(@line[cols.starts[0]..cols.ends[0]], "R") {
+                match |text|::bytes_eq(@line[cols.starts[0]..cols.ends[0]], "R") {
                     true -> store_row(line, @cols, out),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine store_row(
@@ -1828,7 +1893,7 @@ public machine parse_runtime_tsv(
         let e13: u64 = cols.ends[13];
         let s14: u64 = cols.starts[14];
         let e14: u64 = cols.ends[14];
-        transition s1 <= e1 && e1 <= line.length && s2 <= e2 && e2 <= line.length && s3 <= e3 && e3 <= line.length && s4 <= e4 && e4 <= line.length
+        match s1 <= e1 && e1 <= line.length && s2 <= e2 && e2 <= line.length && s3 <= e3 && e3 <= line.length && s4 <= e4 && e4 <= line.length
                 && s6 <= e6 && e6 <= line.length && s8 <= e8 && e8 <= line.length && s10 <= e10 && e10 <= line.length && s13 <= e13 && e13 <= line.length
                 && s14 <= e14 && e14 <= line.length {
             true -> {
@@ -1844,7 +1909,7 @@ public machine parse_runtime_tsv(
                     true -> existing,
                     false -> out.row_count
                 };
-                transition index < MAX_RUNTIME_ROWS {
+                match index < MAX_RUNTIME_ROWS {
                     true -> {
                         mutable nbuf: [u8; 40];
                         out.rows[index].name_len = |text|::copy_slice_clamped(@line[s1..e1], @mutable nbuf[..]);
@@ -1879,7 +1944,7 @@ public machine parse_runtime_tsv(
                         };
                         out.rows[index].rss_bytes = |text|::parse_u64(@line[s13..e13]).value;
                         out.rows[index].bin_bytes = |text|::parse_u64(@line[s14..e14]).value;
-                        transition existing == MAX_RUNTIME_ROWS {
+                        match existing == MAX_RUNTIME_ROWS {
                             true -> {
                                 out.row_count = index + 1;
                             },
@@ -1890,6 +1955,6 @@ public machine parse_runtime_tsv(
                 }
             },
             false -> {}
-        }
+        };
     }
 }

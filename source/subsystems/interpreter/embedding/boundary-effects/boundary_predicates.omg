@@ -140,7 +140,7 @@ public data BoundaryValidationOutcome [copy] {
 machine validate_bind_scalar_value(
     argument: ScalarArgumentSummary
 ) -> u8 {
-    match argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F64 {
+    let outcome: u8 = match argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F64 {
         true -> PRED_STATUS_OK,
         false ->
             match argument.value_kind == SCALAR_VALUE_MACHINE {
@@ -151,21 +151,23 @@ machine validate_bind_scalar_value(
                         false -> PRED_STATUS_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalScalarValue::literal` / `scalar_literal` (`boundary_predicates.rs:21-27`).
 public machine scalar_value_has_literal(
     argument: ScalarArgumentSummary
 ) -> u8 {
-    match argument.value_kind == SCALAR_VALUE_MACHINE || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F64 {
+    let outcome: u8 = match argument.value_kind == SCALAR_VALUE_MACHINE || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 || argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F64 {
         true -> PRED_ERR_UNSUPPORTED_MACHINE_LITERAL,
         false ->
             match argument.value_kind > SCALAR_VALUE_MACHINE || !argument.literal_valid {
                 true -> PRED_ERR_MALFORMED,
                 false -> PRED_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BoundScalar::new` (`boundary_predicates.rs:34-43`):
@@ -175,8 +177,9 @@ public machine bind_scalar_value(
     out_entry: @mutable [BoundScalarEntry],
     write_index: u64
 ) -> u8
-    requires write_index < out_entry.length {
-    match argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 {
+    requires write_index < out_entry.length
+{
+    let outcome: u8 = match argument.value_kind == SCALAR_VALUE_UNDETERMINED_NAN_F32 {
         true -> {
             out_entry[write_index] = BoundScalarEntry {
                 is_undetermined_nan: true,
@@ -215,7 +218,8 @@ public machine bind_scalar_value(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine preflight_scalar_bindings(
@@ -226,8 +230,9 @@ machine preflight_scalar_bindings(
     bound_capacity: u64
 ) -> u8
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
-    match argument_count != parameter_count || argument_count > bound_capacity {
+    requires argument_count <= arguments.length
+{
+    transition argument_count != parameter_count || argument_count > bound_capacity {
         true -> PRED_ERR_MALFORMED,
         false -> preflight_loop(parameter_type_tags, arguments, argument_count, 0u64)
     }
@@ -241,8 +246,9 @@ machine preflight_scalar_bindings(
         requires total_count <= param_tags.length
         requires total_count <= args.length
         requires arg_index <= total_count
-        terminates by total_count - arg_index {
-        match arg_index < total_count {
+        terminates by total_count - arg_index
+    {
+        let outcome: u8 = match arg_index < total_count {
             true -> {
                 let argument: ScalarArgumentSummary = args[arg_index];
                 match argument.type_tag != param_tags[arg_index] {
@@ -257,7 +263,8 @@ machine preflight_scalar_bindings(
                 }
             },
             false -> PRED_STATUS_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -271,16 +278,18 @@ public machine validate_scalar_bindings(
     bound_out: @mutable [BoundScalarEntry]
 ) -> ScalarBindingsOutcome
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
+    requires argument_count <= arguments.length
+{
     let preflight_status: u8 = preflight_scalar_bindings(parameter_type_tags, parameter_count, arguments, argument_count, bound_out.length);
-    match preflight_status != PRED_STATUS_OK {
+    let outcome: ScalarBindingsOutcome = match preflight_status != PRED_STATUS_OK {
         true -> ScalarBindingsOutcome { status: preflight_status, bound_count: 0u64 },
         false ->
             match argument_count != parameter_count || argument_count > bound_out.length {
                 true -> ScalarBindingsOutcome { status: PRED_ERR_MALFORMED, bound_count: 0u64 },
                 false -> bind_loop(parameter_type_tags, arguments, argument_count, 0u64, bound_out)
             }
-    }
+    };
+    outcome
 
     machine bind_loop(
         param_tags: @[u64],
@@ -293,8 +302,9 @@ public machine validate_scalar_bindings(
         requires total_count <= args.length
         requires total_count <= bound_entries.length
         requires arg_index <= total_count
-        terminates by total_count - arg_index {
-        match arg_index < total_count {
+        terminates by total_count - arg_index
+    {
+        let outcome: ScalarBindingsOutcome = match arg_index < total_count {
             true -> {
                 let argument: ScalarArgumentSummary = args[arg_index];
                 match argument.type_tag != param_tags[arg_index] {
@@ -309,7 +319,8 @@ public machine validate_scalar_bindings(
                 }
             },
             false -> ScalarBindingsOutcome { status: PRED_STATUS_OK, bound_count: total_count }
-        }
+        };
+        outcome
     }
 }
 
@@ -322,8 +333,9 @@ public machine bound_float_meaning(
     bound_entries: @[BoundScalarEntry],
     bound_count: u64
 ) -> u8
-    requires bound_count <= bound_entries.length {
-    match value_id == 0u64 || value_id > bound_count || (expected_float_format != FLOAT_FORMAT_BINARY32 && expected_float_format != FLOAT_FORMAT_BINARY64) {
+    requires bound_count <= bound_entries.length
+{
+    let outcome: u8 = match value_id == 0u64 || value_id > bound_count || (expected_float_format != FLOAT_FORMAT_BINARY32 && expected_float_format != FLOAT_FORMAT_BINARY64) {
         true -> FLOAT_MEANING_NONE,
         false -> {
             let entry: BoundScalarEntry = bound_entries[value_id - 1u64];
@@ -332,7 +344,8 @@ public machine bound_float_meaning(
                 false -> FLOAT_MEANING_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ArgumentObservations::observed_argument` (`boundary_predicates.rs:308-322`):
@@ -344,8 +357,9 @@ public machine observed_argument_for_phase(
     parameter_count: u64,
     root_place_id: u64
 ) -> ObservedArgumentLookup
-    requires parameter_count <= structural_parameters.length {
-    match phase != OBSERVATION_PHASE_ENTRY && phase != OBSERVATION_PHASE_COMPLETION {
+    requires parameter_count <= structural_parameters.length
+{
+    transition phase != OBSERVATION_PHASE_ENTRY && phase != OBSERVATION_PHASE_COMPLETION {
         true -> ObservedArgumentLookup { status: PRED_ERR_MALFORMED, .. },
         false -> find_param(phase, structural_parameters, parameter_count, root_place_id, 0u64)
     }
@@ -359,8 +373,9 @@ public machine observed_argument_for_phase(
     ) -> ObservedArgumentLookup
         requires total_parameters <= parameters.length
         requires param_index <= total_parameters
-        terminates by total_parameters - param_index {
-        match param_index < total_parameters {
+        terminates by total_parameters - param_index
+    {
+        let outcome: ObservedArgumentLookup = match param_index < total_parameters {
             true -> {
                 let parameter: StructuralParameterDescriptor = parameters[param_index];
                 match parameter.place_id == target_place {
@@ -389,7 +404,8 @@ public machine observed_argument_for_phase(
                     true -> ObservedArgumentLookup { status: PRED_ERR_MALFORMED, .. },
                     false -> ObservedArgumentLookup { status: PRED_STATUS_OK, has_position: false, position: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -398,21 +414,22 @@ public machine observed_argument_for_phase(
 public machine validate_byte_predicate_access(
     parameter_access: u8
 ) -> u8 {
-    match parameter_access > ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u8 = match parameter_access > ACCESS_WRITE_ONLY_BORROW {
         true -> PRED_ERR_MALFORMED,
         false ->
             match parameter_access == ACCESS_WRITE_ONLY_BORROW {
                 true -> PRED_ERR_WRITE_ONLY_BYTE_PREDICATE,
                 false -> PRED_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_read_alignment_access(
     alignment_result_admitted: bool8,
     parameter_access: u8
 ) -> u8 {
-    match !alignment_result_admitted || parameter_access >= ACCESS_WRITE_ONLY_BORROW {
+    transition !alignment_result_admitted || parameter_access >= ACCESS_WRITE_ONLY_BORROW {
         true -> PRED_ERR_MALFORMED,
         false -> PRED_STATUS_OK
     }
@@ -423,7 +440,7 @@ public machine validate_read_extent_access(
     path_crosses_referent: bool8,
     selected_shape_kind: u8
 ) -> u8 {
-    match parameter_access > ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u8 = match parameter_access > ACCESS_WRITE_ONLY_BORROW {
         true -> PRED_ERR_MALFORMED,
         false ->
             match parameter_access == ACCESS_WRITE_ONLY_BORROW && path_crosses_referent {
@@ -438,27 +455,29 @@ public machine validate_read_extent_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_read_primitive_access(
     parameter_access: u8
 ) -> u8 {
-    match parameter_access > ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u8 = match parameter_access > ACCESS_WRITE_ONLY_BORROW {
         true -> PRED_ERR_MALFORMED,
         false ->
             match parameter_access == ACCESS_WRITE_ONLY_BORROW {
                 true -> PRED_ERR_WRITE_ONLY_FIELD_READ,
                 false -> PRED_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 machine float_bits_is_nan(
     format: u8,
     bits: u64
 ) -> bool8 {
-    match format == FLOAT_FORMAT_BINARY32 {
+    let outcome: bool8 = match format == FLOAT_FORMAT_BINARY32 {
         true -> {
             let exponent: u64 = (bits >> 23u64) & 255u64;
             let mantissa: u64 = bits & 8388607u64;
@@ -469,7 +488,8 @@ machine float_bits_is_nan(
             let mantissa: u64 = bits & 4503599627370495u64;
             exponent == 2047u64 && mantissa != 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine compare_ieee_bits(
@@ -478,7 +498,7 @@ machine compare_ieee_bits(
     left_bits: u64,
     right_bits: u64
 ) -> bool8 {
-    match float_bits_is_nan(format, left_bits) || float_bits_is_nan(format, right_bits) {
+    let outcome: bool8 = match float_bits_is_nan(format, left_bits) || float_bits_is_nan(format, right_bits) {
         true -> comparison_kind == FCMP_NEQ,
         false -> {
             let sign_mask: u64 = match format == FLOAT_FORMAT_BINARY32 {
@@ -523,7 +543,8 @@ machine compare_ieee_bits(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_scalar_equal_node(
@@ -531,8 +552,9 @@ machine evaluate_scalar_equal_node(
     bound_entries: @[BoundScalarEntry],
     bound_count: u64
 ) -> u8
-    requires bound_count <= bound_entries.length {
-    match {
+    requires bound_count <= bound_entries.length
+{
+    let outcome: u8 = match {
         !node.left_is_literal && (node.left_value_id == 0u64 || node.left_value_id > bound_count) -> TRUTH_UNKNOWN,
         !node.right_is_literal && (node.right_value_id == 0u64 || node.right_value_id > bound_count) -> TRUTH_UNKNOWN,
         _ -> {
@@ -566,7 +588,8 @@ machine evaluate_scalar_equal_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_ieee_float_compare_node(
@@ -574,8 +597,9 @@ machine evaluate_ieee_float_compare_node(
     bound_entries: @[BoundScalarEntry],
     bound_count: u64
 ) -> u8
-    requires bound_count <= bound_entries.length {
-    match {
+    requires bound_count <= bound_entries.length
+{
+    let outcome: u8 = match {
         (node.float_format != FLOAT_FORMAT_BINARY32 && node.float_format != FLOAT_FORMAT_BINARY64) || node.float_comparison_kind > FCMP_GE -> TRUTH_UNKNOWN,
         node.left_is_literal && node.left_literal_format != node.float_format -> TRUTH_UNKNOWN,
         !node.left_is_literal && (node.left_value_id == 0u64 || node.left_value_id > bound_count) -> TRUTH_UNKNOWN,
@@ -610,7 +634,8 @@ machine evaluate_ieee_float_compare_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_single_proposition_node(
@@ -622,8 +647,9 @@ machine evaluate_single_proposition_node(
     returned_aggregate: ReturnedAggregateObservation
 ) -> u8
     requires table_count <= truth_table.length
-    requires bound_count <= bound_entries.length {
-    match {
+    requires bound_count <= bound_entries.length
+{
+    let outcome: u8 = match {
         node.kind == PROP_TRUTH -> TRUTH_TRUE,
         node.kind == PROP_FALSEHOOD -> TRUTH_FALSE,
         node.kind == PROP_UNKNOWN_ATOM -> TRUTH_UNKNOWN,
@@ -700,7 +726,8 @@ machine evaluate_single_proposition_node(
                 false -> TRUTH_FALSE
             },
         _ -> TRUTH_UNKNOWN
-    }
+    };
+    outcome
 }
 
 machine run_proposition_sweep(
@@ -716,7 +743,8 @@ machine run_proposition_sweep(
     requires node_count <= truth_table.length
     requires sweep_index <= node_count
     requires bound_count <= bound_entries.length
-    terminates by node_count - sweep_index {
+    terminates by node_count - sweep_index
+{
     match sweep_index < node_count {
         true -> {
             let evaluated: u8 = evaluate_single_proposition_node(nodes[sweep_index], truth_table, node_count, bound_entries, bound_count, returned_aggregate);
@@ -724,7 +752,7 @@ machine run_proposition_sweep(
             run_proposition_sweep(nodes, node_count, sweep_index + 1u64, truth_table, bound_entries, bound_count, returned_aggregate)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_truth_table_loop(
@@ -734,14 +762,15 @@ machine clear_truth_table_loop(
 )
     requires count <= truths.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         true -> {
             truths[index] = TRUTH_UNKNOWN;
             clear_truth_table_loop(truths, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Unbounded scratch-backed version of `evaluate_closed_proposition` (no 64-node cap).
@@ -755,8 +784,9 @@ public machine evaluate_closed_proposition_with_scratch(
     returned_aggregate: ReturnedAggregateObservation
 ) -> u8
     requires node_index < nodes.length
-    requires bound_count <= bound_entries.length {
-    match remaining_depth == 0u64 || nodes.length > truth_table.length {
+    requires bound_count <= bound_entries.length
+{
+    let outcome: u8 = match remaining_depth == 0u64 || nodes.length > truth_table.length {
         true -> TRUTH_UNKNOWN,
         false -> {
             clear_truth_table_loop(truth_table, nodes.length, 0u64);
@@ -769,7 +799,8 @@ public machine evaluate_closed_proposition_with_scratch(
                 false -> converge_loop(nodes, nodes.length, node_index, pass_limit, truth_table, bound_entries, bound_count, returned_aggregate)
             }
         }
-    }
+    };
+    outcome
 
     machine eval_dag_postorder(
         prop_nodes: @[PropositionNode],
@@ -781,7 +812,8 @@ public machine evaluate_closed_proposition_with_scratch(
         aggregate: ReturnedAggregateObservation
     ) -> u8
         requires total_nodes <= prop_nodes.length && total_nodes <= truths.length && total_nodes <= PROP_WORKLIST_WIDE
-        requires root_idx < total_nodes && entry_count <= entries.length {
+        requires root_idx < total_nodes && entry_count <= entries.length
+    {
         let ok: bool8 = match total_nodes <= PROP_WORKLIST_SMALL {
             true -> {
                 mutable stack_nodes: [u16; PROP_WORKLIST_SMALL];
@@ -798,7 +830,7 @@ public machine evaluate_closed_proposition_with_scratch(
                     aggregate,
                     @mutable stack_nodes[..],
                     @mutable stack_expanded[..],
-                    @mutable state [..],
+                    @mutable state[..],
                     1u64,
                     total_nodes * 4u64
                 )
@@ -818,31 +850,34 @@ public machine evaluate_closed_proposition_with_scratch(
                     aggregate,
                     @mutable stack_nodes[..],
                     @mutable stack_expanded[..],
-                    @mutable state [..],
+                    @mutable state[..],
                     1u64,
                     total_nodes * 4u64
                 )
             }
         };
-        match ok {
+        let outcome: u8 = match ok {
             true -> truths[root_idx],
             false -> {
                 clear_truth_table_loop(truths, total_nodes, 0u64);
                 converge_loop(prop_nodes, total_nodes, root_idx, total_nodes, truths, entries, entry_count, aggregate)
             }
-        }
+        };
+        outcome
     }
 
     machine dfs_expand_ok(
         next_sp: u64
     ) -> DfsExpandResult
-        ensures result.ok && result.next_sp == next_sp {
+        ensures result.ok && result.next_sp == next_sp
+    {
         DfsExpandResult { ok: true, next_sp: next_sp }
     }
 
     machine dfs_expand_fail(
     ) -> DfsExpandResult
-        ensures !result.ok && result.next_sp == 0u64 {
+        ensures !result.ok && result.next_sp == 0u64
+    {
         DfsExpandResult { ok: false, next_sp: 0u64 }
     }
 
@@ -856,17 +891,19 @@ public machine evaluate_closed_proposition_with_scratch(
     ) -> DfsExpandResult
         requires total_nodes <= PROP_WORKLIST_WIDE && total_nodes <= state.length
         requires sp <= stack_nodes.length && sp <= stack_expanded.length
-        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length {
-        match {
+        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
+    {
+        let outcome: DfsExpandResult = match {
             child_idx >= total_nodes -> dfs_expand_fail(),
-            state [child_idx] == 2u8 -> dfs_expand_ok(sp),
+            state[child_idx] == 2u8 -> dfs_expand_ok(sp),
             sp >= stack_nodes.length || sp >= stack_expanded.length -> dfs_expand_fail(),
             _ -> {
                 stack_nodes[sp] = child_idx as u16;
                 stack_expanded[sp] = false;
                 dfs_expand_ok(sp + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine expand_dfs_node(
@@ -879,8 +916,9 @@ public machine evaluate_closed_proposition_with_scratch(
     ) -> DfsExpandResult
         requires total_nodes <= PROP_WORKLIST_WIDE && total_nodes <= state.length
         requires sp <= stack_nodes.length && sp <= stack_expanded.length
-        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length {
-        match {
+        ensures result.next_sp <= stack_nodes.length && result.next_sp <= stack_expanded.length
+    {
+        let outcome: DfsExpandResult = match {
             node.kind == PROP_NEGATION -> push_dfs_child(node.first_child, total_nodes, stack_nodes, stack_expanded, state, sp),
             node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION -> {
                 let first: DfsExpandResult = push_dfs_child(node.first_child, total_nodes, stack_nodes, stack_expanded, state, sp);
@@ -890,7 +928,8 @@ public machine evaluate_closed_proposition_with_scratch(
                 }
             },
             _ -> dfs_expand_ok(sp)
-        }
+        };
+        outcome
     }
 
     machine eval_dag_dfs_loop(
@@ -910,8 +949,9 @@ public machine evaluate_closed_proposition_with_scratch(
         requires entry_count <= entries.length
         requires stack_nodes.length >= total_nodes && stack_expanded.length >= total_nodes && state.length >= total_nodes
         requires sp <= stack_nodes.length && sp <= stack_expanded.length && total_nodes <= state.length
-        terminates by fuel {
-        match {
+        terminates by fuel
+    {
+        let outcome: bool8 = match {
             sp == 0u64 -> true,
             fuel == 0u64 -> false,
             _ -> {
@@ -923,7 +963,7 @@ public machine evaluate_closed_proposition_with_scratch(
                     expanded -> {
                         let value: u8 = evaluate_single_proposition_node(prop_nodes[current], truths, total_nodes, entries, entry_count, aggregate);
                         truths[current] = value;
-                        state [current] = 2u8;
+                        state[current] = 2u8;
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -938,7 +978,7 @@ public machine evaluate_closed_proposition_with_scratch(
                             fuel - 1u64
                         )
                     },
-                    state [current] == 2u8 ->
+                    state[current] == 2u8 ->
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -952,11 +992,11 @@ public machine evaluate_closed_proposition_with_scratch(
                             top,
                             fuel - 1u64
                         ),
-                    state [current] == 1u8 -> false,
+                    state[current] == 1u8 -> false,
                     _ -> {
-                        state [current] = 1u8;
+                        state[current] = 1u8;
                         stack_expanded[top] = true;
-                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state [..], sp);
+                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state[..], sp);
                         match step.ok {
                             false -> false,
                             true ->
@@ -977,7 +1017,8 @@ public machine evaluate_closed_proposition_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine converge_loop(
@@ -994,14 +1035,16 @@ public machine evaluate_closed_proposition_with_scratch(
         requires total_nodes <= truths.length
         requires target_index < total_nodes
         requires entry_count <= entries.length
-        terminates by passes_left {
-        match passes_left == 0u64 {
+        terminates by passes_left
+    {
+        let outcome: u8 = match passes_left == 0u64 {
             true -> truths[target_index],
             false -> {
                 run_proposition_sweep(prop_nodes, total_nodes, 0u64, truths, entries, entry_count, aggregate);
                 converge_loop(prop_nodes, total_nodes, target_index, passes_left - 1u64, truths, entries, entry_count, aggregate)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1019,14 +1062,16 @@ machine mark_subgraph_child(
     marks: @mutable [u8],
     child: u64
 ) -> bool8
-    requires child < marks.length {
-    match marks[child] == 0u8 {
+    requires child < marks.length
+{
+    let outcome: bool8 = match marks[child] == 0u8 {
         true -> {
             marks[child] = 1u8;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine sweep_proposition_subgraph_loop(
@@ -1039,8 +1084,9 @@ machine sweep_proposition_subgraph_loop(
     requires node_count <= nodes.length
     requires node_count <= marks.length
     requires scan_index <= node_count
-    terminates by node_count - scan_index {
-    match {
+    terminates by node_count - scan_index
+{
+    let outcome: SubgraphSweepOutcome = match {
         scan_index == node_count -> SubgraphSweepOutcome { valid: true, marked_new: marked_new },
         marks[scan_index] != 1u8 -> sweep_proposition_subgraph_loop(nodes, node_count, marks, scan_index + 1u64, marked_new),
         _ -> {
@@ -1072,7 +1118,8 @@ machine sweep_proposition_subgraph_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_proposition_subgraph_passes(
@@ -1083,8 +1130,9 @@ machine validate_proposition_subgraph_passes(
 ) -> bool8
     requires node_count <= nodes.length
     requires node_count <= marks.length
-    terminates by passes_left {
-    match passes_left == 0u64 {
+    terminates by passes_left
+{
+    let outcome: bool8 = match passes_left == 0u64 {
         true -> true,
         false -> {
             let swept: SubgraphSweepOutcome = sweep_proposition_subgraph_loop(nodes, node_count, marks, 0u64, false);
@@ -1097,7 +1145,8 @@ machine validate_proposition_subgraph_passes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 const PROP_WORKLIST_WIDE: u64 = 2048u64;
@@ -1111,15 +1160,17 @@ machine prop_worklist_push(
     node_count: u64
 ) -> u64
     requires node_count <= marks.length && node_count <= PROP_WORKLIST_WIDE && tail <= worklist.length
-    ensures result >= tail && result <= worklist.length {
-    match {
+    ensures result >= tail && result <= worklist.length
+{
+    let outcome: u64 = match {
         child >= node_count || marks[child] != 0u8 || tail >= worklist.length -> tail,
         _ -> {
             marks[child] = 2u8;
             worklist[tail] = child as u16;
             tail + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine validate_proposition_subgraph_worklist_loop(
@@ -1133,8 +1184,9 @@ machine validate_proposition_subgraph_worklist_loop(
 ) -> bool8
     requires node_count <= nodes.length && node_count <= marks.length && node_count <= worklist.length && node_count <= PROP_WORKLIST_WIDE
     requires head <= tail && tail <= worklist.length
-    terminates by fuel {
-    match {
+    terminates by fuel
+{
+    let outcome: bool8 = match {
         head == tail -> true,
         fuel == 0u64 -> false,
         _ -> {
@@ -1167,7 +1219,8 @@ machine validate_proposition_subgraph_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_proposition_subgraph_with_scratch(
@@ -1175,7 +1228,7 @@ machine validate_proposition_subgraph_with_scratch(
     root_index: u64,
     marks: @mutable [u8]
 ) -> bool8 {
-    match root_index >= nodes.length || nodes.length > marks.length {
+    let outcome: bool8 = match root_index >= nodes.length || nodes.length > marks.length {
         true -> false,
         false -> {
             clear_truth_table_loop(marks, nodes.length, 0u64);
@@ -1201,7 +1254,8 @@ machine validate_proposition_subgraph_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed version of `validate_input_requirements` (no 64-node DAG cap).
@@ -1219,8 +1273,9 @@ public machine validate_input_requirements_with_scratch(
 ) -> u8
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
-    match requirement_count == 0u64 {
+    requires argument_count <= arguments.length
+{
+    let outcome: u8 = match requirement_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
             let preflight_status: u8 = preflight_scalar_bindings(parameter_type_tags, parameter_count, arguments, argument_count, bound_scratch.length);
@@ -1253,7 +1308,8 @@ public machine validate_input_requirements_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_clauses_scratch(
         roots: @[u64],
@@ -1267,8 +1323,9 @@ public machine validate_input_requirements_with_scratch(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index {
-        match root_index < total_roots {
+        terminates by total_roots - root_index
+    {
+        let outcome: u8 = match root_index < total_roots {
             false -> PRED_STATUS_OK,
             true -> {
                 let node_index: u64 = roots[root_index];
@@ -1294,7 +1351,8 @@ public machine validate_input_requirements_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1318,8 +1376,9 @@ public machine validate_output_guarantees_with_scratch(
 ) -> u8
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length {
-    match guarantee_count == 0u64 {
+    requires argument_count <= arguments.length
+{
+    let outcome: u8 = match guarantee_count == 0u64 {
         true -> PRED_STATUS_OK,
         false -> {
             let preflight_status: u8 = preflight_scalar_bindings(parameter_type_tags, parameter_count, arguments, argument_count, bound_scratch.length);
@@ -1382,7 +1441,8 @@ public machine validate_output_guarantees_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_guarantees_scratch(
         roots: @[u64],
@@ -1397,8 +1457,9 @@ public machine validate_output_guarantees_with_scratch(
         requires total_roots <= roots.length
         requires root_index <= total_roots
         requires bound_count <= bound_entries.length
-        terminates by total_roots - root_index {
-        match root_index < total_roots {
+        terminates by total_roots - root_index
+    {
+        let outcome: u8 = match root_index < total_roots {
             false -> PRED_STATUS_OK,
             true -> {
                 let node_index: u64 = roots[root_index];
@@ -1433,6 +1494,7 @@ public machine validate_output_guarantees_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

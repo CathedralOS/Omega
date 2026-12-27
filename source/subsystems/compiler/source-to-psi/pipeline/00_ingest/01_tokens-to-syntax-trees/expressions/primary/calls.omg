@@ -21,18 +21,19 @@ public machine finish_argument_lanes(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Lanes {
-    transition |input|::cursor_code(stream, cursor) {
+    let outcome: Lanes = match |input|::cursor_code(stream, cursor) {
         |input|::PUNCT_RIGHT_PAREN -> Lanes::Closed { evidence: |rel|::PageHandleSpan { .. }, closing: cursor },
         |input|::PUNCT_SEMICOLON -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let base: u32 = table.path_count;
-            transition |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN {
+            match |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN {
                 true -> Lanes::EmptyEvidence { site: first },
                 false -> evidence_terms(stream, first, generation, base, table)
             }
         },
         _ -> Lanes::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: cursor }
-    }
+    };
+    outcome
 }
 
 // Evidence contains only identifiers, so nested expressions cannot
@@ -47,10 +48,10 @@ machine evidence_terms(
     terminates by 4294967295u32 - slot
 {
     let base: u32 = table.path_count;
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Lanes = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Lanes::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition slot >= base && slot < 4294967295u32 && |values|::ensure_path_slot(table, slot) {
+            match slot >= base && slot < 4294967295u32 && |values|::ensure_path_slot(table, slot) {
                 false -> Lanes::Full,
                 true -> {
                     |values|::expr_path_members_set(table, slot as u64, member);
@@ -59,7 +60,7 @@ machine evidence_terms(
                         true -> |input|::cursor_advance(stream, rest),
                         false -> rest
                     };
-                    transition {
+                    match {
                         |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN -> {
                             let end: u32 = slot + 1u32;
                             let count: u64 = (end - base) as u64;
@@ -75,7 +76,8 @@ machine evidence_terms(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_applied_name(
@@ -83,7 +85,7 @@ public machine is_applied_name(
     handle: |rel|::PageHandle
 ) -> bool8 {
     let index: u64 = handle.arena_index as u64;
-    transition index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: bool8 = match index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
             match |values|::expr_nodes_get(table, index - 1) {
@@ -91,7 +93,8 @@ public machine is_applied_name(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // expressions/parse.rs::ArgumentsPurpose::AppliedRequirement. There is
@@ -129,7 +132,7 @@ public machine build_call_expression_handle(
     location: |rel|::SyntaxSourceSpan
 ) -> |rel|::PageHandle {
     let index: u64 = callee.arena_index as u64;
-    transition index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length {
+    let outcome: |rel|::PageHandle = match index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length {
         false -> |rel|::PageHandle { .. },
         true -> {
             mutable call: |values|::TableCallExpression = |values|::TableCallExpression {
@@ -163,7 +166,7 @@ public machine build_call_expression_handle(
                     call.target.kind != |ids|::IDENT_KIND_MISSING
                 }
             };
-            transition valid {
+            match valid {
                 false -> |rel|::PageHandle { .. },
                 true -> {
                     match call.target_is_static && call.receiver.arena_index == 0u32 && call.machine_arguments.count == 0u32 && call.arguments.count == 1u32 {
@@ -184,7 +187,8 @@ public machine build_call_expression_handle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The callee keeps the full path. Decide whether to project the tests
@@ -197,7 +201,7 @@ machine static_target(
     call: @mutable |values|::TableCallExpression
 ) -> bool8 {
     let used: u64 = table.path_count as u64;
-    transition used <= table.path_members.length {
+    let outcome: bool8 = match used <= table.path_members.length {
         false -> false,
         true -> {
             let path: |postfix|::CallPath = |postfix|::call_path_target_and_receiver(
@@ -207,7 +211,7 @@ machine static_target(
             );
             call.target = path.target;
             call.target_is_static = true;
-            transition {
+            match {
                 path.target.kind == |ids|::IDENT_KIND_MISSING -> false,
                 path.receiver.count == 0 -> true,
                 _ -> {
@@ -216,7 +220,8 @@ machine static_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A member callee already owns its receiver. Only a plain name can
@@ -227,12 +232,12 @@ machine member_receiver(
     call: @mutable |values|::TableCallExpression
 ) -> bool8 {
     let index: u64 = call.receiver.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         index == 0 || index > table.count || index > table.nodes.length || call.receiver.generation != call.callee.generation -> false,
         call.machine_arguments.count == 0 -> true,
         _ -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
-            transition node {
+            match node {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let name: |ids|::Identifier = |values|::name_identifier(table, members, extra);
                     let application: |values|::StaticSymbolApplication = |values|::name_application(table, extra);
@@ -263,7 +268,8 @@ machine member_receiver(
                 |values|::ExpressionNode::Binary -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine name_receiver(
@@ -275,7 +281,7 @@ machine name_receiver(
 ) -> bool8 {
     let used: u64 = table.path_count as u64;
     let generation: u32 = call.callee.generation;
-    transition used <= table.path_members.length {
+    let outcome: bool8 = match used <= table.path_members.length {
         false -> false,
         true -> {
             let facet: |postfix|::CallPath = |postfix|::spell_test_group_facet(
@@ -286,20 +292,21 @@ machine name_receiver(
                 path,
                 call.machine_arguments.count as u64
             );
-            transition (facet.receiver.count > 0) {
+            match (facet.receiver.count > 0) {
                 true -> {
                     let owner: |ids|::Identifier = receiver_name(table, name, facet);
                     insert_receiver(table, owner, facet.receiver, facet.target, call)
                 },
                 false -> {
-                    transition (call.target_is_static) {
+                    match (call.target_is_static) {
                         true -> insert_receiver(table, name, path.receiver, |ids|::ident_missing(), call),
                         false -> true
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_receiver(
@@ -310,11 +317,11 @@ machine insert_receiver(
     call: @mutable |values|::TableCallExpression
 ) -> bool8 {
     let generation: u32 = call.callee.generation;
-    transition owner.kind == |ids|::IDENT_KIND_MISSING {
+    let outcome: bool8 = match owner.kind == |ids|::IDENT_KIND_MISSING {
         true -> false,
         false -> {
             call.receiver = |values|::insert_name(table, generation, |rel|::SyntaxSourceSpan { .. }, owner, members, |values|::StaticSymbolApplication { .. });
-            transition {
+            match {
                 call.receiver.arena_index == 0 -> false,
                 facet.kind == |ids|::IDENT_KIND_MISSING -> true,
                 _ -> {
@@ -330,7 +337,8 @@ machine insert_receiver(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine receiver_name(
@@ -339,11 +347,12 @@ machine receiver_name(
     path: |postfix|::CallPath
 ) -> |ids|::Identifier {
     let end: u64 = (path.receiver.start.arena_index as u64) + (path.receiver.count as u64);
-    transition {
+    let outcome: |ids|::Identifier = match {
         end < 2 || end - 2 >= table.path_members.length -> |ids|::ident_missing(),
         path.receiver.count == 1 -> |values|::expr_path_members_get(table, end - 2),
         _ -> prefix_name(name, |values|::expr_path_members_get(table, end - 2), path.target)
-    }
+    };
+    outcome
 }
 
 machine prefix_name(
@@ -354,7 +363,7 @@ machine prefix_name(
     mutable prefix: |ids|::Identifier = name;
     prefix.source_span.span.end = owner.source_span.span.end;
     let span: |rel|::SyntaxSpan = target.source_span.span;
-    transition {
+    let outcome: |ids|::Identifier = match {
         name.kind != |ids|::IDENT_KIND_OWNED -> prefix,
         span.start <= span.end && name.owned_len >= 2u16 && ((span.end - span.start) as u64) <= ((name.owned_len - 2u16) as u64) -> {
             let tail_len: u64 = (span.end - span.start) as u64;
@@ -363,5 +372,6 @@ machine prefix_name(
             prefix
         },
         _ -> |ids|::ident_missing()
-    }
+    };
+    outcome
 }

@@ -33,10 +33,10 @@ public machine validate_wasm_artifact_contents(
     file_name: @[u8],
     wasm_bytes: @[u8]
 ) -> u8 {
-    match is_wasm_profile {
+    let outcome: u8 = match is_wasm_profile {
         false -> WASM_ERR_NOT_WASM_PROFILE,
         true -> {
-            transition wasm_bytes.length >= 8u64 {
+            match wasm_bytes.length >= 8u64 {
                 false ->
                     match is_wasi_p2_component {
                         true -> WASM_ERR_INVALID_COMPONENT_HEADER,
@@ -64,7 +64,8 @@ public machine validate_wasm_artifact_contents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wasm_native_artifact_identity(
@@ -106,7 +107,7 @@ public data DynamicElfCustodyCheck [copy] {
 public machine validate_dynamic_elf_custody(
     check: DynamicElfCustodyCheck
 ) -> u8 {
-    match check.semantic_matches_object {
+    let outcome: u8 = match check.semantic_matches_object {
         false -> DYN_ELF_ERR_SEMANTIC_MISMATCH,
         true ->
             match check.object_target_matches && check.image_target_matches {
@@ -129,7 +130,8 @@ public machine validate_dynamic_elf_custody(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine dynamic_elf_native_artifact_identity(
@@ -162,7 +164,7 @@ public data PlistIdentifierSpan [copy] {
 public machine is_valid_application_name(
     name_bytes: @[u8]
 ) -> bool8 {
-    match name_bytes.length == 0u64 {
+    transition name_bytes.length == 0u64 {
         true -> false,
         false -> check_bytes(name_bytes, 0u64)
     }
@@ -172,8 +174,9 @@ public machine is_valid_application_name(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             false -> true,
             true -> {
                 let byte: u8 = bytes[byte_index];
@@ -186,7 +189,8 @@ public machine is_valid_application_name(
                     true -> check_bytes(bytes, byte_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -209,8 +213,9 @@ machine all_component_paths_valid(
     entry_index: u64
 ) -> bool8
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index {
-    transition entry_index < entries.length {
+    terminates by entries.length - entry_index
+{
+    let outcome: bool8 = match entry_index < entries.length {
         false -> true,
         true -> {
             let entry: PackageComponentEntry = entries[entry_index];
@@ -219,7 +224,8 @@ machine all_component_paths_valid(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine native_package_evidence_digest(
@@ -231,7 +237,7 @@ public machine native_package_evidence_digest(
     path_pool: @[u8],
     components: @[PackageComponentEntry]
 ) -> EvidenceDigestResult {
-    match all_component_paths_valid(path_pool.length, components, 0u64) {
+    let outcome: EvidenceDigestResult = match all_component_paths_valid(path_pool.length, components, 0u64) {
         false -> {
             mutable zero: [u8; 32];
             EvidenceDigestResult { ok: false, digest: zero }
@@ -247,7 +253,8 @@ public machine native_package_evidence_digest(
             feed_components(encoder, path_pool, components, 0u64);
             EvidenceDigestResult { ok: true, digest: |de|::dde_finish(encoder) }
         }
-    }
+    };
+    outcome
 
     machine feed_path(
         enc: @mutable |de|::DomainDigestEncoder,
@@ -268,8 +275,9 @@ public machine native_package_evidence_digest(
         entry_index: u64
     )
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
             false -> {},
             true -> {
                 let entry: PackageComponentEntry = entries[entry_index];
@@ -278,7 +286,7 @@ public machine native_package_evidence_digest(
                 |de|::dde_raw(enc, @entry.digest[..]);
                 feed_components(enc, pool, entries, entry_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -291,15 +299,17 @@ machine slice_matches_at(
     requires offset <= haystack.length
     requires needle.length <= haystack.length - offset
     requires needle_index <= needle.length
-    terminates by needle.length - needle_index {
-    transition needle_index < needle.length {
+    terminates by needle.length - needle_index
+{
+    let outcome: bool8 = match needle_index < needle.length {
         false -> true,
         true ->
             match haystack[offset + needle_index] == needle[needle_index] {
                 false -> false,
                 true -> slice_matches_at(haystack, offset, needle, needle_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_subslice(
@@ -308,20 +318,22 @@ machine find_subslice(
     scan_offset: u64
 ) -> u64
     requires scan_offset <= haystack.length
-    terminates by haystack.length - scan_offset {
-    transition needle.length <= haystack.length - scan_offset {
+    terminates by haystack.length - scan_offset
+{
+    let outcome: u64 = match needle.length <= haystack.length - scan_offset {
         false -> haystack.length,
         true ->
             match slice_matches_at(haystack, scan_offset, needle, 0u64) {
                 true -> scan_offset,
                 false -> {
-                    transition scan_offset < haystack.length {
+                    match scan_offset < haystack.length {
                         true -> find_subslice(haystack, needle, scan_offset + 1u64),
                         false -> haystack.length
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine extract_plist_bundle_identifier(
@@ -330,12 +342,12 @@ public machine extract_plist_bundle_identifier(
     let open_tag: [u8; 39] = "<key>CFBundleIdentifier</key>\n\t<string>";
     let close_tag: [u8; 9] = "</string>";
     let open_pos: u64 = find_subslice(plist_bytes, @open_tag[..], 0u64);
-    transition open_pos < plist_bytes.length && 39u64 <= plist_bytes.length - open_pos {
+    let outcome: PlistIdentifierSpan = match open_pos < plist_bytes.length && 39u64 <= plist_bytes.length - open_pos {
         false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
         true -> {
             let value_start: u64 = open_pos + 39u64;
             let close_pos: u64 = find_subslice(plist_bytes, @close_tag[..], value_start);
-            transition close_pos < plist_bytes.length && close_pos >= value_start {
+            match close_pos < plist_bytes.length && close_pos >= value_start {
                 false -> PlistIdentifierSpan { found: false, start_offset: 0u64, byte_length: 0u64 },
                 true -> PlistIdentifierSpan {
                         found: true,
@@ -344,7 +356,8 @@ public machine extract_plist_bundle_identifier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine root_basename_matches_app_bundle(
@@ -352,14 +365,15 @@ public machine root_basename_matches_app_bundle(
     application_name: @[u8]
 ) -> bool8 {
     let suffix: [u8; 4] = ".app";
-    transition basename.length >= 4u64 && basename.length - 4u64 == application_name.length {
+    let outcome: bool8 = match basename.length >= 4u64 && basename.length - 4u64 == application_name.length {
         false -> false,
         true -> {
             let prefix_ok: bool8 = slice_matches_at(basename, 0u64, application_name, 0u64);
             let suffix_ok: bool8 = slice_matches_at(basename, application_name.length, @suffix[..], 0u64);
             prefix_ok && suffix_ok
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -372,16 +386,18 @@ machine write_decimal_u64(
     out_bytes: @mutable [u8],
     write_offset: u64
 ) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length {
+    requires write_offset <= out_bytes.length
+{
     mutable digits: [u8; 20];
     let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
-    transition digit_count <= 20u64 && digit_count <= out_bytes.length - write_offset {
+    let outcome: |pi|::EncodeResult = match digit_count <= 20u64 && digit_count <= out_bytes.length - write_offset {
         false -> |pi|::EncodeResult { ok: false, len: write_offset },
         true -> {
             copy_reversed(@digits[..], digit_count, out_bytes, write_offset, 0u64);
             |pi|::EncodeResult { ok: true, len: write_offset + digit_count }
         }
-    }
+    };
+    outcome
 
     machine extract_digits(
         remaining: u64,
@@ -389,8 +405,9 @@ machine write_decimal_u64(
         written: u64
     ) -> u64
         requires buffer.length == 20u64 && written <= 20u64
-        terminates by 20u64 - written {
-        transition written < 20u64 {
+        terminates by 20u64 - written
+    {
+        let outcome: u64 = match written < 20u64 {
             false -> written,
             true -> {
                 let digit: u8 = (48u64 + (remaining % 10u64)) as u8;
@@ -401,7 +418,8 @@ machine write_decimal_u64(
                     false -> extract_digits(quotient, buffer, written + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_reversed(
@@ -414,15 +432,16 @@ machine write_decimal_u64(
         requires count <= source.length
         requires dst_off <= destination.length && count <= destination.length - dst_off
         requires digit_index <= count
-        terminates by count - digit_index {
-        transition digit_index < count {
+        terminates by count - digit_index
+    {
+        match digit_index < count {
             false -> {},
             true -> {
                 let src_idx: u64 = (count - 1u64) - digit_index;
                 destination[dst_off + digit_index] = source[src_idx];
                 copy_reversed(source, count, destination, dst_off, digit_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -431,14 +450,16 @@ machine append_literal(
     out_bytes: @mutable [u8],
     write_offset: u64
 ) -> |pi|::EncodeResult
-    requires write_offset <= out_bytes.length {
-    transition literal.length <= out_bytes.length - write_offset {
+    requires write_offset <= out_bytes.length
+{
+    let outcome: |pi|::EncodeResult = match literal.length <= out_bytes.length - write_offset {
         false -> |pi|::EncodeResult { ok: false, len: write_offset },
         true -> {
             copy_lit(literal, out_bytes, write_offset, 0u64);
             |pi|::EncodeResult { ok: true, len: write_offset + literal.length }
         }
-    }
+    };
+    outcome
 
     machine copy_lit(
         source: @[u8],
@@ -448,14 +469,15 @@ machine append_literal(
     )
         requires dst_off <= destination.length && source.length <= destination.length - dst_off
         requires byte_index <= source.length
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
             false -> {},
             true -> {
                 destination[dst_off + byte_index] = source[byte_index];
                 copy_lit(source, destination, dst_off, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -470,34 +492,34 @@ public machine format_stack_provision_identity(
     let colon: [u8; 1] = ":";
     let hosted_tag: [u8; 8] = ":hosted-";
     let first_value: |pi|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
-    transition first_value.ok && first_value.len <= out_bytes.length {
+    let outcome: |pi|::EncodeResult = match first_value.ok && first_value.len <= out_bytes.length {
         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
         true -> {
             let second_value: |pi|::EncodeResult = write_decimal_u64(entry_machine_id, out_bytes, first_value.len);
-            transition second_value.ok && second_value.len <= out_bytes.length {
+            match second_value.ok && second_value.len <= out_bytes.length {
                 false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                 true -> {
                     let r2: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, second_value.len);
-                    transition r2.ok && r2.len <= out_bytes.length {
+                    match r2.ok && r2.len <= out_bytes.length {
                         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                         true -> {
                             let r3: |pi|::EncodeResult = write_decimal_u64(ceiling_bytes, out_bytes, r2.len);
-                            transition r3.ok && r3.len <= out_bytes.length {
+                            match r3.ok && r3.len <= out_bytes.length {
                                 false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                                 true -> {
                                     let r4: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, r3.len);
-                                    transition r4.ok && r4.len <= out_bytes.length {
+                                    match r4.ok && r4.len <= out_bytes.length {
                                         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                                         true -> {
                                             let r5: |pi|::EncodeResult = write_decimal_u64(stack_alignment as u64, out_bytes, r4.len);
-                                            transition r5.ok && r5.len <= out_bytes.length {
+                                            match r5.ok && r5.len <= out_bytes.length {
                                                 false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                                                 true ->
                                                     match hosted_foreign_frames == 0u64 {
                                                         true -> r5,
                                                         false -> {
                                                             let r6: |pi|::EncodeResult = append_literal(@hosted_tag[..], out_bytes, r5.len);
-                                                            transition r6.ok && r6.len <= out_bytes.length {
+                                                            match r6.ok && r6.len <= out_bytes.length {
                                                                 false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                                                                 true -> write_decimal_u64(hosted_foreign_frames, out_bytes, r6.len)
                                                             }
@@ -513,5 +535,6 @@ public machine format_stack_provision_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }

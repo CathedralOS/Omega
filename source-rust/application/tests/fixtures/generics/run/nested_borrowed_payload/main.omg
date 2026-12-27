@@ -10,7 +10,7 @@ machine exercise<'a>(item: @'a Item) -> bool8 {
 }
 machine main() crashes? Trap {
     let item: Item = Item { flag: true };
-    transition exercise(@item) { true -> done(), false -> wrong() }
+    match exercise(@item) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

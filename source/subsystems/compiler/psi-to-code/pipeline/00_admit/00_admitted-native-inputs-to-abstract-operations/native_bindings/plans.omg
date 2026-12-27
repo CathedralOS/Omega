@@ -2,7 +2,7 @@
 // checks each supplier, occurrence and Build receipt once. Keep the row index
 // so consumers see that same evidence alongside the normalized locator.
 use {compiler_build_model}/native_bindings.omg as native;
-use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {compiler_build_model}/native_bindings/fields.omg;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/image/foreign_locator.omg as fl;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -35,7 +35,7 @@ machine field(
     bytes: @[u8],
     span: |fields|::Span
 ) -> @[u8] {
-    match span.start < span.end && span.end <= bytes.length {
+    transition span.start < span.end && span.end <= bytes.length {
         true -> @bytes[span.start..span.end],
         false -> @bytes[..0u64]
     }
@@ -45,7 +45,7 @@ machine imported(
     index: u64,
     locator: |fl|::NormalizedForeignLocator
 ) -> Resolution {
-    match locator.error == |fl|::FOREIGN_LOC_OK {
+    transition locator.error == |fl|::FOREIGN_LOC_OK {
         true -> Resolution::Import { index: index, locator: locator },
         false -> Resolution::Invalid
     }
@@ -58,7 +58,7 @@ public machine normalize(
     locator: |native|::Locator
 ) -> Resolution {
     mutable encoder: |digest|::DomainDigestEncoder;
-    match locator {
+    let outcome: Resolution = match locator {
         |native|::Locator::Invalid -> Resolution::Invalid,
         |native|::Locator::Syscall { number } ->
             match target_supports_linux_syscall(target) && number <= 4294967295u64 {
@@ -80,7 +80,8 @@ public machine normalize(
             imported(index, |fl|::normalize_macho_dylib_symbol(@mutable encoder, target, field(bytes, install_name), field(bytes, symbol))),
         |native|::Locator::WasmImport { module_name, symbol } ->
             imported(index, |fl|::normalize_wasm_import(@mutable encoder, target, field(bytes, module_name), field(bytes, symbol)))
-    }
+    };
+    outcome
 }
 
 public machine resolve(
@@ -91,11 +92,12 @@ public machine resolve(
     rows: @[|native|::Binding]
 ) -> Resolution {
     let zero: [u8; 32] = zero_value::<[u8; 32]>();
-    transition {
+    let outcome: Resolution = match {
         requirement.length == 0 || service.length != 32 || |profile|::bytes_eq(service, @zero[..]) -> Resolution::Invalid,
         !is_known_target_profile(target) -> Resolution::Invalid,
         _ -> select(requirement, service, target, storage, rows, 0, Resolution::Missing)
-    }
+    };
+    outcome
 }
 
 machine select(
@@ -108,19 +110,20 @@ machine select(
     selected: Resolution
 ) -> Resolution
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: Resolution = match index < rows.length {
         false -> selected,
         true -> {
             let row: |native|::Binding = rows[index];
             let start: u64 = row.frame_offset;
             let size: u64 = row.frame_length;
-            transition start <= storage.length && size <= storage.length - start {
+            match start <= storage.length && size <= storage.length - start {
                 false -> Resolution::Invalid,
                 true -> {
                     let bytes: @[u8] = @storage[start..start + size];
                     let name: @[u8] = field(bytes, row.requirement);
-                    transition {
+                    match {
                         name.length == 0 -> Resolution::Invalid,
                         !|profile|::bytes_eq(name, requirement) -> select(requirement, service, target, storage, rows, index + 1, selected),
                         !|profile|::bytes_eq(field(bytes, row.service), service) -> Resolution::Invalid,
@@ -137,5 +140,6 @@ machine select(
                 }
             }
         }
-    }
+    };
+    outcome
 }

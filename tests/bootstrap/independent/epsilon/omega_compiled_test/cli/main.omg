@@ -22,7 +22,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
-            transition args.count == 2u64 {
+            match args.count == 2u64 {
                 false -> {
                     |bytes_mod|::arg_list_close(move args);
                     _ = blocks? |bytes_mod|::write_stderr_line("usage: omega_compiled_test <work_dir> <stages_dir>");
@@ -34,7 +34,7 @@ public machine main()
                     let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
                     let valid: bool8 = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
                         && span_second.valid && span_second.start <= arena_raw.length && span_second.length <= arena_raw.length - span_second.start;
-                    transition valid {
+                    match valid {
                         false -> {
                             |bytes_mod|::arg_list_close(move args);
                             |proc_exit|::ProcessExit::exit_process(1i32)
@@ -42,7 +42,7 @@ public machine main()
                         true -> {
                             let first_arg: @[u8] = @arena_raw[span_first.start..span_first.start + span_first.length];
                             let second_arg: @[u8] = @arena_raw[span_second.start..span_second.start + span_second.length];
-                            transition |bytes_mod|::is_option_arg(first_arg) || |bytes_mod|::is_option_arg(second_arg) {
+                            match |bytes_mod|::is_option_arg(first_arg) || |bytes_mod|::is_option_arg(second_arg) {
                                 true -> {
                                     |bytes_mod|::arg_list_close(move args);
                                     _ = blocks? |bytes_mod|::write_stderr_line("usage: omega_compiled_test <work_dir> <stages_dir>");
@@ -62,7 +62,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine launch_with_root(
         work_dir: @[u8],
@@ -73,7 +73,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |bytes_mod|::find_repo_root(move root_init) {
@@ -89,6 +89,7 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }

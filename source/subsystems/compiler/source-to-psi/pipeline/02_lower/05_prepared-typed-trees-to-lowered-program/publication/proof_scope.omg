@@ -52,16 +52,17 @@ machine bsearch_machine_decl(
     target: u64
 ) -> MachineDeclLookup
     requires low_index <= entries.length, remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: MachineDeclLookup = match remaining_span == 0u64 {
         true -> MachineDeclLookup { found: false, proof_decl_id: 0u32 },
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= entries.length - low_index {
+            match half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let current: MachineDeclEntry = entries[mid_index];
-                    transition {
+                    match {
                         current.machine_id == target -> MachineDeclLookup { found: true, proof_decl_id: current.proof_decl_id },
                         current.machine_id < target -> bsearch_machine_decl(entries, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
                         _ -> bsearch_machine_decl(entries, low_index, half_span, target)
@@ -70,7 +71,8 @@ machine bsearch_machine_decl(
                 _ -> MachineDeclLookup { found: false, proof_decl_id: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `proof_scope.rs::declaration_for`: O(1) dense probe `machine_id - 1`
@@ -84,13 +86,13 @@ public machine declaration_for_machine(
         true -> count,
         _ -> entries.length
     };
-    transition machine_id > 0u64 {
+    let outcome: MachineDeclLookup = match machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
-            transition probe < limit {
+            match probe < limit {
                 true -> {
                     let cand: MachineDeclEntry = entries[probe];
-                    transition cand.machine_id == machine_id {
+                    match cand.machine_id == machine_id {
                         true -> MachineDeclLookup { found: true, proof_decl_id: cand.proof_decl_id },
                         _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
                     }
@@ -99,7 +101,8 @@ public machine declaration_for_machine(
             }
         },
         _ -> bsearch_machine_decl(entries, 0u64, limit, machine_id)
-    }
+    };
+    outcome
 }
 
 machine bsearch_boundary_decl(
@@ -109,16 +112,17 @@ machine bsearch_boundary_decl(
     target: u64
 ) -> BoundaryDeclLookup
     requires low_index <= entries.length, remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: BoundaryDeclLookup = match remaining_span == 0u64 {
         true -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false },
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= entries.length - low_index {
+            match half_span < remaining_span && half_span <= entries.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let current: BoundaryDeclEntry = entries[mid_index];
-                    transition {
+                    match {
                         current.boundary_id == target ->
                             BoundaryDeclLookup {
                                 found: true,
@@ -132,7 +136,8 @@ machine bsearch_boundary_decl(
                 _ -> BoundaryDeclLookup { found: false, proof_decl_id: 0u32, executable: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `proof_scope.rs::boundary_declaration_for`: O(1) dense probe
@@ -146,13 +151,13 @@ public machine declaration_for_boundary(
         true -> count,
         _ -> entries.length
     };
-    transition boundary_id > 0u64 {
+    let outcome: BoundaryDeclLookup = match boundary_id > 0u64 {
         true -> {
             let probe: u64 = boundary_id - 1u64;
-            transition probe < limit {
+            match probe < limit {
                 true -> {
                     let cand: BoundaryDeclEntry = entries[probe];
-                    transition cand.boundary_id == boundary_id {
+                    match cand.boundary_id == boundary_id {
                         true -> BoundaryDeclLookup {
                                 found: true,
                                 proof_decl_id: cand.proof_decl_id,
@@ -165,7 +170,8 @@ public machine declaration_for_boundary(
             }
         },
         _ -> bsearch_boundary_decl(entries, 0u64, limit, boundary_id)
-    }
+    };
+    outcome
 }
 
 machine bsearch_u64(
@@ -175,16 +181,17 @@ machine bsearch_u64(
     target: u64
 ) -> bool8
     requires low_index <= sorted.length, remaining_span <= sorted.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= sorted.length - low_index {
+            match half_span < remaining_span && half_span <= sorted.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let value: u64 = sorted[mid_index];
-                    transition {
+                    match {
                         value == target -> true,
                         value < target -> bsearch_u64(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
                         _ -> bsearch_u64(sorted, low_index, half_span, target)
@@ -193,7 +200,8 @@ machine bsearch_u64(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `proof_scope.rs::non_callable_source` classification.
@@ -208,15 +216,16 @@ public machine classify_proof_scope_machine(
         true -> logical_req_count,
         _ -> logical_requirements_sorted.length
     };
-    transition bsearch_u64(logical_requirements_sorted, 0u64, limit, machine_id) {
+    let outcome: u8 = match bsearch_u64(logical_requirements_sorted, 0u64, limit, machine_id) {
         true -> SCOPE_UNAVAILABLE_LOGICAL_REQ,
         _ -> {
-            transition !has_declaration && has_check_form_envelope {
+            match !has_declaration && has_check_form_envelope {
                 true -> SCOPE_UNAVAILABLE_SYNTHETIC_FRAME,
                 _ -> SCOPE_CALLABLE
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V) indexed counterpart to `authored_ceiling_owner` lifting the
@@ -228,13 +237,14 @@ public machine authored_ceiling_owner_with_scratch(
     start: u32,
     visited: @mutable [bool8]
 ) -> CeilingOwnerResult {
-    match nodes.length <= visited.length {
+    let outcome: CeilingOwnerResult = match nodes.length <= visited.length {
         false -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
         true -> {
             clear_visited(visited, 0u64, nodes.length);
             walk_indexed(nodes, visited, start, nodes.length +| 1u64)
         }
-    }
+    };
+    outcome
 
     machine clear_visited(
         buffer: @mutable [bool8],
@@ -242,14 +252,15 @@ public machine authored_ceiling_owner_with_scratch(
         count: u64
     )
         requires count <= buffer.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buffer[index] = false;
                 clear_visited(buffer, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine walk_indexed(
@@ -259,8 +270,9 @@ public machine authored_ceiling_owner_with_scratch(
         remaining: u64
     ) -> CeilingOwnerResult
         requires nodes.length <= visited.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: CeilingOwnerResult = match remaining == 0u64 {
             true -> CeilingOwnerResult { status: CEILING_ERR_CYCLE_OR_STALE, owner_index: 0u32 },
             false -> {
                 let index: u64 = current as u64;
@@ -285,7 +297,8 @@ public machine authored_ceiling_owner_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -300,7 +313,7 @@ public machine validate_sorted_signature_rosters(
     sorted_source: @[u64],
     sorted_storage: @[u64]
 ) -> u8 {
-    match sorted_source.length != sorted_storage.length {
+    transition sorted_source.length != sorted_storage.length {
         true -> ROSTER_ERR_LEN_MISMATCH,
         false -> check_step(sorted_source, sorted_storage, 0u64)
     }
@@ -312,8 +325,9 @@ public machine validate_sorted_signature_rosters(
     ) -> u8
         requires sorted_source.length == sorted_storage.length
         requires index <= sorted_source.length
-        terminates by sorted_source.length - index {
-        match index >= sorted_source.length {
+        terminates by sorted_source.length - index
+    {
+        let outcome: u8 = match index >= sorted_source.length {
             true -> ROSTER_OK,
             false -> {
                 let state: u64 = sorted_source[index];
@@ -327,7 +341,8 @@ public machine validate_sorted_signature_rosters(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -368,14 +383,16 @@ machine clear_visited_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             slots[slot_index] = VISITED_EMPTY_SLOT;
             clear_visited_slots_step(slot_index + 1u64, slot_count, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_visited_slot_step(
@@ -389,8 +406,9 @@ machine place_visited_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match slots[slot_index] == VISITED_EMPTY_SLOT {
@@ -406,7 +424,8 @@ machine place_visited_slot_step(
                     place_visited_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_visited_slots_step(
@@ -420,15 +439,17 @@ machine rebuild_visited_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= visited.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> entry_limit,
         false -> {
             let start_slot: u64 = visited_type_ref_hash(visited[entry_index]) % slot_count;
             _ = place_visited_slot_step(0u64, start_slot, slot_count, entry_index, slots);
             rebuild_visited_slots_step(entry_index + 1u64, entry_limit, slot_count, visited, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine has_visited_inline_step(
@@ -439,15 +460,17 @@ machine has_visited_inline_step(
 ) -> bool8
     requires entry_limit <= visited.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_limit {
         true -> false,
         false ->
             match visited[entry_index] == reference_key {
                 true -> true,
                 false -> has_visited_inline_step(entry_index + 1u64, entry_limit, visited, reference_key)
             }
-    }
+    };
+    outcome
 }
 
 machine insert_visited_open_step(
@@ -464,8 +487,9 @@ machine insert_visited_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= visited.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: VisitedInsertResult = match probe_step == slot_count {
         true -> VisitedInsertResult { status: VISITED_FULL, new_count: entry_limit },
         false -> {
             let stored_entry_index: u64 = slots[slot_index];
@@ -502,7 +526,8 @@ machine insert_visited_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `SelectionReferences::visited` (`VisitedTypeReferences`):
@@ -513,13 +538,14 @@ public machine insert_visited_type_ref(
     slots: @mutable [u64],
     reference_key: u64
 ) -> VisitedInsertResult
-    requires slots.length > 0u64 {
+    requires slots.length > 0u64
+{
     let entry_limit: u64 = match set.entry_count <= visited.length {
         true -> set.entry_count,
         false -> visited.length
     };
     let slot_count: u64 = slots.length;
-    match set.using_open_slots {
+    let outcome: VisitedInsertResult = match set.using_open_slots {
         false ->
             match has_visited_inline_step(0u64, entry_limit, @visited[..], reference_key) {
                 true -> VisitedInsertResult { status: VISITED_ALREADY_SEEN, new_count: entry_limit },
@@ -548,7 +574,8 @@ public machine insert_visited_type_ref(
             set.entry_count = insert_result.new_count;
             insert_result
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -625,22 +652,24 @@ public machine verify_proof_callable_headers_canonical_order(
         prev_decl_id: u32
     ) -> u8
         requires index <= limit && limit <= headers.length
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        let outcome: u8 = match index == limit {
             true -> HEADER_ORDER_OK,
             false -> {
                 let cur_id: u32 = headers[index].declaration_id;
-                transition cur_id == 0u32 {
+                match cur_id == 0u32 {
                     true -> HEADER_ORDER_ERR_ZERO_DECLARATION,
                     false -> {
-                        transition index > 0u64 && cur_id <= prev_decl_id {
+                        match index > 0u64 && cur_id <= prev_decl_id {
                             true -> HEADER_ORDER_ERR_NON_CANONICAL,
                             false -> scan(headers, index + 1u64, limit, cur_id)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,12 +709,13 @@ public machine emit_proof_callable_headers_in_declaration_order(
         boundary_decls_out: @mutable [BoundaryDeclEntry]
     ) -> EmitHeadersOutcome
         requires index <= machines.length && header_count <= headers_out.length && machine_count <= machine_decls_out.length
-        terminates by machines.length - index {
-        transition index == machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: EmitHeadersOutcome = match index == machines.length {
             true -> emit_boundaries(boundaries, 0u64, next_id, header_count, machine_count, 0u64, headers_out, boundary_decls_out),
             false -> {
                 let row: MachineHeaderInput = machines[index];
-                transition !row.has_declaration {
+                match !row.has_declaration {
                     true ->
                         emit_machines(
                             machines,
@@ -699,7 +729,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
                             boundary_decls_out
                         ),
                     false -> {
-                        transition header_count >= headers_out.length || machine_count >= machine_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                        match header_count >= headers_out.length || machine_count >= machine_decls_out.length || next_id == MAX_DECL_ID_U32 {
                             true ->
                                 EmitHeadersOutcome {
                                     status: HEADER_ORDER_ERR_CAPACITY,
@@ -736,7 +766,8 @@ public machine emit_proof_callable_headers_in_declaration_order(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_boundaries(
@@ -750,8 +781,9 @@ public machine emit_proof_callable_headers_in_declaration_order(
         boundary_decls_out: @mutable [BoundaryDeclEntry]
     ) -> EmitHeadersOutcome
         requires index <= boundaries.length && header_count <= headers_out.length && boundary_count <= boundary_decls_out.length
-        terminates by boundaries.length - index {
-        transition index == boundaries.length {
+        terminates by boundaries.length - index
+    {
+        let outcome: EmitHeadersOutcome = match index == boundaries.length {
             true ->
                 EmitHeadersOutcome {
                     status: HEADER_ORDER_OK,
@@ -762,10 +794,10 @@ public machine emit_proof_callable_headers_in_declaration_order(
                 },
             false -> {
                 let row: BoundaryHeaderInput = boundaries[index];
-                transition !row.has_declaration {
+                match !row.has_declaration {
                     true -> emit_boundaries(boundaries, index + 1u64, next_id, header_count, machine_count, boundary_count, headers_out, boundary_decls_out),
                     false -> {
-                        transition header_count >= headers_out.length || boundary_count >= boundary_decls_out.length || next_id == MAX_DECL_ID_U32 {
+                        match header_count >= headers_out.length || boundary_count >= boundary_decls_out.length || next_id == MAX_DECL_ID_U32 {
                             true ->
                                 EmitHeadersOutcome {
                                     status: HEADER_ORDER_ERR_CAPACITY,
@@ -805,6 +837,7 @@ public machine emit_proof_callable_headers_in_declaration_order(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

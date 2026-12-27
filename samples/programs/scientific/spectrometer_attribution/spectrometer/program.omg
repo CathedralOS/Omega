@@ -47,7 +47,8 @@ public machine main(
         crashes? Trap
         terminates?
         blocks? {
-        transition blocks? |input|::read_integer(application) {
+        let selected_branch: |model|::IntegerRead = blocks? |input|::read_integer(application);
+        transition selected_branch {
             |model|::IntegerRead::Value { value } -> blocks? store(application, index, value),
             _ -> invalid(application)
         }
@@ -74,30 +75,30 @@ public machine main(
         crashes? Trap
         terminates?
         blocks? {
-        transition blocks? |input|::read_integer(application) {
+        match blocks? |input|::read_integer(application) {
             |model|::IntegerRead::End -> validate(application),
             _ -> invalid(application)
-        }
+        };
     }
 
     machine validate(
         application: @mutable |model|::Spectrometer
     )
         terminates? {
-        transition |input|::load_spectrum(application) {
+        match |input|::load_spectrum(application) {
             true -> analyze(application),
             false -> invalid(application)
-        }
+        };
     }
 
     machine analyze(
         application: @mutable |model|::Spectrometer
     )
         terminates? {
-        transition |regions|::find_regions(@application.spectrum, @mutable application.regions) {
+        match |regions|::find_regions(@application.spectrum, @mutable application.regions) {
             true -> report(application),
             false -> capacity(application)
-        }
+        };
     }
 
     machine report(

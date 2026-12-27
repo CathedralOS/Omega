@@ -141,12 +141,16 @@ machine build(build: @mutable BuildPlan) {{
 machine outer(k: u64) -> u64 reaches |worker|::TerminatingWork
 terminates by k {
     transition k > 0 {
-        true -> {
-            _ = |worker|::TerminatingWork::count_down(k);
-            outer(k - 1)
-        },
+        true -> outer_advance(k),
         false -> 0
     }
+
+    machine outer_advance(k: u64) -> u64 reaches |worker|::TerminatingWork
+terminates by k
+        requires k > 0 {
+            _ = |worker|::TerminatingWork::count_down(k);
+            outer(k - 1)
+        }
 }
 
 machine main() reaches |worker|::TerminatingWork {

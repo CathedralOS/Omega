@@ -1,20 +1,22 @@
 data Choice [copy] { case Item(code:u8); case Empty; }
 
 machine select(input:Choice)->u8 {
-    match input {
+    let outcome: u8 = match input {
         Choice::Item { code as answer } -> { answer },
         Choice::Empty -> { 7u8 },
-    }
+    };
+    outcome
 }
 
 machine otherwise(input:Choice)->u8 {
-    match input { Choice::Empty -> { 9u8 }, _ -> { 42u8 } }
+    let outcome: u8 = match input { Choice::Empty -> { 9u8 }, _ -> { 42u8 } }; outcome
 }
 
 machine main()->u8 {
     let item:Choice = Choice::Item { code:42 };
-    transition select(Choice::Empty) == 7 && otherwise(Choice::Empty) == 9 && otherwise(item) == 42 {
+    let outcome: u8 = match select(Choice::Empty) == 7 && otherwise(Choice::Empty) == 9 && otherwise(item) == 42 {
         true -> select(Choice::Item { code:42 }),
         false -> 0,
-    }
+    };
+    outcome
 }

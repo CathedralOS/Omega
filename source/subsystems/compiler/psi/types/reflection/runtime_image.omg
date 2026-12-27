@@ -38,20 +38,21 @@ machine put_word(
     slot: u64,
     value: u64
 ) -> bool8 {
-    match slot <= 1048576u64 {
+    let selected_outcome: bool8 = match slot <= 1048576u64 {
         true -> {
             let outcome: |cb|::WriteResult = |cb|::write_u64(buffer, slot * 8u64, value);
             outcome.ok
         },
         false -> false
-    }
+    };
+    selected_outcome
 }
 
 machine get_word(
     buffer: @[u8],
     slot: u64
 ) -> |cb|::OptU64 {
-    match slot <= 1048576u64 {
+    transition slot <= 1048576u64 {
         true -> |cb|::u64_at(buffer, slot * 8u64),
         false -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -61,13 +62,14 @@ machine zero_prefix(
     buffer: @mutable [u8],
     byte_count: u64
 ) -> bool8 {
-    match byte_count <= buffer.length {
+    let outcome: bool8 = match byte_count <= buffer.length {
         true -> {
             walk(buffer, 0u64, byte_count);
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine walk(
         buffer: @mutable [u8],
@@ -75,14 +77,15 @@ machine zero_prefix(
         byte_count: u64
     )
         requires byte_index <= byte_count && byte_count <= buffer.length
-        terminates by byte_count - byte_index {
-        transition byte_index < byte_count {
+        terminates by byte_count - byte_index
+    {
+        match byte_index < byte_count {
             true -> {
                 buffer[byte_index] = 0u8;
                 walk(buffer, byte_index + 1u64, byte_count)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -92,14 +95,15 @@ machine append_bytes(
     source_value: @[u8]
 ) -> bool8 {
     let current: u64 = $byte_length;
-    match current <= buffer.length && source_value.length <= buffer.length - current {
+    let outcome: bool8 = match current <= buffer.length && source_value.length <= buffer.length - current {
         true -> {
             copy(buffer, source_value, current, 0u64);
             $byte_length = current + source_value.length;
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine copy(
         buffer: @mutable [u8],
@@ -108,7 +112,8 @@ machine append_bytes(
         byte_index: u64
     )
         requires byte_index <= source_value.length && base <= buffer.length && source_value.length <= buffer.length - base
-        terminates by source_value.length - byte_index {
+        terminates by source_value.length - byte_index
+    {
         copy_words_loop(@mutable buffer[base + byte_index..base + source_value.length], @source_value[byte_index..source_value.length], 0u64);
 
         machine copy_words_loop(
@@ -117,11 +122,12 @@ machine append_bytes(
             offset: u64
         )
             requires destination.length == source.length && offset <= source.length
-            terminates by source.length - offset {
-            transition offset < source.length {
+            terminates by source.length - offset
+        {
+            match offset < source.length {
                 false -> {},
                 true -> {
-                    transition {
+                    match {
                         source.length - offset >= 8u64 -> {
                             |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                             copy_words_loop(destination, source, offset + 8u64)
@@ -136,7 +142,7 @@ machine append_bytes(
                         }
                     }
                 }
-            }
+            };
         }
     }
 }
@@ -149,7 +155,8 @@ machine write_text_span_slice(
     bytes_len: u64,
     sp: |n|::TextSpan
 ) -> bool8
-    requires slot < 1048576u64 {
+    requires slot < 1048576u64
+{
     let start: u64 = $byte_length;
     let st: u64 = sp.start as u64;
     let ln: u64 = match sp.some {
@@ -175,7 +182,8 @@ machine write_handle_span_slice(
     handles_len: u64,
     range: |n|::RangeSpan
 ) -> bool8
-    requires slot < 1048576u64 {
+    requires slot < 1048576u64
+{
     let start: u64 = $byte_length;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
@@ -199,8 +207,9 @@ machine write_handle_span_slice(
         handle_index: u64
     ) -> bool8
         requires handle_index <= ln && st <= handles.length && ln <= handles.length - st
-        terminates by ln - handle_index {
-        transition handle_index < ln {
+        terminates by ln - handle_index
+    {
+        let outcome: bool8 = match handle_index < ln {
             true -> {
                 let width: [u8; 8] = |cb|::u64_to_le_bytes(handles[st + handle_index] as u64);
                 match append_bytes(buffer, byte_length, @width[..]) {
@@ -209,7 +218,8 @@ machine write_handle_span_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -221,7 +231,8 @@ machine write_u64_span_slice(
     u64s_len: u64,
     range: |n|::RangeSpan
 ) -> bool8
-    requires slot < 1048576u64 {
+    requires slot < 1048576u64
+{
     let start: u64 = $byte_length;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
@@ -245,8 +256,9 @@ machine write_u64_span_slice(
         value_index: u64
     ) -> bool8
         requires value_index <= ln && st <= u64s.length && ln <= u64s.length - st
-        terminates by ln - value_index {
-        transition value_index < ln {
+        terminates by ln - value_index
+    {
+        let outcome: bool8 = match value_index < ln {
             true -> {
                 let width: [u8; 8] = |cb|::u64_to_le_bytes(u64s[st + value_index]);
                 match append_bytes(buffer, byte_length, @width[..]) {
@@ -255,7 +267,8 @@ machine write_u64_span_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -269,7 +282,7 @@ machine encode_node_record_slice(
     scratch: @mutable [u8]
 ) -> ImageEncodeResult {
     let hdr_bytes: u64 = SCHEMA_NODE_WORDS * 8u64;
-    match !zero_prefix(scratch, hdr_bytes) {
+    let outcome: ImageEncodeResult = match !zero_prefix(scratch, hdr_bytes) {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         false -> {
             mutable length: u64 = hdr_bytes;
@@ -417,7 +430,8 @@ machine encode_node_record_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes slice-backed schema graph into canonical v2 runtime image bytes into `output`,
@@ -431,7 +445,8 @@ public machine schema_encode_image_slice(
     output: @mutable [u8],
     scratch: @mutable [u8]
 ) -> ImageEncodeResult {
-    match hdr.node_count > nodes.length || hdr.node_count > 262144u64 || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length || hdr.u64s_len > u64s.length {
+    let outcome: ImageEncodeResult = match hdr.node_count > nodes.length || hdr.node_count > 262144u64 || hdr.bytes_len > bytes.length || hdr.handles_len > handles.length
+            || hdr.u64s_len > u64s.length {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         false -> {
             let node_count: u64 = hdr.node_count;
@@ -476,7 +491,8 @@ public machine schema_encode_image_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_nodes(
         hdr: |n|::SchemaGraphHeader,
@@ -491,8 +507,9 @@ public machine schema_encode_image_slice(
         node_count: u64
     ) -> bool8
         requires node_index <= node_count && node_count <= nodes.length && node_count <= 262144u64
-        terminates by node_count - node_index {
-        transition node_index < node_count {
+        terminates by node_count - node_index
+    {
+        let outcome: bool8 = match node_index < node_count {
             true -> {
                 let record: ImageEncodeResult = encode_node_record_slice(hdr, bytes, handles, u64s, nodes[node_index], node_index == 0u64, scratch);
                 let start: u64 = $byte_length;
@@ -507,7 +524,8 @@ public machine schema_encode_image_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -524,7 +542,7 @@ public machine schema_validate_image(
     let w5: |cb|::OptU64 = get_word(bytes, 5u64);
     let w6: |cb|::OptU64 = get_word(bytes, 6u64);
     let w7: |cb|::OptU64 = get_word(bytes, 7u64);
-    match !w0.some || !w1.some || !w2.some || !w3.some || !w4.some || !w5.some || !w6.some || !w7.some {
+    let outcome: ImageHeaderInfo = match !w0.some || !w1.some || !w2.some || !w3.some || !w4.some || !w5.some || !w6.some || !w7.some {
         true -> ImageHeaderInfo {
                 status: IMG_ERR_TRUNCATED,
                 node_count: 0u64,
@@ -608,7 +626,8 @@ public machine schema_validate_image(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_nodes(
         bytes: @[u8],
@@ -617,8 +636,9 @@ public machine schema_validate_image(
         node_index: u64
     ) -> u8
         requires node_index <= node_count && node_count <= 262144u64
-        terminates by node_count - node_index {
-        transition node_index < node_count {
+        terminates by node_count - node_index
+    {
+        let outcome: u8 = match node_index < node_count {
             true -> {
                 let off_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64));
                 let len_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64);
@@ -653,6 +673,7 @@ public machine schema_validate_image(
                 }
             },
             false -> IMG_OK
-        }
+        };
+        outcome
     }
 }

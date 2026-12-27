@@ -18,21 +18,21 @@ public machine fold(
     target: |pside|::CallTarget,
     require_const: bool8
 ) -> |pside|::ConstValue {
-    transition target {
+    let outcome: |pside|::ConstValue = match target {
         |pside|::CallTarget::Layout { type_argument, alignment } -> {
             let index: u64 = type_argument as u64;
-            transition index > 0 && index <= typed.static_types.length {
+            match index > 0 && index <= typed.static_types.length {
                 false -> |pside|::const_none(),
                 true -> {
                     let subject: u32 = |tside|::static_types_get(typed, index - 1);
-                    transition {
+                    match {
                         |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_DATA ->
                             record_query(tables, resolved, typed, prepared, |tside|::type_data_a(@typed.pool, subject), alignment),
                         // Runtime scalar queries retain their typed operation.
                         !require_const -> |pside|::const_none(),
                         _ -> {
                             let layout: |tside|::LayoutQueryResult = |tside|::primitive_layout_query(@typed.pool, subject, alignment);
-                            transition layout.known {
+                            match layout.known {
                                 true -> |pside|::const_uint(layout.bytes),
                                 false -> |pside|::const_none()
                             }
@@ -42,7 +42,8 @@ public machine fold(
             }
         },
         _ -> |pside|::const_none()
-    }
+    };
+    outcome
 }
 
 machine record_query(
@@ -54,12 +55,13 @@ machine record_query(
     alignment: bool8
 ) -> |pside|::ConstValue {
     let id: u64 = owner as u64;
-    transition {
+    let outcome: |pside|::ConstValue = match {
         id == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length -> |pside|::const_none(),
         |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_DATA || |rside|::type_parameters_get(resolved, id - 1).count != 0 || |rside|::data_lifetime_count_get(resolved, id - 1) != 0 || |rside|::layout_type(resolved, owner) == |rside|::LAYOUT_STORAGE ->
             |pside|::const_none(),
         _ -> pack_record_query(tables, resolved, typed, prepared, owner, alignment)
-    }
+    };
+    outcome
 }
 
 machine pack_record_query(
@@ -70,11 +72,12 @@ machine pack_record_query(
     owner: u32,
     alignment: bool8
 ) -> |pside|::ConstValue
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|geom|::StorageGeometry>(|trees|::DATA_MEMBER_CAPACITY) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |pside|::ConstValue = match |dyn|::allocate::<|geom|::StorageGeometry>(|trees|::DATA_MEMBER_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> |pside|::const_none(),
         |dyn|::CreateOutcome::Ok { buffer as fields_init } -> {
-            transition |dyn|::allocate::<u64>(|trees|::DATA_MEMBER_CAPACITY) {
+            match |dyn|::allocate::<u64>(|trees|::DATA_MEMBER_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|geom|::StorageGeometry>(move fields_init);
                     |pside|::const_none()
@@ -82,14 +85,24 @@ machine pack_record_query(
                 |dyn|::CreateOutcome::Ok { buffer as offsets_init } -> {
                     mutable fields: |dyn|::DynamicBuffer<|geom|::StorageGeometry> = move fields_init;
                     mutable offsets: |dyn|::DynamicBuffer<u64> = move offsets_init;
-                    let result: |pside|::ConstValue = run_pack_record_buffers(tables, resolved, typed, prepared, owner, alignment, @mutable fields, @mutable offsets);
+                    let result: |pside|::ConstValue = run_pack_record_buffers(
+                        tables,
+                        resolved,
+                        typed,
+                        prepared,
+                        owner,
+                        alignment,
+                        @mutable fields,
+                        @mutable offsets
+                    );
                     |dyn|::release::<u64>(move offsets);
                     |dyn|::release::<|geom|::StorageGeometry>(move fields);
                     result
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_pack_record_buffers(
@@ -114,18 +127,19 @@ machine run_pack_record_buffers(
         0,
         resolved.symbol_count as u64
     );
-    transition count == 0 || count > fields_view.length {
+    let outcome: |pside|::ConstValue = match count == 0 || count > fields_view.length {
         true -> |pside|::const_none(),
         false -> {
             let offsets_view: @mutable [u64] = |dyn|::as_mut_slice::<u64>(offsets);
             let packed: |pack|::PackResult = |pack|::conventional_record_geometry(@fields_view[..count], offsets_view);
-            transition {
+            match {
                 packed.error != |geom|::AGG_ERR_NONE -> |pside|::const_none(),
                 alignment -> |pside|::const_uint(packed.geometry.byte_alignment),
                 _ -> |pside|::const_uint(packed.geometry.byte_size)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolution appends children in declaration order. The symbols and their
@@ -142,21 +156,22 @@ machine collect_fields(
     count: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     let id: u64 = child as u64;
-    transition {
+    let outcome: u64 = match {
         id == 0 -> count,
         remaining == 0 || id > resolved.symbol_count as u64 || id > resolved.symbol_kind.length || id > typed.sym_types.length -> 0,
         |rside|::symbol_parent_get(resolved, id - 1) != owner || |rside|::symbol_kind_get(resolved, id - 1) == |rside|::KIND_VARIANT -> 0,
         _ -> {
             let next: u32 = |rside|::next_sibling_symbol(resolved, child);
-            transition {
+            match {
                 |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_FIELD || |rside|::erased_field_get(resolved, id - 1) ->
                     collect_fields(tables, resolved, typed, prepared, owner, next, fields, count, remaining - 1),
                 count >= fields.length -> 0,
                 _ -> {
                     let storage: |geom|::StorageGeometry = field_geometry(tables, resolved, @typed.pool, prepared, |tside|::sym_types_get(typed, id - 1));
-                    transition storage.byte_alignment == 0 {
+                    match storage.byte_alignment == 0 {
                         true -> 0,
                         false -> {
                             fields[count] = storage;
@@ -166,7 +181,8 @@ machine collect_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine array_geometry(
@@ -176,7 +192,7 @@ machine array_geometry(
 ) -> |geom|::StorageGeometry {
     let element: |geom|::LayoutPropertySummary = |geom|::layout_property_summary(size, align, |geom|::TYF_NONE);
     let result: |geom|::LayoutPropertyResult = |geom|::derive_array_layout_properties(element, count);
-    match result.error == |geom|::AGG_ERR_NONE {
+    transition result.error == |geom|::AGG_ERR_NONE {
         true -> result.summary.geometry,
         false -> |geom|::StorageGeometry { .. }
     }
@@ -196,23 +212,23 @@ machine field_geometry(
     };
     // A direct field takes field alignment. A repeated element uses
     // the standalone layout before its stride is rounded up.
-    transition |tside|::primitive_geometry(pool, carrier, !array) {
+    let outcome: |geom|::StorageGeometry = match |tside|::primitive_geometry(pool, carrier, !array) {
         |tside|::PrimitiveGeometry::Unknown -> |geom|::StorageGeometry { .. },
         |tside|::PrimitiveGeometry::Known { size, align } -> {
-            transition array {
+            match array {
                 false -> |geom|::storage_geometry(size, align),
                 true ->
                     match |tside|::array_length(pool, subject) {
                         |tside|::FixedArrayLength::Literal { value } -> array_geometry(size, align, value),
                         |tside|::FixedArrayLength::Expression { module, type_reference } -> {
                             let type_index: u64 = type_reference.arena_index as u64;
-                            transition module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
+                            match module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
                                 false -> |geom|::StorageGeometry { .. },
                                 true ->
                                     match |type_nodes|::tref_nodes_get(@tables.type_references, type_index - 1u64) {
                                         |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
                                             let expr_slot: u64 = (expression.arena_index as u64) -| 1u64;
-                                            transition expression.arena_index > 0u32 && expr_slot < prepared.expr_const.length {
+                                            match expression.arena_index > 0u32 && expr_slot < prepared.expr_const.length {
                                                 false -> |geom|::StorageGeometry { .. },
                                                 true -> {
                                                     let extent: |pside|::ConstValue = |pside|::expr_const_get(prepared, expr_slot);
@@ -232,5 +248,6 @@ machine field_geometry(
                     }
             }
         }
-    }
+    };
+    outcome
 }

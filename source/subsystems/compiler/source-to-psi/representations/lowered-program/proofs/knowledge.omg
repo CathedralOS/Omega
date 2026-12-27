@@ -37,7 +37,7 @@ public machine mk_slice_init(
 public machine mk_slice_len(
     state: MachineKnowledgeSliceState
 ) -> u64 {
-    match state.phase_len <= 18446744073709551615u64 - state.body_len {
+    transition state.phase_len <= 18446744073709551615u64 - state.body_len {
         true -> state.body_len + state.phase_len,
         false -> 18446744073709551615u64
     }
@@ -51,10 +51,11 @@ public machine mk_slice_push(
     phase: @mutable [KnowledgeRow],
     row: KnowledgeRow
 ) -> KnowledgePushSliceResult
-    ensures result.state.phase_len <= phase.length || result.id == 0u64 {
+    ensures result.state.phase_len <= phase.length || result.id == 0u64
+{
     let right: u64 = state.body_len;
     let position: u64 = state.phase_len;
-    match right <= body_cap && position < phase.length && position < 18446744073709551615u64 {
+    let outcome: KnowledgePushSliceResult = match right <= body_cap && position < phase.length && position < 18446744073709551615u64 {
         false -> KnowledgePushSliceResult { id: 0u64, state: state },
         true -> {
             let next_p: u64 = position + 1u64;
@@ -73,7 +74,8 @@ public machine mk_slice_push(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_phase_to_body_slice(
@@ -83,14 +85,15 @@ machine copy_phase_to_body_slice(
     count: u64
 )
     requires index <= count && count <= body.length && count <= phase.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             body[index] = phase[index];
             copy_phase_to_body_slice(body, phase, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 // Publishes the current `phase` slice prefix into `body` as the immutable shared body.
@@ -100,9 +103,10 @@ public machine mk_slice_share_body(
     body: @mutable [KnowledgeRow],
     phase: @[KnowledgeRow]
 ) -> KnowledgeShareSliceResult
-    ensures result.state.body_len <= body.length || !result.ok {
+    ensures result.state.body_len <= body.length || !result.ok
+{
     let position: u64 = state.phase_len;
-    transition state.has_shared_body || position > phase.length || position > body.length {
+    let outcome: KnowledgeShareSliceResult = match state.has_shared_body || position > phase.length || position > body.length {
         true -> KnowledgeShareSliceResult { ok: false, state: state },
         false -> {
             copy_phase_to_body_slice(body, phase, 0u64, position);
@@ -111,7 +115,8 @@ public machine mk_slice_share_body(
                 state: MachineKnowledgeSliceState { has_shared_body: true, body_len: position, phase_len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mk_slice_get(
@@ -123,7 +128,7 @@ public machine mk_slice_get(
     let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
     let right: u64 = state.body_len;
     let position: u64 = state.phase_len;
-    match knowledge_id == 0u64 || right > body.length || position > phase.length {
+    let outcome: KnowledgeLookupResult = match knowledge_id == 0u64 || right > body.length || position > phase.length {
         true -> KnowledgeLookupResult { found: false, row: empty },
         false -> {
             let cursor_position: u64 = knowledge_id - 1u64;
@@ -138,7 +143,8 @@ public machine mk_slice_get(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mk_slice_set(
@@ -150,7 +156,7 @@ public machine mk_slice_set(
 ) -> bool8 {
     let right: u64 = state.body_len;
     let position: u64 = state.phase_len;
-    match knowledge_id == 0u64 || right > body.length || position > phase.length {
+    let outcome: bool8 = match knowledge_id == 0u64 || right > body.length || position > phase.length {
         true -> false,
         false -> {
             let cursor_position: u64 = knowledge_id - 1u64;
@@ -171,5 +177,6 @@ public machine mk_slice_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -96,8 +96,9 @@ machine find_unique_decl_loop(
     found_one: bool8
 ) -> UniqueDeclLookup
     requires index <= decls.length
-    terminates by decls.length - index {
-    transition index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: UniqueDeclLookup = match index < decls.length {
         false -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
         true ->
             match decls[index].boundary_id == id {
@@ -108,7 +109,8 @@ machine find_unique_decl_loop(
                     },
                 _ -> find_unique_decl_loop(decls, id, index + 1u64, matched_idx, found_one)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_float_ops_loop(
@@ -117,8 +119,9 @@ machine validate_float_ops_loop(
     index: u64
 ) -> u8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u8 = match index < ops.length {
         false -> ERR_OK,
         true -> {
             let operation: FloatOpRow = ops[index];
@@ -138,7 +141,8 @@ machine validate_float_ops_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decls_nondecreasing_loop(
@@ -146,8 +150,9 @@ machine decls_nondecreasing_loop(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    transition index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index < decls.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -158,7 +163,8 @@ machine decls_nondecreasing_loop(
                         false -> decls_nondecreasing_loop(decls, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_decl_lower_bound(
@@ -168,8 +174,9 @@ machine bsearch_decl_lower_bound(
     byte_length: u64
 ) -> u64
     requires lo <= decls.length && byte_length <= decls.length - lo
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -184,7 +191,8 @@ machine bsearch_decl_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_unique_decl(
@@ -192,7 +200,7 @@ machine bsearch_unique_decl(
     id: u64
 ) -> UniqueDeclLookup {
     let position: u64 = bsearch_decl_lower_bound(decls, id, 0u64, decls.length);
-    match position < decls.length {
+    let outcome: UniqueDeclLookup = match position < decls.length {
         false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
         true ->
             match decls[position].boundary_id == id {
@@ -208,7 +216,8 @@ machine bsearch_unique_decl(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_float_ops_presorted_loop(
@@ -217,8 +226,9 @@ machine validate_float_ops_presorted_loop(
     index: u64
 ) -> u8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u8 = match index < ops.length {
         false -> ERR_OK,
         true -> {
             let operation: FloatOpRow = ops[index];
@@ -238,7 +248,8 @@ machine validate_float_ops_presorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `call_origin.rs::validate_qualified_numeric_executions` with O(1)
@@ -248,14 +259,15 @@ public machine validate_qualified_numeric_ops(
     ops: @[FloatOpRow],
     decls: @[BoundaryDeclRow]
 ) -> u8 {
-    match ops.length == 0u64 {
+    let outcome: u8 = match ops.length == 0u64 {
         true -> ERR_OK,
         _ ->
             match decls.length <= 1u64 || decls_nondecreasing_loop(decls, 1u64) {
                 true -> validate_float_ops_presorted_loop(ops, decls, 0u64),
                 false -> validate_float_ops_loop(ops, decls, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Fail-closed O(D + O log D) entry point requiring `sorted_decls` in
@@ -264,14 +276,15 @@ public machine validate_qualified_numeric_ops_presorted(
     ops: @[FloatOpRow],
     sorted_decls: @[BoundaryDeclRow]
 ) -> u8 {
-    match sorted_decls.length > 1u64 && !decls_nondecreasing_loop(sorted_decls, 1u64) {
+    let outcome: u8 = match sorted_decls.length > 1u64 && !decls_nondecreasing_loop(sorted_decls, 1u64) {
         true -> ERR_CUSTODY,
         false ->
             match ops.length == 0u64 {
                 true -> ERR_OK,
                 _ -> validate_float_ops_presorted_loop(ops, sorted_decls, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public data CallOriginCheckSpec [copy] {
@@ -293,7 +306,7 @@ public data CallOriginCheckSpec [copy] {
 public machine validate_boundary_origin_call(
     spec: @CallOriginCheckSpec
 ) -> u8 {
-    match spec.origin_kind {
+    let outcome: u8 = match spec.origin_kind {
         0u8 ->
             match spec.is_external_completion {
                 true -> ERR_CUSTODY,
@@ -312,7 +325,8 @@ public machine validate_boundary_origin_call(
                 _ -> ERR_CUSTODY
             },
         _ -> ERR_CUSTODY
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -353,8 +367,9 @@ machine find_unique_scope_loop(
     found_one: bool8
 ) -> UniqueDeclLookup
     requires remaining <= scopes.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: UniqueDeclLookup = match remaining == 0u64 {
         true -> UniqueDeclLookup { found_unique: found_one, idx: matched_idx },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -367,7 +382,8 @@ machine find_unique_scope_loop(
                 _ -> find_unique_scope_loop(scopes, index, machine, op_entry, matched_idx, found_one)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authorize_interrupt_ops_loop(
@@ -376,8 +392,9 @@ machine authorize_interrupt_ops_loop(
     index: u64
 ) -> u8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u8 = match index < ops.length {
         false -> ERR_OK,
         true -> {
             let row: InterruptOpRow = ops[index];
@@ -405,7 +422,8 @@ machine authorize_interrupt_ops_loop(
                 _ -> ERR_INTERRUPT_HELPER_INVALID
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scope_key_lt(
@@ -422,15 +440,17 @@ machine scopes_nondecreasing_loop(
     index: u64
 ) -> bool8
     requires index <= scopes.length
-    terminates by scopes.length - index {
-    transition index < scopes.length {
+    terminates by scopes.length - index
+{
+    let outcome: bool8 = match index < scopes.length {
         false -> true,
         true ->
             match index > 0u64 && scope_key_lt(scopes[index].machine, scopes[index].operation, scopes[index - 1u64].machine, scopes[index - 1u64].operation) {
                 true -> false,
                 false -> scopes_nondecreasing_loop(scopes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_scope_lower_bound(
@@ -441,8 +461,9 @@ machine bsearch_scope_lower_bound(
     byte_length: u64
 ) -> u64
     requires lo <= scopes.length && byte_length <= scopes.length - lo
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -457,7 +478,8 @@ machine bsearch_scope_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_unique_scope(
@@ -466,7 +488,7 @@ machine bsearch_unique_scope(
     op_id: u64
 ) -> UniqueDeclLookup {
     let position: u64 = bsearch_scope_lower_bound(scopes, machine_id, op_id, 0u64, scopes.length);
-    match position < scopes.length {
+    let outcome: UniqueDeclLookup = match position < scopes.length {
         false -> UniqueDeclLookup { found_unique: false, idx: 0u64 },
         true ->
             match scopes[position].machine == machine_id && scopes[position].operation == op_id {
@@ -482,7 +504,8 @@ machine bsearch_unique_scope(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine authorize_interrupt_ops_presorted_loop(
@@ -491,8 +514,9 @@ machine authorize_interrupt_ops_presorted_loop(
     index: u64
 ) -> u8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u8 = match index < ops.length {
         false -> ERR_OK,
         true -> {
             let row: InterruptOpRow = ops[index];
@@ -520,7 +544,8 @@ machine authorize_interrupt_ops_presorted_loop(
                 _ -> ERR_INTERRUPT_HELPER_INVALID
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authorize_interrupt_target(
@@ -529,14 +554,15 @@ public machine authorize_interrupt_target(
     ops: @[InterruptOpRow],
     scopes: @[AdmittedScopeRow]
 ) -> u8 {
-    match cohort_psi != target_psi {
+    let outcome: u8 = match cohort_psi != target_psi {
         true -> ERR_INTERRUPT_PSI_MISMATCH,
         _ ->
             match scopes.length <= 1u64 || scopes_nondecreasing_loop(scopes, 1u64) {
                 true -> authorize_interrupt_ops_presorted_loop(ops, scopes, 0u64),
                 false -> authorize_interrupt_ops_loop(ops, scopes, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Fail-closed O(S + O log S) entry point requiring `sorted_scopes` in
@@ -547,14 +573,15 @@ public machine authorize_interrupt_target_presorted(
     ops: @[InterruptOpRow],
     sorted_scopes: @[AdmittedScopeRow]
 ) -> u8 {
-    match sorted_scopes.length > 1u64 && !scopes_nondecreasing_loop(sorted_scopes, 1u64) {
+    let outcome: u8 = match sorted_scopes.length > 1u64 && !scopes_nondecreasing_loop(sorted_scopes, 1u64) {
         true -> ERR_INTERRUPT_SCOPE_NON_UNIQUE,
         false ->
             match cohort_psi != target_psi {
                 true -> ERR_INTERRUPT_PSI_MISMATCH,
                 _ -> authorize_interrupt_ops_presorted_loop(ops, sorted_scopes, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `program_image.rs::lower` validation rules.
@@ -566,7 +593,7 @@ public machine validate_program_image_address(
     receipt_count: u64,
     result_is_addr64: bool8
 ) -> u8 {
-    match (profile == PROFILE_UEFI_X64 && !has_suspension && binding_matches && param_or_arg_count == 0u64 && receipt_count == 0u64 && result_is_addr64) {
+    transition (profile == PROFILE_UEFI_X64 && !has_suspension && binding_matches && param_or_arg_count == 0u64 && receipt_count == 0u64 && result_is_addr64) {
         true -> ERR_OK,
         _ -> ERR_PROGRAM_IMAGE_INVALID
     }
@@ -596,7 +623,7 @@ public machine route_aggregate_borrow_argument(
 ) -> u8 {
     let borrow_access: bool8 = spec.decl_access == ACCESS_SHARED_BORROW || spec.decl_access == ACCESS_MUTABLE_BORROW || spec.decl_access == ACCESS_WRITE_ONLY_BORROW;
     let ingress_is_borrow: bool8 = spec.ingress_access == ACCESS_SHARED_BORROW || spec.ingress_access == ACCESS_MUTABLE_BORROW || spec.ingress_access == ACCESS_WRITE_ONLY_BORROW;
-    match (!borrow_access || spec.decl_mult != MULT_UNRESTRICTED || !spec.decl_is_aggregate || spec.arg_access != spec.decl_access) {
+    let outcome: u8 = match (!borrow_access || spec.decl_mult != MULT_UNRESTRICTED || !spec.decl_is_aggregate || spec.arg_access != spec.decl_access) {
         true -> ROUTE_INVALID,
         _ ->
             match spec.in_address_joins || spec.in_block_views || (spec.has_ingress_param && ingress_is_borrow) {
@@ -619,7 +646,8 @@ public machine route_aggregate_borrow_argument(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ByteConcatSpec [copy] {
@@ -639,7 +667,7 @@ public data ByteConcatSpec [copy] {
 public machine validate_byte_concatenation(
     spec: @ByteConcatSpec
 ) -> u8 {
-    match (spec.result_mult == MULT_UNRESTRICTED && !spec.result_has_claims_or_quals && spec.result_is_bounded_owned && spec.left_access == ACCESS_SHARED_BORROW
+    transition (spec.result_mult == MULT_UNRESTRICTED && !spec.result_has_claims_or_quals && spec.result_is_bounded_owned && spec.left_access == ACCESS_SHARED_BORROW
             && spec.left_place != spec.result_place && spec.left_valid_byte_and_len && spec.right_access == ACCESS_SHARED_BORROW && spec.right_place != spec.result_place
             && spec.right_valid_byte_and_len && spec.view_slot_fresh) {
         true -> ERR_OK,
@@ -653,7 +681,7 @@ public machine validate_element_view_write(
     index_is_u64: bool8,
     leaf_scalar_matches_value: bool8
 ) -> u8 {
-    match observes_count && is_element_view && index_is_u64 && leaf_scalar_matches_value {
+    transition observes_count && is_element_view && index_is_u64 && leaf_scalar_matches_value {
         true -> ERR_OK,
         _ -> ERR_ELEM_WRITE_INVALID
     }
@@ -673,7 +701,7 @@ public data SelectedBoundaryResolveSpec [copy] {
 public machine resolve_selected_boundary_call(
     spec: @SelectedBoundaryResolveSpec
 ) -> u8 {
-    match !spec.result_matches_installed || !spec.candidate_matches_callee || spec.result_kind != spec.candidate_result_kind {
+    let outcome: u8 = match !spec.result_matches_installed || !spec.candidate_matches_callee || spec.result_kind != spec.candidate_result_kind {
         true -> RESOLVED_INVALID,
         _ ->
             match spec.result_kind {
@@ -694,7 +722,8 @@ public machine resolve_selected_boundary_call(
                     },
                 _ -> RESOLVED_INVALID
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_retain_selected_origin(
@@ -703,7 +732,7 @@ public machine validate_retain_selected_origin(
     target_matches_callee: bool8,
     actual_origin: u8
 ) -> u8 {
-    match op_count == 1u64 && site_matches && target_matches_callee && actual_origin == ORIGIN_AUTHORED {
+    transition op_count == 1u64 && site_matches && target_matches_callee && actual_origin == ORIGIN_AUTHORED {
         true -> ERR_OK,
         _ -> ERR_ORIGIN_RETAIN_MISMATCH
     }

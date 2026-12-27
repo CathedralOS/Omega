@@ -73,12 +73,13 @@ public data TemplateStep [copy] {
 public machine classify_process_exit_completion(
     cand: ProcessExitCandidate
 ) -> u8
-    reaches none {
+    reaches none
+{
     let ok: bool8 = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
         && cand.sig_lifetime_count == 0u32 && cand.sig_type_param_count == 0u32 && cand.sig_callback_param_count == 0u32 && !cand.suspends && !cand.blocks
         && cand.declares_no_crash_route && cand.unconditional_terminates && cand.param_count == 1u32 && !cand.param_is_erased && !cand.param_is_const
         && !cand.param_is_mutable && cand.param_is_i32 && cand.return_is_nominal_never && cand.sealed_process_exit_intrinsic;
-    match ok {
+    transition ok {
         true -> COMP_EXTERNAL_PROCESS_EXIT,
         false -> COMP_NORMAL_RETURN
     }
@@ -92,8 +93,9 @@ public machine propagate_external_completion(
     satisfied_completions: @[u8],
     own_completion: u8
 ) -> u8
-    reaches none {
-    match body_is_present {
+    reaches none
+{
+    transition body_is_present {
         true -> own_completion,
         false -> scan(satisfied_completions, own_completion, 0u64, false, COMP_NORMAL_RETURN)
     }
@@ -107,8 +109,9 @@ public machine propagate_external_completion(
     ) -> u8
         requires index <= items.length
         reaches none
-        terminates by items.length - index {
-        match index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: u8 = match index < items.length {
             false ->
                 match has_ext {
                     true -> first_ext,
@@ -129,7 +132,8 @@ public machine propagate_external_completion(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -137,7 +141,8 @@ public machine propagate_external_completion(
 public machine is_valid_calling_vocabulary_pair(
     cand: CallingVocabularyCandidate
 ) -> bool8
-    reaches none {
+    reaches none
+{
     cand.same_source_file && !cand.calling_is_boundary && !cand.calling_has_refines && !cand.policy_is_boundary && !cand.policy_has_refines && cand.calling_param_count == 1u32
         && cand.valid_policy_binder && cand.calling_sig_count == 0u32 && cand.policy_type_param_count == 0u32 && cand.policy_plan_sig_count == 1u32
         && cand.plan_param_count == 1u32 && cand.plan_type_param_count == 0u32 && cand.plan_callback_param_count == 0u32 && !cand.plan_param_is_const
@@ -148,14 +153,16 @@ public machine is_valid_calling_vocabulary_pair(
 public machine is_numeric_primitive(
     prim_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     prim_kind == PRIM_INT_SIGNED || prim_kind == PRIM_INT_UNSIGNED || prim_kind == PRIM_F32 || prim_kind == PRIM_F64
 }
 
 public machine is_float_primitive(
     prim_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     prim_kind == PRIM_F32 || prim_kind == PRIM_F64
 }
 
@@ -167,8 +174,9 @@ public machine cast_requires_numeric_conversion(
     dst_kind: u8,
     dst_bits: u16
 ) -> bool8
-    reaches none {
-    match cast_form != CAST_VALUE || !semantic_domain_empty {
+    reaches none
+{
+    let outcome: bool8 = match cast_form != CAST_VALUE || !semantic_domain_empty {
         true -> false,
         false ->
             match is_numeric_primitive(src_kind) && is_numeric_primitive(dst_kind) {
@@ -178,7 +186,8 @@ public machine cast_requires_numeric_conversion(
                     distinct && (is_float_primitive(src_kind) || is_float_primitive(dst_kind))
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `TypedTrees::lifetime_declaration_owner_with_templates`:
@@ -189,7 +198,8 @@ public machine resolve_lifetime_declaration_owner(
     start_owner: u32,
     visited: @mutable [u32]
 ) -> u32
-    reaches none {
+    reaches none
+{
     let max_steps: u64 = visited.length;
     walk(steps, start_owner, visited, 0u64, max_steps)
 
@@ -200,15 +210,17 @@ public machine resolve_lifetime_declaration_owner(
     ) -> u64
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index < rows.length {
             false -> rows.length,
             true ->
                 match rows[index].owner == owner {
                     true -> index,
                     false -> find_step(rows, owner, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine seen(
@@ -219,15 +231,17 @@ public machine resolve_lifetime_declaration_owner(
     ) -> bool8
         requires index <= count, count <= buffer.length
         reaches none
-        terminates by count - index {
-        match index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match buffer[index] == needle {
                     true -> true,
                     false -> seen(buffer, count, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -239,9 +253,10 @@ public machine resolve_lifetime_declaration_owner(
     ) -> u32
         requires vis_len <= vis.length
         reaches none
-        terminates by budget {
+        terminates by budget
+    {
         let position: u64 = find_step(rows, current, 0u64);
-        match position < rows.length {
+        let outcome: u32 = match position < rows.length {
             false -> current,
             true -> {
                 let state: TemplateStep = rows[position];
@@ -261,6 +276,7 @@ public machine resolve_lifetime_declaration_owner(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

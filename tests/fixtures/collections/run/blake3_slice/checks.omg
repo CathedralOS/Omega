@@ -26,12 +26,18 @@ machine pattern(
     reaches none
     terminates by bytes.length - index {
     transition index < bytes.length {
-        true -> {
-            bytes[index] = (index % 251u64) as u8;
-            pattern(bytes, index + 1u64)
-        },
+        true -> pattern_advance(bytes, index),
         false -> {}
     }
+
+    machine pattern_advance(bytes: @mutable [u8], index: u64)
+    requires index <= bytes.length
+    reaches none
+    terminates by bytes.length - index
+        requires index < bytes.length {
+            bytes[index] = (index % 251u64) as u8;
+            pattern(bytes, index + 1u64)
+        }
 }
 
 // Exercise singleton batch padding separately from the streaming tree.

@@ -28,7 +28,8 @@ public trait SourceAnalysisTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> passed(),
         _ -> failed()
@@ -38,7 +39,8 @@ machine require_true(
     }
 
     machine failed()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -49,7 +51,8 @@ machine push_text(
     used: @mutable u32,
     bytes: @[u8]
 ) -> |model|::TextSlice
-    crashes? Trap {
+    crashes? Trap
+{
     let out: |model|::AppendTextOutcome = |model|::append_text_bytes(pool, $used, bytes);
     require_true(out.ok);
     $used = out.next_used;
@@ -65,14 +68,15 @@ machine count_substring_occurrences(
 ) -> u64
     requires haystack_len <= haystack.length
     requires cursor <= haystack_len
-    terminates by haystack_len - cursor {
-    transition cursor == haystack_len {
+    terminates by haystack_len - cursor
+{
+    let outcome: u64 = match cursor == haystack_len {
         true -> found_count,
         false -> {
-            transition needle.length == 0u64 {
+            match needle.length == 0u64 {
                 true -> found_count,
                 false -> {
-                    transition needle.length <= haystack_len - cursor {
+                    match needle.length <= haystack_len - cursor {
                         false -> found_count,
                         true -> {
                             let matches: bool8 = slice_matches_at(haystack, cursor, haystack_len, needle, 0u64);
@@ -86,7 +90,8 @@ machine count_substring_occurrences(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_matches_at(
@@ -100,16 +105,18 @@ machine slice_matches_at(
     requires start <= end_limit
     requires needle.length <= end_limit - start
     requires offset <= needle.length
-    terminates by needle.length - offset {
-    transition offset == needle.length {
+    terminates by needle.length - offset
+{
+    let outcome: bool8 = match offset == needle.length {
         true -> true,
         false -> {
-            transition haystack[start + offset] != needle[offset] {
+            match haystack[start + offset] != needle[offset] {
                 true -> false,
                 false -> slice_matches_at(haystack, start, end_limit, needle, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal_len(
@@ -121,16 +128,18 @@ machine bytes_equal_len(
     requires length <= left.length
     requires length <= right.length
     requires cursor <= length
-    terminates by length - cursor {
-    transition cursor == length {
+    terminates by length - cursor
+{
+    let outcome: bool8 = match cursor == length {
         true -> true,
         false -> {
-            transition left[cursor] != right[cursor] {
+            match left[cursor] != right[cursor] {
                 true -> false,
                 false -> bytes_equal_len(left, right, cursor + 1u64, length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_all_prefix_cuts_rejected(
@@ -140,8 +149,9 @@ machine verify_all_prefix_cuts_rejected(
 ) -> bool8
     requires full_length <= encoded.length
     requires cut_length <= full_length
-    terminates by full_length - cut_length {
-    transition cut_length == full_length {
+    terminates by full_length - cut_length
+{
+    let outcome: bool8 = match cut_length == full_length {
         true -> true,
         false -> {
             mutable strings_scratch: [|model|::TextSlice; 32];
@@ -162,12 +172,13 @@ machine verify_all_prefix_cuts_rejected(
                 @mutable pad_orders[..],
                 @mutable sparse_fields[..]
             );
-            transition dec.status == |wire|::WIRE_OK {
+            match dec.status == |wire|::WIRE_OK {
                 true -> false,
                 false -> verify_all_prefix_cuts_rejected(encoded, cut_length + 1u64, full_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wire/tests.rs`: canonical report round-trip, string/identity sharing,
@@ -175,7 +186,8 @@ machine verify_all_prefix_cuts_rejected(
 // matrix, malformed header/table/frame mutations, and duplicate ordinal rejection.
 public machine test_wire_codec_round_trip_and_golden_layout()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 512];
     mutable pool_used: u32 = 0u32;
 
@@ -302,7 +314,7 @@ public machine test_wire_codec_round_trip_and_golden_layout()
         @mutable encoded[..]
     );
     require_true(enc_out.status == |wire|::WIRE_OK && enc_out.bytes_written > 12u64);
-    transition enc_out.bytes_written < 1024u64 {
+    match enc_out.bytes_written < 1024u64 {
         false -> require_true(false),
         true -> {
             // 1. Exact header `OMANALY\0\x01\0\0\0` and `"Shape"` deduplicated to 1 occurrence.
@@ -537,10 +549,10 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                 @mutable encoded[..]
             );
             require_true(enc_two.status == |wire|::WIRE_OK);
-            transition enc_two.bytes_written >= 40u64 {
+            match enc_two.bytes_written >= 40u64 {
                 false -> require_true(false),
                 true -> {
-                    transition enc_two.bytes_written < 1024u64 {
+                    match enc_two.bytes_written < 1024u64 {
                         false -> require_true(false),
                         true -> {
                             let sparse_start: u64 = enc_two.bytes_written - 40u64;
@@ -658,10 +670,10 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                                 @mutable encoded[..]
                             );
                             require_true(enc_one.status == |wire|::WIRE_OK);
-                            transition enc_one.bytes_written >= 4u64 {
+                            match enc_one.bytes_written >= 4u64 {
                                 false -> require_true(false),
                                 true -> {
-                                    transition enc_one.bytes_written <= 1024u64 {
+                                    match enc_one.bytes_written <= 1024u64 {
                                         false -> require_true(false),
                                         true -> {
                                             let last_ord: u64 = enc_one.bytes_written - 4u64;
@@ -735,7 +747,7 @@ public machine test_wire_codec_round_trip_and_golden_layout()
                 }
             }
         }
-    }
+    };
 }
 
 machine verify_allocation_wire_matrix(
@@ -753,8 +765,9 @@ machine verify_allocation_wire_matrix(
     requires has_vias.length == 8u64
     requires index <= 8u64
     crashes? Trap
-    terminates by 8u64 - index {
-    transition index == 8u64 {
+    terminates by 8u64 - index
+{
+    match index == 8u64 {
         true -> {},
         false -> {
             let kind: u8 = kinds[index];
@@ -822,7 +835,7 @@ machine verify_allocation_wire_matrix(
                 @mutable encoded[..]
             );
             require_true(enc_out.status == |wire|::WIRE_OK);
-            transition enc_out.bytes_written <= 256u64 {
+            match enc_out.bytes_written <= 256u64 {
                 false -> require_true(false),
                 true -> {
                     mutable dec_strings: [|model|::TextSlice; 8];
@@ -874,7 +887,7 @@ machine verify_allocation_wire_matrix(
                 }
             }
         }
-    }
+    };
 }
 
 // Independent brute-force permutation evaluator for 4-field records (24 permutations)
@@ -883,7 +896,8 @@ machine brute_force_min_pack_four(
     fields: @[|ordering|::Placement],
     record_alignment: u32
 ) -> u32
-    requires fields.length >= 4u64 {
+    requires fields.length >= 4u64
+{
     // All 24 permutations of [0, 1, 2, 3].
     let perms: [[u32; 4]; 24] = [
         [0u32, 1u32, 2u32, 3u32],
@@ -922,8 +936,9 @@ machine min_pack_four_step(
     best_size: u32
 ) -> u32
     requires cursor <= perms.length
-    terminates by perms.length - cursor {
-    transition cursor == perms.length {
+    terminates by perms.length - cursor
+{
+    let outcome: u32 = match cursor == perms.length {
         true -> best_size,
         false -> {
             let order: [u32; 4] = perms[cursor];
@@ -934,7 +949,8 @@ machine min_pack_four_step(
             };
             min_pack_four_step(fields, perms, cursor + 1u64, record_alignment, next_best)
         }
-    }
+    };
+    outcome
 }
 
 machine sweep_all_four_field_shapes(
@@ -947,8 +963,9 @@ machine sweep_all_four_field_shapes(
     requires choice_sizes.length == 5u64
     requires choice_aligns.length == 5u64
     requires code <= total_codes
-    terminates by total_codes - code {
-    transition code == total_codes {
+    terminates by total_codes - code
+{
+    let outcome: bool8 = match code == total_codes {
         true -> true,
         false -> {
             let first_index: u64 = code % 5u64;
@@ -1012,12 +1029,13 @@ machine sweep_all_four_field_shapes(
             let exact_min: u32 = brute_force_min_pack_four(@fields[..], rec_align);
             let packed_cand: |ordering|::CheckedU32 = |ordering|::pack_order_size(@fields[..], @order_out[..], 4u64, rec_align);
             let agrees: bool8 = lb.ok && cand.ok && cand.size == exact_min && packed_cand.ok && packed_cand.value == cand.size;
-            transition !agrees {
+            match !agrees {
                 true -> false,
                 false -> sweep_all_four_field_shapes(code + 1u64, total_codes, choice_sizes, choice_aligns, dp_scratch)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The analysis input can be sparse or out of order. A field points to
@@ -1025,7 +1043,8 @@ machine sweep_all_four_field_shapes(
 // offset would select type 5 again. Only the second walk includes 200.
 public machine test_sparse_layout_constraints()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|constraints|::ConstraintNode; 5];
     nodes[0] = |constraints|::ConstraintNode {
         type_id: 100,
@@ -1102,7 +1121,8 @@ public machine test_sparse_layout_constraints()
 // The standalone constraint walk deliberately accepts sparse inputs.
 public machine test_layout_type_ids_and_placement_rollback()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable declarations: [|layout|::RecordDeclSpec; 3];
     declarations[0] = |layout|::RecordDeclSpec {
         type_id: 41,
@@ -1172,7 +1192,8 @@ public machine test_layout_type_ids_and_placement_rollback()
 // output slot. A following valid record appends after the existing prefix.
 public machine test_padding_skips_impossible_interior()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable declarations: [|layout|::RecordDeclSpec; 2];
     declarations[0] = |layout|::RecordDeclSpec {
         type_id: 41,
@@ -1262,7 +1283,8 @@ public machine test_padding_skips_impossible_interior()
 // Mirrors `layout/tests.rs` + `layout/constraints.omg`.
 public machine test_layout_ordering_constraints_and_standalone_padding()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `layout/tests.rs::alignment_sort_alone_misses_gaps_after_two_u24_fields`.
     let u24_fields: [|ordering|::Placement; 4] = [
         |ordering|::Placement {
@@ -1695,17 +1717,19 @@ machine direct_forward_exists(
 ) -> bool8
     requires edge_count <= edges.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor == edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: bool8 = match cursor == edge_count {
         true -> false,
         false -> {
             let edge: |induction|::TransferEdge = edges[cursor];
-            transition !edge.unit_step && edge.result_value_id == from_id && edge.source_value_id == to_id {
+            match !edge.unit_step && edge.result_value_id == from_id && edge.source_value_id == to_id {
                 true -> true,
                 false -> direct_forward_exists(edges, cursor + 1u64, edge_count, from_id, to_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine forwarded_three_vertex(
@@ -1714,7 +1738,8 @@ machine forwarded_three_vertex(
     from_id: u64,
     to_id: u64
 ) -> bool8
-    requires edge_count <= edges.length {
+    requires edge_count <= edges.length
+{
     from_id == to_id || direct_forward_exists(edges, 0u64, edge_count, from_id, to_id) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 1u64)
         && direct_forward_exists(edges, 0u64, edge_count, 1u64, to_id)) || (direct_forward_exists(edges, 0u64, edge_count, from_id, 2u64) && direct_forward_exists(
         edges,
@@ -1733,12 +1758,13 @@ machine witness_exists_three_vertex(
 ) -> bool8
     requires edge_count <= edges.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor {
-    transition cursor == edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: bool8 = match cursor == edge_count {
         true -> false,
         false -> {
             let edge: |induction|::TransferEdge = edges[cursor];
-            transition edge.unit_step && forwarded_three_vertex(edges, edge_count, index_id, edge.result_value_id) && forwarded_three_vertex(
+            match edge.unit_step && forwarded_three_vertex(edges, edge_count, index_id, edge.result_value_id) && forwarded_three_vertex(
                     edges,
                     edge_count,
                     edge.source_value_id,
@@ -1748,7 +1774,8 @@ machine witness_exists_three_vertex(
                 false -> witness_exists_three_vertex(edges, cursor + 1u64, edge_count, index_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_three_vertex_graph_sweep(
@@ -1757,8 +1784,9 @@ machine check_three_vertex_graph_sweep(
     stride: u64
 ) -> bool8
     requires step_index <= total_samples
-    terminates by total_samples - step_index {
-    transition step_index == total_samples {
+    terminates by total_samples - step_index
+{
+    let outcome: bool8 = match step_index == total_samples {
         true -> true,
         false -> {
             let graph_code: u64 = (step_index *% stride) % 19683u64;
@@ -1885,7 +1913,7 @@ machine check_three_vertex_graph_sweep(
 
             mutable pending: [|induction|::PendingStep; 32];
             mutable seen: [|induction|::SeenPair; 9];
-            transition edge_count <= 9u64 {
+            match edge_count <= 9u64 {
                 false -> false,
                 true -> {
                     let ok1: bool8 = |induction|::transfers_steps(@edges[..], edge_count, 1u64, @mutable pending[..], @mutable seen[..], 0u64).found == witness_exists_three_vertex(
@@ -1906,20 +1934,22 @@ machine check_three_vertex_graph_sweep(
                         edge_count,
                         3u64
                     );
-                    transition !(ok1 && ok2 && ok3) {
+                    match !(ok1 && ok2 && ok3) {
                         true -> false,
                         false -> check_three_vertex_graph_sweep(step_index + 1u64, total_samples, stride)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access.rs` and `access/induction.rs` tests.
 public machine test_access_induction_and_sparse_findings()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `access.rs::unknown_boundary_effects_preclude_a_direct_access_summary`.
     require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BOUNDARY_CALL, false));
     require_true(!|access|::operation_is_independent(|access|::ACCESS_OP_BORROW_AT, false));
@@ -2025,7 +2055,7 @@ public machine test_access_induction_and_sparse_findings()
     mutable findings_out: [|model|::Finding; 4];
     mutable sparse_fields_out: [|model|::TextSlice; 8];
 
-    transition built.record_count <= 2u64 {
+    match built.record_count <= 2u64 {
         false -> require_true(false),
         true -> {
             let sp_out: |access|::SparseCollectOutcome = |access|::collect_sparse_findings(
@@ -2064,12 +2094,13 @@ public machine test_access_induction_and_sparse_findings()
             require_true(findings_out[0u64].rule == |model|::RULE_SPARSE && findings_out[0u64].sparse.element_size == 80u32 && findings_out[0u64].sparse.accessed_bytes == 8u32);
             require_true(|entrypoints|::text_slice_equals_bytes(@pool[..], sparse_fields_out[0u64], "width"));
         }
-    }
+    };
 }
 
 public machine test_scalar_arguments_keep_the_complete_encoded_list()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two IDs after 2,047 earlier IDs and an unaligned prefix.
     mutable bytes: [u8; 16397];
     bytes[16377] = 2;
@@ -2091,7 +2122,8 @@ public machine test_scalar_arguments_keep_the_complete_encoded_list()
 
 public machine test_artifact_allocation_after_many_ordinary_calls()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable text: [u8; 128];
     mutable used: u32;
     let helper: |model|::TextSlice = push_text(@mutable text[..], @mutable used, "helper");
@@ -2129,7 +2161,8 @@ public machine test_artifact_allocation_after_many_ordinary_calls()
         output: |allocation|::AllocationCollectOutcome
     ) -> |allocation|::AllocationCollectOutcome
         requires !cycle.checked_rankings, operation <= 513
-        terminates by 513 - operation {
+        terminates by 513 - operation
+    {
         let site: |allocation|::AllocationSiteOp = |allocation|::AllocationSiteOp {
             block_id: 2,
             operation_id: operation,
@@ -2151,7 +2184,8 @@ public machine test_artifact_allocation_after_many_ordinary_calls()
 
 public machine test_artifact_allocation_retains_only_the_reported_path()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 64];
     let helper: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], 0, "helper");
     let temporary: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], helper.next_used, "helper");
@@ -2218,7 +2252,8 @@ public machine test_artifact_allocation_retains_only_the_reported_path()
 
 public machine test_helper_label_uses_committed_names_and_fits_the_whole_operation()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 45];
     let name: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable pool[..], 0, "helper");
     let initial: |allocation|::AllocationCollectOutcome = |allocation|::AllocationCollectOutcome { text_pool_used: name.next_used, .. };
@@ -2283,7 +2318,8 @@ public machine test_helper_label_uses_committed_names_and_fits_the_whole_operati
 // Mirrors `allocation.rs`, `allocation/lifetime.rs`, and `allocation/visits.rs` tests.
 public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `allocation.rs::thresholds_use_the_request_and_exclude_rejected_attempts`.
     require_true(|allocation|::allocation_eligible(true, 64u64, true, 64u64, 64u64));
     require_true(!|allocation|::allocation_eligible(true, 63u64, true, 128u64, 64u64));
@@ -2641,7 +2677,8 @@ public machine test_allocation_eligibility_library_lifetime_visits_and_claims()
 
 public machine test_stage_timings()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Timings counters only increment when enabled, while peak scratch always updates monotonically.
     mutable stage: |timings|::StageTiming = |timings|::stage_timing_default();
     stage = |timings|::stage_record_measurement(stage, false, 100u64, 256u64);
@@ -2652,7 +2689,8 @@ public machine test_stage_timings()
 
 public machine test_distinct_entries_require_identical_loop_bodies()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 128];
     mutable pool_used: u32 = 0u32;
     let first_name: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "entry_a");
@@ -2744,7 +2782,8 @@ public machine test_distinct_entries_require_identical_loop_bodies()
 
 public machine test_wired_all_source_analysis_modules()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. access/access + allocation/allocation
     require_true(!|analysis|::analysis_operation_is_independent(0u8, true));
     require_true(|analysis|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
@@ -2797,7 +2836,8 @@ public machine test_wired_all_source_analysis_modules()
 
 public machine test_wired_source_analysis_entrypoints()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entrypoints|::analysis_allocation_eligible(true, 1024u64, false, 0u64, 64u64));
     require_true(!|entrypoints|::analysis_allocation_eligible(true, 16u64, false, 0u64, 64u64));
 
@@ -2836,8 +2876,9 @@ machine fill_rev_induction_ops_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && count <= ops.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
@@ -2850,7 +2891,7 @@ machine fill_rev_induction_ops_loop(
             };
             fill_rev_induction_ops_loop(ops, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_rev_forwards_loop(
@@ -2859,8 +2900,9 @@ machine fill_rev_forwards_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && count <= forwards.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
@@ -2876,12 +2918,13 @@ machine fill_rev_forwards_loop(
             };
             fill_rev_forwards_loop(forwards, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 64 reverse-ordered unit constants + 1 exact_add step (value 500 = 163 + unit_1000).
     mutable ops: [|induction|::CycleScalarOp; 65];
     fill_rev_induction_ops_loop(@mutable ops[..], 64u64, 0u64);
@@ -2943,8 +2986,9 @@ machine fill_rev_claims_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && count <= claims.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
@@ -2959,7 +3003,7 @@ machine fill_rev_claims_loop(
             };
             fill_rev_claims_loop(claims, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_rev_findings_loop(
@@ -2969,8 +3013,9 @@ machine fill_rev_findings_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && count <= findings.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
@@ -2980,7 +3025,7 @@ machine fill_rev_findings_loop(
             findings[index] = field_value;
             fill_rev_findings_loop(findings, base_finding, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_mixed_placements_loop(
@@ -2989,8 +3034,9 @@ machine fill_mixed_placements_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && count <= fields.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let align: u32 = match index % 4u64 {
@@ -3008,12 +3054,13 @@ machine fill_mixed_placements_loop(
             };
             fill_mixed_placements_loop(fields, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_source_analysis_64_item_heapsorts_claims_findings_layout()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 64 reverse-ordered ActivationClaims sorted by (machine_id, operation_id).
     mutable claims: [|allocation|::ActivationClaim; 64];
     fill_rev_claims_loop(@mutable claims[..], 64u64, 0u64);
@@ -3084,14 +3131,15 @@ machine fill_u8_sentinel_loop(
     cursor: u64
 )
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    match cursor == buffer.length {
         true -> {},
         false -> {
             buffer[cursor] = value;
             fill_u8_sentinel_loop(buffer, value, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine all_u8_equal_loop(
@@ -3100,21 +3148,24 @@ machine all_u8_equal_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: bool8 = match cursor == buffer.length {
         true -> true,
         false -> {
-            transition buffer[cursor] != value {
+            match buffer[cursor] != value {
                 true -> false,
                 false -> all_u8_equal_loop(buffer, value, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_wire_codec_atomicity_utf8_and_validation_hardening()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     mutable pool_used: u32 = 0u32;
     let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");
@@ -3589,7 +3640,8 @@ public machine test_wire_codec_atomicity_utf8_and_validation_hardening()
 
 public machine test_analysis_constraints_layout_allocation_and_model_hardening()
     satisfies SourceAnalysisTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     mutable pool_used: u32 = 0u32;
     let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");

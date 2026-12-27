@@ -6,7 +6,7 @@ data Pair [copy] {
 machine make_cond_pair(x: u64, y: u64) -> Pair
     ensures !result.ok || result.lo <= result.hi
 {
-    match x <= y {
+    transition x <= y {
         true -> Pair { ok: true, lo: x, hi: y },
         _ -> Pair { ok: false, lo: x, hi: y }
     }

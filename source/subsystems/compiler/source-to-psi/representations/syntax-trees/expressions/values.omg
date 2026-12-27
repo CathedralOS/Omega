@@ -52,7 +52,7 @@ public data BinaryOperator [copy] {
 public machine binary_spelling(
     operation: BinaryOperator
 ) -> u8 {
-    match operation {
+    transition operation {
         BinaryOperator::Add -> |semantics|::OP_ADD,
         BinaryOperator::Subtract -> |semantics|::OP_SUBTRACT,
         BinaryOperator::Multiply -> |semantics|::OP_MULTIPLY,
@@ -260,16 +260,16 @@ machine create_node_columns(
 ) -> NodeColumns
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<ExpressionNode>(EXPRESSION_CAPACITY) {
+    let outcome: NodeColumns = match |dyn|::allocate_zeroed::<ExpressionNode>(EXPRESSION_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> NodeColumns::Failed,
         |dyn|::CreateOutcome::Ok { buffer as nodes } -> {
-            transition |dyn|::allocate_zeroed::<u8>(EXPRESSION_CAPACITY) {
+            match |dyn|::allocate_zeroed::<u8>(EXPRESSION_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<ExpressionNode>(move nodes);
                     NodeColumns::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as kinds } -> {
-                    transition |dyn|::allocate_zeroed::<u32>(EXPRESSION_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<u32>(EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move kinds);
                             |dyn|::release::<ExpressionNode>(move nodes);
@@ -286,7 +286,8 @@ machine create_node_columns(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine release_dispatch(
@@ -302,7 +303,7 @@ machine release_dispatch(
 machine node_kind(
     node: ExpressionNode
 ) -> u8 {
-    match node {
+    let outcome: u8 = match node {
         ExpressionNode::Match { .. } -> EXPR_MATCH,
         ExpressionNode::Block { .. } -> EXPR_BLOCK,
         ExpressionNode::SavedSubject { .. } -> EXPR_SAVED_SUBJECT,
@@ -330,14 +331,15 @@ machine node_kind(
                 true -> EXPR_TRUE,
                 false -> EXPR_FALSE
             }
-    }
+    };
+    outcome
 }
 
 machine node_payload(
     node: ExpressionNode,
     position: u32
 ) -> u32 {
-    match node {
+    transition node {
         ExpressionNode::Match { .. } -> position,
         ExpressionNode::Block { .. } -> position,
         ExpressionNode::SavedSubject { .. } -> position,
@@ -369,11 +371,12 @@ public machine expr_kind(
     slot: u64
 ) -> u8 {
     let kinds: @[u8] = |dyn|::as_slice::<u8>(@table.dispatch.kinds);
-    transition {
+    let outcome: u8 = match {
         slot >= table.nodes.length -> EXPR_MISSING,
         slot < table.dispatch.covered && slot < kinds.length -> kinds[slot],
         _ -> node_kind(expr_nodes_slice(table)[slot])
-    }
+    };
+    outcome
 }
 
 public machine expr_payload(
@@ -381,11 +384,12 @@ public machine expr_payload(
     slot: u64
 ) -> u32 {
     let payloads: @[u32] = |dyn|::as_slice::<u32>(@table.dispatch.payloads);
-    transition {
+    let outcome: u32 = match {
         slot >= table.nodes.length -> 4294967295u32,
         slot < table.dispatch.covered && slot < payloads.length -> payloads[slot],
         _ -> node_payload(expr_nodes_slice(table)[slot], slot as u32)
-    }
+    };
+    outcome
 }
 
 public data CallLookup [copy] {
@@ -397,7 +401,7 @@ public machine call_slot(
     table: @ExpressionTable,
     slot: u64
 ) -> CallLookup {
-    transition expr_kind(table, slot) == EXPR_CALL {
+    let outcome: CallLookup = match expr_kind(table, slot) == EXPR_CALL {
         false -> CallLookup::Missing,
         true -> {
             let payload: u32 = expr_payload(table, slot);
@@ -406,7 +410,8 @@ public machine call_slot(
                 false -> CallLookup::Missing
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reserve every column before publishing a slot. The live prefix is unchanged
@@ -419,7 +424,7 @@ public machine ensure_expression_slot(
     ensures !result || slot < table.spans.length
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         slot >= EXPRESSION_SLOT_LIMIT -> false,
         slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length && slot < table.dispatch.payloads.length -> true,
         !|page_growth|::ensure_slot::<ExpressionNode>(@mutable table.nodes, slot as u32) -> false,
@@ -427,7 +432,8 @@ public machine ensure_expression_slot(
         !|page_growth|::ensure_slot::<u8>(@mutable table.dispatch.kinds, slot as u32) -> false,
         !|page_growth|::ensure_slot::<u32>(@mutable table.dispatch.payloads, slot as u32) -> false,
         _ -> slot < table.nodes.length && slot < table.spans.length && slot < table.dispatch.kinds.length && slot < table.dispatch.payloads.length
-    }
+    };
+    outcome
 }
 
 // Slabs share a single flat allocation. Absolute indices survive relocation
@@ -564,11 +570,12 @@ public machine ensure_qualifier_slot(
     ensures !result || slot < table.qualifiers.length
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         slot >= EXPRESSION_SLOT_LIMIT -> false,
         !|page_growth|::ensure_slot::<ExpressionQualifier>(@mutable table.qualifiers, slot as u32) -> false,
         _ -> slot < table.qualifiers.length
-    }
+    };
+    outcome
 }
 
 public machine record_qualifier(
@@ -577,7 +584,7 @@ public machine record_qualifier(
     offset: u64
 ) -> bool8 {
     let slot: u64 = table.qualifier_count;
-    transition {
+    let outcome: bool8 = match {
         qualifier.kind == |identifiers|::IDENT_KIND_MISSING -> true,
         !ensure_qualifier_slot(table, slot) -> false,
         _ -> {
@@ -585,7 +592,8 @@ public machine record_qualifier(
             table.qualifier_count = slot + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public data ExpressionCheckpoint [copy] {
@@ -692,7 +700,7 @@ public machine note_mark_call_slot(
     slot: u64
 ) {
     let count: u64 = table.mark_call_count as u64;
-    transition {
+    match {
         count > MARK_CALL_CAPACITY -> {},
         count < MARK_CALL_CAPACITY && slot < EXPRESSION_SLOT_LIMIT -> {
             expr_mark_call_slots_set(table, count, (slot + 1u64) as u32);
@@ -701,7 +709,7 @@ public machine note_mark_call_slot(
         _ -> {
             table.mark_call_count = (MARK_CALL_CAPACITY + 1u64) as u32;
         }
-    }
+    };
 }
 
 public machine is_mark_call(
@@ -763,7 +771,7 @@ public machine member_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableMemberExpression {
-    match (slot as u64) < table.member_expressions.length {
+    transition (slot as u64) < table.member_expressions.length {
         true -> expr_member_expressions_get(table, slot as u64),
         false -> TableMemberExpression { .. }
     }
@@ -773,7 +781,7 @@ public machine call_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableCallExpression {
-    match (slot as u64) < table.call_expressions.length {
+    transition (slot as u64) < table.call_expressions.length {
         true -> expr_call_expressions_get(table, slot as u64),
         false -> TableCallExpression { .. }
     }
@@ -783,7 +791,7 @@ public machine integer_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableIntegerExpression {
-    match (slot as u64) < table.integer_expressions.length {
+    transition (slot as u64) < table.integer_expressions.length {
         true -> expr_integer_expressions_get(table, slot as u64),
         false -> TableIntegerExpression { .. }
     }
@@ -793,7 +801,7 @@ public machine cast_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableCastExpression {
-    match (slot as u64) < table.cast_expressions.length {
+    transition (slot as u64) < table.cast_expressions.length {
         true -> expr_cast_expressions_get(table, slot as u64),
         false -> TableCastExpression { .. }
     }
@@ -803,7 +811,7 @@ public machine struct_literal_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableStructLiteral {
-    match (slot as u64) < table.struct_literals.length {
+    transition (slot as u64) < table.struct_literals.length {
         true -> expr_struct_literals_get(table, slot as u64),
         false -> TableStructLiteral { .. }
     }
@@ -813,7 +821,7 @@ public machine float_at(
     table: @ExpressionTable,
     slot: u32
 ) -> |float_spelling|::FloatSpelling {
-    match (slot as u64) < table.float_spellings.length {
+    transition (slot as u64) < table.float_spellings.length {
         true -> expr_float_spellings_get(table, slot as u64),
         false -> |float_spelling|::FloatSpelling { .. }
     }
@@ -823,7 +831,7 @@ public machine membership_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableMembershipExpression {
-    match (slot as u64) < table.membership_expressions.length {
+    transition (slot as u64) < table.membership_expressions.length {
         true -> expr_membership_expressions_get(table, slot as u64),
         false -> TableMembershipExpression { .. }
     }
@@ -833,7 +841,7 @@ public machine requirement_binding_at(
     table: @ExpressionTable,
     slot: u32
 ) -> TableRequirementBinding {
-    match (slot as u64) < table.requirement_bindings.length {
+    transition (slot as u64) < table.requirement_bindings.length {
         true -> expr_requirement_bindings_get(table, slot as u64),
         false -> TableRequirementBinding { .. }
     }
@@ -844,22 +852,24 @@ public machine name_identifier(
     members: |rel|::PageHandleSpan,
     extra: u32
 ) -> |identifiers|::Identifier {
-    transition {
+    let outcome: |identifiers|::Identifier = match {
         extra > 0u32 && ((extra - 1u32) as u64) < table.name_extras.length -> expr_name_extras_get(table, (extra - 1u32) as u64).name,
         members.count > 0u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < table.path_members.length ->
             expr_path_members_get(table, (members.start.arena_index - 1u32) as u64),
         _ -> |identifiers|::ident_missing()
-    }
+    };
+    outcome
 }
 
 public machine name_application(
     table: @ExpressionTable,
     extra: u32
 ) -> StaticSymbolApplication {
-    match extra > 0u32 && ((extra - 1u32) as u64) < table.name_extras.length {
+    let outcome: StaticSymbolApplication = match extra > 0u32 && ((extra - 1u32) as u64) < table.name_extras.length {
         true -> expr_name_extras_get(table, (extra - 1u32) as u64).application,
         false -> StaticSymbolApplication { .. }
-    }
+    };
+    outcome
 }
 
 public machine store_member(
@@ -867,14 +877,15 @@ public machine store_member(
     value: TableMemberExpression
 ) -> u32 {
     let slot: u32 = table.member_count;
-    transition |page_growth|::ensure_slot::<TableMemberExpression>(@mutable table.member_expressions, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<TableMemberExpression>(@mutable table.member_expressions, slot) && slot < 4294967295u32 {
         true -> {
             expr_member_expressions_set(table, slot as u64, value);
             table.member_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_call(
@@ -882,14 +893,15 @@ public machine store_call(
     value: TableCallExpression
 ) -> u32 {
     let slot: u32 = table.call_count;
-    transition ensure_call_slot(table, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match ensure_call_slot(table, slot) && slot < 4294967295u32 {
         true -> {
             expr_call_expressions_set(table, slot as u64, value);
             table.call_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_integer(
@@ -899,14 +911,15 @@ public machine store_integer(
     spelling_end: u64
 ) -> u32 {
     let slot: u32 = table.integer_count;
-    transition slot < 4294967295u32 && |page_growth|::ensure_slot::<TableIntegerExpression>(@mutable table.integer_expressions, slot) {
+    let outcome: u32 = match slot < 4294967295u32 && |page_growth|::ensure_slot::<TableIntegerExpression>(@mutable table.integer_expressions, slot) {
         true -> {
             expr_integer_expressions_set(table, slot as u64, TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end });
             table.integer_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_cast(
@@ -914,14 +927,15 @@ public machine store_cast(
     expression: TableCastExpression
 ) -> u32 {
     let slot: u32 = table.cast_count;
-    transition |page_growth|::ensure_slot::<TableCastExpression>(@mutable table.cast_expressions, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<TableCastExpression>(@mutable table.cast_expressions, slot) && slot < 4294967295u32 {
         true -> {
             expr_cast_expressions_set(table, slot as u64, expression);
             table.cast_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_struct_literal(
@@ -929,14 +943,15 @@ public machine store_struct_literal(
     value: TableStructLiteral
 ) -> u32 {
     let slot: u32 = table.struct_literal_count;
-    transition |page_growth|::ensure_slot::<TableStructLiteral>(@mutable table.struct_literals, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<TableStructLiteral>(@mutable table.struct_literals, slot) && slot < 4294967295u32 {
         true -> {
             expr_struct_literals_set(table, slot as u64, value);
             table.struct_literal_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_float(
@@ -944,14 +959,15 @@ public machine store_float(
     spelling: |float_spelling|::FloatSpelling
 ) -> u32 {
     let slot: u32 = table.float_count;
-    transition |page_growth|::ensure_slot::<|float_spelling|::FloatSpelling>(@mutable table.float_spellings, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<|float_spelling|::FloatSpelling>(@mutable table.float_spellings, slot) && slot < 4294967295u32 {
         true -> {
             expr_float_spellings_set(table, slot as u64, spelling);
             table.float_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_membership(
@@ -959,14 +975,15 @@ public machine store_membership(
     expression: TableMembershipExpression
 ) -> u32 {
     let slot: u32 = table.membership_count;
-    transition |page_growth|::ensure_slot::<TableMembershipExpression>(@mutable table.membership_expressions, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<TableMembershipExpression>(@mutable table.membership_expressions, slot) && slot < 4294967295u32 {
         true -> {
             expr_membership_expressions_set(table, slot as u64, expression);
             table.membership_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine store_name_extra(
@@ -978,11 +995,11 @@ public machine store_name_extra(
     let direct: bool8 = members.count == 1u32 && !has_application(application) && application.member.arena_index == 0u32 && members.start.arena_index > 0u32
         && ((members.start.arena_index - 1u32) as u64) < (table.path_count as u64) && ((members.start.arena_index - 1u32) as u64) < table.path_members.length
         && same_identifier(@name, @expr_path_members_slice(table)[(members.start.arena_index - 1u32) as u64]);
-    transition direct {
+    let outcome: u32 = match direct {
         true -> 0u32,
         false -> {
             let slot: u32 = table.name_extra_count;
-            transition |page_growth|::ensure_slot::<TableNameExtra>(@mutable table.name_extras, slot) && slot < 4294967294u32 {
+            match |page_growth|::ensure_slot::<TableNameExtra>(@mutable table.name_extras, slot) && slot < 4294967294u32 {
                 true -> {
                     expr_name_extras_set(table, slot as u64, TableNameExtra { name: name, application: application });
                     table.name_extra_count = slot + 1u32;
@@ -991,7 +1008,8 @@ public machine store_name_extra(
                 false -> 4294967295u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_member(
@@ -1002,7 +1020,7 @@ public machine insert_member(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.member_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableMemberExpression>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableMemberExpression>(
             @mutable table.member_expressions,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1015,7 +1033,8 @@ public machine insert_member(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_call(
@@ -1026,7 +1045,10 @@ public machine insert_call(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.call_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && ensure_call_slot(table, payload_slot) && payload_slot < 4294967295u32 {
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && ensure_call_slot(
+            table,
+            payload_slot
+        ) && payload_slot < 4294967295u32 {
         false -> |rel|::PageHandle { .. },
         true -> {
             expr_call_expressions_set(table, payload_slot as u64, value);
@@ -1040,7 +1062,8 @@ public machine insert_call(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_integer(
@@ -1053,10 +1076,8 @@ public machine insert_integer(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.integer_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && payload_slot < 4294967295u32 && |page_growth|::ensure_slot::<TableIntegerExpression>(
-            @mutable table.integer_expressions,
-            payload_slot
-        ) {
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && payload_slot < 4294967295u32
+            && |page_growth|::ensure_slot::<TableIntegerExpression>(@mutable table.integer_expressions, payload_slot) {
         false -> |rel|::PageHandle { .. },
         true -> {
             expr_integer_expressions_set(table, payload_slot as u64, TableIntegerExpression { value: value, digits: digits, spelling_end: spelling_end });
@@ -1066,7 +1087,8 @@ public machine insert_integer(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_cast(
@@ -1077,7 +1099,7 @@ public machine insert_cast(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.cast_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableCastExpression>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableCastExpression>(
             @mutable table.cast_expressions,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1090,7 +1112,8 @@ public machine insert_cast(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_struct_literal(
@@ -1101,7 +1124,7 @@ public machine insert_struct_literal(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.struct_literal_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableStructLiteral>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableStructLiteral>(
             @mutable table.struct_literals,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1114,7 +1137,8 @@ public machine insert_struct_literal(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_float(
@@ -1125,7 +1149,7 @@ public machine insert_float(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.float_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<|float_spelling|::FloatSpelling>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<|float_spelling|::FloatSpelling>(
             @mutable table.float_spellings,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1138,7 +1162,8 @@ public machine insert_float(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine store_requirement_binding(
@@ -1146,14 +1171,15 @@ public machine store_requirement_binding(
     binding: TableRequirementBinding
 ) -> u32 {
     let slot: u32 = table.requirement_binding_count;
-    transition |page_growth|::ensure_slot::<TableRequirementBinding>(@mutable table.requirement_bindings, slot) && slot < 4294967295u32 {
+    let outcome: u32 = match |page_growth|::ensure_slot::<TableRequirementBinding>(@mutable table.requirement_bindings, slot) && slot < 4294967295u32 {
         true -> {
             expr_requirement_bindings_set(table, slot as u64, binding);
             table.requirement_binding_count = slot + 1u32;
             slot
         },
         false -> 4294967295u32
-    }
+    };
+    outcome
 }
 
 public machine insert_requirement_binding(
@@ -1164,7 +1190,7 @@ public machine insert_requirement_binding(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.requirement_binding_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableRequirementBinding>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableRequirementBinding>(
             @mutable table.requirement_bindings,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1177,7 +1203,8 @@ public machine insert_requirement_binding(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_undetermined_nan(
@@ -1188,7 +1215,7 @@ public machine insert_undetermined_nan(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let valid_format: bool8 = format == |float_spelling|::FLOAT_FMT_F32 || format == |float_spelling|::FLOAT_FMT_F64;
-    transition valid_format && expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) {
+    let outcome: |rel|::PageHandle = match valid_format && expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) {
         false -> |rel|::PageHandle { .. },
         true -> {
             expr_nodes_set(table, expr_slot, ExpressionNode::UndeterminedNaN { format: format });
@@ -1196,7 +1223,8 @@ public machine insert_undetermined_nan(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_membership(
@@ -1207,7 +1235,7 @@ public machine insert_membership(
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
     let payload_slot: u32 = table.membership_count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableMembershipExpression>(
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) && |page_growth|::ensure_slot::<TableMembershipExpression>(
             @mutable table.membership_expressions,
             payload_slot
         ) && payload_slot < 4294967295u32 {
@@ -1220,7 +1248,8 @@ public machine insert_membership(
             table.count = expr_slot + 1;
             |rel|::PageHandle { arena_index: (expr_slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_name(
@@ -1232,11 +1261,11 @@ public machine insert_name(
     application: StaticSymbolApplication
 ) -> |rel|::PageHandle {
     let expr_slot: u64 = table.count;
-    transition expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) {
+    let outcome: |rel|::PageHandle = match expr_slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, expr_slot) {
         false -> |rel|::PageHandle { .. },
         true -> {
             let extra: u32 = store_name_extra(table, name, members, application);
-            transition extra == 4294967295u32 {
+            match extra == 4294967295u32 {
                 true -> |rel|::PageHandle { .. },
                 false -> {
                     expr_nodes_set(table, expr_slot, ExpressionNode::Name { members: members, extra: extra });
@@ -1246,7 +1275,8 @@ public machine insert_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert(
@@ -1256,7 +1286,7 @@ public machine insert(
     node: ExpressionNode
 ) -> |rel|::PageHandle {
     let slot: u64 = table.count;
-    transition slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, slot) {
+    let outcome: |rel|::PageHandle = match slot < EXPRESSION_SLOT_LIMIT && ensure_expression_slot(table, slot) {
         false -> |rel|::PageHandle { .. },
         true -> {
             note_mark_call_node(table, slot, node);
@@ -1265,7 +1295,8 @@ public machine insert(
             table.count = slot + 1;
             |rel|::PageHandle { arena_index: (slot + 1) as u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 // All nested argument lists publish ranges in the same handle buffer.
@@ -1290,7 +1321,7 @@ public machine append_integer_element(
     unit: u16
 ) -> bool8 {
     let index: u32 = table.handle_count;
-    transition index < 4294967295u32 && reserve_handles(table, 1) {
+    let outcome: bool8 = match index < 4294967295u32 && reserve_handles(table, 1) {
         false -> false,
         true -> {
             let handle: |rel|::PageHandle = insert_integer(
@@ -1301,7 +1332,7 @@ public machine append_integer_element(
                 |rel|::SyntaxSpan { .. },
                 0
             );
-            transition handle.arena_index != 0u32 {
+            match handle.arena_index != 0u32 {
                 false -> false,
                 true -> {
                     expr_expression_handles_set(table, index as u64, handle);
@@ -1310,7 +1341,8 @@ public machine append_integer_element(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A final .. belongs to this constructor and never occupies a field slot.
@@ -1405,7 +1437,7 @@ public machine expression_slot(
     generation: u32
 ) -> u64 {
     let id: u64 = handle.arena_index as u64;
-    match generation != 0 && handle.generation == generation && id > 0 && id <= table.count && table.count <= table.nodes.length {
+    transition generation != 0 && handle.generation == generation && id > 0 && id <= table.count && table.count <= table.nodes.length {
         true -> id - 1,
         false -> table.nodes.length
     }
@@ -1419,7 +1451,7 @@ public machine captured_subject(
     generation: u32
 ) -> |rel|::PageHandle {
     let at: u64 = capture.arena_index as u64;
-    transition generation != 0 && capture.generation == generation && at > 0 && at <= table.subject_count as u64 && at <= table.subjects.length {
+    let outcome: |rel|::PageHandle = match generation != 0 && capture.generation == generation && at > 0 && at <= table.subject_count as u64 && at <= table.subjects.length {
         false -> |rel|::PageHandle { .. },
         true -> {
             let original: |rel|::PageHandle = expr_subjects_get(table, at - 1).subject;
@@ -1428,7 +1460,8 @@ public machine captured_subject(
                 false -> |rel|::PageHandle { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Page indices are one-based. Empty lists always have an invalid start.
@@ -1439,7 +1472,7 @@ public machine appended_span(
 ) -> |rel|::PageHandleSpan
     requires count <= 4294967295u64 - (used as u64)
 {
-    match used < 4294967295u32 && count > 0u64 {
+    transition used < 4294967295u32 && count > 0u64 {
         false -> |rel|::PageHandleSpan { .. },
         true -> |rel|::PageHandleSpan {
                 start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
@@ -1471,11 +1504,21 @@ public machine insert_expression_handles(
         terminates by expressions.length - index
     {
         transition index < expressions.length {
-            true -> {
-                output[index] = expressions[index];
-                append(output, expressions, index + 1u64)
-            },
+            true -> append_advance(output, expressions, index),
             false -> {}
+        }
+
+        machine append_advance(
+            output: @mutable [|rel|::PageHandle],
+            expressions: @[|rel|::PageHandle],
+            index: u64
+        )
+            requires index <= expressions.length, expressions.length <= output.length
+            terminates by expressions.length - index
+            requires index < expressions.length
+        {
+            output[index] = expressions[index];
+            append(output, expressions, index + 1u64)
         }
     }
 }
@@ -1516,11 +1559,22 @@ public machine insert_subjects(
         terminates by subjects.length - index
     {
         transition index < subjects.length {
-            true -> {
-                output[index] = MatchSubjectCapture { purpose: purpose, subject: subjects[index] };
-                append(output, subjects, purpose, index + 1u64)
-            },
+            true -> append_advance(output, subjects, purpose, index),
             false -> {}
+        }
+
+        machine append_advance(
+            output: @mutable [MatchSubjectCapture],
+            subjects: @[|rel|::PageHandle],
+            purpose: SubjectCapturePurpose,
+            index: u64
+        )
+            requires index <= subjects.length, subjects.length <= output.length
+            terminates by subjects.length - index
+            requires index < subjects.length
+        {
+            output[index] = MatchSubjectCapture { purpose: purpose, subject: subjects[index] };
+            append(output, subjects, purpose, index + 1u64)
         }
     }
 }
@@ -1589,7 +1643,7 @@ public machine pooled_selected_name(
 ) -> |identifiers|::Identifier {
     let bytes: @[u8] = |strings|::string_pool_bytes(pool);
     let entries: @[|strings|::Occurrence] = |strings|::string_pool_entries(pool);
-    transition pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
+    let outcome: |identifiers|::Identifier = match pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
         true ->
             match pool.used <= bytes.length {
                 true -> selected_name(@bytes[..pool.used], arena, selection, paths, members),
@@ -1600,7 +1654,14 @@ public machine pooled_selected_name(
                 true -> select_name(bytes, @entries[..pool.count], true, arena, selection, paths, members),
                 false -> |identifiers|::ident_missing()
             }
-    }
+    };
+    outcome
+}
+
+// Keep the borrowed path fragment local to the selected member.
+data PathSelection [copy] {
+    case Done(value: |identifiers|::Identifier);
+    case More(next: u64, written: u64, span: |rel|::SyntaxSourceSpan);
 }
 
 machine select_name(
@@ -1629,24 +1690,27 @@ machine select_name(
     ) -> |identifiers|::Identifier
         terminates by remaining
     {
-        transition selection {
+        let step: PathSelection = match selection {
             StaticMachineArgument::Name { path, application } -> {
                 let first: u64 = path.start.arena_index as u64;
                 let count: u64 = path.count as u64;
                 let next: u64 = application.member.arena_index as u64;
-                transition {
-                    first == 0 || count == 0 || first > paths.length || count > paths.length - (first - 1) -> |identifiers|::ident_missing(),
+                match {
+                    first == 0 || count == 0 || first > paths.length || count > paths.length - (first - 1) ->
+                        PathSelection::Done { value: |identifiers|::ident_missing() },
                     next > members.length || (next > 0 && (remaining == 0 || application.member.generation != path.start.generation)) ->
-                        |identifiers|::ident_missing(),
+                        PathSelection::Done { value: |identifiers|::ident_missing() },
                     _ -> {
                         let start: u64 = first - 1;
                         let end: u64 = start + count;
                         let fragment: @[|identifiers|::Identifier] = @paths[start..end];
-                        transition remaining == members.length && next == 0 && (!pooled || count == 1) {
+                        match remaining == members.length && next == 0 && (!pooled || count == 1) {
                             true ->
                                 match pooled {
-                                    false -> |identifiers|::ident_from_path(bytes, arena, fragment),
-                                    true -> paths[start]
+                                    false -> PathSelection::Done {
+                                            value: |identifiers|::ident_from_path(bytes, arena, fragment)
+                                        },
+                                    true -> PathSelection::Done { value: paths[start] }
                                 },
                             false -> {
                                 let span: |rel|::SyntaxSourceSpan = match remaining == members.length {
@@ -1657,12 +1721,14 @@ machine select_name(
                                     false -> |identifiers|::write_path_fragment(bytes, arena, fragment, "::", cursor),
                                     true -> |identifiers|::write_pooled_fragment(bytes, entries, arena, fragment, cursor)
                                 };
-                                transition outcome {
-                                    |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
+                                match outcome {
+                                    |identifiers|::PathWrite::Invalid -> PathSelection::Done { value: |identifiers|::ident_missing() },
                                     |identifiers|::PathWrite::Written { written } -> {
-                                        transition next == 0 {
-                                            true -> |identifiers|::finish_path(arena, span, fragment, written),
-                                            false -> select_path(bytes, entries, pooled, arena, members[next - 1], paths, members, written, span, remaining - 1)
+                                        match next == 0 {
+                                            true -> PathSelection::Done {
+                                                    value: |identifiers|::finish_path(arena, span, fragment, written)
+                                                },
+                                            false -> PathSelection::More { next: next, written: written, span: span }
                                         }
                                     }
                                 }
@@ -1671,6 +1737,12 @@ machine select_name(
                     }
                 }
             },
+            _ -> PathSelection::Done { value: |identifiers|::ident_missing() }
+        };
+        transition step {
+            PathSelection::Done { value } -> value,
+            PathSelection::More { next, written, span } if next > 0 && next <= members.length && remaining > 0 ->
+                select_path(bytes, entries, pooled, arena, members[next - 1], paths, members, written, span, remaining - 1),
             _ -> |identifiers|::ident_missing()
         }
     }
@@ -1687,13 +1759,14 @@ public machine insert_selected_members(
     let start: u64 = used as u64;
     let available: u64 = table.static_count as u64;
     let end: u64 = collect(table, selection, selection.generation, start, start, available);
-    transition end > start && end <= 4294967295u64 {
+    let outcome: |rel|::PageHandleSpan = match end > start && end <= 4294967295u64 {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             table.path_count = end as u32;
             appended_span(used, selection.generation, end - start)
         }
-    }
+    };
+    outcome
 
     machine collect(
         table: @mutable ExpressionTable,
@@ -1706,27 +1779,28 @@ public machine insert_selected_members(
         terminates by remaining
     {
         let slot: u64 = current.arena_index as u64;
-        transition remaining > 0 && slot > 0 && slot <= (table.static_count as u64) && slot <= table.static_arguments.length && current.generation == generation {
+        mutable next: |rel|::PageHandle = |rel|::PageHandle { .. };
+        let end: u64 = match remaining > 0 && slot > 0 && slot <= (table.static_count as u64) && slot <= table.static_arguments.length && current.generation == generation {
             false -> 0,
-            true -> {
-                transition expr_static_arguments_get(table, slot - 1) {
+            true ->
+                match expr_static_arguments_get(table, slot - 1) {
                     StaticMachineArgument::Name { path, application } -> {
                         let first: u64 = path.start.arena_index as u64;
                         let count: u64 = path.count as u64;
-                        transition {
+                        match {
                             path.start.generation != generation || first == 0 || first > limit || count == 0 || count > limit - (first - 1) -> 0,
                             _ -> {
-                                let end: u64 = copy_members(expr_path_members_mut_slice(table), first - 1, cursor, count);
-                                transition end == 0 || application.member.arena_index == 0 {
-                                    true -> end,
-                                    false -> collect(table, application.member, generation, limit, end, remaining - 1)
-                                }
+                                next = application.member;
+                                copy_members(expr_path_members_mut_slice(table), first - 1, cursor, count)
                             }
                         }
                     },
                     _ -> 0
                 }
-            }
+        };
+        transition end != 0 && next.arena_index != 0 && remaining > 0 {
+            true -> collect(table, next, generation, limit, end, remaining - 1),
+            false -> end
         }
     }
 
@@ -1741,10 +1815,20 @@ public machine insert_selected_members(
         transition {
             remaining == 0 -> cursor,
             first >= paths.length || cursor >= paths.length -> 0,
-            _ -> {
-                paths[cursor] = paths[first];
-                copy_members(paths, first + 1, cursor + 1, remaining - 1)
-            }
+            _ -> copy_members_advance(paths, first, cursor, remaining)
+        }
+
+        machine copy_members_advance(
+            paths: @mutable [|identifiers|::Identifier],
+            first: u64,
+            cursor: u64,
+            remaining: u64
+        ) -> u64
+            terminates by remaining
+            requires remaining > 0, first < paths.length, cursor < paths.length
+        {
+            paths[cursor] = paths[first];
+            copy_members(paths, first + 1, cursor + 1, remaining - 1)
         }
     }
 }
@@ -1767,17 +1851,16 @@ public machine insert_static_argument(
     item: StaticMachineArgument
 ) -> |rel|::PageHandle {
     let slot: u32 = table.static_count;
-    transition slot < 4294967295u32 && |page_growth|::ensure_slot::<StaticMachineArgument>(@mutable table.static_arguments, slot) && |page_growth|::ensure_slot::<u32>(
-            @mutable table.static_argument_ends,
-            slot
-        ) {
+    let outcome: |rel|::PageHandle = match slot < 4294967295u32 && |page_growth|::ensure_slot::<StaticMachineArgument>(@mutable table.static_arguments, slot)
+            && |page_growth|::ensure_slot::<u32>(@mutable table.static_argument_ends, slot) {
         false -> |rel|::PageHandle { .. },
         true -> {
             expr_static_arguments_set(table, slot as u64, item);
             table.static_count = slot + 1u32;
             |rel|::PageHandle { arena_index: slot + 1u32, generation: generation }
         }
-    }
+    };
+    outcome
 }
 
 // --- DynamicBuffer lifecycle & accessors (generated) ---
@@ -1801,25 +1884,25 @@ machine expressiontablegrp0_create(
 ) -> ExpressionTableGrp0Outcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<MatchSubjectCapture>(SUBJECT_CAPTURE_CAPACITY) {
+    let outcome: ExpressionTableGrp0Outcome = match |dyn|::allocate_zeroed::<MatchSubjectCapture>(SUBJECT_CAPTURE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             ExpressionTableGrp0Outcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as subjects } -> {
-            transition |dyn|::allocate_zeroed::<MatchPattern>(MATCH_ARM_CAPACITY) {
+            match |dyn|::allocate_zeroed::<MatchPattern>(MATCH_ARM_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<MatchSubjectCapture>(move subjects);
                     ExpressionTableGrp0Outcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as patterns } -> {
-                    transition |dyn|::allocate_zeroed::<TableMatchField>(MATCH_FIELD_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<TableMatchField>(MATCH_FIELD_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<MatchPattern>(move patterns);
                             |dyn|::release::<MatchSubjectCapture>(move subjects);
                             ExpressionTableGrp0Outcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as match_fields } -> {
-                            transition |dyn|::allocate_zeroed::<TableMatchArm>(MATCH_ARM_CAPACITY) {
+                            match |dyn|::allocate_zeroed::<TableMatchArm>(MATCH_ARM_CAPACITY) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<TableMatchField>(move match_fields);
                                     |dyn|::release::<MatchPattern>(move patterns);
@@ -1827,7 +1910,7 @@ machine expressiontablegrp0_create(
                                     ExpressionTableGrp0Outcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as arms } -> {
-                                    transition |dyn|::allocate_zeroed::<ExpressionQualifier>(|imports|::FILE_QUALIFIER_CAPACITY) {
+                                    match |dyn|::allocate_zeroed::<ExpressionQualifier>(|imports|::FILE_QUALIFIER_CAPACITY) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<TableMatchArm>(move arms);
                                             |dyn|::release::<TableMatchField>(move match_fields);
@@ -1836,7 +1919,7 @@ machine expressiontablegrp0_create(
                                             ExpressionTableGrp0Outcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as qualifiers } -> {
-                                            transition create_node_columns() {
+                                            match create_node_columns() {
                                                 NodeColumns::Failed -> {
                                                     |dyn|::release::<ExpressionQualifier>(move qualifiers);
                                                     |dyn|::release::<TableMatchArm>(move arms);
@@ -1869,7 +1952,8 @@ machine expressiontablegrp0_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp0_release(
@@ -1914,25 +1998,25 @@ machine expressiontablegrp1_create(
 ) -> ExpressionTableGrp1Outcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<|rel|::SyntaxSourceSpan>(EXPRESSION_CAPACITY) {
+    let outcome: ExpressionTableGrp1Outcome = match |dyn|::allocate_zeroed::<|rel|::SyntaxSourceSpan>(EXPRESSION_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             ExpressionTableGrp1Outcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as spans } -> {
-            transition |dyn|::allocate_zeroed::<|rel|::PageHandle>(EXPRESSION_HANDLE_CAPACITY) {
+            match |dyn|::allocate_zeroed::<|rel|::PageHandle>(EXPRESSION_HANDLE_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|rel|::SyntaxSourceSpan>(move spans);
                     ExpressionTableGrp1Outcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as expression_handles } -> {
-                    transition |dyn|::allocate_zeroed::<|identifiers|::Identifier>(PATH_MEMBER_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<|identifiers|::Identifier>(PATH_MEMBER_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|rel|::PageHandle>(move expression_handles);
                             |dyn|::release::<|rel|::SyntaxSourceSpan>(move spans);
                             ExpressionTableGrp1Outcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as path_members } -> {
-                            transition |dyn|::allocate_zeroed::<TableStructLiteralField>(STRUCT_FIELD_CAPACITY) {
+                            match |dyn|::allocate_zeroed::<TableStructLiteralField>(STRUCT_FIELD_CAPACITY) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|identifiers|::Identifier>(move path_members);
                                     |dyn|::release::<|rel|::PageHandle>(move expression_handles);
@@ -1940,7 +2024,7 @@ machine expressiontablegrp1_create(
                                     ExpressionTableGrp1Outcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as fields } -> {
-                                    transition |dyn|::allocate_zeroed::<StaticMachineArgument>(STATIC_ARGUMENT_CAPACITY) {
+                                    match |dyn|::allocate_zeroed::<StaticMachineArgument>(STATIC_ARGUMENT_CAPACITY) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<TableStructLiteralField>(move fields);
                                             |dyn|::release::<|identifiers|::Identifier>(move path_members);
@@ -1949,7 +2033,7 @@ machine expressiontablegrp1_create(
                                             ExpressionTableGrp1Outcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as static_arguments } -> {
-                                            transition |dyn|::allocate_zeroed::<u32>(STATIC_ARGUMENT_CAPACITY) {
+                                            match |dyn|::allocate_zeroed::<u32>(STATIC_ARGUMENT_CAPACITY) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<StaticMachineArgument>(move static_arguments);
                                                     |dyn|::release::<TableStructLiteralField>(move fields);
@@ -1980,7 +2064,8 @@ machine expressiontablegrp1_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp1_release(
@@ -2035,16 +2120,16 @@ machine expressiontablegrp2_head_create(
 ) -> ExpressionTableGrp2HeadOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
+    let outcome: ExpressionTableGrp2HeadOutcome = match |dyn|::allocate_zeroed::<|identifiers|::Identifier>(128u64) {
         |dyn|::CreateOutcome::Failed -> ExpressionTableGrp2HeadOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as lifetimes } -> {
-            transition |dyn|::allocate_zeroed::<u32>(MARK_CALL_CAPACITY) {
+            match |dyn|::allocate_zeroed::<u32>(MARK_CALL_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
                     ExpressionTableGrp2HeadOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as mark_call_slots } -> {
-                    transition |dyn|::allocate_zeroed::<TableMemberExpression>(MEMBER_EXPRESSION_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<TableMemberExpression>(MEMBER_EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move mark_call_slots);
                             |dyn|::release::<|identifiers|::Identifier>(move lifetimes);
@@ -2062,7 +2147,8 @@ machine expressiontablegrp2_head_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp2_head_release(
@@ -2092,16 +2178,16 @@ machine expressiontablegrp2_tail_create(
 ) -> ExpressionTableGrp2TailOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<TableCallExpression>(CALL_SLAB_SLOTS) {
+    let outcome: ExpressionTableGrp2TailOutcome = match |dyn|::allocate_zeroed::<TableCallExpression>(CALL_SLAB_SLOTS) {
         |dyn|::CreateOutcome::Failed -> ExpressionTableGrp2TailOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as call_expressions } -> {
-            transition |dyn|::allocate_zeroed::<TableIntegerExpression>(INITIAL_INTEGER_SLOTS) {
+            match |dyn|::allocate_zeroed::<TableIntegerExpression>(INITIAL_INTEGER_SLOTS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<TableCallExpression>(move call_expressions);
                     ExpressionTableGrp2TailOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as integer_expressions } -> {
-                    transition |dyn|::allocate_zeroed::<TableCastExpression>(CAST_EXPRESSION_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<TableCastExpression>(CAST_EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<TableIntegerExpression>(move integer_expressions);
                             |dyn|::release::<TableCallExpression>(move call_expressions);
@@ -2119,17 +2205,18 @@ machine expressiontablegrp2_tail_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp2_create(
 ) -> ExpressionTableGrp2Outcome
     reaches |vm|::OsPageMemory
 {
-    transition expressiontablegrp2_head_create() {
+    let outcome: ExpressionTableGrp2Outcome = match expressiontablegrp2_head_create() {
         ExpressionTableGrp2HeadOutcome::Failed -> ExpressionTableGrp2Outcome::Failed,
         ExpressionTableGrp2HeadOutcome::Ok { value as head } -> {
-            transition expressiontablegrp2_tail_create() {
+            match expressiontablegrp2_tail_create() {
                 ExpressionTableGrp2TailOutcome::Failed -> {
                     expressiontablegrp2_head_release(move head);
                     ExpressionTableGrp2Outcome::Failed
@@ -2150,7 +2237,8 @@ machine expressiontablegrp2_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp2_release(
@@ -2204,16 +2292,16 @@ machine expressiontablegrp3_head_create(
 ) -> ExpressionTableGrp3HeadOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<TableStructLiteral>(STRUCT_LITERAL_CAPACITY) {
+    let outcome: ExpressionTableGrp3HeadOutcome = match |dyn|::allocate_zeroed::<TableStructLiteral>(STRUCT_LITERAL_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> ExpressionTableGrp3HeadOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as struct_literals } -> {
-            transition |dyn|::allocate_zeroed::<|float_spelling|::FloatSpelling>(FLOAT_SPELLING_CAPACITY) {
+            match |dyn|::allocate_zeroed::<|float_spelling|::FloatSpelling>(FLOAT_SPELLING_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<TableStructLiteral>(move struct_literals);
                     ExpressionTableGrp3HeadOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as float_spellings } -> {
-                    transition |dyn|::allocate_zeroed::<TableMembershipExpression>(MEMBERSHIP_EXPRESSION_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<TableMembershipExpression>(MEMBERSHIP_EXPRESSION_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|float_spelling|::FloatSpelling>(move float_spellings);
                             |dyn|::release::<TableStructLiteral>(move struct_literals);
@@ -2231,7 +2319,8 @@ machine expressiontablegrp3_head_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp3_head_release(
@@ -2260,10 +2349,10 @@ machine expressiontablegrp3_tail_create(
 ) -> ExpressionTableGrp3TailOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<TableRequirementBinding>(REQUIREMENT_BINDING_CAPACITY) {
+    let outcome: ExpressionTableGrp3TailOutcome = match |dyn|::allocate_zeroed::<TableRequirementBinding>(REQUIREMENT_BINDING_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> ExpressionTableGrp3TailOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as requirement_bindings } -> {
-            transition |dyn|::allocate_zeroed::<TableNameExtra>(NAME_EXTRA_CAPACITY) {
+            match |dyn|::allocate_zeroed::<TableNameExtra>(NAME_EXTRA_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<TableRequirementBinding>(move requirement_bindings);
                     ExpressionTableGrp3TailOutcome::Failed
@@ -2277,17 +2366,18 @@ machine expressiontablegrp3_tail_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expressiontablegrp3_create(
 ) -> ExpressionTableGrp3Outcome
     reaches |vm|::OsPageMemory
 {
-    transition expressiontablegrp3_head_create() {
+    let outcome: ExpressionTableGrp3Outcome = match expressiontablegrp3_head_create() {
         ExpressionTableGrp3HeadOutcome::Failed -> ExpressionTableGrp3Outcome::Failed,
         ExpressionTableGrp3HeadOutcome::Ok { value as head } -> {
-            transition expressiontablegrp3_tail_create() {
+            match expressiontablegrp3_tail_create() {
                 ExpressionTableGrp3TailOutcome::Failed -> {
                     expressiontablegrp3_head_release(move head);
                     ExpressionTableGrp3Outcome::Failed
@@ -2307,7 +2397,8 @@ machine expressiontablegrp3_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ExpressionTableCreateOutcome {
@@ -2319,25 +2410,25 @@ public machine expression_table_create(
 ) -> ExpressionTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition expressiontablegrp0_create() {
+    let outcome: ExpressionTableCreateOutcome = match expressiontablegrp0_create() {
         ExpressionTableGrp0Outcome::Failed -> {
             ExpressionTableCreateOutcome::Failed
         },
         ExpressionTableGrp0Outcome::Ok { value as expressiontablegrp0 } -> {
-            transition expressiontablegrp1_create() {
+            match expressiontablegrp1_create() {
                 ExpressionTableGrp1Outcome::Failed -> {
                     expressiontablegrp0_release(move expressiontablegrp0);
                     ExpressionTableCreateOutcome::Failed
                 },
                 ExpressionTableGrp1Outcome::Ok { value as expressiontablegrp1 } -> {
-                    transition expressiontablegrp2_create() {
+                    match expressiontablegrp2_create() {
                         ExpressionTableGrp2Outcome::Failed -> {
                             expressiontablegrp1_release(move expressiontablegrp1);
                             expressiontablegrp0_release(move expressiontablegrp0);
                             ExpressionTableCreateOutcome::Failed
                         },
                         ExpressionTableGrp2Outcome::Ok { value as expressiontablegrp2 } -> {
-                            transition expressiontablegrp3_create() {
+                            match expressiontablegrp3_create() {
                                 ExpressionTableGrp3Outcome::Failed -> {
                                     expressiontablegrp2_release(move expressiontablegrp2);
                                     expressiontablegrp1_release(move expressiontablegrp1);
@@ -2413,7 +2504,8 @@ public machine expression_table_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine expression_table_release(
@@ -2506,7 +2598,7 @@ public machine expr_subjects_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_subjects_get(
@@ -2554,7 +2646,7 @@ public machine expr_patterns_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_patterns_get(
@@ -2602,7 +2694,7 @@ public machine expr_match_fields_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_match_fields_get(
@@ -2650,7 +2742,7 @@ public machine expr_arms_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_arms_get(
@@ -2698,7 +2790,7 @@ public machine expr_qualifiers_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_qualifiers_get(
@@ -2757,7 +2849,7 @@ public machine expr_nodes_set(
             };
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_nodes_get(
@@ -2767,12 +2859,12 @@ public machine expr_nodes_get(
     reaches none
 {
     let rows: @[ExpressionNode] = |dyn|::as_slice::<ExpressionNode>(@table.nodes);
-    transition {
+    let outcome: ExpressionNode = match {
         slot >= rows.length -> zero_value::<ExpressionNode>(),
         slot >= table.dispatch.covered -> rows[slot],
         _ -> {
             let kind: u8 = expr_kind(table, slot);
-            transition {
+            match {
                 kind == EXPR_TRUE -> ExpressionNode::Boolean { value: true },
                 kind == EXPR_FALSE -> ExpressionNode::Boolean { value: false },
                 kind == EXPR_CAST -> ExpressionNode::Cast { slot: expr_payload(table, slot) },
@@ -2786,7 +2878,8 @@ public machine expr_nodes_get(
                 _ -> rows[slot]
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine expr_spans_slice(
@@ -2821,7 +2914,7 @@ public machine expr_spans_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_spans_get(
@@ -2869,7 +2962,7 @@ public machine expr_expression_handles_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_expression_handles_get(
@@ -2917,7 +3010,7 @@ public machine expr_path_members_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_path_members_get(
@@ -2965,7 +3058,7 @@ public machine expr_fields_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_fields_get(
@@ -3013,7 +3106,7 @@ public machine expr_static_arguments_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_static_arguments_get(
@@ -3061,7 +3154,7 @@ public machine expr_static_argument_ends_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_static_argument_ends_get(
@@ -3109,7 +3202,7 @@ public machine expr_lifetimes_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_lifetimes_get(
@@ -3157,7 +3250,7 @@ public machine expr_mark_call_slots_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_mark_call_slots_get(
@@ -3205,7 +3298,7 @@ public machine expr_member_expressions_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_member_expressions_get(
@@ -3255,7 +3348,7 @@ public machine expr_call_expressions_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_call_expressions_get(
@@ -3303,7 +3396,7 @@ public machine expr_integer_expressions_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_integer_expressions_get(
@@ -3351,7 +3444,7 @@ public machine expr_cast_expressions_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_cast_expressions_get(
@@ -3399,7 +3492,7 @@ public machine expr_struct_literals_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_struct_literals_get(
@@ -3447,7 +3540,7 @@ public machine expr_float_spellings_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_float_spellings_get(
@@ -3495,7 +3588,7 @@ public machine expr_membership_expressions_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_membership_expressions_get(
@@ -3543,7 +3636,7 @@ public machine expr_requirement_bindings_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_requirement_bindings_get(
@@ -3591,7 +3684,7 @@ public machine expr_name_extras_set(
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine expr_name_extras_get(

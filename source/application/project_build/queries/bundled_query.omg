@@ -49,14 +49,15 @@ public machine answer_in_workspace(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Abort
-    crashes? Trap {
-    transition !(paused in |receiver|::Invocation::Query) {
+    crashes? Trap
+{
+    let outcome: |receiver|::Invocation = match !(paused in |receiver|::Invocation::Query) {
         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         false ->
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(
+                    match !populate_deps(
                             library,
                             library_buffers,
                             library_bytes,
@@ -89,7 +90,8 @@ public machine answer_in_workspace(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine answer(
@@ -114,19 +116,20 @@ public machine answer(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |tracked|::allocate_trace_buffers() {
+    crashes? Abort
+{
+    let outcome: |receiver|::Invocation = match |tracked|::allocate_trace_buffers() {
         |tracked|::TraceBuffersOutcome::Failed -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
         |tracked|::TraceBuffersOutcome::Ok { buffers as owned_trace } -> {
             mutable trace_buffers: |tracked|::TraceBuffers = move owned_trace;
-            transition |packages|::allocate_closure_buffers() {
+            match |packages|::allocate_closure_buffers() {
                 |packages|::ClosureBuffersOutcome::Failed -> {
                     |tracked|::release_trace_buffers(move trace_buffers);
                     |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity)
                 },
                 |packages|::ClosureBuffersOutcome::Ok { buffers as owned_dep_pkgs } -> {
                     mutable dep_packages_bufs: |packages|::ClosureBuffers = move owned_dep_pkgs;
-                    transition |frontend|::stage03_workspace_create() {
+                    match |frontend|::stage03_workspace_create() {
                         |frontend|::Stage03WorkspaceCreateOutcome::Failed -> {
                             |packages|::release_closure_buffers(move dep_packages_bufs);
                             |tracked|::release_trace_buffers(move trace_buffers);
@@ -165,7 +168,8 @@ public machine answer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine answer_with_product(
@@ -193,15 +197,16 @@ machine answer_with_product(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Abort
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: |receiver|::Invocation = match {
         !(paused in |receiver|::Invocation::Query) ->
             |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 41u8 }),
         _ ->
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, slot) {
                 |hosted_pages|::Pinned::Unavailable -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::MissingQueryProduct),
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(
+                    match !populate_deps(
                             library,
                             library_buffers,
                             library_bytes,
@@ -234,7 +239,8 @@ machine answer_with_product(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Populate `work.dep_packages` and `dep_packages_bufs.members` solely from the
@@ -251,7 +257,8 @@ machine populate_deps<'bytes, 'members>(
     work: @mutable |core|::Workspace,
     dep_packages_bufs: @mutable |packages|::ClosureBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |packages|::reset(@mutable work.dep_packages, dep_packages_bufs);
     work.dep_used = 0;
     let dep_count: u64 = host.registrations.count;
@@ -259,7 +266,7 @@ machine populate_deps<'bytes, 'members>(
     let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@library_buffers.catalog);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    transition {
+    let outcome: bool8 = match {
         dep_count == 0 -> true,
         !library.opened || dep_count > host_deps.length || host.used > host_text.length -> false,
         _ ->
@@ -274,7 +281,7 @@ machine populate_deps<'bytes, 'members>(
                                 _ -> 0
                             };
                             work.dep_packages.root = issuer_key;
-                            transition !insert_package(
+                            match !insert_package(
                                     @mutable work.dep_packages,
                                     dep_packages_bufs,
                                     issuer_key,
@@ -318,7 +325,7 @@ machine populate_deps<'bytes, 'members>(
                                                 dep_packages_bufs
                                             )
                                     };
-                                    transition !ok {
+                                    match !ok {
                                         true -> {
                                             |packages|::reset(@mutable work.dep_packages, dep_packages_bufs);
                                             work.dep_used = 0;
@@ -339,7 +346,8 @@ machine populate_deps<'bytes, 'members>(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine insert_package(
@@ -348,23 +356,24 @@ machine insert_package(
     key: |graph|::PackageKeyDigest,
     root: |packages|::Root
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = closure.count;
-    transition !|packages|::ensure_package_capacity(closure_bufs, count +| 1u64) {
+    let outcome: bool8 = match !|packages|::ensure_package_capacity(closure_bufs, count +| 1u64) {
         true -> false,
         false -> {
             let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |packages|::packages_mut_slice(closure_bufs);
-            transition count >= pkgs_mut.length {
+            match count >= pkgs_mut.length {
                 true -> false,
                 false -> {
                     let limit: u64 = |planner|::insert_sorted_digest(pkgs_mut, count, key);
                     let at: u64 = find_package_slot(closure_bufs, limit, @key);
-                    transition {
+                    match {
                         at >= limit -> false,
                         limit == count -> true,
                         _ -> {
                             let locs_mut: @mutable [|packages|::Location] = |packages|::locations_mut_slice(closure_bufs);
-                            transition count >= locs_mut.length {
+                            match count >= locs_mut.length {
                                 true -> false,
                                 false -> {
                                     shift_locations(locs_mut, at, count);
@@ -378,7 +387,8 @@ machine insert_package(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_locations(
@@ -387,14 +397,15 @@ machine shift_locations(
     count: u64
 )
     requires at <= count && count < rows.length
-    terminates by count - at {
-    transition count == at {
+    terminates by count - at
+{
+    match count == at {
         true -> {},
         false -> {
             rows[count] = rows[count - 1];
             shift_locations(rows, at, count - 1)
         }
-    }
+    };
 }
 
 machine find_package_slot(
@@ -428,18 +439,19 @@ machine insert_edge(
     closure_bufs: @mutable |packages|::ClosureBuffers,
     edge: |graph|::PackageDependencyEdge
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = closure.length;
     let used: u64 = closure.used;
-    transition !|packages|::ensure_edge_capacity(closure_bufs, count +| 1u64) {
+    let outcome: bool8 = match !|packages|::ensure_edge_capacity(closure_bufs, count +| 1u64) {
         true -> false,
         false -> {
             let at: u64 = locate_edge_slot(closure_bufs, count, used, @edge);
-            transition at > count {
+            match at > count {
                 true -> false,
                 false -> {
                     let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |packages|::edges_mut_slice(closure_bufs);
-                    transition count >= edges_mut.length {
+                    match count >= edges_mut.length {
                         true -> false,
                         false -> {
                             shift_edges(edges_mut, at, count);
@@ -451,7 +463,8 @@ machine insert_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_edge_slot(
@@ -461,14 +474,15 @@ machine find_edge_slot(
     at: u64
 ) -> u64
     requires at <= edges.length
-    terminates by edges.length - at {
-    transition at == edges.length {
+    terminates by edges.length - at
+{
+    let outcome: u64 = match at == edges.length {
         true -> at,
         false -> {
             let current: |graph|::PackageDependencyEdge = edges[at];
             let req_cmp: i8 = |graph|::digest_cmp(@current.requester, @edge.requester);
             let tgt_cmp: i8 = |graph|::digest_cmp(@current.target, @edge.target);
-            transition {
+            match {
                 req_cmp > 0 -> at,
                 req_cmp == 0 && tgt_cmp > 0 -> at,
                 req_cmp == 0 && tgt_cmp == 0 && current.purpose > edge.purpose -> at,
@@ -477,7 +491,8 @@ machine find_edge_slot(
                 _ -> find_edge_slot(edges, aliases, edge, at + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_edges(
@@ -486,14 +501,15 @@ machine shift_edges(
     count: u64
 )
     requires at <= count && count < edges.length
-    terminates by count - at {
-    transition count == at {
+    terminates by count - at
+{
+    match count == at {
         true -> {},
         false -> {
             edges[count] = edges[count - 1];
             shift_edges(edges, at, count - 1)
         }
-    }
+    };
 }
 
 machine verify_or_index_library(
@@ -503,7 +519,7 @@ machine verify_or_index_library(
     entries: @[|member|::Entry],
     catalog_scratch: @mutable [|catalog|::Entry]
 ) -> |member|::VerifiedLibrary {
-    match skip_rehash {
+    transition skip_rehash {
         true -> |member|::index_captured_library(identity, bytes, entries, catalog_scratch),
         false -> |member|::verify_library(identity, bytes, entries, catalog_scratch)
     }
@@ -523,8 +539,9 @@ machine acquire_from_snapshot(
     work: @mutable |core|::Workspace,
     dep_packages_bufs: @mutable |packages|::ClosureBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<|catalog|::Entry>(entries.length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |db|::allocate_zeroed::<|catalog|::Entry>(entries.length) {
         |db|::CreateOutcome::Failed -> false,
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable scratch_catalog: |db|::DynamicBuffer<|catalog|::Entry> = move buffer;
@@ -549,7 +566,8 @@ machine acquire_from_snapshot(
             |db|::release::<|catalog|::Entry>(move scratch_catalog);
             acquired
         }
-    }
+    };
+    outcome
 }
 
 machine acquire_deps(
@@ -570,13 +588,14 @@ machine acquire_deps(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires slot <= dep_count
-    terminates by dep_count - slot {
-    transition {
+    terminates by dep_count - slot
+{
+    let outcome: bool8 = match {
         slot == dep_count -> true,
         slot >= host_deps.length || host.used > host_text.length -> false,
         _ -> {
             let row: |requests|::Dependency = host_deps[slot];
-            transition !(row.source in |requests|::Source::Bundled) {
+            match !(row.source in |requests|::Source::Bundled) {
                 true -> false,
                 false -> {
                     let name_span: |views|::FieldSpan = row.locator;
@@ -587,7 +606,7 @@ machine acquire_deps(
                     let start: u64 = work.dep_used;
                     let alias_start: u64 = work.dep_packages.used;
                     let aliases_len: u64 = |packages|::aliases_slice(dep_packages_bufs).length;
-                    transition {
+                    match {
                         name_span.length == 0 || name_span.offset > host.used || name_span.length > host.used - name_span.offset -> false,
                         alias_span.length == 0 || alias_span.offset > host.used || alias_span.length > host.used - alias_span.offset || alias_span.offset > host_text.length || alias_span.length > host_text.length - alias_span.offset ->
                             false,
@@ -617,7 +636,7 @@ machine acquire_deps(
                                             |member|::acquire_verified(verified, payload, entries, catalog_index, name, limits, @mutable window[start..])
                                     }
                             };
-                            transition acquired {
+                            match acquired {
                                 |member|::Result::Acquired { package_key, count,.. } ->
                                     record_acquired_dep(
                                         library,
@@ -648,7 +667,8 @@ machine acquire_deps(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_acquired_dep(
@@ -675,10 +695,11 @@ machine record_acquired_dep(
 ) -> bool8
     reaches |vm|::OsPageMemory
     requires slot < dep_count && alias_offset <= host_text.length && alias_len <= host_text.length - alias_offset
-    terminates by dep_count - slot {
+    terminates by dep_count - slot
+{
     let dep_key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: package_key };
     let alias: @[u8] = @host_text[alias_offset..alias_offset + alias_len];
-    transition {
+    let outcome: bool8 = match {
         start > dep_packages_bufs.members.length || count > dep_packages_bufs.members.length - start -> false,
         !|packages|::append_alias_bytes(dep_packages_bufs, alias) -> false,
         !insert_package(@mutable work.dep_packages, dep_packages_bufs, dep_key, |packages|::Root::Snapshot { first: start, end: start + count }) -> false,
@@ -691,7 +712,7 @@ machine record_acquired_dep(
                 alias_offset: alias_start,
                 alias_len: alias_len
             };
-            transition !insert_edge(@mutable work.dep_packages, dep_packages_bufs, edge) {
+            match !insert_edge(@mutable work.dep_packages, dep_packages_bufs, edge) {
                 true -> false,
                 false -> {
                     work.dep_used = start + count;
@@ -714,7 +735,8 @@ machine record_acquired_dep(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hosted<'bytes, 'members>(
@@ -738,8 +760,9 @@ machine hosted<'bytes, 'members>(
     reaches |vm|::OsPageMemory
     terminates?
     crashes? Abort
-    crashes? Trap {
-    transition !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work_slabs.product_pool, directory.bytes.length) {
+    crashes? Trap
+{
+    let outcome: |receiver|::Invocation = match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable work_slabs.product_pool, directory.bytes.length) {
         true -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity),
         false ->
             match |core|::drive(
@@ -772,7 +795,8 @@ machine hosted<'bytes, 'members>(
                 |core|::Progress::Finished { result } -> result,
                 |core|::Progress::Grow { .. } -> |core|::stop(execution, interp_vm, session_buffers, |receiver|::Invocation::Capacity)
             }
-    }
+    };
+    outcome
 }
 
 public data CheckedPages {
@@ -797,15 +821,16 @@ public machine check_batch(
 ) -> CheckedPages
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let batch_sources: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
-    transition {
+    let outcome: CheckedPages = match {
         index >= batch_sources.length -> CheckedPages::Refused,
         _ ->
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, batch_sources[index].slot) {
                 |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(
+                    match !populate_deps(
                             library,
                             library_buffers,
                             library_bytes,
@@ -843,7 +868,8 @@ public machine check_batch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine check_entry(
@@ -863,15 +889,16 @@ public machine check_entry(
 ) -> CheckedPages
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let batch_sources: @[|bundle|::Source] = |db|::as_slice::<|bundle|::Source>(@library_buffers.batch_sources);
-    transition {
+    let outcome: CheckedPages = match {
         index >= batch_sources.length -> CheckedPages::Refused,
         _ ->
             match |hosted_pages|::installed(library, library_buffers, library_bytes, index, batch_sources[index].slot) {
                 |hosted_pages|::Pinned::Unavailable -> CheckedPages::Refused,
                 |hosted_pages|::Pinned::Verified { directory } -> {
-                    transition !populate_deps(
+                    match !populate_deps(
                             library,
                             library_buffers,
                             library_bytes,
@@ -910,5 +937,6 @@ public machine check_entry(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

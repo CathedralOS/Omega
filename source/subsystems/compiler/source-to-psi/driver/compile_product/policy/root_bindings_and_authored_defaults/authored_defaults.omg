@@ -27,10 +27,11 @@ public machine admit_authored_default(
     choice: @|choices|::ProviderSelection,
     admitted: @[|choices|::ProviderSelection]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let subject: |choices|::ProviderSelectionIdentity = choice.subject.identity;
     let provider: |choices|::ProviderSelectionIdentity = choice.provider_type;
-    transition {
+    let outcome: u8 = match {
         !statement.is_call_statement || !statement.target_is_select_provider || statement.target_resolved_to_machine -> DEFAULT_NOT_SELECT_PROVIDER_CALL,
         statement.static_argument_count != 2 -> DEFAULT_WRONG_STATIC_ARITY,
         statement.value_argument_count != 1 || choice.composition_mode != |vocabulary|::COMP_MODE_FUSED -> DEFAULT_EXPLICIT_COMPOSITION_MODE,
@@ -39,12 +40,14 @@ public machine admit_authored_default(
         choice.subject.kind != |choices|::SUBJ_BOUNDARY_TRAIT && choice.subject.kind != |choices|::SUBJ_BOUNDARY_REQUIREMENT -> DEFAULT_UNRESOLVED_OPERAND,
         !|symbols|::symbol_handle_is_valid(subject.symbol) || !|symbols|::symbol_handle_is_valid(provider.symbol) -> DEFAULT_UNRESOLVED_OPERAND,
         _ -> check_prior(admitted, subject.symbol.raw, provider.symbol.raw, 0)
-    }
+    };
+    outcome
 
     machine applied(
         operand: |choices|::ProviderSelectionIdentity
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         operand.applied || operand.has_application_identity || |choices|::provider_application_id_is_valid(operand.application)
     }
 
@@ -56,7 +59,8 @@ public machine admit_authored_default(
     ) -> u8
         reaches none
         requires index <= admitted.length
-        terminates by admitted.length - index {
+        terminates by admitted.length - index
+    {
         transition {
             index == admitted.length -> DEFAULT_OK,
             admitted[index].subject.identity.symbol.raw == subject && admitted[index].provider_type.symbol.raw != provider -> DEFAULT_CONFLICTING_PROVIDERS,

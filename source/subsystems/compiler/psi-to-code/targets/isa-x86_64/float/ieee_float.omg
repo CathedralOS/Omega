@@ -13,14 +13,14 @@ machine encode_mxcsr_rsp_displacement(
     reg_field: u8,
     byte_offset: u32
 ) -> MxcsrEncoded {
-    transition byte_offset == 0u32 {
+    let outcome: MxcsrEncoded = match byte_offset == 0u32 {
         true -> MxcsrEncoded {
                 ok: true,
                 len: 4u8,
                 bytes: [15u8, 174u8, reg_field | 4u8, 36u8, 0u8, 0u8, 0u8, 0u8]
             },
         _ -> {
-            transition byte_offset <= 127u32 {
+            match byte_offset <= 127u32 {
                 true -> MxcsrEncoded {
                         ok: true,
                         len: 5u8,
@@ -36,7 +36,7 @@ machine encode_mxcsr_rsp_displacement(
                         ]
                     },
                 _ -> {
-                    transition byte_offset <= 2147483647u32 {
+                    match byte_offset <= 2147483647u32 {
                         true -> {
                             let d0: u8 = (byte_offset & 255u32) as u8;
                             let d1: u8 = ((byte_offset >> 8u32) & 255u32) as u8;
@@ -57,7 +57,8 @@ machine encode_mxcsr_rsp_displacement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_stmxcsr_rsp_displacement(

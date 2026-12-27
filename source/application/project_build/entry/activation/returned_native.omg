@@ -44,8 +44,9 @@ public data ExecutedBuffersOutcome {
 
 public machine allocate_buffers(
 ) -> ExecutedBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<|sites|::Selection>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ExecutedBuffersOutcome = match |db|::allocate::<|sites|::Selection>(0u64) {
         |db|::CreateOutcome::<|sites|::Selection>::Failed -> ExecutedBuffersOutcome::Failed,
         |db|::CreateOutcome::<|sites|::Selection>::Ok { buffer as formations } ->
             match |db|::allocate::<Binding>(0u64) {
@@ -70,13 +71,15 @@ public machine allocate_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_buffers(
     buffers: ExecutedBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { formations, rows, pool_bytes } = move buffers;
     |db|::release::<u8>(move pool_bytes);
     |db|::release::<Binding>(move rows);
@@ -124,7 +127,8 @@ public machine clear(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 )
-    reaches none {
+    reaches none
+{
     output.owner = |tickets|::Owner { .. };
     output.formation_count = 0;
     output.count = 0;
@@ -149,7 +153,8 @@ public machine retain(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear(output, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.native_count;
@@ -159,7 +164,7 @@ public machine retain(
     let selections_view: @[|sites|::Selection] = |sites|::selections_slice(site_bufs);
     let locators_view: @[|requests|::Locator] = |sites|::locators_slice(site_bufs);
     let site_pool_view: @[u8] = |sites|::pool_bytes_slice(site_bufs);
-    transition {
+    let outcome: bool8 = match {
         count == 0 && bindings.count == 0 && host.native_sites == 0 -> used == 0,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
@@ -186,7 +191,8 @@ public machine retain(
             output.count = count;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Native pairs can be interleaved with providers and services. Their
@@ -204,14 +210,15 @@ machine preserve(
 ) -> bool8
     requires cursor <= pairs.length
     reaches |vm|::OsPageMemory
-    terminates by pairs.length - cursor {
-    transition {
+    terminates by pairs.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == pairs.length -> next == bindings.count,
         _ -> {
             let pair: |tickets|::Pair = pairs[cursor];
-            transition pair.selection {
+            match pair.selection {
                 |tickets|::Selection::Native { index, kind } -> {
-                    transition {
+                    match {
                         index != next || next >= bindings.count || next >= selections.length -> false,
                         !preserve_selection(pair, kind, bindings_names, selections[next], output_names, out_formations, next) -> false,
                         _ -> preserve(pairs, bindings, bindings_names, selections, output, output_names, out_formations, cursor + 1, next + 1)
@@ -220,7 +227,8 @@ machine preserve(
                 _ -> preserve(pairs, bindings, bindings_names, selections, output, output_names, out_formations, cursor + 1, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine preserve_selection(
@@ -232,7 +240,8 @@ machine preserve_selection(
     out_formations: @mutable |db|::DynamicBuffer<|sites|::Selection>,
     next: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable selection: |sites|::Selection = initial_selection;
     let declaration: |sites|::Declaration = selection.declaration;
     let author: u64 = declaration.selecting_machine.source_id as u64;
@@ -249,7 +258,7 @@ machine preserve_selection(
         |native|::Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
         _ -> 0
     };
-    transition {
+    let outcome: bool8 = match {
         selection.preparation == 0 || selection.storage == 0 || kind != expected || selection.locator in |native|::Locator::Invalid -> false,
         name == 0 || declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> false,
         author != declaration.operand.source_span.source_id || first >= end || end > declaration.operand.source_span.span.start -> false,
@@ -263,7 +272,8 @@ machine preserve_selection(
             selection.declaration.operand.subject.name = name;
             |db|::push_in_place::<|sites|::Selection>(out_formations, selection)
         }
-    }
+    };
+    outcome
 }
 
 // Many executions can select the same declaration. Each consumes its own
@@ -280,14 +290,15 @@ machine collect(
 ) -> bool8
     requires cursor <= rows.length
     reaches |vm|::OsPageMemory
-    terminates by rows.length - cursor {
-    transition {
+    terminates by rows.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == rows.length -> start == pool.length,
         cursor >= locators.length -> false,
         _ -> {
             let row: |tickets|::Native = rows[cursor];
             let index: u64 = row.index;
-            transition {
+            match {
                 index >= bindings.count || index >= formations.length -> false,
                 row.target >= |catalog|::TARGET_COUNT || row.locator_id != cursor + 1 -> false,
                 _ -> {
@@ -314,7 +325,7 @@ machine collect(
                         target: row.target,
                         locator: locator
                     };
-                    transition {
+                    match {
                         declaration.occurrence == 0 || declaration.operand.subject.name == 0 || declaration.operand.provider.name != 0 -> false,
                         !valid || next > pool.length || out_rows.length != cursor -> false,
                         !|db|::push_in_place::<Binding>(out_rows, binding_row) -> false,
@@ -323,7 +334,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A span into a different commit can be in bounds for the entire pool.
@@ -335,7 +347,7 @@ machine valid_import(
     pool: @[u8],
     start: u64
 ) -> bool8 {
-    transition published {
+    let outcome: bool8 = match published {
         |native|::Locator::Import { object_length, symbol_length, version_length } -> {
             let left: |decoder|::LocatorSpan = value.part0;
             let right: |decoder|::LocatorSpan = value.part1;
@@ -345,7 +357,7 @@ machine valid_import(
                 true -> value.syscall_number,
                 false -> value.ordinal as u64
             };
-            transition {
+            match {
                 value.status != |decoder|::LOC_OK || (left.len != 0 && left.offset != start) -> false,
                 right.len != 0 && right.offset != start +| left.len -> false,
                 count.len != 0 && count.offset != start +| left.len +| right.len -> false,
@@ -366,7 +378,8 @@ machine valid_import(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine valid_export(
@@ -376,13 +389,13 @@ machine valid_export(
     start: u64,
     end: u64
 ) -> bool8 {
-    transition published {
+    let outcome: bool8 = match published {
         |native|::Locator::Export { symbol_length, version_length, section_length } -> {
             let left: |decoder|::LocatorSpan = value.symbol;
             let right: |decoder|::LocatorSpan = value.version;
             let count: |decoder|::LocatorSpan = value.section;
             let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: symbol_length, w1: version_length, w2: section_length };
-            transition {
+            match {
                 value.status != |decoder|::LOC_OK || end < start || end - start != symbol_length +| version_length +| section_length -> false,
                 left.len != 0 && left.offset != start -> false,
                 right.len != 0 && right.offset != start +| symbol_length -> false,
@@ -403,13 +416,14 @@ machine valid_export(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine target_family(
     target: u8
 ) -> u8 {
-    match target {
+    transition target {
         |catalog|::TARGET_WINDOWS_X86_64 -> |decoder|::TARGET_FAMILY_PE,
         |catalog|::TARGET_WINDOWS_ARM64 -> |decoder|::TARGET_FAMILY_PE,
         |catalog|::TARGET_UEFI_X86_64 -> |decoder|::TARGET_FAMILY_PE,
@@ -437,18 +451,19 @@ machine collect_target_exports(
     count: @mutable u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: Binding = rows[index];
-            transition row.target == target {
+            match row.target == target {
                 false -> collect_target_exports(rows, target, exports, index + 1u64, count),
                 true ->
                     match row.locator {
                         |requests|::Locator::Export { value,.. } -> {
                             let at: u64 = $count;
-                            transition at >= exports.length {
+                            match at >= exports.length {
                                 true -> false,
                                 false -> {
                                     exports[at] = value;
@@ -461,7 +476,8 @@ machine collect_target_exports(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 const EXPORTS_CHECK_SMALL: u64 = 8u64;
@@ -476,9 +492,10 @@ machine validate_exports_in(
     is_shared_library: bool8,
     exports: @mutable [|decoder|::DecodedExportLocator]
 ) -> u8
-    requires count <= rows.length && used <= pool_bytes.length {
+    requires count <= rows.length && used <= pool_bytes.length
+{
     mutable export_count: u64 = 0u64;
-    transition !collect_target_exports(@rows[..count], target, exports, 0u64, @mutable export_count) {
+    let outcome: u8 = match !collect_target_exports(@rows[..count], target, exports, 0u64, @mutable export_count) {
         true -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
         false ->
             match export_count == 0u64 {
@@ -490,7 +507,8 @@ machine validate_exports_in(
                             |decoder|::validate_foreign_export_table(@pool_bytes[..used], target_family(target), is_shared_library, @exports[..export_count]).status
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_exports_small(
@@ -501,7 +519,8 @@ machine validate_exports_small(
     target: u8,
     is_shared_library: bool8
 ) -> u8
-    requires count <= rows.length && used <= pool_bytes.length {
+    requires count <= rows.length && used <= pool_bytes.length
+{
     mutable exports: [|decoder|::DecodedExportLocator; EXPORTS_CHECK_SMALL];
     validate_exports_in(rows, pool_bytes, count, used, target, is_shared_library, @mutable exports[..])
 }
@@ -514,7 +533,8 @@ machine validate_exports_medium(
     target: u8,
     is_shared_library: bool8
 ) -> u8
-    requires count <= rows.length && used <= pool_bytes.length {
+    requires count <= rows.length && used <= pool_bytes.length
+{
     mutable exports: [|decoder|::DecodedExportLocator; EXPORTS_CHECK_MEDIUM];
     validate_exports_in(rows, pool_bytes, count, used, target, is_shared_library, @mutable exports[..])
 }
@@ -528,8 +548,9 @@ machine validate_exports_large(
     is_shared_library: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    requires count <= rows.length && used <= pool_bytes.length {
-    transition |db|::allocate_zeroed::<|decoder|::DecodedExportLocator>(count) {
+    requires count <= rows.length && used <= pool_bytes.length
+{
+    let outcome: u8 = match |db|::allocate_zeroed::<|decoder|::DecodedExportLocator>(count) {
         |db|::CreateOutcome::<|decoder|::DecodedExportLocator>::Failed -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
         |db|::CreateOutcome::<|decoder|::DecodedExportLocator>::Ok { buffer as owned_exports } -> {
             mutable exports: |db|::DynamicBuffer<|decoder|::DecodedExportLocator> = move owned_exports;
@@ -545,7 +566,8 @@ machine validate_exports_large(
             |db|::release::<|decoder|::DecodedExportLocator>(move exports);
             status
         }
-    }
+    };
+    outcome
 }
 
 // Validate every foreign export binding selected for `target` against the
@@ -556,7 +578,8 @@ public machine validate_exports(
     target: u8,
     is_shared_library: bool8
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = native.count;
     let used: u64 = native.pool.used;
     let rows_view: @[Binding] = |db|::as_slice::<Binding>(@native_bufs.rows);

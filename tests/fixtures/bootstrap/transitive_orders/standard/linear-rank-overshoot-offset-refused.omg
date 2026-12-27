@@ -13,5 +13,5 @@ machine a(n: u64) -> u64
     }
 }
 public machine main() -> u8 reaches none {
-    transition a(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match a(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

@@ -24,7 +24,7 @@ machine case_destination_type(
 ) -> u32 {
     let actual: u32 = |queries|::get_expr_type(typed, handle);
     let index: u64 = handle.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
             actual,
         actual == |tside|::TYPE_UNTYPED_FLOAT && (expected == |tside|::TYPE_F32 || expected == |tside|::TYPE_F64) && |exprs|::expr_kind(@tables.expressions, index - 1) == |exprs|::EXPR_FLOAT -> {
@@ -55,7 +55,7 @@ machine case_destination_type(
             let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
             let variant: u32 = |rside|::expr_syms_get(resolved, index - 1);
             let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
-            transition {
+            match {
                 owner == 0 || owner > resolved.type_parameters.length || arity != |rside|::type_parameters_get(resolved, owner - 1).count -> actual,
                 owner != |tside|::type_data_a(@typed.pool, actual) as u64 -> actual,
                 arity == 0 && |rside|::data_lifetime_count_get(resolved, owner - 1) == 0 -> actual,
@@ -75,7 +75,7 @@ machine case_destination_type(
                                 && ((variant as u64) == owner || |tside|::case_matches_subject(typed, variant, expected)),
                         _ -> false
                     };
-                    transition implicit {
+                    match implicit {
                         true -> {
                             |tside|::expr_types_set(typed, index - 1, expected);
                             expected
@@ -85,7 +85,8 @@ machine case_destination_type(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Selection validated the entire chain before this pass writes any types.
     // Commit a block before following its tail so no caller frame is retained.
@@ -100,7 +101,7 @@ machine case_destination_type(
         terminates by remaining
     {
         let index: u64 = handle.arena_index as u64;
-        transition {
+        let outcome: u32 = match {
             index == 0 || index > typed.expr_types.length || remaining == 0 -> |tside|::TYPE_NONE,
             _ ->
                 match |queries|::truth_source(tables, resolved, handle, typed) {
@@ -114,7 +115,8 @@ machine case_destination_type(
                         land_fresh_truth(tables, resolved, tail, expected, remaining - 1, typed)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine empty_case(
@@ -123,10 +125,11 @@ machine case_destination_type(
         expected: u32
     ) -> bool8 {
         let index: u64 = variant as u64;
-        transition index > 0 && index <= typed.variant_arity.length {
+        let outcome: bool8 = match index > 0 && index <= typed.variant_arity.length {
             true -> |tside|::variant_arity_get(typed, index - 1) == 0 && |tside|::case_matches_subject(typed, variant, expected),
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -168,7 +171,7 @@ machine borrowed_literal_type(
             },
         _ -> 0
     };
-    transition {
+    let outcome: u32 = match {
         child == 0 || child > tables.expressions.count || child > tables.expressions.nodes.length || child > typed.expr_types.length -> actual,
         |tside|::type_kind(@typed.pool, referent) != |tside|::TY_KIND_ARRAY -> actual,
         _ ->
@@ -185,7 +188,8 @@ machine borrowed_literal_type(
                 },
                 _ -> actual
             }
-    }
+    };
+    outcome
 }
 
 // construction_destinations.rs and typing_queries/literals.rs land the
@@ -201,7 +205,7 @@ machine destination_type(
     let actual: u32 = case_destination_type(tables, resolved, handle, expected, typed);
     let index: u64 = handle.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, expected);
-    transition {
+    let outcome: u32 = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length -> actual,
         kind == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, expected) == |tside|::REF_ACCESS_SHARED ->
             borrowed_literal_type(tables, resolved, index - 1, expected, actual, typed),
@@ -242,7 +246,8 @@ machine destination_type(
                 _ -> actual
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep the expression that failed a receiving-type check, including an
@@ -257,7 +262,7 @@ machine reject_destination(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let index: u64 = handle.arena_index as u64;
-    transition {
+    match {
         !|tside|::is_ok(typed) -> {},
         index == 0 || index > expressions.count || index > expressions.spans.length ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, expected, actual),
@@ -282,7 +287,7 @@ machine reject_destination(
                 _ -> destination
             };
         }
-    }
+    };
 }
 
 // construction_destinations.rs::land_destination gives each array element
@@ -308,7 +313,7 @@ machine array_destination_type(
         |tside|::FixedArrayLength::Literal { value } -> value,
         _ -> 0
     };
-    transition {
+    let outcome: u32 = match {
         (!is_slice && !(length in |tside|::FixedArrayLength::Literal)) || |tside|::type_kind(@typed.pool, element) == 0 -> |tside|::expr_types_get(typed, slot),
         !is_slice && extent != count && slot < tables.expressions.spans.length && |tside|::is_ok(typed) -> {
             let actual: u32 = |tside|::expr_types_get(typed, slot);
@@ -345,7 +350,8 @@ machine array_destination_type(
                 false -> |tside|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         tables: @|trees|::SyntaxTreeTables,
@@ -361,7 +367,7 @@ machine array_destination_type(
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
         terminates by count - offset
     {
-        transition offset < count && |tside|::is_ok(typed) {
+        match offset < count && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 let index: u64 = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset).arena_index as u64;
@@ -417,7 +423,7 @@ machine array_destination_type(
                 };
                 walk(tables, resolved, base, count, offset + 1, element, integer, publish, typed)
             }
-        }
+        };
     }
 }
 
@@ -438,21 +444,22 @@ machine integer_fits(
     value: |numbers|::IntegerLiteral,
     integer: |carrier|::FixedInteger
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         value.is_large -> false,
         !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
         _ -> {
             let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
             signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
         }
-    }
+    };
+    outcome
 }
 
 machine integer_literal_type(
     literal: |numbers|::IntegerLiteral,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    transition !literal.has_landing {
+    let outcome: u32 = match !literal.has_landing {
         true -> |tside|::TYPE_UNTYPED_INT,
         false -> {
             let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
@@ -464,17 +471,19 @@ machine integer_literal_type(
                 _ -> |tside|::TYPE_UNTYPED_INT
             }
         }
-    }
+    };
+    outcome
 }
 
 machine deref_once_if_ref(
     pool: @|tside|::TypePool,
     type_id: u32
 ) -> u32 {
-    transition |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
+    let outcome: u32 = match |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
         true -> |tside|::type_data_a(pool, type_id),
         false -> type_id
-    }
+    };
+    outcome
 }
 
 // constructor_applications::retain_borrow_type uses the selected slice as
@@ -488,17 +497,17 @@ machine borrow_referent(
 ) -> u32 {
     let result: u32 = |queries|::get_expr_type(typed, target);
     let index: u64 = target.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> result,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Indexed { expression } -> {
-                    transition is_range(@tables.expressions, expression.index) {
+                    match is_range(@tables.expressions, expression.index) {
                         false -> result,
                         true -> {
                             let parent: u32 = |queries|::get_expr_type(typed, expression.collection);
                             let mode: u32 = |tside|::type_data_b(@typed.pool, parent);
-                            transition |tside|::type_kind(@typed.pool, parent) == |tside|::TY_KIND_REFERENCE && (mode >(|semantics|::REF_WRITE_ONLY as u32)
+                            match |tside|::type_kind(@typed.pool, parent) == |tside|::TY_KIND_REFERENCE && (mode >(|semantics|::REF_WRITE_ONLY as u32)
                                     || !|semantics|::ref_access_forms(mode as u8, access)) {
                                 true -> {
                                     |tside|::record_refusal(
@@ -518,17 +527,19 @@ machine borrow_referent(
                 },
                 _ -> result
             }
-    }
+    };
+    outcome
 
     machine is_range(
         expressions: @|exprs|::ExpressionTable,
         selector: |rel|::PageHandle
     ) -> bool8 {
         let id: u64 = selector.arena_index as u64;
-        transition id > 0 && id <= expressions.count && id <= expressions.nodes.length {
+        let outcome: bool8 = match id > 0 && id <= expressions.count && id <= expressions.nodes.length {
             true -> |exprs|::expr_kind(expressions, id - 1) == |exprs|::EXPR_RANGE,
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -544,7 +555,7 @@ machine indexed_type(
     let collection: u32 = deref_once_if_ref(@typed.pool, |queries|::get_expr_type(typed, expression.collection));
     let kind: u8 = |tside|::type_kind(@typed.pool, collection);
     let index: u64 = expression.index.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         kind != |tside|::TY_KIND_SLICE && kind != |tside|::TY_KIND_ARRAY -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_INDEXABLE, start, end, 0, collection);
             |tside|::TYPE_NONE
@@ -556,11 +567,11 @@ machine indexed_type(
         _ -> {
             let element: u32 = |tside|::type_data_a(@typed.pool, collection);
             let selector: u32 = |queries|::get_expr_type(typed, expression.index);
-            transition |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Range { expression as range } -> {
                     endpoint(tables, range.start, typed);
                     endpoint(tables, range.end, typed);
-                    transition |tside|::is_ok(typed) {
+                    match |tside|::is_ok(typed) {
                         true -> shared_slice(element, typed),
                         false -> |tside|::TYPE_NONE
                     }
@@ -589,7 +600,8 @@ machine indexed_type(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // collection_window supplies u64 as the literal destination. A named
     // fixed integer retains its own type until exact_collection_count.
@@ -599,7 +611,7 @@ machine indexed_type(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
         let id: u64 = handle.arena_index as u64;
-        transition {
+        match {
             id == 0 || !|tside|::is_ok(typed) -> {},
             id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length || handle.generation != tables.text.sources[0].generation ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -638,7 +650,7 @@ machine indexed_type(
                         }
                 };
             }
-        }
+        };
     }
 }
 
@@ -649,7 +661,7 @@ machine unify_array_elements(
 ) -> u32 {
     let count: u64 = elements.count as u64;
     let first: u64 = elements.start.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         // An empty literal needs the receiving element type.
         count == 0 -> |tside|::TYPE_NONE,
         first == 0 || first > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - (first - 1) || first - 1 + count > tables.expressions.handle_count as u64 -> {
@@ -660,12 +672,13 @@ machine unify_array_elements(
             let base: u64 = first - 1;
             let first_type: u32 = |queries|::get_expr_type(typed, |exprs|::expr_expression_handles_get(@tables.expressions, base));
             let element_type: u32 = unify_remaining(tables, base, 1, count, first_type, typed);
-            transition |tside|::is_ok(typed) {
+            match |tside|::is_ok(typed) {
                 true -> |tside|::intern_array(@mutable typed.pool, element_type, |tside|::FixedArrayLength::Literal { value: count }),
                 false -> |tside|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 
     machine unify_remaining(
         tables: @|trees|::SyntaxTreeTables,
@@ -678,7 +691,7 @@ machine unify_array_elements(
         requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
         terminates by count - offset
     {
-        transition offset < count && |tside|::is_ok(typed) {
+        let outcome: u32 = match offset < count && |tside|::is_ok(typed) {
             true -> {
                 let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, base + offset);
                 let actual: u32 = |queries|::get_expr_type(typed, handle);
@@ -692,6 +705,7 @@ machine unify_array_elements(
                 }
             },
             false -> element_type
-        }
+        };
+        outcome
     }
 }

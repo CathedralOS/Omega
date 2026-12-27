@@ -46,19 +46,20 @@ public machine read(
     output: @mutable |db|::DynamicBuffer<u8>,
     start: u64
 ) -> Result
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let table: Record = child(semantic, identities, records, home, "table");
     let field: Record = child(semantic, identities, records, home, "field");
     mutable parameter: Description;
     mutable member: Description;
     parameter.next = start;
-    transition {
+    let outcome: Result = match {
         start > output.length || !arity(records, home.type_id, 2) -> Result::Invalid,
         !arity(records, table.type_id, 6) || !arity(records, field.type_id, 11) -> Result::Invalid,
         !describe(semantic, identities, records, vm, home.root_id, table, true, output, @mutable parameter, 0, 6) -> Result::Invalid,
         _ -> {
             member.next = parameter.next;
-            transition describe(semantic, identities, records, vm, home.root_id, field, false, output, @mutable member, 0, 11) {
+            match describe(semantic, identities, records, vm, home.root_id, field, false, output, @mutable member, 0, 11) {
                 false -> Result::Invalid,
                 true -> {
                     let value: |source|::FunctionFieldBinding = |source|::FunctionFieldBinding {
@@ -88,7 +89,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact arity and a lookup of each distinct required name together rule
@@ -109,9 +111,9 @@ machine child(
     home: |storage|::PlaceBinding,
     name: @[u8]
 ) -> Record {
-    transition |catalog|::find_field(semantic, identities, records, home.type_id, name) {
+    let outcome: Record = match |catalog|::find_field(semantic, identities, records, home.type_id, name) {
         |catalog|::NamedField::Found { value } -> {
-            transition {
+            match {
                 value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || value.header.has_inline_carrier -> Record { .. },
                 _ ->
                     match value.field_type {
@@ -125,14 +127,15 @@ machine child(
             }
         },
         _ -> Record { .. }
-    }
+    };
+    outcome
 }
 
 machine name(
     parameter: bool8,
     slot: u64
 ) -> @[u8] {
-    transition parameter {
+    let outcome: @[u8] = match parameter {
         true ->
             match slot {
                 0 -> "requirement_identity",
@@ -158,7 +161,8 @@ machine name(
                 10 -> "source_revision",
                 _ -> ""
             }
-    }
+    };
+    outcome
 }
 
 machine describe(
@@ -176,8 +180,9 @@ machine describe(
 ) -> bool8
     requires slot <= count
     reaches |os_vm|::OsPageMemory
-    terminates by count - slot {
-    transition {
+    terminates by count - slot
+{
+    let outcome: bool8 = match {
         slot == count -> {
             let role: u8 = match parameter {
                 true -> |queries|::DESCRIPTION_ROLE_PARAMETER,
@@ -192,7 +197,7 @@ machine describe(
                     let path: |storage|::PathKey = |storage|::path_append(owner.path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
                     let kind: u8 = |results|::shape(@value);
                     result.layout[slot] = |queries|::RecordFieldExpectation { field_slot_index: slot as u8, field_shape: kind };
-                    transition {
+                    match {
                         value.header.identity == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
                         !observe(semantic, vm, root, path, kind, output, result, slot) -> false,
                         _ -> describe(semantic, identities, records, vm, root, owner, parameter, output, result, slot + 1, count)
@@ -200,7 +205,8 @@ machine describe(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine observe(
@@ -213,15 +219,16 @@ machine observe(
     result: @mutable Description,
     slot: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         slot >= result.members.length -> false,
         kind == |queries|::VALUE_SHAPE_BYTES -> {
             let view: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, path);
             let binding: |storage|::PlaceBinding = view.binding;
             let start: u64 = result.next;
             let end: u64 = start +| binding.len;
-            transition {
+            match {
                 !view.found || binding.len > binding.cap -> false,
                 binding.access != |tags|::ACCESS_SHARED_BORROW && binding.access != |tags|::ACCESS_OWNED -> false,
                 end < start || end - start != binding.len -> false,
@@ -235,7 +242,7 @@ machine observe(
                             copy(|storage|::committed_arena(vm), binding, out_slice, start),
                         _ -> false
                     };
-                    transition ok {
+                    match ok {
                         false -> false,
                         true -> {
                             result.members[slot].span = |source|::ByteSpan { start: start, len: binding.len };
@@ -249,7 +256,7 @@ machine observe(
         _ -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
             let scalar: |values|::ScalarVal = cell.val;
-            transition {
+            match {
                 !cell.found -> false,
                 kind == |queries|::VALUE_SHAPE_WORD && |arguments|::unsigned(scalar) -> {
                     result.members[slot].word = scalar.lo;
@@ -262,7 +269,8 @@ machine observe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy(
@@ -306,7 +314,8 @@ machine packed(
     index: u64
 ) -> bool8
     requires index <= spans.length
-    terminates by spans.length - index {
+    terminates by spans.length - index
+{
     transition {
         index == spans.length -> start == end,
         spans[index].start != start || start > end || spans[index].len > end - start -> false,

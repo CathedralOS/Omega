@@ -29,10 +29,10 @@ machine build_identities(
         && input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS && input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
         && input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
         && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS;
-    transition d1_pools_ok && input.machine_count <= |canon|::CANONICAL_MAX_MACHINES && input.param_count <= |canon|::CANONICAL_MAX_PARAMS && input.op_count <= |canon|::CANONICAL_MAX_OPS
-            && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-            && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
-            && input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS {
+    let outcome: bool8 = match d1_pools_ok && input.machine_count <= |canon|::CANONICAL_MAX_MACHINES && input.param_count <= |canon|::CANONICAL_MAX_PARAMS
+            && input.op_count <= |canon|::CANONICAL_MAX_OPS && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.name_len <= |canon|::CANONICAL_MAX_NAMES
+            && input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES && input.structural_field_count <= |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS
+            && input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES && input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS {
         true ->
             match |structural_identities|::walk_structural_types(input, scratch, 0u64, 0u64, 0u64) && |structural_identities|::walk_structural_referents(
                     input,
@@ -50,7 +50,8 @@ machine build_identities(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine build_domain_and_service_identities(
@@ -61,8 +62,9 @@ machine build_domain_and_service_identities(
     requires input.name_len <= |canon|::CANONICAL_MAX_NAMES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
-    transition input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
+    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+{
+    let outcome: bool8 = match input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS
             && input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES && input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.service_parent_count <= |canon|::CANONICAL_MAX_SERVICE_PARENTS
             && input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH {
         true ->
@@ -72,7 +74,8 @@ machine build_domain_and_service_identities(
                 false -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine build_boundary_and_reach_identities(
@@ -85,8 +88,9 @@ machine build_boundary_and_reach_identities(
     requires input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
-    transition input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
+    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+{
+    let outcome: bool8 = match input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER
             && input.boundary_scalar_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && input.boundary_struct_param_count <= |canon|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
             && input.boundary_require_count <= |canon|::CANONICAL_MAX_BOUNDARY_REQUIRES && input.boundary_service_id_count <= |canon|::CANONICAL_MAX_BOUNDARY_SERVICE_IDS
             && input.root_reach_dep_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEPS && input.root_reach_dep_bound_count <= |canon|::CANONICAL_MAX_ROOT_REACH_DEP_BOUNDS {
@@ -103,7 +107,8 @@ machine build_boundary_and_reach_identities(
             )
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine walk_machines(
@@ -120,8 +125,9 @@ machine walk_machines(
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
     requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-    terminates by input.machine_count - machine_index {
-    transition machine_index == input.machine_count {
+    terminates by input.machine_count - machine_index
+{
+    let outcome: bool8 = match machine_index == input.machine_count {
         true -> true,
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
@@ -153,7 +159,7 @@ machine walk_machines(
                     spec.result.id == 0u64 && spec.result_place_id != 0u64 && res_type_slot < input.structural_type_count && |decl_tags|::decode_multiplicity_tag(spec.result_multiplicity).status == |decl_err|::CODEC_OK,
                 _ -> false
             };
-            transition {
+            match {
                 |machine_decl|::is_zero_digest(@spec.package_key) -> false,
                 !att_ok || !d1_slices_ok || !res_meta_ok -> false,
                 spec.id != machine_index + 1u64 || spec.name_len == 0u64 || spec.name_start > input.name_len || spec.name_len > input.name_len - spec.name_start ->
@@ -192,12 +198,13 @@ machine walk_machines(
                         true -> 1,
                         false -> 0
                     };
-                    transition identified && res_idx != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 {
+                    match identified && res_idx != 0u32 && (spec.promises.crash_mask & 252u8) == 0u8 {
                         true -> walk_machines(input, scratch, machine_index + 1u64, text_a, text_b, text_c),
                         _ -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

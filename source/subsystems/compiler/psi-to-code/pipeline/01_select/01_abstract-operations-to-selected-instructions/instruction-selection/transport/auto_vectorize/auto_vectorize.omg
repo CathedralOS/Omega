@@ -156,7 +156,7 @@ public machine element_domain_info(
         vector_lanes: 0u64,
         index_shift: 0u8
     };
-    match domain_kind == DOMAIN_FLOAT32 {
+    let outcome: ElementDomainInfo = match domain_kind == DOMAIN_FLOAT32 {
         true ->
             match elem_size == 4u8 {
                 true -> ElementDomainInfo {
@@ -203,14 +203,15 @@ public machine element_domain_info(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_vector_binary_op(
     scalar_op: u8,
     elem_size: u8
 ) -> u8 {
-    match scalar_op == SCALAR_OP_ADD {
+    let outcome: u8 = match scalar_op == SCALAR_OP_ADD {
         true ->
             match elem_size == 1u8 {
                 true -> VEC_OP_ADD_U8X16,
@@ -301,7 +302,8 @@ public machine classify_vector_binary_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `match_header_branch`.
@@ -320,7 +322,7 @@ public machine match_header_branch(
         body_block: 0u64,
         exit_block: 0u64
     };
-    match last_is_compare_i64 && cmp_lhs != cmp_rhs {
+    let outcome: HeaderBranchMatch = match last_is_compare_i64 && cmp_lhs != cmp_rhs {
         false -> none,
         true ->
             match term_kind == TERM_BRANCH_U64_LT {
@@ -356,7 +358,8 @@ public machine match_header_branch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine structural_param_is_exclusive(
@@ -371,7 +374,7 @@ public machine has_exclusive_structural_parameter(
     has_structural_contract: bool8,
     parameters: @[StructuralParamDesc]
 ) -> bool8 {
-    match has_structural_contract {
+    transition has_structural_contract {
         false -> false,
         true -> any_exclusive(parameters, 0u64)
     }
@@ -381,15 +384,17 @@ public machine has_exclusive_structural_parameter(
         param_index: u64
     ) -> bool8
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        transition param_index < params.length {
+        terminates by params.length - param_index
+    {
+        let outcome: bool8 = match param_index < params.length {
             false -> false,
             true ->
                 match structural_param_is_exclusive(params[param_index]) {
                     true -> true,
                     false -> any_exclusive(params, param_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -398,7 +403,7 @@ public machine plan_auto_vectorize_body_precheck(
     summary: BodyPrecheckSummary,
     vreg_count: u64
 ) -> BodyPrecheckPlan {
-    match summary.has_unit_stride_store && summary.has_unit_stride_load {
+    let outcome: BodyPrecheckPlan = match summary.has_unit_stride_store && summary.has_unit_stride_load {
         false -> BodyPrecheckPlan {
                 proceed: false,
                 const_vals_len: 0u64,
@@ -426,7 +431,8 @@ public machine plan_auto_vectorize_body_precheck(
                     false -> 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `proves_stage03_disjointness`.
@@ -437,7 +443,7 @@ public machine proves_stage03_disjointness(
     dst_place: u32,
     src_places: @[u32]
 ) -> bool8 {
-    match has_structural_contract && src_places.length > 0u64 {
+    let outcome: bool8 = match has_structural_contract && src_places.length > 0u64 {
         false -> false,
         true ->
             match contains_u32(src_places, dst_place, 0u64) {
@@ -448,7 +454,8 @@ public machine proves_stage03_disjointness(
                         true -> all_sources_declared(parameters, local_places, src_places, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine contains_u32(
         items: @[u32],
@@ -456,15 +463,17 @@ public machine proves_stage03_disjointness(
         item_index: u64
     ) -> bool8
         requires item_index <= items.length
-        terminates by items.length - item_index {
-        transition item_index < items.length {
+        terminates by items.length - item_index
+    {
+        let outcome: bool8 = match item_index < items.length {
             false -> false,
             true ->
                 match items[item_index] == target {
                     true -> true,
                     false -> contains_u32(items, target, item_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine dst_param_is_exclusive(
@@ -475,8 +484,9 @@ public machine proves_stage03_disjointness(
         matched_exclusive: bool8
     ) -> bool8
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        transition param_index < params.length {
+        terminates by params.length - param_index
+    {
+        let outcome: bool8 = match param_index < params.length {
             false -> found_any && matched_exclusive,
             true -> {
                 let param: StructuralParamDesc = params[param_index];
@@ -489,7 +499,8 @@ public machine proves_stage03_disjointness(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_declared_param(
@@ -498,15 +509,17 @@ public machine proves_stage03_disjointness(
         param_index: u64
     ) -> bool8
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        transition param_index < params.length {
+        terminates by params.length - param_index
+    {
+        let outcome: bool8 = match param_index < params.length {
             false -> false,
             true ->
                 match params[param_index].place_id == target_place {
                     true -> true,
                     false -> is_declared_param(params, target_place, param_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_sources_declared(
@@ -516,8 +529,9 @@ public machine proves_stage03_disjointness(
         src_index: u64
     ) -> bool8
         requires src_index <= sources.length
-        terminates by sources.length - src_index {
-        transition src_index < sources.length {
+        terminates by sources.length - src_index
+    {
+        let outcome: bool8 = match src_index < sources.length {
             false -> true,
             true -> {
                 let src_place: u32 = sources[src_index];
@@ -526,7 +540,8 @@ public machine proves_stage03_disjointness(
                     true -> all_sources_declared(params, locals, sources, src_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -535,7 +550,7 @@ machine record_predecessor_edge(
     source_block: u64,
     target_block: u64
 ) {
-    transition target_block < preds.length {
+    match target_block < preds.length {
         false -> {},
         true -> {
             let entry: BlockPredEntry = preds[target_block];
@@ -552,7 +567,7 @@ machine record_predecessor_edge(
                     }
             };
         }
-    }
+    };
 }
 
 // Mirrors `build_unique_predecessors`: O(B) single-pass predecessor summary.
@@ -561,7 +576,8 @@ public machine build_unique_predecessors(
     out_preds: @mutable [BlockPredEntry]
 )
     requires
-    blocks.length <= out_preds.length {
+    blocks.length <= out_preds.length
+{
     clear_preds(out_preds, blocks.length, 0u64);
     fill_preds(blocks, out_preds, 0u64);
 
@@ -571,14 +587,15 @@ public machine build_unique_predecessors(
         block_index: u64
     )
         requires limit <= preds.length && block_index <= limit
-        terminates by limit - block_index {
-        transition block_index < limit {
+        terminates by limit - block_index
+    {
+        match block_index < limit {
             false -> {},
             true -> {
                 preds[block_index] = BlockPredEntry { state: PRED_NONE, pred_block: 0u64 };
                 clear_preds(preds, limit, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_preds(
@@ -589,8 +606,9 @@ public machine build_unique_predecessors(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index {
-        transition block_index < blocks.length {
+        blocks.length - block_index
+    {
+        match block_index < blocks.length {
             false -> {},
             true -> {
                 let block: CfgBlockSummary = blocks[block_index];
@@ -609,7 +627,7 @@ public machine build_unique_predecessors(
                 };
                 fill_preds(blocks, preds, block_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -631,15 +649,17 @@ public machine trace_linear_loop_chain_slice(
         slot_index: u64
     ) -> bool8
         requires count <= chain.length && slot_index <= count
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        let outcome: bool8 = match slot_index < count {
             false -> false,
             true ->
                 match chain[slot_index] == target {
                     true -> true,
                     false -> chain_contains(chain, count, target, slot_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -652,11 +672,12 @@ public machine trace_linear_loop_chain_slice(
         count: u64
     ) -> LoopChainResult
         requires count <= chain.length
-        terminates by chain.length - count {
-        match cur_block == header {
+        terminates by chain.length - count
+    {
+        let outcome: LoopChainResult = match cur_block == header {
             true -> LoopChainResult { ok: count > 0u64, block_count: count },
             false -> {
-                transition count < chain.length && cur_block < blocks.length && cur_block < preds.length {
+                match count < chain.length && cur_block < blocks.length && cur_block < preds.length {
                     false -> LoopChainResult { ok: false, block_count: 0u64 },
                     true -> {
                         let pred: BlockPredEntry = preds[cur_block];
@@ -673,7 +694,8 @@ public machine trace_linear_loop_chain_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -695,7 +717,7 @@ public machine admit_vectorizable_loop_policy(
     };
     let reject: AutoVecPolicyResult = AutoVecPolicyResult { admitted: false, domain: reject_domain };
     let basic_ok: bool8 = policy.iv_updated_in_place && policy.has_single_store && policy.has_binary_op && !(policy.saw_float_op && policy.saw_int_op);
-    match basic_ok {
+    let outcome: AutoVecPolicyResult = match basic_ok {
         false -> reject,
         true -> {
             let domain_kind: u8 = match policy.saw_float_op {
@@ -715,7 +737,8 @@ public machine admit_vectorizable_loop_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine contains_reg(
         registers: @[u32],
@@ -725,15 +748,17 @@ public machine admit_vectorizable_loop_policy(
         requires reg_index <=
         registers.length
         terminates by
-        registers.length - reg_index {
-        transition reg_index < registers.length {
+        registers.length - reg_index
+    {
+        let outcome: bool8 = match reg_index < registers.length {
             false -> false,
             true ->
                 match registers[reg_index] == target {
                     true -> true,
                     false -> contains_reg(registers, target, reg_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -756,8 +781,9 @@ machine lower_bound_small_map_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: u64 = match (span_length == 0u64) {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -780,7 +806,8 @@ machine lower_bound_small_map_span(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_small_map_right_loop(
@@ -789,14 +816,15 @@ machine shift_small_map_right_loop(
     cursor_index: u64
 )
     requires cursor_index < entries.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index {
-    transition (cursor_index == insert_index) {
+    terminates by cursor_index - insert_index
+{
+    match (cursor_index == insert_index) {
         true -> {},
         false -> {
             entries[cursor_index] = entries[cursor_index - 1u64];
             shift_small_map_right_loop(entries, insert_index, cursor_index - 1u64)
         }
-    }
+    };
 }
 
 machine small_map_strictly_sorted(
@@ -805,8 +833,9 @@ machine small_map_strictly_sorted(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true ->
             match index == 0u64 {
@@ -817,7 +846,8 @@ machine small_map_strictly_sorted(
                         true -> small_map_strictly_sorted(entries, entry_count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slots_non_decreasing(
@@ -826,8 +856,9 @@ machine slots_non_decreasing(
     index: u64
 ) -> bool8
     requires slot_count <= slots.length && index <= slot_count
-    terminates by slot_count - index {
-    transition index < slot_count {
+    terminates by slot_count - index
+{
+    let outcome: bool8 = match index < slot_count {
         false -> true,
         true ->
             match index == 0u64 {
@@ -838,7 +869,8 @@ machine slots_non_decreasing(
                         true -> slots_non_decreasing(slots, slot_count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors sorted `SmallMap::insert` in `auto_vectorize.rs`.
@@ -849,8 +881,9 @@ public machine small_map_insert_sorted(
     value: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
-    match !small_map_strictly_sorted(@entries[..], entry_count, 0u64) {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match !small_map_strictly_sorted(@entries[..], entry_count, 0u64) {
         true -> entry_count,
         false ->
             match entry_count > 0u64 {
@@ -906,7 +939,8 @@ public machine small_map_insert_sorted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors sorted `SmallMap::get` in `auto_vectorize.rs`.
@@ -915,8 +949,9 @@ public machine small_map_get_sorted(
     entry_count: u64,
     key: u64
 ) -> SmallMapLookup
-    requires entry_count <= entries.length {
-    match !small_map_strictly_sorted(entries, entry_count, 0u64) {
+    requires entry_count <= entries.length
+{
+    let outcome: SmallMapLookup = match !small_map_strictly_sorted(entries, entry_count, 0u64) {
         true -> SmallMapLookup { found: false, value: 0u64 },
         false -> {
             let target_index: u64 = lower_bound_small_map_span(entries, entry_count, key, 0u64, entry_count);
@@ -925,7 +960,8 @@ public machine small_map_get_sorted(
                 false -> SmallMapLookup { found: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_sorted_slot_span(
@@ -936,8 +972,9 @@ machine find_sorted_slot_span(
     span_length: u64
 ) -> bool8
     requires slot_count <= slots.length && low_index <= slot_count && span_length <= slot_count - low_index
-    terminates by span_length {
-    transition (span_length == 0u64) {
+    terminates by span_length
+{
+    let outcome: bool8 = match (span_length == 0u64) {
         true -> false,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -966,7 +1003,8 @@ machine find_sorted_slot_span(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine slot_in_sorted_outside_slots(
@@ -974,11 +1012,13 @@ public machine slot_in_sorted_outside_slots(
     slot_count: u64,
     local_slot_id: u64
 ) -> bool8
-    requires slot_count <= outside_slots.length {
-    match !slots_non_decreasing(outside_slots, slot_count, 0u64) {
+    requires slot_count <= outside_slots.length
+{
+    let outcome: bool8 = match !slots_non_decreasing(outside_slots, slot_count, 0u64) {
         true -> true,
         false -> find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `auto_vectorize.rs::SmallMap`: inline-16 linear scan that promotes
@@ -993,14 +1033,16 @@ public data SmallOpenMapHeader [copy] {
 
 public machine small_open_map_header_empty(
 ) -> SmallOpenMapHeader
-    reaches none {
+    reaches none
+{
     SmallOpenMapHeader { entry_count: 0u64, use_slots: false }
 }
 
 public machine small_open_map_header_reset(
     header: @mutable SmallOpenMapHeader
 )
-    reaches none {
+    reaches none
+{
     header.entry_count = 0u64;
     header.use_slots = false;
 }
@@ -1008,7 +1050,8 @@ public machine small_open_map_header_reset(
 machine small_open_map_hash(
     key: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let low_half: u64 = key & 4294967295u64;
     let high_half: u64 = (key >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -1024,15 +1067,17 @@ machine small_open_map_linear_find_slice(
     requires limit <= entries.length
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
+    terminates by limit - entry_index
+{
+    let outcome: u64 = match entry_index == limit {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
             match entries[entry_index].key == key {
                 true -> entry_index,
                 false -> small_open_map_linear_find_slice(entries, key, entry_index + 1u64, limit)
             }
-    }
+    };
+    outcome
 }
 
 machine small_open_map_probe_find_slice(
@@ -1047,8 +1092,9 @@ machine small_open_map_probe_find_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
+    terminates by probes_left
+{
+    let outcome: u64 = match probes_left == 0u64 {
         true -> SMALL_OPEN_MAP_ABSENT,
         false -> {
             let encoded: u64 = slots[slot_position];
@@ -1073,7 +1119,8 @@ machine small_open_map_probe_find_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine small_open_map_find_entry_slices(
@@ -1082,8 +1129,9 @@ machine small_open_map_find_entry_slices(
     slots: @[u64],
     key: u64
 ) -> u64
-    reaches none {
-    match header.entry_count > entries.length {
+    reaches none
+{
+    let outcome: u64 = match header.entry_count > entries.length {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
             match header.use_slots {
@@ -1097,7 +1145,8 @@ machine small_open_map_find_entry_slices(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine small_open_map_get_slices(
@@ -1106,9 +1155,10 @@ public machine small_open_map_get_slices(
     slots: @[u64],
     key: u64
 ) -> SmallMapLookup
-    reaches none {
+    reaches none
+{
     let entry_index: u64 = small_open_map_find_entry_slices(header, entries, slots, key);
-    match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= header.entry_count || entry_index >= entries.length {
+    transition entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= header.entry_count || entry_index >= entries.length {
         true -> SmallMapLookup { found: false, value: 0u64 },
         false -> SmallMapLookup { found: true, value: entries[entry_index].value }
     }
@@ -1120,14 +1170,15 @@ machine small_open_map_clear_slots_slice(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length {
         false -> {},
         true -> {
             slots[slot_index] = 0u64;
             small_open_map_clear_slots_slice(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine small_open_map_place_slot_slice(
@@ -1140,8 +1191,9 @@ machine small_open_map_place_slot_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
+    terminates by probes_left
+{
+    let outcome: bool8 = match probes_left == 0u64 {
         true -> false,
         false ->
             match slots[slot_position] == 0u64 {
@@ -1157,7 +1209,8 @@ machine small_open_map_place_slot_slice(
                     small_open_map_place_slot_slice(slots, entry_index, next_slot, probes_left - 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine small_open_map_rehash_slice(
@@ -1170,8 +1223,9 @@ machine small_open_map_rehash_slice(
     requires entry_index <= limit
     requires slots.length > 0u64
     reaches none
-    terminates by limit - entry_index {
-    match entry_index == limit {
+    terminates by limit - entry_index
+{
+    let outcome: bool8 = match entry_index == limit {
         true -> true,
         false -> {
             let entry_key: u64 = entries[entry_index].key;
@@ -1181,7 +1235,8 @@ machine small_open_map_rehash_slice(
                 true -> small_open_map_rehash_slice(entries, slots, entry_index + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine small_open_map_insert_slices(
@@ -1191,10 +1246,11 @@ public machine small_open_map_insert_slices(
     key: u64,
     value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let cur_count: u64 = header.entry_count;
     let cur_use_slots: bool8 = header.use_slots;
-    match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
+    let outcome: bool8 = match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
         true -> false,
         false -> {
             let existing_index: u64 = small_open_map_find_entry_slices(
@@ -1258,5 +1314,6 @@ public machine small_open_map_insert_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 }

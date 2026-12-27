@@ -139,7 +139,7 @@ public machine slice_cursor_finish(
     bytes: @[u8],
     position: u64
 ) -> u8 {
-    match position == bytes.length {
+    transition position == bytes.length {
         true -> REC_OK,
         false -> REC_TRAILING_BYTES
     }
@@ -150,7 +150,7 @@ machine read_u8_slice(
     position: @mutable u64,
     out: @mutable u8
 ) -> u8 {
-    transition $position >= bytes.length {
+    let outcome: u8 = match $position >= bytes.length {
         true -> REC_UNEXPECTED_END,
         false -> {
             let pointer: u64 = $position;
@@ -158,7 +158,8 @@ machine read_u8_slice(
             $position = pointer + 1u64;
             REC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine read_u16_le_slice(
@@ -170,7 +171,7 @@ machine read_u16_le_slice(
     mutable b0: u8 = 0u8;
     mutable b1: u8 = 0u8;
     let s0: u8 = read_u8_slice(bytes, position, @mutable b0);
-    match s0 != REC_OK {
+    let outcome: u8 = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             s0
@@ -188,7 +189,8 @@ machine read_u16_le_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_le_slice(
@@ -200,7 +202,7 @@ machine read_u32_le_slice(
     mutable lo: u16 = 0u16;
     mutable hi: u16 = 0u16;
     let s0: u8 = read_u16_le_slice(bytes, position, @mutable lo);
-    match s0 != REC_OK {
+    let outcome: u8 = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             s0
@@ -218,7 +220,8 @@ machine read_u32_le_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u64_le_slice(
@@ -230,7 +233,7 @@ machine read_u64_le_slice(
     mutable lo: u32 = 0u32;
     mutable hi: u32 = 0u32;
     let s0: u8 = read_u32_le_slice(bytes, position, @mutable lo);
-    match s0 != REC_OK {
+    let outcome: u8 = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             s0
@@ -248,7 +251,8 @@ machine read_u64_le_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `terminal_permissions.rs::disposition` using O(1) tag range check and canonical bitmask.
@@ -263,8 +267,9 @@ machine decode_canonical_mask_slice_loop(
     count: u64
 ) -> MaskResult
     requires limit_tag <= 16u8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: MaskResult = match remaining == 0u64 {
         true -> MaskResult { status: REC_OK, mask: mask, count: count },
         false -> {
             mutable tag: u8 = 0u8;
@@ -285,7 +290,8 @@ machine decode_canonical_mask_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_terminal_disposition_slice(
@@ -295,7 +301,7 @@ public machine decode_terminal_disposition_slice(
     let saved_pos: u64 = $position;
     mutable count: u64 = 0u64;
     let st: u8 = read_u64_le_slice(bytes, position, @mutable count);
-    match st != REC_OK {
+    let selected_outcome: MaskResult = match st != REC_OK {
         true -> {
             $position = saved_pos;
             MaskResult { status: st, mask: 0u16, count: 0u64 }
@@ -317,7 +323,8 @@ public machine decode_terminal_disposition_slice(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `physical_calling_policy.rs::state_set` with immediate non-canonical rejection.
@@ -328,7 +335,7 @@ public machine decode_state_set_slice(
     let saved_pos: u64 = $position;
     mutable count: u64 = 0u64;
     let st: u8 = read_u64_le_slice(bytes, position, @mutable count);
-    match st != REC_OK {
+    let selected_outcome: MaskResult = match st != REC_OK {
         true -> {
             $position = saved_pos;
             MaskResult { status: st, mask: 0u16, count: 0u64 }
@@ -350,7 +357,8 @@ public machine decode_state_set_slice(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of `physical_calling_policy.rs::policy`.
@@ -362,7 +370,7 @@ public machine decode_calling_policy_slice(
     let saved_pos: u64 = $position;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    match st != REC_OK {
+    let outcome: u8 = match st != REC_OK {
         true -> {
             $position = saved_pos;
             st
@@ -378,7 +386,8 @@ public machine decode_calling_policy_slice(
                     REC_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `physical_calling_policy.rs::register`.
@@ -389,7 +398,7 @@ public machine decode_register_slice(
     let saved_pos: u64 = $position;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    match st != REC_OK {
+    let outcome: RegisterValue = match st != REC_OK {
         true -> {
             $position = saved_pos;
             RegisterValue { status: st, kind: 0u8, index: 0u8 }
@@ -416,7 +425,8 @@ public machine decode_register_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `physical_calling_policy.rs::entry_control`.
@@ -427,7 +437,7 @@ public machine decode_entry_control_slice(
     let saved_pos: u64 = $position;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8_slice(bytes, position, @mutable tag);
-    match st != REC_OK {
+    let outcome: EntryControlValue = match st != REC_OK {
         true -> {
             $position = saved_pos;
             EntryControlValue {
@@ -504,7 +514,8 @@ public machine decode_entry_control_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine empty_state_plan_error(
@@ -533,7 +544,7 @@ public machine decode_state_plan_slice(
     let saved_pos: u64 = $position;
     mutable regime: u8 = 0u8;
     let s0: u8 = read_u8_slice(bytes, position, @mutable regime);
-    match s0 != REC_OK {
+    let outcome: StatePlanValue = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             empty_state_plan_error(s0)
@@ -634,7 +645,8 @@ public machine decode_state_plan_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine empty_value_shape_error(
@@ -658,7 +670,7 @@ public machine decode_value_shape_slice(
     let saved_pos: u64 = $position;
     mutable cls: u8 = 0u8;
     let s0: u8 = read_u8_slice(bytes, position, @mutable cls);
-    match s0 != REC_OK {
+    let outcome: ValueShapeValue = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             empty_value_shape_error(s0)
@@ -720,7 +732,8 @@ public machine decode_value_shape_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `intrinsic.rs` tag decoders (`static_interrupt`, `integer_comparison`, `float_format`, `float_binary`, `arithmetic_domain`, `access_lifecycle`, `accessor_scalar_op`).
@@ -731,7 +744,7 @@ public machine decode_intrinsic_tag_op_slice(
     let saved_pos: u64 = $position;
     mutable tag: u8 = 0u8;
     let s0: u8 = read_u8_slice(bytes, position, @mutable tag);
-    match s0 != REC_OK {
+    let outcome: IntrinsicTagResult = match s0 != REC_OK {
         true -> {
             $position = saved_pos;
             IntrinsicTagResult { status: s0, tag: 0u8, op: 0u8, aux: 0u8 }
@@ -965,5 +978,6 @@ public machine decode_intrinsic_tag_op_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

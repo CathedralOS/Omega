@@ -23,7 +23,8 @@ public data Stage02SelectionsTestFn = machine(bufs: @mutable Stage02SelectionsBu
 
 public machine with_stage02_selections_bufs<const Test: Stage02SelectionsTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |seh|::seh_create() {
         |seh|::SehCreateOutcome::Failed -> {
             crash Trap;
@@ -71,13 +72,14 @@ public machine with_stage02_selections_bufs<const Test: Stage02SelectionsTestFn>
                             }
                     }
             }
-    }
+    };
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -87,7 +89,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes Trap {
+        crashes Trap
+    {
         crash Trap;
     }
 }
@@ -97,7 +100,8 @@ public machine test_sorted_expression_handles_fast_path_and_dedup(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Strictly sorted fast path with invalid handle (generation 0) filtered out.
     |seh|::seh_reset(@mutable bufs.handles);
     let first_param: bool8 = |seh|::seh_push_raw(@mutable bufs.handles, |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 });
@@ -140,7 +144,8 @@ public machine test_member_index_unique_incomplete_ambiguous_and_missing(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Name pool: "run" (0..3), "step" (3..7), "run" (7..10), "drop" (10..14)
     let pool: [u8; 14] = "runsteprundrop";
     let q_run: [u8; 3] = "run";
@@ -252,7 +257,8 @@ public machine test_conformance_retention_discards_unselected_subtrees(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let m0: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 1u32, generation: 1u32 };
     let m1_root: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 2u32, generation: 1u32 };
     let m1_child: |seh|::ExprHandleKey = |seh|::ExprHandleKey { arena_index: 3u32, generation: 1u32 };
@@ -295,7 +301,8 @@ public machine test_wired_stage02_selections_subpackages(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |seh|::seh_reset(@mutable bufs.handles);
 
     // 1. authored_selection_ledger
@@ -327,7 +334,8 @@ public machine test_wired_selections_direct_and_child_entrypoints(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_machines: [|cr|::MachineOwnerRow; 0] = [];
     let empty_cands: [|seh|::ExprHandleKey; 0] = [];
     require_true(|se|::sel_plan_conformance_retention(@empty_machines[..], @bufs.handles, @empty_cands[..], @mutable bufs.discarded, @mutable bufs.retention));
@@ -344,7 +352,8 @@ public machine test_selections_grow_past_128_entries(
 )
     satisfies Stage02SelectionsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Push 300 reverse-ordered handles (> previous SEH_MAX_KEYS = 128), finalize, verify lookup.
     |seh|::seh_reset(@mutable bufs.handles);
     require_true(push_handles_rev(@mutable bufs.handles, 300u32));
@@ -379,8 +388,9 @@ public machine test_selections_grow_past_128_entries(
         remaining: u32
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by remaining {
-        transition remaining == 0u32 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u32 {
             true -> true,
             false -> {
                 let ok: bool8 = |seh|::seh_push_raw(set, |seh|::ExprHandleKey { arena_index: remaining, generation: 1u32 });
@@ -389,7 +399,8 @@ public machine test_selections_grow_past_128_entries(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_members_rev(
@@ -397,8 +408,9 @@ public machine test_selections_grow_past_128_entries(
         remaining: u32
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by remaining {
-        transition remaining == 0u32 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u32 {
             true -> true,
             false -> {
                 let ok: bool8 = |mi|::mi_push_raw(
@@ -422,7 +434,8 @@ public machine test_selections_grow_past_128_entries(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_owners(
@@ -430,8 +443,9 @@ public machine test_selections_grow_past_128_entries(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        match index < rows.length {
             false -> {},
             true -> {
                 let key: |seh|::ExprHandleKey = |seh|::ExprHandleKey {
@@ -441,6 +455,6 @@ public machine test_selections_grow_past_128_entries(
                 rows[index] = |cr|::MachineOwnerRow { symbol: key, lexical_root: key };
                 fill_owners(rows, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -1,7 +1,7 @@
 machine read(rows: @[[u8; 32]], idx: u64) -> u8 requires idx <= rows.length {
-    transition idx < rows.length {
+    let outcome: u8 = match idx < rows.length {
         true -> {
-            transition idx >= 0u64 {
+            match idx >= 0u64 {
                 true -> {
                     let prev: [u8; 32] = rows[idx - 1u64];
                     let cur: [u8; 32] = rows[idx];
@@ -11,7 +11,8 @@ machine read(rows: @[[u8; 32]], idx: u64) -> u8 requires idx <= rows.length {
             }
         },
         _ -> 3
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable rows: [[u8; 32]; 3];

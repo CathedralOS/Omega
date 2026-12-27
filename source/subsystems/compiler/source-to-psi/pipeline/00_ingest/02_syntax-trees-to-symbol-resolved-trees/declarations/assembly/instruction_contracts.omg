@@ -59,7 +59,7 @@ public machine classify_register_move_operands(
     dst_reg: u8,
     src_reg: u8
 ) -> u8 {
-    match dst_reg == MOV_REG_CR2 {
+    let outcome: u8 = match dst_reg == MOV_REG_CR2 {
         true -> MOV_ROUTE_ERR_WRITE_CR2,
         false ->
             match dst_reg == MOV_REG_CR3 {
@@ -82,14 +82,15 @@ public machine classify_register_move_operands(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine intersect_asm_target(
     lhs: u8,
     rhs: u8
 ) -> u8 {
-    match lhs == TARGET_INCOMPATIBLE || rhs == TARGET_INCOMPATIBLE {
+    let outcome: u8 = match lhs == TARGET_INCOMPATIBLE || rhs == TARGET_INCOMPATIBLE {
         true -> TARGET_INCOMPATIBLE,
         false ->
             match lhs == TARGET_ANY {
@@ -100,13 +101,14 @@ public machine intersect_asm_target(
                         false -> TARGET_INCOMPATIBLE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_arithmetic_flag_producer(
     shape: u8
 ) -> u8 {
-    match shape == SHAPE_SUBTRACT || shape == SHAPE_SUBTRACT_THREE_OP || shape == SHAPE_COMPARE {
+    let outcome: u8 = match shape == SHAPE_SUBTRACT || shape == SHAPE_SUBTRACT_THREE_OP || shape == SHAPE_COMPARE {
         true -> PRODUCER_SUBTRACT,
         false ->
             match shape == SHAPE_ADD {
@@ -117,13 +119,14 @@ public machine select_arithmetic_flag_producer(
                         false -> PRODUCER_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_compare_clobber_kind(
     register_target: u8
 ) -> u8 {
-    match register_target == TARGET_AARCH64 {
+    transition register_target == TARGET_AARCH64 {
         true -> CLOBBER_NZCV,
         false -> CLOBBER_RFLAGS
     }
@@ -133,21 +136,22 @@ public machine admits_arithmetic_immediate(
     value: u64,
     register_target: u8
 ) -> bool8 {
-    match value <= U32_MAX_U64 {
+    let outcome: bool8 = match value <= U32_MAX_U64 {
         false -> false,
         true ->
             match register_target == TARGET_AARCH64 {
                 false -> true,
                 true -> value <= AARCH64_IMM12_MAX || ((value & AARCH64_IMM12_MAX) == 0u64 && (value >> 12u64) <= AARCH64_IMM12_MAX)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_privilege_exit_arity(
     exit_kind: u8,
     operand_count: u32
 ) -> bool8 {
-    match exit_kind == EXIT_INTERRUPT_RETURN {
+    transition exit_kind == EXIT_INTERRUPT_RETURN {
         true -> operand_count == 1u32 || operand_count == 2u32 || operand_count == 5u32 || operand_count == 6u32,
         false -> operand_count == 2u32 || operand_count == 4u32
     }
@@ -172,12 +176,13 @@ public machine validate_packed_integer_operand(
     is_bracketed: bool8,
     is_scratch_register: bool8
 ) -> u8 {
-    match is_bracketed {
+    let outcome: u8 = match is_bracketed {
         true -> PACKED_OP_ERR_BRACKETED,
         false ->
             match is_scratch_register {
                 true -> PACKED_OP_ERR_SCRATCH_REG,
                 false -> PACKED_OP_OK
             }
-    }
+    };
+    outcome
 }

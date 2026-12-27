@@ -1,7 +1,12 @@
 data K [copy] { case A; case B; }
 
 machine main() -> u8 {
-    transition true { true -> { _ = match false { true -> fetch(), _ -> fetch() }; 42 }, _ -> 7 }
+    transition true { true -> selected(), _ -> 7 }
+
+    machine selected() -> u8 {
+        _ = match false { true -> fetch(), _ -> fetch() };
+        42
+    }
 }
 
 machine fetch() -> u8 { 42 }

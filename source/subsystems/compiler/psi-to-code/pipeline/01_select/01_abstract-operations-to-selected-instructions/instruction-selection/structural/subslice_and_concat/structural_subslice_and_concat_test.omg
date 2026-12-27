@@ -9,15 +9,17 @@ public trait StructuralSubsliceAndConcatTests {
 public data StructuralSubsliceAndConcatTestFn = machine() crashes? Trap;
 
 public machine run_structural_subslice_and_concat_test<const Test: StructuralSubsliceAndConcatTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine assert_true(
 
 public machine test_byte_concatenation_establish_and_spans()
     satisfies StructuralSubsliceAndConcatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let est: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(true, 128u64, false, true, true);
     assert_true(est.valid);
     assert_true(est.slot_bytes == 136u64 && est.slot_align == 8u64);
@@ -55,7 +58,8 @@ public machine test_byte_concatenation_establish_and_spans()
 
 public machine test_byte_and_element_subslice_plans()
     satisfies StructuralSubsliceAndConcatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // ElementView subslice of an existing parent element view: scales stride (12B align 8 -> 16)
     // and adds parent offset + materializes 16B descriptor.
     let ev_spec: |sc|::SubsliceCreateSpec = |sc|::SubsliceCreateSpec {
@@ -198,7 +202,8 @@ machine default_scl_keys(
 
 public machine test_subslice_and_byte_concatenation_lowering()
     satisfies StructuralSubsliceAndConcatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |scl|::ScEmitState = |scl|::ScEmitState {
         keys: default_scl_keys(),
         next_vreg: 500u32,
@@ -458,7 +463,8 @@ public machine test_subslice_and_byte_concatenation_lowering()
 
 public machine test_wired_subslice_and_concat_entrypoints()
     satisfies StructuralSubsliceAndConcatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|sc|::plan_concat_operand_pointer(true, true, true) == |sc|::CONCAT_PTR_VIEW_OFFSET);
     assert_true(|sc|::plan_concat_operand_pointer(false, true, false) == |sc|::CONCAT_PTR_FIELD_PAYLOAD);
     mutable st: |scl|::ScEmitState;

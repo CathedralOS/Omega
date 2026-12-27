@@ -9,14 +9,16 @@ public trait ScalarArrayAndValueTransportTests {
 public data ScalarArrayAndValueTransportTestFn = machine() crashes? Trap;
 
 public machine run_scalar_array_and_value_transport_test<const Test: ScalarArrayAndValueTransportTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -26,14 +28,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_byte_slice_array_alias_plan()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Immutable byte sequence 0 -> subslice 1 -> leaf copy 2; write to unrelated place 3 is safe.
     mutable is_imm: [bool8; 4];
     is_imm[0u64] = true;
@@ -113,7 +117,8 @@ public machine test_byte_slice_array_alias_plan()
 
 public machine test_required_values_bitset_and_elidability()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|svt|::is_elidable_pure_scalar_policy(false, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
     require_true(!|svt|::is_elidable_pure_scalar_policy(false, true, 128u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
     require_true(!|svt|::is_elidable_pure_scalar_policy(true, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
@@ -143,8 +148,9 @@ public machine test_required_values_bitset_and_elidability()
         index: u64
     )
         requires index <= offsets.length
-        terminates by offsets.length - index {
-        transition index < offsets.length {
+        terminates by offsets.length - index
+    {
+        match index < offsets.length {
             false -> {},
             true -> {
                 offsets[index] = match {
@@ -156,7 +162,7 @@ public machine test_required_values_bitset_and_elidability()
                 };
                 fill_offsets(offsets, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -164,7 +170,8 @@ machine require_ok_count(
     reached: |svt|::RequiredValues,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match reached {
         |svt|::RequiredValues::Marked { count } -> require_true(count == expected),
         _ -> {
@@ -176,7 +183,8 @@ machine require_ok_count(
 machine require_capacity(
     reached: |svt|::RequiredValues
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match reached {
         |svt|::RequiredValues::CapacityError -> {},
         _ -> {
@@ -187,7 +195,8 @@ machine require_capacity(
 
 public machine test_scalar_array_and_value_transport_fail_closed_soundness()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Out-of-bounds derivation edge or write place fails closed without mutating is_immutable_sequence.
     mutable is_imm: [bool8; 3];
     is_imm[0u64] = true;
@@ -294,8 +303,9 @@ machine insert_high_places_desc(
     remaining: u64
 ) -> bool8
     requires remaining <= 36u64
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> true,
         true -> {
             let step: u64 = remaining - 1u64;
@@ -307,7 +317,8 @@ machine insert_high_places_desc(
                 true -> insert_high_places_desc(set, entries, slots, step)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_high_places_asc(
@@ -317,8 +328,9 @@ machine verify_high_places_asc(
     step: u64
 ) -> bool8
     requires step <= 36u64
-    terminates by 36u64 - step {
-    transition step < 36u64 {
+    terminates by 36u64 - step
+{
+    let outcome: bool8 = match step < 36u64 {
         false -> true,
         true -> {
             let place_id: u64 = 300u64 + step * 7u64;
@@ -327,12 +339,14 @@ machine verify_high_places_asc(
                 true -> verify_high_places_asc(set, entries, slots, step + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_immutable_byte_seq_set_dense_and_high_places()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [u64; 36];
     mutable slots: [u32; 128];
     mutable set: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
@@ -543,7 +557,8 @@ machine run_alias_analysis_case(
 
 public machine test_byte_slice_array_alias_plan_full_analysis()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
     mutable elidable: [u32; 4];
     // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` subslice alias cleanly
@@ -627,7 +642,8 @@ machine fixture_emit_state(
 
 public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
     mutable elidable: [u32; 4];
     mutable insts: [|sal|::SaEmittedInstruction; 6];
@@ -979,7 +995,8 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
 
 public machine test_scalar_array_shape_and_place_hash()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|svt|::is_byte_slice_array_candidate_shape(16u64, true, 16u64, 1u64));
     require_true(!|svt|::is_byte_slice_array_candidate_shape(16u64, false, 16u64, 1u64));
     let h1: u64 = |sal|::hash_place_id(11u64);
@@ -989,7 +1006,8 @@ public machine test_scalar_array_shape_and_place_hash()
 
 public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
     mutable elidable: [u32; 4];
     // Exercises unsorted heapsort paths for all 4 tables:
@@ -1197,8 +1215,9 @@ machine insert_high_place_range_loop(
     count: u64
 ) -> bool8
     requires count <= 1000000u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let selected_outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let outcome: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(hdr, entries, slots, 1000u64 + index * 3u64);
@@ -1207,7 +1226,8 @@ machine insert_high_place_range_loop(
                 true -> insert_high_place_range_loop(hdr, entries, slots, index + 1u64, count)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine check_high_place_range_loop(
@@ -1218,15 +1238,17 @@ machine check_high_place_range_loop(
     count: u64
 ) -> bool8
     requires count <= 1000000u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match |sal|::immutable_byte_seq_set_contains(hdr, entries, slots, 1000u64 + index * 3u64) {
                 false -> false,
                 true -> check_high_place_range_loop(hdr, entries, slots, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_large_alias_workload(
@@ -1235,8 +1257,9 @@ machine fill_large_alias_workload(
     step: u64
 )
     requires rows.length == 770u64 && elem_pool.length == 356u64 && step <= 280u64
-    terminates by 280u64 - step {
-    transition step < 280u64 {
+    terminates by 280u64 - step
+{
+    match step < 280u64 {
         false -> {},
         true -> {
             let s32: u32 = step as u32;
@@ -1325,7 +1348,7 @@ machine fill_large_alias_workload(
 
             fill_large_alias_workload(rows, elem_pool, step + 1u64)
         }
-    }
+    };
 }
 
 machine fill_large_emit_values(
@@ -1334,8 +1357,9 @@ machine fill_large_emit_values(
     index: u64
 )
     requires values.length == 80u64 && elems.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         false -> {},
         true -> {
             let value: u32 = 10u32 + (index as u32);
@@ -1348,12 +1372,13 @@ machine fill_large_emit_values(
             elems[index] = value;
             fill_large_emit_values(values, elems, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ImmutableByteSeqSet slices: 300 high place IDs (> former 256 cap, rehashes to 1024 slots > former 512 cap).
     mutable set_hdr: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
     mutable set_entries: [u64; 512];
@@ -1573,7 +1598,8 @@ machine init_1100_chain_csr(
     requires targets.length == 1099u64
     requires immutable_flags.length == 1100u64
     requires index <= 1100u64
-    terminates by 1100u64 - index {
+    terminates by 1100u64 - index
+{
     match index >= 1100u64 {
         true -> {
             offsets[1100u64] = 1099u32;
@@ -1591,7 +1617,7 @@ machine init_1100_chain_csr(
             };
             init_1100_chain_csr(offsets, targets, immutable_flags, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_1100_sorted_reads(
@@ -1602,7 +1628,8 @@ machine init_1100_sorted_reads(
     requires element_values.length == 1100u64
     requires sorted_reads.length == 1100u64
     requires index <= 1100u64
-    terminates by 1100u64 - index {
+    terminates by 1100u64 - index
+{
     match index >= 1100u64 {
         true -> {},
         false -> {
@@ -1616,12 +1643,13 @@ machine init_1100_sorted_reads(
             };
             init_1100_sorted_reads(element_values, sorted_reads, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_transport_caps_and_csr_worklists()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain.
     mutable offsets: [u32; 1101];
     mutable targets: [u32; 1099];

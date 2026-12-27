@@ -40,7 +40,7 @@ public const STACK_DEMAND_NON_POSITIVE: u32 = 2u32;
 public machine classify_crash_cause(
     name_bytes: @[u8]
 ) -> u32 {
-    transition name_bytes.length == 4u64 {
+    let outcome: u32 = match name_bytes.length == 4u64 {
         true -> {
             let is_trap: bool8 = name_bytes[0u64] == 84u8 && name_bytes[1u64] == 114u8 && name_bytes[2u64] == 97u8 && name_bytes[3u64] == 112u8;
             match is_trap {
@@ -49,7 +49,7 @@ public machine classify_crash_cause(
             }
         },
         false -> {
-            transition name_bytes.length == 5u64 {
+            match name_bytes.length == 5u64 {
                 true -> {
                     let is_abort: bool8 = name_bytes[0u64] == 65u8 && name_bytes[1u64] == 98u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 114u8
                         && name_bytes[4u64] == 116u8;
@@ -61,14 +61,15 @@ public machine classify_crash_cause(
                 false -> CRASH_CAUSE_UNKNOWN
             }
         }
-    }
+    };
+    outcome
 }
 
 // Detect retired operational service names inside `reaches ...` clauses.
 public machine classify_retired_operational_reach(
     name_bytes: @[u8]
 ) -> u32 {
-    transition name_bytes.length == 5u64 {
+    let outcome: u32 = match name_bytes.length == 5u64 {
         true -> {
             let is_block: bool8 = name_bytes[0u64] == 66u8 && name_bytes[1u64] == 108u8 && name_bytes[2u64] == 111u8 && name_bytes[3u64] == 99u8
                 && name_bytes[4u64] == 107u8;
@@ -78,7 +79,7 @@ public machine classify_retired_operational_reach(
             }
         },
         false -> {
-            transition name_bytes.length == 7u64 {
+            match name_bytes.length == 7u64 {
                 true -> {
                     let is_suspend: bool8 = name_bytes[0u64] == 83u8 && name_bytes[1u64] == 117u8 && name_bytes[2u64] == 115u8 && name_bytes[3u64] == 112u8
                         && name_bytes[4u64] == 101u8 && name_bytes[5u64] == 110u8 && name_bytes[6u64] == 100u8;
@@ -88,7 +89,7 @@ public machine classify_retired_operational_reach(
                     }
                 },
                 false -> {
-                    transition name_bytes.length == 9u64 {
+                    match name_bytes.length == 9u64 {
                         true -> {
                             let is_sync_wait: bool8 = name_bytes[0u64] == 115u8 && name_bytes[1u64] == 121u8 && name_bytes[2u64] == 110u8 && name_bytes[3u64] == 99u8
                                 && name_bytes[4u64] == 95u8 && name_bytes[5u64] == 119u8 && name_bytes[6u64] == 97u8 && name_bytes[7u64] == 105u8
@@ -99,7 +100,7 @@ public machine classify_retired_operational_reach(
                             }
                         },
                         false -> {
-                            transition name_bytes.length == 12u64 {
+                            match name_bytes.length == 12u64 {
                                 true -> {
                                     let is_thread_block: bool8 = name_bytes[0u64] == 116u8 && name_bytes[1u64] == 104u8 && name_bytes[2u64] == 114u8
                                         && name_bytes[3u64] == 101u8 && name_bytes[4u64] == 97u8 && name_bytes[5u64] == 100u8 && name_bytes[6u64] == 95u8
@@ -117,14 +118,15 @@ public machine classify_retired_operational_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-lookup classification of contextual machine clause words by length and prefix byte.
 public machine classify_machine_clause_word(
     word_bytes: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 5u64 {
+    let outcome: u32 = match word_bytes.length == 5u64 {
         true -> {
             let is_stack: bool8 = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 116u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
                 && word_bytes[4u64] == 107u8;
@@ -134,7 +136,7 @@ public machine classify_machine_clause_word(
             }
         },
         false -> {
-            transition word_bytes.length == 6u64 {
+            match word_bytes.length == 6u64 {
                 true -> {
                     let is_blocks: bool8 = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
                         && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
@@ -144,16 +146,16 @@ public machine classify_machine_clause_word(
                     }
                 },
                 false -> {
-                    transition word_bytes.length == 7u64 {
+                    match word_bytes.length == 7u64 {
                         true -> classify_seven_byte_clause_word(word_bytes),
                         false -> {
-                            transition word_bytes.length == 8u64 {
+                            match word_bytes.length == 8u64 {
                                 true -> classify_eight_byte_clause_word(word_bytes),
                                 false -> {
-                                    transition word_bytes.length == 9u64 {
+                                    match word_bytes.length == 9u64 {
                                         true -> classify_nine_byte_clause_word(word_bytes),
                                         false -> {
-                                            transition word_bytes.length == 10u64 {
+                                            match word_bytes.length == 10u64 {
                                                 true -> {
                                                     let is_terminates: bool8 = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
                                                         && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8
@@ -175,13 +177,15 @@ public machine classify_machine_clause_word(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine classify_seven_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 7u64 {
-        match word_bytes[0u64] {
+        requires word_bytes.length == 7u64
+    {
+        let outcome: u32 = match word_bytes[0u64] {
             101u8 -> {
                 let is_ensures: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
                     && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
@@ -221,14 +225,16 @@ public machine classify_machine_clause_word(
                 }
             },
             _ -> CLAUSE_WORD_OTHER
-        }
+        };
+        outcome
     }
 
     machine classify_eight_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 8u64 {
-        match word_bytes[0u64] {
+        requires word_bytes.length == 8u64
+    {
+        let outcome: u32 = match word_bytes[0u64] {
             114u8 -> {
                 let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
                     && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
@@ -254,14 +260,16 @@ public machine classify_machine_clause_word(
                 }
             },
             _ -> CLAUSE_WORD_OTHER
-        }
+        };
+        outcome
     }
 
     machine classify_nine_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 9u64 {
-        match word_bytes[0u64] {
+        requires word_bytes.length == 9u64
+    {
+        let outcome: u32 = match word_bytes[0u64] {
             115u8 -> {
                 let is_satisfies: bool8 = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8
                     && word_bytes[5u64] == 102u8 && word_bytes[6u64] == 105u8 && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
@@ -287,7 +295,8 @@ public machine classify_machine_clause_word(
                 }
             },
             _ -> CLAUSE_WORD_OTHER
-        }
+        };
+        outcome
     }
 }
 
@@ -300,7 +309,7 @@ public machine validate_reaches_clause_transition(
     at_boundary_after_none: bool8,
     at_boundary_after_header: bool8
 ) -> u32 {
-    match has_less_equal {
+    let outcome: u32 = match has_less_equal {
         true ->
             match already_installation_bound || existing_reach_count > 0u32 {
                 true -> REACHES_CHECK_DUPLICATE_INSTALLATION_BOUND,
@@ -327,7 +336,8 @@ public machine validate_reaches_clause_transition(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validate a `stack N bytes` clause against prior declarations and positive byte count.
@@ -335,12 +345,13 @@ public machine validate_same_stack_demand(
     already_declared_bytes: u64,
     declared_bytes: i64
 ) -> u32 {
-    match already_declared_bytes != 0u64 {
+    let outcome: u32 = match already_declared_bytes != 0u64 {
         true -> STACK_DEMAND_DUPLICATE,
         false ->
             match declared_bytes <= 0i64 {
                 true -> STACK_DEMAND_NON_POSITIVE,
                 false -> STACK_DEMAND_OK
             }
-    }
+    };
+    outcome
 }

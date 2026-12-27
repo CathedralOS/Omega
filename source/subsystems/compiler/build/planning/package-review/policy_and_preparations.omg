@@ -151,7 +151,7 @@ public machine validate_module_authority_inventory(
     has_unretained_callback_applications: bool8,
     has_service_register_access: bool8
 ) -> u8 {
-    match has_provider_instance_requirements || has_boundary_application_candidates || has_boundary_application_demands || has_interrupt_registrations
+    let outcome: u8 = match has_provider_instance_requirements || has_boundary_application_candidates || has_boundary_application_demands || has_interrupt_registrations
             || has_unretained_external_providers || has_unretained_callback_applications {
         true -> MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY,
         false ->
@@ -159,7 +159,8 @@ public machine validate_module_authority_inventory(
                 true -> MODULE_INVENTORY_REFUSED_REGISTER_ACCESS,
                 false -> MODULE_INVENTORY_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_declaration_inventory_data(
@@ -168,14 +169,15 @@ public machine classify_declaration_inventory_data(
     in_product_scope: bool8,
     in_build_scope: bool8
 ) -> u8 {
-    match is_boundary_opaque && (in_product_scope || in_build_scope) {
+    let outcome: u8 = match is_boundary_opaque && (in_product_scope || in_build_scope) {
         false -> DATA_INVENTORY_IGNORE,
         true ->
             match is_public && in_build_scope {
                 true -> DATA_INVENTORY_REFUSE_BUILD_PUBLIC,
                 false -> DATA_INVENTORY_RECORD_OPAQUE
             }
-    }
+    };
+    outcome
 }
 
 public machine declaration_inventory_machine_is_refused(
@@ -251,14 +253,15 @@ public machine admit_source_free_policy_source(
     owner_token: [u8; 32],
     is_invocation: bool8
 ) -> u8 {
-    match |checked|::custody_require_owner(sources, owner_token) != |checked|::CUSTODY_OK {
+    let outcome: u8 = match |checked|::custody_require_owner(sources, owner_token) != |checked|::CUSTODY_OK {
         true -> POLICY_SOURCE_ERR_OWNER_MISMATCH,
         false ->
             match is_invocation || !sources.has_package_subject {
                 true -> POLICY_SOURCE_ERR_INCOMPLETE_PACKAGE,
                 false -> POLICY_SOURCE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declaration_review/declarations.rs::owns_in_scope_from_file` (`#19982`).
@@ -277,7 +280,7 @@ public machine owns_in_scope_from_file(
 machine toolchain_sources_strictly_ascending(
     sources: @[ToolchainSourceDigestEntry]
 ) -> bool8 {
-    match sources.length <= 1u64 {
+    transition sources.length <= 1u64 {
         true -> true,
         false -> scan(sources, 1u64)
     }
@@ -287,15 +290,17 @@ machine toolchain_sources_strictly_ascending(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true ->
                 match rows[index - 1u64].source_id < rows[index].source_id {
                     true -> scan(rows, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -305,8 +310,9 @@ public machine lookup_sorted_toolchain_source(
     sources: @[ToolchainSourceDigestEntry],
     target_source_id: u64
 ) -> u64
-    ensures result <= sources.length {
-    match sources.length == 0u64 || !toolchain_sources_strictly_ascending(sources) {
+    ensures result <= sources.length
+{
+    let outcome: u64 = match sources.length == 0u64 || !toolchain_sources_strictly_ascending(sources) {
         true -> sources.length,
         false -> {
             let first_id: u64 = sources[0u64].source_id;
@@ -330,7 +336,8 @@ public machine lookup_sorted_toolchain_source(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search_inner(
         rows: @[ToolchainSourceDigestEntry],
@@ -341,8 +348,9 @@ public machine lookup_sorted_toolchain_source(
         requires lo <= rows.length
         requires byte_length <= rows.length - lo
         ensures result <= rows.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> rows.length,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -368,7 +376,8 @@ public machine lookup_sorted_toolchain_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -383,7 +392,7 @@ public machine nominal_identity_from_parts(
     source_id: u64,
     toolchain_sources: @[ToolchainSourceDigestEntry]
 ) -> NominalIdentityResolution {
-    match declaration_path_len == 0u64 {
+    let outcome: NominalIdentityResolution = match declaration_path_len == 0u64 {
         true -> NominalIdentityResolution { status: NOMINAL_ERR_EMPTY_PATH, owner_hash: 0u64 },
         false ->
             match has_package_identity {
@@ -410,7 +419,8 @@ public machine nominal_identity_from_parts(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provider_review/providers.rs::surface_service_name_from_reviewed` (`#19982`):
@@ -421,7 +431,7 @@ public machine surface_service_name_from_reviewed(
     canonical_application_hash: u64,
     declaration_path_hash: u64
 ) -> SurfaceServiceNameSelection {
-    match has_canonical_application {
+    transition has_canonical_application {
         true -> SurfaceServiceNameSelection {
                 name_hash: canonical_application_hash,
                 used_canonical_application: true
@@ -443,8 +453,9 @@ public machine insert_accounted_service_sorted_unique(
     service_id: u64
 ) -> AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length {
-    match current_count == 0u64 {
+    ensures result.count <= out_services.length
+{
+    let outcome: AccountedServicesMergeResult = match current_count == 0u64 {
         true ->
             match out_services.length > 0u64 {
                 true -> {
@@ -485,7 +496,8 @@ public machine insert_accounted_service_sorted_unique(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound_u64(
         values: @[u64],
@@ -495,8 +507,9 @@ public machine insert_accounted_service_sorted_unique(
     ) -> u64
         requires low_index <= high_index && high_index <= values.length
         ensures result <= values.length
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: u64 = match low_index < high_index {
             false -> low_index,
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -515,7 +528,8 @@ public machine insert_accounted_service_sorted_unique(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -524,14 +538,15 @@ public machine insert_accounted_service_sorted_unique(
         cursor: u64
     )
         requires insert_at <= cursor && cursor < xs.length
-        terminates by cursor - insert_at {
-        transition cursor > insert_at {
+        terminates by cursor - insert_at
+    {
+        match cursor > insert_at {
             false -> {},
             true -> {
                 xs[cursor] = xs[cursor - 1u64];
                 shift_right(xs, insert_at, cursor - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -540,8 +555,9 @@ machine pp_compact_sorted_u64(
     count: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             match is_nondecreasing(@buffer[..], count, 1u64) {
@@ -553,7 +569,8 @@ machine pp_compact_sorted_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine is_nondecreasing(
         xs: @[u64],
@@ -561,15 +578,17 @@ machine pp_compact_sorted_u64(
         index: u64
     ) -> bool8
         requires count <= xs.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match xs[index - 1u64] <= xs[index] {
                     true -> is_nondecreasing(xs, count, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -578,9 +597,10 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -595,7 +615,7 @@ machine pp_compact_sorted_u64(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+                match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                     false -> {},
                     true -> {
                         let saved_value: u64 = values[root_index];
@@ -605,7 +625,7 @@ machine pp_compact_sorted_u64(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify(
@@ -614,15 +634,16 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && remaining_roots <= heap_size
-        terminates by remaining_roots {
-        transition remaining_roots > 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down(values, root_index, heap_size);
                 heapify(values, root_index, heap_size)
             }
-        }
+        };
     }
 
     machine drain(
@@ -630,8 +651,9 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -641,7 +663,7 @@ machine pp_compact_sorted_u64(
                 sift_down(values, 0u64, last_index);
                 drain(values, last_index)
             }
-        }
+        };
     }
 
     machine dedup(
@@ -652,8 +674,9 @@ machine pp_compact_sorted_u64(
     ) -> u64
         requires count <= xs.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
         ensures result <= count
-        terminates by count - read_idx {
-        transition read_idx < count {
+        terminates by count - read_idx
+    {
+        let outcome: u64 = match read_idx < count {
             false -> write_idx,
             true -> {
                 let current: u64 = xs[read_idx];
@@ -665,7 +688,8 @@ machine pp_compact_sorted_u64(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,8 +704,9 @@ public machine merge_accounted_services_sorted_unique(
     additions: @[u64]
 ) -> AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length {
-    match additions.length == 0u64 {
+    ensures result.count <= out_services.length
+{
+    let outcome: AccountedServicesMergeResult = match additions.length == 0u64 {
         true -> AccountedServicesMergeResult { ok: true, count: current_count },
         false ->
             match !u64_slice_strictly_ascending(@out_services[0u64..current_count]) {
@@ -691,7 +716,8 @@ public machine merge_accounted_services_sorted_unique(
                 },
                 false -> loop_add(out_services, current_count, additions, 0u64, false)
             }
-    }
+    };
+    outcome
 
     machine loop_add(
         destination: @mutable [u64],
@@ -702,8 +728,9 @@ public machine merge_accounted_services_sorted_unique(
     ) -> AccountedServicesMergeResult
         requires byte_length <= destination.length && index <= source.length
         ensures result.count <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: AccountedServicesMergeResult = match index < source.length {
             false ->
                 match dirty {
                     true -> {
@@ -740,7 +767,8 @@ public machine merge_accounted_services_sorted_unique(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -751,7 +779,7 @@ public machine merge_accounted_services_sorted_unique(
 machine u64_slice_strictly_ascending(
     values: @[u64]
 ) -> bool8 {
-    match values.length <= 1u64 {
+    transition values.length <= 1u64 {
         true -> true,
         false -> scan(values, 1u64)
     }
@@ -761,15 +789,17 @@ machine u64_slice_strictly_ascending(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true ->
                 match rows[index - 1u64] < rows[index] {
                     true -> scan(rows, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -786,8 +816,9 @@ machine binary_contains_sorted_u64(
         high_index: u64
     ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -811,7 +842,8 @@ machine binary_contains_sorted_u64(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -819,10 +851,11 @@ machine binary_contains_u64(
     sorted_values: @[u64],
     target_value: u64
 ) -> bool8 {
-    match sorted_values.length == 0u64 || !u64_slice_strictly_ascending(sorted_values) {
+    let outcome: bool8 = match sorted_values.length == 0u64 || !u64_slice_strictly_ascending(sorted_values) {
         true -> false,
         false -> binary_contains_sorted_u64(sorted_values, target_value)
-    }
+    };
+    outcome
 }
 
 machine all_services_in_verified_sorted_set(
@@ -831,15 +864,17 @@ machine all_services_in_verified_sorted_set(
     index: u64
 ) -> bool8
     requires index <= services.length
-    terminates by services.length - index {
-    transition index < services.length {
+    terminates by services.length - index
+{
+    let outcome: bool8 = match index < services.length {
         false -> true,
         true ->
             match binary_contains_sorted_u64(sorted_reviewed_services, services[index]) {
                 true -> all_services_in_verified_sorted_set(services, sorted_reviewed_services, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::effect_free_numeric_intrinsic` (`#21184`):
@@ -876,11 +911,12 @@ public machine is_admitted_external_reach(
     is_generated_accessor: bool8,
     sorted_provided_boundaries: @[u64]
 ) -> bool8 {
-    match reach_kind {
+    let outcome: bool8 = match reach_kind {
         0u8 -> true,
         1u8 -> is_effect_free_intrinsic || is_generated_accessor || binary_contains_u64(sorted_provided_boundaries, boundary_id),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::check_internal_helper` (`#21125`, `#21400`):
@@ -904,7 +940,7 @@ public machine validate_internal_helper_effects(
 ) -> bool8 {
     let basic_ok: bool8 = has_portable_write_frame && write_count == 0u64 && !suspends && !blocks && !published_may_suspend && !published_may_block
         && crash_route_count == 0u64 && terminates_proven;
-    match !basic_ok {
+    let outcome: bool8 = match !basic_ok {
         true -> false,
         false -> {
             let any_services: bool8 = reach_services.length > 0u64 || entry_services.length > 0u64 || published_ceiling_services.length > 0u64
@@ -927,7 +963,8 @@ public machine validate_internal_helper_effects(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::project` root item dispatch for domains, traits, and
@@ -937,7 +974,7 @@ public machine classify_package_policy_item(
     is_public: bool8,
     is_representation_conformance: bool8
 ) -> u8 {
-    match item_kind {
+    let outcome: u8 = match item_kind {
         1u8 ->
             match is_public {
                 true -> POLICY_ITEM_ACTION_RECORD_PUBLIC_DOMAIN,
@@ -958,7 +995,8 @@ public machine classify_package_policy_item(
                     }
             },
         _ -> POLICY_ITEM_ACTION_REFUSE
-    }
+    };
+    outcome
 }
 
 // Mirrors `policy.rs::project` `all_selections_covered` check (`#21400`).
@@ -986,8 +1024,9 @@ public machine external_provider_applies_to_target(
     target_is_wasm: bool8,
     target_is_fixed_image: bool8
 ) -> bool8
-    reaches none {
-    match has_declared_target && !declared_target_matches {
+    reaches none
+{
+    let outcome: bool8 = match has_declared_target && !declared_target_matches {
         true -> false,
         false ->
             match sealed_intrinsic_family == SEALED_FAMILY_WASM {
@@ -998,7 +1037,8 @@ public machine external_provider_applies_to_target(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- #24496 Inherited review clause owner const substitution ---
@@ -1016,15 +1056,17 @@ public machine resolve_owner_const_argument_for_inherited_requirement(
     owner_trait_argument_count: u64,
     argument_is_const_expression: bool8
 ) -> u8
-    reaches none {
-    match binder_ordinal < owner_parameter_count && owner_trait_argument_count > 0u64 {
+    reaches none
+{
+    let outcome: u8 = match binder_ordinal < owner_parameter_count && owner_trait_argument_count > 0u64 {
         false -> OWNER_CONST_KEEP_BINDER,
         true ->
             match binder_ordinal < owner_trait_argument_count && argument_is_const_expression {
                 true -> OWNER_CONST_SUBSTITUTE,
                 false -> OWNER_CONST_UNAVAILABLE
             }
-    }
+    };
+    outcome
 }
 
 // --- #24581 Generic type parameters in review static type arguments ---
@@ -1044,8 +1086,9 @@ public machine classify_review_static_type_arg(
     in_callable_scope: bool8,
     matches_type_parameter_binder: bool8
 ) -> u8
-    reaches none {
-    match has_application || path_length != 1u64 {
+    reaches none
+{
+    let outcome: u8 = match has_application || path_length != 1u64 {
         true -> STATIC_TYPE_ARG_UNRESOLVED,
         false ->
             match is_primitive_operand {
@@ -1056,7 +1099,8 @@ public machine classify_review_static_type_arg(
                         false -> STATIC_TYPE_ARG_UNRESOLVED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- #24591 Zero-writable-borrow private helper write-frame check ---
@@ -1072,8 +1116,9 @@ machine any_writable_borrow_parameter(
 ) -> bool8
     reaches none
     requires index <= parameter_accesses.length
-    terminates by parameter_accesses.length - index {
-    match index == parameter_accesses.length {
+    terminates by parameter_accesses.length - index
+{
+    let outcome: bool8 = match index == parameter_accesses.length {
         true -> false,
         false -> {
             let access: u8 = parameter_accesses[index];
@@ -1082,7 +1127,8 @@ machine any_writable_borrow_parameter(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24591` `policy.rs::check_internal_helper`:
@@ -1096,9 +1142,10 @@ public machine helper_writes_nonempty(
     has_write_frame: bool8,
     write_frame_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let has_writable_borrow: bool8 = any_writable_borrow_parameter(parameter_accesses, 0u64);
-    match is_calling_policy || !has_writable_borrow {
+    transition is_calling_policy || !has_writable_borrow {
         true -> has_write_frame && write_frame_count > 0u64,
         false -> !has_write_frame || write_frame_count > 0u64
     }
@@ -1138,15 +1185,17 @@ machine u64_present(
     index: u64
 ) -> bool8
     requires count <= items.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match items[index] == needle {
                 true -> true,
                 false -> u64_present(items, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_prefix(
@@ -1156,20 +1205,21 @@ machine copy_u64_prefix(
     index: u64
 )
     requires count <= source.length && count <= destination.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_u64_prefix(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_critical_audit_registration(
     registration: CriticalAuditRegistration
 ) -> u8 {
-    match !registration.is_root_activation {
+    let outcome: u8 = match !registration.is_root_activation {
         true -> AUDIT_MERGE_ERR_NOT_ROOT,
         false ->
             match !registration.is_resolved || registration.service_identity_id == 0u64 {
@@ -1180,7 +1230,8 @@ machine validate_critical_audit_registration(
                         false -> AUDIT_MERGE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine merge_audit_loop(
@@ -1191,8 +1242,9 @@ machine merge_audit_loop(
 ) -> AuditMergeResult
     requires index <= incoming.length && written <= out.length
     ensures result.count <= out.length
-    terminates by incoming.length - index {
-    transition index < incoming.length {
+    terminates by incoming.length - index
+{
+    let outcome: AuditMergeResult = match index < incoming.length {
         false -> AuditMergeResult { status: AUDIT_MERGE_OK, count: written, failing_index: 0u64 },
         true -> {
             let registration: CriticalAuditRegistration = incoming[index];
@@ -1217,7 +1269,8 @@ machine merge_audit_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Computes the idempotent union of core/prior critical audit services and
@@ -1229,8 +1282,9 @@ public machine merge_critical_audit_services(
     out_ids: @mutable [u64]
 ) -> AuditMergeResult
     requires existing_count <= existing_ids.length
-    ensures result.count <= out_ids.length {
-    match existing_count > out_ids.length {
+    ensures result.count <= out_ids.length
+{
+    let outcome: AuditMergeResult = match existing_count > out_ids.length {
         true -> AuditMergeResult {
                 status: AUDIT_MERGE_ERR_CAPACITY,
                 count: 0u64,
@@ -1240,7 +1294,8 @@ public machine merge_critical_audit_services(
             copy_u64_prefix(existing_ids, out_ids, existing_count, 0u64);
             merge_audit_loop(incoming, out_ids, 0u64, existing_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_critical_service_delta(
@@ -1251,8 +1306,9 @@ public machine classify_critical_service_delta(
     in_baseline: bool8,
     baseline_widened: bool8
 ) -> u8
-    requires critical_count <= critical_ids.length {
-    match !u64_present(critical_ids, critical_count, service_id, 0u64) {
+    requires critical_count <= critical_ids.length
+{
+    let outcome: u8 = match !u64_present(critical_ids, critical_count, service_id, 0u64) {
         true -> AUDIT_DELTA_NOT_CRITICAL,
         false ->
             match !has_baseline {
@@ -1267,7 +1323,8 @@ public machine classify_critical_service_delta(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine any_removed_loop(
@@ -1276,15 +1333,17 @@ machine any_removed_loop(
     index: u64
 ) -> bool8
     requires index <= prior.length
-    terminates by prior.length - index {
-    transition index < prior.length {
+    terminates by prior.length - index
+{
+    let outcome: bool8 = match index < prior.length {
         false -> false,
         true ->
             match u64_present(current, current.length, prior[index], 0u64) {
                 true -> any_removed_loop(prior, current, index + 1u64),
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 /// Returns true when the root removed a previously registered audit service,

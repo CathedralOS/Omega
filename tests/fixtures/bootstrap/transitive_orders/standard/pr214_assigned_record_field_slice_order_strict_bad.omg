@@ -8,13 +8,14 @@ machine step_strict(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
 machine bad_strict(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
     requires counts.origin_count <= out.length {
     let oc: u64 = counts.origin_count;
-    match oc < out.length {
+    let outcome: u64 = match oc < out.length {
         true -> {
             counts.origin_count = oc + 1u64;
             step_strict(counts, out)
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable c: ScratchCounts = ScratchCounts { origin_count: 0u64 };

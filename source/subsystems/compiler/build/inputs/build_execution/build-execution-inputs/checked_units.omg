@@ -32,12 +32,12 @@ public machine leaf_build_commitment(
     starts: @mutable [u64],
     lengths: @mutable [u64]
 ) -> |sc|::ConsumptionCommitmentResult {
-    transition {
+    let outcome: |sc|::ConsumptionCommitmentResult = match {
         !|provenance|::package_key_is_valid(root) -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
         starts.length != lengths.length -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
         _ -> {
             let rows: Projected = project(enc, root, files, pool, units, segments, starts, lengths, 0, Projected { .. });
-            transition {
+            match {
                 rows.status != |sc|::CONSUMPTION_OK -> |sc|::ConsumptionCommitmentResult { status: rows.status, .. },
                 !rows.authored -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_EMPTY, .. },
                 rows.count > units.length || rows.used > segments.length -> |sc|::ConsumptionCommitmentResult { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
@@ -58,7 +58,8 @@ public machine leaf_build_commitment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project(
@@ -74,19 +75,20 @@ machine project(
     rows: Projected
 ) -> Projected
     requires index <= files.length && starts.length == lengths.length
-    terminates by files.length - index {
-    transition {
+    terminates by files.length - index
+{
+    let outcome: Projected = match {
         index == files.length -> rows,
         rows.count > units.length || rows.used > segments.length -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
         _ -> {
             let candidate: Candidate = from_file(enc, root, files[index], pool, segments, rows.used, starts, lengths);
             let unit: |sp|::ConsumedSourceUnitRow = candidate.unit;
-            transition {
+            match {
                 candidate.status != |sc|::CONSUMPTION_OK -> Projected { status: candidate.status, .. },
                 !|sp|::validate_consumed_source_unit(unit, pool, @segments[..]) -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
                 _ -> {
                     let position: u64 = locate(unit, @units[..rows.count], pool, @segments[..], rows.count);
-                    transition {
+                    match {
                         position > rows.count -> Projected { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
                         position < rows.count && |sc|::same_source_coordinate(unit, units[position], pool, @segments[..]) ->
                             match |sc|::compare_consumed_units(unit, units[position], pool, @segments[..]) == 0i8 {
@@ -108,7 +110,8 @@ machine project(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Captures in canonical order append in constant time. No rows move on
@@ -121,12 +124,14 @@ machine locate(
     end: u64
 ) -> u64
     requires end <= units.length
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u64 = match {
         end == 0 -> 0,
         |sc|::compare_source_coordinates(units[end - 1], unit, pool, segments) < 0i8 -> end,
         _ -> locate(unit, units, pool, segments, end - 1)
-    }
+    };
+    outcome
 }
 
 machine insert(
@@ -136,8 +141,9 @@ machine insert(
     end: u64
 )
     requires position <= end && end < units.length
-    terminates by end {
-    transition {
+    terminates by end
+{
+    match {
         end == position -> {
             units[position] = unit;
         },
@@ -145,7 +151,7 @@ machine insert(
             units[end] = units[end - 1];
             insert(units, unit, position, end - 1)
         }
-    }
+    };
 }
 
 machine from_file(
@@ -158,12 +164,13 @@ machine from_file(
     starts: @mutable [u64],
     lengths: @mutable [u64]
 ) -> Candidate
-    requires used <= segments.length && starts.length == lengths.length {
+    requires used <= segments.length && starts.length == lengths.length
+{
     let position: |custody|::TextSpan = file.path;
     let range_value: |custody|::TextSpan = file.package_root;
     let span: |custody|::TextSpan = file.source;
     let user: bool8 = file.origin == |custody|::SOURCE_ORIGIN_USER;
-    transition {
+    let outcome: Candidate = match {
         file.resolution_stratum != |custody|::STRATUM_BASE || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
         user && (!file.has_package_identity || !|provenance|::package_key_eq(file.package_identity, root)) ->
@@ -181,14 +188,14 @@ machine from_file(
                 false -> |custody|::strip_path_prefix(path, base)
             };
             let ns: |custody|::TextSpan = |custody|::path_file_name(base);
-            transition {
+            match {
                 synthetic && file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
                 !synthetic && !user && ns.len == 0 -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
                 !strip.ok || strip.offset >= path.length -> Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_UNIT, .. },
                 _ -> {
                     let relative: @[u8] = @path[strip.offset..];
                     let comps: |custody|::ComponentListResult = |custody|::canonical_path_components(relative, 0, starts, lengths);
-                    transition {
+                    match {
                         comps.status != |custody|::CUSTODY_OK || comps.count > starts.length || comps.count > segments.length - used ->
                             Candidate { status: |sc|::CONSUMPTION_ERR_INVALID_SPAN, .. },
                         _ -> {
@@ -224,7 +231,8 @@ machine from_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_segments(
@@ -237,12 +245,13 @@ machine retain_segments(
 )
     requires index <= starts.length && starts.length == lengths.length
     requires used <= segments.length && starts.length <= segments.length - used
-    terminates by starts.length - index {
-    transition index < starts.length {
+    terminates by starts.length - index
+{
+    match index < starts.length {
         true -> {
             segments[used + index] = |sp|::SegmentSpan { start: base +| starts[index], len: lengths[index] };
             retain_segments(segments, used, base, starts, lengths, index + 1)
         },
         false -> {}
-    }
+    };
 }

@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_shift_chain_witness_validation()
     satisfies ShiftAndForbiddenRootTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable axioms: [|sc|::ShiftAxiom; 4] = [
         // Axiom 0: c = 3 (u8 count literal)
         |sc|::ShiftAxiom {
@@ -197,7 +199,8 @@ public machine test_shift_chain_witness_validation()
 
 public machine test_correlated_forbidden_root_intervals()
     satisfies ShiftAndForbiddenRootTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // dividend = (x - 10) * 2 = 2x - 20; divisor = x + 1
     // carrier_min = -128 (i8)
     let div_steps: [|fr|::AffineStep; 2] = [
@@ -241,7 +244,8 @@ public machine test_correlated_forbidden_root_intervals()
 
 public machine test_wired_all_shift_and_forbidden_root_entrypoints()
     satisfies ShiftAndForbiddenRootTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let solved: |fr|::RootSolveResult = |entrypoints|::shift_and_forbidden_root_solve_affine(2i64, -6i64, 0i64);
     require_true(solved.ok && solved.has_root && solved.root == 3i64);
 

@@ -59,7 +59,8 @@ public data SatisfiesClause [copy] {
 public const CONTRACT_ROW_CAPACITY: u64 = 1536u64;
 
 public data ClausePage [linear]
-    requires self.realizations.length <= 4294967294u64, self.items.length <= 4294967294u64, self.facts.length <= 4294967294u64, self.fact_spans.length <= 4294967294u64 {
+    requires self.realizations.length <= 4294967294u64, self.items.length <= 4294967294u64, self.facts.length <= 4294967294u64, self.fact_spans.length <= 4294967294u64
+{
     realizations: |dyn|::DynamicBuffer<SatisfiesClause>;
     realization_count: u32;
     items: |dyn|::DynamicBuffer<OperationalClause>;
@@ -86,12 +87,12 @@ public machine precondition_at(
     offset: u32
 ) -> Precondition {
     let first: u64 = span.start.arena_index as u64;
-    transition {
+    let outcome: Precondition = match {
         first == 0 || generation == 0 || span.start.generation != generation || offset >= span.count || (page.used as u64) > page.items.length ->
             Precondition::Invalid,
         _ -> {
             let slot: u64 = first - 1 + (offset as u64);
-            transition {
+            match {
                 slot >= (page.used as u64) || slot >= page.items.length -> Precondition::Invalid,
                 _ -> {
                     let clause: OperationalClause = clause_items_get(page, slot);
@@ -102,7 +103,7 @@ public machine precondition_at(
                         ClauseKind::CallbackDelegation { mapped,.. } -> mapped,
                         _ -> false
                     };
-                    transition {
+                    match {
                         is_delegation && is_mapped && facts.count > 0 && (start == 0 || facts.start.generation != generation || (page.fact_count as u64) > page.facts.length || start - 1 + (facts.count as u64) >(page.fact_count as u64)) ->
                             Precondition::Invalid,
                         is_delegation -> Precondition::CallbackDelegation { binding: clause.binding, mapped: is_mapped, facts: facts },
@@ -119,7 +120,8 @@ public machine precondition_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data StateParameterNode [copy] {
@@ -138,7 +140,8 @@ public data NativeCallbackParameterNode [copy] {
 }
 
 public data ParameterPage [linear]
-    requires self.callbacks.length <= 4294967294u64, self.items.length <= 4294967294u64 {
+    requires self.callbacks.length <= 4294967294u64, self.items.length <= 4294967294u64
+{
     callbacks: |dyn|::DynamicBuffer<NativeCallbackParameterNode>;
     callback_count: u32;
     // Each ordinary parameter publishes its type on the same file page.
@@ -213,7 +216,7 @@ public machine entry_name(
 ) -> |ids|::Identifier {
     let start: u64 = path.start.arena_index as u64;
     let count: u64 = path.count as u64;
-    transition {
+    let outcome: |ids|::Identifier = match {
         start == 0 || path.start.generation == 0 || count < 2 -> |ids|::ident_missing(),
         _ -> {
             // Convert the one-based start to a slot and advance to the last member.
@@ -223,7 +226,8 @@ public machine entry_name(
                 false -> |ids|::ident_missing()
             }
         }
-    }
+    };
+    outcome
 }
 
 // declarations/conformances.rs. A named implementation owns a closed,
@@ -242,7 +246,8 @@ public data ConformanceMember [copy] {
 }
 
 public data ConformancePage [linear]
-    requires self.items.length <= 4294967294u64 {
+    requires self.items.length <= 4294967294u64
+{
     items: |dyn|::DynamicBuffer<ConformanceMember>;
     used: u32;
 }
@@ -255,26 +260,27 @@ public data ClausePageCreateOutcome {
 
 public machine clause_page_create(
 ) -> ClausePageCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<SatisfiesClause>(CONTRACT_ROW_CAPACITY) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ClausePageCreateOutcome = match |dyn|::allocate_zeroed::<SatisfiesClause>(CONTRACT_ROW_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             ClausePageCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as realizations } -> {
-            transition |dyn|::allocate_zeroed::<OperationalClause>(CONTRACT_ROW_CAPACITY) {
+            match |dyn|::allocate_zeroed::<OperationalClause>(CONTRACT_ROW_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<SatisfiesClause>(move realizations);
                     ClausePageCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as items } -> {
-                    transition |dyn|::allocate_zeroed::<ProofFact>(CONTRACT_ROW_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<ProofFact>(CONTRACT_ROW_CAPACITY) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<OperationalClause>(move items);
                             |dyn|::release::<SatisfiesClause>(move realizations);
                             ClausePageCreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as facts } -> {
-                            transition |dyn|::allocate_zeroed::<|spans|::SyntaxSourceSpan>(CONTRACT_ROW_CAPACITY) {
+                            match |dyn|::allocate_zeroed::<|spans|::SyntaxSourceSpan>(CONTRACT_ROW_CAPACITY) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<ProofFact>(move facts);
                                     |dyn|::release::<OperationalClause>(move items);
@@ -298,13 +304,15 @@ public machine clause_page_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine clause_page_release(
     value: ClausePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { realizations, items, facts, fact_spans, .. } = move value;
     |dyn|::release::<|spans|::SyntaxSourceSpan>(move fact_spans);
     |dyn|::release::<ProofFact>(move facts);
@@ -316,7 +324,8 @@ public machine clause_realizations_slice(
     page: @ClausePage
 ) -> @[SatisfiesClause]
     ensures result.length == page.realizations.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<SatisfiesClause>(@page.realizations)
 }
 
@@ -324,7 +333,8 @@ public machine clause_realizations_mut_slice(
     page: @mutable ClausePage
 ) -> @mutable [SatisfiesClause]
     ensures result.length == page.realizations.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<SatisfiesClause>(@mutable page.realizations)
 }
 
@@ -334,21 +344,23 @@ public machine clause_realizations_set(
     value: SatisfiesClause
 )
     ensures page.realizations.length == old(page.realizations.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [SatisfiesClause] = |dyn|::as_mut_slice::<SatisfiesClause>(@mutable page.realizations);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine clause_realizations_get(
     page: @ClausePage,
     slot: u64
 ) -> SatisfiesClause
-    reaches none {
+    reaches none
+{
     let rows: @[SatisfiesClause] = |dyn|::as_slice::<SatisfiesClause>(@page.realizations);
     transition slot < rows.length {
         true -> rows[slot],
@@ -360,7 +372,8 @@ public machine clause_items_slice(
     page: @ClausePage
 ) -> @[OperationalClause]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<OperationalClause>(@page.items)
 }
 
@@ -368,7 +381,8 @@ public machine clause_items_mut_slice(
     page: @mutable ClausePage
 ) -> @mutable [OperationalClause]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<OperationalClause>(@mutable page.items)
 }
 
@@ -378,21 +392,23 @@ public machine clause_items_set(
     value: OperationalClause
 )
     ensures page.items.length == old(page.items.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [OperationalClause] = |dyn|::as_mut_slice::<OperationalClause>(@mutable page.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine clause_items_get(
     page: @ClausePage,
     slot: u64
 ) -> OperationalClause
-    reaches none {
+    reaches none
+{
     let rows: @[OperationalClause] = |dyn|::as_slice::<OperationalClause>(@page.items);
     transition slot < rows.length {
         true -> rows[slot],
@@ -404,7 +420,8 @@ public machine clause_facts_slice(
     page: @ClausePage
 ) -> @[ProofFact]
     ensures result.length == page.facts.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<ProofFact>(@page.facts)
 }
 
@@ -412,7 +429,8 @@ public machine clause_facts_mut_slice(
     page: @mutable ClausePage
 ) -> @mutable [ProofFact]
     ensures result.length == page.facts.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<ProofFact>(@mutable page.facts)
 }
 
@@ -422,21 +440,23 @@ public machine clause_facts_set(
     value: ProofFact
 )
     ensures page.facts.length == old(page.facts.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [ProofFact] = |dyn|::as_mut_slice::<ProofFact>(@mutable page.facts);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine clause_facts_get(
     page: @ClausePage,
     slot: u64
 ) -> ProofFact
-    reaches none {
+    reaches none
+{
     let rows: @[ProofFact] = |dyn|::as_slice::<ProofFact>(@page.facts);
     transition slot < rows.length {
         true -> rows[slot],
@@ -448,7 +468,8 @@ public machine clause_fact_spans_slice(
     page: @ClausePage
 ) -> @[|spans|::SyntaxSourceSpan]
     ensures result.length == page.fact_spans.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|spans|::SyntaxSourceSpan>(@page.fact_spans)
 }
 
@@ -456,7 +477,8 @@ public machine clause_fact_spans_mut_slice(
     page: @mutable ClausePage
 ) -> @mutable [|spans|::SyntaxSourceSpan]
     ensures result.length == page.fact_spans.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable page.fact_spans)
 }
 
@@ -466,21 +488,23 @@ public machine clause_fact_spans_set(
     value: |spans|::SyntaxSourceSpan
 )
     ensures page.fact_spans.length == old(page.fact_spans.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|spans|::SyntaxSourceSpan] = |dyn|::as_mut_slice::<|spans|::SyntaxSourceSpan>(@mutable page.fact_spans);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine clause_fact_spans_get(
     page: @ClausePage,
     slot: u64
 ) -> |spans|::SyntaxSourceSpan
-    reaches none {
+    reaches none
+{
     let rows: @[|spans|::SyntaxSourceSpan] = |dyn|::as_slice::<|spans|::SyntaxSourceSpan>(@page.fact_spans);
     transition slot < rows.length {
         true -> rows[slot],
@@ -495,13 +519,14 @@ public data ParameterPageCreateOutcome {
 
 public machine parameter_page_create(
 ) -> ParameterPageCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<NativeCallbackParameterNode>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ParameterPageCreateOutcome = match |dyn|::allocate_zeroed::<NativeCallbackParameterNode>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             ParameterPageCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as callbacks } -> {
-            transition |dyn|::allocate_zeroed::<StateParameterNode>(|types|::TYPE_NODE_CAPACITY) {
+            match |dyn|::allocate_zeroed::<StateParameterNode>(|types|::TYPE_NODE_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<NativeCallbackParameterNode>(move callbacks);
                     ParameterPageCreateOutcome::Failed
@@ -513,13 +538,15 @@ public machine parameter_page_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parameter_page_release(
     value: ParameterPage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { callbacks, items, .. } = move value;
     |dyn|::release::<StateParameterNode>(move items);
     |dyn|::release::<NativeCallbackParameterNode>(move callbacks);
@@ -529,7 +556,8 @@ public machine param_callbacks_slice(
     page: @ParameterPage
 ) -> @[NativeCallbackParameterNode]
     ensures result.length == page.callbacks.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<NativeCallbackParameterNode>(@page.callbacks)
 }
 
@@ -537,7 +565,8 @@ public machine param_callbacks_mut_slice(
     page: @mutable ParameterPage
 ) -> @mutable [NativeCallbackParameterNode]
     ensures result.length == page.callbacks.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<NativeCallbackParameterNode>(@mutable page.callbacks)
 }
 
@@ -547,21 +576,23 @@ public machine param_callbacks_set(
     value: NativeCallbackParameterNode
 )
     ensures page.callbacks.length == old(page.callbacks.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [NativeCallbackParameterNode] = |dyn|::as_mut_slice::<NativeCallbackParameterNode>(@mutable page.callbacks);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine param_callbacks_get(
     page: @ParameterPage,
     slot: u64
 ) -> NativeCallbackParameterNode
-    reaches none {
+    reaches none
+{
     let rows: @[NativeCallbackParameterNode] = |dyn|::as_slice::<NativeCallbackParameterNode>(@page.callbacks);
     transition slot < rows.length {
         true -> rows[slot],
@@ -573,7 +604,8 @@ public machine param_items_slice(
     page: @ParameterPage
 ) -> @[StateParameterNode]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<StateParameterNode>(@page.items)
 }
 
@@ -581,7 +613,8 @@ public machine param_items_mut_slice(
     page: @mutable ParameterPage
 ) -> @mutable [StateParameterNode]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<StateParameterNode>(@mutable page.items)
 }
 
@@ -591,21 +624,23 @@ public machine param_items_set(
     value: StateParameterNode
 )
     ensures page.items.length == old(page.items.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [StateParameterNode] = |dyn|::as_mut_slice::<StateParameterNode>(@mutable page.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine param_items_get(
     page: @ParameterPage,
     slot: u64
 ) -> StateParameterNode
-    reaches none {
+    reaches none
+{
     let rows: @[StateParameterNode] = |dyn|::as_slice::<StateParameterNode>(@page.items);
     transition slot < rows.length {
         true -> rows[slot],
@@ -620,21 +655,24 @@ public data MachinePageCreateOutcome {
 
 public machine machine_page_create(
 ) -> MachinePageCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<Machine>(MACHINE_PAGE_CAPACITY) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: MachinePageCreateOutcome = match |dyn|::allocate_zeroed::<Machine>(MACHINE_PAGE_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             MachinePageCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as items } -> {
             MachinePageCreateOutcome::Ok { value: MachinePage { items: move items,.. } }
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_page_release(
     value: MachinePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { items, .. } = move value;
     |dyn|::release::<Machine>(move items);
 }
@@ -643,7 +681,8 @@ public machine mach_items_slice(
     page: @MachinePage
 ) -> @[Machine]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<Machine>(@page.items)
 }
 
@@ -651,7 +690,8 @@ public machine mach_items_mut_slice(
     page: @mutable MachinePage
 ) -> @mutable [Machine]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<Machine>(@mutable page.items)
 }
 
@@ -661,21 +701,23 @@ public machine mach_items_set(
     value: Machine
 )
     ensures page.items.length == old(page.items.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [Machine] = |dyn|::as_mut_slice::<Machine>(@mutable page.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine mach_items_get(
     page: @MachinePage,
     slot: u64
 ) -> Machine
-    reaches none {
+    reaches none
+{
     let rows: @[Machine] = |dyn|::as_slice::<Machine>(@page.items);
     transition slot < rows.length {
         true -> rows[slot],
@@ -688,8 +730,9 @@ public machine machine_page_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || page.items.length >= needed
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
         needed <= page.items.length -> true,
         _ -> {
@@ -704,7 +747,8 @@ public machine machine_page_ensure_len(
             };
             |dyn|::resize_zeroed_in_place::<Machine>(@mutable page.items, target)
         }
-    }
+    };
+    outcome
 }
 
 public data ConformancePageCreateOutcome {
@@ -714,21 +758,24 @@ public data ConformancePageCreateOutcome {
 
 public machine conformance_page_create(
 ) -> ConformancePageCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<ConformanceMember>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ConformancePageCreateOutcome = match |dyn|::allocate_zeroed::<ConformanceMember>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             ConformancePageCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as items } -> {
             ConformancePageCreateOutcome::Ok { value: ConformancePage { items: move items,.. } }
         }
-    }
+    };
+    outcome
 }
 
 public machine conformance_page_release(
     value: ConformancePage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { items, .. } = move value;
     |dyn|::release::<ConformanceMember>(move items);
 }
@@ -737,7 +784,8 @@ public machine conf_items_slice(
     page: @ConformancePage
 ) -> @[ConformanceMember]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<ConformanceMember>(@page.items)
 }
 
@@ -745,7 +793,8 @@ public machine conf_items_mut_slice(
     page: @mutable ConformancePage
 ) -> @mutable [ConformanceMember]
     ensures result.length == page.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<ConformanceMember>(@mutable page.items)
 }
 
@@ -755,21 +804,23 @@ public machine conf_items_set(
     value: ConformanceMember
 )
     ensures page.items.length == old(page.items.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [ConformanceMember] = |dyn|::as_mut_slice::<ConformanceMember>(@mutable page.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine conf_items_get(
     page: @ConformancePage,
     slot: u64
 ) -> ConformanceMember
-    reaches none {
+    reaches none
+{
     let rows: @[ConformanceMember] = |dyn|::as_slice::<ConformanceMember>(@page.items);
     transition slot < rows.length {
         true -> rows[slot],

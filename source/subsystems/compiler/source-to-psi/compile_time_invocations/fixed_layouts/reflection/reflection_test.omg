@@ -10,8 +10,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -41,7 +42,7 @@ machine resolve_geom_for_test(
         nested_cases,
         type_index,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -55,7 +56,8 @@ machine resolve_geom_for_test(
 
 public machine test_retirements_and_canonical_member_ordering()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted retirements sort cleanly; duplicate retirements are rejected.
     let raw_ret: [u64; 3] = [9u64, 2u64, 5u64];
     mutable sorted_ret: [u64; 4];
@@ -109,7 +111,8 @@ public machine test_retirements_and_canonical_member_ordering()
 
 public machine test_integer_field_size_alignment_and_array_stride()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
     let types: [|rf|::ReflectedTypeRow; 8] = [
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 24, .. },
@@ -163,7 +166,8 @@ public machine test_integer_field_size_alignment_and_array_stride()
 
 public machine test_field_geometry_primitives_arrays_and_nested_packing()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -310,7 +314,8 @@ public machine test_field_geometry_primitives_arrays_and_nested_packing()
 
 public machine test_rejects_wrapping_nested_spans_and_array_overflow()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -397,7 +402,8 @@ public machine test_rejects_wrapping_nested_spans_and_array_overflow()
 
 public machine test_unbounded_resolve_field_geometry_slice()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -442,7 +448,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
     mutable case_fields: [|geom|::StorageGeometry; 256];
     mutable case_off_ranges: [|geom|::U64SliceRange; 32];
     mutable case_off: [u64; 256];
-    dirty_u8(@mutable state [..], 2u8, 0u64);
+    dirty_u8(@mutable state[..], 2u8, 0u64);
     dirty_geoms(@mutable geoms[..], |geom|::storage_geometry(999999u64, 64u64), 0u64);
 
     let sum_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
@@ -451,7 +457,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         159u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -463,14 +469,14 @@ public machine test_unbounded_resolve_field_geometry_slice()
     );
     require_true(sum_res.error == |rf|::REFL_OK && sum_res.geometry.byte_size == 408u64 && sum_res.geometry.byte_alignment == 8u64);
 
-    dirty_u8(@mutable state [..], 2u8, 0u64);
+    dirty_u8(@mutable state[..], 2u8, 0u64);
     let rec_res: |rf|::FieldGeometryOutcome = |rf|::resolve_field_geometry_slice(
         @types[..],
         @nfields[..],
         @ncases[..],
         158u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -490,7 +496,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         159u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable small_stack[..],
         @mutable common_buf[..],
@@ -507,7 +513,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         158u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable small_common[..],
@@ -524,7 +530,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         159u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -541,7 +547,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         159u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -562,7 +568,7 @@ public machine test_unbounded_resolve_field_geometry_slice()
         @ncases[..],
         65u64,
         target,
-        @mutable state [..],
+        @mutable state[..],
         @mutable geoms[..],
         @mutable stack[..],
         @mutable common_buf[..],
@@ -580,14 +586,15 @@ public machine test_unbounded_resolve_field_geometry_slice()
         end_excl: u64
     )
         requires index <= end_excl && end_excl <= buffer.length
-        terminates by end_excl - index {
-        transition index < end_excl {
+        terminates by end_excl - index
+    {
+        match index < end_excl {
             true -> {
                 buffer[index] = |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, .. };
                 init_u64_types(buffer, index + 1u64, end_excl)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_nested_fields(
@@ -595,14 +602,15 @@ public machine test_unbounded_resolve_field_geometry_slice()
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = |rf|::NestedFieldRef { is_erased: false, type_index: index % 158u64 };
                 init_nested_fields(buffer, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_nested_cases(
@@ -610,14 +618,15 @@ public machine test_unbounded_resolve_field_geometry_slice()
         index: u64
     )
         requires index <= buffer.length && buffer.length <= 1000u64
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = |rf|::NestedCaseRef { fields_start: 40u64 + index * 10u64, fields_len: 10u64 };
                 init_nested_cases(buffer, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine dirty_u8(
@@ -626,14 +635,15 @@ public machine test_unbounded_resolve_field_geometry_slice()
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = value;
                 dirty_u8(buffer, value, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine dirty_geoms(
@@ -642,14 +652,15 @@ public machine test_unbounded_resolve_field_geometry_slice()
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = value;
                 dirty_geoms(buffer, value, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_array_chain(
@@ -658,8 +669,9 @@ public machine test_unbounded_resolve_field_geometry_slice()
         end_excl: u64
     )
         requires index >= 1u64 && index <= end_excl && end_excl <= buffer.length
-        terminates by end_excl - index {
-        transition index < end_excl {
+        terminates by end_excl - index
+    {
+        match index < end_excl {
             true -> {
                 buffer[index] = |rf|::ReflectedTypeRow {
                     kind: |rf|::TYPE_KIND_FIXED_ARRAY,
@@ -671,13 +683,14 @@ public machine test_unbounded_resolve_field_geometry_slice()
                 init_array_chain(buffer, index + 1u64, end_excl)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_boolean_width_survives_field_and_array_reflection()
     satisfies CompileTimeFixedLayoutsReflectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target: |rf|::LayoutTargetFacts = |rf|::LayoutTargetFacts { pointer_size: 4, pointer_alignment: 4, .. };
     let types: [|rf|::ReflectedTypeRow; 8] = [
         |rf|::ReflectedTypeRow { kind: |rf|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: 1, .. },

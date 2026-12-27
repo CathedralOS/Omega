@@ -156,11 +156,11 @@ machine exercise_concurrent_handles(
     counter_c: @mutable Counter
 ) -> u64 {
     let handle_a: Handle = Handle { counter: counter_a, weight: 1u64 };
-    transition mode == 0u64 {
+    let outcome: u64 = match mode == 0u64 {
         true -> 100u64,
         false -> {
             let handle_b: Handle = Handle { counter: counter_b, weight: 10u64 };
-            transition mode == 1u64 {
+            match mode == 1u64 {
                 true -> {
                     consume_handle(move handle_b);
                     101u64
@@ -182,7 +182,8 @@ machine exercise_concurrent_handles(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {
@@ -305,11 +306,17 @@ requires iterations <= 100u64
     {
         transition remaining == 0u64 {
             true -> acc,
-            false -> {
+            false -> step_advance(remaining, holder, loop_counter, acc)
+        }
+
+        machine step_advance(remaining: u64, holder: @mutable PairHolder<'a, 'b>, loop_counter: @'l mutable Counter, acc: u64) -> u64
+    requires remaining <= 100u64, acc <= 10000u64, holder.swaps <= 10000u64
+    ensures result <= 10000u64, holder.swaps <= 10000u64
+    terminates by remaining
+            requires remaining > 0u64 {
                 let next_acc: u64 = run_iteration(remaining, holder, loop_counter, acc);
                 step(remaining - 1u64, holder, loop_counter, next_acc)
             }
-        }
         // Scope the per-iteration affine handle inside a helper so auto-drops
         // release the mutable loan on loop_counter before step reborrows it.
         machine run_iteration<'a, 'b, 'l>(
@@ -323,7 +330,7 @@ requires iterations <= 100u64
         {
             let iter_handle: Handle<'l> = Handle { counter: loop_counter, weight: 1u64 };
             let kind: u64 = remaining & 3u64;
-            match kind {
+            let outcome: u64 = match kind {
                 0u64 -> {
                     // Dismantle iter_handle (no drop), open & restore primary unchanged.
                     let extracted: u64 = dismantle_handle(move iter_handle);
@@ -366,7 +373,8 @@ requires iterations <= 100u64
                     holder.secondary = move taken;
                     acc
                 },
-            }
+            };
+            outcome
         }
     }
 }
@@ -439,13 +447,13 @@ machine retire_seal(seal: LinearSeal) -> u64 {
 
 machine mutate_seal_box(box_ref: @mutable SealBox, mode: u64) {
     let left_taken: LinearSeal = move box_ref.left;
-    transition mode == 0u64 {
+    match mode == 0u64 {
         true -> {
             box_ref.left = advance_seal(move left_taken, 5u64);
         },
         false -> {
             let right_taken: LinearSeal = move box_ref.right;
-            transition mode == 1u64 {
+            match mode == 1u64 {
                 true -> {
                     // Swap left and right across two open restoration windows.
                     box_ref.left = advance_seal(move right_taken, 10u64);
@@ -457,7 +465,7 @@ machine mutate_seal_box(box_ref: @mutable SealBox, mode: u64) {
                 }
             }
         }
-    }
+    };
 }
 
 data ResourceSlot<'a, 'b> {
@@ -590,12 +598,12 @@ public machine main()
         rows: Rows::Filled { cell: Cell { count: 42 } as Cell + Recorded }
     };
     let second: Sheet = Sheet { marker: 17, rows: Rows::Empty };
-    transition count(@first) == 42 && count(@second) == 17 {
+    match count(@first) == 42 && count(@second) == 17 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 "#;
     assert_project_native_psi_parity(
@@ -636,23 +644,24 @@ machine populate(
     rows: @mutable [Row]
 )
     crashes? Trap {
-    transition rows.length > 0 {
+    match rows.length > 0 {
         true -> {
             rows[0].count = 11;
         },
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine count(
     sheet: @Sheet
 ) -> u64 {
-    transition @sheet.rows {
+    let outcome: u64 = match @sheet.rows {
         Rows::Filled { storage } -> total(sheet, |pages|::as_slice(@storage)),
         Rows::Empty -> 0
-    }
+    };
+    outcome
 }
 
 machine total(
@@ -671,21 +680,21 @@ machine release(
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    transition rows {
+    match rows {
         Rows::Filled { storage } -> {
             |pages|::release_plain::<Row>(move storage);
         },
         Rows::Empty -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine main()
     reaches |vm|::OsPageMemory
     crashes? Abort
     crashes? Trap {
-    transition |pages|::allocate_zeroed::<Row>(1u64) {
+    match |pages|::allocate_zeroed::<Row>(1u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             mutable allocated: Storage = move storage;
             populate(|pages|::as_mut_slice(@mutable allocated));
@@ -701,7 +710,7 @@ public machine main()
         |pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         }
-    }
+    };
 }
 "#;
     assert_project_native_psi_parity(
@@ -743,12 +752,14 @@ machine alloc_page_buffer(request_bytes: u64) -> PageOutcome
     crashes? Trap
     crashes? Abort
 {
-    transition |pages|::allocate_bytes(request_bytes) {
-        |pages|::ZeroedAllocation::Ready { storage } -> {
-            let actual_len: u64 = storage.byte_length;
-            PageOutcome::Ok { buffer: PageBuffer { storage: move storage, length: actual_len } }
-        },
+    let allocation: |pages|::ZeroedAllocation<u8> = |pages|::allocate_bytes(request_bytes);
+    transition allocation {
+        |pages|::ZeroedAllocation::Ready { storage } -> package_page(move storage),
         |pages|::ZeroedAllocation::Failed -> PageOutcome::Failed
+    }
+    machine package_page(storage: |pages|::PageBuffer<u8>) -> PageOutcome {
+        let actual_len: u64 = storage.byte_length;
+        PageOutcome::Ok { buffer: PageBuffer { storage: move storage, length: actual_len } }
     }
 }
 
@@ -769,13 +780,18 @@ requires limit <= 4096u64
     terminates by limit - idx
     {
         transition idx < limit && idx < bytes.length {
-            true -> {
+            true -> step_advance(bytes, seed, idx, limit),
+            false -> {}
+        }
+
+        machine step_advance(bytes: @mutable [u8], seed: u8, idx: u64, limit: u64)
+    requires limit <= 4096u64, idx <= limit
+    terminates by limit - idx
+            requires idx < limit && idx < bytes.length {
                 let raw: u64 = (idx + (seed as u64)) & 255u64;
                 bytes[idx] = raw as u8;
                 step(bytes, seed, idx + 1u64, limit)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -788,16 +804,21 @@ requires limit <= 4096u64
     terminates by limit - idx
     {
         transition idx < limit && idx < bytes.length {
-            true -> {
+            true -> step_advance(bytes, idx, limit, acc),
+            false -> acc
+        }
+
+        machine step_advance(bytes: @[u8], idx: u64, limit: u64, acc: u64) -> u64
+    requires limit <= 4096u64, idx <= limit, acc <= 100000000u64
+    terminates by limit - idx
+            requires idx < limit && idx < bytes.length {
                 let byte_val: u64 = bytes[idx] as u64;
                 let next_acc: u64 = match acc <= 99999000u64 && byte_val <= 255u64 {
                     true -> acc + byte_val,
                     false -> acc,
                 };
                 step(bytes, idx + 1u64, limit, next_acc)
-            },
-            false -> acc
-        }
+            }
     }
 }
 
@@ -811,12 +832,17 @@ requires limit <= 4096u64
     terminates by limit - idx
     {
         transition idx < limit && idx < dst.length && idx < src.length {
-            true -> {
-                dst[idx] = src[idx];
-                step(dst, src, idx + 1u64, limit)
-            },
+            true -> step_advance(dst, src, idx, limit),
             false -> {}
         }
+
+        machine step_advance(dst: @mutable [u8], src: @[u8], idx: u64, limit: u64)
+    requires limit <= 4096u64, idx <= limit
+    terminates by limit - idx
+            requires idx < limit && idx < dst.length && idx < src.length {
+                dst[idx] = src[idx];
+                step(dst, src, idx + 1u64, limit)
+            }
     }
 }
 
@@ -826,7 +852,7 @@ machine resize_buffer(old_buf: PageBuffer, new_bytes: u64, keep_bytes: u64) -> P
     crashes? Trap
     crashes? Abort
 {
-    transition alloc_page_buffer(new_bytes) {
+    let outcome: PageOutcome = match alloc_page_buffer(new_bytes) {
         PageOutcome::Ok { buffer as next_buf } -> {
             mutable grown: PageBuffer = move next_buf;
             copy_prefix(
@@ -841,7 +867,8 @@ machine resize_buffer(old_buf: PageBuffer, new_bytes: u64, keep_bytes: u64) -> P
             free_page_buffer(move old_buf);
             PageOutcome::Failed
         }
-    }
+    };
+    outcome
 }
 
 machine churn_rounds(remaining: u64, acc: u64) -> u64
@@ -853,15 +880,35 @@ machine churn_rounds(remaining: u64, acc: u64) -> u64
 {
     transition remaining == 0u64 {
         true -> acc,
-        false -> {
+        false -> churn_rounds_advance(remaining, acc)
+    }
+
+    machine churn_rounds_advance(remaining: u64, acc: u64) -> u64
+    requires remaining <= 32u64, acc <= 100000000u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by remaining
+        requires remaining > 0u64 {
             let req: u64 = match remaining & 3u64 {
                 0u64 -> 1u64,
                 1u64 -> 4096u64,
                 2u64 -> 4097u64,
                 _ -> 8192u64,
             };
-            transition alloc_page_buffer(req) {
-                PageOutcome::Ok { buffer } -> {
+            let selected_branch: PageOutcome = alloc_page_buffer(req);
+            transition selected_branch {
+                PageOutcome::Ok { buffer } -> churn_buffer(move buffer, remaining, acc),
+                PageOutcome::Failed -> 0u64
+            }
+
+            machine churn_buffer(buffer: PageBuffer, remaining: u64, acc: u64) -> u64
+    requires remaining <= 32u64, acc <= 100000000u64
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by remaining
+        requires remaining > 0u64 {
                     mutable buf: PageBuffer = move buffer;
                     let seed: u8 = (remaining & 255u64) as u8;
                     fill_pattern(|pages|::as_mut_slice(@mutable buf.storage), seed, 64u64);
@@ -873,11 +920,8 @@ machine churn_rounds(remaining: u64, acc: u64) -> u64
                         false -> acc,
                     };
                     churn_rounds(remaining - 1u64, next_acc)
-                },
-                PageOutcome::Failed -> 0u64
-            }
+                }
         }
-    }
 }
 
 machine main()
@@ -964,13 +1008,18 @@ requires count <= 256u64
     terminates by count - idx
     {
         transition idx < count && idx < bytes.length {
-            true -> {
+            true -> write_loop_advance(bytes, seed, idx, count),
+            false -> {}
+        }
+
+        machine write_loop_advance(bytes: @mutable [u8], seed: u8, idx: u64, count: u64)
+    requires count <= 256u64, idx <= count
+    terminates by count - idx
+            requires idx < count && idx < bytes.length {
                 let value: u64 = (idx + (seed as u64)) & 255u64;
                 bytes[idx] = value as u8;
                 write_loop(bytes, seed, idx + 1u64, count)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine sum_loop(bytes: @mutable [u8], idx: u64, count: u64, acc: u64) -> u64
@@ -978,16 +1027,21 @@ requires count <= 256u64
     terminates by count - idx
     {
         transition idx < count && idx < bytes.length {
-            true -> {
+            true -> sum_loop_advance(bytes, idx, count, acc),
+            false -> acc
+        }
+
+        machine sum_loop_advance(bytes: @mutable [u8], idx: u64, count: u64, acc: u64) -> u64
+    requires count <= 256u64, idx <= count, acc <= 1000000u64
+    terminates by count - idx
+            requires idx < count && idx < bytes.length {
                 let byte_val: u64 = bytes[idx] as u64;
                 let next_acc: u64 = match acc <= 999000u64 && byte_val <= 255u64 {
                     true -> acc + byte_val,
                     false -> acc,
                 };
                 sum_loop(bytes, idx + 1u64, count, next_acc)
-            },
-            false -> acc
-        }
+            }
     }
 }
 
@@ -1000,12 +1054,17 @@ requires count <= 256u64
     terminates by count - idx
     {
         transition idx < count && idx < bytes.length {
-            true -> {
-                bytes[idx] = 0u8;
-                clear_loop(bytes, idx + 1u64, count)
-            },
+            true -> clear_loop_advance(bytes, idx, count),
             false -> {}
         }
+
+        machine clear_loop_advance(bytes: @mutable [u8], idx: u64, count: u64)
+    requires count <= 256u64, idx <= count
+    terminates by count - idx
+            requires idx < count && idx < bytes.length {
+                bytes[idx] = 0u8;
+                clear_loop(bytes, idx + 1u64, count)
+            }
     }
 }
 
@@ -1022,7 +1081,17 @@ crashes? Abort
 terminates by remaining_rounds
 {
     transition remaining_rounds == 0u64 {
-        true -> {
+        true -> run_arena_rounds_finish(move backing_ext, move ticket, remaining_rounds, acc),
+        false -> run_arena_rounds_advance(move backing_ext, move ticket, remaining_rounds, acc)
+    }
+
+    machine run_arena_rounds_finish(backing_ext: |extent|::Extent, ticket: |vm|::OsPageTicket, remaining_rounds: u64, acc: u64) -> u64
+requires backing_ext.length >= 4096u64, remaining_rounds <= 16u64, acc <= 100000000u64
+reaches |vm|::OsPageMemory
+crashes? Trap
+crashes? Abort
+terminates by remaining_rounds
+        requires remaining_rounds == 0u64 {
             let { base, length, region as r } = move backing_ext;
             |vm|::VirtualMemoryHost::deallocate(|backing|::AcquiredRegion {
                 base: base,
@@ -1031,8 +1100,15 @@ terminates by remaining_rounds
                 ticket: move ticket
             });
             acc
-        },
-        false -> {
+        }
+
+    machine run_arena_rounds_advance(backing_ext: |extent|::Extent, ticket: |vm|::OsPageTicket, remaining_rounds: u64, acc: u64) -> u64
+requires backing_ext.length >= 4096u64, remaining_rounds <= 16u64, acc <= 100000000u64
+reaches |vm|::OsPageMemory
+crashes? Trap
+crashes? Abort
+terminates by remaining_rounds
+        requires remaining_rounds > 0u64 {
             // Carve two disjoint sub-extents from the OS page arena (128B + 256B + tail).
             let part_a: |extent|::VacantExtentParts = |extent|::split_extent(move backing_ext, 128u64);
             let |extent|::VacantExtentParts { taken as raw_a, rest as after_a } = move part_a;
@@ -1070,7 +1146,6 @@ terminates by remaining_rounds
             };
             run_arena_rounds(move rejoined, move ticket, remaining_rounds - 1u64, next_acc)
         }
-    }
 }
 
 machine main()
@@ -1078,10 +1153,10 @@ reaches |vm|::OsPageMemory
 crashes? Trap
 crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Failed { .. } -> wrong(),
         |vm|::VirtualMemoryResult::Ok { mapping as page } -> {
-            transition page.length >= 4096u64 {
+            match page.length >= 4096u64 {
                 false -> {
                     |vm|::deallocate_zeroed(move page);
                     wrong()
@@ -1096,14 +1171,14 @@ crashes? Abort
                         region: move unknown
                     };
                     let total: u64 = run_arena_rounds(move ext, move ticket, 8u64, 0u64);
-                    transition total > 0u64 {
+                    match total > 0u64 {
                         true -> done(),
                         false -> wrong()
                     }
                 }
             }
         }
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -1150,13 +1225,17 @@ terminates by remaining
 {
     transition remaining == 0u64 {
         true -> {},
-        false -> {
+        false -> step_advance(remaining, move token)
+    }
+
+    machine step_advance(remaining: u64, token: Token)
+terminates by remaining
+        requires remaining > 0u64 {
             transition remaining == 1u64 {
                 true -> consume(move token),
                 false -> step(remaining - 1u64, move token)
             }
         }
-    }
 }
 machine main() { step(2u64, Token { id: 7u64 }); }
 "#,
@@ -1234,10 +1313,10 @@ data Inner { value: u64; }
 data Holder { inner: Inner; tag: u64; }
 machine broken(holder: @mutable Holder, flag: bool8) {
     let taken: Inner = move holder.inner;
-    transition flag {
+    match flag {
         true -> { holder.inner = move taken; },
         false -> { let _dropped: Inner = move taken; }
-    }
+    };
 }
 machine main() {
     mutable holder: Holder = Holder { inner: Inner { value: 1u64 }, tag: 2u64 };
@@ -1258,13 +1337,14 @@ data Inner { value: u64; }
 data Holder { inner: Inner; }
 machine broken(holder: @mutable Holder, bail: bool8) -> Inner {
     let taken: Inner = move holder.inner;
-    transition bail {
+    let outcome: Inner = match bail {
         true -> taken,
         false -> {
             holder.inner = Inner { value: 9u64 };
             taken
         }
-    }
+    };
+    outcome
 }
 machine main() {}
 "#,
@@ -1368,10 +1448,10 @@ machine main()
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping as _ } -> {},
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
-    }
+    };
 }
 "#,
             ),
@@ -1393,13 +1473,13 @@ machine main()
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
             |vm|::deallocate_zeroed(move mapping);
             |vm|::deallocate_zeroed(move mapping);
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
-    }
+    };
 }
 "#,
             ),
@@ -1421,12 +1501,12 @@ machine main()
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
             |vm|::deallocate_zeroed(move mapping);
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> {}
-    }
+    };
 }
 "#,
             ),
@@ -1493,7 +1573,7 @@ machine main()
     crashes? Trap
     crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Failed { .. } -> {},
         |vm|::VirtualMemoryResult::Ok { mapping as page } -> {
             let { base, length, region as r, ticket } = move page;
@@ -1511,7 +1591,7 @@ machine main()
                 ticket: move ticket
             });
         }
-    }
+    };
 }
 "#,
             ),

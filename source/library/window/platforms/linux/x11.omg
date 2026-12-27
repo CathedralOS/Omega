@@ -131,14 +131,16 @@ public machine event_window(
 public machine configure_width(
     event: @Event
 ) -> u64
-    requires event_type(event) == 22 {
+    requires event_type(event) == 22
+{
     event.words[7] & 0xFFFF_FFFF
 }
 
 public machine configure_height(
     event: @Event
 ) -> u64
-    requires event_type(event) == 22 {
+    requires event_type(event) == 22
+{
     event.words[7] >> 32
 }
 
@@ -152,7 +154,8 @@ public machine protocols(
     display: u64
 ) -> Protocols
     requires display != 0
-    reaches |presentation|::WindowManagement {
+    reaches |presentation|::WindowManagement
+{
     let protocol_name: [u8; 32] = "WM_PROTOCOLS\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let delete_name: [u8; 32] = "WM_DELETE_WINDOW\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     Protocols {
@@ -179,17 +182,18 @@ public machine create_window(
     height: u32
 ) -> u64
     requires display != 0
-    reaches |presentation|::WindowManagement + |presentation|::WindowEventObservation {
-    transition width == 0 || height == 0 || width > 65535 || height > 65535 || atoms.protocols == 0 || atoms.delete_window == 0 {
+    reaches |presentation|::WindowManagement + |presentation|::WindowEventObservation
+{
+    let outcome: u64 = match width == 0 || height == 0 || width > 65535 || height > 65535 || atoms.protocols == 0 || atoms.delete_window == 0 {
         true -> 0,
         false -> {
             let root: u64 = Xlib::default_root(display);
             let window: u64 = Xlib::create_simple(display, root, 0, 0, width, height, 0, 0, 0);
-            transition window == 0 {
+            match window == 0 {
                 true -> 0,
                 false -> {
                     let registered: i32 = Xlib::set_protocol(display, window, @atoms.delete_window, 1);
-                    transition registered == 0 {
+                    match registered == 0 {
                         true -> {
                             _ = Xlib::destroy_window(display, window);
                             0
@@ -202,7 +206,8 @@ public machine create_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Selection requests and clears originate at the server. A notification
@@ -212,7 +217,7 @@ public machine selection_event(
     owner: u64,
     event: @mutable |api|::Event
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         native.words[4] != owner -> false,
         event_type(native) == 30 && (native.words[2] & 0xFFFF_FFFF) == 0 -> {
             event.kind = |api|::SELECTION_REQUEST;
@@ -239,5 +244,6 @@ public machine selection_event(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }

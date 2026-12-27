@@ -43,10 +43,10 @@ public machine lexeme_equals(
     expected: @[u8]
 ) -> bool8 {
     let length: u64 = actual.length;
-    transition length == expected.length {
+    let outcome: bool8 = match length == expected.length {
         false -> false,
         true -> {
-            transition {
+            match {
                 length == 0u64 -> true,
                 length == 1u64 -> actual[0u64] == expected[0u64],
                 length == 2u64 -> actual[0u64] == expected[0u64] && actual[1u64] == expected[1u64],
@@ -60,7 +60,8 @@ public machine lexeme_equals(
                 _ -> equal_words(actual, expected, 0u64, length)
             }
         }
-    }
+    };
+    outcome
 
     machine equal_words(
         actual: @[u8],
@@ -69,16 +70,18 @@ public machine lexeme_equals(
         length: u64
     ) -> bool8
         requires length >= 8u64 && index <= length && actual.length == length && expected.length == length
-        terminates by length - index {
-        transition length - index >= 8u64 {
+        terminates by length - index
+    {
+        let outcome: bool8 = match length - index >= 8u64 {
             false -> |byte_obs|::load_u64_le(actual, length - 8u64) == |byte_obs|::load_u64_le(expected, length - 8u64),
             true -> {
-                transition |byte_obs|::load_u64_le(actual, index) == |byte_obs|::load_u64_le(expected, index) {
+                match |byte_obs|::load_u64_le(actual, index) == |byte_obs|::load_u64_le(expected, index) {
                     false -> false,
                     true -> equal_words(actual, expected, index + 8u64, length)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -123,7 +126,7 @@ public machine keyword_lexeme(
 public machine keyword_from_lexeme(
     lexeme: @[u8]
 ) -> KeywordMatch {
-    transition lexeme.length == 0u64 {
+    let outcome: KeywordMatch = match lexeme.length == 0u64 {
         true -> KeywordMatch { .. },
         false -> {
             let candidate: u8 = match (lexeme.length, lexeme[0u64]) {
@@ -162,5 +165,6 @@ public machine keyword_from_lexeme(
                 false -> KeywordMatch { .. }
             }
         }
-    }
+    };
+    outcome
 }

@@ -40,7 +40,7 @@ Every one of the ten places was observed with `native exit 0` and
 ### The oracle discriminates
 
 The authored `0` is not assumed. Corrupting the value under test in the
-`local` place by inverting the entry guard to `transition probe() == 1` makes
+`local` place by inverting the entry guard to `match probe() == 1` makes
 the fact's operation unreachable at runtime: the state machine takes `bad()`
 and traps. Both engines still agree — `native signal 5` and
 `interp crash: Trap (host presentation agrees)` — and the run exits `255`

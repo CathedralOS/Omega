@@ -55,7 +55,7 @@ fn operation_writes_match_the_complete_log_in_order() {
         "data Point [copy] { x: u32; y: u32; }
          machine entry(flag: bool8, x: u32) -> u32 {
              let point: Point = Point { x: x, y: 7 };
-             match flag { true -> point.x, false -> point.y }
+             transition flag { true -> point.x, false -> point.y }
          }",
     );
     let module = &input.module;

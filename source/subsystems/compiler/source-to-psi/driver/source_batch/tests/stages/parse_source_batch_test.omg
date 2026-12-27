@@ -22,7 +22,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -68,7 +69,8 @@ machine file(
 
 public machine test_selected_pages_keep_source_coordinates()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
     mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
@@ -138,7 +140,8 @@ public machine test_selected_pages_keep_source_coordinates()
 
 public machine test_batch_error_precedence_and_storage()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "module old/*";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 10), file(1, 10, 2)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -173,7 +176,8 @@ public machine test_batch_error_precedence_and_storage()
 
 public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "public proposition port_written(port: u16, byte: u8);";
     let selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable files: [|custody|::SourceFile; 1] = [file(0, 0, bytes.length)];
@@ -198,7 +202,8 @@ public machine test_rejects_proposition_regardless_of_origin_even_at_source_zero
 
 public machine test_packed_imports_preserve_page_local_handles()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
     match |packed|::block_create() {
@@ -240,7 +245,8 @@ public machine test_packed_imports_preserve_page_local_handles()
 
 public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let large: @[u8] = "use other.omg; data Large = u64; machine first() -> u64 { 1u64 + 2u64 * 3u64 } machine second() -> u64 { first() + 4u64 }";
     let small: @[u8] = "data Small = u64;";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 0), file(1, 0, small.length)];
@@ -308,7 +314,8 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
         block: @mutable |packed|::Block,
         page: @mutable |syntax|::ParsedText
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         |packed|::block_clear(block);
         page.roots.tables.expressions.static_count = 1u32;
         |values|::expr_static_argument_ends_set(@mutable page.roots.tables.expressions, 0, 77u32);
@@ -331,14 +338,15 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
         base: u32
     )
         requires remaining <= 15 && base <= 100u32
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 |values|::expr_static_argument_ends_set(table, remaining - 1, base + (remaining as u32));
                 write_ends(table, remaining - 1, base)
             }
-        }
+        };
     }
 
     machine verify_ends(
@@ -347,21 +355,23 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
     )
         crashes? Trap
         requires remaining <= 15
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 check(|values|::expr_static_argument_ends_get(table, remaining - 1) == 10u32 + (remaining as u32));
                 verify_ends(table, remaining - 1)
             }
-        }
+        };
     }
 
     machine fill(
         source: @[u8],
         page: @mutable |syntax|::ParsedText
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|syntax|::parse_text(source, page) in |syntax|::ParseResult::Complete);
         check(page.tokens.token_len > 0 && page.roots.count == 4 && page.roots.import_count == 1);
         check(page.roots.tables.expressions.count > 1);
@@ -371,7 +381,8 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
         page: @|syntax|::ParsedText,
         clean: @|syntax|::ParsedText
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(page.tokens.token_len == 0 && page.roots.count == 1 && page.roots.import_count == 0);
         check(|parser|::root_items_get(@page.roots, 0) in |parser|::Root::Data);
         check(page.roots.tables.text.count == clean.roots.tables.text.count);
@@ -383,7 +394,8 @@ public machine test_smaller_file_replaces_every_live_row_of_a_dirty_page()
 
 public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine first() { encode(; proof) }machine second() { verify(; witness) }";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 0), file(1, 0, 35), file(2, 35, 38)];
     match |packed|::block_create() {
@@ -416,7 +428,8 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
         generation: u32,
         start: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(page.roots.tables.expressions.path_count == 2);
         match |values|::expr_nodes_get(@page.roots.tables.expressions, 1) {
             |values|::ExpressionNode::Call { slot as call_slot } -> {
@@ -426,13 +439,14 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
                 check(|values|::expr_path_members_get(@page.roots.tables.expressions, 1).source_span.span.start == start);
             },
             _ -> check(false)
-        }
+        };
     }
 }
 
 public machine test_packed_grows_past_forty_files_dynamically()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "data Item = u64;machine (";
     // Slot zero is the entry. Pack 41 imports before the refused suffix.
     mutable files: [|custody|::SourceFile; 43];
@@ -474,14 +488,15 @@ public machine test_packed_grows_past_forty_files_dynamically()
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
+        terminates by rows.length - index
+    {
+        match {
             index == rows.length -> {},
             _ -> {
                 rows[index] = file(index, 0, 16);
                 fill(rows, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -489,7 +504,8 @@ public machine test_packed_grows_past_forty_files_dynamically()
 // The malformed dependency is reached only after all edges have been queued.
 public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 3600];
     fill_imports(@mutable bytes[..], 180);
     mutable files: [|multi|::MultiFileEntry; 2] = [
@@ -536,8 +552,9 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
     )
         crashes? Trap
         requires remaining <= 180 && bytes.length == 3600
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 let ordinal: u64 = remaining - 1;
@@ -547,6 +564,6 @@ public machine test_import_queue_grows_and_resets_after_a_refused_dependency()
                 bytes[start + 18] = (97u64 + ordinal % 26) as u8;
                 fill_imports(bytes, remaining - 1)
             }
-        }
+        };
     }
 }

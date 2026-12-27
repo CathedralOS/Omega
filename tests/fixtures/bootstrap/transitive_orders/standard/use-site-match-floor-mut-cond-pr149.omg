@@ -5,7 +5,7 @@ machine bad_encode_mutable_cond(output: @mutable [u8], space: u8) -> u64 {
         _ -> 40u64
     };
     sp = 4u8;
-    match output.length >= frame_len {
+    let outcome: u64 = match output.length >= frame_len {
         false -> 0u64,
         _ -> {
             match sp == 4u8 {
@@ -14,6 +14,7 @@ machine bad_encode_mutable_cond(output: @mutable [u8], space: u8) -> u64 {
             };
             frame_len
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 42u8 }

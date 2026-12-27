@@ -6,7 +6,7 @@ Actual satisfies Service {
 }
 machine difference() -> u64 reaches Service { Service::read() - 42u64 }
 machine main() reaches Service crashes? Trap {
-    transition difference() == 0u64 { true -> done(), false -> wrong() }
+    match difference() == 0u64 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

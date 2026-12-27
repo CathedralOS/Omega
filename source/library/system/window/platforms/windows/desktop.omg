@@ -7,7 +7,8 @@ Reader satisfies |desktop|::ClipboardRead {
         output: @mutable [u8]
     ) -> |desktop|::TextRead
         blocks?
-        reaches |desktop|::ClipboardRead {
+        reaches |desktop|::ClipboardRead
+    {
         blocks? read_clipboard(output)
     }
 }
@@ -15,7 +16,8 @@ Reader satisfies |desktop|::ClipboardRead {
 Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
-        reaches |presentation|::WindowManagement {
+        reaches |presentation|::WindowManagement
+    {
         let width: i32 = |windows_desktop_io|::Native::metric(0);
         let height: i32 = |windows_desktop_io|::Native::metric(1);
         transition width > 0 && height > 0 {
@@ -28,7 +30,8 @@ Provider satisfies |desktop|::Desktop {
         output: @mutable [u8]
     ) -> i64
         blocks?
-        reaches |desktop|::ClipboardRead {
+        reaches |desktop|::ClipboardRead
+    {
         let result: |desktop|::TextRead = blocks? read_clipboard(output);
         |desktop|::byte_count(result)
     }
@@ -38,15 +41,16 @@ Provider satisfies |desktop|::Desktop {
         text: @[u8]
     ) -> bool8
         blocks?
-        reaches |desktop|::ClipboardWrite {
-        transition owner != 0 && text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
+        reaches |desktop|::ClipboardWrite
+    {
+        let outcome: bool8 = match owner != 0 && text.length > 0 && text.length <= 2147483647 && |desktop|::valid_text(text) {
             true -> {
                 let count: i32 = text.length as i32;
                 let source: u64 = address_of(@text[0]) as u64;
                 // GMEM_MOVEABLE | GMEM_ZEROINIT. UTF-16 never needs more
                 // code units than UTF-8 bytes; leave a zero terminator.
                 let handle: u64 = blocks? |windows_desktop_io|::Native::allocate(66, (text.length + 1) * 2);
-                transition handle != 0 {
+                match handle != 0 {
                     true -> {
                         let published: bool8 = blocks? publish(owner, handle, source, count);
                         match published {
@@ -61,7 +65,8 @@ Provider satisfies |desktop|::Desktop {
                 }
             },
             false -> false
-        }
+        };
+        outcome
 
         machine publish(
             owner: u64,
@@ -70,19 +75,21 @@ Provider satisfies |desktop|::Desktop {
             count: i32
         ) -> bool8
             blocks?
-            reaches |desktop|::ClipboardWrite {
+            reaches |desktop|::ClipboardWrite
+        {
             let output: u64 = blocks? |windows_desktop_io|::Native::lock(handle);
-            transition output != 0 {
+            let outcome: bool8 = match output != 0 {
                 true -> {
                     let units: i32 = blocks? |windows_desktop_io|::Native::decode(65001, 8, source, count, output, count);
                     _ = blocks? |windows_desktop_io|::Native::unlock(handle);
-                    transition units > 0 {
+                    match units > 0 {
                         true -> blocks? transfer(owner, handle),
                         false -> false
                     }
                 },
                 false -> false
-            }
+            };
+            outcome
         }
 
         machine transfer(
@@ -90,9 +97,10 @@ Provider satisfies |desktop|::Desktop {
             handle: u64
         ) -> bool8
             blocks?
-            reaches |desktop|::ClipboardWrite {
+            reaches |desktop|::ClipboardWrite
+        {
             let opened: i32 = blocks? |windows_desktop_io|::Native::open(owner);
-            transition opened != 0 {
+            let outcome: bool8 = match opened != 0 {
                 true -> {
                     let cleared: i32 = blocks? |windows_desktop_io|::Native::empty();
                     let taken: u64 = match cleared != 0 {
@@ -103,7 +111,8 @@ Provider satisfies |desktop|::Desktop {
                     taken != 0
                 },
                 false -> false
-            }
+            };
+            outcome
         }
     }
 }
@@ -112,11 +121,12 @@ machine read_clipboard(
     output: @mutable [u8]
 ) -> |desktop|::TextRead
     blocks?
-    reaches |desktop|::ClipboardRead {
-    transition output.length > 0 {
+    reaches |desktop|::ClipboardRead
+{
+    let outcome: |desktop|::TextRead = match output.length > 0 {
         true -> {
             let opened: i32 = blocks? |windows_desktop_io|::Native::open(0);
-            transition opened != 0 {
+            match opened != 0 {
                 true -> {
                     let handle: u64 = blocks? |windows_desktop_io|::Native::get(13);
                     let copied: |desktop|::TextRead = match handle != 0 {
@@ -130,7 +140,8 @@ machine read_clipboard(
             }
         },
         false -> |desktop|::TextRead::Failed
-    }
+    };
+    outcome
 
     machine read_handle(
         handle: u64,
@@ -138,11 +149,12 @@ machine read_clipboard(
     ) -> |desktop|::TextRead
         requires output.length > 0
         blocks?
-        reaches |desktop|::ClipboardRead {
+        reaches |desktop|::ClipboardRead
+    {
         let size: u64 = blocks? |windows_desktop_io|::Native::size(handle);
         let limit: u64 = size >> 1;
         let source: u64 = blocks? |windows_desktop_io|::Native::lock(handle);
-        transition source != 0 {
+        let outcome: |desktop|::TextRead = match source != 0 {
             true -> {
                 // Do not scan past the allocated block even for a malformed producer.
                 let units: u64 = blocks? |windows_desktop_io|::Native::length(source, limit);
@@ -177,6 +189,7 @@ machine read_clipboard(
                 copied
             },
             false -> |desktop|::TextRead::Failed
-        }
+        };
+        outcome
     }
 }

@@ -86,7 +86,7 @@ public machine selected_system_call_effects(
 ) -> SelectedSystemCallEffects {
     let header_ok: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_x64()) && number >= 0i64 && |af|::digest32_eq(model_identity, canonical_identity)
         && is_normalized_foreign_call && alternative_variant == expected_alternative_variant;
-    transition !header_ok || !syscall_number_bytes_match(number, bytes) {
+    let outcome: SelectedSystemCallEffects = match !header_ok || !syscall_number_bytes_match(number, bytes) {
         true -> fail_syscall(),
         false -> {
             let keys: [|cc|::RegisterConstraintKey; 14] = [
@@ -106,7 +106,7 @@ public machine selected_system_call_effects(
                 |ck|::key_syscall(113u32)
             ];
             let row_idx: u64 = |cc|::find_row_matching_sorted(constraints, operand_pool, @keys[..], operand_views, operand_accesses);
-            transition row_idx < constraints.length {
+            match row_idx < constraints.length {
                 true ->
                     SelectedSystemCallEffects {
                         some: true,
@@ -118,7 +118,8 @@ public machine selected_system_call_effects(
                 false -> fail_syscall()
             }
         }
-    }
+    };
+    outcome
 
     // Require canonical minimal encoding of the syscall number before `syscall` (`0f 05`):
     // `xor eax, eax` for 0, `mov eax, imm32` for 1..=u32::MAX, `mov rax, imm64` above u32::MAX.
@@ -126,15 +127,17 @@ public machine selected_system_call_effects(
         number: i64,
         bytes: @[u8]
     ) -> bool8
-        requires number >= 0i64 {
-        transition {
+        requires number >= 0i64
+    {
+        let outcome: bool8 = match {
             bytes.length == 4u64 && bytes[0u64] == 49u8 && bytes[1u64] == 192u8 && bytes[2u64] == 15u8 && bytes[3u64] == 5u8 -> number == 0i64,
             bytes.length == 7u64 && bytes[0u64] == 184u8 && bytes[5u64] == 15u8 && bytes[6u64] == 5u8 && number != 0i64 ->
                 (|cb|::u32_from_le_bytes(bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64]) as i64) == number,
             bytes.length == 12u64 && bytes[0u64] == 72u8 && bytes[1u64] == 184u8 && bytes[10u64] == 15u8 && bytes[11u64] == 5u8 && number > 4294967295i64 ->
                 |cb|::u64_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64], bytes[8u64], bytes[9u64]) == (number as u64),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine fail_syscall(
@@ -158,28 +161,29 @@ public machine selected_table_call_effects(
     accesses: @[u8],
     bytes: @[u8]
 ) -> SelectedTableCallEffects {
-    transition !table_addr.some || bytes.length != 10u64 {
+    let outcome: SelectedTableCallEffects = match !table_addr.some || bytes.length != 10u64 {
         true -> fail_table_call(),
         false -> {
             // Match exact 10-byte `mov r11, [reg + disp32]; call r11` (`4c/4d 8b 98|reg disp32 41 ff d3`).
             let bytes_ok: bool8 = bytes[0u64] == (76u8 | (table_addr.register >> 3u8)) && bytes[1u64] == 139u8 && bytes[2u64] == (152u8 | (table_addr.register & 7u8))
                 && |cb|::u32_from_le_bytes(bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64]) == table_addr.byte_offset && bytes[7u64] == 65u8
                 && bytes[8u64] == 255u8 && bytes[9u64] == 211u8;
-            transition !bytes_ok || !row_operands_match(row, operand_pool, views, accesses) {
+            match !bytes_ok || !row_operands_match(row, operand_pool, views, accesses) {
                 true -> fail_table_call(),
                 false -> {
                     let read_count: u16 = count_reads(accesses, 0u64, 0u16);
                     let write_count: u16 = count_writes(accesses, 0u64, 0u16);
                     let empty_cbs: [|ce|::ForeignCallbackSpec; 0] = [];
                     let decl: |ce|::X86ScalarCallDecl = |ce|::x86_64_normalized_foreign_call_decl(false, true, @empty_cbs[..], read_count, write_count);
-                    transition decl.ok && decl.variant == alternative_variant {
+                    match decl.ok && decl.variant == alternative_variant {
                         true -> SelectedTableCallEffects { some: true, effect: decl },
                         false -> fail_table_call()
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fail_table_call(
     ) -> SelectedTableCallEffects {
@@ -214,16 +218,17 @@ public machine selected_table_call_effects(
         views: @[u16],
         accesses: @[u8]
     ) -> bool8 {
-        transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
+        let outcome: bool8 = match row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
             true -> {
                 let row_ops: @[|cc|::RegisterOperandConstraint] = operand_pool[row.operands.start..row.operands.end];
-                transition views.length == row_ops.length && accesses.length == row_ops.length {
+                match views.length == row_ops.length && accesses.length == row_ops.length {
                     true -> match_op_loop(row_ops, views, accesses, 0u64),
                     false -> false
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine match_op_loop(
@@ -233,18 +238,20 @@ public machine selected_table_call_effects(
         op_index: u64
     ) -> bool8
         requires row_ops.length == views.length && row_ops.length == accesses.length && op_index <= row_ops.length
-        terminates by row_ops.length - op_index {
-        transition op_index < row_ops.length {
+        terminates by row_ops.length - op_index
+    {
+        let outcome: bool8 = match op_index < row_ops.length {
             true -> {
                 let op: |cc|::RegisterOperandConstraint = row_ops[op_index];
                 let ok: bool8 = op.has_fixed_view && op.fixed_view == views[op_index] && op.access == accesses[op_index];
-                transition ok {
+                match ok {
                     true -> match_op_loop(row_ops, views, accesses, op_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine count_reads(
@@ -253,8 +260,9 @@ public machine selected_table_call_effects(
         total: u16
     ) -> u16
         requires op_index <= accesses.length
-        terminates by accesses.length - op_index {
-        transition op_index < accesses.length {
+        terminates by accesses.length - op_index
+    {
+        let outcome: u16 = match op_index < accesses.length {
             true -> {
                 let access: u8 = accesses[op_index];
                 let is_read: bool8 = access == |cc|::OP_ACCESS_USE || access == |cc|::OP_ACCESS_USE_DEF;
@@ -265,7 +273,8 @@ public machine selected_table_call_effects(
                 count_reads(accesses, op_index + 1u64, next_total)
             },
             false -> total
-        }
+        };
+        outcome
     }
 
     machine count_writes(
@@ -274,8 +283,9 @@ public machine selected_table_call_effects(
         total: u16
     ) -> u16
         requires op_index <= accesses.length
-        terminates by accesses.length - op_index {
-        transition op_index < accesses.length {
+        terminates by accesses.length - op_index
+    {
+        let outcome: u16 = match op_index < accesses.length {
             true -> {
                 let access: u8 = accesses[op_index];
                 let is_write: bool8 = access == |cc|::OP_ACCESS_DEF || access == |cc|::OP_ACCESS_USE_DEF;
@@ -286,7 +296,8 @@ public machine selected_table_call_effects(
                 count_writes(accesses, op_index + 1u64, next_total)
             },
             false -> total
-        }
+        };
+        outcome
     }
 }
 
@@ -299,7 +310,8 @@ machine gpr_from_code(
 machine decode_port_prefix(
     bytes: @[u8]
 ) -> OptU16
-    requires bytes.length >= 13u64 {
+    requires bytes.length >= 13u64
+{
     let ok: bool8 = bytes[0u64] == 73u8 && bytes[1u64] == 186u8 && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 && bytes[7u64] == 0u8
         && bytes[8u64] == 0u8 && bytes[9u64] == 0u8 && bytes[10u64] == 68u8 && bytes[11u64] == 137u8 && bytes[12u64] == 210u8;
     let port: u16 = |cb|::u16_from_le_bytes(bytes[2u64], bytes[3u64]);
@@ -309,7 +321,7 @@ machine decode_port_prefix(
 public machine decode_immediate_port_write(
     bytes: @[u8]
 ) -> PortWriteDecode {
-    transition bytes.length != 27u64 {
+    let outcome: PortWriteDecode = match bytes.length != 27u64 {
         true -> PortWriteDecode { some: false, port: 0u16, value: 0u8 },
         _ -> {
             let pre: OptU16 = decode_port_prefix(bytes);
@@ -318,51 +330,54 @@ public machine decode_immediate_port_write(
                 && bytes[25u64] == 216u8 && bytes[26u64] == 238u8;
             PortWriteDecode { some: ok, port: pre.value, value: bytes[15u64] }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_immediate_port_read_u8(
     bytes: @[u8]
 ) -> OptU16 {
-    transition bytes.length != IMMEDIATE_PORT_READ_U8_WIDTH {
+    let outcome: OptU16 = match bytes.length != IMMEDIATE_PORT_READ_U8_WIDTH {
         true -> OptU16 { some: false, value: 0u16 },
         _ -> {
             let pre: OptU16 = decode_port_prefix(bytes);
             let ok: bool8 = pre.some && bytes[13u64] == 49u8 && bytes[14u64] == 192u8 && bytes[15u64] == 236u8;
             OptU16 { some: ok, value: pre.value }
         }
-    }
+    };
+    outcome
 }
 
 machine mxcsr_stack_slot(
     bytes: @[u8],
     register_field: u8
 ) -> OptU32
-    requires register_field <= 7u8 {
-    transition bytes.length < 4u64 {
+    requires register_field <= 7u8
+{
+    let outcome: OptU32 = match bytes.length < 4u64 {
         true -> OptU32 { some: false, value: 0u32 },
         _ -> {
             let expected_low: u8 = (register_field << 3u8) | 4u8;
-            transition bytes[0u64] != 15u8 || bytes[1u64] != 174u8 || bytes[3u64] != 36u8 || (bytes[2u64] & 63u8) != expected_low {
+            match bytes[0u64] != 15u8 || bytes[1u64] != 174u8 || bytes[3u64] != 36u8 || (bytes[2u64] & 63u8) != expected_low {
                 true -> OptU32 { some: false, value: 0u32 },
                 _ -> {
                     let mode: u8 = bytes[2u64] >> 6u8;
-                    transition mode == 0u8 && bytes.length == 4u64 {
+                    match mode == 0u8 && bytes.length == 4u64 {
                         true -> OptU32 { some: true, value: 0u32 },
                         _ -> {
-                            transition mode == 1u8 && bytes.length == 5u64 {
+                            match mode == 1u8 && bytes.length == 5u64 {
                                 true -> {
                                     let byte: u8 = bytes[4u64];
-                                    transition byte >= 1u8 && byte <= 127u8 {
+                                    match byte >= 1u8 && byte <= 127u8 {
                                         true -> OptU32 { some: true, value: byte as u32 },
                                         _ -> OptU32 { some: false, value: 0u32 }
                                     }
                                 },
                                 _ -> {
-                                    transition mode == 2u8 && bytes.length == 8u64 {
+                                    match mode == 2u8 && bytes.length == 8u64 {
                                         true -> {
                                             let slot: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-                                            transition slot >= 128u32 && slot <= 2147483647u32 {
+                                            match slot >= 128u32 && slot <= 2147483647u32 {
                                                 true -> OptU32 { some: true, value: slot },
                                                 _ -> OptU32 { some: false, value: 0u32 }
                                             }
@@ -376,7 +391,8 @@ machine mxcsr_stack_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine floating_control_slots(
@@ -400,7 +416,7 @@ public machine decode_hosted_exit_process_register(
     bytes: @[u8]
 ) -> OptU8 {
     let sys: |hk|::OptU32 = |hk|::hosted_exit_syscall_number(target);
-    transition !sys.some || bytes.length != 12u64 {
+    let outcome: OptU8 = match !sys.some || bytes.length != 12u64 {
         true -> OptU8 { some: false, value: 0u8 },
         _ -> {
             let register: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
@@ -409,7 +425,8 @@ public machine decode_hosted_exit_process_register(
                 && imm == sys.value && bytes[8u64] == 15u8 && bytes[9u64] == 5u8 && bytes[10u64] == 15u8 && bytes[11u64] == 11u8;
             OptU8 { some: ok, value: register }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_x86_64_selected_hosted_exit_process_i32(
@@ -417,10 +434,11 @@ public machine decode_x86_64_selected_hosted_exit_process_i32(
     bytes: @[u8]
 ) -> OptMachineRegister {
     let range_value: OptU8 = decode_hosted_exit_process_register(target, bytes);
-    transition range_value.some {
+    let outcome: OptMachineRegister = match range_value.some {
         true -> OptMachineRegister { some: true, register: gpr_from_code(range_value.value) },
         _ -> OptMachineRegister { some: false, register: |na|::reg_x86_gpr(0u8) }
-    }
+    };
+    outcome
 }
 
 public machine decode_hosted_write_byte_register(
@@ -429,14 +447,14 @@ public machine decode_hosted_write_byte_register(
 ) -> WriteByteRegDecode {
     let is_linux: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_x64());
     let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_x64());
-    transition !is_linux && !is_macos {
+    let outcome: WriteByteRegDecode = match !is_linux && !is_macos {
         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
         _ -> {
             let expected_len: u64 = match is_linux {
                 true -> 40u64,
                 _ -> 42u64
             };
-            transition bytes.length != expected_len {
+            match bytes.length != expected_len {
                 true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
                 _ -> {
                     let stored_off: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
@@ -454,13 +472,14 @@ public machine decode_hosted_write_byte_register(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_tail(
         is_linux: bool8,
         tail: @[u8]
     ) -> bool8 {
-        transition is_linux {
+        let outcome: bool8 = match is_linux {
             true -> {
                 let lt: [u8; 19] = [
                     186u8, 1u8, 0u8, 0u8, 0u8, 184u8, 1u8, 0u8, 0u8, 0u8, 15u8, 5u8, 72u8, 133u8, 192u8, 127u8, 2u8, 15u8, 11u8
@@ -473,7 +492,8 @@ public machine decode_hosted_write_byte_register(
                 ];
                 |tp|::bytes_eq(tail, @mt[..])
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -482,7 +502,7 @@ public machine decode_x86_64_selected_hosted_write_byte_i32(
     bytes: @[u8]
 ) -> WriteByteMachineDecode {
     let reg_value: WriteByteRegDecode = decode_hosted_write_byte_register(target, bytes);
-    transition reg_value.some {
+    let outcome: WriteByteMachineDecode = match reg_value.some {
         true -> WriteByteMachineDecode {
                 some: true,
                 register: gpr_from_code(reg_value.register),
@@ -493,5 +513,6 @@ public machine decode_x86_64_selected_hosted_write_byte_i32(
                 register: |na|::reg_x86_gpr(0u8),
                 displacement: 0u32
             }
-    }
+    };
+    outcome
 }

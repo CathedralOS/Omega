@@ -12,7 +12,7 @@ machine clamp_and_sub_ceiling(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u6
     let limit: u64 = match tlen <= 8u64 { true -> tlen, _ -> 8u64 };
     let e_pos: u64 = match ep <= limit { true -> ep, _ -> limit };
     let a: u64 = match sp < e_pos { true -> arr[sp], _ -> 0u64 };
-    transition limit > 2u64 {
+    let outcome: u64 = match limit > 2u64 {
         false -> a,
         true -> {
             let last: u64 = limit - 1u64;
@@ -27,7 +27,8 @@ machine clamp_and_sub_ceiling(arr: @[u64; 8], tlen: u64, sp: u64, ep: u64) -> u6
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_up_to(lim: u64, cur: u64) -> u64
@@ -83,12 +84,17 @@ machine scan_inclusive(nodes: @[Node], root: u64, scan: u64, acc: u64) -> u64
 {
     transition scan <= root {
         false -> acc,
-        true -> {
+        true -> scan_inclusive_advance(nodes, root, scan, acc)
+    }
+
+    machine scan_inclusive_advance(nodes: @[Node], root: u64, scan: u64, acc: u64) -> u64
+    requires root < nodes.length, root < 16u64, scan <= root + 1u64
+    terminates by (root + 1u64 - scan)
+        requires scan <= root {
             let _n: Node = nodes[scan];
             let next_acc: u64 = match acc < 100u64 { true -> acc + 1u64, false -> acc };
             scan_inclusive(nodes, root, scan + 1u64, next_acc)
         }
-    }
 }
 
 machine main() -> u8 {
@@ -103,7 +109,7 @@ machine main() -> u8 {
     ];
     let r4: u64 = peel_nodes(@nodes[..], 2u64);
     let r5: u64 = scan_inclusive(@nodes[..], 2u64, 0u64, 0u64);
-    match r1 == 14u64 && r2 == 3u64 && r3 == 4u64 && r4 == 0u64 && r5 == 3u64 {
+    transition r1 == 14u64 && r2 == 3u64 && r3 == 4u64 && r4 == 0u64 && r5 == 3u64 {
         true -> 42,
         false -> 1
     }

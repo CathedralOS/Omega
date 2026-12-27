@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -32,7 +34,8 @@ machine assert_true(
 
 public machine test_direct_recovery_lookup_and_timings()
     satisfies LocalRecoveryAndStagingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|lrs|::validate_canonical_origin(true, false, false));
     assert_true(!|lrs|::validate_canonical_origin(false, false, false));
     assert_true(!|lrs|::validate_canonical_origin(true, true, false));
@@ -137,7 +140,8 @@ public machine test_direct_recovery_lookup_and_timings()
 
 public machine test_staged_replacement_binary_search_and_rejections()
     satisfies LocalRecoveryAndStagingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
         path_id: 0u64,
         kind: 0u64,
@@ -243,7 +247,8 @@ public machine test_staged_replacement_binary_search_and_rejections()
 
 public machine test_staged_replacement_modified_and_noop_fast_path()
     satisfies LocalRecoveryAndStagingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
         path_id: 0u64,
         kind: 0u64,
@@ -315,7 +320,8 @@ public machine test_staged_replacement_modified_and_noop_fast_path()
 
 public machine test_staged_replacement_fail_closed_inputs()
     satisfies LocalRecoveryAndStagingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blank: |lrs|::StagedEntry = |lrs|::StagedEntry {
         path_id: 0u64,
         kind: 0u64,
@@ -435,8 +441,9 @@ machine fill_staged_entries_loop(
 )
     requires entries.length <= 1024u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    match (index >= entries.length) {
         true -> {},
         false -> {
             entries[index] = |lrs|::StagedEntry {
@@ -447,12 +454,13 @@ machine fill_staged_entries_loop(
             };
             fill_staged_entries_loop(entries, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_staged_file_replacement_48()
     satisfies LocalRecoveryAndStagingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|lrs|::StagedEntry; 48];
     fill_staged_entries_loop(@mutable entries[..], 0u64);
 

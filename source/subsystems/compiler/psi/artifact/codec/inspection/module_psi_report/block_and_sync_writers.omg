@@ -23,7 +23,8 @@ machine sync_has_machine_id(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
+    terminates by machines.length - index
+{
     transition {
         index == machines.length -> false,
         machines[index].body.machine_id == target -> true,
@@ -37,12 +38,14 @@ machine sync_all_descriptors_local(
     index: u64
 ) -> bool8
     requires index <= descriptors.length
-    terminates by descriptors.length - index {
-    transition {
+    terminates by descriptors.length - index
+{
+    let outcome: bool8 = match {
         index == descriptors.length -> true,
         !sync_has_machine_id(machines, descriptors[index].machine_id, 0u64) -> false,
         _ -> sync_all_descriptors_local(descriptors, machines, index + 1u64)
-    }
+    };
+    outcome
 }
 
 machine sync_machine_has_trailing_row(
@@ -96,8 +99,9 @@ machine scan_machines_sync(
     index: u64
 )
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index == machines.length || !state.out_ok {
+    terminates by machines.length - index
+{
+    match index == machines.length || !state.out_ok {
         true -> {},
         false -> {
             let row: |catalog|::MachineEntryRow = machines[index];
@@ -126,7 +130,7 @@ machine scan_machines_sync(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_sync_machines(
@@ -140,8 +144,9 @@ machine write_sync_machines(
     index: u64
 )
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index == machines.length || !cursor.ok {
+    terminates by machines.length - index
+{
+    match index == machines.length || !cursor.ok {
         true -> {},
         false -> {
             let row: |catalog|::MachineEntryRow = machines[index];
@@ -189,7 +194,7 @@ machine write_sync_machines(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_sync_offers_loop(
@@ -199,8 +204,9 @@ machine write_sync_offers_loop(
     index: u64
 )
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index == candidates.length || !cursor.ok {
+    terminates by candidates.length - index
+{
+    match index == candidates.length || !cursor.ok {
         true -> {},
         false -> {
             let row: |provider_schema|::ProviderCandidateRow = candidates[index];
@@ -213,7 +219,7 @@ machine write_sync_offers_loop(
             |fmt|::write_u64(cursor, out, row.candidate);
             write_sync_offers_loop(cursor, out, candidates, index + 1u64)
         }
-    }
+    };
 }
 
 machine write_sync_catalog_loop(
@@ -223,8 +229,9 @@ machine write_sync_catalog_loop(
     index: u64
 )
     requires index <= descriptors.length
-    terminates by descriptors.length - index {
-    transition index == descriptors.length || !cursor.ok {
+    terminates by descriptors.length - index
+{
+    match index == descriptors.length || !cursor.ok {
         true -> {},
         false -> {
             match index == 0u64 {
@@ -234,7 +241,7 @@ machine write_sync_catalog_loop(
             |fmt|::write_u64(cursor, out, descriptors[index].machine_id);
             write_sync_catalog_loop(cursor, out, descriptors, index + 1u64)
         }
-    }
+    };
 }
 
 machine write_synchronization_projection(
@@ -313,7 +320,7 @@ machine write_synchronization_projection(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_case_successors_debug(
@@ -332,7 +339,7 @@ machine write_case_successors_debug(
             write_cases_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_cases_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -343,8 +350,9 @@ machine write_case_successors_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -382,7 +390,7 @@ machine write_case_successors_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -393,8 +401,9 @@ machine write_crash_guards(
     bytes: @[u8],
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0u64 && cursor.ok {
+    terminates by remaining
+{
+    match remaining > 0u64 && cursor.ok {
         false -> {},
         true -> {
             |fmt|::write_slice(cursor, out, "CrashPredicateTerm(");
@@ -406,7 +415,7 @@ machine write_crash_guards(
             };
             write_crash_guards(cursor, out, reader, bytes, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine write_crash_terminator(
@@ -442,7 +451,7 @@ machine write_crash_terminator(
             };
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_block_terminator(
@@ -782,7 +791,7 @@ machine write_block_terminator(
             };
             |fmt|::write_byte(cursor, out, 10u8);
         }
-    }
+    };
 }
 
 // ---- Block parameters & block loop -----------------------------------------
@@ -801,7 +810,7 @@ machine write_block_structural_parameters(
             cursor.ok = false;
         },
         true -> write_bp_loop(cursor, out, machine_id, block_id, reader, bytes, 0u64, count.value)
-    }
+    };
 
     machine write_bp_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -814,8 +823,9 @@ machine write_block_structural_parameters(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -867,7 +877,7 @@ machine write_block_structural_parameters(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -886,8 +896,9 @@ machine write_block_operations(
     bytes: @[u8],
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining == 0u64 || !cursor.ok {
+    terminates by remaining
+{
+    match remaining == 0u64 || !cursor.ok {
         true -> {},
         false -> {
             |op_w|::write_single_operation(cursor, out, semantic, identities, types_table, services, boundaries, machines, machine_id, block_id, reader, bytes);
@@ -907,7 +918,7 @@ machine write_block_operations(
                 remaining - 1u64
             )
         }
-    }
+    };
 }
 
 machine write_machine_blocks(
@@ -944,7 +955,7 @@ machine write_machine_blocks(
                 block_count.value,
                 0u64
             )
-    }
+    };
 
     machine write_blocks_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -961,8 +972,9 @@ machine write_machine_blocks(
         remaining: u64,
         previous_block: u64
     )
-        terminates by remaining {
-        transition remaining == 0u64 || !cursor.ok {
+        terminates by remaining
+    {
+        match remaining == 0u64 || !cursor.ok {
             true -> {},
             false -> {
                 let block: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1015,6 +1027,6 @@ machine write_machine_blocks(
                     }
                 }
             }
-        }
+        };
     }
 }

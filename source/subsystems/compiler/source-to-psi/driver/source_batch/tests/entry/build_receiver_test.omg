@@ -27,7 +27,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -38,7 +39,8 @@ machine check(
 
 public machine test_build_receiver_needs_the_installed_declaration()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine build(b: @mutable BuildPlan) {}";
     verify(source, true, |admission|::RECEIVER_OK);
     verify("machine build(b: @mutable Config) {} data Config = BuildPlan;", true, |admission|::RECEIVER_OK);
@@ -48,7 +50,8 @@ public machine test_build_receiver_needs_the_installed_declaration()
 
 public machine test_build_receiver_distinguishes_the_loan_from_plan_storage()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("machine build<'a>(b: @'a mutable BuildPlan) {}", true, |admission|::RECEIVER_OK);
     verify("machine build(b: Borrow) {} data Borrow = @mutable BuildPlan;", true, |admission|::RECEIVER_OK);
     verify("machine build<'a>(b: @mutable BuildPlan<'a>) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
@@ -56,7 +59,8 @@ public machine test_build_receiver_distinguishes_the_loan_from_plan_storage()
 
 public machine test_build_receiver_needs_one_executable_mutable_borrow()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("machine build(b: @BuildPlan) {}", true, |admission|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW);
     verify("machine build() {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
     verify("machine build(b: @mutable BuildPlan, extra: u64) {}", true, |admission|::RECEIVER_ERR_WRONG_PARAM_COUNT);
@@ -64,13 +68,15 @@ public machine test_build_receiver_needs_one_executable_mutable_borrow()
 
 public machine test_selected_build_publishes_the_installed_borrow_before_main()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, Scenario::Plan);
 }
 
 public machine test_borrowed_receiver_does_not_authorize_selection()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(
         "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, main); } machine main() {}",
         true,
@@ -81,14 +87,16 @@ public machine test_borrowed_receiver_does_not_authorize_selection()
 
 public machine test_selected_build_stores_a_shared_identifier()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.identifier = \"com.omega.window-demo\"; } machine main() {}";
     exercise(source, true, |admission|::RECEIVER_OK, Scenario::Identifier);
 }
 
 public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine build(b: @mutable BuildPlan) { let fs: ChildFilesystem = ChildFilesystem {}; _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"a\", DependencyOptions {}, @fs); _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"b\", DependencyOptions {}, @fs); } machine main() {}";
     exercise(source, true, |admission|::RECEIVER_OK, Scenario::Requests);
 }
@@ -98,7 +106,8 @@ machine verify_binding(
     names: @|requests|::CompanionNamePools,
     id: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(sites.count == 0 && sites.roots.count == 1);
     check(sites.roots.rows[0].prepare.machine_id == id as u64 && sites.roots.rows[0].bind.machine_id == id as u64);
     check(sites.roots.rows[0].prepare.operation_id > 0 && sites.roots.rows[0].prepare.operation_id < sites.roots.rows[0].bind.operation_id);
@@ -113,7 +122,8 @@ machine verify_site(
     published: @|frontend|::ApplicationPublicationWorkspace,
     id: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(site.request in |requests|::Request::RegisterPath);
     check(site.machine_id == id as u64 && site.boundary_id == 1);
     let offset: u64 = site.operation_id -| 1;
@@ -129,7 +139,8 @@ machine verify(
     installed: bool8,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     exercise(source, installed, expected, Scenario::Signature)
 }
 
@@ -147,7 +158,8 @@ machine exercise(
     expected: u64,
     scenario: Scenario
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Keep the signature-only cases small. Publication follows shared views
     // through the installed plan, a product case and an interpreter selection.
     let bytes: @[u8] = match scenario {
@@ -270,17 +282,18 @@ machine exercise(
         work: @mutable |frontend|::Stage06Workspace
     )
         crashes? Trap
-        requires bindings.length >= 1 {
-        transition result {
+        requires bindings.length >= 1
+    {
+        match result {
             |receiver|::Admission::Refused { status } -> check(expected != |admission|::RECEIVER_OK && status == expected),
             |receiver|::Admission::Admitted { build_symbol } -> {
                 check(expected == |admission|::RECEIVER_OK);
                 check(build_symbol != 0 && build_symbol == (|resolve|::symbol_at(@work.resolved, bindings[0].root_syms, 0) as u64));
-                transition !(scenario in Scenario::Signature) {
+                match !(scenario in Scenario::Signature) {
                     false -> {
                         |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                         let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
-                        transition changed {
+                        match changed {
                             |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
                             _ -> {
                                 crash Trap;
@@ -372,7 +385,7 @@ machine exercise(
                                 check(cleared.entry_id == 0);
                                 |resolve|::set_symbol(@mutable work.resolved, first.root_syms, 0, 0);
                                 let changed: |receiver|::Admission = |receiver|::admit(@work.parsed.roots, first, @work.resolved, @work.typed, selected);
-                                transition changed {
+                                match changed {
                                     |receiver|::Admission::Refused { status } -> check(status == |admission|::RECEIVER_ERR_MISSING_SOURCE_MACHINE),
                                     _ -> {
                                         crash Trap;
@@ -383,7 +396,7 @@ machine exercise(
                     }
                 }
             }
-        }
+        };
     }
 
     machine check_published_outcome(
@@ -396,8 +409,9 @@ machine exercise(
         companion_names: @|requests|::CompanionNamePools,
         buffer: @mutable [u8]
     )
-        crashes? Trap {
-        transition outcome {
+        crashes? Trap
+    {
+        match outcome {
             |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
                 check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
                 check(written > 0 && written <= buffer.length);
@@ -442,7 +456,7 @@ machine exercise(
                 let sites: @|requests|::Companions = |frontend|::build_request_sites(publication);
                 check(sites.entry_id == id as u64 && !sites.refused);
                 check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
-                transition scenario {
+                match scenario {
                     Scenario::Binding -> verify_binding(sites, companion_names, id),
                     Scenario::Requests -> {
                         check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
@@ -456,7 +470,7 @@ machine exercise(
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 
     machine maybe_check_binding_invalidation(
@@ -468,8 +482,9 @@ machine exercise(
         companion_names: @mutable |requests|::CompanionNamePools,
         buffer: @mutable [u8]
     )
-        crashes? Trap {
-        transition scenario {
+        crashes? Trap
+    {
+        match scenario {
             Scenario::Binding -> {
                 // Keep the borrowed plan and both calls intact. Removing
                 // just the installed helper from the frozen publication
@@ -490,7 +505,7 @@ machine exercise(
                 work.lowered.types.publication.selection_receiver = original;
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -498,7 +513,8 @@ machine exercise(
 // observation. Exercise the ordinary call path without granting host access.
 public machine test_returned_mutable_receiver_is_borrowed_then_released()
     satisfies BuildReceiverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "data Plan { marker: u64; } machine forward<'a>(b: @'a mutable Plan) -> @'a mutable Plan { b } machine read(b: @Plan) -> u64 { b.marker } machine main(b: @mutable Plan) -> u64 { read(forward(b)) }";
     match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {

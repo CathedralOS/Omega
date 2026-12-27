@@ -19,12 +19,17 @@ machine find_node(nodes: @[u64], len: u32) -> u64 {
         terminates by eff - node_index {
         transition node_index < eff {
             true ->
-                match nodes[node_index] == 42u64 {
-                    true -> nodes[node_index],
-                    _ -> scan(nodes, eff, node_index + 1u64)
-                },
+                scan_advance(nodes, eff, node_index),
             _ -> 0u64
         }
+
+        machine scan_advance(nodes: @[u64], eff: u64, node_index: u64) -> u64
+        requires eff <= nodes.length && eff <= (U32_LIM as u64) && node_index <= eff
+        terminates by eff - node_index
+            requires node_index < eff { transition nodes[node_index] == 42u64 {
+                    true -> nodes[node_index],
+                    _ -> scan(nodes, eff, node_index + 1u64)
+                } }
     }
 }
 
@@ -32,7 +37,7 @@ public machine main() -> u8 {
     let arr: [u64; 3] = [1u64, 42u64, 3u64];
     let _k: u32 = check_u16(100u32);
     let hit: u64 = find_node(@arr[..], 3u32);
-    match hit == 42u64 && _k == 100u32 {
+    transition hit == 42u64 && _k == 100u32 {
         true -> 42u8,
         _ -> 1u8
     }

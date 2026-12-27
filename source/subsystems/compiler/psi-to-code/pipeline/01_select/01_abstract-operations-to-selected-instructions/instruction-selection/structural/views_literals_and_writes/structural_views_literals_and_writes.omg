@@ -59,7 +59,7 @@ public machine plan_byte_literal_establish(
     byte_len: u64
 ) -> ByteLiteralEstablishPlan {
     let ok: bool8 = !has_scalar_result && place_is_matching_literal && is_borrowed_byte_view && !pointer_already_registered;
-    match ok {
+    transition ok {
         true -> ByteLiteralEstablishPlan {
                 valid: true,
                 slot_bytes: 16u64,
@@ -83,7 +83,7 @@ public machine plan_byte_field_read(
     is_descriptor: bool8,
     payload_offset: u64
 ) -> ByteFieldReadPlan {
-    match !has_result || !index_is_u64 || !length_is_u64 || !result_is_u8 {
+    let outcome: ByteFieldReadPlan = match !has_result || !index_is_u64 || !length_is_u64 || !result_is_u8 {
         true -> ByteFieldReadPlan {
                 valid: false,
                 payload_op: PAYLOAD_OP_INVALID,
@@ -105,7 +105,8 @@ public machine plan_byte_field_read(
                         reads_footprint: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_element_view_write(
@@ -128,8 +129,8 @@ public machine plan_element_view_write(
         store_bytes: 0u64
     };
     let width_ok: bool8 = leaf_bytes == 1u64 || leaf_bytes == 2u64 || leaf_bytes == 4u64 || leaf_bytes == 8u64;
-    match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65535u64 || elem_bytes == 0u64 || elem_bytes > 4294967295u64
-            || !width_ok || leaf_offset > elem_bytes || leaf_bytes > elem_bytes - leaf_offset {
+    let outcome: ElementViewWritePlan = match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65535u64
+            || elem_bytes == 0u64 || elem_bytes > 4294967295u64 || !width_ok || leaf_offset > elem_bytes || leaf_bytes > elem_bytes - leaf_offset {
         true -> invalid,
         false ->
             match elem_bytes > 4294967295u64 - (elem_align - 1u64) {
@@ -159,7 +160,8 @@ public machine plan_element_view_write(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_byte_view_field_store(
@@ -177,7 +179,7 @@ public machine plan_byte_view_field_store(
         false -> dst_access == ACCESS_OWNED
     };
     let ok: bool8 = !has_scalar_result && access_ok && src_place != dst_place && src_is_borrowed_byte_view && indices_match && descriptor_offset <= 4294967287u64;
-    match ok {
+    transition ok {
         true ->
             ByteViewFieldStorePlan {
                 valid: true,
@@ -219,7 +221,7 @@ public machine plan_byte_sequence_length_route(
     has_active_view: bool8,
     can_alias_length: bool8
 ) -> u64 {
-    match is_bounded_view {
+    let outcome: u64 = match is_bounded_view {
         true -> BYTE_LENGTH_ROUTE_BOUNDED_CONST,
         false -> {
             let expected_offset: u64 = match is_bounded_owned {
@@ -239,7 +241,8 @@ public machine plan_byte_sequence_length_route(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_views::byte_sequence_read` unsigned scalar width dispatch.
@@ -247,7 +250,7 @@ public machine classify_byte_sequence_read_form(
     is_unsigned_integer: bool8,
     bit_width: u64
 ) -> u64 {
-    match !is_unsigned_integer {
+    let outcome: u64 = match !is_unsigned_integer {
         true -> BYTE_READ_FORM_INVALID,
         false ->
             match bit_width {
@@ -256,7 +259,8 @@ public machine classify_byte_sequence_read_form(
                 64u64 -> BYTE_READ_FORM_ADDR_LOAD64,
                 _ -> BYTE_READ_FORM_INVALID
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_views::backing_index_for_view` subslice offset folding.
@@ -265,7 +269,7 @@ public machine classify_byte_backing_index_mode(
     has_folded_immediate: bool8,
     folded_immediate: u64
 ) -> u64 {
-    match !has_active_view {
+    let outcome: u64 = match !has_active_view {
         true -> BACKING_INDEX_RAW,
         false ->
             match has_folded_immediate {
@@ -276,5 +280,6 @@ public machine classify_byte_backing_index_mode(
                     },
                 false -> BACKING_INDEX_DYNAMIC_ADD
             }
-    }
+    };
+    outcome
 }

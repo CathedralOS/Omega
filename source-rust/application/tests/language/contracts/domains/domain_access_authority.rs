@@ -275,7 +275,7 @@ machine issue_via<const G: Grants>(n: u32) -> Ticket in Req {
 }
 
 machine read_verified(o: Outcome in Outcome::HasTicket) -> u32 {
-    match o {
+    transition o {
         Outcome::Ready { ticket } -> ticket.number,
         Outcome::Empty -> 0u32,
     }
@@ -354,7 +354,7 @@ machine read_mut_borrowed_formal(p: @mutable Pair in LeftPos::Bounded) -> u32 {
 
 // Bullet 2.2: case payload
 machine read_case_payload(w: Wrap) -> u32 {
-    match w {
+    transition w {
         Wrap::One { p } -> (p.left - 1u32) + (p.right - 1u32),
         Wrap::None -> 0u32,
     }

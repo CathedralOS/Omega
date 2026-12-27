@@ -96,7 +96,7 @@ public data IssuedLayoutArgumentEntry [copy] {
 public machine admit_runtime_supply_request(
     check: RuntimeSupplyRequestCheck
 ) -> u32 {
-    match check.has_installation && !check.installation_identity_matches {
+    let outcome: u32 = match check.has_installation && !check.installation_identity_matches {
         true -> EXEC_ERR_IDENTITY_MISMATCH,
         false ->
             match check.has_target_machines && !check.target_machines_identity_matches {
@@ -116,13 +116,15 @@ public machine admit_runtime_supply_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_external_supply_selection(
     check: ExternalSupplySelectionCheck
 ) -> u32 {
-    match !check.declaration_exists || !check.role_is_callable || check.boundary_execution_kind > BOUNDARY_EXEC_NUMERIC_PRIMITIVE || check.requested_supply_kind > SUPPLY_KIND_COMPONENT_PROVIDER {
+    let outcome: u32 = match !check.declaration_exists || !check.role_is_callable || check.boundary_execution_kind > BOUNDARY_EXEC_NUMERIC_PRIMITIVE
+            || check.requested_supply_kind > SUPPLY_KIND_COMPONENT_PROVIDER {
         true -> EXEC_ERR_SUPPLY_REJECTED,
         false -> {
             let blocked_compiler_owned: bool8 = check.boundary_execution_kind == BOUNDARY_EXEC_COMPILER_OWNED || (check.boundary_execution_kind == BOUNDARY_EXEC_NUMERIC_PRIMITIVE
@@ -141,7 +143,8 @@ public machine validate_external_supply_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(S + P) lockstep equality between sorted installed supplies and sorted checked providers.
@@ -152,8 +155,9 @@ machine supplies_equal_checked_providers_step(
     entry_count: u64
 ) -> bool8
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_count {
         true -> true,
         false ->
             match entry_index >= installed_supplies.length || entry_index >= expected_providers.length {
@@ -167,7 +171,8 @@ machine supplies_equal_checked_providers_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine supplies_equal_checked_providers(
@@ -176,7 +181,7 @@ public machine supplies_equal_checked_providers(
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
 ) -> bool8 {
-    match installed_count != expected_count || installed_count > installed_supplies.length || expected_count > expected_providers.length {
+    transition installed_count != expected_count || installed_count > installed_supplies.length || expected_count > expected_providers.length {
         true -> false,
         false -> supplies_equal_checked_providers_step(installed_supplies, expected_providers, 0u64, installed_count)
     }
@@ -194,8 +199,9 @@ machine supplies_cover_checked_providers_step(
 ) -> bool8
     requires installed_index <= installed_count
     requires expected_index <= expected_count
-    terminates by installed_count - installed_index {
-    match expected_index == expected_count {
+    terminates by installed_count - installed_index
+{
+    let outcome: bool8 = match expected_index == expected_count {
         true -> true,
         false ->
             match installed_index == installed_count || installed_index >= installed_supplies.length || expected_index >= expected_providers.length {
@@ -229,7 +235,8 @@ machine supplies_cover_checked_providers_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine supplies_cover_checked_providers(
@@ -238,7 +245,7 @@ public machine supplies_cover_checked_providers(
     expected_providers: @[CheckedProviderEntry],
     expected_count: u64
 ) -> bool8 {
-    match installed_count > installed_supplies.length || expected_count > expected_providers.length {
+    transition installed_count > installed_supplies.length || expected_count > expected_providers.length {
         true -> false,
         false -> supplies_cover_checked_providers_step(installed_supplies, 0u64, installed_count, expected_providers, 0u64, expected_count)
     }
@@ -247,7 +254,7 @@ public machine supplies_cover_checked_providers(
 public machine validate_execution_preparation_inputs(
     check: ExecutionPreparationCheck
 ) -> u32 {
-    match !check.has_account && check.program_is_contained {
+    let outcome: u32 = match !check.has_account && check.program_is_contained {
         true -> EXEC_ERR_UNSUPPORTED_VARIANT,
         false ->
             match check.has_scalar_application && check.has_scalar_admission {
@@ -272,7 +279,8 @@ public machine validate_execution_preparation_inputs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_readiness_callers(
@@ -281,8 +289,9 @@ machine verify_readiness_callers(
     caller_count: u64
 ) -> u32
     requires caller_index <= caller_count
-    terminates by caller_count - caller_index {
-    match caller_index == caller_count {
+    terminates by caller_count - caller_index
+{
+    let outcome: u32 = match caller_index == caller_count {
         true -> EXEC_OK,
         false ->
             match caller_index >= callers.length {
@@ -297,7 +306,8 @@ machine verify_readiness_callers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_readiness_pause_continuation(
@@ -309,7 +319,7 @@ public machine validate_readiness_pause_continuation(
     callers: @[ReadinessCallerFrame],
     caller_count: u64
 ) -> u32 {
-    match !site_program_matches || !site_machine_matches || !site_block_matches || !supply_is_host_import || !site_operation_matches || caller_count > callers.length {
+    transition !site_program_matches || !site_machine_matches || !site_block_matches || !supply_is_host_import || !site_operation_matches || caller_count > callers.length {
         true -> EXEC_ERR_UNPROVED_CONTINUATION,
         false -> verify_readiness_callers(callers, 0u64, caller_count)
     }
@@ -322,15 +332,17 @@ machine prior_layout_arguments_contain(
     target_identity: u64
 ) -> bool8
     requires prior_index <= current_index
-    terminates by current_index - prior_index {
-    match prior_index == current_index || prior_index >= arguments.length {
+    terminates by current_index - prior_index
+{
+    let outcome: bool8 = match prior_index == current_index || prior_index >= arguments.length {
         true -> false,
         false ->
             match arguments[prior_index].argument_identity == target_identity {
                 true -> true,
                 false -> prior_layout_arguments_contain(arguments, prior_index + 1u64, current_index, target_identity)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_issued_layout_arguments(
@@ -339,8 +351,9 @@ machine scan_issued_layout_arguments(
     entry_count: u64
 ) -> u32
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u32 = match entry_index == entry_count {
         true -> EXEC_OK,
         false ->
             match entry_index >= arguments.length {
@@ -359,7 +372,8 @@ machine scan_issued_layout_arguments(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 const LAYOUT_ARG_HASH_SLOTS: u64 = 512u64;
@@ -370,7 +384,8 @@ const LAYOUT_ARG_HASH_THRESHOLD: u64 = 12u64;
 machine layout_arg_hash_u64(
     key: u64
 ) -> u64
-    ensures result < LAYOUT_ARG_HASH_SLOTS {
+    ensures result < LAYOUT_ARG_HASH_SLOTS
+{
     let limb0: u64 = key & 65535u64;
     let limb1: u64 = (key >> 16u64) & 65535u64;
     let limb2: u64 = (key >> 32u64) & 65535u64;
@@ -393,8 +408,9 @@ machine layout_arg_insert_if_new(
         && seen_slots.length >= LAYOUT_ARG_HASH_SLOTS
         && slot_pos < LAYOUT_ARG_HASH_SLOTS
         && step <= LAYOUT_ARG_HASH_SLOTS
-    terminates by LAYOUT_ARG_HASH_SLOTS - step {
-    match step == LAYOUT_ARG_HASH_SLOTS {
+    terminates by LAYOUT_ARG_HASH_SLOTS - step
+{
+    let outcome: bool8 = match step == LAYOUT_ARG_HASH_SLOTS {
         true -> false,
         false -> {
             let encoded: u64 = seen_slots[slot_pos] as u64;
@@ -412,7 +428,8 @@ machine layout_arg_insert_if_new(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_issued_layout_arguments_indexed(
@@ -422,8 +439,9 @@ machine scan_issued_layout_arguments_indexed(
     seen_slots: @mutable [u16]
 ) -> u32
     requires entry_index <= entry_count && entry_count <= LAYOUT_ARG_HASH_LIMIT && seen_slots.length >= LAYOUT_ARG_HASH_SLOTS
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u32 = match entry_index == entry_count {
         true -> EXEC_OK,
         false ->
             match entry_index >= arguments.length {
@@ -444,7 +462,8 @@ machine scan_issued_layout_arguments_indexed(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_issued_layout_target_arguments(
@@ -453,7 +472,7 @@ public machine validate_issued_layout_target_arguments(
     arguments: @[IssuedLayoutArgumentEntry],
     argument_count: u64
 ) -> u32 {
-    match !target_profile_matches || !target_layouts_match_facts || argument_count == 0u64 || argument_count > arguments.length {
+    let outcome: u32 = match !target_profile_matches || !target_layouts_match_facts || argument_count == 0u64 || argument_count > arguments.length {
         true -> EXEC_ERR_UNSUPPORTED_VARIANT,
         false ->
             match argument_count > LAYOUT_ARG_HASH_THRESHOLD && argument_count <= LAYOUT_ARG_HASH_LIMIT {
@@ -463,7 +482,8 @@ public machine validate_issued_layout_target_arguments(
                 },
                 false -> scan_issued_layout_arguments(arguments, 0u64, argument_count)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalProgram::check_synchronization_rows` (`#19068`, `#19349`):
@@ -478,7 +498,7 @@ public machine admits_synchronization_rows_check(
     admits_published_policy: bool8,
     first_unreviewed_none: bool8
 ) -> bool8 {
-    match !is_compile_time {
+    transition !is_compile_time {
         true -> first_unreviewed_none,
         false -> first_unreviewed_none || (has_closed_module && (admits_package_policy || admits_build_waits || admits_published_policy))
     }
@@ -547,14 +567,15 @@ public machine validate_raw_start_execution(
     import_count: u64,
     external_completion_count: u64
 ) -> u32 {
-    match has_progress_failure {
+    let outcome: u32 = match has_progress_failure {
         true -> EXEC_ERR_SYNCHRONIZATION_FAILURE,
         false ->
             match import_count != 0u64 || external_completion_count != 0u64 {
                 true -> EXEC_ERR_UNSUPPORTED_VARIANT,
                 false -> EXEC_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalProgram::execution_program` shared `Arc` context reuse check.
@@ -581,10 +602,11 @@ public machine validate_admitted_scalar_inputs(
 ) -> u32 {
     let header_ok: bool8 = check.has_installation && (!check.entry_has_declaration || check.primary_admits_entry_machine) && check.identity_matches
         && check.target_machines_match && check.provider_selections_match && check.target_layouts_match;
-    match header_ok && supplies_cover_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
+    let outcome: u32 = match header_ok && supplies_cover_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
         true -> EXEC_OK,
         false -> EXEC_ERR_SCALAR_APPLICATION
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalProgram::scalar_application_inputs` including exact lockstep provider equality.
@@ -597,10 +619,11 @@ public machine validate_scalar_application_inputs(
 ) -> u32 {
     let header_ok: bool8 = check.has_installation && check.custody_identity_matches && check.target_machines_match && check.provider_selections_match
         && check.target_layouts_match && check.observation_entry_matches_resolved && !check.application_already_evaluated;
-    match header_ok && supplies_equal_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
+    let outcome: u32 = match header_ok && supplies_equal_checked_providers(installed_supplies, installed_count, expected_providers, expected_count) {
         true -> EXEC_OK,
         false -> EXEC_ERR_UNSUPPORTED_VARIANT
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_execution` boolean-field error remapping when `structural_inputs.boolean_fields` is non-empty.
@@ -608,7 +631,7 @@ public machine remap_start_execution_field_error(
     field_error_kind: u32,
     has_boolean_fields: bool8
 ) -> u32 {
-    match field_error_kind == FIELD_ERR_SCALAR_FIELD_INVALID && has_boolean_fields {
+    transition field_error_kind == FIELD_ERR_SCALAR_FIELD_INVALID && has_boolean_fields {
         true -> FIELD_ERR_BOOLEAN_FIELD_INVALID,
         false -> field_error_kind
     }
@@ -640,7 +663,7 @@ public machine merge_entry_scalar_fields(
     boolean_fields: @[EntryBooleanFieldSpec],
     out: @mutable [EntryScalarFieldSpec]
 ) -> MergeEntryFieldsResult {
-    transition scalar_fields.length > out.length || boolean_fields.length > out.length - scalar_fields.length {
+    let outcome: MergeEntryFieldsResult = match scalar_fields.length > out.length || boolean_fields.length > out.length - scalar_fields.length {
         true -> MergeEntryFieldsResult { ok: false, written: 0u64 },
         false -> {
             copy_scalar_loop(scalar_fields, out, 0u64);
@@ -650,7 +673,8 @@ public machine merge_entry_scalar_fields(
                 written: scalar_fields.length + boolean_fields.length
             }
         }
-    }
+    };
+    outcome
 
     machine copy_scalar_loop(
         source: @[EntryScalarFieldSpec],
@@ -659,14 +683,15 @@ public machine merge_entry_scalar_fields(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_scalar_loop(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_boolean_loop(
@@ -678,8 +703,9 @@ public machine merge_entry_scalar_fields(
         requires base <= destination.length
         requires source.length <= destination.length - base
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             false -> {},
             true -> {
                 let entry: EntryBooleanFieldSpec = source[index];
@@ -695,7 +721,7 @@ public machine merge_entry_scalar_fields(
                 };
                 copy_boolean_loop(source, destination, base, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -708,14 +734,15 @@ public machine classify_scalar_field_argument_error(
     field_id: u64,
     boolean_fields: @[EntryBooleanFieldSpec]
 ) -> u32 {
-    match field_error_kind != FIELD_ERR_SCALAR_FIELD_INVALID {
+    let outcome: u32 = match field_error_kind != FIELD_ERR_SCALAR_FIELD_INVALID {
         true -> field_error_kind,
         false ->
             match matches_boolean_field_loop(boolean_fields, argument_index, field_id, 0u64) {
                 true -> FIELD_ERR_BOOLEAN_FIELD_INVALID,
                 false -> FIELD_ERR_SCALAR_FIELD_INVALID
             }
-    }
+    };
+    outcome
 
     machine matches_boolean_field_loop(
         fields: @[EntryBooleanFieldSpec],
@@ -724,8 +751,9 @@ public machine classify_scalar_field_argument_error(
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: bool8 = match index < fields.length {
             false -> false,
             true -> {
                 let entry: EntryBooleanFieldSpec = fields[index];
@@ -734,6 +762,7 @@ public machine classify_scalar_field_argument_error(
                     false -> matches_boolean_field_loop(fields, arg_idx, fid, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

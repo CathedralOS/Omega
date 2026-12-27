@@ -54,7 +54,7 @@ public machine detect_root_role_contract_break(
     old_role: u8,
     new_role: u8
 ) -> u8 {
-    match !has_baseline || |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8 || old_role == new_role {
+    let outcome: u8 = match !has_baseline || |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8 || old_role == new_role {
         true -> BROKEN_CONTRACT_NONE,
         _ ->
             match old_role == ROLE_PACKAGE && (new_role == ROLE_APPLICATION || new_role == ROLE_SHARED_LIBRARY) {
@@ -69,7 +69,8 @@ public machine detect_root_role_contract_break(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `assembly.rs:33-50`: computes `|old ∪ new|` over two sorted package digest arrays
@@ -78,7 +79,7 @@ public machine count_sorted_package_union(
     old_digests: @[[u8; 32]],
     new_digests: @[[u8; 32]]
 ) -> u64 {
-    match old_digests.length <= |lim|::U64_MAX - new_digests.length {
+    let outcome: u64 = match old_digests.length <= |lim|::U64_MAX - new_digests.length {
         false -> |lim|::U64_MAX,
         _ -> {
             let total_steps: u64 = old_digests.length + new_digests.length;
@@ -88,7 +89,8 @@ public machine count_sorted_package_union(
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 
     machine count_shared(
         old_digests: @[[u8; 32]],
@@ -99,8 +101,9 @@ public machine count_sorted_package_union(
     ) -> u64
         requires old_digests.length <= |lim|::U64_MAX - new_digests.length
         requires oi <= old_digests.length && ni <= new_digests.length
-        terminates by old_digests.length - oi + new_digests.length - ni {
-        transition oi < old_digests.length && ni < new_digests.length {
+        terminates by old_digests.length - oi + new_digests.length - ni
+    {
+        let outcome: u64 = match oi < old_digests.length && ni < new_digests.length {
             true -> {
                 let cmp: i8 = |rep|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
                 match cmp < 0i8 {
@@ -117,7 +120,8 @@ public machine count_sorted_package_union(
                 }
             },
             _ -> shared
-        }
+        };
+        outcome
     }
 }
 
@@ -128,7 +132,7 @@ public machine align_sorted_package_union(
     new_digests: @[[u8; 32]],
     aligned_out: @mutable [AlignedPackagePair]
 ) -> u64 {
-    match old_digests.length <= |lim|::U64_MAX - new_digests.length {
+    transition old_digests.length <= |lim|::U64_MAX - new_digests.length {
         false -> 0u64,
         _ -> align_loop(old_digests, new_digests, 0u64, 0u64, 0u64, old_digests.length + new_digests.length, aligned_out)
     }
@@ -145,8 +149,9 @@ public machine align_sorted_package_union(
         requires old_index <= old_digests.length
         requires new_index <= new_digests.length
         requires written_count <= aligned_out.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && written_count < aligned_out.length && (old_index < old_digests.length || new_index < new_digests.length) {
+        terminates by remaining_steps
+    {
+        let outcome: u64 = match remaining_steps > 0u64 && written_count < aligned_out.length && (old_index < old_digests.length || new_index < new_digests.length) {
             true ->
                 match old_index < old_digests.length && new_index < new_digests.length {
                     true -> {
@@ -210,7 +215,8 @@ public machine align_sorted_package_union(
                         }
                 },
             _ -> written_count
-        }
+        };
+        outcome
     }
 }
 
@@ -241,15 +247,17 @@ public machine classify_package_change(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true ->
                 match rows[row_index].audit_recommended_when_present {
                     true -> true,
                     _ -> any_candidate_audit(rows, row_index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine scan_diff_flags(
@@ -259,7 +267,8 @@ public machine classify_package_change(
         decision_seen: bool8
     ) -> FlagPair
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
+        terminates by rows.length - row_index
+    {
         transition row_index < rows.length && !(audit_seen && decision_seen) {
             true -> scan_diff_flags(rows, row_index + 1u64, audit_seen || rows[row_index].audit_recommended, decision_seen || rows[row_index].requires_decision),
             _ -> FlagPair {
@@ -300,7 +309,8 @@ public machine summarize_change_set(
         decision_seen: bool8
     ) -> FlagPair
         requires package_index <= pkgs.length
-        terminates by pkgs.length - package_index {
+        terminates by pkgs.length - package_index
+    {
         transition package_index < pkgs.length && !(audit_seen && decision_seen) {
             true ->
                 scan_package_flags(

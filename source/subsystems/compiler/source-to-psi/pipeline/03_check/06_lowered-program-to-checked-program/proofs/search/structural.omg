@@ -10,11 +10,12 @@ machine valid(
     rows: @[|graph|::Cell],
     index: u64
 ) -> bool8
-    requires index < rows.length {
+    requires index < rows.length
+{
     let node: |graph|::Node = rows[index].node;
     let left: u64 = node.left.subject as u64;
     let right: u64 = node.right.subject as u64;
-    transition {
+    let outcome: bool8 = match {
         node.kind == |graph|::TERM -> !rows[index].premise && node.width <= 64u32,
         node.kind == |tables|::PROP_TRUTH || node.kind == |tables|::PROP_FALSEHOOD -> true,
         left >= index || right >= index -> false,
@@ -22,7 +23,8 @@ machine valid(
         node.kind == |tables|::PROP_CONJUNCTION || node.kind == |tables|::PROP_DISJUNCTION || node.kind == |tables|::PROP_IMPLICATION ->
             rows[left].node.kind != |graph|::TERM && rows[right].node.kind != |graph|::TERM && node.left.offset == 0i64 && node.right.offset == 0i64,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine initialize(
@@ -30,8 +32,9 @@ public machine initialize(
     remaining: u64
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0u64 -> true,
         !valid(rows, remaining - 1u64) -> false,
         _ -> {
@@ -42,7 +45,8 @@ public machine initialize(
             };
             initialize(rows, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Both directions must fix the actual difference before reduction. Never
@@ -53,7 +57,7 @@ machine modular_offset(
 ) -> bool8 {
     let left: u64 = node.left.subject as u64;
     let right: u64 = node.right.subject as u64;
-    transition left < rows.length && right < rows.length && rows[left].node.width > 0u32 && rows[left].node.width <= 64u32 && rows[left].node.width == rows[right].node.width {
+    let outcome: bool8 = match left < rows.length && right < rows.length && rows[left].node.width > 0u32 && rows[left].node.width <= 64u32 && rows[left].node.width == rows[right].node.width {
         false -> false,
         true -> {
             let width: u64 = rows[left].node.width as u64;
@@ -68,7 +72,8 @@ machine modular_offset(
             forward.present && reverse.present && sum.present && sum.value == 0i64 && expected.present && |reach|::is_contiguous_low_bit_mask(mask)
                 && ((forward.value as i128) & (mask as i128)) == ((expected.value as i128) & (mask as i128))
         }
-    }
+    };
+    outcome
 }
 
 public machine assume(
@@ -77,13 +82,14 @@ public machine assume(
     level: u64
 ) -> bool8 {
     let slot: u64 = prop as u64;
-    transition slot < rows.length && !rows[slot].pruned && rows[slot].level == 0u64 {
+    let outcome: bool8 = match slot < rows.length && !rows[slot].pruned && rows[slot].level == 0u64 {
         false -> false,
         true -> {
             rows[slot].level = level;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine step(
@@ -91,12 +97,13 @@ machine step(
     index: u64,
     level: u64
 ) -> bool8
-    requires index < rows.length {
+    requires index < rows.length
+{
     let row: |graph|::Cell = rows[index];
     let node: |graph|::Node = row.node;
     let left: u64 = node.left.subject as u64;
     let right: u64 = node.right.subject as u64;
-    transition {
+    let outcome: bool8 = match {
         row.pruned || left >= index || right >= index -> false,
         row.level != 0u64 && node.kind == |tables|::PROP_CONJUNCTION -> {
             let first: bool8 = assume(rows, node.left.subject, level);
@@ -128,7 +135,8 @@ machine step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pass(
@@ -138,14 +146,16 @@ machine pass(
     changed: bool8
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> changed,
         true -> {
             let added: bool8 = step(rows, index, level);
             pass(rows, index + 1u64, level, changed || added)
         }
-    }
+    };
+    outcome
 }
 
 public machine close(
@@ -153,8 +163,10 @@ public machine close(
     level: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0u64 && pass(rows, 0u64, level, false) {
+    terminates by remaining
+{
+    let selected_branch: bool8 = remaining > 0u64 && pass(rows, 0u64, level, false);
+    transition selected_branch {
         true -> close(rows, level, remaining - 1u64),
         false -> {}
     }
@@ -166,8 +178,9 @@ public machine rewind(
     remaining: u64
 )
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             match rows[remaining - 1u64].level == level {
@@ -178,5 +191,5 @@ public machine rewind(
             };
             rewind(rows, level, remaining - 1u64)
         }
-    }
+    };
 }

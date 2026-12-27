@@ -84,7 +84,7 @@ public data LoopWriteSummary [copy] {
 machine bit_if_small(
     id: u64
 ) -> u64 {
-    match id < 64u64 {
+    transition id < 64u64 {
         true -> |licm|::bit_u64(id),
         _ -> 0u64
     }
@@ -94,10 +94,11 @@ machine is_single_def_vreg(
     vreg: u64,
     multi_def_mask: u64
 ) -> bool8 {
-    match vreg < 64u64 {
+    let outcome: bool8 = match vreg < 64u64 {
         true -> (multi_def_mask & |licm|::bit_u64(vreg)) == 0u64,
         false -> false
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -112,8 +113,9 @@ machine seed_inst_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    match inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             let is_local: bool8 = inst.kind_tag == OP_FRAME_ADDRESS_LOCAL;
@@ -168,7 +170,7 @@ machine seed_inst_origins_loop(
             seed_inst_origins_loop(insts, inst_index + 1u64, multi_def_mask, origins, escapes)
         },
         false -> {}
-    }
+    };
 }
 
 machine propagate_origins_once(
@@ -179,8 +181,9 @@ machine propagate_origins_once(
     changed: bool8
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             let is_prop: bool8 = inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET;
@@ -222,7 +225,8 @@ machine propagate_origins_once(
             propagate_origins_once(insts, inst_index + 1u64, multi_def_mask, origins, changed || did_add)
         },
         _ -> changed
-    }
+    };
+    outcome
 }
 
 machine propagate_origins_rounds(
@@ -231,8 +235,9 @@ machine propagate_origins_rounds(
     origins: @mutable [PtrOrigin],
     remaining_rounds: u64
 )
-    terminates by remaining_rounds {
-    transition remaining_rounds > 0u64 {
+    terminates by remaining_rounds
+{
+    match remaining_rounds > 0u64 {
         true -> {
             let changed: bool8 = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
             match changed {
@@ -241,7 +246,7 @@ machine propagate_origins_rounds(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_root_escaped(
@@ -291,7 +296,7 @@ machine mark_root_escaped(
                             }
                     }
             }
-    }
+    };
 }
 
 machine is_safe_ptr_use(
@@ -327,8 +332,9 @@ machine scan_escapes_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    match inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match inst.has_operand_0 {
@@ -370,7 +376,7 @@ machine scan_escapes_loop(
             scan_escapes_loop(insts, inst_index + 1u64, origins, escapes)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_or_zero_origins_loop(
@@ -381,8 +387,9 @@ machine copy_or_zero_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires index <= destination.length
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             let empty: PtrOrigin = PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 };
             match index < source.length {
@@ -406,7 +413,7 @@ machine copy_or_zero_origins_loop(
             copy_or_zero_origins_loop(source, index + 1u64, multi_def_mask, destination, escapes)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_truncated_initial_origins_loop(
@@ -415,8 +422,9 @@ machine mark_truncated_initial_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             let entry: PtrOrigin = source[index];
             match entry.root_kind != PTR_NONE {
@@ -428,7 +436,7 @@ machine mark_truncated_initial_origins_loop(
             mark_truncated_initial_origins_loop(source, index + 1u64, escapes)
         },
         false -> {}
-    }
+    };
 }
 
 public data PublishedLiteralFact [copy] {
@@ -457,13 +465,14 @@ machine licm_intern_literal(
     bytes_start: u64,
     bytes_len: u64
 ) -> LicmInternResult {
-    transition current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
+    let outcome: LicmInternResult = match current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
         true -> LicmInternResult { ok: false, content_id: 0u32, next_len: current_len },
         false -> {
             let digest: u64 = fnv1a_hash(pool, bytes_start, bytes_len, 0u64, 14695981039346656037u64);
             find_entry(pool, entries, current_len, digest, bytes_start, bytes_len, 0u64)
         }
-    }
+    };
+    outcome
 
     machine fnv1a_hash(
         bytes: @[u8],
@@ -473,7 +482,8 @@ machine licm_intern_literal(
         digest: u64
     ) -> u64
         requires offset <= len
-        terminates by len - offset {
+        terminates by len - offset
+    {
         transition offset < len && base <= bytes.length && offset < bytes.length - base {
             false -> digest,
             true -> fnv1a_hash(bytes, base, len, offset + 1u64, (digest ^ (bytes[base + offset] as u64)) *% 1099511628211u64)
@@ -489,14 +499,15 @@ machine licm_intern_literal(
         offset: u64
     ) -> bool8
         requires offset <= left_len
-        terminates by left_len - offset {
-        transition left_len != right_len {
+        terminates by left_len - offset
+    {
+        let outcome: bool8 = match left_len != right_len {
             true -> false,
             false -> {
-                transition offset < left_len {
+                match offset < left_len {
                     false -> true,
                     true -> {
-                        transition left_start <= bytes.length && right_start <= bytes.length && offset < bytes.length - left_start && offset < bytes.length - right_start {
+                        match left_start <= bytes.length && right_start <= bytes.length && offset < bytes.length - left_start && offset < bytes.length - right_start {
                             false -> false,
                             true ->
                                 match bytes[left_start + offset] == bytes[right_start + offset] {
@@ -507,7 +518,8 @@ machine licm_intern_literal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_entry(
@@ -520,8 +532,9 @@ machine licm_intern_literal(
         entry_index: u64
     ) -> LicmInternResult
         requires len <= table.length && len <= 4294967295u64 && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
+        terminates by len - entry_index
+    {
+        let outcome: LicmInternResult = match entry_index < len {
             true -> {
                 let row: LiteralInternerEntry = table[entry_index];
                 match row.digest == digest && range_eq(bytes, row.bytes_start, row.bytes_len, start, span, 0u64) {
@@ -530,7 +543,7 @@ machine licm_intern_literal(
                 }
             },
             false -> {
-                transition len < table.length && len <= 4294967295u64 {
+                match len < table.length && len <= 4294967295u64 {
                     false -> LicmInternResult { ok: false, content_id: 0u32, next_len: len },
                     true -> {
                         table[len] = LiteralInternerEntry { digest: digest, bytes_start: start, bytes_len: span };
@@ -538,7 +551,8 @@ machine licm_intern_literal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -555,8 +569,9 @@ machine seed_inst_origins_with_literals_loop(
     escapes: @mutable PtrEscapeMasks
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: u64 = match inst_index < insts.length {
         false -> intern_len,
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -630,7 +645,8 @@ machine seed_inst_origins_with_literals_loop(
                 escapes
             )
         }
-    }
+    };
+    outcome
 }
 
 machine clear_alignments_loop(
@@ -638,14 +654,15 @@ machine clear_alignments_loop(
     index: u64
 )
     requires index <= alignments.length
-    terminates by alignments.length - index {
-    transition index < alignments.length {
+    terminates by alignments.length - index
+{
+    match index < alignments.length {
         false -> {},
         true -> {
             alignments[index] = 0u8;
             clear_alignments_loop(alignments, index + 1u64)
         }
-    }
+    };
 }
 
 public machine build_pointer_origins_with_literals_into(
@@ -722,8 +739,9 @@ machine inst_has_rostered_write(
     target_id: u32
 ) -> bool8
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index {
-    transition access_index < accesses.length {
+    terminates by accesses.length - access_index
+{
+    let outcome: bool8 = match access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
             let is_write: bool8 = entry.role == MEM_ROLE_WRITE_LOCAL || entry.role == MEM_ROLE_WRITE_PLACE || entry.role == MEM_ROLE_WRITE_BACKING;
@@ -733,7 +751,8 @@ machine inst_has_rostered_write(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine record_ptr_write_origin(
@@ -817,7 +836,7 @@ machine record_ptr_write_origin(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 machine is_known_non_writing_inst_kind(
@@ -833,8 +852,9 @@ machine inst_is_in_loop_lookup(
     target_id: u32
 ) -> bool8
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: bool8 = match inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match inst.in_loop && inst.instruction_id == target_id {
@@ -843,7 +863,8 @@ machine inst_is_in_loop_lookup(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine scan_loop_inst_writes_loop(
@@ -854,8 +875,9 @@ machine scan_loop_inst_writes_loop(
     summary: @mutable LoopWriteSummary
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index < insts.length {
+    terminates by insts.length - inst_index
+{
+    match inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match !inst.in_loop {
@@ -943,7 +965,7 @@ machine scan_loop_inst_writes_loop(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine scan_loop_mem_accesses_loop(
@@ -953,8 +975,9 @@ machine scan_loop_mem_accesses_loop(
     summary: @mutable LoopWriteSummary
 )
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index {
-    transition access_index < accesses.length {
+    terminates by accesses.length - access_index
+{
+    match access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
             match inst_is_in_loop_lookup(insts, 0u64, entry.instruction_id) {
@@ -1030,7 +1053,7 @@ machine scan_loop_mem_accesses_loop(
             scan_loop_mem_accesses_loop(insts, accesses, access_index + 1u64, summary)
         },
         false -> {}
-    }
+    };
 }
 
 public machine analyze_loop_writes(
@@ -1068,8 +1091,9 @@ machine scan_loop_edge_writes_loop(
     summary: @mutable LoopWriteSummary
 )
     requires edge_index <= edge_writes.length
-    terminates by edge_writes.length - edge_index {
-    transition edge_index < edge_writes.length {
+    terminates by edge_writes.length - edge_index
+{
+    match edge_index < edge_writes.length {
         false -> {},
         true -> {
             let ew: LoopEdgeWriteRecord = edge_writes[edge_index];
@@ -1098,7 +1122,7 @@ machine scan_loop_edge_writes_loop(
             };
             scan_loop_edge_writes_loop(edge_writes, edge_index + 1u64, summary)
         }
-    }
+    };
 }
 
 // Mirrors `licm.rs::analyze_loop_writes` (#18960): scans loop body instructions,
@@ -1134,8 +1158,9 @@ public machine loop_has_call_in_body_or_terminators(
         position: u64
     ) -> bool8
         requires position <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: bool8 = match position < rows.length {
             false -> false,
             true -> {
                 let range_value: PtrAnalysisInst = rows[position];
@@ -1144,7 +1169,8 @@ public machine loop_has_call_in_body_or_terminators(
                     false -> scan_calls(rows, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1164,8 +1190,9 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
     out_accesses: @mutable [MemoryAccessEntry]
 ) -> PruneAccessesResult
     requires out_accesses.length >= accesses.length
-    ensures result.kept_count <= accesses.length {
-    match deleted_inst_ids.length == 0u64 {
+    ensures result.kept_count <= accesses.length
+{
+    let outcome: PruneAccessesResult = match deleted_inst_ids.length == 0u64 {
         true -> {
             copy_all(accesses, out_accesses, 0u64);
             PruneAccessesResult { kept_count: accesses.length, sorted_ok: 1u64 }
@@ -1178,7 +1205,8 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
                     PruneAccessesResult { kept_count: kept, sorted_ok: 1u64 }
                 }
             }
-    }
+    };
+    outcome
 
     machine copy_all(
         source: @[MemoryAccessEntry],
@@ -1186,14 +1214,15 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         index: u64
     )
         requires destination.length >= source.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_all(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine is_non_decreasing(
@@ -1201,15 +1230,17 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             true ->
                 match ids[index - 1u64] <= ids[index] {
                     true -> is_non_decreasing(ids, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine contains_sorted(
@@ -1219,8 +1250,9 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         target: u32
     ) -> bool8
         requires lo <= hi && hi <= ids.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
@@ -1239,7 +1271,8 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine prune_loop(
@@ -1251,8 +1284,9 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
     ) -> u64
         requires destination.length >= source.length && read_index <= source.length && write_index <= read_index
         ensures result <= source.length
-        terminates by source.length - read_index {
-        transition read_index < source.length {
+        terminates by source.length - read_index
+    {
+        let outcome: u64 = match read_index < source.length {
             false -> write_index,
             true -> {
                 let entry: MemoryAccessEntry = source[read_index];
@@ -1264,7 +1298,8 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1278,24 +1313,26 @@ public machine collect_loop_defs_slice_with_terminators(
     out_is_loop_def: @mutable [bool8]
 ) -> bool8 {
     clear_flags(out_is_loop_def, 0u64);
-    match mark_defs(insts, 0u64, out_is_loop_def) {
+    let outcome: bool8 = match mark_defs(insts, 0u64, out_is_loop_def) {
         false -> false,
         true -> mark_defs(terminator_insts, 0u64, out_is_loop_def)
-    }
+    };
+    outcome
 
     machine clear_flags(
         buffer: @mutable [bool8],
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = false;
                 clear_flags(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_defs(
@@ -1304,8 +1341,9 @@ public machine collect_loop_defs_slice_with_terminators(
         out_flags: @mutable [bool8]
     ) -> bool8
         requires position <= rows.length
-        terminates by rows.length - position {
-        transition position < rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: bool8 = match position < rows.length {
             false -> true,
             true -> {
                 let range_value: PtrAnalysisInst = rows[position];
@@ -1323,6 +1361,7 @@ public machine collect_loop_defs_slice_with_terminators(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

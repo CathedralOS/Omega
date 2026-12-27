@@ -55,7 +55,8 @@ public data LivenessScratchOutcome {
 public machine release_liveness_scratch(
     storage: LivenessScratch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let LivenessScratch {
         parameters,
         uses,
@@ -76,8 +77,9 @@ public machine release_liveness_scratch(
 
 public machine create_liveness_scratch(
 ) -> LivenessScratchOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LivenessScratchOutcome = match |dyn|::allocate_zeroed::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             LivenessScratchOutcome::Failed
         },
@@ -150,7 +152,8 @@ public machine create_liveness_scratch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare_liveness_scratch(
@@ -158,9 +161,10 @@ public machine prepare_liveness_scratch(
     loop_block_count: u64,
     slot_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let word_count: u64 = compute_word_count(slot_count);
-    transition loop_block_count <= INDEX_EXTENT && slot_count <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT {
+    let outcome: bool8 = match loop_block_count <= INDEX_EXTENT && slot_count <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT {
         false -> false,
         true -> {
             let total_words: u64 = loop_block_count * word_count;
@@ -175,7 +179,8 @@ public machine prepare_liveness_scratch(
                 total_words
             ) && |dyn|::resize_zeroed_in_place::<u64>(@mutable scratch.live_words, word_count)
         }
-    }
+    };
+    outcome
 }
 
 public const INST_OTHER: u8 = 0u8;
@@ -396,7 +401,7 @@ machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -406,7 +411,7 @@ machine saturating_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left > right {
+    transition left > right {
         true -> left - right,
         false -> 0u64
     }
@@ -416,8 +421,9 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left < right {
+    ensures result <= left && result <= right
+{
+    transition left < right {
         true -> left,
         false -> right
     }
@@ -427,8 +433,9 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result >= left && result >= right {
-    match left > right {
+    ensures result >= left && result >= right
+{
+    transition left > right {
         true -> left,
         false -> right
     }
@@ -437,7 +444,7 @@ machine max_u64(
 public machine bit_mask_u64(
     bit_offset: u64
 ) -> u64 {
-    match bit_offset < 64u64 {
+    transition bit_offset < 64u64 {
         true -> 1u64 << bit_offset,
         false -> 0u64
     }
@@ -454,8 +461,9 @@ public machine popcount_u64(
         bit_count: u64
     ) -> u64
         requires bit_index <= 64u64 && bit_count <= bit_index
-        terminates by 64u64 - bit_index {
-        transition bit_index < 64u64 {
+        terminates by 64u64 - bit_index
+    {
+        let outcome: u64 = match bit_index < 64u64 {
             false -> bit_count,
             true -> {
                 let low_bit_set: bool8 = (remaining_mask & 1u64) != 0u64;
@@ -465,21 +473,23 @@ public machine popcount_u64(
                 };
                 popcount_step(remaining_mask >> 1u64, bit_index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine compute_word_count(
     slot_count: u64
 ) -> u64 {
-    match slot_count == 0u64 {
+    let outcome: u64 = match slot_count == 0u64 {
         true -> 0u64,
         false ->
             match slot_count <= 18446744073709551552u64 {
                 true -> (slot_count + 63u64) >> 6u64,
                 false -> 288230376151711744u64
             }
-    }
+    };
+    outcome
 }
 
 public machine safe_bitset_cell_index(
@@ -487,20 +497,21 @@ public machine safe_bitset_cell_index(
     word_count: u64,
     word_index: u64
 ) -> u64 {
-    match row_index <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT && word_index < word_count {
+    let outcome: u64 = match row_index <= INDEX_EXTENT && word_count <= SLOT_WORD_EXTENT && word_index < word_count {
         true -> {
             let row_start: u64 = row_index * word_count;
             row_start + word_index
         },
         false -> NO_BLOCK
-    }
+    };
+    outcome
 }
 
 machine read_u64_or_zero(
     words: @[u64],
     element_index: u64
 ) -> u64 {
-    match element_index < words.length {
+    transition element_index < words.length {
         true -> words[element_index],
         false -> 0u64
     }
@@ -527,14 +538,15 @@ machine fill_u64_prefix(
     element_index: u64
 )
     requires limit <= words.length && element_index <= limit
-    terminates by limit - element_index {
-    transition element_index < limit {
+    terminates by limit - element_index
+{
+    match element_index < limit {
         false -> {},
         true -> {
             words[element_index] = fill_value;
             fill_u64_prefix(words, limit, fill_value, element_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_bool_prefix(
@@ -544,14 +556,15 @@ machine fill_bool_prefix(
     element_index: u64
 )
     requires limit <= flags.length && element_index <= limit
-    terminates by limit - element_index {
-    transition element_index < limit {
+    terminates by limit - element_index
+{
+    match element_index < limit {
         false -> {},
         true -> {
             flags[element_index] = fill_value;
             fill_bool_prefix(flags, limit, fill_value, element_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_u32_prefix(
@@ -561,14 +574,15 @@ machine fill_u32_prefix(
     element_index: u64
 )
     requires limit <= values.length && element_index <= limit
-    terminates by limit - element_index {
-    transition element_index < limit {
+    terminates by limit - element_index
+{
+    match element_index < limit {
         false -> {},
         true -> {
             values[element_index] = fill_value;
             fill_u32_prefix(values, limit, fill_value, element_index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_u64_prefix(
@@ -578,14 +592,15 @@ machine copy_u64_prefix(
     element_index: u64
 )
     requires limit <= source_words.length && limit <= destination_words.length && element_index <= limit
-    terminates by limit - element_index {
-    transition element_index < limit {
+    terminates by limit - element_index
+{
+    match element_index < limit {
         false -> {},
         true -> {
             destination_words[element_index] = source_words[element_index];
             copy_u64_prefix(source_words, destination_words, limit, element_index + 1u64)
         }
-    }
+    };
 }
 
 public machine init_fp_register_slots(
@@ -616,14 +631,15 @@ public machine dominates_block(
     ancestor_block: u64,
     target_block: u64
 ) -> bool8 {
-    match ancestor_block < dominators.length && target_block < dominators.length {
+    let outcome: bool8 = match ancestor_block < dominators.length && target_block < dominators.length {
         false -> false,
         true -> {
             let ancestor_entry: DominatorInterval = dominators[ancestor_block];
             let target_entry: DominatorInterval = dominators[target_block];
             ancestor_entry.tour_enter != 0u32 && target_entry.tour_enter != 0u32 && ancestor_entry.tour_enter <= target_entry.tour_enter && target_entry.tour_enter <= ancestor_entry.tour_exit
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `same_register_class_and_type` (`view_descriptor_loads.rs:3121`).
@@ -634,14 +650,15 @@ public machine same_register_class_and_type(
 ) -> bool8 {
     let left_index: u64 = left_register as u64;
     let right_index: u64 = right_register as u64;
-    match left_index < registers.length && right_index < registers.length {
+    let outcome: bool8 = match left_index < registers.length && right_index < registers.length {
         false -> false,
         true -> {
             let left_meta: RegisterMetadata = registers[left_index];
             let right_meta: RegisterMetadata = registers[right_index];
             left_meta.register_class == right_meta.register_class && left_meta.scalar_type_tag == right_meta.scalar_type_tag
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `is_fp_or_vec` (`float_constant_hoist.rs:437-452`).
@@ -651,13 +668,14 @@ public machine is_fp_or_wide_vector_register(
     candidate_fp_class: u32
 ) -> bool8 {
     let register_index: u64 = virtual_register as u64;
-    match register_index < registers.length {
+    let outcome: bool8 = match register_index < registers.length {
         false -> false,
         true -> {
             let register_meta: RegisterMetadata = registers[register_index];
             register_meta.register_class == candidate_fp_class || register_meta.is_float_or_wide_vector
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -669,8 +687,9 @@ machine has_any_materialize_i64(
     instruction_index: u64
 ) -> bool8
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index {
-    transition instruction_index < instructions.length {
+    terminates by instructions.length - instruction_index
+{
+    let outcome: bool8 = match instruction_index < instructions.length {
         false -> false,
         true -> {
             let instruction: InstructionMetadata = instructions[instruction_index];
@@ -679,7 +698,8 @@ machine has_any_materialize_i64(
                 false -> has_any_materialize_i64(instructions, instruction_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine instruction_has_mergeable_provenance(
@@ -697,7 +717,7 @@ public machine is_dead_pure_materialize_i64(
     let provenance_ok: bool8 = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_obligations);
     let instruction_pure: bool8 = instruction.kind == INST_MATERIALIZE_I64 && !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses
         && !instruction.has_memory_accesses && !instruction.is_foreign_call_operation && !instruction.has_provenance_edges && provenance_ok && instruction.has_single_unpinned_def;
-    match instruction_pure {
+    let outcome: bool8 = match instruction_pure {
         false -> false,
         true -> {
             let destination_index: u64 = instruction.destination_register as u64;
@@ -709,7 +729,8 @@ public machine is_dead_pure_materialize_i64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `delete_dead_pure_materializations` (lines 3-75).
@@ -724,12 +745,13 @@ public machine plan_dead_pure_materialization_deletions(
     requires
     blocks.length == block_instruction_spans.length
     requires merged_terminator_provenance_out.length >=
-    blocks.length {
+    blocks.length
+{
     let deleted_capacity: u64 = deleted_flags_out.length;
     fill_bool_prefix(deleted_flags_out, deleted_capacity, false, 0u64);
     let block_count: u64 = blocks.length;
     fill_bool_prefix(merged_terminator_provenance_out, block_count, false, 0u64);
-    match has_any_materialize_i64(instructions, 0u64) {
+    let outcome: DeadMaterializeSummary = match has_any_materialize_i64(instructions, 0u64) {
         false -> DeadMaterializeSummary { deleted_count: 0u64, merged_provenance_count: 0u64 },
         true ->
             scan_blocks_for_dead_materializations(
@@ -742,7 +764,8 @@ public machine plan_dead_pure_materialization_deletions(
                 0u64,
                 DeadMaterializeSummary { deleted_count: 0u64, merged_provenance_count: 0u64 }
             )
-    }
+    };
+    outcome
 
     machine scan_block_instructions(
         instructions: @[InstructionMetadata],
@@ -757,8 +780,9 @@ public machine plan_dead_pure_materialization_deletions(
     ) -> DeadMaterializeSummary
         requires block_index < merged_terminator_provenance_out.length
         requires instruction_index <= instruction_end && instruction_end <= instructions.length
-        terminates by instruction_end - instruction_index {
-        transition instruction_index < instruction_end {
+        terminates by instruction_end - instruction_index
+    {
+        let outcome: DeadMaterializeSummary = match instruction_index < instruction_end {
             false -> summary,
             true -> {
                 let instruction: InstructionMetadata = instructions[instruction_index];
@@ -814,7 +838,8 @@ public machine plan_dead_pure_materialization_deletions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks_for_dead_materializations(
@@ -834,8 +859,9 @@ public machine plan_dead_pure_materialization_deletions(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index {
-        transition block_index < blocks.length {
+        blocks.length - block_index
+    {
+        let outcome: DeadMaterializeSummary = match block_index < blocks.length {
             false -> summary,
             true -> {
                 let block_span: CfgBlockSpan = blocks[block_index];
@@ -879,7 +905,8 @@ public machine plan_dead_pure_materialization_deletions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -893,7 +920,8 @@ machine sift_down_u64_slice(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -920,7 +948,7 @@ machine sift_down_u64_slice(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_slice_heap(
@@ -929,7 +957,8 @@ machine build_u64_slice_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -937,7 +966,7 @@ machine build_u64_slice_heap(
             sift_down_u64_slice(values, root_index, value_count);
             build_u64_slice_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u64_slice_heap(
@@ -945,7 +974,8 @@ machine drain_u64_slice_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -956,7 +986,7 @@ machine drain_u64_slice_heap(
             sift_down_u64_slice(values, 0u64, last_index);
             drain_u64_slice_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_range_heapsort(
@@ -964,7 +994,8 @@ machine sort_u64_range_heapsort(
     range_start: u64,
     range_end: u64
 )
-    requires range_start <= range_end && range_end <= values.length {
+    requires range_start <= range_end && range_end <= values.length
+{
     let range_count: u64 = range_end - range_start;
     match range_count <= 1u64 {
         true -> {},
@@ -972,14 +1003,14 @@ machine sort_u64_range_heapsort(
             build_u64_slice_heap(@mutable values[range_start..range_end], range_count / 2u64, range_count);
             drain_u64_slice_heap(@mutable values[range_start..range_end], range_count)
         }
-    }
+    };
 }
 
 machine loop_range_is_inner_first(
     left: NaturalLoopRange,
     right: NaturalLoopRange
 ) -> bool8 {
-    match left.body_count != right.body_count {
+    transition left.body_count != right.body_count {
         true -> left.body_count < right.body_count,
         false -> left.header_block < right.header_block
     }
@@ -991,7 +1022,8 @@ machine sift_down_natural_loops(
     heap_count: u64
 )
     requires heap_count <= loops.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -1018,7 +1050,7 @@ machine sift_down_natural_loops(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_natural_loops_heap(
@@ -1027,7 +1059,8 @@ machine build_natural_loops_heap(
     loop_count: u64
 )
     requires loop_count <= loops.length && remaining_roots <= loop_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1035,7 +1068,7 @@ machine build_natural_loops_heap(
             sift_down_natural_loops(loops, root_index, loop_count);
             build_natural_loops_heap(loops, root_index, loop_count)
         }
-    }
+    };
 }
 
 machine drain_natural_loops_heap(
@@ -1043,7 +1076,8 @@ machine drain_natural_loops_heap(
     heap_count: u64
 )
     requires heap_count <= loops.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1054,21 +1088,22 @@ machine drain_natural_loops_heap(
             sift_down_natural_loops(loops, 0u64, last_index);
             drain_natural_loops_heap(loops, last_index)
         }
-    }
+    };
 }
 
 machine sort_natural_loops_heapsort(
     loops: @mutable [NaturalLoopRange],
     loop_count: u64
 )
-    requires loop_count <= loops.length {
+    requires loop_count <= loops.length
+{
     match loop_count <= 1u64 {
         true -> {},
         false -> {
             build_natural_loops_heap(loops, loop_count / 2u64, loop_count);
             drain_natural_loops_heap(loops, loop_count)
         }
-    }
+    };
 }
 
 // Mirrors natural loop collection, float-constant filtering, and innermost-first
@@ -1093,7 +1128,8 @@ public machine collect_natural_loops(
     blocks.length
     requires worklist_scratch.length >=
     blocks.length
-    requires body_pool_out.length <= INDEX_EXTENT {
+    requires body_pool_out.length <= INDEX_EXTENT
+{
     let block_count: u64 = blocks.length;
     fill_bool_prefix(in_body_scratch, block_count, false, 0u64);
     let body_pool_capacity: u64 = body_pool_out.length;
@@ -1143,8 +1179,9 @@ public machine collect_natural_loops(
         requires state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
         ensures result.worklist_tail <= block_count
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: LoopBodySeedState = match edge_index < edge_end {
             false -> state,
             true -> {
                 let predecessor_block: u64 = predecessor_pool[edge_index];
@@ -1221,7 +1258,8 @@ public machine collect_natural_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enqueue_reachable_predecessors(
@@ -1246,8 +1284,9 @@ public machine collect_natural_loops(
         requires min_worklist_tail <= state.worklist_tail && state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
         ensures result.worklist_tail >= min_worklist_tail && result.worklist_tail <= block_count
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: LoopBfsStepState = match edge_index < edge_end {
             false -> state,
             true -> {
                 let predecessor_block: u64 = predecessor_pool[edge_index];
@@ -1294,7 +1333,8 @@ public machine collect_natural_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_loop_bfs(
@@ -1321,8 +1361,9 @@ public machine collect_natural_loops(
         blocks.length
         ensures result <= body_pool_capacity - body_start
         terminates by
-        blocks.length - worklist_head {
-        transition worklist_head < state.worklist_tail {
+        blocks.length - worklist_head
+    {
+        let outcome: u64 = match worklist_head < state.worklist_tail {
             false -> state.body_count,
             true -> {
                 let current_block: u64 = worklist_scratch[worklist_head];
@@ -1390,7 +1431,8 @@ public machine collect_natural_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_body_membership(
@@ -1400,8 +1442,9 @@ public machine collect_natural_loops(
         range_end: u64
     )
         requires element_index <= range_end && range_end <= body_pool.length
-        terminates by range_end - element_index {
-        transition element_index < range_end {
+        terminates by range_end - element_index
+    {
+        match element_index < range_end {
             false -> {},
             true -> {
                 let member_block: u64 = body_pool[element_index];
@@ -1413,7 +1456,7 @@ public machine collect_natural_loops(
                 };
                 clear_body_membership(body_pool, in_body_scratch, element_index + 1u64, range_end)
             }
-        }
+        };
     }
 
     machine body_contains_float_constant(
@@ -1423,8 +1466,9 @@ public machine collect_natural_loops(
         range_end: u64
     ) -> bool8
         requires element_index <= range_end && range_end <= body_pool.length
-        terminates by range_end - element_index {
-        transition element_index < range_end {
+        terminates by range_end - element_index
+    {
+        let outcome: bool8 = match element_index < range_end {
             false -> false,
             true -> {
                 let member_block: u64 = body_pool[element_index];
@@ -1434,7 +1478,8 @@ public machine collect_natural_loops(
                     false -> body_contains_float_constant(body_pool, block_has_float_constant, element_index + 1u64, range_end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_headers(
@@ -1468,8 +1513,9 @@ public machine collect_natural_loops(
         blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
         ensures result <= loops_capacity
         terminates by
-        blocks.length - header_block {
-        transition header_block < blocks.length {
+        blocks.length - header_block
+    {
+        let outcome: u64 = match header_block < blocks.length {
             false -> loop_count,
             true -> {
                 let header_dom: DominatorInterval = dominators[header_block];
@@ -1620,7 +1666,8 @@ public machine collect_natural_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1640,10 +1687,11 @@ public machine build_block_parameter_csr(
     requires block_count + 1u64 <= offsets_out.length
     requires block_count <= write_cursors_scratch.length
     requires
-    registers.length <= INDEX_EXTENT {
+    registers.length <= INDEX_EXTENT
+{
     fill_u64_prefix(offsets_out, block_count + 1u64, 0u64, 0u64);
     let total_params: u64 = count_params(block_count, registers, offsets_out, 0u64, 0u64);
-    match total_params == 0u64 {
+    let outcome: u64 = match total_params == 0u64 {
         true -> 0u64,
         false -> {
             prefix_sum_offsets(offsets_out, write_cursors_scratch, block_count, 0u64, 0u64);
@@ -1651,7 +1699,8 @@ public machine build_block_parameter_csr(
             scatter_params(block_count, registers, write_cursors_scratch, param_registers_out, param_capacity, 0u64);
             total_params
         }
-    }
+    };
+    outcome
 
     machine count_params(
         block_count: u64,
@@ -1665,8 +1714,9 @@ public machine build_block_parameter_csr(
         registers.length <= INDEX_EXTENT && register_index <=
         registers.length && running_total <= register_index
         terminates by
-        registers.length - register_index {
-        transition register_index < registers.length {
+        registers.length - register_index
+    {
+        let outcome: u64 = match register_index < registers.length {
             false -> running_total,
             true -> {
                 let register_meta: RegisterMetadata = registers[register_index];
@@ -1680,7 +1730,8 @@ public machine build_block_parameter_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_offsets(
@@ -1692,8 +1743,9 @@ public machine build_block_parameter_csr(
     )
         requires block_count <= INDEX_EXTENT && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
         requires block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {
                 offsets_out[block_count] = running_offset;
             },
@@ -1703,7 +1755,7 @@ public machine build_block_parameter_csr(
                 write_cursors_scratch[block_index] = running_offset;
                 prefix_sum_offsets(offsets_out, write_cursors_scratch, block_count, block_index + 1u64, saturating_add_u64(running_offset, block_param_count))
             }
-        }
+        };
     }
 
     machine scatter_params(
@@ -1720,8 +1772,9 @@ public machine build_block_parameter_csr(
         registers.length
         requires param_capacity == param_registers_out.length
         terminates by
-        registers.length - register_index {
-        transition register_index < registers.length {
+        registers.length - register_index
+    {
+        match register_index < registers.length {
             false -> {},
             true -> {
                 let register_meta: RegisterMetadata = registers[register_index];
@@ -1741,7 +1794,7 @@ public machine build_block_parameter_csr(
                 };
                 scatter_params(block_count, registers, write_cursors_scratch, param_registers_out, param_capacity, register_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1761,8 +1814,9 @@ public machine find_unique_jump_preheader(
     requires
     blocks.length == dominators.length
     requires
-    blocks.length == block_to_loop_position.length {
-    match header_block == entry_block || header_block >= blocks.length {
+    blocks.length == block_to_loop_position.length
+{
+    let outcome: u64 = match header_block == entry_block || header_block >= blocks.length {
         true -> NO_BLOCK,
         false -> {
             let header_edges: CfgBlockSpan = blocks[header_block];
@@ -1793,7 +1847,8 @@ public machine find_unique_jump_preheader(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_header_predecessors(
         predecessor_pool: @[u64],
@@ -1805,8 +1860,9 @@ public machine find_unique_jump_preheader(
     ) -> PreheaderScanState
         requires dominators.length == block_to_loop_position.length
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: PreheaderScanState = match edge_index < edge_end {
             false -> state,
             true -> {
                 let predecessor_block: u64 = predecessor_pool[edge_index];
@@ -1823,7 +1879,8 @@ public machine find_unique_jump_preheader(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1831,14 +1888,15 @@ public machine find_unique_jump_preheader(
 public machine classify_instruction_barrier(
     instruction: InstructionMetadata
 ) -> u8 {
-    match instruction.kind == INST_MACHINE_CALL {
+    let outcome: u8 = match instruction.kind == INST_MACHINE_CALL {
         true -> BARRIER_MACHINE_CALL_ONLY,
         false ->
             match instruction.kind == INST_UNSAFE_BARRIER || instruction.clobber_count > 2u32 {
                 true -> BARRIER_UNSAFE,
                 false -> BARRIER_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the `'barrier_scan` loop in `hoist_loop_float_constants` (lines 274-296).
@@ -1858,8 +1916,9 @@ public machine scan_loop_call_barriers(
         seen_machine_call: bool8
     ) -> LoopBarrierSummary
         requires instruction_index <= instruction_end && instruction_end <= instructions.length
-        terminates by instruction_end - instruction_index {
-        transition instruction_index < instruction_end {
+        terminates by instruction_end - instruction_index
+    {
+        let outcome: LoopBarrierSummary = match instruction_index < instruction_end {
             false ->
                 LoopBarrierSummary {
                     loop_has_machine_call: seen_machine_call,
@@ -1897,7 +1956,8 @@ public machine scan_loop_call_barriers(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_loop_blocks_for_barriers(
@@ -1909,8 +1969,9 @@ public machine scan_loop_call_barriers(
         seen_machine_call: bool8
     ) -> LoopBarrierSummary
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position {
-        transition loop_position < loop_blocks.length {
+        terminates by loop_blocks.length - loop_position
+    {
+        let outcome: LoopBarrierSummary = match loop_position < loop_blocks.length {
             false ->
                 LoopBarrierSummary {
                     loop_has_machine_call: seen_machine_call,
@@ -1968,7 +2029,8 @@ public machine scan_loop_call_barriers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1991,13 +2053,14 @@ machine is_eligible_single_use_materialize_destination(
     destination_register: u32
 ) -> bool8 {
     let register_index: u64 = destination_register as u64;
-    match register_index < registers.length {
+    let outcome: bool8 = match register_index < registers.length {
         false -> false,
         true -> {
             let meta: RegisterMetadata = registers[register_index];
             meta.is_ssa_value && meta.use_count == 1u32 && !meta.is_entry_fixed && !meta.is_edge_transported && !meta.has_tied_use && !meta.has_fixed_operand
         }
-    }
+    };
+    outcome
 }
 
 machine is_eligible_float_destination(
@@ -2005,13 +2068,14 @@ machine is_eligible_float_destination(
     destination_register: u32
 ) -> bool8 {
     let register_index: u64 = destination_register as u64;
-    match register_index < registers.length {
+    let outcome: bool8 = match register_index < registers.length {
         false -> false,
         true -> {
             let meta: RegisterMetadata = registers[register_index];
             meta.is_ssa_value && meta.use_count > 0u32 && !meta.is_entry_fixed && !meta.is_edge_transported && !meta.has_tied_use && !meta.has_fixed_operand
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_local_materialize_reverse(
@@ -2024,8 +2088,9 @@ machine lookup_local_materialize_reverse(
     requires remaining_count <= local_mat_registers.length
     requires remaining_count <= local_mat_positions.length
     requires remaining_count <= local_mat_bits.length
-    terminates by remaining_count {
-    transition remaining_count > 0u64 {
+    terminates by remaining_count
+{
+    let outcome: LocalMaterializeLookup = match remaining_count > 0u64 {
         false -> LocalMaterializeLookup {
                 found: false,
                 materialize_position: NO_POSITION,
@@ -2043,7 +2108,8 @@ machine lookup_local_materialize_reverse(
                 false -> lookup_local_materialize_reverse(local_mat_registers, local_mat_positions, local_mat_bits, source_register, entry_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors candidate discovery in `hoist_loop_float_constants` (lines 326-424).
@@ -2061,7 +2127,8 @@ public machine collect_loop_float_constant_candidates(
     requires
     blocks.length == block_instruction_spans.length
     requires local_mat_registers_scratch.length == local_mat_positions_scratch.length
-    requires local_mat_registers_scratch.length == local_mat_bits_scratch.length {
+    requires local_mat_registers_scratch.length == local_mat_bits_scratch.length
+{
     let local_mat_capacity: u64 = local_mat_registers_scratch.length;
     let candidate_capacity: u64 = candidates_out.length;
     scan_loop_blocks_for_candidates(
@@ -2106,8 +2173,9 @@ public machine collect_loop_float_constant_candidates(
         requires local_mat_count <= local_mat_capacity
         requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
         ensures result <= candidate_capacity
-        terminates by instruction_count - position_in_block {
-        transition position_in_block < instruction_count {
+        terminates by instruction_count - position_in_block
+    {
+        let outcome: u64 = match position_in_block < instruction_count {
             false -> candidate_count,
             true -> {
                 let instruction: InstructionMetadata = instructions[instruction_start + position_in_block];
@@ -2333,7 +2401,8 @@ public machine collect_loop_float_constant_candidates(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_loop_blocks_for_candidates(
@@ -2359,8 +2428,9 @@ public machine collect_loop_float_constant_candidates(
         requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
         requires loop_position <= loop_blocks.length
         ensures result <= candidate_capacity
-        terminates by loop_blocks.length - loop_position {
-        transition loop_position < loop_blocks.length {
+        terminates by loop_blocks.length - loop_position
+    {
+        let outcome: u64 = match loop_position < loop_blocks.length {
             false -> candidate_count,
             true -> {
                 let block_index: u64 = loop_blocks[loop_position];
@@ -2441,7 +2511,8 @@ public machine collect_loop_float_constant_candidates(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2466,20 +2537,19 @@ machine assign_single_fp_slot(
     requires touched_count <=
     registers.length
     ensures result <=
-    registers.length {
+    registers.length
+{
     let register_index: u64 = virtual_register as u64;
-    match register_index < registers.length && fp_register_slot_scratch[register_index] == NO_SLOT && touched_count < registers.length && is_fp_or_wide_vector_register(
-            registers,
-            virtual_register,
-            candidate_fp_class
-        ) {
+    let outcome: u64 = match register_index < registers.length && fp_register_slot_scratch[register_index] == NO_SLOT && touched_count < registers.length
+            && is_fp_or_wide_vector_register(registers, virtual_register, candidate_fp_class) {
         false -> touched_count,
         true -> {
             fp_register_slot_scratch[register_index] = touched_count as u32;
             touched_fp_registers_scratch[touched_count] = register_index;
             touched_count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine reset_touched_fp_slots(
@@ -2489,8 +2559,9 @@ machine reset_touched_fp_slots(
     entry_index: u64
 )
     requires touched_count <= touched_fp_registers.length && entry_index <= touched_count
-    terminates by touched_count - entry_index {
-    transition entry_index < touched_count {
+    terminates by touched_count - entry_index
+{
+    match entry_index < touched_count {
         false -> {},
         true -> {
             let register_index: u64 = touched_fp_registers[entry_index];
@@ -2502,7 +2573,7 @@ machine reset_touched_fp_slots(
             };
             reset_touched_fp_slots(touched_fp_registers, touched_count, fp_register_slot_scratch, entry_index + 1u64)
         }
-    }
+    };
 }
 
 machine live_words_add_register(
@@ -2512,7 +2583,7 @@ machine live_words_add_register(
     live_count: u64
 ) -> u64 {
     let register_index: u64 = virtual_register as u64;
-    match register_index < fp_register_slots.length {
+    let outcome: u64 = match register_index < fp_register_slots.length {
         false -> live_count,
         true -> {
             let slot_value: u32 = fp_register_slots[register_index];
@@ -2538,7 +2609,8 @@ machine live_words_add_register(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine live_words_remove_register(
@@ -2548,7 +2620,7 @@ machine live_words_remove_register(
     live_count: u64
 ) -> u64 {
     let register_index: u64 = virtual_register as u64;
-    match register_index < fp_register_slots.length {
+    let outcome: u64 = match register_index < fp_register_slots.length {
         false -> live_count,
         true -> {
             let slot_value: u32 = fp_register_slots[register_index];
@@ -2574,7 +2646,8 @@ machine live_words_remove_register(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors exact multi-word bitset FP/vector liveness and peak-live /
@@ -2613,7 +2686,8 @@ public machine compute_loop_fp_liveness_multi_word(
     registers.length
     requires touched_fp_registers_scratch.length >=
     registers.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let touched_count: u64 = assign_loop_fp_slots(
         loop_blocks,
         has_block_params,
@@ -2631,7 +2705,7 @@ public machine compute_loop_fp_liveness_multi_word(
         0u64,
         0u64
     );
-    transition prepare_liveness_scratch(scratch, loop_blocks.length, touched_count) {
+    let outcome: MultiWordLivenessPeaks = match prepare_liveness_scratch(scratch, loop_blocks.length, touched_count) {
         false -> {
             reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
             MultiWordLivenessPeaks {
@@ -2668,7 +2742,8 @@ public machine compute_loop_fp_liveness_multi_word(
                 |dyn|::as_mut_slice::<u64>(@mutable scratch.live_out),
                 |dyn|::as_mut_slice::<u64>(@mutable scratch.live_words)
             )
-    }
+    };
+    outcome
 }
 
 public machine compute_loop_fp_liveness_with_scratch(
@@ -2708,7 +2783,8 @@ public machine compute_loop_fp_liveness_with_scratch(
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
-    registers.length {
+    registers.length
+{
     let touched_count: u64 = assign_loop_fp_slots(
         loop_blocks,
         has_block_params,
@@ -2782,8 +2858,9 @@ machine assign_loop_fp_slots(
     registers.length
     ensures result <=
     registers.length
-    terminates by loop_blocks.length - loop_position {
-    transition loop_position < loop_blocks.length {
+    terminates by loop_blocks.length - loop_position
+{
+    let outcome: u64 = match loop_position < loop_blocks.length {
         false -> touched_count,
         true -> {
             let block_index: u64 = loop_blocks[loop_position];
@@ -2870,7 +2947,8 @@ machine assign_loop_fp_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine assign_register_list_slots(
         register_list: @[u32],
@@ -2893,8 +2971,9 @@ machine assign_loop_fp_slots(
         registers.length
         ensures result <=
         registers.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
+        terminates by entry_end - entry_index
+    {
+        let outcome: u64 = match entry_index < entry_end {
             false -> touched_count,
             true -> {
                 let next_touched: u64 = assign_single_fp_slot(
@@ -2916,7 +2995,8 @@ machine assign_loop_fp_slots(
                     next_touched
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine assign_operand_range_slots(
@@ -2940,8 +3020,9 @@ machine assign_loop_fp_slots(
         registers.length
         ensures result <=
         registers.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
+        terminates by operand_end - operand_index
+    {
+        let outcome: u64 = match operand_index < operand_end {
             false -> touched_count,
             true -> {
                 let next_touched: u64 = assign_single_fp_slot(
@@ -2963,7 +3044,8 @@ machine assign_loop_fp_slots(
                     next_touched
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine assign_block_instruction_slots(
@@ -2988,8 +3070,9 @@ machine assign_loop_fp_slots(
         registers.length
         ensures result <=
         registers.length
-        terminates by instruction_end - instruction_index {
-        transition instruction_index < instruction_end {
+        terminates by instruction_end - instruction_index
+    {
+        let outcome: u64 = match instruction_index < instruction_end {
             false -> touched_count,
             true -> {
                 let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
@@ -3033,7 +3116,8 @@ machine assign_loop_fp_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assign_block_params_slots(
@@ -3056,8 +3140,9 @@ machine assign_loop_fp_slots(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length {
-        match has_block_params && block_index <= INDEX_EXTENT && block_index + 1u64 < block_param_offsets.length {
+        registers.length
+    {
+        let outcome: u64 = match has_block_params && block_index <= INDEX_EXTENT && block_index + 1u64 < block_param_offsets.length {
             false -> touched_count,
             true -> {
                 let param_start: u64 = block_param_offsets[block_index];
@@ -3077,7 +3162,8 @@ machine assign_loop_fp_slots(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assign_block_insts_wrapper(
@@ -3100,8 +3186,9 @@ machine assign_loop_fp_slots(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length {
-        match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
+        registers.length
+    {
+        transition inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
             false -> touched_count,
             true ->
                 assign_block_instruction_slots(
@@ -3137,8 +3224,9 @@ machine assign_loop_fp_slots(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length {
-        match list_start <= register_list.length && list_count <= register_list.length - list_start {
+        registers.length
+    {
+        transition list_start <= register_list.length && list_count <= register_list.length - list_start {
             false -> touched_count,
             true ->
                 assign_register_list_slots(
@@ -3195,16 +3283,17 @@ machine measure_assigned_slots(
     requires touched_fp_registers_scratch.length >=
     registers.length
     requires touched_count <=
-    registers.length {
+    registers.length
+{
     let word_count: u64 = compute_word_count(touched_count);
     let loop_block_count: u64 = loop_blocks.length;
     let total_words: u64 = match word_count <= SLOT_WORD_EXTENT {
         true -> loop_block_count * word_count,
         false -> 0u64
     };
-    match word_count > 0u64 && word_count <= SLOT_WORD_EXTENT && total_words <= block_param_bits_scratch.length && total_words <= block_use_bits_scratch.length
-            && total_words <= block_def_bits_scratch.length && total_words <= edge_arg_bits_scratch.length && total_words <= live_in_bits_scratch.length
-            && total_words <= live_out_bits_scratch.length && word_count <= live_words_scratch.length {
+    let outcome: MultiWordLivenessPeaks = match word_count > 0u64 && word_count <= SLOT_WORD_EXTENT && total_words <= block_param_bits_scratch.length
+            && total_words <= block_use_bits_scratch.length && total_words <= block_def_bits_scratch.length && total_words <= edge_arg_bits_scratch.length
+            && total_words <= live_in_bits_scratch.length && total_words <= live_out_bits_scratch.length && word_count <= live_words_scratch.length {
         false -> {
             reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
             MultiWordLivenessPeaks {
@@ -3276,7 +3365,8 @@ machine measure_assigned_slots(
             reset_touched_fp_slots(@touched_fp_registers_scratch[..], touched_count, fp_register_slot_scratch, 0u64);
             final_peaks
         }
-    }
+    };
+    outcome
 
     machine mark_param_bits_for_block(
         block_param_registers: @[u32],
@@ -3289,8 +3379,9 @@ machine measure_assigned_slots(
         block_def_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= block_param_registers.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
+        terminates by entry_end - entry_index
+    {
+        match entry_index < entry_end {
             false -> {},
             true -> {
                 let register_index: u64 = block_param_registers[entry_index] as u64;
@@ -3321,7 +3412,7 @@ machine measure_assigned_slots(
                     block_def_bits
                 )
             }
-        }
+        };
     }
 
     machine mark_use_if_not_defined(
@@ -3392,8 +3483,9 @@ machine measure_assigned_slots(
         block_use_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
+        terminates by operand_end - operand_index
+    {
+        match operand_index < operand_end {
             false -> {},
             true -> {
                 let operand: OperandRef = operands[operand_index];
@@ -3414,7 +3506,7 @@ machine measure_assigned_slots(
                     block_use_bits
                 )
             }
-        }
+        };
     }
 
     machine mark_inst_operand_defs(
@@ -3427,8 +3519,9 @@ machine measure_assigned_slots(
         block_def_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
+        terminates by operand_end - operand_index
+    {
+        match operand_index < operand_end {
             false -> {},
             true -> {
                 let operand: OperandRef = operands[operand_index];
@@ -3440,7 +3533,7 @@ machine measure_assigned_slots(
                 };
                 mark_inst_operand_defs(operands, operand_index + 1u64, operand_end, fp_register_slots, loop_position, word_count, block_def_bits)
             }
-        }
+        };
     }
 
     machine mark_block_instructions_use_def(
@@ -3455,8 +3548,9 @@ machine measure_assigned_slots(
         block_def_bits: @mutable [u64]
     )
         requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
-        terminates by instruction_end - instruction_index {
-        transition instruction_index < instruction_end {
+        terminates by instruction_end - instruction_index
+    {
+        match instruction_index < instruction_end {
             false -> {},
             true -> {
                 let inst_span: LivenessInstructionSpan = liveness_instructions[instruction_index];
@@ -3482,7 +3576,7 @@ machine measure_assigned_slots(
                     block_def_bits
                 )
             }
-        }
+        };
     }
 
     machine mark_terminator_uses_for_block(
@@ -3496,8 +3590,9 @@ machine measure_assigned_slots(
         block_use_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= terminator_uses.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
+        terminates by entry_end - entry_index
+    {
+        match entry_index < entry_end {
             false -> {},
             true -> {
                 mark_use_if_not_defined(fp_register_slots, terminator_uses[entry_index], loop_position, word_count, block_def_bits, block_use_bits);
@@ -3512,7 +3607,7 @@ machine measure_assigned_slots(
                     block_use_bits
                 )
             }
-        }
+        };
     }
 
     machine mark_edge_args_for_block(
@@ -3527,8 +3622,9 @@ machine measure_assigned_slots(
         edge_arg_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= edge_arguments.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
+        terminates by entry_end - entry_index
+    {
+        match entry_index < entry_end {
             false -> {},
             true -> {
                 let virtual_register: u32 = edge_arguments[entry_index];
@@ -3567,7 +3663,7 @@ machine measure_assigned_slots(
                     edge_arg_bits
                 )
             }
-        }
+        };
     }
 
     machine populate_loop_block_bitsets(
@@ -3589,8 +3685,9 @@ machine measure_assigned_slots(
         loop_position: u64
     )
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position {
-        transition loop_position < loop_blocks.length {
+        terminates by loop_blocks.length - loop_position
+    {
+        match loop_position < loop_blocks.length {
             false -> {},
             true -> {
                 let block_index: u64 = loop_blocks[loop_position];
@@ -3694,7 +3791,7 @@ machine measure_assigned_slots(
                     loop_position + 1u64
                 )
             }
-        }
+        };
     }
 
     machine union_successor_live_in_word(
@@ -3709,8 +3806,9 @@ machine measure_assigned_slots(
         accumulated_word: u64
     ) -> u64
         requires edge_index <= edge_end && edge_end <= successor_pool.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: u64 = match edge_index < edge_end {
             false -> accumulated_word,
             true -> {
                 let successor_block: u64 = successor_pool[edge_index];
@@ -3747,7 +3845,8 @@ machine measure_assigned_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_block_words_fixpoint(
@@ -3767,8 +3866,9 @@ machine measure_assigned_slots(
     ) -> bool8
         requires succ_start <= succ_end && succ_end <= successor_pool.length
         requires word_index <= word_count && word_count <= SLOT_WORD_EXTENT
-        terminates by word_count - word_index {
-        transition word_index < word_count {
+        terminates by word_count - word_index
+    {
+        let outcome: bool8 = match word_index < word_count {
             false -> any_changed,
             true -> {
                 let new_out_word: u64 = union_successor_live_in_word(
@@ -3812,7 +3912,8 @@ machine measure_assigned_slots(
                     any_changed || word_changed
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_blocks_reverse_fixpoint(
@@ -3830,8 +3931,9 @@ machine measure_assigned_slots(
         any_changed: bool8
     ) -> bool8
         requires word_count <= SLOT_WORD_EXTENT && remaining_blocks <= loop_blocks.length
-        terminates by remaining_blocks {
-        transition remaining_blocks > 0u64 {
+        terminates by remaining_blocks
+    {
+        let outcome: bool8 = match remaining_blocks > 0u64 {
             false -> any_changed,
             true -> {
                 let loop_position: u64 = remaining_blocks - 1u64;
@@ -3907,7 +4009,8 @@ machine measure_assigned_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_multi_word_fixpoint(
@@ -3924,8 +4027,9 @@ machine measure_assigned_slots(
         remaining_rounds: u64
     )
         requires word_count <= SLOT_WORD_EXTENT
-        terminates by remaining_rounds {
-        transition remaining_rounds > 0u64 {
+        terminates by remaining_rounds
+    {
+        match remaining_rounds > 0u64 {
             false -> {},
             true -> {
                 let round_changed: bool8 = sweep_blocks_reverse_fixpoint(
@@ -3960,7 +4064,7 @@ machine measure_assigned_slots(
                         )
                 }
             }
-        }
+        };
     }
 
     machine seed_block_live_words(
@@ -3973,8 +4077,9 @@ machine measure_assigned_slots(
         live_count: u64
     ) -> u64
         requires word_index <= word_count && word_count <= live_words.length && word_count <= SLOT_WORD_EXTENT
-        terminates by word_count - word_index {
-        transition word_index < word_count {
+        terminates by word_count - word_index
+    {
+        let outcome: u64 = match word_index < word_count {
             false -> live_count,
             true -> {
                 let cell_index: u64 = safe_bitset_cell_index(loop_position, word_count, word_index);
@@ -3983,7 +4088,8 @@ machine measure_assigned_slots(
                 let updated_count: u64 = saturating_add_u64(live_count, popcount_u64(combined_bits));
                 seed_block_live_words(live_out_bits, edge_arg_bits, loop_position, word_count, word_index + 1u64, live_words, updated_count)
             }
-        }
+        };
+        outcome
     }
 
     machine add_terminator_uses_to_live(
@@ -3995,14 +4101,16 @@ machine measure_assigned_slots(
         live_count: u64
     ) -> u64
         requires entry_index <= entry_end && entry_end <= terminator_uses.length
-        terminates by entry_end - entry_index {
-        transition entry_index < entry_end {
+        terminates by entry_end - entry_index
+    {
+        let outcome: u64 = match entry_index < entry_end {
             false -> live_count,
             true -> {
                 let updated_count: u64 = live_words_add_register(fp_register_slots, terminator_uses[entry_index], live_words, live_count);
                 add_terminator_uses_to_live(terminator_uses, entry_index + 1u64, entry_end, fp_register_slots, live_words, updated_count)
             }
-        }
+        };
+        outcome
     }
 
     machine remove_pure_defs_from_live(
@@ -4014,8 +4122,9 @@ machine measure_assigned_slots(
         live_count: u64
     ) -> u64
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
+        terminates by operand_end - operand_index
+    {
+        let outcome: u64 = match operand_index < operand_end {
             false -> live_count,
             true -> {
                 let operand: OperandRef = operands[operand_index];
@@ -4025,7 +4134,8 @@ machine measure_assigned_slots(
                 };
                 remove_pure_defs_from_live(operands, operand_index + 1u64, operand_end, fp_register_slots, live_words, updated_count)
             }
-        }
+        };
+        outcome
     }
 
     machine add_uses_to_live(
@@ -4037,8 +4147,9 @@ machine measure_assigned_slots(
         live_count: u64
     ) -> u64
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index {
-        transition operand_index < operand_end {
+        terminates by operand_end - operand_index
+    {
+        let outcome: u64 = match operand_index < operand_end {
             false -> live_count,
             true -> {
                 let operand: OperandRef = operands[operand_index];
@@ -4048,7 +4159,8 @@ machine measure_assigned_slots(
                 };
                 add_uses_to_live(operands, operand_index + 1u64, operand_end, fp_register_slots, live_words, updated_count)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_block_insts_reverse_peaks(
@@ -4061,8 +4173,9 @@ machine measure_assigned_slots(
         accumulator: PeakScanAccumulator
     ) -> PeakScanAccumulator
         requires inst_start <= liveness_instructions.length && remaining_count <= liveness_instructions.length - inst_start
-        terminates by remaining_count {
-        transition remaining_count > 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: PeakScanAccumulator = match remaining_count > 0u64 {
             false -> accumulator,
             true -> {
                 let inst_index: u64 = inst_start + (remaining_count - 1u64);
@@ -4102,7 +4215,8 @@ machine measure_assigned_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_all_loop_blocks_for_peaks(
@@ -4121,8 +4235,9 @@ machine measure_assigned_slots(
     ) -> MultiWordLivenessPeaks
         requires word_count <= live_words.length && word_count <= SLOT_WORD_EXTENT
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position {
-        transition loop_position < loop_blocks.length {
+        terminates by loop_blocks.length - loop_position
+    {
+        let outcome: MultiWordLivenessPeaks = match loop_position < loop_blocks.length {
             false -> peaks,
             true -> {
                 let block_index: u64 = loop_blocks[loop_position];
@@ -4195,7 +4310,8 @@ machine measure_assigned_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4211,7 +4327,7 @@ public machine compute_float_hoist_budget(
     peak_live_fp: u64,
     peak_live_across_call: u64
 ) -> u64 {
-    match loop_has_machine_call {
+    let outcome: u64 = match loop_has_machine_call {
         true -> {
             let after_scratch: u64 = saturating_sub_u64(callee_saved_fp_register_count, 1u64);
             let headroom: u64 = saturating_sub_u64(after_scratch, peak_live_across_call);
@@ -4226,7 +4342,8 @@ public machine compute_float_hoist_budget(
             let headroom: u64 = saturating_sub_u64(after_reserve, peak_live_fp);
             min_u64(headroom, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors candidate priority ordering (lines 714-721):
@@ -4237,7 +4354,7 @@ public machine candidate_has_higher_priority(
     left: FloatConstantCandidate,
     right: FloatConstantCandidate
 ) -> bool8 {
-    match left.has_materialize_pair != right.has_materialize_pair {
+    let outcome: bool8 = match left.has_materialize_pair != right.has_materialize_pair {
         true -> left.has_materialize_pair,
         false ->
             match left.use_count != right.use_count {
@@ -4248,7 +4365,8 @@ public machine candidate_has_higher_priority(
                         false -> left.conversion_position < right.conversion_position
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_candidates(
@@ -4257,7 +4375,8 @@ machine sift_down_candidates(
     heap_count: u64
 )
     requires heap_count <= candidates.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -4284,7 +4403,7 @@ machine sift_down_candidates(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_candidates_heap(
@@ -4293,7 +4412,8 @@ machine build_candidates_heap(
     candidate_count: u64
 )
     requires candidate_count <= candidates.length && remaining_roots <= candidate_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -4301,7 +4421,7 @@ machine build_candidates_heap(
             sift_down_candidates(candidates, root_index, candidate_count);
             build_candidates_heap(candidates, root_index, candidate_count)
         }
-    }
+    };
 }
 
 machine drain_candidates_heap(
@@ -4309,7 +4429,8 @@ machine drain_candidates_heap(
     heap_count: u64
 )
     requires heap_count <= candidates.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -4320,28 +4441,29 @@ machine drain_candidates_heap(
             sift_down_candidates(candidates, 0u64, last_index);
             drain_candidates_heap(candidates, last_index)
         }
-    }
+    };
 }
 
 public machine sort_float_constant_candidates(
     candidates: @mutable [FloatConstantCandidate],
     candidate_count: u64
 )
-    requires candidate_count <= candidates.length {
+    requires candidate_count <= candidates.length
+{
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
             build_candidates_heap(candidates, candidate_count / 2u64, candidate_count);
             drain_candidates_heap(candidates, candidate_count)
         }
-    }
+    };
 }
 
 machine removal_position_lt(
     left: RemovalPosition,
     right: RemovalPosition
 ) -> bool8 {
-    match left.block_index != right.block_index {
+    transition left.block_index != right.block_index {
         true -> left.block_index < right.block_index,
         false -> left.instruction_position < right.instruction_position
     }
@@ -4360,7 +4482,8 @@ machine sift_down_removals(
     heap_count: u64
 )
     requires heap_count <= removals.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -4387,7 +4510,7 @@ machine sift_down_removals(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_removals_heap(
@@ -4396,7 +4519,8 @@ machine build_removals_heap(
     removal_count: u64
 )
     requires removal_count <= removals.length && remaining_roots <= removal_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -4404,7 +4528,7 @@ machine build_removals_heap(
             sift_down_removals(removals, root_index, removal_count);
             build_removals_heap(removals, root_index, removal_count)
         }
-    }
+    };
 }
 
 machine drain_removals_heap(
@@ -4412,7 +4536,8 @@ machine drain_removals_heap(
     heap_count: u64
 )
     requires heap_count <= removals.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -4423,21 +4548,22 @@ machine drain_removals_heap(
             sift_down_removals(removals, 0u64, last_index);
             drain_removals_heap(removals, last_index)
         }
-    }
+    };
 }
 
 machine sort_removals_heapsort(
     removals: @mutable [RemovalPosition],
     removal_count: u64
 )
-    requires removal_count <= removals.length {
+    requires removal_count <= removals.length
+{
     match removal_count <= 1u64 {
         true -> {},
         false -> {
             build_removals_heap(removals, removal_count / 2u64, removal_count);
             drain_removals_heap(removals, removal_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_removals(
@@ -4448,8 +4574,9 @@ machine dedup_sorted_removals(
 ) -> u64
     requires removal_count <= removals.length && read_index <= removal_count && write_index <= read_index
     ensures result <= removal_count
-    terminates by removal_count - read_index {
-    transition read_index < removal_count {
+    terminates by removal_count - read_index
+{
+    let outcome: u64 = match read_index < removal_count {
         false -> write_index,
         true -> {
             let current_removal: RemovalPosition = removals[read_index];
@@ -4462,7 +4589,8 @@ machine dedup_sorted_removals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors candidate prioritization, budget-bounded hoisting, bit-pattern deduplication
@@ -4477,7 +4605,8 @@ public machine plan_float_constant_hoist_rewrites(
     removals_out: @mutable [RemovalPosition],
     substitutions_out: @mutable [RegisterSubstitution]
 ) -> HoistPlanSummary
-    requires candidate_count <= candidates.length {
+    requires candidate_count <= candidates.length
+{
     sort_float_constant_candidates(candidates, candidate_count);
     mutable hoisted_keys: [HoistedConstantKey; 4];
     let capped_budget: u64 = min_u64(budget, 4u64);
@@ -4505,7 +4634,7 @@ public machine plan_float_constant_hoist_rewrites(
             preheader_instruction_count: 0u64
         }
     );
-    match raw_summary.removal_count > 1u64 && raw_summary.removal_count <= removals_capacity {
+    let outcome: HoistPlanSummary = match raw_summary.removal_count > 1u64 && raw_summary.removal_count <= removals_capacity {
         false -> raw_summary,
         true -> {
             sort_removals_heapsort(removals_out, raw_summary.removal_count);
@@ -4518,7 +4647,8 @@ public machine plan_float_constant_hoist_rewrites(
                 preheader_instruction_count: raw_summary.preheader_instruction_count
             }
         }
-    }
+    };
+    outcome
 
     machine find_matching_hoisted_key(
         hoisted_keys: @[HoistedConstantKey],
@@ -4528,8 +4658,9 @@ public machine plan_float_constant_hoist_rewrites(
         entry_index: u64
     ) -> HoistedKeyLookup
         requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
-        terminates by hoisted_count - entry_index {
-        transition entry_index < hoisted_count {
+        terminates by hoisted_count - entry_index
+    {
+        let outcome: HoistedKeyLookup = match entry_index < hoisted_count {
             false -> HoistedKeyLookup { found: false, destination_register: NO_REGISTER },
             true -> {
                 let entry: HoistedConstantKey = hoisted_keys[entry_index];
@@ -4547,7 +4678,8 @@ public machine plan_float_constant_hoist_rewrites(
                     false -> find_matching_hoisted_key(hoisted_keys, hoisted_count, candidate, registers, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_candidate_removals(
@@ -4557,12 +4689,13 @@ public machine plan_float_constant_hoist_rewrites(
         removal_count: u64
     ) -> u64
         requires removals_capacity == removals_out.length && removal_count <= removals_capacity
-        ensures result <= removals_capacity {
+        ensures result <= removals_capacity
+    {
         let after_mat: u64 = match candidate.has_materialize_pair && removal_count < removals_capacity {
             true -> write_removal(removals_out, removal_count, candidate.block_index, candidate.materialize_position),
             false -> removal_count
         };
-        match after_mat < removals_capacity {
+        transition after_mat < removals_capacity {
             true -> write_removal(removals_out, after_mat, candidate.block_index, candidate.conversion_position),
             false -> after_mat
         }
@@ -4575,7 +4708,8 @@ public machine plan_float_constant_hoist_rewrites(
         instruction_position: u32
     ) -> u64
         requires write_index < removals_out.length
-        ensures result == write_index + 1u64 {
+        ensures result == write_index + 1u64
+    {
         removals_out[write_index] = RemovalPosition {
             block_index: block_index,
             instruction_position: instruction_position
@@ -4604,8 +4738,9 @@ public machine plan_float_constant_hoist_rewrites(
         requires removals_capacity == removals_out.length && summary.removal_count <= removals_capacity
         requires substitutions_capacity == substitutions_out.length && summary.substitution_count <= substitutions_capacity
         ensures result.removal_count <= removals_capacity
-        terminates by candidate_count - candidate_index {
-        transition candidate_index < candidate_count {
+        terminates by candidate_count - candidate_index
+    {
+        let outcome: HoistPlanSummary = match candidate_index < candidate_count {
             false -> summary,
             true -> {
                 let candidate: FloatConstantCandidate = candidates[candidate_index];
@@ -4718,7 +4853,8 @@ public machine plan_float_constant_hoist_rewrites(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rewrite_action(
@@ -4729,7 +4865,8 @@ public machine plan_float_constant_hoist_rewrites(
         reuse_register: u32
     ) -> u64
         requires write_index < actions_out.length
-        ensures result == write_index + 1u64 {
+        ensures result == write_index + 1u64
+    {
         actions_out[write_index] = FloatHoistRewriteAction {
             action_kind: action_kind,
             block_index: candidate.block_index,
@@ -4749,7 +4886,8 @@ public machine plan_float_constant_hoist_rewrites(
         replacement_register: u32
     ) -> u64
         requires write_index < substitutions_out.length
-        ensures result == write_index + 1u64 {
+        ensures result == write_index + 1u64
+    {
         substitutions_out[write_index] = RegisterSubstitution {
             original_register: original_register,
             replacement_register: replacement_register
@@ -4769,7 +4907,8 @@ public machine compact_block_instructions_excluding_removals(
     removal_count: u64
 ) -> u64
     requires instruction_count <= instruction_ids.length
-    requires removal_count <= sorted_removals.length {
+    requires removal_count <= sorted_removals.length
+{
     let group_start: u64 = find_block_removal_start(sorted_removals, removal_count, target_block_index, 0u64);
     let group_end: u64 = find_block_removal_end(sorted_removals, removal_count, target_block_index, group_start);
     compact_loop(instruction_ids, instruction_count, sorted_removals, group_start, group_end, 0u64, 0u64)
@@ -4782,15 +4921,17 @@ public machine compact_block_instructions_excluding_removals(
     ) -> u64
         requires removal_count <= sorted_removals.length && removal_index <= removal_count
         ensures result <= removal_count
-        terminates by removal_count - removal_index {
-        transition removal_index < removal_count {
+        terminates by removal_count - removal_index
+    {
+        let outcome: u64 = match removal_index < removal_count {
             false -> removal_count,
             true ->
                 match sorted_removals[removal_index].block_index >= target_block_index {
                     true -> removal_index,
                     false -> find_block_removal_start(sorted_removals, removal_count, target_block_index, removal_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_block_removal_end(
@@ -4801,15 +4942,17 @@ public machine compact_block_instructions_excluding_removals(
     ) -> u64
         requires removal_count <= sorted_removals.length && removal_index <= removal_count
         ensures removal_index <= result && result <= removal_count
-        terminates by removal_count - removal_index {
-        transition removal_index < removal_count {
+        terminates by removal_count - removal_index
+    {
+        let outcome: u64 = match removal_index < removal_count {
             false -> removal_index,
             true ->
                 match sorted_removals[removal_index].block_index == target_block_index {
                     false -> removal_index,
                     true -> find_block_removal_end(sorted_removals, removal_count, target_block_index, removal_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine compact_loop(
@@ -4825,8 +4968,9 @@ public machine compact_block_instructions_excluding_removals(
         requires drop_cursor <= group_end && group_end <= sorted_removals.length
         requires read_position <= instruction_count && write_position <= read_position
         ensures result <= instruction_count
-        terminates by instruction_count - read_position {
-        transition read_position < instruction_count {
+        terminates by instruction_count - read_position
+    {
+        let outcome: u64 = match read_position < instruction_count {
             false -> write_position,
             true -> {
                 match drop_cursor < group_end && (sorted_removals[drop_cursor].instruction_position as u64) == read_position {
@@ -4838,6 +4982,7 @@ public machine compact_block_instructions_excluding_removals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

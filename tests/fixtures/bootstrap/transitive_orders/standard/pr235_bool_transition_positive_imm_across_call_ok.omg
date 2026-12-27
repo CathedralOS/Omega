@@ -24,21 +24,21 @@ public machine adv(x: u32) -> u32 {
     x
 }
 public machine consume_stack(x: u32, s: @mutable Stack, d: u64, st: State, first: u64) -> u64 {
-    match d < 100u64 && x < 100u32 {
+    transition d < 100u64 && x < 100u32 {
         true -> d + (x as u64),
         _ -> 0u64
     }
 }
 public machine step(stack: @mutable Stack, h: @mutable Holder, depth: u64) -> u64 {
-    transition depth > stack.base && depth <= stack.frames.length {
+    let outcome: u64 = match depth > stack.base && depth <= stack.frames.length {
         false -> 0u64,
         true -> {
-            transition stack.frames[depth - 1] {
+            match stack.frames[depth - 1] {
                 Frame::Match { state } -> {
                     mutable next: State = state;
                     next.decomp = retain(h);
                     let first: u64 = stack.used;
-                    transition next.decomp.head != 0u32 {
+                    match next.decomp.head != 0u32 {
                         false -> 0u64,
                         true -> consume_stack(adv(41u32), stack, depth - 1, next, first)
                     }
@@ -46,7 +46,8 @@ public machine step(stack: @mutable Stack, h: @mutable Holder, depth: u64) -> u6
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable s: Stack = Stack {
@@ -59,8 +60,9 @@ public machine main() -> u8 {
         ]
     };
     mutable h: Holder = Holder { tag: 0u32 };
-    match step(@mutable s, @mutable h, 2u64) == 42u64 {
+    let outcome: u8 = match step(@mutable s, @mutable h, 2u64) == 42u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

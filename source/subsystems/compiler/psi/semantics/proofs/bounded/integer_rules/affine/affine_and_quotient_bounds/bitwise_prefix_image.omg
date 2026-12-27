@@ -9,8 +9,9 @@ machine bit_length_u64_step(
     accumulator: u8
 ) -> u8
     requires accumulator <= 64u8
-    terminates by 64u8 - accumulator {
-    match first_value == 0u64 || accumulator >= 64u8 {
+    terminates by 64u8 - accumulator
+{
+    transition first_value == 0u64 || accumulator >= 64u8 {
         true -> accumulator,
         false -> bit_length_u64_step(first_value >> 1u8, accumulator + 1u8)
     }
@@ -22,7 +23,7 @@ public machine bitwise_prefix_image(
     literal: u64,
     is_and: bool8
 ) -> BitwisePrefixImage {
-    match upper < lower {
+    let outcome: BitwisePrefixImage = match upper < lower {
         true -> BitwisePrefixImage { valid: false, lower: 0u64, upper: 0u64 },
         false -> {
             let diff: u64 = lower ^ upper;
@@ -49,5 +50,6 @@ public machine bitwise_prefix_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }

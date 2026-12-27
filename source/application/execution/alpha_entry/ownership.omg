@@ -19,9 +19,10 @@ public machine retain_row(
     count: @mutable u64,
     row: |request|::SnapshotRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let used: u64 = $count;
-    transition {
+    let outcome: bool8 = match {
         start == end || row.path_start == row.path_end -> true,
         row.path_start > row.path_end || row.payload_start > row.next || used >= rows.length -> false,
         _ -> {
@@ -31,7 +32,7 @@ public machine retain_row(
                 |request|::SNAPSHOT_SYMBOLIC_LINK -> |tree|::ENTRY_SYMLINK,
                 _ -> 255
             };
-            transition kind == 255 {
+            match kind == 255 {
                 true -> false,
                 false -> {
                     rows[used] = |tree|::TreeEntryRef {
@@ -47,7 +48,8 @@ public machine retain_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolution(
@@ -55,16 +57,16 @@ machine resolution(
     target: |entry|::BuildRange
 ) -> |acquired|::ResolutionIdentity {
     let invalid: |acquired|::ResolutionIdentity = |acquired|::ResolutionIdentity::InvalidObject;
-    transition target.resolution {
+    let outcome: |acquired|::ResolutionIdentity = match target.resolution {
         |request|::Resolution::Absent -> invalid,
         |request|::Resolution::Named { revision, tree as object, content,.. } -> {
             mutable payload: [u8; 32];
-            transition {
+            match {
                 content.start > content.end || content.end > bytes.length || content.end - content.start != 32 -> invalid,
                 revision.start > revision.end || revision.end > bytes.length || object.start > object.end || object.end > bytes.length -> invalid,
                 !|views|::view_copy_slice(bytes, |views|::FieldSpan { offset: content.start, length: 32 }, @mutable payload[..]).ok -> invalid,
                 _ -> {
-                    transition target.origin {
+                    match target.origin {
                         |request|::PackageOrigin::Anonymous -> invalid,
                         |request|::PackageOrigin::Named { location,.. } ->
                             match location {
@@ -95,7 +97,8 @@ machine resolution(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // OCREQ groups edges by alias first. Each validated scope is already
@@ -109,13 +112,14 @@ machine resolve_edges(
     index: u64
 ) -> bool8
     requires index <= edges.length && rows.length == edges.length
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: |compiler|::Supplier = |compiler|::supplier(edges[index]);
             let target: u64 = edge.target_package as u64;
-            transition target < owners.length {
+            match target < owners.length {
                 false -> false,
                 true ->
                     match resolution(bytes, owners[target]) {
@@ -133,7 +137,8 @@ machine resolve_edges(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 const SEAL_ROWS_SMALL: u64 = 32u64;
@@ -152,7 +157,7 @@ machine seal_in(
 ) -> bool8 {
     let split: u64 = product.length;
     let count: u64 = split +| build.length;
-    transition {
+    let outcome: bool8 = match {
         snapshot_start >= snapshot_end || snapshot_end > bytes.length -> false,
         split > count || split > rows.length || count > rows.length || count - split != build.length -> false,
         !resolve_edges(bytes, owners, product, |owner|::DEP_PURPOSE_PRODUCT, @mutable rows[..split], 0) -> false,
@@ -175,7 +180,7 @@ machine seal_in(
                 snapshot_rows,
                 @rows[..count]
             );
-            transition result.status == |owner|::ANON_OWNER_OK {
+            match result.status == |owner|::ANON_OWNER_OK {
                 false -> false,
                 true -> {
                     $key = result.digest;
@@ -183,7 +188,8 @@ machine seal_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seal_rows_small(
@@ -225,8 +231,9 @@ machine seal_rows_large(
     count: u64,
     key: @mutable [u8; 32]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|owner|::ResolvedDependencyEdgeRow>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |dyn|::allocate_zeroed::<|owner|::ResolvedDependencyEdgeRow>(count) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as owned_rows } -> {
             mutable rows_buf: |dyn|::DynamicBuffer<|owner|::ResolvedDependencyEdgeRow> = move owned_rows;
@@ -244,7 +251,8 @@ machine seal_rows_large(
             |dyn|::release::<|owner|::ResolvedDependencyEdgeRow>(move rows_buf);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine seal_rows(
@@ -257,7 +265,8 @@ machine seal_rows(
     build: @[|compiler|::ProductEdge],
     key: @mutable [u8; 32]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let split: u64 = product.length;
     let count: u64 = split +| build.length;
     transition {
@@ -277,20 +286,21 @@ machine seal_anonymous_root(
     keys: @mutable [[u8; 32]],
     root: u64
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let owners: @[|entry|::BuildRange] = |entry|::owners_slice(sources);
-    transition root >= owners.length || root >= keys.length {
+    let outcome: u8 = match root >= owners.length || root >= keys.length {
         true -> 0u8,
         false -> {
             let root_owner: |entry|::BuildRange = owners[root];
-            transition root_owner.origin in |request|::PackageOrigin::Named {
+            match root_owner.origin in |request|::PackageOrigin::Named {
                 true -> 1u8,
                 false -> {
                     let product: |entry|::EdgeRange = root_owner.product;
                     let build: |entry|::EdgeRange = root_owner.build;
                     let product_edges: @[|compiler|::ProductEdge] = |entry|::product_edges_slice(sources);
                     let build_edges: @[|compiler|::ProductEdge] = |entry|::build_edges_slice(sources);
-                    transition {
+                    match {
                         product.first > product.end || product.end > product_edges.length -> 0u8,
                         build.first > build.end || build.end > build_edges.length -> 0u8,
                         !seal_rows(bytes, snapshot_start, snapshot_end, snapshot_rows, @owners[..root], @product_edges[product.first..product.end], @build_edges[build.first..build.end], @mutable keys[root]) ->
@@ -300,7 +310,8 @@ machine seal_anonymous_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_rows(
@@ -312,11 +323,13 @@ public machine bind_rows(
     keys: @mutable [[u8; 32]],
     root: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let sealed: u8 = seal_anonymous_root(bytes, snapshot_start, snapshot_end, snapshot_rows, sources, keys, root);
-    transition sealed {
+    let outcome: bool8 = match sealed {
         1u8 -> true,
         2u8 -> root < keys.length && |entry|::set_owner_key(sources, root, keys[root]),
         _ -> false
-    }
+    };
+    outcome
 }

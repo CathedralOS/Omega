@@ -39,7 +39,7 @@ public machine validate_boundary_realization(
     entry: BoundaryRealizationEntry
 ) -> u8 {
     let plan_idx: u64 = entry.selected_plan_index as u64;
-    match plan_idx >= plans.length {
+    let outcome: u8 = match plan_idx >= plans.length {
         true -> 1u8,
         false -> {
             let plan: ProviderPlanHeader = plans[plan_idx];
@@ -97,7 +97,8 @@ public machine validate_boundary_realization(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine rows_strictly_sorted(
         rows: @[ProviderRowKey],
@@ -105,7 +106,8 @@ public machine validate_boundary_realization(
         count: u64
     ) -> bool8
         requires base <= rows.length
-        requires count <= rows.length - base {
+        requires count <= rows.length - base
+    {
         step(rows, base, base + count)
 
         machine step(
@@ -115,8 +117,9 @@ public machine validate_boundary_realization(
         ) -> bool8
             requires index <= end
             requires end <= rows.length
-            terminates by end - index {
-            transition index < end {
+            terminates by end - index
+        {
+            let outcome: bool8 = match index < end {
                 false -> true,
                 true -> {
                     let next: u64 = index + 1u64;
@@ -133,7 +136,8 @@ public machine validate_boundary_realization(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -145,7 +149,8 @@ public machine validate_boundary_realization(
         target_path: u32
     ) -> u64
         requires base <= rows.length
-        requires count <= rows.length - base {
+        requires count <= rows.length - base
+    {
         search(rows, base, base + count, target_owner, target_path)
 
         machine search(
@@ -157,8 +162,9 @@ public machine validate_boundary_realization(
         ) -> u64
             requires lo <= hi
             requires hi <= rows.length
-            terminates by hi - lo {
-            transition lo < hi {
+            terminates by hi - lo
+        {
+            let outcome: u64 = match lo < hi {
                 false -> rows.length,
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2u64;
@@ -182,7 +188,8 @@ public machine validate_boundary_realization(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -209,7 +216,7 @@ public machine validate_projected_returned_borrows(
     scratch: @mutable [u32]
 ) -> u8 {
     let pre_err: u8 = precheck(origins, result_path_ids, structural_param_count, has_return_type, scratch.length, 0u64, false, false, 0u64);
-    match pre_err != 0u8 {
+    transition pre_err != 0u8 {
         true -> pre_err,
         false -> walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, 0u64)
     }
@@ -220,7 +227,8 @@ public machine validate_projected_returned_borrows(
         count: u64
     ) -> u8
         requires start <= source.length
-        requires count <= source.length - start {
+        requires count <= source.length - start
+    {
         step(source, start, start + count, false, 0u32, false)
 
         machine step(
@@ -233,8 +241,9 @@ public machine validate_projected_returned_borrows(
         ) -> u8
             requires src_idx <= src_end
             requires src_end <= source.length
-            terminates by src_end - src_idx {
-            transition src_idx < src_end {
+            terminates by src_end - src_idx
+        {
+            let outcome: u8 = match src_idx < src_end {
                 false ->
                     match saw_empty {
                         true -> 1u8,
@@ -247,7 +256,8 @@ public machine validate_projected_returned_borrows(
                         false -> step(source, src_idx + 1u64, src_end, true, value, saw_empty || (value == 0u32))
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -264,8 +274,9 @@ public machine validate_projected_returned_borrows(
     ) -> u8
         requires index <= origins.length
         requires scratch_len <= scratch_cap
-        terminates by origins.length - index {
-        transition index < origins.length {
+        terminates by origins.length - index
+    {
+        let outcome: u8 = match index < origins.length {
             false ->
                 match scratch_len > 0u64 && has_root && has_empty_proj {
                     true -> 3u8,
@@ -325,7 +336,8 @@ public machine validate_projected_returned_borrows(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -343,8 +355,9 @@ public machine validate_projected_returned_borrows(
     ) -> u8
         requires index <= origins.length
         requires scratch_len <= scratch.length
-        terminates by origins.length - index {
-        transition index < origins.length {
+        terminates by origins.length - index
+    {
+        let outcome: u8 = match index < origins.length {
             false ->
                 match scratch_len == 0u64 {
                     true -> 0u8,
@@ -427,7 +440,8 @@ public machine validate_projected_returned_borrows(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_and_check_strictly_ordered(
@@ -440,7 +454,8 @@ public machine validate_projected_returned_borrows(
         requires start <= source.length
         requires count <= source.length - start
         requires dst_start <= destination.length
-        requires count <= destination.length - dst_start {
+        requires count <= destination.length - dst_start
+    {
         step(source, start, start + count, destination, dst_start, false, 0u32, false)
 
         machine step(
@@ -455,8 +470,9 @@ public machine validate_projected_returned_borrows(
         ) -> u8
             requires src_idx <= src_end
             requires src_end <= source.length
-            terminates by src_end - src_idx {
-            transition src_idx < src_end {
+            terminates by src_end - src_idx
+        {
+            let outcome: u8 = match src_idx < src_end {
                 false ->
                     match saw_empty {
                         true -> 1u8,
@@ -476,7 +492,8 @@ public machine validate_projected_returned_borrows(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -484,14 +501,16 @@ public machine validate_projected_returned_borrows(
         buffer: @mutable [u32],
         byte_length: u64
     ) -> bool8
-        requires byte_length <= buffer.length {
-        match byte_length <= 1u64 {
+        requires byte_length <= buffer.length
+    {
+        let outcome: bool8 = match byte_length <= 1u64 {
             true -> true,
             false -> {
                 sort_pass(buffer, byte_length, 1u64);
                 check_unique(buffer, byte_length - 1u64)
             }
-        }
+        };
+        outcome
 
         machine sort_pass(
             buffer: @mutable [u32],
@@ -500,15 +519,16 @@ public machine validate_projected_returned_borrows(
         )
             requires byte_length <= buffer.length
             requires index <= byte_length
-            terminates by byte_length - index {
-            transition index < byte_length {
+            terminates by byte_length - index
+        {
+            match index < byte_length {
                 false -> {},
                 true -> {
                     let key: u32 = buffer[index];
                     insert_down(buffer, index, key);
                     sort_pass(buffer, byte_length, index + 1u64)
                 }
-            }
+            };
         }
 
         machine insert_down(
@@ -517,8 +537,9 @@ public machine validate_projected_returned_borrows(
             key: u32
         )
             requires position < buffer.length
-            terminates by position {
-            transition position > 0u64 {
+            terminates by position
+        {
+            match position > 0u64 {
                 false -> {
                     buffer[0u64] = key;
                 },
@@ -535,7 +556,7 @@ public machine validate_projected_returned_borrows(
                         }
                     }
                 }
-            }
+            };
         }
 
         machine check_unique(
@@ -543,8 +564,9 @@ public machine validate_projected_returned_borrows(
             index: u64
         ) -> bool8
             requires index < buffer.length
-            terminates by index {
-            transition index > 0u64 {
+            terminates by index
+        {
+            let outcome: bool8 = match index > 0u64 {
                 false -> true,
                 true -> {
                     let prev: u64 = index - 1u64;
@@ -553,7 +575,8 @@ public machine validate_projected_returned_borrows(
                         false -> check_unique(buffer, prev)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -570,15 +593,16 @@ public machine validate_data_members(
     members: @[DataMemberCoordinate],
     retired_identities: @[u64]
 ) -> u8 {
-    match !is_strictly_ordered_u64(retired_identities) {
+    let outcome: u8 = match !is_strictly_ordered_u64(retired_identities) {
         true -> 1u8,
         false -> walk(members, retired_identities, 0u64)
-    }
+    };
+    outcome
 
     machine is_strictly_ordered_u64(
         values: @[u64]
     ) -> bool8 {
-        match values.length <= 1u64 {
+        transition values.length <= 1u64 {
             true -> true,
             false -> step(values, values.length - 1u64)
         }
@@ -588,8 +612,9 @@ public machine validate_data_members(
             index: u64
         ) -> bool8
             requires index < values.length
-            terminates by index {
-            transition index > 0u64 {
+            terminates by index
+        {
+            let outcome: bool8 = match index > 0u64 {
                 false -> true,
                 true -> {
                     let prev: u64 = index - 1u64;
@@ -598,7 +623,8 @@ public machine validate_data_members(
                         false -> step(values, prev)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -616,8 +642,9 @@ public machine validate_data_members(
         ) -> bool8
             requires lo <= hi
             requires hi <= values.length
-            terminates by hi - lo {
-            transition lo < hi {
+            terminates by hi - lo
+        {
+            let outcome: bool8 = match lo < hi {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2u64;
@@ -639,7 +666,8 @@ public machine validate_data_members(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -649,8 +677,9 @@ public machine validate_data_members(
         index: u64
     ) -> u8
         requires index <= members.length
-        terminates by members.length - index {
-        transition index < members.length {
+        terminates by members.length - index
+    {
+        let outcome: u8 = match index < members.length {
             false -> 0u8,
             true -> {
                 let mask: DataMemberCoordinate = members[index];
@@ -667,7 +696,8 @@ public machine validate_data_members(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_prior_duplicate(
@@ -676,8 +706,9 @@ public machine validate_data_members(
         byte_length: u64
     ) -> bool8
         requires byte_length <= members.length
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: bool8 = match byte_length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = byte_length - 1u64;
@@ -689,6 +720,7 @@ public machine validate_data_members(
                     false -> has_prior_duplicate(members, current, position)
                 }
             }
-        }
+        };
+        outcome
     }
 }

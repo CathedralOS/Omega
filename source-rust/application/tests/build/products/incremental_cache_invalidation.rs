@@ -299,7 +299,7 @@ use {{omega}}/language/core/process/process_exit.omg;
 {root_transform_decl}
 
 machine hex_digit(nibble: u32) -> u8 reaches none {{
-    match nibble {{
+    transition nibble {{
         0u32 -> 48u8,
         1u32 -> 49u8,
         2u32 -> 50u8,
@@ -375,7 +375,7 @@ public machine dep_const_value() -> u32 reaches none {
 }
 
 public machine apply_transform(value: u32, bias: u32, extra: bool8) -> u32 satisfies |traits|::Transformer::apply reaches none {
-    match extra {
+    transition extra {
         true -> value +% bias +% 0x0200u32,
         false -> value +% bias
     }
@@ -597,7 +597,7 @@ public machine make_packet(tag: u8, wide: u64, second: u32, first: u32) -> Packe
 
 public machine checksum(packet: @Packet) -> u32 reaches none {
     let base: u32 = (packet.second *% 256u32) +% packet.first;
-    match packet.tag == 7u8 && packet.wide == 0x0001_0000_0000u64 {
+    transition packet.tag == 7u8 && packet.wide == 0x0001_0000_0000u64 {
         true -> base +% 0x4000u32,
         false -> base
     }
@@ -800,7 +800,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
 machine hex_digit(nibble: u32) -> u8 reaches none {
-    match nibble {
+    transition nibble {
         0u32 -> 48u8,
         1u32 -> 49u8,
         2u32 -> 50u8,

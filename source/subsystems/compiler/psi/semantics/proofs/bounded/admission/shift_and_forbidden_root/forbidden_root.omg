@@ -45,7 +45,7 @@ public data ForbiddenRootResult [copy] {
 machine checked_neg_i64(
     first_value: i64
 ) -> AffineForm {
-    match first_value < -1000000000i64 || first_value > 1000000000i64 {
+    transition first_value < -1000000000i64 || first_value > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> AffineForm { ok: true, coeff: -first_value, offset: 0i64 }
     }
@@ -55,7 +55,7 @@ machine checked_add_i64(
     left: i64,
     right: i64
 ) -> AffineForm {
-    match left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
+    transition left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> AffineForm { ok: true, coeff: left + right, offset: 0i64 }
     }
@@ -65,7 +65,7 @@ machine checked_sub_i64(
     left: i64,
     right: i64
 ) -> AffineForm {
-    match left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
+    transition left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> AffineForm { ok: true, coeff: left - right, offset: 0i64 }
     }
@@ -75,7 +75,7 @@ machine checked_mul_i64(
     left: i64,
     right: i64
 ) -> AffineForm {
-    match left < -1000000i64 || left > 1000000i64 || right < -1000000i64 || right > 1000000i64 {
+    transition left < -1000000i64 || left > 1000000i64 || right < -1000000i64 || right > 1000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> AffineForm { ok: true, coeff: left * right, offset: 0i64 }
     }
@@ -88,8 +88,9 @@ machine compose_branch_rev(
     offset: i64
 ) -> AffineForm
     requires remaining <= steps.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: AffineForm = match remaining == 0u64 {
         true -> AffineForm { ok: true, coeff: coeff, offset: offset },
         false -> {
             let step: AffineStep = steps[remaining - 1u64];
@@ -117,7 +118,8 @@ machine compose_branch_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine solve_affine_root(
@@ -125,7 +127,7 @@ public machine solve_affine_root(
     offset: i64,
     target: i64
 ) -> RootSolveResult {
-    match coeff == 0i64 {
+    let outcome: RootSolveResult = match coeff == 0i64 {
         true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
         false -> {
             let number: AffineForm = checked_sub_i64(target, offset);
@@ -142,7 +144,8 @@ public machine solve_affine_root(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine eval_affine(
@@ -151,7 +154,7 @@ public machine eval_affine(
     first_value: i64
 ) -> AffineForm {
     let prod: AffineForm = checked_mul_i64(coeff, first_value);
-    match !prod.ok {
+    transition !prod.ok {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> checked_add_i64(prod.coeff, offset)
     }
@@ -164,7 +167,7 @@ public machine check_correlated_forbidden_roots(
     interval_hi: i64,
     carrier_min: i64
 ) -> ForbiddenRootResult {
-    match dividend_steps.length == 0u64 || divisor_steps.length == 0u64 {
+    let outcome: ForbiddenRootResult = match dividend_steps.length == 0u64 || divisor_steps.length == 0u64 {
         true ->
             ForbiddenRootResult {
                 ok: false,
@@ -358,5 +361,6 @@ public machine check_correlated_forbidden_roots(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

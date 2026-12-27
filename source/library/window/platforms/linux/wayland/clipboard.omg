@@ -33,14 +33,14 @@ boundary trait Clipboard {
 public machine watch(
     window: @mutable |api|::Window
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         window.backend != 1 || window.seat_id == 0 || window.selection.manager == 0 -> false,
         window.selection.device != 0 -> true,
         _ -> {
             let packet: [u32; 64] = prepare(window);
             let manager: u32 = packet[11];
             let device: u32 = packet[14];
-            transition manager != 0 && device != 0 && Clipboard::subscribe(window.descriptor, @packet, 64, 16384) == 64 {
+            match manager != 0 && device != 0 && Clipboard::subscribe(window.descriptor, @packet, 64, 16384) == 64 {
                 true -> {
                     window.selection.manager_id = manager;
                     window.selection.device = device;
@@ -49,7 +49,8 @@ public machine watch(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller owns the returned reader. EOF, not one read, ends the transfer.
@@ -57,16 +58,17 @@ public machine watch(
 public machine request(
     window: @|api|::Window
 ) -> |pipes|::PipeReader
-    blocks? {
-    transition window.backend == 1 && window.input.focused && window.selection.offer != 0 && window.selection.mime != 0 {
+    blocks?
+{
+    let outcome: |pipes|::PipeReader = match window.backend == 1 && window.input.focused && window.selection.offer != 0 && window.selection.mime != 0 {
         true -> {
             let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
-            transition pair {
+            match pair {
                 |pipes|::PipePairOutcome::Ok { reader, writer } -> {
                     let descriptor: i32 = |posix|::writer_descriptor(@writer);
                     let sent: bool8 = descriptor >= 0 && receive(window, descriptor);
                     _ = |pipes|::ConsoleProcessService::close_writer(writer);
-                    transition sent {
+                    match sent {
                         true -> reader,
                         false -> {
                             _ = |pipes|::ConsoleProcessService::close_reader(reader);
@@ -78,7 +80,8 @@ public machine request(
             }
         },
         false -> |pipes|::PipeReader { handle: 0 }
-    }
+    };
+    outcome
 }
 
 machine receive(
@@ -158,12 +161,12 @@ machine prepare(
 public machine claim(
     window: @mutable |api|::Window
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         window.backend != 1 || !window.selection.can_offer || window.seat_id == 0 || window.selection.manager == 0 -> false,
         window.selection.device != 0 -> publish(window),
         _ -> {
             let setup: [u32; 64] = prepare(window);
-            transition setup[11] != 0 && setup[14] != 0 && Clipboard::publish(window.descriptor, @setup, 64, 16384) == 64 {
+            match setup[11] != 0 && setup[14] != 0 && Clipboard::publish(window.descriptor, @setup, 64, 16384) == 64 {
                 true -> {
                     window.selection.manager_id = setup[11];
                     window.selection.device = setup[14];
@@ -172,7 +175,8 @@ public machine claim(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Two slots allow replacement while waiting for wl_display.delete_id.
@@ -187,7 +191,7 @@ machine publish(
         window.selection.second_free -> window.selection.second_source,
         _ -> 0
     };
-    transition {
+    let outcome: bool8 = match {
         !first && window.selection.second_source != 0 && !window.selection.second_free -> false,
         _ -> {
             let source: u32 = match identity == 0 {
@@ -224,11 +228,11 @@ machine publish(
                 true -> 92,
                 false -> 100
             };
-            transition source != 0 && Clipboard::publish(window.descriptor, @packet, length, 16384) == (length as i64) {
+            match source != 0 && Clipboard::publish(window.descriptor, @packet, length, 16384) == (length as i64) {
                 true -> {
                     window.selection.can_offer = false;
                     window.selection.active = source;
-                    transition first {
+                    match first {
                         true -> {
                             window.selection.first_source = source;
                             window.selection.first_free = false;
@@ -244,18 +248,20 @@ machine publish(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine take_writer(
     window: @mutable |api|::Window
 ) -> |pipes|::PipeWriter {
-    transition window.backend == 1 && window.selection.active != 0 && window.selection.writer >= 0 {
+    let outcome: |pipes|::PipeWriter = match window.backend == 1 && window.selection.active != 0 && window.selection.writer >= 0 {
         true -> {
             let descriptor: i32 = window.selection.writer;
             window.selection.writer = -1;
             |posix|::fd_to_writer(descriptor)
         },
         false -> |pipes|::PipeWriter { handle: 0 }
-    }
+    };
+    outcome
 }

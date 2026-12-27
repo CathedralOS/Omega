@@ -41,12 +41,13 @@ machine open_zero_buffer(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(16u64) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
-    }
+    };
+    outcome
 }
 
 machine write_stdout_line(
@@ -77,7 +78,7 @@ machine make_failure_payload(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_slice(move output, "\xffDCOUT\x01\x00") {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "\xffDCOUT\x01\x00") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_header } -> {
             let tag_bytes: [u8; 4] = [status, space, 0u8, 0u8];
@@ -102,7 +103,8 @@ machine make_failure_payload(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine close_cli_config(
@@ -152,11 +154,12 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |proc_lib|::read_argument_into(index, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |proc_lib|::read_argument_into(index, move buffer) {
             |proc_lib|::ArgumentOutcome::Ok { buffer as ready } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move ready },
             |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
-        }
+        };
+        outcome
     }
 
     machine mark_failed(
@@ -179,30 +182,54 @@ machine parse_cli(
         transition state.ok {
             false -> move state,
             true ->
-                match |byte_buffer|::buffer_open(64u64) {
+                parse_loop_finish(arg_index, move state)
+        }
+
+        machine parse_loop_finish(arg_index: u64, state: CliConfig) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+            requires state.ok { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
+            transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as arg_init } ->
-                        match |proc_lib|::read_argument_into(arg_index, move arg_init) {
-                            |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> {
+                        parse_loop_step_2(arg_index, move state, move arg_init)
+                }
+
+            machine parse_loop_step_2(arg_index: u64, state: CliConfig, arg_init: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+            requires state.ok { let selected_branch: |proc_lib|::ArgumentOutcome = |proc_lib|::read_argument_into(arg_index, move arg_init);
+            transition selected_branch {
+                            |proc_lib|::ArgumentOutcome::End { buffer as kept_buffer } -> parse_loop_step_3(move state, move kept_buffer),
+                            |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> parse_loop_step_4(move state, move kept_buffer),
+                            |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> handle_arg(arg_index, move state, move arg_buffer)
+                        }
+
+            machine parse_loop_step_3(state: CliConfig, kept_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+            requires state.ok {
                                 |byte_buffer|::buffer_close(move kept_buffer);
                                 finalize(move state)
-                            },
-                            |proc_lib|::ArgumentOutcome::Failed { buffer as kept_buffer } -> {
+                            }
+
+            machine parse_loop_step_4(state: CliConfig, kept_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+            requires state.ok {
                                 |byte_buffer|::buffer_close(move kept_buffer);
                                 mark_failed(move state)
-                            },
-                            |proc_lib|::ArgumentOutcome::Ok { buffer as arg_buffer } -> {
-                                let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-                                match arg_buffer.length <= raw.length {
-                                    false -> {
-                                        |byte_buffer|::buffer_close(move arg_buffer);
-                                        mark_failed(move state)
-                                    },
-                                    true -> handle_arg(arg_index, move state, move arg_buffer)
-                                }
                             }
-                        }
-                }
+
+            }
         }
     }
 
@@ -210,7 +237,7 @@ machine parse_cli(
         state: CliConfig
     ) -> CliConfig
         reaches none {
-        transition state.emit_cases {
+        let outcome: CliConfig = match state.emit_cases {
             true -> move state,
             false -> {
                 let has_stdin: bool8 = state.stdin_path.length > 0u64;
@@ -227,7 +254,8 @@ machine parse_cli(
                     false -> mark_failed(move state)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify_arg(
@@ -235,7 +263,7 @@ machine parse_cli(
     ) -> u8
         requires arg_slice.length > 0u64
         reaches none {
-        transition |byte_buffer|::bytes_equal(arg_slice, "--host") {
+        let outcome: u8 = match |byte_buffer|::bytes_equal(arg_slice, "--host") {
             true -> 1u8,
             false ->
                 match |byte_buffer|::bytes_equal(arg_slice, "--runner") {
@@ -278,7 +306,8 @@ machine parse_cli(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine handle_arg(
@@ -291,23 +320,22 @@ machine parse_cli(
         crashes? Trap
         crashes? Abort {
         let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
-        transition arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
-            false -> {
-                |byte_buffer|::buffer_close(move arg_buffer);
-                mark_failed(move state)
-            },
-            true -> {
-                let arg_slice: @[u8] = @raw[0..arg_buffer.length];
-                let action: u8 = classify_arg(arg_slice);
-                match action == 11u8 {
-                    true ->
-                        match state.directory_path.length == 0u64 {
-                            false -> {
-                                |byte_buffer|::buffer_close(move arg_buffer);
-                                mark_failed(move state)
-                            },
-                            true -> {
-                                let CliConfig {
+        let action: u8 = match arg_buffer.length > 0u64 && arg_buffer.length <= raw.length {
+            true -> classify_arg(@raw[0..arg_buffer.length]),
+            false -> 0u8
+        };
+        transition action == 11u8 && state.directory_path.length == 0u64 {
+            true -> handle_directory(arg_index, move state, move arg_buffer),
+            false -> handle_option(arg_index, move state, move arg_buffer, action)
+        }
+    }
+
+    machine handle_directory(arg_index: u64, state: CliConfig, arg_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        let CliConfig {
                                     ok,
                                     profile_code,
                                     run_epsilon,
@@ -322,9 +350,13 @@ machine parse_cli(
                                     deployment_dir,
                                     emit_dir
                                 } = move state;
-                                let dir_outcome: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move directory_path, arg_slice);
+                                let raw: @[u8] = |pages|::as_slice::<u8>(@arg_buffer.run);
+        let dir_outcome: |byte_buffer|::BufferGrowOutcome = match arg_buffer.length <= raw.length {
+            true -> |byte_buffer|::buffer_push_slice(move directory_path, @raw[0..arg_buffer.length]),
+            false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move directory_path }
+        };
                                 |byte_buffer|::buffer_close(move arg_buffer);
-                                match dir_outcome {
+                                transition dir_outcome {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                         CliConfig {
                                             ok: false,
@@ -361,19 +393,25 @@ machine parse_cli(
                                             }
                                         )
                                 }
-                            }
-                        },
-                    false -> {
-                        |byte_buffer|::buffer_close(move arg_buffer);
-                        mutable next_state: CliConfig = move state;
-                        match action {
+
+    }
+
+    machine handle_option(arg_index: u64, state: CliConfig, arg_buffer: |byte_buffer|::ByteBuffer, action: u8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        |byte_buffer|::buffer_close(move arg_buffer);
+        mutable next_state: CliConfig = move state;
+        match action == 4u8 {
+            true -> { next_state.run_epsilon = true; },
+            false -> {}
+        };
+        transition action {
                             1u8 -> parse_host(arg_index, move next_state),
                             2u8 -> parse_slot_flag(arg_index, move next_state, 1u8),
                             3u8 -> parse_seconds(arg_index, move next_state),
-                            4u8 -> {
-                                next_state.run_epsilon = true;
-                                parse_loop(arg_index +| 1u64, move next_state)
-                            },
+                            4u8 -> parse_loop(arg_index +| 1u64, move next_state),
                             5u8 -> parse_slot_flag(arg_index, move next_state, 2u8),
                             6u8 -> parse_profile(arg_index, move next_state),
                             7u8 -> parse_slot_flag(arg_index, move next_state, 3u8),
@@ -382,10 +420,6 @@ machine parse_cli(
                             10u8 -> parse_slot_flag(arg_index, move next_state, 6u8),
                             _ -> mark_failed(move next_state)
                         }
-                    }
-                }
-            }
-        }
     }
 
     machine parse_host(
@@ -411,7 +445,8 @@ machine parse_cli(
             deployment_dir,
             emit_dir
         } = move state;
-        transition read_arg(arg_index +| 1u64, move host_name) {
+        let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move host_name);
+        transition selected_branch {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                 CliConfig {
                     ok: false,
@@ -428,34 +463,24 @@ machine parse_cli(
                     deployment_dir: move deployment_dir,
                     emit_dir: move emit_dir
                 },
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_buffer } -> {
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_buffer } -> parse_host_finish(arg_index, move host_buffer, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok)
+        }
+
+        machine parse_host_finish(arg_index: u64, host_buffer: |byte_buffer|::ByteBuffer, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@host_buffer.run);
-                match host_buffer.length <= raw.length {
-                    false -> {
-                        parse_loop(
-                            arg_index +| 2u64,
-                            CliConfig {
-                                ok: false,
-                                profile_code: profile_code,
-                                run_epsilon: run_epsilon,
-                                emit_cases: emit_cases,
-                                timeout_seconds: timeout_seconds,
-                                directory_path: move directory_path,
-                                host_name: move host_buffer,
-                                runner_path: move runner_path,
-                                epsilon_case: move epsilon_case,
-                                source_path: move source_path,
-                                stdin_path: move stdin_path,
-                                deployment_dir: move deployment_dir,
-                                emit_dir: move emit_dir
-                            }
-                        )
-                    },
-                    true -> {
-                        let host_slice: @[u8] = @raw[0..host_buffer.length];
-                        let valid: bool8 = |byte_buffer|::bytes_equal(host_slice, "gamma") || |byte_buffer|::bytes_equal(host_slice, "alpha")
-                            || |byte_buffer|::bytes_equal(host_slice, "linux");
-                        parse_loop(
+        let valid: bool8 = match host_buffer.length <= raw.length {
+            false -> false,
+            true -> {
+                let host_slice: @[u8] = @raw[0..host_buffer.length];
+                |byte_buffer|::bytes_equal(host_slice, "gamma") || |byte_buffer|::bytes_equal(host_slice, "alpha")
+                    || |byte_buffer|::bytes_equal(host_slice, "linux")
+            }
+        };
+        parse_loop(
                             arg_index +| 2u64,
                             CliConfig {
                                 ok: ok && valid,
@@ -473,9 +498,6 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                    }
-                }
-            }
         }
     }
 
@@ -487,37 +509,59 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
+        transition selected_branch {
             |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as prof_init } ->
-                match read_arg(arg_index +| 1u64, move prof_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                parse_profile_finish(arg_index, move state, move prof_init)
+        }
+
+        machine parse_profile_finish(arg_index: u64, state: CliConfig, prof_init: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move prof_init);
+        transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> parse_profile_step_2(move state, move kept_buffer),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as prof_buffer } -> parse_profile_step_3(arg_index, move state, move prof_buffer)
+                }
+
+        machine parse_profile_step_2(state: CliConfig, kept_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         mark_failed(move state)
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as prof_buffer } -> {
-                        let raw: @[u8] = |pages|::as_slice::<u8>(@prof_buffer.run);
-                        match prof_buffer.length <= raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move prof_buffer);
-                                mark_failed(move state)
-                            },
-                            true -> {
-                                let code: u8 = |helpers|::profile_code_of(@raw[0..prof_buffer.length]);
-                                |byte_buffer|::buffer_close(move prof_buffer);
-                                match code == 0u8 {
-                                    true -> mark_failed(move state),
-                                    false -> {
-                                        mutable next_state: CliConfig = move state;
-                                        next_state.profile_code = code;
-                                        parse_loop(arg_index +| 2u64, move next_state)
-                                    }
-                                }
-                            }
-                        }
                     }
-                }
+
+        machine parse_profile_step_3(arg_index: u64, state: CliConfig, prof_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            let raw: @[u8] = |pages|::as_slice::<u8>(@prof_buffer.run);
+            let parsed: u8 = match prof_buffer.length <= raw.length {
+                true -> |helpers|::profile_code_of(@raw[0..prof_buffer.length]),
+                false -> 0u8
+            };
+            |byte_buffer|::buffer_close(move prof_buffer);
+            transition parsed > 0u8 {
+                true -> accept_profile(arg_index, move state, parsed),
+                false -> mark_failed(move state)
+            }
         }
+        }
+    }
+
+    machine accept_profile(arg_index: u64, state: CliConfig, value: u8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        mutable next_state: CliConfig = move state;
+        next_state.profile_code = value;
+        parse_loop(arg_index +| 2u64, move next_state)
     }
 
     machine parse_seconds(
@@ -528,40 +572,61 @@ machine parse_cli(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
+        transition selected_branch {
             |byte_buffer|::BufferOpenOutcome::Failed -> mark_failed(move state),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sec_init } ->
-                match read_arg(arg_index +| 1u64, move sec_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                parse_seconds_finish(arg_index, move state, move sec_init)
+        }
+
+        machine parse_seconds_finish(arg_index: u64, state: CliConfig, sec_init: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move sec_init);
+        transition selected_branch {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> parse_seconds_step_2(move state, move kept_buffer),
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as sec_buffer } -> parse_seconds_step_3(arg_index, move state, move sec_buffer)
+                }
+
+        machine parse_seconds_step_2(state: CliConfig, kept_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         mark_failed(move state)
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as sec_buffer } -> {
-                        let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
-                        match sec_buffer.length <= raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move sec_buffer);
-                                mark_failed(move state)
-                            },
-                            true -> {
-                                let parsed: |byte_buffer|::ParseU64Outcome = |byte_buffer|::parse_u64(@raw[0..sec_buffer.length]);
-                                |byte_buffer|::buffer_close(move sec_buffer);
-                                match parsed {
-                                    |byte_buffer|::ParseU64Outcome::Invalid -> mark_failed(move state),
-                                    |byte_buffer|::ParseU64Outcome::Ok { value } ->
-                                        match value == 0u64 {
-                                            true -> mark_failed(move state),
-                                            false -> {
-                                                mutable next_state: CliConfig = move state;
-                                                next_state.timeout_seconds = value;
-                                                parse_loop(arg_index +| 2u64, move next_state)
-                                            }
-                                        }
-                                }
-                            }
-                        }
                     }
-                }
+
+        machine parse_seconds_step_3(arg_index: u64, state: CliConfig, sec_buffer: |byte_buffer|::ByteBuffer) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            let raw: @[u8] = |pages|::as_slice::<u8>(@sec_buffer.run);
+            let parsed: |byte_buffer|::ParseU64Outcome = match sec_buffer.length <= raw.length {
+                true -> |byte_buffer|::parse_u64(@raw[0..sec_buffer.length]),
+                false -> |byte_buffer|::ParseU64Outcome::Invalid
+            };
+            |byte_buffer|::buffer_close(move sec_buffer);
+            transition parsed {
+                |byte_buffer|::ParseU64Outcome::Ok { value } -> accept_seconds(arg_index, move state, value),
+                _ -> mark_failed(move state)
+            }
+        }
+        }
+    }
+
+    machine accept_seconds(arg_index: u64, state: CliConfig, value: u64) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        mutable next_state: CliConfig = move state;
+        next_state.timeout_seconds = value;
+        transition value > 0u64 {
+            true -> parse_loop(arg_index +| 2u64, move next_state),
+            false -> mark_failed(move next_state)
         }
     }
 
@@ -591,7 +656,25 @@ machine parse_cli(
         } = move state;
         transition slot {
             1u8 ->
-                match read_arg(arg_index +| 1u64, move runner_path) {
+                parse_slot_flag_finish(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok),
+            2u8 ->
+                parse_slot_flag_finish_2(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok),
+            3u8 ->
+                parse_slot_flag_finish_3(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok),
+            4u8 ->
+                parse_slot_flag_finish_4(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok),
+            5u8 ->
+                parse_slot_flag_finish_5(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok),
+            _ ->
+                parse_slot_flag_finish_6(arg_index, move emit_dir, move deployment_dir, move stdin_path, move source_path, move epsilon_case, move runner_path, move host_name, move directory_path, timeout_seconds, emit_cases, run_epsilon, profile_code, ok)
+        }
+
+        machine parse_slot_flag_finish(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move runner_path);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -627,9 +710,14 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                },
-            2u8 ->
-                match read_arg(arg_index +| 1u64, move epsilon_case) {
+                } }
+
+        machine parse_slot_flag_finish_2(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move epsilon_case);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -665,9 +753,14 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                },
-            3u8 ->
-                match read_arg(arg_index +| 1u64, move source_path) {
+                } }
+
+        machine parse_slot_flag_finish_3(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move source_path);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -703,9 +796,14 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                },
-            4u8 ->
-                match read_arg(arg_index +| 1u64, move stdin_path) {
+                } }
+
+        machine parse_slot_flag_finish_4(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move stdin_path);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -741,9 +839,14 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                },
-            5u8 ->
-                match read_arg(arg_index +| 1u64, move deployment_dir) {
+                } }
+
+        machine parse_slot_flag_finish_5(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move deployment_dir);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -779,9 +882,14 @@ machine parse_cli(
                                 emit_dir: move emit_dir
                             }
                         )
-                },
-            _ ->
-                match read_arg(arg_index +| 1u64, move emit_dir) {
+                } }
+
+        machine parse_slot_flag_finish_6(arg_index: u64, emit_dir: |byte_buffer|::ByteBuffer, deployment_dir: |byte_buffer|::ByteBuffer, stdin_path: |byte_buffer|::ByteBuffer, source_path: |byte_buffer|::ByteBuffer, epsilon_case: |byte_buffer|::ByteBuffer, runner_path: |byte_buffer|::ByteBuffer, host_name: |byte_buffer|::ByteBuffer, directory_path: |byte_buffer|::ByteBuffer, timeout_seconds: u64, emit_cases: bool8, run_epsilon: bool8, profile_code: u8, ok: bool8) -> CliConfig
+        terminates?
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = read_arg(arg_index +| 1u64, move emit_dir);
+        transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                         CliConfig {
                             ok: false,
@@ -817,8 +925,7 @@ machine parse_cli(
                                 emit_dir: move path_value
                             }
                         )
-                }
-        }
+                } }
     }
 }
 
@@ -857,7 +964,7 @@ machine run_observation_request(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as stem_init } ->
                 match |byte_buffer|::buffer_push_u64_decimal(move stem_init, stem_index) {
@@ -892,7 +999,8 @@ machine run_observation_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_status_file(
@@ -905,7 +1013,7 @@ machine run_observation_request(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as status_init } ->
                 match |byte_buffer|::buffer_push_u64_decimal(move status_init, expected_status as u64) {
@@ -928,7 +1036,8 @@ machine run_observation_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_one_with_suffix(
@@ -942,7 +1051,7 @@ machine run_observation_request(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(stem.length +| suffix.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(stem.length +| suffix.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                 match |byte_buffer|::buffer_push_two(move name_init, stem, suffix) {
@@ -990,7 +1099,8 @@ machine run_observation_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_and_verify(
@@ -1007,7 +1117,7 @@ machine run_observation_request(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(prefix_bytes.length +| request_bytes.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(prefix_bytes.length +| request_bytes.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as stdin_init } ->
                 match |byte_buffer|::buffer_push_two(move stdin_init, prefix_bytes, request_bytes) {
@@ -1057,7 +1167,8 @@ machine run_observation_request(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1081,7 +1192,7 @@ machine run_framed_case(
     crashes? Abort {
     let stem_index: u64 = stem_counter[0];
     stem_counter[0] = stem_index +| 1u64;
-    transition |byte_buffer|::buffer_open(source_bytes.length +| guest_stdin.length +| 16u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(source_bytes.length +| guest_stdin.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as frame_init } ->
             match |helpers|::push_framed_gamma_payload(source_bytes, guest_stdin, move frame_init) {
@@ -1115,7 +1226,8 @@ machine run_framed_case(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_raw_dcout_case(
@@ -1141,7 +1253,7 @@ machine run_raw_dcout_case(
     crashes? Abort {
     let stem_index: u64 = stem_counter[0];
     stem_counter[0] = stem_index +| 1u64;
-    transition |byte_buffer|::buffer_open(64u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
             match make_failure_payload(expected_status, expected_space, expected_code, expected_offset, expected_limit, expected_requested, move exp_init) {
@@ -1175,7 +1287,8 @@ machine run_raw_dcout_case(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_framed_dcout_case(
@@ -1197,7 +1310,7 @@ machine run_framed_dcout_case(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(source_bytes.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as frame_init } ->
             match |helpers|::push_framed_gamma_payload(source_bytes, "", move frame_init) {
@@ -1235,7 +1348,8 @@ machine run_framed_dcout_case(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_core_delta_cases(
@@ -1267,7 +1381,7 @@ machine run_core_delta_cases(
     let unbound_src: @[u8] = "(def main ((input Bytes)) Bytes (let bound Bytes input missing))";
     let bad_byte_src: @[u8] = "(def main ((source Bytes)) Bytes (bytes_concat source source))\n\x00";
 
-    match blocks? run_doubler_suite(emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, doubler_src) {
+    let outcome: bool8 = match blocks? run_doubler_suite(emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, doubler_src) {
         false -> false,
         true ->
             match blocks? run_values_suite(repo_root, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds) {
@@ -1414,7 +1528,8 @@ machine run_core_delta_cases(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_doubler_suite(
         emit_only: bool8,
@@ -1432,7 +1547,7 @@ machine run_core_delta_cases(
         crashes? Abort {
         let mid_in: @[u8] = "A\x00B";
         let mid_out: @[u8] = "A\x00BA\x00B";
-        match blocks? run_framed_case(
+        let outcome: bool8 = match blocks? run_framed_case(
                 emit_only,
                 emit_dir,
                 stem_counter,
@@ -1463,7 +1578,8 @@ machine run_core_delta_cases(
                     false -> false,
                     true -> blocks? run_doubler_256(emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, doubler_source)
                 }
-        }
+        };
+        outcome
     }
 
     machine run_doubler_256(
@@ -1507,13 +1623,19 @@ machine run_core_delta_cases(
             reaches none {
             transition byte_index < 256u64 {
                 false -> {},
-                true -> {
+                true -> fill_bytes_advance(input_out, output_out, byte_index)
+            }
+
+            machine fill_bytes_advance(input_out: @mutable [u8; 256], output_out: @mutable [u8; 512], byte_index: u64)
+            requires byte_index <= 256u64
+            terminates by 256u64 - byte_index
+            reaches none
+                requires byte_index < 256u64 {
                     input_out[byte_index] = byte_index as u8;
                     output_out[byte_index] = byte_index as u8;
                     output_out[byte_index + 256u64] = byte_index as u8;
                     fill_bytes(input_out, output_out, byte_index + 1u64)
                 }
-            }
         }
     }
 
@@ -1531,7 +1653,7 @@ machine run_core_delta_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(8192u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(8192u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as values_init } ->
                 match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/interpreted/delta/interpreter_values.delta", move values_init) {
@@ -1583,7 +1705,8 @@ machine run_core_delta_cases(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_character_suite(
@@ -1655,16 +1778,54 @@ machine run_core_delta_cases(
             transition case_index < |char_lit|::INVALID_CHARACTER_CASE_COUNT {
                 false -> true,
                 true ->
-                    match |char_lit|::invalid_character_case(case_index) {
+                    blocks? run_invalid_char_loop_advance(case_index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds)
+            }
+
+            machine run_invalid_char_loop_advance(case_index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64) -> bool8
+            requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort { let selected_branch: |char_lit|::InvalidCharacterOutcome = |char_lit|::invalid_character_case(case_index);
+            transition selected_branch {
                         |char_lit|::InvalidCharacterOutcome::Failed -> false,
-                        |char_lit|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
+                        |char_lit|::InvalidCharacterOutcome::Ok { source, code, offset } -> blocks? run_invalid_char_loop_step_2(case_index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, offset, code, move source)
+                    }
+
+            machine run_invalid_char_loop_step_2(case_index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, offset: u64, code: u64, source: |byte_buffer|::ByteBuffer) -> bool8
+            requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
                             let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-                            match source.length <= source_raw.length && code <= 4294967295u64 {
-                                false -> {
+                            transition source.length <= source_raw.length && code <= 4294967295u64 {
+                                false -> blocks? run_invalid_char_loop_step_3(case_index, code, move source, source_raw),
+                                true -> blocks? run_invalid_char_loop_step_4(case_index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, offset, code, move source, source_raw)
+                            }
+
+                            machine run_invalid_char_loop_step_3(case_index: u64, code: u64, source: |byte_buffer|::ByteBuffer, source_raw: @[u8]) -> bool8
+            requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                                requires !(source.length <= source_raw.length && code <= 4294967295u64) {
                                     |byte_buffer|::buffer_close(move source);
                                     false
-                                },
-                                true -> {
+                                }
+
+                            machine run_invalid_char_loop_step_4(case_index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, offset: u64, code: u64, source: |byte_buffer|::ByteBuffer, source_raw: @[u8]) -> bool8
+            requires case_index <= |char_lit|::INVALID_CHARACTER_CASE_COUNT
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                                requires source.length <= source_raw.length && code <= 4294967295u64 {
                                     let case_ok: bool8 = blocks? run_framed_dcout_case(
                                         emit_only,
                                         emit_dir,
@@ -1680,7 +1841,7 @@ machine run_core_delta_cases(
                                         timeout_seconds
                                     );
                                     |byte_buffer|::buffer_close(move source);
-                                    match case_ok {
+                                    transition case_ok {
                                         false -> false,
                                         true ->
                                             blocks? run_invalid_char_loop(
@@ -1694,10 +1855,7 @@ machine run_core_delta_cases(
                                             )
                                     }
                                 }
-                            }
-                        }
-                    }
-            }
+                        } }
         }
     }
 
@@ -1717,7 +1875,7 @@ machine run_core_delta_cases(
         let one: @[u8] = "(def bytes_geT ((x Bytes)) Bytes x)\n(def main ((s Bytes)) Bytes (bytes_geT s))";
         let two: @[u8] = "(def bytes_ge ((x Bytes)) Bytes x)\n(def main ((s Bytes)) Bytes (bytes_ge s))";
         let three: @[u8] = "(def bytes_getx ((x Bytes)) Bytes x)\n(def main ((s Bytes)) Bytes (bytes_getx s))";
-        match blocks? run_framed_case(
+        let outcome: bool8 = match blocks? run_framed_case(
                 emit_only,
                 emit_dir,
                 stem_counter,
@@ -1761,7 +1919,8 @@ machine run_core_delta_cases(
                             timeout_seconds
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine run_trap_suite(
@@ -1808,28 +1967,110 @@ machine run_core_delta_cases(
             transition index < expressions.length {
                 false -> true,
                 true ->
-                    match |byte_buffer|::buffer_open(128u64) {
+                    blocks? trap_loop_advance(expressions, index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds)
+            }
+
+            machine trap_loop_advance(expressions: @[@[u8]], index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(128u64);
+                transition selected_branch {
                         |byte_buffer|::BufferOpenOutcome::Failed -> false,
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
-                            match |byte_buffer|::buffer_push_slice(move src_init, "(def main ((x Bytes)) Bytes (bytes_single ") {
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            blocks? trap_loop_step_2(expressions, index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, move src_init)
+                    }
+
+                machine trap_loop_step_2(expressions: @[@[u8]], index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, src_init: |byte_buffer|::ByteBuffer) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move src_init, "(def main ((x Bytes)) Bytes (bytes_single ");
+                transition selected_branch {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? trap_loop_step_3(expressions, index, move kept_buffer),
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
+                                    blocks? trap_loop_step_4(expressions, index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, move after_prefix)
+                            }
+
+                machine trap_loop_step_3(expressions: @[@[u8]], index: u64, kept_buffer: |byte_buffer|::ByteBuffer) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length {
                                     |byte_buffer|::buffer_close(move kept_buffer);
                                     false
-                                },
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
-                                    match |byte_buffer|::buffer_push_two(move after_prefix, expressions[index], "))") {
-                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                }
+
+                machine trap_loop_step_4(expressions: @[@[u8]], index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, after_prefix: |byte_buffer|::ByteBuffer) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_two(move after_prefix, expressions[index], "))");
+                transition selected_branch {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? trap_loop_step_5(expressions, index, move kept_buffer),
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as prog_buffer } -> blocks? trap_loop_step_6(expressions, index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, move prog_buffer)
+                                    }
+
+                machine trap_loop_step_5(expressions: @[@[u8]], index: u64, kept_buffer: |byte_buffer|::ByteBuffer) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length {
                                             |byte_buffer|::buffer_close(move kept_buffer);
                                             false
-                                        },
-                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as prog_buffer } -> {
+                                        }
+
+                machine trap_loop_step_6(expressions: @[@[u8]], index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, prog_buffer: |byte_buffer|::ByteBuffer) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length {
                                             let raw: @[u8] = |pages|::as_slice::<u8>(@prog_buffer.run);
-                                            match prog_buffer.length <= raw.length {
-                                                false -> {
+                                            transition prog_buffer.length <= raw.length {
+                                                false -> blocks? trap_loop_step_7(expressions, index, move prog_buffer, raw),
+                                                true -> blocks? trap_loop_step_8(expressions, index, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds, move prog_buffer, raw)
+                                            }
+
+                                            machine trap_loop_step_7(expressions: @[@[u8]], index: u64, prog_buffer: |byte_buffer|::ByteBuffer, raw: @[u8]) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length
+                                                requires prog_buffer.length > raw.length {
                                                     |byte_buffer|::buffer_close(move prog_buffer);
                                                     false
-                                                },
-                                                true -> {
+                                                }
+
+                                            machine trap_loop_step_8(expressions: @[@[u8]], index: u64, emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], timeout_seconds: u64, prog_buffer: |byte_buffer|::ByteBuffer, raw: @[u8]) -> bool8
+            requires index <= expressions.length
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < expressions.length
+                                                requires prog_buffer.length <= raw.length {
                                                     let case_ok: bool8 = blocks? run_framed_case(
                                                         emit_only,
                                                         emit_dir,
@@ -1844,7 +2085,7 @@ machine run_core_delta_cases(
                                                         timeout_seconds
                                                     );
                                                     |byte_buffer|::buffer_close(move prog_buffer);
-                                                    match case_ok {
+                                                    transition case_ok {
                                                         false -> false,
                                                         true ->
                                                             blocks? trap_loop(
@@ -1859,12 +2100,7 @@ machine run_core_delta_cases(
                                                             )
                                                     }
                                                 }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-            }
+                                        } } } }
         }
     }
 
@@ -1882,7 +2118,7 @@ machine run_core_delta_cases(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(256u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(256u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                 match append_repeats(move exp_init, "[\x00A]", 64u64) {
@@ -1917,7 +2153,8 @@ machine run_core_delta_cases(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine append_repeats(
             buffer: |byte_buffer|::ByteBuffer,
@@ -1931,12 +2168,20 @@ machine run_core_delta_cases(
             transition remaining == 0u64 {
                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
                 false ->
-                    match |byte_buffer|::buffer_push_slice(move buffer, chunk) {
+                    append_repeats_advance(move buffer, chunk, remaining)
+            }
+
+            machine append_repeats_advance(buffer: |byte_buffer|::ByteBuffer, chunk: @[u8], remaining: u64) -> |byte_buffer|::BufferGrowOutcome
+            terminates by remaining
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires remaining > 0u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, chunk);
+                transition selected_branch {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> append_repeats(move next_buffer, chunk, remaining - 1u64)
-                    }
-            }
+                    } }
         }
     }
 
@@ -2056,14 +2301,15 @@ machine run_core_delta_cases(
                         }
                 }
         };
-        transition base_ok {
+        let outcome: bool8 = match base_ok {
             false -> false,
             true ->
                 match profile_code == |helpers|::PROFILE_CONFORMANCE {
                     true -> true,
                     false -> blocks? run_extended_extent_cases(profile_code, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, timeout_seconds)
                 }
-        }
+        };
+        outcome
 
         machine run_extended_extent_cases(
             profile_code: u8,
@@ -2096,7 +2342,7 @@ machine run_core_delta_cases(
                 0u64,
                 timeout_seconds
             );
-            transition admitted_ok {
+            let outcome: bool8 = match admitted_ok {
                 false -> false,
                 true -> {
                     let max_bytes: u64 = match profile_code == |helpers|::PROFILE_CONSTRUCTION {
@@ -2185,7 +2431,8 @@ machine run_core_delta_cases(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2214,7 +2461,7 @@ machine run_core_delta_cases(
         let mismatch_off: u64 = find_offset(mismatch_src, "42", 0u64);
         let missing_off: u64 = find_offset(missing_src, "(match", 0u64);
         let entry_off: u64 = find_offset(entry_src, "main", 0u64);
-        match blocks? run_framed_dcout_case(
+        let outcome: bool8 = match blocks? run_framed_dcout_case(
                 emit_only,
                 emit_dir,
                 stem_counter,
@@ -2312,7 +2559,8 @@ machine run_core_delta_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine find_offset(
             haystack: @[u8],
@@ -2320,14 +2568,15 @@ machine run_core_delta_cases(
             from_offset: u64
         ) -> u64
             reaches none {
-            transition from_offset <= haystack.length {
+            let outcome: u64 = match from_offset <= haystack.length {
                 false -> 0u64,
                 true ->
                     match |byte_buffer|::bytes_find_from(haystack, needle, from_offset) {
                         |byte_buffer|::FindOutcome::Found { offset } -> offset,
                         |byte_buffer|::FindOutcome::Missing -> 0u64
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2348,7 +2597,7 @@ machine run_epsilon_suite(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as closure_init } ->
             match |byte_buffer|::buffer_open(65536u64) {
@@ -2379,7 +2628,8 @@ machine run_epsilon_suite(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_checked_eval(
         repo_root: @[u8],
@@ -2398,7 +2648,7 @@ machine run_epsilon_suite(
             |ident|::EPSILON_COMPILER_LEN,
             |ident|::epsilon_compiler_sha256_hex()
         );
-        transition closure_valid {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match closure_valid {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move eval_init },
             true ->
                 match |byte_buffer|::buffer_push_u64_le(move eval_init, closure_buffer.length) {
@@ -2421,7 +2671,8 @@ machine run_epsilon_suite(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     // Packs closure_len (8 LE) + closure + evaluator in one buffer for clean ownership.
@@ -2444,7 +2695,7 @@ machine run_epsilon_suite(
             "",
             move closure_init
         );
-        transition packed_closure {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match packed_closure {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move eval_init);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer }
@@ -2454,7 +2705,8 @@ machine run_epsilon_suite(
                 |byte_buffer|::buffer_close(move closure_buffer);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine collect_and_run_eps(
@@ -2480,7 +2732,7 @@ machine run_epsilon_suite(
         };
         let valid_layout: bool8 = packed.length >= 8u64 && packed.length <= packed_raw.length && closure_len > 0u64 && closure_len <= packed.length - 8u64
             && closure_len <= packed.length - 8u64 - closure_len;
-        transition valid_layout {
+        let outcome: bool8 = match valid_layout {
             false -> false,
             true -> {
                 let eval_start: u64 = 8u64 +| closure_len;
@@ -2540,7 +2792,8 @@ machine run_epsilon_suite(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine run_one_eps_item(
             list: @|eps_vec|::ObservationList,
@@ -2567,7 +2820,7 @@ machine run_epsilon_suite(
             let expected_end: u64 = item_meta.expected_start +| item_meta.expected_len;
             let bounds_ok: bool8 = item_meta.ok && item_meta.expected_status <= 4294967295u64 && item_meta.label_start <= label_end && label_end <= data_raw.length
                 && item_meta.request_start <= request_end && request_end <= data_raw.length && item_meta.expected_start <= expected_end && expected_end <= data_raw.length;
-            transition bounds_ok {
+            let outcome: bool8 = match bounds_ok {
                 false -> false,
                 true -> {
                     let label: @[u8] = @data_raw[item_meta.label_start..label_end];
@@ -2592,7 +2845,8 @@ machine run_epsilon_suite(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine iterate_eps_list(
@@ -2618,7 +2872,17 @@ machine run_epsilon_suite(
             transition index < total {
                 false -> true,
                 true ->
-                    match blocks? run_one_eps_item(
+                    blocks? iterate_eps_list_advance(list, index, total, evaluator_slice, matched_counter, emit_only, emit_dir, stem_counter, runner_path, prefix_bytes, filter_case, timeout_seconds)
+            }
+
+            machine iterate_eps_list_advance(list: @|eps_vec|::ObservationList, index: u64, total: u64, evaluator_slice: @[u8], matched_counter: @mutable [u64; 1], emit_only: bool8, emit_dir: @[u8], stem_counter: @mutable [u64; 1], runner_path: @[u8], prefix_bytes: @[u8], filter_case: @[u8], timeout_seconds: u64) -> bool8
+            requires index <= total
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires index < total { let selected_branch: bool8 = blocks? run_one_eps_item(
                             list,
                             index,
                             evaluator_slice,
@@ -2630,7 +2894,8 @@ machine run_epsilon_suite(
                             prefix_bytes,
                             filter_case,
                             timeout_seconds
-                        ) {
+                        );
+                transition selected_branch {
                         false -> false,
                         true ->
                             blocks? iterate_eps_list(
@@ -2647,8 +2912,7 @@ machine run_epsilon_suite(
                                 filter_case,
                                 timeout_seconds
                             )
-                    }
-            }
+                    } }
         }
     }
 }
@@ -2663,7 +2927,7 @@ machine read_in_dir(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(dir_path.length +| leaf_name.length +| 16u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(dir_path.length +| leaf_name.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |source_lib|::join_path(dir_path, leaf_name, move path_init) {
@@ -2691,7 +2955,8 @@ machine read_in_dir(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_deployment_suite(
@@ -2710,7 +2975,7 @@ machine run_deployment_suite(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as closure_init } ->
             match |byte_buffer|::buffer_open(65536u64) {
@@ -2750,19 +3015,21 @@ machine run_deployment_suite(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine open_empty_dep_buffer(
     ) -> |byte_buffer|::ByteBuffer
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
-        }
+        };
+        outcome
     }
 
     machine load_prepared_and_run(
@@ -2783,7 +3050,7 @@ machine run_deployment_suite(
         crashes? Trap
         crashes? Abort {
         let clo_raw: @[u8] = |pages|::as_slice::<u8>(@closure_buffer.run);
-        transition closure_buffer.length <= clo_raw.length && |ident|::require_identity(
+        let outcome: bool8 = match closure_buffer.length <= clo_raw.length && |ident|::require_identity(
                 "Epsilon evaluator closure",
                 @clo_raw[0..closure_buffer.length],
                 |ident|::EPSILON_COMPILER_LEN,
@@ -2825,7 +3092,8 @@ machine run_deployment_suite(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine verify_eval_buffer_and_run(
             repo_root: @[u8],
@@ -2845,7 +3113,7 @@ machine run_deployment_suite(
             crashes? Trap
             crashes? Abort {
             let eval_raw: @[u8] = |pages|::as_slice::<u8>(@evaluator_buffer.run);
-            match closure_slice.length <= evaluator_buffer.length && evaluator_buffer.length <= eval_raw.length {
+            let outcome: bool8 = match closure_slice.length <= evaluator_buffer.length && evaluator_buffer.length <= eval_raw.length {
                 false -> false,
                 true -> {
                     let entry_len: u64 = evaluator_buffer.length - closure_slice.length;
@@ -2872,7 +3140,8 @@ machine run_deployment_suite(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2893,7 +3162,7 @@ machine run_deployment_suite(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? read_in_dir(deployment_dir, "evaluator.delta", open_empty_dep_buffer()) {
+        let outcome: bool8 = match blocks? read_in_dir(deployment_dir, "evaluator.delta", open_empty_dep_buffer()) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_deployment_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_deployment_buffer);
                 false
@@ -2933,7 +3202,8 @@ machine run_deployment_suite(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_product_v2(
@@ -2941,7 +3211,7 @@ machine run_deployment_suite(
         out_arena_size: @mutable [u64; 1]
     ) -> bool8
         reaches none {
-        transition product.length >= 40u64 && |byte_buffer|::bytes_equal(@product[0..8], "\x00\x00\x00\x00\x02\x00\x00\x00") {
+        let outcome: bool8 = match product.length >= 40u64 && |byte_buffer|::bytes_equal(@product[0..8], "\x00\x00\x00\x00\x02\x00\x00\x00") {
             false -> false,
             true -> {
                 let packages: u64 = |byte_buffer|::read_u32_le(product, 8u64) as u64;
@@ -2953,7 +3223,8 @@ machine run_deployment_suite(
                 let expected_len: u64 = 40u64 +| (20u64 *| (packages +| units +| builds)) +| (16u64 *| edges) +| arena_size;
                 arena_size > 0u64 && product.length == expected_len
             }
-        }
+        };
+        outcome
     }
 
     machine read_whole_and_run_cases(
@@ -2976,7 +3247,7 @@ machine run_deployment_suite(
         crashes? Abort {
         let prod_raw: @[u8] = |pages|::as_slice::<u8>(@product_buffer.run);
         mutable arena_size_box: [u64; 1] = [0u64];
-        transition product_buffer.length <= prod_raw.length && validate_product_v2(@prod_raw[0..product_buffer.length], @mutable arena_size_box) {
+        let outcome: bool8 = match product_buffer.length <= prod_raw.length && validate_product_v2(@prod_raw[0..product_buffer.length], @mutable arena_size_box) {
             false -> false,
             true -> {
                 let product: @[u8] = @prod_raw[0..product_buffer.length];
@@ -3016,7 +3287,8 @@ machine run_deployment_suite(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_and_run_whole(
@@ -3061,7 +3333,7 @@ machine run_deployment_suite(
                     }
                 }
         };
-        match req_matches {
+        let outcome: bool8 = match req_matches {
             false -> false,
             true ->
                 match blocks? run_payload_case(
@@ -3090,7 +3362,8 @@ machine run_deployment_suite(
                             @req_raw[0..whole_request_buffer.length]
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine run_payload_case(
@@ -3111,7 +3384,7 @@ machine run_deployment_suite(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/interpreted/delta/deployment_input.epsilon", open_empty_dep_buffer()) {
+        let outcome: bool8 = match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/interpreted/delta/deployment_input.epsilon", open_empty_dep_buffer()) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept_deployment_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_deployment_buffer);
                 false
@@ -3149,7 +3422,8 @@ machine run_deployment_suite(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_omega_spans(
@@ -3160,7 +3434,7 @@ machine run_deployment_suite(
         crashes? Trap
         crashes? Abort {
         let omega_raw: @[u8] = |pages|::as_slice::<u8>(@omega_buffer.run);
-        match omega_buffer.length <= omega_raw.length {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match omega_buffer.length <= omega_raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move probe_buffer },
             true -> {
                 let omega_src: @[u8] = @omega_raw[0..omega_buffer.length];
@@ -3177,7 +3451,8 @@ machine run_deployment_suite(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_and_eval_deployment_req(
@@ -3235,7 +3510,7 @@ machine run_deployment_suite(
         crashes? Trap
         crashes? Abort {
         let probe_raw: @[u8] = |pages|::as_slice::<u8>(@full_probe.run);
-        match full_probe.length <= probe_raw.length {
+        let outcome: bool8 = match full_probe.length <= probe_raw.length {
             false -> false,
             true ->
                 match |wire_frames|::push_eereq_for_closure(open_empty_dep_buffer(), closure_slice, @probe_raw[0..full_probe.length], product) {
@@ -3265,7 +3540,8 @@ machine run_deployment_suite(
                         inner
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine eval_expected_deployment_payload(
@@ -3313,7 +3589,7 @@ machine run_deployment_suite(
             0u8
         ];
         let extra_tail: [u8; 3] = [1u8, 0u8, 1u8];
-        match |byte_buffer|::buffer_push_slice(open_empty_dep_buffer(), @head_bytes[..]) {
+        let outcome: bool8 = match |byte_buffer|::buffer_push_slice(open_empty_dep_buffer(), @head_bytes[..]) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_deployment_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_deployment_buffer);
                 false
@@ -3352,7 +3628,8 @@ machine run_deployment_suite(
                                 )
                         }
                 }
-        }
+        };
+        outcome
 
         machine run_expected_deployment_buffer(
             emit_only: bool8,
@@ -3408,7 +3685,7 @@ machine run_deployment_suite(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition whole_req.length > 20u64 {
+        let outcome: bool8 = match whole_req.length > 20u64 {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_push_slice(open_empty_dep_buffer(), whole_req) {
@@ -3438,7 +3715,8 @@ machine run_deployment_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
 
         machine eval_altered_buffer(
             emit_only: bool8,
@@ -3457,7 +3735,7 @@ machine run_deployment_suite(
             crashes? Trap
             crashes? Abort {
             let mut_raw: @[u8] = |pages|::as_slice::<u8>(@altered.run);
-            match altered.length > 20u64 && altered.length <= mut_raw.length {
+            transition altered.length > 20u64 && altered.length <= mut_raw.length {
                 false -> false,
                 true ->
                     blocks? run_framed_case(
@@ -3506,7 +3784,7 @@ machine run_source_mode(
     crashes? Trap
     crashes? Abort {
     let opened_src: |source_lib|::ReadFileOutcome = blocks? |proc_lib|::open_sized_host_file(source_path);
-    transition opened_src {
+    let outcome: i32 = match opened_src {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept_buffer } -> {
             |byte_buffer|::buffer_close(move kept_buffer);
             1i32
@@ -3530,7 +3808,8 @@ machine run_source_mode(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine empty_stdin_outcome_blocking(
     ) -> |source_lib|::ReadFileOutcome
@@ -3556,7 +3835,7 @@ machine run_source_mode(
         crashes? Abort {
         let source_raw: @[u8] = |pages|::as_slice::<u8>(@guest_src.run);
         let in_raw: @[u8] = |pages|::as_slice::<u8>(@guest_in.run);
-        transition guest_src.length <= source_raw.length && guest_in.length <= in_raw.length {
+        let outcome: i32 = match guest_src.length <= source_raw.length && guest_in.length <= in_raw.length {
             false -> 1i32,
             true ->
                 match |byte_buffer|::buffer_open(prefix_bytes.length +| guest_src.length +| guest_in.length +| 16u64) {
@@ -3622,7 +3901,8 @@ machine run_source_mode(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_guest_output(
@@ -3634,7 +3914,7 @@ machine run_source_mode(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match |source_lib|::join_path(work_dir, "guest.output", move path_init) {
@@ -3657,7 +3937,8 @@ machine run_source_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3712,7 +3993,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: i32 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |source_lib|::find_repo_root(move root_init) {
@@ -3757,7 +4038,8 @@ machine run_gate(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_only_mode(
@@ -3774,7 +4056,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort {
         let dir_ok: bool8 = blocks? |source_lib|::host_ensure_dir_all(emit_dir);
-        transition dir_ok {
+        let outcome: i32 = match dir_ok {
             false -> 1i32,
             true -> {
                 mutable stem_counter: [u64; 1] = [0u64];
@@ -3801,7 +4083,8 @@ machine run_gate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_materialized_interpreter(
@@ -3814,7 +4097,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as gamma_init } ->
                 match blocks? |helpers|::materialize_interpreter_source(repo_root, profile_code, move gamma_init) {
@@ -3866,7 +4149,8 @@ machine run_gate(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_live_mode(
@@ -3889,7 +4173,7 @@ machine run_gate(
             || blocks? |source_lib|::host_path_exists(source_path)) && (stdin_path.length == 0u64 || blocks? |source_lib|::host_path_exists(stdin_path))
             && (deployment_dir.length == 0u64 || blocks? |source_lib|::host_path_exists(deployment_dir)) && !blocks? |source_lib|::host_path_exists(work_dir);
         let dir_ok: bool8 = inputs_ok && blocks? |source_lib|::host_ensure_dir_all(work_dir);
-        transition dir_ok {
+        let outcome: i32 = match dir_ok {
             false -> 1i32,
             true ->
                 match |byte_buffer|::buffer_open(65536u64) {
@@ -4015,7 +4299,8 @@ machine run_gate(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine empty_gamma_failed(
@@ -4049,7 +4334,7 @@ machine run_gate(
             false -> true,
             true -> blocks? reconstruct_gamma_ref(repo_root, work_dir, timeout_seconds)
         };
-        transition gamma_runner_ok {
+        let outcome: |ocreq|::GammaProgramOutcome = match gamma_runner_ok {
             false -> |ocreq|::GammaProgramOutcome {
                     ok: false,
                     runner_path: open_zero_buffer(),
@@ -4142,7 +4427,8 @@ machine run_gate(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine reconstruct_gamma_ref(

@@ -15,7 +15,7 @@ machine bad_probe(
     key: u64
 ) -> u64 {
     let entry_count: u64 = state.entry_count;
-    match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
+    let outcome: u64 = match entry_count > entries.length || (state.promoted && slots.length == 0u64) {
         true -> 0u64,
         false -> {
             clobber(state);
@@ -27,7 +27,8 @@ machine bad_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

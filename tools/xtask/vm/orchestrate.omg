@@ -106,7 +106,7 @@ machine item_slice(
     reaches none {
     let total: u64 = |page_arena|::text_list_count(list);
     let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
-    transition position < total {
+    let outcome: @[u8] = match position < total {
         false -> @backing[0..0],
         true -> {
             let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
@@ -114,7 +114,8 @@ machine item_slice(
             let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
             @backing[span_start..span_end]
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_arena_text(
@@ -124,7 +125,7 @@ machine allocate_arena_text(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match text.length == 0u64 {
@@ -138,7 +139,8 @@ machine allocate_arena_text(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine close_optional_arena(
@@ -290,10 +292,11 @@ machine make_complexity_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: ComplexityParseOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> ComplexityParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> ComplexityParseOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine make_complexity_wrapped_error(
@@ -309,7 +312,7 @@ machine make_complexity_wrapped_error(
         prefix.length,
         |page_arena|::checked_add_u64(middle.length, |page_arena|::checked_add_u64(suffix.length, |page_arena|::checked_add_u64(usage_text.length, 16u64)))
     );
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: ComplexityParseOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> ComplexityParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -327,7 +330,8 @@ machine make_complexity_wrapped_error(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> ComplexityParseOutcome::Error { message: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_refresh_error(
@@ -336,10 +340,11 @@ machine make_refresh_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: RefreshParseOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> RefreshParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> RefreshParseOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine make_refresh_wrapped_error(
@@ -355,7 +360,7 @@ machine make_refresh_wrapped_error(
         prefix.length,
         |page_arena|::checked_add_u64(middle.length, |page_arena|::checked_add_u64(suffix.length, |page_arena|::checked_add_u64(usage_text.length, 16u64)))
     );
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: RefreshParseOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> RefreshParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let built: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -373,21 +378,23 @@ machine make_refresh_wrapped_error(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> RefreshParseOutcome::Error { message: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mode_usage_text(
     mode: @[u8]
 ) -> @[u8]
     reaches none {
-    transition |byte_text|::bytes_equal(mode, "bench-refresh") {
+    let outcome: @[u8] = match |byte_text|::bytes_equal(mode, "bench-refresh") {
         true -> bench_refresh_usage_text(),
         false ->
             match |byte_text|::bytes_equal(mode, "qualify") {
                 true -> qualify_usage_text(),
                 false -> status_refresh_usage_text()
             }
-    }
+    };
+    outcome
 }
 
 machine make_refresh_usage_error(
@@ -398,7 +405,7 @@ machine make_refresh_usage_error(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, |page_arena|::checked_add_u64(usage_text.length, 16u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: RefreshParseOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> RefreshParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |arithmetic|::push_arena_slice_checked(
@@ -411,7 +418,8 @@ machine make_refresh_usage_error(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> RefreshParseOutcome::Error { message: move ready }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_complexity_arguments(
@@ -459,7 +467,7 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match host_open {
+        let outcome: ComplexityParseOutcome = match host_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move baseline_open);
                 close_optional_arena(move head_open);
@@ -522,7 +530,8 @@ public machine parse_complexity_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_initialize_second(
@@ -541,7 +550,7 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match target_open {
+        let outcome: ComplexityParseOutcome = match target_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::arena_close(move host);
                 |page_arena|::arena_close(move base_revision);
@@ -615,7 +624,8 @@ public machine parse_complexity_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_complexity_arguments(
@@ -629,7 +639,7 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: ComplexityParseOutcome = match position >= total {
             true -> finalize_complexity(move options),
             false -> {
                 let flag: @[u8] = item_slice(arguments, position);
@@ -674,14 +684,15 @@ public machine parse_complexity_arguments(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine complexity_string_slot(
         flag: @[u8]
     ) -> u64
         reaches none {
-        match |byte_text|::bytes_equal(flag, "--host") {
+        let outcome: u64 = match |byte_text|::bytes_equal(flag, "--host") {
             true -> 0u64,
             false ->
                 match |byte_text|::bytes_equal(flag, "--base") {
@@ -712,7 +723,8 @@ public machine parse_complexity_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_complexity_flag_value(
@@ -739,7 +751,7 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_arena_text(value_slice) {
+        let outcome: ComplexityParseOutcome = match allocate_arena_text(value_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 complexity_options_close(move options);
                 ComplexityParseOutcome::OutOfMemory
@@ -795,7 +807,8 @@ public machine parse_complexity_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_complexity_number(
@@ -819,7 +832,7 @@ public machine parse_complexity_arguments(
             |byte_text|::ParsedU64::Ok { value } -> is_pr || value > 0u64
         };
         let known_flag: bool8 = is_pr || is_limit || is_timeout;
-        match !known_flag {
+        let outcome: ComplexityParseOutcome = match !known_flag {
             true -> {
                 complexity_options_close(move options);
                 make_complexity_wrapped_error("unknown option `", flag, "`\n\n", complexity_usage_text())
@@ -856,7 +869,8 @@ public machine parse_complexity_arguments(
                         ComplexityParseOutcome::Ready { options: move updated }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finalize_complexity(
@@ -865,7 +879,7 @@ public machine parse_complexity_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition options.post_comment && !options.has_pr {
+        let outcome: ComplexityParseOutcome = match options.post_comment && !options.has_pr {
             true -> {
                 complexity_options_close(move options);
                 make_complexity_error("--post-comment requires --pr <number>")
@@ -878,7 +892,8 @@ public machine parse_complexity_arguments(
                     },
                     false -> ComplexityParseOutcome::Ready { options: move options }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -954,7 +969,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match hosts_open {
+        let outcome: RefreshParseOutcome = match hosts_open {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 close_optional_arena(move commit_open);
                 close_optional_arena(move output_arena_open);
@@ -1048,7 +1063,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_refresh_second(
@@ -1074,7 +1090,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match data_open {
+        let outcome: RefreshParseOutcome = match data_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move hosts);
                 |page_arena|::arena_close(move commit_revision);
@@ -1168,7 +1184,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_refresh_third(
@@ -1194,7 +1211,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match target_open {
+        let outcome: RefreshParseOutcome = match target_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move hosts);
                 |page_arena|::arena_close(move commit_revision);
@@ -1288,7 +1305,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_refresh_fourth(
@@ -1314,7 +1332,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match repo_open {
+        let outcome: RefreshParseOutcome = match repo_open {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move hosts);
                 |page_arena|::arena_close(move commit_revision);
@@ -1396,7 +1414,8 @@ public machine parse_refresh_arguments(
                             }
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_refresh_arguments(
@@ -1411,7 +1430,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: RefreshParseOutcome = match position >= total {
             true -> finalize_refresh(mode, move options),
             false -> {
                 let flag: @[u8] = item_slice(arguments, position);
@@ -1451,7 +1470,8 @@ public machine parse_refresh_arguments(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_refresh_bool_flag(
@@ -1462,7 +1482,7 @@ public machine parse_refresh_arguments(
         let is_status: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
         let is_bench: bool8 = |byte_text|::bytes_equal(mode, "bench-refresh");
         let is_qualify: bool8 = |byte_text|::bytes_equal(mode, "qualify");
-        transition |byte_text|::bytes_equal(flag, "--no-follow") {
+        let outcome: bool8 = match |byte_text|::bytes_equal(flag, "--no-follow") {
             true -> true,
             false ->
                 match is_status {
@@ -1483,7 +1503,8 @@ public machine parse_refresh_arguments(
                                     || |byte_text|::bytes_equal(flag, "--full-evidence"))
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_refresh_value_flag(
@@ -1494,14 +1515,15 @@ public machine parse_refresh_arguments(
         let is_status: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
         let is_bench: bool8 = |byte_text|::bytes_equal(mode, "bench-refresh");
         let is_qualify: bool8 = |byte_text|::bytes_equal(mode, "qualify");
-        transition |byte_text|::bytes_equal(flag, "--host") || |byte_text|::bytes_equal(flag, "--repo") || classify_refresh_string_slot(mode, flag) < 11u64 {
+        let outcome: bool8 = match |byte_text|::bytes_equal(flag, "--host") || |byte_text|::bytes_equal(flag, "--repo") || classify_refresh_string_slot(mode, flag) < 11u64 {
             true -> true,
             false ->
                 (|byte_text|::bytes_equal(flag, "--samples") && is_qualify) || (|byte_text|::bytes_equal(flag, "--jobs") && is_status) || ((|byte_text|::bytes_equal(
                     flag,
                     "--runs"
                 ) || |byte_text|::bytes_equal(flag, "--runtime-runs")) && is_bench)
-        }
+        };
+        outcome
     }
 
     machine set_refresh_bool_flag(
@@ -1560,7 +1582,7 @@ public machine parse_refresh_arguments(
         let is_jobs: bool8 = |byte_text|::bytes_equal(flag, "--jobs") && |byte_text|::bytes_equal(mode, "status-refresh");
         let is_runs: bool8 = |byte_text|::bytes_equal(flag, "--runs") && |byte_text|::bytes_equal(mode, "bench-refresh");
         let is_runtime_runs_flag: bool8 = |byte_text|::bytes_equal(flag, "--runtime-runs") && |byte_text|::bytes_equal(mode, "bench-refresh");
-        match is_host {
+        let outcome: RefreshParseOutcome = match is_host {
             true -> push_refresh_host(mode, value_slice, move options),
             false ->
                 match is_repo {
@@ -1575,7 +1597,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine replace_or_push_list_item(
@@ -1586,7 +1609,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition append {
+        let outcome: |page_arena|::TextListOutcome = match append {
             true -> |page_arena|::text_list_push(move old_list, item),
             false ->
                 match |page_arena|::text_list_open() {
@@ -1596,7 +1619,8 @@ public machine parse_refresh_arguments(
                         |page_arena|::text_list_push(move fresh_list, item)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_refresh_host(
@@ -1609,7 +1633,7 @@ public machine parse_refresh_arguments(
         crashes? Abort {
         let is_status: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
         mutable updated: RefreshOptions = move options;
-        match replace_or_push_list_item(is_status, move updated.hosts, host_slice) {
+        let outcome: RefreshParseOutcome = match replace_or_push_list_item(is_status, move updated.hosts, host_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 updated.hosts = move kept;
                 refresh_options_close(move updated);
@@ -1619,7 +1643,8 @@ public machine parse_refresh_arguments(
                 updated.hosts = move next_hosts;
                 RefreshParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine push_refresh_repo(
@@ -1633,13 +1658,14 @@ public machine parse_refresh_arguments(
         let is_status_mode: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
         let eq_offset: u64 = |byte_text|::find_byte(repo_slice, 61u8, 0u64);
         let invalid_status_repo: bool8 = is_status_mode && (eq_offset == 0u64 || eq_offset >= repo_slice.length || repo_slice.length - eq_offset <= 1u64);
-        match invalid_status_repo {
+        let outcome: RefreshParseOutcome = match invalid_status_repo {
             true -> {
                 refresh_options_close(move options);
                 make_refresh_wrapped_error("--repo expects <host=path>, got `", repo_slice, "`", "")
             },
             false -> append_repo_override(repo_slice, move options)
-        }
+        };
+        outcome
     }
 
     machine append_repo_override(
@@ -1650,7 +1676,7 @@ public machine parse_refresh_arguments(
         crashes? Trap
         crashes? Abort {
         mutable updated: RefreshOptions = move options;
-        match |page_arena|::text_list_push(move updated.repo_overrides, repo_slice) {
+        let outcome: RefreshParseOutcome = match |page_arena|::text_list_push(move updated.repo_overrides, repo_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 updated.repo_overrides = move kept;
                 refresh_options_close(move updated);
@@ -1660,7 +1686,8 @@ public machine parse_refresh_arguments(
                 updated.repo_overrides = move next_repos;
                 RefreshParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine push_refresh_sample(
@@ -1671,7 +1698,7 @@ public machine parse_refresh_arguments(
         crashes? Trap
         crashes? Abort {
         mutable updated: RefreshOptions = move options;
-        match replace_or_push_list_item(false, move updated.samples_list, sample_slice) {
+        let outcome: RefreshParseOutcome = match replace_or_push_list_item(false, move updated.samples_list, sample_slice) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 updated.samples_list = move kept;
                 refresh_options_close(move updated);
@@ -1681,7 +1708,8 @@ public machine parse_refresh_arguments(
                 updated.samples_list = move next_samples;
                 RefreshParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_refresh_number(
@@ -1707,7 +1735,7 @@ public machine parse_refresh_arguments(
                     false -> value >= 1u64 && value <= 15u64
                 }
         };
-        match !valid_number {
+        let outcome: RefreshParseOutcome = match !valid_number {
             true -> {
                 refresh_options_close(move options);
                 match is_jobs {
@@ -1738,7 +1766,8 @@ public machine parse_refresh_arguments(
                 updated.has_runtime_runs = updated.has_runtime_runs || is_runtime_runs;
                 RefreshParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_refresh_string(
@@ -1751,7 +1780,7 @@ public machine parse_refresh_arguments(
         crashes? Trap
         crashes? Abort {
         let slot_tag: u64 = classify_refresh_string_slot(mode, flag);
-        match slot_tag >= 11u64 {
+        let outcome: RefreshParseOutcome = match slot_tag >= 11u64 {
             true -> {
                 refresh_options_close(move options);
                 make_refresh_wrapped_error("unknown option `", flag, "`\n\n", mode_usage_text(mode))
@@ -1769,7 +1798,8 @@ public machine parse_refresh_arguments(
                     false -> replace_refresh_string_slot(slot_tag, value_slice, move options)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify_refresh_string_slot(
@@ -1780,7 +1810,7 @@ public machine parse_refresh_arguments(
         let is_status: bool8 = |byte_text|::bytes_equal(mode, "status-refresh");
         let is_bench: bool8 = |byte_text|::bytes_equal(mode, "bench-refresh");
         let is_qualify: bool8 = |byte_text|::bytes_equal(mode, "qualify");
-        match |byte_text|::bytes_equal(flag, "--commit") {
+        let outcome: u64 = match |byte_text|::bytes_equal(flag, "--commit") {
             true -> 0u64,
             false ->
                 match |byte_text|::bytes_equal(flag, "--out") && (is_status || is_qualify) {
@@ -1825,7 +1855,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine replace_refresh_string_slot(
@@ -1837,7 +1868,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_arena_text(value_slice) {
+        let outcome: RefreshParseOutcome = match allocate_arena_text(value_slice) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 refresh_options_close(move options);
                 RefreshParseOutcome::OutOfMemory
@@ -1909,7 +1940,8 @@ public machine parse_refresh_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_refresh(
@@ -1926,7 +1958,7 @@ public machine parse_refresh_arguments(
         let is_qualify: bool8 = |byte_text|::bytes_equal(mode, "qualify");
         let is_wasm_target: bool8 = is_exact_wasm_target(arena_slice(@options.target_name));
         let has_data_file: bool8 = arena_slice(@options.data_file).length > 0u64;
-        transition is_status && options.check_only && options.source_only {
+        let outcome: RefreshParseOutcome = match is_status && options.check_only && options.source_only {
             true -> {
                 refresh_options_close(move options);
                 make_refresh_error("select at most one of --check-only or --source-only")
@@ -1954,7 +1986,8 @@ public machine parse_refresh_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finalize_status_refresh(
@@ -1964,7 +1997,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition host_count > 0u64 {
+        let outcome: RefreshParseOutcome = match host_count > 0u64 {
             true -> RefreshParseOutcome::Ready { options: move options },
             false -> {
                 mutable updated: RefreshOptions = move options;
@@ -1984,7 +2017,8 @@ public machine parse_refresh_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_bench_refresh(
@@ -1994,7 +2028,7 @@ public machine parse_refresh_arguments(
         crashes? Trap
         crashes? Abort {
         let data_path_outcome: |protocol|::RelativePathOutcome = |protocol|::validate_relative_path(arena_slice(@options.data_file));
-        transition data_path_outcome {
+        let outcome: RefreshParseOutcome = match data_path_outcome {
             |protocol|::RelativePathOutcome::OutOfMemory -> {
                 refresh_options_close(move options);
                 RefreshParseOutcome::OutOfMemory
@@ -2015,7 +2049,8 @@ public machine parse_refresh_arguments(
                         RefreshParseOutcome::Ready { options: move updated }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finalize_qualify(
@@ -2027,7 +2062,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition host_count == 0u64 && !is_wasm_target {
+        let outcome: RefreshParseOutcome = match host_count == 0u64 && !is_wasm_target {
             true -> {
                 refresh_options_close(move options);
                 make_refresh_usage_error("--host is required unless --target is a Wasm target", qualify_usage_text())
@@ -2068,7 +2103,8 @@ public machine parse_refresh_arguments(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_default_host_if_empty(
@@ -2092,7 +2128,7 @@ public machine parse_refresh_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition needs_default {
+        let outcome: |page_arena|::TextListOutcome = match needs_default {
             false -> |page_arena|::TextListOutcome::Ready { list: move list },
             true ->
                 match is_wasi {
@@ -2103,7 +2139,8 @@ public machine parse_refresh_arguments(
                         ),
                     false -> |page_arena|::text_list_push(move list, "samples/programs/arithmetic/invalid_fixed_limb_bignum")
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2142,7 +2179,7 @@ public machine build_complexity_job_script(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |protocol|::remote_workspace_prelude(explicit_repo) {
+    let selected_outcome: |page_arena|::ArenaOpenOutcome = match |protocol|::remote_workspace_prelude(explicit_repo) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
             let reserve: u64 = |page_arena|::checked_add_u64(
@@ -2168,7 +2205,8 @@ public machine build_complexity_job_script(
             |page_arena|::arena_close(move prelude_arena);
             move outcome
         }
-    }
+    };
+    selected_outcome
 
     machine assemble_complexity_script(
         prelude_slice: @[u8],
@@ -2183,7 +2221,7 @@ public machine build_complexity_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let script_with_base: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2220,7 +2258,8 @@ public machine build_complexity_job_script(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2233,7 +2272,7 @@ public machine build_status_refresh_job_script(
     crashes? Trap
     crashes? Abort {
     let filter_slice: @[u8] = arena_slice(@options.filter_text);
-    transition |protocol|::remote_workspace_prelude(explicit_repo) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |protocol|::remote_workspace_prelude(explicit_repo) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
             let reserve: u64 = |page_arena|::checked_add_u64(
@@ -2250,7 +2289,8 @@ public machine build_status_refresh_job_script(
             |page_arena|::arena_close(move prelude_arena);
             move rendered_script
         }
-    }
+    };
+    outcome
 
     machine assemble_status_refresh_script(
         prelude_slice: @[u8],
@@ -2262,7 +2302,7 @@ public machine build_status_refresh_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let script_with_commit_key: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2302,7 +2342,8 @@ public machine build_status_refresh_job_script(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2321,7 +2362,7 @@ public machine build_bench_refresh_job_script(
     let data_file: @[u8] = arena_slice(@options.data_file);
     let only_slice: @[u8] = arena_slice(@options.only_filter);
     let wall_slice: @[u8] = arena_slice(@options.build_wall_seconds);
-    transition move prelude_open {
+    let outcome: |page_arena|::ArenaOpenOutcome = match move prelude_open {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
             let reserve: u64 = |page_arena|::checked_add_u64(
@@ -2346,7 +2387,8 @@ public machine build_bench_refresh_job_script(
             |page_arena|::arena_close(move prelude_arena);
             move rendered_script
         }
-    }
+    };
+    outcome
 
     machine assemble_bench_refresh_script(
         prelude_slice: @[u8],
@@ -2360,7 +2402,7 @@ public machine build_bench_refresh_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let script_with_commit_key: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2453,7 +2495,8 @@ public machine build_bench_refresh_job_script(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2472,7 +2515,7 @@ public machine build_qualify_job_script(
     };
     let target_slice: @[u8] = arena_slice(@options.target_name);
     let is_wasm: bool8 = is_exact_wasm_target(target_slice);
-    transition move prelude_open {
+    let outcome: |page_arena|::ArenaOpenOutcome = match move prelude_open {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as prelude_arena } -> {
             let reserve: u64 = |page_arena|::checked_add_u64(
@@ -2493,7 +2536,8 @@ public machine build_qualify_job_script(
             |page_arena|::arena_close(move prelude_arena);
             move rendered_script
         }
-    }
+    };
+    outcome
 
     machine push_comma_joined_samples(
         grow_state: |page_arena|::ArenaGrowOutcome,
@@ -2506,7 +2550,7 @@ public machine build_qualify_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
             true -> move grow_state,
             false -> {
                 let with_separator: |page_arena|::ArenaGrowOutcome = match position > 0u64 {
@@ -2516,7 +2560,8 @@ public machine build_qualify_job_script(
                 let with_item: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_separator, item_slice(samples_list, position));
                 push_comma_joined_samples(move with_item, samples_list, position + 1u64, total)
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_qualify_script(
@@ -2531,7 +2576,7 @@ public machine build_qualify_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as samples_arena_open } ->
                 match push_comma_joined_samples(
@@ -2558,7 +2603,8 @@ public machine build_qualify_job_script(
                         move body_open
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_qualify_body(
@@ -2573,7 +2619,7 @@ public machine build_qualify_job_script(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let script_with_commit_key: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -2617,7 +2663,8 @@ public machine build_qualify_job_script(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2632,7 +2679,7 @@ public machine run_ssh_captured(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    match |page_arena|::text_list_open() {
+    let outcome: |process_runner|::CommandCapture = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::ResourceExhausted },
         |page_arena|::TextListOpenOutcome::Ready { list as argv_open } ->
             match |page_arena|::text_list_open() {
@@ -2671,7 +2718,8 @@ public machine run_ssh_captured(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine run_ssh_with_tool_outcome(
         ssh_tool_outcome: |page_arena|::ArenaOpenOutcome,
@@ -2685,7 +2733,7 @@ public machine run_ssh_captured(
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition move ssh_tool_outcome {
+        let outcome: |process_runner|::CommandCapture = match move ssh_tool_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound },
             |page_arena|::ArenaOpenOutcome::Ready { arena as ssh_tool_arena } -> {
                 let output_capture: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
@@ -2700,7 +2748,8 @@ public machine run_ssh_captured(
                 |page_arena|::arena_close(move ssh_tool_arena);
                 move output_capture
             }
-        }
+        };
+        outcome
     }
 
     machine push_list_item(
@@ -2729,7 +2778,7 @@ public machine run_ssh_command(
     crashes? Trap
     crashes? Abort {
     let capture: |process_runner|::CommandCapture = blocks? run_ssh_captured(host, remote_command, stdin_bytes, timeout_ms);
-    transition capture {
+    let outcome: i32 = match capture {
         |process_runner|::CommandCapture::Failed { kind as _failed_kind } -> {
             |stderr|::ErrorConsole::write("vm: cannot start ssh ");
             |stderr|::ErrorConsole::write_line(host);
@@ -2772,7 +2821,8 @@ public machine run_ssh_command(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_ssh_stream_inherited(
@@ -2785,7 +2835,7 @@ public machine run_ssh_stream_inherited(
     crashes? Trap
     crashes? Abort {
     let ssh_tool_outcome: |page_arena|::ArenaOpenOutcome = blocks? |repository|::discover_tool_path("ssh");
-    transition move ssh_tool_outcome {
+    let outcome: i32 = match move ssh_tool_outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             |stderr|::ErrorConsole::write("vm: cannot start ssh ");
             |stderr|::ErrorConsole::write_line(host);
@@ -2796,7 +2846,8 @@ public machine run_ssh_stream_inherited(
             |page_arena|::arena_close(move ssh_tool_arena);
             code
         }
-    }
+    };
+    outcome
 
     machine spawn_ssh_stream(
         executable: @[u8],
@@ -2825,7 +2876,7 @@ public machine run_ssh_stream_inherited(
             stdout: |console_process|::StreamMode::Inherit,
             stderr: |console_process|::StreamMode::Inherit
         };
-        transition blocks? |console_process|::ConsoleProcessService::spawn(executable, @ssh_arguments[..], ".", @empty_environment[..], stdio) {
+        let outcome: i32 = match blocks? |console_process|::ConsoleProcessService::spawn(executable, @ssh_arguments[..], ".", @empty_environment[..], stdio) {
             |console_process|::SpawnOutcome::Error { kind as _unused_kind } -> {
                 |stderr|::ErrorConsole::write("vm: cannot start ssh ");
                 |stderr|::ErrorConsole::write_line(host);
@@ -2887,7 +2938,8 @@ public machine run_ssh_stream_inherited(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine write_all_stdin(
             writer: @|console_process|::PipeWriter,
@@ -2898,7 +2950,7 @@ public machine run_ssh_stream_inherited(
             terminates?
             requires position <= bytes.length
             reaches none {
-            transition position >= bytes.length {
+            let outcome: bool8 = match position >= bytes.length {
                 true -> true,
                 false ->
                     match blocks? |console_process|::ConsoleProcessService::write_pipe(writer, @bytes[position..bytes.length]) {
@@ -2924,7 +2976,8 @@ public machine run_ssh_stream_inherited(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2953,14 +3006,15 @@ public machine spawn_ssh_piped_session(
     crashes? Trap
     crashes? Abort {
     let ssh_tool_outcome: |page_arena|::ArenaOpenOutcome = blocks? |repository|::discover_tool_path("ssh");
-    transition move ssh_tool_outcome {
+    let selected_outcome: SshSessionOutcome = match move ssh_tool_outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> SshSessionOutcome::Failed { kind: |console_process|::ProcessErrorKind::NotFound },
         |page_arena|::ArenaOpenOutcome::Ready { arena as ssh_tool_arena } -> {
             let outcome: SshSessionOutcome = blocks? spawn_session_with_tool(arena_slice(@ssh_tool_arena), host, remote_command, stdin_bytes);
             |page_arena|::arena_close(move ssh_tool_arena);
             move outcome
         }
-    }
+    };
+    selected_outcome
 
     machine spawn_session_with_tool(
         executable: @[u8],
@@ -2984,7 +3038,7 @@ public machine spawn_ssh_piped_session(
             remote_command
         ];
         let empty_environment: [@[u8]; 0] = [];
-        transition blocks? |console_process|::ConsoleProcessService::spawn(
+        let outcome: SshSessionOutcome = match blocks? |console_process|::ConsoleProcessService::spawn(
                 executable,
                 @ssh_arguments[..],
                 ".",
@@ -3006,7 +3060,8 @@ public machine spawn_ssh_piped_session(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine write_session_stdin(
             writer: @|console_process|::PipeWriter,
@@ -3017,7 +3072,7 @@ public machine spawn_ssh_piped_session(
             terminates?
             requires position <= bytes.length
             reaches none {
-            transition position >= bytes.length {
+            let outcome: bool8 = match position >= bytes.length {
                 true -> true,
                 false ->
                     match blocks? |console_process|::ConsoleProcessService::write_pipe(writer, @bytes[position..bytes.length]) {
@@ -3043,7 +3098,8 @@ public machine spawn_ssh_piped_session(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3066,7 +3122,7 @@ public machine finish_ssh_piped_session(
     } = move session;
     let stdout_open_outcome: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
     let stderr_open_outcome: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
-    transition move stdout_open_outcome {
+    let outcome: |process_runner|::CommandCapture = match move stdout_open_outcome {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             close_optional_arena(move stderr_open_outcome);
             blocks? abort_session_pipes(move process, move stdout_reader, move stderr_reader);
@@ -3123,7 +3179,8 @@ public machine finish_ssh_piped_session(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine abort_session_pipes(
         process: |console_process|::ChildProcess,
@@ -3229,7 +3286,7 @@ public machine finish_ssh_piped_session(
             false -> status_errors[0]
         };
         let done: bool8 = pipe_allocation_failed || (process_exited && !next_stdout_open && !next_stderr_open);
-        transition done {
+        let outcome: |process_runner|::CompletedCapture = match done {
             true -> {
                 let _unused_close_stdout: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stdout_reader);
                 let _unused_close_stderr: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_reader(move stderr_reader);
@@ -3273,7 +3330,8 @@ public machine finish_ssh_piped_session(
                     next_signal_number,
                     next_wait_error
                 )
-        }
+        };
+        outcome
     }
 
     machine poll_session_child(
@@ -3291,7 +3349,7 @@ public machine finish_ssh_piped_session(
         blocks?
         reaches |time_host|::TimeHost
         crashes? Trap {
-        transition status_bools[0] {
+        let outcome: |console_process|::ChildProcess = match status_bools[0] {
             true -> move process,
             false ->
                 match |console_process|::ConsoleProcessService::try_wait(move process) {
@@ -3355,7 +3413,8 @@ public machine finish_ssh_piped_session(
                         |console_process|::ChildProcess { handle: 0u64, job_handle: 0u64 }
                     }
                 }
-        }
+        };
+        outcome
 
         machine noop()
             reaches none {
@@ -3375,7 +3434,7 @@ public machine finish_ssh_piped_session(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !is_open || !|console_process|::pipe_reader_is_open(pipe) {
+        let outcome: |page_arena|::PageArena = match !is_open || !|console_process|::pipe_reader_is_open(pipe) {
             true -> {
                 drain_flags[0] = false;
                 drain_flags[1] = false;
@@ -3383,7 +3442,8 @@ public machine finish_ssh_piped_session(
                 move arena
             },
             false -> blocks? drain_session_loop(pipe, move arena, scratch, child_exited, false, drain_flags)
-        }
+        };
+        outcome
 
         machine drain_session_loop(
             pipe: @|console_process|::PipeReader,
@@ -3431,7 +3491,7 @@ public machine finish_ssh_piped_session(
                     },
                 |console_process|::PipeTransferOutcome::Ok { count as _unused_count } -> false
             };
-            match terminal_probe {
+            let outcome: |page_arena|::PageArena = match terminal_probe {
                 true -> {
                     drain_flags[0] = false;
                     drain_flags[1] = progressed;
@@ -3531,7 +3591,8 @@ public machine finish_ssh_piped_session(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3558,7 +3619,7 @@ public machine push_ssh_session_outcome(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition move session_outcome {
+    let outcome: |page_arena|::ArenaGrowOutcome = match move session_outcome {
         SshSessionOutcome::Failed { kind as _unused_kind } -> push_session_words(move sessions_arena, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 3u64),
         SshSessionOutcome::Ready { session } -> {
             let SshPipedSession {
@@ -3598,7 +3659,8 @@ public machine push_ssh_session_outcome(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine push_session_words(
         arena: |page_arena|::PageArena,
@@ -3660,7 +3722,7 @@ public machine ssh_session_slot_status(
 ) -> u64
     reaches none {
     let bytes: @[u8] = arena_slice(sessions_arena);
-    transition slot_index <= 329406144173384849u64 && bytes.length >= 56u64 {
+    let outcome: u64 = match slot_index <= 329406144173384849u64 && bytes.length >= 56u64 {
         false -> 4u64,
         true -> {
             let base_offset: u64 = slot_index * 56u64;
@@ -3669,7 +3731,8 @@ public machine ssh_session_slot_status(
                 true -> read_word_le_bytes(bytes, base_offset + 48u64)
             }
         }
-    }
+    };
+    outcome
 
     machine read_word_le_bytes(
         bytes: @[u8],
@@ -3692,7 +3755,7 @@ public machine finish_ssh_session_at(
     crashes? Trap
     crashes? Abort {
     let bytes: @[u8] = arena_slice(sessions_arena);
-    transition slot_index <= 329406144173384849u64 && bytes.length >= 56u64 {
+    let outcome: |process_runner|::CommandCapture = match slot_index <= 329406144173384849u64 && bytes.length >= 56u64 {
         false -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::ResourceExhausted },
         true -> {
             let base_offset: u64 = slot_index * 56u64;
@@ -3723,7 +3786,8 @@ public machine finish_ssh_session_at(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_word_le_slice(
         bytes: @[u8],
@@ -3744,7 +3808,7 @@ public machine close_unfinished_ssh_sessions(
     requires slot_index <= slot_count
     terminates by slot_count - slot_index
     reaches none {
-    transition slot_index >= slot_count {
+    match slot_index >= slot_count {
         true -> {},
         false -> {
             let bytes: @[u8] = arena_slice(sessions_arena);
@@ -3780,7 +3844,7 @@ public machine close_unfinished_ssh_sessions(
             };
             blocks? close_unfinished_ssh_sessions(sessions_arena, slot_index + 1u64, slot_count)
         }
-    }
+    };
 
     machine read_word_le_close(
         bytes: @[u8],

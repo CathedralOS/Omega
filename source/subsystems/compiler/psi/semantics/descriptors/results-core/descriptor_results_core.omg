@@ -38,7 +38,7 @@ public machine descriptor_value_access_decl(
     declared_access: u8,
     multiplicity: u8
 ) -> u8 {
-    match multiplicity != MULT_COPYABLE && multiplicity != MULT_AFFINE {
+    let outcome: u8 = match multiplicity != MULT_COPYABLE && multiplicity != MULT_AFFINE {
         true -> ACCESS_NONE,
         false ->
             match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
@@ -62,14 +62,15 @@ public machine descriptor_value_access_decl(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_shared_descriptor_shape(
     shape: u8,
     declared_access: u8
 ) -> bool8 {
-    match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
+    transition shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
         true -> declared_access == ACCESS_NONE || declared_access == ACCESS_SHARED,
         false -> false
     }
@@ -91,8 +92,9 @@ public machine flat_map_lookup(
     byte_length: u64,
     key: u64
 ) -> LookupResult
-    requires byte_length <= rows.length {
-    match byte_length == 0u64 {
+    requires byte_length <= rows.length
+{
+    let outcome: LookupResult = match byte_length == 0u64 {
         true -> LookupResult { found: false, index: 0u64 },
         false -> {
             let first_key: u64 = rows[0u64].key;
@@ -116,7 +118,8 @@ public machine flat_map_lookup(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine flat_map_lookup_loop(
@@ -127,8 +130,9 @@ machine flat_map_lookup_loop(
     span: u64
 ) -> LookupResult
     requires byte_length <= rows.length && lo <= byte_length && span <= byte_length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: LookupResult = match span == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -149,7 +153,8 @@ machine flat_map_lookup_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors in-place last-wins deduplication in `FlatIdMap::from_iter`.
@@ -158,8 +163,9 @@ public machine flat_map_dedup_last_in_place(
     byte_length: u64
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    transition byte_length <= 1u64 {
         true -> byte_length,
         false -> flat_map_dedup_loop(rows, byte_length, 1u64, 0u64)
     }
@@ -175,8 +181,9 @@ machine flat_map_dedup_loop(
     requires read_idx <= byte_length
     requires write_idx < read_idx
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length {
         true -> write_idx + 1u64,
         false -> {
             let current: FlatEntry = rows[read_idx];
@@ -192,7 +199,8 @@ machine flat_map_dedup_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Like Rust's insert_invocation, this accepts a previously validated,
@@ -201,13 +209,14 @@ public machine can_insert_owner(
     existing: @[|calls|::InvocationOwner],
     incoming: |calls|::InvocationOwner
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|calls|::invocation_owner_valid(incoming) -> false,
         existing.length == 0 -> true,
         |calls|::invocation_owner_is_direct(incoming) || |calls|::invocation_owner_is_direct(existing[0]) -> false,
         |calls|::invocation_owner_lt(existing[existing.length - 1], incoming) -> true,
         _ -> absent(existing, incoming, 0, existing.length)
-    }
+    };
+    outcome
 
     machine absent(
         existing: @[|calls|::InvocationOwner],
@@ -216,12 +225,13 @@ public machine can_insert_owner(
         end: u64
     ) -> bool8
         requires start <= end, end <= existing.length
-        terminates by end - start {
-        transition start < end {
+        terminates by end - start
+    {
+        let outcome: bool8 = match start < end {
             false -> true,
             true -> {
                 let middle: u64 = start + (end - start) / 2;
-                transition {
+                match {
                     middle < start || middle >= end -> false,
                     end - (middle + 1) >= end - start || middle - start >= end - start -> false,
                     |calls|::invocation_owner_lt(existing[middle], incoming) -> absent(existing, incoming, middle + 1, end),
@@ -229,7 +239,8 @@ public machine can_insert_owner(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,27 +251,30 @@ public machine validate_step_invocation_owners(
     is_normal_exit: bool8,
     successor_edges: @[u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         owners.length == 0 -> false,
         |calls|::invocation_owner_is_direct(owners[0]) -> owners.length == 1 && |calls|::invocation_owner_valid(owners[0]),
         !valid_cleanups(owners, 0) -> false,
         is_normal_exit -> successor_edges.length == 0 && owners[0].id == owners[owners.length - 1].id,
         ordered_edges(successor_edges, 0, 0) -> match_edges(owners, successor_edges, 0, 0, true),
         _ -> unique_edges(successor_edges, 0) && match_edges(owners, successor_edges, 0, 0, false)
-    }
+    };
+    outcome
 
     machine valid_cleanups(
         owners: @[|calls|::InvocationOwner],
         index: u64
     ) -> bool8
         requires index <= owners.length
-        terminates by owners.length - index {
-        transition {
+        terminates by owners.length - index
+    {
+        let outcome: bool8 = match {
             index == owners.length -> true,
             owners[index].kind != |calls|::OWNER_CLEANUP || !|calls|::invocation_owner_valid(owners[index]) -> false,
             index > 0 && !|calls|::invocation_owner_lt(owners[index - 1], owners[index]) -> false,
             _ -> valid_cleanups(owners, index + 1)
-        }
+        };
+        outcome
     }
 
     machine ordered_edges(
@@ -269,7 +283,8 @@ public machine validate_step_invocation_owners(
         previous: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
+        terminates by edges.length - index
+    {
         transition {
             index == edges.length -> true,
             edges[index] == 0 -> ordered_edges(edges, index + 1, previous),
@@ -283,12 +298,14 @@ public machine validate_step_invocation_owners(
         index: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
-        transition {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match {
             index == edges.length -> true,
             edges[index] != 0 && find_edge(@edges[0..index], 0, edges[index]) < index -> false,
             _ -> unique_edges(edges, index + 1)
-        }
+        };
+        outcome
     }
 
     machine find_edge(
@@ -298,7 +315,8 @@ public machine validate_step_invocation_owners(
     ) -> u64
         requires index <= edges.length
         ensures result <= edges.length
-        terminates by edges.length - index {
+        terminates by edges.length - index
+    {
         transition {
             index == edges.length -> edges.length,
             edges[index] == target -> index,
@@ -316,8 +334,9 @@ public machine validate_step_invocation_owners(
         ordered: bool8
     ) -> bool8
         requires index <= owners.length, cursor <= edges.length
-        terminates by owners.length - index {
-        transition index == owners.length {
+        terminates by owners.length - index
+    {
+        let outcome: bool8 = match index == owners.length {
             true -> true,
             false -> {
                 let target: u64 = owners[index].id;
@@ -325,14 +344,15 @@ public machine validate_step_invocation_owners(
                     true -> advance_sorted_cursor(edges, cursor, target),
                     false -> find_edge(edges, 0, target)
                 };
-                transition {
+                match {
                     found == edges.length -> false,
                     edges[found] != target -> false,
                     ordered -> match_edges(owners, edges, index + 1, found, true),
                     _ -> match_edges(owners, edges, index + 1, 0, false)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -353,7 +373,8 @@ public machine compare_paths(
     length: u64,
     right: @[u64]
 ) -> PathComparison
-    requires start <= pool.length, length <= pool.length - start {
+    requires start <= pool.length, length <= pool.length - start
+{
     compare(@pool[start..start + length], right, 0)
 
     machine compare(
@@ -362,7 +383,8 @@ public machine compare_paths(
         index: u64
     ) -> PathComparison
         requires index <= left.length, index <= right.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             index == left.length && index == right.length -> PathComparison { shared: index, order: 0i8 },
             index == left.length -> PathComparison { shared: index, order: -1i8 },
@@ -399,7 +421,8 @@ public machine match_result_slot_prefix(
         pool: @[u64],
         query: @[u64]
     ) -> LookupResult
-        terminates by slots.length {
+        terminates by slots.length
+    {
         let candidate: SlotCandidate = predecessor(slots, pool, query, 0, slots.length, 0);
         transition {
             candidate.upper == 0 || candidate.upper > slots.length -> LookupResult { .. },
@@ -418,20 +441,21 @@ public machine match_result_slot_prefix(
         shared: u64
     ) -> SlotCandidate
         requires start <= slots.length, count <= slots.length - start
-        terminates by count {
+        terminates by count
+    {
         let half: u64 = count / 2;
-        transition {
+        let outcome: SlotCandidate = match {
             count == 0 -> SlotCandidate { upper: start, shared: shared },
             half >= count || half >= slots.length - start -> SlotCandidate { .. },
             _ -> {
                 let middle: u64 = start + half;
                 let slot_start: u64 = slots[middle].start;
                 let slot_length: u64 = slots[middle].len;
-                transition {
+                match {
                     slot_start > pool.length || slot_length > pool.length - slot_start -> SlotCandidate { .. },
                     _ -> {
                         let comparison: PathComparison = compare_paths(pool, slot_start, slot_length, query);
-                        transition {
+                        match {
                             comparison.order > 0i8 -> predecessor(slots, pool, query, start, half, shared),
                             comparison.order == 0i8 && middle < slots.length -> SlotCandidate { upper: middle + 1, shared: comparison.shared },
                             middle < slots.length && half <= count - 1 -> predecessor(slots, pool, query, middle + 1, count - 1 - half, comparison.shared),
@@ -440,7 +464,8 @@ public machine match_result_slot_prefix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -449,7 +474,7 @@ public machine definition_has_independent_storage(
     def_kind: u8,
     access: u8
 ) -> bool8 {
-    match def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
+    transition def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
         true -> true,
         false -> (def_kind == DEF_PARAMETER || def_kind == DEF_ARRIVAL) && access == ACCESS_OWNED
     }
@@ -462,15 +487,17 @@ machine advance_sorted_cursor(
 ) -> u64
     requires cursor <= sorted_values.length
     ensures result >= cursor && result <= sorted_values.length
-    terminates by sorted_values.length - cursor {
-    match cursor < sorted_values.length {
+    terminates by sorted_values.length - cursor
+{
+    let outcome: u64 = match cursor < sorted_values.length {
         false -> cursor,
         true ->
             match sorted_values[cursor] < target {
                 true -> advance_sorted_cursor(sorted_values, cursor + 1u64, target),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SharedPremise::mentions_any`: O(N + M) sorted two-pointer intersection check.
@@ -489,8 +516,9 @@ machine sorted_intersects_loop(
 ) -> bool8
     requires definition_cursor <= sorted_definitions.length
     requires value_cursor <= sorted_values.length
-    terminates by sorted_definitions.length - definition_cursor {
-    match definition_cursor < sorted_definitions.length {
+    terminates by sorted_definitions.length - definition_cursor
+{
+    let outcome: bool8 = match definition_cursor < sorted_definitions.length {
         false -> false,
         true -> {
             let target: u64 = sorted_definitions[definition_cursor];
@@ -504,7 +532,8 @@ machine sorted_intersects_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `retain_common_memberships` / `retire`: O(N + M) in-place sorted intersection compaction.
@@ -514,7 +543,8 @@ public machine sorted_retain_common_u64(
     incoming: @[u64]
 ) -> u64
     requires retained_len <= retained.length
-    ensures result <= retained_len {
+    ensures result <= retained_len
+{
     sorted_retain_common_loop(retained, retained_len, 0u64, 0u64, incoming, 0u64)
 }
 
@@ -530,8 +560,9 @@ machine sorted_retain_common_loop(
     requires write_cursor <= read_cursor && read_cursor <= retained_len
     requires incoming_cursor <= incoming.length
     ensures result <= retained_len
-    terminates by retained_len - read_cursor {
-    match read_cursor < retained_len {
+    terminates by retained_len - read_cursor
+{
+    let outcome: u64 = match read_cursor < retained_len {
         false -> write_cursor,
         true -> {
             let candidate: u64 = retained[read_cursor];
@@ -548,7 +579,8 @@ machine sorted_retain_common_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -564,10 +596,11 @@ public machine bitset_contains(
     words: @[u64],
     bit_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
-    match word_index < words.length {
+    transition word_index < words.length {
         false -> false,
         true -> (words[word_index] & (1u64 << bit_offset)) != 0u64
     }
@@ -578,10 +611,11 @@ public machine bitset_set(
     words: @mutable [u64],
     bit_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let word_index: u64 = bit_index / 64u64;
     let bit_offset: u64 = bit_index % 64u64;
-    match word_index < words.length {
+    let outcome: bool8 = match word_index < words.length {
         false -> false,
         true -> {
             let mask: u64 = 1u64 << bit_offset;
@@ -594,7 +628,8 @@ public machine bitset_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u64_prefix(
@@ -604,14 +639,15 @@ machine zero_u64_prefix(
 )
     reaches none
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u64;
             zero_u64_prefix(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine forward_csr_is_valid(
@@ -619,8 +655,9 @@ public machine forward_csr_is_valid(
     forward_offsets: @[u64],
     forward_targets: @[u64]
 ) -> bool8
-    reaches none {
-    match node_count < forward_offsets.length && forward_offsets[0u64] == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match node_count < forward_offsets.length && forward_offsets[0u64] == 0u64 {
         false -> false,
         true -> {
             let edge_count: u64 = forward_offsets[node_count];
@@ -629,7 +666,8 @@ public machine forward_csr_is_valid(
                 true -> check_offsets(forward_offsets, node_count, 0u64) && check_targets(forward_targets, edge_count, node_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check_offsets(
         offsets: @[u64],
@@ -638,15 +676,17 @@ public machine forward_csr_is_valid(
     ) -> bool8
         reaches none
         requires node_count < offsets.length && index <= node_count
-        terminates by node_count - index {
-        transition index < node_count {
+        terminates by node_count - index
+    {
+        let outcome: bool8 = match index < node_count {
             false -> true,
             true ->
                 match offsets[index] <= offsets[index + 1u64] {
                     false -> false,
                     true -> check_offsets(offsets, node_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_targets(
@@ -657,15 +697,17 @@ public machine forward_csr_is_valid(
     ) -> bool8
         reaches none
         requires edge_count <= targets.length && edge_id <= edge_count
-        terminates by edge_count - edge_id {
-        transition edge_id < edge_count {
+        terminates by edge_count - edge_id
+    {
+        let outcome: bool8 = match edge_id < edge_count {
             false -> true,
             true ->
                 match targets[edge_id] < node_count {
                     false -> false,
                     true -> check_targets(targets, edge_count, node_count, edge_id + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,8 +722,9 @@ public machine build_incoming_flow_csr(
     cursors: @mutable [u64],
     incoming_edges: @mutable [IncomingEdgeRow]
 ) -> bool8
-    reaches none {
-    match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count < incoming_offsets.length
+    reaches none
+{
+    let outcome: bool8 = match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && node_count < incoming_offsets.length
             && node_count <= cursors.length {
         false -> false,
         true -> {
@@ -696,7 +739,8 @@ public machine build_incoming_flow_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_in_degrees(
         targets: @[u64],
@@ -707,8 +751,9 @@ public machine build_incoming_flow_csr(
     )
         reaches none
         requires edge_count <= targets.length && edge_id <= edge_count && node_count < offsets.length
-        terminates by edge_count - edge_id {
-        transition edge_id < edge_count {
+        terminates by edge_count - edge_id
+    {
+        match edge_id < edge_count {
             false -> {},
             true -> {
                 let destination: u64 = targets[edge_id];
@@ -732,7 +777,7 @@ public machine build_incoming_flow_csr(
                 };
                 count_in_degrees(targets, edge_count, node_count, offsets, edge_id + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_sum_offsets(
@@ -744,8 +789,9 @@ public machine build_incoming_flow_csr(
     )
         reaches none
         requires node_count < offsets.length && node_count <= cursors.length && index <= node_count
-        terminates by node_count - index {
-        transition index < node_count {
+        terminates by node_count - index
+    {
+        match index < node_count {
             false -> {
                 offsets[node_count] = running;
             },
@@ -756,7 +802,7 @@ public machine build_incoming_flow_csr(
                 let next_running: u64 = running +% deg;
                 prefix_sum_offsets(offsets, cursors, node_count, index + 1u64, next_running)
             }
-        }
+        };
     }
 
     machine scatter_edges(
@@ -771,8 +817,9 @@ public machine build_incoming_flow_csr(
     ) -> bool8
         reaches none
         requires edge_start <= edge_id && edge_id <= edge_end && edge_end <= targets.length && node_count <= cursors.length
-        terminates by edge_end - edge_id {
-        transition edge_id < edge_end {
+        terminates by edge_end - edge_id
+    {
+        let outcome: bool8 = match edge_id < edge_end {
             false -> true,
             true -> {
                 let destination: u64 = targets[edge_id];
@@ -795,7 +842,8 @@ public machine build_incoming_flow_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scatter_nodes(
@@ -809,8 +857,9 @@ public machine build_incoming_flow_csr(
     ) -> bool8
         reaches none
         requires node_count < forward_offsets.length && edge_count <= forward_targets.length && node_count <= cursors.length && src_index <= node_count
-        terminates by node_count - src_index {
-        transition src_index < node_count {
+        terminates by node_count - src_index
+    {
+        let outcome: bool8 = match src_index < node_count {
             false -> true,
             true -> {
                 let start: u64 = forward_offsets[src_index];
@@ -824,7 +873,8 @@ public machine build_incoming_flow_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -837,12 +887,13 @@ public machine compute_entry_reachable_mask(
     reachable_mask: @mutable [u64],
     queue: @mutable [u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let needed_words: u64 = match node_count == 0u64 {
         true -> 0u64,
         false -> (node_count - 1u64) / 64u64 + 1u64
     };
-    match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && entry_index < node_count
+    let outcome: bool8 = match node_count < forward_offsets.length && forward_csr_is_valid(node_count, forward_offsets, forward_targets) && entry_index < node_count
             && needed_words <= reachable_mask.length && node_count <= queue.length {
         false -> false,
         true -> {
@@ -851,7 +902,8 @@ public machine compute_entry_reachable_mask(
             queue[0u64] = entry_index;
             bfs(node_count, forward_offsets, forward_targets, reachable_mask, queue, 0u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine expand_edges(
         node_count: u64,
@@ -865,8 +917,9 @@ public machine compute_entry_reachable_mask(
         reaches none
         requires edge_id <= edge_end && edge_end <= targets.length && node_count <= queue.length && tail <= node_count
         ensures result >= tail && result <= node_count
-        terminates by edge_end - edge_id {
-        transition edge_id < edge_end {
+        terminates by edge_end - edge_id
+    {
+        let outcome: u64 = match edge_id < edge_end {
             false -> tail,
             true -> {
                 let destination: u64 = targets[edge_id];
@@ -879,7 +932,8 @@ public machine compute_entry_reachable_mask(
                 };
                 expand_edges(node_count, targets, edge_id + 1u64, edge_end, reachable_mask, queue, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine bfs(
@@ -893,8 +947,9 @@ public machine compute_entry_reachable_mask(
     ) -> bool8
         reaches none
         requires node_count < forward_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
-        terminates by node_count - head {
-        transition head < tail {
+        terminates by node_count - head
+    {
+        let outcome: bool8 = match head < tail {
             false -> true,
             true -> {
                 let source: u64 = queue[head];
@@ -913,7 +968,8 @@ public machine compute_entry_reachable_mask(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -930,7 +986,8 @@ public machine compute_predecessor_edge_mask(
     edge_mask: @mutable [u64],
     queue: @mutable [u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let node_words: u64 = match node_count == 0u64 {
         true -> 0u64,
         false -> (node_count - 1u64) / 64u64 + 1u64
@@ -939,7 +996,7 @@ public machine compute_predecessor_edge_mask(
         true -> 0u64,
         false -> (edge_count - 1u64) / 64u64 + 1u64
     };
-    match node_count < incoming_offsets.length && edge_count <= incoming_edges.length && query_index < node_count && node_words <= visited_mask.length
+    let outcome: bool8 = match node_count < incoming_offsets.length && edge_count <= incoming_edges.length && query_index < node_count && node_words <= visited_mask.length
             && edge_words <= edge_mask.length && node_count <= queue.length {
         false -> false,
         true -> {
@@ -949,7 +1006,8 @@ public machine compute_predecessor_edge_mask(
             queue[0u64] = query_index;
             rev_bfs(node_count, edge_count, incoming_offsets, incoming_edges, visited_mask, edge_mask, queue, 0u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine expand_incoming(
         node_count: u64,
@@ -965,8 +1023,9 @@ public machine compute_predecessor_edge_mask(
         reaches none
         requires position <= end && end <= incoming_edges.length && node_count <= queue.length && tail <= node_count
         ensures result >= tail && result <= node_count
-        terminates by end - position {
-        transition position < end {
+        terminates by end - position
+    {
+        let outcome: u64 = match position < end {
             false -> tail,
             true -> {
                 let row: IncomingEdgeRow = incoming_edges[position];
@@ -985,7 +1044,8 @@ public machine compute_predecessor_edge_mask(
                 };
                 expand_incoming(node_count, edge_count, incoming_edges, position + 1u64, end, visited_mask, edge_mask, queue, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine rev_bfs(
@@ -1001,8 +1061,9 @@ public machine compute_predecessor_edge_mask(
     ) -> bool8
         reaches none
         requires node_count < incoming_offsets.length && node_count <= queue.length && head <= tail && tail <= node_count
-        terminates by node_count - head {
-        transition head < tail {
+        terminates by node_count - head
+    {
+        let outcome: bool8 = match head < tail {
             false -> true,
             true -> {
                 let destination: u64 = queue[head];
@@ -1021,6 +1082,7 @@ public machine compute_predecessor_edge_mask(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

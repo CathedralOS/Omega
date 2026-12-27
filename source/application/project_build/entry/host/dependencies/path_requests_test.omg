@@ -17,7 +17,8 @@ machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -29,13 +30,15 @@ machine check(
 machine allocate_bufs(
 ) -> |requests|::HostBuffers
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |requests|::allocate_host_buffers() {
+    crashes? Trap
+{
+    let outcome: |requests|::HostBuffers = match |requests|::allocate_host_buffers() {
         |requests|::HostBuffersOutcome::Ok { buffers } -> move buffers,
         |requests|::HostBuffersOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine issue(
@@ -45,7 +48,8 @@ machine issue(
     locator: @[u8]
 ) -> u64
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = host.registrations.count;
     let first: u64 = host.used;
     let need_text: u64 = first +| alias.length +| locator.length;
@@ -74,7 +78,8 @@ machine issue(
 public machine test_sibling_and_child_under_held_root()
     satisfies PathRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |requests|::Host;
     mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;
@@ -117,7 +122,8 @@ public machine test_sibling_and_child_under_held_root()
 public machine test_reject_wrong_owner_and_malformed_retained_rows()
     satisfies PathRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |requests|::Host;
     mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 9;
@@ -151,7 +157,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
         index: u64,
         flag: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|registrations|::Registration] = |requests|::issued_mut_slice(bufs);
         check(index < rows.length);
         rows[index].prepared = flag;
@@ -162,7 +169,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
         index: u64,
         src: |requests|::Source
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
         check(index < rows.length);
         rows[index].source = src;
@@ -173,7 +181,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
         index: u64,
         len: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
         check(index < rows.length);
         rows[index].revision.length = len;
@@ -184,7 +193,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
         index: u64,
         len: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|requests|::Dependency] = |requests|::dependencies_mut_slice(bufs);
         check(index < rows.length);
         rows[index].locator.length = len;
@@ -195,7 +205,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
         index: u64,
         value: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let slice: @mutable [u8] = |requests|::text_mut_slice(bufs);
         check(index < slice.length);
         slice[index] = value;
@@ -205,7 +216,8 @@ public machine test_reject_wrong_owner_and_malformed_retained_rows()
 public machine test_parent_traversal_is_bounded_by_held_root()
     satisfies PathRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |requests|::Host;
     mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 11;
@@ -235,7 +247,8 @@ public machine test_parent_traversal_is_bounded_by_held_root()
 public machine test_external_local_selects_the_issued_linux_locator()
     satisfies PathRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |requests|::Host;
     mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;
@@ -278,7 +291,8 @@ public machine test_external_local_selects_the_issued_linux_locator()
 public machine test_external_local_selects_windows_drive_and_extended_locators()
     satisfies PathRequestTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |requests|::Host;
     mutable host_bufs: |requests|::HostBuffers = allocate_bufs();
     host.registrations.owner.activation_id = 7;

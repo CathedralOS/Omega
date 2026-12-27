@@ -64,18 +64,21 @@ public data RewriteTransactionState [copy] {
 public machine is_control_or_delimiter_byte(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
 public machine validate_manifest_target_path(
     target_path: @[u8]
 ) -> u8
-    reaches none {
-    transition target_path.length == 0u64 || !|st|::is_valid_utf8_range(target_path, 0u64, target_path.length) {
+    reaches none
+{
+    let outcome: u8 = match target_path.length == 0u64 || !|st|::is_valid_utf8_range(target_path, 0u64, target_path.length) {
         true -> TXN_ERR_INVALID_TARGET_PATH,
         _ -> scan_target_byte(target_path, 0u64)
-    }
+    };
+    outcome
 
     machine scan_target_byte(
         target_path: @[u8],
@@ -83,36 +86,40 @@ public machine validate_manifest_target_path(
     ) -> u8
         requires byte_index <= target_path.length
         reaches none
-        terminates by target_path.length - byte_index {
-        transition byte_index < target_path.length {
+        terminates by target_path.length - byte_index
+    {
+        let outcome: u8 = match byte_index < target_path.length {
             true -> {
-                transition is_control_or_delimiter_byte(target_path[byte_index]) {
+                match is_control_or_delimiter_byte(target_path[byte_index]) {
                     true -> TXN_ERR_INVALID_TARGET_PATH,
                     _ -> scan_target_byte(target_path, byte_index + 1u64)
                 }
             },
             _ -> TXN_OK
-        }
+        };
+        outcome
     }
 }
 
 public machine validate_backup_name(
     backup_name: @[u8]
 ) -> bool8
-    reaches none {
-    transition backup_name.length == 0u64 || !|st|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
+    reaches none
+{
+    let outcome: bool8 = match backup_name.length == 0u64 || !|st|::is_valid_utf8_range(backup_name, 0u64, backup_name.length) {
         true -> false,
         _ -> {
             let is_single_dot: bool8 = match backup_name.length == 1u64 {
                 true -> backup_name[0u64] == 46u8,
                 false -> false
             };
-            transition is_single_dot {
+            match is_single_dot {
                 true -> false,
                 _ -> scan_backup_byte(backup_name, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_backup_byte(
         backup_name: @[u8],
@@ -121,19 +128,21 @@ public machine validate_backup_name(
     ) -> bool8
         requires byte_index <= backup_name.length
         reaches none
-        terminates by backup_name.length - byte_index {
-        transition byte_index < backup_name.length {
+        terminates by backup_name.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < backup_name.length {
             true -> {
                 let current_byte: u8 = backup_name[byte_index];
                 let forbidden_byte: bool8 = is_control_or_delimiter_byte(current_byte) || current_byte == 47u8 || current_byte == 92u8;
                 let double_dot: bool8 = previous_was_dot && current_byte == 46u8;
-                transition forbidden_byte || double_dot {
+                match forbidden_byte || double_dot {
                     true -> false,
                     _ -> scan_backup_byte(backup_name, byte_index + 1u64, current_byte == 46u8)
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -141,7 +150,8 @@ public machine verify_no_concurrent_edit(
     current_bytes: @[u8],
     original_bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |st|::source_bytes_eq(
         current_bytes,
         |st|::SourceByteRange { start: 0u64, end: current_bytes.length },
@@ -157,7 +167,7 @@ public machine matches_original_chunk(
     offset: u64,
     chunk: @[u8]
 ) -> bool8 {
-    match {
+    transition {
         offset > original.length -> false,
         chunk.length == 0u64 -> offset == original.length,
         chunk.length <= original.length - offset -> verify_no_concurrent_edit(chunk, @original[offset..offset + chunk.length]),
@@ -168,7 +178,8 @@ public machine matches_original_chunk(
 machine ascii_decimal_digit(
     value: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     (48u64 + (value % 10u64)) as u8
 }
 
@@ -178,14 +189,15 @@ public machine format_backup_name(
     output: @mutable [u8],
     write_offset: u64
 ) -> ManifestWriteResult
-    reaches none {
-    transition backup_index > MAX_BACKUP_INDEX {
+    reaches none
+{
+    let outcome: ManifestWriteResult = match backup_index > MAX_BACKUP_INDEX {
         true -> ManifestWriteResult {
                 status: TXN_ERR_BACKUP_INDEX_RANGE,
                 next_offset: write_offset
             },
         _ -> {
-            transition output.length >= BACKUP_NAME_LENGTH && write_offset <= output.length - BACKUP_NAME_LENGTH {
+            match output.length >= BACKUP_NAME_LENGTH && write_offset <= output.length - BACKUP_NAME_LENGTH {
                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                 true -> {
                     output[write_offset] = BACKUP_PREFIX[0u64];
@@ -213,7 +225,8 @@ public machine format_backup_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Appends one `backup_NNNNNN.orig\t<target_path>\n` line to `output`.
@@ -223,33 +236,34 @@ public machine append_manifest_entry(
     output: @mutable [u8],
     write_offset: u64
 ) -> ManifestWriteResult
-    reaches none {
+    reaches none
+{
     let path_status: u8 = validate_manifest_target_path(target_path);
-    transition path_status != TXN_OK {
+    let outcome: ManifestWriteResult = match path_status != TXN_OK {
         true -> ManifestWriteResult { status: path_status, next_offset: write_offset },
         _ -> {
-            transition backup_index > MAX_BACKUP_INDEX {
+            match backup_index > MAX_BACKUP_INDEX {
                 true -> ManifestWriteResult {
                         status: TXN_ERR_BACKUP_INDEX_RANGE,
                         next_offset: write_offset
                     },
                 _ -> {
-                    transition output.length >= 20u64 && write_offset <= output.length - 20u64 {
+                    match output.length >= 20u64 && write_offset <= output.length - 20u64 {
                         false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                         true -> {
                             let tab_offset: u64 = write_offset + BACKUP_NAME_LENGTH;
                             let target_offset: u64 = tab_offset + 1u64;
-                            transition target_path.length < output.length && target_offset < output.length - target_path.length {
+                            match target_path.length < output.length && target_offset < output.length - target_path.length {
                                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                                 true -> {
                                     let name_result: ManifestWriteResult = format_backup_name(backup_index, output, write_offset);
-                                    transition name_result.status != TXN_OK {
+                                    match name_result.status != TXN_OK {
                                         true -> name_result,
                                         _ -> {
                                             output[tab_offset] = 9u8;
                                             let written: |cb|::WriteResult = |cb|::write_bytes(output, target_offset, target_path);
                                             let newline_offset: u64 = written.next_pos;
-                                            transition written.ok && newline_offset < output.length {
+                                            match written.ok && newline_offset < output.length {
                                                 false -> ManifestWriteResult { status: TXN_ERR_CAPACITY_EXCEEDED, next_offset: write_offset },
                                                 true -> {
                                                     output[newline_offset] = 10u8;
@@ -265,7 +279,8 @@ public machine append_manifest_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_delimiter(
@@ -276,7 +291,8 @@ machine find_delimiter(
     requires cursor <= bytes.length
     ensures result >= cursor && result <= bytes.length
     reaches none
-    terminates by bytes.length - cursor {
+    terminates by bytes.length - cursor
+{
     transition {
         cursor == bytes.length -> cursor,
         bytes[cursor] == delimiter -> cursor,
@@ -293,20 +309,22 @@ machine manifest_has_duplicate_entry(
 ) -> bool8
     requires entry_index <= entries.length
     reaches none
-    terminates by entries.length - entry_index {
-    transition entry_index == entries.length {
+    terminates by entries.length - entry_index
+{
+    let outcome: bool8 = match entry_index == entries.length {
         true -> false,
         false -> {
             let row: ManifestEntryRow = entries[entry_index];
             let existing_backup: |st|::SourceByteRange = |st|::SourceByteRange { start: row.backup_start, end: row.backup_end };
             let existing_target: |st|::SourceByteRange = |st|::SourceByteRange { start: row.target_start, end: row.target_end };
-            transition {
+            match {
                 |st|::source_bytes_eq(manifest_bytes, existing_backup, manifest_bytes, backup) -> true,
                 |st|::source_bytes_eq(manifest_bytes, existing_target, manifest_bytes, target) -> true,
                 _ -> manifest_has_duplicate_entry(manifest_bytes, entries, entry_index + 1, backup, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_manifest_entry(
@@ -319,9 +337,10 @@ machine parse_manifest_entry(
     requires line_start <= line_end && line_end <= manifest_bytes.length
     requires entry_count <= out_entries.length
     ensures result != TXN_OK || entry_count < out_entries.length
-    reaches none {
+    reaches none
+{
     let tab: u64 = find_delimiter(@manifest_bytes[0u64..line_end], line_start, 9);
-    transition {
+    let outcome: u8 = match {
         tab == line_end -> TXN_ERR_CORRUPT_MANIFEST,
         !validate_backup_name(@manifest_bytes[line_start..tab]) -> TXN_ERR_CORRUPT_MANIFEST,
         validate_manifest_target_path(@manifest_bytes[tab + 1..line_end]) != TXN_OK -> TXN_ERR_CORRUPT_MANIFEST,
@@ -329,7 +348,7 @@ machine parse_manifest_entry(
         _ -> {
             let backup: |st|::SourceByteRange = |st|::SourceByteRange { start: line_start, end: tab };
             let target: |st|::SourceByteRange = |st|::SourceByteRange { start: tab + 1, end: line_end };
-            transition manifest_has_duplicate_entry(manifest_bytes, @out_entries[0u64..entry_count], 0, backup, target) {
+            match manifest_has_duplicate_entry(manifest_bytes, @out_entries[0u64..entry_count], 0, backup, target) {
                 true -> TXN_ERR_CORRUPT_MANIFEST,
                 false -> {
                     out_entries[entry_count] = ManifestEntryRow {
@@ -342,7 +361,8 @@ machine parse_manifest_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Rows borrow offsets into the manifest. Only TXN_OK authorizes recovery.
@@ -351,7 +371,8 @@ public machine parse_manifest_entries_slice(
     manifest_bytes: @[u8],
     out_entries: @mutable [ManifestEntryRow]
 ) -> ManifestParseSliceResult
-    reaches none {
+    reaches none
+{
     parse_lines_from(manifest_bytes, 0, out_entries, 0)
 
     machine parse_lines_from(
@@ -363,8 +384,9 @@ public machine parse_manifest_entries_slice(
         requires line_start <= manifest_bytes.length
         requires entry_count <= out_entries.length
         reaches none
-        terminates by manifest_bytes.length - line_start {
-        transition line_start == manifest_bytes.length {
+        terminates by manifest_bytes.length - line_start
+    {
+        let outcome: ManifestParseSliceResult = match line_start == manifest_bytes.length {
             true -> {
                 let status: u8 = match entry_count == 0 {
                     true -> TXN_ERR_CORRUPT_MANIFEST,
@@ -383,18 +405,19 @@ public machine parse_manifest_entries_slice(
                     true -> newline + 1,
                     false -> newline
                 };
-                transition line_start == line_end {
+                match line_start == line_end {
                     true -> parse_lines_from(manifest_bytes, next_line, out_entries, entry_count),
                     false -> {
                         let status: u8 = parse_manifest_entry(manifest_bytes, line_start, line_end, out_entries, entry_count);
-                        transition status == TXN_OK {
+                        match status == TXN_OK {
                             true -> parse_lines_from(manifest_bytes, next_line, out_entries, entry_count + 1),
                             false -> ManifestParseSliceResult { status: status, entry_count: entry_count }
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -407,33 +430,34 @@ public machine transaction_begin_commit(
     all_originals_match: bool8,
     file_count: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     state.total_files = file_count;
     state.staged_backups = 0u64;
     state.applied_writes = 0u64;
     state.restored_files = 0u64;
-    transition file_count == 0u64 {
+    let outcome: u8 = match file_count == 0u64 {
         true -> {
             state.phase = PHASE_COMMITTED;
             state.journal_exists = pending_journal_exists;
             TXN_OK
         },
         _ -> {
-            transition pending_journal_exists {
+            match pending_journal_exists {
                 true -> {
                     state.phase = PHASE_RECOVERY_RETAINED;
                     state.journal_exists = true;
                     TXN_ERR_PENDING_JOURNAL
                 },
                 _ -> {
-                    transition all_paths_valid {
+                    match all_paths_valid {
                         false -> {
                             state.phase = PHASE_IDLE;
                             state.journal_exists = false;
                             TXN_ERR_INVALID_TARGET_PATH
                         },
                         true -> {
-                            transition all_originals_match {
+                            match all_originals_match {
                                 false -> {
                                     state.phase = PHASE_IDLE;
                                     state.journal_exists = false;
@@ -450,7 +474,8 @@ public machine transaction_begin_commit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine transaction_finish_staging(
@@ -458,11 +483,12 @@ public machine transaction_finish_staging(
     staged_count: u64,
     manifest_synced: bool8
 ) -> u8
-    reaches none {
-    transition state.phase != PHASE_STAGING_BACKUPS {
+    reaches none
+{
+    let outcome: u8 = match state.phase != PHASE_STAGING_BACKUPS {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
-            transition state.journal_exists && manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
+            match state.journal_exists && manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
                 false -> {
                     state.phase = PHASE_IDLE;
                     state.journal_exists = false;
@@ -475,7 +501,8 @@ public machine transaction_finish_staging(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine transaction_apply_write_step(
@@ -483,16 +510,17 @@ public machine transaction_apply_write_step(
     write_succeeded: bool8,
     rollback_succeeded: bool8
 ) -> u8
-    reaches none {
-    transition state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files
+    reaches none
+{
+    let outcome: u8 = match state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files
             || state.applied_writes >= state.total_files {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
-            transition write_succeeded {
+            match write_succeeded {
                 true -> {
                     let next_applied: u64 = state.applied_writes + 1u64;
                     state.applied_writes = next_applied;
-                    transition next_applied == state.total_files {
+                    match next_applied == state.total_files {
                         true -> {
                             state.phase = PHASE_COMMITTED;
                             state.journal_exists = false;
@@ -502,7 +530,7 @@ public machine transaction_apply_write_step(
                     }
                 },
                 false -> {
-                    transition rollback_succeeded {
+                    match rollback_succeeded {
                         true -> {
                             state.restored_files = state.staged_backups;
                             state.phase = PHASE_ROLLED_BACK;
@@ -518,5 +546,6 @@ public machine transaction_apply_write_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }

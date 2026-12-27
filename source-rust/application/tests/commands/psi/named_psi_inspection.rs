@@ -1084,12 +1084,13 @@ use {system}/firmware/platforms/uefi/x86_64/integrity.omg as integrity;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices invokes |firmware|::UefiStorageEntry {
-        match |integrity|::validate_system_table(system_table, 0x00020000u32)
+        let outcome: |firmware|::EfiStatus = match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
             true -> |firmware|::EfiStatus { code: 0x8000000000000006 },
             false -> |firmware|::EfiStatus { code: 0x8000000000000002 },
-        }
+        };
+        outcome
     }
 }
 machine semantic_entry(image: |firmware|::UefiRootRegion, storage: |firmware|::UefiRootRegion)

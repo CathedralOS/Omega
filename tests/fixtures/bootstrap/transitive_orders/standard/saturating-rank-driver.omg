@@ -27,8 +27,9 @@ machine main() -> u8 {
     let names: [u8; 4] = [65u8, 66u8, 65u8, 67u8];
     let a: Span = Span { target_start: 0, target_len: 2 };
     let b: Span = Span { target_start: 2, target_len: 2 };
-    transition compare(@names[..], a, b, 0) == 1 && compare(@names[..], a, b, 3) == 1 {
+    let outcome: u8 = match compare(@names[..], a, b, 0) == 1 && compare(@names[..], a, b, 3) == 1 {
         true -> 42,
         _ -> 0
-    }
+    };
+    outcome
 }

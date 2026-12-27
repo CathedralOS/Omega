@@ -145,16 +145,17 @@ machine ranges_overlap_u64(
     second_start: u64,
     second_len: u64
 ) -> bool8 {
-    transition first_len == 0u64 || second_len == 0u64 {
+    let outcome: bool8 = match first_len == 0u64 || second_len == 0u64 {
         true -> false,
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
-            transition first_start <= max_u64 - first_len && second_start <= max_u64 - second_len {
+            match first_start <= max_u64 - first_len && second_start <= max_u64 - second_len {
                 false -> true,
                 true -> first_start < second_start + second_len && second_start < first_start + first_len
             }
         }
-    }
+    };
+    outcome
 }
 
 machine address_in_range(
@@ -171,7 +172,7 @@ public machine verify_elf64_image(
     image: @[u8],
     image_len: u64
 ) -> ObjVerifyResult {
-    transition image_len >= 64u64 && image_len <= image.length {
+    let outcome: ObjVerifyResult = match image_len >= 64u64 && image_len <= image.length {
         false -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_HEADER),
         true -> {
             let magic_ok: bool8 = read_u8(image, image_len, 0u64) == 127u8 && read_u8(image, image_len, 1u64) == 69u8 && read_u8(image, image_len, 2u64) == 76u8
@@ -194,12 +195,13 @@ public machine verify_elf64_image(
                 image_len
             );
             let initial_entry_covered: bool8 = e_type == 3u16 && entry_addr == 0u64;
-            transition magic_ok && class_ok && data_ok && version_ok && type_ok && arch_ok && table_ok {
+            match magic_ok && class_ok && data_ok && version_ok && type_ok && arch_ok && table_ok {
                 false -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_HEADER),
                 true -> scan_elf_phdrs(image, image_len, phoff, phentsize, phnum, table_bytes, entry_addr, machine_arch, 0u64, 0u32, initial_entry_covered)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_elf_phdrs(
         image: @[u8],
@@ -215,10 +217,11 @@ public machine verify_elf64_image(
         entry_covered: bool8
     ) -> ObjVerifyResult
         requires index <= phnum
-        terminates by phnum - index {
-        transition index < phnum {
+        terminates by phnum - index
+    {
+        let outcome: ObjVerifyResult = match index < phnum {
             false -> {
-                transition load_count > 0u32 && entry_covered {
+                match load_count > 0u32 && entry_covered {
                     true -> verify_ok(OBJ_FORMAT_ELF64, machine_arch as u32, load_count, entry_addr),
                     false -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_ENTRY_INVALID)
                 }
@@ -226,7 +229,7 @@ public machine verify_elf64_image(
             true -> {
                 let row_offset: u64 = phoff +| (index *| phentsize);
                 let p_type: u32 = read_u32_le(image, limit, row_offset);
-                transition p_type == 1u32 {
+                match p_type == 1u32 {
                     false ->
                         scan_elf_phdrs(image, limit, phoff, phentsize, phnum, table_bytes, entry_addr, machine_arch, index + 1u64, load_count, entry_covered),
                     true -> {
@@ -243,7 +246,7 @@ public machine verify_elf64_image(
                             18446744073709551615u64
                         );
                         let align_ok: bool8 = p_align <= 1u64 || (is_power_of_two_u64(p_align) && (p_offset % p_align) == (p_vaddr % p_align));
-                        transition {
+                        match {
                             is_wx -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_WX_VIOLATION),
                             !bounds_ok -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_SECTION_BOUNDS),
                             !align_ok -> verify_fail(OBJ_FORMAT_ELF64, OBJ_ERR_ALIGNMENT),
@@ -278,7 +281,8 @@ public machine verify_elf64_image(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine elf_overlaps_prior(
@@ -294,8 +298,9 @@ public machine verify_elf64_image(
         prior_index: u64
     ) -> bool8
         requires prior_index <= current_index
-        terminates by current_index - prior_index {
-        transition prior_index < current_index {
+        terminates by current_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < current_index {
             false -> false,
             true -> {
                 let row_offset: u64 = phoff +| (prior_index *| phentsize);
@@ -310,12 +315,13 @@ public machine verify_elf64_image(
                         ranges_overlap_u64(cur_vaddr, cur_memsz, prev_vaddr, prev_memsz) || ranges_overlap_u64(cur_offset, cur_filesz, prev_offset, prev_filesz)
                     }
                 };
-                transition overlapped {
+                match overlapped {
                     true -> true,
                     false -> elf_overlaps_prior(image, limit, phoff, phentsize, current_index, cur_vaddr, cur_memsz, cur_offset, cur_filesz, prior_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -325,12 +331,12 @@ public machine verify_pe64_image(
     image: @[u8],
     image_len: u64
 ) -> ObjVerifyResult {
-    transition image_len >= 256u64 && image_len <= image.length {
+    let outcome: ObjVerifyResult = match image_len >= 256u64 && image_len <= image.length {
         false -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_HEADER),
         true -> {
             let mz_ok: bool8 = read_u8(image, image_len, 0u64) == 77u8 && read_u8(image, image_len, 1u64) == 90u8;
             let pe_offset: u64 = read_u32_le(image, image_len, 60u64) as u64;
-            transition mz_ok && pe_offset >= 64u64 && range_fits_u64(pe_offset, 24u64, image_len) {
+            match mz_ok && pe_offset >= 64u64 && range_fits_u64(pe_offset, 24u64, image_len) {
                 false -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_HEADER),
                 true -> {
                     let sig_ok: bool8 = read_u8(image, image_len, pe_offset) == 80u8 && read_u8(image, image_len, pe_offset +| 1u64) == 69u8 && read_u8(
@@ -360,7 +366,7 @@ public machine verify_pe64_image(
                         image_len
                     ) && headers_size <= image_len && headers_size <= size_of_image && sec_table_offset +| sec_table_bytes <= headers_size;
                     let initial_entry_covered: bool8 = (coff_chars & 8192u16) != 0u16 && entry_rva == 0u64;
-                    transition sig_ok && arch_ok && opt_ok && opt_magic_ok && align_ok && table_ok {
+                    match sig_ok && arch_ok && opt_ok && opt_magic_ok && align_ok && table_ok {
                         false -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_HEADER),
                         true ->
                             scan_pe_sections(
@@ -381,7 +387,8 @@ public machine verify_pe64_image(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_pe_sections(
         image: @[u8],
@@ -398,10 +405,11 @@ public machine verify_pe64_image(
         entry_covered: bool8
     ) -> ObjVerifyResult
         requires index <= section_count && section_count <= 65535u64 && section_align > 0u64 && file_align > 0u64
-        terminates by section_count - index {
-        transition index < section_count {
+        terminates by section_count - index
+    {
+        let outcome: ObjVerifyResult = match index < section_count {
             false -> {
-                transition entry_covered {
+                match entry_covered {
                     true -> verify_ok(OBJ_FORMAT_PE64, machine_arch as u32, section_count as u32, entry_rva),
                     false -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_ENTRY_INVALID)
                 }
@@ -423,7 +431,7 @@ public machine verify_pe64_image(
                 let bounds_ok: bool8 = virt_addr >= headers_size && range_fits_u64(virt_addr, span_len, size_of_image) && (raw_size == 0u64 || (raw_ptr >= headers_size
                     && range_fits_u64(raw_ptr, raw_size, limit)));
                 let align_ok: bool8 = (virt_addr % section_align) == 0u64 && (raw_size == 0u64 || ((raw_ptr % file_align) == 0u64 && (raw_size % file_align) == 0u64));
-                transition {
+                match {
                     is_exec && is_write -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_WX_VIOLATION),
                     !bounds_ok -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_SECTION_BOUNDS),
                     !align_ok -> verify_fail(OBJ_FORMAT_PE64, OBJ_ERR_ALIGNMENT),
@@ -452,7 +460,8 @@ public machine verify_pe64_image(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pe_overlaps_prior(
@@ -467,8 +476,9 @@ public machine verify_pe64_image(
         prior_index: u64
     ) -> bool8
         requires prior_index <= current_index
-        terminates by current_index - prior_index {
-        transition prior_index < current_index {
+        terminates by current_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < current_index {
             false -> false,
             true -> {
                 let row_offset: u64 = table_offset +| (prior_index *| 40u64);
@@ -481,12 +491,13 @@ public machine verify_pe64_image(
                     false -> prev_rlen
                 };
                 let overlapped: bool8 = ranges_overlap_u64(cur_va, cur_vlen, prev_va, prev_vlen) || ranges_overlap_u64(cur_raw, cur_rlen, prev_raw, prev_rlen);
-                transition overlapped {
+                match overlapped {
                     true -> true,
                     false -> pe_overlaps_prior(image, limit, table_offset, current_index, cur_va, cur_vlen, cur_raw, cur_rlen, prior_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -496,7 +507,7 @@ public machine verify_macho64_image(
     image: @[u8],
     image_len: u64
 ) -> ObjVerifyResult {
-    transition image_len >= 32u64 && image_len <= image.length {
+    let outcome: ObjVerifyResult = match image_len >= 32u64 && image_len <= image.length {
         false -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
         true -> {
             // MH_MAGIC_64 = 0xFEEDFACF (4277009103)
@@ -509,12 +520,13 @@ public machine verify_macho64_image(
             let sizeofcmds: u64 = read_u32_le(image, image_len, 20u64) as u64;
             let cmds_end: u64 = 32u64 +| sizeofcmds;
             let cmds_ok: bool8 = ncmds > 0u64 && range_fits_u64(32u64, sizeofcmds, image_len);
-            transition magic_ok && cpu_ok && type_ok && cmds_ok {
+            match magic_ok && cpu_ok && type_ok && cmds_ok {
                 false -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                 true -> scan_macho_cmds(image, image_len, cmds_end, ncmds, cpu_type, filetype, 32u64, 0u64, 0u32, false, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 
     machine macho_sections_in_bounds(
         image: @[u8],
@@ -528,8 +540,9 @@ public machine verify_macho64_image(
         sect_idx: u64
     ) -> bool8
         requires sect_idx <= nsects
-        terminates by nsects - sect_idx {
-        transition sect_idx < nsects {
+        terminates by nsects - sect_idx
+    {
+        let outcome: bool8 = match sect_idx < nsects {
             false -> true,
             true -> {
                 let sect: u64 = sect_base +| (sect_idx *| 80u64);
@@ -540,12 +553,13 @@ public machine verify_macho64_image(
                 let is_zerofill: bool8 = (sect_flags & 255u32) == 1u32;
                 let vm_ok: bool8 = sect_addr >= vmaddr && range_fits_u64(sect_addr - vmaddr, sect_size, vmsize);
                 let file_ok: bool8 = is_zerofill || sect_size == 0u64 || (sect_offset >= fileoff && range_fits_u64(sect_offset - fileoff, sect_size, filesize));
-                transition vm_ok && file_ok {
+                match vm_ok && file_ok {
                     false -> false,
                     true -> macho_sections_in_bounds(image, limit, sect_base, nsects, vmaddr, vmsize, fileoff, filesize, sect_idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_macho_cmds(
@@ -563,13 +577,14 @@ public machine verify_macho64_image(
         has_codesig: bool8
     ) -> ObjVerifyResult
         requires index <= ncmds
-        terminates by ncmds - index {
-        transition index < ncmds {
+        terminates by ncmds - index
+    {
+        let outcome: ObjVerifyResult = match index < ncmds {
             false -> {
                 let entry_present_ok: bool8 = filetype != 2u32 || has_entry;
                 let entry_ok: bool8 = entry_present_ok && (!has_entry || macho_entry_in_exec_segment(image, limit, cmds_end, ncmds, entry_off, 32u64, 0u64));
                 let sig_required_ok: bool8 = cpu_type != MACHO_CPU_ARM64 || has_codesig;
-                transition {
+                match {
                     seg_count == 0u32 || cursor != cmds_end -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                     !entry_ok -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_ENTRY_INVALID),
                     !sig_required_ok -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_CODE_SIGNATURE),
@@ -577,19 +592,19 @@ public machine verify_macho64_image(
                 }
             },
             true -> {
-                transition range_fits_u64(cursor, 8u64, cmds_end) {
+                match range_fits_u64(cursor, 8u64, cmds_end) {
                     false -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                     true -> {
                         let cmd: u32 = read_u32_le(image, limit, cursor);
                         let cmdsize: u64 = read_u32_le(image, limit, cursor +| 4u64) as u64;
-                        transition cmdsize < 8u64 || (cmdsize % 8u64) != 0u64 || !range_fits_u64(cursor, cmdsize, cmds_end) {
+                        match cmdsize < 8u64 || (cmdsize % 8u64) != 0u64 || !range_fits_u64(cursor, cmdsize, cmds_end) {
                             true -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                             false -> {
                                 let next_cursor: u64 = cursor +| cmdsize;
-                                transition {
+                                match {
                                     // LC_SEGMENT_64 = 0x19 (25)
                                     cmd == 25u32 -> {
-                                        transition cmdsize < 72u64 {
+                                        match cmdsize < 72u64 {
                                             true -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                                             false -> {
                                                 let vmaddr: u64 = read_u64_le(image, limit, cursor +| 24u64);
@@ -604,7 +619,7 @@ public machine verify_macho64_image(
                                                 let bounds_ok: bool8 = filesize <= vmsize && (filesize == 0u64 || range_fits_u64(fileoff, filesize, limit))
                                                     && range_fits_u64(vmaddr, vmsize, 18446744073709551615u64);
                                                 let sects_size_ok: bool8 = nsects <= 53687091u64 && (72u64 + nsects * 80u64) == cmdsize;
-                                                transition {
+                                                match {
                                                     is_wx -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_WX_VIOLATION),
                                                     !prot_valid -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_HEADER),
                                                     !bounds_ok -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_SECTION_BOUNDS),
@@ -634,7 +649,7 @@ public machine verify_macho64_image(
                                     },
                                     // LC_MAIN = 0x8000_0028 (2147483688)
                                     cmd == 2147483688u32 -> {
-                                        transition cmdsize < 24u64 || has_entry {
+                                        match cmdsize < 24u64 || has_entry {
                                             true -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_ENTRY_INVALID),
                                             false -> {
                                                 let found_entry: u64 = read_u64_le(image, limit, cursor +| 8u64);
@@ -657,7 +672,7 @@ public machine verify_macho64_image(
                                     },
                                     // LC_CODE_SIGNATURE = 0x1D (29)
                                     cmd == 29u32 -> {
-                                        transition cmdsize < 16u64 || has_codesig {
+                                        match cmdsize < 16u64 || has_codesig {
                                             true -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_CODE_SIGNATURE),
                                             false -> {
                                                 let dataoff: u64 = read_u32_le(image, limit, cursor +| 8u64) as u64;
@@ -675,7 +690,7 @@ public machine verify_macho64_image(
                                                     sb_count,
                                                     0u64
                                                 );
-                                                transition sig_ok {
+                                                match sig_ok {
                                                     false -> verify_fail(OBJ_FORMAT_MACHO64, OBJ_ERR_CODE_SIGNATURE),
                                                     true ->
                                                         scan_macho_cmds(
@@ -717,7 +732,8 @@ public machine verify_macho64_image(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine macho_overlaps_prior(
@@ -733,8 +749,9 @@ public machine verify_macho64_image(
         prior_index: u64
     ) -> bool8
         requires prior_index <= current_index
-        terminates by current_index - prior_index {
-        transition prior_index < current_index && range_fits_u64(cursor, 8u64, cmds_end) {
+        terminates by current_index - prior_index
+    {
+        let outcome: bool8 = match prior_index < current_index && range_fits_u64(cursor, 8u64, cmds_end) {
             false -> false,
             true -> {
                 let cmd: u32 = read_u32_le(image, limit, cursor);
@@ -754,7 +771,7 @@ public machine verify_macho64_image(
                         )
                     }
                 };
-                transition overlapped {
+                match overlapped {
                     true -> true,
                     false ->
                         macho_overlaps_prior(
@@ -771,7 +788,8 @@ public machine verify_macho64_image(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine macho_superblob_entries_valid(
@@ -783,8 +801,9 @@ public machine verify_macho64_image(
         entry_index: u64
     ) -> bool8
         requires entry_index <= sb_count
-        terminates by sb_count - entry_index {
-        transition entry_index < sb_count {
+        terminates by sb_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < sb_count {
             false -> true,
             true -> {
                 let index_end: u64 = 12u64 +| (sb_count *| 8u64);
@@ -796,12 +815,13 @@ public machine verify_macho64_image(
                     blob_len,
                     sb_len
                 );
-                transition entry_ok {
+                match entry_ok {
                     false -> false,
                     true -> macho_superblob_entries_valid(image, limit, dataoff, sb_len, sb_count, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine macho_entry_in_exec_segment(
@@ -814,8 +834,9 @@ public machine verify_macho64_image(
         index: u64
     ) -> bool8
         requires index <= ncmds
-        terminates by ncmds - index {
-        transition entry_off >= cmds_end && index < ncmds && range_fits_u64(cursor, 8u64, cmds_end) {
+        terminates by ncmds - index
+    {
+        let outcome: bool8 = match entry_off >= cmds_end && index < ncmds && range_fits_u64(cursor, 8u64, cmds_end) {
             false -> false,
             true -> {
                 let cmd: u32 = read_u32_le(image, limit, cursor);
@@ -829,12 +850,13 @@ public machine verify_macho64_image(
                         (initprot & 4u32) != 0u32 && address_in_range(entry_off, fileoff, filesize)
                     }
                 };
-                transition matched {
+                match matched {
                     true -> true,
                     false -> macho_entry_in_exec_segment(image, limit, cmds_end, ncmds, entry_off, cursor +| cmdsize, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -843,7 +865,7 @@ public machine verify_binary_image(
     image: @[u8],
     image_len: u64
 ) -> ObjVerifyResult {
-    transition image_len >= 4u64 && image_len <= image.length {
+    let outcome: ObjVerifyResult = match image_len >= 4u64 && image_len <= image.length {
         false -> verify_fail(OBJ_FORMAT_UNKNOWN, OBJ_ERR_HEADER),
         true -> {
             let b0: u8 = read_u8(image, image_len, 0u64);
@@ -851,12 +873,13 @@ public machine verify_binary_image(
             let b2: u8 = read_u8(image, image_len, 2u64);
             let b3: u8 = read_u8(image, image_len, 3u64);
             let magic_le: u32 = read_u32_le(image, image_len, 0u64);
-            transition {
+            match {
                 b0 == 127u8 && b1 == 69u8 && b2 == 76u8 && b3 == 70u8 -> verify_elf64_image(image, image_len),
                 b0 == 77u8 && b1 == 90u8 -> verify_pe64_image(image, image_len),
                 magic_le == 4277009103u32 -> verify_macho64_image(image, image_len),
                 _ -> verify_fail(OBJ_FORMAT_UNKNOWN, OBJ_ERR_HEADER)
             }
         }
-    }
+    };
+    outcome
 }

@@ -53,8 +53,9 @@ public machine access_admits_referent(
     required_access: u8,
     captured_access: u8
 ) -> bool8
-    reaches none {
-    match required_access == ACCESS_SHARED_BORROW {
+    reaches none
+{
+    let outcome: bool8 = match required_access == ACCESS_SHARED_BORROW {
         true -> captured_access == ACCESS_SHARED_BORROW || captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
         false ->
             match required_access == ACCESS_MUTABLE_BORROW {
@@ -65,7 +66,8 @@ public machine access_admits_referent(
                         false -> required_access == ACCESS_OWNED && captured_access == ACCESS_OWNED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ReferenceOutputs::admit`: skip cloning the program structural-type catalog
@@ -75,7 +77,8 @@ public machine needs_retained_type_table(
     has_capture_candidate: bool8,
     result_region_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     reference_output_count > 0u64 || has_capture_candidate || result_region_count > 0u64
 }
 
@@ -90,7 +93,8 @@ public machine correlate_captured_input_reference(
     expected_referent: u64
 ) -> CaptureCorrelationResult
     requires capture_count <= captures.length
-    reaches none {
+    reaches none
+{
     scan_captures(captures, capture_count, argument_index, path_key, expected_referent, 0u64, false, 0u64, 0u64, 0u8)
 
     machine scan_captures(
@@ -106,8 +110,9 @@ public machine correlate_captured_input_reference(
         first_access: u8
     ) -> CaptureCorrelationResult
         requires capture_count <= captures.length && capture_index <= capture_count
-        terminates by capture_count - capture_index {
-        transition capture_index < capture_count {
+        terminates by capture_count - capture_index
+    {
+        let outcome: CaptureCorrelationResult = match capture_index < capture_count {
             false ->
                 match !found_first {
                     true -> CaptureCorrelationResult { status: CORRELATE_MISSING, capture_index: 0u64 },
@@ -155,7 +160,8 @@ public machine correlate_captured_input_reference(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -170,7 +176,8 @@ public machine capture_is_lifetime_anchored(
     path_prefix_before_last_referent: u64
 ) -> bool8
     requires dependency_count <= dependencies.length
-    reaches none {
+    reaches none
+{
     scan_dependencies(dependencies, dependency_count, output_access, capture_argument_index, path_has_referent_step, path_prefix_before_last_referent, 0u64)
 
     machine scan_dependencies(
@@ -183,8 +190,9 @@ public machine capture_is_lifetime_anchored(
         dependency_index: u64
     ) -> bool8
         requires dependency_count <= dependencies.length && dependency_index <= dependency_count
-        terminates by dependency_count - dependency_index {
-        transition dependency_index < dependency_count {
+        terminates by dependency_count - dependency_index
+    {
+        let outcome: bool8 = match dependency_index < dependency_count {
             false -> false,
             true -> {
                 let dep: LifetimeDependencyRow = dependencies[dependency_index];
@@ -211,7 +219,8 @@ public machine capture_is_lifetime_anchored(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -228,12 +237,14 @@ public machine returned_reference_candidate_admitted(
     expected_access: u8
 ) -> bool8
     requires region_count <= result_regions.length
-    reaches none {
-    match region_count == 0u64 || capture_view != expected_referent || !access_admits_referent(expected_access, capture_access) || (exact_result_capture
-            && !capture_path_empty) {
+    reaches none
+{
+    let outcome: bool8 = match region_count == 0u64 || capture_view != expected_referent || !access_admits_referent(expected_access, capture_access)
+            || (exact_result_capture && !capture_path_empty) {
         true -> false,
         false -> scan_regions(result_regions, region_count, capture_argument_index, expected_access, 0u64)
-    }
+    };
+    outcome
 
     machine scan_regions(
         result_regions: @[ResultRegionRow],
@@ -243,8 +254,9 @@ public machine returned_reference_candidate_admitted(
         region_index: u64
     ) -> bool8
         requires region_count <= result_regions.length && region_index <= region_count
-        terminates by region_count - region_index {
-        transition region_index < region_count {
+        terminates by region_count - region_index
+    {
+        let outcome: bool8 = match region_index < region_count {
             false -> false,
             true -> {
                 let region: ResultRegionRow = result_regions[region_index];
@@ -253,7 +265,8 @@ public machine returned_reference_candidate_admitted(
                     false -> scan_regions(result_regions, region_count, capture_argument_index, expected_access, region_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -266,8 +279,9 @@ public machine classify_pointer_output_region(
     descriptor_byte_size: u64,
     pointer_byte_size: u64
 ) -> u8
-    reaches none {
-    match matches_declared_path {
+    reaches none
+{
+    let outcome: u8 = match matches_declared_path {
         true ->
             match byte_offset != 0u64 || region_byte_size != descriptor_byte_size || already_selected {
                 true -> POINTER_REGION_INCOMPATIBLE,
@@ -278,5 +292,6 @@ public machine classify_pointer_output_region(
                 true -> POINTER_REGION_OVERLAP,
                 false -> POINTER_REGION_DISJOINT
             }
-    }
+    };
+    outcome
 }

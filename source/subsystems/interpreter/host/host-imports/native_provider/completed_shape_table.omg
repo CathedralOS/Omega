@@ -22,8 +22,9 @@ public machine lookup(
     structural_type_id: u64,
     public_shape_id: u16
 ) -> CompletedShapeLookup
-    reaches none {
-    match structural_type_id != 0u64 && header.entry_count <= entries.length {
+    reaches none
+{
+    let outcome: CompletedShapeLookup = match structural_type_id != 0u64 && header.entry_count <= entries.length {
         false -> CompletedShapeLookup { found: false, node_index: 0u64 },
         true -> {
             let row: u64 = find_row(@entries[0u64..header.entry_count], slots, header.slot_count, structural_type_id, public_shape_id);
@@ -32,7 +33,8 @@ public machine lookup(
                 false -> CompletedShapeLookup { found: false, node_index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert(
@@ -43,9 +45,10 @@ public machine insert(
     public_shape_id: u16,
     node_index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let count: u64 = header.entry_count;
-    match structural_type_id != 0u64 && count <= entries.length {
+    let outcome: bool8 = match structural_type_id != 0u64 && count <= entries.length {
         false -> false,
         true -> {
             let row: u64 = find_row(@entries[0u64..count], @slots[..], header.slot_count, structural_type_id, public_shape_id);
@@ -72,14 +75,16 @@ public machine insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shape_hash(
     structural_type_id: u64,
     public_shape_id: u16
 ) -> u64
-    reaches none {
+    reaches none
+{
     let key: u64 = (structural_type_id *% 0x9e3779b97f4a7c15u64) ^ ((public_shape_id as u64) *% 0xbf58476d1ce4e5b9u64);
     |entry_index|::mix_u64(key)
 }
@@ -91,7 +96,8 @@ machine find_row(
     structural_type_id: u64,
     public_shape_id: u16
 ) -> u64
-    reaches none {
+    reaches none
+{
     let width: u64 = |entry_index|::lookup_width(slot_count, slots.length);
     let start: u64 = match width == 0u64 {
         true -> 0u64,
@@ -109,9 +115,10 @@ machine probe(
     remaining: u64
 ) -> u64
     reaches none
-    terminates by remaining {
+    terminates by remaining
+{
     let row: u64 = |entry_index|::candidate_row(slots, cursor, entries.length);
-    match remaining > 0u64 && row < entries.length {
+    let outcome: u64 = match remaining > 0u64 && row < entries.length {
         false -> entries.length,
         true -> {
             let entry: CompletedShapeEntry = entries[row];
@@ -120,7 +127,8 @@ machine probe(
                 false -> probe(entries, slots, structural_type_id, public_shape_id, cursor +% 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_append(
@@ -129,9 +137,10 @@ machine index_append(
     slot_count: u64
 ) -> u64
     requires entries.length > 0u64
-    reaches none {
+    reaches none
+{
     let plan: |entry_index|::AppendPlan = |entry_index|::prepare_append(entries.length, slot_count, slots);
-    match plan.slot_count > 0u64 && entries.length <= |entry_index|::MAX_INDEXED_ROWS {
+    transition plan.slot_count > 0u64 && entries.length <= |entry_index|::MAX_INDEXED_ROWS {
         false -> 0u64,
         true -> index_rows(entries, @mutable slots[0u64..plan.slot_count], plan.first_row)
     }
@@ -146,8 +155,9 @@ machine index_rows(
     requires slots.length > 0u64
     requires row <= entries.length
     reaches none
-    terminates by entries.length - row {
-    match row == entries.length {
+    terminates by entries.length - row
+{
+    let outcome: u64 = match row == entries.length {
         true -> slots.length,
         false -> {
             let entry: CompletedShapeEntry = entries[row];
@@ -157,5 +167,6 @@ machine index_rows(
                 true -> index_rows(entries, slots, row + 1u64)
             }
         }
-    }
+    };
+    outcome
 }

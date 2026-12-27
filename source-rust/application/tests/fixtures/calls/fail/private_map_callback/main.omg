@@ -5,13 +5,14 @@ machine observe<T, const Visit: Observer<T>>(value: @T, seen: @mutable bool8) { 
 
 trait IdentityMap<T> {
     machine relay(value: T, seen: @mutable bool8) -> T {
-        match true {
+        let outcome: T = match true {
             true -> {
                 observe::<T, visit>(@value, seen);
                 invoke::<T, local>(value)
             },
             false -> value,
-        }
+        };
+        outcome
         machine visit(item: @T, seen: @mutable bool8) { $seen = true; }
         machine local(value: T) -> T requires false { value }
     }

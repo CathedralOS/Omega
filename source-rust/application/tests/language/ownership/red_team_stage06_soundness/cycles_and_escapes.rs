@@ -11,7 +11,7 @@ fn evil_unranked_and_non_decreasing_recursion_cycles() {
     assert_evil_rejected(
         "unranked_direct_self_recursion",
         r"machine spin(n: u64) -> u64 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 0u64,
         false -> spin(n - 1u64),
     }
@@ -23,13 +23,13 @@ machine main() { let _: u64 = spin(5u64); }",
     assert_evil_rejected(
         "unranked_two_cycle_mutual_recursion",
         r"machine ping(n: u64) -> u64 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 0u64,
         false -> pong(n - 1u64),
     }
 }
 machine pong(n: u64) -> u64 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 1u64,
         false -> ping(n - 1u64),
     }
@@ -41,13 +41,13 @@ machine main() { let _: u64 = ping(4u64); }",
     assert_evil_rejected(
         "unranked_three_cycle_mutual_recursion",
         r"machine step_a(n: u64) -> u64 {
-    match n == 0u64 { true -> 0u64, false -> step_b(n - 1u64), }
+    transition n == 0u64 { true -> 0u64, false -> step_b(n - 1u64), }
 }
 machine step_b(n: u64) -> u64 {
-    match n == 0u64 { true -> 1u64, false -> step_c(n - 1u64), }
+    transition n == 0u64 { true -> 1u64, false -> step_c(n - 1u64), }
 }
 machine step_c(n: u64) -> u64 {
-    match n == 0u64 { true -> 2u64, false -> step_a(n - 1u64), }
+    transition n == 0u64 { true -> 2u64, false -> step_a(n - 1u64), }
 }
 machine main() { let _: u64 = step_a(3u64); }",
     );
@@ -59,7 +59,7 @@ machine main() { let _: u64 = step_a(3u64); }",
 machine ping(n: u64) -> u64
 terminates by n -> |nat|::Nat::Descending
 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 0u64,
         false -> pong(n),
     }
@@ -67,7 +67,7 @@ terminates by n -> |nat|::Nat::Descending
 machine pong(n: u64) -> u64
 terminates by n -> |nat|::Nat::Descending
 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 1u64,
         false -> ping(n),
     }
@@ -82,7 +82,7 @@ machine main() { let _: u64 = ping(4u64); }",
 machine spin(n: u64) -> u64
 terminates by n -> |nat|::Nat::Descending
 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> 0u64,
         false -> spin(n),
     }
@@ -273,7 +273,7 @@ fn legal_ranked_mutual_recursion_twin_matches_psi_and_native() {
 machine is_even(n: u64) -> bool8
 terminates by n -> |nat|::Nat::Descending
 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> true,
         false -> is_odd(n - 1u64),
     }
@@ -281,7 +281,7 @@ terminates by n -> |nat|::Nat::Descending
 machine is_odd(n: u64) -> bool8
 terminates by n -> |nat|::Nat::Descending
 {
-    match n == 0u64 {
+    transition n == 0u64 {
         true -> false,
         false -> is_even(n - 1u64),
     }
@@ -290,7 +290,7 @@ machine main() crashes? Trap {
     match is_even(6u64) && !is_even(5u64) && is_odd(5u64) {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 }

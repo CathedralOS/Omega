@@ -16,7 +16,7 @@ public machine insert(
     let checked: |policy|::DirectoryMappingCheck = |policy|::validate_directory_mapping(mapping, reject_colon);
     let split: u64 = checked.separator;
     let start: u64 = header.pool_used;
-    transition {
+    let outcome: u8 = match {
         checked.status != |policy|::DIR_MAP_OK || mapping.length < 3 || split > mapping.length - 3 -> |mounts|::MAP_ERR_INVALID_INPUT,
         start > pool.length || split > pool.length - start -> |mounts|::MAP_ERR_CAPACITY,
         _ -> {
@@ -36,7 +36,8 @@ public machine insert(
             };
             status
         }
-    }
+    };
+    outcome
 }
 
 public machine host(
@@ -45,7 +46,7 @@ public machine host(
 ) -> @[u8] {
     let start: u64 = entry.backing_id;
     let end: u64 = entry.guest_start;
-    match start < end && end <= pool.length {
+    transition start < end && end <= pool.length {
         true -> @pool[start..end],
         false -> @pool[..0]
     }

@@ -7,5 +7,5 @@ machine intact(bounds: Bounds) -> bool8 {
 }
 machine main() -> u8 {
     let bounds: Bounds = Bounds { low: LOW, high: HIGH };
-    match intact(bounds) { true -> 42, _ -> 7 }
+    let outcome: u8 = match intact(bounds) { true -> 42, _ -> 7 }; outcome
 }

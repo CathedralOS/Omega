@@ -24,14 +24,15 @@ public machine peel_pi_binders(
         current: u32,
         count: u64
     ) -> PiStripResult
-        terminates by current {
+        terminates by current
+    {
         let index: u64 = current as u64;
-        transition {
+        let outcome: PiStripResult = match {
             length > nodes.length || index >= length || index >= nodes.length -> PiStripResult { .. },
             _ -> {
                 let node: |tw|::TermNode = nodes[index];
                 let codomain: u32 = node.c1;
-                transition {
+                match {
                     node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> PiStripResult { .. },
                     node.tag != |tw|::TERM_PI -> PiStripResult { valid: true, binder_count: count, conclusion_term: current },
                     node.c0 >= current -> PiStripResult { .. },
@@ -39,7 +40,8 @@ public machine peel_pi_binders(
                     _ -> PiStripResult { .. }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -77,13 +79,14 @@ public machine expand(
         arity: u64
     ) -> Expansion
         requires slot <= arity
-        terminates by arity - slot {
-        transition {
+        terminates by arity - slot
+    {
+        let outcome: Expansion = match {
             slot == arity -> Expansion { status: |tw|::KERNEL_OK, size: size },
             size >= work.length -> Expansion { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
             _ -> {
                 let binders: u32 = |tw|::term_child_binders(node.tag, slot);
-                transition depth > |levels|::U32_MAX - binders {
+                match depth > |levels|::U32_MAX - binders {
                     true -> Expansion { status: |tw|::KERNEL_ERR_OVERFLOW, .. },
                     false -> {
                         work[size] = PendingTerm {
@@ -94,7 +97,8 @@ public machine expand(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -106,13 +110,14 @@ public machine verify_term_closed_before(
     work: @mutable [PendingTerm],
     step_budget: u64
 ) -> u8 {
-    transition work.length == 0 {
+    let outcome: u8 = match work.length == 0 {
         true -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
         false -> {
             work[0] = PendingTerm { handle: root_term, depth: 0 };
             walk(nodes, length, declaration_limit, work, 1, step_budget)
         }
-    }
+    };
+    outcome
 
     machine walk(
         nodes: @[|tw|::TermNode],
@@ -122,24 +127,25 @@ public machine verify_term_closed_before(
         size: u64,
         steps: u64
     ) -> u8
-        terminates by steps {
-        transition {
+        terminates by steps
+    {
+        let outcome: u8 = match {
             size == 0 -> |tw|::KERNEL_OK,
             steps == 0 -> |tw|::KERNEL_ERR_STEP_CEILING,
             size > work.length -> |tw|::KERNEL_ERR_STACK_OVERFLOW,
             _ -> {
                 let pending: PendingTerm = work[size - 1];
                 let index: u64 = pending.handle as u64;
-                transition {
+                match {
                     length > nodes.length || index >= length || index >= nodes.length -> |tw|::KERNEL_ERR_INVALID_HANDLE,
                     _ -> {
                         let node: |tw|::TermNode = nodes[index];
-                        transition {
+                        match {
                             node.tag == |tw|::TERM_VARIABLE && node.payload >= pending.depth -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
                             node.tag == |tw|::TERM_CONSTANT && node.payload >= limit -> |tw|::KERNEL_ERR_UNBOUND_REFERENCE,
                             _ -> {
                                 let next: Expansion = expand(node, pending.depth, work, size - 1);
-                                transition next.status == |tw|::KERNEL_OK {
+                                match next.status == |tw|::KERNEL_OK {
                                     true -> walk(nodes, length, limit, work, next.size, steps - 1),
                                     false -> next.status
                                 }
@@ -148,6 +154,7 @@ public machine verify_term_closed_before(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

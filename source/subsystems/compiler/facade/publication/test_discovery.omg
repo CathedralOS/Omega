@@ -78,15 +78,16 @@ public machine project_page(
     entries: @[|driver|::Entry],
     output: @mutable [Entry]
 ) -> Discovery {
-    transition result {
+    let outcome: Discovery = match result {
         |driver|::Discovery::Refused -> Discovery::Refused,
         |driver|::Discovery::Discovered { count } -> {
-            transition count > entries.length {
+            match count > entries.length {
                 true -> Discovery::Refused,
                 false -> project(@entries[..count], output, 0, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine project(
         entries: @[|driver|::Entry],
@@ -95,8 +96,9 @@ public machine project_page(
         written: u64
     ) -> Discovery
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition {
+        terminates by entries.length - index
+    {
+        let outcome: Discovery = match {
             index == entries.length -> Discovery::Discovered { count: written },
             entries[index].symbol == 0 -> project(entries, output, index + 1, written),
             written >= output.length -> Discovery::Refused,
@@ -108,6 +110,7 @@ public machine project_page(
                 };
                 project(entries, output, index + 1, written + 1)
             }
-        }
+        };
+        outcome
     }
 }

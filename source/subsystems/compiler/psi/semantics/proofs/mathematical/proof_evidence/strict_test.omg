@@ -13,8 +13,9 @@ public trait StrictProofEvidenceTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine assert_true(
 
 public machine test_strict_and_abstract_positive_and_negative()
     satisfies StrictProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Shared closed terms: 0 = Two, 1 = Constant(0), 2 = Pi(Two, Two), 3 = Variable(0).
     mutable nodes: [|tw|::TermNode; 64];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };

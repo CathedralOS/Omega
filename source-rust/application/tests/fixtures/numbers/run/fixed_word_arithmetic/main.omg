@@ -23,5 +23,5 @@ machine main() crashes? Trap {
         && modulo(-37i13) == -2i13 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }

@@ -135,14 +135,15 @@ machine checked_add_u64(
     accumulator: CountResult,
     addend: u64
 ) -> CountResult {
-    match accumulator.ok {
+    let outcome: CountResult = match accumulator.ok {
         false -> accumulator,
         true ->
             match accumulator.total > MAX_U64 - addend {
                 true -> CountResult { ok: false, total: 0u64 },
                 false -> CountResult { ok: true, total: accumulator.total + addend }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `assembly::count` (3 fixed rows: Header, SelectedProviderAssociation, RepresentationTarget).
@@ -198,23 +199,24 @@ machine checked_mul_loop(
     right: u64,
     accumulator: u64
 ) -> CountResult
-    terminates by right {
-    transition right == 0u64 {
+    terminates by right
+{
+    let outcome: CountResult = match right == 0u64 {
         true -> CountResult { ok: true, total: accumulator },
         false -> {
             let need_add: bool8 = (right & 1u64) != 0u64;
             let next_b: u64 = right / 2u64;
-            transition need_add && accumulator > MAX_U64 - left {
+            match need_add && accumulator > MAX_U64 - left {
                 true -> CountResult { ok: false, total: 0u64 },
                 false -> {
                     let next_acc: u64 = match need_add {
                         true -> accumulator + left,
                         false -> accumulator
                     };
-                    transition next_b == 0u64 {
+                    match next_b == 0u64 {
                         true -> CountResult { ok: true, total: next_acc },
                         false -> {
-                            transition left > MAX_U64 - left {
+                            match left > MAX_U64 - left {
                                 true -> CountResult { ok: false, total: 0u64 },
                                 false -> checked_mul_loop(left + left, next_b, next_acc)
                             }
@@ -223,7 +225,8 @@ machine checked_mul_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_u64(
@@ -243,7 +246,8 @@ public machine row_slice_builder_init(
     rows_capacity: u64,
     out: @mutable RowSliceBuilder
 ) -> u8
-    ensures out.row_count == 0u64 {
+    ensures out.row_count == 0u64
+{
     out.limits = RowLimits {
         maximum_rows: 0u64,
         maximum_owned_bytes: 0u64,
@@ -255,7 +259,7 @@ public machine row_slice_builder_init(
     out.row_count = 0u64;
     out.owned_bytes = 0u64;
     out.sequence_elements = 0u64;
-    match expected_count > limits.maximum_rows || expected_count > rows_capacity {
+    let outcome: u8 = match expected_count > limits.maximum_rows || expected_count > rows_capacity {
         true -> ERR_ROW_COUNT_CEILING,
         false -> {
             let table_res: CountResult = checked_mul_u64(expected_count, limits.row_slot_bytes);
@@ -274,7 +278,8 @@ public machine row_slice_builder_init(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_add_bounded(
@@ -282,7 +287,7 @@ machine checked_add_bounded(
     add: u64,
     capacity: u64
 ) -> CountResult {
-    match current > MAX_U64 - add {
+    let outcome: CountResult = match current > MAX_U64 - add {
         true -> CountResult { ok: false, total: 0u64 },
         false -> {
             let sum: u64 = current + add;
@@ -291,7 +296,8 @@ machine checked_add_bounded(
                 false -> CountResult { ok: true, total: sum }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice port of `Builder::push` budget charging and measure/emit agreement.
@@ -310,14 +316,15 @@ public machine row_slice_builder_push(
     elements_used: u64
 ) -> u8
     requires builder.row_count <= rows.length
-    ensures builder.row_count <= rows.length {
-    match !is_valid_row_kind(kind) {
+    ensures builder.row_count <= rows.length
+{
+    let outcome: u8 = match !is_valid_row_kind(kind) {
         true -> ERR_UNKNOWN_KIND,
         false ->
             match builder.acceptance_only && !retained_in_acceptance(kind, initial) {
                 true -> ERR_OK,
                 false -> {
-                    transition builder.row_count >= builder.expected_count || builder.row_count >= rows.length {
+                    match builder.row_count >= builder.expected_count || builder.row_count >= rows.length {
                         true -> ERR_ROW_COUNT_CEILING,
                         false -> {
                             let elem_res: CountResult = checked_add_bounded(builder.sequence_elements, elements_used, builder.limits.maximum_sequence_elements);
@@ -365,7 +372,8 @@ public machine row_slice_builder_push(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine row_less(
@@ -387,15 +395,17 @@ machine is_strictly_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match row_less(rows[index - 1u64], rows[index]) {
                 false -> false,
                 true -> is_strictly_sorted_slice_loop(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_row_slice(
@@ -404,9 +414,10 @@ machine sift_down_row_slice(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -421,7 +432,7 @@ machine sift_down_row_slice(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && row_less(rows[root_index], rows[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && row_less(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_row: ProjectedRow = rows[root_index];
@@ -431,7 +442,7 @@ machine sift_down_row_slice(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_heap_rows_slice(
@@ -440,15 +451,16 @@ machine build_heap_rows_slice(
     remaining: u64
 )
     requires byte_length <= rows.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
             sift_down_row_slice(rows, root_index, byte_length);
             build_heap_rows_slice(rows, byte_length, root_index)
         }
-    }
+    };
 }
 
 machine drain_heap_rows_slice(
@@ -456,8 +468,9 @@ machine drain_heap_rows_slice(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -467,21 +480,22 @@ machine drain_heap_rows_slice(
             sift_down_row_slice(rows, 0u64, last_index);
             drain_heap_rows_slice(rows, last_index)
         }
-    }
+    };
 }
 
 machine heapsort_rows_slice(
     rows: @mutable [ProjectedRow],
     byte_length: u64
 )
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             build_heap_rows_slice(rows, byte_length, byte_length / 2u64);
             drain_heap_rows_slice(rows, byte_length);
         }
-    }
+    };
 }
 
 machine has_duplicate_coord_slice_loop(
@@ -489,15 +503,17 @@ machine has_duplicate_coord_slice_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> false,
         true ->
             match row_same_coord(rows[index - 1u64], rows[index]) {
                 true -> true,
                 false -> has_duplicate_coord_slice_loop(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_rows_slice_loop(
@@ -505,8 +521,9 @@ machine validate_rows_slice_loop(
     index: u64
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index < rows.length {
         false -> ERR_OK,
         true -> {
             let row: ProjectedRow = rows[index];
@@ -519,7 +536,8 @@ machine validate_rows_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice port of `Builder::finish`: exact count check, strictly-sorted
@@ -529,16 +547,17 @@ public machine row_slice_builder_finish(
     rows: @mutable [ProjectedRow]
 ) -> u8
     requires builder.row_count <= rows.length
-    ensures builder.row_count <= rows.length {
+    ensures builder.row_count <= rows.length
+{
     let count: u64 = builder.row_count;
-    match count != builder.expected_count {
+    let outcome: u8 = match count != builder.expected_count {
         true -> ERR_PROJECTION_COUNT_MISMATCH,
         false -> {
             let valid_err: u8 = validate_rows_slice_loop(@rows[0u64..count], 0u64);
             match valid_err != ERR_OK {
                 true -> valid_err,
                 false -> {
-                    transition count <= 1u64 {
+                    match count <= 1u64 {
                         true -> ERR_OK,
                         false ->
                             match is_strictly_sorted_slice_loop(@rows[0u64..count], 1u64) {
@@ -555,5 +574,6 @@ public machine row_slice_builder_finish(
                 }
             }
         }
-    }
+    };
+    outcome
 }

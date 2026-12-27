@@ -19,15 +19,17 @@ machine append_text_slice(
     text_len: u64,
     destination: @mutable [u8]
 ) -> u64
-    requires count <= source.length {
+    requires count <= source.length
+{
     let capacity: u64 = destination.length;
-    transition text_len > capacity || count > capacity - text_len {
+    let outcome: u64 = match text_len > capacity || count > capacity - text_len {
         true -> INVALID_OFFSET,
         false -> {
             copy_loop(source, 0u64, count, text_len, text_len + count, destination);
             text_len + count
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         from: @[u8],
@@ -38,8 +40,9 @@ machine append_text_slice(
         to: @mutable [u8]
     )
         requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
-        terminates by limit - offset {
-        transition {
+        terminates by limit - offset
+    {
+        match {
             limit - offset >= 8u64 && dst_end - dst_pos >= 8u64 -> {
                 |byte_obs|::store_u64_le(to, dst_pos, |byte_obs|::load_u64_le(from, offset));
                 copy_loop(from, offset + 8u64, limit, dst_pos + 8u64, dst_end, to)
@@ -49,7 +52,7 @@ machine append_text_slice(
                 copy_loop(from, offset + 4u64, limit, dst_pos + 4u64, dst_end, to)
             },
             _ -> copy_tail(from, offset, limit, dst_pos, dst_end, to)
-        }
+        };
     }
 
     // Copies the last few bytes, fewer than one word.
@@ -62,14 +65,15 @@ machine append_text_slice(
         to: @mutable [u8]
     )
         requires offset <= limit && limit <= from.length && dst_pos <= dst_end && dst_end <= to.length
-        terminates by limit - offset {
-        transition offset < limit && dst_pos < dst_end {
+        terminates by limit - offset
+    {
+        match offset < limit && dst_pos < dst_end {
             true -> {
                 to[dst_pos] = from[offset];
                 copy_tail(from, offset + 1u64, limit, dst_pos + 1u64, dst_end, to)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -79,13 +83,14 @@ machine append_u32_le_text(
     destination: @mutable [u8]
 ) -> u64 {
     let capacity: u64 = destination.length;
-    transition capacity < 4u64 || text_len > capacity - 4u64 {
+    let outcome: u64 = match capacity < 4u64 || text_len > capacity - 4u64 {
         true -> INVALID_OFFSET,
         false -> {
             |byte_obs|::store_u32_le(destination, text_len, word);
             text_len + 4u64
         }
-    }
+    };
+    outcome
 }
 
 machine finish_instruction(

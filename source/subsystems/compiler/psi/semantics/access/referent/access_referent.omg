@@ -117,15 +117,17 @@ public machine structural_types_are_dense(
         index: u64
     ) -> bool8
         requires index <= declarations.length
-        terminates by declarations.length - index {
-        transition index < declarations.length {
+        terminates by declarations.length - index
+    {
+        let outcome: bool8 = match index < declarations.length {
             false -> true,
             true ->
                 match declarations[index].id == index + 1u64 {
                     true -> check(declarations, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -135,14 +137,15 @@ machine lookup_unique_type(
     dense: bool8,
     type_id: u64
 ) -> LookupResult {
-    match dense {
+    let outcome: LookupResult = match dense {
         true ->
             match type_id >= 1u64 && type_id - 1u64 < declarations.length {
                 true -> LookupResult { found: true, index: type_id - 1u64 },
                 false -> LookupResult { found: false, index: 0u64 }
             },
         false -> scan(declarations, type_id, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         declarations: @[StructuralTypeRow],
@@ -152,8 +155,9 @@ machine lookup_unique_type(
         first_idx: u64
     ) -> LookupResult
         requires entry_index <= declarations.length
-        terminates by declarations.length - entry_index {
-        transition entry_index < declarations.length {
+        terminates by declarations.length - entry_index
+    {
+        let outcome: LookupResult = match entry_index < declarations.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
                 match declarations[entry_index].id == type_id {
@@ -164,7 +168,8 @@ machine lookup_unique_type(
                         },
                     false -> scan(declarations, type_id, entry_index + 1u64, hits, first_idx)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -177,7 +182,7 @@ public machine validate_access_view_referent(
     path: @[PathSegment],
     qualifications: @[u64]
 ) -> u8 {
-    match !strictly_ascending(qualifications) {
+    let outcome: u8 = match !strictly_ascending(qualifications) {
         true -> ERR_QUALIFICATIONS_NON_CANONICAL,
         false -> {
             let dense: bool8 = structural_types_are_dense(declarations);
@@ -191,12 +196,13 @@ public machine validate_access_view_referent(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine strictly_ascending(
         quals: @[u64]
     ) -> bool8 {
-        match quals.length <= 1u64 {
+        transition quals.length <= 1u64 {
             true -> true,
             false -> check_asc(quals, quals[0u64], 1u64)
         }
@@ -207,8 +213,9 @@ public machine validate_access_view_referent(
             index: u64
         ) -> bool8
             requires index <= quals.length
-            terminates by quals.length - index {
-            transition index < quals.length {
+            terminates by quals.length - index
+        {
+            let outcome: bool8 = match index < quals.length {
                 false -> true,
                 true -> {
                     let current: u64 = quals[index];
@@ -217,7 +224,8 @@ public machine validate_access_view_referent(
                         false -> check_asc(quals, current, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -230,8 +238,9 @@ public machine validate_access_view_referent(
         accumulator: FieldMatch
     ) -> FieldMatch
         requires offset <= byte_length
-        terminates by byte_length - offset {
-        transition offset < byte_length {
+        terminates by byte_length - offset
+    {
+        let outcome: FieldMatch = match offset < byte_length {
             false -> accumulator,
             true ->
                 match start > fields.length || offset >= fields.length - start {
@@ -249,7 +258,8 @@ public machine validate_access_view_referent(
                         find_unique_field(fields, start, byte_length, offset + 1u64, identity, next_acc)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_path(
@@ -262,8 +272,9 @@ public machine validate_access_view_referent(
     ) -> bool8
         requires cur_decl_idx < declarations.length
         requires seg_idx <= path.length
-        terminates by path.length - seg_idx {
-        transition seg_idx < path.length {
+        terminates by path.length - seg_idx
+    {
+        let outcome: bool8 = match seg_idx < path.length {
             false -> true,
             true -> {
                 let decl: StructuralTypeRow = declarations[cur_decl_idx];
@@ -308,7 +319,8 @@ public machine validate_access_view_referent(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_domain(
@@ -319,8 +331,9 @@ public machine validate_access_view_referent(
         first_idx: u64
     ) -> LookupResult
         requires entry_index <= domains.length
-        terminates by domains.length - entry_index {
-        transition entry_index < domains.length {
+        terminates by domains.length - entry_index
+    {
+        let outcome: LookupResult = match entry_index < domains.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
                 match domains[entry_index].id == domain_id {
@@ -331,7 +344,8 @@ public machine validate_access_view_referent(
                         },
                     false -> find_domain(domains, domain_id, entry_index + 1u64, hits, first_idx)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_quals(
@@ -341,8 +355,9 @@ public machine validate_access_view_referent(
         entry_index: u64
     ) -> u8
         requires entry_index <= quals.length
-        terminates by quals.length - entry_index {
-        transition entry_index < quals.length {
+        terminates by quals.length - entry_index
+    {
+        let outcome: u8 = match entry_index < quals.length {
             false -> ERR_OK,
             true -> {
                 let depth: LookupResult = find_domain(domains, quals[entry_index], 0u64, 0u64, 0u64);
@@ -355,7 +370,8 @@ public machine validate_access_view_referent(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -366,7 +382,7 @@ public machine validate_access_view_input_parameter(
     parameters: @[ParameterRow],
     row: AccessViewInputRow
 ) -> u8 {
-    match !row.has_machine {
+    let outcome: u8 = match !row.has_machine {
         true -> INPUT_MACHINE_MISSING,
         false ->
             match !row.has_declaration {
@@ -422,7 +438,8 @@ public machine validate_access_view_input_parameter(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_carriers(
         declarations: @[StructuralTypeRow],
@@ -433,8 +450,9 @@ public machine validate_access_view_input_parameter(
         accumulator: CarrierScan
     ) -> CarrierScan
         requires index <= declarations.length
-        terminates by declarations.length - index {
-        transition index < declarations.length {
+        terminates by declarations.length - index
+    {
+        let outcome: CarrierScan = match index < declarations.length {
             false -> accumulator,
             true -> {
                 let count: StructuralTypeRow = declarations[index];
@@ -459,7 +477,8 @@ public machine validate_access_view_input_parameter(
                 };
                 scan_carriers(declarations, carrier_identity, need_param, target_type, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -485,7 +504,7 @@ public machine validate_ram_scalar_descriptor(
     source_bit_offset: u64,
     fragment_width_bits: u64
 ) -> bool8 {
-    match fragment_count != 1u64 || source_byte_width == 0u64 || source_byte_width > 256u64 || source_byte_offset > 0x0FFF_FFFF_FFFF_FFFFu64 {
+    let outcome: bool8 = match fragment_count != 1u64 || source_byte_width == 0u64 || source_byte_width > 256u64 || source_byte_offset > 0x0FFF_FFFF_FFFF_FFFFu64 {
         true -> false,
         false -> {
             let source_width_bits: u64 = source_byte_width * 8u64;
@@ -493,7 +512,8 @@ public machine validate_ram_scalar_descriptor(
             container_byte_offset == source_byte_offset && transfer_width_bits == source_width_bits && layout_bit_offset == expected_layout_bit
                 && source_bit_offset == 0u64 && fragment_width_bits == source_width_bits
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of the nested `FixedArray` resident traversal in
@@ -505,14 +525,15 @@ public machine resolve_ram_region_resident_with_scratch(
     is_stable_observation: bool8,
     visited: @mutable [bool8]
 ) -> ResidentResolution {
-    match visited.length < declarations.length {
+    let outcome: ResidentResolution = match visited.length < declarations.length {
         true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: 0u64 },
         false -> {
             clear_visited(visited, declarations.length, 0u64);
             let dense: bool8 = structural_types_are_dense(declarations);
             walk(declarations, dense, start_type, is_stable_observation, visited, 0u64)
         }
-    }
+    };
+    outcome
 
     machine clear_visited(
         visited: @mutable [bool8],
@@ -520,14 +541,15 @@ public machine resolve_ram_region_resident_with_scratch(
         index: u64
     )
         requires count <= visited.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 visited[index] = false;
                 clear_visited(visited, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk(
@@ -539,8 +561,9 @@ public machine resolve_ram_region_resident_with_scratch(
         depth: u64
     ) -> ResidentResolution
         requires declarations.length <= visited.length && depth <= declarations.length
-        terminates by declarations.length - depth {
-        transition depth < declarations.length {
+        terminates by declarations.length - depth
+    {
+        let outcome: ResidentResolution = match depth < declarations.length {
             false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
             true ->
                 match cur_type == 0u64 {
@@ -568,6 +591,7 @@ public machine resolve_ram_region_resident_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

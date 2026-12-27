@@ -39,7 +39,7 @@ public machine prepare_static_callback(
     let parameters: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     let first: u64 = parameters.start.arena_index as u64;
     let owner: u64 = template as u64;
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > resolved.type_parameters.length -> false,
         parameters.count != 1 || first == 0 || first > tables.generics.types.length || first >(tables.generics.type_count as u64) -> false,
         parameters.start.generation == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
@@ -49,7 +49,7 @@ public machine prepare_static_callback(
         _ -> {
             let kind: |decl|::TypeParameterKind = |decl|::gen_types_get(@tables.generics, first - 1).kind;
             let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, template, (first - 1) as u32, |rside|::KIND_GENERIC_PARAM);
-            transition {
+            match {
                 !(kind in |decl|::TypeParameterKind::Const) && !(kind in |decl|::TypeParameterKind::Machine) -> false,
                 !|ps_bc|::contract_operand(resolved, typed, 0, binder, |pside|::OpenArgument::Symbol { symbol: callback }) -> false,
                 _ -> {
@@ -63,7 +63,7 @@ public machine prepare_static_callback(
                         @arguments[..],
                         prepared
                     );
-                    transition spec != |pside|::SPEC_NONE {
+                    match spec != |pside|::SPEC_NONE {
                         false -> false,
                         true -> {
                             |ps_wc|::request_body(resolved, template, prepared);
@@ -74,7 +74,8 @@ public machine prepare_static_callback(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Specializes a generic machine template with concrete type arguments, validating
@@ -89,7 +90,7 @@ public machine prepare_generic_specialization(
     type_arguments: @[u32],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u32 {
-    transition !|pside|::is_ok(prepared) || template_symbol == |rside|::SYMBOL_NONE {
+    let outcome: u32 = match !|pside|::is_ok(prepared) || template_symbol == |rside|::SYMBOL_NONE {
         true -> |pside|::SPEC_NONE,
         false -> {
             let expected_count: u64 = declaration.generics.type_parameters.count as u64;
@@ -175,7 +176,8 @@ public machine prepare_generic_specialization(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_copy_bounds(
         tables: @|trees|::SyntaxTreeTables,
@@ -194,7 +196,7 @@ public machine prepare_generic_specialization(
             && param_count <= tables.generics.types.length - base_slot
         terminates by param_count - offset
     {
-        transition offset < param_count && |pside|::is_ok(prepared) {
+        match offset < param_count && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
                 let param_decl: |decl|::TypeParameter = |decl|::gen_types_get(@tables.generics, base_slot + offset);
@@ -206,7 +208,7 @@ public machine prepare_generic_specialization(
                     false -> check_copy_bounds(tables, resolved, prepared, base_slot, offset + 1u64, param_count, type_arguments, span_start, span_end)
                 }
             }
-        }
+        };
     }
 }
 
@@ -258,7 +260,7 @@ public machine prepare_bound_arguments_check(
     requires copied_binders.length <= out_positions.length
 {
     let bound_result: |spec_app|::BoundCheckResult = |spec_app|::match_bound_arguments(param_symbols, source_param_symbols, requested, selected);
-    match bound_result.status != |spec_app|::BOUND_OK {
+    let outcome: |spec_app|::RemainingTrimResult = match bound_result.status != |spec_app|::BOUND_OK {
         true -> {
             let refusal_kind: u8 = match bound_result.status == |spec_app|::BOUND_ERR_ARITY {
                 true -> |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH,
@@ -288,7 +290,8 @@ public machine prepare_bound_arguments_check(
             };
             trim_result
         }
-    }
+    };
+    outcome
 }
 
 // Wires `{stage04_callable_binder}` (`classify_binder_shape_preflight`,
@@ -305,7 +308,7 @@ public machine prepare_callable_binder_contract(
     expression_node_kinds: @[u8],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u8 {
-    transition !|pside|::is_ok(prepared) {
+    let outcome: u8 = match !|pside|::is_ok(prepared) {
         true -> |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT,
         false -> {
             let preflight_verdict: u8 = |callable_binder|::classify_binder_shape_preflight(
@@ -329,7 +332,7 @@ public machine prepare_callable_binder_contract(
                         true -> bound_entries.length,
                         false -> required_parameters.length
                     };
-                    transition need <= 32u64 {
+                    match need <= 32u64 {
                         true -> {
                             mutable substitutions: [|callable_binder|::SymbolPair; 32];
                             mutable correspondences: [|callable_binder|::SymbolPair; 32];
@@ -386,7 +389,8 @@ public machine prepare_callable_binder_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_binder_partition(
         binder: |callable_binder|::CallbackBinderContract,
@@ -412,7 +416,7 @@ public machine prepare_callable_binder_contract(
             substitutions,
             correspondences
         );
-        match partitioned.overflowed {
+        let outcome: u8 = match partitioned.overflowed {
             true -> {
                 |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
                 |callable_binder|::VERDICT_UNSERVED_BINDER_CONTRACT
@@ -446,7 +450,8 @@ public machine prepare_callable_binder_contract(
                 };
                 final_verdict
             }
-        }
+        };
+        outcome
     }
 
     machine record_binder_refusal(
@@ -477,7 +482,7 @@ public machine prepare_const_callable_binder_and_redirect(
     has_conformance_owner: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |callable_binder|::PolymorphicCallableRedirect {
-    transition !|pside|::is_ok(prepared) {
+    let outcome: |callable_binder|::PolymorphicCallableRedirect = match !|pside|::is_ok(prepared) {
         true -> |callable_binder|::PolymorphicCallableRedirect {
                 redirected: false,
                 target_machine_symbol: 0u64,
@@ -511,7 +516,8 @@ public machine prepare_const_callable_binder_and_redirect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Wires `{stage04_applied_conformances}` (`#23864`, `#23886`, `#24021` inherited
@@ -534,7 +540,7 @@ public machine prepare_conformance_defaults_refinement_and_transport(
 ) -> bool8
     requires inherited_default_count <= inherited_defaults.length
 {
-    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+    let outcome: bool8 = match !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
         true -> false,
         false -> {
             let conflict_status: u8 = |app_conf|::detect_inherited_default_conflict(inherited_defaults, inherited_default_count);
@@ -556,7 +562,8 @@ public machine prepare_conformance_defaults_refinement_and_transport(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Registers a conformance declaration's generic & lifetime arities in
@@ -568,7 +575,7 @@ public machine prepare_conformance_declaration(
     conformance_sym: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+    match !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
             |pside|::set_sym_flag_bits(prepared, conformance_sym, |pside|::SYM_FLAG_CONFORMANCE);
@@ -585,7 +592,7 @@ public machine prepare_conformance_declaration(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 // Wires `{stage04_applied_conformances}`, `{stage04_applied_implementation_args}`,
@@ -600,7 +607,7 @@ public machine prepare_conformance_application(
     call_facts: |conf_pass|::NamedConformanceCallFacts,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u32 {
-    transition !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
+    let outcome: u32 = match !|pside|::is_ok(prepared) || conformance_sym == |rside|::SYMBOL_NONE {
         true -> |pside|::SPEC_NONE,
         false -> {
             let is_conformance: bool8 = |pside|::has_sym_flag_bits(prepared, conformance_sym, |pside|::SYM_FLAG_CONFORMANCE);
@@ -689,7 +696,8 @@ public machine prepare_conformance_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Wires `{stage04_requirement_applications}` (`classify_callable_parameter_binding`,
@@ -704,7 +712,7 @@ public machine prepare_requirement_application(
     dispatch_summary: |req_app|::RequirementDispatchSummary,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |req_app|::SelectionResult {
-    transition !|pside|::is_ok(prepared) {
+    let outcome: |req_app|::SelectionResult = match !|pside|::is_ok(prepared) {
         true -> |req_app|::SelectionResult {
                 status: |req_app|::SELECTION_INVALID_BINDERS,
                 realization_machine: 0u64,
@@ -738,7 +746,8 @@ public machine prepare_requirement_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A proof application at a fact root has no executable specialization.
@@ -754,7 +763,7 @@ machine prepare_proof_subjects(
 {
     let index: u64 = value.arena_index as u64;
     let first: u64 = resolved.first_fixed_core as u64;
-    transition {
+    let outcome: bool8 = match {
         value.generation != tables.text.sources[0].generation || first == 0 -> false,
         index == 0 || index > typed.call_targets.length || index > resolved.expr_syms.length || index > typed.expr_types.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
@@ -762,10 +771,10 @@ machine prepare_proof_subjects(
         // proof call owns a target and the subjects to prepare.
         |exprs|::expr_kind(@tables.expressions, index - 1) == |exprs|::EXPR_UNARY -> {
             let sort: u32 = |tside|::expr_types_get(typed, index - 1);
-            transition |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
+            match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
                 |exprs|::ExpressionNode::Unary { expression } -> {
                     let child: |rel|::PageHandle = expression.operand;
-                    transition expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
+                    match expression.operator in |exprs|::UnaryOperator::LogicalNot && child.generation == value.generation && child.arena_index > 0
                             && child.arena_index < value.arena_index && |tside|::call_targets_get(typed, index - 1) == 0 && |rside|::expr_syms_get(
                             resolved,
                             index - 1
@@ -787,7 +796,7 @@ machine prepare_proof_subjects(
             let is_strict: bool8 = owner == first + (|builtin|::CORE_STRICT as u64);
             let is_identity: bool8 = owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal;
             let is_type_alias: bool8 = owner == first + (|builtin|::CORE_TYPE as u64) && !is_identity;
-            transition {
+            match {
                 !definition(resolved, typed, target, sort, is_strict || is_type_alias) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
@@ -795,7 +804,7 @@ machine prepare_proof_subjects(
                         |exprs|::CallLookup::Found { slot as call_slot } -> {
                             let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                             let used: u64 = tables.expressions.handle_count as u64;
-                            transition {
+                            match {
                                 used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
                                     false,
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
@@ -811,7 +820,8 @@ machine prepare_proof_subjects(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine subjects(
         tables: @|trees|::SyntaxTreeTables,
@@ -825,7 +835,7 @@ machine prepare_proof_subjects(
         let head: u64 = call.callee.arena_index as u64;
         let used: u64 = tables.expressions.handle_count as u64;
         let carrier: u64 = call.machine_arguments.start.arena_index as u64;
-        transition {
+        let outcome: bool8 = match {
             call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
                 false,
             (|rside|::expr_syms_get(resolved, head - 1) as u64) != target || !(|exprs|::expr_kind(@tables.expressions, head - 1) == |exprs|::EXPR_NAME) -> false,
@@ -838,7 +848,8 @@ machine prepare_proof_subjects(
                 |ps_tpl|::push_span(|ps_root|::SPAN_EXPRESSIONS, call.arguments, used, false, prepared);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine definition(
@@ -848,17 +859,18 @@ machine prepare_proof_subjects(
         sort: u32,
         strict: bool8
     ) -> bool8 {
-        transition target == 0 {
+        let outcome: bool8 = match target == 0 {
             true -> false,
             false -> {
                 let slot: u64 = target -1;
-                transition slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
+                match slot < resolved.symbol_kind.length && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) {
                     true ->
                         |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION && (!strict || |tside|::sym_types_get(typed, slot) == sort),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -875,13 +887,13 @@ public machine prepare_predicates(
     indexed: bool8,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition {
+    match {
         facts.count == 0 || !|pside|::is_ok(prepared) -> {},
         facts.start.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         _ -> {
             let first: u64 = (facts.start.arena_index - 1) as u64;
             let count: u64 = facts.count as u64;
-            transition first <= typed.fact_values.length && count <= typed.fact_values.length - first && first + count <= typed.fact_indices.length {
+            match first <= typed.fact_values.length && count <= typed.fact_values.length - first && first + count <= typed.fact_indices.length {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 true -> {
                     _ = |pside|::ensure_expr_len(prepared, tables.expressions.count);
@@ -890,7 +902,7 @@ public machine prepare_predicates(
                 }
             }
         }
-    }
+    };
 
     machine prepare_facts(
         owner: u32,
@@ -906,7 +918,7 @@ public machine prepare_predicates(
         requires slot <= limit && limit <= typed.fact_values.length && limit <= typed.fact_indices.length
         terminates by limit - slot
     {
-        transition slot < limit && |pside|::is_ok(prepared) {
+        match slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
                 let value: |rel|::PageHandle = |tside|::fact_values_get(typed, slot);
@@ -926,6 +938,6 @@ public machine prepare_predicates(
                 |ps_wc|::drain_prep_worklist(owner, tables, resolved, typed, context, prepared, |ps_root|::WORKLIST_FUEL);
                 prepare_facts(owner, tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, prepared)
             }
-        }
+        };
     }
 }

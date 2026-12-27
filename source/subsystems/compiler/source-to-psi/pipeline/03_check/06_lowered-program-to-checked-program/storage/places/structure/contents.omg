@@ -76,8 +76,9 @@ machine lineage_starts_with_step(
     step: u64
 ) -> bool8
     requires step <= prefix_len
-    terminates by prefix_len - step {
-    match step < prefix_len {
+    terminates by prefix_len - step
+{
+    let outcome: bool8 = match step < prefix_len {
         false -> true,
         true ->
             match leaf_off <= segments.length && step < segments.length - leaf_off && prefix_off <= segments.length && step < segments.length - prefix_off {
@@ -88,14 +89,15 @@ machine lineage_starts_with_step(
                         true -> lineage_starts_with_step(segments, leaf_off, prefix_off, prefix_len, step + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine captured_type_matches_formal(
     types: @[|sh|::StructuralTypeDecl],
     arg: CallBoundaryArg
 ) -> bool8 {
-    match arg.captured_shape_kind == |sh|::SHAPE_TYPED {
+    let outcome: bool8 = match arg.captured_shape_kind == |sh|::SHAPE_TYPED {
         true -> arg.captured_type_id == arg.formal_type || arg.has_nominal_match || arg.has_byte_array_presentation,
         false ->
             match arg.captured_shape_kind == |sh|::SHAPE_SCALAR {
@@ -112,7 +114,8 @@ machine captured_type_matches_formal(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_call_args_step(
@@ -127,8 +130,9 @@ machine scan_call_args_step(
     found_res: CallBoundaryResult
 ) -> CallBoundaryResult
     requires index <= args.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: CallBoundaryResult = match index < args.length {
         false ->
             match has_found {
                 true -> found_res,
@@ -171,7 +175,8 @@ machine scan_call_args_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Authenticates that `leaf` lies inside the call's structural result or inside
@@ -190,7 +195,7 @@ public machine call_content_boundary(
     leaf_seg_off: u64,
     leaf_seg_len: u64
 ) -> CallBoundaryResult {
-    match formal_arity != args.length {
+    let outcome: CallBoundaryResult = match formal_arity != args.length {
         true -> boundary_err(),
         false -> {
             let matches_result: bool8 = has_call_result && call_result_place == leaf_root && leaf_root > 0u64 && leaf_root - 1u64 < places.length
@@ -209,7 +214,8 @@ public machine call_content_boundary(
                 false -> scan_call_args_step(types, segments, args, 0u64, leaf_root, leaf_seg_off, leaf_seg_len, false, boundary_err())
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether all segments are valid entry-snapshot segments (no runtime index).
@@ -221,15 +227,17 @@ machine segments_bound_at_entry_step(
 ) -> bool8
     requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
-    terminates by seg_len - step {
-    match step < seg_len {
+    terminates by seg_len - step
+{
+    let outcome: bool8 = match step < seg_len {
         false -> true,
         true ->
             match segments[seg_off + step].kind == |sh|::SEG_RUNTIME_INDEX {
                 true -> false,
                 false -> segments_bound_at_entry_step(segments, seg_off, seg_len, step + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Authenticates an entry (`after == None`) scalar content snapshot.
@@ -248,7 +256,7 @@ public machine authenticate_entry_content_snapshot(
         false -> false,
         true -> segments_bound_at_entry_step(segments, seg_off, seg_len, 0u64)
     };
-    match !scalar_ok || !bound_ok {
+    let outcome: SnapshotAuthResult = match !scalar_ok || !bound_ok {
         true -> SnapshotAuthResult {
                 valid: false,
                 refusal_code: |sh|::REFUSAL_FOREIGN_IDENTITY,
@@ -275,7 +283,8 @@ public machine authenticate_entry_content_snapshot(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Authenticates a `StorageCase` snapshot (entry parameter or post-call boundary).
@@ -293,7 +302,7 @@ public machine authenticate_case_snapshot(
         true -> call_boundary_valid,
         false -> root_kind == |sh|::ROOT_PARAMETER
     };
-    match !is_boolean_scalar || !owner_ok || !sum_shape.valid || sum_shape.kind != |sh|::SHAPE_TYPED {
+    let outcome: bool8 = match !is_boolean_scalar || !owner_ok || !sum_shape.valid || sum_shape.kind != |sh|::SHAPE_TYPED {
         true -> false,
         false -> {
             let lk: |sh|::TypeDeclLookup = |sh|::lookup_declaration(types, sum_shape.id);
@@ -302,7 +311,8 @@ public machine authenticate_case_snapshot(
                 true -> has_case_step(cases, lk.decl.cases_off, lk.decl.cases_len, 0u64, case_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_case_step(
@@ -313,13 +323,15 @@ machine has_case_step(
     case_id: u64
 ) -> bool8
     requires step <= byte_length
-    terminates by byte_length - step {
-    match step < byte_length && offset <= cases.length && step < cases.length - offset {
+    terminates by byte_length - step
+{
+    let outcome: bool8 = match step < byte_length && offset <= cases.length && step < cases.length - offset {
         false -> false,
         true ->
             match cases[offset + step].case_id == case_id {
                 true -> true,
                 false -> has_case_step(cases, offset, byte_length, step + 1u64, case_id)
             }
-    }
+    };
+    outcome
 }

@@ -161,7 +161,8 @@ public data DomainUse [copy] {
 public machine wire_slice_new(
     max_bytes: u64
 ) -> WireSliceState
-    ensures result.len == 0u64 {
+    ensures result.len == 0u64
+{
     WireSliceState { len: 0u64, max_bytes: max_bytes, status: ENC_OK }
 }
 
@@ -173,7 +174,7 @@ machine wire_slice_set_invalid(
             st.status = ENC_INVALID;
         },
         false -> {}
-    }
+    };
 }
 
 public machine wire_slice_push_u8(
@@ -181,10 +182,10 @@ public machine wire_slice_push_u8(
     out: @mutable [u8],
     value: u8
 ) {
-    transition st.status != ENC_OK {
+    match st.status != ENC_OK {
         true -> {},
         false -> {
-            transition st.len >= st.max_bytes || st.len >= out.length {
+            match st.len >= st.max_bytes || st.len >= out.length {
                 true -> {
                     st.status = ENC_OVERFLOW;
                 },
@@ -195,7 +196,7 @@ public machine wire_slice_push_u8(
                 }
             }
         }
-    }
+    };
 }
 
 public machine wire_slice_push_bool(
@@ -203,7 +204,7 @@ public machine wire_slice_push_bool(
     out: @mutable [u8],
     value: bool8
 ) {
-    match value {
+    transition value {
         true -> wire_slice_push_u8(st, out, 1u8),
         false -> wire_slice_push_u8(st, out, 0u8)
     }
@@ -227,7 +228,7 @@ public machine wire_slice_push_u16_le(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine wire_slice_push_u32_le(
@@ -250,7 +251,7 @@ public machine wire_slice_push_u32_le(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine wire_slice_push_u64_le(
@@ -271,7 +272,7 @@ public machine wire_slice_push_u64_le(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine wire_slice_push_bytes_loop(
@@ -281,14 +282,15 @@ machine wire_slice_push_bytes_loop(
     index: u64
 )
     requires index <= source.length
-    terminates by source.length - index {
-    transition index >= source.length || st.status != ENC_OK {
+    terminates by source.length - index
+{
+    match index >= source.length || st.status != ENC_OK {
         true -> {},
         false -> {
             wire_slice_push_u8(st, out, source[index]);
             wire_slice_push_bytes_loop(st, out, source, index + 1u64)
         }
-    }
+    };
 }
 
 public machine wire_slice_push_digest32(
@@ -308,7 +310,7 @@ public machine wire_slice_push_digest32(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // Zero-allocation stack IPv4 decimal formatter (1:1 with IpAddressBuffer in baseline.rs).
@@ -317,7 +319,8 @@ machine push_octet_digits(
     octet: u8
 )
     requires out.len <= 16u64
-    ensures out.len <= 16u64 {
+    ensures out.len <= 16u64
+{
     match out.len > 13u64 {
         true -> {},
         false -> {
@@ -353,14 +356,15 @@ machine push_octet_digits(
                     }
             }
         }
-    }
+    };
 }
 
 machine push_ip_dot(
     out: @mutable Ipv4StackBuf
 )
     requires out.len <= 16u64
-    ensures out.len <= 16u64 {
+    ensures out.len <= 16u64
+{
     match out.len >= 16u64 {
         true -> {},
         false -> {
@@ -368,13 +372,14 @@ machine push_ip_dot(
             out.bytes[first_param] = 46u8;
             out.len = first_param + 1u64;
         }
-    }
+    };
 }
 
 public machine format_ipv4_stack(
     octets: [u8; 4]
 ) -> Ipv4StackBuf
-    ensures result.len <= 16u64 {
+    ensures result.len <= 16u64
+{
     let zero_ip: [u8; 16];
     mutable out: Ipv4StackBuf = Ipv4StackBuf { bytes: zero_ip, len: 0u64 };
     push_octet_digits(@mutable out, octets[0u64]);
@@ -397,8 +402,9 @@ machine encode_physical_classes_slice_loop(
     prev: u8
 )
     requires index <= classes.length
-    terminates by classes.length - index {
-    transition index >= classes.length || st.status != ENC_OK {
+    terminates by classes.length - index
+{
+    match index >= classes.length || st.status != ENC_OK {
         true -> {},
         false -> {
             let tag: u8 = classes[index];
@@ -412,7 +418,7 @@ machine encode_physical_classes_slice_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine encode_physical_classes_slice(
@@ -433,7 +439,7 @@ public machine encode_physical_classes_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // 1:1 port of `baseline.rs::grant`.
@@ -466,7 +472,7 @@ public machine encode_grant_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine encode_grants_slice_loop(
@@ -476,14 +482,15 @@ machine encode_grants_slice_loop(
     index: u64
 )
     requires index <= grants.length
-    terminates by grants.length - index {
-    transition index >= grants.length || st.status != ENC_OK {
+    terminates by grants.length - index
+{
+    match index >= grants.length || st.status != ENC_OK {
         true -> {},
         false -> {
             encode_grant_slice(st, out, grants[index]);
             encode_grants_slice_loop(st, out, grants, index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of `baseline.rs::bounds`, `filesystem_sponsor_limits`, `evaluation_sponsor_limits`.
@@ -528,7 +535,7 @@ public machine encode_bounds_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // Unbounded caller-slice port of `baseline.rs::request` including unconditional
@@ -592,7 +599,7 @@ public machine encode_restricted_build_request_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // Unbounded caller-slice port of `baseline.rs::semantic_dependency`.
@@ -641,7 +648,7 @@ public machine encode_semantic_dependency_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // 1:1 port of `public_api/declarations.rs::encode_domain_issuance` & zero-alloc `domain_issuance_row`.
@@ -652,14 +659,15 @@ machine encode_routes_slice_loop(
     index: u64
 )
     requires index <= routes.length
-    terminates by routes.length - index {
-    transition index >= routes.length || st.status != ENC_OK {
+    terminates by routes.length - index
+{
+    match index >= routes.length || st.status != ENC_OK {
         true -> {},
         false -> {
             wire_slice_push_u64_le(st, out, routes[index]);
             encode_routes_slice_loop(st, out, routes, index + 1u64)
         }
-    }
+    };
 }
 
 machine encode_domain_issuance_slice(
@@ -675,7 +683,7 @@ machine encode_domain_issuance_slice(
             encode_routes_slice_loop(st, out, routes, 0u64);
         },
         false -> {}
-    }
+    };
 }
 
 machine count_restricted_atoms_slice_loop(
@@ -685,8 +693,9 @@ machine count_restricted_atoms_slice_loop(
 ) -> u64
     requires index <= atoms.length && accumulator <= index
     ensures result <= atoms.length
-    terminates by atoms.length - index {
-    transition index >= atoms.length {
+    terminates by atoms.length - index
+{
+    let outcome: u64 = match index >= atoms.length {
         true -> accumulator,
         false -> {
             let next_acc: u64 = match atoms[index].has_issuance {
@@ -695,7 +704,8 @@ machine count_restricted_atoms_slice_loop(
             };
             count_restricted_atoms_slice_loop(atoms, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine stream_restricted_atoms_slice_loop(
@@ -706,15 +716,16 @@ machine stream_restricted_atoms_slice_loop(
     index: u64
 )
     requires index <= atoms.length
-    terminates by atoms.length - index {
-    transition index >= atoms.length || st.status != ENC_OK {
+    terminates by atoms.length - index
+{
+    match index >= atoms.length || st.status != ENC_OK {
         true -> {},
         false -> {
             let atom: DomainRequirementAtomSlice = atoms[index];
-            transition atom.has_issuance {
+            match atom.has_issuance {
                 false -> stream_restricted_atoms_slice_loop(st, out, atoms, atom_routes, index + 1u64),
                 true -> {
-                    transition atom.route_start <= atom_routes.length && atom.route_count <= atom_routes.length - atom.route_start {
+                    match atom.route_start <= atom_routes.length && atom.route_count <= atom_routes.length - atom.route_start {
                         false -> {
                             wire_slice_set_invalid(st);
                         },
@@ -728,7 +739,7 @@ machine stream_restricted_atoms_slice_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine encode_domain_issuance_row_slice(
@@ -767,7 +778,7 @@ public machine encode_domain_issuance_row_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // 1:1 port of `public_api/declarations.rs::encode_domain_uses`.
@@ -778,8 +789,9 @@ machine encode_domain_uses_slice_loop(
     index: u64
 )
     requires index <= uses.length
-    terminates by uses.length - index {
-    transition index >= uses.length || st.status != ENC_OK {
+    terminates by uses.length - index
+{
+    match index >= uses.length || st.status != ENC_OK {
         true -> {},
         false -> {
             let unit_value: DomainUse = uses[index];
@@ -795,7 +807,7 @@ machine encode_domain_uses_slice_loop(
             };
             encode_domain_uses_slice_loop(st, out, uses, index + 1u64)
         }
-    }
+    };
 }
 
 public machine encode_domain_uses_slice(
@@ -816,7 +828,7 @@ public machine encode_domain_uses_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // =========================================================================
@@ -825,7 +837,8 @@ public machine encode_domain_uses_slice(
 
 public machine required_outputs_new(
 ) -> RequiredOutputsState
-    reaches none {
+    reaches none
+{
     RequiredOutputsState { count: 0u64, byte_len: 0u64, status: ENC_OK }
 }
 
@@ -837,14 +850,15 @@ machine copy_bytes_into_flat(
 )
     requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
     reaches none
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dst_start + index] = source[index];
             copy_bytes_into_flat(destination, dst_start, source, index + 1u64)
         }
-    }
+    };
 }
 
 /// Appends one required output path into the flat CSR `out_bytes` + cumulative
@@ -855,13 +869,14 @@ public machine required_outputs_push(
     out_ends: @mutable [u64],
     item: @[u8]
 )
-    reaches none {
-    transition pool_state.status != ENC_OK {
+    reaches none
+{
+    match pool_state.status != ENC_OK {
         true -> {},
         false -> {
             let count: u64 = pool_state.count;
             let byte_len: u64 = pool_state.byte_len;
-            transition count < out_ends.length && byte_len <= out_bytes.length && item.length <= out_bytes.length - byte_len {
+            match count < out_ends.length && byte_len <= out_bytes.length && item.length <= out_bytes.length - byte_len {
                 false -> {
                     pool_state.status = ENC_OVERFLOW;
                 },
@@ -874,7 +889,7 @@ public machine required_outputs_push(
                 }
             }
         }
-    }
+    };
 }
 
 /// Validates that `ends[0..count]` is non-decreasing and bounded by `bytes.length`.
@@ -883,7 +898,8 @@ public machine required_outputs_validate(
     ends: @[u64],
     count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition count <= ends.length {
         false -> false,
         true -> check_ends(bytes.length, ends, count, 0u64, 0u64)
@@ -898,17 +914,19 @@ public machine required_outputs_validate(
     ) -> bool8
         requires count <= ends.length && index <= count && prev_end <= byte_len
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let end_pos: u64 = ends[index];
-                transition end_pos >= prev_end && end_pos <= byte_len {
+                match end_pos >= prev_end && end_pos <= byte_len {
                     false -> false,
                     true -> check_ends(byte_len, ends, count, index + 1u64, end_pos)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -921,8 +939,9 @@ public machine required_outputs_range(
     count: u64,
     index: u64
 ) -> RequiredOutputRange
-    reaches none {
-    transition count <= ends.length && index < count {
+    reaches none
+{
+    let outcome: RequiredOutputRange = match count <= ends.length && index < count {
         false -> RequiredOutputRange { start: 0u64, end: 0u64, valid: false },
         true -> {
             let end_pos: u64 = ends[index];
@@ -930,12 +949,13 @@ public machine required_outputs_range(
                 true -> 0u64,
                 false -> ends[index - 1u64]
             };
-            transition start_pos <= end_pos && end_pos <= bytes.length {
+            match start_pos <= end_pos && end_pos <= bytes.length {
                 false -> RequiredOutputRange { start: 0u64, end: 0u64, valid: false },
                 true -> RequiredOutputRange { start: start_pos, end: end_pos, valid: true }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Encodes `PackagePolicyRequiredOutputs` using indexed CSR streaming
@@ -968,7 +988,7 @@ public machine encode_required_outputs_slice(
                 false -> {}
             }
         }
-    }
+    };
 
     machine encode_items(
         st: @mutable WireSliceState,
@@ -979,12 +999,13 @@ public machine encode_required_outputs_slice(
         index: u64
     )
         requires count <= ends.length && index <= count
-        terminates by count - index {
-        transition index >= count || st.status != ENC_OK {
+        terminates by count - index
+    {
+        match index >= count || st.status != ENC_OK {
             true -> {},
             false -> {
                 let range_value: RequiredOutputRange = required_outputs_range(bytes, ends, count, index);
-                transition range_value.valid && range_value.start <= range_value.end && range_value.end <= bytes.length {
+                match range_value.valid && range_value.start <= range_value.end && range_value.end <= bytes.length {
                     false -> {
                         wire_slice_set_invalid(st);
                     },
@@ -996,7 +1017,7 @@ public machine encode_required_outputs_slice(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -1046,7 +1067,7 @@ public machine encode_bounds_with_required_outputs_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine read_u64_le_checked(
@@ -1054,7 +1075,8 @@ machine read_u64_le_checked(
     position: u64
 ) -> u64
     requires wire.length >= 8u64 && position <= wire.length - 8u64
-    reaches none {
+    reaches none
+{
     let b0: u64 = wire[position] as u64;
     let b1: u64 = (wire[position + 1u64] as u64) << 8u64;
     let b2: u64 = (wire[position + 2u64] as u64) << 16u64;
@@ -1075,8 +1097,9 @@ public machine decode_required_outputs_slice(
     out_bytes: @mutable [u8],
     out_ends: @mutable [u64]
 ) -> RequiredOutputsDecodeResult
-    reaches none {
-    transition wire.length >= 8u64 && start_pos <= wire.length - 8u64 {
+    reaches none
+{
+    let outcome: RequiredOutputsDecodeResult = match wire.length >= 8u64 && start_pos <= wire.length - 8u64 {
         false -> RequiredOutputsDecodeResult {
                 status: ENC_INVALID,
                 count: 0u64,
@@ -1085,7 +1108,7 @@ public machine decode_required_outputs_slice(
             },
         true -> {
             let count: u64 = read_u64_le_checked(wire, start_pos);
-            transition count <= out_ends.length {
+            match count <= out_ends.length {
                 false -> RequiredOutputsDecodeResult {
                         status: ENC_OVERFLOW,
                         count: 0u64,
@@ -1095,7 +1118,8 @@ public machine decode_required_outputs_slice(
                 true -> decode_loop(wire, start_pos + 8u64, out_bytes, out_ends, count, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine decode_loop(
         wire: @[u8],
@@ -1108,8 +1132,9 @@ public machine decode_required_outputs_slice(
     ) -> RequiredOutputsDecodeResult
         requires position <= wire.length && count <= out_ends.length && index <= count && byte_len <= out_bytes.length
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: RequiredOutputsDecodeResult = match index < count {
             false -> RequiredOutputsDecodeResult {
                     status: ENC_OK,
                     count: count,
@@ -1117,7 +1142,7 @@ public machine decode_required_outputs_slice(
                     next_pos: position
                 },
             true -> {
-                transition wire.length >= 8u64 && position <= wire.length - 8u64 {
+                match wire.length >= 8u64 && position <= wire.length - 8u64 {
                     false -> RequiredOutputsDecodeResult {
                             status: ENC_INVALID,
                             count: index,
@@ -1127,7 +1152,7 @@ public machine decode_required_outputs_slice(
                     true -> {
                         let item_len: u64 = read_u64_le_checked(wire, position);
                         let payload_pos: u64 = position + 8u64;
-                        transition payload_pos <= wire.length && item_len <= wire.length - payload_pos && item_len <= 18446744073709551615u64 - payload_pos {
+                        match payload_pos <= wire.length && item_len <= wire.length - payload_pos && item_len <= 18446744073709551615u64 - payload_pos {
                             false -> RequiredOutputsDecodeResult {
                                     status: ENC_INVALID,
                                     count: index,
@@ -1136,7 +1161,7 @@ public machine decode_required_outputs_slice(
                                 },
                             true -> {
                                 let payload_end: u64 = payload_pos + item_len;
-                                transition item_len <= out_bytes.length - byte_len {
+                                match item_len <= out_bytes.length - byte_len {
                                     false -> RequiredOutputsDecodeResult {
                                             status: ENC_OVERFLOW,
                                             count: index,
@@ -1155,6 +1180,7 @@ public machine decode_required_outputs_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -94,8 +94,9 @@ machine find_sole_safe_consumer(
 ) -> u64
     requires probe_index <= instructions.length && instructions.length <= removed.length
     ensures result <= instructions.length
-    terminates by instructions.length - probe_index {
-    transition (probe_index < instructions.length) {
+    terminates by instructions.length - probe_index
+{
+    let outcome: u64 = match (probe_index < instructions.length) {
         false -> instructions.length,
         true ->
             match removed[probe_index] {
@@ -123,7 +124,8 @@ machine find_sole_safe_consumer(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u32(
@@ -132,15 +134,17 @@ machine slice_contains_u32(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    transition (index < values.length) {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match (index < values.length) {
         false -> false,
         true ->
             match values[index] == target {
                 true -> true,
                 false -> slice_contains_u32(values, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine flags_only_unsigned_or_eq_after(
@@ -151,8 +155,9 @@ machine flags_only_unsigned_or_eq_after(
     probe_index: u64
 ) -> bool8
     requires probe_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - probe_index {
-    transition (probe_index < instructions.length) {
+    terminates by instructions.length - probe_index
+{
+    let outcome: bool8 = match (probe_index < instructions.length) {
         false -> terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED && flags_dead_into_successors,
         true ->
             match removed[probe_index] {
@@ -169,7 +174,8 @@ machine flags_only_unsigned_or_eq_after(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine flags_provably_dead_after(
@@ -180,8 +186,9 @@ machine flags_provably_dead_after(
     probe_index: u64
 ) -> bool8
     requires probe_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - probe_index {
-    transition (probe_index < instructions.length) {
+    terminates by instructions.length - probe_index
+{
+    let outcome: bool8 = match (probe_index < instructions.length) {
         false -> !terminator_reads_flags && terminator_kind == TERM_RETURN,
         true ->
             match removed[probe_index] {
@@ -198,7 +205,8 @@ machine flags_provably_dead_after(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u32(
@@ -206,7 +214,7 @@ machine saturating_add_u32(
     right: u32
 ) -> u32 {
     let limit: u32 = 4294967295u32 - right;
-    match left <= limit {
+    transition left <= limit {
         true -> left + right,
         false -> 4294967295u32
     }
@@ -217,14 +225,15 @@ machine init_bool_slice(
     flag_index: u64
 )
     requires flag_index <= flags.length
-    terminates by flags.length - flag_index {
-    transition (flag_index < flags.length) {
+    terminates by flags.length - flag_index
+{
+    match (flag_index < flags.length) {
         false -> {},
         true -> {
             flags[flag_index] = false;
             init_bool_slice(flags, flag_index + 1u64)
         }
-    }
+    };
 }
 
 machine fold_x86_memory_alu_step(
@@ -243,8 +252,9 @@ machine fold_x86_memory_alu_step(
     add_mem_acc: u32
 ) -> X86MemAluFoldSummary
     requires load_index <= instructions.length && instructions.length <= removed.length
-    terminates by instructions.length - load_index {
-    transition (load_index < instructions.length) {
+    terminates by instructions.length - load_index
+{
+    let outcome: X86MemAluFoldSummary = match (load_index < instructions.length) {
         false ->
             X86MemAluFoldSummary {
                 ok: true,
@@ -449,7 +459,8 @@ machine fold_x86_memory_alu_step(
                 next_add
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fold_x86_scalar_memory_alu_operands` with Rust `#19192` guards:
@@ -468,7 +479,7 @@ public machine fold_x86_memory_alu_block_guarded(
     block_has_settlement: bool8,
     flags_dead_into_successors: bool8
 ) -> X86MemAluFoldSummary {
-    match instructions.length <= removed.length {
+    let outcome: X86MemAluFoldSummary = match instructions.length <= removed.length {
         false -> X86MemAluFoldSummary {
                 ok: false,
                 folded_count: 0u32,
@@ -504,7 +515,8 @@ public machine fold_x86_memory_alu_block_guarded(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 block driver mirroring `fold_x86_scalar_memory_alu_operands` (fails closed

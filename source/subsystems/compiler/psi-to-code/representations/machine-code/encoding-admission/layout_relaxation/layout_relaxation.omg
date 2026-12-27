@@ -127,7 +127,7 @@ public machine usage_within_budget(
 public machine validate_optimization_envelope(
     check: OptimizationPlanCheck
 ) -> u64 {
-    match check.selections_match {
+    let outcome: u64 = match check.selections_match {
         false -> ERR_SELECTION_MISMATCH,
         true -> {
             let needs_intermediate: bool8 = check.has_threading && (check.has_relaxation || check.has_elision);
@@ -148,7 +148,8 @@ public machine validate_optimization_envelope(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_sorted_blocks_loop(
@@ -158,21 +159,23 @@ machine is_sorted_blocks_loop(
     requires index >= 1u64 && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         true ->
             match blocks[index - 1u64].block < blocks[index].block {
                 false -> false,
                 true -> is_sorted_blocks_loop(blocks, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine blocks_sorted_by_id(
     blocks: @[BlockLayout]
 ) -> bool8 {
-    match blocks.length <= 1u64 {
+    transition blocks.length <= 1u64 {
         true -> true,
         false -> is_sorted_blocks_loop(blocks, 1u64)
     }
@@ -183,21 +186,23 @@ machine is_sorted_offsets_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true ->
             match entries[index - 1u64].block < entries[index].block {
                 false -> false,
                 true -> is_sorted_offsets_loop(entries, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine offsets_strictly_sorted(
     entries: @[BlockOffsetEntry]
 ) -> bool8 {
-    match entries.length <= 1u64 {
+    transition entries.length <= 1u64 {
         true -> true,
         false -> is_sorted_offsets_loop(entries, 1u64)
     }
@@ -211,15 +216,17 @@ machine block_id_appears_after(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> false,
         false ->
             match blocks[index].block == target_block {
                 true -> true,
                 false -> block_id_appears_after(blocks, target_block, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine blocks_have_unique_ids_loop(
@@ -229,15 +236,17 @@ machine blocks_have_unique_ids_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> true,
         false ->
             match block_id_appears_after(blocks, blocks[index].block, index + 1u64) {
                 true -> false,
                 false -> blocks_have_unique_ids_loop(blocks, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bs_block_offset(
@@ -247,8 +256,9 @@ machine bs_block_offset(
     span: u64
 ) -> LookupResult
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: LookupResult = match span == 0u64 {
         true -> LookupResult { found: false, offset: 0u64 },
         false -> {
             let half: u64 = span >> 1u64;
@@ -281,21 +291,23 @@ machine bs_block_offset(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_block_offset(
     entries: @[BlockOffsetEntry],
     block_id: u64
 ) -> LookupResult {
-    match offsets_strictly_sorted(entries) {
+    let outcome: LookupResult = match offsets_strictly_sorted(entries) {
         false -> LookupResult { found: false, offset: 0u64 },
         true ->
             match block_id < entries.length && entries[block_id].block == block_id {
                 true -> LookupResult { found: true, offset: entries[block_id].offset },
                 false -> bs_block_offset(entries, block_id, 0u64, entries.length)
             }
-    }
+    };
+    outcome
 }
 
 public machine exact_displacement_matches(
@@ -303,7 +315,7 @@ public machine exact_displacement_matches(
     end_offset: u64,
     displacement: i64
 ) -> bool8 {
-    match target_offset >= end_offset {
+    let outcome: bool8 = match target_offset >= end_offset {
         true -> {
             let mag: u64 = target_offset - end_offset;
             match mag <= I64_MAX_MAG {
@@ -322,7 +334,8 @@ public machine exact_displacement_matches(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine branch_preserves_edge(
@@ -333,7 +346,7 @@ public machine branch_preserves_edge(
     end_offset: u64,
     offsets: @[BlockOffsetEntry]
 ) -> bool8 {
-    match original.kind == BRANCH_JUMP && current.kind == BRANCH_JUMP {
+    let outcome: bool8 = match original.kind == BRANCH_JUMP && current.kind == BRANCH_JUMP {
         true -> {
             let hdr_ok: bool8 = original.source_block == current.source_block && original.target_edge == current.target_edge && original.target_block == current.target_block
                 && original.decoded_effects == current.decoded_effects && current.decoded_effects == form.encoded_effects;
@@ -372,7 +385,8 @@ public machine branch_preserves_edge(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine preserves_fallthrough_jump(
@@ -382,7 +396,7 @@ public machine preserves_fallthrough_jump(
     form: FormAlternative,
     offsets: @[BlockOffsetEntry]
 ) -> bool8 {
-    match source.branch.kind == BRANCH_JUMP && row.branch.kind == BRANCH_JUMP {
+    let outcome: bool8 = match source.branch.kind == BRANCH_JUMP && row.branch.kind == BRANCH_JUMP {
         false -> false,
         true -> {
             let target_lookup: LookupResult = lookup_block_offset(offsets, row.branch.target_block);
@@ -396,7 +410,8 @@ public machine preserves_fallthrough_jump(
                 && row.branch.target_offset == row.offset && target_lookup.found && target_lookup.offset == row.offset && source_end_ok && source.branch.byte_displacement == 0i64
                 && form_found && form.encoded_effects == source.branch.decoded_effects && form.read_target_ok && form.read_target_offset == source.branch.target_offset
         }
-    }
+    };
+    outcome
 }
 
 machine find_control_form_loop(
@@ -407,8 +422,9 @@ machine find_control_form_loop(
     index: u64
 ) -> u64
     requires index <= forms.length
-    terminates by forms.length - index {
-    match index >= forms.length {
+    terminates by forms.length - index
+{
+    let outcome: u64 = match index >= forms.length {
         true -> forms.length,
         false -> {
             let field_value: FormAlternative = forms[index];
@@ -417,7 +433,8 @@ machine find_control_form_loop(
                 false -> find_control_form_loop(forms, instruction, alternative_id, byte_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine block_ranges_in_bounds(
@@ -428,8 +445,9 @@ machine block_ranges_in_bounds(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> true,
         false -> {
             let block: BlockLayout = blocks[index];
@@ -438,7 +456,8 @@ machine block_ranges_in_bounds(
                 true -> block_ranges_in_bounds(blocks, rows_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fallthrough_commits_loop(
@@ -450,8 +469,9 @@ machine fallthrough_commits_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: u64 = match index >= blocks.length {
         true -> commits,
         false ->
             match index + 1u64 >= blocks.length {
@@ -490,7 +510,8 @@ machine fallthrough_commits_loop(
                     fallthrough_commits_loop(blocks, rows, index + 1u64, next_commits)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_fallthrough_work(
@@ -511,7 +532,7 @@ public machine validate_fallthrough_usage(
     budget: WorkBudget,
     usage: WorkUsage
 ) -> u64 {
-    match usage.iterations != 1u64 || !usage_within_budget(usage, budget) || !block_ranges_in_bounds(blocks, rows.length, 0u64) {
+    let outcome: u64 = match usage.iterations != 1u64 || !usage_within_budget(usage, budget) || !block_ranges_in_bounds(blocks, rows.length, 0u64) {
         true -> ERR_ARTIFACT_MISMATCH,
         false -> {
             let work: FallthroughWork = compute_fallthrough_work(blocks, rows);
@@ -520,7 +541,8 @@ public machine validate_fallthrough_usage(
                 false -> ERR_ARTIFACT_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 data StepResult [copy] {
@@ -539,7 +561,7 @@ machine validate_row_pair(
     control_forms: @[FormAlternative],
     elide_fallthrough: bool8
 ) -> StepResult {
-    match row.byte_len > 0xffffffffffffffffu64 - output_byte_offset {
+    let outcome: StepResult = match row.byte_len > 0xffffffffffffffffu64 - output_byte_offset {
         true -> StepResult { status: ERR_OFFSET_OVERFLOW, next_offset: output_byte_offset },
         false -> {
             let end_offset: u64 = output_byte_offset + row.byte_len;
@@ -633,7 +655,8 @@ machine validate_row_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_block_rows_loop(
@@ -651,8 +674,9 @@ machine validate_block_rows_loop(
     elide_fallthrough: bool8
 ) -> StepResult
     requires position <= inst_len
-    terminates by inst_len - position {
-    match position >= inst_len {
+    terminates by inst_len - position
+{
+    let outcome: StepResult = match position >= inst_len {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
             match position <= before_rows.length {
@@ -733,7 +757,8 @@ machine validate_block_rows_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_loop(
@@ -748,8 +773,9 @@ machine validate_blocks_loop(
     output_byte_offset: u64
 ) -> StepResult
     requires blk_idx <= before_blocks.length
-    terminates by before_blocks.length - blk_idx {
-    match blk_idx >= before_blocks.length {
+    terminates by before_blocks.length - blk_idx
+{
+    let outcome: StepResult = match blk_idx >= before_blocks.length {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
             match blk_idx < after_blocks.length {
@@ -820,7 +846,8 @@ machine validate_blocks_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_function_transition(
@@ -841,7 +868,7 @@ public machine validate_function_transition(
     )
         && blocks_have_unique_ids_loop(before_blocks, 0u64);
 
-    match hdr_ok {
+    let selected_outcome: u64 = match hdr_ok {
         false -> ERR_ARTIFACT_MISMATCH,
         true -> {
             let outcome: StepResult = validate_blocks_loop(
@@ -864,5 +891,6 @@ public machine validate_function_transition(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }

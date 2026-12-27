@@ -40,7 +40,8 @@ public trait CallablesPackagesAndContentVerifierTests {
 public data VerifierTestFn = machine(scratch: @mutable |workspace|::VerifierScratch) crashes? Trap;
 
 public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: |workspace|::VerifierScratch;
     Test(@mutable scratch);
 }
@@ -48,22 +49,24 @@ public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    transition condition {
+    crashes? Trap
+{
+    match condition {
         true -> {},
         false -> {
             let zero: u64 = 0u64;
             let _trap: u64 = 1u64 /! zero;
         }
-    }
+    };
 }
 
 machine expect_refusal(
     outcome: |refusals|::Verification,
     expected_code: u32
 )
-    crashes? Trap {
-    match outcome {
+    crashes? Trap
+{
+    transition outcome {
         |refusals|::Verification::Refused { reason } -> require_true(reason.code == expected_code),
         |refusals|::Verification::Admitted -> require_true(false)
     }
@@ -73,7 +76,8 @@ public machine test_envelope_and_reach(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |callable_sample|::Fixture = |callable_sample|::sample();
     require_true(|callable_sample|::check_envelope_and_reach(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_envelope: |callable_sample|::Fixture = |callable_sample|::sample();
@@ -89,7 +93,8 @@ public machine test_refinement_solver_and_terminal(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |callable_sample|::Fixture = |callable_sample|::sample();
     require_true(|callable_sample|::check_refinement_solver_and_terminal(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_refinement: |callable_sample|::Fixture = |callable_sample|::sample();
@@ -107,7 +112,8 @@ public machine test_caller_and_layout(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |callable_sample|::Fixture = |callable_sample|::sample();
     require_true(|callable_sample|::check_caller_and_layout(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_caller: |callable_sample|::Fixture = |callable_sample|::sample();
@@ -122,7 +128,8 @@ public machine test_boundary_gates(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |callable_sample|::Fixture = |callable_sample|::sample();
     require_true(|callable_sample|::check_boundary_gates(@valid) in |refusals|::Verification::Admitted);
     mutable bad_boundary_access: |callable_sample|::Fixture = |callable_sample|::sample();
@@ -141,7 +148,8 @@ public machine test_catalog_construction_and_paths(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |package_sample|::Fixture = |package_sample|::sample();
     require_true(|package_sample|::check_catalog_construction_and_paths(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_site: |package_sample|::Fixture = |package_sample|::sample();
@@ -159,7 +167,8 @@ public machine test_opening_restoration_and_owned(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |package_sample|::Fixture = |package_sample|::sample();
     require_true(|package_sample|::check_opening_restoration_and_owned(@valid) in |refusals|::Verification::Admitted);
     mutable bad_opening: |package_sample|::Fixture = |package_sample|::sample();
@@ -180,7 +189,8 @@ public machine test_witnesses_and_supply(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |package_sample|::Fixture = |package_sample|::sample();
     require_true(|package_sample|::check_witnesses_and_supply(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_witness_store: |package_sample|::Fixture = |package_sample|::sample();
@@ -201,7 +211,8 @@ public machine test_membership_cluster(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |content_sample|::Fixture = |content_sample|::sample();
     require_true(|content_sample|::check_membership_cluster(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_promise: |content_sample|::Fixture = |content_sample|::sample();
@@ -224,7 +235,8 @@ public machine test_content_quotients_and_forwarding(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |content_sample|::Fixture = |content_sample|::sample();
     require_true(|content_sample|::check_content_quotients_and_forwarding(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_partition: |content_sample|::Fixture = |content_sample|::sample();
@@ -245,7 +257,8 @@ public machine test_closed_conformances_predicates_and_reach(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: |content_sample|::Fixture = |content_sample|::sample();
     require_true(|content_sample|::check_closed_conformances_predicates_and_reach(@valid, scratch) in |refusals|::Verification::Admitted);
     mutable bad_conformance: |content_sample|::Fixture = |content_sample|::sample();
@@ -267,8 +280,9 @@ machine init_reachable_call_chain(
     requires edge_count <= 63u64
     requires edge_count <= sites.length
     requires index <= edge_count
-    terminates by edge_count - index {
-    transition index == edge_count {
+    terminates by edge_count - index
+{
+    match index == edge_count {
         true -> {},
         false -> {
             sites[index] = |callable_reachable|::CallSiteDesc {
@@ -282,7 +296,7 @@ machine init_reachable_call_chain(
             };
             init_reachable_call_chain(sites, edge_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_caller_domain_chain(
@@ -296,8 +310,9 @@ machine init_caller_domain_chain(
     requires count <= domains.length
     requires count - 1u64 <= req_edges.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index + 1u64 < count {
@@ -323,7 +338,7 @@ machine init_caller_domain_chain(
             };
             init_caller_domain_chain(domains, req_edges, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_inline_type_chain(
@@ -335,8 +350,9 @@ machine init_inline_type_chain(
     requires count <= 64u64
     requires count <= decls.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index + 1u64 < count {
@@ -367,13 +383,14 @@ machine init_inline_type_chain(
             };
             init_inline_type_chain(decls, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine check_envelope_reach_tables(
     base: @|callable_sample|::Fixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 reachable machines (> 32 legacy MAX_MACHINES cap) and 39 call sites (> 4 legacy cap),
     // plus 6 envelope services (> 4 legacy cap).
     let env_types: [|callable_envelopes|::StructuralTypeDecl; 1] = [base.envelope_types[0u64]];
@@ -513,7 +530,8 @@ machine check_envelope_reach_tables(
 machine check_refinement_solver_tables(
     base: @|callable_sample|::Fixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 6 scalar formals (> 2 legacy cap) and 6 solver query defs (> 4 legacy cap).
     let param_order: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     let req_scalars: [|callable_refinement|::ScalarFormal; 6] = [
@@ -769,7 +787,8 @@ machine check_refinement_solver_tables(
 machine check_caller_and_boundary_tables(
     base: @|callable_sample|::Fixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Stages 6–7: 20 caller domains (> 4 bundle cap & > 16 scratch closure cap) with fuel 64 (> 32).
     let empty_static: [u64; 0] = [];
     let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
@@ -950,7 +969,8 @@ public machine test_envelope_reach_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |callable_sample|::Fixture = |callable_sample|::sample();
     check_envelope_reach_tables(@base);
 }
@@ -959,7 +979,8 @@ public machine test_refinement_solver_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |callable_sample|::Fixture = |callable_sample|::sample();
     check_refinement_solver_tables(@base);
 }
@@ -968,7 +989,8 @@ public machine test_caller_and_boundary_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |callable_sample|::Fixture = |callable_sample|::sample();
     check_caller_and_boundary_tables(@base);
 }
@@ -987,8 +1009,9 @@ machine init_catalog_witness_pool_and_types(
     requires count <= opened_witnesses.length
     requires count <= subst_pairs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let wid: u64 = 200u64 + index;
@@ -1003,7 +1026,7 @@ machine init_catalog_witness_pool_and_types(
             subst_pairs[index] = |package_catalog|::TypePair { formal: wid, actual: wid };
             init_catalog_witness_pool_and_types(types, witness_ids, opened_witnesses, subst_pairs, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_catalog_projected_sites(
@@ -1014,8 +1037,9 @@ machine init_catalog_projected_sites(
     requires count <= 64u64
     requires count <= sites.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             sites[index] = |package_catalog|::PackageSiteRow {
@@ -1028,7 +1052,7 @@ machine init_catalog_projected_sites(
             };
             init_catalog_projected_sites(sites, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_supply_service_chain(
@@ -1044,8 +1068,9 @@ machine init_supply_service_chain(
     requires count - 1u64 <= edges.length
     requires count <= initial_rows.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let pmask: u64 = match index == 0u64 {
@@ -1062,7 +1087,7 @@ machine init_supply_service_chain(
             };
             init_supply_service_chain(services, edges, initial_rows, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_supply_owned_chain(
@@ -1074,8 +1099,9 @@ machine init_supply_owned_chain(
     requires count <= 32u64
     requires count <= nodes.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index == 0u64 {
@@ -1088,14 +1114,15 @@ machine init_supply_owned_chain(
             };
             init_supply_owned_chain(nodes, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_catalog_construction_paths_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 20 distinct opened witnesses (> 16 legacy cap), 36 projected sites (> 32 legacy cap),
@@ -1298,7 +1325,8 @@ public machine test_opening_restoration_owned_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 6x6 = 36 reach links (> 4x4 = 16 legacy trace_owned_origin cap):
@@ -1422,7 +1450,8 @@ public machine test_witnesses_and_supply_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |package_sample|::Fixture = |package_sample|::sample();
 
     // 8 services & 8 machines (> 4 legacy bundle cap) and 20 supply owned-origin nodes
@@ -1576,8 +1605,9 @@ machine init_promise_domain_edge_chain(
     requires count <= 32u64
     requires count <= edges.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             edges[index] = |membership_promises|::DomainEdge {
@@ -1587,7 +1617,7 @@ machine init_promise_domain_edge_chain(
             };
             init_promise_domain_edge_chain(edges, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_unit_interval_partition(
@@ -1598,14 +1628,15 @@ machine init_unit_interval_partition(
     requires count <= 64u64
     requires count <= outputs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             outputs[index] = |content_intervals|::HalfOpenInterval { start: index, end: index + 1u64 };
             init_unit_interval_partition(outputs, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_quotient_opacity_chain(
@@ -1619,8 +1650,9 @@ machine init_quotient_opacity_chain(
     requires count <= nodes.length
     requires count - 1u64 <= edges.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index + 1u64 < count {
@@ -1646,7 +1678,7 @@ machine init_quotient_opacity_chain(
             };
             init_quotient_opacity_chain(nodes, edges, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_closed_reach_services_chain(
@@ -1662,8 +1694,9 @@ machine init_closed_reach_services_chain(
     requires count - 1u64 <= parent_ids.length
     requires count <= row.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index == 0u64 {
@@ -1682,7 +1715,7 @@ machine init_closed_reach_services_chain(
             row[index] = index + 1u64;
             init_closed_reach_services_chain(services, parent_ids, row, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_callback_bindings(
@@ -1691,21 +1724,23 @@ machine fill_callback_bindings(
     index: u64
 )
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    transition index == bindings.length {
+    terminates by bindings.length - index
+{
+    match index == bindings.length {
         true -> {},
         false -> {
             bindings[index] = template;
             fill_callback_bindings(bindings, template, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_membership_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 20-edge domain supply chain 32 -> 31 -> ... -> 12 (> 16 legacy visited cap).
@@ -1821,7 +1856,8 @@ public machine test_content_quotients_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 20 output intervals partitioning [0, 20) (> 16 legacy interval_partition_conserved cap),
@@ -1946,7 +1982,8 @@ public machine test_closed_predicates_reach_tables(
     scratch: @mutable |workspace|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |content_sample|::Fixture = |content_sample|::sample();
 
     // 6 services (> 4 legacy bundle cap) and binder 70 (> 63 legacy single-word occurrence cap)

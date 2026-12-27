@@ -7,7 +7,7 @@ data Mode {
 machine extract_busy_bad(current_mode: Mode) -> u64
 ensures result == 1u64
 {
-    match current_mode {
+    transition current_mode {
         Mode::Busy { level } -> 1u64,
         Mode::Idle -> 0u64,
     }

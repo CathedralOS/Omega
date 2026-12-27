@@ -102,7 +102,7 @@ public machine check_retained_call(
     let installed: bool8 = call.boundary != 0u64 && call.provider_boundary == call.boundary && call.provider_candidate == call.target && call.target != 0u64;
     let direct: bool8 = call.foreign_boundary == 0u64 && call.target != 0u64 && (installed || (no_provider && call.boundary == 0u64));
     let foreign: bool8 = no_provider && call.target == 0u64 && call.boundary != 0u64 && call.foreign_boundary == call.boundary;
-    match same_site && slices_equal_u64(scalar_pool, expected.scalar_args_start, expected.scalar_args_count, actual_values) {
+    let outcome: bool8 = match same_site && slices_equal_u64(scalar_pool, expected.scalar_args_start, expected.scalar_args_count, actual_values) {
         false -> false,
         true ->
             match expected.invocation_target_kind == RETAINED_MACHINE && expected.reached_target_kind == RETAINED_MACHINE {
@@ -117,7 +117,8 @@ public machine check_retained_call(
                         && expected.reached_target_id == 0u64 && !expected.targets_are_resolved && expected.selected_count == 0u64 && expected.selected_start <= selected_pool.length
                         && (foreign || installed)
             }
-    }
+    };
+    outcome
 }
 
 public data SealedInvocationRow [copy] {
@@ -250,7 +251,7 @@ public machine record_execution_header(
     pointer_alignment: u8,
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
-    match workspace.header.has_header {
+    let outcome: u8 = match workspace.header.has_header {
         true -> SEALED_STATUS_DUPLICATE_HEADER,
         false ->
             match is_valid_hosted_target(target_arch, target_format, pointer_size, pointer_alignment, workspace.expected_target_arch) {
@@ -269,13 +270,14 @@ public machine record_execution_header(
                     SEALED_STATUS_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_ascii_hex_nibble(
     byte_value: u8
 ) -> u8 {
-    match byte_value >= 48u8 && byte_value <= 57u8 {
+    let outcome: u8 = match byte_value >= 48u8 && byte_value <= 57u8 {
         true -> byte_value - 48u8,
         false ->
             match byte_value >= 97u8 && byte_value <= 102u8 {
@@ -286,7 +288,8 @@ public machine decode_ascii_hex_nibble(
                         false -> 255u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validates chunk index and hex byte length against the 4096-byte framing rule
@@ -297,7 +300,7 @@ public machine validate_sealed_chunk_frame(
     chunk_index: u64,
     chunk_hex_len: u64
 ) -> u8 {
-    match current_offset < expected_byte_length {
+    let outcome: u8 = match current_offset < expected_byte_length {
         false -> SEALED_STATUS_WRONG_CHUNK_INDEX,
         true -> {
             let aligned_offset: bool8 = (current_offset % SEALED_CHUNK_BYTES) == 0u64;
@@ -321,7 +324,8 @@ public machine validate_sealed_chunk_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_hex_chunk_loop(
@@ -333,8 +337,9 @@ machine decode_hex_chunk_loop(
 ) -> u8
     requires hex_cursor <= hex_limit
     requires hex_limit <= chunk_hex.length
-    terminates by hex_limit - hex_cursor {
-    match hex_cursor >= hex_limit {
+    terminates by hex_limit - hex_cursor
+{
+    let outcome: u8 = match hex_cursor >= hex_limit {
         true -> SEALED_STATUS_OK,
         false -> {
             let next_hex_cursor: u64 = hex_cursor + 1u64;
@@ -355,7 +360,8 @@ machine decode_hex_chunk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_sealed_chunk(
@@ -364,7 +370,7 @@ public machine record_sealed_chunk(
     payload_bytes: @mutable [u8],
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
-    match !workspace.header.has_header {
+    let outcome: u8 = match !workspace.header.has_header {
         true -> SEALED_STATUS_MISSING_HEADER,
         false ->
             match workspace.decoded {
@@ -394,14 +400,15 @@ public machine record_sealed_chunk(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Canonical domain byte at `domain_offset` for `b"omega.native-execution-facts.v2\0"`.
 public machine sealed_domain_byte(
     domain_offset: u64
 ) -> u8 {
-    match domain_offset {
+    transition domain_offset {
         0u64 -> 111u8,
         1u64 -> 109u8,
         2u64 -> 101u8,
@@ -444,15 +451,17 @@ machine verify_domain_prefix_loop(
 ) -> bool8
     requires byte_index <= SEALED_DOMAIN_LEN
     requires SEALED_DOMAIN_LEN <= payload_bytes.length
-    terminates by SEALED_DOMAIN_LEN - byte_index {
-    match byte_index >= SEALED_DOMAIN_LEN {
+    terminates by SEALED_DOMAIN_LEN - byte_index
+{
+    let outcome: bool8 = match byte_index >= SEALED_DOMAIN_LEN {
         true -> true,
         false ->
             match payload_bytes[byte_index] == sealed_domain_byte(byte_index) {
                 false -> false,
                 true -> verify_domain_prefix_loop(payload_bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Deterministic FNV-1a 64-bit digest over raw bytes for self-contained payload integrity checking.
@@ -464,15 +473,17 @@ machine compute_payload_digest_loop(
 ) -> u64
     requires byte_index <= byte_limit
     requires byte_limit <= payload_bytes.length
-    terminates by byte_limit - byte_index {
-    match byte_index >= byte_limit {
+    terminates by byte_limit - byte_index
+{
+    let outcome: u64 = match byte_index >= byte_limit {
         true -> running_hash,
         false -> {
             let mixed: u64 = running_hash ^ (payload_bytes[byte_index] as u64);
             let next_hash: u64 = mixed *% 1099511628211u64;
             compute_payload_digest_loop(payload_bytes, byte_index + 1u64, byte_limit, next_hash)
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_payload_digest(
@@ -490,7 +501,7 @@ public machine read_le_u64(
     payload_bytes: @[u8],
     byte_offset: u64
 ) -> u64 {
-    match byte_offset <= 0xFFFFFFFFFFFFFFF0u64 {
+    let outcome: u64 = match byte_offset <= 0xFFFFFFFFFFFFFFF0u64 {
         false -> 0u64,
         true -> {
             let i0: u64 = byte_offset;
@@ -516,7 +527,8 @@ public machine read_le_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_sealed_envelope_prefix(
@@ -524,7 +536,7 @@ public machine verify_sealed_envelope_prefix(
     workspace: @SealedAuditWorkspace,
     out_entry_machine_id: @mutable u64
 ) -> u8 {
-    match !workspace.header.has_header {
+    let outcome: u8 = match !workspace.header.has_header {
         true -> SEALED_STATUS_MISSING_HEADER,
         false ->
             match workspace.payload_len == workspace.header.expected_byte_length {
@@ -549,7 +561,8 @@ public machine verify_sealed_envelope_prefix(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Strict ascending check over a slice range `values[range_start..range_start + range_count]`.
@@ -560,8 +573,9 @@ machine is_strictly_ascending_u64_loop(
 ) -> bool8
     requires item_cursor <= item_end
     requires item_end <= values.length
-    terminates by item_end - item_cursor {
-    match item_cursor >= item_end {
+    terminates by item_end - item_cursor
+{
+    let outcome: bool8 = match item_cursor >= item_end {
         true -> true,
         false -> {
             let next_cursor: u64 = item_cursor + 1u64;
@@ -574,7 +588,8 @@ machine is_strictly_ascending_u64_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_ascending_u64_slice(
@@ -582,7 +597,7 @@ public machine is_strictly_ascending_u64_slice(
     range_start: u64,
     range_count: u64
 ) -> bool8 {
-    match range_start <= values.length && range_count <= values.length - range_start {
+    transition range_start <= values.length && range_count <= values.length - range_start {
         false -> false,
         true -> is_strictly_ascending_u64_loop(values, range_start, range_start + range_count)
     }
@@ -597,8 +612,9 @@ machine binary_search_u64_loop(
 ) -> bool8
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -618,7 +634,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine binary_search_u64_range(
@@ -627,7 +644,7 @@ public machine binary_search_u64_range(
     range_count: u64,
     target_value: u64
 ) -> bool8 {
-    match range_start <= values.length && range_count <= values.length - range_start {
+    transition range_start <= values.length && range_count <= values.length - range_start {
         false -> false,
         true -> binary_search_u64_loop(values, range_start, range_count, target_value)
     }
@@ -643,29 +660,32 @@ machine all_roots_in_reached_loop(
 ) -> bool8
     requires root_cursor <= root_end
     requires root_end <= roots.length
-    terminates by root_end - root_cursor {
-    match root_cursor >= root_end {
+    terminates by root_end - root_cursor
+{
+    let outcome: bool8 = match root_cursor >= root_end {
         true -> true,
         false ->
             match binary_search_u64_range(reached, reached_start, reached_count, roots[root_cursor]) {
                 false -> false,
                 true -> all_roots_in_reached_loop(roots, root_cursor + 1u64, root_end, reached, reached_start, reached_count)
             }
-    }
+    };
+    outcome
 }
 
 machine invocation_key_less_than(
     left_row: SealedInvocationRow,
     right_row: SealedInvocationRow
 ) -> bool8 {
-    match left_row.caller_machine_id != right_row.caller_machine_id {
+    let outcome: bool8 = match left_row.caller_machine_id != right_row.caller_machine_id {
         true -> left_row.caller_machine_id < right_row.caller_machine_id,
         false ->
             match left_row.site_kind != right_row.site_kind {
                 true -> left_row.site_kind < right_row.site_kind,
                 false -> left_row.site_id < right_row.site_id
             }
-    }
+    };
+    outcome
 }
 
 machine validate_invocations_loop(
@@ -679,8 +699,9 @@ machine validate_invocations_loop(
 ) -> u8
     requires row_cursor <= row_end
     requires row_end <= invocations.length
-    terminates by row_end - row_cursor {
-    match row_cursor >= row_end {
+    terminates by row_end - row_cursor
+{
+    let outcome: u8 = match row_cursor >= row_end {
         true -> SEALED_STATUS_OK,
         false -> {
             let current_row: SealedInvocationRow = invocations[row_cursor];
@@ -702,7 +723,8 @@ machine validate_invocations_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `summary()` in `sealed.rs:48-83`: verifies all canonical invariants
@@ -720,7 +742,7 @@ public machine validate_scope_summary(
     invocations_count: u64,
     selected_machines: @[u64]
 ) -> u8 {
-    match !is_strictly_ascending_u64_slice(roots, roots_start, roots_count) {
+    let outcome: u8 = match !is_strictly_ascending_u64_slice(roots, roots_start, roots_count) {
         true -> SEALED_STATUS_UNORDERED_ROOTS,
         false ->
             match !binary_search_u64_range(roots, roots_start, roots_count, expected_root_machine_id) {
@@ -752,7 +774,8 @@ public machine validate_scope_summary(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_into_pool_loop(
@@ -764,8 +787,9 @@ machine copy_u64_into_pool_loop(
 ) -> u64
     requires src_cursor <= src_end
     requires src_end <= source.length
-    terminates by src_end - src_cursor {
-    match src_cursor >= src_end {
+    terminates by src_end - src_cursor
+{
+    let outcome: u64 = match src_cursor >= src_end {
         true -> dst_cursor,
         false ->
             match dst_cursor < destination.length {
@@ -775,7 +799,8 @@ machine copy_u64_into_pool_loop(
                     copy_u64_into_pool_loop(source, src_cursor + 1u64, src_end, destination, dst_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_invocations_into_pool_loop(
@@ -793,8 +818,9 @@ machine copy_invocations_into_pool_loop(
 ) -> u8
     requires row_cursor <= row_count
     requires row_count <= src_rows.length
-    terminates by row_count - row_cursor {
-    match row_cursor >= row_count {
+    terminates by row_count - row_cursor
+{
+    let outcome: u8 = match row_cursor >= row_count {
         true -> SEALED_STATUS_OK,
         false ->
             match dst_row_cursor < dst_rows.length {
@@ -865,7 +891,8 @@ machine copy_invocations_into_pool_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Validates and pushes one decoded scope summary onto the audit workspace stack.
@@ -894,7 +921,7 @@ public machine push_validated_scope(
         invocations.length,
         selected_machines
     );
-    match valid_status != SEALED_STATUS_OK {
+    let outcome: u8 = match valid_status != SEALED_STATUS_OK {
         true -> valid_status,
         false -> {
             let roots_fit: bool8 = roots.length <= SEALED_MAX_MACHINES && workspace.roots_pool_len <= SEALED_MAX_MACHINES - roots.length;
@@ -952,7 +979,8 @@ public machine push_validated_scope(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verifies the independent entry list matches `main.roots` excluding `entry_machine_id`
@@ -965,8 +993,9 @@ machine verify_independent_entries_loop(
     independent_cursor: u64
 ) -> u8
     requires root_cursor <= main_roots.length
-    terminates by main_roots.length - root_cursor {
-    match root_cursor >= main_roots.length {
+    terminates by main_roots.length - root_cursor
+{
+    let outcome: u8 = match root_cursor >= main_roots.length {
         true ->
             match independent_cursor == independent_entries.length {
                 true -> SEALED_STATUS_OK,
@@ -994,7 +1023,8 @@ machine verify_independent_entries_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finalize_unpacked_scopes(
@@ -1005,7 +1035,7 @@ public machine finalize_unpacked_scopes(
     has_trailing_bytes: bool8,
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
-    match !workspace.header.has_header {
+    let outcome: u8 = match !workspace.header.has_header {
         true -> SEALED_STATUS_MISSING_HEADER,
         false ->
             match encoded_entry_count != workspace.header.independent_entry_count {
@@ -1030,7 +1060,8 @@ public machine finalize_unpacked_scopes(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_u64_loop(
@@ -1044,15 +1075,17 @@ machine slices_equal_u64_loop(
     requires item_count <= actual_values.length
     requires expected_start <= expected_pool.length
     requires item_count <= expected_pool.length - expected_start
-    terminates by item_count - item_cursor {
-    match item_cursor >= item_count {
+    terminates by item_count - item_cursor
+{
+    let outcome: bool8 = match item_cursor >= item_count {
         true -> true,
         false ->
             match expected_pool[expected_start + item_cursor] == actual_values[item_cursor] {
                 false -> false,
                 true -> slices_equal_u64_loop(expected_pool, expected_start, actual_values, item_cursor + 1u64, item_count)
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_u64(
@@ -1061,7 +1094,7 @@ machine slices_equal_u64(
     expected_count: u64,
     actual_values: @[u64]
 ) -> bool8 {
-    match expected_count == actual_values.length && expected_start <= expected_pool.length && expected_count <= expected_pool.length - expected_start {
+    transition expected_count == actual_values.length && expected_start <= expected_pool.length && expected_count <= expected_pool.length - expected_start {
         false -> false,
         true -> slices_equal_u64_loop(expected_pool, expected_start, actual_values, 0u64, expected_count)
     }
@@ -1077,7 +1110,7 @@ machine checked_add_u64(
     right: u64
 ) -> SumSlotsResult {
     let sum: u128 = (left as u128) + (right as u128);
-    match sum <= 18446744073709551615u128 {
+    transition sum <= 18446744073709551615u128 {
         true -> SumSlotsResult { ok: true, total: sum as u64 },
         false -> SumSlotsResult { ok: false, total: 0u64 }
     }
@@ -1091,8 +1124,9 @@ machine sum_scope_scalar_slots_loop(
 ) -> SumSlotsResult
     requires row_cursor <= row_end
     requires row_end <= invocations.length
-    terminates by row_end - row_cursor {
-    match row_cursor >= row_end {
+    terminates by row_end - row_cursor
+{
+    let outcome: SumSlotsResult = match row_cursor >= row_end {
         true -> SumSlotsResult { ok: true, total: running_slots },
         false -> {
             let next: SumSlotsResult = checked_add_u64(running_slots, invocations[row_cursor].scalar_args_count);
@@ -1101,7 +1135,8 @@ machine sum_scope_scalar_slots_loop(
                 true -> sum_scope_scalar_slots_loop(invocations, row_cursor + 1u64, row_end, next.total)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `DAGREACH1` handling in `sealed.rs:228-269`.
@@ -1114,7 +1149,7 @@ public machine record_reach_header(
     reported_reached: @[u64],
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
-    match workspace.scope_depth == 0u64 || workspace.scope_depth > SEALED_MAX_SCOPES {
+    let outcome: u8 = match workspace.scope_depth == 0u64 || workspace.scope_depth > SEALED_MAX_SCOPES {
         true -> SEALED_STATUS_UNEXPECTED_PROJECTION,
         false -> {
             let top_slot: u64 = workspace.scope_depth - 1u64;
@@ -1188,7 +1223,8 @@ public machine record_reach_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `DAGINVOKE1` + `check_call()` in `sealed.rs:122-154, 253-269`.
@@ -1201,7 +1237,7 @@ public machine record_invocation_row(
     reported_selected_machines: @[u64],
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
-    match workspace.scope_depth == 0u64 || workspace.scope_depth > SEALED_MAX_SCOPES {
+    let outcome: u8 = match workspace.scope_depth == 0u64 || workspace.scope_depth > SEALED_MAX_SCOPES {
         true -> SEALED_STATUS_UNEXPECTED_PROJECTION,
         false -> {
             let top_slot: u64 = workspace.scope_depth - 1u64;
@@ -1288,14 +1324,15 @@ public machine record_invocation_row(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Audit::finish()` per-input completion check (`sealed.rs:307-317`).
 public machine finish_sealed_input_audit(
     workspace: @SealedAuditWorkspace
 ) -> SealedAuditTotals {
-    match !workspace.header.has_header {
+    let outcome: SealedAuditTotals = match !workspace.header.has_header {
         true ->
             SealedAuditTotals {
                 status: SEALED_STATUS_MISSING_HEADER,
@@ -1323,5 +1360,6 @@ public machine finish_sealed_input_audit(
                         unresolved_calls: workspace.unresolved_calls
                     }
             }
-    }
+    };
+    outcome
 }

@@ -31,14 +31,15 @@ public machine format_tokens(
     requires output.length >= 32u64
     ensures result <= output.length
     reaches none {
-    transition count >= 1000000u64 {
+    let outcome: u64 = match count >= 1000000u64 {
         true -> format_scaled(count, 1000000u64, 100u64, 2u64, 77u8, output),
         false ->
             match count >= 1000u64 {
                 true -> format_scaled(count, 1000u64, 10u64, 1u64, 107u8, output),
                 false -> |bytes|::format_u64(count, output)
             }
-    }
+    };
+    outcome
 
     // Exact round-half-to-even decimal scaling for `:.2`M and `:.1`k matching Rust `f64` formatting.
     machine format_scaled(
@@ -97,7 +98,7 @@ public machine format_duration(
     reaches none {
     let mins: u64 = seconds / 60u64;
     let secs: u64 = seconds % 60u64;
-    transition mins >= 60u64 {
+    let outcome: u64 = match mins >= 60u64 {
         true -> {
             let hours: u64 = mins / 60u64;
             let rem_mins: u64 = mins % 60u64;
@@ -128,7 +129,8 @@ public machine format_duration(
                     s_pos + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data IsoEpochOutcome [copy] {
@@ -140,7 +142,7 @@ public machine parse_iso_epoch(
     timestamp: @[u8]
 ) -> IsoEpochOutcome
     reaches none {
-    transition timestamp.length < 19u64 {
+    let outcome: IsoEpochOutcome = match timestamp.length < 19u64 {
         true -> IsoEpochOutcome::Invalid,
         false -> {
             let year_opt: |bytes|::I64ParseOutcome = |bytes|::parse_i64_decimal(@timestamp[0..4]);
@@ -175,7 +177,8 @@ public machine parse_iso_epoch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine compute_epoch(
         year: i64,
@@ -187,7 +190,7 @@ public machine parse_iso_epoch(
         tail: @[u8]
     ) -> IsoEpochOutcome
         reaches none {
-        transition year < -100000i64 || year > 100000i64 || month < 1i64 || month > 12i64 || day < 1i64 || day > 31i64 || hour < 0i64 || hour > 23i64
+        let outcome: IsoEpochOutcome = match year < -100000i64 || year > 100000i64 || month < 1i64 || month > 12i64 || day < 1i64 || day > 31i64 || hour < 0i64 || hour > 23i64
                 || minute < 0i64 || minute > 59i64 || second < 0i64 || second > 60i64 {
             true -> IsoEpochOutcome::Invalid,
             false -> {
@@ -237,7 +240,8 @@ public machine parse_iso_epoch(
                 };
                 IsoEpochOutcome::Ok { epoch_seconds: adjusted }
             }
-        }
+        };
+        outcome
     }
 
     machine find_last_sign(
@@ -253,7 +257,7 @@ public machine parse_iso_epoch(
             requires remaining <= tail.length
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: |bytes|::FindOutcome = match remaining > 0u64 {
                 false -> |bytes|::FindOutcome::NotFound,
                 true -> {
                     let byte: u8 = tail[remaining - 1u64];
@@ -262,7 +266,8 @@ public machine parse_iso_epoch(
                         false -> scan(tail, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -345,10 +350,11 @@ machine set_dynamic_buffer(
     reaches |virtual_memory|::OsPageMemory {
     mutable target: |bytes|::DynamicBytes = move buffer;
     |bytes|::buffer_clear(@mutable target);
-    transition |bytes|::buffer_append_bytes(move target, text) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move target, text) {
         |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-    }
+    };
+    outcome
 }
 
 machine trim_ascii_lowercase_to_buffer(
@@ -375,14 +381,15 @@ machine trim_ascii_lowercase_to_buffer(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
             false -> buffer,
             true ->
                 match |bytes|::buffer_append_byte(move buffer, |bytes|::ascii_to_lower(trimmed[index])) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed,
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> step(trimmed, index + 1u64, remaining - 1u64, move next_buffer)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -409,14 +416,15 @@ machine detect_record_format(
             }
         }
     };
-    transition matched_type {
+    let outcome: TranscriptFormat = match matched_type {
         TranscriptFormat::Unknown ->
             match |json|::find_object_field_raw(record, "parentUuid").found {
                 true -> TranscriptFormat::Claude,
                 false -> TranscriptFormat::Unknown
             },
         _ -> matched_type
-    }
+    };
+    outcome
 }
 
 // Reads a file up to the size reported by `fstat`/metadata at open time so
@@ -430,7 +438,7 @@ machine read_transcript_snapshot(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: |fs_helpers|::BytesReadOutcome = match |byte_obs|::no_nul(path) {
         false -> |fs_helpers|::BytesReadOutcome::InvalidPath { buffer: move out_buffer },
         true -> {
             let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -477,7 +485,8 @@ machine read_transcript_snapshot(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_bounded_loop(
         file: |filesystem|::File,
@@ -491,7 +500,7 @@ machine read_transcript_snapshot(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |virtual_memory|::OsPageMemory {
-        transition remaining_limit == 0u64 {
+        let outcome: |fs_helpers|::BytesReadOutcome = match remaining_limit == 0u64 {
             true -> |fs_helpers|::BytesReadOutcome::Ok { buffer: move buffer },
             false -> {
                 let to_read: u64 = |bytes|::min_u64(remaining_limit, 8192u64);
@@ -516,7 +525,8 @@ machine read_transcript_snapshot(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -528,7 +538,7 @@ public machine detect_transcript_format(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(16384u64) {
+    let outcome: TranscriptFormat = match |bytes|::buffer_allocate(16384u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptFormat::Unknown,
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
@@ -551,7 +561,8 @@ public machine detect_transcript_format(
                     TranscriptFormat::Unknown
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine detect_transcript_format_bytes(
@@ -568,7 +579,7 @@ public machine detect_transcript_format_bytes(
         requires start <= text.length
         reaches none
         terminates by text.length - start {
-        transition start >= text.length {
+        let outcome: TranscriptFormat = match start >= text.length {
             true ->
                 match saw_session_meta {
                     true -> TranscriptFormat::Codex,
@@ -615,7 +626,8 @@ public machine detect_transcript_format_bytes(
                     _ -> detected
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -648,7 +660,7 @@ public machine extract_antigravity_settings_model(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition |bytes|::find_subslice_from(content, "<USER_SETTINGS_CHANGE>", position) {
+        let outcome: SettingsModelOutcome = match |bytes|::find_subslice_from(content, "<USER_SETTINGS_CHANGE>", position) {
             |bytes|::FindOutcome::NotFound -> SettingsModelOutcome {
                     found: found_any,
                     model: move model_buffer,
@@ -693,7 +705,8 @@ public machine extract_antigravity_settings_model(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_block_and_continue(
@@ -712,7 +725,7 @@ public machine extract_antigravity_settings_model(
         reaches |virtual_memory|::OsPageMemory
         terminates? {
         let block: @[u8] = @content[after_open..close_pos];
-        transition |bytes|::find_subslice_from(block, "setting `Model Selection` from ", 0u64) {
+        let outcome: SettingsModelOutcome = match |bytes|::find_subslice_from(block, "setting `Model Selection` from ", 0u64) {
             |bytes|::FindOutcome::NotFound -> continue_blocks(content, position, next_pos, found_any, move model_buffer, move effort_buffer),
             |bytes|::FindOutcome::Found { index as m_pos } -> {
                 let after_from: u64 = m_pos +| 31u64;
@@ -749,7 +762,8 @@ public machine extract_antigravity_settings_model(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_blocks(
@@ -792,12 +806,12 @@ public machine extract_antigravity_settings_model(
         let span_slice_3: @[u8] = trim_ascii_view(@content[sel_start..sel_end]);
         let raw_sel: @[u8] = span_slice_3;
         let open_paren: |bytes|::FindOutcome = |bytes|::last_byte_index(raw_sel, 40u8);
-        match open_paren {
+        let outcome: SettingsModelOutcome = match open_paren {
             |bytes|::FindOutcome::Found { index as open_pos } -> {
-                transition raw_sel.length > 0u64 {
+                match raw_sel.length > 0u64 {
                     true -> {
                         let end_paren: u64 = raw_sel.length - 1u64;
-                        transition raw_sel[end_paren] == 41u8 && open_pos < end_paren && open_pos <= raw_sel.length && open_pos + 1u64 <= end_paren
+                        match raw_sel[end_paren] == 41u8 && open_pos < end_paren && open_pos <= raw_sel.length && open_pos + 1u64 <= end_paren
                                 && end_paren <= raw_sel.length {
                             true -> {
                                 let span_src_4: @[u8] = @raw_sel[0..open_pos];
@@ -827,7 +841,8 @@ public machine extract_antigravity_settings_model(
                 let e_ready: |bytes|::DynamicBytes = set_dynamic_buffer(move effort_buffer, "high");
                 continue_blocks(content, position, next_pos, true, move m_ready, move e_ready)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -887,7 +902,7 @@ machine record_timestamp_epoch(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(128u64) {
+    let outcome: IsoEpochOutcome = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> IsoEpochOutcome::Invalid,
         |bytes|::BufferCreateOutcome::Ok { buffer as ts_buffer } ->
             match |json|::parse_object_string_field_to_buffer(record, field_name, move ts_buffer) {
@@ -906,7 +921,8 @@ machine record_timestamp_epoch(
                     IsoEpochOutcome::Invalid
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine update_active_seconds(
@@ -916,7 +932,7 @@ machine update_active_seconds(
     active_seconds: @mutable u64
 )
     reaches none {
-    transition step_ts {
+    match step_ts {
         IsoEpochOutcome::Invalid -> {},
         IsoEpochOutcome::Ok { epoch_seconds } -> {
             match $has_prev {
@@ -938,7 +954,7 @@ machine update_active_seconds(
             $has_prev = true;
             $prev_ts = epoch_seconds;
         }
-    }
+    };
 }
 
 machine parse_antigravity_transcript(
@@ -951,7 +967,7 @@ machine parse_antigravity_transcript(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(16384u64) {
+    let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(16384u64) {
         |bytes|::BufferCreateOutcome::Failed -> failed_metrics(),
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
@@ -974,7 +990,8 @@ machine parse_antigravity_transcript(
                     failed_metrics()
                 }
             }
-    }
+    };
+    outcome
 
     machine parse_text(
         text: @[u8],
@@ -1008,12 +1025,13 @@ machine parse_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> set_dynamic_buffer(move work_buffer, text)
-        }
+        };
+        outcome
     }
 
     machine walk_lines(
@@ -1032,7 +1050,7 @@ machine parse_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition start >= text.length {
+        let outcome: MetricsParseOutcome = match start >= text.length {
             true -> finish_antigravity(detected_format, has_cutoff, user_inputs, move metrics),
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -1051,7 +1069,8 @@ machine parse_antigravity_transcript(
                         process_line_and_advance(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, detected_format, user_inputs, has_prev, prev_ts)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_antigravity(
@@ -1067,7 +1086,7 @@ machine parse_antigravity_transcript(
             TranscriptFormat::Antigravity -> true,
             _ -> false
         };
-        transition !match_fmt || (metrics.steps == 0u64 && has_cutoff) {
+        let outcome: MetricsParseOutcome = match !match_fmt || (metrics.steps == 0u64 && has_cutoff) {
             true -> {
                 release_session_metrics(move metrics);
                 failed_metrics()
@@ -1080,7 +1099,8 @@ machine parse_antigravity_transcript(
                 };
                 MetricsParseOutcome { ok: true, metrics: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_ag_lines(
@@ -1100,7 +1120,7 @@ machine parse_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition line_end < text.length {
+        let outcome: MetricsParseOutcome = match line_end < text.length {
             true -> {
                 let next_start: u64 = line_end + 1u64;
                 match next_start > start {
@@ -1109,7 +1129,8 @@ machine parse_antigravity_transcript(
                 }
             },
             false -> finish_antigravity(detected_format, has_cutoff, user_inputs, move metrics)
-        }
+        };
+        outcome
     }
 
     machine process_line_and_advance(
@@ -1142,7 +1163,7 @@ machine parse_antigravity_transcript(
         };
         let is_user_input: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "USER_INPUT");
         let is_planner_resp: bool8 = type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "PLANNER_RESPONSE");
-        match is_user_input {
+        let outcome: MetricsParseOutcome = match is_user_input {
             false ->
                 after_ag_settings(
                     text,
@@ -1254,7 +1275,8 @@ machine parse_antigravity_transcript(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine after_ag_settings(
@@ -1283,7 +1305,7 @@ machine parse_antigravity_transcript(
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
-        transition missing_required_ts {
+        let outcome: MetricsParseOutcome = match missing_required_ts {
             true -> {
                 release_session_metrics(move metrics);
                 failed_metrics()
@@ -1372,7 +1394,8 @@ machine parse_antigravity_transcript(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1386,7 +1409,7 @@ machine parse_codex_transcript(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(16384u64) {
+    let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(16384u64) {
         |bytes|::BufferCreateOutcome::Failed -> failed_metrics(),
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
@@ -1409,7 +1432,8 @@ machine parse_codex_transcript(
                     failed_metrics()
                 }
             }
-    }
+    };
+    outcome
 
     machine parse_text(
         text: @[u8],
@@ -1443,12 +1467,13 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> set_dynamic_buffer(move work_buffer, text)
-        }
+        };
+        outcome
     }
 
     machine walk_lines(
@@ -1468,7 +1493,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition start >= text.length {
+        let outcome: MetricsParseOutcome = match start >= text.length {
             true -> finish_codex(detected_format, saw_session_meta, has_cutoff, user_inputs, move metrics),
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -1512,7 +1537,8 @@ machine parse_codex_transcript(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_codex(
@@ -1530,7 +1556,7 @@ machine parse_codex_transcript(
             TranscriptFormat::Unknown -> saw_session_meta,
             _ -> false
         };
-        transition !effective_codex || (metrics.steps == 0u64 && has_cutoff) {
+        let outcome: MetricsParseOutcome = match !effective_codex || (metrics.steps == 0u64 && has_cutoff) {
             true -> {
                 release_session_metrics(move metrics);
                 failed_metrics()
@@ -1543,7 +1569,8 @@ machine parse_codex_transcript(
                 };
                 MetricsParseOutcome { ok: true, metrics: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_codex_lines(
@@ -1564,7 +1591,7 @@ machine parse_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition line_end < text.length {
+        let outcome: MetricsParseOutcome = match line_end < text.length {
             true -> {
                 let next_start: u64 = line_end + 1u64;
                 match next_start > start {
@@ -1574,7 +1601,8 @@ machine parse_codex_transcript(
                 }
             },
             false -> finish_codex(detected_format, saw_session_meta, has_cutoff, user_inputs, move metrics)
-        }
+        };
+        outcome
     }
 
     machine process_codex_line_and_advance(
@@ -1607,10 +1635,11 @@ machine parse_codex_transcript(
             false -> @line[0..0]
         };
         let next_saw_meta: bool8 = saw_session_meta || (type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "session_meta"));
-        match type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "turn_context") {
+        let outcome: MetricsParseOutcome = match type_bytes.length > 0u64 && |json|::is_json_string_equal(type_bytes, "turn_context") {
             false -> after_codex_context(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts),
             true -> apply_codex_model(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts)
-        }
+        };
+        outcome
     }
 
     machine apply_codex_model(
@@ -1648,7 +1677,7 @@ machine parse_codex_transcript(
             true -> @payload[(collab_span.start + settings_span.start)..(collab_span.start + settings_span.end)],
             false -> @payload[0..0]
         };
-        match |bytes|::buffer_allocate(128u64) {
+        let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed ->
                 apply_codex_effort(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts),
             |bytes|::BufferCreateOutcome::Ok { buffer as mb } ->
@@ -1737,7 +1766,8 @@ machine parse_codex_transcript(
                         )
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_codex_effort(
@@ -1775,7 +1805,7 @@ machine parse_codex_transcript(
             true -> @payload[(collab_span.start + settings_span.start)..(collab_span.start + settings_span.end)],
             false -> @payload[0..0]
         };
-        match |bytes|::buffer_allocate(64u64) {
+        let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(64u64) {
             |bytes|::BufferCreateOutcome::Failed ->
                 after_codex_context(text, start, line_end, has_cutoff, cutoff_epoch, move metrics, next_fmt, next_saw_meta, user_inputs, has_prev, prev_ts),
             |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } ->
@@ -1864,7 +1894,8 @@ machine parse_codex_transcript(
                         )
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine swap_model(
@@ -1940,7 +1971,7 @@ machine parse_codex_transcript(
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
-        transition missing_ts {
+        let outcome: MetricsParseOutcome = match missing_ts {
             true -> {
                 release_session_metrics(move metrics);
                 failed_metrics()
@@ -2072,7 +2103,8 @@ machine parse_codex_transcript(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2093,7 +2125,7 @@ public machine claude_human_message_check(
         "isSynthetic"
     ) || flag_is_true(transcript_entry, "isCompactSummary") || flag_is_true(transcript_entry, "isVisibleInTranscriptOnly") || has_non_human_origin(transcript_entry)
         || has_system_prompt_source(transcript_entry);
-    transition rejected_flag {
+    let outcome: bool8 = match rejected_flag {
         true -> false,
         false -> {
             let msg_span: |json|::JsonSpan = |json|::find_object_field_raw(transcript_entry, "message");
@@ -2109,7 +2141,8 @@ public machine claude_human_message_check(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine flag_is_true(
         obj: @[u8],
@@ -2125,7 +2158,7 @@ public machine claude_human_message_check(
     ) -> bool8
         reaches none {
         let origin_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "origin");
-        transition origin_span.found && origin_span.start <= origin_span.end && origin_span.end <= obj.length {
+        let outcome: bool8 = match origin_span.found && origin_span.start <= origin_span.end && origin_span.end <= obj.length {
             false -> false,
             true -> {
                 let kind_span: |json|::JsonSpan = |json|::find_object_field_raw(@obj[origin_span.start..origin_span.end], "kind");
@@ -2140,7 +2173,8 @@ public machine claude_human_message_check(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_system_prompt_source(
@@ -2171,7 +2205,7 @@ public machine claude_human_message_check(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition content.length == 0u64 {
+        let outcome: bool8 = match content.length == 0u64 {
             true -> false,
             false ->
                 match content[0] == 34u8 {
@@ -2198,7 +2232,8 @@ public machine claude_human_message_check(
                             true -> scan_blocks(content, |json|::json_array_first_element(content), false, false)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -2211,7 +2246,7 @@ public machine claude_human_message_check(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition elem.found && elem.item_start <= elem.item_end && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+        let outcome: bool8 = match elem.found && elem.item_start <= elem.item_end && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
             false -> !has_tool_result && has_allowed_text,
             true -> {
                 let block: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -2250,7 +2285,8 @@ public machine claude_human_message_check(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2267,7 +2303,7 @@ machine parse_claude_transcript_with_env(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(16384u64) {
+    let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(16384u64) {
         |bytes|::BufferCreateOutcome::Failed -> failed_metrics(),
         |bytes|::BufferCreateOutcome::Ok { buffer as snap_buffer } ->
             match blocks? read_transcript_snapshot(path, move snap_buffer) {
@@ -2290,7 +2326,8 @@ machine parse_claude_transcript_with_env(
                     failed_metrics()
                 }
             }
-    }
+    };
+    outcome
 
     machine resolve_default_effort(
         has_home: bool8,
@@ -2302,7 +2339,7 @@ machine parse_claude_transcript_with_env(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(64u64) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(64u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -2335,7 +2372,8 @@ machine parse_claude_transcript_with_env(
                                 blocks? try_claude_settings(has_home, home_path, move discarded_buffer)
                         }
                 }
-        }
+        };
+        outcome
 
         machine try_claude_settings(
             has_home: bool8,
@@ -2347,7 +2385,7 @@ machine parse_claude_transcript_with_env(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            transition has_home {
+            let outcome: |bytes|::DynamicBytes = match has_home {
                 false -> set_dynamic_buffer(move out_storage, "high"),
                 true -> {
                     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
@@ -2364,7 +2402,8 @@ machine parse_claude_transcript_with_env(
                             }
                     }
                 }
-            }
+            };
+            outcome
 
             machine read_claude_settings_effort(
                 ready_path: |bytes|::DynamicBytes,
@@ -2375,7 +2414,7 @@ machine parse_claude_transcript_with_env(
                 crashes? Trap
                 crashes? Abort
                 reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-                transition |bytes|::buffer_allocate(1024u64) {
+                let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(1024u64) {
                     |bytes|::BufferCreateOutcome::Failed -> {
                         |bytes|::buffer_release(move ready_path);
                         set_dynamic_buffer(move out_storage, "high")
@@ -2400,7 +2439,8 @@ machine parse_claude_transcript_with_env(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine extract_effort_from_settings(
@@ -2413,7 +2453,7 @@ machine parse_claude_transcript_with_env(
                 let slice_bytes_12: @[u8] = view_bytes(@loaded_settings);
                 let parsed: |json|::JsonStringFieldOutcome = |json|::parse_object_string_field_to_buffer(slice_bytes_12, "effortLevel", move out_storage);
                 |bytes|::buffer_release(move loaded_settings);
-                transition parsed {
+                let outcome: |bytes|::DynamicBytes = match parsed {
                     |json|::JsonStringFieldOutcome::Found { buffer as found_e } ->
                         match |bytes|::buffer_allocate(64u64) {
                             |bytes|::BufferCreateOutcome::Failed -> set_dynamic_buffer(move found_e, "high"),
@@ -2426,7 +2466,8 @@ machine parse_claude_transcript_with_env(
                         },
                     |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> set_dynamic_buffer(move discarded_buffer, "high"),
                     |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> set_dynamic_buffer(move discarded_buffer, "high")
-                }
+                };
+                outcome
             }
         }
     }
@@ -2468,14 +2509,15 @@ machine parse_claude_transcript_with_env(
             active_seconds: 0u64,
             steers: 0u64
         };
-        transition |slist|::list_allocate() {
+        let outcome: MetricsParseOutcome = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
                 release_session_metrics(move init_metrics);
                 failed_metrics()
             },
             |slist|::StringListCreateOutcome::Ok { list as counted_init } ->
                 walk_claude_lines(text, 0u64, has_cutoff, cutoff_epoch, move init_metrics, TranscriptFormat::Unknown, 0u64, false, 0i64, move counted_init)
-        }
+        };
+        outcome
     }
 
     machine walk_claude_lines(
@@ -2495,7 +2537,7 @@ machine parse_claude_transcript_with_env(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition start >= text.length {
+        let outcome: MetricsParseOutcome = match start >= text.length {
             true -> finish_claude(detected_format, has_cutoff, user_inputs, move metrics, move counted_responses),
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -2539,7 +2581,8 @@ machine parse_claude_transcript_with_env(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_claude(
@@ -2557,7 +2600,7 @@ machine parse_claude_transcript_with_env(
             TranscriptFormat::Claude -> true,
             _ -> false
         };
-        transition !match_fmt || (metrics.steps == 0u64 && has_cutoff) {
+        let outcome: MetricsParseOutcome = match !match_fmt || (metrics.steps == 0u64 && has_cutoff) {
             true -> {
                 release_session_metrics(move metrics);
                 failed_metrics()
@@ -2570,7 +2613,8 @@ machine parse_claude_transcript_with_env(
                 };
                 MetricsParseOutcome { ok: true, metrics: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_claude_lines(
@@ -2591,7 +2635,7 @@ machine parse_claude_transcript_with_env(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition line_end < text.length {
+        let outcome: MetricsParseOutcome = match line_end < text.length {
             true -> {
                 let next_start: u64 = line_end + 1u64;
                 match next_start > start {
@@ -2612,7 +2656,8 @@ machine parse_claude_transcript_with_env(
                 }
             },
             false -> finish_claude(detected_format, has_cutoff, user_inputs, move metrics, move counted_responses)
-        }
+        };
+        outcome
     }
 
     machine process_claude_line(
@@ -2691,7 +2736,7 @@ machine parse_claude_transcript_with_env(
             IsoEpochOutcome::Invalid -> true,
             IsoEpochOutcome::Ok { epoch_seconds as _ } -> false
         };
-        transition missing_ts {
+        let outcome: MetricsParseOutcome = match missing_ts {
             true -> {
                 |slist|::list_release(move counted_responses);
                 release_session_metrics(move metrics_api);
@@ -2781,7 +2826,8 @@ machine parse_claude_transcript_with_env(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine replace_metrics_model_value(
             obj: @[u8],
@@ -2792,7 +2838,7 @@ machine parse_claude_transcript_with_env(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             mutable updated: SessionMetrics = move metrics;
-            match |bytes|::buffer_allocate(128u64) {
+            let outcome: SessionMetrics = match |bytes|::buffer_allocate(128u64) {
                 |bytes|::BufferCreateOutcome::Failed -> move updated,
                 |bytes|::BufferCreateOutcome::Ok { buffer as mb } ->
                     match |json|::parse_object_string_field_to_buffer(obj, key, move mb) {
@@ -2810,7 +2856,8 @@ machine parse_claude_transcript_with_env(
                             move updated
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine replace_metrics_effort_value(
@@ -2822,7 +2869,7 @@ machine parse_claude_transcript_with_env(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             mutable updated: SessionMetrics = move metrics;
-            match |bytes|::buffer_allocate(64u64) {
+            let outcome: SessionMetrics = match |bytes|::buffer_allocate(64u64) {
                 |bytes|::BufferCreateOutcome::Failed -> move updated,
                 |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } ->
                     match |json|::parse_object_string_field_to_buffer(obj, key, move effort_env_buffer) {
@@ -2841,7 +2888,8 @@ machine parse_claude_transcript_with_env(
                             move updated
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine count_assistant_usage_and_advance(
@@ -2869,7 +2917,7 @@ machine parse_claude_transcript_with_env(
                 true -> @line[msg_span.start..msg_span.end],
                 false -> @line[0..0]
             };
-            transition |bytes|::buffer_allocate(128u64) {
+            let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(128u64) {
                 |bytes|::BufferCreateOutcome::Failed ->
                     advance_claude_lines(
                         text,
@@ -2932,7 +2980,8 @@ machine parse_claude_transcript_with_env(
                                 move buffer_step_2
                             )
                     }
-            }
+            };
+            outcome
 
             machine try_request_id_and_advance(
                 text: @[u8],
@@ -2960,7 +3009,7 @@ machine parse_claude_transcript_with_env(
                     true -> @line[msg_span.start..msg_span.end],
                     false -> @line[0..0]
                 };
-                transition |json|::parse_object_string_field_to_buffer(line, "requestId", move id_buffer) {
+                let outcome: MetricsParseOutcome = match |json|::parse_object_string_field_to_buffer(line, "requestId", move id_buffer) {
                     |json|::JsonStringFieldOutcome::Found { buffer as ready_id } ->
                         apply_id_and_advance(
                             text,
@@ -3010,7 +3059,8 @@ machine parse_claude_transcript_with_env(
                             move counted
                         )
                     }
-                }
+                };
+                outcome
             }
 
             machine apply_id_and_advance(
@@ -3042,7 +3092,7 @@ machine parse_claude_transcript_with_env(
                 let slice_bytes_15: @[u8] = view_bytes(@ready_id);
                 let id_slice: @[u8] = slice_bytes_15;
                 let already: bool8 = |slist|::list_contains(@counted, id_slice);
-                transition already {
+                let outcome: MetricsParseOutcome = match already {
                     true -> {
                         |bytes|::buffer_release(move ready_id);
                         advance_claude_lines(
@@ -3096,7 +3146,8 @@ machine parse_claude_transcript_with_env(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine add_usage_value(
@@ -3105,7 +3156,7 @@ machine parse_claude_transcript_with_env(
             ) -> SessionMetrics
                 reaches none {
                 let u_span: |json|::JsonSpan = |json|::find_object_field_raw(message, "usage");
-                transition u_span.found && u_span.start <= u_span.end && u_span.end <= message.length {
+                let outcome: SessionMetrics = match u_span.found && u_span.start <= u_span.end && u_span.end <= message.length {
                     false -> metrics,
                     true -> {
                         let usage: @[u8] = @message[u_span.start..u_span.end];
@@ -3142,7 +3193,8 @@ machine parse_claude_transcript_with_env(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -3161,12 +3213,13 @@ machine parse_by_path_with_env(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? detect_transcript_format(path) {
+    let outcome: MetricsParseOutcome = match blocks? detect_transcript_format(path) {
         TranscriptFormat::Unknown -> failed_metrics(),
         TranscriptFormat::Antigravity -> blocks? parse_antigravity_transcript(path, has_cutoff, cutoff_epoch),
         TranscriptFormat::Claude -> blocks? parse_claude_transcript_with_env(path, has_home, home_path, has_cutoff, cutoff_epoch, skip_effort_env),
         TranscriptFormat::Codex -> blocks? parse_codex_transcript(path, has_cutoff, cutoff_epoch)
-    }
+    };
+    outcome
 }
 
 machine read_dir_entries_into_list(
@@ -3183,7 +3236,7 @@ machine read_dir_entries_into_list(
         },
         |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
     };
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: |slist|::DynamicStringList = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> list_init,
         |bytes|::BufferCreateOutcome::Ok { buffer as nul_buffer } ->
             match blocks? |fs_helpers|::list_directory_names_nul_separated(dir_path, move nul_buffer) {
@@ -3202,7 +3255,8 @@ machine read_dir_entries_into_list(
                     final_list
                 }
             }
-    }
+    };
+    outcome
 
     machine push_nul_items(
         nul_bytes: @[u8],
@@ -3214,7 +3268,7 @@ machine read_dir_entries_into_list(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition start >= nul_bytes.length {
+        let outcome: |slist|::DynamicStringList = match start >= nul_bytes.length {
             true -> list,
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(nul_bytes, 0u8, start) {
@@ -3236,7 +3290,8 @@ machine read_dir_entries_into_list(
                     false -> advance_nul_items(nul_bytes, start, end_pos, move list)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine advance_nul_items(
@@ -3250,7 +3305,7 @@ machine read_dir_entries_into_list(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition end_pos < nul_bytes.length {
+        let outcome: |slist|::DynamicStringList = match end_pos < nul_bytes.length {
             false -> list,
             true -> {
                 let next_start: u64 = end_pos + 1u64;
@@ -3259,7 +3314,8 @@ machine read_dir_entries_into_list(
                     false -> list
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3303,7 +3359,7 @@ machine find_latest_antigravity_transcript(
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |bytes|::buffer_allocate(512u64) {
+    let outcome: TranscriptCandidate = match |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as brain_buffer } ->
             match |bytes|::path_join_to_buffer(move brain_buffer, home_path, ".gemini/antigravity/brain", is_win) {
@@ -3360,7 +3416,8 @@ machine find_latest_antigravity_transcript(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_brain_entries(
         brain_dir: @[u8],
@@ -3374,7 +3431,7 @@ machine find_latest_antigravity_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index >= entries.count {
+        let outcome: BrainSearchState = match index >= entries.count {
             true -> state,
             false -> {
                 let list_item_view_19: @[u8] = list_item_at(entries, index);
@@ -3392,7 +3449,8 @@ machine find_latest_antigravity_transcript(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine join_transcript_and_check(
             brain_dir: @[u8],
@@ -3408,7 +3466,7 @@ machine find_latest_antigravity_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(512u64) {
+            let outcome: BrainSearchState = match |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     |bytes|::buffer_release(move conv_dir);
                     blocks? scan_brain_entries(brain_dir, entries, index + 1u64, is_win, move state)
@@ -3448,7 +3506,8 @@ machine find_latest_antigravity_transcript(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine update_brain_state(
@@ -3479,7 +3538,7 @@ machine find_latest_antigravity_transcript(
                 true -> set_dynamic_buffer(move cur_ap, cand_slice),
                 false -> cur_ap
             };
-            transition has_user && (!cur_uf || mod_t > cur_um) {
+            let outcome: BrainSearchState = match has_user && (!cur_uf || mod_t > cur_um) {
                 true ->
                     BrainSearchState {
                         best_user_found: true,
@@ -3498,7 +3557,8 @@ machine find_latest_antigravity_transcript(
                         best_any_mtime: next_am,
                         best_any_path: move next_ap
                     }
-            }
+            };
+            outcome
         }
 
         machine first_line_has_user_input(
@@ -3509,7 +3569,7 @@ machine find_latest_antigravity_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(4096u64) {
+            let outcome: bool8 = match |bytes|::buffer_allocate(4096u64) {
                 |bytes|::BufferCreateOutcome::Failed -> false,
                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } ->
                     match blocks? |fs_helpers|::read_first_line_exact(path, move byte_buffer) {
@@ -3541,7 +3601,8 @@ machine find_latest_antigravity_transcript(
                             false
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3567,7 +3628,7 @@ machine find_latest_claude_transcript(
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |bytes|::buffer_allocate(512u64) {
+    let outcome: TranscriptCandidate = match |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as pbuf } ->
             match |bytes|::path_join_to_buffer(move pbuf, home_path, ".claude/projects", is_win) {
@@ -3594,7 +3655,8 @@ machine find_latest_claude_transcript(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_projects(
         projects_dir: @[u8],
@@ -3608,7 +3670,7 @@ machine find_latest_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index >= proj_entries.count {
+        let outcome: ClaudeSearchState = match index >= proj_entries.count {
             true -> state,
             false -> {
                 let list_item_view_25: @[u8] = list_item_at(proj_entries, index);
@@ -3633,7 +3695,8 @@ machine find_latest_claude_transcript(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_jsonl_files(
@@ -3648,7 +3711,7 @@ machine find_latest_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index >= files.count {
+        let outcome: ClaudeSearchState = match index >= files.count {
             true -> state,
             false -> {
                 let list_item_view_27: @[u8] = list_item_at(files, index);
@@ -3705,7 +3768,8 @@ machine find_latest_claude_transcript(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3751,12 +3815,13 @@ public machine claude_pending_provenance_call_text(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(capacity) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(capacity) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer } -> buffer
-        }
+        };
+        outcome
     }
 
     machine scan_lines(
@@ -3772,7 +3837,7 @@ public machine claude_pending_provenance_call_text(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition start >= text.length {
+        let outcome: PendingCallOutcome = match start >= text.length {
             true -> {
                 |bytes|::buffer_release(move pending_id);
                 PendingCallOutcome {
@@ -3865,7 +3930,8 @@ public machine claude_pending_provenance_call_text(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine finish_scan_line(
             text: @[u8],
@@ -3885,7 +3951,7 @@ public machine claude_pending_provenance_call_text(
                 true -> line_end + 1u64,
                 false -> text.length
             };
-            match next_start > start {
+            let outcome: PendingCallOutcome = match next_start > start {
                 true -> scan_lines(text, next_start, next_has_pending, move next_id, move next_cmd, move next_cwd),
                 false -> {
                     |bytes|::buffer_release(move next_id);
@@ -3895,7 +3961,8 @@ public machine claude_pending_provenance_call_text(
                         cwd: move next_cwd
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -3914,7 +3981,7 @@ public machine claude_pending_provenance_call_text(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition element.found && element.item_start < element.item_end && element.item_end <= content_array.length {
+        let outcome: PendingBlockScan = match element.found && element.item_start < element.item_end && element.item_end <= content_array.length {
             false ->
                 PendingBlockScan {
                     has_pending: has_pending,
@@ -4166,7 +4233,8 @@ public machine claude_pending_provenance_call_text(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine advance_block(
             record_line: @[u8],
@@ -4199,7 +4267,7 @@ public machine path_has_component_prefix(
     let trimmed_prefix_len: u64 = trim_trailing_separators(prefix, is_windows);
     let clean_candidate: @[u8] = @candidate[0..trimmed_candidate_len];
     let clean_prefix: @[u8] = @prefix[0..trimmed_prefix_len];
-    transition clean_prefix.length == 0u64 {
+    let outcome: bool8 = match clean_prefix.length == 0u64 {
         true -> clean_candidate.length > 0u64 && is_sep(clean_candidate[0], is_windows),
         false ->
             match clean_candidate.length >= clean_prefix.length {
@@ -4210,7 +4278,8 @@ public machine path_has_component_prefix(
                         true -> (clean_candidate.length == clean_prefix.length) || is_sep(clean_candidate[clean_prefix.length], is_windows)
                     }
             }
-    }
+    };
+    outcome
 
     machine is_sep(
         byte: u8,
@@ -4237,7 +4306,7 @@ public machine path_has_component_prefix(
             ensures result <= path.length
             reaches none
             terminates by length {
-            transition length == 0u64 {
+            let outcome: u64 = match length == 0u64 {
                 true -> 0u64,
                 false ->
                     match is_sep(path[length - 1u64], is_windows) {
@@ -4248,7 +4317,8 @@ public machine path_has_component_prefix(
                                 false -> walk_back(path, length - 1u64, is_windows)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -4261,7 +4331,7 @@ public machine path_has_component_prefix(
         requires left.length == right.length && index <= left.length
         reaches none
         terminates by left.length - index {
-        transition index >= left.length {
+        let outcome: bool8 = match index >= left.length {
             true -> true,
             false -> {
                 let left_byte: u8 = match is_sep(left[index], is_windows) {
@@ -4277,7 +4347,8 @@ public machine path_has_component_prefix(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4286,7 +4357,7 @@ public machine is_absolute_checkout_path(
     is_windows: bool8
 ) -> bool8
     reaches none {
-    transition path.length == 0u64 {
+    let outcome: bool8 = match path.length == 0u64 {
         true -> false,
         false ->
             match !is_windows {
@@ -4295,7 +4366,8 @@ public machine is_absolute_checkout_path(
                     (path[0] == 47u8) || (path[0] == 92u8) || (path.length >= 3u64 && is_ascii_alpha(path[0]) && path[1] == 58u8 && (path[2] == 47u8
                         || path[2] == 92u8))
             }
-    }
+    };
+    outcome
 
     machine is_ascii_alpha(
         byte: u8
@@ -4317,10 +4389,11 @@ public machine extract_shlex_words(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(256u64) {
+    let outcome: ShlexWordsOutcome = match |bytes|::buffer_allocate(256u64) {
         |bytes|::BufferCreateOutcome::Failed -> ShlexWordsOutcome { ok: false, words: move out_words },
         |bytes|::BufferCreateOutcome::Ok { buffer as initial_word } -> scan_shlex(command, 0u64, 0u8, false, false, move initial_word, move out_words)
-    }
+    };
+    outcome
 
     machine append_list_item(
         words_list: |slist|::DynamicStringList,
@@ -4329,10 +4402,11 @@ public machine extract_shlex_words(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        match |slist|::list_push(move words_list, word_slice) {
+        let outcome: |slist|::DynamicStringList = match |slist|::list_push(move words_list, word_slice) {
             |slist|::StringListAppendOutcome::Ok { list as updated } -> updated,
             |slist|::StringListAppendOutcome::Failed { list as kept } -> kept
-        }
+        };
+        outcome
     }
 
     machine flush_word_buffer(
@@ -4356,10 +4430,11 @@ public machine extract_shlex_words(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        match |bytes|::buffer_append_byte(move word_buffer, byte) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_byte(move word_buffer, byte) {
             |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-        }
+        };
+        outcome
     }
 
     machine scan_shlex(
@@ -4376,7 +4451,7 @@ public machine extract_shlex_words(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by command.length - index {
-        transition index >= command.length {
+        let outcome: ShlexWordsOutcome = match index >= command.length {
             true ->
                 match escaped || quote != 0u8 {
                     true -> {
@@ -4469,7 +4544,8 @@ public machine extract_shlex_words(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4495,7 +4571,7 @@ public machine extract_literal_words(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by command.length - index {
-        transition index >= command.length {
+        let outcome: |slist|::DynamicStringList = match index >= command.length {
             true ->
                 match in_word {
                     true -> push_trimmed(@command[word_start..index], move words_list),
@@ -4534,7 +4610,8 @@ public machine extract_literal_words(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_trimmed(
@@ -4547,14 +4624,15 @@ public machine extract_literal_words(
         let start_trimmed: u64 = skip_quotes_left(raw_word, 0u64);
         let end_trimmed: u64 = skip_quotes_right(raw_word, start_trimmed, raw_word.length);
         let clean: @[u8] = @raw_word[start_trimmed..end_trimmed];
-        transition clean.length > 0u64 {
+        let outcome: |slist|::DynamicStringList = match clean.length > 0u64 {
             false -> words_list,
             true ->
                 match |slist|::list_push(move words_list, clean) {
                     |slist|::StringListAppendOutcome::Ok { list as updated } -> updated,
                     |slist|::StringListAppendOutcome::Failed { list as kept } -> kept
                 }
-        }
+        };
+        outcome
 
         machine skip_quotes_left(
             word: @[u8],
@@ -4595,10 +4673,11 @@ public machine word_in_checkout_pure(
     is_windows: bool8
 ) -> bool8
     reaches none {
-    transition is_absolute_checkout_path(word, is_windows) {
+    let outcome: bool8 = match is_absolute_checkout_path(word, is_windows) {
         false -> false,
         true -> path_has_component_prefix(word, root, is_windows) || (has_canonical_root && path_has_component_prefix(word, canonical_root, is_windows))
-    }
+    };
+    outcome
 }
 
 public machine pending_call_matches_checkout_pure(
@@ -4610,7 +4689,7 @@ public machine pending_call_matches_checkout_pure(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::slice_contains(command, root) {
+    let outcome: bool8 = match |bytes|::slice_contains(command, root) {
         true -> true,
         false ->
             match word_in_checkout_pure(cwd, root, false, "", is_windows) {
@@ -4646,7 +4725,8 @@ public machine pending_call_matches_checkout_pure(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine any_word_matches(
         words: @|slist|::DynamicStringList,
@@ -4657,7 +4737,7 @@ public machine pending_call_matches_checkout_pure(
         requires index <= words.count
         reaches none
         terminates by words.count - index {
-        transition index >= words.count {
+        let outcome: bool8 = match index >= words.count {
             true -> false,
             false -> {
                 let raw_text: @[u8] = |pages|::as_slice::<u8>(@words.text.run);
@@ -4669,7 +4749,8 @@ public machine pending_call_matches_checkout_pure(
                     false -> any_word_matches(words, index + 1u64, root, is_windows)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4782,12 +4863,13 @@ machine select_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(capacity) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(capacity) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer } -> buffer
-        }
+        };
+        outcome
     }
 
     machine allocate_list(
@@ -4795,12 +4877,13 @@ machine select_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |slist|::list_allocate() {
+        let outcome: |slist|::DynamicStringList = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> {
                 crash Trap;
             },
             |slist|::StringListCreateOutcome::Ok { list } -> list
-        }
+        };
+        outcome
     }
 
     machine push_string(
@@ -4810,10 +4893,11 @@ machine select_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        match |slist|::list_push(move list, item) {
+        let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, item) {
             |slist|::StringListAppendOutcome::Ok { list as updated } -> updated,
             |slist|::StringListAppendOutcome::Failed { list as kept } -> kept
-        }
+        };
+        outcome
     }
 
     machine current_unix_seconds(
@@ -4823,7 +4907,7 @@ machine select_claude_transcript(
         let wall_units: u64 = |bytes|::max_u64(|time_host|::TimeHost::wall_clock_units_per_second(), 1u64);
         let epoch_offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
         let raw_seconds: u64 = wall_bytes / wall_units;
-        transition raw_seconds >= epoch_offset {
+        let outcome: i64 = match raw_seconds >= epoch_offset {
             true -> {
                 let delta: u64 = raw_seconds - epoch_offset;
                 match delta <= 9223372036854775807u64 {
@@ -4832,7 +4916,8 @@ machine select_claude_transcript(
                 }
             },
             false -> 0i64
-        }
+        };
+        outcome
     }
 
     machine collect_claude_candidates(
@@ -4889,7 +4974,7 @@ machine select_claude_transcript(
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             terminates by project_entries.count - index {
-            transition index >= project_entries.count {
+            let outcome: ClaudeWalkAcc = match index >= project_entries.count {
                 true -> accumulator,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@project_entries.text.run);
@@ -4981,7 +5066,8 @@ machine select_claude_transcript(
                     };
                     blocks? seed_projects(projects_dir, project_entries, index + 1u64, has_session_id, session_id, is_win, move next_acc)
                 }
-            }
+            };
+            outcome
         }
 
         machine walk_candidate_dirs(
@@ -4996,7 +5082,7 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition cursor >= accumulator.dir_stack.count {
+            let outcome: ClaudeWalkAcc = match cursor >= accumulator.dir_stack.count {
                 true -> accumulator,
                 false -> {
                     let current_dir: |bytes|::DynamicBytes = copy_list_item(@accumulator.dir_stack, cursor);
@@ -5016,7 +5102,8 @@ machine select_claude_transcript(
                     |bytes|::buffer_release(move current_dir);
                     blocks? walk_candidate_dirs(move next_acc, cursor + 1u64, has_session_id, recent_cutoff, is_win)
                 }
-            }
+            };
+            outcome
         }
 
         machine copy_list_item(
@@ -5048,7 +5135,7 @@ machine select_claude_transcript(
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
             terminates by entries.count - index {
-            transition index >= entries.count {
+            let outcome: ClaudeWalkAcc = match index >= entries.count {
                 true -> accumulator,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@entries.text.run);
@@ -5094,7 +5181,8 @@ machine select_claude_transcript(
                     };
                     blocks? inspect_candidate_entries(dir_slice, entries, index + 1u64, has_session_id, recent_cutoff, is_win, move next_acc)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5109,7 +5197,7 @@ machine select_claude_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index >= candidates.count {
+        let outcome: PendingCallsAcc = match index >= candidates.count {
             true -> accumulator,
             false -> {
                 let raw_text: @[u8] = |pages|::as_slice::<u8>(@candidates.text.run);
@@ -5155,7 +5243,8 @@ machine select_claude_transcript(
                 };
                 blocks? collect_pending_calls(candidates, index + 1u64, move next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine filter_pending_by_checkout(
@@ -5211,7 +5300,7 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition index >= pending_paths.count {
+            let outcome: |slist|::DynamicStringList = match index >= pending_paths.count {
                 true -> filtered,
                 false -> {
                     let path_bytes: @[u8] = |pages|::as_slice::<u8>(@pending_paths.text.run);
@@ -5249,7 +5338,8 @@ machine select_claude_transcript(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine call_in_checkout(
@@ -5265,7 +5355,7 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition |bytes|::slice_contains(command, root) {
+            let outcome: bool8 = match |bytes|::slice_contains(command, root) {
                 true -> true,
                 false ->
                     match blocks? candidate_in_checkout(cwd, root, has_canon_root, canon_root, is_win) {
@@ -5292,7 +5382,8 @@ machine select_claude_transcript(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine candidate_in_checkout(
@@ -5307,7 +5398,7 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition is_absolute_checkout_path(candidate_path, is_win) {
+            let outcome: bool8 = match is_absolute_checkout_path(candidate_path, is_win) {
                 false -> false,
                 true ->
                     match path_has_component_prefix(candidate_path, root, is_win) {
@@ -5331,7 +5422,8 @@ machine select_claude_transcript(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine any_word_in_checkout(
@@ -5348,7 +5440,7 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition index >= words.count {
+            let outcome: bool8 = match index >= words.count {
                 true -> false,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@words.text.run);
@@ -5360,7 +5452,8 @@ machine select_claude_transcript(
                         false -> blocks? any_word_in_checkout(words, index + 1u64, root, has_canon_root, canon_root, is_win)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5431,10 +5524,11 @@ machine select_claude_transcript(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            match |bytes|::buffer_append_bytes(move buffer, text) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
                 |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-            }
+            };
+            outcome
         }
 
         machine append_comma_joined(
@@ -5447,7 +5541,7 @@ machine select_claude_transcript(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by items.count - index {
-            transition index >= items.count {
+            let outcome: |bytes|::DynamicBytes = match index >= items.count {
                 true -> buffer,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@items.text.run);
@@ -5459,7 +5553,8 @@ machine select_claude_transcript(
                         false -> append_comma_joined(append_two(move buffer, item), items, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -5488,7 +5583,7 @@ machine find_codex_transcript(
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |bytes|::buffer_allocate(512u64) {
+    let outcome: TranscriptCandidate = match |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> TranscriptCandidate { found: false, modified_secs: 0i64, path: move empty_p },
         |bytes|::BufferCreateOutcome::Ok { buffer as session_path_buffer } ->
             match |bytes|::path_join_to_buffer(move session_path_buffer, home_path, ".codex/sessions", is_win) {
@@ -5526,7 +5621,8 @@ machine find_codex_transcript(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine walk_stack(
         state: CodexSearchState,
@@ -5540,7 +5636,7 @@ machine find_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition cursor >= state.stack.count {
+        let outcome: CodexSearchState = match cursor >= state.stack.count {
             true -> state,
             false -> {
                 let dir_buffer: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(512u64) {
@@ -5560,7 +5656,8 @@ machine find_codex_transcript(
                 |bytes|::buffer_release(move dir_buffer);
                 blocks? walk_stack(move next_state, cursor + 1u64, is_win, has_thread_id, thread_id)
             }
-        }
+        };
+        outcome
     }
 
     machine inspect_entries(
@@ -5577,7 +5674,7 @@ machine find_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition index >= entries.count {
+        let outcome: CodexSearchState = match index >= entries.count {
             true -> state,
             false -> {
                 let list_item_view_32: @[u8] = list_item_at(entries, index);
@@ -5686,7 +5783,8 @@ machine find_codex_transcript(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine codex_filename_matches(
@@ -5694,7 +5792,7 @@ machine find_codex_transcript(
         thread_id: @[u8]
     ) -> bool8
         reaches none {
-        transition file_name.length >= 6u64 && |bytes|::ends_with(file_name, ".jsonl") {
+        let outcome: bool8 = match file_name.length >= 6u64 && |bytes|::ends_with(file_name, ".jsonl") {
             false -> false,
             true -> {
                 let stem: @[u8] = @file_name[0..(file_name.length - 6u64)];
@@ -5706,7 +5804,8 @@ machine find_codex_transcript(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine codex_header_matches(
@@ -5718,7 +5817,7 @@ machine find_codex_transcript(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096u64) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096u64) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as home_dir_buffer } ->
                 match blocks? |fs_helpers|::read_first_line_exact(path, move home_dir_buffer) {
@@ -5741,7 +5840,8 @@ machine find_codex_transcript(
                         false
                     }
                 }
-        }
+        };
+        outcome
 
         machine match_codex_header_content(
             content: @[u8],
@@ -5765,7 +5865,7 @@ machine find_codex_transcript(
                 @line[type_span.start..type_span.end],
                 "session_meta"
             );
-            transition is_meta {
+            let outcome: bool8 = match is_meta {
                 false -> false,
                 true -> {
                     let pl_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "payload");
@@ -5794,7 +5894,8 @@ machine find_codex_transcript(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -5826,7 +5927,7 @@ machine unavailable_codex_capture_result(
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |virtual_memory|::OsPageMemory {
     let text: @[u8] = "Agent: Codex | Model: unavailable | Effort: unavailable | Tokens: unavailable in (unavailable cached), unavailable out | Steps: unavailable | Time: unavailable | Steers: unavailable";
-    match emit_to_console {
+    let outcome: ProvenanceCaptureResult = match emit_to_console {
         true -> {
             |console|::Console::write_line(text);
             empty_capture_result(0i32)
@@ -5840,7 +5941,8 @@ machine unavailable_codex_capture_result(
             };
             ProvenanceCaptureResult { exit_code: 0i32, output_line: move buffer }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_provenance_capture(
@@ -5928,7 +6030,7 @@ machine run_cli_internal(
             ),
         false -> 0i32
     };
-    transition parse_res != 0i32 {
+    let outcome: ProvenanceCaptureResult = match parse_res != 0i32 {
         true ->
             match parse_res == -1i32 {
                 true -> empty_capture_result(0i32),
@@ -5996,7 +6098,8 @@ machine run_cli_internal(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine parse_args(
         arguments: @|slist|::DynamicStringList,
@@ -6015,7 +6118,7 @@ machine run_cli_internal(
         requires index <= arguments.count
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates? {
-        transition index >= arguments.count {
+        let outcome: i32 = match index >= arguments.count {
             true -> 0i32,
             false -> {
                 let list_item_view_37: @[u8] = list_item_at(arguments, index);
@@ -6187,7 +6290,8 @@ machine run_cli_internal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine env_is_present(
@@ -6198,11 +6302,12 @@ machine run_cli_internal(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-        transition |fs_helpers|::read_env_to_buffer(name, move out_value) {
+        let outcome: EnvCheck = match |fs_helpers|::read_env_to_buffer(name, move out_value) {
             |fs_helpers|::EnvReadOutcome::Ok { buffer as byte_buffer } -> EnvCheck { present: true, buffer: move byte_buffer },
             |fs_helpers|::EnvReadOutcome::Missing { buffer as byte_buffer } -> EnvCheck { present: false, buffer: move byte_buffer },
             |fs_helpers|::EnvReadOutcome::Failed { buffer as byte_buffer } -> EnvCheck { present: false, buffer: move byte_buffer }
-        }
+        };
+        outcome
     }
 
     machine execute_provenance(
@@ -6244,7 +6349,7 @@ machine run_cli_internal(
                     |work_interval|::IntervalEpochOutcome::Failed -> false
                 }
         };
-        transition interval_ok {
+        let outcome: ProvenanceCaptureResult = match interval_ok {
             false -> {
                 |stderr|::ErrorConsole::write_line("provenance: cannot read work interval (pass --full-session or start with `./target/release/xtask worktree begin`)");
                 empty_capture_result(2i32)
@@ -6304,7 +6409,8 @@ machine run_cli_internal(
                 |bytes|::buffer_release(move home_buffer);
                 result
             }
-        }
+        };
+        outcome
     }
 
     machine select_and_print(
@@ -6334,7 +6440,7 @@ machine run_cli_internal(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        transition has_transcript_override && transcript_arg_index < arguments.count {
+        let outcome: ProvenanceCaptureResult = match has_transcript_override && transcript_arg_index < arguments.count {
             true -> {
                 let list_item_view_39: @[u8] = list_item_at(arguments, transcript_arg_index);
                 let explicit_path: @[u8] = list_item_view_39;
@@ -6383,7 +6489,8 @@ machine run_cli_internal(
                     is_win,
                     allow_unavailable
                 )
-        }
+        };
+        outcome
     }
 
     machine finish_outcome_or_empty(
@@ -6452,7 +6559,7 @@ machine run_cli_internal(
             true -> EnvCheck { present: false, buffer: alloc_small() },
             false -> env_is_present("ANTIGRAVITY_CONVERSATION_ID", alloc_small())
         };
-        match conv_check.present {
+        let outcome: ProvenanceCaptureResult = match conv_check.present {
             true -> {
                 let slice_bytes_40: @[u8] = view_bytes(@conv_check.buffer);
                 let conv_id: @[u8] = slice_bytes_40;
@@ -6706,7 +6813,8 @@ machine run_cli_internal(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine codex_thread_missing_output(
             tid_slice: @[u8],
@@ -6716,7 +6824,7 @@ machine run_cli_internal(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            transition allow_unavailable {
+            let outcome: ProvenanceCaptureResult = match allow_unavailable {
                 true -> unavailable_codex_capture_result(emit_to_console),
                 false -> {
                     |stderr|::ErrorConsole::write("provenance: no transcript matches active Codex thread `");
@@ -6724,7 +6832,8 @@ machine run_cli_internal(
                     |stderr|::ErrorConsole::write_line("`; use --transcript for an explicit audit");
                     empty_capture_result(2i32)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -6733,12 +6842,13 @@ machine run_cli_internal(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-        }
+        };
+        outcome
     }
 
     machine resolve_antigravity_by_id(
@@ -6755,7 +6865,7 @@ machine run_cli_internal(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let app_check: EnvCheck = env_is_present("ANTIGRAVITY_APP_DATA_DIR", alloc_small());
-        transition app_check.present && app_check.buffer.length > 0u64 {
+        let outcome: MetricsParseOutcome = match app_check.present && app_check.buffer.length > 0u64 {
             true -> {
                 let slice_bytes_46: @[u8] = view_bytes(@app_check.buffer);
                 let out: MetricsParseOutcome = blocks? resolve_with_ag_base(slice_bytes_46, conv_id, is_win, has_cutoff, cutoff_epoch);
@@ -6785,7 +6895,8 @@ machine run_cli_internal(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine resolve_with_ag_base(
             base_slice: @[u8],
@@ -6799,7 +6910,7 @@ machine run_cli_internal(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(512u64) {
+            let outcome: MetricsParseOutcome = match |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> failed_metrics(),
                 |bytes|::BufferCreateOutcome::Ok { buffer as buffer_step_1 } ->
                     match |bytes|::path_join_to_buffer(move buffer_step_1, base_slice, "brain", is_win) {
@@ -6864,7 +6975,8 @@ machine run_cli_internal(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -6968,7 +7080,7 @@ machine run_cli_internal(
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
             let pick: u64 = pick_winner(@ag, @cl, @cx);
-            transition pick {
+            let outcome: MetricsParseOutcome = match pick {
                 1u64 -> {
                     let slice_bytes_52: @[u8] = view_bytes(@ag.path);
                     let first: MetricsParseOutcome = blocks? parse_antigravity_transcript(slice_bytes_52, has_cutoff, cutoff_epoch);
@@ -7033,7 +7145,8 @@ machine run_cli_internal(
                     release_candidate(move cx);
                     failed_metrics()
                 }
-            }
+            };
+            outcome
         }
 
         machine pick_winner(
@@ -7082,7 +7195,7 @@ machine run_cli_internal(
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
             let first_wins: bool8 = first_c.found && (!second_c.found || first_c.modified_secs >= second_c.modified_secs);
-            transition first_wins {
+            let outcome: MetricsParseOutcome = match first_wins {
                 true -> {
                     let slice_bytes_55: @[u8] = view_bytes(@first_c.path);
                     let parse_step_1: MetricsParseOutcome = blocks? parse_by_path_with_env(
@@ -7110,7 +7223,8 @@ machine run_cli_internal(
                     release_candidate(move first_c);
                     blocks? try_single_candidate(move second_c, home_path, has_cutoff, cutoff_epoch, skip_effort_env)
                 }
-            }
+            };
+            outcome
         }
 
         machine try_single_candidate(
@@ -7152,7 +7266,7 @@ machine run_cli_internal(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        transition has_cutoff && metrics.steps == 0u64 {
+        let outcome: ProvenanceCaptureResult = match has_cutoff && metrics.steps == 0u64 {
             true -> {
                 release_session_metrics(move metrics);
                 |stderr|::ErrorConsole::write_line("provenance: no measured activity in the current work interval; full-session attribution requires explicit --full-session");
@@ -7209,7 +7323,8 @@ machine run_cli_internal(
                     false -> ProvenanceCaptureResult { exit_code: 0i32, output_line: move line_buffer }
                 }
             }
-        }
+        };
+        outcome
 
         machine append_line_slice(
             buffer: |bytes|::DynamicBytes,
@@ -7218,10 +7333,11 @@ machine run_cli_internal(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_append_bytes(move buffer, slice) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, slice) {
                 |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> failed
-            }
+            };
+            outcome
         }
 
         machine append_metric_field(
@@ -7235,7 +7351,7 @@ machine run_cli_internal(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition has_override && override_arg_index < arguments.count {
+            let outcome: |bytes|::DynamicBytes = match has_override && override_arg_index < arguments.count {
                 true -> {
                     let list_item_view_57: @[u8] = list_item_at(arguments, override_arg_index);
                     append_line_slice(move buffer, list_item_view_57)
@@ -7248,7 +7364,8 @@ machine run_cli_internal(
                         false -> append_line_slice(move buffer, slice)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }

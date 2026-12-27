@@ -72,7 +72,8 @@ machine load_schedule_be(
     width: @mutable [u64; 64],
     block: @[u8]
 )
-    requires block.length == 64u64 {
+    requires block.length == 64u64
+{
     width[0] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 0u64)) as u64;
     width[1] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 4u64)) as u64;
     width[2] = |int_ops|::swap_bytes_u32(|byte_obs|::load_u32_le(block, 8u64)) as u64;
@@ -96,36 +97,46 @@ machine extend_schedule(
     slot: u64
 )
     requires slot >= 16u64 && slot <= 64u64
-    terminates by 64u64 - slot {
+    terminates by 64u64 - slot
+{
     transition slot + 4u64 <= 64u64 {
-        true -> {
-            let a0: u64 = width[slot - 15u64];
-            let b0: u64 = width[slot - 2u64];
-            let s0_0: u64 = (a0 >> 7u64) ^ (a0 >> 18u64) ^ (a0 >> 3u64) ^ (a0 <<% 25u64) ^ (a0 <<% 14u64);
-            let s1_0: u64 = (b0 >> 17u64) ^ (b0 >> 19u64) ^ (b0 >> 10u64) ^ (b0 <<% 15u64) ^ (b0 <<% 13u64);
-            width[slot] = (width[slot - 16u64] +% s0_0 +% width[slot - 7u64] +% s1_0) & 0xffffffffu64;
-
-            let a1: u64 = width[slot - 14u64];
-            let b1: u64 = width[slot - 1u64];
-            let s0_1: u64 = (a1 >> 7u64) ^ (a1 >> 18u64) ^ (a1 >> 3u64) ^ (a1 <<% 25u64) ^ (a1 <<% 14u64);
-            let s1_1: u64 = (b1 >> 17u64) ^ (b1 >> 19u64) ^ (b1 >> 10u64) ^ (b1 <<% 15u64) ^ (b1 <<% 13u64);
-            width[slot + 1u64] = (width[slot - 15u64] +% s0_1 +% width[slot - 6u64] +% s1_1) & 0xffffffffu64;
-
-            let a2: u64 = width[slot - 13u64];
-            let b2: u64 = width[slot];
-            let s0_2: u64 = (a2 >> 7u64) ^ (a2 >> 18u64) ^ (a2 >> 3u64) ^ (a2 <<% 25u64) ^ (a2 <<% 14u64);
-            let s1_2: u64 = (b2 >> 17u64) ^ (b2 >> 19u64) ^ (b2 >> 10u64) ^ (b2 <<% 15u64) ^ (b2 <<% 13u64);
-            width[slot + 2u64] = (width[slot - 14u64] +% s0_2 +% width[slot - 5u64] +% s1_2) & 0xffffffffu64;
-
-            let a3: u64 = width[slot - 12u64];
-            let b3: u64 = width[slot + 1u64];
-            let s0_3: u64 = (a3 >> 7u64) ^ (a3 >> 18u64) ^ (a3 >> 3u64) ^ (a3 <<% 25u64) ^ (a3 <<% 14u64);
-            let s1_3: u64 = (b3 >> 17u64) ^ (b3 >> 19u64) ^ (b3 >> 10u64) ^ (b3 <<% 15u64) ^ (b3 <<% 13u64);
-            width[slot + 3u64] = (width[slot - 13u64] +% s0_3 +% width[slot - 4u64] +% s1_3) & 0xffffffffu64;
-
-            extend_schedule(width, slot + 4u64)
-        },
+        true -> extend_schedule_advance(width, slot),
         _ -> {}
+    }
+
+    machine extend_schedule_advance(
+        width: @mutable [u64; 64],
+        slot: u64
+    )
+        requires slot >= 16u64 && slot <= 64u64
+        terminates by 64u64 - slot
+        requires slot + 4u64 <= 64u64
+    {
+        let a0: u64 = width[slot - 15u64];
+        let b0: u64 = width[slot - 2u64];
+        let s0_0: u64 = (a0 >> 7u64) ^ (a0 >> 18u64) ^ (a0 >> 3u64) ^ (a0 <<% 25u64) ^ (a0 <<% 14u64);
+        let s1_0: u64 = (b0 >> 17u64) ^ (b0 >> 19u64) ^ (b0 >> 10u64) ^ (b0 <<% 15u64) ^ (b0 <<% 13u64);
+        width[slot] = (width[slot - 16u64] +% s0_0 +% width[slot - 7u64] +% s1_0) & 0xffffffffu64;
+
+        let a1: u64 = width[slot - 14u64];
+        let b1: u64 = width[slot - 1u64];
+        let s0_1: u64 = (a1 >> 7u64) ^ (a1 >> 18u64) ^ (a1 >> 3u64) ^ (a1 <<% 25u64) ^ (a1 <<% 14u64);
+        let s1_1: u64 = (b1 >> 17u64) ^ (b1 >> 19u64) ^ (b1 >> 10u64) ^ (b1 <<% 15u64) ^ (b1 <<% 13u64);
+        width[slot + 1u64] = (width[slot - 15u64] +% s0_1 +% width[slot - 6u64] +% s1_1) & 0xffffffffu64;
+
+        let a2: u64 = width[slot - 13u64];
+        let b2: u64 = width[slot];
+        let s0_2: u64 = (a2 >> 7u64) ^ (a2 >> 18u64) ^ (a2 >> 3u64) ^ (a2 <<% 25u64) ^ (a2 <<% 14u64);
+        let s1_2: u64 = (b2 >> 17u64) ^ (b2 >> 19u64) ^ (b2 >> 10u64) ^ (b2 <<% 15u64) ^ (b2 <<% 13u64);
+        width[slot + 2u64] = (width[slot - 14u64] +% s0_2 +% width[slot - 5u64] +% s1_2) & 0xffffffffu64;
+
+        let a3: u64 = width[slot - 12u64];
+        let b3: u64 = width[slot + 1u64];
+        let s0_3: u64 = (a3 >> 7u64) ^ (a3 >> 18u64) ^ (a3 >> 3u64) ^ (a3 <<% 25u64) ^ (a3 <<% 14u64);
+        let s1_3: u64 = (b3 >> 17u64) ^ (b3 >> 19u64) ^ (b3 >> 10u64) ^ (b3 <<% 15u64) ^ (b3 <<% 13u64);
+        width[slot + 3u64] = (width[slot - 13u64] +% s0_3 +% width[slot - 4u64] +% s1_3) & 0xffffffffu64;
+
+        extend_schedule(width, slot + 4u64)
     }
 }
 
@@ -146,78 +157,117 @@ machine sha256_rounds_fast(
     index: u64
 )
     requires index <= 64u64
-    terminates by 64u64 - index {
+    terminates by 64u64 - index
+{
     transition index + 8u64 <= 64u64 {
-        true -> {
-            mutable left: u64 = left_in;
-            mutable right: u64 = right_in;
-            mutable count: u64 = count_in;
-            mutable depth: u64 = depth_in;
-            mutable entry: u64 = entry_in;
-            mutable field_value: u64 = field_in;
-            mutable group: u64 = group_in;
-            mutable hh: u64 = hh_in;
+        true -> sha256_rounds_fast_advance(state_out, width, key, left_in, right_in, count_in, depth_in, entry_in, field_in, group_in, hh_in, index),
+        _ -> sha256_rounds_fast_finish(state_out, width, key, left_in, right_in, count_in, depth_in, entry_in, field_in, group_in, hh_in, index)
+    }
 
-            let em0: u64 = entry & 0xffffffffu64;
-            let am0: u64 = left & 0xffffffffu64;
-            let t1_0: u64 = hh +% ((em0 >> 6u64) ^ (em0 >> 11u64) ^ (em0 >> 25u64) ^ (em0 <<% 26u64) ^ (em0 <<% 21u64) ^ (em0 <<% 7u64)) +% (group ^ (entry & (field_value ^ group))) +% key[index] +% width[index];
-            depth = depth +% t1_0;
-            hh = t1_0 +% ((am0 >> 2u64) ^ (am0 >> 13u64) ^ (am0 >> 22u64) ^ (am0 <<% 30u64) ^ (am0 <<% 19u64) ^ (am0 <<% 10u64)) +% ((left & right) ^ (count & (left ^ right)));
+    machine sha256_rounds_fast_advance(
+        state_out: @mutable [u64; 8],
+        width: @[u64; 64],
+        key: @[u64; 64],
+        left_in: u64,
+        right_in: u64,
+        count_in: u64,
+        depth_in: u64,
+        entry_in: u64,
+        field_in: u64,
+        group_in: u64,
+        hh_in: u64,
+        index: u64
+    )
+        requires index <= 64u64
+        terminates by 64u64 - index
+        requires index + 8u64 <= 64u64
+    {
+        mutable left: u64 = left_in;
+        mutable right: u64 = right_in;
+        mutable count: u64 = count_in;
+        mutable depth: u64 = depth_in;
+        mutable entry: u64 = entry_in;
+        mutable field_value: u64 = field_in;
+        mutable group: u64 = group_in;
+        mutable hh: u64 = hh_in;
 
-            let em1: u64 = depth & 0xffffffffu64;
-            let am1: u64 = hh & 0xffffffffu64;
-            let t1_1: u64 = group +% ((em1 >> 6u64) ^ (em1 >> 11u64) ^ (em1 >> 25u64) ^ (em1 <<% 26u64) ^ (em1 <<% 21u64) ^ (em1 <<% 7u64)) +% (field_value ^ (depth & (entry ^ field_value))) +% key[index + 1u64] +% width[index + 1u64];
-            count = count +% t1_1;
-            group = t1_1 +% ((am1 >> 2u64) ^ (am1 >> 13u64) ^ (am1 >> 22u64) ^ (am1 <<% 30u64) ^ (am1 <<% 19u64) ^ (am1 <<% 10u64)) +% ((hh & left) ^ (right & (hh ^ left)));
+        let em0: u64 = entry & 0xffffffffu64;
+        let am0: u64 = left & 0xffffffffu64;
+        let t1_0: u64 = hh +% ((em0 >> 6u64) ^ (em0 >> 11u64) ^ (em0 >> 25u64) ^ (em0 <<% 26u64) ^ (em0 <<% 21u64) ^ (em0 <<% 7u64)) +% (group ^ (entry & (field_value ^ group))) +% key[index] +% width[index];
+        depth = depth +% t1_0;
+        hh = t1_0 +% ((am0 >> 2u64) ^ (am0 >> 13u64) ^ (am0 >> 22u64) ^ (am0 <<% 30u64) ^ (am0 <<% 19u64) ^ (am0 <<% 10u64)) +% ((left & right) ^ (count & (left ^ right)));
 
-            let em2: u64 = count & 0xffffffffu64;
-            let am2: u64 = group & 0xffffffffu64;
-            let t1_2: u64 = field_value +% ((em2 >> 6u64) ^ (em2 >> 11u64) ^ (em2 >> 25u64) ^ (em2 <<% 26u64) ^ (em2 <<% 21u64) ^ (em2 <<% 7u64)) +% (entry ^ (count & (depth ^ entry))) +% key[index + 2u64] +% width[index + 2u64];
-            right = right +% t1_2;
-            field_value = t1_2 +% ((am2 >> 2u64) ^ (am2 >> 13u64) ^ (am2 >> 22u64) ^ (am2 <<% 30u64) ^ (am2 <<% 19u64) ^ (am2 <<% 10u64)) +% ((group & hh) ^ (left & (group ^ hh)));
+        let em1: u64 = depth & 0xffffffffu64;
+        let am1: u64 = hh & 0xffffffffu64;
+        let t1_1: u64 = group +% ((em1 >> 6u64) ^ (em1 >> 11u64) ^ (em1 >> 25u64) ^ (em1 <<% 26u64) ^ (em1 <<% 21u64) ^ (em1 <<% 7u64)) +% (field_value ^ (depth & (entry ^ field_value))) +% key[index + 1u64] +% width[index + 1u64];
+        count = count +% t1_1;
+        group = t1_1 +% ((am1 >> 2u64) ^ (am1 >> 13u64) ^ (am1 >> 22u64) ^ (am1 <<% 30u64) ^ (am1 <<% 19u64) ^ (am1 <<% 10u64)) +% ((hh & left) ^ (right & (hh ^ left)));
 
-            let em3: u64 = right & 0xffffffffu64;
-            let am3: u64 = field_value & 0xffffffffu64;
-            let t1_3: u64 = entry +% ((em3 >> 6u64) ^ (em3 >> 11u64) ^ (em3 >> 25u64) ^ (em3 <<% 26u64) ^ (em3 <<% 21u64) ^ (em3 <<% 7u64)) +% (depth ^ (right & (count ^ depth))) +% key[index + 3u64] +% width[index + 3u64];
-            left = left +% t1_3;
-            entry = t1_3 +% ((am3 >> 2u64) ^ (am3 >> 13u64) ^ (am3 >> 22u64) ^ (am3 <<% 30u64) ^ (am3 <<% 19u64) ^ (am3 <<% 10u64)) +% ((field_value & group) ^ (hh & (field_value ^ group)));
+        let em2: u64 = count & 0xffffffffu64;
+        let am2: u64 = group & 0xffffffffu64;
+        let t1_2: u64 = field_value +% ((em2 >> 6u64) ^ (em2 >> 11u64) ^ (em2 >> 25u64) ^ (em2 <<% 26u64) ^ (em2 <<% 21u64) ^ (em2 <<% 7u64)) +% (entry ^ (count & (depth ^ entry))) +% key[index + 2u64] +% width[index + 2u64];
+        right = right +% t1_2;
+        field_value = t1_2 +% ((am2 >> 2u64) ^ (am2 >> 13u64) ^ (am2 >> 22u64) ^ (am2 <<% 30u64) ^ (am2 <<% 19u64) ^ (am2 <<% 10u64)) +% ((group & hh) ^ (left & (group ^ hh)));
 
-            let em4: u64 = left & 0xffffffffu64;
-            let am4: u64 = entry & 0xffffffffu64;
-            let t1_4: u64 = depth +% ((em4 >> 6u64) ^ (em4 >> 11u64) ^ (em4 >> 25u64) ^ (em4 <<% 26u64) ^ (em4 <<% 21u64) ^ (em4 <<% 7u64)) +% (count ^ (left & (right ^ count))) +% key[index + 4u64] +% width[index + 4u64];
-            hh = hh +% t1_4;
-            depth = t1_4 +% ((am4 >> 2u64) ^ (am4 >> 13u64) ^ (am4 >> 22u64) ^ (am4 <<% 30u64) ^ (am4 <<% 19u64) ^ (am4 <<% 10u64)) +% ((entry & field_value) ^ (group & (entry ^ field_value)));
+        let em3: u64 = right & 0xffffffffu64;
+        let am3: u64 = field_value & 0xffffffffu64;
+        let t1_3: u64 = entry +% ((em3 >> 6u64) ^ (em3 >> 11u64) ^ (em3 >> 25u64) ^ (em3 <<% 26u64) ^ (em3 <<% 21u64) ^ (em3 <<% 7u64)) +% (depth ^ (right & (count ^ depth))) +% key[index + 3u64] +% width[index + 3u64];
+        left = left +% t1_3;
+        entry = t1_3 +% ((am3 >> 2u64) ^ (am3 >> 13u64) ^ (am3 >> 22u64) ^ (am3 <<% 30u64) ^ (am3 <<% 19u64) ^ (am3 <<% 10u64)) +% ((field_value & group) ^ (hh & (field_value ^ group)));
 
-            let em5: u64 = hh & 0xffffffffu64;
-            let am5: u64 = depth & 0xffffffffu64;
-            let t1_5: u64 = count +% ((em5 >> 6u64) ^ (em5 >> 11u64) ^ (em5 >> 25u64) ^ (em5 <<% 26u64) ^ (em5 <<% 21u64) ^ (em5 <<% 7u64)) +% (right ^ (hh & (left ^ right))) +% key[index + 5u64] +% width[index + 5u64];
-            group = group +% t1_5;
-            count = t1_5 +% ((am5 >> 2u64) ^ (am5 >> 13u64) ^ (am5 >> 22u64) ^ (am5 <<% 30u64) ^ (am5 <<% 19u64) ^ (am5 <<% 10u64)) +% ((depth & entry) ^ (field_value & (depth ^ entry)));
+        let em4: u64 = left & 0xffffffffu64;
+        let am4: u64 = entry & 0xffffffffu64;
+        let t1_4: u64 = depth +% ((em4 >> 6u64) ^ (em4 >> 11u64) ^ (em4 >> 25u64) ^ (em4 <<% 26u64) ^ (em4 <<% 21u64) ^ (em4 <<% 7u64)) +% (count ^ (left & (right ^ count))) +% key[index + 4u64] +% width[index + 4u64];
+        hh = hh +% t1_4;
+        depth = t1_4 +% ((am4 >> 2u64) ^ (am4 >> 13u64) ^ (am4 >> 22u64) ^ (am4 <<% 30u64) ^ (am4 <<% 19u64) ^ (am4 <<% 10u64)) +% ((entry & field_value) ^ (group & (entry ^ field_value)));
 
-            let em6: u64 = group & 0xffffffffu64;
-            let am6: u64 = count & 0xffffffffu64;
-            let t1_6: u64 = right +% ((em6 >> 6u64) ^ (em6 >> 11u64) ^ (em6 >> 25u64) ^ (em6 <<% 26u64) ^ (em6 <<% 21u64) ^ (em6 <<% 7u64)) +% (left ^ (group & (hh ^ left))) +% key[index + 6u64] +% width[index + 6u64];
-            field_value = field_value +% t1_6;
-            right = t1_6 +% ((am6 >> 2u64) ^ (am6 >> 13u64) ^ (am6 >> 22u64) ^ (am6 <<% 30u64) ^ (am6 <<% 19u64) ^ (am6 <<% 10u64)) +% ((count & depth) ^ (entry & (count ^ depth)));
+        let em5: u64 = hh & 0xffffffffu64;
+        let am5: u64 = depth & 0xffffffffu64;
+        let t1_5: u64 = count +% ((em5 >> 6u64) ^ (em5 >> 11u64) ^ (em5 >> 25u64) ^ (em5 <<% 26u64) ^ (em5 <<% 21u64) ^ (em5 <<% 7u64)) +% (right ^ (hh & (left ^ right))) +% key[index + 5u64] +% width[index + 5u64];
+        group = group +% t1_5;
+        count = t1_5 +% ((am5 >> 2u64) ^ (am5 >> 13u64) ^ (am5 >> 22u64) ^ (am5 <<% 30u64) ^ (am5 <<% 19u64) ^ (am5 <<% 10u64)) +% ((depth & entry) ^ (field_value & (depth ^ entry)));
 
-            let em7: u64 = field_value & 0xffffffffu64;
-            let am7: u64 = right & 0xffffffffu64;
-            let t1_7: u64 = left +% ((em7 >> 6u64) ^ (em7 >> 11u64) ^ (em7 >> 25u64) ^ (em7 <<% 26u64) ^ (em7 <<% 21u64) ^ (em7 <<% 7u64)) +% (hh ^ (field_value & (group ^ hh))) +% key[index + 7u64] +% width[index + 7u64];
-            entry = entry +% t1_7;
-            left = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((right & count) ^ (depth & (right ^ count)));
+        let em6: u64 = group & 0xffffffffu64;
+        let am6: u64 = count & 0xffffffffu64;
+        let t1_6: u64 = right +% ((em6 >> 6u64) ^ (em6 >> 11u64) ^ (em6 >> 25u64) ^ (em6 <<% 26u64) ^ (em6 <<% 21u64) ^ (em6 <<% 7u64)) +% (left ^ (group & (hh ^ left))) +% key[index + 6u64] +% width[index + 6u64];
+        field_value = field_value +% t1_6;
+        right = t1_6 +% ((am6 >> 2u64) ^ (am6 >> 13u64) ^ (am6 >> 22u64) ^ (am6 <<% 30u64) ^ (am6 <<% 19u64) ^ (am6 <<% 10u64)) +% ((count & depth) ^ (entry & (count ^ depth)));
 
-            sha256_rounds_fast(state_out, width, key, left, right, count, depth, entry, field_value, group, hh, index + 8u64)
-        },
-        _ -> {
-            state_out[0] = (state_out[0] +% left_in) & 0xffffffffu64;
-            state_out[1] = (state_out[1] +% right_in) & 0xffffffffu64;
-            state_out[2] = (state_out[2] +% count_in) & 0xffffffffu64;
-            state_out[3] = (state_out[3] +% depth_in) & 0xffffffffu64;
-            state_out[4] = (state_out[4] +% entry_in) & 0xffffffffu64;
-            state_out[5] = (state_out[5] +% field_in) & 0xffffffffu64;
-            state_out[6] = (state_out[6] +% group_in) & 0xffffffffu64;
-            state_out[7] = (state_out[7] +% hh_in) & 0xffffffffu64;
-        }
+        let em7: u64 = field_value & 0xffffffffu64;
+        let am7: u64 = right & 0xffffffffu64;
+        let t1_7: u64 = left +% ((em7 >> 6u64) ^ (em7 >> 11u64) ^ (em7 >> 25u64) ^ (em7 <<% 26u64) ^ (em7 <<% 21u64) ^ (em7 <<% 7u64)) +% (hh ^ (field_value & (group ^ hh))) +% key[index + 7u64] +% width[index + 7u64];
+        entry = entry +% t1_7;
+        left = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((right & count) ^ (depth & (right ^ count)));
+
+        sha256_rounds_fast(state_out, width, key, left, right, count, depth, entry, field_value, group, hh, index + 8u64)
+    }
+
+    machine sha256_rounds_fast_finish(
+        state_out: @mutable [u64; 8],
+        width: @[u64; 64],
+        key: @[u64; 64],
+        left_in: u64,
+        right_in: u64,
+        count_in: u64,
+        depth_in: u64,
+        entry_in: u64,
+        field_in: u64,
+        group_in: u64,
+        hh_in: u64,
+        index: u64
+    )
+        requires index <= 64u64
+        terminates by 64u64 - index
+        requires index + 8u64 > 64u64
+    {
+        state_out[0] = (state_out[0] +% left_in) & 0xffffffffu64;
+        state_out[1] = (state_out[1] +% right_in) & 0xffffffffu64;
+        state_out[2] = (state_out[2] +% count_in) & 0xffffffffu64;
+        state_out[3] = (state_out[3] +% depth_in) & 0xffffffffu64;
+        state_out[4] = (state_out[4] +% entry_in) & 0xffffffffu64;
+        state_out[5] = (state_out[5] +% field_in) & 0xffffffffu64;
+        state_out[6] = (state_out[6] +% group_in) & 0xffffffffu64;
+        state_out[7] = (state_out[7] +% hh_in) & 0xffffffffu64;
     }
 }
 
@@ -227,10 +277,11 @@ machine compress_block_slice_with_schedule(
     data: @[u8],
     base: u64
 )
-    requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 {
-    load_schedule_be(width, @data [base..base + 64u64]);
+    requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64
+{
+    load_schedule_be(width, @data[base..base + 64u64]);
     extend_schedule(width, 16u64);
-    sha256_rounds_fast(state, width, @SHA256_K, state [0], state [1], state [2], state [3], state [4], state [5], state [6], state [7], 0u64);
+    sha256_rounds_fast(state, width, @SHA256_K, state[0], state[1], state[2], state[3], state[4], state[5], state[6], state[7], 0u64);
 }
 
 machine write_digest_words(
@@ -238,14 +289,14 @@ machine write_digest_words(
     handle: @mutable [u32 in |numeric_policy|::Wrapping; 8],
     out32: @mutable [u8; 32]
 ) {
-    let h0: u32 = (state [0] & 0xffffffffu64) as u32;
-    let h1: u32 = (state [1] & 0xffffffffu64) as u32;
-    let h2: u32 = (state [2] & 0xffffffffu64) as u32;
-    let h3: u32 = (state [3] & 0xffffffffu64) as u32;
-    let h4: u32 = (state [4] & 0xffffffffu64) as u32;
-    let h5: u32 = (state [5] & 0xffffffffu64) as u32;
-    let h6: u32 = (state [6] & 0xffffffffu64) as u32;
-    let h7: u32 = (state [7] & 0xffffffffu64) as u32;
+    let h0: u32 = (state[0] & 0xffffffffu64) as u32;
+    let h1: u32 = (state[1] & 0xffffffffu64) as u32;
+    let h2: u32 = (state[2] & 0xffffffffu64) as u32;
+    let h3: u32 = (state[3] & 0xffffffffu64) as u32;
+    let h4: u32 = (state[4] & 0xffffffffu64) as u32;
+    let h5: u32 = (state[5] & 0xffffffffu64) as u32;
+    let h6: u32 = (state[6] & 0xffffffffu64) as u32;
+    let h7: u32 = (state[7] & 0xffffffffu64) as u32;
     handle[0] = h0 as + |numeric_policy|::Wrapping;
     handle[1] = h1 as + |numeric_policy|::Wrapping;
     handle[2] = h2 as + |numeric_policy|::Wrapping;
@@ -273,7 +324,7 @@ public machine digest(
 ) {
     sha256.bad = false;
     let msg_len: u64 = sha256.msg_n as - |numeric_policy|::Wrapping;
-    transition msg_len <= 8192u64 {
+    match msg_len <= 8192u64 {
         false -> {
             sha256.bad = true;
             |slice_ops|::fill_bytes(@mutable sha256.out32[..], 0u8);
@@ -303,7 +354,7 @@ public machine digest(
             };
             write_digest_words(@state, @mutable sha256.h, @mutable sha256.out32);
         }
-    }
+    };
 
     machine stream_staged(
         state: @mutable [u64; 8],
@@ -314,13 +365,27 @@ public machine digest(
     ) -> u64
         requires msg.length == 8192u64 && msg_len <= 8192u64 && position <= msg_len
         ensures result <= msg_len && msg_len - result < 64u64
-        terminates by msg_len - position {
+        terminates by msg_len - position
+    {
         transition msg_len - position >= 64u64 && position <= 8128u64 {
-            true -> {
-                compress_block_slice_with_schedule(state, width, msg, position);
-                stream_staged(state, width, msg, position + 64u64, msg_len)
-            },
+            true -> stream_staged_advance(state, width, msg, position, msg_len),
             false -> position
+        }
+
+        machine stream_staged_advance(
+            state: @mutable [u64; 8],
+            width: @mutable [u64; 64],
+            msg: @[u8],
+            position: u64,
+            msg_len: u64
+        ) -> u64
+            requires msg.length == 8192u64 && msg_len <= 8192u64 && position <= msg_len
+            ensures result <= msg_len && msg_len - result < 64u64
+            terminates by msg_len - position
+            requires msg_len - position >= 64u64 && position <= 8128u64
+        {
+            compress_block_slice_with_schedule(state, width, msg, position);
+            stream_staged(state, width, msg, position + 64u64, msg_len)
         }
     }
 }
@@ -333,7 +398,7 @@ public machine digest_slice(
     data: @[u8]
 ) {
     sha256.bad = false;
-    transition data.length <= 2305843009213693951u64 {
+    match data.length <= 2305843009213693951u64 {
         false -> {
             sha256.bad = true;
             |slice_ops|::fill_bytes(@mutable sha256.out32[..], 0u8);
@@ -363,7 +428,7 @@ public machine digest_slice(
             };
             write_digest_words(@state, @mutable sha256.h, @mutable sha256.out32);
         }
-    }
+    };
 
     machine stream_blocks(
         state: @mutable [u64; 8],
@@ -373,13 +438,26 @@ public machine digest_slice(
     ) -> u64
         requires data.length <= 2305843009213693951u64 && position <= data.length
         ensures result <= data.length && data.length - result < 64u64
-        terminates by data.length - position {
+        terminates by data.length - position
+    {
         transition data.length - position >= 64u64 {
-            true -> {
-                compress_block_slice_with_schedule(state, width, data, position);
-                stream_blocks(state, width, data, position + 64u64)
-            },
+            true -> stream_blocks_advance(state, width, data, position),
             false -> position
+        }
+
+        machine stream_blocks_advance(
+            state: @mutable [u64; 8],
+            width: @mutable [u64; 64],
+            data: @[u8],
+            position: u64
+        ) -> u64
+            requires data.length <= 2305843009213693951u64 && position <= data.length
+            ensures result <= data.length && data.length - result < 64u64
+            terminates by data.length - position
+            requires data.length - position >= 64u64
+        {
+            compress_block_slice_with_schedule(state, width, data, position);
+            stream_blocks(state, width, data, position + 64u64)
         }
     }
 }

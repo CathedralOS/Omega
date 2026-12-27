@@ -6,7 +6,7 @@ machine advance(output: @mutable [u8], position: u64) -> u64
 }
 machine write(output: @mutable [u8], optional: bool8, position: u64) -> u64 {
     let start: u64 = saved(position);
-    match output.length >= 16u64 && start <= output.length - 11u64 {
+    let outcome: u64 = match output.length >= 16u64 && start <= output.length - 11u64 {
         false -> 0u64,
         true -> {
             let next: u64 = match optional {
@@ -16,12 +16,14 @@ machine write(output: @mutable [u8], optional: bool8, position: u64) -> u64 {
             let third: u64 = advance(output, next);
             advance(output, third)
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable output: [u8; 16];
-    match write(@mutable output[..], true, 4u64) == 16u64 {
+    let outcome: u8 = match write(@mutable output[..], true, 4u64) == 16u64 {
         true -> 42u8,
         false -> 0u8
-    }
+    };
+    outcome
 }

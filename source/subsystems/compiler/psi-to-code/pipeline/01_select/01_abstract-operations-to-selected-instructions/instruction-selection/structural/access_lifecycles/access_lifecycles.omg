@@ -92,13 +92,14 @@ machine lc_alloc(
     st: @mutable LifecycleEmitState
 ) -> u32 {
     let id: u32 = st.next_vreg;
-    transition id < 4294967295u32 {
+    let outcome: u32 = match id < 4294967295u32 {
         true -> {
             st.next_vreg = id + 1u32;
             id
         },
         false -> id
-    }
+    };
+    outcome
 }
 
 machine lc_push_inst(
@@ -107,14 +108,15 @@ machine lc_push_inst(
     inst: LifecycleInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> LC_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             LC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine lc_push_ptr(
@@ -124,14 +126,15 @@ machine lc_push_ptr(
     vreg: u32
 ) -> u8 {
     let index: u64 = st.ptr_len;
-    transition index >= ptrs.length {
+    let outcome: u8 = match index >= ptrs.length {
         true -> LC_ERR_CAPACITY,
         false -> {
             ptrs[index] = LifecyclePtrEntry { place: place, vreg: vreg };
             st.ptr_len = index + 1u64;
             LC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine lc_const(
@@ -141,7 +144,7 @@ machine lc_const(
     value: u64
 ) -> LcVregRes {
     let key: u32 = st.keys.materialize_i64;
-    transition key == 0u32 {
+    let outcome: LcVregRes = match key == 0u32 {
         true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
         false -> {
             let range_value: u32 = lc_alloc(st);
@@ -164,7 +167,8 @@ machine lc_const(
             );
             LcVregRes { status: state, vreg: range_value }
         }
-    }
+    };
+    outcome
 }
 
 machine lc_binary(
@@ -176,7 +180,7 @@ machine lc_binary(
     rhs: u32
 ) -> LcVregRes {
     let key: u32 = st.keys.word_binary;
-    transition key == 0u32 {
+    let outcome: LcVregRes = match key == 0u32 {
         true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
         false -> {
             let destination: u32 = lc_alloc(st);
@@ -199,7 +203,8 @@ machine lc_binary(
             );
             LcVregRes { status: state, vreg: destination }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `outcome::compare` (outcome.rs lines 99-127).
@@ -213,7 +218,7 @@ public machine emit_compare(
 ) -> LcVregRes {
     let k_cmp: u32 = st.keys.compare_i64;
     let k_bool: u32 = st.keys.materialize_boolean;
-    transition k_cmp == 0u32 || k_bool == 0u32 {
+    let outcome: LcVregRes = match k_cmp == 0u32 || k_bool == 0u32 {
         true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
         false -> {
             let s0: u8 = lc_push_inst(
@@ -233,7 +238,7 @@ public machine emit_compare(
                     op4: 0u32
                 }
             );
-            transition s0 != LC_OK {
+            match s0 != LC_OK {
                 true -> LcVregRes { status: s0, vreg: 0u32 },
                 false -> {
                     let out: u32 = lc_alloc(st);
@@ -262,7 +267,8 @@ public machine emit_compare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lc_write_word(
@@ -394,7 +400,7 @@ public machine emit_decide_placement_outcome(
         failure_tag: 0u32
     };
     let req: LcVregRes = lc_const(st, insts, owner_place, image_length);
-    transition req.status != LC_OK {
+    let outcome: EmittedPlacementDecision = match req.status != LC_OK {
         true -> EmittedPlacementDecision {
                 status: req.status,
                 ready: 0u32,
@@ -403,7 +409,7 @@ public machine emit_decide_placement_outcome(
             },
         false -> {
             let range: LcVregRes = emit_compare(st, insts, owner_place, req.vreg, available, false);
-            transition range.status != LC_OK {
+            match range.status != LC_OK {
                 true -> EmittedPlacementDecision {
                         status: range.status,
                         ready: 0u32,
@@ -413,7 +419,7 @@ public machine emit_decide_placement_outcome(
                 false -> {
                     let one: LcVregRes = lc_const(st, insts, owner_place, 1u64);
                     let zero: LcVregRes = lc_const(st, insts, owner_place, 0u64);
-                    transition one.status != LC_OK || zero.status != LC_OK {
+                    match one.status != LC_OK || zero.status != LC_OK {
                         true -> fail,
                         false -> {
                             let mask: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingSubtractI64, modulus, one.vreg);
@@ -421,7 +427,7 @@ public machine emit_decide_placement_outcome(
                             let low: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::BitwiseAndI64, modulus, mask.vreg);
                             let pow2: LcVregRes = emit_compare(st, insts, owner_place, low.vreg, zero.vreg, true);
                             let bres: LcVregRes = emit_compare(st, insts, owner_place, residue, mask.vreg, false);
-                            transition mask.status != LC_OK || pres.status != LC_OK || low.status != LC_OK || pow2.status != LC_OK || bres.status != LC_OK {
+                            match mask.status != LC_OK || pres.status != LC_OK || low.status != LC_OK || pow2.status != LC_OK || bres.status != LC_OK {
                                 true -> fail,
                                 false ->
                                     emit_decide_tail(
@@ -444,7 +450,8 @@ public machine emit_decide_placement_outcome(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_decide_tail(
@@ -481,7 +488,7 @@ machine emit_decide_tail(
     let ftag: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingMultiplyI64, range, sf.vreg);
     let ok: bool8 = vm.status == LC_OK && vc.status == LC_OK && ares.status == LC_OK && aln.status == LC_OK && sup0.status == LC_OK && sup.status == LC_OK
         && rs.status == LC_OK && rdy.status == LC_OK && otag.status == LC_OK && two.status == LC_OK && sf.status == LC_OK && ftag.status == LC_OK;
-    match ok {
+    transition ok {
         true -> EmittedPlacementDecision {
                 status: LC_OK,
                 ready: rdy.vreg,
@@ -505,11 +512,11 @@ machine emit_failure_case_words(
     w1: u32
 ) -> u8 {
     let ord: LcVregRes = lc_const(st, insts, place, ordinal_val);
-    transition ord.status != LC_OK {
+    let outcome: u8 = match ord.status != LC_OK {
         true -> ord.status,
         false -> {
             let sel: LcVregRes = emit_compare(st, insts, place, failure_tag, ord.vreg, true);
-            transition sel.status != LC_OK {
+            match sel.status != LC_OK {
                 true -> sel.status,
                 false -> {
                     let s0: u8 = lc_when_begin(st, insts, place, sel.vreg);
@@ -523,7 +530,8 @@ machine emit_failure_case_words(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `outcome::write_failure` (outcome.rs lines 129-171).
@@ -540,7 +548,7 @@ public machine emit_write_failure(
     align1: u32
 ) -> u8 {
     let s0: u8 = lc_write_word(st, insts, place, home_ptr, layout.failure_tag_offset, 4u32, decision.failure_tag);
-    transition s0 != LC_OK {
+    let outcome: u8 = match s0 != LC_OK {
         true -> s0,
         false -> {
             let s1: u8 = emit_failure_case_words(
@@ -555,7 +563,7 @@ public machine emit_write_failure(
                 range0,
                 range1
             );
-            transition s1 != LC_OK {
+            match s1 != LC_OK {
                 true -> s1,
                 false ->
                     emit_failure_case_words(
@@ -572,7 +580,8 @@ public machine emit_write_failure(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -604,7 +613,7 @@ machine emit_view(
         && spec.profile_indices == spec.total_indices - spec.storage_indices;
     let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.storage_has_home && spec.profile_has_home && spec.has_fixed_view_size
         && layout.ok && layout.ready_owner.byte_size == 8u32 && idx_ok;
-    transition !valid {
+    let outcome: u8 = match !valid {
         true -> LC_ERR_CUSTODY,
         false -> {
             let base: u32 = lc_alloc(st);
@@ -701,7 +710,7 @@ machine emit_view(
                 }
             );
             let s5: u8 = lc_require_nonzero(st, insts, spec.result_place, wf);
-            transition s0 != LC_OK || s1 != LC_OK || s2 != LC_OK || s3 != LC_OK || s4 != LC_OK || s5 != LC_OK {
+            match s0 != LC_OK || s1 != LC_OK || s2 != LC_OK || s3 != LC_OK || s4 != LC_OK || s5 != LC_OK {
                 true -> LC_ERR_CAPACITY,
                 false -> {
                     let dec: EmittedPlacementDecision = emit_decide_placement_outcome(
@@ -715,11 +724,11 @@ machine emit_view(
                         res_r,
                         cmp_r
                     );
-                    transition dec.status != LC_OK {
+                    match dec.status != LC_OK {
                         true -> dec.status,
                         false -> {
                             let req_c: LcVregRes = lc_const(st, insts, spec.result_place, spec.required_size);
-                            transition req_c.status != LC_OK {
+                            match req_c.status != LC_OK {
                                 true -> req_c.status,
                                 false -> {
                                     let s_wf: u8 = emit_write_failure(st, insts, spec.result_place, rptr, layout, dec, req_c.vreg, avail, mod_r, res_r);
@@ -727,7 +736,7 @@ machine emit_view(
                                     let s_ro: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.ready_owner.byte_offset, 8u32, base);
                                     let s_we: u8 = lc_when_end(st, insts, spec.result_place);
                                     let s_tg: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.tag_offset, 4u32, dec.outcome_tag);
-                                    transition s_wf != LC_OK || s_wb != LC_OK || s_ro != LC_OK || s_we != LC_OK || s_tg != LC_OK {
+                                    match s_wf != LC_OK || s_wb != LC_OK || s_ro != LC_OK || s_we != LC_OK || s_tg != LC_OK {
                                         true -> LC_ERR_CAPACITY,
                                         false -> lc_push_ptr(st, ptrs, spec.result_place, rptr)
                                     }
@@ -738,5 +747,6 @@ machine emit_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }

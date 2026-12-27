@@ -241,13 +241,14 @@ public machine valid_extract(
 machine i64_to_bits_u64(
     value: i64
 ) -> u64 {
-    match value < 0i64 {
+    let outcome: u64 = match value < 0i64 {
         false -> value as u64,
         true -> {
             let shifted: i64 = (value + 9223372036854775807i64) + 1i64;
             (shifted as u64) | 9223372036854775808u64
         }
-    }
+    };
+    outcome
 }
 
 public machine enode_mul_imm(

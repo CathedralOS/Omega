@@ -1,9 +1,10 @@
 machine bad(flag: bool8, x: u64) -> u64 {
-    match flag {
+    let outcome: u64 = match flag {
         true -> {
-            transition x < 10u64 { true -> 1u64 }
+            match x < 10u64 { true -> 1u64 }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
-machine main() -> u8 { transition bad(true, 1u64) == 1u64 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let outcome: u8 = match bad(true, 1u64) == 1u64 { true -> 42, _ -> 1 }; outcome }

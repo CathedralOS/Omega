@@ -41,7 +41,8 @@ public machine parse(
     mitem_stack: @mutable Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let root: Result = parse_prefix(
         source,
         stream,
@@ -59,11 +60,11 @@ public machine parse(
         seq_stack,
         pending
     );
-    transition root {
+    let outcome: Result = match root {
         Result::Parsed { declaration, rest, next_member } -> {
             // The assembly reader closes the entire graph, including its local
             // blocks. Only an Omega body can still have child declarations.
-            transition {
+            match {
                 assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
                 assembly_body || declaration.bodyless -> root,
                 // A leaf ends at the first closing brace after its statements.
@@ -72,14 +73,14 @@ public machine parse(
                     mutable item: |declarations|::Machine = declaration;
                     let after: |input|::ParserCursor = close_body(stream, rest, @mutable item);
                     |root_operands|::close_machine(source, tables, item, pending);
-                    transition {
+                    match {
                         !stream.finished || rest.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
                         item.service_reach_is_installation_bound -> invalid_bound(stream, after, item.boundary),
                         _ -> Result::Parsed { declaration: item, rest: after, next_member: next_member }
                     }
                 },
                 _ -> {
-                    transition ensure_frame_slot(mitem_stack, 0u64) {
+                    match ensure_frame_slot(mitem_stack, 0u64) {
                         false -> Result::Incomplete,
                         true -> {
                             let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable mitem_stack.frames);
@@ -107,7 +108,8 @@ public machine parse(
             }
         },
         _ -> root
-    }
+    };
+    outcome
 }
 
 // Close qualifier ownership before descending. No child has appended
@@ -129,9 +131,10 @@ machine parse_prefix(
     seq_stack: @mutable |body|::SequenceStack,
     pending: @mutable |qualifiers|::Pending
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(tables);
-    transition |machines|::parse_machine_prefix_reusing(
+    let outcome: Result = match |machines|::parse_machine_prefix_reusing(
             source,
             clauses,
             parameters,
@@ -149,11 +152,11 @@ machine parse_prefix(
         ) {
         |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
             let member_count: u32 = declaration.path.count;
-            transition member_count > 0 && member_count <= 4294967295u32 - used && rest.pos > head.pos {
+            match member_count > 0 && member_count <= 4294967295u32 - used && rest.pos > head.pos {
                 false -> Result::Incomplete,
                 true -> {
                     let last: u64 = (used + member_count - 1u32) as u64;
-                    transition (used as u64) < members.length && last < members.length {
+                    match (used as u64) < members.length && last < members.length {
                         false -> Result::Incomplete,
                         true -> {
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
@@ -163,7 +166,7 @@ machine parse_prefix(
                                 },
                                 end: members[last].source_span.span.end
                             };
-                            transition {
+                            match {
                                 declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
                                     invalid_bound(stream, rest, declaration.boundary),
                                 !declaration.boundary && declaration.admitted_same_stack_bytes != 0 ->
@@ -214,7 +217,8 @@ machine parse_prefix(
         |machines|::MachineResult::InvalidClause { issue, site } -> Result::Refused { error: |expected|::machine_clause(issue, site) },
         |machines|::MachineResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |machines|::MachineResult::Incomplete -> Result::Incomplete
-    }
+    };
+    outcome
 }
 
 machine close_body(
@@ -245,17 +249,20 @@ public data StackCreateOutcome {
 
 public machine stack_create(
 ) -> StackCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<Frame>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StackCreateOutcome = match |dyn|::allocate::<Frame>(0u64) {
         |dyn|::CreateOutcome::Failed -> StackCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as frames } -> StackCreateOutcome::Ok { stack: Stack { frames: move frames } }
-    }
+    };
+    outcome
 }
 
 public machine stack_release(
     stack: Stack
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { frames } = move stack;
     |dyn|::release::<Frame>(move frames);
 }
@@ -265,7 +272,8 @@ machine ensure_frame_slot(
     slot: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    ensures !result || stack.frames.length > slot {
+    ensures !result || stack.frames.length > slot
+{
     transition slot == 18446744073709551615u64 {
         true -> false,
         false -> |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, slot + 1u64)
@@ -290,21 +298,22 @@ machine parse_children(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let frames_len: u64 = |dyn|::len::<Frame>(@stack.frames);
-    transition {
+    let outcome: Result = match {
         remaining == 0 || current >= limit || limit > frames_len || !stream.finished || cursor.pos > cursor.end || cursor.end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS ->
             Result::Incomplete,
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> {
             let frames_view: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable stack.frames);
-            transition limit <= frames_view.length {
+            match limit <= frames_view.length {
                 false -> Result::Incomplete,
                 true -> {
                     let frame: Frame = frames_view[current];
                     mutable item: |declarations|::Machine = frame.item;
                     let rest: |input|::ParserCursor = close_body(stream, cursor, @mutable item);
                     |root_operands|::close_machine(source, tables, item, pending);
-                    transition {
+                    match {
                         item.service_reach_is_installation_bound -> invalid_bound(stream, rest, item.boundary),
                         current > 0 && item.is_public -> refuse(stream, frame.site, |expected|::MemberError::Export),
                         !publish(@mutable tables.nested_machines, @frames_view[current + 1..limit], @mutable item) -> Result::Incomplete,
@@ -352,7 +361,7 @@ machine parse_children(
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
             };
-            transition visible && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
+            match visible && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
                 true -> {
                     let dup_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword.pos as u64));
                     Result::Refused {
@@ -371,7 +380,7 @@ machine parse_children(
                         true -> |input|::cursor_advance(stream, keyword),
                         false -> keyword
                     };
-                    transition |input|::cursor_code(stream, introducer) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE {
+                    match |input|::cursor_code(stream, introducer) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE {
                         true -> refuse(stream, introducer, |expected|::MemberError::ExpectedTrait),
                         false -> {
                             let head: |input|::ParserCursor = |input|::cursor_advance(stream, introducer);
@@ -392,9 +401,9 @@ machine parse_children(
                                 seq_stack,
                                 pending
                             );
-                            transition child {
+                            match child {
                                 Result::Parsed { declaration, rest, next_member } -> {
-                                    transition {
+                                    match {
                                         rest.pos <= cursor.pos -> Result::Incomplete,
                                         assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
                                         visible && (declaration.bodyless || assembly_body) -> refuse(stream, cursor, |expected|::MemberError::Export),
@@ -432,7 +441,8 @@ machine parse_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine starts_here(
@@ -441,7 +451,7 @@ machine starts_here(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0, (cursor.end as u64));
-    match (cursor.pos as u64) <= kinds_view.length {
+    transition (cursor.pos as u64) <= kinds_view.length {
         true -> |bodies|::starts_machine_declaration(source, stream, kinds_view, (cursor.pos as u64)),
         false -> false
     }
@@ -461,7 +471,7 @@ machine publish(
     item: @mutable |declarations|::Machine
 ) -> bool8 {
     let start: u64 = page.used as u64;
-    transition {
+    let outcome: bool8 = match {
         children.length == 0 -> true,
         start >= page.items.length || start >= 4294967294u64 || children.length > page.items.length - start || children.length > 4294967294u64 || start > 4294967294u64 - children.length ->
             false,
@@ -477,7 +487,8 @@ machine publish(
             page.used = (start + children.length) as u32;
             true
         }
-    }
+    };
+    outcome
 
     machine copy_children(
         items: @mutable [|declarations|::Machine],
@@ -485,14 +496,15 @@ machine publish(
         index: u64
     )
         requires items.length == children.length, index <= children.length
-        terminates by children.length - index {
-        transition index == children.length {
+        terminates by children.length - index
+    {
+        match index == children.length {
             true -> {},
             false -> {
                 items[index] = children[index].item;
                 copy_children(items, children, index + 1)
             }
-        }
+        };
     }
 }
 

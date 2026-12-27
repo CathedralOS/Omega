@@ -9,15 +9,17 @@ public trait StructuralRecordsArraysAndRunsTests {
 public data StructuralRecordsArraysAndRunsTestFn = machine() crashes? Trap;
 
 public machine run_structural_records_arrays_and_runs_test<const Test: StructuralRecordsArraysAndRunsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine assert_true(
 
 public machine test_record_covered_ranges_and_fragments()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let raw: [|rr|::ByteRange; 4] = [
         |rr|::ByteRange { start: 0u64, end: 8u64 },
         |rr|::ByteRange { start: 8u64, end: 12u64 },
@@ -68,7 +71,8 @@ public machine test_record_covered_ranges_and_fragments()
 
 public machine test_byte_slice_aliases()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|rr|::can_pool_byte_literal(true, 16u64, 16u64, 8u64, 4u64));
     assert_true(!|rr|::can_pool_byte_literal(true, 16u64, 16u64, 2u64, 4u64));
 
@@ -91,7 +95,8 @@ public machine test_byte_slice_aliases()
 
 public machine test_wrapper_forwarding_and_outgoing_stack_span()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|rr|::can_forward_wrapper_record_fragments(true, false, true, false));
     assert_true(!|rr|::can_forward_wrapper_record_fragments(false, false, true, false));
     assert_true(!|rr|::can_forward_wrapper_record_fragments(true, true, true, false));
@@ -157,7 +162,8 @@ public machine test_wrapper_forwarding_and_outgoing_stack_span()
 
 public machine test_structural_runs_fail_closed_soundness()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unsorted or inverted ranges fail closed in merge_sorted_covered_ranges without mutating out.
     let sentinel: |rr|::ByteRange = |rr|::ByteRange { start: 77u64, end: 88u64 };
     mutable out: [|rr|::ByteRange; 2] = [sentinel, sentinel];
@@ -254,7 +260,8 @@ machine scalar_field(
 
 public machine test_record_establish_all_five_paths()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 20u32);
     mutable insts: [|ral|::RaInst; 64];
     mutable footprints: [|ral|::RaFootprint; 32];
@@ -515,7 +522,8 @@ public machine test_record_establish_all_five_paths()
 
 public machine test_structural_array_establish_and_whole_shape_check()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |ral|::RaState = |ral|::new_ra_state(|ral|::ARCH_X86_64, test_ra_keys(), 30u32);
     mutable insts: [|ral|::RaInst; 32];
     mutable footprints: [|ral|::RaFootprint; 32];
@@ -676,7 +684,8 @@ public machine test_structural_array_establish_and_whole_shape_check()
 
 public machine test_wired_records_arrays_and_runs_entrypoints()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|rr|::natural_chunk_width(16u64, 0u64) == 8u64);
     assert_true(|rr|::natural_chunk_width(3u64, 1u64) == 1u64);
     assert_true(|ral|::ra_status_is_ok(|ral|::RaStatus::Ok));
@@ -688,8 +697,9 @@ machine init_20_reversed_fragments(
     index: u64
 )
     requires frags.length == 20u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         false -> {},
         true -> {
             let rev: u64 = 19u64 - index;
@@ -702,7 +712,7 @@ machine init_20_reversed_fragments(
             };
             init_20_reversed_fragments(frags, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_40_scalar_record_fields(
@@ -710,14 +720,15 @@ machine init_40_scalar_record_fields(
     index: u64
 )
     requires fields.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         false -> {},
         true -> {
             fields[index] = scalar_field((index * 8u64) as u32, 8u32, (200u64 + index) as u32, true);
             init_40_scalar_record_fields(fields, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_40_array_elements(
@@ -725,8 +736,9 @@ machine init_40_array_elements(
     index: u64
 )
     requires elems.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         false -> {},
         true -> {
             elems[index] = |ral|::StructuralArrayElementSpec {
@@ -736,13 +748,13 @@ machine init_40_array_elements(
             };
             init_40_array_elements(elems, index + 1u64)
         }
-    }
+    };
 }
 
 machine is_zero_bytes_kind(
     kind: |ral|::RaInstKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         |ral|::RaInstKind::ZeroBytes -> true,
         _ -> false
     }
@@ -754,20 +766,23 @@ machine has_zero_bytes_inst(
     index: u64
 ) -> bool8
     requires byte_length <= insts.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match is_zero_bytes_kind(insts[index].kind) {
                 true -> true,
                 false -> has_zero_bytes_inst(insts, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_records_arrays_and_zeroing_into()
     satisfies StructuralRecordsArraysAndRunsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. >16 transport fragments covering [0..80) out of order.
     let empty_ptrs: [|ral|::RaPlacePointer; 0] = [];
     mutable frags20: [|ral|::RaTransportFragment; 20];

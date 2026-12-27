@@ -31,14 +31,15 @@ machine zero_u64_prefix(
     count: u64
 )
     requires index <= count && count <= buffer.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             buffer[index] = 0;
             zero_u64_prefix(buffer, index + 1, count)
         },
         false -> {}
-    }
+    };
 }
 
 // Unbounded slice-backed CFG stackification planner. Reuses graph traversal
@@ -71,7 +72,7 @@ public machine structure_slices(
     let total_blocks: u64 = terms.length;
     plan_header.dispatch = false;
     plan_header.count = 0;
-    transition {
+    let outcome: bool8 = match {
         total_blocks == 0 || total_blocks > 1073741824 || entry >= total_blocks -> false,
         plan_position.length < total_blocks || plan_rows.length < total_blocks -> false,
         order_block.length < total_blocks || order_position.length < total_blocks || order_conditional.length < total_blocks -> false,
@@ -80,7 +81,7 @@ public machine structure_slices(
         offsets.length <= total_blocks || loops.length < total_blocks || forwards.length < total_blocks -> false,
         _ -> {
             mutable ord: |graph|::OrderHeader;
-            transition |graph|::order_slices(
+            match |graph|::order_slices(
                     terms,
                     first,
                     entry,
@@ -100,12 +101,12 @@ public machine structure_slices(
                 true -> {
                     let total_count: u64 = ord.count;
                     let mask: u64 = ord.edge_count;
-                    transition total_count == 0 || total_count > total_blocks || mask > order_edges.length || mask > preds.length {
+                    match total_count == 0 || total_count > total_blocks || mask > order_edges.length || mask > preds.length {
                         true -> false,
                         false -> {
                             plan_header.count = total_count;
                             install_slices(@order_block[..total_count], plan_header, plan_position, plan_rows, 0);
-                            transition ord.dispatch {
+                            match ord.dispatch {
                                 true -> fallback_header(plan_header),
                                 false ->
                                     scopes_slices(
@@ -132,7 +133,8 @@ public machine structure_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_slices(
@@ -143,8 +145,9 @@ machine install_slices(
     index: u64
 )
     requires index <= block_offsets.length && block_offsets.length <= plan_rows.length
-    terminates by block_offsets.length - index {
-    transition index < block_offsets.length {
+    terminates by block_offsets.length - index
+{
+    match index < block_offsets.length {
         true -> {
             let block: u64 = block_offsets[index];
             plan_rows[index] = Block {
@@ -167,7 +170,7 @@ machine install_slices(
         false -> {
             plan_header.dispatch = false;
         }
-    }
+    };
 }
 
 machine fallback_header(
@@ -207,13 +210,14 @@ machine scopes_slices(
         && count <= loops.length
         && count <= forwards.length
         && mask <= order_edges.length
-        && mask <= preds.length {
+        && mask <= preds.length
+{
     zero_u64_prefix(stamps, 0, count);
     zero_u64_prefix(through, 0, count);
     zero_u64_prefix(from, 0, count);
     let total: u64 = |cfg|::build_rpo_predecessors_csr(count, order_edges, mask, offsets, work, preds);
     mutable counts: ScopeCounts = ScopeCounts { loop_count: 0, forward_count: 0 };
-    transition {
+    let outcome: bool8 = match {
         total != mask -> false,
         !scan_slices(order_block, order_conditional, order_edges, count, mask, @offsets[..], @preds[..], stamps, work, through, from, 0) ->
             fallback_header(plan_header),
@@ -221,24 +225,33 @@ machine scopes_slices(
         _ -> {
             let left_bound: u64 = counts.loop_count;
             let field_value: u64 = counts.forward_count;
-            transition left_bound > count || field_value > count || left_bound + field_value > plan_scopes.length {
+            match left_bound > count || field_value > count {
                 true -> false,
                 false -> {
                     let scope_total: u64 = left_bound + field_value;
-                    |cfg|::resolve_forward_span_crossings_dsu(count, @loops[..], left_bound, forwards, field_value, work, stamps);
-                    open(@loops[..left_bound], true, @mutable plan_scopes[..left_bound], 0);
-                    open(@forwards[..field_value], false, @mutable plan_scopes[left_bound..scope_total], 0);
-                    |cfg|::sort_scope_opens_flat(plan_scopes, scope_total);
-                    // A branch can only target an enclosing loop or forward
-                    // block. Refuse to draw crossing scopes around nested loops.
-                    transition nest_slices(plan_rows, @plan_scopes[..], count, 0, scope_total, preds, 0, scope_total * 2) {
-                        false -> fallback_header(plan_header),
-                        true -> heights_slices(plan_rows, 0, count, 0, 0)
+                    // At most 2^30 blocks, each contributing at most one loop and one forward scope.
+                    match {
+                        scope_total > plan_scopes.length || scope_total > count * 2 -> false,
+                        scope_total <= 2147483648u64 -> {
+                            let nesting_budget: u64 = scope_total * 2;
+                            |cfg|::resolve_forward_span_crossings_dsu(count, @loops[..], left_bound, forwards, field_value, work, stamps);
+                            open(@loops[..left_bound], true, @mutable plan_scopes[..left_bound], 0);
+                            open(@forwards[..field_value], false, @mutable plan_scopes[left_bound..scope_total], 0);
+                            |cfg|::sort_scope_opens_flat(plan_scopes, scope_total);
+                            // A branch can only target an enclosing loop or forward
+                            // block. Refuse to draw crossing scopes around nested loops.
+                            match nest_slices(plan_rows, @plan_scopes[..], count, 0, scope_total, preds, 0, nesting_budget) {
+                                false -> fallback_header(plan_header),
+                                true -> heights_slices(plan_rows, 0, count, 0, 0)
+                            }
+                        },
+                        _ -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_slices(
@@ -264,18 +277,19 @@ machine scan_slices(
         && index <= mask
         && mask <= order_edges.length
         && mask <= preds.length
-    terminates by mask - index {
-    transition index < mask {
+    terminates by mask - index
+{
+    let outcome: bool8 = match index < mask {
         false -> true,
         true -> {
             let edge: |cfg|::CfgEdgePair = order_edges[index];
             let unit_value: u64 = edge.src_node;
             let value: u64 = edge.dst_node;
-            transition {
+            match {
                 unit_value >= count || value >= count -> false,
                 value <= unit_value -> {
                     let end: u64 = |cfg|::compute_natural_loop_max_pos(@offsets[..count + 1], @preds[..mask], value, unit_value, index + 1, stamps, work);
-                    transition end >= count {
+                    match end >= count {
                         true -> false,
                         false -> {
                             match end + 1 > through[value] {
@@ -290,7 +304,7 @@ machine scan_slices(
                 },
                 _ -> {
                     let block: u64 = order_block[unit_value];
-                    transition block >= order_conditional.length {
+                    match block >= order_conditional.length {
                         true -> false,
                         false -> {
                             let fallthrough: bool8 = value == unit_value + 1 && !order_conditional[block];
@@ -306,7 +320,8 @@ machine scan_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_slices(
@@ -319,15 +334,16 @@ machine collect_slices(
     count: u64
 ) -> bool8
     requires index <= count && count <= through.length && count <= from.length && count <= loops.length && count <= forwards.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             let left_bound: u64 = counts.loop_count;
             let field_value: u64 = counts.forward_count;
             let start: u64 = from[index];
             let end: u64 = through[index];
-            transition left_bound >= count || field_value >= count {
+            match left_bound >= count || field_value >= count {
                 true -> false,
                 false -> {
                     match end != 0 {
@@ -348,7 +364,8 @@ machine collect_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine open(
@@ -358,8 +375,9 @@ machine open(
     index: u64
 )
     requires index <= spans.length && spans.length <= out.length
-    terminates by spans.length - index {
-    transition index < spans.length {
+    terminates by spans.length - index
+{
+    match index < spans.length {
         false -> {},
         true -> {
             let span: |cfg|::ScopeSpan = spans[index];
@@ -374,7 +392,7 @@ machine open(
             };
             open(spans, loop, out, index + 1)
         }
-    }
+    };
 }
 
 machine nest_slices(
@@ -388,15 +406,16 @@ machine nest_slices(
     remaining: u64
 ) -> bool8
     requires count <= plan_rows.length && index <= end && end <= plan_scopes.length && depth <= stack.length
-    terminates by remaining {
-    transition index == end {
+    terminates by remaining
+{
+    let outcome: bool8 = match index == end {
         true -> true,
         false -> {
             let row: |cfg|::ScopeOpenEntry = plan_scopes[index];
             let start: u64 = row.open_pos;
             let close: u64 = row.close_pos;
             let label: u64 = row.label_id;
-            transition {
+            match {
                 remaining == 0 -> false,
                 depth > 0 && stack[depth - 1] < start -> nest_slices(plan_rows, plan_scopes, count, index, end, stack, depth - 1, remaining - 1),
                 depth > 0 && stack[depth - 1] < close -> false,
@@ -417,7 +436,8 @@ machine nest_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine heights_slices(
@@ -428,13 +448,14 @@ machine heights_slices(
     depth: u64
 ) -> bool8
     requires index <= count && count <= plan_rows.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> depth == 0,
         false -> {
             let row: Block = plan_rows[index];
             let active: u64 = depth +| row.opens;
-            transition active < row.closes {
+            match active < row.closes {
                 true -> false,
                 false -> {
                     plan_rows[index].first = first;
@@ -443,7 +464,8 @@ machine heights_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const FALLTHROUGH: u64 = |cfg|::NO_ENTRY_NODE - 1;
@@ -458,11 +480,11 @@ public machine branch_depth_slices(
     dest: u64,
     conditional: bool8
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         position >= plan_header.count || position >= plan_rows.length || dest >= plan_position.length -> |cfg|::NO_ENTRY_NODE,
         _ -> {
             let to: u64 = plan_position[dest];
-            transition {
+            match {
                 to >= plan_header.count || to >= plan_rows.length || plan_rows[to].offset != dest -> |cfg|::NO_ENTRY_NODE,
                 // Arm pos has already closed pos + 1 dispatch blocks.
                 plan_header.dispatch && conditional -> plan_header.count - position,
@@ -474,7 +496,7 @@ public machine branch_depth_slices(
                         true -> plan_rows[to].loop_height,
                         false -> plan_rows[to].forward_height
                     };
-                    transition {
+                    match {
                         height == 0 || depth < height -> |cfg|::NO_ENTRY_NODE,
                         conditional -> (depth - height) +| 1,
                         _ -> depth - height
@@ -482,5 +504,6 @@ public machine branch_depth_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

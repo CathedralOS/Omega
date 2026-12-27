@@ -183,7 +183,7 @@ machine encode_retained_tree(
             |dde|::dde_u64(enc, tree.file_bytes);
         },
         false -> |dde|::dde_byte(enc, 0u8)
-    }
+    };
 }
 
 machine valid_decl_role(
@@ -256,14 +256,14 @@ public machine compute_build_observation_identity(
     grant_refusals: @[GrantRefusalRow]
 ) -> ObservationIdentityResult {
     mutable empty_fail: ObservationIdentityResult;
-    transition !valid_decl_role(header.activation.root_role) {
+    let outcome: ObservationIdentityResult = match !valid_decl_role(header.activation.root_role) {
         true -> empty_fail,
         false -> {
             let target_name: @[u8] = match header.activation.has_build_execution_profile {
                 true -> |tp|::profile_target_name(header.activation.build_execution_profile),
                 false -> ""
             };
-            transition header.activation.has_build_execution_profile && target_name.length == 0u64 {
+            match header.activation.has_build_execution_profile && target_name.length == 0u64 {
                 true -> empty_fail,
                 false -> {
                     let domain: [u8; 44] = observation_identity_domain();
@@ -306,12 +306,12 @@ public machine compute_build_observation_identity(
                     };
                     |dde|::dde_u64(enc, generated_sources.length);
                     let ok_gen: bool8 = encode_generated(enc, bytes_pool, generated_sources, 0u64);
-                    transition ok_gen {
+                    match ok_gen {
                         false -> empty_fail,
                         true -> {
                             |dde|::dde_u64(enc, settlements.length);
                             let ok_set: bool8 = encode_settlements(enc, bytes_pool, settlements, 0u64);
-                            transition ok_set {
+                            match ok_set {
                                 false -> empty_fail,
                                 true -> {
                                     encode_retained_tree(enc, header.staged_output_tree);
@@ -339,7 +339,8 @@ public machine compute_build_observation_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_generated(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -348,11 +349,12 @@ public machine compute_build_observation_identity(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: GeneratedSourceRow = rows[index];
-                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
+                match row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
                     true -> {
                         let end: u64 = row.rel_start + row.rel_len;
                         |dde|::dde_bytes(enc, @pool[row.rel_start..end]);
@@ -364,7 +366,8 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_settlements(
@@ -374,11 +377,12 @@ public machine compute_build_observation_identity(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: RequiredOutputSettlementRow = rows[index];
-                transition row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.staged_start <= pool.length && row.staged_len <= pool.length - row.staged_start {
+                match row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start && row.staged_start <= pool.length && row.staged_len <= pool.length - row.staged_start {
                     true -> {
                         let rel_end: u64 = row.rel_start + row.rel_len;
                         let stg_end: u64 = row.staged_start + row.staged_len;
@@ -391,7 +395,8 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_authorized(
@@ -402,11 +407,12 @@ public machine compute_build_observation_identity(
         end: u64
     ) -> bool8
         requires index <= end && end <= rows.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             true -> {
                 let row: AuthorizedGrantEntryRow = rows[index];
-                transition valid_grant_access(row.access) && valid_fs_root(row.root) && row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
+                match valid_grant_access(row.access) && valid_fs_root(row.root) && row.rel_start <= pool.length && row.rel_len <= pool.length - row.rel_start {
                     true -> {
                         let rel_end: u64 = row.rel_start + row.rel_len;
                         |dde|::dde_byte(enc, row.operand_ordinal);
@@ -419,7 +425,8 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_handle_inputs(
@@ -429,11 +436,12 @@ public machine compute_build_observation_identity(
         end: u64
     ) -> bool8
         requires index <= end && end <= rows.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             true -> {
                 let row: LogicalHandleInputRow = rows[index];
-                transition valid_handle_kind(row.kind) && valid_handle_resolution(row.resolution) {
+                match valid_handle_kind(row.kind) && valid_handle_resolution(row.resolution) {
                     true -> {
                         |dde|::dde_byte(enc, row.operand_ordinal);
                         |dde|::dde_byte(enc, row.kind);
@@ -448,7 +456,8 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_retired(
@@ -458,14 +467,15 @@ public machine compute_build_observation_identity(
         end: u64
     )
         requires index <= end && end <= rows.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             true -> {
                 |dde|::dde_u64(enc, rows[index]);
                 encode_retired(enc, rows, index + 1u64, end)
             },
             false -> {}
-        }
+        };
     }
 
     machine encode_refusals(
@@ -475,11 +485,12 @@ public machine compute_build_observation_identity(
         end: u64
     ) -> bool8
         requires index <= end && end <= rows.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             true -> {
                 let row: GrantRefusalRow = rows[index];
-                transition valid_grant_access(row.access) && valid_refusal_reason(row.reason) {
+                match valid_grant_access(row.access) && valid_refusal_reason(row.reason) {
                     true -> {
                         |dde|::dde_byte(enc, row.operand_ordinal);
                         |dde|::dde_byte(enc, row.access);
@@ -490,7 +501,8 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_attempts(
@@ -504,12 +516,13 @@ public machine compute_build_observation_identity(
         index: u64
     ) -> bool8
         requires index <= attempts.length
-        terminates by attempts.length - index {
-        transition index < attempts.length {
+        terminates by attempts.length - index
+    {
+        let outcome: bool8 = match index < attempts.length {
             true -> {
                 let att: FilesystemOperationAttemptRow = attempts[index];
                 let handle_output_tags_ok: bool8 = !att.handle_output.present || (valid_handle_kind(att.handle_output.kind) && valid_handle_source_kind(att.handle_output.source_kind));
-                transition valid_fs_provider(att.provider) && valid_op_result_kind(att.result_kind) && handle_output_tags_ok && att.auth_start <= authorized_entries.length
+                match valid_fs_provider(att.provider) && valid_op_result_kind(att.result_kind) && handle_output_tags_ok && att.auth_start <= authorized_entries.length
                         && att.auth_len <= authorized_entries.length - att.auth_start && att.handle_in_start <= handle_inputs.length && att.handle_in_len <= handle_inputs.length - att.handle_in_start
                         && att.retired_start <= retired_handles.length && att.retired_len <= retired_handles.length - att.retired_start && att.refusal_start <= grant_refusals.length
                         && att.refusal_len <= grant_refusals.length - att.refusal_start {
@@ -530,11 +543,11 @@ public machine compute_build_observation_identity(
                         |dde|::dde_raw(enc, @err_bytes[..]);
                         |dde|::dde_u64(enc, att.auth_len);
                         let ok_auth: bool8 = encode_authorized(enc, pool, authorized_entries, att.auth_start, att.auth_start + att.auth_len);
-                        transition ok_auth {
+                        match ok_auth {
                             true -> {
                                 |dde|::dde_u64(enc, att.handle_in_len);
                                 let ok_hin: bool8 = encode_handle_inputs(enc, handle_inputs, att.handle_in_start, att.handle_in_start + att.handle_in_len);
-                                transition ok_hin {
+                                match ok_hin {
                                     true -> {
                                         match att.handle_output.present {
                                             true -> {
@@ -553,7 +566,7 @@ public machine compute_build_observation_identity(
                                         encode_retired(enc, retired_handles, att.retired_start, att.retired_start + att.retired_len);
                                         |dde|::dde_u64(enc, att.refusal_len);
                                         let ok_ref: bool8 = encode_refusals(enc, grant_refusals, att.refusal_start, att.refusal_start + att.refusal_len);
-                                        transition ok_ref {
+                                        match ok_ref {
                                             true ->
                                                 encode_attempts(
                                                     enc,
@@ -578,6 +591,7 @@ public machine compute_build_observation_identity(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

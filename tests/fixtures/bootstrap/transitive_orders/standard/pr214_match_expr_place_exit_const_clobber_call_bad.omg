@@ -8,7 +8,7 @@ machine clobber_out(out: @mutable Out) -> u8 {
 machine bad_step(out: @mutable Out, flag: bool8) -> u8
     requires out.place_count <= 64u64
     ensures out.place_count <= 64u64 {
-    match flag {
+    transition flag {
         true -> clobber_out(out),
         _ -> 0u8
     }

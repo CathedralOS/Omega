@@ -8,8 +8,9 @@ public trait PolicyRowsEncodingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_single_schema_version_and_row_counts()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Single current schema version (81) accepted; previous (80) and future (82) rejected.
     assert_true(|pre|::PACKAGE_POLICY_BASELINE_VERSION == 81u16 && |pre|::PACKAGE_POLICY_ROW_VERSION == 81u16);
     assert_true(|pre|::is_current_schema_version(81u16));
@@ -70,7 +72,8 @@ public machine test_single_schema_version_and_row_counts()
 
 public machine test_builder_budget_acceptance_filter_and_sort()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 8u64,
         maximum_owned_bytes: 2048u64,
@@ -198,8 +201,9 @@ machine push_reverse_rows(
 ) -> u8
     requires rows.length == 40u64 && builder.row_count <= rows.length && index <= 40u64
     ensures builder.row_count <= rows.length
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    let outcome: u8 = match index < 40u64 {
         false -> |pre|::ERR_OK,
         true -> {
             let rev_key: u64 = 39u64 - index;
@@ -222,7 +226,8 @@ machine push_reverse_rows(
                 false -> push_reverse_rows(builder, rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sorted_40_rows(
@@ -230,20 +235,23 @@ machine check_sorted_40_rows(
     index: u64
 ) -> bool8
     requires rows.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    let outcome: bool8 = match index < 40u64 {
         false -> true,
         true ->
             match rows[index].kind == |pre|::KIND_TERMINAL_PERMISSION && rows[index].key_id == index && rows[index].schema == |pre|::PACKAGE_POLICY_BASELINE_VERSION {
                 true -> check_sorted_40_rows(rows, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_policy_row_slice_builder()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 64u64,
         maximum_owned_bytes: 16384u64,
@@ -297,8 +305,9 @@ machine push_256_reverse_rows_loop(
 ) -> u8
     requires rows.length == 256u64 && index <= 256u64 && sb.row_count <= rows.length
     ensures sb.row_count <= rows.length
-    terminates by 256u64 - index {
-    transition index < 256u64 {
+    terminates by 256u64 - index
+{
+    let outcome: u8 = match index < 256u64 {
         false -> |pre|::ERR_OK,
         true -> {
             let rev_key: u64 = 255u64 - index;
@@ -312,7 +321,8 @@ machine push_256_reverse_rows_loop(
                 false -> push_256_reverse_rows_loop(sb, rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_256_sorted_rows_loop(
@@ -320,8 +330,9 @@ machine verify_256_sorted_rows_loop(
     index: u64
 ) -> bool8
     requires rows.length == 256u64 && index >= 1u64 && index <= 256u64
-    terminates by 256u64 - index {
-    transition index < 256u64 {
+    terminates by 256u64 - index
+{
+    let outcome: bool8 = match index < 256u64 {
         false -> true,
         true -> {
             let left: |pre|::ProjectedRow = rows[index - 1u64];
@@ -331,12 +342,14 @@ machine verify_256_sorted_rows_loop(
                 true -> verify_256_sorted_rows_loop(rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_row_slice_builder_heapsort_256_reverse_rows()
     satisfies PolicyRowsEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |pre|::RowLimits = |pre|::RowLimits {
         maximum_rows: 256u64,
         maximum_owned_bytes: 262144u64,

@@ -19,14 +19,15 @@ public machine emit_write_byte(
     out: @mutable [u8],
     src_reg: u8
 ) -> bool8 {
-    match src_reg >= 32u8 {
+    let outcome: bool8 = match src_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::byte(table, out, |tape|::WRITE);
             |tape|::byte(table, out, src_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Keep cursors and lengths outside the accepted input bank (R0..R31).
@@ -102,7 +103,7 @@ public machine emit_byte_sequence_concat(
     right_ptr_reg: u8,
     right_len_reg: u8
 ) -> bool8 {
-    match dst_ptr_reg >= 32u8 || left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 {
+    let outcome: bool8 = match dst_ptr_reg >= 32u8 || left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, DESTINATION, dst_ptr_reg);
@@ -114,7 +115,8 @@ public machine emit_byte_sequence_concat(
             emit_byte_copy_regs(table, out, DESTINATION, RIGHT_CURSOR, RIGHT_LENGTH);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19904` `byte_sequence_equal`: compares `(left_ptr, left_len)` with
@@ -128,7 +130,7 @@ public machine emit_byte_sequence_equal(
     right_len_reg: u8,
     dst_reg: u8
 ) -> bool8 {
-    match left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 || dst_reg >= 32u8 {
+    let outcome: bool8 = match left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, CURSOR, left_ptr_reg);
@@ -197,7 +199,8 @@ public machine emit_byte_sequence_equal(
             |tape|::resolve(table, out, done_from_ne);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Emits a check that `lo <= reg < hi_exclusive`, jumping to `fail_addr` if outside.
@@ -231,7 +234,7 @@ public machine emit_byte_sequence_predicate(
     len_reg: u8,
     dst_reg: u8
 ) -> bool8 {
-    match kind > ALPHA_BYTE_PRED_VALID_UTF8 || ptr_reg >= 32u8 || len_reg >= 32u8 || dst_reg >= 32u8 {
+    let outcome: bool8 = match kind > ALPHA_BYTE_PRED_VALID_UTF8 || ptr_reg >= 32u8 || len_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, CURSOR, ptr_reg);
@@ -428,7 +431,8 @@ public machine emit_byte_sequence_predicate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_le_u64_loop(
@@ -440,7 +444,7 @@ machine pack_le_u64_loop(
     requires lane <= 8u64
     terminates by 8u64 - lane
 {
-    transition lane == 8u64 {
+    let outcome: u64 = match lane == 8u64 {
         true -> accumulator,
         false -> {
             let byte_slot: u64 = offset +| lane;
@@ -450,7 +454,8 @@ machine pack_le_u64_loop(
             };
             pack_le_u64_loop(bytes, offset, lane + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine pack_le_u64(
@@ -472,10 +477,10 @@ machine emit_store_literal_chunks_loop(
     requires cursor <= literal_bytes.length
     terminates by literal_bytes.length - cursor
 {
-    transition cursor == literal_bytes.length {
+    match cursor == literal_bytes.length {
         true -> {},
         false -> {
-            transition literal_bytes.length - cursor >= 8u64 {
+            match literal_bytes.length - cursor >= 8u64 {
                 true -> {
                     let word_bits: u64 = pack_le_u64(literal_bytes, cursor);
                     |tape|::immediate(table, out, 3u8, word_bits);
@@ -496,7 +501,7 @@ machine emit_store_literal_chunks_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `#19883` `EstablishByteSequenceLiteral`: writes `literal_bytes` to
@@ -508,10 +513,10 @@ public machine emit_store_byte_literal(
     dst_ptr_reg: u8,
     literal_bytes: @[u8]
 ) -> bool8 {
-    transition dst_ptr_reg >= 32u8 {
+    let outcome: bool8 = match dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            transition literal_bytes.length == 0u64 {
+            match literal_bytes.length == 0u64 {
                 true -> true,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, 11u8, dst_ptr_reg);
@@ -522,7 +527,8 @@ public machine emit_store_byte_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine byte_seq_width_valid(
@@ -542,7 +548,7 @@ public machine emit_byte_sequence_read(
     width_bytes: u8,
     dst_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || offset_reg >= 32u8 || dst_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || offset_reg >= 32u8 || dst_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, CURSOR, base_ptr_reg);
@@ -555,7 +561,8 @@ public machine emit_byte_sequence_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19883` `ByteSequenceWrite`: writes 1/4/8-byte little-endian value
@@ -570,14 +577,15 @@ public machine emit_byte_sequence_write(
     width_bytes: u8,
     is_immutable: bool8
 ) -> bool8 {
-    transition is_immutable || base_ptr_reg >= 32u8 || offset_reg >= 32u8 || value_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
+    let outcome: bool8 = match is_immutable || base_ptr_reg >= 32u8 || offset_reg >= 32u8 || value_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, CURSOR, base_ptr_reg);
             |tape|::pair(table, out, |tape|::ADD, CURSOR, offset_reg);
             |mem|::store_le_from_reg(table, out, CURSOR, value_reg, width_bytes)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19883` `ByteSequenceStore`: writes length word at offset 0 of the
@@ -591,7 +599,7 @@ public machine emit_byte_sequence_store(
     src_ptr_reg: u8,
     src_len_reg: u8
 ) -> bool8 {
-    transition dst_buf_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || src_len_reg >= 32u8 {
+    let outcome: bool8 = match dst_buf_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || src_len_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, DESTINATION, dst_buf_ptr_reg);
@@ -603,7 +611,8 @@ public machine emit_byte_sequence_store(
             emit_byte_copy_regs(table, out, DESTINATION, CURSOR, REMAINING);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `isa-alpha/selection.rs` `emit_byte_sequence_operand_backing_ptr`:
@@ -620,7 +629,7 @@ public machine emit_projected_byte_sequence_backing_ptr(
     is_view_slot: bool8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
             match |views|::emit_projected_path(table, out, base_ptr_reg, steps, 15u8) {
@@ -638,5 +647,6 @@ public machine emit_projected_byte_sequence_backing_ptr(
                 }
             }
         }
-    }
+    };
+    outcome
 }

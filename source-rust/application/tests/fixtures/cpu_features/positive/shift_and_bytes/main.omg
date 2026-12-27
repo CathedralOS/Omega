@@ -14,18 +14,18 @@ public machine main()
 
 machine check_shift()
     crashes? Trap {
-    transition |x86|::cpu_supports(|x86|::Feature::Bmi2) {
+    match |x86|::cpu_supports(|x86|::Feature::Bmi2) {
         true -> shift(3u64, 5u64),
         false -> {}
-    }
+    };
 }
 
 machine check_bytes()
     crashes? Trap {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> bytes(),
         false -> {}
-    }
+    };
 }
 
 machine shift(

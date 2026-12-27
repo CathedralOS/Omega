@@ -89,7 +89,7 @@ data PassOutcome [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -100,7 +100,7 @@ machine compute_check_stack_budget(
     table_count: u64,
     stack_capacity: u64
 ) -> u64 {
-    match table_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
+    let outcome: u64 = match table_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
         true -> {
             let worst_pushes: u64 = table_count * (stack_capacity + 1u64);
             match initial_depth <= 18446744073709551615u64 - worst_pushes {
@@ -109,7 +109,8 @@ machine compute_check_stack_budget(
             }
         },
         false -> 18446744073709551615u64
-    }
+    };
+    outcome
 }
 
 // Mirrors static_arguments.rs::Members::in_owner via O(log M) binary search.
@@ -128,8 +129,9 @@ public machine lookup_conformance_member(
         remaining_span: u64
     ) -> ConformanceMemberLookupResult
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: ConformanceMemberLookupResult = match remaining_span == 0u64 {
             true ->
                 ConformanceMemberLookupResult {
                     status: MEMBER_LOOKUP_NOT_FOUND,
@@ -140,18 +142,18 @@ public machine lookup_conformance_member(
             false -> {
                 let remaining_after_mid: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= rows.length - low_index {
+                match half_span <= remaining_after_mid && half_span <= rows.length - low_index {
                     true -> {
                         let middle: u64 = low_index + half_span;
-                        transition middle < rows.length {
+                        match middle < rows.length {
                             true -> {
                                 let row: ConformanceMemberCatalogRow = rows[middle];
                                 let is_less: bool8 = row.owner_symbol < target_owner || (row.owner_symbol == target_owner && row.member_name_hash < target_name_hash);
-                                transition is_less {
+                                match is_less {
                                     true -> binary_search_loop(rows, target_owner, target_name_hash, middle + 1u64, remaining_after_mid - half_span),
                                     false -> {
                                         let is_equal: bool8 = row.owner_symbol == target_owner && row.member_name_hash == target_name_hash;
-                                        transition !is_equal {
+                                        match !is_equal {
                                             true -> binary_search_loop(rows, target_owner, target_name_hash, low_index, half_span),
                                             false -> {
                                                 let status: u32 = match row.is_ambiguous {
@@ -191,7 +193,8 @@ public machine lookup_conformance_member(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -213,14 +216,15 @@ public machine bind_static_operand_chain(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index {
-        transition word_index < bitmap.length {
+        terminates by bitmap.length - word_index
+    {
+        match word_index < bitmap.length {
             false -> {},
             true -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap(bitmap, word_index + 1u64)
             }
-        }
+        };
     }
 
     machine walk_chain(
@@ -232,9 +236,10 @@ public machine bind_static_operand_chain(
         resolved_count: u64,
         remaining_hops: u64
     ) -> StaticArgumentBindResult
-        terminates by remaining_hops {
+        terminates by remaining_hops
+    {
         let current_slot: u64 = current_index as u64;
-        transition current_index == STATIC_SELECTION_ABSENT {
+        let outcome: StaticArgumentBindResult = match current_index == STATIC_SELECTION_ABSENT {
             true ->
                 StaticArgumentBindResult {
                     status: STATIC_BIND_OK,
@@ -271,7 +276,7 @@ public machine bind_static_operand_chain(
                                         let next_hops: u64 = remaining_hops - 1u64;
                                         active[word_index] = active[word_index] | bit_mask;
                                         let node: StaticOperandNode = operand_table[current_slot];
-                                        transition node.has_type_or_const_or_projection {
+                                        match node.has_type_or_const_or_projection {
                                             true ->
                                                 StaticArgumentBindResult {
                                                     status: STATIC_BIND_OK,
@@ -279,7 +284,7 @@ public machine bind_static_operand_chain(
                                                     resolved_source_backed_count: clamp_u64_to_u32(resolved_count)
                                                 },
                                             false -> {
-                                                transition node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
+                                                match node.existing_symbol != STATIC_SELECTION_ABSENT || node.owner_conformance_symbol == STATIC_SELECTION_ABSENT {
                                                     true ->
                                                         walk_chain(
                                                             member_catalog,
@@ -296,7 +301,7 @@ public machine bind_static_operand_chain(
                                                             node.owner_conformance_symbol,
                                                             node.member_name_hash
                                                         );
-                                                        transition lookup.status != MEMBER_LOOKUP_UNIQUE_COMPLETE {
+                                                        match lookup.status != MEMBER_LOOKUP_UNIQUE_COMPLETE {
                                                             true ->
                                                                 StaticArgumentBindResult {
                                                                     status: STATIC_BIND_MEMBER_ERROR,
@@ -304,7 +309,7 @@ public machine bind_static_operand_chain(
                                                                     resolved_source_backed_count: 0u32
                                                                 },
                                                             false -> {
-                                                                transition !lookup.is_visible_from_use {
+                                                                match !lookup.is_visible_from_use {
                                                                     true ->
                                                                         StaticArgumentBindResult {
                                                                             status: STATIC_BIND_NOT_VISIBLE,
@@ -367,7 +372,8 @@ public machine bind_static_operand_chain(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -381,7 +387,7 @@ machine saturating_add_u64(
     right: u64
 ) -> u64 {
     let wide: u128 = (left as u128) + (right as u128);
-    match wide <= 18446744073709551615u128 {
+    transition wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64
     }
@@ -408,14 +414,15 @@ public machine infer_callable_parameters(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index {
-        transition word_index < bitmap.length {
+        terminates by bitmap.length - word_index
+    {
+        match word_index < bitmap.length {
             false -> {},
             true -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap(bitmap, word_index + 1u64)
             }
-        }
+        };
     }
 
     machine push_nested_parameters(
@@ -428,8 +435,9 @@ public machine infer_callable_parameters(
         requires nested_index <= nested_end && nested_end <= nested.length
         requires stack_depth <= stack.length
         ensures result.depth <= stack.length
-        terminates by nested_end - nested_index {
-        transition nested_index < nested_end {
+        terminates by nested_end - nested_index
+    {
+        let outcome: PushNestedOutcome = match nested_index < nested_end {
             false -> PushNestedOutcome { ok: true, depth: stack_depth },
             true ->
                 match stack_depth < stack.length {
@@ -439,7 +447,8 @@ public machine infer_callable_parameters(
                         push_nested_parameters(nested, nested_index + 1u64, nested_end, stack, stack_depth + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_pending_contract_parameter(
@@ -450,14 +459,15 @@ public machine infer_callable_parameters(
         stack: @mutable [u32]
     ) -> bool8 {
         clear_bitmap(visited, 0u64);
-        transition stack.length == 0u64 {
+        let outcome: bool8 = match stack.length == 0u64 {
             true -> true,
             false -> {
                 stack[0u64] = root_parameter;
                 let step_budget: u64 = compute_check_stack_budget(1u64, parameter_table.length, stack.length);
                 check_stack(parameter_table, nested, visited, stack, 1u64, step_budget)
             }
-        }
+        };
+        outcome
 
         machine check_stack(
             table: @[CallableParameterContractRow],
@@ -468,8 +478,9 @@ public machine infer_callable_parameters(
             remaining_steps: u64
         ) -> bool8
             requires stack_depth <= work.length
-            terminates by remaining_steps {
-            match stack_depth == 0u64 {
+            terminates by remaining_steps
+        {
+            let outcome: bool8 = match stack_depth == 0u64 {
                 true -> false,
                 false ->
                     match remaining_steps == 0u64 {
@@ -526,7 +537,8 @@ public machine infer_callable_parameters(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -541,8 +553,9 @@ public machine infer_callable_parameters(
     ) -> PassOutcome
         requires use_index <= use_table.length
         requires resolved_in_pass <= use_index
-        terminates by use_table.length - use_index {
-        transition use_index < use_table.length {
+        terminates by use_table.length - use_index
+    {
+        let outcome: PassOutcome = match use_index < use_table.length {
             false -> PassOutcome {
                     outcome_kind: INFERENCE_OK,
                     failing_parameter_index: STATIC_SELECTION_ABSENT,
@@ -552,15 +565,15 @@ public machine infer_callable_parameters(
                 let usage: CallableForwardingUseRow = use_table[use_index];
                 let receiving_slot: u64 = usage.receiving_parameter_index as u64;
                 let forwarded_slot: u64 = usage.forwarded_parameter_index as u64;
-                transition receiving_slot >= parameter_table.length || forwarded_slot >= parameter_table.length {
+                match receiving_slot >= parameter_table.length || forwarded_slot >= parameter_table.length {
                     true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                     false -> {
                         let receiving_pending: bool8 = has_pending_contract_parameter(parameter_table, nested, usage.receiving_parameter_index, visited, stack);
-                        transition receiving_pending {
+                        match receiving_pending {
                             true -> run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass),
                             false -> {
                                 let receiving: CallableParameterContractRow = parameter_table[receiving_slot];
-                                transition receiving.contract_kind == CONTRACT_KIND_REQUIREMENT_IDENTITY {
+                                match receiving.contract_kind == CONTRACT_KIND_REQUIREMENT_IDENTITY {
                                     true ->
                                         PassOutcome {
                                             outcome_kind: INFERENCE_INVALID_REQUIREMENT_IDENTITY_ORIGIN,
@@ -569,7 +582,7 @@ public machine infer_callable_parameters(
                                         },
                                     false -> {
                                         let destination: CallableParameterContractRow = parameter_table[forwarded_slot];
-                                        transition destination.contract_kind == CONTRACT_KIND_INFERRED {
+                                        match destination.contract_kind == CONTRACT_KIND_INFERRED {
                                             true -> {
                                                 parameter_table[forwarded_slot] = CallableParameterContractRow {
                                                     contract_kind: receiving.contract_kind,
@@ -583,7 +596,7 @@ public machine infer_callable_parameters(
                                                 run_use_pass(parameter_table, nested, use_table, use_index + 1u64, visited, stack, resolved_in_pass + 1u64)
                                             },
                                             false -> {
-                                                transition destination.contract_kind != receiving.contract_kind {
+                                                match destination.contract_kind != receiving.contract_kind {
                                                     true ->
                                                         PassOutcome {
                                                             outcome_kind: INFERENCE_MIXED_NOMINAL_AND_STRUCTURAL,
@@ -594,7 +607,7 @@ public machine infer_callable_parameters(
                                                         let nominal_conflict: bool8 = destination.contract_kind == CONTRACT_KIND_NOMINAL && (destination.nominal_trait_symbol != receiving.nominal_trait_symbol
                                                             || destination.nominal_requirement_symbol != receiving.nominal_requirement_symbol
                                                             || destination.nominal_arguments_hash != usage.substituted_arguments_hash);
-                                                        transition nominal_conflict {
+                                                        match nominal_conflict {
                                                             true ->
                                                                 PassOutcome {
                                                                     outcome_kind: INFERENCE_CONFLICTING_NOMINAL_ROUTE,
@@ -623,7 +636,8 @@ public machine infer_callable_parameters(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_remaining_inferred(
@@ -631,16 +645,18 @@ public machine infer_callable_parameters(
         parameter_index: u64
     ) -> u32
         requires parameter_index <= parameter_table.length
-        terminates by parameter_table.length - parameter_index {
-        transition parameter_index < parameter_table.length {
+        terminates by parameter_table.length - parameter_index
+    {
+        let outcome: u32 = match parameter_index < parameter_table.length {
             false -> STATIC_SELECTION_ABSENT,
             true -> {
-                transition parameter_table[parameter_index].contract_kind == CONTRACT_KIND_INFERRED {
+                match parameter_table[parameter_index].contract_kind == CONTRACT_KIND_INFERRED {
                     true -> clamp_u64_to_u32(parameter_index),
                     false -> find_remaining_inferred(parameter_table, parameter_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_rounds(
@@ -654,8 +670,9 @@ public machine infer_callable_parameters(
         total_resolved: u64
     ) -> CallableInferenceSummary
         requires round_index <= round_limit
-        terminates by round_limit - round_index {
-        transition round_index < round_limit {
+        terminates by round_limit - round_index
+    {
+        let outcome: CallableInferenceSummary = match round_index < round_limit {
             false -> {
                 let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);
                 match remaining != STATIC_SELECTION_ABSENT {
@@ -675,7 +692,7 @@ public machine infer_callable_parameters(
             },
             true -> {
                 let pass: PassOutcome = run_use_pass(parameter_table, nested, use_table, 0u64, visited, stack, 0u64);
-                transition pass.outcome_kind != INFERENCE_OK {
+                match pass.outcome_kind != INFERENCE_OK {
                     true ->
                         CallableInferenceSummary {
                             outcome_kind: pass.outcome_kind,
@@ -684,7 +701,7 @@ public machine infer_callable_parameters(
                         },
                     false -> {
                         let updated_total: u64 = saturating_add_u64(total_resolved, pass.resolved_in_pass);
-                        transition pass.resolved_in_pass == 0u64 {
+                        match pass.resolved_in_pass == 0u64 {
                             true -> {
                                 let remaining: u32 = find_remaining_inferred(parameter_table, 0u64);
                                 match remaining != STATIC_SELECTION_ABSENT {
@@ -707,6 +724,7 @@ public machine infer_callable_parameters(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

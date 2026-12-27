@@ -21,7 +21,7 @@ public machine admitted(
     declaration: u32,
     application: u32
 ) -> bool8 {
-    transition counts.calling_abi_signature_count <= 256u64 {
+    let outcome: bool8 = match counts.calling_abi_signature_count <= 256u64 {
         true -> {
             mutable seen_small: [bool8; 256];
             admitted_with_seen(
@@ -54,7 +54,8 @@ public machine admitted(
                 @mutable seen_large[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine admitted_with_seen(
@@ -73,7 +74,7 @@ public machine admitted_with_seen(
     let signatures: u64 = counts.calling_abi_signature_count;
     let machines: u64 = counts.machine_count;
     mutable selected: |calls|::PolicyInstance = |calls|::PolicyInstance { .. };
-    transition {
+    let outcome: bool8 = match {
         declaration == 0 || application == 0 || requests > calling_policy_requests.length -> false,
         signatures > calling_abi_signatures.length || signatures > seen.length || machines > machine_rows.length -> false,
         !select(semantic, @calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
@@ -99,21 +100,23 @@ public machine admitted_with_seen(
                 selected.signature_count
             )
         }
-    }
+    };
+    outcome
 
     machine clear_seen(
         buf: @mutable [bool8],
         index: u64
     )
         requires index <= buf.length
-        terminates by buf.length - index {
-        transition index < buf.length {
+        terminates by buf.length - index
+    {
+        match index < buf.length {
             true -> {
                 buf[index] = false;
                 clear_seen(buf, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -126,24 +129,26 @@ machine select(
     index: u64
 ) -> bool8
     requires index <= requests.length
-    terminates by requests.length - index {
-    transition index == requests.length {
+    terminates by requests.length - index
+{
+    let outcome: bool8 = match index == requests.length {
         true -> selected.application == application,
         false -> {
             let row: |calls|::CallingPolicyRequestRow = requests[index];
-            transition {
+            match {
                 !row.declaration_ok || row.declaration_identity != declaration -> select(semantic, requests, declaration, application, selected, index + 1),
                 !row.instances_ok || row.instances_start > row.end || row.end > semantic.length -> false,
                 _ -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.instances_start };
-                    transition instances(@semantic[..row.end], @mutable reader, application, selected, row.instance_or_refusal_count) {
+                    match instances(@semantic[..row.end], @mutable reader, application, selected, row.instance_or_refusal_count) {
                         false -> false,
                         true -> select(semantic, requests, declaration, application, selected, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine instances(
@@ -153,12 +158,13 @@ machine instances(
     selected: @mutable |calls|::PolicyInstance,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> reader.offset == bytes.length,
         false -> {
             mutable row: |calls|::PolicyInstance;
-            transition {
+            match {
                 |calls|::read_policy_instance(reader, bytes, @mutable row) != |codec|::CODEC_OK -> false,
                 row.application != application -> instances(bytes, reader, application, selected, remaining - 1),
                 selected.application != 0 -> false,
@@ -173,7 +179,8 @@ machine instances(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match the root receiver's local identities against module identities by
@@ -190,7 +197,8 @@ machine resolve(
     index: u64
 ) -> Arrivals
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index >= rows.length -> Arrivals { .. },
         rows[index].declaration == declaration && rows[index].application == application ->
@@ -228,24 +236,25 @@ machine signatures_present(
     second_found: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> first_found && second_found,
         false -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(ids, semantic);
             let slot: u64 = signature_index(signatures, id.value, 0);
-            transition {
+            match {
                 id.status != |codec|::CODEC_OK || slot >= signatures.length || slot >= seen.length || seen[slot] -> false,
                 signatures[slot].declaring_application == 0 || signatures[slot].requirement_identity == 0 -> false,
                 _ -> {
                     let requirement: u64 = signatures[slot].requirement_identity as u64;
-                    transition requirement < names.length {
+                    match requirement < names.length {
                         false -> false,
                         true -> {
                             let first: bool8 = matches(semantic, names[requirement], requirements.first);
                             let second: bool8 = matches(semantic, names[requirement], requirements.second);
                             seen[slot] = true;
-                            transition (first && first_found) || (second && second_found) {
+                            match (first && first_found) || (second && second_found) {
                                 true -> false,
                                 false ->
                                     signatures_present(
@@ -265,7 +274,8 @@ machine signatures_present(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine signature_index(
         rows: @[|calls|::CallingAbiSignatureRow],
@@ -273,7 +283,8 @@ machine signatures_present(
         index: u64
     ) -> u64
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length || rows[index].signature_id == id -> index,
             _ -> signature_index(rows, id, index + 1)

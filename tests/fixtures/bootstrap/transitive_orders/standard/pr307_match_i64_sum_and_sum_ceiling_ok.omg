@@ -4,7 +4,7 @@ const MAX_ABS: i64 = 1073741824i64;
 machine aligned_delta(flag: bool8, a: i64, b: i64) -> i64
     requires a >= -MAX_ABS && a <= MAX_ABS && b >= -MAX_ABS && b <= MAX_ABS
     ensures result >= -MAX_ABS - 16i64 && result <= MAX_ABS + 16i64 {
-    match flag {
+    transition flag {
         true -> a + 16i64,
         false -> b
     }

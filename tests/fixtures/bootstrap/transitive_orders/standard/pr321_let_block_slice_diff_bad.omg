@@ -15,14 +15,15 @@ machine sum_suffix(
     before: @[u8],
     after: @[u8]
 ) -> u64 {
-    match outer.length < after.length && before.length == after.length - outer.length {
+    let outcome: u64 = match outer.length < after.length && before.length == after.length - outer.length {
         false -> 0u64,
         true -> {
             let tag: u64 = outer.length;
             let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
             tag + got
         }
-    }
+    };
+    outcome
 }
 
 public machine main(
@@ -30,8 +31,9 @@ public machine main(
     let outer: [u8; 2] = [1u8, 2u8];
     let before: [u8; 3] = [3u8, 4u8, 5u8];
     let after: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
-    match sum_suffix(@outer[..], @before[..], @after[..]) == 5u64 {
+    let outcome: u8 = match sum_suffix(@outer[..], @before[..], @after[..]) == 5u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

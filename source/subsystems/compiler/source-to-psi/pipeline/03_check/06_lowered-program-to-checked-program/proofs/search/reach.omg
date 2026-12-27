@@ -99,7 +99,7 @@ public machine unbounded_operation(
 public machine is_contiguous_low_bit_mask(
     mask: u64
 ) -> bool8 {
-    match mask == INVALID_VAL {
+    transition mask == INVALID_VAL {
         true -> true,
         false -> ((mask + 1u64) & mask) == 0u64
     }
@@ -115,7 +115,8 @@ machine compute_within_rules_pass(
     requires term_count <= terms.length
     requires term_count <= ok_table.length
     requires position <= term_count
-    terminates by term_count - position {
+    terminates by term_count - position
+{
     match position < term_count {
         false -> {},
         true -> {
@@ -131,7 +132,7 @@ machine compute_within_rules_pass(
             ok_table[position] = !unbounded_operation(term.op) && lhs_ok && rhs_ok;
             compute_within_rules_pass(terms, position + 1u64, term_count, ok_table)
         }
-    }
+    };
 }
 
 public machine compute_within_rules(
@@ -140,21 +141,23 @@ public machine compute_within_rules(
     ok_table: @mutable [bool8]
 )
     requires term_count <= terms.length
-    requires term_count <= ok_table.length {
+    requires term_count <= ok_table.length
+{
     compute_within_rules_pass(terms, 0u64, term_count, ok_table)
 }
 
 public machine term_reaches(
     term: TermDef
 ) -> bool8 {
-    match unbounded_operation(term.op) {
+    let outcome: bool8 = match unbounded_operation(term.op) {
         true -> false,
         false ->
             match term.op == OP_EXACT_DIV || term.op == OP_EXACT_REM {
                 true -> term.rhs_is_fixed || term.rhs_lower_sign == SIGN_GREATER || term.rhs_upper_sign == SIGN_LESS,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 machine all_facts_mask_only(
@@ -166,8 +169,9 @@ machine all_facts_mask_only(
 ) -> bool8
     requires use_count <= uses.length
     requires position <= use_count
-    terminates by use_count - position {
-    match position < use_count {
+    terminates by use_count - position
+{
+    let outcome: bool8 = match position < use_count {
         false -> true,
         true -> {
             let unit_value: FactInputUse = uses[position];
@@ -180,7 +184,8 @@ machine all_facts_mask_only(
                 true -> all_facts_mask_only(uses, use_count, position + 1u64, input_value, mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine exact_low_bit_mask(
@@ -190,8 +195,9 @@ public machine exact_low_bit_mask(
     fact_uses: @[FactInputUse],
     use_count: u64
 ) -> bool8
-    requires use_count <= fact_uses.length {
-    match term_id < terms.length {
+    requires use_count <= fact_uses.length
+{
+    let outcome: bool8 = match term_id < terms.length {
         false -> false,
         true -> {
             let term: TermDef = terms[term_id];
@@ -228,7 +234,8 @@ public machine exact_low_bit_mask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_facts_rem_or_lit_bound(
@@ -240,8 +247,9 @@ machine all_facts_rem_or_lit_bound(
 ) -> bool8
     requires use_count <= uses.length
     requires position <= use_count
-    terminates by use_count - position {
-    match position < use_count {
+    terminates by use_count - position
+{
+    let outcome: bool8 = match position < use_count {
         false -> true,
         true -> {
             let unit_value: FactInputUse = uses[position];
@@ -254,7 +262,8 @@ machine all_facts_rem_or_lit_bound(
                 true -> all_facts_rem_or_lit_bound(uses, use_count, position + 1u64, input_value, rhs_term)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine exact_unconstrained_remainder(
@@ -264,8 +273,9 @@ public machine exact_unconstrained_remainder(
     fact_uses: @[FactInputUse],
     use_count: u64
 ) -> bool8
-    requires use_count <= fact_uses.length {
-    match term_id < terms.length {
+    requires use_count <= fact_uses.length
+{
+    let outcome: bool8 = match term_id < terms.length {
         false -> false,
         true -> {
             let term: TermDef = terms[term_id];
@@ -293,7 +303,8 @@ public machine exact_unconstrained_remainder(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CollectTermResult [copy] {
@@ -320,8 +331,9 @@ machine collect_term_values(
     requires plen <= pending.length
     requires rem_unvisited <= 1048576u64
     ensures result.plen <= pending.length
-    terminates by 1048577u64 * rem_unvisited + tsp {
-    match tsp == 0u64 {
+    terminates by 1048577u64 * rem_unvisited + tsp
+{
+    let outcome: CollectTermResult = match tsp == 0u64 {
         true -> CollectTermResult { ok: true, plen: plen },
         false -> {
             let tid: u64 = tstack[tsp - 1u64];
@@ -388,7 +400,8 @@ machine collect_term_values(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine min_term_visit_cap(
@@ -396,12 +409,13 @@ machine min_term_visit_cap(
     visited_len: u64
 ) -> u64
     ensures result <= visited_len
-    ensures result <= 1048576u64 {
+    ensures result <= 1048576u64
+{
     let bounded_terms: u64 = match term_count <= visited_len {
         true -> term_count,
         false -> visited_len
     };
-    match bounded_terms <= 1048576u64 {
+    transition bounded_terms <= 1048576u64 {
         true -> bounded_terms,
         false -> 1048576u64
     }
@@ -420,8 +434,9 @@ machine collect_term_values_root(
     requires tstack.length >= 1u64
     requires tstack.length <= 1048576u64
     requires plen <= pending.length
-    ensures result.plen <= pending.length {
-    match root_term < term_count {
+    ensures result.plen <= pending.length
+{
+    let outcome: CollectTermResult = match root_term < term_count {
         false -> CollectTermResult { ok: false, plen: plen },
         true -> {
             let init_rem: u64 = min_term_visit_cap(term_count, term_visited.length);
@@ -429,7 +444,8 @@ machine collect_term_values_root(
             tstack[0u64] = root_term;
             collect_term_values(terms, term_count, tstack, 1u64, pending, plen, term_visited, init_rem)
         }
-    }
+    };
+    outcome
 }
 
 data DefScanResult [copy] {
@@ -462,8 +478,9 @@ machine scan_value_defs(
     requires tstack.length <= 1048576u64
     requires plen <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by def_count - def_pos {
-    match def_pos < def_count {
+    terminates by def_count - def_pos
+{
+    let outcome: DefScanResult = match def_pos < def_count {
         false -> DefScanResult { beyond: false, pending_len: plen },
         true -> {
             let depth: ValueDefinition = defs[def_pos];
@@ -613,7 +630,8 @@ machine scan_value_defs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_seen(
@@ -623,14 +641,15 @@ machine zero_seen(
 )
     requires byte_length <= seen.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
             seen[position] = false;
             zero_seen(seen, position + 1u64, byte_length)
         }
-    }
+    };
 }
 
 machine beyond_rules_loop(
@@ -659,8 +678,9 @@ machine beyond_rules_loop(
     requires pending.length <= 1048576u64
     requires plen <= pending.length
     requires rem_unseen <= 1048576u64
-    terminates by 1048577u64 * rem_unseen + plen {
-    match plen == 0u64 {
+    terminates by 1048577u64 * rem_unseen + plen
+{
+    let outcome: bool8 = match plen == 0u64 {
         true -> false,
         false -> {
             let vid: u64 = pending[plen - 1u64];
@@ -763,7 +783,8 @@ machine beyond_rules_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Entry point matching `Prover::beyond_rules` with caller-supplied `term_visited`
@@ -791,8 +812,9 @@ public machine beyond_rules_with_scratch(
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64 {
-    match goal_value_count == 0u64 {
+    requires tstack.length >= 1u64
+{
+    let outcome: bool8 = match goal_value_count == 0u64 {
         true -> false,
         false ->
             match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
@@ -823,7 +845,8 @@ public machine beyond_rules_with_scratch(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_slice(
@@ -835,14 +858,15 @@ machine copy_u64_slice(
     requires byte_length <= source.length
     requires byte_length <= destination.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
             destination[position] = source[position];
             copy_u64_slice(source, destination, position + 1u64, byte_length)
         }
-    }
+    };
 }
 
 public data AxiomLiteralEquation [copy] {
@@ -858,7 +882,8 @@ public machine build_earliest_literal_landings(
     axiom_count: u64,
     earliest_by_subject: @mutable [u64]
 )
-    requires axiom_count <= axioms.length {
+    requires axiom_count <= axioms.length
+{
     let subject_count: u64 = earliest_by_subject.length;
     fill_invalid(earliest_by_subject, 0u64, subject_count);
     scan_axioms(axioms, axiom_count, 0u64, earliest_by_subject)
@@ -869,14 +894,15 @@ public machine build_earliest_literal_landings(
         slot_count: u64
     )
         requires slot_count <= table.length && slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        match slot_index < slot_count {
             false -> {},
             true -> {
                 table[slot_index] = INVALID_VAL;
                 fill_invalid(table, slot_index + 1u64, slot_count)
             }
-        }
+        };
     }
 
     machine scan_axioms(
@@ -886,8 +912,9 @@ public machine build_earliest_literal_landings(
         earliest_by_subject: @mutable [u64]
     )
         requires axiom_count <= axioms.length && axiom_index <= axiom_count
-        terminates by axiom_count - axiom_index {
-        transition axiom_index < axiom_count {
+        terminates by axiom_count - axiom_index
+    {
+        match axiom_index < axiom_count {
             false -> {},
             true -> {
                 let row: AxiomLiteralEquation = axioms[axiom_index];
@@ -903,7 +930,7 @@ public machine build_earliest_literal_landings(
                 };
                 scan_axioms(axioms, axiom_count, axiom_index + 1u64, earliest_by_subject)
             }
-        }
+        };
     }
 }
 
@@ -916,7 +943,7 @@ public machine lookup_literal_landing(
     subject_id: u64,
     before_axiom: u64
 ) -> u64 {
-    match before_axiom == 0u64 || before_axiom > axiom_count || subject_id >= earliest_by_subject.length {
+    let outcome: u64 = match before_axiom == 0u64 || before_axiom > axiom_count || subject_id >= earliest_by_subject.length {
         true -> INVALID_VAL,
         false -> {
             let earliest: u64 = earliest_by_subject[subject_id];
@@ -925,7 +952,8 @@ public machine lookup_literal_landing(
                 false -> INVALID_VAL
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================

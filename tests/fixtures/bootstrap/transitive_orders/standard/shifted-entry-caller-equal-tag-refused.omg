@@ -2,4 +2,4 @@
 machine bad(tag: u8, acc: u64) -> u64
     requires acc <= (tag - 1u8) as u64
 { acc }
-machine main() -> u8 { match bad(1u8, 1u64) == 1u64 { true -> 42u8, _ -> 1u8 } }
+machine main() -> u8 { let outcome: u8 = match bad(1u8, 1u64) == 1u64 { true -> 42u8, _ -> 1u8 }; outcome }

@@ -24,13 +24,14 @@ machine is_collection_measure(
     let span: |rel|::SyntaxSpan = member.source_span.span;
     let start: u64 = member.owned_start as u64;
     let length: u64 = member.owned_len as u64;
-    transition {
+    let outcome: bool8 = match {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
             |selection|::collection_measure_from_spelling(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)).found,
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
             |selection|::collection_measure_from_spelling(@arena.owned_bytes[start..start + length]).found,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine bytes_equal(
@@ -48,13 +49,14 @@ machine atomic_member(
     let span: |rel|::SyntaxSpan = member.source_span.span;
     let start: u64 = member.owned_start as u64;
     let length: u64 = member.owned_len as u64;
-    transition {
+    let outcome: |atomic_ops|::AtomicCellMember = match {
         member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
             |atomic_ops|::cell_member_from_name(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
         member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start && start + length <= arena.owned_bytes.length ->
             |atomic_ops|::cell_member_from_name(@arena.owned_bytes[start..start + length]),
         _ -> |atomic_ops|::AtomicCellMember { found: false, .. }
-    }
+    };
+    outcome
 }
 
 machine atomic_method_result(
@@ -66,7 +68,7 @@ machine atomic_method_result(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let index: u64 = member.exchange_outcome as u64;
-    transition {
+    let outcome: u32 = match {
         !member.found -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, element, 0);
             |tside|::TYPE_NONE
@@ -83,7 +85,7 @@ machine atomic_method_result(
         },
         _ -> {
             let first: u32 = typed.pool.args_count;
-            transition |tside|::append_type_arg(@mutable typed.pool, element) {
+            match |tside|::append_type_arg(@mutable typed.pool, element) {
                 true -> |type_declarations|::finish_instance(resolved.atomic_outcomes[index], first, 1, typed),
                 false -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
@@ -91,7 +93,8 @@ machine atomic_method_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine atomic_call_return_type(
@@ -101,7 +104,7 @@ machine atomic_call_return_type(
     typed: @|tside|::TypedSyntaxSideTable
 ) -> u32 {
     let index: u64 = callee.arena_index as u64;
-    transition index > 0u64 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+    let outcome: u32 = match index > 0u64 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> |tside|::TYPE_NONE,
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1u64) {
@@ -120,7 +123,8 @@ machine atomic_call_return_type(
                 },
                 _ -> |tside|::TYPE_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine builtin_special_name_type(
@@ -129,14 +133,14 @@ machine builtin_special_name_type(
     members: |rel|::PageHandleSpan
 ) -> u32 {
     let index: u64 = members.start.arena_index as u64;
-    transition members.count == 1u32 && index > 0u64 && index <= (tables.expressions.path_count as u64) && index <= tables.expressions.path_members.length {
+    let outcome: u32 = match members.count == 1u32 && index > 0u64 && index <= (tables.expressions.path_count as u64) && index <= tables.expressions.path_members.length {
         false -> |tside|::TYPE_NONE,
         true -> {
             let ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, index - 1u64);
             let span: |rel|::SyntaxSpan = ident.source_span.span;
             let start: u64 = ident.owned_start as u64;
             let length: u64 = ident.owned_len as u64;
-            transition {
+            match {
                 ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
                     classify_special(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
                 ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start && start + length <= tables.expressions.path_text.owned_bytes.length ->
@@ -144,18 +148,20 @@ machine builtin_special_name_type(
                 _ -> |tside|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 
     machine classify_special(
         spelling: @[u8]
     ) -> u32 {
-        match {
+        let outcome: u32 = match {
             bytes_equal(spelling, "address_of") -> |tside|::TYPE_ADDRESS,
             bytes_equal(spelling, "size_of") || bytes_equal(spelling, "align_of") -> |tside|::TYPE_U64,
             bytes_equal(spelling, "NoOrdering") || bytes_equal(spelling, "Receive") || bytes_equal(spelling, "Publish") || bytes_equal(spelling, "ReceivePublish") || bytes_equal(spelling, "GlobalOrder") ->
                 |tside|::TYPE_U8,
             _ -> |tside|::TYPE_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -165,14 +171,15 @@ machine sole_trait_state_signature(
     trait_sym: u32
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition trait_sym > 0u32 && limit <= |rside|::MAX_SYMBOLS {
+    let outcome: u32 = match trait_sym > 0u32 && limit <= |rside|::MAX_SYMBOLS {
         false -> |tside|::TYPE_NONE,
         true ->
             match |rside|::child_list_ready(resolved) {
                 true -> walk_children(resolved, typed, trait_sym, |rside|::first_child_symbol(resolved, trait_sym), limit, limit, 0u32),
                 false -> scan(resolved, typed, trait_sym, 0u64, limit, 0u32)
             }
-    }
+    };
+    outcome
 
     machine walk_children(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -184,8 +191,9 @@ machine sole_trait_state_signature(
         found: u32
     ) -> u32
         requires limit <= |rside|::MAX_SYMBOLS
-        terminates by remaining {
-        transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
             true ->
                 match found != 0u32 {
                     true -> |type_declarations|::get_sym_type(typed, found),
@@ -195,13 +203,14 @@ machine sole_trait_state_signature(
                 let index: u64 = (symbol - 1u32) as u64;
                 let is_state: bool8 = index < limit && |rside|::symbol_parent_get(resolved, index) == trait_sym && |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_STATE;
                 let next_sym: u32 = |rside|::next_sibling_symbol(resolved, symbol);
-                transition {
+                match {
                     !is_state -> walk_children(resolved, typed, trait_sym, next_sym, remaining - 1u64, limit, found),
                     found != 0u32 -> |tside|::TYPE_NONE,
                     _ -> walk_children(resolved, typed, trait_sym, next_sym, remaining - 1u64, limit, symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -213,8 +222,9 @@ machine sole_trait_state_signature(
         found: u32
     ) -> u32
         requires index <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u32 = match index < limit {
             false ->
                 match found != 0u32 {
                     true -> |type_declarations|::get_sym_type(typed, found),
@@ -222,13 +232,14 @@ machine sole_trait_state_signature(
                 },
             true -> {
                 let is_state: bool8 = |rside|::symbol_parent_get(resolved, index) == trait_sym && |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_STATE;
-                transition {
+                match {
                     !is_state -> scan(resolved, typed, trait_sym, index + 1u64, limit, found),
                     found != 0u32 -> |tside|::TYPE_NONE,
                     _ -> scan(resolved, typed, trait_sym, index + 1u64, limit, (index + 1u64) as u32)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -238,7 +249,7 @@ machine resolve_callable_type(
     candidate: u32
 ) -> u32 {
     let kind: u8 = |tside|::type_kind(@typed.pool, candidate);
-    transition {
+    let outcome: u32 = match {
         kind == |tside|::TY_KIND_MACHINE -> candidate,
         kind == |tside|::TY_KIND_DATA -> {
             let sym: u32 = |tside|::type_data_a(@typed.pool, candidate);
@@ -270,7 +281,8 @@ machine resolve_callable_type(
             }
         },
         _ -> candidate
-    }
+    };
+    outcome
 }
 
 machine resolve_qualified_name_member(
@@ -284,13 +296,13 @@ machine resolve_qualified_name_member(
     let first: u64 = members.start.arena_index as u64;
     let limit: u64 = resolved.symbol_count as u64;
     let max_paths: u64 = tables.expressions.path_members.length;
-    transition {
+    let outcome: u32 = match {
         count < 2 || first == 0 || first > max_paths || count > max_paths - (first - 1) || limit > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
         _ -> {
             let base: u64 = first - 1;
             let last_idx: u64 = base + (count - 1);
             let owner_idx: u64 = last_idx - 1;
-            transition owner_idx < tables.expressions.path_members.length && last_idx < tables.expressions.path_members.length {
+            match owner_idx < tables.expressions.path_members.length && last_idx < tables.expressions.path_members.length {
                 false -> |rside|::SYMBOL_NONE,
                 true -> {
                     let owner_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, owner_idx);
@@ -302,14 +314,15 @@ machine resolve_qualified_name_member(
                         true -> limit,
                         false -> names.length
                     };
-                    transition owner_name == 0 || member_name == 0 {
+                    match owner_name == 0 || member_name == 0 {
                         true -> |rside|::SYMBOL_NONE,
                         false -> scan_owners(resolved, names, typed, owner_name, member_name, 0, scan_limit)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_owners(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -321,8 +334,9 @@ machine resolve_qualified_name_member(
         limit: u64
     ) -> u32
         requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= names.length
-        terminates by limit - index {
-        transition {
+        terminates by limit - index
+    {
+        let outcome: u32 = match {
             index >= limit -> |rside|::SYMBOL_NONE,
             // Most declarations have another name. Classify only the rest.
             names[index] != owner_name -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit),
@@ -345,7 +359,7 @@ machine resolve_qualified_name_member(
                 };
                 let is_owner: bool8 = kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA || kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_DOMAIN
                     || impl_trait != |rside|::SYMBOL_NONE;
-                transition is_owner {
+                match is_owner {
                     false -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit),
                     true -> {
                         let owner_sym: u32 = match impl_trait != |rside|::SYMBOL_NONE {
@@ -357,14 +371,15 @@ machine resolve_qualified_name_member(
                             true -> child_state,
                             false -> |rside|::find_child_by_name_and_kind(resolved, owner_sym, member_name, |rside|::KIND_MACHINE)
                         };
-                        transition child != |rside|::SYMBOL_NONE {
+                        match child != |rside|::SYMBOL_NONE {
                             true -> child,
                             false -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -418,7 +433,8 @@ machine lookup_data_symbol_by_name(
         limit: u64
     ) -> u32
         requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= names.length && limit <= kinds.length
-        terminates by limit - symbol_index {
+        terminates by limit - symbol_index
+    {
         transition {
             symbol_index >= limit -> |rside|::SYMBOL_NONE,
             names[symbol_index] == name_id && kinds[symbol_index] == |rside|::KIND_DATA -> (symbol_index + 1u64) as u32,
@@ -443,7 +459,11 @@ machine accessor_reference_compatible(
 ) -> bool8 {
     let expected_kind: u8 = |tside|::type_kind(pool, expected);
     let actual_kind: u8 = |tside|::type_kind(pool, actual);
-    transition expected_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE && compatible_reference_access(pool, expected, actual) {
+    let outcome: bool8 = match expected_kind == |tside|::TY_KIND_REFERENCE && actual_kind == |tside|::TY_KIND_REFERENCE && compatible_reference_access(
+            pool,
+            expected,
+            actual
+        ) {
         false -> false,
         true -> {
             let expected_inner: u32 = |tside|::type_data_a(pool, expected);
@@ -451,7 +471,8 @@ machine accessor_reference_compatible(
             let element: u32 = |tside|::layout_argument(resolved, pool, expected_inner, |rside|::LAYOUT_ACCESSOR);
             element != |tside|::TYPE_NONE && |tside|::types_compatible(pool, element, actual_inner)
         }
-    }
+    };
+    outcome
 }
 
 machine builtin_function_call_return_type(
@@ -463,7 +484,7 @@ machine builtin_function_call_return_type(
 ) -> u32 {
     let sym_slot: u64 = (callee_sym -| 1u32) as u64;
     let limit: u64 = resolved.symbol_count as u64;
-    transition callee_sym == |rside|::SYMBOL_NONE || sym_slot >= limit || sym_slot >= |rside|::MAX_SYMBOLS {
+    let outcome: u32 = match callee_sym == |rside|::SYMBOL_NONE || sym_slot >= limit || sym_slot >= |rside|::MAX_SYMBOLS {
         true -> |tside|::TYPE_U64,
         false -> {
             let name_id: u32 = |rside|::symbol_name_get(resolved, sym_slot);
@@ -537,7 +558,8 @@ machine builtin_function_call_return_type(
                 _ -> |tside|::TYPE_U64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_embed_builtin(

@@ -46,14 +46,15 @@ public machine zero_bytes_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition (index >= byte_length || index >= buffer.length) {
+    terminates by buffer.length - index
+{
+    match (index >= byte_length || index >= buffer.length) {
         true -> {},
         false -> {
             buffer[index] = 0u8;
             zero_bytes_loop(buffer, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 public machine copy_slice_loop(
@@ -65,16 +66,17 @@ public machine copy_slice_loop(
     index: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
-            transition (src_start > |fw|::U64_MAX_VALUE - index || dst_start > |fw|::U64_MAX_VALUE - index) {
+            match (src_start > |fw|::U64_MAX_VALUE - index || dst_start > |fw|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
                     let sp: u64 = src_start + index;
                     let dp: u64 = dst_start + index;
-                    transition (sp >= source.length || dp >= destination.length) {
+                    match (sp >= source.length || dp >= destination.length) {
                         true -> {},
                         false -> {
                             destination[dp] = source[sp];
@@ -84,7 +86,7 @@ public machine copy_slice_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine is_sorted_offsets(
@@ -94,15 +96,17 @@ machine is_sorted_offsets(
 ) -> bool8
     requires limit <= offsets.length
     requires offset_index >= 1u64 && offset_index <= limit
-    terminates by limit - offset_index {
-    match offset_index < limit {
+    terminates by limit - offset_index
+{
+    let outcome: bool8 = match offset_index < limit {
         false -> true,
         true ->
             match offsets[offset_index - 1u64] <= offsets[offset_index] {
                 true -> is_sorted_offsets(offsets, limit, offset_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_offset(
@@ -112,7 +116,8 @@ machine sift_down_offset(
 )
     requires heap_count <= offsets.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -139,7 +144,7 @@ machine sift_down_offset(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine heapify_offsets(
@@ -149,7 +154,8 @@ machine heapify_offsets(
 )
     requires limit <= offsets.length
     requires next_cursor <= limit
-    terminates by next_cursor {
+    terminates by next_cursor
+{
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -157,7 +163,7 @@ machine heapify_offsets(
             sift_down_offset(offsets, limit, root_index);
             heapify_offsets(offsets, limit, root_index)
         }
-    }
+    };
 }
 
 machine extract_offsets(
@@ -165,7 +171,8 @@ machine extract_offsets(
     heap_count: u64
 )
     requires heap_count <= offsets.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -176,7 +183,7 @@ machine extract_offsets(
             sift_down_offset(offsets, last_index, 0u64);
             extract_offsets(offsets, last_index)
         }
-    }
+    };
 }
 
 // O(N) sorted fast path + O(N log N) in-place max-heapsort (matches `offsets.sort_unstable()`).
@@ -185,7 +192,8 @@ public machine sort_offsets_loop(
     count: u64,
     index: u64
 )
-    requires index <= offsets.length {
+    requires index <= offsets.length
+{
     let limit: u64 = match count <= offsets.length {
         true -> count,
         false -> offsets.length
@@ -200,7 +208,7 @@ public machine sort_offsets_loop(
                     extract_offsets(offsets, limit)
                 }
             }
-    }
+    };
 }
 
 // Verifies constant stride >= element_byte_size and element_align divisibility.
@@ -212,19 +220,20 @@ public machine verify_repeated_offsets_loop(
     index: u64
 ) -> bool8
     requires index <= offsets.length
-    terminates by offsets.length - index {
-    transition (index >= count || index >= offsets.length) {
+    terminates by offsets.length - index
+{
+    let outcome: bool8 = match (index >= count || index >= offsets.length) {
         true -> true,
         false -> {
             let current: u64 = offsets[index];
-            transition (element_align == 0u64 || current % element_align != 0u64) {
+            match (element_align == 0u64 || current % element_align != 0u64) {
                 true -> false,
                 false -> {
-                    transition (index == 0u64) {
+                    match (index == 0u64) {
                         true -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64),
                         false -> {
                             let prev: u64 = offsets[index - 1u64];
-                            transition (current < prev || current - prev != stride) {
+                            match (current < prev || current - prev != stride) {
                                 true -> false,
                                 false -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64)
                             }
@@ -233,7 +242,8 @@ public machine verify_repeated_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_repeated_geometry(
@@ -243,23 +253,24 @@ public machine verify_repeated_geometry(
     element_align: u64,
     element_count: u64
 ) -> bool8 {
-    transition (count != element_count || count < 2u64 || count > offsets.length || element_align == 0u64) {
+    let outcome: bool8 = match (count != element_count || count < 2u64 || count > offsets.length || element_align == 0u64) {
         true -> false,
         false -> {
             let first: u64 = offsets[0u64];
             let second: u64 = offsets[1u64];
-            transition (second < first) {
+            match (second < first) {
                 true -> false,
                 false -> {
                     let stride: u64 = second - first;
-                    transition (stride < element_byte_size) {
+                    match (stride < element_byte_size) {
                         true -> false,
                         false -> verify_repeated_offsets_loop(offsets, count, stride, element_align, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether any byte in `start..start+len` is already whole-byte occupied.
@@ -270,18 +281,19 @@ machine any_occupied_loop(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (start > |fw|::U64_MAX_VALUE - index) {
+            match (start > |fw|::U64_MAX_VALUE - index) {
                 true -> true,
                 false -> {
                     let position: u64 = start + index;
-                    transition (position >= occupied.length) {
+                    match (position >= occupied.length) {
                         true -> true,
                         false -> {
-                            transition (occupied[position] != 0u8) {
+                            match (occupied[position] != 0u8) {
                                 true -> true,
                                 false -> any_occupied_loop(occupied, start, byte_length, index + 1u64)
                             }
@@ -290,7 +302,8 @@ machine any_occupied_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_occupied_loop(
@@ -300,15 +313,16 @@ machine mark_occupied_loop(
     index: u64
 )
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    match (index >= byte_length) {
         true -> {},
         false -> {
-            transition (start > |fw|::U64_MAX_VALUE - index) {
+            match (start > |fw|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
                     let position: u64 = start + index;
-                    transition (position >= occupied.length) {
+                    match (position >= occupied.length) {
                         true -> {},
                         false -> {
                             occupied[position] = 1u8;
@@ -318,7 +332,7 @@ machine mark_occupied_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine preflight_claim_fragment_bits_loop(
@@ -331,29 +345,30 @@ machine preflight_claim_fragment_bits_loop(
     end_bit: u64
 ) -> u8
     requires bit <= end_bit
-    terminates by end_bit - bit {
-    transition (bit >= end_bit) {
+    terminates by end_bit - bit
+{
+    let outcome: u8 = match (bit >= end_bit) {
         true -> MAT_OK,
         false -> {
             let cw_bytes: u64 = fragment.container_width_bits / 8u64;
             let bit_byte: u64 = bit / 8u64;
-            transition (byte_order > |fw|::BYTE_ORDER_BIG || (byte_order != |fw|::BYTE_ORDER_LITTLE && (cw_bytes == 0u64 || bit_byte >= cw_bytes))) {
+            match (byte_order > |fw|::BYTE_ORDER_BIG || (byte_order != |fw|::BYTE_ORDER_LITTLE && (cw_bytes == 0u64 || bit_byte >= cw_bytes))) {
                 true -> MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
                     let rel_byte: u64 = relative_fragment_byte(byte_order, cw_bytes, bit_byte);
-                    transition (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
+                    match (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
                         true -> MAT_ERR_OUT_OF_BOUNDS,
                         false -> {
                             let phys_byte: u64 = fragment.container_byte_offset + rel_byte;
-                            transition (phys_byte >= layout_byte_len || phys_byte >= occupied.length || phys_byte >= fragment_bits.length) {
+                            match (phys_byte >= layout_byte_len || phys_byte >= occupied.length || phys_byte >= fragment_bits.length) {
                                 true -> MAT_ERR_OUT_OF_BOUNDS,
                                 false -> {
-                                    transition (occupied[phys_byte] != 0u8) {
+                                    match (occupied[phys_byte] != 0u8) {
                                         true -> MAT_ERR_OVERLAP_WHOLE,
                                         false -> {
                                             let bit_in_byte: u8 = (bit % 8u64) as u8;
                                             let mask: u8 = 1u8 << bit_in_byte;
-                                            transition ((fragment_bits[phys_byte] & mask) != 0u8) {
+                                            match ((fragment_bits[phys_byte] & mask) != 0u8) {
                                                 true -> MAT_ERR_OVERLAP_FRAGMENT,
                                                 false ->
                                                     preflight_claim_fragment_bits_loop(
@@ -375,7 +390,8 @@ machine preflight_claim_fragment_bits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_claim_fragment_bits_loop(
@@ -387,18 +403,19 @@ machine commit_claim_fragment_bits_loop(
     end_bit: u64
 )
     requires bit <= end_bit
-    terminates by end_bit - bit {
-    transition (bit >= end_bit) {
+    terminates by end_bit - bit
+{
+    match (bit >= end_bit) {
         true -> {},
         false -> {
             let cw_bytes: u64 = fragment.container_width_bits / 8u64;
             let bit_byte: u64 = bit / 8u64;
             let rel_byte: u64 = relative_fragment_byte(byte_order, cw_bytes, bit_byte);
-            transition (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
+            match (fragment.container_byte_offset > |fw|::U64_MAX_VALUE - rel_byte) {
                 true -> {},
                 false -> {
                     let phys_byte: u64 = fragment.container_byte_offset + rel_byte;
-                    transition (phys_byte >= layout_byte_len || phys_byte >= fragment_bits.length) {
+                    match (phys_byte >= layout_byte_len || phys_byte >= fragment_bits.length) {
                         true -> {},
                         false -> {
                             let bit_in_byte: u8 = (bit % 8u64) as u8;
@@ -410,7 +427,7 @@ machine commit_claim_fragment_bits_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors the flat bit-claim check in `stage_aggregate_layout` for a deferred fragment.
@@ -424,12 +441,13 @@ public machine claim_fragment_bits_loop(
     bit: u64,
     end_bit: u64
 ) -> u8
-    requires bit <= end_bit {
-    transition (byte_order > |fw|::BYTE_ORDER_BIG) {
+    requires bit <= end_bit
+{
+    let outcome: u8 = match (byte_order > |fw|::BYTE_ORDER_BIG) {
         true -> MAT_ERR_INVALID_FRAGMENT,
         false -> {
             let preflight: u8 = preflight_claim_fragment_bits_loop(occupied, @fragment_bits[..], layout_byte_len, byte_order, fragment, bit, end_bit);
-            transition (preflight != MAT_OK) {
+            match (preflight != MAT_OK) {
                 true -> preflight,
                 false -> {
                     commit_claim_fragment_bits_loop(fragment_bits, layout_byte_len, byte_order, fragment, bit, end_bit);
@@ -437,7 +455,8 @@ public machine claim_fragment_bits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relative_fragment_byte(
@@ -445,17 +464,18 @@ machine relative_fragment_byte(
     cw_bytes: u64,
     bit_byte: u64
 ) -> u64 {
-    transition (byte_order == |fw|::BYTE_ORDER_LITTLE) {
+    let outcome: u64 = match (byte_order == |fw|::BYTE_ORDER_LITTLE) {
         true -> bit_byte,
         false -> {
-            transition (cw_bytes > bit_byte) {
+            match (cw_bytes > bit_byte) {
                 true -> {
                     cw_bytes - 1u64 - bit_byte
                 },
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine offset_overlaps_earlier_loop(
@@ -468,23 +488,25 @@ machine offset_overlaps_earlier_loop(
 ) -> bool8
     requires start_idx <= limit
     requires limit <= offsets.length
-    terminates by limit - start_idx {
-    transition (start_idx >= limit) {
+    terminates by limit - start_idx
+{
+    let outcome: bool8 = match (start_idx >= limit) {
         true -> false,
         false -> {
             let earlier_start: u64 = offsets[start_idx];
-            transition (earlier_start > |fw|::U64_MAX_VALUE - chunk_size) {
+            match (earlier_start > |fw|::U64_MAX_VALUE - chunk_size) {
                 true -> true,
                 false -> {
                     let earlier_end: u64 = earlier_start + chunk_size;
-                    transition (earlier_start < target_end && target_start < earlier_end) {
+                    match (earlier_start < target_end && target_start < earlier_end) {
                         true -> true,
                         false -> offset_overlaps_earlier_loop(offsets, start_idx + 1u64, limit, chunk_size, target_start, target_end)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine preflight_stage_at_field_offsets_loop(
@@ -501,19 +523,20 @@ machine preflight_stage_at_field_offsets_loop(
     requires start_idx <= index
     requires index <= offset_count
     requires offset_count <= offsets.length
-    terminates by offset_count - index {
-    transition (index >= offset_count) {
+    terminates by offset_count - index
+{
+    let outcome: u8 = match (index >= offset_count) {
         true -> MAT_OK,
         false -> {
             let offset: u64 = offsets[index];
-            transition (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
+            match (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
                 true -> MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
-                    transition (src_start > |fw|::U64_MAX_VALUE - chunk_size || src_start + chunk_size > src_bytes_len) {
+                    match (src_start > |fw|::U64_MAX_VALUE - chunk_size || src_start + chunk_size > src_bytes_len) {
                         true -> MAT_ERR_BUFFER_TOO_SHORT,
                         false -> {
                             let target_end: u64 = offset + chunk_size;
-                            transition (any_occupied_loop(occupied, offset, chunk_size, 0u64) || offset_overlaps_earlier_loop(
+                            match (any_occupied_loop(occupied, offset, chunk_size, 0u64) || offset_overlaps_earlier_loop(
                                     offsets,
                                     start_idx,
                                     index,
@@ -540,7 +563,8 @@ machine preflight_stage_at_field_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_stage_at_field_offsets_loop(
@@ -555,20 +579,21 @@ machine apply_stage_at_field_offsets_loop(
 )
     requires index <= offset_count
     requires offset_count <= offsets.length
-    terminates by offset_count - index {
-    transition (index >= offset_count) {
+    terminates by offset_count - index
+{
+    match (index >= offset_count) {
         true -> {},
         false -> {
             let offset: u64 = offsets[index];
             copy_slice_loop(src_bytes, src_start, destination, offset, chunk_size, 0u64);
             mark_occupied_loop(occupied, offset, chunk_size, 0u64);
-            transition (src_start > |fw|::U64_MAX_VALUE - chunk_size) {
+            match (src_start > |fw|::U64_MAX_VALUE - chunk_size) {
                 true -> {},
                 false ->
                     apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start + chunk_size, destination, occupied, index + 1u64)
             }
         }
-    }
+    };
 }
 
 // Stages one whole/repeated At-placed aggregate field into `destination`, updating `occupied`.
@@ -584,14 +609,15 @@ public machine stage_at_field_offsets(
     occupied: @mutable [u8],
     index: u64
 ) -> u8
-    requires index <= offsets.length {
-    transition (offset_count > offsets.length) {
+    requires index <= offsets.length
+{
+    let outcome: u8 = match (offset_count > offsets.length) {
         true -> MAT_ERR_OUT_OF_BOUNDS,
         false -> {
-            transition (destination.length < layout_byte_len || occupied.length < layout_byte_len) {
+            match (destination.length < layout_byte_len || occupied.length < layout_byte_len) {
                 true -> MAT_ERR_BUFFER_TOO_SHORT,
                 false -> {
-                    transition (index >= offset_count) {
+                    match (index >= offset_count) {
                         true -> MAT_OK,
                         false -> {
                             let preflight: u8 = preflight_stage_at_field_offsets_loop(
@@ -605,7 +631,7 @@ public machine stage_at_field_offsets(
                                 @occupied[..],
                                 index
                             );
-                            transition (preflight != MAT_OK) {
+                            match (preflight != MAT_OK) {
                                 true -> preflight,
                                 false -> {
                                     apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start, destination, occupied, index);
@@ -617,7 +643,8 @@ public machine stage_at_field_offsets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `materialization::apply_scalar_entry`.
@@ -630,20 +657,21 @@ public machine apply_scalar_entry(
     value: u64
 ) -> u8 {
     let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
-    transition (!frag_res.ok) {
+    let outcome: u8 = match (!frag_res.ok) {
         true -> MAT_ERR_INVALID_FRAGMENT,
         false -> {
-            transition (!|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
+            match (!|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
                 true -> MAT_ERR_INVALID_FRAGMENT,
                 false -> {
-                    transition (|fw|::apply_fragment(bytes, layout_byte_len, byte_order, frag_res.fragment, value)) {
+                    match (|fw|::apply_fragment(bytes, layout_byte_len, byte_order, frag_res.fragment, value)) {
                         true -> MAT_OK,
                         false -> MAT_ERR_INVALID_FRAGMENT
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes a single scalar field directly from matching entries in `entries[0..entry_count]`.
@@ -662,14 +690,15 @@ machine decode_single_scalar_loop(
     found_any: bool8
 ) -> ScalarDecodeResult
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entry_count || index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: ScalarDecodeResult = match (index >= entry_count || index >= entries.length) {
         true -> {
-            transition (!found_any) {
+            match (!found_any) {
                 true -> ScalarDecodeResult { status: MAT_ERR_ABSENT_FIELD, value: 0u64 },
                 false -> {
                     let expected_mask: u64 = |fw|::low_mask(width_bits);
-                    transition (covered != expected_mask) {
+                    match (covered != expected_mask) {
                         true -> ScalarDecodeResult { status: MAT_ERR_INCOMPLETE_COVERAGE, value: 0u64 },
                         false -> ScalarDecodeResult { status: MAT_OK, value: acc_val }
                     }
@@ -678,7 +707,7 @@ machine decode_single_scalar_loop(
         },
         false -> {
             let entry: |fw|::LayoutEntry = entries[index];
-            transition (entry.field_key != field_key) {
+            match (entry.field_key != field_key) {
                 true ->
                     decode_single_scalar_loop(
                         entries,
@@ -695,20 +724,20 @@ machine decode_single_scalar_loop(
                     ),
                 false -> {
                     let frag_res: |fw|::ScalarFragmentResult = |fw|::scalar_fragment(entry, width_bits);
-                    transition (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
+                    match (!frag_res.ok || !|fw|::validate_fragment(layout_byte_len, frag_res.fragment)) {
                         true -> ScalarDecodeResult { status: MAT_ERR_INVALID_FRAGMENT, value: 0u64 },
                         false -> {
                             let frag: |fw|::ScalarFragment = frag_res.fragment;
-                            transition (frag.source_lsb >= 64u64 || frag.destination_lsb >= 64u64) {
+                            match (frag.source_lsb >= 64u64 || frag.destination_lsb >= 64u64) {
                                 true -> ScalarDecodeResult { status: MAT_ERR_INVALID_FRAGMENT, value: 0u64 },
                                 false -> {
                                     let fmask: u64 = |fw|::low_mask(frag.width);
                                     let source_mask: u64 = |fw|::shl_u64(fmask, frag.source_lsb);
-                                    transition ((covered & source_mask) != 0u64) {
+                                    match ((covered & source_mask) != 0u64) {
                                         true -> ScalarDecodeResult { status: MAT_ERR_OVERLAP_FRAGMENT, value: 0u64 },
                                         false -> {
                                             let range: |fw|::ContainerRange = |fw|::container_range(frag.container_byte_offset, frag.container_width_bits);
-                                            transition (!range.ok || range.end > layout_byte_len) {
+                                            match (!range.ok || range.end > layout_byte_len) {
                                                 true -> ScalarDecodeResult { status: MAT_ERR_OUT_OF_BOUNDS, value: 0u64 },
                                                 false -> {
                                                     let cbytes: u64 = frag.container_width_bits / 8u64;
@@ -740,7 +769,8 @@ machine decode_single_scalar_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `materialization::decode_scalar_layout` for a single scalar schema.
@@ -752,10 +782,10 @@ public machine decode_scalar_field(
     byte_order: u8,
     source: @[u8]
 ) -> ScalarDecodeResult {
-    transition (source.length < layout_byte_len) {
+    let outcome: ScalarDecodeResult = match (source.length < layout_byte_len) {
         true -> ScalarDecodeResult { status: MAT_ERR_BUFFER_TOO_SHORT, value: 0u64 },
         false -> {
-            transition (schema.width_bits == 0u64 || schema.width_bits > 64u64 || entry_count > entries.length || byte_order > |fw|::BYTE_ORDER_BIG) {
+            match (schema.width_bits == 0u64 || schema.width_bits > 64u64 || entry_count > entries.length || byte_order > |fw|::BYTE_ORDER_BIG) {
                 true -> ScalarDecodeResult { status: MAT_ERR_INVALID_SHAPE, value: 0u64 },
                 false ->
                     decode_single_scalar_loop(
@@ -773,5 +803,6 @@ public machine decode_scalar_field(
                     )
             }
         }
-    }
+    };
+    outcome
 }

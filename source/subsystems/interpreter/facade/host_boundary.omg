@@ -153,7 +153,7 @@ public machine require_containable(
     let no_native_access: bool8 = !request.has_native_provider && request.native_services == DELEGATION_UNPROVIDED && request.program_launch == DELEGATION_UNPROVIDED;
     let confined_fs: bool8 = request.filesystem == DELEGATION_UNPROVIDED || request.filesystem == FILESYSTEM_STANDARD_STREAMS_ONLY || request.filesystem == FILESYSTEM_MAPPED;
     let bounded_resources: bool8 = request.has_output_limits && request.output_limit_bytes > 0u64 && request.work_budget > 0u64;
-    match artifact_matches && no_native_access && confined_fs && bounded_resources {
+    transition artifact_matches && no_native_access && confined_fs && bounded_resources {
         true -> RUNTIME_ERR_OK,
         false -> RUNTIME_ERR_CONTAINMENT_VIOLATED
     }
@@ -165,7 +165,7 @@ public machine require_containable(
 public machine hosted_terminal_program_prepare(
     request: @TerminalRuntimeRequest
 ) -> HostedTerminalProgram {
-    match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+    let outcome: HostedTerminalProgram = match request.timeout_ms > MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
         true -> empty_hosted_program(RUNTIME_ERR_CONTAINMENT_VIOLATED),
         false -> {
             let effective_timeout: u64 = match request.timeout_ms == 0u64 {
@@ -229,14 +229,15 @@ public machine hosted_terminal_program_prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine hosted_program_admit_runtime_supplies(
     hosted: @HostedTerminalProgram,
     streaming_mode: bool8
 ) -> AdmittedRuntimeSupplies {
-    match hosted.error_code != RUNTIME_ERR_OK {
+    transition hosted.error_code != RUNTIME_ERR_OK {
         true ->
             AdmittedRuntimeSupplies {
                 error_code: hosted.error_code,
@@ -264,8 +265,9 @@ machine run_sliced_execution_loop(
 ) -> u64
     requires remaining_slices <= 64u64
     requires slices_completed <= 64u64
-    terminates by remaining_slices {
-    match remaining_slices == 0u64 || slices_completed >= 64u64 || session.status != |interp|::STATUS_RUNNING {
+    terminates by remaining_slices
+{
+    let outcome: u64 = match remaining_slices == 0u64 || slices_completed >= 64u64 || session.status != |interp|::STATUS_RUNNING {
         true -> slices_completed,
         false -> {
             let step_outcome: |interp|::TerminalExecutionStepOutcome = |interp|::terminal_execution_step_quantum(session, quantum_steps);
@@ -274,7 +276,8 @@ machine run_sliced_execution_loop(
                 false -> run_sliced_execution_loop(session, quantum_steps, remaining_slices - 1u64, slices_completed + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine execute_installed_core(
@@ -282,7 +285,7 @@ machine execute_installed_core(
     supplies: @AdmittedRuntimeSupplies,
     quantum_steps: u64
 ) -> TerminalRuntimeObservation {
-    match quantum_steps == 0u64 {
+    let outcome: TerminalRuntimeObservation = match quantum_steps == 0u64 {
         true ->
             TerminalRuntimeObservation {
                 error_code: RUNTIME_ERR_INVALID_QUANTUM,
@@ -312,7 +315,8 @@ machine execute_installed_core(
                 streamed_output: supplies.streaming_mode
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host::execute_sliced`.
@@ -321,7 +325,7 @@ public machine execute_sliced(
     quantum_steps: u64
 ) -> TerminalRuntimeObservation {
     let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
-    match hosted.error_code != RUNTIME_ERR_OK {
+    let outcome: TerminalRuntimeObservation = match hosted.error_code != RUNTIME_ERR_OK {
         true ->
             TerminalRuntimeObservation {
                 error_code: hosted.error_code,
@@ -346,7 +350,8 @@ public machine execute_sliced(
                 false -> execute_installed_core(@hosted, @supplies, quantum_steps)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host::execute`.
@@ -361,7 +366,7 @@ public machine execute_streaming(
     request: @TerminalRuntimeRequest
 ) -> TerminalRuntimeObservation {
     let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
-    match hosted.error_code != RUNTIME_ERR_OK {
+    let outcome: TerminalRuntimeObservation = match hosted.error_code != RUNTIME_ERR_OK {
         true ->
             TerminalRuntimeObservation {
                 error_code: hosted.error_code,
@@ -386,7 +391,8 @@ public machine execute_streaming(
                 false -> execute_installed_core(@hosted, @supplies, MAX_QUANTUM_STEPS)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data EmbeddedHostedExecutionOutcome [copy] {
@@ -422,7 +428,7 @@ public machine execute_embedded_hosted_request(
     structural_request: @|memrec|::StructuralStorageAndMutateRequest
 ) -> EmbeddedHostedExecutionOutcome {
     let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
-    match hosted.error_code != RUNTIME_ERR_OK {
+    let outcome: EmbeddedHostedExecutionOutcome = match hosted.error_code != RUNTIME_ERR_OK {
         true ->
             EmbeddedHostedExecutionOutcome {
                 error_code: hosted.error_code,
@@ -545,7 +551,8 @@ public machine execute_embedded_hosted_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data HostSubsystemsReadinessOutcome [copy] {

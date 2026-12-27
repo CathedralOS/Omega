@@ -68,7 +68,7 @@ public machine dominates(
     left: u64,
     right: u64
 ) -> bool8 {
-    match left < block_count && right < block_count && block_count <= 4294967295u64 {
+    let outcome: bool8 = match left < block_count && right < block_count && block_count <= 4294967295u64 {
         false -> false,
         true -> {
             let index: u64 = left * block_count + right;
@@ -77,7 +77,8 @@ public machine dominates(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine position_before(
@@ -88,7 +89,7 @@ public machine position_before(
     later_blk: u64,
     later_ord: u64
 ) -> bool8 {
-    match earlier_blk == later_blk {
+    transition earlier_blk == later_blk {
         true -> earlier_ord < later_ord,
         false -> dominates(dom_matrix, block_count, earlier_blk, later_blk)
     }
@@ -106,8 +107,9 @@ machine stays_moved_ops_loop(
     defined: bool8
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         false -> defined,
         true -> {
             let operation: OpEventRow = ops[index];
@@ -137,7 +139,8 @@ machine stays_moved_ops_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine stays_moved(
@@ -149,7 +152,7 @@ public machine stays_moved(
     first_blk: u64,
     first_ord: u64
 ) -> bool8 {
-    match terminator_borrows_root {
+    let outcome: bool8 = match terminator_borrows_root {
         true -> false,
         false ->
             match def_info.kind {
@@ -162,7 +165,8 @@ public machine stays_moved(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine path_is_prefix_loop(
@@ -177,15 +181,17 @@ machine path_is_prefix_loop(
         && byte_length <= paths.length - a_start
         && b_start <= paths.length
         && byte_length <= paths.length - b_start
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match paths[a_start + index] == paths[b_start + index] {
                 false -> false,
                 true -> path_is_prefix_loop(paths, a_start, b_start, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine paths_prefix_overlap(
@@ -199,7 +205,7 @@ public machine paths_prefix_overlap(
         true -> a_len,
         false -> b_len
     };
-    match a_start <= paths.length && min_len <= paths.length - a_start && b_start <= paths.length && min_len <= paths.length - b_start {
+    transition a_start <= paths.length && min_len <= paths.length - a_start && b_start <= paths.length && min_len <= paths.length - b_start {
         false -> false,
         true -> path_is_prefix_loop(paths, a_start, b_start, min_len, 0u64)
     }
@@ -217,8 +223,9 @@ machine find_earlier_move_loop(
     first_idx: u64
 ) -> bool8
     requires first_idx <= moves.length
-    terminates by moves.length - first_idx {
-    match first_idx < moves.length {
+    terminates by moves.length - first_idx
+{
+    let outcome: bool8 = match first_idx < moves.length {
         false -> false,
         true -> {
             let first: MoveRow = moves[first_idx];
@@ -242,7 +249,8 @@ machine find_earlier_move_loop(
                 false -> find_earlier_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later, first_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_second_move_loop(
@@ -256,8 +264,9 @@ machine find_second_move_loop(
     later_idx: u64
 ) -> SecondMoveResult
     requires later_idx <= moves.length
-    terminates by moves.length - later_idx {
-    match later_idx < moves.length {
+    terminates by moves.length - later_idx
+{
+    let outcome: SecondMoveResult = match later_idx < moves.length {
         false -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
         true -> {
             let later: MoveRow = moves[later_idx];
@@ -270,7 +279,8 @@ machine find_second_move_loop(
                 false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, later_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_second_transferred_move(
@@ -282,7 +292,7 @@ public machine find_second_transferred_move(
     moves: @[MoveRow],
     paths: @[u64]
 ) -> SecondMoveResult {
-    match moves.length < 2u64 {
+    transition moves.length < 2u64 {
         true -> SecondMoveResult { found: false, operation_id: 0u64, root_place: 0u64 },
         false -> find_second_move_loop(dom_matrix, block_count, def_info, ops, terminator_borrows_root, moves, paths, 0u64)
     }
@@ -297,14 +307,15 @@ machine fill_u64_loop(
     value: u64
 )
     requires index <= limit && limit <= buffer.length
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index < limit {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_u64_loop(buffer, index + 1u64, limit, value)
         }
-    }
+    };
 }
 
 data UnionSuccsResult [copy] {
@@ -326,8 +337,9 @@ machine union_succs_loop(
     accumulator: u64
 ) -> UnionSuccsResult
     requires index <= end && end <= succs.length && block_count <= live.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: UnionSuccsResult = match index < end {
         false -> UnionSuccsResult { mask: accumulator, ok: true },
         true -> {
             let target: u64 = succs[index];
@@ -336,7 +348,8 @@ machine union_succs_loop(
                 true -> union_succs_loop(succs, index + 1u64, end, live, block_count, accumulator | live[target])
             }
         }
-    }
+    };
+    outcome
 }
 
 machine liveness_sweep_loop(
@@ -347,8 +360,9 @@ machine liveness_sweep_loop(
     changed: bool8
 ) -> SweepStepResult
     requires index <= transfers.length && transfers.length == live.length
-    terminates by transfers.length - index {
-    match index < transfers.length {
+    terminates by transfers.length - index
+{
+    let outcome: SweepStepResult = match index < transfers.length {
         false -> SweepStepResult { changed: changed, ok: true },
         true -> {
             let tr: BlockTransferRow = transfers[index];
@@ -375,7 +389,8 @@ machine liveness_sweep_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine liveness_fixpoint_loop(
@@ -387,8 +402,9 @@ machine liveness_fixpoint_loop(
 ) -> bool8
     requires transfers.length == live.length
     requires steps <= max_steps
-    terminates by max_steps - steps {
-    transition steps < max_steps {
+    terminates by max_steps - steps
+{
+    let outcome: bool8 = match steps < max_steps {
         false -> false,
         true -> {
             let step: SweepStepResult = liveness_sweep_loop(transfers, succs, live, 0u64, false);
@@ -401,7 +417,8 @@ machine liveness_fixpoint_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine live_entries_fixpoint(
@@ -411,7 +428,7 @@ public machine live_entries_fixpoint(
     fuel: u64
 ) -> bool8 {
     let live_len: u64 = live_out.length;
-    match transfers.length == live_len {
+    let outcome: bool8 = match transfers.length == live_len {
         false -> {
             fill_u64_loop(live_out, 0u64, live_len, U64_MAX);
             false
@@ -427,7 +444,8 @@ public machine live_entries_fixpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_last_use_binary(
@@ -437,8 +455,9 @@ machine find_last_use_binary(
     byte_length: u64
 ) -> u64
     requires lo <= last_uses.length && byte_length <= last_uses.length - lo
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> last_uses.length,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -457,7 +476,8 @@ machine find_last_use_binary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine borrowed_address_is_live(
@@ -466,7 +486,7 @@ public machine borrowed_address_is_live(
     place_id: u64,
     at_ordinal: u64
 ) -> u64 {
-    match at_ordinal > block_end {
+    let outcome: u64 = match at_ordinal > block_end {
         true -> LIVE_INVALID,
         false -> {
             let entry_index: u64 = find_last_use_binary(last_uses, place_id, 0u64, last_uses.length);
@@ -475,7 +495,8 @@ public machine borrowed_address_is_live(
                 false -> LIVE_FALSE
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 Omega mirror of Rust's CSR predecessor worklist backward liveness solver
@@ -497,8 +518,9 @@ machine seed_liveness_worklist_loop(
     requires block_count <= queued.length
     requires block_count <= worklist.length
     requires block_index <= block_count
-    terminates by block_count - block_index {
-    transition block_index >= block_count {
+    terminates by block_count - block_index
+{
+    match block_index >= block_count {
         true -> {},
         false -> {
             live_out[block_index] = 0u64;
@@ -507,7 +529,7 @@ machine seed_liveness_worklist_loop(
             worklist[block_index] = block_index;
             seed_liveness_worklist_loop(block_count, live_out, queued, worklist, block_index + 1u64)
         }
-    }
+    };
 }
 
 machine enqueue_predecessors_loop(
@@ -525,18 +547,19 @@ machine enqueue_predecessors_loop(
     requires edge_end <= incoming_slots.length
     requires worklist_length <= worklist.length
     ensures result.length <= worklist.length
-    terminates by edge_end - edge_cursor {
-    transition edge_cursor >= edge_end {
+    terminates by edge_end - edge_cursor
+{
+    let outcome: EnqueuePredsResult = match edge_cursor >= edge_end {
         true -> EnqueuePredsResult { length: worklist_length, ok: true },
         false -> {
             let predecessor_block: u64 = incoming_slots[edge_cursor];
-            transition predecessor_block < block_count && predecessor_block < queued.length {
+            match predecessor_block < block_count && predecessor_block < queued.length {
                 false -> EnqueuePredsResult { length: worklist_length, ok: false },
                 true -> {
-                    transition queued[predecessor_block] {
+                    match queued[predecessor_block] {
                         true -> enqueue_predecessors_loop(incoming_slots, block_count, edge_cursor + 1u64, edge_end, queued, worklist, worklist_length),
                         false -> {
-                            transition worklist_length < worklist.length {
+                            match worklist_length < worklist.length {
                                 true -> {
                                     queued[predecessor_block] = true;
                                     worklist[worklist_length] = predecessor_block;
@@ -557,7 +580,8 @@ machine enqueue_predecessors_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine liveness_drain_step(
@@ -579,26 +603,27 @@ machine liveness_drain_step(
     requires block_count <= queued.length
     requires block_count <= worklist.length
     requires popped_length <= worklist.length
-    ensures result.length <= worklist.length {
+    ensures result.length <= worklist.length
+{
     queued[block_index] = false;
     let transfer_row: BlockTransferRow = transfers[block_index];
     let s_start: u64 = transfer_row.succ_start;
     let s_len: u64 = transfer_row.succ_len;
-    transition s_start <= succs.length && s_len <= succs.length - s_start {
+    let outcome: EnqueuePredsResult = match s_start <= succs.length && s_len <= succs.length - s_start {
         false -> EnqueuePredsResult { ok: false, length: popped_length },
         true -> {
             let su: UnionSuccsResult = union_succs_loop(succs, s_start, s_start + s_len, @live_out[..], block_count, 0u64);
-            transition !su.ok {
+            match !su.ok {
                 true -> EnqueuePredsResult { ok: false, length: popped_length },
                 false -> {
                     let before_mask: u64 = (su.mask & (transfer_row.defs_mask ^ U64_MAX)) | transfer_row.uses_mask;
-                    transition live_out[block_index] == before_mask {
+                    match live_out[block_index] == before_mask {
                         true -> EnqueuePredsResult { ok: true, length: popped_length },
                         false -> {
                             live_out[block_index] = before_mask;
                             let pred_start: u64 = incoming_offsets[block_index];
                             let pred_end: u64 = incoming_offsets[block_index + 1u64];
-                            transition pred_start <= pred_end && pred_end <= incoming_slots.length {
+                            match pred_start <= pred_end && pred_end <= incoming_slots.length {
                                 false -> EnqueuePredsResult { ok: false, length: popped_length },
                                 true -> enqueue_predecessors_loop(incoming_slots, block_count, pred_start, pred_end, queued, worklist, popped_length)
                             }
@@ -607,7 +632,8 @@ machine liveness_drain_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine liveness_worklist_drain_loop(
@@ -628,16 +654,17 @@ machine liveness_worklist_drain_loop(
     requires block_count <= queued.length
     requires block_count <= worklist.length
     requires worklist_length <= worklist.length
-    terminates by remaining_steps {
-    transition worklist_length == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match worklist_length == 0u64 {
         true -> true,
         false -> {
-            transition remaining_steps == 0u64 {
+            match remaining_steps == 0u64 {
                 true -> false,
                 false -> {
                     let popped_length: u64 = worklist_length - 1u64;
                     let block_index: u64 = worklist[popped_length];
-                    transition block_index < block_count {
+                    match block_index < block_count {
                         false -> false,
                         true -> {
                             let step: EnqueuePredsResult = liveness_drain_step(
@@ -652,7 +679,7 @@ machine liveness_worklist_drain_loop(
                                 worklist,
                                 popped_length
                             );
-                            transition !step.ok {
+                            match !step.ok {
                                 true -> false,
                                 false ->
                                     liveness_worklist_drain_loop(
@@ -673,7 +700,8 @@ machine liveness_worklist_drain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine live_entries_worklist(
@@ -691,7 +719,8 @@ public machine live_entries_worklist(
     requires block_count < incoming_offsets.length
     requires block_count <= live_out.length
     requires block_count <= queued.length
-    requires block_count <= worklist.length {
+    requires block_count <= worklist.length
+{
     seed_liveness_worklist_loop(block_count, live_out, queued, worklist, 0u64);
     let ok: bool8 = liveness_worklist_drain_loop(
         transfers,
@@ -705,13 +734,14 @@ public machine live_entries_worklist(
         block_count,
         step_budget
     );
-    match ok {
+    let outcome: bool8 = match ok {
         true -> true,
         false -> {
             fill_u64_loop(live_out, 0u64, block_count, U64_MAX);
             false
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -736,11 +766,11 @@ public machine build_move_buckets(
     next_links: @mutable [u32],
     multi_slots: @mutable [u32]
 ) -> MoveBucketsOutcome {
-    transition move_count > move_slots.length || move_count > next_links.length || move_count >= 4294967295u64 || slot_count > heads.length || slot_count > tails.length
-            || slot_count > multi_slots.length || slot_count > 4294967295u64 {
+    let outcome: MoveBucketsOutcome = match move_count > move_slots.length || move_count > next_links.length || move_count >= 4294967295u64 || slot_count > heads.length
+            || slot_count > tails.length || slot_count > multi_slots.length || slot_count > 4294967295u64 {
         true -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
         false -> {
-            transition move_count == 0u64 {
+            match move_count == 0u64 {
                 true -> MoveBucketsOutcome { ok: true, multi_count: 0u64 },
                 false -> {
                     init_empty_u32(heads, slot_count, 0u64);
@@ -749,7 +779,8 @@ public machine build_move_buckets(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_empty_u32(
         buffer: @mutable [u32],
@@ -757,14 +788,15 @@ public machine build_move_buckets(
         index: u64
     )
         requires count <= buffer.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buffer[index] = MOVE_BUCKET_EMPTY;
                 init_empty_u32(buffer, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine link_moves(
@@ -781,19 +813,20 @@ public machine build_move_buckets(
         requires move_count <= move_slots.length && move_count <= next_links.length && move_count < 4294967295u64
         requires slot_count <= heads.length && slot_count <= tails.length && slot_count <= multi_slots.length && slot_count <= 4294967295u64
         requires index <= move_count && multi_count <= slot_count
-        terminates by move_count - index {
-        transition index < move_count {
+        terminates by move_count - index
+    {
+        let outcome: MoveBucketsOutcome = match index < move_count {
             false -> MoveBucketsOutcome { ok: true, multi_count: multi_count },
             true -> {
                 let slot_u32: u32 = move_slots[index];
                 let slot: u64 = slot_u32 as u64;
-                transition slot < slot_count {
+                match slot < slot_count {
                     false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
                     true -> {
                         let node_id: u32 = index as u32;
                         next_links[index] = MOVE_BUCKET_EMPTY;
                         let head: u32 = heads[slot];
-                        transition head == MOVE_BUCKET_EMPTY {
+                        match head == MOVE_BUCKET_EMPTY {
                             true -> {
                                 heads[slot] = node_id;
                                 tails[slot] = node_id;
@@ -802,7 +835,7 @@ public machine build_move_buckets(
                             false -> {
                                 let tail: u32 = tails[slot];
                                 let tail_idx: u64 = tail as u64;
-                                transition tail_idx < move_count {
+                                match tail_idx < move_count {
                                     false -> MoveBucketsOutcome { ok: false, multi_count: 0u64 },
                                     true -> {
                                         next_links[tail_idx] = node_id;
@@ -822,7 +855,8 @@ public machine build_move_buckets(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -848,12 +882,13 @@ public machine collect_move_bucket_indices(
     ) -> u64
         requires move_count <= next_links.length && move_count <= out_indices.length
         requires written <= out_indices.length
-        terminates by budget {
-        transition cursor == MOVE_BUCKET_EMPTY || budget == 0u64 || written >= out_indices.length {
+        terminates by budget
+    {
+        let outcome: u64 = match cursor == MOVE_BUCKET_EMPTY || budget == 0u64 || written >= out_indices.length {
             true -> written,
             false -> {
                 let c_idx: u64 = cursor as u64;
-                transition c_idx < move_count {
+                match c_idx < move_count {
                     false -> written,
                     true -> {
                         out_indices[written] = cursor;
@@ -861,6 +896,7 @@ public machine collect_move_bucket_indices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

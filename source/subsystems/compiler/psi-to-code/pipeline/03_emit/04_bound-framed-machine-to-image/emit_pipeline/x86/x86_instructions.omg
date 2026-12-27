@@ -31,7 +31,7 @@ machine emit_linux_syscall(
     start: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         count > 6u64 || (process_exit && count != 1u64) -> |text|::INVALID_OFFSET,
         process_exit -> {
             let encoded: |x86_selected|::HostedExitEncoded = |x86_selected|::encode_hosted_exit_process(|targets|::target_linux_x64(), 7u8);
@@ -51,7 +51,8 @@ machine emit_linux_syscall(
             let call: u64 = |text|::append_u32_le_text(number, immediate, text_store);
             |text|::append_text_slice(@syscall[..], 2u64, call, text_store)
         }
-    }
+    };
+    outcome
 }
 
 machine encode_x86_64_instruction(
@@ -73,7 +74,7 @@ machine encode_x86_64_instruction(
     let destination: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
-    match {
+    let outcome: |text|::EncodeCursor = match {
         |machine_forms|::packed_memory(operation, inst.memory_width_bytes) ->
             match flags_dead {
                 true -> |forms|::packed_transfer(text_store, |bound_ir|::BOUND_ARCH_X86_64, inst, cursor, site),
@@ -81,7 +82,7 @@ machine encode_x86_64_instruction(
                 false -> |text|::finish_instruction(|text|::INVALID_OFFSET, cursor, site)
             },
         operation == |machine_forms|::OP_STORE_MEM -> {
-            transition lhs >= 16u8 || rhs >= 16u8 {
+            match lhs >= 16u8 || rhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -197,7 +198,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_MOV_IMM64 -> {
-            transition destination >= 16u8 {
+            match destination >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -215,7 +216,7 @@ machine encode_x86_64_instruction(
                         flags_dead && allow_xor_zero && inst.immediate_value == 0u64,
                         @mutable workspace.instruction_scratch[..]
                     );
-                    transition !enc.ok || enc.next_len > 64u64 {
+                    match !enc.ok || enc.next_len > 64u64 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -248,7 +249,7 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_COPY_I64 && destination == lhs && destination < 16u8 -> cursor,
         operation == |machine_forms|::OP_COPY_I64 -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -257,7 +258,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(lhs, destination, @mutable workspace.instruction_scratch[..]);
-                    transition !enc.ok || enc.next_len > 64u64 {
+                    match !enc.ok || enc.next_len > 64u64 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -289,7 +290,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR || operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR -> {
-            transition destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -430,7 +431,7 @@ machine encode_x86_64_instruction(
                                                 @mutable workspace.instruction_scratch[..]
                                             )
                                     };
-                                    transition !enc.ok || enc.next_len > 64u64 {
+                                    match !enc.ok || enc.next_len > 64u64 {
                                         true ->
                                             |text|::EncodeCursor {
                                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -471,7 +472,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_MUL_RI -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -608,7 +609,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_NEG -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -652,7 +653,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
-            transition {
+            match {
                 destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || destination == 4u8 || lhs == 10u8 || lhs == 11u8 || rhs == 10u8 || rhs == 11u8 || destination == 10u8 || destination == 11u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -733,7 +734,7 @@ machine encode_x86_64_instruction(
             let valid_aux: bool8 = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
                 || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES || inst.auxiliary_kind == |machine_forms|::BIT_OP_COUNT_ONES;
             let valid_width: bool8 = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
-            transition {
+            match {
                 destination >= 16u8 || lhs >= 16u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -778,7 +779,7 @@ machine encode_x86_64_instruction(
             }
         },
         |machine_forms|::is_extension(operation) -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -787,7 +788,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, inst.word_extension);
-                    transition form.bits == 0u8 || form.bits >= 64u8 {
+                    match form.bits == 0u8 || form.bits >= 64u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -833,7 +834,7 @@ machine encode_x86_64_instruction(
                 true -> 32u8,
                 false -> 64u8
             };
-            transition destination >= 16u8 || lhs >= 16u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
+            match destination >= 16u8 || lhs >= 16u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -962,7 +963,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CSEL -> {
-            transition destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount != |machine_forms|::CSEL_PLAIN {
+            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount != |machine_forms|::CSEL_PLAIN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1036,7 +1037,7 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_TEST_RR -> |x86_integer|::encode_x86_64_test_rr(text_store, inst, site, cursor, workspace),
         operation == |machine_forms|::OP_TEST_RI -> {
-            transition lhs >= 16u8 {
+            match lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1189,7 +1190,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_ZERO -> {
-            transition lhs >= 16u8 {
+            match lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1226,7 +1227,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RI -> {
-            transition lhs >= 16u8 {
+            match lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1333,7 +1334,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI || operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1619,7 +1620,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHR_S_RI -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1675,7 +1676,7 @@ machine encode_x86_64_instruction(
             encode_x86_shift_rr(text_store, operation, destination, lhs, rhs, site, cursor, workspace)
         },
         operation == |machine_forms|::OP_MAT_BOOL -> {
-            transition destination >= 16u8 {
+            match destination >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1760,7 +1761,7 @@ machine encode_x86_64_instruction(
             let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
             let linux: bool8 = import_idx < imports.count && import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
-            transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
+            match import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1786,8 +1787,7 @@ machine encode_x86_64_instruction(
                         slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
                         _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
                     };
-                    transition after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64
-                            || import_idx > 4294967295u64)) {
+                    match after_call > |text|::REL32_SPAN || (!linux && iat_slot < slot_calls.length && (call_site_offset > 4294967295u64 || import_idx > 4294967295u64)) {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1849,7 +1849,7 @@ machine encode_x86_64_instruction(
                 inst.call_target_id,
                 slots *% 8 +% (layout.shadow_bytes as u64) +% 8
             );
-            transition !recorded {
+            match !recorded {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1881,7 +1881,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_LOAD_MEM -> {
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1969,7 +1969,7 @@ machine encode_x86_64_instruction(
         },
         operation == |machine_forms|::OP_SHIFTED_ALU_RR -> {
             // x86-64 scaled-index `LEA dst, [lhs + rhs * (1 << shift)]` for aux=1 (ADD), shift in 1..=3.
-            transition destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || rhs == 4u8 {
+            match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || rhs == 4u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1977,7 +1977,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    transition inst.auxiliary_kind != 1u8 || inst.shift_amount < 1u8 || inst.shift_amount > 3u8 {
+                    match inst.auxiliary_kind != 1u8 || inst.shift_amount < 1u8 || inst.shift_amount > 3u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -2040,7 +2040,7 @@ machine encode_x86_64_instruction(
         operation == |machine_forms|::OP_MUL_ADD_SHIFTED -> {
             let add_shift: u8 = inst.auxiliary_kind;
             let final_shift: u8 = inst.shift_amount;
-            transition destination >= 16u8 || lhs >= 16u8 {
+            match destination >= 16u8 || lhs >= 16u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -2051,7 +2051,7 @@ machine encode_x86_64_instruction(
                     // Stage 02 (`strength_reduce::decompose_mul_constant`) emits
                     // `c = (1 + 2^a) * 2^b` with `a = auxiliary_kind` (`1..=3` on x86-64)
                     // and `b = shift_amount` (`0..=63`).
-                    transition add_shift < 1u8 || add_shift > 3u8 || final_shift > 63u8 {
+                    match add_shift < 1u8 || add_shift > 3u8 || final_shift > 63u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -2135,7 +2135,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_COPY_BYTES -> {
-            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+            match cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -2150,7 +2150,7 @@ machine encode_x86_64_instruction(
                         inst.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
-                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                    match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                         true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                         false ->
                             |text|::EncodeCursor {
@@ -2164,7 +2164,7 @@ machine encode_x86_64_instruction(
             }
         },
         operation == |machine_forms|::OP_ZERO_BYTES -> {
-            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+            match cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -2178,7 +2178,7 @@ machine encode_x86_64_instruction(
                         inst.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
-                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                    match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                         true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                         false ->
                             |text|::EncodeCursor {
@@ -2198,7 +2198,8 @@ machine encode_x86_64_instruction(
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             }
-    }
+    };
+    outcome
 }
 
 machine encode_x86_64_scalar_float(
@@ -2212,7 +2213,7 @@ machine encode_x86_64_scalar_float(
 ) -> |text|::EncodeCursor {
     let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
     let regs_valid: bool8 = destination < 16u8 && lhs < 16u8 && ((binary && rhs < 16u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -2270,7 +2271,7 @@ machine encode_x86_64_scalar_float(
                 sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 || sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> param_none,
                 _ -> param_invalid
             };
-            transition ifa_param == param_invalid {
+            match ifa_param == param_invalid {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -2288,7 +2289,7 @@ machine encode_x86_64_scalar_float(
                         destination,
                         @mutable text_store[cursor.text_len..]
                     );
-                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                    match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                         true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                         false ->
                             |text|::EncodeCursor {
@@ -2301,7 +2302,8 @@ machine encode_x86_64_scalar_float(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Saved-register stack slot offset for `r8..r15` inside
@@ -2309,7 +2311,7 @@ machine encode_x86_64_scalar_float(
 machine x86_bse_saved_offset(
     register: u8
 ) -> u8 {
-    match register {
+    transition register {
         11u8 -> 32u8,
         10u8 -> 40u8,
         9u8 -> 48u8,
@@ -2328,7 +2330,7 @@ machine append_x86_load_rsp_disp8(
     disp: u8,
     start: u64
 ) -> u64 {
-    transition dst_reg >= 16u8 || start > |text|::REL32_SPAN {
+    let outcome: u64 = match dst_reg >= 16u8 || start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let rex: u8 = 72u8 | (
@@ -2341,7 +2343,8 @@ machine append_x86_load_rsp_disp8(
             let seq: [u8; 5] = [rex, 139u8, modrm, 36u8, disp];
             |text|::append_text_slice(@seq[..], 5u64, start, text_store)
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_store_rsp_disp8(
@@ -2350,7 +2353,7 @@ machine append_x86_store_rsp_disp8(
     disp: u8,
     start: u64
 ) -> u64 {
-    transition src_reg >= 16u8 || start > |text|::REL32_SPAN {
+    let outcome: u64 = match src_reg >= 16u8 || start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let rex: u8 = 72u8 | (
@@ -2363,7 +2366,8 @@ machine append_x86_store_rsp_disp8(
             let seq: [u8; 5] = [rex, 137u8, modrm, 36u8, disp];
             |text|::append_text_slice(@seq[..], 5u64, start, text_store)
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_bse_stage(
@@ -2375,7 +2379,7 @@ machine append_x86_bse_stage(
     start: u64,
     ws: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    transition start > |text|::REL32_SPAN {
+    let outcome: u64 = match start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false ->
             match arg_spilled {
@@ -2395,7 +2399,8 @@ machine append_x86_bse_stage(
                     },
                 false -> append_x86_store_rsp_disp8(text_store, arg_preg, dst_disp, start)
             }
-    }
+    };
+    outcome
 }
 
 // Alias-proof x86-64 `OP_BYTE_SEQUENCE_EQUAL` emitter reusing
@@ -2419,7 +2424,7 @@ machine encode_x86_64_byte_sequence_equal(
     let rc_spilled: bool8 = right_count_arg.preg == |bound_ir|::PHYS_REG_NONE && right_count_arg.spill_slot != |bound_ir|::SPILL_SLOT_NONE && (right_count_arg.spill_slot as u64) <= spill_slot_count;
     let lc_ok: bool8 = lc_spilled || left_count_arg.preg < 16u8;
     let rc_ok: bool8 = rc_spilled || right_count_arg.preg < 16u8;
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         lhs >= 16u8 || rhs >= 16u8 || destination >= 16u8 || !lc_ok || !rc_ok ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -2484,7 +2489,8 @@ machine encode_x86_64_byte_sequence_equal(
                 false -> |text|::finish_instruction(end, cursor, site)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_shift_cl_reg(
@@ -2495,7 +2501,7 @@ machine append_x86_shift_cl_reg(
 ) -> u64
     requires ext <= 7u8 && reg < 16u8
 {
-    match text_len > |text|::REL32_SPAN {
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let rex: u8 = 72u8 | (
@@ -2508,7 +2514,8 @@ machine append_x86_shift_cl_reg(
             let seq: [u8; 3] = [rex, 211u8, modrm];
             |text|::append_text_slice(@seq[..], 3u64, text_len, text_store)
         }
-    }
+    };
+    outcome
 }
 
 machine append_x86_push_gpr(
@@ -2518,7 +2525,7 @@ machine append_x86_push_gpr(
 ) -> u64
     requires reg < 16u8
 {
-    match text_len > |text|::REL32_SPAN {
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false ->
             match reg < 8u8 {
@@ -2531,7 +2538,8 @@ machine append_x86_push_gpr(
                     |text|::append_text_slice(@seq2[..], 2u64, text_len, text_store)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_x86_load_rsp_top(
@@ -2541,7 +2549,7 @@ machine append_x86_load_rsp_top(
 ) -> u64
     requires dst < 16u8
 {
-    match text_len > |text|::REL32_SPAN {
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let rex: u8 = 72u8 | (
@@ -2554,7 +2562,8 @@ machine append_x86_load_rsp_top(
             let seq: [u8; 4] = [rex, 139u8, modrm, 36u8];
             |text|::append_text_slice(@seq[..], 4u64, text_len, text_store)
         }
-    }
+    };
+    outcome
 }
 
 // Preserves live `%rcx` and every non-destination register across x86-64 variable shifts.
@@ -2568,7 +2577,7 @@ machine encode_x86_shift_rr(
     cursor: |text|::EncodeCursor,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> |text|::EncodeCursor {
-    transition destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || destination == 4u8 || lhs == 4u8 || rhs == 4u8 {
+    let outcome: |text|::EncodeCursor = match destination >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || destination == 4u8 || lhs == 4u8 || rhs == 4u8 {
         true -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2632,5 +2641,6 @@ machine encode_x86_shift_rr(
                     }
             }
         }
-    }
+    };
+    outcome
 }

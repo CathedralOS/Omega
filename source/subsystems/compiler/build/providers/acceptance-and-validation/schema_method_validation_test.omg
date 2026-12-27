@@ -8,7 +8,8 @@ public trait BuildProviderSchemaMethodValidationTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_progress_premise_routes_and_bounds()
     satisfies BuildProviderSchemaMethodValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_routes: [|schema_method_validation|::ProgressRouteRow; 2] = [
         |schema_method_validation|::ProgressRouteRow {
             route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
@@ -65,7 +67,8 @@ public machine test_progress_premise_routes_and_bounds()
 
 public machine test_entry_and_result_claim_custody_and_order()
     satisfies BuildProviderSchemaMethodValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordered_entry_claims: [|schema_method_validation|::EntryClaimRow; 2] = [
         |schema_method_validation|::EntryClaimRow {
             parameter_index: 0u64,
@@ -102,7 +105,8 @@ public machine test_entry_and_result_claim_custody_and_order()
 
 public machine test_calling_application_agreement_and_zero_commitment_scan()
     satisfies BuildProviderSchemaMethodValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy_one: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
         requirement_identity: 100u64,
         abi_key: 55u64,
@@ -142,7 +146,8 @@ public machine test_calling_application_agreement_and_zero_commitment_scan()
 
 public machine test_plan_header_row_bindings_and_coverage()
     satisfies BuildProviderSchemaMethodValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Plan header and service_reach validation.
     let good_header: |schema_method_validation|::PlanHeaderCheck = |schema_method_validation|::PlanHeaderCheck {
         has_provider_declaration: true,
@@ -289,7 +294,8 @@ public machine test_plan_header_row_bindings_and_coverage()
 
 public machine test_schema_method_validation_unbounded_slices()
     satisfies BuildProviderSchemaMethodValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 16 progress routes (> 8 cap): valid unique routes pass; duplicate at index 15 fails closed.
     mutable routes: [|schema_method_validation|::ProgressRouteRow; 16] = zero_value::<[|schema_method_validation|::ProgressRouteRow; 16]>();
     init_routes_16(@mutable routes[..], 0u64);
@@ -339,8 +345,9 @@ public machine test_schema_method_validation_unbounded_slices()
         index: u64
     )
         requires out.length >= 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index < 16u64 {
+        terminates by 16u64 - index
+    {
+        match index < 16u64 {
             true -> {
                 out[index] = |schema_method_validation|::ProgressRouteRow {
                     route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
@@ -349,7 +356,7 @@ public machine test_schema_method_validation_unbounded_slices()
                 init_routes_16(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_entry_claims_16(
@@ -357,8 +364,9 @@ public machine test_schema_method_validation_unbounded_slices()
         index: u64
     )
         requires out.length >= 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index < 16u64 {
+        terminates by 16u64 - index
+    {
+        match index < 16u64 {
             true -> {
                 out[index] = |schema_method_validation|::EntryClaimRow {
                     parameter_index: index,
@@ -369,7 +377,7 @@ public machine test_schema_method_validation_unbounded_slices()
                 init_entry_claims_16(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_result_claims_16(
@@ -377,8 +385,9 @@ public machine test_schema_method_validation_unbounded_slices()
         index: u64
     )
         requires out.length >= 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index < 16u64 {
+        terminates by 16u64 - index
+    {
+        match index < 16u64 {
             true -> {
                 out[index] = |schema_method_validation|::ResultClaimRow {
                     domain_identity: 300u64 + index,
@@ -387,7 +396,7 @@ public machine test_schema_method_validation_unbounded_slices()
                 init_result_claims_16(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_apps_16(
@@ -395,8 +404,9 @@ public machine test_schema_method_validation_unbounded_slices()
         index: u64
     )
         requires out.length >= 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index < 16u64 {
+        terminates by 16u64 - index
+    {
+        match index < 16u64 {
             true -> {
                 out[index] = |schema_method_validation|::CallingApplicationRow {
                     requirement_identity: 500u64 + index,
@@ -408,7 +418,7 @@ public machine test_schema_method_validation_unbounded_slices()
                 init_apps_16(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_methods_72(
@@ -417,8 +427,9 @@ public machine test_schema_method_validation_unbounded_slices()
         index: u64
     )
         requires methods.length >= 72u64 && rows.length >= 71u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             true -> {
                 methods[index] = |schema_method_validation|::SchemaMethodSlot {
                     requirement_identity: 1000u64 + index,
@@ -438,6 +449,6 @@ public machine test_schema_method_validation_unbounded_slices()
                 init_methods_72(methods, rows, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

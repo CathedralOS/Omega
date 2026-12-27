@@ -18,7 +18,7 @@ public machine check_conversions()
     let low_value: i16 = low as - |policy|::Saturating;
     let positive: i16 = within32 as - |policy|::Trapping;
     let negative: i16 = within64 as - |policy|::Trapping;
-    match high_value == 32767i16 && low_value == -32768i16 && positive == 23i16 && negative == -23i16 {
+    transition high_value == 32767i16 && low_value == -32768i16 && positive == 23i16 && negative == -23i16 {
         true -> {},
         false -> {
             crash Trap;

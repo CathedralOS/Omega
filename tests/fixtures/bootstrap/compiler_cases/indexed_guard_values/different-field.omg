@@ -5,5 +5,5 @@ data Table {map:[u32;4];other:[u32;4];values:[u8;3];}
         machine main()->u8 {
             mutable table:Table;
             table.map[1]=2;table.values[2]=42;
-            match found(@table,1,0) {true->42,_->7}
+            let outcome: u8 = match found(@table,1,0) {true->42,_->7}; outcome
         }

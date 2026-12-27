@@ -23,15 +23,16 @@ machine shown_operand(
     table: @|values|::ExpressionTable,
     value: |spans|::PageHandle
 ) -> |spans|::PageHandle
-    terminates by value.arena_index {
+    terminates by value.arena_index
+{
     let index: u64 = value.arena_index as u64;
-    transition index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: |spans|::PageHandle = match index > 0 && index <= table.count && index <= table.nodes.length {
         false -> |spans|::PageHandle { .. },
         true -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
-            transition node {
+            match node {
                 |values|::ExpressionNode::Unary { expression } -> {
-                    transition expression.operand.arena_index < value.arena_index {
+                    match expression.operand.arena_index < value.arena_index {
                         true -> shown_operand(table, expression.operand),
                         false -> |spans|::PageHandle { .. }
                     }
@@ -39,7 +40,8 @@ machine shown_operand(
                 _ -> value
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine initializer_shown_type(
@@ -51,14 +53,14 @@ public machine initializer_shown_type(
 ) -> Result {
     let shown: |spans|::PageHandle = shown_operand(@tables.expressions, value);
     let index: u64 = shown.arena_index as u64;
-    transition first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+    let outcome: Result = match first < index && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> Result::Incomplete,
         true -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, index - 1);
-            transition node {
+            match node {
                 |values|::ExpressionNode::Cast { slot } -> {
                     let expression: |values|::TableCastExpression = |values|::cast_at(@tables.expressions, slot);
-                    transition expression.semantic_domain.name.path.count == 0 {
+                    match expression.semantic_domain.name.path.count == 0 {
                         true -> Result::Parsed { value: expression.target_type },
                         false -> needs_typing()
                     }
@@ -67,7 +69,7 @@ public machine initializer_shown_type(
                 |values|::ExpressionNode::Integer { slot } -> {
                     let entry: |values|::TableIntegerExpression = |values|::integer_at(@tables.expressions, slot);
                     let end: u64 = entry.spelling_end;
-                    transition {
+                    match {
                         !entry.value.has_landing -> Result::Anonymous,
                         entry.digits.end < end && end <= source.length ->
                             named(@mutable tables.type_references, value.generation, region, @source[entry.digits.end as u64..end]),
@@ -76,7 +78,7 @@ public machine initializer_shown_type(
                 },
                 |values|::ExpressionNode::Float { slot } -> {
                     let spelling: |floats|::FloatSpelling = |values|::float_at(@tables.expressions, slot);
-                    transition |floats|::landing(@spelling, @tables.text, source) {
+                    match |floats|::landing(@spelling, @tables.text, source) {
                         |floats|::FloatLanding::Invalid -> Result::Incomplete,
                         |floats|::FloatLanding::Anonymous -> Result::Anonymous,
                         |floats|::FloatLanding::F32 -> named(@mutable tables.type_references, value.generation, region, "f32"),
@@ -84,7 +86,7 @@ public machine initializer_shown_type(
                     }
                 },
                 |values|::ExpressionNode::Binary { .. } -> {
-                    transition wholly_anonymous(source, tables, first, index) {
+                    match wholly_anonymous(source, tables, first, index) {
                         true -> Result::Anonymous,
                         false -> needs_typing()
                     }
@@ -92,7 +94,8 @@ public machine initializer_shown_type(
                 _ -> needs_typing()
             }
         }
-    }
+    };
+    outcome
 }
 
 // The expression cursor appends the initializer in postorder and
@@ -105,8 +108,9 @@ machine wholly_anonymous(
     end: u64
 ) -> bool8
     requires index <= end && end <= tables.expressions.nodes.length
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index == end {
         true -> true,
         false -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(@tables.expressions, index);
@@ -123,12 +127,13 @@ machine wholly_anonymous(
                 |values|::ExpressionNode::Binary { .. } -> true,
                 _ -> false
             };
-            transition anonymous {
+            match anonymous {
                 false -> false,
                 true -> wholly_anonymous(source, tables, index + 1, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine named(
@@ -139,7 +144,7 @@ machine named(
 ) -> Result {
     let slot: u64 = table.count;
     let first: u64 = table.used;
-    transition slot < table.nodes.length && first < table.names.length {
+    let outcome: Result = match slot < table.nodes.length && first < table.names.length {
         false -> Result::Incomplete,
         true -> {
             let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -147,7 +152,7 @@ machine named(
                 span: |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 }
             };
             let member: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.generated_names, text, location);
-            transition member.kind == |ids|::IDENT_KIND_OWNED {
+            match member.kind == |ids|::IDENT_KIND_OWNED {
                 false -> Result::Incomplete,
                 true -> {
                     |types|::tref_names_set(table, first, member);
@@ -162,5 +167,6 @@ machine named(
                 }
             }
         }
-    }
+    };
+    outcome
 }

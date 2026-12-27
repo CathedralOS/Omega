@@ -81,7 +81,7 @@ public data DirentWriteResult [copy] {
 public machine darwin_errno(
     errno: i64
 ) -> i32 {
-    match errno {
+    let outcome: i32 = match errno {
         11i64 -> 35i32,
         35i64 -> 11i32,
         36i64 -> 63i32,
@@ -92,14 +92,15 @@ public machine darwin_errno(
                 true -> errno as i32,
                 false -> 22i32
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::darwin_at_fd`.
 public machine darwin_at_fd(
     fd: i32
 ) -> i32 {
-    match fd == -2i32 {
+    transition fd == -2i32 {
         true -> LINUX_AT_FDCWD,
         false -> fd
     }
@@ -173,7 +174,7 @@ public machine darwin_at_flags(
 public machine stat_record_size(
     abi: u8
 ) -> u64 {
-    match abi {
+    transition abi {
         0u8 -> 144u64,
         1u8 -> 128u64,
         2u8 -> 144u64,
@@ -187,8 +188,9 @@ machine zero_bytes(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition {
+    terminates by buffer.length - index
+{
+    match {
         index >= count || index >= buffer.length -> {},
         count - index >= 8u64 && buffer.length - index >= 8u64 -> {
             |byte_obs|::store_u64_le(buffer, index, 0u64);
@@ -202,7 +204,7 @@ machine zero_bytes(
             buffer[index] = 0u8;
             zero_bytes(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_bytes_loop(
@@ -211,8 +213,9 @@ machine copy_bytes_loop(
     index: u64
 )
     requires index <= source.length
-    terminates by source.length - index {
-    transition {
+    terminates by source.length - index
+{
+    match {
         index >= source.length || index >= destination.length -> {},
         source.length - index >= 8u64 && destination.length - index >= 8u64 -> {
             |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
@@ -226,7 +229,7 @@ machine copy_bytes_loop(
             destination[index] = source[index];
             copy_bytes_loop(destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine put_slice_at(
@@ -235,15 +238,15 @@ machine put_slice_at(
     source: @[u8],
     _idx: u64
 ) {
-    transition source.length <= buffer.length {
+    match source.length <= buffer.length {
         false -> {},
         true -> {
-            transition offset <= buffer.length - source.length {
+            match offset <= buffer.length - source.length {
                 false -> {},
                 true -> copy_bytes_loop(@mutable buffer[offset..offset + source.length], source, 0u64)
             }
         }
-    }
+    };
 }
 
 machine put_u16(
@@ -289,7 +292,7 @@ public machine encode_stat_record(
     buffer: @mutable [u8]
 ) -> i64 {
     let needed: u64 = stat_record_size(abi);
-    transition needed == 0u64 || buffer.length < needed {
+    let outcome: i64 = match needed == 0u64 || buffer.length < needed {
         true -> EINVAL,
         false -> {
             zero_bytes(buffer, needed, 0u64);
@@ -350,7 +353,8 @@ public machine encode_stat_record(
             };
             0i64
         }
-    }
+    };
+    outcome
 }
 
 machine align_up_8(
@@ -367,15 +371,17 @@ machine dirent_name_has_forbidden_byte(
     index: u64
 ) -> bool8
     requires index <= name.length
-    terminates by name.length - index {
-    transition index < name.length {
+    terminates by name.length - index
+{
+    let outcome: bool8 = match index < name.length {
         false -> false,
         true ->
             match name[index] == 0u8 || name[index] == 47u8 {
                 true -> true,
                 false -> dirent_name_has_forbidden_byte(name, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Encodes one `linux_dirent64` entry at offset 0 of `buf`, mirroring `metadata.rs::getdents64`.
@@ -386,14 +392,14 @@ public machine encode_linux_dirent64(
     name: @[u8],
     buffer: @mutable [u8]
 ) -> DirentWriteResult {
-    transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
+    let outcome: DirentWriteResult = match name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
         false -> {
-            transition name.length > NAME_MAX {
+            match name.length > NAME_MAX {
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
                     let rec_len: u64 = align_up_8(20u64 + name.length);
-                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
+                    match rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
                             zero_bytes(buffer, rec_len, 0u64);
@@ -408,7 +414,8 @@ public machine encode_linux_dirent64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes one Darwin 64-bit `struct dirent` entry at offset 0 of `buf`,
@@ -420,14 +427,14 @@ public machine encode_darwin_dirent64(
     name: @[u8],
     buffer: @mutable [u8]
 ) -> DirentWriteResult {
-    transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
+    let outcome: DirentWriteResult = match name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
         false -> {
-            transition name.length > NAME_MAX {
+            match name.length > NAME_MAX {
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
                     let rec_len: u64 = align_up_8(22u64 + name.length);
-                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
+                    match rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
                             zero_bytes(buffer, rec_len, 0u64);
@@ -443,7 +450,8 @@ public machine encode_darwin_dirent64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_slashes(
@@ -451,16 +459,18 @@ machine skip_slashes(
     index: u64
 ) -> u64
     requires index <= input.length
-    terminates by input.length - index {
-    transition index < input.length {
+    terminates by input.length - index
+{
+    let outcome: u64 = match index < input.length {
         false -> index,
         true -> {
-            transition input[index] == 47u8 {
+            match input[index] == 47u8 {
                 true -> skip_slashes(input, index + 1u64),
                 false -> index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_component_end(
@@ -468,16 +478,18 @@ machine scan_component_end(
     index: u64
 ) -> u64
     requires index <= input.length
-    terminates by input.length - index {
-    transition index < input.length {
+    terminates by input.length - index
+{
+    let outcome: u64 = match index < input.length {
         false -> index,
         true -> {
-            transition input[index] == 47u8 {
+            match input[index] == 47u8 {
                 true -> index,
                 false -> scan_component_end(input, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data AppendStepResult [copy] {
@@ -496,18 +508,18 @@ machine append_norm_component(
     comp_starts: @mutable [u64],
     depth: u64
 ) -> AppendStepResult {
-    transition clen <= 255u64 {
+    let outcome: AppendStepResult = match clen <= 255u64 {
         false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
         true -> {
-            transition out_len < 4096u64 {
+            match out_len < 4096u64 {
                 false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                 true -> {
-                    transition depth < 4096u64 {
+                    match depth < 4096u64 {
                         false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                         true -> {
                             let need: u64 = clen + 1u64;
                             let next_len: u64 = out_len + need;
-                            transition next_len < 4096u64 && next_len <= out.length && depth < comp_starts.length && start <= end && end <= input.length {
+                            match next_len < 4096u64 && next_len <= out.length && depth < comp_starts.length && start <= end && end <= input.length {
                                 false -> AppendStepResult { ok: false, next_len: 0u64, next_depth: 0u64 },
                                 true -> {
                                     comp_starts[depth] = out_len;
@@ -521,7 +533,8 @@ machine append_norm_component(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine norm_loop(
@@ -533,13 +546,14 @@ machine norm_loop(
     depth: u64
 ) -> PathNormResult
     requires index <= input.length
-    terminates by input.length - index {
+    terminates by input.length - index
+{
     let start: u64 = skip_slashes(input, index);
-    transition start >= input.length {
+    let outcome: PathNormResult = match start >= input.length {
         true -> {
-            transition out_len == 0u64 {
+            match out_len == 0u64 {
                 true -> {
-                    transition out.length == 0u64 {
+                    match out.length == 0u64 {
                         true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                         false -> {
                             out[0u64] = 47u8;
@@ -552,21 +566,21 @@ machine norm_loop(
         },
         false -> {
             let end: u64 = scan_component_end(input, start);
-            transition end <= input.length && start <= end {
+            match end <= input.length && start <= end {
                 false -> PathNormResult { errno: EINVAL, out_len: 0u64 },
                 true -> {
                     let clen: u64 = end - start;
-                    transition clen <= 255u64 && input.length - end < input.length - index {
+                    match clen <= 255u64 && input.length - end < input.length - index {
                         false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                         true -> {
                             let is_dot: bool8 = clen == 1u64 && input[start] == 46u8;
-                            transition is_dot {
+                            match is_dot {
                                 true -> norm_loop(input, end, out, out_len, comp_starts, depth),
                                 false -> {
                                     let is_dotdot: bool8 = clen == 2u64 && start + 1u64 < input.length && input[start] == 46u8 && input[start + 1u64] == 46u8;
-                                    transition is_dotdot {
+                                    match is_dotdot {
                                         true -> {
-                                            transition depth == 0u64 {
+                                            match depth == 0u64 {
                                                 true -> norm_loop(input, end, out, out_len, comp_starts, 0u64),
                                                 false -> {
                                                     let prev_depth: u64 = depth - 1u64;
@@ -580,7 +594,7 @@ machine norm_loop(
                                         },
                                         false -> {
                                             let appended: AppendStepResult = append_norm_component(input, start, end, clen, out, out_len, comp_starts, depth);
-                                            transition appended.ok {
+                                            match appended.ok {
                                                 false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                                                 true -> norm_loop(input, end, out, appended.next_len, comp_starts, appended.next_depth)
                                             }
@@ -593,7 +607,8 @@ machine norm_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_contains_nul_loop(
@@ -601,15 +616,17 @@ machine path_contains_nul_loop(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition index < input.length {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match index < input.length {
         false -> false,
         true ->
             match input[index] == 0u8 {
                 true -> true,
                 false -> path_contains_nul_loop(input, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Single-buffer zero-allocation lexical path canonicalization from `/`,
@@ -619,18 +636,19 @@ public machine canonicalize_lexical_path(
     out: @mutable [u8],
     comp_starts: @mutable [u64]
 ) -> PathNormResult {
-    transition input.length == 0u64 {
+    let outcome: PathNormResult = match input.length == 0u64 {
         true -> PathNormResult { errno: ENOENT, out_len: 0u64 },
         false -> {
-            transition path_contains_nul_loop(input, 0u64) {
+            match path_contains_nul_loop(input, 0u64) {
                 true -> PathNormResult { errno: EINVAL, out_len: 0u64 },
                 false -> {
-                    transition input.length >= PATH_MAX {
+                    match input.length >= PATH_MAX {
                         true -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                         false -> norm_loop(input, 0u64, out, 0u64, comp_starts, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

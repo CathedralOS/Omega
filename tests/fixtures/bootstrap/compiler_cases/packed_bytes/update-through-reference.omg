@@ -17,7 +17,7 @@ machine main(
     a[15] = 12;
     b[15] = 30;
     sum(@mutable c, @a, @b);
-    match c[0] == 255 && c[15] == 12 {
+    transition c[0] == 255 && c[15] == 12 {
         true -> 42,
         _ -> 8
     }

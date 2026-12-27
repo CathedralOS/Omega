@@ -45,7 +45,7 @@ public data ReadSliceLenRes [copy] {
 public machine is_unicode_scalar(
     code_point: u32
 ) -> bool8 {
-    match code_point > 0x10_FFFFu32 {
+    transition code_point > 0x10_FFFFu32 {
         true -> false,
         false -> code_point < 0xD800u32 || code_point > 0xDFFFu32
     }
@@ -56,10 +56,11 @@ public machine rw_write_char(
     buffer: @mutable [u8],
     code_point: u32
 ) -> |lim|::RecordStatus {
-    match is_unicode_scalar(code_point) {
+    let outcome: |lim|::RecordStatus = match is_unicode_scalar(code_point) {
         false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, writer.pos),
         true -> |wr|::rw_write_u32(writer, buffer, code_point)
-    }
+    };
+    outcome
 }
 
 public machine rr_read_char(
@@ -67,7 +68,7 @@ public machine rr_read_char(
     bytes: @[u8]
 ) -> |rd|::ReadU32Res {
     let outcome: |rd|::ReadU32Res = |rd|::rr_read_u32(reader, bytes);
-    match outcome.status.code == |lim|::REC_OK {
+    let selected_outcome: |rd|::ReadU32Res = match outcome.status.code == |lim|::REC_OK {
         false -> outcome,
         true ->
             match is_unicode_scalar(outcome.value) {
@@ -77,7 +78,8 @@ public machine rr_read_char(
                         value: 0u32
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Depth-framed `Option<u64>` codec matching `impl<T: Record> Record for Option<T>`.
@@ -88,7 +90,7 @@ public machine rw_write_option_u64(
     value: u64
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let needed: u64 = match some {
@@ -117,7 +119,8 @@ public machine rw_write_option_u64(
             |wr|::rw_leave_record(writer);
             final_status
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_option_u64(
@@ -125,7 +128,7 @@ public machine rr_read_option_u64(
     bytes: @[u8]
 ) -> ReadOptionU64Res {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(reader);
-    match enter.code == |lim|::REC_OK {
+    let outcome: ReadOptionU64Res = match enter.code == |lim|::REC_OK {
         false -> ReadOptionU64Res { status: enter, some: false, value: 0u64 },
         true -> {
             let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(reader, bytes);
@@ -155,7 +158,8 @@ public machine rr_read_option_u64(
             |rd|::rr_leave_record(reader);
             out
         }
-    }
+    };
+    outcome
 }
 
 // Depth-framed `Result<u64, u32>` codec matching `impl<T: Record, E: Record> Record for Result<T, E>`.
@@ -167,7 +171,7 @@ public machine rw_write_result_u64_u32(
     err_value: u32
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let needed: u64 = match is_ok {
@@ -196,7 +200,8 @@ public machine rw_write_result_u64_u32(
             |wr|::rw_leave_record(writer);
             final_status
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_result_u64_u32(
@@ -204,7 +209,7 @@ public machine rr_read_result_u64_u32(
     bytes: @[u8]
 ) -> ReadResultU64U32Res {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(reader);
-    match enter.code == |lim|::REC_OK {
+    let outcome: ReadResultU64U32Res = match enter.code == |lim|::REC_OK {
         false -> ReadResultU64U32Res { status: enter, is_ok: false, ok_value: 0u64, err_value: 0u32 },
         true -> {
             let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(reader, bytes);
@@ -250,7 +255,8 @@ public machine rr_read_result_u64_u32(
             |rd|::rr_leave_record(reader);
             out
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `impl<T: Record> Record for Range<T>`.
@@ -261,7 +267,7 @@ public machine rw_write_range_u64(
     end: u64
 ) -> |lim|::RecordStatus {
     let room: |lim|::RecordStatus = |wr|::rw_check_bytes(writer, buffer.length, 16u64);
-    match room.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match room.code == |lim|::REC_OK {
         false -> room,
         true -> {
             let start_status: |lim|::RecordStatus = |wr|::rw_write_u64(writer, buffer, start);
@@ -270,7 +276,8 @@ public machine rw_write_range_u64(
                 false -> start_status
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_range_u64(
@@ -278,7 +285,7 @@ public machine rr_read_range_u64(
     bytes: @[u8]
 ) -> ReadRangeU64Res {
     let slice: |rd|::ReadU64Res = |rd|::rr_read_u64(reader, bytes);
-    match slice.status.code == |lim|::REC_OK {
+    let outcome: ReadRangeU64Res = match slice.status.code == |lim|::REC_OK {
         false -> ReadRangeU64Res { status: slice.status, start: 0u64, end: 0u64 },
         true -> {
             let entry: |rd|::ReadU64Res = |rd|::rr_read_u64(reader, bytes);
@@ -287,7 +294,8 @@ public machine rr_read_range_u64(
                 false -> ReadRangeU64Res { status: entry.status, start: 0u64, end: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `impl<T: Record, const N: usize> Record for [T; N]` for fixed byte arrays.
@@ -296,7 +304,7 @@ public machine rw_write_fixed_bytes(
     buffer: @mutable [u8],
     data: @[u8]
 ) -> |lim|::RecordStatus {
-    match data.length <= writer.remaining_elements {
+    let outcome: |lim|::RecordStatus = match data.length <= writer.remaining_elements {
         false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos),
         true -> {
             let hdr_len: u64 = |wr|::rw_var_u64_len(data.length);
@@ -317,7 +325,8 @@ public machine rw_write_fixed_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_fixed_bytes(
@@ -326,7 +335,7 @@ public machine rr_read_fixed_bytes(
     expected_len: u64
 ) -> |rd|::TakeResult {
     let seq: |rd|::ReadU64Res = |rd|::rr_sequence(reader, bytes, 1u64);
-    match seq.status.code == |lim|::REC_OK {
+    let outcome: |rd|::TakeResult = match seq.status.code == |lim|::REC_OK {
         false -> |rd|::TakeResult { status: seq.status, start: 0u64, end: 0u64 },
         true ->
             match seq.value == expected_len {
@@ -337,7 +346,8 @@ public machine rr_read_fixed_bytes(
                     },
                 true -> |rd|::rr_take(reader, bytes, expected_len)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Unix `OsString`/`PathBuf` framing (`0u8` tag + depth-framed sequence + bytes).
@@ -347,7 +357,7 @@ public machine rw_write_unix_os_str(
     path_bytes: @[u8]
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let final_status: |lim|::RecordStatus = match path_bytes.length <= writer.remaining_elements {
@@ -381,7 +391,8 @@ public machine rw_write_unix_os_str(
             |wr|::rw_leave_record(writer);
             final_status
         }
-    }
+    };
+    outcome
 }
 
 public machine rr_read_unix_os_str(
@@ -389,7 +400,7 @@ public machine rr_read_unix_os_str(
     bytes: @[u8]
 ) -> |rd|::TakeResult {
     let tag: |rd|::ReadU8Res = |rd|::rr_read_u8(reader, bytes);
-    match tag.status.code == |lim|::REC_OK {
+    let outcome: |rd|::TakeResult = match tag.status.code == |lim|::REC_OK {
         false -> |rd|::TakeResult { status: tag.status, start: 0u64, end: 0u64 },
         true ->
             match tag.value == 0u8 {
@@ -414,7 +425,8 @@ public machine rr_read_unix_os_str(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_spans_loop(
@@ -428,29 +440,98 @@ machine cmp_spans_loop(
     requires left_start <= blob.length && left_length <= blob.length - left_start
     requires right_start <= blob.length && right_length <= blob.length - right_start
     requires byte_offset <= left_length && byte_offset <= right_length
-    terminates by left_length - byte_offset {
-    match byte_offset < left_length {
-        false ->
-            match byte_offset < right_length {
+    terminates by left_length - byte_offset
+{
+    transition byte_offset < left_length {
+        false -> cmp_spans_loop_finish(blob, left_start, left_length, right_start, right_length, byte_offset),
+        true -> cmp_spans_loop_advance(blob, left_start, left_length, right_start, right_length, byte_offset)
+    }
+
+    machine cmp_spans_loop_finish(
+        blob: @[u8],
+        left_start: u64,
+        left_length: u64,
+        right_start: u64,
+        right_length: u64,
+        byte_offset: u64
+    ) -> i8
+        requires left_start <= blob.length && left_length <= blob.length - left_start
+        requires right_start <= blob.length && right_length <= blob.length - right_start
+        requires byte_offset <= left_length && byte_offset <= right_length
+        terminates by left_length - byte_offset
+        requires byte_offset >= left_length
+    {
+        transition byte_offset < right_length {
+            true -> -1i8,
+            false -> 0i8
+        }
+    }
+
+    machine cmp_spans_loop_advance(
+        blob: @[u8],
+        left_start: u64,
+        left_length: u64,
+        right_start: u64,
+        right_length: u64,
+        byte_offset: u64
+    ) -> i8
+        requires left_start <= blob.length && left_length <= blob.length - left_start
+        requires right_start <= blob.length && right_length <= blob.length - right_start
+        requires byte_offset <= left_length && byte_offset <= right_length
+        terminates by left_length - byte_offset
+        requires byte_offset < left_length
+    {
+        transition byte_offset < right_length {
+            false -> 1i8,
+            true -> cmp_spans_loop_step_2(blob, left_start, left_length, right_start, right_length, byte_offset)
+        }
+
+        machine cmp_spans_loop_step_2(
+            blob: @[u8],
+            left_start: u64,
+            left_length: u64,
+            right_start: u64,
+            right_length: u64,
+            byte_offset: u64
+        ) -> i8
+            requires left_start <= blob.length && left_length <= blob.length - left_start
+            requires right_start <= blob.length && right_length <= blob.length - right_start
+            requires byte_offset <= left_length && byte_offset <= right_length
+            terminates by left_length - byte_offset
+            requires byte_offset < left_length
+            requires byte_offset < right_length
+        {
+            let left_byte: u8 = blob[left_start + byte_offset];
+            let right_byte: u8 = blob[right_start + byte_offset];
+            transition left_byte < right_byte {
                 true -> -1i8,
-                false -> 0i8
-            },
-        true ->
-            match byte_offset < right_length {
-                false -> 1i8,
-                true -> {
-                    let left_byte: u8 = blob[left_start + byte_offset];
-                    let right_byte: u8 = blob[right_start + byte_offset];
-                    match left_byte < right_byte {
-                        true -> -1i8,
-                        false ->
-                            match left_byte > right_byte {
-                                true -> 1i8,
-                                false -> cmp_spans_loop(blob, left_start, left_length, right_start, right_length, byte_offset + 1u64)
-                            }
-                    }
+                false -> cmp_spans_loop_step_3(blob, left_start, left_length, right_start, right_length, byte_offset, right_byte, left_byte)
+            }
+
+            machine cmp_spans_loop_step_3(
+                blob: @[u8],
+                left_start: u64,
+                left_length: u64,
+                right_start: u64,
+                right_length: u64,
+                byte_offset: u64,
+                right_byte: u8,
+                left_byte: u8
+            ) -> i8
+                requires left_start <= blob.length && left_length <= blob.length - left_start
+                requires right_start <= blob.length && right_length <= blob.length - right_start
+                requires byte_offset <= left_length && byte_offset <= right_length
+                terminates by left_length - byte_offset
+                requires byte_offset < left_length
+                requires byte_offset < right_length
+                requires left_byte >= right_byte
+            {
+                transition left_byte > right_byte {
+                    true -> 1i8,
+                    false -> cmp_spans_loop(blob, left_start, left_length, right_start, right_length, byte_offset + 1u64)
                 }
             }
+        }
     }
 }
 
@@ -467,13 +548,14 @@ public machine compare_key_spans_checked(
     left: KeyByteSpan,
     right: KeyByteSpan
 ) -> KeySpanCmp {
-    match left.start <= left.end && left.end <= blob.length && right.start <= right.end && right.end <= blob.length {
+    let outcome: KeySpanCmp = match left.start <= left.end && left.end <= blob.length && right.start <= right.end && right.end <= blob.length {
         false -> KeySpanCmp { valid: false, ord: 0i8 },
         true -> KeySpanCmp {
                 valid: true,
                 ord: cmp_spans_loop(blob, left.start, left.end - left.start, right.start, right.end - right.start, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Lexicographical byte-span comparison (`-1`, `0`, `1`; returns `KEY_CMP_INVALID` on invalid spans).
@@ -483,7 +565,7 @@ public machine compare_key_spans(
     right: KeyByteSpan
 ) -> i8 {
     let cmp: KeySpanCmp = compare_key_spans_checked(blob, left, right);
-    match cmp.valid {
+    transition cmp.valid {
         true -> cmp.ord,
         false -> KEY_CMP_INVALID
     }
@@ -495,13 +577,24 @@ machine init_order_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= order.length
-    terminates by count - entry_index {
-    match entry_index < count {
-        true -> {
-            order[entry_index] = entry_index;
-            init_order_loop(order, count, entry_index + 1u64)
-        },
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        true -> init_order_loop_advance(order, count, entry_index),
         false -> {}
+    }
+
+    machine init_order_loop_advance(
+        order: @mutable [u64],
+        count: u64,
+        entry_index: u64
+    )
+        requires entry_index <= count && count <= order.length
+        terminates by count - entry_index
+        requires entry_index < count
+    {
+        order[entry_index] = entry_index;
+        init_order_loop(order, count, entry_index + 1u64)
     }
 }
 
@@ -511,13 +604,14 @@ machine order_index_less_than(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match left_index < spans.length && right_index < spans.length {
+    let outcome: bool8 = match left_index < spans.length && right_index < spans.length {
         false -> left_index < right_index,
         true -> {
             let cmp: i8 = compare_key_spans(blob, spans[left_index], spans[right_index]);
             cmp < 0i8 || (cmp == 0i8 && left_index < right_index)
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_order(
@@ -529,37 +623,68 @@ machine sift_down_order(
 )
     requires heap_count <= order.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
-        true -> {
-            let rem_after_left: u64 = tail_count - (root_index + 1u64);
-            let left_child: u64 = heap_count - rem_after_left;
-            let best_child: u64 = match rem_after_left > 1u64 {
-                true -> {
-                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                    match order_index_less_than(blob, spans, order[left_child], order[right_child]) {
-                        true -> right_child,
-                        false -> left_child
-                    }
-                },
-                false -> left_child
-            };
-            transition best_child > root_index && heap_count - best_child < heap_count - root_index && order_index_less_than(
-                    blob,
-                    spans,
-                    order[root_index],
-                    order[best_child]
-                ) {
-                true -> {
-                    let saved: u64 = order[root_index];
-                    order[root_index] = order[best_child];
-                    order[best_child] = saved;
-                    sift_down_order(blob, spans, order, heap_count, best_child)
-                },
-                false -> {}
-            }
+        true -> sift_down_order_advance(blob, spans, order, heap_count, root_index, tail_count)
+    }
+
+    machine sift_down_order_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        order: @mutable [u64],
+        heap_count: u64,
+        root_index: u64,
+        tail_count: u64
+    )
+        requires heap_count <= order.length
+        requires root_index < heap_count
+        terminates by heap_count - root_index
+        requires tail_count == heap_count - root_index
+        requires tail_count > root_index + 1u64
+    {
+        let rem_after_left: u64 = tail_count - (root_index + 1u64);
+        let left_child: u64 = heap_count - rem_after_left;
+        let best_child: u64 = match rem_after_left > 1u64 {
+            true -> {
+                let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                match order_index_less_than(blob, spans, order[left_child], order[right_child]) {
+                    true -> right_child,
+                    false -> left_child
+                }
+            },
+            false -> left_child
+        };
+        let selected_branch: bool8 = best_child > root_index && heap_count - best_child < heap_count - root_index && order_index_less_than(
+            blob,
+            spans,
+            order[root_index],
+            order[best_child]
+        );
+        transition best_child > root_index && selected_branch {
+            true -> sift_down_order_step_2(blob, spans, order, heap_count, root_index, best_child),
+            false -> {}
+        }
+
+        machine sift_down_order_step_2(
+            blob: @[u8],
+            spans: @[KeyByteSpan],
+            order: @mutable [u64],
+            heap_count: u64,
+            root_index: u64,
+            best_child: u64
+        )
+            requires heap_count <= order.length
+            requires root_index < heap_count
+            terminates by heap_count - root_index
+            requires root_index < best_child && best_child < heap_count
+        {
+            let saved: u64 = order[root_index];
+            order[root_index] = order[best_child];
+            order[best_child] = saved;
+            sift_down_order(blob, spans, order, heap_count, best_child)
         }
     }
 }
@@ -573,14 +698,28 @@ machine heapify_order(
 )
     requires count <= order.length
     requires next_cursor <= count
-    terminates by next_cursor {
-    match next_cursor == 0u64 {
+    terminates by next_cursor
+{
+    transition next_cursor == 0u64 {
         true -> {},
-        false -> {
-            let root_index: u64 = next_cursor - 1u64;
-            sift_down_order(blob, spans, order, count, root_index);
-            heapify_order(blob, spans, order, count, root_index)
-        }
+        false -> heapify_order_advance(blob, spans, order, count, next_cursor)
+    }
+
+    machine heapify_order_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        order: @mutable [u64],
+        count: u64,
+        next_cursor: u64
+    )
+        requires count <= order.length
+        requires next_cursor <= count
+        terminates by next_cursor
+        requires next_cursor > 0u64
+    {
+        let root_index: u64 = next_cursor - 1u64;
+        sift_down_order(blob, spans, order, count, root_index);
+        heapify_order(blob, spans, order, count, root_index)
     }
 }
 
@@ -591,17 +730,29 @@ machine extract_order(
     heap_count: u64
 )
     requires heap_count <= order.length
-    terminates by heap_count {
-    match heap_count <= 1u64 {
+    terminates by heap_count
+{
+    transition heap_count <= 1u64 {
         true -> {},
-        false -> {
-            let last_index: u64 = heap_count - 1u64;
-            let saved: u64 = order[0u64];
-            order[0u64] = order[last_index];
-            order[last_index] = saved;
-            sift_down_order(blob, spans, order, last_index, 0u64);
-            extract_order(blob, spans, order, last_index)
-        }
+        false -> extract_order_advance(blob, spans, order, heap_count)
+    }
+
+    machine extract_order_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        order: @mutable [u64],
+        heap_count: u64
+    )
+        requires heap_count <= order.length
+        terminates by heap_count
+        requires heap_count > 1u64
+    {
+        let last_index: u64 = heap_count - 1u64;
+        let saved: u64 = order[0u64];
+        order[0u64] = order[last_index];
+        order[last_index] = saved;
+        sift_down_order(blob, spans, order, last_index, 0u64);
+        extract_order(blob, spans, order, last_index)
     }
 }
 
@@ -612,14 +763,15 @@ machine sort_order_heapsort(
     count: u64
 )
     requires count <= spans.length
-    requires count <= order.length {
+    requires count <= order.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             heapify_order(blob, spans, order, count, count / 2u64);
             extract_order(blob, spans, order, count)
         }
-    }
+    };
 }
 
 machine key_span_valid(
@@ -636,14 +788,28 @@ machine all_key_spans_valid(
     index: u64
 ) -> bool8
     requires index <= count && count <= spans.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
-        true ->
-            match key_span_valid(blob, spans[index]) {
-                false -> false,
-                true -> all_key_spans_valid(blob, spans, count, index + 1u64)
-            }
+        true -> all_key_spans_valid_advance(blob, spans, count, index)
+    }
+
+    machine all_key_spans_valid_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= spans.length
+        terminates by count - index
+        requires index < count
+    {
+        let selected_branch: bool8 = key_span_valid(blob, spans[index]);
+        transition selected_branch {
+            false -> false,
+            true -> all_key_spans_valid(blob, spans, count, index + 1u64)
+        }
     }
 }
 
@@ -654,14 +820,28 @@ machine all_entry_key_spans_valid(
     index: u64
 ) -> bool8
     requires index <= count && count <= entries.length
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> true,
-        true ->
-            match key_span_valid(blob, entries[index].key_span) {
-                false -> false,
-                true -> all_entry_key_spans_valid(blob, entries, count, index + 1u64)
-            }
+        true -> all_entry_key_spans_valid_advance(blob, entries, count, index)
+    }
+
+    machine all_entry_key_spans_valid_advance(
+        blob: @[u8],
+        entries: @[KeyedEntry],
+        count: u64,
+        index: u64
+    ) -> bool8
+        requires index <= count && count <= entries.length
+        terminates by count - index
+        requires index < count
+    {
+        let selected_branch: bool8 = key_span_valid(blob, entries[index].key_span);
+        transition selected_branch {
+            false -> false,
+            true -> all_entry_key_spans_valid(blob, entries, count, index + 1u64)
+        }
     }
 }
 
@@ -672,18 +852,45 @@ machine spans_already_sorted_loop(
     entry_index: u64
 ) -> bool8
     requires entry_index <= count && count <= spans.length
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    transition entry_index < count {
         false -> true,
-        true ->
-            match entry_index > 0u64 {
-                false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64),
-                true ->
-                    match compare_key_spans(blob, spans[entry_index - 1u64], spans[entry_index]) > 0i8 {
-                        true -> false,
-                        false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64)
-                    }
+        true -> spans_already_sorted_loop_advance(blob, spans, count, entry_index)
+    }
+
+    machine spans_already_sorted_loop_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        count: u64,
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= count && count <= spans.length
+        terminates by count - entry_index
+        requires entry_index < count
+    {
+        transition entry_index > 0u64 {
+            false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64),
+            true -> spans_already_sorted_loop_step_2(blob, spans, count, entry_index)
+        }
+
+        machine spans_already_sorted_loop_step_2(
+            blob: @[u8],
+            spans: @[KeyByteSpan],
+            count: u64,
+            entry_index: u64
+        ) -> bool8
+            requires entry_index <= count && count <= spans.length
+            terminates by count - entry_index
+            requires entry_index < count
+            requires entry_index > 0u64
+        {
+            let selected_branch: bool8 = compare_key_spans(blob, spans[entry_index - 1u64], spans[entry_index]) > 0i8;
+            transition selected_branch {
+                true -> false,
+                false -> spans_already_sorted_loop(blob, spans, count, entry_index + 1u64)
             }
+        }
     }
 }
 
@@ -694,12 +901,13 @@ public machine canonical_key_order_is_sorted(
     spans: @[KeyByteSpan],
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         count > spans.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
         count <= 1u64 -> true,
         _ -> spans_already_sorted_loop(blob, spans, count, 1u64)
-    }
+    };
+    outcome
 }
 
 // Mirrors `values.rs::canonical_key_order`: sorts `0..count` by encoded key bytes in `blob`,
@@ -710,7 +918,7 @@ public machine canonical_key_order(
     count: u64,
     order_out: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         count > spans.length || count > order_out.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
         _ -> {
@@ -723,7 +931,8 @@ public machine canonical_key_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_distinct_loop(
@@ -735,21 +944,51 @@ machine check_distinct_loop(
     entry_index: u64
 ) -> bool8
     requires count <= spans.length && entry_index <= last_index && last_index < order.length
-    terminates by last_index - entry_index {
-    match entry_index < last_index {
+    terminates by last_index - entry_index
+{
+    transition entry_index < last_index {
         false -> true,
-        true -> {
-            let left_key_index: u64 = order[entry_index];
-            let right_key_index: u64 = order[entry_index + 1u64];
-            match left_key_index < count && left_key_index < spans.length && right_key_index < count && right_key_index < spans.length {
+        true -> check_distinct_loop_advance(blob, spans, order, count, last_index, entry_index)
+    }
+
+    machine check_distinct_loop_advance(
+        blob: @[u8],
+        spans: @[KeyByteSpan],
+        order: @[u64],
+        count: u64,
+        last_index: u64,
+        entry_index: u64
+    ) -> bool8
+        requires count <= spans.length && entry_index <= last_index && last_index < order.length
+        terminates by last_index - entry_index
+        requires entry_index < last_index
+    {
+        let left_key_index: u64 = order[entry_index];
+        let right_key_index: u64 = order[entry_index + 1u64];
+        transition left_key_index < count && left_key_index < spans.length && right_key_index < count && right_key_index < spans.length {
+            false -> false,
+            true -> check_distinct_loop_step_2(blob, spans, order, count, last_index, entry_index, right_key_index, left_key_index)
+        }
+
+        machine check_distinct_loop_step_2(
+            blob: @[u8],
+            spans: @[KeyByteSpan],
+            order: @[u64],
+            count: u64,
+            last_index: u64,
+            entry_index: u64,
+            right_key_index: u64,
+            left_key_index: u64
+        ) -> bool8
+            requires count <= spans.length && entry_index <= last_index && last_index < order.length
+            terminates by last_index - entry_index
+            requires entry_index < last_index
+            requires left_key_index < count && left_key_index < spans.length && right_key_index < count && right_key_index < spans.length
+        {
+            let cmp: KeySpanCmp = compare_key_spans_checked(blob, spans[left_key_index], spans[right_key_index]);
+            transition cmp.valid && cmp.ord < 0i8 {
                 false -> false,
-                true -> {
-                    let cmp: KeySpanCmp = compare_key_spans_checked(blob, spans[left_key_index], spans[right_key_index]);
-                    match cmp.valid && cmp.ord < 0i8 {
-                        false -> false,
-                        true -> check_distinct_loop(blob, spans, order, count, last_index, entry_index + 1u64)
-                    }
-                }
+                true -> check_distinct_loop(blob, spans, order, count, last_index, entry_index + 1u64)
             }
         }
     }
@@ -762,7 +1001,7 @@ public machine sort_keyed_entries_in_place(
     entries: @mutable [KeyedEntry],
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         count > entries.length -> false,
         !all_entry_key_spans_valid(blob, @entries[..], count, 0u64) -> false,
         count <= 1u64 || entries_already_sorted(blob, @entries[..], count, 1u64) -> true,
@@ -770,7 +1009,8 @@ public machine sort_keyed_entries_in_place(
             sort_entries_heapsort(blob, entries, count);
             true
         }
-    }
+    };
+    outcome
 
     machine entries_already_sorted(
         blob: @[u8],
@@ -779,18 +1019,45 @@ public machine sort_keyed_entries_in_place(
         index: u64
     ) -> bool8
         requires index <= count && count <= entries.length
-        terminates by count - index {
+        terminates by count - index
+    {
         transition index < count {
             false -> true,
-            true ->
-                match index > 0u64 {
-                    false -> entries_already_sorted(blob, entries, count, index + 1u64),
-                    true ->
-                        match entry_less_than(blob, entries[index], entries[index - 1u64]) {
-                            true -> false,
-                            false -> entries_already_sorted(blob, entries, count, index + 1u64)
-                        }
+            true -> entries_already_sorted_advance(blob, entries, count, index)
+        }
+
+        machine entries_already_sorted_advance(
+            blob: @[u8],
+            entries: @[KeyedEntry],
+            count: u64,
+            index: u64
+        ) -> bool8
+            requires index <= count && count <= entries.length
+            terminates by count - index
+            requires index < count
+        {
+            transition index > 0u64 {
+                false -> entries_already_sorted(blob, entries, count, index + 1u64),
+                true -> entries_already_sorted_step_2(blob, entries, count, index)
+            }
+
+            machine entries_already_sorted_step_2(
+                blob: @[u8],
+                entries: @[KeyedEntry],
+                count: u64,
+                index: u64
+            ) -> bool8
+                requires index <= count && count <= entries.length
+                terminates by count - index
+                requires index < count
+                requires index > 0u64
+            {
+                let selected_branch: bool8 = entry_less_than(blob, entries[index], entries[index - 1u64]);
+                transition selected_branch {
+                    true -> false,
+                    false -> entries_already_sorted(blob, entries, count, index + 1u64)
                 }
+            }
         }
     }
 
@@ -811,36 +1078,65 @@ public machine sort_keyed_entries_in_place(
     )
         requires heap_count <= entries.length
         requires root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
-            true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_count - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                        match entry_less_than(blob, entries[left_child], entries[right_child]) {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                transition best_child > root_index && heap_count - best_child < heap_count - root_index && entry_less_than(
-                        blob,
-                        entries[root_index],
-                        entries[best_child]
-                    ) {
-                    true -> {
-                        let saved: KeyedEntry = entries[root_index];
-                        entries[root_index] = entries[best_child];
-                        entries[best_child] = saved;
-                        sift_down_entry(blob, entries, heap_count, best_child)
-                    },
-                    false -> {}
-                }
+            true -> sift_down_entry_advance(blob, entries, heap_count, root_index, tail_count)
+        }
+
+        machine sift_down_entry_advance(
+            blob: @[u8],
+            entries: @mutable [KeyedEntry],
+            heap_count: u64,
+            root_index: u64,
+            tail_count: u64
+        )
+            requires heap_count <= entries.length
+            requires root_index < heap_count
+            terminates by heap_count - root_index
+            requires tail_count == heap_count - root_index
+            requires tail_count > root_index + 1u64
+        {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match entry_less_than(blob, entries[left_child], entries[right_child]) {
+                        true -> right_child,
+                        false -> left_child
+                    }
+                },
+                false -> left_child
+            };
+            let selected_branch: bool8 = best_child > root_index && heap_count - best_child < heap_count - root_index && entry_less_than(
+                blob,
+                entries[root_index],
+                entries[best_child]
+            );
+            transition best_child > root_index && selected_branch {
+                true -> sift_down_entry_step_2(blob, entries, heap_count, root_index, best_child),
+                false -> {}
+            }
+
+            machine sift_down_entry_step_2(
+                blob: @[u8],
+                entries: @mutable [KeyedEntry],
+                heap_count: u64,
+                root_index: u64,
+                best_child: u64
+            )
+                requires heap_count <= entries.length
+                requires root_index < heap_count
+                terminates by heap_count - root_index
+                requires root_index < best_child && best_child < heap_count
+            {
+                let saved: KeyedEntry = entries[root_index];
+                entries[root_index] = entries[best_child];
+                entries[best_child] = saved;
+                sift_down_entry(blob, entries, heap_count, best_child)
             }
         }
     }
@@ -853,14 +1149,27 @@ public machine sort_keyed_entries_in_place(
     )
         requires count <= entries.length
         requires next_cursor <= count
-        terminates by next_cursor {
-        match next_cursor == 0u64 {
+        terminates by next_cursor
+    {
+        transition next_cursor == 0u64 {
             true -> {},
-            false -> {
-                let root_index: u64 = next_cursor - 1u64;
-                sift_down_entry(blob, entries, count, root_index);
-                heapify_entries(blob, entries, count, root_index)
-            }
+            false -> heapify_entries_advance(blob, entries, count, next_cursor)
+        }
+
+        machine heapify_entries_advance(
+            blob: @[u8],
+            entries: @mutable [KeyedEntry],
+            count: u64,
+            next_cursor: u64
+        )
+            requires count <= entries.length
+            requires next_cursor <= count
+            terminates by next_cursor
+            requires next_cursor > 0u64
+        {
+            let root_index: u64 = next_cursor - 1u64;
+            sift_down_entry(blob, entries, count, root_index);
+            heapify_entries(blob, entries, count, root_index)
         }
     }
 
@@ -870,17 +1179,28 @@ public machine sort_keyed_entries_in_place(
         heap_count: u64
     )
         requires heap_count <= entries.length
-        terminates by heap_count {
-        match heap_count <= 1u64 {
+        terminates by heap_count
+    {
+        transition heap_count <= 1u64 {
             true -> {},
-            false -> {
-                let last_index: u64 = heap_count - 1u64;
-                let saved: KeyedEntry = entries[0u64];
-                entries[0u64] = entries[last_index];
-                entries[last_index] = saved;
-                sift_down_entry(blob, entries, last_index, 0u64);
-                extract_entries(blob, entries, last_index)
-            }
+            false -> extract_entries_advance(blob, entries, heap_count)
+        }
+
+        machine extract_entries_advance(
+            blob: @[u8],
+            entries: @mutable [KeyedEntry],
+            heap_count: u64
+        )
+            requires heap_count <= entries.length
+            terminates by heap_count
+            requires heap_count > 1u64
+        {
+            let last_index: u64 = heap_count - 1u64;
+            let saved: KeyedEntry = entries[0u64];
+            entries[0u64] = entries[last_index];
+            entries[last_index] = saved;
+            sift_down_entry(blob, entries, last_index, 0u64);
+            extract_entries(blob, entries, last_index)
         }
     }
 
@@ -889,14 +1209,15 @@ public machine sort_keyed_entries_in_place(
         entries: @mutable [KeyedEntry],
         count: u64
     )
-        requires count <= entries.length {
+        requires count <= entries.length
+    {
         match count <= 1u64 {
             true -> {},
             false -> {
                 heapify_entries(blob, entries, count, count / 2u64);
                 extract_entries(blob, entries, count)
             }
-        }
+        };
     }
 }
 
@@ -907,13 +1228,14 @@ public machine sorted_keys_are_distinct(
     order: @[u64],
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         count > spans.length || count > order.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
         count == 0u64 -> true,
         count == 1u64 -> order[0u64] < count,
         _ -> check_distinct_loop(blob, spans, order, count, count - 1u64, 0u64)
-    }
+    };
+    outcome
 }
 
 machine write_u32_direct_loop(
@@ -923,21 +1245,46 @@ machine write_u32_direct_loop(
     offset: u64
 ) -> u64
     requires index <= items.length && offset <= buffer.length
-    terminates by items.length - index {
-    match index < items.length {
+    terminates by items.length - index
+{
+    transition index < items.length {
         false -> offset,
-        true ->
-            match buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
-                false -> offset,
-                true -> {
-                    let value: u32 = items[index];
-                    buffer[offset] = (value & 255u32) as u8;
-                    buffer[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
-                    buffer[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
-                    buffer[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
-                    write_u32_direct_loop(buffer, items, index + 1u64, offset + 4u64)
-                }
-            }
+        true -> write_u32_direct_loop_advance(buffer, items, index, offset)
+    }
+
+    machine write_u32_direct_loop_advance(
+        buffer: @mutable [u8],
+        items: @[u32],
+        index: u64,
+        offset: u64
+    ) -> u64
+        requires index <= items.length && offset <= buffer.length
+        terminates by items.length - index
+        requires index < items.length
+    {
+        transition buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+            false -> offset,
+            true -> write_u32_direct_loop_step_2(buffer, items, index, offset)
+        }
+
+        machine write_u32_direct_loop_step_2(
+            buffer: @mutable [u8],
+            items: @[u32],
+            index: u64,
+            offset: u64
+        ) -> u64
+            requires index <= items.length && offset <= buffer.length
+            terminates by items.length - index
+            requires index < items.length
+            requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
+        {
+            let value: u32 = items[index];
+            buffer[offset] = (value & 255u32) as u8;
+            buffer[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+            buffer[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+            buffer[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+            write_u32_direct_loop(buffer, items, index + 1u64, offset + 4u64)
+        }
     }
 }
 
@@ -948,7 +1295,7 @@ public machine rw_write_u32_slice(
     items: @[u32]
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let final_st: |lim|::RecordStatus = match items.length <= writer.remaining_elements {
@@ -991,7 +1338,8 @@ public machine rw_write_u32_slice(
             |wr|::rw_leave_record(writer);
             final_st
         }
-    }
+    };
+    outcome
 }
 
 machine read_u32_direct_loop(
@@ -1002,18 +1350,45 @@ machine read_u32_direct_loop(
     offset: u64
 ) -> u64
     requires index <= count && count <= out.length && offset <= bytes.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    transition index < count {
         false -> offset,
-        true ->
-            match bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
-                false -> offset,
-                true -> {
-                    let opt: |cb|::OptU32 = |cb|::u32_at(bytes, offset);
-                    out[index] = opt.value;
-                    read_u32_direct_loop(bytes, out, count, index + 1u64, offset + 4u64)
-                }
-            }
+        true -> read_u32_direct_loop_advance(bytes, out, count, index, offset)
+    }
+
+    machine read_u32_direct_loop_advance(
+        bytes: @[u8],
+        out: @mutable [u32],
+        count: u64,
+        index: u64,
+        offset: u64
+    ) -> u64
+        requires index <= count && count <= out.length && offset <= bytes.length
+        terminates by count - index
+        requires index < count
+    {
+        transition bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+            false -> offset,
+            true -> read_u32_direct_loop_step_2(bytes, out, count, index, offset)
+        }
+
+        machine read_u32_direct_loop_step_2(
+            bytes: @[u8],
+            out: @mutable [u32],
+            count: u64,
+            index: u64,
+            offset: u64
+        ) -> u64
+            requires index <= count && count <= out.length && offset <= bytes.length
+            terminates by count - index
+            requires index < count
+            requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+        {
+            let opt: |cb|::OptU32 = |cb|::u32_at(bytes, offset);
+            out[index] = opt.value;
+            read_u32_direct_loop(bytes, out, count, index + 1u64, offset + 4u64)
+        }
     }
 }
 
@@ -1024,7 +1399,7 @@ public machine rr_read_u32_slice(
     out: @mutable [u32]
 ) -> ReadSliceLenRes {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(reader);
-    match enter.code == |lim|::REC_OK {
+    let selected_outcome: ReadSliceLenRes = match enter.code == |lim|::REC_OK {
         false -> ReadSliceLenRes { status: enter, count: 0u64 },
         true -> {
             let seq: |rd|::ReadU64Res = |rd|::rr_sequence(reader, bytes, 4u64);
@@ -1056,7 +1431,8 @@ public machine rr_read_u32_slice(
             |rd|::rr_leave_record(reader);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine write_u64_direct_loop(
@@ -1066,25 +1442,50 @@ machine write_u64_direct_loop(
     offset: u64
 ) -> u64
     requires index <= items.length && offset <= buffer.length
-    terminates by items.length - index {
-    match index < items.length {
+    terminates by items.length - index
+{
+    transition index < items.length {
         false -> offset,
-        true ->
-            match buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
-                false -> offset,
-                true -> {
-                    let value: u64 = items[index];
-                    buffer[offset] = (value & 255u64) as u8;
-                    buffer[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
-                    buffer[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
-                    buffer[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
-                    buffer[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
-                    buffer[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
-                    buffer[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
-                    buffer[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
-                    write_u64_direct_loop(buffer, items, index + 1u64, offset + 8u64)
-                }
-            }
+        true -> write_u64_direct_loop_advance(buffer, items, index, offset)
+    }
+
+    machine write_u64_direct_loop_advance(
+        buffer: @mutable [u8],
+        items: @[u64],
+        index: u64,
+        offset: u64
+    ) -> u64
+        requires index <= items.length && offset <= buffer.length
+        terminates by items.length - index
+        requires index < items.length
+    {
+        transition buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+            false -> offset,
+            true -> write_u64_direct_loop_step_2(buffer, items, index, offset)
+        }
+
+        machine write_u64_direct_loop_step_2(
+            buffer: @mutable [u8],
+            items: @[u64],
+            index: u64,
+            offset: u64
+        ) -> u64
+            requires index <= items.length && offset <= buffer.length
+            terminates by items.length - index
+            requires index < items.length
+            requires buffer.length >= 8u64 && offset <= buffer.length - 8u64
+        {
+            let value: u64 = items[index];
+            buffer[offset] = (value & 255u64) as u8;
+            buffer[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+            buffer[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+            buffer[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+            buffer[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+            buffer[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+            buffer[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+            buffer[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
+            write_u64_direct_loop(buffer, items, index + 1u64, offset + 8u64)
+        }
     }
 }
 
@@ -1095,7 +1496,7 @@ public machine rw_write_u64_slice(
     items: @[u64]
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let final_st: |lim|::RecordStatus = match items.length <= writer.remaining_elements {
@@ -1138,7 +1539,8 @@ public machine rw_write_u64_slice(
             |wr|::rw_leave_record(writer);
             final_st
         }
-    }
+    };
+    outcome
 }
 
 machine read_u64_direct_loop(
@@ -1149,18 +1551,45 @@ machine read_u64_direct_loop(
     offset: u64
 ) -> u64
     requires index <= count && count <= out.length && offset <= bytes.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    transition index < count {
         false -> offset,
-        true ->
-            match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
-                false -> offset,
-                true -> {
-                    let opt: |cb|::OptU64 = |cb|::u64_at(bytes, offset);
-                    out[index] = opt.value;
-                    read_u64_direct_loop(bytes, out, count, index + 1u64, offset + 8u64)
-                }
-            }
+        true -> read_u64_direct_loop_advance(bytes, out, count, index, offset)
+    }
+
+    machine read_u64_direct_loop_advance(
+        bytes: @[u8],
+        out: @mutable [u64],
+        count: u64,
+        index: u64,
+        offset: u64
+    ) -> u64
+        requires index <= count && count <= out.length && offset <= bytes.length
+        terminates by count - index
+        requires index < count
+    {
+        transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+            false -> offset,
+            true -> read_u64_direct_loop_step_2(bytes, out, count, index, offset)
+        }
+
+        machine read_u64_direct_loop_step_2(
+            bytes: @[u8],
+            out: @mutable [u64],
+            count: u64,
+            index: u64,
+            offset: u64
+        ) -> u64
+            requires index <= count && count <= out.length && offset <= bytes.length
+            terminates by count - index
+            requires index < count
+            requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
+        {
+            let opt: |cb|::OptU64 = |cb|::u64_at(bytes, offset);
+            out[index] = opt.value;
+            read_u64_direct_loop(bytes, out, count, index + 1u64, offset + 8u64)
+        }
     }
 }
 
@@ -1171,7 +1600,7 @@ public machine rr_read_u64_slice(
     out: @mutable [u64]
 ) -> ReadSliceLenRes {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(reader);
-    match enter.code == |lim|::REC_OK {
+    let selected_outcome: ReadSliceLenRes = match enter.code == |lim|::REC_OK {
         false -> ReadSliceLenRes { status: enter, count: 0u64 },
         true -> {
             let seq: |rd|::ReadU64Res = |rd|::rr_sequence(reader, bytes, 8u64);
@@ -1203,7 +1632,8 @@ public machine rr_read_u64_slice(
             |rd|::rr_leave_record(reader);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine write_bool_direct_loop(
@@ -1214,16 +1644,29 @@ machine write_bool_direct_loop(
 )
     requires index <= items.length
     requires base <= buffer.length && items.length <= buffer.length - base
-    terminates by items.length - index {
-    match index < items.length {
+    terminates by items.length - index
+{
+    transition index < items.length {
         false -> {},
-        true -> {
-            buffer[base + index] = match items[index] {
-                true -> 1u8,
-                false -> 0u8
-            };
-            write_bool_direct_loop(buffer, base, items, index + 1u64)
-        }
+        true -> write_bool_direct_loop_advance(buffer, base, items, index)
+    }
+
+    machine write_bool_direct_loop_advance(
+        buffer: @mutable [u8],
+        base: u64,
+        items: @[bool8],
+        index: u64
+    )
+        requires index <= items.length
+        requires base <= buffer.length && items.length <= buffer.length - base
+        terminates by items.length - index
+        requires index < items.length
+    {
+        buffer[base + index] = match items[index] {
+            true -> 1u8,
+            false -> 0u8
+        };
+        write_bool_direct_loop(buffer, base, items, index + 1u64)
     }
 }
 
@@ -1234,7 +1677,7 @@ public machine rw_write_bool_slice(
     items: @[bool8]
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(writer);
-    match enter.code == |lim|::REC_OK {
+    let outcome: |lim|::RecordStatus = match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
             let final_st: |lim|::RecordStatus = match items.length <= writer.remaining_elements {
@@ -1272,7 +1715,8 @@ public machine rw_write_bool_slice(
             |wr|::rw_leave_record(writer);
             final_st
         }
-    }
+    };
+    outcome
 }
 
 machine validate_bool_bytes_loop(
@@ -1283,14 +1727,28 @@ machine validate_bool_bytes_loop(
 ) -> |lim|::RecordStatus
     requires index <= count
     requires base <= bytes.length && count <= bytes.length - base
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    transition index < count {
         false -> |lim|::status_ok(base + count),
-        true ->
-            match bytes[base + index] > 1u8 {
-                true -> |lim|::status_err(|lim|::REC_ERR_INVALID_BOOL, (base + index) + 1u64),
-                false -> validate_bool_bytes_loop(bytes, base, count, index + 1u64)
-            }
+        true -> validate_bool_bytes_loop_advance(bytes, base, count, index)
+    }
+
+    machine validate_bool_bytes_loop_advance(
+        bytes: @[u8],
+        base: u64,
+        count: u64,
+        index: u64
+    ) -> |lim|::RecordStatus
+        requires index <= count
+        requires base <= bytes.length && count <= bytes.length - base
+        terminates by count - index
+        requires index < count
+    {
+        transition bytes[base + index] > 1u8 {
+            true -> |lim|::status_err(|lim|::REC_ERR_INVALID_BOOL, (base + index) + 1u64),
+            false -> validate_bool_bytes_loop(bytes, base, count, index + 1u64)
+        }
     }
 }
 
@@ -1303,13 +1761,27 @@ machine copy_bool_direct_loop(
 )
     requires index <= count && count <= out.length
     requires base <= bytes.length && count <= bytes.length - base
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    transition index < count {
         false -> {},
-        true -> {
-            out[index] = bytes[base + index] != 0u8;
-            copy_bool_direct_loop(bytes, base, out, count, index + 1u64)
-        }
+        true -> copy_bool_direct_loop_advance(bytes, base, out, count, index)
+    }
+
+    machine copy_bool_direct_loop_advance(
+        bytes: @[u8],
+        base: u64,
+        out: @mutable [bool8],
+        count: u64,
+        index: u64
+    )
+        requires index <= count && count <= out.length
+        requires base <= bytes.length && count <= bytes.length - base
+        terminates by count - index
+        requires index < count
+    {
+        out[index] = bytes[base + index] != 0u8;
+        copy_bool_direct_loop(bytes, base, out, count, index + 1u64)
     }
 }
 
@@ -1320,7 +1792,7 @@ public machine rr_read_bool_slice(
     out: @mutable [bool8]
 ) -> ReadSliceLenRes {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(reader);
-    match enter.code == |lim|::REC_OK {
+    let selected_outcome: ReadSliceLenRes = match enter.code == |lim|::REC_OK {
         false -> ReadSliceLenRes { status: enter, count: 0u64 },
         true -> {
             let seq: |rd|::ReadU64Res = |rd|::rr_sequence(reader, bytes, 1u64);
@@ -1357,5 +1829,6 @@ public machine rr_read_bool_slice(
             |rd|::rr_leave_record(reader);
             outcome
         }
-    }
+    };
+    selected_outcome
 }

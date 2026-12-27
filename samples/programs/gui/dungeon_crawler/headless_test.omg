@@ -87,7 +87,7 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;

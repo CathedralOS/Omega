@@ -83,7 +83,7 @@ public machine validate_element_memberships(
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match outcome.projected_empty {
+    let selected_outcome: u32 = match outcome.projected_empty {
         true -> ERR_OK,
         false ->
             match outcome.shape_kind != SHAPE_ELEMENT_VIEW {
@@ -98,7 +98,8 @@ public machine validate_element_memberships(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine contains_u64(
         haystack: @[u64],
@@ -106,15 +107,17 @@ public machine validate_element_memberships(
         index: u64
     ) -> bool8
         requires index <= haystack.length
-        terminates by haystack.length - index {
-        match index >= haystack.length {
+        terminates by haystack.length - index
+    {
+        let outcome: bool8 = match index >= haystack.length {
             true -> false,
             false ->
                 match haystack[index] == needle {
                     true -> true,
                     false -> contains_u64(haystack, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_contained(
@@ -123,15 +126,17 @@ public machine validate_element_memberships(
         index: u64
     ) -> bool8
         requires index <= needles.length
-        terminates by needles.length - index {
-        match index >= needles.length {
+        terminates by needles.length - index
+    {
+        let outcome: bool8 = match index >= needles.length {
             true -> true,
             false ->
                 match contains_u64(haystack, needles[index], 0u64) {
                     false -> false,
                     true -> all_contained(needles, haystack, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -142,7 +147,7 @@ public machine validate_establish_element_view(
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false -> {
             let expected_mult: u32 = match is_mutable {
@@ -154,7 +159,8 @@ public machine validate_establish_element_view(
                 false -> validate_element_memberships(outcome, required_domains, contract_domains, source_is_empty)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_element_view_subslice(
@@ -168,7 +174,7 @@ public machine validate_element_view_subslice(
     contract_domains: @[u64],
     source_is_empty: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false ->
             match outcome.multiplicity == MULT_LINEAR || !element_view_result_slot(outcome, outcome.multiplicity) {
@@ -195,7 +201,8 @@ public machine validate_element_view_subslice(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_element_view_fixed_array(
@@ -212,7 +219,7 @@ public machine validate_element_view_fixed_array(
     array_element_is_u8: bool8,
     measured: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_NO_STRUCTURAL_RESULT,
         false ->
             match outcome.multiplicity != MULT_AFFINE || !outcome.quals_empty || !outcome.projected_empty || !outcome.claims_empty {
@@ -248,7 +255,8 @@ public machine validate_element_view_fixed_array(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_element_view_length(
@@ -257,7 +265,7 @@ public machine validate_element_view_length(
     source_shape_kind: u32,
     result_is_u64: bool8
 ) -> u32 {
-    match source_access == ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u32 = match source_access == ACCESS_WRITE_ONLY_BORROW {
         true -> ERR_SOURCE_NOT_READABLE,
         false ->
             match !has_source_root {
@@ -272,7 +280,8 @@ public machine validate_element_view_length(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_element_view_read(
@@ -285,7 +294,7 @@ public machine validate_element_view_read(
     has_scalar_result: bool8,
     actual_scalar: u64
 ) -> u32 {
-    match source_access != ACCESS_SHARED_BORROW {
+    let outcome: u32 = match source_access != ACCESS_SHARED_BORROW {
         true -> ERR_READ_NOT_SHARED,
         false ->
             match !has_source_root {
@@ -308,5 +317,6 @@ public machine validate_element_view_read(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

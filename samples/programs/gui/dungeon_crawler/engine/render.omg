@@ -59,10 +59,11 @@ public machine pixel(
         second_value: i32
     ) -> i32
         requires first_value >= -512 && first_value <= 512 && second_value >= -512 && second_value <= 512 {
-        transition letter_pixel(letter, first_value, second_value) {
+        let outcome: i32 = match letter_pixel(letter, first_value, second_value) {
             true -> (16241271),
             _ -> (1119769)
-        }
+        };
+        outcome
     }
 
     machine room_name(
@@ -96,10 +97,11 @@ public machine pixel(
         second_value: i32
     ) -> i32
         requires first_value >= -512 && first_value <= 512 && second_value >= -512 && second_value <= 512 {
-        transition letter_pixel(letter, first_value, second_value) {
+        let outcome: i32 = match letter_pixel(letter, first_value, second_value) {
             true -> (8632227),
             _ -> (1119769)
-        }
+        };
+        outcome
     }
 
     machine hearts(

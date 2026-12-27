@@ -201,12 +201,17 @@ machine run_call_heavy(
         requires iter < iters
         terminates? {
         transition key < DISPATCHES_PER_ITER {
-            true -> {
-                dispatch_step(st, (iter <<% 7) ^ key);
-                inner(st, iter, iters, key + 1)
-            },
+            true -> inner_advance(st, iter, iters, key),
             false -> outer(st, iter + 1, iters)
         }
+
+        machine inner_advance(st: @mutable FsmState, iter: u64, iters: u64, key: u64)
+        requires iter < iters
+        terminates?
+            requires key < DISPATCHES_PER_ITER {
+                dispatch_step(st, (iter <<% 7) ^ key);
+                inner(st, iter, iters, key + 1)
+            }
     }
 }
 
@@ -220,13 +225,13 @@ public machine main()
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 30000);
     let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 7777);
-    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+    match p_iters.ok && p_seed.ok && p_iters.value > 0 {
         true -> run_it(p_iters.value, p_seed.value),
         false -> {
             |console|::Console::write_line("usage: bench_runtime_call_heavy <iters> [seed]");
             |proc_exit|::ProcessExit::exit_process(2);
         }
-    }
+    };
 
     machine run_it(
         iters: u64,

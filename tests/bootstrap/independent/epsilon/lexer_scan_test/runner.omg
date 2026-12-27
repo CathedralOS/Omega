@@ -48,7 +48,7 @@ machine run_evaluator_case(
     crashes? Abort {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    transition |byte_buffer|::buffer_open(64u64 +| source.length +| stdin_payload.length) {
+    let selected_outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(64u64 +| source.length +| stdin_payload.length) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
             match |composition_mod|::epsilon_request(closure, source, stdin_payload, move req_init) {
@@ -62,7 +62,7 @@ machine run_evaluator_case(
                     let wrote_req: bool8 = blocks? write_with_suffix(work_dir, label, ".request", @req_raw[0..req_length]);
                     let proc_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(evaluator_exe, @req_raw[0..req_length], 0u64);
                     |byte_buffer|::buffer_close(move req_buf);
-                    transition proc_res.ok && proc_res.exit_code == 0u32 {
+                    match proc_res.ok && proc_res.exit_code == 0u32 {
                         false -> {
                             |process_mod|::release_process_result(move proc_res);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active }
@@ -83,7 +83,8 @@ machine run_evaluator_case(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine copy_eval_obs(
         work_dir: @[u8],
@@ -122,7 +123,7 @@ machine write_with_suffix(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(label.length +| suffix.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as init_name } ->
             match |byte_buffer|::buffer_push_slice(move init_name, label) {
@@ -145,7 +146,8 @@ machine write_with_suffix(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_rejection_18(
@@ -192,7 +194,7 @@ machine verify_rejection_18(
         @obs_buf
     );
     |byte_buffer|::buffer_close(move obs_buf);
-    transition line_ok && expected_offset <= 4294967295u64 {
+    let outcome: bool8 = match line_ok && expected_offset <= 4294967295u64 {
         false -> false,
         true ->
             match |byte_buffer|::buffer_open(64u64) {
@@ -213,7 +215,8 @@ machine verify_rejection_18(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_obs_against_expected(
         repo_root: @[u8],
@@ -252,7 +255,7 @@ machine verify_rejection_18(
                 matched
             }
         };
-        transition alpha_ok && comp_ok && comp_exit_code == 0u32 {
+        let outcome: bool8 = match alpha_ok && comp_ok && comp_exit_code == 0u32 {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(64u64) {
@@ -279,7 +282,8 @@ machine verify_rejection_18(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -299,7 +303,7 @@ machine compile_and_check_alpha(
     crashes? Trap
     crashes? Abort {
     let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_compiler_exe, gamma_receipt, 0u64);
-    transition comp_res.ok && comp_res.exit_code == 0u32 {
+    let outcome: bool8 = match comp_res.ok && comp_res.exit_code == 0u32 {
         false -> {
             |process_mod|::release_process_result(move comp_res);
             false
@@ -332,7 +336,8 @@ machine compile_and_check_alpha(
             |byte_buffer|::buffer_close(move tape_buf);
             seed_ok
         }
-    }
+    };
+    outcome
 
     machine run_seed(
         repo_root: @[u8],
@@ -386,7 +391,7 @@ machine run_scan_target(
     crashes? Abort {
     let wrote_src: bool8 = blocks? write_with_suffix(work_dir, name, ".epsilon", source);
     let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(compiler_exe, source, 0u64);
-    transition wrote_src && comp_res.ok && comp_res.exit_code == 0u32 {
+    let outcome: bool8 = match wrote_src && comp_res.ok && comp_res.exit_code == 0u32 {
         false -> {
             |process_mod|::release_process_result(move comp_res);
             false
@@ -425,7 +430,8 @@ machine run_scan_target(
             |byte_buffer|::buffer_close(move obs_buf);
             ok
         }
-    }
+    };
+    outcome
 
     machine verify_decoded_target_obs(
         repo_root: @[u8],
@@ -471,7 +477,7 @@ machine run_scan_target(
             }
         };
         let wrote_obs: bool8 = blocks? write_with_suffix(work_dir, name, ".observation", obs_slice);
-        transition alpha_host_ok && wrote_obs {
+        let outcome: bool8 = match alpha_host_ok && wrote_obs {
             false -> false,
             true ->
                 match |composition_mod|::decode_module(obs_slice) {
@@ -505,7 +511,8 @@ machine run_scan_target(
                     |composition_mod|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
                     |composition_mod|::DecodeModuleOutcome::Invalid -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine build_and_verify_target(
@@ -535,7 +542,7 @@ machine run_scan_target(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(generated.length +| 8192u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(generated.length +| 8192u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as tgt_init } ->
                 match blocks? |composition_mod|::program_source(repo_root, generated, false, "", runtime, move tgt_init) {
@@ -571,7 +578,8 @@ machine run_scan_target(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_receipt_and_compare(
@@ -600,7 +608,7 @@ machine run_scan_target(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(target_delta.length +| support.length +| 32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(target_delta.length +| support.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                 match |process_mod|::delta_request(target_delta, support, 1u32, move req_init) {
@@ -613,7 +621,7 @@ machine run_scan_target(
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                         let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
-                        transition d_res.ok && d_res.exit_code == 0u32 {
+                        match d_res.ok && d_res.exit_code == 0u32 {
                             false -> {
                                 |process_mod|::release_process_result(move d_res);
                                 false
@@ -660,7 +668,8 @@ machine run_scan_target(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_native_and_observe(
@@ -688,7 +697,7 @@ machine run_scan_target(
         crashes? Trap
         crashes? Abort {
         let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, receipt, 0u64);
-        transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+        let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
                 |process_mod|::release_process_result(move g_res);
                 false
@@ -748,7 +757,8 @@ machine run_scan_target(
                 |byte_buffer|::buffer_close(move bin_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine verify_native_eval_alpha_and_wrong(
@@ -823,7 +833,7 @@ machine run_scan_target(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(name.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(name.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as l_init } ->
                 match |byte_buffer|::buffer_push_slice(move l_init, name) {
@@ -870,7 +880,8 @@ machine run_scan_target(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_wrong_owner_case(
@@ -891,7 +902,7 @@ machine run_scan_target(
         crashes? Abort {
         let call_pattern: @[u8] = "token_tag(self.scanner.token_kind)";
         let replacement: @[u8] = "token_tag(self.scanner.diagnostic_code)";
-        transition |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
+        let outcome: bool8 = match |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
             false -> false,
             true ->
                 match |byte_buffer|::bytes_find_from(source, call_pattern, 0u64) {
@@ -928,7 +939,8 @@ machine run_scan_target(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -950,7 +962,7 @@ public machine run_lexer_scan_suite(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as cg_init } ->
             match |byte_buffer|::join_path(work_dir, "compiler.gamma", move cg_init) {
@@ -981,7 +993,8 @@ public machine run_lexer_scan_suite(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine prepare_alpha_host_and_run(
         repo_root: @[u8],
@@ -1056,7 +1069,7 @@ public machine run_lexer_scan_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as rc_init } ->
                 match blocks? |byte_buffer|::read_file_exact(compiler_gamma_path, move rc_init) {
@@ -1069,7 +1082,7 @@ public machine run_lexer_scan_suite(
                         let rc_length: u64 = |byte_buffer|::min_u64(rc_buf.length, rc_raw.length);
                         let comp_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_compiler_exe, @rc_raw[0..rc_length], 0u64);
                         |byte_buffer|::buffer_close(move rc_buf);
-                        transition comp_res.ok && comp_res.exit_code == 0u32 {
+                        match comp_res.ok && comp_res.exit_code == 0u32 {
                             false -> {
                                 |process_mod|::release_process_result(move comp_res);
                                 false
@@ -1102,7 +1115,8 @@ public machine run_lexer_scan_suite(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_with_host_tape(
@@ -1261,7 +1275,7 @@ public machine run_lexer_scan_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition batch {
+        let outcome: bool8 = match batch {
             |batch_mod|::BatchOutcome::Failed -> false,
             |batch_mod|::BatchOutcome::Ok { request, expected } -> {
                 let ok: bool8 = blocks? run_batch_with_buffers(
@@ -1290,7 +1304,8 @@ public machine run_lexer_scan_suite(
                 |byte_buffer|::buffer_close(move expected);
                 ok
             }
-        }
+        };
+        outcome
 
         machine run_batch_with_buffers(
             repo_root: @[u8],
@@ -1323,7 +1338,7 @@ public machine run_lexer_scan_suite(
             let req_length: u64 = |byte_buffer|::min_u64(request.length, req_raw.length);
             let exp_raw: @[u8] = |pages|::as_slice::<u8>(@expected.run);
             let exp_length: u64 = |byte_buffer|::min_u64(expected.length, exp_raw.length);
-            match |byte_buffer|::buffer_open(65536u64) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
                     match blocks? |corpus_mod|::build_scan_source(repo_root, is_public, public_entry_rel, move s_init) {
@@ -1359,7 +1374,8 @@ public machine run_lexer_scan_suite(
                             matched
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1436,7 +1452,7 @@ public machine run_lexer_scan_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match blocks? |corpus_mod|::build_scan_source(repo_root, true, "lexing/lexer_public_main.epsilon", move s_init) {
@@ -1460,7 +1476,8 @@ public machine run_lexer_scan_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine replace_and_verify_offset(
@@ -1484,7 +1501,7 @@ public machine run_lexer_scan_suite(
         let source: @[u8] = @s_raw[0..s_length];
         let call_pattern: @[u8] = "self.scanner.scan_at(source, offset)";
         let replacement: @[u8] = "self.scanner.scan_at(source, source)";
-        transition |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
+        let outcome: bool8 = match |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
             false -> false,
             true ->
                 match |byte_buffer|::bytes_find_from(source, call_pattern, 0u64) {
@@ -1521,7 +1538,8 @@ public machine run_lexer_scan_suite(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1536,7 +1554,7 @@ public machine run_lexer_scan_standalone(
     crashes? Trap
     crashes? Abort {
     let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-    transition host_kind <= 5u8 {
+    let outcome: bool8 = match host_kind <= 5u8 {
         false -> false,
         true ->
             match |byte_buffer|::buffer_open(65536u64) {
@@ -1556,7 +1574,8 @@ public machine run_lexer_scan_standalone(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine load_support_for_stages(
         repo_root: @[u8],
@@ -1568,7 +1587,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> blocks? |composition_mod|::load_support(repo_root, move output),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |byte_buffer|::join_path(stages_dir, "support.bin", move p_init) {
@@ -1585,7 +1604,8 @@ public machine run_lexer_scan_standalone(
                         res
                     }
                 }
-        }
+        };
+        outcome
 
         machine choose_support_read(
             exists: bool8,
@@ -1634,7 +1654,7 @@ public machine run_lexer_scan_standalone(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            match blocks? check_candidate_name(directory, primary_name, exe_suffix, move output) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? check_candidate_name(directory, primary_name, exe_suffix, move output) {
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as hit } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move hit },
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept1 } ->
                     match blocks? check_candidate_name(directory, primary_name, "", move kept1) {
@@ -1650,7 +1670,8 @@ public machine run_lexer_scan_standalone(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine check_candidate_name(
@@ -1666,7 +1687,7 @@ public machine run_lexer_scan_standalone(
             crashes? Abort {
             mutable active: |byte_buffer|::ByteBuffer = move output;
             |byte_buffer|::buffer_clear(@mutable active);
-            match |byte_buffer|::buffer_open(base_name.length +| suffix.length +| 8u64) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(base_name.length +| suffix.length +| 8u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as n_init } ->
                     match |byte_buffer|::buffer_push_slice(move n_init, base_name) {
@@ -1692,7 +1713,7 @@ public machine run_lexer_scan_standalone(
                                             let f_raw: @[u8] = |pages|::as_slice::<u8>(@full_buf.run);
                                             let f_length: u64 = |byte_buffer|::min_u64(full_buf.length, f_raw.length);
                                             let exists: bool8 = blocks? |corpus_mod|::file_exists(@f_raw[0..f_length]);
-                                            transition exists {
+                                            match exists {
                                                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move full_buf },
                                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move full_buf }
                                             }
@@ -1701,7 +1722,8 @@ public machine run_lexer_scan_standalone(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1717,7 +1739,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as d_init } ->
                 match blocks? resolve_binary_in_dir(stages_dir, "delta", "program", host_kind, move d_init) {
@@ -1763,7 +1785,8 @@ public machine run_lexer_scan_standalone(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_closure_eval_and_comp(
@@ -1786,7 +1809,7 @@ public machine run_lexer_scan_standalone(
         let g_raw: @[u8] = |pages|::as_slice::<u8>(@gamma_buf.run);
         let g_length: u64 = |byte_buffer|::min_u64(gamma_buf.length, g_raw.length);
         let gamma_exe: @[u8] = @g_raw[0..g_length];
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as cl_init } ->
                 match blocks? |composition_mod|::load_evaluator_closure(repo_root, move cl_init) {
@@ -1811,7 +1834,8 @@ public machine run_lexer_scan_standalone(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_or_build_eval_and_comp(
@@ -1829,7 +1853,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ev_init } ->
                 match blocks? resolve_or_build_eval(stages_dir, work_dir, delta_exe, gamma_exe, closure, support, host_kind, move ev_init) {
@@ -1854,7 +1878,8 @@ public machine run_lexer_scan_standalone(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_or_build_eval(
@@ -1872,11 +1897,12 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? resolve_binary_in_dir(stages_dir, "epsilon", "epsilon-p2", host_kind, move ev_init) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? resolve_binary_in_dir(stages_dir, "epsilon", "epsilon-p2", host_kind, move ev_init) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as found } -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move found },
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                 blocks? build_local_evaluator(work_dir, delta_exe, gamma_exe, closure, support, host_kind, move kept)
-        }
+        };
+        outcome
     }
 
     machine build_local_evaluator(
@@ -1895,18 +1921,19 @@ public machine run_lexer_scan_standalone(
         crashes? Abort {
         mutable active: |byte_buffer|::ByteBuffer = move output;
         |byte_buffer|::buffer_clear(@mutable active);
-        match |byte_buffer|::join_path(work_dir, "scan-evaluator", move active) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::join_path(work_dir, "scan-evaluator", move active) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as ev_path } -> {
                 let ev_raw: @[u8] = |pages|::as_slice::<u8>(@ev_path.run);
                 let ev_length: u64 = |byte_buffer|::min_u64(ev_path.length, ev_raw.length);
                 let built: bool8 = blocks? |process_mod|::build_delta_native(delta_exe, gamma_exe, support, closure, 1u32, @ev_raw[0..ev_length], host_kind);
-                transition built {
+                match built {
                     true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move ev_path },
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move ev_path }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_compiler_and_launch(
@@ -1924,7 +1951,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as cs_init } ->
                 match blocks? |composition_mod|::compiler_source(repo_root, true, closure, move cs_init) {
@@ -1948,7 +1975,8 @@ public machine run_lexer_scan_standalone(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_compiler_gamma_and_bin(
@@ -1970,7 +1998,7 @@ public machine run_lexer_scan_standalone(
         let cs_raw: @[u8] = |pages|::as_slice::<u8>(@comp_src_buf.run);
         let cs_length: u64 = |byte_buffer|::min_u64(comp_src_buf.length, cs_raw.length);
         let comp_src: @[u8] = @cs_raw[0..cs_length];
-        match |byte_buffer|::buffer_open(comp_src.length +| support.length +| 32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(comp_src.length +| support.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                 match |process_mod|::delta_request(comp_src, support, 1u32, move req_init) {
@@ -1983,7 +2011,7 @@ public machine run_lexer_scan_standalone(
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                         let d_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(delta_exe, @req_raw[0..req_length], 0u64);
                         |byte_buffer|::buffer_close(move req_buf);
-                        transition d_res.ok && d_res.exit_code == 0u32 {
+                        match d_res.ok && d_res.exit_code == 0u32 {
                             false -> {
                                 |process_mod|::release_process_result(move d_res);
                                 false
@@ -2022,7 +2050,8 @@ public machine run_lexer_scan_standalone(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_compiler_bin_and_run(
@@ -2042,7 +2071,7 @@ public machine run_lexer_scan_standalone(
         crashes? Trap
         crashes? Abort {
         let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, comp_receipt, 0u64);
-        transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+        let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
                 |process_mod|::release_process_result(move g_res);
                 false
@@ -2094,7 +2123,8 @@ public machine run_lexer_scan_standalone(
                 |byte_buffer|::buffer_close(move bin_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine build_alpha_compiler_and_launch(
@@ -2113,7 +2143,7 @@ public machine run_lexer_scan_standalone(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match blocks? |process_mod|::gamma_backend_source(repo_root, "alpha", move src_init) {
@@ -2126,7 +2156,7 @@ public machine run_lexer_scan_standalone(
                         let s_length: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
                         let g_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(gamma_exe, @s_raw[0..s_length], 0u64);
                         |byte_buffer|::buffer_close(move src_buf);
-                        transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+                        match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
                             false -> {
                                 |process_mod|::release_process_result(move g_res);
                                 false
@@ -2183,6 +2213,7 @@ public machine run_lexer_scan_standalone(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

@@ -42,7 +42,8 @@ public trait ReviewCompareTests {
 public data ReviewCompareTestFn = machine(bufs: @mutable ReviewCompareBufs) crashes? Trap;
 
 public machine with_review_compare_bufs<const Test: ReviewCompareTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReviewCompareBufs;
     Test(@mutable bufs);
 }
@@ -50,8 +51,9 @@ public machine with_review_compare_bufs<const Test: ReviewCompareTestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -82,8 +84,9 @@ machine comparison_bytes(
         index: u64
     )
         requires index <= 256
-        terminates by 256 - index {
-        transition index < 256 {
+        terminates by 256 - index
+    {
+        match index < 256 {
             true -> {
                 let start: u64 = index * 8;
                 bytes[start] = index as u8;
@@ -97,7 +100,7 @@ machine comparison_bytes(
                 fill(bytes, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -138,7 +141,8 @@ public machine test_budget_limits_and_cumulative_charges(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable custom: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
     custom.maximum_packages = 999999u64;
     custom.maximum_changed_rows = 2u64;
@@ -159,7 +163,8 @@ public machine test_merge_rows_context_change_and_decision_flags(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     bufs.budget = |lim|::budget_new(|lim|::default_limits());
     // Sorted baseline: keys (1, 'a'), (1, 'b'), (2, 'c')
@@ -249,7 +254,8 @@ public machine test_source_replacements_and_blake3_fingerprints(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     let src_old: [u8; 4] = "old1";
     let src_new: [u8; 4] = "new2";
@@ -395,7 +401,8 @@ public machine test_bfs_paths_shortest_diamond_and_step_limit(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     bufs.pkg_digests[0u64] = make_digest(10u8);
     bufs.pkg_digests[1u64] = make_digest(11u8);
@@ -508,7 +515,8 @@ public machine test_candidate_projection_coverage_and_mismatches(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     let target_prod: [u8; 4] = "lx64";
 
@@ -607,7 +615,8 @@ public machine test_package_union_root_role_breaks_and_change_summary(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // {1, 2, 4} U {2, 3, 4, 5} = 5 distinct packages.
     bufs.old_pkgs[0u64] = make_digest(1u8);
     bufs.old_pkgs[1u64] = make_digest(2u8);
@@ -666,7 +675,8 @@ public machine test_wired_review_compare_subpackages(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.rev_order[0u64] = 0u64;
 
     // 1. assembly (`pm_review_compare_assembly`)
@@ -692,7 +702,8 @@ public machine test_wired_review_compare_subpackages(
 machine is_nonzero_digest32(
     depth: @[u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(depth, 0u64)
 
     machine scan(
@@ -701,15 +712,17 @@ machine is_nonzero_digest32(
     ) -> bool8
         requires index <= 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match bytes[index] != 0u8 {
                     true -> true,
                     false -> scan(bytes, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -717,7 +730,8 @@ public machine test_compare_package_policy_changes_end_to_end_and_refusals(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     let d_root: [u8; 32] = make_digest(0x10u8);
     let d_dep_old: [u8; 32] = make_digest(0x20u8);
@@ -1080,14 +1094,15 @@ machine init_eighty_digests_step(
     digests: @mutable [[u8; 32]]
 )
     requires 80u64 <= digests.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    match index == 80u64 {
         true -> {},
         false -> {
             digests[index] = make_digest((index + 1u64) as u8);
             init_eighty_digests_step(index + 1u64, digests)
         }
-    }
+    };
 }
 
 machine init_eighty_edges_step(
@@ -1095,8 +1110,9 @@ machine init_eighty_edges_step(
     edges: @mutable [|pth|::DependencyEdgeRecord]
 )
     requires 80u64 <= edges.length && 1u64 <= index && index <= 78u64
-    terminates by 78u64 - index {
-    transition index == 78u64 {
+    terminates by 78u64 - index
+{
+    match index == 78u64 {
         true -> {},
         false -> {
             // Slot idx+1 holds chain edge idx -> idx+1 (sorted by requester_idx).
@@ -1110,14 +1126,15 @@ machine init_eighty_edges_step(
             };
             init_eighty_edges_step(index + 1u64, edges)
         }
-    }
+    };
 }
 
 public machine test_bfs_paths_unbounded_u32_csr_eighty_packages_and_fail_closed(
     _bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     // 80 packages:
     // - Package 0 has edges 0 -> 1 and shortcut 0 -> 40
@@ -1258,7 +1275,8 @@ public machine test_wired_compare_sibling_entrypoints(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc_a: |dde|::DomainDigestEncoder;
     |cmp|::rc_init_comparison_context(@mutable enc_a, 1u16, true, "old", "new");
     let dig_a: [u8; 32] = |dde|::dde_finish(@enc_a);
@@ -1287,8 +1305,9 @@ machine init_eighty_dep_selections_step(
     deps: @mutable [|rep|::DependencySelectionRecord]
 )
     requires 80u64 <= deps.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    match index == 80u64 {
         true -> {},
         false -> {
             let logical_id: u64 = match reverse_order {
@@ -1304,14 +1323,15 @@ machine init_eighty_dep_selections_step(
             };
             init_eighty_dep_selections_step(index + 1u64, reverse_order, deps)
         }
-    }
+    };
 }
 
 public machine test_replacements_unbounded_u32_eighty_deps_and_fail_closed(
     _bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     // 1. 80 dependency selections (> MAX_DEPS=64): old_deps reverse-sorted (charges 80*4=320 context bytes),
     // new_deps already sorted (zero context charge). Root + req 10 + req 75 replaced => 3 canonical records.
@@ -1438,8 +1458,9 @@ machine init_eighty_compare_pkgs_step(
     roster: @mutable [|prj|::RosterOccurrence]
 )
     requires 80u64 <= pkgs.length && 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= roster.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    match index == 80u64 {
         true -> {},
         false -> {
             let key_seed: u8 = match is_candidate && index == 79u64 {
@@ -1487,7 +1508,7 @@ machine init_eighty_compare_pkgs_step(
             };
             init_eighty_compare_pkgs_step(index + 1u64, is_candidate, prod_ctx, pkgs, reviews, custodies, roster)
         }
-    }
+    };
 }
 
 machine init_seventy_nine_star_edges_and_deps_step(
@@ -1499,8 +1520,9 @@ machine init_seventy_nine_star_edges_and_deps_step(
     new_deps: @mutable [|rep|::DependencySelectionRecord]
 )
     requires 79u64 <= old_edges.length && 79u64 <= new_edges.length && 79u64 <= old_deps.length && 79u64 <= new_deps.length && index <= 79u64
-    terminates by 79u64 - index {
-    transition index == 79u64 {
+    terminates by 79u64 - index
+{
+    match index == 79u64 {
         true -> {},
         false -> {
             let child_idx: u64 = index + 1u64;
@@ -1536,14 +1558,15 @@ machine init_seventy_nine_star_edges_and_deps_step(
             };
             init_seventy_nine_star_edges_and_deps_step(index + 1u64, root_digest, old_edges, new_edges, old_deps, new_deps)
         }
-    }
+    };
 }
 
 public machine test_compare_package_policy_changes_unbounded_eighty_packages_and_fail_closed(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     // 80 baseline packages (digests 1..80) vs 80 candidate packages (digests 1..79, 81):
     // union = 81 packages (> 64), 79 star edges + 79 dependency selections (> 64).
@@ -1806,8 +1829,9 @@ machine init_reverse_eighty_projection_step(
     unsorted_roster: @mutable [|prj|::RosterOccurrence]
 )
     requires 80u64 <= reviews.length && 80u64 <= custodies.length && 80u64 <= sorted_roster.length && 80u64 <= unsorted_roster.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    match index == 80u64 {
         true -> {},
         false -> {
             let rev_seed: u8 = (80u64 - index) as u8;
@@ -1829,7 +1853,7 @@ machine init_reverse_eighty_projection_step(
             unsorted_roster[index] = |prj|::RosterOccurrence { key_digest: rkd, purpose: |mrg|::PURPOSE_PRODUCT };
             init_reverse_eighty_projection_step(index + 1u64, prod_ctx, reviews, custodies, sorted_roster, unsorted_roster)
         }
-    }
+    };
 }
 
 machine verify_reverse_order_sorted_step(
@@ -1837,15 +1861,17 @@ machine verify_reverse_order_sorted_step(
     index: u64
 ) -> bool8
     requires 80u64 <= order.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    let outcome: bool8 = match index == 80u64 {
         true -> true,
         false ->
             match order[index] == 79u64 - index {
                 true -> verify_reverse_order_sorted_step(order, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine init_reverse_eighty_deps_step(
@@ -1855,8 +1881,9 @@ machine init_reverse_eighty_deps_step(
     new_deps: @mutable [|rep|::DependencySelectionRecord]
 )
     requires 80u64 <= old_deps.length && 80u64 <= new_deps.length && index <= 80u64
-    terminates by 80u64 - index {
-    transition index == 80u64 {
+    terminates by 80u64 - index
+{
+    match index == 80u64 {
         true -> {},
         false -> {
             let rev_rank: u64 = 79u64 - index;
@@ -1883,14 +1910,15 @@ machine init_reverse_eighty_deps_step(
             };
             init_reverse_eighty_deps_step(index + 1u64, root_digest, old_deps, new_deps)
         }
-    }
+    };
 }
 
 public machine test_heapsort_reverse_order_and_sorted_vs_unsorted_roster(
     bufs: @mutable ReviewCompareBufs
 )
     satisfies ReviewCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fixture: [u8; 2064] = comparison_bytes();
     mutable prod_ctx: |mrg|::CheckedContextSummary = |mrg|::empty_context();
     prod_ctx.present = true;

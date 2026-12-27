@@ -27,8 +27,9 @@ machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -38,7 +39,8 @@ machine assert_check(
 
 public machine test_boolean_width_framing()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     let bytes: @[u8] = "\x05\x09\x00\x01";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -57,7 +59,8 @@ public machine test_boolean_width_framing()
 
 public machine test_scalar_integer_width_framing()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     // Rust emits the address width before the following scalar tag.
     let bytes: @[u8] = "\x02\x03\x40\x00\x01";
@@ -73,7 +76,8 @@ public machine test_scalar_integer_width_framing()
 
 public machine test_integer_width_boundaries()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     let bytes: @[u8] = "\x02\x01\x01\x00\x02\x02\x00\x10\x02\x03\x80\x00\x02\x04\x02\x05";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -94,7 +98,8 @@ public machine test_integer_width_boundaries()
         kind: u8,
         bits: u16
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let scalar: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(reader, input);
         assert_check(scalar.status == |err|::CODEC_OK && scalar.value.sub_tag == kind && scalar.value.width_bits == bits);
         assert_check(|pl|::encode_scalar_type_wire(out, buffer, scalar.value) == |err|::CODEC_OK && out.offset == reader.offset);
@@ -103,7 +108,8 @@ public machine test_integer_width_boundaries()
 
 public machine test_integer_width_refusals()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     reject("\x02\x03\x40", |err|::CODEC_ERR_UNEXPECTED_END);
     reject("\x02\x06", |err|::CODEC_ERR_INVALID_TAG);
@@ -126,7 +132,8 @@ public machine test_integer_width_refusals()
         bytes: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable reader: |w|::WireReader = |w|::reader_new();
         assert_check(|pl|::decode_scalar_type_wire(@mutable reader, bytes).status == expected);
     }
@@ -134,7 +141,8 @@ public machine test_integer_width_refusals()
 
 public machine test_integer_type_wire_roundtrip_and_refusals()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     mutable writer: |w|::WireWriter = |w|::writer_new();
     let i8_ty: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
@@ -245,7 +253,8 @@ public machine test_integer_type_wire_roundtrip_and_refusals()
 
 public machine test_structural_place_kind_round_trip_and_invalid_tag()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     mutable writer: |w|::WireWriter = |w|::writer_new();
     let p_block: |pl|::StructuralPlaceWire = |pl|::StructuralPlaceWire {
@@ -309,7 +318,8 @@ public machine test_structural_place_kind_round_trip_and_invalid_tag()
 
 public machine test_paths_admissibility_and_refusals()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let u64_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
@@ -379,7 +389,8 @@ public machine test_paths_admissibility_and_refusals()
 
 public machine test_results_and_dispatch_round_trip()
     satisfies PlacesResultsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlacesResultsTestBufs;
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
 

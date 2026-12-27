@@ -21,8 +21,9 @@ machine borrowed_leaf_loop(
     steps: u64
 ) -> bool8
     requires steps <= 24u64
-    terminates by 24u64 - steps {
-    match $top == 0u64 {
+    terminates by 24u64 - steps
+{
+    let outcome: bool8 = match $top == 0u64 {
         true -> false,
         false ->
             match (steps < 24u64) && ($top <= stack.length) {
@@ -59,7 +60,8 @@ machine borrowed_leaf_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine record_has_borrowed_leaf(
@@ -81,8 +83,9 @@ machine shared_byte_only_loop(
     steps: u64
 ) -> bool8
     requires steps <= 24u64
-    terminates by 24u64 - steps {
-    match $top == 0u64 {
+    terminates by 24u64 - steps
+{
+    let outcome: bool8 = match $top == 0u64 {
         true -> true,
         false ->
             match (steps < 24u64) && ($top <= stack.length) {
@@ -124,7 +127,8 @@ machine shared_byte_only_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine record_borrowed_leaves_are_shared_byte_views(
@@ -181,7 +185,7 @@ public machine evaluate_stub_witness_callee(
         cloned_existing_policy: false,
         recorded_root_witness: false
     };
-    match cand.keeps_body || (!cand.has_summary) || cand.is_family_theorem {
+    let outcome: StubOutcome = match cand.keeps_body || (!cand.has_summary) || cand.is_family_theorem {
         true -> nope,
         false -> {
             let result_blocked: bool8 = match cand.has_result_record {
@@ -209,5 +213,6 @@ public machine evaluate_stub_witness_callee(
                 }
             }
         }
-    }
+    };
+    outcome
 }

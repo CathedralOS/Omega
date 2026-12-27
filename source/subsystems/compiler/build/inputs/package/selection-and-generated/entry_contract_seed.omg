@@ -30,12 +30,13 @@ machine required(
     index: u64
 ) -> bool8 {
     let firmware: u16 = |selection|::contract_bit(|selection|::CONTRACT_UEFI_X64);
-    transition {
+    let outcome: bool8 = match {
         index < |installed|::ENTRY_PKG_COUNT -> (mask & |selection|::contract_bit(index as u8)) != 0,
         index == |installed|::ENTRY_PKG_COUNT -> mask != 0,
         index == |installed|::ENTRY_PKG_COUNT + 1 -> mask != 0 && mask != firmware,
         _ -> (mask & firmware) != 0
-    }
+    };
+    outcome
 }
 
 // Count the same union as append_files without materializing a second
@@ -51,12 +52,14 @@ public machine selected_file_count(
         total: u64
     ) -> u64
         requires total <= index && index <= |installed|::CONTRACT_SOURCE_COUNT
-        terminates by |installed|::CONTRACT_SOURCE_COUNT - index {
-        transition {
+        terminates by |installed|::CONTRACT_SOURCE_COUNT - index
+    {
+        let outcome: u64 = match {
             index == |installed|::CONTRACT_SOURCE_COUNT -> total,
             required(mask, index) -> count(mask, index + 1, total + 1),
             _ -> count(mask, index + 1, total)
-        }
+        };
+        outcome
     }
 }
 
@@ -82,7 +85,7 @@ public machine seed_entry_contracts(
         @mutable toolchain[..]
     );
     output.plan = plan;
-    transition {
+    let outcome: u8 = match {
         plan.status != |selection|::SEED_OK -> {
             output.plan = |selection|::SeedPlanOutcome { status: plan.status, .. };
             plan.status
@@ -90,7 +93,7 @@ public machine seed_entry_contracts(
         plan.toolchain_seeded_count > toolchain.length || byte_count > bytes.length -> refuse(output),
         _ -> {
             let mask: u16 = |selection|::contract_mask(@toolchain[..plan.toolchain_seeded_count]);
-            transition append_files(mask, installed_root_id, first_source_id, bytes, output, 0) {
+            match append_files(mask, installed_root_id, first_source_id, bytes, output, 0) {
                 true -> {
                     output.installed_mask = mask;
                     |selection|::SEED_OK
@@ -102,7 +105,8 @@ public machine seed_entry_contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine refuse(
         output: @mutable EntryContractSeeds
@@ -121,13 +125,15 @@ machine append_files(
     index: u64
 ) -> bool8
     requires index <= |installed|::CONTRACT_SOURCE_COUNT
-    terminates by |installed|::CONTRACT_SOURCE_COUNT - index {
-    transition {
+    terminates by |installed|::CONTRACT_SOURCE_COUNT - index
+{
+    let outcome: bool8 = match {
         index == |installed|::CONTRACT_SOURCE_COUNT -> true,
         !required(mask, index) -> append_files(mask, root_id, first_source_id, bytes, output, index + 1),
         !append_file(index, root_id, first_source_id, bytes, output) -> false,
         _ -> append_files(mask, root_id, first_source_id, bytes, output, index + 1)
-    }
+    };
+    outcome
 }
 
 machine append_file(
@@ -141,14 +147,14 @@ machine append_file(
     let start: u64 = output.byte_count;
     let path: @[u8] = |installed|::contract_source(index);
     let source: @[u8] = |embedded|::installed_source(index);
-    transition {
+    let outcome: bool8 = match {
         row >= output.files.length || first_source_id > 18446744073709551615u64 - row -> false,
         path.length == 0 || source.length == 0 -> false,
         _ -> {
             let route: |codec|::WriteResult = |codec|::write_bytes(bytes, start, path);
             let text: |codec|::WriteResult = |codec|::write_bytes(bytes, route.next_pos, source);
             let relative: |views|::FieldSpan = |views|::FieldSpan { offset: start, length: path.length };
-            transition {
+            match {
                 !route.ok || !text.ok -> false,
                 _ -> {
                     output.files[row] = |driver|::EntryContractSourceFile {
@@ -165,7 +171,7 @@ machine append_file(
                     };
                     output.file_count = row + 1;
                     output.byte_count = text.next_pos;
-                    transition index < |installed|::ENTRY_PKG_COUNT {
+                    match index < |installed|::ENTRY_PKG_COUNT {
                         false -> true,
                         true -> {
                             let package: u8 = (index + 1) as u8;
@@ -173,7 +179,7 @@ machine append_file(
                             let name: |codec|::WriteResult = |codec|::write_bytes(bytes, text.next_pos, manifest);
                             mutable encoder: |digest|::DomainDigestEncoder;
                             let commitment: |installed|::EntryContractDigest = |installed|::entry_contract_digest_for_source(@mutable encoder, package, source);
-                            transition name.ok && commitment.valid && index < output.descriptors.length {
+                            match name.ok && commitment.valid && index < output.descriptors.length {
                                 false -> false,
                                 true -> {
                                     output.descriptors[index] = |driver|::SourceEntryContractDescriptor {
@@ -192,7 +198,8 @@ machine append_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The primary and alternate slots of a profile share a physical package.
@@ -204,7 +211,7 @@ public machine project_installed_contract(
 ) -> bool8 {
     let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
     let package: u64 = slot.physical_contract_package as u64;
-    transition {
+    let outcome: bool8 = match {
         seeds.plan.status != |selection|::SEED_OK || target.has_entry_contract -> false,
         !slot.exists || package == 0 || package > seeds.descriptors.length -> false,
         (seeds.installed_mask & |selection|::contract_bit((package - 1) as u8)) == 0 -> false,
@@ -213,7 +220,8 @@ public machine project_installed_contract(
             target.has_entry_contract = true;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine installed_calling_file(
@@ -242,18 +250,18 @@ machine shared_file(
     route: u64
 ) -> |driver|::EntryContractSourceFile {
     let missing: |driver|::EntryContractSourceFile = |driver|::EntryContractSourceFile { .. };
-    transition contract.has_package_owner || sources.byte_count > bytes.length || sources.file_count > sources.files.length {
+    let outcome: |driver|::EntryContractSourceFile = match contract.has_package_owner || sources.byte_count > bytes.length || sources.file_count > sources.files.length {
         true -> missing,
         false -> {
             let input: @[u8] = @bytes[..sources.byte_count];
             let files: @[|driver|::EntryContractSourceFile] = @sources.files[..sources.file_count];
             let index: u64 = shared_index(files, input, contract.installed_root_id, route, 0, files.length);
-            transition index < files.length {
+            match index < files.length {
                 false -> missing,
                 true -> {
                     let file: |driver|::EntryContractSourceFile = files[index];
-                    transition file.source_id <= 4294967295 && distinct_id(files, index, file.source_id, 0) && file.relative_path_matches_root
-                            && !file.has_package_identity && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && file.origin_kind == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT
+                    match file.source_id <= 4294967295 && distinct_id(files, index, file.source_id, 0) && file.relative_path_matches_root && !file.has_package_identity
+                            && file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && file.origin_kind == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT
                             && file.resolution_stratum == |custody|::STRATUM_BASE && |views|::view_bytes_equal(
                             input,
                             file.source,
@@ -265,7 +273,8 @@ machine shared_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shared_index(
@@ -277,14 +286,16 @@ machine shared_index(
     found: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index {
-    transition {
+    terminates by files.length - index
+{
+    let outcome: u64 = match {
         index == files.length -> found,
         !files[index].is_selected || files[index].package_root_id != root_id || !|views|::view_bytes_equal(input, files[index].relative_source, |installed|::contract_source(route)) ->
             shared_index(files, input, root_id, route, index + 1, found),
         found != files.length -> files.length,
         _ -> shared_index(files, input, root_id, route, index + 1, index)
-    }
+    };
+    outcome
 }
 
 machine distinct_id(
@@ -294,7 +305,8 @@ machine distinct_id(
     index: u64
 ) -> bool8
     requires index <= files.length
-    terminates by files.length - index {
+    terminates by files.length - index
+{
     transition {
         index == files.length -> true,
         index != owner && files[index].is_selected && files[index].source_id == id -> false,

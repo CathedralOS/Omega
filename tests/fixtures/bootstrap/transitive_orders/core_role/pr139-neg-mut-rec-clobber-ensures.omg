@@ -3,13 +3,14 @@ machine bad(st: @mutable S, n: u64) -> u64
     requires st.used <= st.limit
     ensures st.used <= st.limit
 {
-    match n > st.limit - st.used {
+    let outcome: u64 = match n > st.limit - st.used {
         true -> 0u64,
         _ -> {
             st.used = st.used + n;
             st.limit = 0u64;
             n
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { mutable s: S = S { used: 0u64, limit: 1u64 }; let _: u64 = bad(@mutable s, 1u64); 0u8 }

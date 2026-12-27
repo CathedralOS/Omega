@@ -89,7 +89,8 @@ public machine select_choice_encoding(
     rows: @[SelectionRowShape],
     row_count: u64
 ) -> u8
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     scan_rows(rows, row_count, 0u64, false)
 
     machine scan_rows(
@@ -100,8 +101,9 @@ public machine select_choice_encoding(
     ) -> u8
         requires row_count <= rows.length
         requires row_index <= row_count
-        terminates by row_count - row_index {
-        transition row_index < row_count {
+        terminates by row_count - row_index
+    {
+        let outcome: u8 = match row_index < row_count {
             false -> {
                 match has_operator_family {
                     true -> CHOICE_ENCODING_OPERATOR_FAMILIES,
@@ -110,7 +112,7 @@ public machine select_choice_encoding(
             },
             true -> {
                 let row: SelectionRowShape = rows[row_index];
-                transition row.record_constant_count > 0u64 {
+                match row.record_constant_count > 0u64 {
                     true -> {
                         CHOICE_ENCODING_RECORD_CONSTANTS
                     },
@@ -120,7 +122,8 @@ public machine select_choice_encoding(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -135,7 +138,7 @@ public machine encode_source_owner(
     let valid_origin: bool8 = source_origin <= SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
     let valid_stratum: bool8 = resolution_stratum <= STRATUM_DEPENDENCY_ACTIVATION_EXTENSION;
     let valid: bool8 = valid_scope && valid_origin && valid_stratum;
-    match valid {
+    let outcome: SourceOwnerFrame = match valid {
         false -> SourceOwnerFrame {
                 valid: false,
                 byte_count: 0u64,
@@ -162,14 +165,15 @@ public machine encode_source_owner(
                 stratum_tag: resolution_stratum
             }
         }
-    }
+    };
+    outcome
 }
 
 // Canonical declaration role wire tag matching `provider_identity::kind_tag`.
 public machine encode_declaration_kind_tag(
     kind_code: u8
 ) -> u8 {
-    match kind_code <= DECLARATION_KIND_CONST {
+    transition kind_code <= DECLARATION_KIND_CONST {
         true -> kind_code,
         false -> DECLARATION_KIND_INVALID
     }
@@ -179,7 +183,7 @@ public machine encode_declaration_kind_tag(
 public machine encode_native_locator_tag(
     locator_code: u8
 ) -> u8 {
-    match locator_code <= LOCATOR_WASM_IMPORT {
+    transition locator_code <= LOCATOR_WASM_IMPORT {
         true -> locator_code,
         false -> LOCATOR_INVALID
     }
@@ -204,14 +208,15 @@ public machine intern_selection_source(
     candidate: SourceIdentityEntry
 ) -> SourceInternOutcome
     requires pool_count <= pool.length
-    ensures result.next_pool_count <= pool.length {
+    ensures result.next_pool_count <= pool.length
+{
     let owner_frame: SourceOwnerFrame = encode_source_owner(
         candidate.has_package_identity,
         candidate.dependency_scope,
         candidate.source_origin,
         candidate.resolution_stratum
     );
-    transition !owner_frame.valid {
+    let outcome: SourceInternOutcome = match !owner_frame.valid {
         true -> {
             SourceInternOutcome {
                 status: INTERN_STATUS_INVALID_OWNER,
@@ -221,7 +226,7 @@ public machine intern_selection_source(
         },
         false -> {
             let found_slot: u64 = find_source_slot(@pool[..], pool_count, candidate, 0u64);
-            transition found_slot < pool_count {
+            match found_slot < pool_count {
                 true -> {
                     SourceInternOutcome {
                         status: INTERN_STATUS_HIT,
@@ -230,7 +235,7 @@ public machine intern_selection_source(
                     }
                 },
                 false -> {
-                    transition pool_count < pool.length {
+                    match pool_count < pool.length {
                         false -> {
                             SourceInternOutcome {
                                 status: INTERN_STATUS_CAPACITY_EXCEEDED,
@@ -264,7 +269,8 @@ public machine intern_selection_source(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_source_slot(
         pool: @[SourceIdentityEntry],
@@ -274,13 +280,14 @@ public machine intern_selection_source(
     ) -> u64
         requires pool_count <= pool.length
         requires slot_index <= pool_count
-        terminates by pool_count - slot_index {
-        transition slot_index < pool_count {
+        terminates by pool_count - slot_index
+    {
+        let outcome: u64 = match slot_index < pool_count {
             false -> {
                 pool_count
             },
             true -> {
-                transition source_equals_ignoring_identifier(pool[slot_index], candidate) {
+                match source_equals_ignoring_identifier(pool[slot_index], candidate) {
                     true -> {
                         slot_index
                     },
@@ -289,7 +296,8 @@ public machine intern_selection_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -306,8 +314,9 @@ public machine evaluate_default_selection_reach(
     selected_count: u64
 ) -> DefaultSeedDecision
     requires subject_count <= subject_paths.length
-    requires selected_count <= selected_paths.length {
-    transition selection_count == 0u64 {
+    requires selected_count <= selected_paths.length
+{
+    let outcome: DefaultSeedDecision = match selection_count == 0u64 {
         true -> {
             DefaultSeedDecision {
                 defaults_status: DEFAULTS_ABSENT,
@@ -316,7 +325,7 @@ public machine evaluate_default_selection_reach(
             }
         },
         false -> {
-            transition has_observation {
+            match has_observation {
                 false -> {
                     DefaultSeedDecision {
                         defaults_status: DEFAULTS_MISSING_OBSERVATION,
@@ -338,7 +347,8 @@ public machine evaluate_default_selection_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine any_subject_selected(
         subject_paths: @[u64],
@@ -350,13 +360,14 @@ public machine evaluate_default_selection_reach(
         requires subject_count <= subject_paths.length
         requires selected_count <= selected_paths.length
         requires subject_index <= subject_count
-        terminates by subject_count - subject_index {
-        transition subject_index < subject_count {
+        terminates by subject_count - subject_index
+    {
+        let outcome: bool8 = match subject_index < subject_count {
             false -> {
                 false
             },
             true -> {
-                transition path_in_selected(selected_paths, selected_count, subject_paths[subject_index], 0u64) {
+                match path_in_selected(selected_paths, selected_count, subject_paths[subject_index], 0u64) {
                     true -> {
                         true
                     },
@@ -365,7 +376,8 @@ public machine evaluate_default_selection_reach(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine path_in_selected(
@@ -376,13 +388,14 @@ public machine evaluate_default_selection_reach(
     ) -> bool8
         requires selected_count <= selected_paths.length
         requires selected_index <= selected_count
-        terminates by selected_count - selected_index {
-        transition selected_index < selected_count {
+        terminates by selected_count - selected_index
+    {
+        let outcome: bool8 = match selected_index < selected_count {
             false -> {
                 false
             },
             true -> {
-                transition selected_paths[selected_index] == target_path {
+                match selected_paths[selected_index] == target_path {
                     true -> {
                         true
                     },
@@ -391,6 +404,7 @@ public machine evaluate_default_selection_reach(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

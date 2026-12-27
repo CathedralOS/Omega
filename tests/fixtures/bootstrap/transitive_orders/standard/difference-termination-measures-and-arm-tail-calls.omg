@@ -41,27 +41,43 @@ machine copy_slice(out: @mutable [u8], pos: u64, src: @[u8], i: u64) -> u64
     terminates by src.length - i
 {
     transition i < src.length {
-        true -> match pos < out.length {
-            true -> {
-                out[pos] = src[i];
-                copy_slice(out, pos + 1u64, src, i + 1u64)
-            },
-            _ -> pos
-        },
+        true -> copy_slice_advance(out, pos, src, i),
         _ -> pos
     }
+
+    machine copy_slice_advance(out: @mutable [u8], pos: u64, src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+        requires i < src.length { transition pos < out.length {
+            true -> copy_slice_step_2(out, pos, src, i),
+            _ -> pos
+        }
+
+        machine copy_slice_step_2(out: @mutable [u8], pos: u64, src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+        requires i < src.length
+            requires pos < out.length {
+                out[pos] = src[i];
+                copy_slice(out, pos + 1u64, src, i + 1u64)
+            } }
 }
 machine match_expr_tail(src: @[u8], i: u64) -> u64
     requires i <= src.length
     terminates by src.length - i
 {
     transition i < src.length {
-        true -> match src[i] != 0u8 {
-            true -> match_expr_tail(src, i + 1u64),
-            _ -> i
-        },
+        true -> match_expr_tail_advance(src, i),
         _ -> i
     }
+
+    machine match_expr_tail_advance(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+        requires i < src.length { transition src[i] != 0u8 {
+            true -> match_expr_tail(src, i + 1u64),
+            _ -> i
+        } }
 }
 public machine main() -> u8 {
     let a: u64 = sum_to_lit(0u64, 0u64);
@@ -72,7 +88,7 @@ public machine main() -> u8 {
     let src: [u8; 3] = [10u8, 20u8, 0u8];
     let n: u64 = copy_slice(@mutable out[..], 0u64, @src[..], 0u64);
     let z: u64 = match_expr_tail(@src[..], 0u64);
-    match a == 28u64 && b == 15u64 && c == 10u64 && d == 12u64 &&
+    transition a == 28u64 && b == 15u64 && c == 10u64 && d == 12u64 &&
           n == 3u64 && out[0u64] == 10u8 && out[1u64] == 20u8 && z == 2u64 {
         true -> 42u8,
         _ -> 1u8

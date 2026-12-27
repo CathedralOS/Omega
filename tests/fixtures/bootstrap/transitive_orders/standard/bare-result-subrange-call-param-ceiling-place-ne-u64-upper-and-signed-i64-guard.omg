@@ -4,7 +4,7 @@ const BUF_MAX: u64 = 32u64;
 machine find_slot(s: @[u8], target: u8) -> u64
     ensures result <= s.length
 {
-    match s.length > 0u64 && s[0u64] == target {
+    transition s.length > 0u64 && s[0u64] == target {
         true -> 0u64,
         _ -> s.length
     }
@@ -45,7 +45,7 @@ machine clamp_from_const(pos: u64, raw_limit: u64) -> u64
 }
 
 machine match_four(buf: @[u8; 32], s: u64) -> bool8 {
-    match s <= BUF_MAX - 4u64 {
+    transition s <= BUF_MAX - 4u64 {
         true -> buf[s] == 65u8 && buf[s + 1u64] == 66u8 && buf[s + 2u64] == 67u8 && buf[s + 3u64] == 68u8,
         _ -> false
     }
@@ -56,20 +56,21 @@ machine check_ne_ceiling(text: @[u8; 32], len: u64, pos: u64) -> u8 {
         true -> len,
         _ -> BUF_MAX
     };
-    transition pos < clamped {
+    let outcome: u8 = match pos < clamped {
         false -> 0u8,
         _ -> {
             let width_start: u64 = pos + 1u64;
-            transition width_start == clamped {
+            match width_start == clamped {
                 true -> 1u8,
                 _ -> text[width_start]
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_add_i64(a: i64, b: i64) -> i64 {
-    match b >= 0i64 {
+    let outcome: i64 = match b >= 0i64 {
         true ->
             match a <= 9223372036854775807i64 - b {
                 true -> a + b,
@@ -80,11 +81,12 @@ machine checked_add_i64(a: i64, b: i64) -> i64 {
                 true -> a + b,
                 _ -> 0i64
             }
-    }
+    };
+    outcome
 }
 
 machine checked_sub_i64(a: i64, b: i64) -> i64 {
-    match b >= 0i64 {
+    let outcome: i64 = match b >= 0i64 {
         true ->
             match a >= -9223372036854775808i64 + b {
                 true -> a - b,
@@ -95,11 +97,12 @@ machine checked_sub_i64(a: i64, b: i64) -> i64 {
                 true -> a - b,
                 _ -> 0i64
             }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_i64(a: i64, b: i64) -> i64 {
-    match a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
+    transition a >= -3037000499i64 && a <= 3037000499i64 && b >= -3037000499i64 && b <= 3037000499i64 {
         true -> a * b,
         _ -> 0i64
     }

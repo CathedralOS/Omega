@@ -100,8 +100,9 @@ machine contains_u64_sorted(
     byte_length: u64,
     needle: u64
 ) -> bool8
-    requires byte_length <= sorted.length {
-    match byte_length == 0u64 {
+    requires byte_length <= sorted.length
+{
+    let outcome: bool8 = match byte_length == 0u64 {
         true -> false,
         false -> {
             let first: u64 = sorted[0u64];
@@ -129,7 +130,8 @@ machine contains_u64_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         sorted: @[u64],
@@ -140,8 +142,9 @@ machine contains_u64_sorted(
     ) -> bool8
         requires byte_length <= sorted.length
         requires lo <= hi
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo >= hi {
             true -> false,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -160,7 +163,8 @@ machine contains_u64_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -175,8 +179,9 @@ public machine validate_scalar_application_catalog(
         index: u64
     ) -> u32
         requires index <= apps.length
-        terminates by apps.length - index {
-        match index >= apps.length {
+        terminates by apps.length - index
+    {
+        let outcome: u32 = match index >= apps.length {
             true -> ERR_OK,
             false -> {
                 let left: ScalarAppSpec = apps[index];
@@ -209,7 +214,8 @@ public machine validate_scalar_application_catalog(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -220,7 +226,7 @@ public machine validate_subjects_and_observations(
     observations: @[RangeObsSpec]
 ) -> u32 {
     let s_err: u32 = check_subjects(subjects, 0u64);
-    match s_err != ERR_OK {
+    transition s_err != ERR_OK {
         true -> s_err,
         false -> check_obs(apps, observations, 0u64)
     }
@@ -230,8 +236,9 @@ public machine validate_subjects_and_observations(
         index: u64
     ) -> u32
         requires index <= subjects.length
-        terminates by subjects.length - index {
-        match index >= subjects.length {
+        terminates by subjects.length - index
+    {
+        let outcome: u32 = match index >= subjects.length {
             true -> ERR_OK,
             false -> {
                 let state: ConditionSubjectSpec = subjects[index];
@@ -248,7 +255,8 @@ public machine validate_subjects_and_observations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_obs(
@@ -257,8 +265,9 @@ public machine validate_subjects_and_observations(
         index: u64
     ) -> u32
         requires index <= obs.length
-        terminates by obs.length - index {
-        match index >= obs.length {
+        terminates by obs.length - index
+    {
+        let outcome: u32 = match index >= obs.length {
             true -> ERR_OK,
             false -> {
                 let offset: RangeObsSpec = obs[index];
@@ -301,7 +310,8 @@ public machine validate_subjects_and_observations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -324,8 +334,9 @@ machine contains_sealed_coord_sorted(
     byte_length: u64,
     needle: SealedOperationCoord
 ) -> bool8
-    requires byte_length <= sorted.length {
-    match byte_length == 0u64 || needle.machine_id == 0u64 || needle.obligation_id == 0u64 {
+    requires byte_length <= sorted.length
+{
+    let outcome: bool8 = match byte_length == 0u64 || needle.machine_id == 0u64 || needle.obligation_id == 0u64 {
         true -> false,
         false -> {
             let first: SealedOperationCoord = sorted[0u64];
@@ -353,7 +364,8 @@ machine contains_sealed_coord_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         sorted: @[SealedOperationCoord],
@@ -364,8 +376,9 @@ machine contains_sealed_coord_sorted(
     ) -> bool8
         requires byte_length <= sorted.length
         requires lo <= hi
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo >= hi {
             true -> false,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -384,7 +397,8 @@ machine contains_sealed_coord_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -432,7 +446,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     sealed_coords: @[SealedOperationCoord],
     scratch_sealed: @mutable [SealedOperationCoord]
 ) -> u32 {
-    match pending_raw.length > scratch_pending.length || sealed_coords.length > scratch_sealed.length {
+    let outcome: u32 = match pending_raw.length > scratch_pending.length || sealed_coords.length > scratch_sealed.length {
         true -> ERR_CAPACITY,
         false -> {
             let p_len: u64 = match pending_raw.length == 0u64 {
@@ -463,7 +477,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_u64s(
         source: @[u64],
@@ -472,28 +487,30 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         match index >= source.length {
             true -> {},
             false -> {
                 destination[index] = source[index];
                 copy_u64s(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine sort_u64s(
         buffer: @mutable [u64],
         byte_length: u64
     )
-        requires byte_length <= buffer.length {
-        transition byte_length > 1u64 && !is_u64s_nondecreasing(@buffer[..], byte_length, 1u64) {
+        requires byte_length <= buffer.length
+    {
+        match byte_length > 1u64 && !is_u64s_nondecreasing(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
                 heapify_u64(buffer, byte_length, byte_length / 2u64);
                 extract_u64(buffer, byte_length)
             }
-        }
+        };
 
         machine is_u64s_nondecreasing(
             array: @[u64],
@@ -501,15 +518,17 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             index: u64
         ) -> bool8
             requires count <= array.length && index >= 1u64 && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match array[index] < array[index - 1u64] {
                         true -> false,
                         false -> is_u64s_nondecreasing(array, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine sift_down_u64(
@@ -518,9 +537,10 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             root: u64
         )
             requires heap_len <= array.length && root < heap_len
-            terminates by heap_len - root {
+            terminates by heap_len - root
+        {
             let tail_count: u64 = heap_len - root;
-            transition tail_count > root + 1u64 {
+            match tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
                     let left: u64 = heap_len - rem_after_left;
@@ -545,7 +565,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine heapify_u64(
@@ -554,15 +574,16 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             remaining: u64
         )
             requires count <= array.length && remaining <= count
-            terminates by remaining {
-            transition remaining > 0u64 {
+            terminates by remaining
+        {
+            match remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
                     sift_down_u64(array, count, root);
                     heapify_u64(array, count, root)
                 }
-            }
+            };
         }
 
         machine extract_u64(
@@ -570,8 +591,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             heap_len: u64
         )
             requires heap_len <= array.length
-            terminates by heap_len {
-            transition heap_len > 1u64 {
+            terminates by heap_len
+        {
+            match heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
@@ -581,7 +603,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     sift_down_u64(array, last, 0u64);
                     extract_u64(array, last)
                 }
-            }
+            };
         }
     }
 
@@ -597,8 +619,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result <= byte_length
-        terminates by byte_length - read_idx {
-        match read_idx >= byte_length {
+        terminates by byte_length - read_idx
+    {
+        let outcome: u64 = match read_idx >= byte_length {
             true -> write_idx,
             false -> {
                 let current: u64 = buffer[read_idx];
@@ -610,7 +633,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_sealed(
@@ -620,28 +644,30 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         match index >= source.length {
             true -> {},
             false -> {
                 destination[index] = source[index];
                 copy_sealed(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine sort_sealed(
         buffer: @mutable [SealedOperationCoord],
         byte_length: u64
     )
-        requires byte_length <= buffer.length {
-        transition byte_length > 1u64 && !is_sealed_nondecreasing(@buffer[..], byte_length, 1u64) {
+        requires byte_length <= buffer.length
+    {
+        match byte_length > 1u64 && !is_sealed_nondecreasing(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
                 heapify_sealed(buffer, byte_length, byte_length / 2u64);
                 extract_sealed(buffer, byte_length)
             }
-        }
+        };
 
         machine is_sealed_nondecreasing(
             array: @[SealedOperationCoord],
@@ -649,15 +675,17 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             index: u64
         ) -> bool8
             requires count <= array.length && index >= 1u64 && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match sealed_coord_lt(array[index], array[index - 1u64]) {
                         true -> false,
                         false -> is_sealed_nondecreasing(array, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine sift_down_sealed(
@@ -666,9 +694,10 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             root: u64
         )
             requires heap_len <= array.length && root < heap_len
-            terminates by heap_len - root {
+            terminates by heap_len - root
+        {
             let tail_count: u64 = heap_len - root;
-            transition tail_count > root + 1u64 {
+            match tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
                     let left: u64 = heap_len - rem_after_left;
@@ -693,7 +722,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine heapify_sealed(
@@ -702,15 +731,16 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             remaining: u64
         )
             requires count <= array.length && remaining <= count
-            terminates by remaining {
-            transition remaining > 0u64 {
+            terminates by remaining
+        {
+            match remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
                     sift_down_sealed(array, count, root);
                     heapify_sealed(array, count, root)
                 }
-            }
+            };
         }
 
         machine extract_sealed(
@@ -718,8 +748,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             heap_len: u64
         )
             requires heap_len <= array.length
-            terminates by heap_len {
-            transition heap_len > 1u64 {
+            terminates by heap_len
+        {
+            match heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
@@ -729,7 +760,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     sift_down_sealed(array, last, 0u64);
                     extract_sealed(array, last)
                 }
-            }
+            };
         }
     }
 
@@ -745,8 +776,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result <= byte_length
-        terminates by byte_length - read_idx {
-        match read_idx >= byte_length {
+        terminates by byte_length - read_idx
+    {
+        let outcome: u64 = match read_idx >= byte_length {
             true -> write_idx,
             false -> {
                 let current: SealedOperationCoord = buffer[read_idx];
@@ -758,7 +790,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Early-exit match counter (stops immediately if >1 match is seen).
@@ -769,8 +802,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         found: u64
     ) -> bool8
         requires index <= hashes.length
-        terminates by hashes.length - index {
-        match index >= hashes.length {
+        terminates by hashes.length - index
+    {
+        let outcome: bool8 = match index >= hashes.length {
             true -> found == 1u64,
             false ->
                 match hashes[index] == needle {
@@ -781,7 +815,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                         },
                     false -> has_unique_hash(hashes, needle, index + 1u64, found)
                 }
-        }
+        };
+        outcome
     }
 
     machine contains_hash(
@@ -790,15 +825,17 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         index: u64
     ) -> bool8
         requires index <= hashes.length
-        terminates by hashes.length - index {
-        match index >= hashes.length {
+        terminates by hashes.length - index
+    {
+        let outcome: bool8 = match index >= hashes.length {
             true -> false,
             false ->
                 match hashes[index] == needle {
                     true -> true,
                     false -> contains_hash(hashes, needle, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_layout_calls(
@@ -810,8 +847,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     ) -> u32
         requires p_len <= pending.length
         requires index <= calls.length
-        terminates by calls.length - index {
-        match index >= calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: u32 = match index >= calls.length {
             true -> ERR_OK,
             false -> {
                 let count: ExpectedPredicateSpec = calls[index];
@@ -825,7 +863,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     false -> check_layout_calls(pending, p_len, preds, calls, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_array_extents(
@@ -837,8 +876,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     ) -> u32
         requires p_len <= pending.length
         requires index <= extents.length
-        terminates by extents.length - index {
-        match index >= extents.length {
+        terminates by extents.length - index
+    {
+        let outcome: u32 = match index >= extents.length {
             true -> ERR_OK,
             false -> {
                 let entry: ExpectedPredicateSpec = extents[index];
@@ -847,7 +887,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                     false -> check_array_extents(pending, p_len, preds, extents, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_target_ranges(
@@ -862,8 +903,9 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires p_len <= pending.length
         requires s_len <= sealed.length
         requires index <= expected.length
-        terminates by expected.length - index {
-        match index >= expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: u32 = match index >= expected.length {
             true -> ERR_OK,
             false -> {
                 let range_value: ExpectedRangeSpec = expected[index];
@@ -880,7 +922,8 @@ public machine validate_pending_conditions_and_ranges_with_seals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -895,21 +938,23 @@ public machine validate_operator_association(
     ops: @[BoundaryCallOpSpec],
     sorted_demands: @[BoundaryDemandSpec]
 ) -> u32 {
-    match !has_operator_decl || !owner_matches || !overload_matches {
+    let outcome: u32 = match !has_operator_decl || !owner_matches || !overload_matches {
         true -> ERR_OPERATOR_DECL,
         false ->
             match sorted_demands.length == 0u64 {
                 true -> ERR_OK,
                 false -> walk_ops(boundary_id, expected_req_hash, ops, sorted_demands, 0u64)
             }
-    }
+    };
+    outcome
 
     machine find_demand(
         demands: @[BoundaryDemandSpec],
         op_id: u64
     ) -> u64
-        ensures result <= demands.length {
-        match demands.length == 0u64 {
+        ensures result <= demands.length
+    {
+        let outcome: u64 = match demands.length == 0u64 {
             true -> 0u64,
             false -> {
                 let first: u64 = demands[0u64].op_id;
@@ -937,7 +982,8 @@ public machine validate_operator_association(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine bsearch(
             demands: @[BoundaryDemandSpec],
@@ -947,8 +993,9 @@ public machine validate_operator_association(
         ) -> u64
             requires lo <= hi
             ensures result <= demands.length
-            terminates by hi - lo {
-            match lo >= hi {
+            terminates by hi - lo
+        {
+            let outcome: u64 = match lo >= hi {
                 true -> demands.length,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -967,7 +1014,8 @@ public machine validate_operator_association(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -979,8 +1027,9 @@ public machine validate_operator_association(
         index: u64
     ) -> u32
         requires index <= ops.length
-        terminates by ops.length - index {
-        match index >= ops.length {
+        terminates by ops.length - index
+    {
+        let outcome: u32 = match index >= ops.length {
             true -> ERR_OK,
             false -> {
                 let operation: BoundaryCallOpSpec = ops[index];
@@ -995,6 +1044,7 @@ public machine validate_operator_association(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

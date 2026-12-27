@@ -37,22 +37,28 @@ machine {state}(remaining: u64, payload: Payload, window: @mutable [u64], sum: f
     reaches |process_authority|::StandardOutput
     terminates by remaining
 {{
-    transition remaining == 0 {{
+    mutable updated: Payload = payload;
+    match remaining > 0 {{
         true -> {{
-            emit_hex_u64(payload.tag);
-            emit_hex_u64(payload.total);
-            emit_hex_u64(bits_f64_to_u64(sum));
-            emit_hex_u64({weight}u64);
-            emit_words(payload.words);
-        }},
-        false -> {{
-            mutable updated: Payload = payload;
             let slot: u64 = remaining & 15u64;
             updated.words[slot] = wrap_add_u64(payload.words[slot], {weight}u64);
             updated.total = wrap_add_u64(payload.total, remaining);
             window[{cell}] = wrap_add_u64(window[{cell}], {weight}u64);
-            {next}(remaining - 1, updated, window, sum + {weight}.25f64)
-        }}
+        }},
+        false -> {{}}
+    }};
+    transition remaining == 0 {{
+        true -> finish(payload, sum),
+        false -> {next}(remaining - 1, updated, window, sum + {weight}.25f64)
+    }}
+
+    machine finish(payload: Payload, sum: f64)
+        reaches |process_authority|::StandardOutput {{
+        emit_hex_u64(payload.tag);
+        emit_hex_u64(payload.total);
+        emit_hex_u64(bits_f64_to_u64(sum));
+        emit_hex_u64({weight}u64);
+        emit_words(payload.words);
     }}
 }}"#
         )

@@ -148,14 +148,14 @@ machine all_byte(buf: @[u8], expected: u8) -> bool8 terminates? {
 }
 
 machine check_exited(res: |plaunch|::RunResult, expected: u32) -> bool8 terminates? {
-    match res {
+    transition res {
         |plaunch|::RunResult::Exited { status } -> status == expected,
         _ -> false
     }
 }
 
 machine check_timed_out(res: |plaunch|::RunResult) -> bool8 terminates? {
-    match res {
+    transition res {
         |plaunch|::RunResult::TimedOut -> true,
         _ -> false
     }

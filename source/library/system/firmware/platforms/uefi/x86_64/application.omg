@@ -32,7 +32,8 @@ machine address_to_u64(
     value: address
 ) -> u64
     requires address::Bound == 18446744073709551616
-    reaches none {
+    reaches none
+{
     let origin: address = 0;
     value - origin
 }
@@ -52,7 +53,8 @@ public machine validate_uefi_application_grants(
     system_table_size: u64
 ) -> ValidatedUefiApplicationGrants
     requires address::Bound == 18446744073709551616
-    reaches none {
+    reaches none
+{
     transition image_mapping.status == |boot|::EFI_SUCCESS {
         true ->
             check_storage_status(image_mapping, retained_suffix_start, storage_allocation, requested_pages, live_stack, system_table_address, system_table_size),
@@ -68,8 +70,9 @@ public machine validate_uefi_application_grants(
         system_table_address: address,
         system_table_size: u64
     ) -> ValidatedUefiApplicationGrants
-        requires address::Bound == 18446744073709551616 {
-        transition storage_allocation.status == |boot|::EFI_SUCCESS {
+        requires address::Bound == 18446744073709551616
+    {
+        let outcome: ValidatedUefiApplicationGrants = match storage_allocation.status == |boot|::EFI_SUCCESS {
             true ->
                 check_image_bounds(
                     image_mapping.image_base,
@@ -85,7 +88,8 @@ public machine validate_uefi_application_grants(
                     system_table_size
                 ),
             false -> (ValidatedUefiApplicationGrants::Invalid { status: storage_allocation.status })
-        }
+        };
+        outcome
     }
 
     machine check_image_bounds(
@@ -257,7 +261,8 @@ public machine validate_uefi_application_grants(
 machine discard_installed_image(
     image: |firmware|::InstalledImageRegion
 )
-    reaches none {
+    reaches none
+{
     let { base, length, region as r, ticket as _ } = move image;
     let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed;
     let {} = raw;
@@ -266,7 +271,8 @@ machine discard_installed_image(
 machine freeze_installed_image(
     image_grant: |firmware|::UefiRootRegion
 ) -> |firmware|::InstalledImageRegion
-    reaches none {
+    reaches none
+{
     let { base, length, region as rw_vacant, ticket } = move image_grant;
     let ro_vacant: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::attenuate_read_only::<|region|::ActiveVirtual, |region|::UnknownFill, base, length>(move rw_vacant);
     let ro_occupied: |region|::Region<|region|::ActiveVirtual, |region|::ReadOnly, |region|::UnknownFill, base, length> in |region|::Region::Backed = ro_vacant as - |region|::Region::Vacant;
@@ -281,7 +287,8 @@ machine freeze_installed_image(
 machine wrap_initial_vacant(
     storage_grant: |firmware|::UefiRootRegion
 ) -> |firmware|::InitialVacantRegion
-    reaches none {
+    reaches none
+{
     let { base, length, region as vacant, ticket } = move storage_grant;
     |firmware|::InitialVacantRegion {
         base: base,
@@ -294,7 +301,8 @@ machine wrap_initial_vacant(
 machine forget_zeroed_root(
     zeroed_root: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |firmware|::UefiRootTicket>
 ) -> |firmware|::UefiRootRegion
-    reaches none {
+    reaches none
+{
     let { base, length, region as zeroed, ticket } = move zeroed_root;
     let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move zeroed);
     |backing|::AcquiredRegion {
@@ -313,7 +321,8 @@ machine enter_application(
     reaches |process|::StandardOutput + |firmware|::UefiApplicationEntry
     invokes |firmware|::UefiApplicationEntry
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |firmware|::UefiApplicationEntry::enter(move image, move initial_storage, console_output);
 }
 
@@ -328,16 +337,20 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
         invokes |backing|::BackingAcquisition<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>
         invokes |program_image|::ProgramImage
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let stack_marker: u64 = 0u64;
         let live_stack: address = address_of(@stack_marker);
         let table_address: address = address_of(system_table);
         let zero_address: address = 0;
-        transition image_handle.raw != zero_address && |integrity|::validate_system_table(system_table, UEFI_SYSTEM_TABLE_MINIMUM_REVISION) && system_table.boot_services != 0u64
-                && system_table.console_out != 0u64 {
+        let outcome: |firmware|::EfiStatus = match image_handle.raw != zero_address && |integrity|::validate_system_table(
+                system_table,
+                UEFI_SYSTEM_TABLE_MINIMUM_REVISION
+            ) && system_table.boot_services != 0u64 && system_table.console_out != 0u64 {
             true -> bootstrap(image_handle, system_table, live_stack, table_address),
             false -> (|firmware|::EfiStatus { code: |boot|::EFI_INVALID_PARAMETER })
-        }
+        };
+        outcome
 
         machine bootstrap(
             image_handle: |firmware|::EfiImageHandle,
@@ -346,7 +359,8 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             table_address: address
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             let mapping: |firmware|::EfiImageMapping = |firmware|::UefiFirmwareBootstrap::loaded_image(image_handle, system_table);
             let retained_suffix: address = |program_image|::ProgramImage::retained_suffix_start();
             let allocation: |firmware|::EfiStorageAllocation = |firmware|::UefiFirmwareBootstrap::allocate_initial_storage(
@@ -381,9 +395,10 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             storage_pages: u64
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
-            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+            let outcome: |firmware|::EfiStatus = match |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
                     @mutable host,
                     |firmware|::UefiRootRequest { base: image_base, length: usable_image_length }
                 ) {
@@ -393,7 +408,8 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
                     acquire_storage(system_table, freeze_installed_image(forget_zeroed_root(move mapping)), storage_base, storage_length, storage_pages),
                 |backing|::BackingOutcome::Failed { reason as _ } ->
                     release_and_reject(system_table, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
-            }
+            };
+            outcome
         }
 
         machine acquire_storage(
@@ -404,9 +420,10 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             storage_pages: u64
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
-            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+            let outcome: |firmware|::EfiStatus = match |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
                     @mutable host,
                     |firmware|::UefiRootRequest { base: storage_base, length: storage_length }
                 ) {
@@ -416,7 +433,8 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
                     invoke_application(system_table, move image_grant, wrap_initial_vacant(forget_zeroed_root(move mapping)), storage_base, storage_pages),
                 |backing|::BackingOutcome::Failed { reason as _ } ->
                     discard_and_reject(system_table, move image_grant, storage_base, storage_pages, |boot|::EFI_INVALID_PARAMETER)
-            }
+            };
+            outcome
         }
 
         machine discard_and_reject(
@@ -439,7 +457,8 @@ public UefiReturningApplicationAdapter satisfies |firmware|::UefiPhysicalEntry {
             storage_pages: u64
         ) -> |firmware|::EfiStatus
             crashes? Trap
-            crashes? Abort {
+            crashes? Abort
+        {
             |firmware|::UefiFirmwareBootstrap::with_console_output(system_table, move image_grant, move storage_grant, enter_application);
             let release_status: u64 = |firmware|::UefiFirmwareBootstrap::release_initial_storage(system_table, storage_base, storage_pages);
             |firmware|::EfiStatus { code: release_status }

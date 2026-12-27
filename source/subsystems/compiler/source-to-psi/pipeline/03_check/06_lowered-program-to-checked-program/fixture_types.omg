@@ -6,7 +6,8 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public machine seed(
     output: @mutable |facts|::LoweredTypes
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     output.pool.count = 0;
     output.pool.args_count = 0;
     output.pool.length_count = 0;
@@ -38,13 +39,14 @@ public machine intern_type(
     second: u32,
     third: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = pool.count as u64;
     let found: u32 = locate(pool, kind, first, second, third, 0, index);
-    transition found != 0 {
+    let outcome: u32 = match found != 0 {
         true -> found,
         false -> {
-            transition index >= 4294967294u64 || !|facts|::ensure_type_pool_capacity(pool, index + 1u64) {
+            match index >= 4294967294u64 || !|facts|::ensure_type_pool_capacity(pool, index + 1u64) {
                 true -> 0u32,
                 false -> {
                     let ks: @mutable [u8] = |facts|::pool_kind_mut_slice(pool);
@@ -98,7 +100,8 @@ public machine intern_type(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine locate(
         pool: @|facts|::TypePool,
@@ -110,13 +113,15 @@ public machine intern_type(
         count: u64
     ) -> u32
         requires index <= count
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: u32 = match {
             index >= count || index >= pool.kind.length || index >= 4294967294u64 -> 0u32,
             |facts|::pool_kind_at(pool, index) == kind && |facts|::pool_data_a_at(pool, index) == first && |facts|::pool_data_b_at(pool, index) == second && |facts|::pool_data_c_at(pool, index) == third ->
                 (index + 1) as u32,
             _ -> locate(pool, kind, first, second, third, index + 1, count)
-        }
+        };
+        outcome
     }
 }
 
@@ -124,7 +129,8 @@ public machine intern_shared_reference(
     pool: @mutable |facts|::TypePool,
     referent: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_SHARED, 0u32)
 }
 
@@ -132,7 +138,8 @@ public machine intern_mutable_reference(
     pool: @mutable |facts|::TypePool,
     referent: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     intern_type(pool, |facts|::TY_KIND_REFERENCE, referent, |facts|::REF_ACCESS_MUTABLE, 0u32)
 }
 
@@ -140,7 +147,8 @@ public machine intern_boolean(
     pool: @mutable |facts|::TypePool,
     width: u64
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     intern_type(pool, |facts|::TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
 }
 
@@ -149,9 +157,10 @@ public machine intern_array(
     element: u32,
     length: |facts|::FixedArrayLength
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = pool.length_count as u64;
-    transition index >= 4294967294u64 || !|facts|::ensure_type_lengths_capacity(pool, index + 1u64) {
+    let outcome: u32 = match index >= 4294967294u64 || !|facts|::ensure_type_lengths_capacity(pool, index + 1u64) {
         true -> 0u32,
         false -> {
             let ls: @mutable [|facts|::FixedArrayLength] = |facts|::pool_lengths_mut_slice(pool);
@@ -164,16 +173,18 @@ public machine intern_array(
             pool.length_count = (index + 1) as u32;
             intern_type(pool, |facts|::TY_KIND_ARRAY, element, (index + 1) as u32, 0)
         }
-    }
+    };
+    outcome
 }
 
 public machine append_type_arg(
     pool: @mutable |facts|::TypePool,
     argument: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = pool.args_count as u64;
-    transition index >= 4294967294u64 || !|facts|::ensure_type_args_capacity(pool, index + 1u64) {
+    let outcome: bool8 = match index >= 4294967294u64 || !|facts|::ensure_type_args_capacity(pool, index + 1u64) {
         true -> false,
         false -> {
             let args: @mutable [u32] = |facts|::pool_args_mut_slice(pool);
@@ -186,7 +197,8 @@ public machine append_type_arg(
             pool.args_count = (index + 1) as u32;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine boundary(
@@ -194,7 +206,8 @@ public machine boundary(
     symbol: u32,
     signature: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     output.boundary_count = 1;
     _ = |facts|::set_boundary_application_at(output, 0, |facts|::BoundaryApplication { symbol: symbol, signature: signature,.. });
 }

@@ -27,10 +27,11 @@ public machine layout(
     fields: @[u8]
 ) -> Layout {
     mutable plan: Layout = Layout { alignment: 1, .. };
-    transition fields.length > 0 && fields.length <= rows.length && place(rows, fields, @mutable plan, 0) {
+    let outcome: Layout = match fields.length > 0 && fields.length <= rows.length && place(rows, fields, @mutable plan, 0) {
         true -> plan,
         false -> Layout { .. }
-    }
+    };
+    outcome
 
     machine place(
         rows: @mutable [Field],
@@ -39,8 +40,9 @@ public machine layout(
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition {
+        terminates by fields.length - index
+    {
+        let outcome: bool8 = match {
             index == fields.length -> {
                 plan.bytes = align(plan.bytes, plan.alignment);
                 plan.count = index;
@@ -58,7 +60,7 @@ public machine layout(
                 let offset: u64 = align(plan.bytes, alignment);
                 let size: u64 = field.shape.byte_size as u64;
                 let fits_bucket: bool8 = size > 0 && size <= 8 && (offset >= 16 || |srar|::fragment_field_fits_single_bucket(offset, size, 16));
-                transition {
+                match {
                     !field.some || offset >= ENCODED_RESULT_LIMIT || size > ENCODED_RESULT_LIMIT - offset || !fits_bucket -> false,
                     _ -> {
                         rows[index] = Field {
@@ -82,20 +84,22 @@ public machine layout(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine align(
         cursor: u64,
         alignment: u64
     ) -> u64 {
-        transition alignment == 0 || alignment > 8 || cursor > ENCODED_RESULT_LIMIT {
+        let outcome: u64 = match alignment == 0 || alignment > 8 || cursor > ENCODED_RESULT_LIMIT {
             true -> ENCODED_RESULT_LIMIT + 1,
             false -> {
                 let mask: u64 = alignment - 1;
                 (cursor + mask) & (18446744073709551615u64 - mask)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -119,10 +123,11 @@ machine shift(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let scratch: u64 = $next;
     let amount: u64 = (offset as u64) * 8;
-    transition {
+    let outcome: u64 = match {
         value >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
         offset == 0 -> value,
         amount >= 64 || scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
@@ -132,7 +137,8 @@ machine shift(
             $next = scratch + 1;
             scratch
         }
-    }
+    };
+    outcome
 }
 
 // Sign extension belongs to a read. Zero extend each source before
@@ -158,7 +164,8 @@ public machine pack_word(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     transition {
         plan.count > rows.length || plan.bytes > 16 || values.length != plan.count || plan.low_count == 0 || plan.low_count > plan.count ->
             |selected|::MAX_SELECTED_VREGS,
@@ -225,8 +232,9 @@ public machine pack_word(
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 -> previous,
             index >= values.length -> |selected|::MAX_SELECTED_VREGS,
             index >= rows.length || (values[index] as u64) >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
@@ -274,7 +282,7 @@ public machine pack_word(
                     index == 0 || index == plan.low_count,
                     @mutable next
                 );
-                transition combined < |selected|::MAX_SELECTED_VREGS {
+                match combined < |selected|::MAX_SELECTED_VREGS {
                     true ->
                         combine(
                             rows,
@@ -296,7 +304,8 @@ public machine pack_word(
                     false -> |selected|::MAX_SELECTED_VREGS
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine join(
@@ -319,9 +328,10 @@ public machine pack_word(
         requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+        requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    {
         let scratch: u64 = $next;
-        transition {
+        let outcome: u64 = match {
             first || lane >= |selected|::MAX_SELECTED_VREGS -> lane,
             scratch >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
             scratch >= |selected|::MAX_SELECTED_VREGS || previous >= |selected|::MAX_SELECTED_VREGS || lane >= |selected|::MAX_SELECTED_VREGS || !append_or(out, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, scratch, previous, lane) ->
@@ -330,7 +340,8 @@ public machine pack_word(
                 $next = scratch + 1;
                 scratch
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -356,7 +367,8 @@ public machine unpack(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     plan.count <= rows.length && plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS)
         && destination <= raw && plan.count > 0 && plan.count <= raw - destination && project(
         rows,
@@ -398,8 +410,9 @@ public machine unpack(
         requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= rows.length || destination >= |selected|::MAX_SELECTED_VREGS || raw >= |selected|::MAX_SELECTED_VREGS -> false,
             _ -> {
@@ -425,7 +438,7 @@ public machine unpack(
                     (rows[index].offset & 7u16) as u8,
                     @mutable next
                 );
-                transition field < |selected|::MAX_SELECTED_VREGS && |word|::append_transfer(
+                match field < |selected|::MAX_SELECTED_VREGS && |word|::append_transfer(
                         out,
                         si_functions,
                         si_blocks,
@@ -459,7 +472,8 @@ public machine unpack(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -484,7 +498,8 @@ machine append_shift(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: opcode,
         register_class: |selected|::SEL_REG_CLASS_GPR64,
@@ -517,7 +532,8 @@ machine append_or(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: |selected|::SEL_OP_OR_RR,
         register_class: |selected|::SEL_REG_CLASS_GPR64,

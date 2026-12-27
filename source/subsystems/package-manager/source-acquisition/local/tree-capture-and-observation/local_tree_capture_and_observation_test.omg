@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_eq_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -33,7 +35,8 @@ machine assert_eq_bool(
 
 public machine test_policy_entry_stability_and_root_bookends()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let opening_dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
         is_dir: true,
         dev_id: 1u64,
@@ -72,7 +75,8 @@ public machine test_policy_entry_stability_and_root_bookends()
 
 public machine test_captured_entries_accounting_and_sort_detection()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sorted_entries: [|ltco|::CapturedEntry; 4] = [
         |ltco|::CapturedEntry {
             sort_key: 10u64,
@@ -129,7 +133,8 @@ public machine test_captured_entries_accounting_and_sort_detection()
 
 public machine test_local_observation_envelope_framing()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unix_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_UNIX, 24u64, 3u64, 200u64);
     assert_eq_bool(unix_env.valid, true);
     assert_eq_u64(unix_env.schema_version, |ltco|::LOCAL_OBSERVATION_SCHEMA_VERSION);
@@ -152,7 +157,8 @@ public machine test_local_observation_envelope_framing()
 
 public machine test_fail_closed_capture_policy_counts_tags_and_overflow()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
         is_dir: true,
         dev_id: 1u64,
@@ -208,8 +214,9 @@ machine fill_captured_entries_loop(
 )
     requires entries.length <= 1024u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    match (index >= entries.length) {
         true -> {},
         false -> {
             let remaining: u64 = index % 3u64;
@@ -233,12 +240,13 @@ machine fill_captured_entries_loop(
             };
             fill_captured_entries_loop(entries, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_captured_entries_48()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|ltco|::CapturedEntry; 48];
     fill_captured_entries_loop(@mutable entries[..], 0u64);
 
@@ -261,7 +269,8 @@ public machine test_unbounded_slice_captured_entries_48()
 
 public machine test_cross_platform_handle_identity_match()
     satisfies LocalTreeCaptureAndObservationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unix_a: |ltco|::HandleIdentity = |ltco|::HandleIdentity {
         platform_tag: |ltco|::PLATFORM_UNIX,
         is_dir: true,

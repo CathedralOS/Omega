@@ -37,7 +37,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left > ORACLE_MAX_U64 - right {
+    transition left > ORACLE_MAX_U64 - right {
         true -> ORACLE_MAX_U64,
         false -> left + right
     }
@@ -71,8 +71,9 @@ machine init_min_costs_u32_loop(
 )
     requires class_count <= minimum.length && class_count <= reached.length && class_count <= incoming.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    match class_index < class_count {
         false -> {},
         true -> {
             minimum[class_index] = 0u32;
@@ -80,7 +81,7 @@ machine init_min_costs_u32_loop(
             incoming[class_index] = 0u32;
             init_min_costs_u32_loop(class_count, minimum, reached, incoming, class_index + 1u64)
         }
-    }
+    };
 }
 
 machine push_roots_pending_u32_loop(
@@ -91,8 +92,9 @@ machine push_roots_pending_u32_loop(
     root_index: u64
 ) -> u8
     requires root_index <= roots.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: u8 = match root_index < roots.length {
         false -> ORACLE_OK,
         true -> {
             let root_u32: u32 = roots[root_index];
@@ -109,7 +111,8 @@ machine push_roots_pending_u32_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_choice_children_reach_u32(
@@ -124,8 +127,9 @@ machine scan_choice_children_reach_u32(
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= children_len
-    terminates by children_len - offset {
-    transition offset < children_len {
+    terminates by children_len - offset
+{
+    let outcome: u8 = match offset < children_len {
         false -> ORACLE_OK,
         true -> {
             let edge_pos: u64 = children_start + offset;
@@ -161,7 +165,8 @@ machine scan_choice_children_reach_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_class_choices_reach_u32(
@@ -181,8 +186,9 @@ machine scan_class_choices_reach_u32(
     requires choices_start <= 4294967295u64 && choices_len <= 4294967295u64
     requires class_index < class_count && class_count <= minimum.length && class_count <= incoming.length
     requires offset <= choices_len
-    terminates by choices_len - offset {
-    transition offset < choices_len {
+    terminates by choices_len - offset
+{
+    let outcome: u8 = match offset < choices_len {
         false -> ORACLE_OK,
         true -> {
             let choice_pos: u64 = choices_start + offset;
@@ -239,7 +245,8 @@ machine scan_class_choices_reach_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_reached_class_u32(
@@ -258,12 +265,13 @@ machine expand_reached_class_u32(
 ) -> u8
     requires class_index < class_count
     requires class_count <= classes.length && class_count <= minimum.length && class_count <= reached.length
-    requires class_count <= incoming.length {
+    requires class_count <= incoming.length
+{
     reached[class_index] = true;
     $remaining_classes = sat_add_u64($remaining_classes, 1u64);
     let span: OracleClassSpan = classes[class_index];
     let choice_len: u64 = span.choices_len as u64;
-    match {
+    let outcome: u8 = match {
         choice_len == 0u64 -> ORACLE_ERR_INVALID_GRAPH,
         choice_len > $remaining_items -> ORACLE_ERR_GRAPH_LIMIT,
         _ -> {
@@ -284,7 +292,8 @@ machine expand_reached_class_u32(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }
 
 machine reach_dfs_u32_loop(
@@ -303,8 +312,9 @@ machine reach_dfs_u32_loop(
 ) -> u8
     requires class_count <= classes.length && class_count <= minimum.length && class_count <= reached.length
     requires class_count <= incoming.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
+    terminates by steps_left
+{
+    let outcome: u8 = match steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false ->
             match $pending_len > 0u64 {
                 true -> ORACLE_ERR_GRAPH_LIMIT,
@@ -356,7 +366,8 @@ machine reach_dfs_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_kahn_queue_u32_loop(
@@ -370,8 +381,9 @@ machine seed_kahn_queue_u32_loop(
     requires class_count <= ORACLE_MAX_UNBOUNDED_CLASSES
     requires class_count <= reached.length && class_count <= incoming.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: u8 = match class_index < class_count {
         false -> ORACLE_OK,
         true ->
             match reached[class_index] && incoming[class_index] == 0u32 {
@@ -386,7 +398,8 @@ machine seed_kahn_queue_u32_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine peel_choice_children_u32_loop(
@@ -401,8 +414,9 @@ machine peel_choice_children_u32_loop(
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= children_len
-    terminates by children_len - offset {
-    transition offset < children_len {
+    terminates by children_len - offset
+{
+    let outcome: u8 = match offset < children_len {
         false -> ORACLE_OK,
         true -> {
             let edge_pos: u64 = children_start + offset;
@@ -453,7 +467,8 @@ machine peel_choice_children_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine peel_class_choices_u32_loop(
@@ -469,8 +484,9 @@ machine peel_class_choices_u32_loop(
 ) -> u8
     requires choices_start <= 4294967295u64 && choices_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= choices_len
-    terminates by choices_len - offset {
-    transition offset < choices_len {
+    terminates by choices_len - offset
+{
+    let outcome: u8 = match offset < choices_len {
         false -> ORACLE_OK,
         true -> {
             let choice_pos: u64 = choices_start + offset;
@@ -506,7 +522,8 @@ machine peel_class_choices_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine kahn_peel_u32_loop(
@@ -521,8 +538,9 @@ machine kahn_peel_u32_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= classes.length && class_count <= incoming.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
+    terminates by steps_left
+{
+    let outcome: u8 = match steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false ->
             match $pending_len > 0u64 {
                 true -> ORACLE_ERR_GRAPH_LIMIT,
@@ -561,7 +579,8 @@ machine kahn_peel_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_oracle.rs::minimum_costs` over caller-supplied flat u32 slices.
@@ -576,7 +595,7 @@ public machine oracle_minimum_costs_u32(
     incoming: @mutable [u32],
     pending: @mutable [u32]
 ) -> u8 {
-    match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || roots.length > ORACLE_MAX_ITEMS || minimum.length < class_count
+    let outcome: u8 = match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || roots.length > ORACLE_MAX_ITEMS || minimum.length < class_count
             || reached.length < class_count || incoming.length < class_count {
         true -> ORACLE_ERR_GRAPH_LIMIT,
         false -> {
@@ -638,7 +657,8 @@ public machine oracle_minimum_costs_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_search_u32_arrays_loop(
@@ -650,8 +670,9 @@ machine init_search_u32_arrays_loop(
 )
     requires class_count <= demanded.length && class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    match class_index < class_count {
         false -> {},
         true -> {
             demanded[class_index] = false;
@@ -659,7 +680,7 @@ machine init_search_u32_arrays_loop(
             best_choice[class_index] = ORACLE_NO_CHOICE;
             init_search_u32_arrays_loop(class_count, demanded, plan_choice, best_choice, class_index + 1u64)
         }
-    }
+    };
 }
 
 machine seed_demanded_roots_u32_loop(
@@ -674,8 +695,9 @@ machine seed_demanded_roots_u32_loop(
 )
     requires class_count <= minimum.length && class_count <= demanded.length && class_count <= order.length
     requires root_index <= roots.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    match root_index < roots.length {
         false -> {},
         true -> {
             let root_u32: u32 = roots[root_index];
@@ -691,7 +713,7 @@ machine seed_demanded_roots_u32_loop(
             };
             seed_demanded_roots_u32_loop(roots, class_count, minimum, demanded, order, order_len, bound, root_index + 1u64)
         }
-    }
+    };
 }
 
 machine unwind_order_suffix_u32_loop(
@@ -703,8 +725,9 @@ machine unwind_order_suffix_u32_loop(
     steps_left: u64
 )
     requires class_count <= demanded.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $order_len > checkpoint && $order_len <= order.length {
+    terminates by steps_left
+{
+    match steps_left > 0u64 && $order_len > checkpoint && $order_len <= order.length {
         false -> {},
         true -> {
             let pop_pos: u64 = $order_len - 1u64;
@@ -718,7 +741,7 @@ machine unwind_order_suffix_u32_loop(
             };
             unwind_order_suffix_u32_loop(class_count, demanded, order, checkpoint, order_len, steps_left - 1u64)
         }
-    }
+    };
 }
 
 machine demand_choice_children_u32_loop(
@@ -736,8 +759,9 @@ machine demand_choice_children_u32_loop(
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= minimum.length && class_count <= demanded.length
     requires offset <= children_len
-    terminates by children_len - offset {
-    transition offset < children_len {
+    terminates by children_len - offset
+{
+    match offset < children_len {
         false -> {},
         true -> {
             let edge_pos: u64 = children_start + offset;
@@ -770,7 +794,7 @@ machine demand_choice_children_u32_loop(
                 offset + 1u64
             )
         }
-    }
+    };
 }
 
 machine copy_plan_to_best_u32_loop(
@@ -781,14 +805,15 @@ machine copy_plan_to_best_u32_loop(
 )
     requires class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    match class_index < class_count {
         false -> {},
         true -> {
             best_choice[class_index] = plan_choice[class_index];
             copy_plan_to_best_u32_loop(class_count, plan_choice, best_choice, class_index + 1u64)
         }
-    }
+    };
 }
 
 const ORACLE_STEP_CONTINUE: u8 = 255u8;
@@ -818,10 +843,11 @@ machine apply_branch_choice_u32(
     requires class_count <= minimum.length
     requires class_count <= demanded.length && class_count <= order.length
     requires class_count <= plan_choice.length && class_count <= best_choice.length
-    requires class_count <= frames.length {
+    requires class_count <= frames.length
+{
     let child_len: u64 = choice_record.children_len as u64;
     let step_cost: u64 = 1u64 + child_len / 4u64;
-    match step_cost > $remaining_budget {
+    let outcome: u8 = match step_cost > $remaining_budget {
         true -> ORACLE_ERR_BUDGET,
         false -> {
             $remaining_budget = $remaining_budget - step_cost;
@@ -884,7 +910,8 @@ machine apply_branch_choice_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_branch_and_bound_u32(
@@ -910,12 +937,13 @@ machine step_branch_and_bound_u32(
     requires class_count <= demanded.length && class_count <= order.length
     requires class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_count <= frames.length
-    requires $stack_len > 0u64 && $stack_len <= frames.length {
+    requires $stack_len > 0u64 && $stack_len <= frames.length
+{
     let depth: u64 = $stack_len - 1u64;
     let frame: OracleSearchFrameU32 = frames[depth];
     let unwind_steps: u64 = $order_len;
     unwind_order_suffix_u32_loop(class_count, demanded, @order[..], frame.checkpoint as u64, order_len, unwind_steps);
-    match depth >= order.length {
+    let outcome: u8 = match depth >= order.length {
         true -> ORACLE_ERR_GRAPH_LIMIT,
         false -> {
             let class_index: u64 = order[depth] as u64;
@@ -962,7 +990,8 @@ machine step_branch_and_bound_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine branch_and_bound_u32_loop(
@@ -989,8 +1018,9 @@ machine branch_and_bound_u32_loop(
     requires class_count <= demanded.length && class_count <= order.length
     requires class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_count <= frames.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= frames.length {
+    terminates by steps_left
+{
+    let outcome: u8 = match steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= frames.length {
         false ->
             match $stack_len > 0u64 {
                 true -> ORACLE_ERR_BUDGET,
@@ -1039,7 +1069,8 @@ machine branch_and_bound_u32_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-u32 branch-and-bound exact solver matching `byte_oracle.rs::solve` 1:1.
@@ -1062,7 +1093,7 @@ public machine oracle_solve_u32(
     frames: @mutable [OracleSearchFrameU32]
 ) -> OracleOutcome {
     let min_status: u8 = oracle_minimum_costs_u32(class_count, classes, choices, child_edges, roots, minimum, reached, incoming, pending);
-    match min_status != ORACLE_OK {
+    let outcome: OracleOutcome = match min_status != ORACLE_OK {
         true -> OracleOutcome { status: min_status, bytes: 0u64 },
         false ->
             match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || minimum.length < class_count || demanded.length < class_count
@@ -1124,7 +1155,8 @@ public machine oracle_solve_u32(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_verify_flags_u32_loop(
@@ -1134,15 +1166,16 @@ machine clear_verify_flags_u32_loop(
     class_index: u64
 )
     requires class_count <= active.length && class_count <= complete.length && class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    match class_index < class_count {
         false -> {},
         true -> {
             active[class_index] = false;
             complete[class_index] = false;
             clear_verify_flags_u32_loop(class_count, active, complete, class_index + 1u64)
         }
-    }
+    };
 }
 
 machine push_verify_children_u32_loop(
@@ -1155,8 +1188,9 @@ machine push_verify_children_u32_loop(
     offset: u64
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64 && offset <= children_len
-    terminates by children_len - offset {
-    transition offset < children_len {
+    terminates by children_len - offset
+{
+    let outcome: u8 = match offset < children_len {
         false -> ORACLE_OK,
         true -> {
             let edge_pos: u64 = children_start + offset;
@@ -1187,7 +1221,8 @@ machine push_verify_children_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_verify_class_u32(
@@ -1207,10 +1242,11 @@ machine expand_verify_class_u32(
     requires class_index < class_count
     requires class_count <= classes.length && class_count <= plan_choice.length
     requires class_count <= active.length
-    requires $stack_len < verify_stack.length {
+    requires $stack_len < verify_stack.length
+{
     active[class_index] = true;
     let chosen: u32 = plan_choice[class_index];
-    match chosen == ORACLE_NO_CHOICE {
+    let outcome: u8 = match chosen == ORACLE_NO_CHOICE {
         true -> ORACLE_ERR_INVALID_PLAN,
         false -> {
             let span: OracleClassSpan = classes[class_index];
@@ -1243,7 +1279,8 @@ machine expand_verify_class_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_dfs_u32_loop(
@@ -1262,8 +1299,9 @@ machine verify_dfs_u32_loop(
 ) -> u8
     requires class_count <= classes.length && class_count <= plan_choice.length
     requires class_count <= active.length && class_count <= complete.length
-    terminates by steps_left {
-    transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= verify_stack.length {
+    terminates by steps_left
+{
+    let outcome: u8 = match steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= verify_stack.length {
         false ->
             match $stack_len > 0u64 {
                 true -> ORACLE_ERR_GRAPH_LIMIT,
@@ -1323,7 +1361,8 @@ machine verify_dfs_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_roots_u32_loop(
@@ -1343,8 +1382,9 @@ machine verify_roots_u32_loop(
     requires class_count <= classes.length && class_count <= plan_choice.length
     requires class_count <= active.length && class_count <= complete.length
     requires root_index <= roots.length
-    terminates by roots.length - root_index {
-    transition root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: u8 = match root_index < roots.length {
         false -> ORACLE_OK,
         true -> {
             let root_u32: u32 = roots[root_index];
@@ -1393,7 +1433,8 @@ machine verify_roots_u32_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_plan_exact_support_u32_loop(
@@ -1403,8 +1444,9 @@ machine verify_plan_exact_support_u32_loop(
     class_index: u64
 ) -> bool8
     requires class_count <= plan_choice.length && class_count <= complete.length && class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: bool8 = match class_index < class_count {
         false -> true,
         true -> {
             let has_choice: bool8 = plan_choice[class_index] != ORACLE_NO_CHOICE;
@@ -1413,7 +1455,8 @@ machine verify_plan_exact_support_u32_loop(
                 false -> verify_plan_exact_support_u32_loop(class_count, plan_choice, complete, class_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-u32 witness verifier matching `byte_oracle.rs::verify` 1:1.
@@ -1428,8 +1471,8 @@ public machine oracle_verify_u32(
     complete: @mutable [bool8],
     verify_stack: @mutable [OracleVerifyFrameU32]
 ) -> OracleOutcome {
-    match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || roots.length > ORACLE_MAX_ITEMS || active.length < class_count
-            || complete.length < class_count {
+    let outcome: OracleOutcome = match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || roots.length > ORACLE_MAX_ITEMS
+            || active.length < class_count || complete.length < class_count {
         true -> OracleOutcome { status: ORACLE_ERR_GRAPH_LIMIT, bytes: 0u64 },
         false ->
             match plan_choice.length != class_count {
@@ -1462,5 +1505,6 @@ public machine oracle_verify_u32(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

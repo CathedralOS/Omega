@@ -25,7 +25,7 @@ machine local(
 ) -> bool8 {
     let path: |custody|::TextSpan = file.path;
     let source: |custody|::TextSpan = file.source;
-    transition {
+    let outcome: bool8 = match {
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
         file.dependency_scope != scope || file.package_root.len != 0 -> false,
         file.has_package_identity && !|provenance|::package_key_eq(file.package_identity, owner) -> false,
@@ -34,7 +34,8 @@ machine local(
         source.len == 0 || source.start > pool.length || source.len > pool.length - source.start -> false,
         path.start < source.start + source.len && source.start < path.start + path.len -> false,
         _ -> |declarations|::build_entry_is_valid(@pool[path.start..path.start + path.len])
-    }
+    };
+    outcome
 }
 
 // Only a named local Build has this identity. Check the original capture
@@ -50,13 +51,13 @@ public machine issuer(
     author: |custody|::SourceFile,
     build_pool: @[u8]
 ) -> Issuer {
-    transition {
+    let outcome: Issuer = match {
         !|paths|::canonical_host_root(canonical_root) || !|declarations|::project_name_is_valid(name) -> Issuer::Refused,
         _ -> {
             let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
                 digest: |identity|::package_key_identity_local_project(name, canonical_root)
             };
-            transition {
+            match {
                 !|provenance|::package_key_is_valid(owner) || !local(author, build_pool, |provenance|::DEP_SCOPE_BUILD, owner) -> Issuer::Refused,
                 _ -> {
                     mutable file: |custody|::SourceFile = author;
@@ -66,7 +67,8 @@ public machine issuer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The root comes from local acquisition, never from a guest path. The
@@ -82,7 +84,7 @@ public machine join(
     product_pool: @mutable [u8],
     used: u64
 ) -> Pages {
-    transition {
+    let outcome: Pages = match {
         selected.local_count != 1 || selected.used > selected.paths.length || used > product_pool.length -> Pages::Refused,
         !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], page.path, @product_pool[..used]) -> Pages::Refused,
         _ ->
@@ -95,7 +97,8 @@ public machine join(
                         _ -> append(file, build_pool, page, product_pool, used)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -107,13 +110,13 @@ machine append(
 ) -> Pages {
     let path: |custody|::TextSpan = author.path;
     let source: |custody|::TextSpan = author.source;
-    transition {
+    let outcome: Pages = match {
         path.start > inputs.length || path.len > inputs.length - path.start -> Pages::Refused,
         source.start > inputs.length || source.len > inputs.length - source.start -> Pages::Refused,
         used > pool.length || path.len > pool.length - used -> Pages::Refused,
         _ -> {
             let start: u64 = used + path.len;
-            transition {
+            match {
                 start > pool.length || source.len > pool.length - start -> Pages::Refused,
                 !|codec|::write_bytes(pool, used, @inputs[path.start..path.start + path.len]).ok -> Pages::Refused,
                 _ -> {
@@ -133,5 +136,6 @@ machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }

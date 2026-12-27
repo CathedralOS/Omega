@@ -3,13 +3,14 @@ use {omega}/language/core/concurrency/activation.omg;
 machine scratch(
     size: u64
 ) -> bool8 {
-    match |activation|::Activation::try_claim::<256>(size) {
+    let outcome: bool8 = match |activation|::Activation::try_claim::<256>(size) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             |activation|::ActivationClaim::release(claim);
             true
         },
         |activation|::ActivationClaimAttempt::Rejected -> false
-    }
+    };
+    outcome
 }
 
 machine main() {
@@ -42,7 +43,8 @@ machine main() {
         requires remaining <= 10, remaining > 0
         terminates by remaining
     {
-        transition scratch(96) {
+        let selected_branch: bool8 = scratch(96);
+        transition selected_branch {
             true -> step(remaining),
             false -> finish()
         }

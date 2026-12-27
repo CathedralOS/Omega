@@ -28,7 +28,7 @@ machine emit_byte_array(
 ) -> ByteArrayEmission {
     let first: u64 = input.struct_id_count;
     let target: u64 = input.op_count;
-    transition {
+    let outcome: ByteArrayEmission = match {
         first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> ByteArrayEmission { .. },
         !append_bytes(bytes, 0, state, input, constants, target) -> ByteArrayEmission { .. },
         _ -> {
@@ -36,7 +36,8 @@ machine emit_byte_array(
             let place: u64 = |canonical_publish|::push_fixed_array(input, state.next_op_id +| added, storage, first, bytes.length);
             ByteArrayEmission { place: place, constants: added }
         }
-    }
+    };
+    outcome
 
     machine append_bytes(
         data_bytes: @[u8],
@@ -47,15 +48,16 @@ machine emit_byte_array(
         start: u64
     ) -> bool8
         requires index <= data_bytes.length
-        terminates by data_bytes.length - index {
+        terminates by data_bytes.length - index
+    {
         let operation: u64 = output.op_count;
         let arg: u64 = output.struct_id_count;
-        transition {
+        let outcome: bool8 = match {
             index == data_bytes.length -> true,
             operation >= output.ops.length || arg >= output.struct_ids.length -> false,
             _ -> {
                 let byte: u64 = data_bytes[index] as u64;
-                transition byte < constants.length {
+                match byte < constants.length {
                     false -> false,
                     true -> {
                         match constants[byte] == 0 {
@@ -77,7 +79,8 @@ machine emit_byte_array(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -95,7 +98,7 @@ machine emit_array(
 ) -> u64 {
     let first: u64 = workspace.input.struct_id_count;
     let count: u64 = inst.arg_b as u64;
-    transition {
+    let outcome: u64 = match {
         id == 0 || id > workspace.input.structural_types.length -> 0,
         _ -> {
             let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
@@ -104,14 +107,15 @@ machine emit_array(
                 true -> 0,
                 false -> array.target_type
             };
-            transition {
+            match {
                 array.array_length != count -> 0,
                 !emit_array_elements(verdict, program, element, storage, array.multiplicity == |declaration|::MULTIPLICITY_AFFINE, inst.arg_a as u64, count, workspace, arenas) ->
                     0,
                 _ -> |canonical_publish|::push_fixed_array(@mutable workspace.input, producer, id, first, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_array_elements(
@@ -125,9 +129,10 @@ machine emit_array_elements(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     let slot: u64 = workspace.input.struct_id_count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         first >= program.arg_count as u64 || first >= program.args.length -> false,
         slot >= workspace.input.struct_ids.length -> {
@@ -151,7 +156,7 @@ machine emit_array_elements(
                     }
                 }
             };
-            transition value != 0 {
+            match value != 0 {
                 false -> false,
                 true -> {
                     workspace.input.struct_ids[slot] = value;
@@ -160,5 +165,6 @@ machine emit_array_elements(
                 }
             }
         }
-    }
+    };
+    outcome
 }

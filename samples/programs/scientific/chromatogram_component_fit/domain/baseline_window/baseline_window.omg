@@ -14,7 +14,7 @@ public machine window<'samples>(
 ) -> @'samples mutable [f64]
     ensures result.length == 2
     terminates? {
-    match which {
+    transition which {
         0 -> @mutable samples[0..2],
         _ -> @mutable samples[2..4]
     }

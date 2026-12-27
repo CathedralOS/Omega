@@ -20,7 +20,7 @@ public machine validate_source_encoding(
     bytes: @[u8]
 ) -> SourceEncoding {
     let validation: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
-    transition validation.ok {
+    let outcome: SourceEncoding = match validation.ok {
         true -> SourceEncoding::Valid,
         false -> {
             let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, validation.valid_up_to);
@@ -33,7 +33,8 @@ public machine validate_source_encoding(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_bytes(
@@ -42,7 +43,8 @@ public machine append_bytes(
     source: @[u8]
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     |text_helpers|::append_bytes(output, cursor, source)
 }
 
@@ -52,7 +54,8 @@ public machine append_u64_decimal(
     value: u64
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     |text_helpers|::append_u64_decimal(output, cursor, value)
 }
 
@@ -61,7 +64,8 @@ public machine format_source_position(
     start: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, start);
     let colon: [u8; 1] = ":";
     let cursor_after_first_colon: u64 = append_bytes(output, 0u64, @colon[..]);

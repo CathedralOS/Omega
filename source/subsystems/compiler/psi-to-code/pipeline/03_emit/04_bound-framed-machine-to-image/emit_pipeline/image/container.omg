@@ -25,8 +25,9 @@ machine build_pe_import_specs(
     index: u64
 )
     requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
-    terminates by out.length - index {
-    transition index < out.length {
+    terminates by out.length - index
+{
+    match index < out.length {
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
             out[index] = |pe_imports|::PeImportSpec {
@@ -44,7 +45,7 @@ machine build_pe_import_specs(
             build_pe_import_specs(table, out, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 const MACHO_LIBSYSTEM_LEN: u64 = |runtime_imports|::SYSTEM_LIBRARY_LENGTH;
@@ -58,9 +59,10 @@ machine copy_bytes_at(
     index: u64
 )
     requires index <= count && count <= source.length && dst_offset <= destination.length && count <= destination.length - dst_offset
-    terminates by count - index {
-    transition count >= 8u64 && index <= count - 8u64 && source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64
-            && dst_offset <= destination.length - 8u64 && index <= destination.length - dst_offset - 8u64 {
+    terminates by count - index
+{
+    match count >= 8u64 && index <= count - 8u64 && source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_offset <= destination.length - 8u64
+            && index <= destination.length - dst_offset - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, dst_offset + index, |byte_obs|::load_u64_le(source, index));
             copy_bytes_at(source, count, destination, dst_offset, index + 8u64)
@@ -73,7 +75,7 @@ machine copy_bytes_at(
                 },
                 false -> {}
             }
-    }
+    };
 }
 
 machine zero_bytes_prefix(
@@ -82,8 +84,9 @@ machine zero_bytes_prefix(
     index: u64
 )
     requires index <= count && count <= destination.length
-    terminates by count - index {
-    transition count >= 8u64 && index <= count - 8u64 {
+    terminates by count - index
+{
+    match count >= 8u64 && index <= count - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, index, 0u64);
             zero_bytes_prefix(destination, count, index + 8u64)
@@ -96,7 +99,7 @@ machine zero_bytes_prefix(
                 },
                 false -> {}
             }
-    }
+    };
 }
 
 machine macho_spans_equal(
@@ -121,15 +124,17 @@ machine macho_spans_equal(
             && length <= bytes.length - left_start
             && right_start <= bytes.length
             && length <= bytes.length - right_start
-        terminates by length - index {
-        transition index < length {
+        terminates by length - index
+    {
+        let outcome: bool8 = match index < length {
             false -> true,
             true ->
                 match bytes[left_start + index] == bytes[right_start + index] {
                     true -> cmp_loop(bytes, left_start, right_start, length, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -140,15 +145,17 @@ machine find_macho_dylib_ordinal(
     index: u64
 ) -> u8
     requires index <= dylibs.length && dylibs.length <= 15u64
-    terminates by dylibs.length - index {
-    transition index < dylibs.length {
+    terminates by dylibs.length - index
+{
+    let outcome: u8 = match index < dylibs.length {
         false -> 0u8,
         true ->
             match macho_spans_equal(pool, dylibs[index], target) {
                 true -> (index + 1u64) as u8,
                 false -> find_macho_dylib_ordinal(pool, dylibs, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sum_macho_dylib_cmd_sizes(
@@ -158,8 +165,9 @@ machine sum_macho_dylib_cmd_sizes(
 ) -> u64
     requires dylibs.length <= 15u64 && index <= dylibs.length && accumulated <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
     ensures result <= |macho_plan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
-    terminates by dylibs.length - index {
-    transition index < dylibs.length {
+    terminates by dylibs.length - index
+{
+    let outcome: u64 = match index < dylibs.length {
         false -> accumulated,
         true -> {
             let length: u64 = dylibs[index].len;
@@ -174,7 +182,8 @@ machine sum_macho_dylib_cmd_sizes(
             };
             sum_macho_dylib_cmd_sizes(dylibs, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine build_macho_import_libraries(
@@ -185,14 +194,15 @@ machine build_macho_import_libraries(
     index: u64
 ) -> bool8
     requires index <= out.length && out.length <= table.count && table.count <= table.entries.length
-    terminates by out.length - index {
-    transition index < out.length {
+    terminates by out.length - index
+{
+    let outcome: bool8 = match index < out.length {
         false -> true,
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
             let lib_start: u64 = entry.library_start as u64;
             let lib_len: u64 = entry.library_len as u64;
-            transition lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start {
+            match lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start {
                 true -> false,
                 false -> {
                     out[index] = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_len };
@@ -200,7 +210,8 @@ machine build_macho_import_libraries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_macho_thunk_specs(
@@ -217,8 +228,9 @@ machine build_macho_thunk_specs(
         && table.count <= table.entries.length
         && dylibs.length <= 15u64
         && out.length <= 18446744073709551615u64 / 8u64
-    terminates by out.length - index {
-    transition index < out.length {
+    terminates by out.length - index
+{
+    let outcome: bool8 = match index < out.length {
         false -> true,
         true -> {
             let entry: |publication|::ExternalImportEntry = table.entries[index];
@@ -226,13 +238,13 @@ machine build_macho_thunk_specs(
             let lib_len: u64 = entry.library_len as u64;
             let sym_start: u64 = entry.symbol_start as u64;
             let sym_len: u64 = entry.symbol_len as u64;
-            transition lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start || sym_len == 0u64 || sym_start > pool_len || sym_len > pool_len - sym_start {
+            match lib_len == 0u64 || lib_start > pool_len || lib_len > pool_len - lib_start || sym_len == 0u64 || sym_start > pool_len || sym_len > pool_len - sym_start {
                 true -> false,
                 false -> {
                     let lib_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% lib_start, len: lib_len };
                     let sym_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: pool_offset +% sym_start, len: sym_len };
                     let ordinal: u8 = find_macho_dylib_ordinal(pool, dylibs, lib_span, 0u64);
-                    transition ordinal == 0u8 {
+                    match ordinal == 0u8 {
                         true -> false,
                         false -> {
                             out[index] = |macho_imports|::MachoImportThunkSpecU32 {
@@ -249,7 +261,8 @@ machine build_macho_thunk_specs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mach-O places one 8-byte pointer per import at the start of __DATA.
@@ -263,12 +276,13 @@ machine patch_macho_call_sites(
     index: u64
 ) -> bool8
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match index < calls.length {
         false -> true,
         true -> {
             let site: |thk|::SlotCallSite = calls[index];
-            transition {
+            match {
                 (site.import_index as u64) >= import_count -> false,
                 data_address > 18446744073709551615u64 - (site.import_index as u64) * 8 -> false,
                 _ -> {
@@ -280,7 +294,8 @@ machine patch_macho_call_sites(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data LocalSymtabCounts [copy] {
@@ -295,7 +310,8 @@ machine write_le_u32_sym(
     value: u32
 ) -> u64
     requires out.length >= 4u64 && position <= out.length - 4u64
-    ensures result == position + 4u64 {
+    ensures result == position + 4u64
+{
     let wide: u64 = value as u64;
     out[position] = (wide & 255u64) as u8;
     out[position + 1u64] = ((wide >> 8u64) & 255u64) as u8;
@@ -310,7 +326,8 @@ machine write_le_u64_sym(
     value: u64
 ) -> u64
     requires out.length >= 8u64 && position <= out.length - 8u64
-    ensures result == position + 8u64 {
+    ensures result == position + 8u64
+{
     let second_param: u64 = write_le_u32_sym(out, position, (value & 4294967295u64) as u32);
     write_le_u32_sym(out, second_param, ((value >> 32u64) & 4294967295u64) as u32)
 }
@@ -327,8 +344,10 @@ machine build_macho_local_symtab(
     nlist_cap: u64,
     strtab_cap: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= nlist_cap && result.strtab_len <= strtab_cap {
-    transition nlist_cap >= sym_buf.length || strtab_cap > sym_buf.length - nlist_cap || strtab_cap < 16u64 || nlist_cap < 16u64 || functions.length == 0u64 {
+    ensures result.nlist_len <= nlist_cap && result.strtab_len <= strtab_cap
+{
+    let outcome: LocalSymtabCounts = match nlist_cap >= sym_buf.length || strtab_cap > sym_buf.length - nlist_cap || strtab_cap < 16u64 || nlist_cap < 16u64
+            || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
             sym_buf[nlist_cap] = 0u8;
@@ -345,7 +364,7 @@ machine build_macho_local_symtab(
                 1u64,
                 0u64
             );
-            transition raw.nsyms == 0u64 || raw.strtab_len > strtab_cap || raw.nlist_len > nlist_cap {
+            match raw.nsyms == 0u64 || raw.strtab_len > strtab_cap || raw.nlist_len > nlist_cap {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> {
                     let remaining: u64 = raw.strtab_len & 7u64;
@@ -353,11 +372,11 @@ machine build_macho_local_symtab(
                         true -> 0u64,
                         false -> 8u64 - remaining
                     };
-                    transition pad > strtab_cap - raw.strtab_len {
+                    match pad > strtab_cap - raw.strtab_len {
                         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                         false -> {
                             let pad_start: u64 = nlist_cap + raw.strtab_len;
-                            transition pad_start > sym_buf.length || pad > sym_buf.length - pad_start || pad_start > 18446744073709551615u64 - pad {
+                            match pad_start > sym_buf.length || pad > sym_buf.length - pad_start || pad_start > 18446744073709551615u64 - pad {
                                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                                 false -> {
                                     let pad_end: u64 = pad_start + pad;
@@ -374,7 +393,8 @@ machine build_macho_local_symtab(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine sym_loop(
         funcs: @[|physical|::PhysicalStackFunction],
@@ -391,20 +411,23 @@ machine build_macho_local_symtab(
     ) -> LocalSymtabCounts
         requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - index {
-        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 16u64
-                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index
+    {
+        let outcome: LocalSymtabCounts = match index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap
+                || n_cap - npos < 16u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
                 let fn_off: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
-                transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
+                // Unsigned carry means the symbol address is outside the image address space.
+                let symbol_address: u64 = base_addr +% fn_off;
+                match fn_off >= text_len || symbol_address < base_addr || spos > 4294967295u64 {
                     true -> sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
                         let str_end: u64 = buffer.length - 1u64;
-                        transition str_start >= str_end {
+                        match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
@@ -412,10 +435,10 @@ machine build_macho_local_symtab(
                                     @empty_buf[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
-                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                        match str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
                                                 || npos > buffer.length - 16u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
@@ -426,7 +449,7 @@ machine build_macho_local_symtab(
                                                 buffer[second_param + 1u64] = 1u8;
                                                 buffer[second_param + 2u64] = 0u8;
                                                 buffer[second_param + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, base_addr + fn_off);
+                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, symbol_address);
                                                 sym_loop(
                                                     funcs,
                                                     offsets,
@@ -449,7 +472,8 @@ machine build_macho_local_symtab(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -464,8 +488,10 @@ machine build_elf64_local_symtab(
     sym_cap: u64,
     strtab_cap: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap {
-    transition sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 48u64 || strtab_cap < 16u64 || functions.length == 0u64 {
+    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap
+{
+    let outcome: LocalSymtabCounts = match sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 48u64 || strtab_cap < 16u64
+            || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
             // Mandatory index-0 STN_UNDEF symbol (24 zero bytes).
@@ -484,12 +510,13 @@ machine build_elf64_local_symtab(
                 1u64,
                 1u64
             );
-            transition raw.nsyms <= 1u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap {
+            match raw.nsyms <= 1u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> raw
             }
         }
-    }
+    };
+    outcome
 
     machine elf_sym_loop(
         funcs: @[|physical|::PhysicalStackFunction],
@@ -506,20 +533,23 @@ machine build_elf64_local_symtab(
     ) -> LocalSymtabCounts
         requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - index {
-        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 24u64
-                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index
+    {
+        let outcome: LocalSymtabCounts = match index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap
+                || n_cap - npos < 24u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
                 let fn_off: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
-                transition fn_off >= text_len || base_addr > 18446744073709551615u64 - fn_off || spos > 4294967295u64 {
+                // Unsigned carry means the symbol address is outside the image address space.
+                let symbol_address: u64 = base_addr +% fn_off;
+                match fn_off >= text_len || symbol_address < base_addr || spos > 4294967295u64 {
                     true -> elf_sym_loop(funcs, offsets, base_addr, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
                         let str_end: u64 = buffer.length - 1u64;
-                        transition str_start >= str_end {
+                        match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
@@ -527,10 +557,10 @@ machine build_elf64_local_symtab(
                                     @empty_buf[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
-                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                        match str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
                                                 || npos > buffer.length - 24u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
@@ -542,7 +572,7 @@ machine build_elf64_local_symtab(
                                                 buffer[second_param + 1u64] = 0u8;
                                                 buffer[second_param + 2u64] = 1u8;
                                                 buffer[second_param + 3u64] = 0u8;
-                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, base_addr + fn_off);
+                                                let p2: u64 = write_le_u64_sym(buffer, second_param + 4u64, symbol_address);
                                                 let p3: u64 = write_le_u64_sym(buffer, p2, 0u64);
                                                 elf_sym_loop(
                                                     funcs,
@@ -566,7 +596,8 @@ machine build_elf64_local_symtab(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -580,12 +611,14 @@ machine build_pe_coff_local_symtab(
     sym_cap: u64,
     strtab_cap: u64
 ) -> LocalSymtabCounts
-    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap {
-    transition sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 18u64 || strtab_cap < 48u64 || functions.length == 0u64 {
+    ensures result.nlist_len <= sym_cap && result.strtab_len <= strtab_cap
+{
+    let outcome: LocalSymtabCounts = match sym_cap >= sym_buf.length || strtab_cap > sym_buf.length - sym_cap || sym_cap < 18u64 || strtab_cap < 48u64
+            || functions.length == 0u64 {
         true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
         false -> {
             let raw: LocalSymtabCounts = coff_sym_loop(functions, function_offsets, text_length, sym_buf, sym_cap, strtab_cap, 0u64, 0u64, 4u64, 0u64);
-            transition raw.nsyms == 0u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap || raw.strtab_len > 4294967295u64 || sym_buf.length < 4u64
+            match raw.nsyms == 0u64 || raw.nlist_len > sym_cap || raw.strtab_len > strtab_cap || raw.strtab_len > 4294967295u64 || sym_buf.length < 4u64
                     || sym_cap > sym_buf.length - 4u64 {
                 true -> LocalSymtabCounts { nlist_len: 0u64, strtab_len: 0u64, nsyms: 0u64 },
                 false -> {
@@ -594,7 +627,8 @@ machine build_pe_coff_local_symtab(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine coff_sym_loop(
         funcs: @[|physical|::PhysicalStackFunction],
@@ -610,20 +644,21 @@ machine build_pe_coff_local_symtab(
     ) -> LocalSymtabCounts
         requires index <= funcs.length && npos <= n_cap && spos <= s_cap
         ensures result.nlist_len <= n_cap && result.strtab_len <= s_cap
-        terminates by funcs.length - index {
-        transition index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap || n_cap - npos < 18u64
-                || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
+        terminates by funcs.length - index
+    {
+        let outcome: LocalSymtabCounts = match index >= funcs.length || index >= offsets.length || n_cap > buffer.length || s_cap > buffer.length - n_cap
+                || n_cap - npos < 18u64 || s_cap - spos < 40u64 || nsyms >= 4294967295u64 {
             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
             false -> {
                 let fn_off: u64 = offsets[index] as u64;
                 let machine_id: u64 = funcs[index].machine_id;
                 let empty_buf: [u8; 1] = [0u8];
-                transition fn_off >= text_len || fn_off > 4294967295u64 || spos > 4294967295u64 {
+                match fn_off >= text_len || fn_off > 4294967295u64 || spos > 4294967295u64 {
                     true -> coff_sym_loop(funcs, offsets, text_len, buffer, n_cap, s_cap, index + 1u64, npos, spos, nsyms),
                     false -> {
                         let str_start: u64 = n_cap + spos;
                         let str_end: u64 = buffer.length - 1u64;
-                        transition str_start >= str_end {
+                        match str_start >= str_end {
                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                             false -> {
                                 let written: |obj_tm|::WriteNameResult = |obj_names|::write_readable_machine_symbol_name(
@@ -631,10 +666,10 @@ machine build_pe_coff_local_symtab(
                                     @empty_buf[0u64..0u64],
                                     @mutable buffer[str_start..str_end]
                                 );
-                                transition !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
+                                match !written.ok || written.len == 0u64 || written.len >= s_cap - spos {
                                     true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                     false -> {
-                                        transition str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
+                                        match str_start >= buffer.length || written.len >= buffer.length - str_start || str_start > 18446744073709551615u64 - written.len
                                                 || npos > buffer.length - 18u64 {
                                             true -> LocalSymtabCounts { nlist_len: npos, strtab_len: spos, nsyms: nsyms },
                                             false -> {
@@ -671,7 +706,8 @@ machine build_pe_coff_local_symtab(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -691,7 +727,8 @@ data PeImportScratchOutcome {
 machine release_pe_imports(
     storage: PeImportScratch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let PeImportScratch {
         specs,
         scratch_groups,
@@ -709,8 +746,9 @@ machine release_pe_imports(
 machine allocate_pe_imports(
     count: u64
 ) -> PeImportScratchOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|pe_imports|::PeImportSpec>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PeImportScratchOutcome = match |dyn|::allocate_zeroed::<|pe_imports|::PeImportSpec>(count) {
         |dyn|::CreateOutcome::Failed -> PeImportScratchOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as specs } ->
             match |dyn|::allocate_zeroed::<|pe_imports|::PeLibraryGroup>(count) {
@@ -756,7 +794,8 @@ machine allocate_pe_imports(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data MachoImportScratch [linear] {
@@ -773,7 +812,8 @@ data MachoImportScratchOutcome {
 machine release_macho_imports(
     storage: MachoImportScratch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let MachoImportScratch { macho_pool, import_libs, thunks } = move storage;
     |dyn|::release::<u8>(move macho_pool);
     |dyn|::release::<|macho_imports|::TextSpan>(move import_libs);
@@ -784,8 +824,9 @@ machine allocate_macho_imports(
     count: u64,
     pool_length: u64
 ) -> MachoImportScratchOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(pool_length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: MachoImportScratchOutcome = match |dyn|::allocate_zeroed::<u8>(pool_length) {
         |dyn|::CreateOutcome::Failed -> MachoImportScratchOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as macho_pool } ->
             match |dyn|::allocate_zeroed::<|macho_imports|::TextSpan>(count) {
@@ -810,7 +851,8 @@ machine allocate_macho_imports(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine finalize_pe_coff_image(
@@ -826,7 +868,8 @@ machine finalize_pe_coff_image(
     container_scratch: @mutable [u8],
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
-    requires container_scratch.length >= 8192u64 && bytes_written <= image_output.length {
+    requires container_scratch.length >= 8192u64 && bytes_written <= image_output.length
+{
     let pe_sym_cap: u64 = container_scratch.length / 2u64;
     let pe_str_cap: u64 = container_scratch.length - pe_sym_cap;
     let pe_syms: LocalSymtabCounts = build_pe_coff_local_symtab(
@@ -880,7 +923,8 @@ machine run_pe_with_unwind_no_imports(
     image_output: @mutable [u8]
 ) -> |pe_emit|::PeEmitWithUnwindResult
     requires text_length <= text_store.length
-    ensures result.base.bytes_written <= image_output.length {
+    ensures result.base.bytes_written <= image_output.length
+{
     mutable empty_specs: [|pe_imports|::PeImportSpec; 0] = [];
     mutable empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
     mutable empty_sites: [|thk|::SlotCallSite; 0] = [];
@@ -937,8 +981,9 @@ machine emit_pe_no_imports_with_unwind(
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
     requires text_length <= text_store.length && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory {
-    transition prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
             let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
@@ -993,7 +1038,8 @@ machine emit_pe_no_imports_with_unwind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_pe_with_imports_and_unwind(
@@ -1022,14 +1068,15 @@ machine run_pe_with_imports_and_unwind(
         && imports.count <= imports.entries.length
         && imports.name_len <= imports.name_pool.length
         && iat_count <= slot_calls.length
-    ensures result.base.bytes_written <= image_output.length {
+    ensures result.base.bytes_written <= image_output.length
+{
     let specs: @mutable [|pe_imports|::PeImportSpec] = |dyn|::as_mut_slice::<|pe_imports|::PeImportSpec>(@mutable scratch.specs);
     let scratch_groups: @mutable [|pe_imports|::PeLibraryGroup] = |dyn|::as_mut_slice::<|pe_imports|::PeLibraryGroup>(@mutable scratch.scratch_groups);
     let scratch_next: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_next);
     let scratch_hints: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.scratch_hints);
     let out_iat_offsets: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable scratch.out_iat_offsets);
-    transition specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count || scratch_hints.length != import_count
-            || out_iat_offsets.length != import_count {
+    let outcome: |pe_emit|::PeEmitWithUnwindResult = match specs.length != import_count || scratch_groups.length != import_count || scratch_next.length != import_count
+            || scratch_hints.length != import_count || out_iat_offsets.length != import_count {
         true ->
             |pe_emit|::PeEmitWithUnwindResult {
                 base: |pe_emit|::PeEmitWithImportsResult {
@@ -1069,7 +1116,8 @@ machine run_pe_with_imports_and_unwind(
                 image_output
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_pe_imports_with_unwind(
@@ -1102,8 +1150,9 @@ machine emit_pe_imports_with_unwind(
         && imports.name_len <= imports.name_pool.length
         && iat_count <= slot_calls.length
         && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory {
-    transition prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |pipeline|::EmittedNativeImage = match prologue_steps.length > 18446744073709551615u64 - unwind_functions.length {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, unwind_functions.length, selected_profile),
         false -> {
             let pdata_cap: u64 = unwind_functions.length + prologue_steps.length;
@@ -1173,7 +1222,8 @@ machine emit_pe_imports_with_unwind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_pe_coff_container(
@@ -1198,7 +1248,8 @@ machine emit_pe_coff_container(
     image_output: @mutable [u8]
 ) -> |pipeline|::EmittedNativeImage
     requires text_length > 0u64 && text_length <= text_store.length && entry_offset < text_length && container_scratch.length >= 8192u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let standalone_meta: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
     let pe_isa: u8 = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
         true -> |pe_headers|::PE_ISA_X86_64,
@@ -1206,7 +1257,7 @@ machine emit_pe_coff_container(
     };
     let import_count: u64 = imports.count;
     let iat_count: u64 = workspace.slot_call_count;
-    transition {
+    let outcome: |pipeline|::EmittedNativeImage = match {
         import_count > imports.entries.length || imports.name_len > imports.name_pool.length || iat_count > slot_calls.length || (iat_count > 0 && import_count == 0) ->
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
         import_count > 0u64 ->
@@ -1280,7 +1331,7 @@ machine emit_pe_coff_container(
                 empty_slice,
                 image_output
             );
-            transition emitted.ok {
+            match emitted.ok {
                 false ->
                     match emitted.output_too_small {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
@@ -1302,7 +1353,8 @@ machine emit_pe_coff_container(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_container(
@@ -1328,7 +1380,8 @@ machine emit_container(
         && container_scratch.length >= 8192u64
         && container_scratch.length <= 67108864u64
         && signature_scratch.length >= 1024u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable empty_unwind: [|pe_unwind|::PeFunctionUnwindSpan; 0] = [];
     mutable empty_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
     mutable empty_epi_steps: [|pe_unwind|::FrameProtocolStep; 0] = [];
@@ -1383,11 +1436,12 @@ machine emit_container_with_unwind(
         && container_scratch.length >= 8192u64
         && container_scratch.length <= 67108864u64
         && signature_scratch.length >= 1024u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
     let text_slice: @[u8] = @text_store[0u64..text_length];
-    transition {
+    let outcome: |pipeline|::EmittedNativeImage = match {
         native_target.object_format == |target_profile_mod|::FMT_ELF -> {
             let emitted: |elf_static|::StaticEmitResult = |elf_static|::emit_static_elf_executable(
                 image_output,
@@ -1398,7 +1452,7 @@ machine emit_container_with_unwind(
                 0u64,
                 16u64
             );
-            transition emitted.status {
+            match emitted.status {
                 |elf_static|::ELF_OK -> {
                     let elf_sym_cap: u64 = container_scratch.length / 2u64;
                     let elf_str_cap: u64 = container_scratch.length - elf_sym_cap;
@@ -1475,14 +1529,14 @@ machine emit_container_with_unwind(
             let signature_identifier: [u8; 17] = "omega.stage04.img";
             let import_count: u64 = imports.count;
             let call_count: u64 = workspace.slot_call_count;
-            transition {
+            match {
                 !|macho_isa|::macho_platform_is_supported(macho_arch, macho_platform) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
                 import_count > imports.entries.length || imports.name_len > imports.name_pool.length || call_count > slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     let pool_len: u64 = imports.name_len;
-                    transition pool_len > imports.name_pool.length || import_count > container_scratch.length / 8u64 || pool_len > 18446744073709551615u64 - MACHO_LIBSYSTEM_LEN {
+                    match pool_len > imports.name_pool.length || import_count > container_scratch.length / 8u64 || pool_len > 18446744073709551615u64 - MACHO_LIBSYSTEM_LEN {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pool_len, selected_profile),
                         false -> {
                             let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_len;
@@ -1748,7 +1802,7 @@ machine emit_container_with_unwind(
                         macho_platform,
                         image_output
                     );
-                    transition emitted.status {
+                    match emitted.status {
                         |macho_emit|::EMIT_OK ->
                             |pipeline|::EmittedNativeImage {
                                 admitted: true,
@@ -1770,7 +1824,8 @@ machine emit_container_with_unwind(
             }
         },
         _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
-    }
+    };
+    outcome
 }
 
 machine emit_macho_checked(
@@ -1807,7 +1862,7 @@ machine emit_macho_checked(
         && sym_n_end - sym_base <= 67108864u64 && sym_s_start <= sym_s_end && sym_s_end <= container_scratch.length && sym_s_end - sym_s_start <= 67108864u64
         && empty_slice.length <= 67108864u64 && dylib_roster.length >= 1u64 && dylib_roster.length <= 15u64 && signature_identifier.length >= 1u64
         && signature_identifier.length <= 17u64;
-    transition !bounds_ok {
+    let outcome: |pipeline|::EmittedNativeImage = match !bounds_ok {
         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
         false -> {
             let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image_for_platform(
@@ -1833,7 +1888,7 @@ machine emit_macho_checked(
                 macho_platform,
                 image_output
             );
-            transition emitted.status {
+            match emitted.status {
                 |macho_emit|::EMIT_OK ->
                     |pipeline|::EmittedNativeImage {
                         admitted: true,
@@ -1852,5 +1907,6 @@ machine emit_macho_checked(
                 _ -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
             }
         }
-    }
+    };
+    outcome
 }

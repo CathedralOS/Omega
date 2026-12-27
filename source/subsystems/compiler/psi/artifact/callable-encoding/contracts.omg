@@ -66,7 +66,7 @@ public machine encode_proof_formals(
     start_offset: u64,
     formals: @[ErasedProofFormal]
 ) -> |md|::EncodeResult {
-    match formals.length > 4294967295u64 {
+    let outcome: |md|::EncodeResult = match formals.length > 4294967295u64 {
         true -> |md|::EncodeResult {
                 status: |md|::CALLABLE_ERR_COLLECTION_TOO_LONG,
                 next_offset: start_offset
@@ -81,7 +81,8 @@ public machine encode_proof_formals(
                 false -> loop_enc(buffer, first_value.next_pos, formals, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine loop_enc(
         buffer: @mutable [u8],
@@ -90,13 +91,14 @@ public machine encode_proof_formals(
         index: u64
     ) -> |md|::EncodeResult
         requires index <= formals.length
-        terminates by formals.length - index {
-        transition index < formals.length {
+        terminates by formals.length - index
+    {
+        let outcome: |md|::EncodeResult = match index < formals.length {
             true -> {
                 let sk: u8 = formals[index].source_kind;
                 let cursor_position: u32 = formals[index].position;
                 let tid: u32 = formals[index].type_identity;
-                transition {
+                match {
                     sk != PROOF_FORMAL_VALUE_PARAM && sk != PROOF_FORMAL_GENERIC_PARAM ->
                         |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
                     tid == |md|::IDENTITY_INDEX_ABSENT -> |md|::EncodeResult {
@@ -124,7 +126,8 @@ public machine encode_proof_formals(
                 }
             },
             false -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset }
-        }
+        };
+        outcome
     }
 }
 
@@ -133,7 +136,7 @@ public machine decode_proof_formals(
     start_offset: u64,
     out_formals: @mutable [ErasedProofFormal]
 ) -> DecodeProofFormalsResult {
-    match start_offset <= bytes.length && 4u64 <= bytes.length - start_offset {
+    let outcome: DecodeProofFormalsResult = match start_offset <= bytes.length && 4u64 <= bytes.length - start_offset {
         false -> DecodeProofFormalsResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                 next_offset: start_offset,
@@ -171,7 +174,8 @@ public machine decode_proof_formals(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine loop_dec(
         bytes: @[u8],
@@ -182,8 +186,9 @@ public machine decode_proof_formals(
     ) -> DecodeProofFormalsResult
         requires count <= out_formals.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: DecodeProofFormalsResult = match index < count {
             true ->
                 match offset < bytes.length && 9u64 <= bytes.length - offset && offset <= 18446744073709551606u64 {
                     false -> DecodeProofFormalsResult {
@@ -195,7 +200,7 @@ public machine decode_proof_formals(
                         let tag: u8 = bytes[offset];
                         let opt_p: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 1u64);
                         let opt_t: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 5u64);
-                        transition {
+                        match {
                             tag != PROOF_FORMAL_VALUE_PARAM && tag != PROOF_FORMAL_GENERIC_PARAM ->
                                 DecodeProofFormalsResult {
                                     status: |md|::CALLABLE_ERR_INVALID_TAG,
@@ -224,7 +229,8 @@ public machine decode_proof_formals(
                     }
                 },
             false -> DecodeProofFormalsResult { status: |md|::CALLABLE_OK, next_offset: offset, count: count }
-        }
+        };
+        outcome
     }
 }
 
@@ -233,7 +239,7 @@ public machine encode_static_dispatch(
     start_offset: u64,
     depth: @StaticRequirementDispatch
 ) -> |md|::EncodeResult {
-    match depth.realization == 0u64 {
+    let outcome: |md|::EncodeResult = match depth.realization == 0u64 {
         true -> |md|::EncodeResult {
                 status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
                 next_offset: start_offset
@@ -276,7 +282,8 @@ public machine encode_static_dispatch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_static_dispatch(
@@ -285,7 +292,7 @@ public machine decode_static_dispatch(
 ) -> DecodeDispatchResult {
     let zero: [u8; 32] = "00000000000000000000000000000000";
     // Fixed 68 bytes: 8 + 32 + 5*4 + 8 = 68.
-    match start_offset <= bytes.length && 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
+    let outcome: DecodeDispatchResult = match start_offset <= bytes.length && 68u64 <= bytes.length - start_offset && start_offset <= 18446744073709551547u64 {
         false ->
             DecodeDispatchResult {
                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
@@ -337,7 +344,8 @@ public machine decode_static_dispatch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_32(
         source: @[u8],
@@ -346,14 +354,15 @@ public machine decode_static_dispatch(
     )
         requires source.length == 32u64
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 out[index] = source[index];
                 copy_32(source, out, index + 1u64)
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }

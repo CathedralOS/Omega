@@ -78,22 +78,24 @@ machine bytes_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length != bytes.length {
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> bytes_eq_loop(left_slice, bytes, 0u64)
     }
@@ -106,8 +108,9 @@ machine copy_bytes_loop(
     index: u64
 )
     requires dst_off <= destination.length && source.length <= destination.length - dst_off && index <= source.length
-    terminates by source.length - index {
-    transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && index <= destination.length - dst_off - 8u64 {
+    terminates by source.length - index
+{
+    match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && index <= destination.length - dst_off - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, dst_off + index, |byte_obs|::load_u64_le(source, index));
             copy_bytes_loop(source, destination, dst_off, index + 8u64)
@@ -120,7 +123,7 @@ machine copy_bytes_loop(
                     copy_bytes_loop(source, destination, dst_off, index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine append_bytes(
@@ -128,13 +131,14 @@ machine append_bytes(
     destination: @mutable [u8],
     position: u64
 ) -> |pi|::EncodeResult {
-    match position <= destination.length && source.length <= destination.length - position {
+    let outcome: |pi|::EncodeResult = match position <= destination.length && source.length <= destination.length - position {
         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
         true -> {
             copy_bytes_loop(source, destination, position, 0u64);
             |pi|::EncodeResult { ok: true, len: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 machine span_equals_bytes(
@@ -143,7 +147,7 @@ machine span_equals_bytes(
     byte_length: u64,
     expected: @[u8]
 ) -> bool8 {
-    match start <= pool.length && byte_length <= pool.length - start {
+    transition start <= pool.length && byte_length <= pool.length - start {
         false -> false,
         true -> bytes_eq(@pool[start..(start + byte_length)], expected)
     }
@@ -157,8 +161,9 @@ machine last_slash_pos_loop(
     last_after: u64
 ) -> u64
     requires index <= end && end <= path.length && last_after <= end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         false -> last_after,
         true -> {
             let next_after: u64 = match path[index] == 47u8 {
@@ -167,7 +172,8 @@ machine last_slash_pos_loop(
             };
             last_slash_pos_loop(path, end, index + 1u64, next_after)
         }
-    }
+    };
+    outcome
 }
 
 machine trim_trailing_slashes_loop(
@@ -175,15 +181,17 @@ machine trim_trailing_slashes_loop(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end {
-    transition end > 0u64 {
+    terminates by end
+{
+    let outcome: u64 = match end > 0u64 {
         false -> 0u64,
         true ->
             match path[end - 1u64] == 47u8 {
                 true -> trim_trailing_slashes_loop(path, end - 1u64),
                 false -> end
             }
-    }
+    };
+    outcome
 }
 
 public machine package_root_basename_matches(
@@ -191,7 +199,7 @@ public machine package_root_basename_matches(
     application_name: @[u8]
 ) -> bool8 {
     let trimmed_end: u64 = trim_trailing_slashes_loop(package_root, package_root.length);
-    match trimmed_end == 0u64 || trimmed_end > package_root.length {
+    let outcome: bool8 = match trimmed_end == 0u64 || trimmed_end > package_root.length {
         true -> false,
         false -> {
             let base_start: u64 = last_slash_pos_loop(package_root, trimmed_end, 0u64, 0u64);
@@ -200,7 +208,8 @@ public machine package_root_basename_matches(
                 true -> |pwd|::root_basename_matches_app_bundle(@package_root[base_start..trimmed_end], application_name)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -218,7 +227,7 @@ public machine render_info_plist_bytes(
     let part3: [u8; 82] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n</dict>\n</plist>\n";
 
     let first_value: |pi|::EncodeResult = append_bytes(@part0[..], out_buf, 0u64);
-    match !first_value.ok {
+    let outcome: |pi|::EncodeResult = match !first_value.ok {
         true -> first_value,
         false -> {
             let second_value: |pi|::EncodeResult = append_bytes(application_name, out_buf, first_value.len);
@@ -251,7 +260,8 @@ public machine render_info_plist_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +274,7 @@ public machine format_macos_executable_relative_path(
 ) -> |pi|::EncodeResult {
     let prefix: [u8; 15] = "Contents/MacOS/";
     let first_value: |pi|::EncodeResult = append_bytes(@prefix[..], out_buf, 0u64);
-    match !first_value.ok {
+    transition !first_value.ok {
         true -> first_value,
         false -> append_bytes(application_name, out_buf, first_value.len)
     }
@@ -276,7 +286,7 @@ public machine format_macos_inner_executable_path(
     out_buf: @mutable [u8]
 ) -> |pi|::EncodeResult {
     let trimmed: u64 = trim_trailing_slashes_loop(package_root, package_root.length);
-    match trimmed > package_root.length {
+    let outcome: |pi|::EncodeResult = match trimmed > package_root.length {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             let first_value: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
@@ -292,7 +302,8 @@ public machine format_macos_inner_executable_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `expected_package_tree` comparison for a macOS `.app` bundle.
@@ -307,7 +318,7 @@ public machine validate_exact_macos_package_tree(
     path_pool: @[u8],
     exec_rel_scratch: @mutable [u8]
 ) -> bool8 {
-    match observed_entries.length != 4u64 {
+    let outcome: bool8 = match observed_entries.length != 4u64 {
         true -> false,
         false -> {
             let exec_rel: |pi|::EncodeResult = format_macos_executable_relative_path(application_name, exec_rel_scratch);
@@ -334,7 +345,8 @@ public machine validate_exact_macos_package_tree(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_bytes_if_ok(
@@ -342,7 +354,7 @@ machine append_bytes_if_ok(
     source: @[u8],
     out_buf: @mutable [u8]
 ) -> |pi|::EncodeResult {
-    match prev.ok {
+    transition prev.ok {
         false -> prev,
         true -> append_bytes(source, out_buf, prev.len)
     }
@@ -367,7 +379,7 @@ public machine render_ios_info_plist_bytes(
     let r3: |pi|::EncodeResult = append_bytes_if_ok(r2, identifier, out_buf);
     let r4: |pi|::EncodeResult = append_bytes_if_ok(r3, @part2[..], out_buf);
     let r5: |pi|::EncodeResult = append_bytes_if_ok(r4, application_name, out_buf);
-    match is_simulator {
+    transition is_simulator {
         true -> append_bytes_if_ok(r5, @part3_sim[..], out_buf),
         false -> append_bytes_if_ok(r5, @part3_dev[..], out_buf)
     }
@@ -386,7 +398,7 @@ public machine format_ios_inner_executable_path(
     out_buf: @mutable [u8]
 ) -> |pi|::EncodeResult {
     let trimmed: u64 = trim_trailing_slashes_loop(package_root, package_root.length);
-    match trimmed > package_root.length {
+    let outcome: |pi|::EncodeResult = match trimmed > package_root.length {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             let first_value: |pi|::EncodeResult = append_bytes(@package_root[0u64..trimmed], out_buf, 0u64);
@@ -402,7 +414,8 @@ public machine format_ios_inner_executable_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flat iOS `.app` bundle tree per `wiki/spec/build/ios_application.md:21-25`:
@@ -413,7 +426,7 @@ public machine validate_exact_ios_package_tree(
     observed_entries: @[PackageTreeEntry],
     path_pool: @[u8]
 ) -> bool8 {
-    match observed_entries.length != 2u64 {
+    let outcome: bool8 = match observed_entries.length != 2u64 {
         true -> false,
         false -> {
             let p_plist: [u8; 10] = "Info.plist";
@@ -423,7 +436,8 @@ public machine validate_exact_ios_package_tree(
             let ok1: bool8 = e1.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(path_pool, e1.path_start, e1.path_length, application_name);
             ok0 && ok1
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -444,7 +458,7 @@ machine compute_contract_package_evidence(
 ) -> |pwd|::EvidenceDigestResult {
     let p_plist: [u8; 19] = "Contents/Info.plist";
     let first_value: |pi|::EncodeResult = append_bytes(@p_plist[..], path_scratch, 0u64);
-    match !first_value.ok || first_value.len > path_scratch.length {
+    let outcome: |pwd|::EvidenceDigestResult = match !first_value.ok || first_value.len > path_scratch.length {
         true -> |pwd|::EvidenceDigestResult { ok: false, digest: zero32() },
         false -> {
             let prefix: [u8; 15] = "Contents/MacOS/";
@@ -484,7 +498,8 @@ machine compute_contract_package_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_consistent_package_evidence(
@@ -495,7 +510,7 @@ public machine has_consistent_package_evidence(
     application_identifier: @[u8],
     path_scratch: @mutable [u8]
 ) -> bool8 {
-    match !|pwd|::is_valid_application_name(application_name) {
+    let outcome: bool8 = match !|pwd|::is_valid_application_name(application_name) {
         true -> false,
         false ->
             match !package_root_basename_matches(package_root, application_name) {
@@ -520,7 +535,8 @@ public machine has_consistent_package_evidence(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine package_receipt_binds_executable(
@@ -534,7 +550,7 @@ public machine package_receipt_binds_executable(
     exec_container_byte_count: u64,
     path_scratch: @mutable [u8]
 ) -> bool8 {
-    match !has_consistent_package_evidence(enc, receipt, package_root, application_name, application_identifier, path_scratch) {
+    let outcome: bool8 = match !has_consistent_package_evidence(enc, receipt, package_root, application_name, application_identifier, path_scratch) {
         true -> false,
         false -> {
             let inner: |pi|::EncodeResult = format_macos_inner_executable_path(package_root, application_name, path_scratch);
@@ -545,7 +561,8 @@ public machine package_receipt_binds_executable(
                         && receipt.executable_byte_count == exec_container_byte_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -578,7 +595,7 @@ machine validate_macos_package_inputs(
     signed_code_directory_id: @[u8]
 ) -> u8 {
     let actual_container: [u8; 32] = |pi|::executable_container_digest(enc, executable_bytes);
-    match !|pi|::bytes32_eq(actual_container, expected_container_digest) {
+    let outcome: u8 = match !|pi|::bytes32_eq(actual_container, expected_container_digest) {
         true -> PKG_PUB_ERR_CONTAINER_COMMITMENT,
         false ->
             match !|pwd|::is_valid_application_name(application_name) {
@@ -593,7 +610,8 @@ machine validate_macos_package_inputs(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_macos_package_replays_and_trees(
@@ -610,7 +628,7 @@ machine validate_macos_package_replays_and_trees(
     installed_exec_replay: @[u8],
     path_scratch: @mutable [u8]
 ) -> u8 {
-    match !bytes_eq(staged_plist_replay, rendered_plist) || !bytes_eq(staged_exec_replay, executable_bytes) {
+    let outcome: u8 = match !bytes_eq(staged_plist_replay, rendered_plist) || !bytes_eq(staged_exec_replay, executable_bytes) {
         true -> PKG_PUB_ERR_STAGED_REPLAY_MISMATCH,
         false ->
             match !validate_exact_macos_package_tree(application_name, staged_tree_entries, staged_tree_pool, path_scratch) {
@@ -629,7 +647,8 @@ machine validate_macos_package_replays_and_trees(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_installed_macos_identifiers(
@@ -639,7 +658,7 @@ machine validate_installed_macos_identifiers(
     installed_code_directory_id: @[u8]
 ) -> u8 {
     let pid: |pwd|::PlistIdentifierSpan = |pwd|::extract_plist_bundle_identifier(installed_plist_replay);
-    match !pid.found || pid.start_offset > installed_plist_replay.length || pid.byte_length > installed_plist_replay.length - pid.start_offset {
+    let outcome: u8 = match !pid.found || pid.start_offset > installed_plist_replay.length || pid.byte_length > installed_plist_replay.length - pid.start_offset {
         true -> PKG_PUB_ERR_INSTALLED_PLIST_NO_ID,
         false ->
             match !has_installed_code_directory_id {
@@ -653,7 +672,8 @@ machine validate_installed_macos_identifiers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine issue_macos_package_receipt(
@@ -680,7 +700,7 @@ machine issue_macos_package_receipt(
         exec_dig,
         path_scratch
     );
-    match !ev_dig.ok {
+    transition !ev_dig.ok {
         true -> pkg_receipt_err(PKG_PUB_ERR_EVIDENCE_DIGEST),
         false ->
             NativePackagePublicationReceipt {
@@ -728,7 +748,7 @@ public machine validate_and_issue_macos_package_publication(
         has_signed_code_directory_id,
         signed_code_directory_id
     );
-    match input_status != PKG_PUB_OK {
+    let outcome: NativePackagePublicationReceipt = match input_status != PKG_PUB_OK {
         true -> pkg_receipt_err(input_status),
         false -> {
             let plist_res: |pi|::EncodeResult = render_info_plist_bytes(application_name, application_identifier, plist_buf);
@@ -778,5 +798,6 @@ public machine validate_and_issue_macos_package_publication(
                 }
             }
         }
-    }
+    };
+    outcome
 }

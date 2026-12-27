@@ -43,7 +43,7 @@ public machine access_view_source_covers_target(
     source_access: u8,
     target_access: u8
 ) -> bool8 {
-    match source_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW && target_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
+    let outcome: bool8 = match source_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW && target_access <= STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
             match source_access == STRUCTURAL_ACCESS_MUTABLE_BORROW {
@@ -51,7 +51,8 @@ public machine access_view_source_covers_target(
                     target_access == STRUCTURAL_ACCESS_SHARED_BORROW || target_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || target_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW,
                 false -> source_access == target_access
             }
-    }
+    };
+    outcome
 }
 
 public data PathSliceRange [copy] {
@@ -71,15 +72,17 @@ machine segments_equal_prefix_loop(
     requires left_index <= left_end_index
     requires right_end_index <= segments.length
     requires right_index <= right_end_index
-    terminates by left_end_index - left_index {
-    match left_index < left_end_index && right_index < right_end_index {
+    terminates by left_end_index - left_index
+{
+    let outcome: bool8 = match left_index < left_end_index && right_index < right_end_index {
         false -> true,
         true ->
             match segments[left_index] == segments[right_index] {
                 false -> false,
                 true -> segments_equal_prefix_loop(segments, left_index + 1u64, left_end_index, right_index + 1u64, right_end_index)
             }
-    }
+    };
+    outcome
 }
 
 public machine places_overlap_without_cloning(
@@ -87,7 +90,7 @@ public machine places_overlap_without_cloning(
     left_place: PathSliceRange,
     right_place: PathSliceRange
 ) -> bool8 {
-    match left_place.opaque_identity != right_place.opaque_identity {
+    let outcome: bool8 = match left_place.opaque_identity != right_place.opaque_identity {
         true -> false,
         false ->
             match left_place.segment_start_index <= segments.length && right_place.segment_start_index <= segments.length {
@@ -108,7 +111,8 @@ public machine places_overlap_without_cloning(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine places_are_identical(
@@ -116,7 +120,7 @@ public machine places_are_identical(
     left_place: PathSliceRange,
     right_place: PathSliceRange
 ) -> bool8 {
-    match left_place.opaque_identity != right_place.opaque_identity || left_place.segment_length != right_place.segment_length {
+    let outcome: bool8 = match left_place.opaque_identity != right_place.opaque_identity || left_place.segment_length != right_place.segment_length {
         true -> false,
         false ->
             match left_place.segment_start_index <= segments.length && right_place.segment_start_index <= segments.length {
@@ -137,7 +141,8 @@ public machine places_are_identical(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data AccessViewEstablishmentRow [copy] {
@@ -159,8 +164,9 @@ machine binary_search_u64_index_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures result <= count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> count,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -181,7 +187,8 @@ machine binary_search_u64_index_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_u64_index_at(
@@ -194,8 +201,9 @@ machine probe_u64_index_at(
     requires count <= sorted_keys.length
     requires 1u64 <= last_index && last_index < count
     requires probe_index < last_index
-    ensures result <= count {
-    match sorted_keys[probe_index] == target_key {
+    ensures result <= count
+{
+    let outcome: u64 = match sorted_keys[probe_index] == target_key {
         true -> probe_index,
         false -> {
             let found: u64 = binary_search_u64_index_loop(sorted_keys, last_index, target_key, 1u64, last_index - 1u64);
@@ -204,7 +212,8 @@ machine probe_u64_index_at(
                 false -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_sorted_u64_index(
@@ -213,8 +222,9 @@ machine lookup_sorted_u64_index(
     target_key: u64
 ) -> u64
     requires count <= sorted_keys.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> count,
         false -> {
             let first_key: u64 = sorted_keys[0u64];
@@ -260,7 +270,8 @@ machine lookup_sorted_u64_index(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_establishment_keys_loop(
@@ -275,8 +286,9 @@ machine validate_establishment_keys_loop(
     requires expected_count <= handles.length
     requires establishment_count <= establishments.length
     requires establishment_index <= establishment_count
-    terminates by establishment_count - establishment_index {
-    match establishment_index < establishment_count {
+    terminates by establishment_count - establishment_index
+{
+    let outcome: u8 = match establishment_index < establishment_count {
         false ->
             match establishment_index == expected_count {
                 true -> ACCESS_VIEW_STATUS_OK,
@@ -309,7 +321,8 @@ machine validate_establishment_keys_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_establishment_aliasing_inner_loop(
@@ -320,8 +333,9 @@ machine check_establishment_aliasing_inner_loop(
 ) -> u8
     requires outer_index < establishments.length
     requires inner_index <= outer_index
-    terminates by outer_index - inner_index {
-    match inner_index < outer_index {
+    terminates by outer_index - inner_index
+{
+    let outcome: u8 = match inner_index < outer_index {
         false -> ACCESS_VIEW_STATUS_OK,
         true -> {
             let current: AccessViewEstablishmentRow = establishments[outer_index];
@@ -341,7 +355,8 @@ machine check_establishment_aliasing_inner_loop(
                 false -> check_establishment_aliasing_inner_loop(segments, establishments, outer_index, inner_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 const PLACE_BUCKET_SLOTS: u64 = 512u64;
@@ -352,7 +367,8 @@ const PLACE_BUCKET_THRESHOLD: u64 = 12u64;
 machine place_hash_id(
     opaque_id: u64
 ) -> u64
-    ensures result < PLACE_BUCKET_SLOTS {
+    ensures result < PLACE_BUCKET_SLOTS
+{
     let limb0: u64 = opaque_id & 65535u64;
     let limb1: u64 = (opaque_id >> 16u64) & 65535u64;
     let limb2: u64 = (opaque_id >> 32u64) & 65535u64;
@@ -366,7 +382,8 @@ machine place_hash_id_seg(
     opaque_id: u64,
     first_seg: u32
 ) -> u64
-    ensures result < PLACE_BUCKET_SLOTS {
+    ensures result < PLACE_BUCKET_SLOTS
+{
     let h0: u64 = place_hash_id(opaque_id);
     let s0: u64 = (first_seg as u64) & 65535u64;
     let s1: u64 = ((first_seg as u64) >> 16u64) & 65535u64;
@@ -379,7 +396,7 @@ machine place_in_bounds(
     segments: @[u32],
     place: PathSliceRange
 ) -> bool8 {
-    match place.segment_start_index <= segments.length {
+    transition place.segment_start_index <= segments.length {
         false -> false,
         true -> place.segment_length <= (segments.length - place.segment_start_index)
     }
@@ -392,15 +409,17 @@ machine est_all_places_in_bounds_loop(
     count: u64
 ) -> bool8
     requires count <= establishments.length && index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match place_in_bounds(segments, establishments[index].view_place) && place_in_bounds(segments, establishments[index].referent_place) {
                 false -> false,
                 true -> est_all_places_in_bounds_loop(segments, establishments, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine check_est_pair_conflict(
@@ -431,8 +450,9 @@ machine check_est_chain_loop(
     fuel: u64
 ) -> bool8
     requires limit_index <= establishments.length && limit_index <= PLACE_BUCKET_LIMIT && next_links.length >= PLACE_BUCKET_LIMIT
-    terminates by fuel {
-    match fuel == 0u64 || encoded == 0u64 {
+    terminates by fuel
+{
+    let outcome: bool8 = match fuel == 0u64 || encoded == 0u64 {
         true -> false,
         false -> {
             let prev_idx: u64 = encoded - 1u64;
@@ -445,14 +465,15 @@ machine check_est_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine est_place_first_seg(
     segments: @[u32],
     place: PathSliceRange
 ) -> u32 {
-    match place.segment_length > 0u64 && place.segment_start_index < segments.length {
+    transition place.segment_length > 0u64 && place.segment_start_index < segments.length {
         true -> segments[place.segment_start_index],
         false -> 0u32
     }
@@ -477,8 +498,9 @@ machine check_establishment_aliasing_indexed_loop(
     requires ref_root_head.length >= PLACE_BUCKET_SLOTS && ref_root_next.length >= PLACE_BUCKET_LIMIT
     requires ref_empty_head.length >= PLACE_BUCKET_SLOTS && ref_empty_next.length >= PLACE_BUCKET_LIMIT
     requires view_head.length >= PLACE_BUCKET_SLOTS && view_next.length >= PLACE_BUCKET_LIMIT
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
         true -> ACCESS_VIEW_STATUS_OK,
         false -> {
             let current: AccessViewEstablishmentRow = establishments[index];
@@ -532,7 +554,8 @@ machine check_establishment_aliasing_indexed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_establishment_aliasing_dispatch(
@@ -540,8 +563,9 @@ machine check_establishment_aliasing_dispatch(
     establishments: @[AccessViewEstablishmentRow],
     establishment_count: u64
 ) -> u8
-    requires establishment_count <= establishments.length {
-    match establishment_count > PLACE_BUCKET_THRESHOLD && establishment_count <= PLACE_BUCKET_LIMIT && est_all_places_in_bounds_loop(
+    requires establishment_count <= establishments.length
+{
+    let outcome: u8 = match establishment_count > PLACE_BUCKET_THRESHOLD && establishment_count <= PLACE_BUCKET_LIMIT && est_all_places_in_bounds_loop(
             segments,
             establishments,
             0u64,
@@ -572,7 +596,8 @@ machine check_establishment_aliasing_dispatch(
             )
         },
         false -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, 0u64)
-    }
+    };
+    outcome
 }
 
 machine check_establishment_aliasing_outer_loop(
@@ -583,8 +608,9 @@ machine check_establishment_aliasing_outer_loop(
 ) -> u8
     requires establishment_count <= establishments.length
     requires outer_index <= establishment_count
-    terminates by establishment_count - outer_index {
-    match outer_index < establishment_count {
+    terminates by establishment_count - outer_index
+{
+    let outcome: u8 = match outer_index < establishment_count {
         false -> ACCESS_VIEW_STATUS_OK,
         true -> {
             let status: u8 = check_establishment_aliasing_inner_loop(segments, establishments, outer_index, 0u64);
@@ -593,7 +619,8 @@ machine check_establishment_aliasing_outer_loop(
                 true -> check_establishment_aliasing_outer_loop(segments, establishments, establishment_count, outer_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_handle_slots_loop(
@@ -603,14 +630,15 @@ machine clear_handle_slots_loop(
 )
     requires expected_count <= handles.length
     requires index <= expected_count
-    terminates by expected_count - index {
-    transition index < expected_count {
+    terminates by expected_count - index
+{
+    match index < expected_count {
         false -> {},
         true -> {
             handles[index] = 0u64;
             clear_handle_slots_loop(handles, expected_count, index + 1u64)
         }
-    }
+    };
 }
 
 // Clears `handles[0..expected_count]` before matching so reused scratch buffers
@@ -626,10 +654,11 @@ public machine validate_access_view_establishments(
 ) -> u8
     requires expected_count <= sorted_expected_keys.length
     requires expected_count <= handles.length
-    requires establishment_count <= establishments.length {
+    requires establishment_count <= establishments.length
+{
     clear_handle_slots_loop(handles, expected_count, 0u64);
     let key_status: u8 = validate_establishment_keys_loop(sorted_expected_keys, expected_count, establishments, establishment_count, 0u64, handles);
-    match key_status == ACCESS_VIEW_STATUS_OK {
+    transition key_status == ACCESS_VIEW_STATUS_OK {
         false -> key_status,
         true -> check_establishment_aliasing_dispatch(segments, establishments, establishment_count)
     }
@@ -666,8 +695,9 @@ machine check_field_refs_in_range_loop(
     error_status: u8
 ) -> InputIndexValidationResult
     requires index <= fields.length
-    terminates by fields.length - index {
-    match index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: InputIndexValidationResult = match index < fields.length {
         false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
         true -> {
             let entry: ArgumentFieldRef = fields[index];
@@ -680,7 +710,8 @@ machine check_field_refs_in_range_loop(
                 true -> check_field_refs_in_range_loop(argument_count, fields, index + 1u64, error_status)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_u64_indices_in_range_loop(
@@ -690,8 +721,9 @@ machine check_u64_indices_in_range_loop(
     error_status: u8
 ) -> InputIndexValidationResult
     requires index <= indices.length
-    terminates by indices.length - index {
-    match index < indices.length {
+    terminates by indices.length - index
+{
+    let outcome: InputIndexValidationResult = match index < indices.length {
         false -> InputIndexValidationResult { status: INIT_STATUS_OK, argument_index: 0u64, field_id: 0u64 },
         true -> {
             let arg_index: u64 = indices[index];
@@ -700,7 +732,8 @@ machine check_u64_indices_in_range_loop(
                 true -> check_u64_indices_in_range_loop(argument_count, indices, index + 1u64, error_status)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Validates that every scalar field, boolean field, primitive value, and byte
@@ -714,7 +747,7 @@ public machine validate_structural_input_indices(
     byte_array_arguments: @[u64]
 ) -> InputIndexValidationResult {
     let scalar_res: InputIndexValidationResult = check_field_refs_in_range_loop(argument_count, scalar_fields, 0u64, INIT_STATUS_SCALAR_FIELD_ARG_INVALID);
-    match scalar_res.status != INIT_STATUS_OK {
+    let outcome: InputIndexValidationResult = match scalar_res.status != INIT_STATUS_OK {
         true -> scalar_res,
         false -> {
             let bool_res: InputIndexValidationResult = check_field_refs_in_range_loop(
@@ -739,7 +772,8 @@ public machine validate_structural_input_indices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_slice_contains_loop(
@@ -750,15 +784,17 @@ machine u64_slice_contains_loop(
 ) -> bool8
     requires value_count <= values.length
     requires value_index <= value_count
-    terminates by value_count - value_index {
-    match value_index < value_count {
+    terminates by value_count - value_index
+{
+    let outcome: bool8 = match value_index < value_count {
         false -> false,
         true ->
             match values[value_index] == target_value {
                 true -> true,
                 false -> u64_slice_contains_loop(values, value_count, value_index + 1u64, target_value)
             }
-    }
+    };
+    outcome
 }
 
 const ZERO_ARG_HASH_SLOTS: u64 = 512u64;
@@ -769,7 +805,8 @@ const ZERO_ARG_HASH_THRESHOLD: u64 = 12u64;
 machine zero_arg_hash_u64(
     key: u64
 ) -> u64
-    ensures result < ZERO_ARG_HASH_SLOTS {
+    ensures result < ZERO_ARG_HASH_SLOTS
+{
     let limb0: u64 = key & 65535u64;
     let limb1: u64 = (key >> 16u64) & 65535u64;
     let limb2: u64 = (key >> 32u64) & 65535u64;
@@ -786,7 +823,8 @@ machine zero_arg_place_loop(
     step: u64
 )
     requires entry_index < ZERO_ARG_HASH_LIMIT && seen_slots.length >= ZERO_ARG_HASH_SLOTS && slot_pos < ZERO_ARG_HASH_SLOTS && step <= ZERO_ARG_HASH_SLOTS
-    terminates by ZERO_ARG_HASH_SLOTS - step {
+    terminates by ZERO_ARG_HASH_SLOTS - step
+{
     match step == ZERO_ARG_HASH_SLOTS {
         true -> {},
         false ->
@@ -796,7 +834,7 @@ machine zero_arg_place_loop(
                 },
                 false -> zero_arg_place_loop(seen_slots, entry_index, (slot_pos + 1u64) & ZERO_ARG_HASH_MASK, step + 1u64)
             }
-    }
+    };
 }
 
 machine zero_arg_fill_loop(
@@ -806,14 +844,15 @@ machine zero_arg_fill_loop(
     seen_slots: @mutable [u16]
 )
     requires count <= values.length && count <= ZERO_ARG_HASH_LIMIT && index <= count && seen_slots.length >= ZERO_ARG_HASH_SLOTS
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
             zero_arg_place_loop(seen_slots, index, zero_arg_hash_u64(values[index]), 0u64);
             zero_arg_fill_loop(values, count, index + 1u64, seen_slots)
         }
-    }
+    };
 }
 
 machine zero_arg_probe_loop(
@@ -825,8 +864,9 @@ machine zero_arg_probe_loop(
     step: u64
 ) -> bool8
     requires count <= values.length && seen_slots.length >= ZERO_ARG_HASH_SLOTS && slot_pos < ZERO_ARG_HASH_SLOTS && step <= ZERO_ARG_HASH_SLOTS
-    terminates by ZERO_ARG_HASH_SLOTS - step {
-    match step == ZERO_ARG_HASH_SLOTS {
+    terminates by ZERO_ARG_HASH_SLOTS - step
+{
+    let outcome: bool8 = match step == ZERO_ARG_HASH_SLOTS {
         true -> false,
         false -> {
             let encoded: u64 = seen_slots[slot_pos] as u64;
@@ -841,7 +881,8 @@ machine zero_arg_probe_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_erased_fields_indexed_loop(
@@ -856,8 +897,9 @@ machine validate_erased_fields_indexed_loop(
     requires erased_index <= erased_count
     requires zero_count <= zero_initialized_arguments.length
     requires seen_slots.length >= ZERO_ARG_HASH_SLOTS
-    terminates by erased_count - erased_index {
-    match erased_index < erased_count {
+    terminates by erased_count - erased_index
+{
+    let outcome: u8 = match erased_index < erased_count {
         false -> INIT_STATUS_OK,
         true -> {
             let field: ErasedFieldEntry = erased_fields[erased_index];
@@ -874,7 +916,8 @@ machine validate_erased_fields_indexed_loop(
                     validate_erased_fields_indexed_loop(erased_fields, erased_count, erased_index + 1u64, zero_initialized_arguments, zero_count, seen_slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_erased_fields_dispatch(
@@ -884,15 +927,17 @@ machine validate_erased_fields_dispatch(
     zero_count: u64
 ) -> u8
     requires erased_count <= erased_fields.length
-    requires zero_count <= zero_initialized_arguments.length {
-    match zero_count > ZERO_ARG_HASH_THRESHOLD && erased_count > ZERO_ARG_HASH_THRESHOLD && zero_count <= ZERO_ARG_HASH_LIMIT {
+    requires zero_count <= zero_initialized_arguments.length
+{
+    let outcome: u8 = match zero_count > ZERO_ARG_HASH_THRESHOLD && erased_count > ZERO_ARG_HASH_THRESHOLD && zero_count <= ZERO_ARG_HASH_LIMIT {
         true -> {
             mutable seen_slots: [u16; ZERO_ARG_HASH_SLOTS];
             zero_arg_fill_loop(zero_initialized_arguments, zero_count, 0u64, @mutable seen_slots[..]);
             validate_erased_fields_indexed_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count, @seen_slots[..])
         },
         false -> validate_erased_fields_loop(erased_fields, erased_count, 0u64, zero_initialized_arguments, zero_count)
-    }
+    };
+    outcome
 }
 
 machine validate_erased_fields_loop(
@@ -905,8 +950,9 @@ machine validate_erased_fields_loop(
     requires erased_count <= erased_fields.length
     requires erased_index <= erased_count
     requires zero_count <= zero_initialized_arguments.length
-    terminates by erased_count - erased_index {
-    match erased_index < erased_count {
+    terminates by erased_count - erased_index
+{
+    let outcome: u8 = match erased_index < erased_count {
         false -> INIT_STATUS_OK,
         true -> {
             let field: ErasedFieldEntry = erased_fields[erased_index];
@@ -920,7 +966,8 @@ machine validate_erased_fields_loop(
                 false -> validate_erased_fields_loop(erased_fields, erased_count, erased_index + 1u64, zero_initialized_arguments, zero_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine root_overlaps_any_place_loop(
@@ -932,15 +979,17 @@ machine root_overlaps_any_place_loop(
 ) -> bool8
     requires other_count <= other_places.length
     requires other_index <= other_count
-    terminates by other_count - other_index {
-    match other_index < other_count {
+    terminates by other_count - other_index
+{
+    let outcome: bool8 = match other_index < other_count {
         false -> false,
         true ->
             match places_overlap_without_cloning(segments, root_place, other_places[other_index]) {
                 true -> true,
                 false -> root_overlaps_any_place_loop(segments, root_place, other_places, other_count, other_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine root_overlaps_prior_initializer_loop(
@@ -955,8 +1004,9 @@ machine root_overlaps_prior_initializer_loop(
     requires argument_count <= argument_places.length
     requires stop_index <= initializers.length
     requires prior_index <= stop_index
-    terminates by stop_index - prior_index {
-    match prior_index < stop_index {
+    terminates by stop_index - prior_index
+{
+    let outcome: bool8 = match prior_index < stop_index {
         false -> false,
         true -> {
             let prior: InitializerEntry = initializers[prior_index];
@@ -978,7 +1028,8 @@ machine root_overlaps_prior_initializer_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine places_all_in_bounds_loop(
@@ -988,15 +1039,17 @@ machine places_all_in_bounds_loop(
     count: u64
 ) -> bool8
     requires count <= places.length && index <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match place_in_bounds(segments, places[index]) {
                 false -> false,
                 true -> places_all_in_bounds_loop(segments, places, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine place_chain_overlaps_loop(
@@ -1009,8 +1062,9 @@ machine place_chain_overlaps_loop(
     fuel: u64
 ) -> bool8
     requires limit_count <= places.length && limit_count <= PLACE_BUCKET_LIMIT && next_links.length >= PLACE_BUCKET_LIMIT
-    terminates by fuel {
-    match fuel == 0u64 || encoded == 0u64 {
+    terminates by fuel
+{
+    let outcome: bool8 = match fuel == 0u64 || encoded == 0u64 {
         true -> false,
         false -> {
             let prev_idx: u64 = encoded - 1u64;
@@ -1023,7 +1077,8 @@ machine place_chain_overlaps_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_chain_overlaps_loop(
@@ -1041,8 +1096,9 @@ machine init_chain_overlaps_loop(
         && limit_index <= initializers.length
         && limit_index <= PLACE_BUCKET_LIMIT
         && next_links.length >= PLACE_BUCKET_LIMIT
-    terminates by fuel {
-    match fuel == 0u64 || encoded == 0u64 {
+    terminates by fuel
+{
+    let outcome: bool8 = match fuel == 0u64 || encoded == 0u64 {
         true -> false,
         false -> {
             let prev_idx: u64 = encoded - 1u64;
@@ -1072,7 +1128,8 @@ machine init_chain_overlaps_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_other_place_buckets_loop(
@@ -1091,7 +1148,8 @@ machine fill_other_place_buckets_loop(
     requires id_head.length >= PLACE_BUCKET_SLOTS && id_next.length >= PLACE_BUCKET_LIMIT
     requires root_head.length >= PLACE_BUCKET_SLOTS && root_next.length >= PLACE_BUCKET_LIMIT
     requires empty_head.length >= PLACE_BUCKET_SLOTS && empty_next.length >= PLACE_BUCKET_LIMIT
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -1113,7 +1171,7 @@ machine fill_other_place_buckets_loop(
             };
             fill_other_place_buckets_loop(segments, places, count, index + 1u64, id_head, id_next, root_head, root_next, empty_head, empty_next)
         }
-    }
+    };
 }
 
 machine validate_initializers_indexed_loop(
@@ -1147,8 +1205,9 @@ machine validate_initializers_indexed_loop(
     requires other_id_head.length >= PLACE_BUCKET_SLOTS && other_id_next.length >= PLACE_BUCKET_LIMIT
     requires other_root_head.length >= PLACE_BUCKET_SLOTS && other_root_next.length >= PLACE_BUCKET_LIMIT
     requires other_empty_head.length >= PLACE_BUCKET_SLOTS && other_empty_next.length >= PLACE_BUCKET_LIMIT
-    terminates by initializer_count - index {
-    match index == initializer_count {
+    terminates by initializer_count - index
+{
+    let outcome: u8 = match index == initializer_count {
         true -> INIT_STATUS_OK,
         false -> {
             let entry: InitializerEntry = initializers[index];
@@ -1279,7 +1338,8 @@ machine validate_initializers_indexed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_initializers_dispatch(
@@ -1293,13 +1353,15 @@ machine validate_initializers_dispatch(
 ) -> u8
     requires argument_count <= argument_places.length
     requires initializer_count <= initializers.length
-    requires other_input_count <= other_input_places.length {
-    match initializer_count > PLACE_BUCKET_THRESHOLD && initializer_count <= PLACE_BUCKET_LIMIT && other_input_count <= PLACE_BUCKET_LIMIT && places_all_in_bounds_loop(
+    requires other_input_count <= other_input_places.length
+{
+    let outcome: u8 = match initializer_count > PLACE_BUCKET_THRESHOLD && initializer_count <= PLACE_BUCKET_LIMIT && other_input_count <= PLACE_BUCKET_LIMIT
+            && places_all_in_bounds_loop(segments, argument_places, 0u64, argument_count) && places_all_in_bounds_loop(
             segments,
-            argument_places,
+            other_input_places,
             0u64,
-            argument_count
-        ) && places_all_in_bounds_loop(segments, other_input_places, 0u64, other_input_count) {
+            other_input_count
+        ) {
         true -> {
             mutable init_id_head: [u16; PLACE_BUCKET_SLOTS];
             mutable init_id_next: [u16; PLACE_BUCKET_LIMIT];
@@ -1354,7 +1416,8 @@ machine validate_initializers_dispatch(
         },
         false ->
             validate_initializers_loop(segments, argument_places, argument_count, initializers, initializer_count, 0u64, other_input_places, other_input_count)
-    }
+    };
+    outcome
 }
 
 machine validate_initializers_loop(
@@ -1371,8 +1434,9 @@ machine validate_initializers_loop(
     requires initializer_count <= initializers.length
     requires initializer_index <= initializer_count
     requires other_input_count <= other_input_places.length
-    terminates by initializer_count - initializer_index {
-    match initializer_index < initializer_count {
+    terminates by initializer_count - initializer_index
+{
+    let outcome: u8 = match initializer_index < initializer_count {
         false -> INIT_STATUS_OK,
         true -> {
             let entry: InitializerEntry = initializers[initializer_index];
@@ -1402,7 +1466,8 @@ machine validate_initializers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_input_initialization(
@@ -1422,9 +1487,10 @@ public machine validate_structural_input_initialization(
     requires zero_count <= zero_initialized_arguments.length
     requires erased_count <= erased_fields.length
     requires initializer_count <= initializers.length
-    requires other_input_count <= other_input_places.length {
+    requires other_input_count <= other_input_places.length
+{
     let erased_status: u8 = validate_erased_fields_dispatch(erased_fields, erased_count, zero_initialized_arguments, zero_count);
-    match erased_status == INIT_STATUS_OK {
+    transition erased_status == INIT_STATUS_OK {
         false -> erased_status,
         true ->
             validate_initializers_dispatch(segments, argument_places, argument_count, initializers, initializer_count, other_input_places, other_input_count)
@@ -1455,7 +1521,8 @@ public machine validate_structural_input_initialization_checked(
     requires zero_count <= zero_initialized_arguments.length
     requires erased_count <= erased_fields.length
     requires initializer_count <= initializers.length
-    requires other_input_count <= other_input_places.length {
+    requires other_input_count <= other_input_places.length
+{
     let idx_res: InputIndexValidationResult = validate_structural_input_indices(
         argument_count,
         scalar_fields,
@@ -1463,7 +1530,7 @@ public machine validate_structural_input_initialization_checked(
         primitive_value_arguments,
         byte_array_arguments
     );
-    match idx_res.status != INIT_STATUS_OK {
+    let outcome: InputIndexValidationResult = match idx_res.status != INIT_STATUS_OK {
         true -> idx_res,
         false -> {
             let init_status: u8 = validate_structural_input_initialization(
@@ -1481,7 +1548,8 @@ public machine validate_structural_input_initialization_checked(
             );
             InputIndexValidationResult { status: init_status, argument_index: 0u64, field_id: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass contents leaf partitioning (mirrors `contents.rs`).
@@ -1505,7 +1573,8 @@ public machine visible_contents_paths_ordered(
     leaf_kinds: @[u8],
     path_keys: @[u64]
 ) -> bool8
-    requires leaf_kinds.length == path_keys.length {
+    requires leaf_kinds.length == path_keys.length
+{
     // Zero is the lower bound for every path key, including the root.
     visible_contents_paths_ordered_loop(leaf_kinds, path_keys, 0u64, 0u64)
 }
@@ -1518,8 +1587,9 @@ machine visible_contents_paths_ordered_loop(
 ) -> bool8
     requires leaf_kinds.length == path_keys.length
     requires index <= leaf_kinds.length
-    terminates by leaf_kinds.length - index {
-    match index < leaf_kinds.length {
+    terminates by leaf_kinds.length - index
+{
+    let outcome: bool8 = match index < leaf_kinds.length {
         false -> true,
         true ->
             match is_visible_contents_leaf(leaf_kinds[index]) {
@@ -1530,7 +1600,8 @@ machine visible_contents_paths_ordered_loop(
                         true -> visible_contents_paths_ordered_loop(leaf_kinds, path_keys, index + 1u64, path_keys[index])
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validated first path indices are nondecreasing. A missing index leaves
@@ -1541,8 +1612,9 @@ public machine sequence_element_end(
     element: u64
 ) -> u64
     requires start <= indices.length
-    ensures result >= start && result <= indices.length {
-    match start < indices.length && indices[start] == element {
+    ensures result >= start && result <= indices.length
+{
+    let outcome: u64 = match start < indices.length && indices[start] == element {
         false -> start,
         true -> {
             let next: u64 = start + 1u64;
@@ -1557,7 +1629,8 @@ public machine sequence_element_end(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_sequence_element(
@@ -1569,8 +1642,9 @@ machine partition_sequence_element(
     requires low <= indices.length
     requires span <= indices.length - low
     ensures result >= low && result <= indices.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let half: u64 = span / 2u64;
@@ -1586,7 +1660,8 @@ machine partition_sequence_element(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each byte array prefix covers a contiguous, inclusive range of canonical
@@ -1609,8 +1684,9 @@ public machine lookup_byte_array_prefix(
     requires cursor <= ranges.length
     ensures result.cursor <= ranges.length
     ensures result.cursor >= cursor
-    terminates by ranges.length - cursor {
-    match cursor < ranges.length {
+    terminates by ranges.length - cursor
+{
+    let outcome: ByteArrayPrefixMatch = match cursor < ranges.length {
         false -> ByteArrayPrefixMatch { cursor: cursor, contained: false },
         true -> {
             let current: ByteArrayPathRange = ranges[cursor];
@@ -1619,7 +1695,8 @@ public machine lookup_byte_array_prefix(
                 false -> ByteArrayPrefixMatch { cursor: cursor, contained: scalar_key >= current.first_key }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_contents_leaves_single_pass_loop(
@@ -1636,8 +1713,9 @@ machine partition_contents_leaves_single_pass_loop(
     requires visible_leaf_count <= leaf_index
     requires byte_array_count <= leaf_index
     requires deferred_array_count <= leaf_index
-    terminates by leaf_count - leaf_index {
-    match leaf_index < leaf_count {
+    terminates by leaf_count - leaf_index
+{
+    let outcome: LeafPartitionSummary = match leaf_index < leaf_count {
         false ->
             LeafPartitionSummary {
                 visible_leaf_count: visible_leaf_count,
@@ -1673,13 +1751,15 @@ machine partition_contents_leaves_single_pass_loop(
                 has_opaque_or_byte_field || is_opaque_or_byte
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_contents_leaves_single_pass(
     leaf_kinds: @[u8],
     leaf_count: u64
 ) -> LeafPartitionSummary
-    requires leaf_count <= leaf_kinds.length {
+    requires leaf_count <= leaf_kinds.length
+{
     partition_contents_leaves_single_pass_loop(leaf_kinds, leaf_count, 0u64, 0u64, 0u64, 0u64, false)
 }

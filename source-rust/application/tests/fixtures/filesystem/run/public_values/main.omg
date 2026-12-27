@@ -33,40 +33,40 @@ terminates?
     transition opened { |filesystem|::OpenResult::Ok { file } -> blocks? write(file), _ -> bad() }
     machine write(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let written: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(file, "ABC");
-        transition count(written, 3) { true -> blocks? positioned(file), false -> bad() }
+        match count(written, 3) { true -> blocks? positioned(file), false -> bad() };
     }
     machine positioned(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let written: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write_at(file, "xy", 1);
-        transition count(written, 2) { true -> blocks? read_positioned(file), false -> bad() }
+        match count(written, 2) { true -> blocks? read_positioned(file), false -> bad() };
     }
     machine read_positioned(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         mutable bytes: [u8; 5] = [91, 7, 8, 9, 92];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_at(file, @mutable bytes[1..4], 3, 0);
-        transition count(read, 3) && bytes[0] == 91 && bytes[1] == 65
+        match count(read, 3) && bytes[0] == 91 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 92 {
             true -> blocks? invalid_read(file, @mutable bytes),
             false -> bad()
-        }
+        };
     }
     machine invalid_read(file: |filesystem|::File, bytes: @mutable [u8; 5]) blocks? crashes? Trap terminates? {
         let refused: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_at(file, @mutable bytes[1..4], 4, 0);
-        transition invalid(refused) && bytes[0] == 91 && bytes[1] == 65
+        match invalid(refused) && bytes[0] == 91 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 92 {
             true -> blocks? invalid_offset(file),
             false -> bad()
-        }
+        };
     }
     machine invalid_offset(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let refused: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write_at(file, "!", -1);
-        transition invalid(refused) { true -> blocks? stamp(file), false -> bad() }
+        match invalid(refused) { true -> blocks? stamp(file), false -> bad() };
     }
     machine stamp(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let stamped: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_times(file, 1700000000, 1700000000);
-        transition ok(stamped) { true -> blocks? close(file), false -> bad() }
+        match ok(stamped) { true -> blocks? close(file), false -> bad() };
     }
     machine close(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
-        transition ok(closed) { true -> blocks? reopen(), false -> bad() }
+        match ok(closed) { true -> blocks? reopen(), false -> bad() };
     }
     machine reopen() blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("portable_source.tmp" as + |paths|::Path);
@@ -75,18 +75,18 @@ terminates?
     machine read(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         mutable bytes: [u8; 5] = [93, 7, 8, 9, 94];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable bytes[1..4], 3);
-        transition count(read, 3) && bytes[0] == 93 && bytes[1] == 65
+        match count(read, 3) && bytes[0] == 93 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 94 {
             true -> blocks? invalid_plain_read(file, @mutable bytes),
             false -> bad()
-        }
+        };
     }
     machine invalid_plain_read(file: |filesystem|::File, bytes: @mutable [u8; 5]) blocks? crashes? Trap terminates? {
         let refused: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable bytes[1..4], 4);
-        transition invalid(refused) && bytes[0] == 93 && bytes[4] == 94 {
+        match invalid(refused) && bytes[0] == 93 && bytes[4] == 94 {
             true -> blocks? metadata(file),
             false -> bad()
-        }
+        };
     }
     machine metadata(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let result: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata(file);
@@ -94,27 +94,27 @@ terminates?
     }
     machine inspected(file: |filesystem|::File, length: i64, modified: i64) blocks? crashes? Trap terminates? {
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
-        transition ok(closed) && length == 3 && modified >= 1699999998 && modified <= 1700000002 {
+        match ok(closed) && length == 3 && modified >= 1699999998 && modified <= 1700000002 {
             true -> blocks? copy(),
             false -> bad()
-        }
+        };
     }
     machine copy() blocks? crashes? Trap terminates? {
         mutable bytes: [u8; 5] = [95, 7, 8, 9, 96];
         let copied: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::copy("portable_source.tmp" as + |paths|::Path, "portable_copy.tmp" as + |paths|::Path, @mutable bytes[1..4], 3);
-        transition count(copied, 3) && bytes[0] == 95 && bytes[1] == 65
+        match count(copied, 3) && bytes[0] == 95 && bytes[1] == 65
             && bytes[2] == 120 && bytes[3] == 121 && bytes[4] == 96 {
             true -> blocks? copy_readback(),
             false -> bad()
-        }
+        };
     }
     machine copy_readback() blocks? crashes? Trap terminates? {
         mutable bytes: [u8; 3];
         let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("portable_copy.tmp" as + |paths|::Path, @mutable bytes[..], 3);
-        transition count(read, 3) && bytes[0] == 65 && bytes[1] == 120 && bytes[2] == 121 {
+        match count(read, 3) && bytes[0] == 65 && bytes[1] == 120 && bytes[2] == 121 {
             true -> blocks? cleanup(),
             false -> bad()
-        }
+        };
     }
     machine cleanup() blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_source.tmp" as + |paths|::Path);
@@ -126,13 +126,13 @@ terminates?
     machine remove_copies() blocks? crashes? Trap terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_copy.tmp" as + |paths|::Path);
         let removed_source: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_source.tmp" as + |paths|::Path);
-        transition ok(removed) && ok(removed_source) { true -> blocks? names(), false -> bad() }
+        match ok(removed) && ok(removed_source) { true -> blocks? names(), false -> bad() };
     }
     // A private directory with one child needs no enumeration-order promise.
     // Its 255-byte name exercises the widened result and leaves its tail zero.
     machine names() blocks? crashes? Trap terminates? {
         let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir("portable_names.tmp" as + |paths|::Path);
-        transition ok(made) { true -> blocks? name_file(), false -> bad() }
+        match ok(made) { true -> blocks? name_file(), false -> bad() };
     }
     machine name_file() blocks? crashes? Trap terminates? {
         let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::create_new("portable_names.tmp/ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ" as + |paths|::Path);
@@ -140,7 +140,7 @@ terminates?
     }
     machine name_close(file: |filesystem|::File) blocks? crashes? Trap terminates? {
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
-        transition ok(closed) { true -> blocks? name_entry(), false -> bad() }
+        match ok(closed) { true -> blocks? name_entry(), false -> bad() };
     }
     machine name_entry() blocks? crashes? Trap terminates? {
         let selected: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_nth("portable_names.tmp" as + |paths|::Path, 0);
@@ -175,7 +175,7 @@ terminates?
     }
     machine close_unread(directory: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move directory);
-        transition ok(closed) { true -> blocks? streams(), false -> bad() }
+        match ok(closed) { true -> blocks? streams(), false -> bad() };
     }
     machine streams() blocks? crashes? Trap terminates? {
         let first: |filesystem|::OpenDirResult = blocks? |filesystem|::Filesystem::open_dir("portable_names.tmp" as + |paths|::Path);
@@ -200,7 +200,7 @@ terminates?
         let end: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable left);
         let again: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable left);
         let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close_dir(move left);
-        transition named(a) && named(b) && ended(end) && ended(again) && ok(early) && ok(closed) { true -> blocks? name_cleanup(), false -> bad() }
+        match named(a) && named(b) && ended(end) && ended(again) && ok(early) && ok(closed) { true -> blocks? name_cleanup(), false -> bad() };
     }
     machine named(result: |filesystem|::DirEntryResult) -> bool8 {
         transition result { |filesystem|::DirEntryResult::Ok { entry } -> (entry.name_len == 255 && entry.is_file), _ -> false }
@@ -211,7 +211,7 @@ terminates?
     machine name_cleanup() blocks? crashes? Trap terminates? {
         let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove("portable_names.tmp/ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ" as + |paths|::Path);
         let directory: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir("portable_names.tmp" as + |paths|::Path);
-        transition ok(removed) && ok(directory) { true -> done(), false -> bad() }
+        match ok(removed) && ok(directory) { true -> done(), false -> bad() };
     }
     machine close_dir_bad(directory: |filesystem|::ReadDir) blocks? crashes? Trap terminates? {
         _ = blocks? |filesystem|::Filesystem::close_dir(move directory);

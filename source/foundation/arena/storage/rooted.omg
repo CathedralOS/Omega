@@ -49,7 +49,7 @@ public machine record_address_default(
 public machine association_page_count(
     length: u64
 ) -> u64 {
-    match length == 0u64 {
+    transition length == 0u64 {
         true -> 0u64,
         false -> ((length - 1u64) >> 7u64) + 1u64
     }
@@ -72,13 +72,14 @@ public machine association_handle(
     handle: |h|::Handle
 ) -> |h|::Handle {
     let raw_idx: u64 = handle.arena_index as u64;
-    match raw_idx > 0u64 {
+    let outcome: |h|::Handle = match raw_idx > 0u64 {
         false -> |h|::handle_invalid(),
         true -> {
             let local_slot: u64 = ((raw_idx - 1u64) & 127u64) + 1u64;
             |h|::handle_from_parts(local_slot as u32, handle.generation)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RootedArena::extend_shared` page-fill decomposition for appending `count`
@@ -114,7 +115,7 @@ public machine share_address_slot(
     addresses: @mutable [RecordAddress],
     slot: u64
 ) -> ShareAddressResult {
-    match slot < addresses.length {
+    let outcome: ShareAddressResult = match slot < addresses.length {
         false -> ShareAddressResult {
                 ok: false,
                 detached: false,
@@ -131,7 +132,8 @@ public machine share_address_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_span_slots_loop(
@@ -143,14 +145,29 @@ machine validate_span_slots_loop(
 ) -> bool8
     requires slot_index <= end && end <= generations.length
     requires end <= occupied.length
-    terminates by end - slot_index {
-    match slot_index < end {
+    terminates by end - slot_index
+{
+    transition slot_index < end {
         false -> true,
-        true ->
-            match occupied[slot_index] && generations[slot_index] == target_gen {
-                true -> validate_span_slots_loop(generations, occupied, target_gen, slot_index + 1u64, end),
-                false -> false
-            }
+        true -> validate_span_slots_loop_advance(generations, occupied, target_gen, slot_index, end)
+    }
+
+    machine validate_span_slots_loop_advance(
+        generations: @[u32],
+        occupied: @[bool8],
+        target_gen: u32,
+        slot_index: u64,
+        end: u64
+    ) -> bool8
+        requires slot_index <= end && end <= generations.length
+        requires end <= occupied.length
+        terminates by end - slot_index
+        requires slot_index < end
+    {
+        transition occupied[slot_index] && generations[slot_index] == target_gen {
+            true -> validate_span_slots_loop(generations, occupied, target_gen, slot_index + 1u64, end),
+            false -> false
+        }
     }
 }
 
@@ -164,7 +181,7 @@ public machine validate_rooted_span(
     occupied: @[bool8],
     span: |h|::HandleSpan
 ) -> bool8 {
-    match span.count == 0u32 {
+    let outcome: bool8 = match span.count == 0u32 {
         true -> true,
         false -> {
             let raw_start: u64 = span.start.arena_index as u64;
@@ -198,7 +215,8 @@ public machine validate_rooted_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RootRows::slice`.
@@ -207,7 +225,7 @@ public machine rows_slice(
     rel_start: u64,
     rel_end: u64
 ) -> RootRowsRange {
-    match rel_start <= rel_end {
+    let outcome: RootRowsRange = match rel_start <= rel_end {
         false -> RootRowsRange { start_slot: 0u64, len: 0u64 },
         true ->
             match rel_end <= rows.len {
@@ -225,14 +243,15 @@ public machine rows_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RootRows::split_last`.
 public machine rows_split_last(
     rows: RootRowsRange
 ) -> SplitLastResult {
-    match rows.len > 0u64 {
+    let outcome: SplitLastResult = match rows.len > 0u64 {
         false -> SplitLastResult {
                 some: false,
                 last_slot: 0u64,
@@ -254,7 +273,8 @@ public machine rows_split_last(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine batches_prefix_covers_loop(
@@ -266,14 +286,29 @@ machine batches_prefix_covers_loop(
     requires batch_index <= shorter_len
     requires shorter_len <= longer.length
     requires shorter_len <= shorter.length
-    terminates by shorter_len - batch_index {
-    match batch_index < shorter_len {
+    terminates by shorter_len - batch_index
+{
+    transition batch_index < shorter_len {
         false -> true,
-        true ->
-            match longer[batch_index] == shorter[batch_index] {
-                true -> batches_prefix_covers_loop(longer, shorter, shorter_len, batch_index + 1u64),
-                false -> false
-            }
+        true -> batches_prefix_covers_loop_advance(longer, shorter, shorter_len, batch_index)
+    }
+
+    machine batches_prefix_covers_loop_advance(
+        longer: @[u64],
+        shorter: @[u64],
+        shorter_len: u64,
+        batch_index: u64
+    ) -> bool8
+        requires batch_index <= shorter_len
+        requires shorter_len <= longer.length
+        requires shorter_len <= shorter.length
+        terminates by shorter_len - batch_index
+        requires batch_index < shorter_len
+    {
+        transition longer[batch_index] == shorter[batch_index] {
+            true -> batches_prefix_covers_loop(longer, shorter, shorter_len, batch_index + 1u64),
+            false -> false
+        }
     }
 }
 
@@ -285,7 +320,7 @@ public machine batches_share_prefix_symmetric(
     right_batch_ids: @[u64],
     right_batch_count: u64
 ) -> bool8 {
-    match left_batch_count <= left_batch_ids.length {
+    let outcome: bool8 = match left_batch_count <= left_batch_ids.length {
         false -> false,
         true ->
             match right_batch_count <= right_batch_ids.length {
@@ -296,7 +331,8 @@ public machine batches_share_prefix_symmetric(
                         false -> batches_prefix_covers_loop(left_batch_ids, right_batch_ids, right_batch_count, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_range_slots_loop(
@@ -309,21 +345,36 @@ machine compare_range_slots_loop(
     requires slot_index <= page_end
     requires page_end <= left_values.length
     requires page_end <= right_values.length
-    terminates by page_end - slot_index {
-    match slot_index < page_end {
+    terminates by page_end - slot_index
+{
+    transition slot_index < page_end {
         false -> true,
-        true -> {
-            let current_comparisons: u64 = $comparisons;
-            match current_comparisons < 0xFFFF_FFFF_FFFF_FFFFu64 {
-                true -> {
-                    $comparisons = current_comparisons + 1u64;
-                },
-                false -> {}
-            };
-            match left_values[slot_index] == right_values[slot_index] {
-                true -> compare_range_slots_loop(left_values, right_values, slot_index + 1u64, page_end, comparisons),
-                false -> false
-            }
+        true -> compare_range_slots_loop_advance(left_values, right_values, slot_index, page_end, comparisons)
+    }
+
+    machine compare_range_slots_loop_advance(
+        left_values: @[u64],
+        right_values: @[u64],
+        slot_index: u64,
+        page_end: u64,
+        comparisons: @mutable u64
+    ) -> bool8
+        requires slot_index <= page_end
+        requires page_end <= left_values.length
+        requires page_end <= right_values.length
+        terminates by page_end - slot_index
+        requires slot_index < page_end
+    {
+        let current_comparisons: u64 = $comparisons;
+        match current_comparisons < 0xFFFF_FFFF_FFFF_FFFFu64 {
+            true -> {
+                $comparisons = current_comparisons + 1u64;
+            },
+            false -> {}
+        };
+        transition left_values[slot_index] == right_values[slot_index] {
+            true -> compare_range_slots_loop(left_values, right_values, slot_index + 1u64, page_end, comparisons),
+            false -> false
         }
     }
 }
@@ -340,37 +391,118 @@ machine starts_with_shared_pages_loop(
     requires slot_index <= end
     requires end <= left_values.length
     requires end <= right_values.length
-    terminates by end - slot_index {
-    match slot_index < end {
+    terminates by end - slot_index
+{
+    transition slot_index < end {
         false -> true,
-        true -> {
-            let page_index: u64 = slot_index >> 7u64;
-            let page_offset: u64 = slot_index & 127u64;
-            let remaining_in_page: u64 = ASSOCIATIONS_PER_PAGE - page_offset;
-            let remaining_total: u64 = end - slot_index;
-            let next_slot: u64 = match remaining_in_page < remaining_total {
-                true -> slot_index + remaining_in_page,
-                false -> end
-            };
-            let shared_page: bool8 = match page_index < left_page_ids.length {
-                true ->
-                    match page_index < right_page_ids.length {
-                        true -> left_page_ids[page_index] != 0u64 && left_page_ids[page_index] == right_page_ids[page_index],
-                        false -> false
-                    },
-                false -> false
-            };
-            transition next_slot <= end && end - next_slot < end - slot_index {
-                false -> false,
-                true ->
-                    match shared_page {
-                        true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
-                        false ->
-                            match compare_range_slots_loop(left_values, right_values, slot_index, next_slot, comparisons) {
-                                true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
-                                false -> false
-                            }
-                    }
+        true -> starts_with_shared_pages_loop_advance(left_page_ids, right_page_ids, left_values, right_values, slot_index, end, comparisons)
+    }
+
+    machine starts_with_shared_pages_loop_advance(
+        left_page_ids: @[u64],
+        right_page_ids: @[u64],
+        left_values: @[u64],
+        right_values: @[u64],
+        slot_index: u64,
+        end: u64,
+        comparisons: @mutable u64
+    ) -> bool8
+        requires slot_index <= end
+        requires end <= left_values.length
+        requires end <= right_values.length
+        terminates by end - slot_index
+        requires slot_index < end
+    {
+        let page_index: u64 = slot_index >> 7u64;
+        let page_offset: u64 = slot_index & 127u64;
+        let remaining_in_page: u64 = ASSOCIATIONS_PER_PAGE - page_offset;
+        let remaining_total: u64 = end - slot_index;
+        let next_slot: u64 = match remaining_in_page < remaining_total {
+            true -> slot_index + remaining_in_page,
+            false -> end
+        };
+        let shared_page: bool8 = match page_index < left_page_ids.length {
+            true ->
+                match page_index < right_page_ids.length {
+                    true -> left_page_ids[page_index] != 0u64 && left_page_ids[page_index] == right_page_ids[page_index],
+                    false -> false
+                },
+            false -> false
+        };
+        transition slot_index < next_slot && next_slot <= end && end - next_slot < end - slot_index {
+            false -> false,
+            true ->
+                starts_with_shared_pages_loop_step_2(
+                    left_page_ids,
+                    right_page_ids,
+                    left_values,
+                    right_values,
+                    slot_index,
+                    end,
+                    comparisons,
+                    shared_page,
+                    next_slot
+                )
+        }
+
+        machine starts_with_shared_pages_loop_step_2(
+            left_page_ids: @[u64],
+            right_page_ids: @[u64],
+            left_values: @[u64],
+            right_values: @[u64],
+            slot_index: u64,
+            end: u64,
+            comparisons: @mutable u64,
+            shared_page: bool8,
+            next_slot: u64
+        ) -> bool8
+            requires slot_index <= end
+            requires end <= left_values.length
+            requires end <= right_values.length
+            terminates by end - slot_index
+            requires slot_index < end
+            requires slot_index < next_slot && next_slot <= end && end - next_slot < end - slot_index
+        {
+            transition shared_page {
+                true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
+                false ->
+                    starts_with_shared_pages_loop_step_3(
+                        left_page_ids,
+                        right_page_ids,
+                        left_values,
+                        right_values,
+                        slot_index,
+                        end,
+                        comparisons,
+                        shared_page,
+                        next_slot
+                    )
+            }
+
+            machine starts_with_shared_pages_loop_step_3(
+                left_page_ids: @[u64],
+                right_page_ids: @[u64],
+                left_values: @[u64],
+                right_values: @[u64],
+                slot_index: u64,
+                end: u64,
+                comparisons: @mutable u64,
+                shared_page: bool8,
+                next_slot: u64
+            ) -> bool8
+                requires slot_index <= end
+                requires end <= left_values.length
+                requires end <= right_values.length
+                terminates by end - slot_index
+                requires slot_index < end
+                requires slot_index < next_slot && next_slot <= end && end - next_slot < end - slot_index
+                requires !(shared_page)
+            {
+                let selected_branch: bool8 = compare_range_slots_loop(left_values, right_values, slot_index, next_slot, comparisons);
+                transition selected_branch {
+                    true -> starts_with_shared_pages_loop(left_page_ids, right_page_ids, left_values, right_values, next_slot, end, comparisons),
+                    false -> false
+                }
             }
         }
     }
@@ -381,7 +513,7 @@ public machine rows_iter_nth(
     rows: RootRowsRange,
     skip_count: u64
 ) -> IterStepResult {
-    match skip_count < rows.len {
+    let outcome: IterStepResult = match skip_count < rows.len {
         false -> IterStepResult {
                 some: false,
                 slot: 0u64,
@@ -408,7 +540,8 @@ public machine rows_iter_nth(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RootRowsIter::nth_back`: O(1) skip of `n` rows from the back.
@@ -416,7 +549,7 @@ public machine rows_iter_nth_back(
     rows: RootRowsRange,
     skip_count: u64
 ) -> IterStepResult {
-    match skip_count < rows.len {
+    let outcome: IterStepResult = match skip_count < rows.len {
         false -> IterStepResult {
                 some: false,
                 slot: 0u64,
@@ -437,7 +570,8 @@ public machine rows_iter_nth_back(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RootRows::eq_shared`.
@@ -454,7 +588,7 @@ public machine rows_eq_shared(
     right_values: @[u64],
     comparisons: @mutable u64
 ) -> bool8 {
-    match left_range.len == right_range.len {
+    transition left_range.len == right_range.len {
         false -> false,
         true ->
             rows_starts_with_shared(
@@ -487,7 +621,7 @@ public machine rows_starts_with_shared(
     right_values: @[u64],
     comparisons: @mutable u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         right_range.len > left_range.len -> false,
         right_range.len == 0u64 -> true,
         left_range.start_slot > left_values.length || right_range.len > left_values.length - left_range.start_slot -> false,
@@ -507,5 +641,6 @@ public machine rows_starts_with_shared(
                 false -> compare_range_slots_loop(left_values, right_values, left_range.start_slot, end, comparisons)
             }
         }
-    }
+    };
+    outcome
 }

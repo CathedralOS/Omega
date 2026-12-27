@@ -10,15 +10,17 @@ public trait MachOStorageTests {
 public data StorageTest = machine() crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +30,8 @@ machine check(
 
 public machine test_large_text_and_signature_geometry()
     satisfies MachOStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |plan|::MachOPlanInputs = |plan|::MachOPlanInputs {
         text_len: 268435457u64,
         isa: |isa|::MACHO_ISA_X86_64,

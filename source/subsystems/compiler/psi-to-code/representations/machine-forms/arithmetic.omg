@@ -97,10 +97,10 @@ public machine is_wide_fixed_integer(
 public machine saturating_carrier_from_integer(
     desc: ClosedIntegerDesc
 ) -> OptSaturatingCarrier {
-    transition desc.carrier != CARRIER_FIXED {
+    let outcome: OptSaturatingCarrier = match desc.carrier != CARRIER_FIXED {
         true -> OptSaturatingCarrier { some: false, carrier: 0u8 },
         _ -> {
-            transition desc.sign == SIGN_SIGNED {
+            match desc.sign == SIGN_SIGNED {
                 true ->
                     match desc.bits {
                         8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_I8 },
@@ -110,7 +110,7 @@ public machine saturating_carrier_from_integer(
                         _ -> OptSaturatingCarrier { some: false, carrier: 0u8 }
                     },
                 _ -> {
-                    transition desc.sign == SIGN_UNSIGNED {
+                    match desc.sign == SIGN_UNSIGNED {
                         true ->
                             match desc.bits {
                                 8u16 -> OptSaturatingCarrier { some: true, carrier: SAT_U8 },
@@ -124,7 +124,8 @@ public machine saturating_carrier_from_integer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_carrier_is_signed(
@@ -136,16 +137,17 @@ public machine saturating_carrier_is_signed(
 public machine saturating_carrier_sign(
     carrier: u8
 ) -> u8 {
-    match saturating_carrier_is_signed(carrier) {
+    let outcome: u8 = match saturating_carrier_is_signed(carrier) {
         true -> SIGN_SIGNED,
         _ -> SIGN_UNSIGNED
-    }
+    };
+    outcome
 }
 
 public machine saturating_carrier_bits(
     carrier: u8
 ) -> u16 {
-    match carrier {
+    transition carrier {
         0u8 -> 8u16,
         4u8 -> 8u16,
         1u8 -> 16u16,
@@ -166,7 +168,7 @@ public machine saturating_carrier_is_narrow(
 public machine saturating_carrier_minimum_bits(
     carrier: u8
 ) -> u64 {
-    match carrier {
+    transition carrier {
         0u8 -> 18446744073709551488u64, // i8::MIN as i64 as u64 (-128)
         1u8 -> 18446744073709518848u64, // i16::MIN as i64 as u64 (-32768)
         2u8 -> 18446744071562067968u64, // i32::MIN as i64 as u64 (-2147483648)
@@ -179,7 +181,7 @@ public machine saturating_carrier_minimum_bits(
 public machine saturating_carrier_maximum_bits(
     carrier: u8
 ) -> u64 {
-    match carrier {
+    transition carrier {
         0u8 -> 127u64,
         1u8 -> 32767u64,
         2u8 -> 2147483647u64,
@@ -194,7 +196,8 @@ public machine saturating_carrier_maximum_bits(
 public machine trapping_form_ordinal(
     form: TrappingForm
 ) -> u8
-    requires form.operation < TRAP_OP_COUNT && form.carrier < SAT_CARRIER_COUNT {
+    requires form.operation < TRAP_OP_COUNT && form.carrier < SAT_CARRIER_COUNT
+{
     form.operation * SAT_CARRIER_COUNT + form.carrier
 }
 
@@ -219,7 +222,7 @@ public machine trapping_form_from_ordinal(
 public machine trapping_form_source_count(
     form: TrappingForm
 ) -> u64 {
-    match form.operation == TRAP_OP_CONVERT_SIGNED || form.operation == TRAP_OP_CONVERT_UNSIGNED {
+    transition form.operation == TRAP_OP_CONVERT_SIGNED || form.operation == TRAP_OP_CONVERT_UNSIGNED {
         true -> 1u64,
         _ -> 2u64
     }

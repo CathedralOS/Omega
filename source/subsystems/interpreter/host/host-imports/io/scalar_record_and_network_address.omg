@@ -78,7 +78,7 @@ public machine classify_c_word_scalar(
     bit_width: u16,
     is_address: bool8
 ) -> u8 {
-    match scalar_kind == SCALAR_KIND_INTEGER {
+    let outcome: u8 = match scalar_kind == SCALAR_KIND_INTEGER {
         true ->
             match has_known_width && bit_width == 64u16 && !is_address {
                 true -> WORD_CLASS_INTEGER,
@@ -89,7 +89,8 @@ public machine classify_c_word_scalar(
                 true -> WORD_CLASS_FLOAT,
                 false -> WORD_CLASS_INVALID
             }
-    }
+    };
+    outcome
 }
 
 public machine has_c_scalar_storage(
@@ -97,7 +98,7 @@ public machine has_c_scalar_storage(
     expected_byte_offset: u64,
     expected_scalar_tag: u32
 ) -> bool8 {
-    match storage_spec.storage_form == STORAGE_FORM_NONE {
+    let outcome: bool8 = match storage_spec.storage_form == STORAGE_FORM_NONE {
         true -> true,
         false ->
             match storage_spec.storage_form == STORAGE_FORM_SCALAR {
@@ -109,7 +110,8 @@ public machine has_c_scalar_storage(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_c_word_fields_loop(
@@ -117,8 +119,9 @@ machine validate_c_word_fields_loop(
     field_index: u64
 ) -> bool8
     requires field_index <= field_geometries.length
-    terminates by field_geometries.length - field_index {
-    match field_index < field_geometries.length {
+    terminates by field_geometries.length - field_index
+{
+    let outcome: bool8 = match field_index < field_geometries.length {
         true -> {
             let entry: NativeWordFieldGeometry = field_geometries[field_index];
             match field_index <= 8191u64 {
@@ -135,7 +138,8 @@ machine validate_c_word_fields_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_c_word_record_geometry(
@@ -143,14 +147,15 @@ public machine validate_c_word_record_geometry(
     record_byte_size: u64,
     record_alignment: u16
 ) -> bool8 {
-    match field_geometries.length <= 8191u64 && record_alignment == 8u16 {
+    let outcome: bool8 = match field_geometries.length <= 8191u64 && record_alignment == 8u16 {
         true ->
             match record_byte_size == field_geometries.length * 8u64 {
                 true -> validate_c_word_fields_loop(field_geometries, 0u64),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine validate_strtol_reference_output(
@@ -188,9 +193,11 @@ public machine mint_opaque_address_occurrence(
     host_number: u32
 ) -> MintOccurrenceResult
     requires active_length <= slots.length
-    ensures result.next_length <= slots.length {
+    ensures result.next_length <= slots.length
+{
     let valid_multiplicity: bool8 = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
-    match valid_multiplicity && active_length < slots.length && active_length < MAXIMUM_ADDRESS_OCCURRENCES && active_length < MAX_U64_VALUE {
+    let outcome: MintOccurrenceResult = match valid_multiplicity && active_length < slots.length && active_length < MAXIMUM_ADDRESS_OCCURRENCES
+            && active_length < MAX_U64_VALUE {
         true -> {
             let opaque_identity: u64 = MAX_U64_VALUE - active_length;
             slots[active_length] = AddressOccurrenceSlot {
@@ -206,13 +213,14 @@ public machine mint_opaque_address_occurrence(
             }
         },
         false -> MintOccurrenceResult { next_length: active_length, .. }
-    }
+    };
+    outcome
 }
 
 public machine decode_opaque_address_ordinal(
     opaque_identity: u64
 ) -> OrdinalDecodeResult {
-    match opaque_identity == 0u64 {
+    transition opaque_identity == 0u64 {
         true -> OrdinalDecodeResult { is_valid: false, ordinal: 0u64 },
         false -> OrdinalDecodeResult { is_valid: true, ordinal: MAX_U64_VALUE - opaque_identity }
     }
@@ -225,9 +233,10 @@ public machine resolve_opaque_address_occurrence(
     expected_application_commitment: u64,
     expected_multiplicity: u8
 ) -> AddressLookupResult
-    requires active_length <= slots.length {
+    requires active_length <= slots.length
+{
     let decoded: OrdinalDecodeResult = decode_opaque_address_ordinal(opaque_identity);
-    match decoded.is_valid && decoded.ordinal < active_length {
+    let outcome: AddressLookupResult = match decoded.is_valid && decoded.ordinal < active_length {
         true -> {
             let slot: AddressOccurrenceSlot = slots[decoded.ordinal];
             match slot.is_occupied && slot.application_commitment == expected_application_commitment && slot.multiplicity == expected_multiplicity {
@@ -244,5 +253,6 @@ public machine resolve_opaque_address_occurrence(
             }
         },
         false -> AddressLookupResult { succeeded: false, host_number: 0u32 }
-    }
+    };
+    outcome
 }

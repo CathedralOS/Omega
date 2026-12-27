@@ -5,7 +5,7 @@ machine bump(c: @mutable Counter) -> u64 {
     0u64
 }
 machine insert_bad(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool8 {
-    transition c.count < homes.length {
+    let outcome: bool8 = match c.count < homes.length {
         false -> false,
         true -> {
             let _x: u64 = bump(c);
@@ -13,10 +13,11 @@ machine insert_bad(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool
             homes[slot] = val;
             true
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable c: Counter = Counter { count: 0u64 };
     mutable homes: [u64; 2] = [0u64, 0u64];
-    match insert_bad(@mutable c, @mutable homes[..], 42u64) { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match insert_bad(@mutable c, @mutable homes[..], 42u64) { true -> 42u8, _ -> 1u8 }; outcome
 }

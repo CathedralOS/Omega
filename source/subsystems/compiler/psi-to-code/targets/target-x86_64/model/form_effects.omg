@@ -229,7 +229,7 @@ public data FormSummary [copy] {
 public machine x86_64_machine_register_encoding(
     register: |na|::MachineRegister
 ) -> OptU8 {
-    transition register.wire_class != |na|::REG_CLASS_X86_GPR {
+    let outcome: OptU8 = match register.wire_class != |na|::REG_CLASS_X86_GPR {
         true -> OptU8 { some: false, value: 0u8 },
         _ -> {
             match register.index {
@@ -250,7 +250,8 @@ public machine x86_64_machine_register_encoding(
                 _ -> OptU8 { some: false, value: 0u8 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Table-call eligibility (`table_call.rs`) ---
@@ -266,16 +267,18 @@ public machine x86_64_table_address(
     table_op_is_single_8b_zero_reg: bool8,
     table_op_reg: |na|::MachineRegister
 ) -> TableAddressResult {
-    transition !has_table_dispatch || has_callbacks || byte_offset > 2147483647u32 || any_param_uses_r11 || any_indirect_res_uses_r11 || !table_op_is_single_8b_zero_reg {
+    let outcome: TableAddressResult = match !has_table_dispatch || has_callbacks || byte_offset > 2147483647u32 || any_param_uses_r11 || any_indirect_res_uses_r11
+            || !table_op_is_single_8b_zero_reg {
         true -> TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 },
         _ -> {
             let enc: OptU8 = x86_64_machine_register_encoding(table_op_reg);
-            transition !enc.some || (enc.value % 8u8) == 4u8 {
+            match !enc.some || (enc.value % 8u8) == 4u8 {
                 true -> TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 },
                 _ -> TableAddressResult { some: true, register: enc.value, byte_offset: byte_offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Carrier helpers ---
@@ -295,8 +298,9 @@ public machine carrier_is_narrow(
 public machine carrier_bits(
     carrier: u8
 ) -> u16
-    ensures result >= 8u16 && result <= 64u16 {
-    match carrier {
+    ensures result >= 8u16 && result <= 64u16
+{
+    transition carrier {
         0u8 -> 8u16,
         1u8 -> 16u16,
         2u8 -> 32u16,
@@ -316,12 +320,12 @@ public machine saturating_form_of(
 ) -> u8 {
     let signed: bool8 = carrier_is_signed(carrier);
     let narrow: bool8 = carrier_is_narrow(carrier);
-    match operation {
+    let outcome: u8 = match operation {
         0u8 -> {
-            transition !signed && !narrow {
+            match !signed && !narrow {
                 true -> SAT_FORM_ADD_U64,
                 _ -> {
-                    transition !signed {
+                    match !signed {
                         true -> SAT_FORM_CLAMP_UNSIGNED_NARROW,
                         _ -> {
                             match narrow {
@@ -334,7 +338,7 @@ public machine saturating_form_of(
             }
         },
         1u8 -> {
-            transition !signed {
+            match !signed {
                 true -> SAT_FORM_SUB_UNSIGNED,
                 _ -> {
                     match narrow {
@@ -345,7 +349,7 @@ public machine saturating_form_of(
             }
         },
         2u8 -> {
-            transition !signed {
+            match !signed {
                 true -> SAT_FORM_DIV_UNSIGNED,
                 _ -> {
                     match narrow {
@@ -362,10 +366,10 @@ public machine saturating_form_of(
             }
         },
         _ -> {
-            transition signed && narrow {
+            match signed && narrow {
                 true -> SAT_FORM_MUL_SIGNED_NARROW,
                 _ -> {
-                    transition !signed && narrow {
+                    match !signed && narrow {
                         true -> SAT_FORM_MUL_UNSIGNED_NARROW,
                         _ -> {
                             match signed {
@@ -377,13 +381,14 @@ public machine saturating_form_of(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_form_byte_count(
     form: u8
 ) -> u16 {
-    match form {
+    transition form {
         0u8 -> 19u16,
         1u8 -> 13u16,
         2u8 -> 3u16,
@@ -404,8 +409,9 @@ public machine saturating_form_byte_count(
 public machine saturating_form_operand_count(
     form: u8
 ) -> u64
-    ensures result >= 3u64 && result <= 4u64 {
-    match form == SAT_FORM_ADD_U64 || form == SAT_FORM_SUB_UNSIGNED {
+    ensures result >= 3u64 && result <= 4u64
+{
+    transition form == SAT_FORM_ADD_U64 || form == SAT_FORM_SUB_UNSIGNED {
         true -> 3u64,
         _ -> 4u64
     }
@@ -428,10 +434,10 @@ public machine saturating_form_accepts_registers(
     registers: @[u8]
 ) -> bool8 {
     let needed: u64 = saturating_form_operand_count(form);
-    transition registers.length != needed {
+    let outcome: bool8 = match registers.length != needed {
         true -> false,
         _ -> {
-            transition needed == 3u64 {
+            match needed == 3u64 {
                 true -> {
                     let first_value: u8 = registers[0u64];
                     let second_value: u8 = registers[1u64];
@@ -443,7 +449,7 @@ public machine saturating_form_accepts_registers(
                     let high_word: u8 = registers[1u64];
                     let r2: u8 = registers[2u64];
                     let r3: u8 = registers[3u64];
-                    transition saturating_form_is_fixed_rax_rdx(form) {
+                    match saturating_form_is_fixed_rax_rdx(form) {
                         true -> {
                             low_word == 0u8 && r2 == 0u8 && r3 == 2u8 && high_word != 2u8
                         },
@@ -454,7 +460,8 @@ public machine saturating_form_accepts_registers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Trapping integer forms (`arithmetic/trapping_forms.rs`) ---
@@ -463,8 +470,9 @@ machine range_check_bytes(
     kind: u8,
     param: u16
 ) -> u16
-    ensures result <= 11u16 {
-    match kind {
+    ensures result <= 11u16
+{
+    let outcome: u16 = match kind {
         0u8 -> 0u16,
         1u8 -> {
             match param == 32u16 {
@@ -473,13 +481,14 @@ machine range_check_bytes(
             }
         },
         _ -> 11u16
-    }
+    };
+    outcome
 }
 
 machine div_guard_of(
     carrier: u8
 ) -> u8 {
-    match carrier {
+    transition carrier {
         0u8 -> DIV_GUARD_MIN8,
         1u8 -> DIV_GUARD_MIN32,
         2u8 -> DIV_GUARD_MIN32,
@@ -491,8 +500,9 @@ machine div_guard_of(
 public machine div_guard_bytes(
     guard: u8
 ) -> u16
-    ensures result <= 10u16 {
-    match guard {
+    ensures result <= 10u16
+{
+    transition guard {
         1u8 -> 8u16,
         2u8 -> 10u16,
         3u8 -> 8u16,
@@ -517,7 +527,7 @@ public machine trapping_shape_of(
         2u8 -> 1u8,
         _ -> 2u8
     };
-    match operation {
+    let outcome: TrappingShape = match operation {
         0u8 -> {
             let rk: u8 = match (source_is_signed && carrier == |fs|::INT_CARRIER_I64) || (!source_is_signed && carrier == |fs|::INT_CARRIER_U64) {
                 true -> RANGE_NONE,
@@ -561,7 +571,7 @@ public machine trapping_shape_of(
             }
         },
         3u8 -> {
-            transition carrier == |fs|::INT_CARRIER_U64 {
+            match carrier == |fs|::INT_CARRIER_U64 {
                 true ->
                     TrappingShape {
                         kind: TRAP_SHAPE_MUL_HIGH_HALF,
@@ -692,13 +702,14 @@ public machine trapping_shape_of(
                 width: bits as u8,
                 signed: signed
             }
-    }
+    };
+    outcome
 }
 
 public machine trapping_shape_row(
     shape: TrappingShape
 ) -> u8 {
-    match shape.kind {
+    transition shape.kind {
         0u8 -> TRAP_ROW_BINARY,
         1u8 -> TRAP_ROW_BINARY,
         2u8 -> TRAP_ROW_BINARY,
@@ -719,7 +730,7 @@ public machine trapping_shape_byte_count(
         _ -> 3u16
     };
     let rc_b: u16 = range_check_bytes(shape.range_kind, shape.range_param);
-    match shape.kind {
+    let outcome: u16 = match shape.kind {
         0u8 -> {
             3u16 + arith_b + 4u16
         },
@@ -751,7 +762,8 @@ public machine trapping_shape_byte_count(
         _ -> {
             rc_b + 3u16
         }
-    }
+    };
+    outcome
 }
 
 public machine trapping_shape_accepts_registers(
@@ -763,10 +775,10 @@ public machine trapping_shape_accepts_registers(
         true -> 3u64,
         _ -> 4u64
     };
-    transition registers.length != needed {
+    let outcome: bool8 = match registers.length != needed {
         true -> false,
         _ -> {
-            transition row == TRAP_ROW_CONVERT {
+            match row == TRAP_ROW_CONVERT {
                 true -> {
                     let first_value: u8 = registers[0u64];
                     let second_value: u8 = registers[1u64];
@@ -778,12 +790,12 @@ public machine trapping_shape_accepts_registers(
                     let high_word: u8 = registers[1u64];
                     let r2: u8 = registers[2u64];
                     let r3: u8 = registers[3u64];
-                    transition row == TRAP_ROW_FIXED_PAIR {
+                    match row == TRAP_ROW_FIXED_PAIR {
                         true -> {
                             low_word == 0u8 && r2 == 0u8 && r3 == 2u8 && high_word != 2u8
                         },
                         _ -> {
-                            transition row == TRAP_ROW_SHIFT && high_word != 1u8 {
+                            match row == TRAP_ROW_SHIFT && high_word != 1u8 {
                                 true -> false,
                                 _ -> {
                                     r2 != low_word && r2 != high_word && r3 != low_word && r3 != high_word && r2 != r3
@@ -794,7 +806,8 @@ public machine trapping_shape_accepts_registers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Atomic, Crash, PortWrite, Hosted I/O, Floating Control, Installed Interrupts, Register Access ---
@@ -873,7 +886,7 @@ public machine atomic_form_summary(
 public machine crash_form_summary(
     privileged: bool8
 ) -> FormSummary {
-    match privileged {
+    let outcome: FormSummary = match privileged {
         true ->
             FormSummary {
                 memory: MEM_NONE,
@@ -902,7 +915,8 @@ public machine crash_form_summary(
                 clobbers_flags: false,
                 clobbers_rax: false
             }
-    }
+    };
+    outcome
 }
 
 public machine port_write_form_summary(
@@ -926,7 +940,7 @@ public machine hosted_write_byte_leaf_bytes(
     target: |tp|::NativeTarget
 ) -> u16 {
     let key: |hk|::OptHostedKernel = |hk|::hosted_kernel(target);
-    match key.some && key.value.carry_reports_failure {
+    transition key.some && key.value.carry_reports_failure {
         true -> 42u16,
         _ -> 40u16
     }
@@ -1095,7 +1109,7 @@ public machine ieee_float_form_summary(
 public machine installed_interrupt_form_summary(
     form: u8
 ) -> FormSummary {
-    match form {
+    let outcome: FormSummary = match form {
         0u8 ->
             FormSummary {
                 memory: MEM_INTERRUPT_CPU_CHECK,
@@ -1138,7 +1152,8 @@ public machine installed_interrupt_form_summary(
                 clobbers_flags: false,
                 clobbers_rax: true
             }
-    }
+    };
+    outcome
 }
 
 public machine register_access_form_summary(

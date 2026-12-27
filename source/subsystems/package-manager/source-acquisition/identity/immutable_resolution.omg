@@ -38,16 +38,17 @@ machine decode(
     index: u64
 ) -> bool8
     requires index <= bytes.length && bytes.length <= 32 && hex.length == bytes.length * 2
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     let first: u64 = index * 2;
     let second: u64 = first + 1;
-    transition {
+    let outcome: bool8 = match {
         index == bytes.length -> true,
         first >= hex.length || second >= hex.length -> false,
         _ -> {
             let hi: u8 = nibble(hex[first]);
             let lo: u8 = nibble(hex[second]);
-            transition hi < 16 && lo < 16 {
+            match hi < 16 && lo < 16 {
                 false -> false,
                 true -> {
                     bytes[index] = (hi << 4u8) | lo;
@@ -55,13 +56,14 @@ machine decode(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_git_object_id(
     hex: @[u8]
 ) -> GitObjectId {
-    transition {
+    let outcome: GitObjectId = match {
         hex.length == 40 -> {
             mutable bytes: [u8; 20];
             match decode(hex, @mutable bytes[..], 0) {
@@ -77,14 +79,15 @@ public machine parse_git_object_id(
             }
         },
         _ -> GitObjectId::Invalid
-    }
+    };
+    outcome
 }
 
 public machine identity(
     resolution: ImmutableResolution
 ) -> ResolutionIdentity {
     mutable encoder: |digest|::DomainDigestEncoder;
-    match resolution {
+    let outcome: ResolutionIdentity = match resolution {
         ImmutableResolution::Workspace { content } -> local(@mutable encoder, 1, content),
         ImmutableResolution::ExternalLocal { content } -> local(@mutable encoder, 2, content),
         ImmutableResolution::Bundled { content } -> local(@mutable encoder, 3, content),
@@ -94,7 +97,8 @@ public machine identity(
                 GitObjectId::Sha1 { bytes } -> git(@mutable encoder, @bytes[..], tree),
                 GitObjectId::Sha256 { bytes } -> git(@mutable encoder, @bytes[..], tree)
             }
-    }
+    };
+    outcome
 }
 
 machine begin(
@@ -128,7 +132,7 @@ machine git(
     commit: @[u8],
     tree: GitObjectId
 ) -> ResolutionIdentity {
-    match tree {
+    transition tree {
         GitObjectId::Invalid -> ResolutionIdentity::InvalidObject,
         GitObjectId::Sha1 { bytes } -> git_identity(encoder, commit, 1, @bytes[..]),
         GitObjectId::Sha256 { bytes } -> git_identity(encoder, commit, 2, @bytes[..])
@@ -143,7 +147,7 @@ machine git_identity(
 ) -> ResolutionIdentity {
     mutable hex: [u8; 64];
     let encoded: |digest|::HexEncodeResult = |digest|::hex_encode(tree, @mutable hex[..]);
-    transition {
+    let outcome: ResolutionIdentity = match {
         commit.length != tree.length -> ResolutionIdentity::FormatMismatch,
         !encoded.ok || encoded.out_len > hex.length -> ResolutionIdentity::InvalidObject,
         _ -> {
@@ -162,5 +166,6 @@ machine git_identity(
             |digest|::dde_bytes(encoder, tree);
             finish(encoder, content)
         }
-    }
+    };
+    outcome
 }

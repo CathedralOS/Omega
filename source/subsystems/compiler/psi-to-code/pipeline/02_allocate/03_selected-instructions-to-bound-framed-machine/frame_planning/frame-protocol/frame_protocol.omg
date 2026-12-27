@@ -167,7 +167,7 @@ data EffectsResult [copy] {
 machine policy_for_frame(
     abi: u8
 ) -> u8 {
-    match {
+    transition {
         abi == ABI_SYSV_AMD64 -> |convention|::POLICY_SYSTEM_V_AMD64,
         abi == ABI_MICROSOFT_X64 -> |convention|::POLICY_MICROSOFT_X64,
         abi == ABI_AAPCS64 -> |convention|::POLICY_AAPCS64,
@@ -204,15 +204,16 @@ public machine scalar_call_layout(
     )
         requires entry_index <= count && count <=
         registers.length
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        match entry_index < count {
             false -> {},
             true -> {
                 let register: |arch|::MachineRegister = |call_plan|::bank_int_reg(convention_id, entry_index);
                 registers[entry_index] = register.index;
                 fill(convention_id, count, registers, entry_index + 1)
             }
-        }
+        };
     }
 }
 
@@ -235,7 +236,7 @@ public machine direct_inputs(
     mutable ranges: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = bits.length;
-    transition {
+    let outcome: bool8 = match {
         count > shapes.length || count > rows.length -> false,
         !describe(bits, @mutable shapes[..count], 0) -> false,
         _ -> {
@@ -250,12 +251,13 @@ public machine direct_inputs(
                 @mutable ranges[..],
                 @mutable stack[..]
             );
-            transition plan.error == |call_plan|::PLAN_OK && plan.param_count == count && plan.loc_count == count {
+            match plan.error == |call_plan|::PLAN_OK && plan.param_count == count && plan.loc_count == count {
                 true -> project(@locations[..count], rows, inputs, 0, 0),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine describe(
         widths: @[u16],
@@ -263,8 +265,9 @@ public machine direct_inputs(
         index: u64
     ) -> bool8
         requires index <= widths.length && widths.length == rows.length
-        terminates by widths.length - index {
-        transition index < widths.length {
+        terminates by widths.length - index
+    {
+        let outcome: bool8 = match index < widths.length {
             false -> true,
             true -> {
                 let width: u16 = widths[index];
@@ -277,12 +280,13 @@ public machine direct_inputs(
                     _ -> 8
                 };
                 rows[index] = |convention|::shape_integer(bytes as u32, bytes);
-                transition width > 0 && width <= 64 {
+                match width > 0 && width <= 64 {
                     true -> describe(widths, rows, index + 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine project(
@@ -293,8 +297,9 @@ public machine direct_inputs(
         extent: u32
     ) -> bool8
         requires index <= locations.length && locations.length <= rows.length && extent <= 512
-        terminates by locations.length - index {
-        transition index < locations.length {
+        terminates by locations.length - index
+    {
+        let outcome: bool8 = match index < locations.length {
             false -> {
                 output.stack_bytes = (((extent + 15) >> 4) << 4) as u16;
                 true
@@ -304,7 +309,7 @@ public machine direct_inputs(
                 let bytes: u32 = location.byte_size;
                 let offset: u32 = location.stack_byte_offset;
                 let stacked: bool8 = location.kind == |convention|::LOC_STACK;
-                transition {
+                match {
                     !stacked && location.kind != |convention|::LOC_REGISTER -> false,
                     bytes == 0 || bytes > 8 || offset > 512 || bytes > 512 - offset -> false,
                     _ -> {
@@ -325,14 +330,15 @@ public machine direct_inputs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine frame_protocol_codec(
     abi: u8
 ) -> u8 {
-    match abi == ABI_SYSV_AMD64 || abi == ABI_MICROSOFT_X64 {
+    let outcome: u8 = match abi == ABI_SYSV_AMD64 || abi == ABI_MICROSOFT_X64 {
         true -> CODEC_X86_64,
         false ->
             match abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 {
@@ -343,27 +349,29 @@ public machine frame_protocol_codec(
                         false -> CODEC_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine continuation_admits_custody(
     codec: u8,
     custody: u8
 ) -> bool8 {
-    match codec == CODEC_X86_64 || codec == CODEC_ALPHA {
+    let outcome: bool8 = match codec == CODEC_X86_64 || codec == CODEC_ALPHA {
         true -> custody == CUSTODY_CALLER_STACK_SLOT,
         false ->
             match codec == CODEC_AARCH64 {
                 true -> custody == CUSTODY_LIVE_LINK_REGISTER || custody == CUSTODY_SAVED_LINK_SLOT,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine is_power_of_two_u64(
     value: u64
 ) -> bool8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -373,10 +381,11 @@ machine div_ceil_capped_u64(
     left: u64,
     right: u64
 ) -> u64
-    requires right > 0u64 {
+    requires right > 0u64
+{
     let quotient: u64 = left / right;
     let range_value: u64 = left % right;
-    match range_value == 0u64 {
+    transition range_value == 0u64 {
         true -> quotient,
         false -> inc_capped_u64(quotient)
     }
@@ -385,7 +394,7 @@ machine div_ceil_capped_u64(
 machine inc_capped_u64(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> 18446744073709551615u64
     }
@@ -399,8 +408,9 @@ machine lookup_register_view(
 ) -> RegLookup
     requires index <= count
     requires count <= views.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: RegLookup = match index >= count {
         true -> RegLookup { found: false, reg_kind: REG_KIND_NONE, reg_number: 0u8 },
         false -> {
             let row: RegisterViewInfo = views[index];
@@ -413,7 +423,8 @@ machine lookup_register_view(
                 false -> lookup_register_view(index + 1u64, count, view_id, views)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine view_id_seen_earlier(
@@ -424,15 +435,17 @@ machine view_id_seen_earlier(
 ) -> bool8
     requires inner_index <= limit
     requires limit <= views.length
-    terminates by limit - inner_index {
-    match inner_index >= limit {
+    terminates by limit - inner_index
+{
+    let outcome: bool8 = match inner_index >= limit {
         true -> false,
         false ->
             match views[inner_index].view_id == view_id {
                 true -> true,
                 false -> view_id_seen_earlier(inner_index + 1u64, limit, view_id, views)
             }
-    }
+    };
+    outcome
 }
 
 machine views_have_unique_ids(
@@ -442,15 +455,17 @@ machine views_have_unique_ids(
 ) -> bool8
     requires index <= count
     requires count <= views.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match view_id_seen_earlier(0u64, index, views[index].view_id, views) {
                 true -> false,
                 false -> views_have_unique_ids(index + 1u64, count, views)
             }
-    }
+    };
+    outcome
 }
 
 machine write_reversed_slots(
@@ -466,7 +481,8 @@ machine write_reversed_slots(
     requires count <= all_restores.length - src_start
     requires dst_start <= out_slots.length
     requires count <= out_slots.length - dst_start
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
@@ -486,7 +502,7 @@ machine write_reversed_slots(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine validate_x86_probe(
@@ -513,8 +529,9 @@ machine validate_x86_slots(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_I32_U64
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u8 = match index >= count {
         true -> PROTO_OK,
         false -> {
             let slot: PlannedFrameSlot = slots[slots_start + index];
@@ -533,7 +550,8 @@ machine validate_x86_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_aarch64_probe(
@@ -541,7 +559,7 @@ machine validate_aarch64_probe(
     interval_bytes: u64,
     touches: u32
 ) -> bool8 {
-    match interval_bytes == 0u64 || !is_power_of_two_u64(interval_bytes) || interval_bytes > AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES {
+    let outcome: bool8 = match interval_bytes == 0u64 || !is_power_of_two_u64(interval_bytes) || interval_bytes > AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES {
         true -> false,
         false -> {
             let expected: u64 = match frame_size_bytes > interval_bytes {
@@ -550,7 +568,8 @@ machine validate_aarch64_probe(
             };
             (touches as u64) == expected
         }
-    }
+    };
+    outcome
 }
 
 machine validate_aarch64_slots(
@@ -565,8 +584,9 @@ machine validate_aarch64_slots(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_U32_U64
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u8 = match index >= count {
         true -> PROTO_OK,
         false -> {
             let slot: PlannedFrameSlot = slots[slots_start + index];
@@ -585,7 +605,8 @@ machine validate_aarch64_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compute Windows ARM64 `.xdata` split lower allocation when all saved registers
@@ -596,8 +617,9 @@ public machine compute_aarch64_split_lower_bytes(
     slots: @[PlannedFrameSlot]
 ) -> u64
     requires slots_start <= slots.length
-    requires count <= slots.length - slots_start {
-    match count == 0u64 {
+    requires count <= slots.length - slots_start
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let last_idx: u64 = slots_start + (count - 1u64);
@@ -625,7 +647,8 @@ public machine compute_aarch64_split_lower_bytes(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine aarch64_all_slots_direct(
@@ -638,8 +661,9 @@ machine aarch64_all_slots_direct(
     requires index <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let slot: PlannedFrameSlot = slots[slots_start + index];
@@ -653,7 +677,8 @@ machine aarch64_all_slots_direct(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine aarch64_scan_scratch(
@@ -670,8 +695,9 @@ machine aarch64_scan_scratch(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires view_count <= views.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: ScratchResult = match index >= count {
         true ->
             match avail_x16 {
                 true -> ScratchResult { status: PROTO_OK, reg: 16u8 },
@@ -701,7 +727,8 @@ machine aarch64_scan_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_aarch64_scratch(
@@ -714,17 +741,19 @@ machine select_aarch64_scratch(
 ) -> ScratchResult
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
-    requires view_count <= views.length {
-    match aarch64_all_slots_direct(0u64, count, slots_start, lower_bytes, slots) {
+    requires view_count <= views.length
+{
+    let outcome: ScratchResult = match aarch64_all_slots_direct(0u64, count, slots_start, lower_bytes, slots) {
         true -> ScratchResult { status: PROTO_OK, reg: SCRATCH_NONE },
         false -> aarch64_scan_scratch(0u64, count, slots_start, true, true, slots, views, view_count)
-    }
+    };
+    outcome
 }
 
 machine bit_for_reg(
     reg_number: u8
 ) -> u64 {
-    match reg_number < 64u8 {
+    transition reg_number < 64u8 {
         true -> 1u64 << (reg_number as u64),
         false -> 0u64
     }
@@ -749,8 +778,9 @@ machine accumulate_protocol_effects(
     requires restores_start <= all_restores.length
     requires count <= all_restores.length - restores_start
     requires view_count <= views.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: EffectsResult = match index >= count {
         true ->
             EffectsResult {
                 status: PROTO_OK,
@@ -848,7 +878,8 @@ machine accumulate_protocol_effects(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_functions_loop(
@@ -868,8 +899,9 @@ machine plan_functions_loop(
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
     requires view_count <= views.length
-    terminates by fn_count - fn_idx {
-    match fn_idx >= fn_count {
+    terminates by fn_count - fn_idx
+{
+    let outcome: FrameProtocolPlanResult = match fn_idx >= fn_count {
         true -> FrameProtocolPlanResult {
                 status: PROTO_OK,
                 codec: codec,
@@ -943,7 +975,8 @@ machine plan_functions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_single_function_after_slots(
@@ -968,9 +1001,10 @@ machine plan_single_function_after_slots(
     requires function.restores_start <= all_restores.length
     requires function.restores_count <= all_restores.length - function.restores_start
     requires view_count <= views.length
-    terminates by fn_count - fn_idx {
+    terminates by fn_count - fn_idx
+{
     let r_count: u64 = function.restores_count;
-    match codec == CODEC_X86_64 {
+    let outcome: FrameProtocolPlanResult = match codec == CODEC_X86_64 {
         true -> {
             match committed > MAX_I32_U64 {
                 true -> FrameProtocolPlanResult {
@@ -1135,7 +1169,8 @@ machine plan_single_function_after_slots(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // O(1) frameless-leaf fast path: 0 committed bytes, 0 saved slots, 0 probes,
@@ -1159,7 +1194,8 @@ machine emit_frameless_leaf_protocol(
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
     requires view_count <= views.length
-    terminates by fn_count - fn_idx {
+    terminates by fn_count - fn_idx
+{
     out_functions[fn_idx] = PlannedFrameFunction {
         machine_id: function.machine_id,
         codec: codec,
@@ -1217,7 +1253,8 @@ machine finish_function_protocol(
     requires function.restores_count <= all_restores.length - function.restores_start
     requires view_count <= views.length
     requires committed <= MAX_U32_U64
-    terminates by fn_count - fn_idx {
+    terminates by fn_count - fn_idx
+{
     let eff: EffectsResult = accumulate_protocol_effects(
         0u64,
         function.restores_count,
@@ -1233,7 +1270,7 @@ machine finish_function_protocol(
         views,
         view_count
     );
-    match eff.status != PROTO_OK {
+    let outcome: FrameProtocolPlanResult = match eff.status != PROTO_OK {
         true -> FrameProtocolPlanResult {
                 status: eff.status,
                 codec: codec,
@@ -1266,7 +1303,8 @@ machine finish_function_protocol(
                 out_slots
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_target_frame_protocols(
@@ -1281,8 +1319,9 @@ public machine plan_target_frame_protocols(
 ) -> FrameProtocolPlanResult
     requires fn_count <= functions.length
     requires fn_count <= out_functions.length
-    requires view_count <= views.length {
-    match header.policy != POLICY_CANONICAL_FIXED_FRAME_V1 {
+    requires view_count <= views.length
+{
+    let outcome: FrameProtocolPlanResult = match header.policy != POLICY_CANONICAL_FIXED_FRAME_V1 {
         true -> FrameProtocolPlanResult {
                 status: PROTO_ERR_UNSUPPORTED_POLICY,
                 codec: CODEC_NONE,
@@ -1323,5 +1362,6 @@ public machine plan_target_frame_protocols(
                 }
             }
         }
-    }
+    };
+    outcome
 }

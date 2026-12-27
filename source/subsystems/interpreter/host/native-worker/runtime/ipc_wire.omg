@@ -87,14 +87,15 @@ machine copy_slice_loop(
     index: u64
 )
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length && index < destination.length {
+    terminates by source.length - index
+{
+    match index < source.length && index < destination.length {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_slice_loop(destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_bytes_at(
@@ -103,28 +104,29 @@ machine copy_bytes_at(
     source: @[u8],
     _idx: u64
 ) {
-    transition source.length <= destination.length {
+    match source.length <= destination.length {
         false -> {},
         true -> {
-            transition dst_off <= destination.length - source.length {
+            match dst_off <= destination.length - source.length {
                 false -> {},
                 true -> copy_slice_loop(@mutable destination[dst_off..dst_off + source.length], source, 0u64)
             }
         }
-    }
+    };
 }
 
 public machine packet_new(
     buffer: @mutable [u8],
     tag: u8
 ) -> PacketWriter {
-    transition buffer.length == 0u64 {
+    let outcome: PacketWriter = match buffer.length == 0u64 {
         true -> PacketWriter { len: 0u64, err: WIRE_ERR_BUDGET },
         false -> {
             buffer[0u64] = tag;
             PacketWriter { len: 1u64, err: WIRE_OK }
         }
-    }
+    };
+    outcome
 }
 
 public machine packet_byte(
@@ -132,10 +134,10 @@ public machine packet_byte(
     buffer: @mutable [u8],
     value: u8
 ) -> PacketWriter {
-    transition writer.err != WIRE_OK {
+    let outcome: PacketWriter = match writer.err != WIRE_OK {
         true -> writer,
         false -> {
-            transition writer.len < buffer.length && writer.len < MAXIMUM_PACKET_BYTES {
+            match writer.len < buffer.length && writer.len < MAXIMUM_PACKET_BYTES {
                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                 true -> {
                     buffer[writer.len] = value;
@@ -143,7 +145,8 @@ public machine packet_byte(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine packet_number(
@@ -151,13 +154,13 @@ public machine packet_number(
     buffer: @mutable [u8],
     value: u64
 ) -> PacketWriter {
-    transition writer.err != WIRE_OK {
+    let outcome: PacketWriter = match writer.err != WIRE_OK {
         true -> writer,
         false -> {
-            transition writer.len <= MAXIMUM_PACKET_BYTES && writer.len <= buffer.length {
+            match writer.len <= MAXIMUM_PACKET_BYTES && writer.len <= buffer.length {
                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                 true -> {
-                    transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buffer.length - writer.len {
+                    match 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buffer.length - writer.len {
                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                         true -> {
                             let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
@@ -168,7 +171,8 @@ public machine packet_number(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine packet_bytes(
@@ -176,24 +180,24 @@ public machine packet_bytes(
     buffer: @mutable [u8],
     value: @[u8]
 ) -> PacketWriter {
-    transition writer.err != WIRE_OK {
+    let outcome: PacketWriter = match writer.err != WIRE_OK {
         true -> writer,
         false -> {
-            transition value.length <= MAXIMUM_PACKET_BYTES && writer.len <= MAXIMUM_PACKET_BYTES {
+            match value.length <= MAXIMUM_PACKET_BYTES && writer.len <= MAXIMUM_PACKET_BYTES {
                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                 true -> {
-                    transition value.length <= MAXIMUM_PACKET_BYTES - writer.len {
+                    match value.length <= MAXIMUM_PACKET_BYTES - writer.len {
                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                         true -> {
-                            transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len - value.length {
+                            match 8u64 <= MAXIMUM_PACKET_BYTES - writer.len - value.length {
                                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                                 true -> {
                                     let needed: u64 = 8u64 + value.length;
-                                    transition writer.len <= buffer.length && needed <= buffer.length - writer.len {
+                                    match writer.len <= buffer.length && needed <= buffer.length - writer.len {
                                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                                         true -> {
                                             let w1: PacketWriter = packet_number(writer, buffer, value.length);
-                                            transition w1.err != WIRE_OK || w1.len > MAXIMUM_PACKET_BYTES || value.length > MAXIMUM_PACKET_BYTES - w1.len {
+                                            match w1.err != WIRE_OK || w1.len > MAXIMUM_PACKET_BYTES || value.length > MAXIMUM_PACKET_BYTES - w1.len {
                                                 true -> w1,
                                                 false -> {
                                                     copy_bytes_at(buffer, w1.len, value, 0u64);
@@ -209,7 +213,8 @@ public machine packet_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cursor_new(
@@ -236,11 +241,11 @@ public machine cursor_number(
     cursor: PacketCursor,
     bytes: @[u8]
 ) -> NumberReadResult {
-    transition cursor.len <= bytes.length && 8u64 <= cursor.len {
+    let selected_outcome: NumberReadResult = match cursor.len <= bytes.length && 8u64 <= cursor.len {
         false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
         true -> {
             let outcome: u64 = cursor.offset;
-            transition outcome <= cursor.len - 8u64 {
+            match outcome <= cursor.len - 8u64 {
                 false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
                 true -> {
                     let slice: @[u8] = @bytes[outcome..outcome + 8u64];
@@ -262,7 +267,8 @@ public machine cursor_number(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine cursor_bytes(
@@ -270,12 +276,12 @@ public machine cursor_bytes(
     bytes: @[u8]
 ) -> BytesSpanResult {
     let n_res: NumberReadResult = cursor_number(cursor, bytes);
-    transition n_res.err != WIRE_OK {
+    let outcome: BytesSpanResult = match n_res.err != WIRE_OK {
         true -> BytesSpanResult { err: n_res.err, start: 0u64, len: 0u64, cursor: cursor },
         false -> {
             let count: u64 = n_res.value;
             let c1: PacketCursor = n_res.cursor;
-            transition c1.len <= bytes.length && c1.offset <= c1.len && count <= c1.len - c1.offset {
+            match c1.len <= bytes.length && c1.offset <= c1.len && count <= c1.len - c1.offset {
                 false -> BytesSpanResult {
                         err: WIRE_ERR_TRUNCATED,
                         start: 0u64,
@@ -290,13 +296,14 @@ public machine cursor_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cursor_finish(
     cursor: PacketCursor
 ) -> u8 {
-    match cursor.offset == cursor.len {
+    transition cursor.offset == cursor.len {
         true -> WIRE_OK,
         false -> WIRE_ERR_TRAILING
     }
@@ -311,13 +318,14 @@ public machine geometry_write(
     let w1: PacketWriter = packet_number(writer, buffer, geom.extent);
     let w2: PacketWriter = packet_number(w1, buffer, geom.alignment);
     let w3: PacketWriter = packet_byte(w2, buffer, geom.referent_kind);
-    transition geom.referent_kind == BORROW_FIXED {
+    let outcome: PacketWriter = match geom.referent_kind == BORROW_FIXED {
         true -> {
             let w4: PacketWriter = packet_number(w3, buffer, geom.referent_extent);
             packet_number(w4, buffer, geom.referent_alignment)
         },
         false -> w3
-    }
+    };
+    outcome
 }
 
 // Mirrors `wire.rs::Geometry::read` with all budget and borrow-geometry invariants.
@@ -333,21 +341,21 @@ public machine geometry_read(
         referent_alignment: 0u64
     };
     let r_ext: NumberReadResult = cursor_number(cursor, bytes);
-    transition r_ext.err != WIRE_OK {
+    let outcome: GeometryReadResult = match r_ext.err != WIRE_OK {
         true -> GeometryReadResult { err: r_ext.err, geometry: empty_g, cursor: cursor },
         false -> {
             let r_aln: NumberReadResult = cursor_number(r_ext.cursor, bytes);
-            transition r_aln.err != WIRE_OK {
+            match r_aln.err != WIRE_OK {
                 true -> GeometryReadResult { err: r_aln.err, geometry: empty_g, cursor: cursor },
                 false -> {
                     let r_tag: ByteReadResult = cursor_byte(r_aln.cursor, bytes);
-                    transition r_tag.err != WIRE_OK {
+                    match r_tag.err != WIRE_OK {
                         true -> GeometryReadResult { err: r_tag.err, geometry: empty_g, cursor: cursor },
                         false -> {
                             let ext: u64 = r_ext.value;
                             let aln: u64 = r_aln.value;
                             let tag: u8 = r_tag.value;
-                            transition tag > BORROW_BYTE_VIEW {
+                            match tag > BORROW_BYTE_VIEW {
                                 true -> GeometryReadResult { err: WIRE_ERR_UNKNOWN_TAG, geometry: empty_g, cursor: cursor },
                                 false -> {
                                     mutable ref_ext: u64 = 0u64;
@@ -378,17 +386,17 @@ public machine geometry_read(
                                         },
                                         false -> {}
                                     };
-                                    transition sub_err != WIRE_OK {
+                                    match sub_err != WIRE_OK {
                                         true -> GeometryReadResult { err: sub_err, geometry: empty_g, cursor: cursor },
                                         false -> {
-                                            transition ext > MAXIMUM_PACKET_BYTES || !is_power_of_two_u64(aln) || aln > MAXIMUM_PACKET_BYTES {
+                                            match ext > MAXIMUM_PACKET_BYTES || !is_power_of_two_u64(aln) || aln > MAXIMUM_PACKET_BYTES {
                                                 true -> GeometryReadResult {
                                                         err: WIRE_ERR_GEOMETRY_BUDGET,
                                                         geometry: empty_g,
                                                         cursor: cursor
                                                     },
                                                 false -> {
-                                                    transition tag == BORROW_FIXED && (ext != 8u64 || aln != 8u64 || ref_ext > MAXIMUM_PACKET_BYTES
+                                                    match tag == BORROW_FIXED && (ext != 8u64 || aln != 8u64 || ref_ext > MAXIMUM_PACKET_BYTES
                                                             || !is_power_of_two_u64(ref_aln) || ref_aln > MAXIMUM_PACKET_BYTES) {
                                                         true -> GeometryReadResult {
                                                                 err: WIRE_ERR_BORROW_GEOMETRY,
@@ -396,7 +404,7 @@ public machine geometry_read(
                                                                 cursor: cursor
                                                             },
                                                         false -> {
-                                                            transition tag == BORROW_BYTE_VIEW && (ext != 16u64 || aln != 8u64) {
+                                                            match tag == BORROW_BYTE_VIEW && (ext != 16u64 || aln != 8u64) {
                                                                 true ->
                                                                     GeometryReadResult {
                                                                         err: WIRE_ERR_BYTE_VIEW_GEOMETRY,
@@ -429,7 +437,8 @@ public machine geometry_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates a response frame (`[0, len, payload...]` or `[1, len, msg...]`),
@@ -439,13 +448,13 @@ public machine validate_response_frame(
 ) -> ResponseFrameResult {
     let c0: PacketCursor = cursor_new(frame.length);
     let r_tag: ByteReadResult = cursor_byte(c0, frame);
-    transition r_tag.err != WIRE_OK {
+    let outcome: ResponseFrameResult = match r_tag.err != WIRE_OK {
         true -> ResponseFrameResult { err: r_tag.err, payload_start: 0u64, payload_len: 0u64 },
         false -> {
-            transition r_tag.value == RESPONSE_OK {
+            match r_tag.value == RESPONSE_OK {
                 true -> {
                     let r_bytes: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
-                    transition r_bytes.err != WIRE_OK {
+                    match r_bytes.err != WIRE_OK {
                         true -> ResponseFrameResult { err: r_bytes.err, payload_start: 0u64, payload_len: 0u64 },
                         false -> {
                             let fin: u8 = cursor_finish(r_bytes.cursor);
@@ -461,10 +470,10 @@ public machine validate_response_frame(
                     }
                 },
                 false -> {
-                    transition r_tag.value == RESPONSE_ERROR {
+                    match r_tag.value == RESPONSE_ERROR {
                         true -> {
                             let r_err: BytesSpanResult = cursor_bytes(r_tag.cursor, frame);
-                            transition r_err.err != WIRE_OK {
+                            match r_err.err != WIRE_OK {
                                 true -> ResponseFrameResult { err: r_err.err, payload_start: 0u64, payload_len: 0u64 },
                                 false -> {
                                     let fin: u8 = cursor_finish(r_err.cursor);
@@ -488,5 +497,6 @@ public machine validate_response_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }

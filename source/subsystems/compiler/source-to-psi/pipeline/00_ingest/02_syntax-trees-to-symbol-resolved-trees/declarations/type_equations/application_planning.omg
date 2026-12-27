@@ -80,8 +80,9 @@ machine compact_parameter_step(
     requires index <= raw_kinds.length
     requires type_count <= index
     requires const_count <= index
-    terminates by raw_kinds.length - index {
-    match index >= raw_kinds.length {
+    terminates by raw_kinds.length - index
+{
+    let outcome: ParameterCompactionReport = match index >= raw_kinds.length {
         true -> ParameterCompactionReport {
                 status: COMPACT_OK,
                 written: raw_kinds.length,
@@ -110,7 +111,8 @@ machine compact_parameter_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -122,7 +124,7 @@ public machine validate_and_compact_parameter_kinds(
     expected_arity: u64,
     out_kinds: @mutable [u32]
 ) -> ParameterCompactionReport {
-    match raw_kinds.length == expected_arity {
+    let outcome: ParameterCompactionReport = match raw_kinds.length == expected_arity {
         false -> ParameterCompactionReport {
                 status: COMPACT_ARITY_MISMATCH,
                 written: 0u64,
@@ -139,7 +141,8 @@ public machine validate_and_compact_parameter_kinds(
                     },
                 true -> compact_parameter_step(raw_kinds, out_kinds, 0u64, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_carrier_step(
@@ -151,8 +154,9 @@ machine check_carrier_step(
     requires limit <= param_kinds.length
     requires limit <= args.length
     requires index <= limit
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: u32 = match index >= limit {
         true -> CARRIER_OK,
         false -> {
             let kind: u32 = param_kinds[index];
@@ -175,7 +179,8 @@ machine check_carrier_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_constructor_const_binder_carriers(
@@ -183,12 +188,13 @@ public machine check_constructor_const_binder_carriers(
     args: @[BinderCarrierArg],
     const_param_count: u64
 ) -> u32 {
-    match const_param_count == 0u64 {
+    let outcome: u32 = match const_param_count == 0u64 {
         true -> CARRIER_OK,
         false ->
             match param_kinds.length <= args.length {
                 true -> check_carrier_step(param_kinds, args, param_kinds.length, 0u64),
                 false -> check_carrier_step(param_kinds, args, args.length, 0u64)
             }
-    }
+    };
+    outcome
 }

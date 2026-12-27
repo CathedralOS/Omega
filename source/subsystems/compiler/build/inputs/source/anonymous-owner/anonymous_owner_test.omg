@@ -12,7 +12,8 @@ public trait AnonymousOwnerTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> ok_branch(),
         _ -> fail_branch()
@@ -22,7 +23,8 @@ machine require_true(
     }
 
     machine fail_branch()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -42,21 +44,24 @@ machine bytes_eq(
         index: u64
     ) -> bool8
         requires first_value.length == second_value.length && index <= first_value.length
-        terminates by first_value.length - index {
-        transition index < first_value.length {
+        terminates by first_value.length - index
+    {
+        let outcome: bool8 = match index < first_value.length {
             true ->
                 match first_value[index] == second_value[index] {
                     true -> walk(first_value, second_value, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine test_revisions_are_an_ordered_set()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable revision_rows: [[u8; 32]; 8];
     mutable revision_count: u64 = 0u64;
     let first: [u8; 32] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -69,7 +74,8 @@ public machine test_revisions_are_an_ordered_set()
 
 public machine test_anonymous_owner_domains_and_edge_binding()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |dde|::DomainDigestEncoder;
     let pool: @[u8] = "build.omgmachine build() {}kittool";
     let entries: [|tree|::TreeEntryRef; 1] = [|tree|::TreeEntryRef { path_start: 0u64, path_len: 9u64, // "build.omg"
@@ -140,7 +146,8 @@ public machine test_anonymous_owner_domains_and_edge_binding()
 
 public machine test_canonical_fs_and_build_source_selection()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact Unix modes (0o100444 -> 0o444 non-exec, 0o100555 -> 0o555 exec, 0o100644 -> rejected;
     // special mode bits setuid/setgid/sticky are also rejected).
     require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE)); // 0o040555
@@ -182,7 +189,8 @@ public machine test_canonical_fs_and_build_source_selection()
 
 public machine test_selected_files_share_parents_and_keep_source_modes()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable capture: |selected|::Selection;
     capture.count = 0;
     let pool: @[u8] = "lib/z.omgZlib/a.omgA";
@@ -218,7 +226,8 @@ public machine test_selected_files_share_parents_and_keep_source_modes()
 
 public machine test_wired_anonymous_owner_entrypoints()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable revision_rows: [[u8; 32]; 8];
     mutable revision_count: u64 = 0u64;
     mutable rev: [u8; 32];
@@ -248,8 +257,9 @@ machine insert_revs_reverse(
     remaining: u64
 ) -> bool8
     requires remaining <= 1000u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false -> {
             let value: u64 = remaining - 1u64;
@@ -261,7 +271,8 @@ machine insert_revs_reverse(
                 true -> insert_revs_reverse(rows, count, value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_revs_sorted(
@@ -270,8 +281,9 @@ machine verify_revs_sorted(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count && count <= 1000u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let hi: u8 = (index / 256u64) as u8;
@@ -281,12 +293,14 @@ machine verify_revs_sorted(
                 true -> verify_revs_sorted(rows, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_retain_revision_in_slice_above_256()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 300 distinct revisions (> MAX_SEMANTIC_INPUTS = 256) inserted in reverse order.
     mutable rows: [[u8; 32]; 300];
     mutable count: u64 = 0u64;
@@ -313,7 +327,8 @@ public machine test_retain_revision_in_slice_above_256()
 // toolchain revision, never a build.omg inserted into the captured tree.
 public machine test_request_owner_provenance()
     satisfies AnonymousOwnerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoder: |dde|::DomainDigestEncoder;
     let admitted: |ao|::BuildProvenance = |ao|::BuildProvenance {
         core: "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",

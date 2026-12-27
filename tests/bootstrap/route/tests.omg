@@ -45,12 +45,13 @@ machine open_test_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(capacity) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(capacity) {
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine append_slice_or_abort(
@@ -60,13 +61,14 @@ machine append_slice_or_abort(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_slice(move buffer, text) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move buffer, text) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_word_le(
@@ -133,14 +135,15 @@ machine find_repo_root_or_trap(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    match blocks? |source_files|::find_repo_root(open_test_buffer(512u64)) {
+    let outcome: |byte_buffer|::ByteBuffer = match blocks? |source_files|::find_repo_root(open_test_buffer(512u64)) {
         |source_files|::RootOutcome::Ok { buffer } -> move buffer,
         |source_files|::RootOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             require_true(false);
             open_test_buffer(64u64)
         }
-    }
+    };
+    outcome
 }
 
 machine plan_contains_step(
@@ -166,7 +169,15 @@ machine plan_contains_step(
         crashes? Trap {
         transition step_index == total {
             true -> false,
-            false -> {
+            false -> scan_steps_advance(plan, step_index, total, expected_kind, expected_text)
+        }
+
+        machine scan_steps_advance(plan: @|route_plan|::RoutePlanList, step_index: u64, total: u64, expected_kind: u8, expected_text: @[u8]) -> bool8
+        requires step_index <= total
+        terminates by total - step_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+            requires step_index != total {
                 let meta: |route_plan|::PlannedStepMeta = |route_plan|::plan_step_at(plan, step_index);
                 let strings_slice: @[u8] = |pages|::as_slice::<u8>(@plan.strings.run);
                 let desc_ok: bool8 = meta.ok && meta.kind == expected_kind && plan.strings.length <= strings_slice.length && meta.description_start <= meta.description_end
@@ -180,12 +191,11 @@ machine plan_contains_step(
                                 |byte_buffer|::bytes_find_from(@strings_slice[meta.description_start..meta.description_end], expected_text, 0u64) in |byte_buffer|::FindOutcome::Found
                         }
                 };
-                match matched {
+                transition matched {
                     true -> true,
                     false -> scan_steps(plan, step_index + 1u64, total, expected_kind, expected_text)
                 }
             }
-        }
     }
 }
 
@@ -588,14 +598,14 @@ public machine test_transform_deployment_source()
             |byte_buffer|::buffer_close(move kept);
         }
     };
-    transition move dep_good {
+    match move dep_good {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Trap;
         },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as transformed } -> {
             let transformed_slice: @[u8] = |pages|::as_slice::<u8>(@transformed.run);
-            transition transformed.length <= transformed_slice.length {
+            match transformed.length <= transformed_slice.length {
                 false -> {
                     |byte_buffer|::buffer_close(move transformed);
                     crash Trap;
@@ -606,7 +616,7 @@ public machine test_transform_deployment_source()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_transform_publisher_and_image_compiler_sources()
@@ -617,7 +627,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
     let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
-    transition repo_root_buffer.length <= repo_slice.length {
+    match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
             crash Trap;
@@ -631,7 +641,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                 "linux",
                 open_test_buffer(16384u64)
             );
-            transition move loaded_gamma {
+            match move loaded_gamma {
                 |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -639,7 +649,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                 },
                 |source_files|::ReadFileOutcome::Ok { buffer as gamma_src } -> {
                     let gamma_slice: @[u8] = |pages|::as_slice::<u8>(@gamma_src.run);
-                    transition gamma_src.length <= gamma_slice.length {
+                    match gamma_src.length <= gamma_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move gamma_src);
                             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -699,7 +709,7 @@ public machine test_transform_publisher_and_image_compiler_sources()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_verify_observation_and_omega_tape()
@@ -801,7 +811,7 @@ public machine test_validate_prior_report_and_route_report_observed()
             require_true(route_check_ok && !route_check_bad);
             |byte_buffer|::buffer_close(move report_buffer);
         }
-    }
+    };
 }
 
 public machine test_save_report_atomic_on_host()
@@ -842,7 +852,7 @@ public machine test_save_report_atomic_on_host()
             // Atomic save_report_atomic under build/temp dir, then clean up.
             let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
             let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
-            transition repo_root_buffer.length <= repo_slice.length {
+            match repo_root_buffer.length <= repo_slice.length {
                 false -> {
                     |byte_buffer|::buffer_close(move repo_root_buffer);
                     |byte_buffer|::buffer_close(move report_buffer);
@@ -859,7 +869,7 @@ public machine test_save_report_atomic_on_host()
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     };
                     let tmp_slice: @[u8] = |pages|::as_slice::<u8>(@tmp_dir.run);
-                    transition tmp_dir.length <= tmp_slice.length {
+                    match tmp_dir.length <= tmp_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move tmp_dir);
                             |byte_buffer|::buffer_close(move repo_root_buffer);
@@ -881,7 +891,7 @@ public machine test_save_report_atomic_on_host()
                 }
             }
         }
-    }
+    };
 }
 
 machine verify_case_builds(
@@ -929,7 +939,7 @@ public machine test_build_program_case_all_builtin_cases()
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
     let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
-    transition repo_root_buffer.length <= repo_slice.length {
+    match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
             crash Trap;
@@ -949,7 +959,7 @@ public machine test_build_program_case_all_builtin_cases()
 
             |byte_buffer|::buffer_close(move repo_root_buffer);
         }
-    }
+    };
 }
 
 public machine test_fixed_point_materialize_and_deployment_helpers()
@@ -960,7 +970,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
     crashes? Abort {
     let repo_root_buffer: |byte_buffer|::ByteBuffer = blocks? find_repo_root_or_trap();
     let repo_slice: @[u8] = |pages|::as_slice::<u8>(@repo_root_buffer.run);
-    transition repo_root_buffer.length <= repo_slice.length {
+    match repo_root_buffer.length <= repo_slice.length {
         false -> {
             |byte_buffer|::buffer_close(move repo_root_buffer);
             crash Trap;
@@ -1048,7 +1058,7 @@ public machine test_fixed_point_materialize_and_deployment_helpers()
 
             |byte_buffer|::buffer_close(move repo_root_buffer);
         }
-    }
+    };
 }
 
 machine parse_two_modes_options(
@@ -1101,15 +1111,16 @@ machine mode_label_by_index(
     mode_index: u64
 ) -> u8
     reaches none {
-    transition mode_index == 0u64 {
+    let outcome: u8 = match mode_index == 0u64 {
         true -> |route_plan|::MODE_INTERPRET,
         false -> {
-            transition mode_index == 1u64 {
+            match mode_index == 1u64 {
                 true -> |route_plan|::MODE_ALPHA,
                 false -> |route_plan|::MODE_NATIVE
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_only_native_omega_publication_selects_the_large_image_compiler()
@@ -1194,7 +1205,16 @@ public machine test_only_native_omega_publication_selects_the_large_image_compil
         crashes? Abort {
         transition combo_index == 9u64 {
             true -> {},
-            false -> {
+            false -> check_image_compiler_pair_advance(combo_index, opts_ctor, opts_exit, opts_lexer, opts_conf)
+        }
+
+        machine check_image_compiler_pair_advance(combo_index: u64, opts_ctor: @|route_plan|::RouteOptions, opts_exit: @|route_plan|::RouteOptions, opts_lexer: @|route_plan|::RouteOptions, opts_conf: @|route_plan|::RouteOptions)
+        requires combo_index <= 9u64
+        terminates by 9u64 - combo_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires combo_index != 9u64 {
                 let gamma_mode: u8 = mode_label_by_index(combo_index / 3u64);
                 let epsilon_mode: u8 = mode_label_by_index(combo_index % 3u64);
                 let expect_full: bool8 = gamma_mode == |route_plan|::MODE_NATIVE && epsilon_mode == |route_plan|::MODE_NATIVE;
@@ -1272,7 +1292,6 @@ public machine test_only_native_omega_publication_selects_the_large_image_compil
 
                 check_image_compiler_pair(combo_index + 1u64, opts_ctor, opts_exit, opts_lexer, opts_conf)
             }
-        }
     }
 }
 
@@ -1297,7 +1316,16 @@ public machine test_each_plan_executes_the_selected_epsilon_target()
         crashes? Abort {
         transition triple_index == 27u64 {
             true -> {},
-            false -> {
+            false -> check_mode_triple_advance(triple_index, opts)
+        }
+
+        machine check_mode_triple_advance(triple_index: u64, opts: @|route_plan|::RouteOptions)
+        requires triple_index <= 27u64
+        terminates by 27u64 - triple_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires triple_index != 27u64 {
                 let gamma_mode: u8 = mode_label_by_index(triple_index / 9u64);
                 let delta_mode: u8 = mode_label_by_index((triple_index / 3u64) % 3u64);
                 let epsilon_mode: u8 = mode_label_by_index(triple_index % 3u64);
@@ -1333,7 +1361,6 @@ public machine test_each_plan_executes_the_selected_epsilon_target()
                 |route_plan|::close_route_plan_list(move plan);
                 check_mode_triple(triple_index + 1u64, opts)
             }
-        }
     }
 }
 
@@ -1386,7 +1413,16 @@ public machine test_epsilon_compiler_can_feed_a_delta_interpreter_on_each_gamma_
         crashes? Abort {
         transition pair_index == 9u64 {
             true -> {},
-            false -> {
+            false -> check_delta_guest_pair_advance(pair_index, opts_direct, opts_gamma)
+        }
+
+        machine check_delta_guest_pair_advance(pair_index: u64, opts_direct: @|route_plan|::RouteOptions, opts_gamma: @|route_plan|::RouteOptions)
+        requires pair_index <= 9u64
+        terminates by 9u64 - pair_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires pair_index != 9u64 {
                 let gamma_mode: u8 = mode_label_by_index(pair_index / 3u64);
                 let delta_mode: u8 = mode_label_by_index(pair_index % 3u64);
 
@@ -1442,7 +1478,6 @@ public machine test_epsilon_compiler_can_feed_a_delta_interpreter_on_each_gamma_
 
                 check_delta_guest_pair(pair_index + 1u64, opts_direct, opts_gamma)
             }
-        }
     }
 }
 
@@ -2178,13 +2213,14 @@ machine frame_ocreq_or_trap(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |compiled_requests|::frame_ocreq_request(source_bytes, path_bytes, open_test_buffer(512u64)) {
+    let outcome: |byte_buffer|::ByteBuffer = match |compiled_requests|::frame_ocreq_request(source_bytes, path_bytes, open_test_buffer(512u64)) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine join_test_path_or_trap(
@@ -2194,13 +2230,14 @@ machine join_test_path_or_trap(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |source_files|::join_path(base, suffix, open_test_buffer(base.length +| suffix.length +| 16u64)) {
+    let outcome: |byte_buffer|::ByteBuffer = match |source_files|::join_path(base, suffix, open_test_buffer(base.length +| suffix.length +| 16u64)) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_matrix_reuses_only_identical_producer_invocations_on_host()

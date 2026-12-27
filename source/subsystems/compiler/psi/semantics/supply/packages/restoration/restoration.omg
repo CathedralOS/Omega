@@ -36,18 +36,20 @@ machine find_matching_establish_loop(
     member_record: u64
 ) -> bool8
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition index < sites.length {
+    terminates by sites.length - index
+{
+    let outcome: bool8 = match index < sites.length {
         true -> {
             let state: EstablishSiteRow = sites[index];
-            transition state.is_establish_record && state.result_record_type == member_record && state.has_checked_field && state.has_matching_arg
+            match state.is_establish_record && state.result_record_type == member_record && state.has_checked_field && state.has_matching_arg
                     && state.initializer_matches_pending {
                 true -> true,
                 false -> find_matching_establish_loop(sites, index + 1u64, member_record)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // 1:1 with `restoration::local_mutable_field_homes` + `field_homes`.
@@ -60,15 +62,16 @@ public machine resolve_local_mutable_field_homes(
     member_record: u64,
     sites: @[EstablishSiteRow]
 ) -> bool8 {
-    transition schemas_empty || path_empty || !has_hidden_member {
+    let outcome: bool8 = match schemas_empty || path_empty || !has_hidden_member {
         true -> false,
         false -> {
-            transition member_access == ACCESS_MUTABLE_BORROW && !member_path_has_runtime_index {
+            match member_access == ACCESS_MUTABLE_BORROW && !member_path_has_runtime_index {
                 true -> find_matching_establish_loop(sites, 0u64, member_record),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_arg_writes_location_loop(
@@ -77,19 +80,21 @@ machine any_arg_writes_location_loop(
     location_root: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         true -> {
             let left: CallWriteArgRow = args[index];
             let direct: bool8 = left.arg_place == location_root && left.arg_access == ACCESS_MUTABLE_BORROW && left.direct_path_covers_package;
             let via_view: bool8 = left.is_mutable_elem_view && left.backing_place == location_root && left.backing_path_covers_package;
-            transition direct || via_view {
+            match direct || via_view {
                 true -> true,
                 false -> any_arg_writes_location_loop(args, index + 1u64, location_root)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // 1:1 with `restoration::local_call_write_origins`.
@@ -102,12 +107,13 @@ public machine local_call_write_origins_resolved(
     homes_found: bool8,
     any_home_has_runtime_index: bool8
 ) -> bool8 {
-    transition schemas_empty || !path_ends_with_referent || !carrier_has_field_tail {
+    let outcome: bool8 = match schemas_empty || !path_ends_with_referent || !carrier_has_field_tail {
         true -> false,
         false -> {
             any_arg_writes_location_loop(call_args, 0u64, location_root) && homes_found && !any_home_has_runtime_index
         }
-    }
+    };
+    outcome
 }
 
 machine count_opened_call_homes_loop(
@@ -117,19 +123,21 @@ machine count_opened_call_homes_loop(
 ) -> u64
     requires index <= args.length
     requires accumulator <= index
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: u64 = match index < args.length {
         true -> {
             let left: OpenedCallArgRow = args[index];
             let emits: bool8 = left.has_borrowed_argument && left.ends_with_referent && left.has_hidden_reference_field && left.target_count == 1u64
                 && !left.target_has_runtime_index && left.input_and_backing_valid;
-            transition emits {
+            match emits {
                 true -> count_opened_call_homes_loop(args, index + 1u64, accumulator + 1u64),
                 false -> count_opened_call_homes_loop(args, index + 1u64, accumulator)
             }
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 // 1:1 with `restoration::opened_call_homes` filtering & count.

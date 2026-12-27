@@ -264,7 +264,7 @@ machine main() crashes? Trap {
         Empty {}
     );
     // initial_sum (10 + 20 + 100 = 130) + out_pair (30 + 40 = 70) + out_byte (200) + u64 (50 + 60 = 110) = 510.
-    match total == 510u64 {
+    transition total == 510u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -318,7 +318,7 @@ machine read_pinned_node<base: address>(
     requires runtime_base == base
     reaches none {
     let node_view: @PinnedNode = |resident|::borrow_resident::<|region|::ReadWrite, |resident|::Pinned, PinnedNode, base>(runtime_base, res);
-    match node_view.self_addr == runtime_base {
+    transition node_view.self_addr == runtime_base {
         true -> node_view.value +% node_view.tag,
         false -> 0u64,
     }
@@ -361,7 +361,7 @@ machine mutate_pinned_node<base: address>(
     set_node_value(@mutable pin_view, 250u64);
     set_node_tag(@mutable pin_view, 42u64);
     let observed: @PinnedNode = |resident|::pinned_as_ref(@pin_view);
-    match addr_ok && observed.self_addr == runtime_base {
+    transition addr_ok && observed.self_addr == runtime_base {
         true -> observed.value +% observed.tag,
         false -> 0u64,
     }
@@ -376,7 +376,7 @@ PinnedScope satisfies |resident|::StackRegionScope<24, u64, u64> {
     ) -> |resident|::StackRegionReturn<base, 24u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
         reaches none {
-        match size_of::<PinnedNode>() == 24u64 && align_of::<PinnedNode>() == 8u64 {
+        let outcome: |resident|::StackRegionReturn<base, 24u64, u64> = match size_of::<PinnedNode>() == 24u64 && align_of::<PinnedNode>() == 8u64 {
             false -> {
                 let result: |resident|::StackRegionReturn<base, 24u64, u64> =
                     |resident|::StackRegionReturn {
@@ -412,7 +412,8 @@ PinnedScope satisfies |resident|::StackRegionScope<24, u64, u64> {
                     };
                 result
             },
-        }
+        };
+        outcome
     }
 }
 
@@ -423,7 +424,7 @@ machine main() crashes? Trap {
         100u64
     );
     // before (100 + 7 = 107) + after (250 + 42 = 292) = 399.
-    match total == 399u64 {
+    transition total == 399u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -499,7 +500,7 @@ PinScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
     ) -> |resident|::StackRegionReturn<base, 8u64, u64>
         requires runtime_base == base, embed(base) % 8 == 0
         reaches none {
-        match size_of::<Boxed>() == 8u64 && align_of::<Boxed>() == 8u64 {
+        let outcome: |resident|::StackRegionReturn<base, 8u64, u64> = match size_of::<Boxed>() == 8u64 && align_of::<Boxed>() == 8u64 {
             false -> {
                 let {} = context;
                 let result: |resident|::StackRegionReturn<base, 8u64, u64> =
@@ -537,7 +538,8 @@ PinScope satisfies |resident|::StackRegionScope<8, Empty, u64> {
                     };
                 result
             },
-        }
+        };
+        outcome
     }
 }
 
@@ -547,7 +549,7 @@ machine main() crashes? Trap {
         @mutable storage,
         Empty {}
     );
-    match total == 55u64 {
+    transition total == 55u64 {
         true -> {},
         false -> { crash Trap; },
     }

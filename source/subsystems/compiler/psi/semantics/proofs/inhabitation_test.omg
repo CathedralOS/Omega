@@ -9,8 +9,9 @@ public trait InhabitationTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine assert_true(
 
 public machine test_observed_storage_and_predicates()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let field_and_case: [|inh|::PathSegment; 2] = [
         |inh|::PathSegment { kind: |inh|::SEG_FIELD, id: 10u64, index: 0u64 },
         |inh|::PathSegment { kind: |inh|::SEG_CASE, id: 20u64, index: 0u64 }
@@ -65,7 +67,8 @@ public machine test_observed_storage_and_predicates()
 
 public machine test_propagation_path_queries_rollback_and_external_erasure()
     satisfies InhabitationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Type 1: uninhabited record (require Falsehood)
     // Type 2: inhabited record (no requires)
     // Type 3: sum with 2 cases (case 10 holds field of type 1 -> excluded; case 20 excluded by requires `self in case 10`) -> proved empty!

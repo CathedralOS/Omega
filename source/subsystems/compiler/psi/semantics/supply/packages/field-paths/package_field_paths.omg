@@ -63,15 +63,16 @@ machine find_type_idx(
     target_id: u64,
     index: u64
 ) -> u64
-    requires index <= types.length {
-    transition index == 0u64 && types.length > 0u64 {
+    requires index <= types.length
+{
+    let outcome: u64 = match index == 0u64 && types.length > 0u64 {
         true -> {
             let first_id: u64 = types[0u64].id;
-            transition {
+            match {
                 target_id > 0u64 && target_id <= types.length && types[target_id - 1u64].id == target_id -> target_id - 1u64,
                 target_id >= first_id -> {
                     let delta: u64 = target_id - first_id;
-                    transition delta < types.length && types[delta].id == target_id {
+                    match delta < types.length && types[delta].id == target_id {
                         true -> delta,
                         false -> scan(types, target_id, 0u64)
                     }
@@ -80,7 +81,8 @@ machine find_type_idx(
             }
         },
         false -> scan(types, target_id, index)
-    }
+    };
+    outcome
 
     machine scan(
         types: @[TypeDecl],
@@ -88,15 +90,17 @@ machine find_type_idx(
         cursor: u64
     ) -> u64
         requires cursor <= types.length
-        terminates by types.length - cursor {
-        transition cursor == types.length {
+        terminates by types.length - cursor
+    {
+        let outcome: u64 = match cursor == types.length {
             true -> types.length,
             false ->
                 match types[cursor].id == target_id {
                     true -> cursor,
                     false -> scan(types, target_id, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -108,8 +112,9 @@ machine copy_segs(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false ->
             match src_start <= pool.length && offset < pool.length - src_start && dst_start <= pool.length && offset < pool.length - dst_start {
@@ -120,7 +125,8 @@ machine copy_segs(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 data AppendSegResult [copy] {
@@ -137,7 +143,7 @@ machine append_path_seg(
     src_len: u64,
     seg: PathSeg
 ) -> AppendSegResult {
-    match src_len < pool.length && pool_used <= pool.length - (src_len + 1u64) {
+    let outcome: AppendSegResult = match src_len < pool.length && pool_used <= pool.length - (src_len + 1u64) {
         false -> AppendSegResult {
                 ok: false,
                 new_start: 0u64,
@@ -173,7 +179,8 @@ machine append_path_seg(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RecordPushResult [copy] {
@@ -189,15 +196,17 @@ machine has_fixed_index_qual(
     index: u64
 ) -> bool8
     requires index <= quals.length
-    terminates by quals.length - index {
-    match index == quals.length {
+    terminates by quals.length - index
+{
+    let outcome: bool8 = match index == quals.length {
         true -> false,
         false ->
             match quals[index].starts_with_fixed_index {
                 true -> true,
                 false -> has_fixed_index_qual(quals, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public data WorkFrame [copy] {
@@ -223,14 +232,15 @@ machine clear_bool_slice_loop(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             buffer[index] = false;
             clear_bool_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_bool_slice_loop(
@@ -240,14 +250,15 @@ machine copy_bool_slice_loop(
     index: u64
 )
     requires count <= destination.length && count <= source.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index];
             copy_bool_slice_loop(destination, source, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine intersect_bool_slice_loop(
@@ -257,14 +268,15 @@ machine intersect_bool_slice_loop(
     index: u64
 )
     requires count <= destination.length && count <= source.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = destination[index] && source[index];
             intersect_bool_slice_loop(destination, source, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine count_bool_slice_loop(
@@ -275,8 +287,9 @@ machine count_bool_slice_loop(
 ) -> u64
     requires count <= buffer.length && index <= count && accumulator <= index
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let next_acc: u64 = match buffer[index] && accumulator < count {
                 true -> accumulator + 1u64,
@@ -285,7 +298,8 @@ machine count_bool_slice_loop(
             count_bool_slice_loop(buffer, count, index + 1u64, next_acc)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine record_push_fail(
@@ -313,7 +327,7 @@ machine push_one_record_field(
     pool_used: u64
 ) -> RecordPushResult {
     let pa: AppendSegResult = append_path_seg(pool, pool_used, item.a_start, item.a_len, PathSeg { kind: SEG_FIELD, id: inp.field_id });
-    match !pa.ok {
+    let outcome: RecordPushResult = match !pa.ok {
         true -> record_push_fail(sp, pair_count, pool_used),
         false -> {
             let pb: AppendSegResult = append_path_seg(pool, pa.next_used, item.b_start, item.b_len, PathSeg { kind: SEG_FIELD, id: outp.field_id });
@@ -354,7 +368,8 @@ machine push_one_record_field(
                 _ -> record_push_fail(sp, pair_count, pb.next_used)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_record_fields_rev_slice(
@@ -371,8 +386,9 @@ machine push_record_fields_rev_slice(
     pool_used: u64
 ) -> RecordPushResult
     requires remaining <= in_cur && in_cur <= fields.length && remaining <= out_cur && out_cur <= fields.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: RecordPushResult = match remaining == 0u64 {
         true -> RecordPushResult {
                 ok: true,
                 sp: sp,
@@ -410,7 +426,8 @@ machine push_record_fields_rev_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_array_elements_rev_slice(
@@ -423,8 +440,9 @@ machine push_array_elements_rev_slice(
     pool: @mutable [PathSeg],
     pool_used: u64
 ) -> RecordPushResult
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: RecordPushResult = match remaining == 0u64 {
         true -> RecordPushResult { ok: true, sp: sp, pair_count: 0u64, pool_used: pool_used },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -452,7 +470,8 @@ machine push_array_elements_rev_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data WalkStepOut {
@@ -522,13 +541,14 @@ machine walk_step_record(
 ) -> WalkStepOut
     requires b_idx < active_public.length
     requires top < sp && sp <= work.length
-    requires pool_used <= pool.length {
+    requires pool_used <= pool.length
+{
     let f_in: u64 = from.fields_start;
     let f_out: u64 = to.fields_start;
     let f_len: u64 = from.fields_len;
     let valid_record: bool8 = from.decl_identity != 0u64 && from.decl_identity == to.decl_identity && from.fields_len == to.fields_len && f_in <= fields.length
         && f_len <= fields.length - f_in && f_out <= fields.length && f_len <= fields.length - f_out;
-    match valid_record {
+    let outcome: WalkStepOut = match valid_record {
         false -> walk_step_fail(pair_count, pool_used),
         true -> {
             active_public[b_idx] = true;
@@ -555,7 +575,8 @@ machine walk_step_record(
                 _ -> walk_step_continue(pushed.sp, pushed.pair_count, pushed.pool_used)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_fixed_array(
@@ -574,8 +595,9 @@ machine walk_step_fixed_array(
 ) -> WalkStepOut
     requires b_idx < active_public.length
     requires top < sp && sp <= work.length
-    requires pool_used <= pool.length {
-    match {
+    requires pool_used <= pool.length
+{
+    let outcome: WalkStepOut = match {
         from.elem_type == to.elem_type && pair_count < pairs.length -> {
             pairs[pair_count] = PathPair {
                 a_start: item.a_start,
@@ -597,7 +619,8 @@ machine walk_step_fixed_array(
                 true -> walk_step_continue(pushed.sp, pair_count, pushed.pool_used)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_type_pair(
@@ -615,10 +638,11 @@ machine walk_step_type_pair(
 ) -> WalkStepOut
     requires active_public.length >= types.length
     requires top < sp && sp <= work.length
-    requires pool_used <= pool.length {
+    requires pool_used <= pool.length
+{
     let a_idx: u64 = find_type_idx(types, item.actual_id, 0u64);
     let b_idx: u64 = find_type_idx(types, item.public_id, 0u64);
-    match {
+    let outcome: WalkStepOut = match {
         !(a_idx < types.length && b_idx < types.length) -> walk_step_fail(pair_count, pool_used),
         active_public[b_idx] -> walk_step_fail(pair_count, pool_used),
         _ -> {
@@ -636,7 +660,8 @@ machine walk_step_type_pair(
                 _ -> walk_step_fail(pair_count, pool_used)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_package_paths_slice_loop(
@@ -654,8 +679,9 @@ machine walk_package_paths_slice_loop(
     requires active_public.length >= types.length
     requires sp <= work.length
     requires pool_used <= pool.length
-    terminates by steps_left {
-    match {
+    terminates by steps_left
+{
+    let outcome: WalkResult = match {
         sp == 0u64 -> WalkResult { ok: true, pair_count: pair_count, seg_pool_used: pool_used },
         steps_left == 0u64 -> WalkResult { ok: false, pair_count: pair_count, seg_pool_used: pool_used },
         _ -> {
@@ -710,7 +736,8 @@ machine walk_package_paths_slice_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded scratch-slice counterpart of `compute_package_field_paths`: lifts
@@ -725,7 +752,7 @@ public machine compute_package_field_paths_with_scratch(
     pairs: @mutable [PathPair],
     pool: @mutable [PathSeg]
 ) -> WalkResult {
-    match work.length > 0u64 && active_public.length >= types.length && pool.length <= 1000000000u64 {
+    let outcome: WalkResult = match work.length > 0u64 && active_public.length >= types.length && pool.length <= 1000000000u64 {
         false -> WalkResult { ok: false, pair_count: 0u64, seg_pool_used: 0u64 },
         true -> {
             clear_bool_slice_loop(active_public, types.length, 0u64);
@@ -742,7 +769,8 @@ public machine compute_package_field_paths_with_scratch(
             let step_budget: u64 = pool.length + 2u64;
             walk_package_paths_slice_loop(types, fields, active_public, work, 1u64, pairs, 0u64, pool, 0u64, step_budget)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_domains_for_index_loop(
@@ -753,8 +781,9 @@ machine mark_domains_for_index_loop(
     index_domains: @mutable [bool8]
 ) -> bool8
     requires index <= quals.length && domain_count <= index_domains.length
-    terminates by quals.length - index {
-    match index == quals.length {
+    terminates by quals.length - index
+{
+    let outcome: bool8 = match index == quals.length {
         true -> true,
         false -> {
             let quotient: ProjectedQual = quals[index];
@@ -771,7 +800,8 @@ machine mark_domains_for_index_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intersect_indices_slice_loop(
@@ -783,8 +813,9 @@ machine intersect_indices_slice_loop(
     index_domains: @mutable [bool8]
 ) -> bool8
     requires index <= count && domain_count <= common_domains.length && domain_count <= index_domains.length
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             clear_bool_slice_loop(index_domains, domain_count, 0u64);
@@ -803,7 +834,8 @@ machine intersect_indices_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded scratch-slice counterpart of `select_fixed_array_memberships`:
@@ -817,7 +849,8 @@ public machine select_fixed_array_memberships_with_scratch(
     index_domains: @mutable [bool8]
 ) -> ArraySelectSliceResult {
     let uniform: bool8 = !has_fixed_index_qual(quals, 0u64);
-    match array_len == 0u64 || (array_len > MAX_EXPANSION && !uniform) || domain_count > common_domains.length || domain_count > index_domains.length {
+    let outcome: ArraySelectSliceResult = match array_len == 0u64 || (array_len > MAX_EXPANSION && !uniform) || domain_count > common_domains.length
+            || domain_count > index_domains.length {
         true -> ArraySelectSliceResult { ok: false, uniform: uniform, common_count: 0u64 },
         false -> {
             clear_bool_slice_loop(common_domains, domain_count, 0u64);
@@ -833,5 +866,6 @@ public machine select_fixed_array_memberships_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

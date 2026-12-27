@@ -26,13 +26,14 @@ public machine fixed_index_checks(
         false -> |carrier|::SIGN_UNSIGNED
     };
     let integer: |integers|::OptIntegerType = |integers|::int_type_new(sign, width);
-    match |path|::runtime_index_bound(index, integer, extent) {
+    let outcome: FixedIndexChecks = match |path|::runtime_index_bound(index, integer, extent) {
         |path|::RuntimeIndexBound::Truth -> FixedIndexChecks { valid: true, .. },
         |path|::RuntimeIndexBound::Nonnegative { .. } -> FixedIndexChecks { valid: true, nonnegative: true, .. },
         |path|::RuntimeIndexBound::LessThan { .. } -> FixedIndexChecks { valid: true, below_extent: true, .. },
         |path|::RuntimeIndexBound::Conjunction { .. } -> FixedIndexChecks { valid: true, nonnegative: true, below_extent: true },
         |path|::RuntimeIndexBound::Invalid -> FixedIndexChecks { .. }
-    }
+    };
+    outcome
 }
 
 // One row per preceding operation in the current block, in execution order.
@@ -64,7 +65,8 @@ machine last_step(
     segments: @[|path|::PathSegment],
     end: u64
 ) -> |path|::PathSegment
-    requires end > 0, end <= segments.length {
+    requires end > 0, end <= segments.length
+{
     segments[end - 1]
 }
 
@@ -93,8 +95,9 @@ public machine preceding_collection_length(
     ) -> u64
         requires remaining <= operations.length
         requires prefix.start <= segments.length, prefix.len <= segments.length - prefix.start
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0 {
             true -> 0,
             false -> {
                 let operation: LengthOperation = operations[remaining - 1];
@@ -114,14 +117,15 @@ public machine preceding_collection_length(
                         ),
                     LengthOperand::Other -> false
                 };
-                transition {
+                match {
                     operation.operand in LengthOperand::Other -> 0,
                     operation.place != root || !same -> scan(operations, segments, root, prefix, field, remaining - 1),
                     !count_type(operation.result_type) -> 0,
                     _ -> operation.result
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -145,18 +149,18 @@ public machine measured_index_goal(
     field: u64,
     selector_type: |integers|::OptIntegerType
 ) -> MeasuredIndexGoal {
-    transition {
+    let outcome: MeasuredIndexGoal = match {
         root == 0 || selection.len == 0 || selection.start > segments.length || selection.len > segments.length - selection.start ->
             MeasuredIndexGoal::InvalidPath,
         _ -> {
             let prefix: |path|::PathSpan = |path|::PathSpan { start: selection.start, len: selection.len - 1 };
             let step: |path|::PathSegment = last_step(segments, selection.start + selection.len);
-            transition {
+            match {
                 step.kind != |path|::SP_SEG_RUNTIME_INDEX || step.b == 0 -> MeasuredIndexGoal::InvalidPath,
                 step.a == 0 || !selector_type.some -> MeasuredIndexGoal::MissingSelector,
                 _ -> {
                     let length: u64 = preceding_collection_length(operations, segments, root, prefix, field);
-                    transition {
+                    match {
                         length == 0 -> MeasuredIndexGoal::MissingExtent,
                         !count_type(selector_type) -> MeasuredIndexGoal::UnsupportedSelector,
                         _ -> MeasuredIndexGoal::LessThan { obligation: step.b, index: step.a, length: length }
@@ -164,7 +168,8 @@ public machine measured_index_goal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PrimitiveReadTypeResult [copy] {
@@ -180,8 +185,9 @@ public machine canonical_primitive_field_read_type(
     child_is_primitive_scalar: bool8,
     child_scalar_type_id: u32
 ) -> PrimitiveReadTypeResult
-    reaches none {
-    match field.field_type_kind {
+    reaches none
+{
+    let outcome: PrimitiveReadTypeResult = match field.field_type_kind {
         0u8 ->
             match !field.is_erased_relevance && field.has_scalar_type && field.scalar_type_id != 0u32 {
                 true -> PrimitiveReadTypeResult { found: true, scalar_type_id: field.scalar_type_id },
@@ -198,7 +204,8 @@ public machine canonical_primitive_field_read_type(
                 false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
             },
         _ -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine canonical_primitive_read_type_from_fields(
@@ -208,9 +215,10 @@ public machine canonical_primitive_read_type_from_fields(
     child_is_primitive_scalar: bool8,
     child_scalar_type_id: u32
 ) -> PrimitiveReadTypeResult
-    reaches none {
+    reaches none
+{
     let lookup: |rfs|::ContractFieldLookup = |rfs|::observed_contract_field_declaration(container_is_record_or_case, fields, target_field_id);
-    match lookup.found {
+    transition lookup.found {
         false -> PrimitiveReadTypeResult { found: false, scalar_type_id: 0u32 },
         true -> canonical_primitive_field_read_type(lookup.field, child_is_primitive_scalar, child_scalar_type_id)
     }
@@ -267,9 +275,10 @@ machine no_borrowed_storage_field(
 public machine borrowed_storage_field_type(
     field: BorrowedStorageField
 ) -> BorrowedStorageFieldResult
-    reaches none {
+    reaches none
+{
     let is_owned_byte_field: bool8 = (field.kind == BORROWED_FIELD_BYTE_SEQUENCE || field.kind == BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE) && field.carrier_kind == BYTE_CARRIER_BOUNDED_OWNED;
-    match {
+    transition {
         is_owned_byte_field ->
             BorrowedStorageFieldResult {
                 found: true,

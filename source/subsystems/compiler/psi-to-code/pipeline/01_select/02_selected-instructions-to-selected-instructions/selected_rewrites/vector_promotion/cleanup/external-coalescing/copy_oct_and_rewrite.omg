@@ -54,8 +54,9 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right && (result == left || result == right) {
-    match left <= right {
+    ensures result <= left && result <= right && (result == left || result == right)
+{
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -65,8 +66,9 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result >= left && result >= right && (result == left || result == right) {
-    match left >= right {
+    ensures result >= left && result >= right && (result == left || result == right)
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -78,17 +80,19 @@ machine member(
     index: u64
 ) -> bool8
     requires index <= quads.length
-    terminates by quads.length - index {
-    transition index < quads.length {
+    terminates by quads.length - index
+{
+    let outcome: bool8 = match index < quads.length {
         false -> false,
         true -> {
             let quotient: CopyQuad = quads[index];
-            transition key == quotient.lo.load_idx || key == quotient.hi.load_idx || key == quotient.lo.store_idx || key == quotient.hi.store_idx {
+            match key == quotient.lo.load_idx || key == quotient.hi.load_idx || key == quotient.lo.store_idx || key == quotient.hi.store_idx {
                 true -> true,
                 false -> member(quads, key, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_span_loop(
@@ -102,8 +106,9 @@ machine check_span_loop(
     quads: @[CopyQuad]
 ) -> bool8
     requires quads.length > 0 && end_exclusive <= insts.length && key <= end_exclusive
-    terminates by end_exclusive - key {
-    transition key < end_exclusive {
+    terminates by end_exclusive - key
+{
+    let outcome: bool8 = match key < end_exclusive {
         true -> {
             let q0: CopyQuad = quads[0];
             match member(quads, key, 0) {
@@ -122,7 +127,8 @@ machine check_span_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine ranges_disjoint_32(
@@ -136,7 +142,7 @@ machine oct_addrs_disjoint_32(
     source: |ec|::CopyAddr,
     destination: |ec|::CopyAddr
 ) -> bool8 {
-    match source.is_frame && destination.is_frame {
+    let outcome: bool8 = match source.is_frame && destination.is_frame {
         true ->
             (source.is_local_frame != destination.is_local_frame) || (source.slot_or_base != destination.slot_or_base) || ranges_disjoint_32(
                 source.offset,
@@ -147,7 +153,8 @@ machine oct_addrs_disjoint_32(
                 source.offset,
                 destination.offset
             )
-    }
+    };
+    outcome
 }
 
 machine distinct_4_u64(
@@ -183,7 +190,7 @@ public machine match_32byte_copy_oct(
     let no_match: CopyOctMatchResult = CopyOctMatchResult { matched: false, q0_is_a: false };
     let asc: bool8 = |ec|::copy_addrs_contiguous(qa.lo.src, qb.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qa.lo.dst, qb.lo.dst, 16u32);
     let desc: bool8 = |ec|::copy_addrs_contiguous(qb.lo.src, qa.lo.src, 16u32) && |ec|::copy_addrs_contiguous(qb.lo.dst, qa.lo.dst, 16u32);
-    match !(asc || desc) {
+    let outcome: CopyOctMatchResult = match !(asc || desc) {
         true -> no_match,
         false -> {
             let q0: CopyQuad = match asc {
@@ -234,7 +241,8 @@ public machine match_32byte_copy_oct(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OctPartnerFound [copy] {
@@ -259,7 +267,7 @@ machine available_half(
 ) -> bool8 {
     let load: u64 = half.load_idx;
     let store: u64 = half.store_idx;
-    transition {
+    let outcome: bool8 = match {
         load >= store || store >= insts.length || store >= edits.length -> false,
         !(edits[load] in CopyEdit::Keep) || !(edits[store] in CopyEdit::Keep) -> false,
         _ -> {
@@ -268,7 +276,8 @@ machine available_half(
             read.kind_tag == INST_LOAD64 && write.kind_tag == INST_STORE64 && read.has_def && !write.has_def && read.def_vreg == write.val_vreg
                 && read.ptr_vreg == quad.load_ptr && write.ptr_vreg == quad.store_ptr && read.byte_offset == half.load_off && write.byte_offset == half.store_off
         }
-    }
+    };
+    outcome
 }
 
 machine available(
@@ -281,7 +290,7 @@ machine available(
     let hi: |ec|::CopyHalf = quad.hi;
     let first: u64 = min_u64(lo.load_idx, hi.load_idx);
     let last: u64 = max_u64(lo.store_idx, hi.store_idx);
-    transition {
+    let outcome: bool8 = match {
         !distinct_4_u64(lo.load_idx, hi.load_idx, lo.store_idx, hi.store_idx) -> false,
         !available_half(insts, edits, lo, quad) || !available_half(insts, edits, hi, quad) -> false,
         !|ec|::copy_addrs_contiguous(lo.src, hi.src, 8) || !|ec|::copy_addrs_contiguous(lo.dst, hi.dst, 8) -> false,
@@ -294,7 +303,8 @@ machine available(
             let single: [CopyQuad; 1] = [quad];
             check_span_loop(insts, first, last + 1, first, max_u64(lo.load_idx, hi.load_idx), min_u64(lo.store_idx, hi.store_idx), last, @single[..])
         }
-    }
+    };
+    outcome
 }
 
 machine partner(
@@ -306,8 +316,9 @@ machine partner(
     index: u64
 ) -> OctPartnerFound
     requires index <= quads.length
-    terminates by quads.length - index {
-    transition index < quads.length {
+    terminates by quads.length - index
+{
+    let outcome: OctPartnerFound = match index < quads.length {
         false -> OctPartnerFound { .. },
         true -> {
             let other: CopyQuad = quads[index];
@@ -315,12 +326,13 @@ machine partner(
                 true -> match_32byte_copy_oct(first, other, insts, arch),
                 false -> CopyOctMatchResult { .. }
             };
-            transition check.matched {
+            match check.matched {
                 true -> OctPartnerFound { found: true, partner_idx: index, q0_is_a: check.q0_is_a },
                 false -> partner(insts, edits, arch, first, quads, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 data Merged [copy] {
@@ -337,13 +349,14 @@ machine reserve(
     merged: Merged
 ) -> Merged
     requires index <= halves.length
-    terminates by halves.length - index {
-    transition index < halves.length {
+    terminates by halves.length - index
+{
+    let outcome: Merged = match index < halves.length {
         false -> merged,
         true -> {
             let load: u64 = halves[index].load_idx;
             let store: u64 = halves[index].store_idx;
-            transition load < insts.length && store < insts.length && load < edits.length && store < edits.length {
+            match load < insts.length && store < insts.length && load < edits.length && store < edits.length {
                 false -> Merged { last: 18446744073709551615u64, .. },
                 true -> {
                     edits[load] = CopyEdit::Remove;
@@ -357,7 +370,8 @@ machine reserve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine widen(
@@ -377,7 +391,7 @@ machine widen(
     let load: u64 = low.lo.load_idx;
     let merged: Merged = reserve(insts, edits, halves, 0, Merged { .. });
     let store: u64 = merged.last;
-    transition {
+    let outcome: bool8 = match {
         id > 4294967293u32 || temp == 4294967295u32 -> false,
         load >= insts.length || store >= insts.length || load >= edits.length || store >= edits.length -> false,
         _ -> {
@@ -429,7 +443,8 @@ machine widen(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine plan(
@@ -442,8 +457,9 @@ machine plan(
     index: u64
 ) -> bool8
     requires index <= quads.length
-    terminates by quads.length - index {
-    transition {
+    terminates by quads.length - index
+{
+    let outcome: bool8 = match {
         index >= quads.length || result.next_instruction_id > 4294967293u32 || result.next_vreg_id == 4294967295u32 -> true,
         _ -> {
             let quotient: CopyQuad = quads[index];
@@ -474,12 +490,13 @@ machine plan(
                     }
                 }
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true -> plan(insts, quads, arch, wide, edits, result, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset(
@@ -487,14 +504,15 @@ machine reset(
     index: u64
 )
     requires index <= edits.length
-    terminates by edits.length - index {
-    transition index < edits.length {
+    terminates by edits.length - index
+{
+    match index < edits.length {
         false -> {},
         true -> {
             edits[index] = CopyEdit::Keep;
             reset(edits, index + 1)
         }
-    }
+    };
 }
 
 machine compact(
@@ -504,8 +522,9 @@ machine compact(
     kept: u64
 ) -> u64
     requires kept <= index && index <= insts.length && insts.length <= edits.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: u64 = match index < insts.length {
         false -> kept,
         true ->
             match edits[index] {
@@ -519,7 +538,8 @@ machine compact(
                     compact(insts, edits, index + 1, kept + 1)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Settlements bind instruction positions. Plan against the unchanged block,
@@ -540,7 +560,7 @@ public machine plan_and_rewrite_copy_block(
         ..
     };
     mutable result: CopyBlockRewriteResult = unchanged;
-    transition {
+    let outcome: CopyBlockRewriteResult = match {
         block_has_settlement || quads.length == 0 -> unchanged,
         edits.length < insts.length -> CopyBlockRewriteResult {
                 overflow: true,
@@ -550,7 +570,7 @@ public machine plan_and_rewrite_copy_block(
             },
         _ -> {
             reset(@mutable edits[..insts.length], 0);
-            transition {
+            match {
                 !plan(@insts[..], quads, arch, true, edits, @mutable result, 0) -> unchanged,
                 !plan(@insts[..], quads, arch, false, edits, @mutable result, 0) -> unchanged,
                 !result.changed -> unchanged,
@@ -561,5 +581,6 @@ public machine plan_and_rewrite_copy_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }

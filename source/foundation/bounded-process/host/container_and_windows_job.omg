@@ -111,14 +111,15 @@ public machine classify_unix_kill_group_result(
     raw_errno: i32,
     already_retried: bool8
 ) -> u8 {
-    match succeeded || raw_errno == UNIX_ERRNO_ESRCH {
+    let outcome: u8 = match succeeded || raw_errno == UNIX_ERRNO_ESRCH {
         true -> TERMINATE_CLOSED,
         false ->
             match !already_retried && raw_errno == UNIX_ERRNO_EPERM {
                 true -> TERMINATE_NEEDS_REAP_AND_RETRY,
                 false -> TERMINATE_ERROR
             }
-    }
+    };
+    outcome
 }
 
 public machine container_mark_closed(
@@ -136,7 +137,7 @@ public machine container_mark_reaped(
 public machine container_try_finish(
     state: @mutable ContainerLifecycleState
 ) -> u8 {
-    match !state.container_closed {
+    let outcome: u8 = match !state.container_closed {
         true -> FINISH_ERR_CONTAINER_NOT_CLOSED,
         false ->
             match !state.reaped {
@@ -146,7 +147,8 @@ public machine container_try_finish(
                     FINISH_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine container_drop_needs_cleanup(
@@ -164,24 +166,61 @@ machine parse_decimal_fd_loop(
 ) -> DescriptorParseResult
     requires byte_index <= name_bytes.length
     requires accumulator <= 2147483647u64
-    terminates by name_bytes.length - byte_index {
+    terminates by name_bytes.length - byte_index
+{
     transition {
-        byte_index >= name_bytes.length ->
-            match accumulator >= 3u64 {
-                true -> DescriptorParseResult { valid: true, descriptor: accumulator as i32 },
-                false -> DescriptorParseResult { valid: false, descriptor: 0i32 }
-            },
-        _ -> {
-            let byte: u8 = name_bytes[byte_index];
-            match byte < 48u8 || byte > 57u8 {
+        byte_index >= name_bytes.length -> parse_decimal_fd_loop_finish(name_bytes, byte_index, accumulator),
+        _ -> parse_decimal_fd_loop_advance(name_bytes, byte_index, accumulator)
+    }
+
+    machine parse_decimal_fd_loop_finish(
+        name_bytes: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> DescriptorParseResult
+        requires byte_index <= name_bytes.length
+        requires accumulator <= 2147483647u64
+        terminates by name_bytes.length - byte_index
+        requires byte_index >= name_bytes.length
+    {
+        transition accumulator >= 3u64 {
+            true -> DescriptorParseResult { valid: true, descriptor: accumulator as i32 },
+            false -> DescriptorParseResult { valid: false, descriptor: 0i32 }
+        }
+    }
+
+    machine parse_decimal_fd_loop_advance(
+        name_bytes: @[u8],
+        byte_index: u64,
+        accumulator: u64
+    ) -> DescriptorParseResult
+        requires byte_index <= name_bytes.length
+        requires accumulator <= 2147483647u64
+        terminates by name_bytes.length - byte_index
+        requires byte_index < name_bytes.length
+    {
+        let byte: u8 = name_bytes[byte_index];
+        transition byte < 48u8 || byte > 57u8 {
+            true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
+            false -> parse_decimal_fd_loop_step_2(name_bytes, byte_index, accumulator, byte)
+        }
+
+        machine parse_decimal_fd_loop_step_2(
+            name_bytes: @[u8],
+            byte_index: u64,
+            accumulator: u64,
+            byte: u8
+        ) -> DescriptorParseResult
+            requires byte_index <= name_bytes.length
+            requires accumulator <= 2147483647u64
+            terminates by name_bytes.length - byte_index
+            requires byte_index < name_bytes.length
+            requires byte >= 48u8 && byte <= 57u8
+        {
+            let digit: u64 = (byte - 48u8) as u64;
+            transition accumulator > 214748364u64 || (accumulator == 214748364u64 && digit > 7u64) {
                 true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
-                false -> {
-                    let digit: u64 = (byte - 48u8) as u64;
-                    match accumulator > 214748364u64 || (accumulator == 214748364u64 && digit > 7u64) {
-                        true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
-                        false -> parse_decimal_fd_loop(name_bytes, byte_index + 1u64, (accumulator * 10u64) + digit)
-                    }
-                }
+                false -> parse_decimal_fd_loop(name_bytes, byte_index + 1u64, (accumulator * 10u64) + digit)
             }
         }
     }
@@ -190,7 +229,7 @@ machine parse_decimal_fd_loop(
 public machine parse_private_descriptor_name(
     name_bytes: @[u8]
 ) -> DescriptorParseResult {
-    match name_bytes.length == 0u64 {
+    transition name_bytes.length == 0u64 {
         true -> DescriptorParseResult { valid: false, descriptor: 0i32 },
         false -> parse_decimal_fd_loop(name_bytes, 0u64, 0u64)
     }
@@ -201,7 +240,7 @@ public machine parse_private_descriptor_name(
 public machine build_windows_job_limits(
     limits: |bp|::BoundedProcessLimits
 ) -> WindowsJobLimitsResult {
-    match |bp|::validate_process_limits(limits) != |bp|::PREP_OK {
+    let outcome: WindowsJobLimitsResult = match |bp|::validate_process_limits(limits) != |bp|::PREP_OK {
         true ->
             WindowsJobLimitsResult {
                 status: JOB_LIMIT_ERR_INVALID_LIMITS,
@@ -243,7 +282,8 @@ public machine build_windows_job_limits(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine windows_job_observer_init(
@@ -262,7 +302,7 @@ public machine windows_job_process_notification(
     completion_key: u64,
     message_code: u32
 ) -> u8 {
-    match completion_key != state.owner_key {
+    let outcome: u8 = match completion_key != state.owner_key {
         true -> JOB_NOTIFY_ERR_KEY_MISMATCH,
         false -> {
             match message_code {
@@ -285,7 +325,8 @@ public machine windows_job_process_notification(
             };
             JOB_NOTIFY_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine windows_job_is_complete(
@@ -315,7 +356,7 @@ public machine windows_debug_observer_step(
     first_chance: bool8,
     exception_code: u32
 ) -> DebugEventStepResult {
-    match event_code == DEBUG_EVENT_EXCEPTION {
+    let outcome: DebugEventStepResult = match event_code == DEBUG_EVENT_EXCEPTION {
         true ->
             match first_chance {
                 true ->
@@ -369,7 +410,8 @@ public machine windows_debug_observer_step(
                         should_stop: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Windows Suspended Thread Resumption (`windows/launch.rs`) ---
@@ -377,7 +419,7 @@ public machine windows_debug_observer_step(
 public machine classify_resume_thread_count(
     previous_suspend_count: u32
 ) -> u8 {
-    match previous_suspend_count {
+    transition previous_suspend_count {
         4294967295u32 -> RESUME_ERR_API_FAILED,
         0u32 -> RESUME_ERR_NOT_SUSPENDED,
         1u32 -> RESUME_DONE,

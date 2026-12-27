@@ -14,7 +14,7 @@ machine append_bytes(
         false -> {
             $ok_flag = false;
         }
-    }
+    };
 
     machine copy_loop(
         destination: @mutable [u8],
@@ -23,15 +23,16 @@ machine append_bytes(
         byte_index: u64
     )
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length && $position < destination.length {
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length && $position < destination.length {
             true -> {
                 destination[$position] = bytes[byte_index];
                 $position = $position + 1u64;
                 copy_loop(destination, position, bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -53,7 +54,7 @@ machine append_u64_decimal(
                 false -> {}
             }
         }
-    }
+    };
 
     machine extract_digits(
         digits_buf: @mutable [u8],
@@ -62,15 +63,17 @@ machine append_u64_decimal(
         steps_remaining: u64
     ) -> u64
         requires count <= digits_buf.length
-        terminates by steps_remaining {
-        transition steps_remaining > 0u64 && remaining > 0u64 && count < digits_buf.length {
+        terminates by steps_remaining
+    {
+        let outcome: u64 = match steps_remaining > 0u64 && remaining > 0u64 && count < digits_buf.length {
             true -> {
                 let digit: u8 = ((remaining % 10u64) as u8) + 48u8;
                 digits_buf[count] = digit;
                 extract_digits(digits_buf, count + 1u64, remaining / 10u64, steps_remaining - 1u64)
             },
             false -> count
-        }
+        };
+        outcome
     }
 
     machine emit_reversed(
@@ -81,15 +84,16 @@ machine append_u64_decimal(
         remaining: u64
     )
         requires remaining <= digits_buf.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let single: [u8; 1] = [digits_buf[remaining - 1u64]];
                 append_bytes(destination, position, ok, @single[..]);
                 emit_reversed(destination, position, ok, digits_buf, remaining - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -105,7 +109,7 @@ machine append_compiler_name(
         _ -> {
             $ok_flag = false;
         }
-    }
+    };
 }
 
 machine append_stage_name(
@@ -127,7 +131,7 @@ machine append_stage_name(
         _ -> {
             $ok_flag = false;
         }
-    }
+    };
 }
 
 machine append_kv_u64(
@@ -193,14 +197,15 @@ machine is_ascii_whitespace_not_space(
 machine line_has_bad_whitespace(
     line: @[u8]
 ) -> bool8 {
-    match line.length == 0u64 {
+    let outcome: bool8 = match line.length == 0u64 {
         true -> false,
         false ->
             match line[0u64] == 32u8 || line[line.length - 1u64] == 32u8 {
                 true -> true,
                 false -> scan_ws(line, 0u64, false)
             }
-    }
+    };
+    outcome
 
     machine scan_ws(
         bytes: @[u8],
@@ -208,8 +213,9 @@ machine line_has_bad_whitespace(
         prev_space: bool8
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true -> {
                 let current_byte: u8 = bytes[byte_index];
                 match is_ascii_whitespace_not_space(current_byte) || (prev_space && current_byte == 32u8) {
@@ -218,7 +224,8 @@ machine line_has_bad_whitespace(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -231,7 +238,8 @@ machine tokenize_spaces_28(
     line: @[u8],
     out_tokens: @mutable [TokenBounds]
 ) -> u64
-    requires out_tokens.length >= 28u64 {
+    requires out_tokens.length >= 28u64
+{
     mutable token_count: u64 = 0u64;
     scan_tokens(line, out_tokens, 0u64, 0u64, @mutable token_count);
     token_count
@@ -244,8 +252,9 @@ machine tokenize_spaces_28(
         count: @mutable u64
     )
         requires token_start <= byte_index && byte_index <= bytes.length && tokens.length >= 28u64
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 32u8 {
                     true -> {
@@ -269,7 +278,7 @@ machine tokenize_spaces_28(
                 };
                 $count = |ft|::saturating_add_u64($count, 1u64);
             }
-        }
+        };
     }
 }
 
@@ -284,7 +293,8 @@ machine find_equals(
     start: u64,
     end: u64
 ) -> u64
-    requires start <= end && end <= bytes.length {
+    requires start <= end && end <= bytes.length
+{
     scan_eq(bytes, start, end)
 
     machine scan_eq(
@@ -293,15 +303,17 @@ machine find_equals(
         limit: u64
     ) -> u64
         requires byte_index <= limit && limit <= data_bytes.length
-        terminates by limit - byte_index {
-        transition byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: u64 = match byte_index < limit {
             true ->
                 match data_bytes[byte_index] == 61u8 {
                     true -> byte_index,
                     false -> scan_eq(data_bytes, byte_index + 1u64, limit)
                 },
             false -> limit
-        }
+        };
+        outcome
     }
 }
 
@@ -310,7 +322,7 @@ machine parse_key_value_bounds(
     token: TokenBounds,
     expected_key: @[u8]
 ) -> KeyValueSplit {
-    match token.start <= token.end && token.end <= line.length {
+    let outcome: KeyValueSplit = match token.start <= token.end && token.end <= line.length {
         false -> KeyValueSplit {
                 error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
                 value_start: 0u64,
@@ -339,13 +351,14 @@ machine parse_key_value_bounds(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_strict_u64(
     bytes: @[u8]
 ) -> |ft|::CheckedU64 {
-    match bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
+    transition bytes.length == 0u64 || (bytes.length > 1u64 && bytes[0u64] == 48u8) {
         true -> |ft|::CheckedU64 { ok: false, value: 0u64 },
         false -> digit_loop(bytes, 0u64, 0u64)
     }
@@ -356,8 +369,9 @@ machine parse_strict_u64(
         accum: u64
     ) -> |ft|::CheckedU64
         requires byte_index <= digits.length
-        terminates by digits.length - byte_index {
-        transition byte_index < digits.length {
+        terminates by digits.length - byte_index
+    {
+        let outcome: |ft|::CheckedU64 = match byte_index < digits.length {
             true -> {
                 let ch: u8 = digits[byte_index];
                 match ch >= 48u8 && ch <= 57u8 {
@@ -372,7 +386,8 @@ machine parse_strict_u64(
                 }
             },
             false -> |ft|::CheckedU64 { ok: true, value: accum }
-        }
+        };
+        outcome
     }
 }
 
@@ -410,7 +425,7 @@ machine parse_u64_field(
                     }
             }
         }
-    }
+    };
 }
 
 machine parse_u16_field(
@@ -433,14 +448,14 @@ machine parse_u16_field(
                 }
             },
         false -> {}
-    }
+    };
 }
 
 public machine parse_canonical_report_line(
     line: @[u8]
 ) -> |ft|::ReportParseResult {
     let blank_report: |ft|::FactBoundaryAccountingReport = |ft|::empty_report();
-    match line.length == 0u64 {
+    let outcome: |ft|::ReportParseResult = match line.length == 0u64 {
         true -> |ft|::ReportParseResult {
                 ok: false,
                 error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
@@ -455,7 +470,8 @@ public machine parse_canonical_report_line(
                     },
                 false -> parse_tokenized(line, blank_report)
             }
-    }
+    };
+    outcome
 
     machine parse_tokenized(
         bytes: @[u8],
@@ -494,7 +510,7 @@ public machine parse_canonical_report_line(
         ];
         let token_count: u64 = tokenize_spaces_28(bytes, @mutable tokens[..]);
         let prefix_tok: TokenBounds = tokens[0u64];
-        match prefix_tok.start <= prefix_tok.end && prefix_tok.end <= bytes.length {
+        let outcome: |ft|::ReportParseResult = match prefix_tok.start <= prefix_tok.end && prefix_tok.end <= bytes.length {
             false -> |ft|::ReportParseResult {
                     ok: false,
                     error_kind: |ft|::PARSE_ERR_INVALID_PREFIX,
@@ -517,7 +533,8 @@ public machine parse_canonical_report_line(
                             false -> parse_fields(bytes, @tokens[..], blank)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_fields(
@@ -525,11 +542,12 @@ public machine parse_canonical_report_line(
         tokens: @[TokenBounds],
         blank: |ft|::FactBoundaryAccountingReport
     ) -> |ft|::ReportParseResult
-        requires tokens.length == 28u64 {
+        requires tokens.length == 28u64
+    {
         mutable report: |ft|::FactBoundaryAccountingReport = blank;
         mutable err_kind: u8 = |ft|::PARSE_OK;
         // Validate token bounds safely before slicing.
-        match !all_token_bounds_valid(tokens, bytes.length) {
+        let outcome: |ft|::ReportParseResult = match !all_token_bounds_valid(tokens, bytes.length) {
             true -> |ft|::ReportParseResult {
                     ok: false,
                     error_kind: |ft|::PARSE_ERR_MALFORMED_FIELD,
@@ -689,7 +707,8 @@ public machine parse_canonical_report_line(
                     false -> |ft|::ReportParseResult { ok: false, error_kind: err_kind, report: blank }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_token_bounds_valid(
@@ -704,15 +723,17 @@ public machine parse_canonical_report_line(
             token_index: u64
         ) -> bool8
             requires token_index <= toks.length
-            terminates by toks.length - token_index {
-            transition token_index < toks.length {
+            terminates by toks.length - token_index
+        {
+            let outcome: bool8 = match token_index < toks.length {
                 true ->
                     match toks[token_index].start <= toks[token_index].end && toks[token_index].end <= limit {
                         true -> check_loop(toks, limit, token_index + 1u64),
                         false -> false
                     },
                 false -> true
-            }
+            };
+            outcome
         }
     }
 }

@@ -83,16 +83,18 @@ machine unsupported_contains(
     index: u64
 ) -> bool8
     requires index <= count, count <= notes.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
-            transition notes[index].machine_id == machine_id {
+            match notes[index].machine_id == machine_id {
                 true -> true,
                 _ -> unsupported_contains(notes, count, machine_id, index + 1u64)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `verdict/witnesses.rs::Unsupported::note`.
@@ -102,12 +104,12 @@ public machine unsupported_note(
     machine_id: u32,
     refusal_code: u32
 ) -> u64 {
-    transition count <= notes.length {
+    let outcome: u64 = match count <= notes.length {
         true -> {
-            transition unsupported_contains(@notes[..], count, machine_id, 0u64) {
+            match unsupported_contains(@notes[..], count, machine_id, 0u64) {
                 true -> count,
                 _ -> {
-                    transition count < notes.length {
+                    match count < notes.length {
                         true -> {
                             notes[count] = UnsupportedNote { machine_id: machine_id, refusal_code: refusal_code };
                             count + 1u64
@@ -118,7 +120,8 @@ public machine unsupported_note(
             }
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 machine reduce_affine_loop(
@@ -140,11 +143,12 @@ machine reduce_affine_loop(
     requires borrow_count <= index
     requires claim_count <= index
     terminates by
-    outcomes.length - index {
-    transition index < outcomes.length {
+    outcomes.length - index
+{
+    let outcome: AffineSummary = match index < outcomes.length {
         true -> {
             let item: AffineOutcome = outcomes[index];
-            transition {
+            match {
                 item.kind == AFFINE_OK -> {
                     let next_claims: u64 = claim_count + 1u64;
                     let next_borrows: u64 = match !item.has_unavailable && item.has_borrow_ends {
@@ -174,7 +178,7 @@ machine reduce_affine_loop(
                         true -> first_unsup_code,
                         _ -> item.refusal_code
                     };
-                    transition next_unsup <= notes.length {
+                    match next_unsup <= notes.length {
                         true ->
                             reduce_affine_loop(
                                 outcomes,
@@ -213,7 +217,7 @@ machine reduce_affine_loop(
             }
         },
         _ -> {
-            transition has_unsup {
+            match has_unsup {
                 true -> {
                     let reported_unsup: u64 = match unsup_count > 0u64 {
                         true -> unsup_count,
@@ -241,7 +245,8 @@ machine reduce_affine_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `check_affine` reduction in machine order: stops immediately on
@@ -268,7 +273,8 @@ machine sift_down_witness_tasks(
 )
     requires heap_length <= buffer.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -299,7 +305,7 @@ machine sift_down_witness_tasks(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_witness_tasks_heap(
@@ -309,7 +315,8 @@ machine build_witness_tasks_heap(
 )
     requires heap_length <= buffer.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -317,7 +324,7 @@ machine build_witness_tasks_heap(
             sift_down_witness_tasks(buffer, heap_length, root_index);
             build_witness_tasks_heap(buffer, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_witness_tasks_heap(
@@ -325,7 +332,8 @@ machine extract_witness_tasks_heap(
     heap_length: u64
 )
     requires heap_length <= buffer.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -336,21 +344,22 @@ machine extract_witness_tasks_heap(
             sift_down_witness_tasks(buffer, last_index, 0u64);
             extract_witness_tasks_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_witness_tasks_heapsort(
     buffer: @mutable [WitnessTask],
     task_count: u64
 )
-    requires task_count <= buffer.length {
+    requires task_count <= buffer.length
+{
     match task_count <= 1u64 {
         true -> {},
         false -> {
             build_witness_tasks_heap(buffer, task_count, task_count / 2u64);
             extract_witness_tasks_heap(buffer, task_count);
         }
-    }
+    };
 }
 
 machine bucket_witnesses_loop(
@@ -363,14 +372,15 @@ machine bucket_witnesses_loop(
 ) -> ScheduleCounts
     requires index <= block_counts.length, small_count <= small.length, large_count <= large.length
     ensures result.small_count <= small.length, result.large_count <= large.length
-    terminates by block_counts.length - index {
-    transition index < block_counts.length {
+    terminates by block_counts.length - index
+{
+    let outcome: ScheduleCounts = match index < block_counts.length {
         true -> {
             let blocks: u64 = block_counts[index];
             let task: WitnessTask = WitnessTask { input_index: index, blocks: blocks };
-            transition blocks >= LARGE_WITNESS_BLOCKS {
+            match blocks >= LARGE_WITNESS_BLOCKS {
                 true -> {
-                    transition large_count < large.length {
+                    match large_count < large.length {
                         true -> {
                             large[large_count] = task;
                             bucket_witnesses_loop(block_counts, small, large, index + 1u64, small_count, large_count + 1u64)
@@ -379,7 +389,7 @@ machine bucket_witnesses_loop(
                     }
                 },
                 _ -> {
-                    transition small_count < small.length {
+                    match small_count < small.length {
                         true -> {
                             small[small_count] = task;
                             bucket_witnesses_loop(block_counts, small, large, index + 1u64, small_count + 1u64, large_count)
@@ -390,7 +400,8 @@ machine bucket_witnesses_loop(
             }
         },
         _ -> ScheduleCounts { small_count: small_count, large_count: large_count }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `schedule_witnesses` small/large (< 500 vs >= 500 blocks) bucketing
@@ -427,8 +438,9 @@ machine bsearch_template_start(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -437,7 +449,7 @@ machine bsearch_template_start(
                 true -> {
                     let mid: u64 = low_index + half_span;
                     let current: FormTemplateEntry = forms[mid];
-                    transition template_lt(current.template_index, current.template_gen, target_idx, target_gen) {
+                    match template_lt(current.template_index, current.template_gen, target_idx, target_gen) {
                         true -> {
                             let next_low: u64 = mid + 1u64;
                             let next_span: u64 = (remaining_span - half_span) - 1u64;
@@ -451,7 +463,8 @@ machine bsearch_template_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_matching_templates(
@@ -463,11 +476,12 @@ machine count_matching_templates(
     accumulator: u64
 ) -> u64
     requires position <= count, count <= forms.length
-    terminates by count - position {
-    transition position < count {
+    terminates by count - position
+{
+    let outcome: u64 = match position < count {
         true -> {
             let current: FormTemplateEntry = forms[position];
-            transition current.template_index == target_idx && current.template_gen == target_gen {
+            match current.template_index == target_idx && current.template_gen == target_gen {
                 true -> {
                     let next_acc: u64 = match accumulator < 0xffffffffffffffffu64 {
                         true -> accumulator + 1u64,
@@ -479,7 +493,8 @@ machine count_matching_templates(
             }
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the O(log F) template-form partition in `verdict/witnesses.rs::carried`.
@@ -519,8 +534,9 @@ machine bsearch_sorted_u32(
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -547,7 +563,8 @@ machine bsearch_sorted_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_u64(
@@ -560,8 +577,9 @@ machine bsearch_sorted_u64(
     requires upper_bound <= values.length
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -588,7 +606,8 @@ machine bsearch_sorted_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -598,7 +617,8 @@ machine sift_down_u64(
 )
     requires heap_length <= buffer.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -629,7 +649,7 @@ machine sift_down_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -639,7 +659,8 @@ machine build_u64_heap(
 )
     requires heap_length <= buffer.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -647,7 +668,7 @@ machine build_u64_heap(
             sift_down_u64(buffer, heap_length, root_index);
             build_u64_heap(buffer, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_u64_heap(
@@ -655,7 +676,8 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buffer.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -666,21 +688,22 @@ machine extract_u64_heap(
             sift_down_u64(buffer, last_index, 0u64);
             extract_u64_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_heapsort(
     buffer: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buffer.length {
+    requires value_count <= buffer.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_heap(buffer, value_count, value_count / 2u64);
             extract_u64_heap(buffer, value_count);
         }
-    }
+    };
 }
 
 machine spanned_cand_precedes(
@@ -697,7 +720,8 @@ machine sift_down_spanned_cands(
 )
     requires heap_length <= buffer.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -728,7 +752,7 @@ machine sift_down_spanned_cands(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_spanned_cands_heap(
@@ -738,7 +762,8 @@ machine build_spanned_cands_heap(
 )
     requires heap_length <= buffer.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -746,7 +771,7 @@ machine build_spanned_cands_heap(
             sift_down_spanned_cands(buffer, heap_length, root_index);
             build_spanned_cands_heap(buffer, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_spanned_cands_heap(
@@ -754,7 +779,8 @@ machine extract_spanned_cands_heap(
     heap_length: u64
 )
     requires heap_length <= buffer.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -765,21 +791,22 @@ machine extract_spanned_cands_heap(
             sift_down_spanned_cands(buffer, last_index, 0u64);
             extract_spanned_cands_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_spanned_cands_heapsort(
     buffer: @mutable [SpannedCandidateRow],
     candidate_count: u64
 )
-    requires candidate_count <= buffer.length {
+    requires candidate_count <= buffer.length
+{
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
             build_spanned_cands_heap(buffer, candidate_count, candidate_count / 2u64);
             extract_spanned_cands_heap(buffer, candidate_count);
         }
-    }
+    };
 }
 
 machine clear_keep_flags(
@@ -788,14 +815,15 @@ machine clear_keep_flags(
     flags: @mutable [bool8]
 )
     requires slot_index <= count && count <= flags.length
-    terminates by count - slot_index {
+    terminates by count - slot_index
+{
     match slot_index >= count {
         true -> {},
         false -> {
             flags[slot_index] = false;
             clear_keep_flags(slot_index + 1u64, count, flags)
         }
-    }
+    };
 }
 
 data ClassifyCounts [copy] {
@@ -820,8 +848,9 @@ machine classify_authored_branches(
     requires reachable_count <= reachable_spans.length
     requires impossible_count <= branch_index
     ensures result.reachable_count <= reachable_spans.length
-    terminates by branch_count - branch_index {
-    match branch_index >= branch_count {
+    terminates by branch_count - branch_index
+{
+    let outcome: ClassifyCounts = match branch_index >= branch_count {
         true -> ClassifyCounts {
                 reachable_count: reachable_count,
                 impossible_count: impossible_count
@@ -865,7 +894,8 @@ machine classify_authored_branches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_spanned_impossible(
@@ -884,8 +914,9 @@ machine collect_spanned_impossible(
     requires reachable_count <= reachable_spans.length
     requires spanned_count <= spanned_cands.length
     ensures result <= spanned_cands.length
-    terminates by branch_count - branch_index {
-    match branch_index >= branch_count {
+    terminates by branch_count - branch_index
+{
+    let outcome: u64 = match branch_index >= branch_count {
         true -> spanned_count,
         false -> {
             let next_spanned: u64 = match is_impossible[branch_index] {
@@ -922,7 +953,8 @@ machine collect_spanned_impossible(
                 keep_flags
             )
         }
-    }
+    };
+    outcome
 }
 
 machine mark_earliest_spanned_keepers(
@@ -934,7 +966,8 @@ machine mark_earliest_spanned_keepers(
 )
     requires slot_index <= spanned_count && spanned_count <= spanned_cands.length
     requires branch_count <= keep_flags.length
-    terminates by spanned_count - slot_index {
+    terminates by spanned_count - slot_index
+{
     match slot_index >= spanned_count {
         true -> {},
         false -> {
@@ -951,7 +984,7 @@ machine mark_earliest_spanned_keepers(
             };
             mark_earliest_spanned_keepers(slot_index + 1u64, spanned_count, spanned_cands, branch_count, keep_flags)
         }
-    }
+    };
 }
 
 machine emit_kept_branch_indices(
@@ -964,8 +997,9 @@ machine emit_kept_branch_indices(
     requires branch_index <= branch_count && branch_count <= keep_flags.length
     requires out_count <= out_branch_indices.length
     ensures result <= out_branch_indices.length
-    terminates by branch_count - branch_index {
-    match branch_index >= branch_count {
+    terminates by branch_count - branch_index
+{
+    let outcome: u64 = match branch_index >= branch_count {
         true -> out_count,
         false ->
             match keep_flags[branch_index] && out_count < out_branch_indices.length {
@@ -975,7 +1009,8 @@ machine emit_kept_branch_indices(
                 },
                 false -> emit_kept_branch_indices(branch_index + 1u64, branch_count, keep_flags, out_count, out_branch_indices)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `verdict/accepted.rs::impossible_authored_arms`: warns once per source span
@@ -995,8 +1030,9 @@ public machine select_impossible_authored_arms(
     requires branch_count <= is_impossible.length
     requires branch_count <= keep_flags.length
     requires impossible_block_count <= sorted_impossible_blocks.length
-    ensures result <= out_branch_indices.length {
-    match branch_count == 0u64 || impossible_block_count == 0u64 {
+    ensures result <= out_branch_indices.length
+{
+    let outcome: u64 = match branch_count == 0u64 || impossible_block_count == 0u64 {
         true -> 0u64,
         false -> {
             let counts: ClassifyCounts = classify_authored_branches(
@@ -1038,5 +1074,6 @@ public machine select_impossible_authored_arms(
                 }
             }
         }
-    }
+    };
+    outcome
 }

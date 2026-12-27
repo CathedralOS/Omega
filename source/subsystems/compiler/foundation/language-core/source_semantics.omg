@@ -8,7 +8,8 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
@@ -21,14 +22,16 @@ public const REF_WRITE_ONLY: u8 = 2u8;
 public machine ref_access_is_exclusive(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == REF_MUTABLE || access == REF_WRITE_ONLY
 }
 
 public machine ref_access_is_readable(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access != REF_WRITE_ONLY
 }
 
@@ -36,7 +39,8 @@ public machine ref_access_forms(
     parent: u8,
     lent: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         parent == REF_SHARED -> (lent == REF_SHARED),
         parent == REF_MUTABLE -> (lent == REF_MUTABLE || lent == REF_SHARED || lent == REF_WRITE_ONLY),
@@ -48,7 +52,8 @@ public machine ref_access_forms(
 public machine ref_access_borrow_prefix(
     access: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         access == REF_MUTABLE -> "@mutable ",
         access == REF_WRITE_ONLY -> "@write ",
@@ -59,7 +64,8 @@ public machine ref_access_borrow_prefix(
 public machine ref_access_name(
     access: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         access == REF_SHARED -> "shared",
         access == REF_MUTABLE -> "mutable",
@@ -81,7 +87,8 @@ public const CAST_ENTRY_ADD: u8 = 2u8;
 public machine cast_entry_kind_sign(
     kind: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         kind == CAST_ENTRY_KEEP -> "=",
         kind == CAST_ENTRY_REMOVE -> "-",
@@ -105,7 +112,8 @@ public data CastForm [copy] {
 
 public machine cast_form_value(
 ) -> CastForm
-    reaches none {
+    reaches none
+{
     CastForm {
         tag: CAST_FORM_VALUE,
         recast_access: REF_SHARED,
@@ -121,7 +129,8 @@ public machine cast_form_value(
 public machine cast_form_recast(
     access: u8
 ) -> CastForm
-    reaches none {
+    reaches none
+{
     CastForm {
         tag: CAST_FORM_RECAST,
         recast_access: access,
@@ -137,7 +146,8 @@ public machine cast_form_recast(
 public machine cast_form_entry(
     entry: CastEntry
 ) -> CastForm
-    reaches none {
+    reaches none
+{
     CastForm {
         tag: CAST_FORM_ENTRY,
         recast_access: REF_SHARED,
@@ -148,14 +158,16 @@ public machine cast_form_entry(
 public machine cast_form_is_recast(
     form: CastForm
 ) -> bool8
-    reaches none {
+    reaches none
+{
     form.tag == CAST_FORM_RECAST
 }
 
 public machine cast_form_has_entry(
     form: CastForm
 ) -> bool8
-    reaches none {
+    reaches none
+{
     form.tag == CAST_FORM_ENTRY
 }
 
@@ -190,8 +202,9 @@ public data OperatorSpellingResult [copy] {
 public machine operator_from_symbol(
     symbol: @[u8]
 ) -> OperatorSpellingResult
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: OperatorSpellingResult = match {
         bytes_eq(symbol, "+") -> OperatorSpellingResult { found: true, op: OP_ADD },
         bytes_eq(symbol, "-") -> OperatorSpellingResult { found: true, op: OP_SUBTRACT },
         bytes_eq(symbol, "*") -> OperatorSpellingResult { found: true, op: OP_MULTIPLY },
@@ -212,13 +225,15 @@ public machine operator_from_symbol(
         bytes_eq(symbol, "[]") -> OperatorSpellingResult { found: true, op: OP_INDEX },
         bytes_eq(symbol, "[..]") -> OperatorSpellingResult { found: true, op: OP_RANGE },
         _ -> OperatorSpellingResult { found: false, op: OP_ADD }
-    }
+    };
+    outcome
 }
 
 public machine operator_symbol(
     operation: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         operation == OP_ADD -> "+",
         operation == OP_SUBTRACT -> "-",
@@ -259,7 +274,8 @@ public const OPEN_AXIS_CRASHES: u8 = 2u8;
 public machine open_axis_clause_name(
     axis: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         axis == OPEN_AXIS_REACHES -> "reaches",
         axis == OPEN_AXIS_CRASHES -> "crashes",
@@ -270,7 +286,8 @@ public machine open_axis_clause_name(
 public machine open_axis_empty_clause(
     axis: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition {
         axis == OPEN_AXIS_REACHES -> "reaches none",
         axis == OPEN_AXIS_CRASHES -> "crashes none",
@@ -290,13 +307,15 @@ public data CallableContractAxesResult [copy] {
 
 public machine callable_axes_open(
 ) -> CallableContractAxes
-    reaches none {
+    reaches none
+{
     CallableContractAxes { reaches_axis: REACH_AXIS_OPEN, crashes_axis: CRASH_AXIS_OPEN }
 }
 
 public machine callable_axes_closed_none(
 ) -> CallableContractAxes
-    reaches none {
+    reaches none
+{
     CallableContractAxes {
         reaches_axis: REACH_AXIS_CLOSED,
         crashes_axis: CRASH_AXIS_CLOSED_NONE
@@ -308,8 +327,9 @@ public machine callable_axes_from_clauses(
     declares_no_crash_route: bool8,
     has_crash_routes: bool8
 ) -> CallableContractAxesResult
-    reaches none {
-    transition declares_no_crash_route && has_crash_routes {
+    reaches none
+{
+    let outcome: CallableContractAxesResult = match declares_no_crash_route && has_crash_routes {
         true -> CallableContractAxesResult { ok: false, axes: callable_axes_open() },
         false -> {
             let range_value: u8 = match has_reaches_clause {
@@ -329,13 +349,15 @@ public machine callable_axes_from_clauses(
                 axes: CallableContractAxes { reaches_axis: range_value, crashes_axis: byte }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine callable_axes_require_closed(
     axes: CallableContractAxes
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         axes.reaches_axis == REACH_AXIS_OPEN -> OPEN_AXIS_REACHES,
         axes.crashes_axis == CRASH_AXIS_OPEN -> OPEN_AXIS_CRASHES,
@@ -346,21 +368,24 @@ public machine callable_axes_require_closed(
 public machine callable_axes_is_closed(
     axes: CallableContractAxes
 ) -> bool8
-    reaches none {
+    reaches none
+{
     axes.reaches_axis == REACH_AXIS_CLOSED && axes.crashes_axis != CRASH_AXIS_OPEN
 }
 
 public machine callable_axes_declares_no_crash_route(
     axes: CallableContractAxes
 ) -> bool8
-    reaches none {
+    reaches none
+{
     axes.crashes_axis == CRASH_AXIS_CLOSED_NONE
 }
 
 public machine callable_axes_has_crash_routes(
     axes: CallableContractAxes
 ) -> bool8
-    reaches none {
+    reaches none
+{
     axes.crashes_axis == CRASH_AXIS_CLOSED_ROUTES
 }
 
@@ -389,14 +414,16 @@ public const ROLE_DISPATCH_OBSERVATION: u8 = 6u8;
 public machine local_role_is_runtime_binding(
     role: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     role == ROLE_VALUE || role == ROLE_DISPATCH_SUBJECT || role == ROLE_DISPATCH_OBSERVATION || role == ROLE_ATOMIC_OBSERVED_RESULT || role == ROLE_ASSEMBLY_REGISTER
 }
 
 public machine local_role_has_ordinary_initializer(
     role: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     role == ROLE_VALUE || role == ROLE_DISPATCH_SUBJECT || role == ROLE_DISPATCH_OBSERVATION
 }
 
@@ -410,7 +437,8 @@ public const RELEVANCE_ERASED: u8 = 1u8;
 public machine relevance_is_erased(
     range_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     range_value == RELEVANCE_ERASED
 }
 
@@ -440,7 +468,8 @@ public data CarryPolicy [copy] {
 
 public machine carry_policy_strict(
 ) -> CarryPolicy
-    reaches none {
+    reaches none
+{
     CarryPolicy {
         suspension: CARRY_SUSPENSION_FORBIDDEN,
         cpu: CARRY_CPU_ORIGIN,
@@ -451,7 +480,8 @@ public machine carry_policy_strict(
 
 public machine carry_policy_permissive(
 ) -> CarryPolicy
-    reaches none {
+    reaches none
+{
     CarryPolicy {
         suspension: CARRY_SUSPENSION_ALLOWED,
         cpu: CARRY_CPU_ANY,
@@ -464,7 +494,8 @@ public machine carry_policy_same(
     left: CarryPolicy,
     right: CarryPolicy
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.suspension == right.suspension && left.cpu == right.cpu && left.host_thread == right.host_thread && left.address == right.address
 }
 
@@ -472,7 +503,8 @@ public machine carry_policy_permits(
     policy: CarryPolicy,
     required: CarryPolicy
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (required.suspension == CARRY_SUSPENSION_FORBIDDEN || policy.suspension == CARRY_SUSPENSION_ALLOWED) && (required.cpu == CARRY_CPU_ORIGIN
         || policy.cpu == CARRY_CPU_ANY) && (required.host_thread == CARRY_HOST_THREAD_ORIGIN || policy.host_thread == CARRY_HOST_THREAD_ANY) && (required.address == CARRY_ADDRESS_STABLE
         || policy.address == CARRY_ADDRESS_MOVABLE)
@@ -482,7 +514,8 @@ public machine carry_policy_intersect(
     left: CarryPolicy,
     right: CarryPolicy
 ) -> CarryPolicy
-    reaches none {
+    reaches none
+{
     let susp: u8 = match left.suspension == CARRY_SUSPENSION_ALLOWED && right.suspension == CARRY_SUSPENSION_ALLOWED {
         true -> CARRY_SUSPENSION_ALLOWED,
         false -> CARRY_SUSPENSION_FORBIDDEN
@@ -536,14 +569,16 @@ public machine widened_operational_axis(
 public machine modality_is_possible(
     mask: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mask != MODALITY_NEVER
 }
 
 public machine modality_is_guaranteed(
     mask: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mask == MODALITY_MUST
 }
 
@@ -551,7 +586,8 @@ public machine modality_satisfies(
     actual: u8,
     ceiling: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         ceiling == MODALITY_MAY -> true,
         ceiling == MODALITY_NEVER -> (actual == MODALITY_NEVER),
@@ -564,7 +600,8 @@ public machine modality_join_branch(
     first_byte: u8,
     byte: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         first_byte == MODALITY_NEVER && byte == MODALITY_NEVER -> MODALITY_NEVER,
         first_byte == MODALITY_MUST && byte == MODALITY_MUST -> MODALITY_MUST,
@@ -576,7 +613,8 @@ public machine modality_compose_seq(
     first_byte: u8,
     byte: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         first_byte == MODALITY_MUST || byte == MODALITY_MUST -> MODALITY_MUST,
         first_byte == MODALITY_MAY || byte == MODALITY_MAY -> MODALITY_MAY,
@@ -588,7 +626,8 @@ public machine modality_from_may_must(
     may: bool8,
     must: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         must -> MODALITY_MUST,
         may -> MODALITY_MAY,
@@ -607,7 +646,8 @@ public data CallOperationalAcknowledgement [copy] {
 
 public machine ack_default(
 ) -> CallOperationalAcknowledgement
-    reaches none {
+    reaches none
+{
     CallOperationalAcknowledgement {
         origin: ACK_ORIGIN_SOURCE,
         suspend_modality: MODALITY_NEVER,
@@ -618,7 +658,8 @@ public machine ack_default(
 public machine ack_has_waiting_acknowledgement(
     acknowledgement: CallOperationalAcknowledgement
 ) -> bool8
-    reaches none {
+    reaches none
+{
     modality_is_possible(acknowledgement.suspend_modality) || modality_is_possible(acknowledgement.block_modality)
 }
 
@@ -636,12 +677,13 @@ public machine ack_require_modalities(
     suspends: u8,
     blocks: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let acknowledged_suspend: u8 = acknowledgement.suspend_modality;
     let acknowledged_block: u8 = acknowledgement.block_modality;
     let suspend_ok: bool8 = modality_satisfies(suspends, acknowledged_suspend);
     let block_ok: bool8 = modality_satisfies(blocks, acknowledged_block);
-    match suspend_ok {
+    let outcome: u8 = match suspend_ok {
         false ->
             match block_ok {
                 false -> ACK_CHECK_NEED_BOTH,
@@ -660,7 +702,8 @@ public machine ack_require_modalities(
                         false -> ACK_CHECK_NEED_BLOCK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- DomainPredicatePresence & DomainClassification -------------------------
@@ -671,14 +714,16 @@ public const DOMAIN_PRED_PRESENT: u8 = 1u8;
 public machine domain_pred_is_present(
     position: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     position == DOMAIN_PRED_PRESENT
 }
 
 public machine domain_pred_as_str(
     position: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     transition position == DOMAIN_PRED_PRESENT {
         true -> "present",
         false -> "bodyless"
@@ -690,7 +735,8 @@ public const DOMAIN_CLASS_PROGRESS_PROFILE: u8 = 0u8;
 public machine domain_class_as_str(
     byte: u8
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let _c: u8 = byte;
     "progress_profile"
 }
@@ -701,27 +747,31 @@ public const PLACE_MEMBER_SEPARATOR: u8 = 46u8; // '.'
 
 public machine reserved_result_name(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "result"
 }
 
 public machine self_receiver_name(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "self"
 }
 
 public machine is_reserved_result(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     bytes_eq(name, "result")
 }
 
 public machine is_self_receiver(
     name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     bytes_eq(name, "self")
 }
 
@@ -735,22 +785,25 @@ public machine place_field_span(
     root: @[u8],
     label: @[u8]
 ) -> PlaceFieldSpan
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: PlaceFieldSpan = match {
         label.length <= root.length -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 },
         |slice_ops|::bytes_equal(root, @label[0u64..root.length]) && label[root.length] == PLACE_MEMBER_SEPARATOR -> {
             let start: u64 = root.length + 1u64;
             PlaceFieldSpan { found: true, start: start, length: label.length - start }
         },
         _ -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine is_rooted_at(
     root: @[u8],
     label: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     bytes_eq(root, label) || place_field_span(root, label).found
 }
 
@@ -759,13 +812,14 @@ public machine write_place_label(
     field: @[u8],
     out: @mutable [u8]
 ) -> u64
-    reaches none {
-    transition root.length >= out.length {
+    reaches none
+{
+    let outcome: u64 = match root.length >= out.length {
         true -> 0u64,
         false -> {
             let prefix: u64 = root.length + 1u64;
             let avail: u64 = out.length - prefix;
-            transition field.length > avail {
+            match field.length > avail {
                 true -> 0u64,
                 false -> {
                     _ = |slice_ops|::copy_bytes_range(root, out, 0u64, 0u64, root.length);
@@ -776,20 +830,23 @@ public machine write_place_label(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_ascii_alnum_or_sep(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8 || byte == 45u8
 }
 
 public machine logical_filename_is_component(
     text: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition text.length == 0u64 {
         true -> false,
         false -> check_all(text, 0u64)
@@ -801,11 +858,27 @@ public machine logical_filename_is_component(
     ) -> bool8
         requires index <= text.length
         reaches none
-        terminates by text.length - index {
+        terminates by text.length - index
+    {
         transition {
             index >= text.length -> true,
-            is_ascii_alnum_or_sep(text[index]) -> check_all(text, index + 1u64),
-            _ -> false
+            _ -> check_all_otherwise(text, index)
+        }
+
+        machine check_all_otherwise(
+            text: @[u8],
+            index: u64
+        ) -> bool8
+            requires index <= text.length
+            reaches none
+            terminates by text.length - index
+            requires index < text.length
+        {
+            let condition_met: bool8 = is_ascii_alnum_or_sep(text[index]);
+            transition {
+                condition_met -> check_all(text, index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -813,18 +886,20 @@ public machine logical_filename_is_component(
 public machine logical_filename_is_valid(
     text: @[u8]
 ) -> bool8
-    reaches none {
-    transition text.length <= 4u64 {
+    reaches none
+{
+    let outcome: bool8 = match text.length <= 4u64 {
         true -> false,
         false -> {
             let stem_len: u64 = text.length - 4u64;
             let has_ext: bool8 = text[stem_len] == 46u8 && text[stem_len + 1u64] == 111u8 && text[stem_len + 2u64] == 109u8 && text[stem_len + 3u64] == 103u8;
-            transition has_ext {
+            match has_ext {
                 true -> check_stem(text, stem_len, 0u64, 0u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine check_stem(
         text: @[u8],
@@ -834,17 +909,36 @@ public machine logical_filename_is_valid(
     ) -> bool8
         requires stem_len <= text.length, index <= stem_len, comp_len <= index
         reaches none
-        terminates by stem_len - index {
+        terminates by stem_len - index
+    {
         transition index >= stem_len {
             true -> (comp_len > 0u64),
-            false -> {
-                let byte: u8 = text[index];
-                transition {
-                    byte == 47u8 && comp_len == 0u64 -> false,
-                    byte == 47u8 -> check_stem(text, stem_len, index + 1u64, 0u64),
-                    is_ascii_alnum_or_sep(byte) -> check_stem(text, stem_len, index + 1u64, comp_len + 1u64),
-                    _ -> false
-                }
+            false -> check_stem_advance(text, stem_len, index, comp_len)
+        }
+
+        machine check_stem_advance(
+            text: @[u8],
+            stem_len: u64,
+            index: u64,
+            comp_len: u64
+        ) -> bool8
+            requires stem_len <= text.length, index <= stem_len, comp_len <= index
+            reaches none
+            terminates by stem_len - index
+            requires index < stem_len
+        {
+            let byte: u8 = text[index];
+            let chosen_arm: u32 = match {
+                byte == 47u8 && comp_len == 0u64 -> 0u32,
+                byte == 47u8 -> 1u32,
+                is_ascii_alnum_or_sep(byte) -> 2u32,
+                _ -> 3u32
+            };
+            transition chosen_arm {
+                0u32 -> false,
+                1u32 -> check_stem(text, stem_len, index + 1u64, 0u64),
+                2u32 -> check_stem(text, stem_len, index + 1u64, comp_len + 1u64),
+                _ -> false
             }
         }
     }

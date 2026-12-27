@@ -367,7 +367,7 @@ use {offline}/main.omg as passthrough;
 public machine read(source: address) -> u8 { |allow|::read(|passthrough|::forward(source)) }
 machine main() crashes? Trap {
     let value: u8 = 17u8;
-    transition read(address_of(@value)) == 17u8 { true -> done(), _ -> bad() }
+    match read(address_of(@value)) == 17u8 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

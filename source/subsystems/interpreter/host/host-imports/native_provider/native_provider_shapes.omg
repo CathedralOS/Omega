@@ -94,8 +94,9 @@ machine verify_public_intervals_loop(
 ) -> u8
     requires interval_count <= intervals.length
     requires interval_index <= interval_count
-    terminates by interval_count - interval_index {
-    match interval_index == interval_count {
+    terminates by interval_count - interval_index
+{
+    let outcome: u8 = match interval_index == interval_count {
         true -> RECORD_INTERVAL_OK,
         false -> {
             let current: PublicChildInterval = intervals[interval_index];
@@ -129,7 +130,8 @@ machine verify_public_intervals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_public_record_child_intervals(
@@ -137,7 +139,7 @@ public machine verify_public_record_child_intervals(
     interval_count: u64,
     record_byte_size: u64
 ) -> u8 {
-    match interval_count > intervals.length {
+    transition interval_count > intervals.length {
         true -> RECORD_INTERVAL_EXCEEDS_EXTENT,
         false -> verify_public_intervals_loop(intervals, 0u64, interval_count, record_byte_size, false, 0u64)
     }
@@ -153,8 +155,9 @@ machine find_field_index_by_offset_loop(
     requires count <= fields_by_offset.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> INDEX_ABSENT,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -175,7 +178,8 @@ machine find_field_index_by_offset_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_field_index_by_offset(
@@ -184,8 +188,9 @@ machine find_field_index_by_offset(
     hint: u64,
     target_offset: u64
 ) -> u64
-    requires count <= fields_by_offset.length {
-    match hint < count && fields_by_offset[hint].byte_offset == target_offset {
+    requires count <= fields_by_offset.length
+{
+    let outcome: u64 = match hint < count && fields_by_offset[hint].byte_offset == target_offset {
         true -> hint,
         false ->
             match hint < count && fields_by_offset[hint].byte_offset < target_offset {
@@ -198,7 +203,8 @@ machine find_field_index_by_offset(
                     find_field_index_by_offset_loop(fields_by_offset, count, 0u64, prefix_limit, target_offset)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_reference_index_by_offset_loop(
@@ -211,8 +217,9 @@ machine find_reference_index_by_offset_loop(
     requires count <= references_by_offset.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> INDEX_ABSENT,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -233,7 +240,8 @@ machine find_reference_index_by_offset_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_reference_index_by_offset(
@@ -242,8 +250,9 @@ machine find_reference_index_by_offset(
     hint: u64,
     target_offset: u64
 ) -> u64
-    requires count <= references_by_offset.length {
-    match hint < count && references_by_offset[hint].byte_offset == target_offset {
+    requires count <= references_by_offset.length
+{
+    let outcome: u64 = match hint < count && references_by_offset[hint].byte_offset == target_offset {
         true -> hint,
         false ->
             match count == 0u64 {
@@ -283,7 +292,8 @@ machine find_reference_index_by_offset(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine match_array_elements_loop(
@@ -301,8 +311,9 @@ machine match_array_elements_loop(
     requires field_count <= fields_by_offset.length
     requires element_index <= element_count
     requires start_field_index <= field_count
-    terminates by element_count - element_index {
-    match element_index == element_count {
+    terminates by element_count - element_index
+{
+    let outcome: bool8 = match element_index == element_count {
         true -> true,
         false -> {
             let slot_index: u64 = match start_field_index < field_count && fields_by_offset[start_field_index].byte_offset == current_offset {
@@ -338,7 +349,8 @@ machine match_array_elements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CheckedU64 [copy] {
@@ -350,7 +362,7 @@ machine checked_align_up(
     value: u64,
     alignment: u64
 ) -> CheckedU64 {
-    match alignment == 0u64 {
+    let outcome: CheckedU64 = match alignment == 0u64 {
         true -> CheckedU64 { ok: false, value: 0u64 },
         false -> {
             let remainder: u64 = value % alignment;
@@ -365,7 +377,8 @@ machine checked_align_up(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_mul_u64_loop(
@@ -373,8 +386,9 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> CheckedU64
-    terminates by right {
-    match right == 0u64 {
+    terminates by right
+{
+    let outcome: CheckedU64 = match right == 0u64 {
         true -> CheckedU64 { ok: true, value: accumulator },
         false -> {
             let is_odd: bool8 = (right % 2u64) == 1u64;
@@ -398,7 +412,8 @@ machine checked_mul_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_integer_record_loop(
@@ -420,8 +435,9 @@ machine match_integer_record_loop(
     requires contract_index <= contract_count
     requires field_count <= fields_by_offset.length
     requires reference_count <= references_by_offset.length
-    terminates by contract_count - contract_index {
-    match contract_index == contract_count {
+    terminates by contract_count - contract_index
+{
+    let outcome: u8 = match contract_index == contract_count {
         true -> {
             let aligned_extent: CheckedU64 = checked_align_up(current_offset, required_alignment);
             match aligned_extent.ok && aligned_extent.value == codec_extent && matched_leaves == field_count && matched_references == reference_count {
@@ -537,7 +553,8 @@ machine match_integer_record_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine match_integer_record_layout(
@@ -550,7 +567,7 @@ public machine match_integer_record_layout(
     codec_extent: u64,
     codec_alignment: u64
 ) -> u8 {
-    match contract_count > contracts.length || field_count > fields_by_offset.length || reference_count > references_by_offset.length {
+    transition contract_count > contracts.length || field_count > fields_by_offset.length || reference_count > references_by_offset.length {
         true -> INTEGER_RECORD_MATCH_INVALID_CONTRACT,
         false ->
             match_integer_record_loop(
@@ -574,19 +591,20 @@ public machine match_integer_record_layout(
 public machine retain_provider_lease(
     ledger: @mutable ProviderLeaseLedger
 ) -> u8 {
-    match ledger.active_lease_count == 18446744073709551615u64 {
+    let outcome: u8 = match ledger.active_lease_count == 18446744073709551615u64 {
         true -> LEASE_STATUS_OVERFLOW,
         false -> {
             ledger.active_lease_count = ledger.active_lease_count + 1u64;
             LEASE_STATUS_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine drop_provider_lease(
     ledger: @mutable ProviderLeaseLedger
 ) -> u8 {
-    match ledger.active_lease_count == 0u64 {
+    let outcome: u8 = match ledger.active_lease_count == 0u64 {
         true -> LEASE_STATUS_UNDERFLOW,
         false -> {
             match ledger.released_queue_count == 18446744073709551615u64 {
@@ -598,13 +616,14 @@ public machine drop_provider_lease(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_provider_sponsor(
     ledger: @mutable ProviderLeaseLedger
 ) -> u8 {
-    match ledger.active_lease_count != 0u64 {
+    let outcome: u8 = match ledger.active_lease_count != 0u64 {
         true -> LEASE_STATUS_LIVE_REFERENCES_REMAIN,
         false -> {
             ledger.released_queue_count = 0u64;
@@ -612,7 +631,8 @@ public machine finish_provider_sponsor(
             ledger.has_sponsor_failure = true;
             LEASE_STATUS_OK
         }
-    }
+    };
+    outcome
 }
 
 machine find_dimension_for_position(
@@ -623,15 +643,17 @@ machine find_dimension_for_position(
 ) -> u64
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    terminates by dimension_count - dimension_index {
-    match dimension_index == dimension_count {
+    terminates by dimension_count - dimension_index
+{
+    let outcome: u64 = match dimension_index == dimension_count {
         true -> INDEX_ABSENT,
         false ->
             match dimensions[dimension_index].path_position == target_position {
                 true -> dimension_index,
                 false -> find_dimension_for_position(dimensions, dimension_index + 1u64, dimension_count, target_position)
             }
-    }
+    };
+    outcome
 }
 
 machine dimension_position_seen_before(
@@ -642,15 +664,17 @@ machine dimension_position_seen_before(
 ) -> bool8
     requires limit_index <= dimensions.length
     requires scan_index <= limit_index
-    terminates by limit_index - scan_index {
-    match scan_index < limit_index {
+    terminates by limit_index - scan_index
+{
+    let outcome: bool8 = match scan_index < limit_index {
         false -> false,
         true ->
             match dimensions[scan_index].path_position == target_position {
                 true -> true,
                 false -> dimension_position_seen_before(dimensions, scan_index + 1u64, limit_index, target_position)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_scalar_dimensions_loop(
@@ -661,8 +685,9 @@ machine validate_scalar_dimensions_loop(
 ) -> bool8
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    terminates by dimension_count - dimension_index {
-    match dimension_index == dimension_count {
+    terminates by dimension_count - dimension_index
+{
+    let outcome: bool8 = match dimension_index == dimension_count {
         true -> true,
         false -> {
             let dim: RepetitionDimension = dimensions[dimension_index];
@@ -676,7 +701,8 @@ machine validate_scalar_dimensions_loop(
                 false -> validate_scalar_dimensions_loop(dimensions, dimension_index + 1u64, dimension_count, segment_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_scalar_repetition_loop(
@@ -694,8 +720,9 @@ machine resolve_scalar_repetition_loop(
     requires segment_count <= actual_segments.length
     requires segment_index <= segment_count
     requires dimension_count <= dimensions.length
-    terminates by segment_count - segment_index {
-    match segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: ScalarOffsetResult = match segment_index == segment_count {
         true -> {
             let fits: bool8 = (current_offset <= allocation_byte_size) && (scalar_byte_extent <= (allocation_byte_size - current_offset));
             match fits {
@@ -750,7 +777,8 @@ machine resolve_scalar_repetition_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_scalar_repetition_offset(
@@ -763,7 +791,7 @@ public machine resolve_scalar_repetition_offset(
     dimensions: @[RepetitionDimension],
     dimension_count: u64
 ) -> ScalarOffsetResult {
-    match segment_count > expected_segments.length || segment_count > actual_segments.length || dimension_count > dimensions.length {
+    let outcome: ScalarOffsetResult = match segment_count > expected_segments.length || segment_count > actual_segments.length || dimension_count > dimensions.length {
         true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
         false ->
             match validate_scalar_dimensions_loop(dimensions, 0u64, dimension_count, segment_count) {
@@ -781,7 +809,8 @@ public machine resolve_scalar_repetition_offset(
                         allocation_byte_size
                     )
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_original_loan_geometry(
@@ -793,7 +822,7 @@ public machine verify_original_loan_geometry(
 ) -> bool8 {
     let view_pow2: bool8 = view_alignment > 0u64 && (view_alignment & (view_alignment - 1u64)) == 0u64;
     let home_pow2: bool8 = home_alignment > 0u64 && (home_alignment & (home_alignment - 1u64)) == 0u64;
-    match view_pow2 && home_pow2 {
+    transition view_pow2 && home_pow2 {
         false -> false,
         true ->
             ((base_offset % view_alignment) == 0u64) && (home_alignment >= view_alignment) && (base_offset <= home_extent) && (view_extent <= (home_extent - base_offset))
@@ -804,7 +833,7 @@ public machine access_admits_referent(
     required_access: u8,
     available_access: u8
 ) -> bool8 {
-    match required_access == ACCESS_SHARED {
+    transition required_access == ACCESS_SHARED {
         true -> (available_access == ACCESS_SHARED) || (available_access == ACCESS_MUTABLE),
         false -> (required_access == ACCESS_MUTABLE) && (available_access == ACCESS_MUTABLE)
     }
@@ -818,12 +847,13 @@ public machine capture_satisfies_reference_dependency(
     last_referent_position: u64
 ) -> bool8 {
     let header_matches: bool8 = (dependency.argument_index == capture_argument_index) && access_admits_referent(output_access, dependency.dependency_access);
-    match header_matches {
+    let outcome: bool8 = match header_matches {
         false -> false,
         true ->
             match dependency.is_stored {
                 false -> !has_referent_segment,
                 true -> has_referent_segment && (last_referent_position == dependency.anchor_prefix_length)
             }
-    }
+    };
+    outcome
 }

@@ -32,12 +32,13 @@ public machine loans_may_alias(
     borrow_b: u64,
     atomic_b: bool8
 ) -> bool8 {
-    transition (atomic_a && atomic_b) {
+    let outcome: bool8 = match (atomic_a && atomic_b) {
         true -> true,
         false -> {
             borrow_a == BORROW_SHARED && borrow_b == BORROW_SHARED && !atomic_a && !atomic_b
         }
-    }
+    };
+    outcome
 }
 
 public data LeafDestinationLookup [copy] {
@@ -54,8 +55,9 @@ machine bsearch_sorted_leaf_key(
     target_key: u64
 ) -> u64
     requires count <= sorted_keys.length && lo <= count && span <= count - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> count,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -76,7 +78,8 @@ machine bsearch_sorted_leaf_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LentScalarArgument::establish`: checks the aligned cell index first in O(1),
@@ -87,8 +90,9 @@ public machine lookup_sorted_destination_leaf(
     hint_index: u64,
     target_key: u64
 ) -> LeafDestinationLookup
-    requires count <= sorted_keys.length {
-    match hint_index < count && sorted_keys[hint_index] == target_key {
+    requires count <= sorted_keys.length
+{
+    let outcome: LeafDestinationLookup = match hint_index < count && sorted_keys[hint_index] == target_key {
         true -> LeafDestinationLookup { matched: true, slot: hint_index, aligned_fast_hit: true },
         false ->
             match count == 0u64 {
@@ -124,7 +128,8 @@ public machine lookup_sorted_destination_leaf(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Inline-16 linear scan that promotes to a caller-supplied open-addressed slot
@@ -145,7 +150,8 @@ public data ScalarAddressLookup [copy] {
 machine scalar_address_hash(
     key_id: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let low_half: u64 = key_id & 4294967295u64;
     let high_half: u64 = (key_id >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -167,10 +173,11 @@ machine insert_borrowed_address_slice_loop(
 ) -> AddrInsertSliceOutcome
     requires entry_count <= entries.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition (entry_index >= entry_count) {
+    terminates by entry_count - entry_index
+{
+    let outcome: AddrInsertSliceOutcome = match (entry_index >= entry_count) {
         true -> {
-            transition (entry_count >= entries.length) {
+            match (entry_count >= entries.length) {
                 true -> AddrInsertSliceOutcome {
                         status: ADDR_FULL,
                         entry_count: entry_count,
@@ -188,9 +195,9 @@ machine insert_borrowed_address_slice_loop(
         },
         false -> {
             let current: BorrowedAddrEntry = entries[entry_index];
-            transition (current.present && current.key_id == key_id) {
+            match (current.present && current.key_id == key_id) {
                 true -> {
-                    transition (current.address == address) {
+                    match (current.address == address) {
                         true -> AddrInsertSliceOutcome {
                                 status: ADDR_OK,
                                 entry_count: entry_count,
@@ -206,7 +213,8 @@ machine insert_borrowed_address_slice_loop(
                 false -> insert_borrowed_address_slice_loop(entries, entry_index + 1u64, entry_count, key_id, address)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_borrowed_address_slice(
@@ -215,16 +223,16 @@ public machine insert_borrowed_address_slice(
     key_id: u64,
     address: u64
 ) -> AddrInsertSliceOutcome {
-    transition (entry_count > entries.length) {
+    let outcome: AddrInsertSliceOutcome = match (entry_count > entries.length) {
         true -> AddrInsertSliceOutcome {
                 status: ADDR_FULL,
                 entry_count: entry_count,
                 cloned_address: false
             },
         false -> {
-            transition (entry_count == 0u64) {
+            match (entry_count == 0u64) {
                 true -> {
-                    transition (entries.length == 0u64) {
+                    match (entries.length == 0u64) {
                         true -> AddrInsertSliceOutcome { status: ADDR_FULL, entry_count: 0u64, cloned_address: false },
                         false -> {
                             entries[0u64] = BorrowedAddrEntry { present: true, key_id: key_id, address: address };
@@ -234,9 +242,9 @@ public machine insert_borrowed_address_slice(
                 },
                 false -> {
                     let tail: BorrowedAddrEntry = entries[entry_count - 1u64];
-                    transition (tail.present && tail.key_id == key_id) {
+                    match (tail.present && tail.key_id == key_id) {
                         true -> {
-                            transition (tail.address == address) {
+                            match (tail.address == address) {
                                 true -> AddrInsertSliceOutcome {
                                         status: ADDR_OK,
                                         entry_count: entry_count,
@@ -254,7 +262,8 @@ public machine insert_borrowed_address_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ScalarAddressTableState [copy] {
@@ -264,7 +273,8 @@ public data ScalarAddressTableState [copy] {
 
 public machine scalar_address_table_state_empty(
 ) -> ScalarAddressTableState
-    reaches none {
+    reaches none
+{
     ScalarAddressTableState { entry_count: 0u64, use_slots: false }
 }
 
@@ -277,15 +287,17 @@ machine scalar_address_linear_find_slice(
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u64 = match entry_index == entry_count {
         true -> SCALAR_ADDR_ABSENT,
         false ->
             match entries[entry_index].key_id == key_id {
                 true -> entry_index,
                 false -> scalar_address_linear_find_slice(entries, key_id, entry_index + 1u64, entry_count)
             }
-    }
+    };
+    outcome
 }
 
 machine scalar_address_probe_find_slice(
@@ -300,8 +312,9 @@ machine scalar_address_probe_find_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left {
-    match probes_left == 0u64 {
+    terminates by probes_left
+{
+    let outcome: u64 = match probes_left == 0u64 {
         true -> SCALAR_ADDR_ABSENT,
         false -> {
             let encoded: u64 = slots[slot_position];
@@ -326,7 +339,8 @@ machine scalar_address_probe_find_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scalar_address_find_entry_slices(
@@ -335,8 +349,9 @@ machine scalar_address_find_entry_slices(
     slots: @[u64],
     key_id: u64
 ) -> u64
-    reaches none {
-    match state.entry_count > entries.length {
+    reaches none
+{
+    let outcome: u64 = match state.entry_count > entries.length {
         true -> SCALAR_ADDR_ABSENT,
         false ->
             match state.use_slots && slots.length > 0u64 {
@@ -346,7 +361,8 @@ machine scalar_address_find_entry_slices(
                     scalar_address_probe_find_slice(entries, state.entry_count, slots, key_id, start_slot, slots.length)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_address_table_get_slices(
@@ -355,9 +371,10 @@ public machine scalar_address_table_get_slices(
     slots: @[u64],
     key_id: u64
 ) -> ScalarAddressLookup
-    reaches none {
+    reaches none
+{
     let entry_index: u64 = scalar_address_find_entry_slices(state, entries, slots, key_id);
-    match entry_index == SCALAR_ADDR_ABSENT || entry_index >= entries.length {
+    transition entry_index == SCALAR_ADDR_ABSENT || entry_index >= entries.length {
         true -> ScalarAddressLookup { found: false, address: 0u64 },
         false -> ScalarAddressLookup { found: true, address: entries[entry_index].address }
     }
@@ -369,14 +386,15 @@ machine clear_slots_slice(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
     match slot_index == slots.length {
         true -> {},
         false -> {
             slots[slot_index] = 0u64;
             clear_slots_slice(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine scalar_address_place_slot_slice(
@@ -389,7 +407,8 @@ machine scalar_address_place_slot_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left {
+    terminates by probes_left
+{
     match probes_left == 0u64 {
         true -> {},
         false ->
@@ -405,7 +424,7 @@ machine scalar_address_place_slot_slice(
                     scalar_address_place_slot_slice(slots, entry_index, next_slot, probes_left - 1u64)
                 }
             }
-    }
+    };
 }
 
 machine scalar_address_rehash_slice_loop(
@@ -418,7 +437,8 @@ machine scalar_address_rehash_slice_loop(
     requires entry_index <= entry_count
     requires slots.length > 0u64
     reaches none
-    terminates by entry_count - entry_index {
+    terminates by entry_count - entry_index
+{
     match entry_index == entry_count {
         true -> {},
         false -> {
@@ -427,7 +447,7 @@ machine scalar_address_rehash_slice_loop(
             scalar_address_place_slot_slice(slots, entry_index, start_slot, slots.length);
             scalar_address_rehash_slice_loop(entries, slots, entry_index + 1u64, entry_count)
         }
-    }
+    };
 }
 
 public machine scalar_address_table_insert_slices(
@@ -437,10 +457,11 @@ public machine scalar_address_table_insert_slices(
     key_id: u64,
     address: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let current_state: ScalarAddressTableState = ScalarAddressTableState { entry_count: state.entry_count, use_slots: state.use_slots };
     let existing_index: u64 = scalar_address_find_entry_slices(current_state, @entries[..], @slots[..], key_id);
-    match existing_index != SCALAR_ADDR_ABSENT && existing_index < entries.length {
+    let outcome: u64 = match existing_index != SCALAR_ADDR_ABSENT && existing_index < entries.length {
         true ->
             match entries[existing_index].address == address {
                 true -> ADDR_OK,
@@ -479,5 +500,6 @@ public machine scalar_address_table_insert_slices(
                     ADDR_OK
                 }
             }
-    }
+    };
+    outcome
 }

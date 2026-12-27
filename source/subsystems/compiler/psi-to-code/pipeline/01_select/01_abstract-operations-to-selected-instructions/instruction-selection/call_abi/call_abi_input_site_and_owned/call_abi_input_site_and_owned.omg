@@ -99,8 +99,9 @@ machine find_op_cut_loop(
     found_pos: u64
 ) -> UseCutResult
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: UseCutResult = match index >= ops.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
@@ -117,7 +118,8 @@ machine find_op_cut_loop(
                 false -> find_op_cut_loop(ops, index + 1u64, target_op, found_count, found_block, found_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_term_cut_loop(
@@ -132,8 +134,9 @@ machine find_term_cut_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: UseCutResult = match index >= blocks.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
@@ -150,7 +153,8 @@ machine find_term_cut_loop(
                 false -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, found_count, found_block, found_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_cleanup_cut_loop(
@@ -163,8 +167,9 @@ machine find_cleanup_cut_loop(
     found_pos: u64
 ) -> UseCutResult
     requires index <= cleanups.length
-    terminates by cleanups.length - index {
-    match index >= cleanups.length {
+    terminates by cleanups.length - index
+{
+    let outcome: UseCutResult = match index >= cleanups.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
@@ -181,7 +186,8 @@ machine find_cleanup_cut_loop(
                 false -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_block, found_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_use_cut(
@@ -192,7 +198,7 @@ public machine find_use_cut(
     target_id: u64,
     action_ordinal: u64
 ) -> UseCutResult {
-    match site_kind == SITE_OPERATION {
+    let outcome: UseCutResult = match site_kind == SITE_OPERATION {
         true -> find_op_cut_loop(ops, 0u64, target_id, 0u64, 0u64, 0u64),
         false ->
             match site_kind == SITE_INVOKE_NO_NORMAL {
@@ -207,7 +213,8 @@ public machine find_use_cut(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_producer_loop(
@@ -220,8 +227,9 @@ machine find_producer_loop(
     found_entry: OpEntry
 ) -> ProducerResult
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: ProducerResult = match index >= ops.length {
         true ->
             match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_pos) {
                 true ->
@@ -260,7 +268,8 @@ machine find_producer_loop(
                 false -> find_producer_loop(ops, index + 1u64, producer_op, used_block, used_pos, found_count, found_entry)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Precomputed `use_cut` reuse: callers resolve `use_cut` once per call site instead of
@@ -291,8 +300,9 @@ machine find_cleanup_call_loop(
     found_call: u64
 ) -> SingleIdResult
     requires index <= cleanups.length
-    terminates by cleanups.length - index {
-    match index >= cleanups.length {
+    terminates by cleanups.length - index
+{
+    let outcome: SingleIdResult = match index >= cleanups.length {
         true -> SingleIdResult { found: found_count == 1u64, id: found_call },
         false -> {
             let count: CleanupEntry = cleanups[index];
@@ -305,7 +315,8 @@ machine find_cleanup_call_loop(
                 false -> find_cleanup_call_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_call)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass unique cleanup call lookup (replaces use_cut + source.block + second scan).
@@ -329,8 +340,9 @@ machine find_no_normal_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: SingleIdResult = match index >= blocks.length {
         true -> SingleIdResult {
                 found: found_count == 1u64 && call_matches,
                 id: found_result_id
@@ -355,7 +367,8 @@ machine find_no_normal_loop(
                 false -> find_no_normal_loop(blocks, index + 1u64, target_edge, expected_call_id, found_count, found_result_id, call_matches)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass unique InvokeNoNormal declared-result lookup.
@@ -371,7 +384,7 @@ public machine installation_call_slot(
     op_kind: u64,
     role: u64
 ) -> SingleIdResult {
-    match op_kind != OP_KIND_INSTALL_STATIC_INTERRUPT {
+    let outcome: SingleIdResult = match op_kind != OP_KIND_INSTALL_STATIC_INTERRUPT {
         true -> SingleIdResult { found: false, id: 0u64 },
         false ->
             match role == INSTALL_ROLE_VALIDATE {
@@ -382,7 +395,8 @@ public machine installation_call_slot(
                         false -> SingleIdResult { found: false, id: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_owned_argument_header(

@@ -30,7 +30,8 @@ public machine parse_statements(
     requires_result: bool8,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |sequence|::Result
-    crashes? Trap {
+    crashes? Trap
+{
     |sequence|::parse_statements(source, stream, cursor, generation, requires_result, table)
 }
 
@@ -58,8 +59,9 @@ public machine parse_assembly_machine_body(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |asm|::Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |asm|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |asm|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -67,7 +69,8 @@ public machine parse_assembly_machine_body(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_compound_assignment_target(
@@ -118,8 +121,9 @@ public machine try_parse_proof_output_binding(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |proofs|::Result
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |proofs|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |proofs|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -138,7 +142,8 @@ public machine try_parse_proof_output_binding(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_transition_block(
@@ -150,6 +155,7 @@ public machine parse_transition_block(
     pending: @mutable |tblocks|::Pending,
     parser: @mutable |refs|::Stack
 ) -> |tblocks|::Result
-    crashes? Trap {
+    crashes? Trap
+{
     |tblocks|::parse_transition_block(source, stream, cursor, generation, tables, pending, parser)
 }

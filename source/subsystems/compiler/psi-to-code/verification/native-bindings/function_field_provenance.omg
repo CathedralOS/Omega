@@ -138,8 +138,9 @@ machine find_unique_view_plan(
     requires entry_index <= plans.length
     requires found_count == 0u64 || found_idx < plans.length
     ensures result.count != 1u64 || result.index < plans.length
-    terminates by plans.length - entry_index {
-    match entry_index < plans.length {
+    terminates by plans.length - entry_index
+{
+    let outcome: UniqueHit = match entry_index < plans.length {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
             match plans[entry_index].carrier_id == carrier_id {
@@ -150,7 +151,8 @@ machine find_unique_view_plan(
                     },
                 false -> find_unique_view_plan(plans, entry_index + 1u64, carrier_id, found_count, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_view_field(
@@ -165,8 +167,9 @@ machine find_unique_view_field(
     requires entry_index <= end
     requires found_count == 0u64 || found_idx < end
     ensures result.count != 1u64 || result.index < fields.length
-    terminates by end - entry_index {
-    match entry_index < end {
+    terminates by end - entry_index
+{
+    let outcome: UniqueHit = match entry_index < end {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
             match fields[entry_index].schema_field == schema_field {
@@ -177,7 +180,8 @@ machine find_unique_view_field(
                     },
                 false -> find_unique_view_field(fields, entry_index + 1u64, end, schema_field, found_count, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine access_view_err(
@@ -200,7 +204,7 @@ machine resolve_access_view_field_row(
         true -> view_field.region_length,
         false -> view_field.descriptor_length
     };
-    match {
+    transition {
         !view_field.has_read_accessor -> access_view_err(AV_ERR_NOT_READABLE),
         !view_field.access_slot_found -> access_view_err(AV_ERR_SLOT_MISSING),
         !view_field.slot_allows_read -> access_view_err(AV_ERR_NOT_READABLE),
@@ -218,7 +222,7 @@ public machine resolve_access_view_function_field(
     view_fields: @[AccessViewFieldRow]
 ) -> AccessViewFieldOutcome {
     let plan_hit: UniqueHit = find_unique_view_plan(plans, 0u64, carrier_id, 0u64, 0u64);
-    match {
+    let outcome: AccessViewFieldOutcome = match {
         plan_hit.count == 0u64 -> access_view_err(AV_ERR_PLAN_MISSING),
         plan_hit.count > 1u64 -> access_view_err(AV_ERR_PLAN_DUPLICATE),
         _ -> {
@@ -247,7 +251,8 @@ public machine resolve_access_view_function_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -271,8 +276,9 @@ machine bsearch_u64(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result.index <= upper_bound
-    terminates by remaining_span {
-    match remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: UniqueHit = match remaining_span > 0u64 {
         false -> UniqueHit { count: 0u64, index: low_index },
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -296,7 +302,8 @@ machine bsearch_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_right_u64(
@@ -306,14 +313,15 @@ machine shift_right_u64(
 )
     requires position <= current
     requires current < array.length
-    terminates by current - position {
+    terminates by current - position
+{
     match current > position {
         false -> {},
         true -> {
             array[current] = array[current - 1u64];
             shift_right_u64(array, position, current - 1u64)
         }
-    }
+    };
 }
 
 public machine dense_machine_set_contains(
@@ -322,12 +330,14 @@ public machine dense_machine_set_contains(
     overflow_len: u64,
     id: u64
 ) -> bool8
-    requires overflow_len <= overflow.length {
+    requires overflow_len <= overflow.length
+{
     let word_idx: u64 = id >> 6u64;
-    match word_idx < words.length {
+    let outcome: bool8 = match word_idx < words.length {
         true -> (words[word_idx] & (1u64 << (id & 63u64))) != 0u64,
         false -> bsearch_u64(overflow, 0u64, overflow_len, overflow_len, id).count == 1u64
-    }
+    };
+    outcome
 }
 
 public machine dense_machine_set_insert(
@@ -337,9 +347,10 @@ public machine dense_machine_set_insert(
     id: u64
 ) -> DenseSetInsertResult
     requires overflow_len <= overflow.length
-    ensures result.overflow_len <= overflow.length {
+    ensures result.overflow_len <= overflow.length
+{
     let word_idx: u64 = id >> 6u64;
-    match word_idx < words.length {
+    let outcome: DenseSetInsertResult = match word_idx < words.length {
         true -> {
             let mask: u64 = 1u64 << (id & 63u64);
             let prev: u64 = words[word_idx];
@@ -365,7 +376,8 @@ public machine dense_machine_set_insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -386,8 +398,9 @@ machine quals_has_root_domain(
 ) -> bool8
     requires end <= quals.length
     requires index <= end
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> false,
         true -> {
             let quotient: ParamQualRow = quals[index];
@@ -396,7 +409,8 @@ machine quals_has_root_domain(
                 false -> quals_has_root_domain(quals, index + 1u64, end, domain_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine quals_has_any_domain(
@@ -407,15 +421,17 @@ machine quals_has_any_domain(
 ) -> bool8
     requires end <= quals.length
     requires index <= end
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> false,
         true ->
             match quals[index].domain_id == domain_id {
                 true -> true,
                 false -> quals_has_any_domain(quals, index + 1u64, end, domain_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine parameter_has_root_qualification(
@@ -423,7 +439,7 @@ public machine parameter_has_root_qualification(
     quals: @[ParamQualRow],
     domain_id: u64
 ) -> bool8 {
-    match param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
+    transition param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
         false -> false,
         true -> quals_has_root_domain(quals, param.quals_start, param.quals_start + param.quals_len, domain_id)
     }
@@ -438,8 +454,9 @@ machine quals_has_projected_field_domain(
 ) -> bool8
     requires end_index <= quals.length
     requires index <= end_index
-    terminates by end_index - index {
-    match index < end_index {
+    terminates by end_index - index
+{
+    let outcome: bool8 = match index < end_index {
         false -> false,
         true -> {
             let qual: ParamQualRow = quals[index];
@@ -449,7 +466,8 @@ machine quals_has_projected_field_domain(
                 false -> quals_has_projected_field_domain(quals, index + 1u64, end_index, region_field_identity, domain_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `function_field.rs::parameter_has_backing_grant` (commit aeb5fc202f):
@@ -480,10 +498,11 @@ public machine parameter_supplies_domain(
     quals: @[ParamQualRow],
     domain_id: u64
 ) -> bool8 {
-    match is_readable_access(param.access) && param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
+    let outcome: bool8 = match is_readable_access(param.access) && param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
         false -> false,
         true -> quals_has_any_domain(quals, param.quals_start, param.quals_start + param.quals_len, domain_id)
-    }
+    };
+    outcome
 }
 
 machine any_param_supplies_domain(
@@ -493,15 +512,17 @@ machine any_param_supplies_domain(
     domain_id: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> false,
         true ->
             match parameter_supplies_domain(params[index], quals, domain_id) {
                 true -> true,
                 false -> any_param_supplies_domain(params, index + 1u64, quals, domain_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine machine_supplies_domain(
@@ -532,8 +553,9 @@ machine check_lifecycle_plans_step(
     saw_matching: bool8
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    match index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match index < plans.length {
         false -> saw_matching,
         true -> {
             let position: LifecycleCarrierPlan = plans[index];
@@ -547,7 +569,8 @@ machine check_lifecycle_plans_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admits_access_view_table(
@@ -556,7 +579,7 @@ public machine admits_access_view_table(
     carrier_id: u64,
     lifecycle_plans: @[LifecycleCarrierPlan]
 ) -> bool8 {
-    match !is_access_view_carrier || has_local_access_view_establishment {
+    transition !is_access_view_carrier || has_local_access_view_establishment {
         true -> false,
         false -> check_lifecycle_plans_step(lifecycle_plans, 0u64, carrier_id, false)
     }
@@ -598,7 +621,7 @@ machine route_needs_deps(
 machine route_dep_precondition(
     range_value: DomainRouteEdge
 ) -> bool8 {
-    match {
+    transition {
         range_value.kind == ISSUER_ROUTE_VIEW_EXTENT -> !range_value.authorizes_checked_body,
         range_value.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER -> range_value.wrapper_closure_valid,
         range_value.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION -> true,
@@ -609,7 +632,7 @@ machine route_dep_precondition(
 machine route_immediate_admitted(
     range_value: DomainRouteEdge
 ) -> bool8 {
-    match {
+    transition {
         range_value.kind == ISSUER_ROUTE_NATIVE_BINDING -> range_value.native_binding_admitted,
         range_value.kind == ISSUER_ROUTE_HANDOFF_ENTRY ->
             !range_value.authorizes_checked_body && range_value.handoff_boundary_supplies && range_value.external_entry_supplies,
@@ -630,7 +653,8 @@ data DomainGraphStepState [copy] {
 machine graph_step_done(
     outcome: bool8
 ) -> DomainGraphStepState
-    ensures result.sp == 0u64 {
+    ensures result.sp == 0u64
+{
     DomainGraphStepState {
         done: true,
         outcome: outcome,
@@ -649,7 +673,8 @@ machine graph_step_next(
     enter_carrier: u64,
     return_val: bool8
 ) -> DomainGraphStepState
-    ensures result.sp == sp {
+    ensures result.sp == sp
+{
     DomainGraphStepState {
         done: false,
         outcome: false,
@@ -666,13 +691,14 @@ machine clear_visited_if_valid(
     visited: @mutable [bool8],
     domain_index: u64
 )
-    requires domain_count <= visited.length {
+    requires domain_count <= visited.length
+{
     match domain_index < domain_count {
         true -> {
             visited[domain_index] = false;
         },
         false -> {}
-    }
+    };
 }
 
 machine pop_frame_return(
@@ -683,7 +709,8 @@ machine pop_frame_return(
     return_val: bool8
 ) -> DomainGraphStepState
     requires domain_count <= visited.length
-    ensures result.sp == next_sp {
+    ensures result.sp == next_sp
+{
     clear_visited_if_valid(domain_count, visited, domain_index);
     graph_step_next(next_sp, EVAL_MODE_RETURN, 0u64, 0u64, return_val)
 }
@@ -699,8 +726,9 @@ machine step_domain_graph_enter(
 ) -> DomainGraphStepState
     requires domains.length <= visited.length
     requires sp <= stack.length
-    ensures result.sp <= stack.length {
-    match enter_domain_idx >= domains.length || visited[enter_domain_idx] {
+    ensures result.sp <= stack.length
+{
+    let outcome: DomainGraphStepState = match enter_domain_idx >= domains.length || visited[enter_domain_idx] {
         true -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, false),
         false -> {
             let domain: DomainNodeRow = domains[enter_domain_idx];
@@ -723,7 +751,8 @@ machine step_domain_graph_enter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_domain_graph_return(
@@ -736,8 +765,9 @@ machine step_domain_graph_return(
 ) -> DomainGraphStepState
     requires domains.length <= visited.length
     requires sp <= stack.length
-    ensures result.sp <= stack.length {
-    match sp == 0u64 {
+    ensures result.sp <= stack.length
+{
+    let outcome: DomainGraphStepState = match sp == 0u64 {
         true -> graph_step_done(return_val),
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -772,7 +802,8 @@ machine step_domain_graph_return(
                 _ -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_domain_graph_route(
@@ -785,8 +816,9 @@ machine step_domain_graph_route(
 ) -> DomainGraphStepState
     requires domains.length <= visited.length
     requires sp <= stack.length
-    ensures result.sp <= stack.length {
-    match sp == 0u64 {
+    ensures result.sp <= stack.length
+{
+    let outcome: DomainGraphStepState = match sp == 0u64 {
         true -> graph_step_done(false),
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -826,7 +858,8 @@ machine step_domain_graph_route(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive explicit-stack AND-OR DFS evaluator for sealed domain graphs.
@@ -846,8 +879,9 @@ machine eval_domain_graph_step(
 ) -> bool8
     requires domains.length <= visited.length
     requires sp <= stack.length
-    terminates by fuel {
-    match fuel == 0u64 {
+    terminates by fuel
+{
+    let selected_outcome: bool8 = match fuel == 0u64 {
         true -> false,
         false -> {
             let next: DomainGraphStepState = match {
@@ -873,7 +907,8 @@ machine eval_domain_graph_step(
                     )
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine zero_visited(
@@ -883,14 +918,15 @@ machine zero_visited(
 )
     requires count <= visited.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             visited[index] = false;
             zero_visited(visited, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine admits_domain_graph(
@@ -901,7 +937,7 @@ public machine admits_domain_graph(
     expected_carrier: u64,
     visited_scratch: @mutable [bool8]
 ) -> bool8 {
-    match domains.length > visited_scratch.length || domains.length == 0u64 {
+    let outcome: bool8 = match domains.length > visited_scratch.length || domains.length == 0u64 {
         true -> false,
         false -> {
             zero_visited(visited_scratch, 0u64, domains.length);
@@ -920,5 +956,6 @@ public machine admits_domain_graph(
                 GRAPH_DEFAULT_FUEL
             )
         }
-    }
+    };
+    outcome
 }

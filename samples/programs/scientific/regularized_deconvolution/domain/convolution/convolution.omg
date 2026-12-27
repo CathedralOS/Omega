@@ -87,9 +87,7 @@ public machine convolve(
     )
         requires source >= 0 && source < 32 && tap >= 0 && tap < 5
         terminates? {
-        transition {
-            _ ->
-                coefficient(
+        coefficient(
                     input,
                     output,
                     kernel,
@@ -100,7 +98,6 @@ public machine convolve(
                     tap + 1,
                     total + kernel[tap as - |numeric_policy|::Wrapping] * convolution_sample(input, source)
                 )
-        }
     }
 
     machine store(

@@ -119,7 +119,7 @@ data Pair<A, B> { first: A; second: B; }
 data Boxed<T, const N: u64> { items: [T; N]; tag: u64; }
 machine sum<const N: u64>(b: Boxed<u32, N>) -> u32
 requires N > 0u64 && N <= 8u64 {
-    transition loop_sum(0u64, 0u32)
+    transition { _ -> loop_sum(0u64, 0u32) }
     machine loop_sum(idx: u64, acc: u32) -> u32
     requires idx <= N
     terminates by N - idx {
@@ -149,7 +149,7 @@ data Option<T> {
     case Some(value: T);
 }
 machine unwrap_or(opt: Option<u32>, fallback: u32) -> u32 {
-    match opt {
+    transition opt {
         Option::<u32>::None -> fallback,
         Option::<u32>::Some { value } -> value,
     }

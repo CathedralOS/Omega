@@ -63,7 +63,7 @@ public machine logical_handle_identity_is_valid(
 public machine field_semantic_width_bits(
     field: u8
 ) -> u16 {
-    match field >= 14u8 {
+    let outcome: u16 = match field >= 14u8 {
         true -> 0u16,
         false ->
             match field {
@@ -72,7 +72,8 @@ public machine field_semantic_width_bits(
                 5u8 -> 32u16,
                 _ -> 64u16
             }
-    }
+    };
+    outcome
 }
 
 machine is_valid_utf8(
@@ -85,8 +86,9 @@ machine is_valid_utf8(
         byte_index: u64
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
-        transition byte_index < slice.length {
+        terminates by slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < slice.length {
             true -> {
                 let b0: u8 = slice[byte_index];
                 let index1: u64 = byte_index + 1;
@@ -173,7 +175,8 @@ machine is_valid_utf8(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -183,15 +186,17 @@ machine find_slash_from(
 ) -> u64
     requires byte_index <= bytes.length
     ensures result >= byte_index && result <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index < bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < bytes.length {
         true ->
             match bytes[byte_index] == 47u8 {
                 true -> byte_index,
                 false -> find_slash_from(bytes, byte_index + 1)
             },
         false -> bytes.length
-    }
+    };
+    outcome
 }
 
 machine has_nul_or_backslash(
@@ -204,22 +209,24 @@ machine has_nul_or_backslash(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 0u8 || bytes[byte_index] == 92u8 {
                     true -> true,
                     false -> scan(bytes, byte_index + 1)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
 machine component_is_dot_or_dotdot(
     count: @[u8]
 ) -> bool8 {
-    match count.length {
+    transition count.length {
         0 -> true,
         1 -> count[0] == 46u8,
         2 -> count[0] == 46u8 && count[1] == 46u8,
@@ -237,22 +244,24 @@ public machine canonical_slash_components_valid(
         byte_offset: u64
     ) -> bool8
         requires byte_offset <= full.length
-        terminates by full.length - byte_offset {
+        terminates by full.length - byte_offset
+    {
         let sep: u64 = find_slash_from(full, byte_offset);
-        match component_is_dot_or_dotdot(@full[byte_offset..sep]) {
+        let outcome: bool8 = match component_is_dot_or_dotdot(@full[byte_offset..sep]) {
             true -> false,
             false ->
                 match sep == full.length {
                     true -> true,
                     false -> {
                         let next_start: u64 = sep + 1;
-                        transition next_start < full.length && full.length - next_start < full.length - byte_offset {
+                        match next_start < full.length && full.length - next_start < full.length - byte_offset {
                             true -> walk(full, next_start),
                             false -> false
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,7 +269,7 @@ public machine filesystem_root_relative_path_is_canonical(
     relative: @[u8],
     allow_empty: bool8
 ) -> bool8 {
-    match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
+    let outcome: bool8 = match relative.length > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         true -> false,
         false ->
             match relative.length == 0 {
@@ -284,21 +293,23 @@ public machine filesystem_root_relative_path_is_canonical(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_metadata_layout(
     record_size: u64,
     fields: @[FilesystemMetadataFieldLayout]
 ) -> u8 {
-    match record_size == 0 {
+    let outcome: u8 = match record_size == 0 {
         true -> LAYOUT_EMPTY_RECORD,
         false ->
             match fields.length != FIELD_COUNT {
                 true -> LAYOUT_MISSING_OR_DUPLICATE_FIELD,
                 false -> check_fields(record_size, fields, 0, 0u32)
             }
-    }
+    };
+    outcome
 
     machine check_fields(
         rec_size: u64,
@@ -308,8 +319,9 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires field_index <= fs.length
-        terminates by fs.length - field_index {
-        transition field_index < fs.length {
+        terminates by fs.length - field_index
+    {
+        let outcome: u8 = match field_index < fs.length {
             true -> {
                 let field_entry: FilesystemMetadataFieldLayout = fs[field_index];
                 match field_entry.field < 14u8 {
@@ -341,7 +353,8 @@ public machine validate_metadata_layout(
                     true -> check_overlaps(fs, 0),
                     false -> LAYOUT_MISSING_OR_DUPLICATE_FIELD
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pair(
@@ -352,8 +365,9 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires right_index <= fs.length
-        terminates by fs.length - right_index {
-        transition right_index < fs.length {
+        terminates by fs.length - right_index
+    {
+        let outcome: u8 = match right_index < fs.length {
             true -> {
                 let right: FilesystemMetadataFieldLayout = fs[right_index];
                 let rw: u64 = (right.stored_width_bits / 8u16) as u64;
@@ -369,7 +383,8 @@ public machine validate_metadata_layout(
                 }
             },
             false -> LAYOUT_OK
-        }
+        };
+        outcome
     }
 
     machine check_overlaps(
@@ -378,8 +393,9 @@ public machine validate_metadata_layout(
     ) -> u8
         requires fs.length == FIELD_COUNT
         requires left_index <= fs.length
-        terminates by fs.length - left_index {
-        transition left_index < fs.length {
+        terminates by fs.length - left_index
+    {
+        let outcome: u8 = match left_index < fs.length {
             true -> {
                 let left: FilesystemMetadataFieldLayout = fs[left_index];
                 let lw: u64 = (left.stored_width_bits / 8u16) as u64;
@@ -395,14 +411,15 @@ public machine validate_metadata_layout(
                 }
             },
             false -> LAYOUT_OK
-        }
+        };
+        outcome
     }
 }
 
 public machine host_layout_record_size(
     host: u8
 ) -> u64 {
-    match host {
+    transition host {
         0u8 -> 144,
         1u8 -> 128,
         2u8 -> 144,
@@ -414,7 +431,7 @@ public machine host_layout_record_size(
 public machine host_layout_fields(
     host: u8
 ) -> [FilesystemMetadataFieldLayout; 14] {
-    match host {
+    transition host {
         0u8 ->
             [
                 FilesystemMetadataFieldLayout { field: FIELD_DEVICE, offset: 0, stored_width_bits: 64u16 },

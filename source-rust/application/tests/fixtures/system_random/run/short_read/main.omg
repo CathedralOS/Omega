@@ -8,7 +8,7 @@ public ShortSource satisfies |random|::Random {
     ) -> u64
         blocks?
         reaches |random|::Random {
-        transition destination.length > 0 {
+        let outcome: u64 = match destination.length > 0 {
             false -> 0,
             true ->
                 match destination[0] == 255 {
@@ -18,7 +18,8 @@ public ShortSource satisfies |random|::Random {
                         1
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 

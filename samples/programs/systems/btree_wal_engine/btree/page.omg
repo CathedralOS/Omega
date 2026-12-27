@@ -39,11 +39,12 @@ public machine spare(
 public machine last(
     page: @Page
 ) -> Entry {
-    transition {
+    let outcome: Entry = match {
         full(page) -> page.high,
         spare(page) -> page.middle,
         _ -> page.low
-    }
+    };
+    outcome
 }
 
 public machine position(

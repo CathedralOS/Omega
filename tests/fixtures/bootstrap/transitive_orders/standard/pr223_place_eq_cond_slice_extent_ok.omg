@@ -16,7 +16,7 @@ machine update_or_append(
 ) -> u64
     requires used <= buf.length
     requires prev.len == incoming_len || incoming_len <= buf.length - used {
-    match prev.len == incoming_len {
+    transition prev.len == incoming_len {
         true -> used,
         false -> take_tail(buf, used, incoming_len)
     }
@@ -27,7 +27,7 @@ public machine main() -> u8 {
     let sp: Span = Span { start: 0u64, len: 3u64 };
     let r1: u64 = update_or_append(@mutable buf[..], 6u64, sp, 3u64);
     let r2: u64 = update_or_append(@mutable buf[..], 3u64, sp, 4u64);
-    match r1 == 6u64 && r2 == 7u64 {
+    transition r1 == 6u64 && r2 == 7u64 {
         true -> 42u8,
         false -> 1u8
     }

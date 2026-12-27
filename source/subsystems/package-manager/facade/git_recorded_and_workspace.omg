@@ -102,13 +102,15 @@ public data ProjectDirectoriesState [copy] {
 
 public machine build_declaration_commitment_domain(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "omega-git-workspace-build-declaration-v1"
 }
 
 public machine publication_state_directory_name(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "package-manager"
 }
 
@@ -116,7 +118,8 @@ machine update_be_u64(
     hasher: @mutable |blake3|::Hasher,
     value: u64
 )
-    reaches none {
+    reaches none
+{
     mutable encoded: [u8; 8];
     encoded[0u64] = ((value >> 56u64) & 255u64) as u8;
     encoded[1u64] = ((value >> 48u64) & 255u64) as u8;
@@ -133,7 +136,8 @@ machine update_be_u64(
 public machine derive_build_declaration_commitment(
     declaration_bytes: @[u8]
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable hasher: |blake3|::Hasher;
     |blake3|::reset(@mutable hasher);
     let domain_bytes: @[u8] = build_declaration_commitment_domain();
@@ -151,7 +155,8 @@ public machine commitments_equal(
     left_digest: [u8; 32],
     right_digest: [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     compare_loop(left_digest, right_digest, 0u64)
 
     machine compare_loop(
@@ -161,15 +166,17 @@ public machine commitments_equal(
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
-        reaches none {
-        match byte_index == 32u64 {
+        reaches none
+    {
+        let outcome: bool8 = match byte_index == 32u64 {
             true -> true,
             false ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
                     false -> false,
                     true -> compare_loop(left_bytes, right_bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -177,8 +184,9 @@ public machine account_declaration_bytes(
     current_total: u64,
     declaration_length: u64
 ) -> DeclarationByteAccountingResult
-    reaches none {
-    match declaration_length > MAX_BUILD_DECLARATION_BYTES {
+    reaches none
+{
+    let outcome: DeclarationByteAccountingResult = match declaration_length > MAX_BUILD_DECLARATION_BYTES {
         true ->
             DeclarationByteAccountingResult {
                 status: WORKSPACE_ERR_DECLARATION_BYTES_LIMIT,
@@ -205,7 +213,8 @@ public machine account_declaration_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_executed_workspace_selection_plan(
@@ -216,9 +225,10 @@ public machine validate_executed_workspace_selection_plan(
     root_declaration_bytes: @[u8],
     observed_members: @[WorkspaceMemberObservationSummary]
 ) -> WorkspaceSelectionPlanResult
-    reaches none {
+    reaches none
+{
     mutable zero_digest: [u8; 32];
-    match !root_is_settled {
+    let outcome: WorkspaceSelectionPlanResult = match !root_is_settled {
         true ->
             WorkspaceSelectionPlanResult {
                 status: WORKSPACE_ERR_ROOT_UNSETTLED,
@@ -266,7 +276,8 @@ public machine validate_executed_workspace_selection_plan(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine has_duplicate_name_before(
         members: @[WorkspaceMemberObservationSummary],
@@ -276,15 +287,17 @@ public machine validate_executed_workspace_selection_plan(
     ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index
-        reaches none {
-        match scan_index == limit_index {
+        reaches none
+    {
+        let outcome: bool8 = match scan_index == limit_index {
             true -> false,
             false ->
                 match members[scan_index].package_name_id == target_name_id {
                     true -> true,
                     false -> has_duplicate_name_before(members, target_name_id, limit_index, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_duplicate_member_path_before(
@@ -295,15 +308,17 @@ public machine validate_executed_workspace_selection_plan(
     ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
         terminates by limit_index - scan_index
-        reaches none {
-        match scan_index == limit_index {
+        reaches none
+    {
+        let outcome: bool8 = match scan_index == limit_index {
             true -> false,
             false ->
                 match members[scan_index].member_path_id == target_path_id {
                     true -> true,
                     false -> has_duplicate_member_path_before(members, target_path_id, limit_index, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_members(
@@ -318,8 +333,9 @@ public machine validate_executed_workspace_selection_plan(
     ) -> WorkspaceSelectionPlanResult
         requires member_index <= members.length
         terminates by members.length - member_index
-        reaches none {
-        match member_index == members.length {
+        reaches none
+    {
+        let outcome: WorkspaceSelectionPlanResult = match member_index == members.length {
             true ->
                 match found_selected {
                     true ->
@@ -424,7 +440,8 @@ public machine validate_executed_workspace_selection_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -432,8 +449,9 @@ public machine revalidate_workspace_selection_plan(
     original_plan: WorkspaceSelectionPlanResult,
     replayed_plan: WorkspaceSelectionPlanResult
 ) -> u8
-    reaches none {
-    match original_plan.status != WORKSPACE_OK || replayed_plan.status != WORKSPACE_OK {
+    reaches none
+{
+    let outcome: u8 = match original_plan.status != WORKSPACE_OK || replayed_plan.status != WORKSPACE_OK {
         true -> WORKSPACE_ERR_EVIDENCE_CHANGED,
         false ->
             match original_plan.selected_member_index == replayed_plan.selected_member_index && original_plan.selected_member_path_id == replayed_plan.selected_member_path_id
@@ -444,7 +462,8 @@ public machine revalidate_workspace_selection_plan(
                 true -> WORKSPACE_OK,
                 false -> WORKSPACE_ERR_EVIDENCE_CHANGED
             }
-    }
+    };
+    outcome
 }
 
 // --- `dependencies/source/git/recorded.rs` ---
@@ -452,8 +471,9 @@ public machine revalidate_workspace_selection_plan(
 public machine verify_recorded_git_recovery(
     input: RecordedGitVerificationInput
 ) -> u8
-    reaches none {
-    match input.request_lineage_id != input.accepted_lineage_id {
+    reaches none
+{
+    let outcome: u8 = match input.request_lineage_id != input.accepted_lineage_id {
         true -> RECORDED_GIT_ERR_LINEAGE_MISMATCH,
         false ->
             match input.resolution_kind != RESOLUTION_KIND_GIT {
@@ -475,7 +495,8 @@ public machine verify_recorded_git_recovery(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- `lockfile/publication/directory.rs` ---
@@ -484,15 +505,17 @@ public machine same_directory_identity(
     left: DirectoryIdentityToken,
     right: DirectoryIdentityToken
 ) -> u8
-    reaches none {
-    match left.is_symlink || right.is_symlink || !left.is_directory || !right.is_directory {
+    reaches none
+{
+    let outcome: u8 = match left.is_symlink || right.is_symlink || !left.is_directory || !right.is_directory {
         true -> DIR_CUSTODY_ERR_SYMLINK_REFUSED,
         false ->
             match left.device_id == right.device_id && left.inode_id == right.inode_id {
                 true -> DIR_CUSTODY_OK,
                 false -> DIR_CUSTODY_ERR_DIRECTORY_CHANGED
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_project_directories(
@@ -501,9 +524,10 @@ public machine verify_project_directories(
     reopened_build: DirectoryIdentityToken,
     reopened_state: DirectoryIdentityToken
 ) -> u8
-    reaches none {
+    reaches none
+{
     let root_status: u8 = same_directory_identity(retained.root_identity, reopened_root);
-    match root_status != DIR_CUSTODY_OK {
+    let outcome: u8 = match root_status != DIR_CUSTODY_OK {
         true -> root_status,
         false -> {
             let build_status: u8 = same_directory_identity(retained.build_identity, reopened_build);
@@ -512,5 +536,6 @@ public machine verify_project_directories(
                 false -> same_directory_identity(retained.state_identity, reopened_state)
             }
         }
-    }
+    };
+    outcome
 }

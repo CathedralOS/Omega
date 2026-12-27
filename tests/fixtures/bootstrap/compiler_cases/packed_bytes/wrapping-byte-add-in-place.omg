@@ -38,7 +38,7 @@ machine main(
     ];
     mutable dest: [u8; 16];
     packed(@mutable left, right);
-    match left[0] == 249u8 && left[1] == 249u8 && left[2] == 251u8 && left[3] == 255u8 && left[4] == 5u8 && left[5] == 13u8 && left[6] == 23u8
+    transition left[0] == 249u8 && left[1] == 249u8 && left[2] == 251u8 && left[3] == 255u8 && left[4] == 5u8 && left[5] == 13u8 && left[6] == 23u8
             && left[7] == 35u8 && left[8] == 49u8 && left[9] == 65u8 && left[10] == 83u8 && left[11] == 103u8 && left[12] == 125u8 && left[13] == 149u8
             && left[14] == 175u8 && left[15] == 203u8 {
         true -> 42,

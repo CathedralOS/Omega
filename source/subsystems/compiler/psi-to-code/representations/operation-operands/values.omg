@@ -102,10 +102,11 @@ public machine func_result_structural(
 public machine func_result_get_scalar(
     outcome: AbstractFunctionResult
 ) -> OptAbstractResult {
-    match outcome.kind == FUNC_RESULT_SCALAR {
+    let selected_outcome: OptAbstractResult = match outcome.kind == FUNC_RESULT_SCALAR {
         true -> OptAbstractResult { some: true, value: outcome.scalar },
         _ -> OptAbstractResult { some: false, value: abstract_result_empty() }
-    }
+    };
+    selected_outcome
 }
 
 public machine func_result_is_structural(

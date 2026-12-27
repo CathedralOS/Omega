@@ -75,17 +75,18 @@ public machine borrow_crossing_admissible(
     requested_access: u8,
     has_more_referents: bool8
 ) -> bool8 {
-    transition !is_valid_borrow_access(granted_access) || !is_valid_borrow_access(requested_access) {
+    let outcome: bool8 = match !is_valid_borrow_access(granted_access) || !is_valid_borrow_access(requested_access) {
         true -> false,
         false -> {
             let access_ok: bool8 = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
                 || requested_access == |si|::ACCESS_WRITE_ONLY_BORROW));
-            transition access_ok {
+            match access_ok {
                 false -> false,
                 true -> !(granted_access == |si|::ACCESS_WRITE_ONLY_BORROW && has_more_referents)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `bounded_byte_field_borrow` access/multiplicity/qualification guard in `byte_views.rs`.
@@ -145,20 +146,21 @@ public machine whole_representation_length_scale(
     target_align: u64,
     layouts_match: bool8
 ) -> OptU64 {
-    transition source_size == 0u64 || target_size == 0u64 || !is_power_of_two_u64(source_align) || !is_power_of_two_u64(target_align) {
+    let outcome: OptU64 = match source_size == 0u64 || target_size == 0u64 || !is_power_of_two_u64(source_align) || !is_power_of_two_u64(target_align) {
         true -> OptU64 { some: false, value: 0u64 },
         false -> {
-            transition source_size % target_size != 0u64 {
+            match source_size % target_size != 0u64 {
                 true -> OptU64 { some: false, value: 0u64 },
                 false -> {
-                    transition source_align < target_align || !layouts_match {
+                    match source_align < target_align || !layouts_match {
                         true -> OptU64 { some: false, value: 0u64 },
                         false -> OptU64 { some: true, value: source_size / target_size }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `projection_at` slot/element prepend and offset adjustment in `reference_geometry.rs`.
@@ -172,19 +174,20 @@ public machine apply_borrowed_element_index(
 ) -> ApplyBorrowedResult
     requires geom.pointer_slot_count < slots.length
     requires geom.element_count <= elements.length
-    requires !has_selector || geom.element_count < elements.length {
+    requires !has_selector || geom.element_count < elements.length
+{
     let count: u64 = match has_selector {
         true -> 1u64,
         false -> 0u64
     };
     let indices_fit: bool8 = slot_indices_can_shift(@slots[..], 0u64, geom.pointer_slot_count, count);
-    transition !indices_fit {
+    let outcome: ApplyBorrowedResult = match !indices_fit {
         true -> ApplyBorrowedResult { ok: false, geometry: geom },
         false -> {
-            transition geom.pointer_slot_count > 0u64 {
+            match geom.pointer_slot_count > 0u64 {
                 true -> {
                     let first: PointerSlot = slots[0u64];
-                    transition first.byte_offset > 4294967295u32 - fixed_offset {
+                    match first.byte_offset > 4294967295u32 - fixed_offset {
                         true -> ApplyBorrowedResult { ok: false, geometry: geom },
                         false -> {
                             shift_slot_indices(slots, 0u64, geom.pointer_slot_count, count);
@@ -200,14 +203,15 @@ public machine apply_borrowed_element_index(
                     }
                 },
                 false -> {
-                    transition geom.byte_offset > 4294967295u32 - fixed_offset {
+                    match geom.byte_offset > 4294967295u32 - fixed_offset {
                         true -> ApplyBorrowedResult { ok: false, geometry: geom },
                         false -> finish(geom, slots, elements, geom.byte_offset + fixed_offset, has_selector, sel_el)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine slot_indices_can_shift(
         slots: @[PointerSlot],
@@ -216,18 +220,20 @@ public machine apply_borrowed_element_index(
         delta: u64
     ) -> bool8
         requires index <= byte_length && byte_length < slots.length && delta <= 1u64
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
                 let slot: PointerSlot = slots[index];
                 let ok_here: bool8 = slot.indices_start <= 18446744073709551615u64 - delta && slot.indices_end <= 18446744073709551615u64 - delta;
-                transition ok_here {
+                match ok_here {
                     false -> false,
                     true -> slot_indices_can_shift(slots, index + 1u64, byte_length, delta)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine shift_slot_indices(
@@ -237,8 +243,9 @@ public machine apply_borrowed_element_index(
         delta: u64
     )
         requires index <= byte_length && byte_length < slots.length && delta <= 1u64
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             true -> {
                 let slot: PointerSlot = slots[index];
                 let new_start: u64 = match slot.indices_start <= 18446744073709551615u64 - delta {
@@ -258,7 +265,7 @@ public machine apply_borrowed_element_index(
                 shift_slot_indices(slots, index + 1u64, byte_length, delta)
             },
             false -> done()
-        }
+        };
     }
 
     machine shift_slots_right(
@@ -266,14 +273,15 @@ public machine apply_borrowed_element_index(
         index: u64
     )
         requires index < slots.length
-        terminates by index {
-        transition index > 0u64 {
+        terminates by index
+    {
+        match index > 0u64 {
             true -> {
                 slots[index] = slots[index - 1u64];
                 shift_slots_right(slots, index - 1u64)
             },
             false -> done()
-        }
+        };
     }
 
     machine shift_elements_right(
@@ -281,14 +289,15 @@ public machine apply_borrowed_element_index(
         index: u64
     )
         requires index < elements.length
-        terminates by index {
-        transition index > 0u64 {
+        terminates by index
+    {
+        match index > 0u64 {
             true -> {
                 elements[index] = elements[index - 1u64];
                 shift_elements_right(elements, index - 1u64)
             },
             false -> done()
-        }
+        };
     }
 
     machine finish(
@@ -301,7 +310,8 @@ public machine apply_borrowed_element_index(
     ) -> ApplyBorrowedResult
         requires geom.pointer_slot_count < slots.length
         requires geom.element_count <= elements.length
-        requires !has_selector || geom.element_count < elements.length {
+        requires !has_selector || geom.element_count < elements.length
+    {
         let next_el_count: u64 = prepend_element(elements, geom.element_count, has_selector, sel_el);
         shift_slots_right(slots, geom.pointer_slot_count);
         slots[0u64] = PointerSlot {
@@ -331,15 +341,17 @@ public machine apply_borrowed_element_index(
         sel_el: |si|::RuntimeElement
     ) -> u64
         requires el_count <= elements.length
-        requires !has_selector || el_count < elements.length {
-        transition has_selector {
+        requires !has_selector || el_count < elements.length
+    {
+        let outcome: u64 = match has_selector {
             true -> {
                 shift_elements_right(elements, el_count);
                 elements[0u64] = sel_el;
                 el_count + 1u64
             },
             false -> el_count
-        }
+        };
+        outcome
     }
 
     machine done() {
@@ -370,22 +382,22 @@ public machine compute_collection_window(
         extent_value: 0u64,
         storage_size: 0u64
     };
-    transition has_window {
+    let outcome: CollectionWindowResult = match has_window {
         true -> {
-            transition extent_kind != EXTENT_FIXED {
+            match extent_kind != EXTENT_FIXED {
                 true -> fail_res,
                 false -> {
-                    transition win_start > win_end {
+                    match win_start > win_end {
                         true -> fail_res,
                         false -> {
-                            transition win_end > extent_val {
+                            match win_end > extent_val {
                                 true -> fail_res,
                                 false -> {
                                     let prod: |si|::MulU64Res = |si|::checked_mul_u64(win_start, element_stride as u64);
-                                    transition prod.ok {
+                                    match prod.ok {
                                         false -> fail_res,
                                         true -> {
-                                            transition prod.value > 4294967295u64 {
+                                            match prod.value > 4294967295u64 {
                                                 true -> fail_res,
                                                 false ->
                                                     finish_window(
@@ -412,7 +424,7 @@ public machine compute_collection_window(
             }
         },
         false -> {
-            transition extent_kind == EXTENT_LIVE_LENGTH {
+            match extent_kind == EXTENT_LIVE_LENGTH {
                 true ->
                     finish_window(
                         live_length_header,
@@ -428,7 +440,7 @@ public machine compute_collection_window(
                         selected_size
                     ),
                 false -> {
-                    transition extent_kind == EXTENT_FIXED {
+                    match extent_kind == EXTENT_FIXED {
                         true ->
                             finish_window(
                                 0u32,
@@ -444,7 +456,7 @@ public machine compute_collection_window(
                                 selected_size
                             ),
                         false -> {
-                            transition extent_kind == EXTENT_STORED_LENGTH {
+                            match extent_kind == EXTENT_STORED_LENGTH {
                                 true ->
                                     finish_window(
                                         0u32,
@@ -466,7 +478,8 @@ public machine compute_collection_window(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_window(
         window_offset: u32,
@@ -489,7 +502,7 @@ public machine compute_collection_window(
             extent_value: 0u64,
             storage_size: 0u64
         };
-        transition base_offset > 4294967295u32 - window_offset {
+        let outcome: CollectionWindowResult = match base_offset > 4294967295u32 - window_offset {
             true -> fail_res,
             false -> {
                 let offset: u32 = base_offset + window_offset;
@@ -502,15 +515,15 @@ public machine compute_collection_window(
                     rep_source_stride,
                     has_rep
                 );
-                transition size_res.ok {
+                match size_res.ok {
                     false -> fail_res,
                     true -> {
                         let win_off64: u64 = window_offset as u64;
-                        transition size_res.value > 18446744073709551615u64 - win_off64 {
+                        match size_res.value > 18446744073709551615u64 - win_off64 {
                             true -> fail_res,
                             false -> {
                                 let end: u64 = win_off64 + size_res.value;
-                                transition end > selected_size as u64 {
+                                match end > selected_size as u64 {
                                     true -> fail_res,
                                     false ->
                                         CollectionWindowResult {
@@ -527,7 +540,8 @@ public machine compute_collection_window(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_storage_size(
@@ -539,7 +553,7 @@ public machine compute_collection_window(
         rep_source_stride: u64,
         has_rep: bool8
     ) -> |si|::MulU64Res {
-        transition storage_kind == STORAGE_BORROWED {
+        let outcome: |si|::MulU64Res = match storage_kind == STORAGE_BORROWED {
             true -> {
                 let size: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
                     true -> 16u64,
@@ -548,13 +562,13 @@ public machine compute_collection_window(
                 |si|::MulU64Res { ok: true, value: size }
             },
             false -> {
-                transition storage_kind == STORAGE_INLINE {
+                match storage_kind == STORAGE_INLINE {
                     false -> |si|::MulU64Res { ok: false, value: 0u64 },
                     true -> {
-                        transition has_rep_source_stride {
+                        match has_rep_source_stride {
                             true -> |si|::checked_mul_u64(element_count, rep_source_stride),
                             false -> {
-                                transition has_rep {
+                                match has_rep {
                                     true -> |si|::MulU64Res { ok: true, value: element_count },
                                     false -> |si|::checked_mul_u64(element_count, element_stride as u64)
                                 }
@@ -563,7 +577,8 @@ public machine compute_collection_window(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -573,7 +588,8 @@ public machine case_projection_admissible(
     endpoint: u64,
     slots: @[PointerSlot]
 ) -> bool8
-    requires geom.pointer_slot_count <= slots.length {
+    requires geom.pointer_slot_count <= slots.length
+{
     transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
         true -> false,
         false -> no_scalar_descriptor(slots, 0u64, geom.pointer_slot_count)
@@ -585,16 +601,18 @@ public machine case_projection_admissible(
         byte_length: u64
     ) -> bool8
         requires index <= byte_length && byte_length <= slots.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
-                transition slots[index].scalar_descriptor {
+                match slots[index].scalar_descriptor {
                     true -> false,
                     false -> no_scalar_descriptor(slots, index + 1u64, byte_length)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 

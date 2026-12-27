@@ -38,10 +38,10 @@ machine exercise(
     main: @mutable Main
 ) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
-    transition triangle(4, 0) == 20 {
+    match triangle(4, 0) == 20 {
         true -> pass(main),
         _ -> fail(main)
-    }
+    };
 
     machine pass(
         main: @mutable Main

@@ -18,7 +18,7 @@ public machine observed(
 ) -> bool8 {
     let start: u64 = space(report, 0);
     mutable seen: Fields = Fields { bits: 0 };
-    transition {
+    let outcome: bool8 = match {
         start >= report.length || report[start] != 123 -> false,
         source_hex.length != 64 || input_hex.length != 64 || observation_hex.length != 64 -> false,
         _ -> {
@@ -27,7 +27,8 @@ public machine observed(
             let end: u64 = members(report, start + 1, @mutable stack, 0, Position::First, source_hex, input_hex, observation_hex, @mutable seen, report.length);
             end > 0 && space(report, end) == report.length && seen.bits == (RESULT | LIMIT | SOURCE | INPUT | OBSERVATION)
         }
-    }
+    };
+    outcome
 }
 
 // route.py nests stage and artifact records two levels below the root.
@@ -55,17 +56,29 @@ machine members(
     transition {
         remaining == 0 || key >= text.length || depth >= stack.length -> 0,
         text[key] == stack[depth] ->
-            match {
+            members_advance(text, stack, depth, position, source_hex, input_hex, observation_hex, seen, remaining, key),
+        position in Position::AfterValue ->
+            members_advance_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key),
+        _ -> members_advance_4(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key)
+    }
+
+    machine members_advance(text: @[u8], stack: @mutable [u8; 16], depth: u64, position: Position, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
+    terminates by remaining
+        requires text[key] == stack[depth] { transition {
                 position in Position::Required -> 0,
                 depth == 0 -> key + 1,
                 _ -> members(text, key + 1, stack, depth - 1, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1)
-            },
-        position in Position::AfterValue ->
-            match text[key] == 44 {
+            } }
+
+    machine members_advance_3(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
+    terminates by remaining { transition text[key] == 44 {
                 false -> 0,
                 true -> members(text, key + 1, stack, depth, Position::Required, source_hex, input_hex, observation_hex, seen, remaining - 1)
-            },
-        _ -> {
+            } }
+
+    machine members_advance_4(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64) -> u64
+    terminates by remaining
+        requires text[key] != stack[depth] {
             let object: bool8 = stack[depth] == 125;
             let after_key: u64 = match object {
                 true -> string_end(text, key, depth == 0),
@@ -79,30 +92,46 @@ machine members(
             transition {
                 object && (after_key == 0 || colon >= text.length || text[colon] != 58) -> 0,
                 start >= text.length -> 0,
-                _ -> {
+                _ -> members_step_2(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key, start, after_key)
+            }
+
+            machine members_step_2(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64, start: u64, after_key: u64) -> u64
+    terminates by remaining
+        requires text[key] != stack[depth]
+                requires start < text.length {
                     let nested: bool8 = text[start] == 123 || text[start] == 91;
                     let end: u64 = match {
                         nested -> start + 1,
                         text[start] == 34 -> string_end(text, start, false),
                         _ -> scalar_end(text, start)
                     };
-                    transition {
-                        end <= start -> 0,
-                        depth == 0 && !record_field(text, key, after_key, start, end, source_hex, input_hex, observation_hex, seen) -> 0,
-                        !nested -> members(text, end, stack, depth, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1),
-                        depth + 1 >= stack.length -> 0,
-                        _ -> {
+                    let chosen_arm: u32 = match {
+                        end <= start -> 0u32,
+                        depth == 0 && !record_field(text, key, after_key, start, end, source_hex, input_hex, observation_hex, seen) -> 1u32,
+                        !nested -> 2u32,
+                        depth + 1 >= stack.length -> 3u32,
+                        _ -> 4u32,
+                    };
+                    transition chosen_arm {
+                        0u32 -> 0,
+                        1u32 -> 0,
+                        2u32 -> members(text, end, stack, depth, Position::AfterValue, source_hex, input_hex, observation_hex, seen, remaining - 1),
+                        3u32 -> 0,
+                        _ -> members_step_3(text, stack, depth, source_hex, input_hex, observation_hex, seen, remaining, key, start, end)
+                    }
+
+                    machine members_step_3(text: @[u8], stack: @mutable [u8; 16], depth: u64, source_hex: @[u8], input_hex: @[u8], observation_hex: @[u8], seen: @mutable Fields, remaining: u64, key: u64, start: u64, end: u64) -> u64
+    terminates by remaining
+        requires text[key] != stack[depth]
+                requires start < text.length {
                             stack[depth + 1] = match text[start] == 123 {
                                 true -> 125,
                                 false -> 93
                             };
                             members(text, end, stack, depth + 1, Position::First, source_hex, input_hex, observation_hex, seen, remaining - 1)
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine record_field(
@@ -116,12 +145,12 @@ machine record_field(
     observation_hex: @[u8],
     seen: @mutable Fields
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         key >= after_key || after_key > text.length || start >= end || end > text.length -> false,
         _ -> {
             let name: @[u8] = @text[key..after_key];
             let value: @[u8] = @text[start..end];
-            transition {
+            match {
                 equal(name, "\"result\"") -> accept(seen, RESULT, equal(value, "\"observed\"")),
                 equal(name, "\"deployment_input_limit\"") -> accept(seen, LIMIT, equal(value, "201326592")),
                 equal(name, "\"source_sha256\"") -> accept(seen, SOURCE, quoted(value, source_hex)),
@@ -131,7 +160,8 @@ machine record_field(
                 _ -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accept(
@@ -139,13 +169,14 @@ machine accept(
     field: u8,
     valid: bool8
 ) -> bool8 {
-    transition valid && (seen.bits & field) == 0 {
+    let outcome: bool8 = match valid && (seen.bits & field) == 0 {
         true -> {
             seen.bits = seen.bits | field;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine quoted(
@@ -210,28 +241,46 @@ machine string_end(
         terminates by text.length - offset {
         transition offset < text.length {
             false -> 0,
-            true -> {
+            true -> scan_advance(text, offset, key, escape)
+        }
+
+        machine scan_advance(text: @[u8], offset: u64, key: bool8, escape: u8) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+            requires offset < text.length {
                 let byte: u8 = text[offset];
                 transition {
                     byte < 32 || byte > 126 -> 0,
                     escape == 5 && byte == 117 -> scan(text, offset + 1, key, 4),
                     escape == 5 ->
-                        match byte == 34 || byte == 47 || byte == 92 || byte == 98 || byte == 102 || byte == 110 || byte == 114 || byte == 116 {
-                            true -> scan(text, offset + 1, key, 0),
-                            false -> 0
-                        },
+                        scan_step_2(text, offset, key, escape, byte),
                     escape > 0 ->
-                        match digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102) {
-                            true -> scan(text, offset + 1, key, escape - 1),
-                            false -> 0
-                        },
+                        scan_step_3(text, offset, key, escape, byte),
                     byte == 34 -> offset + 1,
                     byte == 92 && key -> 0,
                     byte == 92 -> scan(text, offset + 1, key, 5),
                     _ -> scan(text, offset + 1, key, 0)
                 }
+
+                machine scan_step_2(text: @[u8], offset: u64, key: bool8, escape: u8, byte: u8) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+            requires offset < text.length
+                    requires escape == 5 { transition byte == 34 || byte == 47 || byte == 92 || byte == 98 || byte == 102 || byte == 110 || byte == 114 || byte == 116 {
+                            true -> scan(text, offset + 1, key, 0),
+                            false -> 0
+                        } }
+
+                machine scan_step_3(text: @[u8], offset: u64, key: bool8, escape: u8, byte: u8) -> u64
+        requires offset <= text.length
+        terminates by text.length - offset
+            requires offset < text.length
+                    requires escape > 0 { let selected_branch: bool8 = digit(byte) || (byte >= 65 && byte <= 70) || (byte >= 97 && byte <= 102);
+                    transition selected_branch {
+                            true -> scan(text, offset + 1, key, escape - 1),
+                            false -> 0
+                        } }
             }
-        }
     }
 }
 
@@ -245,7 +294,7 @@ machine scalar_end(
     text: @[u8],
     start: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         start >= text.length -> 0,
         text.length - start >= 4 && (equal(@text[start..start + 4], "true") || equal(@text[start..start + 4], "null")) -> start + 4,
         text.length - start >= 5 && equal(@text[start..start + 5], "false") -> start + 5,
@@ -254,7 +303,7 @@ machine scalar_end(
                 true -> start + 1,
                 false -> start
             };
-            transition {
+            match {
                 first >= text.length || !digit(text[first]) -> 0,
                 _ -> {
                     let whole: u64 = match text[first] == 48 {
@@ -265,7 +314,7 @@ machine scalar_end(
                         true -> nonempty_digits(text, whole + 1),
                         false -> whole
                     };
-                    transition {
+                    match {
                         fraction == 0 || fraction >= text.length -> fraction,
                         text[fraction] != 101 && text[fraction] != 69 -> fraction,
                         _ -> {
@@ -279,16 +328,18 @@ machine scalar_end(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine nonempty_digits(
         text: @[u8],
         offset: u64
     ) -> u64 {
-        transition offset < text.length && digit(text[offset]) {
+        let outcome: u64 = match offset < text.length && digit(text[offset]) {
             true -> digits(text, offset),
             false -> 0
-        }
+        };
+        outcome
     }
 
     machine digits(
@@ -297,7 +348,8 @@ machine scalar_end(
     ) -> u64
         requires offset <= text.length
         terminates by text.length - offset {
-        transition offset < text.length && digit(text[offset]) {
+        let selected_branch: bool8 = offset < text.length && digit(text[offset]);
+        transition selected_branch {
             true -> digits(text, offset + 1),
             false -> offset
         }

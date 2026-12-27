@@ -152,13 +152,13 @@ fn linux_uses_a_guarded_mapping_only_above_the_loader_budget() {
 fn linux_large_cli_entry_preserves_the_argument_view() {
     let main = r#"machine start(arguments: @[@[u8]]) crashes? Trap {
         mutable input: [u8; 9000000];
-        transition {
+        match {
             arguments.length == 2 && arguments[1].length == 1 -> {
                 input[8999999] = arguments[1][0];
-                transition input[8999999] == 65 { true -> {}, false -> { crash Trap; } }
+                match input[8999999] == 65 { true -> {}, false -> { crash Trap; } }
             },
             _ -> { crash Trap; }
-        }
+        };
     }"#;
     let build = include_str!("../fixtures/arguments/run/linux_cli_entry/build.omg").replace(
         "plan.product = BuildProduct::Application { name: \"linux_cli_entry\" };",

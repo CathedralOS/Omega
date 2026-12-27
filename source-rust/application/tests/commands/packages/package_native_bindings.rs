@@ -1240,12 +1240,12 @@ uint32_t register_timer(timer_callback handler, uint32_t seed) {
 }
 public TimerHandler satisfies TimerCallback {
     machine call(tick: u32) -> u32 reaches none {
-        match tick <= 1000 { true -> tick + 17, false -> tick }
+        transition tick <= 1000 { true -> tick + 17, false -> tick }
     }
 }
 public OtherHandler satisfies TimerCallback {
     machine call(tick: u32) -> u32 reaches none {
-        match tick <= 1000 { true -> tick + 99, false -> tick }
+        transition tick <= 1000 { true -> tick + 99, false -> tick }
     }
 }
 public boundary trait Registrar {

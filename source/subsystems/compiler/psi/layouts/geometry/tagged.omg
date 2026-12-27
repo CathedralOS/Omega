@@ -79,16 +79,18 @@ machine place_region(
     live: @mutable [ByteRange],
     live_count: u64
 ) -> PlaceResult
-    requires live_count <= live.length {
+    requires live_count <= live.length
+{
     let alignment: u64 = field.geometry.byte_alignment;
     let end_result: |geom|::CheckedU64 = |geom|::checked_add_u64(field.offset, field.geometry.byte_size);
-    transition {
+    let outcome: PlaceResult = match {
         !(alignment <= storage.byte_alignment && |geom|::is_aligned_pow2(field.offset, alignment)) ->
             PlaceResult { error: TAGGED_ERR_INVALID_ALIGNMENT, live_count: live_count },
         !(end_result.ok && end_result.value <= storage.byte_size) -> PlaceResult { error: TAGGED_ERR_OUT_OF_BOUNDS, live_count: live_count },
         end_result.value == field.offset -> PlaceResult { error: TAGGED_ERR_NONE, live_count: live_count },
         _ -> scan_overlap(field.offset, end_result.value, live, live_count, 0u64)
-    }
+    };
+    outcome
 
     machine scan_overlap(
         start_offset: u64,
@@ -98,11 +100,12 @@ machine place_region(
         live_index: u64
     ) -> PlaceResult
         requires live_count <= live.length, live_index <= live_count
-        terminates by live_count - live_index {
-        transition live_index < live_count {
+        terminates by live_count - live_index
+    {
+        let outcome: PlaceResult = match live_index < live_count {
             true -> {
                 let existing: ByteRange = live[live_index];
-                transition existing.start < end_offset && start_offset < existing.stop {
+                match existing.start < end_offset && start_offset < existing.stop {
                     true -> PlaceResult { error: TAGGED_ERR_OVERLAPPING_FIELDS, live_count: live_count },
                     false -> scan_overlap(start_offset, end_offset, live, live_count, live_index + 1u64)
                 }
@@ -115,7 +118,8 @@ machine place_region(
                     },
                     false -> PlaceResult { error: TAGGED_ERR_SCRATCH_TOO_SMALL, live_count: live_count }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -128,22 +132,24 @@ machine place_case_payload_regions(
     payload_index: u64
 ) -> u8
     requires payload_index <= case_slice.payload_len
-    terminates by case_slice.payload_len - payload_index {
-    transition payload_index < case_slice.payload_len {
+    terminates by case_slice.payload_len - payload_index
+{
+    let outcome: u8 = match payload_index < case_slice.payload_len {
         false -> TAGGED_ERR_NONE,
         true -> {
-            transition case_slice.payload_start <= all_payloads.length && payload_index < all_payloads.length - case_slice.payload_start && live_count <= live_scratch.length {
+            match case_slice.payload_start <= all_payloads.length && payload_index < all_payloads.length - case_slice.payload_start && live_count <= live_scratch.length {
                 false -> TAGGED_ERR_SCRATCH_TOO_SMALL,
                 true -> {
                     let place_result: PlaceResult = place_region(storage, all_payloads[case_slice.payload_start + payload_index], live_scratch, live_count);
-                    transition place_result.error != TAGGED_ERR_NONE {
+                    match place_result.error != TAGGED_ERR_NONE {
                         true -> place_result.error,
                         false -> place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, place_result.live_count, payload_index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tagged_sum_layout_validate(
@@ -156,18 +162,19 @@ public machine tagged_sum_layout_validate(
     tag_scratch: @mutable [u64]
 ) -> u8 {
     let tag_bytes: u64 = tag.geometry.byte_size;
-    transition {
+    let outcome: u8 = match {
         cases.length == 0u64 -> TAGGED_ERR_MISSING_CASES,
         !|geom|::is_aligned_pow2(storage.byte_size, storage.byte_alignment) -> TAGGED_ERR_INVALID_EXTENT,
         tag_bytes < 1u64 || tag_bytes > 8u64 -> TAGGED_ERR_INVALID_TAG_WIDTH,
         _ -> {
             let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
-            transition tag_place.error != TAGGED_ERR_NONE {
+            match tag_place.error != TAGGED_ERR_NONE {
                 true -> tag_place.error,
                 false -> place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine place_common_regions(
         storage: |geom|::StorageGeometry,
@@ -181,13 +188,14 @@ public machine tagged_sum_layout_validate(
         common_index: u64
     ) -> u8
         requires tag_bytes >= 1u64, tag_bytes <= 8u64, common_index <= common.length
-        terminates by common.length - common_index {
-        transition common_index < common.length {
+        terminates by common.length - common_index
+    {
+        let outcome: u8 = match common_index < common.length {
             true -> {
-                transition live_count <= live_scratch.length {
+                match live_count <= live_scratch.length {
                     true -> {
                         let place_result: PlaceResult = place_region(storage, common[common_index], live_scratch, live_count);
-                        transition place_result.error == TAGGED_ERR_NONE {
+                        match place_result.error == TAGGED_ERR_NONE {
                             true ->
                                 place_common_regions(
                                     storage,
@@ -222,7 +230,8 @@ public machine tagged_sum_layout_validate(
                     true,
                     false
                 )
-        }
+        };
+        outcome
     }
 
     machine case_prefix_contains_tag(
@@ -232,15 +241,17 @@ public machine tagged_sum_layout_validate(
         prior_index: u64
     ) -> bool8
         requires prefix_count <= cases.length, prior_index <= prefix_count
-        terminates by prefix_count - prior_index {
-        transition prior_index < prefix_count {
+        terminates by prefix_count - prior_index
+    {
+        let outcome: bool8 = match prior_index < prefix_count {
             true ->
                 match cases[prior_index].tag == target_tag {
                     true -> true,
                     false -> case_prefix_contains_tag(cases, prefix_count, target_tag, prior_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine copy_case_tags(
@@ -249,14 +260,15 @@ public machine tagged_sum_layout_validate(
         case_index: u64
     )
         requires cases.length <= tag_scratch.length, case_index <= cases.length
-        terminates by cases.length - case_index {
-        transition case_index < cases.length {
+        terminates by cases.length - case_index
+    {
+        match case_index < cases.length {
             true -> {
                 tag_scratch[case_index] = cases[case_index].tag;
                 copy_case_tags(cases, tag_scratch, case_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine validate_cases_loop(
@@ -275,12 +287,13 @@ public machine tagged_sum_layout_validate(
         duplicate_tag_seen: bool8
     ) -> u8
         requires tag_bytes >= 1u64, tag_bytes <= 8u64, case_index <= cases.length
-        terminates by cases.length - case_index {
-        transition case_index < cases.length {
+        terminates by cases.length - case_index
+    {
+        let outcome: u8 = match case_index < cases.length {
             false -> finish_duplicate_check(cases, tag_scratch, check_linear, strictly_ascending, duplicate_tag_seen),
             true -> {
                 let case_slice: CaseLayoutSlice = cases[case_index];
-                transition !|geom|::tag_fits_width(case_slice.tag, tag_bytes) {
+                match !|geom|::tag_fits_width(case_slice.tag, tag_bytes) {
                     true -> TAGGED_ERR_UNREPRESENTABLE_TAG,
                     false -> {
                         let equal_to_previous: bool8 = strictly_ascending && has_previous_tag && case_slice.tag == previous_tag;
@@ -299,11 +312,11 @@ public machine tagged_sum_layout_validate(
                             false -> false
                         };
                         let next_duplicate_seen: bool8 = duplicate_tag_seen || equal_to_previous;
-                        transition linear_duplicate {
+                        match linear_duplicate {
                             true -> TAGGED_ERR_DUPLICATE_TAG,
                             false -> {
                                 let payload_status: u8 = place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, shared_count, 0u64);
-                                transition payload_status != TAGGED_ERR_NONE {
+                                match payload_status != TAGGED_ERR_NONE {
                                     true -> payload_status,
                                     false ->
                                         validate_cases_loop(
@@ -327,7 +340,8 @@ public machine tagged_sum_layout_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_duplicate_check(
@@ -337,7 +351,7 @@ public machine tagged_sum_layout_validate(
         strictly_ascending: bool8,
         duplicate_tag_seen: bool8
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             duplicate_tag_seen -> TAGGED_ERR_DUPLICATE_TAG,
             check_linear || strictly_ascending -> TAGGED_ERR_NONE,
             cases.length <= tag_scratch.length -> {
@@ -348,7 +362,8 @@ public machine tagged_sum_layout_validate(
                 }
             },
             _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
-        }
+        };
+        outcome
     }
 }
 
@@ -362,11 +377,12 @@ machine copy_one_case_payloads(
     current_min: u64
 ) -> CopyPayloadState
     requires payload_index <= case_slice.payload_len
-    terminates by case_slice.payload_len - payload_index {
-    transition payload_index < case_slice.payload_len {
+    terminates by case_slice.payload_len - payload_index
+{
+    let outcome: CopyPayloadState = match payload_index < case_slice.payload_len {
         false -> CopyPayloadState { cursor: cursor, has_min: has_min, current_min: current_min },
         true -> {
-            transition case_slice.payload_start <= all_payloads.length && payload_index < all_payloads.length - case_slice.payload_start && cursor < out_case_offsets.length {
+            match case_slice.payload_start <= all_payloads.length && payload_index < all_payloads.length - case_slice.payload_start && cursor < out_case_offsets.length {
                 false -> CopyPayloadState { cursor: cursor, has_min: has_min, current_min: current_min },
                 true -> {
                     let field_offset: u64 = all_payloads[case_slice.payload_start + payload_index].offset;
@@ -379,7 +395,8 @@ machine copy_one_case_payloads(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tagged_sum_geometry(
@@ -393,7 +410,8 @@ public machine tagged_sum_geometry(
     out_case_offsets: @mutable [u64],
     out_case_tags: @mutable [u64]
 ) -> |geom|::ConventionalSumHeader
-    requires common.length <= out_common_offsets.length, cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length {
+    requires common.length <= out_common_offsets.length, cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length
+{
     copy_common(common, out_common_offsets, 0u64);
     let min_payload: u64 = copy_cases(cases, all_payloads, out_case_offset_ranges, out_case_offsets, out_case_tags, 0u64, 0u64, false, 0u64);
     |geom|::ConventionalSumHeader {
@@ -413,14 +431,15 @@ public machine tagged_sum_geometry(
         common_index: u64
     )
         requires common.length <= out_common_offsets.length, common_index <= common.length
-        terminates by common.length - common_index {
-        transition common_index < common.length {
+        terminates by common.length - common_index
+    {
+        match common_index < common.length {
             true -> {
                 out_common_offsets[common_index] = common[common_index].offset;
                 copy_common(common, out_common_offsets, common_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_cases(
@@ -435,8 +454,9 @@ public machine tagged_sum_geometry(
         current_min: u64
     ) -> u64
         requires cases.length <= out_case_offset_ranges.length, cases.length <= out_case_tags.length, case_index <= cases.length
-        terminates by cases.length - case_index {
-        transition case_index < cases.length {
+        terminates by cases.length - case_index
+    {
+        let outcome: u64 = match case_index < cases.length {
             false -> current_min,
             true -> {
                 let case_slice: CaseLayoutSlice = cases[case_index];
@@ -455,6 +475,7 @@ public machine tagged_sum_geometry(
                     after_payloads.current_min
                 )
             }
-        }
+        };
+        outcome
     }
 }

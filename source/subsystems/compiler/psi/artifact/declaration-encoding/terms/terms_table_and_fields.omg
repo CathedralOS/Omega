@@ -59,13 +59,13 @@ public machine term_table_begin_min1_into(
     st.current_row = 0u32;
     st.len = 0u64;
     let byte_offset: u64 = rd.offset;
-    transition byte_offset <= input.length && 4u64 <= input.length - byte_offset {
+    let outcome: u8 = match byte_offset <= input.length && 4u64 <= input.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let raw_count: u32 = |byte_obs|::load_u32_le(input, byte_offset);
             let next_offset: u64 = byte_offset + 4u64;
             rd.offset = next_offset;
-            transition (raw_count as u64) > input.length - next_offset {
+            match (raw_count as u64) > input.length - next_offset {
                 true -> |err|::CODEC_ERR_UNEXPECTED_END,
                 false -> {
                     st.row_count = raw_count;
@@ -73,7 +73,8 @@ public machine term_table_begin_min1_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_take_one_status(
@@ -83,12 +84,12 @@ public machine term_table_take_one_status(
 ) -> u8 {
     let cur_len: u64 = st.len;
     let byte_offset: u64 = rd.offset;
-    transition byte_offset <= input.length && 4u64 <= input.length - byte_offset {
+    let outcome: u8 = match byte_offset <= input.length && 4u64 <= input.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let handle_value: u32 = |byte_obs|::load_u32_le(input, byte_offset);
             rd.offset = byte_offset + 4u64;
-            transition {
+            match {
                 handle_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                 cur_len == 0u64 || cur_len > TERM_STACK_CAP -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                 st.handles[cur_len - 1u64] != handle_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
@@ -98,7 +99,8 @@ public machine term_table_take_one_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_take_two_status(
@@ -108,13 +110,13 @@ public machine term_table_take_two_status(
 ) -> u8 {
     let cur_len: u64 = st.len;
     let left_offset: u64 = rd.offset;
-    transition left_offset <= input.length && 4u64 <= input.length - left_offset {
+    let outcome: u8 = match left_offset <= input.length && 4u64 <= input.length - left_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let left_value: u32 = |byte_obs|::load_u32_le(input, left_offset);
             let right_offset: u64 = left_offset + 4u64;
             rd.offset = right_offset;
-            transition {
+            match {
                 left_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                 cur_len < 2u64 || cur_len > TERM_STACK_CAP -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                 st.handles[cur_len - 2u64] != left_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
@@ -122,7 +124,7 @@ public machine term_table_take_two_status(
                 _ -> {
                     let right_value: u32 = |byte_obs|::load_u32_le(input, right_offset);
                     rd.offset = right_offset + 4u64;
-                    transition {
+                    match {
                         right_value >= st.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                         st.handles[cur_len - 1u64] != right_value -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                         _ -> {
@@ -133,7 +135,8 @@ public machine term_table_take_two_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_begin_into(
@@ -142,12 +145,13 @@ public machine term_table_begin_into(
     input: @[u8],
     minimum_row_bytes: u64
 ) -> u8
-    requires minimum_row_bytes >= 1u64 {
+    requires minimum_row_bytes >= 1u64
+{
     st.row_count = 0u32;
     st.current_row = 0u32;
     st.len = 0u64;
     let count: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
-    match count.status != |err|::CODEC_OK {
+    let outcome: u8 = match count.status != |err|::CODEC_OK {
         true -> count.status,
         false ->
             match count.value > |w|::U32_MAX_U64 {
@@ -157,7 +161,8 @@ public machine term_table_begin_into(
                     |err|::CODEC_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine term_table_begin(
@@ -165,13 +170,14 @@ public machine term_table_begin(
     input: @[u8],
     minimum_row_bytes: u64
 ) -> TermTableBeginResult
-    requires minimum_row_bytes >= 1u64 {
+    requires minimum_row_bytes >= 1u64
+{
     mutable st: TermTableStack;
     st.row_count = 0u32;
     st.current_row = 0u32;
     st.len = 0u64;
     let count: |w|::ReadU64Result = |w|::read_bounded_count(rd, input, minimum_row_bytes);
-    match count.status != |err|::CODEC_OK {
+    let outcome: TermTableBeginResult = match count.status != |err|::CODEC_OK {
         true -> TermTableBeginResult { status: count.status, stack: st },
         false ->
             match count.value > |w|::U32_MAX_U64 {
@@ -181,7 +187,8 @@ public machine term_table_begin(
                     TermTableBeginResult { status: |err|::CODEC_OK, stack: st }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Validates `count` child handles in order against the top of the unconsumed stack,
@@ -199,7 +206,7 @@ public machine term_table_take_n(
         false -> 0u64
     };
     let status: u8 = check_handles(st, rd, input, has_enough, base, 0u64, count);
-    match status != |err|::CODEC_OK {
+    let outcome: u8 = match status != |err|::CODEC_OK {
         true -> status,
         false ->
             match has_enough {
@@ -209,7 +216,8 @@ public machine term_table_take_n(
                     |err|::CODEC_OK
                 }
             }
-    }
+    };
+    outcome
 
     machine check_handles(
         state: @TermTableStack,
@@ -221,12 +229,13 @@ public machine term_table_take_n(
         count: u64
     ) -> u8
         requires position <= count
-        terminates by count - position {
-        transition position == count {
+        terminates by count - position
+    {
+        let outcome: u8 = match position == count {
             true -> |err|::CODEC_OK,
             false -> {
                 let handle: |w|::ReadU32Result = |w|::read_u32(reader, buffer);
-                transition {
+                match {
                     handle.status != |err|::CODEC_OK -> handle.status,
                     handle.value >= state.current_row -> |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                     !(enough && right <= TERM_STACK_CAP && position < TERM_STACK_CAP - right) -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
@@ -234,7 +243,8 @@ public machine term_table_take_n(
                     _ -> check_handles(state, reader, buffer, enough, right, position + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -245,7 +255,7 @@ public machine term_table_take_one(
 ) -> TakeOneHandleResult {
     let cur_len: u64 = st.len;
     let handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
-    transition {
+    let outcome: TakeOneHandleResult = match {
         handle.status != |err|::CODEC_OK -> TakeOneHandleResult { status: handle.status, .. },
         handle.value >= st.current_row -> TakeOneHandleResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
         cur_len == 0u64 || cur_len > TERM_STACK_CAP -> TakeOneHandleResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
@@ -254,7 +264,8 @@ public machine term_table_take_one(
             st.len = cur_len - 1u64;
             TakeOneHandleResult { status: |err|::CODEC_OK, child: handle.value }
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_take_two(
@@ -264,14 +275,14 @@ public machine term_table_take_two(
 ) -> TakeTwoHandlesResult {
     let cur_len: u64 = st.len;
     let left_handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
-    transition {
+    let outcome: TakeTwoHandlesResult = match {
         left_handle.status != |err|::CODEC_OK -> TakeTwoHandlesResult { status: left_handle.status, .. },
         left_handle.value >= st.current_row -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
         cur_len < 2u64 || cur_len > TERM_STACK_CAP -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
         st.handles[cur_len - 2u64] != left_handle.value -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
         _ -> {
             let right_handle: |w|::ReadU32Result = |w|::read_u32(rd, input);
-            transition {
+            match {
                 right_handle.status != |err|::CODEC_OK -> TakeTwoHandlesResult { status: right_handle.status, .. },
                 right_handle.value >= st.current_row -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_TERM_TABLE_FORWARD_REF, .. },
                 st.handles[cur_len - 1u64] != right_handle.value -> TakeTwoHandlesResult { status: |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE, .. },
@@ -285,13 +296,14 @@ public machine term_table_take_two(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_push_row(
     st: @mutable TermTableStack
 ) -> u8 {
-    match st.len >= TERM_STACK_CAP || st.current_row >= st.row_count {
+    let outcome: u8 = match st.len >= TERM_STACK_CAP || st.current_row >= st.row_count {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         false -> {
             st.handles[st.len] = st.current_row;
@@ -299,13 +311,14 @@ public machine term_table_push_row(
             st.current_row = st.current_row + 1u32;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine term_table_finish_single_root(
     st: @TermTableStack
 ) -> u8 {
-    match st.current_row == st.row_count && st.len == 1u64 {
+    transition st.current_row == st.row_count && st.len == 1u64 {
         true -> |err|::CODEC_OK,
         false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
     }
@@ -320,7 +333,7 @@ public machine validate_capacity_scalar_wire(
     input: @[u8]
 ) -> u8 {
     let beg: TermTableBeginResult = term_table_begin(rd, input, 1u64);
-    match beg.status != |err|::CODEC_OK {
+    let outcome: u8 = match beg.status != |err|::CODEC_OK {
         true -> beg.status,
         false -> {
             mutable st: TermTableStack = beg.stack;
@@ -331,15 +344,17 @@ public machine validate_capacity_scalar_wire(
                 false -> term_table_finish_single_root(@st)
             }
         }
-    }
+    };
+    outcome
 
     machine skip_strings(
         reader: @mutable |w|::WireReader,
         buffer: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {
                 let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, buffer);
@@ -348,7 +363,8 @@ public machine validate_capacity_scalar_wire(
                     false -> skip_strings(reader, buffer, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine consume(
@@ -357,7 +373,7 @@ public machine validate_capacity_scalar_wire(
         buffer: @[u8],
         kind: u8
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             kind == CAP_SCALAR_SUBJECT_FIELD || kind == CAP_SCALAR_RUNTIME_EMBEDDING -> {
                 let count: |w|::ReadU64Result = |w|::read_bounded_count(reader, buffer, 4u64);
                 match count.status != |err|::CODEC_OK {
@@ -369,7 +385,8 @@ public machine validate_capacity_scalar_wire(
             kind == CAP_SCALAR_SUCCESSOR -> term_table_take_n(state, reader, buffer, 1),
             kind >= CAP_SCALAR_ADD && kind <= CAP_SCALAR_MULTIPLY -> term_table_take_n(state, reader, buffer, 2),
             _ -> |err|::CODEC_ERR_INVALID_TAG
-        }
+        };
+        outcome
     }
 
     machine decode_all(
@@ -378,8 +395,9 @@ public machine validate_capacity_scalar_wire(
         buffer: @[u8],
         remaining: u64
     ) -> u8
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {
                 let tag: |w|::ReadU8Result = |w|::read_u8(reader, buffer);
@@ -400,6 +418,7 @@ public machine validate_capacity_scalar_wire(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -4,4 +4,4 @@ machine bad_div1(n: u64) -> u64 {
         transition x == 0 { true -> 0, _ -> step(x / 1) }
     }
 }
-machine main() -> u8 { transition bad_div1(5) == 0 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let outcome: u8 = match bad_div1(5) == 0 { true -> 42, _ -> 1 }; outcome }

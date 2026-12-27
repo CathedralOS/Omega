@@ -91,8 +91,9 @@ machine find_structural_param(
     params: @[StructuralParamSpec],
     needle: u64
 ) -> u64
-    ensures result <= params.length {
-    match params.length == 0u64 {
+    ensures result <= params.length
+{
+    let outcome: u64 = match params.length == 0u64 {
         true -> 0u64,
         false -> {
             let first: u64 = params[0u64].place_id;
@@ -120,7 +121,8 @@ machine find_structural_param(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         params: @[StructuralParamSpec],
@@ -130,8 +132,9 @@ machine find_structural_param(
     ) -> u64
         requires lo <= hi
         ensures result <= params.length
-        terminates by hi - lo {
-        match lo >= hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo >= hi {
             true -> params.length,
             false -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -150,7 +153,8 @@ machine find_structural_param(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -166,7 +170,10 @@ public machine match_returned_stored_scalar(
     written_field_pool: @[u64]
 ) -> StoredScalarMatch {
     let absent: StoredScalarMatch = StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 };
-    match !field_is_bool_or_int || field_version != VERSION_CURRENT || returned_writes.length == 0u64 || !all_field_segments(field_path, 0u64) {
+    let outcome: StoredScalarMatch = match !field_is_bool_or_int || field_version != VERSION_CURRENT || returned_writes.length == 0u64 || !all_field_segments(
+            field_path,
+            0u64
+        ) {
         true -> absent,
         false -> {
             let slot: u64 = find_structural_param(sorted_structural_params, field_root);
@@ -191,22 +198,25 @@ public machine match_returned_stored_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_field_segments(
         path: @[PathSegSpec],
         index: u64
     ) -> bool8
         requires index <= path.length
-        terminates by path.length - index {
-        match index >= path.length {
+        terminates by path.length - index
+    {
+        let outcome: bool8 = match index >= path.length {
             true -> true,
             false ->
                 match path[index].kind != SEG_FIELD {
                     true -> false,
                     false -> all_field_segments(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine prefix_matches(
@@ -219,8 +229,9 @@ public machine match_returned_stored_scalar(
         requires p_idx <= p_end
         requires p_end <= pool.length
         requires path_idx <= path.length
-        terminates by p_end - p_idx {
-        match p_idx >= p_end {
+        terminates by p_end - p_idx
+    {
+        let outcome: bool8 = match p_idx >= p_end {
             true -> true,
             false ->
                 match path_idx >= path.length {
@@ -231,7 +242,8 @@ public machine match_returned_stored_scalar(
                             false -> prefix_matches(pool, p_idx + 1u64, p_end, path, path_idx + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_covers(
@@ -242,8 +254,9 @@ public machine match_returned_stored_scalar(
         index: u64
     ) -> bool8
         requires index <= writes.length
-        terminates by writes.length - index {
-        match index >= writes.length {
+        terminates by writes.length - index
+    {
+        let outcome: bool8 = match index >= writes.length {
             true -> false,
             false -> {
                 let width: PublishedWriteSpec = writes[index];
@@ -256,7 +269,8 @@ public machine match_returned_stored_scalar(
                     false -> write_covers(writes, pool, position, path, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -279,7 +293,7 @@ public machine validate_observation_terms(
     visited: @mutable [u64]
 ) -> u32 {
     // Each node may be reached once as a selector and once as an ordinary term.
-    transition {
+    let outcome: u32 = match {
         root_indices.length == 0 -> ERR_OK,
         root_indices.length > stack.length || nodes.length > 9223372036854775807u64 -> ERR_WORKSTACK_OVERFLOW,
         _ -> {
@@ -304,21 +318,23 @@ public machine validate_observation_terms(
                 nodes.length * 2
             )
         }
-    }
+    };
+    outcome
 
     machine zero_visited(
         visited: @mutable [u64],
         index: u64
     )
         requires index <= visited.length
-        terminates by visited.length - index {
+        terminates by visited.length - index
+    {
         match index < visited.length {
             false -> {},
             true -> {
                 visited[index] = 0u64;
                 zero_visited(visited, index + 1u64)
             }
-        }
+        };
     }
 
     machine push(
@@ -328,14 +344,15 @@ public machine validate_observation_terms(
         index: u64
     )
         requires index <= indices.length && indices.length <= slots.length
-        terminates by indices.length - index {
-        transition index < indices.length {
+        terminates by indices.length - index
+    {
+        match index < indices.length {
             true -> {
                 slots[index] = WorkItem { node_idx: indices[index], selector: selector };
                 push(indices, selector, slots, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine mask(
@@ -358,19 +375,21 @@ public machine validate_observation_terms(
     ) -> u64
         requires sp <= stack.length
         ensures result <= sp
-        terminates by sp {
-        transition sp == 0 {
+        terminates by sp
+    {
+        let outcome: u64 = match sp == 0 {
             true -> 0,
             false -> {
                 let item: WorkItem = stack[sp - 1];
                 let word: u64 = item.node_idx >> 5u64;
-                transition {
+                match {
                     item.node_idx >= count || word >= visited.length -> sp,
                     (visited[word] & mask(item)) == 0 -> sp,
                     _ -> pending(stack, visited, count, sp - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_readable_root(
@@ -378,13 +397,14 @@ public machine validate_observation_terms(
         place: u64
     ) -> bool8 {
         let slot: u64 = find_structural_param(params, place);
-        match slot >= params.length {
+        let outcome: bool8 = match slot >= params.length {
             true -> false,
             false -> {
                 let access: u32 = params[slot].access;
                 access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
             }
-        }
+        };
+        outcome
     }
 
     machine returned_field(
@@ -394,7 +414,7 @@ public machine validate_observation_terms(
         writes: @[PublishedWriteSpec],
         pool: @[u64]
     ) -> bool8 {
-        match node.kind != TERM_FIELD || node.field_path_start > paths.length || node.field_path_len > paths.length - node.field_path_start {
+        let outcome: bool8 = match node.kind != TERM_FIELD || node.field_path_start > paths.length || node.field_path_len > paths.length - node.field_path_start {
             true -> false,
             false ->
                 match_returned_stored_scalar(
@@ -406,7 +426,8 @@ public machine validate_observation_terms(
                     writes,
                     pool
                 ).matched
-        }
+        };
+        outcome
     }
 
     machine value_type_matches(
@@ -416,8 +437,9 @@ public machine validate_observation_terms(
         index: u64
     ) -> bool8
         requires index <= params.length
-        terminates by params.length - index {
-        match index >= params.length {
+        terminates by params.length - index
+    {
+        let outcome: bool8 = match index >= params.length {
             true -> false,
             false -> {
                 let parameter: ScalarParamSpec = params[index];
@@ -426,7 +448,8 @@ public machine validate_observation_terms(
                     false -> value_type_matches(params, id, ty, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_node(
@@ -438,7 +461,7 @@ public machine validate_observation_terms(
         writes: @[PublishedWriteSpec],
         pool: @[u64]
     ) -> u32 {
-        transition {
+        let outcome: u32 = match {
             node.kind == TERM_LITERAL || node.kind == TERM_BINARY -> ERR_OK,
             node.kind == TERM_VALUE ->
                 match !selector || value_type_matches(values, node.value_or_app_id, node.scalar_type_id, 0) {
@@ -455,21 +478,22 @@ public machine validate_observation_terms(
                     true -> SCALAR_U64,
                     false -> node.resolved_read_scalar_type_id
                 };
-                transition {
+                match {
                     !has_readable_root(params, node.root_place) && (selector || !returned_field(node, params, paths, writes, pool)) -> ERR_NO_READABLE_ROOT,
                     ty != 0 && ty == node.scalar_type_id -> ERR_OK,
                     _ -> ERR_FIELD_CARRIER
                 }
             },
             node.kind == TERM_STRUCTURAL_READ -> {
-                transition {
+                match {
                     !has_readable_root(params, node.root_place) -> ERR_STRUCTURAL_READ_ROOT,
                     node.resolved_read_scalar_type_id != 0 && node.resolved_read_scalar_type_id == node.scalar_type_id -> ERR_OK,
                     _ -> ERR_STRUCTURAL_READ_CARRIER
                 }
             },
             _ -> ERR_INVALID_TERM_KIND
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -486,15 +510,16 @@ public machine validate_observation_terms(
         remaining: u64
     ) -> u32
         requires sp <= stack.length
-        terminates by remaining {
+        terminates by remaining
+    {
         let top: u64 = pending(@stack[..], @visited[..], nodes.length, sp);
-        transition top == 0 {
+        let outcome: u32 = match top == 0 {
             true -> ERR_OK,
             false -> {
                 let base: u64 = top - 1;
                 let item: WorkItem = stack[base];
                 let word: u64 = item.node_idx >> 5u64;
-                transition {
+                match {
                     item.node_idx >= nodes.length -> ERR_FIELD_CARRIER,
                     word >= visited.length || remaining == 0 -> ERR_WORKSTACK_OVERFLOW,
                     _ -> {
@@ -511,7 +536,7 @@ public machine validate_observation_terms(
                         };
                         let next: u64 = base +% byte_length;
                         let end: u64 = start +% byte_length;
-                        transition {
+                        match {
                             check != ERR_OK -> check,
                             end < start || end > children.length || end - start > stack.length - base || next > stack.length -> ERR_WORKSTACK_OVERFLOW,
                             _ -> {
@@ -523,6 +548,7 @@ public machine validate_observation_terms(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

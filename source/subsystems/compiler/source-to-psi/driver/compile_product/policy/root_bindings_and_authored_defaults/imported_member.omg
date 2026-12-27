@@ -18,19 +18,25 @@ public machine candidates(
 )
     requires 2 <= rows.length
     requires index <= |symbols|::MAX_SYMBOLS
-    terminates by |symbols|::MAX_SYMBOLS - index {
-    transition {
+    terminates by |symbols|::MAX_SYMBOLS - index
+{
+    match {
         index >= (product.symbol_count as u64) || index == |symbols|::MAX_SYMBOLS || rows[1].in_scope -> {},
         _ -> {
             // An unrelated module with the same spelling is not a hidden
             // member of this file. Preserve same-file visibility failures.
-            match |symbols|::symbol_name_get(product, index) == name && |symbols|::symbol_kind_get(product, index) == |symbols|::KIND_MACHINE && (|symbols|::symbol_parent_get(product, index) == scope
-                    || |symbols|::machine_name_spans_get(product, index).source_id == source_id) {
+            match |symbols|::symbol_name_get(product, index) == name && |symbols|::symbol_kind_get(product, index) == |symbols|::KIND_MACHINE
+                    && (|symbols|::symbol_parent_get(product, index) == scope || |symbols|::machine_name_spans_get(product, index).source_id == source_id) {
                 true -> {
-                    let selected: bool8 = |symbols|::machine_name_spans_get(product, index).source_id == source_id && |symbols|::machine_name_spans_get(product, index).span.start < |symbols|::machine_name_spans_get(product, index).span.end
-                        && |symbols|::machine_name_spans_get(product, index).span.end <= length;
+                    let selected: bool8 = |symbols|::machine_name_spans_get(product, index).source_id == source_id && |symbols|::machine_name_spans_get(
+                        product,
+                        index
+                    ).span.start < |symbols|::machine_name_spans_get(product, index).span.end && |symbols|::machine_name_spans_get(product, index).span.end <= length;
                     let visible: bool8 = selected && |symbols|::symbol_parent_get(product, index) == scope && |symbols|::symbol_decl_index_get(product, index) != |symbols|::NO_ROOT_DECLARATION
-                        && |symbols|::machine_overloads_get(product, index).free && !|symbols|::installed_machine_header_get(product, index) && |symbols|::machine_attached_data_get(product, index) == |symbols|::SYMBOL_NONE;
+                        && |symbols|::machine_overloads_get(product, index).free && !|symbols|::installed_machine_header_get(product, index) && |symbols|::machine_attached_data_get(
+                        product,
+                        index
+                    ) == |symbols|::SYMBOL_NONE;
                     let row: |bindings|::MachineBindingCandidate = |bindings|::MachineBindingCandidate {
                         symbol_id: index + 1,
                         is_selected: selected,
@@ -55,5 +61,5 @@ public machine candidates(
             };
             candidates(product, scope, source_id, length, name, rows, index + 1)
         }
-    }
+    };
 }

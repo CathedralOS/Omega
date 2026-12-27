@@ -11,8 +11,9 @@ public trait PlaceOperationTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_place_root_framing()
     satisfies PlaceOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 96];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable operation: |operations|::PlaceOperation;
@@ -51,7 +53,7 @@ public machine test_place_root_framing()
     assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 48);
     assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 77);
     assert_true(decoded.path.len == 0 && decoded.place == 9);
-    match decoded.action {
+    transition decoded.action {
         |operations|::PlaceAction::RestrictedPrimitiveStore { value, obligation } -> assert_true(value == 11 && obligation == 12),
         _ -> {
             crash Trap;
@@ -61,7 +63,8 @@ public machine test_place_root_framing()
 
 public machine test_projected_read_release_and_store()
     satisfies PlaceOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 96];
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -99,7 +102,7 @@ public machine test_projected_read_release_and_store()
         }
     };
     assert_true(|operations|::decode_place_operation(@mutable reader, @bytes[..], @mutable decoded) == |codec|::CODEC_OK && reader.offset == 63);
-    match decoded.action {
+    transition decoded.action {
         |operations|::PlaceAction::WriteOnlyPrimitiveStore { value } -> assert_true(value == 3),
         _ -> {
             crash Trap;
@@ -109,7 +112,8 @@ public machine test_projected_read_release_and_store()
 
 public machine test_place_operation_refusals()
     satisfies PlaceOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 34];
     bytes[0] = 116;
     bytes[1] = 1;
@@ -160,11 +164,13 @@ public machine test_place_operation_refusals()
         length: u64
     ) -> bool8
         requires length <= input.length
-        terminates by length {
-        transition {
+        terminates by length
+    {
+        let outcome: bool8 = match {
             length == 0 -> true,
             !reject(@input[..length - 1], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
             _ -> reject_prefixes(input, length - 1)
-        }
+        };
+        outcome
     }
 }

@@ -41,14 +41,15 @@ machine clear_bool_visited(
 )
     requires limit <= visited.length
     requires index <= limit
-    terminates by limit - index {
+    terminates by limit - index
+{
     match index == limit {
         true -> {},
         false -> {
             visited[index] = false;
             clear_bool_visited(visited, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine peel_unary_ref_bool(
@@ -60,8 +61,9 @@ machine peel_unary_ref_bool(
     requires current < nodes.length
     requires nodes.length <= visited.length
     ensures result < nodes.length
-    terminates by rem_unvisited {
-    match rem_unvisited == 0u64 {
+    terminates by rem_unvisited
+{
+    let outcome: u64 = match rem_unvisited == 0u64 {
         true -> current,
         false ->
             match visited[current] {
@@ -76,7 +78,8 @@ machine peel_unary_ref_bool(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data PushArgsOut [copy] {
@@ -95,8 +98,9 @@ machine push_rev_args(
     requires remaining <= arg_handles.length - start
     requires sp <= work.length
     ensures result.sp <= work.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: PushArgsOut = match remaining == 0u64 {
         true -> PushArgsOut { ok: true, sp: sp },
         false ->
             match sp < work.length {
@@ -112,7 +116,8 @@ machine push_rev_args(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data WalkChecksOut [copy] {
@@ -132,8 +137,9 @@ machine walk_const_checks_loop(
     requires sp <= work.length
     requires out_len <= out_exprs.length
     ensures result.out_len <= out_exprs.length
-    terminates by remaining_steps {
-    match sp == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: WalkChecksOut = match sp == 0u64 {
         true -> WalkChecksOut { ok: true, out_len: out_len },
         false ->
             match remaining_steps == 0u64 {
@@ -191,7 +197,8 @@ machine walk_const_checks_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `collect_type_const_checks`,
@@ -209,8 +216,9 @@ public machine collect_type_const_checks_into(
     visited: @mutable [bool8],
     out_exprs: @mutable [u64]
 ) -> ConstCheckResult
-    ensures result.out_len <= out_exprs.length {
-    match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
+    ensures result.out_len <= out_exprs.length
+{
+    let selected_outcome: ConstCheckResult = match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
         true -> ConstCheckResult { used_work_stack: false, capacity_ok: true, out_len: 0u64 },
         false ->
             match visited.length < nodes.length {
@@ -267,7 +275,8 @@ public machine collect_type_const_checks_into(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors statements.rs::cite_theorem eligibility check.
@@ -292,7 +301,7 @@ public machine check_whole_replacement(
     is_homed: bool8,
     referent_is_value: bool8
 ) -> u64 {
-    match is_borrowed && !is_homed && !referent_is_value {
+    transition is_borrowed && !is_homed && !referent_is_value {
         true -> STMT_REJECT,
         false -> STMT_OK
     }
@@ -303,7 +312,7 @@ public machine classify_write_refusal(
     erased: bool8,
     borrow_access: u64
 ) -> u64 {
-    match erased {
+    let outcome: u64 = match erased {
         true -> STMT_REJECT,
         false ->
             match borrow_access {
@@ -311,7 +320,8 @@ public machine classify_write_refusal(
                 0u64 -> STMT_IMMUTABLE_OWNED,
                 _ -> STMT_REJECT
             }
-    }
+    };
+    outcome
 }
 
 public data ReferenceCaptureType [copy] {
@@ -332,14 +342,15 @@ public machine reference_capture_matches_referent(
     actual: ReferenceCaptureType
 ) -> bool8 {
     let access_valid: bool8 = declared.access == BORROW_SHARED || declared.access == BORROW_MUTABLE;
-    match !access_valid || declared.access != actual.access || actual.erased_carrier != declared.erased_carrier || actual.region_arity != declared.region_arity {
+    let outcome: bool8 = match !access_valid || declared.access != actual.access || actual.erased_carrier != declared.erased_carrier || actual.region_arity != declared.region_arity {
         true -> false,
         false ->
             match type_is_inferred {
                 true -> true,
                 false -> actual.exact_type_id == declared.exact_type_id
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `(!local.type_is_inferred).then_some(declared)` (`#16878`):

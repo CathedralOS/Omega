@@ -9,7 +9,7 @@ data MapState [copy] {
 machine find_linear(row_count: u64, target: u64) -> u64
     ensures result < row_count || result == EMPTY_SLOT
 {
-    match target < row_count {
+    transition target < row_count {
         true -> target,
         false -> EMPTY_SLOT
     }

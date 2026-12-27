@@ -285,117 +285,117 @@ machine main(
     main: @mutable Main
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    transition check_case_0(main) {
+    match check_case_0(main) {
         true -> step_1(main),
         false -> bad(main)
-    }
+    };
 
     machine step_1(
         main: @mutable Main
     ) {
-        transition check_case_1(main) {
+        match check_case_1(main) {
             true -> step_2(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_2(
         main: @mutable Main
     ) {
-        transition check_case_2(main) {
+        match check_case_2(main) {
             true -> step_3(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_3(
         main: @mutable Main
     ) {
-        transition check_case_3(main) {
+        match check_case_3(main) {
             true -> step_4(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_4(
         main: @mutable Main
     ) {
-        transition check_case_4(main) {
+        match check_case_4(main) {
             true -> step_5(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_5(
         main: @mutable Main
     ) {
-        transition check_case_5(main) {
+        match check_case_5(main) {
             true -> step_6(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_6(
         main: @mutable Main
     ) {
-        transition check_case_6(main) {
+        match check_case_6(main) {
             true -> step_7(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_7(
         main: @mutable Main
     ) {
-        transition check_case_7(main) {
+        match check_case_7(main) {
             true -> step_8(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_8(
         main: @mutable Main
     ) {
-        transition check_case_8(main) {
+        match check_case_8(main) {
             true -> step_9(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_9(
         main: @mutable Main
     ) {
-        transition check_case_9(main) {
+        match check_case_9(main) {
             true -> step_10(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_10(
         main: @mutable Main
     ) {
-        transition check_case_10(main) {
+        match check_case_10(main) {
             true -> step_11(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_11(
         main: @mutable Main
     ) {
-        transition check_case_11(main) {
+        match check_case_11(main) {
             true -> step_12(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine step_12(
         main: @mutable Main
     ) {
-        transition check_case_12(main) {
+        match check_case_12(main) {
             true -> good(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine good(

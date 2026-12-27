@@ -37,8 +37,9 @@ public data Delivery {
 public machine main(
     delivery: @Delivery
 ) -> u64 {
-    match delivery {
+    let outcome: u64 = match delivery {
         Delivery::Received { items } -> ViewRun::as_slice(@items).length,
         Delivery::Sent { items } -> ViewRun::as_slice(@items).length
-    }
+    };
+    outcome
 }

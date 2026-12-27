@@ -102,7 +102,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |roots|::companion_names_create() {
+    match |roots|::companion_names_create() {
         |roots|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -113,7 +113,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
             |local|::files_release(move files);
             |roots|::companion_names_release(move service_names);
         }
-    }
+    };
 }
 
 machine run_query_test(

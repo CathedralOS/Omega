@@ -83,8 +83,9 @@ machine validate_bucket_alternatives_single_pass_loop(
 ) -> bool8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates by alternative_end_index - alternative_index {
-    match alternative_index < alternative_end_index {
+    terminates by alternative_end_index - alternative_index
+{
+    let outcome: bool8 = match alternative_index < alternative_end_index {
         false -> true,
         true -> {
             let alternative: CrashRouteAlternative = alternatives[alternative_index];
@@ -104,7 +105,8 @@ machine validate_bucket_alternatives_single_pass_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_crash_route_buckets_loop(
@@ -117,8 +119,9 @@ machine validate_crash_route_buckets_loop(
 ) -> bool8
     requires bucket_count <= buckets.length
     requires bucket_index <= bucket_count
-    terminates by bucket_count - bucket_index {
-    match bucket_index < bucket_count {
+    terminates by bucket_count - bucket_index
+{
+    let outcome: bool8 = match bucket_index < bucket_count {
         false -> true,
         true -> {
             let bucket: CrashRouteBucket = buckets[bucket_index];
@@ -147,7 +150,8 @@ machine validate_crash_route_buckets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data BucketLookup [copy] {
@@ -166,8 +170,9 @@ machine binary_search_crash_bucket_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures !result.found || result.bucket_index < count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: BucketLookup = match span == 0u64 {
         true -> BucketLookup { found: false, bucket_index: 0u64 },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -188,7 +193,8 @@ machine binary_search_crash_bucket_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_crash_bucket_at(
@@ -200,8 +206,9 @@ machine probe_crash_bucket_at(
     requires last_index < sorted_buckets.length
     requires 1u64 <= last_index
     requires probe_index < last_index
-    ensures !result.found || result.bucket_index < last_index {
-    match sorted_buckets[probe_index].cause_id == target_cause_id {
+    ensures !result.found || result.bucket_index < last_index
+{
+    transition sorted_buckets[probe_index].cause_id == target_cause_id {
         true -> BucketLookup { found: true, bucket_index: probe_index },
         false -> binary_search_crash_bucket_loop(sorted_buckets, last_index, target_cause_id, 1u64, last_index - 1u64)
     }
@@ -213,9 +220,10 @@ machine lookup_crash_bucket(
     target_cause_id: u32
 ) -> BucketLookup
     requires count <= sorted_buckets.length
-    ensures !result.found || result.bucket_index < count {
+    ensures !result.found || result.bucket_index < count
+{
     let missing: BucketLookup = BucketLookup { found: false, bucket_index: 0u64 };
-    match count == 0u64 {
+    let outcome: BucketLookup = match count == 0u64 {
         true -> missing,
         false -> {
             let first_id: u32 = sorted_buckets[0u64].cause_id;
@@ -256,7 +264,8 @@ machine lookup_crash_bucket(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_bucket_alternatives_loop(
@@ -268,8 +277,9 @@ machine evaluate_bucket_alternatives_loop(
 ) -> u8
     requires alternative_end_index <= alternatives.length
     requires alternative_index <= alternative_end_index
-    terminates by alternative_end_index - alternative_index {
-    match alternative_index < alternative_end_index {
+    terminates by alternative_end_index - alternative_index
+{
+    let outcome: u8 = match alternative_index < alternative_end_index {
         false ->
             match saw_limit_exceeded {
                 true -> CRASH_OUTCOME_LIMIT_EXCEEDED,
@@ -290,7 +300,8 @@ machine evaluate_bucket_alternatives_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_boundary_crash_outcome(
@@ -300,8 +311,9 @@ public machine validate_boundary_crash_outcome(
     arguments_valid: bool8,
     target_cause_id: u32
 ) -> u8
-    requires bucket_count <= buckets.length {
-    match validate_crash_route_buckets_loop(buckets, bucket_count, 0u64, alternatives, false, 0u32) {
+    requires bucket_count <= buckets.length
+{
+    let outcome: u8 = match validate_crash_route_buckets_loop(buckets, bucket_count, 0u64, alternatives, false, 0u32) {
         false -> CRASH_OUTCOME_INVALID_DECLARATION,
         true ->
             match arguments_valid {
@@ -329,7 +341,8 @@ public machine validate_boundary_crash_outcome(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Scalar loan replacement validation (mirrors `scalar_loans.rs`).
@@ -351,14 +364,15 @@ public machine validate_byte_buffer_replace_request(
     capacity: u64,
     replacement_length: u64
 ) -> u8 {
-    match write_scope == BYTE_WRITE_SCOPE_OWNER {
+    let outcome: u8 = match write_scope == BYTE_WRITE_SCOPE_OWNER {
         false -> WRITEBACK_STATUS_SCOPE_DENIED,
         true ->
             match replacement_length <= capacity {
                 true -> WRITEBACK_STATUS_OK,
                 false -> WRITEBACK_STATUS_CAPACITY_EXCEEDED
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_buffer_writeback(
@@ -371,8 +385,8 @@ public machine validate_byte_buffer_writeback(
     actual_scope: u8,
     buffer_byte_length: u64
 ) -> u8 {
-    match expected_argument_index != actual_argument_index || expected_capacity != actual_capacity || expected_scope != actual_scope || current_source_capacity != expected_capacity
-            || expected_scope > BYTE_WRITE_SCOPE_OWNER {
+    let outcome: u8 = match expected_argument_index != actual_argument_index || expected_capacity != actual_capacity || expected_scope != actual_scope
+            || current_source_capacity != expected_capacity || expected_scope > BYTE_WRITE_SCOPE_OWNER {
         true -> WRITEBACK_STATUS_METADATA_MISMATCH,
         false ->
             match buffer_byte_length > expected_capacity {
@@ -383,7 +397,8 @@ public machine validate_byte_buffer_writeback(
                         false -> WRITEBACK_STATUS_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ScalarLoanCaptureSpec [copy] {
@@ -484,7 +499,7 @@ public machine validate_scalar_loan_capture_parameters(
     let mutable_quals_ok: bool8 = spec.parameter_access != ACCESS_MUTABLE_BORROW || (!spec.has_parameter_qualifications && !spec.has_parameter_projected_qualifications);
     let encoding_ok: bool8 = !(spec.has_restriction && spec.has_encoding) || spec.encoded_source_matches_endpoint;
     let restriction_ok: bool8 = !spec.has_restriction || spec.original_satisfies_restriction;
-    match spec.parameter_is_primitive_scalar && spec.parameter_access == spec.argument_access && reading_borrow && spec.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
+    transition spec.parameter_is_primitive_scalar && spec.parameter_access == spec.argument_access && reading_borrow && spec.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
             && mutable_quals_ok && spec.loan_scalar_type_id == spec.expected_scalar_type_id && encoding_ok && restriction_ok {
         true -> SCALAR_LOAN_OK,
         false -> SCALAR_LOAN_ERR_MALFORMED
@@ -496,7 +511,7 @@ public machine validate_scalar_loan_writeback_batch(
     buffers: @[ScalarBufferSnapshot],
     bindings: @[ScalarLoanBindingSnapshot]
 ) -> u8 {
-    match buffers.length != bindings.length {
+    transition buffers.length != bindings.length {
         true -> SCALAR_LOAN_ERR_MALFORMED,
         false -> scan_pairs(buffers, bindings, 0u64)
     }
@@ -507,8 +522,9 @@ public machine validate_scalar_loan_writeback_batch(
         index: u64
     ) -> u8
         requires buffers.length == bindings.length && index <= buffers.length
-        terminates by buffers.length - index {
-        transition index < buffers.length {
+        terminates by buffers.length - index
+    {
+        let outcome: u8 = match index < buffers.length {
             false -> SCALAR_LOAN_OK,
             true -> {
                 let buffer: ScalarBufferSnapshot = buffers[index];
@@ -532,7 +548,8 @@ public machine validate_scalar_loan_writeback_batch(
                     true -> scan_pairs(buffers, bindings, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -541,14 +558,15 @@ public machine classify_scalar_loan_commit_action(
     access: u8,
     direct_original: bool8
 ) -> u8 {
-    match access == ACCESS_SHARED_BORROW {
+    let outcome: u8 = match access == ACCESS_SHARED_BORROW {
         true -> SCALAR_COMMIT_NOOP,
         false ->
             match direct_original {
                 true -> SCALAR_COMMIT_RECORD_ORIGINAL_WRITE,
                 false -> SCALAR_COMMIT_STORE_PRIMITIVE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_loans.rs:350-431` (`validate_storage_loan_restoration_at`).
@@ -559,7 +577,7 @@ public machine validate_storage_loan_restoration_targets(
     live_frame_values: @[LiveFrameValueQualificationEntry],
     live_references: @[LiveReferenceViewQualificationEntry]
 ) -> u8 {
-    match target_opaque_identity != owner_opaque_identity || !target_starts_with_owner_path {
+    let outcome: u8 = match target_opaque_identity != owner_opaque_identity || !target_starts_with_owner_path {
         true -> SCALAR_LOAN_ERR_MALFORMED,
         false -> {
             let frames_status: u8 = scan_frame_values(target_opaque_identity, live_frame_values, 0u64);
@@ -568,7 +586,8 @@ public machine validate_storage_loan_restoration_targets(
                 false -> scan_references(target_opaque_identity, live_references, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_frame_values(
         target_opaque_identity: u64,
@@ -576,8 +595,9 @@ public machine validate_storage_loan_restoration_targets(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             false -> SCALAR_LOAN_OK,
             true -> {
                 let entry: LiveFrameValueQualificationEntry = entries[index];
@@ -591,7 +611,8 @@ public machine validate_storage_loan_restoration_targets(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_references(
@@ -600,8 +621,9 @@ public machine validate_storage_loan_restoration_targets(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             false -> SCALAR_LOAN_OK,
             true -> {
                 let entry: LiveReferenceViewQualificationEntry = entries[index];
@@ -611,7 +633,8 @@ public machine validate_storage_loan_restoration_targets(
                     false -> scan_references(target_opaque_identity, entries, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -620,7 +643,7 @@ public machine validate_projected_scalar_fragments_restrictions(
     fragments: @[ProjectedFragmentRestriction],
     access: u8
 ) -> u8 {
-    match access != ACCESS_SHARED_BORROW && access != ACCESS_MUTABLE_BORROW {
+    transition access != ACCESS_SHARED_BORROW && access != ACCESS_MUTABLE_BORROW {
         true -> SCALAR_LOAN_ERR_MALFORMED,
         false -> scan_fragments(fragments, access, 0u64)
     }
@@ -631,8 +654,9 @@ public machine validate_projected_scalar_fragments_restrictions(
         index: u64
     ) -> u8
         requires index <= fragments.length
-        terminates by fragments.length - index {
-        transition index < fragments.length {
+        terminates by fragments.length - index
+    {
+        let outcome: u8 = match index < fragments.length {
             false -> SCALAR_LOAN_OK,
             true -> {
                 let frag: ProjectedFragmentRestriction = fragments[index];
@@ -647,7 +671,8 @@ public machine validate_projected_scalar_fragments_restrictions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -661,7 +686,7 @@ public machine validate_scalar_field_restriction_lookup(
     };
     let access_ok: bool8 = input.access == ACCESS_SHARED_BORROW || input.access == ACCESS_MUTABLE_BORROW;
     let atomic_access_ok: bool8 = input.field_restriction_kind != FIELD_RESTRICTION_ATOMIC || input.access == ACCESS_MUTABLE_BORROW;
-    match shape_ok && access_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind < FIELD_RESTRICTION_NON_SCALAR
+    transition shape_ok && access_ok && input.matched_field_count == 1u64 && !input.field_is_erased && input.field_restriction_kind < FIELD_RESTRICTION_NON_SCALAR
             && atomic_access_ok {
         true -> SCALAR_LOAN_OK,
         false -> SCALAR_LOAN_ERR_MALFORMED
@@ -674,7 +699,7 @@ public machine resolve_scalar_qualification_owner(
     direct_owner: QualificationOwnerEntry,
     fragment_owners: @[QualificationOwnerEntry]
 ) -> QualificationOwnerEntry {
-    match endpoint_kind == SCALAR_ENDPOINT_SCALAR || endpoint_kind == SCALAR_ENDPOINT_SCALAR_FIELD || endpoint_kind == SCALAR_ENDPOINT_ARRAY_ELEMENT {
+    let outcome: QualificationOwnerEntry = match endpoint_kind == SCALAR_ENDPOINT_SCALAR || endpoint_kind == SCALAR_ENDPOINT_SCALAR_FIELD || endpoint_kind == SCALAR_ENDPOINT_ARRAY_ELEMENT {
         true -> direct_owner,
         false ->
             match endpoint_kind == SCALAR_ENDPOINT_PROJECTION {
@@ -695,7 +720,8 @@ public machine resolve_scalar_qualification_owner(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_fragments_match(
         fragment_owners: @[QualificationOwnerEntry],
@@ -704,8 +730,9 @@ public machine resolve_scalar_qualification_owner(
         index: u64
     ) -> bool8
         requires index <= fragment_owners.length
-        terminates by fragment_owners.length - index {
-        transition index < fragment_owners.length {
+        terminates by fragment_owners.length - index
+    {
+        let outcome: bool8 = match index < fragment_owners.length {
             false -> true,
             true -> {
                 let entry: QualificationOwnerEntry = fragment_owners[index];
@@ -714,7 +741,8 @@ public machine resolve_scalar_qualification_owner(
                     true -> all_fragments_match(fragment_owners, expected_identity, expected_path_hash, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -727,7 +755,7 @@ public machine select_captured_scalar_restoration_owner(
     presentation_path_hash: u64,
     owner_path_starts_with_presentation: bool8
 ) -> RestorationOwnerOutcome {
-    match endpoint_kind > SCALAR_ENDPOINT_VIEW_BYTE {
+    let outcome: RestorationOwnerOutcome = match endpoint_kind > SCALAR_ENDPOINT_VIEW_BYTE {
         true -> RestorationOwnerOutcome { status: SCALAR_LOAN_ERR_MALFORMED, .. },
         false -> {
             let owner: QualificationOwnerEntry = resolve_scalar_qualification_owner(endpoint_kind, direct_owner, fragment_owners);
@@ -752,5 +780,6 @@ public machine select_captured_scalar_restoration_owner(
                     }
             }
         }
-    }
+    };
+    outcome
 }

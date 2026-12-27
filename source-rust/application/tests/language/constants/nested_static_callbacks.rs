@@ -13,7 +13,7 @@ machine outer<const N: u64>(input: u64) -> u64 {
 const SMALL: u64 = outer::<3u64>(2u64);
 const LARGE: u64 = outer::<9u64>(2u64);
 machine main() crashes? Trap {
-    match SMALL == 5u64 && LARGE == 11u64 { true -> {}, false -> { crash Trap; }, }
+    transition SMALL == 5u64 && LARGE == 11u64 { true -> {}, false -> { crash Trap; }, }
 }
 "#;
 

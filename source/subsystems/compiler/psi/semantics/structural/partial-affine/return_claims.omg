@@ -16,18 +16,20 @@ machine complete_ordered_return(
 ) -> bool8
     requires paths.length == bindings.length
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    transition {
+    terminates by bindings.length - index
+{
+    let outcome: bool8 = match {
         index == bindings.length -> true,
         index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
         _ -> {
             let comparison: |partial_core|::PathComparison = |partial_core|::compare_paths(pool, paths[index], bindings[index].path);
-            transition {
+            match {
                 comparison.order != 0i8 || !comparison.prefix_overlap -> false,
                 _ -> complete_ordered_return(pool, paths, bindings, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_seen(
@@ -35,14 +37,15 @@ machine clear_seen(
     index: u64
 )
     requires index <= seen.length
-    terminates by seen.length - index {
-    transition index < seen.length {
+    terminates by seen.length - index
+{
+    match index < seen.length {
         true -> {
             seen[index] = 0u8;
             clear_seen(seen, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_bindings(
@@ -54,13 +57,14 @@ machine mark_bindings(
 ) -> bool8
     requires paths.length <= seen.length
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    transition {
+    terminates by bindings.length - index
+{
+    let outcome: bool8 = match {
         index == bindings.length -> true,
         index > 0u64 && bindings[index - 1u64].claim_id >= bindings[index].claim_id -> false,
         _ -> {
             let slot: u64 = |catalog|::catalogue_slot(pool, paths, bindings[index].path);
-            transition {
+            match {
                 slot >= paths.length -> false,
                 seen[slot] != 0u8 -> false,
                 _ -> {
@@ -69,7 +73,8 @@ machine mark_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_case(
@@ -77,7 +82,8 @@ machine contains_case(
     index: u64
 ) -> bool8
     requires index <= pool.length
-    terminates by pool.length - index {
+    terminates by pool.length - index
+{
     transition {
         index == pool.length -> false,
         pool[index].kind == |partial_core|::SEG_CASE -> true,
@@ -93,18 +99,20 @@ machine required_paths_seen(
 ) -> bool8
     requires paths.length <= seen.length
     requires index <= paths.length
-    terminates by paths.length - index {
-    transition {
+    terminates by paths.length - index
+{
+    let outcome: bool8 = match {
         index == paths.length -> true,
         _ -> {
             let path: |partial_core|::PathSlice = paths[index];
-            transition {
+            match {
                 path.start > pool.length || path.len > pool.length - path.start -> false,
                 seen[index] == 0u8 && !contains_case(@pool[path.start..path.start + path.len], 0u64) -> false,
                 _ -> required_paths_seen(pool, paths, seen, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_return_claims(
@@ -115,22 +123,23 @@ public machine verify_return_claims(
     seen: @mutable [u8]
 ) -> u8 {
     let status: u8 = |catalog|::canonicalize_claim_catalogue(pool, paths, maximum);
-    transition {
+    let outcome: u8 = match {
         status != |catalog|::CAT_OK -> status,
         bindings.length > paths.length -> |catalog|::CAT_ERR_RETURN,
         bindings.length == paths.length && complete_ordered_return(pool, @paths[..], bindings, 0u64) -> |catalog|::CAT_OK,
         seen.length < paths.length -> |catalog|::CAT_ERR_LIMIT,
         _ -> {
             clear_seen(@mutable seen[..paths.length], 0u64);
-            transition !mark_bindings(pool, @paths[..], bindings, seen, 0u64) {
+            match !mark_bindings(pool, @paths[..], bindings, seen, 0u64) {
                 true -> |catalog|::CAT_ERR_RETURN,
                 false -> {
-                    transition !required_paths_seen(pool, @paths[..], @seen[..], 0u64) {
+                    match !required_paths_seen(pool, @paths[..], @seen[..], 0u64) {
                         true -> |catalog|::CAT_ERR_RETURN,
                         false -> |catalog|::CAT_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

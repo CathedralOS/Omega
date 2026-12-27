@@ -7,8 +7,9 @@ machine insert_u64_down(
     position: u64
 ) -> bool8
     requires array.length > 0u64
-    terminates by position {
-    match (position > 0u64) && (position < array.length) {
+    terminates by position
+{
+    let outcome: bool8 = match (position > 0u64) && (position < array.length) {
         false -> {
             array[0u64] = key;
             true
@@ -27,7 +28,8 @@ machine insert_u64_down(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_u64_8(
@@ -37,15 +39,17 @@ machine sort_u64_8(
 ) -> bool8
     requires array.length > 0u64
     requires index <= array.length
-    terminates by array.length - index {
-    match (index < byte_length) && (index < array.length) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (index < byte_length) && (index < array.length) {
         false -> true,
         true -> {
             let key: u64 = array[index];
             _ = insert_u64_down(array, key, index);
             sort_u64_8(array, byte_length, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_8(
@@ -55,14 +59,16 @@ machine copy_u64_8(
     index: u64
 ) -> bool8
     requires index <= source.length
-    terminates by source.length - index {
-    match (index < byte_length) && (index < source.length) && (index < destination.length) {
+    terminates by source.length - index
+{
+    let outcome: bool8 = match (index < byte_length) && (index < source.length) && (index < destination.length) {
         false -> true,
         true -> {
             destination[index] = source[index];
             copy_u64_8(source, destination, byte_length, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine has_adjacent_dup_8(
@@ -71,15 +77,17 @@ machine has_adjacent_dup_8(
     index: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    match (array.length > 1u64) && (index < array.length - 1u64) && (byte_length > 1u64) && (index < byte_length - 1u64) {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match (array.length > 1u64) && (index < array.length - 1u64) && (byte_length > 1u64) && (index < byte_length - 1u64) {
         false -> false,
         true ->
             match array[index] == array[index + 1u64] {
                 true -> true,
                 false -> has_adjacent_dup_8(array, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_u64_pos(
@@ -89,13 +97,14 @@ machine bsearch_u64_pos(
     remaining_span: u64
 ) -> u64
     requires low_index <= array.length && remaining_span <= array.length - low_index
-    terminates by remaining_span {
+    terminates by remaining_span
+{
     // Returns 1-indexed position if found, 0 if absent.
-    transition remaining_span == 0u64 {
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> 0u64,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= array.length - low_index {
+            match half_span < remaining_span && half_span <= array.length - low_index {
                 false -> 0u64,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -111,7 +120,8 @@ machine bsearch_u64_pos(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_roster_loop(
@@ -123,8 +133,9 @@ machine mark_roster_loop(
     index: u64
 ) -> u64
     requires index <= roster.length
-    terminates by roster.length - index {
-    match (index < roster_len) && (index < roster.length) {
+    terminates by roster.length - index
+{
+    let outcome: u64 = match (index < roster_len) && (index < roster.length) {
         false -> 0u64,
         true -> {
             let field_sym: u64 = roster[index];
@@ -146,7 +157,8 @@ machine mark_roster_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_unused_8(
@@ -155,15 +167,17 @@ machine any_unused_8(
     index: u64
 ) -> bool8
     requires index <= used.length
-    terminates by used.length - index {
-    match (index < byte_length) && (index < used.length) {
+    terminates by used.length - index
+{
+    let outcome: bool8 = match (index < byte_length) && (index < used.length) {
         false -> false,
         true ->
             match !used[index] {
                 true -> true,
                 false -> any_unused_8(used, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Error codes: 0 = ok, 1 = Violation (repeated or omitted field), 2 = ForeignIdentity (ambiguous decl or missing field symbol)
@@ -174,7 +188,7 @@ public machine record_roster_coverage(
     roster_len: u64,
     waives_rest: bool8
 ) -> u64 {
-    match (field_len == 0u64) && (roster_len == 0u64) {
+    let outcome: u64 = match (field_len == 0u64) && (roster_len == 0u64) {
         true -> 0u64,
         false ->
             match (field_len > 8u64) || (field_len > fields.length) || (roster_len > 8u64) || (roster_len > roster.length) {
@@ -213,7 +227,8 @@ public machine record_roster_coverage(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data DataShapeSpec [copy] {
@@ -233,7 +248,7 @@ public machine record_shape_check(
     spec: DataShapeSpec
 ) -> u64 {
     let member_total_nonzero: bool8 = (spec.field_count > 0u64) || (spec.variant_count > 0u64);
-    match spec.is_boundary_opaque && (member_total_nonzero || spec.has_requires_facts) {
+    let outcome: u64 = match spec.is_boundary_opaque && (member_total_nonzero || spec.has_requires_facts) {
         true -> 1u64,
         false ->
             match spec.has_type_params || (spec.has_generic_instance_or_bounds && (!spec.has_application)) || spec.has_quotient {
@@ -244,7 +259,8 @@ public machine record_shape_check(
                         false -> 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binder_exists_before(
@@ -254,15 +270,17 @@ machine binder_exists_before(
     index: u64
 ) -> bool8
     requires index <= binders.length
-    terminates by binders.length - index {
-    match (index < limit) && (index < binders.length) {
+    terminates by binders.length - index
+{
+    let outcome: bool8 = match (index < limit) && (index < binders.length) {
         false -> false,
         true ->
             match binders[index] == tag {
                 true -> true,
                 false -> binder_exists_before(binders, limit, tag, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_binders_loop(
@@ -271,8 +289,9 @@ machine check_binders_loop(
     position: u64
 ) -> u64
     requires position <= binders.length
-    terminates by binders.length - position {
-    match (position < byte_length) && (position < binders.length) {
+    terminates by binders.length - position
+{
+    let outcome: u64 = match (position < byte_length) && (position < binders.length) {
         false -> 0u64,
         true -> {
             let tag: u64 = binders[position];
@@ -285,7 +304,8 @@ machine check_binders_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Error codes: 0 = ok, 1 = Violation (duplicate binder), 2 = ForeignIdentity (empty tag)
@@ -293,7 +313,7 @@ public machine lifetime_binders_check(
     binders: @[u64],
     byte_length: u64
 ) -> u64 {
-    match (byte_length == 0u64) || (byte_length > binders.length) {
+    transition (byte_length == 0u64) || (byte_length > binders.length) {
         true -> 0u64,
         false -> check_binders_loop(binders, byte_length, 0u64)
     }
@@ -315,8 +335,9 @@ machine check_lifetime_args_loop(
     slot: u64
 ) -> u64
     requires slot <= args.length
-    terminates by args.length - slot {
-    match (slot < arg_len) && (slot < args.length) {
+    terminates by args.length - slot
+{
+    let outcome: u64 = match (slot < arg_len) && (slot < args.length) {
         false -> 0u64,
         true -> {
             let tag: u64 = args[slot];
@@ -339,7 +360,8 @@ machine check_lifetime_args_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Error codes: 0 = ok, 1 = Violation (arity mismatch / undeclared tag), 2 = ForeignIdentity
@@ -352,7 +374,7 @@ public machine lifetime_application_check(
     owner_binders: @[u64],
     owner_len: u64
 ) -> u64 {
-    match arg_len != declared {
+    let outcome: u64 = match arg_len != declared {
         true -> 1u64,
         false ->
             match (retained_len != 0u64) && (retained_len != arg_len) {
@@ -363,5 +385,6 @@ public machine lifetime_application_check(
                         false -> check_lifetime_args_loop(args, arg_len, retained, retained_len, owner_binders, owner_len, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }

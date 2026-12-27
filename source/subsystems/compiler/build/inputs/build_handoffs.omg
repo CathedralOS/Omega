@@ -60,7 +60,8 @@ public machine compare_digest_bytes(
     left: @|graph|::PackageKeyDigest,
     right: @|graph|::PackageKeyDigest
 ) -> i8
-    reaches none {
+    reaches none
+{
     compare_at(left, right, 0u64)
 
     machine compare_at(
@@ -70,15 +71,16 @@ public machine compare_digest_bytes(
     ) -> i8
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: i8 = match byte_index < 32u64 {
             true -> {
                 let left_byte: u8 = left.bytes[byte_index];
                 let right_byte: u8 = right.bytes[byte_index];
-                transition left_byte < right_byte {
+                match left_byte < right_byte {
                     true -> -1i8,
                     false -> {
-                        transition left_byte > right_byte {
+                        match left_byte > right_byte {
                             true -> 1i8,
                             false -> compare_at(left, right, byte_index + 1u64)
                         }
@@ -86,7 +88,8 @@ public machine compare_digest_bytes(
                 }
             },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -94,22 +97,24 @@ public machine compare_instance_key(
     left: HandoffInstanceKey,
     right: HandoffInstanceKey
 ) -> i8
-    reaches none {
+    reaches none
+{
     let digest_order: i8 = compare_digest_bytes(@left.package_digest, @right.package_digest);
-    transition digest_order != 0i8 {
+    let outcome: i8 = match digest_order != 0i8 {
         true -> digest_order,
         false -> {
-            transition left.purpose < right.purpose {
+            match left.purpose < right.purpose {
                 true -> -1i8,
                 false -> {
-                    transition left.purpose > right.purpose {
+                    match left.purpose > right.purpose {
                         true -> 1i8,
                         false -> 0i8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `PackageCompilationInputs::instance_purpose`.
@@ -117,7 +122,8 @@ public machine resolve_instance_purpose(
     compilation_purpose: u8,
     import_scope: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition import_scope == |graph|::PURPOSE_PRODUCT {
         true -> compilation_purpose,
         false -> |graph|::PURPOSE_BUILD
@@ -131,16 +137,18 @@ public machine validate_native_binding_handoff(
     has_native_observation: bool8,
     native_observation: @|graph|::PackageKeyDigest
 ) -> u8
-    reaches none {
-    transition has_provider_observation && has_native_observation {
+    reaches none
+{
+    let outcome: u8 = match has_provider_observation && has_native_observation {
         false -> HANDOFF_OK,
         true -> {
-            transition compare_digest_bytes(provider_observation, native_observation) == 0i8 {
+            match compare_digest_bytes(provider_observation, native_observation) == 0i8 {
                 true -> HANDOFF_OK,
                 false -> HANDOFF_ERR_MIXED_OBSERVATION
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `PackageBuildHandoff::with_retained_provider_selections`.
@@ -152,32 +160,36 @@ public machine validate_provider_selection_handoff(
     native_observation: @|graph|::PackageKeyDigest,
     selections: @[ProviderSelectionEntry]
 ) -> u8
-    reaches none {
-    transition has_selection_observation && has_native_observation {
+    reaches none
+{
+    let outcome: u8 = match has_selection_observation && has_native_observation {
         true -> {
-            transition compare_digest_bytes(selection_observation, native_observation) != 0i8 {
+            match compare_digest_bytes(selection_observation, native_observation) != 0i8 {
                 true -> HANDOFF_ERR_MIXED_OBSERVATION,
                 false -> check_non_empty_and_entries(handoff_package, has_selection_observation, selections)
             }
         },
         false -> check_non_empty_and_entries(handoff_package, has_selection_observation, selections)
-    }
+    };
+    outcome
 
     machine check_non_empty_and_entries(
         handoff_package: @|graph|::PackageKeyDigest,
         has_selection_observation: bool8,
         selections: @[ProviderSelectionEntry]
     ) -> u8
-        reaches none {
-        transition selections.length == 0u64 {
+        reaches none
+    {
+        let outcome: u8 = match selections.length == 0u64 {
             true -> HANDOFF_OK,
             false -> {
-                transition !has_selection_observation {
+                match !has_selection_observation {
                     true -> HANDOFF_ERR_MISSING_OBSERVATION,
                     false -> check_selection_entries(handoff_package, selections, selections[0u64].activation_id, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_selection_entries(
@@ -188,15 +200,16 @@ public machine validate_provider_selection_handoff(
     ) -> u8
         requires selection_index <= selections.length
         reaches none
-        terminates by selections.length - selection_index {
-        transition selection_index < selections.length {
+        terminates by selections.length - selection_index
+    {
+        let outcome: u8 = match selection_index < selections.length {
             true -> {
                 let entry: ProviderSelectionEntry = selections[selection_index];
                 let package_matches: bool8 = entry.has_package_identity && compare_digest_bytes(@entry.package_digest, handoff_package) == 0i8;
-                transition (!package_matches) || (!entry.has_event_ordinal) {
+                match (!package_matches) || (!entry.has_event_ordinal) {
                     true -> HANDOFF_ERR_WRONG_ACTIVATION_OWNER,
                     false -> {
-                        transition entry.activation_id != expected_activation_id {
+                        match entry.activation_id != expected_activation_id {
                             true -> HANDOFF_ERR_MIXED_ACTIVATIONS,
                             false -> check_selection_entries(handoff_package, selections, expected_activation_id, selection_index + 1u64)
                         }
@@ -204,7 +217,8 @@ public machine validate_provider_selection_handoff(
                 }
             },
             false -> HANDOFF_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -217,8 +231,9 @@ machine find_instance_slot(
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
     reaches none
     ensures result <= entries.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -226,7 +241,7 @@ machine find_instance_slot(
             match half_span <= remaining_minus_one && half_span < entries.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition compare_instance_key(entries[middle_index], target) < 0i8 {
+                    match compare_instance_key(entries[middle_index], target) < 0i8 {
                         true -> find_instance_slot(entries, target, middle_index + 1u64, remaining_minus_one - half_span),
                         false -> find_instance_slot(entries, target, low_index, half_span)
                     }
@@ -234,7 +249,8 @@ machine find_instance_slot(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_instance_slot(
@@ -242,27 +258,28 @@ machine lookup_instance_slot(
     target: HandoffInstanceKey
 ) -> u64
     reaches none
-    ensures result <= entries.length {
+    ensures result <= entries.length
+{
     let count: u64 = entries.length;
-    transition count == 0u64 {
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let first_cmp: i8 = compare_instance_key(entries[0u64], target);
-            transition first_cmp >= 0i8 {
+            match first_cmp >= 0i8 {
                 true -> 0u64,
                 false -> {
                     let last_idx: u64 = count - 1u64;
-                    transition last_idx == 0u64 {
+                    match last_idx == 0u64 {
                         true -> 1u64,
                         false -> {
                             let last_cmp: i8 = compare_instance_key(entries[last_idx], target);
-                            transition last_cmp == 0i8 {
+                            match last_cmp == 0i8 {
                                 true -> last_idx,
                                 false -> {
-                                    transition last_cmp < 0i8 {
+                                    match last_cmp < 0i8 {
                                         true -> count,
                                         false -> {
-                                            transition last_idx == 1u64 {
+                                            match last_idx == 1u64 {
                                                 true -> 1u64,
                                                 false -> find_instance_slot(entries, target, 1u64, last_idx - 1u64)
                                             }
@@ -275,7 +292,8 @@ machine lookup_instance_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_instances_right(
@@ -285,14 +303,15 @@ machine shift_instances_right(
 )
     requires insert_index <= move_index && move_index < entries.length
     reaches none
-    terminates by move_index - insert_index {
-    transition move_index > insert_index {
+    terminates by move_index - insert_index
+{
+    match move_index > insert_index {
         true -> {
             entries[move_index] = entries[move_index - 1u64];
             shift_instances_right(entries, insert_index, move_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_required_instance_slice(
@@ -300,8 +319,9 @@ machine insert_required_instance_slice(
     state: @mutable RequiredInstancesSliceResult,
     key: HandoffInstanceKey
 ) -> bool8
-    reaches none {
-    transition state.entry_count > entries.length {
+    reaches none
+{
+    let outcome: bool8 = match state.entry_count > entries.length {
         true -> {
             state.overflowed = true;
             false
@@ -312,9 +332,9 @@ machine insert_required_instance_slice(
                 true -> true,
                 false -> compare_instance_key(entries[count - 1u64], key) < 0i8
             };
-            transition append_tail {
+            match append_tail {
                 true -> {
-                    transition count >= entries.length {
+                    match count >= entries.length {
                         true -> {
                             state.overflowed = true;
                             false
@@ -332,10 +352,10 @@ machine insert_required_instance_slice(
                         true -> compare_instance_key(entries[slot_index], key) == 0i8,
                         false -> false
                     };
-                    transition already_present {
+                    match already_present {
                         true -> false,
                         false -> {
-                            transition count >= entries.length {
+                            match count >= entries.length {
                                 true -> {
                                     state.overflowed = true;
                                     false
@@ -352,7 +372,8 @@ machine insert_required_instance_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine required_table_is_strictly_sorted(
@@ -362,8 +383,9 @@ machine required_table_is_strictly_sorted(
 ) -> bool8
     requires count <= entries.length && index <= count
     reaches none
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match index > 0u64 {
@@ -374,7 +396,8 @@ machine required_table_is_strictly_sorted(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_slice_contains(
@@ -383,12 +406,14 @@ machine sorted_slice_contains(
     key: HandoffInstanceKey
 ) -> bool8
     requires count <= entries.length
-    reaches none {
+    reaches none
+{
     let slot_index: u64 = lookup_instance_slot(@entries[0u64..count], key);
-    match slot_index < count {
+    let outcome: bool8 = match slot_index < count {
         true -> compare_instance_key(entries[slot_index], key) == 0i8,
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine required_slice_contains(
@@ -397,15 +422,17 @@ public machine required_slice_contains(
     overflowed: bool8,
     key: HandoffInstanceKey
 ) -> bool8
-    reaches none {
-    transition overflowed || entry_count > entries.length {
+    reaches none
+{
+    let outcome: bool8 = match overflowed || entry_count > entries.length {
         true -> false,
         false ->
             match required_table_is_strictly_sorted(entries, entry_count, 0u64) {
                 false -> false,
                 true -> sorted_slice_contains(entries, entry_count, key)
             }
-    }
+    };
+    outcome
 }
 
 machine package_set_contains(
@@ -415,16 +442,18 @@ machine package_set_contains(
 ) -> bool8
     requires package_index <= packages.length
     reaches none
-    terminates by packages.length - package_index {
-    transition package_index < packages.length {
+    terminates by packages.length - package_index
+{
+    let outcome: bool8 = match package_index < packages.length {
         true -> {
-            transition compare_digest_bytes(@packages[package_index], target) == 0i8 {
+            match compare_digest_bytes(@packages[package_index], target) == 0i8 {
                 true -> true,
                 false -> package_set_contains(packages, target, package_index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice-backed `dependency_source_instances` + `required_dependency_source_instances`:
@@ -437,9 +466,10 @@ public machine collect_required_handoff_instances_into(
     edges: @[|graph|::PackageDependencyEdge],
     out_entries: @mutable [HandoffInstanceKey]
 ) -> RequiredInstancesSliceResult
-    reaches none {
+    reaches none
+{
     mutable state: RequiredInstancesSliceResult = RequiredInstancesSliceResult { entry_count: 0u64, overflowed: false };
-    match compilation_purpose != |graph|::PURPOSE_PRODUCT && compilation_purpose != |graph|::PURPOSE_BUILD {
+    let outcome: RequiredInstancesSliceResult = match compilation_purpose != |graph|::PURPOSE_PRODUCT && compilation_purpose != |graph|::PURPOSE_BUILD {
         true -> {
             state.overflowed = true;
             state
@@ -449,7 +479,8 @@ public machine collect_required_handoff_instances_into(
             propagate_rounds(edges, out_entries, @mutable state, 0u64);
             state
         }
-    }
+    };
+    outcome
 
     machine seed_initial_edges(
         root_package: |graph|::PackageKeyDigest,
@@ -461,23 +492,24 @@ public machine collect_required_handoff_instances_into(
     )
         requires edge_index <= edges.length
         reaches none
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length {
             true -> {
                 let edge: |graph|::PackageDependencyEdge = edges[edge_index];
-                transition edge.purpose == |graph|::PURPOSE_BUILD {
+                match edge.purpose == |graph|::PURPOSE_BUILD {
                     true -> {
                         let build_key: HandoffInstanceKey = HandoffInstanceKey { package_digest: edge.target, purpose: |graph|::PURPOSE_BUILD };
                         _ = insert_required_instance_slice(out_entries, state, build_key);
                         seed_initial_edges(root_package, compilation_purpose, edges, out_entries, state, edge_index + 1u64)
                     },
                     false -> {
-                        transition edge.purpose != |graph|::PURPOSE_PRODUCT {
+                        match edge.purpose != |graph|::PURPOSE_PRODUCT {
                             true -> {
                                 state.overflowed = true;
                             },
                             false -> {
-                                transition compare_digest_bytes(@edge.requester, @root_package) == 0i8 {
+                                match compare_digest_bytes(@edge.requester, @root_package) == 0i8 {
                                     true -> {
                                         let product_key: HandoffInstanceKey = HandoffInstanceKey {
                                             package_digest: edge.target,
@@ -494,7 +526,7 @@ public machine collect_required_handoff_instances_into(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine propagate_one_round(
@@ -506,11 +538,12 @@ public machine collect_required_handoff_instances_into(
     ) -> bool8
         requires edge_index <= edges.length
         reaches none
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < edges.length {
             true -> {
                 let edge: |graph|::PackageDependencyEdge = edges[edge_index];
-                transition edge.purpose != |graph|::PURPOSE_PRODUCT {
+                match edge.purpose != |graph|::PURPOSE_PRODUCT {
                     true -> propagate_one_round(edges, out_entries, state, edge_index + 1u64, inserted_any),
                     false -> {
                         let req_product: HandoffInstanceKey = HandoffInstanceKey {
@@ -521,11 +554,10 @@ public machine collect_required_handoff_instances_into(
                             package_digest: edge.requester,
                             purpose: |graph|::PURPOSE_BUILD
                         };
-                        let has_product: bool8 = match (!state.overflowed) &&
-                        state.entry_count <= out_entries.length {
-                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_product), false -> false
-                        }
-                        ;
+                        let has_product: bool8 = match (!state.overflowed) && state.entry_count <= out_entries.length {
+                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_product),
+                            false -> false
+                        };
                         let added_product: bool8 = match has_product {
                             true ->
                                 insert_required_instance_slice(
@@ -538,11 +570,10 @@ public machine collect_required_handoff_instances_into(
                                 ),
                             false -> false
                         };
-                        let has_build: bool8 = match (!state.overflowed) &&
-                        state.entry_count <= out_entries.length {
-                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_build), false -> false
-                        }
-                        ;
+                        let has_build: bool8 = match (!state.overflowed) && state.entry_count <= out_entries.length {
+                            true -> sorted_slice_contains(@out_entries[..], state.entry_count, req_build),
+                            false -> false
+                        };
                         let added_build: bool8 = match has_build {
                             true ->
                                 insert_required_instance_slice(
@@ -557,7 +588,8 @@ public machine collect_required_handoff_instances_into(
                 }
             },
             false -> inserted_any
-        }
+        };
+        outcome
     }
 
     machine propagate_rounds(
@@ -568,17 +600,18 @@ public machine collect_required_handoff_instances_into(
     )
         requires round_index <= out_entries.length
         reaches none
-        terminates by out_entries.length - round_index {
-        transition round_index < out_entries.length && (!state.overflowed) {
+        terminates by out_entries.length - round_index
+    {
+        match round_index < out_entries.length && (!state.overflowed) {
             true -> {
                 let changed: bool8 = propagate_one_round(edges, out_entries, state, 0u64, false);
-                transition changed {
+                match changed {
                     true -> propagate_rounds(edges, out_entries, state, round_index + 1u64),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -589,14 +622,15 @@ machine zero_seen_flags(
 )
     requires count <= seen.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             seen[index] = false;
             zero_seen_flags(seen, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 /// Unbounded slice-backed `with_complete_dependency_build_handoffs` validation using a compact
@@ -611,8 +645,9 @@ public machine validate_dependency_handoff_bundle_with_scratch(
     bundles: @[HandoffBundleRow],
     seen_flags: @mutable [bool8]
 ) -> BundleValidationResult
-    reaches none {
-    transition required_overflowed || required_count > required_entries.length || required_count > seen_flags.length {
+    reaches none
+{
+    let outcome: BundleValidationResult = match required_overflowed || required_count > required_entries.length || required_count > seen_flags.length {
         true -> BundleValidationResult { status: BUNDLE_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
         false -> {
             let required_sorted: bool8 = required_table_is_strictly_sorted(required_entries, required_count, 0u64);
@@ -627,12 +662,13 @@ public machine validate_dependency_handoff_bundle_with_scratch(
                 seen_flags,
                 0u64
             );
-            transition row_check.status != BUNDLE_OK {
+            match row_check.status != BUNDLE_OK {
                 true -> row_check,
                 false -> check_all_required_present(@seen_flags[..], required_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check_bundle_rows(
         root_package: @|graph|::PackageKeyDigest,
@@ -646,14 +682,15 @@ public machine validate_dependency_handoff_bundle_with_scratch(
     ) -> BundleValidationResult
         requires required_count <= required_entries.length && required_count <= seen_flags.length && bundle_index <= bundles.length
         reaches none
-        terminates by bundles.length - bundle_index {
-        transition bundle_index < bundles.length {
+        terminates by bundles.length - bundle_index
+    {
+        let outcome: BundleValidationResult = match bundle_index < bundles.length {
             true -> {
                 let row: HandoffBundleRow = bundles[bundle_index];
-                transition compare_digest_bytes(@row.package_digest, root_package) == 0i8 {
+                match compare_digest_bytes(@row.package_digest, root_package) == 0i8 {
                     true -> BundleValidationResult { status: BUNDLE_ERR_ROOT_HANDOFF, failing_index: bundle_index },
                     false -> {
-                        transition !package_set_contains(known_packages, @row.package_digest, 0u64) {
+                        match !package_set_contains(known_packages, @row.package_digest, 0u64) {
                             true -> BundleValidationResult {
                                     status: BUNDLE_ERR_FOREIGN_HANDOFF,
                                     failing_index: bundle_index
@@ -664,25 +701,25 @@ public machine validate_dependency_handoff_bundle_with_scratch(
                                     true -> lookup_instance_slot(@required_entries[0u64..required_count], key),
                                     false -> required_count
                                 };
-                                transition slot_index < required_count {
+                                match slot_index < required_count {
                                     false -> BundleValidationResult {
                                             status: BUNDLE_ERR_PURPOSE_MISMATCH,
                                             failing_index: bundle_index
                                         },
                                     true -> {
-                                        transition compare_instance_key(required_entries[slot_index], key) != 0i8 {
+                                        match compare_instance_key(required_entries[slot_index], key) != 0i8 {
                                             true -> BundleValidationResult {
                                                     status: BUNDLE_ERR_PURPOSE_MISMATCH,
                                                     failing_index: bundle_index
                                                 },
                                             false -> {
-                                                transition !row.closure_matches {
+                                                match !row.closure_matches {
                                                     true -> BundleValidationResult {
                                                             status: BUNDLE_ERR_CLOSURE_MISMATCH,
                                                             failing_index: bundle_index
                                                         },
                                                     false -> {
-                                                        transition seen_flags[slot_index] {
+                                                        match seen_flags[slot_index] {
                                                             true -> BundleValidationResult {
                                                                     status: BUNDLE_ERR_DUPLICATE_HANDOFF,
                                                                     failing_index: bundle_index
@@ -713,7 +750,8 @@ public machine validate_dependency_handoff_bundle_with_scratch(
                 }
             },
             false -> BundleValidationResult { status: BUNDLE_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine check_all_required_present(
@@ -723,10 +761,11 @@ public machine validate_dependency_handoff_bundle_with_scratch(
     ) -> BundleValidationResult
         requires required_count <= seen_flags.length && required_index <= required_count
         reaches none
-        terminates by required_count - required_index {
-        transition required_index < required_count {
+        terminates by required_count - required_index
+    {
+        let outcome: BundleValidationResult = match required_index < required_count {
             true -> {
-                transition !seen_flags[required_index] {
+                match !seen_flags[required_index] {
                     true -> BundleValidationResult {
                             status: BUNDLE_ERR_MISSING_HANDOFF,
                             failing_index: required_index
@@ -735,7 +774,8 @@ public machine validate_dependency_handoff_bundle_with_scratch(
                 }
             },
             false -> BundleValidationResult { status: BUNDLE_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -748,7 +788,8 @@ public machine validate_handoff_target_and_profile(
     has_expected_execution_profile: bool8,
     expected_execution_profile: u64
 ) -> BundleValidationResult
-    reaches none {
+    reaches none
+{
     check_rows(bundles, has_selected_target, selected_target, has_expected_execution_profile, expected_execution_profile, 0u64)
 
     machine check_rows(
@@ -761,11 +802,12 @@ public machine validate_handoff_target_and_profile(
     ) -> BundleValidationResult
         requires bundle_index <= bundles.length
         reaches none
-        terminates by bundles.length - bundle_index {
-        transition bundle_index < bundles.length {
+        terminates by bundles.length - bundle_index
+    {
+        let outcome: BundleValidationResult = match bundle_index < bundles.length {
             true -> {
                 let row: HandoffBundleRow = bundles[bundle_index];
-                transition row.purpose != |graph|::PURPOSE_PRODUCT && row.purpose != |graph|::PURPOSE_BUILD {
+                match row.purpose != |graph|::PURPOSE_PRODUCT && row.purpose != |graph|::PURPOSE_BUILD {
                     true -> BundleValidationResult {
                             status: BUNDLE_ERR_PURPOSE_MISMATCH,
                             failing_index: bundle_index
@@ -775,7 +817,7 @@ public machine validate_handoff_target_and_profile(
                             true -> has_selected_target && row.target_profile == selected_target,
                             false -> row.has_execution_profile && row.target_profile == row.execution_profile
                         };
-                        transition !target_ok {
+                        match !target_ok {
                             true -> BundleValidationResult {
                                     status: BUNDLE_ERR_TARGET_MISMATCH,
                                     failing_index: bundle_index
@@ -783,7 +825,7 @@ public machine validate_handoff_target_and_profile(
                             false -> {
                                 let profile_matches: bool8 = (row.has_execution_profile == has_expected_execution_profile) && ((!has_expected_execution_profile)
                                     || row.execution_profile == expected_execution_profile);
-                                transition !profile_matches {
+                                match !profile_matches {
                                     true -> BundleValidationResult {
                                             status: BUNDLE_ERR_EXECUTION_PROFILE_MISMATCH,
                                             failing_index: bundle_index
@@ -804,6 +846,7 @@ public machine validate_handoff_target_and_profile(
                 }
             },
             false -> BundleValidationResult { status: BUNDLE_OK, failing_index: 0u64 }
-        }
+        };
+        outcome
     }
 }

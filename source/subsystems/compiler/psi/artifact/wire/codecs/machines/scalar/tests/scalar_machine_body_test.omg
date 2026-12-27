@@ -23,7 +23,8 @@ public machine require_true(
     value: bool8
 )
     ensures value
-    crashes? Trap {
+    crashes? Trap
+{
     match value {
         true -> {},
         _ -> {
@@ -35,7 +36,8 @@ public machine require_true(
 public machine tick_bytes(
     output: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Checked declaration.
     require_true(|bytes|::write_bytes(
         output,
@@ -151,7 +153,8 @@ public machine decode_row(
 // zero.psi SHA-256 8679843d394ff5d59266f3706820a54b1903d67ef4fc576bb65f6416218d3a2d
 public machine test_rust_machine_selection_and_runtime_calls()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let selected: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x8a\x01\0\0\0\0\0\0\0\0";
     let invoked: @[u8] = "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let unit: @[u8] = "\x02\0\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -279,7 +282,8 @@ public machine test_rust_machine_selection_and_runtime_calls()
         expected: @[u8],
         output: @mutable [u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let written: |bytes|::WriteResult = |body|::write_operation(actuals, output, 0, operation);
         require_true(written.ok && written.next_pos == expected.length);
         compare(output, expected, 0)
@@ -292,7 +296,8 @@ public machine test_rust_machine_selection_and_runtime_calls()
     )
         requires index <= expected.length
         terminates by expected.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition {
             index == expected.length -> {},
             index >= actual.length || actual[index] != expected[index] -> {
@@ -305,7 +310,8 @@ public machine test_rust_machine_selection_and_runtime_calls()
 
 public machine test_unit_result_matches_the_terminator()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scalar_bytes: [u8; 466];
     tick_bytes(@mutable scalar_bytes[..]);
     mutable unit_bytes: [u8; 438];
@@ -331,7 +337,8 @@ public machine test_unit_result_matches_the_terminator()
 // SHA-256 f5c44a240c429df56ab4a4bc471b33b1f955723cdba5129c88ae2ff8ccf3b75b.
 public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire: [u8; 376];
     require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -697,7 +704,8 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
 // Checked declaration 56595..56654 and machine 97502..97911.
 public machine test_rust_trapping_shift_preserves_the_primitive()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoded: [u8; 468];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -864,7 +872,8 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
 
 public machine test_integer_constant_wire_bounds()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: [u8; 18];
     let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(128) };
     mutable operation: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
@@ -890,7 +899,8 @@ public machine test_integer_constant_wire_bounds()
 
 public machine test_operation_preserves_each_proof_bundle_byte()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let digest: [u8; 32] = [
         0, 1, 2, 3, 4, 5, 6, 255, 8, 9, 10, 11, 12, 13, 14, 128, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 231
     ];
@@ -909,7 +919,8 @@ public machine test_operation_preserves_each_proof_bundle_byte()
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> true,
             expected[index] != actual[index] -> false,
@@ -924,7 +935,8 @@ public machine test_operation_preserves_each_proof_bundle_byte()
 // Checked declaration 56650..56709 and machine 97568..98595.
 public machine test_integer_operations_keep_their_safety_obligations()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoded: [u8; 1086];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -1085,8 +1097,9 @@ public machine test_integer_operations_keep_their_safety_obligations()
     )
         requires operations.length >= 14 && index >= 2 && index <= 14
         terminates by 14 - index
-        crashes? Trap {
-        transition index < 14 {
+        crashes? Trap
+    {
+        match index < 14 {
             true -> {
                 let operation: |body|::ScalarOperation = operations[index];
                 require_true(operation.kind as u64 == index + 19 && operation.obligation == index - 1);
@@ -1095,13 +1108,14 @@ public machine test_integer_operations_keep_their_safety_obligations()
                 check_operations(operations, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_scalar_operand_types()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |body|::ScalarType = |body|::unsigned_type(13);
     let signed: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
@@ -1138,7 +1152,8 @@ public machine test_scalar_operand_types()
 
 public machine test_ieee_float_constant_and_compare_twins()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f32_ty: |body|::ScalarType = |body|::float_type(32u16);
     let f64_ty: |body|::ScalarType = |body|::float_type(64u16);
     let bool_ty: |body|::ScalarType = |body|::boolean_type();
@@ -1312,7 +1327,8 @@ public machine test_ieee_float_constant_and_compare_twins()
 
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoded: [u8; 466];
     tick_bytes(@mutable encoded[..]);
     mutable table: |body|::ScalarBlocks;

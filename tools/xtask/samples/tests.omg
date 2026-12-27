@@ -283,35 +283,10 @@ machine verify_wasm_shared_memory_scanner(
     crashes? Abort {
     // Magic `\0asm\x01\0\0\0` + Memory section (id 5, len 4, count 1, flags 0x02 shared, min 1)
     let with_shared: [u8; 14] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x05u8,
-        0x04u8,
-        0x01u8,
-        0x02u8,
-        0x01u8,
-        0x00u8
+        0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x04u8, 0x01u8, 0x02u8, 0x01u8, 0x00u8
     ];
     let without_shared: [u8; 13] = [
-        0x00u8,
-        0x61u8,
-        0x73u8,
-        0x6du8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x05u8,
-        0x03u8,
-        0x01u8,
-        0x00u8,
-        0x01u8
+        0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x03u8, 0x01u8, 0x00u8, 0x01u8
     ];
     |wasm|::wasm_uses_shared_memory(@with_shared[..]) && !|wasm|::wasm_uses_shared_memory(@without_shared[..])
 }
@@ -335,7 +310,7 @@ machine verify_rejection_matching(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as required_open } ->
                 match |page_arena|::text_list_open() {
@@ -403,7 +378,8 @@ machine verify_rejection_matching(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_blank_expectation(
@@ -428,7 +404,7 @@ machine verify_rejection_matching(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as blank_open } ->
                 match |page_arena|::text_list_open() {
@@ -507,7 +483,8 @@ machine verify_rejection_matching(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_accepted(
@@ -578,7 +555,7 @@ machine verify_discovery_helpers(
         crashes? Abort {
         let filters_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
         let discovered_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-        transition filters_open {
+        let outcome: bool8 = match filters_open {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 close_list_open_outcome(move discovered_open);
                 false
@@ -628,7 +605,8 @@ machine verify_discovery_helpers(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_list_item(
             state: |page_arena|::TextListOutcome,
@@ -676,14 +654,15 @@ machine verify_discovery_helpers(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |discovery|::compute_relative_posix_path(directory_path, repository_root) {
+        let outcome: bool8 = match |discovery|::compute_relative_posix_path(directory_path, repository_root) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as resolved } -> {
                 let matched: bool8 = |page_arena|::arena_bytes_equal(@resolved, expected_posix);
                 |page_arena|::arena_close(move resolved);
                 matched
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -798,7 +777,7 @@ machine verify_summary_normalization(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(256u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(256u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |summary|::push_normalized_diagnostic(move arena, detail) {
@@ -812,7 +791,8 @@ machine verify_summary_normalization(
                         matched
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -832,7 +812,7 @@ machine verify_cli_options_parser(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match |page_arena|::text_list_push(move list, "--canary") {
@@ -857,7 +837,8 @@ machine verify_cli_options_parser(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_canary_filter_conflict(
@@ -866,7 +847,7 @@ machine verify_cli_options_parser(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match push_arg_step(|page_arena|::text_list_push(move list, "--canary"), "--facts") {
@@ -890,7 +871,8 @@ machine verify_cli_options_parser(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_arg_step(
@@ -1015,7 +997,7 @@ machine verify_observation_agreement(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition open_sample_observation("hello\n", native_code, true) {
+        let outcome: bool8 = match open_sample_observation("hello\n", native_code, true) {
             |application|::ParsedObservationOutcome::AllocationFailed -> false,
             |application|::ParsedObservationOutcome::Ready { observation as native_observation } ->
                 match open_sample_observation("hello\n", psi_code, false) {
@@ -1030,7 +1012,8 @@ machine verify_observation_agreement(
                         agreed == expect_match
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_agree(
@@ -1040,14 +1023,15 @@ machine verify_observation_agreement(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |application|::compare_observations_agreement(native_observation, psi_observation, true) {
+        let outcome: bool8 = match |application|::compare_observations_agreement(native_observation, psi_observation, true) {
             |application|::ObservationAgreementOutcome::Ok -> true,
             |application|::ObservationAgreementOutcome::AllocationFailed -> false,
             |application|::ObservationAgreementOutcome::Mismatch { message } -> {
                 |page_arena|::arena_close(move message);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine open_sample_observation(
@@ -1058,10 +1042,11 @@ machine verify_observation_agreement(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(64u64) {
+        let outcome: |application|::ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |application|::ParsedObservationOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as error_arena } -> step_termination(stdout_text, exit_code_value, explicit_native, move error_arena)
-        }
+        };
+        outcome
 
         machine step_termination(
             stdout_text: @[u8],
@@ -1072,14 +1057,15 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |application|::ParsedObservationOutcome::AllocationFailed
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as term_arena } ->
                     step_limitation(stdout_text, exit_code_value, explicit_native, move error_arena, move term_arena)
-            }
+            };
+            outcome
         }
 
         machine step_limitation(
@@ -1092,7 +1078,7 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |page_arena|::arena_close(move term_arena);
@@ -1100,7 +1086,8 @@ machine verify_observation_agreement(
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as limitation_arena } ->
                     step_stdout(stdout_text, exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena)
-            }
+            };
+            outcome
         }
 
         machine step_stdout(
@@ -1114,7 +1101,7 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |page_arena|::arena_close(move term_arena);
@@ -1133,7 +1120,8 @@ machine verify_observation_agreement(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as stdout_arena } ->
                             step_stderr(exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena, move stdout_arena)
                     }
-            }
+            };
+            outcome
         }
 
         machine step_stderr(
@@ -1147,7 +1135,7 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(64u64) {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::open_arena(64u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |page_arena|::arena_close(move term_arena);
@@ -1157,7 +1145,8 @@ machine verify_observation_agreement(
                 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as stderr_arena } ->
                     step_paths(exit_code_value, explicit_native, move error_arena, move term_arena, move limitation_arena, move stdout_arena, move stderr_arena)
-            }
+            };
+            outcome
         }
 
         machine step_paths(
@@ -1172,7 +1161,7 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |page_arena|::arena_close(move term_arena);
@@ -1192,7 +1181,8 @@ machine verify_observation_agreement(
                         move stderr_arena,
                         move paths_list
                     )
-            }
+            };
+            outcome
         }
 
         machine step_present(
@@ -1208,7 +1198,7 @@ machine verify_observation_agreement(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: |application|::ParsedObservationOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move error_arena);
                     |page_arena|::arena_close(move term_arena);
@@ -1238,7 +1228,8 @@ machine verify_observation_agreement(
                             output_present: move present_list
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1499,7 +1490,7 @@ machine verify_hosted_verdict_compare(
             true -> 64u64,
             false -> payload.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, payload) {
@@ -1509,7 +1500,8 @@ machine verify_hosted_verdict_compare(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_custom_hosted_pair(
@@ -1590,7 +1582,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(left_status) {
+            let outcome: bool8 = match make_filled_arena(left_status) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as status_arena } ->
                     open_left_detail(
@@ -1612,7 +1604,8 @@ machine verify_hosted_verdict_compare(
                         expect_match,
                         move status_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_left_detail(
@@ -1637,7 +1630,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(left_detail) {
+            let outcome: bool8 = match make_filled_arena(left_detail) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move status_arena);
                     false
@@ -1662,7 +1655,8 @@ machine verify_hosted_verdict_compare(
                         move status_arena,
                         move detail_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_left_term(
@@ -1687,7 +1681,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(left_term) {
+            let outcome: bool8 = match make_filled_arena(left_term) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move status_arena);
                     |page_arena|::arena_close(move detail_arena);
@@ -1713,7 +1707,8 @@ machine verify_hosted_verdict_compare(
                         move detail_arena,
                         move term_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_left_stdout(
@@ -1738,7 +1733,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(left_stdout) {
+            let outcome: bool8 = match make_filled_arena(left_stdout) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move status_arena);
                     |page_arena|::arena_close(move detail_arena);
@@ -1765,7 +1760,8 @@ machine verify_hosted_verdict_compare(
                         move term_arena,
                         move stdout_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_left_stderr(
@@ -1790,7 +1786,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(left_stderr) {
+            let outcome: bool8 = match make_filled_arena(left_stderr) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move status_arena);
                     |page_arena|::arena_close(move detail_arena);
@@ -1820,7 +1816,8 @@ machine verify_hosted_verdict_compare(
                         right_exit,
                         expect_match
                     )
-            }
+            };
+            outcome
         }
 
         machine open_right_status(
@@ -1838,7 +1835,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(right_status) {
+            let outcome: bool8 = match make_filled_arena(right_status) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |hosted|::hosted_verdict_close(move left_verdict);
                     false
@@ -1856,7 +1853,8 @@ machine verify_hosted_verdict_compare(
                         expect_match,
                         move status_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_right_detail(
@@ -1874,7 +1872,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(right_detail) {
+            let outcome: bool8 = match make_filled_arena(right_detail) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |hosted|::hosted_verdict_close(move left_verdict);
                     |page_arena|::arena_close(move status_arena);
@@ -1893,7 +1891,8 @@ machine verify_hosted_verdict_compare(
                         move status_arena,
                         move detail_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_right_term(
@@ -1911,7 +1910,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(right_term) {
+            let outcome: bool8 = match make_filled_arena(right_term) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |hosted|::hosted_verdict_close(move left_verdict);
                     |page_arena|::arena_close(move status_arena);
@@ -1931,7 +1930,8 @@ machine verify_hosted_verdict_compare(
                         move detail_arena,
                         move term_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_right_stdout(
@@ -1949,7 +1949,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(right_stdout) {
+            let outcome: bool8 = match make_filled_arena(right_stdout) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |hosted|::hosted_verdict_close(move left_verdict);
                     |page_arena|::arena_close(move status_arena);
@@ -1970,7 +1970,8 @@ machine verify_hosted_verdict_compare(
                         move term_arena,
                         move stdout_arena
                     )
-            }
+            };
+            outcome
         }
 
         machine open_right_stderr(
@@ -1988,7 +1989,7 @@ machine verify_hosted_verdict_compare(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition make_filled_arena(right_stderr) {
+            let outcome: bool8 = match make_filled_arena(right_stderr) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |hosted|::hosted_verdict_close(move left_verdict);
                     |page_arena|::arena_close(move status_arena);
@@ -2012,7 +2013,8 @@ machine verify_hosted_verdict_compare(
                         },
                         expect_match
                     )
-            }
+            };
+            outcome
         }
     }
 }
@@ -2072,7 +2074,7 @@ machine verify_r2_gate2_fixes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match |page_arena|::text_list_push(move list, flag_text) {
@@ -2096,7 +2098,8 @@ machine verify_r2_gate2_fixes(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pair_flag_rejected(
@@ -2107,7 +2110,7 @@ machine verify_r2_gate2_fixes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match |page_arena|::text_list_push(move list, flag_text) {
@@ -2138,7 +2141,8 @@ machine verify_r2_gate2_fixes(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_only_flag_list(
@@ -2146,7 +2150,7 @@ machine verify_r2_gate2_fixes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list } ->
                 match |page_arena|::text_list_push(move list, "--verify") {
@@ -2160,7 +2164,8 @@ machine verify_r2_gate2_fixes(
                         found
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2322,11 +2327,12 @@ machine verify_darwin_observer_args_and_signals(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |darwin_exit|::parse_darwin_record_json(record_json) {
+        let outcome: bool8 = match |darwin_exit|::parse_darwin_record_json(record_json) {
             |darwin_exit|::DarwinRecordParsed::Invalid -> true,
             |darwin_exit|::DarwinRecordParsed::Ready { exited as _unused_exited, exit_code as _unused_exit_code, signaled as _unused_signaled, signal_number as _unused_signal_number, evidence as _unused_evidence } ->
                 false
-        }
+        };
+        outcome
     }
 
     machine check_exit_roundtrip(
@@ -2338,7 +2344,7 @@ machine verify_darwin_observer_args_and_signals(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(128u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(128u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |darwin_exit|::format_darwin_record(
@@ -2365,7 +2371,8 @@ machine verify_darwin_observer_args_and_signals(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2419,7 +2426,7 @@ machine verify_hosted_receipt_and_sha_refusal(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |hosted|::format_compiler_receipt_json(
+        let outcome: bool8 = match |hosted|::format_compiler_receipt_json(
                 executable_path,
                 sha_hex,
                 host_name,
@@ -2461,7 +2468,8 @@ machine verify_hosted_receipt_and_sha_refusal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2489,14 +2497,15 @@ machine verify_cache_streaming_sha256(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |cache|::sha256_bytes_streaming_hex(payload) {
+        let outcome: bool8 = match |cache|::sha256_bytes_streaming_hex(payload) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as digest_arena } -> {
                 let matched: bool8 = |page_arena|::arena_bytes_equal(@digest_arena, expected_hex);
                 |page_arena|::arena_close(move digest_arena);
                 matched
             }
-        }
+        };
+        outcome
     }
 
     machine cache_keys_differ(
@@ -2511,7 +2520,15 @@ machine verify_cache_streaming_sha256(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", left_rejection_at, left_saved_psi, left_invalid, "") {
+        let outcome: bool8 = match |cache|::compute_sample_cache_key_hex(
+                "base",
+                "samples/a.omg",
+                "deadbeef",
+                left_rejection_at,
+                left_saved_psi,
+                left_invalid,
+                ""
+            ) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as left_key } ->
                 match |cache|::compute_sample_cache_key_hex("base", "samples/a.omg", "deadbeef", right_rejection_at, right_saved_psi, right_invalid, "") {
@@ -2528,7 +2545,8 @@ machine verify_cache_streaming_sha256(
                         differs
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2541,128 +2559,15 @@ machine verify_process_exit_strace_paths(
     // Minimal ELF64 little-endian binary: 64-byte Ehdr (e_phoff=64, e_phentsize=56, e_phnum=1) +
     // 56-byte PT_LOAD Phdr (p_type=1, p_offset=0, p_vaddr=0x400000, p_filesz=0x2000).
     let minimal_elf: [u8; 120] = [
-        0x7fu8,
-        0x45u8,
-        0x4cu8,
-        0x46u8,
-        0x02u8,
-        0x01u8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x02u8,
-        0x00u8,
-        0x3eu8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x10u8,
-        0x40u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x40u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x40u8,
-        0x00u8,
-        0x38u8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x01u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x05u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x40u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x40u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x20u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x08u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8,
-        0x00u8
+        0x7fu8, 0x45u8, 0x4cu8, 0x46u8, 0x02u8, 0x01u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x02u8, 0x00u8, 0x3eu8,
+        0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x10u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x38u8, 0x00u8, 0x01u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x05u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x40u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8,
+        0x00u8, 0x00u8, 0x20u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x20u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x08u8, 0x00u8,
+        0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8
     ];
-    transition |process_exit|::parse_exit_sites_from_records("linux-exit-return 0x401000\n", @minimal_elf[..]) {
+    let outcome: bool8 = match |process_exit|::parse_exit_sites_from_records("linux-exit-return 0x401000\n", @minimal_elf[..]) {
         |process_exit|::ExitSiteTableOutcome::Invalid -> false,
         |process_exit|::ExitSiteTableOutcome::OutOfMemory -> false,
         |process_exit|::ExitSiteTableOutcome::Ready { table } -> {
@@ -2681,7 +2586,8 @@ machine verify_process_exit_strace_paths(
                 |process_exit|::ObservedExitOutcome::Error -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public trait SampleDiscoveryHostTests {

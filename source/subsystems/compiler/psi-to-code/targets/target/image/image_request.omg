@@ -49,14 +49,15 @@ public machine settle_application_metadata_for_profile(
         has_authored_id,
         authored_id
     );
-    transition settled.error == IMAGE_META_OK && |tp|::macho_platform_is_ios(|tp|::profile_macho_platform(profile)) && !(has_requested_code_sig
-            || settled.adopted_authored_identifier) {
+    let outcome: ImageMetadataSettlement = match settled.error == IMAGE_META_OK && |tp|::macho_platform_is_ios(|tp|::profile_macho_platform(profile))
+            && !(has_requested_code_sig || settled.adopted_authored_identifier) {
         true -> ImageMetadataSettlement {
                 error: IMAGE_META_ERR_MISSING_IOS_IDENTIFIER,
                 adopted_authored_identifier: false
             },
         false -> settled
-    }
+    };
+    outcome
 }
 
 // Validates agreement between an image emission request and application metadata,
@@ -73,21 +74,21 @@ public machine settle_application_metadata(
     has_authored_id: bool8,
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
-    transition request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |tp|::INTENT_GUI {
+    let outcome: ImageMetadataSettlement = match request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |tp|::INTENT_GUI {
         true -> ImageMetadataSettlement {
                 error: IMAGE_META_ERR_INVALID_REQUEST,
                 adopted_authored_identifier: false
             },
         _ -> {
-            transition request_kind == IMAGE_REQ_DIRECT {
+            match request_kind == IMAGE_REQ_DIRECT {
                 true -> {
-                    transition requested_subsystem != subsystem {
+                    match requested_subsystem != subsystem {
                         true -> ImageMetadataSettlement {
                                 error: IMAGE_META_ERR_SUBSYSTEM_MISMATCH,
                                 adopted_authored_identifier: false
                             },
                         _ -> {
-                            transition has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
+                            match has_authored_id && has_requested_code_sig && !|tp|::bytes_eq(requested_code_sig, authored_id) {
                                 true -> ImageMetadataSettlement {
                                         error: IMAGE_META_ERR_IDENTIFIER_MISMATCH,
                                         adopted_authored_identifier: false
@@ -104,7 +105,8 @@ public machine settle_application_metadata(
                 _ -> check_macos_gui(target, intent, false, false)
             }
         }
-    }
+    };
+    outcome
 
     machine check_macos_gui(
         target: |tp|::NativeTarget,

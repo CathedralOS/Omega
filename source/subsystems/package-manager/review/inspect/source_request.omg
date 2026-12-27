@@ -44,14 +44,15 @@ public machine parse_source_adapter(
 ) -> u8 {
     let kw_local: [u8; 5] = "local";
     let kw_git: [u8; 3] = "git";
-    match |ren|::bytes_eq(value, @kw_local[..]) {
+    let outcome: u8 = match |ren|::bytes_eq(value, @kw_local[..]) {
         true -> ADAPTER_LOCAL,
         _ ->
             match |ren|::bytes_eq(value, @kw_git[..]) {
                 true -> ADAPTER_GIT,
                 _ -> ADAPTER_UNSUPPORTED
             }
-    }
+    };
+    outcome
 }
 
 machine is_ascii_whitespace(
@@ -70,15 +71,17 @@ machine is_blank(
         index: u64
     ) -> bool8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match index < bytes.length {
             true ->
                 match is_ascii_whitespace(bytes[index]) {
                     true -> scan(bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -86,7 +89,7 @@ machine starts_with_bytes(
     bytes: @[u8],
     prefix: @[u8]
 ) -> bool8 {
-    match bytes.length >= prefix.length {
+    transition bytes.length >= prefix.length {
         false -> false,
         _ -> |ren|::bytes_eq(@bytes[0u64..prefix.length], prefix)
     }
@@ -98,7 +101,7 @@ public machine parse_package_source_request(
     locator: @[u8],
     has_rev: bool8
 ) -> ParsedSourceRequest {
-    match adapter != ADAPTER_LOCAL && adapter != ADAPTER_GIT {
+    let outcome: ParsedSourceRequest = match adapter != ADAPTER_LOCAL && adapter != ADAPTER_GIT {
         true -> ParsedSourceRequest {
                 status: REQ_ERR_UNSUPPORTED_ADAPTER,
                 adapter: adapter,
@@ -171,22 +174,24 @@ public machine parse_package_source_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine add_req_measure(
     accumulator: |ren|::RenderMeasureResult,
     delta: u64
 ) -> |ren|::RenderMeasureResult {
-    transition accumulator.status != |ren|::RENDER_OK {
+    let outcome: |ren|::RenderMeasureResult = match accumulator.status != |ren|::RENDER_OK {
         true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+            match delta <= 18446744073709551615u64 - accumulator.bytes {
                 true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_opt_row(
@@ -196,14 +201,15 @@ machine measure_opt_row(
     pool: @[u8],
     sp: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
-    match !present {
+    let outcome: |ren|::RenderMeasureResult = match !present {
         true -> accumulator,
         _ ->
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
                 _ -> add_req_measure(add_req_measure(add_req_measure(accumulator, label_len), sp.len), 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine render_opt_row(
@@ -214,7 +220,7 @@ machine render_opt_row(
     pool: @[u8],
     sp: |ren|::TextSpan
 ) -> u8 {
-    match !present {
+    let outcome: u8 = match !present {
         true -> |ren|::RENDER_OK,
         _ ->
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
@@ -231,7 +237,8 @@ machine render_opt_row(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackageSourceInspection::to_text` atomically.
@@ -263,7 +270,7 @@ public machine render_source_inspection_report(
     let m8: |ren|::RenderMeasureResult = add_req_measure(m7, 7u64 + |ren|::measure_u64_bytes(report.file_count) + 1u64);
     let total: |ren|::RenderMeasureResult = add_req_measure(m8, 7u64 + |ren|::measure_u64_bytes(report.byte_count) + 1u64);
 
-    match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
+    let outcome: u8 = match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
         true -> |ren|::RENDER_ERR_CAPACITY,
         _ -> {
             let s0: u8 = |ren|::writer_push(writer, buffer, @hdr[..]);
@@ -320,5 +327,6 @@ public machine render_source_inspection_report(
                 _ -> s12
             }
         }
-    }
+    };
+    outcome
 }

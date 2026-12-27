@@ -12,7 +12,8 @@ public trait Stage01DestructuringAndLocalDataTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -27,8 +28,9 @@ machine classify(
     start: u64,
     end: u64
 ) -> u8
-    crashes? Trap {
-    match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    crashes? Trap
+{
+    transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> |dld|::classify_let_statement_head(source, stream, start, end),
         false -> {
             crash Trap;
@@ -38,7 +40,8 @@ machine classify(
 
 public machine test_let_head_classification()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The same identifier can be a local name or the mutability modifier.
     let source: @[u8] = "let mutable name: T";
     match |cm|::compact_token_stream_create() {
@@ -47,62 +50,62 @@ public machine test_let_head_classification()
         },
         |cm|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |cm|::CompactTokenStream = move stream_init;
-    |cm|::stream_init(@mutable stream, 19u32);
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 3u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 11u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 12u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 16u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 17u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 18u32));
-    |cm|::stream_finish(@mutable stream);
-    assert_true(classify(source, @stream, 0u64, 8u64) == |dld|::LET_FORM_RETIRED_LET_MUTABLE);
-    assert_true(classify(source, @stream, 1u64, 8u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
-    assert_true(classify(source, @stream, 0u64, 3u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
-    assert_true(classify(source, @stream, 4u64, 8u64) == |dld|::LET_FORM_NONE);
-    assert_true(classify(source, @stream, 8u64, 8u64) == |dld|::LET_FORM_NONE);
+            |cm|::stream_init(@mutable stream, 19u32);
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 3u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 11u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 12u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 16u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 17u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 18u32));
+            |cm|::stream_finish(@mutable stream);
+            assert_true(classify(source, @stream, 0u64, 8u64) == |dld|::LET_FORM_RETIRED_LET_MUTABLE);
+            assert_true(classify(source, @stream, 1u64, 8u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
+            assert_true(classify(source, @stream, 0u64, 3u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
+            assert_true(classify(source, @stream, 4u64, 8u64) == |dld|::LET_FORM_NONE);
+            assert_true(classify(source, @stream, 8u64, 8u64) == |dld|::LET_FORM_NONE);
 
-    |cm|::stream_init(@mutable stream, 12u32);
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 3u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 11u32));
-    |cm|::stream_finish(@mutable stream);
-    assert_true(classify("let mutable:", @stream, 0u64, 4u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
+            |cm|::stream_init(@mutable stream, 12u32);
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 3u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 11u32));
+            |cm|::stream_finish(@mutable stream);
+            assert_true(classify("let mutable:", @stream, 0u64, 4u64) == |dld|::LET_FORM_ORDINARY_LOCAL);
 
-    |cm|::stream_init(@mutable stream, 15u32);
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_PIPE, 3u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_PIPE, 7u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON_COLON, 8u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 10u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_BRACE, 14u32));
-    |cm|::stream_finish(@mutable stream);
-    assert_true(classify("let|env|::Pair{", @stream, 0u64, 7u64) == |dld|::LET_FORM_TYPED_DESTRUCTURE);
+            |cm|::stream_init(@mutable stream, 15u32);
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_PIPE, 3u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_PIPE, 7u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON_COLON, 8u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 10u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_BRACE, 14u32));
+            |cm|::stream_finish(@mutable stream);
+            assert_true(classify("let|env|::Pair{", @stream, 0u64, 7u64) == |dld|::LET_FORM_TYPED_DESTRUCTURE);
 
-    // A brace alone starts a named pattern. A field followed by a colon
-    // immediately after the brace is the retired proof-package syntax.
-    |cm|::stream_init(@mutable stream, 11u32);
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_BRACE, 3u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 9u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 10u32));
-    |cm|::stream_finish(@mutable stream);
-    assert_true(classify("let{value :", @stream, 0u64, 4u64) == |dld|::LET_FORM_NAMED_DESTRUCTURE);
-    assert_true(classify("let{value :", @stream, 0u64, 5u64) == |dld|::LET_FORM_RETIRED_PROOF_PACKAGE);
+            // A brace alone starts a named pattern. A field followed by a colon
+            // immediately after the brace is the retired proof-package syntax.
+            |cm|::stream_init(@mutable stream, 11u32);
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_BRACE, 3u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 9u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_COLON, 10u32));
+            |cm|::stream_finish(@mutable stream);
+            assert_true(classify("let{value :", @stream, 0u64, 4u64) == |dld|::LET_FORM_NAMED_DESTRUCTURE);
+            assert_true(classify("let{value :", @stream, 0u64, 5u64) == |dld|::LET_FORM_RETIRED_PROOF_PACKAGE);
 
-    |cm|::stream_init(@mutable stream, 17u32);
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_PAREN, 3u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_COMMENT_BLOCK, 9u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_SEMICOLON, 16u32));
-    |cm|::stream_finish(@mutable stream);
-    assert_true(classify("let(value/*gap*/;", @stream, 0u64, 4u64) == |dld|::LET_FORM_POSITIONAL_DESTRUCTURE);
-    assert_true(classify("let(value/*gap*/;", @stream, 0u64, 5u64) == |dld|::LET_FORM_PROOF_OUTPUT_BINDING);
+            |cm|::stream_init(@mutable stream, 17u32);
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::KW_LET, 0u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_LEFT_PAREN, 3u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 4u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_COMMENT_BLOCK, 9u32));
+            assert_true(|cm|::stream_push_raw(@mutable stream, |dld|::PUNCT_SEMICOLON, 16u32));
+            |cm|::stream_finish(@mutable stream);
+            assert_true(classify("let(value/*gap*/;", @stream, 0u64, 4u64) == |dld|::LET_FORM_POSITIONAL_DESTRUCTURE);
+            assert_true(classify("let(value/*gap*/;", @stream, 0u64, 5u64) == |dld|::LET_FORM_PROOF_OUTPUT_BINDING);
             |cm|::compact_token_stream_release(move stream);
         }
     };
@@ -110,7 +113,8 @@ public machine test_let_head_classification()
 
 public machine test_qualified_type_and_proof_output_lookahead()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let qualified: [u8; 9] = [
         |dld|::PUNCT_PIPE,
         |cm|::KIND_IDENTIFIER,
@@ -147,7 +151,8 @@ public machine test_qualified_type_and_proof_output_lookahead()
 
 public machine test_retired_root_receiver()
     satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let retired_call: |dld|::CallDescriptor = |dld|::CallDescriptor {
         is_call: true,
         target_is_static: false,

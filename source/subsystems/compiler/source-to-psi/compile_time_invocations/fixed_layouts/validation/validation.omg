@@ -195,7 +195,7 @@ public machine validate_returned_plan_header_slice(
     size_fixed: u64,
     align: u64
 ) -> u8 {
-    match entries_array_len != expected_array_len {
+    let outcome: u8 = match entries_array_len != expected_array_len {
         true -> VAL_ERR_ENTRY_ARRAY_LEN,
         false ->
             match entry_count > expected_array_len {
@@ -210,7 +210,8 @@ public machine validate_returned_plan_header_slice(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fail_record(
@@ -257,21 +258,23 @@ machine init_key_index_loop(
 )
     requires schema.length <= out.length && entry_index <= schema.length
     reaches none
-    terminates by schema.length - entry_index {
+    terminates by schema.length - entry_index
+{
     match entry_index == schema.length {
         true -> {},
         false -> {
             out[entry_index] = KeyIndex { key: schema[entry_index].key, index: entry_index };
             init_key_index_loop(schema, entry_index + 1u64, out)
         }
-    }
+    };
 }
 
 machine key_index_lt(
     left_row: KeyIndex,
     right_row: KeyIndex
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left_row.key < right_row.key || (left_row.key == right_row.key && left_row.index < right_row.index)
 }
 
@@ -282,9 +285,10 @@ machine sift_down_key_index(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -299,7 +303,7 @@ machine sift_down_key_index(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && key_index_lt(rows[root_index], rows[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && key_index_lt(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: KeyIndex = rows[root_index];
@@ -309,7 +313,7 @@ machine sift_down_key_index(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_key_index_heap(
@@ -319,7 +323,8 @@ machine build_key_index_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -327,7 +332,7 @@ machine build_key_index_heap(
             sift_down_key_index(rows, root_index, row_count);
             build_key_index_heap(rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_key_index_heap(
@@ -336,7 +341,8 @@ machine drain_key_index_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -347,7 +353,7 @@ machine drain_key_index_heap(
             sift_down_key_index(rows, 0u64, last_index);
             drain_key_index_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_key_index_heapsort(
@@ -355,14 +361,15 @@ machine sort_key_index_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none {
+    reaches none
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_key_index_heap(rows, row_count / 2u64, row_count);
             drain_key_index_heap(rows, row_count)
         }
-    }
+    };
 }
 
 machine lookup_schema_key(
@@ -373,8 +380,9 @@ machine lookup_schema_key(
 ) -> LookupIndex
     requires lo <= array.length && span <= array.length - lo
     reaches none
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: LookupIndex = match span == 0u64 {
         true -> LookupIndex { found: false, index: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -395,7 +403,8 @@ machine lookup_schema_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_entry_lt(
@@ -423,9 +432,10 @@ machine sift_down_field_entries(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -440,7 +450,7 @@ machine sift_down_field_entries(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && field_entry_lt(source_order, rows[root_index], rows[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && field_entry_lt(source_order, rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: FieldEntryRow = rows[root_index];
@@ -450,7 +460,7 @@ machine sift_down_field_entries(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_field_entries_heap(
@@ -461,7 +471,8 @@ machine build_field_entries_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -469,7 +480,7 @@ machine build_field_entries_heap(
             sift_down_field_entries(source_order, rows, root_index, row_count);
             build_field_entries_heap(source_order, rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_field_entries_heap(
@@ -479,7 +490,8 @@ machine drain_field_entries_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -490,7 +502,7 @@ machine drain_field_entries_heap(
             sift_down_field_entries(source_order, rows, 0u64, last_index);
             drain_field_entries_heap(source_order, rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_field_entries_heapsort(
@@ -499,14 +511,15 @@ machine sort_field_entries_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none {
+    reaches none
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_field_entries_heap(source_order, rows, row_count / 2u64, row_count);
             drain_field_entries_heap(source_order, rows, row_count)
         }
-    }
+    };
 }
 
 machine partition_entries_loop(
@@ -528,8 +541,9 @@ machine partition_entries_loop(
         && fe_count <= field_entries.length
     ensures result.entry_count <= field_entries.length
     reaches none
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: PartitionOutcome = match entry_index == entry_count {
         true -> PartitionOutcome {
                 error: VAL_ERR_NONE,
                 offending_key: 0u64,
@@ -630,7 +644,8 @@ machine partition_entries_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_field_entries_loop(
@@ -642,15 +657,17 @@ machine count_field_entries_loop(
     requires fe_count <= field_entries.length && cursor <= fe_count
     ensures result <= fe_count && cursor <= result
     reaches none
-    terminates by fe_count - cursor {
-    match cursor == fe_count {
+    terminates by fe_count - cursor
+{
+    let outcome: u64 = match cursor == fe_count {
         true -> cursor,
         false ->
             match field_entries[cursor].field_index == target_field {
                 true -> count_field_entries_loop(field_entries, fe_count, cursor + 1u64, target_field),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 machine emit_be_fragment_bytes_loop(
@@ -667,8 +684,9 @@ machine emit_be_fragment_bytes_loop(
     requires container_bytes >= 1u64 && dest_bit_cur <= dest_bit_end && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
-    terminates by dest_bit_end - dest_bit_cur {
-    match dest_bit_cur == dest_bit_end {
+    terminates by dest_bit_end - dest_bit_cur
+{
+    let outcome: ByteEmitOutcome = match dest_bit_cur == dest_bit_end {
         true -> ByteEmitOutcome { ok: true, span_count: span_count },
         false -> {
             let byte_in_container: u64 = dest_bit_cur / 8u64;
@@ -713,7 +731,8 @@ machine emit_be_fragment_bytes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Entries for each field are in increasing source order during this
@@ -736,8 +755,9 @@ machine validate_fragments_loop(
     requires end <= field_entries.length && index <= end && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: FragCheckOutcome = match {
         index == end && next_source != numeric_bit_width -> FragCheckOutcome { error: VAL_ERR_INCOMPLETE_FRAGMENTS, span_count: span_count },
         index == end -> FragCheckOutcome { error: VAL_ERR_NONE, span_count: span_count },
         _ -> {
@@ -746,7 +766,7 @@ machine validate_fragments_loop(
             let dest: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.destination_lsb, current_entry.width);
             let source: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.source_lsb, current_entry.width);
             let limit: |geom|::CheckedU64 = |geom|::checked_add_u64(current_entry.offset_or_container, bytes);
-            transition {
+            match {
                 current_entry.kind != ENTRY_BITS -> FragCheckOutcome {
                         error: VAL_ERR_MIXED_OR_MULTIPLE_STORAGE,
                         span_count: span_count
@@ -794,7 +814,7 @@ machine validate_fragments_loop(
                         spans,
                         span_count
                     );
-                    transition emitted.ok {
+                    match emitted.ok {
                         false -> FragCheckOutcome { error: VAL_ERR_CAPACITY, span_count: span_count },
                         true ->
                             validate_fragments_loop(
@@ -815,7 +835,8 @@ machine validate_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine increment_bounded(
@@ -824,7 +845,8 @@ machine increment_bounded(
 ) -> u64
     requires value < limit
     ensures result == value + 1u64 && result <= limit
-    reaches none {
+    reaches none
+{
     value + 1u64
 }
 
@@ -854,8 +876,9 @@ machine sweep_schema_fields_loop(
         && span_count <= spans.length
     ensures result.direct_count <= schema.length && result.span_count <= spans.length
     reaches none
-    terminates by schema.length - index {
-    match index == schema.length {
+    terminates by schema.length - index
+{
+    let outcome: SweepOutcome = match index == schema.length {
         true -> SweepOutcome {
                 error: VAL_ERR_NONE,
                 first_key: 0u64,
@@ -1029,7 +1052,8 @@ machine sweep_schema_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_overlay_members_loop(
@@ -1049,8 +1073,9 @@ machine collect_overlay_members_loop(
         && written <= schema.length
     ensures result <= schema.length
     reaches none
-    terminates by schema.length - index {
-    match index == schema.length {
+    terminates by schema.length - index
+{
+    let outcome: u64 = match index == schema.length {
         true -> written,
         false ->
             match has_group[index] {
@@ -1065,7 +1090,8 @@ machine collect_overlay_members_loop(
                         false -> written
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_overlay_scratch_loop(
@@ -1076,7 +1102,8 @@ machine clear_overlay_scratch_loop(
 )
     requires count <= has_group.length && count <= groups.length && index <= count
     reaches none
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -1084,7 +1111,7 @@ machine clear_overlay_scratch_loop(
             groups[index] = 0u64;
             clear_overlay_scratch_loop(has_group, groups, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Validates a returned fixed-record layout plan over unbounded caller-owned slices,
@@ -1104,7 +1131,7 @@ public machine validate_record_plan_slice(
     out_overlay_keys: @mutable [u64],
     out_overlay_groups: @mutable [u64]
 ) -> RecordPlanOutcome {
-    match header.entry_count > entries.length {
+    let outcome: RecordPlanOutcome = match header.entry_count > entries.length {
         true -> fail_record(VAL_ERR_ENTRY_COUNT_RANGE, 0u64, 0u64),
         false ->
             match !|geom|::is_aligned_pow2(header.size, header.align) {
@@ -1190,5 +1217,6 @@ public machine validate_record_plan_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

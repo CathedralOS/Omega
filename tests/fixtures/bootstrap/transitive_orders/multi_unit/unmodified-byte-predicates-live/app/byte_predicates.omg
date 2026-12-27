@@ -29,81 +29,163 @@ public machine pred_is_valid_utf8(
         terminates by bytes.length - idx {
         transition idx >= bytes.length {
             true -> true,
-            _ -> {
+            _ -> check_at_advance(bytes, idx)
+        }
+
+        machine check_at_advance(bytes: @[u8], idx: u64) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length {
                 let b0: u8 = bytes[idx];
                 let i1: u64 = idx + 1u64;
                 transition {
                     b0 < 0x80u8 -> check_at(bytes, i1),
-                    b0 >= 0xC2u8 && b0 <= 0xDFu8 -> {
+                    b0 >= 0xC2u8 && b0 <= 0xDFu8 -> check_at_step_2(bytes, idx, i1, b0),
+                    b0 >= 0xE0u8 && b0 <= 0xEFu8 -> check_at_step_3(bytes, idx, i1, b0),
+                    b0 >= 0xF0u8 && b0 <= 0xF4u8 -> check_at_step_4(bytes, idx, i1, b0),
+                    _ -> false
+                }
+
+                machine check_at_step_2(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xC2u8 && b0 <= 0xDFu8 {
                         transition i1 < bytes.length {
-                            true -> {
-                                transition is_cont(bytes[i1]) {
+                            true -> check_at_step_5(bytes, idx, i1, b0),
+                            _ -> false
+                        }
+
+                        machine check_at_step_5(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xC2u8 && b0 <= 0xDFu8
+                            requires i1 < bytes.length {
+                                let selected_branch: bool8 = is_cont(bytes[i1]);
+                                transition selected_branch {
                                     true -> check_at(bytes, i1 + 1u64),
                                     _ -> false
                                 }
-                            },
+                            }
+                    }
+
+                machine check_at_step_3(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xE0u8 && b0 <= 0xEFu8 {
+                        transition i1 < bytes.length {
+                            true -> check_at_step_5(bytes, idx, i1, b0),
                             _ -> false
                         }
-                    },
-                    b0 >= 0xE0u8 && b0 <= 0xEFu8 -> {
-                        transition i1 < bytes.length {
-                            true -> {
+
+                        machine check_at_step_5(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xE0u8 && b0 <= 0xEFu8
+                            requires i1 < bytes.length {
                                 let b1: u8 = bytes[i1];
                                 let i2: u64 = i1 + 1u64;
                                 transition i2 < bytes.length {
-                                    true -> {
+                                    true -> check_at_step_6(bytes, idx, i1, b0, i2, b1),
+                                    _ -> false
+                                }
+
+                                machine check_at_step_6(bytes: @[u8], idx: u64, i1: u64, b0: u8, i2: u64, b1: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xE0u8 && b0 <= 0xEFu8
+                            requires i1 < bytes.length
+                                    requires i2 < bytes.length {
                                         let b2: u8 = bytes[i2];
                                         let valid_b1: bool8 = match b0 {
                                             0xE0u8 -> b1 >= 0xA0u8 && b1 <= 0xBFu8,
                                             0xEDu8 -> b1 >= 0x80u8 && b1 <= 0x9Fu8,
                                             _ -> is_cont(b1)
                                         };
-                                        transition valid_b1 && is_cont(b2) {
+                                        let selected_branch: bool8 = valid_b1 && is_cont(b2);
+                                        transition selected_branch {
                                             true -> check_at(bytes, i2 + 1u64),
                                             _ -> false
                                         }
-                                    },
-                                    _ -> false
-                                }
-                            },
+                                    }
+                            }
+                    }
+
+                machine check_at_step_4(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xF0u8 && b0 <= 0xF4u8 {
+                        transition i1 < bytes.length {
+                            true -> check_at_step_5(bytes, idx, i1, b0),
                             _ -> false
                         }
-                    },
-                    b0 >= 0xF0u8 && b0 <= 0xF4u8 -> {
-                        transition i1 < bytes.length {
-                            true -> {
+
+                        machine check_at_step_5(bytes: @[u8], idx: u64, i1: u64, b0: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xF0u8 && b0 <= 0xF4u8
+                            requires i1 < bytes.length {
                                 let b1: u8 = bytes[i1];
                                 let i2: u64 = i1 + 1u64;
                                 transition i2 < bytes.length {
-                                    true -> {
+                                    true -> check_at_step_6(bytes, idx, i1, b0, i2, b1),
+                                    _ -> false
+                                }
+
+                                machine check_at_step_6(bytes: @[u8], idx: u64, i1: u64, b0: u8, i2: u64, b1: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xF0u8 && b0 <= 0xF4u8
+                            requires i1 < bytes.length
+                                    requires i2 < bytes.length {
                                         let b2: u8 = bytes[i2];
                                         let i3: u64 = i2 + 1u64;
                                         transition i3 < bytes.length {
-                                            true -> {
+                                            true -> check_at_step_7(bytes, idx, i1, b0, i2, b1, i3, b2),
+                                            _ -> false
+                                        }
+
+                                        machine check_at_step_7(bytes: @[u8], idx: u64, i1: u64, b0: u8, i2: u64, b1: u8, i3: u64, b2: u8) -> bool8
+        requires idx <= bytes.length
+        reaches none
+        terminates by bytes.length - idx
+            requires idx < bytes.length
+                    requires b0 >= 0xF0u8 && b0 <= 0xF4u8
+                            requires i1 < bytes.length
+                                    requires i2 < bytes.length
+                                            requires i3 < bytes.length {
                                                 let b3: u8 = bytes[i3];
                                                 let valid_b1: bool8 = match b0 {
                                                     0xF0u8 -> b1 >= 0x90u8 && b1 <= 0xBFu8,
                                                     0xF4u8 -> b1 >= 0x80u8 && b1 <= 0x8Fu8,
                                                     _ -> is_cont(b1)
                                                 };
-                                                transition valid_b1 && is_cont(b2) && is_cont(b3) {
+                                                let selected_branch: bool8 = valid_b1 && is_cont(b2) && is_cont(b3);
+                                                transition selected_branch {
                                                     true -> check_at(bytes, i3 + 1u64),
                                                     _ -> false
                                                 }
-                                            },
-                                            _ -> false
-                                        }
-                                    },
-                                    _ -> false
-                                }
-                            },
-                            _ -> false
-                        }
-                    },
-                    _ -> false
-                }
+                                            }
+                                    }
+                            }
+                    }
             }
-        }
     }
 }
 

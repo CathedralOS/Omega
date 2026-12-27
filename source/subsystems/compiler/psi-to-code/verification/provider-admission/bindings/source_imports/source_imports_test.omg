@@ -11,7 +11,8 @@ public data SourceImportsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_source_imports_test<const Test: SourceImportsTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -19,19 +20,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -66,7 +70,8 @@ data TestSourceImportsResult [copy] {
 machine test_derive_source_evaluated_mechanisms(
     input: @TestSourceImportsInput
 ) -> TestSourceImportsResult
-    reaches none {
+    reaches none
+{
     mutable out: TestSourceImportsResult;
     mutable bounds_scratch: [|si|::BoundaryInfo; 16];
     mutable cb_sites_scratch: [|si|::CallbackSiteEntry; 16];
@@ -107,7 +112,8 @@ machine selected(
     identity: u64,
     syscall: bool8
 ) -> |seb|::PlanRow
-    requires requirement <= 4294967295 && identity <= 4294967295 {
+    requires requirement <= 4294967295 && identity <= 4294967295
+{
     mutable commitment: [u8; 32];
     commitment[0] = 1u8;
     mutable digest: [u8; 32];
@@ -128,7 +134,7 @@ machine foreign(
     row: |si|::AdmittedMechanismRow,
     expected: u64
 ) -> bool8 {
-    match row.mechanism {
+    transition row.mechanism {
         |si|::Mechanism::Foreign { boundary_entry_plan_id } -> boundary_entry_plan_id == expected,
         |si|::Mechanism::SystemCall -> false
     }
@@ -137,7 +143,7 @@ machine foreign(
 machine syscall(
     row: |si|::AdmittedMechanismRow
 ) -> bool8 {
-    match row.mechanism {
+    transition row.mechanism {
         |si|::Mechanism::Foreign { boundary_entry_plan_id } -> false,
         |si|::Mechanism::SystemCall -> true
     }
@@ -145,7 +151,8 @@ machine syscall(
 
 machine make_valid_source_imports_input(
 ) -> TestSourceImportsInput
-    reaches none {
+    reaches none
+{
     mutable inp: TestSourceImportsInput;
 
     // Unsorted boundaries: 20 (import w/ callback), 10 (syscall + darwin clock), 30 (native binding w/ callback)
@@ -320,7 +327,8 @@ machine make_valid_source_imports_input(
 public machine test_source_imports_happy_and_bindings()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Empty fast path
     mutable empty_inp: TestSourceImportsInput;
     let r_empty: TestSourceImportsResult = test_derive_source_evaluated_mechanisms(@empty_inp);
@@ -376,7 +384,8 @@ public machine test_source_imports_happy_and_bindings()
 public machine test_source_imports_callbacks()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Callback site resolves to 0 or 2 abstract boundary calls refused
     mutable zero_site: TestSourceImportsInput = make_valid_source_imports_input();
     zero_site.callbacks[0].terminal_operation = 999;
@@ -476,8 +485,9 @@ machine fill_unbounded_source_imports_fixture(
         && plan_rows.length >= 20
         && externals.length >= 18
         && callbacks.length >= 20
-    terminates by 20 - index {
-    transition index < 20 {
+    terminates by 20 - index
+{
+    match index < 20 {
         true -> {
             let rev_idx: u64 = 19 - index;
             let bid: u64 = (index + 1) * 10;
@@ -567,7 +577,7 @@ machine fill_unbounded_source_imports_fixture(
             fill_unbounded_source_imports_fixture(boundaries, ops, targets, plan_rows, externals, callbacks, index + 1)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_extra_noop_ops(
@@ -575,8 +585,9 @@ machine fill_extra_noop_ops(
     index: u64
 )
     requires index >= 20 && index <= 36 && ops.length >= 36
-    terminates by 36 - index {
-    transition index < 36 {
+    terminates by 36 - index
+{
+    match index < 36 {
         true -> {
             ops[index] = |si|::PlanOp {
                 machine_id: 9,
@@ -587,13 +598,14 @@ machine fill_extra_noop_ops(
             fill_extra_noop_ops(ops, index + 1)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_source_imports_derivation()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable boundaries: [|si|::BoundaryInfo; 20];
     mutable ops: [|si|::PlanOp; 36];
     mutable targets: [|si|::RequirementTarget; 20];
@@ -766,7 +778,8 @@ public machine test_unbounded_source_imports_derivation()
 public machine test_strictly_sorted_fast_paths_and_repeated_ops()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable boundaries: [|si|::BoundaryInfo; 24];
     mutable ops: [|si|::PlanOp; 48];
     mutable targets: [|si|::RequirementTarget; 22];
@@ -832,8 +845,9 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
             && targets_out.length == 22u64
             && plans_out.length == 22u64
             && exts_out.length == 22u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> done(),
             true -> {
                 let bid: u64 = (index + 1u64) * 10u64;
@@ -896,7 +910,7 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
                 };
                 fill_sorted_24_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, index + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -906,7 +920,8 @@ public machine test_strictly_sorted_fast_paths_and_repeated_ops()
 public machine test_buffered_demanded_heapsort_compaction_and_capacity()
     satisfies SourceImportsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable boundaries: [|si|::BoundaryInfo; 24];
     mutable ops: [|si|::PlanOp; 72];
     mutable targets: [|si|::RequirementTarget; 24];
@@ -995,8 +1010,9 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
             && targets_out.length == 24u64
             && plans_out.length == 24u64
             && exts_out.length == 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let bid: u64 = (index + 1u64) * 10u64;
@@ -1059,6 +1075,6 @@ public machine test_buffered_demanded_heapsort_compaction_and_capacity()
                 };
                 fill_interleaved_fixture(bounds_out, ops_out, targets_out, plans_out, exts_out, index + 1u64)
             }
-        }
+        };
     }
 }

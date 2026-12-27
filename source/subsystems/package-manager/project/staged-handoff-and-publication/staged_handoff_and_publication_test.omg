@@ -25,7 +25,8 @@ public trait StagedHandoffAndPublicationTests {
 public data TestFn = machine(bufs: @mutable HandoffTestBufs) crashes? Trap;
 
 public machine with_handoff_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: HandoffTestBufs;
     Test(@mutable bufs);
 }
@@ -33,7 +34,8 @@ public machine with_handoff_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -47,7 +49,8 @@ public machine test_settled_executions_and_staged_grants(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reg_a: |hp|::SettledRegistration = |hp|::SettledRegistration {
         has_network: true,
         network_ptr_id: 1001,
@@ -156,7 +159,8 @@ public machine test_successor_inputs_handoff(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Prepared: Product#0 (id 10), Build#0 (id 20, demanded), Build#1 (id 30, not demanded)
     bufs.prepared[0] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_PRODUCT,
@@ -269,7 +273,8 @@ public machine test_successor_joins_each_purpose_by_ordinal(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The preparing Build issues Product#0, Build#0, Product#1. Their
     // settlement order differs, and two aliases share one package.
     bufs.issued[0] = |hp|::IssuedDepRequest {
@@ -360,7 +365,8 @@ public machine test_successor_bindings_use_the_callers_capacity(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable issued: [|hp|::IssuedDepRequest; 17];
     mutable prepared: [|hp|::PreparedEntry; 17];
     mutable bindings: [|hp|::SuccessorBinding; 17];
@@ -398,8 +404,9 @@ public machine test_successor_bindings_use_the_callers_capacity(
         index: u64
     )
         requires index <= 17
-        terminates by 17 - index {
-        transition index < 17 {
+        terminates by 17 - index
+    {
+        match index < 17 {
             false -> {},
             true -> {
                 issued[index] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias: supplied(index, 1), .. };
@@ -411,7 +418,7 @@ public machine test_successor_bindings_use_the_callers_capacity(
                 };
                 fill(issued, prepared, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -420,7 +427,8 @@ public machine test_checked_publication_and_workspace_check(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable inp: |hp|::PublicationCheckInput = |hp|::PublicationCheckInput {
         tx_project_root_id: 500,
         stage_live_root_id: 500,
@@ -527,8 +535,9 @@ machine insert_settled32(
 ) -> |hp|::RememberSettledResult
     requires settled.length == 32u64 && cur_len <= 32u64 && entry_index <= 32u64
     ensures result.new_len <= 32u64
-    terminates by 32u64 - entry_index {
-    transition entry_index < 32u64 {
+    terminates by 32u64 - entry_index
+{
+    let selected_outcome: |hp|::RememberSettledResult = match entry_index < 32u64 {
         true -> {
             let entry: |hp|::SettledSourceEntry = |hp|::SettledSourceEntry {
                 source_id: 100u64 + entry_index,
@@ -547,7 +556,8 @@ machine insert_settled32(
             }
         },
         _ -> |hp|::RememberSettledResult { err: |hp|::STATUS_OK, index: 0u64, new_len: cur_len }
-    }
+    };
+    selected_outcome
 }
 
 machine insert_ids32(
@@ -557,8 +567,9 @@ machine insert_ids32(
 ) -> |hp|::SortedInsertResult
     requires buffer.length == 32u64 && cur_len <= 32u64 && index <= 32u64
     ensures result.new_len <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let selected_outcome: |hp|::SortedInsertResult = match index < 32u64 {
         true -> {
             // First 16 ascending evens (0, 2, ..., 30) hit O(1) append; next 16 descending odds (31, 29, ..., 1) exercise binary search + shift.
             let key: u64 = match index < 16u64 {
@@ -572,7 +583,8 @@ machine insert_ids32(
             }
         },
         _ -> |hp|::SortedInsertResult { err: |hp|::STATUS_OK, new_len: cur_len }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_seq32(
@@ -580,22 +592,25 @@ machine verify_seq32(
     index: u64
 ) -> bool8
     requires buffer.length == 32u64 && index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         true ->
             match buffer[index] == index {
                 true -> verify_seq32(buffer, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_settled_sources_and_sorted_unique_ids(
     _bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 32 settled sources (> MAX_SETTLED = 16): insert, merge at index 31, and fail-closed negative twins.
     mutable settled32: [|hp|::SettledSourceEntry; 32];
     let fill_res: |hp|::RememberSettledResult = insert_settled32(@mutable settled32[..], 0u64, 0u64);
@@ -642,7 +657,8 @@ public machine test_validate_dependency_subjects_and_suppliers(
     bufs: @mutable HandoffTestBufs
 )
     satisfies StagedHandoffAndPublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused: u64 = bufs.demands.length;
     require_true(|hp|::resolve_validation_deployment_target(true, 4u8, 2u8) == 4u8);
     require_true(|hp|::resolve_validation_deployment_target(false, 4u8, 2u8) == 2u8);

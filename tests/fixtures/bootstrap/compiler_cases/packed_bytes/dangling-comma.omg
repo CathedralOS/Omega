@@ -4,7 +4,7 @@ machine main()->u8 {
         mutable eq:[u8;16];
         mutable mask:[u32;1];
         packed(@mutable mask);
-        match true { true -> 42, _ -> 7 }
+        transition true { true -> 42, _ -> 7 }
     }
 
 asm machine packed(mask: @mutable [u32; 1]) {

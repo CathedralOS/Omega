@@ -46,20 +46,34 @@ machine find_case_by_label(
         reaches none {
         transition case_index >= total {
             true -> empty_meta(),
-            false -> {
+            false -> scan_advance(list, target_label, case_index, total)
+        }
+
+        machine scan_advance(list: @|case_table|::OcreqCaseList, target_label: @[u8], case_index: u64, total: u64) -> |case_table|::OcreqCaseMeta
+        requires case_index <= total
+        terminates by total - case_index
+        reaches none
+            requires case_index < total {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(list, case_index);
                 let raw: @[u8] = |pages|::as_slice::<u8>(@list.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start;
                 transition bounds_ok {
                     false -> empty_meta(),
                     true ->
-                        match |byte_arena|::bytes_equal(@raw[meta.label_start..meta.label_start + meta.label_length], target_label) {
+                        scan_step_2(list, target_label, case_index, total, bounds_ok, raw, meta)
+                }
+
+                machine scan_step_2(list: @|case_table|::OcreqCaseList, target_label: @[u8], case_index: u64, total: u64, bounds_ok: bool8, raw: @[u8], meta: |case_table|::OcreqCaseMeta) -> |case_table|::OcreqCaseMeta
+        requires case_index <= total
+        terminates by total - case_index
+        reaches none
+            requires case_index < total
+                    requires bounds_ok { let selected_branch: bool8 = |byte_arena|::bytes_equal(@raw[meta.label_start..meta.label_start + meta.label_length], target_label);
+                    transition selected_branch {
                             true -> meta,
                             false -> scan(list, target_label, case_index + 1u64, total)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine empty_meta(
@@ -144,7 +158,7 @@ public machine test_spec_golden_blake3_keys()
                     require_true(github_ok && ssh_ok);
                 }
             }
-    }
+    };
 }
 
 public machine test_all_six_origins_produce_distinct_nonzero_keys()
@@ -177,7 +191,7 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
                     require_true(ok);
                 }
             }
-    }
+    };
 
     machine collect_and_verify(
         cases: @|case_table|::OcreqCaseList,
@@ -190,22 +204,36 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
         reaches none {
         transition origin_index >= 8u64 {
             true -> true,
-            false -> {
+            false -> collect_and_verify_advance(cases, labels, origin_index, keys_flat)
+        }
+
+        machine collect_and_verify_advance(cases: @|case_table|::OcreqCaseList, labels: @[@[u8]], origin_index: u64, keys_flat: @mutable [u8; 256]) -> bool8
+        requires labels.length == 8u64 && origin_index <= 8u64
+        terminates by 8u64 - origin_index
+        reaches none
+            requires origin_index < 8u64 {
                 let meta: |case_table|::OcreqCaseMeta = find_case_by_label(cases, labels[origin_index]);
                 let valid: bool8 = meta.ok && meta.has_expected_value == false && meta.has_key && !key_is_zero_32(@meta.key[..]);
                 transition valid {
                     false -> false,
-                    true -> {
+                    true -> collect_and_verify_step_2(cases, labels, origin_index, keys_flat, valid, meta)
+                }
+
+                machine collect_and_verify_step_2(cases: @|case_table|::OcreqCaseList, labels: @[@[u8]], origin_index: u64, keys_flat: @mutable [u8; 256], valid: bool8, meta: |case_table|::OcreqCaseMeta) -> bool8
+        requires labels.length == 8u64 && origin_index <= 8u64
+        terminates by 8u64 - origin_index
+        reaches none
+            requires origin_index < 8u64
+                    requires valid {
                         let destination_offset: u64 = origin_index * 32u64;
                         |byte_arena|::copy_bytes(@mutable keys_flat[..], destination_offset, @meta.key[..]);
-                        match check_distinct_prior(@keys_flat[..], origin_index, 0u64) {
+                        let selected_branch: bool8 = check_distinct_prior(@keys_flat[..], origin_index, 0u64);
+                        transition selected_branch {
                             false -> false,
                             true -> collect_and_verify(cases, labels, origin_index + 1u64, keys_flat)
                         }
                     }
-                }
             }
-        }
     }
 
     machine check_distinct_prior(
@@ -218,15 +246,22 @@ public machine test_all_six_origins_produce_distinct_nonzero_keys()
         reaches none {
         transition prior_index >= current_index {
             true -> true,
-            false -> {
+            false -> check_distinct_prior_advance(keys_flat, current_index, prior_index)
+        }
+
+        machine check_distinct_prior_advance(keys_flat: @[u8], current_index: u64, prior_index: u64) -> bool8
+        requires keys_flat.length == 256u64 && current_index < 8u64 && prior_index <= current_index
+        terminates by current_index - prior_index
+        reaches none
+            requires prior_index < current_index {
                 let current_start: u64 = current_index * 32u64;
                 let previous_start: u64 = prior_index * 32u64;
-                match keys_equal_32(@keys_flat[current_start..current_start + 32u64], @keys_flat[previous_start..previous_start + 32u64]) {
+                let selected_branch: bool8 = keys_equal_32(@keys_flat[current_start..current_start + 32u64], @keys_flat[previous_start..previous_start + 32u64]);
+                transition selected_branch {
                     true -> false,
                     false -> check_distinct_prior(keys_flat, current_index, prior_index + 1u64)
                 }
             }
-        }
     }
 }
 
@@ -266,5 +301,5 @@ public machine test_alias_and_resolution_invariance_and_ordering_cases()
                     require_true(checks_ok);
                 }
             }
-    }
+    };
 }

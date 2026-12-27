@@ -318,10 +318,10 @@ requires view.length == 0
 public machine main() crashes? Trap {
     let empty: [u8; 0] = [];
     let view: @[u8] = @empty[..];
-    transition check_empty(view) == 0u64 {
+    match check_empty(view) == 0u64 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }
@@ -589,10 +589,10 @@ public machine main() crashes? Trap {
     table.count = 2;
     table.rows[1].key.length = 1;
     table.rows[1].key.bytes[0] = 42;
-    transition show(@table, 1) == 42 && show(@table, 2) == 110 {
+    match show(@table, 1) == 42 && show(@table, 2) == 110 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 "#;
     observations::assert_silent_return(
@@ -668,13 +668,14 @@ machine read(value: @[u8]) -> u8 {
 }
 
 machine first(rows: @[Row], index: u64) -> u8 {
-    transition index < rows.length {
+    let outcome: u8 = match index < rows.length {
         true -> {
             let labels: @Labels = @rows[index].labels;
             read(select(labels))
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -686,12 +687,12 @@ public machine main()
     rows[1].labels.selected = 1;
     rows[1].labels.entries[1].length = 1;
     rows[1].labels.entries[1].bytes[0] = 42;
-    transition first(@rows[..], 0) == 17 && first(@rows[..], 1) == 42 && first(@rows[..], 2) == 0 {
+    match first(@rows[..], 0) == 17 && first(@rows[..], 1) == 42 && first(@rows[..], 2) == 0 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 "#;
     observations::assert_silent_return(
@@ -736,13 +737,16 @@ machine head(input: @[u16]) -> u16 {
 }
 machine visit(input: @mutable [u16], count: u64) -> u16 terminates by count {
     transition count > 0 && input.length > 0 {
-        true -> {
+        true -> visit_advance(input, count),
+        false -> head(input)
+    }
+
+    machine visit_advance(input: @mutable [u16], count: u64) -> u16 terminates by count
+        requires count > 0 && input.length > 0 {
             let value: u16 = head(input);
             input[0] = value +% 1;
             visit(input, count - 1)
-        },
-        false -> head(input)
-    }
+        }
 }
 machine main() crashes? Trap {
     mutable input: [u16; 1] = [7];

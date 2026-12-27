@@ -26,11 +26,19 @@ public machine inspect(
     tables: @mutable |catalog|::ModuleCatalogTables,
     catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> Result {
-    match |engine|::read_catalog_for_execution(bytes, |closed|::default_load_limits(), identities, declarations, metadata, tables, catalog_bufs) {
+    let outcome: Result = match |engine|::read_catalog_for_execution(
+            bytes,
+            |closed|::default_load_limits(),
+            identities,
+            declarations,
+            metadata,
+            tables,
+            catalog_bufs
+        ) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
-            transition {
+            match {
                 !published.ok || published.written != bytes.length || published.entry_machine_id == 0 -> Result::Invalid,
                 start > bytes.length || length > bytes.length - start || summary.matched_seal_count != summary.seal_count -> Result::Invalid,
                 summary.counts.program_entry_contract_count != 0 || !|closed|::digest32_eq(@summary.identity.program_fingerprint, @published.fingerprint) ->
@@ -38,7 +46,7 @@ public machine inspect(
                 _ ->
                     match summary.entry {
                         |prefix|::CallableEntry::Machine { id } -> {
-                            transition {
+                            match {
                                 id != published.entry_machine_id -> Result::Invalid,
                                 summary.counts.boundary_machine_count != 0 || |frontend|::published_native_binding_count(workspace) != 0 -> Result::Unsupported,
                                 _ -> {
@@ -50,7 +58,7 @@ public machine inspect(
                                         0,
                                         false
                                     );
-                                    transition {
+                                    match {
                                         review.can_exit -> Result::Unsupported,
                                         review.dispatch in |report|::ExecutionCalls::Ready -> Result::Direct,
                                         _ -> Result::Invalid
@@ -63,5 +71,6 @@ public machine inspect(
             }
         },
         _ -> Result::Invalid
-    }
+    };
+    outcome
 }

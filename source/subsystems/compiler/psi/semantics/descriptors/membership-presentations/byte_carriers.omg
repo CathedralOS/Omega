@@ -19,12 +19,13 @@ public machine byte_carrier_fits_at(
     offset: u64,
     byte_extent: u64
 ) -> bool8 {
-    transition offset <= byte_extent {
+    let outcome: bool8 = match offset <= byte_extent {
         false -> false,
         true -> {
             layout_size <= byte_extent - offset
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `leaf_scalar_carriers`: returns byte width (0 if unsupported).
@@ -32,17 +33,18 @@ public machine leaf_scalar_byte_width(
     kind: u8,
     bit_width: u64
 ) -> u64 {
-    transition kind == LEAF_BOOL {
+    let outcome: u64 = match kind == LEAF_BOOL {
         true -> 1u64,
         false -> {
-            transition (kind == LEAF_INT || kind == LEAF_BOUNDED_INT) && bit_width > 0u64 && bit_width % 8u64 == 0u64 {
+            match (kind == LEAF_INT || kind == LEAF_BOUNDED_INT) && bit_width > 0u64 && bit_width % 8u64 == 0u64 {
                 true -> {
                     bit_width / 8u64
                 },
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_sequence_access_width`: returns 1, 4, or 8 (0 if rejected).
@@ -52,16 +54,16 @@ public machine byte_sequence_access_width(
     has_qualifications: bool8,
     bit_width: u64
 ) -> u64 {
-    transition !is_unsigned_int || is_address || has_qualifications {
+    let outcome: u64 = match !is_unsigned_int || is_address || has_qualifications {
         true -> 0u64,
         false -> {
-            transition bit_width == 8u64 {
+            match bit_width == 8u64 {
                 true -> 1u64,
                 false -> {
-                    transition bit_width == 32u64 {
+                    match bit_width == 32u64 {
                         true -> 4u64,
                         false -> {
-                            transition bit_width == 64u64 {
+                            match bit_width == 64u64 {
                                 true -> 8u64,
                                 false -> 0u64
                             }
@@ -70,7 +72,8 @@ public machine byte_sequence_access_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the bounds safety goals in `operation_safety_goal`.
@@ -82,17 +85,17 @@ public machine byte_operation_bounds_hold(
     length: u64,
     fixed_extent: u64
 ) -> bool8 {
-    transition op_kind == OP_BYTE_RW {
+    let outcome: bool8 = match op_kind == OP_BYTE_RW {
         true -> {
-            transition access_width == 1u64 {
+            match access_width == 1u64 {
                 true -> {
                     index_or_start < length
                 },
                 false -> {
-                    transition access_width == 4u64 || access_width == 8u64 {
+                    match access_width == 4u64 || access_width == 8u64 {
                         false -> false,
                         true -> {
-                            transition index_or_start <= MAX_U64 - access_width {
+                            match index_or_start <= MAX_U64 - access_width {
                                 false -> false,
                                 true -> {
                                     index_or_start + access_width <= length
@@ -104,12 +107,12 @@ public machine byte_operation_bounds_hold(
             }
         },
         false -> {
-            transition op_kind == OP_ELEM_READ {
+            match op_kind == OP_ELEM_READ {
                 true -> {
                     index_or_start < length
                 },
                 false -> {
-                    transition op_kind == OP_SUBSLICE {
+                    match op_kind == OP_SUBSLICE {
                         true -> {
                             index_or_start <= end && end <= length
                         },
@@ -120,5 +123,6 @@ public machine byte_operation_bounds_hold(
                 }
             }
         }
-    }
+    };
+    outcome
 }

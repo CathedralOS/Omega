@@ -52,8 +52,9 @@ machine find_projection_loop(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match (index < row_count) && (index < rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match (index < row_count) && (index < rows.length) {
         false -> 0u64,
         true -> {
             let row: StructuralProjectionRow = rows[index];
@@ -62,7 +63,8 @@ machine find_projection_loop(
                 false -> find_projection_loop(rows, row_count, algebra_id, operation, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_side(
@@ -75,7 +77,7 @@ machine resolve_side(
     out_sig: @mutable u64
 ) -> u64 {
     let proj_a: u64 = find_projection_loop(rows, row_count, algebra_id, left, 0u64);
-    match proj_a == 0u64 {
+    let outcome: u64 = match proj_a == 0u64 {
         true -> 2u64,
         false -> {
             let key_a: u64 = ((proj_a % 1000u64) * 1000u64) + (left.subject_id % 1000u64);
@@ -112,7 +114,8 @@ machine resolve_side(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_existing_conservation(
@@ -123,15 +126,17 @@ machine has_existing_conservation(
     requires index <=
     ensures.length
     terminates by
-    ensures.length - index {
-    match (index < count) && (index < ensures.length) {
+    ensures.length - index
+{
+    let outcome: bool8 = match (index < count) && (index < ensures.length) {
         false -> false,
         true ->
             match ensures [index].is_content_conservation {
                 true -> true,
                 false -> has_existing_conservation(ensures, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine max_obligation_loop(
@@ -143,8 +148,9 @@ machine max_obligation_loop(
     requires index <=
     ensures.length
     terminates by
-    ensures.length - index {
-    match (index < count) && (index < ensures.length) {
+    ensures.length - index
+{
+    let outcome: u64 = match (index < count) && (index < ensures.length) {
         false -> best,
         true -> {
             let current: u64 = ensures [index].obligation_id;
@@ -154,7 +160,8 @@ machine max_obligation_loop(
             };
             max_obligation_loop(ensures, count, index + 1u64, next_best)
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_guarantee(
@@ -168,8 +175,9 @@ machine has_duplicate_guarantee(
     requires index <=
     ensures.length
     terminates by
-    ensures.length - index {
-    match (index < count) && (index < ensures.length) {
+    ensures.length - index
+{
+    let outcome: bool8 = match (index < count) && (index < ensures.length) {
         false -> false,
         true -> {
             let clause: QualifiedEnsureClause = ensures [index];
@@ -178,7 +186,8 @@ machine has_duplicate_guarantee(
                 false -> has_duplicate_guarantee(ensures, count, algebra_id, left_sig, right_sig, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine qualify_equations_loop(
@@ -194,8 +203,9 @@ machine qualify_equations_loop(
     index: u64
 ) -> u64
     requires index <= equations.length
-    terminates by equations.length - index {
-    match (index < eq_count) && (index < equations.length) {
+    terminates by equations.length - index
+{
+    let outcome: u64 = match (index < eq_count) && (index < equations.length) {
         false -> 0u64,
         true -> {
             let eq: ContentEquationSpec = equations[index];
@@ -274,7 +284,8 @@ machine qualify_equations_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast-path skips all ensures scans when content_ensures is empty, and only
@@ -289,7 +300,7 @@ public machine qualify_content_equations(
     ensures: @mutable [QualifiedEnsureClause],
     ensures_count: @mutable u64
 ) -> QualifyContentResult {
-    match eq_count == 0u64 {
+    let outcome: QualifyContentResult = match eq_count == 0u64 {
         true -> QualifyContentResult {
                 error_code: 0u64,
                 ensures_count: $ensures_count,
@@ -330,7 +341,8 @@ public machine qualify_content_equations(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data CanonicalSidesResult [copy] {
@@ -349,15 +361,17 @@ machine slices_lex_greater_loop(
     requires left_len <= left.length
     requires right_len <= right.length
     requires index <= left_len
-    terminates by left_len - index {
-    match (index >= left_len) || (index >= right_len) {
+    terminates by left_len - index
+{
+    let outcome: bool8 = match (index >= left_len) || (index >= right_len) {
         true -> left_len > right_len,
         false ->
             match left[index] != right[index] {
                 true -> left[index] > right[index],
                 false -> slices_lex_greater_loop(left, left_len, right, right_len, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine hash_part_slice(
@@ -368,14 +382,16 @@ machine hash_part_slice(
 ) -> u64
     requires byte_length <= parts.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> accumulator,
         false -> {
             let next: u64 = ((accumulator % 1000000007u64) * 131u64) + (parts[index] % 1000000007u64);
             hash_part_slice(parts, byte_length, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `declare/content_contracts.rs`: canonicalize two hoisted side
@@ -387,11 +403,12 @@ public machine canonicalize_content_contract_sides(
     right_len: u64
 ) -> CanonicalSidesResult
     requires left_len <= left_parts.length
-    requires right_len <= right_parts.length {
+    requires right_len <= right_parts.length
+{
     let swapped: bool8 = slices_lex_greater_loop(left_parts, left_len, right_parts, right_len, 0u64);
     let left_hash: u64 = hash_part_slice(left_parts, left_len, 0u64, left_len);
     let right_hash: u64 = hash_part_slice(right_parts, right_len, 0u64, right_len);
-    match swapped {
+    transition swapped {
         true -> CanonicalSidesResult {
                 swapped: true,
                 first_digest: right_hash,
@@ -412,7 +429,8 @@ public machine is_machine_covered_sorted(
     count: u64,
     machine_id: u64
 ) -> bool8
-    requires count <= covered.length {
+    requires count <= covered.length
+{
     probe(covered, 0u64, count, machine_id)
 
     machine probe(
@@ -423,8 +441,9 @@ public machine is_machine_covered_sorted(
     ) -> bool8
         requires low <= high
         requires high <= covered.length
-        terminates by high - low {
-        match low >= high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low >= high {
             true -> false,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
@@ -448,7 +467,8 @@ public machine is_machine_covered_sorted(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -525,7 +545,7 @@ public machine resolve_sibling_value_index(
         uses_case_segment: false,
         case_id: 0u64
     };
-    transition target_name_hash == 0u64 || !scalar_kind_supports_value_index(expected_scalar_kind) {
+    let outcome: ResolvedValueIndex = match target_name_hash == 0u64 || !scalar_kind_supports_value_index(expected_scalar_kind) {
         true -> missing,
         false -> {
             let runtime_hit: ResolvedValueIndex = scan_siblings(
@@ -539,7 +559,7 @@ public machine resolve_sibling_value_index(
                 expected_scalar_kind,
                 0u64
             );
-            transition runtime_hit.found {
+            match runtime_hit.found {
                 true -> runtime_hit,
                 false -> {
                     let erased_hit: ResolvedValueIndex = scan_siblings(
@@ -553,14 +573,15 @@ public machine resolve_sibling_value_index(
                         expected_scalar_kind,
                         0u64
                     );
-                    transition erased_hit.found {
+                    match erased_hit.found {
                         true -> erased_hit,
                         false -> scan_consts(const_bindings, const_count, target_name_hash, expected_scalar_kind, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_siblings(
         siblings: @[SiblingFieldRow],
@@ -574,8 +595,9 @@ public machine resolve_sibling_value_index(
         row_index: u64
     ) -> ResolvedValueIndex
         requires row_index <= siblings.length
-        terminates by siblings.length - row_index {
-        transition row_index >= sibling_count || row_index >= siblings.length {
+        terminates by siblings.length - row_index
+    {
+        let outcome: ResolvedValueIndex = match row_index >= sibling_count || row_index >= siblings.length {
             true ->
                 ResolvedValueIndex {
                     found: false,
@@ -590,7 +612,7 @@ public machine resolve_sibling_value_index(
                 let row: SiblingFieldRow = siblings[row_index];
                 let case_matches: bool8 = !want_erased || (row.has_case == has_sibling_case && (!has_sibling_case || row.case_ordinal == sibling_case_ordinal));
                 let eligible: bool8 = row.is_erased == want_erased && (!want_erased || !row.is_value_parameter) && case_matches;
-                transition eligible && row.name_hash == target_name_hash {
+                match eligible && row.name_hash == target_name_hash {
                     true ->
                         match row.scalar_kind == expected_scalar_kind {
                             true ->
@@ -631,7 +653,8 @@ public machine resolve_sibling_value_index(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_consts(
@@ -642,8 +665,9 @@ public machine resolve_sibling_value_index(
         row_index: u64
     ) -> ResolvedValueIndex
         requires row_index <= const_bindings.length
-        terminates by const_bindings.length - row_index {
-        transition row_index >= const_count || row_index >= const_bindings.length {
+        terminates by const_bindings.length - row_index
+    {
+        let outcome: ResolvedValueIndex = match row_index >= const_count || row_index >= const_bindings.length {
             true ->
                 ResolvedValueIndex {
                     found: false,
@@ -656,7 +680,7 @@ public machine resolve_sibling_value_index(
                 },
             false -> {
                 let row: ConstBindingRow = const_bindings[row_index];
-                transition row.name_hash == target_name_hash && row.scalar_kind == expected_scalar_kind {
+                match row.name_hash == target_name_hash && row.scalar_kind == expected_scalar_kind {
                     true ->
                         ResolvedValueIndex {
                             found: true,
@@ -670,7 +694,8 @@ public machine resolve_sibling_value_index(
                     false -> scan_consts(const_bindings, const_count, target_name_hash, expected_scalar_kind, row_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -698,7 +723,8 @@ machine contains_value_id(
     entry_index: u64
 ) -> bool8
     requires entry_index <= values.length
-    terminates by values.length - entry_index {
+    terminates by values.length - entry_index
+{
     transition {
         entry_index >= count || entry_index >= values.length -> false,
         values[entry_index] == target_id -> true,
@@ -760,7 +786,7 @@ public machine establish_value_index_invariant(
         clause_count: @mutable u64
     ) -> u64 {
         let clause_slot: u64 = $clause_count;
-        transition {
+        let outcome: u64 = match {
             !scalar_kind_supports_value_index(term.scalar_kind) -> VALUE_INDEX_ERR_NON_SCALAR,
             clause_slot >= out_predicate_fields.length -> VALUE_INDEX_ERR_CAPACITY,
             _ -> {
@@ -773,7 +799,7 @@ public machine establish_value_index_invariant(
                     0u64
                 );
                 let param_slot: u64 = $scalar_count;
-                transition {
+                match {
                     !need_param -> VALUE_INDEX_OK,
                     param_slot >= out_scalar_params.length -> VALUE_INDEX_ERR_CAPACITY,
                     _ -> {
@@ -783,7 +809,8 @@ public machine establish_value_index_invariant(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect(
@@ -796,8 +823,9 @@ public machine establish_value_index_invariant(
         term_index: u64
     ) -> u64
         requires term_index <= captured.length
-        terminates by captured.length - term_index {
-        transition term_index >= captured_count || term_index >= captured.length {
+        terminates by captured.length - term_index
+    {
+        let outcome: u64 = match term_index >= captured_count || term_index >= captured.length {
             true -> VALUE_INDEX_OK,
             false -> {
                 let term: ValueIndexTerm = captured[term_index];
@@ -805,12 +833,13 @@ public machine establish_value_index_invariant(
                     false -> VALUE_INDEX_OK,
                     true -> append_value_index_term(term, out_scalar_params, scalar_count, out_predicate_fields, clause_count)
                 };
-                transition step_status == VALUE_INDEX_OK {
+                match step_status == VALUE_INDEX_OK {
                     false -> step_status,
                     true -> collect(captured, captured_count, out_scalar_params, scalar_count, out_predicate_fields, clause_count, term_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -856,8 +885,9 @@ public machine resolve_generic_algebra_parameter(
         param_index: u64
     ) -> u64
         requires param_index <= machine_param_hashes.length
-        terminates by machine_param_hashes.length - param_index {
-        transition {
+        terminates by machine_param_hashes.length - param_index
+    {
+        let outcome: u64 = match {
             param_index >= param_count || param_index >= machine_param_hashes.length -> param_name_hash,
             machine_param_hashes[param_index] == param_name_hash ->
                 match param_index < concrete_arg_hashes.length && concrete_arg_hashes[param_index] != 0u64 {
@@ -865,6 +895,7 @@ public machine resolve_generic_algebra_parameter(
                     false -> param_name_hash
                 },
             _ -> scan_params(param_name_hash, machine_param_hashes, concrete_arg_hashes, param_count, param_index + 1u64)
-        }
+        };
+        outcome
     }
 }

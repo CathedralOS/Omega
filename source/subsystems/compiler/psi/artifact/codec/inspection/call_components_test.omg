@@ -26,7 +26,8 @@ public data CallChainBufs {
 public data CallChainTest = machine(bufs: @mutable CallChainBufs) crashes? Trap;
 
 public machine with_call_chain_bufs<const Test: CallChainTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CallChainBufs;
     Test(@mutable bufs);
 }
@@ -42,7 +43,8 @@ public machine check(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -59,7 +61,8 @@ machine call_chain(
     back: u64
 )
     requires count > 0 && count <= 99999
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(input);
     check(count <= input.machines.length && count <= input.blocks.rows.length && count <= input.ops.length);
     input.entry = |prefix|::CallableEntry::Machine { id: 1 };
@@ -76,8 +79,9 @@ machine call_chain(
     )
         requires remaining <= 99999
         terminates by remaining
-        crashes? Trap {
-        transition {
+        crashes? Trap
+    {
+        match {
             remaining == 0 -> {},
             remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
                 crash Trap;
@@ -135,7 +139,7 @@ machine call_chain(
                 };
                 add_machines(input, count, back, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -144,7 +148,8 @@ machine check_operation(
     slot: u64,
     callee: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition {
         slot >= operations.length -> {
             crash Trap;
@@ -160,7 +165,8 @@ public machine check_groups(
     back: u64
 )
     requires count > 0 && count <= 99999
-    crashes? Trap {
+    crashes? Trap
+{
     call_chain(@mutable bufs.input, count, back);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written > 0 && published.written <= bufs.artifact.length);
@@ -176,7 +182,8 @@ public machine check_groups(
         back: u64
     )
         requires written <= bufs.artifact.length
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable machines: [|inspection|::MachineSummary; 8];
         mutable ids: [|prefix|::IdentitySlot; 128];
         mutable block_rows: [|scalar|::ScalarBlock; 32];
@@ -202,7 +209,8 @@ public machine check_groups(
         back: u64
     )
         requires written <= bufs.artifact.length
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable machines: [|inspection|::MachineSummary; |canon|::CANONICAL_MAX_MACHINES];
         mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
         mutable block_rows: [|scalar|::ScalarBlock; |canon|::CANONICAL_MAX_MACHINES];
@@ -233,7 +241,8 @@ public machine check_groups(
         graph_rows: @mutable [|scope|::GraphMachine]
     )
         requires written <= bufs.artifact.length
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable block_params: [|scalar|::ScalarValue; 32];
         mutable block_literals: [u8; 64];
         mutable record_rows: [|inputs|::Input; 16];
@@ -296,8 +305,9 @@ public machine check_groups(
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
-        transition {
+        crashes? Trap
+    {
+        match {
             remaining == 0 -> {},
             remaining > machines.length -> {
                 crash Trap;
@@ -316,7 +326,7 @@ public machine check_groups(
                 check_operation(operations, row.first_operation, callee);
                 groups(summary, machines, operations, back, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -325,7 +335,8 @@ public machine test_call_cycles_keep_their_exact_members(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_groups(bufs, 3, 0);
     check_groups(bufs, 3, 3);
     check_groups(bufs, 3, 2);
@@ -338,7 +349,8 @@ public machine test_identity_heads_follow_the_current_publication(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.scratch.identity_count = 0;
     bufs.scratch.identity_text_len = 0;
     check(|identity_table|::intern_identity(@mutable bufs.scratch, "bA") == 1);
@@ -356,7 +368,8 @@ public machine test_retained_layouts_keep_machine_local_indices(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables: |retained|::Tables;
     mutable rl_places: [|retained|::Place; 64];
     mutable rl_fields: [|retained|::Field; 128];
@@ -462,7 +475,8 @@ public machine test_retained_layouts_packed_keys_and_overflow_twins(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tables: |retained|::Tables;
     mutable rl_places: [|retained|::Place; 64];
     mutable rl_fields: [|retained|::Field; 128];
@@ -569,7 +583,8 @@ public machine test_full_tables_are_distinct_from_malformed_rows(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canon|::reset_publish_input(@mutable bufs.input);
     check(!bufs.input.exhausted);
     check(|canon|::push_block_place(@mutable bufs.input, 0) == 0 && !bufs.input.exhausted);
@@ -598,7 +613,8 @@ public machine test_components_match_reachability_on_mixed_graphs(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable small: SmallGraph = SmallGraph { .. };
     small.graph.count = 6;
     small.summary.count = 6;
@@ -610,8 +626,9 @@ public machine test_components_match_reachability_on_mixed_graphs(
         seed: u64
     )
         terminates by remaining
-        crashes? Trap {
-        transition remaining == 0 {
+        crashes? Trap
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 small.reaches = zero_value::<[u64; 6]>();
@@ -635,7 +652,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 compare(small, @visits[..], 0);
                 graphs(small, remaining - 1, next)
             }
-        }
+        };
     }
 
     // An unused operation keeps some machines sparse or without calls.
@@ -645,8 +662,9 @@ public machine test_components_match_reachability_on_mixed_graphs(
         slot: u64
     ) -> u64
         requires slot <= 12
-        terminates by 12 - slot {
-        transition slot < 12 {
+        terminates by 12 - slot
+    {
+        let outcome: u64 = match slot < 12 {
             false -> seed,
             true -> {
                 let next: u64 = seed *% 6364136223846793005u64 +% 1442695040888963407u64;
@@ -670,7 +688,8 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 };
                 connect(small, next, slot + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine close_paths(
@@ -678,8 +697,9 @@ public machine test_components_match_reachability_on_mixed_graphs(
         step: u64
     )
         requires step <= 36
-        terminates by 36 - step {
-        transition step < 36 {
+        terminates by 36 - step
+    {
+        match step < 36 {
             false -> {},
             true -> {
                 let pivot: u64 = step / 6;
@@ -692,7 +712,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 };
                 close_paths(small, step + 1)
             }
-        }
+        };
     }
 
     machine compare(
@@ -702,8 +722,9 @@ public machine test_components_match_reachability_on_mixed_graphs(
     )
         requires slot <= 12
         terminates by 12 - slot
-        crashes? Trap {
-        transition slot < 12 {
+        crashes? Trap
+    {
+        match slot < 12 {
             false -> {},
             true -> {
                 let caller: u64 = slot / 2;
@@ -715,7 +736,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 check(small.machines[caller].recursive_group == group(small, caller, 0));
                 compare(small, found, slot + 1)
             }
-        }
+        };
     }
 
     machine group(
@@ -724,7 +745,8 @@ public machine test_components_match_reachability_on_mixed_graphs(
         candidate: u64
     ) -> u64
         requires member < 6 && candidate <= 6
-        terminates by 6 - candidate {
+        terminates by 6 - candidate
+    {
         transition {
             candidate >= 6 || (small.reaches [member] & (1u64 <<% member)) == 0 -> 0,
             candidate == member || ((small.reaches [member] & (1u64 <<% candidate)) != 0 && (small.reaches [candidate] & (1u64 <<% member)) != 0) ->
@@ -738,7 +760,8 @@ public machine test_ranked_scc_valid_termination_twins(
     bufs: @mutable CallChainBufs
 )
     satisfies CallComponentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable body: |scalar|::ScalarBodyResult = |scalar|::ScalarBodyResult {
         cyclic: true,
         has_ranked_scc: true,

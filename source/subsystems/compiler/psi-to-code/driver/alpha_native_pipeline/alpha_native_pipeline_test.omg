@@ -76,7 +76,7 @@ public machine with_alpha_driver_bufs<const Test: AlphaTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait AlphaDriverTests {
@@ -139,7 +139,7 @@ machine check(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -217,7 +217,7 @@ public machine test_workspace_after_refusals(
 machine is_small_tier(
     tier: |driver|::AlphaDecodeIdentityTier
 ) -> bool8 {
-    match tier {
+    transition tier {
         |driver|::AlphaDecodeIdentityTier::Small -> true,
         |driver|::AlphaDecodeIdentityTier::Medium -> false,
         |driver|::AlphaDecodeIdentityTier::Large -> false
@@ -227,7 +227,7 @@ machine is_small_tier(
 machine is_medium_tier(
     tier: |driver|::AlphaDecodeIdentityTier
 ) -> bool8 {
-    match tier {
+    transition tier {
         |driver|::AlphaDecodeIdentityTier::Small -> false,
         |driver|::AlphaDecodeIdentityTier::Medium -> true,
         |driver|::AlphaDecodeIdentityTier::Large -> false
@@ -237,7 +237,7 @@ machine is_medium_tier(
 machine is_large_tier(
     tier: |driver|::AlphaDecodeIdentityTier
 ) -> bool8 {
-    match tier {
+    transition tier {
         |driver|::AlphaDecodeIdentityTier::Small -> false,
         |driver|::AlphaDecodeIdentityTier::Medium -> false,
         |driver|::AlphaDecodeIdentityTier::Large -> true
@@ -424,7 +424,7 @@ machine fill_alpha_symbols(
     requires cursor <= symbols.length
     terminates by symbols.length -| cursor
 {
-    transition cursor >= symbols.length {
+    match cursor >= symbols.length {
         true -> {},
         false -> {
             let symbol_id: u64 = cursor +| 1u64;
@@ -436,7 +436,7 @@ machine fill_alpha_symbols(
             };
             fill_alpha_symbols(symbols, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine fill_alpha_patches(
@@ -447,7 +447,7 @@ machine fill_alpha_patches(
     requires symbol_count >= 1u64 && cursor <= patches.length
     terminates by patches.length -| cursor
 {
-    transition cursor >= patches.length {
+    match cursor >= patches.length {
         true -> {},
         false -> {
             let target_index: u64 = ((cursor *| 23u64) +| (symbol_count -| 1u64)) % symbol_count;
@@ -460,7 +460,7 @@ machine fill_alpha_patches(
             };
             fill_alpha_patches(patches, symbol_count, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine read_le_u64(
@@ -533,5 +533,5 @@ public machine test_alpha_link_patch_beyond_4096_symbols_and_patches(
                 }
             };
         }
-    }
+    };
 }

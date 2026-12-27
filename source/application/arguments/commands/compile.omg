@@ -26,7 +26,8 @@ public machine parse_build(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
-    terminates? {
+    terminates?
+{
     mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
     blocks? build_arguments(args, output, names, inputs, @mutable options, !bare)
 }
@@ -39,7 +40,8 @@ machine finish_build(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     options.verbose = verbose;
     options.has_test_selectors = inputs.test_selection.count != 0;
     let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
@@ -52,7 +54,7 @@ machine finish_build(
             |compile|::finish_build_arguments(options)
         }
     };
-    transition selected {
+    let outcome: |request|::Invocation = match selected {
         |compile|::BuildDecision::Help -> |request|::Invocation::Help,
         |compile|::BuildDecision::Refused { reason } -> |request|::Invocation::BuildUsage { reason: reason },
         |compile|::BuildDecision::DiscoverRoot ->
@@ -61,14 +63,15 @@ machine finish_build(
                 false -> |request|::Invocation::InputUsage { run: false, issue: issue }
             },
         |compile|::BuildDecision::Build { request } -> {
-            transition {
+            match {
                 request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
                     |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
                 issue in |capture|::Issue::None -> |request|::Invocation::Build { request: request },
                 _ -> |request|::Invocation::InputUsage { run: false, issue: issue }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_list_profiles(
@@ -76,12 +79,13 @@ machine parse_list_profiles(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let value_index: u64 = args.index;
-    transition |cursor|::next_value(args, output) {
+    let outcome: |request|::Invocation = match |cursor|::next_value(args, output) {
         |argv|::ArgumentRead::End -> |request|::Invocation::ListProfilesUsage,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true ->
                     match |policies|::take_value_admissible(@output[..length]) {
@@ -96,7 +100,8 @@ machine parse_list_profiles(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine build_arguments(
@@ -109,22 +114,23 @@ machine build_arguments(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
-    terminates? {
-    transition |cursor|::next_argument(args, output, false) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> blocks? finish_build(args.verbose, output, inputs, options),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length && args.index > 0 {
+            match length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
-                    transition first_token && |tokens|::bytes_equal(@output[..length], "--list-profiles") {
+                    match first_token && |tokens|::bytes_equal(@output[..length], "--list-profiles") {
                         true -> parse_list_profiles(args, output),
                         false -> {
                             let step: BuildStep = build_option(@output[..length], args.index - 1, options);
-                            transition step {
+                            match step {
                                 BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
                                 BuildStep::Stop { command } -> command,
                                 BuildStep::TestSelector { kind } -> {
-                                    transition |cursor|::take_test_selector(args, output, kind, @mutable inputs.test_selection) {
+                                    match |cursor|::take_test_selector(args, output, kind, @mutable inputs.test_selection) {
                                         |filters|::Result::Accepted -> blocks? build_arguments(args, output, names, inputs, options, false),
                                         |filters|::Result::InvalidName ->
                                             |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingTestSelector },
@@ -152,7 +158,8 @@ machine build_arguments(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine finish_build_section(
@@ -163,11 +170,13 @@ machine finish_build_section(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
         |cursor|::SectionRead::Failed { command } -> command,
         |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(args.verbose, output, inputs, options)
-    }
+    };
+    outcome
 }
 
 machine take_build_value(
@@ -179,9 +188,10 @@ machine take_build_value(
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let value_index: u64 = args.index;
-    transition |cursor|::next_value(args, output) {
+    let outcome: BuildStep = match |cursor|::next_value(args, output) {
         |argv|::ArgumentRead::End -> BuildStep::Stop { command: missing_build_value(kind, false) },
         |argv|::ArgumentRead::Ok { length as count } ->
             match count <= output.length {
@@ -189,7 +199,8 @@ machine take_build_value(
                 true -> accept_build_value(kind, @output[..count], value_index, options, names, inputs, @mutable args.build_directories)
             },
         _ -> BuildStep::Stop { command: |request|::Invocation::ReadError }
-    }
+    };
+    outcome
 }
 
 data BuildValue [copy] {
@@ -213,7 +224,7 @@ machine missing_build_value(
     kind: BuildValue,
     invalid: bool8
 ) -> |request|::Invocation {
-    transition kind {
+    let outcome: |request|::Invocation = match kind {
         BuildValue::Input { optional } -> |request|::Invocation::InputUsage {
                 run: false,
                 issue: |capture|::Issue::Missing { optional: optional }
@@ -291,7 +302,8 @@ machine missing_build_value(
         BuildValue::AllowService -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue },
         BuildValue::Report -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingReport },
         BuildValue::Directory -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingDirectory }
-    }
+    };
+    outcome
 }
 
 machine accept_build_value(
@@ -303,7 +315,8 @@ machine accept_build_value(
     inputs: @mutable |capture|::Inventory,
     mounts: @mutable |directories|::Scope
 ) -> BuildStep
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let valid: bool8 = match kind {
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
@@ -313,14 +326,14 @@ machine accept_build_value(
         BuildValue::BuildDirectoryMapping { .. } -> |policies|::option_value_admissible(value),
         _ -> |policies|::take_value_admissible(value)
     };
-    transition {
+    let outcome: BuildStep = match {
         !valid -> BuildStep::Stop { command: missing_build_value(kind, true) },
         kind in BuildValue::Psi && !|tokens|::has_psi_extension(value) ->
             BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::PsiExtension }
             },
         kind in BuildValue::Trust -> {
-            transition |policies|::decode_trusted_artifact(value, @mutable options.input.identity) {
+            match |policies|::decode_trusted_artifact(value, @mutable options.input.identity) {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MalformedDigest }
                     },
@@ -332,7 +345,7 @@ machine accept_build_value(
         },
         kind in BuildValue::Quota || kind in BuildValue::InputLimit -> {
             let number: |policies|::OptionalU64 = |policies|::parse_u64_decimal(value);
-            transition number.found {
+            match number.found {
                 false ->
                     BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
@@ -359,7 +372,7 @@ machine accept_build_value(
         },
         kind in BuildValue::Validator -> {
             let bit: u8 = |compile|::validator_flag_bit(value);
-            transition bit == 0u8 {
+            match bit == 0u8 {
                 true ->
                     BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
@@ -374,7 +387,7 @@ machine accept_build_value(
         },
         kind in BuildValue::WorkBudget -> {
             let parsed: |policies|::OptionalU64 = |policies|::parse_positive_u64(value);
-            transition parsed.found {
+            match parsed.found {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidWorkBudget }
                     },
@@ -387,7 +400,7 @@ machine accept_build_value(
         },
         kind in BuildValue::DisableOptimization -> {
             let parsed: |rollback|::OptimizationRollbackBuildResult = |rollback|::rollback_add_exact_name(options.optimization_rollback, value);
-            transition parsed.status {
+            match parsed.status {
                 |rollback|::ROLLBACK_OK -> {
                     options.optimization_rollback = parsed.rollback;
                     BuildStep::Next
@@ -409,7 +422,7 @@ machine accept_build_value(
                 BuildValue::BuildDirectoryMapping { writable } -> |directories|::retain(mounts, value, writable),
                 _ -> false
             };
-            transition accepted {
+            match accepted {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
                             reason: |compile|::BuildRefusal::InvalidBuildDirectoryMapping
@@ -451,7 +464,8 @@ machine accept_build_value(
             };
             BuildStep::Next
         }
-    }
+    };
+    outcome
 }
 
 data BuildStep [copy] {
@@ -466,7 +480,7 @@ machine set_build_switch(
     flag: @mutable bool8,
     length: u64
 ) -> BuildStep {
-    transition $flag {
+    let outcome: BuildStep = match $flag {
         true -> BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage {
                     reason: |compile|::BuildRefusal::Duplicate { length: length }
@@ -476,7 +490,8 @@ machine set_build_switch(
             $flag = true;
             BuildStep::Next
         }
-    }
+    };
+    outcome
 }
 
 machine build_value(
@@ -484,7 +499,7 @@ machine build_value(
     duplicate: bool8,
     length: u64
 ) -> BuildStep {
-    match duplicate {
+    transition duplicate {
         true -> BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage {
                     reason: |compile|::BuildRefusal::Duplicate { length: length }
@@ -499,7 +514,7 @@ machine build_option(
     index: u64,
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep {
-    transition |compile|::apply_build_switch(token, options) {
+    let outcome: BuildStep = match |compile|::apply_build_switch(token, options) {
         |compile|::BuildSwitchMatch::Applied -> BuildStep::Next,
         |compile|::BuildSwitchMatch::Duplicate ->
             BuildStep::Stop {
@@ -508,7 +523,7 @@ machine build_option(
                 }
             },
         |compile|::BuildSwitchMatch::Unrecognized -> {
-            transition {
+            match {
                 |tokens|::bytes_equal(token, "--disable-optimization") -> BuildStep::Value { kind: BuildValue::DisableOptimization },
                 |tokens|::bytes_equal(token, "--validator") -> BuildStep::Value { kind: BuildValue::Validator },
                 !options.bare && |tokens|::bytes_equal(token, "--profile") -> build_value(BuildValue::Profile, options.profile_arg_index != 0, token.length),
@@ -553,5 +568,6 @@ machine build_option(
                 }
             }
         }
-    }
+    };
+    outcome
 }

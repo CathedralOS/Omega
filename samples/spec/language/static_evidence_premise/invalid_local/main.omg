@@ -62,10 +62,10 @@ machine main()
     crashes? Trap {
     let kept: bool8 = true;
     let direct: bool8 = project::<NoKept>(kept);
-    transition hold(direct) {
+    match hold(direct) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

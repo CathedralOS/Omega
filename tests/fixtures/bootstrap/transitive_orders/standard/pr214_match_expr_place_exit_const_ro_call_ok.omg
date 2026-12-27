@@ -2,18 +2,19 @@ data Out [copy] {
     place_count: u64;
 }
 machine err_code(x: u64) -> u8 {
-    match x == 0u64 { true -> 2u8, false -> 3u8 }
+    transition x == 0u64 { true -> 2u8, false -> 3u8 }
 }
 machine append_place(out: @mutable Out) -> u8
     requires out.place_count <= 64u64
     ensures out.place_count <= 64u64 {
-    match out.place_count < 64u64 {
+    let outcome: u8 = match out.place_count < 64u64 {
         true -> {
             out.place_count = out.place_count + 1u64;
             0u8
         },
         _ -> 1u8
-    }
+    };
+    outcome
 }
 machine step(out: @mutable Out, i: u64, n: u64, flag: bool8) -> u8
     requires out.place_count <= 64u64
@@ -21,23 +22,38 @@ machine step(out: @mutable Out, i: u64, n: u64, flag: bool8) -> u8
     ensures out.place_count <= 64u64
     terminates by n - i {
     transition i < n {
-        true -> {
-            match flag {
+        true -> step_advance(out, i, n, flag),
+        _ -> 0u8
+    }
+
+    machine step_advance(out: @mutable Out, i: u64, n: u64, flag: bool8) -> u8
+    requires out.place_count <= 64u64
+    requires i <= n
+    ensures out.place_count <= 64u64
+    terminates by n - i
+        requires i < n {
+            transition flag {
                 true -> err_code(i),
-                _ -> {
+                _ -> step_step_2(out, i, n, flag)
+            }
+
+            machine step_step_2(out: @mutable Out, i: u64, n: u64, flag: bool8) -> u8
+    requires out.place_count <= 64u64
+    requires i <= n
+    ensures out.place_count <= 64u64
+    terminates by n - i
+        requires i < n
+                requires !(flag) {
                     let st: u8 = append_place(out);
-                    match st != 0u8 {
+                    transition st != 0u8 {
                         true -> st,
                         _ -> step(out, i + 1u64, n, flag)
                     }
                 }
-            }
-        },
-        _ -> 0u8
-    }
+        }
 }
 public machine main() -> u8 {
     mutable o: Out = Out { place_count: 0u64 };
     let st: u8 = step(@mutable o, 0u64, 3u64, false);
-    match (st == 0u8) && (o.place_count == 3u64) { true -> 42u8, false -> 1u8 }
+    transition (st == 0u8) && (o.place_count == 3u64) { true -> 42u8, false -> 1u8 }
 }

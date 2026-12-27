@@ -193,7 +193,7 @@ public data DuplicateCheckResult [copy] {
 public machine binary_op_slot(
     operation: BinaryOp
 ) -> u64 {
-    match operation {
+    transition operation {
         BinaryOp::Add -> 0u64,
         BinaryOp::Sub -> 1u64,
         BinaryOp::Mul -> 2u64
@@ -207,7 +207,7 @@ public machine binary_op_eval_i64(
 ) -> CheckedI64Result {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
     let max_i64: i64 = 9223372036854775807i64;
-    match operation {
+    let outcome: CheckedI64Result = match operation {
         BinaryOp::Add ->
             match right >= 0i64 {
                 true ->
@@ -290,14 +290,15 @@ public machine binary_op_eval_i64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `IntegerOperation::arity`.
 public machine integer_operation_arity(
     kind: IntegerOpKind
 ) -> u64 {
-    match kind {
+    transition kind {
         IntegerOpKind::Unary -> 1u64,
         IntegerOpKind::TypedValue -> 1u64,
         IntegerOpKind::MathematicalValue -> 1u64,
@@ -318,7 +319,7 @@ public machine integer_operation_arity(
 public machine core_law_schema_spec(
     law_index: u32
 ) -> CoreLawSchemaSpec {
-    match law_index {
+    transition law_index {
         0u32 -> CoreLawSchemaSpec {
                 valid: true,
                 binder_count: 2u8,
@@ -530,7 +531,7 @@ public machine core_law_schema_spec(
 public machine round_trip_endpoints_64(
     ty: IntegerTypeSpec
 ) -> RoundTripEndpointsResult {
-    match ty.is_address || ty.is_parametric {
+    let outcome: RoundTripEndpointsResult = match ty.is_address || ty.is_parametric {
         true -> RoundTripEndpointsResult {
                 ok: false,
                 has_min: false,
@@ -633,7 +634,8 @@ public machine round_trip_endpoints_64(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_equality_for`: finds the first equality `subject == other` or `other == subject`.
@@ -649,8 +651,9 @@ public machine affine_equality_for(
         index: u64
     ) -> AffineEqualityMatch
         requires index <= defs.length
-        terminates by defs.length - index {
-        transition index < defs.length {
+        terminates by defs.length - index
+    {
+        let outcome: AffineEqualityMatch = match index < defs.length {
             true -> {
                 let entry: AffineEqualityEntry = defs[index];
                 match entry.left_term == subject {
@@ -678,7 +681,8 @@ public machine affine_equality_for(
                     evidence_handle: 0u32,
                     entry_index: 0u64
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -692,7 +696,7 @@ public machine affine_witness_root_expression(
     literal_axiom_count: u64,
     defs: @[AffineEqualityEntry]
 ) -> AffineWitnessRootResult {
-    match definition_axiom_count == 0u64 && literal_axiom_count == 0u64 {
+    let outcome: AffineWitnessRootResult = match definition_axiom_count == 0u64 && literal_axiom_count == 0u64 {
         true -> AffineWitnessRootResult {
                 ok: true,
                 expr_term: root,
@@ -725,7 +729,8 @@ public machine affine_witness_root_expression(
                         evidence_handle: 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -738,7 +743,7 @@ public machine payload_carrier_supported(
     is_address: bool8,
     is_parametric: bool8
 ) -> bool8 {
-    match carrier_kind {
+    transition carrier_kind {
         0u8 -> true,
         2u8 -> true,
         1u8 -> !is_address && !is_parametric,
@@ -768,15 +773,17 @@ public machine data_tables_find_declaration(
         entry_index: u64
     ) -> LookupIndexResult
         requires limit <= decls.length && entry_index <= limit
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        let outcome: LookupIndexResult = match entry_index < limit {
             true ->
                 match decls[entry_index].structural_type == structural_type {
                     true -> LookupIndexResult { found: true, index: entry_index },
                     false -> scan(decls, limit, structural_type, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -797,15 +804,17 @@ public machine data_tables_find_subject(
         entry_index: u64
     ) -> LookupIndexResult
         requires limit <= subjects.length && entry_index <= limit
-        terminates by limit - entry_index {
-        transition entry_index < limit {
+        terminates by limit - entry_index
+    {
+        let outcome: LookupIndexResult = match entry_index < limit {
             true ->
                 match subjects[entry_index].place_id == place_id {
                     true -> LookupIndexResult { found: true, index: entry_index },
                     false -> scan(subjects, limit, place_id, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -824,7 +833,7 @@ public machine data_tables_register_subject(
     next_decl_entry: u32
 ) -> RegisterDataSubjectResult {
     let existing_subj: LookupIndexResult = data_tables_find_subject(tables, place_id);
-    match existing_subj.found {
+    let outcome: RegisterDataSubjectResult = match existing_subj.found {
         true ->
             RegisterDataSubjectResult {
                 status: DATA_SUBJECT_ERR_DUPLICATE_PLACE,
@@ -952,7 +961,8 @@ public machine data_tables_register_subject(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine data_case_position(
@@ -967,15 +977,17 @@ public machine data_case_position(
         entry_index: u64
     ) -> LookupIndexResult
         requires entry_index <= case_ids.length
-        terminates by case_ids.length - entry_index {
-        transition entry_index < case_ids.length {
+        terminates by case_ids.length - entry_index
+    {
+        let outcome: LookupIndexResult = match entry_index < case_ids.length {
             true ->
                 match case_ids[entry_index] == target_case {
                     true -> LookupIndexResult { found: true, index: entry_index },
                     false -> scan(case_ids, target_case, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -985,7 +997,7 @@ public machine data_case_exhaustion_depth(
     disjunct_count: u64,
     disjunct_index: u64
 ) -> u64 {
-    match disjunct_count <= 1u64 {
+    let outcome: u64 = match disjunct_count <= 1u64 {
         true -> 0u64,
         false -> {
             let max_depth: u64 = disjunct_count - 1u64;
@@ -994,7 +1006,8 @@ public machine data_case_exhaustion_depth(
                 false -> max_depth
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Denotation::inject(count, index, proof)`:
@@ -1005,7 +1018,7 @@ public machine disjunction_injection_plan(
     count: u64,
     index: u64
 ) -> DisjunctionInjectionPlan {
-    match count == 0u64 || index >= count {
+    let outcome: DisjunctionInjectionPlan = match count == 0u64 || index >= count {
         true -> DisjunctionInjectionPlan { valid: false, emit_zero_tag: false, one_tag_count: 0u64 },
         false ->
             match count == 1u64 {
@@ -1016,7 +1029,8 @@ public machine disjunction_injection_plan(
                         one_tag_count: index
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validates that `tested_cases` is an exact permutation of `declared_cases`,
@@ -1027,7 +1041,7 @@ public machine data_validate_case_exhaustion(
     case_to_disjunct: @mutable [u64]
 ) -> u8 {
     let sentinel: u64 = 18446744073709551615u64;
-    match declared_cases.length == 0u64 {
+    let outcome: u8 = match declared_cases.length == 0u64 {
         true -> DATA_SUBJECT_ERR_EMPTY_CASES,
         false ->
             match case_to_disjunct.length < declared_cases.length {
@@ -1037,7 +1051,8 @@ public machine data_validate_case_exhaustion(
                     fill_map(declared_cases, tested_cases, case_to_disjunct, sentinel, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine init_map(
         buffer: @mutable [u64],
@@ -1046,14 +1061,15 @@ public machine data_validate_case_exhaustion(
         index: u64
     )
         requires byte_length <= buffer.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             true -> {
                 buffer[index] = sentinel;
                 init_map(buffer, byte_length, sentinel, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine verify_complete(
@@ -1063,15 +1079,17 @@ public machine data_validate_case_exhaustion(
         index: u64
     ) -> u8
         requires byte_length <= buffer.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u8 = match index < byte_length {
             true ->
                 match buffer[index] == sentinel {
                     true -> DATA_SUBJECT_ERR_OMITTED_CASE,
                     false -> verify_complete(buffer, byte_length, sentinel, index + 1u64)
                 },
             false -> DATA_SUBJECT_OK
-        }
+        };
+        outcome
     }
 
     machine fill_map(
@@ -1082,8 +1100,9 @@ public machine data_validate_case_exhaustion(
         disjunct_idx: u64
     ) -> u8
         requires declared_cases.length <= buffer.length && disjunct_idx <= tested_cases.length
-        terminates by tested_cases.length - disjunct_idx {
-        transition disjunct_idx < tested_cases.length {
+        terminates by tested_cases.length - disjunct_idx
+    {
+        let outcome: u8 = match disjunct_idx < tested_cases.length {
             true -> {
                 let position: LookupIndexResult = data_case_position(declared_cases, tested_cases[disjunct_idx]);
                 match position.found && position.index < declared_cases.length && position.index < buffer.length {
@@ -1099,7 +1118,8 @@ public machine data_validate_case_exhaustion(
                 }
             },
             false -> verify_complete(@buffer[..], declared_cases.length, sentinel, 0u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -1111,7 +1131,7 @@ public machine data_validate_payload_read(
     target_field: u32,
     expected_carrier: u32
 ) -> LookupIndexResult {
-    match field_ids.length == field_shapes.length && field_ids.length == field_carriers.length {
+    transition field_ids.length == field_shapes.length && field_ids.length == field_carriers.length {
         true -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, 0u64),
         false -> LookupIndexResult { found: false, index: 0u64 }
     }
@@ -1126,8 +1146,9 @@ public machine data_validate_payload_read(
     ) -> LookupIndexResult
         requires field_ids.length == field_shapes.length && field_ids.length == field_carriers.length
         requires entry_index <= field_ids.length
-        terminates by field_ids.length - entry_index {
-        transition entry_index < field_ids.length {
+        terminates by field_ids.length - entry_index
+    {
+        let outcome: LookupIndexResult = match entry_index < field_ids.length {
             true ->
                 match field_ids[entry_index] == target_field {
                     true ->
@@ -1138,7 +1159,8 @@ public machine data_validate_payload_read(
                     false -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1152,7 +1174,7 @@ public machine data_identity_match(
     right_type: u32,
     right_path_empty: bool8
 ) -> DataIdentityResult {
-    match !left_path_empty || !right_path_empty {
+    let outcome: DataIdentityResult = match !left_path_empty || !right_path_empty {
         true -> DataIdentityResult {
                 status: DATA_SUBJECT_ERR_NON_EMPTY_PATH,
                 applicable: false,
@@ -1208,7 +1230,8 @@ public machine data_identity_match(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1219,7 +1242,7 @@ public machine data_identity_match(
 public machine validate_theorem_subjects_unique(
     value_ids: @[u32]
 ) -> DuplicateCheckResult {
-    match value_ids.length <= 1u64 {
+    let outcome: DuplicateCheckResult = match value_ids.length <= 1u64 {
         true -> DuplicateCheckResult {
                 unique: true,
                 duplicate_value: 0u32,
@@ -1234,22 +1257,25 @@ public machine validate_theorem_subjects_unique(
                     },
                 false -> scan_outer(value_ids, 0u64)
             }
-    }
+    };
+    outcome
 
     machine is_strictly_increasing(
         ids: @[u32],
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             true ->
                 match ids[index - 1u64] < ids[index] {
                     true -> is_strictly_increasing(ids, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine scan_inner(
@@ -1258,15 +1284,17 @@ public machine validate_theorem_subjects_unique(
         inner_index: u64
     ) -> bool8
         requires inner_index <= ids.length
-        terminates by ids.length - inner_index {
-        transition inner_index < ids.length {
+        terminates by ids.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < ids.length {
             true ->
                 match ids[inner_index] == target {
                     true -> true,
                     false -> scan_inner(ids, target, inner_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine scan_outer(
@@ -1274,8 +1302,9 @@ public machine validate_theorem_subjects_unique(
         index: u64
     ) -> DuplicateCheckResult
         requires index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: DuplicateCheckResult = match index < ids.length {
             true ->
                 match scan_inner(ids, ids[index], index + 1u64) {
                     true -> DuplicateCheckResult {
@@ -1290,7 +1319,8 @@ public machine validate_theorem_subjects_unique(
                     duplicate_value: 0u32,
                     was_sorted_fast_path: false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1304,7 +1334,7 @@ public machine subject_carrier_bound_count(
     has_min: bool8,
     has_max: bool8
 ) -> u32 {
-    match carrier_kind == SCALAR_CARRIER_INTEGER {
+    let outcome: u32 = match carrier_kind == SCALAR_CARRIER_INTEGER {
         true -> {
             let lo: u32 = match has_min {
                 true -> 1u32,
@@ -1317,5 +1347,6 @@ public machine subject_carrier_bound_count(
             lo + hi
         },
         false -> 0u32
-    }
+    };
+    outcome
 }

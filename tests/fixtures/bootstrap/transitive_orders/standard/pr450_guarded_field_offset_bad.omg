@@ -7,7 +7,7 @@ data Layout [copy] {
 const WIDTH: u64 = 12u64;
 
 machine narrow(layout: Layout) -> u8 {
-    match layout.size < 20u64 || layout.size > 264u64
+    transition layout.size < 20u64 || layout.size > 264u64
         || layout.start > layout.size - 20u64
         || layout.end != layout.start + WIDTH {
         true -> 0u8,
@@ -16,8 +16,9 @@ machine narrow(layout: Layout) -> u8 {
 }
 
 public machine main() -> u8 {
-    match narrow(Layout { size: 263u64, start: 243u64, end: 255u64 }) == 255u8 {
+    let outcome: u8 = match narrow(Layout { size: 263u64, start: 243u64, end: 255u64 }) == 255u8 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

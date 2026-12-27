@@ -83,7 +83,7 @@ public data TypePairWork [copy] {
 public machine classify_expression_result_route(
     flags: ExprResultFlags
 ) -> u32 {
-    match {
+    transition {
         flags.expr_kind == EXPR_KIND_SAVED_SUBJECT && !flags.saved_has_pattern_head && flags.saved_is_fields_component -> ROUTE_UNWRAP_SAVED_SUBJECT,
         flags.expr_kind == EXPR_KIND_SAVED_SUBJECT -> ROUTE_NONE,
         flags.expr_kind == EXPR_KIND_BORROW -> ROUTE_WRAP_REFERENCE,
@@ -106,16 +106,16 @@ public machine classify_call_substitution_plan(
     explicit_bound_count: u64,
     call_argument_count: u64
 ) -> u32 {
-    transition total_type_param_count == 0u64 {
+    let outcome: u32 = match total_type_param_count == 0u64 {
         true -> SUBST_SKIP_NONE,
         false -> {
-            transition explicit_bound_count >= total_type_param_count {
+            match explicit_bound_count >= total_type_param_count {
                 true -> SUBST_APPLY_EXPLICIT_ONLY,
                 false -> {
-                    transition call_argument_count > 0u64 {
+                    match call_argument_count > 0u64 {
                         true -> SUBST_INFER_FROM_ARGS,
                         false -> {
-                            transition explicit_bound_count > 0u64 {
+                            match explicit_bound_count > 0u64 {
                                 true -> SUBST_APPLY_EXPLICIT_ONLY,
                                 false -> SUBST_SKIP_NONE
                             }
@@ -124,7 +124,8 @@ public machine classify_call_substitution_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_in_prefix(
@@ -135,16 +136,18 @@ machine u32_in_prefix(
 ) -> bool8
     requires cursor <= count
     requires count <= values.length
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor == count {
         true -> false,
         false -> {
-            transition values[cursor] == target {
+            match values[cursor] == target {
                 true -> true,
                 false -> u32_in_prefix(values, count, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ReqMatchAccum [copy] {
@@ -162,16 +165,17 @@ machine scan_trait_reqs_for_name(
     accumulator: ReqMatchAccum
 ) -> ReqMatchAccum
     requires cursor <= requirements.length
-    terminates by requirements.length - cursor {
-    transition cursor == requirements.length {
+    terminates by requirements.length - cursor
+{
+    let outcome: ReqMatchAccum = match cursor == requirements.length {
         true -> accumulator,
         false -> {
             let row: TraitRequirementRow = requirements[cursor];
             let matches: bool8 = (row.trait_symbol == trait_sym) && (row.name_hash == target_name_hash);
-            transition matches {
+            match matches {
                 false -> scan_trait_reqs_for_name(requirements, trait_sym, target_name_hash, cursor + 1u64, accumulator),
                 true -> {
-                    transition accumulator.has_match {
+                    match accumulator.has_match {
                         true -> ReqMatchAccum {
                                 ambiguous: true,
                                 has_match: true,
@@ -195,7 +199,8 @@ machine scan_trait_reqs_for_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EnqueueParentsResult [copy] {
@@ -214,20 +219,21 @@ machine enqueue_trait_parents(
     requires visited_count <= visited.length
     ensures result.count <= visited.length
     ensures result.count >= visited_count
-    terminates by edges.length - cursor {
-    transition cursor == edges.length {
+    terminates by edges.length - cursor
+{
+    let outcome: EnqueueParentsResult = match cursor == edges.length {
         true -> EnqueueParentsResult { count: visited_count, overflow: false },
         false -> {
             let edge: TraitReqParentEdge = edges[cursor];
             let matches: bool8 = (edge.trait_symbol == trait_sym) && (edge.parent_trait_symbol != RESULT_ABSENT);
-            transition matches {
+            match matches {
                 false -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
                 true -> {
                     let seen: bool8 = u32_in_prefix(@visited[..], visited_count, edge.parent_trait_symbol, 0u64);
-                    transition seen {
+                    match seen {
                         true -> enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count),
                         false -> {
-                            transition visited_count < visited.length {
+                            match visited_count < visited.length {
                                 true -> {
                                     visited[visited_count] = edge.parent_trait_symbol;
                                     enqueue_trait_parents(edges, trait_sym, cursor + 1u64, visited, visited_count + 1u64)
@@ -239,7 +245,8 @@ machine enqueue_trait_parents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_conformance_traits(
@@ -253,11 +260,12 @@ machine walk_conformance_traits(
 ) -> UniqueRequirementResult
     requires read_cursor <= visited_count
     requires visited_count <= visited.length
-    terminates by visited.length - read_cursor {
-    transition read_cursor == visited_count {
+    terminates by visited.length - read_cursor
+{
+    let outcome: UniqueRequirementResult = match read_cursor == visited_count {
         true -> {
             let ok: bool8 = accumulator.has_match && !accumulator.ambiguous && (accumulator.ret_type != RESULT_ABSENT);
-            transition ok {
+            match ok {
                 true -> UniqueRequirementResult {
                         found_unique: true,
                         requirement_symbol: accumulator.req_symbol,
@@ -273,7 +281,7 @@ machine walk_conformance_traits(
         false -> {
             let current_trait: u32 = visited[read_cursor];
             let next_acc: ReqMatchAccum = scan_trait_reqs_for_name(requirements, current_trait, target_name_hash, 0u64, accumulator);
-            transition next_acc.ambiguous {
+            match next_acc.ambiguous {
                 true -> UniqueRequirementResult {
                         found_unique: false,
                         requirement_symbol: RESULT_ABSENT,
@@ -281,7 +289,7 @@ machine walk_conformance_traits(
                     },
                 false -> {
                     let enq: EnqueueParentsResult = enqueue_trait_parents(edges, current_trait, 0u64, visited, visited_count);
-                    transition enq.overflow {
+                    match enq.overflow {
                         true -> UniqueRequirementResult {
                                 found_unique: false,
                                 requirement_symbol: RESULT_ABSENT,
@@ -292,7 +300,8 @@ machine walk_conformance_traits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `static_conformance_requirement_return`: walks trait requirement graph
@@ -304,7 +313,7 @@ public machine select_unique_conformance_requirement(
     target_name_hash: u64,
     visited_scratch: @mutable [u32]
 ) -> UniqueRequirementResult {
-    transition (root_trait == RESULT_ABSENT) || (visited_scratch.length == 0u64) {
+    let outcome: UniqueRequirementResult = match (root_trait == RESULT_ABSENT) || (visited_scratch.length == 0u64) {
         true -> UniqueRequirementResult {
                 found_unique: false,
                 requirement_symbol: RESULT_ABSENT,
@@ -327,7 +336,8 @@ public machine select_unique_conformance_requirement(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine find_param_index(
@@ -337,16 +347,18 @@ machine find_param_index(
 ) -> u64
     requires cursor <= param_symbols.length
     ensures result <= param_symbols.length
-    terminates by param_symbols.length - cursor {
-    transition cursor == param_symbols.length {
+    terminates by param_symbols.length - cursor
+{
+    let outcome: u64 = match cursor == param_symbols.length {
         true -> param_symbols.length,
         false -> {
-            transition param_symbols[cursor] == target {
+            match param_symbols[cursor] == target {
                 true -> cursor,
                 false -> find_param_index(param_symbols, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushGenericArgsResult [copy] {
@@ -368,28 +380,30 @@ machine push_generic_args(
     requires concrete_start <= child_args.length
     requires depth <= stack.length
     ensures result.depth <= stack.length
-    terminates by cursor {
-    transition depth == stack.length {
+    terminates by cursor
+{
+    let outcome: PushGenericArgsResult = match depth == stack.length {
         true -> PushGenericArgsResult { depth: depth, overflow: true },
         false -> {
             let f_rem: u64 = child_args.length - formal_start;
             let c_rem: u64 = child_args.length - concrete_start;
             let in_bounds: bool8 = (cursor < f_rem) && (cursor < c_rem);
-            transition in_bounds {
+            match in_bounds {
                 false -> PushGenericArgsResult { depth: depth, overflow: true },
                 true -> {
                     stack[depth] = TypePairWork {
                         formal: child_args[formal_start + cursor],
                         concrete: child_args[concrete_start + cursor]
                     };
-                    transition cursor == 0 {
+                    match cursor == 0 {
                         true -> PushGenericArgsResult { depth: depth + 1, overflow: false },
                         false -> push_generic_args(child_args, formal_start, concrete_start, cursor - 1, stack, depth + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_already_seen(
@@ -403,16 +417,18 @@ machine pair_already_seen(
     requires seen_len <= seen_formal.length
     requires seen_len <= seen_concrete.length
     requires index <= seen_len
-    terminates by seen_len - index {
-    transition index == seen_len {
+    terminates by seen_len - index
+{
+    let outcome: bool8 = match index == seen_len {
         true -> false,
         false -> {
-            transition seen_formal[index] == formal && seen_concrete[index] == concrete {
+            match seen_formal[index] == formal && seen_concrete[index] == concrete {
                 true -> true,
                 false -> pair_already_seen(seen_formal, seen_concrete, seen_len, formal, concrete, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_type_pair_inference(
@@ -426,11 +442,12 @@ machine step_type_pair_inference(
     concrete_node: InferTypeNode
 ) -> PushGenericArgsResult
     requires param_symbols.length == substitutions.length
-    requires top < stack.length {
+    requires top < stack.length
+{
     let same_unary_wrap: bool8 = (formal_node.kind == concrete_node.kind) && ((formal_node.kind == TNODE_REFERENCE) || (formal_node.kind == TNODE_SLICE)
         || (formal_node.kind == TNODE_FIXED_ARRAY));
     let same_generic: bool8 = (formal_node.kind == TNODE_GENERIC) && (concrete_node.kind == TNODE_GENERIC) && (formal_node.symbol == concrete_node.symbol);
-    match {
+    let outcome: PushGenericArgsResult = match {
         formal_node.kind == TNODE_NAMED -> {
             let slot: u64 = find_param_index(param_symbols, formal_node.symbol, 0u64);
             match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
@@ -470,7 +487,8 @@ machine step_type_pair_inference(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_type_arg_inference(
@@ -490,8 +508,9 @@ machine drain_type_arg_inference(
     requires seen_formal.length <= 1048576u64
     requires seen_len <= seen_formal.length
     requires depth <= stack.length
-    terminates by 1048577u64 * (seen_formal.length - seen_len) + depth {
-    transition depth == 0u64 {
+    terminates by 1048577u64 * (seen_formal.length - seen_len) + depth
+{
+    let outcome: bool8 = match depth == 0u64 {
         true -> true,
         false -> {
             let top: u64 = depth - 1u64;
@@ -499,13 +518,13 @@ machine drain_type_arg_inference(
             let f_idx: u64 = pair.formal as u64;
             let c_idx: u64 = pair.concrete as u64;
             let valid: bool8 = (f_idx < nodes.length) && (c_idx < nodes.length);
-            transition !valid {
+            match !valid {
                 true -> false,
                 false -> {
-                    transition pair_already_seen(seen_formal, seen_concrete, seen_len, pair.formal, pair.concrete, 0u64) {
+                    match pair_already_seen(seen_formal, seen_concrete, seen_len, pair.formal, pair.concrete, 0u64) {
                         true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, stack, seen_formal, seen_concrete, seen_len, top),
                         false -> {
-                            transition seen_len < seen_formal.length {
+                            match seen_len < seen_formal.length {
                                 false -> false,
                                 true -> {
                                     seen_formal[seen_len] = pair.formal;
@@ -521,7 +540,7 @@ machine drain_type_arg_inference(
                                         nodes[f_idx],
                                         nodes[c_idx]
                                     );
-                                    transition !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
+                                    match !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
                                         true ->
                                             drain_type_arg_inference(
                                                 nodes,
@@ -543,7 +562,8 @@ machine drain_type_arg_inference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const SEEN_PAIR_HASH_THRESHOLD: u64 = 16u64;
@@ -570,7 +590,8 @@ machine next_pow2_seen_buckets(
     shifts_left: u64
 ) -> u64
     requires current > 0u64
-    terminates by shifts_left {
+    terminates by shifts_left
+{
     transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
         true -> current,
         false -> next_pow2_seen_buckets(needed, current + current, shifts_left - 1u64)
@@ -586,18 +607,19 @@ machine probe_or_insert_seen_pair(
     probes_remaining: u64
 ) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by probes_remaining {
-    transition probes_remaining == 0u64 {
+    terminates by probes_remaining
+{
+    let outcome: bool8 = match probes_remaining == 0u64 {
         true -> true,
         false -> {
             let entry: SeenPairSlot = slots[slot_index];
-            transition entry.occupied == 0u8 {
+            match entry.occupied == 0u8 {
                 true -> {
                     slots[slot_index] = SeenPairSlot { formal: formal, concrete: concrete, occupied: 1u8 };
                     false
                 },
                 false -> {
-                    transition entry.formal == formal && entry.concrete == concrete {
+                    match entry.formal == formal && entry.concrete == concrete {
                         true -> true,
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 == slots.length {
@@ -610,7 +632,8 @@ machine probe_or_insert_seen_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_type_arg_inference_hashed(
@@ -633,8 +656,9 @@ machine drain_type_arg_inference_hashed(
     requires seen_len <= seen_formal.length
     requires depth <= stack.length
     requires slots.length > 0u64
-    terminates by 1048577u64 * (seen_formal.length - seen_len) + depth {
-    transition depth == 0u64 {
+    terminates by 1048577u64 * (seen_formal.length - seen_len) + depth
+{
+    let outcome: bool8 = match depth == 0u64 {
         true -> true,
         false -> {
             let top: u64 = depth - 1u64;
@@ -642,14 +666,14 @@ machine drain_type_arg_inference_hashed(
             let f_idx: u64 = pair.formal as u64;
             let c_idx: u64 = pair.concrete as u64;
             let valid: bool8 = (f_idx < nodes.length) && (c_idx < nodes.length);
-            transition !valid {
+            match !valid {
                 true -> false,
                 false -> {
                     let bucket: u64 = mix_type_pair(pair.formal, pair.concrete) & mask;
-                    transition bucket >= slots.length {
+                    match bucket >= slots.length {
                         true -> false,
                         false -> {
-                            transition probe_or_insert_seen_pair(slots, pair.formal, pair.concrete, bucket, slots.length) {
+                            match probe_or_insert_seen_pair(slots, pair.formal, pair.concrete, bucket, slots.length) {
                                 true ->
                                     drain_type_arg_inference_hashed(
                                         nodes,
@@ -665,7 +689,7 @@ machine drain_type_arg_inference_hashed(
                                         top
                                     ),
                                 false -> {
-                                    transition seen_len < seen_formal.length {
+                                    match seen_len < seen_formal.length {
                                         false -> false,
                                         true -> {
                                             seen_formal[seen_len] = pair.formal;
@@ -681,7 +705,7 @@ machine drain_type_arg_inference_hashed(
                                                 nodes[f_idx],
                                                 nodes[c_idx]
                                             );
-                                            transition !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
+                                            match !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
                                                 true ->
                                                     drain_type_arg_inference_hashed(
                                                         nodes,
@@ -707,7 +731,8 @@ machine drain_type_arg_inference_hashed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `infer_declared_type_arguments` with caller-supplied seen-set buffers
@@ -726,13 +751,14 @@ public machine infer_declared_type_arguments_with_scratch(
     seen_concrete: @mutable [u32]
 ) -> bool8
     requires param_symbols.length == substitutions.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let bad_caps: bool8 = (work_stack.length == 0u64) || (work_stack.length > 1048576u64) || (seen_formal.length != seen_concrete.length) || (seen_formal.length > 1048576u64);
-    transition bad_caps {
+    let outcome: bool8 = match bad_caps {
         true -> false,
         false -> {
             work_stack[0u64] = TypePairWork { formal: formal_root, concrete: concrete_root };
-            transition seen_formal.length <= SEEN_PAIR_HASH_THRESHOLD {
+            match seen_formal.length <= SEEN_PAIR_HASH_THRESHOLD {
                 true -> drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, seen_formal, seen_concrete, 0u64, 1u64),
                 false -> {
                     let bucket_count: u64 = next_pow2_seen_buckets(seen_formal.length + seen_formal.length, 64u64, 57u64);
@@ -777,7 +803,8 @@ public machine infer_declared_type_arguments_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `infer_declared_type_arguments`: first-write-wins binding of type
@@ -793,12 +820,13 @@ public machine infer_declared_type_arguments_iterative(
     work_stack: @mutable [TypePairWork]
 ) -> bool8
     requires param_symbols.length == substitutions.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let need: u64 = match nodes.length > 64u64 {
         true -> nodes.length,
         false -> 64u64
     };
-    transition need <= 64u64 {
+    let outcome: bool8 = match need <= 64u64 {
         true -> {
             mutable seen_formal: [u32; 64];
             mutable seen_concrete: [u32; 64];
@@ -843,7 +871,8 @@ public machine infer_declared_type_arguments_iterative(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const RC_SYM_OTHER: u32 = 0u32;
@@ -862,7 +891,7 @@ public machine classify_boundary_slot_symbol_probe(
     symbol_is_valid: bool8,
     symbol_kind: u32
 ) -> u32 {
-    transition !symbol_is_valid {
+    let outcome: u32 = match !symbol_is_valid {
         true -> SLOT_PROBE_NONE,
         false ->
             match symbol_kind == RC_SYM_TRAIT {
@@ -873,7 +902,8 @@ public machine classify_boundary_slot_symbol_probe(
                         false -> SLOT_PROBE_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `result_types::static_conformance_requirement_return` early exits:
@@ -891,12 +921,13 @@ public machine plan_static_conformance_requirement_lookup(
     trait_has_supertraits: bool8
 ) -> u32 {
     let eligible: bool8 = receiver_is_valid && receiver_kind == RC_SYM_CONFORMANCE_PARAM && owner_is_valid && owner_kind == RC_SYM_STATE;
-    transition !eligible {
+    let outcome: u32 = match !eligible {
         true -> CONF_REQ_SKIP,
         false ->
             match trait_has_supertraits {
                 true -> CONF_REQ_GRAPH_SCAN,
                 false -> CONF_REQ_LEAF_SCAN
             }
-    }
+    };
+    outcome
 }

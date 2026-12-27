@@ -10,15 +10,30 @@ machine fill(writer: @|pipes|::PipeWriter, remaining: u64) -> bool8
     reaches |authority|::ProgramLaunch {
     mutable bytes: [u8; 4096];
     transition remaining > 0 {
-        true -> match blocks? |pipes|::ConsoleProcessService::write_pipe_nonblocking(writer, @bytes[..]) {
-            |pipes|::PipeTransferOutcome::Ok { count } -> match count == 0 {
-                true -> true,
-                false -> blocks? fill(writer, remaining - 1)
-            },
-            _ -> false
-        },
+        true -> blocks? fill_advance(writer, remaining, bytes),
         false -> false
     }
+
+    machine fill_advance(writer: @|pipes|::PipeWriter, remaining: u64, initial_bytes: [u8; 4096]) -> bool8
+    terminates by remaining
+    blocks?
+    reaches |authority|::ProgramLaunch
+        requires remaining > 0 {
+        mutable bytes: [u8; 4096] = initial_bytes;
+     let selected_branch: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::write_pipe_nonblocking(writer, @bytes[..]);
+     transition selected_branch {
+            |pipes|::PipeTransferOutcome::Ok { count } -> blocks? fill_step_2(writer, remaining, count),
+            _ -> false
+        }
+
+     machine fill_step_2(writer: @|pipes|::PipeWriter, remaining: u64, count: u64) -> bool8
+    terminates by remaining
+    blocks?
+    reaches |authority|::ProgramLaunch
+        requires remaining > 0 { transition count == 0 {
+                true -> true,
+                false -> blocks? fill(writer, remaining - 1)
+            } } }
 }
 
 machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> bool8
@@ -63,10 +78,11 @@ machine exercise(reader: @|pipes|::PipeReader, writer: @|pipes|::PipeWriter) -> 
     machine queued(reader: @|pipes|::PipeReader) -> u64
         blocks?
         reaches none {
-        match blocks? |pipes|::PipeProbe::available(reader) {
+        let outcome: u64 = match blocks? |pipes|::PipeProbe::available(reader) {
             |pipes|::PipeTransferOutcome::Ok { count } -> count,
             _ -> 0
-        }
+        };
+        outcome
     }
 }
 

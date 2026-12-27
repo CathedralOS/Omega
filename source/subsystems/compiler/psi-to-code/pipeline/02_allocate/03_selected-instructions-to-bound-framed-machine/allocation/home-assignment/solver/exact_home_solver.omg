@@ -50,7 +50,8 @@ public data SolverProblemOutcome {
 public machine release_solver_problem(
     storage: SolverProblem
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let SolverProblem { views, domain_masks, interference, early, copies, .. } = move storage;
     |dyn|::release::<SolverEdge>(move copies);
     |dyn|::release::<SolverEdge>(move early);
@@ -66,10 +67,11 @@ public machine create_solver_problem(
     early_count: u64,
     copy_count: u64
 ) -> SolverProblemOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let stride: u64 = mask_words(view_count);
     let word_count: u64 = domain_count *% stride;
-    transition domain_count <= SEARCH_DOMAINS && (domain_count == 0u64 || word_count / domain_count == stride) {
+    let outcome: SolverProblemOutcome = match domain_count <= SEARCH_DOMAINS && (domain_count == 0u64 || word_count / domain_count == stride) {
         false -> SolverProblemOutcome::Failed,
         true ->
             match |dyn|::allocate_zeroed::<ViewSpec>(view_count) {
@@ -125,7 +127,8 @@ public machine create_solver_problem(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // A domain occupies ceil(view_count / 64) consecutive words. Physical
@@ -133,7 +136,7 @@ public machine create_solver_problem(
 machine mask_words(
     view_count: u64
 ) -> u64 {
-    match view_count == 0u64 {
+    transition view_count == 0u64 {
         true -> 0u64,
         false -> 1u64 +% ((view_count - 1u64) >> 6u64)
     }
@@ -146,10 +149,11 @@ machine domain_word(
 ) -> u64 {
     let stride: u64 = mask_words(problem.views.length);
     let position: u64 = (domain *% stride) +% word;
-    match domain < problem.domain_count && word < stride && position < problem.domain_masks.length {
+    let outcome: u64 = match domain < problem.domain_count && word < stride && position < problem.domain_masks.length {
         true -> |dyn|::as_slice::<u64>(@problem.domain_masks)[position],
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine contains_view(
@@ -166,8 +170,9 @@ machine shared_views(
     right: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true -> {
             let word: u64 = remaining - 1u64;
@@ -176,7 +181,8 @@ machine shared_views(
                 false -> shared_views(problem, left, right, word)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_size(
@@ -185,14 +191,16 @@ machine domain_size(
     remaining: u64,
     count: u64
 ) -> u64
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         false -> count,
         true -> {
             let word: u64 = remaining - 1u64;
             domain_size(problem, domain, word, count +% popcount_u64(domain_word(problem, domain, word)))
         }
-    }
+    };
+    outcome
 }
 
 public data ScoreResult [copy] {
@@ -247,7 +255,7 @@ machine include_domain(
     domain: u64
 ) -> DomainSet {
     let bit: u64 = bit_u64(domain & 63u64);
-    match domain < 64u64 {
+    transition domain < 64u64 {
         true -> DomainSet { low: mask.low | bit, high: mask.high },
         false -> DomainSet { low: mask.low, high: mask.high | bit }
     }
@@ -269,20 +277,21 @@ machine clear_domain_masks(
     index: u64
 )
     requires index <= masks.length
-    terminates by masks.length - index {
-    transition index < masks.length {
+    terminates by masks.length - index
+{
+    match index < masks.length {
         false -> {},
         true -> {
             masks[index] = DomainSet { low: 0u64, high: 0u64 };
             clear_domain_masks(masks, index + 1u64)
         }
-    }
+    };
 }
 
 machine bit_u64(
     bit_index: u64
 ) -> u64 {
-    match bit_index < 64u64 {
+    transition bit_index < 64u64 {
         true -> 1u64 <<% bit_index,
         false -> 0u64
     }
@@ -319,7 +328,7 @@ machine cost_less_or_equal(
     right_saved: u64,
     right_broken: u64
 ) -> bool8 {
-    match left_saved != right_saved {
+    transition left_saved != right_saved {
         true -> left_saved < right_saved,
         false -> left_broken <= right_broken
     }
@@ -331,8 +340,9 @@ machine validate_domain_views_loop(
     view_index: u64
 ) -> bool8
     requires view_index <= problem.views.length
-    terminates by problem.views.length - view_index {
-    transition view_index < problem.views.length {
+    terminates by problem.views.length - view_index
+{
+    let outcome: bool8 = match view_index < problem.views.length {
         false -> {
             let tail: u64 = problem.views.length & 63u64;
             tail == 0u64 || (domain_word(problem, domain, problem.views.length >> 6u64) >> tail) == 0u64
@@ -344,7 +354,8 @@ machine validate_domain_views_loop(
                 false -> validate_domain_views_loop(problem, domain, view_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_all_domains_loop(
@@ -352,15 +363,17 @@ machine validate_all_domains_loop(
     domain_index: u64
 ) -> bool8
     requires domain_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - domain_index
+{
+    let outcome: bool8 = match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> true,
         true ->
             match validate_domain_views_loop(problem, domain_index, 0u64) {
                 false -> false,
                 true -> validate_all_domains_loop(problem, domain_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_edges_loop(
@@ -370,8 +383,9 @@ machine validate_edges_loop(
     edge_index: u64
 ) -> bool8
     requires edge_len <= edges.length && edge_index <= edge_len
-    terminates by edge_len - edge_index {
-    match edge_index < edge_len {
+    terminates by edge_len - edge_index
+{
+    let outcome: bool8 = match edge_index < edge_len {
         false -> true,
         true -> {
             let edge: SolverEdge = edges[edge_index];
@@ -380,7 +394,8 @@ machine validate_edges_loop(
                 true -> validate_edges_loop(edges, edge_len, domain_count, edge_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors solver.rs::Problem::valid.
@@ -390,7 +405,7 @@ public machine problem_is_valid(
     let stride: u64 = mask_words(problem.views.length);
     let counts_ok: bool8 = problem.domain_count <= SEARCH_DOMAINS && (problem.domain_count == 0u64 || stride <= problem.domain_masks.length / problem.domain_count)
         && problem.interference_len <= problem.interference.length && problem.early_len <= problem.early.length && problem.copies_len <= problem.copies.length;
-    match counts_ok {
+    let outcome: bool8 = match counts_ok {
         false -> false,
         true ->
             validate_all_domains_loop(problem, 0u64) && validate_edges_loop(
@@ -404,7 +419,8 @@ public machine problem_is_valid(
                 problem.domain_count,
                 0u64
             )
-    }
+    };
+    outcome
 }
 
 machine score_check_domains_loop(
@@ -415,8 +431,9 @@ machine score_check_domains_loop(
     out_saved_mask: @mutable u64
 ) -> bool8
     requires domain_index <= homes.length
-    terminates by homes.length - domain_index {
-    match domain_index < homes.length {
+    terminates by homes.length - domain_index
+{
+    let outcome: bool8 = match domain_index < homes.length {
         false -> {
             $out_saved_mask = running_saved_mask;
             true
@@ -436,7 +453,8 @@ machine score_check_domains_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine score_check_interference_loop(
@@ -445,8 +463,9 @@ machine score_check_interference_loop(
     edge_index: u64
 ) -> bool8
     requires edge_index <= problem.interference.length
-    terminates by problem.interference.length - edge_index {
-    match edge_index < problem.interference_len && edge_index < problem.interference.length {
+    terminates by problem.interference.length - edge_index
+{
+    let outcome: bool8 = match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> true,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
@@ -466,7 +485,8 @@ machine score_check_interference_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine score_check_early_loop(
@@ -475,8 +495,9 @@ machine score_check_early_loop(
     edge_index: u64
 ) -> bool8
     requires edge_index <= problem.early.length
-    terminates by problem.early.length - edge_index {
-    match edge_index < problem.early_len && edge_index < problem.early.length {
+    terminates by problem.early.length - edge_index
+{
+    let outcome: bool8 = match edge_index < problem.early_len && edge_index < problem.early.length {
         false -> true,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.early)[edge_index];
@@ -496,7 +517,8 @@ machine score_check_early_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine score_count_broken_copies_loop(
@@ -506,8 +528,9 @@ machine score_count_broken_copies_loop(
     broken_count: u64
 ) -> u64
     requires edge_index <= problem.copies.length && broken_count <= edge_index
-    terminates by problem.copies.length - edge_index {
-    match edge_index < problem.copies_len && edge_index < problem.copies.length {
+    terminates by problem.copies.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> broken_count,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
@@ -521,7 +544,8 @@ machine score_count_broken_copies_loop(
             };
             score_count_broken_copies_loop(problem, homes, edge_index + 1u64, next_broken)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors solver.rs::Problem::score.
@@ -530,7 +554,7 @@ public machine score_homes(
     homes: @[u64]
 ) -> ScoreResult {
     let invalid: ScoreResult = ScoreResult { valid: false, saved_count: 0u64, broken_copies: 0u64 };
-    match homes.length == problem.domain_count && problem_is_valid(problem) {
+    let outcome: ScoreResult = match homes.length == problem.domain_count && problem_is_valid(problem) {
         false -> invalid,
         true -> {
             mutable saved_mask: u64 = 0u64;
@@ -547,7 +571,8 @@ public machine score_homes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_u64_slice_loop(
@@ -556,14 +581,16 @@ machine fill_u64_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= buffer.length
-    terminates by buffer.length - slot_index {
-    match slot_index < buffer.length {
+    terminates by buffer.length - slot_index
+{
+    let outcome: u64 = match slot_index < buffer.length {
         false -> slot_index,
         true -> {
             buffer[slot_index] = fill_value;
             fill_u64_slice_loop(buffer, fill_value, slot_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine build_mcs_adj_loop(
@@ -572,8 +599,9 @@ machine build_mcs_adj_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= problem.interference.length
-    terminates by problem.interference.length - edge_index {
-    match edge_index < problem.interference_len && edge_index < problem.interference.length {
+    terminates by problem.interference.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> edge_index,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
@@ -588,7 +616,8 @@ machine build_mcs_adj_loop(
             };
             build_mcs_adj_loop(problem, edge_index + 1u64, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine compute_mcs_degrees_loop(
@@ -597,14 +626,16 @@ machine compute_mcs_degrees_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires domain_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - domain_index {
-    match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - domain_index
+{
+    let outcome: u64 = match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
         false -> domain_index,
         true -> {
             workspace.degrees[domain_index] = popcount_u64(workspace.adj_masks[domain_index].low) +% popcount_u64(workspace.adj_masks[domain_index].high);
             compute_mcs_degrees_loop(domain_count, domain_index + 1u64, workspace)
         }
-    }
+    };
+    outcome
 }
 
 // Selects unranked domain maximizing `(selected_neighbors[d], d)`, matching BinaryHeap tie-break.
@@ -616,8 +647,9 @@ machine pick_mcs_domain_loop(
     best_weight: u64
 ) -> u64
     requires scan_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - scan_index
+{
+    let outcome: u64 = match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> best_domain,
         true ->
             match workspace.ranks[scan_index] != UNRANKED_DOMAIN {
@@ -631,7 +663,8 @@ machine pick_mcs_domain_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_latest_ranked_neighbor_loop(
@@ -644,8 +677,9 @@ machine find_latest_ranked_neighbor_loop(
     best_rank: u64
 ) -> u64
     requires scan_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - scan_index
+{
+    let outcome: u64 = match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> best_parent,
         true -> {
             let is_earlier: bool8 = has_domain(adj_mask, scan_index) && workspace.ranks[scan_index] != UNRANKED_DOMAIN;
@@ -662,7 +696,8 @@ machine find_latest_ranked_neighbor_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine update_mcs_neighbors_loop(
@@ -673,8 +708,9 @@ machine update_mcs_neighbors_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires scan_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - scan_index {
-    match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - scan_index
+{
+    let outcome: u64 = match scan_index < domain_count && scan_index < SEARCH_DOMAINS {
         false -> scan_index,
         true -> {
             match has_domain(adj_mask, scan_index) {
@@ -696,7 +732,8 @@ machine update_mcs_neighbors_loop(
             };
             update_mcs_neighbors_loop(domain_count, adj_mask, scan_index + 1u64, frontier, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_steps_loop(
@@ -709,8 +746,9 @@ machine mcs_steps_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires step_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - step_index {
-    match step_index < domain_count && step_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - step_index
+{
+    let outcome: u64 = match step_index < domain_count && step_index < SEARCH_DOMAINS {
         false -> step_index,
         true -> {
             let domain: u64 = pick_mcs_domain_loop(domain_count, workspace, 0u64, UNRANKED_DOMAIN, 0u64);
@@ -757,7 +795,8 @@ machine mcs_steps_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors solver.rs::width (Maximum Cardinality Search).
@@ -776,7 +815,7 @@ public machine mcs_treewidth_bounds(
     mutable frontier: u64 = 0u64;
     mutable upper_width: u64 = 0u64;
     _ = mcs_steps_loop(problem.domain_count, 0u64, @mutable chordal, @mutable lower_width, @mutable frontier, @mutable upper_width, workspace);
-    match chordal {
+    let outcome: WidthResult = match chordal {
         true -> WidthResult {
                 chordal: true,
                 lower_width: lower_width,
@@ -793,7 +832,8 @@ public machine mcs_treewidth_bounds(
                 upper_width: upper_width
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_empty_domain_loop(
@@ -801,15 +841,17 @@ machine any_empty_domain_loop(
     domain_index: u64
 ) -> bool8
     requires domain_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - domain_index
+{
+    let outcome: bool8 = match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> false,
         true ->
             match domain_size(problem, domain_index, mask_words(problem.views.length), 0u64) == 0u64 {
                 true -> true,
                 false -> any_empty_domain_loop(problem, domain_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine any_self_interference_loop(
@@ -817,8 +859,9 @@ machine any_self_interference_loop(
     edge_index: u64
 ) -> bool8
     requires edge_index <= problem.interference.length
-    terminates by problem.interference.length - edge_index {
-    match edge_index < problem.interference_len && edge_index < problem.interference.length {
+    terminates by problem.interference.length - edge_index
+{
+    let outcome: bool8 = match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> false,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
@@ -827,7 +870,8 @@ machine any_self_interference_loop(
                 false -> any_self_interference_loop(problem, edge_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_order_domains_loop(
@@ -836,14 +880,16 @@ machine init_order_domains_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires domain_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - domain_index {
-    match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - domain_index
+{
+    let outcome: u64 = match domain_index < domain_count && domain_index < SEARCH_DOMAINS {
         false -> domain_index,
         true -> {
             workspace.order_domains[domain_index] = domain_index;
             init_order_domains_loop(domain_count, domain_index + 1u64, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine order_domain_lt(
@@ -869,15 +915,17 @@ machine order_domains_sorted(
     index: u64
 ) -> bool8
     requires count <= SEARCH_DOMAINS && index >= 1u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match order_domain_lt(problem, workspace.order_domains[index], workspace.order_domains[index - 1u64]) {
                 true -> false,
                 false -> order_domains_sorted(problem, workspace, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_order_domains(
@@ -887,9 +935,10 @@ machine sift_down_order_domains(
     workspace: @mutable ExactSolverWorkspace
 )
     requires heap_count <= SEARCH_DOMAINS && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_count - tail_count;
@@ -903,7 +952,7 @@ machine sift_down_order_domains(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && order_domain_lt(
+            match heap_count - best_child < heap_count - root_index && order_domain_lt(
                     problem,
                     workspace.order_domains[root_index],
                     workspace.order_domains[best_child]
@@ -918,7 +967,7 @@ machine sift_down_order_domains(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_order_domains_heap(
@@ -928,15 +977,16 @@ machine build_order_domains_heap(
     workspace: @mutable ExactSolverWorkspace
 )
     requires heap_count <= SEARCH_DOMAINS && cursor <= heap_count
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    match cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
             sift_down_order_domains(problem, heap_count, next_root, workspace);
             build_order_domains_heap(problem, heap_count, next_root, workspace)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_order_domains_heap(
@@ -945,8 +995,9 @@ machine drain_order_domains_heap(
     workspace: @mutable ExactSolverWorkspace
 )
     requires remaining <= SEARCH_DOMAINS
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
             let top: u64 = workspace.order_domains[0u64];
@@ -956,7 +1007,7 @@ machine drain_order_domains_heap(
             drain_order_domains_heap(problem, last, workspace)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_order_domains_loop(
@@ -968,14 +1019,15 @@ machine sort_order_domains_loop(
         true -> problem.domain_count,
         false -> SEARCH_DOMAINS
     };
-    match count > 1u64 && !order_domains_sorted(problem, workspace, count, 1u64) {
+    let outcome: u64 = match count > 1u64 && !order_domains_sorted(problem, workspace, count, 1u64) {
         true -> {
             build_order_domains_heap(problem, count, count / 2u64, workspace);
             drain_order_domains_heap(problem, count, workspace);
             count
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine insert_candidate_view_loop(
@@ -988,8 +1040,9 @@ machine insert_candidate_view_loop(
     candidate_views: @mutable [u64]
 ) -> u64
     requires start_offset <= cursor_index && cursor_index < candidate_views.length
-    terminates by cursor_index - start_offset {
-    match cursor_index == start_offset {
+    terminates by cursor_index - start_offset
+{
+    let outcome: u64 = match cursor_index == start_offset {
         true -> {
             candidate_views[start_offset] = insert_view;
             start_offset
@@ -1011,7 +1064,8 @@ machine insert_candidate_view_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_domain_candidates_loop(
@@ -1026,8 +1080,9 @@ machine collect_domain_candidates_loop(
     candidate_views: @mutable [u64]
 ) -> u64
     requires view_index <= problem.views.length
-    terminates by problem.views.length - view_index {
-    match view_index < problem.views.length {
+    terminates by problem.views.length - view_index
+{
+    let outcome: u64 = match view_index < problem.views.length {
         false -> $write_cursor,
         true -> {
             match contains_view(problem, domain, view_index) {
@@ -1055,7 +1110,8 @@ machine collect_domain_candidates_loop(
             };
             collect_domain_candidates_loop(problem, domain, start_offset, view_index + 1u64, write_cursor, common_saved, has_first, workspace, candidate_views)
         }
-    }
+    };
+    outcome
 }
 
 machine build_ranked_candidates_loop(
@@ -1067,8 +1123,9 @@ machine build_ranked_candidates_loop(
     candidate_views: @mutable [u64]
 ) -> u64
     requires pos_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - pos_index {
-    match pos_index < problem.domain_count && pos_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - pos_index
+{
+    let outcome: u64 = match pos_index < problem.domain_count && pos_index < SEARCH_DOMAINS {
         false -> {
             workspace.candidate_offsets[pos_index] = $write_cursor;
             $write_cursor
@@ -1104,7 +1161,8 @@ machine build_ranked_candidates_loop(
             };
             build_ranked_candidates_loop(problem, pos_index + 1u64, write_cursor, forced_saved_mask, workspace, candidate_views)
         }
-    }
+    };
+    outcome
 }
 
 machine split_interference_loop(
@@ -1113,8 +1171,9 @@ machine split_interference_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= problem.interference.length
-    terminates by problem.interference.length - edge_index {
-    match edge_index < problem.interference_len && edge_index < problem.interference.length {
+    terminates by problem.interference.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.interference_len && edge_index < problem.interference.length {
         false -> edge_index,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.interference)[edge_index];
@@ -1137,7 +1196,8 @@ machine split_interference_loop(
             };
             split_interference_loop(problem, edge_index + 1u64, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine split_early_loop(
@@ -1146,8 +1206,9 @@ machine split_early_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= problem.early.length
-    terminates by problem.early.length - edge_index {
-    match edge_index < problem.early_len && edge_index < problem.early.length {
+    terminates by problem.early.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.early_len && edge_index < problem.early.length {
         false -> edge_index,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.early)[edge_index];
@@ -1167,7 +1228,8 @@ machine split_early_loop(
             };
             split_early_loop(problem, edge_index + 1u64, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_copies_for_later_loop(
@@ -1179,8 +1241,9 @@ machine collect_copies_for_later_loop(
     copy_peers: @mutable [u64]
 ) -> u64
     requires edge_index <= problem.copies.length
-    terminates by problem.copies.length - edge_index {
-    match edge_index < problem.copies_len && edge_index < problem.copies.length {
+    terminates by problem.copies.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> $write_cursor,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
@@ -1219,7 +1282,8 @@ machine collect_copies_for_later_loop(
             };
             collect_copies_for_later_loop(problem, target_later, edge_index + 1u64, write_cursor, workspace, copy_peers)
         }
-    }
+    };
+    outcome
 }
 
 machine count_unavoidable_copies_loop(
@@ -1228,8 +1292,9 @@ machine count_unavoidable_copies_loop(
     unavoidable: u64
 ) -> u64
     requires edge_index <= problem.copies.length && unavoidable <= edge_index
-    terminates by problem.copies.length - edge_index {
-    match edge_index < problem.copies_len && edge_index < problem.copies.length {
+    terminates by problem.copies.length - edge_index
+{
+    let outcome: u64 = match edge_index < problem.copies_len && edge_index < problem.copies.length {
         false -> unavoidable,
         true -> {
             let edge: SolverEdge = |dyn|::as_slice::<SolverEdge>(@problem.copies)[edge_index];
@@ -1243,7 +1308,8 @@ machine count_unavoidable_copies_loop(
             };
             count_unavoidable_copies_loop(problem, edge_index + 1u64, next_unavoidable)
         }
-    }
+    };
+    outcome
 }
 
 machine build_copy_csr_loop(
@@ -1254,8 +1320,9 @@ machine build_copy_csr_loop(
     copy_peers: @mutable [u64]
 ) -> u64
     requires domain_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - domain_index {
-    match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - domain_index
+{
+    let outcome: u64 = match domain_index < problem.domain_count && domain_index < SEARCH_DOMAINS {
         false -> {
             workspace.copy_offsets[domain_index] = $write_cursor;
             $write_cursor
@@ -1265,7 +1332,8 @@ machine build_copy_csr_loop(
             _ = collect_copies_for_later_loop(problem, domain_index, 0u64, write_cursor, workspace, copy_peers);
             build_copy_csr_loop(problem, domain_index + 1u64, write_cursor, workspace, copy_peers)
         }
-    }
+    };
+    outcome
 }
 
 machine candidate_conflicts_with_earlier_loop(
@@ -1278,8 +1346,9 @@ machine candidate_conflicts_with_earlier_loop(
     peer_index: u64
 ) -> bool8
     requires peer_index <= SEARCH_DOMAINS
-    terminates by SEARCH_DOMAINS - peer_index {
-    match peer_index < problem.domain_count && peer_index < SEARCH_DOMAINS {
+    terminates by SEARCH_DOMAINS - peer_index
+{
+    let outcome: bool8 = match peer_index < problem.domain_count && peer_index < SEARCH_DOMAINS {
         false -> false,
         true -> {
             let check_disjoint: bool8 = has_domain(disjoint_mask, peer_index);
@@ -1322,7 +1391,8 @@ machine candidate_conflicts_with_earlier_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_extra_broken_copies_loop(
@@ -1334,8 +1404,9 @@ machine count_extra_broken_copies_loop(
     extra_broken: u64
 ) -> u64
     requires copy_cursor <= copy_end && copy_end <= copy_peers.length && extra_broken <= copy_cursor
-    terminates by copy_end - copy_cursor {
-    match copy_cursor < copy_end {
+    terminates by copy_end - copy_cursor
+{
+    let outcome: u64 = match copy_cursor < copy_end {
         false -> extra_broken,
         true -> {
             let peer_dom: u64 = copy_peers[copy_cursor];
@@ -1349,7 +1420,8 @@ machine count_extra_broken_copies_loop(
             };
             count_extra_broken_copies_loop(workspace, copy_peers, candidate_view_id, copy_cursor + 1u64, copy_end, next_broken)
         }
-    }
+    };
+    outcome
 }
 
 // Iterative explicit-stack branch-and-bound search mirroring solver.rs::Search::visit.
@@ -1368,8 +1440,9 @@ machine branch_and_bound_loop(
     copy_peers: @[u64]
 ) -> u64
     requires depth <= problem.domain_count && problem.domain_count <= SEARCH_DOMAINS
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u64 = match remaining_steps == 0u64 {
         true -> {
             $budget_hit = true;
             $trials
@@ -1545,7 +1618,8 @@ machine branch_and_bound_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The search budget bounds the DFS stack, independently of the number
@@ -1555,10 +1629,11 @@ public machine solve_exact_homes(
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let unsupported: SolveResult = SolveResult { status: SOLVER_STATUS_UNSUPPORTED, has_optimum: false, .. };
     let needed: u64 = problem.domain_count *% problem.views.length;
-    transition problem.domain_count <= SEARCH_DOMAINS && problem_is_valid(problem) && (problem.domain_count == 0u64 || needed / problem.domain_count == problem.views.length) {
+    let outcome: SolveResult = match problem.domain_count <= SEARCH_DOMAINS && problem_is_valid(problem) && (problem.domain_count == 0u64 || needed / problem.domain_count == problem.views.length) {
         false -> unsupported,
         true ->
             match |dyn|::allocate_zeroed::<u64>(needed) {
@@ -1586,7 +1661,8 @@ public machine solve_exact_homes(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine solve_exact_homes_with_bufs(
@@ -1596,8 +1672,9 @@ machine solve_exact_homes_with_bufs(
     candidate_views: @mutable [u64],
     copy_peers: @mutable [u64]
 ) -> SolveResult
-    requires copy_peers.length == problem.copies_len && problem.domain_count <= SEARCH_DOMAINS {
-    match any_empty_domain_loop(problem, 0u64) || any_self_interference_loop(problem, 0u64) {
+    requires copy_peers.length == problem.copies_len && problem.domain_count <= SEARCH_DOMAINS
+{
+    let outcome: SolveResult = match any_empty_domain_loop(problem, 0u64) || any_self_interference_loop(problem, 0u64) {
         true -> SolveResult {
                 status: SOLVER_STATUS_INFEASIBLE,
                 has_optimum: false,
@@ -1681,7 +1758,8 @@ machine solve_exact_homes_with_bufs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1722,14 +1800,15 @@ machine cert_zero_u32_step(
     buffer: @mutable [u32]
 )
     requires limit <= buffer.length && cursor <= limit
-    terminates by limit - cursor {
-    transition cursor == limit {
+    terminates by limit - cursor
+{
+    match cursor == limit {
         true -> {},
         false -> {
             buffer[cursor] = 0u32;
             cert_zero_u32_step(cursor + 1u64, limit, buffer)
         }
-    }
+    };
 }
 
 machine cert_count_edges_step(
@@ -1744,8 +1823,9 @@ machine cert_count_edges_step(
     requires domain_count < 4294967295u64
     requires domain_count + 1u64 <= offsets.length
     requires edge_len <= edges.length && index <= edge_len
-    terminates by edge_len - index {
-    transition index == edge_len {
+    terminates by edge_len - index
+{
+    let outcome: CertPropResult = match index == edge_len {
         true -> CertPropResult {
                 ok: true,
                 has_self_interference: has_self_interf,
@@ -1783,7 +1863,8 @@ machine cert_count_edges_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cert_prefix_offsets_step(
@@ -1794,8 +1875,9 @@ machine cert_prefix_offsets_step(
 ) -> PropQueueStep
     requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
     requires slot <= domain_count
-    terminates by domain_count - slot {
-    transition slot == domain_count {
+    terminates by domain_count - slot
+{
+    let outcome: PropQueueStep = match slot == domain_count {
         true -> PropQueueStep { ok: true, qlen: running },
         false -> {
             let deg: u64 = offsets[slot + 1u64] as u64;
@@ -1807,7 +1889,8 @@ machine cert_prefix_offsets_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cert_scatter_edges_step(
@@ -1822,8 +1905,9 @@ machine cert_scatter_edges_step(
 ) -> bool8
     requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
     requires edge_len <= edges.length && index <= edge_len
-    terminates by edge_len - index {
-    transition index == edge_len {
+    terminates by edge_len - index
+{
+    let outcome: bool8 = match index == edge_len {
         true -> true,
         false -> {
             let edge: SolverEdge = edges[index];
@@ -1856,7 +1940,8 @@ machine cert_scatter_edges_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_propagation_csr(
@@ -1866,7 +1951,7 @@ public machine build_propagation_csr(
     prop_offsets: @mutable [u32],
     prop_edges: @mutable [PropEdge]
 ) -> CertPropResult {
-    match domain_count < 4294967295u64 && domain_count + 1u64 <= prop_offsets.length {
+    let outcome: CertPropResult = match domain_count < 4294967295u64 && domain_count + 1u64 <= prop_offsets.length {
         false -> CertPropResult { ok: false, has_self_interference: false, edge_count: 0u64 },
         true -> {
             cert_zero_u32_step(0u64, domain_count + 1u64, prop_offsets);
@@ -1927,7 +2012,8 @@ public machine build_propagation_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mask_is_singleton(
@@ -1942,15 +2028,17 @@ machine lowest_set_bit_step(
 ) -> u64
     requires bit <= 64u64
     ensures result <= 64u64
-    terminates by 64u64 - bit {
-    transition bit == 64u64 {
+    terminates by 64u64 - bit
+{
+    let outcome: u64 = match bit == 64u64 {
         true -> 64u64,
         false ->
             match (mask & bit_u64(bit)) != 0u64 {
                 true -> bit,
                 false -> lowest_set_bit_step(bit + 1u64, mask)
             }
-    }
+    };
+    outcome
 }
 
 machine filter_mask_by_constraint_step(
@@ -1963,8 +2051,9 @@ machine filter_mask_by_constraint_step(
     kept_mask: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx {
-    transition view_idx == view_count {
+    terminates by view_count - view_idx
+{
+    let outcome: u64 = match view_idx == view_count {
         true -> kept_mask,
         false -> {
             let vb: u64 = bit_u64(view_idx);
@@ -1988,7 +2077,8 @@ machine filter_mask_by_constraint_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cert_seed_singletons_step(
@@ -2003,8 +2093,9 @@ machine cert_seed_singletons_step(
     requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
     requires index <= domain_count && qlen <= index
     ensures result.qlen <= domain_count
-    terminates by domain_count - index {
-    transition index == domain_count {
+    terminates by domain_count - index
+{
+    let outcome: PropQueueStep = match index == domain_count {
         true -> PropQueueStep { ok: true, qlen: qlen },
         false -> {
             let mask: u64 = domain_masks[index];
@@ -2024,7 +2115,8 @@ machine cert_seed_singletons_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cert_propagate_neighbors_step(
@@ -2045,8 +2137,9 @@ machine cert_propagate_neighbors_step(
     requires edge_cursor <= edge_end && edge_end <= prop_edges.length
     requires qlen <= domain_count
     ensures result.qlen <= domain_count
-    terminates by edge_end - edge_cursor {
-    transition edge_cursor == edge_end {
+    terminates by edge_end - edge_cursor
+{
+    let outcome: PropQueueStep = match edge_cursor == edge_end {
         true -> PropQueueStep { ok: true, qlen: qlen },
         false -> {
             let pe: PropEdge = prop_edges[edge_cursor];
@@ -2100,7 +2193,8 @@ machine cert_propagate_neighbors_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cert_propagate_bfs_step(
@@ -2119,8 +2213,9 @@ machine cert_propagate_bfs_step(
     requires domain_count + 1u64 <= prop_offsets.length
     requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
     requires head <= qlen && qlen <= domain_count
-    terminates by domain_count - head {
-    transition head == qlen {
+    terminates by domain_count - head
+{
+    let outcome: bool8 = match head == qlen {
         true -> true,
         false -> {
             let source: u64 = queue[head] as u64;
@@ -2173,7 +2268,8 @@ machine cert_propagate_bfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine propagate_singleton_masks_csr(
@@ -2186,8 +2282,8 @@ public machine propagate_singleton_masks_csr(
     processed: @mutable [bool8],
     queue: @mutable [u32]
 ) -> bool8 {
-    match domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64 && domain_count + 1u64 <= prop_offsets.length && domain_count <= domain_masks.length
-            && domain_count <= processed.length && domain_count <= queue.length {
+    let outcome: bool8 = match domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64 && domain_count + 1u64 <= prop_offsets.length
+            && domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length {
         false -> false,
         true -> {
             let seeded: PropQueueStep = cert_seed_singletons_step(0u64, domain_count, domain_masks, processed, queue, 0u64);
@@ -2196,7 +2292,8 @@ public machine propagate_singleton_masks_csr(
                 true -> cert_propagate_bfs_step(0u64, seeded.qlen, domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_forced_saved_step(
@@ -2208,8 +2305,9 @@ machine domain_forced_saved_step(
     common: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx {
-    transition view_idx == view_count {
+    terminates by view_count - view_idx
+{
+    let outcome: u64 = match view_idx == view_count {
         true ->
             match has_any {
                 true -> common,
@@ -2226,7 +2324,8 @@ machine domain_forced_saved_step(
                     domain_forced_saved_step(view_idx + 1u64, view_count, views, mask, true, next_common)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine all_forced_saved_step(
@@ -2239,14 +2338,16 @@ machine all_forced_saved_step(
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64
     requires domain_count <= domain_masks.length && dom <= domain_count
-    terminates by domain_count - dom {
-    transition dom == domain_count {
+    terminates by domain_count - dom
+{
+    let outcome: u64 = match dom == domain_count {
         true -> forced_acc,
         false -> {
             let field_value: u64 = domain_forced_saved_step(0u64, view_count, views, domain_masks[dom], false, 0u64);
             all_forced_saved_step(dom + 1u64, domain_count, view_count, views, domain_masks, forced_acc | field_value)
         }
-    }
+    };
+    outcome
 }
 
 machine min_nonzero_view_price_step(
@@ -2258,8 +2359,9 @@ machine min_nonzero_view_price_step(
     best_price: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx {
-    transition view_idx == view_count {
+    terminates by view_count - view_idx
+{
+    let outcome: u64 = match view_idx == view_count {
         true -> best_price,
         false ->
             match (active_views & bit_u64(view_idx)) == 0u64 {
@@ -2273,7 +2375,8 @@ machine min_nonzero_view_price_step(
                     min_nonzero_view_price_step(view_idx + 1u64, view_count, views, active_views, forced_mask, next_best)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine union_domain_masks_step(
@@ -2283,7 +2386,8 @@ machine union_domain_masks_step(
     accumulator: u64
 ) -> u64
     requires domain_count <= domain_masks.length && dom <= domain_count
-    terminates by domain_count - dom {
+    terminates by domain_count - dom
+{
     transition dom == domain_count {
         true -> accumulator,
         false -> union_domain_masks_step(dom + 1u64, domain_count, domain_masks, accumulator | domain_masks[dom])
@@ -2298,8 +2402,9 @@ machine build_free_views_mask_step(
     accumulator: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx {
-    transition view_idx == view_count {
+    terminates by view_count - view_idx
+{
+    let outcome: u64 = match view_idx == view_count {
         true -> accumulator,
         false -> {
             let is_free: bool8 = (views[view_idx].saved_mask & (~forced_mask)) == 0u64;
@@ -2309,7 +2414,8 @@ machine build_free_views_mask_step(
             };
             build_free_views_mask_step(view_idx + 1u64, view_count, views, forced_mask, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine cert_reset_owners_step(
@@ -2318,14 +2424,15 @@ machine cert_reset_owners_step(
     owners: @mutable [u32]
 )
     requires limit <= owners.length && index <= limit
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             owners[index] = MATCH_UNOWNED_U32;
             cert_reset_owners_step(index + 1u64, limit, owners)
         }
-    }
+    };
 }
 
 machine cert_reset_seen_step(
@@ -2334,14 +2441,15 @@ machine cert_reset_seen_step(
     seen: @mutable [bool8]
 )
     requires limit <= seen.length && index <= limit
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             seen[index] = false;
             cert_reset_seen_step(index + 1u64, limit, seen)
         }
-    }
+    };
 }
 
 // Iterative augmenting-path matching for one clique member over <= 64 free views
@@ -2363,8 +2471,9 @@ machine augment_free_bfs_step(
     requires domain_count <= domain_masks.length && domain_count < 4294967295u64
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
     requires head <= qlen && qlen <= 65u64
-    terminates by 65u64 - head {
-    transition head == qlen {
+    terminates by 65u64 - head
+{
+    let outcome: bool8 = match head == qlen {
         true -> false,
         false -> {
             let member: u32 = bfs_member[head];
@@ -2410,7 +2519,8 @@ machine augment_free_bfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine rewind_augment_step(
         node: u64,
@@ -2423,8 +2533,9 @@ machine augment_free_bfs_step(
     )
         requires node < 65u64 && view < owners.length
         requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
-        terminates by steps {
-        transition steps == 0u64 {
+        terminates by steps
+    {
+        match steps == 0u64 {
             true -> {},
             false -> {
                 owners[view] = bfs_member[node];
@@ -2441,7 +2552,7 @@ machine augment_free_bfs_step(
                     }
                 }
             }
-        }
+        };
     }
 
     machine expand_free_views_step(
@@ -2461,8 +2572,9 @@ machine augment_free_bfs_step(
         requires node < 65u64 && 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
         requires view_idx <= view_count && qlen <= 65u64
         ensures result.qlen <= 65u64
-        terminates by view_count - view_idx {
-        transition view_idx == view_count {
+        terminates by view_count - view_idx
+    {
+        let outcome: PropQueueStep = match view_idx == view_count {
             true -> PropQueueStep { ok: false, qlen: qlen },
             false ->
                 match (avail & bit_u64(view_idx)) == 0u64 || seen[view_idx] {
@@ -2501,7 +2613,8 @@ machine augment_free_bfs_step(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2525,8 +2638,9 @@ machine count_clique_missing_step(
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
     requires cursor <= end && end <= clique_entries.length && end <= 4294967295u64
     requires missing <= cursor
-    terminates by end - cursor {
-    transition cursor == end {
+    terminates by end - cursor
+{
+    let outcome: PropQueueStep = match cursor == end {
         true -> PropQueueStep { ok: true, qlen: missing },
         false -> {
             let member: u32 = clique_entries[cursor];
@@ -2572,7 +2686,8 @@ machine count_clique_missing_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_cliques_bound_step(
@@ -2597,8 +2712,9 @@ machine scan_cliques_bound_step(
     requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
     requires domain_count <= domain_masks.length && domain_count < 4294967295u64
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
-    terminates by clique_count - clique_idx {
-    transition clique_idx == clique_count {
+    terminates by clique_count - clique_idx
+{
+    let selected_outcome: PropQueueStep = match clique_idx == clique_count {
         true -> PropQueueStep { ok: true, qlen: extra },
         false -> {
             let c_start: u64 = clique_offsets[clique_idx] as u64;
@@ -2675,7 +2791,8 @@ machine scan_cliques_bound_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine saved_bound_bipartite_csr(
@@ -2687,8 +2804,8 @@ public machine saved_bound_bipartite_csr(
     clique_offsets: @[u32],
     clique_entries: @[u32]
 ) -> SavedBoundResult {
-    match domain_count < 4294967295u64 && domain_count <= domain_masks.length && view_count <= views.length && view_count <= 64u64 && clique_count < 4294967295u64
-            && clique_count + 1u64 <= clique_offsets.length {
+    let selected_outcome: SavedBoundResult = match domain_count < 4294967295u64 && domain_count <= domain_masks.length && view_count <= views.length
+            && view_count <= 64u64 && clique_count < 4294967295u64 && clique_count + 1u64 <= clique_offsets.length {
         false -> SavedBoundResult { ok: false, saved_lower: 0u64, forced_mask: 0u64 },
         true -> {
             let forced_mask: u64 = all_forced_saved_step(0u64, domain_count, view_count, views, domain_masks, 0u64);
@@ -2736,7 +2853,8 @@ public machine saved_bound_bipartite_csr(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // =========================================================================
@@ -2778,14 +2896,15 @@ machine mcs_init_u32_loop(
     index: u64
 )
     requires limit <= buffer.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true -> {
             buffer[index] = value;
             mcs_init_u32_loop(buffer, limit, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine mcs_csr_count_degrees_loop(
@@ -2796,8 +2915,9 @@ machine mcs_csr_count_degrees_loop(
     edge_idx: u64
 ) -> bool8
     requires edge_count <= edges.length && domain_count <= degrees.length && edge_idx <= edge_count
-    terminates by edge_count - edge_idx {
-    transition edge_idx < edge_count {
+    terminates by edge_count - edge_idx
+{
+    let outcome: bool8 = match edge_idx < edge_count {
         false -> true,
         true -> {
             let edge: SolverEdgeU32 = edges[edge_idx];
@@ -2825,7 +2945,8 @@ machine mcs_csr_count_degrees_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_csr_prefix_offsets_loop(
@@ -2837,8 +2958,9 @@ machine mcs_csr_prefix_offsets_loop(
 ) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= degrees.length && domain_count < offsets.length
     requires vertex <= domain_count
-    terminates by domain_count - vertex {
-    transition vertex < domain_count {
+    terminates by domain_count - vertex
+{
+    let outcome: bool8 = match vertex < domain_count {
         false ->
             match running <= SOLVER_MAX_U32_DOMAINS {
                 false -> false,
@@ -2858,7 +2980,8 @@ machine mcs_csr_prefix_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_csr_fill_neighbors_loop(
@@ -2870,8 +2993,9 @@ machine mcs_csr_fill_neighbors_loop(
     edge_idx: u64
 ) -> bool8
     requires edge_count <= edges.length && domain_count <= cursor.length && edge_idx <= edge_count
-    terminates by edge_count - edge_idx {
-    transition edge_idx < edge_count {
+    terminates by edge_count - edge_idx
+{
+    let outcome: bool8 = match edge_idx < edge_count {
         false -> true,
         true -> {
             let edge: SolverEdgeU32 = edges[edge_idx];
@@ -2904,7 +3028,8 @@ machine mcs_csr_fill_neighbors_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_csr_row_contains_loop(
@@ -2914,15 +3039,17 @@ machine mcs_csr_row_contains_loop(
     target: u32
 ) -> bool8
     requires position <= end && end <= neighbors.length
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    let outcome: bool8 = match position < end {
         false -> false,
         true ->
             match neighbors[position] == target {
                 true -> true,
                 false -> mcs_csr_row_contains_loop(neighbors, position + 1u64, end, target)
             }
-    }
+    };
+    outcome
 }
 
 machine mcs_csr_dedup_row_loop(
@@ -2934,8 +3061,9 @@ machine mcs_csr_dedup_row_loop(
 ) -> u64
     requires new_start <= write_pos && write_pos <= read_pos && read_pos <= row_end && row_end <= neighbors.length
     ensures result >= new_start && result <= row_end
-    terminates by row_end - read_pos {
-    transition read_pos < row_end {
+    terminates by row_end - read_pos
+{
+    let outcome: u64 = match read_pos < row_end {
         false -> write_pos,
         true -> {
             let nb: u32 = neighbors[read_pos];
@@ -2947,7 +3075,8 @@ machine mcs_csr_dedup_row_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_csr_dedup_all_rows_loop(
@@ -2959,8 +3088,9 @@ machine mcs_csr_dedup_all_rows_loop(
 ) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && vertex <= domain_count
     requires write_pos <= neighbors.length
-    terminates by domain_count - vertex {
-    transition vertex < domain_count {
+    terminates by domain_count - vertex
+{
+    let outcome: bool8 = match vertex < domain_count {
         false ->
             match write_pos <= SOLVER_MAX_U32_DOMAINS {
                 false -> false,
@@ -2981,7 +3111,8 @@ machine mcs_csr_dedup_all_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_pick_next_domain_loop(
@@ -2993,8 +3124,9 @@ machine mcs_pick_next_domain_loop(
 ) -> McsPickU32
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= rank.length && domain_count <= selected_neighbors.length
     requires vertex <= domain_count
-    terminates by domain_count - vertex {
-    transition vertex < domain_count {
+    terminates by domain_count - vertex
+{
+    let outcome: McsPickU32 = match vertex < domain_count {
         false -> best,
         true -> {
             let next_best: McsPickU32 = match rank[vertex] == SOLVER_NONE_U32 {
@@ -3010,7 +3142,8 @@ machine mcs_pick_next_domain_loop(
             };
             mcs_pick_next_domain_loop(domain_count, rank, selected_neighbors, vertex + 1u64, next_best)
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_find_latest_earlier_loop(
@@ -3022,8 +3155,9 @@ machine mcs_find_latest_earlier_loop(
     best: EarlierParentU32
 ) -> EarlierParentU32
     requires domain_count <= rank.length && position <= end && end <= neighbors.length
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    let outcome: EarlierParentU32 = match position < end {
         false -> best,
         true -> {
             let other_u32: u32 = neighbors[position];
@@ -3040,7 +3174,8 @@ machine mcs_find_latest_earlier_loop(
             };
             mcs_find_latest_earlier_loop(domain_count, neighbors, position + 1u64, end, rank, next_best)
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_check_earlier_clique_loop(
@@ -3055,8 +3190,9 @@ machine mcs_check_earlier_clique_loop(
 ) -> bool8
     requires domain_count <= rank.length && position <= end && end <= neighbors.length
     requires parent_start <= parent_end && parent_end <= neighbors.length
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    let outcome: bool8 = match position < end {
         false -> true,
         true -> {
             let other_u32: u32 = neighbors[position];
@@ -3070,7 +3206,8 @@ machine mcs_check_earlier_clique_loop(
                 false -> mcs_check_earlier_clique_loop(domain_count, neighbors, position + 1u64, end, parent_u32, parent_start, parent_end, rank)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcs_update_neighbors_loop(
@@ -3085,8 +3222,9 @@ machine mcs_update_neighbors_loop(
 )
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && domain_count <= rank.length && domain_count <= selected_neighbors.length
     requires position <= end && end <= neighbors.length
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    match position < end {
         false -> {},
         true -> {
             let other: u64 = neighbors[position] as u64;
@@ -3113,7 +3251,7 @@ machine mcs_update_neighbors_loop(
             };
             mcs_update_neighbors_loop(domain_count, offsets, neighbors, position + 1u64, end, rank, selected_neighbors, frontier)
         }
-    }
+    };
 }
 
 machine mcs_csr_main_loop(
@@ -3130,8 +3268,9 @@ machine mcs_csr_main_loop(
 ) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length
     requires domain_count <= rank.length && domain_count <= selected_neighbors.length && step <= domain_count
-    terminates by domain_count - step {
-    transition step < domain_count {
+    terminates by domain_count - step
+{
+    let outcome: bool8 = match step < domain_count {
         false -> true,
         true -> {
             let pick: McsPickU32 = mcs_pick_next_domain_loop(
@@ -3223,7 +3362,8 @@ machine mcs_csr_main_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-u32 CSR MCS chordality and treewidth bounds (`solver.rs::width` 1:1).
@@ -3245,7 +3385,7 @@ public machine compute_width_mcs_csr_u32(
     };
     let dims_ok: bool8 = domain_count <= SOLVER_MAX_U32_DOMAINS && edge_count <= edges.length && domain_count < adj_offsets.length && domain_count <= adj_cursor.length
         && domain_count <= rank.length && domain_count <= selected_neighbors.length;
-    match dims_ok {
+    let outcome: WidthCsrResult = match dims_ok {
         false -> invalid,
         true -> {
             mcs_init_u32_loop(adj_cursor, domain_count, 0u32, 0u64);
@@ -3313,7 +3453,8 @@ public machine compute_width_mcs_csr_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -3349,8 +3490,9 @@ machine proj_dfs_push_neighbors_loop(
     stack_len: @mutable u64
 ) -> bool8
     requires position <= end && end <= link_neighbors.length
-    terminates by end - position {
-    match position >= end {
+    terminates by end - position
+{
+    let outcome: bool8 = match position >= end {
         true -> true,
         false -> {
             let nbr: u32 = link_neighbors[position];
@@ -3379,7 +3521,8 @@ machine proj_dfs_push_neighbors_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine proj_dfs_mark_component_loop(
@@ -3393,8 +3536,9 @@ machine proj_dfs_mark_component_loop(
     steps_left: u64
 ) -> bool8
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
-    terminates by steps_left {
-    match $stack_len == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match $stack_len == 0u64 {
         true -> true,
         false ->
             match steps_left == 0u64 {
@@ -3460,7 +3604,8 @@ machine proj_dfs_mark_component_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine proj_build_domains_loop(
@@ -3478,8 +3623,9 @@ machine proj_build_domains_loop(
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
     requires vreg_extent <= vreg_to_domain.length && vreg_extent <= expected_flag.length
     requires index <= legality.length
-    terminates by legality.length - index {
-    match index >= legality.length {
+    terminates by legality.length - index
+{
+    let outcome: bool8 = match index >= legality.length {
         true -> true,
         false -> {
             let row: ProjectVregLegality = legality[index];
@@ -3576,7 +3722,8 @@ machine proj_build_domains_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine proj_map_edges_loop(
@@ -3588,8 +3735,9 @@ machine proj_map_edges_loop(
     index: u64
 ) -> bool8
     requires index <= edges_in.length
-    terminates by edges_in.length - index {
-    match index >= edges_in.length {
+    terminates by edges_in.length - index
+{
+    let outcome: bool8 = match index >= edges_in.length {
         true -> true,
         false ->
             match index < edges_out.length {
@@ -3614,7 +3762,8 @@ machine proj_map_edges_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine proj_apply_homes_loop(
@@ -3627,8 +3776,9 @@ machine proj_apply_homes_loop(
     index: u64
 ) -> bool8
     requires index <= homes_in.length
-    terminates by homes_in.length - index {
-    match index >= homes_in.length {
+    terminates by homes_in.length - index
+{
+    let outcome: bool8 = match index >= homes_in.length {
         true -> true,
         false -> {
             let handle: ProjectHomeEntry = homes_in[index];
@@ -3656,7 +3806,8 @@ machine proj_apply_homes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine proj_check_all_expected_cleared_loop(
@@ -3665,15 +3816,17 @@ machine proj_check_all_expected_cleared_loop(
     index: u64
 ) -> bool8
     requires index <= vreg_extent && vreg_extent <= expected_flag.length
-    terminates by vreg_extent - index {
-    match index >= vreg_extent {
+    terminates by vreg_extent - index
+{
+    let outcome: bool8 = match index >= vreg_extent {
         true -> true,
         false ->
             match expected_flag[index] != 0u32 {
                 true -> false,
                 false -> proj_check_all_expected_cleared_loop(vreg_extent, expected_flag, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-u32 CSR equality-component projection (`research.rs::project` 1:1).
@@ -3701,7 +3854,7 @@ public machine project_equality_components_csr_u32(
     let invalid: ProjectCsrResult = ProjectCsrResult { domain_count: 0u64, valid: 0u64 };
     let dims_ok: bool8 = vreg_extent <= SOLVER_MAX_U32_DOMAINS && link_count <= equality_links.length && vreg_extent < link_offsets.length && vreg_extent <= link_cursor.length
         && vreg_extent <= vreg_to_domain.length;
-    match dims_ok {
+    let outcome: ProjectCsrResult = match dims_ok {
         false -> invalid,
         true -> {
             mcs_init_u32_loop(link_cursor, vreg_extent, 0u32, 0u64);
@@ -3792,5 +3945,6 @@ public machine project_equality_components_csr_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }

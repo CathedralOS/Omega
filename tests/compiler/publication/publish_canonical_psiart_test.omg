@@ -437,7 +437,7 @@ public machine test_type_u16(
     value: u32
 ) -> u16
     crashes? Trap {
-    match value <= 65535u32 {
+    transition value <= 65535u32 {
         true -> value as u16,
         false -> {
             crash Trap;
@@ -463,13 +463,18 @@ machine slices_equal(
         terminates by first.length - index {
         transition index < first.length {
             false -> true,
-            true -> {
+            true -> scan_advance(first, second, index)
+        }
+
+        machine scan_advance(first: @[u8], second: @[u8], index: u64) -> bool8
+        requires first.length == second.length && index <= first.length
+        terminates by first.length - index
+            requires index < first.length {
                 transition first[index] == second[index] {
                     true -> scan(first, second, index + 1u64),
                     false -> false
                 }
             }
-        }
     }
 }
 
@@ -1568,11 +1573,12 @@ machine local_admission(
     entry: u64,
     count: u64
 ) -> bool8 {
-    match |report|::admit_local_publication(bytes, expected, entry, count) {
+    let outcome: bool8 = match |report|::admit_local_publication(bytes, expected, entry, count) {
         |report|::LocalPublication::Refused -> false,
         |report|::LocalPublication::Admitted { module } ->
             |closed_module|::psi_identity_eq(@module.identity, expected) && |closed_module|::closed_is_portable(@module)
-    }
+    };
+    outcome
 }
 
 public machine test_publish_selected_build_receiver_before_main(
@@ -2339,12 +2345,18 @@ public machine test_publish_shared_arguments_through_the_last_declared_parameter
         terminates by remaining {
         transition remaining == 0 {
             true -> {},
-            false -> {
+            false -> seed_advance(program, ty, source, remaining)
+        }
+
+        machine seed_advance(program: @mutable |lowered_ir|::LoweredProgram, ty: u32, source: u32, remaining: u64)
+        crashes? Trap
+        requires remaining <= |canonical_publish|::CANONICAL_MAX_DECL_MIXED_PARAMS
+        terminates by remaining
+            requires remaining != 0 {
                 require_ok(|lowered_ir|::append_local(program, 200 +| (remaining as u32), ty, true, false) != 0);
                 require_ok(|lowered_ir|::append_arg(program, source));
                 seed(program, ty, source, remaining - 1)
             }
-        }
     }
 }
 
@@ -3940,8 +3952,21 @@ public machine test_publish_local_integer128(
         terminates by bytes.length - start {
         transition {
             start == bytes.length || rows.length > bytes.length - start -> false,
-            slices_equal(@bytes[start..start + rows.length], rows) -> true,
+            _ -> contains_otherwise(bytes, rows, start)
+        }
+
+        machine contains_otherwise(
+        bytes: @[u8],
+        rows: @[u8],
+        start: u64
+    ) -> bool8
+        requires start <= bytes.length
+        terminates by bytes.length - start  {
+            let condition_met: bool8 = slices_equal(@bytes[start..start + rows.length], rows);
+            transition {
+                condition_met -> true,
             _ -> contains (bytes, rows, start + 1)
+        }
         }
     }
 }
@@ -4848,7 +4873,7 @@ public machine test_exact_shift_obligations()
         );
         let result: |canonical_stage07|::CanonicalPsiPublishResult = published.result;
         let n: u64 = result.written;
-        transition tag == 0 {
+        match tag == 0 {
             true -> require_ok(!result.ok && n == 0 && result.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP),
             false -> {
                 require_ok(result.ok);
@@ -4863,7 +4888,7 @@ public machine test_exact_shift_obligations()
                 require_ok(op.id_c == 1);
                 require_ok(local_admission(@bufs.out_bytes[..n], @published.closed_module.identity, 1, 1));
             }
-        }
+        };
     }
 }
 
@@ -5614,7 +5639,14 @@ machine targets(
     crashes? Trap {
     transition left > 0 {
         false -> {},
-        true -> {
+        true -> targets_advance(input, left)
+    }
+
+    machine targets_advance(input: @mutable |canonical_publish|::CanonicalPublishInput, left: u64)
+    requires left <= (|selections|::TARGET_COUNT as u64)
+    terminates by left
+    crashes? Trap
+        requires left > 0 {
             mutable text: [u8; 32];
             let length: u64 = |selections|::product_target_write_source_case(((|selections|::TARGET_COUNT as u64) - left) as u8, @mutable text[..], 0).next_pos;
             match length > 0 && length <= text.length {
@@ -5625,7 +5657,6 @@ machine targets(
             };
             targets(input, left - 1)
         }
-    }
 }
 
 public machine test_provider_publication_pairs_the_applied_option_with_its_activation(
@@ -10923,7 +10954,7 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
                 entries[slot] = value;
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -11523,7 +11554,12 @@ public machine test_publish_large_scalar_call_argument_budget()
         terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
-            false -> {
+            false -> append_six_arg_calls_advance(program, block, arg_val, remaining)
+        }
+
+        machine append_six_arg_calls_advance(program: @mutable |lowered_ir|::LoweredProgram, block: u32, arg_val: u32, remaining: u64) -> bool8
+        terminates by remaining
+            requires remaining > 0u64 {
                 let first_arg: u32 = program.arg_count;
                 let ok_0: bool8 = |lowered_ir|::append_arg(program, arg_val);
                 let ok_1: bool8 = |lowered_ir|::append_arg(program, arg_val);
@@ -11537,7 +11573,6 @@ public machine test_publish_large_scalar_call_argument_budget()
                     true -> append_six_arg_calls(program, block, arg_val, remaining - 1u64)
                 }
             }
-        }
     }
 }
 
@@ -11692,14 +11727,18 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_struct_op_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_struct_op_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_struct_op_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -11726,14 +11765,15 @@ machine optional_elem_write(
     c_zero: u32
 ) -> u32
     reaches |vm|::OsPageMemory {
-    transition enable {
+    let outcome: u32 = match enable {
         true -> {
             let load_w: u32 = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_LOAD_LOCAL, slice_ref_ty, sub_local, 0u32, 0u64);
             let val_42: u32 = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_CONST_UINT, elem_ty, 0u32, 0u32, 42u64);
             |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_INDEX_WRITE, elem_ty, load_w, c_zero, val_42 as u64)
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 machine optional_verdict_range(
@@ -11913,14 +11953,18 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -12045,14 +12089,18 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -12193,7 +12241,12 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> false,
-            false -> {
+            false -> has_projected_view_advance(input, wanted_tag, op_index)
+        }
+
+        machine has_projected_view_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64) -> bool8
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let row: |canonical_publish|::PublishedStructOp = input.struct_ops[op_index];
                 let arg_idx: u64 = row.first_a as u64;
                 transition row.op_tag == wanted_tag && row.count_a == 1u32 && arg_idx < input.struct_arg_count && arg_idx < input.struct_args.length {
@@ -12201,7 +12254,6 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
                     false -> has_projected_view(input, wanted_tag, op_index + 1u64)
                 }
             }
-        }
     }
 }
 
@@ -12345,14 +12397,18 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -12644,14 +12700,18 @@ public machine test_direct_array_and_prefix_subslices()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -12814,14 +12874,18 @@ public machine test_copyable_record_slice_projected_field_read_and_write()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -12981,14 +13045,18 @@ public machine test_copyable_record_slice_whole_record_write()
         terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
-            false -> {
+            false -> count_struct_tag_advance(input, wanted_tag, op_index, acc)
+        }
+
+        machine count_struct_tag_advance(input: @|canonical_publish|::CanonicalPublishInput, wanted_tag: u8, op_index: u64, acc: u64) -> u64
+        requires op_index <= input.struct_ops.length
+        terminates by input.struct_ops.length - op_index {
                 let next_acc: u64 = match input.struct_ops[op_index].op_tag == wanted_tag {
                     true -> acc +| 1u64,
                     false -> acc
                 };
                 count_struct_tag(input, wanted_tag, op_index + 1u64, next_acc)
             }
-        }
     }
 }
 
@@ -13743,7 +13811,7 @@ machine fixture_entry(
     preferred: bool8
 )
     crashes? Trap {
-    transition symbol > 0 && (symbol as u64) <= |lowered|::MAX_SYMBOLS {
+    match symbol > 0 && (symbol as u64) <= |lowered|::MAX_SYMBOLS {
         true -> {
             require_ok(|lowered|::set_declaration(
                 @mutable program.types,
@@ -13754,7 +13822,7 @@ machine fixture_entry(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_entry_identity_is_frozen_before_publication()

@@ -17,7 +17,7 @@ machine insert_into(
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
     let idx: u64 = id as u64;
-    match idx < stamps.length {
+    let outcome: bool8 = match idx < stamps.length {
         true -> {
             stamps[idx] = id;
             match idx >= state.dense_len {
@@ -26,7 +26,8 @@ machine insert_into(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine maybe_insert_into(
@@ -43,21 +44,21 @@ machine maybe_insert_into(
             _ = insert_into(state, stamps, overflow, id);
         },
         false -> {}
-    }
+    };
 }
 
 machine mark_acc(acc: @mutable Acc) {
     match acc.undeclared < 1000u64 {
         true -> { acc.undeclared = acc.undeclared + 1u64; },
         false -> {}
-    }
+    };
 }
 
 machine note_acc(acc: @mutable Acc) {
     match acc.deferred < 1000u64 {
         true -> { acc.deferred = acc.deferred + 1u64; },
         false -> {}
-    }
+    };
 }
 machine clobber_state(state: @mutable StampState) {
     state.dense_len = 100u64;
@@ -77,7 +78,15 @@ machine bad_slice(
     terminates by rem {
     transition rem > 0u64 {
         false -> {},
-        true -> {
+        true -> bad_slice_advance(flag, def_state, def_stamps, def_overflow, id, rem)
+    }
+
+    machine bad_slice_advance(flag: bool8, def_state: @mutable StampState, def_stamps: @mutable [u32], def_overflow: @mutable [u32], id: u32, rem: u64)
+    requires def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length &&
+        def_stamps.length < 100u64
+    ensures def_state.dense_len <= def_stamps.length && def_state.overflow_occupied <= def_overflow.length
+    terminates by rem
+        requires rem > 0u64 {
             maybe_insert_into(flag, def_state, def_stamps, def_overflow, id);
             match flag {
                 true -> { clobber_state(def_state); },
@@ -85,7 +94,6 @@ machine bad_slice(
             };
             bad_slice(flag, def_state, def_stamps, def_overflow, id, rem - 1u64)
         }
-    }
 }
 
 public machine main() -> u8 { 42u8 }

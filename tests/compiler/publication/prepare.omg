@@ -70,12 +70,13 @@ public machine make_resolved(
 ) -> |symbols|::ResolvedSyntaxSideTable
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |symbols|::resolved_syntax_side_table_create() {
+    let outcome: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_resolved(
@@ -89,7 +90,7 @@ public machine make_typed(
 ) -> |types|::TypedSyntaxSideTable
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |types|::typed_syntax_side_table_create() {
+    let outcome: |types|::TypedSyntaxSideTable = match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -100,7 +101,8 @@ public machine make_typed(
             _ = |dyn|::ensure_len_zeroed_in_place::<|types|::BuildSelection>(@mutable typed.selections, 64u64);
             move typed
         }
-    }
+    };
+    outcome
 }
 
 public machine release_typed(
@@ -121,19 +123,20 @@ public machine set_type_arg(
             args[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |ir|::lowered_program_create() {
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_program(
@@ -147,12 +150,13 @@ public machine make_verdict(
 ) -> |checks|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |checks|::verdict_create() {
+    let outcome: |checks|::CheckedProgramVerdict = match |checks|::verdict_create() {
         |checks|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |checks|::VerdictCreateOutcome::Ok { verdict as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_verdict(
@@ -166,12 +170,13 @@ public machine make_lowered_types(
 ) -> |lowered|::LoweredTypes
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |lowered|::lowered_types_create() {
+    let outcome: |lowered|::LoweredTypes = match |lowered|::lowered_types_create() {
         |lowered|::LoweredTypesCreateOutcome::Failed -> {
             crash Trap;
         },
         |lowered|::LoweredTypesCreateOutcome::Ok { types as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_lowered_types(
@@ -190,12 +195,13 @@ public machine make_arenas(
 ) -> |arenas_mod|::Stage07TranslationArenas
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |arenas_mod|::create(inst_cap, local_cap, type_cap, machine_cap, block_cap, 64u64) {
+    let outcome: |arenas_mod|::Stage07TranslationArenas = match |arenas_mod|::create(inst_cap, local_cap, type_cap, machine_cap, block_cap, 64u64) {
         |arenas_mod|::TranslationArenasCreateOutcome::Failed -> {
             crash Trap;
         },
         |arenas_mod|::TranslationArenasCreateOutcome::Ok { arenas as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_arenas(
@@ -209,12 +215,13 @@ public machine make_companion_names(
 ) -> |requests|::CompanionNamePools
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |requests|::companion_name_pools_create() {
+    let outcome: |requests|::CompanionNamePools = match |requests|::companion_name_pools_create() {
         |requests|::CompanionNamePoolsOutcome::Failed -> {
             crash Trap;
         },
         |requests|::CompanionNamePoolsOutcome::Ok { pools as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_companion_names(
@@ -229,12 +236,13 @@ public machine make_type_map(
 ) -> |storage|::TypeMap
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |storage|::create_type_map(capacity) {
+    let outcome: |storage|::TypeMap = match |storage|::create_type_map(capacity) {
         |storage|::TypeMapCreateOutcome::Failed -> {
             crash Trap;
         },
         |storage|::TypeMapCreateOutcome::Ok { map as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_type_map(
@@ -249,12 +257,13 @@ public machine make_parameter_flow(
 ) -> |cleanup|::ParameterFlow
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |cleanup|::create(block_capacity) {
+    let outcome: |cleanup|::ParameterFlow = match |cleanup|::create(block_capacity) {
         |cleanup|::ParameterFlowCreateOutcome::Failed -> {
             crash Trap;
         },
         |cleanup|::ParameterFlowCreateOutcome::Ok { flow as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_parameter_flow(
@@ -284,12 +293,13 @@ public machine make_layout(
 ) -> |edges|::Layout
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |edges|::create(block_capacity) {
+    let outcome: |edges|::Layout = match |edges|::create(block_capacity) {
         |edges|::LayoutCreateOutcome::Failed -> {
             crash Trap;
         },
         |edges|::LayoutCreateOutcome::Ok { layout as owned } -> move owned
-    }
+    };
+    outcome
 }
 
 public machine release_layout(
@@ -306,12 +316,12 @@ public machine freeze(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |lowering|::freeze(resolved, typed, output, resolved.symbol_count as u64) {
+    match |lowering|::freeze(resolved, typed, output, resolved.symbol_count as u64) {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine initialize(
@@ -341,10 +351,10 @@ public machine entry_names(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |lowering|::freeze_names(@resolved.names, @mutable output.publication.names) {
+    match |lowering|::freeze_names(@resolved.names, @mutable output.publication.names) {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

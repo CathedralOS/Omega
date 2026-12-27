@@ -11,7 +11,7 @@ machine require_lt(a: u64, b: u64) -> u64
 }
 
 machine bad_strict(span: Span, byte_count: u64) -> u64 {
-    match span.start <= span.end && byte_count <= span.end - span.start {
+    transition span.start <= span.end && byte_count <= span.end - span.start {
         true -> require_lt(byte_count, span.end),
         _ -> 0u64
     }

@@ -8,15 +8,17 @@ public trait PhysicalEntryTests {
 }
 
 public machine run_physical_entry_test<const Test: PhysicalEntryTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_partitions_and_rel32_fixups()
     satisfies PhysicalEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Existing BSS = 5 bytes, alignment = 16:
     // saved_state_offset = align(5, 16) = 16
     // stack_offset = align(16 + 24, 16) = align(40, 16) = 48
@@ -96,7 +99,8 @@ public machine test_partitions_and_rel32_fixups()
 
 public machine test_installed_cpu_scope_coverage()
     satisfies PhysicalEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scopes: [|pe|::ScopePair; 2] = [
         |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
         |pe|::ScopePair { machine_id: 3u64, operation_id: 2u64 }

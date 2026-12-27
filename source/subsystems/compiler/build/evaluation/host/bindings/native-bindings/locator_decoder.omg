@@ -97,12 +97,13 @@ machine span_in_bounds(
     pool_len: u64,
     sp: LocatorSpan
 ) -> bool8 {
-    match sp.offset <= pool_len {
+    let outcome: bool8 = match sp.offset <= pool_len {
         true -> {
             sp.len <= pool_len - sp.offset
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine contains_nul_loop(
@@ -110,15 +111,17 @@ machine contains_nul_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    match byte_index < bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < bytes.length {
         true ->
             match bytes[byte_index] == 0u8 {
                 true -> true,
                 false -> contains_nul_loop(bytes, byte_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine span_contains_nul(
@@ -127,14 +130,15 @@ machine span_contains_nul(
 ) -> bool8 {
     let byte_offset: u64 = sp.offset;
     let byte_length: u64 = sp.len;
-    match byte_offset <= pool.length {
+    let outcome: bool8 = match byte_offset <= pool.length {
         true ->
             match byte_length <= pool.length - byte_offset {
                 true -> contains_nul_loop(@pool[byte_offset..byte_offset + byte_length], 0u64),
                 false -> true
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine span_valid_utf8(
@@ -143,14 +147,15 @@ machine span_valid_utf8(
 ) -> bool8 {
     let byte_offset: u64 = sp.offset;
     let byte_length: u64 = sp.len;
-    match byte_offset <= pool.length {
+    let outcome: bool8 = match byte_offset <= pool.length {
         true ->
             match byte_length <= pool.length - byte_offset {
                 true -> |lim|::is_valid_utf8(pool, byte_offset, byte_offset + byte_length),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine decode_native_locator(
@@ -164,7 +169,7 @@ public machine decode_native_locator(
     part1: LocatorSpan,
     part2: LocatorSpan
 ) -> DecodedImportLocator {
-    match binding_kind == BINDING_SYSCALL {
+    let outcome: DecodedImportLocator = match binding_kind == BINDING_SYSCALL {
         true ->
             match widths.w0 != 0u64 || widths.w1 != 0u64 || widths.w2 != 0u64 {
                 true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
@@ -193,7 +198,8 @@ public machine decode_native_locator(
                 true -> decode_dll_import(import_kind, widths, number_negative, number_value, pool, part0, part1, part2),
                 false -> import_err(LOC_ERR_UNKNOWN_CASE)
             }
-    }
+    };
+    outcome
 }
 
 machine decode_dll_import(
@@ -206,7 +212,7 @@ machine decode_dll_import(
     part1: LocatorSpan,
     part2: LocatorSpan
 ) -> DecodedImportLocator {
-    match import_kind == IMPORT_PE_BY_NAME {
+    let outcome: DecodedImportLocator = match import_kind == IMPORT_PE_BY_NAME {
         true ->
             match widths.w2 != 0u64 {
                 true -> import_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
@@ -339,7 +345,8 @@ machine decode_dll_import(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_section(
@@ -347,7 +354,7 @@ machine check_section(
     section: LocatorSpan,
     expected_width: u64
 ) -> u8 {
-    match section.len != expected_width {
+    let outcome: u8 = match section.len != expected_width {
         true -> LOC_ERR_WIDTH_MISMATCH,
         false ->
             match span_in_bounds(pool.length, section) {
@@ -358,7 +365,8 @@ machine check_section(
                     },
                 false -> LOC_ERR_OUT_OF_BOUNDS
             }
-    }
+    };
+    outcome
 }
 
 machine check_required_symbol(
@@ -366,7 +374,7 @@ machine check_required_symbol(
     symbol: LocatorSpan,
     expected_width: u64
 ) -> u8 {
-    match symbol.len != expected_width {
+    let outcome: u8 = match symbol.len != expected_width {
         true -> LOC_ERR_WIDTH_MISMATCH,
         false ->
             match symbol.len == 0u64 {
@@ -381,7 +389,8 @@ machine check_required_symbol(
                         false -> LOC_ERR_OUT_OF_BOUNDS
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_foreign_export_locator(
@@ -394,7 +403,7 @@ public machine decode_foreign_export_locator(
     version: LocatorSpan,
     section: LocatorSpan
 ) -> DecodedExportLocator {
-    match export_kind == EXPORT_PE_BY_NAME {
+    let outcome: DecodedExportLocator = match export_kind == EXPORT_PE_BY_NAME {
         true ->
             match widths.w1 != 0u64 {
                 true -> export_err(LOC_ERR_NONZERO_UNUSED_WIDTH),
@@ -561,7 +570,8 @@ public machine decode_foreign_export_locator(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Target object-format families for import/export exclusivity checks
@@ -599,8 +609,9 @@ public machine import_kind_matches_target(
     import_kind: u8,
     target_family: u8
 ) -> bool8
-    reaches none {
-    match binding_kind == BINDING_SYSCALL {
+    reaches none
+{
+    let outcome: bool8 = match binding_kind == BINDING_SYSCALL {
         true -> target_family == TARGET_FAMILY_ELF || target_family == TARGET_FAMILY_MACHO,
         false ->
             match binding_kind == BINDING_DLL_IMPORT {
@@ -615,15 +626,17 @@ public machine import_kind_matches_target(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine export_kind_matches_target(
     export_kind: u8,
     target_family: u8
 ) -> bool8
-    reaches none {
-    match export_kind {
+    reaches none
+{
+    transition export_kind {
         0u8 -> target_family == TARGET_FAMILY_PE,
         1u8 -> target_family == TARGET_FAMILY_PE,
         2u8 -> target_family == TARGET_FAMILY_ELF,
@@ -642,15 +655,17 @@ machine span_bytes_equal(
     requires left.offset <= pool.length && left.len <= pool.length - left.offset
     requires right.offset <= pool.length && right.len <= pool.length - right.offset
     requires left.len == right.len && index <= left.len
-    terminates by left.len - index {
-    transition index < left.len {
+    terminates by left.len - index
+{
+    let outcome: bool8 = match index < left.len {
         false -> true,
         true ->
             match pool[left.offset + index] == pool[right.offset + index] {
                 true -> span_bytes_equal(pool, left, right, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine export_conflicts_with_prior(
@@ -660,8 +675,9 @@ machine export_conflicts_with_prior(
     prior_index: u64
 ) -> u8
     requires current_index < exports.length && prior_index <= current_index
-    terminates by current_index - prior_index {
-    transition prior_index < current_index {
+    terminates by current_index - prior_index
+{
+    let outcome: u8 = match prior_index < current_index {
         false -> EXPORT_TABLE_OK,
         true -> {
             let current: DecodedExportLocator = exports[current_index];
@@ -683,7 +699,8 @@ machine export_conflicts_with_prior(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_exports_loop(
@@ -693,8 +710,9 @@ machine validate_exports_loop(
     index: u64
 ) -> ExportTableValidationResult
     requires index <= exports.length
-    terminates by exports.length - index {
-    transition index < exports.length {
+    terminates by exports.length - index
+{
+    let outcome: ExportTableValidationResult = match index < exports.length {
         false -> ExportTableValidationResult { status: EXPORT_TABLE_OK, failing_index: 0u64 },
         true -> {
             let entry: DecodedExportLocator = exports[index];
@@ -726,7 +744,8 @@ machine validate_exports_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Validates a target's foreign export table (`Build::export_native`):
@@ -739,7 +758,7 @@ public machine validate_foreign_export_table(
     is_shared_library: bool8,
     exports: @[DecodedExportLocator]
 ) -> ExportTableValidationResult {
-    match !is_shared_library && target_family != TARGET_FAMILY_WASM {
+    let outcome: ExportTableValidationResult = match !is_shared_library && target_family != TARGET_FAMILY_WASM {
         true -> ExportTableValidationResult {
                 status: EXPORT_TABLE_ERR_NOT_SHARED_LIBRARY,
                 failing_index: 0u64
@@ -752,7 +771,8 @@ public machine validate_foreign_export_table(
                     },
                 false -> validate_exports_loop(pool, target_family, exports, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine slot_dup_prior(
@@ -761,8 +781,9 @@ machine slot_dup_prior(
     prior_index: u64
 ) -> bool8
     requires current_index < slots.length && prior_index <= current_index
-    terminates by current_index - prior_index {
-    transition prior_index < current_index {
+    terminates by current_index - prior_index
+{
+    let outcome: bool8 = match prior_index < current_index {
         false -> false,
         true -> {
             let current: PrivateCallbackSlotBinding = slots[current_index];
@@ -772,7 +793,8 @@ machine slot_dup_prior(
                 false -> slot_dup_prior(slots, current_index, prior_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_callback_slots_loop(
@@ -781,8 +803,9 @@ machine validate_callback_slots_loop(
     index: u64
 ) -> ExportTableValidationResult
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: ExportTableValidationResult = match index < slots.length {
         false -> ExportTableValidationResult { status: EXPORT_TABLE_OK, failing_index: 0u64 },
         true -> {
             let slot: PrivateCallbackSlotBinding = slots[index];
@@ -815,7 +838,8 @@ machine validate_callback_slots_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Verifies that every `PrivateCallbackSlot` inside an exported `LayoutStorage`

@@ -70,14 +70,15 @@ machine fill_bool_prefix(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             buffer[index] = value;
             fill_bool_prefix(buffer, count, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine zero_u64_prefix(
@@ -86,14 +87,15 @@ machine zero_u64_prefix(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             buffer[index] = 0u64;
             zero_u64_prefix(buffer, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 /// Caller-owned slice variant of `identify_join_blocks` supporting unbounded
@@ -105,7 +107,7 @@ public machine identify_join_blocks_into(
     counts: @mutable [u64]
 ) -> JoinCountResult {
     let total_count: u64 = is_join.length;
-    match counts.length < total_count {
+    let outcome: JoinCountResult = match counts.length < total_count {
         true -> JoinCountResult { ok: false, count: 0u64 },
         false -> {
             zero_u64_prefix(counts, total_count, 0u64);
@@ -119,7 +121,8 @@ public machine identify_join_blocks_into(
             let jc: u64 = mark_joins_bounded(@counts[..], is_join, total_count, 0u64, 0u64);
             JoinCountResult { ok: true, count: jc }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `declared_roots`: retains only facts with Case projections
@@ -129,13 +132,14 @@ public machine filter_case_declared_roots(
     out: @mutable [DeclaredFact]
 ) -> u64 {
     let count: u64 = filter_case_loop(facts, out, 0u64, 0u64);
-    match count <= 1u64 || count > out.length {
+    let outcome: u64 = match count <= 1u64 || count > out.length {
         true -> count,
         false -> {
             _ = sort_declared(out, count, 1u64);
             count
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `capture_return`: for facts contained in the returned source,
@@ -161,15 +165,17 @@ machine validate_node_edges_loop(
     edge_offset: u64
 ) -> bool8
     requires succ_start <= edges.length && succ_len <= edges.length - succ_start && edge_offset <= succ_len
-    terminates by succ_len - edge_offset {
-    match edge_offset == succ_len {
+    terminates by succ_len - edge_offset
+{
+    let outcome: bool8 = match edge_offset == succ_len {
         true -> true,
         false ->
             match edges[succ_start + edge_offset].target < node_count {
                 false -> false,
                 true -> validate_node_edges_loop(edges, node_count, succ_start, succ_len, edge_offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_flow_graph_loop(
@@ -178,8 +184,9 @@ machine validate_flow_graph_loop(
     node_index: u64
 ) -> bool8
     requires node_index <= nodes.length
-    terminates by nodes.length - node_index {
-    match node_index == nodes.length {
+    terminates by nodes.length - node_index
+{
+    let outcome: bool8 = match node_index == nodes.length {
         true -> true,
         false -> {
             let flow_node: FlowNode = nodes[node_index];
@@ -190,7 +197,8 @@ machine validate_flow_graph_loop(
                 true -> validate_flow_graph_loop(nodes, edges, node_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned slice variant of `run_membership_dataflow` supporting unbounded
@@ -221,9 +229,9 @@ public machine run_membership_dataflow_into(
         straight_line_steps: 0u64
     };
     let count: u64 = nodes.length;
-    match count == 0u64 || count > MAX_UNBOUNDED_NODES || entry_node >= count || final_before.length < count || visited.length < count || in_worklist.length < count
-            || is_join.length < count || arrivals.length < count || call_failed.length < count || call_fail.length < count || ret_visited.length < count
-            || ret_ok.length < count || !validate_flow_graph_loop(nodes, edges, 0u64) {
+    let outcome: DataflowResult = match count == 0u64 || count > MAX_UNBOUNDED_NODES || entry_node >= count || final_before.length < count || visited.length < count
+            || in_worklist.length < count || is_join.length < count || arrivals.length < count || call_failed.length < count || call_fail.length < count
+            || ret_visited.length < count || ret_ok.length < count || !validate_flow_graph_loop(nodes, edges, 0u64) {
         true -> invalid_result,
         false -> {
             fill_bool_prefix(visited, count, false, 0u64);
@@ -268,7 +276,8 @@ public machine run_membership_dataflow_into(
                 init_pot
             )
         }
-    }
+    };
+    outcome
 }
 
 public data StepCarry [copy] {
@@ -281,13 +290,14 @@ public data StepCarry [copy] {
 machine popcount16(
     first_value: u64
 ) -> u64
-    ensures result <= 16u64 {
+    ensures result <= 16u64
+{
     let value: u64 = first_value & 0xFFFFu64;
     let left: u64 = (value & 0x5555u64) + ((value >> 1u64) & 0x5555u64);
     let right: u64 = (left & 0x3333u64) + ((left >> 2u64) & 0x3333u64);
     let count: u64 = (right & 0x0F0Fu64) + ((right >> 4u64) & 0x0F0Fu64);
     let depth: u64 = (count & 0x00FFu64) + ((count >> 8u64) & 0x00FFu64);
-    match depth <= 16u64 {
+    transition depth <= 16u64 {
         true -> depth,
         false -> 16u64
     }
@@ -296,7 +306,8 @@ machine popcount16(
 machine popcount64(
     first_value: u64
 ) -> u64
-    ensures result <= 64u64 {
+    ensures result <= 64u64
+{
     popcount16(first_value) + popcount16(first_value >> 16u64) + popcount16(first_value >> 32u64) + popcount16(first_value >> 48u64)
 }
 
@@ -315,8 +326,9 @@ machine lattice_rank_loop(
         && index <= num_nodes
         && accumulator <= max_rank
     ensures result <= max_rank
-    terminates by num_nodes - index {
-    match index < num_nodes {
+    terminates by num_nodes - index
+{
+    let outcome: u64 = match index < num_nodes {
         false -> accumulator,
         true -> {
             let delta: u64 = match visited[index] {
@@ -330,7 +342,8 @@ machine lattice_rank_loop(
             };
             lattice_rank_loop(num_nodes, max_rank, visited, before, index + 1u64, clamped)
         }
-    }
+    };
+    outcome
 }
 
 machine count_pending_loop(
@@ -341,8 +354,9 @@ machine count_pending_loop(
 ) -> u64
     requires num_nodes <= MAX_UNBOUNDED_NODES && in_worklist.length >= num_nodes && index <= num_nodes && accumulator <= index
     ensures result <= num_nodes
-    terminates by num_nodes - index {
-    match index < num_nodes {
+    terminates by num_nodes - index
+{
+    let outcome: u64 = match index < num_nodes {
         false -> accumulator,
         true -> {
             let inc: u64 = match in_worklist[index] {
@@ -351,7 +365,8 @@ machine count_pending_loop(
             };
             count_pending_loop(num_nodes, in_worklist, index + 1u64, accumulator + inc)
         }
-    }
+    };
+    outcome
 }
 
 machine dataflow_potential(
@@ -362,7 +377,8 @@ machine dataflow_potential(
     has_carry: bool8,
     chain_len: u64
 ) -> u64
-    requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes {
+    requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes
+{
     let max_rank: u64 = num_nodes * 65u64;
     let rank: u64 = lattice_rank_loop(num_nodes, max_rank, visited, before, 0u64, 0u64);
     let rem_lattice: u64 = max_rank - rank;
@@ -408,12 +424,13 @@ machine fixpoint_loop(
         && call_fail.length >= nodes.length
         && ret_visited.length >= nodes.length
         && ret_ok.length >= nodes.length
-    terminates by pot {
+    terminates by pot
+{
     let next_pos: u64 = match has_carry {
         true -> carry_node,
         false -> pop_first_pending(in_worklist, nodes.length, 0u64)
     };
-    match next_pos >= nodes.length {
+    let outcome: DataflowResult = match next_pos >= nodes.length {
         true ->
             finalize_result(nodes.length, @call_failed[..], @call_fail[..], @ret_visited[..], @ret_ok[..], has_uncovered, uncovered_site, iters, straight_steps),
         false -> {
@@ -526,7 +543,8 @@ machine fixpoint_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_edges(
@@ -547,14 +565,15 @@ machine propagate_edges(
         && is_join.length >= nodes.length
         && visited.length >= nodes.length
         && in_worklist.length >= nodes.length
-    terminates by succ_len - offset {
+    terminates by succ_len - offset
+{
     let no_carry: StepCarry = StepCarry {
         has_carry: false,
         next_node: 0u64,
         next_facts: 0u64,
         straight_inc: 0u64
     };
-    match offset >= succ_len {
+    let outcome: StepCarry = match offset >= succ_len {
         true -> no_carry,
         false ->
             match succ_start <= edges.length && offset < edges.length - succ_start {
@@ -613,7 +632,8 @@ machine propagate_edges(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine finalize_result(
@@ -627,9 +647,10 @@ machine finalize_result(
     iters: u64,
     straight_steps: u64
 ) -> DataflowResult
-    requires call_failed.length >= num_nodes && call_fail.length >= num_nodes && ret_visited.length >= num_nodes && ret_ok.length >= num_nodes {
+    requires call_failed.length >= num_nodes && call_fail.length >= num_nodes && ret_visited.length >= num_nodes && ret_ok.length >= num_nodes
+{
     let first_failed_index: u64 = find_first_failed_call(call_failed, num_nodes, 0u64);
-    match first_failed_index < num_nodes {
+    let outcome: DataflowResult = match first_failed_index < num_nodes {
         true ->
             DataflowResult {
                 status: STATUS_UNMET_INPUT,
@@ -661,7 +682,8 @@ machine finalize_result(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine pop_first_pending(
@@ -670,15 +692,17 @@ machine pop_first_pending(
     index: u64
 ) -> u64
     requires byte_length <= in_worklist.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> byte_length,
         false ->
             match in_worklist[index] {
                 true -> index,
                 false -> pop_first_pending(in_worklist, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_failed_call(
@@ -688,15 +712,17 @@ machine find_first_failed_call(
 ) -> u64
     requires node_count <= call_failed.length && node_index <= node_count
     ensures result <= node_count
-    terminates by node_count - node_index {
-    match node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: u64 = match node_index >= node_count {
         true -> node_count,
         false ->
             match call_failed[node_index] {
                 true -> node_index,
                 false -> find_first_failed_call(call_failed, node_count, node_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine any_return_failed(
@@ -706,15 +732,17 @@ machine any_return_failed(
     index: u64
 ) -> bool8
     requires byte_length <= visited.length && byte_length <= ok.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match visited[index] && !ok[index] {
                 true -> true,
                 false -> any_return_failed(visited, ok, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine count_targets_bounded(
@@ -724,8 +752,9 @@ machine count_targets_bounded(
     index: u64
 ) -> u64
     requires limit <= counts.length && index <= targets.length
-    terminates by targets.length - index {
-    match index >= targets.length {
+    terminates by targets.length - index
+{
+    let outcome: u64 = match index >= targets.length {
         true -> 0u64,
         false -> {
             let target: u64 = targets[index];
@@ -743,7 +772,8 @@ machine count_targets_bounded(
             };
             count_targets_bounded(targets, counts, limit, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine count_edge_arrivals_bounded(
@@ -753,8 +783,9 @@ machine count_edge_arrivals_bounded(
     index: u64
 ) -> u64
     requires limit <= counts.length && index <= edges.length
-    terminates by edges.length - index {
-    match index >= edges.length {
+    terminates by edges.length - index
+{
+    let outcome: u64 = match index >= edges.length {
         true -> 0u64,
         false -> {
             let tag: u64 = edges[index].target;
@@ -772,7 +803,8 @@ machine count_edge_arrivals_bounded(
             };
             count_edge_arrivals_bounded(edges, counts, limit, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_joins_bounded(
@@ -783,8 +815,9 @@ machine mark_joins_bounded(
     join_count: u64
 ) -> u64
     requires limit <= is_join.length && index <= limit && join_count <= limit
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index >= limit {
         true -> join_count,
         false -> {
             let inner_index: bool8 = match index < counts.length {
@@ -798,7 +831,8 @@ machine mark_joins_bounded(
             };
             mark_joins_bounded(counts, is_join, limit, index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine filter_case_loop(
@@ -808,8 +842,9 @@ machine filter_case_loop(
     count: u64
 ) -> u64
     requires index <= facts.length && count <= out.length
-    terminates by facts.length - index {
-    match index >= facts.length {
+    terminates by facts.length - index
+{
+    let outcome: u64 = match index >= facts.length {
         true -> count,
         false -> {
             let field_value: DeclaredFact = facts[index];
@@ -821,7 +856,8 @@ machine filter_case_loop(
                 false -> filter_case_loop(facts, out, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine declared_fact_lt(
@@ -837,8 +873,9 @@ machine declared_sorted(
     index: u64
 ) -> bool8
     requires byte_length <= array.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> true,
         false -> {
             match declared_fact_lt(array[index], array[index - 1u64]) {
@@ -846,7 +883,8 @@ machine declared_sorted(
                 false -> declared_sorted(array, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_declared(
@@ -855,9 +893,10 @@ machine sift_down_declared(
     root_index: u64
 )
     requires heap_count <= array.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left: u64 = heap_count - rem_after_left;
@@ -882,7 +921,7 @@ machine sift_down_declared(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_declared_heap(
@@ -891,15 +930,16 @@ machine build_declared_heap(
     cursor: u64
 )
     requires heap_count <= array.length && cursor <= heap_count
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    match cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
             sift_down_declared(array, heap_count, next_root);
             build_declared_heap(array, heap_count, next_root)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_declared_heap(
@@ -907,8 +947,9 @@ machine drain_declared_heap(
     remaining: u64
 )
     requires remaining <= array.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
             let top: DeclaredFact = array[0u64];
@@ -918,7 +959,7 @@ machine drain_declared_heap(
             drain_declared_heap(array, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_declared(
@@ -926,15 +967,17 @@ machine sort_declared(
     byte_length: u64,
     _i: u64
 ) -> u64
-    requires byte_length <= array.length {
-    match byte_length > 1u64 && !declared_sorted(array, byte_length, 1u64) {
+    requires byte_length <= array.length
+{
+    let outcome: u64 = match byte_length > 1u64 && !declared_sorted(array, byte_length, 1u64) {
         true -> {
             build_declared_heap(array, byte_length, byte_length / 2u64);
             drain_declared_heap(array, byte_length);
             0u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine capture_dep_loop(
@@ -944,8 +987,9 @@ machine capture_dep_loop(
     count: u64
 ) -> u64
     requires index <= deps.length && count <= out.length
-    terminates by deps.length - index {
-    match index >= deps.length {
+    terminates by deps.length - index
+{
+    let outcome: u64 = match index >= deps.length {
         true -> count,
         false -> {
             let depth: ReturnDep = deps[index];
@@ -958,7 +1002,8 @@ machine capture_dep_loop(
                 false -> capture_dep_loop(deps, out, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PositionKey [copy] {
@@ -993,7 +1038,7 @@ public machine position_key_cmp(
     left: PositionKey,
     right: PositionKey
 ) -> i8 {
-    match left.block_id < right.block_id {
+    let outcome: i8 = match left.block_id < right.block_id {
         true -> -1i8,
         false ->
             match left.block_id > right.block_id {
@@ -1008,7 +1053,8 @@ public machine position_key_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned unbounded min-heap insert mirroring `PendingPositions::insert`.
@@ -1019,7 +1065,7 @@ public machine pending_slice_insert(
     byte_length: u64,
     position: PositionKey
 ) -> PendingSliceInsertResult {
-    match byte_length > heap.length {
+    let outcome: PendingSliceInsertResult = match byte_length > heap.length {
         true -> PendingSliceInsertResult { ok: false, inserted: false, new_len: byte_length },
         false ->
             match contains_pos_slice(@heap[..], position, byte_length, 0u64) {
@@ -1034,7 +1080,8 @@ public machine pending_slice_insert(
                         false -> PendingSliceInsertResult { ok: false, inserted: false, new_len: byte_length }
                     }
             }
-    }
+    };
+    outcome
 
     machine contains_pos_slice(
         heap: @[PositionKey],
@@ -1043,15 +1090,17 @@ public machine pending_slice_insert(
         index: u64
     ) -> bool8
         requires index <= count && count <= heap.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match position_key_cmp(heap[index], needle) == 0i8 {
                     true -> true,
                     false -> contains_pos_slice(heap, needle, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_up_slice(
@@ -1059,8 +1108,9 @@ public machine pending_slice_insert(
         index: u64
     )
         requires index < heap.length
-        terminates by index {
-        transition index > 0u64 {
+        terminates by index
+    {
+        match index > 0u64 {
             false -> {},
             true -> {
                 let parent: u64 = (index - 1u64) / 2u64;
@@ -1077,7 +1127,7 @@ public machine pending_slice_insert(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -1087,7 +1137,7 @@ public machine pending_slice_pop_first(
     byte_length: u64
 ) -> PendingSlicePopResult {
     let empty: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
-    match byte_length == 0u64 || byte_length > heap.length {
+    let outcome: PendingSlicePopResult = match byte_length == 0u64 || byte_length > heap.length {
         true -> PendingSlicePopResult { found: false, position: empty, new_len: byte_length },
         false -> {
             let min_pos: PositionKey = heap[0u64];
@@ -1101,7 +1151,8 @@ public machine pending_slice_pop_first(
             };
             PendingSlicePopResult { found: true, position: min_pos, new_len: next_len }
         }
-    }
+    };
+    outcome
 
     machine sift_down_slice(
         heap: @mutable [PositionKey],
@@ -1109,9 +1160,10 @@ public machine pending_slice_pop_first(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= heap.length
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -1126,7 +1178,7 @@ public machine pending_slice_pop_first(
                     },
                     false -> left_child
                 };
-                transition heap_size - smallest_child < heap_size - root_index && position_key_cmp(heap[smallest_child], heap[root_index]) < 0i8 {
+                match heap_size - smallest_child < heap_size - root_index && position_key_cmp(heap[smallest_child], heap[root_index]) < 0i8 {
                     true -> {
                         let saved_root: PositionKey = heap[root_index];
                         heap[root_index] = heap[smallest_child];
@@ -1136,7 +1188,7 @@ public machine pending_slice_pop_first(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -1147,7 +1199,7 @@ public machine min_unsatisfied_call_site(
     count: u64
 ) -> UnsatisfiedCallLookup {
     let empty_pos: PositionKey = PositionKey { block_id: 0u32, op_index: 0u32 };
-    match count <= entries.length {
+    transition count <= entries.length {
         true -> scan(entries, count, 0u64, false, empty_pos, 0u64),
         false -> UnsatisfiedCallLookup { found: false, site: 0u64 }
     }
@@ -1161,8 +1213,9 @@ public machine min_unsatisfied_call_site(
         best_site: u64
     ) -> UnsatisfiedCallLookup
         requires count <= entries.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: UnsatisfiedCallLookup = match index < count {
             false -> UnsatisfiedCallLookup { found: has_best, site: best_site },
             true -> {
                 let row: UnsatisfiedCallEntry = entries[index];
@@ -1175,7 +1228,8 @@ public machine min_unsatisfied_call_site(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1189,7 +1243,7 @@ public machine merge_sorted_dependencies_u64(
     right_len: u64,
     output_deps: @mutable [u64]
 ) -> u64 {
-    match left_len <= left_deps.length && right_len <= right_deps.length {
+    let outcome: u64 = match left_len <= left_deps.length && right_len <= right_deps.length {
         false -> 0u64,
         true ->
             match left_len == 0u64 {
@@ -1214,7 +1268,8 @@ public machine merge_sorted_dependencies_u64(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine copy_tail(
         source_deps: @[u64],
@@ -1226,14 +1281,16 @@ public machine merge_sorted_dependencies_u64(
         requires source_len <= source_deps.length && source_cursor <= source_len
         requires write_cursor <= output_deps.length
         ensures result >= write_cursor && result <= output_deps.length
-        terminates by source_len - source_cursor {
-        transition source_cursor < source_len && write_cursor < output_deps.length {
+        terminates by source_len - source_cursor
+    {
+        let outcome: u64 = match source_cursor < source_len && write_cursor < output_deps.length {
             false -> write_cursor,
             true -> {
                 output_deps[write_cursor] = source_deps[source_cursor];
                 copy_tail(source_deps, source_len, source_cursor + 1u64, output_deps, write_cursor + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine merge_two_pointer(
@@ -1249,15 +1306,16 @@ public machine merge_sorted_dependencies_u64(
         requires left_len <= left_deps.length && left_cursor <= left_len
         requires right_len <= right_deps.length && right_cursor <= right_len
         requires write_cursor <= output_deps.length
-        terminates by output_deps.length - write_cursor {
-        transition {
+        terminates by output_deps.length - write_cursor
+    {
+        let outcome: u64 = match {
             write_cursor >= output_deps.length -> write_cursor,
             left_cursor >= left_len -> copy_tail(right_deps, right_len, right_cursor, output_deps, write_cursor),
             right_cursor >= right_len -> copy_tail(left_deps, left_len, left_cursor, output_deps, write_cursor),
             _ -> {
                 let left_dep: u64 = left_deps[left_cursor];
                 let right_dep: u64 = right_deps[right_cursor];
-                transition {
+                match {
                     left_dep < right_dep -> {
                         output_deps[write_cursor] = left_dep;
                         merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, left_cursor + 1u64, right_cursor, write_cursor + 1u64)
@@ -1272,7 +1330,8 @@ public machine merge_sorted_dependencies_u64(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1285,7 +1344,7 @@ public machine retain_observed_bodies_u64(
     observed: @[u64],
     observed_len: u64
 ) -> u64 {
-    match body_len <= bodies.length && observed_len <= observed.length {
+    transition body_len <= bodies.length && observed_len <= observed.length {
         false -> 0u64,
         true -> compact_bodies(bodies, body_len, observed, observed_len, 0u64, 0u64, 0u64)
     }
@@ -1298,15 +1357,17 @@ public machine retain_observed_bodies_u64(
     ) -> u64
         requires observed_len <= observed.length && observed_cursor <= observed_len
         ensures result >= observed_cursor && result <= observed_len
-        terminates by observed_len - observed_cursor {
-        transition observed_cursor < observed_len {
+        terminates by observed_len - observed_cursor
+    {
+        let outcome: u64 = match observed_cursor < observed_len {
             false -> observed_cursor,
             true ->
                 match observed[observed_cursor] < target_body {
                     true -> advance_observed_cursor(observed, observed_len, observed_cursor + 1u64, target_body),
                     false -> observed_cursor
                 }
-        }
+        };
+        outcome
     }
 
     machine compact_bodies(
@@ -1320,8 +1381,9 @@ public machine retain_observed_bodies_u64(
     ) -> u64
         requires body_len <= bodies.length && read_cursor <= body_len && write_cursor <= read_cursor
         requires observed_len <= observed.length && observed_cursor <= observed_len
-        terminates by body_len - read_cursor {
-        transition read_cursor < body_len {
+        terminates by body_len - read_cursor
+    {
+        let outcome: u64 = match read_cursor < body_len {
             false -> write_cursor,
             true -> {
                 let body_id: u64 = bodies[read_cursor];
@@ -1334,6 +1396,7 @@ public machine retain_observed_bodies_u64(
                     false -> compact_bodies(bodies, body_len, observed, observed_len, read_cursor + 1u64, write_cursor, next_observed)
                 }
             }
-        }
+        };
+        outcome
     }
 }

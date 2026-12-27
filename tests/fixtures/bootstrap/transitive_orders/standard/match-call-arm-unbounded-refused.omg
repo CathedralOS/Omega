@@ -5,4 +5,4 @@ machine use_it(flag: bool8, x: u64) -> u16 requires x < 16 {
     let out: u64 = match flag { true -> bump(@mutable b, x), _ -> x };
     out as u16
 }
-machine main() -> u8 { transition use_it(true, 10) == 11u16 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let outcome: u8 = match use_it(true, 10) == 11u16 { true -> 42, _ -> 1 }; outcome }

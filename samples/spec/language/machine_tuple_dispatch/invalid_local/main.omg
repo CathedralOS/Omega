@@ -23,10 +23,11 @@ machine pair<const A: BoolStep, const B: BoolStep>(
     kept: bool8
 ) -> bool8
     ensures (A::ensures (kept, true) && B::ensures (kept, result)) || (A::ensures (kept, false) && result == false) {
-    transition A(kept) {
+    let outcome: bool8 = match A(kept) {
         true -> B(kept),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine apply<const Observe: BoolStep>(
@@ -47,10 +48,10 @@ machine hold(
 machine main()
     crashes? Trap {
     let direct: bool8 = apply::<pair < left, right >>(true);
-    transition hold(direct) {
+    match hold(direct) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

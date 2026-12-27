@@ -126,13 +126,14 @@ public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
             requires bit_index <= 64u64
             reaches none
             terminates by 64u64 - bit_index {
-            transition bit_index < 64u64 {
+            let outcome: u64 = match bit_index < 64u64 {
                 false -> total,
                 true -> {
                     let next_total: u64 = total +| (value & 1u64);
                     step(value >> 1u64, bit_index + 1u64, next_total)
                 }
-            }
+            };
+            outcome
         }
     }
 }

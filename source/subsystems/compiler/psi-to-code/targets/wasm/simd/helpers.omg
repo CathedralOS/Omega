@@ -17,7 +17,8 @@ public machine emit_simple_binop_stream(
     subopcode: u32
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
@@ -41,8 +42,9 @@ public machine emit_chunked_binop_loop(
     requires stream.cursor <= out_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
     ensures result.cursor <= out_bytes.length
-    terminates by chunk_count - chunk_index {
-    transition chunk_index < chunk_count {
+    terminates by chunk_count - chunk_index
+{
+    let outcome: |simd_stream|::SimdByteStream = match chunk_index < chunk_count {
         false -> stream,
         _ -> {
             let byte_offset: u64 = chunk_index * 16u64;
@@ -56,7 +58,8 @@ public machine emit_chunked_binop_loop(
             next_stream = |simd_stream|::emit_v128_store(out_bytes, next_stream, byte_offset);
             emit_chunked_binop_loop(out_bytes, next_stream, left_pointer, right_pointer, destination_pointer, subopcode, chunk_index + 1u64, chunk_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_unary_load_op_store_stream(
@@ -67,7 +70,8 @@ public machine emit_unary_load_op_store_stream(
     subopcode: u32
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, source_pointer);
@@ -86,7 +90,8 @@ public machine emit_unary_shift_stream(
     byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, source_pointer);
@@ -105,7 +110,8 @@ public machine emit_v128_copy_stream(
     destination_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, source_pointer);
@@ -124,7 +130,8 @@ public machine emit_float_minmax_pair_stream(
     equal_subopcode: u32
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, first_local);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, second_local);
@@ -144,7 +151,7 @@ public machine emit_float_minmax_pair_stream(
 public machine unpack_shuffle_mask_for_kind(
     unpack_kind: u8
 ) -> [u8; 16] {
-    match unpack_kind {
+    transition unpack_kind {
         1u8 -> [
                 0u8, 16u8, 1u8, 17u8, 2u8, 18u8, 3u8, 19u8, 4u8, 20u8, 5u8, 21u8, 6u8, 22u8, 7u8, 23u8
             ],
@@ -175,7 +182,7 @@ public machine unpack_shuffle_mask_for_kind(
 public machine rounding_bias_for_shift_u16(
     shift_count: u8
 ) -> u32 {
-    match shift_count {
+    transition shift_count {
         1u8 -> 1u32,
         2u8 -> 2u32,
         3u8 -> 4u32,
@@ -199,8 +206,9 @@ public machine rounding_bias_for_shift_u16(
 machine lane32_base_byte(
     control_bits: u8
 ) -> u8
-    ensures result <= 12u8 {
-    match control_bits & 0x03u8 {
+    ensures result <= 12u8
+{
+    transition control_bits & 0x03u8 {
         0u8 -> 0u8,
         1u8 -> 4u8,
         2u8 -> 8u8,
@@ -225,14 +233,15 @@ public machine emit_shuffle_4x32(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let vector_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
         scratch.allocated_local_count,
         |simd|::VALTYPE_V128
     );
-    match vector_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match vector_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -275,7 +284,8 @@ public machine emit_shuffle_4x32(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits 3-channel RGB planar deinterleave (`u8x16` x 3) matching
@@ -291,7 +301,8 @@ public machine emit_deinterleave3_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let chunk_0_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -300,7 +311,7 @@ public machine emit_deinterleave3_u8x16(
     );
     let chunk_1_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, chunk_0_alloc, |simd|::VALTYPE_V128);
     let chunk_2_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, chunk_1_alloc, |simd|::VALTYPE_V128);
-    match chunk_2_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match chunk_2_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -388,7 +399,8 @@ public machine emit_deinterleave3_u8x16(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits 3-channel RGB planar interleave (`u8x16` x 3) matching
@@ -404,7 +416,8 @@ public machine emit_interleave3_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let red_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -413,7 +426,7 @@ public machine emit_interleave3_u8x16(
     );
     let green_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, red_alloc, |simd|::VALTYPE_V128);
     let blue_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, green_alloc, |simd|::VALTYPE_V128);
-    match blue_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match blue_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -489,7 +502,8 @@ public machine emit_interleave3_u8x16(
             stream = |simd_stream|::emit_v128_store(out_bytes, stream, 32u64);
             |simd_stream|::finish_emit(stream, blue_alloc.next_local_index, blue_alloc.allocated_local_count, out_bytes.length, allocated_local_types.length)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_deinterleave4_channel_loop(
@@ -505,8 +519,9 @@ machine emit_deinterleave4_channel_loop(
     requires stream.cursor <= out_bytes.length
     requires channel_index <= 4u8
     ensures result.cursor <= out_bytes.length
-    terminates by 4u8 - channel_index {
-    transition channel_index < 4u8 {
+    terminates by 4u8 - channel_index
+{
+    let outcome: |simd_stream|::SimdByteStream = match channel_index < 4u8 {
         false -> stream,
         _ -> {
             let half_mask: [u8; 16] = [
@@ -552,7 +567,8 @@ machine emit_deinterleave4_channel_loop(
                 channel_index + 1u8
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits 4-channel RGBA planar deinterleave (`u8x16` x 4) matching
@@ -568,7 +584,8 @@ public machine emit_deinterleave4_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let chunk_0_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -578,7 +595,7 @@ public machine emit_deinterleave4_u8x16(
     let chunk_1_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, chunk_0_alloc, |simd|::VALTYPE_V128);
     let chunk_2_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, chunk_1_alloc, |simd|::VALTYPE_V128);
     let chunk_3_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, chunk_2_alloc, |simd|::VALTYPE_V128);
-    match chunk_3_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match chunk_3_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -613,7 +630,8 @@ public machine emit_deinterleave4_u8x16(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits 4-channel RGBA planar interleave (`u8x16` x 4) matching
@@ -629,7 +647,8 @@ public machine emit_interleave4_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let channel_0_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -671,7 +690,7 @@ public machine emit_interleave4_u8x16(
         pair_13_low_alloc,
         |simd|::VALTYPE_V128
     );
-    match pair_13_high_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match pair_13_high_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -742,7 +761,8 @@ public machine emit_interleave4_u8x16(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits 4-channel RGBA planar interleave (`u8x8` x 4) matching
@@ -758,7 +778,8 @@ public machine emit_interleave4_u8x8(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let pair_02_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -766,7 +787,7 @@ public machine emit_interleave4_u8x8(
         |simd|::VALTYPE_V128
     );
     let pair_13_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, pair_02_alloc, |simd|::VALTYPE_V128);
-    match pair_13_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match pair_13_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -806,7 +827,8 @@ public machine emit_interleave4_u8x8(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_clmul_half_stream(
@@ -822,7 +844,8 @@ machine emit_clmul_half_stream(
     half_byte_offset: u64
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = |simd_stream|::emit_mem_instruction(out_bytes, current_stream, |simd_stream|::WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
@@ -895,7 +918,8 @@ public machine emit_clmul_step_u64x2(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let left_lane_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -906,7 +930,7 @@ public machine emit_clmul_step_u64x2(
     let low_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, right_lane_alloc, |am|::VALTYPE_I64);
     let high_accum_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, low_accum_alloc, |am|::VALTYPE_I64);
     let bit_index_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_chained_local(allocated_local_types, high_accum_alloc, |am|::VALTYPE_I64);
-    match bit_index_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match bit_index_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -953,7 +977,8 @@ public machine emit_clmul_step_u64x2(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_shift_lanes_16x8_loop(
@@ -972,8 +997,9 @@ machine emit_shift_lanes_16x8_loop(
     requires stream.cursor <= out_bytes.length
     requires lane_index <= 8u8
     ensures result.cursor <= out_bytes.length
-    terminates by 8u8 - lane_index {
-    transition lane_index < 8u8 {
+    terminates by 8u8 - lane_index
+{
+    let outcome: |simd_stream|::SimdByteStream = match lane_index < 8u8 {
         false -> stream,
         _ -> {
             mutable next_stream: |simd_stream|::SimdByteStream = stream;
@@ -1059,7 +1085,8 @@ machine emit_shift_lanes_16x8_loop(
                 lane_index + 1u8
             )
         }
-    }
+    };
+    outcome
 }
 
 /// Emits per-lane signed or unsigned 16x8 variable shift matching
@@ -1077,7 +1104,8 @@ public machine emit_shift_lanes_16x8_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let left_vec_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1101,7 +1129,7 @@ public machine emit_shift_lanes_16x8_wasm(
         shift_amount_alloc,
         |am|::VALTYPE_I32
     );
-    match lane_output_alloc.ok {
+    let outcome: |simd_stream|::SimdEmitResult = match lane_output_alloc.ok {
         false ->
             |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -1142,13 +1170,15 @@ public machine emit_shift_lanes_16x8_wasm(
                 allocated_local_types.length
             )
         }
-    }
+    };
+    outcome
 }
 
 machine rotate_shuffle_mask_for_shift(
     byte_shift: u8
 ) -> [u8; 16]
-    requires byte_shift <= 8u8 {
+    requires byte_shift <= 8u8
+{
     [
         (0u8 + byte_shift) & 15u8,
         (1u8 + byte_shift) & 15u8,
@@ -1178,7 +1208,8 @@ machine emit_reduce_int_step_stream(
 ) -> |simd_stream|::SimdByteStream
     requires stream.cursor <= out_bytes.length
     requires byte_shift <= 8u8
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     mutable current_stream: |simd_stream|::SimdByteStream = stream;
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, vector_local);
     current_stream = |simd_stream|::emit_local_get(out_bytes, current_stream, vector_local);
@@ -1200,7 +1231,7 @@ data ReduceIntPlan [copy] {
 machine plan_reduce_int_operation(
     operation_kind: u16
 ) -> ReduceIntPlan {
-    match {
+    transition {
         operation_kind == |simd_stream|::OP_INT_UNARY_REDUCE_ADD_U8X16 ->
             ReduceIntPlan {
                 valid: true,
@@ -1343,9 +1374,10 @@ public machine emit_reduce_int_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let plan: ReduceIntPlan = plan_reduce_int_operation(operation_kind);
-    match plan.valid {
+    let outcome: |simd_stream|::SimdEmitResult = match plan.valid {
         false -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
             let vector_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
@@ -1401,7 +1433,8 @@ public machine emit_reduce_int_wasm(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Emits horizontal float reduction (`f32x4` and `f64x2` sum/min/max) matching
@@ -1418,11 +1451,12 @@ public machine emit_reduce_float_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
     let is_valid: bool8 = (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HSUM_F32X4) || (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HMIN_F32X4)
         || (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HMAX_F32X4) || (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HSUM_F64X2) || (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HMIN_F64X2)
         || (operation_kind == |simd_stream|::OP_FLOAT_UNARY_HMAX_F64X2);
-    match is_valid {
+    let outcome: |simd_stream|::SimdEmitResult = match is_valid {
         false -> |simd_stream|::fail_emit(|simd_stream|::SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
             let first_alloc: |simd_stream|::ScratchAllocOutcome = |simd_stream|::allocate_scratch_local(
@@ -1553,5 +1587,6 @@ public machine emit_reduce_float_wasm(
                 }
             }
         }
-    }
+    };
+    outcome
 }

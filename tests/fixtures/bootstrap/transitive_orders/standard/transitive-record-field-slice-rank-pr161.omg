@@ -18,7 +18,7 @@ machine bfs_field_order(
 }
 
 machine run_field_order(items: @[u64], st: StepState) -> u64 {
-    match items.length <= 1000u64 && st.tail <= items.length {
+    transition items.length <= 1000u64 && st.tail <= items.length {
         true -> bfs_field_order(items, 0u64, st),
         false -> 0u64
     }
@@ -27,5 +27,5 @@ machine run_field_order(items: @[u64], st: StepState) -> u64 {
 public machine main() -> u8 {
     mutable arr: [u64; 2] = [1u64, 2u64];
     let st: StepState = StepState { other: 0u64, tail: 2u64 };
-    match run_field_order(@arr[0..2], st) == 2u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match run_field_order(@arr[0..2], st) == 2u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

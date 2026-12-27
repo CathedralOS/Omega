@@ -153,10 +153,10 @@ public machine work_stack_create(
 ) -> WorkStackCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<WorkItem>(256u64) {
+    let outcome: WorkStackCreateOutcome = match |dyn|::allocate_zeroed::<WorkItem>(256u64) {
         |dyn|::CreateOutcome::Failed -> WorkStackCreateOutcome::Failed { table: |rside|::CapacityTable::WorkItems, requested: 256 },
         |dyn|::CreateOutcome::Ok { buffer } -> {
-            transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
+            match |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<WorkItem>(move buffer);
                     WorkStackCreateOutcome::Failed {
@@ -179,7 +179,8 @@ public machine work_stack_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine work_stack_release(
@@ -234,10 +235,11 @@ public machine machine_work_stack_create(
 ) -> MachineWorkStackCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
+    let outcome: MachineWorkStackCreateOutcome = match |dyn|::allocate_zeroed::<MachineWorkItem>(64u64) {
         |dyn|::CreateOutcome::Failed -> MachineWorkStackCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } -> MachineWorkStackCreateOutcome::Ok { stack: MachineWorkStack { items: move buffer, len: 0u64 } }
-    }
+    };
+    outcome
 }
 
 public machine machine_work_stack_release(
@@ -289,11 +291,11 @@ public machine push_work_with_span(
 )
     reaches |vm|::OsPageMemory
 {
-    transition handle.arena_index == 0u32 || !is_ok(resolved) {
+    match handle.arena_index == 0u32 || !is_ok(resolved) {
         true -> {},
         false -> {
             let slot: u64 = stack.len;
-            transition slot < stack.items.length {
+            match slot < stack.items.length {
                 true -> {
                     let items_view: @mutable [WorkItem] = |dyn|::as_mut_slice::<WorkItem>(@mutable stack.items);
                     items_view[slot] = WorkItem {
@@ -318,7 +320,7 @@ public machine push_work_with_span(
                             },
                         false -> 0u64
                     };
-                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, needed) {
+                    match needed > slot && |dyn|::ensure_len_zeroed_in_place::<WorkItem>(@mutable stack.items, needed) {
                         true -> {
                             let items_view: @mutable [WorkItem] = |dyn|::as_mut_slice::<WorkItem>(@mutable stack.items);
                             items_view[slot] = WorkItem {
@@ -335,7 +337,7 @@ public machine push_work_with_span(
                 }
             }
         }
-    }
+    };
 }
 
 public machine push_work_machine_item(
@@ -347,11 +349,11 @@ public machine push_work_machine_item(
 )
     reaches |vm|::OsPageMemory
 {
-    transition is_ok(resolved) {
+    match is_ok(resolved) {
         false -> {},
         true -> {
             let slot: u64 = stack.machine_len;
-            transition slot < stack.machine_items.length {
+            match slot < stack.machine_items.length {
                 true -> {
                     let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
                     items_view[slot] = MachineWorkItem {
@@ -374,7 +376,7 @@ public machine push_work_machine_item(
                             },
                         false -> 0u64
                     };
-                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.machine_items, needed) {
+                    match needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.machine_items, needed) {
                         true -> {
                             let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.machine_items);
                             items_view[slot] = MachineWorkItem {
@@ -389,7 +391,7 @@ public machine push_work_machine_item(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_work_span(
@@ -399,13 +401,13 @@ public machine set_work_span(
     remaining: u32
 ) {
     let items_view: @mutable [WorkItem] = |dyn|::as_mut_slice::<WorkItem>(@mutable stack.items);
-    transition slot < items_view.length {
+    match slot < items_view.length {
         true -> {
             items_view[slot].next = next;
             items_view[slot].remaining = remaining;
         },
         false -> {}
-    }
+    };
 }
 
 public machine push_machine_work(
@@ -417,11 +419,11 @@ public machine push_machine_work(
 )
     reaches |vm|::OsPageMemory
 {
-    transition is_ok(resolved) {
+    match is_ok(resolved) {
         false -> {},
         true -> {
             let slot: u64 = stack.len;
-            transition slot < stack.items.length {
+            match slot < stack.items.length {
                 true -> {
                     let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
                     items_view[slot] = MachineWorkItem {
@@ -444,7 +446,7 @@ public machine push_machine_work(
                             },
                         false -> 0u64
                     };
-                    transition needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, needed) {
+                    match needed > slot && |dyn|::ensure_len_zeroed_in_place::<MachineWorkItem>(@mutable stack.items, needed) {
                         true -> {
                             let items_view: @mutable [MachineWorkItem] = |dyn|::as_mut_slice::<MachineWorkItem>(@mutable stack.items);
                             items_view[slot] = MachineWorkItem {
@@ -459,7 +461,7 @@ public machine push_machine_work(
                 }
             }
         }
-    }
+    };
 }
 
 public machine lookup_name_id(
@@ -495,14 +497,14 @@ public machine intern_type_binder(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let name: u32 = intern_identifier(source, arena, identifier, resolved);
-    transition name > 0 && (name as u64) <= |rside|::MAX_NAMES {
+    let outcome: u32 = match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
         false -> 0,
         true -> {
             let slot: u64 = (name - 1) as u64;
             let start: u64 = |rside|::name_starts_get(@resolved.names, slot) as u64;
             let end: u64 = start + (|rside|::name_lengths_get(@resolved.names, slot) as u64);
             let span: |rel|::SyntaxSpan = identifier.source_span.span;
-            transition {
+            match {
                 start >= end || end > resolved.names.bytes.length -> {
                     record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                     0
@@ -514,7 +516,8 @@ public machine intern_type_binder(
                 _ -> name
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_direct_child_in_namespace(
@@ -558,12 +561,12 @@ public machine bind_opened_witness(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let name_id: u32 = intern_type_binder(source, arena, name, resolved);
-    transition name_id == 0 || !is_ok(resolved) {
+    let outcome: u32 = match name_id == 0 || !is_ok(resolved) {
         true -> SYMBOL_NONE,
         false -> {
             let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, scope, name_id, KIND_GENERIC_PARAM);
             let span: |rel|::SyntaxSpan = name.source_span.span;
-            transition prior == SYMBOL_NONE {
+            match prior == SYMBOL_NONE {
                 true -> insert_symbol_raw(resolved, KIND_GENERIC_PARAM, scope, name_id, false, |rside|::NO_ROOT_DECLARATION, span.start as u64, span.end as u64),
                 false -> {
                     record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start as u64, span.end as u64, prior, SYMBOL_NONE);
@@ -571,7 +574,8 @@ public machine bind_opened_witness(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_runtime_name(
@@ -584,11 +588,11 @@ public machine bind_runtime_name(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let name_id: u32 = intern_identifier(source, owned, name, resolved);
-    transition name_id != 0u32 && is_ok(resolved) {
+    match name_id != 0u32 && is_ok(resolved) {
         true -> {
             let prior: u32 = |rside|::live_binding(resolved, scope, name_id);
             let span: |rel|::SyntaxSpan = name.source_span.span;
-            transition prior == SYMBOL_NONE {
+            match prior == SYMBOL_NONE {
                 true -> {
                     _ = insert_symbol_raw(resolved, kind, scope, name_id, false, index, span.start as u64, span.end as u64);
                 },
@@ -602,7 +606,7 @@ public machine bind_runtime_name(
             }
         },
         false -> {}
-    }
+    };
 }
 
 const REDECLARABLE_CORE_TYPES: u64 = 2;
@@ -628,7 +632,7 @@ machine redeclare_core_type(
     requires candidate <= REDECLARABLE_CORE_TYPES
     terminates by REDECLARABLE_CORE_TYPES - candidate
 {
-    transition candidate < REDECLARABLE_CORE_TYPES {
+    let outcome: u32 = match candidate < REDECLARABLE_CORE_TYPES {
         false -> {
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, existing, SYMBOL_NONE);
             SYMBOL_NONE
@@ -638,7 +642,7 @@ machine redeclare_core_type(
                 true -> "Never",
                 false -> "Unit"
             };
-            transition |rside|::name_equals(@resolved.names, name_id, core_name) {
+            match |rside|::name_equals(@resolved.names, name_id, core_name) {
                 true -> {
                     |rside|::rebind_symbol_kind_and_decl(resolved, (existing as u64) -| 1, kind, is_public, decl_index);
                     existing
@@ -646,7 +650,8 @@ machine redeclare_core_type(
                 false -> redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, existing, candidate + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_unique_symbol(
@@ -662,7 +667,7 @@ public machine insert_unique_symbol(
 ) -> u32 {
     let duplicate: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask);
     let slot: u64 = (duplicate as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         duplicate == SYMBOL_NONE -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end),
         parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_BUILTIN_TYPE && |rside|::symbol_decl_index_get(resolved, slot) == |rside|::NO_ROOT_DECLARATION ->
             redeclare_core_type(resolved, kind, name_id, is_public, decl_index, span_start, span_end, duplicate, 0),
@@ -670,7 +675,8 @@ public machine insert_unique_symbol(
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
             SYMBOL_NONE
         }
-    }
+    };
+    outcome
 }
 
 public machine init_side_table(
@@ -704,7 +710,7 @@ public machine init_side_table(
     ) {
         let name: u32 = |rside|::intern_name(@mutable resolved.names, name_text);
         let existing: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name, namespace_mask);
-        transition name == 0 || existing != SYMBOL_NONE || !is_ok(resolved) {
+        match name == 0 || existing != SYMBOL_NONE || !is_ok(resolved) {
             true -> {},
             false -> {
                 let sym: u32 = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
@@ -716,7 +722,7 @@ public machine init_side_table(
                     false -> {}
                 };
             }
-        }
+        };
     }
 
     machine seed_standard_builtins(
@@ -773,14 +779,14 @@ public machine init_side_table(
         requires index <= |functions|::BUILTIN_FUNCTION_COUNT
         terminates by |functions|::BUILTIN_FUNCTION_COUNT - index
     {
-        transition index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
+        match index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
             true -> {
                 let name: u32 = |rside|::intern_name(@mutable resolved.names, |functions|::builtin_fn_name(index));
                 _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
                 seed_functions(resolved, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine address_member(
@@ -822,7 +828,7 @@ public machine init_side_table(
         requires index <= |builtin|::CORE_DECL_COUNT
         terminates by |builtin|::CORE_DECL_COUNT - index
     {
-        transition index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
+        match index < |builtin|::CORE_DECL_COUNT && is_ok(resolved) {
             true -> {
                 let decl: u8 = |builtin|::core_decl_from_ordinal(index);
                 let name: u32 = |rside|::intern_name(@mutable resolved.names, |builtin|::core_decl_name(decl));
@@ -845,7 +851,7 @@ public machine init_side_table(
                 seed_core(resolved, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -887,7 +893,7 @@ public machine request_operator(
                 }
             };
         }
-    }
+    };
 
     machine visit(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -896,7 +902,7 @@ public machine request_operator(
     )
         terminates by fuel
     {
-        transition {
+        match {
             symbol == SYMBOL_NONE -> {},
             fuel == 0 || symbol as u64 > resolved.operator_next.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0),
             _ -> {
@@ -904,7 +910,7 @@ public machine request_operator(
                 request_body(resolved, symbol, true, BodyDemand::Call { count: 2 });
                 visit(resolved, next, fuel - 1)
             }
-        }
+        };
     }
 }
 
@@ -934,14 +940,14 @@ public machine request_body(
         },
         false -> {}
     };
-    transition {
+    match {
         !|rside|::uses_body_demand(resolved) || symbol == 0 || (symbol as u64) > MAX_SYMBOLS -> {},
         |rside|::overloaded(resolved, symbol) -> {
             let owner: u32 = |rside|::machine_overloads_get(resolved, (symbol - 1) as u64).group;
             group(resolved, owner, public_only, demand, 0)
         },
         _ -> request(resolved, (symbol - 1) as u64, demand)
-    }
+    };
 
     machine request(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -959,14 +965,14 @@ public machine request_body(
             },
             false -> {}
         };
-        transition |rside|::machine_bodies_get(resolved, slot) in |rside|::MachineBody::Deferred {
+        match |rside|::machine_bodies_get(resolved, slot) in |rside|::MachineBody::Deferred {
             true -> {
                 |rside|::mark_cold(resolved, |rside|::COLD_MACHINE_BODIES, slot);
                 |rside|::machine_bodies_set(resolved, slot, |rside|::MachineBody::Requested);
                 resolved.outstanding_bodies = resolved.outstanding_bodies +| 1;
             },
             false -> {}
-        }
+        };
     }
 
     machine group(
@@ -979,10 +985,7 @@ public machine request_body(
         requires slot <= MAX_SYMBOLS
     {
         let owner_u64: u64 = owner as u64;
-        transition slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(
-                resolved,
-                owner_u64 - 1
-            ) != 0u32 {
+        match slot == 0 && owner_u64 > 0 && owner_u64 <= MAX_SYMBOLS && |rside|::child_list_ready(resolved) && |rside|::symbol_name_get(resolved, owner_u64 - 1) != 0u32 {
             true -> {
                 let parent: u32 = |rside|::symbol_parent_get(resolved, owner_u64 - 1);
                 let name: u32 = |rside|::symbol_name_get(resolved, owner_u64 - 1);
@@ -990,7 +993,7 @@ public machine request_body(
                 group_chain(resolved, owner, public_only, demand, first_sym, MAX_SYMBOLS)
             },
             false -> group_scan(resolved, owner, public_only, demand, slot)
-        }
+        };
     }
 
     machine group_chain(
@@ -1003,7 +1006,7 @@ public machine request_body(
     )
         terminates by remaining
     {
-        transition symbol == SYMBOL_NONE || remaining == 0 {
+        match symbol == SYMBOL_NONE || remaining == 0 {
             true -> {},
             false -> {
                 let slot: u64 = (symbol - 1) as u64;
@@ -1025,7 +1028,7 @@ public machine request_body(
                 };
                 group_chain(resolved, owner, public_only, demand, next_sym, remaining - 1)
             }
-        }
+        };
     }
 
     machine group_scan(
@@ -1038,7 +1041,7 @@ public machine request_body(
         requires slot <= MAX_SYMBOLS
         terminates by MAX_SYMBOLS - slot
     {
-        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+        match slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
                 let header: |rside|::MachineOverload = |rside|::machine_overloads_get(resolved, slot);
@@ -1053,7 +1056,7 @@ public machine request_body(
                 };
                 group_scan(resolved, owner, public_only, demand, slot + 1)
             }
-        }
+        };
     }
 }
 
@@ -1065,15 +1068,15 @@ public machine request_implementation(
     owner: u32
 ) {
     let slot: u64 = (owner as u64) -| 1;
-    transition (!|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0) {
+    match (!|rside|::uses_body_demand(resolved) || !is_ok(resolved) || owner == 0) {
         true -> {},
         false -> {
-            transition (slot >= MAX_SYMBOLS) {
+            match (slot >= MAX_SYMBOLS) {
                 true -> {},
                 false -> {
-                    transition (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_CONFORMANCE) {
+                    match (|rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_CONFORMANCE) {
                         true -> {
-                            transition |rside|::child_list_ready(resolved) {
+                            match |rside|::child_list_ready(resolved) {
                                 true -> children_indexed(resolved, |rside|::first_child_symbol(resolved, owner), MAX_SYMBOLS),
                                 false -> children_scan(resolved, owner, 0)
                             }
@@ -1083,7 +1086,7 @@ public machine request_implementation(
                 }
             }
         }
-    }
+    };
 
     machine children_indexed(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -1092,7 +1095,7 @@ public machine request_implementation(
     )
         terminates by remaining
     {
-        transition child == SYMBOL_NONE || remaining == 0u64 {
+        match child == SYMBOL_NONE || remaining == 0u64 {
             true -> {},
             false -> {
                 let next_child: u32 = |rside|::next_sibling_symbol(resolved, child);
@@ -1103,7 +1106,7 @@ public machine request_implementation(
                 };
                 children_indexed(resolved, next_child, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine children_scan(
@@ -1114,7 +1117,7 @@ public machine request_implementation(
         requires slot <= MAX_SYMBOLS
         terminates by MAX_SYMBOLS - slot
     {
-        transition slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
+        match slot < (resolved.symbol_count as u64) && slot < MAX_SYMBOLS {
             false -> {},
             true -> {
                 match |rside|::symbol_parent_get(resolved, slot) == owner && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MACHINE {
@@ -1123,7 +1126,7 @@ public machine request_implementation(
                 };
                 children_scan(resolved, owner, slot + 1)
             }
-        }
+        };
     }
 }
 
@@ -1184,7 +1187,7 @@ public data ResolveWorkKind [copy] {
 public machine decode_resolve_work_kind(
     kind: u8
 ) -> ResolveWorkKind {
-    match {
+    transition {
         kind == WORK_TYPE || kind == WORK_SHARED_REFEREE || kind == WORK_CONST_ARG || kind == WORK_WITNESS_SLOT || kind == WORK_PROVIDER_ARGUMENTS ->
             ResolveWorkKind::TypeLike,
         kind == WORK_STATIC_ARGUMENT -> ResolveWorkKind::StaticArgument,

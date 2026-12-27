@@ -46,7 +46,8 @@ machine floor_log2_biased(
     value: u64
 ) -> u64
     requires value >= 512u64 && value <= 0x1_0000_00FFu64
-    ensures result >= 9u64 && result <= 32u64 {
+    ensures result >= 9u64 && result <= 32u64
+{
     let b32: u64 = match value >= 0x1_0000_0000u64 {
         true -> 32u64,
         _ -> 0u64
@@ -77,7 +78,7 @@ machine floor_log2_biased(
         _ -> 0u64
     };
     let msb: u64 = b32 + b16 + b8 + b4 + b2 + b1;
-    match msb >= 9u64 && msb <= 32u64 {
+    transition msb >= 9u64 && msb <= 32u64 {
         true -> msb,
         _ -> 9u64
     }
@@ -88,7 +89,7 @@ machine floor_log2_biased(
 public machine text_position(
     slot: u64
 ) -> TextPosition {
-    match slot < FIRST_TEXT_PAGE {
+    let outcome: TextPosition = match slot < FIRST_TEXT_PAGE {
         true -> TextPosition { page: 0u64, offset: slot },
         false ->
             match slot <= 0xFFFF_FFFFu64 {
@@ -104,7 +105,8 @@ public machine text_position(
                 },
                 false -> TextPosition { page: 0u64, offset: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // O(1) sequential page/offset cursor mirroring sequential decode/encode traversal
@@ -117,7 +119,7 @@ public machine text_cursor_start(
 public machine text_cursor_next(
     cursor: TextCursor
 ) -> TextCursor {
-    match cursor.page_len > 0u64 && cursor.offset < cursor.page_len - 1u64 {
+    let outcome: TextCursor = match cursor.page_len > 0u64 && cursor.offset < cursor.page_len - 1u64 {
         true -> TextCursor {
                 page: cursor.page,
                 offset: cursor.offset + 1u64,
@@ -136,7 +138,8 @@ public machine text_cursor_next(
                         page_len: cursor.page_len
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine wrapping_mul_u64(
@@ -163,13 +166,25 @@ machine read_tail_word(
     accumulated: u64
 ) -> u64
     requires byte_position <= bytes.length && shift_bits <= 64u64
-    terminates by bytes.length - byte_position {
+    terminates by bytes.length - byte_position
+{
     transition byte_position < bytes.length && shift_bits <= 56u64 {
-        true -> {
-            let next_word: u64 = accumulated | ((bytes[byte_position] as u64) << shift_bits);
-            read_tail_word(bytes, byte_position + 1u64, shift_bits + 8u64, next_word)
-        },
+        true -> read_tail_word_advance(bytes, byte_position, shift_bits, accumulated),
         _ -> accumulated
+    }
+
+    machine read_tail_word_advance(
+        bytes: @[u8],
+        byte_position: u64,
+        shift_bits: u64,
+        accumulated: u64
+    ) -> u64
+        requires byte_position <= bytes.length && shift_bits <= 64u64
+        terminates by bytes.length - byte_position
+        requires byte_position < bytes.length && shift_bits <= 56u64
+    {
+        let next_word: u64 = accumulated | ((bytes[byte_position] as u64) << shift_bits);
+        read_tail_word(bytes, byte_position + 1u64, shift_bits + 8u64, next_word)
     }
 }
 
@@ -179,20 +194,41 @@ machine hash_bytes_loop(
     hash: u64
 ) -> u64
     requires byte_position <= bytes.length
-    terminates by bytes.length - byte_position {
-    match bytes.length >= 8u64 && byte_position <= bytes.length - 8u64 {
-        true -> {
-            let word: u64 = |byte_obs|::load_u64_le(bytes, byte_position);
-            let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED);
-            hash_bytes_loop(bytes, byte_position + 8u64, mixed)
-        },
-        false -> {
-            let tail_word: u64 = match byte_position < bytes.length {
-                true -> read_tail_word(bytes, byte_position, 0u64, 0u64),
-                false -> 0u64
-            };
-            wrapping_mul_u64(rotl5(hash) ^ tail_word, TEXT_HASH_SEED)
-        }
+    terminates by bytes.length - byte_position
+{
+    transition bytes.length >= 8u64 && byte_position <= bytes.length - 8u64 {
+        true -> hash_bytes_loop_advance(bytes, byte_position, hash),
+        false -> hash_bytes_loop_finish(bytes, byte_position, hash)
+    }
+
+    machine hash_bytes_loop_advance(
+        bytes: @[u8],
+        byte_position: u64,
+        hash: u64
+    ) -> u64
+        requires byte_position <= bytes.length
+        terminates by bytes.length - byte_position
+        requires bytes.length >= 8u64 && byte_position <= bytes.length - 8u64
+    {
+        let word: u64 = |byte_obs|::load_u64_le(bytes, byte_position);
+        let mixed: u64 = wrapping_mul_u64(rotl5(hash) ^ word, TEXT_HASH_SEED);
+        hash_bytes_loop(bytes, byte_position + 8u64, mixed)
+    }
+
+    machine hash_bytes_loop_finish(
+        bytes: @[u8],
+        byte_position: u64,
+        hash: u64
+    ) -> u64
+        requires byte_position <= bytes.length
+        terminates by bytes.length - byte_position
+        requires !(bytes.length >= 8u64 && byte_position <= bytes.length - 8u64)
+    {
+        let tail_word: u64 = match byte_position < bytes.length {
+            true -> read_tail_word(bytes, byte_position, 0u64, 0u64),
+            false -> 0u64
+        };
+        wrapping_mul_u64(rotl5(hash) ^ tail_word, TEXT_HASH_SEED)
     }
 }
 
@@ -209,7 +245,7 @@ public machine index_word(
     tag: u32,
     slot: u64
 ) -> u64 {
-    match slot < 0xFFFF_FFFFu64 {
+    transition slot < 0xFFFF_FFFFu64 {
         false -> 0u64,
         true -> ((tag as u64) << 32u64) | (slot + 1u64)
     }
@@ -231,18 +267,35 @@ machine insert_word_loop(
     probe_steps: u64
 ) -> bool8
     requires mask < words.length && probe_steps <= words.length
-    terminates by words.length - probe_steps {
-    match probe_steps < words.length {
+    terminates by words.length - probe_steps
+{
+    transition probe_steps < words.length {
         false -> false,
-        true -> {
-            let current_bucket: u64 = bucket_position & mask;
-            match words[current_bucket] == 0u64 {
-                true -> {
-                    words[current_bucket] = word;
-                    true
-                },
-                false -> insert_word_loop(words, mask, word, (current_bucket + 1u64) & mask, probe_steps + 1u64)
-            }
+        true -> insert_word_loop_advance(words, mask, word, bucket_position, probe_steps)
+    }
+
+    machine insert_word_loop_advance(
+        words: @mutable [u64],
+        mask: u64,
+        word: u64,
+        bucket_position: u64,
+        probe_steps: u64
+    ) -> bool8
+        requires mask < words.length && probe_steps <= words.length
+        terminates by words.length - probe_steps
+        requires probe_steps < words.length
+    {
+        let current_bucket: u64 = bucket_position & mask;
+        let vacant: bool8 = words[current_bucket] == 0u64;
+        match vacant {
+            true -> {
+                words[current_bucket] = word;
+            },
+            false -> {}
+        };
+        transition vacant {
+            true -> true,
+            false -> insert_word_loop(words, mask, word, (current_bucket + 1u64) & mask, probe_steps + 1u64)
         }
     }
 }
@@ -252,7 +305,7 @@ public machine text_index_insert(
     words: @mutable [u64],
     word: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         (word & 0xFFFF_FFFFu64) == 0u64 -> false,
         words.length == 0u64 || (words.length & (words.length - 1u64)) != 0u64 -> false,
         _ -> {
@@ -261,7 +314,8 @@ public machine text_index_insert(
             let start: u64 = index_start(tag, mask);
             insert_word_loop(words, mask, word, start, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine probe_tag_loop(
@@ -273,23 +327,53 @@ machine probe_tag_loop(
     probe_steps: u64
 ) -> IndexProbeResult
     requires mask < words.length && probe_steps <= words.length
-    terminates by words.length - probe_steps {
-    match probe_steps < words.length {
+    terminates by words.length - probe_steps
+{
+    transition probe_steps < words.length {
         false -> IndexProbeResult {
                 found: false,
                 slot: NO_TEXT_SLOT,
                 position: bucket_position & mask
             },
-        true -> {
-            let current_bucket: u64 = bucket_position & mask;
-            let word: u64 = words[current_bucket];
-            match word == 0u64 {
-                true -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: current_bucket },
-                false ->
-                    match word == expected_word {
-                        true -> IndexProbeResult { found: true, slot: expected_slot, position: current_bucket },
-                        false -> probe_tag_loop(words, mask, expected_word, expected_slot, (current_bucket + 1u64) & mask, probe_steps + 1u64)
-                    }
+        true -> probe_tag_loop_advance(words, mask, expected_word, expected_slot, bucket_position, probe_steps)
+    }
+
+    machine probe_tag_loop_advance(
+        words: @[u64],
+        mask: u64,
+        expected_word: u64,
+        expected_slot: u64,
+        bucket_position: u64,
+        probe_steps: u64
+    ) -> IndexProbeResult
+        requires mask < words.length && probe_steps <= words.length
+        terminates by words.length - probe_steps
+        requires probe_steps < words.length
+    {
+        let current_bucket: u64 = bucket_position & mask;
+        let word: u64 = words[current_bucket];
+        transition word == 0u64 {
+            true -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: current_bucket },
+            false -> probe_tag_loop_step_2(words, mask, expected_word, expected_slot, probe_steps, word, current_bucket)
+        }
+
+        machine probe_tag_loop_step_2(
+            words: @[u64],
+            mask: u64,
+            expected_word: u64,
+            expected_slot: u64,
+            probe_steps: u64,
+            word: u64,
+            current_bucket: u64
+        ) -> IndexProbeResult
+            requires mask < words.length && probe_steps <= words.length
+            terminates by words.length - probe_steps
+            requires probe_steps < words.length
+            requires current_bucket <= mask
+        {
+            transition word == expected_word {
+                true -> IndexProbeResult { found: true, slot: expected_slot, position: current_bucket },
+                false -> probe_tag_loop(words, mask, expected_word, expected_slot, (current_bucket + 1u64) & mask, probe_steps + 1u64)
             }
         }
     }
@@ -301,7 +385,7 @@ public machine text_index_probe(
     tag: u32,
     expected_slot: u64
 ) -> IndexProbeResult {
-    transition {
+    let outcome: IndexProbeResult = match {
         words.length == 0u64 || (words.length & (words.length - 1u64)) != 0u64 -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: 0u64 },
         expected_slot >= 0xFFFF_FFFFu64 -> IndexProbeResult { found: false, slot: NO_TEXT_SLOT, position: 0u64 },
         _ -> {
@@ -310,7 +394,8 @@ public machine text_index_probe(
             let expected_word: u64 = index_word(tag, expected_slot);
             probe_tag_loop(words, mask, expected_word, expected_slot, start, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_partition_loop(
@@ -320,26 +405,58 @@ machine prefix_partition_loop(
     slot: u64
 ) -> u64
     requires low <= high && high <= prefixes.length
-    terminates by high - low {
-    match low < high {
+    terminates by high - low
+{
+    transition low < high {
         false -> low,
-        true -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            match prefixes[mid].end <= slot {
-                true -> {
-                    let next_low: u64 = mid + 1u64;
-                    transition high - next_low < high - low {
-                        true -> prefix_partition_loop(prefixes, next_low, high, slot),
-                        _ -> next_low
-                    }
-                },
-                false -> {
-                    transition mid - low < high - low {
-                        true -> prefix_partition_loop(prefixes, low, mid, slot),
-                        _ -> mid
-                    }
-                }
-            }
+        true -> prefix_partition_loop_advance(prefixes, low, high, slot)
+    }
+
+    machine prefix_partition_loop_advance(
+        prefixes: @[TextPrefixMeta],
+        low: u64,
+        high: u64,
+        slot: u64
+    ) -> u64
+        requires low <= high && high <= prefixes.length
+        terminates by high - low
+        requires low < high
+    {
+        let mid: u64 = low + ((high - low) / 2u64);
+        transition prefixes[mid].end <= slot {
+            true -> prefix_partition_loop_step_2(prefixes, low, high, slot, mid),
+            false -> prefix_partition_loop_step_3(prefixes, low, high, slot, mid)
+        }
+
+        machine prefix_partition_loop_step_2(
+            prefixes: @[TextPrefixMeta],
+            low: u64,
+            high: u64,
+            slot: u64,
+            mid: u64
+        ) -> u64
+            requires low <= high && high <= prefixes.length
+            terminates by high - low
+            requires low < high
+            requires low <= mid && mid < high
+        {
+            let next_low: u64 = mid + 1u64;
+            prefix_partition_loop(prefixes, next_low, high, slot)
+        }
+
+        machine prefix_partition_loop_step_3(
+            prefixes: @[TextPrefixMeta],
+            low: u64,
+            high: u64,
+            slot: u64,
+            mid: u64
+        ) -> u64
+            requires low <= high && high <= prefixes.length
+            terminates by high - low
+            requires low < high
+            requires low <= mid && mid < high
+        {
+            prefix_partition_loop(prefixes, low, mid, slot)
         }
     }
 }
@@ -352,7 +469,7 @@ public machine route_text_slot(
     local_storage_id: u64,
     slot: u64
 ) -> PrefixSlotResult {
-    match slot >= 0xFFFF_FFFFu64 {
+    let outcome: PrefixSlotResult = match slot >= 0xFFFF_FFFFu64 {
         true -> PrefixSlotResult { found: false, storage_id: 0u64, local_slot: 0u64 },
         false ->
             match slot >= prefix_len {
@@ -404,7 +521,8 @@ public machine route_text_slot(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine shared_prefix_loop(
@@ -417,22 +535,53 @@ machine shared_prefix_loop(
 ) -> u64
     requires prefix_index <= left_count && left_count <= left.length
     requires right_count <= right.length
-    terminates by left_count - prefix_index {
-    match prefix_index < left_count {
+    terminates by left_count - prefix_index
+{
+    transition prefix_index < left_count {
         false -> start,
-        true ->
-            match prefix_index < right_count {
-                false -> start,
-                true -> {
-                    let left_prefix: TextPrefixMeta = left[prefix_index];
-                    let right_prefix: TextPrefixMeta = right[prefix_index];
-                    match left_prefix.start == start && right_prefix.start == start && left_prefix.end >= start && left_prefix.end == right_prefix.end
-                            && left_prefix.storage_id != 0u64 && left_prefix.storage_id == right_prefix.storage_id {
-                        true -> shared_prefix_loop(left, left_count, right, right_count, prefix_index + 1u64, left_prefix.end),
-                        false -> start
-                    }
-                }
+        true -> shared_prefix_loop_advance(left, left_count, right, right_count, prefix_index, start)
+    }
+
+    machine shared_prefix_loop_advance(
+        left: @[TextPrefixMeta],
+        left_count: u64,
+        right: @[TextPrefixMeta],
+        right_count: u64,
+        prefix_index: u64,
+        start: u64
+    ) -> u64
+        requires prefix_index <= left_count && left_count <= left.length
+        requires right_count <= right.length
+        terminates by left_count - prefix_index
+        requires prefix_index < left_count
+    {
+        transition prefix_index < right_count {
+            false -> start,
+            true -> shared_prefix_loop_step_2(left, left_count, right, right_count, prefix_index, start)
+        }
+
+        machine shared_prefix_loop_step_2(
+            left: @[TextPrefixMeta],
+            left_count: u64,
+            right: @[TextPrefixMeta],
+            right_count: u64,
+            prefix_index: u64,
+            start: u64
+        ) -> u64
+            requires prefix_index <= left_count && left_count <= left.length
+            requires right_count <= right.length
+            terminates by left_count - prefix_index
+            requires prefix_index < left_count
+            requires prefix_index < right_count
+        {
+            let left_prefix: TextPrefixMeta = left[prefix_index];
+            let right_prefix: TextPrefixMeta = right[prefix_index];
+            transition left_prefix.start == start && right_prefix.start == start && left_prefix.end >= start && left_prefix.end == right_prefix.end
+                    && left_prefix.storage_id != 0u64 && left_prefix.storage_id == right_prefix.storage_id {
+                true -> shared_prefix_loop(left, left_count, right, right_count, prefix_index + 1u64, left_prefix.end),
+                false -> start
             }
+        }
     }
 }
 
@@ -448,7 +597,7 @@ public machine shared_prefix_skip(
     right_local_id: u64,
     total_len: u64
 ) -> u64 {
-    match left_count <= left.length {
+    let outcome: u64 = match left_count <= left.length {
         false -> 0u64,
         true ->
             match right_count <= right.length {
@@ -481,7 +630,8 @@ public machine shared_prefix_skip(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine zero_seen_loop(
@@ -490,13 +640,24 @@ machine zero_seen_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= seen.length
-    terminates by count - entry_index {
-    match entry_index < count {
-        true -> {
-            seen[entry_index] = false;
-            zero_seen_loop(seen, count, entry_index + 1u64)
-        },
+    terminates by count - entry_index
+{
+    transition entry_index < count {
+        true -> zero_seen_loop_advance(seen, count, entry_index),
         false -> {}
+    }
+
+    machine zero_seen_loop_advance(
+        seen: @mutable [bool8],
+        count: u64,
+        entry_index: u64
+    )
+        requires entry_index <= count && count <= seen.length
+        terminates by count - entry_index
+        requires entry_index < count
+    {
+        seen[entry_index] = false;
+        zero_seen_loop(seen, count, entry_index + 1u64)
     }
 }
 
@@ -508,21 +669,64 @@ machine check_renumber_loop(
 ) -> bool8
     requires entry_index <= count && count <= numbers.length
     requires count <= seen.length
-    terminates by count - entry_index {
-    match entry_index < count {
+    terminates by count - entry_index
+{
+    transition entry_index < count {
         false -> true,
-        true -> {
-            let target: u64 = numbers[entry_index] as u64;
-            match target < count {
-                false -> false,
-                true ->
-                    match seen[target] {
-                        true -> false,
-                        false -> {
-                            seen[target] = true;
-                            check_renumber_loop(numbers, count, seen, entry_index + 1u64)
-                        }
-                    }
+        true -> check_renumber_loop_advance(numbers, count, seen, entry_index)
+    }
+
+    machine check_renumber_loop_advance(
+        numbers: @[u32],
+        count: u64,
+        seen: @mutable [bool8],
+        entry_index: u64
+    ) -> bool8
+        requires entry_index <= count && count <= numbers.length
+        requires count <= seen.length
+        terminates by count - entry_index
+        requires entry_index < count
+    {
+        let target: u64 = numbers[entry_index] as u64;
+        transition target < count {
+            false -> false,
+            true -> check_renumber_loop_step_2(numbers, count, seen, entry_index, target)
+        }
+
+        machine check_renumber_loop_step_2(
+            numbers: @[u32],
+            count: u64,
+            seen: @mutable [bool8],
+            entry_index: u64,
+            target: u64
+        ) -> bool8
+            requires entry_index <= count && count <= numbers.length
+            requires count <= seen.length
+            terminates by count - entry_index
+            requires entry_index < count
+            requires target < count
+        {
+            transition seen[target] {
+                true -> false,
+                false -> check_renumber_loop_step_3(numbers, count, seen, entry_index, target)
+            }
+
+            machine check_renumber_loop_step_3(
+                numbers: @[u32],
+                count: u64,
+                seen: @mutable [bool8],
+                entry_index: u64,
+                target: u64
+            ) -> bool8
+                requires entry_index <= count && count <= numbers.length
+                requires count <= seen.length
+                terminates by count - entry_index
+                requires entry_index < count
+                requires target < count
+                requires !(seen[target])
+            {
+                seen[target] = true;
+                check_renumber_loop(numbers, count, seen, entry_index + 1u64)
             }
         }
     }
@@ -534,7 +738,7 @@ public machine validate_renumbering(
     count: u64,
     seen_scratch: @mutable [bool8]
 ) -> bool8 {
-    match numbers.length == count {
+    let outcome: bool8 = match numbers.length == count {
         false -> false,
         true ->
             match count <= seen_scratch.length {
@@ -544,7 +748,8 @@ public machine validate_renumbering(
                     check_renumber_loop(numbers, count, seen_scratch, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the zero-allocation identity fast path in `OwnedTextInterner::write_renumbered`.
@@ -558,14 +763,25 @@ public machine is_identity_renumbering(
         slot: u64
     ) -> bool8
         requires slot <= numbers.length
-        terminates by numbers.length - slot {
+        terminates by numbers.length - slot
+    {
         transition slot < numbers.length {
-            true ->
-                match (numbers[slot] as u64) == slot {
-                    true -> check(numbers, slot + 1u64),
-                    false -> false
-                },
+            true -> check_advance(numbers, slot),
             _ -> true
+        }
+
+        machine check_advance(
+            numbers: @[u32],
+            slot: u64
+        ) -> bool8
+            requires slot <= numbers.length
+            terminates by numbers.length - slot
+            requires slot < numbers.length
+        {
+            transition (numbers[slot] as u64) == slot {
+                true -> check(numbers, slot + 1u64),
+                false -> false
+            }
         }
     }
 }
@@ -577,14 +793,15 @@ public machine validate_renumbering_fast(
     count: u64,
     seen_scratch: @mutable [bool8]
 ) -> bool8 {
-    match numbers.length == count {
+    let outcome: bool8 = match numbers.length == count {
         false -> false,
         true ->
             match is_identity_renumbering(numbers) {
                 true -> true,
                 false -> validate_renumbering(numbers, count, seen_scratch)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the pre-sized single-generation index sizing in `OwnedTextInterner::read`:
@@ -593,7 +810,7 @@ public machine validate_renumbering_fast(
 public machine required_index_words(
     count: u64
 ) -> u64 {
-    match count == 0u64 {
+    transition count == 0u64 {
         true -> 0u64,
         false -> grow(count, FIRST_INDEX_WORDS, 0u64)
     }
@@ -604,14 +821,26 @@ public machine required_index_words(
         steps: u64
     ) -> u64
         requires steps < INDEX_GENERATIONS
-        terminates by INDEX_GENERATIONS - steps {
-        match count <= words / 2u64 {
+        terminates by INDEX_GENERATIONS - steps
+    {
+        transition count <= words / 2u64 {
             true -> words,
-            false ->
-                match steps + 1u64 < INDEX_GENERATIONS && words <= 0x7FFF_FFFF_FFFF_FFFFu64 {
-                    true -> grow(count, words << 1u64, steps + 1u64),
-                    false -> 0u64
-                }
+            false -> grow_advance(count, words, steps)
+        }
+
+        machine grow_advance(
+            count: u64,
+            words: u64,
+            steps: u64
+        ) -> u64
+            requires steps < INDEX_GENERATIONS
+            terminates by INDEX_GENERATIONS - steps
+            requires count > words / 2u64
+        {
+            transition steps + 1u64 < INDEX_GENERATIONS && words <= 0x7FFF_FFFF_FFFF_FFFFu64 {
+                true -> grow(count, words << 1u64, steps + 1u64),
+                false -> 0u64
+            }
         }
     }
 }

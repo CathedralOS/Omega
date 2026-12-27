@@ -48,11 +48,12 @@ public data NamesCreateOutcome {
 
 public machine names_create(
 ) -> NamesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |service|::surface_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: NamesCreateOutcome = match |service|::surface_create() {
         |service|::SurfaceCreateOutcome::Failed -> NamesCreateOutcome::Failed,
         |service|::SurfaceCreateOutcome::Ok { surface } -> {
-            transition |vm_pages|::allocate_zeroed::<|plans|::RecordPage>(1u64) {
+            match |vm_pages|::allocate_zeroed::<|plans|::RecordPage>(1u64) {
                 |vm_pages|::ZeroedAllocation::Failed -> {
                     |service|::surface_release(move surface);
                     NamesCreateOutcome::Failed
@@ -77,13 +78,15 @@ public machine names_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine names_release(
     names: Names
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { service, records_page, .. } = move names;
     |vm_pages|::release_plain::<|plans|::RecordPage>(move records_page);
     |service|::surface_release(move service);
@@ -123,16 +126,17 @@ public machine retain_in(
     names: @mutable Names,
     scratch: @mutable |plans|::EntryPlanScratch
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear(names);
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
-    transition {
+    let outcome: bool8 = match {
         !|sources|::selected(calling_file) || generation == 0 || path.length == 0 -> false,
         start > input.length || size > input.length - start -> false,
         _ -> {
             let owner: |provenance|::DigestResult = |sources|::retain_entry(workspace, input, file);
-            transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
+            match owner.ok && encode(path, @owner.digest, names) && |policy|::project(
                     @input[start..start + size],
                     file.source_id,
                     generation,
@@ -185,7 +189,7 @@ public machine retain_in(
                             ),
                         false -> |plans|::Plan { .. }
                     };
-                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
+                    match names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
                             && names.plan.vocabulary_id == calling_file.source_id && |sources|::retain_module(workspace, names.plan.scope) {
                         true -> {
                             names.source_id = file.source_id;
@@ -204,7 +208,8 @@ public machine retain_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain(
@@ -221,16 +226,17 @@ public machine retain(
     binding: |vocabulary|::Binding,
     names: @mutable Names
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear(names);
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
-    transition {
+    let outcome: bool8 = match {
         !|sources|::selected(calling_file) || generation == 0 || path.length == 0 -> false,
         start > input.length || size > input.length - start -> false,
         _ -> {
             let owner: |provenance|::DigestResult = |sources|::retain_entry(workspace, input, file);
-            transition owner.ok && encode(path, @owner.digest, names) && |policy|::project(
+            match owner.ok && encode(path, @owner.digest, names) && |policy|::project(
                     @input[start..start + size],
                     file.source_id,
                     generation,
@@ -282,7 +288,7 @@ public machine retain(
                             ),
                         false -> |plans|::Plan { .. }
                     };
-                    transition names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
+                    match names.realization.generation == generation && names.plan.helper != 0 && bind_realization(input, file, @owner.digest, names)
                             && names.plan.vocabulary_id == calling_file.source_id && |sources|::retain_module(workspace, names.plan.scope) {
                         true -> {
                             names.source_id = file.source_id;
@@ -301,7 +307,8 @@ public machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode(
@@ -327,8 +334,9 @@ machine encode(
         offset: u64
     )
         requires offset <= value.length
-        terminates by value.length - offset {
-        transition offset < value.length && writer.ok {
+        terminates by value.length - offset
+    {
+        match offset < value.length && writer.ok {
             false -> {},
             true -> {
                 let byte: u8 = value[offset];
@@ -345,7 +353,7 @@ machine encode(
                 };
                 append_double_escaped_atom(output, writer, value, offset + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -373,7 +381,7 @@ machine bind_realization(
     let length: u64 = file.relative_source.length;
     let start: u64 = file.source.offset;
     let size: u64 = file.source.length;
-    transition {
+    let outcome: bool8 = match {
         length == 0 || route > input.length || length > input.length - route -> false,
         start > input.length || size > input.length - start -> false,
         _ -> {
@@ -387,5 +395,6 @@ machine bind_realization(
             |policy|::append(@mutable qualified, entry);
             valid && qualified.writer.ok && exact_name(|policy|::text(@qualified), owner, @mutable names.policy_entry)
         }
-    }
+    };
+    outcome
 }

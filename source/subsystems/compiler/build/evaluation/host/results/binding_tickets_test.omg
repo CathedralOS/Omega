@@ -26,7 +26,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -44,7 +45,8 @@ machine probe(
     second: |tickets|::Binding
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     check(host.count == 2);
     let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
     let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
@@ -97,9 +99,10 @@ machine probe(
 public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -129,15 +132,16 @@ public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
             check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Refused);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit_order()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -176,15 +180,16 @@ public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit
             check(host.committed == 0);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_service_descriptions_share_tickets_but_never_execute_roots()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -255,15 +260,16 @@ public machine test_service_descriptions_share_tickets_but_never_execute_roots()
             check(!|tickets|::install_service(@mutable host, @mutable buffers, prepare, describe, 1, 3));
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_product_service_tickets_issue_only_the_performed_path()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -336,7 +342,7 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
 
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 
     machine same_path(
         actual: @[u8],
@@ -344,7 +350,8 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
         index: u64
     ) -> bool8
         requires index <= expected.length
-        terminates by expected.length - index {
+        terminates by expected.length - index
+    {
         transition {
             actual.length != expected.length -> false,
             index == expected.length -> true,
@@ -357,7 +364,8 @@ public machine test_product_service_tickets_issue_only_the_performed_path()
 public machine test_reflected_service_catalog_admits_only_complete_graphs()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable catalog: |reflection|::Catalog = |reflection|::Catalog { .. };
     mutable rows: [|wire|::ServiceDeclarationRow; 2] = [
         |wire|::ServiceDeclarationRow { service_id: 3, identity: 7, .. },
@@ -400,9 +408,10 @@ machine site(
 public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -448,15 +457,16 @@ public machine test_unsafe_atoms_require_an_executed_pair_and_the_returned_owner
             check(|vocabulary|::unsafe_atom_set_is_empty(|tickets|::returned_unsafe_atoms(@host, other)));
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -475,7 +485,7 @@ public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
             check(!|tickets|::returned_to(@host, owner));
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 machine native_arguments(
@@ -497,9 +507,10 @@ machine native_arguments(
 public machine test_native_batch_reaches_the_last_ticket()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -544,7 +555,7 @@ public machine test_native_batch_reaches_the_last_ticket()
 
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 
     machine install_batch(
         host: @mutable |tickets|::Activation,
@@ -555,15 +566,16 @@ public machine test_native_batch_reaches_the_last_ticket()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = index *| 2;
                 check(|tickets|::install_native(host, buffers, site(operation +| 1, 1), site(operation +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
                 install_batch(host, buffers, index + 1, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine run_batch(
@@ -576,8 +588,9 @@ public machine test_native_batch_reaches_the_last_ticket()
         requires remaining <= LEGACY_PAIR_COUNT
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by remaining {
-        transition remaining != 0 {
+        terminates by remaining
+    {
+        match remaining != 0 {
             true -> {
                 let operation: u64 = (remaining - 1) *| 2;
                 let ticket: u64 = LEGACY_PAIR_COUNT - remaining;
@@ -587,7 +600,7 @@ public machine test_native_batch_reaches_the_last_ticket()
                 run_batch(host, buffers, owner, receiver, remaining - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -595,9 +608,10 @@ public machine test_native_batch_reaches_the_last_ticket()
 public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -662,7 +676,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
 
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 
     machine install_unsafe_batch(
         host: @mutable |tickets|::Activation,
@@ -673,8 +687,9 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit && limit <= 1000
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = index *| 2;
                 let atom: u8 = (index % |vocabulary|::UNSAFE_ATOM_COUNT) as u8;
@@ -682,7 +697,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
                 install_unsafe_batch(host, buffers, index + 1, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine install_native_batch(
@@ -695,15 +710,16 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = base_op +| (index *| 2);
                 check(|tickets|::install_native(host, buffers, site(operation +| 1, 1), site(operation +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
                 install_native_batch(host, buffers, index + 1, limit, base_op)
             },
             false -> {}
-        }
+        };
     }
 
     machine install_provider_batch(
@@ -716,15 +732,16 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = base_op +| (index *| 2);
                 check(|tickets|::install_provider(host, buffers, site(operation +| 1, 1), site(operation +| 2, 2), index, |tickets|::ProviderForm::Target));
                 install_provider_batch(host, buffers, index + 1, limit, base_op)
             },
             false -> {}
-        }
+        };
     }
 
     machine run_unsafe_batch(
@@ -738,8 +755,9 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = index *| 2;
                 check(|tickets|::dispatch(host, buffers, owner, site(operation +| 1, 1), receiver) in |tickets|::Result::Ticket);
@@ -747,7 +765,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
                 run_unsafe_batch(host, buffers, owner, receiver, index + 1, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine run_native_batch(
@@ -763,8 +781,9 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = base_op +| (index *| 2);
                 let ticket: u64 = ticket_base +| index;
@@ -774,7 +793,7 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
                 run_native_batch(host, buffers, owner, receiver, index + 1, limit, base_op, ticket_base)
             },
             false -> {}
-        }
+        };
     }
 
     machine run_provider_batch(
@@ -790,8 +809,9 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
         requires index <= limit
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 let operation: u64 = base_op +| (index *| 2);
                 let ticket: u64 = ticket_base +| index;
@@ -801,16 +821,17 @@ public machine test_mixed_system_scale_batch_grows_across_legacy_boundary()
                 run_provider_batch(host, buffers, owner, receiver, index + 1, limit, base_op, ticket_base)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_discarded_pairs_release_both_colliding_operations_for_retry()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -835,15 +856,16 @@ public machine test_discarded_pairs_release_both_colliding_operations_for_retry(
             check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(4097, 2), native_arguments(0, 0, kind, 1)) in |tickets|::Result::Unit);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_colliding_operations_keep_their_exact_site_and_boundary()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -868,15 +890,16 @@ public machine test_colliding_operations_keep_their_exact_site_and_boundary()
             check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 1), receiver) in |tickets|::Result::Refused);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_order()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -923,15 +946,16 @@ public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_
             };
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_an_unfinished_build_discards_its_native_selections()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -953,15 +977,16 @@ public machine test_an_unfinished_build_discards_its_native_selections()
             check(host.native_sites == 0 && host.native_count == 0);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1008,15 +1033,16 @@ public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_
             check(host.providers[3].target == |catalog|::TARGET_NONE && host.providers[3].mode == |catalog|::COMP_MODE_INDEPENDENT);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_return()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1048,7 +1074,7 @@ public machine test_provider_and_root_tickets_cannot_cross_or_escape_on_failed_r
             check(host.provider_count == 0 && host.provider_sites == 0);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 machine group_layout(
@@ -1067,9 +1093,10 @@ machine tests_facet(
 public machine test_group_tickets_require_the_original_tests_facet_and_paired_commit()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1129,15 +1156,16 @@ public machine test_group_tickets_require_the_original_tests_facet_and_paired_co
             check(host.groups[0].index == 1 && host.groups[0].disabled && host.groups[1].index == 0 && !host.groups[1].disabled);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_incomplete_activation_discards_group_registrations()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1160,15 +1188,16 @@ public machine test_incomplete_activation_discards_group_registrations()
             check(|tickets|::dispatch(@mutable host, @mutable buffers, owner, site(2, 2), commit) in |tickets|::Result::Refused);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_targeted_provider_requires_the_original_group_execution()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1241,7 +1270,7 @@ public machine test_targeted_provider_requires_the_original_group_execution()
             check(|tickets|::finish(@mutable host, @mutable buffers, owner, true) in |tickets|::Completion::Returned);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 machine poison_u64_slice(
@@ -1250,14 +1279,15 @@ machine poison_u64_slice(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
-    transition index == destination.length {
+    terminates by destination.length - index
+{
+    match index == destination.length {
         true -> {},
         false -> {
             destination[index] = value;
             poison_u64_slice(destination, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_large_service_catalog_inputs(
@@ -1267,8 +1297,9 @@ machine fill_large_service_catalog_inputs(
 )
     requires rows.length == 160u64 && parents.length == 300u64
     requires index <= 160u64
-    terminates by 160u64 - index {
-    transition index == 160u64 {
+    terminates by 160u64 - index
+{
+    match index == 160u64 {
         true -> {},
         false -> {
             let sid: u64 = 1000u64 + index * 7u64;
@@ -1302,7 +1333,7 @@ machine fill_large_service_catalog_inputs(
             };
             fill_large_service_catalog_inputs(rows, parents, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_large_service_catalog_entries(
@@ -1315,8 +1346,9 @@ machine verify_large_service_catalog_entries(
     requires dst_ids.length == 160u64 && dst_services.length == 160u64
     requires index <= 160u64
     crashes? Trap
-    terminates by 160u64 - index {
-    transition index == 160u64 {
+    terminates by 160u64 - index
+{
+    match index == 160u64 {
         true -> {},
         false -> {
             let expected_ident: u32 = ((index + 1u64) * 3u64) as u32;
@@ -1329,7 +1361,7 @@ machine verify_large_service_catalog_entries(
             check(|reflection|::identity_indexed(dst_ids, dst_services, index_exact, expected_sid) == expected_ident);
             verify_large_service_catalog_entries(dst_ids, dst_services, index_prime, index_exact, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_resolved_parents_loop(
@@ -1341,8 +1373,9 @@ machine verify_resolved_parents_loop(
     requires raw_parents.length == dst_parents.length
     requires index <= raw_parents.length
     crashes? Trap
-    terminates by raw_parents.length - index {
-    transition index == raw_parents.length {
+    terminates by raw_parents.length - index
+{
+    match index == raw_parents.length {
         true -> {},
         false -> {
             let slot_idx: u64 = dst_parents[index];
@@ -1356,13 +1389,14 @@ machine verify_resolved_parents_loop(
             };
             verify_resolved_parents_loop(dst_ids, raw_parents, dst_parents, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_service_catalog_unbounded_slices_and_id_index()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Reverse identity order, beyond the host module buffer sizes.
     mutable rows: [|wire|::ServiceDeclarationRow; 160];
     mutable raw_parents: [u64; 300];
@@ -1573,9 +1607,10 @@ public machine test_service_catalog_unbounded_slices_and_id_index()
 public machine test_aud5_boundary_acceptance_and_representation_selection_tickets()
     satisfies BindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1618,15 +1653,16 @@ public machine test_aud5_boundary_acceptance_and_representation_selection_ticket
             check(|tickets|::returned_to(@host, owner));
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_pair_count_must_fit_live_storage_and_site_encoding()
     satisfies BindingTests::bounds
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1641,15 +1677,16 @@ public machine test_pair_count_must_fit_live_storage_and_site_encoding()
             check(host.count == |tickets|::MAX_BINDING_PAIRS && host.native_sites == 0 && buffers.sites.length == before);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
     satisfies BindingTests::growth
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -1687,7 +1724,7 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
             check(host.count == 1u64);
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 
     machine install_many_unsafe(
         host: @mutable |tickets|::Activation,
@@ -1698,8 +1735,9 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
         requires index <= limit && limit <= 10000u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 let op_base: u64 = index * 2u64 + 1u64;
@@ -1712,7 +1750,7 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
                 check(|tickets|::install_unsafe(host, buffers, prep, commit, (index + 1u64) as u32, (index % 4u64) as u8));
                 install_many_unsafe(host, buffers, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine check_pair_dispatch(
@@ -1725,7 +1763,8 @@ public machine test_binding_tickets_grows_sites_beyond_legacy_8192_slots()
     )
         requires pair_index <= 10000u64
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         let op_base: u64 = pair_index * 2u64 + 1u64;
         let prep: |tickets|::Site = |tickets|::Site { machine_id: 1u64, operation_id: op_base, boundary_id: 1u64 };
         let commit: |tickets|::Site = |tickets|::Site {

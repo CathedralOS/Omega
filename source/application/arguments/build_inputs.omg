@@ -33,7 +33,7 @@ public machine profile_name(
     inventory: @Inventory
 ) -> @[u8] {
     let length: u64 = inventory.profile.length;
-    match length <= inventory.profile.bytes.length {
+    transition length <= inventory.profile.bytes.length {
         true -> @inventory.profile.bytes[..length],
         false -> @inventory.profile.bytes[..0]
     }
@@ -55,7 +55,7 @@ public machine add(
 ) {
     let start: u64 = inventory.used;
     let count: u64 = inventory.count;
-    transition {
+    match {
         inventory.issue in Issue::Noncanonical || inventory.issue in Issue::Capacity -> {},
         count > inventory.entries.length || start > inventory.paths.length || name.length > inventory.paths.length - start -> {
             inventory.issue = Issue::Capacity;
@@ -63,7 +63,7 @@ public machine add(
         _ -> {
             let end: u64 = |src|::append_bytes(@mutable inventory.paths[..], start, name);
             let path: |selection|::PathSpan = |selection|::PathSpan { start: start, len: name.length };
-            transition path.start <= inventory.paths.length && path.len <= inventory.paths.length - path.start && end == start + name.length {
+            match path.start <= inventory.paths.length && path.len <= inventory.paths.length - path.start && end == start + name.length {
                 false -> {
                     inventory.issue = Issue::Capacity;
                 },
@@ -113,7 +113,7 @@ public machine add(
                 }
             }
         }
-    }
+    };
 }
 
 machine less(
@@ -122,7 +122,8 @@ machine less(
     index: u64
 ) -> bool8
     requires index <= left.length
-    terminates by left.length - index {
+    terminates by left.length - index
+{
     transition {
         index >= right.length -> false,
         index >= left.length -> true,
@@ -134,7 +135,7 @@ machine less(
 public machine finish(
     inventory: @Inventory
 ) -> Issue {
-    transition {
+    let outcome: Issue = match {
         !(inventory.issue in Issue::None) -> inventory.issue,
         inventory.count > inventory.entries.length -> Issue::Capacity,
         _ -> {
@@ -144,14 +145,16 @@ public machine finish(
                 |selection|::CaptureOverlap::Nested { path, ancestor } -> Issue::Nested { path: path, ancestor: ancestor }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine report(
     inventory: @Inventory,
     issue: Issue
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match issue {
         Issue::Missing { optional } -> {
             |err|::ErrorConsole::write(
@@ -185,7 +188,8 @@ machine write_path(
     pool: @[u8],
     span: |selection|::PathSpan
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("[");
     match span.start <= pool.length && span.len <= pool.length - span.start {
         true -> write_bytes(@pool[span.start..span.start + span.len], 0),
@@ -199,8 +203,9 @@ machine write_path(
     )
         reaches |process|::StandardError
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        match index < path.length {
             false -> {},
             true -> {
                 mutable digits: [u8; 3];
@@ -212,6 +217,6 @@ machine write_path(
                 |err|::ErrorConsole::write(@digits[..length]);
                 write_bytes(path, index + 1)
             }
-        }
+        };
     }
 }

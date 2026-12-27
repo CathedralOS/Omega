@@ -33,10 +33,11 @@ machine consume_with_neighbor_checks<'scope>(
     attributes: @Attributes<'scope>
 ) -> u16 {
     let result: u16 = consume(attributes);
-    transition neighbors_valid(attributes) {
+    let outcome: u16 = match neighbors_valid(attributes) {
         true -> result,
         false -> 1
-    }
+    };
+    outcome
 }
 
 data Main {}

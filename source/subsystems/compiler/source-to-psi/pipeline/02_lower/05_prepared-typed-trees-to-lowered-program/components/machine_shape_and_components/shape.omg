@@ -122,8 +122,9 @@ machine select_served_loop(
     first_non_violation_code: u64
 ) -> ServedResult
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: ServedResult = match index >= rows.length {
         true ->
             match has_non_violation {
                 true -> ServedResult {
@@ -148,7 +149,8 @@ machine select_served_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_served_refusal(
@@ -163,7 +165,7 @@ public machine select_served_refusal(
 public machine validate_machine_declaration(
     decl: MachineDeclRow
 ) -> DeclCheckResult {
-    match decl.symbol == 0u64 || !decl.is_machine {
+    let outcome: DeclCheckResult = match decl.symbol == 0u64 || !decl.is_machine {
         true -> DeclCheckResult { status: STATUS_FOREIGN, state_symbol: 0u64 },
         false -> {
             let sealed_boundary_namespace: bool8 = decl.has_bodyless_signature && decl.supply_mode == SUPPLY_BOUNDARY && decl.is_sealed_callable;
@@ -180,7 +182,8 @@ public machine validate_machine_declaration(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_params_range_loop(
@@ -194,8 +197,9 @@ machine scan_params_range_loop(
 ) -> ParamScanResult
     requires current <= end && end <= params.length
     requires type_count <= 1000000u64
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: ParamScanResult = match current >= end {
         true -> ParamScanResult {
                 all_proof: all_proof,
                 all_generic_entry_supported: all_ge,
@@ -215,7 +219,8 @@ machine scan_params_range_loop(
             };
             scan_params_range_loop(params, current + 1u64, end, all_proof && is_proof, all_ge && is_ge_ok, all_app && is_app_ok, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine check_enclosing_eligible_loop(
@@ -224,15 +229,17 @@ machine check_enclosing_eligible_loop(
     end: u64
 ) -> bool8
     requires current <= end && end <= params.length
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: bool8 = match current >= end {
         true -> true,
         false ->
             match !params[current].is_eligible_enclosing {
                 true -> false,
                 false -> check_enclosing_eligible_loop(params, current + 1u64, end)
             }
-    }
+    };
+    outcome
 }
 
 machine check_enclosing_shape_parameters(
@@ -243,7 +250,7 @@ machine check_enclosing_shape_parameters(
 ) -> u64 {
     let enclosing_bad: bool8 = input.enclosing_param_start > params.length || input.enclosing_param_len > params.length - input.enclosing_param_start
         || ((input.enclosing_param_len == 0u64) != input.enclosing_span_empty);
-    match enclosing_bad {
+    let outcome: u64 = match enclosing_bad {
         true -> STATUS_FOREIGN,
         false -> {
             let enclosing_end: u64 = input.enclosing_param_start + input.enclosing_param_len;
@@ -266,7 +273,8 @@ machine check_enclosing_shape_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_shape_parameters(
@@ -275,7 +283,7 @@ machine check_shape_parameters(
     effective_reading: u64
 ) -> u64 {
     let own_bad: bool8 = input.own_param_start > params.length || input.own_param_len > params.length - input.own_param_start || ((input.own_param_len == 0u64) != input.own_param_span_empty);
-    match own_bad {
+    let outcome: u64 = match own_bad {
         true -> STATUS_FOREIGN,
         false -> {
             let own_end: u64 = input.own_param_start + input.own_param_len;
@@ -293,7 +301,8 @@ machine check_shape_parameters(
                 _ -> STATUS_UNSERVED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::machine_shape with single-pass zero-alloc parameter validation.
@@ -309,7 +318,7 @@ public machine validate_machine_shape(
     let generic_entry: bool8 = effective_reading == READING_GENERIC_ENTRY;
     let satisfies_allowed: bool8 = effective_reading == READING_CLOSED || effective_reading == READING_IMPLEMENTATION || effective_reading == READING_PROVIDER
         || effective_reading == READING_GENERIC_ENTRY || (input.rigid_mode && effective_reading == READING_APPLIED);
-    match {
+    let outcome: u64 = match {
         input.has_app_template && !input.all_states_have_callable_template -> STATUS_FOREIGN,
         input.has_lexical_region_origin -> STATUS_FOREIGN,
         input.supply_mode != SUPPLY_CHECKED_BODY && !claim -> STATUS_UNSERVED,
@@ -336,5 +345,6 @@ public machine validate_machine_shape(
                     }
             }
         }
-    }
+    };
+    outcome
 }

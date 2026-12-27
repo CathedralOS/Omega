@@ -13,7 +13,8 @@ public trait Stage01UnaryPrefixesAndConstantsTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine push(
     kind: u8,
     start: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|tokens|::stream_push_raw(stream, kind, start));
 }
 
@@ -38,8 +40,9 @@ machine prefix(
     end: u64,
     type_context: bool8
 ) -> |upc|::UnaryPrefixResult
-    crashes? Trap {
-    match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    crashes? Trap
+{
+    transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         true -> |upc|::classify_unary_prefix(source, stream, start, end, type_context),
         false -> {
             crash Trap;
@@ -53,10 +56,11 @@ machine starts_named_target(
     start: u64,
     end: u64
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |upc|::UnaryPrefixResult = prefix(source, stream, start, end, false);
     let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
-    match result.status == |upc|::PREFIX_OK && result.next_index <= kinds.length && end <= |tokens|::COMPACT_MAX_TOKENS {
+    transition result.status == |upc|::PREFIX_OK && result.next_index <= kinds.length && end <= |tokens|::COMPACT_MAX_TOKENS {
         true -> |upc|::starts_named_transition_target(kinds, result),
         false -> {
             crash Trap;
@@ -66,7 +70,8 @@ machine starts_named_target(
 
 public machine test_unary_prefixes()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "7 value !~$- move $x move:";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -109,7 +114,8 @@ public machine test_unary_prefixes()
 
 public machine test_borrow_access()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "@'a @mutable x @ /*gap*/ write out @writer";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -154,7 +160,8 @@ public machine test_borrow_access()
 
 public machine test_acknowledgement_order_and_modalities()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "suspends? blocks work blocks? suspends work suspends suspends? work blocks blocks? work suspends blocks? work suspend work blocks requires";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -228,7 +235,8 @@ public machine test_acknowledgement_order_and_modalities()
 
 public machine test_transition_acknowledgements()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "suspends? blocks? work";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -258,7 +266,8 @@ public machine test_transition_acknowledgements()
 
 public machine test_parenthesized_call_with_trivia()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "blocks(next) /*gap*/ (args)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -292,7 +301,8 @@ public machine test_parenthesized_call_with_trivia()
 
 public machine test_nested_parenthesized_call()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "blocks(pick[a]{b})(x)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -323,7 +333,8 @@ public machine test_nested_parenthesized_call()
 
 public machine test_unmatched_closer_ends_call_lookahead()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "blocks(next])(args)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -349,7 +360,8 @@ public machine test_unmatched_closer_ends_call_lookahead()
 
 public machine test_unclosed_bracket()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "blocks([x)(y)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -375,7 +387,8 @@ public machine test_unclosed_bracket()
 
 public machine test_unclosed_brace()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "blocks({x)(y)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -401,7 +414,8 @@ public machine test_unclosed_brace()
 
 public machine test_boolean_is_not_a_named_target()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "true";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -420,7 +434,8 @@ public machine test_boolean_is_not_a_named_target()
 
 public machine test_invoke_prefix_and_static_invoke_call()
     satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "invoke cb(x) invoke(x) invoke (get())(x)";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {

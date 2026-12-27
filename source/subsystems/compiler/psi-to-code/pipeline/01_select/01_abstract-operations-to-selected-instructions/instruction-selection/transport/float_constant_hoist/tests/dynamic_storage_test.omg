@@ -11,15 +11,17 @@ public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +32,8 @@ machine check(
 public machine test_liveness_last_word_and_invalid_dimensions()
     satisfies HoistStorageTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |hoist|::create_liveness_scratch() {
         |hoist|::LivenessScratchOutcome::Failed -> {
             crash Trap;
@@ -83,5 +86,5 @@ public machine test_liveness_last_word_and_invalid_dimensions()
             |hoist|::release_liveness_scratch(move scratch);
             check(result.supported && result.word_count == 1u64 && result.peak_live_fp == 1u64 && slots[0] == |hoist|::NO_SLOT);
         }
-    }
+    };
 }

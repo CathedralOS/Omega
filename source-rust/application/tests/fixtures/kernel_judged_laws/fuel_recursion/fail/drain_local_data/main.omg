@@ -26,13 +26,14 @@ terminates by a
 ensures
     |proof|::Identity::<Peano>(result, Peano::Zero)
 {
-    transition (before(a)) {
+    let selected_branch: Peano = (before(a));
+    transition selected_branch {
         Peano::Zero -> Peano::Zero,
         Peano::Succ { pred as rest } -> again(a)
     }
 
     machine again(a: Peano) -> Peano {
-        transition { _ -> (drain(before(a))) }
+        (drain(before(a)))
     }
 }
 

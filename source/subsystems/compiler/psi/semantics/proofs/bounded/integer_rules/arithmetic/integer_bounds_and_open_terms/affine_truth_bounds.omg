@@ -37,14 +37,15 @@ machine clamp_i64(
     lo: i64,
     hi: i64
 ) -> i64 {
-    match value < lo {
+    let outcome: i64 = match value < lo {
         true -> lo,
         false ->
             match value > hi {
                 true -> hi,
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 data CheckedI64 [copy] {
@@ -62,7 +63,7 @@ machine checked_add_i64(
     right: i64
 ) -> CheckedI64 {
     let sum: i128 = (left as i128) + (right as i128);
-    match sum >= I64_MIN_I128 && sum <= I64_MAX_I128 {
+    transition sum >= I64_MIN_I128 && sum <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: sum as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
@@ -73,7 +74,7 @@ machine checked_sub_i64(
     right: i64
 ) -> CheckedI64 {
     let diff: i128 = (left as i128) - (right as i128);
-    match diff >= I64_MIN_I128 && diff <= I64_MAX_I128 {
+    transition diff >= I64_MIN_I128 && diff <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: diff as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
@@ -84,7 +85,7 @@ machine checked_mul_i64(
     right: i64
 ) -> CheckedI64 {
     let prod: i128 = (left as i128) * (right as i128);
-    match prod >= I64_MIN_I128 && prod <= I64_MAX_I128 {
+    transition prod >= I64_MIN_I128 && prod <= I64_MAX_I128 {
         true -> CheckedI64 { ok: true, value: prod as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
@@ -94,7 +95,7 @@ machine checked_div_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    match right == 0i64 || (left == I64_MIN && right == -1i64) {
+    transition right == 0i64 || (left == I64_MIN && right == -1i64) {
         true -> CheckedI64 { ok: false, value: 0i64 },
         false -> CheckedI64 { ok: true, value: left / right }
     }
@@ -112,8 +113,9 @@ machine eval_truth_bounds_step(
     saw_total_image: bool8
 ) -> TruthBoundsResult
     requires index <= bound
-    terminates by bound - index {
-    match index >= bound || index >= steps.length {
+    terminates by bound - index
+{
+    let outcome: TruthBoundsResult = match index >= bound || index >= steps.length {
         true ->
             match !saw_total_image {
                 true -> TruthBoundsResult {
@@ -283,7 +285,8 @@ machine eval_truth_bounds_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_truth_bounds(
@@ -293,7 +296,7 @@ public machine evaluate_truth_bounds(
     steps: @[AffineStep],
     count: u64
 ) -> TruthBoundsResult {
-    match count <= steps.length {
+    transition count <= steps.length {
         false -> TruthBoundsResult {
                 status: TruthBoundsStatus::TruthRootWithoutTotalImage,
                 minimum: 0i64,

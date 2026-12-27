@@ -86,7 +86,7 @@ public machine check_alternative_presence(
     has_shortened: bool8
 ) -> bool8 {
     let supported: bool8 = (architecture == ARCH_X86_64 && is_supported_x86_control_kind(kind)) || (architecture == ARCH_AARCH64 && is_supported_aarch64_control_kind(kind));
-    match supported {
+    let outcome: bool8 = match supported {
         false -> false,
         true -> {
             let is_jump: bool8 = kind == KIND_JUMP;
@@ -94,7 +94,8 @@ public machine check_alternative_presence(
             let expect_shortened: bool8 = architecture == ARCH_X86_64 && !is_jump;
             has_widened == expect_widened && has_shortened == expect_shortened
         }
-    }
+    };
+    outcome
 }
 
 public machine expected_form_key_variant(
@@ -102,7 +103,7 @@ public machine expected_form_key_variant(
     kind: u64,
     form: u64
 ) -> u64 {
-    match form == FORM_SHORTENED && kind != KIND_COND_NONZERO && kind != KIND_COND_ZERO {
+    transition form == FORM_SHORTENED && kind != KIND_COND_NONZERO && kind != KIND_COND_ZERO {
         true -> 1u64,
         false -> base_variant
     }
@@ -131,7 +132,7 @@ public machine expected_field_spec(
 ) -> ExpectedFieldSpec {
     let variant: u64 = expected_form_key_variant(base_variant, kind, form);
     let is_jump: bool8 = kind == KIND_JUMP;
-    match architecture {
+    let outcome: ExpectedFieldSpec = match architecture {
         1u64 ->
             match is_supported_x86_control_kind(kind) {
                 false -> invalid_field_spec(variant),
@@ -217,7 +218,8 @@ public machine expected_field_spec(
                     }
             },
         _ -> invalid_field_spec(variant)
-    }
+    };
+    outcome
 }
 
 public machine validate_alternative_row(
@@ -232,7 +234,7 @@ public machine validate_alternative_row(
     decoded: DecodedAlternativeSummary
 ) -> u64 {
     let spec: ExpectedFieldSpec = expected_field_spec(architecture, kind, form, machine_base_variant, machine_operand_count);
-    match spec.valid {
+    let outcome: u64 = match spec.valid {
         false -> ERR_ARTIFACT_MISMATCH,
         true ->
             match decoded.decode_ok {
@@ -249,5 +251,6 @@ public machine validate_alternative_row(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

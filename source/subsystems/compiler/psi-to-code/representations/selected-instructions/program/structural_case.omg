@@ -81,20 +81,21 @@ public machine dispatch_source_borrowed(
 public machine dispatch_source_place(
     source: SelectedCaseDispatchSource
 ) -> OptionalU64 {
-    match source.kind == DISPATCH_BORROWED {
+    let outcome: OptionalU64 = match source.kind == DISPATCH_BORROWED {
         true -> OptionalU64 { present: true, value: source.place_id },
         _ ->
             match source.kind == DISPATCH_LOCAL && source.has_local_place {
                 true -> OptionalU64 { present: true, value: source.place_id },
                 _ -> OptionalU64 { present: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine dispatch_source_byte_size(
     source: SelectedCaseDispatchSource
 ) -> OptionalU32 {
-    match source.kind == DISPATCH_BORROWED {
+    transition source.kind == DISPATCH_BORROWED {
         true -> OptionalU32 { present: true, value: source.byte_size },
         _ -> OptionalU32 { present: false, value: 0u32 }
     }
@@ -103,7 +104,7 @@ public machine dispatch_source_byte_size(
 public machine dispatch_source_local_slot(
     source: SelectedCaseDispatchSource
 ) -> OptionalU32 {
-    match source.kind == DISPATCH_LOCAL {
+    transition source.kind == DISPATCH_LOCAL {
         true -> OptionalU32 { present: true, value: source.local_slot },
         _ -> OptionalU32 { present: false, value: 0u32 }
     }
@@ -128,12 +129,13 @@ public machine case_edge_push_payload_slice(
     binding: SelectedCasePayloadBinding
 ) -> bool8 {
     let count: u64 = edge.payload_len;
-    match count < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
+    let outcome: bool8 = match count < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
         true -> {
             payloads[count] = binding;
             edge.payload_len = count + 1u64;
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }

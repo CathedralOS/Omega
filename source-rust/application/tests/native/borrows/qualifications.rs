@@ -91,7 +91,7 @@ data Envelope [copy] {{ token: Token in Token::Issued; }}
 machine main() crashes? Trap {{
     mutable packet: Envelope = Envelope {{ token: issue(Token {{ value: 19u32 }}) }};
     let borrow: @mutable Envelope = |native|::upgrade_mutability::<Envelope>(@packet);
-    transition consume(($borrow).token) == 19u32 {{ true -> done(), false -> bad() }}
+    match consume(($borrow).token) == 19u32 {{ true -> done(), false -> bad() }};
     machine done() {{}}
     machine bad() crashes? Trap {{ crash Trap; }}
 }}"#
@@ -110,7 +110,7 @@ machine main() crashes? Trap {
     let writable: @mutable Token in Token::Issued =
         |native|::upgrade_mutability::<Token in Token::Issued>(@original);
     change(writable);
-    transition consume(original) == 23u32 { true -> done(), false -> bad() }
+    match consume(original) == 23u32 { true -> done(), false -> bad() };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
@@ -165,7 +165,7 @@ machine main() crashes? Trap {
     let view: @[Token in Token::Issued] = @tokens[1..3];
     let writable: @mutable [Token in Token::Issued] =
         |native|::upgrade_mutability::<[Token in Token::Issued]>(view);
-    transition inspect(writable) == 19u32 { true -> done(), _ -> bad() }
+    match inspect(writable) == 19u32 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

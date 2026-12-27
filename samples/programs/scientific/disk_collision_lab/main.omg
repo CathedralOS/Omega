@@ -123,9 +123,10 @@ machine main(
         |model|::totals(@mutable main.lab);
         |ledger|::contact_row(@main.lab);
         |ledger|::totals_row(@main.lab);
-        transition |expectations|::expected_contact(@main.lab, main.choice) && |math|::abs_f64(main.lab.momentum_x - main.lab.initial_x) <= 0.000000001
+        let selected_branch: bool8 = |expectations|::expected_contact(@main.lab, main.choice) && |math|::abs_f64(main.lab.momentum_x - main.lab.initial_x) <= 0.000000001
                 && |math|::abs_f64(main.lab.momentum_y - main.lab.initial_y) <= 0.000000001 && |math|::abs_f64(main.lab.energy + main.lab.loss - main.lab.initial_energy) <= 0.000000001
-                && |math|::abs_f64(main.lab.contact_error) <= 0.000000001 {
+                && |math|::abs_f64(main.lab.contact_error) <= 0.000000001;
+        transition selected_branch {
             true -> next(main),
             _ -> failed(main)
         }
@@ -138,10 +139,10 @@ machine main(
         let remaining: f64 = main.lab.horizon - main.lab.time;
         |events|::advance(@mutable main.lab, remaining);
         |model|::totals(@mutable main.lab);
-        transition |expectations|::expected_result(@main.lab, main.choice) {
+        match |expectations|::expected_result(@main.lab, main.choice) {
             true -> complete(main),
             _ -> failed(main)
-        }
+        };
     }
 
     machine complete(
@@ -158,10 +159,10 @@ machine main(
         main: @mutable Main
     )
         terminates? {
-        transition |expectations|::expected_result(@main.lab, main.choice) {
+        match |expectations|::expected_result(@main.lab, main.choice) {
             true -> report_exhausted(main),
             _ -> failed(main)
-        }
+        };
     }
 
     machine report_exhausted(

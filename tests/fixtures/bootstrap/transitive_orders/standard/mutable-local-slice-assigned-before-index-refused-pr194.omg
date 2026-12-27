@@ -2,14 +2,15 @@
 machine bad_assigned(stack: @mutable [u64], top_in: u64) -> u64
     requires top_in <= stack.length
 {
-    match top_in > 0u64 {
+    let outcome: u64 = match top_in > 0u64 {
         true -> {
             mutable top: u64 = top_in - 1u64;
             top = top +% 1u64;
             stack[top]
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

@@ -168,26 +168,28 @@ public machine seg_chain_eq(
     left: SegChain3,
     right: SegChain3
 ) -> bool8 {
-    match left.len == right.len && left.len <= 3u32 {
+    let outcome: bool8 = match left.len == right.len && left.len <= 3u32 {
         false -> false,
         true ->
             (left.len < 1u32 || seg_atom_eq(left.s0, right.s0)) && (left.len < 2u32 || seg_atom_eq(left.s1, right.s1)) && (left.len < 3u32 || seg_atom_eq(
                 left.s2,
                 right.s2
             ))
-    }
+    };
+    outcome
 }
 
 public machine seg_chain_starts_with(
     full: SegChain3,
     prefix: SegChain3
 ) -> bool8 {
-    match prefix.len <= full.len && full.len <= 3u32 {
+    let outcome: bool8 = match prefix.len <= full.len && full.len <= 3u32 {
         false -> false,
         true ->
             (prefix.len < 1u32 || seg_atom_eq(full.s0, prefix.s0)) && (prefix.len < 2u32 || seg_atom_eq(full.s1, prefix.s1)) && (prefix.len < 3u32
                 || seg_atom_eq(full.s2, prefix.s2))
-    }
+    };
+    outcome
 }
 
 // Mirrors `cells` subtree predicate without overflow at `opaque_identity == u64::MAX`.
@@ -205,8 +207,9 @@ machine count_subtree_step(
     accumulator: u64
 ) -> u64
     requires index <= rows.length && accumulator <= index
-    terminates by rows.length - index {
-    match index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index == rows.length {
         true -> accumulator,
         false -> {
             let row: StorageKeyRow = rows[index];
@@ -216,7 +219,8 @@ machine count_subtree_step(
             };
             count_subtree_step(rows, root, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 public machine count_subtree_cells(
@@ -233,8 +237,9 @@ machine prune_subtree_step(
     removed: u64
 ) -> u64
     requires index <= rows.length && removed <= index
-    terminates by rows.length - index {
-    match index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index == rows.length {
         true -> removed,
         false -> {
             let row: StorageKeyRow = rows[index];
@@ -252,7 +257,8 @@ machine prune_subtree_step(
                 false -> prune_subtree_step(rows, root, index + 1u64, removed)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prune` & `prune_rows`: removes all matching alive rows under `root` across all namespaces.
@@ -269,8 +275,9 @@ machine identity_span_step(
     current: IdentitySpan
 ) -> IdentitySpan
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: IdentitySpan = match index == rows.length {
         true -> current,
         false -> {
             let row: StorageKeyRow = rows[index];
@@ -297,7 +304,8 @@ machine identity_span_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_identity_span(
@@ -314,8 +322,9 @@ machine guest_mutation_check_step(
     index: u64
 ) -> u32
     requires index <= lent_atoms.length
-    terminates by lent_atoms.length - index {
-    match index == lent_atoms.length {
+    terminates by lent_atoms.length - index
+{
+    let outcome: u32 = match index == lent_atoms.length {
         true -> SS_OK,
         false -> {
             let lender: RefHome = lent_atoms[index];
@@ -328,7 +337,8 @@ machine guest_mutation_check_step(
                 false -> guest_mutation_check_step(lent_atoms, changed, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine require_guest_storage_mutation(
@@ -345,7 +355,8 @@ machine invalidate_host_atoms_step(
     index: u64
 )
     requires index <= atoms.length
-    terminates by atoms.length - index {
+    terminates by atoms.length - index
+{
     match index == atoms.length {
         true -> {},
         false -> {
@@ -363,7 +374,7 @@ machine invalidate_host_atoms_step(
                 false -> invalidate_host_atoms_step(atoms, changed, index + 1u64)
             }
         }
-    }
+    };
 }
 
 public machine invalidate_host_atom_provenance(
@@ -379,8 +390,9 @@ machine export_host_atom_exact_step(
     index: u64
 ) -> HostExportOutcome
     requires index <= atoms.length
-    terminates by atoms.length - index {
-    match index == atoms.length {
+    terminates by atoms.length - index
+{
+    let outcome: HostExportOutcome = match index == atoms.length {
         true -> HostExportOutcome { status: SS_OK, rewritten: false, exported_identity: 0u64 },
         false -> {
             let entry: HostAtomEntry = atoms[index];
@@ -395,7 +407,8 @@ machine export_host_atom_exact_step(
                 false -> export_host_atom_exact_step(atoms, query, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_modified_ancestor_step(
@@ -404,8 +417,9 @@ machine has_modified_ancestor_step(
     index: u64
 ) -> bool8
     requires index <= atoms.length
-    terminates by atoms.length - index {
-    match index == atoms.length {
+    terminates by atoms.length - index
+{
+    let outcome: bool8 = match index == atoms.length {
         true -> false,
         false -> {
             let entry: HostAtomEntry = atoms[index];
@@ -415,7 +429,8 @@ machine has_modified_ancestor_step(
                 false -> has_modified_ancestor_step(atoms, query, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `export_host_atom`: rewrites exact Opaque/Materialized hit, refuses Modified ancestor.
@@ -424,14 +439,15 @@ public machine export_host_atom_admit(
     query: RefHome
 ) -> HostExportOutcome {
     let exact: HostExportOutcome = export_host_atom_exact_step(atoms, query, 0u64);
-    match exact.rewritten {
+    let outcome: HostExportOutcome = match exact.rewritten {
         true -> exact,
         false ->
             match has_modified_ancestor_step(atoms, query, 0u64) {
                 true -> HostExportOutcome { status: SS_ERR_UNSUPPORTED_VARIANT, .. },
                 false -> exact
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -448,10 +464,11 @@ machine scan_owned_allocs_step(
     competing: bool8
 ) -> OriginalAllocOutcome
     requires index <= candidates.length && (!has_best || best_idx < candidates.length)
-    terminates by candidates.length - index {
-    match index == candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: OriginalAllocOutcome = match index == candidates.length {
         true -> {
-            transition {
+            match {
                 competing -> OriginalAllocOutcome { status: SS_ERR_MALFORMED, .. },
                 !has_best -> OriginalAllocOutcome { status: SS_ERR_UNSUPPORTED_VARIANT, .. },
                 _ -> {
@@ -473,7 +490,7 @@ machine scan_owned_allocs_step(
             match eligible {
                 false -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
                 true -> {
-                    transition {
+                    match {
                         !has_best -> scan_owned_allocs_step(candidates, query, index + 1u64, true, index, cand.home.seg.len, false),
                         cand.home.seg.len > best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, competing),
                         cand.home.seg.len == best_len -> scan_owned_allocs_step(candidates, query, index + 1u64, has_best, best_idx, best_len, true),
@@ -482,7 +499,8 @@ machine scan_owned_allocs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `owned_allocation_at` + `original_owned_allocation`: selects unique shortest-prefix owner.
@@ -505,8 +523,9 @@ machine bsearch_sorted_keys_step(
     span: u64
 ) -> KeyLookupOutcome
     requires limit_idx <= keys.length && low_idx <= limit_idx && span <= limit_idx - low_idx
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: KeyLookupOutcome = match span == 0u64 {
         true -> KeyLookupOutcome { found: false, index: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -516,7 +535,7 @@ machine bsearch_sorted_keys_step(
                 true -> {
                     let mid: u64 = low_idx + half;
                     let key: u64 = keys[mid];
-                    transition {
+                    match {
                         key == target -> KeyLookupOutcome { found: true, index: mid },
                         key < target -> bsearch_sorted_keys_step(keys, target, limit_idx, mid + 1u64, span_m1 - half),
                         _ -> bsearch_sorted_keys_step(keys, target, limit_idx, low_idx, half)
@@ -524,7 +543,8 @@ machine bsearch_sorted_keys_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contents.rs::lookup_replacement_value`: O(1) endpoint checks + O(log N) interior bsearch.
@@ -532,18 +552,18 @@ public machine lookup_replacement_key(
     sorted_keys: @[u64],
     target: u64
 ) -> KeyLookupOutcome {
-    match sorted_keys.length == 0u64 {
+    let outcome: KeyLookupOutcome = match sorted_keys.length == 0u64 {
         true -> KeyLookupOutcome { found: false, index: 0u64 },
         false -> {
             let first: u64 = sorted_keys[0u64];
-            transition {
+            match {
                 target < first -> KeyLookupOutcome { found: false, index: 0u64 },
                 target == first -> KeyLookupOutcome { found: true, index: 0u64 },
                 sorted_keys.length == 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
                 _ -> {
                     let last_idx: u64 = sorted_keys.length - 1u64;
                     let last: u64 = sorted_keys[last_idx];
-                    transition {
+                    match {
                         target > last -> KeyLookupOutcome { found: false, index: 0u64 },
                         target == last -> KeyLookupOutcome { found: true, index: last_idx },
                         last_idx <= 1u64 -> KeyLookupOutcome { found: false, index: 0u64 },
@@ -552,7 +572,8 @@ public machine lookup_replacement_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_scalar_contents_ref`.
@@ -565,7 +586,7 @@ public machine validate_scalar_contents_admit(
     satisfies_restriction: bool8
 ) -> u32 {
     let ok: bool8 = logical_matches && belongs_to_type && stored_matches && fits_storage && (!has_restriction || satisfies_restriction);
-    match ok {
+    transition ok {
         true -> SS_OK,
         false -> SS_ERR_MALFORMED
     }
@@ -580,16 +601,17 @@ public machine validate_storage_leaf_value(
     leaf_case_id: u64,
     actual_case_id: u64
 ) -> u32 {
-    match segments_equal {
+    let outcome: u32 = match segments_equal {
         false -> SS_ERR_MALFORMED,
         true -> {
-            transition {
+            match {
                 leaf_kind == SS_LEAF_SCALAR && content_kind == SS_CONTENT_SCALAR && scalar_contents_ok -> SS_OK,
                 leaf_kind == SS_LEAF_CASE && content_kind == SS_CONTENT_CASE && leaf_case_id == actual_case_id -> SS_OK,
                 _ -> SS_ERR_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contents.rs:322,593` atomic cell inclusion for loans vs snapshots/replacements.
@@ -611,10 +633,10 @@ public machine admit_capture_leaf(
     empty_array_initialized: bool8
 ) -> u32 {
     let agg_leaf_ok: bool8 = !has_aggregate || leaf_kind == SS_LEAF_SCALAR || leaf_kind == SS_LEAF_BYTE_ARRAY;
-    match agg_leaf_ok {
+    let outcome: u32 = match agg_leaf_ok {
         false -> SS_ERR_UNSUPPORTED_VARIANT,
         true -> {
-            transition {
+            match {
                 leaf_kind == SS_LEAF_SCALAR ->
                     match logical_matches_scalar && restriction_ok && original_restriction_ok {
                         true -> SS_OK,
@@ -629,7 +651,8 @@ public machine admit_capture_leaf(
                 _ -> SS_ERR_UNSUPPORTED_VARIANT
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -651,7 +674,7 @@ machine step_at(
     region: RetainedRegion,
     index: u32
 ) -> OriginStep {
-    match index == 0u32 {
+    transition index == 0u32 {
         true -> region.step0,
         false -> region.step1
     }
@@ -664,8 +687,9 @@ machine match_steps_loop(
     seg_idx: u32
 ) -> SuffixMatchOutcome
     requires step_idx <= region.step_len && region.step_len <= 2u32 && seg_idx <= query.len && query.len <= 3u32
-    terminates by region.step_len - step_idx {
-    transition {
+    terminates by region.step_len - step_idx
+{
+    let outcome: SuffixMatchOutcome = match {
         step_idx == region.step_len -> SuffixMatchOutcome { matched: true, suffix_empty: true, .. },
         seg_idx == query.len -> {
             let first_rem: OriginStep = step_at(region, step_idx);
@@ -684,7 +708,8 @@ machine match_steps_loop(
                 false -> SuffixMatchOutcome { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Region::selected_suffix` across Whole, Subtree, Steps, and Elements regions.
@@ -695,7 +720,7 @@ public machine region_selected_suffix(
     let miss: SuffixMatchOutcome = SuffixMatchOutcome { .. };
     let empty_hit: SuffixMatchOutcome = SuffixMatchOutcome { matched: true, suffix_empty: true, .. };
     let rkind: u32 = region.kind;
-    transition {
+    let outcome: SuffixMatchOutcome = match {
         rkind == SS_REGION_WHOLE ->
             match region.root.opaque_identity == query.opaque_identity {
                 true -> empty_hit,
@@ -717,7 +742,8 @@ public machine region_selected_suffix(
                 }
             },
         _ -> miss
-    }
+    };
+    outcome
 }
 
 // Mirrors `Region::may_retain_field_parent`.
@@ -725,12 +751,13 @@ public machine region_may_retain_field_parent(
     region: RetainedRegion,
     parent: RefHome
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         region.kind == SS_REGION_WHOLE -> region.root.opaque_identity == parent.opaque_identity,
         region.root.opaque_identity != parent.opaque_identity -> false,
         seg_chain_starts_with(region.root.seg, parent.seg) -> true,
         _ -> region_selected_suffix(region, parent).matched
-    }
+    };
+    outcome
 }
 
 public machine empty_retained_tracker_header(
@@ -743,14 +770,15 @@ public machine clear_whole_slots(
     slot_cursor: u64
 )
     requires slot_cursor <= whole_slots.length
-    terminates by whole_slots.length - slot_cursor {
-    transition slot_cursor < whole_slots.length {
+    terminates by whole_slots.length - slot_cursor
+{
+    match slot_cursor < whole_slots.length {
         false -> {},
         true -> {
             whole_slots[slot_cursor] = 0u64;
             clear_whole_slots(whole_slots, slot_cursor + 1u64)
         }
-    }
+    };
 }
 
 machine whole_hash_bucket(
@@ -758,7 +786,8 @@ machine whole_hash_bucket(
     slot_capacity: u64
 ) -> u64
     requires slot_capacity > 0u64
-    ensures result < slot_capacity {
+    ensures result < slot_capacity
+{
     let mixed: u64 = identity ^ (identity >> 32u64) ^ (identity >> 16u64);
     mixed % slot_capacity
 }
@@ -770,8 +799,9 @@ machine whole_contains_probe(
     steps: u64
 ) -> bool8
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: bool8 = match steps == 0u64 {
         true -> false,
         false -> {
             let slot: u64 = slots[bucket];
@@ -779,13 +809,14 @@ machine whole_contains_probe(
                 true -> bucket + 1u64,
                 false -> 0u64
             };
-            transition {
+            match {
                 slot == 0u64 -> false,
                 slot == identity -> true,
                 _ -> whole_contains_probe(slots, identity, next_bucket, steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_whole_contains_in_slices(
@@ -793,14 +824,15 @@ public machine retained_whole_contains_in_slices(
     whole_slots: @[u64],
     identity: u64
 ) -> bool8 {
-    match identity == 0u64 {
+    let outcome: bool8 = match identity == 0u64 {
         true -> header.whole_has_zero,
         false ->
             match whole_slots.length == 0u64 {
                 true -> false,
                 false -> whole_contains_probe(whole_slots, identity, whole_hash_bucket(identity, whole_slots.length), whole_slots.length)
             }
-    }
+    };
+    outcome
 }
 
 machine whole_insert_probe(
@@ -810,8 +842,9 @@ machine whole_insert_probe(
     steps: u64
 ) -> bool8
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: bool8 = match steps == 0u64 {
         true -> false,
         false -> {
             let slot: u64 = slots[bucket];
@@ -819,7 +852,7 @@ machine whole_insert_probe(
                 true -> bucket + 1u64,
                 false -> 0u64
             };
-            transition {
+            match {
                 slot == 0u64 -> {
                     slots[bucket] = identity;
                     true
@@ -828,7 +861,8 @@ machine whole_insert_probe(
                 _ -> whole_insert_probe(slots, identity, next_bucket, steps - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_insert_whole_in_slices(
@@ -836,7 +870,7 @@ public machine retained_insert_whole_in_slices(
     whole_slots: @mutable [u64],
     identity: u64
 ) -> bool8 {
-    match identity == 0u64 {
+    let outcome: bool8 = match identity == 0u64 {
         true ->
             match header.whole_has_zero {
                 true -> false,
@@ -860,7 +894,8 @@ public machine retained_insert_whole_in_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine region_eq(
@@ -882,15 +917,17 @@ machine region_exists_step(
     region_cursor: u64
 ) -> bool8
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor {
-    match region_cursor == count {
+    terminates by count - region_cursor
+{
+    let outcome: bool8 = match region_cursor == count {
         true -> false,
         false ->
             match region_eq(regions[region_cursor], target) {
                 true -> true,
                 false -> region_exists_step(regions, count, target, region_cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Slice-backed `RetainedStorage::insert` without the fixed 128-whole / 64-region caps.
@@ -902,7 +939,7 @@ public machine retained_insert_region_in_slices(
 ) -> bool8 {
     let id: u64 = region.root.opaque_identity;
     let is_whole: bool8 = region.kind == SS_REGION_WHOLE || (region.kind == SS_REGION_SUBTREE && region.root.seg.len == 0u32);
-    transition {
+    let outcome: bool8 = match {
         retained_whole_contains_in_slices($header, $whole_slots, id) -> false,
         is_whole -> retained_insert_whole_in_slices(header, whole_slots, id),
         header.region_count >= regions.length -> false,
@@ -913,7 +950,8 @@ public machine retained_insert_region_in_slices(
             header.region_count = position + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine any_region_matches_id_step(
@@ -923,15 +961,17 @@ machine any_region_matches_id_step(
     region_cursor: u64
 ) -> bool8
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor {
-    match region_cursor == count {
+    terminates by count - region_cursor
+{
+    let outcome: bool8 = match region_cursor == count {
         true -> false,
         false ->
             match regions[region_cursor].root.opaque_identity == identity {
                 true -> true,
                 false -> any_region_matches_id_step(regions, count, identity, region_cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine retained_retains_identity_in_slices(
@@ -955,8 +995,9 @@ machine ref_retained_step(
     region_cursor: u64
 ) -> bool8
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor {
-    match region_cursor == count {
+    terminates by count - region_cursor
+{
+    let outcome: bool8 = match region_cursor == count {
         true -> false,
         false -> {
             let mask: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
@@ -965,7 +1006,8 @@ machine ref_retained_step(
                 false -> ref_retained_step(regions, count, query, region_cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_reference_is_retained_in_slices(
@@ -989,8 +1031,9 @@ machine view_retained_step(
     region_cursor: u64
 ) -> bool8
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor {
-    match region_cursor == count {
+    terminates by count - region_cursor
+{
+    let outcome: bool8 = match region_cursor == count {
         true -> false,
         false -> {
             let mask: SuffixMatchOutcome = region_selected_suffix(regions[region_cursor], query);
@@ -999,7 +1042,8 @@ machine view_retained_step(
                 false -> view_retained_step(regions, count, query, region_cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_view_is_retained_in_slices(
@@ -1024,15 +1068,17 @@ machine frame_array_contains_step(
     entry_cursor: u64
 ) -> bool8
     requires count <= entries.length && entry_cursor <= count
-    terminates by count - entry_cursor {
-    match entry_cursor == count {
+    terminates by count - entry_cursor
+{
+    let outcome: bool8 = match entry_cursor == count {
         true -> false,
         false ->
             match entries[entry_cursor].depth == depth && entries[entry_cursor].slot_id == slot_id {
                 true -> true,
                 false -> frame_array_contains_step(entries, count, depth, slot_id, entry_cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine retained_contains_frame_array_in_slices(
@@ -1050,7 +1096,7 @@ public machine retained_insert_frame_array_in_slices(
     depth: u64,
     slot_id: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         retained_contains_frame_array_in_slices($header, $frame_arrays, depth, slot_id) -> false,
         header.frame_array_count >= frame_arrays.length -> false,
         _ -> {
@@ -1059,5 +1105,6 @@ public machine retained_insert_frame_array_in_slices(
             header.frame_array_count = position + 1u64;
             true
         }
-    }
+    };
+    outcome
 }

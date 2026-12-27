@@ -7,9 +7,10 @@
 machine highest_set_bit_low10(
     fraction_bits: u32
 ) -> u32
-    ensures result <= 9u32 {
+    ensures result <= 9u32
+{
     let m0: u32 = fraction_bits & 0x03ffu32;
-    match (m0 & 0x0300u32) != 0u32 {
+    let outcome: u32 = match (m0 & 0x0300u32) != 0u32 {
         true ->
             match (m0 & 0x0200u32) != 0u32 {
                 true -> 9u32,
@@ -39,7 +40,8 @@ machine highest_set_bit_low10(
                 false -> b2
             }
         }
-    }
+    };
+    outcome
 }
 
 machine round_nearest_even_shift(
@@ -49,7 +51,8 @@ machine round_nearest_even_shift(
     requires shift_amount >= 13u32
     requires shift_amount <= 24u32
     requires raw_value <= 0x0100_0000u32
-    ensures result <= 0x0800u32 {
+    ensures result <= 0x0800u32
+{
     let halfway: u32 = 1u32 << (shift_amount - 1u32);
     let retained: u32 = raw_value >> shift_amount;
     let rounded_numerator: u32 = (raw_value + (halfway - 1u32)) + (retained & 1u32);
@@ -63,7 +66,8 @@ machine round_subnormal_half(
     requires fraction_bits <= 0x007f_ffffu32
     requires biased_exponent >= 102u32
     requires biased_exponent <= 112u32
-    ensures result <= 0x0800u32 {
+    ensures result <= 0x0800u32
+{
     let subnormal_shift: u32 = 126u32 - biased_exponent;
     round_nearest_even_shift(0x0080_0000u32 | fraction_bits, subnormal_shift)
 }
@@ -75,7 +79,7 @@ public machine half_to_single_bits(
     let sign_bit: u32 = ((half_bits & 0x8000u16) as u32) << 16u32;
     let exponent_bits: u32 = (((half_bits >> 10u16) & 31u16) as u32);
     let fraction_bits: u32 = ((half_bits & 1023u16) as u32);
-    match exponent_bits == 0u32 {
+    let outcome: u32 = match exponent_bits == 0u32 {
         true ->
             match fraction_bits == 0u32 {
                 true -> sign_bit,
@@ -95,7 +99,8 @@ public machine half_to_single_bits(
                     },
                 false -> sign_bit | ((exponent_bits + 112u32) << 23u32) | (fraction_bits << 13u32)
             }
-    }
+    };
+    outcome
 }
 
 // Convert IEEE 754 binary32 encoding directly to binary16 encoding with round-to-nearest-even.
@@ -145,7 +150,7 @@ machine binary32_less_with_signed_zero(
 ) -> bool8 {
     let left_negative: bool8 = (left_bits & 0x8000_0000u32) != 0u32;
     let right_negative: bool8 = (right_bits & 0x8000_0000u32) != 0u32;
-    match left_negative {
+    let outcome: bool8 = match left_negative {
         true ->
             match right_negative {
                 false -> true,
@@ -156,7 +161,8 @@ machine binary32_less_with_signed_zero(
                 true -> false,
                 false -> left_bits < right_bits
             }
-    }
+    };
+    outcome
 }
 
 // IEEE 754 minNum with deterministic signed-zero ordering (-0.0 < +0.0).
@@ -164,7 +170,7 @@ public machine ieee_min_num_f32_bits(
     left_bits: u32,
     right_bits: u32
 ) -> u32 {
-    match binary32_is_nan(left_bits) {
+    let outcome: u32 = match binary32_is_nan(left_bits) {
         true -> right_bits,
         false ->
             match binary32_is_nan(right_bits) {
@@ -175,7 +181,8 @@ public machine ieee_min_num_f32_bits(
                         false -> right_bits
                     }
             }
-    }
+    };
+    outcome
 }
 
 // IEEE 754 maxNum with deterministic signed-zero ordering (+0.0 > -0.0).
@@ -183,7 +190,7 @@ public machine ieee_max_num_f32_bits(
     left_bits: u32,
     right_bits: u32
 ) -> u32 {
-    match binary32_is_nan(left_bits) {
+    let outcome: u32 = match binary32_is_nan(left_bits) {
         true -> right_bits,
         false ->
             match binary32_is_nan(right_bits) {
@@ -194,5 +201,6 @@ public machine ieee_max_num_f32_bits(
                         false -> right_bits
                     }
             }
-    }
+    };
+    outcome
 }

@@ -437,7 +437,7 @@ public machine x86_widen_instruction(
     wide: bool8,
     keys: @X86ConstraintKeys
 ) -> X86OpMapping {
-    match wide {
+    let outcome: X86OpMapping = match wide {
         true ->
             match xk_has(keys.present_mask, XK_SPLAT_F32X8) {
                 false -> x86_no_op(),
@@ -496,7 +496,8 @@ public machine x86_widen_instruction(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine make_diff_triple(
@@ -568,7 +569,7 @@ public machine x86_ordered_difference_ops(
     width: u8,
     keys: @X86ConstraintKeys
 ) -> X86OrderedDiffOps {
-    match width == |sl|::VEC_WIDTH_512 {
+    let outcome: X86OrderedDiffOps = match width == |sl|::VEC_WIDTH_512 {
         true ->
             match xk_has(keys.present_mask, XK_ADD_F32X16) {
                 false -> invalid_diff_triple(),
@@ -587,7 +588,8 @@ public machine x86_ordered_difference_ops(
                         true -> ordered_diff_128(diff_op, keys)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine x86_absolute_instruction(
@@ -595,7 +597,7 @@ public machine x86_absolute_instruction(
     width: u8,
     keys: @X86ConstraintKeys
 ) -> X86OpMapping {
-    match width == |sl|::VEC_WIDTH_512 {
+    let outcome: X86OpMapping = match width == |sl|::VEC_WIDTH_512 {
         true ->
             match xk_has(keys.present_mask, XK_COPY_512) {
                 false -> x86_no_op(),
@@ -662,7 +664,8 @@ public machine x86_absolute_instruction(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine x86_vector_memory_binary(
@@ -671,7 +674,7 @@ public machine x86_vector_memory_binary(
     diff_op: u8,
     keys: @X86ConstraintKeys
 ) -> X86OpMapping {
-    match width == |sl|::VEC_WIDTH_512 {
+    let outcome: X86OpMapping = match width == |sl|::VEC_WIDTH_512 {
         true -> {
             let code: u16 = x86_zmm_operation(vector_op, diff_op);
             match code != X86_OP_NONE && xk_has(keys.present_mask, XK_ADD_F32X16) {
@@ -712,7 +715,8 @@ public machine x86_vector_memory_binary(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_node_step(
@@ -722,7 +726,7 @@ machine scan_node_step(
     st: DagScanState
 ) -> DagScanState {
     let elem_bytes: u8 = |avmod|::element_domain_elem_size(domain);
-    match node.kind == |avmod|::DAG_NODE_BROADCAST {
+    transition node.kind == |avmod|::DAG_NODE_BROADCAST {
         true ->
             DagScanState {
                 valid: st.valid,
@@ -745,7 +749,7 @@ machine scan_non_broadcast(
     keys: @X86ConstraintKeys,
     st: DagScanState
 ) -> DagScanState {
-    match node.kind == |avmod|::DAG_NODE_LOAD {
+    let outcome: DagScanState = match node.kind == |avmod|::DAG_NODE_LOAD {
         true -> {
             let tap_bytes: u64 = (node.tap_elements as u64) *| (node.lane_bytes as u64);
             let load_zmm: bool8 = node.lane_bytes == elem_bytes && tap_bytes <= 2147483647u64;
@@ -762,7 +766,8 @@ machine scan_non_broadcast(
             }
         },
         false -> scan_compute_node(node, keys, st)
-    }
+    };
+    outcome
 }
 
 machine scan_compute_node(
@@ -770,7 +775,7 @@ machine scan_compute_node(
     keys: @X86ConstraintKeys,
     st: DagScanState
 ) -> DagScanState {
-    match node.kind == |avmod|::DAG_NODE_WIDENING {
+    let outcome: DagScanState = match node.kind == |avmod|::DAG_NODE_WIDENING {
         true ->
             DagScanState {
                 valid: st.valid && node.widen_kind == X86_WIDEN_EXTEND,
@@ -799,7 +804,8 @@ machine scan_compute_node(
                     },
                 false -> scan_binary_or_sext(node, keys, st)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_binary_or_sext(
@@ -807,7 +813,7 @@ machine scan_binary_or_sext(
     keys: @X86ConstraintKeys,
     st: DagScanState
 ) -> DagScanState {
-    match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
+    let outcome: DagScanState = match node.kind == |avmod|::DAG_NODE_SIGN_EXTEND {
         true -> st,
         false ->
             match node.kind == |avmod|::DAG_NODE_BINARY {
@@ -825,7 +831,8 @@ machine scan_binary_or_sext(
                     },
                 true -> scan_binary_op(node.vector_op, node.diff_op, keys, st)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_binary_op(
@@ -838,7 +845,7 @@ machine scan_binary_op(
         || vector_op == X86_BINOP_MIN_I32X4 || vector_op == X86_BINOP_MAX_I32X4 || vector_op == X86_BINOP_MIN_U32X4 || vector_op == X86_BINOP_MAX_U32X4
         || vector_op == X86_BINOP_MIN_I8X16 || vector_op == X86_BINOP_MAX_I8X16;
     let op_needs_avx128: bool8 = vector_op == X86_BINOP_MIN_I8X16 || vector_op == X86_BINOP_MAX_I8X16;
-    match vector_op == X86_BINOP_DIFFERENCE {
+    let outcome: DagScanState = match vector_op == X86_BINOP_DIFFERENCE {
         true -> {
             let diff_valid: bool8 = diff_op == |ava|::ABS_OP_U8X16 || diff_op == |ava|::ABS_OP_U16X8 || diff_op == |ava|::ABS_OP_SIGNED_HALFWORDS
                 || diff_op == |ava|::ABS_OP_U32X4 || diff_op == |ava|::ABS_OP_I32X4 || diff_op == |ava|::ABS_OP_WRAPPED_HALFWORDS || diff_op == |ava|::ABS_OP_WRAPPED_WORDS;
@@ -870,7 +877,8 @@ machine scan_binary_op(
                 avx2_select_legal: st.avx2_select_legal,
                 all_zmm_legal: st.all_zmm_legal && x86_zmm_operation(vector_op, diff_op) != X86_OP_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine scan_dag(
@@ -882,15 +890,17 @@ machine scan_dag(
     st: DagScanState
 ) -> DagScanState
     requires dag_len <= dag.length && index <= dag_len
-    terminates by dag_len - index {
-    transition index < dag_len {
+    terminates by dag_len - index
+{
+    let outcome: DagScanState = match index < dag_len {
         false -> st,
         true ->
             match st.valid {
                 false -> st,
                 true -> scan_dag(dag, dag_len, domain, keys, index + 1u64, scan_node_step(dag[index], domain, keys, st))
             }
-    }
+    };
+    outcome
 }
 
 public machine x86_plan_loop(
@@ -899,7 +909,8 @@ public machine x86_plan_loop(
     dag_len: u64,
     keys: @X86ConstraintKeys
 ) -> X86PlanOutcome
-    requires dag_len <= dag.length {
+    requires dag_len <= dag.length
+{
     let init: DagScanState = DagScanState {
         valid: true,
         needs_sse4_1: (input.has_reduce && input.reduce_has_multiplier) || input.widening,
@@ -918,7 +929,7 @@ public machine x86_plan_loop(
         |sl|::X86_FEAT_SSSE3
     )) && (!input.widening || xk_has(mask, XK_LOAD_64_ZEXT_IDX)) && (!input.has_narrow || (input.narrow_kind == X86_NARROW_WRAPPING && (!input.narrow_has_shift
         || (xk_has(mask, XK_FROM_GPR64_ZEXT) && xk_has(mask, XK_TIED_SSE128)))));
-    match !base_ok {
+    transition !base_ok {
         true -> x86_reject(),
         false -> pick_width(input, keys, st)
     }
@@ -939,7 +950,7 @@ machine pick_width(
         && input.domain.kind == |avmod|::DOMAIN_INT && (elem_bytes == 1u8 || elem_bytes == 2u8 || elem_bytes == 4u8) && !(input.has_const_limit
         && input.const_limit < lanes_512) && st.all_zmm_legal && xk_has(mask, XK_LOAD_512) && xk_has(mask, XK_STORE_512) && xk_has(mask, XK_ADD_F32X16)
         && xk_has(mask, XK_COPY_512);
-    match zmm_ok {
+    let outcome: X86PlanOutcome = match zmm_ok {
         true ->
             X86PlanOutcome {
                 accepted: true,
@@ -974,7 +985,8 @@ machine pick_width(
                 false -> pick_sse128(input, mask, st)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_sse128(
@@ -984,7 +996,7 @@ machine pick_sse128(
 ) -> X86PlanOutcome {
     let sse_ok: bool8 = (!st.needs_avx_128 || xk_has(input.features, |sl|::X86_FEAT_AVX)) && (!st.has_select || xk_has(mask, XK_BIT_SELECT_128))
         && xk_has(mask, XK_TIED_SSE128) && xk_has(mask, XK_COPY_128) && (!input.has_reduce || (xk_has(mask, XK_MAT_ZERO_128) && xk_has(mask, XK_REDUCE_INT)));
-    match sse_ok {
+    transition sse_ok {
         true ->
             X86PlanOutcome {
                 accepted: true,
@@ -1009,18 +1021,20 @@ public machine x86_destructive_inputs(
     left: u64,
     right: u64
 ) -> X86DestructiveChoice
-    requires dag_len <= dag.length && dag_len <= last_use.length && left < dag_len && right < dag_len {
+    requires dag_len <= dag.length && dag_len <= last_use.length && left < dag_len && right < dag_len
+{
     let left_live: bool8 = dag[left].kind == |avmod|::DAG_NODE_BROADCAST || last_use[left] > position;
     let right_live: bool8 = dag[right].kind == |avmod|::DAG_NODE_BROADCAST || last_use[right] > position;
     let non_commutative: bool8 = vector_op == |avmod|::VEC_BINOP_SUB_U8X16 || vector_op == X86_BINOP_SAT_SUB_U8 || vector_op == X86_BINOP_SAT_SUB_I16
         || vector_op == |avmod|::VEC_BINOP_SUB_I16X8 || vector_op == |avmod|::VEC_BINOP_SUB_I32X4 || vector_op == |avmod|::VEC_BINOP_ADD_F32X4
         || vector_op == |avmod|::VEC_BINOP_SUB_F32X4 || vector_op == |avmod|::VEC_BINOP_MUL_F32X4 || vector_op == X86_BINOP_DIFFERENCE;
-    match !left_live {
+    let outcome: X86DestructiveChoice = match !left_live {
         true -> X86DestructiveChoice { left: left, right: right, needs_copy: false },
         false ->
             match !non_commutative && !right_live {
                 true -> X86DestructiveChoice { left: right, right: left, needs_copy: false },
                 false -> X86DestructiveChoice { left: left, right: right, needs_copy: true }
             }
-    }
+    };
+    outcome
 }

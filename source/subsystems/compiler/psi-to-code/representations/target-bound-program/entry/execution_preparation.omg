@@ -41,9 +41,10 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -58,7 +59,7 @@ machine sift_down_u32(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u32 = values[root_index];
@@ -68,7 +69,7 @@ machine sift_down_u32(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u32_heap(
@@ -77,7 +78,8 @@ machine build_u32_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -85,7 +87,7 @@ machine build_u32_heap(
             sift_down_u32(values, root_index, value_count);
             build_u32_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u32_heap(
@@ -93,7 +95,8 @@ machine drain_u32_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -104,21 +107,22 @@ machine drain_u32_heap(
             sift_down_u32(values, 0u64, last_index);
             drain_u32_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u32_heap(values, value_count / 2u64, value_count);
             drain_u32_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine dedup_u32_iter(
@@ -128,12 +132,13 @@ machine dedup_u32_iter(
     write_idx: u64
 ) -> u64
     requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx && write_idx > 0u64
-    terminates by byte_length - read_idx {
-    transition (read_idx >= byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
             let value: u32 = buffer[read_idx];
-            transition (value == buffer[write_idx - 1u64]) {
+            match (value == buffer[write_idx - 1u64]) {
                 true -> dedup_u32_iter(buffer, byte_length, read_idx + 1u64, write_idx),
                 false -> {
                     buffer[write_idx] = value;
@@ -141,7 +146,8 @@ machine dedup_u32_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_worker_with_prep_iter(
@@ -150,16 +156,18 @@ machine has_worker_with_prep_iter(
     index: u64
 ) -> bool8
     requires index <= workers.length
-    terminates by workers.length - index {
-    transition (index >= workers.length) {
+    terminates by workers.length - index
+{
+    let outcome: bool8 = match (index >= workers.length) {
         true -> false,
         false -> {
-            transition (workers[index].preparation_boundary_id == prep_boundary) {
+            match (workers[index].preparation_boundary_id == prep_boundary) {
                 true -> true,
                 false -> has_worker_with_prep_iter(workers, prep_boundary, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_workers_for_owner_iter(
@@ -169,8 +177,9 @@ machine count_workers_for_owner_iter(
     count: u64
 ) -> u64
     requires index <= workers.length && count <= index
-    terminates by workers.length - index {
-    transition (index >= workers.length) {
+    terminates by workers.length - index
+{
+    let outcome: u64 = match (index >= workers.length) {
         true -> count,
         false -> {
             let hit: u64 = match (workers[index].owner_type_id == owner_type_id) {
@@ -179,7 +188,8 @@ machine count_workers_for_owner_iter(
             };
             count_workers_for_owner_iter(workers, owner_type_id, index + 1u64, count + hit)
         }
-    }
+    };
+    outcome
 }
 
 machine seed_worker_homes_iter(
@@ -189,19 +199,20 @@ machine seed_worker_homes_iter(
     written: u64
 ) -> OwnerHomesOutcome
     requires index <= workers.length && written <= out_homes.length
-    terminates by workers.length - index {
-    transition (index >= workers.length) {
+    terminates by workers.length - index
+{
+    let outcome: OwnerHomesOutcome = match (index >= workers.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: written, steps_len: 0u64 },
         false -> {
             let ty: u32 = workers[index].owner_type_id;
-            transition (ty == 0u32) {
+            match (ty == 0u32) {
                 true -> OwnerHomesOutcome {
                         status: PREP_ERR_NO_OWNER_GEOMETRY,
                         homes_len: written,
                         steps_len: 0u64
                     },
                 false -> {
-                    transition (written >= out_homes.length) {
+                    match (written >= out_homes.length) {
                         true -> OwnerHomesOutcome {
                                 status: PREP_ERR_CAPACITY,
                                 homes_len: written,
@@ -215,7 +226,8 @@ machine seed_worker_homes_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_boundaries_iter(
@@ -229,31 +241,32 @@ machine process_boundaries_iter(
     steps_len: u64
 ) -> OwnerHomesOutcome
     requires index <= boundaries.length && homes_len <= out_homes.length && steps_len <= out_step_boundaries.length
-    terminates by boundaries.length - index {
-    transition (index >= boundaries.length) {
+    terminates by boundaries.length - index
+{
+    let outcome: OwnerHomesOutcome = match (index >= boundaries.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: homes_len, steps_len: steps_len },
         false -> {
             let right: ReachedBoundaryActivation = boundaries[index];
-            transition (right.op_kind > ACT_OP_STEP) {
+            match (right.op_kind > ACT_OP_STEP) {
                 true -> OwnerHomesOutcome {
                         status: PREP_ERR_INVALID_OP_KIND,
                         homes_len: homes_len,
                         steps_len: steps_len
                     },
                 false -> {
-                    transition (right.op_kind == ACT_OP_OPEN_LEASE) {
+                    match (right.op_kind == ACT_OP_OPEN_LEASE) {
                         true -> {
                             let has_prep: bool8 = has_worker_with_prep_iter(workers, right.matched_prep_boundary_id, 0u64);
-                            transition (has_prep) {
+                            match (has_prep) {
                                 true -> {
-                                    transition (right.lease_or_suspended_owner_type_id == 0u32) {
+                                    match (right.lease_or_suspended_owner_type_id == 0u32) {
                                         true -> OwnerHomesOutcome {
                                                 status: PREP_ERR_NO_OWNER_GEOMETRY,
                                                 homes_len: homes_len,
                                                 steps_len: steps_len
                                             },
                                         false -> {
-                                            transition (homes_len >= out_homes.length) {
+                                            match (homes_len >= out_homes.length) {
                                                 true -> OwnerHomesOutcome {
                                                         status: PREP_ERR_CAPACITY,
                                                         homes_len: homes_len,
@@ -277,7 +290,7 @@ machine process_boundaries_iter(
                                     }
                                 },
                                 false -> {
-                                    transition (!has_parent) {
+                                    match (!has_parent) {
                                         true -> OwnerHomesOutcome {
                                                 status: PREP_ERR_OPEN_LEASE_NEEDS_PREP,
                                                 homes_len: homes_len,
@@ -299,26 +312,26 @@ machine process_boundaries_iter(
                             }
                         },
                         false -> {
-                            transition (right.op_kind != ACT_OP_STEP) {
+                            match (right.op_kind != ACT_OP_STEP) {
                                 true ->
                                     process_boundaries_iter(boundaries, workers, has_parent, index + 1u64, out_homes, homes_len, out_step_boundaries, steps_len),
                                 false -> {
                                     let count: u64 = count_workers_for_owner_iter(workers, right.first_owner_type_id, 0u64, 0u64);
-                                    transition (!right.has_first_owner_param || (!has_parent && count != 1u64)) {
+                                    match (!right.has_first_owner_param || (!has_parent && count != 1u64)) {
                                         true -> OwnerHomesOutcome {
                                                 status: PREP_ERR_STEP_NEEDS_UNIQUE_PREP,
                                                 homes_len: homes_len,
                                                 steps_len: steps_len
                                             },
                                         false -> {
-                                            transition (right.lease_or_suspended_owner_type_id == 0u32) {
+                                            match (right.lease_or_suspended_owner_type_id == 0u32) {
                                                 true -> OwnerHomesOutcome {
                                                         status: PREP_ERR_NO_OWNER_GEOMETRY,
                                                         homes_len: homes_len,
                                                         steps_len: steps_len
                                                     },
                                                 false -> {
-                                                    transition (homes_len >= out_homes.length || steps_len >= out_step_boundaries.length) {
+                                                    match (homes_len >= out_homes.length || steps_len >= out_step_boundaries.length) {
                                                         true -> OwnerHomesOutcome {
                                                                 status: PREP_ERR_CAPACITY,
                                                                 homes_len: homes_len,
@@ -350,7 +363,8 @@ machine process_boundaries_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_owner_homes(
@@ -361,9 +375,10 @@ public machine compute_owner_homes(
     initial_homes_len: u64,
     out_step_boundaries: @mutable [u32]
 ) -> OwnerHomesOutcome
-    requires initial_homes_len <= out_homes.length {
+    requires initial_homes_len <= out_homes.length
+{
     let seeded: OwnerHomesOutcome = seed_worker_homes_iter(workers, 0u64, out_homes, initial_homes_len);
-    transition (seeded.status != PREP_OK || seeded.homes_len > out_homes.length) {
+    let selected_outcome: OwnerHomesOutcome = match (seeded.status != PREP_OK || seeded.homes_len > out_homes.length) {
         true -> seeded,
         false -> {
             let outcome: OwnerHomesOutcome = process_boundaries_iter(
@@ -376,10 +391,10 @@ public machine compute_owner_homes(
                 out_step_boundaries,
                 0u64
             );
-            transition (outcome.status != PREP_OK || outcome.homes_len > out_homes.length) {
+            match (outcome.status != PREP_OK || outcome.homes_len > out_homes.length) {
                 true -> outcome,
                 false -> {
-                    transition (outcome.homes_len <= 1u64) {
+                    match (outcome.homes_len <= 1u64) {
                         true -> outcome,
                         false -> {
                             sort_u32_heapsort(out_homes, outcome.homes_len);
@@ -394,5 +409,6 @@ public machine compute_owner_homes(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

@@ -13,13 +13,14 @@ public data Record [copy] {
 }
 
 public machine evaluate(record: @Record) -> u64 {
-    transition record.choice in Choice::First {
+    let outcome: u64 = match record.choice in Choice::First {
         true -> 11u64,
         false -> (match record.choice in Choice::Second {
             true -> 17u64,
             false -> record.choice.amount
         })
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {

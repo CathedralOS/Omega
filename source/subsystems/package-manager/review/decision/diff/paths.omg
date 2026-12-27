@@ -60,14 +60,15 @@ machine init_parents_slice(
 )
     requires count <= parents.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             parents[index] = ParentLink { requester: PARENT_NONE, edge: PARENT_NONE };
             init_parents_slice(parents, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 // First index in requester-sorted `edges` with `edges[idx].requester_idx >= requester`.
@@ -79,17 +80,18 @@ machine edge_partition_point(
 ) -> u64
     requires lo <= edges.length && span <= edges.length - lo
     reaches none
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= edges.length - lo {
+            match half < span && half <= edges.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition edges[mid].requester_idx < requester {
+                    match edges[mid].requester_idx < requester {
                         true -> {
                             let remaining: u64 = span - half;
-                            transition remaining > 0u64 && mid + 1u64 <= edges.length && remaining - 1u64 <= edges.length - (mid + 1u64) {
+                            match remaining > 0u64 && mid + 1u64 <= edges.length && remaining - 1u64 <= edges.length - (mid + 1u64) {
                                 true -> edge_partition_point(edges, mid + 1u64, remaining - 1u64, requester),
                                 _ -> lo
                             }
@@ -101,15 +103,17 @@ machine edge_partition_point(
             }
         },
         _ -> lo
-    }
+    };
+    outcome
 }
 
 machine first_requester_edge(
     edges: @[DependencyEdge],
     requester: u32
 ) -> u64
-    reaches none {
-    match edges.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match edges.length == 0u64 {
         true -> 0u64,
         false ->
             match edges[0u64].requester_idx >= requester {
@@ -126,7 +130,8 @@ machine first_requester_edge(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine expand_requester_edges_slice(
@@ -141,21 +146,22 @@ machine expand_requester_edges_slice(
 ) -> ExpandResult
     requires edges.length < MAX_U32_SLOTS && ei <= edges.length && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count
     reaches none
-    terminates by edges.length - ei {
-    transition ei < edges.length {
+    terminates by edges.length - ei
+{
+    let outcome: ExpandResult = match ei < edges.length {
         false -> ExpandResult { status: PATH_OK, queue_len: qlen },
         true -> {
             let edge_entry: DependencyEdge = edges[ei];
-            transition edge_entry.requester_idx != requester {
+            match edge_entry.requester_idx != requester {
                 true -> ExpandResult { status: PATH_OK, queue_len: qlen },
                 _ -> {
                     let sel: u64 = edge_entry.selected_idx as u64;
-                    transition sel < pkg_count {
+                    match sel < pkg_count {
                         false -> ExpandResult { status: PATH_ERR_INVALID_SOURCE_PATH, queue_len: qlen },
                         true -> {
-                            transition edge_entry.selected_idx != root_idx && edge_entry.selected_idx != requester && parents[sel].edge == PARENT_NONE {
+                            match edge_entry.selected_idx != root_idx && edge_entry.selected_idx != requester && parents[sel].edge == PARENT_NONE {
                                 true -> {
-                                    transition qlen < pkg_count {
+                                    match qlen < pkg_count {
                                         false -> ExpandResult { status: PATH_ERR_ALLOCATION_FAILED, queue_len: qlen },
                                         true -> {
                                             parents[sel] = ParentLink { requester: requester, edge: ei as u32 };
@@ -171,7 +177,8 @@ machine expand_requester_edges_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_walk_slice(
@@ -185,17 +192,18 @@ machine bfs_walk_slice(
 ) -> u8
     requires edges.length < MAX_U32_SLOTS && pkg_count <= parents.length && pkg_count <= queue_items.length && qlen <= pkg_count && position <= pkg_count
     reaches none
-    terminates by pkg_count - position {
-    transition position < qlen && position < pkg_count {
+    terminates by pkg_count - position
+{
+    let outcome: u8 = match position < qlen && position < pkg_count {
         false -> PATH_OK,
         true -> {
             let req: u32 = queue_items[position];
             let first: u64 = first_requester_edge(edges, req);
-            transition first <= edges.length {
+            match first <= edges.length {
                 false -> PATH_ERR_ALLOCATION_FAILED,
                 true -> {
                     let exp: ExpandResult = expand_requester_edges_slice(edges, first, req, root_idx, pkg_count, parents, queue_items, qlen);
-                    transition exp.status != PATH_OK || exp.queue_len > pkg_count {
+                    match exp.status != PATH_OK || exp.queue_len > pkg_count {
                         true ->
                             match exp.status != PATH_OK {
                                 true -> exp.status,
@@ -206,7 +214,8 @@ machine bfs_walk_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `paths.rs::Paths::new`: builds canonical
@@ -220,9 +229,10 @@ public machine build_shortest_path_tree_into(
     parents: @mutable [ParentLink],
     queue_items: @mutable [u32]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let root_u64: u64 = root_idx as u64;
-    transition {
+    let outcome: u8 = match {
         pkg_count >= MAX_U32_SLOTS || edges.length >= MAX_U32_SLOTS -> PATH_ERR_ALLOCATION_FAILED,
         pkg_count > parents.length || pkg_count > queue_items.length -> PATH_ERR_ALLOCATION_FAILED,
         root_u64 >= pkg_count -> PATH_ERR_INVALID_SOURCE_PATH,
@@ -230,11 +240,11 @@ public machine build_shortest_path_tree_into(
             // Charge ParentLink + queue slot storage matching `Paths::new`.
             let slot_bytes: u64 = pkg_count * 16u64;
             let b_st: u8 = |cmp|::budget_charge_context(budget, slot_bytes);
-            transition b_st != |cmp|::COMPARE_OK {
+            match b_st != |cmp|::COMPARE_OK {
                 true -> PATH_ERR_LIMIT_CONTEXT,
                 _ -> {
                     init_parents_slice(parents, 0u64, pkg_count);
-                    transition edges.length == 0u64 {
+                    match edges.length == 0u64 {
                         true -> PATH_OK,
                         false -> {
                             queue_items[0u64] = root_idx;
@@ -244,7 +254,8 @@ public machine build_shortest_path_tree_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_reversed_steps_slice(
@@ -260,25 +271,26 @@ machine collect_reversed_steps_slice(
 ) -> ExtractedPathSliceResult
     requires pkg_count <= parents.length && count <= pkg_count
     reaches none
-    terminates by pkg_count - count {
-    transition current == root_idx {
+    terminates by pkg_count - count
+{
+    let outcome: ExtractedPathSliceResult = match current == root_idx {
         true -> ExtractedPathSliceResult { root_idx: root_idx, steps_len: count, status: PATH_OK },
         _ -> {
-            transition count >= steps_limit {
+            match count >= steps_limit {
                 true -> ExtractedPathSliceResult {
                         root_idx: root_idx,
                         steps_len: 0u64,
                         status: PATH_ERR_LIMIT_STEPS
                     },
                 _ -> {
-                    transition count >= pkg_count {
+                    match count >= pkg_count {
                         true -> ExtractedPathSliceResult {
                                 root_idx: root_idx,
                                 steps_len: 0u64,
                                 status: PATH_ERR_INVALID_SOURCE_PATH
                             },
                         _ -> {
-                            transition count >= steps_out.length {
+                            match count >= steps_out.length {
                                 true -> ExtractedPathSliceResult {
                                         root_idx: root_idx,
                                         steps_len: 0u64,
@@ -286,7 +298,7 @@ machine collect_reversed_steps_slice(
                                     },
                                 _ -> {
                                     let cur_u64: u64 = current as u64;
-                                    transition cur_u64 >= pkg_count {
+                                    match cur_u64 >= pkg_count {
                                         true -> ExtractedPathSliceResult {
                                                 root_idx: root_idx,
                                                 steps_len: 0u64,
@@ -294,7 +306,7 @@ machine collect_reversed_steps_slice(
                                             },
                                         _ -> {
                                             let link: ParentLink = parents[cur_u64];
-                                            transition link.edge == PARENT_NONE {
+                                            match link.edge == PARENT_NONE {
                                                 true -> ExtractedPathSliceResult {
                                                         root_idx: root_idx,
                                                         steps_len: 0u64,
@@ -302,7 +314,7 @@ machine collect_reversed_steps_slice(
                                                     },
                                                 _ -> {
                                                     let eidx: u64 = link.edge as u64;
-                                                    transition eidx >= edges.length {
+                                                    match eidx >= edges.length {
                                                         true ->
                                                             ExtractedPathSliceResult {
                                                                 root_idx: root_idx,
@@ -312,7 +324,7 @@ machine collect_reversed_steps_slice(
                                                         _ -> {
                                                             let edge_entry: DependencyEdge = edges[eidx];
                                                             let b_st: u8 = |cmp|::budget_charge_context(budget, edge_entry.alias_bytes);
-                                                            transition b_st != |cmp|::COMPARE_OK {
+                                                            match b_st != |cmp|::COMPARE_OK {
                                                                 true ->
                                                                     ExtractedPathSliceResult {
                                                                         root_idx: root_idx,
@@ -353,7 +365,8 @@ machine collect_reversed_steps_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_steps_in_place(
@@ -363,8 +376,9 @@ machine reverse_steps_in_place(
 )
     requires lo <= hi && hi <= steps.length
     reaches none
-    terminates by hi - lo {
-    transition hi > 0u64 && lo < hi - 1u64 {
+    terminates by hi - lo
+{
+    match hi > 0u64 && lo < hi - 1u64 {
         true -> {
             let right: u64 = hi - 1u64;
             let temporary: DependencyPathStep = steps[lo];
@@ -373,7 +387,7 @@ machine reverse_steps_in_place(
             reverse_steps_in_place(steps, lo + 1u64, right)
         },
         _ -> {}
-    }
+    };
 }
 
 // Unbounded slice-backed port of `paths.rs::Paths::path`: reconstructs the
@@ -388,9 +402,10 @@ public machine extract_dependency_path_into(
     budget: @mutable |cmp|::ChangeBudget,
     steps_out: @mutable [DependencyPathStep]
 ) -> ExtractedPathSliceResult
-    reaches none {
+    reaches none
+{
     let target_u64: u64 = target_idx as u64;
-    transition pkg_count > parents.length || target_u64 >= pkg_count {
+    let outcome: ExtractedPathSliceResult = match pkg_count > parents.length || target_u64 >= pkg_count {
         true -> ExtractedPathSliceResult {
                 root_idx: root_idx,
                 steps_len: 0u64,
@@ -409,7 +424,7 @@ public machine extract_dependency_path_into(
                 steps_out,
                 0u64
             );
-            transition collected.status == PATH_OK && collected.steps_len <= steps_out.length {
+            match collected.status == PATH_OK && collected.steps_len <= steps_out.length {
                 true -> {
                     reverse_steps_in_place(steps_out, 0u64, collected.steps_len);
                     collected
@@ -425,5 +440,6 @@ public machine extract_dependency_path_into(
                     }
             }
         }
-    }
+    };
+    outcome
 }

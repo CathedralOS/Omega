@@ -82,7 +82,7 @@ machine sat_add_u32(
     let left_wide: u64 = left_value as u64;
     let right_wide: u64 = right_value as u64;
     let sum_wide: u64 = left_wide +% right_wide;
-    match sum_wide > 4294967295u64 {
+    transition sum_wide > 4294967295u64 {
         true -> 4294967295u32,
         false -> sum_wide as u32
     }
@@ -92,7 +92,7 @@ machine class_bit_u64(
     class_id: u32
 ) -> u64 {
     let class_wide: u64 = class_id as u64;
-    match class_wide < 64u64 {
+    transition class_wide < 64u64 {
         true -> 1u64 <<% class_wide,
         false -> 0u64
     }
@@ -123,8 +123,9 @@ machine span_nodes_valid_loop(
     seen_mask: u64
 ) -> bool8
     requires cursor <= end_index && end_index <= nodes.length
-    terminates by end_index - cursor {
-    match cursor < end_index {
+    terminates by end_index - cursor
+{
+    let outcome: bool8 = match cursor < end_index {
         false -> true,
         true -> {
             let node: |dp|::ENodeRecord = nodes[cursor];
@@ -137,7 +138,8 @@ machine span_nodes_valid_loop(
                 true -> span_nodes_valid_loop(nodes, cursor + 1u64, end_index, seen_mask)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_combinations_loop(
@@ -150,9 +152,10 @@ machine count_combinations_loop(
 ) -> OracleCountResult
     requires order_index <= topological_order.length
     requires running_product <= DAG_ORACLE_MAX_COMBINATIONS
-    terminates by topological_order.length - order_index {
+    terminates by topological_order.length - order_index
+{
     let failed: OracleCountResult = OracleCountResult { total_combinations: 0u64, order_mask: 0u64 };
-    match order_index < topological_order.length {
+    let outcome: OracleCountResult = match order_index < topological_order.length {
         false -> OracleCountResult { total_combinations: running_product, order_mask: seen_mask },
         true -> {
             let class_raw: u32 = topological_order[order_index];
@@ -185,7 +188,8 @@ machine count_combinations_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_root_mask_loop(
@@ -195,8 +199,9 @@ machine build_root_mask_loop(
     running_mask: u64
 ) -> RootMaskResult
     requires root_index <= roots.length
-    terminates by roots.length - root_index {
-    match root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: RootMaskResult = match root_index < roots.length {
         false -> RootMaskResult { ok: true, mask: running_mask },
         true -> {
             let root_raw: u32 = roots[root_index];
@@ -207,7 +212,8 @@ machine build_root_mask_loop(
                 true -> build_root_mask_loop(roots, order_mask, root_index + 1u64, running_mask | bit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_combination_loop(
@@ -218,8 +224,9 @@ machine decode_combination_loop(
     workspace: @mutable DagOracleWorkspace
 ) -> u64
     requires order_index <= topological_order.length
-    terminates by topological_order.length - order_index {
-    match order_index < topological_order.length {
+    terminates by topological_order.length - order_index
+{
+    let outcome: u64 = match order_index < topological_order.length {
         false -> remaining_code,
         true -> {
             let class_id: u64 = topological_order[order_index] as u64;
@@ -244,7 +251,8 @@ machine decode_combination_loop(
             };
             decode_combination_loop(topological_order, classes, order_index + 1u64, next_code, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine eval_combination_reverse_loop(
@@ -257,8 +265,9 @@ machine eval_combination_reverse_loop(
     accumulated_latency: u32
 ) -> u32
     requires remaining_count <= topological_order.length
-    terminates by remaining_count {
-    match remaining_count == 0u64 {
+    terminates by remaining_count
+{
+    let outcome: u32 = match remaining_count == 0u64 {
         true -> accumulated_latency,
         false -> {
             let next_remaining: u64 = remaining_count - 1u64;
@@ -293,7 +302,8 @@ machine eval_combination_reverse_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_combinations_loop(
@@ -308,8 +318,9 @@ machine search_combinations_loop(
     workspace: @mutable DagOracleWorkspace
 ) -> u32
     requires combo_index <= total_combinations
-    terminates by total_combinations - combo_index {
-    match combo_index < total_combinations {
+    terminates by total_combinations - combo_index
+{
+    let outcome: u32 = match combo_index < total_combinations {
         false -> best_latency,
         true -> {
             _ = decode_combination_loop(topological_order, classes, 0u64, combo_index, workspace);
@@ -320,7 +331,8 @@ machine search_combinations_loop(
             };
             search_combinations_loop(topological_order, classes, nodes, model, root_mask, total_combinations, combo_index + 1u64, next_best, workspace)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors dag_oracle.rs::optimum: returns exact minimum sum of reachable node
@@ -339,7 +351,7 @@ public machine dag_oracle_optimum(
         optimum_latency: 0u32,
         combinations_checked: 0u64
     };
-    match topological_order.length <= DAG_ORACLE_MAX_CLASSES {
+    let outcome: DagOracleResult = match topological_order.length <= DAG_ORACLE_MAX_CLASSES {
         false -> none_result,
         true -> {
             let count_res: OracleCountResult = count_combinations_loop(topological_order, classes, nodes, 0u64, 1u64, 0u64);
@@ -371,7 +383,8 @@ public machine dag_oracle_optimum(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fixed-point half-up division `round(numerator / denominator)` for positive denominator.
@@ -379,7 +392,7 @@ machine round_div_u64(
     numerator: u64,
     denominator: u64
 ) -> u64 {
-    match denominator == 0u64 {
+    let outcome: u64 = match denominator == 0u64 {
         true -> 0u64,
         false -> {
             let quotient: u64 = numerator / denominator;
@@ -394,13 +407,14 @@ machine round_div_u64(
                 false -> quotient
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sat_mul4_u64(
     value: u64
 ) -> u64 {
-    match value > 4611686018427387903u64 {
+    transition value > 4611686018427387903u64 {
         true -> 18446744073709551615u64,
         false -> value * 4u64
     }
@@ -413,14 +427,15 @@ machine clamp_to_u32(
 ) -> u32 {
     let lower_wide: u64 = lower_bound as u64;
     let upper_wide: u64 = upper_bound as u64;
-    match value < lower_wide {
+    let outcome: u32 = match value < lower_wide {
         true -> lower_bound,
         false ->
             match value > upper_wide {
                 true -> upper_bound,
                 false -> value as u32
             }
-    }
+    };
+    outcome
 }
 
 machine clamp_to_u16(
@@ -430,14 +445,15 @@ machine clamp_to_u16(
 ) -> u16 {
     let lower_wide: u64 = lower_bound as u64;
     let upper_wide: u64 = upper_bound as u64;
-    match value < lower_wide {
+    let outcome: u16 = match value < lower_wide {
         true -> lower_bound,
         false ->
             match value > upper_wide {
                 true -> upper_bound,
                 false -> value as u16
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors cost_calibrator.rs::make_measurement in deterministic picosecond
@@ -631,8 +647,9 @@ machine slice_has_copy_edge_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> false,
         true -> {
             let row: TrialCopyEdge = rows[index];
@@ -641,7 +658,8 @@ machine slice_has_copy_edge_loop(
                 false -> slice_has_copy_edge_loop(rows, source_vreg, destination_vreg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_chained_second_copy_loop(
@@ -652,8 +670,9 @@ machine find_chained_second_copy_loop(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition index < input.length {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match index < input.length {
         false -> false,
         true -> {
             let row: TrialCopyEdge = input[index];
@@ -668,7 +687,8 @@ machine find_chained_second_copy_loop(
                 false -> find_chained_second_copy_loop(input, output, source_vreg, first_vreg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_chain_outer_loop(
@@ -677,8 +697,9 @@ machine match_chain_outer_loop(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition index < input.length {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match index < input.length {
         false -> false,
         true -> {
             let row: TrialCopyEdge = input[index];
@@ -694,7 +715,8 @@ machine match_chain_outer_loop(
                 false -> match_chain_outer_loop(input, output, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aegraph/trial/chain.rs::matches` (`#18085`).
@@ -702,7 +724,7 @@ public machine trial_chain_matches(
     input: @[TrialCopyEdge],
     output: @[TrialCopyEdge]
 ) -> bool8 {
-    match input.length >= 2u64 && input.length <= 4u64 && input.length == output.length {
+    transition input.length >= 2u64 && input.length <= 4u64 && input.length == output.length {
         false -> false,
         true -> match_chain_outer_loop(input, output, 0u64)
     }
@@ -719,7 +741,7 @@ machine chain_region_less(
     left: TrialChainRegion,
     right: TrialChainRegion
 ) -> bool8 {
-    match left.machine_id != right.machine_id {
+    let outcome: bool8 = match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         false ->
             match left.block_id != right.block_id {
@@ -730,7 +752,8 @@ machine chain_region_less(
                         false -> left.key_digest < right.key_digest
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine trial_chains_empty(
@@ -752,13 +775,14 @@ machine merge_sorted_unique_loop(
     requires src_idx <= src_len
     requires dst_len <= destination.length
     ensures result <= destination.length
-    terminates by src_len - src_idx {
-    transition src_idx < src_len {
+    terminates by src_len - src_idx
+{
+    let outcome: u64 = match src_idx < src_len {
         false ->
             match inserted {
                 true -> dst_len,
                 false -> {
-                    transition dst_len < destination.length {
+                    match dst_len < destination.length {
                         true -> {
                             destination[dst_len] = cand;
                             dst_len + 1u64
@@ -771,7 +795,7 @@ machine merge_sorted_unique_loop(
             let current: TrialChainRegion = source[src_idx];
             match !inserted && chain_region_eq(cand, current) {
                 true -> {
-                    transition dst_len < destination.length {
+                    match dst_len < destination.length {
                         true -> {
                             destination[dst_len] = current;
                             merge_sorted_unique_loop(source, src_len, src_idx + 1u64, cand, true, destination, dst_len + 1u64)
@@ -782,11 +806,11 @@ machine merge_sorted_unique_loop(
                 false ->
                     match !inserted && chain_region_less(cand, current) {
                         true -> {
-                            transition dst_len < destination.length {
+                            match dst_len < destination.length {
                                 false -> dst_len,
                                 true -> {
                                     let next_slot: u64 = dst_len + 1u64;
-                                    transition next_slot < destination.length {
+                                    match next_slot < destination.length {
                                         true -> {
                                             destination[dst_len] = cand;
                                             destination[next_slot] = current;
@@ -798,7 +822,7 @@ machine merge_sorted_unique_loop(
                             }
                         },
                         false -> {
-                            transition dst_len < destination.length {
+                            match dst_len < destination.length {
                                 true -> {
                                     destination[dst_len] = current;
                                     merge_sorted_unique_loop(source, src_len, src_idx + 1u64, cand, inserted, destination, dst_len + 1u64)
@@ -809,7 +833,8 @@ machine merge_sorted_unique_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prune_chains_loop(
@@ -827,8 +852,9 @@ machine prune_chains_loop(
     requires index <= merged_len
     requires written <= out.length
     ensures result <= out.length
-    terminates by merged_len - index {
-    transition index < merged_len {
+    terminates by merged_len - index
+{
+    let outcome: u64 = match index < merged_len {
         false -> written,
         true -> {
             let row: TrialChainRegion = merged[index];
@@ -853,7 +879,7 @@ machine prune_chains_loop(
             match keep {
                 false -> prune_chains_loop(merged, merged_len, index + 1u64, true, row.machine_id, next_machines, next_regions, out, written),
                 true -> {
-                    transition written < out.length {
+                    match written < out.length {
                         false -> written,
                         true -> {
                             out[written] = row;
@@ -863,7 +889,8 @@ machine prune_chains_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Chains::consider` (`#18085`): ignores block 0 and retains the first
@@ -872,7 +899,7 @@ public machine trial_chains_consider(
     chains: @mutable TrialChainSet,
     region: TrialChainRegion
 ) {
-    transition region.block_id == 0u64 || chains.len > TRIAL_CHAIN_MAX_ENTRIES {
+    match region.block_id == 0u64 || chains.len > TRIAL_CHAIN_MAX_ENTRIES {
         true -> {},
         false -> {
             mutable merged: [TrialChainRegion; 17];
@@ -880,7 +907,7 @@ public machine trial_chains_consider(
             let kept: u64 = prune_chains_loop(@merged[..], merged_len, 0u64, false, 0u64, 0u64, 0u64, @mutable chains.entries[..], 0u64);
             chains.len = kept;
         }
-    }
+    };
 }
 
 machine collect_primary_keys_loop(
@@ -895,15 +922,16 @@ machine collect_primary_keys_loop(
 ) -> u64
     requires byte_length <= entries.length && index <= byte_length && capacity <= out.length && written <= capacity
     ensures result <= capacity
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         false -> written,
         true -> {
             let row: TrialChainRegion = entries[index];
             match !has_prev || prev_machine != row.machine_id {
                 false -> collect_primary_keys_loop(entries, byte_length, index + 1u64, true, row.machine_id, out, capacity, written),
                 true -> {
-                    transition written < capacity {
+                    match written < capacity {
                         false -> written,
                         true -> {
                             out[written] = row;
@@ -913,7 +941,8 @@ machine collect_primary_keys_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Chains::keys` (`#18085`): first nonzero-block region per machine.
@@ -921,7 +950,8 @@ public machine trial_chains_primary_keys(
     chains: @TrialChainSet,
     out: @mutable [TrialChainRegion]
 ) -> u64
-    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT {
+    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT
+{
     let capacity: u64 = match out.length < TRIAL_CHAIN_LIMIT {
         true -> out.length,
         false -> TRIAL_CHAIN_LIMIT
@@ -946,8 +976,9 @@ machine append_second_choices_loop(
 ) -> u64
     requires byte_length <= entries.length && index <= byte_length && capacity <= out.length && written <= capacity
     ensures result <= capacity
-    terminates by byte_length - index {
-    transition index < byte_length && spare_left > 0u64 {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length && spare_left > 0u64 {
         false -> written,
         true -> {
             let row: TrialChainRegion = entries[index];
@@ -963,7 +994,7 @@ machine append_second_choices_loop(
             match next_seen == 2u64 {
                 false -> append_second_choices_loop(entries, byte_length, index + 1u64, true, row.machine_id, next_seen, out, capacity, written, spare_left),
                 true -> {
-                    transition written < capacity {
+                    match written < capacity {
                         false -> written,
                         true -> {
                             out[written] = row;
@@ -984,7 +1015,8 @@ machine append_second_choices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Chains::extended` (`#18085`): fills spare slots within the 8-site
@@ -994,20 +1026,22 @@ public machine trial_chains_extended_keys(
     chains: @TrialChainSet,
     out: @mutable [TrialChainRegion]
 ) -> u64
-    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT {
+    ensures result <= out.length && result <= TRIAL_CHAIN_LIMIT
+{
     let capacity: u64 = match out.length < TRIAL_CHAIN_LIMIT {
         true -> out.length,
         false -> TRIAL_CHAIN_LIMIT
     };
-    transition chains.len <= 16u64 {
+    let outcome: u64 = match chains.len <= 16u64 {
         false -> 0u64,
         true -> {
             let primary_len: u64 = collect_primary_keys_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, out, capacity, 0u64);
             let spare: u64 = capacity - primary_len;
-            transition spare == 0u64 || chains.len == primary_len {
+            match spare == 0u64 || chains.len == primary_len {
                 true -> 0u64,
                 false -> append_second_choices_loop(@chains.entries[..], chains.len, 0u64, false, 0u64, 0u64, out, capacity, primary_len, spare)
             }
         }
-    }
+    };
+    outcome
 }

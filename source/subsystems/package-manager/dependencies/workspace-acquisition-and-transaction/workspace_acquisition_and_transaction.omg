@@ -69,10 +69,11 @@ machine project_member_scan_slice_loop(
     overflowed: bool8
 ) -> MemberProjectionResult
     requires index <= entries.length && projected_count <= index
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: MemberProjectionResult = match (index >= entries.length) {
         true -> {
-            transition (found_dir) {
+            match (found_dir) {
                 false ->
                     MemberProjectionResult {
                         status: PROJ_ERR_NOT_AUTHENTICATED_DIR,
@@ -82,7 +83,7 @@ machine project_member_scan_slice_loop(
                         tree_scans: 1u64
                     },
                 true -> {
-                    transition (overflowed) {
+                    match (overflowed) {
                         true ->
                             MemberProjectionResult {
                                 status: PROJ_ERR_CEILING_EXCEEDED,
@@ -105,7 +106,7 @@ machine project_member_scan_slice_loop(
         },
         false -> {
             let row: CapturedTreeRow = entries[index];
-            transition (row.node_kind < NODE_DIR || row.node_kind > NODE_SYMLINK) {
+            match (row.node_kind < NODE_DIR || row.node_kind > NODE_SYMLINK) {
                 true ->
                     MemberProjectionResult {
                         status: PROJ_ERR_INVALID_INPUT,
@@ -118,11 +119,11 @@ machine project_member_scan_slice_loop(
                     let is_dir_match: bool8 = row.self_dir_id == member_dir_id && row.node_kind == NODE_DIR;
                     let next_found: bool8 = found_dir || is_dir_match;
                     let is_descendant: bool8 = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
-                    transition (is_descendant) {
+                    match (is_descendant) {
                         false -> project_member_scan_slice_loop(entries, index + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
                         true -> {
                             let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
-                            transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
+                            match (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
                                 true ->
                                     project_member_scan_slice_loop(
                                         entries,
@@ -149,7 +150,8 @@ machine project_member_scan_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transition_file_bytes(
@@ -171,10 +173,10 @@ public machine project_workspace_member_single_pass_slice(
     max_bytes: u64
 ) -> MemberProjectionResult {
     let scan: MemberProjectionResult = project_member_scan_slice_loop(entries, 0u64, member_dir_id, false, 0u64, 0u64, false);
-    transition (scan.status != PROJ_OK) {
+    let outcome: MemberProjectionResult = match (scan.status != PROJ_OK) {
         true -> scan,
         false -> {
-            transition (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
+            match (prev_entries > U64_MAX_VALUE - scan.projected_count || prev_bytes > U64_MAX_VALUE - scan.total_bytes) {
                 true ->
                     MemberProjectionResult {
                         status: PROJ_ERR_CEILING_EXCEEDED,
@@ -186,7 +188,7 @@ public machine project_workspace_member_single_pass_slice(
                 false -> {
                     let next_entries: u64 = prev_entries + scan.projected_count;
                     let next_bytes: u64 = prev_bytes + scan.total_bytes;
-                    transition (next_entries > max_entries || next_bytes > max_bytes) {
+                    match (next_entries > max_entries || next_bytes > max_bytes) {
                         true ->
                             MemberProjectionResult {
                                 status: PROJ_ERR_CEILING_EXCEEDED,
@@ -207,7 +209,8 @@ public machine project_workspace_member_single_pass_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_workspace_roster_alignment(
@@ -216,15 +219,16 @@ public machine validate_workspace_roster_alignment(
     all_captures_match: bool8,
     has_named_selection: bool8
 ) -> u64 {
-    transition (member_count != decl_count || !all_captures_match) {
+    let outcome: u64 = match (member_count != decl_count || !all_captures_match) {
         true -> ROSTER_ERR_MISMATCH,
         false -> {
-            transition (has_named_selection) {
+            match (has_named_selection) {
                 false -> ROSTER_ERR_NO_NAMED_SELECTION,
                 true -> ROSTER_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_workspace_member_declaration_kind(
@@ -238,20 +242,21 @@ public machine plan_transaction_replace(
     before_state: u64,
     after_state: u64
 ) -> u64 {
-    transition (actual_state == after_state) {
+    let outcome: u64 = match (actual_state == after_state) {
         true -> REPLACE_ALREADY_APPLIED,
         false -> {
-            transition (actual_state != before_state) {
+            match (actual_state != before_state) {
                 true -> REPLACE_ERR_CONCURRENT_EDIT,
                 false -> {
-                    transition (actual_state == FILE_ABSENT) {
+                    match (actual_state == FILE_ABSENT) {
                         true -> REPLACE_WRITE_NEW,
                         false -> REPLACE_OVERWRITE
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_transaction_apply(
@@ -265,7 +270,7 @@ public machine plan_transaction_apply(
 ) -> ApplyPlan {
     let build_ok: bool8 = build_actual == build_before || build_actual == build_after;
     let lock_ok: bool8 = lock_actual == lock_before || lock_actual == lock_after;
-    transition (!build_ok || !lock_ok) {
+    let outcome: ApplyPlan = match (!build_ok || !lock_ok) {
         true ->
             ApplyPlan {
                 status: APPLY_ERR_CONCURRENT_EDIT,
@@ -274,7 +279,7 @@ public machine plan_transaction_apply(
                 removes_proposal: false
             },
         false -> {
-            transition (!has_proposal && (build_actual != build_after || lock_actual != lock_after)) {
+            match (!has_proposal && (build_actual != build_after || lock_actual != lock_after)) {
                 true ->
                     ApplyPlan {
                         status: APPLY_ERR_CONCURRENT_EDIT,
@@ -294,7 +299,8 @@ public machine plan_transaction_apply(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_inspection_open(
@@ -302,18 +308,19 @@ public machine plan_inspection_open(
     state_dir_io_err: bool8,
     lock_acquired: bool8
 ) -> u64 {
-    transition (state_dir_io_err) {
+    let outcome: u64 = match (state_dir_io_err) {
         true -> INSPECT_ERR_IO,
         false -> {
-            transition (state_dir_exists) {
+            match (state_dir_exists) {
                 false -> INSPECT_READ_ONLY,
                 true -> {
-                    transition (lock_acquired) {
+                    match (lock_acquired) {
                         true -> INSPECT_LOCKED,
                         false -> INSPECT_ERR_BUSY
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

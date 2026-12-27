@@ -27,8 +27,9 @@ machine emit_x86_jmp_target(
     patch_kinds: @mutable [u8],
     patch_cond_codes: @mutable [u8]
 ) -> u64
-    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
-    match text_len > |text|::REL32_SPAN {
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, block_ids, block_offsets, emitted_block_count, target_block);
@@ -62,7 +63,8 @@ machine emit_x86_jmp_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_x86_jcc_target(
@@ -79,8 +81,9 @@ machine emit_x86_jcc_target(
     patch_kinds: @mutable [u8],
     patch_cond_codes: @mutable [u8]
 ) -> u64
-    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
-    match text_len > |text|::REL32_SPAN {
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
+    let outcome: u64 = match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, block_ids, block_offsets, emitted_block_count, target_block);
@@ -115,7 +118,8 @@ machine emit_x86_jcc_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_jump_target(
@@ -132,8 +136,9 @@ machine emit_jump_target(
     patch_kinds: @mutable [u8],
     patch_cond_codes: @mutable [u8]
 ) -> u64
-    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
-    transition {
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
+    let outcome: u64 = match {
         target_arch == |bound_ir|::BOUND_ARCH_X86_64 ->
             emit_x86_jmp_target(
                 text_store,
@@ -166,7 +171,8 @@ machine emit_jump_target(
             }
         },
         _ -> |text|::INVALID_OFFSET
-    }
+    };
+    outcome
 }
 
 machine encode_terminator(
@@ -194,10 +200,11 @@ machine encode_terminator(
     epi_offsets: @mutable [u32],
     epi_cursor: @mutable |frames|::PeEpilogueCursor
 ) -> |text|::EncodeCursor
-    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length {
+    requires emitted_block_count <= block_ids.length && emitted_block_count <= block_offsets.length
+{
     let kind: u8 = term.terminator_kind;
     let elide_fallthrough: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS) == true;
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         kind == |machine_forms|::TERM_JUMP -> {
             // Fallthrough jump elision: when the jump target is the immediately following block,
             // emit 0 bytes and 0 branch patches.
@@ -841,7 +848,7 @@ machine encode_terminator(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+            match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                 true -> {
                     let after_move: u64 = match {
                         kind == |machine_forms|::TERM_RETURN_VALUE && term.condition_preg != 0u8 ->
@@ -866,7 +873,7 @@ machine encode_terminator(
                         },
                         _ -> cursor.text_len
                     };
-                    transition after_move > |text|::REL32_SPAN {
+                    match after_move > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -937,7 +944,7 @@ machine encode_terminator(
                             |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X, cursor.text_len, text_store),
                         _ -> cursor.text_len
                     };
-                    transition after_move > |text|::REL32_SPAN {
+                    match after_move > |text|::REL32_SPAN {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -998,5 +1005,6 @@ machine encode_terminator(
                 }
             }
         }
-    }
+    };
+    outcome
 }

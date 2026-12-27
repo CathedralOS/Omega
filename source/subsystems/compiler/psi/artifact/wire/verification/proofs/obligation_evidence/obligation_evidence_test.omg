@@ -9,7 +9,8 @@ public trait ObligationEvidenceTests {
 public data ObligationEvidenceTestFn = machine() crashes? Trap;
 
 public machine run_obligation_evidence_test<const Test: ObligationEvidenceTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -17,19 +18,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -43,7 +47,8 @@ machine make_seal(
     fingerprint: u64,
     expected_fingerprint: u64
 ) -> |oe|::ObligationEvidenceSeal
-    reaches none {
+    reaches none
+{
     |oe|::ObligationEvidenceSeal {
         machine_id: machine_id,
         obligation_id: obligation_id,
@@ -58,7 +63,8 @@ machine make_seal(
 public machine test_weighted_seal_ranges()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable seals: [|oe|::ObligationEvidenceSeal; 70];
     mutable ranges: [|oe|::SealRange; 70];
 
@@ -97,21 +103,23 @@ public machine test_weighted_seal_ranges()
     )
         requires seals.length >= 70, index <= 70
         terminates by 70u64 - index
-        reaches none {
-        transition index < 70 {
+        reaches none
+    {
+        match index < 70 {
             true -> {
                 seals[index] = make_seal(1, index + 1, 1, 0, 0, 1, 1);
                 fill_light(seals, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_validate_and_fingerprint_positive_and_negative()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // Machine 20 listed before Machine 10 to exercise out-of-order machine sorting.
     let machines: [|oe|::MachineEvidenceSpan; 2] = [
         |oe|::MachineEvidenceSpan {
@@ -303,7 +311,8 @@ public machine test_validate_and_fingerprint_positive_and_negative()
 public machine test_projection_scope_and_dormant_validation()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let machines: [|oe|::MachineEvidenceSpan; 2] = [
         |oe|::MachineEvidenceSpan {
             machine_id: 1,
@@ -501,7 +510,8 @@ public machine test_projection_scope_and_dormant_validation()
 public machine test_unbounded_obligation_evidence_csr_slices()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // Build 40 machines (> MAX_MACHINES = 32) in reverse machine_id order:
     // machine slot 0 has machine_id = 1040 with 80 sites & 80 goals (> 64 each),
     // machine slots 1..39 have machine_id = 1039..1001 with 2 sites & 2 goals each.
@@ -708,8 +718,9 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires sites.length >= 80, goals.length >= 80, index <= 80
         terminates by 80u64 - index
-        reaches none {
-        transition index < 80 {
+        reaches none
+    {
+        match index < 80 {
             true -> {
                 let rev: u64 = 79 - index;
                 sites[index] = |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: rev };
@@ -722,7 +733,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
                 fill_big_machine_reverse(sites, goals, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_small_machines(
@@ -733,8 +744,9 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires machines.length == 40, sites.length == 158, goals.length == 158, slot >= 1, slot <= 40
         terminates by 40u64 - slot
-        reaches none {
-        transition slot < 40 {
+        reaches none
+    {
+        match slot < 40 {
             true -> {
                 let mid: u64 = 1040 - slot;
                 let base: u64 = 80 + (slot - 1) * 2;
@@ -762,7 +774,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
                 fill_small_machines(machines, sites, goals, slot + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_seals_reverse(
@@ -771,8 +783,9 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires seals.length >= 158, index <= 158
         terminates by 158u64 - index
-        reaches none {
-        transition index < 158 {
+        reaches none
+    {
+        match index < 158 {
             true -> {
                 let rev: u64 = 157 - index;
                 match rev < 80 {
@@ -791,7 +804,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
                 fill_seals_reverse(seals, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_dirty(
@@ -800,14 +813,15 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires index <= buffer.length
         terminates by buffer.length - index
-        reaches none {
-        transition index < buffer.length {
+        reaches none
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = 999999;
                 fill_dirty(buffer, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine verify_contiguous_ranges(
@@ -819,8 +833,9 @@ public machine test_unbounded_obligation_evidence_csr_slices()
         crashes? Trap
         requires count <= ranges.length, index <= count
         terminates by count - index
-        reaches none {
-        transition index < count {
+        reaches none
+    {
+        match index < count {
             true -> {
                 let range_value: |oe|::SealRange = ranges[index];
                 require_true(range_value.start == expected_start && range_value.end > range_value.start && range_value.end - range_value.start <= |oe|::MAX_SEALS_PER_CHUNK);
@@ -829,7 +844,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
             _ -> {
                 require_true(expected_start == 160);
             }
-        }
+        };
     }
 
     machine fill_selected_36(
@@ -838,14 +853,15 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires destination.length >= 36, index <= 36
         terminates by 36u64 - index
-        reaches none {
-        transition index < 36 {
+        reaches none
+    {
+        match index < 36 {
             true -> {
                 destination[index] = 1005 + index;
                 fill_selected_36(destination, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_selected_all(
@@ -854,21 +870,23 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires destination.length == 40, index <= 40
         terminates by 40u64 - index
-        reaches none {
-        transition index < 40 {
+        reaches none
+    {
+        match index < 40 {
             true -> {
                 destination[index] = 1001 + index;
                 fill_selected_all(destination, index + 1)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 3 machines in ascending machine_id order (10, 20, 30), 2 sites & 2 goals each.
     mutable machines: [|oe|::MachineEvidenceSpan; 3];
     mutable sites: [|oe|::ExecutionSite; 6];
@@ -1079,7 +1097,8 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
 public machine test_heapsort_machine_and_seal_orders_reverse()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable machines: [|oe|::MachineEvidenceSpan; 24];
     mutable sites: [|oe|::ExecutionSite; 24];
     mutable goals: [|oe|::ExecutionEvidenceGoal; 48];
@@ -1139,8 +1158,9 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
     )
         requires machines.length == 24u64 && sites.length == 24u64 && goals.length == 48u64 && index <= 24u64
         terminates by 24u64 - index
-        reaches none {
-        transition index < 24u64 {
+        reaches none
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let mid: u64 = 24u64 - index;
@@ -1168,7 +1188,7 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
                 };
                 fill_rev_machines(machines, sites, goals, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_rev_seals(
@@ -1177,8 +1197,9 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
     )
         requires seals.length >= 48u64 && index <= 48u64
         terminates by 48u64 - index
-        reaches none {
-        transition index < 48u64 {
+        reaches none
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 let rev: u64 = 47u64 - index;
@@ -1188,6 +1209,6 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
                 seals[index] = make_seal(mid, oid, mid * 10u64 + oid, 1u64, 0u64, fp, fp);
                 fill_rev_seals(seals, index + 1u64)
             }
-        }
+        };
     }
 }

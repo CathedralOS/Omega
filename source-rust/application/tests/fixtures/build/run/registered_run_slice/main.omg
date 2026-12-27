@@ -23,7 +23,7 @@ public trait Checks {
 machine capacity<T>(
     storage: @mutable Buffer<T>
 ) -> u64 {
-    transition storage {
+    let outcome: u64 = match storage {
         Buffer::Empty -> 0,
         Buffer::Ready { buffer } -> {
             let base: address = buffer.base;
@@ -31,7 +31,8 @@ machine capacity<T>(
             let stride: u64 = size_of::<T>();
             size(|resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable buffer.bytes))
         }
-    }
+    };
+    outcome
 
     machine size(
         bytes: @mutable [T]
@@ -45,7 +46,7 @@ machine verify<T>(
     length: u64
 )
     crashes? Trap {
-    transition storage {
+    match storage {
         Buffer::Empty -> {
             match length == 0 {
                 true -> {},
@@ -57,7 +58,7 @@ machine verify<T>(
         Buffer::Ready { buffer } -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine exercise<T>()

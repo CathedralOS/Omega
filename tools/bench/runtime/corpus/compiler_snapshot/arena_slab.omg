@@ -156,10 +156,11 @@ public machine extent_grow_2x(
         terminates? {
         let new_bytes: u64 = old_ext.bytes * 2;
         let next_ext: SlabExtent = extent_grant(ledger, new_bytes);
-        transition next_ext.in_use && extent_release(ledger, old_ext) {
+        let outcome: SlabExtent = match next_ext.in_use && extent_release(ledger, old_ext) {
             true -> next_ext,
             _ -> fail_grow(ledger)
-        }
+        };
+        outcome
     }
 
     machine fail_grow(

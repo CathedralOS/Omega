@@ -27,7 +27,7 @@ machine push_4_snapshot_app_with_owner(
     crashes? Trap
     crashes? Abort {
     let estimate: u64 = body_0.length +| body_1.length +| body_2.length +| body_3.length +| 256u64;
-    match |byte_arena|::buffer_open(estimate) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(estimate) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as snap_init } ->
             match |ocreq|::push_snapshot_file(move snap_init, name_0, 0u32, body_0) {
@@ -87,7 +87,8 @@ machine push_4_snapshot_app_with_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_4_snapshot_app(
@@ -127,7 +128,7 @@ machine push_3_snapshot_app_with_owner(
     crashes? Trap
     crashes? Abort {
     let estimate: u64 = body_0.length +| body_1.length +| body_2.length +| 256u64;
-    match |byte_arena|::buffer_open(estimate) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(estimate) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as snap_init } ->
             match |ocreq|::push_snapshot_file(move snap_init, name_0, 0u32, body_0) {
@@ -180,7 +181,8 @@ machine push_3_snapshot_app_with_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_3_snapshot_app(
@@ -216,20 +218,47 @@ machine push_group_0_numbered_tokens(
     transition item_index >= limit {
         true -> |byte_arena|::BufferGrowOutcome::Ok { buffer: move buffer },
         false ->
-            match |byte_arena|::buffer_push_slice(move buffer, prefix) {
+            push_group_0_numbered_tokens_advance(move buffer, prefix, suffix, limit, item_index)
+    }
+
+    machine push_group_0_numbered_tokens_advance(buffer: |byte_arena|::ByteBuffer, prefix: @[u8], suffix: @[u8], limit: u64, item_index: u64) -> |byte_arena|::BufferGrowOutcome
+    requires item_index <= limit
+    terminates by limit - item_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires item_index < limit { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_slice(move buffer, prefix);
+        transition selected_branch {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
-                    match |byte_arena|::buffer_push_u64_decimal(move step0, item_index) {
+                    push_group_0_numbered_tokens_step_2(prefix, suffix, limit, item_index, move step0)
+            }
+
+        machine push_group_0_numbered_tokens_step_2(prefix: @[u8], suffix: @[u8], limit: u64, item_index: u64, step0: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires item_index <= limit
+    terminates by limit - item_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires item_index < limit { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_u64_decimal(move step0, item_index);
+        transition selected_branch {
                         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as step1 } ->
-                            match |byte_arena|::buffer_push_slice(move step1, suffix) {
+                            push_group_0_numbered_tokens_step_3(prefix, suffix, limit, item_index, move step1)
+                    }
+
+        machine push_group_0_numbered_tokens_step_3(prefix: @[u8], suffix: @[u8], limit: u64, item_index: u64, step1: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires item_index <= limit
+    terminates by limit - item_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires item_index < limit { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_slice(move step1, suffix);
+        transition selected_branch {
                                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step2 } ->
                                     push_group_0_numbered_tokens(move step2, prefix, suffix, limit, item_index + 1u64)
-                            }
-                    }
-            }
-    }
+                            } } } }
 }
 
 machine append_group_0_records_and_sums(
@@ -246,30 +275,75 @@ machine append_group_0_records_and_sums(
     transition record_index >= 32u64 {
         true -> |byte_arena|::BufferGrowOutcome::Ok { buffer: move buffer },
         false ->
-            match |byte_arena|::buffer_push_slice(move buffer, "data Record") {
+            append_group_0_records_and_sums_advance(move buffer, fields, cases, record_index)
+    }
+
+    machine append_group_0_records_and_sums_advance(buffer: |byte_arena|::ByteBuffer, fields: @[u8], cases: @[u8], record_index: u64) -> |byte_arena|::BufferGrowOutcome
+    requires record_index <= 32u64
+    terminates by 32u64 - record_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires record_index < 32u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_slice(move buffer, "data Record");
+        transition selected_branch {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
-                    match |byte_arena|::buffer_push_u64_decimal(move step0, record_index) {
+                    append_group_0_records_and_sums_step_2(fields, cases, record_index, move step0)
+            }
+
+        machine append_group_0_records_and_sums_step_2(fields: @[u8], cases: @[u8], record_index: u64, step0: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires record_index <= 32u64
+    terminates by 32u64 - record_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires record_index < 32u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_u64_decimal(move step0, record_index);
+        transition selected_branch {
                         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as step1 } ->
-                            match |byte_arena|::buffer_push_three(move step1, "{", fields, "}data Sum") {
+                            append_group_0_records_and_sums_step_3(fields, cases, record_index, move step1)
+                    }
+
+        machine append_group_0_records_and_sums_step_3(fields: @[u8], cases: @[u8], record_index: u64, step1: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires record_index <= 32u64
+    terminates by 32u64 - record_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires record_index < 32u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_three(move step1, "{", fields, "}data Sum");
+        transition selected_branch {
                                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step2 } ->
-                                    match |byte_arena|::buffer_push_u64_decimal(move step2, record_index) {
+                                    append_group_0_records_and_sums_step_4(fields, cases, record_index, move step2)
+                            }
+
+        machine append_group_0_records_and_sums_step_4(fields: @[u8], cases: @[u8], record_index: u64, step2: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires record_index <= 32u64
+    terminates by 32u64 - record_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires record_index < 32u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_u64_decimal(move step2, record_index);
+        transition selected_branch {
                                         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
                                             |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |byte_arena|::BufferGrowOutcome::Ok { buffer as step3 } ->
-                                            match |byte_arena|::buffer_push_three(move step3, "{", cases, "}") {
+                                            append_group_0_records_and_sums_step_5(fields, cases, record_index, move step3)
+                                    }
+
+        machine append_group_0_records_and_sums_step_5(fields: @[u8], cases: @[u8], record_index: u64, step3: |byte_arena|::ByteBuffer) -> |byte_arena|::BufferGrowOutcome
+    requires record_index <= 32u64
+    terminates by 32u64 - record_index
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires record_index < 32u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_three(move step3, "{", cases, "}");
+        transition selected_branch {
                                                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                     |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                                                 |byte_arena|::BufferGrowOutcome::Ok { buffer as step4 } ->
                                                     append_group_0_records_and_sums(move step4, fields, cases, record_index + 1u64)
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
+                                            } } } } } }
 }
 
 machine build_group_0_declarations_buffer(
@@ -277,7 +351,7 @@ machine build_group_0_declarations_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_open(4096u64) {
+    let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(4096u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as fields_init } ->
             match push_group_0_numbered_tokens(move fields_init, "field", ":u8;", 128u64, 0u64) {
@@ -329,7 +403,8 @@ machine build_group_0_declarations_buffer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_group_0_limit_case(
@@ -344,7 +419,7 @@ machine emit_group_0_limit_case(
     crashes? Trap
     crashes? Abort {
     let root_main: @[u8] = "use {pkg}/part0.omg;use {pkg}/part1.omg;use {pkg}/part2.omg;use {pkg}/part3.omg;machine main()->u8{42}";
-    match |byte_arena|::buffer_open(declarations.length *| 4u64 +| extra.length +| 256u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(declarations.length *| 4u64 +| extra.length +| 256u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as pkg_snaps_init } ->
             match |ocreq|::push_snapshot_file(move pkg_snaps_init, "part0.omg", 0u32, declarations) {
@@ -438,7 +513,8 @@ machine emit_group_0_limit_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine append_ocreq_multifile_group_0_case(
@@ -448,7 +524,7 @@ public machine append_ocreq_multifile_group_0_case(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match build_group_0_declarations_buffer() {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match build_group_0_declarations_buffer() {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as decl_buffer } -> {
             let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buffer.run);
@@ -457,7 +533,8 @@ public machine append_ocreq_multifile_group_0_case(
             |byte_arena|::buffer_close(move decl_buffer);
             step
         }
-    }
+    };
+    outcome
 
     machine dispatch_group_0_case(
         list: |case_table|::OcreqCaseList,
@@ -467,7 +544,7 @@ public machine append_ocreq_multifile_group_0_case(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match case_index {
+        transition case_index {
             0u64 -> emit_group_0_limit_case(move list, "indexed-field-case-limits", declarations, "", true, 42u64),
             1u64 -> emit_group_0_limit_case(move list, "refuse-indexed-field-overflow", declarations, "data Extra{field:u8;}", false, 0u64),
             2u64 -> emit_group_0_limit_case(move list, "refuse-indexed-case-overflow", declarations, "data Extra{case Item;}", false, 0u64),
@@ -482,7 +559,7 @@ public machine append_ocreq_multifile_group_0(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match build_group_0_declarations_buffer() {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match build_group_0_declarations_buffer() {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as decl_buffer } -> {
             let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buffer.run);
@@ -491,7 +568,8 @@ public machine append_ocreq_multifile_group_0(
             |byte_arena|::buffer_close(move decl_buffer);
             step
         }
-    }
+    };
+    outcome
 
     machine emit_limits(
         list: |case_table|::OcreqCaseList,
@@ -500,7 +578,7 @@ public machine append_ocreq_multifile_group_0(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match emit_group_0_limit_case(move list, "indexed-field-case-limits", declarations, "", true, 42u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_group_0_limit_case(move list, "indexed-field-case-limits", declarations, "", true, 42u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_group_0_limit_case(move step1, "refuse-indexed-field-overflow", declarations, "data Extra{field:u8;}", false, 0u64) {
@@ -508,7 +586,8 @@ public machine append_ocreq_multifile_group_0(
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as step2 } ->
                         emit_group_0_limit_case(move step2, "refuse-indexed-case-overflow", declarations, "data Extra{case Item;}", false, 0u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -525,7 +604,7 @@ public machine append_ocreq_multifile_group_1(
     let alpha_missing: @[u8] = "Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::missing);";
     let unexec_tail: @[u8] = "machine unused(builder:@mutable BuildPlan){Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);}";
 
-    match emit_entry_case(move list, "local-build-riscv-entry", riscv, alpha, "", "", false, true, 42u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_entry_case(move list, "local-build-riscv-entry", riscv, alpha, "", "", false, true, 42u64) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
             match emit_entry_case(move step1, "refuse-local-build-riscv-entry-duplicate", riscv, alpha, riscv, "", false, false, 0u64) {
@@ -612,7 +691,8 @@ public machine append_ocreq_multifile_group_1(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_entry_case(
         list: |case_table|::OcreqCaseList,
@@ -633,7 +713,7 @@ public machine append_ocreq_multifile_group_1(
         let main_src: @[u8] = "machine main() -> u8 { 99 }";
         let other_src: @[u8] = "public machine entry_start() -> u8 { 43 }";
 
-        match |byte_arena|::buffer_open(1024u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as build_init } ->
                 match |byte_arena|::buffer_push_three(move build_init, head, bind_a, bind_b) {
@@ -691,7 +771,8 @@ public machine append_ocreq_multifile_group_1(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -709,7 +790,7 @@ public machine append_ocreq_multifile_group_2(
     let caller: @[u8] = "use env.omg;public machine start()->u8 reaches none{|env|::Target::prepare();|env|::Target::value()}";
     let linux: @[u8] = "Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_arm64);Build::select_provider::<|env|::Target,|env|::Second>(builder,linux_riscv64);";
 
-    match directory_cases(move list, providers, caller, choose) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match directory_cases(move list, providers, caller, choose) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as expanded } ->
             match emit_provider_case(move expanded, "provider-linux-targets", linux, choose, caller, providers, true, 42u64) {
@@ -758,7 +839,8 @@ public machine append_ocreq_multifile_group_2(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     // Append the 43 hosted service families before the final Alpha choice.
     machine append_families(
@@ -773,15 +855,24 @@ public machine append_ocreq_multifile_group_2(
         crashes? Abort {
         transition ordinal == 43u64 {
             true -> |byte_arena|::BufferGrowOutcome::Ok { buffer: move buffer },
-            false -> {
+            false -> append_families_advance(move buffer, template, ordinal)
+        }
+
+        machine append_families_advance(buffer: |byte_arena|::ByteBuffer, template: @[u8], ordinal: u64) -> |byte_arena|::BufferGrowOutcome
+        requires ordinal <= 43u64
+        terminates by 43u64 - ordinal
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires ordinal != 43u64 {
                 mutable digits: [u8; 20];
                 let length: u64 = |byte_arena|::format_u64(ordinal, @mutable digits[..]);
-                match |byte_arena|::buffer_replace_all(template, "#", @digits[0..length], move buffer) {
+                let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_replace_all(template, "#", @digits[0..length], move buffer);
+                transition selected_branch {
                     |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as next } -> append_families(move next, template, ordinal + 1u64)
                 }
             }
-        }
     }
 
     machine directory_cases(
@@ -795,7 +886,7 @@ public machine append_ocreq_multifile_group_2(
         crashes? Abort {
         let declarations: @[u8] = "public boundary trait Target#{machine value()->u8 reaches none;machine prepare() reaches none;}public First# satisfies Target#{machine prepare() reaches none{}machine value()->u8 reaches none{42}}public Second# satisfies Target#{machine value()->u8 reaches none{43}machine prepare() reaches none{}}";
         let selections: @[u8] = "Build::select_provider::<|env|::Target#,|env|::First#>(builder,linux_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,linux_x86_64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,macos_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,macos_x86_64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,windows_arm64);Build::select_provider::<|env|::Target#,|env|::First#>(builder,windows_x86_64);";
-        match |byte_arena|::buffer_open(40960u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(40960u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as initial } ->
                 match |byte_arena|::buffer_push_slice(move initial, providers) {
@@ -809,7 +900,7 @@ public machine append_ocreq_multifile_group_2(
                                     |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> close_failed(move list, move kept),
                                     |byte_arena|::BufferGrowOutcome::Ok { buffer as complete } -> {
                                         let raw: @[u8] = |pages|::as_slice::<u8>(@complete.run);
-                                        transition split <= complete.length && complete.length <= raw.length {
+                                        match split <= complete.length && complete.length <= raw.length {
                                             false -> close_failed(move list, move complete),
                                             true -> {
                                                 let result: |case_table|::OcreqCaseListStepOutcome = emit_directory_pair(
@@ -828,7 +919,8 @@ public machine append_ocreq_multifile_group_2(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_failed(
@@ -852,7 +944,7 @@ public machine append_ocreq_multifile_group_2(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match emit_provider_case(move list, "provider-directory", selections, choose, caller, definitions, true, 42u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_provider_case(move list, "provider-directory", selections, choose, caller, definitions, true, 42u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as positive } ->
                 emit_provider_case(
@@ -865,7 +957,8 @@ public machine append_ocreq_multifile_group_2(
                     false,
                     0u64
                 )
-        }
+        };
+        outcome
     }
 
     machine emit_rest(
@@ -878,7 +971,7 @@ public machine append_ocreq_multifile_group_2(
         let choose: @[u8] = "Build::select_provider::<|env|::Target,|env|::First>(builder,alpha_bootstrap);";
         let other: @[u8] = "Build::select_provider::<|env|::Target,|env|::Second>(builder,alpha_bootstrap);";
         let caller: @[u8] = "use env.omg;public machine start()->u8 reaches none{|env|::Target::prepare();|env|::Target::value()}";
-        match emit_indexed_provider(move list, choose, caller, providers) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_indexed_provider(move list, choose, caller, providers) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step7 } ->
                 match emit_provider_case(move step7, "refuse-provider-no-alpha", "", "", caller, providers, false, 0u64) {
@@ -942,7 +1035,8 @@ public machine append_ocreq_multifile_group_2(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_indexed_provider(
@@ -954,7 +1048,7 @@ public machine append_ocreq_multifile_group_2(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |helpers|::push_indexed_padding(providers) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::push_indexed_padding(providers) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
@@ -971,7 +1065,8 @@ public machine append_ocreq_multifile_group_2(
                 |byte_arena|::buffer_close(move pad_buffer);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine emit_provider_case(
@@ -989,7 +1084,7 @@ public machine append_ocreq_multifile_group_2(
         crashes? Abort {
         let head: @[u8] = "use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Target,|env|::First>(builder,linux_x86_64);";
         let tail: @[u8] = "Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
-        match |byte_arena|::buffer_open(1024u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
                 match |byte_arena|::buffer_push_three(move init_buffer, head, sel_a, sel_b) {
@@ -1024,7 +1119,8 @@ public machine append_ocreq_multifile_group_2(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1039,7 +1135,7 @@ public machine append_ocreq_multifile_group_3(
     let config: @[u8] = "use adapter.omg;use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Target,|adapter|::First>(builder,alpha_bootstrap);Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
     let call: @[u8] = "use env.omg;public machine start()->u8 reaches none{|env|::Target::prepare();|env|::Target::value(42)}";
 
-    match push_4_snapshot_app(move list, "provider-cross-file", "adapter.omg", adapter, "build.omg", config, "env.omg", service, "run.omg", call, true, 42u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match push_4_snapshot_app(move list, "provider-cross-file", "adapter.omg", adapter, "build.omg", config, "env.omg", service, "run.omg", call, true, 42u64) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
             match emit_cross_file_indexed(move step1, adapter, config, service, call) {
@@ -1113,7 +1209,8 @@ public machine append_ocreq_multifile_group_3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_cross_file_indexed(
@@ -1126,7 +1223,7 @@ machine emit_cross_file_indexed(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |helpers|::push_indexed_padding(adapter) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::push_indexed_padding(adapter) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
             let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
@@ -1147,7 +1244,8 @@ machine emit_cross_file_indexed(
             |byte_arena|::buffer_close(move pad_buffer);
             res
         }
-    }
+    };
+    outcome
 }
 
 public machine append_ocreq_multifile_group_4(
@@ -1187,7 +1285,7 @@ public machine append_ocreq_multifile_group_4(
     let via_crash: @[u8] = "use env.omg;machine relay()->u8 reaches none crashes? Trap crashes? Abort{ |env|::Reader::read()}public machine start()->u8 reaches none crashes? Trap crashes? Abort{ relay()}";
     let via_crash_bad: @[u8] = "use env.omg;machine relay()->u8 reaches none crashes? Trap crashes? Abort{ |env|::Reader::read()}public machine start()->u8 reaches none crashes? Trap{ relay()}";
 
-    match emit_cb(move list, "provider-crash", crash_bound, trap_body, crash_call, true, 42u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_cb(move list, "provider-crash", crash_bound, trap_body, crash_call, true, 42u64) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
             match emit_cb(move step1, "provider-crash-narrow", crash_bound, implementation, via_crash, true, 42u64) {
@@ -1213,7 +1311,8 @@ public machine append_ocreq_multifile_group_4(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_cb_indexed(
         list: |case_table|::OcreqCaseList,
@@ -1227,7 +1326,7 @@ public machine append_ocreq_multifile_group_4(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |helpers|::push_indexed_padding(body_to_pad) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::push_indexed_padding(body_to_pad) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
@@ -1243,7 +1342,8 @@ public machine append_ocreq_multifile_group_4(
                 |byte_arena|::buffer_close(move pad_buffer);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine emit_cb(
@@ -1259,7 +1359,7 @@ public machine append_ocreq_multifile_group_4(
         crashes? Trap
         crashes? Abort {
         let config: @[u8] = "use env.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Reader,|env|::Local>(builder,alpha_bootstrap);Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
-        match |byte_arena|::buffer_open(iface.length +| body.length +| 16u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(iface.length +| body.length +| 16u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as env_init } ->
                 match |byte_arena|::buffer_push_two(move env_init, iface, body) {
@@ -1285,7 +1385,8 @@ public machine append_ocreq_multifile_group_4(
                         res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_crash_blocks_rest(
@@ -1307,7 +1408,7 @@ public machine append_ocreq_multifile_group_4(
         let caller_never: @[u8] = "use env.omg;public machine start()->u8 reaches none { |env|::Reader::read()}";
         let via_helper: @[u8] = "use env.omg;machine relay()->u8 reaches none blocks?{blocks? |env|::Reader::read()}public machine start()->u8 reaches none blocks?{blocks? relay()}";
         let crash_call: @[u8] = "use env.omg;public machine start()->u8 reaches none crashes? Trap crashes? Abort{ |env|::Reader::read()}";
-        match emit_cb(move list, "refuse-provider-crash-other", crash_abort, trap_body, crash_call, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_cb(move list, "refuse-provider-crash-other", crash_abort, trap_body, crash_call, false, 0u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_cb(move step1, "refuse-provider-crash-unannounced", requirement_empty, trap_body, crash_call, false, 0u64) {
@@ -1353,7 +1454,8 @@ public machine append_ocreq_multifile_group_4(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_blocks_refusals(
@@ -1375,7 +1477,7 @@ public machine append_ocreq_multifile_group_4(
         let caller_unmarked: @[u8] = "use env.omg;public machine start()->u8 reaches none blocks?{ |env|::Reader::read()}";
         let caller_blocks_false: @[u8] = "use env.omg;public machine start()->u8 reaches none blocks false{blocks? |env|::Reader::read()}";
         let via_helper_unmarked: @[u8] = "use env.omg;machine relay()->u8 reaches none blocks?{blocks? |env|::Reader::read()}public machine start()->u8 reaches none blocks?{relay()}";
-        match emit_cb(move list, "refuse-provider-blocks-transitive", requirement, strict, via_helper_unmarked, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_cb(move list, "refuse-provider-blocks-transitive", requirement, strict, via_helper_unmarked, false, 0u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_cb(move step1, "refuse-provider-blocks-guaranteed", requirement_guaranteed, strict, caller, false, 0u64) {
@@ -1432,7 +1534,8 @@ public machine append_ocreq_multifile_group_4(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1456,7 +1559,7 @@ public machine append_ocreq_multifile_group_5(
     let consume: @[u8] = "use env.omg;public machine start()->u8 reaches none{mutable pair:[u8;2]=[7,42];|env|::Reader::read(@pair)}";
     let consume_mut: @[u8] = "use env.omg;public machine start()->u8 reaches none{mutable pair:[u8;2]=[7,42];|env|::Reader::read(@mutable pair)}";
 
-    match emit_adapted(move list, "provider-array", fixed, reader, consume, true, 42u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_adapted(move list, "provider-array", fixed, reader, consume, true, 42u64) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
             match emit_adapted_indexed(move step1, "provider-array-indexed", fixed, reader, consume, true, 42u64) {
@@ -1493,7 +1596,8 @@ public machine append_ocreq_multifile_group_5(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_adapted_indexed(
         list: |case_table|::OcreqCaseList,
@@ -1507,7 +1611,7 @@ public machine append_ocreq_multifile_group_5(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |helpers|::push_indexed_padding(body_to_pad) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::push_indexed_padding(body_to_pad) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
@@ -1523,7 +1627,8 @@ public machine append_ocreq_multifile_group_5(
                 |byte_arena|::buffer_close(move pad_buffer);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine emit_adapted(
@@ -1539,7 +1644,7 @@ public machine append_ocreq_multifile_group_5(
         crashes? Trap
         crashes? Abort {
         let selection: @[u8] = "use env.omg;use adapter.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Reader,|adapter|::Local>(builder,alpha_bootstrap);Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
-        match |helpers|::replace_all_into_buffer(impl_src, "satisfies Reader", "satisfies |env|::Reader") {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::replace_all_into_buffer(impl_src, "satisfies Reader", "satisfies |env|::Reader") {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as rep_buffer } -> {
                 let rep_raw: @[u8] = |pages|::as_slice::<u8>(@rep_buffer.run);
@@ -1580,7 +1685,8 @@ public machine append_ocreq_multifile_group_5(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_length_and_result(
@@ -1597,7 +1703,7 @@ public machine append_ocreq_multifile_group_5(
         let call_shared: @[u8] = "use env.omg;public machine start()->u8 reaches none{let count:u64=|env|::Reader::read(\"abc\",\"d\");transition count==0u64{true -> 42,_ -> 1}}";
         let fixed: @[u8] = "public boundary trait Reader{machine read(buffer:@[u8;2])->u8 reaches none;}";
         let reader_mut: @[u8] = "public Local satisfies Reader{machine read(data:@mutable [u8;2])->u8 reaches none{data[1]}}";
-        match emit_adapted(move list, "refuse-provider-array-access", fixed, reader_mut, trivial, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_adapted(move list, "refuse-provider-array-access", fixed, reader_mut, trivial, false, 0u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_adapted(
@@ -1693,7 +1799,8 @@ public machine append_ocreq_multifile_group_5(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_result_indexed(
@@ -1706,7 +1813,7 @@ public machine append_ocreq_multifile_group_5(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |helpers|::push_indexed_padding(responder) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |helpers|::push_indexed_padding(responder) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as pad_buffer } -> {
                 let raw: @[u8] = |pages|::as_slice::<u8>(@pad_buffer.run);
@@ -1727,7 +1834,8 @@ public machine append_ocreq_multifile_group_5(
                 |byte_arena|::buffer_close(move pad_buffer);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine emit_result_cases(
@@ -1737,8 +1845,8 @@ public machine append_ocreq_multifile_group_5(
         crashes? Trap
         crashes? Abort {
         let selection: @[u8] = "use env.omg;use adapter.omg;use run.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::select_provider::<|env|::Reader,|adapter|::Local>(builder,alpha_bootstrap);Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}";
-        let iface: @[u8] = "public data Response [copy]{case Empty;case Value(byte:u8);}public boundary trait Reader{machine read()->Response reaches none;}public machine query()->u8 reaches none{let x:Response=Reader::read();match x{Response::Value{byte as answer} -> answer,_ -> 1}}";
-        let iface_private: @[u8] = "data Response [copy]{case Empty;case Value(byte:u8);}public boundary trait Reader{machine read()->Response reaches none;}public machine query()->u8 reaches none{let x:Response=Reader::read();match x{Response::Value{byte as answer} -> answer,_ -> 1}}";
+        let iface: @[u8] = "public data Response [copy]{case Empty;case Value(byte:u8);}public boundary trait Reader{machine read()->Response reaches none;}public machine query()->u8 reaches none{let x:Response=Reader::read();transition x{Response::Value{byte as answer} -> answer,_ -> 1}}";
+        let iface_private: @[u8] = "data Response [copy]{case Empty;case Value(byte:u8);}public boundary trait Reader{machine read()->Response reaches none;}public machine query()->u8 reaches none{let x:Response=Reader::read();transition x{Response::Value{byte as answer} -> answer,_ -> 1}}";
         let responder: @[u8] = "use env.omg;public Local satisfies |env|::Reader{machine read()->|env|::Response reaches none{|env|::Response::Value{byte:42}}}";
         let responder_other: @[u8] = "use env.omg;public Local satisfies |env|::Reader{machine read()->Response reaches none{Response::Value{byte:42}}}public data Response [copy]{case Empty;case Value(byte:u8);}";
         let responder_bad_payload: @[u8] = "use env.omg;public Local satisfies |env|::Reader{machine read()->|env|::Response reaches none{|env|::Response::Value{byte:true}}}";
@@ -1747,7 +1855,7 @@ public machine append_ocreq_multifile_group_5(
         let record_other: @[u8] = "use env.omg;public Local satisfies |env|::Reader{machine read()->Response reaches none{Response{byte:42}}}public data Response [copy]{byte:u8;}";
         let invoke: @[u8] = "use env.omg;public machine start()->u8 reaches none{|env|::query()}";
 
-        match push_4_snapshot_app(
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_4_snapshot_app(
                 move list,
                 "provider-result",
                 "adapter.omg",
@@ -1853,7 +1961,8 @@ public machine append_ocreq_multifile_group_5(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1868,7 +1977,7 @@ public machine append_ocreq_multifile_group_6(
     let main_cfg: @[u8] = "machine main() -> u8 { 99 }";
     let run_cfg: @[u8] = "public machine start() -> u8 { 47 }";
 
-    match emit_staged(
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_staged(
             move list,
             "staged-build",
             "machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::InterpretedBuild{entry:\"product.omg\"};}",
@@ -1935,7 +2044,8 @@ public machine append_ocreq_multifile_group_6(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_staged(
         list: |case_table|::OcreqCaseList,
@@ -1951,7 +2061,7 @@ public machine append_ocreq_multifile_group_6(
         let product_cfg: @[u8] = "use run.omg as app;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::start);}";
         let main_cfg: @[u8] = "machine main() -> u8 { 99 }";
         let run_cfg: @[u8] = "public machine start() -> u8 { 47 }";
-        match |byte_arena|::buffer_open(1536u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1536u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
                 match |ocreq|::push_snapshot_file(move init_buffer, "build.omg", 0u32, build_cfg) {
@@ -2010,7 +2120,8 @@ public machine append_ocreq_multifile_group_6(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_anon_two_files(
@@ -2026,7 +2137,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(512u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
                 match |ocreq|::push_snapshot_file(move init_buffer, name_0, 0u32, body_0) {
@@ -2055,7 +2166,8 @@ public machine append_ocreq_multifile_group_6(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_anon_one_file(
@@ -2066,7 +2178,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(256u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
                 match |ocreq|::push_snapshot_file(move init_buffer, "main.omg", 0u32, body_0) {
@@ -2088,7 +2200,8 @@ public machine append_ocreq_multifile_group_6(
                         step
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_multifile_graph_cases(
@@ -2097,7 +2210,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match push_anon_two_files(
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match push_anon_two_files(
                 move list,
                 "multifile-same-pkg",
                 "helper.omg",
@@ -2123,7 +2236,8 @@ public machine append_ocreq_multifile_group_6(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_mylib_pair(
@@ -2132,7 +2246,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(512u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as lib_init } ->
                 match |ocreq|::push_snapshot_file(move lib_init, "mod.omg", 0u32, "public machine base() -> u8 ensures result == 30 { 30 }\n") {
@@ -2235,7 +2349,8 @@ public machine append_ocreq_multifile_group_6(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_named_subdir(
@@ -2246,7 +2361,7 @@ public machine append_ocreq_multifile_group_6(
         crashes? Abort {
         mutable digest_11: [u8; 32];
         |helpers|::fill_ws_11(@mutable digest_11);
-        match |byte_arena|::buffer_open(64u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as math_lin_init } ->
                 match |helpers|::push_ws_lineage_bytes(move math_lin_init, @digest_11[..], "mathlib") {
@@ -2282,7 +2397,8 @@ public machine append_ocreq_multifile_group_6(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_subdir(
             list: |case_table|::OcreqCaseList,
@@ -2292,7 +2408,7 @@ public machine append_ocreq_multifile_group_6(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_arena|::buffer_open(256u64) {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                 |byte_arena|::BufferOpenOutcome::Ok { buffer as s0_init } ->
                     match |ocreq|::push_snapshot_file(move s0_init, "sub/ops.omg", 0u32, "public machine seven() -> u8 ensures result == 7 { 7 }\n") {
@@ -2335,7 +2451,8 @@ public machine append_ocreq_multifile_group_6(
                                     }
                             }
                     }
-            }
+            };
+            outcome
 
             machine build_subdir_request(
                 list: |case_table|::OcreqCaseList,
@@ -2347,7 +2464,7 @@ public machine append_ocreq_multifile_group_6(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                match |ocreq|::ocreq_multi_builder_open() {
+                let outcome: |case_table|::OcreqCaseListStepOutcome = match |ocreq|::ocreq_multi_builder_open() {
                     |ocreq|::OcreqMultiBuilderOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                     |ocreq|::OcreqMultiBuilderOpenOutcome::Ok { builder as builder0 } ->
                         match |ocreq|::ocreq_multi_builder_add_default_named(move builder0, "mathlib", math_lineage, "", "", "", "", 1u32, 2u32, 1u32, snaps_0) {
@@ -2392,7 +2509,8 @@ public machine append_ocreq_multifile_group_6(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -2403,7 +2521,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(256u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(256u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |ocreq|::push_snapshot_file(move p_init, "mod.omg", 0u32, "machine secret() -> u8 { 42 }\n") {
@@ -2457,7 +2575,8 @@ public machine append_ocreq_multifile_group_6(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_simple_refusals(
@@ -2466,7 +2585,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match emit_private_cross_pkg(move list) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_private_cross_pkg(move list) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match push_anon_one_file(move step1, "refuse-unknown-pkg-alias", "use {missing}/mod.omg;\nmachine main() -> u8 { 42 }\n") {
@@ -2488,7 +2607,8 @@ public machine append_ocreq_multifile_group_6(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_dep_pkg_snapshots(
@@ -2497,7 +2617,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(512u64) {
+        let outcome: |byte_arena|::BufferOpenOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
             |byte_arena|::BufferOpenOutcome::Ok { buffer as s_init } ->
                 match |ocreq|::push_snapshot_file(move s_init, "build.omg", 0u32, build_raw) {
@@ -2514,7 +2634,8 @@ public machine append_ocreq_multifile_group_6(
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as s_done } -> |byte_arena|::BufferOpenOutcome::Ok { buffer: move s_done }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_dep_local_build(
@@ -2527,7 +2648,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_open(512u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as bld_init } ->
                 match |byte_arena|::buffer_push_three(move bld_init, "machine build(builder: @mutable BuildPlan) {", body, "}\n") {
@@ -2589,7 +2710,8 @@ public machine append_ocreq_multifile_group_6(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_dep_local_builds(
@@ -2598,7 +2720,7 @@ public machine append_ocreq_multifile_group_6(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match emit_dep_local_build(move list, "local-build-in-dep", "builder.product = BuildProduct::Package { name: \"pkg\" };", true, 42u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_dep_local_build(move list, "local-build-in-dep", "builder.product = BuildProduct::Package { name: \"pkg\" };", true, 42u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_dep_local_build(
@@ -2612,7 +2734,8 @@ public machine append_ocreq_multifile_group_6(
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as step2 } ->
                         emit_dep_local_build(move step2, "refuse-local-build-in-dep", "", false, 0u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2636,7 +2759,7 @@ public machine append_ocreq_multifile_group_7(
     |helpers|::fill_ws_11(@mutable digest_11);
     |ocreq|::fill_repeated_32(@mutable digest_22, 34u8);
 
-    match emit_path_case(move list, "local-build-path", registration, @digest_11[..], "src/lib", "pkg", 1u32, true, 42u64) {
+    let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_path_case(move list, "local-build-path", registration, @digest_11[..], "src/lib", "pkg", 1u32, true, 42u64) {
         |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
         |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
             match emit_path_case(move step1, "refuse-local-build-member-drift", registration, @digest_11[..], "src/other", "pkg", 1u32, false, 0u64) {
@@ -2653,7 +2776,8 @@ public machine append_ocreq_multifile_group_7(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_remaining_path_cases(
         list: |case_table|::OcreqCaseList,
@@ -2667,7 +2791,7 @@ public machine append_ocreq_multifile_group_7(
         let registration: @[u8] = "_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../lib\" }));";
         let reg_dup: @[u8] = "_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../lib\" }));_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../lib\" }));";
         let reg_wrong: @[u8] = "_ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../pkg\" }));";
-        match emit_path_case(move list, "refuse-local-build-missing-path", "", digest_11, "src/lib", "pkg", 1u32, false, 0u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match emit_path_case(move list, "refuse-local-build-missing-path", "", digest_11, "src/lib", "pkg", 1u32, false, 0u64) {
             |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
             |case_table|::OcreqCaseListStepOutcome::Ok { list as step1 } ->
                 match emit_path_case(move step1, "refuse-local-build-extra-path", reg_dup, digest_11, "src/lib", "pkg", 1u32, false, 0u64) {
@@ -2720,7 +2844,8 @@ public machine append_ocreq_multifile_group_7(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_path_case(
@@ -2741,7 +2866,7 @@ public machine append_ocreq_multifile_group_7(
         mutable local_ws_11: [u8; 32];
         |helpers|::fill_ws_11(@mutable local_ws_11);
         let app_head: @[u8] = "use {omega}/build/dependency.omg; use run.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);";
-        match |byte_arena|::buffer_open(64u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as app_lin_init } ->
                 match |helpers|::push_ws_lineage_bytes(move app_lin_init, @local_ws_11[..], "src/app") {
@@ -2785,7 +2910,8 @@ public machine append_ocreq_multifile_group_7(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine build_and_emit(
             list: |case_table|::OcreqCaseList,
@@ -2803,7 +2929,7 @@ public machine append_ocreq_multifile_group_7(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_arena|::buffer_open(512u64) {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                 |byte_arena|::BufferOpenOutcome::Ok { buffer as b_init } ->
                     match |byte_arena|::buffer_push_three(move b_init, app_head, body, "}") {
@@ -2852,7 +2978,8 @@ public machine append_ocreq_multifile_group_7(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine pack_snaps_and_push(
@@ -2871,7 +2998,7 @@ public machine append_ocreq_multifile_group_7(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_arena|::buffer_open(1024u64) {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                 |byte_arena|::BufferOpenOutcome::Ok { buffer as as_init } ->
                     match |ocreq|::push_snapshot_file(move as_init, "build.omg", 0u32, build_src) {
@@ -2940,7 +3067,8 @@ public machine append_ocreq_multifile_group_7(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2960,7 +3088,7 @@ public machine append_ocreq_multifile_group_7(
         |helpers|::fill_ws_11(@mutable local_ws_11);
         let app_head: @[u8] = "use {omega}/build/dependency.omg; use run.omg; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);";
         let run_src: @[u8] = "use {pkg}/mod.omg; public machine start()->u8 { |mod|::answer() }";
-        match |byte_arena|::buffer_open(64u64) {
+        let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as app_lin_init } ->
                 match |helpers|::push_ws_lineage_bytes(move app_lin_init, @local_ws_11[..], "src/app") {
@@ -3002,7 +3130,8 @@ public machine append_ocreq_multifile_group_7(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine build_staged_snaps(
             list: |case_table|::OcreqCaseList,
@@ -3018,7 +3147,7 @@ public machine append_ocreq_multifile_group_7(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_arena|::buffer_open(512u64) {
+            let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(512u64) {
                 |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                 |byte_arena|::BufferOpenOutcome::Ok { buffer as p_init } ->
                     match |byte_arena|::buffer_push_three(move p_init, app_head_in, body_in, "}") {
@@ -3042,7 +3171,8 @@ public machine append_ocreq_multifile_group_7(
                             step
                         }
                     }
-            }
+            };
+            outcome
 
             machine pack_and_push(
                 list: |case_table|::OcreqCaseList,
@@ -3060,7 +3190,7 @@ public machine append_ocreq_multifile_group_7(
                 let prepare_product: @[u8] = "machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::InterpretedBuild{entry:\"product.omg\"};}";
                 let sup_build_preflight: @[u8] = "use mod.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"pkg\"};}";
                 let sup_mod: @[u8] = "public machine answer()->u8 { 42 }";
-                match |byte_arena|::buffer_open(1024u64) {
+                let outcome: |case_table|::OcreqCaseListStepOutcome = match |byte_arena|::buffer_open(1024u64) {
                     |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
                     |byte_arena|::BufferOpenOutcome::Ok { buffer as as_init } ->
                         match |ocreq|::push_snapshot_file(move as_init, "build.omg", 0u32, prepare_product) {
@@ -3133,7 +3263,8 @@ public machine append_ocreq_multifile_group_7(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
     }

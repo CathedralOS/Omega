@@ -25,18 +25,19 @@ machine accepts_scalar_jump(
     source: |scalar_body|::ScalarType
 ) -> bool8 {
     let key: u64 = target as u64;
-    transition {
+    let outcome: bool8 = match {
         key == 0 || key > program.blocks.length || key > program.block_count as u64 -> false,
         _ -> {
             let block: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, key - 1);
             let start: u64 = block.inst_start as u64;
-            transition {
+            match {
                 block.inst_count == 0 || start >= program.insts.length || start >= program.inst_count as u64 -> false,
                 |lowered_ir|::insts_at(program, start).op != |lowered_ir|::OP_BLOCK_PARAM -> false,
                 _ -> |scalar_body|::same_type(source, |storage|::scalar_type_for_type_id(typed, |lowered_ir|::insts_at(program, start).type_id as u32))
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stage 06 proves the instruction. Publication retains its operation
@@ -67,19 +68,20 @@ machine proved_arithmetic(
         requires cursor <= limit && limit <= insts.length
         terminates by limit - cursor
     {
-        transition {
+        let outcome: bool8 = match {
             cursor == limit -> within_capacity,
             insts[cursor].imm_u64 != 0u64 -> scan(insts, verdict, cursor + 1u64, limit, within_capacity),
             _ -> {
                 let opcode: u8 = insts[cursor].op;
                 let exact_arith: bool8 = opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL || opcode == |lowered_ir|::OP_DIV
                     || opcode == |lowered_ir|::OP_MOD || opcode == |lowered_ir|::OP_SHL || opcode == |lowered_ir|::OP_SHR;
-                transition exact_arith && (cursor >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, cursor)) {
+                match exact_arith && (cursor >= verdict.value_rows.length || !|checked_verdict|::exact_arithmetic_proved_at(verdict, cursor)) {
                     true -> false,
                     false -> scan(insts, verdict, cursor + 1u64, limit, within_capacity)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -88,7 +90,7 @@ const SCALAR_OP_NONE: u8 = 0u8;
 machine trapping_primitive(
     opcode: u8
 ) -> u8 {
-    match opcode {
+    transition opcode {
         |lowered_ir|::OP_ADD -> |structural|::TRAPPING_ADD,
         |lowered_ir|::OP_SUB -> |structural|::TRAPPING_SUBTRACT,
         |lowered_ir|::OP_MUL -> |structural|::TRAPPING_MULTIPLY,
@@ -175,7 +177,7 @@ machine emit_integer_site(
         },
         false -> {}
     };
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || !|value_bindings|::is_local_integer(value) || !|value_bindings|::is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
@@ -222,7 +224,8 @@ machine emit_integer_site(
             };
             next
         }
-    }
+    };
+    outcome
 }
 
 // An anonymous integer literal has no fixed source width. Materialize
@@ -237,7 +240,7 @@ machine typed_literal(
 ) -> |lowered_ir|::LoweredInst {
     let source: u64 = cast.arg_a as u64;
     let target: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, cast.type_id as u32);
-    transition {
+    let outcome: |lowered_ir|::LoweredInst = match {
         cast.arg_b != 0 || cast.imm_u64 != 0 || cast.selection != 0 || source == 0 || source > slot -> cast,
         source > program.insts.length || source > verdict.value_rows.length || slot >= verdict.value_rows.length -> cast,
         !|value_bindings|::is_fixed_integer_scalar(target) || target.width > 64 || |storage|::fixed_cast_scalar(typed, cast.type_id as u32) == |typed_table|::TYPE_NONE ->
@@ -251,7 +254,7 @@ machine typed_literal(
             };
             let fact: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, source - 1);
             let result: |checked_verdict|::Interval = |checked_verdict|::value_range_at(verdict, slot);
-            transition {
+            match {
                 literal.op != |lowered_ir|::OP_CONST_UINT || literal.type_id != |typed_table|::TYPE_UNTYPED_INT -> cast,
                 literal.arg_a != 0 || literal.arg_b != 0 || literal.selection != 0 || literal.imm_u64 > |bits|::bit_width_mask_u64(magnitude_bits) -> cast,
                 !fact.known || fact.minimum != value || fact.maximum != value -> cast,
@@ -264,7 +267,8 @@ machine typed_literal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // lower/operations.rs assigns a safety obligation to a non-widening
@@ -286,7 +290,7 @@ machine emit_exact_cast(
     let operand: u64 = instruction.arg_a as u64;
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         instruction.arg_b != 0 || instruction.selection != 0 || operand == 0 || operand > slot || operand > program.insts.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
         !|value_bindings|::is_fixed_integer_scalar(source_type) || !|value_bindings|::is_fixed_integer_scalar(target_type) || |storage|::fixed_cast_scalar(typed, instruction.type_id as u32) == |typed_table|::TYPE_NONE ->
@@ -305,7 +309,7 @@ machine emit_exact_cast(
                 |dyn|::as_slice::<bool8>(@arenas.block.changed_homes),
                 state.first_op
             );
-            transition {
+            match {
                 carrier == |typed_table|::TYPE_NONE || !|scalar_body|::same_type(source_type, |storage|::scalar_type_for_type_id(typed, carrier)) ->
                     |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_OP),
                 (!(source_type.is_address || target_type.is_address) && !fact.has_bounds) || !|canonical_publish|::canonical_push_exact_cast_seal(@mutable workspace.input, state.machine_id, state.next_obligation_id, source, source_type, target_type, fact) ->
@@ -339,7 +343,8 @@ machine emit_exact_cast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A type handle is not an SSA operand. Only fold target-independent layouts
@@ -367,7 +372,7 @@ machine map_scalar_op_kind(
     immediate: u64,
     operand_is_boolean: bool8
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT -> |scalar_body|::INTEGER_CONSTANT,
         opcode == |lowered_ir|::OP_CONST_BOOL -> |scalar_body|::BOOLEAN_CONSTANT,
         // For these three operations Stage 05 stores the policy suffix in
@@ -403,7 +408,8 @@ machine map_scalar_op_kind(
         opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_GT -> |scalar_body|::INTEGER_LESS_THAN,
         opcode == |lowered_ir|::OP_LE || opcode == |lowered_ir|::OP_GE -> |scalar_body|::INTEGER_LESS_OR_EQUAL,
         _ -> SCALAR_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Inequality negates an equality. A change of truth carrier negates
@@ -418,7 +424,7 @@ machine emit_negated(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> u64 {
     let first: u64 = workspace.input.op_count;
-    transition first >= workspace.input.ops.length - 1 {
+    let outcome: u64 = match first >= workspace.input.ops.length - 1 {
         true -> 0,
         false -> {
             let value: u64 = next.next_value_id;
@@ -442,7 +448,8 @@ machine emit_negated(
             next.next_value_id = value +| 2;
             value +| 1
         }
-    }
+    };
+    outcome
 }
 
 machine emit_inequality(
@@ -463,14 +470,14 @@ machine emit_inequality(
         |value_bindings|::is_local_integer(lhs) && |value_bindings|::is_local_integer(rhs) -> |scalar_body|::INTEGER_EQUAL,
         _ -> 0
     };
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         slot >= arenas.val_remap.length || slot >= arenas.val_types.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || kind == 0 || !|scalar_body|::is_boolean(carrier) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         _ -> {
             mutable next: |block_state|::MachineBlockState = state;
             let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_type(), carrier, @mutable next, workspace);
-            transition value == 0 {
+            match value == 0 {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {
                     |arenas_mod|::set_val_remap(arenas, slot, value);
@@ -479,7 +486,8 @@ machine emit_inequality(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_logical(
@@ -505,7 +513,7 @@ public machine emit_logical(
     let block: u64 = workspace.input.blocks.count;
     let param: u64 = workspace.input.blocks.param_count;
     let arg: u64 = workspace.input.arg_count;
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         !|scalar_body|::is_boolean(carrier) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         workspace.input.op_count > |canonical_publish|::CANONICAL_MAX_OPS -| needed -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
@@ -569,7 +577,8 @@ public machine emit_logical(
             next.entry_block = false;
             next
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_dispatch_value(
@@ -582,7 +591,7 @@ machine emit_scalar_dispatch_value(
 ) -> |block_state|::MachineBlockState {
     let op_slot: u64 = workspace.input.op_count;
     let struct_slot: u64 = workspace.input.struct_op_count;
-    transition op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
+    let outcome: |block_state|::MachineBlockState = match op_slot >= workspace.input.ops.length || struct_slot >= workspace.input.struct_ops.length {
         true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         false -> {
             workspace.input.struct_ops[struct_slot] = struct_op;
@@ -603,7 +612,8 @@ machine emit_scalar_dispatch_value(
                 |block_state|::increment_u64_clamped(state.next_value_id)
             )
         }
-    }
+    };
+    outcome
 }
 
 // Publishes OP_SCALAR_BIT (59) as Psi wire tag 155 (IntegerBitOp).
@@ -621,10 +631,8 @@ public machine emit_scalar_bit_op(
     let operand_id: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
     let operand_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    transition bit_op <= (|structural|::BIT_OP_COUNT_ONES as u32) && instruction.imm_u64 == 0u64 && is_word && operand_id != 0u64 && |scalar_body|::same_type(
-            operand_type,
-            result_scalar
-        ) {
+    let outcome: |block_state|::MachineBlockState = match bit_op <= (|structural|::BIT_OP_COUNT_ONES as u32) && instruction.imm_u64 == 0u64 && is_word
+            && operand_id != 0u64 && |scalar_body|::same_type(operand_type, result_scalar) {
         false -> invalid,
         true ->
             emit_scalar_dispatch_value(
@@ -641,7 +649,8 @@ public machine emit_scalar_bit_op(
                 workspace,
                 arenas
             )
-    }
+    };
+    outcome
 }
 
 public machine emit_cpu_pause(
@@ -649,12 +658,13 @@ public machine emit_cpu_pause(
     state: |block_state|::MachineBlockState,
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState {
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         !|lowered_ir|::valid_cpu_pause(instruction) -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
         !|canonical_publish|::push_cpu_pause(@mutable workspace.input, state.next_op_id) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> |block_state|::block_state_with_op_and_value(state, |block_state|::increment_u64_clamped(state.next_op_id), state.next_value_id)
-    }
+    };
+    outcome
 }
 
 // Publishes OP_CPU_SUPPORTS (58) as Psi wire tag 159 (CpuSupports).
@@ -668,8 +678,8 @@ public machine emit_cpu_supports_op(
 ) -> |block_state|::MachineBlockState {
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     let result_scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    transition instruction.imm_u64 == 0u64 && |scalar_body|::is_boolean(result_scalar) && instruction.arg_a <= 255u32 && instruction.arg_b <= 255u32
-            && |cpu_tags|::is_valid(instruction.arg_a as u8, instruction.arg_b as u8) {
+    let outcome: |block_state|::MachineBlockState = match instruction.imm_u64 == 0u64 && |scalar_body|::is_boolean(result_scalar) && instruction.arg_a <= 255u32
+            && instruction.arg_b <= 255u32 && |cpu_tags|::is_valid(instruction.arg_a as u8, instruction.arg_b as u8) {
         false -> invalid,
         true ->
             emit_scalar_dispatch_value(
@@ -686,7 +696,8 @@ public machine emit_cpu_supports_op(
                 workspace,
                 arenas
             )
-    }
+    };
+    outcome
 }
 
 // Publishes exact nearest IEEE F32/F64 fused multiply-add (float_operations
@@ -708,7 +719,7 @@ public machine emit_float_operation_op(
     let is_f64_fma: bool8 = instruction.arg_a == 15u32 && instruction.selection == 0u32;
     let args_start: u64 = instruction.arg_b as u64;
     let arg_count: u64 = instruction.imm_u64;
-    transition {
+    let outcome: |block_state|::MachineBlockState = match {
         !is_f32_fma && !is_f64_fma -> unsupported,
         arg_count != 3u64 || args_start >(program.arg_count as u64) || 3u64 >(program.arg_count as u64) - args_start || args_start > program.args.length || 3u64 > program.args.length - args_start ->
             invalid,
@@ -727,7 +738,7 @@ public machine emit_float_operation_op(
             let left_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), left_raw);
             let right_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), right_raw);
             let addend_ty: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), addend_raw);
-            transition instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
+            match instruction.type_id == expected_type_id && left_id != 0u64 && right_id != 0u64 && addend_id != 0u64 && |scalar_body|::same_type(
                     left_ty,
                     result_scalar
                 ) && |scalar_body|::same_type(right_ty, result_scalar) && |scalar_body|::same_type(addend_ty, result_scalar) {
@@ -750,5 +761,6 @@ public machine emit_float_operation_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }

@@ -18,7 +18,7 @@ public data WhnfScratch [copy] {
     scratch.parent[2]=12;scratch.parent[1]=8;
     terms.c1[12]=81;terms.c1[8]=19;
     copy(@terms,@scratch,3,2,@mutable args);
-    match args[0]==81 && args[1]==19 && args[2]==0 {true->42,_->7}
+    transition args[0]==81 && args[1]==19 && args[2]==0 {true->42,_->7}
 }
 machine copy(ta:@|tm|::TermArena,ws:@WhnfScratch,fp:u32,needed:u32,dst:@mutable [u32;32])
 requires fp<=256, needed<=32, fp>=needed terminates? {

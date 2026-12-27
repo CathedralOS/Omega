@@ -9,7 +9,7 @@ data Out [copy] {
 
 machine bad_nested_param(arena_len: u64, src: SpanSlice) -> Out
     ensures src.len == 0u64 || result.span.start == arena_len {
-    match src.len == 0u64 {
+    transition src.len == 0u64 {
         true -> Out { span: SpanSlice { start: 0u64, len: 0u64 } },
         false -> Out { span: SpanSlice { start: 0u64, len: src.len } }
     }
@@ -17,5 +17,5 @@ machine bad_nested_param(arena_len: u64, src: SpanSlice) -> Out
 
 public machine main() -> u8 {
     let r: Out = bad_nested_param(3u64, SpanSlice { start: 0u64, len: 1u64 });
-    match r.span.start == 0u64 { true -> 42u8, false -> 1u8 }
+    transition r.span.start == 0u64 { true -> 42u8, false -> 1u8 }
 }

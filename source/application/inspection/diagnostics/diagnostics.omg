@@ -45,21 +45,22 @@ public machine grouped_display_count(
     verbose: bool8,
     group_len: u64
 ) -> u64 {
-    match group_len == 0u64 {
+    let outcome: u64 = match group_len == 0u64 {
         true -> 0u64,
         false ->
             match verbose {
                 true -> group_len,
                 false -> 1u64
             }
-    }
+    };
+    outcome
 }
 
 public machine omitted_peer_count(
     verbose: bool8,
     group_len: u64
 ) -> u64 {
-    match verbose || group_len <= 1u64 {
+    transition verbose || group_len <= 1u64 {
         true -> 0u64,
         false -> group_len - 1u64
     }
@@ -80,15 +81,17 @@ machine matches_pattern_at_loop(
     requires start <= haystack.length
     requires offset <= needle.length
     requires needle.length <= haystack.length - start
-    terminates by needle.length - offset {
-    match offset < needle.length {
+    terminates by needle.length - offset
+{
+    let outcome: bool8 = match offset < needle.length {
         false -> true,
         true ->
             match haystack[start + offset] == needle[offset] {
                 false -> false,
                 true -> matches_pattern_at_loop(haystack, needle, start, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_pattern_loop(
@@ -98,8 +101,9 @@ machine find_pattern_loop(
 ) -> u64
     requires index <= haystack.length
     ensures result <= haystack.length
-    terminates by haystack.length - index {
-    match needle.length == 0u64 {
+    terminates by haystack.length - index
+{
+    let outcome: u64 = match needle.length == 0u64 {
         true -> index,
         false ->
             match index < haystack.length {
@@ -114,13 +118,15 @@ machine find_pattern_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_cause_cutoff(
     message: @[u8]
 ) -> u64
-    ensures result <= message.length {
+    ensures result <= message.length
+{
     // Markers: " while reading " (15 bytes) and "; " (2 bytes).
     let while_reading: [u8; 15] = [
         32u8, 119u8, 104u8, 105u8, 108u8, 101u8, 32u8, 114u8, 101u8, 97u8, 100u8, 105u8, 110u8, 103u8, 32u8
@@ -128,7 +134,7 @@ public machine find_cause_cutoff(
     let semi_space: [u8; 2] = [59u8, 32u8];
     let pos_while: u64 = find_pattern_loop(message, @while_reading[..], 0u64);
     let pos_semi: u64 = find_pattern_loop(message, @semi_space[..], 0u64);
-    match pos_while < pos_semi {
+    transition pos_while < pos_semi {
         true -> pos_while,
         false -> pos_semi
     }
@@ -149,8 +155,9 @@ machine normalize_cause_loop(
     requires emitted <= index
     requires quotes <= index
     requires runs <= index
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: CauseNormalizeSummary = match index < limit {
         false -> CauseNormalizeSummary {
                 truncated_len: limit,
                 emitted_len: emitted,
@@ -180,7 +187,8 @@ machine normalize_cause_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine summarize_normalized_cause(
@@ -193,7 +201,7 @@ public machine summarize_normalized_cause(
 public machine result_kind_code(
     kind: TerminalResultKind
 ) -> u64 {
-    match kind {
+    transition kind {
         TerminalResultKind::Unit -> 0u64,
         TerminalResultKind::Scalar -> 1u64,
         TerminalResultKind::Structural -> 2u64
@@ -203,7 +211,7 @@ public machine result_kind_code(
 public machine proof_formal_source_is_generic(
     kind: ProofFormalSourceKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         ProofFormalSourceKind::ValueParameter -> false,
         ProofFormalSourceKind::GenericParameter -> true
     }
@@ -212,7 +220,7 @@ public machine proof_formal_source_is_generic(
 public machine type_shape_has_cases(
     kind: TypeShapeSummaryKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         TypeShapeSummaryKind::Sum -> true,
         TypeShapeSummaryKind::Mixed -> true,
         TypeShapeSummaryKind::TargetSum -> true,
@@ -223,7 +231,7 @@ public machine type_shape_has_cases(
 public machine type_shape_is_byte_sequence(
     kind: TypeShapeSummaryKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         TypeShapeSummaryKind::ByteSeqBorrowedView -> true,
         TypeShapeSummaryKind::ByteSeqBoundedView -> true,
         TypeShapeSummaryKind::ByteSeqBoundedOwned -> true,
@@ -290,15 +298,17 @@ machine append_escaped_pair(
     escaped_byte: u8
 ) -> u64
     requires written <= output.length
-    ensures result <= output.length {
-    transition output.length >= 2u64 && written <= output.length - 2u64 {
+    ensures result <= output.length
+{
+    let outcome: u64 = match output.length >= 2u64 && written <= output.length - 2u64 {
         false -> written,
         true -> {
             output[written] = 92u8;
             output[written + 1u64] = escaped_byte;
             written + 2u64
         }
-    }
+    };
+    outcome
 }
 
 machine format_diagnostic_line_safe_loop(
@@ -310,29 +320,30 @@ machine format_diagnostic_line_safe_loop(
     requires index <= message.length
     requires written <= output.length
     ensures result <= output.length
-    terminates by message.length - index {
-    transition index < message.length && written < output.length {
+    terminates by message.length - index
+{
+    let outcome: u64 = match index < message.length && written < output.length {
         false -> written,
         true -> {
             let current_byte: u8 = message[index];
-            transition {
+            match {
                 current_byte == 10u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 110u8);
-                    transition next_written == written {
+                    match next_written == written {
                         true -> written,
                         false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
                     }
                 },
                 current_byte == 13u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 114u8);
-                    transition next_written == written {
+                    match next_written == written {
                         true -> written,
                         false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
                     }
                 },
                 current_byte == 9u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 116u8);
-                    transition next_written == written {
+                    match next_written == written {
                         true -> written,
                         false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
                     }
@@ -347,13 +358,15 @@ machine format_diagnostic_line_safe_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine format_diagnostic_line_safe(
     message: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     format_diagnostic_line_safe_loop(message, 0u64, output, 0u64)
 }

@@ -4,7 +4,7 @@ data Table { before: u64; choices: [Choice; 2]; after: u64; }
 machine selected(table: @Table, index: u64) -> u64
 requires index < 2
 {
-    match table.choices[index] {
+    transition table.choices[index] {
         Choice::First -> 17u64,
         Choice::Second -> 29u64
     }

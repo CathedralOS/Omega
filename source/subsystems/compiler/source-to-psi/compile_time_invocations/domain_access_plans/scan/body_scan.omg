@@ -63,8 +63,9 @@ machine run_body_worklist_loop(
     reaches none
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps {
-    transition $work_count > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    match $work_count > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
             let popped_index: u64 = $work_count - 1u64;
@@ -1652,5 +1653,5 @@ machine run_body_worklist_loop(
                 remaining_steps - 1u64
             )
         }
-    }
+    };
 }

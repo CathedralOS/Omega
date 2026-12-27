@@ -85,7 +85,7 @@ public data ReadQuotientAdaptationResult {
 public machine decode_structural_access_tag(
     tag: u8
 ) -> |w|::ReadU8Result {
-    match tag >= ACCESS_OWNED && tag <= ACCESS_WRITE_ONLY_BORROW {
+    transition tag >= ACCESS_OWNED && tag <= ACCESS_WRITE_ONLY_BORROW {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
@@ -94,7 +94,7 @@ public machine decode_structural_access_tag(
 public machine decode_multiplicity_tag(
     tag: u8
 ) -> |w|::ReadU8Result {
-    match tag >= MULTIPLICITY_UNRESTRICTED && tag <= MULTIPLICITY_LINEAR {
+    transition tag >= MULTIPLICITY_UNRESTRICTED && tag <= MULTIPLICITY_LINEAR {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
@@ -103,7 +103,7 @@ public machine decode_multiplicity_tag(
 public machine decode_crash_cause_tag(
     tag: u8
 ) -> |w|::ReadU8Result {
-    match tag == CRASH_CAUSE_TRAP || tag == CRASH_CAUSE_ABORT {
+    transition tag == CRASH_CAUSE_TRAP || tag == CRASH_CAUSE_ABORT {
         true -> |w|::ReadU8Result { status: |err|::CODEC_OK, value: tag },
         _ -> |w|::ReadU8Result { status: |err|::CODEC_ERR_INVALID_TAG, value: 0u8 }
     }
@@ -114,7 +114,7 @@ machine read_digest_bytes(
     bytes: @[u8],
     out: @mutable [u8; 32]
 ) -> u8 {
-    match reader.offset <= bytes.length && 32u64 <= bytes.length - reader.offset {
+    let outcome: u8 = match reader.offset <= bytes.length && 32u64 <= bytes.length - reader.offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let byte_offset: u64 = reader.offset;
@@ -123,7 +123,8 @@ machine read_digest_bytes(
             reader.offset = end;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 
     machine copy_32(
         source: @[u8],
@@ -132,14 +133,15 @@ machine read_digest_bytes(
     )
         requires source.length == 32u64
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 out[byte_index] = source[byte_index];
                 copy_32(source, out, byte_index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -212,7 +214,7 @@ public machine encode_access_view_input(
         true -> |w|::write_u64(wr, buffer, record.placement_report_fingerprint),
         _ -> s13
     };
-    match s14 == |err|::CODEC_OK {
+    transition s14 == |err|::CODEC_OK {
         true -> |w|::write_bytes(wr, buffer, @record.placement_commitment[..]),
         _ -> s14
     }
@@ -342,7 +344,7 @@ public machine encode_quotient_adaptation(
         true -> |w|::write_u32(wr, buffer, record.representation),
         _ -> s5
     };
-    match s6 != |err|::CODEC_OK {
+    let outcome: u8 = match s6 != |err|::CODEC_OK {
         true -> s6,
         _ ->
             match record.license_tag == QUOTIENT_LICENSE_MINT {
@@ -373,7 +375,8 @@ public machine encode_quotient_adaptation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_quotient_adaptation(
@@ -409,7 +412,7 @@ public machine decode_quotient_adaptation(
         true -> |w|::read_u8(rd, bytes),
         _ -> |w|::ReadU8Result { status: r6.status, value: 0u8 }
     };
-    match rtag.status != |err|::CODEC_OK {
+    let outcome: ReadQuotientAdaptationResult = match rtag.status != |err|::CODEC_OK {
         true ->
             ReadQuotientAdaptationResult {
                 status: rtag.status,
@@ -507,5 +510,6 @@ public machine decode_quotient_adaptation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

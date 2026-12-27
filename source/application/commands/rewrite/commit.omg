@@ -14,7 +14,8 @@ machine symlink_metadata(
 ) -> |filesystem|::MetadataResult
     requires |bytes|::no_nul(path)
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     blocks? |filesystem|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
@@ -25,10 +26,11 @@ public machine check_journal(
     scratch: @mutable [u8]
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let directory: |codec|::WriteResult = |codec|::write_bytes(scratch, 0, directory_prefix);
     let journal: |codec|::WriteResult = |codec|::write_bytes(scratch, directory.next_pos, ".omega-rewrite-recovery");
-    match directory.ok && journal.ok && journal.next_pos <= scratch.length {
+    transition directory.ok && journal.ok && journal.next_pos <= scratch.length {
         false -> |transaction|::TXN_ERR_CAPACITY_EXCEEDED,
         true -> blocks? inspect_journal(@scratch[..journal.next_pos])
     }
@@ -38,8 +40,9 @@ machine inspect_journal(
     path: @[u8]
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    let outcome: u8 = match |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
             match blocks? symlink_metadata(path) {
@@ -51,7 +54,8 @@ machine inspect_journal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_contents(
@@ -63,17 +67,18 @@ machine compare_contents(
     reaches |authority|::FilesystemContentRead
     blocks?
     terminates?
-    requires offset <= original.length {
+    requires offset <= original.length
+{
     let capacity: u64 = scratch.length;
-    transition blocks? |filesystem|::Filesystem::read(file, scratch, capacity) {
+    let outcome: u8 = match blocks? |filesystem|::Filesystem::read(file, scratch, capacity) {
         |filesystem|::IoResult::Error { kind } -> {
-            transition kind {
+            match kind {
                 |filesystem|::ErrorKind::Interrupted -> blocks? compare_contents(file, original, offset, scratch),
                 _ -> |transaction|::TXN_ERR_READ_FAILED
             }
         },
         |filesystem|::IoResult::Ok { count } -> {
-            transition {
+            match {
                 count > scratch.length -> |transaction|::TXN_ERR_READ_FAILED,
                 count > original.length - offset -> |transaction|::TXN_ERR_CONCURRENT_EDIT,
                 !|transaction|::matches_original_chunk(original, offset, @scratch[..count]) -> |transaction|::TXN_ERR_CONCURRENT_EDIT,
@@ -81,7 +86,8 @@ machine compare_contents(
                 _ -> blocks? compare_contents(file, original, offset + count, scratch)
             }
         }
-    }
+    };
+    outcome
 }
 
 data Target [copy] {
@@ -94,15 +100,17 @@ machine inspect_target(
 ) -> Target
     reaches |authority|::FilesystemMetadataQuery
     blocks?
-    requires |bytes|::no_nul(path) {
-    match blocks? symlink_metadata(path) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: Target = match blocks? symlink_metadata(path) {
         |filesystem|::MetadataResult::Error { kind as _ } -> Target::Invalid,
         |filesystem|::MetadataResult::Ok { meta } ->
             match |filesystem|::metadata_is_file(@meta) {
                 false -> Target::Invalid,
                 true -> Target::Regular { permissions: meta.permissions }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_file(
@@ -113,8 +121,9 @@ machine verify_file(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
-    match blocks? inspect_target(path) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: u8 = match blocks? inspect_target(path) {
         Target::Invalid -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         Target::Regular { permissions as _ } ->
             match blocks? |filesystem|::Filesystem::open(path as + |paths|::Path) {
@@ -127,7 +136,8 @@ machine verify_file(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine commit_file_edit(
@@ -139,8 +149,9 @@ public machine commit_file_edit(
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition root_length <= name_start && name_start < path.length && |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: u8 = match root_length <= name_start && name_start < path.length && |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
             // The journal and staging names each fit in 23 bytes beyond the resolved path.
@@ -153,7 +164,7 @@ public machine commit_file_edit(
                         Target::Invalid -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
                         Target::Regular { permissions } -> {
                             let length: u64 = blocks? |stage|::prepare(@path[..name_start], permissions, replacement, @mutable sibling[..]);
-                            transition length > 0 && length <= sibling.length {
+                            match length > 0 && length <= sibling.length {
                                 false -> |transaction|::TXN_ERR_WRITE_FAILED,
                                 true -> blocks? publish(@path[..root_length], path, permissions, original, @sibling[..length])
                             }
@@ -161,7 +172,8 @@ public machine commit_file_edit(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_manifest_path(
@@ -174,24 +186,26 @@ machine valid_manifest_path(
         index: u64
     ) -> bool8
         requires index <= bytes_in.length
-        terminates by bytes_in.length - index {
-        transition index == bytes_in.length {
+        terminates by bytes_in.length - index
+    {
+        let outcome: bool8 = match index == bytes_in.length {
             true -> true,
             false -> {
                 let ch: u8 = bytes_in[index];
-                transition ch == 0u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
+                match ch == 0u8 || ch == 9u8 || ch == 10u8 || ch == 13u8 {
                     true -> false,
                     false -> scan(bytes_in, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine journal_separator(
     root: @[u8]
 ) -> u8 {
-    match root.length > 0 && root[root.length - 1] == 92u8 {
+    transition root.length > 0 && root[root.length - 1] == 92u8 {
         true -> 92u8,
         false -> 47u8
     }
@@ -202,11 +216,12 @@ machine build_journal_entry_path(
     entry: @[u8],
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
     let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, ".omega-rewrite-recovery");
     let sep_pos: u64 = second.next_pos;
-    match first.ok && second.ok && sep_pos < out.length {
+    let outcome: u64 = match first.ok && second.ok && sep_pos < out.length {
         false -> 0,
         true -> {
             out[sep_pos] = journal_separator(root);
@@ -216,7 +231,8 @@ machine build_journal_entry_path(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_journal_path(
@@ -224,10 +240,11 @@ machine build_journal_path(
     suffix: @[u8],
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let first: |codec|::WriteResult = |codec|::write_bytes(out, 0, root);
     let second: |codec|::WriteResult = |codec|::write_bytes(out, first.next_pos, suffix);
-    match first.ok && second.ok && second.next_pos <= out.length {
+    transition first.ok && second.ok && second.next_pos <= out.length {
         true -> second.next_pos,
         false -> 0
     }
@@ -237,31 +254,35 @@ machine create_dir_checked(
     path: @[u8]
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    let outcome: |filesystem|::UnitResult = match |bytes|::no_nul(path) {
         false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? |filesystem|::Filesystem::create_dir(path as + |paths|::Path)
-    }
+    };
+    outcome
 }
 
 machine remove_dir_checked(
     path: @[u8]
 )
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    match |bytes|::no_nul(path) {
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove_dir(path as + |paths|::Path);
         },
         false -> {}
-    }
+    };
 }
 
 machine cleanup_journal(
     root: @[u8]
 )
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable path_buf: [u8; 8256];
     let manifest_len: u64 = build_journal_entry_path(root, "manifest.txt", @mutable path_buf[..]);
     match manifest_len > 0 && manifest_len <= path_buf.length {
@@ -274,7 +295,7 @@ machine cleanup_journal(
         false -> {}
     };
     let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
-    match dir_len > 0 && dir_len <= path_buf.length {
+    transition dir_len > 0 && dir_len <= path_buf.length {
         true -> blocks? remove_dir_checked(@path_buf[..dir_len]),
         false -> {}
     }
@@ -288,13 +309,14 @@ machine write_journal(
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition valid_manifest_path(path) {
+    terminates?
+{
+    let outcome: u8 = match valid_manifest_path(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
             mutable path_buf: [u8; 8256];
             let dir_len: u64 = build_journal_path(root, ".omega-rewrite-recovery", @mutable path_buf[..]);
-            transition dir_len > 0 && dir_len <= path_buf.length {
+            match dir_len > 0 && dir_len <= path_buf.length {
                 false -> |transaction|::TXN_ERR_CAPACITY_EXCEEDED,
                 true ->
                     match blocks? create_dir_checked(@path_buf[..dir_len]) {
@@ -305,7 +327,7 @@ machine write_journal(
                                 true -> blocks? |stage|::write_and_sync_file(@path_buf[..backup_len], permissions, original),
                                 false -> false
                             };
-                            transition backup_ok {
+                            match backup_ok {
                                 false -> {
                                     blocks? cleanup_journal(root);
                                     |transaction|::TXN_ERR_WRITE_FAILED
@@ -334,7 +356,8 @@ machine write_journal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify after slow writes and syncs, record a durable recovery journal with
@@ -350,14 +373,15 @@ machine publish(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
+    requires |bytes|::no_nul(path)
+{
     mutable scratch: [u8; 8192];
     let verified: u8 = blocks? verify_file(path, original, @mutable scratch[..]);
     let journaled: u8 = match verified == |transaction|::TXN_OK {
         true -> blocks? write_journal(root, path, permissions, original),
         false -> verified
     };
-    transition journaled == |transaction|::TXN_OK {
+    let outcome: u8 = match journaled == |transaction|::TXN_OK {
         false -> {
             blocks? |stage|::discard(staged);
             journaled
@@ -370,5 +394,6 @@ machine publish(
                 |filesystem|::UnitResult::Error { kind as _ } -> |transaction|::TXN_ERR_WRITE_FAILED
             }
         }
-    }
+    };
+    outcome
 }

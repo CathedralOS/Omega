@@ -100,10 +100,10 @@ public machine solve(
         vertex: i64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition (|network|::residual(@solver.network, vertex) as - |numeric_policy|::Wrapping) == 0 {
+        match (|network|::residual(@solver.network, vertex) as - |numeric_policy|::Wrapping) == 0 {
             true -> tangent_exact(solver, vertex),
             false -> tangent_interval(solver, vertex)
-        }
+        };
     }
 
     machine tangent_exact(
@@ -132,10 +132,10 @@ public machine solve(
         solver: @mutable Solver
     )
         terminates? {
-        transition (|network|::residual(@solver.network, 0i64 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 0 {
+        match (|network|::residual(@solver.network, 0i64 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping) == 0 {
             true -> zero(solver),
             false -> scan(solver, 0i64 as + |numeric_policy|::Wrapping)
-        }
+        };
     }
 
     machine zero(
@@ -248,7 +248,8 @@ public machine solve(
         right: i64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition |network|::opposite(left, right) {
+        let selected_branch: bool8 = |network|::opposite(left, right);
+        transition selected_branch {
             true -> refine(solver, lower, upper, upper),
             false -> scan(solver, upper)
         }
@@ -303,7 +304,8 @@ public machine solve(
         value: i64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        transition |network|::opposite(|network|::residual(@solver.network, lower), value) {
+        let selected_branch: bool8 = |network|::opposite(|network|::residual(@solver.network, lower), value);
+        transition selected_branch {
             true -> refine(solver, lower, middle, resume),
             false -> refine(solver, middle, upper, resume)
         }

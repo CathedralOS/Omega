@@ -616,7 +616,7 @@ RunScope satisfies |resident|::StackRegionScope<64u64, RunContext, bool8> {
         let whole: |ext|::Extent = |ext|::from_region::<base, 64u64>(runtime_base, 64u64, move backing);
         let parts: |ext|::VacantExtentParts = |ext|::split_extent(move whole, 32u64);
         let { taken, rest } = move parts;
-        transition |owned|::establish_resident::<PoolA, Word>(
+        let outcome: |resident|::StackRegionReturn<base, 64u64, bool8> = match |owned|::establish_resident::<PoolA, Word>(
             move taken,
             8u64,
             Word { prefix: 101u64, value: 17u64, suffix: 103u64 }
@@ -626,7 +626,7 @@ RunScope satisfies |resident|::StackRegionScope<64u64, RunContext, bool8> {
                 let word_pending: PendingWord = defer_word(move word_job);
                 let word_settled: Settled = run_word(move word_pending);
                 let { storage as s1, align as a1, result as r1 } = move word_settled;
-                transition |owned|::establish_resident::<PoolA, Counter>(
+                match |owned|::establish_resident::<PoolA, Counter>(
                     move rest,
                     8u64,
                     Counter { count: 10u64, bias: 2u64 }
@@ -642,21 +642,25 @@ RunScope satisfies |resident|::StackRegionScope<64u64, RunContext, bool8> {
                         let ok: bool8 = r1 == 29u64 && r2 == 42u64 && a1 == 8u64 && a2 == 8u64 && s1.length == 32u64 && s2.length == 32u64;
                         let rejoined: |ext|::Extent = |ext|::merge_extents(move s1, move s2);
                         let { base as _, length as _, region as returned_region } = move rejoined;
-                        |resident|::StackRegionReturn { region: move returned_region, output: ok }
+                        let returned: |resident|::StackRegionReturn<base, 64u64, bool8> = |resident|::StackRegionReturn { region: move returned_region, output: ok };
+                        returned
                     },
                     |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } -> {
                         let rejoined: |ext|::Extent = |ext|::merge_extents(move s1, move storage);
                         let { base as _, length as _, region as returned_region } = move rejoined;
-                        |resident|::StackRegionReturn { region: move returned_region, output: false }
+                        let returned: |resident|::StackRegionReturn<base, 64u64, bool8> = |resident|::StackRegionReturn { region: move returned_region, output: false };
+                        returned
                     }
                 }
             },
             |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } -> {
                 let rejoined: |ext|::Extent = |ext|::merge_extents(move storage, move rest);
                 let { base as _, length as _, region as returned_region } = move rejoined;
-                |resident|::StackRegionReturn { region: move returned_region, output: false }
+                let returned: |resident|::StackRegionReturn<base, 64u64, bool8> = |resident|::StackRegionReturn { region: move returned_region, output: false };
+                returned
             }
-        }
+        };
+        outcome
     }
 }
 

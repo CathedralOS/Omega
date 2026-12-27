@@ -43,7 +43,7 @@ data CandidateMatchSummary [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -57,24 +57,26 @@ machine lower_bound_conformance_hash(
 ) -> u64
     requires low_index <= candidates.length && remaining_span <= candidates.length - low_index
     ensures result <= candidates.length
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= candidates.length - low_index {
+            match half_span < remaining_span && half_span <= candidates.length - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     let row: ConformanceCandidateRow = candidates[middle_index];
-                    transition row.name_hash < target_hash {
+                    match row.name_hash < target_hash {
                         true -> lower_bound_conformance_hash(candidates, target_hash, middle_index + 1u64, (remaining_span - half_span) - 1u64),
                         false -> lower_bound_conformance_hash(candidates, target_hash, low_index, half_span)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_matching_conformances(
@@ -84,12 +86,13 @@ machine scan_matching_conformances(
     accumulated: CandidateMatchSummary
 ) -> CandidateMatchSummary
     requires candidate_index <= candidates.length
-    terminates by candidates.length - candidate_index {
-    transition candidate_index >= candidates.length {
+    terminates by candidates.length - candidate_index
+{
+    let outcome: CandidateMatchSummary = match candidate_index >= candidates.length {
         true -> accumulated,
         false -> {
             let row: ConformanceCandidateRow = candidates[candidate_index];
-            transition row.name_hash != target_hash {
+            match row.name_hash != target_hash {
                 true -> accumulated,
                 false -> {
                     let updated: CandidateMatchSummary = match row.is_visible_from_use {
@@ -115,7 +118,8 @@ machine scan_matching_conformances(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors domain_establishment.rs::normalize_domain_establishment_routes.
@@ -145,8 +149,9 @@ public machine normalize_domain_establishment_routes(
         update_count: u64
     ) -> u32
         requires update_index <= updates.length
-        terminates by updates.length - update_index {
-        transition update_index >= update_count || update_index >= updates.length {
+        terminates by updates.length - update_index
+    {
+        let outcome: u32 = match update_index >= update_count || update_index >= updates.length {
             true -> clamp_u64_to_u32(update_count),
             false -> {
                 let staged: StagedDomainPolicyUpdate = updates[update_index];
@@ -166,7 +171,8 @@ public machine normalize_domain_establishment_routes(
                 };
                 apply_staged_updates(target_domains, updates, update_index + 1u64, update_count)
             }
-        }
+        };
+        outcome
     }
 
     machine stage_loop(
@@ -178,8 +184,9 @@ public machine normalize_domain_establishment_routes(
         staged_count: u64
     ) -> DomainPolicySelectionResult
         requires domain_index <= target_domains.length
-        terminates by target_domains.length - domain_index {
-        transition domain_index >= domain_total || domain_index >= target_domains.length {
+        terminates by target_domains.length - domain_index
+    {
+        let outcome: DomainPolicySelectionResult = match domain_index >= domain_total || domain_index >= target_domains.length {
             true -> {
                 let applied: u32 = match staged_count == 0u64 {
                     true -> 0u32,
@@ -193,10 +200,10 @@ public machine normalize_domain_establishment_routes(
             },
             false -> {
                 let domain_row: DomainDefinitionRow = target_domains[domain_index];
-                transition !domain_row.has_access_policy {
+                match !domain_row.has_access_policy {
                     true -> stage_loop(target_domains, domain_index + 1u64, domain_total, candidates, updates, staged_count),
                     false -> {
-                        transition domain_row.has_alias {
+                        match domain_row.has_alias {
                             true ->
                                 DomainPolicySelectionResult {
                                     outcome_kind: DOMAIN_POLICY_ALIAS_REJECTED,
@@ -215,7 +222,7 @@ public machine normalize_domain_establishment_routes(
                                     start_slot,
                                     empty_summary
                                 );
-                                transition summary.match_count == 0u32 {
+                                match summary.match_count == 0u32 {
                                     true ->
                                         DomainPolicySelectionResult {
                                             outcome_kind: DOMAIN_POLICY_NOT_FOUND,
@@ -223,7 +230,7 @@ public machine normalize_domain_establishment_routes(
                                             updated_count: 0u32
                                         },
                                     false -> {
-                                        transition summary.match_count > 1u32 {
+                                        match summary.match_count > 1u32 {
                                             true ->
                                                 DomainPolicySelectionResult {
                                                     outcome_kind: DOMAIN_POLICY_AMBIGUOUS,
@@ -231,7 +238,7 @@ public machine normalize_domain_establishment_routes(
                                                     updated_count: 0u32
                                                 },
                                             false -> {
-                                                transition staged_count >= updates.length {
+                                                match staged_count >= updates.length {
                                                     true ->
                                                         DomainPolicySelectionResult {
                                                             outcome_kind: DOMAIN_POLICY_CAPACITY_EXCEEDED,
@@ -255,6 +262,7 @@ public machine normalize_domain_establishment_routes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

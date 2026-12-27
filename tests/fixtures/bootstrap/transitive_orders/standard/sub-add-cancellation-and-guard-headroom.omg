@@ -9,7 +9,7 @@ requires len >= 2, start + 2 <= src.length, start + len <= src.length terminates
 machine emit_span(src: @[u8], start: u64, end: u64) -> u8
 requires start < end, end <= src.length terminates? {
     let len: u64 = end - start;
-    match len >= 2 && len <= 10 {
+    transition len >= 2 && len <= 10 {
         true -> check_span(src, start, len),
         _ -> 0
     }

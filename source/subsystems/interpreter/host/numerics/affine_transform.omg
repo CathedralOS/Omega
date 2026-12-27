@@ -93,7 +93,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length != right_bytes.length {
+    transition left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_loop(left_bytes, right_bytes, 0u64)
     }
@@ -105,11 +105,12 @@ machine bytes_equal(
     ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index == first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
             true -> true,
             false -> {
-                transition {
+                match {
                     first_slice.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
@@ -127,7 +128,8 @@ machine bytes_equal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -156,7 +158,7 @@ public machine admit_affine_transform(
     symbol_name: @[u8]
 ) -> AffineTransformAdmissionOutcome {
     let target_is_macos: bool8 = admission_input.target_profile == TARGET_PROFILE_MACOS_ARM64 || admission_input.target_profile == TARGET_PROFILE_MACOS_X64;
-    match admission_input.locator_kind != LOCATOR_KIND_MACHO_DYLIB_SYMBOL || !target_is_macos || !admission_input.host_supplies_target {
+    let outcome: AffineTransformAdmissionOutcome = match admission_input.locator_kind != LOCATOR_KIND_MACHO_DYLIB_SYMBOL || !target_is_macos || !admission_input.host_supplies_target {
         true -> AffineTransformAdmissionOutcome {
                 status: AFFINE_STATUS_NOT_APPLICABLE,
                 admitted: empty_affine_import()
@@ -184,7 +186,8 @@ public machine admit_affine_transform(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AffineTransformImport::handle_effect`.
@@ -196,7 +199,7 @@ public machine handle_affine_transform_effect(
         && effect_input.arguments[0u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[1u64].scalar_kind == SCALAR_KIND_BINARY64
         && effect_input.arguments[2u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[3u64].scalar_kind == SCALAR_KIND_BINARY64
         && effect_input.arguments[4u64].scalar_kind == SCALAR_KIND_BINARY64 && effect_input.arguments[5u64].scalar_kind == SCALAR_KIND_BINARY64;
-    match !operands_valid {
+    let outcome: AffineEffectOutcome = match !operands_valid {
         true -> AffineEffectOutcome {
                 status: AFFINE_ERR_INVALID_OPERANDS,
                 structural_type_id: 0u64,
@@ -241,5 +244,6 @@ public machine handle_affine_transform_effect(
                         ]
                     }
             }
-    }
+    };
+    outcome
 }

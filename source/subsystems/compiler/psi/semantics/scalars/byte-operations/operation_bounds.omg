@@ -32,17 +32,18 @@ public machine byte_sequence_access_width(
     bits: u16
 ) -> u64 {
     let op_ok: bool8 = (op_kind == OP_BYTE_READ && !result_has_qualifications) || op_kind == OP_BYTE_WRITE;
-    transition op_ok && is_integer && is_unsigned && !is_address {
+    let outcome: u64 = match op_ok && is_integer && is_unsigned && !is_address {
         false -> 0u64,
         true -> {
-            transition bits {
+            match bits {
                 8u16 -> 1u64,
                 32u16 -> 4u64,
                 64u16 -> 8u64,
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `operation_bounds::operation_safety_goal` collection-bounds dispatch.
@@ -51,12 +52,12 @@ public machine classify_operation_safety_goal(
     access_width: u64,
     operands_are_u64: bool8
 ) -> SafetyGoalResult {
-    transition op_kind {
+    let outcome: SafetyGoalResult = match op_kind {
         0u8 -> {
-            transition access_width == 0u64 || !operands_are_u64 {
+            match access_width == 0u64 || !operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 },
                 false -> {
-                    transition access_width == 1u64 {
+                    match access_width == 1u64 {
                         true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
                         false -> SafetyGoalResult { kind: GOAL_INDEX_PLUS_WIDTH_LE_LENGTH, width: access_width }
                     }
@@ -64,10 +65,10 @@ public machine classify_operation_safety_goal(
             }
         },
         1u8 -> {
-            transition access_width == 0u64 || !operands_are_u64 {
+            match access_width == 0u64 || !operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 },
                 false -> {
-                    transition access_width == 1u64 {
+                    match access_width == 1u64 {
                         true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
                         false -> SafetyGoalResult { kind: GOAL_INDEX_PLUS_WIDTH_LE_LENGTH, width: access_width }
                     }
@@ -75,35 +76,36 @@ public machine classify_operation_safety_goal(
             }
         },
         2u8 -> {
-            transition operands_are_u64 {
+            match operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
                 false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
             }
         },
         3u8 -> {
-            transition operands_are_u64 {
+            match operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_INDEX_LT_LENGTH, width: 1u64 },
                 false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
             }
         },
         4u8 -> {
-            transition operands_are_u64 {
+            match operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_SUBSLICE_BOUNDS, width: 0u64 },
                 false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
             }
         },
         5u8 -> {
-            transition operands_are_u64 {
+            match operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_SUBSLICE_BOUNDS, width: 0u64 },
                 false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
             }
         },
         6u8 -> {
-            transition operands_are_u64 {
+            match operands_are_u64 {
                 true -> SafetyGoalResult { kind: GOAL_FIXED_ARRAY_LEN_EQ, width: 0u64 },
                 false -> SafetyGoalResult { kind: GOAL_ERR_SHAPE, width: 0u64 }
             }
         },
         _ -> SafetyGoalResult { kind: GOAL_NONE, width: 0u64 }
-    }
+    };
+    outcome
 }

@@ -33,7 +33,7 @@ machine variable(
     terms: @mutable [|tw|::TermNode],
     index: u64
 ) -> u32 {
-    match index >(|lv|::U32_MAX as u64) {
+    transition index >(|lv|::U32_MAX as u64) {
         true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
         false -> |build|::variable(arena, terms, index as u32)
     }
@@ -47,15 +47,17 @@ machine variables(
     count: u64,
     after: u64
 ) -> u32
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: u32 = match {
         count == 0 || arena.status != |tw|::KERNEL_OK -> root,
         _ -> {
             let arg: u32 = variable(arena, terms, after +| (count - 1));
             let next: u32 = |build|::apply(arena, terms, root, arg);
             variables(arena, terms, next, count - 1, after)
         }
-    }
+    };
+    outcome
 }
 
 // The head of a major premise or a constructor in a minor conclusion.
@@ -69,14 +71,15 @@ machine instance(
     after: u64
 ) -> u32 {
     let declaration: u64 = (layout.base as u64) +| offset;
-    transition {
+    let outcome: u32 = match {
         declaration >= (|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
         _ -> {
             let root: u32 = |build|::constant_with_levels(arena, terms, declaration as u32, layout.levels);
             let applied: u32 = variables(arena, terms, root, layout.params as u64, after +| locals +| between);
             variables(arena, terms, applied, locals, after)
         }
-    }
+    };
+    outcome
 }
 
 // A field's context is [params, earlier fields, local binders]. Insert
@@ -99,7 +102,7 @@ machine shift(
     amount: u64
 ) -> u32 {
     let length: u64 = arena.term_count;
-    transition {
+    let outcome: u32 = match {
         arena.status != |tw|::KERNEL_OK || amount == 0 -> root,
         length >(|lv|::U32_MAX as u64) || cutoff >(|lv|::U32_MAX as u64) || amount >(|lv|::U32_MAX as u64) -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
         _ -> {
@@ -108,7 +111,8 @@ machine shift(
             arena.term_count = mapped.next_len as u64;
             mapped.handle
         }
-    }
+    };
+    outcome
 }
 
 machine lift(
@@ -141,8 +145,9 @@ machine bind(
     binder: Binder,
     body: u32
 ) -> u32
-    terminates by domains.length {
-    transition {
+    terminates by domains.length
+{
+    let outcome: u32 = match {
         domains.length == 0 || arena.status != |tw|::KERNEL_OK -> body,
         _ -> {
             let index: u64 = domains.length - 1;
@@ -153,7 +158,8 @@ machine bind(
             };
             bind(arena, terms, slots, work, steps, @domains[..index], insertion, binder, next)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_indices(
@@ -169,15 +175,17 @@ machine apply_indices(
     index: u64
 ) -> u32
     requires index <= indices.length
-    terminates by indices.length - index {
-    transition {
+    terminates by indices.length - index
+{
+    let outcome: u32 = match {
         index == indices.length || arena.status != |tw|::KERNEL_OK -> root,
         _ -> {
             let arg: u32 = lift(arena, terms, slots, work, steps, indices[index], local, insertion);
             let next: u32 = |build|::apply(arena, terms, root, arg);
             apply_indices(arena, terms, slots, work, steps, indices, insertion, local, next, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 // Place the target motive under the subsequent motives and local binders.
@@ -210,7 +218,7 @@ machine recursive_prefix(
 ) -> u32 {
     let prefix: u64 = (minor.layout.members as u64) +| minor.preceding_minors;
     let target: u64 = (minor.layout.base as u64) +| prefix +| (field.member as u64);
-    transition target >= (|lv|::U32_MAX as u64) || minor.layout.levels.count == |lv|::U32_MAX {
+    let outcome: u32 = match target >= (|lv|::U32_MAX as u64) || minor.layout.levels.count == |lv|::U32_MAX {
         true -> fail(arena, |tw|::KERNEL_ERR_OVERFLOW),
         false -> {
             let args: |lv|::Arguments = |lv|::Arguments {
@@ -220,7 +228,8 @@ machine recursive_prefix(
             let recursor: u32 = |build|::constant_with_levels(arena, terms, target as u32, args);
             variables(arena, terms, recursor, prefix +| (minor.layout.params as u64), range_value +| nf)
         }
-    }
+    };
+    outcome
 }
 
 // The same recursive child occurs in a branch's type and computation.
@@ -243,7 +252,7 @@ machine hypothesis(
     let lo: u64 = field.indices.start;
     let hi: u64 = field.indices.end;
     let nf: u64 = minor.fields;
-    transition {
+    let outcome: u32 = match {
         inner_index >= nf || left > right || right > storage.length || lo > hi || hi > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
         _ -> {
             let range_value: u64 = right - left;
@@ -263,7 +272,8 @@ machine hypothesis(
             let result: u32 = |build|::apply(arena, terms, indexed, applied);
             bind(arena, terms, slots, work, steps, @storage[left..right], insertion, binder, result)
         }
-    }
+    };
+    outcome
 }
 
 machine hypotheses(
@@ -279,8 +289,9 @@ machine hypotheses(
     count: u64
 ) -> u32
     requires count <= recursive.length
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: u32 = match {
         count == 0 || arena.status != |tw|::KERNEL_OK -> body,
         _ -> {
             let quotient: u64 = count - 1;
@@ -289,7 +300,8 @@ machine hypotheses(
             let next: u32 = |build|::pi(arena, terms, domain, body);
             hypotheses(arena, terms, slots, work, steps, minor, storage, recursive, next, quotient)
         }
-    }
+    };
+    outcome
 }
 
 machine minors(
@@ -306,8 +318,9 @@ machine minors(
     count: u64
 ) -> u32
     requires count <= constructors.length
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: u32 = match {
         count == 0 || arena.status != |tw|::KERNEL_OK -> body,
         _ -> {
             let third: u64 = count - 1;
@@ -318,7 +331,7 @@ machine minors(
             let hi: u64 = ctor.output.end;
             let start: u64 = ctor.recursive.start;
             let end: u64 = ctor.recursive.end;
-            transition {
+            match {
                 left > right || right > storage.length || lo > hi || hi > storage.length || start > end || end > recursive.length ->
                     fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
@@ -338,7 +351,8 @@ machine minors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A motive domain and the final major premise share the same relative
@@ -373,14 +387,15 @@ machine motives(
     count: u64
 ) -> u32
     requires count <= members.length
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: u32 = match {
         count == 0 || arena.status != |tw|::KERNEL_OK -> body,
         _ -> {
             let mask: u64 = count - 1;
             let left: u64 = members[mask].indices.start;
             let right: u64 = members[mask].indices.end;
-            transition {
+            match {
                 left > right || right > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
                     let domain: u32 = major(arena, terms, slots, work, steps, layout, mask, @storage[left..right], mask, layout.motive_sort);
@@ -389,7 +404,8 @@ machine motives(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive(
@@ -409,12 +425,12 @@ public machine derive(
     let param_count: u64 = layout.params as u64;
     let nm: u64 = layout.members as u64;
     let nc: u64 = constructors.length;
-    transition {
+    let outcome: u32 = match {
         mask >= nm || nm > members.length || mask >= members.length || param_count > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
         _ -> {
             let left: u64 = members[mask].indices.start;
             let right: u64 = members[mask].indices.end;
-            transition {
+            match {
                 left > right || right > storage.length -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
                 _ -> {
                     let ni: u64 = right - left;
@@ -429,7 +445,8 @@ public machine derive(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Derive an open branch under [parameters, motives, minors, fields].
@@ -448,7 +465,7 @@ public machine branch(
     count: u64,
     fields: u64
 ) -> u32 {
-    transition number < count {
+    let outcome: u32 = match number < count {
         false -> fail(arena, |tw|::KERNEL_ERR_INVALID_HANDLE),
         true -> {
             let head: u32 = variable(arena, terms, fields +| (count - 1 - number));
@@ -456,7 +473,8 @@ public machine branch(
             let minor: Minor = Minor { layout: layout, preceding_minors: count, fields: fields };
             append(arena, terms, slots, work, steps, minor, storage, recursive, applied, 0)
         }
-    }
+    };
+    outcome
 
     machine append(
         arena: @mutable |build|::State,
@@ -471,14 +489,16 @@ public machine branch(
         index: u64
     ) -> u32
         requires index <= recursive.length
-        terminates by recursive.length - index {
-        transition {
+        terminates by recursive.length - index
+    {
+        let outcome: u32 = match {
             index == recursive.length || arena.status != |tw|::KERNEL_OK -> body,
             _ -> {
                 let ih: u32 = hypothesis(arena, terms, slots, work, steps, minor, storage, recursive[index], 0, Binder::Lambda);
                 let next: u32 = |build|::apply(arena, terms, body, ih);
                 append(arena, terms, slots, work, steps, minor, storage, recursive, next, index + 1)
             }
-        }
+        };
+        outcome
     }
 }

@@ -34,8 +34,9 @@ public machine span_has_domain_constraint(
         remaining: u64
     ) -> bool8
         requires remaining <= entries.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = entries.length - remaining;
@@ -44,7 +45,8 @@ public machine span_has_domain_constraint(
                     false -> walk(entries, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -58,8 +60,9 @@ public machine span_has_parameterized_domain(
         remaining: u64
     ) -> bool8
         requires remaining <= entries.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = entries.length - remaining;
@@ -69,7 +72,8 @@ public machine span_has_parameterized_domain(
                     false -> walk(entries, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -85,8 +89,9 @@ machine contains_policy(
         remaining: u64
     ) -> bool8
         requires remaining <= policies.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = policies.length - remaining;
@@ -95,7 +100,8 @@ machine contains_policy(
                     false -> walk(policies, target, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -111,8 +117,9 @@ machine contains_domain_sym(
         remaining: u64
     ) -> bool8
         requires remaining <= domains.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = domains.length - remaining;
@@ -121,7 +128,8 @@ machine contains_domain_sym(
                     false -> walk(domains, target, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -131,7 +139,7 @@ public machine select_written_domain_candidate(
     available_policies: @[u8],
     available_domains: @[u32]
 ) -> CandidateSelection {
-    match visible.length == 0u64 {
+    let outcome: CandidateSelection = match visible.length == 0u64 {
         true -> CandidateSelection { status: 4u8, selected_symbol: 0u32, match_count: 0u64 },
         false ->
             match visible.length == 1u64 {
@@ -159,7 +167,8 @@ public machine select_written_domain_candidate(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine count_compatible(
         visible: @[DomainCandidate],
@@ -167,8 +176,9 @@ public machine select_written_domain_candidate(
         accumulator: u64
     ) -> u64
         requires remaining <= visible.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> accumulator,
             true -> {
                 let index: u64 = visible.length - remaining;
@@ -178,7 +188,8 @@ public machine select_written_domain_candidate(
                 };
                 count_compatible(visible, remaining - 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine finish_unique(
@@ -187,8 +198,9 @@ public machine select_written_domain_candidate(
         remaining: u64
     ) -> CandidateSelection
         requires remaining <= visible.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: CandidateSelection = match remaining > 0u64 {
             false -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
             true -> {
                 let index: u64 = visible.length - remaining;
@@ -210,7 +222,8 @@ public machine select_written_domain_candidate(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine filter_by_qualifications(
@@ -224,8 +237,9 @@ public machine select_written_domain_candidate(
         last_arity: u32
     ) -> CandidateSelection
         requires remaining <= visible.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: CandidateSelection = match remaining > 0u64 {
             false ->
                 match kept == 0u64 {
                     true -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
@@ -265,7 +279,8 @@ public machine select_written_domain_candidate(
                         filter_by_qualifications(visible, actual_arity, available_policies, available_domains, remaining - 1u64, kept, last_sym, last_arity)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -333,7 +348,8 @@ public machine domain_candidate_is_closed(
     carrier_owner_resolved: bool8,
     candidate: ClosedCarrierCandidate
 ) -> bool8
-    reaches none {
+    reaches none
+{
     carrier_owner_resolved && candidate.arity_matches && candidate.index_args_closed && (candidate.target_owner_resolved || candidate.target_owner_undeclared)
 }
 
@@ -344,15 +360,17 @@ machine all_candidates_closed(
 ) -> bool8
     requires index <= visible.length
     terminates by visible.length - index
-    reaches none {
-    match index >= visible.length {
+    reaches none
+{
+    let outcome: bool8 = match index >= visible.length {
         true -> true,
         false ->
             match !domain_candidate_is_closed(carrier_owner_resolved, visible[index]) {
                 true -> false,
                 false -> all_candidates_closed(carrier_owner_resolved, visible, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domain_constraints.rs::written_domain_candidates` mismatch branch:
@@ -364,8 +382,13 @@ public machine diagnose_written_domain_mismatch(
     carrier_owner_resolved: bool8,
     visible: @[ClosedCarrierCandidate]
 ) -> WrittenDomainMismatchDiagnosis
-    reaches none {
-    match !has_source_span || visible.length == 0u64 || !all_candidates_closed(carrier_owner_resolved, visible, 0u64) {
+    reaches none
+{
+    let outcome: WrittenDomainMismatchDiagnosis = match !has_source_span || visible.length == 0u64 || !all_candidates_closed(
+            carrier_owner_resolved,
+            visible,
+            0u64
+        ) {
         true -> WrittenDomainMismatchDiagnosis {
                 kind: MISMATCH_DEFER,
                 domain_symbol: 0u32,
@@ -386,7 +409,8 @@ public machine diagnose_written_domain_mismatch(
                         undeclared_owner_name: 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `undeclared_type_names.rs::undeclared_type_name`.
@@ -394,14 +418,16 @@ public machine is_undeclared_plain_type_name(
     is_plain_unresolved: bool8,
     names_any_visible_decl: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_plain_unresolved && !names_any_visible_decl
 }
 
 machine is_declaration_owner_kind(
     kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     kind == SYM_KIND_STATE || kind == SYM_KIND_MACHINE || kind == SYM_KIND_DATA || kind == SYM_KIND_DOMAIN
 }
 
@@ -411,7 +437,8 @@ public machine enclosing_declaration_symbol(
     symbols: @[SymbolRow],
     start_index: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     walk(symbols, start_index as u64, symbols.length)
 
     machine walk(
@@ -420,8 +447,9 @@ public machine enclosing_declaration_symbol(
         fuel: u64
     ) -> u32
         terminates by fuel
-        reaches none {
-        match fuel == 0u64 || current >= syms.length {
+        reaches none
+    {
+        let outcome: u32 = match fuel == 0u64 || current >= syms.length {
             true -> 0u32,
             false -> {
                 let row: SymbolRow = syms[current];
@@ -434,7 +462,8 @@ public machine enclosing_declaration_symbol(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -446,7 +475,8 @@ public machine collect_deferred_undeclared_type_refusals(
     entries: @[UndeclaredTypeRefEntry],
     out: @mutable [DeferredUndeclaredRefusal]
 ) -> CollectUndeclaredResult
-    reaches none {
+    reaches none
+{
     walk(symbols, entries, 0u64, out, 0u64)
 
     machine walk(
@@ -458,8 +488,9 @@ public machine collect_deferred_undeclared_type_refusals(
     ) -> CollectUndeclaredResult
         requires index <= items.length && written <= buffer.length
         terminates by items.length - index
-        reaches none {
-        match index >= items.length {
+        reaches none
+    {
+        let outcome: CollectUndeclaredResult = match index >= items.length {
             true -> CollectUndeclaredResult { ok: true, count: written },
             false -> {
                 let entry: UndeclaredTypeRefEntry = items[index];
@@ -481,6 +512,7 @@ public machine collect_deferred_undeclared_type_refusals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

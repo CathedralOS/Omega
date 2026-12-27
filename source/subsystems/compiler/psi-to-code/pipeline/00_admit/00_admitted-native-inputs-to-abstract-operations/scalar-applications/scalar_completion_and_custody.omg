@@ -68,8 +68,9 @@ machine check_proposals_unchanged_loop(
 ) -> bool8
     requires previous_proposals.length == selected_proposals.length
     requires proposal_index <= selected_proposals.length
-    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending {
-    transition proposal_index >= selected_proposals.length {
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match proposal_index >= selected_proposals.length {
         true -> {
             true
         },
@@ -79,7 +80,7 @@ machine check_proposals_unchanged_loop(
             let unchanged: bool8 = previous.target_identifier == selected.target_identifier && previous.terminal_psi_digest == selected.terminal_psi_digest
                 && previous.optimization_selection_digest == selected.optimization_selection_digest && previous.application_required == selected.application_required
                 && previous.selection_digest == selected.selection_digest;
-            transition unchanged {
+            match unchanged {
                 true -> {
                     check_proposals_unchanged_loop(previous_proposals, selected_proposals, proposal_index + 1u64)
                 },
@@ -88,7 +89,8 @@ machine check_proposals_unchanged_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProposalScopeCounts [copy] {
@@ -105,8 +107,9 @@ machine count_proposal_scopes_loop(
     requires proposal_index <= selected_proposals.length
     requires required_count <= proposal_index
     requires root_count <= proposal_index
-    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending {
-    transition proposal_index >= selected_proposals.length {
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
+{
+    let outcome: ProposalScopeCounts = match proposal_index >= selected_proposals.length {
         true -> {
             ProposalScopeCounts { required_count: required_count, root_count: root_count }
         },
@@ -122,7 +125,8 @@ machine count_proposal_scopes_loop(
             };
             count_proposal_scopes_loop(selected_proposals, proposal_index + 1u64, next_required, next_roots)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_product_scalar_extend(
@@ -134,7 +138,7 @@ public machine validate_product_scalar_extend(
     selected_proposals: @[ProviderProposalCustody],
     has_demand: bool8
 ) -> ScalarExtendSummary {
-    transition completed_artifact_digest != requested_artifact_digest || completed_primary_target != requested_target {
+    let outcome: ScalarExtendSummary = match completed_artifact_digest != requested_artifact_digest || completed_primary_target != requested_target {
         true -> {
             ScalarExtendSummary {
                 status_code: SCALAR_EXTEND_ARTIFACT_OR_TARGET_MISMATCH,
@@ -143,7 +147,7 @@ public machine validate_product_scalar_extend(
             }
         },
         false -> {
-            transition previous_proposals.length != selected_proposals.length || !check_proposals_unchanged_loop(previous_proposals, selected_proposals, 0u64) {
+            match previous_proposals.length != selected_proposals.length || !check_proposals_unchanged_loop(previous_proposals, selected_proposals, 0u64) {
                 true -> {
                     ScalarExtendSummary {
                         status_code: SCALAR_EXTEND_PROPOSAL_CHANGED,
@@ -152,7 +156,7 @@ public machine validate_product_scalar_extend(
                     }
                 },
                 false -> {
-                    transition !has_demand {
+                    match !has_demand {
                         true -> {
                             ScalarExtendSummary {
                                 status_code: SCALAR_EXTEND_ABSENT_DEMAND,
@@ -176,7 +180,8 @@ public machine validate_product_scalar_extend(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_authored_machines_admitted_loop(
@@ -184,14 +189,15 @@ machine check_authored_machines_admitted_loop(
     machine_index: u64
 ) -> bool8
     requires machine_index <= execution_machines.length
-    terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending {
-    transition machine_index >= execution_machines.length {
+    terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match machine_index >= execution_machines.length {
         true -> {
             true
         },
         false -> {
             let entry: ExecutionMachineRecord = execution_machines[machine_index];
-            transition entry.has_authored_declaration && !entry.admitted_by_primary_closure {
+            match entry.has_authored_declaration && !entry.admitted_by_primary_closure {
                 true -> {
                     false
                 },
@@ -200,7 +206,8 @@ machine check_authored_machines_admitted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_target_inputs_loop(
@@ -208,14 +215,15 @@ machine check_scalar_target_inputs_loop(
     input_index: u64
 ) -> bool8
     requires input_index <= target_inputs.length
-    terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending {
-    transition input_index >= target_inputs.length {
+    terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match input_index >= target_inputs.length {
         true -> {
             true
         },
         false -> {
             let entry: ScalarTargetInputRecord = target_inputs[input_index];
-            transition !entry.carrier_layout_matches || (entry.has_address_model && !entry.address_model_matches) {
+            match !entry.carrier_layout_matches || (entry.has_address_model && !entry.address_model_matches) {
                 true -> {
                     false
                 },
@@ -224,7 +232,8 @@ machine check_scalar_target_inputs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_identifier_loop(
@@ -233,13 +242,14 @@ machine contains_identifier_loop(
     identifier_index: u64
 ) -> bool8
     requires identifier_index <= identifiers.length
-    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
-    transition identifier_index >= identifiers.length {
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match identifier_index >= identifiers.length {
         true -> {
             false
         },
         false -> {
-            transition identifiers[identifier_index] == needle {
+            match identifiers[identifier_index] == needle {
                 true -> {
                     true
                 },
@@ -248,7 +258,8 @@ machine contains_identifier_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_contained_loop(
@@ -257,13 +268,14 @@ machine check_all_contained_loop(
     required_index: u64
 ) -> bool8
     requires required_index <= required_identifiers.length
-    terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending {
-    transition required_index >= required_identifiers.length {
+    terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match required_index >= required_identifiers.length {
         true -> {
             true
         },
         false -> {
-            transition contains_identifier_loop(available_identifiers, required_identifiers[required_index], 0u64) {
+            match contains_identifier_loop(available_identifiers, required_identifiers[required_index], 0u64) {
                 true -> {
                     check_all_contained_loop(required_identifiers, available_identifiers, required_index + 1u64)
                 },
@@ -272,7 +284,8 @@ machine check_all_contained_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_scalar_closure_bind(
@@ -286,32 +299,32 @@ public machine validate_native_scalar_closure_bind(
     demanded_applications: @[u64],
     completed_applications: @[u64]
 ) -> u64 {
-    transition !is_product_formed {
+    let outcome: u64 = match !is_product_formed {
         true -> {
             SCALAR_BIND_NOT_PRODUCT_FORMED
         },
         false -> {
-            transition !context_matches {
+            match !context_matches {
                 true -> {
                     SCALAR_BIND_CONTEXT_MISMATCH
                 },
                 false -> {
-                    transition !check_authored_machines_admitted_loop(execution_machines, 0u64) {
+                    match !check_authored_machines_admitted_loop(execution_machines, 0u64) {
                         true -> {
                             SCALAR_BIND_UNADMITTED_MACHINE
                         },
                         false -> {
-                            transition !check_scalar_target_inputs_loop(target_inputs, 0u64) {
+                            match !check_scalar_target_inputs_loop(target_inputs, 0u64) {
                                 true -> {
                                     SCALAR_BIND_CARRIER_OR_ADDRESS_MISMATCH
                                 },
                                 false -> {
-                                    transition !provider_installation_matches || !check_all_contained_loop(local_adapters, full_adapters, 0u64) {
+                                    match !provider_installation_matches || !check_all_contained_loop(local_adapters, full_adapters, 0u64) {
                                         true -> {
                                             SCALAR_BIND_PROVIDER_CUSTODY_MISMATCH
                                         },
                                         false -> {
-                                            transition !check_all_contained_loop(demanded_applications, completed_applications, 0u64) {
+                                            match !check_all_contained_loop(demanded_applications, completed_applications, 0u64) {
                                                 true -> {
                                                     SCALAR_BIND_UNCOMPLETED_APPLICATION
                                                 },
@@ -328,7 +341,8 @@ public machine validate_native_scalar_closure_bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SinglePassMethodCounts [copy] {
@@ -349,8 +363,9 @@ machine scan_entry_schema_methods_once(
     requires method_index <= method_requirements.length
     requires semantic_count <= method_index
     requires physical_count <= method_index
-    terminates by (method_requirements.length - method_index) -> |nat|::Nat::Descending {
-    transition method_index >= method_requirements.length {
+    terminates by (method_requirements.length - method_index) -> |nat|::Nat::Descending
+{
+    let outcome: SinglePassMethodCounts = match method_index >= method_requirements.length {
         true -> {
             SinglePassMethodCounts {
                 semantic_count: semantic_count,
@@ -383,7 +398,8 @@ machine scan_entry_schema_methods_once(
                 next_physical_index
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_program_entry_calling_plan_rules(
@@ -404,7 +420,7 @@ public machine validate_program_entry_calling_plan_rules(
         0u64,
         method_requirements.length
     );
-    transition counts.semantic_count != 1u64 {
+    let outcome: EntryPlanValidationSummary = match counts.semantic_count != 1u64 {
         true -> {
             EntryPlanValidationSummary {
                 status_code: ENTRY_PLAN_SEMANTIC_METHOD_NOT_UNIQUE,
@@ -412,7 +428,7 @@ public machine validate_program_entry_calling_plan_rules(
             }
         },
         false -> {
-            transition counts.physical_count != 1u64 {
+            match counts.physical_count != 1u64 {
                 true -> {
                     EntryPlanValidationSummary {
                         status_code: ENTRY_PLAN_PHYSICAL_METHOD_NOT_UNIQUE,
@@ -420,7 +436,7 @@ public machine validate_program_entry_calling_plan_rules(
                     }
                 },
                 false -> {
-                    transition is_direct_physical && semantic_signature_identifier != physical_signature_identifier {
+                    match is_direct_physical && semantic_signature_identifier != physical_signature_identifier {
                         true -> {
                             EntryPlanValidationSummary {
                                 status_code: ENTRY_PLAN_DIRECT_SIGNATURE_DIVERGED,
@@ -428,7 +444,7 @@ public machine validate_program_entry_calling_plan_rules(
                             }
                         },
                         false -> {
-                            transition !is_direct_physical && (semantic_requirement == physical_requirement || semantic_signature_identifier == physical_signature_identifier) {
+                            match !is_direct_physical && (semantic_requirement == physical_requirement || semantic_signature_identifier == physical_signature_identifier) {
                                 true -> {
                                     EntryPlanValidationSummary {
                                         status_code: ENTRY_PLAN_PAIRED_SIGNATURE_COLLIDED,
@@ -436,7 +452,7 @@ public machine validate_program_entry_calling_plan_rules(
                                     }
                                 },
                                 false -> {
-                                    transition has_dispatch_only_formal {
+                                    match has_dispatch_only_formal {
                                         true -> {
                                             EntryPlanValidationSummary {
                                                 status_code: ENTRY_PLAN_DISPATCH_ONLY_FORBIDDEN,
@@ -457,5 +473,6 @@ public machine validate_program_entry_calling_plan_rules(
                 }
             }
         }
-    }
+    };
+    outcome
 }

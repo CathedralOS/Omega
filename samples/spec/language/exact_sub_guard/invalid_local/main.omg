@@ -19,10 +19,10 @@ machine check_subtraction(
     main: @mutable Main
 ) {
     main.hits = 0i32 as + |numeric_policy|::Wrapping;
-    transition walk(4) == 2 {
+    match walk(4) == 2 {
         true -> pass(main),
         _ -> fail(main)
-    }
+    };
 
     machine pass(
         main: @mutable Main

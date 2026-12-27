@@ -41,7 +41,8 @@ public data CodeTokenScanResult [copy] {
 machine is_whitespace(
     byte_value: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
 
@@ -49,15 +50,17 @@ machine word_equals(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left, right)
 }
 
 machine classify_word(
     word: @[u8]
 ) -> u16
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u16 = match {
         word_equals(word, "machine") -> TOK_MACHINE,
         word_equals(word, "requires") -> TOK_REQUIRES,
         word_equals(word, "ensures") -> TOK_ENSURES,
@@ -69,14 +72,16 @@ machine classify_word(
         word_equals(word, "terminates") -> TOK_TERMINATES,
         word_equals(word, "clobbers") -> TOK_CLOBBERS,
         _ -> TOK_IDENT
-    }
+    };
+    outcome
 }
 
 machine classify_punct(
     byte_value: u8
 ) -> u16
-    reaches none {
-    match byte_value {
+    reaches none
+{
+    transition byte_value {
         123u8 -> TOK_LBRACE,
         125u8 -> TOK_RBRACE,
         40u8 -> TOK_LPAREN,
@@ -98,7 +103,8 @@ machine skip_line_comment(
     requires cursor <= source.length
     ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - cursor {
+    terminates by source.length - cursor
+{
     transition cursor == source.length || source[cursor] == 10 {
         true -> cursor,
         false -> skip_line_comment(source, cursor + 1)
@@ -113,7 +119,8 @@ machine skip_block_comment(
     requires cursor <= source.length
     ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - cursor {
+    terminates by source.length - cursor
+{
     transition {
         depth == 0 -> cursor,
         cursor == source.length || cursor + 1 == source.length -> source.length,
@@ -130,7 +137,8 @@ machine scan_string_end(
     requires cursor <= source.length
     ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - cursor {
+    terminates by source.length - cursor
+{
     transition {
         cursor == source.length -> cursor,
         source[cursor] == 34 -> cursor + 1,
@@ -142,14 +150,16 @@ machine scan_string_end(
 machine is_digit(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     byte >= 48 && byte <= 57
 }
 
 machine is_identifier_start(
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95
 }
 
@@ -163,8 +173,10 @@ machine word_end(
     requires cursor <= source.length
     ensures result >= cursor && result <= source.length
     reaches none
-    terminates by source.length - cursor {
-    transition cursor < source.length && (is_identifier_start(source[cursor]) || is_digit(source[cursor])) {
+    terminates by source.length - cursor
+{
+    let selected_branch: bool8 = cursor < source.length && (is_identifier_start(source[cursor]) || is_digit(source[cursor]));
+    transition selected_branch {
         true -> word_end(source, cursor + 1),
         false -> cursor
     }
@@ -176,20 +188,23 @@ machine token_end(
 ) -> u64
     requires start < source.length
     ensures result > start && result <= source.length
-    reaches none {
+    reaches none
+{
     let first: u8 = source[start];
-    transition {
+    let outcome: u64 = match {
         is_identifier_start(first) || is_digit(first) -> word_end(source, start + 1),
         first == 34 -> scan_string_end(source, start + 1),
         _ -> start + 1
-    }
+    };
+    outcome
 }
 
 public machine scan_code_tokens_slice(
     source: @[u8],
     out_tokens: @mutable [CodeToken]
 ) -> CodeTokenScanResult
-    reaches none {
+    reaches none
+{
     scan_loop(source, out_tokens, 0, 0)
 
     machine scan_loop(
@@ -200,8 +215,9 @@ public machine scan_code_tokens_slice(
     ) -> CodeTokenScanResult
         requires cursor <= source.length && count <= output.length
         reaches none
-        terminates by source.length - cursor {
-        transition {
+        terminates by source.length - cursor
+    {
+        let outcome: CodeTokenScanResult = match {
             cursor == source.length -> CodeTokenScanResult { token_count: count, overflowed: false },
             is_whitespace(source[cursor]) -> scan_loop(source, output, cursor + 1, count),
             source[cursor] == 47 && cursor + 1 < source.length && source[cursor + 1] == 47 ->
@@ -220,6 +236,7 @@ public machine scan_code_tokens_slice(
                 output[count] = CodeToken { kind: kind, start: cursor, len: end - cursor };
                 scan_loop(source, output, end, count + 1)
             }
-        }
+        };
+        outcome
     }
 }

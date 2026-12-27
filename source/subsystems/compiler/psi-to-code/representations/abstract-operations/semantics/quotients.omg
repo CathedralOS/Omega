@@ -109,13 +109,14 @@ public machine licensed_copy(
         match_idx: u64
     ) -> bool8
         requires index <= adaptations.length && (!has_match || match_idx < adaptations.length)
-        terminates by adaptations.length - index {
-        transition index < adaptations.length {
+        terminates by adaptations.length - index
+    {
+        let outcome: bool8 = match index < adaptations.length {
             true -> {
                 let row: QuotientAdaptationRow = adaptations[index];
-                transition row.machine_id == machine_id && row.copy_op == operation {
+                match row.machine_id == machine_id && row.copy_op == operation {
                     true -> {
-                        transition has_match {
+                        match has_match {
                             true -> false,
                             _ ->
                                 find_unique_adaptation(
@@ -154,12 +155,13 @@ public machine licensed_copy(
                 }
             },
             _ -> {
-                transition !has_match {
+                match !has_match {
                     true -> false,
                     _ -> check_row(adaptations[match_idx], representations, q_operations, machine_id, source, source_type, result, ops, arg_pool)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_row(
@@ -174,7 +176,7 @@ public machine licensed_copy(
         arg_pool: @[CallArgRow]
     ) -> bool8 {
         let rep_idx: u64 = row.representation as u64;
-        transition {
+        let outcome: bool8 = match {
             row.source != source || row.source_type != source_type || row.result != result.place || row.result_type != result.structural_type -> false,
             rep_idx >= representations.length -> false,
             _ -> {
@@ -183,20 +185,21 @@ public machine licensed_copy(
                 let types_ok: bool8 = (is_input && source_type == rep.quotient && result.structural_type == rep.carrier) || (!is_input && row.license_kind == LICENSE_RESULT
                     && source_type == rep.carrier && result.structural_type == rep.quotient);
                 let qop_idx: u64 = row.license_operation as u64;
-                transition {
+                match {
                     row.license_kind == LICENSE_MINT -> source_type == rep.carrier && result.structural_type == rep.quotient,
                     !types_ok -> false,
                     qop_idx >= q_operations.length -> false,
                     _ -> {
                         let qop: QuotientOperationRow = q_operations[qop_idx];
-                        transition qop.public_machine != machine_id {
+                        match qop.public_machine != machine_id {
                             true -> false,
                             _ -> find_unique_call(qop, is_input, row.license_position as u64, source, result.place, ops, arg_pool, 0u64, false, 0u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_unique_call(
@@ -212,8 +215,9 @@ public machine licensed_copy(
         call_idx: u64
     ) -> bool8
         requires index <= ops.length && (!has_call || call_idx < ops.length)
-        terminates by ops.length - index {
-        transition {
+        terminates by ops.length - index
+    {
+        let outcome: bool8 = match {
             index < ops.length && ops[index].psi_operation == qop.call_op && has_call -> false,
             index < ops.length && ops[index].psi_operation == qop.call_op ->
                 find_unique_call(qop, is_input, position, source, result_place, ops, arg_pool, index + 1u64, true, index),
@@ -221,13 +225,13 @@ public machine licensed_copy(
             !has_call -> false,
             _ -> {
                 let call: CallOpRow = ops[call_idx];
-                transition {
+                match {
                     !call.is_call_structural || !call.has_callee_machine || call.callee_machine != qop.representative_machine -> false,
                     !is_input -> call.has_structural_result && call.structural_result_place == source,
                     _ -> {
                         let a_start: u64 = call.args_start;
                         let a_len: u64 = call.args_len;
-                        transition position < a_len && a_start <= arg_pool.length && a_len <= arg_pool.length - a_start {
+                        match position < a_len && a_start <= arg_pool.length && a_len <= arg_pool.length - a_start {
                             true -> {
                                 let arg: CallArgRow = arg_pool[a_start + position];
                                 arg.place == result_place && arg.path_len == 0u64
@@ -237,6 +241,7 @@ public machine licensed_copy(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

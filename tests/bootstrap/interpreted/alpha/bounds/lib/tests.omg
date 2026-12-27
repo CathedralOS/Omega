@@ -38,13 +38,19 @@ machine bytes_eq_loop(
     terminates by left.length - index {
     transition index == left.length {
         true -> true,
-        false -> {
-            match left[index] == right[index] {
+        false -> bytes_eq_loop_advance(left, right, index)
+    }
+
+    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index
+        requires index != left.length {
+            transition left[index] == right[index] {
                 true -> bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
         }
-    }
 }
 
 machine bytes_eq(
@@ -64,7 +70,7 @@ machine run_case_against_vm(
 ) -> bool8
     terminates?
     reaches none {
-    transition |bounds_cases|::build_base_case(index, @mutable workspace.case_buf) {
+    let selected_outcome: bool8 = match |bounds_cases|::build_base_case(index, @mutable workspace.case_buf) {
         false -> false,
         true -> {
             let hlen: u64 = match workspace.case_buf.meta.header_len <= |bounds_cases|::CASE_CAP {
@@ -105,7 +111,8 @@ machine run_case_against_vm(
                 |alpha_vm|::VmOutcome::MemoryExhausted { .. } -> false
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine test_bounds_cases_on_reference_vm()
@@ -141,11 +148,17 @@ public machine test_bounds_cases_on_reference_vm()
         crashes? Trap {
         transition index == |bounds_cases|::BASE_CASE_COUNT {
             true -> {},
-            false -> {
+            false -> check_all_base_build_advance(workspace, index)
+        }
+
+        machine check_all_base_build_advance(workspace: @mutable TestWorkspace, index: u64)
+        requires index <= |bounds_cases|::BASE_CASE_COUNT
+        terminates by |bounds_cases|::BASE_CASE_COUNT - index
+        reaches none
+        crashes? Trap {
                 require_true(|bounds_cases|::build_base_case(index, @mutable workspace.case_buf));
                 check_all_base_build(workspace, index + 1u64)
             }
-        }
     }
 
     machine check_stack_build(
@@ -158,10 +171,16 @@ public machine test_bounds_cases_on_reference_vm()
         crashes? Trap {
         transition index == |bounds_cases|::STACK_CASE_COUNT {
             true -> {},
-            false -> {
+            false -> check_stack_build_advance(workspace, index)
+        }
+
+        machine check_stack_build_advance(workspace: @mutable TestWorkspace, index: u64)
+        requires index <= |bounds_cases|::STACK_CASE_COUNT
+        terminates by |bounds_cases|::STACK_CASE_COUNT - index
+        reaches none
+        crashes? Trap {
                 require_true(|bounds_cases|::build_stack_case(index, @mutable workspace.case_buf));
                 check_stack_build(workspace, index + 1u64)
             }
-        }
     }
 }

@@ -60,16 +60,18 @@ machine find_block_slot(
 ) -> u64
     requires block_count <=
     blocks.length && slot <= block_count
-    terminates by block_count - slot {
-    transition slot == block_count {
+    terminates by block_count - slot
+{
+    let outcome: u64 = match slot == block_count {
         true -> block_count,
         false -> {
-            transition blocks[slot] == target {
+            match blocks[slot] == target {
                 true -> slot,
                 false -> find_block_slot(blocks, block_count, target, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_unique_blocks(
@@ -79,18 +81,20 @@ machine check_unique_blocks(
 ) -> bool8
     requires block_count <=
     blocks.length && slot <= block_count
-    terminates by block_count - slot {
-    transition slot == block_count {
+    terminates by block_count - slot
+{
+    let outcome: bool8 = match slot == block_count {
         true -> true,
         false -> {
             let block_id: u32 = blocks[slot];
             let dup: u64 = find_block_slot(blocks, block_count, block_id, slot + 1u64);
-            transition block_id == 0u32 || dup < block_count {
+            match block_id == 0u32 || dup < block_count {
                 true -> false,
                 false -> check_unique_blocks(blocks, block_count, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_in_degrees(
@@ -99,14 +103,15 @@ machine zero_in_degrees(
     slot: u64
 )
     requires block_count <= in_deg.length && slot <= block_count
-    terminates by block_count - slot {
-    transition slot == block_count {
+    terminates by block_count - slot
+{
+    match slot == block_count {
         true -> {},
         false -> {
             in_deg[slot] = 0u64;
             zero_in_degrees(in_deg, block_count, slot + 1u64)
         }
-    }
+    };
 }
 
 machine verify_edges_loop(
@@ -120,14 +125,15 @@ machine verify_edges_loop(
 ) -> EdgeCheckState
     requires block_count <=
     blocks.length && block_count <= in_deg.length && edge_count <= edges.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition state.status != SYNC_OK || edge_index == edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: EdgeCheckState = match state.status != SYNC_OK || edge_index == edge_count {
         true -> state,
         false -> {
             let edge: SyncRetryEdge = edges[edge_index];
             let src_slot: u64 = find_block_slot(blocks, block_count, edge.source_block, 0u64);
             let dst_slot: u64 = find_block_slot(blocks, block_count, edge.target_block, 0u64);
-            transition src_slot >= block_count || dst_slot >= block_count {
+            match src_slot >= block_count || dst_slot >= block_count {
                 true -> EdgeCheckState { status: SYNC_REFUSAL_EDGE_OUTSIDE_CYCLE, .. },
                 false -> {
                     let next_state: EdgeCheckState = match {
@@ -167,7 +173,8 @@ machine verify_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_zero_in_degree_queue(
@@ -179,8 +186,9 @@ machine seed_zero_in_degree_queue(
 ) -> u64
     requires block_count <= in_deg.length && block_count <= queue.length && slot <= block_count && tail <= block_count
     ensures result <= block_count
-    terminates by block_count - slot {
-    transition slot == block_count {
+    terminates by block_count - slot
+{
+    let outcome: u64 = match slot == block_count {
         true -> tail,
         false -> {
             let next_tail: u64 = match in_deg[slot] == 0u64 && tail < block_count {
@@ -192,7 +200,8 @@ machine seed_zero_in_degree_queue(
             };
             seed_zero_in_degree_queue(in_deg, queue, block_count, slot + 1u64, next_tail)
         }
-    }
+    };
+    outcome
 }
 
 machine relax_outgoing_edges(
@@ -214,8 +223,9 @@ machine relax_outgoing_edges(
         && edge_index <= edge_count
         && tail <= block_count
     ensures result <= block_count
-    terminates by edge_count - edge_index {
-    transition edge_index == edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: u64 = match edge_index == edge_count {
         true -> tail,
         false -> {
             let edge: SyncRetryEdge = edges[edge_index];
@@ -241,7 +251,8 @@ machine relax_outgoing_edges(
             };
             relax_outgoing_edges(blocks, block_count, edges, edge_count, in_deg, queue, source_block_id, edge_index + 1u64, next_tail)
         }
-    }
+    };
+    outcome
 }
 
 machine drain_acyclic_queue(
@@ -258,24 +269,26 @@ machine drain_acyclic_queue(
     requires block_count <=
     blocks.length && block_count <= in_deg.length && block_count <= queue.length && edge_count <= edges.length && head <= tail && tail <= block_count
     ensures result <= block_count
-    terminates by fuel {
-    transition {
+    terminates by fuel
+{
+    let outcome: u64 = match {
         head == tail || fuel == 0u64 -> head,
         _ -> {
             let current_slot: u64 = queue[head];
-            transition current_slot >= block_count {
+            match current_slot >= block_count {
                 true -> head,
                 false -> {
                     let next_tail: u64 = relax_outgoing_edges(blocks, block_count, edges, edge_count, in_deg, queue, blocks[current_slot], 0u64, tail);
                     let next_head: u64 = head + 1u64;
-                    transition next_head <= next_tail {
+                    match next_head <= next_tail {
                         true -> drain_acyclic_queue(blocks, block_count, edges, edge_count, in_deg, queue, next_head, next_tail, fuel - 1u64),
                         false -> head
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_sync_retry_cycle(
@@ -285,7 +298,7 @@ public machine verify_sync_retry_cycle(
     scratch_in_deg: @mutable [u64],
     scratch_queue: @mutable [u64]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !cycle.is_authentic_core_sync_machine -> SYNC_REFUSAL_NOT_CORE_PRIMITIVE,
         !cycle.is_terminating -> SYNC_REFUSAL_NOT_TERMINATING,
         !cycle.has_acquisition_progress_profile -> SYNC_REFUSAL_MISSING_PROGRESS_PROFILE,
@@ -295,7 +308,7 @@ public machine verify_sync_retry_cycle(
         _ -> {
             zero_in_degrees(scratch_in_deg, cycle.block_count, 0u64);
             let checked: EdgeCheckState = verify_edges_loop(blocks, cycle.block_count, edges, cycle.edge_count, scratch_in_deg, 0u64, EdgeCheckState { .. });
-            transition {
+            match {
                 checked.status != SYNC_OK -> checked.status,
                 checked.witness_count == 0u64 -> SYNC_REFUSAL_NO_WITNESS_EDGE,
                 _ -> {
@@ -318,5 +331,6 @@ public machine verify_sync_retry_cycle(
                 }
             }
         }
-    }
+    };
+    outcome
 }

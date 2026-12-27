@@ -21,8 +21,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -32,7 +33,8 @@ machine check(
 
 public machine test_ensures_selectors_are_local_to_one_machine()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -63,7 +65,8 @@ public machine test_ensures_selectors_are_local_to_one_machine()
 
 public machine test_postfix_proof_predicates_keep_their_receiver()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -104,7 +107,8 @@ public machine test_postfix_proof_predicates_keep_their_receiver()
 
 public machine test_named_contract_diagnostics_and_rewind()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -141,7 +145,8 @@ public machine test_named_contract_diagnostics_and_rewind()
         end: u64,
         message: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -160,7 +165,8 @@ public machine test_named_contract_diagnostics_and_rewind()
 
 public machine test_contract_lists_keep_order_and_source()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -192,7 +198,8 @@ public machine test_contract_lists_keep_order_and_source()
 
 public machine test_clause_words_as_operands_and_conditional_routes()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -214,7 +221,8 @@ public machine test_clause_words_as_operands_and_conditional_routes()
 
 public machine test_fact_commas_and_machine_terminators()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -240,7 +248,8 @@ public machine test_fact_commas_and_machine_terminators()
 // rows keep the source span of the authored fact.
 public machine test_conjuncts_share_their_subject_and_authored_extent()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -288,7 +297,8 @@ public machine test_conjuncts_share_their_subject_and_authored_extent()
 
 public machine test_alternatives_preserve_domain_order_and_logical_facts()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -328,7 +338,8 @@ public machine test_alternatives_preserve_domain_order_and_logical_facts()
 
 public machine test_range_fact_compares_a_single_call_against_both_bounds()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -380,7 +391,8 @@ public machine test_range_fact_compares_a_single_call_against_both_bounds()
 
 public machine test_bad_range_and_domain_arguments_rewind_the_clause()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -405,7 +417,8 @@ public machine test_bad_range_and_domain_arguments_rewind_the_clause()
 
 public machine test_default_domains_share_facts_without_claiming_machine_clauses()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -452,7 +465,8 @@ public machine test_default_domains_share_facts_without_claiming_machine_clauses
 
 public machine test_default_domain_logical_subject_is_local_and_failures_rewind()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -476,7 +490,8 @@ public machine test_default_domain_logical_subject_is_local_and_failures_rewind(
 
 public machine test_contract_pages_keep_the_last_fact_and_its_location()
     satisfies ContractFactTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

@@ -61,6 +61,7 @@ use source-syntax/tests/contracts/ranking_test.omg;
 use source-syntax/tests/declarations/constructors_test.omg;
 use source-syntax/tests/expressions/calls_test.omg;
 use source-syntax/tests/control_flow/match_test.omg;
+use source-syntax/tests/control_flow/dispatch_test.omg;
 use source-syntax/tests/control_flow/transition_test.omg;
 use driver/source_batch/tests/resolution/resolve_pipeline_test.omg;
 use driver/source_batch/tests/resolution/symbol_resolution_pipeline_test.omg;
@@ -270,6 +271,7 @@ machine build(
     _ = builder.tests.group::<|assembly_test|::AssemblyTests::run>();
     _ = builder.tests.group::<|contract_facts_test|::ContractFactTests::run>();
     _ = builder.tests.group::<|ranking_test|::RankingTests::run>();
+    _ = builder.tests.group::<|dispatch_test|::DispatchPolicyTests::run>();
     _ = builder.tests.group::<|transition_test|::TransitionTests::run>();
     _ = builder.tests.group::<|constructors_test|::ConstructorTests::run>();
     _ = builder.tests.group::<|calls_test|::CallTests::run>();

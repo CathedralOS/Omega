@@ -32,7 +32,8 @@ public data VerificationFixture {
 public data VerifierTestFn = machine(bundle: @mutable VerificationFixture) crashes? Trap;
 
 public machine with_verifier_test_bundle<const Test: VerifierTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bundle: VerificationFixture;
     Test(@mutable bundle);
 }
@@ -48,8 +49,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -68,7 +70,8 @@ public machine test_valid_ownership_and_sync_rows(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_bundle(bundle);
     require_true(|affine_cases|::permissions(@bundle.affine) == 0u8);
     require_true(|affine_cases|::moves(@bundle.affine) == 0u8);
@@ -86,7 +89,8 @@ public machine test_negative_affine_ownership_and_cleanup_twins(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Fence violation (callback/suspension fence not admitted).
     init_valid_bundle(bundle);
     bundle.affine.permissions.fence_published_may_suspend = true;
@@ -175,7 +179,8 @@ public machine test_negative_sync_suspension_borrows_and_escape_twins(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown callback under live linear token fails closed with REFUSAL_SYNC_KERNEL_FAILED.
     init_valid_bundle(bundle);
     bundle.sync_and_borrows.live_token_count = 1u64;
@@ -222,7 +227,8 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_bundle(bundle);
     require_true(|verifier|::verifier_refusal_code(|refusals|::SemanticVerifyRefusal::SharedMutationConflict { mutation_kind: 1u8, carrier_status: 0u8 }) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
 
@@ -241,8 +247,9 @@ machine init_suspension_births_and_surviving(
     requires count <= births.length
     requires count <= surviving.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             births[index] = |suspension_loans|::BirthNode {
@@ -256,11 +263,12 @@ machine init_suspension_births_and_surviving(
             surviving[index] = |suspension_loans|::SurvivingEntry { pos: 1u64, loc: 50u64 + index, birth_idx: index };
             init_suspension_births_and_surviving(births, surviving, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine test_stage6_7_suspension_slices()
-    crashes? Trap {
+    crashes? Trap
+{
     // 18 suspension births with one surviving entry per birth.
     // and 10 frontier ops (> 4 legacy cap) with call at pos 6.
     let arg_path: [|suspension_loans|::ArgPathSeg; 0] = [];
@@ -366,7 +374,8 @@ machine test_stage6_7_suspension_slices()
 machine test_stage8_10_borrows_shared_mut_slices(
     bundle: @mutable VerificationFixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_bundle(bundle);
     // 6 native homes (> 4 legacy cap), 6 shared-mutation types in a 5-deep record chain,
     // and 6 inline-carrier types/fields (> 4 legacy cap).
@@ -718,7 +727,8 @@ public machine test_unbounded_sync_and_borrows_verifier_slices_and_fail_closed_b
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_stage6_7_suspension_slices();
     test_stage8_10_borrows_shared_mut_slices(bundle);
 }
@@ -734,8 +744,9 @@ machine init_perm_type_chain(
     requires count <= types.length
     requires count - 1u64 <= children.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index == 0u64 {
@@ -779,7 +790,7 @@ machine init_perm_type_chain(
             };
             init_perm_type_chain(types, children, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_shape_type_chain(
@@ -793,8 +804,9 @@ machine init_shape_type_chain(
     requires count <= types.length
     requires count - 1u64 <= fields.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             match index + 1u64 < count {
@@ -828,7 +840,7 @@ machine init_shape_type_chain(
             };
             init_shape_type_chain(types, fields, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_domain_chain(
@@ -842,8 +854,9 @@ machine init_domain_chain(
     requires count <= domains.length
     requires count - 1u64 <= edges.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             domains[index] = |shape_transfers|::DomainInfo {
@@ -859,7 +872,7 @@ machine init_domain_chain(
             };
             init_domain_chain(domains, edges, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_partial_missing_fields(
@@ -872,15 +885,16 @@ machine init_partial_missing_fields(
     requires count <= segs.length
     requires count <= slices.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             segs[index] = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: index + 1u64 };
             slices[index] = |partial_core|::PathSlice { start: index, len: 1u64 };
             init_partial_missing_fields(segs, slices, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_schedule_actions(
@@ -893,8 +907,9 @@ machine init_schedule_actions(
     requires count <= actions.length
     requires count <= expected.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let row: |affine_schedule|::CleanupActionRow = |affine_schedule|::CleanupActionRow {
@@ -908,13 +923,14 @@ machine init_schedule_actions(
             expected[index] = row;
             init_schedule_actions(actions, expected, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine test_affine_stage1_2_fences_perms_slices(
     bundle: @VerificationFixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 70 TypePermDesc types (> 64 MAX_TYPES cap and > 4 legacy struct cap).
     mutable perm_types: [|affine_permissions|::TypePermDesc; 70];
     mutable perm_children: [u64; 69];
@@ -943,7 +959,8 @@ machine test_affine_stage1_2_fences_perms_slices(
 machine test_affine_stage3_5_moves_access_slices(
     bundle: @VerificationFixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // 6x6 dominator matrix (36 > 16 legacy cap) with 6 disjoint moves (> 4 legacy cap).
     mutable dom: [bool8; 36];
     dom[0u64] = true;
@@ -1050,7 +1067,8 @@ machine test_affine_stage3_5_moves_access_slices(
 }
 
 machine test_affine_stage6_7_partial_shapes_slices()
-    crashes? Trap {
+    crashes? Trap
+{
     // 10 partial missing paths (> 4 legacy cap), 36 owned shape types (> 32/16 cap),
     // and 20 domains (> 16/4 cap) in a prerequisite chain.
     mutable partial_segs: [|partial_core|::PathSeg; 11];
@@ -1165,7 +1183,8 @@ machine test_affine_stage6_7_partial_shapes_slices()
 machine test_affine_stage8_10_claims_and_schedule_slices(
     bundle: @VerificationFixture
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Six paths share a five-field prefix. The last field determines their order.
     let one: |partial_core|::PathSeg = |partial_core|::PathSeg { kind: |partial_core|::SEG_FIELD, id: 1u64 };
     let pool: [|partial_core|::PathSeg; 36] = [
@@ -1293,7 +1312,8 @@ public machine test_unbounded_affine_verifier_slices_and_fail_closed_bounds(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_bundle(bundle);
     test_affine_stage1_2_fences_perms_slices(@$bundle);
     test_affine_stage3_5_moves_access_slices(@$bundle);
@@ -1305,7 +1325,8 @@ machine require_catalog_status(
     outcome: |refusals|::PillarVerifyOutcome,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match outcome {
         |refusals|::PillarVerifyOutcome::Refused { reason } ->
             match reason {
@@ -1317,14 +1338,15 @@ machine require_catalog_status(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine require_kernel_status(
     outcome: |refusals|::PillarVerifyOutcome,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match outcome {
         |refusals|::PillarVerifyOutcome::Admitted -> require_true(expected == |sync_verdict|::FAIL_NONE),
         |refusals|::PillarVerifyOutcome::Refused { reason } ->
@@ -1335,14 +1357,15 @@ machine require_kernel_status(
                     crash Trap;
                 }
             }
-    }
+    };
 }
 
 public machine test_mixed_token_wait_and_interrupt_cycles(
     bundle: @mutable VerificationFixture
 )
     satisfies OwnershipAndSyncVerifierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_bundle(bundle);
     let lock: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 1, start: 0, length: 0 };
     let reply: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 2, start: 0, length: 0 };

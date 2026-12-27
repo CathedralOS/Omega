@@ -19,7 +19,7 @@ machine u128_add_u64_pair(
     right: u64
 ) -> Unsigned128 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> Unsigned128 { hi: 1u64, lo: left +% right },
         _ -> Unsigned128 { hi: 0u64, lo: left + right }
     }
@@ -29,7 +29,7 @@ machine u128_gte(
     left: Unsigned128,
     right: Unsigned128
 ) -> bool8 {
-    match left.hi != right.hi {
+    transition left.hi != right.hi {
         true -> left.hi > right.hi,
         _ -> left.lo >= right.lo
     }
@@ -39,7 +39,7 @@ machine u128_sub_unchecked_gte(
     larger: Unsigned128,
     smaller: Unsigned128
 ) -> Unsigned128 {
-    match larger.lo >= smaller.lo {
+    transition larger.lo >= smaller.lo {
         true -> Unsigned128 { hi: larger.hi -% smaller.hi, lo: larger.lo - smaller.lo },
         _ -> Unsigned128 {
                 hi: (larger.hi -% smaller.hi) -% 1u64,
@@ -56,7 +56,7 @@ public machine compute_extra_savings(
 ) -> SignedDelta128 {
     let pos_sum: Unsigned128 = u128_add_u64_pair(single_left, single_right);
     let neg_sum: Unsigned128 = u128_add_u64_pair(baseline, together);
-    match u128_gte(pos_sum, neg_sum) {
+    let outcome: SignedDelta128 = match u128_gte(pos_sum, neg_sum) {
         true -> {
             let diff: Unsigned128 = u128_sub_unchecked_gte(pos_sum, neg_sum);
             SignedDelta128 {
@@ -69,7 +69,8 @@ public machine compute_extra_savings(
             let diff: Unsigned128 = u128_sub_unchecked_gte(neg_sum, pos_sum);
             SignedDelta128 { negative: true, magnitude_hi: diff.hi, magnitude_lo: diff.lo }
         }
-    }
+    };
+    outcome
 }
 
 public machine signed_delta_eq(
@@ -78,7 +79,7 @@ public machine signed_delta_eq(
 ) -> bool8 {
     let left_zero: bool8 = left.magnitude_hi == 0u64 && left.magnitude_lo == 0u64;
     let right_zero: bool8 = right.magnitude_hi == 0u64 && right.magnitude_lo == 0u64;
-    match left_zero && right_zero {
+    transition left_zero && right_zero {
         true -> true,
         _ -> left.negative == right.negative && left.magnitude_hi == right.magnitude_hi && left.magnitude_lo == right.magnitude_lo
     }
@@ -88,7 +89,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         _ -> right
     }
@@ -136,7 +137,7 @@ machine pick_better_dense_candidate(
                     }
             }
     };
-    match better {
+    transition better {
         true -> candidate,
         _ -> current
     }
@@ -149,15 +150,16 @@ machine eval_dense_singles_slice_loop(
     rule_index: u64
 )
     requires rule_count <= single_costs.length && rule_index <= rule_count
-    terminates by rule_count - rule_index {
-    transition rule_index < rule_count {
+    terminates by rule_count - rule_index
+{
+    match rule_index < rule_count {
         true -> {
             let cost_value: u64 = single_costs[rule_index];
             $best = pick_better_dense_candidate($best, DenseBestCandidate { cost: cost_value, rule_count: 1u64, left_rule: rule_index, right_rule: rule_index });
             eval_dense_singles_slice_loop(rule_count, single_costs, best, rule_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine eval_dense_pairs_inner_slice(
@@ -171,8 +173,9 @@ machine eval_dense_pairs_inner_slice(
     left_index: u64
 ) -> bool8
     requires right_index < single_costs.length && left_index <= right_index
-    terminates by right_index - left_index {
-    transition left_index < right_index {
+    terminates by right_index - left_index
+{
+    let outcome: bool8 = match left_index < right_index {
         true -> {
             let pair_index: u64 = $comparison_len;
             match pair_index < pair_costs.length && pair_index < out_comparisons.length {
@@ -206,7 +209,8 @@ machine eval_dense_pairs_inner_slice(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine eval_dense_pairs_outer_slice(
@@ -220,8 +224,9 @@ machine eval_dense_pairs_outer_slice(
     right_index: u64
 ) -> bool8
     requires rule_count <= single_costs.length && right_index <= rule_count
-    terminates by rule_count - right_index {
-    transition right_index < rule_count {
+    terminates by rule_count - right_index
+{
+    let outcome: bool8 = match right_index < rule_count {
         true -> {
             let inner_ok: bool8 = eval_dense_pairs_inner_slice(
                 right_index,
@@ -240,7 +245,8 @@ machine eval_dense_pairs_outer_slice(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `pressure_order::interactions::screen` for arbitrary `rule_count >= 2`
@@ -261,7 +267,7 @@ public machine screen_rule_interactions_slices(
         winner_cost: 0u64,
         comparison_count: 0u64
     };
-    match rule_count < 2u64 || rule_count > 4294967295u64 || rule_count > single_costs.length {
+    let outcome: DenseDiscoveryResult = match rule_count < 2u64 || rule_count > 4294967295u64 || rule_count > single_costs.length {
         true -> invalid,
         _ -> {
             let pair_count: u64 = (rule_count * (rule_count - 1u64)) / 2u64;
@@ -302,5 +308,6 @@ public machine screen_rule_interactions_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

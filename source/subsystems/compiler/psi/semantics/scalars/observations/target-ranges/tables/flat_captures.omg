@@ -33,7 +33,7 @@ public machine compare_capture_positions(
     left: CapturePosition,
     right: CapturePosition
 ) -> i8 {
-    match left.block_id < right.block_id {
+    let outcome: i8 = match left.block_id < right.block_id {
         true -> -1i8,
         false ->
             match left.block_id > right.block_id {
@@ -48,7 +48,8 @@ public machine compare_capture_positions(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_sorted(
@@ -59,15 +60,17 @@ machine is_strictly_sorted(
     requires byte_length <= rows.length
     requires byte_length >= 2u64
     requires index <= byte_length - 1u64
-    terminates by byte_length - index {
-    match index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length - 1u64 {
         true ->
             match compare_capture_positions(rows[index].position, rows[index + 1u64].position) < 0i8 {
                 true -> is_strictly_sorted(rows, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_rows(
@@ -77,9 +80,10 @@ machine sift_down_rows(
 )
     reaches none
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_count - rem_after_left;
@@ -107,7 +111,7 @@ machine sift_down_rows(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_rows_heap(
@@ -117,15 +121,16 @@ machine build_rows_heap(
 )
     reaches none
     requires heap_count <= rows.length && cursor <= heap_count
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    match cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
             sift_down_rows(rows, heap_count, next_root);
             build_rows_heap(rows, heap_count, next_root)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_rows_heap(
@@ -134,8 +139,9 @@ machine drain_rows_heap(
 )
     reaches none
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         true -> {
             let last_index: u64 = remaining - 1u64;
             let max_row: FlatCaptureRow = rows[0u64];
@@ -145,7 +151,7 @@ machine drain_rows_heap(
             drain_rows_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors O(N) sorted fast path + O(N log N) sort fallback in `TerminalScalarCaptures::new_indexed`
@@ -154,8 +160,9 @@ public machine canonicalize_capture_table(
     rows: @mutable [FlatCaptureRow],
     byte_length: u64
 ) -> CanonicalCaptureResult
-    requires byte_length <= rows.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= rows.length
+{
+    let outcome: CanonicalCaptureResult = match byte_length <= 1u64 {
         true -> CanonicalCaptureResult { fast_path: true },
         false ->
             match is_strictly_sorted(rows, byte_length, 0u64) {
@@ -166,7 +173,8 @@ public machine canonicalize_capture_table(
                     CanonicalCaptureResult { fast_path: false }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalScalarCaptures::writes_at`, `arrivals_at`, and `subjects::copied_from` binary search.
@@ -175,7 +183,8 @@ public machine lookup_capture_at(
     byte_length: u64,
     target: CapturePosition
 ) -> CaptureLookupResult
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     search(rows, target, 0u64, byte_length)
 
     machine search(
@@ -186,8 +195,9 @@ public machine lookup_capture_at(
     ) -> CaptureLookupResult
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: CaptureLookupResult = match span == 0u64 {
             true -> CaptureLookupResult { found: false, index: lo, status: 0u8, payload_id: 0u64 },
             false -> {
                 let span_m1: u64 = span - 1u64;
@@ -213,6 +223,7 @@ public machine lookup_capture_at(
                     false -> CaptureLookupResult { found: false, index: lo, status: 0u8, payload_id: 0u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }

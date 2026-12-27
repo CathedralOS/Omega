@@ -24,14 +24,15 @@ public machine establish(
 ) -> u64 {
     let param: u64 = input.structural_param_count;
     let index: u64 = (value as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
         |ir|::insts_at(program, index).op != |ir|::OP_LOAD_LOCAL && |ir|::insts_at(program, index).op != |ir|::OP_PARAM -> 0,
         (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
             0,
         !matches_parameter(input, source.id, source.access, param) -> 0,
         _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
-    }
+    };
+    outcome
 
     machine matches_parameter(
         input: @|codec|::CanonicalPublishInput,
@@ -40,7 +41,8 @@ public machine establish(
         remaining: u64
     ) -> bool8
         requires remaining <= input.structural_params.length
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 -> false,
             input.structural_params[remaining - 1].place_id == place_id && input.structural_params[remaining - 1].access == access -> true,
@@ -57,13 +59,14 @@ public machine temporary(
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
     let first: u64 = place.first_seg as u64;
-    transition {
+    let outcome: bool8 = match {
         place.resident_source != 0 -> false,
         (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
         !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
-    }
+    };
+    outcome
 }
 
 // A returned loan moves between a value and its current binding until a
@@ -77,10 +80,11 @@ public machine consumer_slot(
     remaining: u64
 ) -> u64 {
     let access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference));
-    transition {
+    let outcome: u64 = match {
         next == 0 || access == 0 || |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE -> 0,
         _ -> follow(typed, program, reference, access, next, 0, next, remaining)
-    }
+    };
+    outcome
 
     machine follow(
         typed: @|types|::LoweredTypes,
@@ -92,15 +96,16 @@ public machine consumer_slot(
         slot: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
                 let a: u64 = inst.arg_a as u64;
                 let b: u64 = inst.arg_b as u64;
                 let referent: u32 = |types|::type_data_a(@typed.pool, reference);
-                transition {
+                match {
                     inst.op == |ir|::OP_CONST_INT || inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_BOOL || inst.op == |ir|::OP_CONST_INTEGER128 ->
                         follow(typed, program, reference, access, value, local, slot + 1, remaining - 1),
                     inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL ->
@@ -122,7 +127,8 @@ public machine consumer_slot(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine structural(
@@ -143,20 +149,22 @@ public machine consumer_slot(
         count: u64,
         seen: bool8
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 -> seen,
             start >= program.args.length || start >= program.arg_count as u64 -> false,
             _ -> {
                 let argument: u64 = |ir|::args_at(program, start) as u64;
-                transition {
+                match {
                     argument == 0 || argument > slot || argument > program.insts.length -> false,
                     argument == value && seen -> false,
                     argument != value && structural(typed, |ir|::insts_at(program, argument - 1).type_id as u32) -> false,
                     _ -> consumes_once(typed, program, value, slot, start + 1, count - 1, seen || argument == value)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -183,39 +191,42 @@ public machine invalidate_sources(
         index: u64
     ) -> bool8
         requires index <= call.imm_u64
-        terminates by call.imm_u64 - index {
+        terminates by call.imm_u64 - index
+    {
         let argument: u64 = (call.arg_b as u64) +| index;
-        transition {
+        let outcome: bool8 = match {
             index >= call.imm_u64 -> true,
             argument >= program.args.length || argument >= program.arg_count as u64 -> false,
             _ -> {
                 let value: u64 = |ir|::args_at(program, argument) as u64;
                 let slot: u64 = value -| 1;
-                transition {
+                match {
                     value == 0 || slot >= places.length -> false,
                     _ -> {
                         let place: |projection|::Place = places[slot];
-                        transition {
+                        match {
                             writable(place.access) && (selected == 0 || selected == index + 1) && !invalidate(changed, place.id) -> false,
                             _ -> mark(program, call, places, changed, selected, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invalidate(
         changed: @mutable [bool8],
         place: u64
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             place == 0 || place > changed.length -> false,
             _ -> {
                 changed[place - 1] = true;
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -227,10 +238,11 @@ machine parameter(
     value: u32
 ) -> u64 {
     let source: u64 = value as u64;
-    transition {
+    let outcome: u64 = match {
         source == 0 || source > program.insts.length || source > program.inst_count as u64 -> 0,
         _ -> parameter_read(program, owner, |ir|::insts_at(program, source - 1))
-    }
+    };
+    outcome
 }
 
 machine parameter_read(
@@ -240,7 +252,7 @@ machine parameter_read(
 ) -> u64 {
     let local: u64 = read.arg_a as u64;
     let ordinal: u64 = local -| (owner.param_start as u64);
-    transition {
+    let outcome: u64 = match {
         read.op != |ir|::OP_PARAM && read.op != |ir|::OP_LOAD_LOCAL -> 0,
         local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
         !|ir|::locals_at(program, local - 1).is_param || |ir|::locals_at(program, local - 1).type_id != read.type_id -> 0,
@@ -248,7 +260,8 @@ machine parameter_read(
         // of its referent. A scalar selector must itself be immutable.
         |ir|::locals_at(program, local - 1).is_mutable && read.type_id != owner.return_type -> 0,
         _ -> ordinal
-    }
+    };
+    outcome
 }
 
 machine origin(
@@ -258,14 +271,15 @@ machine origin(
     spec: u32,
     fuel: u64
 ) -> u64
-    terminates by fuel {
+    terminates by fuel
+{
     let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
-    transition {
+    let outcome: u64 = match {
         id == 0 || id > program.machines.length || fuel == 0 -> 0,
         _ -> {
             let owner: |ir|::LoweredMachine = |ir|::machines_at(program, id - 1);
             let entry: u64 = owner.entry_block as u64;
-            transition {
+            match {
                 entry == 0 || entry > program.blocks.length || call.imm_u64 != owner.param_count as u64 -> 0,
                 _ -> {
                     let block: |ir|::LoweredBlock = |ir|::blocks_at(program, entry - 1);
@@ -275,7 +289,7 @@ machine origin(
                         _ -> 0
                     };
                     let returned: |ir|::LoweredInst = return_source(program, owner, edge);
-                    transition {
+                    match {
                         returned.op != |ir|::OP_CALL -> parameter_read(program, owner, returned),
                         !forwarded(program, owner, returned, 0) -> 0,
                         _ -> origin(pool, program, call, returned.arg_a, fuel - 1)
@@ -283,7 +297,8 @@ machine origin(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine return_source(
         program: @|ir|::LoweredProgram,
@@ -292,19 +307,20 @@ machine origin(
     ) -> |ir|::LoweredInst {
         let invalid: |ir|::LoweredInst = |ir|::LoweredInst { .. };
         let block_slot: u64 = edge -| 1;
-        transition {
+        let outcome: |ir|::LoweredInst = match {
             edge == 0 || block_slot >= program.blocks.length || edge <= owner.block_start as u64 || edge -| (owner.block_start as u64) > owner.block_count as u64 ->
                 invalid,
             |ir|::blocks_at(program, block_slot).terminator_kind != |ir|::TERM_RETURN -> invalid,
             _ -> {
                 let result: u64 = |ir|::blocks_at(program, block_slot).term_val_a as u64;
                 let slot: u64 = result -| 1;
-                transition {
+                match {
                     result == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> invalid,
                     _ -> |ir|::insts_at(program, slot)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine forwarded(
@@ -314,14 +330,16 @@ machine origin(
         index: u64
     ) -> bool8
         requires index <= call.imm_u64
-        terminates by call.imm_u64 - index {
+        terminates by call.imm_u64 - index
+    {
         let argument: u64 = (call.arg_b as u64) +| index;
-        transition {
+        let outcome: bool8 = match {
             call.imm_u64 != owner.param_count as u64 -> false,
             index >= call.imm_u64 -> true,
             argument >= program.args.length || parameter(program, owner, |ir|::args_at(program, argument)) != index + 1 -> false,
             _ -> forwarded(program, owner, call, index + 1)
-        }
+        };
+        outcome
     }
 
     machine selected_edge(
@@ -332,12 +350,12 @@ machine origin(
         ordinal: u64
     ) -> u64 {
         let argument: u64 = (call.arg_b as u64) +| (ordinal -| 1);
-        transition {
+        let outcome: u64 = match {
             ordinal == 0 || ordinal > call.imm_u64 || argument >= program.args.length -> 0,
             _ -> {
                 let value: u64 = |ir|::args_at(program, argument) as u64;
                 let slot: u64 = value -| 1;
-                transition {
+                match {
                     value == 0 || slot >= program.insts.length -> 0,
                     |ir|::insts_at(program, slot).op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, |ir|::insts_at(program, slot).type_id as u32) ->
                         0,
@@ -346,7 +364,8 @@ machine origin(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -357,7 +376,7 @@ public machine project(
     access: u8
 ) -> |projection|::Place {
     let index: u64 = input.path_seg_count;
-    transition {
+    let outcome: |projection|::Place = match {
         place == 0 || index >= input.path_segs.length || (access != |tags|::ACCESS_MUTABLE_BORROW && access != |tags|::ACCESS_SHARED_BORROW && access != |tags|::ACCESS_WRITE_ONLY_BORROW) ->
             |projection|::Place { .. },
         _ -> {
@@ -372,5 +391,6 @@ public machine project(
                 ..
             }
         }
-    }
+    };
+    outcome
 }

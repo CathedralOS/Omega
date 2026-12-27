@@ -23,8 +23,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -35,7 +36,8 @@ machine require_true(
 machine make_fingerprint(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32] = |loading|::bytes32_zero();
     fill_loop(@mutable out, seed, 0u64);
     out
@@ -46,21 +48,23 @@ machine make_fingerprint(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
                 fill_loop(out, seed, byte_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 machine sample_semantic(
     seed: u8
 ) -> |loading|::TerminalPsiIdentity
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     |loading|::TerminalPsiIdentity {
         vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: make_fingerprint(seed)
@@ -69,7 +73,8 @@ machine sample_semantic(
 
 public machine test_aligned_machine_summaries_roundtrip_and_refusals()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let semantic: |loading|::TerminalPsiIdentity = sample_semantic(91u8);
@@ -202,7 +207,8 @@ public machine test_aligned_machine_summaries_roundtrip_and_refusals()
 
 public machine test_modular_framing_matches_required_summary_wire()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The Rust packer treats the module as opaque, even if it is not decodable.
     let expected: [u8; 36] = [
         80u8, 83u8, 73u8, 77u8, 79u8, 68u8, 0u8, 0u8, 1u8, 0u8, 1u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 80u8, 83u8, 73u8, 83u8, 85u8, 77u8, 0u8, 0u8, 1u8,
@@ -239,7 +245,8 @@ machine require_frame_error(
     bytes: @[u8],
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let summary: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(bytes, |sec6|::SECTION_ID_INTERFACE_SUMMARY);
     let body: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(bytes, |sec6|::SECTION_ID_MACHINE_BODIES);
     require_true(summary.status == expected && body.status == expected);
@@ -247,7 +254,8 @@ machine require_frame_error(
 
 public machine test_summary_table_index_and_identity_scratch()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     mutable slots: [|prefix|::IdentitySlot; 6];
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 256, used: 0 };
@@ -271,7 +279,8 @@ public machine test_summary_table_index_and_identity_scratch()
 // declaration, a record type and a field. The identity at zero has no bytes.
 public machine test_rust_public_tables()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 512, used: 0 };
     mutable names: [|prefix|::IdentitySlot; 8];
@@ -379,19 +388,21 @@ machine require_same(
 )
     crashes? Trap
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    match index < left_slice.length {
         false -> {},
         true -> {
             require_true(left_slice[index] == bytes[index]);
             require_same(left_slice, bytes, index + 1)
         }
-    }
+    };
 }
 
 public machine test_rust_aligned_view()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 1024, used: 0 };
     mutable names: [|prefix|::IdentitySlot; 8];
@@ -417,7 +428,8 @@ public machine test_rust_aligned_view()
 
 public machine test_modular_summary_and_rejections()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source: [u8; 342];
     rust_summary(@mutable source[..]);
     mutable container: [u8; 4464];
@@ -469,7 +481,8 @@ machine require_status(
     budget: u64,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: budget, used: 0 };
     mutable names: [|prefix|::IdentitySlot; 8];
@@ -480,7 +493,8 @@ machine require_status(
 machine rust_summary(
     out: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|cb|::write_bytes(out, 0u64, "PSISUM\x00\x00\x01\x00\x8f\x00f\xa9YU&\xdd\xe7:y?@9\xe4\x99\xa1$\x10\xff9\x7f").ok);
     require_true(|cb|::write_bytes(out, 32u64, "\xf1\xdc=\x0ds\xa0\xda\xac\xca\xc8\x07\x9f\xe1Z\x1aog\x1e\xf2\xfd\x0e@\xc0\xaa\x93\xf1\xc2Y\x96\x1aA\x95").ok);
     require_true(|cb|::write_bytes(out, 64u64, "\xb3pc\xe03>1fTiK\x1b+\xde$W\x9c\xb6\xd9\xc1\xd3eJ\xc4\x18T\xda/\xf2/W\xf3").ok);
@@ -517,7 +531,8 @@ machine rust_summary(
 machine rust_aligned(
     out: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|cb|::write_bytes(out, 0u64, "PSIALN\x00\x00\x01\x00\x8f\x00\x01\x00\x00\x00f\xa9YU&\xdd\xe7:y?@9\xe4\x99\xa1$").ok);
     require_true(|cb|::write_bytes(out, 32u64, "\x10\xff9\x7f\xf1\xdc=\x0ds\xa0\xda\xac\xca\xc8\x07\x9f\x07\xfa\xac4\x9eao\xa3FM\x15\xf1\x9cEF\xe2").ok);
     require_true(|cb|::write_bytes(out, 64u64, "_{\xb7\x0a\xb7\xfaBsN\x01 \xc2*\xce\x8f\xae+\xde$W\x9c\xb6\xd9\xc1\xd3eJ\xc4\x18T\xda/").ok);
@@ -536,7 +551,8 @@ machine rust_aligned(
 
 public machine test_v2_row_digest_helpers()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     let hdr_a: [u8; 4] = [1u8, 0u8, 2u8, 32u8];
     let hdr_b: [u8; 4] = [1u8, 0u8, 2u8, 64u8];

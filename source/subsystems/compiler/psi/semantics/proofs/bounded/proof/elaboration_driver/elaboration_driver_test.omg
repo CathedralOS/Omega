@@ -9,8 +9,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -59,7 +60,8 @@ machine elaborate_small(
 
 public machine test_disjunction_intro_and_conjunction_elim_shapes()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify closed-form tag plan for arities 2, 3, 4 (all indices).
     let p2_0: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 0u32);
     require_true(p2_0.valid && p2_0.leading_ones == 0u32 && p2_0.trailing_zero);
@@ -98,7 +100,8 @@ public machine test_disjunction_intro_and_conjunction_elim_shapes()
 
 public machine test_implication_intro_and_ambient_shift_reuse()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Props:
     // 0: Atom(10)  (ambient assumption 0)
     // 1: Atom(20)  (semantic axiom 0)
@@ -280,7 +283,8 @@ public machine test_implication_intro_and_ambient_shift_reuse()
 
 public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Props:
     // 0: Equal(10, 20)
     // 1: Equal(20, 10)  (symmetric goal)
@@ -420,7 +424,7 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
     require_true(out.final_depth == 2u32);
     require_true(out.final_roster_len == 0u32);
     let root_idx: u64 = out.root_term as u64;
-    match root_idx < 64u64 {
+    transition root_idx < 64u64 {
         true -> require_true(terms[root_idx].kind == |ed|::TERM_TAGGED_SUM_ELIM),
         _ -> {
             crash Trap;
@@ -430,7 +434,8 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
 
 public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let props: [|ed|::PropDesc; 4] = [
         |ed|::PropDesc {
             kind: |ed|::PROP_ATOM,
@@ -493,7 +498,8 @@ machine init_wide_conj_atoms(
     count: u64
 )
     requires count <= 24u64 && count + count <= props.length && count + count <= prop_lists.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
@@ -516,7 +522,7 @@ machine init_wide_conj_atoms(
             prop_lists[count + index] = (count + index) as u32;
             init_wide_conj_atoms(props, prop_lists, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine init_deep_imp_chains(
@@ -527,7 +533,8 @@ machine init_deep_imp_chains(
     index: u64
 )
     requires base_a <= 1000u64 && base_b <= 1000u64 && depth <= 80u64 && base_a + depth < props.length && base_b + depth < props.length && index <= depth
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index >= depth {
         true -> {},
         false -> {
@@ -559,12 +566,13 @@ machine init_deep_imp_chains(
             };
             init_deep_imp_chains(props, base_a, base_b, depth, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_elaboration_driver_unbounded_slices()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Layout of props[220]:
     // 0..24: atoms A (tags 100..124)
     // 24..48: distinct duplicate atoms B (tags 100..124)
@@ -754,7 +762,8 @@ public machine test_elaboration_driver_unbounded_slices()
 
 public machine test_math_remainder_zero_elaboration_and_refusals()
     satisfies ElaborationDriverTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Props:
     // 0: PROP_INT_MATH_REMAINDER_ZERO (base=11 % 8 == 0, right-zero)
     // 1: PROP_EQUAL (slot=13 == base=11)

@@ -5,7 +5,7 @@ machine bad_pick(
     left_root: u32,
     bad_root: u32
 ) -> u64 {
-    match (left_root as u64) < nodes.length {
+    let outcome: u64 = match (left_root as u64) < nodes.length {
         false -> 0u64,
         true -> {
             let chosen: u32 = match swap {
@@ -14,7 +14,8 @@ machine bad_pick(
             };
             nodes[chosen as u64]
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

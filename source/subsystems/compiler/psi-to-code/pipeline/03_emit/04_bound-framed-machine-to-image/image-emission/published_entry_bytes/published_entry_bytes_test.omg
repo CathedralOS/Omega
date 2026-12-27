@@ -8,15 +8,17 @@ public trait PublishedEntryBytesTests {
 }
 
 public machine run_published_entry_bytes_test<const Test: PublishedEntryBytesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_entry_bridge_and_stack_switch_envelopes()
     satisfies PublishedEntryBytesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // AArch64 bridge: prefix 4 bytes, BL at offset 4..8 (0x94000001), suffix 4 bytes.
     let planned_arm: [u8; 12] = [
         0xfdu8, 0x7bu8, 0xbfu8, 0xa9u8, 0x01u8, 0x00u8, 0x00u8, 0x94u8, 0xc0u8, 0x03u8, 0x5fu8, 0xd6u8
@@ -79,7 +82,8 @@ public machine test_entry_bridge_and_stack_switch_envelopes()
 
 public machine test_call_site_owner_mapping()
     satisfies PublishedEntryBytesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let operation: |peb|::CallableInvocationSiteResult = |peb|::map_call_site_owner(|peb|::CallSiteOwner {
         kind: |peb|::OWNER_OPERATION,
         primary_id: 42u64,

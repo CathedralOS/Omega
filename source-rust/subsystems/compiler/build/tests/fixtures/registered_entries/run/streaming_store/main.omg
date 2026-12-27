@@ -43,7 +43,7 @@ public machine check_streaming_stores()
     buffer[0] = 10.0f32;
     buffer[9] = 11.0f32;
     write_samples(@mutable buffer[..]);
-    match output[0] == 0u8 && output[7] == 7u8 && output[15] == 255u8 && buffer[0] == 10.0f32 && buffer[1] == 1.0f32 && buffer[2] == 2.0f32 && buffer[3] == 3.0f32
+    transition output[0] == 0u8 && output[7] == 7u8 && output[15] == 255u8 && buffer[0] == 10.0f32 && buffer[1] == 1.0f32 && buffer[2] == 2.0f32 && buffer[3] == 3.0f32
             && buffer[4] == 4.0f32 && buffer[5] == 5.0f32 && buffer[6] == 6.0f32 && buffer[7] == 7.0f32 && buffer[8] == 8.0f32 && buffer[9] == 11.0f32 {
         true -> {},
         false -> {

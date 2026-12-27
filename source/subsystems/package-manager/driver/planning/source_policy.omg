@@ -62,7 +62,7 @@ public data LockedSourceAdmissionSummary [copy] {
 machine map_git_identity_error(
     error_code: u64
 ) -> u8 {
-    match error_code {
+    transition error_code {
         |git_identity|::ID_OK -> GIT_LOCATOR_OK,
         |git_identity|::ERR_QUERY_OR_FRAGMENT -> GIT_LOCATOR_QUERY_OR_FRAGMENT,
         |git_identity|::ERR_UNSUPPORTED_PROTOCOL -> GIT_LOCATOR_UNSUPPORTED_PROTOCOL,
@@ -120,7 +120,7 @@ public machine validate_git_source_locator(
     locator_text: @[u8]
 ) -> GitLocatorPolicySummary {
     let is_network: bool8 = |txn_planning|::is_network_source(locator_text);
-    transition locator_text.length == 0u64 {
+    let outcome: GitLocatorPolicySummary = match locator_text.length == 0u64 {
         true -> failed_locator_summary(GIT_LOCATOR_EMPTY, false),
         false -> {
             let normalized: |git_identity|::NormalizedGitLineageSpan = |git_identity|::normalize_git_lineage_slice(locator_text);
@@ -129,7 +129,8 @@ public machine validate_git_source_locator(
                 false -> build_admitted_locator_summary(normalized.kind, normalized.transport, is_network)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine git_locator_status_message(
@@ -214,12 +215,13 @@ machine register_capture_spans_slice_loop(
 ) -> |acq_selection|::RequestInsertResult
     requires span_index <= spans.length
     requires registered_count <= entries.length
-    terminates by spans.length - span_index {
-    transition span_index >= spans.length {
+    terminates by spans.length - span_index
+{
+    let outcome: |acq_selection|::RequestInsertResult = match span_index >= spans.length {
         true -> |acq_selection|::RequestInsertResult { status: |acq_selection|::REQ_OK, new_len: registered_count },
         false -> {
             let current_span: |acq_selection|::PathSpan = spans[span_index];
-            transition current_span.start <= pool.length && current_span.len <= pool.length - current_span.start {
+            match current_span.start <= pool.length && current_span.len <= pool.length - current_span.start {
                 false -> |acq_selection|::RequestInsertResult {
                         status: |acq_selection|::REQ_ERR_NONCANONICAL,
                         new_len: registered_count
@@ -232,14 +234,15 @@ machine register_capture_spans_slice_loop(
                         current_span,
                         |acq_selection|::OBLIGATION_REQUIRED
                     );
-                    transition insert_outcome.status != |acq_selection|::REQ_OK || insert_outcome.new_len > entries.length {
+                    match insert_outcome.status != |acq_selection|::REQ_OK || insert_outcome.new_len > entries.length {
                         true -> insert_outcome,
                         false -> register_capture_spans_slice_loop(pool, spans, span_index + 1u64, entries, insert_outcome.new_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_capture_and_workspace_member_paths_slice(
